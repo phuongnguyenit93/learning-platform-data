@@ -1,34 +1,34 @@
-# Truy vấn tổng hợp theo cửa sổ và chính sách lưu nhiều mức chi tiết
+# Windowed Aggregation Queries and Multi-Resolution Retention Policies
 
-## 1. Tại sao một kho chuyên dụng cần cả cửa sổ thời gian và nhiều mức lưu trữ?
+## 1. Why Does a Specialized Store Need Both Time Windows and Multiple Storage Tiers?
 
-Một nền tảng giao vận thu thập dữ liệu từ thiết bị định vị, cảm biến nhiệt độ, hệ thống quét kiện hàng và các Java services. Mỗi thiết bị có thể gửi nhiều điểm đo trong một phút. Người vận hành muốn xem:
+A logistics platform collects data from GPS trackers, temperature sensors, parcel scanners, and Java services. Each device can send multiple data points per minute. Operators want to see:
 
-- **15 phút gần nhất:** biểu đồ nhiệt độ từng vài giây để phát hiện bất thường.
-- **24 giờ gần nhất:** giá trị trung bình và cực đại theo 5 phút.
-- **90 ngày:** xu hướng theo giờ cho từng kho.
-- **3 năm:** báo cáo theo ngày hoặc tháng, đủ để đánh giá vận hành dài hạn.
+- **Last 15 minutes:** temperature chart every few seconds to spot anomalies.
+- **Last 24 hours:** 5-minute average and peak values.
+- **90 days:** hourly trends for each warehouse.
+- **3 years:** daily or monthly reports sufficient to evaluate long-term operations.
 
-Giữ mọi điểm đo gốc mãi mãi sẽ làm chi phí lưu trữ, chỉ mục, sao lưu và query rất lớn. Ngược lại, nếu chỉ giữ trung bình theo ngày, nhóm vận hành sẽ không thể xem các đợt tăng nhiệt ngắn nhưng quan trọng. Thiết kế phù hợp cần kết hợp **window aggregation**, **downsampling/rollup** và **retention theo nhiều mức chi tiết**.
+Keeping every raw data point forever drives huge storage, index, backup, and query costs. Conversely, keeping only daily averages prevents operations teams from seeing brief but critical temperature spikes. An effective design combines **window aggregation**, **downsampling/rollups**, and **multi-resolution retention**.
 
-Bài **“Truy vấn tổng hợp theo cửa sổ và chính sách lưu nhiều mức chi tiết”** thuộc chương **Kho chuyên dụng**, module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module giúp ứng dụng Java truy cập NoSQL kiểu document, key-value, wide-column và graph — MongoDB, Redis, Cassandra, Neo4j — đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Chủ đề này giải thích khi nào một **time-series/analytics store chuyên dụng** giải quyết yêu cầu tốt hơn việc lưu mọi điểm trong một bảng giao dịch hoặc dùng cache key-value.
+The lesson **"Windowed Aggregation Queries and Multi-Resolution Retention Policies"** belongs to the **Specialized Stores** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module helps Java applications access document, key-value, wide-column, and graph NoSQL models—MongoDB, Redis, Cassandra, Neo4j—while evaluating indexing, consistency, transactions, scaling, and error handling. This topic explains when a **specialized time-series/analytics store** satisfies requirements better than storing every point in a transactional table or using a key-value cache.
 
-### 1.1. Sau bài học, bạn cần làm được gì?
+### 1.1. What Should You Be Able to Do After This Lesson?
 
-1. Phân biệt cửa sổ **cố định (tumbling)**, **trượt/chồng lấn (hopping/sliding)**, **theo phiên (session)** và **theo lịch (calendar)**.
-2. Định nghĩa rõ thời gian sự kiện, thời gian nhận và quy tắc **[start, end)**.
-3. Tính tổng hợp **đúng khi ghép nhiều cửa sổ**, kể cả average, counter/rate và percentile.
-4. Xây chính sách **raw → 5 phút → 1 giờ → 1 ngày** với các thời hạn retention khác nhau.
-5. Xử lý dữ liệu đến trễ, trùng lặp, sửa dữ liệu và chạy lại jobs mà không nhân đôi kết quả.
-6. Viết truy vấn ví dụ MongoDB, OpenSearch, Prometheus và phân biệt cơ chế của InfluxDB/ClickHouse.
-7. Thiết kế Java API chọn nguồn dữ liệu/resolution theo khoảng thời gian, ngân sách số điểm và độ mới.
-8. Lập kế hoạch kiểm thử, giám sát và xóa dữ liệu mà không làm mất bằng chứng hoặc dữ liệu cần phục hồi.
+1. Distinguish **tumbling**, **hopping/sliding**, **session**, and **calendar** windows.
+2. Explicitly define event time, ingest time, and the **[start, end)** rule.
+3. Compute aggregates **correctly when merging sub-windows**, including averages, counters/rates, and percentiles.
+4. Build a **raw → 5 minutes → 1 hour → 1 day** policy with distinct retention periods.
+5. Handle late data, duplicates, data corrections, and job reruns without double-counting results.
+6. Write example queries for MongoDB, OpenSearch, and Prometheus, and distinguish InfluxDB/ClickHouse mechanisms.
+7. Design a Java API that selects data source/resolution by time range, point budget, and freshness.
+8. Plan testing, monitoring, and data deletion without losing evidence or recoverable data.
 
-**Nguyên tắc cốt lõi:** một bản ghi tổng hợp chỉ có ý nghĩa khi đi kèm **khoảng thời gian, phạm vi dimensions, phép tổng hợp, mức hoàn tất và nguồn dữ liệu**. Chỉ lưu một số `avg=37.5` là chưa đủ.
+**Core principle:** an aggregated record is meaningful only when accompanied by **time interval, dimension scope, aggregation function, completion state, and data source**. Storing just a bare number like `avg=37.5` is insufficient.
 
-## 2. Mô hình một điểm đo và một bản ghi tổng hợp
+## 2. Modeling a Raw Data Point and an Aggregated Record
 
-Giả sử dịch vụ thu thập nhiệt độ thùng lạnh. Một điểm đo gốc:
+Suppose a service collects cold-chain container temperatures. A raw measurement:
 
 ```json
 {
@@ -44,19 +44,19 @@ Giả sử dịch vụ thu thập nhiệt độ thùng lạnh. Một điểm đo
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventTime` | Thời điểm đo xảy ra, cơ sở chính để xếp điểm vào window |
-| `ingestTime` | Khi hệ thống nhận được điểm, dùng theo dõi độ trễ và xử lý late data |
-| `eventId` | Khóa idempotency/deduplicate, tránh cộng cùng sự kiện hai lần |
-| `tenantId/deviceId/metric` | Dimensions xác định một chuỗi dữ liệu |
-| `value` và `unit` | Giá trị; đơn vị phải nhất quán trước khi tổng hợp |
-| `quality` | Phân biệt bản ghi hợp lệ, lỗi sensor, missing, estimated |
-| `sourceVersion` | Hỗ trợ hiệu chỉnh, thay thế hoặc reprocess theo nguồn |
+| `eventTime` | Measurement occurrence time, primary basis for placing the point into a window |
+| `ingestTime` | When the system received the point, used to track latency and handle late data |
+| `eventId` | Idempotency/deduplication key, avoiding counting the same event twice |
+| `tenantId/deviceId/metric` | Dimensions identifying a series |
+| `value` and `unit` | Value; units must be consistent before aggregating |
+| `quality` | Distinguishes valid readings, sensor errors, missing, estimated |
+| `sourceVersion` | Supports corrections, replacements, or source-driven reprocessing |
 
-Một rollup 5 phút có thể là:
+A 5-minute rollup might look like:
 
 ```json
 {
@@ -76,19 +76,19 @@ Một rollup 5 phút có thể là:
 }
 ```
 
-Các giá trị trên mang tính minh họa. `sampleCount`, `sum`, `min` và `max` là những **sufficient statistics** hữu ích để ghép cửa sổ; `average` có thể được tính là `sum/sampleCount`, không cần lưu như giá trị duy nhất.
+The values above are illustrative. `sampleCount`, `sum`, `min`, and `max` are useful **sufficient statistics** for merging windows; `average` can be derived as `sum/sampleCount` without storing it as the sole value.
 
-### 2.1. Điều kiện để hai điểm cùng một chuỗi
+### 2.1. Conditions for Two Points to Belong to the Same Series
 
-Hai điểm chỉ nên tổng hợp với nhau khi có ngữ nghĩa tương thích, ví dụ cùng `tenantId`, `deviceId`, `metric`, đơn vị và chất lượng được chấp nhận. Không tính chung °C với °F hoặc latency milliseconds với seconds mà không chuẩn hóa.
+Two points should be aggregated together only when semantically compatible—for instance, sharing `tenantId`, `deviceId`, `metric`, unit, and acceptable quality. Never mix °C with °F or millisecond latencies with seconds without normalization.
 
-Một KPI cấp hub gồm nhiều thiết bị phải định nghĩa rõ **trọng số**: trung bình theo từng mẫu đo, trung bình theo từng thiết bị, hay trung bình có trọng số theo thời gian? Ba đại lượng này khác nhau khi tần suất lấy mẫu khác nhau.
+A hub-level KPI spanning multiple devices must clearly define its **weighting**: per-sample mean, per-device mean, or time-weighted mean? These three quantities differ when sampling frequencies vary.
 
-## 3. Bốn họ cửa sổ cần phân biệt
+## 3. Four Window Families to Distinguish
 
-### 3.1. Tumbling window: những khoảng không chồng lấn
+### 3.1. Tumbling Window: Non-Overlapping Intervals
 
-Cửa sổ 5 phút chia trục thời gian:
+A 5-minute window partitioning the timeline:
 
 ```text
 UTC time
@@ -96,15 +96,15 @@ UTC time
   |--------|--------|--------|
       W0       W1       W2
 
-09:04:59.999 thuộc W0
-09:05:00.000 thuộc W1
+09:04:59.999 belongs to W0
+09:05:00.000 belongs to W1
 ```
 
-Mỗi điểm có timestamp hợp lệ nằm trong **đúng một** cửa sổ nếu đã định nghĩa anchor và cùng múi giờ. Tumbling phù hợp cho các rollup 5 phút, 1 giờ, 1 ngày dạng **không chồng lấn**.
+Every point with a valid timestamp falls into **exactly one** window once an anchor and timezone are defined. Tumbling windows suit **non-overlapping** 5-minute, 1-hour, and 1-day rollups.
 
-### 3.2. Hopping window: độ dài lớn hơn bước dịch
+### 3.2. Hopping Window: Length Greater Than Hop Step
 
-Ví dụ mỗi 1 phút cập nhật “số đơn trong 5 phút gần đây”:
+For example, updating "order count in the last 5 minutes" every 1 minute:
 
 ```text
 Window length = 5m, hop = 1m
@@ -114,54 +114,54 @@ Window length = 5m, hop = 1m
     09:02 ----------- 09:07
 ```
 
-Một event có thể thuộc **nhiều cửa sổ**. Chi phí lưu/tính toán thường lớn hơn tumbling. Không được cộng các kết quả của những hopping windows chồng lấn để suy tổng cho một giờ, vì cùng event bị đếm nhiều lần.
+One event can belong to **multiple windows**. Storage and compute costs are typically higher than tumbling windows. Do not sum the results of overlapping hopping windows to obtain an hourly total, as the same events get counted multiple times.
 
-### 3.3. Sliding window: điểm đánh giá di chuyển theo thời gian
+### 3.3. Sliding Window: Evaluation Point Moves with Time
 
-Một “moving average 10 phút” có thể được đánh giá ở mỗi điểm sự kiện hoặc ở mỗi lần frontend request, tùy hệ thống. Nó giống ý tưởng hopping với bước dịch rất nhỏ hoặc thời điểm tùy biến, nhưng **định nghĩa chính xác** là quan trọng: SQL analytic window, stream processing event-time window và biểu đồ rolling window có thể biểu diễn khác nhau.
+A "10-minute moving average" can be evaluated at each event or on each frontend request, depending on the system. It resembles a hopping window with a very small hop or custom evaluation times, but **precise definition** matters: SQL analytic windows, stream-processing event-time windows, and chart rolling windows may express it differently.
 
-Không gọi tất cả các phép `avg_over_time` hoặc `$setWindowFields` là tumbling rollup. Một cửa sổ **trượt** giữ nhiều khoảng chồng lấn; một bản tổng hợp **tumbling** thuộc một bucket duy nhất.
+Do not call every `avg_over_time` or `$setWindowFields` a tumbling rollup. A **sliding** window retains overlapping intervals; a **tumbling** aggregate belongs to a single bucket.
 
-### 3.4. Session window: đóng theo khoảng im lặng
+### 3.4. Session Window: Closed by Inactivity Gaps
 
-Ví dụ liên tục các tín hiệu quét tạo một phiên vận chuyển: session mới bắt đầu nếu không có event trong 30 phút. Khác tumbling, điểm bắt đầu/kết thúc không cố định theo đồng hồ mà theo **khoảng cách giữa các sự kiện**.
+For instance, consecutive scan signals form a shipping session: a new session starts if no event occurs for 30 minutes. Unlike tumbling windows, start/end boundaries are not clock-aligned, instead depending on **gaps between events**.
 
-Late event có thể **nối hai session đã tạm tách** thành một. Vì vậy session windows cần chính sách watermark/correction phức tạp hơn một rollup cố định.
+Late events can **merge two temporarily separated sessions** into one. Session windows therefore require more complex watermark/correction policies than fixed rollups.
 
-### 3.5. Calendar window: ngày/tháng/quý theo múi giờ
+### 3.5. Calendar Window: Days/Months/Quarters by Timezone
 
-Báo cáo “đơn theo ngày ở Việt Nam” cần ngày lịch **Asia/Ho_Chi_Minh**, không phải cứ lấy `timestamp / 86_400` ở UTC rồi hiển thị local. Với múi giờ có daylight saving time, một **calendar day** có thể dài 23 hoặc 25 giờ, còn `fixed_interval=24h` luôn có 86.400 giây.
+A report of "daily orders in Vietnam" requires calendar days in **Asia/Ho_Chi_Minh**, not `timestamp / 86_400` in UTC displayed locally. In timezones with daylight saving time, a **calendar day** can be 23 or 25 hours long, whereas `fixed_interval=24h` always has 86,400 seconds.
 
-| Yêu cầu | Loại window |
+| Requirement | Window Type |
 | --- | --- |
-| CPU usage từng 5 phút chính xác | Fixed 5m |
-| Thống kê 7 ngày lịch gần nhất tại địa phương | Calendar day với timezone rõ |
-| Trung bình 10 phút cập nhật mỗi phút | Hopping 10m/1m |
-| Phát hiện phiên hoạt động sau thời gian im lặng | Session window |
-| Số lượt sự kiện trong 60 giây ngay trước mỗi event | Sliding/event-time |
+| Exact 5-minute CPU usage | Fixed 5m |
+| Last 7 local calendar days | Calendar day with explicit timezone |
+| 10-minute average updated every minute | Hopping 10m/1m |
+| Detecting activity sessions after idle gaps | Session window |
+| Event count in the 60 seconds right before each event | Sliding/event-time |
 
-Không lấy `1 month = 30 days` làm giả định cho dữ liệu kế toán hoặc báo cáo theo lịch.
+Never assume `1 month = 30 days` for accounting data or calendar reporting.
 
-## 4. Ranh giới thời gian và quy tắc xếp bucket
+## 4. Time Boundaries and Bucketing Rules
 
-Đề xuất chuẩn hóa tất cả event timestamps thành `Instant` (UTC) trong storage, giữ timezone chỉ cho **cách xếp cửa sổ lịch hoặc hiển thị**.
+Recommend normalizing all event timestamps to `Instant` (UTC) in storage, keeping timezones strictly for **calendar window alignment or display**.
 
-Với fixed-size duration `D` và anchor `A`, start của cửa sổ chứa `t` có thể biểu diễn:
+For a fixed-size duration `D` and anchor `A`, the start of the window containing `t` can be expressed as:
 
 \[
 \operatorname{bucketStart}(t)=A+
 \left\lfloor\frac{t-A}{D}\right\rfloor D
 \]
 
-Mỗi bucket là khoảng **nửa mở**:
+Each bucket is a **half-open** interval:
 
 \[
 [start,\;start + D)
 \]
 
-Sử dụng `>= from` và `< to` để hai cửa sổ kề nhau không vừa mất vừa đếm trùng một điểm nằm đúng ranh giới.
+Use `>= from` and `< to` so adjacent windows neither drop nor double-count a point landing right on a boundary.
 
-### 4.1. Java tính bucket UTC 5 phút
+### 4.1. Java Computing 5-Minute UTC Buckets
 
 ```java
 import java.time.Duration;
@@ -195,11 +195,11 @@ final class TimeBuckets {
 }
 ```
 
-Dùng `floorDiv` thay vì phép chia nguyên cắt về 0 để timestamp **trước Unix epoch** cũng được xếp đúng. Ví dụ ở mức millisecond; nếu hệ thống cần nanosecond, cần tính phù hợp với độ chính xác storage/driver. Cần giới hạn `step` và range trước khi gọi để tránh overflow ở giá trị quá lớn.
+Use `floorDiv` instead of truncating integer division toward zero so timestamps **before the Unix epoch** also bucket accurately. The example operates at millisecond precision; if nanosecond precision is required, compute at a granularity matching storage and drivers. Validate bounds on `step` and range beforehand to avoid overflow on extreme values.
 
-### 4.2. Không dùng epoch-division cho calendar days
+### 4.2. Never Use Epoch Division for Calendar Days
 
-Ngày tại một timezone cần dùng `LocalDate` và `ZoneId`:
+Days in a timezone require `LocalDate` and `ZoneId`:
 
 ```java
 import java.time.Instant;
@@ -217,135 +217,135 @@ final class CalendarDays {
 }
 ```
 
-Với timezone có DST, timestamp bắt đầu ngày kế tiếp nên được tính bằng `day.plusDays(1).atStartOfDay(zone).toInstant()`, **không** luôn `start.plus(Duration.ofDays(1))`. Múi giờ và quy tắc anchor phải được đưa vào metadata rollup; nếu khác nhau giữa producer và query thì ranh giới bị lệch.
+In timezones with DST, the next day's start timestamp should be computed via `day.plusDays(1).atStartOfDay(zone).toInstant()`, **not** always `start.plus(Duration.ofDays(1))`. Timezone and anchor rules must be stored in rollup metadata; mismatches between producer and query shift boundaries.
 
-### 4.3. Quy tắc cho dữ liệu tại mép trái/phải
+### 4.3. Rules for Left/Right Boundary Data
 
-Giả sử bucket `[09:00, 09:05)`:
-- `09:00:00.000` **có** trong bucket.
-- `09:04:59.999` **có** trong bucket.
-- `09:05:00.000` **không** trong bucket này; thuộc bucket sau.
+Suppose bucket `[09:00, 09:05)`:
+- `09:00:00.000` **is** in the bucket.
+- `09:04:59.999` **is** in the bucket.
+- `09:05:00.000` **is not** in this bucket; it belongs to the next bucket.
 
-Một lỗi xài `BETWEEN` (bao gồm cả hai đầu trong nhiều hệ truy vấn) để ghép hai window liên tiếp có thể **đếm trùng** điểm ở ranh giới. Định nghĩa [start, end) và test trường hợp đúng ranh giới là bắt buộc.
+A bug using `BETWEEN` (inclusive on both ends in many query engines) across consecutive windows **double-counts** points on boundaries. Defining `[start, end)` and testing exact boundary cases is mandatory.
 
-## 5. Tổng hợp nào có thể ghép tiếp từ cửa sổ con?
+## 5. Which Aggregates Can Be Merged from Sub-Windows?
 
-Để lưu nhiều mức chi tiết, ta cần biết phép tổng hợp có **merge** được hay không. Không phải số nào đã tổng hợp cũng có thể tổng hợp lại đúng.
+To store multiple resolution tiers, you must know whether an aggregation is **mergeable**. Not every aggregated number can be validly re-aggregated.
 
-| Metric | Trạng thái nên lưu ở rollup | Cách ghép lên window lớn hơn |
+| Metric | State to Store in Rollup | How to Merge into a Larger Window |
 | --- | --- | --- |
-| Count | `count` | Cộng counts |
-| Sum | `sum` | Cộng sums |
-| Min/Max | `min`, `max` | Min của mins, max của maxes |
-| Average | `sum`, `count` | Tổng sums / tổng counts |
-| Weighted average | `weightedSum`, `weightSum` | Tổng weighted sums / tổng weights |
-| First/Last | Giá trị + timestamp + tie-breaker | Chọn theo timestamp/ordering |
-| Variance/stddev | Count, mean và M2 hoặc sum/sumSq có kiểm soát sai số | Dùng công thức merge state, không avg variances tùy tiện |
-| Distinct count | Set chính xác hoặc sketch có khả năng merge | Union/merge sketch rồi estimate; không cộng counts |
-| p95/p99 | Histogram/mergeable quantile sketch theo hệ hỗ trợ | Merge states rồi tính percentile mới |
-| Rate từ counter | Counter samples/rate state có reset handling | Không lấy `avg(rate)` tùy tiện nếu durations/weights khác nhau |
-| Ratio | Numerator + denominator | Tổng tử / tổng mẫu |
-| Boolean tỷ lệ lỗi | `errorCount`, `totalCount` | Tổng lỗi / tổng số |
+| Count | `count` | Sum counts |
+| Sum | `sum` | Sum sums |
+| Min/Max | `min`, `max` | Min of mins, max of maxes |
+| Average | `sum`, `count` | Total sum / total count |
+| Weighted average | `weightedSum`, `weightSum` | Total weighted sum / total weight |
+| First/Last | Value + timestamp + tie-breaker | Pick by timestamp/ordering |
+| Variance/stddev | Count, mean, and M2 or sum/sumSq with error control | Use state-merge formulas, never average variances arbitrarily |
+| Distinct count | Exact set or mergeable sketch | Union/merge sketches then estimate; never sum counts |
+| p95/p99 | Engine-supported histogram/mergeable quantile sketch | Merge states then compute new percentile |
+| Rate from counter | Reset-aware counter samples/rate state | Never take `avg(rate)` arbitrarily when durations/weights differ |
+| Ratio | Numerator + denominator | Total numerator / total denominator |
+| Boolean error rate | `errorCount`, `totalCount` | Total errors / total count |
 
-### 5.1. Trung bình của các trung bình có thể sai nghiêm trọng
+### 5.1. Average of Averages Can Be Severely Wrong
 
-Hai cửa sổ:
-- W1 có 2 samples, trung bình 10.
-- W2 có 98 samples, trung bình 30.
+Two windows:
+- W1 has 2 samples, average 10.
+- W2 has 98 samples, average 30.
 
-Sai:
+Wrong:
 
 \[
 \frac{10+30}{2}=20
 \]
 
-Đúng theo trung bình của **100 samples**:
+Correct mean of **100 samples**:
 
 \[
 \frac{2\times10+98\times30}{2+98}=29.6
 \]
 
-Nếu chỉ lưu `avg` mà bỏ `count`, không thể tái tạo weighted average chính xác từ các cửa sổ có kích thước khác nhau. <underline>Phải giữ trạng thái cộng được</underline> (`sum`, `count`).
+Storing only `avg` while dropping `count` makes it impossible to reconstruct an accurate weighted average across windows of differing sample counts. <underline>Additive state must be preserved</underline> (`sum`, `count`).
 
-### 5.2. Percentile không thể ghép bằng cách lấy trung bình p95 con
+### 5.2. Percentiles Cannot Be Merged by Averaging Child p95s
 
-Giả sử p95 của hai nhóm lần lượt là 100ms và 800ms. Trung bình hai p95 không phải p95 của toàn bộ samples. Khi cần p95 toàn tháng từ rollup theo phút, phải:
-- Giữ **histogram buckets** có cùng ranh giới; cộng counts theo bucket rồi suy p95.
-- Hoặc giữ mergeable sketch (`t-digest`, HDR histogram, DDSketch hoặc engine-specific aggregate state) và merge theo API được thiết kế.
-- Hoặc chấp nhận mất khả năng tính percentile chi tiết chính xác, ghi rõ accuracy/approximation contract.
+Suppose two groups have p95s of 100ms and 800ms respectively. The mean of the two p95s is not the overall sample p95. To compute a monthly p95 from minute rollups, you must:
+- Keep **histogram buckets** with shared boundaries; sum bucket counts then derive p95.
+- Or keep mergeable sketches (`t-digest`, HDR histogram, DDSketch, or engine-specific aggregate state) and merge via designed APIs.
+- Or accept losing exact fine-grained percentiles and document the accuracy/approximation contract.
 
-Nếu chỉ giữ `min`, `max`, `sum`, `count`, không thể suy percentile bất kỳ một cách chính xác.
+If you keep only `min`, `max`, `sum`, and `count`, arbitrary percentiles cannot be derived accurately.
 
-### 5.3. Rate của counter không phải average của các counter values
+### 5.3. Counter Rate Is Not the Average of Counter Values
 
-Một biến `http_requests_total` là **counter tích lũy** có thể reset khi process restart. Một lần `avg(counter)` không có ý nghĩa tốc độ request/s. Cần tính `rate()/increase()` có xử lý reset và thiếu samples, sau đó tổng hợp theo label hợp lệ.
+A metric `http_requests_total` is a **cumulative counter** that can reset when a process restarts. Taking `avg(counter)` has no request/s meaning. Compute reset- and gap-aware `rate()/increase()`, then aggregate across valid labels.
 
-Ví dụ Prometheus thường phải **`rate` trước rồi `sum`** để phát hiện counter reset đúng trên từng chuỗi. Không làm `rate(sum(counter))` khi nhiều process reset ở thời điểm khác nhau.
+For example, Prometheus typically requires **`rate` before `sum`** so counter resets are detected per individual series. Never do `rate(sum(counter))` when multiple processes reset at different times.
 
-### 5.4. Gauge, delta, counter là ba loại metric khác nhau
+### 5.4. Gauge, Delta, and Counter Are Three Distinct Metric Types
 
-- **Gauge:** nhiệt độ, bộ nhớ đang dùng, số kết nối đang mở; min/max/avg phù hợp nhưng cần định nghĩa sampling.
-- **Counter:** tổng requests/bytes gửi; cần reset-aware rate/delta.
-- **Delta/event count:** mỗi event biểu diễn một đóng góp mới; tổng trong window thường phù hợp nếu idempotency được bảo vệ.
+- **Gauge:** temperature, used memory, open connections; min/max/avg apply, but sampling semantics must be defined.
+- **Counter:** total requests/bytes sent; requires reset-aware rate/delta.
+- **Delta/event count:** each event represents a new increment; summing within a window works when idempotency is protected.
 
-Nếu sensor đo nhiệt độ không đều (5 giây một sample rồi 60 giây một sample), `sum(value)/count` là **sample mean**, chưa chắc là **time-weighted mean**. Một phép trung bình theo thời gian cần tích phân/weight theo khoảng hiệu lực của từng mẫu, và quy tắc gap/interpolation rõ ràng.
+If a temperature sensor reports irregularly (one sample per 5 seconds, then one per 60 seconds), `sum(value)/count` is the **sample mean**, not necessarily the **time-weighted mean**. A time-weighted mean requires integrating/weighting by each sample's valid duration, with explicit gap/interpolation rules.
 
-## 6. Event time, ingest time, watermark và dữ liệu đến trễ
+## 6. Event Time, Ingest Time, Watermarks, and Late Data
 
-Dữ liệu IoT có thể đến trễ vì thiết bị mất sóng, retry, clock drift hoặc backfill. Nếu gộp theo thời gian **nhận** thay vì **đo**, một sự kiện lúc 09:01 nhưng đến lúc 09:08 sẽ rơi vào bucket 09:05–09:10, làm sai timeline.
+IoT data can arrive late due to connectivity loss, retries, clock drift, or backfills. Grouping by **ingest** time instead of **observation** time places an event occurring at 09:01 but arriving at 09:08 into the 09:05–09:10 bucket, distorting the timeline.
 
 ```text
 eventTime 09:01:40  -> bucket [09:00, 09:05)
-ingestTime 09:08:10 -> chỉ mô tả độ trễ, không đổi bucket nghiệp vụ
+ingestTime 09:08:10 -> describes latency only, does not change business bucket
 ```
 
-### 6.1. Watermark là lời hứa về tiến độ xử lý, không phải đồng hồ của mọi nguồn
+### 6.1. Watermarks Promise Processing Progress, Not Every Source's Clock
 
-Một hệ streaming có thể phát **watermark** để chỉ ra những event-time windows có thể được coi là đủ hoàn thiện theo giả định về dữ liệu đến trễ. Ví dụ sau khi watermark vượt `09:05`, window [09:00,09:05) có thể chuyển sang `FINAL`.
+A streaming system can emit a **watermark** indicating which event-time windows can be considered sufficiently complete under late-data assumptions. For example, once the watermark passes `09:05`, window `[09:00,09:05)` can transition to `FINAL`.
 
-Nhưng late event vẫn có thể đến sau watermark do lỗi đồng hồ, nguồn offline dài hoặc replay. Chính sách phải xác định:
-- **Allowed lateness** bao nhiêu, lấy từ phân bố delay thực tế?
-- Nếu đã finalized, đến trễ có **reopen/correct** rollup không?
-- Nếu raw đã hết retention, còn khả năng tính lại chính xác không?
-- Khi update aggregate, làm sao invalidate cache/read model đã sử dụng nó?
-- Có cần lưu revision và lineage của lần tính lại không?
+Yet late events can still arrive after the watermark due to clock errors, prolonged offline sources, or replays. Policies must specify:
+- How much **allowed lateness**, derived from observed delay distributions?
+- Once finalized, do late arrivals **reopen/correct** the rollup?
+- If raw data has already expired past retention, can recomputation still be accurate?
+- When updating an aggregate, how are downstream caches/read models invalidated?
+- Should revision numbers and recomputation lineage be stored?
 
-Một watermark không bảo đảm nguồn chắc chắn không bao giờ gửi dữ liệu cũ. Nó là quy ước vận hành/stream semantics cần được định nghĩa rõ.
+A watermark does not guarantee a source will never send older data. It is an operational/stream-semantics convention that must be clearly defined.
 
-### 6.2. Event time quá xa tương lai hoặc quá khứ
+### 6.2. Event Times Too Far in the Future or Past
 
-- Event time tương lai vượt sai số đồng hồ chấp nhận: đưa quarantine hoặc đánh dấu invalid, không tạo buckets hàng trăm năm sau.
-- Event quá cũ, trước hạn retention: quyết định có backfill từ archive hay bỏ với audit record; không tự ghi vào vùng raw đã xóa.
-- Timestamp sai timezone/format: không mặc định local time của server JVM.
-- Event trùng ID nhưng payload khác: phân loại conflict/correction, không im lặng cộng thêm.
+- Future event times exceeding acceptable clock skew: quarantine or mark invalid rather than creating buckets centuries ahead.
+- Events too old, before the retention cutoff: decide whether to backfill from archive or drop with an audit record; do not blindly write into already-purged raw partitions.
+- Badly formatted/timezone-ambiguous timestamps: never default to the JVM server's local time.
+- Duplicate event IDs with differing payloads: classify as conflict/correction rather than silently adding again.
 
-### 6.3. Cách trạng thái rollup thay đổi
+### 6.3. How Rollup States Transition
 
 ```mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> PRELIMINARY: Có dữ liệu trong cửa sổ
-    PRELIMINARY --> FINAL: Watermark vượt cuối cửa sổ và grace period
-    FINAL --> CORRECTED: Late data/backfill được chấp nhận
-    CORRECTED --> FINAL: Recompute và publish revision mới
-    FINAL --> ARCHIVED: Đủ điều kiện chuyển/xóa theo retention
+    OPEN --> PRELIMINARY: Data arrives in window
+    PRELIMINARY --> FINAL: Watermark passes window end and grace period
+    FINAL --> CORRECTED: Late data/backfill accepted
+    CORRECTED --> FINAL: Recompute and publish new revision
+    FINAL --> ARCHIVED: Eligible for migration/deletion per retention
 ```
 
-Đây là **mô hình chính sách**, không phải một cơ chế mặc định sẵn ở mọi database. Với cửa sổ phục vụ báo cáo kế toán, `FINAL` có thể cần quy trình đóng sổ riêng, không chỉ căn cứ watermark.
+This is a **policy model**, not a built-in default in every database. For windows serving accounting reports, `FINAL` may require a formal period-close workflow rather than relying solely on watermarks.
 
-## 7. Kiến trúc lưu nhiều mức chi tiết (multi-resolution)
+## 7. Multi-Resolution Storage Architecture
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Tầng | Dữ liệu | Retention | Truy vấn thường gặp |
+| Tier | Data | Retention | Common Queries |
 | --- | --- | --- | --- |
-| Raw | 1 điểm mỗi vài giây hoặc mỗi event | 14 ngày | Điều tra sự cố, drill-down |
-| Rollup 1 phút | Count, sum, min/max, quality flags | 90 ngày | Biểu đồ theo giờ/ngày |
-| Rollup 1 giờ | Các mergeable states | 2 năm | Xu hướng quý/năm |
-| Rollup 1 ngày | States + thống kê/compliance chọn lọc | 5 năm | Báo cáo dài hạn |
-| Cold archive (tùy chọn) | Raw hoặc compact snapshots lưu trong object storage | Theo pháp lý | Backfill, audit, phục hồi |
+| Raw | 1 point every few seconds or per event | 14 days | Incident investigation, drill-down |
+| 1-minute rollup | Count, sum, min/max, quality flags | 90 days | Hourly/daily charts |
+| 1-hour rollup | Mergeable states | 2 years | Quarterly/annual trends |
+| 1-day rollup | States + selective stats/compliance | 5 years | Long-term reporting |
+| Cold archive (optional) | Raw or compact snapshots in object storage | Per legal policy | Backfills, audits, recovery |
 
-Các thời hạn là **ví dụ để thiết kế**, không phải khuyến nghị bắt buộc. Một metric vận hành có thể chỉ cần 7 ngày; một record phục vụ điều tra có thể phải giữ lâu hơn theo yêu cầu tuân thủ. Phải xét kích thước dữ liệu, chi phí và nhu cầu drill-down.
+Retention periods are **design examples**, not mandatory recommendations. An operational metric might need only 7 days; an investigatory record may need longer retention for compliance. Factor in data volume, cost, and drill-down needs.
 
 ```mermaid
 flowchart TD
@@ -370,75 +370,75 @@ flowchart TD
     RET --> D1
 ```
 
-### 7.1. Điều quan trọng: rollup phải có chứng cứ đã hoàn thành
+### 7.1. Critical Rule: Rollups Must Have Proof of Completion
 
-Không được xóa raw chỉ vì “job rollup được lên lịch chạy mỗi giờ”. Cần có bằng chứng:
+Never delete raw data merely because "the rollup job is scheduled hourly". Require evidence:
 
-1. Tất cả input trong phạm vi đã được xem xét theo watermark/late policy.
-2. Output rollup đã được ghi thành công với revision/coverage phù hợp.
-3. Query API có thể đọc đúng tầng rollup khi raw hết hạn.
-4. Job re-run/idempotency không tạo duplicate buckets.
-5. Đã đối soát `sum/count` hoặc những bất biến thống kê thích hợp.
-6. Nếu cần backfill sau raw TTL, cold archive hoặc nguồn khác vẫn còn.
+1. All inputs in scope have been considered under the watermark/late policy.
+2. Rollup output was written successfully with an appropriate revision/coverage.
+3. The query API can read the rollup tier once raw expires.
+4. Job reruns/idempotency do not produce duplicate buckets.
+5. `sum/count` or appropriate statistical invariants have been reconciled.
+6. If backfills are needed past raw TTL, cold archive or another source still exists.
 
-**Retention và rollup là hai workflow khác nhau**. Bật TTL cho raw không làm engine tự tạo rollup. Và có rollup theo ngày không có nghĩa có thể phục hồi **mọi event thô** từ một giá trị tổng hợp.
+**Retention and rollup are two separate workflows.** Enabling TTL on raw data does not make an engine create rollups automatically. And having daily rollups does not mean **every raw event** can be reconstructed from an aggregate value.
 
-### 7.2. Không gộp mã định danh quá sớm
+### 7.2. Do Not Collapse Identifiers Too Early
 
-Lưu `avg` theo mỗi thiết bị có thể phục vụ dashboard riêng. Nhưng nếu rollup bỏ `deviceId` và chỉ còn tổng theo `warehouseId`, sau khi raw hết hạn sẽ không thể truy vết thiết bị nào gây outlier.
+Storing `avg` per device can serve device-level dashboards. However, if a rollup drops `deviceId` and keeps only totals per `warehouseId`, once raw data expires you can no longer trace which device caused an outlier.
 
-Chọn aggregation dimensions theo yêu cầu tương lai:
-- Dashboard tổng toàn hub: giữ states tổng theo hub có chi phí thấp.
-- Điều tra sensor: cần tầng chi tiết theo device trong khoảng thời gian được phép.
-- Truy vấn theo status/type: cần lưu labels được filter hoặc giữ nguồn phù hợp.
-- Dữ liệu nhạy cảm: rollup có thể vẫn là dữ liệu cá nhân, không mặc định miễn yêu cầu xóa.
+Choose aggregation dimensions based on future needs:
+- Hub-wide overview dashboards: keeping aggregated states per hub is low-cost.
+- Sensor investigation: requires device-level granularity for the permitted window.
+- Filtering by status/type: must preserve filtered labels or retain an appropriate source.
+- Sensitive data: rollups may still constitute personal data and are not automatically exempt from deletion requests.
 
-### 7.3. Rollup 1 giờ từ 1 phút hay từ raw?
+### 7.3. Build 1-Hour Rollups from 1-Minute Rollups or from Raw?
 
-Tạo tầng 1 giờ từ 1 phút có thể rẻ hơn raw nếu lưu **các trạng thái ghép được** và đầu vào đã đủ hoàn chỉnh. Khi một cửa sổ phút được sửa sau khi giờ đã computed, phải **propagate correction** hoặc recompute giờ và ngày liên quan.
+Building the 1-hour tier from 1-minute rollups can be cheaper than reading raw if **mergeable states** are stored and inputs are sufficiently complete. When a minute window is corrected after the hour has already been computed, you must **propagate the correction** or recompute affected hours and days.
 
-Nếu chỉ giữ average 1 phút mà không có count, không thể ghép average giờ đúng cho những phút có tần suất mẫu khác nhau. Chính sách phân tầng phải gắn với **merge algebra**, không chỉ lịch chạy Cron.
+Keeping only 1-minute averages without counts makes it impossible to merge hourly averages accurately when minutes have varying sample frequencies. Tiering policies must align with **merge algebra**, not just cron schedules.
 
-## 8. Retention tier: chính sách xóa và khả năng truy vấn là hai trục riêng
+## 8. Retention Tiers: Deletion Policy and Queryability Are Separate Axes
 
-Một tier có thể được đặc trưng bởi:
-- `resolution`: một điểm nguyên gốc, 1m, 1h, 1d...
-- `retention`: bao lâu còn dữ liệu?
+A tier can be characterized by:
+- `resolution`: raw point, 1m, 1h, 1d...
+- `retention`: how long data remains?
 - `storage class`: hot SSD, warm/cold object storage, archive...
-- `freshness`: dữ liệu có cập nhật realtime hay chậm theo scheduled jobs?
-- `accuracy`: exact counts, approximate quantiles, downsample error?
-- `dimensions`: theo device, hub, tenant hay toàn hệ?
-- `query SLO`: độ trễ/throughput được chấp nhận.
-- `legal class`: dữ liệu có retention bắt buộc/hạn chế quyền không?
+- `freshness`: updated near real time or lagging behind scheduled jobs?
+- `accuracy`: exact counts, approximate quantiles, downsampling error?
+- `dimensions`: per device, hub, tenant, or system-wide?
+- `query SLO`: acceptable latency/throughput.
+- `legal class`: does data carry mandatory retention or access restrictions?
 
-Hai kho cùng giữ dữ liệu một năm nhưng khác resolution và query latency có thể phù hợp với hai use cases khác nhau.
+Two stores both keeping data for one year—but differing in resolution and query latency—may serve two different use cases.
 
-### 8.1. Ước lượng dung lượng một cách minh bạch
+### 8.1. Transparent Capacity Estimation
 
-Giả sử nhận **1.000 điểm/s**, mỗi record khoảng **100 bytes logical** (chưa tính indexes, replication, compression, metadata):
-- Một ngày nhận `86,4 triệu điểm.
-- Kích thước logical một ngày `8,64 GB.
-- 14 ngày raw `121 GB trước các overhead và nén.
+Suppose **1,000 points/s** are ingested, each roughly **100 logical bytes** (excluding indexes, replication, compression, metadata):
+- One day receives `86.4 million points`.
+- One day logical size is `8.64 GB`.
+- 14 days raw is `121 GB` before overheads and compression.
 
-Đây là phép ước lượng để so sánh, **không phải dung lượng disk chắc chắn**: storage engine có compression, replication, index amplification và các overhead khác. Với rollup mỗi 5 phút, số buckets còn phụ thuộc số chuỗi `tenant × device × metric`, không chỉ tổng raw points.
+This is a comparison estimate, **not guaranteed disk usage**: storage engines apply compression, replication, index amplification, and other overheads. With 5-minute rollups, bucket count also depends on the number of `tenant × device × metric` series, not just total raw points.
 
-Nếu có **100.000 distinct series**, mỗi series lưu 288 buckets/ngày ở 5 phút, vẫn tạo `28,8 triệu rollup records/ngày trước khi tính compression. Chỉ giảm sampling rate mà giữ cardinality cực lớn có thể chưa tiết kiệm như dự kiến.
+With **100,000 distinct series**, each storing 288 buckets/day at 5 minutes, that still produces `28.8 million rollup records/day` before compression. Lowering sampling rates while retaining huge cardinality may save less than expected.
 
-### 8.2. Retention phải tính theo dữ liệu và pháp lý
+### 8.2. Retention Must Account for Data Semantics and Legal Rules
 
-- Chính sách retention theo event time hay ingestion time? Có backfill làm timestamp đã quá hạn không?
-- TTL engine có xóa chính xác tại thời điểm hết hạn hay chạy theo batch/compaction?
-- Archive có giữ dữ liệu khi yêu cầu xóa cá nhân không?
-- Backup có thời hạn riêng và quyền restore riêng?
-- Có legal hold/điều tra bắt buộc giữ raw cụ thể?
-- Nếu xóa theo tenant/user, aggregate đã tính từ dữ liệu cũ có phải được recompute không?
+- Is retention evaluated by event time or ingestion time? Can backfills arrive with already-expired timestamps?
+- Does the engine's TTL delete at the exact expiration instant or via batch/compaction?
+- Does the archive retain data when personal erasure requests occur?
+- Do backups have their own retention periods and restore permissions?
+- Are there legal holds/investigations requiring specific raw data to be kept?
+- When deleting by tenant/user, must precomputed aggregates built from old data be recomputed?
 
-Không mô tả “TTL=14d” như cam kết bytes biến mất chính xác sau 14 ngày trên mọi storage engine. Cần kiểm tra behavior sản phẩm, replication, backup và quy định xóa.
+Do not describe `TTL=14d` as a guarantee that bytes vanish after exactly 14 days on every storage engine. Check product behavior, replication, backups, and erasure requirements.
 
 
-## 9. Truy vấn một khoảng thời gian phải giữ cùng semantics ở mọi tier
+## 9. Time-Range Queries Must Preserve Semantics Across Tiers
 
-Một API người dùng gửi:
+A user API sends:
 
 ```text
 GET /metrics/temperature
@@ -449,52 +449,52 @@ GET /metrics/temperature
   &aggregation=AVG
 ```
 
-Trước khi chạy query, Java service phải quyết định:
+Before running the query, the Java service must decide:
 
-1. Đây là **sample mean** hay **time-weighted mean**?
-2. `step=1h` nghĩa là fixed 3.600 giây UTC hay một giờ lịch địa phương?
-3. Người dùng yêu cầu chuỗi tại **device** hay tổng hợp qua **hub**?
-4. Với cửa sổ chưa hoàn tất, có trả `preliminary` hay chỉ `final`?
-5. Cần **thêm missing buckets** trên biểu đồ hay bỏ chúng?
-6. Toàn bộ thời gian yêu cầu có được bao phủ bởi tầng rollup phù hợp?
-7. Nếu raw đã bị xóa và rollup chỉ có p95 xấp xỉ, API có công bố accuracy không?
+1. Is this a **sample mean** or a **time-weighted mean**?
+2. Does `step=1h` mean a fixed 3,600 UTC seconds or a local calendar hour?
+3. Did the user request a **device** series or an aggregation across a **hub**?
+4. For incomplete windows, should `preliminary` be returned or only `final`?
+5. Should **missing buckets** be filled on the chart or omitted?
+6. Is the entire requested range covered by an appropriate rollup tier?
+7. If raw was purged and rollups only hold approximate p95, does the API disclose accuracy?
 
-Một query planner không nên mặc định đọc raw cho tất cả request, cũng không nên chọn tier thô chỉ vì khoảng thời gian dài. Cần so **độ phân giải yêu cầu, retention, coverage, completeness và operation support**.
+A query planner should neither default to reading raw for every request nor pick a coarse tier merely because the range is long. Compare **requested resolution, retention, coverage, completeness, and operation support**.
 
-### 9.1. Bảng định tuyến ví dụ
+### 9.1. Illustrative Routing Table
 
-Giả định hệ thống có các tầng ở phần 7 và các rollup bao phủ thời gian gần hiện tại theo pipeline đã kiểm chứng:
+Assuming the system has the tiers from Section 7 and rollups covering recent time via verified pipelines:
 
-| Khoảng yêu cầu | `step` người dùng | Đường đọc ưu tiên |
+| Requested Range | User `step` | Preferred Read Path |
 | --- | --- | --- |
-| 30 phút gần đây | 5 giây | Raw nếu dữ liệu có độ phân giải phù hợp |
-| 24 giờ | 5 phút | Raw/1 phút merge lên 5 phút |
-| 30 ngày | 1 giờ | Rollup 1 giờ |
-| 180 ngày | 1 ngày | Rollup 1 ngày |
-| 4 năm | 1 ngày | Rollup 1 ngày, nếu còn đủ retention |
-| 1 năm | 1 phút | **Không thể đáp ứng từ tầng 1 phút nếu đã hết retention**; yêu cầu bước lớn hơn hoặc lấy archive |
-| 90 ngày | p99 theo giờ | Chỉ đáp ứng nếu có mergeable histogram/sketch cho p99; nếu không phải báo không hỗ trợ |
+| Last 30 minutes | 5 seconds | Raw if data has matching resolution |
+| 24 hours | 5 minutes | Raw / 1-minute merged to 5-minute |
+| 30 days | 1 hour | 1-hour rollup |
+| 180 days | 1 day | 1-day rollup |
+| 4 years | 1 day | 1-day rollup, if retention suffices |
+| 1 year | 1 minute | **Cannot be served from 1-minute tier if expired**; require coarser step or fetch archive |
+| 90 days | hourly p99 | Served only if mergeable histogram/sketch exists for p99; otherwise report unsupported |
 
-Đối với cửa sổ rất gần hiện tại, rollup 1 giờ có thể **chưa hoàn tất** mặc dù tier về lý thuyết có dữ liệu. Cần ghép đoạn raw cuối hoặc trả `partial=true`, tránh đánh dấu cả một điểm chưa đủ dữ liệu như final.
+For very recent windows, the 1-hour rollup may still be **incomplete** even though the tier theoretically covers the timeframe. Either stitch the trailing raw segment or return `partial=true`, avoiding marking an incomplete point as final.
 
-### 9.2. Ghép nhiều tiers không được trùng biên
+### 9.2. Stitching Multiple Tiers Without Overlapping Boundaries
 
-Giả sử truy vấn hai ngày, nhưng raw chỉ giữ 14 ngày còn rollup 1 giờ dùng cho dữ liệu cũ. Khi ghép:
-- Chia `[from, to)` thành những khoảng **không chồng lấn**.
-- Chọn cùng định nghĩa window và dimensions.
-- Tránh cộng raw + rollup cho cùng bucket.
-- Bảo đảm kết quả tại boundary đã được chuẩn hóa sang cùng resolution.
-- Nếu rollup chưa completed ở biên chuyển tầng, **không xóa raw coverage trước**.
+Suppose a query spans 20 days, while raw is kept for 14 days and 1-hour rollups serve older data. When stitching:
+- Split `[from, to)` into **non-overlapping** intervals.
+- Use identical window definitions and dimensions.
+- Avoid summing raw + rollup for the same bucket.
+- Ensure boundary results are normalized to the same resolution.
+- If the rollup is not yet completed at the tier transition boundary, **do not expire raw coverage prematurely**.
 
-Một chiến lược đơn giản là chọn **một tier bao phủ toàn bộ request** với resolution đủ mịn; khi cần tối ưu nóng/lạnh, mới ghép nhiều tiers có kiểm soát. Nếu một tier không thể đáp ứng query, phải trả lỗi rõ hoặc giảm độ chi tiết theo chính sách, không tự tô dữ liệu giả.
+A simpler strategy picks **a single tier covering the entire request** at fine enough resolution; only stitch across tiers in a controlled manner when hot/cold optimization is required. If no tier can satisfy the query, return an explicit error or step down granularity per policy—never fabricate data.
 
-## 10. MongoDB: nhóm thời gian bằng `$dateTrunc` và `$group`
+## 10. MongoDB: Grouping Time with `$dateTrunc` and `$group`
 
-MongoDB có **time series collections** để tối ưu lưu trữ nhiều measurements, cùng aggregation pipeline có `$dateTrunc` (từ MongoDB 5.0) và `$setWindowFields`. Một time-series collection **không tự tạo rollup theo 5 phút**; internal storage buckets phục vụ tổ chức/nén dữ liệu, khác với business windows.
+MongoDB offers **time series collections** to optimize storing high volumes of measurements, along with aggregation pipeline stages like `$dateTrunc` (since MongoDB 5.0) and `$setWindowFields`. A time-series collection **does not automatically create 5-minute business rollups**; internal storage buckets serve storage/compression, distinct from business windows.
 
-### 10.1. Tạo collection time series và retention raw
+### 10.1. Creating a Time-Series Collection and Raw Retention
 
-Ví dụ trong `mongosh` (xác minh MongoDB release và cấu hình trước khi dùng):
+Example in `mongosh` (verify MongoDB release and configuration before use):
 
 ```javascript
 db.createCollection("measurements_raw", {
@@ -508,7 +508,7 @@ db.createCollection("measurements_raw", {
 });
 ```
 
-Ví dụ measurement theo schema này:
+Example measurement matching this schema:
 
 ```javascript
 db.measurements_raw.insertOne({
@@ -525,9 +525,9 @@ db.measurements_raw.insertOne({
 });
 ```
 
-`granularity: "seconds"` trong time-series collection là **gợi ý internal bucketing** của MongoDB, không là phép lưu một business aggregate mỗi giây. `expireAfterSeconds` dùng để xóa những bucket đã hết hạn theo background process; không bảo đảm từng document biến mất chính xác tại giây hết TTL. Cần giữ rollup riêng nếu muốn dữ liệu summary sống dài hơn.
+`granularity: "seconds"` in a time-series collection is an **internal bucketing hint** for MongoDB, not an instruction to store one business aggregate per second. `expireAfterSeconds` deletes expired buckets via a background process; it does not guarantee individual documents vanish at the exact second TTL expires. Maintain separate rollups if summary data must outlive raw data.
 
-### 10.2. Aggregate raw thành bucket 5 phút
+### 10.2. Aggregating Raw Data into 5-Minute Buckets
 
 ```javascript
 db.measurements_raw.aggregate([
@@ -580,35 +580,35 @@ db.measurements_raw.aggregate([
 ]);
 ```
 
-Ở đây `$group` tạo **một record cho mỗi bucket 5 phút** và `$dateTrunc` làm tròn event timestamp xuống đầu bucket. `$setWindowFields` dùng để tính **rolling/running** statistics trên các documents sau khi partition/sort, **không tự thay thế** tumbling `$group`. Phải xác minh index theo `meta` và time range, kích thước collection và explain plan; `$group` trên raw rất rộng vẫn có thể tốn tài nguyên.
+Here `$group` produces **one record per 5-minute bucket**, and `$dateTrunc` floors event timestamps to the bucket start. `$setWindowFields` computes **rolling/running** statistics across documents after partitioning/sorting and **does not automatically replace** a tumbling `$group`. Verify indexes on `meta` and time range, collection size, and explain plans; broad `$group` operations over raw data can still consume heavy resources.
 
-### 10.3. Lưu rollup và chạy lại an toàn
+### 10.3. Storing Rollups and Rerunning Safely
 
-Một job muốn materialize kết quả có thể ghi vào collection `temperature_rollup_5m` với khóa duy nhất theo:
-- Tenant + device + metric + bucketStart + resolution + schema version.
-- Dữ liệu `sampleCount/sum/min/max`, coverage và revision.
+A job materializing results can write to a `temperature_rollup_5m` collection with a unique key on:
+- Tenant + device + metric + `bucketStart` + resolution + schema version.
+- Fields for `sampleCount/sum/min/max`, coverage, and revision.
 
-Đối với window nhỏ, cách an toàn là **recompute từ raw rồi `replace/upsert` theo bucket key**, thay vì mỗi lần replay lại `$inc` vào bucket đã tồn tại. `$merge` aggregation (nếu được hỗ trợ) có thể giúp lưu kết quả, nhưng phải thiết kế chính xác `on` fields/index và semantics khi có correction; không có một lệnh pipeline tự bảo đảm end-to-end exactly once xuyên raw/source.
+For small windows, a safe pattern is to **recompute from raw and `replace/upsert` by bucket key**, rather than using `$inc` against existing buckets on every replay. `$merge` aggregation (where supported) can persist outputs, but `on` fields/indexes and correction semantics must be designed precisely; no single pipeline command guarantees end-to-end exactly-once across raw/sources.
 
-### 10.4. Giới hạn MongoDB time series
+### 10.4. MongoDB Time-Series Limitations
 
-- Không có guarantee tất cả late data sẽ được nhận sau retention.
-- Có thể cần xử lý manual backfill khi raw đã xóa.
-- Internal time-series bucket không phải một rollup`1m`.
-- TTL không thay retention guard của pipeline.
-- Cần kiểm tra phiên bản server cho `$dateTrunc`, `$setWindowFields`, TTL và options của time-series collection.
-- Với truy vấn vài tỷ điểm hoặc nhiều dimensions, so sánh chi phí với TSDB/analytical store chuyên dụng thay vì giả định MongoDB phải gánh mọi dashboard.
+- No guarantee that all late data arrives before retention expires.
+- Manual backfill handling may be needed after raw data is purged.
+- Internal time-series buckets are not a `1m` business rollup.
+- TTL does not replace pipeline retention guards.
+- Verify server version support for `$dateTrunc`, `$setWindowFields`, TTL, and time-series collection options.
+- For queries over billions of points or many dimensions, compare costs against a dedicated TSDB/analytical store rather than assuming MongoDB should carry all dashboards.
 
-## 11. OpenSearch: `date_histogram` theo fixed/calendar interval
+## 11. OpenSearch: `date_histogram` with Fixed/Calendar Intervals
 
-OpenSearch thường được dùng cho log search, observability và time-based aggregations. `date_histogram` gom documents thành buckets theo một trường thời gian, với hai lựa chọn quan trọng:
+OpenSearch is widely used for log search, observability, and time-based aggregations. `date_histogram` groups documents into buckets over a date field, with two key options:
 
-- `fixed_interval`: số giây/phút/giờ cố định, ví dụ `5m` hoặc `1h`.
-- `calendar_interval`: theo ngày/tháng/năm lịch, có timezone và DST.
+- `fixed_interval`: fixed seconds/minutes/hours, e.g., `5m` or `1h`.
+- `calendar_interval`: calendar days/months/years, timezone- and DST-aware.
 
-### 11.1. Truy vấn nhiệt độ trong 1 giờ theo 5 phút
+### 11.1. Querying Temperature Over 1 Hour in 5-Minute Intervals
 
-Giả định index có `eventTime` kiểu date, `tenantId`/`deviceId`/`metric` kiểu keyword và `value` numeric:
+Assuming the index maps `eventTime` as `date`, `tenantId`/`deviceId`/`metric` as `keyword`, and `value` as numeric:
 
 ```http
 POST sensor-events/_search
@@ -655,13 +655,13 @@ Content-Type: application/json
 }
 ```
 
-`size: 0` không trả search hits, chỉ lấy aggregation result. `min_doc_count:0` và `extended_bounds` giúp lấp buckets trống trong phạm vi mong muốn; **`extended_bounds` không phải filter dữ liệu**. Cần `range` query để giới hạn những documents được quét. `hard_bounds` cũng có thể giới hạn buckets theo cách riêng khi cần.
+`size: 0` omits search hits and returns only aggregation results. `min_doc_count:0` and `extended_bounds` pad empty buckets across the target span; **`extended_bounds` does not filter data**. A `range` query is required to restrict scanned documents. `hard_bounds` can also restrict buckets where needed.
 
-Kiểm tra mapping: nếu `tenantId` là text được phân tích mà không có keyword field, `term` như trên có thể không đúng ý. Truy vấn và mapping phải cùng schema; nếu dùng `tenantId.keyword`, thay field cho phù hợp. Đồng thời có giới hạn số buckets của query; không yêu cầu vài trăm nghìn windows trong một response.
+Check mappings: if `tenantId` is analyzed `text` without a `keyword` field, `term` queries like above may not behave as intended. Queries and mappings must align; if using `tenantId.keyword`, update the field accordingly. Also respect query bucket limits; do not request hundreds of thousands of windows in a single response.
 
-### 11.2. Calendar day khác fixed 24 giờ
+### 11.2. Calendar Day Differs from Fixed 24 Hours
 
-Ví dụ báo cáo theo ngày ở một khu vực có DST:
+Example daily report in a DST region:
 
 ```json
 {
@@ -673,19 +673,19 @@ Ví dụ báo cáo theo ngày ở một khu vực có DST:
 }
 ```
 
-Một calendar day có thể dài 23/25 giờ; không thay bằng `fixed_interval:"24h"` khi yêu cầu là “ngày địa phương”. Cần công bố timezone trong API và giữ quy tắc này trong rollup metadata.
+A calendar day can last 23 or 25 hours; never substitute `fixed_interval:"24h"` when the requirement is "local day". Expose the timezone in the API and store this rule in rollup metadata.
 
-### 11.3. Index lifecycle không phải rollup tự động
+### 11.3. Index Lifecycle Is Not Automatic Rollup
 
-OpenSearch Index State Management (ISM) có thể `rollover`, thay trạng thái, snapshot hoặc xóa index theo tuổi/kích thước/số documents. Những thao tác lifecycle này **không tự chuyển raw logs thành bản ghi tổng hợp theo giờ**. Muốn giữ rollups lâu hơn raw, phải có pipeline/job tạo index summary riêng và chính sách retention tương ứng.
+OpenSearch Index State Management (ISM) can `rollover`, transition states, snapshot, or delete indexes by age/size/document count. These lifecycle actions **do not automatically transform raw logs into hourly summary records**. To retain rollups longer than raw logs, run a pipeline/job writing a separate summary index with its own retention policy.
 
-Một index xóa rồi chỉ còn rollup không thể tái tạo exact raw events; nếu cần forensic search, phải giữ archive với retention pháp lý phù hợp.
+Once an index is deleted leaving only rollups, exact raw events cannot be reconstructed; if forensic search is needed, retain archives under appropriate legal retention.
 
-## 12. Prometheus: cửa sổ cho metrics và recording rules
+## 12. Prometheus: Metric Windows and Recording Rules
 
-Prometheus phục vụ time-series metrics, đặc biệt counters, gauges và histograms. PromQL có các hàm window như `rate()`, `increase()`, `avg_over_time()`, cùng **recording rules** để precompute truy vấn thường dùng.
+Prometheus serves time-series metrics—especially counters, gauges, and histograms. PromQL offers window functions like `rate()`, `increase()`, `avg_over_time()`, plus **recording rules** to precompute frequent queries.
 
-### 12.1. Tính request rate và lưu chuỗi đã tổng hợp
+### 12.1. Computing Request Rate and Storing Pre-Aggregated Series
 
 ```promql
 sum by (service) (
@@ -693,9 +693,9 @@ sum by (service) (
 )
 ```
 
-`rate` tính tốc độ tăng mỗi giây của counter trên khoảng 5 phút, có xử lý reset theo semantics Prometheus. **Đặt `rate` trước `sum`** để phát hiện reset của từng series trước khi gộp. Một `sum(counter)` trước rồi mới `rate` có thể tạo kết quả sai khi một process reset.
+`rate` computes per-second counter growth over a 5-minute interval, handling resets per Prometheus semantics. **Place `rate` before `sum`** so resets are detected per series before aggregating. Running `sum(counter)` first and then `rate` can produce wrong results when individual processes reset.
 
-Recording rule mẫu:
+Sample recording rule:
 
 ```yaml
 groups:
@@ -709,11 +709,11 @@ groups:
           )
 ```
 
-Đây là một **chuỗi precomputed sampled mỗi phút** theo thời điểm rule evaluation, không phải phép tumbling `sum(count)` trên 5 phút **không chồng lấn**. Nếu muốn report counts theo những buckets cố định, phải thiết kế conversion/time alignment và sampling thật sự phù hợp.
+This creates a **precomputed series sampled every minute** at rule evaluation time, not a **non-overlapping** 5-minute tumbling `sum(count)`. If you need counts over fixed buckets, design appropriate conversion, time alignment, and sampling.
 
-### 12.2. Histogram percentile phải hợp nhất buckets
+### 12.2. Histogram Percentiles Must Merge Buckets
 
-Với classic histogram `http_request_duration_seconds_bucket`:
+With a classic histogram `http_request_duration_seconds_bucket`:
 
 ```promql
 histogram_quantile(
@@ -724,19 +724,19 @@ histogram_quantile(
 )
 ```
 
-`le` là giới hạn bucket của histogram cổ điển; cần giữ nó trong phép `sum by` trước khi tính percentile. Với **native histograms**, cú pháp khác (không cần `le` cho classic buckets). Không lấy p95 của mỗi pod rồi `avg` hoặc `sum` để gọi là p95 của cả service.
+`le` is the classic histogram bucket upper bound; preserve it in `sum by` before computing the quantile. With **native histograms**, the syntax differs (no `le` needed for classic buckets). Never take per-pod p95 values and `avg` or `sum` them as a service-wide p95.
 
-Một Prometheus Summary xuất trực tiếp client-side quantile không thể gộp quantiles từ các instances một cách chính xác chỉ bằng phép cộng. Nếu cần aggregate global percentile, chọn histogram/mergeable representation.
+A Prometheus `Summary` exporting client-side quantiles directly cannot have quantiles accurately aggregated across instances by addition. When global percentiles are needed, choose histograms or a mergeable representation.
 
-### 12.3. Retention và khả năng hỏi dữ liệu cũ
+### 12.3. Retention and Querying Older Data
 
-Recording rule cải thiện chi phí query cho dashboard, nhưng **không mặc nhiên giữ kết quả ghi nhận lâu hơn raw** nếu tất cả series vẫn trong cùng một Prometheus TSDB với cùng retention. Muốn multi-resolution retention trong thời gian dài có thể cần remote storage/TSDB/downsampling architecture và policy riêng; khả năng downsampling phụ thuộc sản phẩm triển khai, không có API chuẩn giống nhau ở mọi backend hỗ trợ PromQL.
+Recording rules reduce dashboard query cost, but **do not automatically keep recorded results longer than raw data** if all series remain in the same Prometheus TSDB with the same retention. Long-term multi-resolution retention may require remote storage/TSDB/downsampling architectures and separate policies; downsampling capabilities depend on the deployed backend, with no universal standard across all PromQL-compatible engines.
 
-## 13. InfluxDB: bucket retention và tác vụ downsampling
+## 13. InfluxDB: Bucket Retention and Downsampling Tasks
 
-InfluxDB cung cấp các sản phẩm/đời phiên bản khác nhau. Đặc biệt, cú pháp **Flux tasks/aggregateWindow** thường gặp trong **InfluxDB 2.x** và một số triển khai cũ, trong khi InfluxDB 3.x có mô hình SQL/InfluxQL, feature/tasks/retention khác. Không sao chép cấu hình của 2.x vào 3.x rồi khẳng định engine tự hiểu.
+InfluxDB spans distinct products and release generations. Notably, **Flux tasks/aggregateWindow** syntax is common in **InfluxDB 2.x** and some earlier deployments, whereas InfluxDB 3.x features a different SQL/InfluxQL model, task support, and retention architecture. Do not copy 2.x configurations into 3.x expecting the engine to interpret them identically.
 
-### 13.1. Ví dụ truy vấn Flux 2.x theo cửa sổ 5 phút
+### 13.1. Example InfluxDB 2.x Flux Query with 5-Minute Windows
 
 ```flux
 from(bucket: "sensors_raw")
@@ -756,27 +756,27 @@ from(bucket: "sensors_raw")
   )
 ```
 
-Flux `aggregateWindow()` gom dữ liệu theo intervals và `mean` tính average. Nhưng **nếu job chỉ lưu mean** mà không giữ count/sum/aggregate states, các tầng sau không thể merge weighted mean chính xác. Ví dụ phù hợp để xem dashboard 5 phút, **chưa đủ** làm thiết kế một chuỗi rollup 5m → 1h → 1d có thể ghép chính xác.
+Flux `aggregateWindow()` groups data into intervals and `mean` calculates the average. However, **if a job stores only `mean`** without preserving count/sum/aggregate states, higher tiers cannot merge weighted means accurately. The example suits viewing a 5-minute dashboard, **not** building an accurately mergeable `5m → 1h → 1d` rollup chain.
 
-### 13.2. Task và retention là hai cấu hình độc lập
+### 13.2. Tasks and Retention Are Independent Configurations
 
-Một thiết kế InfluxDB 2.x có thể gồm:
-- `sensors_raw` bucket TTL/retention 14 ngày.
-- `sensors_5m` bucket retention 90 ngày.
-- Task chạy theo lịch để đọc raw, `aggregateWindow`, ghi summary vào bucket thứ hai.
-- Backfill/recompute jobs cho late measurements và corrections.
+An InfluxDB 2.x setup might include:
+- `sensors_raw` bucket with 14-day TTL/retention.
+- `sensors_5m` bucket with 90-day retention.
+- A scheduled task reading raw, calling `aggregateWindow`, and writing summaries to the second bucket.
+- Backfill/recompute jobs for late measurements and corrections.
 
-Tuy nhiên task thực thi trễ, lỗi hoặc thiếu dữ liệu nguồn có thể làm thiếu windows. Phải theo dõi task run status, last successful window, source watermark, output coverage và retry. Không cấu hình raw retention ngắn hơn thời gian tồi nhất mà rollup có thể cần để recovery.
+However, delayed/failed tasks or missing source data can leave missing windows. Monitor task run status, last successful window, source watermark, output coverage, and retries. Never set raw retention shorter than the worst-case recovery time a rollup might need.
 
-Nếu dùng InfluxDB 3.x, xem đúng docs về SQL, retention/database policy và cách scheduled processing được cung cấp bởi sản phẩm/edition ấy. **Tên InfluxDB không đủ để khẳng định có cùng Flux/task API.**
+If using InfluxDB 3.x, check its exact documentation for SQL, retention/database policies, and how scheduled processing is provided in that product/edition. **The name "InfluxDB" alone does not guarantee Flux/task API parity.**
 
-## 14. ClickHouse và columnar analytics: lưu aggregate states để merge
+## 14. ClickHouse and Columnar Analytics: Storing Aggregate States to Merge
 
-ClickHouse thường dùng columnar storage và materialized views cho các phép phân tích dữ liệu lớn. Một thiết kế có thể lưu intermediate aggregate states bằng `AggregatingMergeTree`, với các hàm như `avgState`/`avgMerge`, `quantilesState`/`quantilesMerge` theo phiên bản và kiểu function.
+ClickHouse uses columnar storage and materialized views for large-scale analytics. A design can store intermediate aggregate states using `AggregatingMergeTree` with functions like `avgState`/`avgMerge` and `quantilesState`/`quantilesMerge` depending on version and function type.
 
-### 14.1. Vì sao lưu state thay vì average đã chốt?
+### 14.1. Why Store State Instead of Finalized Averages?
 
-Giả sử dữ liệu raw có `durationMs`:
+Suppose raw data contains `duration_ms`:
 
 ```sql
 SELECT
@@ -788,12 +788,12 @@ GROUP BY bucket, service
 ORDER BY bucket, service;
 ```
 
-Đây là một aggregation query trực tiếp (giả định schema/timestamp types hợp lệ), nhưng nếu muốn materialize minute states để tiếp tục ghép sang hourly, nên lưu **aggregate state** thay vì mỗi `avg_latency`.
+This is a direct aggregation query (assuming valid schema/timestamp types), but if you want to materialize 5-minute states for later merging into hourly rollups, store **aggregate state** instead of bare `avg_latency`.
 
-Ví dụ logic chuyên dụng:
+Specialized logic example:
 
 ```sql
--- Nội dung minh họa cho một materialized view.
+-- Illustrative content for a materialized view.
 SELECT
   toStartOfFiveMinutes(event_time) AS bucket,
   service,
@@ -803,38 +803,38 @@ FROM api_events
 GROUP BY bucket, service;
 ```
 
-Trong triển khai thật, cần bảng đích có `AggregateFunction(...)` types tương ứng, engine `AggregatingMergeTree` và view `TO target` được cấu hình đúng. Truy vấn từ bảng state dùng hàm merge tương ứng như `avgMerge(...)`, chứ không coi state binary là float. Những chi tiết tên hàm/loại state phụ thuộc ClickHouse release.
+In real deployments, you need a target table with corresponding `AggregateFunction(...)` column types, an `AggregatingMergeTree` engine, and a properly configured `TO target` view. Queries against the state table use matching merge functions like `avgMerge(...)`, rather than treating binary state as a float. Exact function names and state types depend on the ClickHouse release.
 
-### 14.2. Materialized view không tự xử lý mọi correction
+### 14.2. Materialized Views Do Not Automatically Handle All Corrections
 
-Một materialized view tính tăng dần trên **INSERT** có thể không tự đảo các đóng góp cũ khi một raw event bị sửa/xóa, đặc biệt khi nguồn có mutation hoặc late correction. Cần cơ chế recompute/replacement partition/window, version hoặc state bù phù hợp; không hứa late updates được tự sửa chỉ vì view tự tính trên insert.
+An incremental materialized view triggered on **INSERT** may not automatically reverse old contributions when a raw event is modified or deleted, especially under source mutations or late corrections. You need partition/window recomputation/replacement, versioning, or compensating state; never promise late updates fix themselves simply because a view updates on insert.
 
-### 14.3. Khi nên chọn columnar store
+### 14.3. When to Choose a Columnar Store
 
-- Truy vấn nhiều dimensions, phân tích lượng dữ liệu lớn và group-by phức tạp.
-- Nhiều rollups/query được precompute.
-- Cần compression/scan hiệu quả cho báo cáo.
-- Chấp nhận chi phí vận hành và eventual visibility của materialized view tùy giải pháp.
+- Multi-dimensional queries analyzing huge datasets with complex group-bys.
+- Many precomputed rollups and analytical queries.
+- Efficient compression and scanning needed for reporting.
+- Operational cost and eventual visibility of materialized views are acceptable for the solution.
 
-Nếu chỉ cần `Get` gần realtime cho một đơn hàng hoặc một session key, MongoDB/Redis/Cassandra có thể phù hợp hơn. **Kho chuyên dụng bổ sung cho access pattern cụ thể**, không thay toàn bộ hệ thống.
+If you only need near-real-time `Get` by order or session key, MongoDB/Redis/Cassandra may be a better fit. **Specialized stores complement specific access patterns** rather than replacing the entire system.
 
 
-## 15. Java API tự chọn resolution theo yêu cầu, không chọn theo tên kho
+## 15. Java API Selects Resolution by Requirement, Not by Store Name
 
-Ứng dụng Java có thể đứng trước nhiều tầng backend. Một adapter nên bộc lộ cho domain các thuộc tính:
+A Java application may sit in front of multiple backend tiers. An adapter should expose domain attributes:
 
-- `requestedStep`: độ mịn đầu ra cần thiết.
-- `from/to`: khoảng thời gian nửa mở.
+- `requestedStep`: required output granularity.
+- `from/to`: half-open time range.
 - `aggregation`: SUM, COUNT, AVG, MIN, MAX, P95...
-- `dimensions`: tenant, device, hub, service và tập labels.
-- `finalOnly`: có chấp nhận cửa sổ chưa hoàn tất không?
-- `maxPoints`: giới hạn số điểm trả.
-- `coverage`: tier có dữ liệu thật sự cho toàn bộ phạm vi không?
-- `accuracy`: exact hoặc approximate, khả năng merge state tương ứng.
+- `dimensions`: tenant, device, hub, service, and label set.
+- `finalOnly`: whether incomplete windows are acceptable?
+- `maxPoints`: maximum returned points limit.
+- `coverage`: does the tier actually hold data for the entire range?
+- `accuracy`: exact or approximate, and corresponding state-merge capability.
 
-Không để controller quyết định trực tiếp một index như `sensor_raw_2026_11` hoặc một bucket storage như `metrics_1h` theo cách không có validation/retention policy.
+Do not let controllers pick an index like `sensor_raw_2026_11` or a storage bucket like `metrics_1h` directly without validation and retention policies.
 
-### 15.1. Mô hình yêu cầu/response
+### 15.1. Request/Response Model
 
 ```java
 import java.time.Duration;
@@ -874,11 +874,11 @@ record SeriesResponse(
 ) {}
 ```
 
-`SeriesPoint.value=null` có thể biểu thị **không có dữ liệu** nếu API được thiết kế cho gap; không dùng `0.0` để biểu thị missing mặc định. Với dữ liệu tiền tệ, dùng decimal/kiểu chính xác phù hợp thay vì `Double`; ví dụ là metric đo lường.
+`SeriesPoint.value=null` can represent **no data** when the API is designed for gaps; never use `0.0` as the default for missing data. For monetary data, use decimal/exact types rather than `Double`; the example covers sensor measurements.
 
-### 15.2. Bộ chọn tier với coverage check
+### 15.2. Tier Selector with Coverage Check
 
-Ví dụ Java 17 sau **không phụ thuộc SDK cụ thể**:
+The following Java 17 example **depends on no specific SDK**:
 
 ```java
 import java.time.Duration;
@@ -983,29 +983,29 @@ final class ResolutionPlanner {
 }
 ```
 
-**Đây là bộ chọn tier minh họa**, chưa phải query engine hoàn chỉnh:
+**This is an illustrative tier selector**, not a complete query engine:
 
-- `RAW.sourceGranularity=1ms` chỉ biểu diễn độ chính xác timestamp/storage đang giả định; **không hứa thiết bị phát mẫu mỗi millisecond**.
-- Retention `1825 days` là khoảng ngày kỹ thuật trong ví dụ, không là “năm lịch” khi có leap years.
-- `CoverageCatalog` phải theo dõi những windows đã materialize và finalized, không chỉ tính từ TTL.
-- Khi phép tổng hợp `P95` chỉ có states phù hợp ở một số tiers, `supports` phải từ chối tiers còn lại.
-- Giới hạn `MAX_POINTS` phải được đối chiếu với **số buckets thực tế sau alignment**; khi calendar timezone/DST hoặc start không thẳng bucket, cách tính chỉ theo `span/step` là mức chặn sơ bộ.
-- `Duration.between().toMillis()` có thể tràn với input cực đoan; ứng dụng production phải hạn chế time range trước phép tính.
-- Nếu không có tier bao phủ, API không được tự chọn tier thô hơn yêu cầu và giả vờ đã đạt resolution; phải trả lỗi hoặc hỏi user chọn coarse step hơn.
+- `RAW.sourceGranularity=1ms` merely expresses assumed timestamp/storage precision; **it does not promise devices emit samples every millisecond**.
+- Retention of `1825 days` is an engineering day count in the example, not "calendar years" when leap years occur.
+- `CoverageCatalog` must track materialized and finalized windows, not merely calculate from TTL.
+- When `P95` only has suitable state in certain tiers, `supports` must reject the remaining tiers.
+- `MAX_POINTS` must be checked against **actual bucket count after alignment**; with calendar timezones/DST or unaligned `start`, `span/step` is only a preliminary cap.
+- `Duration.between().toMillis()` can overflow on extreme inputs; production must bound time ranges before arithmetic.
+- If no tier covers the query, the API must not pick a coarser tier than requested and pretend the resolution was met; return an error or ask the user to choose a coarser step.
 
-### 15.3. Khi chọn một tier vẫn chưa đủ
+### 15.3. When Choosing One Tier Is Not Enough
 
-Giả sử tier hourly đã có 2 năm lịch sử, nhưng job hourly mới nhất chưa final. Một query tới “bây giờ” có thể:
-1. Trả chỉ những buckets `finalOnly`.
-2. Trả buckets cuối với `finalized=false` và watermark.
-3. Ghép hourly đã hoàn tất với raw/minutely cho đoạn mới nhất, **không trùng khoảng**.
-4. Nếu không thể bảo đảm coverage, trả partial/error theo contract.
+Suppose the hourly tier holds 2 years of history, but the most recent hourly job is not yet final. A query up to "now" can:
+1. Return only `finalOnly` buckets.
+2. Return the trailing bucket with `finalized=false` and its watermark.
+3. Stitch completed hourly buckets with raw/minutely data for the trailing segment, **with no overlapping range**.
+4. If coverage cannot be guaranteed, return partial/error per contract.
 
-Chọn lựa thuộc về **mức độ mới và tính đầy đủ**, không chỉ chi phí. Nếu UI biểu đồ cho phép partial, phải hiển thị trạng thái ấy; nếu báo cáo compliance yêu cầu final, không được trả preliminary âm thầm.
+The choice is about **freshness and completeness**, not just cost. If a UI chart accepts partial data, display that state; if a compliance report requires final data, never silently return preliminary numbers.
 
-## 16. Java merge rollup: dữ liệu nào phải giữ để ghép đúng?
+## 16. Java Rollup Merge: What Data Must Be Kept to Merge Correctly?
 
-Một state mẫu:
+An example state record:
 
 ```java
 import java.util.OptionalDouble;
@@ -1055,31 +1055,31 @@ record WindowStats(
 }
 ```
 
-Với các cửa sổ raw disjoint và cùng metric/unit/dimensions, có thể gọi `merge` để tạo state cho giờ/ngày; sau đó tính `average()` trên state đã ghép.
+For disjoint sub-windows sharing the same metric/unit/dimensions, you can call `merge` to produce hourly/daily state, then compute `average()` on the merged state.
 
-### 16.1. Những giả định bắt buộc
+### 16.1. Mandatory Assumptions
 
-- `count` chỉ đếm những measurements hợp lệ, đã deduplicate.
-- Các windows con phải **không chồng lấn** và nằm trong cùng window cha.
-- Khi dữ liệu đến trễ được thêm vào một bucket con, rollup cha cần được cập nhật/tính lại.
-- `Double` có sai số floating point; nếu tính tiền, số lượng chính xác hoặc SLA khắt khe, dùng biểu diễn phù hợp và kiểm tra overflow.
-- `min=+∞`, `max=-∞` là trạng thái nội bộ cho empty; không serialize chúng thành JSON để hiển thị cho client.
-- `sum` cũng có thể mất độ chính xác khi số samples rất lớn; có thể dùng thuật toán compensated summation hoặc numeric type chuyên dụng khi cần.
+- `count` counts only valid, deduplicated measurements.
+- Sub-windows must be **non-overlapping** and contained within the same parent window.
+- When late data is added to a child bucket, parent rollups must be updated/recomputed.
+- `Double` has floating-point rounding error; for money, exact counts, or strict SLAs, use an appropriate representation and check for overflow.
+- `min=+∞`, `max=-∞` are internal empty-state sentinels; never serialize them to JSON for clients.
+- `sum` can also lose precision over very large sample counts; use compensated summation or dedicated numeric types where needed.
 
-### 16.2. State cho weighted mean theo thời gian
+### 16.2. State for Time-Weighted Mean
 
-Nếu cần trung bình theo **thời gian cảm biến giữ một giá trị**, state phải lưu `weightedSum` và `weightSum` (ví dụ seconds covered) thay vì chỉ `sum/count`. Cần định nghĩa cách xử lý:
-- Missing samples/gap quá dài.
-- Sensor timestamp trùng.
-- Value thay đổi tại ranh giới window.
-- Giá trị cuối cửa sổ trước kéo dài sang cửa sổ mới?
-- Cộng thiết bị có tần suất sampling khác nhau như thế nào?
+If you need the mean over **the duration a sensor held a value**, state must store `weightedSum` and `weightSum` (e.g., seconds covered) rather than `sum/count`. Define how to handle:
+- Missing samples / overly long gaps.
+- Duplicate sensor timestamps.
+- Value changes at window boundaries.
+- Does the last value from the previous window carry into the new window?
+- How are devices with different sampling frequencies combined?
 
-Một “temperature average” có thể đúng theo sample mean nhưng sai khi diễn giải là nhiệt độ trung bình **trong suốt 24 giờ**. Tài liệu API nên gọi đúng tên đại lượng.
+A "temperature average" can be right as a sample mean yet wrong if interpreted as average temperature **over 24 hours**. API docs should name the exact quantity.
 
-### 16.3. Không lưu `avg` rồi tiếp tục `avg` ở tầng sau
+### 16.3. Never Store `avg` and Then Average It Again Downstream
 
-Chống lỗi bằng unit test:
+Prevent the bug with a unit test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1103,11 +1103,11 @@ class WindowStatsTest {
 }
 ```
 
-Đây là ví dụ JUnit 5 chỉ cho quy tắc toán học, không phải integration test của TSDB. Nó chứng minh `avg(avg(W1), avg(W2))` không tương đương `avg(raw)` khi sample counts khác nhau.
+This JUnit 5 example tests only the mathematical rule, not TSDB integration. It proves `avg(avg(W1), avg(W2))` does not equal `avg(raw)` when sample counts differ.
 
-## 17. Scheduling, lưu kết quả và xóa nguồn: thứ tự hoạt động an toàn
+## 17. Scheduling, Persisting Results, and Purging Sources: Safe Order of Operations
 
-Một rollup job nên có lifecycle rõ:
+A rollup job should follow a clear lifecycle:
 
 ```mermaid
 flowchart LR
@@ -1122,9 +1122,9 @@ flowchart LR
     R --> E[Expire raw only if safe]
 ```
 
-### 17.1. Khóa định danh một rollup
+### 17.1. Key Identifying a Rollup
 
-Một unique key logic có thể là:
+A logical unique key can be:
 
 ```text
 tenantId
@@ -1135,21 +1135,21 @@ tenantId
 + aggregateSchemaVersion
 ```
 
-Khi worker chạy lại cùng input, ghi **upsert/replace revision** theo khóa ấy. Không dùng `INSERT` không khóa rồi tạo hai buckets cho cùng interval. Với phép tổng hợp tăng dần (`$inc` hoặc cộng counter), cần input dedup và checkpoint atomically theo khả năng storage; một job crash/retry có thể cộng trùng.
+When a worker reruns on the same input, perform an **idempotent upsert/revision replace** by that key. Never issue unkeyed `INSERT`s that create two buckets for the same interval. For incremental aggregations (`$inc` or counter additions), input dedupe and atomic checkpointing per storage capabilities are required; otherwise crashes/retries double-add.
 
-### 17.2. Phân biệt computed, verified và published
+### 17.2. Distinguish Computed, Verified, and Published
 
-- **COMPUTED:** worker đã tính được state nhưng có thể chưa lưu bền.
-- **PERSISTED:** rollup đã được ghi nhưng chưa chắc có coverage đủ.
-- **VERIFIED:** đối soát được input/output, revision và watermark.
-- **PUBLISHED:** query API có thể dùng bản revision đó.
-- **CORRECTED:** late event/backfill đã thay output, phải làm mới cache và rollup cha.
+- **COMPUTED:** worker calculated the state, possibly not yet durably persisted.
+- **PERSISTED:** rollup was written, not necessarily with full coverage.
+- **VERIFIED:** inputs/outputs, revisions, and watermarks reconciled.
+- **PUBLISHED:** query API may serve this revision.
+- **CORRECTED:** late event/backfill changed output; caches and parent rollups must refresh.
 
-Có thể có một pointer/version manifest cho tập bucket đã hoàn tất, giúp query planner không dùng bản tạm. Nếu job fail giữa `PERSISTED` và `PUBLISHED`, retry chỉ cần tái xác minh/publish, không nhân đôi count.
+You can maintain a pointer/version manifest for completed buckets so the query planner avoids unverified drafts. If a job fails between `PERSISTED` and `PUBLISHED`, retries only re-verify and publish without doubling counts.
 
-### 17.3. Retention phải “đi sau” khả năng phục hồi
+### 17.3. Retention Must Trail Recoverability
 
-Một chính sách ví dụ:
+An example policy:
 
 ```text
 Raw retention: 14 days
@@ -1157,41 +1157,41 @@ Worst expected ingestion lag: 3 days
 Recompute/backfill grace: 4 days
 Rollup scheduler retry/recovery budget: 2 days
 
-Cần xác nhận tổng cửa sổ an toàn và cách xử lý quá hạn.
-Không chọn raw TTL = 1 day chỉ vì rollup thường chạy hàng giờ.
+Confirm total safety window and how expired events are handled.
+Never set raw TTL = 1 day simply because rollups normally run hourly.
 ```
 
-Không đơn giản cộng mọi số ở trên nếu các khoảng đã chồng nhau; cần phân tích timeline thực tế của **oldest late event**, **thời gian khôi phục job** và **chốt số liệu**. Khi cần khôi phục từ thời gian đã quá raw retention, cold archive hoặc nguồn sự kiện bền phải có trước.
+Do not naively sum all numbers above if intervals overlap; analyze the actual timeline of the **oldest late event**, **job recovery time**, and **data finalization**. When recovery is needed past raw retention, a cold archive or durable event source must already exist.
 
-### 17.4. Một lệnh TTL không đồng nghĩa xóa toàn bộ dữ liệu ở mọi nơi
+### 17.4. A TTL Setting Does Not Mean Immediate Global Deletion
 
-MongoDB time-series TTL được thực thi theo bucket/background. OpenSearch ISM có thể xóa cả index theo lifecycle. InfluxDB bucket retention và ClickHouse TTL/partition policies có behavior riêng. Backup/object archive, replicas và derived rollups có vòng đời khác.
+MongoDB time-series TTL runs per bucket in the background. OpenSearch ISM deletes entire indexes by lifecycle. InfluxDB bucket retention and ClickHouse TTL/partition policies have their own behaviors. Backups/object archives, replicas, and derived rollups have independent lifecycles.
 
-Một yêu cầu xóa cá nhân có thể đòi xử lý:
+A personal data erasure request may require handling:
 - Raw records.
-- Rollups còn phân biệt được cá nhân hoặc device.
-- Data warehouse/export/cold backup theo policy.
-- Cache, tìm kiếm, alerts, ML training data nếu áp dụng.
+- Rollups that still identify an individual or device.
+- Data warehouse/export/cold backups per policy.
+- Caches, search indexes, alerts, and ML training data where applicable.
 
-Không tự suy “đã xóa raw” nghĩa là mọi dấu vết cá nhân trong summary đã được xử lý.
+Never assume "raw was deleted" means all personal traces in summaries were handled.
 
-## 18. Dữ liệu đến trễ và chỉnh sửa: tránh chốt sai số liệu
+## 18. Late Data and Corrections: Avoiding Wrong Final Figures
 
-### 18.1. Late arrival vào bucket đã tồn tại
+### 18.1. Late Arrival into an Existing Bucket
 
-Ví dụ:
-- 10:05 job tính window `[10:00,10:05)` có count 100, sum 700.
-- 10:07 một điểm với eventTime 10:03 đến muộn, value 8.
-- Bản đúng sau cập nhật là count 101, sum 708.
+Example:
+- At 10:05 the job computes window `[10:00,10:05)` with count 100, sum 700.
+- At 10:07 a late point with `eventTime` 10:03 arrives, value 8.
+- Correct updated figures are count 101, sum 708.
 
-Có hai cách chính:
+Two main approaches:
 
-1. **Incremental state:** kiểm tra event ID chưa tính, sau đó cộng vào state với ranh giới giao dịch thích hợp.
-2. **Recompute:** đọc lại raw interval, dedup, tạo revision mới theo unique rollup key; thường dễ đối soát hơn khi window nhỏ.
+1. **Incremental state:** check that the event ID hasn't been counted, then add to state within appropriate transaction boundaries.
+2. **Recompute:** re-read the raw interval, dedupe, and write a new revision by unique rollup key; usually easier to reconcile for small windows.
 
-Cách (1) khó hơn nếu event cũ bị **sửa** (value 8 thành 6), cần trừ contribution cũ và thêm mới. Cách (2) cần raw data vẫn còn và có thể bị chi phí cao. Quyết định phải có **late-data policy** và giữ đủ nguồn cho correction.
+Approach (1) gets harder when an old event is **amended** (value 8 becomes 6), requiring subtracting the old contribution and adding the new one. Approach (2) requires raw data to still exist and can cost more. Choose a **late-data policy** and retain enough source data for corrections.
 
-### 18.2. Double counting khi pipeline chạy lại
+### 18.2. Double Counting on Pipeline Replay
 
 ```text
 Consumer handles event E1 -> increments 5m rollup.
@@ -1200,36 +1200,36 @@ Consumer replays E1 -> increments same rollup again.
 Result: count=2 for one event.
 ```
 
-Không thể giải quyết bằng việc “đọc event gần đây thì thường không trùng”. Cần:
-- Dedup theo stable eventId/sourceVersion, với retention đủ dài.
-- Transaction hoặc idempotent commit của aggregate + input receipt khi backend hỗ trợ.
-- Hoặc periodic recompute windows từ nguồn raw đã dedup.
-- Monitoring count discrepancy và repair job.
+You cannot solve this by assuming "recent events usually don't duplicate". You need:
+- Dedupe by stable `eventId/sourceVersion`, with sufficiently long retention.
+- Transactional or idempotent commits of aggregate + input receipt where the backend supports it.
+- Or periodic window recomputation from deduplicated raw sources.
+- Count discrepancy monitoring and repair jobs.
 
-### 18.3. Chỉnh sửa/tước quyền có thể kéo theo rollup cha
+### 18.3. Corrections/Revocations Can Cascade to Parent Rollups
 
-Khi một thiết bị báo dữ liệu sai rồi yêu cầu loại khỏi kết quả:
-- Xác định tất cả windows chứa event (tumbling 1m,1h,1d hoặc hopping).
-- Tính lại hoặc áp correction delta đúng.
-- Tăng `rollupVersion` và invalidate cache downstream.
-- Phát thông tin correction tới những materialized views khác.
-- Nếu raw đã xóa, phải xác định có thể recompute từ archive hay không; nếu không, báo giới hạn tính chính xác.
+When a device reports bad data and requests removal from results:
+- Identify all windows containing the event (tumbling 1m, 1h, 1d, or hopping).
+- Recompute or apply accurate correction deltas.
+- Increment `rollupVersion` and invalidate downstream caches.
+- Propagate correction notices to other materialized views.
+- If raw has already been purged, check whether recomputation from archive is possible; if not, report accuracy limitations.
 
-Một rollup p95 được lưu dưới dạng percentile scalar không dễ “trừ” một sample đã sai. Mergeable sketches cũng không nhất thiết hỗ trợ **deletion**. Có thể phải rebuild từ nguồn.
+A p95 rollup stored as a bare percentile scalar cannot easily "subtract" a bad sample. Mergeable sketches do not always support **deletion** either. Rebuilding from source may be necessary.
 
-## 19. Điểm trống, số 0 và nội suy: quyết định ý nghĩa trước khi vẽ
+## 19. Gaps, Zeros, and Interpolation: Define Meaning Before Plotting
 
-Một chuỗi không có điểm ở bucket 09:10 có thể biểu thị:
-- Sensor mất kết nối.
-- Không có sự kiện (đúng là 0 events).
-- Chưa nhận dữ liệu do pipeline trễ.
-- Dữ liệu có nhưng bị loại vì quality flag.
-- Truy vấn sai dimension/index.
-- Raw đã hết retention và rollup không tồn tại.
+A series missing a point in bucket 09:10 may signify:
+- Sensor disconnected.
+- No events occurred (genuinely 0 events).
+- Data not yet received due to pipeline lag.
+- Data existed but was excluded by a quality flag.
+- Wrong dimension/index queried.
+- Raw passed retention and no rollup exists.
 
-Những trường hợp này không thể quy về **giá trị 0** một cách mặc định.
+These cases cannot all collapse to **0** by default.
 
-### 19.1. Gợi ý biểu diễn API
+### 19.1. Suggested API Representation
 
 ```json
 {
@@ -1242,169 +1242,169 @@ Những trường hợp này không thể quy về **giá trị 0** một cách 
 }
 ```
 
-`value=null` mô tả chưa có sample hợp lệ, còn `state` tách `MISSING`, `PENDING` và `UNAVAILABLE`. Với **event count** trong interval đã xác nhận đầy đủ, số 0 có thể đúng; với nhiệt độ của sensor offline, thay giá trị không đo được bằng 0°C là sai.
+`value=null` indicates no valid sample exists, while `state` separates `MISSING`, `PENDING`, and `UNAVAILABLE`. For an **event count** over a confirmed-complete interval, `0` can be right; for an offline temperature sensor, replacing unmeasured data with `0°C` is wrong.
 
-### 19.2. Forward-fill không phải phép biến dữ liệu thành có thật
+### 19.2. Forward-Fill Does Not Turn Inferred Data into Real Measurements
 
-Một biểu đồ có thể nối điểm gần nhất (last observation carried forward) để dễ xem xu hướng, nhưng phải ghi đây là **giá trị suy diễn/estimated**, đặt giới hạn gap tối đa và không dùng nó thay quan sát trong các quyết định an toàn.
+A chart may carry forward the latest point (last observation carried forward) for trend readability, but must label it **inferred/estimated**, enforce a maximum gap limit, and never use it as an actual observation in safety-critical decisions.
 
-Ví dụ, sensor đo 7°C lúc 09:00 rồi mất mạng 6 giờ. Forward-fill 7°C suốt 6 giờ có thể che sự cố thực tế. API cần trả `coverageRatio` hoặc quality flags để người dùng biết mức thiếu dữ liệu.
+For example, a sensor reads 7°C at 09:00 and goes offline for 6 hours. Forward-filling 7°C for 6 hours can mask a real incident. The API should return `coverageRatio` or quality flags so users see how much data is missing.
 
-### 19.3. Empty bucket và partial bucket khác nhau
+### 19.3. Empty Buckets Differ from Partial Buckets
 
-- **EMPTY_FINAL:** trong window đã đóng và nguồn đầy đủ theo policy, xác nhận có 0 events.
-- **MISSING:** không có sample đáng tin nhưng không biết nguyên nhân.
-- **PARTIAL:** window đang mở/chưa đủ lateness grace.
-- **CORRECTED:** giá trị vừa được thay revision.
-- **STALE:** projection/rollup đã trễ so với source watermark.
+- **EMPTY_FINAL:** inside a closed window with complete sources per policy, confirmed 0 events.
+- **MISSING:** no reliable samples, cause unknown.
+- **PARTIAL:** window still open or inside lateness grace.
+- **CORRECTED:** value recently updated by a revision.
+- **STALE:** projection/rollup lagging behind source watermark.
 
-Biểu đồ/alert nên xử lý chúng khác nhau. Không dùng interpolation để lấp một vùng dữ liệu có trạng thái `UNAVAILABLE` rồi tính KPI như quan sát thật.
+Charts and alerts should treat these differently. Never use interpolation to fill an `UNAVAILABLE` gap and compute KPIs as if those points were real observations.
 
-## 20. Cardinality: nhiều dimensions có thể làm rollup còn nặng hơn raw
+## 20. Cardinality: Too Many Dimensions Can Make Rollups Heavier Than Raw
 
-Giả sử có:
+Suppose there are:
 - 100 tenants.
-- 10.000 devices tổng cộng.
-- 20 metrics mỗi device.
-- Thêm labels `firmwareVersion`, `routeId`, `requestId`.
+- 10,000 total devices.
+- 20 metrics per device.
+- Plus labels `firmwareVersion`, `routeId`, `requestId`.
 
-Nếu group-by theo toàn bộ labels, số series có thể tăng rất nhanh. Một label có cardinality gần vô hạn như `requestId` thường không nên là time-series dimension cho rollup dài hạn.
+Grouping by all labels can multiply series counts rapidly. A near-unbounded cardinality label such as `requestId` should generally never be a long-term rollup dimension.
 
-### 20.1. Phân biệt metadata dùng để filter và dimension dùng để aggregate
+### 20.1. Distinguish Filtering Metadata from Aggregation Dimensions
 
-- `tenantId/deviceId/metric`: thường là chiều cốt lõi của một series.
-- `region/hubId`: phù hợp một số báo cáo nhưng có thể thay đổi theo thời gian.
-- `requestId/eventId`: dùng dedup/trace, không group-by trong rollup 1h trên mọi event.
-- `errorCode`: có thể cần một bảng tổng hợp riêng theo category thay vì giữ mọi message string.
-- `userId`: có rủi ro quyền riêng tư, cardinality và yêu cầu xóa.
+- `tenantId/deviceId/metric`: typically core series dimensions.
+- `region/hubId`: useful for certain reports, though assignments can change over time.
+- `requestId/eventId`: used for dedupe/tracing, never grouped into 1h rollups across all events.
+- `errorCode`: may need a separate category-grouped summary table rather than keeping every message string.
+- `userId`: carries privacy, cardinality, and erasure risks.
 
-Nếu grouping quá chi tiết làm số buckets tăng mạnh, phải chọn những **tầng rollup theo dimension group** khác nhau: per device trong 30 ngày, per hub trong 2 năm, global trong 5 năm. Khi bỏ dimension, không thể lấy lại breakdown sau retention; đây là quyết định sản phẩm, không chỉ tối ưu storage.
+If fine grouping explodes bucket counts, define **distinct rollup tiers per dimension group**: per device for 30 days, per hub for 2 years, global for 5 years. Dropping a dimension prevents reconstructing that breakdown after retention; this is a product decision, not purely storage optimization.
 
-### 20.2. Query phải giới hạn tenants, time ranges và labels
+### 20.2. Queries Must Bound Tenants, Time Ranges, and Labels
 
-Một API raw series scan trên mọi tenants/metrics 5 năm dễ gây tải lớn. Bắt buộc:
+An API scanning raw series across all tenants/metrics for 5 years easily overloads the system. Enforce:
 - Authenticated tenant scope.
-- Query presets có dimensions/metric whitelist.
-- Giới hạn `from/to`, `step`, `maxPoints` và số series.
-- Throttling và query budget theo tenant.
-- Không nhận arbitrary expression hoặc raw query của user rồi chạy với account DB đặc quyền.
-- Nếu là API phân tích nội bộ cho phép ad hoc, đặt quota khác với API trực tuyến.
+- Query presets with dimension/metric allowlists.
+- Limits on `from/to`, `step`, `maxPoints`, and series count.
+- Per-tenant throttling and query budgets.
+- Never accept arbitrary expressions or raw user queries executed under privileged DB accounts.
+- If an internal analytics API permits ad hoc queries, enforce separate quotas from online APIs.
 
-## 21. Quan sát hiệu năng, chất lượng và chi phí của rollups
+## 21. Observing Rollup Performance, Quality, and Cost
 
-Không chỉ theo dõi CPU/disk; hệ thống có thể chạy “nhanh” nhưng tạo số liệu sai.
+Do not monitor CPU/disk alone; a system can run "fast" while producing wrong numbers.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `ingest_events_total` | Khối lượng điểm đến theo nguồn/metric |
-| `ingestion_delay_p95/p99` | Phân bố `ingestTime - eventTime` |
-| `event_time_watermark_lag` | Độ trễ xử lý theo event-time |
-| `rollup_windows_due/completed` | Số cửa sổ cần xử lý và đã hoàn tất |
-| `rollup_jobs_failed/retried` | Khả năng phục hồi scheduler |
-| `rollup_correction_total` | Số buckets được reopen/recompute |
-| `rollup_duplicate_events_total` | Phát hiện replay trùng |
-| `rollup_coverage_ratio` | Phần cửa sổ có dữ liệu đủ theo policy |
-| `rollup_input_output_count_diff` | Đối soát count giữa nguồn/tầng rollup |
-| `query_latency_p95/p99_by_tier` | Độ trễ của raw vs từng rollup |
-| `query_points_returned` | Nguy cơ API trả quá nhiều points |
-| `query_tier_fallback_total` | Query không có tier phù hợp/coverage |
-| `storage_bytes_by_tier` | Chi phí raw/1m/1h/1d |
-| `retention_delete_lag` | Dữ liệu đã tới hạn nhưng chưa xóa |
-| `time_series_cardinality` | Series và labels tăng bất thường |
-| `cache_stale_rollup_total` | Trả revision cũ sau correction |
+| `ingest_events_total` | Incoming point volume by source/metric |
+| `ingestion_delay_p95/p99` | Distribution of `ingestTime - eventTime` |
+| `event_time_watermark_lag` | Processing delay in event time |
+| `rollup_windows_due/completed` | Due vs completed windows |
+| `rollup_jobs_failed/retried` | Scheduler resilience |
+| `rollup_correction_total` | Buckets reopened/recomputed |
+| `rollup_duplicate_events_total` | Detected duplicate replays |
+| `rollup_coverage_ratio` | Share of windows with sufficient data per policy |
+| `rollup_input_output_count_diff` | Count reconciliation between source and rollup tiers |
+| `query_latency_p95/p99_by_tier` | Latency of raw vs each rollup tier |
+| `query_points_returned` | Risk of API returning too many points |
+| `query_tier_fallback_total` | Queries lacking suitable tier/coverage |
+| `storage_bytes_by_tier` | Storage cost of raw/1m/1h/1d |
+| `retention_delete_lag` | Expired data not yet deleted |
+| `time_series_cardinality` | Abnormal growth in series and labels |
+| `cache_stale_rollup_total` | Serving old revisions after corrections |
 
-Metric labels không nên chứa mọi `eventId/deviceId/userId/requestId` khi cardinality quá lớn. Có thể dùng metric theo tenant class/service và log/correlation theo quyền để điều tra từng trường hợp.
+Metric labels should not include every `eventId/deviceId/userId/requestId` when cardinality is high. Use metrics grouped by tenant class/service and authorized correlation logs to investigate individual cases.
 
-### 21.1. Đo tính đúng bằng invariants
+### 21.1. Measuring Correctness via Invariants
 
-Một phép đối soát:
-- Tổng `count` theo 12 cửa sổ 5 phút phải bằng `count` một giờ nếu windows disjoint và cùng data quality policy.
-- Tổng `sum` cũng phải khớp trong tolerance numeric.
-- `min` giờ phải là min của mins, `max` giờ là max của maxes.
-- Average giờ = sum giờ / count giờ; không là avg của averages trừ khi counts bằng nhau.
-- Percentile qua tiers phải được tính từ hist/sketch merge được, hoặc gắn nhãn approximate.
-- Dữ liệu finalized không được bất ngờ đổi mà không tăng revision/correction event.
-- Trạng thái raw đã xóa chỉ khi nguồn phục hồi/cold archive và rollup published theo policy.
+A reconciliation check:
+- Sum of `count` across twelve 5-minute windows must equal the 1-hour `count` if windows are disjoint and share the same data-quality policy.
+- Sum of `sum` must also match within numeric tolerance.
+- Hourly `min` must equal the min of mins; hourly `max` must equal the max of maxes.
+- Hourly average = hourly sum / hourly count; never average of averages unless counts are equal.
+- Cross-tier percentiles must be derived from mergeable histograms/sketches, or explicitly labeled approximate.
+- Finalized data must never change silently without incrementing revision/emitting a correction event.
+- Raw data is eligible for deletion only when recovery sources/cold archives and published rollups satisfy policy.
 
-Kiểm tra invariants trên sample windows hàng ngày, không chỉ sau một deploy.
+Verify invariants daily on sampled windows, not solely after deployments.
 
-## 22. Những sai lầm thiết kế dễ gặp
+## 22. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Using `avg(avg)` across windows with differing counts | Systematic error | Keep `sum/count` |
+| Computing `rate` from averaged counter values | Wrong on resets/missing samples | Reset-aware rate per series, then aggregate |
+| Combining pod p95s using `avg` | Not the system-wide p95 | Merge histograms/sketches |
+| Using `fixed 24h` instead of calendar day | Shifts on DST transitions | Timezone-aware calendar intervals |
+| Closing window when server wall clock passes end, dropping late data | Missing late points | Watermarks/grace/corrections |
+| Running raw TTL before rollup verification | Unable to recompute | Retention guards and archives |
+| Retrying `increment` jobs without dedupe | Double counting | Unique event IDs, idempotent upserts/recomputes |
+| Treating MongoDB internal bucket as a business rollup | No long-term summary | Separate aggregation pipeline / summary collection |
+| Treating OpenSearch index rollover as downsampling | Raw split across indexes without rollups | Dedicated aggregation job and summary index |
+| Treating Prometheus recording rule as a tumbling sum | Range windows can overlap across evaluations | Define exact window and rule semantics |
+| Mixing InfluxDB 2 Flux tasks with InfluxDB 3 | Mismatched APIs/features | Match deployed version |
+| Checking only `items.size < limit` to stop paging | Can miss buckets/items | Use proper cursors/coverage metadata |
+| Filling missing sensors with 0°C | Hides sensor outages | Null + quality/coverage |
+| Using 1d rollup for 1m query after raw TTL | Silently loses granularity | Explicitly return unsupported/coarser resolution |
+| Querying all `requestId` labels | Massive cardinality/cost | Dimension allowlists and tailored retention |
+| Not versioning aggregates during backfills | Caches/reports keep stale numbers | Revisions + invalidation/reconciliation |
+| Monitoring latency only | Numbers can be wrong while queries are fast | Monitor completeness/corrections/lag |
+| Purging raw by event time without considering backups/corrections | Loses investigation capability | Lifecycle design for both raw and derived data |
+
+
+## 23. Window and Retention Test Matrix
+
+Two testing layers are required: **unit/property tests** for window/merge math, and **integration tests** against real backends to verify queries, scheduling, TTL, and failure modes. Run examples on test data—never intentionally generate load or delete production data.
+
+| ID | Scenario | What to Verify |
 | --- | --- | --- |
-| Dùng `avg(avg)` trên các cửa sổ có counts khác nhau | Sai số có hệ thống | Giữ `sum/count` |
-| Tính `rate` từ trung bình counter values | Sai khi reset/thiếu samples | Reset-aware rate trên từng series rồi aggregate |
-| Ghép p95 của các pods bằng `avg` | Không phải p95 toàn hệ | Merge histogram/sketch |
-| Dùng `fixed 24h` thay calendar day | Ngày DST bị lệch | Calendar interval theo timezone |
-| Window đóng khi đồng hồ server qua cuối mà bỏ late data | Thiếu điểm đến trễ | Watermark/grace/correction |
-| Raw TTL chạy trước lúc rollup verify | Không thể recompute | Retention guard và archive |
-| Job retry `increment` không dedup | Double count | Unique event ID, idempotent upsert/recompute |
-| MongoDB internal bucket = rollup business | Không có summary dài hạn | Aggregation pipeline/summary collection riêng |
-| OpenSearch index rollover = downsampling | Raw được chia index nhưng không có rollup | Job tổng hợp và summary index riêng |
-| Prometheus recording rule = tumbling sum | Cửa sổ range có thể chồng lấn qua evaluations | Định nghĩa window đúng và semantics của rule |
-| Trộn InfluxDB 2 Flux task với InfluxDB 3 | API/feature không khớp | Đối chiếu deployment version |
-| Chỉ xem `items.size < limit` để kết thúc | Có thể bỏ sót bucket/items | Dùng cursor/coverage metadata đúng |
-| Missing sensor bị fill thành 0°C | Che sự cố sensor | Null + quality/coverage |
-| Dùng rollup 1d cho yêu cầu 1m sau raw TTL | Mất độ chi tiết nhưng không thông báo | Return unsupported/lower resolution rõ |
-| Query mọi labels `requestId` | Cardinality/chi phí lớn | Dimension whitelist/retention theo nhu cầu |
-| Không version aggregate khi backfill | Cache/report tiếp tục dùng số cũ | Revision + invalidation/reconciliation |
-| Chỉ monitor latency | Số liệu có thể sai mà query vẫn nhanh | Monitor completeness/correction/lag |
-| Xóa raw theo event time mà không xét backup/correction | Mất khả năng điều tra | Lifecycle design cho dữ liệu gốc và dẫn xuất |
+| W01 | Point at window start `09:00:00` | Belongs to `[09:00,09:05)` |
+| W02 | Point at `09:05:00` | Belongs to next bucket, not double-counted |
+| W03 | Negative timestamp before Unix epoch | `floorDiv` assigns right bucket |
+| W04 | `from == to`, zero/negative step | Validation rejects |
+| W05 | 5-year query with 1s step | Max points budget rejects |
+| W06 | Calendar day in DST timezone | UTC span is 23 or 25 hours as appropriate |
+| W07 | Fixed 24h vs calendar day | Bucket boundaries differ per semantics |
+| W08 | Two windows with 2 and 98 samples | Weighted mean = 29.6, not 20 |
+| W09 | Merge sum/count/min/max from 5m to 1h | Matches raw recompute within tolerance |
+| W10 | `p95(W1)`, `p95(W2)` | Do not average percentiles; merge sketches/histograms |
+| W11 | Counter reset between two samples | Reset-aware rate accurate, no false negative |
+| W12 | Missing sensor point | NULL/MISSING instead of auto-filling 0 |
+| W13 | Truly 0 events after window closes | `EMPTY_FINAL` distinct from `MISSING` |
+| W14 | Late event before allowed-lateness cutoff | Window updates per policy |
+| W15 | Late event after final | Emits correction revision or audited rejection |
+| W16 | Replay same event ID | Count does not double |
+| W17 | Correction modifies old event value | Sum/min/max/parent rollups recomputed properly |
+| W18 | Far-future clock skew | Quarantine/validation, no infinite future buckets |
+| W19 | Past event before raw retention | Not silently written to unrecoverable zone; audit/backfill policy |
+| W20 | Raw rollup job crashes before persist | Retention does not purge recovery source |
+| W21 | Rollup persisted but not published | Query planner avoids unverified draft |
+| W22 | Same-bucket rollup job rerun multiple times | Single logical output key/version, no duplicate sums |
+| W23 | 1m rollup amended after 1h finalized | 1h/1d invalidated or recomputed |
+| W24 | Full 7-day raw query | Chooses tier matching step, avoids overly wide scan |
+| W25 | 1-year query with 1m step when 1m expired | Rejects granularity or reports downgraded resolution |
+| W26 | Current query while 1h rollup not final | Proper partial/fallback, does not treat missing as final |
+| W27 | Stitching raw with hourly at boundary | No dropped or double-counted buckets |
+| W28 | OpenSearch `date_histogram` with gaps | Emits empty buckets in range when requested |
+| W29 | OpenSearch `fixed_interval` vs `calendar_interval` | Distinguishes timezone/DST |
+| W30 | MongoDB `$dateTrunc` and `$group` | 5m count/sum/avg matches raw |
+| W31 | MongoDB time-series TTL | Asynchronous bucket-based expiry, no exact-second promise |
+| W32 | Prometheus rate across resetting instances | Rate-before-sum accurate |
+| W33 | Prometheus classic histogram p95 across pods | Merge by `le` then compute quantile |
+| W34 | InfluxDB v2 Flux query on incompatible v3 | Capability/version check, no silent bad fallback |
+| W35 | ClickHouse aggregate states `avgState/avgMerge` | Merges across batches accurately |
+| W36 | Query 100,000 distinct series | Cardinality/response/concurrency budgets enforced |
+| W37 | Tenant A sends Tenant B's device | Auth-derived query scope rejects |
+| W38 | Raw deleted, cold archive intact | Restore/recompute per policy and reported freshness |
+| W39 | Retention delete fails | Metrics/alerts and retry, does not delete wrong tier |
+| W40 | Rollup 2 hours late while query requires final | API does not advertise "data complete" |
+| W41 | Record erased per privacy request | Derivatives and archives handled per policy |
+| W42 | OpenSearch index rollover | Not mistaken for downsampling |
+| W43 | Sample mean vs time-weighted mean | API names/metadata clear, results accurate |
+| W44 | NaN/Infinity/invalid unit | Validated, never emits invalid JSON |
+| W45 | Client requests unsupported tier aggregation (p99) | Reports unsupported or appropriate source, never substitutes avg |
 
-
-## 23. Ma trận kiểm thử cửa sổ và retention
-
-Cần hai lớp kiểm thử: **unit/property tests** cho toán học cửa sổ/merge, và **integration tests** với backend thật để xác minh khả năng query, scheduling, TTL và failure modes. Các ví dụ được chạy trên dữ liệu test, không cố tình tạo tải/xóa production.
-
-| ID | Tình huống | Kết quả cần xác minh |
-| --- | --- | --- |
-| W01 | Điểm đúng đầu cửa sổ `09:00:00` | Thuộc bucket `[09:00,09:05)` |
-| W02 | Điểm đúng `09:05:00` | Thuộc bucket kế, không đếm hai lần |
-| W03 | Timestamp âm trước Unix epoch | `floorDiv` xếp đúng bucket |
-| W04 | `from == to`, step 0/âm | Validation từ chối |
-| W05 | Query 5 năm với step 1s | Max points budget từ chối |
-| W06 | Calendar day tại timezone có DST | Khoảng UTC dài 23/25 giờ khi phù hợp |
-| W07 | Fixed 24h vs calendar day | Kết quả bucket boundaries khác đúng theo semantics |
-| W08 | Hai windows có 2 và 98 samples | Weighted mean = 29.6, không phải 20 |
-| W09 | Merge sums/count/min/max từ 5m lên 1h | Bằng recompute raw trong tolerance |
-| W10 | `p95(W1)`, `p95(W2)` | Không sử dụng average percentiles; merge sketch/hist |
-| W11 | Counter reset giữa hai samples | Reset-aware rate đúng, không âm giả |
-| W12 | Thiếu một điểm sensor | NULL/MISSING thay vì auto-fill 0 |
-| W13 | Event count thực sự bằng 0 sau chốt window | EMPTY_FINAL khác MISSING |
-| W14 | Late event đến trước allowed-lateness cutoff | Window được cập nhật theo policy |
-| W15 | Late event đến sau final | Tạo correction revision hoặc bị audit reject |
-| W16 | Replay cùng event ID | Count không tăng hai lần |
-| W17 | Correction thay giá trị event cũ | Tổng/min/max/rollup cha được recompute đúng |
-| W18 | Clock skew tương lai xa | Quarantine/validation, không tạo future buckets vô hạn |
-| W19 | Event quá khứ trước raw retention | Không ghi ngầm vào vùng không phục hồi; audit/backfill policy |
-| W20 | Raw job rollup crash trước persist | Retention không xóa nguồn cần recovery |
-| W21 | Rollup persisted nhưng chưa published | Query planner không dùng bản chưa verified |
-| W22 | Rollup cùng bucket chạy lại nhiều lần | Một logical output key/version, không duplicate sum |
-| W23 | 1m rollup đổi sau khi 1h đã chốt | 1h/1d được invalidated hoặc recompute |
-| W24 | Query toàn phần raw 7 ngày | Chọn tier phù hợp với step, không scan quá rộng |
-| W25 | Query 1 năm với step 1m khi 1m hết hạn | Từ chối độ mịn hoặc thông báo hạ resolution |
-| W26 | Query hiện tại, 1h rollup chưa final | Partial/fallback đúng, không coi missing final |
-| W27 | Ghép raw với hourly tại boundary | Không bỏ sót/đếm trùng bucket |
-| W28 | OpenSearch `date_histogram` có gap | Tạo empty buckets đúng phạm vi khi yêu cầu |
-| W29 | OpenSearch `fixed_interval` vs `calendar_interval` | Phân biệt theo timezone/DST |
-| W30 | MongoDB `$dateTrunc` và `$group` | Count/sum/avg 5m khớp dữ liệu raw |
-| W31 | MongoDB time-series TTL | Expiry theo asynchronous bucket behavior, không hứa đúng giây |
-| W32 | Prometheus rate nhiều instances có reset | Rate-before-sum đúng |
-| W33 | Prometheus classic histogram p95 nhiều pods | Merge theo `le` rồi tính percentile |
-| W34 | InfluxDB v2 Flux query ở v3 incompatible | Capability/version check, không fallback sai |
-| W35 | ClickHouse aggregate states `avgState/avgMerge` | Merge từ nhiều batches đúng |
-| W36 | Query 100.000 distinct series | Cardinality/response/concurrency budgets có hiệu lực |
-| W37 | Tenant A gửi device của tenant B | Query scope từ auth từ chối |
-| W38 | Raw đã xóa, cold archive còn | Restore/recompute theo policy và độ mới công bố |
-| W39 | Retention delete thất bại | Metric/cảnh báo và retry, không xóa nhầm tier khác |
-| W40 | Rollup chậm 2 giờ nhưng query cần final | API không quảng cáo “data complete” |
-| W41 | Xóa một record theo privacy request | Derivatives và archive được xử lý theo policy |
-| W42 | Rollover OpenSearch index | Không ngộ nhận thành downsampling |
-| W43 | Tính sample mean vs time-weighted mean | API đặt tên/metadata rõ, kết quả phù hợp |
-| W44 | NaN/Infinity/invalid unit | Validation, không phát JSON không hợp lệ |
-| W45 | Client yêu cầu query không được tier hỗ trợ (p99) | Báo unsupported hoặc nguồn phù hợp, không tự đổi sang avg |
-
-### 23.1. Bộ dữ liệu tối thiểu kiểm tra window boundary
+### 23.1. Minimal Dataset to Verify Window Boundaries
 
 ```text
 metric: temperature_celsius, device: SENSOR-101
@@ -1421,120 +1421,120 @@ Expected:
 [09:05,09:10): count=2 sum=90 min=40 max=50 avg=45
 ```
 
-Thử lặp event B (cùng stable event ID) rồi kiểm tra count W0 vẫn bằng 3; thêm event late timestamp 09:02 value 15 rồi kiểm tra revision W0 tăng và tổng mới là 75, count 4, average 18.75.
+Try replaying event B (same stable event ID) and verify W0 count stays 3; inject a late event timestamp `09:02` value `15` and verify W0 revision increments with new sum `75`, count `4`, average `18.75`.
 
-### 23.2. Test đúng nghĩa “nhiều mức chi tiết”
+### 23.2. True "Multi-Resolution" Testing
 
-Một phép test mạnh hơn test query riêng lẻ:
+A stronger test than isolated query checks:
 
-1. Tạo raw points với timestamps, gaps, outliers, duplicates và late arrival.
-2. Chạy `rollup_1m`; đối soát count/sum/min/max với raw.
-3. Chạy `rollup_1h` từ các **states 1m**; đối soát với raw trực tiếp.
-4. Chạy `rollup_1d` từ các states 1h; đối soát invariant.
-5. Tiêm fault sau khi persist nhưng trước publish; retry không nhân đôi bucket.
-6. Chốt watermark, kiểm tra `finalized`.
-7. Xóa raw theo policy trong môi trường test; query giờ/ngày vẫn trả cùng aggregate values từ tier thích hợp.
-8. Chạy correction từ cold archive, đảm bảo version mới làm thay đổi downstream đúng.
-9. Thử các khoảng [start,end) cắt qua ranh giới hai tiers; không double count.
-10. Thử timestamp ở timezone DST và tháng lịch.
+1. Generate raw points with boundary timestamps, gaps, outliers, duplicates, and late arrivals.
+2. Run `rollup_1m`; reconcile count/sum/min/max against raw.
+3. Run `rollup_1h` from **1m states**; reconcile directly against raw.
+4. Run `rollup_1d` from 1h states; reconcile invariants.
+5. Inject a fault after persist but before publish; verify retry does not duplicate buckets.
+6. Advance watermark, verify `finalized`.
+7. Delete raw per policy in test; hourly/daily queries still return identical aggregates from appropriate tiers.
+8. Trigger a correction from cold archive, ensuring the new version propagates downstream properly.
+9. Query `[start,end)` intervals crossing two tier boundaries; verify no double counting.
+10. Test timestamps across DST transitions and calendar months.
 
-### 23.3. Integration test với kho thật không thể thay bằng mock
+### 23.3. Integration Tests Against Real Stores Cannot Be Replaced by Mocks
 
-Mock Java repository có thể kiểm tra query planner chọn `HOURLY`, nhưng không chứng minh:
-- MongoDB `$dateTrunc` xếp đúng theo timezone/dữ liệu thật.
-- OpenSearch `date_histogram` trả bucket gaps đúng và tuân max buckets.
-- PromQL `rate` xử lý counter resets thực tế.
-- InfluxDB phiên bản đã triển khai hỗ trợ Flux/tasks/retention tương ứng.
-- ClickHouse merge aggregate states và materialized view hoạt động dưới insert/retry.
-- TTL/retention xóa theo behavior thật của engine.
-- Latency và chi phí dưới lượng series/labels production.
+A mocked Java repository can verify the query planner picks `HOURLY`, but cannot prove:
+- MongoDB `$dateTrunc` aligns properly with real data/timezones.
+- OpenSearch `date_histogram` produces exact gap buckets and obeys max buckets.
+- PromQL `rate` handles real counter resets.
+- The deployed InfluxDB version supports the matching Flux/tasks/retention features.
+- ClickHouse merges aggregate states and materialized views under inserts/retries.
+- TTL/retention deletes match real engine behavior.
+- Latency and costs under production-scale series/label counts.
 
-Không cần triển khai tất cả các loại kho trong một ứng dụng chỉ để hoàn thành bài học. **Chọn một backend đại diện cho access pattern**, rồi test integration đúng nơi sử dụng thật.
+You do not need to deploy every store type in one application just to complete this lesson. **Pick one backend representative of your access pattern**, and run integration tests where it is actually used.
 
-## 24. Bài thực hành: hệ thống theo dõi chuỗi lạnh đa mức thời gian
+## 24. Lab Exercise: Multi-Resolution Cold-Chain Tracking System
 
-Một doanh nghiệp vận chuyển hàng lạnh có:
+A cold-chain logistics company runs:
 
-- **MongoDB:** đơn hàng, metadata thiết bị, tài sản và quyền sở hữu.
-- **Redis:** cache trạng thái cảnh báo gần nhất.
-- **Cassandra:** lịch sử các lần quét kiện hàng theo partition/time.
-- **Neo4j:** graph tuyến vận chuyển và quan hệ hub.
-- **Kho time-series chuyên dụng:** nhiệt độ, rung, pin và lỗi thiết bị theo eventTime.
+- **MongoDB:** orders, device metadata, assets, and ownership.
+- **Redis:** cache for latest alert states.
+- **Cassandra:** parcel scan history partitioned by key and time.
+- **Neo4j:** shipping routes and hub relationship graph.
+- **Specialized time-series store:** temperature, vibration, battery, and device faults by `eventTime`.
 
-Số liệu đến từ các sensors có lúc mất mạng rồi gửi bù. Product muốn ba màn hình:
+Readings arrive from sensors that occasionally lose connectivity and flush buffers later. Product wants three views:
 
-1. **Realtime (15 phút):** nhiệt độ mỗi 5 giây, biết điểm đang missing.
-2. **Điều tra (90 ngày):** giá trị trung bình/min/max theo 5 phút, drill-down theo thiết bị khi raw còn.
-3. **Báo cáo (3 năm):** trung bình/cực trị theo ngày, phải xác định được số samples và các khoảng dữ liệu thiếu.
+1. **Realtime (15 minutes):** temperature every 5 seconds, indicating missing points.
+2. **Investigation (90 days):** 5-minute avg/min/max, with device drill-down while raw remains.
+3. **Reporting (3 years):** daily avg/extrema, reporting sample counts and missing intervals.
 
-**Nhiệm vụ thiết kế:**
+**Design Tasks:**
 
-1. Đề xuất schema raw có eventTime, ingestTime, stable eventId, tenant/device/metric và quality.
-2. Giải thích chọn fixed UTC 5m hay calendar day theo timezone nào; vẽ ít nhất bốn windows có điểm đúng boundary.
-3. Định nghĩa chính sách raw 14d, rollup 1m 90d, 1h 2y và 1d 5y; nêu các điều kiện để xóa raw an toàn.
-4. Xác định state tối thiểu để tính đúng avg, min, max, count, p95 và sample coverage.
-5. Lập phép tính chứng minh average của hai windows có counts khác nhau không thể lấy average hai averages.
-6. Tạo một sensor có `eventTime=09:01`, `ingestTime=09:08`; xác định bucket đúng và hành vi khi rollup đã finalized.
-7. Viết MongoDB aggregation `$dateTrunc` theo 5 phút, sau đó đối chiếu với OpenSearch `date_histogram` tương đương.
-8. Viết một PromQL `rate()` cho requests counter và giải thích tại sao `rate` phải tính trước khi sum.
-9. Nếu hệ thống dùng InfluxDB 2.x, nêu cách tổ chức raw/rollup buckets và task; nếu dùng 3.x, yêu cầu kiểm chứng API khác nhau.
-10. Giải thích vì sao histogram/quantile state cần được giữ cho p95 nhiều ngày và tại sao p95 từng phút không thể trung bình.
-11. Viết Java `ResolutionPlanner` chọn một tier đủ coverage/resolution/aggregation support.
-12. Thiết kế API trả `value, count, finalized, rollupVersion, accuracy, sourceTier` và mô tả gap semantics.
-13. Tạo một job rollup có stable window key, upsert version và chạy lại an toàn.
-14. Thiết kế watermark/allowed-lateness/recompute policy và recovery khi raw TTL đã hết.
-15. Đưa một thiết bị sensor offline 6 giờ vào test; chứng minh không tự fill 0°C hoặc giữ 7°C như dữ liệu đã đo.
-16. Phân tích ảnh hưởng khi label `requestId` bị thêm vào mọi series và đề xuất dimension whitelist.
-17. Đo query p95/p99, input-output count discrepancy, watermarks, retention delete lag và storage by tier.
-18. Thử lỗi: job crash, stream replay, disk đầy, cache revision cũ, corrupted event timestamp và delete theo quyền riêng tư.
-19. Lập 12 integration tests ưu tiên cho backend thực chọn triển khai, bao phủ ranh giới, late event, idempotency, downsample, retention và tenant.
-20. Quyết định dữ liệu nào cần cold archive để có thể tái tính khi có sự cố sau nhiều tháng.
+1. Propose a raw schema with `eventTime`, `ingestTime`, stable `eventId`, tenant/device/metric, and quality.
+2. Explain choosing fixed UTC 5m vs which timezone's calendar day; diagram at least four windows with exact boundary points.
+3. Define policies for raw 14d, 1m rollup 90d, 1h 2y, and 1d 5y; state conditions for safe raw deletion.
+4. Determine minimum state needed to compute accurate avg, min, max, count, p95, and sample coverage.
+5. Construct a numerical example proving the average of two windows with different counts cannot average the two averages.
+6. Trace a sensor reading with `eventTime=09:01`, `ingestTime=09:08`; identify the right bucket and behavior if the rollup is already finalized.
+7. Write a MongoDB `$dateTrunc` 5-minute aggregation, then compare it with an equivalent OpenSearch `date_histogram`.
+8. Write a PromQL `rate()` for a request counter and explain why `rate` must precede `sum`.
+9. If using InfluxDB 2.x, outline raw/rollup buckets and tasks; if 3.x, require verifying different APIs.
+10. Explain why histogram/quantile state must be preserved for multi-day p95s and why per-minute p95s cannot be averaged.
+11. Write a Java `ResolutionPlanner` choosing a tier with sufficient coverage/resolution/aggregation support.
+12. Design an API returning `value, count, finalized, rollupVersion, accuracy, sourceTier` and document gap semantics.
+13. Design a rollup job with stable window keys, versioned upserts, and safe reruns.
+14. Design watermark/allowed-lateness/recompute policies and recovery after raw TTL expires.
+15. Add a sensor offline for 6 hours to tests; prove neither 0°C nor 7°C is filled as measured data.
+16. Analyze the impact of adding a `requestId` label to all series and propose a dimension allowlist.
+17. Instrument query p95/p99, input-output count discrepancies, watermarks, retention delete lag, and storage by tier.
+18. Fault tests: job crash, stream replay, disk full, stale cache revision, corrupted event timestamp, and privacy deletion.
+19. Design 12 priority integration tests for the chosen real backend covering boundaries, late events, idempotency, downsampling, retention, and tenancy.
+20. Decide which data requires cold archiving to support recomputation after incidents months later.
 
-**Tiêu chí đạt:** từ dữ liệu raw có thể chứng minh **tính đúng của từng rollup** bằng count/sum/coverage; query API chọn mức chi tiết theo hợp đồng, không trả số giả khi thiếu data; không xóa nguồn trước khi rollup verified; đủ kiểm thử khi event đến muộn hoặc job chạy lại.
+**Pass criteria:** from raw data, prove **each rollup's correctness** via count/sum/coverage; query API selects resolution per contract without fabricating numbers for missing data; sources are never deleted before rollups are verified; adequate tests exist for late events and job reruns.
 
-## 25. Checklist vận hành window aggregation và multi-resolution retention
+## 25. Operational Checklist for Window Aggregation and Multi-Resolution Retention
 
-1. **Use case rõ:** realtime monitoring, điều tra, dashboard hay compliance report?
-2. **Đúng thời gian nghiệp vụ:** event time khác ingest time; timezone được khai báo.
-3. **Ranh giới rõ:** dùng [start,end), không đếm trùng điểm ở mép.
-4. **Kiểu window đúng:** tumbling, hopping/sliding, session hay calendar.
-5. **Fixed/calendar không trộn:** DST và tháng lịch có độ dài biến thiên.
-6. **Đại lượng đo rõ:** gauge, counter, delta, sample mean hay time-weighted mean.
-7. **Aggregate state ghép được:** count/sum/min/max, histogram/sketch khi cần.
-8. **Không average averages sai:** giữ counts/weights của từng subwindow.
-9. **Percentile được thiết kế:** không gộp p95 scalar tùy ý.
-10. **Counter reset được xử lý:** `rate` trước khi aggregate trên các series.
-11. **Cửa sổ có trạng thái:** open, preliminary, final, corrected và published.
-12. **Allowed lateness có chính sách:** watermark, grace period và backfill.
-13. **Có event ID/version:** dedup và correction khi job replay.
-14. **Đường rollup idempotent:** stable bucket key, version và verify/publish.
-15. **Retention có guard:** nguồn không biến mất trước khi còn khả năng khôi phục.
-16. **Mỗi tier có contract:** resolution, retention, freshness, dimensions, accuracy và SLA.
-17. **Query planner kiểm tra coverage:** không chọn tier chỉ vì tên hay age.
-18. **Không trả độ mịn giả:** query 1m từ 1d rollup phải báo không hỗ trợ hoặc yêu cầu đổi bước.
-19. **Không đọc hai tier trùng nhau:** boundary/stitching được kiểm thử.
-20. **Empty khác missing:** null/zero/partial/estimated mang nghĩa khác nhau.
-21. **Giới hạn query:** time range, số buckets, số series, deadline và concurrency.
-22. **Cardinality được theo dõi:** không group-by ID gần như duy nhất hoặc PII tùy tiện.
-23. **Lifecycle đúng engine:** MongoDB TTL, OpenSearch ISM, InfluxDB bucket policy, ClickHouse TTL khác nhau.
-24. **Version/backend được kiểm tra:** nhất là khác biệt giữa InfluxDB 2.x và 3.x.
-25. **Có integration tests:** backend thật, dữ liệu late/out-of-order, retention và recovery.
-26. **Giám sát chất lượng:** coverage, rollup lag, correction, mismatch và storage cost.
-27. **Bảo mật và dữ liệu cá nhân:** tenant isolation, xóa derivatives và archive khi có nghĩa vụ.
-28. **Có đường audit/recompute:** raw/cold source và lineage hợp lý.
-29. **Tối ưu dựa trên benchmark:** số bytes/bucket, compression, p95/p99 và cost.
-30. **Kết quả có metadata:** sourceTier, step, count, finalized, version, accuracy.
+1. **Clear use case:** realtime monitoring, investigation, dashboard, or compliance report?
+2. **Accurate business time:** `eventTime` separated from `ingestTime`; timezone declared.
+3. **Explicit boundaries:** use `[start,end)`, never double-counting boundary points.
+4. **Right window type:** tumbling, hopping/sliding, session, or calendar.
+5. **Do not mix fixed/calendar:** DST and calendar months vary in length.
+6. **Clear measured quantity:** gauge, counter, delta, sample mean, or time-weighted mean.
+7. **Mergeable aggregate state:** count/sum/min/max, histograms/sketches when needed.
+8. **Never mis-average averages:** preserve sub-window counts/weights.
+9. **Designed percentiles:** never combine scalar p95s arbitrarily.
+10. **Counter resets handled:** `rate` before aggregating across series.
+11. **Window states tracked:** open, preliminary, final, corrected, and published.
+12. **Allowed lateness policy defined:** watermarks, grace period, and backfills.
+13. **Event IDs/versions present:** dedupe and corrections on job replay.
+14. **Idempotent rollup path:** stable bucket keys, versioning, and verify/publish.
+15. **Guarded retention:** sources never vanish while still needed for recovery.
+16. **Per-tier contracts:** resolution, retention, freshness, dimensions, accuracy, and SLAs.
+17. **Query planner checks coverage:** never pick a tier solely by name or age.
+18. **No fake granularity:** 1m queries against a 1d rollup report unsupported or require stepping down.
+19. **No overlapping tier reads:** boundary/stitching tested.
+20. **Empty differs from missing:** null/zero/partial/estimated carry distinct meanings.
+21. **Query bounds enforced:** time range, bucket count, series count, deadlines, and concurrency.
+22. **Cardinality monitored:** never group by near-unique IDs or arbitrary PII.
+23. **Engine-accurate lifecycles:** MongoDB TTL, OpenSearch ISM, InfluxDB bucket policies, and ClickHouse TTL differ.
+24. **Versions/backends verified:** especially differences between InfluxDB 2.x and 3.x.
+25. **Integration tests included:** real backends, late/out-of-order data, retention, and recovery.
+26. **Quality monitored:** coverage, rollup lag, corrections, mismatches, and storage costs.
+27. **Security and personal data:** tenant isolation, erasing derivatives and archives when required.
+28. **Audit/recompute paths:** raw/cold sources and clear lineage.
+29. **Benchmark-driven optimization:** bytes/bucket, compression, p95/p99, and cost.
+30. **Metadata-rich responses:** `sourceTier`, `step`, `count`, `finalized`, `version`, `accuracy`.
 
-### 25.1. Tài liệu kỹ thuật tham khảo theo sản phẩm và phiên bản
+### 25.1. Product- and Version-Specific Technical References
 
-- [MongoDB `$dateTrunc`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/datetrunc/) và [`$setWindowFields`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/setwindowfields/): cửa sổ cố định và các phép phân tích theo thứ tự.
-- [MongoDB time-series TTL](https://www.mongodb.com/docs/manual/core/timeseries/timeseries-automatic-removal/): thời hạn lưu và xóa theo bucket/background.
-- [OpenSearch `date_histogram`](https://docs.opensearch.org/latest/aggregations/bucket/date-histogram/): `fixed_interval`, `calendar_interval`, timezone, empty buckets.
-- [OpenSearch Index State Management](https://docs.opensearch.org/latest/im-plugin/ism/index/): rollover, snapshot và index lifecycle.
-- [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/) và [recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): `rate`, histograms và precomputed metrics.
-- [InfluxDB 2.x downsampling tasks](https://docs.influxdata.com/influxdb/v2/process-data/common-tasks/downsample-data/): Flux tasks/aggregateWindow và retention theo bucket ở đời tương ứng.
-- [ClickHouse incremental materialized views](https://clickhouse.com/docs/materialized-view/incremental-materialized-view) và [`AggregatingMergeTree`](https://clickhouse.com/docs/engines/table-engines/mergetree-family/aggregatingmergetree): aggregate states và merge.
+- [MongoDB `$dateTrunc`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/datetrunc/) and [`$setWindowFields`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/setwindowfields/): fixed windows and ordered analytics.
+- [MongoDB time-series TTL](https://www.mongodb.com/docs/manual/core/timeseries/timeseries-automatic-removal/): storage duration and background bucket-based removal.
+- [OpenSearch `date_histogram`](https://docs.opensearch.org/latest/aggregations/bucket/date-histogram/): `fixed_interval`, `calendar_interval`, timezones, empty buckets.
+- [OpenSearch Index State Management](https://docs.opensearch.org/latest/im-plugin/ism/index/): rollover, snapshots, and index lifecycle.
+- [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/) and [recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): `rate`, histograms, and precomputed metrics.
+- [InfluxDB 2.x downsampling tasks](https://docs.influxdata.com/influxdb/v2/process-data/common-tasks/downsample-data/): Flux tasks/`aggregateWindow` and bucket retention in the corresponding generation.
+- [ClickHouse incremental materialized views](https://clickhouse.com/docs/materialized-view/incremental-materialized-view) and [`AggregatingMergeTree`](https://clickhouse.com/docs/engines/table-engines/mergetree-family/aggregatingmergetree): aggregate states and merging.
 
-Các sản phẩm thay đổi API, edition và lifecycle theo release. Luôn đối chiếu **tài liệu đúng phiên bản đang triển khai**; các mã nguồn minh họa trong bài không phải một script migration có thể chạy nguyên xi trên mọi bản MongoDB/OpenSearch/InfluxDB/ClickHouse.
+Products change APIs, editions, and lifecycle semantics across releases. Always verify **documentation for the exact deployed version**; illustrative snippets in this lesson are not copy-paste migration scripts for every version of MongoDB/OpenSearch/InfluxDB/ClickHouse.
 
-**Kết luận:** thiết kế một kho time-series hoặc analytics store chuyên dụng không chỉ là chọn câu lệnh `GROUP BY time`. Cần xác định **loại cửa sổ, điểm neo thời gian, phép tổng hợp ghép được, độ trễ dữ liệu, trạng thái hoàn tất, các tầng retention và đường phục hồi**. Với ứng dụng Java, query planner phải chọn tier có độ phân giải và coverage phù hợp; rollup jobs phải idempotent, giữ đủ state cho phép ghép đúng và chỉ cho phép raw hết hạn sau khi bản tổng hợp đã được xác minh. Nếu không có những nguyên tắc này, một dashboard có thể trông nhanh và gọn nhưng **không còn khả năng chứng minh số liệu là đúng**.
+**Conclusion:** Designing a specialized time-series or analytics store is more than choosing a `GROUP BY time` statement. You must define **window types, time anchors, mergeable aggregations, data lateness, completion states, retention tiers, and recovery paths**. In Java applications, the query planner must choose tiers with appropriate resolution and coverage; rollup jobs must be idempotent, preserve state for accurate merging, and allow raw expiration only after summaries are verified. Without these principles, a dashboard may look fast and tidy while **no longer being able to prove its numbers are right**.

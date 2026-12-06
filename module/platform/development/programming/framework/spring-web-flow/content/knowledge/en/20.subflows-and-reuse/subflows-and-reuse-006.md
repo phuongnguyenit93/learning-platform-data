@@ -1,94 +1,94 @@
-# Thiết kế kết quả hoàn thành, hủy và quay lại
+# Designing Completed, Cancelled, and Back Outcomes
 
-Một flow con (*subflow*) thường đảm nhiệm một phần hành trình có thể tái sử dụng: nhập địa chỉ giao hàng, xác minh danh tính, chọn phương thức vận chuyển hoặc thanh toán. Khi phần việc đó kết thúc, flow cha cần biết **người dùng đã hoàn thành, chủ động hủy hay muốn quay lại bước trước** để chọn cách tiếp tục phù hợp.
+A child flow (*subflow*) typically handles a reusable portion of a journey: entering a shipping address, verifying identity, choosing a shipping method, or processing payment. When that portion finishes, the parent flow needs to know **whether the user completed the task, intentionally cancelled, or wants to go back to a previous step** in order to choose the right continuation.
 
-Trong Spring Web Flow, những kết quả này nên được thiết kế thành **các end-state có ID rõ nghĩa**. ID của end-state trở thành event kết quả mà `subflow-state` ở flow cha nhận được. Nếu cần mang dữ liệu về, end-state công bố thêm các giá trị bằng `<output>`; flow cha đọc chúng qua `currentEvent.attributes` trong transition tương ứng.
+In Spring Web Flow, these results should be designed as **end-states with meaningful IDs**. The end-state's ID becomes the result event received by the parent flow's `subflow-state`. If data needs to be returned, the end-state publishes additional values via `<output>`; the parent reads them via `currentEvent.attributes` in the matching transition.
 
-Bài này thuộc chương **Subflow và tái sử dụng** của module **SPRING_WEB_FLOW**. Nội dung áp dụng cách mô hình hóa state, event, transition và subflow để quản lý hành trình nhiều bước; đồng thời kết nối với form binding, validation, scope, phiên, Spring MVC, transaction, kiểm thử và phục hồi khi flow execution gặp lỗi.
+This lesson belongs to the **Subflows and Reuse** chapter of the **SPRING_WEB_FLOW** module. It applies state, event, transition, and subflow modeling to manage multi-step journeys while connecting to form binding, validation, scopes, sessions, Spring MVC, transactions, testing, and recovery when a flow execution encounters errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kết quả **hoàn thành**, **hủy** và **quay lại** ở ranh giới flow con.
-2. Thiết kế end-state ID như một hợp đồng outcome ổn định cho caller.
-3. Ánh xạ từng outcome sang transition riêng trong `subflow-state` của flow cha.
-4. Quyết định dữ liệu nào cần trả về qua `output` và dữ liệu nào nên bỏ.
-5. Phân biệt event quay lại bên trong flow con với outcome `back` kết thúc flow con để trả quyền điều khiển cho flow cha.
-6. Xử lý hủy mà không vô tình xóa dữ liệu nghiệp vụ đã tồn tại hoặc tạo side effect không thể đảo ngược.
-7. Kiểm thử mọi outcome, output, binding, validation, retry và trường hợp flow execution hết hạn.
+1. Distinguish **completed**, **cancelled**, and **back** outcomes at the child flow boundary.
+2. Design end-state IDs as a stable outcome contract for callers.
+3. Map each outcome to a distinct transition inside the parent flow's `subflow-state`.
+4. Decide which data to return via `output` and which data to discard.
+5. Distinguish an internal back event within the child flow from a `back` outcome that ends the child flow to return control to the parent flow.
+6. Handle cancellation without accidentally deleting existing business data or causing irreversible side effects.
+7. Test every outcome, output, binding, validation, retry, and expired flow execution scenario.
 
-## 1. Ba kết quả là ba ý định khác nhau
+## 1. Three Outcomes Represent Three Different Intents
 
-Xét flow cha `checkout` đang cần người dùng nhập địa chỉ giao hàng. Nó gọi flow con `addressCapture` để nhập, xác minh và xem lại địa chỉ.
+Consider a `checkout` parent flow that needs the user to enter a shipping address. It invokes the `addressCapture` child flow to enter, verify, and review the address.
 
-Flow con có thể kết thúc theo ba ý định cơ bản:
+The child flow can terminate with three fundamental intents:
 
-| Kết quả | Ý nghĩa | Flow cha thường làm gì? |
+| Outcome | Meaning | What Does the Parent Flow Usually Do? |
 | --- | --- | --- |
-| `completed` | Người dùng hoàn tất công việc trong flow con và kết quả đã sẵn sàng cho bước tiếp theo | Nhận dữ liệu đã xác minh, lưu vào draft của cha và tiếp tục |
-| `cancelled` | Người dùng chủ động bỏ thao tác đang thực hiện | Hủy bước con, đưa cha tới màn hủy hoặc cho chọn hành động khác |
-| `back` | Người dùng muốn rời flow con để trở lại bước trước của flow cha | Trở về state cha phù hợp, có thể giữ một phần dữ liệu nhập dở |
+| `completed` | User finished the work in the child flow and the result is ready for the next step | Receive verified data, save to parent draft, and continue |
+| `cancelled` | User actively abandoned the current operation | Cancel the child step, go to a cancellation screen, or offer another action |
+| `back` | User wants to leave the child flow to return to an earlier parent step | Return to the appropriate parent state, optionally retaining partial input |
 
-Không nên gộp ba kết quả thành một event `done` rồi dùng một cờ boolean để suy luận người dùng muốn gì. Khi outcome được đặt tên rõ ràng, state machine của flow cha dễ đọc và dễ kiểm thử hơn.
+Do not collapse all three outcomes into a single `done` event and rely on a boolean flag to infer what the user wanted. When outcomes are named explicitly, the parent flow's state machine is easier to read and test.
 
-### Hoàn thành không đồng nghĩa toàn bộ nghiệp vụ đã commit
+### Completed Does Not Mean the Entire Business Process Committed
 
-`completed` chỉ nói rằng **phần việc do flow con đảm nhiệm đã hoàn tất theo hợp đồng của nó**. Ví dụ, flow con đã xác minh và chuẩn hóa địa chỉ. Flow cha vẫn có thể cần kiểm tra phí vận chuyển, tính lại tổng đơn, kiểm tra tồn kho hoặc lưu đơn hàng.
+`completed` only states that **the work owned by the child flow finished according to its contract**. For example, the child flow verified and normalized the address. The parent flow may still need to calculate shipping fees, recompute the order total, check inventory, or persist the order.
 
-Nếu flow con xử lý một giao dịch có side effect, hãy xác định chính xác thời điểm side effect được commit. Một end-state mang tên `completed` không tự tạo transaction và cũng không bảo đảm các hệ thống bên ngoài đã hoàn tất.
+If the child flow performs an operation with side effects, define precisely when those side effects commit. An end-state named `completed` does not automatically create a transaction, nor does it guarantee external systems have finalized.
 
-### Hủy không đồng nghĩa quay lại
+### Cancelled Does Not Mean Back
 
-`cancelled` thể hiện người dùng muốn bỏ thao tác. `back` thể hiện người dùng muốn tiếp tục hành trình từ bước trước. Hai hành vi có thể có chính sách lưu dữ liệu khác nhau:
+`cancelled` expresses that the user wants to abandon the operation. `back` expresses that the user wants to continue the journey from a prior step. The two behaviors can have different data-retention policies:
 
-- Khi `back`, ứng dụng có thể giữ bản nháp để người dùng quay lại chỉnh sửa.
-- Khi `cancelled`, ứng dụng có thể bỏ dữ liệu tạm của flow con.
-- Dữ liệu của flow cha như giỏ hàng hoặc đơn hàng đang tạo vẫn có thể được giữ, trừ khi người dùng chọn hủy toàn bộ checkout.
+- On `back`, the application may keep the draft so the user can return and edit it.
+- On `cancelled`, the application may discard the child flow's temporary data.
+- Parent flow data such as the shopping cart or order in progress can still be preserved, unless the user chooses to cancel the entire checkout.
 
-### Back trong trình duyệt không phải outcome back
+### Browser Back Is Not the Back Outcome
 
-Nút Back của trình duyệt có thể hiển thị trang cache hoặc gửi một execution URL cũ. Nó không tự động phát event `back` cho Web Flow. Outcome `back` trong bài này là một **event do flow con chủ động kết thúc**, được tạo từ một transition mà ứng dụng định nghĩa.
+The browser's Back button may display a cached page or submit an old execution URL. It does not automatically emit a `back` event to Web Flow. The `back` outcome in this lesson is an **event explicitly ending the child flow**, produced by an application-defined transition.
 
-## 2. Ranh giới giữa flow cha và flow con
+## 2. Boundary Between Parent Flow and Child Flow
 
-Flow con quản lý các state nội bộ của nó. Flow cha chỉ cần quan tâm tới những outcome mà child công bố.
+The child flow manages its internal states. The parent flow only needs to care about the outcomes published by the child.
 
 ```mermaid
 sequenceDiagram
-    participant P as Flow cha checkout
-    participant C as Flow con addressCapture
-    participant U as Người dùng
+    participant P as Parent flow checkout
+    participant C as Child flow addressCapture
+    participant U as User
     participant S as Address Service
 
-    P->>C: Khởi chạy subflow với orderId
-    C->>U: Nhập địa chỉ
-    U->>C: Tiếp tục
-    C->>S: Xác minh và chuẩn hóa
-    S-->>C: Địa chỉ hợp lệ
-    C->>U: Xem lại địa chỉ
-    alt Xác nhận hoàn tất
+    P->>C: Launch subflow with orderId
+    C->>U: Enter address
+    U->>C: Continue
+    C->>S: Verify and normalize
+    S-->>C: Valid address
+    C->>U: Review address
+    alt Confirm completion
         U->>C: Confirm
         C-->>P: Event completed + output
-        P->>P: Lưu địa chỉ vào order draft
-    else Hủy thao tác
+        P->>P: Save address to order draft
+    else Cancel operation
         U->>C: Cancel
         C-->>P: Event cancelled
-        P->>P: Chuyển tới nhánh xử lý hủy
-    else Quay lại bước cha
+        P->>P: Move to cancel-handling branch
+    else Return to parent step
         U->>C: Back to delivery
-        C-->>P: Event back + output tùy chọn
-        P->>P: Trở về bước chọn phương thức giao
+        C-->>P: Event back + optional output
+        P->>P: Return to delivery method selection
     end
 ```
 
-Flow cha không cần biết child có các state `editAddress`, `reviewAddress` hay `verifyAddress`. Nó chỉ cần biết child có thể trả về `completed`, `cancelled` hoặc `back`, và output nào có thể xuất hiện cùng mỗi kết quả.
+The parent flow does not need to know whether the child has states named `editAddress`, `reviewAddress`, or `verifyAddress`. It only needs to know that the child can return `completed`, `cancelled`, or `back`, and which outputs may accompany each outcome.
 
-Đây là hợp đồng giúp tái sử dụng: cùng một flow con có thể được gọi từ checkout, trang quản lý địa chỉ hoặc quy trình tạo đơn nội bộ nếu các caller tuân thủ cùng input/outcome/output contract.
+This contract enables reuse: the same child flow can be invoked from checkout, an address management page, or an internal order creation workflow as long as callers adhere to the same input/outcome/output contract.
 
-## 3. Event kết quả được tạo từ end-state ID
+## 3. Result Events Are Produced from End-State IDs
 
-Trong Spring Web Flow, khi flow con đi tới một `end-state`, ID của end-state trở thành event kết quả trả về cho `subflow-state` của flow cha.
+In Spring Web Flow, when a child flow reaches an `end-state`, that end-state's ID becomes the result event returned to the parent flow's `subflow-state`.
 
-Ví dụ:
+Example:
 
 ```xml
 <end-state id="completed"/>
@@ -96,7 +96,7 @@ Ví dụ:
 <end-state id="back"/>
 ```
 
-Flow cha có thể khai báo:
+The parent flow can declare:
 
 ```xml
 <subflow-state id="captureAddress" subflow="addressCapture">
@@ -106,55 +106,55 @@ Flow cha có thể khai báo:
 </subflow-state>
 ```
 
-Các tên phải khớp chính xác:
+Names must match exactly:
 
-| End-state ID ở child | Transition `on` ở parent |
+| Child End-State ID | Parent Transition `on` |
 | --- | --- |
 | `completed` | `on="completed"` |
 | `cancelled` | `on="cancelled"` |
 | `back` | `on="back"` |
 
-Nếu child kết thúc ở `cancelled` nhưng parent chỉ khai báo `on="cancel"`, hai tên không khớp. Flow cha sẽ không có nhánh outcome mà child vừa trả về. Vì vậy hãy xem end-state ID như một phần API, không phải tên hiển thị tùy ý.
+If the child terminates at `cancelled` while the parent only declares `on="cancel"`, the two names do not match. The parent flow will have no branch for the outcome the child just returned. Treat end-state IDs as part of the API, not arbitrary display labels.
 
-**Event kết quả khác event nội bộ.** Các event `continue`, `edit`, `confirm` trong view-state của child chỉ được child xử lý. Parent không nhận trực tiếp chúng. Parent chỉ nhận event khi child đi tới end-state.
+**Result events differ from internal events.** Events such as `continue`, `edit`, and `confirm` inside the child's view-states are handled solely by the child. The parent never receives them directly. The parent only receives an event when the child reaches an end-state.
 
-## 4. Thiết kế outcome contract trước khi viết XML
+## 4. Designing the Outcome Contract Before Writing XML
 
-Trước khi triển khai, hãy lập bảng outcome cho flow con. Ví dụ `addressCapture`:
+Before implementing, create an outcome table for the child flow. For example, `addressCapture`:
 
-| Outcome | Khi nào phát ra? | Output được công bố | Parent tiếp tục |
+| Outcome | When Is It Emitted? | Published Output | Parent Continues To |
 | --- | --- | --- | --- |
-| `completed` | Địa chỉ đã được xác minh và người dùng xác nhận | `normalizedAddress`, `verificationId` | `reviewOrder` |
-| `cancelled` | Người dùng chọn hủy thao tác nhập địa chỉ | Không bắt buộc | `addressCancelled` |
-| `back` | Người dùng muốn quay lại chọn phương thức giao hàng | `partialAddress` nếu cần giữ bản nháp | `chooseDeliveryMethod` |
-| `serviceUnavailable` | Dịch vụ xác minh tạm thời không thể xử lý | `retryAfterSeconds` nếu có | `addressRetry` |
+| `completed` | Address is verified and user confirmed | `normalizedAddress`, `verificationId` | `reviewOrder` |
+| `cancelled` | User chose to cancel address entry | None required | `addressCancelled` |
+| `back` | User wants to return to shipping method selection | `partialAddress` if keeping draft is needed | `chooseDeliveryMethod` |
+| `serviceUnavailable` | Verification service is temporarily unable to process | `retryAfterSeconds` if available | `addressRetry` |
 
-Một contract tốt trả lời được:
+A strong contract answers:
 
-- Những outcome nào có thể xảy ra?
-- Điều kiện nào khiến child phát ra từng outcome?
-- Output nào bắt buộc theo từng outcome?
-- Dữ liệu nào là bản nháp và dữ liệu nào đã được xác nhận?
-- Parent sẽ làm gì với từng outcome?
-- Nếu output thiếu hoặc sai kiểu thì xử lý ra sao?
-- Retry có thể lặp side effect hay không?
+- Which outcomes can occur?
+- Which conditions cause the child to emit each outcome?
+- Which outputs are required per outcome?
+- Which data is a draft and which data is confirmed?
+- What will the parent do with each outcome?
+- How are missing or wrong-typed outputs handled?
+- Can retries repeat side effects?
 
-Không cần ép mọi outcome trả cùng một tập output. `cancelled` có thể không cần dữ liệu; `completed` cần địa chỉ chuẩn hóa; `back` chỉ trả bản nháp nếu parent có yêu cầu giữ lại.
+You do not need to force every outcome to return the same set of outputs. `cancelled` may need no data; `completed` needs the normalized address; `back` only returns a draft if the parent asks to retain it.
 
-## 5. Phân biệt quay lại bên trong child và trả outcome back cho parent
+## 5. Distinguishing Going Back Inside the Child from Returning `back` to the Parent
 
-Đây là điểm dễ nhầm nhất khi thiết kế flow nhiều màn.
+This is the easiest point to confuse when designing multi-screen flows.
 
-Giả sử child có các state:
+Suppose the child has states:
 
-- `editAddress`: nhập địa chỉ.
-- `reviewAddress`: xem lại địa chỉ.
-- `verifyAddress`: xác minh.
-- Các end-state `completed`, `cancelled`, `back`.
+- `editAddress`: enter address.
+- `reviewAddress`: review address.
+- `verifyAddress`: verify.
+- End-states `completed`, `cancelled`, `back`.
 
-Có hai kiểu “quay lại”:
+There are two kinds of "going back":
 
-**Quay lại trong child:** người dùng đang ở `reviewAddress`, bấm Sửa. Child chuyển về `editAddress` nhưng vẫn tiếp tục chạy. Đây là transition nội bộ:
+**Going back inside the child:** the user is at `reviewAddress` and clicks Edit. The child transitions back to `editAddress` while remaining active. This is an internal transition:
 
 ```xml
 <view-state id="reviewAddress" view="address/review">
@@ -162,7 +162,7 @@ Có hai kiểu “quay lại”:
 </view-state>
 ```
 
-**Quay lại flow cha:** người dùng chọn “Quay về chọn phương thức giao hàng”. Child kết thúc ở end-state `back`, rồi parent tiếp nhận event và chuyển sang state cha trước đó:
+**Going back to the parent flow:** the user selects "Back to shipping method". The child ends at end-state `back`, and the parent receives the event and transitions to its previous state:
 
 ```xml
 <view-state id="reviewAddress" view="address/review">
@@ -174,24 +174,24 @@ Có hai kiểu “quay lại”:
 <end-state id="back"/>
 ```
 
-Không dùng end-state `back` cho nút Sửa nếu người dùng vẫn cần ở trong child để cập nhật địa chỉ. Ngược lại, không chỉ chuyển về `editAddress` nếu yêu cầu thực sự là đóng child và trả quyền điều khiển về parent.
+Do not use end-state `back` for an Edit button if the user should remain inside the child to update the address. Conversely, do not just transition to `editAddress` if the requirement is genuinely to close the child and return control to the parent.
 
-## 6. Xác định dữ liệu nào được giữ khi quay lại
+## 6. Deciding Which Data Is Retained When Going Back
 
-Kết quả `back` không bắt buộc phải trả output. Hãy chọn chính sách dữ liệu theo trải nghiệm mong muốn.
+The `back` outcome does not have to return outputs. Choose the data policy based on the desired experience.
 
-| Chính sách | Child trả gì? | Parent làm gì? |
+| Policy | What Does the Child Return? | What Does the Parent Do? |
 | --- | --- | --- |
-| Quay lại và bỏ thay đổi chưa xác nhận | Không output | Giữ dữ liệu parent trước khi mở child |
-| Quay lại và giữ bản nháp đã nhập | Output `partialAddress` | Copy bản nháp vào flow scope parent |
-| Quay lại nhưng chỉ giữ một số field | Output các giá trị được chọn, ví dụ `postalCode` | Cập nhật đúng field cần thiết |
-| Quay lại và tải lại dữ liệu từ nguồn chuẩn | Chỉ trả outcome `back` | Parent hoặc lần gọi child sau tải lại từ service |
+| Go back and discard unconfirmed edits | No output | Keep parent data from before opening the child |
+| Go back and keep entered draft | Output `partialAddress` | Copy draft into parent's flow scope |
+| Go back while keeping only selected fields | Output chosen values, e.g., `postalCode` | Update only the needed fields |
+| Go back and reload from canonical source | Return only outcome `back` | Parent or next child invocation reloads from service |
 
-Nếu child nhận một object mutable từ parent rồi sửa trực tiếp, dữ liệu có thể đã thay đổi ngay cả khi child kết thúc bằng `back` hoặc `cancelled`. Khi cần quyền kiểm soát rõ ràng, hãy để child tạo bản nháp riêng, hoặc truyền ID/DTO đầu vào rồi công bố dữ liệu được chọn qua output.
+If the child receives a mutable object from the parent and mutates it directly, data may already have changed even if the child ends with `back` or `cancelled`. When clear control is needed, have the child create its own draft, or pass an ID/input DTO and publish selected data via outputs.
 
-## 7. Khai báo input và biến riêng của flow con
+## 7. Declaring Child Flow Inputs and Internal Variables
 
-Ví dụ child nhận `orderId` từ parent, sau đó tải bản nháp địa chỉ của đơn hàng. Child sở hữu object `addressDraft` trong flow scope riêng của nó.
+For example, the child receives `orderId` from the parent, then loads the order's address draft. The child owns the `addressDraft` object in its own flow scope.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -215,9 +215,9 @@ Ví dụ child nhận `orderId` từ parent, sau đó tải bản nháp địa c
 </flow>
 ```
 
-`orderId` là input contract của child. `addressDraft` là model nội bộ do child quản lý. Việc tải draft được đặt trong `on-start`, nên không tạo lại object mỗi lần view render.
+`orderId` is the child's input contract. `addressDraft` is the internal model managed by the child. Loading the draft is placed in `on-start`, so the object is not recreated on every view render.
 
-Khi flow cha gọi child, nó ánh xạ input:
+When the parent calls the child, it maps the input:
 
 ```xml
 <subflow-state id="captureAddress" subflow="addressCapture">
@@ -226,11 +226,11 @@ Khi flow cha gọi child, nó ánh xạ input:
 </subflow-state>
 ```
 
-Tên `orderId` ở parent phải trùng với input child công bố. Child vẫn cần kiểm tra quyền truy cập vào đơn hàng; input do parent truyền không thay thế authorization ở service.
+The name `orderId` in the parent must match the input published by the child. The child still needs to verify access permission for the order; an input passed by the parent does not replace service-layer authorization.
 
-## 8. Xây dựng flow con với ba kết quả
+## 8. Building a Child Flow with Three Outcomes
 
-Ví dụ sau mô tả child có màn nhập, màn xem lại và các outcome kết thúc. Các class `AddressDraft`, `AddressService`, `AddressAction` và view tương ứng do ứng dụng cung cấp.
+The following example shows a child with an entry screen, a review screen, and termination outcomes. The `AddressDraft`, `AddressService`, `AddressAction` classes and corresponding views are provided by the application.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -325,26 +325,26 @@ Ví dụ sau mô tả child có màn nhập, màn xem lại và các outcome k�
 </flow>
 ```
 
-Cách đọc:
+How to read this:
 
-- `continue` là event nội bộ chuyển từ nhập sang xem lại.
-- `edit` là event nội bộ quay lại màn nhập.
-- `confirm` gọi action chuẩn bị kết quả.
-- `completed`, `cancelled`, `back`, `serviceUnavailable` là các end-state; ID của chúng trở thành outcome trả về parent.
-- `completed` công bố dữ liệu đã chuẩn hóa.
-- `cancelled` không công bố output.
-- `back` công bố bản nháp nếu parent muốn giữ phần đã nhập.
-- `serviceUnavailable` trả thời gian thử lại gợi ý, không trả stack trace hoặc nội dung lỗi nội bộ.
+- `continue` is an internal event moving from entry to review.
+- `edit` is an internal event returning to the entry screen.
+- `confirm` calls the action that prepares the final result.
+- `completed`, `cancelled`, `back`, and `serviceUnavailable` are end-states; their IDs become the outcomes returned to the parent.
+- `completed` publishes the normalized data.
+- `cancelled` publishes no outputs.
+- `back` publishes the draft if the parent wants to retain partial entries.
+- `serviceUnavailable` returns a suggested retry delay, never a stack trace or internal error details.
 
-### Vì sao action chuẩn bị kết quả nằm trước end-state?
+### Why Does the Result-Preparing Action Come Before the End-State?
 
-Màn review chưa đủ để kết luận dữ liệu hợp lệ ở cấp nghiệp vụ. Action `addressAction.prepare` có thể chuẩn hóa địa chỉ, xác minh khả năng giao hàng và tạo verification ID. Nếu action trả outcome `invalid`, child quay lại màn nhập. Nếu dịch vụ không sẵn sàng, child kết thúc bằng outcome riêng để parent quyết định cách phục hồi.
+The review screen alone is not enough to conclude data is valid at the business level. The `addressAction.prepare` action can normalize the address, verify deliverability, and generate a verification ID. If the action returns outcome `invalid`, the child returns to the entry screen. If the service is unavailable, the child terminates with a dedicated outcome so the parent can decide how to recover.
 
-Method được gọi từ `<evaluate>` cần tuân theo contract action/outcome phù hợp với phiên bản Web Flow đang dùng. Trong ứng dụng thật, có thể dùng một class triển khai `Action` để trả về các event chuẩn hóa như `success`, `invalid` và `unavailable`.
+The method invoked via `<evaluate>` must follow the action/outcome contract appropriate for your Web Flow version. In a real application, you can use a class implementing `Action` to return standardized events such as `success`, `invalid`, and `unavailable`.
 
-## 9. Flow cha ánh xạ completed, cancelled và back
+## 9. Parent Flow Mapping `completed`, `cancelled`, and `back`
 
-Flow cha gọi `addressCapture` từ state `chooseDeliveryMethod`. Mỗi outcome được xử lý bằng transition riêng.
+The parent flow calls `addressCapture` from `chooseDeliveryMethod`. Each outcome is handled with a dedicated transition.
 
 ```xml
 <subflow-state id="captureAddress" subflow="addressCapture">
@@ -371,18 +371,18 @@ Flow cha gọi `addressCapture` từ state `chooseDeliveryMethod`. Mỗi outcome
 </subflow-state>
 ```
 
-Ý nghĩa từng nhánh:
+Meaning of each branch:
 
-- **completed:** parent nhận địa chỉ đã chuẩn hóa và verification ID, sau đó chuyển tới review đơn hàng.
-- **cancelled:** parent đi tới màn giải thích hoặc lựa chọn tiếp theo theo chính sách hủy.
-- **back:** parent trở về state chọn phương thức giao hàng; nếu cần, nó lưu bản nháp do child trả về.
-- **serviceUnavailable:** parent hiển thị trạng thái tạm thời và cho retry có giới hạn.
+- **completed:** parent receives the normalized address and verification ID, then transitions to order review.
+- **cancelled:** parent moves to an explanation screen or next choice according to cancellation policy.
+- **back:** parent returns to the shipping method selection state; if needed, it saves the draft returned by the child.
+- **serviceUnavailable:** parent displays temporary unavailability status and enables bounded retries.
 
-`currentEvent.attributes` chỉ chứa output mà end-state tương ứng đã công bố. Không đọc `partialAddress` ở transition `completed` nếu end-state `completed` không khai báo output đó. Không đọc `verificationId` ở transition `cancelled` nếu child không công bố nó.
+`currentEvent.attributes` only contains outputs declared by the corresponding end-state. Do not read `partialAddress` in the `completed` transition if `completed` does not declare that output. Do not read `verificationId` in the `cancelled` transition if the child does not publish it.
 
-## 10. Cấu hình parent hoàn chỉnh để thấy đường đi
+## 10. Complete Parent Configuration to See the Full Path
 
-Ví dụ rút gọn `checkout-flow.xml`:
+Condensed `checkout-flow.xml` example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -453,7 +453,7 @@ Ví dụ rút gọn `checkout-flow.xml`:
 </flow>
 ```
 
-Sơ đồ tổng quát:
+Overall diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -474,42 +474,42 @@ stateDiagram-v2
     checkoutCancelled --> [*]
 ```
 
-Flow cha không truy cập các state `editAddress` hoặc `reviewAddress` bên trong child. Nó chỉ biết `captureAddress` có thể kết thúc theo các outcome đã định nghĩa.
+The parent flow never touches the `editAddress` or `reviewAddress` states inside the child. It only knows `captureAddress` can end with the defined outcomes.
 
-## 11. Phân biệt hủy subflow với hủy toàn bộ nghiệp vụ
+## 11. Distinguishing Subflow Cancellation from Overall Business Cancellation
 
-Một nút Hủy trong child có thể chỉ có nghĩa “không tiếp tục nhập địa chỉ”. Nó không nhất thiết có nghĩa “hủy toàn bộ đơn hàng”.
+A Cancel button inside the child may simply mean "stop entering this address." It does not necessarily mean "cancel the entire order."
 
-| Hành động | Phạm vi tác động | Ví dụ |
+| Action | Impact Scope | Example |
 | --- | --- | --- |
-| Hủy thao tác con | Đóng child, bỏ phần việc đang nhập | Không tiếp tục thay địa chỉ |
-| Quay lại | Đóng child, trở về bước cha trước đó | Quay về chọn phương thức giao |
-| Hủy checkout | Kết thúc flow cha | Người dùng bỏ toàn bộ quá trình đặt hàng |
-| Hủy giao dịch đã khởi tạo | Có thể cần thao tác bù/compensation | Hủy một booking hoặc payment authorization |
+| Cancel child operation | Closes child, discards in-progress child work | Stop changing the address |
+| Back | Closes child, returns to earlier parent step | Return to choosing shipping method |
+| Cancel checkout | Ends parent flow | User abandons the entire ordering process |
+| Cancel an already-initiated transaction | May require compensation actions | Cancel a reservation or void a payment authorization |
 
-Đừng đặt event `cancelled` của child trực tiếp tới end-state `checkoutCancelled` của parent nếu nghiệp vụ muốn người dùng vẫn có thể chọn phương thức giao khác. Hãy để parent quyết định ý nghĩa của outcome đó.
+Do not wire the child's `cancelled` event straight to the parent's `checkoutCancelled` end-state if business rules expect the user to still pick another shipping method. Let the parent decide what that outcome means.
 
-### Hủy không tự động rollback side effect bên ngoài
+### Cancellation Does Not Automatically Roll Back External Side Effects
 
-Nếu child đã tạo một reservation, giữ chỗ hoặc payment authorization, kết thúc flow bằng `cancelled` không tự đảo ngược thao tác đó. Cần có service/action bù phù hợp, ví dụ release reservation hoặc void authorization. Chỉ thực hiện khi hệ thống xác định side effect đã xảy ra và chính sách cho phép đảo ngược.
+If the child already created a reservation, hold, or payment authorization, ending the flow with `cancelled` does not automatically undo that action. A compensating service/action is required, such as releasing a reservation or voiding an authorization. Perform compensation only when the system confirms the side effect occurred and policy permits reversal.
 
-Đối với dữ liệu nhập form chưa lưu, hủy có thể chỉ cần bỏ draft nội bộ. Đối với dữ liệu đã commit, phải có quy trình nghiệp vụ riêng.
+For unsaved form input, cancellation may simply drop the internal draft. For committed data, a dedicated business workflow is required.
 
-## 12. Phân biệt Back với nút Sửa và Back của trình duyệt
+## 12. Distinguishing Back from the Edit Button and Browser Back
 
-Có ít nhất ba hành vi khác nhau cùng được gọi là “quay lại” trong giao diện:
+At least three distinct behaviors are casually called "back" in a UI:
 
-1. **Sửa dữ liệu trong child:** transition từ `reviewAddress` về `editAddress`; child vẫn hoạt động.
-2. **Quay lại parent:** child kết thúc ở end-state `back`; parent nhận event và chuyển state.
-3. **Back của browser:** browser hiển thị trang trước hoặc gửi request dùng URL/snapshot cũ; không nhất thiết phát event Web Flow nào.
+1. **Editing data inside the child:** transition from `reviewAddress` to `editAddress`; the child stays active.
+2. **Returning to the parent:** the child ends at end-state `back`; the parent receives the event and transitions states.
+3. **Browser Back:** the browser shows a previous page or sends a request with an old URL/snapshot; it does not necessarily fire any Web Flow event.
 
-Tên nút trên giao diện không quyết định state machine. Điều quyết định là event được gửi và transition nào xử lý event đó.
+Button labels in the UI do not define the state machine. What determines behavior is the event submitted and which transition handles that event.
 
-Nếu dùng JSF hoặc Ajax, cần bảo đảm event `backToDelivery` được gửi tới execution URL hiện tại. Không dựa vào `history.back()` để thay thế outcome `back` của subflow, vì thao tác đó không bảo đảm parent nhận được kết quả hay lưu output.
+If using JSF or Ajax, make sure the `backToDelivery` event is submitted to the active execution URL. Do not rely on `history.back()` to replace a subflow's `back` outcome, because that does not guarantee the parent receives any outcome or saves outputs.
 
-## 13. Output cho từng outcome: chỉ trả những gì caller cần
+## 13. Outputs per Outcome: Return Only What Callers Need
 
-Output được khai báo ở end-state. Ví dụ:
+Outputs are declared on the end-state. Example:
 
 ```xml
 <end-state id="completed">
@@ -527,7 +527,7 @@ Output được khai báo ở end-state. Ví dụ:
 <end-state id="cancelled"/>
 ```
 
-Parent đọc output trong transition tương ứng:
+The parent reads outputs in the matching transition:
 
 ```xml
 <transition on="completed" to="reviewOrder">
@@ -543,20 +543,20 @@ Parent đọc output trong transition tương ứng:
 <transition on="cancelled" to="addressCancelled"/>
 ```
 
-Lợi ích của việc trả output tối thiểu:
+Benefits of returning minimal outputs:
 
-- Parent chỉ phụ thuộc vào dữ liệu được công bố.
-- Child có thể thay đổi cấu trúc nội bộ mà không làm parent bị ảnh hưởng.
-- Dễ kiểm tra field bắt buộc theo từng outcome.
-- Tránh vô tình đưa token, dữ liệu nội bộ hoặc object graph lớn qua ranh giới flow.
+- The parent depends only on published data.
+- The child can refactor its internal structure without breaking the parent.
+- Required fields are easy to verify per outcome.
+- Prevents accidentally sending tokens, internal data, or huge object graphs across flow boundaries.
 
-Nếu `partialAddress` là object mutable, cần xác định quyền sở hữu sau khi parent nhận. Có thể trả DTO bất biến hoặc bản sao dữ liệu thay vì chia sẻ cùng một object có thể bị hai flow sửa.
+If `partialAddress` is a mutable object, clarify ownership once the parent receives it. You can return an immutable DTO or a data copy instead of sharing a single object that both flows might mutate.
 
-## 14. Xử lý output thiếu hoặc không hợp lệ
+## 14. Handling Missing or Invalid Outputs
 
-Giả sử outcome `completed` yêu cầu `normalizedAddress` và `verificationId`. Nếu một trong hai output bị null, parent không nên tiếp tục đặt hàng như thể địa chỉ đã xác minh.
+Suppose the `completed` outcome requires `normalizedAddress` and `verificationId`. If either output is null, the parent must not continue placing the order as if the address were verified.
 
-Có thể kiểm tra trong action của parent:
+You can check this in a parent action or decision:
 
 ```xml
 <transition on="completed" to="validateAddressResult">
@@ -574,15 +574,15 @@ Có thể kiểm tra trong action của parent:
 </decision-state>
 ```
 
-Đây là ví dụ kiểm tra phòng vệ. Ứng dụng có thể gom việc xác minh output vào một mapper/action để XML gọn hơn. Nếu output bắt buộc thiếu, hãy xem đó là lỗi contract giữa các flow, log correlation ID và đưa tới nhánh lỗi tích hợp.
+This is a defensive checking example. An application can consolidate output validation into a mapper or action to keep XML concise. If a required output is missing, treat it as a cross-flow contract error, log the correlation ID, and route to an integration error branch.
 
-Không thay output thiếu bằng chuỗi rỗng hoặc giá trị mặc định rồi tiếp tục commit. Điều đó che giấu lỗi và tạo trạng thái nghiệp vụ không nhất quán.
+Never replace a missing output with an empty string or default value and proceed to commit. That hides bugs and creates inconsistent business state.
 
-## 15. Hủy và quay lại khi form đang có lỗi binding/validation
+## 15. Cancelling and Going Back When the Form Has Binding/Validation Errors
 
-Một tình huống thực tế: người dùng nhập số điện thoại sai định dạng, sau đó muốn hủy hoặc quay lại bước giao hàng. Nếu transition `cancel` hoặc `back` luôn bind và validate toàn bộ form, người dùng có thể bị mắc kẹt ở màn lỗi.
+A realistic scenario: a user enters a malformed phone number, then wants to cancel or go back to the delivery step. If `cancel` or `back` transitions always bind and validate the entire form, the user can get trapped on the error screen.
 
-Có thể cấu hình bỏ qua binding/validation khi rời child:
+You can configure transitions to skip binding/validation when leaving the child:
 
 ```xml
 <transition on="cancel"
@@ -596,44 +596,44 @@ Có thể cấu hình bỏ qua binding/validation khi rời child:
             validate="false"/>
 ```
 
-Nhưng điều này có nghĩa những thay đổi chưa bind có thể không được trả về parent. Nếu muốn giữ một phần dữ liệu nhập dở khi quay lại, hãy chọn chính sách rõ ràng:
+However, this means unbound edits may not be returned to the parent. If you want to retain partial edits when going back, pick a clear policy:
 
-- Bind các field cần giữ nhưng tắt validation bắt buộc của bước hoàn tất.
-- Dùng action sao chép các giá trị hợp lệ vào một DTO partial trước khi kết thúc.
-- Không trả dữ liệu nhập dở nếu người dùng đã chọn Hủy.
-- Kiểm tra conversion error riêng; `validate="false"` không có nghĩa mọi lỗi binding đều biến mất.
+- Bind the fields to keep while disabling completion validation.
+- Use an action to copy valid values into a partial DTO before ending.
+- Do not return partial data if the user chose Cancel.
+- Check conversion errors separately; `validate="false"` does not automatically make all binding errors disappear.
 
-`cancelled` và `back` có thể có chính sách binding khác nhau. Ví dụ, `back` giữ bản nháp đã nhập còn `cancelled` bỏ mọi thay đổi. Không cần ép hai transition dùng cùng cấu hình.
+`cancelled` and `back` can have different binding policies. For instance, `back` preserves the entered draft while `cancelled` discards all edits. There is no need to force both transitions to share the same configuration.
 
-## 16. Outcome nghiệp vụ và exception kỹ thuật
+## 16. Business Outcomes and Technical Exceptions
 
-End-state nên biểu diễn các kết quả đã được ứng dụng hiểu và phân loại. Exception bất ngờ cần được xử lý bằng cơ chế exception handler/logging thích hợp.
+End-states should represent outcomes understood and categorized by the application. Unexpected exceptions must be handled by appropriate exception handlers and logging.
 
-| Tình huống | Cách biểu diễn phù hợp |
+| Scenario | Appropriate Representation |
 | --- | --- |
-| Địa chỉ hợp lệ, đã chuẩn hóa | End-state `completed` |
-| Người dùng bỏ thao tác | End-state `cancelled` |
-| Người dùng muốn về bước chọn giao hàng | End-state `back` |
-| Dịch vụ xác minh tạm thời không sẵn sàng, trạng thái đã biết | Outcome `serviceUnavailable` |
-| Địa chỉ không thuộc vùng phục vụ | Có thể là view-state thông báo để sửa hoặc outcome nghiệp vụ riêng |
-| Lỗi cấu hình bean, `NullPointerException` | Exception handling, log và trang lỗi phù hợp |
-| Timeout, chưa rõ dịch vụ đã xử lý hay chưa | Trạng thái chưa xác định; tra cứu theo request/correlation ID trước retry |
+| Valid, normalized address | End-state `completed` |
+| User abandons operation | End-state `cancelled` |
+| User wants to return to delivery step | End-state `back` |
+| Verification service temporarily unavailable, known status | Outcome `serviceUnavailable` |
+| Address outside serviceable region | Can be a view-state prompt to edit or a dedicated business outcome |
+| Bean configuration bug, `NullPointerException` | Exception handling, logging, and appropriate error page |
+| Timeout, unclear whether service processed request | Indeterminate state; query by request/correlation ID before retrying |
 
-Không bắt mọi exception rồi kết thúc child bằng `cancelled`. Làm vậy khiến parent hiểu nhầm lỗi hệ thống là người dùng chủ động hủy.
+Do not catch all exceptions and end the child with `cancelled`. Doing so misleads the parent into treating a system failure as an intentional user cancellation.
 
-Nếu service trả về trạng thái nghiệp vụ rõ ràng, child có thể chuyển tới end-state tương ứng. Nếu exception chưa được phân loại, để cơ chế exception handling xử lý và ghi nhận lỗi kỹ thuật.
+If the service returns a clear business status, the child can transition to the corresponding end-state. If an exception is uncategorized, let exception handling process and log the technical failure.
 
-## 17. Retry sau serviceUnavailable
+## 17. Retrying After `serviceUnavailable`
 
-Một outcome tạm thời không sẵn sàng cần có chính sách retry:
+A temporarily unavailable outcome needs a retry policy:
 
-- Số lần thử tối đa.
-- Khoảng chờ tối thiểu/tối đa.
-- Có cần yêu cầu người dùng xác nhận lại không.
-- Request trước đó đã tạo side effect hay chưa.
-- Cùng yêu cầu logic có giữ cùng idempotency key không.
+- Maximum retry attempts.
+- Minimum/maximum wait interval.
+- Whether the user must re-confirm.
+- Whether the previous request already produced side effects.
+- Whether the same logical request keeps the same idempotency key.
 
-Parent có thể hiển thị màn retry:
+The parent can display a retry screen:
 
 ```xml
 <view-state id="addressRetry" view="checkout/address-retry">
@@ -643,13 +643,13 @@ Parent có thể hiển thị màn retry:
 </view-state>
 ```
 
-Khi retry bằng cách mở lại child, parent nên truyền cùng order ID và cùng định danh yêu cầu logic nếu service cần đối chiếu lần thử trước. Không tạo idempotency key mới cho mỗi lần click nếu các lần click là cùng một thao tác nghiệp vụ.
+When retrying by re-opening the child, the parent should pass the same order ID and the same logical request identifier if the service needs to reconcile prior attempts. Do not generate a new idempotency key on every click if those clicks represent the same business operation.
 
-Nếu timeout xảy ra sau khi service có thể đã xác minh hoặc đặt giữ tài nguyên, hãy truy vấn trạng thái trước khi gọi lại. Không giả định timeout nghĩa là server chưa làm gì.
+If a timeout occurs after the service may have verified or reserved resources, query status before calling again. Never assume a timeout means the server did nothing.
 
-## 18. Registry và tên flow con
+## 18. Registry and Child Flow Names
 
-Flow cha tham chiếu child qua flow ID được đăng ký trong `FlowDefinitionRegistry`. Ví dụ:
+The parent flow references the child via the flow ID registered in `FlowDefinitionRegistry`. Example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -664,7 +664,7 @@ Flow cha tham chiếu child qua flow ID được đăng ký trong `FlowDefinitio
 </webflow:flow-registry>
 ```
 
-Trong parent:
+In the parent:
 
 ```xml
 <subflow-state id="captureAddress"
@@ -673,38 +673,38 @@ Trong parent:
 </subflow-state>
 ```
 
-Giá trị `subflow="addressCapture"` phải trùng ID registry. Đường dẫn file không phải flow ID và cũng không phải URL công khai để browser gọi trực tiếp.
+The value `subflow="addressCapture"` must match the registry ID. The file path is neither the flow ID nor a public URL for the browser to invoke directly.
 
-Nếu flow con không được registry nạp hoặc ID sai, parent không thể khởi chạy child; lỗi này xảy ra trước khi có outcome `completed`, `cancelled` hay `back`.
+If the child flow is not loaded by the registry or the ID is wrong, the parent cannot launch the child; this failure happens before any `completed`, `cancelled`, or `back` outcome can occur.
 
-## 19. Kiểm thử ba outcome và dữ liệu trả về
+## 19. Testing All Three Outcomes and Returned Data
 
-Kiểm thử phải chứng minh cả **event ID** lẫn **output attributes** và hành vi parent sau khi nhận outcome.
+Tests must prove both the **event ID** and the **output attributes**, plus the parent's behavior after receiving each outcome.
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T1 | Parent gọi child | Đúng flow ID được khởi chạy |
-| T2 | Parent truyền `orderId` | Child nhận đúng input |
-| T3 | Child hoàn tất xác minh | Kết thúc ở `completed` |
-| T4 | Child `completed` có output | Parent nhận `normalizedAddress` và `verificationId` |
-| T5 | Parent nhận `completed` | Chuyển tới `reviewOrder`, lưu output vào order draft |
-| T6 | Người dùng hủy child | Kết thúc ở `cancelled` |
-| T7 | Parent nhận `cancelled` | Đi tới `addressCancelled`, không giả định child đã hoàn tất |
-| T8 | Người dùng quay lại parent | Child kết thúc ở `back` |
-| T9 | Parent nhận `back` | Trở về `chooseDeliveryMethod` |
-| T10 | `back` có partial output | Parent lưu đúng bản nháp nếu contract yêu cầu |
-| T11 | Sửa địa chỉ trong child | `reviewAddress` → `editAddress`, child vẫn chạy |
-| T12 | Validation lỗi rồi chọn Back | Không bị validation bắt buộc chặn nếu policy cho phép |
-| T13 | Service tạm thời không sẵn sàng | Outcome `serviceUnavailable` được xử lý riêng |
-| T14 | Output bắt buộc bị null | Parent không đặt hàng với kết quả thiếu |
-| T15 | Parent thiếu transition cho outcome | Test phát hiện contract không đầy đủ |
-| T16 | Child ném exception bất ngờ | Không bị giả thành `cancelled` |
-| T17 | Retry cùng yêu cầu | Không tạo side effect trùng |
-| T18 | Hai parent execution độc lập | Input/output không lẫn |
-| T19 | Browser Back dùng execution cũ | Xử lý stale/expired execution theo chính sách |
-| T20 | Child bị hủy sau side effect | Có hành động bù phù hợp nếu nghiệp vụ yêu cầu |
+| T1 | Parent calls child | Correct flow ID is launched |
+| T2 | Parent passes `orderId` | Child receives the right input |
+| T3 | Child completes verification | Ends at `completed` |
+| T4 | Child `completed` has outputs | Parent receives `normalizedAddress` and `verificationId` |
+| T5 | Parent receives `completed` | Transitions to `reviewOrder`, saves outputs into order draft |
+| T6 | User cancels child | Ends at `cancelled` |
+| T7 | Parent receives `cancelled` | Goes to `addressCancelled`, does not assume child completed |
+| T8 | User returns to parent | Child ends at `back` |
+| T9 | Parent receives `back` | Returns to `chooseDeliveryMethod` |
+| T10 | `back` has partial output | Parent saves draft accurately if contract requires it |
+| T11 | Edit address inside child | `reviewAddress` → `editAddress`, child stays active |
+| T12 | Validation error then Back selected | Not blocked by required validation if policy allows |
+| T13 | Service temporarily unavailable | `serviceUnavailable` outcome handled separately |
+| T14 | Required output is null | Parent does not place order with incomplete result |
+| T15 | Parent lacks transition for outcome | Test catches incomplete contract |
+| T16 | Child throws unexpected exception | Not disguised as `cancelled` |
+| T17 | Retry same request | No duplicate side effects created |
+| T18 | Two independent parent executions | Inputs/outputs do not bleed across runs |
+| T19 | Browser Back uses old execution | Stale/expired execution handled per policy |
+| T20 | Child cancelled after side effect | Appropriate compensation action occurs if business rules require it |
 
-### Pseudocode kiểm thử outcome
+### Outcome Testing Pseudocode
 
 ```text
 startFlow("checkout")
@@ -732,92 +732,92 @@ completeChildAt("cancelled")
   -> assertParentState("addressCancelled")
 ```
 
-Đây là pseudocode mô tả assertion, không phải API test chạy trực tiếp. Có thể dùng Spring Web Flow test support để khởi chạy flow, phát event và kiểm tra state/scope; dùng mock service để điều khiển kết quả. Test HTTP hoặc trình duyệt cần xác minh form, execution URL và hành vi thực tế của các nút.
+This is pseudocode illustrating assertions, not a runnable test API. You can use Spring Web Flow test support to start flows, fire events, and inspect states/scopes; use mocked services to control results. HTTP or browser tests should verify forms, execution URLs, and actual button behavior.
 
-### Test event và output riêng biệt
+### Testing Events and Outputs Separately
 
-Một test chỉ kiểm tra parent đã tới `reviewOrder` có thể bỏ sót việc `verificationId` không được truyền. Hãy assert:
+A test that only checks whether the parent reached `reviewOrder` can miss that `verificationId` was never passed. Assert:
 
-1. Child kết thúc ở end-state đúng.
-2. Parent nhận đúng event ID.
-3. Attribute có tên đúng và giá trị đúng.
-4. Transition action lưu output vào đúng scope parent.
-5. State kế tiếp đọc được dữ liệu đó.
+1. The child ends at the right end-state.
+2. The parent receives the exact event ID.
+3. Attributes have the right names and values.
+4. The transition action stores outputs into the right parent scope.
+5. The next state can read that data.
 
-Làm tương tự với `back` và `partialAddress`. Với `cancelled`, xác nhận parent không cố đọc output không được công bố.
+Do the same for `back` and `partialAddress`. For `cancelled`, verify that the parent does not attempt to read unpublished outputs.
 
-## 20. Chẩn đoán khi parent không xử lý đúng kết quả
+## 20. Diagnosing When the Parent Fails to Handle Outcomes Properly
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Parent không rời `subflow-state` | Child chưa tới end-state | Xem state cuối và transition của child |
-| Parent không có transition phù hợp | End-state ID và `on` không khớp | So sánh chính xác tên outcome |
-| Parent vào đúng state nhưng thiếu địa chỉ | Child chưa khai báo output hoặc parent đọc sai attribute | Kiểm tra `<output name>` và `currentEvent.attributes` |
-| `completed` nhưng output null | Biểu thức output trỏ sai property hoặc service chưa tạo giá trị | Kiểm tra object trước end-state |
-| `back` làm mất bản nháp | End-state `back` không trả output hoặc parent không lưu output | Kiểm tra contract partial output |
-| `cancelled` xóa cả order | Parent gắn outcome hủy child với hủy toàn checkout | Tách state và chính sách hủy |
-| Nút Sửa đóng child | Dùng end-state `back` thay vì transition nội bộ | Chuyển event `edit` về state edit trong child |
-| Browser Back không phát outcome | Browser history không phải flow event | Gửi event qua execution URL hiện tại |
-| Retry tạo giao dịch trùng | Mỗi lần thử tạo request ID mới hoặc thiếu idempotency | Kiểm tra service/provider contract |
-| Lỗi kỹ thuật hiển thị thành Cancelled | Exception bị bắt quá rộng | Phân loại outcome và exception riêng |
+| Parent never leaves `subflow-state` | Child has not reached an end-state | Check child's final state and transitions |
+| Parent has no matching transition | End-state ID and `on` do not match | Compare outcome names verbatim |
+| Parent enters right state but lacks address | Child omitted output or parent read wrong attribute | Check `<output name>` and `currentEvent.attributes` |
+| `completed` yet output is null | Output expression points to wrong property or service didn't set value | Inspect object right before end-state |
+| `back` loses draft | `back` end-state returns no output or parent doesn't store it | Check partial output contract |
+| `cancelled` wipes entire order | Parent wired child cancel outcome to full checkout cancel | Separate cancellation states and policies |
+| Edit button closes child | Used `back` end-state instead of internal transition | Point `edit` event to edit state inside child |
+| Browser Back emits no outcome | Browser history is not a flow event | Submit event through current execution URL |
+| Retry creates duplicate transactions | Each attempt creates a new request ID or lacks idempotency | Check service/provider contract |
+| Technical error shown as Cancelled | Exception caught too broadly | Separate outcomes and exceptions |
 
-Quy trình kiểm tra:
+Diagnostic procedure:
 
-1. Xác nhận registry có flow ID đúng.
-2. Xác nhận parent đã khởi chạy đúng child.
-3. Ghi lại state child ngay trước khi kết thúc.
-4. Kiểm tra transition dẫn tới end-state.
-5. Đối chiếu end-state ID với parent transition `on`.
-6. Kiểm tra output được khai báo ở đúng end-state.
-7. Kiểm tra biểu thức output và tên attribute parent đọc.
-8. Kiểm tra action `<set>` đã lưu dữ liệu vào scope parent.
-9. Kiểm tra nhánh xử lý có phân biệt `completed`, `cancelled`, `back` và exception.
-10. Kiểm tra stale execution, timeout và retry nếu lỗi chỉ xuất hiện sau một thời gian.
+1. Verify the registry has the exact flow ID.
+2. Verify the parent launched the right child.
+3. Log the child state right before termination.
+4. Check the transition leading to the end-state.
+5. Compare the end-state ID against the parent's `transition on`.
+6. Verify outputs are declared on the right end-state.
+7. Verify output expressions and attribute names read by the parent.
+8. Verify `<set>` actions store data into parent scope.
+9. Verify handling branches distinguish `completed`, `cancelled`, `back`, and exceptions.
+10. Check stale executions, timeouts, and retries if failures appear only after some delay.
 
-## 21. Bài thực hành: flow con chọn phương thức giao hàng
+## 21. Practice Exercise: Shipping Method Selection Child Flow
 
-Hãy tạo flow cha `checkout` gọi flow con `shippingMethod`.
+Create a `checkout` parent flow that calls a `shippingMethod` child flow.
 
-Flow con có các bước chọn nhà vận chuyển, xem phí và xác nhận. Thiết kế outcome:
+The child flow includes steps to select a carrier, view the fee, and confirm. Design the outcomes:
 
-| Outcome | Điều kiện | Output |
+| Outcome | Condition | Output |
 | --- | --- | --- |
-| `completed` | Người dùng xác nhận phương thức giao và phí đã được tính | `methodId`, `shippingQuoteId`, `shippingFee` |
-| `cancelled` | Người dùng hủy việc chọn phương thức | Không bắt buộc |
-| `back` | Người dùng muốn quay về chọn địa chỉ | `partialSelection` nếu cần giữ lựa chọn dở |
-| `quoteUnavailable` | Dịch vụ báo giá tạm thời không khả dụng | `retryAfterSeconds` |
+| `completed` | User confirms shipping method and fee is calculated | `methodId`, `shippingQuoteId`, `shippingFee` |
+| `cancelled` | User cancels method selection | None required |
+| `back` | User wants to return to address selection | `partialSelection` if keeping partial choice is needed |
+| `quoteUnavailable` | Quote service is temporarily unavailable | `retryAfterSeconds` |
 
-Yêu cầu thực hành:
+Practice requirements:
 
-1. Đăng ký `shippingMethod` trong FlowDefinitionRegistry.
-2. Khai báo input `orderId` và địa chỉ đã xác minh cần thiết.
-3. Dùng view-state nội bộ cho màn chọn phương thức và xem phí.
-4. Nút Sửa quay lại state trước trong child; nút Quay về địa chỉ kết thúc child bằng outcome `back`.
-5. Nút Hủy kết thúc bằng `cancelled`.
-6. Khi hoàn tất, end-state `completed` công bố ba output.
-7. Parent ánh xạ `completed` tới `reviewOrder`, `back` tới state chọn địa chỉ, `cancelled` tới màn hủy bước giao hàng và `quoteUnavailable` tới màn retry.
-8. Chỉ lưu phương thức giao vào order draft sau khi output đã được kiểm tra.
-9. Kiểm tra phí báo giá còn hiệu lực trước khi đặt hàng; không tin quote cũ sau thời gian hết hạn.
-10. Viết test cho từng outcome, output thiếu, browser Back, timeout, retry và hai checkout chạy song song.
+1. Register `shippingMethod` in `FlowDefinitionRegistry`.
+2. Declare inputs `orderId` and the required verified address.
+3. Use internal view-states for method selection and fee preview.
+4. The Edit button returns to the previous state inside the child; the Back to Address button ends the child with outcome `back`.
+5. The Cancel button ends with `cancelled`.
+6. When finished, end-state `completed` publishes all three outputs.
+7. Parent maps `completed` to `reviewOrder`, `back` to the address selection state, `cancelled` to the shipping-step cancellation screen, and `quoteUnavailable` to the retry screen.
+8. Save the shipping method into the order draft only after validating the outputs.
+9. Verify the quoted fee is still valid before placing the order; do not trust a stale quote past its expiration time.
+10. Write tests for each outcome, missing outputs, browser Back, timeouts, retries, and two concurrent checkouts.
 
-Đầu ra mong đợi: sơ đồ parent/child, XML hai flow, bảng outcome/output, mô tả chính sách hủy/quay lại, test matrix và giải thích ranh giới side effect.
+Expected deliverables: parent/child diagram, XML for both flows, outcome/output table, cancellation/back policy description, test matrix, and an explanation of side-effect boundaries.
 
-## 22. Checklist thiết kế kết quả subflow
+## 22. Subflow Outcome Design Checklist
 
-- [ ] Có contract outcome rõ ràng trước khi viết XML.
-- [ ] `completed`, `cancelled` và `back` biểu diễn ba ý định riêng.
-- [ ] Mỗi outcome được công bố bằng một end-state ID ổn định.
-- [ ] Parent có transition `on` khớp từng end-state ID.
-- [ ] Event nội bộ của child không bị nhầm với event kết quả trả về parent.
-- [ ] Nút Sửa trong child dùng transition nội bộ.
-- [ ] Nút quay về parent kết thúc child bằng outcome riêng.
-- [ ] Chính sách giữ/bỏ dữ liệu khi Back được định nghĩa rõ.
-- [ ] Output chỉ chứa dữ liệu caller cần và được khai báo ở end-state tương ứng.
-- [ ] Parent đọc output qua `currentEvent.attributes` và lưu vào scope của parent nếu cần.
-- [ ] Không giả định flow scope của child tự động nhập vào parent.
-- [ ] Hủy child không tự động hủy toàn bộ nghiệp vụ hoặc rollback side effect bên ngoài.
-- [ ] Exception kỹ thuật không bị chuyển thành outcome hủy một cách tùy tiện.
-- [ ] Retry dùng idempotency key ổn định và kiểm tra trạng thái trước khi lặp side effect.
-- [ ] Có test cho mọi outcome, output, validation, timeout và execution cũ.
+- [ ] Clear outcome contract defined before writing XML.
+- [ ] `completed`, `cancelled`, and `back` represent three distinct intents.
+- [ ] Each outcome is published via a stable end-state ID.
+- [ ] Parent defines `transition on` matching each end-state ID.
+- [ ] Internal child events are not confused with result events returned to parent.
+- [ ] Edit button inside child uses an internal transition.
+- [ ] Returning to parent ends the child with a dedicated outcome.
+- [ ] Data retention/discard policy on Back is clearly defined.
+- [ ] Outputs contain only data callers need and are declared on the appropriate end-states.
+- [ ] Parent reads outputs via `currentEvent.attributes` and stores them in parent scope if needed.
+- [ ] No assumption that child flow scope automatically merges into parent.
+- [ ] Cancelling child does not automatically cancel the whole business process or roll back external side effects.
+- [ ] Technical exceptions are not arbitrarily converted into a cancel outcome.
+- [ ] Retries use a stable idempotency key and check state before repeating side effects.
+- [ ] Tests cover every outcome, output, validation, timeout, and stale execution case.
 
-**Kết luận:** thiết kế kết quả `completed`, `cancelled` và `back` giúp flow con trả quyền điều khiển về flow cha theo một hợp đồng dễ hiểu. `completed` báo phần việc con đã sẵn sàng cho bước tiếp theo; `cancelled` báo người dùng bỏ thao tác; `back` yêu cầu parent quay lại bước trước. End-state ID xác định event, output mang dữ liệu cần thiết và transition của parent quyết định đường đi tiếp. Khi tách rõ điều hướng nội bộ, hủy nghiệp vụ và quay lại caller, subflow có thể tái sử dụng mà không làm flow cha phụ thuộc vào chi tiết bên trong child.
+**Conclusion:** designing `completed`, `cancelled`, and `back` outcomes lets a child flow return control to the parent flow through an easy-to-understand contract. `completed` signals the child's task is ready for the next step; `cancelled` signals the user abandoned the operation; `back` asks the parent to return to an earlier step. End-state IDs define the event, outputs carry required data, and parent transitions decide the next path. When internal navigation, business cancellation, and returning to the caller are cleanly separated, subflows become reusable without coupling parent flows to child internals.

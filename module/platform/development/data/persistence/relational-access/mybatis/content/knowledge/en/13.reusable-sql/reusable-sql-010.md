@@ -1,14 +1,14 @@
-# Rà soát tác động khi sửa một đoạn SQL được nhiều statement sử dụng
+# Reviewing Impact When Modifying a SQL Segment Used by Multiple Statements
 
-Một thay đổi trong `<sql>` có thể chỉ thêm một dòng nhưng làm thay đổi nhiều statement. Các caller trực tiếp, fragment trung gian, truy vấn đếm, báo cáo và thao tác ghi đều có thể nhận nội dung mới khi mapper được xây dựng.
+A change inside `<sql>` may add only a single line yet alter many statements. Direct callers, intermediate fragments, count queries, reports, and write operations can all receive the new content when the mapper is built.
 
-Vì vậy, sửa fragment dùng chung không chỉ là sửa một đoạn văn bản. Đó là thay đổi một hợp đồng mà nhiều câu SQL đang phụ thuộc.
+Therefore, editing a shared fragment is not just editing a snippet of text. It is changing a contract that multiple SQL queries depend on.
 
-Trong chương **Tái sử dụng SQL** của module **MYBATIS**, bài này trình bày cách xác định phạm vi ảnh hưởng và kiểm chứng hành vi trước khi chấp nhận thay đổi. Mục tiêu là giữ quyền chủ động viết SQL, ánh xạ tham số và kết quả nhất quán, đồng thời phát hiện những caller có nhu cầu khác nhau.
+In the **Reusable SQL** chapter of the **MYBATIS** module, this lesson covers how to determine the blast radius and verify behavior before accepting a change. The goal is to preserve full control over SQL, keep parameter and result mappings consistent, and spot callers that have differing needs.
 
-## 1. Một thay đổi nhỏ, nhiều kết quả khác nhau
+## 1. One small change, multiple different outcomes
 
-Giả sử có fragment:
+Suppose there is a fragment:
 
 ```xml
 <mapper namespace="com.example.order.sql.OrderFragments">
@@ -21,16 +21,16 @@ Giả sử có fragment:
 </mapper>
 ```
 
-Bốn statement đang sử dụng nó:
+Four statements use it:
 
-| Statement | Mục đích |
+| Statement | Purpose |
 | --- | --- |
-| `OrderReadMapper.searchOrders` | Hiển thị danh sách đơn hàng. |
-| `OrderReadMapper.countOrders` | Đếm dữ liệu cho cùng màn hình. |
-| `OrderAuditMapper.exportOrders` | Xuất dữ liệu, bao gồm đơn đã lưu trữ. |
-| `OrderMaintenanceMapper.unarchiveById` | Bỏ lưu trữ một đơn hàng xác định. |
+| `OrderReadMapper.searchOrders` | Display the order list. |
+| `OrderReadMapper.countOrders` | Count records for the same screen. |
+| `OrderAuditMapper.exportOrders` | Export data, including archived orders. |
+| `OrderMaintenanceMapper.unarchiveById` | Unarchive a specific order. |
 
-Một yêu cầu mới muốn màn hình danh sách chỉ hiển thị đơn chưa lưu trữ. Người viết thêm:
+A new requirement asks the list screen to display only unarchived orders. The author adds:
 
 ```xml
 <sql id="baseOrderScope">
@@ -40,40 +40,40 @@ Một yêu cầu mới muốn màn hình danh sách chỉ hiển thị đơn ch�
 </sql>
 ```
 
-Hai statement phục vụ màn hình có thể đúng với yêu cầu mới. Nhưng:
+The two statements serving the screen may satisfy the new requirement. However:
 
-- Export không còn lấy đơn đã lưu trữ dù hợp đồng vẫn yêu cầu.
-- Thao tác bỏ lưu trữ có thể không tìm được đơn cần sửa.
-- Một predicate bổ sung như `AND o.archived = TRUE` ở caller sẽ trở thành mâu thuẫn với fragment mới.
+- Export no longer fetches archived orders even though its contract still requires them.
+- The unarchive operation may fail to find the order it needs to update.
+- An extra predicate like `AND o.archived = TRUE` on a caller becomes contradictory with the new fragment.
 
-SQL có thể vẫn hợp lệ. Lỗi nằm ở ngữ nghĩa của những caller dùng chung.
+The SQL may remain syntactically valid. The bug lies in the semantics of the shared callers.
 
-Đây là lý do phải lập danh sách statement bị ảnh hưởng trước khi quyết định sửa trực tiếp fragment.
+This is why you must compile the list of affected statements before deciding to edit a fragment directly.
 
-## 2. Định danh fragment bằng tên đầy đủ
+## 2. Identifying the fragment by full name
 
-Trước khi tìm caller, xác định đúng fragment:
+Before finding callers, identify the exact fragment:
 
 ```text
 com.example.order.sql.OrderFragments.baseOrderScope
 ```
 
-Tên đầy đủ gồm namespace và id. Chỉ tìm chuỗi `baseOrderScope` rồi coi mọi kết quả là cùng một định nghĩa có thể gây nhầm nếu các namespace khác cũng có fragment trùng tên ngắn.
+The full name consists of namespace and id. Searching only for the string `baseOrderScope` and treating every match as the same definition can mislead if other namespaces have fragments with the same short name.
 
-Cần ghi nhận:
+Record:
 
-- Namespace khai báo.
-- ID fragment.
-- Tài nguyên XML chứa nó.
-- Configuration hoặc SqlSessionFactory sử dụng tài nguyên đó.
-- Những biến thể theo cơ sở dữ liệu hoặc cấu hình nếu có.
-- Nội dung hiện tại và thay đổi dự kiến.
+- Declaring namespace.
+- Fragment ID.
+- XML resource containing it.
+- Configuration or `SqlSessionFactory` using that resource.
+- Database-specific or configuration variants if any.
+- Current content and planned change.
 
-Nếu ứng dụng có nhiều `SqlSessionFactory`, cùng một XML có thể được nạp vào nhiều cấu hình. Phạm vi ảnh hưởng cần xét ở những cấu hình thực sự dùng fragment, không chỉ ở một kết quả tìm kiếm file.
+If the application has multiple `SqlSessionFactory` instances, the same XML may be loaded into multiple configurations. Impact scope must be evaluated across the configurations actually using the fragment, not just from a file search result.
 
-## 3. Tìm cả caller trực tiếp và phụ thuộc gián tiếp
+## 3. Finding both direct callers and indirect dependents
 
-### Caller trực tiếp
+### Direct caller
 
 ```xml
 <select id="searchOrders" resultMap="orderSummaryResult">
@@ -84,9 +84,9 @@ Nếu ứng dụng có nhiều `SqlSessionFactory`, cùng một XML có thể đ
 </select>
 ```
 
-Statement trực tiếp include fragment đích.
+The statement directly includes the target fragment.
 
-### Caller qua fragment trung gian
+### Caller via an intermediate fragment
 
 ```xml
 <sql id="searchableOrderScope">
@@ -95,9 +95,9 @@ Statement trực tiếp include fragment đích.
 </sql>
 ```
 
-Một statement khác chỉ include `searchableOrderScope`, nhưng vẫn chịu tác động khi `baseOrderScope` thay đổi.
+Another statement only includes `searchableOrderScope`, yet is still impacted when `baseOrderScope` changes.
 
-Quan hệ phụ thuộc:
+Dependency relationship:
 
 ```mermaid
 flowchart LR
@@ -108,73 +108,73 @@ flowchart LR
     M --> B
 ```
 
-Cần đi ngược từ fragment đích tới mọi nơi sử dụng nó, tiếp tục qua những fragment trung gian cho đến các statement thực thi.
+Trace backward from the target fragment to every site using it, continuing through intermediate fragments all the way to executable statements.
 
-Không dừng ở số lượng `<include>` trực tiếp.
+Do not stop at the count of direct `<include>` elements.
 
-### Tìm kiếm là điểm bắt đầu
+### Searching is a starting point
 
-Trong một dự án thực tế, có thể bắt đầu bằng những lệnh như:
+In a real project, you can start with commands such as:
 
 ```powershell
 rg -n --glob '*.xml' 'baseOrderScope' src/main/resources
 ```
 
-Sau đó mở rộng để xem các include và cách cấu hình refid:
+Then expand to examine includes and how refids are configured:
 
 ```powershell
 rg -n --glob '*.xml' 'refid=' src/main/resources
 ```
 
-Đây là ví dụ về thao tác rà soát repository, không phải một bộ phân tích phụ thuộc hoàn chỉnh.
+These are examples of repository inspection commands, not a complete dependency analyzer.
 
-Một số refid có thể được tạo thông qua property cấu hình. Vì vậy, tìm đúng chuỗi literal chưa chắc bao phủ mọi tham chiếu. Cần xem các property có thể chọn tên fragment và những cấu hình thực tế được hỗ trợ.
+Some refids may be constructed via configuration properties. Thus, searching for an exact literal string does not guarantee finding every reference. Check properties that can choose fragment names and the supported runtime configurations.
 
-Khi include lồng đi qua namespace, dùng tên đầy đủ giúp việc theo dõi phụ thuộc rõ ràng hơn.
+When nested includes cross namespaces, using full names makes tracing dependencies clearer.
 
-## 4. Đi từ statement tới ca sử dụng
+## 4. Tracing from statements to use cases
 
-Danh sách statement mới chỉ cho biết nơi SQL được ghép. Để biết thay đổi có đúng hay không, cần xác định ai gọi statement và mong đợi điều gì.
+The list of statements only shows where SQL is composed. To know whether a change is right, determine who calls each statement and what they expect.
 
-Có thể lập bảng:
+You can build a table:
 
-| Statement | Ca sử dụng | Đọc hay ghi | Hợp đồng cần giữ |
+| Statement | Use case | Read or write | Contract to preserve |
 | --- | --- | --- | --- |
-| `searchOrders` | Danh sách nghiệp vụ | Đọc | Bỏ đơn đã lưu trữ theo yêu cầu mới. |
-| `countOrders` | Tổng số bản ghi | Đọc | Cùng tập logic với danh sách trước phân trang. |
-| `exportOrders` | Xuất kiểm toán | Đọc | Vẫn có đơn đã lưu trữ. |
-| `unarchiveById` | Bỏ lưu trữ | Ghi | Tìm được đơn có archived=true trong tenant hợp lệ. |
+| `searchOrders` | Business list | Read | Exclude archived orders per new requirement. |
+| `countOrders` | Total record count | Read | Same logical set as list before pagination. |
+| `exportOrders` | Audit export | Read | Still includes archived orders. |
+| `unarchiveById` | Unarchive | Write | Finds order with `archived=true` within valid tenant. |
 
-Nếu chưa biết một statement có cho phép bản ghi lưu trữ hay không, đó là một điểm cần làm rõ trước khi sửa chính sách của nó.
+If it is unclear whether a statement allows archived records, clarify that before changing its policy.
 
-Không nên suy luận từ tên mapper chung chung như `findAll` hoặc `baseQuery`. Hợp đồng phải được xác nhận qua nơi gọi, dữ liệu đầu ra và quy tắc nghiệp vụ.
+Do not infer from generic mapper names like `findAll` or `baseQuery`. Contracts must be verified via callers, output data, and business rules.
 
-Cũng cần tìm các đường sử dụng ít thường xuyên như tác vụ nền, export, endpoint quản trị hoặc job bảo trì. Chúng có thể không xuất hiện khi chỉ chạy thử màn hình chính.
+Also look for infrequently executed paths such as background jobs, exports, admin endpoints, or maintenance jobs. They may not show up when simply testing the main screen.
 
-## 5. Xác định loại hợp đồng đang bị thay đổi
+## 5. Identifying which contract aspect is changing
 
-Một fragment có nhiều mặt hợp đồng:
+A fragment has multiple contract dimensions:
 
-| Loại thay đổi | Điều cần rà soát |
+| Change type | What to review |
 | --- | --- |
-| Thêm, bỏ hoặc đổi cột | ResultMap, constructor mapping, nhãn cột và lượng dữ liệu đọc. |
-| Đổi alias bảng | FROM, JOIN và mọi biểu thức sử dụng alias. |
-| Thêm tham số | Tên @Param, DTO, nullability và tất cả caller. |
-| Đổi predicate | Tập hàng, quyền truy cập, điều kiện tenant và xóa mềm. |
-| Đổi AND/OR hoặc dấu ngoặc | Độ ưu tiên và phạm vi logic. |
-| Thêm JOIN | Cardinality, bản ghi không có quan hệ và số hàng trùng. |
-| Đổi ORDER BY | Thứ tự ổn định và phân trang. |
-| Thêm SQL động | Những tổ hợp tham số và nhánh rỗng mới. |
-| Đổi biểu thức số hoặc thời gian | Kiểu JDBC, precision, scale, múi giờ hoặc ranh giới thời gian. |
-| Dùng lại trong UPDATE/DELETE | Phạm vi bị tác động và kỳ vọng số hàng. |
+| Adding, removing, or renaming columns | ResultMap, constructor mapping, column labels, and data read volume. |
+| Changing table alias | FROM, JOIN, and every expression using the alias. |
+| Adding a parameter | `@Param` name, DTO, nullability, and all callers. |
+| Changing predicates | Row set, access control, tenant and soft-delete conditions. |
+| Changing AND/OR or parentheses | Precedence and logic scope. |
+| Adding a JOIN | Cardinality, records without related rows, and duplicate row counts. |
+| Changing ORDER BY | Stable ordering and pagination. |
+| Adding dynamic SQL | New parameter combinations and empty branches. |
+| Changing numeric or temporal expressions | JDBC type, precision, scale, timezone, or time boundaries. |
+| Reusing in UPDATE/DELETE | Affected scope and expected row count. |
 
-Không chỉ hỏi “statement còn chạy được không”. Một thay đổi có thể giữ cú pháp hợp lệ nhưng làm sai kết quả, làm mất dữ liệu trong response hoặc mở rộng phạm vi thao tác ghi.
+Do not ask only "does the statement still run?" A change can keep valid syntax while producing wrong results, dropping fields in responses, or widening write scope.
 
-## 6. So sánh SQL cuối trước và sau
+## 6. Comparing final SQL before and after
 
-Fragment không phải thứ cơ sở dữ liệu thực thi độc lập. Cần xem SQL của từng statement sau khi include và SQL động được xử lý.
+A fragment is not executed independently by the database. Inspect the SQL of each statement after includes and dynamic SQL are processed.
 
-Ví dụ trước:
+Before example:
 
 ```sql
 SELECT o.id, o.order_number
@@ -184,7 +184,7 @@ WHERE o.tenant_id = ?
 ORDER BY o.id
 ```
 
-Sau khi sửa fragment trực tiếp:
+After editing the fragment directly:
 
 ```sql
 SELECT o.id, o.order_number
@@ -195,7 +195,7 @@ WHERE o.tenant_id = ?
 ORDER BY o.id
 ```
 
-Với statement bỏ lưu trữ, thay đổi có thể tạo:
+For the unarchive statement, the change can produce:
 
 ```sql
 WHERE o.tenant_id = ?
@@ -205,30 +205,30 @@ WHERE o.tenant_id = ?
   AND o.archived = TRUE
 ```
 
-Hai điều kiện archived mâu thuẫn. Việc thêm một dòng “lọc chặt hơn” không có nghĩa an toàn hơn cho mọi ca sử dụng.
+The two `archived` conditions contradict each other. Adding a "stricter filter" line does not mean it is safer for every use case.
 
-### Kiểm tra cả placeholder và giá trị
+### Check both placeholders and values
 
-Khi fragment thêm tham số:
+When a fragment adds a parameter:
 
 ```xml
 AND o.created_at >= #{query.createdFrom}
 ```
 
-cần xem:
+check:
 
-- Caller có tham số tên `query` không?
-- Đối tượng có thuộc tính `createdFrom` không?
-- Có thể `null` không?
-- Kiểu Java và JDBC có phù hợp không?
-- Predicate là bắt buộc hay tùy chọn?
-- Khi không có mốc thời gian, mapper phải từ chối hay bỏ điều kiện?
+- Does the caller have a parameter named `query`?
+- Does the object have property `createdFrom`?
+- Can it be `null`?
+- Are Java and JDBC types compatible?
+- Is the predicate mandatory or optional?
+- When the timestamp is absent, must the mapper reject or omit the condition?
 
-Một statement có đủ số placeholder chưa chắc bind đúng các giá trị tương ứng.
+A statement having the right number of placeholders does not guarantee it binds the right matching values.
 
-## 7. Rà soát projection và ánh xạ kết quả
+## 7. Reviewing projections and result mappings
 
-Giả sử fragment cột đang có:
+Suppose a column fragment has:
 
 ```xml
 <sql id="summaryColumns">
@@ -238,62 +238,62 @@ Giả sử fragment cột đang có:
 </sql>
 ```
 
-Một sửa đổi đổi `order_id` thành `id`. Những statement dùng resultMap:
+An edit changes `order_id` to `id`. Statements using resultMap:
 
 ```xml
 <id property="id" column="order_id"/>
 ```
 
-có thể không còn ánh xạ như dự kiến.
+may no longer map as expected.
 
-Cần kiểm tra:
+Check:
 
-- Nhãn cột mà JDBC trả về.
-- ResultMap trực tiếp và resultMap kế thừa nếu có.
+- Column labels returned by JDBC.
+- Direct resultMaps and inherited resultMaps if any.
 - Constructor mapping.
-- Tự động ánh xạ theo tên.
-- Các cột trùng tên sau JOIN.
-- Các DTO hoặc kiểu kết quả khác nhau cùng dùng projection.
+- Auto-mapping by name.
+- Duplicate column names after JOINs.
+- Different DTOs or result types sharing the projection.
 
-Thêm cột cũng có tác động. Một cột văn bản lớn hoặc dữ liệu nhị phân có thể làm tăng I/O, bộ nhớ và thời gian truyền cho mọi caller dù không caller nào lỗi ánh xạ.
+Adding columns also has impact. A large text column or binary data can increase I/O, memory, and transfer time across all callers even if no caller suffers a mapping error.
 
-Không nên dùng `SELECT *` như cách tránh quản lý hợp đồng cột. Nó khiến thay đổi schema có thể làm thay đổi kết quả truy vấn ngoài chủ định.
+Do not use `SELECT *` as a way to avoid managing column contracts. It allows schema changes to alter query results unintentionally.
 
-## 8. Rà soát JOIN, cardinality và phép đếm
+## 8. Reviewing JOINs, cardinality, and counts
 
-Một fragment JOIN dùng chung có thể làm thay đổi số hàng mà caller nhận.
+A shared JOIN fragment can change the number of rows callers receive.
 
-Ví dụ thêm:
+For example, adding:
 
 ```sql
 LEFT JOIN order_items i ON i.order_id = o.id
 ```
 
-Một đơn hàng có ba dòng hàng có thể tạo ba hàng JDBC. Điều đó ảnh hưởng:
+An order with three line items can produce three JDBC rows. That affects:
 
-- Danh sách đơn hàng nếu chưa gom đúng.
+- Order lists if not grouped properly.
 - `COUNT(*)`.
-- SUM các cột thuộc đơn hàng.
+- SUM over order-level columns.
 - DISTINCT.
 - LIMIT/OFFSET.
-- ResultMap có collection.
+- ResultMaps with collections.
 
-Cũng cần xem predicate sau LEFT JOIN:
+Also check predicates after LEFT JOIN:
 
 ```sql
 LEFT JOIN customers c ON c.id = o.customer_id
 WHERE c.active = TRUE
 ```
 
-Điều kiện ở WHERE có thể loại những đơn không có khách hàng phù hợp. Tác dụng không giống việc chỉ thay một nhóm cột.
+A condition in WHERE can drop orders without a matching customer. Its effect differs from merely changing a group of columns.
 
-Dùng chung một fragment không chứng minh truy vấn dữ liệu và truy vấn đếm có cùng đơn vị logic. Phải xác định đang đếm đơn hàng, dòng hàng hay nhóm kết quả.
+Sharing a fragment does not prove the data query and count query share the same logical unit. You must determine whether you are counting orders, line items, or result groups.
 
-Với phân trang, kiểm tra thứ tự có ổn định không và việc nhân hàng bởi JOIN có làm lệch trang hay không.
+For pagination, check whether ordering is stable and whether row multiplication from JOINs skews pages.
 
-## 9. Dùng dữ liệu có khả năng phân biệt hành vi
+## 9. Using data capable of distinguishing behavior
 
-Để kiểm chứng yêu cầu archived, một tập dữ liệu nhỏ có thể là:
+To verify the archived requirement, a small dataset might be:
 
 | ID | Tenant | Deleted | Archived |
 | --- | --- | --- | --- |
@@ -302,60 +302,60 @@ Với phân trang, kiểm tra thứ tự có ổn định không và việc nhâ
 | 103 | 7 | true | false |
 | 201 | 9 | false | false |
 
-Kỳ vọng sau thay đổi có chọn lọc:
+Expectations after selective changes:
 
-| Ca sử dụng trong tenant 7 | Kết quả cần giữ |
+| Use case in tenant 7 | Result to preserve |
 | --- | --- |
-| Danh sách mới | Chỉ có 101. |
-| Tổng số của danh sách | 1. |
-| Export có dữ liệu lưu trữ | Có 101 và 102. |
-| Bỏ lưu trữ ID 102 | Vẫn chọn được 102 nếu các quy tắc khác hợp lệ. |
-| Mọi thao tác giới hạn tenant 7 | Không tác động hoặc trả về 201. |
-| Đọc dữ liệu chưa xóa mềm | Không có 103. |
+| New list | Only 101. |
+| Total count for list | 1. |
+| Export including archived data | 101 and 102. |
+| Unarchive ID 102 | Still selects 102 if other rules hold. |
+| All operations restricted to tenant 7 | Do not affect or return 201. |
+| Reading non-soft-deleted data | Excludes 103. |
 
-Nếu bộ dữ liệu chỉ có ID 101, thêm predicate archived có thể không làm kiểm thử nào thay đổi. Nó không đủ phân biệt hành vi cũ và mới.
+If the dataset contains only ID 101, adding the archived predicate might not change any test outcome. It is insufficient to distinguish old and new behavior.
 
-Nguyên tắc là tạo dữ liệu ở hai phía của điều kiện vừa sửa, cùng dữ liệu ngoài phạm vi bắt buộc.
+The rule of thumb is to create data on both sides of the modified condition, plus out-of-scope data for mandatory rules.
 
-### Xác nhận cả phần được phép và phần không được phép
+### Confirm both allowed and disallowed parts
 
-Với đọc dữ liệu, kiểm tra tập ID và các thuộc tính quan trọng.
+For reads, verify both the returned ID set and key properties.
 
-Với cập nhật hoặc xóa, kiểm tra hàng mục tiêu cùng những hàng không được phép thay đổi. Chỉ kiểm tra số hàng bị tác động có thể bỏ sót việc chọn nhầm một hàng.
+For updates or deletes, verify both target rows and rows that must remain untouched. Checking only affected row counts can miss updating the wrong row.
 
-## 10. SQL động cần ma trận tham số phù hợp
+## 10. Dynamic SQL needs an appropriate parameter matrix
 
-Nếu fragment có `<if>`, `<choose>`, `<foreach>` hoặc `<bind>`, một statement có thể tạo nhiều hình dạng SQL.
+If a fragment contains `<if>`, `<choose>`, `<foreach>`, or `<bind>`, a statement can generate multiple SQL shapes.
 
-Những trạng thái cần xem gồm:
+States to check include:
 
-| Nhóm | Trường hợp điển hình |
+| Group | Typical cases |
 | --- | --- |
-| Bộ lọc tùy chọn | Không có, có riêng từng bộ lọc, tổ hợp quan trọng. |
+| Optional filters | None, each filter individually, key combinations. |
 | Boolean | null, false, true. |
-| Số | null, 0, giá trị biên phù hợp. |
-| Chuỗi | null, rỗng, trắng, có nội dung. |
-| Collection | null, rỗng, một phần tử, nhiều phần tử. |
-| Nhánh choose | Từng nhánh và otherwise. |
-| Thuộc tính lồng | Cha null, con null, đủ dữ liệu. |
+| Numbers | null, 0, relevant boundary values. |
+| Strings | null, empty, whitespace, non-empty content. |
+| Collections | null, empty, single element, multiple elements. |
+| `choose` branches | Each `when` branch and `otherwise`. |
+| Nested properties | Parent null, child null, complete data. |
 
-Không nhất thiết tạo mọi tổ hợp toán học nếu số lượng quá lớn. Hãy chọn những trường hợp kiểm tra nhánh mới, tương tác giữa các điều kiện và ranh giới phạm vi.
+You do not need to generate every mathematical combination if the count is too large. Choose cases that test new branches, interactions between conditions, and scope boundaries.
 
-Đặc biệt xem khi tất cả nhánh tùy chọn bị bỏ:
+Specifically check what happens when all optional branches are omitted:
 
-- WHERE có biến mất không?
-- Predicate tenant còn không?
-- UPDATE/DELETE có thể tác động tập lớn hơn không?
-- IN có thiếu nội dung không?
-- Các dấu phẩy hoặc toán tử nối có còn hợp lệ không?
+- Does WHERE disappear?
+- Does the tenant predicate remain?
+- Can UPDATE/DELETE affect a larger set?
+- Does IN end up empty?
+- Do commas or joining operators remain valid?
 
-Một sửa đổi chỉ chạy đúng khi đủ mọi tham số chưa đáp ứng hợp đồng SQL động.
+A modification that only works when every parameter is present has not satisfied the dynamic SQL contract.
 
-## 11. Chọn sửa fragment cũ hay tạo fragment mới
+## 11. Choosing between editing the old fragment or creating a new one
 
-Trong tình huống archived, không phải mọi caller đều cần chính sách mới.
+In the archived scenario, not every caller needs the new policy.
 
-Có thể giữ fragment nền và tạo fragment cụ thể hơn:
+You can keep the base fragment and create a more specific one:
 
 ```xml
 <sql id="baseOrderScope">
@@ -369,22 +369,22 @@ Có thể giữ fragment nền và tạo fragment cụ thể hơn:
 </sql>
 ```
 
-Sau đó:
+Then:
 
-- `searchOrders` và `countOrders` chuyển sang `currentOrderScope`.
-- `exportOrders` và `unarchiveById` tiếp tục dùng `baseOrderScope`.
+- `searchOrders` and `countOrders` switch to `currentOrderScope`.
+- `exportOrders` and `unarchiveById` continue using `baseOrderScope`.
 
-Đây là thay đổi thể hiện rõ hai hợp đồng khác nhau.
+This is a change that explicitly expresses two distinct contracts.
 
-Không nên chỉ thêm nhiều cờ như `includeArchived`, `ignoreDeleted`, `skipTenant` vào một fragment để mọi caller có thể vô hiệu hóa từng phần. Càng nhiều cờ, càng nhiều tổ hợp cần hiểu và kiểm chứng; những điều kiện bắt buộc cũng dễ trở thành tùy chọn.
+Do not simply add multiple flags like `includeArchived`, `ignoreDeleted`, `skipTenant` to one fragment so callers can disable individual pieces. The more flags there are, the more combinations must be understood and verified; mandatory conditions also easily become optional.
 
-Nếu chính sách mới thực sự áp dụng cho tất cả caller, sửa fragment cũ có thể là lựa chọn đúng. Quyết định phải dựa trên danh sách hợp đồng đã rà soát, không chỉ dựa trên việc số dòng sửa ít hơn.
+If the new policy truly applies to all callers, editing the old fragment may be the right choice. Base the decision on the reviewed contract list, not solely on having fewer lines changed.
 
-## 12. Kiểm tra cấu hình và BoundSql
+## 12. Checking configuration and BoundSql
 
-Cần bảo đảm các namespace cùng tài nguyên phụ thuộc được nạp trong cấu hình sử dụng thực tế.
+Ensure all namespaces and dependent resources are loaded in the configuration actually used.
 
-Ví dụ quan sát SQL:
+Example of inspecting SQL:
 
 ```java
 Configuration configuration =
@@ -404,101 +404,101 @@ List<ParameterMapping> mappings =
     boundSql.getParameterMappings();
 ```
 
-Map phải chứa các tên thực sự được statement sử dụng. Nếu mapper dùng thêm `query`, phân trang hoặc các tham số khác, cần cung cấp đúng cấu trúc đó.
+The Map must contain the names actually used by the statement. If the mapper also uses `query`, pagination, or other parameters, provide that exact structure.
 
-Để so sánh trước và sau, có thể dựng cấu hình riêng cho hai phiên bản trong môi trường kiểm chứng. Không sửa một Configuration đang phục vụ nhiều luồng rồi coi nó là phép so sánh ổn định.
+To compare before and after, build separate configurations for the two versions in a verification environment. Do not mutate a `Configuration` serving multiple threads and treat it as a stable comparison.
 
-Khi so sánh SQL, có thể bỏ qua khác biệt trình bày không có ý nghĩa, nhưng không chuẩn hóa tới mức thay đổi literal hoặc che mất token quan trọng.
+When comparing SQL, insignificant formatting differences may be ignored, but do not normalize to the point of altering literals or masking important tokens.
 
-`BoundSql` giúp thấy hình dạng SQL và ánh xạ placeholder. Nó chưa chứng minh SQL được cơ sở dữ liệu chấp nhận, bind đúng kiểu hoặc trả đúng dữ liệu. Những điều đó cần kiểm thử tích hợp.
+`BoundSql` shows SQL shape and placeholder mappings. It does not prove SQL is accepted by the database, binds the right types, or returns the right data. Those require integration testing.
 
-## 13. Hiệu năng cũng thuộc phạm vi ảnh hưởng
+## 13. Performance is also part of the impact scope
 
-Thêm điều kiện lọc có thể làm ít hàng được trả về hơn, nhưng không đảm bảo truy vấn nhanh hơn.
+Adding a filter condition may return fewer rows, yet does not guarantee the query runs faster.
 
-Cơ sở dữ liệu có thể chọn một kế hoạch khác do:
+The database may choose a different execution plan due to:
 
-- Độ chọn lọc của predicate mới.
-- Thứ tự và cấu trúc index.
-- JOIN mới.
-- Biểu thức trên cột làm thay đổi khả năng dùng index.
-- Lượng dữ liệu hoặc phân bố trạng thái.
-- Projection lớn hơn.
-- ORDER BY hoặc DISTINCT.
+- Selectivity of the new predicate.
+- Index column order and structure.
+- New JOINs.
+- Expressions on columns changing index usability.
+- Data volume or status distribution.
+- Larger projection.
+- ORDER BY or DISTINCT.
 
-Với các caller quan trọng, cần xem kế hoạch thực thi và đo trên dữ liệu đại diện cùng tham số thực tế. Một kiểm thử chỉ có vài hàng khó phản ánh chi phí của bảng lớn.
+For critical callers, examine execution plans and measure on representative data with realistic parameters. A test with only a handful of rows rarely reflects large-table costs.
 
-Truy vấn đếm, export và job nền có thể nhạy với hiệu năng khác màn hình phân trang. Không nên chỉ đo một endpoint rồi suy ra toàn bộ caller đều ổn.
+Count queries, exports, and background jobs can have different performance sensitivities than paginated screens. Do not benchmark one endpoint and assume all callers are fine.
 
-Khi cần kiểm chứng SQL thực sự chạy, tránh để cache che khuất phép đo. Dùng phạm vi đo và trạng thái cache được kiểm soát. Include dùng chung không tự khiến các namespace chia sẻ một cache kết quả.
+When verifying actual SQL execution, avoid letting caches obscure measurements. Use controlled measurement scopes and cache states. Shared includes do not automatically cause namespaces to share a result cache.
 
-## 14. Chú ý riêng với caller ghi dữ liệu
+## 14. Special care for write callers
 
-Nếu fragment được dùng trong UPDATE hoặc DELETE, rà soát thêm:
+If the fragment is used in UPDATE or DELETE, also review:
 
-- Điều kiện chọn hàng có còn bắt buộc không?
-- Nhánh rỗng có làm phạm vi rộng hơn không?
-- Một predicate mới có khiến thao tác hợp lệ tác động 0 hàng không?
-- Số hàng kỳ vọng có thay đổi không?
-- Kiểm soát version hoặc trạng thái trước cập nhật còn đúng không?
-- Có giao dịch bao phủ thực thi và kiểm tra kết quả không?
+- Do row-selection conditions remain mandatory?
+- Can an empty branch widen the scope?
+- Can a new predicate cause a valid operation to affect 0 rows?
+- Does the expected row count change?
+- Do pre-update version or status checks remain valid?
+- Does a transaction cover execution and result checking?
 
-Kiểm tra số hàng diễn ra sau SQL. Nếu cần rollback khi số hàng khác kỳ vọng, giao dịch phải đang hoạt động và lỗi phải dẫn tới rollback phù hợp.
+Row-count checks happen after the SQL. If rollback is needed when the row count differs from expected, a transaction must be active and the error must trigger an appropriate rollback.
 
-Với executor batch, số hàng cuối cùng thường cần được xem khi flush, không áp dụng máy móc số trả về tức thời của từng lời gọi.
+With a batch executor, final row counts usually need to be inspected on flush rather than mechanically applying each call's immediate return value.
 
-Một fragment vốn chỉ dùng cho tìm kiếm có bộ lọc tùy chọn không nên được đưa vào lệnh xóa mà không định nghĩa lại hợp đồng phạm vi.
+A fragment originally meant only for searches with optional filters should not be placed into a delete command without redefining the scope contract.
 
-## 15. Ghi lại kết quả rà soát để người khác đánh giá được
+## 15. Documenting review findings so others can evaluate
 
-Một mô tả thay đổi hữu ích nên cho thấy:
+A useful change summary should show:
 
-1. Vấn đề cụ thể và hành vi cần thay đổi.
-2. Fragment cùng những statement bị ảnh hưởng.
-3. Caller nào đổi hành vi và caller nào giữ hợp đồng hiện tại.
-4. Tham số, alias hoặc nhãn cột nào thay đổi.
-5. Những kiểm chứng đã thực hiện cùng kết quả.
-6. Giới hạn hoặc điểm cần theo dõi khi áp dụng.
+1. The specific problem and behavior to change.
+2. The fragment and affected statements.
+3. Which callers change behavior and which keep the current contract.
+4. Which parameters, aliases, or column labels change.
+5. Verifications performed along with their results.
+6. Limitations or areas to monitor upon rollout.
 
-Ví dụ ghi nhận ngắn:
-
-```text
-Màn hình đơn hàng loại bản ghi archived=true.
-Tạo currentOrderScope và chuyển searchOrders/countOrders sang dùng nó.
-Export và thao tác bỏ lưu trữ tiếp tục dùng baseOrderScope.
-
-Đã kiểm chứng tập ID, tổng số, tenant khác và bản ghi xóa mềm.
-Đã kiểm chứng unarchiveById vẫn chọn được đơn lưu trữ.
-```
-
-Không chỉ ghi “refactor SQL chung” nếu thay đổi thực tế làm tập kết quả khác đi.
-
-Nếu có thêm cột hoặc thay schema, còn cần xem khả năng tương thích giữa phiên bản ứng dụng và schema trong quá trình triển khai. Việc sửa fragment không tự thực hiện migration hoặc làm các phiên bản đang chạy nhận cấu hình mới.
-
-## 16. Trình tự rà soát có thể áp dụng
+Example short summary:
 
 ```text
-Xác định fragment và thay đổi dự kiến
-                  |
-                  v
-Tìm caller trực tiếp và gián tiếp
-                  |
-                  v
-Lập hợp đồng của từng ca sử dụng
-                  |
-                  v
-So sánh SQL, tham số và ánh xạ
-                  |
-                  v
-Kiểm chứng dữ liệu, thao tác ghi, hiệu năng
-                  |
-                  v
-Chọn sửa chung hoặc tách hợp đồng mới
-                  |
-                  v
-Ghi rõ hành vi và bằng chứng kiểm chứng
+Order screen excludes records with archived=true.
+Created currentOrderScope and switched searchOrders/countOrders to it.
+Export and unarchive operation continue using baseOrderScope.
+
+Verified returned ID set, total count, other tenant, and soft-deleted records.
+Verified unarchiveById still selects archived orders.
 ```
 
-Một fragment dùng chung có giá trị khi các caller thực sự chia sẻ cùng một quy tắc. Khi quy tắc thay đổi, cần đánh giá lại điều kiện đó thay vì mặc định mọi caller đều muốn nhận phiên bản mới.
+Do not write only "refactor shared SQL" if the change actually alters result sets.
 
-Rà soát theo statement và ca sử dụng giúp biến một thay đổi tập trung trong XML thành một kết quả có thể dự đoán: câu SQL cuối hợp lệ, tham số cùng ánh xạ vẫn đúng và mỗi thao tác tiếp tục giữ phạm vi nghiệp vụ của nó.
+If columns are added or schema changes, also check compatibility between application versions and schema during deployment. Editing a fragment does not run migrations or make already-running instances pick up the new configuration.
+
+## 16. Review workflow you can apply
+
+```text
+Identify fragment and planned change
+                  |
+                  v
+Find direct and indirect callers
+                  |
+                  v
+Map each use case's contract
+                  |
+                  v
+Compare SQL, parameters, and mappings
+                  |
+                  v
+Verify data, writes, performance
+                  |
+                  v
+Choose shared edit or split new contract
+                  |
+                  v
+Document behavior and verification evidence
+```
+
+A shared fragment has value when callers genuinely share the same rule. When a rule changes, re-evaluate that condition rather than assuming every caller wants the new version.
+
+Reviewing by statement and use case turns a centralized XML edit into a predictable outcome: valid final SQL, accurate parameters and mappings, and each operation preserving its business scope.

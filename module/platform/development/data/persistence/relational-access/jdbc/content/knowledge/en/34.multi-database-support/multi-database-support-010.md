@@ -1,110 +1,110 @@
-# Chạy kiểm thử hợp đồng trước khi đổi nền cơ sở dữ liệu trong JDBC
+# Running Contract Tests Before Switching Database Platforms in JDBC
 
-Trong chương **Đa hệ quản trị**, một lợi thế của JDBC là ứng dụng Java truy cập nhiều hệ quản trị cơ sở dữ liệu quan hệ qua những giao diện chung như `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Tuy nhiên, **cùng biên dịch được với API JDBC không đồng nghĩa cùng hành vi trên mọi database và driver**. Một câu lệnh từng chạy đúng trên PostgreSQL có thể cần cú pháp khác trên MySQL hoặc SQL Server; ngay cả khi câu SQL chạy thành công, kết quả về `NULL`, độ chính xác `DECIMAL`, Unicode, khóa sinh, transaction và số hàng cập nhật vẫn có thể không tương đương.
+In the **Multi-Database Support** chapter, a key benefit of JDBC is letting Java applications access multiple relational DBMSs through shared interfaces like `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. However, **compiling cleanly against JDBC APIs does not guarantee identical behavior across databases and drivers**. A query working on PostgreSQL may need different syntax on MySQL or SQL Server; even when SQL succeeds, behavior around `NULL`, `DECIMAL` precision, Unicode, generated keys, transactions, and affected row counts may still diverge.
 
-Giả sử hệ thống muốn chuyển từ PostgreSQL sang MySQL. Nhóm phát triển thay JDBC URL, driver và các câu SQL dùng `RETURNING`. Các bài kiểm tra CRUD đơn giản đều xanh, nhưng khi triển khai lại phát hiện cùng một email được so sánh không phân biệt hoa/thường do collation mới; thời điểm `TIMESTAMP` bị dịch vì timezone; một `INSERT` trùng khóa bị phân loại sai thành lỗi hệ thống; hoặc một công việc ghi hai bảng chỉ được commit một nửa do engine/transaction khác. Vấn đề là hệ thống đã kiểm tra rằng SQL *chạy*, nhưng chưa xác nhận **hợp đồng nghiệp vụ và dữ liệu**.
+Suppose a team plans to migrate from PostgreSQL to MySQL. They update the JDBC URL, driver, and SQL statements using `RETURNING`. Basic CRUD checks pass, yet after deployment they discover emails are compared case-insensitively under the new collation; `TIMESTAMP` values shifted because of time zones; a duplicate-key `INSERT` is misclassified as a system failure; or a two-table write job commits halfway due to engine/transaction differences. The problem is that tests checked whether SQL *ran*, not whether it upheld the **business and data contract**.
 
-**Kiểm thử hợp đồng (*contract testing*)** là xác định trước những điều repository phải bảo đảm và chạy cùng một bộ assertion với từng cấu hình **DB + JDBC driver + schema + transaction/pool** dự kiến sử dụng. Bài này hướng dẫn xây dựng hợp đồng có thể kiểm chứng, tách phần khác biệt theo hệ quản trị, viết ví dụ JUnit 5 trên JDBC chuẩn, tổ chức ma trận CI và đặt điều kiện rõ ràng trước khi quyết định chuyển nền cơ sở dữ liệu.
+**Contract testing** means defining upfront what repositories must guarantee and running the exact same assertion suite against every planned **DB + JDBC driver + schema + transaction/pool** target. This lesson walks through turning requirements into testable contracts, isolating per-DBMS differences, writing JUnit 5 tests on standard JDBC, structuring CI matrices, and setting explicit release gates before cutting over databases.
 
-## 1. Thứ cần giữ nguyên là hành vi, không phải tên driver
+## 1. What must remain invariant is behavior, not the driver name
 
-Một “nền cơ sở dữ liệu” gồm nhiều thành phần ảnh hưởng tới kết quả:
+A "database platform" includes many layers that influence outcomes:
 
 ```text
-                       Hợp đồng nghiệp vụ
-                    (dữ liệu, CRUD, transaction)
-                               |
-                        Repository/DAO
-                               |
+                       Business Contract
+                 (data, CRUD, transactions)
+                                |
+                         Repository/DAO
+                                |
                     SQL + JDBC Type Mapping
-                               |
-                  DataSource / JDBC Driver
-                               |
-            Database engine + version + schema + collation
-                               |
-                    Cấu hình session, timezone,
-                    isolation, permission, pooling
+                                |
+                   DataSource / JDBC Driver
+                                |
+           Database engine + version + schema + collation
+                                |
+                  Session config, time zone,
+                  isolation, privileges, pooling
 ```
 
-JDBC chuẩn hóa **cách gọi API**, còn DB và driver vẫn quyết định nhiều chi tiết về:
+JDBC standardizes **how APIs are invoked**, while the DB and driver still govern key details:
 
-| Phạm vi | Câu hỏi cần xác minh khi chuyển DB |
+| Area | Questions to Verify Before Switching DBs |
 | --- | --- |
-| SQL dialect | `LIMIT`, `OFFSET/FETCH`, `RETURNING`, UPSERT, tên kiểu, hàm ngày giờ có chạy không? |
-| Kiểu dữ liệu | `UUID`, `JSON`, `BOOLEAN`, `BLOB/CLOB` và `NUMERIC` được gán/đọc theo cơ chế nào? |
-| NULL/chuỗi | `NULL` có bị nhầm với `0`/`""` không? DB xử lý chuỗi rỗng, collation thế nào? |
-| Số và thời gian | Precision/scale, rounding, micro/nano giây, timezone và DST có giữ đúng ý nghĩa không? |
-| Ràng buộc | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` có cưỡng chế đúng phạm vi? |
-| Transaction | Rollback, autocommit, isolation, savepoint, lỗi giữa transaction hoạt động thế nào? |
-| Đồng thời | Optimistic locking, affected-row counts, deadlock và retry có giữ dữ liệu đúng? |
-| JDBC driver | `getGeneratedKeys`, `setObject`, `getObject(..., Class)`, fetch/batch, metadata có hỗ trợ? |
-| Vận hành | Connection pool, giới hạn session, quyền truy cập, TLS, SQLState và monitoring có tương thích? |
+| SQL dialect | Do `LIMIT`, `OFFSET/FETCH`, `RETURNING`, UPSERT, type names, and date functions work? |
+| Data types | How are `UUID`, `JSON`, `BOOLEAN`, `BLOB/CLOB`, and `NUMERIC` bound and read? |
+| NULL / strings | Can `NULL` be confused with `0`/`""`? How are empty strings and collations handled? |
+| Numbers and time | Are precision/scale, rounding, micro/nanoseconds, time zones, and DST preserved? |
+| Constraints | Do `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` enforce the intended scope? |
+| Transactions | How do rollback, autocommit, isolation, savepoints, and mid-tx errors behave? |
+| Concurrency | Do optimistic locking, affected-row counts, deadlocks, and retries keep data consistent? |
+| JDBC driver | Are `getGeneratedKeys`, `setObject`, `getObject(..., Class)`, fetch/batch, and metadata supported? |
+| Operations | Are connection pools, session limits, privileges, TLS, SQLState, and monitoring compatible? |
 
-Do đó mục tiêu của contract suite là **cùng một tập kỳ vọng nghiệp vụ trên các nền**, không phải cưỡng ép mọi SQL, schema và tên kiểu giống hệt nhau.
+Therefore, a contract suite aims for **one consistent set of business expectations across platforms**, rather than forcing every SQL statement, schema, and type name to be character-identical.
 
-## 2. Chuyển yêu cầu nghiệp vụ thành các bất biến có thể assert
+## 2. Turning business requirements into assertable invariants
 
-Trước khi chuyển DB, hãy chốt bằng văn bản những điều một repository phải bảo đảm. Ví dụ với `CustomerRepository`:
+Before migrating DBs, document what a repository must guarantee. For example, for `CustomerRepository`:
 
-| Mã hợp đồng | Bất biến bắt buộc | Assertion đáng tin |
+| Contract ID | Required Invariant | Reliable Assertion |
 | --- | --- | --- |
-| C01 – Identity | Tạo khách hàng trả một ID sử dụng được để đọc lại | `getGeneratedKeys()` có ID; `SELECT` theo ID thấy đúng hàng |
-| C02 – Tenant | Mã ngoài `external_code` chỉ duy nhất trong một tenant | Hai hàng cùng tenant/code bị DB từ chối; hai tenant có thể trùng code |
-| C03 – Unicode | Tên tiếng Việt và emoji được giữ theo quy tắc chuẩn hóa đã chọn | So nội dung ký tự sau round-trip |
-| C04 – NULL | Ghi chú SQL `NULL` khác chuỗi rỗng | `getString` trả `null` và `""` trong hai ca riêng |
-| C05 – Decimal | Số tiền chính xác ở scale 4 | `BigDecimal.compareTo(...) == 0`; kiểm tra scale theo hợp đồng |
-| C06 – Time | Giờ nghiệp vụ ở cột không timezone giữ nguyên trường ngày/giờ đến micro giây | So `LocalDateTime` sau khi đọc |
-| C07 – Version | Update với phiên bản cũ không ghi đè | Update lần đầu = 1, cùng version cũ = 0; giá trị mới không bị thay |
-| C08 – Atomicity | Thay đổi trong transaction không commit phải rollback được | Đọc sau rollback không thấy bản ghi đã ghi |
-| C09 – Pagination | Trang liên tiếp trong dữ liệu đứng yên không trùng/bỏ sót | `ORDER BY` có tie-breaker duy nhất; kiểm tra toàn bộ ID |
-| C10 – Error contract | Unique violation có thể được phân loại chính xác | Adapter trả `DUPLICATE_KEY`, không gom FK/CHECK/timeout |
+| C01 – Identity | Creating a customer returns an ID usable to read it back | `getGeneratedKeys()` yields an ID; `SELECT` by ID returns the exact row |
+| C02 – Tenant | `external_code` is unique within a single tenant | Duplicate tenant/code is rejected by DB; two tenants may share the same code |
+| C03 – Unicode | Vietnamese names and emojis survive under chosen normalization | Compare exact character content after round-trip |
+| C04 – NULL | SQL `NULL` note differs from an empty string | `getString` returns `null` and `""` in two distinct cases |
+| C05 – Decimal | Monetary amounts stay accurate at scale 4 | `BigDecimal.compareTo(...) == 0`; check scale per contract |
+| C06 – Time | Business wall-clock timestamps in time-zone-less columns keep fields to microseconds | Compare `LocalDateTime` after reading back |
+| C07 – Version | Updating with a stale version never overwrites | First update = 1, stale version = 0; latest value stays intact |
+| C08 – Atomicity | Changes in an uncommitted transaction must roll back | Querying after rollback finds no inserted row |
+| C09 – Pagination | Consecutive pages over static data never duplicate or skip rows | `ORDER BY` has a unique tie-breaker; check complete ID set |
+| C10 – Error contract | Unique violations are classified accurately | Adapter returns `DUPLICATE_KEY` without conflating FK/CHECK/timeouts |
 
-Không phải mọi dự án cần đủ những bất biến này; chọn theo chức năng đang sử dụng. Với hệ thống có JSONB, mảng, stored procedure hoặc optimistic locking nhiều bảng, thêm những test riêng cho chúng trước khi migration.
+Not every project needs all of these invariants; select those matching active features. If your system relies on JSONB, arrays, stored procedures, or multi-table optimistic locking, add dedicated tests for them before migrating.
 
-**Phân biệt hai loại yêu cầu:**
+**Distinguish two categories of requirements:**
 
-- **Bất biến bắt buộc:** ví dụ tiền không được mất chính xác, dữ liệu tenant khác không được đọc, transaction phải nguyên tử. Không chấp nhận bỏ qua vì DB mới hoạt động khác.
-- **Khác biệt được cho phép có kiểm soát:** ví dụ thông điệp lỗi native khác, độ dài tên index khác, ID tự sinh không liên tiếp, `OffsetDateTime` đọc lại có offset khác nhưng cùng `Instant`. Assertion nên kiểm tra ngữ nghĩa cần giữ chứ không phụ thuộc chi tiết không được bảo đảm.
+- **Mandatory invariants:** e.g., money never loses precision, cross-tenant data is never exposed, transactions remain atomic. Never waive these just because a new DB works differently.
+- **Controlled acceptable differences:** e.g., different native error messages, index-name length limits, non-consecutive auto-generated IDs, or `OffsetDateTime` reading back with a normalized offset representing the same `Instant`. Assert the semantics you must preserve rather than incidental details.
 
-Một test “chạy không ném exception” không thay thế được một assertion về tính đúng đắn.
+A test that "runs without throwing an exception" never substitutes for asserting correctness.
 
-## 3. Phân loại khả năng tương thích trước khi viết adapter
+## 3. Classifying compatibility issues before writing adapters
 
-Có ba nhóm thay đổi thường gặp:
+Three common categories of change arise:
 
-1. **Giữ nguyên JDBC nhưng đổi cú pháp SQL:** PostgreSQL `INSERT ... RETURNING id` so với việc dùng `Statement.RETURN_GENERATED_KEYS`; `LIMIT ?` so với `OFFSET ... FETCH`.
-2. **Giữ API JDBC nhưng đổi ánh xạ kiểu:** PostgreSQL `uuid`/`jsonb`, MySQL `JSON`, SQL Server `uniqueidentifier`; cùng `setObject` có thể cần cách bind khác.
-3. **Thay đổi ngữ nghĩa DB:** collation so chữ, `NULL`, cách giữ timezone, transaction isolation, độ chính xác số, khóa và số dòng bị ảnh hưởng.
+1. **Same JDBC API, different SQL syntax:** PostgreSQL `INSERT ... RETURNING id` vs. `Statement.RETURN_GENERATED_KEYS`; `LIMIT ?` vs. `OFFSET ... FETCH`.
+2. **Same JDBC API, different type mapping:** PostgreSQL `uuid`/`jsonb`, MySQL `JSON`, SQL Server `uniqueidentifier`; `setObject` may need different bindings.
+3. **Different DB semantics:** string collation, `NULL` rules, time-zone storage, transaction isolation, numeric precision, locking, and affected row counts.
 
-Nhóm thứ ba nguy hiểm hơn thay cú pháp vì SQL có thể chạy **thành công nhưng sai nghiệp vụ**. Chỉ một ma trận hợp đồng có dữ liệu biên và thử nghiệm concurrency mới phát hiện một phần đáng kể các trường hợp ấy.
+The third category is far riskier than syntax differences because SQL can execute **successfully yet violate business logic**. Only a contract matrix featuring boundary inputs and concurrency probes uncovers these bugs early.
 
-### Lập bảng quyết định cho mỗi khác biệt
+### Decision table for each discrepancy
 
-| Tình huống | Cách xử lý ưu tiên |
+| Situation | Preferred Action |
 | --- | --- |
-| Cùng ngữ nghĩa, khác SQL dialect | Tách câu SQL theo DB hoặc một adapter rất nhỏ |
-| Driver không hỗ trợ một overload | Dùng API thay thế **đã kiểm thử**, không ép kiểu mù quáng |
-| Khác collation nhưng nghiệp vụ cần so sánh chính xác | Xác định collation/normalization rõ hoặc đổi ràng buộc/schema |
-| DB mới không hỗ trợ bất biến quan trọng | **Block cutover**, không đánh dấu test “skip” cho qua |
-| Nghiệp vụ chấp nhận khác biệt | Ghi rõ phiên bản hợp đồng, tác động và người phê duyệt |
+| Identical semantics, different SQL dialect | Separate SQL per DB or put behind a tiny adapter |
+| Driver lacks support for an overload | Use a **tested** alternative API; never cast blindly |
+| Different collation when domain needs exact match | Enforce explicit collation/normalization or update schema constraints |
+| Target DB cannot uphold a critical invariant | **Block cutover**; never mark the test "skipped" to pass |
+| Business accepts the difference | Document contract version, impact, and sign-off |
 
-Trong môi trường nhiều DB, không nên tạo một lớp trừu tượng khổng lồ chỉ để ẩn mọi khác biệt. Bắt đầu bằng hợp đồng và một adapter đủ nhỏ cho cú pháp/kiểu mà JDBC không chuẩn hóa, rồi mở rộng khi có bằng chứng.
+In multi-DB systems, avoid building a massive abstraction layer trying to hide every difference. Start with clear contracts and minimal adapters for syntax/types JDBC does not standardize, expanding only with evidence.
 
-## 4. Hai schema khác cú pháp nhưng cùng hợp đồng dữ liệu
+## 4. Two schemas with different syntax but the same data contract
 
-Để thử một bảng `contract_customer` trên PostgreSQL và MySQL, giữ những bất biến chung:
+To test `contract_customer` on PostgreSQL and MySQL, preserve shared invariants:
 
-- `id` do DB sinh và là khóa chính.
-- `(tenant_id, external_code)` duy nhất.
-- `display_name` chứa Unicode; `note` cho phép SQL `NULL`.
-- `amount` là thập phân 18 chữ số, trong đó 4 chữ số sau dấu phẩy.
-- `occurred_at` là **giờ trên đồng hồ**, không đại diện trực tiếp cho một thời điểm UTC.
-- `version` khởi tạo 0 và tăng theo mỗi cập nhật hợp lệ.
+- `id` is DB-generated and serves as primary key.
+- `(tenant_id, external_code)` is unique.
+- `display_name` supports Unicode; `note` allows SQL `NULL`.
+- `amount` is an 18-digit decimal with 4 fractional digits.
+- `occurred_at` is **wall-clock time**, not directly representing a UTC instant.
+- `version` starts at 0 and increments on every valid update.
 
-### PostgreSQL: DDL minh họa
+### PostgreSQL: illustrative DDL
 
 ```sql
--- Chạy bằng migration identity trên test database, không phải production.
+-- Run via migration identity on a test database, never production.
 CREATE TABLE contract_customer (
     id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     tenant_id     BIGINT NOT NULL,
@@ -119,10 +119,10 @@ CREATE TABLE contract_customer (
 );
 ```
 
-### MySQL: DDL minh họa
+### MySQL: illustrative DDL
 
 ```sql
--- Chạy bằng migration identity trên test database MySQL.
+-- Run via migration identity on a MySQL test database.
 CREATE TABLE contract_customer (
     id            BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     tenant_id     BIGINT NOT NULL,
@@ -137,55 +137,55 @@ CREATE TABLE contract_customer (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-Đây là **hai DDL riêng**, không phải hai cách viết có ngữ nghĩa mặc nhiên giống hệt nhau. Trong MySQL, collation mặc định có thể so sánh chữ không phân biệt hoa/thường hoặc dấu, tùy phiên bản và cấu hình; PostgreSQL thường có quy tắc khác. Nếu `external_code` phải phân biệt chính xác chữ hoa/chữ thường, hãy quy định collation hoặc chuẩn hóa mã trước khi lưu và **kiểm tra unique constraint bằng case-sensitive test**.
+These are **two separate DDLs**, not two scripts with guaranteed identical semantics. In MySQL, default collations may ignore case or accents depending on version and settings; PostgreSQL often uses different defaults. If `external_code` must be case-sensitive, specify an explicit collation or normalize before storing and **verify the unique constraint with case-sensitive tests**.
 
-`NUMERIC(18,4)` và `DECIMAL(18,4)` có mục tiêu chung nhưng cần thử những giá trị sát biên; `TIMESTAMP(6) WITHOUT TIME ZONE` ở PostgreSQL và `DATETIME(6)` ở MySQL được chọn để minh họa `LocalDateTime`, không tự động tạo hợp đồng về timezone tuyệt đối. Nếu nghiệp vụ cần instant, cần thiết kế và kiểm thử kiểu/cách lưu khác theo DB.
+`NUMERIC(18,4)` and `DECIMAL(18,4)` target the same contract yet still need boundary-value tests; `TIMESTAMP(6) WITHOUT TIME ZONE` in PostgreSQL and `DATETIME(6)` in MySQL illustrate `LocalDateTime` without establishing an absolute time-zone contract. If the domain needs instants, design and test time-zone-aware storage per DB.
 
-**Quan trọng:** DDL được thực hiện trong bước setup/migration **trước** test. Không để test nghiệp vụ tự `CREATE TABLE` rồi `DROP TABLE` trong transaction và giả định mọi DB rollback DDL giống nhau; một số hệ quản trị tự commit DDL.
+**Important:** execute DDL in setup/migration **before** running tests. Never let business tests run `CREATE TABLE` then `DROP TABLE` inside a transaction assuming every DBMS rolls back DDL alike; some engines implicitly commit DDL.
 
-## 5. Chạy cùng một bộ test trên từng DB, không thay expected value theo driver
+## 5. Running one test suite per DB without changing expected values by driver
 
-Ý tưởng tổ chức:
+Organization pattern:
 
 ```text
                        JdbcCustomerContractSuite
-                       (JUnit 5 assertions chung)
+                       (Shared JUnit 5 assertions)
                            /              \
                           /                \
              PostgreSQL binding        MySQL binding
-             DataSource PG             DataSource MySQL
-             Schema migration PG       Schema migration MySQL
-             Classifier PG 23505       Classifier MySQL 1062
+             PG DataSource             MySQL DataSource
+             PG schema migration       MySQL schema migration
+             PG classifier 23505       MySQL classifier 1062
                           \                /
                            \              /
-                       Kết quả PASS/FAIL
-                       cho cùng bất biến
+                         PASS / FAIL outcome
+                        for the same invariants
 ```
 
-JUnit có thể triển khai bằng một **abstract test class** hoặc cùng các test `@ParameterizedTest`/`@TestFactory` nhận tham số `DbTarget`. Ở ví dụ này, class cơ sở chứa assertion; mỗi subclass cấu hình `DataSource` trỏ tới database test tương ứng và cách phân loại unique violation.
+In JUnit, implement this via an **abstract test class** or `@ParameterizedTest`/`@TestFactory` parameterized by `DbTarget`. Here, the base class holds assertions while subclasses provide the test `DataSource` and unique-violation classifier.
 
-### Giao diện tối thiểu của bộ test
+### Minimal test suite interface
 
 ```java
 import java.sql.SQLException;
 import javax.sql.DataSource;
 
 public abstract class JdbcCustomerContractSuite {
-    // Mỗi target cấp DataSource với driver và quyền runtime đúng môi trường.
+    // Each target supplies a DataSource with matching driver and runtime privileges.
     protected abstract DataSource dataSource();
 
-    // Mỗi target hiện thực bằng mã lỗi đã được kiểm tra trên DB/driver đó.
+    // Each target implements this using error codes verified on that DB/driver.
     protected abstract boolean isUniqueViolation(SQLException error);
 
-    // Các phương thức @Test tiếp theo dùng chung cho mọi target.
+    // Subsequent @Test methods are shared across all targets.
 }
 ```
 
-Test dùng một bảng đã được tạo đúng tên/kiểu và **không tự thay assertion chỉ vì driver khác**. Ví dụ code có thể là `@Test` JUnit 5 kế thừa từ class cơ sở; những subclass chỉ được cấp quyền điều chỉnh setup/dialect được cho phép. Nếu một DB không thể đáp ứng hợp đồng, test phải FAIL hoặc bị block migration, không nên lặng lẽ bỏ test.
+Tests run against a pre-created table with matching names/types and **never alter assertions merely because the driver differs**. Subclasses may override only approved setup/dialect hooks. If a target DB fails to uphold the contract, the test must FAIL or block migration—never silently skip it.
 
-## 6. Ví dụ JUnit 5: round-trip Unicode, NULL, DECIMAL, timestamp và khóa sinh
+## 6. JUnit 5 example: round-tripping Unicode, NULL, DECIMAL, timestamps, and generated keys
 
-Đoạn sau là **phần bổ sung bên trong `JdbcCustomerContractSuite`** ở mục 5. Nó dùng JDBC chuẩn và JUnit Jupiter; lớp con sẽ cung cấp `dataSource()`. Mỗi test mượn connection riêng, mở transaction, rồi rollback để không để lại dữ liệu fixture. Test database phải được cấu hình cô lập; pool test nếu có phải được xác minh khả năng reset hoặc loại bỏ connection hỏng.
+The methods below **extend `JdbcCustomerContractSuite`** from Section 5 using standard JDBC and JUnit Jupiter; subclasses supply `dataSource()`. Each test borrows a connection, starts a transaction, and rolls back to avoid leaving fixture rows. Test databases must be isolated; if pooled, verify pools reset or evict tainted connections.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -201,7 +201,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-// Các phương thức dưới đây đặt trong JdbcCustomerContractSuite.
+// These methods live inside JdbcCustomerContractSuite.
 protected long insertCustomer(
         Connection c, long tenant, String code, String name,
         BigDecimal amount, String note, LocalDateTime occurredAt)
@@ -229,7 +229,7 @@ protected long insertCustomer(
         assertEquals(1, ps.executeUpdate());
         try (ResultSet keys = ps.getGeneratedKeys()) {
             assertTrue(keys.next(),
-                    "Driver phải trả khóa sinh của hàng đã INSERT");
+                    "Driver must return generated key for inserted row");
             long id = keys.getLong(1);
             assertFalse(keys.wasNull());
             return id;
@@ -280,29 +280,29 @@ void generatedKeyAndValueRoundTrip() throws SQLException {
                 }
             }
         } finally {
-            c.rollback(); // Không để lại dữ liệu test.
+            c.rollback(); // Leave no test data behind.
         }
     }
 }
 ```
 
-**Hợp đồng thực sự được kiểm tra:**
+**Contract aspects verified:**
 
-- `getGeneratedKeys()` trả khóa cho câu `INSERT` có yêu cầu `Statement.RETURN_GENERATED_KEYS`; không assert rằng ID liên tiếp, vì sequence/identity có thể để lại khoảng trống sau rollback hoặc ghi đồng thời.
-- Unicode được so **đúng chuỗi**; nếu nghiệp vụ yêu cầu chuẩn hóa NFC, hãy áp dụng ở ứng dụng và sửa hợp đồng một cách tường minh, không cho qua lỗi bằng cách normalize đầu vào và đầu ra tùy tiện.
-- `getBigDecimal` giữ đúng giá trị số và scale 4 của cột thập phân theo schema đã chọn. Không chuyển qua `double`.
-- SQL `NULL` ở `note` được đọc thành Java `null`, **không** tự chuyển thành `""`. Bổ sung một test riêng ghi `note=""` để chứng minh hai trạng thái khác nhau trên DB mục tiêu.
-- `LocalDateTime` kiểm tra giờ theo các trường lịch, không mặc định là instant UTC. Giá trị nano ở ví dụ tương ứng micro giây để phù hợp độ chính xác cột.
+- `getGeneratedKeys()` returns a key for an `INSERT` requesting `Statement.RETURN_GENERATED_KEYS`; do not assert consecutive IDs, since sequences/identities can leave gaps after rollbacks or concurrent writes.
+- Unicode is compared **verbatim**; if business rules require NFC normalization, apply it in the application and update the contract explicitly rather than silently normalizing inputs and outputs to mask bugs.
+- `getBigDecimal` preserves both numerical value and scale 4 per schema. Never convert through `double`.
+- SQL `NULL` in `note` reads back as Java `null`, **not** `""`. Add a separate test writing `note=""` to prove both states stay distinct on the target DB.
+- `LocalDateTime` checks calendar fields without assuming a UTC instant. Nanoseconds in the example match microsecond column precision.
 
-Nếu `getGeneratedKeys()` hoặc `getObject(..., LocalDateTime.class)` không được driver hỗ trợ, test báo lỗi tương thích. Khi có phương án thay thế hợp lệ, đặt nó trong adapter đã kiểm chứng và chạy lại hợp đồng; **không xóa assertion về dữ liệu chỉ để test xanh**.
+If `getGeneratedKeys()` or `getObject(..., LocalDateTime.class)` is unsupported by a driver, the test surfaces the compatibility failure. When a valid alternative exists, put it inside a verified adapter and re-run the contract; **never delete data assertions just to turn tests green**.
 
-## 7. Kiểm thử unique constraint và optimistic locking trên DB thật
+## 7. Testing unique constraints and optimistic locking on real DBs
 
-### Một test bắt lỗi trùng khóa từ database
+### A test catching database duplicate-key errors
 
-Không nên chỉ `SELECT` kiểm tra mã khách hàng tồn tại trước `INSERT`. Hai transaction đồng thời vẫn có thể chèn cùng giá trị sau khi cùng kiểm tra “chưa có”. Bất biến duy nhất phải do DB cưỡng chế.
+Never rely solely on a pre-`INSERT` `SELECT` to check uniqueness. Two concurrent transactions can both observe "not found" and both attempt to insert. Uniqueness invariants must be enforced by the DB.
 
-Đoạn sau bổ sung vào cùng test class:
+Add to the same test class:
 
 ```java
 @Test
@@ -313,18 +313,18 @@ void uniqueConstraintRejectsDuplicateWithinTenant() throws SQLException {
     try (Connection c = dataSource().getConnection()) {
         c.setAutoCommit(false);
         try {
-            insertCustomer(c, 8L, code, "Bản thứ nhất",
+            insertCustomer(c, 8L, code, "First row",
                     new BigDecimal("1.0000"), null, time);
 
             SQLException failure = assertThrows(
                     SQLException.class,
-                    () -> insertCustomer(c, 8L, code, "Bản thứ hai",
+                    () -> insertCustomer(c, 8L, code, "Second row",
                             new BigDecimal("2.0000"), null, time));
             assertTrue(isUniqueViolation(failure),
-                    "Phải phân loại đúng unique violation");
+                    "Must classify unique violation accurately");
 
-            // Không tiếp tục SELECT trong transaction sau lỗi.
-            // PostgreSQL có thể đánh dấu transaction đang bị lỗi.
+            // Do not run further SELECTs in the transaction after error.
+            // PostgreSQL may mark the transaction aborted.
         } finally {
             c.rollback();
         }
@@ -332,11 +332,11 @@ void uniqueConstraintRejectsDuplicateWithinTenant() throws SQLException {
 }
 ```
 
-Lưu ý: đây là test **negative**; `assertThrows` chỉ xác nhận có lỗi nhưng `isUniqueViolation` mới xác nhận **đúng nhóm lỗi**. Cần thêm test cùng `external_code` ở hai tenant khác nhau, và test trùng `id` nếu nghiệp vụ cần phân biệt khóa chính với mã nghiệp vụ.
+Note: this is a **negative** test; `assertThrows` confirms an error occurred, while `isUniqueViolation` confirms the **exact error category**. Add another test inserting the same `external_code` across two different tenants, and duplicate-`id` tests if the domain separates primary keys from business codes.
 
-### Optimistic locking phải chống ghi đè
+### Optimistic locking must prevent overwrites
 
-Với cột `version`, câu SQL cần tăng version ngay khi cập nhật:
+With a `version` column, the update SQL increments `version` atomically:
 
 ```sql
 UPDATE contract_customer
@@ -355,7 +355,7 @@ void staleVersionMustNotOverwriteLatestValue() throws SQLException {
     try (Connection c = dataSource().getConnection()) {
         c.setAutoCommit(false);
         try {
-            long id = insertCustomer(c, 9L, code, "Tên gốc",
+            long id = insertCustomer(c, 9L, code, "Original name",
                     new BigDecimal("1.0000"), "", time);
             String update = """
                     UPDATE contract_customer
@@ -364,14 +364,14 @@ void staleVersionMustNotOverwriteLatestValue() throws SQLException {
                     """;
 
             try (PreparedStatement ps = c.prepareStatement(update)) {
-                ps.setString(1, "Tên do A sửa");
+                ps.setString(1, "Updated by A");
                 ps.setLong(2, 9L);
                 ps.setLong(3, id);
                 ps.setLong(4, 0L);
                 assertEquals(1, ps.executeUpdate());
 
-                ps.setString(1, "Tên do B sửa");
-                ps.setLong(4, 0L); // B vẫn cầm phiên bản cũ.
+                ps.setString(1, "Updated by B");
+                ps.setLong(4, 0L); // B still holds stale version.
                 assertEquals(0, ps.executeUpdate());
             }
 
@@ -381,7 +381,7 @@ void staleVersionMustNotOverwriteLatestValue() throws SQLException {
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     assertTrue(rs.next());
-                    assertEquals("Tên do A sửa",
+                    assertEquals("Updated by A",
                             rs.getString("display_name"));
                     assertEquals(1L, rs.getLong("version"));
                 }
@@ -393,13 +393,13 @@ void staleVersionMustNotOverwriteLatestValue() throws SQLException {
 }
 ```
 
-Test này kiểm tra **điều kiện phiên bản**, chưa phải phép thử hai transaction thật sự chạy đồng thời. Trước cutover, thêm một test concurrency dùng **hai connection độc lập**, lịch chạy có `CountDownLatch`/timeout và kiểm tra cùng bất biến khi có lock/transaction isolation thật.
+This tests the **version predicate**, not true concurrency across two simultaneous transactions. Before cutover, add a concurrency test using **two independent connections** coordinated via `CountDownLatch`/timeouts to verify the invariant under real locks and transaction isolation.
 
-Không diễn giải mọi `executeUpdate()==0` là “bản ghi không tồn tại”: với điều kiện `version=?`, đó còn có thể là bản ghi đã thay đổi. Đối với MySQL, cấu hình đếm *matched rows* so với *changed rows* có thể ảnh hưởng các câu `UPDATE` không làm thay đổi giá trị; mẫu tăng `version` giúp tránh nhập nhằng ở trường hợp update thành công.
+Never interpret every `executeUpdate()==0` as "record does not exist": with `WHERE version=?`, it can also mean the record was updated concurrently. In MySQL, settings controlling *matched rows* vs. *changed rows* affect `UPDATE`s that leave values unchanged; incrementing `version` avoids that ambiguity on successful updates.
 
-## 8. Bộ phân loại lỗi theo driver không được làm biến dạng hợp đồng
+## 8. Driver-specific error classifiers must not distort the contract
 
-JDBC có `SQLException.getSQLState()` và `getErrorCode()`, nhưng mã unique violation khác nhau theo DB. Ví dụ PostgreSQL thường dùng SQLState `23505`; MySQL thường báo mã lỗi vendor `1062` cùng SQLState `23000` cho lỗi trùng khóa.
+JDBC exposes `SQLException.getSQLState()` and `getErrorCode()`, though unique-violation codes differ across DBs. For instance, PostgreSQL uses SQLState `23505`, while MySQL commonly reports vendor error `1062` with SQLState `23000`.
 
 ```java
 import java.sql.SQLException;
@@ -430,13 +430,13 @@ public final class UniqueErrorAdapters {
 }
 ```
 
-Những phương thức trên là **adapter minh họa**, phải được kiểm chứng với đúng phiên bản driver đang dùng. Không dùng `error.getMessage().contains("duplicate")` làm điều kiện quyết định nghiệp vụ vì câu thông báo có thể đổi theo driver/ngôn ngữ. Cũng không coi **mọi SQLState bắt đầu bằng 23** là lỗi unique: `FOREIGN KEY`, `NOT NULL` hay `CHECK` cũng thuộc nhóm ràng buộc.
+These methods are **illustrative adapters** and must be verified on your exact driver versions. Never branch business decisions on `error.getMessage().contains("duplicate")`, as messages change with driver versions and locales. Nor should you treat **every SQLState starting with 23** as a unique violation: `FOREIGN KEY`, `NOT NULL`, and `CHECK` also belong to integrity-constraint class `23`.
 
-Nếu một bảng có nhiều unique constraint, nhận biết `23505` hoặc `1062` **chưa đủ** để kết luận đó là trùng email hay mã đơn hàng. Khi cần báo lỗi ở mức trường, phải xác minh đúng tên constraint bằng thông tin lỗi có cấu trúc do driver cung cấp hoặc một chiến lược DB-specific đã kiểm thử; không đoán bằng cách parse nguyên văn message.
+If a table has multiple unique constraints, detecting `23505` or `1062` is **insufficient** to know whether email or order code collided. When field-level errors are required, identify the constraint name from structured driver error info or a tested DB-specific strategy rather than guessing by parsing raw message text.
 
-### Hai class target có thể liên kết vào cùng bộ test
+### Binding two target classes to the same suite
 
-Ví dụ phần cấu hình **minh họa**; `TestDataSources.postgres()` và `TestDataSources.mysql()` là các factory test do dự án tự viết để cung cấp `DataSource` phù hợp, không phải API JDK:
+**Illustrative configuration**; `TestDataSources.postgres()` and `TestDataSources.mysql()` are project-written test factories providing configured `DataSource`s, not JDK APIs:
 
 ```java
 public final class PostgresCustomerContractTest
@@ -466,13 +466,13 @@ public final class MySqlCustomerContractTest
 }
 ```
 
-Trong một project Java thật, mỗi `public` class ở file Java riêng; đoạn trên nhóm chúng lại để minh họa ý tưởng. Factory phải cấu hình qua secret test và chỉ cho phép JDBC URL trỏ tới DB thử nghiệm, không tới dữ liệu production. Nếu dùng JUnit `@Nested`, `@ParameterizedTest` hoặc hệ thống test containers, cấu trúc class sẽ khác nhưng **hợp đồng assertion không thay**.
+In a real Java project, each `public` class belongs in its own file; they are grouped here for illustration. Factories must pull test credentials from secure config and restrict JDBC URLs to test databases, never production. Whether using JUnit `@Nested`, `@ParameterizedTest`, or Testcontainers, class layout may differ while **the assertion contract stays identical**.
 
-## 9. Transaction: thử atomicity, rollback và trạng thái sau lỗi
+## 9. Transactions: testing atomicity, rollback, and post-error state
 
-Các phép thử CRUD đơn lẻ không chứng minh **hai thao tác SQL cùng commit hoặc cùng rollback**. Một lỗi hay gặp khi chuyển DB là migration dùng engine/table không transactional hoặc code lấy hai connection khác nhau, khiến đơn hàng được tạo nhưng việc trừ tồn kho thất bại vẫn để lại hàng đầu tiên.
+Single-statement CRUD checks do not prove **two SQL operations commit or roll back together**. A frequent migration bug is using a non-transactional table engine or opening two separate connections, allowing an order to persist when stock deduction fails.
 
-Một phép thử tối thiểu:
+Minimum check:
 
 ```java
 @Test
@@ -483,14 +483,14 @@ void rollbackMustUndoSuccessfulInsert() throws SQLException {
     try (Connection c = dataSource().getConnection()) {
         c.setAutoCommit(false);
         try {
-            insertCustomer(c, 10L, code, "Chưa commit",
+            insertCustomer(c, 10L, code, "Uncommitted",
                     new BigDecimal("9.0000"), null, time);
         } finally {
             c.rollback();
         }
     }
 
-    // Connection mới: một bản ghi đã rollback không được tồn tại.
+    // Fresh connection: a rolled-back record must not exist.
     try (Connection c = dataSource().getConnection();
          PreparedStatement ps = c.prepareStatement(
                  "SELECT COUNT(*) FROM contract_customer "
@@ -505,46 +505,46 @@ void rollbackMustUndoSuccessfulInsert() throws SQLException {
 }
 ```
 
-**Lưu ý:** Test trên chứng minh rollback cho một `INSERT`; hợp đồng *atomicity nhiều bước* cần test hai hay nhiều câu SQL trên cùng `Connection` hoặc transaction manager, làm bước thứ hai thất bại rồi xác nhận **mọi** thay đổi của bước trước được hoàn tác.
+**Note:** the test above verifies rollback of one `INSERT`; a *multi-step atomicity* contract requires testing two or more SQL statements on the same `Connection` or transaction manager, failing the second step, and confirming **all** earlier changes rolled back.
 
-Những điểm phải thử hoặc cấu hình rõ trước cutover:
+Items to test or configure explicitly before cutover:
 
-- `autoCommit` ban đầu và hành vi khi `setAutoCommit(false)`; test không được tự giả định trạng thái kết nối từ pool.
-- Khác biệt isolation (`READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE`), phantom/nonrepeatable reads và deadlock theo DB; `setTransactionIsolation(...)` cần xác minh mức thực tế được áp dụng.
-- Cơ chế savepoint (`setSavepoint`/`rollback(savepoint)`), nếu hệ thống có nested transaction.
-- Hành vi sau `SQLException` bên trong transaction: PostgreSQL thường yêu cầu rollback sau lỗi SQL, trong khi DB khác có thể cho thực thi tiếp với điều kiện nhất định.
-- Kết quả khi mất kết nối lúc `commit` **có thể không xác định**; cần idempotency để không tạo bản ghi trùng khi retry.
-- Tính nguyên tử của DDL và migration không đồng nhất giữa các hệ quản trị, nên không giả định rollback sẽ xóa mọi bảng/index vừa tạo.
+- Initial `autoCommit` state and `setAutoCommit(false)` behavior; never assume pool connection defaults.
+- Isolation differences (`READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE`), phantom/non-repeatable reads, and deadlocks per DB; verify the effective level applied by `setTransactionIsolation(...)`.
+- Savepoint behavior (`setSavepoint`/`rollback(savepoint)`) if the system uses nested transactions.
+- Post-`SQLException` state inside a transaction: PostgreSQL typically requires rollback after an SQL error, whereas other DBs may permit continuing under specific conditions.
+- Ambiguous outcomes when disconnecting during `commit`; ensure idempotency so retries never duplicate records.
+- Non-uniform DDL and migration atomicity across DBMSs; never assume rollback erases newly created tables or indexes everywhere.
 
-Khi dùng Spring, kiểm thử thêm `@Transactional`/`JdbcTemplate` với transaction manager và `DataSource` thực tế. Repository không tự `commit` hoặc đóng connection do framework sở hữu; **không dùng test JDBC thuần để kết luận transaction Spring đã được cấu hình đúng**.
+When using Spring, also test `@Transactional`/`JdbcTemplate` against the real transaction manager and `DataSource`. Repositories must never call `commit()` or close framework-managed connections; **never rely on plain JDBC tests to prove Spring transaction configuration is right**.
 
-## 10. SQL dialect, pagination và kiểu đặc thù: tách khác biệt, giữ kết quả
+## 10. SQL dialects, pagination, and specialized types: isolate differences, preserve outcomes
 
-Một repository thường chứa những cú pháp không có tính khả chuyển tuyệt đối:
+Repositories frequently contain non-portable SQL:
 
-| Nhu cầu | PostgreSQL | MySQL | Hợp đồng cần kiểm |
+| Need | PostgreSQL | MySQL | Contract to Verify |
 | --- | --- | --- | --- |
-| Chọn một trang | `LIMIT ? OFFSET ?` | `LIMIT ? OFFSET ?` (tùy driver và version) | Tổng hàng, thứ tự, trang tiếp chính xác |
-| Lấy khóa mới sinh | `RETURNING id` hoặc `getGeneratedKeys` | `getGeneratedKeys`/identity mechanism | ID đọc lại được, không trùng |
-| Upsert | `ON CONFLICT ... DO UPDATE` | `ON DUPLICATE KEY UPDATE` | Giá trị cập nhật và affected-row count theo hợp đồng |
-| JSON | `json`/`jsonb` | `JSON` | Round-trip và phép truy vấn theo path cần thiết |
-| UUID | `uuid` | `CHAR(36)`/`BINARY(16)` hoặc biểu diễn được chọn | Giá trị 128 bit đọc lại đúng |
-| Thời điểm | `TIMESTAMP WITH TIME ZONE` | Thường cần quy tắc lưu UTC/kiểu riêng | Cùng instant, không nhất thiết cùng offset |
-| Chuỗi không phân biệt hoa | `ILIKE` hoặc collation/phương án khác | `LIKE` có thể phụ thuộc collation | So sánh tên/email theo chính sách nghiệp vụ |
+| Fetch a page | `LIMIT ? OFFSET ?` | `LIMIT ? OFFSET ?` (driver/version dependent) | Total rows, sort order, accurate next page |
+| Read generated key | `RETURNING id` or `getGeneratedKeys` | `getGeneratedKeys`/identity mechanism | ID readable and unique |
+| Upsert | `ON CONFLICT ... DO UPDATE` | `ON DUPLICATE KEY UPDATE` | Updated values and affected-row count per contract |
+| JSON | `json`/`jsonb` | `JSON` | Round-trip and required path queries |
+| UUID | `uuid` | `CHAR(36)`/`BINARY(16)` or chosen encoding | Exact 128-bit value preserved |
+| Instant | `TIMESTAMP WITH TIME ZONE` | Typically requires UTC rules or specific type | Same instant, not necessarily same offset |
+| Case-insensitive text | `ILIKE` or collation/alternative | `LIKE` may depend on collation | Name/email matching per business policy |
 
-Ngay cả khi cú pháp giống nhau, **optimizer, kiểu dữ liệu, collation và trả update count** có thể khác. Ví dụ, thao tác UPSERT trên hai DB có thể báo số hàng ảnh hưởng khác nhau, dù hàng cuối cùng có dữ liệu tương đương. Test hợp đồng nên xác định nó quan tâm **trạng thái cuối** hay thật sự yêu cầu một update count cụ thể, rồi thiết kế DAO để dịch khác biệt ấy.
+Even when syntax looks identical, **optimizers, data types, collations, and update counts** can differ. For instance, an UPSERT on two DBs may report different affected-row counts even when final table state is equivalent. Contract tests should explicitly decide whether they care about **final persisted state** or a specific update count, and design DAOs to normalize discrepancies.
 
-### Keyset pagination yêu cầu thứ tự duy nhất
+### Keyset pagination requires a unique ordering
 
 ```sql
--- Truy vấn minh họa trên hai DB hỗ trợ LIMIT ?.
+-- Illustrative query on two DBs supporting LIMIT ?.
 SELECT id, occurred_at, display_name
 FROM contract_customer
 WHERE tenant_id = ?
 ORDER BY occurred_at DESC, id DESC
 LIMIT ?;
 
--- Trang tiếp theo: cursor từ (occurred_at, id) cuối trang trước.
+-- Next page: cursor from last (occurred_at, id) of previous page.
 SELECT id, occurred_at, display_name
 FROM contract_customer
 WHERE tenant_id = ?
@@ -554,39 +554,39 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT ?;
 ```
 
-Chỉ `ORDER BY occurred_at` không đủ ổn định nếu nhiều hàng trùng thời gian; thêm `id` làm khóa phá hòa. Các điều kiện cursor phải khớp **chiều sort, xử lý `NULL` và độ chính xác timestamp**. Kiểm thử bằng nhiều hàng trùng `occurred_at`, lấy từng trang size nhỏ và kiểm tra mỗi ID xuất hiện đúng một lần khi dữ liệu đứng yên.
+Ordering by `occurred_at` alone is unstable when multiple rows share timestamps; add `id` as a tie-breaker. Cursor predicates must match **sort direction, `NULL` ordering, and timestamp precision**. Test with multiple rows sharing `occurred_at`, fetching small pages and confirming every ID appears once over static data.
 
-Nếu DB mới thay đổi cách so sánh text trong khóa sort, cursor chứa giá trị chuỗi có thể thay đổi hành vi; không chỉ sửa cú pháp `LIMIT` rồi kết luận phân trang đã tương thích.
+If the new DB alters text comparison in a sort key, string cursors can change behavior; never change `LIMIT` syntax alone and declare pagination compatible.
 
-## 11. Các ca biên khó thường lộ ra khi đổi DB
+## 11. Tricky edge cases exposed when switching DBs
 
-### SQL NULL, chuỗi rỗng và getter nguyên thủy
+### SQL NULL, empty strings, and primitive getters
 
-`getInt(...)` trả `0` khi cột SQL `NULL`; phải gọi `wasNull()` ngay sau getter để phân biệt với giá trị `0` thật. Với `VARCHAR`, kiểm tra SQL `NULL` khác chuỗi `""`. Oracle có đặc tính riêng về chuỗi rỗng trong một số kiểu ký tự, nên một hợp đồng yêu cầu phân biệt cả hai cần được đánh giá **trước khi** chọn Oracle làm nền đích.
+`getInt(...)` returns `0` for SQL `NULL`; call `wasNull()` immediately after the getter to distinguish it from a real `0`. For `VARCHAR`, verify SQL `NULL` stays distinct from `""`. Oracle treats empty strings specially in certain character types, so any contract requiring both must be evaluated **before** selecting Oracle as a target.
 
-### Unicode và collation
+### Unicode and collation
 
-Đừng chỉ test `"ABC"`. Hãy dùng `"Đà Nẵng 🌏"`, chuỗi có ký tự kết hợp như `"e\u0301"`, viết hoa/thường và chuỗi có dấu. Một DB có thể lưu lại chuỗi đúng nhưng áp quy tắc so sánh `UNIQUE` khác: kiểm tra **round-trip** và **ràng buộc so sánh** là hai test khác nhau.
+Never test only `"ABC"`. Test `"Đà Nẵng 🌏"`, combining characters like `"e\u0301"`, mixed casing, and accented strings. A DB may round-trip a string accurately yet apply different `UNIQUE` comparison rules: **round-trip** and **constraint comparison** require separate tests.
 
-### Decimal và overflow
+### Decimals and overflow
 
-Kiểm tra `BigDecimal("0.1000")`, số âm, số sát giới hạn `DECIMAL(18,4)` và số có quá 4 chữ số thập phân. Không dùng `double` làm oracle; xác định DB sẽ từ chối hay làm tròn khi vượt scale, và không chấp nhận silent rounding nếu nghiệp vụ yêu cầu từ chối.
+Test `BigDecimal("0.1000")`, negative numbers, values near `DECIMAL(18,4)` bounds, and values exceeding 4 decimal places. Never use `double` as a test oracle; confirm whether the DB rejects or rounds excess scale, and disallow silent rounding if business rules require rejection.
 
-### Timestamp, timezone và DST
+### Timestamps, time zones, and DST
 
-`LocalDateTime` là giờ địa phương không có offset; `OffsetDateTime` là giá trị gắn offset và có thể chuyển sang `Instant`. Với cột lưu thời điểm tuyệt đối, kiểm tra `toInstant()`, không assert offset đọc lại luôn trùng offset ban đầu. Thử session timezone khác nhau, timezone JVM khác nhau và một ca DST nếu ứng dụng phục vụ vùng có DST.
+`LocalDateTime` represents local wall-clock time without an offset; `OffsetDateTime` carries an offset convertible to `Instant`. For columns storing absolute instants, assert `toInstant()`, not that the read-back offset always matches the written offset. Test across different session and JVM time zones, including DST transitions if serving DST regions.
 
-### Kiểu nâng cao và LOB
+### Advanced types and LOBs
 
-UUID/JSON/enum/array/spatial type có thể đi qua `Types.OTHER` hoặc lớp riêng của driver. Với BLOB/CLOB, thử `setBinaryStream`/`getBinaryStream` và `setCharacterStream`/`getCharacterStream` trên tệp không quá lớn trước, rồi kiểm tra giới hạn và memory dưới tải. Không mặc định overload JDBC phổ biến trên driver cũ hoặc mỗi driver thực hiện streaming giống nhau.
+UUID/JSON/enum/array/spatial types may map via `Types.OTHER` or driver-specific classes. For BLOB/CLOB, test `setBinaryStream`/`getBinaryStream` and `setCharacterStream`/`getCharacterStream` on moderate files first, then check limits and memory under load. Never assume older drivers or different drivers stream identically.
 
-### Batching và lỗi giữa lô
+### Batching and mid-batch failures
 
-`executeBatch()` có thể trả `SUCCESS_NO_INFO`, `EXECUTE_FAILED` hoặc ném `BatchUpdateException` với số phần tử đã chạy tùy driver/chế độ. Test phần tử thứ hai vi phạm unique constraint phải xác nhận **trạng thái dữ liệu cuối sau commit/rollback**, thay vì chỉ so mảng update counts theo một DB. Nếu ứng dụng dùng generated keys theo batch, cần kiểm thử thứ tự và khả năng ghép khóa với từng bản ghi; không giả định thứ tự luôn được bảo đảm.
+`executeBatch()` can return `SUCCESS_NO_INFO`, `EXECUTE_FAILED`, or throw `BatchUpdateException` with partial counts depending on driver/mode. Tests where the second item violates a unique constraint must verify **final DB state after commit/rollback** rather than comparing update-count arrays from a single DB. If using batch generated keys, test ordering and per-row correlation explicitly; never assume order is guaranteed.
 
-## 12. Tổ chức CI: một ma trận target, nhiều lớp kiểm tra
+## 12. Organizing CI: one target matrix, multiple verification layers
 
-Để hạn chế rủi ro chuyển nền, pipeline nên chạy **từng DB thật**, cùng schema được tạo bằng migration riêng và cùng dữ liệu fixture có kiểm soát. Ví dụ:
+To de-risk platform switches, pipelines should run against **every real DB** using dialect migrations and controlled fixtures:
 
 ```text
 Source DB contract suite                 Target DB contract suite
@@ -602,84 +602,84 @@ PostgreSQL + pgjdbc                       MySQL + Connector/J
         |                                          |
        PASS?                                      PASS?
           \                                       /
-           \-- So bất biến và đánh giá khác biệt --/
+           \-- Compare invariants & evaluate diffs -/
                            |
-                  Quyết định cutover?
+                    Cutover decision?
 ```
 
-Đề xuất cấu trúc chạy:
+Recommended execution structure:
 
-1. **Build/lint/unit:** kiểm tra code Java và logic adapter thuần trong mọi pull request.
-2. **Integration contract:** với mỗi thay đổi repository hoặc schema, chạy trên DB/driver mục tiêu, không dùng H2 để đại diện hoàn toàn cho sản phẩm khác.
-3. **Cross-version:** thử ít nhất phiên bản DB/driver đang chạy và phiên bản sẽ triển khai; không chỉ tên sản phẩm.
-4. **Concurrency/transaction:** thử có kiểm soát với hai connection, lock timeout và rollback; không để test deadlock treo CI.
-5. **Performance contract:** trên dữ liệu và tải đại diện, so latency p95/p99, throughput, query plan, số hàng scan và connection wait. **Đúng chức năng nhưng chậm không kiểm soát được** cũng chưa đủ điều kiện chuyển.
-6. **Security/operations:** dùng quyền runtime production-like; thử truy cập bị cấm, TLS, pooling, credential rotation và backup/restore ở môi trường kiểm thử thích hợp.
+1. **Build/lint/unit:** check Java compilation and pure adapter logic on every pull request.
+2. **Integration contract:** on every repository or schema change, run against real target DBs/drivers—never treat H2 as full representation of another product.
+3. **Cross-version:** test at least the currently deployed and upcoming DB/driver versions, not merely product names.
+4. **Concurrency/transactions:** test controlled two-connection contention, lock timeouts, and rollbacks without letting deadlocks hang CI.
+5. **Performance contract:** on representative data and load, compare p95/p99 latency, throughput, query plans, rows scanned, and connection wait times. **Functionally right yet uncontrollably slow** is still not ready to switch.
+6. **Security/operations:** run with production-like runtime privileges; test denied access, TLS, pooling, credential rotation, and backup/restore in staging environments.
 
-### Lưu ý về fixture và CI
+### Notes on fixtures and CI
 
-- Mỗi target cần database/schema test **riêng biệt**. Không trỏ các biến `JDBC_TEST_URL` hoặc `MYSQL_TEST_URL` vào production; CI nên kiểm tra allowlist host/database.
-- Migration thiết lập schema theo **đúng thứ tự** trước test; quyền tạo schema thuộc migration identity, không cấp cho account runtime.
-- Dùng mã fixture duy nhất và rollback sau test. Với DB tự commit DDL hoặc tài nguyên không transactional, dọn schema ở bước setup/teardown riêng.
-- Test liên quan tới thứ tự phải có `ORDER BY` ổn định; không đoán thứ tự các hàng chỉ theo thứ tự insert.
-- Chạy các ca bất đồng bộ bằng đồng bộ hóa như `CountDownLatch`/`CyclicBarrier` và timeout, không trông chờ `Thread.sleep()` may mắn.
-- Nếu test chạy nhiều worker song song, không dùng chung các ID, tên bảng tạm hoặc global setting có thể làm test ảnh hưởng nhau.
-- Lưu **database product/version, driver/version, timezone, collation/isolation** cùng kết quả test để phân tích hồi quy.
+- Each target needs an **isolated** test database/schema. Never point `JDBC_TEST_URL` or `MYSQL_TEST_URL` at production; CI should enforce host/database allowlists.
+- Run schema migrations in **exact order** before tests using a migration identity rather than granting DDL privileges to the runtime account.
+- Use unique fixture IDs and roll back after tests. On DBs that auto-commit DDL or for non-transactional resources, clean up schemas in dedicated setup/teardown steps.
+- Order-sensitive tests must use deterministic `ORDER BY`; never infer row order from insertion order.
+- Coordinate async tests with `CountDownLatch`/`CyclicBarrier` and timeouts rather than hopeful `Thread.sleep()` calls.
+- When running parallel test workers, isolate IDs, temporary table names, and global settings so tests never interfere.
+- Record **database product/version, driver/version, time zone, collation/isolation** alongside test outcomes for regression analysis.
 
-## 13. Đặt điều kiện chuyển nền bằng cổng chất lượng rõ ràng
+## 13. Setting explicit cutover quality gates
 
-Không nên đưa ra quyết định từ một bảng “các bài test đa số xanh”. Hãy phân loại lỗi:
+Never make a go/no-go decision from "most tests are green." Classify failures:
 
-| Mức | Ví dụ | Quyết định |
+| Severity | Examples | Decision |
 | --- | --- | --- |
-| **Blocker dữ liệu** | Mất số thập phân, Unicode sai, bỏ sót tenant, rollback không nguyên tử | Không cutover |
-| **Blocker tương thích** | DAO không đọc được generated key, sai version conflict, unique constraint không đúng | Sửa adapter/schema và chạy lại |
-| **Blocker vận hành** | Pool cạn ở tải dự kiến, migration không hoàn tất, thiếu kế hoạch khôi phục | Không cutover |
-| **Khác biệt được phê duyệt** | Offset hiển thị khác nhưng cùng instant; ID không liên tiếp | Ghi nhận trong contract và test đúng ngữ nghĩa |
-| **Cải tiến có thể làm sau** | Query chưa tối ưu ở màn hình không quan trọng nhưng vẫn trong giới hạn SLA | Chỉ chấp nhận nếu có tiêu chí và người chịu trách nhiệm |
+| **Data blocker** | Lost decimal precision, broken Unicode, tenant leakage, non-atomic rollback | Do not cut over |
+| **Compatibility blocker** | DAO fails to read generated keys, broken version conflicts, wrong unique enforcement | Fix adapter/schema and re-test |
+| **Operational blocker** | Pool exhaustion under load, failed migrations, missing recovery plan | Do not cut over |
+| **Approved difference** | Different display offset for same instant; non-consecutive IDs | Document in contract and test semantics |
+| **Deferred improvement** | Suboptimal query on low-priority screen still within SLA | Accept only with explicit criteria and owner |
 
-**Ví dụ cổng trước cutover:** tất cả bài test bất biến bắt buộc PASS; dữ liệu đối chiếu trước/sau migration không mất/trùng; các negative test quyền và constraint đúng; throughput/latency trong giới hạn đã phê duyệt; backup, restore và kế hoạch quay lại đã được tập dượt. Các ngưỡng SLA và độ phủ cần được **dự án xác định từ nhu cầu thật**, không lấy một con số chung áp cho mọi hệ thống.
+**Example pre-cutover gate:** all mandatory invariant tests PASS; pre/post-migration data reconciliation shows zero loss/duplication; negative privilege and constraint tests pass; throughput/latency stay within approved bounds; and backup, restore, and rollback plans have been rehearsed. SLA thresholds and coverage targets must be **defined from actual project needs**, not generic numbers.
 
-Không dùng `@Disabled` hoặc `Assumptions.assumeTrue(false)` chỉ để biến một lỗi tương thích thành “test bị bỏ qua”. Nếu một tính năng không được yêu cầu ở DB đích, phải sửa **hợp đồng và thiết kế nghiệp vụ** bằng quyết định có ghi nhận; nếu vẫn bắt buộc, kết quả là FAIL/BLOCKER.
+Never use `@Disabled` or `Assumptions.assumeTrue(false)` to turn a compatibility failure into a "skipped test." If a feature is unneeded on the target DB, update the **contract and business design** via a recorded decision; if still required, it remains FAIL/BLOCKER.
 
-### Đối chiếu dữ liệu khi chuyển thật
+### Data reconciliation during real migration
 
-Kiểm thử hợp đồng trên fixture kiểm tra **cơ chế**, còn migration dữ liệu production cần thêm:
+Contract tests on fixtures verify **mechanisms**, while production data migrations also require:
 
-- Đếm số hàng theo bảng/tenant và đối chiếu khóa chính hoặc khóa nghiệp vụ.
-- So checksum hoặc kết quả chuẩn hóa cho trường quan trọng; không chỉ so tổng số hàng.
-- Kiểm tra ngoại lệ của chuyển đổi charset, precision/scale, timestamp và NULL.
-- Thử tính đúng đắn khi dữ liệu đang được ghi đồng thời: thời điểm chốt snapshot, CDC/replication hoặc giai đoạn đóng băng ghi.
-- Kiểm tra ràng buộc FK/UNIQUE, index, sequence/identity sau import, và kết quả của câu SQL nghiệp vụ trên **dữ liệu đã di chuyển**.
-- Xác định điểm rollback/fallback và cách tránh ghi hai nơi gây dữ liệu lệch; không bật dual-write mà thiếu chính sách idempotency/đối soát.
+- Row counts per table/tenant and reconciliation of primary or business keys.
+- Checksums or normalized comparisons on critical fields—not row counts alone.
+- Auditing conversion errors in charsets, precision/scale, timestamps, and NULLs.
+- Testing correctness under concurrent writes: snapshot cutoffs, CDC/replication, or write-freeze windows.
+- Verifying FK/UNIQUE constraints, indexes, and sequences/identities post-import, plus business SQL queries against **migrated data**.
+- Defining rollback/fallback points and avoiding dual-write drift; never enable dual-writes without idempotency and reconciliation policies.
 
-Không ghi toàn bộ thông tin khách hàng thật vào artifact so sánh hoặc log CI. Dùng dữ liệu giả lập và chỉ tổng hợp/checksum đã được phê duyệt theo chính sách bảo vệ dữ liệu.
+Never write real customer PII into comparison artifacts or CI logs. Use synthetic test data and only approved aggregates/checksums per data-protection policy.
 
-## 14. Bài thực hành: dựng cổng kiểm thử cho một cuộc chuyển DB
+## 14. Practice exercise: building a test gate for a database migration
 
-Tình huống: dịch vụ JDBC quản lý khách hàng đang chạy PostgreSQL và dự kiến hỗ trợ MySQL, nhưng phải giữ nguyên API nghiệp vụ.
+Scenario: a customer-management JDBC service currently runs on PostgreSQL and plans to support MySQL while keeping its business API unchanged.
 
-1. **Viết hợp đồng:** chọn ít nhất C01–C08 ở phần 2. Ghi rõ Unicode phải giữ nguyên, `amount` chính xác 4 chữ số, `note` phân biệt `NULL`/`""`, optimistic update không ghi đè.
-2. **Tạo schema hai nền:** áp dụng DDL PostgreSQL/MySQL ở phần 4 trên database test tách biệt; kiểm tra collation của `external_code` theo chính sách mã nghiệp vụ.
-3. **Cấp nguồn dữ liệu:** tạo hai `DataSource` dùng credential test ít đặc quyền và driver đúng phiên bản; không hard-code password vào Java.
-4. **Dùng cùng test class:** triển khai `dataSource()` và `isUniqueViolation()` cho từng target, chạy `generatedKeyAndValueRoundTrip` và `uniqueConstraintRejectsDuplicateWithinTenant`.
-5. **Kiểm tra cập nhật stale:** chạy `staleVersionMustNotOverwriteLatestValue` rồi bổ sung kiểm thử hai connection đồng thời.
-6. **Kiểm tra transaction:** chạy `rollbackMustUndoSuccessfulInsert`, sau đó mở rộng thành hai statement trong một transaction. Thử lỗi statement thứ hai, xác nhận cả hai thay đổi rollback.
-7. **Kiểm tra khác biệt có chủ ý:** thêm test `note=""`, case-sensitive unique, timestamp qua các timezone, số vượt scale; ghi lại kết quả và quyết định schema/adapter.
-8. **Kiểm tra phân trang:** chèn nhiều hàng cùng `occurred_at`, truy vấn từng trang và assert bộ ID đọc được không thiếu/trùng trong dữ liệu đứng yên.
-9. **Chạy trên CI:** tổ chức ma trận DB/driver/version; chặn merge hoặc cutover nếu test bắt buộc fail. Ghi lại môi trường và mức độ lỗi.
-10. **Lập kế hoạch di chuyển:** thử import dữ liệu giả lập, đối chiếu kết quả, xác định phương án quay lại và thời điểm chuyển traffic theo chính sách vận hành.
+1. **Write the contract:** select at least C01–C08 from Section 2. Specify exact Unicode preservation, 4-decimal `amount` accuracy, `NULL`/"" distinction in `note`, and non-overwriting optimistic updates.
+2. **Create both schemas:** apply PostgreSQL and MySQL DDLs from Section 4 on separate test databases; verify `external_code` collation against business key rules.
+3. **Configure DataSources:** create two `DataSource`s using least-privilege test credentials and exact driver versions; never hardcode passwords in Java.
+4. **Share one test class:** implement `dataSource()` and `isUniqueViolation()` for each target, then run `generatedKeyAndValueRoundTrip` and `uniqueConstraintRejectsDuplicateWithinTenant`.
+5. **Test stale updates:** run `staleVersionMustNotOverwriteLatestValue`, then add a two-connection concurrent test.
+6. **Test transactions:** run `rollbackMustUndoSuccessfulInsert`, then expand to two statements in one transaction; fail the second statement and confirm both roll back.
+7. **Test intentional edge cases:** add tests for `note=""`, case-sensitive uniqueness, timestamps across time zones, and over-scale numbers; record outcomes and schema/adapter decisions.
+8. **Test pagination:** insert multiple rows sharing `occurred_at`, fetch pages, and assert no missing or duplicate IDs over static data.
+9. **Run in CI:** build the DB/driver/version matrix; block merges or cutover if required tests fail. Record environments and failure severity.
+10. **Plan the cutover:** dry-run synthetic data import, reconcile results, and define rollback triggers and traffic-shift timing per operational policy.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao đổi JDBC URL và driver mà code biên dịch thành công chưa chứng minh tương thích?
-- Kiểm thử round-trip và kiểm thử ràng buộc `UNIQUE` giải quyết hai vấn đề khác nhau như thế nào?
-- Tại sao không assert khóa `IDENTITY` phải liên tiếp sau rollback?
-- Vì sao test unique violation phải xác nhận loại lỗi, không chỉ `assertThrows(SQLException.class)`?
-- `executeUpdate()==0` khi cập nhật có điều kiện `version=?` chứng minh điều gì và chưa chứng minh điều gì?
-- Tại sao `DATETIME(6)` và `TIMESTAMP WITH TIME ZONE` không thể kiểm thử bằng một assertion `LocalDateTime` giống nhau?
-- Khi chuyển PostgreSQL sang MySQL, vì sao một test so `"Code"` với `"code"` có thể quan trọng dù dữ liệu Unicode round-trip đều đúng?
-- Vì sao database in-memory không thể thay thế toàn bộ contract tests trên hệ quản trị đích?
-- Một cuộc chuyển DB có đầy đủ functional tests xanh nhưng không có backup/rollback plan đã đủ điều kiện cutover chưa?
+- Why does compiling cleanly after swapping the JDBC URL and driver fail to prove compatibility?
+- How do round-trip tests and `UNIQUE` constraint tests solve two different problems?
+- Why shouldn't you assert consecutive `IDENTITY` keys after a rollback?
+- Why must unique-violation tests verify the error category rather than just `assertThrows(SQLException.class)`?
+- What does `executeUpdate()==0` prove on a `WHERE version=?` update, and what does it leave unproven?
+- Why can't `DATETIME(6)` and `TIMESTAMP WITH TIME ZONE` be tested with the exact same `LocalDateTime` assertion?
+- When moving from PostgreSQL to MySQL, why might a test comparing `"Code"` with `"code"` matter even when Unicode round-trips succeed?
+- Why can't an in-memory database replace contract tests on the real target DBMS?
+- If all functional tests pass yet no backup/rollback plan exists, is the migration ready for cutover?
 
-**Ghi nhớ:** JDBC tạo một **lớp API chung**, không bảo đảm hai hệ quản trị có cùng cú pháp và ngữ nghĩa. Trước khi đổi nền cơ sở dữ liệu, hãy định nghĩa **bất biến nghiệp vụ và dữ liệu**, chạy **cùng một bộ kiểm thử hợp đồng trên DB/driver/schema thật**, cô lập khác biệt SQL và kiểu dữ liệu bằng adapter có kiểm chứng, thử cả nhánh lỗi, transaction và concurrency, rồi chặn cutover nếu mất tính đúng đắn. Đánh giá thêm hiệu năng, quyền truy cập, cách đối chiếu dữ liệu và khả năng khôi phục: **một migration thành công là migration vẫn giữ đúng hợp đồng, không chỉ là migration chạy hết lệnh SQL**.
+**Remember:** JDBC provides a **shared API layer**, not identical SQL syntax and semantics across DBMSs. Before switching database platforms, define **business and data invariants**, run **the same contract test suite against real DBs, drivers, and schemas**, isolate SQL and type differences behind tested adapters, exercise error, transaction, and concurrency paths, and block cutover on correctness failures. Evaluate performance, privileges, data reconciliation, and recovery too: **a successful migration is one that preserves the contract, not merely one whose SQL scripts ran to completion**.

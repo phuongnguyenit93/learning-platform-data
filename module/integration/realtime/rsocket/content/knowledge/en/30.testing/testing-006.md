@@ -1,20 +1,20 @@
-# Kiểm thử RSocket Java bằng truyền tải cục bộ không qua mạng
+# Testing RSocket Java with Network-Free Local Transport
 
-Khi kiểm thử RSocket, không phải lúc nào cũng cần mở TCP socket hoặc khởi chạy WebSocket server. RSocket Java cung cấp **Local Transport** để nối một RSocket server và client trong cùng tiến trình bằng một kênh truyền tải cục bộ. Cách này cho phép chạy hai đầu RSocket thật, thực hiện SETUP và các interaction qua protocol stack, nhưng không đi qua card mạng, IP stack hay socket TCP của hệ điều hành.
+When testing RSocket, you do not always need to open TCP sockets or start a WebSocket server. RSocket Java provides **Local Transport** to connect an RSocket server and client in the same process over an in-process transport channel. This lets both real RSocket peers run, perform SETUP, and execute interactions through the protocol stack without touching network interfaces, the IP stack, or OS TCP sockets.
 
-Local Transport phù hợp cho integration test nhanh: kiểm tra request-response, fire-and-forget, request-stream, request-channel, metadata, lỗi, cancellation và flow control. Nó nằm giữa unit test dùng mock và network integration test dùng TCP/WebSocket.
+Local Transport is ideal for fast integration tests: verifying request-response, fire-and-forget, request-stream, request-channel, metadata, errors, cancellation, and flow control. It sits between mock-based unit tests and network integration tests using TCP/WebSocket.
 
-Bài này sử dụng JUnit 5, Reactor Test và hai lớp LocalServerTransport/LocalClientTransport. Các ví dụ dùng API RSocket Java 1.1.x; hãy đồng bộ phiên bản các artifact RSocket theo dependency management của dự án.
+This article uses JUnit 5, Reactor Test, and LocalServerTransport/LocalClientTransport. Examples use RSocket Java 1.1.x APIs; keep RSocket artifact versions aligned with your project's dependency management.
 
-## 1. Local Transport là gì?
+## 1. What Is Local Transport?
 
-RSocket Java tách protocol engine khỏi transport. Server và client trao đổi frame thông qua các abstraction ServerTransport, ClientTransport và DuplexConnection. Local Transport cung cấp hai đầu kết nối in-memory:
+RSocket Java separates the protocol engine from the transport. Server and client exchange frames via the ServerTransport, ClientTransport, and DuplexConnection abstractions. Local Transport provides two in-memory endpoints:
 
-- LocalServerTransport đăng ký một server dưới một tên cục bộ.
-- LocalClientTransport kết nối tới server theo tên đó.
-- RSocketServer vẫn xử lý SETUP và tạo responder.
-- RSocketConnector vẫn tạo requester và thực hiện các interaction.
-- RSocket ở hai phía vẫn trao đổi qua frame và Reactive Streams semantics.
+- LocalServerTransport registers a server under a local name.
+- LocalClientTransport connects to the server by that name.
+- RSocketServer still processes SETUP and creates a responder.
+- RSocketConnector still creates a requester and executes interactions.
+- Both RSocket peers still communicate via frames and Reactive Streams semantics.
 
 ~~~mermaid
 flowchart LR
@@ -26,50 +26,50 @@ flowchart LR
     F --> G[Mono / Flux]
 ~~~
 
-Điểm quan trọng là test vẫn dùng RSocket client/server thực. Local Transport thay phần I/O mạng bằng kết nối cục bộ trong bộ nhớ.
+The key point is that the test still uses real RSocket client and server instances. Local Transport replaces network I/O with an in-memory local connection.
 
-### Local Transport kiểm tra được gì?
+### What Can Local Transport Verify?
 
-- Server bind và client connect qua transport abstraction.
-- SETUP và vòng đời connection ở cấp RSocket.
-- Request-response, fire-and-forget, request-stream và request-channel.
-- Payload data/metadata, route hoặc setup payload nếu test cấu hình chúng.
-- Response, application error, cancellation và stream completion.
-- Demand và flow control ở cấp Reactive Streams/RSocket.
-- Logic interceptor hoặc responder được gắn vào RSocket stack.
-- Tích hợp handler Spring nếu server được dựng bằng RSocketMessageHandler.
+- Server bind and client connect through the transport abstraction.
+- SETUP and RSocket connection lifecycle.
+- Request-response, fire-and-forget, request-stream, and request-channel.
+- Payload data/metadata, routing, or setup payloads when configured by the test.
+- Responses, application errors, cancellation, and stream completion.
+- Demand and flow control at the Reactive Streams/RSocket level.
+- Interceptors or responder logic attached to the RSocket stack.
+- Spring handler integration when the server is built with RSocketMessageHandler.
 
-### Local Transport không kiểm tra được gì?
+### What Cannot Local Transport Verify?
 
-- TCP socket thực, IP routing, DNS, firewall và network policy.
-- TLS handshake, certificate, cipher suite hoặc mTLS.
-- HTTP Upgrade và WebSocket framing.
-- Proxy, load balancer, ingress và timeout trên mạng.
-- Packet loss, retransmission, congestion, MTU và network jitter.
-- Network partition, reconnect storm hoặc chuyển đổi Wi-Fi/mobile thực tế.
-- Độ trễ và throughput đại diện cho môi trường production.
+- Real TCP sockets, IP routing, DNS, firewalls, and network policies.
+- TLS handshakes, certificates, cipher suites, or mTLS.
+- HTTP Upgrade and WebSocket framing.
+- Proxies, load balancers, ingress, and network timeouts.
+- Packet loss, retransmissions, congestion, MTU, and network jitter.
+- Network partitions, reconnect storms, or real Wi-Fi/mobile handoffs.
+- Latency and throughput representative of production environments.
 
-Vì vậy, Local Transport là một lớp integration test nhanh. Vẫn cần một số network test riêng để xác nhận TCP/WebSocket và hạ tầng triển khai.
+Therefore, Local Transport is a fast integration test layer. You still need targeted network tests to verify TCP/WebSocket and deployment infrastructure.
 
-## 2. Chọn đúng cấp độ kiểm thử
+## 2. Choosing the Right Testing Layer
 
-Ba cấp độ thường được kết hợp:
+Three layers are typically combined:
 
-| Cấp độ | Thành phần chạy | Kiểm tra tốt nhất | Giới hạn |
+| Layer | Components Exercised | Best Used For | Limitations |
 |---|---|---|---|
-| Unit test | Handler/service với mock hoặc publisher test | Quy tắc nghiệp vụ, nhánh lỗi, mapping | Không kiểm tra RSocket protocol |
-| Local Transport test | RSocket Java client và server trong cùng JVM | SETUP, interaction, frame handling, demand, cancel, metadata | Không có network I/O |
-| Network integration test | Client và server qua TCP/WebSocket thật | Transport, TLS, proxy, port, handshake, network behavior | Chậm và cần quản lý tài nguyên mạng |
+| Unit test | Handler/service with mocks or test publishers | Business rules, error branches, mappings | Does not test the RSocket protocol |
+| Local Transport test | RSocket Java client and server in the same JVM | SETUP, interactions, frame handling, demand, cancel, metadata | No network I/O |
+| Network integration test | Client and server over real TCP/WebSocket | Transport, TLS, proxy, ports, handshakes, network behavior | Slower and requires network resource management |
 
-Không nên mock toàn bộ RSocket trong mọi test. Mock hữu ích cho logic đơn vị, nhưng không phát hiện được lỗi trong việc kết nối requester/responder hoặc xử lý stream qua protocol.
+Avoid mocking RSocket everywhere. Mocks are useful for unit logic, but miss errors in wiring requesters/responders or handling streams across the protocol.
 
-Ngược lại, không cần mở TCP server cho từng test nghiệp vụ đơn giản. Local Transport giúp test nhiều tình huống với ít phụ thuộc môi trường hơn.
+Conversely, you do not need to open a TCP server for every simple business test. Local Transport lets you cover many scenarios with fewer environmental dependencies.
 
-## 3. Thêm dependency cho Local Transport
+## 3. Adding the Local Transport Dependency
 
-Artifact Local Transport là module riêng của RSocket Java. Nếu dự án chưa quản lý phiên bản qua Spring Boot hoặc RSocket BOM, hãy khai báo các artifact RSocket cùng một version.
+The Local Transport artifact is a separate module of RSocket Java. If your project does not already manage versions through Spring Boot or the RSocket BOM, declare all RSocket artifacts at the same version.
 
-Ví dụ Gradle Groovy:
+Gradle Groovy example:
 
 ~~~groovy
 dependencies {
@@ -86,9 +86,9 @@ test {
 }
 ~~~
 
-Nếu ứng dụng đã dùng Spring Boot dependency management, ưu tiên để BOM quản lý các phiên bản tương thích. Không ép riêng rsocket-transport-local sang một version khác với rsocket-core.
+If your application uses Spring Boot dependency management, let the BOM manage compatible versions. Do not override `rsocket-transport-local` alone to a different version than `rsocket-core`.
 
-Trong dự án Maven, dependency test tương ứng:
+In a Maven project, the corresponding test dependencies are:
 
 ~~~xml
 <dependency>
@@ -104,18 +104,18 @@ Trong dự án Maven, dependency test tương ứng:
 </dependency>
 ~~~
 
-Nếu Maven không dùng BOM hoặc dependency management, khai báo version RSocket đồng bộ với rsocket-core mà ứng dụng đang dùng.
+If Maven does not use a BOM or dependency management, declare an RSocket version matching the `rsocket-core` version used by the application.
 
-## 4. Khởi tạo Local RSocket server và client
+## 4. Initializing a Local RSocket Server and Client
 
-Một bài test cần thực hiện bốn việc:
+A test needs to perform four steps:
 
-1. Tạo tên server cục bộ duy nhất cho test.
-2. Bind RSocketServer bằng LocalServerTransport.
-3. Kết nối RSocketConnector bằng LocalClientTransport.
-4. Dispose client và server sau khi test hoàn tất.
+1. Generate a unique local server name for the test.
+2. Bind RSocketServer with LocalServerTransport.
+3. Connect RSocketConnector with LocalClientTransport.
+4. Dispose both client and server after the test finishes.
 
-Tên server phải duy nhất để test chạy song song không vô tình kết nối nhầm server của test khác.
+The server name must be unique so parallel tests do not accidentally connect to another test's server.
 
 ~~~java
 import io.rsocket.AbstractRSocket;
@@ -177,25 +177,25 @@ class LocalRSocketTest {
 }
 ~~~
 
-Đây là khung khởi tạo. Các test bên dưới có thể đặt trong cùng class hoặc tách thành những class chuyên biệt. Ví dụ rút gọn cần các import bổ sung như Flux, Publisher, StepVerifier và AssertJ.
+This is the setup skeleton. The tests below can live in the same class or in dedicated test classes. Condensed snippets require additional imports such as Flux, Publisher, StepVerifier, and AssertJ.
 
-bind(...).block(...) trả về handle để dừng server. connectWith(...).block(...) trả về RSocket client. Cả hai được tạo trước khi test gửi request.
+bind(...).block(...) returns a handle to stop the server. connectWith(...).block(...) returns the RSocket client. Both are created before the test sends requests.
 
-### Vì sao phải dispose?
+### Why Dispose?
 
-Nếu không đóng client/server:
+If you fail to close the client and server:
 
-- Local server có thể còn đăng ký dưới tên cũ.
-- Connection và stream state có thể tồn tại qua test.
-- Test chạy lặp hoặc song song có thể bị nhiễu.
-- Buffer và resource có thể bị giữ lại, khiến test suite tăng bộ nhớ.
-- Lỗi cleanup có thể bị nhầm thành lỗi của test tiếp theo.
+- The local server may remain registered under the old name.
+- Connection and stream state can leak across tests.
+- Repeated or parallel test runs can interfere with each other.
+- Buffers and resources stay retained, increasing test suite memory usage.
+- Cleanup errors may appear as failures in subsequent tests.
 
-Đặt cleanup trong @AfterEach, hoặc dùng extension quản lý lifecycle nếu có nhiều test cần chung fixture.
+Place cleanup in `@AfterEach`, or use an extension managing lifecycle when multiple tests share a fixture pattern.
 
-## 5. Kiểm thử request-response bằng StepVerifier
+## 5. Testing Request-Response with StepVerifier
 
-Request-response mở một interaction và nhận tối đa một response. Dùng StepVerifier để kiểm tra dữ liệu và terminal signal.
+Request-response opens an interaction and receives at most one response. Use StepVerifier to check the data and terminal signal.
 
 Handler:
 
@@ -224,19 +224,19 @@ void requestResponseReturnsExpectedPayload() {
 }
 ~~~
 
-Test xác nhận:
+The test verifies:
 
-- Client gửi được request qua Local Transport.
-- Server nhận request và gọi handler.
-- Response được trả về client.
-- Payload được decode thành nội dung mong đợi.
-- Interaction hoàn tất bình thường.
+- The client sends the request over Local Transport.
+- The server receives the request and invokes the handler.
+- The response returns to the client.
+- The payload decodes to the expected content.
+- The interaction completes normally.
 
-verifyComplete() kiểm tra cả giá trị lẫn tín hiệu hoàn tất. Nếu test có nguy cơ chờ vô hạn, có thể dùng verify(Duration.ofSeconds(5)) để đặt timeout cho verification.
+verifyComplete() checks both the value and the completion signal. If a test risks hanging indefinitely, use `verify(Duration.ofSeconds(5))` to enforce a verification timeout.
 
-## 6. Kiểm thử request-stream
+## 6. Testing Request-Stream
 
-Request-stream mở một interaction nhưng có thể phát nhiều payload. Cần kiểm tra thứ tự, số phần tử và tín hiệu hoàn tất.
+Request-stream opens one interaction that can emit multiple payloads. Tests must verify ordering, item count, and completion.
 
 Handler:
 
@@ -268,13 +268,13 @@ void requestStreamEmitsAllItemsInOrder() {
 }
 ~~~
 
-Test này xác nhận responder phát đủ ba phần tử theo thứ tự. Dùng Flux.range tạo nguồn hữu hạn, có thể điều tiết theo demand, phù hợp để kiểm tra stream hoàn tất.
+This test verifies the responder emits all three elements in order. Using `Flux.range` creates a bounded, demand-respecting source suitable for testing stream completion.
 
-Với stream vô hạn, không chờ verifyComplete(). Hãy dùng take, thenCancel hoặc một điều kiện kết thúc rõ ràng để test có thể dọn tài nguyên.
+For infinite streams, do not wait on verifyComplete(). Use `take`, `thenCancel`, or an explicit stop condition so the test can release resources.
 
-## 7. Kiểm thử request-channel hai chiều
+## 7. Testing Bidirectional Request-Channel
 
-Request-channel nhận một luồng payload từ requester và trả về một luồng payload từ responder. Cả hai phía có thể phát nhiều phần tử.
+Request-channel receives a stream of payloads from the requester and returns a stream of payloads from the responder. Both sides can emit multiple elements.
 
 Handler:
 
@@ -310,22 +310,22 @@ void requestChannelProcessesInputStream() {
 }
 ~~~
 
-Test này kiểm tra một chiều dữ liệu đầu vào và chiều response tương ứng. Với nghiệp vụ phức tạp hơn, hãy kiểm tra riêng:
+This test checks one input stream and its corresponding response stream. For richer business logic, test separately:
 
-- Thứ tự request được nhận.
-- Response được ghép với đúng command.
-- Hành vi khi request publisher hoàn tất sớm.
-- Hành vi khi một phía phát lỗi.
-- Cancellation khi requester dừng đọc response.
-- Backpressure độc lập ở hai hướng.
+- Order of received requests.
+- Matching responses to the right commands.
+- Behavior when the request publisher completes early.
+- Behavior when one side emits an error.
+- Cancellation when the requester stops reading responses.
+- Independent backpressure in both directions.
 
-Request-channel không chỉ là request-stream có nhiều input. Nó là một interaction hai chiều với demand và terminal signal ở cả hai phía.
+Request-channel is not merely a request-stream with multiple inputs. It is a bidirectional interaction with independent demand and terminal signals on both sides.
 
-## 8. Kiểm thử fire-and-forget và hiểu đúng completion
+## 8. Testing Fire-and-Forget and Understanding Completion
 
-Fire-and-forget gửi request mà không có response payload. Mono<Void> phía client hoàn tất khi thao tác gửi được hoàn tất theo contract của client; điều đó không phải là business acknowledgement chứng minh server đã commit dữ liệu.
+Fire-and-forget sends a request with no response payload. Client-side `Mono<Void>` completes once the send finishes per the client contract; that is not a business acknowledgment proving the server committed data.
 
-Handler có thể ghi nhận event:
+A handler can record the event:
 
 ~~~java
 private final AtomicReference<String> receivedEvent =
@@ -338,9 +338,9 @@ public Mono<Void> fireAndForget(Payload payload) {
 }
 ~~~
 
-Nếu test cần chứng minh handler đã được gọi, dùng tín hiệu đồng bộ trong test, chẳng hạn CountDownLatch, hoặc một test sink. Không chỉ kiểm tra Mono gửi phía client hoàn tất rồi kết luận event đã được lưu bền vững.
+When a test needs to prove the handler was called, use a test synchronization signal such as CountDownLatch or a test sink. Do not check only that the client send Mono completed and conclude the event was durably stored.
 
-Ví dụ với latch:
+Example with a latch:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -370,11 +370,11 @@ void fireAndForgetReachesResponder() throws Exception {
 }
 ~~~
 
-Trong ví dụ thực tế, reset latch và state cho mỗi test instance. Nếu muốn kiểm tra business persistence, hãy chờ tới khi test store/database xác nhận trạng thái đã commit.
+In real tests, reset latches and state per test instance. If you want to verify business persistence, wait until the test store or database confirms the committed state.
 
-## 9. Kiểm thử application error
+## 9. Testing Application Errors
 
-Một handler có thể trả publisher lỗi. RSocket chuyển lỗi của interaction qua protocol để requester nhận terminal error.
+A handler can return an error publisher. RSocket propagates the interaction error across the protocol so the requester receives a terminal error.
 
 Handler:
 
@@ -408,22 +408,22 @@ void requestResponsePropagatesApplicationError() {
 }
 ~~~
 
-Ở phía client, exception có thể được chuyển thành loại lỗi RSocket thay vì giữ nguyên class exception của server. Nên kiểm tra error code/message theo contract cần thiết, không phụ thuộc vào việc class exception hai phía phải giống nhau.
+On the client side, exceptions may be translated into an RSocket error type rather than preserving the server's exact exception class. Assert on error codes or messages according to the required contract instead of assuming exception classes match on both sides.
 
-Phân biệt application error với lỗi connection:
+Distinguish application errors from connection errors:
 
-- Application error thường kết thúc interaction hiện tại.
-- Connection error có thể ảnh hưởng nhiều stream đang chạy.
-- Setup rejection xảy ra trước khi connection RSocket sẵn sàng.
-- Timeout phía client có thể xảy ra dù server vẫn đang xử lý.
+- Application errors typically terminate the current interaction.
+- Connection errors can impact multiple active streams.
+- Setup rejection happens before the RSocket connection is ready.
+- Client-side timeouts can occur even while the server continues processing.
 
-Mỗi nhóm cần test riêng nếu ứng dụng có logic retry hoặc recovery khác nhau.
+Test each category separately if the application has distinct retry or recovery logic.
 
-## 10. Kiểm thử cancellation
+## 10. Testing Cancellation
 
-Khi requester hủy subscription, RSocket gửi CANCEL cho stream tương ứng. Responder nên dừng công việc upstream để tránh tiếp tục truy vấn hoặc phát dữ liệu không còn người nhận.
+When a requester cancels a subscription, RSocket sends CANCEL for that stream. The responder should stop upstream work to avoid continuing queries or emitting data with no consumer left.
 
-Handler có thể ghi nhận cancellation:
+A handler can record cancellation:
 
 ~~~java
 private final CountDownLatch streamCancelled =
@@ -462,13 +462,13 @@ void cancellingStreamCancelsResponderPublisher()
 }
 ~~~
 
-take(2) hủy upstream sau khi nhận đủ hai phần tử. Latch đợi CANCEL truyền tới responder và xác nhận publisher phía server đã được hủy.
+`take(2)` cancels upstream after receiving two items. The latch waits for CANCEL to reach the responder and confirms the server-side publisher was cancelled.
 
-Cancellation quan trọng với stream truy vấn database, event subscription, timer và các tác vụ giữ tài nguyên. Nếu handler bỏ qua cancellation, test có thể thấy publisher tiếp tục chạy dù client đã ngừng nhận dữ liệu.
+Cancellation matters for streams holding database cursors, event subscriptions, timers, and resource handles. If a handler ignores cancellation, tests may show publishers continuing to run after the client stops consuming.
 
-## 11. Kiểm thử demand và backpressure
+## 11. Testing Demand and Backpressure
 
-Local Transport cho phép kiểm tra cách demand của subscriber ảnh hưởng đến stream. Dùng một nguồn có thể điều tiết như Flux.range để tránh tạo dữ liệu vô hạn trong test.
+Local Transport lets you test how subscriber demand affects a stream. Use a demand-controllable source like `Flux.range` to avoid generating unbounded data in tests.
 
 ~~~java
 @Test
@@ -485,21 +485,21 @@ void requestStreamFollowsDownstreamDemand() {
 }
 ~~~
 
-Test bắt đầu với demand một phần tử, sau đó mới yêu cầu thêm hai phần tử. Nó xác nhận stream có thể tiếp tục phát theo demand của requester.
+The test starts with demand for one item, then requests two more items. It confirms the stream continues emitting according to the requester's demand.
 
-Có thể mở rộng test để kiểm tra:
+You can expand tests to cover:
 
-- Consumer yêu cầu theo batch nhỏ.
-- Consumer chậm trong khi producer phát nhanh.
-- Buffer overflow theo policy ứng dụng.
-- Cancellation khi consumer không còn cần dữ liệu.
-- Request-channel có tốc độ hai hướng khác nhau.
+- Consumer requesting in small batches.
+- Slow consumer with a fast producer.
+- Buffer overflow per application policy.
+- Cancellation when the consumer no longer needs data.
+- Request-channel with different speeds in the two directions.
 
-Không dùng một nguồn vô hạn không có giới hạn buffer trong test backpressure. Nếu nguồn phát không tuân thủ demand, test có thể tạo queue tăng không giới hạn và treo hoặc làm tăng bộ nhớ.
+Do not use an unbounded unthrottled source in backpressure tests. If a source ignores demand, tests can grow queues without bound and hang or spike memory usage.
 
-## 12. Kiểm thử data và metadata
+## 12. Testing Data and Metadata
 
-Payload của RSocket có thể mang data và metadata. Với raw RSocket API, có thể tạo payload có cả hai phần và kiểm tra responder nhận đúng nội dung.
+RSocket payloads can carry both data and metadata. With the raw RSocket API, you can construct payloads containing both parts and verify the responder receives the expected contents.
 
 Handler:
 
@@ -537,13 +537,13 @@ void requestResponsePreservesMetadata() {
 }
 ~~~
 
-Đây là test metadata thô. Nếu ứng dụng dùng composite metadata, routing, authentication hoặc tracing extension, hãy kiểm tra cả MIME type và codec tương ứng. Một payload metadata có byte đúng nhưng MIME type sai vẫn có thể không được giải mã như ứng dụng mong đợi.
+This tests raw metadata. If the application uses composite metadata, routing, authentication, or tracing extensions, test the MIME types and matching codecs too. Metadata with valid bytes but the wrong MIME type still may not decode as the application expects.
 
-## 13. Kiểm thử Spring @MessageMapping qua Local Transport
+## 13. Testing Spring @MessageMapping over Local Transport
 
-Khi muốn kiểm tra Spring Messaging routing và codec, có thể dùng RSocketMessageHandler làm responder cho RSocketServer, sau đó tạo requester với LocalClientTransport.
+When testing Spring Messaging routing and codecs, you can use `RSocketMessageHandler` as the responder for `RSocketServer`, then build a requester with `LocalClientTransport`.
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 import org.springframework.http.codec.json.Jackson2JsonDecoder;
@@ -567,7 +567,7 @@ static class EchoController {
 record Message(String value) {}
 ~~~
 
-Dựng Spring responder:
+Setting up the Spring responder:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -587,7 +587,7 @@ Disposable server = RSocketServer.create(acceptor)
     .block(Duration.ofSeconds(5));
 ~~~
 
-Tạo client requester:
+Creating the client requester:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -595,7 +595,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .transport(LocalClientTransport.create(serverName));
 ~~~
 
-Test route:
+Testing the route:
 
 ~~~java
 Mono<Message> result = requester
@@ -613,15 +613,15 @@ try {
 }
 ~~~
 
-Khi kết thúc test, gọi requester.dispose() và server.dispose(). RSocketRequester.Builder.transport(ClientTransport) cho phép dùng transport đã khởi tạo, nên không cần mở TCP port để kiểm tra @MessageMapping.
+When the test finishes, call `requester.dispose()` and `server.dispose()`. `RSocketRequester.Builder.transport(ClientTransport)` accepts a pre-built transport, so no TCP port is needed to test `@MessageMapping`.
 
-Cách này kiểm tra được Spring route mapping, serialization/deserialization và RSocket interaction cùng nhau. Nếu ứng dụng phụ thuộc vào Spring Boot auto-configuration, security interceptor, codec custom hoặc @ConnectMapping, hãy dựng đúng các bean/configuration đó trong test thay vì chỉ test controller đơn lẻ.
+This approach exercises Spring route mapping, serialization/deserialization, and RSocket interactions together. If your application relies on Spring Boot auto-configuration, security interceptors, custom codecs, or `@ConnectMapping`, wire those beans/configurations into the test rather than testing a standalone controller in isolation.
 
-## 14. Kiểm thử SETUP và kết nối bị từ chối
+## 14. Testing SETUP and Rejected Connections
 
-SETUP là bước khởi tạo RSocket connection. Nếu ứng dụng dùng setup data hoặc metadata, có thể kiểm tra bằng SocketAcceptor dạng đầy đủ để quan sát ConnectionSetupPayload.
+SETUP initializes the RSocket connection. If the application uses setup data or metadata, you can inspect `ConnectionSetupPayload` with the full `SocketAcceptor` signature.
 
-Ví dụ acceptor có thể nhận setup và tạo responder:
+Example acceptor validating setup and creating a responder:
 
 ~~~java
 SocketAcceptor acceptor = (setup, sendingSocket) -> {
@@ -642,7 +642,7 @@ SocketAcceptor acceptor = (setup, sendingSocket) -> {
 };
 ~~~
 
-Client có thể gửi setup payload:
+The client can send a setup payload:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -653,36 +653,36 @@ RSocket client = connector
     .block(Duration.ofSeconds(5));
 ~~~
 
-Test setup rejection cần kiểm tra connection không được tạo thành công và kiểm tra lỗi theo contract. Không dùng test request-response thông thường để suy ra setup rejection đã được kiểm tra.
+Setup rejection tests must verify the connection fails to establish and check the error per the contract. Do not rely on ordinary request-response tests to assume setup rejection works.
 
-Nếu ứng dụng xác thực bằng setup metadata, hãy tạo metadata đúng MIME type và xác minh principal/authorization ở server. Test local kiểm tra logic auth ở protocol/application layer; nó không kiểm tra TLS certificate hay WebSocket Origin.
+If the application authenticates via setup metadata, construct metadata with the proper MIME type and verify principal/authorization on the server. Local tests verify auth logic at the protocol/application layer; they do not test TLS certificates or WebSocket Origin checks.
 
-## 15. Cách ly test và chạy song song
+## 15. Test Isolation and Parallel Execution
 
-Local Transport dùng tên server để client tìm endpoint cục bộ. Tên cố định như test-server có thể khiến hai test đồng thời dùng chung địa chỉ hoặc va chạm với server còn sót lại từ test trước.
+Local Transport uses the server name for clients to locate the local endpoint. A fixed name like `test-server` can cause concurrent tests to share an address or collide with a leftover server from an earlier test.
 
-Nên tạo tên duy nhất:
+Generate a unique name:
 
 ~~~java
 String serverName =
     "rsocket-" + UUID.randomUUID();
 ~~~
 
-Các nguyên tắc cách ly:
+Isolation guidelines:
 
-- Mỗi test sở hữu server/client riêng, trừ khi test đang kiểm tra nhiều client trên cùng server.
-- Dispose requester/client trước khi dừng server.
-- Không chia sẻ mutable state giữa test nếu không cần.
-- Reset latch, sink, counter và test fixture cho mỗi test.
-- Không phụ thuộc thứ tự chạy test.
-- Đặt timeout cho connect, block và StepVerifier.
-- Khi chạy song song, bảo đảm mỗi server name là duy nhất.
+- Give each test its own server and client, unless explicitly testing multiple clients against one server.
+- Dispose the requester/client before stopping the server.
+- Avoid sharing mutable state across tests unnecessarily.
+- Reset latches, sinks, counters, and fixtures for every test.
+- Do not depend on test execution order.
+- Configure timeouts for connect, block, and StepVerifier.
+- When running in parallel, ensure every server name is unique.
 
-Nếu muốn kiểm tra nhiều client cùng kết nối một server, hãy tạo nhiều client từ cùng một server name một cách có chủ đích và đóng tất cả client sau test.
+To test multiple clients connecting to one server, intentionally create multiple clients using the same server name and close all clients after the test.
 
-## 16. Kiểm thử nhiều client và nhiều connection cục bộ
+## 16. Testing Multiple Clients and Multiple Local Connections
 
-Local Transport có thể dùng để kiểm tra server chấp nhận nhiều connection độc lập. Ví dụ tạo hai requester với cùng một địa chỉ server:
+Local Transport can verify that a server handles multiple independent connections. For example, create two requesters pointing to the same server address:
 
 ~~~java
 RSocket first = RSocketConnector.connectWith(
@@ -694,58 +694,58 @@ RSocket second = RSocketConnector.connectWith(
     .block(Duration.ofSeconds(5));
 ~~~
 
-Sau đó gửi request từ cả hai client và xác minh state theo từng session. Cách này hữu ích để kiểm tra:
+Then send requests from both clients and assert per-session state. This is useful to verify:
 
-- Session state có bị chia sẻ nhầm giữa client không.
-- Metadata SETUP có được xử lý riêng cho từng connection không.
-- Một client dispose có làm ảnh hưởng client khác không.
-- Server có giải phóng resource khi một connection đóng không.
-- Nhiều connection có thể hoạt động đồng thời mà không trộn response.
+- Session state does not leak across clients.
+- SETUP metadata is processed independently per connection.
+- Disposing one client does not disrupt another client.
+- The server frees resources when a single connection closes.
+- Multiple connections operate concurrently without mixing responses.
 
-Không dùng hai requester trên cùng một connection để thay thế test nhiều connection. Một connection multiplex nhiều stream và nhiều connection độc lập là hai kịch bản khác nhau.
+Do not substitute two requesters over a single connection for multi-connection tests. Multiplexing streams on one connection and managing independent connections are two distinct scenarios.
 
-## 17. Quản lý Payload và ByteBuf trong test
+## 17. Managing Payloads and ByteBufs in Tests
 
-Payload của RSocket Java dựa trên cơ chế reference counting của Netty. Với PayloadDecoder.DEFAULT, data và metadata được copy độc lập; ứng dụng không cần tự quản lý buffer gốc như chế độ zero-copy.
+RSocket Java payloads are built on Netty's reference counting. With `PayloadDecoder.DEFAULT`, data and metadata are copied independently; applications do not manually manage underlying frame buffers as in zero-copy mode.
 
-Nếu test hoặc ứng dụng bật PayloadDecoder.ZERO_COPY, payload giữ retained slice của buffer frame. Khi đó phải quản lý việc release đúng thời điểm. Không giữ Payload sau khi handler kết thúc nếu không retain đúng cách.
+If tests or the application enable `PayloadDecoder.ZERO_COPY`, payloads hold retained slices of frame buffers. You must manage release timing carefully. Never retain a Payload after the handler completes unless properly retained.
 
-Những lỗi thường gặp:
+Common mistakes:
 
-- Đọc payload nhưng không release trong code zero-copy.
-- Release payload trước khi publisher bất đồng bộ còn cần dùng nó.
-- Trả cùng một Payload instance cho nhiều subscriber mà không quản lý reference count.
-- Dùng payload đã release trong assertion.
-- Dùng retain() không cần thiết và tạo leak.
+- Reading a payload without releasing it in zero-copy code.
+- Releasing a payload before an asynchronous publisher finishes using it.
+- Passing the same Payload instance to multiple subscribers without managing reference counts.
+- Accessing an already-released payload in assertions.
+- Calling `retain()` unnecessarily and creating leaks.
 
-Đối với test cơ bản, giữ decoder mặc định giúp code đơn giản hơn. Chỉ thêm zero-copy test khi ứng dụng thực sự dùng chế độ đó và cần xác minh ownership.
+For standard tests, keeping the default decoder keeps code simpler. Add zero-copy tests only when the application actually uses zero-copy mode and needs ownership verified.
 
-## 18. Kiểm thử timeout và lỗi ở cấp connection
+## 18. Testing Connection-Level Timeouts and Errors
 
-Có thể dùng Local Transport để kiểm tra một số lỗi lifecycle ở cấp RSocket:
+Local Transport can test several RSocket-level lifecycle failures:
 
-- Client dispose connection.
-- Server dispose hoặc đóng connection.
-- Handler trả lỗi.
-- Request bị cancel.
-- Setup bị reject.
-- Stream đang chạy bị ngắt khi connection đóng.
+- Client disposes the connection.
+- Server disposes or closes the connection.
+- Handler returns an error.
+- Request is cancelled.
+- Setup is rejected.
+- Active streams terminate when the connection closes.
 
-Tuy nhiên, Local Transport không tạo ra network partition thật. Một test gọi client.dispose() mô phỏng việc đóng connection từ phía client, nhưng không mô phỏng packet loss, TCP retransmission hay proxy reset.
+However, Local Transport does not create real network partitions. Calling `client.dispose()` simulates a client-side close, not packet loss, TCP retransmissions, or proxy resets.
 
-Nếu cần kiểm tra retry/reconnect, có thể điều khiển việc dispose và khởi động lại server cục bộ. Nhưng network failure injection, TCP reset hoặc WebSocket close code cần test qua transport tương ứng.
+To test retry/reconnect, you can manually dispose and restart a local server. However, network fault injection, TCP resets, or WebSocket close codes require testing over the corresponding network transport.
 
-## 19. Dùng StepVerifier để kiểm tra tín hiệu, không chỉ dữ liệu
+## 19. Using StepVerifier to Verify Signals, Not Only Data
 
-Một publisher reactive có ba dạng terminal signal quan trọng:
+A reactive publisher has three critical terminal outcomes:
 
-- onComplete: hoàn tất bình thường.
-- onError: kết thúc bằng lỗi.
-- cancel: subscriber chủ động dừng nhận.
+- `onComplete`: normal completion.
+- `onError`: error termination.
+- `cancel`: subscriber actively stops receiving.
 
-Test nên xác minh signal phù hợp với contract. Một test chỉ dùng block() rồi so sánh một giá trị thường bỏ qua cancellation, thứ tự và số phần tử.
+Tests should verify the signal matching the contract. Tests that only call `block()` and compare a value often miss cancellation, ordering, and element counts.
 
-Ví dụ:
+Example:
 
 ~~~java
 StepVerifier.create(client.requestStream(
@@ -755,111 +755,110 @@ StepVerifier.create(client.requestStream(
     .verify();
 ~~~
 
-Ví dụ trên xác nhận requester chủ động hủy subscription sau item đầu tiên. Nếu cần xác minh responder đã nhận cancellation, bổ sung latch hoặc test sink ở phía server.
+This verifies the requester actively cancels the subscription after the first item. To confirm the responder received cancellation, add a latch or test sink on the server side.
 
-Với stream dài hạn, test nên có điều kiện kết thúc xác định để không treo suite.
+For long-lived streams, tests should define a deterministic stop condition so the suite never hangs.
 
-## 20. Những lỗi thường gặp khi dùng Local Transport
+## 20. Common Mistakes When Using Local Transport
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng cùng server name cho mọi test | Test va chạm hoặc kết nối nhầm server | Tạo tên ngẫu nhiên theo test |
-| Không dispose client/server | Giữ resource và state qua test | Cleanup trong @AfterEach |
-| Dùng block() không timeout | Test có thể treo vô hạn | Đặt timeout cho connect và verification |
-| Chỉ test mock RSocket | Bỏ qua protocol/transport integration | Thêm Local Transport test |
-| Coi FNF completion là business ACK | Khẳng định sai server đã commit | Chờ tín hiệu nghiệp vụ riêng |
-| Không test cancellation | Upstream có thể tiếp tục chạy | Dùng take/thenCancel và kiểm tra cleanup |
-| Dùng nguồn vô hạn không giới hạn | Queue hoặc test runtime tăng mãi | Dùng nguồn hữu hạn hoặc cancellation |
-| Bật zero-copy mà không release | Buffer leak | Kiểm tra ownership/reference count |
-| Dùng Local Transport để kết luận TCP/TLS tốt | Bỏ sót lỗi network | Bổ sung TCP/WebSocket integration test |
-| Chỉ test raw RSocket khi ứng dụng dùng Spring route | Không kiểm tra @MessageMapping/codec | Dựng RSocketMessageHandler và RSocketRequester |
+| Using the same server name across all tests | Tests collide or connect to the wrong server | Generate a unique name per test |
+| Not disposing client/server | Resources and state leak across tests | Clean up in `@AfterEach` |
+| Using `block()` without timeout | Tests can hang indefinitely | Set timeouts on connect and verification |
+| Testing only mocked RSocket | Misses protocol/transport integration bugs | Add Local Transport tests |
+| Treating FNF completion as business ACK | Falsely asserts the server committed data | Wait on a dedicated business signal |
+| Not testing cancellation | Upstream keeps running | Use `take`/`thenCancel` and verify cleanup |
+| Using unbounded unthrottled sources | Queues or test runtimes grow without bound | Use bounded sources or cancellation |
+| Enabling zero-copy without releasing | Buffer leaks | Verify ownership and reference counts |
+| Using Local Transport to claim TCP/TLS works | Misses networking bugs | Add TCP/WebSocket integration tests |
+| Testing only raw RSocket when using Spring routes | Leaves `@MessageMapping`/codecs untested | Wire `RSocketMessageHandler` and `RSocketRequester` |
 
-## 21. Ma trận kiểm thử đề xuất
+## 21. Recommended Test Matrix
 
-Một test suite cơ bản có thể chia như sau:
+A baseline test suite can be structured as follows:
 
-| Nhóm | Test tối thiểu | Công cụ |
+| Area | Minimum Tests | Tools |
 |---|---|---|
 | Connection | Server bind, client connect, dispose | JUnit 5 |
-| Request-response | Response đúng, lỗi được truyền | StepVerifier |
-| Fire-and-forget | Handler nhận event | CountDownLatch/test sink |
-| Request-stream | Thứ tự, số item, complete | StepVerifier |
-| Request-channel | Input stream và response stream | StepVerifier |
-| Cancellation | CANCEL dừng publisher phía server | StepVerifier + latch |
-| Flow control | Demand theo batch | StepVerifier với initial request |
-| Metadata | Data và metadata đúng | DefaultPayload |
-| SETUP | Setup data/metadata và rejection | SocketAcceptor |
-| Spring Messaging | @MessageMapping, codec, route | RSocketMessageHandler + RSocketRequester |
-| Multi-client | Session isolation và concurrent connections | Nhiều LocalClientTransport |
-| Cleanup | Resource được đóng sau test | JUnit lifecycle |
+| Request-response | Valid response, error propagation | StepVerifier |
+| Fire-and-forget | Handler receives event | CountDownLatch/test sink |
+| Request-stream | Order, item count, completion | StepVerifier |
+| Request-channel | Input stream and response stream | StepVerifier |
+| Cancellation | CANCEL stops server-side publisher | StepVerifier + latch |
+| Flow control | Demand in batches | StepVerifier with initial request |
+| Metadata | Correct data and metadata | DefaultPayload |
+| SETUP | Setup data/metadata and rejection | SocketAcceptor |
+| Spring Messaging | `@MessageMapping`, codecs, routes | RSocketMessageHandler + RSocketRequester |
+| Multi-client | Session isolation and concurrent connections | Multiple LocalClientTransports |
+| Cleanup | Resources closed after test | JUnit lifecycle |
 
-Không nhất thiết phải viết tất cả test trong một class. Nên chia theo phạm vi: raw protocol, Spring messaging, security, lifecycle và domain behavior.
+You do not need to put every test in one class. Split them by scope: raw protocol, Spring messaging, security, lifecycle, and domain behavior.
 
-## 22. Khi nào phải bổ sung network test?
+## 22. When Must Network Tests Be Added?
 
-Local Transport không thay thế kiểm thử network. Hãy bổ sung network integration test khi thay đổi liên quan tới:
+Local Transport does not replace network testing. Add network integration tests whenever changes involve:
 
 - TCP/WebSocket transport configuration.
-- TLS, certificate, authentication ở handshake.
-- WebSocket endpoint và HTTP mapping path.
-- Reverse proxy, ingress, load balancer.
-- Max frame size, fragmentation hoặc network buffer.
-- Keepalive timeout và connection idle timeout.
-- Reconnect/resumption qua network interruption.
-- Client ở process/container/máy khác.
-- Network latency, throughput hoặc packet failure.
+- TLS, certificates, and handshake authentication.
+- WebSocket endpoints and HTTP mapping paths.
+- Reverse proxies, ingress, and load balancers.
+- Max frame size, fragmentation, or network buffers.
+- Keepalive timeouts and connection idle timeouts.
+- Reconnect/resumption across network interruptions.
+- Clients in separate processes, containers, or hosts.
+- Network latency, throughput, or packet failures.
 
-Một bộ test cân bằng thường có nhiều unit test, một số Local Transport integration test và ít network test tập trung vào hạ tầng.
+A balanced suite usually has many unit tests, a solid set of Local Transport integration tests, and fewer targeted network tests covering infrastructure boundaries.
 
-## 23. Quy trình viết một Local Transport test
+## 23. Workflow for Writing a Local Transport Test
 
-Có thể áp dụng quy trình sau cho mỗi interaction hoặc route mới:
+You can follow this workflow for each new interaction or route:
 
-1. Xác định hành vi cần chứng minh: protocol, mapping hay nghiệp vụ.
-2. Tạo server name duy nhất cho test.
-3. Khởi tạo RSocketServer với responder thật hoặc Spring RSocketMessageHandler.
-4. Kết nối bằng LocalClientTransport.
-5. Gửi request bằng RSocket hoặc RSocketRequester.
-6. Dùng StepVerifier kiểm tra payload và terminal signal.
-7. Kiểm tra side effect bằng test sink, latch hoặc fake repository.
-8. Kiểm tra cancellation/cleanup nếu route mở stream dài hạn.
-9. Dispose client/requester và server trong mọi trường hợp.
-10. Chạy test độc lập và chạy lại trong suite song song.
+1. Identify the behavior to prove: protocol, mapping, or business logic.
+2. Generate a unique server name for the test.
+3. Start `RSocketServer` with a real responder or Spring `RSocketMessageHandler`.
+4. Connect with `LocalClientTransport`.
+5. Send requests using `RSocket` or `RSocketRequester`.
+6. Use `StepVerifier` to check payloads and terminal signals.
+7. Verify side effects using a test sink, latch, or fake repository.
+8. Verify cancellation/cleanup if the route opens a long-lived stream.
+9. Dispose the client/requester and server in all paths.
+10. Run the test standalone and again in a parallel suite.
 
-Test nên xác minh observable behavior. Tránh assert vào implementation detail nội bộ như Stream ID cụ thể hoặc timing chính xác của scheduler nếu đó không phải contract của ứng dụng.
+Tests should assert observable behavior. Avoid asserting internal implementation details like specific Stream IDs or exact scheduler timing unless that is part of the application contract.
 
-## 24. Checklist trước khi merge
+## 24. Pre-Merge Checklist
 
-- Đã chọn đúng cấp độ unit, Local Transport hay network test.
-- Có dependency rsocket-transport-local trong test scope.
-- Các artifact RSocket dùng phiên bản tương thích.
-- Mỗi test có server name duy nhất.
-- Server và client được khởi tạo trong lifecycle rõ ràng.
-- Client/requester được dispose sau test.
-- Server được dispose sau test.
-- Có timeout cho connect và test verification.
-- Request-response có test success và error.
-- Stream có test order, completion và cancellation.
-- Channel có test cả input lẫn output.
-- Fire-and-forget không bị hiểu nhầm là business acknowledgement.
-- Metadata/SETUP được test nếu ứng dụng sử dụng.
-- Spring @MessageMapping được test qua Spring responder nếu ứng dụng dùng annotation.
-- Zero-copy ownership được kiểm tra nếu bật.
-- Network-specific behavior có test TCP/WebSocket riêng.
+- Selected the right level among unit, Local Transport, or network tests.
+- `rsocket-transport-local` is present in test scope.
+- RSocket artifacts use compatible versions.
+- Each test uses a unique server name.
+- Server and client have clear lifecycle management.
+- Client/requester is disposed after the test.
+- Server is disposed after the test.
+- Timeouts are set for connect and verification.
+- Request-response tests both success and error cases.
+- Streams test ordering, completion, and cancellation.
+- Channels test both input and output streams.
+- Fire-and-forget is not mistaken for a business acknowledgment.
+- Metadata/SETUP are tested if used by the application.
+- Spring `@MessageMapping` is tested through a Spring responder if annotations are used.
+- Zero-copy ownership is tested if enabled.
+- Network-specific behaviors have dedicated TCP/WebSocket tests.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Local Transport của RSocket Java giúp chạy client và server thật trong cùng JVM mà không mở kết nối mạng. Nó phù hợp để kiểm tra SETUP, request-response, fire-and-forget, request-stream, request-channel, metadata, lỗi, cancellation và flow control một cách nhanh chóng.
+RSocket Java's Local Transport lets a real client and server run inside the same JVM without opening network connections. It is well suited for quickly testing SETUP, request-response, fire-and-forget, request-stream, request-channel, metadata, errors, cancellation, and flow control.
 
-Kết hợp LocalServerTransport, LocalClientTransport, JUnit 5 và StepVerifier giúp integration test có thể kiểm tra cả dữ liệu lẫn reactive signals. Khi dùng Spring Messaging, có thể dựng RSocketMessageHandler và RSocketRequester trên Local Transport để kiểm tra @MessageMapping và codec mà không cần TCP port.
+Combining `LocalServerTransport`, `LocalClientTransport`, JUnit 5, and `StepVerifier` lets integration tests verify both payloads and reactive signals. When using Spring Messaging, you can wire `RSocketMessageHandler` and `RSocketRequester` over Local Transport to test `@MessageMapping` and codecs without allocating TCP ports.
 
-Hãy tạo server name riêng cho từng test, đặt timeout và luôn dispose tài nguyên. Local Transport không chứng minh TLS, WebSocket handshake hoặc hành vi mạng thực tế; bổ sung network test cho những ranh giới đó để có độ tin cậy đầy đủ.
+Give every test its own server name, set timeouts, and always dispose resources. Local Transport does not verify TLS, WebSocket handshakes, or real network behavior; add network tests at those boundaries for full confidence.
 
-Tài liệu tham khảo:
+References:
 - [RSocket Java – Repository and transport modules](https://github.com/rsocket/rsocket-java)
 - [RSocket Java – RSocketServer Javadoc](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)
 - [RSocket Java – RSocketConnector Javadoc](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [Spring Framework – RSocket Reference](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework – RSocketRequester.Builder Javadoc](https://docs.spring.io/spring-framework/docs/6.2.16/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.Builder.html)
 - [Project Reactor – Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
-

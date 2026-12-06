@@ -1,58 +1,58 @@
-# Cấp thông tin xác thực bằng kho bí mật của nền tảng CI
+# Providing Credentials Using the CI Platform's Secret Store
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Pipeline CI/CD thường cần truy cập Sonatype Nexus Repository để tải dependency, publish package, push container image hoặc tải release artifact. Job phải có credential phù hợp với repository và quyền đã được cấp.
+CI/CD pipelines frequently need to access Sonatype Nexus Repository to download dependencies, publish packages, push container images, or download release artifacts. Jobs must have credentials matching the repository and granted permissions.
 
-Credential có thể là username/password, token, user token hoặc cơ chế do identity provider cung cấp tùy Nexus version và authentication realm. Dù dùng loại nào, pipeline cần lấy secret từ kho bí mật được quản lý, chỉ cung cấp cho job cần dùng và tránh ghi secret vào source code, log, cache hoặc artifact.
+Credentials may be a username/password, token, user token, or a mechanism provided by an identity provider depending on the Nexus version and authentication realm. Regardless of type, the pipeline needs to retrieve secrets from a managed secret store, provide them only to the jobs that need them, and avoid writing secrets into source code, logs, caches, or artifacts.
 
-Bài này hướng dẫn cấp credential bằng kho bí mật của nền tảng CI cho Maven, npm, NuGet, Docker/OCI và HTTP clients.
+This lesson guides providing credentials using the CI platform's secret store for Maven, npm, NuGet, Docker/OCI, and HTTP clients.
 
-**Phạm vi:** Ví dụ dùng Nexus Repository 3 và nền tảng CI phổ biến. Tên secret, giao diện, syntax và credential mechanism phụ thuộc nền tảng CI, Nexus version/edition và authentication realm. Hostname, repository, account là giả định; không dùng credential thật trong ví dụ.
+**Scope:** Examples use Nexus Repository 3 and common CI platforms. Secret names, interfaces, syntax, and credential mechanisms depend on the CI platform, Nexus version/edition, and authentication realm. Hostnames, repositories, and accounts are illustrative; do not use real credentials in examples.
 
-## 2. Secret store và runtime injection
+## 2. Secret Store and Runtime Injection
 
-Cần phân biệt:
+Distinguish between:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Secret store | Lưu trữ và quản lý vòng đời credential | CI secret manager, vault tổ chức, cloud secret manager |
-| Secret value | Dữ liệu xác thực được bảo vệ | Password, access token, client secret |
-| Runtime injection | Cấp giá trị cho job đang chạy | Masked environment variable, credential binding, temporary file, credential provider |
+| Secret store | Store and manage credential lifecycle | CI secret manager, organization vault, cloud secret manager |
+| Secret value | Protected authentication data | Password, access token, client secret |
+| Runtime injection | Provide values to a running job | Masked environment variable, credential binding, temporary file, credential provider |
 
-Secret store bảo vệ dữ liệu khi lưu và quản lý quyền truy cập. Runtime injection đưa giá trị vào đúng process/job khi cần. Không tạo bản sao lâu dài trong repository, image, cache hoặc workspace sau job.
+The secret store protects data at rest and manages access permissions. Runtime injection delivers values into the right process/job when needed. Do not leave long-lived copies in repositories, images, caches, or workspaces after a job.
 
 ```mermaid
 flowchart TD
-    A["Tạo identity riêng trong Nexus"] --> B["Gán quyền repository tối thiểu"]
-    B --> C["Lưu credential trong CI secret manager"]
-    C --> D["Authorize pipeline/job đọc secret"]
-    D --> E["Inject tại runtime"]
+    A["Create dedicated identity in Nexus"] --> B["Assign minimum repository permissions"]
+    B --> C["Store credential in CI secret manager"]
+    C --> D["Authorize pipeline/job to read secret"]
+    D --> E["Inject at runtime"]
     E --> F["Maven / npm / NuGet / Docker / HTTP"]
     F --> G["Nexus Repository"]
-    E --> H["Audit log đã redaction"]
+    E --> H["Redacted audit logs"]
     H --> I["Rotate / revoke / review"]
 ```
 
-Secret manager không tự tạo quyền Nexus. Nexus vẫn cần identity, authentication method và role/privilege đúng. Masking log không thay thế least privilege và kiểm soát đầu ra.
+A secret manager does not automatically create Nexus permissions. Nexus still requires the right identity, authentication method, and role/privilege. Log masking does not replace least privilege and output controls.
 
-## 3. Xác định credential cần thiết
+## 3. Identifying Required Credentials
 
-Không tạo một account admin dùng chung cho mọi pipeline. Xác định workflow và quyền nhỏ nhất cần có.
+Do not create a single shared admin account for all pipelines. Identify the workflow and minimum required permissions.
 
-| Workflow | Repository access | Quyền thường cần |
+| Workflow | Repository Access | Typical Permissions Required |
 | --- | --- | --- |
-| Build tải Maven/npm/NuGet dependency | Group/proxy endpoint được duyệt | Read/browse cần thiết |
-| CI publish Maven release | Hosted Maven repository | Read dependency và deploy đúng repository |
-| CI publish npm package | npm hosted repository | Publish package |
-| CI push container image | Docker hosted/registry connector | Push đúng namespace; pull base image nếu cần |
-| Release tải Raw artifact | Raw repository cụ thể | Read |
-| Release upload Raw bundle | Raw hosted repository | Upload/write theo scope |
-| Admin automation | Repository/config administration | Chỉ cấp nếu tác vụ thực sự cần |
+| Build downloading Maven/npm/NuGet dependencies | Approved group/proxy endpoint | Required read/browse |
+| CI publishing Maven release | Hosted Maven repository | Read dependencies and deploy to the right repository |
+| CI publishing npm package | npm hosted repository | Publish package |
+| CI pushing container image | Docker hosted/registry connector | Push to the right namespace; pull base image if needed |
+| Release downloading Raw artifact | Specific Raw repository | Read |
+| Release uploading Raw bundle | Raw hosted repository | Scoped upload/write |
+| Admin automation | Repository/config administration | Grant only if the task truly requires it |
 
-Tách credential theo môi trường, read/publish, repository format/team, pipeline identity và người dùng tương tác/máy tự động.
+Separate credentials by environment, read/publish, repository format/team, pipeline identity, and interactive users vs. automated machines.
 
-Tên account minh họa:
+Illustrative account names:
 
 ```text
 nexus-ci-maven-read
@@ -62,63 +62,63 @@ nexus-ci-docker-push-payments
 nexus-release-raw-read
 ```
 
-Account thật cần owner, mục đích, ngày tạo, rotation/expiry và quy trình thu hồi.
+Real accounts need an owner, purpose, creation date, rotation/expiry, and revocation procedure.
 
-## 4. Thiết kế quyền trên Nexus
+## 4. Designing Permissions on Nexus
 
-Trước khi đưa credential vào CI:
-1. Tạo service account hoặc token identity riêng theo khả năng Nexus/auth realm.
-2. Gán role có privilege read hoặc upload trên đúng repository.
-3. Không gán delete, manage repository hoặc administer security nếu không cần.
-4. Kiểm tra quyền hiệu lực, gồm role trực tiếp, group mapping và anonymous access.
-5. Thử thao tác được phép và bị từ chối.
-6. Lưu owner và quy trình thu hồi trong inventory.
+Before placing credentials into CI:
+1. Create a dedicated service account or token identity according to Nexus/auth realm capabilities.
+2. Assign a role with read or upload privileges on the exact repository.
+3. Do not assign delete, manage repository, or administer security if not needed.
+4. Check effective permissions, including direct roles, group mappings, and anonymous access.
+5. Test both allowed and denied operations.
+6. Record the owner and revocation procedure in the inventory.
 
-Ví dụ: build job tải dependency qua `maven-all` cần read; release job publish `payment-api` chỉ cần deploy vào `maven-releases`. Credential có thể xóa mọi repository hoặc thay đổi user/role sẽ tạo blast radius lớn.
+For example: a build job downloading dependencies via `maven-all` needs read; a release job publishing `payment-api` only needs deploy to `maven-releases`. A credential that can delete any repository or alter users/roles creates a large blast radius.
 
-Nexus có thể dùng user token, LDAP/SSO hoặc external identity tùy version/realm. Cách tạo và scope phụ thuộc tính năng được công bố; không giả định mọi token có cùng expiration hay quyền.
+Nexus may use user tokens, LDAP/SSO, or external identities depending on version/realm. Creation methods and scopes depend on documented features; do not assume all tokens have the same expiration or permissions.
 
-## 5. Tạo và lưu secret trong CI
+## 5. Creating and Storing Secrets in CI
 
-1. Tạo credential trong Nexus/identity provider theo policy.
-2. Đưa username/token/password vào CI secret store hoặc vault được tích hợp.
-3. Đặt tên mô tả mục đích, môi trường và scope; không nhúng secret vào tên.
-4. Giới hạn project, repository, environment, branch hoặc deployment context được phép đọc.
-5. Yêu cầu approval cho secret production nếu nền tảng hỗ trợ.
-6. Kiểm tra masking/redaction bằng giá trị thử nghiệm không nhạy cảm.
-7. Ghi nhận owner, expiry/rotation và phương án revoke.
+1. Create credentials in Nexus/identity provider per policy.
+2. Place the username/token/password into the CI secret store or integrated vault.
+3. Use descriptive names indicating purpose, environment, and scope; do not embed secrets in names.
+4. Restrict which projects, repositories, environments, branches, or deployment contexts are allowed to read them.
+5. Require approval for production secrets if supported by the platform.
+6. Test masking/redaction using non-sensitive test values.
+7. Record owner, expiry/rotation, and revocation plan.
 
-Không lưu secret trong workflow YAML, Dockerfile, Maven POM, file .npmrc/NuGet.Config/settings.xml đã commit, build artifact, test report, cache, image layer, ticket, chat, README, shell history hoặc screenshot.
+Do not store secrets in workflow YAML, Dockerfiles, Maven POMs, committed `.npmrc`/`NuGet.Config`/`settings.xml` files, build artifacts, test reports, caches, image layers, tickets, chats, READMEs, shell history, or screenshots.
 
-Secret có thể được inject qua environment variable, temporary file hoặc credential provider. Chọn cơ chế giảm nguy cơ lộ qua process listing, diagnostic dump và workspace.
+Secrets can be injected via environment variables, temporary files, or credential providers. Choose mechanisms that minimize exposure via process listings, diagnostic dumps, and workspaces.
 
-## 6. Scope quyền truy cập secret
+## 6. Scoping Secret Access
 
-Secret chỉ cấp cho job thực sự cần. Dùng các cơ chế scope project, environment, protected branch/tag, deployment approval hoặc reusable pipeline theo policy của nền tảng.
+Secrets are granted only to jobs that truly need them. Use project, environment, protected branch/tag, deployment approval, or reusable pipeline scoping mechanisms according to platform policy.
 
-### 6.1. Branch và pull request không tin cậy
+### 6.1. Untrusted Branches and Pull Requests
 
-Không cấp credential publish production cho pipeline từ fork hoặc pull request chưa được tin cậy. Contributor có thể sửa workflow/script để exfiltrate secret nếu job được cấp quyền.
+Do not grant production publish credentials to pipelines from forks or untrusted pull requests. Contributors can modify workflows/scripts to exfiltrate secrets if the job is granted access.
 
-Với pipeline PR:
-- Chạy build/test không cần Nexus write credential nếu có thể.
-- Nếu cần dependency private, cấp read-only credential giới hạn và chỉ cho nguồn PR được duyệt.
-- Không chạy script tùy ý từ fork trong job có secret production.
-- Tách validation workflow khỏi release/publish workflow.
-- Chỉ cấp publish credential sau protected branch/tag, review và approval.
-- Kiểm tra reusable workflow và trigger permission.
+For PR pipelines:
+- Run builds/tests without Nexus write credentials whenever possible.
+- If private dependencies are needed, grant a limited read-only credential and only to approved PR sources.
+- Do not run arbitrary scripts from forks in jobs with production secrets.
+- Separate validation workflows from release/publish workflows.
+- Grant publish credentials only after protected branches/tags, reviews, and approvals.
+- Check reusable workflows and trigger permissions.
 
-Masked variable không chống exfiltration: job có quyền đọc secret có thể gửi nó qua network hoặc encode trước khi in.
+Masked variables do not prevent exfiltration: a job with permission to read a secret can send it over the network or encode it before printing.
 
-### 6.2. Environment và self-hosted runner
+### 6.2. Environments and Self-Hosted Runners
 
-Credential production nên gắn với environment được bảo vệ và approval. Job chỉ download artifact không cần credential publish.
+Production credentials should be tied to protected environments and approvals. Jobs that only download artifacts do not need publish credentials.
 
-Runner tự quản lý có thể giữ workspace, cache, process hoặc file sau job. Dùng ephemeral runner hoặc cleanup được xác minh. Không dùng chung máy giữa trust domain khác nhau với credential nhạy cảm nếu chưa cô lập. Hạn chế quyền OS account của agent và kiểm soát network egress.
+Self-managed runners can retain workspaces, caches, processes, or files after a job. Use ephemeral runners or verified cleanup. Do not share machines across different trust domains with sensitive credentials without isolation. Restrict the agent's OS account permissions and control network egress.
 
-## 7. Inject environment variable an toàn
+## 7. Secure Environment Variable Injection
 
-Tên biến giả định:
+Illustrative variable names:
 
 ```text
 NEXUS_USERNAME
@@ -128,28 +128,28 @@ NEXUS_MAVEN_READ_USER
 NEXUS_MAVEN_READ_TOKEN
 ```
 
-Nền tảng CI map secret vào environment variable của step/job. Không đặt giá trị literal trong YAML, không echo secret, không dump toàn bộ environment và không bật shell tracing (set -x) trong step có credential. Hạn chế scope variable vào đúng step.
+The CI platform maps secrets to step/job environment variables. Do not put literal values in YAML, do not echo secrets, do not dump the entire environment, and do not enable shell tracing (`set -x`) in steps with credentials. Limit variable scope to the exact step.
 
-Một số tool nhận credential qua environment, số khác yêu cầu file cấu hình. Tránh đặt token trong command argument nếu process list, debug output hoặc CI audit có thể ghi lại. Ưu tiên stdin, credential provider hoặc file tạm có permission chặt.
+Some tools accept credentials via environment variables, while others require configuration files. Avoid placing tokens in command arguments where process lists, debug output, or CI audits might record them. Prefer stdin, credential providers, or temporary files with strict permissions.
 
-### 7.1. Temporary credential file
+### 7.1. Temporary Credential Files
 
-Khi client yêu cầu file như Maven settings.xml hoặc NuGet config:
-- Sinh từ template không chứa secret.
-- Ghi bằng CI secret variable/credential binding.
-- Dùng thư mục tạm riêng, quyền đọc chỉ cho runner account.
-- Không upload file thành artifact.
-- Không cache workspace có file đó.
-- Xóa sau job kể cả khi step lỗi.
-- Không in nội dung file vào log.
+When a client requires files such as Maven `settings.xml` or NuGet config:
+- Generate from a template containing no secrets.
+- Write using CI secret variables/credential bindings.
+- Use a dedicated temporary directory readable only by the runner account.
+- Do not upload the file as an artifact.
+- Do not cache a workspace containing that file.
+- Delete after the job, even if a step fails.
+- Do not print file contents to logs.
 
-Trên Linux, dùng umask hạn chế permission trước khi ghi. Trên Windows runner, đặt ACL phù hợp cho service account. Cleanup là lớp bổ sung; ephemeral workspace và access control vẫn quan trọng.
+On Linux, use `umask` to restrict permissions before writing. On Windows runners, set appropriate ACLs for the service account. Cleanup is an added layer; ephemeral workspaces and access control remain important.
 
-## 8. Maven: credential qua settings.xml
+## 8. Maven: Credentials via settings.xml
 
-Maven khớp repository/server với <server><id> trong settings.xml. Project POM hoặc mirror config xác định repository/mirror ID; credential tương ứng nằm trong settings runtime.
+Maven matches repositories/servers with `<server><id>` in `settings.xml`. The project POM or mirror config defines the repository/mirror ID; the corresponding credentials live in runtime settings.
 
-Template không chứa secret:
+Template without secrets:
 
 ```xml
 <settings>
@@ -163,22 +163,22 @@ Template không chứa secret:
 </settings>
 ```
 
-Placeholder môi trường trong ví dụ cần được thay theo cách interpolation được Maven version hỗ trợ; kiểm tra với Maven settings và auth scheme thực tế. User token của Nexus có thể có username/password riêng; không coi token bất kỳ là password nếu realm không hỗ trợ.
+Environment placeholders in the example must be substituted according to the interpolation supported by the Maven version; verify with actual Maven settings and auth schemes. Nexus user tokens may have separate usernames/passwords; do not treat an arbitrary token as a password if the realm does not support it.
 
-Đặt file runtime ở vị trí riêng và gọi Maven với option settings (thường -s hoặc --settings). Đảm bảo server id khớp repository/mirror ID Maven thực sự dùng. Không commit settings chứa secret.
+Place the runtime file in a dedicated location and invoke Maven with the settings option (usually `-s` or `--settings`). Ensure the server ID matches the repository/mirror ID Maven actually uses. Do not commit settings containing secrets.
 
-### 8.1. Kiểm tra Maven credential
+### 8.1. Verifying Maven Credentials
 
-- Xác minh effective settings/mirror mà không in secret.
-- Kiểm tra server ID khớp chính xác repository/mirror ID.
-- Thử resolve dependency từ Nexus bằng read credential.
-- Thử deploy vào hosted bằng publish credential ở job riêng.
-- Xác nhận read credential không thể deploy.
-- Cẩn thận với Maven debug (-X), vì có thể tiết lộ cấu hình/URL nhạy cảm.
+- Verify effective settings/mirrors without printing secrets.
+- Check that the server ID matches the repository/mirror ID exactly.
+- Test resolving dependencies from Nexus using read credentials.
+- Test deploying to hosted using publish credentials in a separate job.
+- Confirm read credentials cannot deploy.
+- Be careful with Maven debug (`-X`), as it can expose sensitive configurations/URLs.
 
-## 9. npm: token trong runtime .npmrc
+## 9. npm: Token in Runtime .npmrc
 
-npm registry auth thường được cấu hình trong .npmrc. Ví dụ template:
+npm registry auth is typically configured in `.npmrc`. Example template:
 
 ```text
 registry=https://nexus.example.org/repository/npm-all/
@@ -186,25 +186,25 @@ registry=https://nexus.example.org/repository/npm-all/
 always-auth=true
 ```
 
-Đường dẫn auth phải khớp registry host/path mà npm dùng. Tùy npm version và Nexus authentication, có thể cần always-auth, scope-specific registry hoặc auth entry khác. Không commit token vào project .npmrc.
+The auth path must match the registry host/path that npm uses. Depending on npm version and Nexus authentication, `always-auth`, scope-specific registries, or different auth entries may be needed. Do not commit tokens into the project `.npmrc`.
 
-Tạo .npmrc runtime trong workspace/job tạm; bảo đảm file không bị cache/upload. Có thể dùng NPM_CONFIG_USERCONFIG để trỏ npm tới config riêng nếu nền tảng hỗ trợ. Kiểm registry hiệu lực bằng npm config get registry; không dump config có token.
+Create the runtime `.npmrc` in a temporary workspace/job directory; ensure the file is not cached/uploaded. `NPM_CONFIG_USERCONFIG` can be used to point npm to a separate config if supported by the platform. Check the effective registry with `npm config get registry`; do not dump configs containing tokens.
 
-### 9.1. Tách install và publish
+### 9.1. Separating Install and Publish
 
-- Install: read-only token và registry group/proxy được duyệt.
-- Publish: credential có quyền publish vào npm hosted repository.
-- Không publish vào group/proxy trừ khi sản phẩm/documentation chỉ định workflow được hỗ trợ.
-- Kiểm package scope/namespace để tránh dependency confusion.
-- Dùng exact version và lockfile cho release.
+- Install: read-only token and approved group/proxy registry.
+- Publish: credential with publish permission to the npm hosted repository.
+- Do not publish to a group/proxy unless product/documentation specifies a supported workflow.
+- Check package scope/namespace to avoid dependency confusion.
+- Use exact versions and lockfiles for releases.
 
-Không cache .npmrc, home directory hoặc workspace nếu file có token. Cache package content có thể hữu ích, nhưng tách dữ liệu package khỏi credential config.
+Do not cache `.npmrc`, the home directory, or the workspace if the file contains tokens. Caching package content can be useful, but keep package data separate from credential configs.
 
-## 10. NuGet: credential provider và NuGet.Config
+## 10. NuGet: Credential Provider and NuGet.Config
 
-NuGet có thể lấy credential qua credential provider, environment/CI integration hoặc NuGet.Config tùy feed/client. Ưu tiên provider được Nexus/feed và nền tảng CI hỗ trợ.
+NuGet can obtain credentials via a credential provider, environment/CI integration, or `NuGet.Config` depending on the feed/client. Prefer providers supported by Nexus/the feed and the CI platform.
 
-Ví dụ NuGet.Config chỉ khai báo source:
+Example `NuGet.Config` declaring only the source:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -216,26 +216,26 @@ Ví dụ NuGet.Config chỉ khai báo source:
 </configuration>
 ```
 
-Cấp credential qua provider/secret mechanism phù hợp. Nếu phải sinh config chứa credentials:
-- Dùng file tạm, không commit.
-- Xác nhận encryption/credential support của OS và client.
-- Không mặc định encrypted config dùng được trên runner khác.
-- Hạn chế ACL file.
-- Xóa sau job và redaction log.
+Supply credentials via an appropriate provider/secret mechanism. If generating a config containing credentials is unavoidable:
+- Use a temporary file; do not commit it.
+- Verify encryption/credential support of the OS and client.
+- Do not assume encrypted configs work across different runners.
+- Restrict file ACLs.
+- Delete after the job and redact logs.
 
-### 10.1. Restore và push dùng identity riêng
+### 10.1. Restore and Push Use Separate Identities
 
-Restore cần read feed. Push cần write hosted repository. Dùng account/secret tách biệt:
-- dotnet restore từ group feed với read credential.
-- dotnet nuget push chỉ trong publish workflow.
-- Read credential bị từ chối khi push.
-- Publish credential không có quyền admin/delete ngoài yêu cầu.
+Restore needs feed read. Push needs hosted repository write. Use separate accounts/secrets:
+- `dotnet restore` from the group feed with read credentials.
+- `dotnet nuget push` only in the publish workflow.
+- Read credentials are denied when pushing.
+- Publish credentials have no unnecessary admin/delete permissions.
 
-Không thêm public source ngoài policy để lách lỗi auth; kiểm source mapping và Nexus group membership.
+Do not add out-of-policy public sources to bypass auth errors; check source mappings and Nexus group membership.
 
-## 11. Docker/OCI: registry login bằng stdin
+## 11. Docker/OCI: Registry Login via stdin
 
-Docker client hỗ trợ đưa password qua stdin:
+The Docker client supports passing passwords via stdin:
 
 ```bash
 printf '%s' "$NEXUS_DOCKER_TOKEN" \
@@ -244,19 +244,19 @@ printf '%s' "$NEXUS_DOCKER_TOKEN" \
       --password-stdin
 ```
 
---password-stdin tránh đặt password trực tiếp trong command argument của docker login. Token vẫn đi qua environment và pipe; hạn chế quyền job và không bật shell tracing. Không in token ra log.
+`--password-stdin` avoids placing the password directly in `docker login` command arguments. The token still passes through the environment and pipe; restrict job permissions and do not enable shell tracing. Do not print the token to logs.
 
-Docker credential helper có thể lưu credential trong cấu hình người dùng hoặc credential store. Trên ephemeral runner, dùng helper/store được quản lý, giới hạn thời gian sống và xóa logout/config theo policy. Không cache Docker config/credential store cùng build cache nếu chứa auth material.
+Docker credential helpers may store credentials in user configuration or a credential store. On ephemeral runners, use managed helpers/stores, limit lifetimes, and logout/delete configs per policy. Do not cache Docker config/credential stores alongside build caches if they contain auth material.
 
-Sau push/pull, xác minh image reference và digest. Registry login không đồng nghĩa quyền push mọi namespace; Nexus role và connector policy vẫn quyết định quyền.
+After push/pull, verify the image reference and digest. Registry login does not imply push permission to every namespace; Nexus roles and connector policies still govern permissions.
 
-### 11.1. Registry endpoint và token realm
+### 11.1. Registry Endpoints and Token Realms
 
-Docker Registry auth challenge có thể trỏ tới token realm riêng. Kiểm hostname, TLS và allowlist endpoint theo Nexus deployment. Nếu token realm khác host, không tự động gửi secret tới host chưa xác minh.
+Docker Registry auth challenges may point to a separate token realm. Verify the hostname, TLS, and endpoint allowlist per your Nexus deployment. If the token realm uses a different host, do not automatically send secrets to an unverified host.
 
-## 12. HTTP/curl: tránh credential trên command line
+## 12. HTTP/curl: Avoiding Credentials on the Command Line
 
-Ví dụ download không cần auth:
+Example download without auth:
 
 ```bash
 curl --fail --show-error --location \
@@ -264,105 +264,104 @@ curl --fail --show-error --location \
   "https://nexus.example.org/repository/raw-releases/tool/1.2.0/artifact.tar.gz"
 ```
 
-Với endpoint cần authentication, tránh đặt password/token trong URL hoặc command argument. Dùng credential mechanism của CI, netrc tạm với permission hạn chế, stdin hoặc phương thức được tổ chức hỗ trợ. Không lưu .netrc vào artifact/cache.
+For endpoints requiring authentication, avoid placing passwords/tokens in URLs or command arguments. Use CI credential mechanisms, temporary `.netrc` with restricted permissions, stdin, or organization-supported methods. Do not store `.netrc` in artifacts/caches.
 
-File .netrc có secret chỉ tạo runtime trong thư mục tạm, permission owner-only trên OS hỗ trợ, không in ra và xóa sau job. Trên Windows, kiểm ACL thay vì dùng chmod kiểu Unix.
+Create `.netrc` files containing secrets only at runtime in a temporary directory with owner-only permissions on supported OSes, do not print them, and delete them after the job. On Windows, check ACLs instead of using Unix-style `chmod`.
 
-Không bật verbose trace (curl -v/trace-ascii) với credential nếu chưa redaction; Authorization header có thể xuất hiện. Nếu cần chẩn đoán, dùng test account và log đã lọc.
+Do not enable verbose tracing (`curl -v`/`trace-ascii`) with credentials without redaction; the `Authorization` header may appear. If diagnostics are needed, use a test account and filtered logs.
 
-## 13. Masking log không đủ bảo vệ credential
+## 13. Log Masking Alone Is Not Enough to Protect Credentials
 
-Masking che một số giá trị nguyên vẹn nhưng không bảo đảm mọi dạng biểu diễn:
-- Secret có thể bị encode, split, biến đổi hoặc thêm newline.
-- Tool có thể ghi credential vào error/debug log hoặc HTTP trace.
-- Shell tracing in command đã expand.
-- Crash dump/environment dump có thể chứa secret.
-- Temporary file có thể bị upload qua artifact/cache.
-- Script độc hại có thể exfiltrate secret qua network.
+Masking hides certain intact values but does not guarantee coverage of all representations:
+- Secrets can be encoded, split, transformed, or have newlines added.
+- Tools can write credentials into error/debug logs or HTTP traces.
+- Shell tracing prints expanded commands.
+- Crash dumps/environment dumps can contain secrets.
+- Temporary files can be uploaded via artifacts/caches.
+- Malicious scripts can exfiltrate secrets over the network.
 
-Biện pháp cần kết hợp:
-1. Least privilege và credential scope nhỏ.
+Controls must be combined:
+1. Least privilege and narrow credential scope.
 2. Job/branch/environment authorization.
 3. Secret masking/redaction.
-4. Không log environment/config/Authorization header.
-5. Ephemeral runner và cleanup workspace.
-6. Network egress policy/allowlist nếu phù hợp.
-7. Review workflow/script có quyền đọc secret.
-8. Audit secret access và Nexus activity.
+4. No logging of environments/configs/Authorization headers.
+5. Ephemeral runners and workspace cleanup.
+6. Network egress policies/allowlists where appropriate.
+7. Reviewing workflows/scripts permitted to read secrets.
+8. Auditing secret access and Nexus activity.
 
-Không dùng secret thật để test masking; dùng dummy sentinel không nhạy cảm.
+Do not use real secrets to test masking; use non-sensitive dummy sentinels.
 
-## 14. Rotation, expiration và revoke
+## 14. Rotation, Expiration, and Revocation
 
-Credential cần owner và lịch review. Quy trình rotation:
-1. Tạo credential mới với scope tối thiểu như credential cũ.
-2. Cập nhật secret store bằng version mới.
-3. Chạy pipeline test read/publish trong phạm vi được duyệt.
-4. Xác nhận job dùng credential mới.
-5. Thu hồi credential cũ tại Nexus/identity provider.
-6. Kiểm pipeline, runner hoặc config cũ không còn dùng.
-7. Ghi thời gian, owner, secret reference version và kết quả.
+Credentials need an owner and a review schedule. Rotation procedure:
+1. Create a new credential with the same minimal scope as the old one.
+2. Update the secret store with the new version.
+3. Run a pipeline testing read/publish within the approved scope.
+4. Confirm jobs use the new credential.
+5. Revoke the old credential at Nexus/the identity provider.
+6. Verify old pipelines, runners, or configs are no longer using it.
+7. Record the timestamp, owner, secret reference version, and result.
 
-Không revoke credential cũ trước khi có phương án chuyển đổi nếu điều đó làm gián đoạn release. Nếu secret bị lộ, ưu tiên revoke theo incident policy và chấp nhận pipeline dừng để xử lý.
+Do not revoke an old credential before a transition plan is ready if doing so would disrupt releases. If a secret is exposed, prioritize revocation per incident policy and accept pipeline downtime for remediation.
 
-Xóa secret khỏi CI không làm credential cũ mất hiệu lực. Khi nghi lộ, revoke tại issuer, kiểm audit log, rà runner/artifact và tạo secret mới.
+Deleting a secret from CI does not invalidate the old credential. When compromise is suspected, revoke at the issuer, check audit logs, inspect runners/artifacts, and create a new secret.
 
-## 15. Kiểm thử và troubleshooting
+## 15. Testing and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| 401 Unauthorized | Secret sai/hết hạn, realm hoặc token format sai | Secret reference/version, credential type, account status |
-| 403 Forbidden | Đăng nhập được nhưng thiếu privilege | Nexus role, repository và action |
-| Local chạy, CI thất bại | CI không có user config/credential helper | Runtime injection và client config |
-| Maven 401 | Server ID không khớp hoặc settings không được đọc | -s path, effective settings đã redaction, mirror ID |
-| npm 401 | .npmrc auth path không khớp registry | Registry URL, scoped auth entry, npm version |
-| NuGet NU1301/401 | Feed provider/config sai | Service index, provider, source name |
-| Docker login 401 | Registry host/realm/service/scope sai | Auth challenge, connector, token audience |
-| Docker push 403 | Identity chỉ có pull hoặc sai namespace | Nexus role và hosted repository |
-| Credential lộ trong log | Debug/shell tracing/config dump | Tắt tracing, redaction, rotate nếu lộ |
-| Job khác đọc secret | Scope project/branch/environment rộng | CI permission model/protected variables |
-| Secret không rotate | Runner/cache/file cũ vẫn dùng | Secret version, workspace, inventory |
-| Pipeline fork đọc secret | Trust policy sai | Trigger permission, protected environment |
-| Secret file bị upload | Artifact/cache pattern quá rộng | Exclude config, cleanup, output inventory |
+| 401 Unauthorized | Wrong/expired secret, wrong realm or token format | Secret reference/version, credential type, account status |
+| 403 Forbidden | Authenticated but missing privilege | Nexus role, repository, and action |
+| Works locally, fails in CI | CI lacks user config/credential helper | Runtime injection and client config |
+| Maven 401 | Server ID mismatch or settings not read | `-s` path, redacted effective settings, mirror ID |
+| npm 401 | `.npmrc` auth path does not match registry | Registry URL, scoped auth entry, npm version |
+| NuGet NU1301/401 | Wrong feed provider/config | Service index, provider, source name |
+| Docker login 401 | Wrong registry host/realm/service/scope | Auth challenge, connector, token audience |
+| Docker push 403 | Identity only has pull or wrong namespace | Nexus role and hosted repository |
+| Credential leaked in logs | Debug/shell tracing/config dump | Disable tracing, redact, rotate if exposed |
+| Another job reads secret | Broad project/branch/environment scope | CI permission model/protected variables |
+| Secret fails to rotate | Runners/caches/old files still in use | Secret version, workspace, inventory |
+| Fork pipeline reads secret | Wrong trust policy | Trigger permissions, protected environment |
+| Secret file uploaded | Overly broad artifact/cache patterns | Exclude configs, cleanup, output inventory |
 
 Runbook:
-1. Ghi job ID, pipeline, branch/ref, runner identity và thời điểm.
-2. Xác định client, repository và action.
-3. Phân biệt 401 authentication với 403 authorization; redact response.
-4. Kiểm secret reference/version/expiry, không in secret.
-5. Xác nhận đúng runtime file/variable được client đọc.
-6. Kiểm repository URL, mirror/server ID, registry host hoặc token realm.
-7. Kiểm Nexus role/privilege và effective identity.
-8. Kiểm log CI/Nexus sau redaction; tìm dấu hiệu lộ secret.
-9. Nếu nghi lộ, revoke tại issuer và rotate theo incident plan.
-10. Re-run bằng test identity/credential mới với quyền nhỏ nhất.
+1. Record the job ID, pipeline, branch/ref, runner identity, and timestamp.
+2. Identify the client, repository, and action.
+3. Distinguish 401 authentication from 403 authorization; redact responses.
+4. Check secret reference/version/expiry without printing the secret.
+5. Confirm the exact runtime file/variable read by the client.
+6. Check repository URL, mirror/server ID, registry host, or token realm.
+7. Check Nexus role/privileges and effective identity.
+8. Inspect CI/Nexus logs after redaction; look for signs of secret exposure.
+9. If exposure is suspected, revoke at the issuer and rotate per the incident plan.
+10. Re-run using a test identity/new credential with least privilege.
 
-Không khắc phục 403 bằng cách cấp admin hoặc 401 bằng hardcode password.
+Do not resolve 403 by granting admin permissions or 401 by hardcoding passwords.
 
-## 16. Checklist nghiệm thu cấp credential cho CI
+## 16. CI Credential Provisioning Acceptance Checklist
 
-- [ ] Mỗi pipeline có identity/service account riêng theo chức năng.
-- [ ] Read và publish credential được tách.
-- [ ] Nexus role chỉ có privilege cần thiết trên repository đích.
-- [ ] Secret lưu trong secret manager, không ở Git/config source.
-- [ ] Secret access scope theo project, environment và protected ref.
-- [ ] Pipeline fork/PR không tin cậy không nhận publish secret.
-- [ ] Runtime injection chỉ cấp cho job/step cần dùng.
-- [ ] Maven server ID khớp repository/mirror ID.
-- [ ] npm runtime .npmrc dùng đúng registry host/path.
-- [ ] NuGet dùng credential provider/config phù hợp runner.
-- [ ] Docker login dùng --password-stdin và credential store được kiểm soát.
-- [ ] HTTP client không đặt token/password trong URL hoặc log.
-- [ ] Không echo/dump secret; shell tracing và verbose auth log được kiểm soát.
-- [ ] Temporary secret files không bị cache/artifact upload.
-- [ ] Runner/workspace cleanup và egress phù hợp trust model.
-- [ ] Có expiry, rotation, revoke, owner và audit.
-- [ ] Test read được, write đúng scope và ngoài scope bị từ chối.
-- [ ] Runbook xử lý 401/403/expiry/leak và pipeline rollback sẵn sàng.
+- [ ] Each pipeline has a dedicated identity/service account by function.
+- [ ] Read and publish credentials are separated.
+- [ ] Nexus roles have only the required privileges on target repositories.
+- [ ] Secrets are stored in a secret manager, not in Git/config sources.
+- [ ] Secret access is scoped by project, environment, and protected ref.
+- [ ] Untrusted fork/PR pipelines do not receive publish secrets.
+- [ ] Runtime injection provides secrets only to jobs/steps that need them.
+- [ ] Maven server IDs match repository/mirror IDs.
+- [ ] npm runtime `.npmrc` uses the right registry host/path.
+- [ ] NuGet uses a credential provider/config suitable for the runner.
+- [ ] Docker login uses `--password-stdin` and a controlled credential store.
+- [ ] HTTP clients do not place tokens/passwords in URLs or logs.
+- [ ] No echoing/dumping of secrets; shell tracing and verbose auth logs are controlled.
+- [ ] Temporary secret files are not cached or uploaded as artifacts.
+- [ ] Runner/workspace cleanup and egress fit the trust model.
+- [ ] Expiry, rotation, revocation, owner, and audit are in place.
+- [ ] Tested that read succeeds, scoped write succeeds, and out-of-scope write is denied.
+- [ ] Runbook for handling 401/403/expiry/leaks and pipeline rollback is ready.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Cấp credential cho CI an toàn bắt đầu từ identity riêng và quyền Nexus tối thiểu. Secret được lưu trong kho bí mật của nền tảng CI hoặc vault được quản lý, sau đó chỉ inject vào đúng job ở runtime. Maven, npm, NuGet, Docker và HTTP có cách nhận credential khác nhau; file cấu hình có secret phải được tạo tạm, giới hạn quyền và loại khỏi cache/artifact.
+Providing credentials to CI securely starts with dedicated identities and minimal Nexus permissions. Secrets are stored in the CI platform's secret store or a managed vault, then injected only into the exact job at runtime. Maven, npm, NuGet, Docker, and HTTP each have different ways of accepting credentials; configuration files containing secrets must be created temporarily, restricted in permissions, and excluded from caches/artifacts.
 
-Masking log chỉ là một lớp bảo vệ. Cần protected branch/environment, cô lập runner, không chạy code không tin cậy với secret production, TLS hợp lệ, audit và rotation/revoke tại nơi phát hành credential. Kiểm thử cả thao tác được phép và bị từ chối bằng identity thực tế. Khi quyền, secret scope và vòng đời được quản lý cùng nhau, pipeline có thể truy cập Nexus mà không biến credential thành rủi ro lan rộng trong chuỗi build và phát hành.
-
+Log masking is only one layer of defense. Protected branches/environments, runner isolation, never running untrusted code with production secrets, valid TLS, auditing, and rotation/revocation at the credential issuer are all required. Test both allowed and denied operations with actual identities. When permissions, secret scope, and lifecycle are managed together, pipelines can access Nexus without turning credentials into a cascading risk across the build and release chain.

@@ -1,19 +1,19 @@
-# Lỗi Parameter not found và tên @Param
+# Parameter not found Error and @Param Naming
 
-Trong MyBatis, câu SQL có thể đúng cú pháp nhưng lời gọi mapper vẫn thất bại vì tên tham số trong SQL không khớp với đối tượng tham số mà MyBatis tạo ra. Lỗi thường xuất hiện dưới dạng:
+In MyBatis, an SQL statement can be syntactically valid yet a mapper call still fails because the parameter name in SQL does not match the parameter object MyBatis constructs. The error typically appears as:
 
 ```text
 org.apache.ibatis.binding.BindingException:
 Parameter 'id' not found. Available parameters are [userId, param1]
 ```
 
-Thông báo này cho biết MyBatis đang tìm khóa `id`, trong khi lời gọi hiện tại cung cấp các khóa khác. Thứ tự các tên trong danh sách có thể khác nhau; điều cần đọc là tên bị thiếu và tập tên hiện có.
+This message indicates MyBatis is looking for the key `id`, whereas the current call provides different keys. The order of names in the list may vary; what matters is the missing name and the set of available names.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của **MYBATIS**, tập trung vào cách đặt tên tham số nhất quán giữa phương thức mapper, SQL XML hoặc annotation và biểu thức SQL động. Mục tiêu là sửa đúng hợp đồng truyền tham số, đồng thời tránh cách sửa tình thế khiến lỗi tái xuất hiện sau khi đổi chữ ký phương thức hoặc cách biên dịch Java.
+This lesson in the **Error Diagnostics** chapter of **MYBATIS** focuses on consistent parameter naming across mapper methods, XML or annotation SQL, and dynamic SQL expressions. The goal is to fix the parameter-passing contract properly while avoiding quick workarounds that cause errors to resurface after method signature or Java compilation changes.
 
-## 1. Tái hiện lỗi từ một ví dụ nhỏ
+## 1. Reproducing the error from a minimal example
 
-Giả sử phương thức mapper khai báo:
+Suppose the mapper method is declared as:
 
 ```java
 package example.persistence;
@@ -25,7 +25,7 @@ public interface UserMapper {
 }
 ```
 
-Trong XML, câu SQL lại dùng một tên khác:
+In XML, the SQL uses a different name:
 
 ```xml
 <mapper namespace="example.persistence.UserMapper">
@@ -37,58 +37,58 @@ Trong XML, câu SQL lại dùng một tên khác:
 </mapper>
 ```
 
-Khi gọi:
+When called:
 
 ```java
 User user = userMapper.findById(42L);
 ```
 
-MyBatis biết giá trị `42L` dưới tên `userId` do `@Param("userId")` quy định. Với lời gọi mapper này, nó còn có tên tổng quát `param1`. XML yêu cầu `id`, nên việc lấy giá trị thất bại.
+MyBatis knows the value `42L` under the name `userId` as specified by `@Param("userId")`. For this mapper call, it also has the generic name `param1`. The XML requests `id`, so value lookup fails.
 
-Cách sửa trực tiếp là thống nhất tên:
+The direct fix is to align the names:
 
 ```xml
 WHERE id = #{userId}
 ```
 
-Cũng có thể đổi annotation thành `@Param("id")` nếu đó là quy ước đã chọn của mapper. Không cần đổi tên cột SQL: tên cột `id` và tên tham số `userId` thuộc hai phía khác nhau.
+Alternatively, change the annotation to `@Param("id")` if that is the mapper's chosen convention. You do not need to rename the SQL column: the column name `id` and the parameter name `userId` belong to opposite sides.
 
 ```text
-Tên cột trong database       id
-Tên biến trong Java         userId
-Tên công khai cho MyBatis   userId, do @Param("userId") quy định
-Biểu thức lấy giá trị       #{userId}
+Database column name        id
+Java variable name          userId
+Name exposed to MyBatis     userId, specified by @Param("userId")
+Lookup expression           #{userId}
 ```
 
-## 2. MyBatis nhìn thấy gì khi gọi mapper?
+## 2. What does MyBatis see when a mapper is called?
 
-Khi dùng mapper proxy, MyBatis xử lý các đối số Java trước khi xây dựng và thực thi câu SQL. Đối tượng đưa vào hệ thống SQL không phải lúc nào cũng là một map chứa tên biến Java.
+When using a mapper proxy, MyBatis processes Java arguments before building and executing the SQL statement. The object passed into the SQL engine is not always a map containing Java variable names.
 
 ```mermaid
 flowchart LR
-    A[Đối số của phương thức mapper] --> B[Phân giải tên tham số]
-    B --> C[Đối tượng đơn hoặc map tham số]
-    C --> D[Đánh giá SQL động]
-    D --> E[Lấy giá trị cho placeholder]
-    E --> F[Bind vào JDBC và thực thi SQL]
+    A[Mapper method arguments] --> B[Resolve parameter names]
+    B --> C[Single object or parameter map]
+    C --> D[Evaluate dynamic SQL]
+    D --> E[Extract values for placeholders]
+    E --> F[Bind to JDBC and execute SQL]
 ```
 
-Đối với lỗi tên tham số, điều quan trọng là xác định hình dạng của đối tượng tại bước C. `parameterType` trong XML không tạo thêm các khóa còn thiếu và không thay thế vai trò của `@Param`.
+For parameter-naming errors, what matters is identifying the shape of the object at step C. `parameterType` in XML does not add missing keys and does not replace the role of `@Param`.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Chữ ký mapper | Cách truy cập thông thường trong SQL | Điểm cần nhớ |
+| Mapper signature | Typical SQL access | Key point to remember |
 |---|---|---|
-| `find(Filter filter)` | `#{status}`, `#{ownerId}` | Với một POJO không có `@Param`, các thuộc tính của POJO nằm ở gốc |
-| `find(@Param("filter") Filter filter)` | `#{filter.status}` | Có `@Param` thì phải đi qua tên đã khai báo |
-| `find(@Param("status") String s, @Param("ownerId") Long o)` | `#{status}`, `#{ownerId}` | Tên annotation quyết định tên dùng trong SQL |
-| `find(Map<String, Object> params)` | `#{status}` nếu map có khóa `status` | Các khóa do mã gọi chuẩn bị quyết định |
-| `find(@Param("params") Map<String, Object> params)` | `#{params.status}` | Map được đặt dưới khóa `params` |
-| `find(@Param("ids") List<Long> ids)` | `collection="ids"` trong `foreach` | Dùng tên rõ ràng thay vì dựa vào tên mặc định |
+| `find(Filter filter)` | `#{status}`, `#{ownerId}` | For a single POJO without `@Param`, the POJO's properties sit at the root |
+| `find(@Param("filter") Filter filter)` | `#{filter.status}` | With `@Param`, access must go through the declared name |
+| `find(@Param("status") String s, @Param("ownerId") Long o)` | `#{status}`, `#{ownerId}` | The annotation name determines the name used in SQL |
+| `find(Map<String, Object> params)` | `#{status}` if the map has key `status` | Keys are determined by what the caller puts in the map |
+| `find(@Param("params") Map<String, Object> params)` | `#{params.status}` | The map is placed under the key `params` |
+| `find(@Param("ids") List<Long> ids)` | `collection="ids"` in `foreach` | Use explicit names instead of relying on default names |
 
-`RowBounds` và `ResultHandler` là các loại đối số đặc biệt mà cơ chế phân giải tham số mapper không đưa vào tập tham số SQL thông thường. Không tính chúng như một điều kiện truy vấn khi suy luận số lượng hoặc vị trí tham số.
+`RowBounds` and `ResultHandler` are special argument types that mapper parameter resolution does not place into the ordinary SQL parameter set. Do not count them as query criteria when reasoning about parameter counts or positions.
 
-### 2.1 Một POJO không có @Param: truy cập thuộc tính ở gốc
+### 2.1 A single POJO without @Param: accessing properties at the root
 
 ```java
 public final class UserFilter {
@@ -113,13 +113,13 @@ public final class UserFilter {
 }
 ```
 
-Mapper nhận đúng một đối tượng nghiệp vụ:
+Mapper accepting a single business object:
 
 ```java
 List<User> findUsers(UserFilter filter);
 ```
 
-SQL truy cập trực tiếp:
+SQL accesses properties directly:
 
 ```xml
 <select id="findUsers" resultType="example.domain.User">
@@ -136,19 +136,19 @@ SQL truy cập trực tiếp:
 </select>
 ```
 
-Không thêm `filter.` chỉ vì tên biến trong chữ ký Java là `filter`. Trong trường hợp này, đối tượng gốc chính là `UserFilter`, không phải một map có khóa `filter`.
+Do not prepend `filter.` simply because the Java parameter variable is named `filter`. In this case, the root object itself is `UserFilter`, not a map containing a `filter` key.
 
-Nếu biểu thức yêu cầu thuộc tính không tồn tại trên POJO, lỗi có thể là lỗi getter hoặc phản chiếu, thay vì đúng chuỗi `Parameter not found`. Cần phân biệt hình dạng sai của đường dẫn với việc thiếu khóa trong map tham số.
+If an expression requests a property that does not exist on the POJO, the error may be a getter or reflection error rather than the exact `Parameter not found` string. Distinguish an invalid path shape from a missing key in a parameter map.
 
-### 2.2 Thêm @Param làm thay đổi đường dẫn truy cập
+### 2.2 Adding @Param changes the access path
 
-Đổi phương thức thành:
+Change the method to:
 
 ```java
 List<User> findUsers(@Param("filter") UserFilter filter);
 ```
 
-Khi đó SQL phải đổi đồng bộ:
+Then the SQL must change accordingly:
 
 ```xml
 <select id="findUsers" resultType="example.domain.User">
@@ -165,17 +165,17 @@ Khi đó SQL phải đổi đồng bộ:
 </select>
 ```
 
-Nếu chỉ thêm annotation mà giữ `#{status}` và `test="status != null"`, mapper đã thay đổi hợp đồng tham số nhưng SQL vẫn theo hợp đồng cũ.
+Adding only the annotation while keeping `#{status}` and `test="status != null"` changes the mapper's parameter contract while leaving the SQL on the old contract.
 
-Điều kiện `filter != null` xử lý trường hợp đối tượng được truyền vào có giá trị `null`. Nó không sửa được lỗi viết nhầm tên gốc, chẳng hạn dùng `criteria` khi annotation khai báo `filter`.
+The condition `filter != null` handles the case where the passed-in object is `null`. It does not fix a misspelled root name, such as using `criteria` when the annotation declares `filter`.
 
-### 2.3 Một giá trị đơn có thể khiến người học hiểu nhầm
+### 2.3 A single scalar value can mislead learners
 
-Với một đối số đơn giản được MyBatis xử lý bằng `TypeHandler`, chẳng hạn `Long`, một placeholder có thể được bind bằng chính giá trị đối số. Vì vậy, một số mapper một tham số không có `@Param` vẫn chạy dù tên trong `#{...}` không thể hiện một thuộc tính Java thực sự.
+With a single simple argument handled by a `TypeHandler`, such as `Long`, a placeholder can be bound directly from the argument value itself. Consequently, some single-parameter mappers without `@Param` still run even though the name inside `#{...}` does not correspond to any real Java property.
 
-Không nên từ đó kết luận rằng mọi tên placeholder đều hợp lệ trong mọi phương thức. Khi thêm đối số thứ hai hoặc thêm `@Param`, MyBatis có thể chuyển sang đối tượng map và yêu cầu tên khóa cụ thể. Đây là lý do một truy vấn từng hoạt động có thể bắt đầu báo lỗi sau một lần mở rộng chữ ký.
+Do not conclude from this that any placeholder name is valid in any method. When a second argument or `@Param` is added, MyBatis may switch to a parameter map and require specific key names. This is why a previously working query can start throwing errors after expanding a method signature.
 
-Với tham số đơn có ý nghĩa nghiệp vụ rõ ràng, có thể thống nhất ngay:
+For a single parameter with clear business meaning, you can standardize immediately:
 
 ```java
 User findById(@Param("userId") Long userId);
@@ -185,28 +185,28 @@ User findById(@Param("userId") Long userId);
 WHERE id = #{userId}
 ```
 
-## 3. Nhiều tham số: tên Java chưa chắc là tên MyBatis
+## 3. Multiple parameters: Java names are not guaranteed to be MyBatis names
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<User> findUsers(String status, Long ownerId);
 ```
 
-Nếu không có annotation, tên MyBatis có thể sử dụng phụ thuộc vào cấu hình `useActualParamName` và metadata tham số trong bytecode. Mặc định `useActualParamName` được bật ở các phiên bản MyBatis hiện đại, nhưng để lấy đúng tên tham số Java qua reflection, mã cần được biên dịch với tùy chọn `-parameters`.
+Without annotations, the names MyBatis can use depend on the `useActualParamName` setting and parameter metadata in bytecode. `useActualParamName` is enabled by default in modern MyBatis versions, but obtaining actual Java parameter names via reflection requires code to be compiled with the `-parameters` option.
 
-Trong môi trường không giữ metadata đó, các tên do reflection cung cấp thường có dạng `arg0`, `arg1`. Khi tắt `useActualParamName`, MyBatis sử dụng các tên theo chỉ số như `0`, `1`. Với map nhiều tham số, các tên tổng quát `param1`, `param2` cũng thường được bổ sung.
+In environments that do not preserve that metadata, names supplied by reflection typically look like `arg0`, `arg1`. When `useActualParamName` is disabled, MyBatis uses index-based names such as `0`, `1`. For multi-parameter maps, generic names `param1`, `param2` are also commonly included.
 
-Vì vậy, một lỗi có thể cho thấy:
+Therefore, an error may show:
 
 ```text
 Parameter 'status' not found.
 Available parameters are [arg1, arg0, param1, param2]
 ```
 
-Danh sách thực tế là bằng chứng của lần chạy hiện tại. Không đoán tên dựa trên cấu hình IDE hoặc dựa trên việc mã nguồn vẫn ghi `status`.
+The available list is the evidence from the current execution. Do not guess names based on IDE settings or the fact that the source code still says `status`.
 
-Cách khai báo dễ kiểm soát:
+An explicit, controllable declaration:
 
 ```java
 List<User> findUsers(
@@ -223,21 +223,21 @@ List<User> findUsers(
 </select>
 ```
 
-Tên biến Java có thể đổi thành `requestedStatus`, nhưng nếu annotation vẫn là `@Param("status")` thì tên dùng trong SQL vẫn là `status`.
+The Java variable name can be renamed to `requestedStatus`, yet if the annotation remains `@Param("status")`, the name used in SQL stays `status`.
 
-### Tại sao không sửa thành param1, param2 cho nhanh?
+### Why not switch quickly to param1, param2?
 
-Các tên tổng quát giúp đọc thông báo lỗi và hiểu cơ chế, nhưng chúng gắn ý nghĩa truy vấn với thứ tự đối số. Đổi thứ tự hai đối số cùng kiểu có thể làm câu SQL nhận sai giá trị mà không còn lỗi tên tham số.
+Generic names help read error messages and understand the mechanism, but they tie query semantics to argument position. Swapping two arguments of the same type can cause the SQL to receive the wrong values without raising any parameter-name error.
 
-Ví dụ, `param1` và `param2` không cho biết giá trị nào là `tenantId`, giá trị nào là `ownerId`. Dùng `@Param("tenantId")` và `@Param("ownerId")` giúp thể hiện hợp đồng ngay tại mapper.
+For example, `param1` and `param2` do not indicate which value is `tenantId` and which is `ownerId`. Using `@Param("tenantId")` and `@Param("ownerId")` expresses the contract right on the mapper.
 
-Tên `@Param` trong một phương thức cũng phải khác nhau. Nếu hai đối số dùng cùng một tên, map tham số có thể ghi đè giá trị thay vì tạo ra một lỗi giúp nhận biết ngay. Tránh đặt tên nghiệp vụ trùng với các tên tổng quát `param1`, `param2` để hợp đồng dễ đọc và dễ dự đoán.
+`@Param` names within one method must also be distinct. If two arguments use the same name, the parameter map may overwrite values instead of producing an immediately noticeable error. Avoid business names colliding with generic names like `param1`, `param2` to keep the contract readable and predictable.
 
-## 4. Lỗi tên tham số trong SQL động
+## 4. Parameter name errors in dynamic SQL
 
-Không chỉ `#{...}` sử dụng tên tham số. Các biểu thức trong `if`, `when`, `bind` và `foreach` cũng phải nhìn thấy cùng một cấu trúc tham số.
+Not only `#{...}` uses parameter names. Expressions in `if`, `when`, `bind`, and `foreach` must also see the same parameter structure.
 
-### 4.1 Sửa placeholder nhưng quên điều kiện if
+### 4.1 Fixing the placeholder but forgetting the if condition
 
 Mapper:
 
@@ -245,7 +245,7 @@ Mapper:
 List<User> search(@Param("keyword") String keyword);
 ```
 
-XML sai:
+Incorrect XML:
 
 ```xml
 <if test="name != null and name != ''">
@@ -253,9 +253,9 @@ XML sai:
 </if>
 ```
 
-`#{keyword}` đã đúng nhưng `name` trong `test` vẫn sai. Lỗi có thể xảy ra ngay khi MyBatis đánh giá biểu thức để tạo SQL, trước khi bind các placeholder vào JDBC.
+`#{keyword}` is right, yet `name` in `test` is still wrong. The error can occur as soon as MyBatis evaluates the expression to build SQL, before binding placeholders to JDBC.
 
-XML thống nhất:
+Consistent XML:
 
 ```xml
 <if test="keyword != null and keyword != ''">
@@ -263,9 +263,9 @@ XML thống nhất:
 </if>
 ```
 
-Khi đổi tên tham số, kiểm tra toàn bộ statement, bao gồm các SQL fragment được đưa vào qua `include`. Một tên cũ nằm trong fragment vẫn có thể làm lời gọi mới thất bại.
+When renaming a parameter, inspect the entire statement, including SQL fragments pulled in via `include`. An old name inside a fragment can still cause the new call to fail.
 
-### 4.2 Nhầm tên collection với item của foreach
+### 4.2 Confusing collection name with foreach item
 
 Mapper:
 
@@ -273,7 +273,7 @@ Mapper:
 List<User> findByIds(@Param("ids") List<Long> ids);
 ```
 
-XML đúng:
+Correct XML:
 
 ```xml
 <select id="findByIds" resultType="example.domain.User">
@@ -290,14 +290,14 @@ XML đúng:
 </select>
 ```
 
-Hai tên có vai trò khác nhau:
+The two names have distinct roles:
 
-- `ids` là tên collection được truyền vào qua `@Param`.
-- `userId` là tên biến đại diện cho một phần tử trong vòng lặp.
+- `ids` is the collection name passed via `@Param`.
+- `userId` is the loop variable representing a single element.
 
-Không đổi `collection="ids"` thành `collection="userId"`. Bên trong vòng lặp, bind phần tử bằng `#{userId}`, không bind toàn bộ danh sách bằng `#{ids}`.
+Do not change `collection="ids"` to `collection="userId"`. Inside the loop, bind the element with `#{userId}`, not the entire list with `#{ids}`.
 
-Với phần tử là đối tượng, đường dẫn bắt đầu từ `item`:
+When elements are objects, paths start from `item`:
 
 ```xml
 <foreach collection="users" item="user" separator=",">
@@ -305,21 +305,21 @@ Với phần tử là đối tượng, đường dẫn bắt đầu từ `item`:
 </foreach>
 ```
 
-Xử lý danh sách rỗng là một yêu cầu riêng. Cần xác định mapper trả về rỗng, bỏ điều kiện hay báo lỗi trước khi gọi SQL; sửa tên tham số không tự giải quyết được câu `IN` không có phần tử.
+Handling an empty list is a separate requirement. Decide whether the mapper returns empty, omits the condition, or rejects before calling SQL; fixing parameter names does not solve an `IN` clause with zero elements.
 
-### 4.3 Khi nào tên list, collection hoặc array tồn tại?
+### 4.3 When do list, collection, or array names exist?
 
-Với một đối số collection không có `@Param`, MyBatis có cơ chế bọc để cung cấp các tên thuận tiện:
+For a single collection argument without `@Param`, MyBatis wraps it to provide convenient names:
 
-- Một `Collection` có tên `collection`.
-- Nếu đó là `List`, có thêm tên `list`.
-- Một mảng có tên `array`.
+- A `Collection` gets the name `collection`.
+- If it is a `List`, it also gets the name `list`.
+- An array gets the name `array`.
 
-Trong những phiên bản có hỗ trợ tương ứng và khi lấy được tên thực, wrapper còn có thể chứa tên tham số thực. Không nên coi tên biến trong Java luôn có mặt chỉ vì một môi trường hiện tại đang hoạt động.
+In versions with corresponding support and when actual names are available, the wrapper may also include the actual parameter name. Do not assume Java variable names are always present simply because one current environment works.
 
-Khi khai báo `@Param("ids")`, hãy dùng `ids`. Đừng kỳ vọng các tên thuận tiện `list` hoặc `collection` tự động được bổ sung cho mọi phương thức có collection, đặc biệt là phương thức có nhiều đối số hoặc đã dùng annotation.
+When `@Param("ids")` is declared, use `ids`. Do not expect convenience names like `list` or `collection` to be added automatically for every method with a collection, especially methods with multiple arguments or annotations.
 
-Ví dụ nên dùng trong mã ứng dụng:
+Recommended application code example:
 
 ```java
 List<User> findByIdsAndStatus(
@@ -335,15 +335,15 @@ WHERE status = #{status}
 </foreach>
 ```
 
-## 5. Map, đối tượng lồng nhau và giá trị null
+## 5. Maps, nested objects, and null values
 
-### 5.1 Một Map không có @Param
+### 5.1 A Map without @Param
 
 ```java
 List<User> findByMap(Map<String, Object> params);
 ```
 
-Mã gọi:
+Caller code:
 
 ```java
 Map<String, Object> params = new HashMap<>();
@@ -353,58 +353,58 @@ params.put("ownerId", 7L);
 List<User> users = mapper.findByMap(params);
 ```
 
-XML dùng các khóa `status` và `ownerId` ở gốc:
+XML uses keys `status` and `ownerId` at the root:
 
 ```xml
 WHERE status = #{status}
   AND owner_id = #{ownerId}
 ```
 
-Tên biến `params` trong mã Java không tự tạo lớp bọc `params`. Nếu mapper đổi thành `@Param("params") Map<String, Object> params`, XML phải dùng `#{params.status}` và `#{params.ownerId}`.
+The Java variable name `params` does not automatically create a `params` wrapper layer. If the mapper changes to `@Param("params") Map<String, Object> params`, XML must use `#{params.status}` and `#{params.ownerId}`.
 
-Cũng cần phân biệt map thường của ứng dụng với map tham số nội bộ của mapper. Với một map thường, khóa không có mặt có thể được giải quyết thành `null`, thay vì luôn phát sinh `BindingException`. Vì vậy, không được dùng việc “không có exception” để kết luận rằng tất cả tên khóa đã đúng.
+Also distinguish an ordinary application map from the mapper's internal parameter map. With an ordinary map, an absent key may resolve to `null` rather than always raising `BindingException`. Thus, "no exception" must not be used to conclude all key names are correct.
 
-### 5.2 Tên tồn tại nhưng giá trị là null
+### 5.2 Name exists but value is null
 
 ```java
 mapper.findUsers(null, 7L);
 ```
 
-Nếu chữ ký đã có `@Param("status")` và `@Param("ownerId")`, khóa `status` vẫn tồn tại dù giá trị là `null`. Vấn đề có thể chuyển thành logic SQL hoặc cách JDBC xử lý `null`, nhưng không phải việc thiếu tên `status`.
+If the signature has `@Param("status")` and `@Param("ownerId")`, the key `status` still exists even when its value is `null`. The issue may shift to SQL logic or how JDBC handles `null`, rather than a missing `status` name.
 
-Ngược lại, dùng `#{state}` khi chỉ khai báo `status` là lỗi tên, kể cả giá trị `status` có khác `null`.
+Conversely, using `#{state}` when only `status` is declared is a naming error even when `status` is non-null.
 
-Không thêm `jdbcType` để sửa lỗi tên:
+Do not add `jdbcType` to fix a naming error:
 
 ```xml
-<!-- Vẫn sai nếu mapper không hề cung cấp tên state -->
+<!-- Still wrong if the mapper never provides the name state -->
 #{state, jdbcType=VARCHAR}
 ```
 
-`jdbcType` mô tả cách bind một giá trị, còn tên trước dấu phẩy xác định phải lấy giá trị ở đâu.
+`jdbcType` describes how to bind a value, whereas the name before the comma specifies where to fetch the value.
 
-### 5.3 Đường dẫn lồng nhau phải đúng ở mọi cấp
+### 5.3 Nested paths must match at every level
 
-Với:
+With:
 
 ```java
 List<User> find(@Param("filter") UserFilter filter);
 ```
 
-`#{filter.ownerId}` cần cả khóa `filter` lẫn thuộc tính `ownerId`. Nếu viết đúng `filter` nhưng sai `ownerID`, lỗi thuộc tính vẫn còn. Tên Java phân biệt chữ hoa và chữ thường.
+`#{filter.ownerId}` requires both the key `filter` and the property `ownerId`. Writing `filter` correctly while misspelling `ownerID` still leaves a property error. Java names are case-sensitive.
 
-`mapUnderscoreToCamelCase` phục vụ ánh xạ tên cột và thuộc tính ở phía kết quả; nó không biến `#{owner_id}` thành `#{ownerId}` và không tự sửa đường dẫn tham số đầu vào.
+`mapUnderscoreToCamelCase` serves column-to-property mapping on the result side; it does not turn `#{owner_id}` into `#{ownerId}` and does not fix input parameter paths automatically.
 
-## 6. Phân biệt mapper proxy với gọi SqlSession trực tiếp
+## 6. Distinguishing mapper proxy calls from direct SqlSession calls
 
-Annotation trên phương thức mapper được sử dụng khi gọi qua mapper proxy:
+Annotations on mapper methods are used when calling through a mapper proxy:
 
 ```java
 UserMapper mapper = sqlSession.getMapper(UserMapper.class);
 User user = mapper.findById(42L);
 ```
 
-Nếu gọi trực tiếp statement:
+When calling a statement directly:
 
 ```java
 User user = sqlSession.selectOne(
@@ -412,9 +412,9 @@ User user = sqlSession.selectOne(
         parameterObject);
 ```
 
-thì `parameterObject` do mã gọi quyết định. MyBatis không tìm annotation trên một phương thức Java chỉ vì chuỗi statement trùng tên phương thức đó.
+`parameterObject` is determined by the caller. MyBatis does not look up annotations on a Java method solely because the statement string matches that method's name.
 
-Để SQL dùng `#{userId}` và giữ hợp đồng rõ ràng, có thể truyền map:
+To let SQL use `#{userId}` while keeping a clear contract, pass a map:
 
 ```java
 Map<String, Object> parameters = new HashMap<>();
@@ -425,37 +425,37 @@ User user = sqlSession.selectOne(
         parameters);
 ```
 
-Khi chẩn đoán, cần xem đường gọi thực tế. Đọc đúng mapper interface nhưng bỏ qua một nhánh mã đang dùng `SqlSession` trực tiếp có thể dẫn đến kết luận sai về các tên mà SQL nhận được.
+When diagnosing, check the actual call path. Reading the right mapper interface while overlooking a code branch calling `SqlSession` directly can lead to false conclusions about which names the SQL receives.
 
-## 7. Quy trình chẩn đoán có thể áp dụng ngay
+## 7. An immediately actionable diagnostic workflow
 
-### Bước 1: Đọc nguyên nhân gốc
+### Step 1: Read the root cause
 
-Trong ứng dụng Spring Boot, exception có thể được bọc trong một exception tích hợp khác. Tìm `BindingException` và thông báo chứa `Parameter '...' not found` trong chuỗi nguyên nhân.
+In a Spring Boot application, the exception may be wrapped inside an integration exception. Locate `BindingException` and the message containing `Parameter '...' not found` in the cause chain.
 
-Ghi lại ba dữ kiện:
+Record three facts:
 
-1. Statement hoặc phương thức mapper đang chạy.
-2. Tên mà MyBatis báo không tìm thấy.
-3. Danh sách `Available parameters` nếu có.
+1. Which statement or mapper method was running.
+2. Which name MyBatis reported as missing.
+3. The `Available parameters` list, if present.
 
-Không bắt đầu bằng cách thay đổi `resultMap`, transaction hoặc cấu hình connection pool khi bằng chứng hiện tại chỉ ra tên tham số đầu vào.
+Do not begin by changing `resultMap`, transactions, or connection pool settings when current evidence points to input parameter names.
 
-### Bước 2: Đối chiếu chữ ký và cách gọi
+### Step 2: Compare signature and call style
 
-Kiểm tra mapper nhận một POJO, nhiều đối số, một map hay một collection. Xác định mọi `@Param`, kể cả trường hợp chỉ một trong nhiều đối số có annotation.
+Check whether the mapper accepts a single POJO, multiple arguments, a map, or a collection. Identify every `@Param`, including cases where only one of several arguments is annotated.
 
-Annotation đúng phải là:
+The annotation must be:
 
 ```java
 import org.apache.ibatis.annotations.Param;
 ```
 
-Các annotation cùng tên từ thư viện khác không có vai trò thay thế `org.apache.ibatis.annotations.Param` đối với cơ chế đặt tên của MyBatis. Annotation nhận tham số HTTP ở controller cũng không tự tạo tên cho mapper.
+Same-named annotations from other libraries do not substitute for `org.apache.ibatis.annotations.Param` in MyBatis's naming mechanism. HTTP parameter binding annotations on controllers also do not automatically create names for mappers.
 
-### Bước 3: Kiểm tra toàn bộ nơi sử dụng tên
+### Step 3: Check every place the name is used
 
-Tìm tên bị thiếu trong statement và các fragment liên quan:
+Search for the missing name across the statement and related fragments:
 
 ```text
 #{...}
@@ -466,27 +466,27 @@ ${...}
 <bind name="..." value="...">
 ```
 
-Với `bind`, phân biệt `name` là biến mới được tạo và `value` là biểu thức đọc các tham số đã có. Ví dụ, biểu thức tạo một biến từ `filter.keyword` vẫn cần đúng tên `filter` trước khi biến mới có thể sử dụng.
+With `<bind>`, distinguish `name` (the newly created variable) from `value` (the expression reading existing parameters). For instance, an expression creating a variable from `filter.keyword` still requires `filter` to be valid before the new variable can be used.
 
-Kiểm tra cả SQL trong annotation và SQL do provider tạo nếu mapper đang dùng những cách khai báo đó.
+Check annotation SQL and provider-generated SQL as well if the mapper uses those declaration styles.
 
-### Bước 4: Chọn một hợp đồng nhất quán
+### Step 4: Choose a consistent contract
 
-Với nhiều đối số có ý nghĩa riêng, khai báo `@Param` rõ ràng cho từng đối số SQL. Với một POJO, chọn cách dùng thuộc tính ở gốc hoặc một tên bọc như `filter`, rồi sửa đồng bộ SQL theo lựa chọn đó.
+For multiple arguments with distinct meanings, declare `@Param` explicitly on each SQL argument. For a single POJO, pick either root-level property access or a wrapper name such as `filter`, then update SQL consistently with that choice.
 
-Nếu dự án chủ đích dùng tên tham số Java thay cho annotation, phải xác nhận cấu hình MyBatis và cấu hình biên dịch của artifact thực tế. Việc chạy được trong IDE không chứng minh artifact triển khai giữ cùng metadata.
+If the project intentionally relies on Java parameter names instead of annotations, verify the MyBatis settings and compilation configuration of the actual artifact. Working in an IDE does not prove the deployed artifact retains the same metadata.
 
-### Bước 5: Thực thi lại qua mapper thật
+### Step 5: Re-execute through a real mapper
 
-Gọi chính phương thức mapper với cùng kiểu đầu vào đã gây lỗi. Một kiểm thử mock trả về dữ liệu sẵn không chạy cơ chế phân giải tham số và không phát hiện được sự không khớp này.
+Call the exact mapper method with the same input shape that triggered the error. A mocked test returning canned data does not run parameter resolution and will not detect this mismatch.
 
-Nếu lỗi chỉ xảy ra khi có bộ lọc, kiểm tra cả trường hợp bộ lọc có giá trị và trường hợp không có giá trị. SQL động có thể chỉ tham chiếu một tên sai khi một nhánh cụ thể được bật.
+If the error occurs only when a filter is present, test both with and without the filter value. Dynamic SQL may reference a wrong name only when a particular branch is enabled.
 
-## 8. Kiểm thử hồi quy nhỏ trong Spring Boot
+## 8. Small regression test in Spring Boot
 
-Ví dụ sau kiểm tra trực tiếp hợp đồng của hai tham số. Giả sử dự án đã có cấu hình kiểm thử MyBatis với `mybatis-spring-boot-starter-test` và một database H2 dành cho kiểm thử.
+The example below tests a two-parameter contract directly. It assumes the project already has MyBatis test setup with `mybatis-spring-boot-starter-test` and an H2 test database.
 
-Mapper dùng annotation SQL để ví dụ không phụ thuộc vào một file XML bổ sung:
+The mapper uses annotation SQL so the example does not depend on an extra XML file:
 
 ```java
 package example.persistence;
@@ -506,7 +506,7 @@ public interface UserCountMapper {
 }
 ```
 
-Kiểm thử JUnit 5 đặt trong cùng package gốc ứng dụng hoặc vùng package mà cấu hình kiểm thử quét được mapper:
+JUnit 5 test placed in the application root package or a package scanned for mappers by the test configuration:
 
 ```java
 package example.persistence;
@@ -539,30 +539,30 @@ class UserCountMapperTest {
 }
 ```
 
-Ví dụ giả định database kiểm thử sạch, chưa có bảng `app_user`. Trong dự án có migration hoặc schema dùng chung, chuẩn bị dữ liệu theo cơ chế sẵn có thay vì tạo lại bảng.
+This example assumes a clean test database without an existing `app_user` table. In projects with migrations or shared schemas, prepare data using the existing mechanism rather than recreating tables.
 
-Các giá trị kiểm thử được chọn để kiểm tra cả `status` lẫn `minId` thực sự tác động đến kết quả. Kiểm thử sẽ đi qua mapper proxy, phân giải tên, tạo SQL và bind JDBC; vì vậy nó kiểm tra được vấn đề mà mock mapper bỏ qua.
+The test values are chosen to verify that both `status` and `minId` actually affect the result. The test passes through the mapper proxy, name resolution, SQL generation, and JDBC binding, thereby testing what a mocked mapper skips.
 
-Với statement XML đang sửa, kiểm thử nên gọi chính mapper dùng XML đó. Không thay toàn bộ statement bằng `@Select` chỉ để làm kiểm thử dễ chạy, vì như vậy phần XML có tên sai sẽ không được thực thi.
+When fixing an XML statement, the test should call the exact mapper backed by that XML. Do not replace the statement with `@Select` just to make the test easy to run, as that leaves the misnamed XML unexecuted.
 
-## 9. Các cách sửa dễ làm sai hướng
+## 9. Fixes that easily lead in the wrong direction
 
-| Cách sửa | Vì sao chưa giải quyết đúng vấn đề | Cách xử lý phù hợp |
+| Fix | Why it does not solve the real problem | Appropriate handling |
 |---|---|---|
-| Đổi `#{userId}` sang `${userId}` | Vẫn cần tên đúng; đồng thời chuyển sang chèn chuỗi trực tiếp | Giữ bind `#{...}` và thống nhất tên |
-| Thêm `parameterType="map"` | Không tự tạo map hoặc khóa còn thiếu cho lời gọi mapper | Sửa chữ ký, annotation hoặc đối tượng truyền vào |
-| Thêm `jdbcType` | Không tạo ra tên tham số bị thiếu | Sửa tên trước, xử lý kiểu bind khi có lỗi tương ứng |
-| Bật `mapUnderscoreToCamelCase` | Không sửa tên khóa đầu vào | Dùng đúng đường dẫn thuộc tính Java |
-| Thay hết bằng `param1`, `param2` | Làm ý nghĩa tham số phụ thuộc thứ tự | Đặt tên nghiệp vụ bằng `@Param` |
-| Chỉ sửa `#{...}` | Có thể còn tên cũ trong SQL động hoặc fragment | Đối chiếu tất cả biểu thức trong statement |
-| Bắt exception rồi trả danh sách rỗng | Che giấu lỗi hợp đồng mapper thành kết quả nghiệp vụ | Sửa mapper và thêm kiểm thử qua mapper thật |
-| Thử xóa cache | Không thay đổi các tên mà lời gọi mapper cung cấp | Đọc cấu trúc tham số và nguyên nhân gốc |
+| Switching `#{userId}` to `${userId}` | Still requires the right name, while switching to direct string substitution | Keep `#{...}` binding and align the name |
+| Adding `parameterType="map"` | Does not automatically create a map or missing keys for the mapper call | Fix the signature, annotation, or passed object |
+| Adding `jdbcType` | Does not create the missing parameter name | Fix the name first; handle bind types when a type error arises |
+| Enabling `mapUnderscoreToCamelCase` | Does not rewrite input key names | Use the exact Java property path |
+| Replacing everything with `param1`, `param2` | Ties parameter meaning to argument order | Assign domain names with `@Param` |
+| Fixing only `#{...}` | Old names may remain in dynamic SQL or fragments | Check all expressions in the statement |
+| Catching the exception and returning an empty list | Disguises a mapper contract bug as a business result | Fix the mapper and add a test through a real mapper |
+| Trying to clear caches | Does not alter the names supplied by the mapper call | Inspect the parameter structure and root cause |
 
-Với giá trị dữ liệu, `#{...}` vẫn là lựa chọn để MyBatis bind vào prepared statement. `${...}` chỉ nên được dùng trong những trường hợp chèn cấu trúc SQL đã được thiết kế và kiểm soát riêng; nó không phải cách chữa lỗi phân giải tên.
+For data values, `#{...}` remains the choice so MyBatis binds them via prepared statements. `${...}` should only be used for controlled, specifically designed SQL structural insertion; it is not a fix for name-resolution errors.
 
-## 10. Tự kiểm tra khả năng đọc hợp đồng tham số
+## 10. Self-check on reading parameter contracts
 
-Với mapper:
+With mapper:
 
 ```java
 List<User> search(
@@ -570,7 +570,7 @@ List<User> search(
         @Param("limit") int limit);
 ```
 
-Hãy xác định cách viết đúng trước khi xem phần giải thích:
+Determine the right way to write it before reading the explanation:
 
 ```xml
 <if test="criteria != null and criteria.status != null">
@@ -579,8 +579,8 @@ Hãy xác định cách viết đúng trước khi xem phần giải thích:
 LIMIT #{limit}
 ```
 
-Tên `criteria` đến từ annotation; tên biến Java `filter` không phải tên công khai của tham số trong SQL. `status` là thuộc tính bên trong đối tượng được đặt dưới `criteria`. `limit` là một khóa khác trong map tham số.
+The name `criteria` comes from the annotation; the Java variable name `filter` is not the public parameter name in SQL. `status` is a property inside the object placed under `criteria`. `limit` is another key in the parameter map.
 
-Nếu đổi chữ ký thành một tham số duy nhất `search(UserFilter filter)` và bỏ toàn bộ annotation, đường dẫn thông thường sẽ trở lại `#{status}`. Vì vậy, thay đổi chữ ký mapper luôn cần được xem cùng thay đổi SQL liên quan.
+If you change the signature to a single parameter `search(UserFilter filter)` and remove all annotations, the normal path reverts to `#{status}`. Therefore, changing a mapper signature should always be reviewed alongside the related SQL.
 
-Khi gặp `Parameter not found`, hãy bắt đầu từ câu hỏi cụ thể: **statement đang yêu cầu đường dẫn nào, và lời gọi hiện tại thực sự cung cấp cấu trúc tham số nào?** Trả lời được hai vế này sẽ chỉ ra cần sửa tên annotation, đường dẫn XML, khóa map hay cách gọi `SqlSession`.
+When encountering `Parameter not found`, start with a concrete question: **which path is the statement asking for, and what parameter structure does the current call actually provide?** Answering both sides tells you whether to fix the annotation name, XML path, map key, or `SqlSession` call.

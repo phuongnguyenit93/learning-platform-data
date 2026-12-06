@@ -1,226 +1,226 @@
-# Phân biệt sự kiện quan sát được với suy đoán về nguyên nhân
+# Distinguishing Observable Events from Speculation About Cause
 
-Trong một sự cố dịch vụ, đội ứng phó có thể cùng lúc nghe những phát biểu như “HTTP 5xx đang tăng”, “lỗi xuất hiện sau lần triển khai mới”, “chắc chắn bản triển khai gây ra lỗi” và “cần rollback ngay”. Bốn câu này có **bản chất khác nhau**: quan sát từ số liệu, nhận xét về thứ tự thời gian, giả thuyết nhân quả và đề xuất hành động. Nếu chúng bị ghi chung thành một “sự thật”, người trực có thể bỏ qua một nguyên nhân khác, chọn sai cách giảm thiểu và khiến thông báo sự cố hoặc postmortem thiếu căn cứ.
+During a service incident, responders may simultaneously hear statements like "HTTP 5xx is rising," "errors appeared after the new deployment," "the deployment definitely caused the errors," and "we must roll back immediately." These four statements have **different natures**: a metric observation, a temporal-order remark, a causal hypothesis, and an action proposal. If recorded together as a single "fact," on-call engineers may overlook another cause, pick the wrong mitigation, and leave incident notices or postmortems ungrounded.
 
-Bài học thuộc chương **Thông tin và bằng chứng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun hướng tới năng lực phát hiện và phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Xuyên suốt các hoạt động đó, việc phân biệt **đã quan sát**, **được báo cáo**, **được suy ra**, **đang giả định** và **được kết luận với mức bằng chứng xác định** là điều kiện để ra quyết định có trách nhiệm.
+This lesson belongs to the **Communications and Evidence** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds capabilities in detection and impact classification, organizing Incident Command, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and response drills. Across all those activities, distinguishing **observed**, **reported**, **inferred**, **hypothesized**, and **concluded at a defined level of evidence** is essential for accountable decision-making.
 
-> **Nguyên tắc trọng tâm:** Ghi đúng **những gì nguồn dữ liệu thực sự cho thấy** trước khi diễn giải. Một sự kiện xảy ra trước sự kiện khác có thể gợi ý giả thuyết, nhưng **thứ tự thời gian và tương quan không tự chứng minh quan hệ nhân quả**. Khi chưa biết nguyên nhân, vẫn có thể thực hiện biện pháp giảm tác động có kiểm soát.
+> **Core principle:** Record **what the data source actually shows** before interpreting it. One event occurring before another may suggest a hypothesis, but **temporal order and correlation do not prove causation by themselves**. Even when the cause is unknown, controlled impact-reduction measures can still be taken.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Phân loại câu nói trong phòng xử lý sự cố thành quan sát, lời báo cáo, suy luận, giả thuyết, hành động/đề xuất và kết luận đã được kiểm chứng.
-2. Viết một phát biểu kỹ thuật có **thời điểm, phạm vi, nguồn, phép đo, độ bất định**; không khẳng định hơn mức dữ liệu cho phép.
-3. Chuyển từ quan sát sang những giả thuyết **có thể bị bác bỏ** bằng dự đoán và bài kiểm tra phân biệt.
-4. Nhận diện các bẫy như “sau triển khai nên do triển khai”, chọn bằng chứng thuận chiều, suy diễn từ dashboard tổng hợp và nhầm tác dụng rollback với chứng minh nguyên nhân gốc.
-5. Ghi chép timeline, evidence log, hypothesis log và decision log để mọi thành viên Incident Command có cùng trạng thái hiểu biết.
-6. Truyền thông ảnh hưởng và cách giảm thiểu một cách rõ ràng ngay cả khi nguyên nhân còn chưa xác nhận.
-7. Đưa bằng chứng, dữ kiện phản bác và các câu hỏi chưa trả lời vào postmortem không đổ lỗi.
+1. Classify war-room statements into observations, reports, inferences, hypotheses, proposed/approved actions, and verified conclusions.
+2. Write technical statements with **timestamp, scope, source, measurement, and uncertainty**, without claiming more than the data supports.
+3. Turn observations into **falsifiable** hypotheses using predictions and discriminating checks.
+4. Recognize traps such as "after deploy therefore caused by deploy," cherry-picking supporting evidence, over-inferring from aggregated dashboards, and mistaking rollback effectiveness for proof of root cause.
+5. Maintain timelines, evidence logs, hypothesis logs, and decision logs so all Incident Command members share the same understanding.
+6. Communicate impact and mitigations clearly even while the cause remains unconfirmed.
+7. Bring supporting evidence, refuting data, and unanswered questions into blameless postmortems.
 
-## 2. Khung tư duy: “Thấy gì?” khác “Vì sao xảy ra?”
+## 2. Mental Framework: "What Did We See?" vs. "Why Did It Happen?"
 
-Khi nghe câu “dịch vụ A lỗi vì database B quá tải”, người điều tra nên tách ít nhất ba lớp:
+Upon hearing "service A is failing because database B is overloaded," an investigator should separate at least three layers:
 
-- **Quan sát:** tỷ lệ lỗi của A tăng; ở cùng khoảng thời gian, độ trễ truy vấn của B hoặc số kết nối tới B có thay đổi.
-- **Diễn giải:** biểu hiện đó *phù hợp với* tình huống A phải chờ B, nhưng chưa loại trừ cache miss, mạng, tăng lưu lượng hoặc thay đổi cách đo.
-- **Giả thuyết nhân quả:** tình trạng tài nguyên hoặc truy vấn ở B là cơ chế gây timeout ở A; cần có dự đoán và phép kiểm chứng.
+- **Observation:** A's error rate increased; in the same window, B's query latency or connection count changed.
+- **Interpretation:** that pattern is *consistent with* A waiting on B, yet does not rule out cache misses, network issues, traffic spikes, or measurement changes.
+- **Causal hypothesis:** resource or query conditions on B are the mechanism causing timeouts in A; predictions and verification checks are needed.
 
-Có thể hình dung chuỗi tư duy:
+This reasoning loop can be visualized as:
 
 ~~~mermaid
 flowchart TD
-    A["Tín hiệu gốc: log, metric, trace, ticket"] --> B["Quan sát có nguồn, thời gian và phạm vi"]
-    B --> C["Đặt câu hỏi và lập giả thuyết có thể kiểm tra"]
-    C --> D["Dự đoán: nếu giả thuyết đúng, phải thấy gì?"]
-    D --> E["Tìm bằng chứng ủng hộ và phản bác"]
-    E --> F{"Đủ căn cứ để kết luận?"}
-    F -- "Chưa" --> G["Giữ giả thuyết mở, điều tra tiếp"]
+    A["Raw signals: logs, metrics, traces, tickets"] --> B["Sourced, timestamped, scoped observation"]
+    B --> C["Ask questions and form testable hypotheses"]
+    C --> D["Prediction: if hypothesis is true, what should we see?"]
+    D --> E["Seek supporting and refuting evidence"]
+    E --> F{"Enough evidence to conclude?"}
+    F -- "No" --> G["Keep hypothesis open, continue investigating"]
     G --> C
-    F -- "Có" --> H["Ghi kết luận có phạm vi và giới hạn"]
-    B --> I["Đánh giá tác động và giảm thiểu an toàn"]
-    I --> J["Đo kết quả, điều chỉnh ứng phó"]
+    F -- "Yes" --> H["Record scoped conclusion with limitations"]
+    B --> I["Assess impact and execute safe mitigation"]
+    I --> J["Measure outcome, adjust response"]
     J --> E
 ~~~
 
-Đường **giảm thiểu** và đường **kết luận nguyên nhân** có thể chạy song song. Đội không cần xác định root cause trước khi bảo vệ người dùng. Tuy nhiên, khi chọn rollback, chuyển lưu lượng hoặc bật circuit breaker, vẫn phải ghi quyết định đó dựa trên dữ kiện nào, rủi ro nào và đo thế nào để biết biện pháp có hiệu quả.
+The **mitigation** track and the **root-cause conclusion** track can run in parallel. Teams do not need to identify root cause before protecting users. However, when choosing rollback, traffic shifting, or enabling a circuit breaker, they must still log what facts the decision relied on, what risks exist, and how effectiveness will be measured.
 
-### 2.1. Cùng một chủ đề, sáu kiểu phát biểu
+### 2.1. Same Topic, Six Statement Types
 
-| Kiểu phát biểu | Ví dụ trong sự cố checkout | Tính chất và cách ghi |
+| Statement type | Example in a checkout incident | Properties and how to record |
 | --- | --- | --- |
-| **Quan sát đo được** | “Trong 10:08–10:13 UTC, tỷ lệ phản hồi HTTP 5xx ở route `POST /checkout`, vùng `sg`, đạt 24%, theo dashboard D1.” | Có thể kiểm tra lại với nguồn, bộ lọc và cửa sổ thời gian; chưa nói vì sao |
-| **Báo cáo từ con người** | “Bộ phận hỗ trợ nhận 18 ticket báo không thanh toán được từ 10:10 UTC.” | Có người báo và hệ thống ghi nhận; cần xác minh mẫu ticket và tránh xem ticket là tổng số khách hàng ảnh hưởng |
-| **Suy luận từ dữ kiện** | “Sự cố có thể tập trung ở luồng thanh toán của vùng `sg` vì chưa thấy 5xx tăng ở các vùng có đủ dữ liệu.” | Là nhận định có điều kiện; cần chỉ ra giới hạn quan sát |
-| **Giả thuyết nguyên nhân** | “Phiên bản gateway mới có thể gây timeout khi gọi nhà cung cấp thanh toán.” | Cần dự đoán kiểm chứng và bằng chứng phản bác |
-| **Quyết định hoặc hành động** | “IC phê duyệt chuyển một phần lưu lượng sang tuyến thanh toán dự phòng.” | Ghi người phê duyệt, thời điểm, tác động dự kiến, rủi ro và phép đo; không tự coi là bằng chứng nguyên nhân |
-| **Kết luận điều tra** | “Các bằng chứng A, B, C ủng hộ cơ chế X gây timeout; giả thuyết Y không phù hợp với kết quả thử.” | Phải nêu được chuỗi lập luận, phạm vi, dữ liệu còn thiếu và mức độ chắc chắn |
+| **Measured observation** | "During 10:08–10:13 UTC, HTTP 5xx rate on `POST /checkout` in `sg` reached 24%, per dashboard D1." | Re-verifiable with source, filters, and time window; does not state why |
+| **Human report** | "Support received 18 tickets reporting failed payments since 10:10 UTC." | Named reporter and ticketing record; inspect sample tickets and avoid equating ticket count with total affected customers |
+| **Data-backed inference** | "Impact appears concentrated in the `sg` payment flow since no 5xx increase is visible in regions with sufficient data." | Conditional assessment; must point out observation limits |
+| **Causal hypothesis** | "The new gateway version may cause timeouts when calling the payment provider." | Requires testable predictions and refuting evidence |
+| **Decision or action** | "IC approved shifting partial traffic to the fallback payment route." | Log approver, timestamp, expected impact, risks, and measurements; not itself proof of cause |
+| **Investigation conclusion** | "Evidence A, B, and C support mechanism X causing timeouts; hypothesis Y does not match test results." | Must state reasoning chain, scope, missing data, and certainty level |
 
-**Quan sát không có nghĩa là chân lý tuyệt đối.** Một dashboard có thể đo sai vì lệch giờ, sampling, retry, mất dữ liệu hoặc cấu hình lọc. Câu “dashboard hiển thị 24%” có thể được xác nhận đúng như nội dung dashboard, trong khi câu “24% người dùng thất bại” lại sai: một người có thể gửi nhiều request, retry làm méo số lượng, và mẫu truy vấn có thể không bao gồm toàn bộ hành trình.
+**An observation does not mean absolute truth.** A dashboard can mismeasure due to clock skew, sampling, retries, missing data, or filter setup. "The dashboard shows 24%" may be confirmed accurate as a description of the dashboard, while "24% of users failed" is false: a single user can send multiple requests, retries distort counts, and the query sample may exclude parts of the journey.
 
-### 2.2. Sự kiện, phép đo và cách diễn giải
+### 2.2. Events, Measurements, and Interpretations
 
-Cần phân biệt giữa:
+Distinguish among:
 
-- **Sự kiện (event):** một request nhận 503, một job deploy hoàn tất, IC phê duyệt rollback. Sự kiện có định danh hoặc dấu thời gian từ nguồn.
-- **Chỉ số tổng hợp (measurement):** tỷ lệ 5xx trung bình trong năm phút, p95 latency theo một tuyến, số queue message còn chờ. Kết quả phụ thuộc cách tính, bộ lọc và độ tin cậy nguồn.
-- **Nhận định (interpretation):** “checkout đang gặp trục trặc nghiêm trọng”, “đường gọi tới payment provider có thể là nút nghẽn”. Nhận định kết hợp dữ liệu và bối cảnh.
-- **Nguyên nhân (causal claim):** một cơ chế cụ thể đã làm phát sinh tác động. Đây là loại khẳng định đòi hỏi nhiều bằng chứng hơn một biểu đồ tương quan.
+- **Event:** a request receives 503, a deploy job completes, the IC approves rollback. Events carry an identifier or source timestamp.
+- **Aggregate measurement:** 5-minute average 5xx rate, p95 latency on a route, pending queue messages. Results depend on formulas, filters, and source reliability.
+- **Interpretation:** "checkout is severely degraded," "the payment provider call path may be the bottleneck." Interpretations combine data and context.
+- **Causal claim:** a specific mechanism produced the impact. This type of claim demands far stronger evidence than a correlation chart.
 
-Khi đưa vào tài liệu sự cố, ưu tiên lưu **dữ liệu quan sát có thể kiểm chứng** và tách riêng phần diễn giải. Các giả thuyết có thể thay đổi theo thời gian; dữ kiện gốc không nên bị sửa âm thầm cho phù hợp giả thuyết mới.
+When entering items into an incident document, prioritize saving **verifiable observational data** and keep interpretation separate. Hypotheses can evolve over time; original facts must not be silently altered to fit a new hypothesis.
 
-## 3. Mức độ chắc chắn phải được ghi rõ
+## 3. Certainty Levels Must Be Stated Explicitly
 
-Một hệ thống phân loại đơn giản cho bản ghi trong sự cố:
+A simple classification scheme for incident records:
 
-| Nhãn gợi ý | Được phép diễn đạt thế nào | Điều phải làm tiếp |
+| Suggested label | Permitted phrasing | Required next step |
 | --- | --- | --- |
-| `OBSERVED` | “Nguồn D1 hiển thị tỷ lệ lỗi 24% trong khung X.” | Kiểm tra chất lượng phép đo và phạm vi |
-| `REPORTED` | “Support báo có khách hàng không hoàn tất thanh toán.” | Thu thập ticket, xác nhận mẫu và đối chiếu telemetry |
-| `INFERRED` | “Có dấu hiệu tác động chủ yếu ở vùng sg.” | Chỉ ra dữ liệu hỗ trợ, điều kiện loại trừ và giới hạn |
-| `HYPOTHESIS` | “Có thể do pool kết nối của dependency cạn.” | Đề ra kiểm tra có khả năng bác bỏ |
-| `CONFIRMED_FINDING` | “Trace đã đối chiếu cho thấy request timeout ở bước gọi dependency X.” | Làm rõ **điều đã chứng minh**, không tự mở rộng sang root cause |
-| `UNKNOWN` hoặc `DISPUTED` | “Chưa xác định thời điểm bắt đầu ảnh hưởng” hoặc “hai nguồn đang mâu thuẫn”. | Giao người kiểm tra, cập nhật khi có chứng cứ |
+| `OBSERVED` | "Source D1 displays a 24% error rate in window X." | Check measurement quality and scope |
+| `REPORTED` | "Support reports customers unable to complete checkout." | Gather tickets, verify sample, and correlate with telemetry |
+| `INFERRED` | "Signals indicate impact is primarily in region sg." | State supporting data, exclusions, and limits |
+| `HYPOTHESIS` | "Dependency connection pool exhaustion may be responsible." | Design a potentially falsifying check |
+| `CONFIRMED_FINDING` | "Correlated traces show requests timing out on dependency X call." | Clarify **what was proven**; do not auto-expand to root cause |
+| `UNKNOWN` or `DISPUTED` | "Impact start time undetermined" or "two sources conflict." | Assign an owner to check; update when evidence arrives |
 
-Các nhãn này chỉ là **quy ước đề xuất** để đội vận hành dùng nhất quán, không phải chuẩn chung bắt buộc của mọi công cụ. Khi sử dụng `CONFIRMED`, phải kèm đối tượng cụ thể: xác nhận *lỗi timeout trên trace* khác với xác nhận *nguyên nhân gốc tạo ra timeout*. Không nên đặt nhãn `ROOT_CAUSE_CONFIRMED` chỉ bởi một cá nhân có cảm giác rất chắc chắn.
+These labels are **suggested conventions** for team consistency, not a universal tool standard. Whenever using `CONFIRMED`, specify the object: confirming *timeouts in traces* differs from confirming *the underlying root cause of those timeouts*. Never apply `ROOT_CAUSE_CONFIRMED` merely because one individual feels very certain.
 
-Mức tin cậy định tính như “thấp / trung bình / cao” có thể hỗ trợ ưu tiên điều tra, nhưng đó không phải xác suất thống kê. Người ghi cần bổ sung câu **vì sao** mức tin cậy thay đổi và phép kiểm tra nào có thể làm đảo ngược nhận định.
+Qualitative confidence levels like "low / medium / high" can help prioritize investigation, but they are not statistical probabilities. Note **why** confidence changed and which check could overturn the assessment.
 
-## 4. Viết quan sát đủ chính xác để người khác kiểm tra lại
+## 4. Writing Observations Precise Enough for Others to Re-Verify
 
-Một quan sát tốt trả lời ít nhất sáu câu hỏi:
+A good observation answers at least six questions:
 
-1. **Đo cái gì?** Tên metric, log event, trường trace hoặc hành vi người dùng.
-2. **Ở đâu?** Dịch vụ, route, vùng, cluster, tenant hoặc nhóm đối tượng.
-3. **Khi nào?** Cửa sổ sự kiện, múi giờ có offset; phân biệt lúc sự kiện xảy ra với lúc được ghi vào tài liệu.
-4. **Bao nhiêu?** Giá trị, đơn vị, mẫu số, phương pháp aggregate, và độ phân giải của nguồn khi cần.
-5. **Nguồn nào?** URL truy vấn có bộ lọc, alert ID, trace ID, deployment job, ticket hoặc người báo.
-6. **Giới hạn nào?** Dữ liệu đến muộn, sampling, alert noise, clock skew, phạm vi chưa có số liệu hoặc quan sát chỉ mang tính tạm thời.
+1. **What was measured?** Metric name, log event, trace field, or user behavior.
+2. **Where?** Service, route, region, cluster, tenant, or cohort.
+3. **When?** Event window, timezone with offset; distinguish occurrence time from document entry time.
+4. **How much?** Value, unit, denominator, aggregation method, and source resolution if relevant.
+5. **Which source?** Query URL with filters, alert ID, trace ID, deployment job, ticket, or reporter.
+6. **What limitations?** Late-arriving data, sampling, alert noise, clock skew, unmeasured scope, or provisional nature.
 
-So sánh hai cách viết:
+Compare two phrasings:
 
-**Thiếu căn cứ:**
+**Ungrounded:**
 
-> “Payment bị sập vì bản mới; tất cả khách hàng đều lỗi.”
+> "Payments crashed because of the new release; all customers are failing."
 
-**Có thể kiểm chứng:**
+**Verifiable:**
 
-> “10:08–10:13 UTC ngày 14/10/2026, dashboard D1 hiển thị HTTP 5xx của `POST /checkout` tại `region=sg` trung bình 24% trên khoảng 12.000 request. Số người dùng riêng biệt bị ảnh hưởng và các vùng khác **chưa được xác nhận**. Log deploy L1 ghi nhận phiên bản `gateway v4.8.2` hoàn tất lúc 10:05 UTC. Mối quan hệ nhân quả giữa triển khai và lỗi đang được điều tra.”
+> "10:08–10:13 UTC on 2026-10-14, dashboard D1 shows `POST /checkout` HTTP 5xx in `region=sg` averaging 24% across ~12,000 requests. Unique affected user count and other regions are **unconfirmed**. Deploy log L1 records `gateway v4.8.2` completed at 10:05 UTC. Any causal link between deployment and errors is under investigation."
 
-Cách viết thứ hai vẫn hỗ trợ phân cấp severity nếu ảnh hưởng đủ lớn theo chính sách, dù chưa biết nguyên nhân. Phạm vi ảnh hưởng nên được điều chỉnh dựa trên số liệu mới, không kéo theo thay đổi tự động ở nhận định nguyên nhân.
+The second phrasing still supports severity classification if impact meets policy thresholds, even before knowing the cause. Impact scope should be adjusted based on new metrics without automatically changing causal assessments.
 
-### 4.1. “Có số liệu” vẫn chưa đủ
+### 4.1. "Having Numbers" Is Still Not Enough
 
-| Tình huống | Điều dễ hiểu sai | Cách kiểm tra |
+| Situation | Common misinterpretation | How to check |
 | --- | --- | --- |
-| Dashboard cho thấy 30% request lỗi | “30% người dùng đều không thanh toán được” | Phân biệt request, session, người dùng, retry và sample |
-| p95 latency tăng | “Mọi request đều chậm” | Xem phân bố, phân đoạn vùng/route, p50/p99 và lưu lượng |
-| 5xx giảm sau chuyển tuyến | “Tuyến cũ chắc chắn là root cause” | Xem thay đổi đồng thời, chọn mẫu lưu lượng, tỷ lệ thành công toàn luồng |
-| Không có log lỗi từ service B | “B không có vấn đề” | Kiểm tra độ bao phủ logging, sampling, pipeline, độ trễ ingest |
-| Alert xuất hiện 10:09 | “Tác động bắt đầu đúng 10:09” | Xác minh event time, aggregation window và tín hiệu trước alert |
-| Một trace lỗi gọi dependency X | “Tất cả lỗi đều từ X” | Lấy mẫu đủ đại diện, xem tần suất lỗi theo loại và tuyến |
+| Dashboard shows 30% failed requests | "30% of users cannot pay" | Distinguish requests, sessions, users, retries, and sampling |
+| p95 latency rises | "Every request is slow" | Inspect distribution, region/route breakdown, p50/p99, and traffic volume |
+| 5xx drops after rerouting | "The old route was definitely root cause" | Check concurrent changes, traffic selection, end-to-end success rate |
+| No error logs from service B | "B has no issues" | Check logging coverage, sampling, pipeline health, ingest lag |
+| Alert fired at 10:09 | "Impact started at exactly 10:09" | Verify event time, aggregation window, and pre-alert signals |
+| One failed trace calls dependency X | "All errors come from X" | Take a representative sample; check error breakdown by type and route |
 
-Không có bằng chứng quan sát được trong dữ liệu hiện tại **không đồng nghĩa** với bằng chứng cho thấy vấn đề không xảy ra. Khả năng quan sát của hệ thống quyết định mức độ mà một kết luận phủ định có thể đáng tin.
+The absence of observed evidence in current data **does not equal** evidence that a problem did not occur. System observability determines how reliable a negative conclusion can be.
 
-## 5. Tương quan, thứ tự thời gian và nhân quả
+## 5. Correlation, Temporal Order, and Causation
 
-Giả sử dashboard cho thấy tỷ lệ lỗi tăng ngay sau deploy. Ta có:
+Suppose a dashboard shows error rates climbing right after a deployment. We have:
 
-- **Bằng chứng thời gian:** deploy xảy ra trước khi lỗi được quan sát.
-- **Bằng chứng tương quan:** hai hiện tượng xuất hiện gần nhau.
-- **Giả thuyết nhân quả:** deploy làm thay đổi hành vi hệ thống và gây lỗi.
+- **Temporal evidence:** the deployment occurred before the errors were observed.
+- **Correlation evidence:** two phenomena appeared close together.
+- **Causal hypothesis:** the deployment changed system behavior and caused errors.
 
-Từ hai nhận định đầu **chưa đủ** suy ra nhận định thứ ba. Cùng thời điểm có thể xảy ra traffic spike, phụ thuộc bên ngoài chậm, cache hết hạn, thay đổi cấu hình, autoscaling hoặc sự cố mạng.
+The first two statements are **insufficient** to deduce the third. Around the same time, a traffic spike, slow external dependency, cache expiration, config change, autoscaling event, or network issue could have occurred.
 
-### 5.1. Những loại bằng chứng làm giả thuyết mạnh hơn
+### 5.1. Evidence Types That Strengthen a Hypothesis
 
-| Loại bằng chứng | Câu hỏi kiểm tra | Giới hạn |
+| Evidence type | Diagnostic question | Limitation |
 | --- | --- | --- |
-| **Trình tự thời gian** | Nguyên nhân được đề xuất xảy ra trước tác động? | Cần thiết với nhiều giả thuyết, nhưng không đủ |
-| **Cơ chế kỹ thuật** | Có trace, stack, config hoặc quy trình cho thấy thay đổi dẫn tới lỗi qua bước nào? | Một trace đơn lẻ có thể không đại diện toàn bộ lỗi |
-| **So sánh phạm vi** | Bản mới/lưu lượng bị ảnh hưởng có khác nhóm chưa dùng bản mới? | Nhóm có thể khác về tải, vùng, khách hàng hoặc dependency |
-| **Đối chiếu thay đổi** | Các thay đổi khác cùng thời điểm có được kiểm tra? | Khó quan sát đầy đủ mọi yếu tố ẩn |
-| **Kiểm tra can thiệp** | Khi thay đổi một điều kiện, dấu hiệu có đổi theo dự đoán? | Trong sự cố, can thiệp thường không ngẫu nhiên và có yếu tố đồng thời |
-| **Bằng chứng phản bác** | Có kết quả nào trái với dự đoán của giả thuyết? | Có thể do phép đo chưa đủ hoặc giả thuyết chưa mô tả đúng phạm vi |
-| **Lặp lại/đối chứng** | Cơ chế có xuất hiện trong staging, canary, test hoặc phân tích sau sự cố? | Môi trường có thể khác sản xuất; không nên tái tạo sự cố nguy hiểm trên production |
+| **Temporal sequence** | Did the proposed cause precede the impact? | Necessary for many hypotheses, but insufficient |
+| **Technical mechanism** | Do traces, stack traces, configs, or workflows show step-by-step how the change leads to error? | A single trace may not represent all failures |
+| **Scope comparison** | Do new-version/exposed cohorts differ from unexposed groups? | Groups may differ in load, region, customer mix, or dependencies |
+| **Change correlation** | Were concurrent changes checked? | Hard to observe every hidden factor |
+| **Intervention check** | When toggling a condition, do symptoms respond as predicted? | During incidents, interventions are non-random and have confounders |
+| **Refuting evidence** | Are there results contradicting the hypothesis's predictions? | Could reflect flawed measurement or an imprecisely scoped hypothesis |
+| **Reproduction/control** | Does the mechanism reproduce in staging, canary, tests, or post-incident analysis? | Non-prod differs from prod; never recreate hazardous outages in production |
 
-Quan hệ nhân quả trong hệ thống phân tán có thể gồm **nhiều yếu tố đồng thời**, ví dụ timeout của dependency chỉ gây lỗi nghiêm trọng khi hệ thống thiếu circuit breaker và retry đồng loạt làm cạn tài nguyên. Đừng ép mọi sự cố thành một “thủ phạm duy nhất” nếu bằng chứng cho thấy chuỗi cơ chế và điều kiện góp phần.
+Causation in distributed systems often involves **multiple concurrent factors**—for example, a dependency timeout only becomes catastrophic when circuit breakers are missing and synchronized retries exhaust resources. Do not force every incident into a "single culprit" if evidence points to a chain of mechanisms and contributing conditions.
 
-### 5.2. Phân biệt cơ chế trực tiếp với nguyên nhân nền
+### 5.2. Distinguishing Direct Mechanism from Underlying Causes
 
-- **Triệu chứng:** người dùng không hoàn tất thanh toán; `POST /checkout` trả 503.
-- **Cơ chế lỗi gần nhất:** gateway timeout khi gọi dependency thanh toán.
-- **Điều kiện kích hoạt có thể có:** dependency phản hồi chậm hoặc pool kết nối thiếu dung lượng.
-- **Yếu tố góp phần có thể có:** timeout quá dài, retry không có giới hạn, thiếu cách ly lưu lượng, quan sát hệ thống không đủ.
-- **Nguyên nhân gốc được phân tích sau cùng:** kết luận có hệ thống, được hỗ trợ bằng bằng chứng và có thể bao gồm nhiều điều kiện.
+- **Symptom:** users cannot complete payment; `POST /checkout` returns 503.
+- **Proximate failure mechanism:** gateway times out calling the payment dependency.
+- **Possible triggers:** dependency responds slowly or connection pool lacks capacity.
+- **Possible contributing factors:** overly long timeouts, unbounded retries, lack of traffic isolation, insufficient observability.
+- **Final analyzed root cause:** a systematic, evidence-backed conclusion that may encompass multiple conditions.
 
-Trên đường ứng phó, việc biết “timeout ở bước gọi X” có thể đủ để chọn tuyến dự phòng, nhưng **chưa đủ** kết luận bên X là nguồn gốc cuối cùng của mọi lỗi. Root cause analysis đòi hỏi kiểm tra ngữ cảnh hệ thống, cấu hình, lưu lượng và điều kiện góp phần.
+During active response, knowing "timeouts on call to X" may suffice to switch to a fallback route, yet is **insufficient** to declare X the ultimate root cause of all errors. Root cause analysis requires examining system context, configuration, traffic, and contributing conditions.
 
-### 5.3. Rollback làm lỗi giảm không tự chứng minh deploy gây lỗi
+### 5.3. Rollback Reducing Errors Does Not Prove Deploy Caused Them
 
-Giả sử lỗi giảm sau rollback. Cần hỏi:
+Suppose errors drop after a rollback. Ask:
 
-- Các chỉ số đã về ngưỡng **trước hay sau** khi bản cũ thực sự phục vụ lưu lượng?
-- Có thao tác khác cùng lúc như failover, restart, scale up, xóa cache hoặc rate limiting?
-- Những instance không rollback có biểu hiện khác không?
-- Số lượng request, phân đoạn khách hàng và dependency có thay đổi?
-- Xu hướng hồi phục đã xuất hiện trước rollback chưa?
+- Did metrics return to threshold **before or after** the old version actually served traffic?
+- Did other operations occur concurrently, such as failover, restarts, scaling up, cache clears, or rate limiting?
+- Did non-rolled-back instances behave differently?
+- Did request volume, customer mix, or dependencies change?
+- Had a recovery trend already begun before the rollback?
 
-Rollback có thể là **biện pháp giảm thiểu đúng** ngay cả khi không chứng minh được root cause. Nhật ký quyết định nên ghi: “biện pháp này làm giảm tác động theo phép đo X trong khung Y; quan hệ nhân quả đang tiếp tục đánh giá”, thay vì “đã xác nhận phiên bản mới có lỗi”.
+Rollback can be the **right mitigation** even without proving root cause. The decision log should state: "this measure reduced impact per metric X in window Y; causal relationship remains under evaluation," rather than "confirmed the new version had a bug."
 
-## 6. Quản lý giả thuyết có thể kiểm tra
+## 6. Managing Testable Hypotheses
 
-Không cần đợi tìm ra giả thuyết hoàn hảo. Khi điều tra, hãy duy trì một **hypothesis log** ngắn với các lựa chọn cạnh tranh và bài kiểm tra có sức phân biệt.
+You do not need to wait for a perfect hypothesis. During investigation, maintain a short **hypothesis log** with competing options and discriminating checks.
 
-Một giả thuyết hữu ích có thể diễn đạt theo khuôn:
+A useful hypothesis can be framed as:
 
-> **Nếu** cơ chế H gây lỗi, **thì** trong điều kiện C ta dự đoán thấy dấu hiệu P; **nếu không thấy P** khi dữ liệu đủ tốt, độ tin cậy của H sẽ giảm.
+> **If** mechanism H is causing the errors, **then** under condition C we predict seeing signal P; **if P is absent** when data quality is adequate, confidence in H decreases.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `hypothesis_id` | Mã ổn định như `H1`, để liên kết timeline và quyết định |
-| Mệnh đề | Một cơ chế cụ thể, có phạm vi và điều kiện; tránh “do hệ thống” |
-| Bằng chứng ủng hộ | Dữ kiện thật sự phù hợp với dự đoán |
-| Bằng chứng phản bác | Dữ kiện không phù hợp hoặc kết quả kiểm tra âm tính |
-| Dự đoán phân biệt | Quan sát giúp H khác với giả thuyết cạnh tranh |
-| Kiểm tra tiếp theo | Công việc cụ thể, ít rủi ro, có owner và thời gian |
-| Độ tin cậy và trạng thái | `OPEN`, `WEAKENED`, `SUPPORTED`, `REJECTED` hoặc `UNRESOLVED` |
-| Cập nhật | Ai cập nhật, khi nào, vì kết quả nào |
+| `hypothesis_id` | Stable ID like `H1` for linking timelines and decisions |
+| Statement | Specific mechanism with scope and conditions; avoid "system issue" |
+| Supporting evidence | Facts genuinely matching the prediction |
+| Refuting evidence | Non-matching facts or negative test results |
+| Discriminating prediction | Observation that separates H from competing hypotheses |
+| Next check | Concrete, low-risk task with owner and deadline |
+| Confidence & status | `OPEN`, `WEAKENED`, `SUPPORTED`, `REJECTED`, or `UNRESOLVED` |
+| Updated | Who updated it, when, and based on which result |
 
-Tránh dùng “không bác bỏ được” như cách tự động xác nhận một giả thuyết. Bài kiểm tra cần **có khả năng làm nhận định sai đi** nếu cơ chế thật sự không tồn tại.
+Avoid using "unable to disprove" as automatic confirmation of a hypothesis. A check must **be capable of falsifying the claim** if the mechanism does not actually exist.
 
-### 6.1. Thí dụ với ba giả thuyết cạnh tranh
+### 6.1. Example with Three Competing Hypotheses
 
-| Giả thuyết | Dự đoán nếu đúng | Kiểm tra có sức phân biệt | Dấu hiệu phản bác đáng chú ý |
+| Hypothesis | Prediction if true | Discriminating check | Notable refuting signal |
 | --- | --- | --- | --- |
-| **H1 — Bản gateway mới gây lỗi** | Lỗi tập trung ở instance chạy `v4.8.2` hoặc biến thể cấu hình mới | So sánh lỗi theo version, trace canary và thời điểm roll out | Instance chưa dùng bản mới nhưng cùng luồng vẫn lỗi tương tự |
-| **H2 — Dependency thanh toán bị chậm/bất ổn** | Timeout xuất hiện ở nhiều caller dùng chung dependency, kể cả service không deploy | So sánh trace, upstream latency, status của dependency và caller độc lập | Dependency có thời gian phản hồi bình thường trong mẫu đủ đại diện |
-| **H3 — Gateway quá tải vì tăng lưu lượng** | Queue depth, CPU, thread/connection pool saturation và latency tăng theo tải | Đối chiếu RPS, utilization, hàng đợi; so sánh vùng ít tải | Nguồn lực còn dư, lỗi tập trung ở một điểm gọi phụ thuộc bất kể tải |
+| **H1 — New gateway version causes errors** | Errors concentrate on instances running `v4.8.2` or new config variant | Compare error rates by version, canary traces, and rollout timing | Instances not running the new version show similar errors on the same flow |
+| **H2 — Payment dependency is slow/unstable** | Timeouts appear across multiple callers sharing the dependency, even non-deployed services | Compare traces, upstream latency, dependency status, and independent callers | Dependency responds normally across a representative sample |
+| **H3 — Gateway overloaded by traffic surge** | Queue depth, CPU, thread/connection pool saturation, and latency scale with load | Correlate RPS, utilization, queues; compare lower-load regions | Resources have headroom; errors concentrate on one dependency call regardless of load |
 
-Điểm tốt của bảng là mọi giả thuyết đều có **dự đoán kiểm tra được**. Người trực không bị kẹt ở câu “có thể do mạng” mà không biết phải xem metric nào. Không cần cố định một con số độ tin cậy chính xác; sự thay đổi mức tin cậy nên gắn với kết quả quan sát.
+The strength of this table is that every hypothesis carries a **testable prediction**. Responders do not get stuck on "maybe it's the network" without knowing which metric to inspect. There is no need to assign an exact numerical confidence score; shifts in confidence should tie directly to observed results.
 
-### 6.2. Ưu tiên kiểm tra theo giá trị thông tin và rủi ro
+### 6.2. Prioritizing Checks by Information Value and Risk
 
-Trong lúc người dùng đang chịu ảnh hưởng, đội không thể chạy mọi thí nghiệm. Một cách ưu tiên thực dụng:
+While users are impacted, the team cannot run every experiment. A practical prioritization:
 
-1. **Kiểm tra có rủi ro thấp và phân biệt mạnh:** đọc log, nhóm trace theo lỗi, so sánh phiên bản, kiểm tra phụ thuộc từ caller khác.
-2. **Kiểm tra cần thao tác hạn chế:** canary hoặc chuyển một phần lưu lượng khi có phê duyệt, rollback theo runbook, quan sát trước/sau cùng phương pháp đo.
-3. **Kiểm tra gây biến động lớn:** bật/tắt dependency toàn vùng hoặc tạo tải lớn không phù hợp để làm thí nghiệm tùy tiện trong khi đang có sự cố. Cần đánh giá tác động, kế hoạch đảo ngược và phê duyệt.
+1. **Low-risk, high-discrimination checks:** reading logs, grouping traces by error, comparing versions, inspecting the dependency from another caller.
+2. **Limited-operation checks:** approved canary or partial traffic shift, runbook rollback, before/after comparison using the same measurement method.
+3. **High-impact checks:** toggling a dependency region-wide or generating heavy load is inappropriate for ad-hoc experimentation during an incident. These require impact assessment, reversal plans, and approval.
 
-Luôn ưu tiên giảm ảnh hưởng an toàn, nhưng **giữ dấu vết đủ để biết điều gì vừa thay đổi**. Nếu thực hiện đồng thời rollback và failover, khó biết bước nào tác động tới lỗi; khi không thể tách, ghi rõ đó là giới hạn của kết luận.
+Always prioritize safe impact reduction, while **keeping a clear trail of what just changed**. Executing rollback and failover simultaneously makes it hard to tell which step affected errors; when separation isn't possible, explicitly log that as a conclusion limitation.
 
-## 7. Tổ chức thông tin trong tài liệu sự cố
+## 7. Organizing Information in the Incident Document
 
-Trong chương “Thông tin và bằng chứng”, một tài liệu trung tâm nên có ít nhất **bốn nơi ghi khác nhau**:
+In the "Communications and Evidence" chapter, a central document should maintain at least **four distinct sections**:
 
-| Thành phần | Lưu loại thông tin nào | Không nên chứa |
+| Component | What to record | What to keep out |
 | --- | --- | --- |
-| **Current status** | Tác động đã xác nhận, trạng thái, rủi ro, việc đang làm, lần cập nhật kế tiếp | Câu khẳng định root cause chưa đủ chứng cứ |
-| **Timeline & evidence log** | Sự kiện gốc, nguồn, thời gian, phạm vi và đính chính | Nhận định suy đoán không dán nhãn |
-| **Hypothesis log** | Các cơ chế có thể có, dự đoán, kiểm tra, dữ kiện thuận/nghịch | Chỉ một giả thuyết được mặc định là đúng |
-| **Decision & action log** | Quyết định của IC, người thực hiện, lý do, rủi ro, điều kiện thành công | Dùng việc hoàn tất thao tác như bằng chứng tự động đã hồi phục |
+| **Current status** | Confirmed impact, status, risks, active tasks, next update time | Unverified root cause assertions |
+| **Timeline & evidence log** | Raw events, sources, timestamps, scope, and corrections | Unlabeled speculative claims |
+| **Hypothesis log** | Candidate mechanisms, predictions, checks, supporting/refuting facts | Assuming only one hypothesis is true by default |
+| **Decision & action log** | IC decisions, executors, rationale, risks, success criteria | Treating action completion as automatic proof of recovery |
 
-### 7.1. Mẫu bản ghi cho một quan sát
+### 7.1. Sample Record for an Observation
 
 ~~~yaml
 evidence_id: E-014
@@ -233,295 +233,295 @@ scope: "region=sg; route=POST /checkout"
 measurement: "HTTP 5xx responses / all HTTP responses"
 value: "24%"
 sample_size: "12000 requests"
-source_ref: "D1: dashboard URL kèm query và time range"
+source_ref: "D1: dashboard URL with query and time range"
 confidence: CONFIRMED_AS_REPORTED_BY_SOURCE
 limitations:
-  - "Retry và nhiều request của cùng một khách có thể làm sai lệch tỷ lệ người dùng"
-  - "Các vùng ngoài sg chưa được kiểm tra trong cửa sổ này"
+  - "Retries and multiple requests from the same customer may skew user rate"
+  - "Regions outside sg have not been checked in this window"
 recorded_by: incident-scribe
 ~~~
 
-Đây là **mẫu minh họa trong bài học**, không phải schema bắt buộc của nền tảng cụ thể. Trường `CONFIRMED_AS_REPORTED_BY_SOURCE` nhấn mạnh rằng “dashboard thật sự hiện số đó” khác với “phạm vi người dùng thực tế đã được đo chính xác”. Nếu không biết `sample_size`, không được tự điền số giả; ghi `UNKNOWN`.
+This is an **illustrative example for the lesson**, not a mandatory schema of a specific platform. `CONFIRMED_AS_REPORTED_BY_SOURCE` emphasizes that "the dashboard really displays that number" differs from "actual user impact scope has been measured accurately." If `sample_size` is unknown, never invent a number; write `UNKNOWN`.
 
-### 7.2. Mẫu bảng giả thuyết
+### 7.2. Sample Hypothesis Table
 
 ~~~markdown
-| ID | Mệnh đề | Ủng hộ | Phản bác/giới hạn | Kiểm tra tiếp | Owner | Trạng thái |
+| ID | Statement | Supporting | Refuting/limits | Next check | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| H1 | Gateway v4.8.2 gây lỗi | Deploy trước khi lỗi tăng | Chưa so sánh với instance v4.8.1 | Lỗi theo version | TL | OPEN |
-| H2 | Dependency X chậm khiến checkout timeout | Trace lỗi chờ X | Chưa biết các caller khác có lỗi không | Tra trace caller độc lập | SME-X | OPEN |
+| H1 | Gateway v4.8.2 causes errors | Deploy preceded error rise | Not yet compared with v4.8.1 instances | Errors by version | TL | OPEN |
+| H2 | Slow dependency X causes checkout timeouts | Failed traces wait on X | Unknown if other callers fail | Check independent caller traces | SME-X | OPEN |
 ~~~
 
-Nên giữ phiên bản cũ và lịch sử thay đổi trạng thái, ví dụ `H1: OPEN → WEAKENED` khi phép đo làm giảm khả năng H1. Nếu giả thuyết bị bác bỏ, vẫn nên giữ dòng cùng căn cứ: đó là tri thức quan trọng cho hậu kiểm và cho phép người mới hiểu vì sao đội không lặp lại kiểm tra cũ.
+Retain old versions and status transitions, e.g., `H1: OPEN → WEAKENED` when measurements lower H1's plausibility. Even if a hypothesis is rejected, keep the row along with its basis: it is vital post-incident knowledge and keeps newcomers from repeating old checks.
 
-### 7.3. Ghi phát biểu và nguồn con người
+### 7.3. Recording Statements and Human Sources
 
-Một câu nói trong war room như “tôi thấy có vẻ do database” được ghi **như lời nhận định của người nói**, không tự biến thành sự kiện đo được:
+A war-room remark such as "looks like database to me" is recorded **as the speaker's assessment**, not automatically promoted to a measured event:
 
-> “10:16 UTC — Database SME nêu giả thuyết kết nối bị giới hạn; chưa có số liệu pool. Hành động A07: kiểm tra pool saturation và connection errors, owner SME, dự kiến phản hồi 10:21 UTC.”
+> "10:16 UTC — Database SME raises hypothesis of connection limit exhaustion; no pool metrics yet. Action A07: check pool saturation and connection errors, owner SME, update expected 10:21 UTC."
 
-Scribe giúp biến suy đoán thành nhiệm vụ kiểm tra. Trách nhiệm của người nêu giả thuyết là cung cấp bối cảnh, **không phải chịu quy lỗi nếu giả thuyết sai**. Trong sự cố, đưa ra và bác bỏ giả thuyết là một phần bình thường của điều tra.
+The Scribe helps turn speculation into verification tasks. The role of someone raising a hypothesis is to offer context, **not to take blame if the hypothesis turns out wrong**. Proposing and refuting hypotheses is a normal part of incident investigation.
 
-## 8. Tình huống xuyên suốt: checkout lỗi sau triển khai
+## 8. End-to-End Scenario: Post-Deployment Checkout Errors
 
-Tình huống sau là **giả định phục vụ học tập**, không phải sự cố có thật. Checkout API tại vùng Singapore bắt đầu ghi nhận nhiều HTTP 5xx. Đội vừa triển khai `gateway v4.8.2`, nên giả thuyết “do deploy” xuất hiện trước. Đội tổ chức Incident Command, ghi rõ các giả thuyết cạnh tranh và giảm thiểu bằng tuyến thanh toán dự phòng sau khi kiểm chứng có điều kiện.
+The following scenario is **hypothetical for learning purposes**, not a real incident. The Checkout API in Singapore begins reporting elevated HTTP 5xx errors. The team just deployed `gateway v4.8.2`, so the "due to deploy" hypothesis surfaces first. The team organizes Incident Command, logs competing hypotheses, and mitigates via a fallback payment route after conditional verification.
 
-### 8.1. Quan sát ban đầu và cách diễn giải chưa hợp lý
+### 8.1. Initial Observations and Invalid Interpretations
 
-| Thời điểm UTC, 14/10/2026 | Dữ kiện thực tế trong mô phỏng | Điều **chưa** thể kết luận |
+| UTC time, 2026-10-14 | Facts in simulation | What **cannot** yet be concluded |
 | --- | --- | --- |
-| 10:05 | Job deploy L1 xác nhận gateway v4.8.2 hoàn tất | Version mới đã gây lỗi |
-| 10:08–10:13 | Dashboard D1 ghi 5xx checkout vùng sg trung bình 24% trên khoảng 12.000 request | 24% khách hàng riêng biệt không thanh toán được |
-| 10:10 | Alert A1 kích hoạt điều kiện tỷ lệ lỗi vượt ngưỡng | 10:10 chính xác là lúc ảnh hưởng bắt đầu |
-| 10:12 | On-call xác nhận đã nhận alert | Đội đã biết đầy đủ phạm vi và nguyên nhân |
-| 10:14 | IC khai báo SEV-2 tạm thời và chỉ định Scribe | Severity là mức tin cậy về root cause |
-| 10:16 | Trace E2 của một mẫu request lỗi cho thấy timeout ở bước gọi payment provider P | P là nguyên nhân nền duy nhất |
+| 10:05 | Deploy job L1 confirms gateway v4.8.2 completed | New version caused the errors |
+| 10:08–10:13 | Dashboard D1 records sg checkout 5xx averaging 24% over ~12,000 requests | 24% of unique customers cannot pay |
+| 10:10 | Alert A1 fires on error-rate threshold breach | 10:10 is the exact moment impact began |
+| 10:12 | On-call acknowledges the alert | Team knows full scope and cause |
+| 10:14 | IC declares provisional SEV-2 and assigns Scribe | Severity represents root-cause certainty |
+| 10:16 | Trace E2 from a sample failed request shows timeout calling payment provider P | P is the sole underlying cause |
 
-Giả sử ai đó nói “deployment vừa xong nên chắc chắn bản mới làm checkout hỏng”. Scribe nên ghi lại là **H1 — giả thuyết**, không viết vào phần “nguyên nhân đã xác nhận”.
+Suppose someone says "deploy just finished so the new version definitely broke checkout." The Scribe should log it as **H1 — hypothesis**, not write it under "confirmed cause."
 
-### 8.2. Nhật ký giả thuyết diễn tiến
+### 8.2. Evolving Hypothesis Log
 
-**Tại 10:17 UTC**, nhóm có ba giả thuyết:
+**At 10:17 UTC**, the team holds three hypotheses:
 
-| ID | Trạng thái | Lý do có thể đúng | Kiểm tra được giao |
+| ID | Status | Why it could be true | Assigned check |
 | --- | --- | --- | --- |
-| H1 | `OPEN` | Lỗi tăng sau deploy gateway | So sánh tỷ lệ lỗi theo version; rollback có kiểm soát nếu IC duyệt |
-| H2 | `OPEN` | Trace cho thấy timeout ở provider P | Xem caller độc lập và độ trễ/response từ P |
-| H3 | `OPEN` | Có thể gặp saturation khi lưu lượng tăng | Kiểm tra traffic, CPU, connection pool, queue depth |
+| H1 | `OPEN` | Errors increased after gateway deploy | Compare error rates by version; controlled rollback if IC approves |
+| H2 | `OPEN` | Traces show timeout at provider P | Check independent callers and P's latency/responses |
+| H3 | `OPEN` | Possible saturation under increased load | Check traffic, CPU, connection pools, queue depth |
 
-**Tại 10:19 UTC**, nhóm phát hiện service `refund-api`, không sử dụng bản gateway mới, cũng có timeout trên đường gọi provider P từ khoảng 10:09. Đây là **bằng chứng ủng hộ H2** và **làm yếu phiên bản đơn giản của H1** (“chỉ bản v4.8.2 mới gây lỗi”). Tuy nhiên, không được suy rằng provider P chắc chắn sai: một thay đổi mạng chung hoặc tình trạng từ phía client có thể ảnh hưởng cả hai caller.
+**At 10:19 UTC**, the team discovers service `refund-api`, which does not use the new gateway release, also has timeouts calling provider P since around 10:09. This is **evidence supporting H2** and **weakening the simple version of H1** ("only v4.8.2 causes errors"). However, one must not conclude provider P itself is definitely broken: a shared network change or client-side condition could affect both callers.
 
-**Tại 10:22 UTC**, rollback gateway về v4.8.1 đã hoàn tất. Trong các cửa sổ đo liền sau đó, tỷ lệ 5xx của checkout vẫn cao tương đương trước rollback, dù có dao động tự nhiên. Kết quả này **không ủng hộ** dự đoán “chỉ cần bỏ v4.8.2 là lỗi sẽ hết”; H1 chuyển thành `WEAKENED` chứ chưa thể khẳng định mọi loại lỗi version đã bị loại trừ. IC cập nhật bản tóm tắt:
+**At 10:22 UTC**, gateway rollback to v4.8.1 finishes. In the immediately following measurement windows, checkout 5xx remains as high as before rollback despite natural fluctuations. This result **does not support** the prediction "removing v4.8.2 alone stops errors"; H1 moves to `WEAKENED`, though not every possible version-related bug can be declared ruled out yet. The IC updates the summary:
 
-> “Rollback hoàn tất; chưa quan sát thấy cải thiện bền vững của 5xx. Đội tiếp tục kiểm tra timeout trên đường gọi provider P và các dependency liên quan. Chưa xác nhận nguyên nhân gốc.”
+> "Rollback completed; no sustained 5xx improvement observed yet. Team continues checking timeouts on provider P call path and related dependencies. Root cause unconfirmed."
 
-**Tại 10:26 UTC**, sau khi kiểm tra khả năng hoạt động của tuyến dự phòng và đánh giá rủi ro đối với giao dịch, IC cho chuyển một phần lưu lượng sang provider Q theo runbook. Metrics theo từng tuyến cho thấy nhóm request đi qua Q có tỷ lệ thành công tốt hơn trong cửa sổ so sánh. Sau khi mở rộng tuyến Q một cách kiểm soát, tỷ lệ lỗi toàn dịch vụ giảm. Điều này củng cố giả thuyết rằng **đường gọi qua P có liên quan tới tác động**, nhưng vẫn chưa chứng minh hệ thống của chính nhà cung cấp P có lỗi gốc.
+**At 10:26 UTC**, after checking fallback route readiness and transaction safety risks, the IC approves shifting partial traffic to provider Q per runbook. Per-route metrics show requests routed via Q achieve higher success rates in the comparison window. After controlled expansion of route Q, overall service error rate drops. This reinforces the hypothesis that **the call path via P was tied to the impact**, yet still does not prove provider P's own systems held the original fault.
 
-**Tại 10:42 UTC**, các chỉ số mục tiêu và kiểm thử thanh toán đầu cuối đạt tiêu chí ổn định được quy định trong bài mô phỏng, backlog không còn bất thường. IC xác nhận chuyển từ theo dõi sang kết thúc ứng phó chủ động. Điều tra vì sao đường gọi qua P bị timeout được giao cho postmortem, bao gồm dữ liệu phía client, mạng, DNS, TLS, cấu hình timeout và lịch sử thay đổi của P nếu có quyền truy cập.
+**At 10:42 UTC**, target metrics and end-to-end payment checks meet the stability criteria defined in the simulation, and backlogs return to normal. The IC confirms moving from monitoring to closing active response. Investigating why the path via P timed out is handed to the postmortem, covering client-side data, network, DNS, TLS, timeout configs, and P's change history if accessible.
 
-### 8.3. Timeline có phân loại và không lẫn nguyên nhân
+### 8.3. Classified Timeline Without Conflating Cause
 
-| Event time (UTC) | Loại | Nội dung có thể xác nhận | Bằng chứng / giới hạn |
+| Event time (UTC) | Type | Verifiable content | Evidence / limitations |
 | --- | --- | --- | --- |
-| 10:05 | `ACTION` | Deploy gateway v4.8.2 hoàn tất | L1; chưa chứng minh gây lỗi |
-| 10:10 | `ALERT` | Cảnh báo 5xx checkout kích hoạt | A1; không thay cho impact start |
-| 10:14 | `DECISION` | IC khai báo SEV-2 tạm thời | D01; theo tiêu chí ảnh hưởng giả định |
-| 10:16 | `OBSERVATION` | Trace lỗi chờ gọi provider P rồi timeout | E2; mẫu trace có giới hạn |
-| 10:17 | `HYPOTHESIS` | Nhóm ghi H1/H2/H3 và phân công kiểm tra | Hypothesis log |
-| 10:19 | `OBSERVATION` | Caller độc lập `refund-api` cũng timeout khi gọi P | E3; hỗ trợ H2, không khẳng định root cause |
-| 10:22 | `ACTION` | Rollback về v4.8.1 hoàn tất | L2; 5xx chưa cải thiện bền vững |
-| 10:26 | `DECISION` | IC phê duyệt chuyển một phần lưu lượng qua Q | D02; có kiểm tra tương thích/rủi ro |
-| 10:32 | `OBSERVATION` | Đã quan sát tỷ lệ thành công tăng ở tuyến Q; lỗi toàn dịch vụ giảm | E4; cần theo dõi và kiểm tra khác biệt lưu lượng |
-| 10:42 | `DECISION` | IC xác nhận kết thúc ứng phó chủ động theo tiêu chí mô phỏng | D03; điều tra cơ chế gốc tiếp tục |
+| 10:05 | `ACTION` | Gateway v4.8.2 deploy completed | L1; does not prove error causation |
+| 10:10 | `ALERT` | Checkout 5xx alert triggered | A1; does not replace impact start |
+| 10:14 | `DECISION` | IC declared provisional SEV-2 | D01; per hypothetical impact criteria |
+| 10:16 | `OBSERVATION` | Failed trace waited on provider P then timed out | E2; limited trace sample |
+| 10:17 | `HYPOTHESIS` | Team logged H1/H2/H3 and assigned checks | Hypothesis log |
+| 10:19 | `OBSERVATION` | Independent caller `refund-api` also timed out calling P | E3; supports H2, does not establish root cause |
+| 10:22 | `ACTION` | Rollback to v4.8.1 completed | L2; 5xx showed no sustained improvement |
+| 10:26 | `DECISION` | IC approved shifting partial traffic via Q | D02; compatibility/risk checks completed |
+| 10:32 | `OBSERVATION` | Improved success rate observed on route Q; overall errors fell | E4; continue monitoring and checking traffic differences |
+| 10:42 | `DECISION` | IC confirmed closing active response per simulation criteria | D03; underlying mechanism investigation continues |
 
-Không cần đưa H1 vào bảng như một “sự kiện kỹ thuật đã xảy ra”. Sự kiện lúc 10:17 là **nhóm tạo giả thuyết**, còn nội dung H1 thuộc hypothesis log và có thể thay đổi. Khi đọc timeline, người nhận ca biết **lúc nào một dữ kiện trở nên sẵn có** và lúc nào đội đã quyết định dựa trên dữ kiện đó.
+There is no need to list H1 in the table as a "technical event that occurred." The 10:17 event is **the team creating hypotheses**, whereas H1's contents belong in the hypothesis log and can evolve. Reading the timeline tells incoming responders **when a fact became available** and when the team decided based on it.
 
-### 8.4. Vì sao đây chưa phải root cause analysis hoàn chỉnh?
+### 8.4. Why Is This Still Not a Complete Root Cause Analysis?
 
-Có ít nhất ba cách giải thích khác nhau cùng phù hợp với nhiều quan sát:
+At least three different explanations fit many of the observations:
 
-1. Provider P thực sự gặp suy giảm trong một thành phần của họ.
-2. Đường mạng, DNS hoặc kết nối TLS từ môi trường hiện tại tới P gặp sự cố, trong khi Q dùng đường khác.
-3. Cấu hình gọi P chung cho nhiều client có vấn đề, và chuyển sang Q chỉ bỏ qua cấu hình đó.
+1. Provider P genuinely suffered degradation in one of its components.
+2. The network path, DNS, or TLS connectivity from the current environment to P failed, while Q used another path.
+3. A shared client configuration for calling P had an issue, and switching to Q bypassed that configuration.
 
-Kết quả chuyển tuyến **hỗ trợ việc cô lập đường gọi P để giảm thiểu**, nhưng chưa phân biệt hoàn toàn ba cơ chế. Một postmortem tốt sẽ liệt kê bằng chứng cần thu thập và các yếu tố góp phần, không quy trách nhiệm cho nhà cung cấp hay cá nhân trước khi chứng minh.
+The rerouting result **supports isolating the P call path for mitigation**, yet does not fully distinguish all three mechanisms. A good postmortem lists evidence to collect and contributing factors without blaming a vendor or individual before proof.
 
-### 8.5. Điều chỉnh severity và trạng thái có cần chờ biết nguyên nhân không?
+### 8.5. Must Severity and Status Updates Wait for Root Cause?
 
-Không. **Severity** chủ yếu phản ánh tác động, độ khẩn cấp và yêu cầu phối hợp theo chính sách của tổ chức; còn mức chắc chắn về nguyên nhân là một trục riêng. Đội có thể khai báo `SEV-2` khi tỷ lệ thanh toán thất bại cao, dù chưa biết vì sao. IC có thể duyệt một phương án giảm thiểu nếu rủi ro được đánh giá và có phép đo kết quả, dù các giả thuyết vẫn mở.
+No. **Severity** primarily reflects impact, urgency, and coordination needs per organizational policy; root-cause certainty is a separate axis. A team can declare `SEV-2` when payment failure rates are high even before knowing why. The IC can approve a mitigation if risks are evaluated and outcome measurements exist, even while hypotheses remain open.
 
-Tương tự, trạng thái `RESOLVED` trong ví dụ có nghĩa **tác động vận hành đã được xác nhận khắc phục theo tiêu chí**; nó không có nghĩa root cause đã được phân tích xong. Nếu còn giao dịch cần đối soát hoặc hậu quả chưa được xử lý, phải nêu rõ phạm vi và owner trước khi tuyên bố hết tác động.
+Similarly, `RESOLVED` in the example means **operational impact has been verified resolved per criteria**; it does not mean root cause analysis is finished. If transactions still require reconciliation or unaddressed fallout remains, state scope and owners clearly before declaring all impact ended.
 
-## 9. Giao thức đối thoại trong war room: hỏi để kiểm chứng
+## 9. War-Room Dialogue Protocol: Asking to Verify
 
-Các câu hỏi ngắn có thể ngăn nhóm đi từ quan sát sang kết luận quá nhanh.
+Short questions prevent a group from jumping too quickly from observation to conclusion.
 
-| Khi nghe phát biểu | Câu hỏi nên đặt | Kết quả mong muốn |
+| When hearing | Question to ask | Desired output |
 | --- | --- | --- |
-| “Lỗi bắt đầu ngay sau deploy.” | “Mốc bắt đầu lỗi lấy từ metric nào, cùng timezone chưa, có quan sát trước deploy không?” | Cửa sổ thời gian và nguồn xác thực |
-| “Chắc chắn là database.” | “Có trace lỗi tại DB, số liệu saturation và bằng chứng phản bác nào?” | Chuyển câu khẳng định thành giả thuyết kiểm tra được |
-| “Các vùng khác đều tốt.” | “Có dashboard từng vùng, cùng traffic và độ trễ ingest không?” | Tránh suy luận từ dữ liệu thiếu |
-| “Rollback đã chữa xong.” | “Rollback xong lúc nào; 5xx, latency, synthetic và backlog trước/sau ra sao?” | Phân biệt hoàn tất thao tác và phục hồi |
-| “Provider P gây lỗi.” | “Ta xác định được timeout trên đường gọi P hay có bằng chứng sự cố từ phía P?” | Định đúng phạm vi kết luận |
-| “Khách hàng đã dùng bình thường.” | “Kiểm tra trên luồng nào, vùng nào, trong bao lâu, bằng dữ liệu gì?” | Đưa điều kiện xác nhận khôi phục vào tài liệu |
+| "Errors started right after deploy." | "Which metric gave that start time, is timezone aligned, were there pre-deploy observations?" | Verified time window and source |
+| "Definitely the database." | "Do we have DB error traces, saturation numbers, and any refuting evidence?" | Turns assertion into testable hypothesis |
+| "Other regions are fine." | "Do we have per-region dashboards, comparable traffic, and ingest lag?" | Avoids inferring from missing data |
+| "Rollback fixed it." | "When did rollback finish; what are pre/post 5xx, latency, synthetics, and backlog?" | Distinguishes action completion from recovery |
+| "Provider P broke it." | "Did we confirm timeouts on the path to P, or actual failure evidence from P?" | Scopes the conclusion properly |
+| "Customers are back to normal." | "Checked on which flow, which region, for how long, with what data?" | Captures recovery verification conditions in the doc |
 
-Scribe có thể dùng cách viết ngắn gọn sau:
+The Scribe can use concise phrasing like:
 
-> “Tôi ghi câu này là giả thuyết H2. Bằng chứng hiện có là trace E2, chưa xác minh root cause. Technical Lead sẽ đối chiếu các caller và báo lại lúc 10:21 UTC.”
+> "I am logging this as hypothesis H2. Current evidence is trace E2; root cause unverified. Technical Lead will cross-check callers and report back at 10:21 UTC."
 
-Cách này không phủ nhận ý kiến kỹ sư; nó giúp nhóm ưu tiên phép kiểm chứng và giữ nguyên chất lượng thông tin.
+This approach does not dismiss engineers' insights; it helps the group prioritize verification checks and preserve information quality.
 
-## 10. Truyền thông khi chưa biết nguyên nhân
+## 10. Communicating When the Cause Is Unknown
 
-Thông báo tốt không bắt buộc phải nêu nguyên nhân. Nó phải trung thực về **ảnh hưởng**, **hành động đang tiến hành** và **mốc cập nhật tiếp theo**.
+Good notifications do not require stating a cause. They must be honest about **impact**, **actions underway**, and **next update time**.
 
-### 10.1. Ví dụ thông báo nội bộ
+### 10.1. Internal Update Example
 
-> **10:20 UTC — INCIDENT SEV-2, checkout vùng sg:** Tỷ lệ HTTP 5xx của luồng checkout đang tăng; D1 đo 24% trong cửa sổ 10:08–10:13 UTC, phạm vi người dùng chính xác đang xác minh. Trace mẫu ghi nhận timeout trên đường gọi thanh toán. Có một lần deploy gần thời điểm lỗi tăng, **chưa xác nhận liên hệ nhân quả**. Đội đang so sánh các caller và chuẩn bị biện pháp giảm thiểu; IC cập nhật tiếp lúc 10:30 UTC. Tài liệu chuẩn: [liên kết nội bộ].
+> **10:20 UTC — INCIDENT SEV-2, sg checkout:** HTTP 5xx rate on the checkout flow is elevated; D1 measures 24% in 10:08–10:13 UTC, exact user scope under verification. Sample traces show timeouts on the payment call path. A deployment occurred near the error onset, **causal link unconfirmed**. Team is comparing callers and preparing mitigation; next IC update at 10:30 UTC. Canonical doc: [internal link].
 
-Thông điệp có thể chứa chi tiết kỹ thuật vì đối tượng nội bộ cần phối hợp. Nhưng vẫn nên tránh khẳng định “nhà cung cấp lỗi” nếu chưa có chứng cứ.
+Internal messages can include technical details because internal audiences need them to coordinate. Still avoid asserting "vendor is down" without proof.
 
-### 10.2. Ví dụ thông báo tới khách hàng
+### 10.2. Customer Update Example
 
-> “Chúng tôi đang điều tra tình trạng một số giao dịch thanh toán không hoàn tất tại khu vực bị ảnh hưởng. Nhóm vận hành đang triển khai biện pháp giảm tác động và theo dõi khả năng hoàn tất giao dịch. Chúng tôi sẽ cập nhật tiếp vào 10:30 UTC hoặc sớm hơn nếu có thay đổi quan trọng.”
+> "We are investigating an issue causing some payment transactions not to complete in the affected region. Our operations team is deploying impact-reduction measures and monitoring transaction completion. We will provide our next update at 10:30 UTC or sooner if significant changes occur."
 
-Không đưa tỷ lệ chính xác nếu phép đo chưa phản ánh tác động tới người dùng, không nêu nguyên nhân chưa được xác nhận và không đưa ETA khôi phục như một cam kết khi chưa có cơ sở. Việc phát hành theo quy trình phê duyệt và trách nhiệm của Communications Lead; mỗi phiên bản đã gửi phải có dấu thời gian và đường dẫn trong communications log.
+Do not publish exact percentages if the metric does not reflect user impact, do not cite unconfirmed causes, and do not give a recovery ETA as a promise without basis. Publication follows approval workflows and Communications Lead ownership; every sent version must carry a timestamp and link in the communications log.
 
-### 10.3. Giao tiếp khi bằng chứng thay đổi
+### 10.3. Communicating When Evidence Shifts
 
-Giả sử lúc 10:17 đội từng nghĩ deploy là nguyên nhân, đến 10:22 rollback không đem lại cải thiện. Bản cập nhật tiếp theo có thể viết:
+Suppose at 10:17 the team suspected the deployment, and by 10:22 rollback brought no improvement. The next update can say:
 
-> “Đội đã hoàn tất rollback có kiểm soát. Trong cửa sổ quan sát sau thao tác, các chỉ số lỗi chưa cải thiện bền vững. Chúng tôi tiếp tục kiểm tra đường gọi thanh toán và phương án định tuyến dự phòng. Nguyên nhân vẫn đang điều tra.”
+> "The team has completed a controlled rollback. In the post-action observation window, error metrics have not shown sustained improvement. We are continuing to investigate the payment call path and fallback routing options. Root cause remains under investigation."
 
-Không cần che giấu việc giả thuyết ban đầu giảm độ tin cậy. Ghi lại điều chỉnh là dấu hiệu của quá trình điều tra có kỷ luật, không phải bằng chứng đội kém năng lực.
+There is no need to hide that an earlier hypothesis lost confidence. Recording the adjustment signals a disciplined investigation, not team incompetence.
 
-## 11. Các thiên kiến thường gặp khi điều tra sự cố
+## 11. Common Cognitive Biases During Incident Investigation
 
-| Thiên kiến/bẫy | Biểu hiện | Cách hạn chế |
+| Bias / trap | Manifestation | How to mitigate |
 | --- | --- | --- |
-| **Post hoc** (sau đó nên do đó) | “Deploy trước lỗi, vậy deploy gây lỗi” | Đòi hỏi cơ chế, bằng chứng phân biệt và xem xét thay đổi đồng thời |
-| **Confirmation bias** | Chỉ tìm trace ủng hộ giả thuyết mình chọn | Đặt trước một phép thử có thể bác bỏ; ghi cả dữ kiện trái chiều |
-| **Anchoring** | Cả phòng bám mãi vào chẩn đoán đầu tiên | Duy trì hai hoặc ba giả thuyết cạnh tranh; xem lại khi có dữ kiện mới |
-| **Availability bias** | Người vừa sửa DB mặc định vấn đề do DB | Dựa trên nguồn đo và phạm vi, không chỉ ký ức sự cố gần nhất |
-| **Outcome bias / hindsight bias** | Vì failover thành công nên cho rằng đội từ đầu phải biết root cause | Đánh giá quyết định theo dữ kiện sẵn có **tại thời điểm ra quyết định** |
-| **Survivorship/sampling bias** | Xem vài request thành công trên canary rồi kết luận mọi khách hàng ổn | Kiểm tra nhóm thất bại, tỷ lệ mẫu, vùng, khách hàng và hành trình đầy đủ |
-| **Base-rate neglect** | Xem một lỗi hiếm mà không xét mức thường gặp | So với đường cơ sở của cùng route, thời điểm, lưu lượng và điều kiện |
-| **Goodhart/metric fixation** | Tối ưu mỗi 5xx mà bỏ sót giao dịch bị chậm, mất hoặc cần đối soát | Dùng nhiều tín hiệu và kiểm tra trải nghiệm người dùng cuối |
+| **Post hoc** (after this, therefore because of this) | "Deploy preceded errors, so deploy caused errors" | Require mechanism, discriminating evidence, and check concurrent changes |
+| **Confirmation bias** | Seeking only traces supporting one's favored hypothesis | Define a falsifying test upfront; record contradictory data |
+| **Anchoring** | The whole room fixates on the first diagnosis | Maintain two or three competing hypotheses; revisit as new data arrives |
+| **Availability bias** | Someone who just fixed a DB assumes the issue is DB | Rely on measurements and scope, not just recency of memory |
+| **Outcome / hindsight bias** | Because failover worked, assuming the team should have known root cause from the start | Judge decisions based on facts available **at decision time** |
+| **Survivorship / sampling bias** | Seeing a few successful canary requests and concluding all customers are fine | Check failing cohorts, sample rates, regions, customers, and full journeys |
+| **Base-rate neglect** | Treating a rare error as abnormal without baseline context | Compare against baseline for the same route, time, load, and conditions |
+| **Goodhart / metric fixation** | Optimizing only 5xx while ignoring slow, dropped, or unreconciled transactions | Use multiple signals and check end-user experience |
 
-Những bẫy này không phải “lỗi của một cá nhân”. Tình huống khẩn cấp, giới hạn thời gian và quan sát không đầy đủ khiến mọi đội dễ rơi vào chúng. Runbook, biểu mẫu hypothesis log và vai trò Scribe giúp giảm rủi ro có hệ thống.
+These traps are not "individual failings." Emergency pressure, time limits, and partial visibility make every team vulnerable to them. Runbooks, hypothesis log templates, and the Scribe role systematically reduce these risks.
 
-## 12. Quy trình áp dụng từ phát hiện tới hậu kiểm
+## 12. End-to-End Application Workflow from Detection to Postmortem
 
-### Giai đoạn A — Phát hiện và phân loại ảnh hưởng
+### Phase A — Detection and Impact Classification
 
-1. Tạo Incident ID và tài liệu chuẩn khi đạt ngưỡng khai báo.
-2. Ghi các quan sát ban đầu với nguồn, thời gian UTC, phạm vi và mức độ chưa chắc chắn.
-3. IC phân cấp mức ảnh hưởng dựa trên dịch vụ và người dùng bị tác động; **không đợi biết root cause**.
-4. Đặt lịch cập nhật tiếp theo để các bên liên quan không chờ tin vô thời hạn.
+1. Create an Incident ID and canonical document when declaration thresholds are met.
+2. Record initial observations with source, UTC time, scope, and uncertainty level.
+3. IC classifies impact severity based on affected services and users; **do not wait for root cause**.
+4. Set the next update schedule so stakeholders are not left waiting indefinitely.
 
-### Giai đoạn B — Điều tra có cấu trúc
+### Phase B — Structured Investigation
 
-1. Phân loại mọi khẳng định thành `OBSERVED` / `REPORTED` / `INFERRED` / `HYPOTHESIS` / `DECISION`.
-2. Đặt tên hai hoặc ba giả thuyết cụ thể có dự đoán khác nhau.
-3. Giao người kiểm tra và ghi dấu thời gian, nguồn; tìm cả bằng chứng thuận chiều và phản bác.
-4. Đánh giá chất lượng nguồn: time range, sampling, clock skew, quyền truy cập và độ trễ ingest.
-5. Ghi kết quả âm tính và lý do cập nhật độ tin cậy, tránh lặp lại vòng điều tra cũ.
+1. Classify every claim as `OBSERVED` / `REPORTED` / `INFERRED` / `HYPOTHESIS` / `DECISION`.
+2. Name two or three concrete hypotheses with differing predictions.
+3. Assign owners to test them and log timestamps and sources; look for both supporting and refuting evidence.
+4. Assess source quality: time range, sampling, clock skew, permissions, and ingest delay.
+5. Record negative results and reasons for confidence updates to avoid repeating old investigation loops.
 
-### Giai đoạn C — Giảm thiểu an toàn và xác nhận kết quả
+### Phase C — Safe Mitigation and Outcome Verification
 
-1. Ưu tiên phương án giảm tác động có thể kiểm soát theo runbook, đánh giá rủi ro và phê duyệt.
-2. Ghi **đề xuất, quyết định, bắt đầu thao tác, hoàn tất thao tác** thành các mốc khác nhau.
-3. Đo trước/sau theo cùng bộ lọc, để ý thao tác hoặc biến số thay đổi cùng lúc.
-4. Xác nhận hành trình người dùng, lỗi, độ trễ, queue/backlog và thời gian ổn định phù hợp SLO.
-5. Chỉ chuyển trạng thái khôi phục khi tiêu chí được đáp ứng và IC/người có thẩm quyền xác nhận.
+1. Prefer controlled impact-reduction options per runbook, risk assessment, and approval.
+2. Log **proposal, decision, action start, action completion** as distinct milestones.
+3. Measure before/after using identical filters, watching for concurrent actions or variables.
+4. Verify user journeys, errors, latency, queue/backlog, and an SLO-appropriate stability window.
+5. Transition to recovered status only when criteria are met and the IC/authorized role confirms.
 
-### Giai đoạn D — Truyền thông, bàn giao và postmortem
+### Phase D — Communications, Handoff, and Postmortem
 
-1. Dùng quan sát đã xác nhận để thông báo tác động và tiến độ, nói rõ phần nguyên nhân còn chưa biết.
-2. Bàn giao trạng thái giả thuyết, phép kiểm tra tiếp, owner, bằng chứng và những điều đã bị bác bỏ.
-3. Lưu timeline và lịch sử thay đổi nhận định, kể cả khi các kết luận sau sự cố khác nhận định ban đầu.
-4. Trong postmortem, tìm cơ chế, điều kiện góp phần và hạn chế của hệ thống; tránh quy kết cá nhân từ một hành động riêng lẻ.
-5. Chuyển phát hiện thành cải tiến runbook, cảnh báo, khả năng quan sát, guardrail triển khai và tình huống diễn tập.
+1. Use confirmed observations to report impact and progress, stating clearly what remains unknown about cause.
+2. Hand off hypothesis statuses, next checks, owners, evidence, and ruled-out options.
+3. Preserve the timeline and assessment revision history, even when post-incident conclusions differ from initial ones.
+4. In the postmortem, examine mechanisms, contributing conditions, and system limitations; avoid blaming individuals for isolated actions.
+5. Convert findings into improvements for runbooks, alerts, observability, deployment guardrails, and drill scenarios.
 
-### 12.1. Khi nào được viết “đã xác định nguyên nhân”?
+### 12.1. When Is It Valid to Write "Cause Identified"?
 
-Không có một ngưỡng bằng chứng chung áp dụng cho mọi tổ chức. Tối thiểu cần chứng minh **một cơ chế được định nghĩa cụ thể**, có nguồn đáng tin, phù hợp trình tự thời gian, giải thích các triệu chứng chính và đã xem xét những phương án thay thế quan trọng. Một thao tác giảm thiểu thành công có thể làm tăng độ tin cậy, nhưng không thay thế phân tích các yếu tố đồng thời. Nếu vẫn còn khoảng trống, viết:
+There is no single universal evidence threshold across all organizations. At a minimum, you must demonstrate **a specifically defined mechanism**, backed by trustworthy sources, fitting the chronological sequence, explaining the main symptoms, and having examined major alternatives. A successful mitigation can raise confidence, yet does not replace analyzing concurrent factors. If gaps remain, write:
 
-> “Bằng chứng hiện có **ủng hộ mạnh** cơ chế X dẫn tới triệu chứng Y trong phạm vi Z; các điều kiện góp phần A/B và nguyên nhân nền của X còn được điều tra.”
+> "Current evidence **strongly supports** mechanism X leading to symptom Y within scope Z; contributing conditions A/B and the underlying cause of X remain under investigation."
 
-Khi bằng chứng chỉ đủ xác nhận **một mắt xích** của chuỗi lỗi, nêu rõ mắt xích đó. Không nhất thiết phải chọn nhãn nhị phân “đã tìm được / chưa tìm được” cho toàn bộ hệ thống.
+When evidence suffices to confirm only **one link** in the failure chain, state that link explicitly. You do not have to force a binary "found / not found" label for the entire system.
 
-## 13. Thực hành: phân loại và thiết kế phép kiểm chứng
+## 13. Practice: Classifying Statements and Designing Verification Checks
 
-### 13.1. Bài tập 1 — Phân loại phát biểu
+### 13.1. Exercise 1 — Classify Statements
 
-Trong một incident cache, nhóm nhận những câu sau:
+During a cache incident, the team receives these lines:
 
-1. “Dashboard hiện cache hit ratio giảm từ khoảng 93% xuống 41% trong cửa sổ 09:00–09:05 UTC, vùng `ap-southeast-1`.”
-2. “Tôi nghĩ deploy lúc 08:55 làm thay đổi key format.”
-3. “Support báo một số người dùng phải tải lại trang nhiều lần.”
-4. “Chúng ta nên rollback bản deploy, nhưng cần xem tác động lên schema.”
-5. “Redis chắc chắn hỏng vì latency ứng dụng tăng cùng lúc.”
-6. “Log ghi nhận nhiều request đi qua nhánh fallback; chưa rõ tỷ lệ toàn bộ lưu lượng.”
+1. "Dashboard shows cache hit ratio dropped from ~93% to 41% during 09:00–09:05 UTC, region `ap-southeast-1`."
+2. "I think the 08:55 deploy changed the key format."
+3. "Support reports some users had to reload the page multiple times."
+4. "We should roll back the deploy, though we need to check schema impact."
+5. "Redis is definitely broken because app latency spiked at the same time."
+6. "Logs show many requests taking the fallback path; overall traffic percentage unknown."
 
-**Yêu cầu:** gắn nhãn, tìm chỗ vượt quá dữ liệu và viết lại câu số 5 theo hướng kiểm chứng được.
+**Task:** label each statement, spot where claims exceed the data, and rewrite item 5 in a verifiable way.
 
-**Đáp án gợi ý:**
+**Suggested Answer Key:**
 
-| Câu | Loại phù hợp | Ghi chú |
+| Line | Appropriate label | Notes |
 | --- | --- | --- |
-| 1 | `OBSERVED` | Cần link truy vấn và định nghĩa metric; số “93%” có thể là baseline |
-| 2 | `HYPOTHESIS` | Dự đoán phải tìm thay đổi key format và miss theo version |
-| 3 | `REPORTED` | Là phản hồi khách hàng, chưa biết tổng số người bị ảnh hưởng |
-| 4 | `PROPOSED_ACTION` | Chưa phải quyết định đã phê duyệt hay thao tác hoàn thành |
-| 5 | Giả thuyết nhân quả **bị viết như kết luận** | Chưa có bằng chứng trực tiếp Redis hỏng |
-| 6 | `OBSERVED` kèm giới hạn | Cần tỷ lệ fallback trên mẫu đại diện |
+| 1 | `OBSERVED` | Needs query link and metric definition; "93%" may be baseline |
+| 2 | `HYPOTHESIS` | Predicts finding a key-format change and misses by version |
+| 3 | `REPORTED` | Customer feedback; total affected users unknown |
+| 4 | `PROPOSED_ACTION` | Not yet an approved decision or completed action |
+| 5 | Causal hypothesis **written as conclusion** | No direct proof yet that Redis is broken |
+| 6 | `OBSERVED` with limitations | Needs fallback proportion over a representative sample |
 
-Viết lại câu 5:
+Rewrite of line 5:
 
-> “Latency của ứng dụng tăng trong cùng khoảng thời gian cache hit ratio giảm. Một giả thuyết là truy cập Redis chậm hoặc cache miss tăng gây tăng đường đi fallback. Cần kiểm tra Redis latency, error rate, miss theo key/version và phân bố trace trước khi kết luận.”
+> "Application latency rose in the same window that cache hit ratio dropped. One hypothesis is slow Redis access or increased cache misses driving more fallback traffic. Need to check Redis latency, error rate, misses by key/version, and trace distribution before concluding."
 
-### 13.2. Bài tập 2 — Chọn phép kiểm tra phân biệt
+### 13.2. Exercise 2 — Choosing Discriminating Checks
 
-Trong một đợt checkout 503 sau deploy, có hai giả thuyết:
+During a post-deploy checkout 503 incident, there are two hypotheses:
 
-- H1: một feature flag mới khiến request đi qua nhánh lỗi trong ứng dụng.
-- H2: provider thanh toán P phản hồi chậm độc lập với feature flag.
+- H1: a new feature flag routes requests through a buggy application branch.
+- H2: payment provider P is responding slowly independently of the feature flag.
 
-Hãy đề xuất **một phép kiểm tra ít rủi ro** cho mỗi giả thuyết, kèm điều kiện làm giả thuyết yếu đi.
+Propose **one low-risk check** for each hypothesis, along with a condition that would weaken it.
 
-**Gợi ý:**
+**Guidance:**
 
-| Giả thuyết | Phép kiểm tra | Điều làm giảm độ tin cậy |
+| Hypothesis | Check | Condition that reduces confidence |
 | --- | --- | --- |
-| H1 | Đối chiếu trace và tỷ lệ lỗi theo `flag_on/flag_off` trên tập có đủ cỡ mẫu, cùng route/vùng; xem nơi trả 503 | Lỗi tương tự ở cả nhóm `flag_off` và không đi qua nhánh flag, sau khi kiểm tra được nhiễu |
-| H2 | Đối chiếu timeout khi gọi P ở các service/caller độc lập, upstream response time và dấu thời gian lỗi | Đường gọi P ổn định trong nhóm trace đại diện, lỗi phát sinh trước bước gọi P |
+| H1 | Compare traces and error rates by `flag_on/flag_off` with adequate sample size, same route/region; check where 503 originates | Similar error rates appear in `flag_off` and outside the flag branch after controlling for confounders |
+| H2 | Check timeouts calling P across independent services/callers, upstream response times, and error timestamps | Calls to P are stable in representative traces; errors originate prior to the P call |
 
-Kết quả khác nhau giữa hai nhóm cần kiểm tra sự khác biệt về traffic, vùng, retry và lựa chọn mẫu. Phép đối chiếu không ngẫu nhiên có thể giúp ưu tiên điều tra nhưng chưa tự bảo đảm nhân quả.
+Differences between the two groups must be checked for traffic, region, retry, and sample selection differences. Non-random comparisons help prioritize investigation but do not prove causation alone.
 
-### 13.3. Bài tập 3 — Soạn một bản cập nhật khẩn cấp
+### 13.3. Exercise 3 — Drafting an Emergency Update
 
-Dữ kiện giả định:
+Hypothetical facts:
 
 ~~~text
-11:00 UTC: alert checkout 5xx kích hoạt.
-11:03 UTC: IC khai báo incident; severity theo tác động đang đánh giá.
-11:05 UTC: deployment gần thời điểm lỗi được xác nhận từ release log.
-11:07 UTC: Technical Lead phát hiện timeout ở đường gọi một dependency.
-11:08 UTC: chưa có đủ số liệu định lượng số người dùng ảnh hưởng.
-11:10 UTC: kế hoạch giảm thiểu đang được IC và owner đánh giá, chưa phê duyệt.
+11:00 UTC: checkout 5xx alert triggered.
+11:03 UTC: IC declared incident; impact-based severity under evaluation.
+11:05 UTC: deployment close to error onset confirmed from release log.
+11:07 UTC: Technical Lead spotted timeouts on a dependency call.
+11:08 UTC: insufficient quantitative data on affected user count.
+11:10 UTC: mitigation plan under review by IC and owner, not yet approved.
 ~~~
 
-Viết bản cập nhật 4–6 câu cho nội bộ, gồm quan sát có nguồn, mức độ chưa biết, trạng thái hành động và mốc cập nhật tiếp theo. Không được viết “deploy là nguyên nhân” hoặc “đã khắc phục”.
+Write a 4–6 sentence internal update containing sourced observations, uncertainty level, action status, and next update time. Do not write "deploy is the cause" or "resolved."
 
-**Một bản trả lời tham khảo:**
+**Reference answer:**
 
-> “11:10 UTC — Nhóm đang điều tra HTTP 5xx của checkout sau cảnh báo lúc 11:00 UTC. Release log xác nhận có một thay đổi gần thời điểm lỗi; trace mẫu ghi nhận timeout trên đường gọi dependency, **chưa xác nhận quan hệ nhân quả**. Phạm vi người dùng ảnh hưởng và mức severity cuối cùng đang được đánh giá. Technical Lead tiếp tục thu thập các phép đo theo route/vùng, còn IC đang xem xét phương án giảm thiểu và rủi ro trước khi phê duyệt. Cập nhật tiếp dự kiến 11:20 UTC.”
+> "11:10 UTC — Team is investigating checkout HTTP 5xx following an alert at 11:00 UTC. Release logs confirm a deployment occurred close to the error onset; sample traces show timeouts on a dependency call, **causal relationship unconfirmed**. Affected user scope and final severity remain under evaluation. Technical Lead is gathering per-route/region metrics while the IC reviews mitigation options and risks prior to approval. Next update expected 11:20 UTC."
 
-### 13.4. Tự đánh giá
+### 13.4. Self-Assessment
 
-Một câu trả lời đạt yêu cầu khi:
+An answer meets the standard when it:
 
-- Không biến lời báo cáo, tương quan hoặc ý kiến cá nhân thành nguyên nhân đã xác nhận.
-- Có nguồn, thời gian, phạm vi và giới hạn quan sát khi thông tin cho phép.
-- Mỗi giả thuyết có dự đoán, phép thử và khả năng bị bác bỏ.
-- Có người phụ trách và mốc cập nhật cho điều chưa rõ.
-- Đề xuất giảm thiểu dựa trên ảnh hưởng và rủi ro, không cần chờ root cause nhưng vẫn đo kết quả.
-- Truyền thông phản ánh chính xác trạng thái “đang điều tra / đang giảm thiểu / đã kiểm chứng khôi phục”.
+- Does not turn reports, correlations, or personal opinions into confirmed causes.
+- Includes sources, timestamps, scope, and observation limits where information allows.
+- Gives each hypothesis a prediction, test, and way to be falsified.
+- Assigns owners and update milestones for unknowns.
+- Bases mitigation proposals on impact and risk without waiting for root cause, yet measures outcomes.
+- Communicates accurately as "investigating / mitigating / recovery verified."
 
-## 14. Checklist áp dụng ngay trong sự cố
+## 14. In-Incident Checklist
 
-Trước khi chốt một nội dung vào tài liệu chuẩn hoặc phát thông báo, tự hỏi:
+Before locking an entry into the canonical document or issuing a notice, ask:
 
-- **Nguồn:** Có log, metric, trace, ticket hoặc người báo cụ thể không? Truy vấn có thể mở lại?
-- **Thời gian:** Dữ liệu có cửa sổ và timezone rõ ràng? Thời điểm quan sát khác thời điểm nhập tài liệu không?
-- **Phạm vi:** Đang nói về request, người dùng, vùng, service hay toàn hệ thống? Có mẫu số và giới hạn đo?
-- **Loại phát biểu:** Đây là sự kiện/quan sát, suy luận, giả thuyết, đề xuất, quyết định hay kết luận?
-- **Nhân quả:** Có cơ chế và bằng chứng phân biệt với giả thuyết khác, hay chỉ là tương quan theo thời gian?
-- **Độ bất định:** Điều gì chưa biết, nguồn có thể sai ở đâu và ai sẽ kiểm tra tiếp?
-- **Giảm thiểu:** Quyết định được phê duyệt chưa, rủi ro/rollback plan là gì, đo hiệu lực bằng gì?
-- **Khôi phục:** Có kiểm tra hành trình người dùng và hậu quả tồn đọng, thay vì chỉ nhìn job hoàn tất?
-- **Truyền thông:** Nội dung cho từng đối tượng có nêu đúng điều đã xác nhận và lịch cập nhật?
-- **Hậu kiểm:** Có giữ lại giả thuyết đã bị bác bỏ, đính chính và bối cảnh quyết định để học hỏi không đổ lỗi?
+- **Source:** Is there a specific log, metric, trace, ticket, or reporter? Can the query be reopened?
+- **Time:** Does the data have an explicit window and timezone? Is observation time separated from document entry time?
+- **Scope:** Are we talking about requests, users, a region, a service, or the whole system? Are denominators and measurement limits included?
+- **Statement type:** Is this an event/observation, inference, hypothesis, proposal, decision, or conclusion?
+- **Causation:** Is there a mechanism and evidence distinguishing it from competing hypotheses, or only temporal correlation?
+- **Uncertainty:** What is unknown, where could the source be wrong, and who will check next?
+- **Mitigation:** Is the decision approved, what are the risks/rollback plan, and how is effectiveness measured?
+- **Recovery:** Were user journeys and lingering backlog verified rather than looking only at job completion?
+- **Communications:** Does messaging for each audience state confirmed facts accurately and provide an update schedule?
+- **Postmortem:** Are rejected hypotheses, corrections, and decision context preserved for blameless learning?
 
-**Ghi nhớ:** trong Incident Command, **sự thật quan sát được là đầu vào cho quyết định; giả thuyết là công cụ để tìm thêm bằng chứng; kết luận nguyên nhân là kết quả của kiểm chứng**. Giữ ba lớp này tách bạch giúp đội ứng phó nhanh mà không đánh đổi tính chính xác, đồng thời tạo nền tảng cho truyền thông đáng tin cậy, khôi phục có chứng cứ, postmortem không đổ lỗi và cải tiến runbook qua mỗi lần diễn tập.
+**Remember:** in Incident Command, **observed facts are inputs to decisions; hypotheses are tools to gather more evidence; causal conclusions are the result of verification**. Keeping these three layers distinct helps teams respond quickly without sacrificing accuracy, while building the foundation for trustworthy communications, evidence-backed recovery, blameless postmortems, and better runbooks after every drill.

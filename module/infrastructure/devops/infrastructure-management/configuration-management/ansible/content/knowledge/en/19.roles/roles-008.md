@@ -1,37 +1,37 @@
-# Khai báo phụ thuộc role và kiểm soát thứ tự áp dụng
+# Declaring Role Dependencies and Controlling Application Order
 
-Trong Ansible, **role** đóng gói các tác vụ cấu hình có cùng trách nhiệm, ví dụ thiết lập nền hệ điều hành, cài runtime, cấu hình ứng dụng và bật giám sát. Khi một role chỉ hoạt động đúng sau khi role khác hoàn thành các bước chuẩn bị, ta cần mô tả **phụ thuộc role** và tổ chức **thứ tự thực thi** một cách có chủ đích.
+In Ansible, a **role** packages configuration tasks sharing a single responsibility—such as setting up the OS baseline, installing a runtime, configuring an application, and enabling monitoring. When one role only works correctly after another role finishes its preparation steps, we must explicitly express **role dependencies** and orchestrate **execution order**.
 
-Bài học thuộc chương **Roles** của lộ trình quản trị cấu hình hạ tầng bằng Ansible. Bạn sẽ học cách khai báo `dependencies` trong `meta/main.yml`, truyền tham số cho role phụ thuộc, xác định thứ tự chạy giữa `pre_tasks`, `roles`, `tasks` và `post_tasks`, lựa chọn `import_role` hoặc `include_role` khi cần điều phối động, và tránh những lỗi phát sinh từ việc role bị gọi trùng hoặc handler chạy muộn.
+This lesson belongs to the **Roles** chapter of the Ansible infrastructure configuration management track. You will learn how to declare `dependencies` in `meta/main.yml`, pass parameters to dependent roles, determine execution order across `pre_tasks`, `roles`, `tasks`, and `post_tasks`, choose `import_role` or `include_role` when dynamic orchestration is needed, and avoid pitfalls caused by duplicate role runs or delayed handlers.
 
-## 1. Phụ thuộc role giải quyết vấn đề gì?
+## 1. What Problem Do Role Dependencies Solve?
 
-Giả sử một máy web cần hoàn thành ba công việc:
+Suppose a web server must complete three tasks:
 
-1. Áp dụng cấu hình hệ thống cơ bản, chẳng hạn tạo thư mục và người dùng vận hành.
-2. Chuẩn bị runtime để dịch vụ có thể chạy.
-3. Triển khai và cấu hình ứng dụng.
+1. Apply baseline OS configuration, such as creating directories and operational users.
+2. Prepare the runtime so the service can run.
+3. Deploy and configure the application.
 
-Nếu gộp mọi thứ vào một role rất lớn, mỗi thay đổi có thể ảnh hưởng cả quy trình. Nếu tách thành nhiều role nhưng không ghi rõ quan hệ, người gọi playbook phải nhớ thứ tự bắt buộc.
+Putting everything into one giant role means any change can affect the entire workflow. Splitting into multiple roles without recording relationships forces playbook authors to memorize the mandatory order.
 
-Ansible cho phép role `application` tuyên bố rằng nó **phụ thuộc** vào `system_baseline` và `app_runtime`. Khi `application` được gọi, các role phụ thuộc được xử lý trước phần tác vụ chính của `application`.
+Ansible allows the `application` role to declare that it **depends** on `system_baseline` and `app_runtime`. When `application` is invoked, its dependent roles are processed before `application`'s main tasks.
 
 ```mermaid
 flowchart TD
-    P["Playbook gọi application"] --> A["Role application"]
-    A --> B["Phụ thuộc: system_baseline"]
-    A --> C["Phụ thuộc: app_runtime"]
-    B --> D["Tác vụ application"]
+    P["Playbook calls application"] --> A["Role application"]
+    A --> B["Dependency: system_baseline"]
+    A --> C["Dependency: app_runtime"]
+    B --> D["application tasks"]
     C --> D
 ```
 
-Sơ đồ thể hiện quan hệ tiên quyết: `system_baseline` và `app_runtime` phải được xử lý trước khi bắt đầu tác vụ của `application`. Thứ tự giữa nhiều dependency được xác định bằng thứ tự khai báo và cách Ansible giải quyết các phụ thuộc lồng nhau.
+The diagram shows prerequisite relationships: `system_baseline` and `app_runtime` must be processed before `application`'s tasks start. Order among multiple dependencies is determined by declaration order and how Ansible resolves nested dependencies.
 
-**Phân biệt quan trọng:** phụ thuộc role là một quan hệ **thực thi tác vụ**. Để sử dụng role, role đó vẫn phải được tìm thấy trong đường dẫn role hoặc collection đang có. Trong dự án thực tế, hãy quản lý nguồn và phiên bản cài đặt thông qua `requirements.yml`, collection và quy trình triển khai tương ứng.
+**Important distinction:** role dependencies represent a **task execution** relationship. To be used, the dependent role must still be locatable in the active role path or collections. In real projects, manage installation sources and versions via `requirements.yml`, collections, and the corresponding deployment workflow.
 
-## 2. Khai báo `dependencies` trong `meta/main.yml`
+## 2. Declaring `dependencies` in `meta/main.yml`
 
-Mỗi role có thể định nghĩa metadata tại:
+Each role can define metadata at:
 
 ```text
 roles/
@@ -47,7 +47,7 @@ roles/
     └── templates/
 ```
 
-Trong `roles/application/meta/main.yml`, trường `dependencies` chứa danh sách role phải được xử lý trước `application`:
+In `roles/application/meta/main.yml`, the `dependencies` field lists roles that must be processed before `application`:
 
 ```yaml
 ---
@@ -56,9 +56,9 @@ dependencies:
   - role: app_runtime
 ```
 
-Khi playbook gọi `application`, Ansible giải quyết và chạy các role phụ thuộc trước khi thực hiện `roles/application/tasks/main.yml`. Với nhiều phần tử không có quan hệ lồng nhau, Ansible xử lý các dependency theo thứ tự trong danh sách.
+When a playbook calls `application`, Ansible resolves and runs the dependent roles prior to executing `roles/application/tasks/main.yml`. For multiple entries without nested relationships, Ansible processes dependencies in list order.
 
-Có thể truyền biến tại từng dependency:
+You can pass variables on each dependency:
 
 ```yaml
 ---
@@ -72,15 +72,15 @@ dependencies:
       runtime_major: "3"
 ```
 
-Như vậy, cùng một role `app_runtime` có thể phục vụ nhiều ứng dụng với dữ liệu khác nhau. Các giá trị được truyền qua `vars` phải phù hợp với hợp đồng biến của role nhận.
+Thus, the same `app_runtime` role can serve multiple applications with different parameters. Values passed via `vars` must conform to the receiving role's variable contract.
 
-**Lưu ý về dữ liệu đầu vào:** đặt giá trị có thể tùy chỉnh trong `defaults/main.yml` của role và kiểm tra giá trị bắt buộc bằng `ansible.builtin.assert`. Tránh để role phụ thuộc phải đoán biến từ một inventory không được tài liệu hóa. Thứ tự ưu tiên biến của Ansible vẫn áp dụng; `vars` ở dependency không phải nơi duy nhất có thể định nghĩa cùng một tên biến.
+**Note on input data:** place customizable values in the role's `defaults/main.yml` and validate required values with `ansible.builtin.assert`. Avoid making a dependent role guess variables from an undocumented inventory. Ansible variable precedence still applies; `vars` on a dependency is not the only place where the same variable name could be defined.
 
-## 3. Ví dụ chạy được: ba role và thứ tự áp dụng
+## 3. Runnable Example: Three Roles and Application Order
 
-Ví dụ sau dùng `ansible.builtin.debug` và `ansible.builtin.assert` để kiểm chứng thứ tự, vì vậy không chỉnh sửa hệ thống. Có thể chạy trên `localhost` mà không cần máy chủ từ xa.
+The following example uses `ansible.builtin.debug` and `ansible.builtin.assert` to verify order without modifying the system. It can be run on `localhost` without remote servers.
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 role-order-demo/
@@ -172,13 +172,13 @@ dependencies:
     msg: "03 - application: {{ app_name }} tại cổng {{ app_port }}"
 ```
 
-Đứng trong thư mục `role-order-demo/` và chạy:
+From inside `role-order-demo/`, run:
 
 ```bash
 ansible-playbook -i localhost, -c local site.yml
 ```
 
-Các thông báo `debug` xuất hiện theo thứ tự:
+The `debug` messages appear in order:
 
 ```text
 01 - system_baseline: chuẩn bị các điều kiện chung
@@ -186,21 +186,21 @@ Các thông báo `debug` xuất hiện theo thứ tự:
 03 - application: inventory-api tại cổng 8080
 ```
 
-Tại sao lại như vậy?
+Why does this happen?
 
-- Playbook chỉ yêu cầu chạy `application`.
-- Ansible đọc metadata của `application` và xác định hai dependency.
-- `system_baseline` chạy trước, tiếp theo là `app_runtime`; giá trị `runtime_family` đã được truyền ở metadata.
-- Chỉ sau khi xử lý các dependency, Ansible mới thực hiện tác vụ chính của `application`.
-- Biến `app_port` nhận mặc định `8080` từ `defaults/main.yml`, còn `app_name` đến từ lời gọi role.
+- The playbook only asks to run `application`.
+- Ansible reads `application`'s metadata and identifies two dependencies.
+- `system_baseline` runs first, followed by `app_runtime`; the `runtime_family` value was supplied in metadata.
+- Only after processing dependencies does Ansible execute `application`'s main tasks.
+- `app_port` gets its default `8080` from `defaults/main.yml`, while `app_name` comes from the role invocation.
 
-Nếu bỏ danh sách `dependencies`, Ansible không còn biết rằng `application` cần hai role trên. Đó là lý do dependency nên mô tả một quan hệ tiên quyết thật sự thay vì chỉ là một lựa chọn trình bày.
+If you remove the `dependencies` list, Ansible no longer knows `application` needs those two roles. That is why dependencies should model genuine prerequisites rather than mere organizational preference.
 
-## 4. Phụ thuộc lồng nhau và thứ tự giải quyết
+## 4. Nested Dependencies and Resolution Order
 
-Phụ thuộc có thể nhiều tầng: `application` cần `app_runtime`, còn `app_runtime` cần `system_baseline`.
+Dependencies can span multiple layers: `application` needs `app_runtime`, and `app_runtime` needs `system_baseline`.
 
-Ví dụ:
+Example:
 
 **`roles/app_runtime/meta/main.yml`**
 
@@ -220,30 +220,30 @@ dependencies:
       runtime_family: python
 ```
 
-Trong trường hợp này, thứ tự logic là:
+In this case, the logical order is:
 
 ```text
 system_baseline  ->  app_runtime  ->  application
 ```
 
-Ansible giải quyết dependency của role trước khi thực thi role đó. Vì vậy quan hệ lồng nhau được xử lý đệ quy. Tránh cấu trúc vòng như `role_a -> role_b -> role_a`, vì nó biểu hiện thiết kế phụ thuộc không hợp lệ và làm quy trình khó vận hành.
+Ansible resolves a role's dependencies before executing that role. Therefore, nested relationships are processed recursively. Avoid circular structures like `role_a -> role_b -> role_a`, as they represent invalid dependency design and make workflows hard to operate.
 
-Nên đặt dependency tại **role thực sự có yêu cầu tiên quyết**. Chẳng hạn nếu `app_runtime` luôn cần `system_baseline` để hoạt động thì khai báo tại `app_runtime`; không yêu cầu mọi playbook sử dụng `app_runtime` tự nhớ thêm role khác.
+Place a dependency on **the role that actually has the prerequisite**. For instance, if `app_runtime` always needs `system_baseline` to function, declare it on `app_runtime`; do not force every playbook using `app_runtime` to remember to add another role manually.
 
-Tuy nhiên, đừng biến một role dùng chung thành bộ điều phối của toàn bộ hệ thống. Một role `system_baseline` nên thực hiện công việc nền rõ ràng, còn một role triển khai ứng dụng có thể phụ thuộc các thành phần đó theo nhu cầu.
+However, do not turn a shared role into an orchestrator for the entire system. A `system_baseline` role should perform clear foundational work, while an application deployment role can depend on those components as needed.
 
-## 5. Phân biệt thứ tự của playbook và thứ tự dependency
+## 5. Distinguishing Playbook Order from Dependency Order
 
-Ở cấp play, Ansible có các nhóm tác vụ theo thứ tự chính:
+At the play level, Ansible executes task groups in this primary order:
 
-| Thành phần trong play | Thứ tự tương đối | Mục đích thường gặp |
+| Play Component | Relative Order | Typical Purpose |
 | --- | --- | --- |
-| `pre_tasks` | Trước các role khai báo trong `roles` | Tiền kiểm, chuẩn bị biến hoặc điều kiện |
-| `roles` | Sau `pre_tasks`, trước `tasks` | Chạy role được liệt kê, kèm các dependency cần thiết |
-| `tasks` | Sau nhóm `roles` | Các bước điều phối bổ sung, có thể gọi role bằng include/import |
-| `post_tasks` | Sau `tasks` | Hậu kiểm, tổng hợp kết quả |
+| `pre_tasks` | Before roles declared in `roles` | Pre-checks, preparing variables or prerequisites |
+| `roles` | After `pre_tasks`, before `tasks` | Run listed roles along with required dependencies |
+| `tasks` | After the `roles` block | Additional orchestration steps; can call roles via include/import |
+| `post_tasks` | After `tasks` | Post-checks, summarizing results |
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -270,21 +270,21 @@ Ví dụ:
         msg: "C - post_tasks"
 ```
 
-Các dependency của `application` sẽ chạy trong giai đoạn xử lý `roles`, trước tác vụ chính của role. `pre_tasks` chạy trước giai đoạn đó, còn `tasks` và `post_tasks` ở phía sau.
+Dependencies of `application` execute during the `roles` processing phase, before the role's main tasks. `pre_tasks` runs before that phase, while `tasks` and `post_tasks` run afterward.
 
-**Handler có lịch riêng:** tác vụ được `notify` không khiến handler chạy ngay. Ansible thường xử lý handler ở những điểm đồng bộ sau các giai đoạn `pre_tasks`, `roles/tasks` và `post_tasks`; có thể yêu cầu chạy handler đã được notify sớm hơn bằng `ansible.builtin.meta: flush_handlers`. Xem phần 8 để tránh hiểu nhầm rằng role chạy xong nghĩa là mọi handler của role đã hoàn tất.
+**Handlers have their own schedule:** a task triggering `notify` does not run the handler immediately. Ansible normally processes handlers at synchronization points after `pre_tasks`, `roles/tasks`, and `post_tasks`; you can force notified handlers to run sooner using `ansible.builtin.meta: flush_handlers`. See section 8 to avoid assuming that finishing a role's tasks means all of its handlers have completed.
 
-## 6. `roles`, `import_role` và `include_role` khác nhau thế nào?
+## 6. How Do `roles`, `import_role`, and `include_role` Differ?
 
-Một role có thể được sử dụng theo nhiều cách, tùy yêu cầu điều phối.
+A role can be invoked in several ways depending on orchestration needs.
 
-| Cách gọi | Xử lý | Vị trí trong luồng chạy | Vòng lặp trên lời gọi |
+| Invocation | Processing | Position in Execution Flow | Looping on Call |
 | --- | --- | --- | --- |
-| `roles:` trong play | Khai báo role tĩnh | Giai đoạn role của play | Không dùng `loop` tại mục role |
-| `ansible.builtin.import_role` | Nhập tĩnh, được mở rộng khi phân tích playbook | Vị trí khai báo trong `tasks` | Không |
-| `ansible.builtin.include_role` | Bao gồm động khi thực thi tới tác vụ | Vị trí khai báo trong `tasks` | Có |
+| `roles:` in play | Static role declaration | Play's `roles` phase | Cannot use `loop` on role entry |
+| `ansible.builtin.import_role` | Static import, expanded during playbook parsing | Declared position in `tasks` | No |
+| `ansible.builtin.include_role` | Dynamic include when execution reaches the task | Declared position in `tasks` | Yes |
 
-Ví dụ nhập role ở một vị trí xác định:
+Example importing a role at a specific position:
 
 ```yaml
 - name: Thực thi runtime trước công việc tiếp theo
@@ -298,7 +298,7 @@ Ví dụ nhập role ở một vị trí xác định:
     msg: "Đã xử lý các tác vụ runtime"
 ```
 
-Ví dụ gọi động theo điều kiện:
+Example calling dynamically under a condition:
 
 ```yaml
 - name: Gọi role giám sát nếu được bật
@@ -307,13 +307,13 @@ Ví dụ gọi động theo điều kiện:
   when: observability_enabled | default(false) | bool
 ```
 
-Với `include_role`, điều kiện ở lời gọi quyết định có nạp role tại thời điểm đó. Với `import_role` và `roles:`, điều kiện gắn tại lời gọi tĩnh được áp cho các tác vụ của role khi chúng chạy; cần chú ý nếu một tác vụ thay đổi chính biến đang được kiểm tra.
+With `include_role`, the condition on the call decides whether to load the role at that moment. With `import_role` and `roles:`, a condition on the static call is applied to the role's tasks as they execute; watch out if a task modifies the very variable being tested.
 
-**Dependency của một role không biến mất chỉ vì bạn gọi role bằng `include_role`**. Nếu role có `meta/main.yml` chứa `dependencies`, các phụ thuộc vẫn nằm trong cơ chế thực thi role. Tuy nhiên, mức độ tái sử dụng và tính lặp còn chịu tác động của cơ chế chống chạy trùng, cần xem phần kế tiếp.
+**A role's dependencies do not vanish just because you invoke the role with `include_role`.** If a role's `meta/main.yml` contains `dependencies`, those dependencies remain part of executing that role. However, reusability and repetition are also affected by deduplication behavior, covered next.
 
-## 7. Kiểm soát role bị gọi lặp
+## 7. Controlling Repeated Role Executions
 
-Một role nền tảng có thể được nhiều role khác tham chiếu:
+A foundational role may be referenced by multiple other roles:
 
 ```mermaid
 flowchart TD
@@ -323,16 +323,16 @@ flowchart TD
     C --> D
 ```
 
-Nếu Ansible luôn chạy lại `system_baseline` mỗi lần gặp một dependency, cùng bộ tác vụ có thể bị thực hiện dư thừa. Ansible có cơ chế **khử trùng lặp role** trong các tình huống gọi tĩnh và xử lý dependency: khi một role đã được chạy với cùng bộ tham số, Ansible có thể bỏ qua lần gọi trùng.
+If Ansible always re-ran `system_baseline` every time it encountered a dependency, the same set of tasks could execute redundantly. Ansible provides **role deduplication** in static invocations and dependency resolution: once a role has run with the same parameter set, Ansible can skip duplicate invocations.
 
-### 7.1. Những điều cần hiểu đúng
+### 7.1. Key Points to Understand Correctly
 
-- Role cùng tên nhưng **bộ tham số khác nhau** có thể được xem là các lượt gọi khác nhau; không nên mặc định rằng mọi lần xuất hiện đều bị bỏ qua.
-- Phân biệt **tham số role** với việc biến được khai báo ở nơi khác trong inventory, `vars` của play hay `extra vars`. Khi cần kiểm soát các lượt gọi, hãy truyền tham số rõ ràng và kiểm chứng bằng playbook nhỏ.
-- Không dùng việc thay đổi `when` hoặc `tags` như một cách chắc chắn để buộc Ansible coi role là lượt chạy khác.
-- Nếu thực sự cần chạy lại cùng role trong các ngữ cảnh có kiểm soát, có thể dùng `ansible.builtin.include_role` ở từng điểm thích hợp hoặc đặt metadata `allow_duplicates: true` trong role liên quan. Chỉ dùng khi tác vụ của role an toàn với việc chạy lặp.
+- The same role name with **different parameter sets** may be treated as distinct invocations; do not assume every subsequent appearance is skipped.
+- Distinguish **role parameters** from variables declared elsewhere in inventory, play `vars`, or `extra vars`. When you need strict control over invocations, pass parameters explicitly and verify with a small playbook.
+- Do not rely on changing `when` or `tags` as a guaranteed way to force Ansible to treat a role as a separate execution.
+- If you genuinely need to run the same role repeatedly in controlled contexts, you can use `ansible.builtin.include_role` at the appropriate points or set `allow_duplicates: true` in the relevant role's metadata. Use this only when the role's tasks are safe for repeated execution.
 
-Metadata cho phép trùng lặp:
+Metadata allowing duplicates:
 
 ```yaml
 ---
@@ -340,11 +340,11 @@ allow_duplicates: true
 dependencies: []
 ```
 
-`allow_duplicates` tác động đến việc role có được phép thực thi nhiều lần với cùng tham số theo cơ chế role hay không. Đây không phải giải pháp cho tác vụ không idempotent: role vẫn phải được thiết kế để chạy lại không gây hỏng cấu hình hay tạo tác dụng ngoài ý muốn.
+`allow_duplicates` controls whether the role is permitted to run multiple times with the same parameters under role execution rules. It is not a substitute for idempotency: the role must still be designed so repeated runs do not corrupt configuration or cause unintended side effects.
 
-### 7.2. Khi nào nên dùng `include_role` với `loop`?
+### 7.2. When Should You Use `include_role` with `loop`?
 
-Nếu một mẫu role cần cấu hình ba instance khác nhau, cách gọi động thể hiện rõ ý định:
+If a role template needs to configure three separate instances, dynamic invocation expresses intent clearly:
 
 ```yaml
 - name: Cấu hình từng instance
@@ -359,7 +359,7 @@ Nếu một mẫu role cần cấu hình ba instance khác nhau, cách gọi đ�
     instance_port: "{{ instance.port }}"
 ```
 
-Ví dụ dữ liệu đầu vào:
+Example input data:
 
 ```yaml
 instances:
@@ -369,13 +369,13 @@ instances:
     port: 8081
 ```
 
-`include_role` có thể lặp tại lời gọi, trong khi `import_role` không hỗ trợ `loop` trên lời gọi. Với vòng lặp lồng nhau bên trong role, nên dùng `loop_control.loop_var` khác `instance` để tránh đè biến vòng lặp bên ngoài.
+`include_role` can loop at the call site, whereas `import_role` does not support `loop` on the call. For nested loops inside the role, use a `loop_control.loop_var` other than `instance` to avoid overwriting the outer loop variable.
 
-## 8. Phụ thuộc role không thay thế việc đồng bộ handler
+## 8. Role Dependencies Do Not Replace Handler Synchronization
 
-Đây là lỗi điều phối dễ gặp trong môi trường production. Giả sử role `app_runtime` thay đổi tệp cấu hình dịch vụ và phát `notify` để restart; role `application` cần dịch vụ đã restart trước khi thực hiện bước kiểm tra kết nối.
+This is a common orchestration bug in production. Suppose `app_runtime` modifies a service config file and sends `notify` to restart, while `application` needs the restarted service before running a connectivity test.
 
-Trong tác vụ của `app_runtime`:
+In `app_runtime`'s task:
 
 ```yaml
 - name: Cập nhật cấu hình runtime
@@ -388,7 +388,7 @@ Trong tác vụ của `app_runtime`:
   notify: Restart example runtime
 ```
 
-Và handler tương ứng:
+And the corresponding handler:
 
 ```yaml
 - name: Restart example runtime
@@ -397,9 +397,9 @@ Và handler tương ứng:
     state: restarted
 ```
 
-Nếu `application` chỉ khai báo phụ thuộc `app_runtime`, Ansible đảm bảo **tác vụ cấu hình** của runtime được xử lý trước, nhưng không nhất thiết handler restart đã hoàn thành trước tác vụ ứng dụng. Handler chờ đến điểm được flush.
+If `application` merely declares a dependency on `app_runtime`, Ansible guarantees the runtime's **configuration tasks** are processed first, but does not guarantee the restart handler has finished before application tasks run. Handlers wait until a flush point.
 
-Khi cần đồng bộ rõ ràng ở giữa các giai đoạn, có thể điều phối các role dưới `tasks`:
+When explicit synchronization between phases is required, orchestrate the roles under `tasks`:
 
 ```yaml
 ---
@@ -420,21 +420,21 @@ Khi cần đồng bộ rõ ràng ở giữa các giai đoạn, có thể điều
         name: application
 ```
 
-**Điều kiện của ví dụ:** đây là mẫu điều phối khi `application` **không đồng thời khai báo lại** `app_runtime` như một dependency; nếu có cả hai cơ chế, việc chạy trùng và cách xử lý dependency phải được xem xét riêng. `flush_handlers` thực thi **mọi handler đã được notify và đang chờ** tại thời điểm đó, không chỉ handler của `app_runtime`. Vì thế chỉ dùng ở mốc có chủ đích trong playbook.
+**Condition for this example:** this pattern assumes `application` **does not also declare** `app_runtime` as a dependency; if both mechanisms are present, duplicate execution and dependency handling must be evaluated separately. `flush_handlers` runs **every notified handler currently queued** at that point, not only handlers from `app_runtime`. Place it only at deliberate milestones in the playbook.
 
-Giải pháp khác là thiết kế role runtime sao cho nó bảo đảm trạng thái sẵn sàng bằng các tác vụ trực tiếp cần thiết, rồi mới cho role khác sử dụng. Chọn cách phù hợp với hợp đồng vận hành của role.
+Another solution is designing the runtime role so it guarantees readiness directly via its own tasks before other roles use it. Choose the approach matching the role's operational contract.
 
-## 9. Tổ chức dependency trong dự án lớn
+## 9. Organizing Dependencies in Large Projects
 
-Với nhiều host và nhiều môi trường, nên tách ba loại quyết định:
+With many hosts and environments, separate three categories of decisions:
 
-| Câu hỏi | Nơi quản lý nên ưu tiên | Ví dụ |
+| Question | Preferred Management Location | Example |
 | --- | --- | --- |
-| Role này cần role nào để hoạt động? | `roles/<role>/meta/main.yml` | `application` cần `app_runtime` |
-| Host hoặc môi trường nào dùng role? | Inventory, `group_vars` và playbook | Nhóm `web` dùng `application` |
-| Quy trình triển khai cần những mốc đồng bộ nào? | `pre_tasks`, `tasks`, `post_tasks`, `include_role` và handler | Flush handler trước health check |
+| Which roles does this role require to work? | `roles/<role>/meta/main.yml` | `application` requires `app_runtime` |
+| Which hosts or environments use the role? | Inventory, `group_vars`, and playbook | Group `web` uses `application` |
+| Which sync points does the deployment workflow need? | `pre_tasks`, `tasks`, `post_tasks`, `include_role`, and handlers | Flush handlers before health check |
 
-Ví dụ điều kiện bật giám sát theo môi trường:
+Example conditionally enabling monitoring by environment:
 
 ```yaml
 ---
@@ -452,79 +452,79 @@ Ví dụ điều kiện bật giám sát theo môi trường:
       when: enable_observability | default(false) | bool
 ```
 
-Biến `enable_observability` có thể được khai báo ở `group_vars` hoặc `host_vars` theo cấu trúc inventory. Role `application` tự quản lý phụ thuộc kỹ thuật bắt buộc, còn `observability` là bước tùy chọn phụ thuộc chính sách môi trường.
+`enable_observability` can be declared in `group_vars` or `host_vars` per inventory structure. The `application` role manages its mandatory technical dependencies itself, while `observability` is an optional step driven by environment policy.
 
-Khi sử dụng role từ collection, hãy tham chiếu tên đủ định danh khi phù hợp, ví dụ `company.platform.system_baseline`, đồng thời quản lý phiên bản collection trong tài liệu cài đặt. Tránh trộn lẫn câu hỏi “cài role/collection từ đâu?” với câu hỏi “role nào chạy trước?”.
+When using roles from collections, reference fully qualified names where appropriate—such as `company.platform.system_baseline`—and manage collection versions in installation documentation. Avoid conflating "where are roles/collections installed from?" with "which role runs first?"
 
-### Hợp đồng của role phụ thuộc
+### Contract of a Dependent Role
 
-Tối thiểu nên tài liệu hóa:
+At minimum, document:
 
-- **Đầu vào bắt buộc:** tên biến, kiểu dữ liệu, giá trị hợp lệ và nguồn khai báo.
-- **Đầu vào tùy chọn:** mặc định tại `defaults/main.yml` và ý nghĩa của từng giá trị.
-- **Tác động lên hệ thống:** package, file, service và handler mà role tạo hoặc thay đổi.
-- **Điều kiện tiên quyết:** dependency role và trạng thái hệ thống cần có trước khi chạy.
-- **Idempotence:** role có thể chạy lại an toàn hay có bước cần bảo vệ bằng `when` / kiểm tra hiện trạng.
-- **Giới hạn nền tảng:** hệ điều hành, phiên bản Ansible, module, collection và quyền nâng cao cần thiết.
+- **Required inputs:** variable names, data types, valid values, and declaration sources.
+- **Optional inputs:** defaults in `defaults/main.yml` and the meaning of each value.
+- **System impact:** packages, files, services, and handlers created or altered by the role.
+- **Prerequisites:** role dependencies and system state required before running.
+- **Idempotence:** whether the role can be re-run safely or has steps guarded by `when` / state checks.
+- **Platform limits:** OS, Ansible version, modules, collections, and elevated privileges required.
 
-Đối với thao tác quản lý cấu hình nhiều máy, hợp đồng rõ ràng giúp giảm lỗi chỉ xuất hiện trong một nhóm host cụ thể.
+For multi-host configuration management, a clear contract reduces bugs that appear only on a specific host group.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Role chính chạy khi điều kiện hệ thống chưa được chuẩn bị | Thiếu dependency trong `meta/main.yml` hoặc khai báo dependency sai cấp | Kiểm tra `roles/<role>/meta/main.yml` và thứ tự gọi |
-| Ansible báo không tìm được role phụ thuộc | Role chưa ở `roles_path` hoặc collection chưa được cung cấp | Kiểm tra cài đặt role/collection, tên FQCN và đường dẫn tra cứu |
-| Một role chạy ít lượt hơn dự kiến | Cơ chế khử trùng lặp role với cùng tham số | Xem lại mục tiêu gọi lặp; cân nhắc `include_role` hoặc `allow_duplicates` khi phù hợp |
-| Role nền chạy nhiều lần với biến khác nhau | Role được gọi với các bộ tham số khác nhau hoặc qua include động | Kiểm tra tham số truyền vào và khả năng chạy lặp an toàn |
-| Tác vụ ứng dụng chạy trước khi service restart | Handler còn đang chờ sau thay đổi cấu hình | Điều phối `flush_handlers` đúng thời điểm hoặc sửa hợp đồng role |
-| `when` hoạt động khác khi đổi import sang include | Import tĩnh áp điều kiện đến từng tác vụ, include động kiểm tra khi gọi | Chọn cơ chế dựa trên thời điểm muốn đánh giá điều kiện |
-| Role phụ thuộc lẫn nhau khó bảo trì | Quan hệ vòng hoặc role không có trách nhiệm rõ ràng | Tách phần chung thành role độc lập, loại bỏ chu trình |
-| Chạy đúng ở staging nhưng sai ở production | Khác inventory, giá trị biến, nền tảng hoặc quyền | So sánh inventory/vars, thử trên nhóm host nhỏ và kiểm tra quyền |
+| Main role runs before system prerequisites are ready | Missing dependency in `meta/main.yml` or declared at wrong level | Check `roles/<role>/meta/main.yml` and invocation order |
+| Ansible reports dependent role not found | Role not in `roles_path` or collection not installed | Verify role/collection installation, FQCN, and lookup paths |
+| A role runs fewer times than expected | Role deduplication with identical parameters | Review repeated-call intent; consider `include_role` or `allow_duplicates` when appropriate |
+| Baseline role runs multiple times with different variables | Role invoked with differing parameter sets or via dynamic include | Audit passed parameters and verify safe repeatability |
+| Application tasks run before service restarts | Handler still queued after config change | Orchestrate `flush_handlers` at the right moment or revise the role contract |
+| `when` behaves differently after switching from import to include | Static import applies condition to each task; dynamic include evaluates at call time | Choose mechanism based on when you want the condition evaluated |
+| Mutually dependent roles are hard to maintain | Circular dependency or unclear role boundaries | Extract shared logic into an independent role and eliminate cycles |
+| Works in staging but fails in production | Differences in inventory, variable values, platform, or privileges | Diff inventory/vars, test on a small host group, and verify permissions |
 
-Có thể dùng:
+Useful commands:
 
 ```bash
-# Xác nhận cấu trúc playbook và các nội dung tĩnh
+# Verify playbook structure and static content
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Xem thứ tự tác vụ Ansible có thể liệt kê trước khi chạy
+# Preview task order Ansible can list prior to running
 ansible-playbook -i inventory.ini site.yml --list-tasks
 
-# Kiểm tra thay đổi dự kiến, tùy khả năng check mode của từng module
+# Preview expected changes, subject to each module's check-mode support
 ansible-playbook -i inventory.ini site.yml --check --diff
 
-# Khi đã xác nhận phạm vi và có chủ đích chạy thật ở staging
+# Once scope is confirmed and intentionally running on staging
 ansible-playbook -i inventory.ini site.yml --limit staging
 ```
 
-`--list-tasks` giúp quan sát các tác vụ đã xác định tĩnh; những tác vụ chỉ được nạp qua `include_role` khi thực thi có thể chưa xuất hiện đầy đủ. `--check` không phải mô phỏng tuyệt đối đối với mọi module, nên cần kiểm tra tài liệu module và thử nghiệm trên inventory phù hợp trước khi áp dụng hàng loạt.
+`--list-tasks` helps inspect statically determined tasks; tasks loaded dynamically via `include_role` at runtime may not be fully listed. `--check` is not a complete simulation for all modules, so check module documentation and test against a suitable inventory before fleet-wide rollout.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Dependency căn bản.** Từ ví dụ mục 3, hoán đổi thứ tự `system_baseline` và `app_runtime` trong `roles/application/meta/main.yml`. Chạy lại và ghi nhận thứ tự các thông báo. Giải thích điều gì phụ thuộc thứ tự danh sách và điều gì phụ thuộc quan hệ tiên quyết.
+**Exercise 1 — Basic dependencies.** Using the section 3 example, swap the order of `system_baseline` and `app_runtime` in `roles/application/meta/main.yml`. Re-run and record the order of messages. Explain what depends on list order and what depends on prerequisite relationships.
 
-**Bài 2 — Dependency lồng nhau.** Chuyển `system_baseline` sang `roles/app_runtime/meta/main.yml`, để `application` chỉ phụ thuộc `app_runtime`. Kiểm tra chuỗi `system_baseline → app_runtime → application`.
+**Exercise 2 — Nested dependencies.** Move `system_baseline` into `roles/app_runtime/meta/main.yml`, so `application` depends only on `app_runtime`. Verify the chain `system_baseline → app_runtime → application`.
 
-**Bài 3 — Truyền biến.** Cho `app_runtime` kiểm tra `runtime_family` bằng `assert` và in giá trị. Truyền lần lượt `python` và `nodejs` từ `meta/main.yml` của role gọi; dự đoán đầu ra.
+**Exercise 3 — Passing variables.** Have `app_runtime` validate `runtime_family` with `assert` and print the value. Pass `python` and then `nodejs` from the calling role's `meta/main.yml`; predict the output.
 
-**Bài 4 — Điều phối tùy điều kiện.** Dùng `include_role` và biến `enable_observability` để chạy role giám sát khi bật tính năng. Thử cả `true` và `false`.
+**Exercise 4 — Conditional orchestration.** Use `include_role` and `enable_observability` to run the monitoring role when enabled. Test both `true` and `false`.
 
-**Bài 5 — Handler và các giai đoạn.** Tạo role thử nghiệm có tác vụ thay đổi file và notify handler. Quan sát thứ tự handler khi dùng `include_role`, rồi thêm `meta: flush_handlers` trước bước kiểm tra tiếp theo. Chỉ thử trên môi trường có quyền và tài nguyên do bạn kiểm soát.
+**Exercise 5 — Handlers and phases.** Create a test role with a task that modifies a file and notifies a handler. Observe handler timing when using `include_role`, then add `meta: flush_handlers` before the next check step. Test only in an environment where you control permissions and resources.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Phụ thuộc role được khai báo ở tệp nào và có quan hệ gì với `roles:` trong playbook?
-2. Khi `application` cần `app_runtime`, còn `app_runtime` cần `system_baseline`, thứ tự logic phải như thế nào?
-3. Tại sao không thể dựa riêng vào dependency để khẳng định handler restart đã hoàn thành?
-4. Khi nào `include_role` thuận tiện hơn `import_role`?
-5. Tại sao cùng một role được tham chiếu ở nhiều nơi vẫn có thể không chạy đúng số lần xuất hiện trong YAML?
+1. In which file are role dependencies declared, and how do they relate to `roles:` in a playbook?
+2. When `application` requires `app_runtime`, and `app_runtime` requires `system_baseline`, what must the logical execution order be?
+3. Why can you not rely solely on a dependency to guarantee a restart handler has already completed?
+4. When is `include_role` more suitable than `import_role`?
+5. Why might a role referenced in multiple places not execute the exact number of times it appears in YAML?
 
-## Ghi nhớ
+## Key Takeaways
 
-- Khai báo quan hệ **role phụ thuộc** trong `roles/<role>/meta/main.yml` bằng `dependencies`. Role phụ thuộc được xử lý trước tác vụ của role cần nó.
-- Phân biệt **thứ tự giai đoạn** của play (`pre_tasks`, `roles`, `tasks`, `post_tasks`) với **thứ tự dependency** bên trong role.
-- Dùng `import_role` cho lời gọi tĩnh, `include_role` khi cần gọi động theo điều kiện, theo vòng lặp hoặc tại một mốc điều phối cụ thể.
-- Hiểu cơ chế **khử trùng lặp** và `allow_duplicates` trước khi yêu cầu một role chạy nhiều lần.
-- Role đã thực hiện xong tác vụ chưa có nghĩa các **handler** đang chờ đã chạy xong; đồng bộ bằng `flush_handlers` khi thật sự cần.
-- Kiểm tra thứ tự bằng ví dụ nhỏ, `--syntax-check`, `--list-tasks` và `--check --diff` trước khi triển khai trên nhiều máy.
+- Declare **role dependencies** in `roles/<role>/meta/main.yml` using `dependencies`. Dependent roles are processed before the tasks of the role that requires them.
+- Distinguish **play phase order** (`pre_tasks`, `roles`, `tasks`, `post_tasks`) from **dependency order** inside roles.
+- Use `import_role` for static calls and `include_role` when dynamic conditions, loops, or specific orchestration points are needed.
+- Understand **deduplication** and `allow_duplicates` before expecting a role to execute multiple times.
+- Finishing a role's tasks does not mean its pending **handlers** have executed; synchronize with `flush_handlers` when genuinely required.
+- Verify ordering with small examples, `--syntax-check`, `--list-tasks`, and `--check --diff` before deploying across many hosts.

@@ -1,201 +1,201 @@
-# Chọn khóa khử trùng lặp và phạm vi duy nhất
+# Choosing Deduplication Keys and Uniqueness Scope
 
-> **Chương:** Khử trùng lặp  
+> **Chapter:** Deduplication  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Chọn khóa nhận diện sự kiện hoặc thực thể phù hợp với nghiệp vụ; xác định phạm vi duy nhất theo tenant, nguồn, đối tượng và thời gian; phân biệt bản gửi lại với bản cập nhật; thiết kế khử trùng lặp có kiểm chứng qua Java Collections, Stream API, batch, streaming và hệ xử lý phân tán.
+> **Goal:** Choose keys that identify events or entities according to business semantics; define uniqueness scope by tenant, source, entity, and time; distinguish redeliveries from updates; and design verifiable deduplication using Java Collections, Stream API, batch, streaming, and distributed processing.
 
-Một hệ thống thanh toán có thể gửi cùng một thông điệp hai lần vì chưa nhận được xác nhận từ phía tiêu thụ. Một đơn hàng cũng có thể được cập nhật hai lần vì giá thay đổi hoặc bị hủy. Hai trường hợp này **không giống nhau**: bản gửi lại cần tránh tác động lặp, trong khi bản cập nhật hợp lệ phải được áp dụng theo chính sách phiên bản.
+A payment system may send the same message twice because it did not receive an acknowledgment from the consumer. An order may also be updated twice because the price changed or it was cancelled. These two cases **are not the same**: redeliveries must avoid repeated side effects, whereas valid updates must be applied according to a versioning policy.
 
-Nếu khử trùng lặp chỉ bằng **orderId**, một đơn có nhiều dòng hàng có thể mất dữ liệu. Nếu chỉ bằng **eventId** mà không xét tenant hoặc hệ thống phát sinh, hai sự kiện khác nhau có thể bị gộp nhầm. Nếu giữ **mọi eventId mãi mãi** trong HashSet của một luồng vô hạn, bộ nhớ sẽ tăng không kiểm soát.
+If you deduplicate solely by **orderId**, a multi-line order can lose data. If you deduplicate solely by **eventId** without considering the tenant or originating system, two distinct events can be merged by mistake. If you keep **every eventId forever** in a `HashSet` over an unbounded stream, memory will grow without bound.
 
-Bài học tập trung vào câu hỏi quan trọng nhất trước khi chọn Set, Map hoặc state store: **Hai bản ghi được coi là trùng trong phạm vi nào, và tại sao?**
+This lesson focuses on the most important question to ask before choosing a `Set`, `Map`, or state store: **Within what scope are two records considered duplicates, and why?**
 
-## 1. Đầu tiên, xác định đang muốn loại loại trùng nào
+## 1. First, Identify Which Kind of Duplicate You Want to Remove
 
-Trong DATA_PROCESSING, một pipeline có thể chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp. Khử trùng lặp có thể xảy ra ở nhiều cấp khác nhau:
+In `DATA_PROCESSING`, a pipeline may normalize, filter, transform, join, group, and aggregate data. Deduplication can occur at multiple levels:
 
-| Loại trùng | Ví dụ | Mục tiêu | Khóa/cơ chế thường dùng |
+| Duplicate Type | Example | Goal | Common Key / Mechanism |
 | --- | --- | --- | --- |
-| Bản phát lại sự kiện (*delivery replay*) | Hàng đợi chuyển lại cùng giao dịch vì timeout | Chỉ áp tác động sự kiện một lần | Event identity ổn định |
-| Bản ghi nghiệp vụ bị nhập lặp | Một hóa đơn được import từ hai tệp | Không tạo hai hóa đơn | Business key và quy tắc nguồn |
-| Dòng con bị nhân khi JOIN | Một order line xuất hiện 3 lần vì join với 3 note | Không tăng sai số item hoặc tổng tiền | Khóa dòng con, hoặc chỉnh cardinality JOIN |
-| Thực thể có nhiều phiên bản | Cùng dòng hàng được sửa từ 40.00 thành 45.00 | Chọn/áp phiên bản đúng, không xóa mất cập nhật | Entity key + version/sequence |
-| Bản đo trùng trong cửa sổ | Thiết bị gửi cùng measurement trong một phiên | Loại bản gửi lại thuộc phạm vi đã định | Device + measurement ID hoặc window key |
-| Sự kiện trùng về ý nghĩa nhưng ID khác | Hai hệ thống ghi cùng một nghiệp vụ | Đối soát và hợp nhất có điều kiện | Business identity, source-of-truth, quy tắc xung đột |
+| Event redelivery (*delivery replay*) | Queue redelivers the same transaction due to timeout | Apply the event's effect only once | Stable event identity |
+| Business record imported twice | One invoice imported from two files | Do not create two invoices | Business key and source rules |
+| Child rows multiplied by JOIN | One order line appears 3 times after joining 3 notes | Do not inflate item count or total amount | Child row key, or adjust JOIN cardinality |
+| Entity with multiple versions | Same order line updated from 40.00 to 45.00 | Select/apply the right version without losing updates | Entity key + version/sequence |
+| Duplicate reading within a window | Device sends the same measurement within a session | Drop redeliveries within the defined scope | Device + measurement ID or window key |
+| Semantically duplicate events with different IDs | Two systems record the same business action | Reconcile and conditionally merge | Business identity, source-of-truth, conflict rules |
 
-**Khử trùng lặp** không đồng nghĩa với thao tác **distinct** trên tất cả cột, cũng không đồng nghĩa **chọn giá trị mới nhất**. Distinct dùng phép so sánh giá trị; chọn giá trị mới nhất là một dạng materialization/upsert. Chúng có thể hỗ trợ nhau, nhưng giải quyết các câu hỏi khác nhau.
+**Deduplication** is not synonymous with **`distinct` across all columns**, nor with **picking the latest value**. `distinct` uses value equality; picking the latest value is a form of materialization/upsert. They can complement each other, but they answer different questions.
 
-### Ba định danh dễ nhầm
+### Three Easily Confused Identifiers
 
-- **eventId / messageId:** Định danh một sự kiện logic; bản gửi lại cùng sự kiện phải giữ nguyên định danh theo hợp đồng nguồn.
-- **entityId / business key:** Định danh thực thể, ví dụ orderId, shipmentId hoặc accountId; một thực thể có thể có nhiều sự kiện hợp lệ.
-- **version / sequence:** Thứ tự thay đổi được nguồn đảm bảo trong một phạm vi, ví dụ số phiên bản của một order line; dùng để phân biệt bản cập nhật mới với bản cũ.
+- **eventId / messageId:** Identifies a logical event; redeliveries of the same event must preserve the identifier under the source contract.
+- **entityId / business key:** Identifies an entity, such as `orderId`, `shipmentId`, or `accountId`; a single entity can have many valid events.
+- **version / sequence:** Source-guaranteed change order within a scope, such as the version number of an order line; used to distinguish newer updates from older ones.
 
-Nếu một đơn có các sự kiện Created, Paid và Refunded, việc dùng orderId để dedup cả ba sẽ loại mất các chuyển đổi trạng thái cần thiết.
+If an order has `Created`, `Paid`, and `Refunded` events, deduplicating all three by `orderId` drops essential state transitions.
 
-## 2. Bộ dữ liệu xuyên suốt: cùng ID chưa chắc là cùng sự kiện
+## 2. Running Dataset: Same ID Does Not Always Mean Same Event
 
-Xét một luồng thay đổi dòng hàng, với mỗi event là **full after-image** của dòng hàng tại phiên bản đó. Số tiền biểu diễn bằng USD có hai chữ số thập phân. Với DELETE, amount = 0.00 chỉ là giá trị placeholder; xóa phải được xác định qua trường kind.
+Consider a stream of order-line changes, where each event is a **full after-image** of the line at that version. Amounts are expressed in USD with two decimal places. For `DELETE`, `amount = 0.00` is merely a placeholder; deletion must be determined via the `kind` field.
 
-| Dòng | tenant | source | eventId | orderId | lineId | kind | version | amount | Diễn giải |
+| Row | tenant | source | eventId | orderId | lineId | kind | version | amount | Interpretation |
 | ---: | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |
-| 1 | T1 | WEB | E01 | O01 | L01 | UPSERT | 1 | 40.00 | Tạo dòng hàng |
-| 2 | T1 | WEB | E01 | O01 | L01 | UPSERT | 1 | 40.00 | Phát lại dòng 1 |
-| 3 | T1 | WEB | E02 | O01 | L02 | UPSERT | 1 | 60.00 | Dòng hàng thứ hai |
-| 4 | T1 | WEB | E03 | O01 | L01 | UPSERT | 2 | 45.00 | Cập nhật giá dòng L01 |
-| 5 | T1 | WEB | E04 | O02 | L01 | UPSERT | 1 | 30.00 | Dòng L01 của đơn khác |
-| 6 | T2 | WEB | E01 | O01 | L01 | UPSERT | 1 | 70.00 | E01 ở tenant khác |
-| 7 | T1 | POS | E01 | O03 | L01 | UPSERT | 1 | 20.00 | E01 ở nguồn khác |
-| 8 | T1 | WEB | E05 | O01 | L02 | DELETE | 2 | 0.00 | Xóa dòng L02 |
-| 9 | T1 | WEB | E06 | O01 | L03 | UPSERT | 1 | 10.00 | Thêm dòng L03 |
-| 10 | T1 | WEB | E07 | O02 | L01 | UPSERT | 2 | 32.00 | Cập nhật dòng O02/L01 |
+| 1 | T1 | WEB | E01 | O01 | L01 | UPSERT | 1 | 40.00 | Create order line |
+| 2 | T1 | WEB | E01 | O01 | L01 | UPSERT | 1 | 40.00 | Replay of row 1 |
+| 3 | T1 | WEB | E02 | O01 | L02 | UPSERT | 1 | 60.00 | Second order line |
+| 4 | T1 | WEB | E03 | O01 | L01 | UPSERT | 2 | 45.00 | Update price of line L01 |
+| 5 | T1 | WEB | E04 | O02 | L01 | UPSERT | 1 | 30.00 | Line L01 of another order |
+| 6 | T2 | WEB | E01 | O01 | L01 | UPSERT | 1 | 70.00 | E01 in a different tenant |
+| 7 | T1 | POS | E01 | O03 | L01 | UPSERT | 1 | 20.00 | E01 from a different source |
+| 8 | T1 | WEB | E05 | O01 | L02 | DELETE | 2 | 0.00 | Delete line L02 |
+| 9 | T1 | WEB | E06 | O01 | L03 | UPSERT | 1 | 10.00 | Add line L03 |
+| 10 | T1 | WEB | E07 | O02 | L01 | UPSERT | 2 | 32.00 | Update line O02/L01 |
 
-**Giả định hợp đồng của fixture:** Một eventId chỉ duy nhất trong cặp **(tenant, source)**. Vì vậy các bản ghi mang E01 ở T2/WEB và T1/POS **không** phải bản phát lại của T1/WEB/E01. Trong khi đó dòng 2 là replay thật của dòng 1.
+**Fixture contract assumption:** An `eventId` is unique only within the pair **(tenant, source)**. Therefore, records carrying `E01` in `T2/WEB` and `T1/POS` are **not** replays of `T1/WEB/E01`. Meanwhile, row 2 is a genuine replay of row 1.
 
-Kỳ vọng sau dedup và dựng trạng thái:
+Expected results after deduplication and state materialization:
 
-- **10 thông điệp đầu vào**, **9 event logic duy nhất**, **1 replay**.
-- Dòng O01/L01 của tenant T1 có giá trị cuối 45.00, vì version 2 mới hơn version 1.
-- Dòng O01/L02 của T1 đã bị xóa ở version 2; không còn đóng góp 60.00.
-- Dòng O01/L03 của T1 có giá trị 10.00; tổng đơn **T1/O01 = 55.00**.
-- Dòng T1/O02/L01 có giá trị cuối 32.00; **T1/O02 = 32.00**.
-- Dòng T1/O03/L01 từ POS có giá trị 20.00; **T1/O03 = 20.00**.
-- Dòng T2/O01/L01 có giá trị 70.00; **T2/O01 = 70.00**.
-- Tổng các dòng hàng **hiện còn hiệu lực** là **177.00 USD**, không phải tổng các amount của mọi thông điệp.
+- **10 input messages**, **9 unique logical events**, **1 replay**.
+- Line `O01/L01` of tenant `T1` has final value `45.00`, because version 2 is newer than version 1.
+- Line `O01/L02` of `T1` was deleted at version 2; it no longer contributes `60.00`.
+- Line `O01/L03` of `T1` has value `10.00`; order total **T1/O01 = 55.00**.
+- Line `T1/O02/L01` has final value `32.00`; **T1/O02 = 32.00**.
+- Line `T1/O03/L01` from POS has value `20.00`; **T1/O03 = 20.00**.
+- Line `T2/O01/L01` has value `70.00`; **T2/O01 = 70.00**.
+- The total of **currently active** order lines is **177.00 USD**, not the sum of `amount` across all messages.
 
-Đây là ví dụ dựng **giá trị hiện tại từ full after-image**, không phải mô hình kế toán doanh thu đầy đủ. Trong thực tế, số tiền đã ghi sổ và khoản hoàn tiền có hợp đồng riêng.
+This example computes **current values from full after-images**, not a complete revenue accounting model. In production, booked amounts and refunds have their own contracts.
 
 ~~~mermaid
 flowchart TD
-    A["10 thông điệp"] --> B["Kiểm tra + chuẩn hóa"]
-    B --> C["Dedup theo tenant + source + eventId"]
-    C -->|"Replay"| D["1 replay, không áp tác động"]
-    C -->|"9 event logic"| E["Dựng state theo tenant + orderId + lineId"]
-    E --> F["Chọn version hợp lệ mới nhất"]
-    F --> G["Giữ tombstone DELETE"]
-    G --> H["5 dòng còn hiệu lực"]
-    H --> I["Group tổng theo tenant + orderId"]
+    A["10 messages"] --> B["Validate + normalize"]
+    B --> C["Dedup by tenant + source + eventId"]
+    C -->|"Replay"| D["1 replay, do not apply effect"]
+    C -->|"9 logical events"| E["Build state by tenant + orderId + lineId"]
+    E --> F["Select latest valid version"]
+    F --> G["Retain DELETE tombstone"]
+    G --> H["5 active lines"]
+    H --> I["Group and sum by tenant + orderId"]
 ~~~
 
-## 3. “Duy nhất” luôn cần một phạm vi
+## 3. “Unique” Always Needs a Scope
 
-Phát biểu “eventId là duy nhất” chưa đủ. Cần hỏi **duy nhất trong tập nào, trong bao lâu và do ai đảm bảo**.
+Stating “eventId is unique” is not enough. You must ask **unique within which set, for how long, and guaranteed by whom**.
 
-| Phạm vi | Ví dụ khóa | Trường hợp hợp lý | Rủi ro nếu áp sai |
+| Scope | Example Key | Valid Case | Risk If Misapplied |
 | --- | --- | --- | --- |
-| Toàn hệ thống | globallyUniqueEventId | Nguồn thật sự sinh ID duy nhất toàn cục | Gộp nhầm sự kiện nếu ID chỉ duy nhất cục bộ |
-| Theo tenant | (tenantId, eventId) | Mỗi tenant tự sinh eventId | Tenant A làm mất sự kiện của tenant B |
-| Theo tenant và nguồn | (tenantId, sourceId, eventId) | Mỗi nguồn có không gian ID riêng | WEB/E01 bị gộp với POS/E01 |
-| Theo thực thể | (tenantId, orderId, lineId) | Một dòng trạng thái hiện hành | Xóa mất nhiều phiên bản event hợp lệ |
-| Theo thực thể và phiên bản | (tenantId, orderId, lineId, version) | Kiểm tra tính duy nhất version | Hai nội dung cùng version cần báo xung đột |
-| Theo thao tác nghiệp vụ | (tenantId, operationType, requestId) | Idempotency của từng lệnh | Lệnh khác loại dùng cùng requestId bị nhầm |
-| Theo khoảng thời gian | (deviceId, measurementId, windowId) | ID chỉ được tái sử dụng giữa các phiên đo | Loại nhầm sự kiện ở cửa sổ khác |
-| Theo một file/lô | (batchId, rowId) | Nhận diện dòng vật lý để đối soát | Không nhận diện replay xuyên các lô |
-| Theo partition và offset | (topic, partition, offset) | Nhận diện vị trí một bản ghi trong một log cụ thể | Không dedup được cùng event phát ở offset khác |
+| System-wide | globallyUniqueEventId | Source genuinely generates globally unique IDs | Accidentally merges events if IDs are only locally unique |
+| Per tenant | (tenantId, eventId) | Each tenant generates its own eventIds | Tenant A causes loss of Tenant B's events |
+| Per tenant and source | (tenantId, sourceId, eventId) | Each source has its own ID namespace | WEB/E01 merged with POS/E01 |
+| Per entity | (tenantId, orderId, lineId) | One current-state row | Drops multiple valid event versions |
+| Per entity and version | (tenantId, orderId, lineId, version) | Checking version uniqueness | Two payloads at the same version need conflict reporting |
+| Per business operation | (tenantId, operationType, requestId) | Idempotency per command | Different command types reusing the same requestId get confused |
+| Per time interval | (deviceId, measurementId, windowId) | IDs are reused across measurement sessions | Incorrectly drops events from a different window |
+| Per file/batch | (batchId, rowId) | Identifying physical rows for reconciliation | Fails to detect replays across batches |
+| Per partition and offset | (topic, partition, offset) | Identifying a record's position in a specific log | Fails to dedup the same event published at another offset |
 
-**Phạm vi duy nhất của event** có thể khác **phạm vi của entity**. Trong fixture, event key là tenant + source + eventId, còn dòng hàng hiện hành được định danh bởi tenant + orderId + lineId. Không nên ép cả hai mục đích vào một khóa duy nhất.
+**Event uniqueness scope** can differ from **entity scope**. In the fixture, the event key is `tenant + source + eventId`, while an active order line is identified by `tenant + orderId + lineId`. Do not force both purposes into a single key.
 
-### Duy nhất theo không gian và theo thời gian
+### Uniqueness Across Space and Time
 
-Có nguồn đảm bảo ID chỉ không lặp **trong 24 giờ**, có nguồn đảm bảo không lặp **trong vòng đời đối tượng**, và có hệ thống phát sinh ID duy nhất toàn cục. Chọn cửa sổ dedup phải dựa trên **thời gian tối đa nguồn có thể gửi lại** và yêu cầu nghiệp vụ, không dựa đơn thuần trên độ dài một cửa sổ tính metric.
+Some sources guarantee IDs do not repeat **for 24 hours**, some guarantee non-repetition **over the object's lifecycle**, and some generate globally unique IDs. Choosing a dedup window must be based on the **maximum duration the source may redeliver** and business requirements, not merely the length of a metric aggregation window.
 
-Ví dụ một topic có retry/redelivery tối đa **72 giờ**. Nếu state eventId chỉ giữ 30 phút, replay sau một ngày có thể bị xem là sự kiện mới. Nếu dùng **TTL 72 giờ**, vẫn phải xét độ trễ thực tế, phục hồi từ backup và những sự kiện backfill cũ hơn; muốn replay lịch sử toàn bộ thì một TTL giới hạn có thể không đáp ứng được.
+For instance, a topic may have retry/redelivery up to **72 hours**. If `eventId` state is kept for only 30 minutes, a replay after one day can be treated as a new event. Even with a **72-hour TTL**, you still must consider real latency, recovery from backups, and older backfill events; if full historical replay is required, a bounded TTL may not suffice.
 
-**Cùng khóa ở các thời điểm khác nhau** là vấn đề thiết kế danh tính: nếu cùng requestId được phép tái sử dụng sau một năm thì điều đó phải nằm trong hợp đồng, bao gồm cách tính ranh giới thời gian và cách xử lý replay xuyên ranh giới.
+**Same key at different times** is an identity-design question: if the same `requestId` is allowed to be reused after one year, that must be stated in the contract, including how time boundaries are calculated and how replays crossing boundaries are handled.
 
-## 4. Quy trình chọn khóa khử trùng lặp
+## 4. Process for Choosing a Deduplication Key
 
-Dùng các câu hỏi theo thứ tự:
+Ask these questions in order:
 
-1. **Đang ngăn hành động nào bị lặp?** Ghi thanh toán, cộng tồn kho, gửi email, tạo đơn hay thêm measurement?
-2. **Một lần thực hiện logic có danh tính ổn định nào?** eventId, paymentId, requestId hoặc operationId do nguồn cung cấp?
-3. **Ai cấp khóa và bảo đảm gì?** Global, tenant, source, entity, phiên giao dịch hay chỉ theo kết nối?
-4. **Một entity có bao nhiêu event hợp lệ?** Có tạo, cập nhật, hủy, xóa, hiệu chỉnh hay không?
-5. **Cùng khóa nhưng khác payload có hợp lệ không?** Nếu là bản cập nhật, phiên bản ở đâu? Nếu không, cần fail/quarantine.
-6. **Nguồn có gửi lại sau bao lâu?** TTL dedup có phù hợp với replay, backfill và vận hành phục hồi?
-7. **Có nhiều nguồn hoặc tenant không?** Có phải mở rộng khóa bằng source/tenant/namespace?
-8. **Khi khóa thiếu thì làm gì?** Reject, quarantine, dùng secondary key có căn cứ hay yêu cầu sửa upstream?
-9. **Nếu phải chia partition, khóa nào giúp xử lý cùng identity nhất quán?**
-10. **Kiểm chứng ra sao?** Có fixture độc lập chứa replay, collision, update và xung đột?
+1. **What repeated action are we preventing?** Recording a payment, adding inventory, sending an email, creating an order, or appending a measurement?
+2. **What stable identity represents one logical execution?** `eventId`, `paymentId`, `requestId`, or `operationId` supplied by the source?
+3. **Who issues the key and what does it guarantee?** Global, tenant, source, entity, transaction session, or only per connection?
+4. **How many valid events can one entity have?** Are there creates, updates, cancellations, deletes, or adjustments?
+5. **Is the same key with a different payload valid?** If it is an update, where is the version? If not, fail/quarantine.
+6. **How long afterward can the source redeliver?** Does the dedup TTL match replay, backfill, and operational recovery?
+7. **Are there multiple sources or tenants?** Must the key be extended with source/tenant/namespace?
+8. **What if the key is missing?** Reject, quarantine, use a justified secondary key, or require an upstream fix?
+9. **If partitioning is needed, which key keeps the same identity consistently co-located?**
+10. **How do we verify it?** Do we have an independent fixture covering replays, collisions, updates, and conflicts?
 
-### Cây quyết định đơn giản
+### Simple Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Muốn loại gì?"] --> B{"Cùng một event được phát lại?"}
-    B -- "Có" --> C["Tìm event identity ổn định"]
-    C --> D["Chốt phạm vi tenant/source/time"]
-    D --> E["So nội dung canonical để phát hiện conflict"]
-    B -- "Không" --> F{"Muốn lấy state mới nhất?"}
-    F -- "Có" --> G["Entity key + version + quy tắc update/delete"]
-    F -- "Không" --> H["Kiểm tra business key và ý nghĩa nhóm"]
-    E --> I["Thiết kế TTL/replay và idempotent sink"]
+    A["What should be eliminated?"] --> B{"Same event redelivered?"}
+    B -- "Yes" --> C["Find stable event identity"]
+    C --> D["Lock tenant/source/time scope"]
+    D --> E["Compare canonical content to detect conflicts"]
+    B -- "No" --> F{"Want latest state?"}
+    F -- "Yes" --> G["Entity key + version + update/delete rules"]
+    F -- "No" --> H["Check business key and grouping semantics"]
+    E --> I["Design TTL/replay and idempotent sink"]
     G --> I
     H --> I
 ~~~
 
-Khi không có eventId đủ tin cậy, đừng vội dùng Hash toàn bộ payload làm thay thế. Hai hoạt động hợp lệ **có thể có nội dung giống nhau**; ví dụ cùng khách hàng mua hai lần đúng một số tiền. Gộp vì giống payload sẽ làm mất giao dịch thật.
+When no reliable `eventId` exists, do not rush to substitute a hash of the entire payload. Two valid actions **can have identical content**—for example, the same customer making two purchases for the exact same amount. Merging based on identical payloads will lose real transactions.
 
-## 5. Canonicalization: chuẩn hóa đúng nhưng không làm mờ danh tính
+## 5. Canonicalization: Normalize Correctly Without Blurring Identity
 
-Một nguồn có thể gửi **“  E01 ”** hoặc **“E01”**; một giá trị tiền có thể viết **40.0** hoặc **40.00**. Nếu hợp đồng cho phép, ta có thể chuẩn hóa trước khi so sánh.
+A source may send **“  E01 ”** or **“E01”**; a monetary amount may be written **40.0** or **40.00**. If the contract permits, we can normalize before comparing.
 
-Tuy nhiên:
+However:
 
-- **Không tự lower-case mọi ID.** Trong một số nguồn, mã “ab” và “AB” là hai thực thể khác nhau.
-- **Không trim toàn bộ payload tùy ý.** Khoảng trắng có thể có nghĩa trong nội dung văn bản hoặc một phần khóa.
-- **Không đồng nhất null, rỗng và thiếu trường** khi nghiệp vụ phân biệt.
-- **Không so sánh tiền khác currency** hoặc đơn vị đo khác nhau trước khi chuẩn hóa đúng đại lượng.
-- **Không chỉ dựa vào BigDecimal.equals** nếu chưa chuẩn hóa scale: BigDecimal của “40.0” và “40.00” có thể khác nhau theo equals mặc dù so sánh giá trị bằng compareTo cho kết quả 0.
-- **Không dùng phép nối chuỗi không phân tách** để tạo composite key. Ví dụ (“AB”, “C”) và (“A”, “BC”) đều thành “ABC”. Dùng record/tuple hoặc encoding có chiều dài rõ ràng.
-- **Không xem hash là bằng chứng tuyệt đối không xung đột.** Hash dùng để tối ưu so sánh cần xem xét collision, thuật toán, phiên bản và việc xác minh khi yêu cầu chính xác tuyệt đối.
+- **Do not automatically lowercase all IDs.** In some sources, codes `"ab"` and `"AB"` are two distinct entities.
+- **Do not arbitrarily trim entire payloads.** Whitespace can be significant in text content or part of a key.
+- **Do not equate `null`, empty string, and missing field** when business logic distinguishes them.
+- **Do not compare amounts in different currencies** or different units before normalizing to the proper measure.
+- **Do not rely solely on `BigDecimal.equals`** without normalizing scale: `BigDecimal` values for `"40.0"` and `"40.00"` differ under `equals` even though `compareTo` returns `0`.
+- **Do not use unseparated string concatenation** to build composite keys. For example, `("AB", "C")` and `("A", "BC")` both yield `"ABC"`. Use a record/tuple or unambiguous length-delimited encoding.
+- **Do not treat a hash as absolute proof of no conflict.** Hashing used to optimize comparisons must consider collisions, algorithm, version, and exact verification when strict accuracy is required.
 
-Có hai lớp kiểm tra nên tách:
+Two checking layers should be kept separate:
 
-**Kiểm tra cùng sự kiện (identity):** Cùng tenant + source + eventId thì có phải cùng một thay đổi logic không?
+**Same-event check (identity):** Given the same `tenant + source + eventId`, does this represent the same logical change?
 
-**Kiểm tra cùng nội dung (equivalence):** Nếu cùng identity, after-image hoặc các trường nghiệp vụ có tương đương theo canonicalization và phiên bản schema đã công bố không?
+**Same-content check (equivalence):** Given the same identity, are the after-image or business fields equivalent under the published canonicalization and schema version?
 
-Nếu identity giống nhưng nội dung khác, cần báo **CONFLICT_EVENT_ID**, không tự chọn ngẫu nhiên một bản rồi gọi là replay.
+If the identity matches while the content differs, raise **CONFLICT_EVENT_ID** rather than picking one arbitrarily and calling it a replay.
 
-### Dữ liệu trùng nhưng không nên bị loại
+### Duplicate Data That Should Not Be Dropped
 
-Ví dụ khách hàng gửi hai lệnh mua sản phẩm A, mỗi lệnh 40.00 USD, ở hai lần bấm khác nhau và có **hai operationId khác nhau**. Chúng có thể là hai giao dịch thật. Dùng (customerId, amount, productId) làm dedup key sẽ làm mất một giao dịch hợp lệ.
+For example, a customer submits two orders for product A, each 40.00 USD, in two separate clicks with **two different `operationId` values**. These may be two genuine transactions. Using `(customerId, amount, productId)` as a dedup key will drop a valid transaction.
 
-Ngược lại, người dùng bấm lại **cùng một lệnh** do timeout và client giữ nguyên idempotency key, server cần trả lại cùng kết quả thay vì tạo giao dịch mới.
+Conversely, if a user retries **the same command** due to a timeout and the client preserves the idempotency key, the server must return the same result rather than creating a new transaction.
 
-**Idempotency key** thể hiện danh tính một **yêu cầu logic**, không phải bằng chứng rằng mọi yêu cầu có cùng giá trị tham số đều là một yêu cầu.
+An **idempotency key** represents the identity of a **logical request**, not proof that every request with matching parameter values is the same request.
 
-## 6. Replay, update, correction và conflict là bốn quyết định khác nhau
+## 6. Replay, Update, Correction, and Conflict Are Four Different Decisions
 
-| Tình huống | Identity | Nội dung | Hành động đúng theo hợp đồng |
+| Scenario | Identity | Content | Correct Action per Contract |
 | --- | --- | --- | --- |
-| Replay | Cùng event key | Cùng nội dung canonical | Bỏ tác động lặp |
-| Conflict | Cùng event key | Khác nội dung canonical | Báo lỗi/quarantine hoặc áp cơ chế sửa nguồn được thẩm định |
-| Update | Event key khác; cùng entity key | Version mới hơn | Áp cập nhật hợp lệ |
-| Stale update | Event key khác; cùng entity key | Version cũ hơn state hiện hành | Không ghi đè bản mới; có thể ghi log đến muộn |
-| Same-version collision | Event key khác; cùng entity key/version | Nhiều thay đổi cạnh tranh | Báo vi phạm thứ tự hoặc giải quyết theo hợp đồng |
-| Delete | Event key mới; cùng entity key | Tombstone/version mới | Xóa projection nhưng giữ đủ dấu phiên bản |
-| Business correction | Event mới hoặc bản điều chỉnh có quan hệ tới event cũ | Có thể sửa metric đã công bố | Recompute/retract hoặc bút toán điều chỉnh |
+| Replay | Same event key | Same canonical content | Ignore repeated effect |
+| Conflict | Same event key | Different canonical content | Error/quarantine or apply validated source fix |
+| Update | Different event key; same entity key | Newer version | Apply valid update |
+| Stale update | Different event key; same entity key | Older version than current state | Do not overwrite newer state; optionally log late arrival |
+| Same-version collision | Different event key; same entity key/version | Competing changes | Flag ordering violation or resolve per contract |
+| Delete | New event key; same entity key | Tombstone/new version | Remove from projection while retaining version marker |
+| Business correction | New event or adjustment referencing old event | May revise published metrics | Recompute/retract or post adjusting entry |
 
-Với **full after-image**, một bản có version lớn nhất có thể xác định state mới nhất nếu version bảo đảm thứ tự và snapshot đủ trường. Với **delta** (“cộng thêm 5”, “trừ 2”), không được chỉ chọn bản version lớn nhất, vì phải áp các thay đổi cần thiết đúng một lần và theo thứ tự phù hợp.
+With **full after-images**, the record with the highest version can determine the latest state if versions guarantee order and snapshots contain all fields. With **deltas** (“add 5”, “subtract 2”), you must not simply pick the highest-version record, because all necessary changes must be applied once and in the proper order.
 
-### Bản xóa và nguy cơ hồi sinh
+### Deletes and the Risk of Resurrection
 
-Giả sử dòng O01/L02 bị xóa tại version 2. Nếu bỏ hẳn dấu xóa khỏi state rồi nhận muộn version 1, dòng ấy có thể xuất hiện lại. Để tránh **resurrection**, có thể giữ tombstone với version 2 đủ lâu, hoặc dùng nguồn/sink có bảo đảm order/version tương đương. Cần thống nhất retention theo replay và thời gian sửa dữ liệu.
+Suppose line `O01/L02` is deleted at version 2. If the delete marker is purged from state and version 1 later arrives late, that line could reappear. To prevent **resurrection**, retain a tombstone with version 2 long enough, or use a source/sink with equivalent ordering/versioning guarantees. Retention must align with replay and data-correction windows.
 
-## 7. Java 17: hai khóa khác nhau cho dedup event và trạng thái dòng hàng
+## 7. Java 17: Two Distinct Keys for Event Dedup and Order-Line State
 
-Ví dụ Java sau thể hiện rõ:
+The following Java example clearly demonstrates:
 
-- **EventKey = (tenantId, sourceId, eventId)** để chặn bản gửi lại.
-- **LineKey = (tenantId, orderId, lineId)** để dựng trạng thái hiện hành của dòng hàng.
-- **version** để chọn full after-image mới nhất và ngăn ghi đè bằng bản cũ.
-- **DELETE** để giữ tombstone và loại dòng đã xóa khỏi tổng.
-- **BigDecimal** để tránh lỗi biểu diễn thập phân khi tính tiền.
-- **Collections/Stream API** để xử lý nhóm và tổng.
+- **EventKey = (tenantId, sourceId, eventId)** to block redeliveries.
+- **LineKey = (tenantId, orderId, lineId)** to build the current state of an order line.
+- **version** to select the latest full after-image and prevent stale overwrites.
+- **DELETE** to retain tombstones and exclude deleted lines from totals.
+- **BigDecimal** to avoid floating-point representation errors in monetary calculations.
+- **Collections/Stream API** to group and sum.
 
-Đây là bài tập trên **một batch hữu hạn**. Nó không giả định Java Stream API cung cấp checkpoint hoặc exactly-once cho hệ streaming ngoài đời.
+This is an exercise on a **finite batch**. It does not assume the Java Stream API provides checkpointing or exactly-once guarantees for production streaming systems.
 
 ~~~java
 import java.math.BigDecimal;
@@ -250,7 +250,7 @@ public class DedupScopeDemo {
             );
         }
 
-        // Scale chung giúp so payload canonical bằng record.equals.
+        // Common scale allows canonical payload comparison via record.equals.
         BigDecimal amount = new BigDecimal(
             required(raw.amountText(), "amountText")
         ).setScale(2, RoundingMode.UNNECESSARY);
@@ -288,7 +288,7 @@ public class DedupScopeDemo {
             if (first.equals(change)) {
                 replay++;
             } else {
-                // Fail entire batch: không publish bản đầu tùy ý.
+                // Fail entire batch: do not arbitrarily publish the first one.
                 throw new IllegalStateException(
                     "CONFLICT_EVENT_ID: " + change.eventKey()
                 );
@@ -311,13 +311,13 @@ public class DedupScopeDemo {
                     event.version() > previous.version()) {
                 latest.put(key, event);
             } else if (event.version() == previous.version()) {
-                // Hợp đồng yêu cầu một change logic cho mỗi version.
+                // Contract requires one logical change per version.
                 throw new IllegalStateException(
                     "CONFLICT_LINE_VERSION: " + key
                 );
             }
-            // Event version nhỏ hơn là trạng thái cũ,
-            // không được ghi đè state có version cao hơn.
+            // Lower-version event is stale state and
+            // must not overwrite state with a higher version.
         }
         return latest;
     }
@@ -402,7 +402,7 @@ public class DedupScopeDemo {
 }
 ~~~
 
-Kết quả trọng tâm:
+Key output:
 
 ~~~text
 raw=10
@@ -415,69 +415,69 @@ OrderKey[tenantId=T2, orderId=O01]=70.00
 total=177.00
 ~~~
 
-**Giải thích:** E01 của T1/WEB bị phát lại nên chỉ giữ một event. E01 của T2/WEB và T1/POS vẫn là hai sự kiện hợp lệ, vì chúng nằm ở phạm vi ID khác. E03 nâng giá O01/L01 từ 40.00 lên 45.00. E05 xóa O01/L02; phần materialize vẫn giữ bản DELETE version 2, nhưng bước tổng hợp chỉ chọn các dòng UPSERT còn hiệu lực.
+**Explanation:** `E01` of `T1/WEB` was redelivered, so only one event is kept. `E01` of `T2/WEB` and `T1/POS` remain two valid events because they lie in different ID scopes. `E03` raises the price of `O01/L01` from `40.00` to `45.00`. `E05` deletes `O01/L02`; materialization keeps the version 2 `DELETE` record, while aggregation selects only active `UPSERT` lines.
 
-### Vì sao ví dụ không chỉ dùng distinct hoặc Set?
+### Why Does the Example Not Just Use `distinct` or a `Set`?
 
-Dùng Set của **mọi RawChange** chỉ phát hiện các record giống hệt nhau; nó không chứng minh được hai bản có cùng eventId nhưng nội dung mâu thuẫn. Dùng Set của **eventId** đơn lẻ sẽ bỏ nhầm các bản E01 thuộc tenant hoặc nguồn khác. Dùng Set của **LineKey** sẽ bỏ mất E03, E05 và E07 dù đó là cập nhật hợp lệ.
+Using a `Set` of **all `RawChange` instances** detects only identical records; it cannot prove two records with the same `eventId` have conflicting content. Using a `Set` of **`eventId` alone** mistakenly drops `E01` records belonging to other tenants or sources. Using a `Set` of **`LineKey`** drops `E03`, `E05`, and `E07` even though they are valid updates.
 
-Trong code:
+In the code:
 
-1. **LinkedHashMap theo EventKey** khử trùng lặp sự kiện, phát hiện xung đột payload và giữ một thứ tự ổn định để kiểm tra.
-2. **HashMap theo LineKey** tạo trạng thái từ full after-image đã dedup.
-3. **Version** ngăn bản cũ ghi đè state mới, nhưng không thay thế nhu cầu kiểm tra eventId.
-4. **Stream API** dùng filter, groupingBy và reducing khi tính tổng từ state có khóa đúng.
-5. **BigDecimal** và scale chuẩn giúp so giá trị và cộng tiền nhất quán theo hợp đồng decimal.
+1. **`LinkedHashMap` keyed by `EventKey`** deduplicates events, detects payload conflicts, and preserves a stable order for inspection.
+2. **`HashMap` keyed by `LineKey`** builds state from deduplicated full after-images.
+3. **`version`** prevents stale records from overwriting newer state, without replacing the need to check `eventId`.
+4. **Stream API** handles filtering, `groupingBy`, and `reducing` when summing from properly keyed state.
+5. **`BigDecimal`** and standardized scale enable consistent value comparison and addition per the decimal contract.
 
-**Phạm vi của code:** Một batch có dữ liệu hữu hạn, phiên bản tăng đáng tin cậy và event payload chứa toàn bộ trạng thái cần dựng. Không có join đa tiền tệ, hoàn tiền, state ngoài bộ nhớ, offset, checkpoint, watermark hay transactional sink. Đây là mô hình giảng dạy để phân biệt **dedup event** với **materialize entity state**.
+**Scope of the code:** A single finite batch with reliably increasing versions and event payloads containing full state. There are no multi-currency joins, refunds, out-of-memory state, offsets, checkpoints, watermarks, or transactional sinks. This is a pedagogical model for separating **event deduplication** from **entity state materialization**.
 
-### Thử một xung đột thực tế
+### Trying a Realistic Conflict
 
-Thêm vào cuối danh sách một bản:
+Append this record to the end of the list:
 
 ~~~java
 upsert("T1", "WEB", "E03", "O01", "L01", 2, "46.00")
 ~~~
 
-Nó có cùng **EventKey = (T1, WEB, E03)** với bản 45.00 nhưng nội dung khác. Hàm dedupEvents phải ném **CONFLICT_EVENT_ID** và không publish một kết quả dựa trên bản “gặp đầu tiên”. Nếu cùng dòng hàng có một thay đổi giá thật từ 45.00 sang 46.00, nguồn phải gửi **eventId mới và version mới** (hoặc một cơ chế correction được mô tả rõ).
+It shares **`EventKey = (T1, WEB, E03)`** with the `45.00` record, but its content differs. `dedupEvents` must throw **CONFLICT_EVENT_ID** and avoid publishing a result based on “first seen.” If the same line genuinely had a price change from `45.00` to `46.00`, the source must emit a **new `eventId` and new `version`** (or an explicitly described correction mechanism).
 
-## 8. Thứ tự xử lý có ảnh hưởng khi nào?
+## 8. When Does Processing Order Matter?
 
-Không phải mọi phép dedup đều bất biến theo thứ tự.
+Not all deduplication operations are order-invariant.
 
-**Trường hợp payload giống nhau:** Bản replay ở đầu hay cuối không đổi tập event logic nếu cùng event key và cùng canonical payload.
+**Identical payloads:** A replay arriving earlier or later does not alter the logical event set if event key and canonical payload match.
 
-**Trường hợp payload mâu thuẫn:** Nếu policy là “first wins”, đổi thứ tự đầu vào có thể đổi kết quả. Vì vậy, với dữ liệu tài chính hoặc trạng thái quan trọng, cần phát hiện và xử lý conflict thay vì chọn ngầm bản đầu/cuối.
+**Conflicting payloads:** With a “first wins” policy, changing input order can change the result. Therefore, for financial or critical state data, detect and handle conflicts rather than implicitly picking the first or last record.
 
-**Trường hợp event khác nhau cùng entity:** Chọn latest state dựa trên **version đáng tin cậy**, không dựa vào thứ tự một worker nhận thông điệp. Điều này đặc biệt quan trọng khi xử lý phân tán hoặc replay.
+**Different events for the same entity:** Select the latest state using a **reliable version**, not the order in which a worker receives messages. This is especially critical during distributed processing or replay.
 
-**Trường hợp delta:** Cộng +5 và -2 chỉ có thể cho tổng đúng nếu cả hai được áp đúng một lần và có trạng thái nền phù hợp; nhiều phép cập nhật khác còn phụ thuộc thứ tự. Một state store chỉ giữ “version lớn nhất đã thấy” và bỏ qua mọi version nhỏ hơn có thể làm mất **delta còn thiếu**.
+**Delta updates:** Adding `+5` and `-2` yields the right sum only if both are applied once against an appropriate baseline state; many other updates also depend on order. A state store that keeps only the “highest seen version” and drops lower versions can lose **missing deltas**.
 
-### Bản ghi trễ không tự là bản trùng
+### Late Records Are Not Automatically Duplicates
 
-Một event xảy ra lúc 09:04 nhưng đến lúc 09:10 có thể là **sự kiện hợp lệ đến muộn**, không phải duplicate. Hãy đánh giá hai trục khác nhau:
+An event occurring at `09:04` but arriving at `09:10` may be a **valid late event**, not a duplicate. Evaluate along two separate axes:
 
-- **Identity:** Event đã được xử lý trước đó chưa?
-- **Timeliness:** Event thuộc cửa sổ nghiệp vụ nào và còn được phép sửa kết quả không?
+- **Identity:** Has this event already been processed?
+- **Timeliness:** Which business window does it belong to, and is it still allowed to update results?
 
-Sự kiện **vừa trùng vừa đến muộn** có thể được phân loại theo một reason chính và nhiều findings phụ, nhưng quy tắc ưu tiên phải minh bạch để số đếm theo nhánh đối soát được.
+An event that is **both duplicate and late** can be classified with one primary reason and multiple secondary findings, provided precedence rules are transparent so per-branch counts reconcile.
 
-## 9. Batch: chọn một phạm vi snapshot có thể tái tạo
+## 9. Batch: Choosing a Reproducible Snapshot Scope
 
-Trong batch, một tập đầu vào hữu hạn giúp kiểm chứng dedup bằng số đếm và bảng đối chiếu. Quy trình:
+In batch processing, a finite input set allows verifying dedup with counts and reconciliation tables. Workflow:
 
-1. **Chốt input:** Snapshot nguồn, file checksum, batchId, ranh giới offset/transaction và phiên bản schema.
-2. **Chuẩn hóa:** Mã định danh, kiểu dữ liệu, đơn vị, timezone, phiên bản quy tắc.
-3. **Xác định identity:** Composite key theo hợp đồng, không dựa vào vị trí của dòng trong file trừ khi mục tiêu là nhận diện dòng vật lý.
-4. **Phân loại:** Unique, replay, conflicting-key, invalid; phân biệt filtered hợp lệ ở bước nghiệp vụ.
-5. **Dựng state/aggregate:** Nếu cần latest state, áp version hoặc event sourcing theo đúng loại sự kiện.
-6. **Đối soát:** Số dòng, số khóa duy nhất, tổng kết quả và số lý do loại.
-7. **Ghi đích:** Merge/upsert hoặc replace snapshot/partition có khả năng chạy lại an toàn.
-8. **Reprocess:** Dùng cùng input và ruleVersion cho kết quả tương đương; chỉ công bố khi batch đủ điều kiện.
+1. **Lock input:** source snapshot, file checksum, `batchId`, offset/transaction boundaries, and schema version.
+2. **Normalize:** identifiers, data types, units, timezones, rule version.
+3. **Determine identity:** composite key per contract, not based on line position in a file unless the goal is physical row identification.
+4. **Classify:** unique, replay, conflicting-key, invalid; distinguish valid records filtered later by business steps.
+5. **Materialize state/aggregate:** if latest state is needed, apply versioning or event sourcing according to event type.
+6. **Reconcile:** row count, unique key count, aggregated totals, and counts per rejection reason.
+7. **Write target:** merge/upsert or replace snapshot/partition safely for reruns.
+8. **Reprocess:** the same input and `ruleVersion` yield equivalent results; publish only when batch checks pass.
 
-### SQL minh họa cho kiểm tra khóa và xung đột
+### Illustrative SQL for Checking Keys and Conflicts
 
-Giả sử một bảng raw chứa tenant_id, source_id, event_id, payload_hash và batch_id. Bước đầu có thể nhóm để phát hiện khóa xuất hiện nhiều lần:
+Suppose a raw table holds `tenant_id`, `source_id`, `event_id`, `payload_hash`, and `batch_id`. A first step can group to detect repeated keys:
 
 ~~~sql
 SELECT
@@ -492,91 +492,91 @@ GROUP BY tenant_id, source_id, event_id
 HAVING COUNT(*) > 1;
 ~~~
 
-**Diễn giải:** Nếu distinct_payload_hashes > 1, các payload có khả năng mâu thuẫn và cần kiểm tra theo canonicalization. Nếu bằng 1, **chưa đủ để khẳng định hoàn toàn giống nhau** khi có hash collision hoặc khi hashing không bao phủ hết trường nghiệp vụ. Với dữ liệu quan trọng, so sánh nội dung canonical và các trường identity/version theo hợp đồng.
+**Interpretation:** If `distinct_payload_hashes > 1`, payloads likely conflict and require canonical inspection. If equal to 1, that is **not yet proof of complete equivalence** when hash collisions are possible or hashing omits business fields. For critical data, compare canonical content and identity/version fields per contract.
 
-Trong nhiều engine, có thể dùng ROW_NUMBER() OVER (PARTITION BY tenant_id, source_id, event_id ORDER BY ...) để giữ một bản cho mỗi key. Nhưng **ORDER BY phải có ý nghĩa và ổn định**, không dùng thứ tự nhập ngẫu nhiên để giải quyết xung đột thật. Phân loại conflict trước khi lựa chọn bản giữ lại.
+In many engines, `ROW_NUMBER() OVER (PARTITION BY tenant_id, source_id, event_id ORDER BY ...)` can retain one row per key. However, **`ORDER BY` must be meaningful and stable**—do not use arbitrary ingestion order to resolve genuine conflicts. Classify conflicts before selecting a retained row.
 
-**Cảnh báo về batchId:** Nếu một event được nhận trong hai batch khác nhau, dùng (batchId, eventId) làm identity sẽ coi hai bản là hai sự kiện khác nhau. batchId thích hợp để nhận diện **lần ingest**, không phải lúc nào cũng là một phần của khóa sự kiện nghiệp vụ.
+**Warning about `batchId`:** If an event is received across two different batches, using `(batchId, eventId)` as identity treats them as two distinct events. `batchId` is suitable for identifying an **ingest attempt**, not always as part of a business event key.
 
-## 10. Streaming: cửa sổ dedup khác cửa sổ tính metric
+## 10. Streaming: Dedup Windows Differ From Metric Windows
 
-Một hệ thống streaming có thể có:
+A streaming system may have:
 
-- **Cửa sổ metric:** Ví dụ 5 phút theo event time để đếm số đơn được thanh toán.
-- **Khoảng dedup:** Ví dụ 72 giờ để chặn một event có thể được gửi lại.
-- **Allowed lateness:** Ví dụ 10 phút cho phép cập nhật kết quả của cửa sổ metric đã phát.
-- **TTL state:** Thời gian lưu eventId và state dòng hàng; phải đủ để hỗ trợ replay/correction theo hợp đồng.
+- **Metric window:** e.g., 5-minute event-time windows to count paid orders.
+- **Dedup horizon:** e.g., 72 hours to block redelivery of an event.
+- **Allowed lateness:** e.g., 10 minutes allowing updates to emitted metric window results.
+- **State TTL:** retention time for `eventId` and line state; must cover replay/correction per contract.
 
-Bốn giá trị đó **không buộc phải bằng nhau**. Việc dùng TTL 5 phút chỉ vì window metric 5 phút có thể khiến một replay sau 6 phút được tính thành một sự kiện mới.
+These four durations **do not have to be equal**. Setting a 5-minute TTL merely because the metric window is 5 minutes can cause a replay after 6 minutes to be counted as a new event.
 
 ~~~mermaid
 flowchart LR
     A["Event stream"] --> B["Validate + normalize"]
-    B --> C["Dedup keyed state theo EventKey"]
-    C -->|"Replay"| R["Counter duplicate"]
-    C -->|"Unique event"| D["Materialize theo LineKey/version"]
+    B --> C["Dedup keyed state by EventKey"]
+    C -->|"Replay"| R["Duplicate counter"]
+    C -->|"Unique event"| D["Materialize by LineKey/version"]
     D --> E["Event-time window / aggregate"]
     E --> F["Upsert result + revision"]
     B --> X["Quarantine invalid/conflict"]
     C --> S["Checkpoint state/offset"]
 ~~~
 
-### 10.1. Chọn TTL bằng mô hình rủi ro
+### 10.1. Choosing TTL Using a Risk Model
 
-Giả sử bên gửi có thể retry đến 24 giờ, nhưng tổ vận hành đôi khi replay topic sau sự cố 5 ngày. Một TTL dedup 24 giờ **chỉ** bảo vệ phạm vi gửi lại bình thường; không bảo vệ replay vận hành 5 ngày. Có thể:
+Suppose a producer can retry up to 24 hours, yet operations occasionally replay a topic after a 5-day incident. A 24-hour dedup TTL **only** covers normal redeliveries; it does not cover a 5-day operational replay. Options include:
 
-- Tăng TTL và chấp nhận chi phí state.
-- Dùng idempotency ở sink với khóa bền vững theo thời gian nghiệp vụ.
-- Rebuild từ snapshot và log theo phiên bản, không cộng dồn một cách không kiểm soát.
-- Giới hạn rõ hỗ trợ replay/backfill; nếu chạy lại quá phạm vi, dùng quy trình rebuild/replace thay vì tiếp tục append.
+- Increase TTL and accept the state cost.
+- Use sink idempotency with a durable key tied to business time.
+- Rebuild from snapshots and versioned logs rather than blindly adding increments.
+- Explicitly bound replay/backfill support; beyond that scope, use a rebuild/replace procedure rather than continuing to append.
 
-Không có TTL tối ưu chung. Chọn dựa trên bảo đảm thực tế của nguồn, thời gian lưu log, allowed lateness, chi phí lưu state và nguy cơ sai khi phát lại.
+There is no single universal optimal TTL. Choose based on actual source guarantees, log retention, allowed lateness, state cost, and replay error risk.
 
-### 10.2. Khóa trùng trong một cửa sổ có thể là hai sự kiện hợp lệ
+### 10.2. Duplicate Keys Across Windows Can Be Two Valid Events
 
-Một thiết bị gửi measurementId = 17 lúc 09:01 và tái sử dụng số 17 lúc 10:01 vì bộ đếm reset sau mỗi giờ. Nếu hợp đồng nói measurementId chỉ duy nhất trong **phiên hoạt động**, khóa cần bao gồm sessionId hoặc scope equivalent. Dùng (deviceId, measurementId) mà bỏ sessionId sẽ gộp nhầm hai lần đo.
+A device sends `measurementId = 17` at `09:01` and reuses number `17` at `10:01` because its counter resets hourly. If the contract states `measurementId` is unique only within an **active session**, the key must include `sessionId` or equivalent scope. Using `(deviceId, measurementId)` without `sessionId` mistakenly merges two readings.
 
-Ngược lại, nếu một event được gửi lại sau khi sang cửa sổ metric khác, đưa windowId vào event key có thể làm cùng event trở thành **hai danh tính** và bị tính hai lần. Vì vậy phải hỏi: windowId là một phần **danh tính do nguồn xác lập** hay chỉ là thuộc tính do hệ xử lý gán tại thời điểm tính toán?
+Conversely, if an event is redelivered after crossing into another metric window, including `windowId` in the event key can give the same event **two identities** and count it twice. So ask: is `windowId` part of the **source-established identity** or merely a processing attribute assigned at compute time?
 
-### 10.3. Watermark không thay thế định danh
+### 10.3. Watermarks Do Not Replace Identity
 
-Watermark ước lượng tiến độ event time để quyết định khi nào kích hoạt hoặc chốt cửa sổ theo policy. Nó không khẳng định một bản ghi chưa xuất hiện trước đây hay nguồn đã gửi đủ tất cả sự kiện. Dedup vẫn cần event identity và state thích hợp; xử lý late event cần policy riêng.
+Watermarks estimate event-time progress to decide when to trigger or close windows per policy. They do not confirm that a record has never appeared before or that the source has sent all events. Deduplication still requires event identity and appropriate state; late-event handling needs its own policy.
 
-## 11. Phân tán: khóa ảnh hưởng vị trí state
+## 11. Distributed: Keys Determine State Placement
 
-Nếu hai bản của cùng một EventKey được phân tán tới hai worker không chia sẻ state, mỗi worker có thể coi bản mình nhận là unique. Kết quả là tác động bị nhân đôi.
+If two copies of the same `EventKey` are routed to two workers that do not share state, each worker may treat its copy as unique. The result is duplicated effects.
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Phân vùng hoặc repartition theo **EventKey** để dedup sự kiện.
-2. Sau dedup, có thể repartition theo **LineKey** để dựng trạng thái mới nhất của dòng hàng.
-3. Sau materialize, có thể group hoặc shuffle theo **OrderKey** để tính tổng đơn.
+1. Partition or repartition by **EventKey** to deduplicate events.
+2. After dedup, optionally repartition by **LineKey** to build latest order-line state.
+3. After materialization, group or shuffle by **OrderKey** to compute order totals.
 
 ~~~mermaid
 flowchart LR
-    A["Source partitions"] --> B["Shuffle theo EventKey"]
+    A["Source partitions"] --> B["Shuffle by EventKey"]
     B --> C["Dedup event state"]
-    C --> D["Shuffle theo LineKey"]
+    C --> D["Shuffle by LineKey"]
     D --> E["Current line state"]
-    E --> F["Group theo OrderKey"]
-    F --> G["Aggregate và sink"]
+    E --> F["Group by OrderKey"]
+    F --> G["Aggregate and sink"]
 ~~~
 
-Mỗi lần repartition có chi phí shuffle mạng, phân phối key và checkpoint. Nếu khóa bị lệch (hot key), một worker có thể trở thành nút nghẽn. Không đổi EventKey thành một khóa rộng hoặc hẹp tùy tiện chỉ để phân tải nếu làm mất bảo đảm dedup.
+Each repartition incurs network shuffle, key distribution, and checkpoint costs. If keys are skewed (hot keys), one worker can become a bottleneck. Do not arbitrarily widen or narrow `EventKey` just for load balancing if doing so breaks dedup guarantees.
 
-**Source offset không phải mặc nhiên là event identity.** Một sự kiện phát lại có thể nằm ở offset mới trong cùng topic; offset định danh vị trí log, không đồng nhất một giao dịch logic. Nó vẫn hữu ích để theo dõi tiến độ đọc và đối soát dữ liệu đã tiêu thụ.
+**Source offset is not inherently event identity.** A replayed event may sit at a new offset in the same topic; offset identifies log position, not a single logical transaction. It remains useful for tracking read progress and reconciling consumed data.
 
-## 12. Đếm bản trùng, kết quả hợp lệ và trạng thái công bố
+## 12. Counting Duplicates, Valid Results, and Publication Status
 
-Một hệ thống nên theo dõi ít nhất ba nhóm số liệu:
+A system should track at least three metric groups:
 
-| Nhóm | Ví dụ metric | Câu hỏi |
+| Group | Example Metrics | Question |
 | --- | --- | --- |
-| Dòng nguồn / xử lý | received_rows, processing_attempts | Có bao nhiêu thông điệp được nhận/xử lý? |
-| Quyết định dedup | unique_events, replay_events, conflicting_keys | Bao nhiêu identity logic và trường hợp xung đột? |
-| Trạng thái và đích | active_entities, output_upserts, sink_failures | Kết quả sau materialize và sau ghi ra ngoài thế nào? |
+| Source / processing flow | `received_rows`, `processing_attempts` | How many messages were received/processed? |
+| Dedup decisions | `unique_events`, `replay_events`, `conflicting_keys` | How many logical identities and conflict cases? |
+| State and sink | `active_entities`, `output_upserts`, `sink_failures` | What is the outcome after materialization and external writes? |
 
-Trên fixture không có invalid hoặc conflict:
+On the fixture without invalid records or conflicts:
 
 \[
 N_{\text{raw}} =
@@ -584,95 +584,95 @@ N_{\text{unique events}} + N_{\text{replay}}
 = 9 + 1 = 10
 \]
 
-Nhưng:
+However:
 
 \[
 N_{\text{unique events}} = 9 \neq N_{\text{active lines}} = 4
 \]
 
-vì event cập nhật, xóa và nhiều event trong các nguồn khác nhau không tương đương số dòng trạng thái còn hiệu lực.
+because updates, deletes, and multiple events across different sources do not correspond one-to-one with active state lines.
 
-### Một sự kiện có thể được xử lý nhiều lần nhưng chỉ có hiệu lực một lần
+### An Event Can Be Processed Multiple Times Yet Take Effect Once
 
-Khi worker crash sau ghi sink nhưng trước khi xác nhận offset, sự kiện có thể bị xử lý lại. Cần phân biệt **attempt counter** với **logical committed effect**.
+When a worker crashes after writing to the sink but before committing its offset, an event can be reprocessed. Distinguish **attempt counter** from **logical committed effect**.
 
-Các cơ chế phối hợp có thể gồm:
+Coordinating mechanisms may include:
 
-- Checkpoint state và offset nhất quán.
-- Sink upsert/transactional theo khóa phù hợp và version.
-- Một bảng idempotency có ràng buộc duy nhất cho operationId.
-- Replay theo batch snapshot rồi replace kết quả, thay vì cộng tăng vô điều kiện.
-- Đối soát đầu ra với tập event logic từ nguồn chuẩn.
+- Consistent state and offset checkpointing.
+- Upsert/transactional sink keyed appropriately with versioning.
+- An idempotency table with a unique constraint for `operationId`.
+- Replay from batch snapshots replacing outputs rather than unconditionally incrementing.
+- Reconciling outputs against canonical logical events from the authoritative source.
 
-Bật một tùy chọn “exactly-once” trong framework không bảo đảm end-to-end nếu sink ngoài framework không tham gia giao dịch hoặc không có idempotency phù hợp.
+Enabling an “exactly-once” flag in a framework does not guarantee end-to-end semantics if an external sink does not participate in transactions or lacks proper idempotency.
 
-## 13. Đừng dùng kỹ thuật xấp xỉ để xóa sự kiện quan trọng
+## 13. Do Not Use Approximate Techniques to Drop Critical Events
 
-Một số cấu trúc dữ liệu như **Bloom filter** có thể kiểm tra khả năng một khóa đã thấy với bộ nhớ nhỏ. Tuy nhiên Bloom filter thường có **false positive**: có thể báo “đã thấy” dù khóa mới thực sự chưa từng xuất hiện.
+Some data structures like a **Bloom filter** can test whether a key may have been seen using little memory. However, Bloom filters have **false positives**: they can report “seen” even when a new key has never actually appeared.
 
-Nếu dùng Bloom filter như **nguồn quyết định duy nhất** để loại giao dịch thanh toán, false positive có thể làm mất giao dịch hợp lệ. Cách an toàn hơn khi cần exact:
+If a Bloom filter is used as the **sole decision authority** to drop payment transactions, false positives can lose valid transactions. A safer approach when exactness is required:
 
-1. Dùng Bloom filter làm bộ lọc sơ bộ để giảm truy vấn.
-2. Khi filter báo “có thể đã tồn tại”, xác nhận bằng **state store hoặc unique index chính xác**.
-3. Chỉ loại khi nguồn xác thực exact kết luận cùng identity đã được xử lý.
-4. Vẫn phải xử lý conflict payload, TTL và nguồn gửi lại ngoài phạm vi retention.
+1. Use the Bloom filter as a preliminary filter to reduce lookups.
+2. When the filter reports “possibly present,” verify against an **exact state store or unique index**.
+3. Drop only when the exact authoritative store concludes the same identity was already processed.
+4. Still handle payload conflicts, TTL, and redeliveries beyond retention.
 
-**HyperLogLog** dùng để ước lượng số phần tử distinct, không cho biết chính xác **phần tử nào** đã xuất hiện. Nó hữu ích cho dashboard cardinality, không phải một cơ chế authoritative dedup để quyết định có bỏ từng event hay không.
+**HyperLogLog** estimates the count of distinct elements; it does not tell you **which specific elements** appeared. It is useful for cardinality dashboards, not as an authoritative dedup mechanism to decide whether to drop individual events.
 
-### Hash payload không phải khóa nghiệp vụ
+### Payload Hash Is Not a Business Key
 
-Một hash trên (customerId, amount, productId) có thể giống nhau cho hai giao dịch khác nhau. Một hash trên toàn payload cũng có thể thay đổi khi timestamp ingest hoặc trường metadata không quan trọng thay đổi. Chọn identity bằng **quy tắc nghiệp vụ**, chỉ dùng hash như công cụ tối ưu so nội dung khi có ràng buộc rõ ràng.
+A hash of `(customerId, amount, productId)` can match for two distinct transactions. A full-payload hash can also change when an ingest timestamp or unimportant metadata field changes. Choose identity via **business rules**, using hashes only as comparison optimizations under clear constraints.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng eventId dù ID duy nhất theo nguồn | Gộp nhầm event giữa WEB/POS | Thêm source namespace |
-| Bỏ tenantId | Gộp dữ liệu các tenant | Dùng khóa ghép tenant + identity |
-| Dùng orderId để dedup event | Mất các cập nhật hợp lệ | Dùng event identity; orderId dành cho state |
-| Dùng lineId không có orderId | Trộn dòng hàng của nhiều đơn | Dùng parent key + child key |
-| Dùng toàn payload để dedup | Gộp lệnh khác nhau nhưng giống giá trị | Dùng request/event ID nghiệp vụ |
-| Coi same key + changed payload là duplicate | Che conflict | Xác minh và quarantine xung đột |
-| Chọn bản đến sau là mới nhất | Sai khi sự kiện đến không theo thứ tự | Dùng version/sequence đáng tin |
-| Xóa state cùng tombstone ngay lập tức | Bản cũ có thể làm hồi sinh thực thể | Giữ delete marker và version |
-| TTL dựa bằng độ dài window metric | Replay muộn bị tính lại | Chọn TTL theo retry/backfill policy |
-| Dùng offset làm event identity | Replay ở offset khác bị tính hai lần | Event key ổn định của nguồn |
-| Dùng Bloom filter để drop exact | False positive mất event hợp lệ | Xác nhận bằng exact state/index |
-| Cập nhật tổng rồi mới kiểm tra replay | Double count | Dedup trước khi áp delta/aggregate |
-| Dùng parallelStream với Set không an toàn | Race condition, kết quả khó tái tạo | State có đồng bộ hoặc xử lý keyed |
-| Không version hóa quy tắc normalize | Replay mới ra khóa khác | Pin ruleVersion và có chiến lược migration |
-| Không phân biệt attempt vs committed count | Metrics không khớp nguồn | Định nghĩa mẫu số và ranh giới commit |
+| Using only `eventId` when IDs are unique per source | Merges events across WEB/POS | Add source namespace |
+| Omitting `tenantId` | Merges data across tenants | Use composite key `tenant + identity` |
+| Using `orderId` to dedup events | Drops valid updates | Use event identity; `orderId` is for state |
+| Using `lineId` without `orderId` | Mixes line items across orders | Use parent key + child key |
+| Using full payload to dedup | Merges distinct commands with identical values | Use business request/event ID |
+| Treating same key + changed payload as duplicate | Hides conflicts | Verify and quarantine conflicts |
+| Picking later arrival as newest | Wrong when events arrive out of order | Use reliable version/sequence |
+| Immediately deleting state along with tombstone | Stale records can resurrect entity | Retain delete marker and version |
+| Setting TTL equal to metric window length | Late replays get counted again | Base TTL on retry/backfill policy |
+| Using offset as event identity | Replay at a new offset gets double-counted | Use source's stable event key |
+| Using Bloom filter for exact drops | False positives drop valid events | Confirm via exact state/index |
+| Updating totals before checking replay | Double counting | Dedup before applying delta/aggregate |
+| Using `parallelStream` with unsafe `Set` | Race conditions, non-reproducible results | Synchronized state or keyed processing |
+| Not versioning normalization rules | Replays produce different keys | Pin `ruleVersion` and define migration strategy |
+| Not distinguishing attempt vs. committed count | Metrics mismatch source | Define denominator and commit boundaries |
 
-## 15. Kiểm thử đúng phạm vi khóa và đúng kết quả
+## 15. Testing the Right Key Scope and Outputs
 
-Một bộ kiểm thử tốt phải có **trùng thực, trùng giả, thay đổi hợp lệ và xung đột**.
+A good test suite must include **true duplicates, false duplicates, valid changes, and conflicts**.
 
-| Kiểm thử | Đầu vào | Kết quả kỳ vọng |
+| Test | Input | Expected Result |
 | --- | --- | --- |
-| Replay cùng scope | T1/WEB/E01 xuất hiện hai lần giống | Một event unique, một replay |
-| Cùng eventId khác tenant | T1/WEB/E01 và T2/WEB/E01 | Hai event unique |
-| Cùng eventId khác source | T1/WEB/E01 và T1/POS/E01 | Hai event unique |
-| Một order nhiều line | O01/L01 và O01/L02 | Hai dòng trạng thái trước xóa |
-| Nhiều order cùng lineId | O01/L01 và O02/L01 | Không gộp thành một dòng |
-| Event mới cùng line, version mới | E03 v2 sau E01 v1 | L01 giữ 45.00 |
-| Event mới version cũ đến muộn | v1 sau v2 | Không ghi đè state v2 |
-| DELETE v2 | O01/L02 bị xóa | L02 không đóng góp tổng |
-| Replay bản DELETE | Cùng EventKey và payload DELETE | Không xóa hai lần; tombstone giữ version |
-| Conflict event key | E03 cùng scope, giá 45 và 46 | Báo conflict, không publish tùy ý |
-| Conflict entity/version | Hai event khác cùng LineKey/version | Báo vi phạm hợp đồng |
-| Canonical decimal | 40.0 và 40.00 theo quy tắc scale | So tương đương nếu cùng event |
-| Khóa thiếu | eventId trống | Invalid/quarantine, không đoán ID |
-| Sai timezone hoặc ký hiệu ID | Các biến thể nguồn | Theo chính sách canonicalization cụ thể |
-| TTL hết hạn | Replay sau thời hạn giữ state | Hành vi đúng theo policy hoặc rebuild |
-| Crash trước ack | Event được gửi lại | Không nhân đôi tác động sink |
-| Repartition | Hai bản cùng EventKey sang worker mới | Dedup nhất quán |
-| Dữ liệu khác currency | USD và VND | Không cộng trực tiếp |
-| Đổi thứ tự input sau khi chuẩn hóa | Full after-image, version đúng | Cùng state cuối |
-| Delta thiếu version | Mất thay đổi trung gian | Không khẳng định state đúng |
+| Replay in same scope | `T1/WEB/E01` appears twice identically | One unique event, one replay |
+| Same eventId, different tenant | `T1/WEB/E01` and `T2/WEB/E01` | Two unique events |
+| Same eventId, different source | `T1/WEB/E01` and `T1/POS/E01` | Two unique events |
+| One order, multiple lines | `O01/L01` and `O01/L02` | Two state lines before deletion |
+| Multiple orders, same lineId | `O01/L01` and `O02/L01` | Do not merge into one line |
+| New event same line, new version | `E03` v2 after `E01` v1 | `L01` keeps `45.00` |
+| Stale-version event arriving late | v1 after v2 | Does not overwrite v2 state |
+| DELETE v2 | `O01/L02` deleted | `L02` does not contribute to total |
+| Replay of DELETE record | Same `EventKey` and `DELETE` payload | Does not delete twice; tombstone keeps version |
+| Event key conflict | `E03` same scope, prices 45 and 46 | Reports conflict, does not publish arbitrarily |
+| Entity/version conflict | Two different events with same `LineKey`/version | Reports contract violation |
+| Canonical decimal | `40.0` and `40.00` under scale rule | Treated as equivalent if same event |
+| Missing key | Blank `eventId` | Invalid/quarantine, do not guess ID |
+| Timezone or ID notation variance | Source variants | Follows specific canonicalization policy |
+| TTL expired | Replay after state retention window | Behaves per policy or triggers rebuild |
+| Crash before ack | Event redelivered | No duplicated sink effect |
+| Repartition | Two copies of `EventKey` routed to new worker | Consistent deduplication |
+| Mixed currencies | USD and VND | Do not add directly |
+| Reordered input after normalization | Full after-images, valid versions | Same final state |
+| Delta missing version | Missing intermediate change | Do not claim state is accurate |
 
-### Bất biến đối soát cho fixture
+### Reconciliation Invariants for the Fixture
 
-Từ 10 dòng nguồn:
+From the 10 source rows:
 
 ~~~text
 rawRows = 10
@@ -690,102 +690,102 @@ orderTotals:
 grandTotal = 177.00 USD
 ~~~
 
-Nếu có **conflict**, không tự coi một trong hai nội dung là bản hợp lệ. Bất biến đếm dòng vẫn có thể được giữ bằng cách phân loại mỗi dòng theo quy tắc ưu tiên, nhưng **kết quả nghiệp vụ của một khóa đang xung đột** cần được cô lập hoặc gắn trạng thái chưa chốt.
+If a **conflict** occurs, do not treat either payload as valid. Row-count invariants can still hold by classifying each row under precedence rules, but **business outputs for a conflicting key** should be isolated or marked unfinalized.
 
-### Test tính bất biến theo thứ tự
+### Order-Invariance Test
 
-Tạo nhiều hoán vị của fixture mà không thay danh tính/payload. Trên dữ liệu không xung đột và event là full after-image với version đáng tin, sau dedup và materialization phải thu được cùng tập line state. Thứ tự in có thể khác nếu dùng HashMap; hãy so Map theo khóa hoặc sort đầu ra.
+Generate multiple permutations of the fixture without changing identities or payloads. On conflict-free data with full after-image events and reliable versions, deduplication and materialization must yield the exact same set of line states. Iteration order may differ when using `HashMap`; compare maps by key or sort output.
 
-Với delta/patch có phụ thuộc thứ tự, test phải kiểm tra chính sách buffer/replay đầy đủ, không đòi phép chọn version lớn nhất mang lại kết quả đúng.
+For order-dependent deltas/patches, tests must verify complete buffering/replay policies rather than expecting max-version selection to produce the right result.
 
-## 16. Cân nhắc chi phí, backpressure và quan sát
+## 16. Cost, Backpressure, and Observability Considerations
 
-Một khóa dedup càng rộng phạm vi thời gian thì state có thể càng lớn. Với nguồn 1 triệu event unique mỗi giờ và retention 72 giờ, cần khả năng giữ và truy vấn cỡ **72 triệu khóa** (giả định tốc độ đều, chưa tính replay/cleanup), điều này không phù hợp với một HashSet đơn giản trong RAM của một worker.
+The longer a dedup key's retention horizon, the larger state can grow. With a source producing 1 million unique events per hour and 72-hour retention, you need capacity to retain and query roughly **72 million keys** (assuming steady rate, excluding replays/cleanup overhead)—unsuitable for a plain `HashSet` in a single worker's RAM.
 
-Những lựa chọn vận hành:
+Operational options:
 
-- **In-memory Set/Map:** Phù hợp dữ liệu batch nhỏ hoặc state giới hạn; đơn giản và nhanh, nhưng không tự bền vững qua restart.
-- **Database unique index:** Phù hợp ràng buộc chính xác và idempotency ở sink; cần tính latency và tải ghi/tranh chấp.
-- **State store phân tán:** Phù hợp luồng dài, khóa phân vùng và checkpoint; cần chính sách TTL/compaction/recovery.
-- **Snapshot + changelog:** Phù hợp materialization và replay có kiểm soát; phải phối hợp ranh giới snapshot/log.
-- **Batch external sort/grouping:** Phù hợp tập lớn vượt RAM; đổi chi phí I/O lấy khả năng xử lý.
+- **In-memory Set/Map:** Suited for small batches or bounded state; simple and fast, but not durable across restarts.
+- **Database unique index:** Suited for exact constraints and sink idempotency; account for latency, write load, and contention.
+- **Distributed state store:** Suited for long-running streams, partitioned keys, and checkpoints; needs TTL/compaction/recovery policies.
+- **Snapshot + changelog:** Suited for controlled materialization and replay; must coordinate snapshot/log boundaries.
+- **Batch external sort/grouping:** Suited for datasets exceeding RAM; trades I/O cost for processing capability.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| input_events_total | Số lần nhận/đọc nguồn trong phạm vi metric |
-| unique_events_total | Số quyết định event mới |
-| replay_events_total | Số bản gửi lại với cùng identity và payload |
-| conflicting_event_keys_total | Số xung đột theo event identity |
-| stale_updates_total | Số bản cập nhật có version cũ |
-| dedup_state_entries | Số khóa dedup đang giữ |
-| dedup_lookup_latency | Độ trễ truy vấn state |
-| dedup_ttl_evictions_total | Số khóa hết hạn theo policy |
-| source_to_publish_lag | Độ trễ từ nguồn tới kết quả chốt |
-| checkpoint_failure_total | Lỗi checkpoint |
-| sink_retry_total | Số lần thử lại ghi sink |
+| `input_events_total` | Number of source deliveries/reads within metric scope |
+| `unique_events_total` | Number of new-event decisions |
+| `replay_events_total` | Number of redeliveries with matching identity and payload |
+| `conflicting_event_keys_total` | Number of conflicts by event identity |
+| `stale_updates_total` | Number of updates with older versions |
+| `dedup_state_entries` | Number of retained dedup keys |
+| `dedup_lookup_latency` | State lookup latency |
+| `dedup_ttl_evictions_total` | Number of keys expired per policy |
+| `source_to_publish_lag` | Latency from source to finalized output |
+| `checkpoint_failure_total` | Checkpoint failures |
+| `sink_retry_total` | Sink write retry count |
 
-Không sử dụng eventId, orderId hoặc payload làm nhãn metrics có cardinality cao. Lưu chi tiết theo event ở bảng/log có retention và quyền truy cập phù hợp.
+Do not use `eventId`, `orderId`, or payloads as high-cardinality metric labels. Store event-level details in tables/logs with proper retention and access control.
 
-Khi sink chậm, **backpressure** giúp giảm nhịp xử lý, nhưng làm tăng lag và có thể kéo dài khoảng replay thực tế. Nếu TTL chỉ tính theo giả định hệ thống luôn có độ trễ thấp, sự cố kéo dài có thể khiến state hết hạn trước khi bản gửi lại được xử lý. Cần đưa khả năng quá tải/phục hồi vào thiết kế phạm vi dedup.
+When the sink is slow, **backpressure** throttles ingestion, but increases lag and can lengthen the effective replay window. If TTL is sized assuming consistently low latency, prolonged incidents can expire state before redeliveries are processed. Overload and recovery capacity must be factored into dedup scope design.
 
-## 17. Bài thực hành từ đơn giản đến phân tán
+## 17. Practice Exercises from Simple to Distributed
 
-### Bài 1 — Phân biệt danh tính
+### Exercise 1 — Distinguish Identities
 
-Từ fixture, xác định những dòng có cùng eventId nhưng **không** là replay; giải thích vì sao. Viết EventKey và LineKey đúng phạm vi.
+From the fixture, identify the rows that share an `eventId` yet are **not** replays; explain why. Write `EventKey` and `LineKey` with the right scope.
 
-**Đạt khi:** Tính được 9 event unique và 1 replay, không loại nhầm E01 của T2 hoặc POS.
+**Pass criteria:** Computes 9 unique events and 1 replay without mistakenly dropping `E01` from `T2` or `POS`.
 
-### Bài 2 — Java Collections và Stream API
+### Exercise 2 — Java Collections and Stream API
 
-Cài chương trình phần 7; bổ sung bộ đếm xung đột và danh sách khóa bị loại. Thử normalize giá “40.0” thành “40.00” theo quy tắc scale. Thêm case cùng khóa, payload khác.
+Implement the program in Section 7; add a conflict counter and a list of rejected keys. Normalize `"40.0"` to `"40.00"` per scale rules. Add a test case with the same key and different payload.
 
-**Đạt khi:** Có hành vi rõ cho canonical equivalence và conflict; không phát hành kết quả của khóa mâu thuẫn.
+**Pass criteria:** Explicit behavior for canonical equivalence and conflicts; does not publish results for conflicting keys.
 
-### Bài 3 — State theo entity/version
+### Exercise 3 — Entity/Version State
 
-Thêm UPSERT version 3 cho O01/L01, rồi thử nhận lại version 2 sau đó. Thêm DELETE version 4 và thử replay bản version 1. Xác minh tombstone chặn hồi sinh.
+Add an `UPSERT` version 3 for `O01/L01`, then test receiving version 2 afterward. Add a `DELETE` version 4 and test replaying version 1. Verify the tombstone prevents resurrection.
 
-**Đạt khi:** State luôn tuân theo version và event identity, không phụ thuộc thứ tự nhận với full after-image.
+**Pass criteria:** State strictly follows version and event identity, independent of arrival order for full after-images.
 
-### Bài 4 — Batch SQL và đối soát
+### Exercise 4 — Batch SQL and Reconciliation
 
-Nạp fixture vào bảng raw, nhóm theo tenant/source/eventId để tìm replay và conflict, dựng latest state theo (tenant, orderId, lineId, version). So kết quả Java và SQL trên cùng snapshot.
+Load the fixture into a raw table, group by `tenant/source/eventId` to find replays and conflicts, and materialize latest state by `(tenant, orderId, lineId, version)`. Compare Java and SQL results on the same snapshot.
 
-**Đạt khi:** Cùng tập khóa trạng thái cuối, 5 dòng hoạt động, tổng 177.00 USD; các trường hợp xung đột không bị chọn ngầm bởi ROW_NUMBER.
+**Pass criteria:** Identical final state keys, 5 active lines, total 177.00 USD; conflicts are not silently picked by `ROW_NUMBER`.
 
-### Bài 5 — Streaming với hai cửa sổ khác nhau
+### Exercise 5 — Streaming with Two Different Windows
 
-Thiết kế metric 5 phút event time, dedup state 48 giờ và allowed lateness 10 phút. Cho một sự kiện được gửi lại sau 20 phút và một sự kiện mới đến muộn. Định nghĩa cách phân loại.
+Design a 5-minute event-time metric window, 48-hour dedup state, and 10-minute allowed lateness. Given an event redelivered after 20 minutes and a late new event, define how each is classified.
 
-**Đạt khi:** Không coi sự kiện mới đến muộn là replay và không coi bản replay sau cửa sổ metric là sự kiện mới.
+**Pass criteria:** Does not treat a late new event as a replay, and does not treat a replay after the metric window as a new event.
 
-### Bài 6 — Retry, phân tán và TTL
+### Exercise 6 — Retries, Distributed Processing, and TTL
 
-Partition theo EventKey để dedup, repartition theo LineKey để dựng state. Gây crash sau khi ghi sink nhưng trước khi xác nhận offset; mô phỏng TTL hết hạn và thử replay một lô lịch sử.
+Partition by `EventKey` for dedup, then repartition by `LineKey` to build state. Simulate a crash after sink write before offset commit; simulate TTL expiration and replay a historical batch.
 
-**Đạt khi:** Có bằng chứng từ checkpoint/state/sink rằng kết quả không tăng sai; nếu replay vượt phạm vi bảo đảm, hệ thống chuyển sang quy trình rebuild thay vì âm thầm cộng thêm.
+**Pass criteria:** Evidence from checkpoints/state/sink proves results do not inflate; if replay exceeds the guaranteed window, the system switches to a rebuild workflow instead of silently adding.
 
-## 18. Checklist trước khi vận hành
+## 18. Pre-Production Checklist
 
-- [ ] Đã xác định chính xác **loại bản trùng** cần loại.
-- [ ] Khóa sự kiện khác khóa thực thể và khác khóa phiên bản.
-- [ ] Phạm vi duy nhất theo tenant, source, operation, entity và thời gian được ghi trong hợp đồng.
-- [ ] Key do nguồn nào cấp và có ổn định qua retry/replay không.
-- [ ] Có canonicalization có phiên bản, không làm mất ý nghĩa khóa.
-- [ ] Cùng key khác payload được nhận diện là conflict, không tự coi là replay.
-- [ ] Cập nhật, delete và late event được phân biệt với duplicate.
-- [ ] Với delta, có bảo đảm xử lý các thay đổi cần thiết đúng thứ tự và đúng một lần.
-- [ ] Batch có snapshot/cutoff, chính sách đối soát và khả năng chạy lại.
-- [ ] Streaming có dedup TTL độc lập với metric window và allowed lateness.
-- [ ] Watermark không được dùng thay thế event identity.
-- [ ] Repartition phân tán bảo đảm các bản cùng khóa gặp state nhất quán.
-- [ ] Checkpoint, offset, idempotent/transactional sink phối hợp khi retry/crash.
-- [ ] Không dùng Bloom filter hoặc HyperLogLog làm quyết định authoritative drop event.
-- [ ] Có metrics unique/replay/conflict/stale/state size và cảnh báo drift.
-- [ ] Có fixture chứa replay thật, trùng giả khác tenant/source, update hợp lệ và conflict.
-- [ ] Đã chốt policy cho replay/backfill vượt thời gian giữ state và cho source thiếu khóa.
+- [ ] Exact **duplicate type** to eliminate has been defined.
+- [ ] Event key is distinct from entity key and version key.
+- [ ] Uniqueness scope by tenant, source, operation, entity, and time is documented in the contract.
+- [ ] Issuing source of keys is identified and stability across retries/replays is verified.
+- [ ] Versioned canonicalization exists without stripping key meaning.
+- [ ] Same key with differing payload is recognized as a conflict, not automatically treated as a replay.
+- [ ] Updates, deletes, and late events are distinguished from duplicates.
+- [ ] For deltas, processing required changes in order and exactly once is guaranteed.
+- [ ] Batch pipelines have snapshots/cutoffs, reconciliation policies, and safe rerun support.
+- [ ] Streaming pipelines keep dedup TTL independent from metric windows and allowed lateness.
+- [ ] Watermarks are not used as substitutes for event identity.
+- [ ] Distributed repartitioning ensures matching keys meet consistent state.
+- [ ] Checkpoints, offsets, and idempotent/transactional sinks coordinate on retries/crashes.
+- [ ] Bloom filters or HyperLogLog are not used for authoritative event drops.
+- [ ] Metrics exist for unique/replay/conflict/stale/state size with drift alerts.
+- [ ] Fixtures cover true replays, false duplicates across tenants/sources, valid updates, and conflicts.
+- [ ] Policies are finalized for replays/backfills exceeding state retention and for sources missing keys.
 
-**Điểm cốt lõi:** Khử trùng lặp đúng bắt đầu từ **danh tính của một hành động logic và phạm vi mà danh tính ấy được bảo đảm duy nhất**. Trong DATA_PROCESSING, Java Collections và Stream API giúp thực hiện dedup, lọc, biến đổi, gom nhóm và tổng hợp trên batch hữu hạn; khi chuyển sang streaming và phân tán, cần thêm state, TTL, version, watermark, checkpoint, backpressure và cách ghi sink có kiểm soát. Chỉ khi phân biệt được replay với update, xung đột và dữ liệu đến muộn, pipeline mới bảo vệ được cả **độ chính xác kết quả** lẫn **tính đầy đủ của dữ liệu nghiệp vụ**.
+**Core point:** Proper deduplication starts with **the identity of a logical action and the scope within which that identity is guaranteed unique**. In `DATA_PROCESSING`, Java Collections and the Stream API implement dedup, filtering, transformation, grouping, and aggregation on finite batches; when moving to streaming and distributed execution, add state, TTL, versioning, watermarks, checkpoints, backpressure, and controlled sink writes. Only by separating replays from updates, conflicts, and late data can a pipeline protect both **result accuracy** and **business data completeness**.

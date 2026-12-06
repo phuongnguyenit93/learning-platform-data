@@ -1,104 +1,104 @@
-# Thiết kế hợp đồng xử lý không tồn tại và xung đột phiên bản trong Repository JPA
+# Designing Not-Found and Version-Conflict Contracts in JPA Repositories
 
-Trong ứng dụng dùng **Java Persistence API (JPA)** và **Spring Data JPA**, Repository thường cung cấp các thao tác tìm, lưu và xóa thực thể. Tuy nhiên, chữ ký phương thức như `findById()` hay `save()` chưa đủ để nói rõ điều gì xảy ra khi bản ghi không còn tồn tại hoặc khi hai người dùng đồng thời sửa cùng một dữ liệu. Nếu những trường hợp này không có hợp đồng rõ ràng, tầng dịch vụ dễ trả sai lỗi, ghi đè thay đổi của người khác hoặc tạo ra hành vi khó đoán giữa các endpoint.
+In applications using **Java Persistence API (JPA)** and **Spring Data JPA**, Repositories typically provide operations to find, save, and delete entities. However, method signatures such as `findById()` or `save()` alone do not specify what happens when a record no longer exists or when two users concurrently edit the same data. Without clear contracts for these cases, the service layer easily returns wrong errors, overwrites another user's changes, or exhibits inconsistent behavior across endpoints.
 
-Bài học này xây dựng hợp đồng xuyên suốt **Repository → Service → API**, tập trung vào hai tình huống:
+This lesson builds a consistent contract across **Repository → Service → API**, focusing on two scenarios:
 
-1. **Không tồn tại (not found):** tài nguyên có mã định danh được yêu cầu không có trong trạng thái dữ liệu đang quan sát.
-2. **Xung đột phiên bản (version conflict):** tài nguyên tồn tại hoặc vừa tồn tại, nhưng lệnh ghi dựa trên một phiên bản cũ nên không còn an toàn để áp dụng.
+1. **Not found:** a resource with the requested identifier does not exist in the observed data state.
+2. **Version conflict:** the resource exists or existed recently, but the write command is based on a stale version and is no longer safe to apply.
 
-Đây là hai tình huống có nguyên nhân, cách phản hồi và hướng xử lý khác nhau. Một thiết kế tốt cần thể hiện sự khác biệt ấy ngay trong hợp đồng, đồng thời bảo vệ dữ liệu khỏi điều kiện tranh chấp (*race condition*).
+These two scenarios have different causes, responses, and recovery paths. A sound design must express that distinction directly in the contract while protecting data against *race conditions*.
 
-## 1. Hợp đồng cần định nghĩa những gì?
+## 1. What Must the Contract Define?
 
-Trước khi viết code, hãy thống nhất năm câu hỏi:
+Before writing code, align on five questions:
 
-- **Đơn vị dữ liệu nào được quản lý?** Ví dụ: một `Article` có `id`, `title` và `version`.
-- **Không tìm thấy có phải lỗi không?** Tìm một bài viết bắt buộc phải tồn tại khác với tìm kiếm danh sách có thể rỗng.
-- **Lệnh ghi dựa vào phiên bản nào?** Phiên bản mà người dùng đã đọc trước đó, hay phiên bản được đọc lại ngay lúc thực thi?
-- **Ai chịu trách nhiệm phát hiện xung đột?** Service kiểm tra phiên bản do client gửi; JPA/DB kiểm tra thay đổi xảy ra đồng thời.
-- **Người gọi có thể làm gì khi thất bại?** Sửa lại ID, tải bản mới để hòa giải nội dung, hay thử lại một thao tác an toàn?
+- **What data unit is being managed?** For example: an `Article` with `id`, `title`, and `version`.
+- **Is "not found" an error?** Looking up a single article that must exist differs from a search returning a potentially empty list.
+- **Which version does the write rely on?** The version the user read earlier, or a version reloaded right at execution time?
+- **Who is responsible for detecting conflicts?** The Service checks the client-supplied version; JPA/DB detects concurrent modifications during execution.
+- **What can the caller do on failure?** Fix the ID, fetch the latest version to reconcile edits, or retry a safe operation?
 
-Ví dụ về hợp đồng thường gặp:
+Examples of common contracts:
 
-| Thao tác | Tình huống | Hành vi đề xuất |
+| Operation | Scenario | Recommended behavior |
 |---|---|---|
-| `findById(id)` | Không có bản ghi | Trả `Optional.empty()`; việc coi là lỗi thuộc Service |
-| `GET /articles/{id}` | ID không tồn tại | HTTP `404 Not Found` |
-| `GET /articles?keyword=...` | Không có kết quả | `200 OK` với danh sách rỗng `[]` |
-| Cập nhật một ID | ID không tồn tại lúc đọc | `404 Not Found` |
-| Cập nhật một ID | Phiên bản client gửi đã cũ | `409 Conflict`; nếu dùng HTTP `If-Match`, thường là `412 Precondition Failed` |
-| Cập nhật một ID | Phiên bản thay đổi sau khi Service đã đọc | Từ chối commit/flush bằng optimistic locking; ánh xạ lỗi xung đột |
-| Xóa một ID | ID không tồn tại | Chọn nhất quán `404` hoặc `204` theo hợp đồng xóa |
-| Tạo mới với khóa nghiệp vụ bị trùng | Vi phạm ràng buộc duy nhất | Xung đột nghiệp vụ, thường là `409`; **không** đánh đồng với xung đột `@Version` |
+| `findById(id)` | No record found | Return `Optional.empty()`; deciding whether it is an error belongs to Service |
+| `GET /articles/{id}` | ID does not exist | HTTP `404 Not Found` |
+| `GET /articles?keyword=...` | No matching results | `200 OK` with empty list `[]` |
+| Update by ID | ID does not exist when read | `404 Not Found` |
+| Update by ID | Client-sent version is stale | `409 Conflict`; if using HTTP `If-Match`, typically `412 Precondition Failed` |
+| Update by ID | Version changed after Service read it | Reject commit/flush via optimistic locking; map conflict error |
+| Delete by ID | ID does not exist | Consistently choose `404` or `204` per delete contract |
+| Create with duplicate business key | Unique constraint violation | Business conflict, typically `409`; **do not** conflate with `@Version` conflict |
 
-Các mã HTTP trong bảng là **chính sách ở biên API**. Repository nên biểu diễn đúng trạng thái dữ liệu, không cần biết HTTP.
+The HTTP codes in the table are **API-boundary policies**. The Repository should accurately express data state without needing to know about HTTP.
 
-## 2. Thiết kế ngữ nghĩa “không tồn tại”
+## 2. Designing "Not Found" Semantics
 
-### 2.1. Repository trả `Optional` cho truy vấn một thực thể
+### 2.1. Repository returns `Optional` for single-entity lookups
 
-Với Spring Data JPA, cách diễn đạt rõ nhất cho “có thể không có dữ liệu” là:
+With Spring Data JPA, the clearest expression of "data may be absent" is:
 
 ```java
 public interface ArticleRepository extends JpaRepository<Article, Long> {
-    // JpaRepository đã có Optional<Article> findById(Long id).
+    // JpaRepository already provides Optional<Article> findById(Long id).
 }
 ```
 
-Tầng Service quyết định có chuyển `Optional.empty()` thành lỗi nghiệp vụ hay không:
+The Service layer decides whether to convert `Optional.empty()` into a business exception:
 
 ```java
 Article article = repository.findById(id)
     .orElseThrow(() -> new ArticleNotFoundException(id));
 ```
 
-Không nên trả về `null` rồi để mọi caller tự đoán ý nghĩa. Cũng không nên dùng `getReferenceById(id)` để xác nhận tồn tại: phương thức này có thể trả **proxy** chưa truy vấn database; lỗi chỉ xuất hiện khi truy cập proxy, tùy provider và thời điểm tải.
+Do not return `null` and leave every caller to guess its meaning. Also avoid using `getReferenceById(id)` to verify existence: that method can return a **proxy** without querying the database; failures only appear when accessing the proxy, depending on the provider and load timing.
 
-Phân biệt rõ hai kiểu sử dụng:
+Distinguish two usage patterns clearly:
 
-- **Truy vấn có thể thiếu:** `Optional<Article> findById(id)` là hợp đồng phù hợp.
-- **Lệnh cần thực thể tồn tại:** Service gọi `orElseThrow(...)`, tạo lỗi có ý nghĩa ở miền nghiệp vụ.
+- **Lookup where absence is normal:** `Optional<Article> findById(id)` is the right contract.
+- **Command requiring the entity to exist:** Service calls `orElseThrow(...)`, producing a meaningful domain exception.
 
-Một câu truy vấn tìm kiếm trả danh sách rỗng không có nghĩa là “tài nguyên không tồn tại”; do đó không cần tự động biến mọi kết quả rỗng thành `404`.
+A search query returning an empty list does not mean "resource not found"; therefore, empty search results should not automatically become `404`.
 
-### 2.2. Chọn chính sách xóa trước khi triển khai
+### 2.2. Choosing a deletion policy before implementation
 
-Hai hợp đồng xóa đều có thể hợp lệ:
+Both deletion contracts can be valid:
 
-**Xóa nghiêm ngặt:** `DELETE /articles/42` trả `404` nếu không có Article 42 tại thời điểm kiểm tra. Dùng khi caller cần được báo rằng mã đích sai hoặc đã mất.
+**Strict delete:** `DELETE /articles/42` returns `404` if Article 42 does not exist at check time. Use when the caller needs to be informed that the target ID was wrong or already gone.
 
-**Xóa bảo đảm trạng thái cuối:** trả `204 No Content` ngay cả khi ID đã vắng mặt. Dùng khi mục tiêu là “sau yêu cầu, tài nguyên không còn tồn tại”. Cách này thuận tiện cho retry.
+**Idempotent final-state delete:** returns `204 No Content` even if the ID is already absent. Use when the goal is "after this request, the resource no longer exists." This approach is convenient for retries.
 
-HTTP `DELETE` được xem là *idempotent* theo hiệu quả mong muốn lên trạng thái server; các lần gọi liên tiếp không bắt buộc phải trả cùng mã trạng thái. Vì vậy hợp đồng nghiêm ngặt có thể trả `204` lần đầu và `404` lần sau mà vẫn giữ tính idempotent về hiệu quả.
+HTTP `DELETE` is considered *idempotent* in terms of its intended effect on server state; repeated calls are not required to return the same status code. Thus, a strict contract can return `204` on the first call and `404` on subsequent calls while preserving idempotency of state.
 
-Không nên suy ra trực tiếp ngữ nghĩa API từ `repository.deleteById(id)`. Hành vi với ID không tồn tại có thể khác theo phiên bản Spring Data hoặc cách triển khai; nếu cần hợp đồng xác định, hãy kiểm tra tồn tại và xử lý trong Service. Tuy nhiên, **kiểm tra rồi xóa vẫn không loại bỏ race condition**: một transaction khác có thể thay đổi hoặc xóa bản ghi giữa hai bước.
+Do not infer API semantics directly from `repository.deleteById(id)`. Behavior for missing IDs can vary by Spring Data version or implementation; if you need a deterministic contract, check existence and handle it in the Service. However, **check-then-delete still does not eliminate race conditions**: another transaction can modify or delete the record between the two steps.
 
-## 3. Vì sao cần phân biệt xung đột phiên bản?
+## 3. Why Must Version Conflicts Be Distinguished?
 
-Giả sử hai người dùng cùng mở bài viết `id=42` tại `version=7`:
+Suppose two users open article `id=42` at `version=7`:
 
-| Thời điểm | Người dùng A | Người dùng B |
+| Time | User A | User B |
 |---|---|---|
-| T1 | Đọc tiêu đề “Bản nháp”, version 7 | Đọc cùng tiêu đề, version 7 |
-| T2 | Đổi thành “Bản đã duyệt” | Vẫn đang sửa bản cũ |
-| T3 | Lưu thành công; version lên 8 | Gửi tiêu đề “Bản sửa của B” với expectedVersion=7 |
-| T4 | — | Phải nhận lỗi xung đột; không được âm thầm ghi đè bản của A |
+| T1 | Reads title "Draft", version 7 | Reads the same title, version 7 |
+| T2 | Changes to "Approved" | Still editing the old draft |
+| T3 | Saves successfully; version becomes 8 | Submits title "B's edit" with expectedVersion=7 |
+| T4 | — | Must receive a conflict error; must not silently overwrite A's version |
 
-Nếu ứng dụng chỉ tải Article mới nhất rồi `save()` dữ liệu từ client, lần ghi của B có thể **ghi đè thay đổi của A**. Việc B gửi `expectedVersion=7` là lời khẳng định: “Tôi chỉ cho phép sửa nếu bản ghi vẫn là phiên bản 7”.
+If the application simply loads the latest Article and calls `save()` with client data, B's write can **overwrite A's changes**. B sending `expectedVersion=7` asserts: "Only allow this edit if the record is still at version 7."
 
-Một bài toán khác xảy ra **ngay trong cùng thời gian xử lý trên server**: hai transaction cùng đọc version 7, cùng kiểm tra điều kiện hợp lệ, rồi cùng ghi. Kiểm tra thủ công tại Service không đủ để ngăn race này.
+A second problem occurs **concurrently during server processing**: two transactions both read version 7, pass validation, and both write. Manual checks in the Service are insufficient to stop this race.
 
-Do đó cần hai lớp bảo vệ bổ sung nhau:
+Hence two complementary layers of protection are needed:
 
-1. **Kiểm tra phiên bản do caller biết** để phát hiện yêu cầu đã cũ trước khi ghi, kể cả khi lần cập nhật trước đã hoàn tất từ lâu.
-2. **Optimistic locking ở JPA/database** để phát hiện một transaction khác thay đổi bản ghi sau lần đọc của transaction hiện tại.
+1. **Checking the caller-known version** to reject stale requests before writing, even if the previous update finished long ago.
+2. **Optimistic locking in JPA/database** to detect another transaction modifying the record after the current transaction read it.
 
-Chỉ khai báo `@Version` **không tự động phát hiện** một client gửi bản cũ nếu Service vừa tải bản mới nhất từ database và áp dụng nội dung cũ lên nó. Client phải mang theo phiên bản hoặc điều kiện tương đương để Service kiểm tra.
+Merely declaring `@Version` **does not automatically detect** a client submitting stale data if the Service loads the newest record from the database and applies old content onto it. The client must carry the version or equivalent precondition for the Service to check.
 
-## 4. Dùng `@Version` cho optimistic locking
+## 4. Using `@Version` for Optimistic Locking
 
-JPA hỗ trợ trường phiên bản do persistence provider quản lý. Ví dụ dưới đây dùng **Jakarta Persistence** (Spring Boot 3+):
+JPA supports a version field managed by the persistence provider. The example below uses **Jakarta Persistence** (Spring Boot 3+):
 
 ```java
 import jakarta.persistence.Column;
@@ -125,7 +125,7 @@ public class Article {
     private String title;
 
     protected Article() {
-        // JPA yêu cầu constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Article(String title) {
@@ -154,7 +154,7 @@ public class Article {
 }
 ```
 
-Provider quản lý `version` trong vòng đời thực thể. Với một thay đổi được theo dõi bình thường, ORM thường phát SQL tương đương:
+The provider manages `version` across the entity lifecycle. For a normal tracked modification, the ORM typically emits SQL equivalent to:
 
 ```sql
 UPDATE articles
@@ -164,15 +164,15 @@ WHERE id = :id
   AND version = :version_read_before;
 ```
 
-Nếu bản ghi đã có phiên bản khác, số hàng được cập nhật sẽ không như mong đợi và provider báo lỗi optimistic locking. Thời điểm lỗi có thể là lúc `flush()` hoặc khi commit transaction. **Không tự tăng/set `version` trong entity của lệnh ghi thông thường:** việc tăng và kiểm tra này thuộc provider.
+If the record already has a different version, the updated row count will not match expectations and the provider raises an optimistic locking error. The error may surface at `flush()` or at transaction commit. **Do not manually increment or set `version` on the entity in standard write commands:** incrementing and checking belong to the provider.
 
-Optimistic locking phù hợp khi xung đột tương đối hiếm và không muốn giữ khóa ghi trong suốt thao tác đọc. Nó **không thay thế** unique constraint, validation nghiệp vụ hoặc chiến lược khóa riêng cho những bất biến liên quan đến nhiều hàng.
+Optimistic locking fits when conflicts are relatively rare and you do not want to hold write locks across read interactions. It **does not replace** unique constraints, business validation, or dedicated locking strategies for invariants spanning multiple rows.
 
-## 5. Ví dụ thiết kế Repository và Service đầy đủ
+## 5. Complete Repository and Service Design Example
 
-Giả sử API yêu cầu client gửi `expectedVersion` khi đổi tiêu đề. Service trả phiên bản mới để client dùng cho thao tác tiếp theo.
+Suppose the API requires the client to send `expectedVersion` when renaming a title. The Service returns the new version for the client to use in subsequent operations.
 
-### 5.1. DTO và lỗi miền nghiệp vụ
+### 5.1. DTOs and domain exceptions
 
 ```java
 public record RenameArticleCommand(String title, long expectedVersion) {}
@@ -203,9 +203,9 @@ public class VersionConflictException extends RuntimeException {
 }
 ```
 
-Các exception này là kiểu lỗi Service công bố. Không đưa `HttpStatus` vào entity hay Repository; như vậy một Service vẫn dùng được trong REST, batch hoặc messaging.
+These exceptions are Service-published error types. Do not put `HttpStatus` in entities or Repositories; that keeps the Service usable across REST, batch, or messaging.
 
-### 5.2. Repository và transaction boundary
+### 5.2. Repository and transaction boundary
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -240,8 +240,8 @@ public class ArticleCommandService {
 
         article.rename(command.title());
 
-        // Buộc ORM thực thi câu UPDATE sớm trong transaction.
-        // @Version vẫn là cơ chế phát hiện race condition.
+        // Force ORM to execute the UPDATE early in the transaction.
+        // @Version remains the mechanism detecting race conditions.
         repository.flush();
         return ArticleView.from(article);
     }
@@ -268,19 +268,19 @@ public class ArticleCommandService {
 }
 ```
 
-Một số điểm đáng chú ý:
+Key points:
 
-- `@Transactional` đặt ở **Service**, bao trùm đọc, so sánh phiên bản, thay đổi entity và flush. Nếu lỗi runtime phát sinh, transaction sẽ rollback theo cơ chế mặc định của Spring.
-- Entity lấy bằng `findById()` đang được quản lý trong persistence context; **dirty checking** đủ để ghi thay đổi. Không cần tạo entity mới chỉ có `id` rồi `save()`, vì thao tác merge detached entity thiếu trường có thể dẫn đến ghi đè dữ liệu không mong muốn.
-- `repository.flush()` ép provider gửi SQL trước khi phương thức kết thúc để lỗi cạnh tranh thường xuất hiện gần thao tác ghi. **Flush chưa phải commit**; transaction vẫn có thể thất bại ở bước commit.
-- Kiểm tra `expectedVersion` bắt yêu cầu cũ đã tồn tại **trước khi** transaction bắt đầu. Điều kiện `@Version` của DB tiếp tục bắt thay đổi **sau khi** Service tải Article.
-- Nếu transaction khác xóa Article sau `findRequired()`, lỗi khi ghi có thể được biểu diễn như xung đột đồng thời. Không thể luôn phân biệt chính xác “đã bị xóa” với “đã bị cập nhật” chỉ từ một optimistic-lock exception.
+- `@Transactional` is placed on the **Service**, spanning reading, version comparison, entity mutation, and flush. If a runtime exception occurs, the transaction rolls back under Spring's default behavior.
+- The entity retrieved via `findById()` is managed in the persistence context; **dirty checking** is enough to write changes. Do not construct a new entity with only `id` and call `save()`, because merging a detached entity missing fields can cause unintended data overwrites.
+- `repository.flush()` forces the provider to send SQL before the method finishes so concurrency errors typically surface near the write operation. **Flush is not commit**; the transaction can still fail during commit.
+- Checking `expectedVersion` catches stale requests that were already outdated **before** the transaction began. The DB `@Version` condition continues catching modifications **after** the Service loaded the Article.
+- If another transaction deletes the Article after `findRequired()`, the write failure may manifest as a concurrent conflict. It is not always possible to distinguish "was deleted" from "was updated" solely from an optimistic-lock exception.
 
-Với lệnh xóa, chính sách ở ví dụ là **xóa nghiêm ngặt kèm điều kiện phiên bản**. Nếu sản phẩm chọn “xóa đảm bảo trạng thái cuối”, hãy thiết kế một phương thức Service khác có chủ đích; không dùng `catch (Exception)` để nuốt toàn bộ lỗi bởi vì nó có thể che lỗi database thực sự.
+For deletion, the example policy is **strict delete with a version precondition**. If a product chooses "idempotent final-state delete," design a separate intentional Service method; never use `catch (Exception)` to swallow all errors because it can hide real database failures.
 
-## 6. Ánh xạ lỗi sang hợp đồng REST
+## 6. Mapping Errors to the REST Contract
 
-REST controller chỉ chuyển input thành lệnh và chuyển kết quả Service thành response. Một cách dùng `ProblemDetail` của Spring Framework 6:
+The REST controller simply translates input into a command and Service results into a response. One approach using Spring Framework 6 `ProblemDetail`:
 
 ```java
 import jakarta.persistence.OptimisticLockException;
@@ -325,9 +325,9 @@ public class ArticleExceptionHandler {
 }
 ```
 
-Spring có thể dịch lỗi của provider thành `ObjectOptimisticLockingFailureException` (một lớp con của `OptimisticLockingFailureException`). Với một số đường đi commit, lỗi gốc có thể được bọc trong exception khác; cấu hình xử lý cần xét chuỗi nguyên nhân theo stack đang sử dụng. Không nên xuất stack trace, SQL hoặc thông tin transaction nội bộ ra response.
+Spring may translate provider exceptions into `ObjectOptimisticLockingFailureException` (a subclass of `OptimisticLockingFailureException`). For some commit-time paths, the underlying error may be wrapped in another exception; exception handling configuration should inspect the cause chain according to your stack. Never expose stack traces, SQL, or internal transaction details in responses.
 
-Ví dụ trao đổi:
+Example exchange:
 
 ```http
 GET /articles/42
@@ -335,26 +335,26 @@ GET /articles/42
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"id":42,"title":"Bản nháp","version":7}
+{"id":42,"title":"Draft","version":7}
 ```
 
 ```http
 PATCH /articles/42
 Content-Type: application/json
 
-{"title":"Bản đã duyệt","expectedVersion":7}
+{"title":"Approved","expectedVersion":7}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"id":42,"title":"Bản đã duyệt","version":8}
+{"id":42,"title":"Approved","version":8}
 ```
 
-Nếu một client khác vẫn gửi `expectedVersion=7` sau đó, Service trả `409` với `code=ARTICLE_VERSION_CONFLICT`. Client cần tải lại Article 42, so sánh nội dung và quyết định có gửi thay đổi mới hay không.
+If another client subsequently sends `expectedVersion=7`, the Service returns `409` with `code=ARTICLE_VERSION_CONFLICT`. The client should reload Article 42, compare changes, and decide whether to resubmit.
 
-### 6.1. Dùng HTTP `ETag` và `If-Match` khi phù hợp
+### 6.1. Using HTTP `ETag` and `If-Match` when appropriate
 
-Thay vì trường `expectedVersion` trong JSON, API cũng có thể biểu diễn phiên bản bằng ETag:
+Instead of an `expectedVersion` field in JSON, the API can also represent versions via ETag:
 
 ```http
 GET /articles/42
@@ -362,7 +362,7 @@ GET /articles/42
 HTTP/1.1 200 OK
 ETag: "v7"
 
-{"id":42,"title":"Bản nháp","version":7}
+{"id":42,"title":"Draft","version":7}
 ```
 
 ```http
@@ -370,30 +370,30 @@ PATCH /articles/42
 If-Match: "v7"
 Content-Type: application/json
 
-{"title":"Bản đã duyệt"}
+{"title":"Approved"}
 ```
 
-Với hợp đồng **conditional request** này, nếu điều kiện `If-Match` sai, phản hồi thích hợp là **`412 Precondition Failed`**. Nếu endpoint quy định bắt buộc có điều kiện nhưng client không gửi, có thể chọn **`428 Precondition Required`**. Cần xây dựng và kiểm tra ETag nhất quán cho *đúng representation* được trả về; một số representation biến đổi mà không đổi `@Version` sẽ khiến ETag chỉ từ version không còn đủ mạnh. Đừng đồng thời dùng `409` và `412` tùy hứng cho cùng một loại yêu cầu.
+With this **conditional request** contract, if the `If-Match` condition fails, the appropriate response is **`412 Precondition Failed`**. If the endpoint requires a conditional header and the client omits it, **`428 Precondition Required`** can be chosen. Construct and validate ETags consistently for the *exact representation* returned; if a representation changes without changing `@Version`, an ETag derived solely from version is no longer sufficient. Do not mix `409` and `412` arbitrarily for the same request type.
 
-Nếu API dùng `If-Match`, thành phần chuyển đổi HTTP → Service phải đọc ETag và truyền version vào lệnh; kiểm tra header ở controller **không thay thế** `@Version` của JPA trong transaction.
+If the API uses `If-Match`, the HTTP → Service adapter must parse the ETag and pass the version into the command; checking the header in the controller **does not replace** JPA's `@Version` inside the transaction.
 
-## 7. Phân biệt race condition trong thực tế
+## 7. Distinguishing Race Conditions in Practice
 
-Có ba thời điểm khác nhau:
+There are three distinct timelines:
 
-**Trường hợp A — ID chưa tồn tại khi đọc:** `findById(42)` trả rỗng; Service trả `ArticleNotFoundException`. Không cần tạo entity giả hoặc gọi `save()` để “tự sửa” dữ liệu.
+**Case A — ID absent when read:** `findById(42)` returns empty; Service throws `ArticleNotFoundException`. Do not fabricate a dummy entity or call `save()` to "auto-repair" data.
 
-**Trường hợp B — Client đã cũ từ trước:** DB đang ở version 8, client gửi 7. `findById()` thành công nhưng `requireVersion()` từ chối. Đây là xung đột do hợp đồng client–server xác định.
+**Case B — Client already stale beforehand:** DB is at version 8, client sends 7. `findById()` succeeds but `requireVersion()` rejects it. This is a conflict defined by the client–server contract.
 
-**Trường hợp C — Hai transaction đua nhau:** cả hai cùng đọc version 7 và vượt qua `requireVersion()`. Transaction A ghi trước, tăng version lên 8; transaction B tiếp tục ghi theo version 7 và bị cơ chế optimistic locking của JPA/DB từ chối.
+**Case C — Two transactions race:** both read version 7 and pass `requireVersion()`. Transaction A writes first, incrementing version to 8; transaction B writes against version 7 and is rejected by JPA/DB optimistic locking.
 
-Như vậy, **`existsById()` rồi `save()` không phải một giải pháp chống xung đột**. Hai câu truy vấn rời nhau không thể bảo đảm trạng thái vẫn giữ nguyên tới lúc ghi. Tương tự, bắt `OptimisticLockException` rồi lập tức tải entity mới và ghi lại dữ liệu cũ có thể vô hiệu hóa mục đích bảo vệ thay đổi của người dùng khác.
+Thus, **`existsById()` followed by `save()` is not a conflict-prevention solution**. Two separate queries cannot guarantee state remains unchanged until write time. Similarly, catching `OptimisticLockException` and immediately reloading the new entity to overwrite it with stale data defeats the protection of another user's changes.
 
-## 8. Các lựa chọn Repository khác và giới hạn cần hiểu
+## 8. Other Repository Options and Limits to Understand
 
-### 8.1. Lệnh cập nhật có điều kiện ở mức SQL/JPQL
+### 8.1. Conditional update statements at SQL/JPQL level
 
-Nếu thực sự cần một câu lệnh cập nhật nguyên tử theo version, có thể dùng *compare-and-set*:
+If you genuinely need a single atomic version-checked update statement, you can use *compare-and-set*:
 
 ```java
 import org.springframework.data.jpa.repository.Modifying;
@@ -416,49 +416,49 @@ public interface ArticleRepository extends JpaRepository<Article, Long> {
 }
 ```
 
-Phương thức này cần được gọi trong transaction. `int` là số hàng bị tác động: `1` cho biết điều kiện khớp; `0` có thể là **không có ID hoặc version không khớp**. Nếu API cần phân biệt `404` và `409`, phải có bước xác minh thêm, đồng thời thừa nhận rằng kết quả đọc bổ sung cũng có thể thay đổi do concurrency.
+This method must be called inside a transaction. The `int` return value is the number of affected rows: `1` indicates the condition matched; `0` can mean **either the ID does not exist or the version did not match**. If the API needs to distinguish `404` and `409`, an additional verification step is required, while recognizing that the follow-up read could itself see concurrent changes.
 
-**Cảnh báo:** Bulk JPQL update bỏ qua cơ chế dirty checking, entity callback và optimistic-lock checking tự động theo từng entity; phiên bản phải được cập nhật có chủ đích như trong ví dụ. Persistence context có thể giữ entity cũ nếu đã tải trước bulk update. Không trộn cách này với update entity quản lý mà chưa có chiến lược đồng bộ context rõ ràng.
+**Warning:** Bulk JPQL updates bypass dirty checking, entity callbacks, and automatic per-entity optimistic-lock checks; the version must be explicitly updated as shown. The persistence context may hold stale entities if already loaded prior to the bulk update. Do not mix this approach with managed entity updates without a clear context synchronization strategy.
 
-### 8.2. Khóa bi quan
+### 8.2. Pessimistic locking
 
-`@Lock(LockModeType.PESSIMISTIC_WRITE)` có thể phù hợp khi mỗi giao dịch cần độc quyền sửa một thực thể hoặc xung đột xảy ra thường xuyên. Đổi lại, giao dịch có thể chờ khóa, deadlock hoặc timeout. Khóa bi quan cũng **không giải quyết** trường hợp người dùng giữ form cũ trong nhiều phút; nếu API cần bảo vệ dữ liệu người dùng đã đọc, vẫn cần điều kiện version ở biên lệnh ghi.
+`@Lock(LockModeType.PESSIMISTIC_WRITE)` can be suitable when each transaction needs exclusive modification rights or conflicts occur frequently. In exchange, transactions may face lock waits, deadlocks, or timeouts. Pessimistic locking also **does not solve** the case where a user holds a stale form open for several minutes; if the API needs to protect data the user previously read, a version precondition at the write boundary is still required.
 
-### 8.3. Ràng buộc nghiệp vụ
+### 8.3. Business constraints
 
-Trùng `slug`/`email` được bảo vệ bằng unique constraint là **xung đột khóa nghiệp vụ**, không phải optimistic locking. Kiểm tra trước `existsBySlug()` chỉ giúp thông báo thân thiện; unique constraint trong DB mới bảo đảm không có hai transaction tạo giá trị trùng nhau. Mapping nên có mã lỗi riêng, ví dụ `ARTICLE_SLUG_CONFLICT`.
+Duplicate `slug`/`email` protected by a unique constraint is a **business key conflict**, not optimistic locking. Pre-checking `existsBySlug()` only helps provide a friendly message; the DB unique constraint is what guarantees two transactions cannot create duplicates. Error mapping should use a dedicated code, such as `ARTICLE_SLUG_CONFLICT`.
 
-## 9. Hợp đồng ngoại lệ và cách retry
+## 9. Exception Contracts and Retry Strategy
 
-Một ứng dụng lớn nên thống nhất mã lỗi có thể đọc bằng máy:
+A large application should standardize machine-readable error codes:
 
-| Mã lỗi | Ý nghĩa | Hành động khả thi |
+| Error code | Meaning | Possible action |
 |---|---|---|
-| `ARTICLE_NOT_FOUND` | ID không tồn tại ở thời điểm kiểm tra | Kiểm tra ID, điều hướng về danh sách hoặc thông báo đã xóa |
-| `ARTICLE_VERSION_CONFLICT` | `expectedVersion` client gửi không còn khớp | Tải dữ liệu mới, hòa giải sửa đổi, gửi lại với version mới nếu còn phù hợp |
-| `CONCURRENT_MODIFICATION` | Bị transaction khác sửa/xóa khi đang xử lý | Tải lại trạng thái; cân nhắc retry theo loại lệnh |
-| `ARTICLE_SLUG_CONFLICT` | Vi phạm khóa duy nhất nghiệp vụ | Chọn slug khác |
+| `ARTICLE_NOT_FOUND` | ID does not exist at check time | Verify ID, navigate back to list, or notify deleted |
+| `ARTICLE_VERSION_CONFLICT` | Client-sent `expectedVersion` no longer matches | Reload fresh data, reconcile edits, resubmit with new version if still valid |
+| `CONCURRENT_MODIFICATION` | Modified/deleted by another transaction mid-operation | Reload state; consider retry depending on command type |
+| `ARTICLE_SLUG_CONFLICT` | Business unique key violation | Choose a different slug |
 
-Không tự động retry mọi lệnh `PATCH`/`DELETE` sau khi gặp `409`: một lệnh có thể tạo side effect hoặc tính toán dựa trên nội dung cũ. Nếu có retry, phải mở **transaction mới**, xem lại dữ liệu và chỉ áp dụng khi nghiệp vụ cho phép. Với thao tác có side effect bên ngoài (gửi email, thanh toán, phát sự kiện), cần thiết kế idempotency hoặc cơ chế outbox riêng để tránh lặp tác động.
+Do not automatically retry every `PATCH`/`DELETE` command after receiving `409`: a command may trigger side effects or compute values from stale content. If retrying, open a **new transaction**, inspect fresh state, and apply only when business rules allow. For operations with external side effects (sending email, payment, publishing events), design idempotency or a dedicated outbox mechanism to avoid duplicate effects.
 
-Không nên trả nguyên số phiên bản hiện tại cho mọi loại lỗi nếu việc đó làm lộ dữ liệu không được phép truy cập. **Authorization phải được kiểm tra trước** hoặc trong query có giới hạn quyền; API có thể cố ý ẩn sự tồn tại tài nguyên và trả `404` theo chính sách bảo mật.
+Do not expose the current version number on every error if doing so leaks unauthorized data. **Authorization must be checked beforehand** or enforced inside scoped queries; an API may intentionally hide resource existence and return `404` per security policy.
 
-## 10. Những trường hợp cần kiểm chứng khi triển khai
+## 10. Scenarios to Verify During Implementation
 
-Khi tích hợp Repository, Service và HTTP adapter, những tình huống sau là tiêu chí hành vi cần kiểm chứng:
+When integrating Repository, Service, and HTTP adapters, the following scenarios are required behavioral test criteria:
 
-1. **GET ID không có:** không tạo bản ghi; trả đúng lỗi “not found”.
-2. **Danh sách trống:** trả mảng rỗng, không báo lỗi “not found”.
-3. **Đổi tiêu đề với version đúng:** lưu một lần, trả phiên bản mới.
-4. **Gửi lại version cũ sau khi có thay đổi:** không ghi đè, trả lỗi xung đột xác định.
-5. **Hai transaction cập nhật cùng version:** chỉ một thành công; transaction còn lại bị optimistic locking ngăn lại.
-6. **Bản ghi bị xóa giữa đọc và ghi:** không được tự tạo lại bản ghi, không báo cập nhật thành công giả.
-7. **Xóa ID vắng mặt:** kết quả đúng chính sách nghiêm ngặt hoặc đảm bảo trạng thái cuối mà API đã công bố.
-8. **Vi phạm unique constraint:** trả mã lỗi nghiệp vụ riêng; không ngụy trang thành lỗi `@Version`.
-9. **Rollback và side effect:** khi transaction bị xung đột, dữ liệu và những tác động phụ liên quan phải được xử lý đúng chiến lược.
+1. **GET missing ID:** creates no record; returns proper "not found" error.
+2. **Empty list:** returns empty array, does not report "not found."
+3. **Rename with matching version:** persists once, returns new version.
+4. **Resubmit stale version after a change:** does not overwrite, returns deterministic conflict error.
+5. **Two transactions updating same version:** only one succeeds; the other is rejected by optimistic locking.
+6. **Record deleted between read and write:** must not recreate the record, must not report false update success.
+7. **Delete missing ID:** outcome matches the published strict or idempotent final-state policy.
+8. **Unique constraint violation:** returns dedicated business error code; not disguised as a `@Version` error.
+9. **Rollback and side effects:** when a transaction hits a conflict, data and related side effects are handled per strategy.
 
-Để kiểm chứng concurrency thật, cần **hai transaction/persistence context độc lập** cùng đọc một phiên bản rồi ghi xen kẽ. Một bài test chỉ gọi tuần tự hai lần trong cùng transaction sẽ không mô phỏng được race condition.
+To verify real concurrency, use **two independent transactions/persistence contexts** reading the same version and interleaving writes. A test calling the method twice sequentially in the same transaction will not simulate a race condition.
 
-## 11. Nguyên tắc thiết kế có thể áp dụng lại
+## 11. Reusable Design Principles
 
-Trong thiết kế Repository JPA, hãy để phương thức truy vấn mô tả đúng sự vắng mặt bằng `Optional`, để Service định nghĩa khi nào sự vắng mặt là lỗi, và để API chuyển lỗi ấy thành hợp đồng dễ hiểu. Với thao tác cập nhật/xóa có nguy cơ ghi đè, yêu cầu client cung cấp phiên bản đã quan sát, kiểm tra trong transaction và dùng `@Version` để ngăn cuộc đua ghi ở database. Cuối cùng, phân biệt rõ **không tồn tại**, **xung đột phiên bản** và **vi phạm ràng buộc nghiệp vụ** trong mã lỗi và cách phục hồi; đó là nền tảng để hệ thống xử lý đồng thời một cách có thể dự đoán.
+In JPA Repository design, let query methods express absence accurately with `Optional`, let the Service define when absence is an error, and let the API translate those errors into an understandable contract. For update/delete operations risking overwrites, require the client to provide the observed version, verify it inside the transaction, and use `@Version` to prevent write races at the database. Finally, clearly separate **not found**, **version conflict**, and **business constraint violation** in error codes and recovery flows; that is the foundation for predictable concurrency handling.

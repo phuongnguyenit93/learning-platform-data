@@ -1,16 +1,16 @@
-# Cơ chế khởi tạo volume mới từ nội dung trong image
+# Mechanism for Initializing a New Volume from Image Contents
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi một volume rỗng được gắn vào thư mục đã có nội dung trong image, Docker mặc định có thể sao chép nội dung ban đầu từ image vào volume. Cơ chế này thường được gọi là **volume copy-up** hoặc copy-up initialization.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. When an empty volume is attached to a directory that already has contents in the image, Docker by default can copy the initial contents from the image into the volume. This mechanism is commonly called **volume copy-up** or copy-up initialization.
 
-Copy-up giúp image cung cấp dữ liệu khởi tạo như cấu trúc thư mục, file mặc định hoặc dữ liệu mẫu cho một volume mới. Sau khi volume đã có dữ liệu, nội dung trong volume sẽ che khuất nội dung tại mount point của image. Những lần tạo container tiếp theo sử dụng cùng volume sẽ tiếp tục nhìn thấy dữ liệu đã lưu trong volume, thay vì tự động thay thế bằng dữ liệu mới từ image.
+Copy-up lets an image supply initialization data such as directory structures, default files, or sample data to a new volume. Once the volume has data, the contents in the volume obscure the contents at the image's mount point. Subsequent container creations using the same volume continue seeing the data stored in the volume, rather than automatically replacing it with new data from the image.
 
-Hiểu rõ điều kiện copy-up, hành vi của volume đã có dữ liệu và cách tắt copy-up giúp tránh ghi đè dữ liệu người dùng, xử lý đúng quyền truy cập và thiết kế quy trình khởi tạo dữ liệu có thể lặp lại.
+Understanding copy-up conditions, the behavior of volumes with existing data, and how to disable copy-up helps prevent overwriting user data, properly handle permissions, and design repeatable data initialization workflows.
 
-## 1. Volume và mount point trong filesystem container
+## 1. Volumes and mount points in the container filesystem
 
-Image chứa các layer filesystem chỉ đọc. Khi tạo container, Docker bổ sung writable layer cho container. Nếu một volume được gắn vào một đường dẫn trong container, mount sẽ che khuất nội dung nằm bên dưới đường dẫn đó và thay thế góc nhìn filesystem tại vị trí mount bằng nội dung của volume.
+Images contain read-only filesystem layers. When creating a container, Docker adds a writable layer for the container. If a volume is attached to a path inside the container, the mount obscures the contents lying beneath that path and replaces the filesystem view at the mount location with the contents of the volume.
 
-Ví dụ image có thư mục `/var/lib/demo` chứa file mặc định:
+For example, the image has a `/var/lib/demo` directory containing default files:
 
 ```text
 Image filesystem
@@ -22,30 +22,30 @@ Image filesystem
                 └── initial.sql
 ```
 
-Khi volume được gắn vào `/var/lib/demo`, ứng dụng nhìn thấy nội dung từ volume tại đường dẫn đó. Nếu volume mới và rỗng, Docker mặc định sao chép nội dung hiện có của mount point trong image vào volume trước khi container sử dụng nó.
+When a volume is attached to `/var/lib/demo`, the application sees contents from the volume at that path. If the volume is new and empty, Docker by default copies existing contents of the mount point in the image into the volume before the container uses it.
 
 ```mermaid
 flowchart TD
-    A[Image có /var/lib/demo với file mẫu] --> B[Tạo container]
-    V[Volume mới, rỗng] --> C{Gắn volume vào /var/lib/demo}
+    A[Image has /var/lib/demo with sample files] --> B[Create container]
+    V[New, empty volume] --> C{Attach volume to /var/lib/demo}
     B --> C
-    C --> D[Copy-up nội dung từ image vào volume]
-    D --> E[Ứng dụng nhìn thấy nội dung volume]
-    E --> F[Ứng dụng đọc/ghi dữ liệu trên volume]
+    C --> D[Copy-up contents from image into volume]
+    D --> E[Application sees volume contents]
+    E --> F[Application reads/writes data on volume]
 ```
 
-Volume không phải một layer mới của image. Nó là vùng lưu trữ độc lập được mount vào container. Vì vậy, dữ liệu được ghi trong volume không trở thành một phần của image khi container bị commit hoặc khi image được push.
+A volume is not a new image layer. It is an independent storage area mounted into the container. Therefore, data written in the volume does not become part of the image when the container is committed or when the image is pushed.
 
-## 2. Điều kiện để Docker thực hiện copy-up
+## 2. Conditions for Docker to perform copy-up
 
-Trong trường hợp volume mount thông thường, Docker có thể copy-up khi đáp ứng các điều kiện chính:
+In standard volume mount cases, Docker can perform copy-up when key conditions are met:
 
-1. Mount là **volume** do Docker quản lý hoặc volume driver cung cấp.
-2. Volume tại thời điểm mount đang **rỗng**.
-3. Đường dẫn đích trong container đã có nội dung trong filesystem image.
-4. Mount không yêu cầu tắt hành vi copy-up bằng tùy chọn `volume-nocopy`.
+1. The mount is a **volume** managed by Docker or provided by a volume driver.
+2. The volume at mount time is **empty**.
+3. The destination path inside the container already has contents in the image filesystem.
+4. The mount does not disable copy-up behavior via the `volume-nocopy` option.
 
-Ví dụ Dockerfile chuẩn bị nội dung trước khi khai báo volume:
+Example Dockerfile preparing contents before declaring a volume:
 
 ```dockerfile
 FROM alpine:3.20
@@ -60,34 +60,34 @@ VOLUME ["/var/lib/demo"]
 CMD ["sh", "-c", "find /var/lib/demo -type f -print"]
 ```
 
-Khi tạo container từ image này và gắn một volume rỗng vào `/var/lib/demo`, Docker mặc định sao chép `defaults.yml` và thư mục `schema` cùng file `initial.sql` vào volume. Ứng dụng sau đó đọc dữ liệu từ volume.
+When creating a container from this image and attaching an empty volume to `/var/lib/demo`, Docker by default copies `defaults.yml` and the `schema` directory with `initial.sql` into the volume. The application then reads data from the volume.
 
-### Volume mới có thể được tạo tự động
+### New volumes can be created automatically
 
-Nếu image khai báo `VOLUME` nhưng lệnh chạy không cung cấp mount cụ thể tại đường dẫn đó, Docker tạo một anonymous volume cho mount point. Với volume mới rỗng, nội dung có sẵn tại đường dẫn trong image thường được copy-up vào volume.
+If the image declares `VOLUME` but the run command does not provide a specific mount at that path, Docker creates an anonymous volume for the mount point. With a new empty volume, existing contents at that path in the image are normally copied up into the volume.
 
 ```bash
 docker run --name demo-auto demo-image:1.0
 ```
 
-Nếu image có `VOLUME ["/var/lib/demo"]`, lệnh trên sẽ nhận một anonymous volume cho `/var/lib/demo`. Có thể xem mount thực tế:
+If the image has `VOLUME ["/var/lib/demo"]`, the command above receives an anonymous volume for `/var/lib/demo`. You can view actual mounts:
 
 ```bash
 docker inspect demo-auto --format '{{json .Mounts}}'
 docker volume ls
 ```
 
-Anonymous volume có tên do Docker sinh tự động. Khi cần tái sử dụng dữ liệu qua các lần thay container, named volume thường dễ quản lý hơn.
+Anonymous volumes have names automatically generated by Docker. When data needs to be reused across container replacements, named volumes are generally easier to manage.
 
-### Named volume rỗng cũng có thể được copy-up
+### Empty named volumes can also be copied up
 
-Có thể tạo named volume trước:
+You can create a named volume beforehand:
 
 ```bash
 docker volume create demo-data
 ```
 
-Sau đó gắn volume vào container:
+Then attach the volume to a container:
 
 ```bash
 docker run --rm \
@@ -95,48 +95,48 @@ docker run --rm \
   demo-image:1.0
 ```
 
-Nếu `demo-data` đang rỗng và không dùng `volume-nocopy`, Docker mặc định có thể copy-up nội dung từ `/var/lib/demo` trong image. Việc volume được tạo trước bằng `docker volume create` không tự làm mất hành vi copy-up; điều quyết định là volume có rỗng khi được mount hay không.
+If `demo-data` is currently empty and `volume-nocopy` is not used, Docker can by default copy-up contents from `/var/lib/demo` in the image. Creating the volume beforehand with `docker volume create` does not disable copy-up behavior; the deciding factor is whether the volume is empty when mounted.
 
-## 3. Volume đã có dữ liệu sẽ không bị nội dung image ghi đè
+## 3. Volumes with existing data are not overwritten by image contents
 
-Nếu named volume đã chứa dữ liệu, Docker gắn volume và giữ nguyên nội dung hiện có. Nội dung của image tại mount point bị che khuất. Docker không tự hợp nhất hai cây thư mục và cũng không tự cập nhật file trong volume theo image mới.
+If a named volume already contains data, Docker attaches the volume and preserves existing contents. Image contents at the mount point are obscured. Docker does not automatically merge the two directory trees, nor does it automatically update files in the volume to match a new image.
 
-Ví dụ:
+Example:
 
-1. Image phiên bản `1.0` có `defaults.yml` với `mode: safe`.
-2. Lần chạy đầu tạo volume rỗng; Docker copy-up file `defaults.yml` vào volume.
-3. Ứng dụng thay đổi file trong volume thành `mode: custom`.
-4. Image phiên bản `1.1` được build với `defaults.yml` mới là `mode: strict`.
-5. Khi chạy image `1.1` với cùng volume, ứng dụng vẫn nhìn thấy `mode: custom` từ volume.
+1. Image version `1.0` has `defaults.yml` with `mode: safe`.
+2. The first run creates an empty volume; Docker copies up `defaults.yml` into the volume.
+3. The application changes the file in the volume to `mode: custom`.
+4. Image version `1.1` is built with a new `defaults.yml` containing `mode: strict`.
+5. When running image `1.1` with the same volume, the application still sees `mode: custom` from the volume.
 
 ```mermaid
 flowchart TD
-    A[Image v1: defaults.yml = safe] --> B[Volume rỗng được mount]
-    B --> C[Copy-up: volume có defaults.yml]
-    C --> D[Ứng dụng sửa file thành custom]
-    E[Image v2: defaults.yml = strict] --> F[Mount lại volume cũ]
+    A[Image v1: defaults.yml = safe] --> B[Empty volume is mounted]
+    B --> C[Copy-up: volume receives defaults.yml]
+    C --> D[App modifies file to custom]
+    E[Image v2: defaults.yml = strict] --> F[Re-mount old volume]
     D --> F
-    F --> G[Ứng dụng vẫn thấy custom từ volume]
+    F --> G[App still sees custom from volume]
 ```
 
-Đây là hành vi cần thiết để bảo vệ dữ liệu đã được tạo trong quá trình vận hành. Nó cũng có nghĩa thay đổi file mặc định trong image không tự động cập nhật dữ liệu cũ. Nếu cần cập nhật schema hoặc dữ liệu khởi tạo, phải dùng migration hoặc quy trình nâng cấp riêng.
+This behavior is necessary to protect data created during operations. It also means changing default files in the image does not automatically update old data. If you need to update schemas or initialization data, you must use migrations or a dedicated upgrade procedure.
 
-## 4. Copy-up khác với bind mount và tmpfs
+## 4. Copy-up differs from bind mounts and tmpfs
 
-Copy-up là hành vi mặc định của volume rỗng khi được mount vào thư mục có nội dung. Không nên áp dụng quy tắc này cho mọi loại mount.
+Copy-up is the default behavior for empty volumes when mounted onto a directory with contents. Do not assume this rule applies to all mount types.
 
-| Kiểu mount | Nguồn dữ liệu | Hành vi với nội dung có sẵn trong image |
+| Mount Type | Data Source | Behavior Toward Existing Contents in Image |
 | --- | --- | --- |
-| Named volume rỗng | Docker volume store/driver | Mặc định copy-up nội dung tại mount point |
-| Anonymous volume mới | Docker tự tạo | Mặc định copy-up nội dung tại mount point |
-| Volume đã có dữ liệu | Docker volume store/driver | Giữ dữ liệu volume; nội dung image bị che khuất |
-| Volume với `volume-nocopy` | Docker volume store/driver | Không copy-up nội dung image |
-| Bind mount | Đường dẫn cụ thể trên host | Không copy-up; nội dung host che khuất nội dung image |
-| tmpfs | Bộ nhớ tạm của host/kernel | Không copy-up; mount che khuất nội dung image và mất khi mount/container kết thúc |
+| Empty named volume | Docker volume store/driver | Copies up contents at mount point by default |
+| New anonymous volume | Auto-created by Docker | Copies up contents at mount point by default |
+| Volume with existing data | Docker volume store/driver | Preserves volume data; image contents are obscured |
+| Volume with `volume-nocopy` | Docker volume store/driver | Does not copy up image contents |
+| Bind mount | Specific path on the host | No copy-up; host contents obscure image contents |
+| tmpfs | Temporary memory of host/kernel | No copy-up; mount obscures image contents and is lost when mount/container ends |
 
-### Bind mount không tự sao chép dữ liệu từ image
+### Bind mounts do not automatically copy data from the image
 
-Ví dụ:
+Example:
 
 ```bash
 mkdir -p ./empty-data
@@ -146,11 +146,11 @@ docker run --rm \
   demo-image:1.0
 ```
 
-Thư mục `empty-data` trên host rỗng sẽ che khuất nội dung `/var/lib/demo` trong image. Docker không copy file mẫu từ image vào thư mục host. Nếu cần dữ liệu khởi tạo, người vận hành phải tự sao chép file vào host path hoặc dùng một quy trình seed riêng.
+The empty `empty-data` directory on the host obscures `/var/lib/demo` contents in the image. Docker does not copy sample files from the image into the host directory. If initialization data is needed, the operator must manually copy files into the host path or use a separate seeding workflow.
 
-Với cú pháp `--mount`, Docker thường báo lỗi nếu source path của bind mount không tồn tại. Điều này giúp phát hiện sai đường dẫn sớm hơn. Cú pháp `-v` có thể tự tạo thư mục nguồn trong một số trường hợp, nhưng thư mục được tạo vẫn rỗng và không được copy-up từ image.
+With `--mount` syntax, Docker typically fails with an error if the bind mount's source path does not exist. This helps catch wrong paths earlier. `-v` syntax may auto-create the source directory in some cases, but the created directory remains empty and is not copied up from the image.
 
-### tmpfs không giữ dữ liệu sau vòng đời mount
+### tmpfs does not retain data after the mount lifecycle
 
 ```bash
 docker run --rm \
@@ -158,11 +158,11 @@ docker run --rm \
   demo-image:1.0
 ```
 
-tmpfs cung cấp filesystem tạm trong bộ nhớ. Nội dung image tại `/var/lib/demo` bị che khuất; dữ liệu trong tmpfs không được giữ như named volume sau khi container kết thúc. Không dùng tmpfs cho dữ liệu cần tồn tại qua lần restart hoặc recreate.
+tmpfs provides a temporary in-memory filesystem. Image contents at `/var/lib/demo` are obscured; data in tmpfs is not retained like a named volume after the container exits. Do not use tmpfs for data that must survive restarts or recreations.
 
-## 5. Tắt copy-up bằng `volume-nocopy`
+## 5. Disabling copy-up with `volume-nocopy`
 
-Khi muốn gắn volume rỗng mà không sao chép nội dung mặc định trong image, dùng tùy chọn `volume-nocopy` với cú pháp `--mount`:
+When you want to attach an empty volume without copying default contents from the image, use the `volume-nocopy` option with `--mount` syntax:
 
 ```bash
 docker volume create demo-empty
@@ -172,23 +172,23 @@ docker run --rm \
   demo-image:1.0
 ```
 
-Trong ví dụ này, Docker gắn volume `demo-empty` vào `/var/lib/demo` mà không copy-up các file có sẵn trong image. Nếu ứng dụng cần file mặc định, nó phải tạo file đó hoặc lấy từ một đường dẫn seed khác.
+In this example, Docker attaches the `demo-empty` volume to `/var/lib/demo` without copying up existing files from the image. If the application needs default files, it must create them or retrieve them from another seed path.
 
-`volume-nocopy` không có nghĩa Docker bỏ qua dữ liệu đã tồn tại trong volume. Nếu volume đã có file, ứng dụng vẫn nhìn thấy file đó. Tùy chọn chỉ tắt việc sao chép nội dung từ image vào volume khi mount.
+`volume-nocopy` does not mean Docker ignores data already present in the volume. If the volume already has files, the application still sees those files. The option only disables copying contents from the image into the volume upon mount.
 
-### Khi nào nên dùng `volume-nocopy`?
+### When should you use `volume-nocopy`?
 
-- Ứng dụng tự tạo cấu trúc dữ liệu trong lần khởi chạy đầu.
-- Volume phải bắt đầu rỗng để một quy trình bootstrap chuyên biệt kiểm soát.
-- Nội dung trong image chỉ là file mẫu tham khảo và không nên được tự động đưa vào dữ liệu thật.
-- Muốn tránh copy các file lớn hoặc không cần thiết vào volume mới.
-- Quy trình seed dữ liệu được thực hiện bởi init container, job hoặc công cụ migration riêng.
+- The application creates its own data structure on first startup.
+- The volume must start empty to be controlled by a dedicated bootstrap workflow.
+- Contents in the image are merely reference samples and should not automatically be put into live data.
+- You want to avoid copying large or unnecessary files into a new volume.
+- Data seeding is handled by an init container, job, or separate migration tool.
 
-Không dùng `volume-nocopy` chỉ để tránh copy-up mà không xác định ứng dụng cần gì tại mount point. Nếu ứng dụng trông đợi file cấu hình hoặc thư mục mặc định trong image, mount rỗng không có copy-up có thể khiến ứng dụng khởi động thất bại.
+Do not use `volume-nocopy` just to avoid copy-up without checking what the application needs at the mount point. If the application expects default configuration files or directories from the image, an empty mount without copy-up can cause the application to fail to start.
 
-## 6. Vị trí chỉ thị `VOLUME` trong Dockerfile
+## 6. Placement of the `VOLUME` instruction in a Dockerfile
 
-Dockerfile có thể khai báo `VOLUME` để đánh dấu mount point:
+A Dockerfile can declare `VOLUME` to mark a mount point:
 
 ```dockerfile
 FROM alpine:3.20
@@ -203,27 +203,27 @@ USER 10001:10001
 CMD ["sh", "-c", "cat /var/lib/demo/defaults.yml"]
 ```
 
-Nội dung và quyền được chuẩn bị trước `VOLUME` để chúng nằm trong filesystem image. Khi container tạo volume rỗng tại mount point, Docker có thể copy-up nội dung đó.
+Contents and permissions are prepared before `VOLUME` so they reside in the image filesystem. When a container creates an empty volume at the mount point, Docker can copy up those contents.
 
-Không đặt bước `RUN` sửa đổi dữ liệu trong mount point sau chỉ thị `VOLUME` với kỳ vọng thay đổi sẽ được đóng gói vào image:
+Do not place a `RUN` step modifying data inside the mount point after the `VOLUME` instruction expecting changes to be packaged into the image:
 
 ```dockerfile
 FROM alpine:3.20
 VOLUME ["/var/lib/demo"]
 
-# Không dựa vào bước này để đưa file vào image volume path.
+# Do not rely on this step to bake files into the image volume path.
 RUN echo 'new data' > /var/lib/demo/defaults.yml
 ```
 
-Theo ngữ nghĩa Dockerfile, thay đổi được thực hiện trong volume path sau khi khai báo `VOLUME` sẽ không được giữ như nội dung image theo cách thông thường. Hãy tạo dữ liệu mặc định và đặt quyền trước chỉ thị `VOLUME`.
+According to Dockerfile semantics, changes made to a volume path after declaring `VOLUME` are not persisted as normal image contents. Create default data and set permissions before the `VOLUME` instruction.
 
-### Không nhầm `VOLUME` với lệnh tạo volume
+### Do not confuse `VOLUME` with a volume creation command
 
-`VOLUME ["/var/lib/demo"]` ghi metadata mount point trong image. Nó không đặt tên volume, không chỉ định host path và không thực hiện backup. Volume cụ thể được tạo hoặc gắn khi container được tạo. Có thể bỏ khai báo `VOLUME` trong Dockerfile và vẫn gắn named volume tại runtime; quyết định khai báo hay không phụ thuộc cách thiết kế image và yêu cầu của người dùng image.
+`VOLUME ["/var/lib/demo"]` records mount point metadata in the image. It does not name the volume, does not specify a host path, and does not perform backups. The concrete volume is created or attached when the container is created. You can omit `VOLUME` in the Dockerfile and still attach a named volume at runtime; deciding whether to declare it depends on image design and image consumer requirements.
 
-## 7. Quan sát nội dung được copy-up
+## 7. Observing copied-up contents
 
-Có thể kiểm chứng hành vi copy-up bằng một image lab nhỏ.
+You can verify copy-up behavior using a small lab image.
 
 Dockerfile:
 
@@ -239,13 +239,13 @@ VOLUME ["/var/lib/seed-demo"]
 CMD ["sh", "-c", "find /var/lib/seed-demo -type f -maxdepth 3 -print"]
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t seed-demo:1.0 .
 ```
 
-Tạo volume mới và chạy container:
+Create a new volume and run a container:
 
 ```bash
 docker volume create seed-demo-data
@@ -255,7 +255,7 @@ docker run --name seed-demo-first \
   seed-demo:1.0
 ```
 
-Kiểm tra nội dung volume bằng container helper:
+Inspect volume contents using a helper container:
 
 ```bash
 docker run --rm \
@@ -264,11 +264,11 @@ docker run --rm \
   find /data -maxdepth 3 -type f -print
 ```
 
-Kết quả dự kiến có `default.txt` và `subdir/schema.txt`. Đây là dữ liệu đã được copy-up từ mount point trong image vào volume mới rỗng.
+Expected output includes `default.txt` and `subdir/schema.txt`. This is data copied up from the mount point in the image into the new empty volume.
 
-## 8. Kiểm tra volume đã có dữ liệu có được giữ nguyên không
+## 8. Verifying whether an existing volume is preserved intact
 
-Ghi thêm file vào volume:
+Write an additional file into the volume:
 
 ```bash
 docker run --rm \
@@ -277,7 +277,7 @@ docker run --rm \
   sh -c "printf 'created at runtime\n' > /data/runtime.txt"
 ```
 
-Build image mới có nội dung mặc định khác:
+Build a new image with different default contents:
 
 ```dockerfile
 FROM alpine:3.20
@@ -290,7 +290,7 @@ VOLUME ["/var/lib/seed-demo"]
 CMD ["cat", "/var/lib/seed-demo/default.txt"]
 ```
 
-Sau khi build image mới thành `seed-demo:2.0`, chạy với cùng volume:
+After building the new image as `seed-demo:2.0`, run with the same volume:
 
 ```bash
 docker run --rm \
@@ -298,21 +298,21 @@ docker run --rm \
   seed-demo:2.0
 ```
 
-Ứng dụng vẫn thấy `default.txt` và `runtime.txt` từ volume cũ. File `new-file.txt` mới có trong image nhưng bị che khuất vì volume đã có dữ liệu. Docker không hợp nhất file mới từ image vào volume đang dùng.
+The application still sees `default.txt` and `runtime.txt` from the old volume. `new-file.txt` exists in the new image, but is obscured because the volume already has data. Docker does not merge new files from the image into an active volume.
 
-Để so sánh, chạy image mới không gắn volume:
+For comparison, run the new image without attaching a volume:
 
 ```bash
 docker run --rm seed-demo:2.0
 ```
 
-Lệnh này vẫn chịu ảnh hưởng của `VOLUME` trong image và Docker có thể tạo anonymous volume mới rồi copy-up dữ liệu từ image. Nếu muốn xem trực tiếp filesystem image bên dưới mount point, có thể tạo container với cách kiểm tra phù hợp mà không để volume mount che khuất đường dẫn.
+This command is still affected by `VOLUME` in the image, and Docker may create a new anonymous volume and copy up data from the image. If you want to inspect the image filesystem directly underneath the mount point, create a container with an appropriate inspection method without letting a volume mount obscure the path.
 
-## 9. Quyền sở hữu file sau copy-up
+## 9. File ownership after copy-up
 
-Copy-up mang nội dung có sẵn tại mount point vào volume mới. Ownership và permission của dữ liệu khởi tạo có ảnh hưởng tới khả năng đọc/ghi của tiến trình trong container.
+Copy-up brings existing contents at the mount point into the new volume. Ownership and permissions of the initialization data affect the read/write ability of processes inside the container.
 
-Ví dụ image chạy ứng dụng bằng UID/GID `10001:10001`:
+Example image running the application as UID/GID `10001:10001`:
 
 ```dockerfile
 FROM alpine:3.20
@@ -328,9 +328,9 @@ USER 10001:10001
 CMD ["sh", "-c", "echo runtime >> /var/lib/app/state.txt && cat /var/lib/app/state.txt"]
 ```
 
-Khi volume mới nhận nội dung từ image, file được chuẩn bị với owner và mode phù hợp. Tiến trình UID 10001 có thể ghi nếu quyền thư mục cho phép.
+When a new volume receives contents from the image, files are prepared with the appropriate owner and mode. The UID `10001` process can write if directory permissions allow.
 
-Kiểm tra quyền trong container:
+Inspect permissions inside the container:
 
 ```bash
 docker run --rm \
@@ -339,44 +339,44 @@ docker run --rm \
   sh -c 'id && ls -ln /var/lib/app && cat /var/lib/app/state.txt'
 ```
 
-Nếu volume đã tồn tại và được tạo bởi một container khác với quyền khác, không giả định copy-up sẽ chạy lại để sửa ownership. Kiểm tra `ls -ln`, UID/GID của tiến trình và quyền thư mục. Có thể cần một bước migration hoặc init có kiểm soát để điều chỉnh quyền.
+If the volume already existed and was created by another container with different permissions, do not assume copy-up will run again to fix ownership. Check `ls -ln`, the process UID/GID, and directory permissions. A controlled migration or init step may be needed to adjust permissions.
 
-Trên Linux có user namespace remapping hoặc rootless Docker, UID/GID nhìn thấy trong container có thể được ánh xạ sang UID/GID khác trên host. Volume driver và nền tảng lưu trữ cũng có thể có quy tắc ownership riêng. Hãy kiểm thử trên môi trường thực tế.
+On Linux with user namespace remapping or rootless Docker, the UID/GID seen inside the container may be mapped to a different UID/GID on the host. Volume drivers and storage platforms may also have their own ownership rules. Test on the real environment.
 
-## 10. Copy-up và dữ liệu mặc định khi nâng cấp image
+## 10. Copy-up and default data when upgrading images
 
-Copy-up là thao tác khởi tạo volume mới, không phải cơ chế đồng bộ dữ liệu image với volume. Khi image thay đổi từ phiên bản `1.0` sang `1.1`, volume đã được tạo và sử dụng không tự nhận file mặc định mới.
+Copy-up is a new-volume initialization operation, not a mechanism for syncing image data with a volume. When an image changes from version `1.0` to `1.1`, a volume already created and in use does not automatically receive new default files.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Image | Volume | Kết quả ứng dụng nhìn thấy |
+| Stage | Image | Volume | What the Application Sees |
 | --- | --- | --- | --- |
-| Lần chạy đầu | `1.0` có `default.yml` v1 | Volume rỗng | Copy-up v1 vào volume |
-| Runtime | `1.0` | Volume chứa v1 và dữ liệu người dùng | Dữ liệu runtime được giữ |
-| Nâng cấp | `1.1` có `default.yml` v2 | Cùng volume đã có dữ liệu | Volume cũ tiếp tục che khuất file v2 |
-| Tạo volume mới | `1.1` | Volume rỗng mới | Copy-up v2 vào volume mới |
+| First run | `1.0` with `default.yml` v1 | Empty volume | Copies up v1 into volume |
+| Runtime | `1.0` | Volume holds v1 and user data | Runtime data is preserved |
+| Upgrade | `1.1` with `default.yml` v2 | Same volume with existing data | Old volume continues obscuring v2 file |
+| New volume created | `1.1` | New empty volume | Copies up v2 into new volume |
 
-Đây là lý do không nên dùng copy-up để cập nhật schema database hoặc ghi đè cấu hình người dùng. Với dữ liệu cần thay đổi theo phiên bản ứng dụng, hãy thiết kế migration có phiên bản, kiểm tra trước khi áp dụng và có backup/rollback.
+This is why copy-up should not be used to update database schemas or overwrite user configuration. For data that must evolve across application versions, design versioned migrations, test before applying, and maintain backups/rollbacks.
 
-### Khi nào tạo volume mới?
+### When to create a new volume?
 
-Tạo volume mới có thể hữu ích khi cần thử dữ liệu seed của image mới hoặc thực hiện migration song song. Tuy nhiên, volume mới không chứa dữ liệu runtime cũ trừ khi có bước sao chép/restore riêng. Không xóa volume cũ trước khi xác minh dữ liệu mới và khả năng rollback.
+Creating a new volume can be useful when testing seed data of a new image or running parallel migrations. However, the new volume does not contain old runtime data unless there is a separate copy/restore step. Do not remove the old volume before verifying the new data and rollback capability.
 
-### Khi nào cần migration?
+### When is migration needed?
 
-Migration phù hợp khi cấu trúc dữ liệu thay đổi, ví dụ thêm cột database, chuyển định dạng file hoặc thay schema chỉ mục. Migration nên:
+Migrations are appropriate when data structures change, such as adding database columns, converting file formats, or changing index schemas. Migrations should:
 
-- Có thể xác định phiên bản schema hiện tại.
-- Chỉ chạy khi cần và có kiểm soát concurrency.
-- Có log kết quả và trạng thái thất bại rõ ràng.
-- Có backup hoặc chiến lược phục hồi phù hợp.
-- Không ghi đè dữ liệu người dùng bằng file mặc định mới.
+- Be able to determine the current schema version.
+- Run only when needed and have concurrency control.
+- Clearly log results and failure states.
+- Have appropriate backups or recovery strategies.
+- Never overwrite user data with new default files.
 
-## 11. Seed dữ liệu bằng entrypoint khi cần logic phức tạp
+## 11. Seeding data via entrypoint when complex logic is needed
 
-Copy-up phù hợp với việc sao chép nguyên trạng nội dung thư mục image vào volume rỗng. Nếu cần điều kiện, kiểm tra phiên bản, tạo user, import dữ liệu hoặc chạy migration, nên dùng quy trình khởi tạo ở tầng ứng dụng hoặc init job.
+Copy-up is suitable for verbatim copying of an image directory's contents into an empty volume. If you need conditionals, version checks, user creation, data imports, or migrations, use an initialization process at the application layer or an init job.
 
-Ví dụ image lưu file seed ở đường dẫn riêng và entrypoint dùng `rsync --ignore-existing` để chỉ bổ sung file chưa có:
+Example where the image stores seed files at a separate path and the entrypoint uses `rsync --ignore-existing` to add only missing files:
 
 ```sh
 #!/bin/sh
@@ -394,7 +394,7 @@ fi
 exec "$@"
 ```
 
-Dockerfile tương ứng cần cài `rsync`, chuẩn bị thư mục dữ liệu và seed, rồi cấu hình entrypoint:
+The corresponding Dockerfile needs to install `rsync`, prepare the data and seed directories, and configure the entrypoint:
 
 ```dockerfile
 FROM alpine:3.20
@@ -412,15 +412,15 @@ ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["sh", "-c", "find /var/lib/app -maxdepth 2 -type f -print"]
 ```
 
-Script minh họa chỉ bổ sung file chưa tồn tại, không ghi đè file người dùng đã sửa. Trong production, cần kiểm tra user chạy entrypoint có quyền ghi volume và `rsync` được cài trong image. Nếu seed cần được cập nhật theo phiên bản, nên có manifest/version marker và logic migration rõ ràng thay vì chỉ copy file.
+The illustrative script only adds files that do not yet exist, without overwriting user-modified files. In production, verify the entrypoint user has write permission to the volume and `rsync` is installed in the image. If seeds need versioned updates, include a manifest/version marker and explicit migration logic rather than just copying files.
 
-Nếu image đã khai báo `VOLUME` và volume mới tự động copy-up từ cùng đường dẫn, không cần thêm entrypoint chỉ để thực hiện lại thao tác copy đơn giản. Chỉ thêm logic init khi ứng dụng có yêu cầu vượt quá copy-up mặc định.
+If an image already declares `VOLUME` and a new volume automatically copies up from that same path, do not add an entrypoint just to redo a simple copy operation. Only add init logic when the application has requirements beyond default copy-up.
 
-## 12. Init container hoặc job chuyên biệt
+## 12. Dedicated init containers or jobs
 
-Trong hệ thống điều phối như Kubernetes, có thể dùng init container để chuẩn bị volume trước khi container ứng dụng khởi chạy. Init container và ứng dụng mount cùng một PersistentVolumeClaim hoặc `emptyDir` phù hợp.
+In orchestration systems such as Kubernetes, an init container can prepare a volume before the application container starts. The init container and application mount the same PersistentVolumeClaim or appropriate `emptyDir`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 apiVersion: v1
@@ -447,22 +447,22 @@ spec:
           mountPath: /var/lib/app
 ```
 
-Đây là ví dụ minh họa; lệnh `cp -an` và công cụ có sẵn phụ thuộc image seed. Init container chạy trước container ứng dụng, nhưng cần thiết kế idempotent để lần khởi động lại không ghi đè dữ liệu hiện có. Với nhiều replica cùng mount một volume, cần tránh nhiều init container đồng thời sửa cùng một cấu trúc dữ liệu nếu storage không hỗ trợ hoặc ứng dụng không có cơ chế locking.
+This is an illustrative example; `cp -an` and available tools depend on the seed image. The init container runs before the application container, but must be designed idempotently so restarts do not overwrite existing data. When multiple replicas mount the same volume, avoid having multiple init containers modify the same data structure concurrently if the storage does not support it or the application lacks locking.
 
-Trong Kubernetes, cơ chế copy-up của Docker Engine không nên được giả định áp dụng cho mọi volume plugin hoặc runtime theo cùng cách. Hãy dùng hành vi được hỗ trợ bởi CSI driver và init container/job nếu cần seed dữ liệu có kiểm soát.
+In Kubernetes, Docker Engine's copy-up mechanism should not be assumed to apply identically across all volume plugins or runtimes. Rely on behaviors supported by the CSI driver and use init containers/jobs if controlled seeding is required.
 
-## 13. Sao lưu và kiểm tra volume sau copy-up
+## 13. Backing up and verifying volumes after copy-up
 
-Sau khi volume được khởi tạo, cần kiểm tra dữ liệu đã được sao chép và quyền truy cập đúng như mong đợi.
+After a volume is initialized, verify that the data was copied and access permissions match expectations.
 
-Liệt kê volume:
+List and inspect volumes:
 
 ```bash
 docker volume ls
 docker volume inspect seed-demo-data
 ```
 
-Đọc nội dung volume bằng helper container ở chế độ chỉ đọc:
+Read volume contents using a helper container in read-only mode:
 
 ```bash
 docker run --rm \
@@ -471,40 +471,40 @@ docker run --rm \
   find /data -maxdepth 4 -type f -print
 ```
 
-Kiểm tra file và checksum nếu cần xác nhận nội dung:
+Check files and checksums if content verification is needed:
 
 ```bash
 docker run --rm \
   --mount type=volume,src=seed-demo-data,dst=/data,readonly \
   alpine:3.20 \
-  sh -c 'find /data -type f -exec sha256sum {} \\;'
+  sh -c 'find /data -type f -exec sha256sum {} \;'
 ```
 
-Với dữ liệu quan trọng, backup volume riêng. Copy-up không phải backup và không bảo vệ dữ liệu khỏi lỗi storage, xóa nhầm hoặc ứng dụng ghi sai. Khi restore, nên thử vào volume mới rồi xác minh ứng dụng đọc được dữ liệu trước khi chuyển traffic.
+For important data, back up the volume separately. Copy-up is not a backup and does not protect data from storage failures, accidental deletion, or application bugs writing bad data. When restoring, test into a new volume and verify the application can read the data before switching traffic.
 
-## 14. Các lỗi thường gặp khi khởi tạo volume
+## 14. Common errors during volume initialization
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Volume mới rỗng dù image có file mẫu | Đã dùng `volume-nocopy`, mount không phải volume, hoặc đường dẫn nguồn trong image rỗng | Kiểm tra loại mount, `target` và nội dung image trước mount |
-| File trong image biến mất sau khi mount | Mount che khuất nội dung bên dưới | Kiểm tra volume/bind source; xác định copy-up có được thực hiện không |
-| Image mới có file mặc định nhưng container vẫn thấy file cũ | Volume đã có dữ liệu và che khuất nội dung image | Dùng migration hoặc volume mới có kiểm soát |
-| Ứng dụng không ghi được sau copy-up | Owner/mode của dữ liệu seed không phù hợp UID/GID runtime | Chuẩn bị quyền trước VOLUME hoặc chạy init có kiểm soát |
-| File được tạo trong `RUN` sau `VOLUME` không có trong image | Dockerfile bỏ thay đổi trong volume path sau khai báo | Tạo nội dung trước `VOLUME` |
-| Bind mount thư mục rỗng làm ứng dụng mất file mẫu | Bind mount không copy-up | Seed host directory hoặc dùng named volume phù hợp |
-| Volume bị khởi tạo lặp và ghi đè dữ liệu | Entrypoint seed không idempotent | Chỉ bổ sung file thiếu, dùng marker/version và migration |
-| Anonymous volume tích tụ | Mỗi container tạo volume mới từ VOLUME mặc định | Dùng named volume khi cần tái sử dụng và dọn volume sau khi kiểm tra |
+| New volume is empty despite sample files in image | Used `volume-nocopy`, mount is not a volume, or source path in image is empty | Check mount type, `target`, and image contents before mounting |
+| Files in image vanish after mounting | Mount obscures underlying contents | Check volume/bind source; determine whether copy-up occurred |
+| New image has default files, but container still sees old files | Volume already had data and obscures image contents | Use controlled migrations or a new volume |
+| Application cannot write after copy-up | Owner/mode of seed data does not match runtime UID/GID | Prepare permissions before `VOLUME` or run a controlled init |
+| Files created in `RUN` after `VOLUME` are missing from image | Dockerfile discards changes in volume path after declaration | Create contents before `VOLUME` |
+| Bind mounting an empty directory causes app to lose sample files | Bind mounts do not copy up | Seed the host directory or use an appropriate named volume |
+| Volume is reinitialized repeatedly and overwrites data | Entrypoint seed is not idempotent | Only add missing files, use markers/versions and migrations |
+| Anonymous volumes accumulate | Each container creates a new volume from default `VOLUME` | Use named volumes when reuse is needed and clean up after testing |
 
-Khi điều tra, xác minh lần lượt:
+When investigating, verify in order:
 
-1. Image có chứa file tại đúng mount point trước khi khai báo `VOLUME` hay không.
-2. Container thực tế gắn loại mount nào và source volume nào.
-3. Volume có rỗng trước lần mount đầu hay đã chứa dữ liệu.
-4. Có tùy chọn `volume-nocopy` hay không.
-5. Mount có che khuất đường dẫn khác với dự định hay không.
-6. UID/GID và permission có cho phép ứng dụng đọc/ghi hay không.
+1. Whether the image contains files at the exact mount point before declaring `VOLUME`.
+2. Which mount type and source volume the container actually attaches.
+3. Whether the volume was empty before the first mount or already held data.
+4. Whether the `volume-nocopy` option is present.
+5. Whether the mount obscures a different path than intended.
+6. Whether UID/GID and permissions allow the application to read/write.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 docker inspect app --format '{{json .Mounts}}'
@@ -514,39 +514,39 @@ docker exec app id
 docker exec app ls -lan /var/lib/app
 ```
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common misconceptions
 
-**“Docker luôn copy file từ image vào mọi loại mount.”** Copy-up mặc định áp dụng cho volume rỗng trong điều kiện phù hợp. Bind mount và tmpfs không tự copy nội dung image.
+**"Docker always copies files from the image into every mount type."** Default copy-up applies to empty volumes under matching conditions. Bind mounts and tmpfs do not automatically copy image contents.
 
-**“Chỉ volume được Docker tạo tự động mới copy-up.”** Named volume rỗng được tạo trước cũng có thể nhận nội dung copy-up khi lần đầu mount vào đường dẫn có dữ liệu trong image.
+**"Only volumes auto-created by Docker copy up."** Empty named volumes created beforehand can also receive copied-up contents when first mounted onto a path with data in the image.
 
-**“Volume đã có dữ liệu sẽ được merge với file mới trong image.”** Docker giữ nội dung volume và mount che khuất nội dung image. Cập nhật dữ liệu cần migration riêng.
+**"A volume with existing data will merge with new files in the image."** Docker preserves volume contents and the mount obscures image contents. Updating data requires separate migrations.
 
-**“`volume-nocopy` xóa nội dung volume.”** Tùy chọn chỉ ngăn copy-up từ image. Dữ liệu đã có trong volume vẫn được giữ.
+**"`volume-nocopy` deletes volume contents."** The option only prevents copy-up from the image. Data already in the volume is preserved.
 
-**“`VOLUME` là cách cập nhật dữ liệu khi build.”** `VOLUME` khai báo mount point. Nội dung mặc định cần được tạo trước chỉ thị này; thay đổi sau `VOLUME` trong volume path không được giữ như nội dung image theo cách thông thường.
+**"`VOLUME` is how data is updated at build time."** `VOLUME` declares a mount point. Default contents must be created before this instruction; changes after `VOLUME` at the volume path are not persisted as normal image contents.
 
-**“Copy-up bảo đảm quyền runtime luôn đúng.”** Quyền được chuẩn bị trong image có thể được copy cùng dữ liệu, nhưng UID/GID runtime, user namespace và volume driver vẫn ảnh hưởng quyền thực tế.
+**"Copy-up guarantees runtime permissions are always right."** Permissions prepared in the image can be copied along with the data, but runtime UID/GID, user namespaces, and volume drivers still affect effective permissions.
 
-**“Copy-up là cơ chế migration.”** Copy-up chỉ khởi tạo volume rỗng. Nó không cập nhật schema hoặc dữ liệu của volume đang sử dụng.
+**"Copy-up is a migration mechanism."** Copy-up only initializes an empty volume. It does not update schemas or data in a volume already in use.
 
-## 16. Checklist thiết kế dữ liệu khởi tạo
+## 16. Initialization data design checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 | --- | --- |
-| Đường dẫn mount point có nội dung trong image không? | Kiểm tra filesystem image trước khi khai báo VOLUME |
-| Nội dung được tạo trước `VOLUME` chưa? | Đặt `RUN`, `COPY` và quyền trước chỉ thị VOLUME |
-| Mount là named/anonymous volume hay bind/tmpfs? | Xác định đúng loại mount vì hành vi khác nhau |
-| Volume có rỗng khi mount lần đầu không? | Volume rỗng mới có thể copy-up; volume có dữ liệu sẽ được giữ |
-| Có cần copy-up không? | Dùng `volume-nocopy` nếu seed cần được kiểm soát riêng |
-| Quyền UID/GID đã phù hợp chưa? | Kiểm tra owner/mode và user chạy ứng dụng |
-| Seed có ghi đè dữ liệu người dùng không? | Dùng logic idempotent và không ghi đè file đã tồn tại |
-| Nâng cấp image cần migration không? | Không trông đợi copy-up cập nhật volume cũ |
-| Có backup và rollback không? | Sao lưu trước thay đổi dữ liệu quan trọng |
-| Đã kiểm tra nội dung volume chưa? | Dùng helper container, checksum và thử khởi chạy ứng dụng |
+| Does the mount point path have contents in the image? | Inspect image filesystem before declaring `VOLUME` |
+| Were contents created before `VOLUME`? | Place `RUN`, `COPY`, and permissions before the `VOLUME` instruction |
+| Is the mount a named/anonymous volume or bind/tmpfs? | Identify the exact mount type because behaviors differ |
+| Is the volume empty on first mount? | Only empty volumes can copy up; volumes with data are preserved |
+| Is copy-up needed? | Use `volume-nocopy` if seeding must be controlled separately |
+| Are UID/GID permissions appropriate? | Check owner/mode and the user running the application |
+| Could seeding overwrite user data? | Use idempotent logic and do not overwrite existing files |
+| Does image upgrade require migration? | Do not expect copy-up to update old volumes |
+| Are backups and rollbacks in place? | Back up before critical data changes |
+| Have volume contents been verified? | Use a helper container, checksums, and test starting the application |
 
-## Kết luận
+## Conclusion
 
-Docker mặc định copy-up nội dung từ image vào một volume mới, rỗng khi volume được gắn vào đường dẫn đã có dữ liệu. Hành vi này áp dụng cho anonymous hoặc named volume rỗng nếu không tắt bằng `volume-nocopy`. Volume đã có dữ liệu được giữ nguyên và che khuất nội dung image; bind mount và tmpfs cũng che khuất mount point nhưng không tự copy file từ image.
+Docker by default copies up contents from the image into a new, empty volume when the volume is attached to a path that already has data. This behavior applies to empty anonymous or named volumes unless disabled with `volume-nocopy`. Volumes with existing data are preserved intact and obscure image contents; bind mounts and tmpfs also obscure the mount point, but do not automatically copy files from the image.
 
-Để sử dụng copy-up đúng cách, hãy tạo file mặc định và thiết lập ownership trước chỉ thị `VOLUME`, chọn mount phù hợp khi chạy container và kiểm tra nội dung volume sau lần khởi tạo. Nếu cần seed có điều kiện hoặc migration theo phiên bản, dùng entrypoint idempotent, init container hoặc job chuyên biệt. Không dựa vào copy-up để cập nhật dữ liệu đang sử dụng; hãy quản lý migration, backup và rollback như một phần của vòng đời dữ liệu.
+To use copy-up properly, create default files and set ownership before the `VOLUME` instruction, choose the right mount when running the container, and inspect volume contents after initial setup. If conditional seeding or versioned migrations are needed, use an idempotent entrypoint, init container, or dedicated job. Do not rely on copy-up to update data currently in use; manage migrations, backups, and rollbacks as part of the data lifecycle.

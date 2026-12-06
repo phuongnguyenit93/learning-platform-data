@@ -1,176 +1,176 @@
-# Phân biệt định dạng kho với loại hosted, proxy hoặc group
+# Distinguishing repository format from hosted, proxy, or group type
 
-> **Chương:** Mô hình repository  
-> **Phạm vi module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành; bao gồm hosted/proxy/group, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, tích hợp CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Repository model  
+> **Module scope:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learning to operate Sonatype Nexus Repository to manage, distribute, and govern artifacts across the build and release chain; covering hosted/proxy/group, Maven, npm, Docker registry, retention policies, access control, CI/CD integration, backups, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt hai thuộc tính **định dạng (format)** và **loại repository (type/recipe)** trong Nexus Repository.
-2. Giải thích đúng vai trò của `hosted`, `proxy` và `group` mà không nhầm chúng với `maven2`, `npm`, `docker` hay các định dạng gói khác.
-3. Thiết kế một bộ repository cơ bản cho Maven, npm và Docker theo nhu cầu **publish artifact nội bộ**, **tải dependency từ upstream** và **cung cấp một endpoint đọc**.
-4. Nhận biết ràng buộc về giao thức, URL, thành viên group, quyền truy cập, cache và cách đặt tên.
-5. Chẩn đoán các lỗi thường xuất phát từ việc chọn nhầm format hoặc type, đặc biệt trong quy trình CI/CD.
+1. Distinguish the two attributes **format** and **repository type (type/recipe)** in Nexus Repository.
+2. Correctly explain the roles of `hosted`, `proxy`, and `group` without confusing them with `maven2`, `npm`, `docker`, or other package formats.
+3. Design a baseline repository set for Maven, npm, and Docker covering **internal artifact publishing**, **upstream dependency downloads**, and **providing a unified read endpoint**.
+4. Recognize constraints on protocols, URLs, group membership, permissions, caching, and naming.
+5. Diagnose errors commonly caused by picking the wrong format or type, especially in CI/CD workflows.
 
-## 1. Hai câu hỏi độc lập khi tạo repository
+## 1. Two independent questions when creating a repository
 
-Trong Sonatype Nexus Repository, một repository được xác định bởi **ít nhất hai chiều khái niệm**:
+In Sonatype Nexus Repository, a repository is defined along **at least two conceptual dimensions**:
 
-- **Format — Định dạng kho:** *Artifact/package thuộc hệ sinh thái nào và client dùng giao thức gì để truy cập?* Ví dụ Maven 2, npm, Docker, PyPI, NuGet, Raw.
-- **Type — Loại kho:** *Repository này phục vụ vai trò gì trong việc lưu trữ hoặc phân phối artifact?* Ví dụ hosted, proxy hoặc group.
+- **Format:** *Which ecosystem does the artifact/package belong to, and what protocol does the client use to access it?* Examples: Maven 2, npm, Docker, PyPI, NuGet, Raw.
+- **Type:** *What role does this repository serve in storing or distributing artifacts?* Examples: hosted, proxy, or group.
 
-Một cách đọc tên repository là:
+One way to read a repository definition is:
 
-> `maven2 (format) + hosted (type) = kho nhận các artifact Maven nội bộ`
+> `maven2 (format) + hosted (type) = repository storing internal Maven artifacts`
 
-Hoặc:
+Or:
 
-> `npm (format) + proxy (type) = điểm truy cập/cache các package npm từ registry upstream`
+> `npm (format) + proxy (type) = access/cache point for npm packages from an upstream registry`
 
-**Tên do quản trị viên đặt không quyết định format hoặc type.** Chẳng hạn, đổi tên repository thành `docker-public` không tự biến một Maven repository thành Docker registry. Khi tạo repository trong giao diện Nexus, quản trị viên chọn một công thức (recipe) tương ứng với **cặp format + type** mà phiên bản/edition đang dùng hỗ trợ, rồi đặt tên và cấu hình các tham số.
+**Administrator-chosen names do not determine format or type.** For instance, renaming a repository to `docker-public` does not turn a Maven repository into a Docker registry. When creating a repository in the Nexus UI, administrators select a recipe matching a **format + type pair** supported by their running version/edition, then assign a name and configure parameters.
 
-| Câu hỏi | Thuộc tính cần xem | Ví dụ câu trả lời |
+| Question | Attribute to check | Example answer |
 | --- | --- | --- |
-| Tôi sẽ publish file JAR/POM bằng Maven `deploy`? | **Format** | `maven2` |
-| JAR đó do chính CI của công ty xuất bản? | **Type** | `hosted` |
-| Tôi muốn cache package từ npm registry ngoài Internet? | **Format + Type** | `npm` + `proxy` |
-| Tôi muốn một URL để pull cả image nội bộ và image từ nguồn upstream? | **Format + Type** | `docker` + `group`, với các thành viên Docker tương thích |
-| Tôi có thể để `maven2` và `npm` trong cùng một group không? | **Ràng buộc format** | Không: group tập hợp repository **cùng định dạng**, theo khả năng hỗ trợ của format đó |
+| I will publish JAR/POM files using Maven `deploy`? | **Format** | `maven2` |
+| Those JARs are published by our own CI? | **Type** | `hosted` |
+| I want to cache packages from the public npm registry? | **Format + Type** | `npm` + `proxy` |
+| I want one URL to pull both internal images and upstream images? | **Format + Type** | `docker` + `group`, with compatible Docker members |
+| Can I put `maven2` and `npm` inside the same group? | **Format constraint** | No: a group aggregates **same-format** repositories as supported by that format |
 
-**Lưu ý:** Không phải mọi format đều có đầy đủ ba type ở mọi phiên bản Nexus hoặc mọi edition. Bài này tập trung vào bộ ba hosted/proxy/group điển hình của Maven, npm và Docker; khi mở rộng sang format khác, cần kiểm tra các recipe thực sự xuất hiện trong phiên bản Nexus của tổ chức.
+**Note:** Not every format offers all three types across every Nexus version or edition. This lesson focuses on the typical hosted/proxy/group triad for Maven, npm, and Docker; when expanding to other formats, inspect the recipes actually available in your organization's Nexus version.
 
-## 2. Format là gì? Giao thức và quy tắc của từng hệ sinh thái
+## 2. What is format? Protocols and rules of each ecosystem
 
-**Format** quy định cách client nhận diện gói, truy vấn metadata, đẩy lên và tải xuống các asset. Nó bao gồm quy ước tên, version, cấu trúc đường dẫn, content type và API cần thiết cho package manager tương ứng. Format không đơn thuần là phần mở rộng của tệp.
+**Format** governs how clients identify packages, query metadata, upload, and download assets. It encompasses naming conventions, versioning, path structures, content types, and APIs required by the corresponding package manager. Format is not merely a file extension.
 
-| Format trong Nexus | Client phổ biến | Đối tượng/định danh thường gặp | Điểm cần nhớ |
+| Format in Nexus | Common clients | Typical objects/identifiers | Key points to remember |
 | --- | --- | --- | --- |
-| **Maven 2 (`maven2`)** | Maven, Gradle | `groupId:artifactId:version`, POM, JAR, WAR | Client cần metadata và bố cục repository Maven; release/snapshot có chính sách riêng |
-| **npm (`npm`)** | npm, yarn, pnpm | `@scope/package@version`, tarball và package metadata | Dùng npm registry API, token và thông tin registry; scope là một phần tên package |
-| **Docker (`docker`)** | Docker Engine, containerd, các công cụ OCI tương thích | `registry/namespace/image:tag` hoặc digest | Sử dụng Docker Registry HTTP API; cần endpoint registry/connector/reverse proxy thích hợp |
-| **PyPI (`pypi`)** | pip, twine | Tên và phiên bản Python distribution | Client làm việc với chỉ mục và cơ chế upload tương ứng |
-| **NuGet (`nuget`)** | dotnet/NuGet client | Package ID, version, metadata | Endpoint và hành vi theo giao thức NuGet, phụ thuộc phiên bản được hỗ trợ |
-| **Raw (`raw`)** | HTTP client, curl, công cụ nội bộ | Đường dẫn/tên tệp tùy quy ước | Lưu/phân phối tệp phổ thông; **không tự cung cấp** metadata/API Maven, npm hay Docker |
+| **Maven 2 (`maven2`)** | Maven, Gradle | `groupId:artifactId:version`, POM, JAR, WAR | Clients require Maven metadata and repository layout; releases/snapshots have separate policies |
+| **npm (`npm`)** | npm, yarn, pnpm | `@scope/package@version`, tarballs, package metadata | Uses npm registry API, tokens, and registry settings; scope is part of the package name |
+| **Docker (`docker`)** | Docker Engine, containerd, OCI-compatible tools | `registry/namespace/image:tag` or digest | Uses Docker Registry HTTP API; needs proper registry endpoint/connector/reverse proxy |
+| **PyPI (`pypi`)** | pip, twine | Python distribution name and version | Clients work with index listings and corresponding upload mechanisms |
+| **NuGet (`nuget`)** | dotnet/NuGet client | Package ID, version, metadata | Endpoints and behavior follow NuGet protocol per supported version |
+| **Raw (`raw`)** | HTTP clients, curl, internal tools | Arbitrary path/filename conventions | Stores/distributes generic files; **does not automatically provide** Maven, npm, or Docker metadata/APIs |
 
-Ví dụ cùng là `inventory-service-2.1.0.jar`:
+For example, consider the same `inventory-service-2.1.0.jar`:
 
-- Đưa file vào **Raw hosted** qua HTTP thì file có thể tải được bằng URL raw. Nhưng một bản build Maven thông thường **không** vì thế tự resolve được tọa độ `com.example:inventory-service:2.1.0`.
-- Publish đúng POM/JAR vào **Maven 2 hosted** theo tọa độ Maven sẽ cho Maven/Gradle truy cập bằng cơ chế repository Maven.
-- Muốn deploy container chạy dịch vụ này, cần build image rồi push vào **Docker hosted**, vì Docker client yêu cầu Registry API và manifest/layer chứ không chỉ một file JAR.
+- Uploading the file to **Raw hosted** over HTTP makes it downloadable via a raw URL. However, a standard Maven build **will not** automatically resolve the coordinate `com.example:inventory-service:2.1.0` from it.
+- Publishing the proper POM/JAR into **Maven 2 hosted** under Maven coordinates enables Maven/Gradle access through Maven repository mechanisms.
+- To deploy a container running this service, you must build an image and push it to **Docker hosted**, because the Docker client expects Registry APIs and manifests/layers rather than a bare JAR file.
 
-Như vậy, **một artifact cụ thể có thể là nội dung của nhiều quy trình phân phối khác nhau**, nhưng repository format phải khớp công cụ tiêu thụ.
+Thus, **a single artifact may participate in multiple distribution workflows**, but the repository format must match the consuming tool.
 
-### Phân biệt format với loại file và blob store
+### Distinguishing format from file type and blob store
 
-Ba khái niệm dễ nhầm:
+Three easily confused concepts:
 
-| Khái niệm | Nó trả lời câu hỏi nào? | Ví dụ |
+| Concept | Question it answers | Examples |
 | --- | --- | --- |
-| **File/artifact** | Đầu ra thực tế là gì? | `.jar`, `.tgz`, image manifest/layer |
-| **Repository format** | Client và Nexus giao tiếp theo giao thức/package metadata nào? | Maven 2, npm, Docker |
-| **Blob store/storage backend** | Dữ liệu nhị phân của repository nằm ở đâu? | Blob store dạng file hoặc backend được cấu hình/hỗ trợ |
+| **File / artifact** | What is the actual output? | `.jar`, `.tgz`, image manifest/layer |
+| **Repository format** | Which protocol and package metadata do client and Nexus speak? | Maven 2, npm, Docker |
+| **Blob store / storage backend** | Where are the repository's binary bytes stored? | File-based blob store or configured/supported backend |
 
-Một blob store có thể lưu nội dung của nhiều repository theo cấu hình; điều đó **không** làm các repository có chung format. Ngược lại, hai repository `maven2` cùng format có thể dùng blob store khác nhau theo chiến lược dung lượng và quản trị.
+One blob store can hold data for multiple repositories as configured; doing so does **not** give those repositories the same format. Conversely, two `maven2` repositories sharing the same format can use different blob stores for capacity or governance strategies.
 
-## 3. Type là gì? Hosted, proxy và group
+## 3. What is type? Hosted, proxy, and group
 
-Sau khi xác định format, cần chọn **vai trò** của repository.
+Once the format is determined, select the repository's **role**.
 
-### 3.1. Hosted: nơi công ty tự publish artifact
+### 3.1. Hosted: where the company publishes its own artifacts
 
-**Hosted repository** giữ các artifact do đội ngũ hoặc pipeline chủ động xuất bản. Tùy format và cấu hình, CI thực hiện Maven deploy, npm publish hoặc Docker push tới một hosted repository thích hợp.
+A **hosted repository** holds artifacts actively published by teams or pipelines. Depending on format and configuration, CI runs Maven deploy, npm publish, or Docker push to an appropriate hosted repository.
 
-Ví dụ:
+Examples:
 
-- `maven-releases`: chứa artifact Maven phiên bản release, như `1.2.3`.
-- `maven-snapshots`: chứa artifact Maven phiên bản `1.2.4-SNAPSHOT`.
-- `npm-internal`: chứa package npm do nhóm phát triển.
-- `docker-internal`: chứa image container do CI tạo.
+- `maven-releases`: holds Maven release artifacts, such as `1.2.3`.
+- `maven-snapshots`: holds Maven snapshot artifacts, such as `1.2.4-SNAPSHOT`.
+- `npm-internal`: holds npm packages developed by internal teams.
+- `docker-internal`: holds container images built by CI.
 
-Đọc và ghi đều có thể thực hiện qua hosted **nếu user/service account có quyền phù hợp**. Việc chọn hosted không tự làm tài khoản có quyền publish. Cần đặt đúng chính sách release/snapshot, kiểm soát ghi đè và quy tắc lưu giữ.
+Both reading and writing are possible on hosted repositories **if the user/service account holds appropriate permissions**. Choosing hosted does not automatically grant publish permissions. Set release/snapshot policies, overwrite controls, and retention rules properly.
 
-### 3.2. Proxy: đại diện cho registry upstream và cache nội dung
+### 3.2. Proxy: fronting an upstream registry and caching content
 
-**Proxy repository** trỏ tới một **remote/upstream registry** cùng format. Client truy cập Nexus; Nexus lấy hoặc kiểm tra dữ liệu ở upstream theo chính sách cache, rồi cung cấp cho client.
+A **proxy repository** points to a **remote/upstream registry** of the same format. Clients query Nexus; Nexus fetches or validates data upstream according to cache policy and serves it to clients.
 
-Ví dụ:
+Examples:
 
-- `maven-central-proxy` trỏ tới Maven Central.
-- `npmjs-proxy` trỏ tới registry npm công cộng.
-- `dockerhub-proxy` trỏ tới nguồn Docker registry được cho phép.
+- `maven-central-proxy` pointing to Maven Central.
+- `npmjs-proxy` pointing to the public npm registry.
+- `dockerhub-proxy` pointing to an approved Docker registry source.
 
-Tác dụng thường thấy là tập trung outbound access, giảm tải lặp lại, giúp quản trị cấu hình registry và cải thiện thời gian tải khi cache hợp lệ.
+Common benefits include centralizing outbound access, reducing redundant downloads, simplifying registry governance, and improving download speeds on valid cache hits.
 
-**Proxy là nguồn đọc qua upstream; không phải nơi CI đẩy artifact nội bộ.** Nội dung cache có thể hết hạn, bị cleanup hoặc chưa từng được tải. Proxy **không đảm bảo** rằng mọi dependency vẫn sẵn có khi Internet mất. Metadata cache, negative cache và việc xác minh upstream có thể khiến một package vừa xuất hiện ở remote chưa thấy ngay trong Nexus; cần xử lý theo TTL/cache policy khi phù hợp.
+**Proxy is an upstream read source; it is not where CI pushes internal artifacts.** Cached items can expire, be cleaned up, or never have been fetched yet. Proxies **do not guarantee** all dependencies stay available if Internet access drops. Metadata caching, negative caching, and upstream checks can delay visibility of a newly released remote package in Nexus; handle via TTL/cache policies when appropriate.
 
-### 3.3. Group: cung cấp một điểm đọc cho nhiều repository
+### 3.3. Group: providing one read endpoint across multiple repositories
 
-**Group repository** gom các repository thành viên **cùng format** thành một endpoint phục vụ yêu cầu đọc.
+A **group repository** combines **same-format** member repositories into one endpoint serving read requests.
 
-Ví dụ group `maven-public` có:
+For example, group `maven-public` contains:
 
 1. `maven-releases` (hosted)
 2. `maven-snapshots` (hosted)
 3. `maven-central-proxy` (proxy)
 
-Khi Maven yêu cầu dependency, client gửi request đến URL của `maven-public`; Nexus tìm trong các thành viên theo cơ chế phân giải của group. Nhờ vậy developer/CI không phải khai báo ba URL ở mỗi dự án.
+When Maven requests a dependency, the client calls the `maven-public` URL; Nexus searches across members according to group resolution rules. Developers and CI pipelines avoid configuring three separate URLs per project.
 
-Một group npm tương tự có thể gồm `npm-internal` và `npmjs-proxy`. Group Docker có thể gom Docker hosted và Docker proxy để client pull image từ một registry endpoint được cấu hình thích hợp.
+Similarly, an npm group can combine `npm-internal` and `npmjs-proxy`. A Docker group can combine Docker hosted and Docker proxy so clients pull images from a single configured registry endpoint.
 
-**Nguyên tắc vận hành điển hình:** developer/CI dùng **group để đọc**; pipeline **publish tới hosted đúng đích**. Không mặc định group hỗ trợ publish/forward push. Nếu sản phẩm hoặc phiên bản có cơ chế ghi đặc biệt thì cần xác minh tài liệu và cấu hình riêng.
+**Typical operational rule:** developers/CI use **groups to read**; pipelines **publish to the targeted hosted repository**. Never assume groups support publishing or push forwarding by default. If your product or version offers special write features, verify version-specific documentation and configuration.
 
-### 3.4. Nhìn cùng một định dạng dưới ba vai trò
+### 3.4. Viewing one format across three roles
 
-| Type | Dữ liệu xuất phát từ đâu? | Client thường làm gì? | Ví dụ format Maven 2 |
+| Type | Where does data originate? | What do clients typically do? | Maven 2 format example |
 | --- | --- | --- | --- |
-| **Hosted** | Pipeline hoặc người được phép publish lên Nexus | Upload/deploy và download | CI đưa `library:1.0.0` vào `maven-releases` |
-| **Proxy** | Registry upstream; Nexus cache theo chính sách | Download/resolve từ nguồn ngoài | Maven tải `junit` qua `maven-central-proxy` |
-| **Group** | Tổng hợp các hosted/proxy thành viên | Download/resolve qua URL chung | Maven lấy cả gói nội bộ và công cộng từ `maven-public` |
+| **Hosted** | Pipelines or authorized users publishing to Nexus | Upload/deploy and download | CI pushes `library:1.0.0` to `maven-releases` |
+| **Proxy** | Upstream registry; Nexus caches per policy | Download/resolve from external source | Maven downloads `junit` through `maven-central-proxy` |
+| **Group** | Aggregates hosted/proxy members | Download/resolve via shared URL | Maven gets both internal and public packages from `maven-public` |
 
 ~~~mermaid
 flowchart LR
-    CI["CI build / publish"] -->|ghi artifact nội bộ| H["Maven hosted"]
+    CI["CI build / publish"] -->|write internal artifacts| H["Maven hosted"]
     U["Maven Central"] -->|upstream| P["Maven proxy"]
     H --> G["Maven group"]
     P --> G
-    D["Developer / CI consumer"] -->|đọc dependency| G
-    subgraph N["Nexus Repository (cùng format Maven 2)"]
+    D["Developer / CI consumer"] -->|read dependencies| G
+    subgraph N["Nexus Repository (all Maven 2 format)"]
         H
         P
         G
     end
 ~~~
 
-Mũi tên group đến thành viên trong sơ đồ biểu diễn **nguồn cung cấp nội dung** của group. Nó không có nghĩa group sao chép vĩnh viễn mọi artifact vào một repository hosted mới.
+Arrows between the group and its members depict **content sources** for the group. They do not imply the group permanently copies all artifacts into a new hosted repository.
 
-## 4. Ma trận hai chiều: format × type
+## 4. Two-dimensional matrix: format × type
 
-Hãy xem **format là hàng** và **type là cột**. Mỗi ô biểu diễn một repository có trách nhiệm rõ ràng.
+Think of **format as rows** and **type as columns**. Each cell represents a repository with a distinct responsibility.
 
-| Format | Hosted — publish nội bộ | Proxy — truy cập upstream | Group — endpoint đọc hợp nhất |
+| Format | Hosted — internal publish | Proxy — upstream access | Group — unified read endpoint |
 | --- | --- | --- | --- |
 | **Maven 2** | `maven-releases`, `maven-snapshots` | `maven-central-proxy` | `maven-public` |
 | **npm** | `npm-internal` | `npmjs-proxy` | `npm-all` |
 | **Docker** | `docker-internal` | `dockerhub-proxy` | `docker-all` |
 
-Đây là **tên minh họa**, không phải repository Nexus tạo sẵn hay bắt buộc. Việc có thể tạo từng ô phụ thuộc recipe được sản phẩm hỗ trợ, cấu hình và chính sách tổ chức.
+These are **illustrative names**, not pre-created or mandatory Nexus repositories. Whether each cell can be created depends on supported recipes, configuration, and organizational policy.
 
-Một môi trường có thể dùng:
+An environment might run:
 
-- Ba repository `maven2` nhưng khác type.
-- Hai repository đều là `hosted` nhưng khác format (`npm` và `docker`).
-- Nhiều hosted Maven cho release, snapshot hoặc các team khác nhau.
-- Một group chỉ gồm các repository đọc cần thiết; không bắt buộc mọi hosted/proxy đều phải tham gia.
+- Three `maven2` repositories with different types.
+- Two `hosted` repositories with different formats (`npm` and `docker`).
+- Multiple Maven hosted repositories for releases, snapshots, or separate teams.
+- A group containing only required read sources; not every hosted/proxy repository has to join.
 
-**Hai mệnh đề không được nhầm:**
+**Two statements never to confuse:**
 
-1. **Cùng format không đồng nghĩa cùng type.** `maven-releases` hosted và `maven-central-proxy` proxy đều là Maven 2.
-2. **Cùng type không đồng nghĩa cùng format.** `npm-internal` hosted và `docker-internal` hosted phục vụ hai giao thức client khác nhau.
+1. **Same format does not mean same type.** `maven-releases` (hosted) and `maven-central-proxy` (proxy) are both Maven 2.
+2. **Same type does not mean same format.** `npm-internal` (hosted) and `docker-internal` (hosted) serve two different client protocols.
 
-### Mỗi repository có URL và chính sách riêng
+### Each repository has its own URL and policies
 
-Với Maven hoặc npm, URL thường có dạng:
+For Maven or npm, URLs typically take the form:
 
 ~~~text
 https://nexus.example.com/repository/maven-public/
@@ -179,32 +179,32 @@ https://nexus.example.com/repository/npm-all/
 https://nexus.example.com/repository/npm-internal/
 ~~~
 
-Những URL này chỉ là ví dụ về **repository path** khi Nexus được công bố dưới một hostname. Không dùng URL `.../repository/maven-public/` làm Docker registry endpoint chỉ vì cả hai nằm trên cùng máy Nexus.
+These URLs are examples of **repository paths** when Nexus is exposed under a hostname. Never use `.../repository/maven-public/` as a Docker registry endpoint simply because both live on the same Nexus host.
 
-Với Docker, client thường cần địa chỉ registry theo hostname/port hoặc route reverse proxy đã cấu hình riêng, chẳng hạn:
+For Docker, clients normally require a registry hostname/port or dedicated reverse-proxy route, for example:
 
 ~~~text
 registry.example.com/team/inventory-api:2.1.0
 ~~~
 
-Nexus Docker hosted, proxy và group có thể có connector/port/virtual host khác nhau. TLS, reverse proxy, Docker Bearer Token Realm/quyền và lựa chọn endpoint phải được kiểm tra với cấu hình thực tế.
+Nexus Docker hosted, proxy, and group repositories may use separate connectors, ports, or virtual hosts. TLS, reverse proxies, Docker Bearer Token Realm/permissions, and endpoint choice must be tested against actual configuration.
 
-## 5. Thiết kế đường đi của artifact: ba kịch bản
+## 5. Designing artifact paths: three scenarios
 
-### 5.1. Maven: release nội bộ, dependency công cộng
+### 5.1. Maven: internal releases, public dependencies
 
-**Yêu cầu:** CI build thư viện `com.example:pricing-core:2.3.0`; các dự án sử dụng nó và thư viện từ Maven Central.
+**Requirement:** CI builds the library `com.example:pricing-core:2.3.0`; projects consume it alongside libraries from Maven Central.
 
-**Thiết kế:**
+**Design:**
 
-| Mục đích | Repository | Format | Type |
+| Purpose | Repository | Format | Type |
 | --- | --- | --- | --- |
-| CI upload `pricing-core:2.3.0` | `maven-releases` | Maven 2 | Hosted |
-| CI upload `2.4.0-SNAPSHOT` | `maven-snapshots` | Maven 2 | Hosted |
-| Nexus lấy dependency công cộng | `maven-central-proxy` | Maven 2 | Proxy |
-| Build client dùng một URL chung | `maven-public` | Maven 2 | Group |
+| CI uploads `pricing-core:2.3.0` | `maven-releases` | Maven 2 | Hosted |
+| CI uploads `2.4.0-SNAPSHOT` | `maven-snapshots` | Maven 2 | Hosted |
+| Nexus fetches public dependencies | `maven-central-proxy` | Maven 2 | Proxy |
+| Build clients use one shared URL | `maven-public` | Maven 2 | Group |
 
-Trong `pom.xml`, `distributionManagement` của dự án có thể trỏ về hai hosted repository:
+In `pom.xml`, the project's `distributionManagement` points to the two hosted repositories:
 
 ~~~xml
 <distributionManagement>
@@ -219,7 +219,7 @@ Trong `pom.xml`, `distributionManagement` của dự án có thể trỏ về ha
 </distributionManagement>
 ~~~
 
-Ví dụ `settings.xml` trên client có mirror để resolve dependency qua group:
+Client `settings.xml` example with a mirror resolving dependencies through the group:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -233,38 +233,38 @@ Ví dụ `settings.xml` trên client có mirror để resolve dependency qua gro
 </settings>
 ~~~
 
-ID server dùng để xác thực publish cần được cấu hình tương ứng trong `settings.xml` của CI, với secret từ môi trường an toàn; không đặt password/token trong `pom.xml` đưa lên Git.
+The server ID used to authenticate publishing must be configured in CI `settings.xml` with secrets from a secure store; never commit passwords/tokens in `pom.xml` to Git.
 
-**Điểm phân biệt:** `distributionManagement` xác định **hosted upload target**; `mirror` giúp resolve dependency qua **group read endpoint**. Nếu trỏ lệnh Maven deploy vào `maven-public`, có thể gặp lỗi do group không phải đích publish.
+**Key distinction:** `distributionManagement` defines the **hosted upload target**; `mirror` resolves dependencies through the **group read endpoint**. Pointing Maven deploy at `maven-public` fails because the group is not a publish target.
 
-### 5.2. npm: dùng group để cài, hosted để publish
+### 5.2. npm: group for install, hosted for publish
 
-**Yêu cầu:** Frontend cài package công cộng và nội bộ `@acme/ui-kit@1.6.0`.
+**Requirement:** Frontend installs public packages and internal package `@acme/ui-kit@1.6.0`.
 
-- `npm-internal` (**npm hosted**) lưu package nội bộ do CI publish.
-- `npmjs-proxy` (**npm proxy**) kết nối upstream được duyệt.
-- `npm-all` (**npm group**) là endpoint thường dùng khi `npm ci`.
+- `npm-internal` (**npm hosted**) stores CI-published internal packages.
+- `npmjs-proxy` (**npm proxy**) connects to the approved upstream.
+- `npm-all` (**npm group**) is the standard endpoint for `npm ci`.
 
-Ví dụ:
+Example:
 
 ~~~bash
 npm ci --registry=https://nexus.example.com/repository/npm-all/
 npm publish --registry=https://nexus.example.com/repository/npm-internal/
 ~~~
 
-Hai lệnh cùng dùng **npm format** nhưng khác **repository type/endpoint**. Cần thiết lập authentication/token phù hợp cho hosted, bảo vệ token trong secret của CI, và kiểm tra cấu hình `.npmrc`/lockfile. Một package-lock có URL registry được khóa có thể ảnh hưởng việc tải dù `--registry` đã thay đổi.
+Both commands use **npm format** but target different **repository types/endpoints**. Configure appropriate authentication/tokens for hosted, protect tokens in CI secrets, and inspect `.npmrc`/lockfiles. A `package-lock.json` containing locked registry URLs can affect downloads even if `--registry` changes.
 
-Nhầm lẫn thường thấy: tạo một Maven hosted tên `npm-internal`, rồi cấu hình npm publish vào đó. Tên không thể làm Maven endpoint hiểu npm registry protocol.
+Common mistake: creating a Maven hosted repository named `npm-internal` and configuring npm to publish to it. The name cannot make a Maven endpoint speak the npm registry protocol.
 
-### 5.3. Docker: hosted registry để push image, group để pull
+### 5.3. Docker: hosted registry for image push, group for pull
 
-**Yêu cầu:** CI build image `inventory-api:2.1.0`; production cần pull chính image đã kiểm thử.
+**Requirement:** CI builds image `inventory-api:2.1.0`; production needs to pull the exact verified image.
 
-- `docker-internal` (**Docker hosted**) nhận image push từ CI.
-- `dockerhub-proxy` (**Docker proxy**) cung cấp image upstream theo cấu hình.
-- `docker-all` (**Docker group**) tạo endpoint pull chung nếu tổ chức có nhu cầu.
+- `docker-internal` (**Docker hosted**) receives pushed images from CI.
+- `dockerhub-proxy` (**Docker proxy**) provides upstream images as configured.
+- `docker-all` (**Docker group**) provides a unified pull endpoint if required by the organization.
 
-Ví dụ **giả sử** Docker hosted đã được công bố qua `docker-push.example.com`, còn group qua `docker-pull.example.com` (hai host đều là địa chỉ được reverse proxy/connector trỏ đúng):
+Assuming Docker hosted is exposed via `docker-push.example.com` and the group via `docker-pull.example.com` (both hostnames properly routed via reverse proxy/connectors):
 
 ~~~bash
 docker build -t inventory-api:2.1.0 .
@@ -276,170 +276,170 @@ docker login docker-pull.example.com
 docker pull docker-pull.example.com/team/inventory-api:2.1.0
 ~~~
 
-Các tên miền và đường dẫn trong ví dụ **chưa phải cấu hình chạy được** nếu thiếu DNS, HTTPS, connector/reverse proxy và cơ chế xác thực thực tế. Nếu không có group Docker, CD có thể pull trực tiếp từ hosted registry.
+These domains and paths **are not runnable configs** without actual DNS, HTTPS, connectors/reverse proxies, and authentication. Without a Docker group, CD can pull directly from the hosted registry.
 
-**Tag không phải cam kết bất biến** nếu chính sách cho phép đổi tag: CI/CD nên lưu digest sau push và ưu tiên triển khai bằng `image@sha256:...` khi cần ghim chính xác nội dung. Đây là vấn đề định danh artifact, độc lập với lựa chọn hosted/proxy/group.
+**Tags are not an immutability guarantee** if policy permits re-tagging: CI/CD should record the digest after pushing and prefer deploying via `image@sha256:...` to pin exact content. This is an artifact identification concern, independent of choosing hosted, proxy, or group.
 
-## 6. Quy tắc chọn đúng format và type
+## 6. Rules for choosing the right format and type
 
-Có thể đặt hai câu hỏi liên tiếp:
+Ask two sequential questions:
 
 ~~~mermaid
 flowchart TD
-    A["Client là gì?"] --> B{"Giao thức nào?"}
-    B -->|Maven / Gradle| M["Format Maven 2"]
-    B -->|npm / pnpm| N["Format npm"]
-    B -->|Docker / OCI client| D["Format Docker"]
-    B -->|HTTP file đơn giản| R["Format Raw nếu phù hợp"]
-    M --> T{"Nhu cầu truy cập?"}
+    A["What is the client?"] --> B{"Which protocol?"}
+    B -->|Maven / Gradle| M["Maven 2 format"]
+    B -->|npm / pnpm| N["npm format"]
+    B -->|Docker / OCI client| D["Docker format"]
+    B -->|Simple HTTP files| R["Raw format if suitable"]
+    M --> T{"Access requirement?"}
     N --> T
     D --> T
     R --> T
-    T -->|Publish nội bộ| H["Chọn hosted nếu format hỗ trợ"]
-    T -->|Tải/cache từ upstream| P["Chọn proxy nếu format hỗ trợ"]
-    T -->|Một URL đọc nhiều nguồn| G["Chọn group nếu format hỗ trợ"]
+    T -->|Internal publishing| H["Choose hosted if format supports it"]
+    T -->|Fetch/cache from upstream| P["Choose proxy if format supports it"]
+    T -->|Single URL reading multiple sources| G["Choose group if format supports it"]
 ~~~
 
-**Cách dùng khi thiết kế thực tế:**
+**Practical design steps:**
 
-1. Xác định **client và protocol**: Maven deploy/resolve, npm install/publish hay Docker pull/push?
-2. Xác định **nguồn artifact**: do CI của đội tạo ra hay tải từ registry upstream?
-3. Xác định **mục đích endpoint**: upload, proxy remote hay aggregate read?
-4. Chọn recipe `format + type` tương ứng trong phiên bản Nexus thực tế.
-5. Đặt tên repository có quy ước rõ ràng, ví dụ `<format>-<purpose>-<type>`, nhưng **xác nhận recipe trong cấu hình**.
-6. Thiết lập URL upstream, blob store, thành viên group, policy version và quyền theo đúng vai trò.
-7. Kiểm tra bằng client thật: `mvn deploy`/`mvn dependency:resolve`, `npm publish`/`npm ci`, `docker push`/`docker pull`.
+1. Identify the **client and protocol**: Maven deploy/resolve, npm install/publish, or Docker pull/push?
+2. Identify the **artifact origin**: produced by internal CI or fetched from an upstream registry?
+3. Identify the **endpoint purpose**: upload, remote proxy, or aggregated read?
+4. Pick the matching `format + type` recipe in your actual Nexus version.
+5. Name repositories cleanly, e.g. `<format>-<purpose>-<type>`, while **verifying the actual recipe in configuration**.
+6. Configure upstream URLs, blob stores, group members, version policies, and role-based permissions.
+7. Validate with real clients: `mvn deploy`/`mvn dependency:resolve`, `npm publish`/`npm ci`, `docker push`/`docker pull`.
 
-### Bảng quyết định ngắn
+### Quick decision table
 
-| Nhu cầu | Chọn gì? | Cần tránh |
+| Requirement | What to choose | What to avoid |
 | --- | --- | --- |
-| Lưu JAR release do CI tạo | `maven2` + `hosted` | Publish vào Maven proxy |
-| Cache Maven Central | `maven2` + `proxy` | Nhập URL upstream npm vào Maven proxy |
-| Developer đọc JAR nội bộ và dependency public | `maven2` + `group` | Trộn `maven2` với `npm` trong group |
-| Công bố package npm nội bộ | `npm` + `hosted` | Tưởng hosted Maven nhận được `npm publish` |
-| Cache Docker Hub theo cấu hình doanh nghiệp | `docker` + `proxy` | Trỏ Docker client vào URL Maven |
-| Pull image nội bộ và upstream từ endpoint chung | `docker` + `group` | Dùng group làm đích push mặc định |
-| Lưu tệp zip/tar để HTTP download, không cần package metadata | `raw` + loại được phiên bản hỗ trợ | Mong Raw tự mô phỏng npm/Maven/Docker API |
+| Store CI-built release JARs | `maven2` + `hosted` | Publishing into a Maven proxy |
+| Cache Maven Central | `maven2` + `proxy` | Putting an npm upstream URL into a Maven proxy |
+| Developers read internal and public JARs | `maven2` + `group` | Mixing `maven2` and `npm` inside one group |
+| Publish internal npm packages | `npm` + `hosted` | Assuming Maven hosted accepts `npm publish` |
+| Cache Docker Hub per enterprise policy | `docker` + `proxy` | Pointing Docker clients at a Maven URL |
+| Pull internal and upstream images from one endpoint | `docker` + `group` | Treating group as the default push target |
+| Store zip/tar files for HTTP download without package metadata | `raw` + supported type | Expecting Raw to emulate npm/Maven/Docker APIs |
 
-## 7. Những thuộc tính không được đánh đồng với format và type
+## 7. Attributes not to confuse with format and type
 
-Format và type giúp quyết định **cách client giao tiếp và nguồn dữ liệu**. Chúng không tự giải quyết các chính sách vận hành dưới đây.
+Format and type govern **how clients communicate and where data originates**. They do not automatically handle the operational policies below.
 
-### 7.1. Quyền truy cập và xác thực
+### 7.1. Access permissions and authentication
 
-- Tài khoản developer/CD thường cần **read** ở endpoint đọc tương ứng.
-- Tài khoản CI publish cần quyền **ghi** vào đúng hosted repository, không phải quyền quản trị toàn bộ Nexus.
-- Tài khoản cấu hình proxy/group cần quyền quản lý theo vai trò quản trị.
-- Docker cần phối hợp xác thực client với Docker registry endpoint; npm và Maven cũng cần token/credentials theo từng client.
-- Việc một repository là hosted không tự có nghĩa public hoặc private; quyền truy cập được quyết định bởi role/privilege, cơ chế anonymous access, reverse proxy và chính sách tổ chức.
+- Developer/CD accounts normally need **read** access on the appropriate read endpoint.
+- CI publish accounts need **write** permissions on the specific hosted repository, not full Nexus admin access.
+- Accounts configuring proxies/groups need management privileges per admin roles.
+- Docker requires coordinating client auth with the Docker registry endpoint; npm and Maven likewise require per-client tokens/credentials.
+- A repository being hosted does not automatically make it public or private; access is determined by roles/privileges, anonymous access settings, reverse proxies, and organizational policy.
 
-### 7.2. Blob store, quota và cleanup
+### 7.2. Blob store, quotas, and cleanup
 
-- **Blob store** quyết định dữ liệu nằm ở backend nào; các repository có thể có phân bổ khác nhau.
-- **Cleanup policy** quyết định cách xác định và dọn nội dung cũ theo tính năng được hỗ trợ; nó không định nghĩa format hoặc type.
-- Proxy có cache policy và có thể cần cleanup; hosted giữ artifact do tổ chức publish và thường yêu cầu retention riêng.
-- Maven snapshot có thể xóa theo vòng đời ngắn hơn release; Docker image có thể có tag/digest đang được production dùng; npm release có thể đang là dependency của ứng dụng khác.
+- **Blob store** determines which storage backend holds data; repositories can be assigned across different blob stores.
+- **Cleanup policy** determines how stale items are identified and purged per supported features; it does not define format or type.
+- Proxies have cache policies and may require cleanup; hosted stores organization-published artifacts and typically needs dedicated retention.
+- Maven snapshots can expire faster than releases; Docker images may have tags/digests running in production; npm releases may remain active dependencies for other apps.
 
-Không xóa artifact chỉ vì nghĩ repository là proxy hay snapshot. Cần kiểm tra dependency, phiên bản đang chạy, khả năng rollback và quy trình cleanup của chính tổ chức.
+Never delete an artifact merely because the repository is a proxy or snapshot repository. Check dependencies, running versions, rollback requirements, and your organization's cleanup procedures.
 
-### 7.3. Release, snapshot, tag và version
+### 7.3. Releases, snapshots, tags, and versions
 
-`release`/`snapshot` thường là **chính sách version** trong Maven hosted, không phải một loại repository thứ tư ngang hàng với hosted/proxy/group.
+`release`/`snapshot` are typically **version policies** within Maven hosted, not a fourth repository type alongside hosted/proxy/group.
 
-- `maven-releases` và `maven-snapshots` đều có thể là **Maven 2 hosted**, chỉ khác chính sách version.
-- Một repository npm hosted có thể chứa nhiều phiên bản package tuân theo quy tắc publish/npm.
-- Docker hosted có thể chứa nhiều tag và image digest; tag và digest không phải type repository.
+- `maven-releases` and `maven-snapshots` can both be **Maven 2 hosted**, differing only in version policy.
+- One npm hosted repository can hold multiple package versions obeying npm publish rules.
+- Docker hosted can hold multiple tags and image digests; tags and digests are not repository types.
 
-### 7.4. Backup và di chuyển dữ liệu
+### 7.4. Backups and data migration
 
-Nexus cần giữ **metadata/cơ sở dữ liệu** và **nội dung blob** nhất quán. Có thể dùng nhiều hosted, proxy và group nhưng lưu trữ dữ liệu ở một hoặc nhiều backend; thay đổi type/format không tự tạo backup. Khi khôi phục cần kế hoạch phù hợp với phiên bản Nexus, vị trí blob store và database.
+Nexus must keep **metadata/database** and **blob content** consistent. Multiple hosted, proxy, and group repositories can store data in one or more backends; changing type/format does not create backups. Recovery requires a plan aligned with Nexus version, blob store locations, and database.
 
-Việc **chuyển một repository từ Maven sang npm hoặc từ proxy sang hosted** không nên được hiểu là đổi tên repository. Khi phải thay cấu trúc, thường cần tạo repository đích đúng recipe, cập nhật URL trong các client, chuyển/publish dữ liệu theo quy trình được hỗ trợ và kiểm thử trước khi dừng endpoint cũ.
+**Converting a repository from Maven to npm or from proxy to hosted** must not be viewed as renaming a repository. Structural changes generally require creating the target repository with the proper recipe, updating client URLs, migrating/republishing data via supported procedures, and validating before retiring the old endpoint.
 
-## 8. Các lỗi thiết kế và cách chẩn đoán
+## 8. Design mistakes and diagnostics
 
-| Biểu hiện | Khả năng nhầm lẫn | Kiểm tra trước |
+| Symptom | Likely confusion | What to check first |
 | --- | --- | --- |
-| `npm publish` thất bại dù URL có chữ `npm` | Tên repository đúng ý nhưng format không phải npm, hoặc đích là group/proxy | Kiểm tra recipe `npm + hosted`, URL và quyền publish |
-| Maven tải JAR không được dù file tồn tại trong Raw | Nhầm tệp `.jar` với Maven repository format | Kiểm tra POM, tọa độ `groupId:artifactId:version`, layout và `maven2` repository |
-| Maven `deploy` vào `maven-public` bị lỗi | Group dùng để đọc | Trỏ `distributionManagement` sang hosted phù hợp |
-| Dependency công cộng trả `404` qua group | Proxy upstream sai, group thiếu member, negative cache hoặc sai tọa độ | Kiểm tra từng member, remote URL, cache policy và log |
-| Nhận package ngoài ý muốn khi group có tên/version trùng | Nguồn group trùng tọa độ; thứ tự/logic resolve ảnh hưởng kết quả | Kiểm tra thứ tự member, chính sách xuất bản và nguồn từng artifact |
-| Docker client báo lỗi registry API/TLS | Dùng sai endpoint Docker hoặc proxy không chuyển tiếp đúng request | Kiểm tra Docker connector/virtual host, TLS, `/v2/`, authentication |
-| `401 Unauthorized` hoặc `403 Forbidden` | Thiếu xác thực hoặc quyền tương ứng | Kiểm tra realm, token, role/privilege và log; không đổi format để chữa lỗi quyền |
-| Sau khi tạo proxy mới vẫn truy cập registry ngoài trực tiếp | Client vẫn cấu hình URL upstream cũ | Kiểm tra Maven `settings.xml`, `.npmrc`, Docker registry config và proxy URL |
-| CI publish thành công nhưng CD kéo bản khác | Version/tag bị ghi đè, endpoint đọc khác hoặc group resolve nguồn khác | Kiểm tra tọa độ, checksum/digest, hosted source và bản được deploy |
+| `npm publish` fails even though URL contains `npm` | Name looks right, but format is not npm, or target is group/proxy | Check `npm + hosted` recipe, URL, and publish permissions |
+| Maven fails to download JAR even though file exists in Raw | Confusing a `.jar` file with Maven repository format | Check POM, `groupId:artifactId:version` coordinates, layout, and `maven2` repository |
+| Maven `deploy` to `maven-public` fails | Group is for reading | Point `distributionManagement` to the right hosted repository |
+| Public dependency returns `404` through group | Bad upstream proxy, missing group member, negative cache, or wrong coordinates | Inspect each member, remote URL, cache policy, and logs |
+| Group returns unexpected package when names/versions collide | Duplicate coordinates across group sources; member order/resolution logic affects outcome | Inspect member order, publish policies, and source of each artifact |
+| Docker client reports registry API/TLS errors | Wrong Docker endpoint or reverse proxy misforwarding requests | Check Docker connector/virtual host, TLS, `/v2/`, authentication |
+| `401 Unauthorized` or `403 Forbidden` | Missing authentication or insufficient permissions | Check realms, tokens, roles/privileges, and logs; never change format to fix permission errors |
+| After creating a proxy, builds still hit public registries directly | Clients still point to old upstream URLs | Check Maven `settings.xml`, `.npmrc`, Docker registry config, and proxy URLs |
+| CI publish succeeds, but CD pulls a different artifact | Version/tag overwritten, different read endpoint, or group resolves another source | Verify coordinates, checksum/digest, hosted source, and deployed version |
 
-**Hướng xử lý theo thứ tự:** ghi nhận lệnh và URL client thực sự gọi → kiểm tra format → kiểm tra type → kiểm tra thành viên/upstream/connector → kiểm tra quyền → kiểm tra version, metadata/cache → đọc log rồi thử lại. Việc đổi ngẫu nhiên URI hoặc cấp quyền quản trị cho CI có thể che nguyên nhân và tạo rủi ro.
+**Ordered troubleshooting path:** capture the exact command and URL the client called → check format → check type → check members/upstream/connectors → check permissions → check versions and metadata/cache → inspect logs and retry. Randomly changing URIs or granting admin rights to CI hides root causes and introduces risk.
 
-## 9. Bài thực hành thiết kế repository cho một hệ thống CI/CD
+## 9. Lab exercise: designing repositories for a CI/CD platform
 
-**Bối cảnh:** Công ty vận hành ba nhóm sản phẩm:
+**Context:** A company runs three product groups:
 
-- Backend Java đóng gói Maven JAR, sử dụng dependency từ Maven Central.
-- Frontend Node.js dùng package npm công cộng và package nội bộ `@example/design-system`.
-- Dịch vụ triển khai bằng Docker image, đôi khi dựa trên base image từ registry công cộng.
+- Java backend packaged as Maven JARs, consuming dependencies from Maven Central.
+- Node.js frontend using public npm packages and internal package `@example/design-system`.
+- Services deployed as Docker images, sometimes built on public registry base images.
 
-Yêu cầu: CI có thể publish artifact nội bộ; developer và CD chỉ cần đọc; dependency công cộng đi qua Nexus khi có thể; release phải có khả năng truy vết.
+Requirements: CI can publish internal artifacts; developers and CD only need read access; public dependencies flow through Nexus whenever possible; releases must be traceable.
 
-### Nhiệm vụ A — điền format và type
+### Task A — fill in format and type
 
-Chọn một repository phù hợp cho mỗi mục:
+Pick a suitable repository for each requirement:
 
-| Nhu cầu | Format | Type |
+| Requirement | Format | Type |
 | --- | --- | --- |
-| CI upload `backend-core:1.8.0` dạng Maven | ? | ? |
-| CI tải dependency từ Maven Central qua Nexus | ? | ? |
-| Developer dùng một URL cho Maven nội bộ và công cộng | ? | ? |
-| Frontend CI publish `@example/design-system@3.0.0` | ? | ? |
-| Build frontend cài npm packages qua endpoint hợp nhất | ? | ? |
-| CI push Docker image nội bộ | ? | ? |
-| CD pull Docker image từ hosted/proxy qua endpoint chung | ? | ? |
+| CI uploads `backend-core:1.8.0` in Maven format | ? | ? |
+| CI downloads dependencies from Maven Central via Nexus | ? | ? |
+| Developers use one URL for internal and public Maven artifacts | ? | ? |
+| Frontend CI publishes `@example/design-system@3.0.0` | ? | ? |
+| Frontend builds install npm packages via a unified endpoint | ? | ? |
+| CI pushes internal Docker images | ? | ? |
+| CD pulls Docker images from hosted/proxy via a shared endpoint | ? | ? |
 
-### Nhiệm vụ B — sơ đồ đường đi
+### Task B — traffic path diagrams
 
-Vẽ ba luồng ngắn, mỗi luồng gồm **client → endpoint đọc hoặc đích publish → nguồn thực tế**:
+Sketch three short flows, each showing **client → read endpoint or publish target → actual source**:
 
-1. Maven deploy `backend-core:1.8.0`.
-2. npm install một package công cộng từ group.
-3. Docker pull một image nội bộ qua group Docker (nếu tổ chức cấu hình group).
+1. Maven deploying `backend-core:1.8.0`.
+2. npm installing a public package from a group.
+3. Docker pulling an internal image through a Docker group (if the organization configures groups).
 
-Với mỗi luồng, chỉ rõ bước nào gọi upstream; tránh nhầm rằng group tự là một registry độc lập chứa bản sao vĩnh viễn của mọi gói.
+For each flow, mark which step contacts upstream; avoid treating the group itself as an independent registry storing permanent copies of every package.
 
-### Nhiệm vụ C — phân quyền và kiểm tra
+### Task C — permissions and verification
 
-Xác định ai được **read**, ai được **publish** và ai được **admin**. Chọn một artifact thử nghiệm cho mỗi format; thực hiện upload, download, so sánh checksum/digest và kiểm tra CI/CD dùng đúng endpoint. Ghi nhận `repository name`, `format`, `type`, `URL`, `upstream/group members`, `blob store` và chính sách giữ lại.
+Define who gets **read**, who gets **publish**, and who gets **admin**. Pick one test artifact per format; upload, download, compare checksums/digests, and verify CI/CD uses the right endpoints. Record `repository name`, `format`, `type`, `URL`, `upstream/group members`, `blob store`, and retention policy.
 
-### Gợi ý đáp án cho nhiệm vụ A
+### Suggested answers for Task A
 
-| Nhu cầu | Format + type đề xuất |
+| Requirement | Recommended format + type |
 | --- | --- |
 | Maven internal publish | `maven2 + hosted` |
 | Maven Central through Nexus | `maven2 + proxy` |
 | Maven one read endpoint | `maven2 + group` |
 | npm internal publish | `npm + hosted` |
-| npm consolidated download | `npm + group` (thường gồm npm hosted và npm proxy) |
+| npm consolidated download | `npm + group` (typically containing npm hosted and npm proxy) |
 | Docker internal push | `docker + hosted` |
-| Docker consolidated pull | `docker + group` (nếu được hỗ trợ/cấu hình) |
+| Docker consolidated pull | `docker + group` (if supported/configured) |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Một repository tên `npm-proxy` nhưng được tạo từ recipe `maven2 (proxy)` có thể làm npm registry chuẩn không? Vì sao?
-2. Group repository có thể gồm một Maven hosted và một npm proxy không?
-3. Khác biệt giữa dùng một `maven2 hosted` để publish và dùng `maven2 group` để resolve dependency là gì?
-4. Vì sao `maven-releases` và `maven-snapshots` là ví dụ phân chia **chính sách phiên bản** thay vì một cặp format/type mới?
-5. Vì sao cache proxy còn dữ liệu không đồng nghĩa mọi artifact public đều sẵn sàng khi mất kết nối upstream?
-6. Vì sao Docker registry thường phải thiết lập endpoint/connector hoặc reverse proxy riêng thay vì dùng ngay URL Maven?
-7. Nếu thấy `401` khi CI publish, có nên lập tức tạo repository khác type không? Cần kiểm tra gì?
-8. Một blob store có thể là nơi đặt dữ liệu của nhiều repository; liệu điều đó có nghĩa các repository dùng chung giao thức package không?
+1. Can a repository named `npm-proxy` created with the `maven2 (proxy)` recipe serve as a standard npm registry? Why or why not?
+2. Can a group repository combine a Maven hosted repository and an npm proxy repository?
+3. What is the difference between using a `maven2 hosted` repository to publish and using a `maven2 group` to resolve dependencies?
+4. Why are `maven-releases` and `maven-snapshots` examples of **version policy** separation rather than a new format/type pair?
+5. Why does having data in a proxy cache not guarantee every public artifact stays available during an upstream outage?
+6. Why does Docker registry access usually require its own endpoint/connector or reverse proxy instead of reusing a Maven URL?
+7. If CI gets `401` when publishing, should you immediately create a repository of another type? What should you check?
+8. One blob store can hold data for multiple repositories; does that mean those repositories share a package protocol?
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-**Format trả lời “gói thuộc hệ sinh thái/giao thức nào?”; type trả lời “repository phục vụ vai trò gì?”** Trong Nexus Repository, đây là hai thuộc tính khác nhau, phối hợp để tạo endpoint đúng chức năng:
+**Format answers "which ecosystem/protocol does the package belong to?"; type answers "what role does the repository serve?"** In Nexus Repository, these are two distinct attributes working together to provide functional endpoints:
 
-- **Maven 2 / npm / Docker** là các **format**; client phải nói đúng giao thức và tuân thủ metadata tương ứng.
-- **Hosted / proxy / group** là các **type**: lưu artifact do đội publish, truy cập/cache upstream, hoặc hợp nhất các nguồn đọc cùng format.
-- Pipeline thường **publish vào hosted** và **đọc từ group**; proxy đại diện upstream. Không trộn repository khác format trong cùng group.
-- **Tên, URL, quyền, blob store, cleanup và chính sách version** là các cấu hình bổ sung; chúng không làm một repository đổi format hay type.
-- Khi gặp lỗi, hãy kiểm tra riêng hai chiều này trước khi xử lý cache, xác thực, metadata hay sự cố CI/CD.
+- **Maven 2 / npm / Docker** are **formats**; clients must speak the matching protocol and adhere to its metadata layout.
+- **Hosted / proxy / group** are **types**: storing team-published artifacts, accessing/caching upstream, or aggregating same-format read sources.
+- Pipelines normally **publish to hosted** and **read from group**; proxies front upstreams. Never mix different formats inside one group.
+- **Name, URL, permissions, blob store, cleanup, and version policies** are additional settings; they do not alter a repository's format or type.
+- When troubleshooting errors, check both dimensions first before diving into caching, authentication, metadata, or CI/CD failures.

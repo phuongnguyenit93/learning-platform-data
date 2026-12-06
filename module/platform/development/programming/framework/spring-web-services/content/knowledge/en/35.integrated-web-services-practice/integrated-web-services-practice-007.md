@@ -1,26 +1,26 @@
-# Trao đổi tệp đính kèm bằng MTOM và kiểm tra giới hạn dữ liệu
+# Exchanging Attachments with MTOM and Validating Data Limits
 
-> **Chương:** Thực hành tổng hợp  
-> **Công nghệ:** Spring Web Services (Spring-WS), SOAP contract-first, XSD/WSDL, JAXB, MTOM/XOP  
-> **Bài thực hành:** Tạo dịch vụ SOAP nhận một tệp nhị phân, kiểm soát kích thước thực tế và tính toàn vẹn trước khi lưu.
+> **Chapter:** Integrated Practice  
+> **Technologies:** Spring Web Services (Spring-WS), contract-first SOAP, XSD/WSDL, JAXB, MTOM/XOP  
+> **Practice Lab:** Build a SOAP service that receives a binary file, enforcing actual size limits and integrity before persistence.
 
-## 1. Bối cảnh và kết quả cần đạt
+## 1. Context and Expected Outcomes
 
-Một hệ thống doanh nghiệp cần nhận tài liệu từ đối tác qua SOAP: đối tác gửi mã giao dịch, tên tệp, số byte dự kiến, mã băm SHA-256 và nội dung PDF/ảnh/tệp nhị phân. Đưa toàn bộ tệp vào một phần tử XML dưới dạng Base64 khiến thông điệp tăng kích thước khoảng 33% chỉ riêng phần mã hóa, làm phát sinh thêm chi phí cấp phát bộ nhớ và xử lý XML. **MTOM (Message Transmission Optimization Mechanism)** cho phép giữ giao diện SOAP/XML nhưng đóng gói dữ liệu nhị phân thành phần MIME riêng.
+An enterprise system needs to receive documents from partners over SOAP: the partner sends a transaction ID, file name, expected byte count, SHA-256 hash, and the PDF/image/binary payload. Embedding the entire file inside an XML element as Base64 expands the payload by roughly 33% from encoding alone, adding extra memory allocation and XML processing overhead. **MTOM (Message Transmission Optimization Mechanism)** preserves the SOAP/XML contract while packaging binary data into a separate MIME part.
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Thiết kế contract XSD cho một thao tác `UploadDocument` theo hướng contract-first và sinh kiểu JAXB thích hợp với MTOM.
-2. Phân biệt phần tử `xs:base64Binary`, `DataHandler`, `xop:Include`, `Content-ID` và phần MIME nhị phân.
-3. Cấu hình Spring-WS để cả endpoint lẫn SOAP client thực sự marshal/unmarshal bằng MTOM.
-4. Áp dụng giới hạn ở **cổng HTTP**, **lớp giải mã SOAP** và **dữ liệu thực đọc được**; kiểm tra tổng byte và SHA-256 trước khi công nhận thành công.
-5. Kiểm thử đường truyền, các trường hợp vượt giới hạn, sai metadata, lỗi SOAP Fault và bảo vệ tài nguyên khi nhiều yêu cầu đến đồng thời.
+1. Design a contract-first XSD for an `UploadDocument` operation and generate MTOM-compatible JAXB types.
+2. Distinguish `xs:base64Binary`, `DataHandler`, `xop:Include`, `Content-ID`, and binary MIME parts.
+3. Configure Spring-WS so both the endpoint and the SOAP client truly marshal/unmarshal using MTOM.
+4. Enforce limits at the **HTTP gateway**, **SOAP decoding layer**, and **actual stream bytes read**; verify total byte count and SHA-256 before acknowledging success.
+5. Test transport behavior, limit-exceeding cases, mismatched metadata, SOAP Faults, and resource protection under concurrent requests.
 
-**Quy ước thực hành:** mỗi tệp tối đa **5 MiB = 5.242.880 byte**; toàn bộ HTTP request tối đa **8 MiB** (bao gồm SOAP envelope, MIME headers và các phần nhị phân). Các con số chỉ là chính sách ví dụ, phải đo tải thực tế và điều chỉnh đồng bộ khi triển khai.
+**Lab policy:** maximum **5 MiB = 5,242,880 bytes** per file; maximum **8 MiB** for the entire HTTP request (including SOAP envelope, MIME headers, and binary parts). These figures are example policies only; measure real workloads and adjust consistently across layers when deploying.
 
-## 2. MTOM đóng gói tệp như thế nào?
+## 2. How Does MTOM Package Files?
 
-Một trường `xs:base64Binary` trong XSD diễn tả **giá trị logic** là chuỗi byte. Với SOAP thông thường, giá trị này được đặt trong XML dưới dạng Base64. Với MTOM/XOP, biểu diễn truyền trên mạng có thể được tối ưu:
+An `xs:base64Binary` field in XSD describes a **logical value** consisting of a byte sequence. With plain SOAP, that value is placed inline in XML as Base64 text. With MTOM/XOP, the wire representation can be optimized:
 
 ```text
                       HTTP POST /ws
@@ -32,13 +32,13 @@ Một trường `xs:base64Binary` trong XSD diễn tả **giá trị logic** là
        MIME root part              MIME binary part
        application/xop+xml         application/octet-stream
               |                          |
-        SOAP Envelope                Byte gốc
+        SOAP Envelope                Raw bytes
               |                          ^
       <xop:Include                  Content-ID:
        href="cid:file-1"/> --------- file-1
 ```
 
-Ví dụ rút gọn của **SOAP 1.1 + MTOM** (đã lược bỏ các header không liên quan, boundary chỉ là minh họa):
+Abbreviated **SOAP 1.1 + MTOM** example (unrelated headers omitted; boundary is illustrative):
 
 ```http
 POST /ws HTTP/1.1
@@ -71,21 +71,21 @@ Content-Transfer-Encoding: binary
 --b1--
 ```
 
-`xop:Include` trỏ đến một MIME part qua `cid:`. Bên nhận khôi phục giá trị nhị phân logic của phần tử XML bằng nội dung part đó. Trên dây, MTOM dùng `multipart/related` với `application/xop+xml`; với SOAP 1.1, `start-info` thường là `text/xml`, còn SOAP 1.2 dùng `application/soap+xml`.
+`xop:Include` points to a MIME part via `cid:`. The receiver reconstructs the logical binary value of the XML element from that part's content. On the wire, MTOM uses `multipart/related` with `application/xop+xml`; in SOAP 1.1, `start-info` is typically `text/xml`, while SOAP 1.2 uses `application/soap+xml`.
 
-**Phân biệt quan trọng:**
+**Key distinctions:**
 
-| Cách gửi | Nội dung của SOAP Body | Tệp truyền đi | Điều cần nhớ |
+| Transmission Mode | SOAP Body Content | Transmitted File | What to Remember |
 |---|---|---|---|
-| Base64 nhúng XML | Văn bản Base64 | Nằm trong phần XML | Phình khoảng 4/3 kích thước byte, chưa tính XML |
-| MTOM/XOP | Tham chiếu `xop:Include` | MIME part nhị phân | Có thể giảm chi phí mã hóa và sao chép dữ liệu |
-| SwA (SOAP with Attachments) thông thường | Có thể tham chiếu `cid:` theo quy ước riêng | MIME part | Không đồng nghĩa với cơ chế tối ưu giá trị `xs:base64Binary` của MTOM |
+| XML-embedded Base64 | Base64 text | Inside the XML body | Expands to roughly 4/3 of raw byte size before XML overhead |
+| MTOM/XOP | `xop:Include` reference | Binary MIME part | Can reduce encoding and data-copying overhead |
+| Plain SwA (SOAP with Attachments) | May reference `cid:` via custom convention | MIME part | Not equivalent to MTOM's transparent optimization of `xs:base64Binary` |
 
-MTOM **không tự bảo đảm** truyền theo luồng hoàn toàn, tiết kiệm RAM tuyệt đối hoặc từ chối thông điệp quá lớn. Bộ phân tích MIME/SOAP và các thư viện có thể đệm dữ liệu trước khi endpoint nhận `DataHandler`; việc giới hạn request vẫn bắt buộc.
+MTOM **does not guarantee** end-to-end streaming, minimal RAM usage, or automatic rejection of oversized messages. MIME/SOAP parsers and libraries may buffer data before the endpoint receives `DataHandler`; enforcing request limits remains mandatory.
 
-## 3. Thiết kế contract-first: XSD và WSDL
+## 3. Contract-First Design: XSD and WSDL
 
-Hợp đồng định nghĩa kiểu dữ liệu trước, sau đó sinh mã JAXB từ XSD và công bố WSDL. Ví dụ `src/main/resources/xsd/documents.xsd`:
+The contract defines data types first, followed by JAXB generation from XSD and WSDL publication. Example `src/main/resources/xsd/documents.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -120,20 +120,20 @@ Hợp đồng định nghĩa kiểu dữ liệu trước, sau đó sinh mã JAXB
 </xs:schema>
 ```
 
-`xmime:expectedContentTypes` gợi ý cho công cụ JAXB/XJC ánh xạ phần tử nhị phân thành `jakarta.activation.DataHandler` thay vì buộc ứng dụng giữ `byte[]` toàn bộ tệp. Kiểm tra mã được sinh: trường `content` cần truy cập được qua `DataHandler` hoặc binding tương đương hỗ trợ MTOM. Nếu XJC sinh `byte[]`, hãy kiểm tra phiên bản plugin, binding XJC và khai báo `xmime` trước khi triển khai; không giả định mọi công cụ đều sinh kiểu giống nhau.
+`xmime:expectedContentTypes` hints to JAXB/XJC tooling to map the binary element to `jakarta.activation.DataHandler` instead of forcing the application to hold a `byte[]` of the entire file. Inspect the generated code: the `content` field must be accessible via `DataHandler` or an equivalent MTOM-capable binding. If XJC emits `byte[]`, check the plugin version, XJC binding customization, and `xmime` declaration before implementing; never assume every tool generates the same type.
 
-Một lớp JAXB minh họa biểu diễn phần nội dung (thường **được sinh từ XSD**, không duy trì bản viết tay song song):
+Illustrative JAXB field representing the content (normally **generated from XSD**, not maintained as a hand-written duplicate):
 
 ```java
 import jakarta.activation.DataHandler;
 import jakarta.xml.bind.annotation.XmlMimeType;
 
-// Nằm trong kiểu JAXB của UploadDocumentRequest:
+// Inside the generated UploadDocumentRequest JAXB class:
 @XmlMimeType("application/octet-stream")
 protected DataHandler content;
 ```
 
-Với Spring Boot/Spring-WS có cấu hình SOAP servlet tại `/ws/*`, ví dụ công bố WSDL từ XSD:
+In Spring Boot/Spring-WS with the SOAP servlet mapped at `/ws/*`, example WSDL publication from XSD:
 
 ```java
 @Bean(name = "documents")
@@ -153,15 +153,15 @@ XsdSchema documentsSchema() {
 }
 ```
 
-Các lớp trên lần lượt thuộc `org.springframework.ws.wsdl.wsdl11`, `org.springframework.xml.xsd` và `org.springframework.core.io`. Sau khi đăng ký `MessageDispatcherServlet`, ví dụ endpoint công bố WSDL là `/ws/documents.wsdl`. Phần xây dựng ứng dụng dùng Spring-WS hỗ trợ **Jakarta JAXB/Activation** (thông thường Spring-WS 4+/5+); dự án cũ dựa trên `javax.*` phải dùng bộ thư viện tương thích, không trộn hai namespace.
+These classes come from `org.springframework.ws.wsdl.wsdl11`, `org.springframework.xml.xsd`, and `org.springframework.core.io` respectively. Once `MessageDispatcherServlet` is registered, the example WSDL endpoint is `/ws/documents.wsdl`. This application builds on Spring-WS supporting **Jakarta JAXB/Activation** (typically Spring-WS 4+/5+); legacy `javax.*` projects must use the compatible library set without mixing namespaces.
 
-**Ranh giới hợp đồng và chính sách:** XSD xác định tên phần tử, thứ tự, kiểu và giá trị logic của binary; nó không tự giới hạn byte của một MIME part. Quy tắc `5 MiB`, loại tệp được phép, thời gian xử lý và số request đồng thời phải được thực thi ở tầng ứng dụng/hạ tầng. WSDL cũng không tự ép mọi client gửi MTOM: cần xác nhận hỗ trợ MTOM giữa hai bên, hoặc công bố chính sách WS-Policy phù hợp nếu giao thức tích hợp yêu cầu.
+**Contract vs. policy boundaries:** XSD specifies element names, order, types, and the logical binary value; it does not cap the byte length of a MIME part. The `5 MiB` rule, permitted file types, processing timeouts, and concurrent request limits must be enforced at the application/infrastructure layers. Nor does WSDL force every client to send MTOM: confirm MTOM support between both sides, or publish an appropriate WS-Policy if required by the integration protocol.
 
-## 4. Cấu hình Spring-WS đúng cho MTOM
+## 4. Configuring Spring-WS Properly for MTOM
 
-Các thành phần chính là `spring-ws-core`, JAXB runtime, Jakarta Activation và SAAJ tương thích. Với ứng dụng Spring Boot có thể bắt đầu từ `spring-boot-starter-web-services` và cấu hình JAXB/XJC ở bước build; version theo BOM của dự án.
+The core building blocks are `spring-ws-core`, a JAXB runtime, Jakarta Activation, and a compatible SAAJ implementation. In a Spring Boot app, start from `spring-boot-starter-web-services` and configure JAXB/XJC in the build; let the project's BOM manage versions.
 
-**Điểm dễ bỏ sót:** `@EnableWs` đăng ký xử lý JAXB mặc định, nhưng bộ xử lý mặc định **không đảm bảo đọc attachment MTOM**. Tài liệu Spring-WS cảnh báo `DataHandler` có thể nhận luồng rỗng khi endpoint dùng JAXB mặc định. Phải đăng ký `MarshallingPayloadMethodProcessor` dùng `Jaxb2Marshaller(mtomEnabled=true)` và đặt trước các processor mặc định.
+**Easy-to-miss detail:** `@EnableWs` registers default JAXB handling, but the default processor **is not guaranteed to read MTOM attachments**. Spring-WS documentation warns that `DataHandler` can yield an empty stream when an endpoint uses the default JAXB setup. You must register `MarshallingPayloadMethodProcessor` backed by `Jaxb2Marshaller(mtomEnabled=true)` ahead of the default processors.
 
 ```java
 import java.util.List;
@@ -202,13 +202,13 @@ public class MtomWsConfig implements WsConfigurer {
 }
 ```
 
-`com.example.documents.jaxb` là package JAXB được sinh từ XSD, chứa cả `ObjectFactory`. Nếu XJC tạo một phần tử toàn cục dùng **named complex type**, lớp kiểu có thể chỉ mang `@XmlType` mà không có `@XmlRootElement`. Khi đó khai báo tham số endpoint bằng `JAXBElement<UploadDocumentRequest>` (rồi lấy `.getValue()`) để processor MTOM nhận đúng kiểu. Contract XSD ở mục 3 dùng **anonymous complex type** cho phần tử gốc để thuận tiện với ví dụ endpoint bên dưới.
+`com.example.documents.jaxb` is the JAXB package generated from the XSD, including `ObjectFactory`. If XJC creates a global element backed by a **named complex type**, the generated class may carry `@XmlType` without `@XmlRootElement`. In that case, declare the endpoint parameter as `JAXBElement<UploadDocumentRequest>` (and call `.getValue()`) so the MTOM processor resolves the type properly. The XSD contract in section 3 uses **anonymous complex types** for root elements to keep the endpoint example concise.
 
-Cấu hình cùng một `marshaller` cho cả bên gửi và bên nhận; bật MTOM ở client không thay thế bước cấu hình processor của server. Bài thực hành dùng một yêu cầu chứa **một binary element**; nếu hợp đồng có nhiều phần đính kèm, phải kiểm soát từng phần và tổng dung lượng.
+Configure the same `marshaller` behavior on both sender and receiver; enabling MTOM on the client does not substitute for configuring the server's processor. This lab handles one request with **one binary element**; if a contract permits multiple attachments, enforce limits on each part as well as total size.
 
-## 5. Xây dựng endpoint nhận tệp
+## 5. Building the File-Receiving Endpoint
 
-Endpoint nhận đối tượng JAXB từ SOAP Body, sau đó chuyển `DataHandler` cho lớp lưu trữ có kiểm soát. Các class `UploadDocumentRequest` và `UploadDocumentResponse` trong ví dụ là mã sinh theo XSD.
+The endpoint receives the JAXB object from the SOAP Body and hands `DataHandler` to a bounded storage service. The `UploadDocumentRequest` and `UploadDocumentResponse` classes in the example are generated from the XSD.
 
 ```java
 import java.io.IOException;
@@ -249,16 +249,16 @@ public class DocumentEndpoint {
 }
 ```
 
-Một số điều cần nhớ:
+Things to keep in mind:
 
-- Chỉ trả `UploadDocumentResponse` sau khi tệp đã được đọc đủ, xác thực thành công và chuyển sang vùng lưu trữ chính thức.
-- Không gọi `getInputStream().readAllBytes()`, không biến tệp thành `byte[]` và không ghi nội dung nhị phân vào log. Các thao tác đó dễ làm tăng bộ nhớ theo kích thước tệp.
-- Không dùng `fileName` phía client làm đường dẫn lưu tệp. Đây chỉ là metadata; đường dẫn thực do server tự sinh.
-- XSD là nơi xác thực **cấu trúc**; endpoint/service là nơi xác thực **quy tắc nghiệp vụ** và nội dung thực.
+- Return `UploadDocumentResponse` only after the file has been fully read, verified, and moved into permanent storage.
+- Never call `getInputStream().readAllBytes()`, convert the file into `byte[]`, or log binary contents. Those operations scale memory consumption directly with file size.
+- Never use the client-supplied `fileName` as the storage path. It is metadata only; the server generates the actual storage path.
+- XSD validates **structure**; the endpoint/service validates **business rules** and actual content.
 
-## 6. Đo byte thực tế, xác thực SHA-256 và lưu an toàn
+## 6. Measuring Actual Bytes, Verifying SHA-256, and Storing Safely
 
-Trong ví dụ sau, `BoundedDocumentStore` là một Spring `@Service`, sử dụng Java 17+. Thư mục lưu trữ được cấu hình bằng `app.upload-dir`; phải tạo trước hoặc cấp quyền ghi cho tiến trình. Tệp tạm và tệp hoàn tất cùng nằm trên một filesystem để ưu tiên `ATOMIC_MOVE`.
+In the following example, `BoundedDocumentStore` is a Spring `@Service` using Java 17+. The storage directory is configured via `app.upload-dir`; it must already exist or be writable by the process. Temporary and final files reside on the same filesystem so `ATOMIC_MOVE` is preferred.
 
 ```java
 import jakarta.activation.DataHandler;
@@ -299,23 +299,23 @@ public class BoundedDocumentStore {
 
         if (documentId == null ||
             !documentId.matches("[A-Za-z0-9_-]{1,64}")) {
-            throw new UploadRejectedException("documentId không hợp lệ");
+            throw new UploadRejectedException("Invalid documentId");
         }
-        // Ví dụ chỉ nhận tên tệp ASCII an toàn để đơn giản hóa chính sách.
+        // Example accepts only safe ASCII file names to keep policy simple.
         if (fileName == null ||
             !fileName.matches("[A-Za-z0-9._-]{1,128}") ||
             fileName.equals(".") || fileName.equals("..")) {
-            throw new UploadRejectedException("fileName không hợp lệ");
+            throw new UploadRejectedException("Invalid fileName");
         }
         if (declaredSize < 0 || declaredSize > MAX_FILE_BYTES) {
-            throw new UploadRejectedException("declaredSize vượt giới hạn");
+            throw new UploadRejectedException("declaredSize exceeds limit");
         }
         if (expectedSha256 == null ||
             !expectedSha256.matches("[0-9a-fA-F]{64}")) {
-            throw new UploadRejectedException("sha256 không hợp lệ");
+            throw new UploadRejectedException("Invalid sha256");
         }
         if (content == null) {
-            throw new UploadRejectedException("Thiếu nội dung tệp");
+            throw new UploadRejectedException("Missing file content");
         }
 
         Path partial = Files.createTempFile(uploadDir, "upload-", ".part");
@@ -326,7 +326,7 @@ public class BoundedDocumentStore {
             try {
                 digest = MessageDigest.getInstance("SHA-256");
             } catch (NoSuchAlgorithmException e) {
-                throw new IllegalStateException("SHA-256 không khả dụng", e);
+                throw new IllegalStateException("SHA-256 unavailable", e);
             }
 
             long actualSize = 0;
@@ -338,10 +338,10 @@ public class BoundedDocumentStore {
                     if (read == 0) {
                         continue;
                     }
-                    // Dạng trừ tránh tràn số khi cộng với dữ liệu lớn.
+                    // Subtract instead of adding to avoid overflow on large reads.
                     if (read > MAX_FILE_BYTES - actualSize) {
                         throw new UploadRejectedException(
-                            "Nội dung thực vượt 5 MiB");
+                            "Actual content exceeds 5 MiB");
                     }
                     out.write(chunk, 0, read);
                     digest.update(chunk, 0, read);
@@ -351,13 +351,13 @@ public class BoundedDocumentStore {
 
             if (actualSize != declaredSize) {
                 throw new UploadRejectedException(
-                    "Kích thước thực khác declaredSize");
+                    "Actual size differs from declaredSize");
             }
             String actualSha256 = HexFormat.of()
                 .formatHex(digest.digest());
             if (!actualSha256.equalsIgnoreCase(expectedSha256)) {
                 throw new UploadRejectedException(
-                    "SHA-256 của tệp không khớp");
+                    "File SHA-256 mismatch");
             }
 
             String receiptId = UUID.randomUUID().toString();
@@ -372,7 +372,7 @@ public class BoundedDocumentStore {
             committed = true;
             return new Receipt(receiptId, actualSize);
         } finally {
-            // Nếu lỗi hoặc tệp bị từ chối, xóa nội dung chưa hoàn tất.
+            // Delete incomplete temporary content if an error or rejection occurred.
             if (!committed) {
                 Files.deleteIfExists(partial);
             }
@@ -381,13 +381,13 @@ public class BoundedDocumentStore {
 }
 ```
 
-Ví dụ này bảo vệ khỏi tệp vượt ngưỡng **ngay cả khi `declaredSize` và `Content-Length` bị khai gian**. Với mọi yêu cầu không hợp lệ, tệp `.part` được xóa và không tạo `receiptId` thành công. Nếu kiểm tra hash không khớp, không được coi yêu cầu là upload thành công dù đủ số byte.
+This example protects against oversized files **even when `declaredSize` and `Content-Length` are falsified**. For any invalid request, the `.part` file is deleted and no `receiptId` is issued. If the hash check fails, the upload must not be treated as successful even if the byte count matches.
 
-**Giới hạn của ví dụ:** lớp lưu trữ chưa giải quyết idempotency theo `documentId`, xác minh chữ ký số, quét malware, xác định định dạng từ magic bytes, quota theo người dùng, thời gian giữ tệp hoặc giao dịch giữa metadata DB và file store. Trong sản phẩm thực, các yêu cầu này cần bổ sung và không dùng tên tệp gửi lên để tin rằng nội dung thực sự là PDF/ảnh.
+**Limitations of this example:** the store does not address idempotency by `documentId`, digital signature verification, malware scanning, file type detection via magic bytes, per-user quotas, retention periods, or transactional coordination between a metadata DB and file storage. Production systems must add these requirements and never trust an uploaded file extension to assume the content is actually a PDF or image.
 
-### Trả SOAP Fault thay vì công bố chi tiết nội bộ
+### Returning a SOAP Fault Instead of Exposing Internal Details
 
-Các lỗi do người gửi gây ra (kích thước, hash, tên tệp không hợp lệ) phù hợp với SOAP 1.1 `Client` / SOAP 1.2 `Sender` fault. Có thể ánh xạ exception bằng Spring-WS:
+Sender-caused errors (oversized file, hash mismatch, invalid file name) fit SOAP 1.1 `Client` / SOAP 1.2 `Sender` faults. You can map the exception in Spring-WS:
 
 ```java
 import org.springframework.ws.soap.server.endpoint.annotation.FaultCode;
@@ -395,7 +395,7 @@ import org.springframework.ws.soap.server.endpoint.annotation.SoapFault;
 
 @SoapFault(
     faultCode = FaultCode.CLIENT,
-    faultStringOrReason = "Tệp đính kèm không hợp lệ")
+    faultStringOrReason = "Invalid attachment")
 public class UploadRejectedException extends RuntimeException {
     public UploadRejectedException(String detail) {
         super(detail);
@@ -403,7 +403,7 @@ public class UploadRejectedException extends RuntimeException {
 }
 ```
 
-Đăng ký `SoapFaultAnnotationExceptionResolver` làm bean để annotation được xử lý:
+Register `SoapFaultAnnotationExceptionResolver` as a bean so the annotation is processed:
 
 ```java
 @Bean
@@ -412,11 +412,11 @@ SoapFaultAnnotationExceptionResolver soapFaultResolver() {
 }
 ```
 
-Import resolver từ `org.springframework.ws.soap.server.endpoint`. Khi cần trả mã lỗi chi tiết, có thể bổ sung `fault detail` theo contract, nhưng phải tránh để lộ đường dẫn thật, stack trace và dữ liệu nhạy cảm. Lỗi I/O khi lưu tệp là lỗi phía server và cần được xử lý/log an toàn riêng.
+Import the resolver from `org.springframework.ws.soap.server.endpoint`. When detailed error codes are needed, add a contract-defined `fault detail`, while taking care not to leak filesystem paths, stack traces, or sensitive data. I/O failures while saving files are server-side errors and must be handled and logged safely on their own path.
 
-## 7. Viết SOAP client gửi tệp MTOM
+## 7. Writing an MTOM-Enabled SOAP Client
 
-Client cũng dùng `Jaxb2Marshaller` bật MTOM, tạo `DataHandler` trỏ tới tệp trên đĩa và gọi `WebServiceTemplate`. Hãy sử dụng chính package JAXB sinh từ **cùng contract XSD** để bảo đảm tên phần tử và namespace nhất quán.
+The client also uses `Jaxb2Marshaller` with MTOM enabled, wraps the disk file in a `DataHandler`, and calls `WebServiceTemplate`. Use the exact JAXB package generated from the **same XSD contract** to guarantee matching element names and namespaces.
 
 ```java
 @Bean
@@ -428,7 +428,7 @@ WebServiceTemplate documentTemplate(Jaxb2Marshaller mtomMarshaller) {
 }
 ```
 
-Ví dụ phương thức gửi tệp (các import chính: `jakarta.activation.DataHandler`, `jakarta.activation.FileDataSource`, `java.nio.file.*`, `java.security.*`, `java.util.*`, `org.springframework.ws.client.core.WebServiceTemplate`):
+Example file-sending method (key imports: `jakarta.activation.DataHandler`, `jakarta.activation.FileDataSource`, `java.nio.file.*`, `java.security.*`, `java.util.*`, `org.springframework.ws.client.core.WebServiceTemplate`):
 
 ```java
 public UploadDocumentResponse upload(
@@ -436,11 +436,11 @@ public UploadDocumentResponse upload(
         throws IOException {
 
     if (!Files.isRegularFile(file)) {
-        throw new IllegalArgumentException("Tệp không tồn tại");
+        throw new IllegalArgumentException("File does not exist");
     }
     long length = Files.size(file);
     if (length > BoundedDocumentStore.MAX_FILE_BYTES) {
-        throw new IllegalArgumentException("Tệp vượt 5 MiB");
+        throw new IllegalArgumentException("File exceeds 5 MiB");
     }
 
     UploadDocumentRequest request = new UploadDocumentRequest();
@@ -449,7 +449,7 @@ public UploadDocumentResponse upload(
     request.setDeclaredSize(length);
     request.setSha256(sha256(file));
 
-    // Giữ Content-Type nhất quán với contract xmime.
+    // Keep Content-Type consistent with the xmime contract.
     DataHandler handler = new DataHandler(
         new FileDataSource(file.toFile()) {
             @Override
@@ -478,21 +478,21 @@ private String sha256(Path path) throws IOException {
 }
 ```
 
-Đây là đoạn minh họa trong một lớp client Java 17+ với các import tiêu chuẩn tương ứng (`InputStream`, `OutputStream`, `DigestInputStream`, `HexFormat`, `UUID`, `Files`, `Path`). Nếu JAXB sinh root dưới dạng `JAXBElement<T>`, hãy bọc request bằng `ObjectFactory` và lấy `getValue()` từ response sau khi gọi `marshalSendAndReceive`. Khi dùng file lớn, cần bảo đảm file không bị chỉnh sửa giữa lần đọc tính SHA-256 và lần gửi; một lựa chọn là chụp bản tạm bất biến trước hai thao tác.
+This illustrates a method inside a Java 17+ client class with the matching standard imports (`InputStream`, `OutputStream`, `DigestInputStream`, `HexFormat`, `UUID`, `Files`, `Path`). If JAXB generates root elements as `JAXBElement<T>`, wrap the request via `ObjectFactory` and call `getValue()` on the response returned by `marshalSendAndReceive`. With large files, ensure the file is not modified between computing the SHA-256 and sending; one option is taking an immutable temporary snapshot prior to both steps.
 
-`DataHandler` không có nghĩa là toàn bộ pipeline luôn streaming. SOAP stack có thể tạo MIME part trong RAM hoặc disk; phải đo mức dùng bộ nhớ thực tế và đặt ngưỡng ở HTTP ingress trước khi xử lý.
+`DataHandler` does not mean the entire pipeline is always streaming. The SOAP stack may buffer MIME parts in RAM or on disk; measure real memory usage and enforce thresholds at HTTP ingress before processing.
 
-## 8. Giới hạn dữ liệu ở ba lớp khác nhau
+## 8. Enforcing Data Limits at Three Distinct Layers
 
-Một giới hạn ở endpoint là **quá muộn** để ngăn trường hợp parser đã nạp request cực lớn. Sử dụng phòng thủ nhiều lớp:
+An endpoint-only limit is **too late** to prevent a parser from buffering an enormous request. Use defense in depth:
 
-| Lớp | Chính sách ví dụ | Mục đích |
+| Layer | Example Policy | Purpose |
 |---|---|---|
-| Reverse proxy/API gateway | `client_max_body_size 8m` hoặc giới hạn request-body tương ứng | Chặn **tổng byte HTTP** trước SOAP servlet; chặn cả request không có `Content-Length` đáng tin |
-| Spring-WS message factory | `maxMessageSize` nếu phiên bản hỗ trợ; giữ giới hạn phù hợp với request hợp lệ | Hạn chế lượng dữ liệu message factory chấp nhận trong quá trình giải mã SOAP |
-| Endpoint/store | `MAX_FILE_BYTES = 5 * 1024 * 1024`, đếm byte thực, so sánh SHA-256 | Chặn **nội dung nhị phân** vượt mức; ngăn metadata sai và tệp dở dang |
+| Reverse proxy / API gateway | `client_max_body_size 8m` or equivalent request-body limit | Reject **total HTTP bytes** before the SOAP servlet; also blocks requests lacking a trustworthy `Content-Length` |
+| Spring-WS message factory | `maxMessageSize` if supported by your version; keep aligned with valid requests | Cap how much data the message factory accepts during SOAP decoding |
+| Endpoint / store | `MAX_FILE_BYTES = 5 * 1024 * 1024`, count actual bytes, verify SHA-256 | Reject oversized **binary content**; stop forged metadata and incomplete files |
 
-Ví dụ NGINX ở route của dịch vụ:
+NGINX example on the service route:
 
 ```nginx
 location /ws/ {
@@ -501,73 +501,73 @@ location /ws/ {
 }
 ```
 
-Giới hạn HTTP tính **tổng request**: nếu tệp tối đa 5 MiB, cần dành chỗ cho các MIME headers và SOAP envelope. Ngược lại, không được suy ra tệp hợp lệ chỉ vì request dưới 8 MiB. Không dùng `spring.servlet.multipart.max-file-size` như một biện pháp duy nhất: thuộc tính đó nhắm đến cơ chế upload `multipart/form-data` của Spring MVC, còn SOAP MTOM sử dụng `multipart/related` qua message factory của Spring-WS.
+HTTP limits apply to the **entire request**: if a file can reach 5 MiB, leave headroom for MIME headers and the SOAP envelope. Conversely, never assume a file is valid simply because the total request is under 8 MiB. Do not rely on `spring.servlet.multipart.max-file-size` as your sole protection: that property targets Spring MVC's `multipart/form-data` uploads, whereas SOAP MTOM uses `multipart/related` handled by Spring-WS's message factory.
 
-**Lưu ý phiên bản và an toàn bộ nhớ:** thông báo bảo mật Spring ngày **19/11/2026** (`CVE-2026-59349`) nêu rằng một số phiên bản Spring-WS cũ không giới hạn kích thước thông điệp trước khi parse, có nguy cơ tiêu tốn bộ nhớ. Các bản sửa áp dụng ngưỡng mặc định **10 MB** ở message factory và cho phép cấu hình `maxMessageSize`; ngưỡng mặc định này khác với hạn mức tệp nghiệp vụ của bài. Hãy dùng bản vá tương ứng với nhánh đang triển khai và cấu hình thông số theo tài liệu đúng version. Không bỏ giới hạn ở proxy ngay cả khi đã có bản vá.
+**Version and memory-safety note:** Spring Security Advisory dated **2026-11-19** (`CVE-2026-59349`) noted that certain older Spring-WS versions did not cap message size before parsing, risking memory exhaustion. Patched releases apply a default **10 MB** limit in the message factory and expose `maxMessageSize` configuration; this default limit differs from the lab's business file cap. Apply patches matching your deployment branch and configure parameters per your exact version's documentation. Never remove proxy limits even after patching.
 
-Cần xem xét thêm:
+Additional considerations:
 
-- **Số yêu cầu đồng thời, timeout, tốc độ upload và quota đĩa:** 100 request cùng ghi tệp 5 MiB có thể tạm chiếm khoảng 500 MiB đĩa, chưa kể bộ đệm ở SOAP stack. Dùng rate limit, connection timeout, số worker có giới hạn và giám sát thư mục tạm.
-- **Tổng số phần MIME, header MIME và phần dư:** nếu hợp đồng cho phép nhiều binary element, giới hạn từng phần, tổng phần và số attachment. Cấu hình gateway/parser để không tiếp nhận vô hạn MIME part không tham chiếu.
-- **XML và thông tin đầu vào:** giới hạn XML depth/entity expansion, tắt external entity/DTD khi không cần, validate XSD, không tin `Content-Type`, `fileName`, `Content-ID` và `declaredSize` như dữ liệu đã xác minh.
-- **An toàn kênh tích hợp:** TLS, xác thực/mTLS hoặc WS-Security theo hợp đồng; xác minh chữ ký và chứng chỉ ở lớp phù hợp. SHA-256 trong body kiểm tra tính toàn vẹn so với giá trị do **cùng người gửi cung cấp**; bản thân nó không xác thực danh tính và không thay chữ ký số.
-- **Không giải nén ngay khi upload:** tệp nén có thể nhỏ trên mạng nhưng nở cực lớn. Nếu xử lý archive, phải có quota riêng cho kích thước sau giải nén và số lượng entry.
+- **Concurrency, timeouts, upload rate, and disk quota:** 100 concurrent requests writing 5 MiB files can temporarily consume around 500 MiB of disk, excluding SOAP stack buffers. Apply rate limits, connection timeouts, bounded worker pools, and temporary directory monitoring.
+- **Total MIME parts, MIME headers, and unreferenced parts:** if the contract allows multiple binary elements, cap each part, total size, and attachment count. Configure gateways/parsers not to accept unbounded unreferenced MIME parts.
+- **XML and input hygiene:** cap XML depth/entity expansion, disable external entities/DTDs when unneeded, validate XSD, and never trust `Content-Type`, `fileName`, `Content-ID`, or `declaredSize` as verified facts.
+- **Integration channel security:** enforce TLS, authentication/mTLS, or WS-Security per contract; verify signatures and certificates at the appropriate layer. The SHA-256 in the body verifies integrity only against a value **supplied by the same sender**; by itself it neither authenticates identity nor replaces digital signatures.
+- **Do not auto-extract on upload:** compressed archives can look small on the wire yet expand massively. If processing archives, enforce separate quotas for decompressed size and entry count.
 
-### Khi nào bắt buộc kiểm tra có MTOM trên dây?
+### When Must You Explicitly Verify MTOM on the Wire?
 
-`mtomEnabled=true` cho phép marshaller tối ưu các giá trị nhị phân phù hợp; nó không chứng minh từng request luôn mang `multipart/related`. Nếu hợp đồng **bắt buộc dùng MTOM**, hãy xác nhận `Content-Type` ở lớp HTTP, kiểm tra dạng XOP package trong message factory/interceptor tương thích, và kiểm tra tham chiếu `cid:` thực sự khớp MIME part. Không kiểm tra bằng cách chỉ nhìn dữ liệu `DataHandler`, vì binary có thể được gửi Base64 inline rồi được JAXB chuyển thành cùng một kiểu logic.
+`mtomEnabled=true` allows the marshaller to optimize eligible binary values; it does not prove every incoming request used `multipart/related`. If the contract **mandates MTOM**, inspect `Content-Type` at the HTTP layer, check XOP packaging in a compatible message factory/interceptor, and verify `cid:` references resolve to actual MIME parts. Do not test this merely by reading `DataHandler`, since inline Base64 binary data is decoded by JAXB into the exact same logical type.
 
-## 9. Kịch bản kiểm thử tích hợp
+## 9. Integration Test Scenarios
 
-Chuẩn bị client SOAP có MTOM (Spring-WS `WebServiceTemplate`, SoapUI hoặc công cụ tương đương). Với các trường hợp thành công, ngoài SOAP response còn phải kiểm tra **byte đã lưu**, **kích thước**, **digest** và **wire format**.
+Prepare an MTOM-enabled SOAP client (Spring-WS `WebServiceTemplate`, SoapUI, or equivalent tooling). For success cases, verify not only the SOAP response but also the **stored bytes**, **file size**, **digest**, and **wire format**.
 
-| Tình huống | Dữ liệu gửi | Kỳ vọng |
+| Scenario | Input Sent | Expected Outcome |
 |---|---|---|
-| Tệp rỗng | 0 byte, SHA-256 của rỗng, `declaredSize=0` | Chấp nhận nếu chính sách cho phép tệp rỗng; bản lưu có 0 byte |
-| Tệp nhỏ | 4 byte, metadata và SHA đúng | SOAP response có `receiptId`, bản lưu giống từng byte |
-| Sát giới hạn | 5.242.880 byte | Thành công nếu tổng request vẫn dưới ngưỡng HTTP |
-| Vượt đúng 1 byte | 5.242.881 byte, khai đúng | SOAP `Client` fault ở tầng nghiệp vụ, không có file hoàn tất |
-| Khai báo thấp hơn thực tế | 5 MiB + 1 byte nhưng `declaredSize=1` | Phát hiện khi đọc luồng, từ chối và dọn `.part` |
-| Khai báo cao hơn thực tế | 1 KiB thực, khai 2 KiB | Từ chối sau khi đọc, không tạo receipt |
-| Sai SHA-256 | 1 KiB, chuỗi hex hợp lệ nhưng khác digest | Từ chối; dữ liệu tạm bị xóa |
-| Không hợp lệ về tên tệp | `../a.pdf`, `..\a.pdf` hoặc đường dẫn tuyệt đối | SOAP `Client` fault, không được ghi ngoài upload-dir |
-| Thiếu tệp | XML thiếu `content` hoặc MIME CID bị mất | Lỗi schema/MIME/SOAP; không được tạo receipt |
-| Chỉ bật MTOM ở client | Client tối ưu XOP, server dùng JAXB processor mặc định | Bài kiểm thử phải phát hiện lỗi attachment rỗng; sửa cấu hình server |
-| Gửi Base64 inline | Cùng giá trị byte nhưng không có MIME part | Xử lý theo chính sách tích hợp; nếu yêu cầu MTOM bắt buộc thì từ chối |
-| HTTP request vượt 8 MiB | MIME hoặc XML tổng lớn | Gateway trả giới hạn request (thường HTTP 413) trước khi gọi endpoint |
-| Hai request đồng thời | Hai tệp hợp lệ, `documentId` khác nhau | Không trộn nội dung; hai receipt riêng, không giữ tệp tạm thừa |
-| Mất kết nối giữa lúc upload | Stream bị ngắt đột ngột | Không xác nhận thành công; không lưu bản hoàn tất |
+| Empty file | 0 bytes, SHA-256 of empty, `declaredSize=0` | Accepted if policy allows empty files; stored file is 0 bytes |
+| Small file | 4 bytes, matching metadata and SHA | SOAP response carries `receiptId`; stored file matches byte-for-byte |
+| At the limit | 5,242,880 bytes | Succeeds as long as total request remains under HTTP limit |
+| Exceeds by 1 byte | 5,242,881 bytes, honestly declared | Business-layer SOAP `Client` fault; no completed file left |
+| Under-declared size | 5 MiB + 1 byte with `declaredSize=1` | Caught while reading stream, rejected, `.part` cleaned up |
+| Over-declared size | 1 KiB actual, declared 2 KiB | Rejected after reading; no receipt created |
+| Wrong SHA-256 | 1 KiB, valid hex string but wrong digest | Rejected; temporary data deleted |
+| Invalid file name | `../a.pdf`, `..\a.pdf`, or absolute path | SOAP `Client` fault; nothing written outside upload-dir |
+| Missing file | XML omits `content` or MIME CID missing | Schema/MIME/SOAP error; no receipt created |
+| MTOM enabled on client only | Client sends XOP, server uses default JAXB processor | Test catches empty attachment bug; fix server configuration |
+| Inline Base64 sent | Same byte values without MIME part | Handled per integration policy; reject if MTOM is mandatory |
+| HTTP request over 8 MiB | Large MIME or total XML | Gateway rejects request (typically HTTP 413) before endpoint |
+| Two concurrent requests | Two valid files, distinct `documentId`s | Contents never mixed; two separate receipts, no leftover temp files |
+| Connection dropped mid-upload | Stream aborted abruptly | Success not acknowledged; no partial file promoted |
 
-Cách kiểm tra **thực sự là MTOM**:
+How to verify **true MTOM** on the wire:
 
-1. Dùng client gửi một tệp có nội dung đã biết và capture HTTP request trong môi trường test với dữ liệu giả.
-2. Kiểm tra `Content-Type: multipart/related` cùng `type="application/xop+xml"`.
-3. Trong root XML, kiểm tra `xop:Include href="cid:..."`; trong các MIME part, tìm `Content-ID` tương ứng và `Content-Type: application/octet-stream`.
-4. Đọc file server lưu và tính SHA-256 độc lập. So sánh với digest gửi trong request và byte của file client.
-5. Tắt `setMtomEnabled(true)` để thấy sự khác biệt trên wire; không dùng kết quả round-trip thành công làm bằng chứng duy nhất rằng MTOM đã hoạt động.
+1. Use the client to send a file with known content and capture the HTTP request in a test environment using dummy data.
+2. Confirm `Content-Type: multipart/related` with `type="application/xop+xml"`.
+3. In the root XML, check for `xop:Include href="cid:..."`; among MIME parts, locate the matching `Content-ID` and `Content-Type: application/octet-stream`.
+4. Read the file saved by the server and compute SHA-256 independently. Compare against the digest sent in the request and the client's original bytes.
+5. Toggle `setMtomEnabled(true)` off to observe the wire difference; never treat a passing round-trip alone as sufficient proof that MTOM is active.
 
-Trong kiểm thử tự động, tách **kiểm thử service** (byte, hash, validation) khỏi **kiểm thử truyền tải thật** (HTTP multipart MIME/XOP), vì một số mock của Spring-WS bỏ qua bước tuần tự hóa thực tế.
+In automated test suites, separate **service tests** (bytes, hashing, validation) from **real transport tests** (HTTP multipart MIME/XOP), because some Spring-WS mocks bypass actual wire serialization.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting Common Failures
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Likely Cause to Inspect | Resolution |
 |---|---|---|
-| `DataHandler` tồn tại nhưng `InputStream` rỗng | Default JAXB processor của `@EnableWs` chạy trước processor MTOM | Đăng ký `MarshallingPayloadMethodProcessor` bật MTOM ở vị trí ưu tiên |
-| Phần tử `content` thành `byte[]` | JAXB/XJC không nhận `xmime:expectedContentTypes` hoặc binding không đúng | Kiểm tra XSD, plugin sinh class và `DataHandler` mapping |
-| WSDL đúng nhưng client vẫn gửi Base64 | Client chưa bật MTOM, hoặc thư viện không tối ưu dữ liệu được cung cấp | Kiểm tra marshaller phía client và capture request |
-| HTTP 413 dù tệp nhỏ hơn 5 MiB | Tổng SOAP/MIME vượt `8m`, hoặc giới hạn ở gateway khác nhỏ hơn | Đo byte toàn request và chỉnh các ngưỡng có chủ đích |
-| `Content-ID` không khớp | Tham chiếu `cid:` hỏng/khác biệt do tool tạo MIME | Kiểm tra nguyên văn MIME parts và serializer |
-| SOAP Fault không rõ lý do | Lỗi ở parser, schema, business validation hay disk I/O | Theo dõi log có request ID, loại lỗi và số byte; không log file nhị phân |
-| Đĩa đầy hoặc nhiều `.part` | Không dọn dữ liệu tạm, lưu tạm sai filesystem, quota/timeout yếu | Dọn trong `finally`, job quét tệp mồ côi, giám sát quota |
+| `DataHandler` present but `InputStream` is empty | `@EnableWs` default JAXB processor ran ahead of the MTOM processor | Register MTOM-enabled `MarshallingPayloadMethodProcessor` at index 0 |
+| `content` field generated as `byte[]` | JAXB/XJC ignored `xmime:expectedContentTypes` or binding is wrong | Check XSD, codegen plugin, and `DataHandler` mapping |
+| WSDL is correct yet client still sends Base64 | Client MTOM disabled, or library did not optimize the supplied data | Inspect client marshaller and capture the wire request |
+| HTTP 413 even though file is under 5 MiB | Total SOAP/MIME exceeded `8m`, or another gateway has a lower cap | Measure total request bytes and align thresholds deliberately |
+| `Content-ID` mismatch | Broken/mismatched `cid:` reference from MIME tooling | Inspect raw MIME parts and serializer behavior |
+| Unclear SOAP Fault | Failure in parser, schema, business validation, or disk I/O | Trace logs with request ID, error class, and byte count; never log binary payloads |
+| Disk full or leftover `.part` files | Temporary data not cleaned up, wrong filesystem for temp files, weak quotas/timeouts | Clean up in `finally`, run orphan-file sweep jobs, monitor quotas |
 
-## 11. Tiêu chí hoàn thành bài thực hành
+## 11. Practice Completion Criteria
 
-Bài được coi là đạt khi bạn có một SOAP service contract-first với XSD/WSDL ổn định; JAXB sinh kiểu thích hợp cho binary; server/client dùng MTOM đúng cách; bản ghi trên dây thể hiện MIME/XOP; bản lưu trùng tuyệt đối với file gốc và chỉ công nhận sau khi xác minh số byte + SHA-256. Yêu cầu vượt ngưỡng phải bị chặn đúng lớp, không để tệp hoàn tất; thử ngắt upload không làm tồn tại bản lưu dở dang. Cuối cùng, ngưỡng tại gateway, message factory, service, disk quota và concurrency phải nhất quán trong triển khai.
+This lab is complete when you have a contract-first SOAP service with a stable XSD/WSDL; JAXB generates proper binary types; server and client use MTOM correctly; wire captures show MIME/XOP packaging; stored files match the originals byte-for-byte and are acknowledged only after verifying byte count + SHA-256. Over-limit requests must be blocked at the right layer with no finalized files left behind; aborted uploads must leave no partial files. Finally, thresholds across the gateway, message factory, service, disk quota, and concurrency controls must remain aligned in deployment.
 
-### Tài liệu tham khảo
+### Reference Documentation
 
-- [Spring Web Services Reference — MTOM](https://docs.spring.io/spring-ws/docs/current/reference/html/#_mtom): cấu hình `Jaxb2Marshaller`, `MarshallingPayloadMethodProcessor` và vấn đề JAXB processor mặc định.
-- [Spring Framework — `Jaxb2Marshaller`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html): `setMtomEnabled` và JAXB mapping.
-- [W3C — SOAP Message Transmission Optimization Mechanism](https://www.w3.org/TR/soap12-mtom/): định dạng MTOM/XOP; [SOAP 1.1 Binding for MTOM](https://www.w3.org/submissions/soap11mtom10/).
-- [W3C — XML-binary Optimized Packaging](https://www.w3.org/TR/xop10/): `xop:Include`, MIME part và tham chiếu CID.
-- [Spring Security Advisory — CVE-2026-59349 (19/11/2026)](https://spring.io/security/cve-2026-59349/): giới hạn kích thước thông điệp trước khi phân tích SOAP và các nhánh đã được vá.
+- [Spring Web Services Reference — MTOM](https://docs.spring.io/spring-ws/docs/current/reference/html/#_mtom): configuring `Jaxb2Marshaller`, `MarshallingPayloadMethodProcessor`, and the default JAXB processor caveat.
+- [Spring Framework — `Jaxb2Marshaller`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html): `setMtomEnabled` and JAXB mapping.
+- [W3C — SOAP Message Transmission Optimization Mechanism](https://www.w3.org/TR/soap12-mtom/): MTOM/XOP specification; [SOAP 1.1 Binding for MTOM](https://www.w3.org/submissions/soap11mtom10/).
+- [W3C — XML-binary Optimized Packaging](https://www.w3.org/TR/xop10/): `xop:Include`, MIME parts, and CID references.
+- [Spring Security Advisory — CVE-2026-59349 (2026-11-19)](https://spring.io/security/cve-2026-59349/): message size limits prior to SOAP parsing and patched branches.

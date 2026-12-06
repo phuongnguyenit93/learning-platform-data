@@ -1,28 +1,28 @@
-# Vai trò của đặc tả máy đọc được và tài liệu hướng dẫn cho con người
+# The Role of Machine-Readable Specifications and Human-Oriented Documentation
 
-Khi một nhóm công bố API cho hệ thống khác sử dụng, chỉ có endpoint hoạt động là chưa đủ. Bên tích hợp cần biết **có thể gọi gì, gửi dữ liệu nào, nhận kết quả nào**, nhưng cũng cần hiểu **khi nào nên gọi, vì sao một phản hồi xuất hiện, làm gì khi mất kết nối và cách nâng cấp mà không làm hỏng dữ liệu**. Hai nhu cầu ấy có điểm giao nhau nhưng không hoàn toàn giống nhau.
+When a team publishes an API for other systems to consume, having working endpoints alone is not enough. Integrators need to know **what they can call, what data to send, and what results they will receive**, but they also need to understand **when to call, why a particular response appears, what to do on connection loss, and how to upgrade without corrupting data**. These two needs overlap, yet they are not identical.
 
-**Đặc tả máy đọc được (machine-readable API specification)** mô tả các phần của hợp đồng theo một cấu trúc mà công cụ có thể phân tích: đường dẫn, phương thức, tham số, schema, mã phản hồi, bảo mật và nhiều loại metadata. Ví dụ tiêu biểu của HTTP API là OpenAPI. Công cụ có thể dựng trang tham chiếu, sinh một phần mã SDK, kiểm tra cú pháp, phát hiện thay đổi và hỗ trợ kiểm thử.
+**A machine-readable API specification** describes parts of the contract in a structure that tools can parse: paths, methods, parameters, schemas, response codes, security, and various kinds of metadata. A classic example for HTTP APIs is OpenAPI. Tools can render reference pages, partially generate SDK code, validate syntax, detect changes, and assist with testing.
 
-**Tài liệu hướng dẫn cho con người (human-oriented documentation)** giải thích ý định và quy trình: bắt đầu từ đâu, lấy quyền truy cập thế nào, nên chọn luồng đồng bộ hay bất đồng bộ, diễn giải các trạng thái ra sao và cần xử lý ngoại lệ nào. Nó kết nối các phép gọi rời rạc thành một hành trình tích hợp đúng về nghiệp vụ.
+**Human-oriented documentation** explains intent and workflows: where to start, how to obtain access credentials, whether to choose a synchronous or asynchronous flow, how to interpret statuses, and which exceptions to handle. It connects isolated API calls into a business-accurate integration journey.
 
-Ví dụ, đặc tả cho biết `POST /v1/orders` có thể trả `201 Created`. Nhưng người tích hợp vẫn có thể cần câu trả lời: **nếu gateway timeout sau khi server đã tạo đơn, tôi có được POST lại hay không?** Một schema không tự diễn tả đầy đủ rủi ro ghi trùng, retention của idempotency key hoặc quy trình tra kết quả. Ngược lại, một bài hướng dẫn văn xuôi không thể thay thế thông tin chính xác về field required, kiểu dữ liệu và tất cả response mà client phải xử lý.
+For example, a specification states that `POST /v1/orders` can return `201 Created`. Yet an integrator may still need an answer to: **if the gateway times out after the server has already created the order, can I POST again?** A schema does not self-describe duplicate-write risks, idempotency key retention, or result reconciliation procedures. Conversely, prose guides cannot replace exact definitions of required fields, data types, and every response the client must handle.
 
-Bài học **“Vai trò của đặc tả máy đọc được và tài liệu hướng dẫn cho con người”** thuộc chương **Đặc tả và tài liệu phục vụ tích hợp**, trong module `INTEGRATION_API_FUNDAMENTALS`. Module tập trung xem API như **hợp đồng giao tiếp giữa các hệ thống**: từ request–response, dữ liệu và HTTP, tới lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Bài này chỉ ra cách kết hợp hai loại tài liệu để hợp đồng có thể **được kiểm tra bằng công cụ và được áp dụng đúng trong thực tế**.
+The lesson **"The Role of Machine-Readable Specifications and Human-Oriented Documentation"** belongs to the chapter **Specifications and Documentation for Integration**, in the `INTEGRATION_API_FUNDAMENTALS` module. The module focuses on treating an API as a **communication contract between systems**: from request–response, data, and HTTP, to errors, versioning, compatibility, security, reliability, and performance. This lesson shows how to combine both forms of documentation so the contract can **be verified by tools and applied correctly in practice**.
 
-Sau bài học, bạn cần có khả năng:
+After completing this lesson, you should be able to:
 
-1. Phân biệt vai trò, người dùng và giới hạn của đặc tả máy đọc được với hướng dẫn cho con người.
-2. Nhận diện OpenAPI, JSON Schema, AsyncAPI và định nghĩa giao thức kiểu Protobuf trong đúng bối cảnh.
-3. Đọc một đặc tả HTTP API và hiểu những thông tin nào có thể được sinh/kiểm tra tự động.
-4. Thiết kế quickstart, hướng dẫn workflow, lỗi/retry, bảo mật, phiên bản và ví dụ có ý nghĩa.
-5. Tránh trường hợp đặc tả đúng cú pháp nhưng không phản ánh hành vi backend hoặc không đủ cho tích hợp.
-6. Chọn design-first, code-first hoặc mô hình lai, với cơ chế đồng bộ và kiểm thử.
-7. Xây quy trình review, xuất bản và duy trì tài liệu qua nhiều phiên bản API.
+1. Distinguish the roles, audiences, and limits of machine-readable specifications versus human-oriented guides.
+2. Recognize OpenAPI, JSON Schema, AsyncAPI, and Protobuf-style protocol definitions in their appropriate contexts.
+3. Read an HTTP API specification and understand which pieces of information can be automatically generated or validated.
+4. Design meaningful quickstarts, workflow guides, error/retry guidance, security docs, versioning docs, and examples.
+5. Avoid situations where a specification is syntactically valid yet fails to reflect backend behavior or is insufficient for integration.
+6. Choose design-first, code-first, or a hybrid model, with synchronization and testing mechanisms.
+7. Establish review, publishing, and documentation maintenance processes across multiple API versions.
 
-## 1. Từ endpoint hoạt động đến một hợp đồng có thể sử dụng
+## 1. From Working Endpoints to a Usable Contract
 
-Giả sử `Orders Service` đã triển khai:
+Suppose `Orders Service` has deployed:
 
 ~~~text
 POST /v1/orders
@@ -30,150 +30,150 @@ GET  /v1/orders/{orderId}
 GET  /v1/orders
 ~~~
 
-Ba dòng trên chỉ giúp biết có những địa chỉ nào. Chúng chưa trả lời:
+Those three lines only tell you which addresses exist. They do not answer:
 
-- Ai được gọi? Token/scopes và giới hạn tenant thế nào?
-- `POST` cần body JSON với field nào? Có field nullable không?
-- `201` có `Location` trỏ tới tài nguyên mới không?
-- Gọi `GET` ngay sau `POST` có thấy tài nguyên mới không?
-- `status` của đơn có thể nhận những giá trị nào? Có thể bổ sung enum về sau không?
-- `POST` bị timeout: thao tác đã commit hay chưa?
-- Khi list nhiều đơn, dùng pagination/cursor như thế nào?
-- Khi thêm field mới, SDK cũ được bảo đảm mức tương thích nào?
-- Số lượng request và kích thước payload được giới hạn ra sao?
+- Who is allowed to call? What are the token/scopes and tenant boundaries?
+- What JSON body fields does `POST` require? Are any fields nullable?
+- Does `201` include a `Location` pointing to the new resource?
+- If you call `GET` immediately after `POST`, is the new resource visible?
+- What values can order `status` take? Can enum values be added later?
+- If `POST` times out: did the operation commit or not?
+- When listing many orders, how do pagination/cursors work?
+- When a new field is added, what level of compatibility is guaranteed for old SDKs?
+- How are request rates and payload sizes limited?
 
-Hợp đồng tích hợp gồm **cấu trúc**, **hành vi**, **ràng buộc vận hành** và **ý nghĩa nghiệp vụ**. Một phần có thể mô hình hóa bằng máy, phần khác cần hướng dẫn, ví dụ và quy tắc bằng lời.
+An integration contract encompasses **structure**, **behavior**, **operational constraints**, and **business meaning**. Some parts can be modeled for machines; others require prose guidance, examples, and explicit rules.
 
-### Hai hình thức biểu đạt cùng một hợp đồng
+### Two Expressions of the Same Contract
 
 ~~~mermaid
 flowchart TD
-    A["Ý định nghiệp vụ và chính sách API"] --> B["Đặc tả máy đọc được"]
-    A --> C["Hướng dẫn cho con người"]
+    A["Business intent and API policy"] --> B["Machine-readable specification"]
+    A --> C["Human-oriented documentation"]
     B --> D["Validation, docs reference, tooling"]
     C --> E["Quickstart, workflows, troubleshooting"]
-    D --> F["Consumer triển khai đúng"]
+    D --> F["Consumers implement correctly"]
     E --> F
-    F --> G["Contract tests và phản hồi thực tế"]
+    F --> G["Contract tests and real-world feedback"]
     G --> A
 ~~~
 
-Hai loại tài liệu **phải nhất quán với API thực chạy**, không phải hai nguồn sự thật độc lập tùy ý mâu thuẫn nhau.
+Both forms of documentation **must stay consistent with the live API**, rather than acting as two independent sources of truth that arbitrarily contradict each other.
 
-## 2. Đặc tả máy đọc được trả lời những câu hỏi nào?
+## 2. What Questions Does a Machine-Readable Specification Answer?
 
-Một đặc tả có thể được parse bởi phần mềm và biểu diễn chính xác những quy tắc đã được hỗ trợ bởi ngôn ngữ đặc tả đó.
+A specification can be parsed by software and accurately represents the rules supported by that specification language.
 
-| Câu hỏi | Ví dụ thông tin máy đọc được |
+| Question | Examples of machine-readable information |
 | --- | --- |
-| Gọi vào đâu? | `servers`, `paths` |
-| Dùng phương thức nào? | `get`, `post`, `patch`, `delete` |
-| Tham số nằm ở đâu? | `in: path`, `query`, `header`, `cookie` |
-| Tham số nào bắt buộc? | `required: true` |
-| Request dùng định dạng nào? | `requestBody.content.application/json` |
-| Body có cấu trúc gì? | JSON Schema qua `schema` hoặc `$ref` |
-| Response có những mã nào? | `responses: '200', '201', '400'` |
-| Media type response? | `content: application/json` |
+| Where to call? | `servers`, `paths` |
+| Which method to use? | `get`, `post`, `patch`, `delete` |
+| Where are parameters located? | `in: path`, `query`, `header`, `cookie` |
+| Which parameters are required? | `required: true` |
+| What format does the request use? | `requestBody.content.application/json` |
+| What structure does the body have? | JSON Schema via `schema` or `$ref` |
+| Which response codes exist? | `responses: '200', '201', '400'` |
+| Response media type? | `content: application/json` |
 | Authentication scheme? | `components.securitySchemes` |
-| Operation được gọi tên gì? | `operationId` |
-| Tổ chức tái sử dụng schema? | `components.schemas` |
-| Có ví dụ được khai báo không? | `example`, `examples` |
+| What is the operation called? | `operationId` |
+| How are reusable schemas organized? | `components.schemas` |
+| Are examples declared? | `example`, `examples` |
 
-**Máy đọc được không có nghĩa công cụ nào cũng hiểu mọi thuộc tính và mọi version.** Công cụ phải hỗ trợ đúng specification version và feature được dùng. Một cấu trúc hợp lệ chưa chắc phù hợp mọi generator, linter hoặc test runner.
+**Machine-readable does not mean every tool understands every property and every version.** Tools must support the exact specification version and features used. A valid construct may still not fit every generator, linter, or test runner.
 
-### Những lợi ích thực tế
+### Practical Benefits
 
-- **Consistency:** giảm mâu thuẫn tên field/mã phản hồi giữa các trang.
-- **Discoverability:** xây reference cho các operation có định nghĩa.
-- **Validation:** kiểm tra một phần request/response so với schema.
-- **Change detection:** so sánh hợp đồng giữa các bản phát hành.
-- **Automation:** hỗ trợ sinh stub, DTO, client method hoặc mock.
-- **Reviewability:** code review nhìn thấy diff của interface.
-- **Collaboration:** frontend, backend, QA và đối tác trao đổi dựa trên cùng cấu trúc.
+- **Consistency:** reduces discrepancies in field names and response codes across pages.
+- **Discoverability:** builds references for defined operations.
+- **Validation:** checks parts of requests and responses against schemas.
+- **Change detection:** compares contracts across releases.
+- **Automation:** assists in generating stubs, DTOs, client methods, or mocks.
+- **Reviewability:** code reviews show diffs of the interface.
+- **Collaboration:** frontend, backend, QA, and partners communicate over the same structure.
 
-Không có lợi ích nào tự tạo ra sự đúng đắn nghiệp vụ nếu đặc tả thiếu hoặc sai.
+None of these benefits automatically produces business correctness if the specification is incomplete or wrong.
 
-## 3. Tài liệu cho con người trả lời những câu hỏi nào?
+## 3. What Questions Does Human-Oriented Documentation Answer?
 
-Một người tích hợp thường không bắt đầu bằng việc đọc tất cả schema. Họ cần con đường ngắn nhất để **hoàn thành một mục tiêu cụ thể**.
+An integrator rarely starts by reading every schema. They need the shortest path to **accomplishing a concrete goal**.
 
-| Nhu cầu của người đọc | Loại nội dung phù hợp |
+| Reader need | Appropriate content type |
 | --- | --- |
-| “Tôi cần làm gì trước?” | Getting started / quickstart |
-| “Tôi lấy credential ở đâu?” | Authentication setup và permissions |
-| “Làm sao tạo rồi xác nhận đơn?” | Workflow guide / tutorial |
-| “Khi nào dùng `201` hay `202`?” | Giải thích hành vi và lifecycle |
-| “Lỗi `409` khác `422` ra sao?” | Error handling guide |
-| “POST timeout có tạo đơn không?” | Idempotency và reconciliation |
-| “Tôi nên poll bao lâu một lần?” | Async processing guide |
-| “Webhook có được gửi lặp không?” | Delivery/replay contract |
-| “Khi nào phải nâng SDK?” | Versioning, compatibility, migration |
-| “Môi trường test khác production ra sao?” | Environment/configuration guide |
-| “Không tích hợp được, tôi kiểm tra gì?” | Troubleshooting, diagnostics, support |
+| "What do I need to do first?" | Getting started / quickstart |
+| "Where do I get credentials?" | Authentication setup and permissions |
+| "How do I create and then confirm an order?" | Workflow guide / tutorial |
+| "When is `201` vs `202` used?" | Behavior and lifecycle explanation |
+| "How does `409` differ from `422`?" | Error handling guide |
+| "Does a timed-out POST create an order?" | Idempotency and reconciliation |
+| "How often should I poll?" | Async processing guide |
+| "Can webhooks be delivered more than once?" | Delivery/replay contract |
+| "When do I need to upgrade the SDK?" | Versioning, compatibility, migration |
+| "How does the test environment differ from production?" | Environment/configuration guide |
+| "Integration fails—what should I check?" | Troubleshooting, diagnostics, support |
 
-Tài liệu tốt giúp người đọc **quyết định và thao tác**, không chỉ liệt kê thuộc tính. Đặc tả có thể mô tả `idempotencyKey` dưới dạng header string, nhưng hướng dẫn phải giải thích key gắn với **một ý định nghiệp vụ**, khi nào được tái sử dụng và cách đối soát kết quả không chắc chắn.
+Good documentation helps readers **decide and act**, not merely list attributes. A specification can describe `idempotencyKey` as a header string, but the guide must explain that the key binds to **one business intent**, when it can be reused, and how to reconcile uncertain outcomes.
 
-## 4. Không nên xem hai loại tài liệu là đối thủ của nhau
+## 4. Do Not Treat the Two Documentation Types as Competitors
 
-Một tranh luận thường gặp:
+A common debate goes:
 
-- “Có OpenAPI thì không cần viết tài liệu thủ công.”
-- “Tôi đã viết README rõ rồi, không cần OpenAPI.”
+- "With OpenAPI, there is no need to write manual documentation."
+- "I already wrote a clear README, so I do not need OpenAPI."
 
-Cả hai đều đánh giá thấp một loại nhu cầu.
+Both underestimate one set of needs.
 
-| Tiêu chí | Đặc tả máy đọc được | Hướng dẫn cho con người |
+| Criterion | Machine-readable specification | Human-oriented documentation |
 | --- | --- | --- |
-| Đối tượng chính | Tooling, generator, validator và developer đọc reference | Developer, architect, QA, operator, đối tác |
-| Cấu trúc | Quy tắc định dạng chặt | Diễn giải, hành trình, hình minh họa |
-| Điểm mạnh | Field, path, schema, type, response chính xác | “Vì sao”, “khi nào”, quy trình, edge cases |
-| Dễ tự động hóa | Cao trong phạm vi spec hỗ trợ | Hạn chế; có thể kiểm tra link/example một phần |
-| Rủi ro | Cú pháp đúng nhưng thiếu semantics | Văn bản lỗi thời hoặc mô tả mơ hồ |
-| Sinh SDK | Có thể hỗ trợ một phần | Không trực tiếp |
-| Onboarding người mới | Reference hữu ích nhưng chưa đủ | Có thể hướng dẫn từ zero đến thành công |
-| Review thay đổi | Diff có cấu trúc | Review trải nghiệm và ý nghĩa |
-| Nguồn chính cho schema | Nên là spec đã được quản trị | Dẫn chiếu, không sao chép tùy tiện |
-| Nguồn chính cho workflow | Có thể chứa description/examples | Nên có hướng dẫn theo tình huống |
+| Primary audience | Tooling, generators, validators, and developers reading reference docs | Developers, architects, QA, operators, partners |
+| Structure | Strict formatting rules | Explanations, journeys, diagrams |
+| Strengths | Exact fields, paths, schemas, types, responses | "Why," "when," workflows, edge cases |
+| Automatable | High within the spec's scope | Limited; links and examples can be partially checked |
+| Risks | Valid syntax but missing semantics | Outdated prose or ambiguous descriptions |
+| SDK generation | Can partially support | Not directly |
+| Onboarding newcomers | Reference is helpful but insufficient | Can guide from zero to a working call |
+| Reviewing changes | Structured diffs | Reviewing experience and meaning |
+| Primary source for schemas | Should be the governed spec | References the spec rather than copying arbitrarily |
+| Primary source for workflows | May contain descriptions/examples | Should provide scenario-based guides |
 
-Một tổ chức tốt có thể dùng **đặc tả làm nguồn có cấu trúc cho API reference**, còn hướng dẫn được biên tập riêng, liên kết trực tiếp tới operation/schema trong reference.
+A well-run organization uses the **specification as the structured source for API reference**, while editing guides separately and linking directly to operations and schemas in the reference.
 
-## 5. Các định dạng phổ biến và phạm vi của chúng
+## 5. Common Formats and Their Scopes
 
-Không phải mọi API đều là HTTP JSON đồng bộ.
+Not every API is synchronous HTTP JSON.
 
-| Loại hợp đồng | Hình thức đặc tả thường gặp | Thế mạnh | Lưu ý |
+| Contract type | Common specification format | Strengths | Caveats |
 | --- | --- | --- | --- |
-| HTTP request–response | **OpenAPI** | Operation, parameters, request/response, security, schemas | Không thể mô tả đầy đủ mọi semantics phân tán |
-| Cấu trúc JSON | **JSON Schema** | Kiểu dữ liệu, ràng buộc và validation trong phạm vi hỗ trợ | Không tự mô tả API endpoint |
-| Event/message-based API | **AsyncAPI** | Channel, messages, operations theo phiên bản specification | Không tự bảo đảm delivery ordering/replay |
-| gRPC/RPC với schema | **Protocol Buffers (`.proto`)** và service definition | Message types, service/methods, code generation | Cần hướng dẫn deadline, auth và behavior riêng |
-| GraphQL | **GraphQL schema/SDL** | Type, field, query/mutation/subscription | Cần authz, cost limits, pagination và deprecation guide |
-| API test examples | Postman collections hoặc tương đương | Dễ thử request theo workflow | Collection không nhất thiết là đặc tả hợp đồng đầy đủ |
+| HTTP request–response | **OpenAPI** | Operations, parameters, request/response, security, schemas | Cannot fully describe all distributed semantics |
+| JSON structure | **JSON Schema** | Data types, constraints, and validation within supported scope | Does not describe API endpoints on its own |
+| Event/message-based API | **AsyncAPI** | Channels, messages, operations per spec version | Does not guarantee delivery ordering or replay semantics on its own |
+| gRPC/RPC with schema | **Protocol Buffers (`.proto`)** and service definitions | Message types, services/methods, code generation | Requires separate guides for deadlines, auth, and behavior |
+| GraphQL | **GraphQL schema/SDL** | Types, fields, queries/mutations/subscriptions | Needs authz, cost limits, pagination, and deprecation guides |
+| API test examples | Postman collections or equivalent | Easy to try requests by workflow | A collection is not necessarily a complete contract specification |
 
-Không nên đưa tất cả vào một công cụ chỉ vì muốn “machine-readable”. Hãy chọn cấu trúc phù hợp với giao thức và **khả năng quản trị** của nhóm.
+Do not force everything into one tool solely for the sake of being "machine-readable." Choose structures suited to the protocol and the team's **governance capability**.
 
-### OpenAPI không tự mô tả mọi webhook một cách đầy đủ
+### OpenAPI Does Not Automatically Describe Every Webhook Completely
 
-Với HTTP API có callback, OpenAPI có khả năng biểu đạt một số callback/webhook interactions tùy phiên bản. Nhưng khi cần mô hình sự kiện theo channel, message, delivery/consumer semantics, AsyncAPI hoặc một tài liệu sự kiện riêng có thể phù hợp hơn. **Định dạng nào cũng cần mô tả bổ sung về retry, chữ ký, idempotency và thứ tự xử lý**.
+For HTTP APIs with callbacks, OpenAPI can express certain callback/webhook interactions depending on the version. However, when modeling events by channels, messages, and delivery/consumer semantics, AsyncAPI or a dedicated event specification may fit better. **Every format still needs supplementary documentation on retries, signatures, idempotency, and processing order.**
 
-## 6. Nhìn vào cấu trúc một tài liệu OpenAPI
+## 6. Looking Inside an OpenAPI Document's Structure
 
-Một OpenAPI document thông thường có các vùng:
+A typical OpenAPI document contains these sections:
 
 ~~~text
-openapi                 phiên bản của định dạng đặc tả
-info                    tên, phiên bản hợp đồng, mô tả
-servers                 các server/base URL
-tags                    nhóm operation
-paths                   đường dẫn, phương thức và operation
-components.schemas      kiểu dữ liệu được dùng lại
-components.parameters   tham số được dùng lại
-components.responses    response được dùng lại
+openapi                 version of the specification format
+info                    API title, contract version, description
+servers                 servers/base URLs
+tags                    operation groupings
+paths                   paths, methods, and operations
+components.schemas      reusable data types
+components.parameters   reusable parameters
+components.responses    reusable responses
 components.securitySchemes
-security                cơ chế bảo mật áp dụng
+security                applied security mechanisms
 ~~~
 
-Ví dụ rút gọn về tổ chức:
+A concise structural example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -184,14 +184,14 @@ servers:
   - url: https://api.example.com
 tags:
   - name: Orders
-    description: Tài nguyên đơn hàng
+    description: Order resources
 
 paths:
   /v1/orders/{orderId}:
     get:
       tags: [Orders]
       operationId: getOrder
-      summary: Lấy thông tin đơn hàng
+      summary: Retrieve order details
       parameters:
         - in: path
           name: orderId
@@ -200,13 +200,13 @@ paths:
             type: string
       responses:
         '200':
-          description: Đọc đơn thành công
+          description: Order retrieved successfully
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
         '404':
-          description: Đơn không tồn tại hoặc không được công bố cho caller
+          description: Order does not exist or is not visible to caller
 
 components:
   schemas:
@@ -221,11 +221,11 @@ components:
           enum: [pending, confirmed, cancelled]
 ~~~
 
-Trích đoạn này **không phải hợp đồng production hoàn chỉnh**. Nó minh họa ý nghĩa của `paths`, `operationId`, `parameters`, `responses` và `components`. Cần bổ sung security, vấn đề phân quyền, điều kiện lỗi, headers, quotas và thông tin vòng đời.
+This snippet is **not a complete production contract**. It illustrates the roles of `paths`, `operationId`, `parameters`, `responses`, and `components`. Security, authorization rules, error conditions, headers, quotas, and lifecycle details still need to be added.
 
-### Hai loại “version” khác nhau
+### Two Different Kinds of "Version"
 
-Trong:
+In:
 
 ~~~yaml
 openapi: 3.1.0
@@ -233,21 +233,21 @@ info:
   version: 1.0.0
 ~~~
 
-`openapi` là **phiên bản của định dạng OpenAPI** mà công cụ phải hiểu; `info.version` là **phiên bản tài liệu/API contract do provider công bố**. Nó không tự động trùng với segment `/v1` hoặc binary version của service.
+`openapi` is the **OpenAPI format version** that tools must understand; `info.version` is the **API contract/documentation version published by the provider**. It does not automatically match the `/v1` path segment or the service's binary version.
 
-## 7. Ví dụ OpenAPI có thể dùng để sinh API reference
+## 7. An OpenAPI Example Usable for Generating API Reference
 
-Dưới đây là trích đoạn OpenAPI 3.1 minh họa đủ các thành phần thường được sinh thành reference:
+Below is an OpenAPI 3.1 snippet illustrating the elements commonly rendered into reference documentation:
 
 ~~~yaml
 openapi: 3.1.0
 info:
   title: Orders Integration API
   version: 1.2.0
-  description: API quản lý đơn hàng cho đối tác tích hợp.
+  description: Order management API for integration partners.
 servers:
   - url: https://sandbox-api.example.com
-    description: Sandbox dùng dữ liệu thử nghiệm
+    description: Sandbox using test data
 
 tags:
   - name: Orders
@@ -260,15 +260,15 @@ paths:
     post:
       tags: [Orders]
       operationId: createOrder
-      summary: Tạo một đơn hàng
+      summary: Create an order
       description: >
-        Idempotency-Key được sử dụng theo hợp đồng chống tạo trùng.
-        Nếu không nhận response, client cần đối soát kết quả.
+        Idempotency-Key is used according to the duplicate-prevention contract.
+        If no response is received, the client must reconcile the outcome.
       parameters:
         - in: header
           name: Idempotency-Key
           required: true
-          description: Khóa ổn định cho một ý định tạo đơn.
+          description: Stable key for a single order-creation intent.
           schema:
             type: string
             minLength: 1
@@ -281,7 +281,7 @@ paths:
               $ref: '#/components/schemas/CreateOrder'
             examples:
               basic:
-                summary: Tạo đơn cơ bản
+                summary: Create a basic order
                 value:
                   customerId: cus_104
                   items:
@@ -289,10 +289,10 @@ paths:
                       quantity: 2
       responses:
         '201':
-          description: Đơn đã được tạo
+          description: Order was created
           headers:
             Location:
-              description: URI của tài nguyên đơn được tạo
+              description: URI of the created order resource
               schema:
                 type: string
           content:
@@ -300,27 +300,27 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         '400':
-          description: Request không đúng cú pháp hoặc không hợp lệ theo hợp đồng
+          description: Malformed request or contract-invalid syntax
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '401':
-          description: Credential không hợp lệ hoặc còn thiếu
+          description: Invalid or missing credential
         '403':
-          description: Caller không đủ quyền tạo đơn
+          description: Caller lacks permission to create an order
         '409':
-          description: Xung đột trạng thái hoặc idempotency
+          description: State or idempotency conflict
         '429':
-          description: Vượt rate limit
+          description: Rate limit exceeded
         '503':
-          description: Dịch vụ tạm không sẵn sàng
+          description: Service temporarily unavailable
 
   /v1/orders/{orderId}:
     get:
       tags: [Orders]
       operationId: getOrder
-      summary: Đọc trạng thái một đơn hàng
+      summary: Read the status of an order
       parameters:
         - in: path
           name: orderId
@@ -329,17 +329,17 @@ paths:
             type: string
       responses:
         '200':
-          description: Đọc đơn thành công
+          description: Order retrieved successfully
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
         '401':
-          description: Credential không hợp lệ
+          description: Invalid credential
         '403':
-          description: Caller không có quyền đọc
+          description: Caller lacks read permission
         '404':
-          description: Đơn không tìm thấy hoặc được che giấu
+          description: Order not found or hidden
 
 components:
   securitySchemes:
@@ -396,62 +396,62 @@ components:
           format: uri-reference
 ~~~
 
-Các địa chỉ và ID đều là **minh họa**, không phải endpoint thực tế. `bearerFormat: JWT` là gợi ý định dạng token, **không tự định nghĩa quy trình cấp token, audience, scope hay quyền truy cập**. Client cần hướng dẫn bảo mật riêng để thực hiện được request.
+Addresses and IDs are **illustrative**, not live endpoints. `bearerFormat: JWT` is a token format hint and **does not define token issuance flows, audience, scopes, or access permissions**. Clients need separate security documentation to successfully make requests.
 
-### Từ định nghĩa có cấu trúc đến công cụ
+### From Structured Definitions to Tooling
 
-Công cụ phù hợp có thể đọc document để:
+Appropriate tools can read the document to:
 
-- Hiển thị `POST /v1/orders` cùng request model.
-- Hiển thị field `items[].quantity` có `minimum: 1`.
-- Liệt kê các mã phản hồi, media type và ví dụ.
-- Sinh method `createOrder(...)` hoặc data models cho SDK.
-- Tạo request mẫu hoặc mock response.
-- Phát hiện khác biệt nếu `status` có enum value mới.
-- Tạo test khởi đầu cho schema validation.
+- Display `POST /v1/orders` alongside its request model.
+- Show that `items[].quantity` has `minimum: 1`.
+- List response codes, media types, and examples.
+- Generate the `createOrder(...)` method or data models for an SDK.
+- Create sample requests or mock responses.
+- Detect differences if `status` gains a new enum value.
+- Generate starter tests for schema validation.
 
-Điều này **không chứng minh server thực tế trả đúng JSON, có scope đúng hoặc idempotency hoạt động**. Tooling cần gắn với kiểm thử thực thi.
+This **does not prove that the live server returns valid JSON, enforces the right scopes, or implements idempotency**. Tooling must be paired with executable tests.
 
-## 8. Đặc tả là tuyên bố, không phải bộ điều khiển runtime
+## 8. A Specification Is a Declaration, Not a Runtime Controller
 
-Một tài liệu OpenAPI có thể khai báo:
+An OpenAPI document may declare:
 
 ~~~yaml
 responses:
   '201':
-    description: Đơn đã được tạo
+    description: Order was created
 ~~~
 
-Nhưng server thật có thể luôn trả `200`, hoặc lỗi gateway không được liệt kê là `504`. Đặc tả có thể khai:
+Yet the real server might always return `200`, or an unlisted gateway error might return `504`. A specification might declare:
 
 ~~~yaml
 maxLength: 128
 ~~~
 
-trong khi handler không kiểm tra chiều dài, hoặc DB truncates một cách âm thầm. `securitySchemes` có thể nêu bearer authentication nhưng backend lại không kiểm tra quyền theo tenant.
+while the handler does not check length, or the database silently truncates values. `securitySchemes` might state bearer authentication, while the backend fails to enforce tenant-level permissions.
 
-**Đặc tả đúng cú pháp ≠ triển khai đúng hợp đồng.**
+**A syntactically valid specification ≠ a contract-compliant implementation.**
 
-### Ba lớp cần thống nhất
+### Three Layers That Must Align
 
 ~~~mermaid
 flowchart LR
-    S["Spec: tuyên bố"] --> T["Tests: kiểm chứng"]
-    T --> I["Implementation: hành vi thật"]
-    I --> O["Observability: hành vi vận hành"]
+    S["Spec: declaration"] --> T["Tests: verification"]
+    T --> I["Implementation: actual behavior"]
+    I --> O["Observability: operational behavior"]
     O --> S
 ~~~
 
-- **Specification validity:** Document được parse và thỏa quy tắc của định dạng.
-- **Contract conformance:** Server/client thực tế tuân theo phần có thể kiểm chứng.
-- **Business correctness:** Side effect và quy tắc nghiệp vụ đúng, kể cả khi mạng lỗi.
-- **Operational reliability:** Latency, retry, quota và security phù hợp với những gì đã công bố.
+- **Specification validity:** the document parses and satisfies the format's rules.
+- **Contract conformance:** the live server and clients comply with the verifiable parts.
+- **Business correctness:** side effects and business rules are accurate, even under network failures.
+- **Operational reliability:** latency, retries, quotas, and security match what is published.
 
-Một test schema giúp kiểm tra response body, nhưng không chứng minh đơn hàng không bị tạo trùng sau timeout. Những semantics như vậy cần contract tests và hướng dẫn riêng.
+A schema test checks the response body, but it cannot prove an order is not duplicated after a timeout. Such semantics require contract tests and dedicated documentation.
 
-## 9. JSON Schema diễn đạt kiểu dữ liệu, nhưng cần hiểu giới hạn
+## 9. JSON Schema Expresses Data Types, but Know Its Limits
 
-Một schema cho request:
+A request schema:
 
 ~~~json
 {
@@ -475,20 +475,20 @@ Một schema cho request:
 }
 ~~~
 
-Một validator phù hợp có thể phát hiện `quantity=-1` hoặc thiếu `items`. Nhưng chưa thể tự biết:
+A suitable validator can catch `quantity=-1` or missing `items`. However, it cannot know on its own:
 
-- SKU có tồn tại và thuộc đúng tenant không?
-- Kho còn hàng để xác nhận không?
-- Đơn có bị tạo trùng do retry không?
-- Giá/thuế có đúng chính sách nghiệp vụ không?
-- Caller được phép dùng `customerId` đó không?
-- Khi hết hạn deadline, commit đã xảy ra hay chưa?
+- Does the SKU exist and belong to the right tenant?
+- Is there enough inventory to confirm?
+- Is the order being duplicated by a retry?
+- Do prices and taxes follow business policy?
+- Is the caller permitted to use that `customerId`?
+- When the deadline expires, did the commit already occur?
 
-**Validation cấu trúc là cần nhưng không đủ.** Không đặt business invariants vào một field description rồi tưởng JSON Schema sẽ tự thực thi.
+**Structural validation is necessary but insufficient.** Do not put business invariants into a field description and assume JSON Schema will enforce them.
 
-### `required`, `null` và `default` không giống nhau
+### `required`, `null`, and `default` Are Not the Same
 
-Trong schema object, `required` nói field **có mặt**, không tự loại bỏ giá trị `null` nếu kiểu cho phép null. Một field có thể không required nhưng khi xuất hiện vẫn phải đúng kiểu.
+In an object schema, `required` means the field **must be present**; it does not automatically forbid `null` if the type allows null. Conversely, a field can be non-required yet still must match its type when present.
 
 ~~~yaml
 type: object
@@ -501,14 +501,14 @@ properties:
     default: null
 ~~~
 
-Ở JSON Schema/OpenAPI, `default` là annotation/gợi ý cho consumer/tooling trong nhiều trường hợp; **không tự bảo đảm server hoặc validator sẽ chèn giá trị** khi field vắng mặt. Hướng dẫn phải làm rõ server xử lý giá trị vắng mặt thế nào.
+In JSON Schema/OpenAPI, `default` is an annotation/hint for consumers and tooling in many cases; **it does not guarantee the server or validator will insert the value** when the field is absent. Documentation must clarify how the server handles omitted values.
 
-### Kiểu dữ liệu và cú pháp chưa đủ cho ngữ nghĩa
+### Data Types and Syntax Are Insufficient for Semantics
 
-`totalAmountMinor: integer` không nói đơn vị tiền, loại currency, cách rounding hoặc amount đã trừ discount chưa. Cần description có ngữ nghĩa và thường cần ví dụ/guide nghiệp vụ.
-## 10. Một API reference tốt chưa chắc là một quickstart tốt
+`totalAmountMinor: integer` does not specify the currency unit, currency type, rounding rules, or whether discounts have been subtracted. Semantic descriptions and usually business examples/guides are required.
+## 10. A Good API Reference Is Not Necessarily a Good Quickstart
 
-API reference được sinh từ đặc tả thường tổ chức theo operation:
+API references generated from a specification are usually organized by operation:
 
 ~~~text
 Orders
@@ -523,52 +523,52 @@ Schemas
   Problem
 ~~~
 
-Cách tổ chức này phù hợp khi người đọc **đã biết endpoint cần tra**. Nhưng người mới muốn “tạo đơn đầu tiên” thường cần một chuỗi bước:
+This structure works when the reader **already knows which endpoint to look up**. However, a newcomer trying to "create their first order" usually needs a step-by-step sequence:
 
 ~~~text
-1. Đăng ký môi trường thử nghiệm
-2. Lấy credential và token đúng scope
-3. Cấu hình base URL
-4. Chuẩn bị khách hàng/SKU thử nghiệm
-5. Gửi POST có idempotency key
-6. Đọc Location/ID được trả
-7. Gọi GET kiểm tra trạng thái
-8. Biết làm gì nếu phản hồi lỗi hoặc mất kết nối
+1. Register for the test environment
+2. Obtain credentials and a token with the right scope
+3. Configure the base URL
+4. Prepare test customer/SKU data
+5. Send POST with an idempotency key
+6. Read the returned Location/ID
+7. Call GET to verify the status
+8. Know what to do if an error occurs or connection drops
 ~~~
 
-Một tài liệu quickstart nên đưa người đọc **từ không biết gì đến một kết quả đã xác minh**, với các điều kiện tiền đề được nêu và một phản hồi có thể so sánh.
+A quickstart should take the reader **from zero to a verified result**, stating prerequisites and providing a response they can compare against.
 
-### Cấu trúc hai chiều nên kết nối nhau
+### Bidirectional Structure Should Link Together
 
-- Hướng dẫn “Tạo đơn đầu tiên” dẫn đến **API reference `createOrder`**.
-- API reference `POST /v1/orders` dẫn lại đến **Create-order guide**.
-- Trong hướng dẫn dùng tên field và mã lỗi đúng với spec; tránh tự định nghĩa schema song song.
-- Trang lỗi dẫn đến **Troubleshooting** và chính sách retry/đối soát.
-- Trang bảo mật dẫn đến mô hình scopes trong API reference.
+- The "Create your first order" guide links to the **`createOrder` API reference**.
+- The `POST /v1/orders` API reference links back to the **Create-order guide**.
+- Guides use exact field names and error codes from the spec; avoid defining parallel schemas manually.
+- Error pages link to **Troubleshooting** and retry/reconciliation policies.
+- Security pages link to the scope model in the API reference.
 
-Khi tổ chức tốt, người mới tìm được lộ trình, người đã quen tìm được thông tin chính xác, và người vận hành tìm được cách xử lý sự cố.
+When well organized, newcomers find a path forward, experienced users find exact details, and operators find incident handling steps.
 
-## 11. Ví dụ quickstart: gọi API đầu tiên
+## 11. Quickstart Example: Making the First API Call
 
-Đây là ví dụ giáo dục cho một sandbox giả định; `api.example.com` và credential không phải dịch vụ công khai đang hoạt động.
+This is an educational example for a hypothetical sandbox; `api.example.com` and credentials are not live public services.
 
-### Bước 1 — Chuẩn bị môi trường
+### Step 1 — Prepare the Environment
 
-Các dữ kiện hướng dẫn cần công bố:
+Prerequisites the guide must publish:
 
-| Mục | Nội dung ví dụ |
+| Item | Example value |
 | --- | --- |
-| Base URL thử nghiệm | `https://sandbox-api.example.com` |
-| Base URL production | `https://api.example.com` |
-| Authentication | OAuth 2.0 bearer access token, theo flow được provider hỗ trợ |
-| Scope để tạo đơn | `orders:create` |
+| Test base URL | `https://sandbox-api.example.com` |
+| Production base URL | `https://api.example.com` |
+| Authentication | OAuth 2.0 bearer access token, per provider-supported flow |
+| Scope to create orders | `orders:create` |
 | Media type | `application/json` |
-| Yêu cầu trước | Có customer ID và SKU thử nghiệm hợp lệ |
-| Kênh hỗ trợ | Developer support theo chính sách provider |
+| Prerequisites | Valid test customer ID and SKU |
+| Support channel | Developer support per provider policy |
 
-Ví dụ không đưa client secret, refresh token hoặc access token thật vào tài liệu. Với bất cứ flow OAuth nào, cần mô tả **cách cấp/đổi token cụ thể**, không chỉ viết “dùng OAuth 2.0”.
+Do not include real client secrets, refresh tokens, or access tokens in documentation examples. For any OAuth flow, describe **specifically how to issue/exchange tokens**, rather than just writing "use OAuth 2.0."
 
-### Bước 2 — Gửi request
+### Step 2 — Send the Request
 
 ~~~bash
 curl --request POST \
@@ -585,9 +585,9 @@ curl --request POST \
   }'
 ~~~
 
-`YOUR_ACCESS_TOKEN` là placeholder; thay bằng credential thử nghiệm thực sự được cấp. Không ghi token vào commit, screenshot công khai hoặc support ticket. Trong ứng dụng production, quản lý token theo secret storage và vòng đời bảo mật thích hợp.
+`YOUR_ACCESS_TOKEN` is a placeholder; replace it with an actual issued test credential. Never put tokens in commits, public screenshots, or support tickets. In production applications, manage tokens using appropriate secret storage and security lifecycles.
 
-### Bước 3 — Nhận kết quả
+### Step 3 — Receive the Result
 
 ~~~http
 HTTP/1.1 201 Created
@@ -601,15 +601,15 @@ Content-Type: application/json
 }
 ~~~
 
-Hướng dẫn cần giải thích:
+The guide needs to explain:
 
-- `201 Created` nghĩa là order resource đã được tạo.
-- `Location` trỏ tới tài nguyên mới **theo contract ví dụ này**.
-- `status=pending` là trạng thái nghiệp vụ, không làm mất thành công của `201`.
-- `totalAmountMinor` dùng đơn vị nhỏ của tiền; currency và quy tắc làm tròn phải được xác định nếu có trong domain.
-- `Idempotency-Key` phải được giữ khi retry **cùng một ý định tạo đơn**, không dùng lại bừa bãi cho đơn khác.
+- `201 Created` means the order resource has been created.
+- `Location` points to the new resource **per this example contract**.
+- `status=pending` is a business status and does not negate the success of `201`.
+- `totalAmountMinor` uses minor currency units; currency and rounding rules must be specified where applicable in the domain.
+- `Idempotency-Key` must be preserved when retrying **the same order-creation intent**, and not reused arbitrarily for different orders.
 
-### Bước 4 — Kiểm tra kết quả
+### Step 4 — Verify the Result
 
 ~~~bash
 curl --request GET \
@@ -618,20 +618,20 @@ curl --request GET \
   --header "Accept: application/json"
 ~~~
 
-Nếu nhận `404`, đừng tự kết luận đơn đã bị xóa khi chưa biết consistency model, quyền và khả năng ẩn sự tồn tại của resource. Tài liệu vận hành cần quy định **thời gian đồng bộ, cách tra cứu và mã lỗi**.
+If `404` is returned, do not assume the order was deleted without knowing the consistency model, permissions, and resource-hiding behavior. Operational docs must define **synchronization timing, lookup procedures, and error codes**.
 
-### Một quickstart hữu ích còn cần
+### A Useful Quickstart Also Needs
 
-- Điều kiện trước về tài khoản/scope, test data và môi trường.
-- Cả request **và** response thực tế có thể tái tạo.
-- Một bước xác minh kết quả độc lập.
-- Mục “lỗi thường gặp” ngắn cho `401`, `403`, `422` và `429`.
-- Link tới reference đầy đủ và guide xử lý timeout/retry.
-- Lưu ý giới hạn sandbox và không sử dụng dữ liệu thật nhạy cảm nếu không được phép.
+- Prerequisites for account/scopes, test data, and environment.
+- Reproducible request **and** actual response examples.
+- An independent verification step.
+- A short "common errors" section for `401`, `403`, `422`, and `429`.
+- Links to the full reference and timeout/retry guides.
+- Notes on sandbox limits and avoiding real sensitive data unless permitted.
 
-## 12. Tài liệu bảo mật phải vượt qua tên security scheme
+## 12. Security Documentation Must Go Beyond Security Scheme Names
 
-OpenAPI có thể nêu:
+OpenAPI can declare:
 
 ~~~yaml
 components:
@@ -641,66 +641,66 @@ components:
       scheme: bearer
 ~~~
 
-Cấu trúc này cho công cụ biết cách **đặt credential trong request**, nhưng chưa đủ để khách hàng có thể lấy token và bảo vệ nó.
+This tells tooling how to **place the credential in a request**, which is not enough for customers to obtain and protect tokens.
 
-Tài liệu cho con người cần làm rõ:
+Human-oriented documentation must clarify:
 
-1. **Ai được cấp quyền?** Ứng dụng, người dùng cuối, service account hay workload identity.
-2. **Flow nào?** Authorization code, client credentials hoặc phương thức khác theo loại tích hợp.
-3. **Token dùng ở đâu?** Audience/resource, environment và các API được phép gọi.
-4. **Phạm vi quyền?** Scope, role và object/tenant authorization khác nhau thế nào.
-5. **Thời hạn?** Access-token expiration, renewal và revocation.
-6. **Cất giữ thế nào?** Secret vault, rotation, không log hoặc commit credential.
-7. **Khi lỗi thì sao?** `401` khác `403`; không retry credential không hợp lệ vô hạn.
-8. **Môi trường thử nghiệm?** Credential test và production có được tách biệt không.
-9. **Đối tác nhiều tenant?** Một token có thể gọi tài nguyên của tenant nào; hạn chế truy cập chéo ra sao.
-10. **Tình huống rủi ro?** Webhook signature, replay protection, mTLS hoặc IP policies nếu có.
+1. **Who is granted access?** Applications, end users, service accounts, or workload identities.
+2. **Which flow?** Authorization code, client credentials, or another method per integration type.
+3. **Where is the token valid?** Audience/resource, environment, and permitted APIs.
+4. **Permission boundaries?** How scopes, roles, and object/tenant authorization differ.
+5. **Lifetimes?** Access-token expiration, renewal, and revocation.
+6. **Storage?** Secret vaults, rotation, and never logging or committing credentials.
+7. **On failure?** How `401` differs from `403`; do not retry invalid credentials indefinitely.
+8. **Test environments?** Whether test and production credentials are isolated.
+9. **Multi-tenant partners?** Which tenant resources a token can access; how cross-tenant access is restricted.
+10. **High-risk scenarios?** Webhook signatures, replay protection, mTLS, or IP policies if applicable.
 
-### `401` và `403` không chỉ là hai hàng trong bảng responses
+### `401` and `403` Are More Than Two Rows in a Responses Table
 
-Nếu API trả `401 Unauthorized` do token hết hạn, SDK có thể xin lại token theo flow được phép rồi retry **trong deadline**. Nếu trả `403 Forbidden` vì thiếu `orders:create` hoặc không được truy cập customer ID, việc lặp request với cùng token không giúp ích.
+If an API returns `401 Unauthorized` due to an expired token, the SDK can reacquire a token via the permitted flow and retry **within the deadline**. If it returns `403 Forbidden` because `orders:create` is missing or access to the customer ID is denied, repeating the request with the same token will not help.
 
-Một trang hướng dẫn chỉ viết “401/403: authentication error” có thể làm người tích hợp tìm sai nguyên nhân hoặc phát sinh retry storm.
+A guide that merely says "401/403: authentication error" can mislead integrators into debugging the wrong root cause or triggering retry storms.
 
-## 13. Tài liệu lỗi cần diễn giải cách xử lý, không chỉ liệt kê mã HTTP
+## 13. Error Documentation Must Explain Remediation, Not Just List HTTP Codes
 
-Đặc tả có thể công bố:
+A specification can publish:
 
 ~~~yaml
 responses:
   '400':
-    description: Request không hợp lệ
+    description: Invalid request
   '401':
-    description: Credential không hợp lệ
+    description: Invalid credential
   '403':
-    description: Không có quyền
+    description: Unauthorized access
   '409':
-    description: Xung đột
+    description: Conflict
   '429':
-    description: Vượt hạn mức
+    description: Rate limit exceeded
   '503':
-    description: Dịch vụ tạm quá tải
+    description: Service temporarily overloaded
 ~~~
 
-Một bảng status không trả lời “client nên làm gì tiếp theo?”. Hướng dẫn lỗi phải kết nối **HTTP status, error code, nguyên nhân, khả năng retry và tác động nghiệp vụ**.
+A status table does not answer "what should the client do next?" An error guide must connect **HTTP status, error code, cause, retryability, and business impact**.
 
-| HTTP status / lỗi | Ví dụ nguyên nhân | Hành động điển hình |
+| HTTP status / error | Example cause | Typical action |
 | --- | --- | --- |
-| `400 Bad Request` | JSON sai cú pháp | Sửa payload, không retry mù |
-| `401 Unauthorized` | Token thiếu/hết hạn | Lấy credential hợp lệ theo flow |
-| `403 Forbidden` | Caller thiếu scope/quyền object | Kiểm tra phân quyền; không retry dồn |
-| `404 Not Found` | Không có resource hoặc che giấu | Xác minh ID/scope và hợp đồng |
-| `409 Conflict` | Trạng thái không cho thao tác hoặc idempotency conflict | Đối soát trạng thái rồi xử lý |
-| `412 Precondition Failed` | `If-Match`/ETag không khớp | Đọc lại, giải quyết xung đột |
-| `422 Unprocessable Content` | Cấu trúc hợp lệ nhưng sai validation nghiệp vụ | Sửa dữ liệu theo field errors |
-| `429 Too Many Requests` | Vượt quota/rate | Giảm tốc, xét `Retry-After` |
-| `503 Service Unavailable` | Tạm quá tải/bảo trì | Retry có giới hạn nếu an toàn |
-| `504 Gateway Timeout` | Gateway chờ upstream không kịp | Kết quả có thể chưa chắc với thao tác ghi |
-| Transport timeout | Không nhận HTTP response | Không tự gán status; đối soát khi có side effect |
+| `400 Bad Request` | Malformed JSON syntax | Fix payload; do not blindly retry |
+| `401 Unauthorized` | Missing/expired token | Obtain valid credential via auth flow |
+| `403 Forbidden` | Caller lacks scope or object permission | Check authorization; do not burst-retry |
+| `404 Not Found` | Resource missing or hidden | Verify ID/scope and contract |
+| `409 Conflict` | State disallows operation or idempotency conflict | Reconcile state before proceeding |
+| `412 Precondition Failed` | `If-Match`/ETag mismatch | Re-read resource and resolve conflict |
+| `422 Unprocessable Content` | Valid structure but failed business validation | Fix data per field errors |
+| `429 Too Many Requests` | Quota/rate exceeded | Throttle and honor `Retry-After` |
+| `503 Service Unavailable` | Temporary overload/maintenance | Bounded retry if safe |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream | Outcome may be uncertain for writes |
+| Transport timeout | No HTTP response received | Do not assign a status; reconcile if side effects exist |
 
-**Mã HTTP cần phản ánh nguyên nhân thật** và khả năng client xử lý. Một `504` sau `POST` không chứng minh đơn chưa được tạo.
+**HTTP codes must reflect the real cause** and what the client can act on. A `504` after `POST` does not prove the order was not created.
 
-### Ví dụ Problem Details
+### Problem Details Example
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -709,18 +709,18 @@ X-Request-Id: req_82b
 
 {
   "type": "https://api.example.com/problems/idempotency-conflict",
-  "title": "Khóa idempotency đang gắn với yêu cầu khác",
+  "title": "Idempotency key is bound to a different request",
   "status": 409,
-  "detail": "Không thể sử dụng cùng khóa cho nội dung yêu cầu khác.",
+  "detail": "Cannot reuse the same key for different request content.",
   "requestId": "req_82b"
 }
 ~~~
 
-Các thành viên `type`, `title`, `status`, `detail` thuộc mô hình Problem Details, còn `requestId` là extension minh họa. Không đặt thông tin bí mật, stack trace hoặc dữ liệu tenant khác trong lỗi. Hướng dẫn phải nói **field nào ổn định cho máy xử lý** và field nào chỉ nhằm diễn giải cho con người.
+Members `type`, `title`, `status`, and `detail` belong to the Problem Details model, while `requestId` is an illustrative extension. Never include secrets, stack traces, or other tenants' data in error payloads. Documentation must state **which fields are stable for machine processing** and which are solely for human explanation.
 
-## 14. Retry và idempotency: một ví dụ không thể thiếu hướng dẫn
+## 14. Retries and Idempotency: An Example Where Guides Are Indispensable
 
-Khi client gửi `POST /v1/orders`:
+When a client sends `POST /v1/orders`:
 
 ~~~mermaid
 sequenceDiagram
@@ -730,78 +730,78 @@ sequenceDiagram
     participant D as Database
     C->>G: POST /orders + Idempotency-Key K
     G->>S: Forward
-    S->>D: Tạo đơn + COMMIT
-    D-->>S: Commit thành công
-    Note over G: Gateway chờ upstream quá hạn
+    S->>D: Create order + COMMIT
+    D-->>S: Commit succeeded
+    Note over G: Gateway times out waiting for upstream
     G-->>C: 504 Gateway Timeout
-    C->>G: Retry cùng K/payload theo hợp đồng
+    C->>G: Retry with same K/payload per contract
     G->>S: Idempotency lookup
-    S-->>G: Kết quả của ý định ban đầu
-    G-->>C: Trạng thái đã đối soát
+    S-->>G: Result of original intent
+    G-->>C: Reconciled status
 ~~~
 
-Với client, `504` trông như thất bại. Nhưng DB có thể đã commit. Đặc tả khai báo `Idempotency-Key: string`, `504` hoặc `409` **không tự mô tả đầy đủ quy tắc**.
+To the client, `504` looks like a failure. Yet the DB may have already committed. Declaring `Idempotency-Key: string`, `504`, or `409` in the spec **does not fully describe the rules**.
 
-Tài liệu phải trả lời:
+Documentation must answer:
 
-- **Định danh ý định:** key được đặt theo request, resource, principal, tenant hay operation?
-- **Same key + same payload:** provider trả response cũ, resource ID hay trạng thái xử lý?
-- **Same key + different payload:** mã lỗi và cách sửa.
-- **TTL:** kết quả idempotency được giữ bao lâu?
-- **Concurrent requests:** hai POST cùng key tới đồng thời được xử lý thế nào?
-- **Downstream side effects:** xử lý payment/inventory có cùng cơ chế chống trùng không?
-- **Unknown outcome:** client tra trạng thái ở endpoint nào khi không có response?
-- **Retry budget:** retry bao nhiêu lần, cách tính deadline và backoff ra sao?
-- **Phân loại:** GET đọc có thể retry khác với POST có tác động nghiệp vụ.
+- **Intent identification:** is the key scoped by request, resource, principal, tenant, or operation?
+- **Same key + same payload:** does the provider return the old response, resource ID, or processing status?
+- **Same key + different payload:** error code and remediation.
+- **TTL:** how long are idempotency results retained?
+- **Concurrent requests:** how are two simultaneous POSTs with the same key handled?
+- **Downstream side effects:** do payment/inventory operations share duplicate protection?
+- **Unknown outcome:** which endpoint should the client query when no response arrives?
+- **Retry budget:** how many retries, how are deadlines and backoff calculated?
+- **Classification:** read GETs retry differently from side-effecting POSTs.
 
-### Đặc tả và hướng dẫn cùng chia trách nhiệm
+### Specification and Guide Share Responsibility
 
 | Machine-readable | Human-readable |
 | --- | --- |
-| `Idempotency-Key` là header bắt buộc, kiểu string | Khi nào tạo mới, khi nào dùng lại |
-| `409` có error response schema | Vì sao key conflict và cách đối soát |
-| `504` có thể xảy ra ở gateway | Vì sao timeout không bảo đảm rollback |
-| Response chứa `id`/`Location` | Workflow tra trạng thái và xác minh đơn |
-| `Retry-After` nếu được định nghĩa trong response | Tôn trọng rate limit, jitter và total deadline |
+| `Idempotency-Key` is a required header of type string | When to generate a new key vs reuse |
+| `409` has an error response schema | Why key conflicts happen and how to reconcile |
+| `504` may occur at the gateway | Why timeout does not guarantee rollback |
+| Response includes `id`/`Location` | Workflow to query status and verify the order |
+| `Retry-After` if defined in the response | Respecting rate limits, jitter, and total deadline |
 
-**Nếu provider chỉ đưa một file OpenAPI, consumer phải tự suy đoán các quy tắc này** — điều không phù hợp một API tích hợp có side effect.
+**If the provider only supplies an OpenAPI file, consumers have to guess these rules**—unacceptable for an integration API with side effects.
 
-## 15. Tài liệu workflow: kết nối operation thành hành trình nghiệp vụ
+## 15. Workflow Documentation: Connecting Operations into a Business Journey
 
-Một endpoint đơn lẻ có thể hợp lệ nhưng bị sử dụng sai thứ tự.
+An individual endpoint can be valid yet invoked in the wrong order.
 
-Ví dụ quy trình tạo và xác nhận đơn:
+Example workflow for creating and confirming an order:
 
 ~~~mermaid
 flowchart TD
-    A["Lấy credential + scope"] --> B["POST /orders"]
-    B --> C{"Response đã xác minh?"}
-    C -->|"Có"| D["GET /orders/{id}"]
-    C -->|"Không/timeout"| E["Idempotency lookup / reconcile"]
+    A["Obtain credential + scope"] --> B["POST /orders"]
+    B --> C{"Response verified?"}
+    C -->|"Yes"| D["GET /orders/{id}"]
+    C -->|"No/timeout"| E["Idempotency lookup / reconcile"]
     E --> D
-    D --> F{"Order ở trạng thái nào?"}
-    F -->|"pending"| G["POST confirmations theo quyền"]
-    F -->|"confirmed"| H["Không xác nhận lại"]
-    F -->|"cancelled"| I["Xử lý trạng thái cuối"]
-    G --> J["Theo dõi kết quả nghiệp vụ"]
+    D --> F{"Which status is the order in?"}
+    F -->|"pending"| G["POST confirmations per permissions"]
+    F -->|"confirmed"| H["Do not confirm again"]
+    F -->|"cancelled"| I["Handle terminal state"]
+    G --> J["Monitor business outcome"]
 ~~~
 
-Đặc tả cho công cụ biết mỗi endpoint nhận/gửi gì. Hướng dẫn cho người đọc biết:
+The specification tells tools what each endpoint accepts and returns. Guides tell readers:
 
-- Thứ tự và điều kiện gọi.
-- Khi nào nên dừng.
-- Tác vụ nào có thể lặp.
-- Lỗi/trạng thái nào yêu cầu manual review.
-- Quyền nào cần cho từng bước.
-- Có cần transaction/saga/compensation hay không.
+- Calling order and preconditions.
+- When to stop.
+- Which operations can be repeated.
+- Which errors or states require manual review.
+- Which permissions are needed at each step.
+- Whether transactions, sagas, or compensation are needed.
 
-### Tránh viết hướng dẫn chỉ là bản sao reference
+### Avoid Writing Guides That Merely Copy the Reference
 
-Một trang “Hướng dẫn tạo đơn” chỉ chép bảng request parameters và response schema không thực sự hướng dẫn. Nó nên có **mục tiêu, tiền điều kiện, các bước, kết quả mong đợi, tình huống lệch và hành động tiếp**.
+An "Order Creation Guide" that just copies request parameter tables and response schemas does not actually guide anyone. It should include **goal, prerequisites, steps, expected results, deviation scenarios, and next actions**.
 
-## 16. Tác vụ bất đồng bộ cần cả job schema và hướng dẫn vòng đời
+## 16. Asynchronous Tasks Need Both Job Schemas and Lifecycle Guides
 
-Một API xuất báo cáo có thể:
+A report export API might expose:
 
 ~~~text
 POST /v1/export-jobs
@@ -809,18 +809,18 @@ GET  /v1/export-jobs/{jobId}
 GET  /v1/export-jobs/{jobId}/result
 ~~~
 
-Đặc tả mô tả request, `202 Accepted`, job representation và file result. Nhưng tài liệu phải nói:
+The specification describes the request, `202 Accepted`, the job representation, and the file result. Documentation must also state:
 
-- `202` chỉ xác nhận **tiếp nhận công việc**, không phải đã hoàn tất.
-- Status nào là **non-terminal** và **terminal**.
-- Khi nào client nên poll, có minimum/suggested interval hay không.
-- Phải xử lý `429` và `503` thế nào khi poll.
-- **Client wait deadline**, **job completion deadline** và **result TTL** khác nhau.
-- `GET status 200` có thể có body `status=failed`: HTTP read thành công không đồng nghĩa job thành công.
-- Khi job `succeeded`, kết quả đã chắc có thể tải chưa?
-- Cách xử lý signed URL, quyền truy cập và file hết hạn.
+- `202` only confirms **acceptance of the job**, not completion.
+- Which statuses are **non-terminal** vs **terminal**.
+- When the client should poll, and whether there is a minimum or suggested interval.
+- How to handle `429` and `503` while polling.
+- **Client wait deadline**, **job completion deadline**, and **result TTL** are distinct.
+- `GET status 200` can return a body with `status=failed`: an HTTP read succeeding does not mean the job succeeded.
+- Once a job is `succeeded`, is the result guaranteed to be downloadable immediately?
+- How signed URLs, access permissions, and file expiration work.
 
-### Ví dụ trạng thái
+### Status Example
 
 ~~~http
 HTTP/1.1 200 OK
@@ -840,11 +840,11 @@ Content-Type: application/json
 }
 ~~~
 
-`polling.suggestedIntervalMs` là metadata **tùy ứng dụng**, không phải một field chuẩn của HTTP. Hướng dẫn cần giải thích đề xuất này có hiệu lực thế nào, đồng thời nêu trường hợp không có field hoặc nhận một trạng thái mới.
+`polling.suggestedIntervalMs` is **application-specific metadata**, not a standard HTTP field. Guides need to explain how this hint applies, as well as what to do if the field is absent or a new status is received.
 
-## 17. Webhook documentation: chỉ định dạng sự kiện là chưa đủ
+## 17. Webhook Documentation: Event Format Alone Is Not Enough
 
-Một event envelope:
+An event envelope:
 
 ~~~json
 {
@@ -856,26 +856,26 @@ Một event envelope:
 }
 ~~~
 
-Machine-readable event specification có thể mô tả field, kiểu và ví dụ. Human-oriented guide vẫn cần giải thích:
+A machine-readable event specification can describe fields, types, and examples. Human-oriented guides still must explain:
 
-1. Subscription được tạo và xác minh thế nào.
-2. Provider gửi `POST` tới callback với header signature nào.
-3. Cách tính và kiểm tra signature **trên raw body** theo thuật toán được công bố.
-4. Chữ ký/token được rotate thế nào.
-5. Acknowledgment `2xx` có nghĩa nhận bền vững hay đã xử lý nghiệp vụ.
-6. Retry window, backoff, `Retry-After`, DLQ và replay policy.
-7. Event có thể được giao lặp hoặc sai thứ tự không.
-8. Consumer dùng `eventId`/`resourceVersion` để tránh side effect lặp thế nào.
-9. Khi mất event quá retention thì query/reconcile ở API nào.
-10. Payload có PII và giới hạn lưu giữ như thế nào.
+1. How subscriptions are created and verified.
+2. Which signature headers the provider sends on callback `POST`s.
+3. How to compute and verify signatures **over the raw body** using the published algorithm.
+4. How signing keys/tokens are rotated.
+5. Whether a `2xx` acknowledgment means durable receipt or completed business processing.
+6. Retry windows, backoff, `Retry-After`, DLQ, and replay policies.
+7. Whether events can be delivered redundantly or out of order.
+8. How consumers use `eventId`/`resourceVersion` to avoid duplicate side effects.
+9. Which API to query/reconcile if events are lost past retention.
+10. Whether payloads contain PII and what retention limits apply.
 
-### Không dùng ví dụ webhook không có chữ ký như hướng dẫn production
+### Do Not Use Unsigned Webhook Examples as Production Guides
 
-Một request minh họa đơn giản có thể bỏ một số header để tập trung vào schema, nhưng quickstart production phải có **quy trình xác minh thật**. Hãy phân biệt “payload example” với “secure delivery walkthrough”.
+A minimal illustrative request may omit some headers to focus on the schema, but a production quickstart must include **the real verification flow**. Distinguish a "payload example" from a "secure delivery walkthrough."
 
-## 18. Tài liệu truy vấn collection cần diễn giải pagination
+## 18. Collection Query Docs Must Explain Pagination
 
-Đặc tả có thể khai:
+A specification can declare:
 
 ~~~yaml
 parameters:
@@ -891,21 +891,21 @@ parameters:
       type: string
 ~~~
 
-Nhưng consumer còn cần biết:
+Yet consumers also need to know:
 
-- `limit` mặc định là gì?
-- Server có thể trả ít hơn `limit` dù còn dữ liệu không?
-- Cursor opaque có hết hạn không?
-- Cursor có gắn với sort/filter/tenant không?
-- Khi dữ liệu đang thêm/xóa, thứ tự và độ đầy đủ được bảo đảm mức nào?
-- Cần dừng khi `nextCursor=null` hay khi `hasMore=false`?
-- Một trang có thể trống nhưng vẫn có `hasMore=true` không?
-- Có thể gặp record lặp giữa các trang không?
-- Khi cần đồng bộ chính xác, có snapshot/change feed khác không?
+- What is the default `limit`?
+- Can the server return fewer items than `limit` even when more data remains?
+- Does the opaque cursor expire?
+- Is the cursor bound to sort, filter, or tenant?
+- When records are added or deleted concurrently, what level of ordering and completeness is guaranteed?
+- Should iteration stop when `nextCursor=null` or when `hasMore=false`?
+- Can a page be empty yet still have `hasMore=true`?
+- Can duplicate records appear across pages?
+- When exact synchronization is needed, is there a separate snapshot or change feed?
 
-Một hướng dẫn nên có ví dụ từ **trang đầu đến trang cuối**, không chỉ một dòng “dùng cursor để phân trang”.
+A guide should show examples from **the first page to the last page**, not just a single line saying "use cursor to paginate."
 
-### Ví dụ hai trang
+### Two-Page Example
 
 ~~~http
 HTTP/1.1 200 OK
@@ -921,11 +921,11 @@ Content-Type: application/json
 }
 ~~~
 
-Client gửi `cursor=opaque_page_2` ở lần tiếp theo và giữ cùng filter/sort/scope theo contract. Không coi giá trị cursor là số index để tự cộng; nó là continuation token do server định nghĩa.
+The client sends `cursor=opaque_page_2` next while keeping the same filter, sort, and scope per the contract. Do not treat the cursor value as an index to increment; it is a server-defined continuation token.
 
-## 19. Một tài liệu tham chiếu chính xác cần có ví dụ lỗi, không chỉ đường thành công
+## 19. Accurate Reference Docs Need Error Examples, Not Just Happy Paths
 
-Một request test có thể sai:
+A test request may be invalid:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -946,7 +946,7 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/validation-error",
-  "title": "Một hoặc nhiều trường không hợp lệ",
+  "title": "One or more fields are invalid",
   "status": 422,
   "errors": [
     {
@@ -957,72 +957,72 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`errors` là extension ví dụ, không phải field bắt buộc của Problem Details. Công cụ có thể biết schema chứa `minimum: 1`, nhưng guide nên giải thích:
+`errors` is an illustrative extension, not a mandatory field of Problem Details. Tools can tell the schema specifies `minimum: 1`, but the guide should explain:
 
-- `pointer` trỏ theo cú pháp gì; client map ra form field nào?
-- Mã `MUST_BE_POSITIVE` có ổn định để xử lý bằng máy không?
-- Người dùng nên sửa input hay service đang lỗi?
-- Có được retry nguyên body không?
-- Response lỗi có che được dữ liệu nhạy cảm không?
+- Which syntax `pointer` uses; how clients map it to form fields?
+- Is `MUST_BE_POSITIVE` stable for machine handling?
+- Should the user fix input or is the service failing?
+- Can the exact same body be retried?
+- Do error responses redact sensitive data?
 
-### “Copy–paste để gọi được” cần có giới hạn
+### "Copy-Paste to Run" Has Limits
 
-Không nên chỉ cung cấp ví dụ thành công với giá trị lý tưởng; hãy thêm các trường hợp phổ biến như missing credential, invalid scope, conflict, rate limit và timeout. Nhưng cũng không nhồi tất cả vào quickstart đầu tiên: liên kết tới error guide theo nhu cầu.
+Do not only provide successful examples with ideal values; add common cases like missing credentials, invalid scopes, conflicts, rate limits, and timeouts. At the same time, do not cram everything into the initial quickstart: link out to the error guide as needed.
 
-## 20. Nhiều nhóm người đọc cần nhiều con đường, không phải nhiều nguồn dữ liệu mâu thuẫn
+## 20. Multiple Reader Audiences Need Multiple Paths, Not Conflicting Data Sources
 
-Người dùng tài liệu có thể gồm:
+Documentation readers may include:
 
-| Vai trò | Họ cần xem trước | Họ đi sâu vào |
+| Role | What they look for first | What they dive into |
 | --- | --- | --- |
-| Developer mới tích hợp | Quickstart và sandbox | Endpoint, request, response |
-| SDK developer | OpenAPI/schema, version compatibility | Error mapping, pagination, auth |
-| Architect | Workflow, async/webhook models | Reliability, idempotency, boundaries |
+| New integrator developer | Quickstart and sandbox | Endpoints, requests, responses |
+| SDK developer | OpenAPI/schemas, version compatibility | Error mapping, pagination, auth |
+| Architect | Workflows, async/webhook models | Reliability, idempotency, boundaries |
 | QA automation | Contract/API reference | Example fixtures, negative tests |
 | Security reviewer | Auth, scopes, data classification | Object-level auth, token/secret handling |
-| SRE/operator | Errors, quotas, latency | Retry/timeout, tracing, incident runbooks |
+| SRE/operator | Errors, quotas, latency | Retries/timeouts, tracing, incident runbooks |
 | Business partner | Use cases, integration prerequisites | SLAs, migration, support process |
 
-Không cần viết bảy bộ schema độc lập. Thay vào đó, **một nguồn hợp đồng có cấu trúc**, các guide được biên tập theo mục tiêu và những liên kết đúng chỗ thường giảm maintenance hơn.
+You do not need seven independent sets of schemas. Instead, **one structured contract source**, goal-oriented guides, and well-placed links reduce maintenance overhead.
 
-### Thông điệp cần nhất quán
+### Consistent Messaging
 
-Nếu OpenAPI nói `quantity.minimum=1`, quickstart không được gửi `quantity=0` như ví dụ thành công. Nếu guide nói client nên retry POST với key cũ, schema phải khai header phù hợp; backend phải thật sự thực thi rule ấy.
-## 21. Design-first: mô tả hợp đồng trước khi viết handler
+If OpenAPI states `quantity.minimum=1`, the quickstart must not send `quantity=0` as a success example. If a guide tells clients to retry POST with the old key, the schema must declare the corresponding header, and the backend must genuinely enforce that rule.
+## 21. Design-First: Describing the Contract Before Writing Handlers
 
-**Design-first** là cách nhóm xác định và review hợp đồng API trước khi triển khai backend.
+**Design-first** is the practice where a team defines and reviews the API contract before implementing the backend.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu tích hợp"] --> B["Thiết kế tài nguyên và workflow"]
-    B --> C["OpenAPI + example + guide draft"]
-    C --> D["Review với consumer / security / SRE"]
-    D --> E["Mock hoặc prototype"]
+    A["Integration requirements"] --> B["Design resources and workflows"]
+    B --> C["OpenAPI + examples + draft guides"]
+    C --> D["Review with consumers / security / SRE"]
+    D --> E["Mock or prototype"]
     E --> F["Implement server + SDK"]
     F --> G["Contract tests + E2E tests"]
-    G --> H["Publish cùng release"]
+    G --> H["Publish with release"]
 ~~~
 
-### Lợi ích
+### Benefits
 
-- Frontend, backend và đối tác có thể thống nhất interface trước khi code cố định.
-- Có thể phát hiện request thiếu field, URI khó dùng và lỗi không rõ.
-- SDK/mock và test có thể bắt đầu từ contract dự thảo.
-- Security reviewer đánh giá auth/scope và dữ liệu nhạy cảm sớm.
-- Breaking changes được nhận diện trước khi có nhiều consumer.
+- Frontend, backend, and partners align on interfaces before code hardens.
+- Missing request fields, awkward URIs, and unclear errors are caught early.
+- SDKs/mocks and tests can start from the draft contract.
+- Security reviewers evaluate auth/scopes and sensitive data early.
+- Breaking changes are identified before many consumers depend on them.
 
-### Giới hạn
+### Limitations
 
-- Spec được duyệt vẫn có thể khó triển khai với SLO/transaction thật.
-- Ví dụ giả có thể bỏ qua lỗi và trạng thái biên.
-- Nếu code không tuân theo spec, design-first tạo cảm giác an toàn giả.
-- Review chỉ nhìn schema không thể hiểu hết nghiệp vụ.
+- An approved spec can still be hard to implement under real SLOs or transactions.
+- Mock examples can overlook errors and boundary states.
+- If code diverges from the spec, design-first creates a false sense of security.
+- Reviewing schemas alone cannot capture the entire business domain.
 
-**Design-first không chỉ là viết YAML trước.** Phải gắn tài liệu với implementation, contract tests và guide.
+**Design-first is not just writing YAML first.** Documentation must be tied to implementation, contract tests, and guides.
 
-## 22. Code-first: trích đặc tả từ code và annotation
+## 22. Code-First: Extracting Specifications from Code and Annotations
 
-**Code-first** lấy route/controller/DTO/framework annotations để sinh ra OpenAPI:
+**Code-first** extracts routes, controllers, DTOs, and framework annotations to generate OpenAPI:
 
 ~~~text
 Controller + DTO + annotations
@@ -1032,57 +1032,57 @@ OpenAPI generator
 API reference / client generation / checks
 ~~~
 
-### Điểm mạnh
+### Strengths
 
-- Giảm việc nhập lại kiểu dữ liệu và tên field bằng tay.
-- Dễ sinh spec liên tục trong build/CI.
-- Nếu generator được cấu hình đúng, spec có thể phản ánh nhiều chi tiết thực của code.
-- Hữu ích khi chuẩn hóa một API đã tồn tại.
+- Reduces manual re-entry of data types and field names.
+- Easy to regenerate specs continuously in builds and CI.
+- When configured properly, the spec can reflect many real code details.
+- Useful for standardizing an existing API.
 
-### Những điều generator có thể không biết
+### What Generators Often Do Not Know
 
-- `totalAmountMinor` là đơn vị nhỏ của loại currency nào.
-- Khi dùng lại `Idempotency-Key` nào thì bị `409`.
-- Vì sao `504` không chứng minh đơn chưa commit.
-- Bảo đảm quyền theo tenant và object ở tầng nghiệp vụ.
-- Retry window và thứ tự webhook events.
-- Job deadline, result TTL và cách đối soát.
-- SLO, rate limit và gateway-generated responses.
-- Lý do nên gọi endpoint A trước endpoint B.
+- Which currency unit `totalAmountMinor` uses.
+- Which reuse of `Idempotency-Key` triggers `409`.
+- Why `504` does not prove the order failed to commit.
+- Tenant- and object-level authorization guarantees at the business layer.
+- Retry windows and webhook event ordering.
+- Job deadlines, result TTLs, and reconciliation paths.
+- SLOs, rate limits, and gateway-generated responses.
+- Why endpoint A should be called before endpoint B.
 
-Generator cũng có thể bỏ sót middleware hoặc ghi `nullable/required` không khớp runtime. Vì vậy **code-first không tự sinh ra tài liệu tích hợp hoàn chỉnh**.
+Generators can also miss middleware or emit `nullable/required` attributes that do not match runtime behavior. Therefore, **code-first does not automatically produce complete integration documentation**.
 
-## 23. Mô hình lai và câu hỏi “nguồn sự thật nằm ở đâu?”
+## 23. Hybrid Models and the Question "Where Is the Source of Truth?"
 
-Một nhóm có thể:
+A team might:
 
-- Thiết kế contract chính bằng OpenAPI trước.
-- Sinh server interfaces hoặc client types từ một phần contract.
-- Trích runtime annotations để so sánh với spec đã duyệt.
-- Viết quy trình nghiệp vụ bằng guide riêng.
-- Validate ví dụ và kiểm thử behavior trên sandbox.
-- Cùng version control spec, SDK và guide theo một release.
+- Design the primary contract in OpenAPI first.
+- Generate server interfaces or client types from parts of the contract.
+- Extract runtime annotations to compare against the approved spec.
+- Write business workflows in separate guides.
+- Validate examples and test behavior in a sandbox.
+- Version-control the spec, SDK, and guides together for each release.
 
-Câu hỏi quan trọng không phải ai viết YAML trước, mà là:
+The key question is not who writes YAML first, but:
 
-> **Ai có quyền quyết định tên/kiểu field, ai quyết định semantics, và điều gì cảnh báo khi code–spec–docs khác nhau?**
+> **Who has authority over field names and types, who decides semantics, and what raises an alert when code, spec, and docs diverge?**
 
-| Thành phần | Nguồn quản trị cần xác định | Cách xác minh |
+| Component | Governance source to define | Verification method |
 | --- | --- | --- |
 | Path/method/parameters | Approved API contract | Route tests + OpenAPI diff |
 | Types, required, nullability | Approved schema | Request/response conformance |
-| State transition | Business contract | Scenario + invariant tests |
-| Authentication/scope | Security policy + spec | Authn/authz tests |
+| State transitions | Business contract | Scenario + invariant tests |
+| Authentication/scopes | Security policy + spec | Authn/authz tests |
 | Gateway limits | Edge config + docs policy | End-to-end probes |
 | Client SDK behavior | SDK release + contract | Compatibility tests |
 | Onboarding workflow | Curated guide | Quickstart sandbox test |
 | Migration/version | Release policy | Consumer coverage + notices |
 
-Không nên có hai nơi cùng tùy ý chỉnh `required` hay định nghĩa lại HTTP status rồi mong các bên tự đồng bộ.
+Never allow two places to independently modify `required` or redefine HTTP statuses and hope everyone stays in sync.
 
-## 24. Tài liệu phải được quản lý phiên bản và truy vết
+## 24. Documentation Must Be Versioned and Traceable
 
-Một workflow phát hành:
+A release workflow:
 
 ~~~text
 Contract revision
@@ -1092,19 +1092,19 @@ Contract revision
   ↔ human guides / changelog revision
 ~~~
 
-Không bắt buộc tất cả cùng một repo, nhưng **phải truy vết được** một bản API đang phát hành ứng với những đặc tả, SDK và hướng dẫn nào.
+Everything does not have to live in one repository, but **it must be traceable** which specifications, SDKs, and guides correspond to a released API version.
 
-Một pull request thay đổi API nên giải thích:
+A pull request changing an API should explain:
 
-- Schema/operation nào thay đổi?
-- Consumer/version nào bị ảnh hưởng?
-- Hành vi cũ khi field vắng mặt còn giữ không?
-- Lỗi, auth, rate limit hoặc performance có đổi không?
-- Đã cập nhật examples, quickstart và migration guide chưa?
-- Backend, gateway, event consumers, SDK và docs được rollout theo thứ tự nào?
-- Có thể rollback an toàn không, kể cả dữ liệu đã tạo?
+- Which schemas or operations changed?
+- Which consumers or versions are impacted?
+- Is old behavior preserved when fields are omitted?
+- Did errors, auth, rate limits, or performance change?
+- Were examples, quickstarts, and migration guides updated?
+- In what order are backend, gateway, event consumers, SDK, and docs rolled out?
+- Can changes be rolled back safely, including newly created data?
 
-### Phân biệt version của specification format với API contract
+### Distinguishing Specification Format Version from API Contract Version
 
 ~~~yaml
 openapi: 3.1.0
@@ -1112,17 +1112,17 @@ info:
   version: 1.2.0
 ~~~
 
-`openapi` là phiên bản định dạng mà tooling phải hiểu; `info.version` là phiên bản tài liệu/hợp đồng do provider công bố. Nó không mặc nhiên trùng với URL `/v1`, tên package SDK hay build number backend.
+`openapi` is the format version tooling must parse; `info.version` is the documentation/contract version published by the provider. It does not inherently match the URL `/v1`, SDK package name, or backend build number.
 
-## 25. Tự động kiểm tra trong CI: nhiều lớp bổ sung nhau
+## 25. Automated CI Checks: Complementary Layers
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Pull request: spec/docs/code"] --> B["Parse và validate OpenAPI"]
-    B --> C["Lint conventions và completeness"]
-    C --> D["Compare với contract phát hành"]
+    A["Pull request: spec/docs/code"] --> B["Parse and validate OpenAPI"]
+    B --> C["Lint conventions and completeness"]
+    C --> D["Compare against published contract"]
     D --> E["Validate JSON/HTTP examples"]
     E --> F["Generate preview reference + SDK smoke build"]
     F --> G["Provider contract tests"]
@@ -1131,28 +1131,28 @@ flowchart TD
     I --> J["Review + publish"]
 ~~~
 
-| Kiểm tra | Giúp phát hiện | Không tự chứng minh |
+| Check | Helps detect | Does not prove on its own |
 | --- | --- | --- |
-| Parser/validator | Cú pháp và cấu trúc OpenAPI | Hành vi backend đúng |
-| Linter | Thiếu operationId, mô tả, security metadata | Business semantics đúng |
-| Contract diff | Rủi ro field/route/status thay đổi | Mọi client cũ hoạt động |
-| Example validation | Payload mẫu khớp schema | Example chạy được với account thật |
-| Mock | Client dùng đúng cấu trúc cơ bản | Auth, persistence và side effects |
-| Provider test | Phần runtime được kiểm thử khớp contract | Tất cả workflow phức tạp đúng |
-| Consumer test | Nhu cầu của consumer tham gia vẫn được đáp ứng | Những consumer chưa được biết |
-| E2E sandbox | Các bước cơ bản gọi được | Production SLO luôn đạt |
-| Link/style check | Link, anchor, formatting hỏng | Nội dung không mâu thuẫn |
+| Parser/validator | OpenAPI syntax and structure | Correct backend behavior |
+| Linter | Missing `operationId`, descriptions, security metadata | Correct business semantics |
+| Contract diff | Risks of changed fields/routes/statuses | That all old clients still work |
+| Example validation | Sample payloads match schema | That examples work with real accounts |
+| Mock | Client uses basic structure properly | Auth, persistence, and side effects |
+| Provider test | Tested runtime parts match contract | All complex workflows are correct |
+| Consumer test | Participating consumers' needs remain met | Unknown consumers are unaffected |
+| E2E sandbox | Basic steps are callable | Production SLOs always hold |
+| Link/style check | Broken links, anchors, formatting | Content is free of contradictions |
 
-Tự động hóa phát hiện lỗi **có thể định nghĩa và đo được**, còn review chuyên môn cần kiểm tra ngữ nghĩa và việc sử dụng đúng.
+Automation catches errors that **can be defined and measured**, while expert review checks semantics and proper usage.
 
-### Lint không giống validation
+### Linting Is Not Validation
 
-Spec có thể hợp lệ với một operation tên `doStuff` và mô tả `200 OK`, nhưng API reference rất kém hữu ích. Linter tổ chức có thể yêu cầu operationId duy nhất, field descriptions, security metadata, errors, examples và naming thống nhất.
+A spec can be valid with an operation named `doStuff` and a description of `200 OK`, yet produce poor reference docs. Organizational linters can enforce unique `operationId`s, field descriptions, security metadata, errors, examples, and consistent naming.
 
-Tuy nhiên không nên ép “mọi POST đều có Idempotency-Key” hoặc “mọi operation đều trả 201” bằng quy tắc cứng: chuẩn review phải phù hợp **semantics của từng operation**.
-## 26. Kiểm thử contract: runtime thực có tuân thủ đặc tả?
+However, do not enforce rigid rules like "every POST has an Idempotency-Key" or "every operation returns 201": review rules must match **each operation's semantics**.
+## 26. Contract Testing: Does the Live Runtime Obey the Specification?
 
-Spec khai:
+The spec declares:
 
 ~~~yaml
 quantity:
@@ -1160,22 +1160,22 @@ quantity:
   minimum: 1
 ~~~
 
-Nhưng server có thể nhận `quantity=0` và tạo đơn như bình thường. Một provider contract test sẽ phát hiện sự lệch này nếu nó thực sự gọi handler/backend ở một môi trường kiểm thử phù hợp.
+Yet the server might accept `quantity=0` and create an order normally. A provider contract test catches this discrepancy if it invokes the real handler/backend in a proper test environment.
 
-Các lớp test có thể gồm:
+Test layers can include:
 
-1. **Request validation:** required, type, enum, length, media type.
-2. **Response conformance:** status, headers, body theo schema.
-3. **Authentication:** yêu cầu credential phù hợp, phân biệt `401`/`403`.
-4. **Object authorization:** không thể đọc/ghi tài nguyên tenant khác.
-5. **Errors:** `Problem Details` hoặc schema lỗi ổn định, không rò secret.
-6. **Idempotency:** cùng ý định POST không tạo hai resource.
-7. **Caching:** ETag/`304`, `Cache-Control`, `Vary` theo contract.
-8. **Async:** `202`, status resource và terminal outcomes.
-9. **Quota/limits:** `429`, payload size, page size, timeout.
-10. **Version:** client cũ vẫn hoạt động trong phạm vi hỗ trợ.
+1. **Request validation:** required fields, types, enums, lengths, media types.
+2. **Response conformance:** status, headers, body against schema.
+3. **Authentication:** enforces proper credentials, distinguishes `401`/`403`.
+4. **Object authorization:** prevents reading/writing another tenant's resources.
+5. **Errors:** `Problem Details` or stable error schemas, no leaked secrets.
+6. **Idempotency:** same POST intent does not create two resources.
+7. **Caching:** ETag/`304`, `Cache-Control`, `Vary` per contract.
+8. **Async:** `202`, status resource, and terminal outcomes.
+9. **Quotas/limits:** `429`, payload size, page size, timeouts.
+10. **Versioning:** old clients keep working within the supported window.
 
-### Mã giả kiểm thử endpoint
+### Endpoint Testing Pseudocode
 
 ~~~python
 def test_create_order_contract(api):
@@ -1192,40 +1192,40 @@ def test_create_order_contract(api):
 
     repeated = api.post("/v1/orders", json=data, headers=headers)
 
-    # Hợp đồng cụ thể phải nói response của lần lặp có status nào.
+    # The specific contract must state which status the repeat response returns.
     assert repeated.json()["id"] == first.json()["id"]
 ~~~
 
-Ví dụ giả định `api` là test client fixture, không thể chạy độc lập như mã production. Không tự giả định replay luôn trả `201` hoặc mọi provider đều giữ nguyên response bytes.
+The example assumes `api` is a test client fixture and cannot run standalone as production code. Do not assume replays always return `201` or that every provider returns identical response bytes.
 
-### Test schema chưa kiểm tra hết business invariant
+### Schema Tests Do Not Cover All Business Invariants
 
-API có thể trả body hợp lệ nhưng tạo hai đơn khi timeout/retry; hoặc không thực hiện đúng số lượng tồn kho. Cần kiểm thử nghiệp vụ và state, không chỉ assert JSON đúng kiểu.
+An API can return a valid body yet create two orders on timeout/retry, or fail to deduct inventory properly. Business and state tests are required—not just JSON type assertions.
 
-## 27. Consumer-driven tests phát hiện điều mà spec diff có thể bỏ sót
+## 27. Consumer-Driven Tests Catch What Spec Diffs Miss
 
-Một API có nhiều consumer:
+An API serves diverse consumers:
 
-| Consumer | Phụ thuộc thực tế |
+| Consumer | Practical dependency |
 | --- | --- |
-| Mobile SDK cũ | JSON deserializer strict |
-| ERP adapter | Chỉ forward field đã biết |
-| Admin app | Chuyển trạng thái theo enum đóng |
-| Webhook receiver | Unknown event type bị reject |
-| Data pipeline | Tự động lưu mọi field trả về |
-| Partner batch | Sử dụng pagination/cursor trong nhiều giờ |
+| Legacy mobile SDK | Strict JSON deserializer |
+| ERP adapter | Only forwards known fields |
+| Admin app | Switches state using a closed enum |
+| Webhook receiver | Rejects unknown event types |
+| Data pipeline | Automatically stores every returned field |
+| Partner batch | Uses pagination/cursors over many hours |
 
-Provider thêm field `fulfillmentChannel` vào response. OpenAPI diff báo **optional property added**, nhưng một SDK cũ reject unknown properties. **Consumer-driven contract tests** cần thử chính consumer hoặc phiên bản tương đương với payload mới.
+The provider adds `fulfillmentChannel` to a response. OpenAPI diff reports an **optional property added**, yet an old SDK rejects unknown properties. **Consumer-driven contract tests** exercise the actual consumer or an equivalent build against the new payload.
 
-Consumer tests không tự bảo đảm tất cả consumer ngoài hệ thống đã được bao phủ. Cần inventory đối tác/SDK, chính sách hỗ trợ và migration khi phát hiện những phụ thuộc thực.
+Consumer tests do not cover unknown external consumers. Maintain partner/SDK inventories, support policies, and migration paths when real dependencies are discovered.
 
-### Một ngộ nhận cần tránh
+### A Misconception to Avoid
 
-Có một test của consumer không có nghĩa provider phải giữ mọi phụ thuộc ngoài hợp đồng mãi mãi. Test phát hiện tương tác thực; nhóm kỹ thuật quyết định **có cam kết hỗ trợ hay cần thông báo deprecation/version**.
+Having a consumer test does not mean the provider must preserve every out-of-contract quirk forever. Tests reveal real interactions; engineering decides **whether to commit to supporting it or announce deprecation/versioning**.
 
-## 28. Sinh SDK từ đặc tả: tiết kiệm công sức nhưng không tự đủ chức năng
+## 28. Generating SDKs from Specifications: Effort-Saving, Not Self-Sufficient
 
-Một công cụ có thể sinh:
+A tool can generate:
 
 ~~~text
 OrdersApi.createOrder(...)
@@ -1235,202 +1235,202 @@ Order
 Problem
 ~~~
 
-Tùy ngôn ngữ, config và generator version, còn các câu hỏi:
+Depending on the language, configuration, and generator version, open questions remain:
 
-- `operationId` có tạo tên method dễ hiểu không?
-- Unknown enum/field xử lý thế nào?
-- Optional/nullable được biểu diễn đúng không?
-- Auth token cấp, refresh, rotate và lưu ở đâu?
-- Lỗi transport khác HTTP error thế nào?
-- Có tổng deadline và per-attempt timeout không?
-- Có tự retry nhầm POST có side effect không?
-- `Retry-After` được xử lý thế nào?
-- Pagination có iterator đúng quy tắc cursor không?
-- Streaming có tải toàn body vào RAM không?
-- SDK có thể chạy với server phiên bản trước trong rolling deploy không?
-- Logs có lộ token/signed URL không?
+- Does `operationId` yield clear method names?
+- How are unknown enums/fields handled?
+- Are optional and nullable represented properly?
+- Where are auth tokens issued, refreshed, rotated, and stored?
+- How do transport errors differ from HTTP errors?
+- Are total deadlines and per-attempt timeouts enforced?
+- Will it accidentally auto-retry side-effecting POSTs?
+- How is `Retry-After` handled?
+- Does pagination iterate cleanly following cursor rules?
+- Does streaming buffer the entire body into RAM?
+- Can the SDK work with the previous server version during rolling deploys?
+- Could logs leak tokens or signed URLs?
 
-**SDK sinh tự động không thay thế lớp reliability và security của client thực tế.** Nó cần test riêng và tài liệu sử dụng phù hợp.
+**Auto-generated SDKs do not replace the reliability and security layers of a real client.** They need dedicated tests and usage documentation.
 
-### Hướng dẫn SDK nên ở cấp hành động
+### SDK Guides Should Be Action-Oriented
 
 ~~~text
-Khởi tạo client (base URL, credential)
+Initialize client (base URL, credential)
 → createOrder(payload, idempotency key)
-→ xử lý result hoặc unknown outcome
+→ handle result or unknown outcome
 → getOrder(id) / reconciliation
-→ xử lý errors, rate limits, deadlines
+→ handle errors, rate limits, deadlines
 ~~~
 
-Không nên chỉ cung cấp danh sách lớp generated code và gọi đó là quickstart.
+Do not merely publish a list of generated classes and call it a quickstart.
 
-## 29. Mock và sandbox hỗ trợ tích hợp, nhưng phải phân biệt rõ
+## 29. Mocks and Sandboxes Aid Integration, but Distinguish Them Clearly
 
-Từ spec, nhóm có thể dựng mock:
+From a spec, a team can stand up a mock:
 
 ~~~text
 POST /orders → 201 + fixture
 GET /orders/ord_517 → 200 + fixture
 ~~~
 
-Mock giúp xây UI, test serializer và khám phá contract trước khi backend sẵn sàng. Tuy nhiên:
+Mocks help build UIs, test serializers, and explore contracts before the backend is ready. However:
 
-- Mock có thể luôn trả thành công dù body sai.
-- Không bảo đảm transaction, idempotency hoặc rollback semantics.
-- Không mô phỏng `504` sau commit.
-- Không kiểm tra object-level authorization.
-- Không chứng minh rate limits hoặc latency.
-- Không chứa đủ job statuses, webhook retries, pagination races.
-- Dễ tạo cảm giác “SDK tích hợp đã xong” khi mới parse JSON.
+- Mocks may always return success even for invalid bodies.
+- They do not guarantee transactions, idempotency, or rollback semantics.
+- They do not simulate `504` after commit.
+- They do not enforce object-level authorization.
+- They do not prove rate limits or latency.
+- They lack realistic job statuses, webhook retries, and pagination races.
+- They create a false impression that "SDK integration is done" once JSON parses.
 
-Sandbox chạy backend giả lập hoặc môi trường tách biệt có thể thực tế hơn mock, nhưng cũng thường có giới hạn khác production.
+A sandbox running a simulated backend or isolated environment is more realistic than a mock, yet often differs from production in limits and behavior.
 
-### Tài liệu cần chỉ ra khác biệt có ý nghĩa
+### Documentation Must Point Out Meaningful Differences
 
-| Khía cạnh | Mock | Sandbox | Production |
+| Aspect | Mock | Sandbox | Production |
 | --- | --- | --- | --- |
-| Dữ liệu | Fixtures cố định | Dữ liệu thử nghiệm/giả | Dữ liệu thực theo quyền |
-| Authentication | Có thể mô phỏng | Token thử nghiệm | Chính sách thật |
-| Side effects | Thường không | Giới hạn hoặc mô phỏng | Tác động nghiệp vụ thật |
-| Thời gian/latency | Có thể giả lập | Có thể khác | Theo SLO/traffic thực |
-| Webhook/retry | Thường giản lược | Có thể khác | Hợp đồng đã công bố |
-| Quota | Có thể không có | Giới hạn thử nghiệm | Theo plan/tenant |
+| Data | Static fixtures | Test/synthetic data | Live authorized data |
+| Authentication | Possibly simulated | Test tokens | Real policies |
+| Side effects | Usually none | Limited or simulated | Real business impact |
+| Timing/latency | Simulated | May differ | Real SLO/traffic |
+| Webhooks/retries | Often simplified | May differ | Published contract |
+| Quotas | Possibly absent | Test limits | Per plan/tenant |
 
-Đừng dùng mock để chứng minh khả năng bảo mật hay độ tin cậy khi nó không triển khai các cơ chế đó.
+Do not use a mock to claim security or reliability readiness when it does not implement those controls.
 
-## 30. Ví dụ phải được xác minh, không chỉ trông hợp lý
+## 30. Examples Must Be Verified, Not Just Plausible-Looking
 
-Những ví dụ thường lỗi thời khi API phát triển:
+Examples frequently go stale as an API evolves:
 
-- Field đã đổi tên hoặc chuyển từ optional thành required.
-- Header mới được bắt buộc.
-- Base URL sandbox thay đổi.
-- Token flow hoặc scope đã được cập nhật.
-- Response status không còn đúng.
-- Enum mới không được fixtures hỗ trợ.
-- ID test data đã bị xóa.
-- Link tới operation bị đổi.
-- Ví dụ chứa ngày/timezone khiến kết quả lệch.
+- A field was renamed or changed from optional to required.
+- A new header became mandatory.
+- The sandbox base URL changed.
+- Token flows or scopes were updated.
+- Response statuses are no longer accurate.
+- New enum values are unsupported by fixtures.
+- Test data IDs were deleted.
+- Links to operations moved.
+- Date/timezone examples skew results.
 
-Quy trình duy trì ví dụ:
+Process for maintaining examples:
 
-1. Cất request/response fixtures trong version control theo contract.
-2. Validate JSON/YAML example theo schema.
-3. Chạy quickstart quan trọng trên sandbox/test environment.
-4. Không để token/secret thật trong lệnh được chia sẻ.
-5. Kiểm tra status/headers/body và ý nghĩa outcome.
-6. Hiển thị docs preview trong PR.
-7. Kiểm tra link, anchors, code formatting và version label.
-8. Khi đổi field, cập nhật các guide dùng nó trong cùng release.
+1. Store request/response fixtures under version control alongside the contract.
+2. Validate JSON/YAML examples against schemas.
+3. Run key quickstarts against the sandbox/test environment.
+4. Keep real tokens/secrets out of shared commands.
+5. Verify status/headers/body and outcome semantics.
+6. Render docs previews in PRs.
+7. Check links, anchors, code formatting, and version labels.
+8. When changing a field, update every guide that uses it in the same release.
 
-### Không chạy tác vụ nguy hiểm lên production để kiểm chứng docs
+### Do Not Run Destructive Production Operations to Verify Docs
 
-Ví dụ `POST /refunds` hoặc `DELETE /customers` nên được kiểm thử bằng sandbox/fixtures và kiểm soát chặt. Một quickstart không cần tạo thanh toán thật chỉ để “có phản hồi 201”.
+Examples like `POST /refunds` or `DELETE /customers` should be tested using sandboxes/fixtures under tight control. A quickstart does not need to issue real payments just to "get a 201 response."
 
-### Tránh ví dụ hợp lệ về schema nhưng mơ hồ về ngữ nghĩa
+### Avoid Schema-Valid Examples That Are Semantically Ambiguous
 
-`createdFrom=2026-11-01` và `createdTo=2026-11-27` cần nói rõ timezone, inclusive/exclusive boundaries và tác động của pagination, không chỉ rằng đó là hai chuỗi định dạng ngày.
+`createdFrom=2026-11-01` and `createdTo=2026-11-27` must clarify timezone, inclusive/exclusive boundaries, and pagination interactions, not just state that they are date-formatted strings.
 
-## 31. Documentation drift: khi các trang không còn phản ánh runtime
+## 31. Documentation Drift: When Pages No Longer Reflect Runtime
 
-**Documentation drift** xảy ra khi tài liệu thay đổi chậm hơn API thực hoặc nhiều nguồn tài liệu đi theo các lịch phát hành khác nhau.
+**Documentation drift** happens when docs lag behind the live API or when multiple doc sources follow separate release schedules.
 
-Ví dụ:
+Example:
 
 ~~~text
-OpenAPI: createOrder trả 201
-Backend: một nhánh trả 200
-Gateway: trả 504 khi upstream timeout
-Quickstart: chỉ nói nhận 201
-SDK: tự coi mọi non-201 là failure
+OpenAPI: createOrder returns 201
+Backend: one branch returns 200
+Gateway: returns 504 on upstream timeout
+Quickstart: only mentions receiving 201
+SDK: treats every non-201 as a failure
 ~~~
 
-Hậu quả: client có thể tự retry, tạo trùng dữ liệu hoặc báo lỗi sai dù server tạo đơn thành công.
+Result: clients may retry, duplicate data, or report false errors even though the server created the order.
 
-### Dấu hiệu drift thường gặp
+### Common Signs of Drift
 
-- Endpoint bị xóa nhưng portal vẫn hiển thị.
-- Spec ghi field required, backend chấp nhận vắng mặt.
-- Guide nói error code cũ đã bị đổi.
-- SDK mới được phát hành nhưng docs dùng constructor cũ.
-- Sandbox và production trả response không giống.
-- Footer trang ghi version khác URL thực tế.
-- Security scopes trong guide khác gateway config.
-- Changelog có breaking change nhưng migration guide chưa có.
+- Removed endpoints still appear on the portal.
+- Spec marks a field required, while the backend accepts it missing.
+- Guide cites an old error code that was renamed.
+- New SDK released, but docs still use the old constructor.
+- Sandbox and production return differing responses.
+- Page footer shows a different version than the live URL.
+- Security scopes in guides differ from gateway configuration.
+- Changelog lists a breaking change without a migration guide.
 
-### Cách phát hiện
+### How to Detect It
 
-- Generate API reference từ approved spec có revision rõ.
-- Compare runtime routes/response schemas với spec trong CI.
-- Chạy smoke tests với quickstart.
-- Check links và code samples.
-- Theo dõi support tickets liên quan đến docs.
-- Review doc trong cùng PR/release khi code thay đổi API.
-- Có owner cho từng nhóm trang và thời hạn kiểm tra định kỳ.
+- Generate API reference from an approved spec with a clear revision.
+- Compare runtime routes/response schemas against the spec in CI.
+- Run quickstart smoke tests.
+- Check links and code samples.
+- Track docs-related support tickets.
+- Review docs in the same PR/release as API code changes.
+- Assign owners to page groups and schedule periodic audits.
 
-**Drift không thể được xử lý chỉ bằng một nút “Regenerate docs”** nếu phần thiếu là business semantics, auth policy hoặc workflow guide đã cũ.
+**Drift cannot be fixed with a single "Regenerate docs" button** if the missing pieces are outdated business semantics, auth policies, or workflow guides.
 
-## 32. Phiên bản và migration guide: tài liệu cho thời gian chuyển tiếp
+## 32. Versioning and Migration Guides: Documentation for Transitions
 
-Khi API từ v1 sang v2, người tích hợp cần biết:
+When an API moves from v1 to v2, integrators need to know:
 
-- Khi nào version mới khả dụng?
-- Version cũ được hỗ trợ tới thời điểm nào?
-- Endpoint/field nào bị thay đổi hoặc deprecated?
-- Client phải đổi mã nguồn ra sao?
-- Có thay đổi không tương thích ở error/status hay không?
-- Sandbox nào hỗ trợ test trước?
-- Có cần nâng SDK, credential hoặc webhook subscription không?
-- Có thể chạy hai version song song trong một khoảng không?
-- Khi rollback, client/đơn đã tạo ở version mới có bị ảnh hưởng không?
+- When is the new version available?
+- Until when is the old version supported?
+- Which endpoints/fields changed or were deprecated?
+- How must client code change?
+- Are there incompatible changes in errors or statuses?
+- Which sandbox supports early testing?
+- Must SDKs, credentials, or webhook subscriptions be upgraded?
+- Can both versions run in parallel during a transition window?
+- On rollback, are clients or orders created on the new version affected?
 
-### Changelog, release notes và migration guide khác nhau
+### Changelog, Release Notes, and Migration Guides Differ
 
-| Artifact | Vai trò |
+| Artifact | Role |
 | --- | --- |
-| **Changelog** | Liệt kê thay đổi giữa các bản |
-| **Release notes** | Nêu tác động, thời điểm, điểm đáng chú ý |
-| **Migration guide** | Hướng dẫn cụ thể từ API/SDK cũ sang mới |
-| **Deprecation policy** | Cách thông báo và thời hạn hỗ trợ |
-| **Versioned reference** | Tra đúng field/endpoint của phiên bản đang dùng |
+| **Changelog** | Lists changes between releases |
+| **Release notes** | Highlights impact, timing, and key updates |
+| **Migration guide** | Concrete instructions from old API/SDK to new |
+| **Deprecation policy** | Notification process and support timelines |
+| **Versioned reference** | Exact fields/endpoints for the version in use |
 
-Một migration guide tốt có **before/after examples** và giải thích cách xử lý giá trị thiếu, trạng thái mới hoặc hành vi cũ khác.
+A good migration guide includes **before/after examples** and explains how to handle missing values, new statuses, or changed legacy behavior.
 
 ~~~text
 v1: GET /v1/orders/{id}
 v2: GET /v2/orders/{id}
 Migration:
-  - field orderTotal đổi thành totalAmountMinor
-  - amount chuyển sang đơn vị nhỏ (nếu đây là thay đổi thật)
-  - enum status có thêm value on_hold
-  - client phải có unknown-status fallback
+  - field orderTotal renamed to totalAmountMinor
+  - amount switched to minor units (if this is an actual change)
+  - status enum adds value on_hold
+  - client must implement an unknown-status fallback
 ~~~
 
-Ví dụ trên minh họa một **thay đổi breaking**, không nên đưa vào v1 mà không có chiến lược tương thích. Changelog một dòng “v2 released” không đủ để consumer migrate an toàn.
-## 33. Kiến trúc thông tin của một developer portal dễ dùng
+This illustrates a **breaking change** that must not be pushed into v1 without a compatibility strategy. A one-line changelog saying "v2 released" is insufficient for safe consumer migration.
+## 33. Information Architecture of a Usable Developer Portal
 
-Một portal có thể chứa rất nhiều nội dung mà vẫn khó tìm nếu không có cấu trúc phù hợp. Nên tổ chức theo **hành trình người đọc** và **khả năng tìm kiếm chính xác**.
+A portal can hold vast amounts of content yet remain hard to navigate without proper structure. Organize it around **reader journeys** and **exact lookup**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Developer Portal
 ├─ Overview
-│  ├─ API làm được gì / giới hạn nghiệp vụ
-│  ├─ Môi trường và điều kiện truy cập
-│  └─ Các mô hình tích hợp
+│  ├─ What the API does / business limits
+│  ├─ Environments and access prerequisites
+│  └─ Integration models
 ├─ Getting Started
-│  ├─ Đăng ký sandbox / cấp credential
-│  ├─ Tạo request đầu tiên
-│  └─ Kiểm tra kết quả
+│  ├─ Register sandbox / issue credentials
+│  ├─ Make your first request
+│  └─ Verify the result
 ├─ Guides
-│  ├─ Authentication và authorization
+│  ├─ Authentication and authorization
 │  ├─ Create → Confirm → Read order
 │  ├─ Pagination / filtering
 │  ├─ Errors, retries, idempotency
 │  ├─ Async jobs / webhooks
 │  └─ Security / limits / observability
-├─ API Reference (sinh từ approved spec)
+├─ API Reference (generated from approved spec)
 │  ├─ Orders
 │  ├─ Jobs
 │  └─ Events/Webhooks
@@ -1439,83 +1439,83 @@ Developer Portal
 └─ Troubleshooting, Status & Support
 ~~~
 
-Các đường dẫn trong portal nên trả lời hai kiểu tìm kiếm:
+Navigation should satisfy two search styles:
 
-- **Theo mục tiêu:** “Làm sao xuất báo cáo 100.000 đơn?” → guide workflow.
-- **Theo chi tiết:** “`quantity` có minimum bao nhiêu?” → API reference/schema.
+- **By goal:** "How do I export a report of 100,000 orders?" → workflow guide.
+- **By detail:** "What is the minimum for `quantity`?" → API reference/schema.
 
-### Một số nguyên tắc trình bày
+### Presentation Principles
 
-1. Quickstart không bắt người dùng đọc toàn bộ OpenAPI trước.
-2. Reference cho phép tìm theo `operationId`, path, HTTP method, field và error code.
-3. Mỗi guide liên kết tới operation/schema tương ứng trong reference.
-4. Trang version hiển thị rõ người đọc đang xem hợp đồng nào.
-5. Ví dụ được copy thuận tiện nhưng luôn dùng placeholder, không có secret thật.
-6. Lỗi có đường sang troubleshooting, retry và security guide.
-7. Câu trả lời “khi nào nên dùng endpoint này?” không bị giấu trong mô tả dài hàng trăm dòng.
-8. Trang cho partner biết environment, support channel và escalation phù hợp.
+1. Quickstarts should not force readers through the entire OpenAPI spec first.
+2. Reference docs should be searchable by `operationId`, path, HTTP method, field, and error code.
+3. Every guide links to the corresponding operations/schemas in the reference.
+4. Versioned pages clearly display which contract the reader is viewing.
+5. Examples are easy to copy, always use placeholders, and contain no real secrets.
+6. Error docs link to troubleshooting, retry, and security guides.
+7. Answers to "when should I use this endpoint?" are not buried inside hundred-line descriptions.
+8. Partner pages clearly list environments, support channels, and escalation paths.
 
-### Không trộn reference và guide thành một cuộn nội dung vô tận
+### Do Not Mix Reference and Guides into One Endless Scroll
 
-API reference nên có khu vực xem schema đầy đủ. Guide nên ngắn gọn theo mục tiêu và dẫn tới reference thay vì sao chép tất cả field. Khi cần nội dung chuyên sâu, chia bài riêng và liên kết qua lại.
+The API reference should have a dedicated space for full schemas. Guides should stay concise, goal-focused, and link to the reference rather than duplicating every field. For deep dives, split into dedicated articles and cross-link them.
 
-## 34. Mức chi tiết của tài liệu phải tương ứng rủi ro tích hợp
+## 34. Documentation Detail Should Match Integration Risk
 
-Không phải mọi operation cần hàng chục trang mô tả. Một GET chỉ đọc dữ liệu công khai có thể cần reference và ví dụ cơ bản. Một POST tạo thanh toán hoặc webhook nhiều tenant cần guide chi tiết hơn.
+Not every operation needs dozens of pages. A public read-only GET may only need a reference entry and a basic example. A POST that charges payments or a multi-tenant webhook needs far deeper guides.
 
-| Đặc điểm operation | Vì sao tăng nhu cầu tài liệu |
+| Operation characteristic | Why documentation needs increase |
 | --- | --- |
-| Có side effect không thể đảo dễ dàng | Phải mô tả retry, idempotency, unknown outcome |
-| Liên quan dữ liệu cá nhân/tài chính | Cần field-level auth, retention, audit |
-| Có workflow nhiều trạng thái | Cần state machine, terminal/error outcomes |
-| Có processing dài | Cần timeout, deadline, polling và job result TTL |
-| Giao tiếp với hệ thống ngoài | Cần consistency, ordering, delivery/replay semantics |
-| Có nhiều consumer/SDK versions | Cần compatibility, migration, fallback |
-| Có cache hoặc pagination | Cần semantics consistency và cursor rules |
-| Có SLA/quota nghiêm ngặt | Cần rate limit, backpressure và retry policy |
+| Irreversible side effects | Must document retries, idempotency, unknown outcomes |
+| Personal/financial data | Needs field-level auth, retention, auditing |
+| Multi-state workflows | Needs state machine, terminal/error outcomes |
+| Long processing times | Needs timeouts, deadlines, polling, job result TTLs |
+| External system interactions | Needs consistency, ordering, delivery/replay semantics |
+| Multiple consumer/SDK versions | Needs compatibility, migration, fallbacks |
+| Caching or pagination | Needs consistency semantics and cursor rules |
+| Strict SLAs/quotas | Needs rate limits, backpressure, retry policies |
 
-### Một trang hướng dẫn có thể khác một trang tham chiếu
+### A Guide Page Differs from a Reference Page
 
-Với `GET /v1/currencies`, reference có thể là đủ cho nội dung cơ bản. Với `POST /v1/payments`, dù schema ngắn, hướng dẫn **không được bỏ qua** side effects, reconciliation và giới hạn retry.
+For `GET /v1/currencies`, a reference page may cover the essentials. For `POST /v1/payments`, even with a short schema, the guide **must not omit** side effects, reconciliation, and retry bounds.
 
-Nguyên tắc: **ưu tiên tài liệu cho các quyết định mà consumer có thể làm sai gây hậu quả nghiêm trọng**.
+Principle: **prioritize documenting decisions where consumer mistakes cause severe consequences.**
 
-## 35. Bảo mật và quyền riêng tư trong tài liệu API
+## 35. Security and Privacy in API Documentation
 
-Một OpenAPI document có thể vô tình trở thành nguồn rò thông tin nếu được tự động xuất bản không có review:
+An OpenAPI document can accidentally leak sensitive details if auto-published without review:
 
-- Internal-only endpoints và hostnames trong `servers`.
-- Ví dụ chứa access token, refresh token hoặc API key thật.
-- Dữ liệu cá nhân thật trong sample payload.
-- Error descriptions lộ stack trace hoặc tên hạ tầng.
-- Operation nội bộ được gắn nhầm vào public tag.
-- Scope cao được gợi ý trong quickstart mà không cần thiết.
-- Signed URLs và webhook secrets trong logs hoặc ví dụ.
+- Internal-only endpoints and hostnames in `servers`.
+- Examples containing real access tokens, refresh tokens, or API keys.
+- Real personal data in sample payloads.
+- Error descriptions exposing stack traces or infrastructure names.
+- Internal operations mistakenly tagged under public tags.
+- Overly broad scopes recommended in quickstarts unnecessarily.
+- Signed URLs and webhook secrets in logs or examples.
 
-### Biện pháp trước khi xuất bản
+### Pre-Publication Safeguards
 
-1. Tách **public contract** và **internal-only contract** theo quyền, không chỉ ẩn bằng CSS.
-2. Dùng fictional test data, placeholder rõ và kiểm tra secret scanning.
-3. Review field/classification và phạm vi các example.
-4. Ghi đúng auth flow/scopes, không khuyến nghị token quyền tối đa.
-5. Mô tả TLS, webhook signing và secret rotation theo phương thức thực tế.
-6. Không đưa internal host/SQL/stack trace vào public Problem Details example.
-7. Dùng sandbox credential riêng; không để hướng dẫn đề nghị hard-code token.
-8. Khi generate SDK/docs, kiểm tra build artifacts có chứa secret không.
-9. Kiểm tra access control của developer portal hoặc private partner docs.
-10. Có quy trình cập nhật security guidance khi chính sách thay đổi.
+1. Separate **public contracts** from **internal-only contracts** via access control, not just CSS hiding.
+2. Use fictional test data, clear placeholders, and secret scanning.
+3. Review field classifications and example scope.
+4. Document exact auth flows/scopes; never recommend maximum-privilege tokens.
+5. Describe TLS, webhook signing, and secret rotation accurately as implemented.
+6. Never include internal hosts, SQL, or stack traces in public Problem Details examples.
+7. Use dedicated sandbox credentials; never suggest hardcoding tokens.
+8. When generating SDKs/docs, verify build artifacts contain no secrets.
+9. Audit access controls on developer portals or private partner docs.
+10. Maintain a process to update security guidance when policies change.
 
-### Một điểm thường bị bỏ quên: copy command và shell history
+### An Easily Overlooked Point: Copy Commands and Shell History
 
-Lệnh cURL ví dụ dùng `YOUR_ACCESS_TOKEN` giúp dễ hiểu. Trong tài liệu production nên hướng dẫn quản lý secret phù hợp môi trường, thay vì khuyến khích đưa credential thật vào URL, commit hoặc terminal history được đồng bộ. Các ví dụ dễ copy không được đánh đổi an toàn.
+Example cURL commands with `YOUR_ACCESS_TOKEN` aid understanding. Production docs should recommend environment-appropriate secret management rather than encouraging real credentials in URLs, commits, or synced terminal histories. Copyable examples must never compromise safety.
 
-## 36. Case study: đặc tả đúng nhưng đối tác vẫn tạo trùng đơn
+## 36. Case Study: Valid Specification, Yet Partners Still Created Duplicate Orders
 
-**Bối cảnh:** Orders API cung cấp `POST /v1/orders` và `GET /v1/orders/{id}`. Đội backend viết OpenAPI đầy đủ về schema, response `201`, `409` và `504`, rồi tự động sinh API reference. Đối tác có thể gửi request thành công trong sandbox.
+**Context:** Orders API exposed `POST /v1/orders` and `GET /v1/orders/{id}`. The backend team wrote a complete OpenAPI spec covering schemas and `201`, `409`, and `504` responses, then auto-generated the API reference. Partners tested requests successfully in sandbox.
 
-### Sự cố
+### The Incident
 
-Trong production, network gateway chậm:
+In production, the network gateway experienced slowness:
 
 ~~~mermaid
 sequenceDiagram
@@ -1526,255 +1526,255 @@ sequenceDiagram
     P->>G: POST /orders
     G->>O: Forward
     O->>D: INSERT + COMMIT order 517
-    D-->>O: Commit thành công
-    Note over G: Gateway chờ upstream quá hạn
+    D-->>O: Commit succeeded
+    Note over G: Gateway times out waiting for upstream
     G-->>P: 504 Gateway Timeout
-    P->>G: POST lại như request mới
-    G->>O: Forward lần hai
+    P->>G: Retry POST as a new request
+    G->>O: Forward second attempt
     O->>D: INSERT + COMMIT order 518
-    D-->>O: Commit thành công
+    D-->>O: Commit succeeded
     O-->>P: 201 Created order 518
 ~~~
 
-Đối tác hiểu `504` là “đơn chưa tạo” vì API reference chỉ liệt kê status mà **không có hướng dẫn kết quả chưa xác định**. Backend cũng chưa bảo đảm idempotency cho operation, nên xảy ra duplicate.
+The partner interpreted `504` as "order not created" because the API reference merely listed statuses with **no guidance on unknown outcomes**. The backend also lacked idempotency enforcement for the operation, causing duplicates.
 
-### Vì sao chỉ sửa OpenAPI chưa đủ?
+### Why Updating Only OpenAPI Is Insufficient
 
-Nếu bổ sung một header `Idempotency-Key` trong spec nhưng backend chưa triển khai:
+If an `Idempotency-Key` header is added to the spec without backend implementation:
 
-- Client có thể gửi key nhưng server bỏ qua.
-- SDK sinh ra thêm parameter nhưng không chống duplicate.
-- Test schema vẫn pass.
-- Hành vi thực không đạt hợp đồng.
+- Clients may send the key while the server ignores it.
+- Generated SDKs add the parameter without preventing duplicates.
+- Schema tests still pass.
+- Actual runtime behavior fails the contract.
 
-### Phương án khắc phục có nhiều lớp
+### Multi-Layer Remediation
 
-1. **Behavior:** backend lưu và kiểm tra idempotency theo scope/key/payload, với atomic handling và TTL rõ.
-2. **Machine-readable:** OpenAPI khai header, các response và schema lỗi/lookup liên quan.
-3. **Human guide:** hướng dẫn dùng cùng key cho cùng ý định, cách đối soát sau timeout và giới hạn retry.
-4. **SDK:** có API cho caller cấp key, xử lý transport timeout mà không giả HTTP `504` khi không có response.
-5. **Tests:** tạo tình huống commit trước khi gateway timeout, retry cùng key và chứng minh chỉ một đơn.
-6. **Observability:** liên kết request ID, order ID, idempotency key theo cách an toàn và metrics duplicate prevention.
-7. **Release:** cập nhật reference/quickstart/error guide cùng với backend; thông báo nếu behavior trước đây không bảo đảm.
+1. **Behavior:** backend stores and checks idempotency by scope/key/payload, with atomic handling and explicit TTL.
+2. **Machine-readable:** OpenAPI declares the header, responses, and related error/lookup schemas.
+3. **Human guide:** instructs reusing the same key for the same intent, reconciling after timeouts, and bounding retries.
+4. **SDK:** exposes APIs for callers to supply keys and handles transport timeouts without fabricating HTTP `504` when no response arrived.
+5. **Tests:** simulate commit-before-gateway-timeout, retry with the same key, and assert only one order exists.
+6. **Observability:** correlate request ID, order ID, and idempotency key safely, plus track duplicate-prevention metrics.
+7. **Release:** update reference, quickstart, and error guides alongside the backend; communicate if previous behavior lacked guarantees.
 
-### Cặp tài liệu trước và sau
+### Before and After Documentation Comparison
 
-| Trước sự cố | Sau khi sửa |
+| Before the incident | After the fix |
 | --- | --- |
-| Spec ghi `201/504` nhưng thiếu header | Spec có `Idempotency-Key` và errors |
-| Quickstart chỉ nêu trường hợp thành công | Quickstart có bước đối soát |
-| SDK tự retry như request mới | SDK cho retry theo key và deadline |
-| CI chỉ validate JSON schema | Contract tests có failure-after-commit |
-| `504` bị hiểu là rollback | Guide nói rõ unknown outcome |
-| Support không có mã tra cứu | Correlation ID và runbook hỗ trợ |
+| Spec listed `201/504` without the header | Spec includes `Idempotency-Key` and errors |
+| Quickstart showed only the success path | Quickstart includes reconciliation steps |
+| SDK retried as a brand-new request | SDK retries with key and deadline |
+| CI only validated JSON schema | Contract tests include failure-after-commit |
+| `504` was assumed to mean rollback | Guide explicitly explains unknown outcomes |
+| Support lacked lookup identifiers | Correlation IDs and support runbooks added |
 
-**Bài học:** Đặc tả máy đọc được và tài liệu cho con người phải được kết nối bằng **hành vi đã được triển khai, kiểm thử và duy trì**. Không loại nào tự thay loại còn lại.
+**Lesson:** Machine-readable specs and human documentation must be connected by **implemented, tested, and maintained behavior**. Neither replaces the other.
 
-## 37. Quy trình review một bộ tài liệu trước khi phát hành
+## 37. Pre-Release Documentation Review Process
 
-Một lần review không nên chỉ hỏi “OpenAPI có build được không?”. Nên xem ba chiều:
+A review should not merely ask "Does OpenAPI build?" Examine three dimensions:
 
-### A. Hợp đồng có cấu trúc
+### A. Structured Contract
 
-- Mọi public endpoint/method có được định nghĩa không?
-- Request/response media types và status có khớp thực tế?
-- Required/nullable/default được biểu đạt đúng?
-- Path/query/header parameter rõ ràng?
-- Schemas tái sử dụng, `operationId` duy nhất, không có `$ref` hỏng?
-- Auth/security metadata đúng phạm vi?
-- Examples hợp lệ và không chứa secret?
+- Are all public endpoints/methods defined?
+- Do request/response media types and statuses match reality?
+- Are required/nullable/default semantics expressed accurately?
+- Are path/query/header parameters unambiguous?
+- Are schemas reused cleanly, `operationId`s unique, and no broken `$ref`s?
+- Is auth/security metadata accurately scoped?
+- Are examples valid and free of secrets?
 
-### B. Hướng dẫn có thể làm theo
+### B. Actionable Guides
 
-- Quickstart có nêu tiền điều kiện và kết quả mong đợi?
-- Có workflow từ request đầu tới outcome cuối?
-- Có hướng dẫn retry/timeout/idempotency cho operation ghi?
-- Có lỗi phổ biến, troubleshooting và link tới reference?
-- Có hướng dẫn async/webhook/pagination nếu API hỗ trợ?
-- Có đường migration/versioning rõ?
-- Người đọc phân biệt sandbox, mock và production?
+- Does the quickstart state prerequisites and expected outcomes?
+- Is there a workflow from initial request to final outcome?
+- Is there retry/timeout/idempotency guidance for write operations?
+- Are common errors, troubleshooting, and reference links included?
+- Are async/webhook/pagination guides present if the API supports them?
+- Is there a clear migration/versioning path?
+- Can readers distinguish sandbox, mock, and production?
 
-### C. Hành vi có thể kiểm chứng
+### C. Verifiable Behavior
 
-- Provider contract tests có chạy với backend thật ở môi trường test?
-- Consumer SDKs quan trọng có thử với payload mới?
-- Gateway, authz, rate limit và caching đã kiểm tra?
-- Example cURL có chạy được và phản hồi đúng?
-- Liên kết/anchors không hỏng?
-- Không có trang dùng field/status đã bị xóa?
-- Có metrics/owners để xử lý documentation drift sau phát hành?
+- Do provider contract tests run against the real backend in a test environment?
+- Have key consumer SDKs been tested with new payloads?
+- Have gateway, authz, rate limits, and caching been verified?
+- Do cURL examples execute and return expected responses?
+- Are links and anchors intact?
+- Do any pages reference removed fields or statuses?
+- Are metrics and owners in place to handle documentation drift post-release?
 
-Review này nên **tỷ lệ thuận với mức rủi ro**, không áp một quy trình nặng như nhau cho mọi sửa lỗi chính tả.
-## 38. Những ngộ nhận thường gặp về đặc tả và tài liệu tích hợp
+Review rigor should be **proportional to risk**, rather than applying the same heavy process to every typo fix.
+## 38. Common Misconceptions About Specifications and Integration Documentation
 
-| Ngộ nhận | Vì sao không đúng | Cách tiếp cận phù hợp |
+| Misconception | Why it is wrong | Proper approach |
 | --- | --- | --- |
-| “Có OpenAPI thì không cần quickstart” | Spec không dẫn người mới qua auth và workflow | Guide có bước và kết quả mong đợi |
-| “Có README là không cần spec” | Văn xuôi khó dùng để sinh SDK/validate nhất quán | Đặc tả có cấu trúc cho interface |
-| “OpenAPI hợp lệ thì API đúng” | Parser không gọi backend và kiểm tra state | Provider/contract tests |
-| “JSON Schema thể hiện mọi business rule” | Không tự biết tenant, inventory, idempotency | Business invariant tests và guide |
-| “Có `securitySchemes` là an toàn” | Không bảo đảm runtime kiểm tra object/tenant | Authn/authz tests và security guide |
-| “`bearerFormat: JWT` nghĩa tool tự cấp token” | Chỉ gợi ý định dạng token | Hướng dẫn flow, scope, audience |
-| “`default` trong schema tự điền input” | Không phải validator/runtime nào cũng áp default | Mô tả và triển khai default thật |
-| “`required` và non-null giống nhau” | Presence và nullability là hai điều khác | Schema đúng theo spec version |
-| “Có response `504` nghĩa mọi timeout là 504” | Client có thể không nhận HTTP response | Transport error guide riêng |
-| “Có field Idempotency-Key là chống trùng” | Header không tự thực thi transaction | Idempotency implementation/test |
-| “SDK generator xử lý mọi retry đúng” | Retry side effects cần chính sách nghiệp vụ | SDK guide + safe retry tests |
-| “Mock pass là production sẵn sàng” | Mock không phản ánh auth/state/tải | Sandbox và E2E conformance |
-| “Spec code-first không thể drift” | Generator có thể bỏ sót gateway/biz semantics | Review và runtime comparison |
-| “Design-first loại bỏ cần QA” | Implement có thể lệch hợp đồng | Automated + scenario tests |
-| “OpenAPI diff xanh nghĩa không breaking” | Hành vi/enum/strict SDK có thể phá client | Consumer compatibility tests |
-| “Quickstart chỉ cần request thành công” | Người dùng sẽ gặp lỗi, timeout và quyền | Negative cases + troubleshooting |
-| “Tài liệu auth chỉ cần `401`/`403`” | Người dùng chưa biết lấy/renew token | Auth setup và permissions guide |
-| “`202 Accepted` nghĩa job đã xong” | Chỉ là đã nhận xử lý | Job status/terminal guide |
-| “Webhook có schema nghĩa giao đúng một lần” | Network có duplicate/reorder/gap | Delivery and reconciliation policy |
-| “Cursor là số offset để tự cộng” | Opaque cursor có scope/TTL/consistency | Pagination guide thực |
-| “Response example có thể chứa secret thật” | Rò token hoặc PII qua docs | Sanitized fixtures và secret scan |
-| “Cache không liên quan đến tài liệu” | ETag/Vary/TTL ảnh hưởng dữ liệu client thấy | Cache semantics và tests |
-| “Mọi người phải đọc cùng một danh sách endpoints” | Nhu cầu beginner/architect/QA khác nhau | Portal theo mục tiêu + reference |
-| “Changelog một dòng đủ cho breaking change” | Consumer cần trước/sau và cách migrate | Migration guide + notices |
-| “Tự động regenerate docs là sửa hết drift” | Semantics văn xuôi có thể vẫn sai | Có owner, review và smoke tests |
-| “API reference ghi 200 tức nghiệp vụ thành công” | GET job failed cũng có thể trả 200 | Phân biệt HTTP và business status |
-| “Càng nhiều mô tả càng tốt” | Thông tin lặp dễ mâu thuẫn, khó tìm | Một nguồn structured + guide liên kết |
-| “Tài liệu ra xong là kết thúc” | API, SDK, quyền và quota luôn tiến hóa | Cùng lifecycle version và telemetry |
+| "With OpenAPI, we don't need a quickstart" | Specs do not walk newcomers through auth and workflows | Step-by-step guides with expected outcomes |
+| "With a README, we don't need a spec" | Prose cannot reliably drive SDK generation or validation | Structured specification for interfaces |
+| "Valid OpenAPI means the API works" | Parsers do not call the backend or verify state | Provider/contract tests |
+| "JSON Schema expresses every business rule" | Cannot know tenants, inventory, or idempotency | Business invariant tests and guides |
+| "Declaring `securitySchemes` makes it secure" | Does not ensure runtime object/tenant checks | Authn/authz tests and security guides |
+| "`bearerFormat: JWT` means tooling issues tokens" | Only a token format hint | Document flows, scopes, and audience |
+| "Schema `default` auto-fills inputs" | Not all validators/runtimes apply defaults | Document and implement real defaults |
+| "`required` and non-null are the same" | Presence and nullability are distinct concepts | Author schemas accurately for the spec version |
+| "A `504` response means all timeouts are 504" | Clients may receive no HTTP response at all | Separate transport error guidance |
+| "Having an Idempotency-Key field stops duplicates" | Headers do not enforce transactions by themselves | Idempotency implementation and tests |
+| "SDK generators get all retries right" | Retrying side effects requires business rules | SDK guides and safe retry tests |
+| "Passing mocks means production-ready" | Mocks omit auth, state, and load | Sandbox and E2E conformance |
+| "Code-first specs can never drift" | Generators miss gateway and business semantics | Review and runtime comparison |
+| "Design-first eliminates the need for QA" | Implementation can diverge from the contract | Automated and scenario tests |
+| "Green OpenAPI diff means non-breaking" | Behavior, enums, or strict SDKs can break clients | Consumer compatibility tests |
+| "Quickstarts only need successful requests" | Users will hit errors, timeouts, and permission blocks | Negative cases and troubleshooting |
+| "Auth docs only need `401`/`403`" | Users need to know how to obtain and renew tokens | Auth setup and permissions guide |
+| "`202 Accepted` means the job is done" | Only means accepted for processing | Job status and terminal state guide |
+| "Webhook schemas guarantee exactly-once delivery" | Networks introduce duplicates, reordering, and gaps | Delivery and reconciliation policy |
+| "Cursors are numeric offsets to increment" | Opaque cursors have scope, TTL, and consistency | Real pagination guide |
+| "Response examples can use real secrets" | Leaks tokens or PII via docs | Sanitized fixtures and secret scanning |
+| "Caching does not belong in API docs" | ETag/Vary/TTL affect what data clients see | Cache semantics and tests |
+| "Everyone should read the same endpoint list" | Beginners, architects, and QA have different needs | Goal-oriented portal + reference |
+| "A one-line changelog suffices for breaking changes" | Consumers need before/after and migration steps | Migration guides and notices |
+| "Auto-regenerating docs fixes all drift" | Prose semantics can still be stale | Owners, reviews, and smoke tests |
+| "Reference says 200 so business succeeded" | GET on a failed job can still return 200 | Distinguish HTTP vs business status |
+| "More description is always better" | Duplicated prose invites contradictions and clutter | Single structured source + linked guides |
+| "Publishing docs means the work is finished" | APIs, SDKs, permissions, and quotas evolve continuously | Versioning alongside the release lifecycle |
 
-## 39. Checklist cho một bộ tài liệu API phục vụ tích hợp
+## 39. Checklist for Integration-Ready API Documentation
 
-### Đặc tả máy đọc được
+### Machine-Readable Specification
 
-- [ ] Chọn đúng ngôn ngữ đặc tả cho giao thức: OpenAPI, JSON Schema, AsyncAPI, Protobuf hoặc lựa chọn tương đương.
-- [ ] Khai đúng phiên bản **định dạng** và **API contract**.
-- [ ] Public paths/methods có `operationId` rõ, không trùng.
-- [ ] Path/query/header parameters có nơi đặt, kiểu, required và default hợp lý.
-- [ ] Request/response content types và schemas chính xác.
-- [ ] Field required, nullable, enum, min/max, format và semantic descriptions được kiểm tra.
-- [ ] HTTP responses gồm thành công, validation, auth, conflict, rate và các lỗi có thể quan sát.
-- [ ] Error schema và mã lỗi ổn định được định nghĩa khi API hỗ trợ.
-- [ ] Security schemes được khai đủ, không giả định tự thực thi authorization.
-- [ ] Có example có căn cứ, không chứa secret hoặc dữ liệu cá nhân thật.
-- [ ] Schemas/parameters/responses tái sử dụng qua `$ref` khi phù hợp.
-- [ ] Spec parse và lint trong CI; so sánh diff với bản đang phát hành.
-- [ ] Tài liệu reference được sinh từ **approved contract**, không sửa tay làm mất nguồn gốc.
+- [ ] Choose the right spec language for the protocol: OpenAPI, JSON Schema, AsyncAPI, Protobuf, or equivalent.
+- [ ] Declare both the **format** version and the **API contract** version accurately.
+- [ ] Public paths/methods have clear, non-duplicate `operationId` values.
+- [ ] Path/query/header parameters define location, type, requiredness, and sensible defaults.
+- [ ] Request/response content types and schemas are accurate.
+- [ ] Required, nullable, enum, min/max, format, and semantic descriptions are reviewed.
+- [ ] HTTP responses cover success, validation, auth, conflict, rate limiting, and observable errors.
+- [ ] Error schemas and stable error codes are defined where supported.
+- [ ] Security schemes are fully declared without assuming they auto-enforce authorization.
+- [ ] Examples are realistic and contain no real secrets or personal data.
+- [ ] Schemas/parameters/responses are reused via `$ref` where appropriate.
+- [ ] Specs are parsed and linted in CI; diffed against the currently released version.
+- [ ] Reference docs are generated from the **approved contract**, not hand-edited out of sync.
 
-### Hướng dẫn cho con người
+### Human-Oriented Documentation
 
-- [ ] Có overview nói API giải quyết nhu cầu nghiệp vụ nào và những giới hạn chính.
-- [ ] Có quickstart từ credential tới request và kết quả có thể xác minh.
-- [ ] Có hướng dẫn tách sandbox/mock/production và dữ liệu thử nghiệm.
-- [ ] Có auth flow, token scope, tenant policy và secret handling.
-- [ ] Có workflow guides cho các use cases quan trọng, không chỉ bảng field.
-- [ ] Có ví dụ HTTP/cURL/SDK hợp lệ, copy được và được kiểm tra.
-- [ ] Có bảng lỗi: nguyên nhân, retryability, hành động tiếp theo.
-- [ ] Có hướng dẫn timeout/idempotency và đối soát cho request có side effect.
-- [ ] Có pagination/filter/sort/consistency guide nếu API cung cấp list.
-- [ ] Có async job/polling/result TTL guide nếu có tác vụ dài.
-- [ ] Có webhook signature, retry, dedup, replay/reconciliation nếu cung cấp events.
-- [ ] Có cache/ETag, quota, rate limit và SLO khi đó là điều kiện tích hợp.
-- [ ] Có versioning, changelog, deprecation policy và migration guide.
-- [ ] Các guide liên kết tới đúng operation/schema, không sao chép tùy tiện.
+- [ ] Overview explains which business needs the API solves and key limits.
+- [ ] Quickstart walks from credentials to a request and verifiable outcome.
+- [ ] Guides distinguish sandbox, mock, and production, plus test data usage.
+- [ ] Docs cover auth flows, token scopes, tenant policies, and secret handling.
+- [ ] Workflow guides cover key use cases rather than just copying field tables.
+- [ ] Valid, copyable, and tested HTTP/cURL/SDK examples are provided.
+- [ ] Error table covers causes, retryability, and next actions.
+- [ ] Timeout/idempotency and reconciliation guidance covers side-effecting requests.
+- [ ] Pagination/filtering/sorting/consistency guides cover list endpoints.
+- [ ] Async job/polling/result TTL guides cover long-running tasks.
+- [ ] Webhook signature, retry, dedup, and replay/reconciliation guides cover events.
+- [ ] Cache/ETag, quota, rate limit, and SLO docs are included when relevant to integration.
+- [ ] Versioning, changelog, deprecation policy, and migration guides are published.
+- [ ] Guides link to exact operations/schemas instead of copying arbitrarily.
 
-### Xác minh và vận hành
+### Verification and Operations
 
-- [ ] Provider contract tests chạy với backend phù hợp, không chỉ mock.
-- [ ] Consumer/SDK phiên bản được hỗ trợ được kiểm tra tính tương thích.
-- [ ] Có negative tests cho authentication, object authorization và validation.
-- [ ] Có test cho lỗi timeout sau commit nếu operation có side effect.
-- [ ] Quickstart cốt lõi được thử trên sandbox/test environment.
-- [ ] Link/anchors, examples, version labels được kiểm tra tự động.
-- [ ] Public documentation không lộ endpoint nội bộ, token hoặc PII.
-- [ ] Gateway, backend, SDK và tài liệu có kế hoạch phát hành đồng bộ.
-- [ ] Có owner chịu trách nhiệm duy trì từng phần nội dung.
-- [ ] Có cách phát hiện documentation drift sau release.
-- [ ] Có runbook cho incident liên quan đến API và đường liên hệ hỗ trợ.
-- [ ] Thay đổi breaking có thông báo, migration và thời hạn rõ.
-- [ ] Tiêu chí hoàn tất không chỉ là “spec build xanh”, mà còn là **client dùng được và xử lý đúng**.
+- [ ] Provider contract tests run against an actual backend, not only mocks.
+- [ ] Supported consumer/SDK versions are tested for compatibility.
+- [ ] Negative tests cover authentication, object authorization, and validation.
+- [ ] Failure-after-commit timeout tests cover side-effecting operations.
+- [ ] Core quickstarts are exercised in the sandbox/test environment.
+- [ ] Links/anchors, examples, and version labels are checked automatically.
+- [ ] Public documentation exposes no internal endpoints, tokens, or PII.
+- [ ] Gateway, backend, SDK, and docs follow a synchronized release plan.
+- [ ] Owners are assigned for maintaining each content area.
+- [ ] Mechanisms exist to detect documentation drift post-release.
+- [ ] API incident runbooks and support escalation paths are established.
+- [ ] Breaking changes have clear notices, migrations, and timelines.
+- [ ] Definition of done is not just "spec builds green," but **clients integrate and handle failures properly**.
 
-## 40. Tự luyện: chọn tài liệu và kiểm chứng phù hợp
+## 40. Self-Check Scenarios: Choosing the Right Docs and Verification
 
-**Tình huống A — Spec đầy đủ nhưng người mới không gọi được.** OpenAPI đã khai bearer auth, nhưng đối tác hỏi “lấy token ở đâu?”. Thiếu loại tài liệu nào?
+**Scenario A — Complete spec, yet newcomers cannot call the API.** OpenAPI declares bearer auth, yet partners ask "where do I get a token?" Which documentation is missing?
 
-**Gợi ý:** Hướng dẫn authentication onboarding: đăng ký, flow cấp token, scopes, môi trường và rotation. `securitySchemes` không tự cấp credential.
+**Hint:** Authentication onboarding guide: registration, token issuance flow, scopes, environments, and rotation. `securitySchemes` does not issue credentials.
 
-**Tình huống B — Schema đúng nhưng server trả sai.** OpenAPI nói `POST /orders` trả `201`, backend một nhánh trả `200`. Linter có chắc phát hiện không?
+**Scenario B — Schema is valid, yet the server returns the wrong status.** OpenAPI says `POST /orders` returns `201`, while one backend branch returns `200`. Will a linter definitely catch this?
 
-**Gợi ý:** Không. Cần provider contract/runtime test so status và response thực với đặc tả.
+**Hint:** No. Provider contract/runtime tests comparing live statuses and responses against the spec are needed.
 
-**Tình huống C — Field mới có default.** Schema ghi `default: true` cho `notifyCustomer`, server cũ bỏ qua field vắng mặt. Có chắc validator tự thêm true không?
+**Scenario C — New field with a default.** The schema declares `default: true` for `notifyCustomer`; the legacy server ignores omitted fields. Will validators automatically inject `true`?
 
-**Gợi ý:** Không. `default` là annotation/metadata trong nhiều hệ sinh thái; runtime phải công bố và thực thi semantics.
+**Hint:** No. `default` is metadata/annotation in many ecosystems; runtime must publish and execute the behavior.
 
-**Tình huống D — Client parse lỗi enum mới.** Provider thêm `on_hold` vào `status`; OpenAPI diff cho rằng chỉ thêm enum. Có đủ để kết luận tương thích không?
+**Scenario D — Client crashes parsing a new enum.** The provider adds `on_hold` to `status`; OpenAPI diff says it is just an enum addition. Is that enough to declare compatibility?
 
-**Gợi ý:** Không. Test SDK/consumer cũ với enum mới và fallback an toàn.
+**Hint:** No. Test legacy SDKs/consumers with the new enum and verify safe fallback handling.
 
-**Tình huống E — `504` sau POST.** Gateway timeout, backend đã commit. Tài liệu chỉ nói “retry request”. Điều gì cần bổ sung?
+**Scenario E — `504` after POST.** Gateway timed out, backend committed. The docs only say "retry request." What must be added?
 
-**Gợi ý:** Idempotency key scope/TTL, cùng ý định dùng lại key, unknown outcome và reconciliation API; backend phải thực thi rule.
+**Hint:** Idempotency key scope/TTL, reusing keys for the same intent, unknown outcome handling, and reconciliation APIs; the backend must also enforce the rules.
 
-**Tình huống F — JSON example hợp lệ nhưng đơn vị không rõ.** `totalAmountMinor=350000` là bao nhiêu tiền? Cần thêm thông tin gì?
+**Scenario F — Valid JSON example, unclear units.** How much money is `totalAmountMinor=350000`? What details are missing?
 
-**Gợi ý:** Currency, đơn vị nhỏ, quy tắc rounding, thuế/giảm giá và cách hiển thị; schema integer không thể suy ra.
+**Hint:** Currency, minor unit scale, rounding rules, taxes/discounts, and display conventions; an integer schema cannot convey this.
 
-**Tình huống G — Webhook replay.** Spec khai `eventId` và `occurredAt`; consumer vẫn xử lý trùng. Thiếu gì?
+**Scenario G — Webhook replay.** The spec declares `eventId` and `occurredAt`; consumers still process duplicates. What is missing?
 
-**Gợi ý:** Delivery semantics, idempotent inbox/effects, retry, ordering, signature và reconciliation guide.
+**Hint:** Delivery semantics, idempotent inbox/effects, retries, ordering, signatures, and reconciliation guides.
 
-**Tình huống H — API list với cursor.** OpenAPI nói `cursor: string`; client tự cộng `cursor=2,3,4` và bị trùng/mất item. Thiếu gì?
+**Scenario H — List API with cursor.** OpenAPI says `cursor: string`; a client increments `cursor=2,3,4` and sees duplicates/skips. What is missing?
 
-**Gợi ý:** Cursor opaque, continuation, scope, filter/sort, expiry và consistency semantics trong hướng dẫn.
+**Hint:** Opaque cursor, continuation semantics, scope, filter/sort binding, expiry, and consistency notes in the guide.
 
-**Tình huống I — Mock pass 100%.** Client gọi mock tạo đơn và luôn nhận `201`. Đã sẵn sàng xử lý payment production chưa?
+**Scenario I — 100% pass against mock.** The client creates orders against a mock and always gets `201`. Is it ready for production payments?
 
-**Gợi ý:** Chưa. Mock không chứng minh authorization, side effect, idempotency, webhook, SLO và lỗi thực.
+**Hint:** No. Mocks do not prove authorization, side effects, idempotency, webhooks, SLOs, or real errors.
 
-**Tình huống J — Documentation drift.** Backend thêm field bắt buộc, quickstart cũ không gửi; user nhận `422`. Cần sửa quy trình nào?
+**Scenario J — Documentation drift.** Backend added a required field, the old quickstart omits it, and users hit `422`. Which process needs fixing?
 
-**Gợi ý:** Cùng PR cập nhật spec/guide/examples, validate quickstart và contract tests, review khả năng tương thích.
+**Hint:** Update spec, guides, and examples in the same PR; validate quickstarts and contract tests; review compatibility.
 
-**Tình huống K — Có portal nhưng khó tìm.** Trang có 300 endpoints, người mới hỏi cách xác nhận một đơn. Giải pháp?
+**Scenario K — Portal exists, hard to navigate.** The site has 300 endpoints, and newcomers ask how to confirm an order. What is the fix?
 
-**Gợi ý:** Workflow guide theo mục tiêu và đường link đến các operation, không chỉ tăng số dòng reference.
+**Hint:** Goal-oriented workflow guides linking to operations, not more lines of raw reference.
 
-**Tình huống L — Secret trong docs.** Ví dụ cURL chứa bearer token thật để “copy là chạy”. Có nên giữ không?
+**Scenario L — Secrets in docs.** A cURL example contains a real bearer token so users can "copy and run." Should it stay?
 
-**Gợi ý:** Không. Dùng placeholder/sandbox và secret scanning; hướng dẫn lấy và quản lý credential an toàn.
+**Hint:** No. Use placeholders/sandbox and secret scanning; teach safe credential acquisition and management.
 
-**Tình huống M — Tool sinh SDK.** SDK đã tạo `createOrder` method. Có cần viết tài liệu retry và pagination không?
+**Scenario M — Tool generates the SDK.** The SDK exposes `createOrder`. Do we still need retry and pagination docs?
 
-**Gợi ý:** Có. Generator không tự đảm bảo ứng xử an toàn trong lỗi transport, stateful workflow và cursor semantics.
+**Hint:** Yes. Generators do not guarantee safe handling of transport failures, stateful workflows, or cursor semantics.
 
-**Tình huống N — Version khác nhau.** `openapi: 3.1.0`, `info.version: 2.4.0`, URL `/v1/orders`. Có bắt buộc ba số phải giống nhau không?
+**Scenario N — Different version numbers.** `openapi: 3.1.0`, `info.version: 2.4.0`, URL `/v1/orders`. Must all three numbers match?
 
-**Gợi ý:** Không. Chúng biểu diễn format version, contract/release version và API path version theo policy riêng.
+**Hint:** No. They represent format version, contract/release version, and API path version under separate policies.
 
-**Tình huống O — Lỗi `200` nhưng job failed.** `GET /jobs/123` trả `200` kèm `status=failed`; tài liệu nói “200 là thành công”. Sai ở đâu?
+**Scenario O — `200` on a failed job.** `GET /jobs/123` returns `200` with `status=failed`; docs say "200 means success." What is wrong?
 
-**Gợi ý:** HTTP read thành công, workflow nghiệp vụ thất bại. Cần mô tả các lớp trạng thái riêng.
+**Hint:** The HTTP read succeeded, while the business workflow failed. Separate status layers must be documented.
 
-**Tình huống P — Release notes chỉ ghi “breaking changes”.** Đối tác muốn biết sửa field nào. Tài liệu gì còn thiếu?
+**Scenario P — Release notes only say "breaking changes."** Partners want to know which fields to change. What is missing?
 
-**Gợi ý:** Migration guide với before/after, deadline/deprecation, ví dụ mã, SDK compatibility và rollout plan.
+**Hint:** A migration guide with before/after payloads, deadlines/deprecation, code samples, SDK compatibility, and a rollout plan.
 
-**Tình huống Q — Portal tự động sinh mà lỗi logic còn nguyên.** Spec ghi chính xác `If-Match` header, nhưng guide không nói cách xử lý `412`. Có nên coi tài liệu đã đủ?
+**Scenario Q — Auto-generated portal leaves logic gaps.** The spec accurately defines the `If-Match` header, yet the guide does not explain handling `412`. Is the documentation sufficient?
 
-**Gợi ý:** Không. Cần hướng dẫn ETag/optimistic concurrency và quy tắc đọc lại/giải quyết xung đột.
+**Hint:** No. Include an ETag/optimistic concurrency guide explaining how to re-read and resolve conflicts.
 
-**Tình huống R — Tự động hóa tài liệu.** Có nên cho CI bắn refund thật để kiểm chứng ví dụ `POST /refunds` không?
+**Scenario R — Docs automation.** Should CI fire real refunds to verify `POST /refunds` examples?
 
-**Gợi ý:** Không. Dùng sandbox/fixtures/controlled tests, không tạo side effect tài chính thật trong production.
+**Hint:** No. Use sandboxes, fixtures, and controlled tests—never trigger real financial side effects in production.
 
-**Tình huống S — Một event field mới có PII.** AsyncAPI mô tả schema đúng, webhook receiver lưu mọi payload vào log công khai. Có phải chỉ là lỗi triển khai?
+**Scenario S — New event field contains PII.** AsyncAPI describes the schema accurately, and the webhook receiver logs entire payloads to public logs. Is this purely an implementation bug?
 
-**Gợi ý:** Đây là rủi ro security/data governance cần được review ở cả schema, tài liệu và vận hành, không chỉ một chỗ.
+**Hint:** It is a security/data governance risk that must be reviewed across schemas, documentation, and operations, not in isolation.
 
-**Tình huống T — Hai nguồn mâu thuẫn.** OpenAPI nói field optional; guide nói bắt buộc. Đội nên tin nguồn nào?
+**Scenario T — Conflicting sources.** OpenAPI says a field is optional; the guide says it is required. Which should the team trust?
 
-**Gợi ý:** Không đoán. Cần xác định owner/approved contract, kiểm tra runtime, sửa mâu thuẫn trong cùng change/release và thông báo consumer nếu behavior đã thay đổi.
+**Hint:** Do not guess. Check the owner/approved contract, verify runtime behavior, fix the contradiction in the same change/release, and notify consumers if behavior changed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đặc tả máy đọc được và tài liệu cho con người là hai cách biểu đạt bổ sung của một hợp đồng API.** Đặc tả như OpenAPI, JSON Schema hoặc định nghĩa message giúp máy parse interface, kiểm tra schema, tạo API reference, hỗ trợ sinh SDK và phát hiện thay đổi. Nó không tự triển khai authorization, idempotency, retry, state machine hay mọi business rule.
+**Machine-readable specifications and human-oriented documentation are two complementary expressions of an API contract.** Specifications like OpenAPI, JSON Schema, or message definitions enable machines to parse interfaces, validate schemas, generate API references, assist SDK generation, and detect changes. They do not automatically implement authorization, idempotency, retries, state machines, or business rules.
 
-**Tài liệu cho con người** nối những operation thành một quá trình tích hợp có ý nghĩa: từ credential, quickstart và workflow, qua xử lý lỗi, timeout, phân trang, job/webhook đến versioning và migration. Nó phải giải thích **vì sao, khi nào và phải làm gì tiếp theo**, không sao chép toàn bộ bảng field từ reference.
+**Human-oriented documentation** connects operations into a meaningful integration flow: from credentials, quickstarts, and workflows, through error handling, timeouts, pagination, and async jobs/webhooks, to versioning and migrations. It must explain **why, when, and what to do next**, rather than duplicating field tables from the reference.
 
-Một API dễ tích hợp cần **hợp đồng có cấu trúc đã được review, backend thực thi đúng, ví dụ có thể kiểm chứng và hướng dẫn được duy trì liên tục**. Hãy dùng design-first/code-first/hybrid phù hợp, kết hợp validation, lint, provider/consumer contract tests và kiểm tra documentation drift. Mục tiêu cuối không phải tạo được một file đặc tả hoặc một trang portal đẹp, mà là để các hệ thống **giao tiếp chính xác, an toàn, đáng tin và có thể tiến hóa**.
+An easy-to-integrate API requires **a reviewed structured contract, a compliant backend implementation, verifiable examples, and continuously maintained guides**. Apply design-first, code-first, or hybrid workflows as appropriate, combined with validation, linting, provider/consumer contract tests, and documentation drift checks. The ultimate goal is not producing a spec file or a pretty portal, but enabling systems to **communicate accurately, securely, reliably, and sustainably as they evolve**.

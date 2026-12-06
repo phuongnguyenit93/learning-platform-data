@@ -1,56 +1,56 @@
-# Kiểm chứng độ an toàn qua thử nghiệm dừng node có kiểm soát
+# Verifying Data Safety Through Controlled Node-Stop Testing
 
-Một hệ thống RabbitMQ dùng **quorum queue** thường được kỳ vọng tiếp tục hoạt động khi một node mất kết nối hoặc dừng đột ngột. Nhưng câu “queue có ba replica nên không mất message” chỉ là một giả thuyết vận hành cho tới khi đội ngũ **thử dừng đúng node, đo kết quả và đối soát dữ liệu**. Quorum queue sử dụng Raft để nhân bản những thay đổi đã commit theo đa số thành viên, song publisher vẫn có thể mất confirm, consumer vẫn có thể bị giao lại message và nghiệp vụ vẫn có thể tạo tác dụng phụ trùng nếu ứng dụng xử lý chưa đúng.
+A RabbitMQ system using **quorum queues** is expected to keep operating when a node disconnects or stops abruptly. Yet saying "the queue has three replicas so no messages are lost" remains an operational assumption until the team **stops the target node, measures outcomes, and reconciles data**. Quorum queues use Raft to replicate committed changes across a majority of members, yet publishers can still miss confirms, consumers can still receive redeliveries, and business workflows can still emit duplicate side effects if application code handles failovers poorly.
 
-Ví dụ: ba node `rmq-a`, `rmq-b`, `rmq-c` có một quorum queue `qa.orders.qq` với leader trên A. Producer gửi 1.000 sự kiện đơn hàng có `eventId` duy nhất; consumer ghi một bản vào cơ sở dữ liệu. Đúng lúc producer gửi sự kiện thứ 600, operator tắt node A. Sau khi B/C bầu leader mới, hệ thống nhận lại kết nối và tiêu thụ tiếp. **Kết luận “an toàn” không được dựa vào việc RabbitMQ dashboard đã xanh trở lại**: phải trả lời sự kiện thứ 600 đã được confirm hay chưa, có bản trùng khi publish lại không, cả 1.000 `eventId` có kết quả cuối phù hợp không và bao nhiêu tác dụng phụ nghiệp vụ thực sự được commit.
+For example: three nodes `rmq-a`, `rmq-b`, and `rmq-c` host quorum queue `qa.orders.qq` with its leader on A. A producer sends 1,000 order events carrying unique `eventId`s; a consumer inserts rows into a database. Just as the producer sends the 600th event, an operator stops node A. After B/C elect a new leader, clients reconnect and finish consuming. **Declaring "safe" must never rely merely on the RabbitMQ dashboard turning green again**: you must verify whether event 600 received confirm, whether retries produced duplicates, whether all 1,000 `eventId`s resolved cleanly, and exactly how many business side effects committed.
 
-Bài thuộc chương **Quorum queue** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, phục vụ mục tiêu xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, exchange, queue, binding và routing; sử dụng Java Client hoặc Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, giới hạn tải, bảo mật và vận hành cụm. Chủ đề tập trung vào **thiết kế và thực hiện fault-injection trong lab có kiểm soát**, đánh giá độ an toàn bằng bằng chứng có thể đối chiếu, và xây runbook giúp đội vận hành không gây thêm mất quorum.
+This lesson belongs to the **Quorum queue** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, aimed at building asynchronous messaging systems with RabbitMQ, exchanges, queues, bindings, and routing using Java Client or Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, load limiting, security, and cluster operations. The topic focuses on **designing and running controlled fault-injection labs**, verifying safety with auditable evidence, and writing runbooks so operations never trigger cascading quorum losses.
 
-> **Giới hạn an toàn:** tất cả ví dụ dừng node, cô lập mạng, xóa volume hoặc thử thiếu quorum trong bài chỉ dành cho **môi trường thử nghiệm độc lập** có dữ liệu synthetic, được cấp phép và có kế hoạch khôi phục. Không chạy lệnh fault-injection trên production hoặc cluster dùng chung. Trên production chỉ thực hiện maintenance theo quy trình phê duyệt, kiểm tra quorum-critical, backup và SLO.
+> **Safety boundary:** every node stop, network isolation, volume wipe, or quorum-loss test in this lesson applies strictly to **isolated test environments** with synthetic data, formal authorization, and tested recovery plans. Never inject faults in production or shared clusters. On production, perform only approved maintenance backed by quorum-critical checks, backups, and SLO monitoring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **RabbitMQ cluster node**, **quorum queue member**, **leader**, **follower**, **quorum majority**, **publisher confirm** và **consumer acknowledgement**.
-2. Tính failure budget cho nhóm 1, 3 và 5 members; xác định khi nào dừng một node còn an toàn và khi nào làm queue mất majority.
-3. Lập kế hoạch thử nghiệm gồm **preflight, baseline, fault injection, quan sát, recovery, reconciliation và cleanup**.
-4. Soạn một **sổ theo dõi sự kiện (`eventId`)** để chứng minh message không bị mất nghiệp vụ và side effect không bị nhân đôi, bất kể số lần giao lại.
-5. Thử dừng **follower** riêng với **leader**; phân tích khác biệt giữa graceful stop/maintenance drain và node crash.
-6. Thử một tình huống **mất majority** trên lab và giải thích vì sao cluster không chấp nhận publish/ACK an toàn khi chỉ còn minority.
-7. Phân loại kết quả gửi **ACK, NACK, RETURNED, UNKNOWN**, sử dụng outbox và idempotency để xử lý cửa sổ confirm mất.
-8. Kiểm tra consumer **ACK sau DB commit**, redelivery, duplicate và nhu cầu sequence gate khi nghiệp vụ yêu cầu thứ tự.
-9. Sử dụng RabbitMQ CLI/Management, ví dụ Java Client và Spring AMQP, bảng tiêu chí PASS/FAIL và runbook khi kết quả không như dự kiến.
+1. Distinguish **RabbitMQ cluster node**, **quorum queue member**, **leader**, **follower**, **quorum majority**, **publisher confirm**, and **consumer acknowledgement**.
+2. Compute failure budgets for 1-, 3-, and 5-member groups; judge when stopping one node retains safety versus breaks queue majority.
+3. Plan experiments covering **preflight, baseline, fault injection, observation, recovery, reconciliation, and cleanup**.
+4. Build an **event tracking ledger (`eventId`)** proving zero lost business obligations and zero duplicate side effects regardless of redelivery counts.
+5. Test stopping a **follower** separately from the **leader**, analyzing graceful stop / maintenance drain versus sudden crashes.
+6. Run an isolated lab scenario of **majority loss** and explain why minority nodes refuse normal publishes and ACKs.
+7. Classify send outcomes into **ACK, NACK, RETURNED, and `UNKNOWN`**, using outboxes and idempotency to bridge lost-confirm windows.
+8. Verify **consumer ACK post-DB commit**, redeliveries, duplicates, and sequence gates when strict business order applies.
+9. Operate RabbitMQ CLI/Management, Java Client and Spring AMQP examples, PASS/FAIL rubrics, and incident runbooks when tests diverge from expectations.
 
-## 2. Định nghĩa “an toàn” trước khi đo
+## 2. Define "Safety" Before Measuring
 
-Một thử nghiệm HA có ít nhất **bốn chiều đánh giá khác nhau**:
+An HA test requires evaluating at least **four distinct dimensions**:
 
-| Chiều đánh giá | Câu hỏi | Bằng chứng |
+| Dimension | Core question | Required evidence |
 | --- | --- | --- |
-| **Safety của Raft** | Có mất dữ liệu đã committed hoặc xuất hiện hai lịch sử committed xung đột sau failover không? | Quorum membership/leader, confirm ledger, đối soát event IDs |
-| **Durability của message** | Khi mất tối đa số thành viên còn cho phép, những message đã được xác nhận có thể tiếp tục được khôi phục/đọc không? | Đã nhận publisher confirm, queue/consumer outcome, retention/TTL, không purge |
-| **Availability/RTO** | Queue ngừng nhận/giao bao lâu và tự phục hồi khi nào? | Dòng thời gian failover, publisher/consumer reconnect, SLO |
-| **Business correctness** | Mỗi event có đúng trạng thái cuối, không mất tác vụ và không nhân đôi side effect không? | Producer outbox + processed-event DB + business transaction audit |
+| **Raft safety** | Were any committed entries lost, or did two conflicting committed histories form post-failover? | Quorum membership/leader, confirm ledger, reconciled event IDs |
+| **Message durability** | When losing up to the allowed fault count, do confirmed messages stay recoverable and readable? | Recorded publisher confirms, queue/consumer resolution, TTL/no purge |
+| **Availability / RTO** | How long did queue ingress/delivery stall, and when did service resume? | Failover timeline, producer/consumer reconnect logs, SLO |
+| **Business correctness** | Did every event finish cleanly without lost work or duplicate side effects? | Producer outbox + processed-event DB + business transaction audit |
 
-**Quorum queue không hứa exactly-once delivery.** Nó cung cấp replication/consensus cho queue; một publisher chưa nhận ACK có thể gửi lại một event đã được broker nhận, và một consumer mất ACK có thể xử lý lại delivery đã commit vào DB. Nếu ứng dụng không chống trùng, kết quả nghiệp vụ có thể sai dù Raft hoàn toàn đúng.
+**Quorum queues never promise exactly-once delivery.** They supply queue consensus/replication; a producer missing an ACK can resend a committed event, and a consumer losing an ACK can reprocess a committed DB record. Without application deduplication, business state corrupts even while Raft works flawlessly.
 
-### Hợp đồng kiểm chứng gợi ý
+### Suggested Verification Contract
 
-Trước khi thử, ghi rõ:
+Before injecting faults, specify:
 
-- **Nguồn sự thật producer:** tất cả event IDs đã commit vào database/outbox trước hoặc trong test.
-- **Publisher success:** một attempt đã nhận confirm ACK **và không bị basic.return** khi `mandatory=true`.
-- **Publisher UNKNOWN:** timeout, connection/channel close hoặc confirm bị mất; **không** đồng nghĩa message chắc chắn chưa được broker nhận.
-- **Consumer completion:** transaction nghiệp vụ hoặc processed-event marker đã commit, không chỉ việc listener in log “received”.
-- **Message kết thúc lỗi:** nếu cố tình có event không xử lý được, phải được **quarantine/DLQ có kiểm chứng** và đưa vào đối soát riêng.
-- **Giới hạn sai lệch:** 0 event IDs mất không giải thích được, 0 side effect trùng, 0 thao tác commit vượt sequence hợp lệ; thời gian khôi phục và latency theo SLO của lab.
+- **Producer source of truth:** every `eventId` committed into the database/outbox prior to or during the test.
+- **Publisher success:** an attempt receiving confirm ACK **without `basic.return`** when `mandatory=true`.
+- **Publisher `UNKNOWN`:** timeout, connection/channel closure, or dropped confirm; **never** proves the broker never received the message.
+- **Consumer completion:** committed business transaction or processed-event marker—not merely printing "received" in listener logs.
+- **Errored terminal events:** any intentionally unprocessable event must land in a **verified quarantine/DLQ** reconciled separately.
+- **Tolerance bounds:** zero unexplained missing `eventId`s, zero duplicate side effects, zero out-of-order violations; recovery time and tail latency matching lab SLOs.
 
-Một hệ thống có thể **đạt safety nhưng không đạt availability** (ví dụ thiếu majority khiến queue tạm dừng), hoặc **khôi phục availability nhưng không đạt business correctness** (listener tạo hai hóa đơn do redelivery). Không gộp các kết luận này thành một chữ “PASS” chung.
+A system can **pass safety yet fail availability** (e.g., pausing cleanly on lost majority), or **restore availability yet fail business correctness** (e.g., double billing across redeliveries). Never collapse these dimensions into one blanket "PASS."
 
-## 3. Kiểm tra quorum trước khi chọn node để dừng
+## 3. Verify Quorum Before Choosing a Node to Stop
 
-Mỗi quorum queue có một tập thành viên Raft riêng. Với `N` thành viên:
+Every quorum queue holds its own Raft member group. For `N` members:
 
 \[
 \operatorname{majority}(N)=\left\lfloor\frac{N}{2}\right\rfloor+1
@@ -61,7 +61,7 @@ Mỗi quorum queue có một tập thành viên Raft riêng. Với `N` thành vi
 =N-\operatorname{majority}(N)
 \]
 
-| Số members *của queue* | Majority cần | Số members có thể dừng mà vẫn còn majority |
+| Queue's *own* members | Majority needed | Members stoppable while keeping majority |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -70,11 +70,11 @@ Mỗi quorum queue có một tập thành viên Raft riêng. Với `N` thành vi
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Một cluster RabbitMQ có 5 node **không có nghĩa mọi quorum queue có 5 members**. Một queue có thể chỉ có members ở A/B/C; D/E là cluster nodes nhưng **không được bỏ phiếu** khi bầu leader cho queue đó.
+A 5-node RabbitMQ cluster **does not give every quorum queue 5 members**. A queue might live only on A/B/C; nodes D and E belong to the cluster yet **hold zero votes** in that queue's leader elections.
 
-### Phép tính preflight cho một node mục tiêu
+### Preflight Math for a Candidate Target Node
 
-Với mỗi queue Q có member trên node dự kiến dừng:
+For every queue Q holding a member on the candidate node:
 
 ```text
 members(Q)          = {A,B,C}
@@ -83,22 +83,22 @@ candidateStopNode   = A
 afterStopOnline(Q)  = {B,C}
 majority(Q)         = 2
 
-Nếu count(afterStopOnline) >= majority(Q):
-    Thử nghiệm có thể giữ quorum (chưa xét disk/network/resource).
-Ngược lại:
-    Dừng node sẽ khiến Q thiếu majority; KHÔNG thử theo kế hoạch
-    "một node mất nhưng queue vẫn HA".
+If count(afterStopOnline) >= majority(Q):
+    Test can preserve quorum (pending disk/network/resource checks).
+Otherwise:
+    Stopping the node strips Q of majority; DO NOT treat this as
+    a "single node loss keeps queue HA" test.
 ```
 
-Chú ý **online** phải hiểu là các Raft members **thật sự liên lạc/hoạt động**, không chỉ OS process của node còn chạy. Một network partition có thể tách majority/minority dù cả ba container đều còn trạng thái Running.
+Crucially, **online** means Raft members are **mutually reachable and healthy**, not merely OS processes staying up. Network partitions can split majority/minority while all three containers show `Running`.
 
-### Ví dụ topology minh họa
+### Illustrative Topology Diagram
 
 ```mermaid
 flowchart TB
     SOURCE[("Producer outbox / event IDs")] --> EX["qa.events exchange"]
     EX --> Q[("qa.orders.qq / quorum 3 members")]
-    subgraph CLUSTER["RabbitMQ cluster lab"]
+    subgraph CLUSTER["Lab RabbitMQ cluster"]
         A["Node A / queue leader"]
         B["Node B / follower"]
         C["Node C / follower"]
@@ -114,68 +114,68 @@ flowchart TB
     SOURCE --> AUDIT
 ```
 
-Sơ đồ là hai lớp logic: một queue được **nhân bản trên A/B/C**, không phải có thêm một instance queue độc lập nằm bên ngoài cluster. Đường dữ liệu producer và consumer vẫn có thể đi qua node không giữ leader; RabbitMQ định tuyến operations nội bộ tới queue leader.
+Conceptually these are two layers: one logical queue **replicated across A/B/C**, rather than a standalone queue sitting outside the cluster. Both producers and consumers can connect through non-leader nodes while RabbitMQ forwards operations internally to the leader.
 
-## 4. Kế hoạch thử nghiệm có thể lặp lại
+## 4. Repeatable Test Plan
 
-Hãy viết **test manifest** trước khi bật bất kỳ công cụ gây lỗi nào:
+Write a **test manifest** before running any fault tools:
 
-| Trường | Ví dụ lab | Lý do |
+| Field | Lab example | Reason |
 | --- | --- | --- |
-| Môi trường | `rmq-quorum-chaos-lab` | Không nhầm production |
-| RabbitMQ release | Bản patch được pin, ghi nhận runtime | Đối chiếu CLI/semantics |
-| Node names | `rabbit@rmq-a`, `rabbit@rmq-b`, `rabbit@rmq-c` | Dừng đúng node |
-| Vhost | `/qa-quorum` | Cô lập dữ liệu test |
-| Queue | `qa.orders.qq`, type quorum, group size 3 | Khóa đối tượng fault-injection |
-| Exchange/routing | `qa.events` / `orders.created` | Xác minh routing không mất |
-| Publisher | Java Client hoặc Spring AMQP, confirms+returns | Bằng chứng accept |
-| Consumer | Manual ACK sau DB commit | Bằng chứng xử lý |
-| Event cohort | `runId` + 1.000 event IDs | Đối soát không phụ thuộc queue depth |
-| Fault target | Node đang leader/follower xác định **ngay trước injection** | Không chọn nhầm vai trò |
-| Fault mode | Graceful stop / abrupt crash / network partition | Phân biệt cơ chế |
-| Stop condition | Không có majority, confirm latency vượt ngưỡng, log/data bất thường | Dừng thử trước khi thiệt hại lan rộng |
-| Recovery owner | Người có quyền khôi phục node và kiểm tra Raft status | Trách nhiệm rõ |
-| Allowed recovery | Restart **đúng** node đã dừng, restore connectivity | Không reset/delete queue để được màu xanh |
-| Observation window | Từ baseline đến sau khi outbox và consumer drain | Không kết luận quá sớm |
+| Environment | `rmq-quorum-chaos-lab` | Never mistake for production |
+| RabbitMQ release | Pinned patch release noted at runtime | Align CLI and semantics |
+| Node names | `rabbit@rmq-a`, `rabbit@rmq-b`, `rabbit@rmq-c` | Stop exact intended node |
+| Vhost | `/qa-quorum` | Isolate test data |
+| Queue | `qa.orders.qq`, quorum, group size 3 | Lock fault-injection target |
+| Exchange/routing | `qa.events` / `orders.created` | Ensure zero unintended drops |
+| Publisher | Java Client or Spring AMQP, confirms + returns | Acceptance proof |
+| Consumer | Manual ACK after DB commit | Completion proof |
+| Event cohort | `runId` + 1,000 event IDs | Reconcile independent of queue depth |
+| Fault target | Current leader or follower verified **right before injection** | Never guess stale roles |
+| Fault mode | Graceful stop / abrupt crash / network partition | Isolate mechanism |
+| Stop condition | Unexpected majority loss, confirm latency spike, data anomaly | Abort before damage spreads |
+| Recovery owner | Operator authorized to restart nodes and check Raft state | Clear accountability |
+| Allowed recovery | Restart the **exact** stopped node, restore network | Never wipe/delete queues to turn UI green |
+| Observation window | From baseline until after outbox and consumers finish draining | Avoid premature verdicts |
 
-### Đặt các tiêu chí chấp nhận trước khi chạy
+### Define Acceptance Criteria Before Running
 
-Ví dụ minh họa cho một lab, **không phải SLO chung của RabbitMQ**:
+Illustrative lab targets (**not generic RabbitMQ SLOs**):
 
-| Tiêu chí | Mục tiêu thí nghiệm |
+| Criterion | Test target |
 | --- | --- |
-| 1.000 event IDs unique đã commit producer | Đúng 1.000 ID trong source |
-| Lost business obligations | **0** sau khi phục hồi/đối soát |
-| Duplicate business side effects | **0** dù có duplicate deliveries |
-| Publisher unknown events | Có thể >0 trong lỗi; **tất cả phải được giải quyết** |
-| Queue còn majority trong thử lỗi 1 node | **Có** |
-| Queue không commit tiếp khi minority trong thử riêng | **Đúng** |
-| RTO từ lúc gây lỗi tới lúc nghiệp vụ xử lý lại | Theo ngưỡng lab đã công bố trước |
-| Không có thao tác phá hủy dữ liệu thật | **Bắt buộc** |
+| 1,000 unique committed producer event IDs | Exactly 1,000 IDs in source |
+| Lost business obligations | **0** post-recovery and reconciliation |
+| Duplicate business side effects | **0** despite duplicate deliveries |
+| Publisher `UNKNOWN` events | Allowed >0 mid-fault; **100% must resolve** |
+| Queue retains majority in 1-node fault tests | **Yes** |
+| Queue halts minority writes in dedicated minority test | **Yes** |
+| RTO from fault injection to resumed business processing | Within pre-declared lab target |
+| Zero destructive wipes against real customer data | **Mandatory** |
 
-**Không kiểm thử mất quorum bằng cách dừng hai nodes trên production.** Bài có một kịch bản minority để học Raft, nhưng chỉ dành cho cluster lab mà người thực hiện có quyền dừng và khôi phục toàn bộ.
+**Never test quorum loss by stopping two nodes in production.** This lesson includes a minority scenario strictly for learning Raft in a dedicated lab where the operator controls full recovery.
 
-## 5. Các thời điểm và dữ liệu phải ghi lại
+## 5. Timestamps and Telemetry Required
 
-Một **test run** nên có `runId` duy nhất và các mốc:
+Every **test run** needs a unique `runId` tracking key milestones:
 
 ```text
-T0   Baseline healthy: leader/members, connection count, queue depth
-T1   Begin publisher cohort (durable outbox)
-T2   Start/observe consumer processing
+T0   Healthy baseline: leader/members, connections, queue depth
+T1   Start producer cohort (durable outbox)
+T2   Start/verify consumer processing
 T3   Fault injected: stop one follower or leader
-T4   Failure detected / first confirms UNKNOWN
-T5   New leader elected (nếu cần, còn majority)
-T6   Producer and consumer reconnect or recover
+T4   Failure detected / initial UNKNOWN confirms
+T5   New leader elected (when needed and majority remains)
+T6   Producers and consumers reconnect or recover
 T7   Source publishers finish confirming/reconciling all event IDs
-T8   Consumer DB reaches terminal outcome for all expected event IDs
-T9   Stopped node restored and followers catch up
-T10  Evidence collected; cleanup isolated lab resources
+T8   Consumer DB settles terminal outcome for all expected event IDs
+T9   Stopped node restarted and followers catch up
+T10  Collect evidence; clean up isolated lab resources
 ```
 
-Nếu `T4` và `T5` khó đo chính xác, ghi **quan sát từ log/metrics kèm clock và sai số**, không bịa mốc bầu cử chuẩn. Với T3/T5 ở hai máy khác nhau, **đồng bộ đồng hồ/NTP** để so sánh timestamp; đồng hồ lệch có thể làm một election “đi ngược thời gian” trên dashboard.
+If `T4` and `T5` are hard to pinpoint, record **log/metric observations with clock sources and error margins**—never invent numbers. Across multi-host T3/T5 timelines, **sync clocks via NTP** so skewed clocks do not make elections look backwards in time.
 
-### Nhìn từ hai bên publisher và consumer
+### Dual Perspective: Publisher and Consumer
 
 ```mermaid
 sequenceDiagram
@@ -186,81 +186,81 @@ sequenceDiagram
     participant S as Idempotent subscriber
     O->>A: Publish E600, mandatory + confirms
     A->>B: Append/replicate E600
-    Note over A: Operator dừng A khi confirm chưa tới client
-    A--xO: Confirm có thể bị mất
-    Note over B,C: B+C còn 2/3, bầu leader mới
-    O->>B: Retry E600 cùng eventId (attempt mới)
+    Note over A: Operator stops A before confirm reaches client
+    A--xO: Confirm may get lost
+    Note over B,C: B+C hold 2/3, elect new leader
+    O->>B: Retry E600 same eventId (new attempt)
     B->>C: Raft append/replicate
     B-->>O: Publisher confirm ACK
-    B->>S: Deliver E600 / có thể gặp bản trùng
-    S->>S: DB commit nếu chưa xử lý eventId
-    S-->>B: Consumer basic.ack sau commit
+    B->>S: Deliver E600 / possible duplicate
+    S->>S: DB commit if eventId unprocessed
+    S-->>B: Consumer basic.ack after commit
 ```
 
-Không thể khẳng định E600 lần đầu **chắc chắn đã được commit** hoặc **chắc chắn không commit** khi chưa có confirm; đây chính là trạng thái **UNKNOWN**. Kể cả khi producer retry thành công, downstream vẫn phải chống trùng theo `eventId`.
+Lacking confirm, you can neither declare the first E600 attempt **definitely committed** nor **definitely dropped**—that is **`UNKNOWN`**. Even once retries confirm cleanly, downstream must deduplicate by `eventId`.
 
-## 6. Chuẩn bị môi trường thử nghiệm và chứng cứ baseline
+## 6. Lab Environment Setup and Baseline Evidence
 
-Bài dùng giả định **một cluster lab đã được provision** bằng RabbitMQ Cluster Operator, VM hoặc các container có persistent volumes riêng. Quá trình tạo/join cluster, thiết lập Erlang cookie, DNS, credentials, TLS và admin rights phải theo quy trình môi trường cụ thể; **không tự ghép ba broker đang chạy độc lập thành cluster chỉ bằng cách cho cùng queue name**.
+This assumes a **pre-provisioned lab cluster** using RabbitMQ Cluster Operator, VMs, or containers with dedicated persistent volumes. Cluster joining, Erlang cookies, DNS, credentials, TLS, and admin access follow your environment rules; **three standalone brokers sharing identical queue names do not form a cluster**.
 
-### Yêu cầu tối thiểu
+### Minimum Prerequisites
 
-| Thành phần | Yêu cầu của bài lab |
+| Component | Lab requirement |
 | --- | --- |
-| RabbitMQ | Ba nodes healthy trong **cùng cluster**; version/release ghi vào manifest |
-| Failure domains | Nodes có volumes riêng, tránh cùng một tiến trình/volume |
-| Queue | Type quorum, **3 members thật**, có leader online |
-| Publisher | Có địa chỉ thay thế khi một node mất; confirms, returns, persistent message |
-| Consumer | Manual ACK **sau** transaction, ID dedup |
-| Sổ nguồn | Database/outbox chứa danh sách event IDs cần phát |
-| Sổ đích | Database độc lập hoặc schema ứng dụng có unique key theo eventId |
-| Điều khiển lỗi | Quyền dừng/khởi động lại **node lab**, không dùng node production |
-| Giám sát | RabbitMQ CLI/Management, logs, producer/consumer metrics |
-| Recovery | Snapshot/backup lab, owner, quyền restart, xác nhận có thể đưa node trở lại |
+| RabbitMQ | Three healthy nodes in **the same cluster**; exact patch release logged in manifest |
+| Failure domains | Nodes hold separate volumes, avoiding shared process/volume conflicts |
+| Queue | Quorum type, **3 live members**, online leader |
+| Publisher | Multi-endpoint failover support; confirms, returns, persistent delivery |
+| Consumer | Manual ACK **after** DB transaction, ID dedup |
+| Source ledger | Database/outbox holding all expected event IDs |
+| Sink ledger | Separate DB or app schema with unique constraint on `eventId` |
+| Fault control | Permission to stop/restart **lab nodes** only, never production |
+| Observability | RabbitMQ CLI/Management, logs, producer/consumer metrics |
+| Recovery | Lab snapshot/backup, named owner, verified restart capability |
 
-Nếu đặt toàn bộ ba containers trên một **host laptop** và cùng một disk, lab chỉ chứng minh **một RabbitMQ process/container bị dừng**, **không chứng minh chịu được mất cả host, storage zone hay availability zone**. Phải ghi giới hạn đó trong báo cáo.
+Running all three containers on one **laptop** and disk proves survival against **stopping one RabbitMQ process/container**, **never whole-host, storage-zone, or AZ failures**. State that boundary in reports.
 
-### RabbitMQ CLI preflight — chỉ đọc
+### Read-Only RabbitMQ CLI Preflight
 
 ```bash
-# Chạy trong một node lab hoặc qua công cụ RabbitMQ CLI kết nối
-# tới đúng node lab; thay vhost/queue/node name theo môi trường.
+# Run on a lab node or via RabbitMQ CLI targeting the right lab node;
+# substitute environment-specific vhost/queue/node names.
 rabbitmqctl cluster_status
 rabbitmq-diagnostics status
 
-# Kiểm tra type, members, leader và số replicas online.
+# Check type, members, leader, and online replica counts.
 rabbitmq-queues quorum_status --vhost /qa-quorum "qa.orders.qq"
 rabbitmqctl list_queues -p /qa-quorum \
   name type leader members online \
   messages_ready messages_unacknowledged
 
-# Xác định việc dừng node đang chạy lệnh có làm một quorum
-# queue/stream nào mất majority không.
+# Check whether stopping the host running this command costs
+# any quorum queue/stream its majority.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Một số phiên bản RabbitMQ có khác biệt ở tùy chọn `--vhost`, cột `leader/members/online` hoặc cách hiển thị thành viên. Đọc `rabbitmq-queues help quorum_status` và `rabbitmqctl help list_queues` **trên bản broker đang chạy** nếu CLI báo lỗi; không suy “queue khỏe” từ lệnh fail. Các lệnh trên chỉ đọc, không làm dừng node.
+RabbitMQ versions differ slightly on `--vhost` flags, `leader/members/online` columns, and member formatting. Consult `rabbitmq-queues help quorum_status` and `rabbitmqctl help list_queues` **against your running broker** if errors occur; never mistake a failed CLI check for a healthy queue. Commands above are read-only.
 
-**Quorum-critical check phải chạy cho node mà định dừng.** Chạy trên node A nhưng rồi dừng node C không phải một preflight hợp lệ cho C.
+**Run the quorum-critical check targeting the node you plan to stop.** Running it on A before stopping C proves nothing about C.
 
-### Trước mỗi fault injection
+### Before Every Fault Injection
 
-1. Xác nhận **đây là lab độc lập**, đang dùng đúng cluster/context, tenant/vhost và chỉ có synthetic data.
-2. Xác nhận danh sách các quorum queues bị ảnh hưởng; một node chứa **nhiều queues** với membership khác nhau.
-3. Đọc `quorum_status` **ngay trước khi dừng**: leader có thể đã chuyển kể từ lần đo trước.
-4. Với từng queue, tính `onlineMembersAfterStop` và `majority`; không chỉ đếm nodes trên cluster.
-5. Đảm bảo không có node đang down, minority partition, lagging replica không thể catch-up hay resource alarm nguy hiểm.
-6. Chốt cohort `runId`, total expected event IDs, baseline DB snapshots/checksums và producer attempt logs.
-7. Cấu hình stop condition và giới hạn thời gian thử nghiệm; người trực có cách rollback/restart ngay.
-8. Kiểm tra client không chỉ kết nối cứng một node; đảm bảo hệ thống có khả năng reconnect nhưng không bật retry nóng vô hạn.
+1. Confirm **isolated lab context**, right cluster, vhost, and synthetic-only payloads.
+2. List every impacted quorum queue; one node hosts **many queues** with distinct member sets.
+3. Read `quorum_status` **right before stopping**: leadership may have shifted earlier.
+4. For every queue, compute `onlineMembersAfterStop` vs. `majority` rather than counting cluster nodes.
+5. Verify no node is already down, partitioned, lagging irreversibly, or under dangerous alarms.
+6. Lock cohort `runId`, expected `eventId` total, baseline DB snapshots/checksums, and producer attempt logs.
+7. Set explicit abort conditions and time limits with instant rollback/restart ready.
+8. Confirm clients target multiple endpoints and avoid infinite hot retry loops.
 
-### Xác minh không test nhầm production
+### Prevent Running Tests on Production by Mistake
 
-Trong ví dụ dùng Docker, tên containers có thể là `lab-rmq-a`, `lab-rmq-b`, `lab-rmq-c`. **Không bao giờ** thay bằng biến môi trường production lấy từ một script chung mà không in lại cụ thể trước khi thao tác. Lệnh dừng node trong bài được đặt ở phần **fault injection lab-only**, không xuất hiện trong các bước production maintenance.
+In Docker examples, container names look like `lab-rmq-a`, `lab-rmq-b`, `lab-rmq-c`. **Never** source production node names from shared environment scripts without echoing and confirming targets explicitly beforehand. Node-stop commands live strictly under **lab-only fault injection**, never inside production workflows.
 
-## 7. Khai báo topology thử nghiệm
+## 7. Declaring Test Topology
 
-Trên một cluster lab **đã có đủ ba nodes**:
+On a **ready three-node** lab cluster:
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -291,47 +291,47 @@ public final class QuorumSafetyLabTopology {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `durable=true`, `x-queue-type=quorum` và initial group size chỉ có ý nghĩa khi **khai báo queue mới**. Nếu queue đã tồn tại kiểu classic, redeclare không đổi kiểu; có thể đóng channel với `PRECONDITION_FAILED`.
-- `x-quorum-initial-group-size=3` không chứng minh group thực sự đủ ba replicas nếu cluster chưa đủ nodes vào lúc tạo. Luôn xem `quorum_status`.
-- Cấu hình DLX ở đây giúp thử một số nhánh negative ACK; **default dead-lettering có thể là at-most-once**, không được xem nó là bảo đảm tất cả rejected messages đã tới `qa.dead.qq`. Bài kiểm thử an toàn của queue chính nên gửi **payload hợp lệ và tránh TTL/overflow/delete/purge** để không trộn lẫn nguyên nhân mất do chính sách.
-- Với production cần đánh giá [at-least-once dead-lettering trên quorum](https://www.rabbitmq.com/docs/quorum-queues) và các điều kiện `dead-letter-strategy`/`overflow`/target queue. Không bật policy chưa hiểu vào môi trường đang vận hành.
-- Queue `qa.dead.qq` có group size và placement riêng; nếu quan tâm DLQ survival, kiểm tra **cả DLQ membership**, không chỉ work queue.
+- `durable=true`, `x-queue-type=quorum`, and initial group size take effect only on **new queue creation**. Redeclaring an existing classic queue fails with `PRECONDITION_FAILED`.
+- `x-quorum-initial-group-size=3` does not guarantee three live replicas if the cluster lacked nodes at declaration time—verify via `quorum_status`.
+- The DLX here tests negative-ACK branches; **default dead-lettering is at-most-once**, never a guarantee every rejected item enters `qa.dead.qq`. Main safety tests should use **valid payloads and avoid TTL/overflow/delete/purge** so policy drops never muddy results.
+- For production, vet [quorum at-least-once dead-lettering](https://www.rabbitmq.com/docs/quorum-queues) prerequisites (`dead-letter-strategy`, `overflow`, target health) rather than blindly toggling live policies.
+- `qa.dead.qq` has its own group size and placement; inspect **DLQ membership too**, not just the work queue.
 
-### Không dùng queue depth làm nguồn sự thật
+### Never Treat Queue Depth as Source of Truth
 
-Queue có thể có `messages_ready=0` trong khi:
+A queue can show `messages_ready=0` when:
 
-- Consumer đã xử lý và ACK toàn bộ hợp lệ.
-- Consumer đã nhận rồi giữ nhiều message **unacknowledged**.
-- Message bị TTL expire, dead-letter/drop, purge hoặc delete ngoài hợp đồng.
-- Một event UNKNOWN đã được producer gửi nhưng chưa ghi nhận.
-- Consumer đang replay/ack nhanh khiến ready biến động giữa hai lần scrape.
+- Consumers validly processed and ACKed all items.
+- Consumers hold deliveries **unacknowledged**.
+- Messages expired by TTL, dead-lettered/dropped, purged, or deleted outside contract.
+- `UNKNOWN` events never reached the broker.
+- Fast consumers/replays fluctuate Ready between scrapes.
 
-Vì vậy chỉ số đúng cần được suy từ **ID ledger và business transactions**.
+Reconcile truth strictly through **ID ledgers and business transactions**.
 
-## 8. Thiết kế sổ đối soát trước khi gây lỗi
+## 8. Design the Reconciliation Ledger Before Fault Injection
 
-Đối soát bằng IDs phải độc lập với số messages vật lý vì **at-least-once** có thể tạo duplicates:
+Reconciling by unique IDs decouples correctness from physical delivery counts under **at-least-once** duplicates:
 
 ```text
-P = tập các (runId, eventId) đã COMMIT vào source outbox
-A = tập eventIds có ít nhất một publish attempt confirmed + routed
-U = tập eventIds có attempt UNKNOWN chưa giải quyết
-B = tập eventIds đã commit business effect ở subscriber DB
-Q = tập eventIds được quarantine bền vững có owner/khả năng replay
+P = set of (runId, eventId) COMMITTED to source outbox
+A = set of eventIds with >=1 confirmed + routed publish attempt
+U = set of eventIds with unresolved UNKNOWN publish attempts
+B = set of eventIds with committed business effect in subscriber DB
+Q = set of eventIds durably quarantined with owner/replay path
 
-Yêu cầu khi kết thúc và hệ thống đã drain:
-  Mọi eventId thuộc P phải thuộc B hoặc Q (theo hợp đồng lab).
-  Số business side effects cho mỗi (subscriber,eventId) <= 1.
-  Không eventId nào bị đánh dấu CONFIRMED chỉ vì timeout/UNKNOWN.
-  Không eventId nào mất khỏi P vì producer process đã crash.
+End-of-test invariant after drain completes:
+  Every eventId in P belongs to B or Q (per lab contract).
+  Business side effects per (subscriber, eventId) <= 1.
+  Zero eventIds marked CONFIRMED solely from timeout/UNKNOWN.
+  Zero eventIds vanished from P on producer crash.
 ```
 
-Lưu ý `A` không phải tập tuyệt đối hoàn chỉnh trong failure: một message có thể **đã được committed trên quorum queue** nhưng publisher không nhận confirm. Sau retry nó có thể xuất hiện trong `B` dù attempt đầu vẫn thuộc UNKNOWN. **Không dùng `P - A` làm bằng chứng trực tiếp đã mất message**.
+Note `A` is incomplete mid-failure: a message might have **committed on the quorum queue** without delivering its confirm. After retry it lands in `B` even though attempt 1 read `UNKNOWN`. **Never treat `P - A` as direct proof of lost messages**.
 
-### PostgreSQL schema cho lab
+### Lab PostgreSQL Schema
 
 ```sql
 CREATE TABLE lab_source_events (
@@ -375,14 +375,14 @@ CREATE TABLE lab_business_effects (
 );
 ```
 
-Schema là ví dụ **cho môi trường PostgreSQL thử nghiệm**, không phải mô hình thanh toán production. `payload_hash` có thể dùng SHA-256 của nội dung JSON canonicalized/bytes gốc; định nghĩa hash phải ổn định xuyên producer và consumer. Không lưu tokens hoặc dữ liệu nhạy cảm trong test.
+This schema illustrates a **test PostgreSQL setup**, not a production payments ledger. `payload_hash` can hash canonicalized JSON or raw bytes consistently across producer and consumer. Avoid placing tokens or sensitive inputs in test data.
 
-**Quan trọng:** số sự kiện được xử lý trong một trường hợp lỗi (ví dụ 1.000) phải được **commit nguồn trước** hoặc đồng thời với event outbox trong cùng transaction. Nếu process producer crash trước khi ghi nguồn, event ấy không thuộc tập `P` nên không thể kết luận hệ thống đã làm mất nghĩa vụ đã commit.
+**Crucial rule:** the test cohort (e.g., 1,000 events) must **commit into the source table upfront** or inside the same transaction as outbox creation. If a producer crashes before writing the source row, that item never entered `P` and cannot count as a lost committed obligation.
 
-### SQL truy tìm event ID chưa xử lý
+### SQL Finding Unprocessed Event IDs
 
 ```sql
--- :run_id được bind qua JDBC/prepared statement (không nối chuỗi).
+-- :run_id bound via JDBC/prepared statement (never string concatenation).
 SELECT src.event_id, src.publish_state, src.created_at
 FROM lab_source_events AS src
 LEFT JOIN lab_processed_events AS dst
@@ -394,13 +394,13 @@ WHERE src.run_id = :run_id
 ORDER BY src.created_at, src.event_id;
 ```
 
-Kết quả query trống **sau khi consumer đã drain** và không có quarantine có thể là bằng chứng tốt cho cohort ấy. Nếu kết quả còn 10 IDs trong khi queue đang thiếu quorum, đó là **work chưa hoàn tất**, không phải bằng chứng đã mất dữ liệu. Chỉ kết luận mất sau khi kiểm tra source/outbox, pending retry/DLQ, queue lifecycle, logs, retention và khoảng thời gian recovery.
+An empty result **after consumers drain** with zero quarantines demonstrates complete cohort processing. If 10 IDs appear while the queue lacks quorum, that shows **unfinished work**, not permanent loss—prove loss only after auditing outbox, pending retries/DLQ, queue lifecycle, logs, retention, and recovery timelines.
 
-### SQL kiểm tra số lần tác dụng phụ
+### SQL Checking Side-Effect Multiplicity
 
 ```sql
--- Với bảng lab_business_effects thiết kế PRIMARY KEY (subscriber,runId,eventId),
--- mỗi event có tối đa một bản ghi, nhưng hãy kiểm chứng counter không tăng trùng.
+-- With PRIMARY KEY (subscriber,runId,eventId) on lab_business_effects,
+-- max one row exists per event, yet verify effect_counter never incremented twice.
 SELECT event_id, effect_counter
 FROM lab_business_effects
 WHERE run_id = :run_id
@@ -417,117 +417,117 @@ WHERE run_id = :run_id
   AND subscriber = 'order-projection';
 ```
 
-**Bảng không tự ngăn lỗi side effect bên ngoài database** (gửi email/charge payment). Nếu cần kiểm chứng external API, dùng một **fake downstream có idempotency key** và sổ nhận riêng; không dùng dịch vụ thanh toán/sms thật trong fault-injection.
+**DB tables do not guard external side effects** (emails, HTTP payment calls). To test external APIs, pair a **mock downstream enforcing idempotency keys** and its own ledger; never hit real payment/SMS providers during fault injection.
 
-## 9. Ma trận kịch bản cần chạy riêng biệt
+## 9. Matrix of Isolated Scenarios to Execute
 
-| Test | Can thiệp | Majority queue Q=3 | Kỳ vọng ở RabbitMQ | Kỳ vọng ở ứng dụng |
+| Test | Injection | Queue majority (Q=3) | Expected RabbitMQ behavior | Expected app behavior |
 | --- | --- | --- | --- | --- |
-| T0 | Không can thiệp | 3/3 | Baseline ổn định | Cohort xử lý hết, không trùng |
-| T1 | **Graceful stop follower** | 2/3 | Leader giữ nguyên, queue tiếp tục | Publisher confirms, consumer progress |
-| T2 | **Graceful stop leader** | 2/3 | Raft election/leader transfer; có thể gián đoạn ngắn | Retry UNKNOWN, reconnect, idempotency |
-| T3 | **Abrupt leader process crash** (lab) | 2/3 | Election/catch-up; timing khác graceful stop | Sổ publish UNKNOWN, không mất nghĩa vụ |
-| T4 | **Client-connected node down**, queue leader ở node khác | 2/3 | Queue có thể vẫn healthy | TCP recovery cần kiểm chứng |
-| T5 | **Second member down** (lab riêng) | 1/3 | Không có majority; không thể tiếp tục commit | Outbox giữ pending, không ACK mù |
-| T6 | **Partition 2+1** (lab riêng) | Phía 2 có quorum | Majority có thể bầu leader; minority không thể commit | Reconnect tới đường hợp lệ, đối soát |
-| T7 | **Restore follower** | 3/3 sau catch-up | Replica đồng bộ lại | Có thể kết thúc maintenance window |
-| T8 | **Kill consumer sau DB commit, trước ACK** | Queue còn quorum | Delivery có thể redeliver | Business side effect vẫn một lần |
+| T0 | None | 3/3 | Stable baseline | Full cohort applied, 0 duplicates |
+| T1 | **Graceful stop follower** | 2/3 | Leader stays, queue continues | Confirms proceed, consumers progress |
+| T2 | **Graceful stop leader** | 2/3 | Raft election/transfer; brief pause | Retry `UNKNOWN`, reconnect, idempotency |
+| T3 | **Abrupt leader crash** (lab) | 2/3 | Election/catch-up; timings differ from graceful | Ledger handles `UNKNOWN`, 0 lost obligations |
+| T4 | **Client-connected node stops** while leader stays elsewhere | 2/3 | Queue remains healthy | Verifies client TCP recovery |
+| T5 | **Second member stops** (isolated lab) | 1/3 | No majority; stops new commits safely | Outbox holds pending; never ACK blindly |
+| T6 | **2+1 partition** (isolated lab) | 2-side keeps quorum | Majority elects leader; minority blocked | Route clients cleanly; reconcile |
+| T7 | **Restore follower** | 3/3 after catch-up | Replicas re-sync | Ready to conclude maintenance window |
+| T8 | **Kill consumer post-DB commit before ACK** | Quorum healthy | Broker redelivers | Business side effect runs once |
 
-**T1–T8 là các lần chạy độc lập hoặc có reset/khôi phục đầy đủ trước lần kế tiếp**, không phải một chuỗi liên tục dừng càng nhiều node càng tốt. Không gây lỗi mới khi queue đang degraded từ lần trước.
+**T1–T8 are independent runs separated by full recovery/reset**, never a single reckless chain killing node after node. Never inject a new fault while a queue remains degraded from the prior test.
 
-## 10. T1 — Dừng một follower có kiểm soát
+## 10. T1 — Controlled Stop of a Follower
 
-**Giả thiết ngay trước test:** queue `qa.orders.qq` có members A/B/C đều online, leader A, followers B/C. Operator chọn **C là follower** sau khi đọc `quorum_status`, **không chọn cố định theo tên máy**.
+**Precondition right before test:** queue `qa.orders.qq` has 3/3 members A/B/C online, leader A, followers B/C. Operator selects **C as follower** strictly after inspecting live `quorum_status`, **never blindly by hostname**.
 
-### Trước khi dừng
+### Before Stopping
 
-1. Kiểm tra C có phải member của những queues quan trọng khác không; một node là follower của Q nhưng có thể là **leader của một queue khác**.
-2. Kiểm tra dừng C có giữ majority cho **tất cả quorum queues trong scope** không.
-3. Chạy đợt baseline 100 synthetic messages để ghi confirm p95/p99 và consumer completion.
-4. Bắt đầu cohort 1.000 events, giữ persistent outbox để tiến trình có thể retry.
-5. Đảm bảo **không có test khác đang dừng A/B** cùng lúc.
+1. Check whether C hosts or **leads any other critical quorum queues** (follower on Q can still be leader elsewhere).
+2. Confirm stopping C preserves majority across **every quorum queue in scope**.
+3. Run a 100-event synthetic baseline capturing confirm p95/p99 and completion.
+4. Start the 1,000-event cohort backed by persistent outbox retries.
+5. Verify **zero concurrent stops on A or B**.
 
-### Dừng C — chỉ trên container lab độc lập
+### Stop C — Strictly on an Isolated Lab Container
 
 ```bash
-# Chỉ khi đã xác minh container này là C-FOLLOWER của queue test.
-# Không áp dụng command cho bất kỳ node production nào.
+# Only after verifying this container is follower C of the test queue.
+# Never run against production nodes.
 docker stop --time=20 lab-rmq-c
 
-# Quan sát leader, followers, online members từ node còn sống:
+# Inspect leader, followers, and online members from a live node:
 docker exec lab-rmq-a rabbitmq-queues quorum_status \
   --vhost /qa-quorum qa.orders.qq
 docker exec lab-rmq-a rabbitmqctl cluster_status
 ```
 
-`docker stop` gửi tín hiệu để ứng dụng/container **dừng có thời gian grace**, không phải mô phỏng một disk loss. Nếu broker được chạy bằng Systemd/Kubernetes/operator thay vì Docker, cần dùng API maintenance tương ứng của **lab**, không copy lệnh Docker vào production.
+`docker stop` sends a graceful shutdown signal rather than simulating sudden disk destruction. Where Systemd/Kubernetes/Operators manage brokers, invoke the **lab's** corresponding maintenance mechanism rather than mixing Docker commands into production runbooks.
 
-### Kết quả cần quan sát
+### What to Observe
 
-- A vẫn có thể là leader; **không cần election mới chỉ vì follower C mất**.
-- A+B=2/3 có majority, producer vẫn có thể nhận confirm nếu queue/broker đủ khỏe.
-- Queue mất một phần dự phòng; một lỗi tiếp theo ở A hoặc B sẽ làm mất quorum.
-- Nếu publisher/consumer ban đầu kết nối đến C, họ **vẫn mất TCP connection** và phải reconnect dù queue leader ở A khỏe.
-- Throughput/latency có thể thay đổi do replication/flow control; không mặc nhiên nhanh hơn khi ít replicas online.
+- A usually stays leader; **losing follower C triggers no mandatory election**.
+- A+B=2/3 preserves majority, letting publishers confirm normally if healthy.
+- Redundancy margin is now 0; losing A or B next breaks quorum.
+- Publishers or consumers connected originally to C **still lose TCP connections** and must reconnect even though leader A remained up.
+- Latency/throughput can shift due to replication/flow control—fewer online replicas is not automatically faster.
 
-### Khôi phục và kiểm chứng
+### Recovery and Verification
 
 ```bash
-# Trên cluster lab, khởi động lại đúng node đã dừng.
+# In the lab cluster, restart the exact stopped node.
 docker start lab-rmq-c
 
-# Khi node đã thực sự join lại:
+# Once rejoined:
 docker exec lab-rmq-a rabbitmq-queues quorum_status \
   --vhost /qa-quorum qa.orders.qq
 docker exec lab-rmq-a rabbitmqctl cluster_status
 ```
 
-**Không kết thúc test chỉ vì container đã Running.** Phải xác nhận C online trong **queue membership** và đã catch up đủ để quay lại failure budget như mong đợi, đồng thời producer/consumer reconnect và `P` được đối soát với `B/Q`.
+**Never end the test merely because the container shows `Running`.** Verify C is online in **queue membership** and caught up to restore failure margin, clients reconnected, and `P` reconciles cleanly against `B/Q`.
 
-### Tiêu chí PASS cho T1
+### PASS Criteria for T1
 
-1. Queue vẫn có đa số thành viên khi C dừng.
-2. Không có message obligation đã commit ở source bị thất lạc ngoài khả năng đối soát.
-3. Consumer không tạo duplicate business effect khi connection C bị mất.
-4. Sau khi C phục hồi, membership/replication ở trạng thái bình thường và không cần force-reset.
+1. Queue preserved majority while C stayed stopped.
+2. Zero source-committed obligations lost beyond reconciliation.
+3. Consumers triggered zero duplicate business effects when connections to C dropped.
+4. Once C recovered, membership/replication normalized without force-resetting anything.
 
-**Nếu A không còn leader do một lý do khác giữa chừng**, phải ghi rõ thay đổi; đó không còn là thử nghiệm “chỉ follower dừng mà leadership giữ nguyên” thuần túy.
+**If leadership shifted off A unexpectedly mid-test**, document why; it is no longer a clean "follower-only stop keeping leadership fixed" trial.
 
-## 11. T2 — Dừng leader và đo bầu cử mới
+## 11. T2 — Stopping the Leader and Measuring Re-Election
 
-**Điều kiện bắt buộc:** queue là Q(A/B/C)=3/3 online, leader A thật sự đang trên A; B/C khỏe. Lấy lại `quorum_status` **ngay trước fault injection**, bởi leader có thể đã chuyển từ lúc bắt đầu bài lab.
+**Mandatory preconditions:** Q(A/B/C)=3/3 online, A truly holds leadership, B/C healthy. Re-run `quorum_status` **right before fault injection** in case leadership migrated earlier.
 
-### Graceful stop khác maintenance drain
+### Graceful Stop vs. Maintenance Drain
 
-Hai tình huống cần tách rõ:
+Keep two cases clearly distinct:
 
-- **Node graceful stop nhưng không proactive drain:** leader có thể mất và followers phải phát hiện/bầu lại, cho phép đo downtime của tình huống dừng tiến trình có trật tự.
-- **Planned maintenance với `rabbitmq-upgrade drain`:** RabbitMQ cố gắng chuyển leaders và ngăn node nhận kết nối/leadership mới **trước** khi process dừng. Đây là kiểm thử **quy trình giảm gián đoạn**, không đại diện cho crash bất ngờ của leader.
+- **Graceful stop without proactive drain:** leadership is lost abruptly to peers, forcing followers to detect absence and hold an election—measuring unplanned process-stop downtime.
+- **Planned maintenance with `rabbitmq-upgrade drain`:** RabbitMQ proactively shifts leaders away and blocks new connections/leadership **before** shutting down—testing **planned disruption minimization**, not sudden leader loss.
 
-Nếu mục tiêu của lab là đo **election sau unexpected loss**, **không chạy drain trước**, vì drain có thể đã chuyển leader khỏi A; khi đó dừng A không còn là leader failure.
+If your goal is testing **unexpected leader election**, **skip `drain` beforehand**, or drain will evacuate leadership off A before you ever stop it.
 
-### Stop leader trên cluster lab
+### Stopping the Leader in Lab
 
 ```bash
-# Chỉ trên lab và chỉ sau khi confirm A hiện là queue leader.
+# Lab only, after verifying A currently leads the queue.
 docker stop --time=20 lab-rmq-a
 
-# Đọc trên một node sống; không gọi CLI qua A đã dừng.
+# Query a surviving node; never run CLI against stopped A.
 docker exec lab-rmq-b rabbitmq-queues quorum_status \
   --vhost /qa-quorum qa.orders.qq
 docker exec lab-rmq-b rabbitmqctl cluster_status
 ```
 
-### Kỳ vọng
+### Expectations
 
-1. Trong lúc leader mất, những publish attempts đang in flight có thể không có kết quả ngay.
-2. B/C=2/3 majority có thể bầu **B hoặc C** làm leader mới, không bảo đảm node thắng trước.
-3. Publisher/consumer có thể phải reconnect hoặc chờ queue operation tiếp tục; mức gián đoạn đo theo logs/timestamps thực tế.
-4. Event đã có **confirm ACK đúng semantics** không mặc nhiên bị mất chỉ vì A dừng, khi Raft majority còn và storage khỏe.
-5. Event chưa nhận confirm ACK có thể đã được committed hoặc chưa: đánh dấu **UNKNOWN**, dùng outbox retry **cùng event ID**.
-6. Consumer ACK có thể bị mất đúng thời điểm connection/leader chuyển, tạo redelivery; processed-event ledger phải ngăn side effect trùng.
+1. While the leader is gone, in-flight publishes lack immediate confirmation.
+2. B/C=2/3 majority elects **either B or C**—never guarantee which one wins upfront.
+3. Publishers and consumers reconnect or pause until queue operations resume; record real timestamps/gaps.
+4. Events carrying **valid confirm ACKs** are not lost merely because A stopped while Raft majority and storage remain healthy.
+5. In-flight events without confirm ACKs might have committed or not: flag **`UNKNOWN`** and retry **the same `eventId`** from outbox.
+6. Consumer ACKs lost mid-transition trigger redeliveries; processed-event ledgers prevent duplicate side effects.
 
-### Bật lại leader cũ
+### Restarting the Old Leader
 
 ```bash
 docker start lab-rmq-a
@@ -535,195 +535,195 @@ docker exec lab-rmq-b rabbitmq-queues quorum_status \
   --vhost /qa-quorum qa.orders.qq
 ```
 
-**Đừng yêu cầu A tự trở lại làm leader.** Raft election term hiện hành có thể để B/C làm leader và A trở thành follower. Thử nghiệm được coi đạt khi membership khỏe, operations phục hồi và dữ liệu được đối soát, không phải khi leader nằm trên đúng node ban đầu.
+**Do not expect A to reclaim leadership automatically.** The active Raft term keeps B or C as leader while A rejoins as a follower. Success means healthy membership, resumed traffic, and reconciled IDs—not forcing leadership back to A.
 
-### Cách tính thời gian khôi phục
+### Measuring Recovery Time
 
 ```text
-faultInjectedAt = lúc lệnh stop leader bắt đầu có hiệu lực
-firstSuccessfulConfirmedAt = lần producer nhận confirm ACK hợp lệ
-firstBusinessAppliedAt = lần subscriber commit một event sau fault
+faultInjectedAt = timestamp leader stop took effect
+firstSuccessfulConfirmedAt = timestamp producer saw valid confirm ACK again
+firstBusinessAppliedAt = timestamp subscriber committed first post-fault event
 
 publisherRecovery = firstSuccessfulConfirmedAt - faultInjectedAt
 businessRecovery  = firstBusinessAppliedAt - faultInjectedAt
 ```
 
-**Hai giá trị khác nhau**. Publisher có thể gửi trở lại nhưng consumer còn đang reconnect hoặc business DB không khả dụng. Cần báo cáo p95/p99 confirms, số events UNKNOWN và thời gian từ T3 tới lúc toàn cohort drain, không chỉ một số “leader election mất X ms”.
+**These two numbers differ.** Publishers can recover while consumers lag or downstream DBs stall. Report p95/p99 confirms, `UNKNOWN` counts, and total T3→cohort-drain duration, never merely "election took X ms."
 
-## 12. T3 — Mô phỏng leader crash bất ngờ
+## 12. T3 — Simulating an Abrupt Leader Crash
 
-Để kiểm tra crash khác graceful stop, trong **lab độc lập hoàn toàn**, dùng lỗi tiến trình không có cơ hội chạy maintenance/drain:
+To test ungraceful failure separate from graceful shutdown, **strictly inside an isolated lab**, terminate the process without drain/cleanup opportunity:
 
 ```bash
-# TUYỆT ĐỐI CHỈ TRÊN CLUSTER LAB, node leader được xác minh.
-# Gửi SIGKILL để dừng process/container tức thì.
+# STRICTLY LAB CLUSTER ONLY on verified leader node.
+# Send SIGKILL for instant process/container termination.
 docker kill --signal=SIGKILL lab-rmq-a
 
-# Quan sát queue từ node còn sống:
+# Inspect queue from a surviving node:
 docker exec lab-rmq-b rabbitmq-queues quorum_status \
   --vhost /qa-quorum qa.orders.qq
 
-# Khi thu đủ bằng chứng, phục hồi đúng container:
+# Once evidence is collected, restart the same container:
 docker start lab-rmq-a
 ```
 
-Đây là thử nghiệm **process/container crash**, không phải mất disk, lỗi volume, mất cả AZ hay mất toàn mạng. Những failure modes đó phải thử riêng nếu sản phẩm có mục tiêu chịu lỗi tương ứng.
+This tests a **process/container crash**—not disk loss, volume corruption, full-AZ failure, or network drop. Test those failure modes separately if required by your SLA.
 
-### Tại sao crash test quan trọng?
+### Why Crash Testing Matters
 
-`docker stop` có thời gian graceful shutdown; `docker kill --signal=SIGKILL` không cho ứng dụng thực hiện cleanup bình thường. Khác biệt có thể thể hiện ở:
+`docker stop` lets the process flush and close cleanly; `docker kill --signal=SIGKILL` cuts it off mid-instruction. Observable differences appear in:
 
-- Thời điểm failure detector nhận thấy leader biến mất.
-- Số publish attempts đang in flight và confirmations bị mất.
-- Consumer TCP connections/channels bị đóng đột ngột.
-- Mức độ xử lý và phục hồi Raft log khi node cũ khởi động lại.
-- Việc A trở lại phải catch up trước khi queue có đủ dự phòng như kỳ vọng.
+- Time until peer failure detectors notice the vanished leader.
+- In-flight publish attempts and lost confirmations.
+- Abruptly severed consumer TCP sockets/channels.
+- Raft log replay upon restarting the crashed node.
+- Catch-up time required before A restores full redundancy.
 
-**Không so sánh “mất ít nhất một packet” hay “0 dữ liệu mất” chỉ qua log ứng dụng.** Dữ liệu xác nhận cần đi kèm publisher confirms, outbox ledger, subscriber DB, RabbitMQ queue lifecycle và chính sách TTL/DLX.
+**Never declare "1 packet lost" or "0 loss" solely from app stdout logs.** Cross-reference publisher confirms, outbox ledgers, subscriber DBs, queue lifecycle, and TTL/DLX policies.
 
-### Không làm sau crash
+### Forbidden Post-Crash Actions
 
-- Không xóa Docker volume của A để “restart sạch”; lúc đó đã chuyển thành **data-loss test** khác.
-- Không xóa/redeclare queue nhằm khôi phục nhanh biểu đồ ready.
-- Không chạy `force_boot`/`reset`/`forget_cluster_node` nếu còn có thể khôi phục member hợp lệ.
-- Không thực hiện crash lần hai khi B/C chưa healthy và A chưa bắt kịp.
+- Never delete A's Docker volume for a "clean restart"—that turns it into a different **data-loss test**.
+- Never delete/redeclare the queue to clear dashboards quickly.
+- Never run `force_boot`/`reset`/`forget_cluster_node` while legitimate members remain recoverable.
+- Never inject a second crash before B/C stabilize and A finishes catching up.
 
-## 13. T4 — Node mất kết nối client nhưng queue không mất leader
+## 13. T4 — Stopping a Client-Connected Node While Queue Leadership Stays Up
 
-Một phép thử hữu ích là đặt producer kết nối ban đầu tới **follower C**, trong khi leader vẫn ở A. Sau đó dừng C:
+Connect the producer initially to **follower C** while leader A runs safely elsewhere, then stop C:
 
 ```text
-T0: Producer TCP -> C, queue Q leader A
-T1: Publisher đang gửi E100..E200 qua C
-T2: C down; producer TCP mất
-T3: Queue Q còn A+B majority, A có thể vẫn là leader
-T4: Producer kết nối lại qua A hoặc B
-T5: Outstanding attempts qua C có thể UNKNOWN;
-    retry cùng event ID từ outbox
+T0: Producer TCP -> C, queue Q leader on A
+T1: Producer sends E100..E200 via C
+T2: C dies; producer TCP drops
+T3: Queue Q retains A+B majority; A stays leader
+T4: Producer reconnects via A or B
+T5: Outstanding attempts through C may go UNKNOWN;
+    retry same event ID from outbox
 ```
 
-Thử nghiệm chứng minh: **queue Raft healthy không có nghĩa mọi client connections healthy**. Nếu chỉ test “leader A down” mà bỏ qua tình huống endpoint C down, có thể không phát hiện producer đang hardcode `rmq-c:5672` và không biết reconnect tới node khác.
+This proves: **a healthy Raft queue does not guarantee healthy client sockets**. Testing only "leader A down" misses producers accidentally hardcoded to `rmq-c:5672` lacking multi-node recovery.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-- Java Client/Spring AMQP có **nhiều địa chỉ** hoặc service endpoint HA không?
-- DNS/load balancer có loại C đang down khỏi lựa chọn mới không?
-- Client automatic recovery được bật và có retry backoff không?
-- Các publisher confirms outstanding có bị ứng dụng coi nhầm là NACK chắc chắn không?
-- Consumer connections tới C có được tái tạo subscriptions/ACK mode chính xác không?
-- Sau recovery, processed-event ledger có chặn duplication không?
+- Do Java Client / Spring AMQP configs provide **multiple endpoints** or an HA service endpoint?
+- Do DNS/load balancers steer new connections away from dead C?
+- Are client automatic recovery and retry backoff enabled?
+- Does the app avoid misclassifying `UNKNOWN` confirms as definitive NACKs?
+- Do consumer connections recovering off C re-register subscriptions and manual ACK modes cleanly?
+- Post-recovery, does the processed-event ledger block all duplicates?
 
-## 14. T5 — Mất đa số members: kiểm thử tính an toàn của minority
+## 14. T5 — Majority Loss: Testing Minority Safety Behavior
 
-Đây là bài test **trên một cluster thử nghiệm dành riêng cho fault injection**, không phải một kiểu kiểm thử HA được phép áp dụng trực tiếp vào production.
+This test runs **strictly on an isolated fault-injection cluster**, never as an HA check permitted in production.
 
-Giả sử queue Q members A/B/C=3, majority=2:
+Suppose Q holds members A/B/C=3, majority=2:
 
 ```mermaid
 flowchart LR
-    A["A đã dừng"] -.-> Q[("Quorum queue Q")]
-    B["B đã dừng"] -.-> Q
-    C["C còn chạy: 1/3"] --> Q
-    Q --> REJECT["Không đủ majority để commit thay đổi trạng thái"]
-    OUTBOX[("Producer outbox còn pending")] --> BACKOFF["Rate-limited retry sau khi quorum phục hồi"]
+    A["A stopped"] -.-> Q[("Quorum queue Q")]
+    B["B stopped"] -.-> Q
+    C["C still up: 1/3"] --> Q
+    Q --> REJECT["Lacks majority to commit state changes"]
+    OUTBOX[("Producer outbox holds pending")] --> BACKOFF["Rate-limited retry after quorum restores"]
     BACKOFF --> Q
 ```
 
-### Quy trình lab tách biệt
+### Isolated Lab Procedure
 
-1. Ghi baseline khi A/B/C đều online và producer/consumer đã đối soát một cohort nhỏ.
-2. Dừng A, kiểm chứng B+C=2/3 còn majority.
-3. **Kiểm tra quorum-critical** trên B trước khi dừng B: thao tác này được kỳ vọng sẽ bị đánh dấu **không an toàn** cho queue Q.
-4. Chỉ khi đang chạy kịch bản fault-injection minority **được phép trong lab độc lập**, dừng thêm B; C chỉ còn 1/3.
-5. Thử publish một tập **synthetic** qua C và ghi timeout/không có confirm ACK hợp lệ trong thời gian kiểm thử; **không tạo vòng lặp retry nóng**.
-6. Kiểm tra queue Q không xác nhận trạng thái thay đổi mới một cách an toàn khi thiếu majority.
-7. Khởi động lại một member cũ còn dữ liệu hợp lệ, phục hồi 2/3 và chờ election/catch-up.
-8. Cho producer retry những events chưa được confirm với cùng event IDs.
-9. Đối soát sự kiện ở producer/consumer, xác nhận không tạo history committed xung đột.
-10. Khôi phục member còn lại, kiểm tra queue 3/3 healthy trước khi hoàn tất.
+1. Capture baseline with A/B/C online and a small reconciled cohort.
+2. Stop A and verify B+C=2/3 retains majority.
+3. **Run quorum-critical check** on B before stopping B: confirm it flags **unsafe** for Q.
+4. Strictly within an **authorized minority chaos scenario**, stop B as well; C remains 1/3.
+5. Send a small **synthetic** batch via C and observe timeouts / lack of valid confirm ACKs during testing; **avoid hot retry loops**.
+6. Verify Q refuses to safely confirm new state changes without majority.
+7. Restart one original member holding intact data, restoring 2/3, and await election/catch-up.
+8. Let the producer retry unconfirmed events using identical event IDs.
+9. Reconcile producer/consumer ledgers confirming zero conflicting committed histories.
+10. Restart the final member and verify 3/3 health before closing.
 
-**Không dùng failure này để chứng minh “quorum queue thiếu availability là bug”.** Thiếu quorum mà queue từ chối commit mới là **hành vi safety có chủ đích** của Raft. Điều cần tìm là **ứng dụng có giữ được business obligations và phục hồi sau khi majority trở lại không**.
+**Never report "quorum queue lacked availability here" as a bug.** Refusing writes without majority is Raft's **intentional safety behavior**. What you validate is **whether the application retains all business obligations and recovers once majority returns**.
 
-### Trạng thái gửi khi thiếu quorum
+### Send States Under Missing Quorum
 
-Không ghi mọi timeout là “FAILED chắc chắn”: nếu một attempt xảy ra trước thời điểm majority mất và confirm chưa về, kết quả vẫn **UNKNOWN**. Khi chỉ còn 1/3, producer không thể dựa trên trạng thái TCP của C để nói message đã committed. Sau recovery, cần dùng outbox retry và idempotency.
+Never mark every timeout as "definitely FAILED": attempts dispatched right before majority vanished may have committed or not (`UNKNOWN`). At 1/3, a live TCP connection to C proves nothing about commits. Recover via outbox retries + idempotency.
 
-### Dừng ở ngưỡng đã công bố
+### Stop at Pre-Declared Limits
 
-Khi queue mất majority, đừng ép load 10.000 requests/giây chỉ để đo timeout. Dùng vài synthetic attempts giới hạn và đo thời gian thất bại, sau đó **ưu tiên recovery**. Một pending backlog lớn trong kịch bản này sẽ làm việc đối soát khó khăn mà không bổ sung bằng chứng safety đáng kể.
+Once quorum drops, do not blast 10,000 req/s just to watch timeouts. Fire a small bounded synthetic probe, log failure behavior, and **prioritize restoring majority**. Huge unconfirmed piles only complicate reconciliation without proving anything extra about safety.
 
-## 15. T6 — Network partition 2+1
+## 15. T6 — 2+1 Network Partition
 
-Network partition khác process stop: cả A, B và C có thể vẫn chạy nhưng **không trao đổi Raft messages với nhau được**.
+Unlike process stops, during a network partition A, B, and C stay running yet **cannot exchange Raft packets**.
 
 ```text
 Quorum queue: A/B/C, majority=2
 Partition I:  A      (1/3, minority)
 Partition II: B + C  (2/3, majority)
 
-A: có thể còn mở cổng AMQP và giữ TCP,
-   nhưng không được tiếp tục commit Q an toàn.
+A: keeps AMQP ports and TCP sockets open,
+   yet cannot safely continue committing Q.
 
-B/C: nếu liên lạc và có majority, bầu leader rồi
-     có thể tiếp tục xử lý Q.
+B/C: communicate with majority, elect a leader,
+     and continue serving Q.
 ```
 
-Để mô phỏng, dùng **môi trường chaos network có khả năng khôi phục** hoặc network namespaces cô lập của lab, với rule cụ thể chỉ tác động traffic giữa các node RabbitMQ lab. Không áp firewall/route rules lên máy/cluster production hoặc mạng dùng chung chỉ để thử Raft.
+To simulate, use **reversible chaos networking tooling** or isolated lab network namespaces filtering traffic solely between lab RabbitMQ nodes. Never deploy firewall/route drops on production or shared networks just to watch Raft split.
 
-### Điều kiện đạt
+### Pass Criteria
 
-- Chỉ phía majority có thể hoàn tất các thay đổi queue theo consensus.
-- Phía minority không tự xác nhận một lịch sử message độc lập xung đột.
-- Client có thể reconnect qua node majority sau khi điều hướng endpoint hợp lệ.
-- Sau khi nối lại mạng, queue membership/leader/log phục hồi.
-- Sự kiện gửi đúng thời điểm partition có outcome UNKNOWN được đối soát như bình thường.
+- Only the majority side commits queue state transitions via consensus.
+- Minority side never independently confirms conflicting message histories.
+- Clients reconnect onto majority nodes once endpoints steer them cleanly.
+- Once networking heals, queue membership, leadership, and logs re-converge.
+- Events hitting the partition window record `UNKNOWN` and reconcile properly.
 
-**Ghi rõ giới hạn:** nếu tất cả nodes đặt cùng một host/virtual network, bài test chỉ kiểm chứng partition nhân tạo theo network rules đó, không thay thế kiểm thử mất AZ, WAN hoặc route flap thực tế.
+**Document scope limits:** when all nodes sit on one virtual network/host, synthetic firewall rules validate partition rules only—not real AZ outages, WAN links, or BGP flaps.
 
-## 16. Planned maintenance khác failure injection
+## 16. Planned Maintenance Differs from Fault Injection
 
-Khi mục tiêu là **nâng cấp từng node** thay vì kiểm tra leader election lúc crash, nên ưu tiên quy trình bảo trì giảm rủi ro:
+When **upgrading nodes sequentially** rather than testing crash elections, prefer graceful disruption-minimizing tooling:
 
 ```bash
-# Đọc quorum health trên node sắp bảo trì:
+# Check quorum health on the node entering maintenance:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 rabbitmqctl cluster_status
 
-# Chỉ sau khi có phê duyệt maintenance và health checks PASS:
+# Only once maintenance is approved and health checks PASS:
 rabbitmq-upgrade drain
 
-# Sau drain, operator dừng/nâng cấp/khởi động lại node theo
-# runbook hạ tầng; không coi drain là "node đã stop".
+# After drain, stop/upgrade/restart the node per infra runbook;
+# never mistake "drain" for "the node already stopped."
 
-# Nếu hủy maintenance mà node chưa được restart, tham khảo:
+# If cancelling maintenance before restarting, consult:
 rabbitmq-upgrade revive
 ```
 
-`rabbitmq-upgrade drain` là thao tác **quản trị planned maintenance**: hạn chế nhận connection mới, đóng/di chuyển những kết nối cần thiết, chuyển leaders ra khỏi node nếu có thể và ngăn node nhận leadership mới theo cơ chế release. Nó không tăng số replicas và **không cứu được queue đã thiếu quorum**.
+`rabbitmq-upgrade drain` is a **planned maintenance operation**: it blocks new client connections, sheds existing ones, migrates queue leaders off the node where feasible, and blocks re-election onto the node per release mechanics. It adds zero replicas and **cannot rescue queues already lacking quorum**.
 
-### Vì sao cần kiểm tra sau mỗi node?
+### Why Check Between Every Single Node?
 
 ```text
-Trước upgrade:
+Pre-upgrade:
   Q: A+B+C healthy, majority=2
 
-Sau khi A dừng:
-  Q: B+C=2/3 -> queue vẫn chạy, không còn lỗi dự phòng
+After A stops:
+  Q: B+C=2/3 -> queue runs with zero fault margin left
 
-Nếu A vừa "Running" nhưng replica chưa bắt kịp,
-  không mặc định đã sẵn sàng dừng B.
+When A first reads "Running" yet its replica still catches up,
+  do NOT assume B is safe to stop.
 
-Chỉ khi A phục hồi membership/replication health,
-  mới lên kế hoạch bảo trì B.
+Plan maintenance on B strictly AFTER A restores
+  membership and replication health.
 ```
 
-Một số release có công cụ `rabbitmq-upgrade await_online_quorum_plus_one` giúp chờ trạng thái an toàn trước upgrade; đọc help/tài liệu của release đang dùng. **Không tự động bỏ qua exit code non-zero của quorum-critical check** chỉ để pipeline deployment tiếp tục.
+Some releases provide `rabbitmq-upgrade await_online_quorum_plus_one` to block until safe margin returns; check help/docs for your release. **Never override non-zero exit codes from quorum-critical checks** merely to keep CI/CD pipelines moving.
 
-## 17. Java Client: producer probe có publisher confirms và UNKNOWN
+## 17. Java Client: Producer Probe with Publisher Confirms and `UNKNOWN`
 
-Đối với fault-injection, producer phải ghi từng `eventId` vào source outbox/registry **trước khi publish**. Mỗi publish attempt ghi trạng thái, node endpoint và thời điểm độc lập. Đừng dùng một vòng lặp như `publish(UUID.randomUUID())` để “retry” sau crash: nó thay đổi ID, làm đối soát không còn ý nghĩa.
+For fault testing, producers must persist each `eventId` in a source outbox/registry **before publishing**, tracking attempt state, endpoint, and timestamps per attempt. Never loop `publish(UUID.randomUUID())` as a "retry"—rotating IDs destroys reconciliation.
 
-### Định nghĩa kết quả một lần publish
+### Defining One Publish Attempt's Outcome
 
 ```java
 public enum PublishResult {
@@ -734,9 +734,9 @@ public enum PublishResult {
 }
 ```
 
-**Một lần kết nối lại không làm kết quả trước đó từ UNKNOWN thành NACK.** Một message có thể đã được queue commit nhưng confirm bị mất, nên tính đúng đắn nghiệp vụ cần **outbox retry cùng `eventId` và consumer idempotency**.
+**Reconnecting never transforms a prior `UNKNOWN` outcome into `NACK`.** Since the message may already have committed before confirms dropped, correctness demands **retrying the same `eventId` from an outbox into idempotent consumers**.
 
-### Chương trình publish một synthetic event (Java 17+)
+### Program Sending One Synthetic Event (Java 17+)
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -762,8 +762,8 @@ public final class QuorumFailoverPublisherProbe {
     public record Event(UUID runId, UUID eventId, byte[] payload) {}
 
     public static Result sendOne(Channel channel, Event event) {
-        // LAB CONTRACT: mỗi channel chỉ có 1 publish outstanding.
-        // Không được dùng cùng channel concurrently từ nhiều threads.
+        // LAB CONTRACT: strictly 1 outstanding publish per channel.
+        // Never share this channel concurrently across threads.
         AtomicBoolean returned = new AtomicBoolean(false);
         ReturnListener returnListener =
                 (code, reason, exchange, key, properties, bytes) ->
@@ -819,8 +819,8 @@ public final class QuorumFailoverPublisherProbe {
                 new Address("lab-rmq-b", 5672),
                 new Address("lab-rmq-c", 5672));
 
-        // LAB ONLY: real cohort must come from committed outbox,
-        // not from freshly generated IDs on each retry.
+        // LAB ONLY: real cohorts must originate from committed outbox rows,
+        // never fresh random IDs generated on each retry.
         UUID runId = UUID.randomUUID();
         UUID eventId = UUID.randomUUID();
         byte[] body = ("{\"eventId\":\"" + eventId
@@ -842,45 +842,45 @@ public final class QuorumFailoverPublisherProbe {
 }
 ```
 
-Ví dụ cố tình chỉ gửi **một message trên channel** để return listener `AtomicBoolean` không bị nhầm tương quan. Khi viết publisher hiệu năng cao nhiều messages outstanding, phải correlation **publisher sequence number ↔ event ID ↔ returns/confirm multiple flag**, không dùng cờ returned chung giữa nhiều messages.
+This snippet deliberately sends **one message on the channel** so the `AtomicBoolean` return flag cannot miscorrelate. High-throughput async publishers must correlate **publish sequence number ↔ event ID ↔ returns/multiple confirm flags**, never one global return boolean.
 
-### Những giới hạn của Java probe
+### Limits of the Java Probe
 
-- Chương trình `main` chỉ **minh họa API publish**; nó chưa tự cài RabbitMQ, chưa persist outbox, chưa tự retry/đối soát sau restart.
-- Không gọi `confirmSelect()` rồi tạo nhiều publishers dùng chung channel giữa threads.
-- `mandatory=true` giúp phát hiện exchange không route tới bất kỳ queue nào tại thời điểm publish; **không** chứng minh route vào **đúng queue nghiệp vụ** nếu binding sai mà vẫn có target khác.
-- `waitForConfirms` chỉ có nghĩa **broker publish result**, không phải consumer đã commit.
-- Mỗi `basic.return` cho unroutable message được broker gửi trước publisher confirm tương ứng; callback ở Java Client cần được xử lý đúng trật tự và correlation theo channel.
-- Kết quả exception trước khi bytes rời ứng dụng khác với exception sau khi broker đã nhận; trong một publish attempt có khả năng đã gửi, **xử lý bảo thủ là UNKNOWN**.
-- Tên hosts và port trong ví dụ là **môi trường lab**. Nếu dùng TLS, cần host verification, certificate trust và credentials từ secret store.
+- `main` only **demonstrates the publish API**; it does not install RabbitMQ, persist outboxes, or drive restart retries.
+- Never share a `confirmSelect()` channel across multiple publishing threads.
+- `mandatory=true` detects exchanges matching **zero queues** at publish time; it never proves routing hit **the exact right business queue** if a stray binding matches.
+- `waitForConfirms` reflects **broker publish settlement**, not consumer DB commit.
+- Brokers dispatch `basic.return` before the matching publisher confirm on unroutable publishes; handle callback ordering and per-channel correlation cleanly.
+- Exceptions thrown before bytes hit the wire differ from post-send failures; for any attempt that may have left the client, **treat exceptions conservatively as `UNKNOWN`**.
+- Hostnames and ports are **lab placeholders**. TLS setups require hostname verification, trusted certificates, and credentials from secret managers.
 
-### Chạy cohort 1.000 IDs đúng cách
+### Executing the 1,000-ID Cohort Properly
 
-Một relay thử nghiệm nên:
+A proper test relay should:
 
-1. Commit `runId` và 1.000 event records vào DB bằng transaction có kiểm soát.
-2. Chọn events chưa có terminal publish result, publish qua một channel/lane theo cấu hình.
-3. Ghi một dòng `lab_publish_attempts` cho mỗi attempt; nếu không ghi được attempt result, giữ event nguồn để đối soát.
-4. `CONFIRMED_AND_ROUTED` → cập nhật source publish state khi DB transaction ghi nhận thành công.
-5. `NACKED`/`RETURNED` → không mark confirmed; sửa lỗi topology/capacity rồi retry theo budget.
-6. `UNKNOWN` → **không xóa source**; sau reconnect retry **cùng event ID/payload hash**, có thể sinh thêm message instance.
-7. Rate-limit replay, tránh làm storm vào queue vừa hồi phục.
-8. Chờ consumer ledger đạt terminal state của toàn bộ source cohort trước khi tính loss/duplicate.
+1. Commit `runId` and all 1,000 source events into the DB in controlled transactions.
+2. Select pending events lacking terminal publish states and send across configured channels/lanes.
+3. Insert one `lab_publish_attempts` record per attempt; if writing attempt state fails, keep the source pending for reconciliation.
+4. On `CONFIRMED_AND_ROUTED` → update source publish state once recorded cleanly in DB.
+5. On `NACKED`/`RETURNED` → never mark confirmed; fix topology/capacity and retry within budget.
+6. On `UNKNOWN` → **preserve source row**; post-reconnect, retry **exact same event ID and payload hash** (possibly adding a duplicate physical message).
+7. Rate-limit replays to avoid hammering recovering queues.
+8. Wait until the consumer ledger resolves the full source cohort before tallying loss or duplicates.
 
-Một test producer tự phát lại mọi UNKNOWN có thể vô tình tạo **một số delivery trùng**; đó không nhất thiết là RabbitMQ sai. **Số lần business effects trùng mới phải bằng 0** nếu consumer idempotent.
+If a test relay resending `UNKNOWN` events injects **some duplicate deliveries**, RabbitMQ is functioning normally. **Duplicate business effects must stay 0** thanks to idempotent consumers.
 
-## 18. Java Client: consumer manual ACK sau commit
+## 18. Java Client: Consumer Manual ACK After Commit
 
-Với ví dụ này, repository `IdempotentProbeStore` phải làm được thao tác **all-or-nothing**:
+Here `IdempotentProbeStore` must deliver **all-or-nothing** semantics:
 
 ```java
 public interface IdempotentProbeStore {
     /**
-     * Một transaction trong DB subscriber:
-     * - Nếu (subscriber,runId,eventId) chưa tồn tại:
-     *   ghi processed_event + business effect.
-     * - Nếu đã tồn tại: đối chiếu payload hash và no-op.
-     * Return chỉ sau khi DB transaction COMMIT thành công.
+     * Single transaction inside subscriber DB:
+     * - If (subscriber,runId,eventId) absent:
+     *   insert processed_event + business effect.
+     * - If present: verify payload hash matches and no-op.
+     * Return strictly after DB transaction COMMITS.
      */
     void applyCommitted(
             String subscriber, String runId,
@@ -899,7 +899,7 @@ public final class QuorumProbeConsumer {
             Channel channel,
             IdempotentProbeStore store) throws java.io.IOException {
 
-        // Prefetch limits unacked deliveries, NOT a retry delay.
+        // Prefetch caps unacked deliveries, NOT a retry delay.
         channel.basicQos(1);
 
         DeliverCallback callback = (consumerTag, delivery) -> {
@@ -910,7 +910,7 @@ public final class QuorumProbeConsumer {
             String runId = String.valueOf(runIdValue);
 
             if (eventId == null || runIdValue == null) {
-                // Poison payload; DLX must have been provisioned
+                // Poison payload; DLX must be provisioned
                 // and tested before using reject(requeue=false).
                 channel.basicReject(tag, false);
                 return;
@@ -921,17 +921,17 @@ public final class QuorumProbeConsumer {
                         "order-projection", runId,
                         eventId, delivery.getBody());
             } catch (Exception databaseFailure) {
-                // Do not ACK a failed DB transaction.
-                // Pause this consumer; operations supervisor must
-                // close/recreate channel and use bounded recovery.
+                // Never ACK a failed DB transaction.
+                // Pause this consumer; supervisor must close/recreate
+                // channel and apply bounded recovery.
                 channel.basicCancel(consumerTag);
                 System.err.println(
                         "Paused on DB failure, eventId=" + eventId);
-                return; // This delivery remains unacked until recovery.
+                return; // Delivery remains unacked until recovery.
             }
 
-            // ACK outside business catch: a failed ACK after COMMIT
-            // has UNKNOWN outcome. Do not issue blind NACK after it.
+            // ACK outside business catch: an ACK failing after COMMIT
+            // has UNKNOWN outcome. Never follow it with blind NACK.
             channel.basicAck(tag, false);
         };
 
@@ -941,62 +941,62 @@ public final class QuorumProbeConsumer {
 }
 ```
 
-**Đây là code minh họa ranh giới ACK, không phải bộ xử lý recovery hoàn chỉnh.** Khi `basicCancel` được dùng vì DB lỗi, message đang unacked vẫn cần **supervisor đóng/recreate channel hoặc phục hồi theo policy** để broker có thể redeliver; không để channel/unacked treo mãi rồi gọi đó là success. Cần quan sát cả `messages_unacknowledged` và event age.
+**This demonstrates the ACK boundary only, not complete recovery plumbing.** Canceling via `basicCancel` on DB outage still requires a **supervisor to close/recreate the channel or recover per policy** so unacked messages eventually redeliver—never abandon unacked channels indefinitely. Monitor both `messages_unacknowledged` and message age.
 
-Với lỗi payload vĩnh viễn, nhánh `basicReject(...,false)` chỉ được dùng khi DLX/quarantine **đã provision và kiểm chứng an toàn**; default DLX transfer có thể at-most-once. Nếu DLX chưa sẵn sàng, phải thay bằng durable quarantine/inbox hoặc pause, **không reject để xóa message**.
+For permanent payload errors, `basicReject(...,false)` is safe only once a DLX/quarantine target is **provisioned and tested** (remember default DLX can be at-most-once). Without a vetted DLX, pause or write durable quarantine records instead of silently dropping messages.
 
-### Consumer có thể xử lý trùng dù queue không mất message
+### Consumers Can See Duplicates Even When Queues Lose Nothing
 
 ```text
-T0  Broker deliver E30 to consumer.
-T1  Consumer DB COMMIT business effect E30.
-T2  Consumer calls basic.ack(E30).
+T0  Broker delivers E30 to consumer.
+T1  Consumer commits business effect E30 in DB.
+T2  Consumer sends basic.ack(E30).
 T3  Connection closes during leader/client-node failure.
-T4  ACK outcome uncertain; RabbitMQ redelivers E30.
+T4  ACK outcome unknown; RabbitMQ redelivers E30.
 T5  Consumer checks processed_events(eventId=E30).
-T6  It is already applied -> no-op transaction -> ACK new delivery.
+T6  Already applied -> no-op transaction -> ACKs new delivery.
 
 Business effect count(E30) = 1, even if deliveries(E30) >= 2.
 ```
 
-Không ACK delivery tag cũ trên một channel mới sau reconnect. Delivery tags có phạm vi theo channel; luôn dùng tag của **delivery hiện hành** và dùng `eventId` để đối soát kết quả nghiệp vụ.
+Never reuse an old delivery tag on a fresh channel after reconnecting. Delivery tags belong strictly to the current channel; always ACK the **live delivery tag** and reconcile business work via `eventId`.
 
-## 19. PostgreSQL: transaction tránh hai side effects
+## 19. PostgreSQL: Transaction Guarding Against Double Side Effects
 
-Một pattern đơn giản trong lab là **unique key dùng chung cho processed ledger và side effect trong cùng DB transaction**:
+A clean lab pattern keeps **a shared unique constraint across the processed ledger and business effect inside one DB transaction**:
 
 ```sql
 BEGIN;
 
 -- Parameterized statement; :subscriber/:run_id/:event_id/:hash
--- được bind từ application, không xây SQL bằng nối chuỗi.
+-- bound safely by application code, never concatenated.
 INSERT INTO lab_processed_events (
     subscriber, run_id, event_id, payload_hash)
 VALUES (:subscriber, :run_id, :event_id, :hash)
 ON CONFLICT (subscriber,run_id,event_id) DO NOTHING;
 
--- Nếu INSERT trả về đúng một row:
+-- Strictly if INSERT returned 1 row:
 INSERT INTO lab_business_effects (
     subscriber, run_id, event_id, effect_counter)
 VALUES (:subscriber, :run_id, :event_id, 1);
 
--- Nếu INSERT không thêm row: kiểm tra payload_hash và business
--- state hiện có khớp; KHÔNG INSERT side effect lần nữa.
+-- If INSERT inserted 0 rows: check payload_hash matches existing row
+-- and existing business state; DO NOT apply side effect again.
 
 COMMIT;
 ```
 
-Trong ứng dụng Java/Spring, phải kiểm tra **số dòng INSERT thành công**, không chạy dòng side effect bất kể kết quả `ON CONFLICT`. Nếu cùng event ID được gửi với payload khác hash, đó không phải duplicate an toàn; đưa vào alert/quarantine để điều tra event immutability.
+In Java/Spring code, check the **inserted row count** rather than unconditionally executing side effects after `ON CONFLICT`. If an identical `eventId` carries a different `payload_hash`, flag an integrity quarantine alert instead of quietly ignoring it.
 
-### Vì sao cần cùng transaction?
+### Why Share One Transaction?
 
-Nếu app ghi `processed_events` trước rồi crash **trước** khi ghi business effect trong một transaction khác, redelivery sẽ nhìn thấy ID đã xử lý và bỏ qua, khiến mất nghiệp vụ. Hai INSERT/UPDATE phải **commit hoặc rollback cùng nhau**.
+If an app commits `processed_events` first and crashes **before** committing the business effect in a second transaction, redeliveries skip it as "already seen," dropping real business work. Both writes must **commit or roll back together**.
 
-Trong hệ thống thật, nếu side effect là HTTP charge/email bên ngoài DB, unique key DB **chưa bảo đảm API ngoài DB không bị gọi hai lần**. Cần idempotency key được downstream chấp nhận hoặc consumer transactional outbox + reconciliation.
+In real systems, if side effects invoke external HTTP gateways or emails, DB unique keys alone **cannot prevent double HTTP calls**. Use provider-accepted idempotency keys or a consumer outbox + reconciliation loop.
 
-## 20. Spring AMQP: cấu hình ứng dụng để thử failover
+## 20. Spring AMQP: Application Configuration for Failover Testing
 
-Một ứng dụng Spring Boot có thể cung cấp nhiều broker endpoints, correlated confirms/returns và manual acknowledgement. Các thuộc tính dưới đây mang tính **mẫu**; kiểm tra version Spring Boot/Spring AMQP đang dùng trước khi sao chép:
+A Spring Boot application configures multiple broker endpoints, correlated confirms/returns, and manual acknowledgement. Verify exact keys on your Spring Boot / Spring AMQP release before copying:
 
 ```yaml
 spring:
@@ -1016,19 +1016,19 @@ spring:
         max-concurrency: 1
 ```
 
-**Các lựa chọn quan trọng:**
+**Key details:**
 
-- `addresses` cung cấp những RabbitMQ endpoints khả dụng cho connection/recovery. Không có nghĩa Spring sẽ mở **một connection tới mọi node cùng lúc** hoặc tự bầu leader queue.
-- Nếu Spring đang kết nối tới node C mà C dừng, client cần tạo connection mới; RabbitMQ queue Q trên A+B có thể vẫn khỏe.
-- `publisher-confirm-type: correlated` cho phép liên kết kết quả broker confirm với từng event/publish attempt.
-- `publisher-returns` cùng `mandatory` giúp phát hiện publish không route được.
-- `acknowledge-mode: manual` nghĩa là listener tự gửi ACK/NACK. **Spring `AUTO` không đồng nghĩa AMQP `autoAck=true`**.
-- `prefetch=1` giới hạn số unacked mỗi consumer; **không** là bảo đảm exactly-once hay retry delay.
-- Producer outbox/retry cần được đặt ở tầng ứng dụng; RabbitMQ/AMQP client recovery không thể suy kết quả của một confirm đã mất.
+- `addresses` lists candidate RabbitMQ endpoints for failover connections—it does not open **parallel connections to every node at once** or pick queue leaders.
+- If Spring connects to node C and C dies, the client opens a new connection while queue Q stays up via A+B.
+- `publisher-confirm-type: correlated` correlates confirms back to publish attempts.
+- `publisher-returns` + `mandatory` catches unroutable publishes.
+- `acknowledge-mode: manual` puts ACK/NACK directly in listener code. **Spring `AUTO` does not mean AMQP `autoAck=true`**.
+- `prefetch=1` bounds unacked items per consumer; it brings **no** exactly-once or retry-delay guarantees.
+- Producer outbox/retry must live in app state; AMQP client recovery never resolves lost in-flight confirms.
 
-### Spring topology trên một vhost lab riêng
+### Spring Topology in a Dedicated Lab Context
 
-Ví dụ này dùng queue tên `spring.qa.orders.qq` để **không redeclare nhầm** topology Java `qa.orders.qq` có arguments khác.
+This uses queue `spring.qa.orders.qq` to **avoid conflicting redeclarations** against Java lab queue `qa.orders.qq`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -1086,9 +1086,9 @@ public class SpringQuorumFaultLabTopology {
 }
 ```
 
-Trên cluster ba nodes, RabbitMQ có thể tạo nhóm quorum ba thành viên theo default của release; **xem `quorum_status` để xác minh actual membership**. Không phụ thuộc `.quorum()` một mình để kết luận queue có ba replicas và trải đều failure domains. Producer/consumer examples dưới đây phải dùng **cùng vhost và queue `spring.qa.orders.qq`**.
+On a three-node cluster, RabbitMQ defaults to three members if ready—**run `quorum_status` to confirm actual membership** instead of trusting `.quorum()` blindly for replica count and failure-domain spread. Ensure producer/consumer snippets below target the **same vhost and `spring.qa.orders.qq`**.
 
-### Spring publisher với `CorrelationData`
+### Spring Publisher with `CorrelationData`
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -1143,7 +1143,7 @@ public final class SpringFaultProbeSender {
             Thread.currentThread().interrupt();
             return Outcome.UNKNOWN;
         } catch (Exception couldBeSent) {
-            // Timeout, connection loss, or other uncertain publish.
+            // Timeout, connection loss, or uncertain publish.
             // Production must classify pre-publish validation separately.
             return Outcome.UNKNOWN;
         }
@@ -1151,11 +1151,11 @@ public final class SpringFaultProbeSender {
 }
 ```
 
-**Không coi `convertAndSend` trả về bình thường là đã confirmed.** Chỉ `CorrelationData` result và returned information mới cho phép relay quyết định có đánh dấu publish attempt hoàn tất không. `CorrelationData.getReturned()` yêu cầu Spring AMQP release hỗ trợ correlated returns và cấu hình thích hợp. Khi timeout/connection loss, **UNKNOWN không phải FAILED chắc chắn**, relay phải dựa vào outbox và retry cùng event ID.
+**Never assume `convertAndSend` returning cleanly equals confirmed.** Only `CorrelationData` confirm results and returns authorize marking a publish succeeded. `CorrelationData.getReturned()` requires Spring AMQP correlated returns configured properly. On timeouts/disconnects, **`UNKNOWN` is not definitively `FAILED`**, so retry from outbox preserving `eventId`.
 
-### Spring transaction và manual ACK
+### Spring Transaction and Manual ACK
 
-Service ghi một event đã xử lý trong transaction PostgreSQL:
+Service recording a processed event inside a PostgreSQL transaction:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -1222,7 +1222,7 @@ public final class LabIdempotentSink {
 }
 ```
 
-Ví dụ dùng Java 17+ (`HexFormat`) và PostgreSQL. Hai INSERT trong **cùng transaction**; nếu ghi business effect thất bại thì processed marker rollback. Khi event ID trùng nhưng body khác hash, đây là **lỗi integrity**, không được ACK như duplicate bình thường hoặc chạy lại side effect.
+Uses Java 17+ (`HexFormat`) and PostgreSQL. Both INSERTs share **one transaction** so failing the business write rolls back the processed marker. Matching `eventId` with mismatched payload hash is an **integrity error**, never to be silently ACKed or re-applied.
 
 Listener:
 
@@ -1254,7 +1254,7 @@ public final class SpringQuorumFaultProbeListener {
         Object rawRunId = message.getMessageProperties()
                 .getHeaders().get("runId");
 
-        // Schema validation/poison-policy must be defined in production.
+        // Schema validation/poison policy must be defined in production.
         UUID eventId = UUID.fromString(rawEventId);
         UUID runId = UUID.fromString(String.valueOf(rawRunId));
 
@@ -1267,53 +1267,53 @@ public final class SpringQuorumFaultProbeListener {
 }
 ```
 
-**Giới hạn của listener mẫu:** nếu schema validation/DB transaction ném exception, manual ACK không được gửi. Nhưng **container error handler và requeue policy theo Spring version/cấu hình** quyết định delivery sẽ bị reject, requeue hay giữ unacked sau exception. Production phải có **error classification, bounded retry, DLX/quarantine được kiểm chứng hoặc pause lane**; không dùng listener này như đầy đủ production retry logic và không để invalid payload requeue nóng.
+**Limitations of the sample listener:** if schema checks or DB calls throw exceptions, manual ACK is skipped, leaving the **container's error handler and requeue setting** to decide reject/requeue/unacked retention. Production listeners require **error classification, bounded retries, verified DLX/quarantine, or paused lanes**—never deploy this bare sketch with hot invalid-payload requeues.
 
-### Tránh lỗi Spring `@Transactional`
+### Avoid Spring `@Transactional` Proxy Pitfalls
 
-`@Transactional` chỉ có tác dụng nếu lời gọi đi qua transaction proxy/manager đúng datasource. Không đặt cả `applyOnce` và `RabbitListener` vào cùng bean rồi **tự gọi `this.applyOnce()`** nếu điều đó khiến proxy bị bỏ qua. Kiểm thử rollback bằng cách cố ý làm INSERT business effect thất bại, sau đó xác minh processed marker **không được commit một mình**.
+`@Transactional` only wraps calls routed through the Spring proxy and matching transaction manager. Never place `applyOnce` and `@RabbitListener` in the same bean calling **`this.applyOnce()`** directly, which bypasses proxies. Test rollbacks deliberately by failing the business insert and verifying the processed marker rolls back cleanly too.
 
-### Một lưu ý về nhiều pods
+### Note on Multi-Pod Deployments
 
-`concurrency="1"` có nghĩa mỗi listener container chỉ một consumer active theo cấu hình của nó. Nếu chạy **ba pods**, mỗi pod có thể tạo một competing consumer trên cùng queue. Điều này không có vấn đề với lab kiểm tra **ID dedup**, nhưng có thể làm **business event ordering** thay đổi. Nếu yêu cầu thứ tự theo aggregate, dùng routing theo key, ordered lane/SAC hoặc sequence gate ở subscriber; quorum leader **không tự bảo đảm thứ tự commit nghiệp vụ** giữa các consumers.
+`concurrency="1"` limits consumers per container instance. Across **three pods**, three competing consumers share the queue—fine for **`eventId` dedup tests**, yet able to reorder **business event processing**. Enforce strict per-aggregate ordering via key routing, ordered lanes/SAC, or subscriber sequence gates; Raft leaders never enforce business commit ordering across parallel consumers.
 
-## 21. Đo độ an toàn: đếm IDs, không chỉ đếm messages
+## 21. Measuring Safety: Count IDs, Not Messages
 
-Một report chỉ ghi “queue messages_ready=0, cluster 3/3 online” là **chưa đủ**. Cần ít nhất:
+Reports claiming only "`messages_ready=0`, cluster 3/3 online" are **insufficient**. Collect at minimum:
 
-| Metric / chứng cứ | Nguồn | Ý nghĩa |
+| Metric / proof | Source | Meaning |
 | --- | --- | --- |
-| `source_committed_events` | Outbox DB | Tổng số event IDs cần phát |
-| `publisher_attempts_total` | Producer | Tổng physical publish attempts |
-| `publisher_confirmed_unique_events` | Confirm ledger | Số event IDs có ACK+routed ít nhất một lần |
-| `publisher_unknown_attempts_total` | Producer | Attempts chưa biết kết quả sau timeout/failover |
+| `source_committed_events` | Outbox DB | Total event IDs obligated to send |
+| `publisher_attempts_total` | Producer | Physical publish attempts executed |
+| `publisher_confirmed_unique_events` | Confirm ledger | Distinct event IDs ACKed + routed at least once |
+| `publisher_unknown_attempts_total` | Producer | Uncertain attempts from timeouts/failover |
 | `publisher_returned_total` | Returns | Unroutable publish attempts |
-| `publisher_confirm_latency_seconds` | Producer | p50/p95/p99 và tail spikes trong election |
-| `consumer_deliveries_total` | Consumer | Physical deliveries, có thể > event IDs |
-| `consumer_redeliveries_total` | Consumer | Delivery có redelivered=true, không phải mọi dạng duplicate |
-| `consumer_processed_unique_events` | Consumer DB | Số business IDs commit thành công |
-| `consumer_verified_duplicates_total` | Consumer DB | Số lần dedup thành công |
-| `consumer_conflicting_event_id_total` | Consumer DB | Cùng ID nhưng khác payload hash, phải điều tra |
-| `consumer_invalid_business_commit_total` | Audit | Business side effects không hợp lệ, mục tiêu 0 |
-| `quorum_queue_online_members` | RabbitMQ | Có majority không? |
-| `quorum_queue_leader_changes` | RabbitMQ/log-derived | Tần suất đổi leader |
-| `replica_catchup_age_seconds` | Monitoring nếu có | Replica vừa phục hồi còn lag không |
-| `outbox_oldest_pending_age_seconds` | Producer DB | Event chưa được xác nhận lâu nhất |
-| `lab_reconciliation_missing_unique` | Đối soát | IDs nguồn chưa có terminal đích |
+| `publisher_confirm_latency_seconds` | Producer | p50/p95/p99 and election spikes |
+| `consumer_deliveries_total` | Consumer | Physical deliveries (may exceed unique event IDs) |
+| `consumer_redeliveries_total` | Consumer | Deliveries flagged `redelivered=true` (subset of duplicates) |
+| `consumer_processed_unique_events` | Consumer DB | Unique business IDs committed |
+| `consumer_verified_duplicates_total` | Consumer DB | Duplicates safely no-oped |
+| `consumer_conflicting_event_id_total` | Consumer DB | Matching ID with conflicting hash (investigate!) |
+| `consumer_invalid_business_commit_total` | Audit | Invalid business mutations (target 0) |
+| `quorum_queue_online_members` | RabbitMQ | Does majority hold? |
+| `quorum_queue_leader_changes` | RabbitMQ / logs | Leader election frequency |
+| `replica_catchup_age_seconds` | Monitoring if available | Whether recovered replicas still lag |
+| `outbox_oldest_pending_age_seconds` | Producer DB | Oldest unconfirmed obligation |
+| `lab_reconciliation_missing_unique` | Reconciliation | Source IDs lacking terminal sink outcome |
 
-Tên metrics ở bảng là **đề xuất cho instrument ứng dụng**; RabbitMQ exporter/Management có tên và cấu trúc riêng tùy release. Không đưa `eventId`/`runId` với giá trị có cardinality cao vào nhãn Prometheus; lưu mapping chi tiết ở DB/tracing có retention và quyền truy cập thích hợp.
+Metric names above suggest **application instrumentation**; RabbitMQ exporters expose release-specific schemas. Keep high-cardinality `eventId`/`runId` values out of Prometheus labels, querying detail from access-controlled DBs/traces instead.
 
-### Hai thước đo quan trọng
+### Two Core Ratios
 
-**Business completion ratio** sau khi hệ thống đã phục hồi:
+**Business completion ratio** once recovered:
 
 \[
 \operatorname{completionRatio}
-=\frac{|\text{unique event IDs đã commit business effect}|}
-{|\text{source event IDs đã commit}|}
+=\frac{|\text{unique event IDs with committed business effect}|}
+{|\text{source committed event IDs}|}
 \]
 
-Nếu cohort không có message cố tình quarantine và đã drain xong, mục tiêu là **1,0** (100%). Nếu một phần business events được chuyển vào **quarantine bền vững được chấp nhận theo hợp đồng**, phải báo cáo riêng thay vì gộp vào completed.
+With zero intentional quarantined poison messages post-drain, target is **1.0** (100%). Any events validly routed to **durable quarantine per contract** must be tracked separately rather than inflating completion ratios.
 
 **Duplicate business effect count:**
 
@@ -1322,345 +1322,345 @@ Nếu cohort không có message cố tình quarantine và đã drain xong, mục
 =\sum_{\text{eventId}}\max(0,\operatorname{effectCount}(\text{eventId})-1)
 \]
 
-Mục tiêu **0**. Có 20 duplicate deliveries nhưng `duplicateEffects=0` có thể là kết quả đúng của at-least-once + idempotency. Không yêu cầu `deliveries=uniqueEvents`.
+Target is **0**. Twenty duplicate deliveries with `duplicateEffects=0` cleanly proves at-least-once + idempotency. Never demand `deliveries = uniqueEvents`.
 
-### RTO và RPO cần tuyên bố đúng
+### Accurately Stating RTO and RPO
 
-- **RTO queue:** thời gian từ lúc queue không xử lý được đến lúc queue operations thành công trở lại.
-- **RTO ứng dụng:** thời gian từ fault tới lúc producer **và** subscriber hoàn thành nghĩa vụ trở lại, có thể dài hơn Raft election.
-- **RPO đối với confirmed events:** đánh giá có mất những message đã nhận publisher confirm ACK theo điều kiện quorum/storage/retention của thí nghiệm không.
-- **RPO đối với unconfirmed/UNKNOWN events:** không thể kết luận từ confirm ledger đơn thuần; outbox/reconciliation phải đảm bảo nghĩa vụ được phục hồi.
-- **RPO toàn bộ nghiệp vụ:** kết quả cuối của các event IDs đã commit nguồn, bao gồm consumer side effects.
+- **Queue RTO:** downtime from when queue ops stall until queue ops succeed again.
+- **Application RTO:** time from fault injection until both producers **and** subscribers finish resuming obligations (often longer than Raft election).
+- **Confirmed-event RPO:** whether any message carrying publisher confirm ACK vanished despite remaining within test quorum/storage/retention limits.
+- **`UNKNOWN`-event RPO:** unmeasurable from confirms alone; outbox/reconciliation proves obligations survived.
+- **End-to-end business RPO:** final outcome coverage across all source-committed IDs including consumer effects.
 
-Không công bố “RPO=0 tuyệt đối” chỉ vì một lần stop leader không làm mất cohort. Thử nghiệm chứng minh **một failure model cụ thể**: chẳng hạn mất một process/container trong nhóm 3 còn majority, không phải mất cả AZ, tất cả disks hoặc thao tác phá hủy của operator.
+Never claim "absolute RPO=0" just because stopping one leader preserved a cohort. That proves **one specific failure model** (stopping a single container/process in a 3-member group keeping majority)—not losing an entire AZ, all disks, or destructive operator errors.
 
-## 22. Tiêu chí PASS, FAIL và INCONCLUSIVE
+## 22. PASS, FAIL, and INCONCLUSIVE Criteria
 
-Một test report nên có **ba trạng thái**, tránh ép mọi kết quả thiếu dữ liệu thành PASS:
+Every test report must allow **three states**, resisting pressure to label incomplete runs `PASS`:
 
-| Trạng thái | Điều kiện |
+| Status | Conditions |
 | --- | --- |
-| **PASS** | Failure được tiêm đúng loại, quorum/election phù hợp giả thuyết, source–sink IDs đối soát đủ, 0 duplicate business effect, recovery/latency trong ngưỡng đã định, mọi thay đổi được khôi phục |
-| **FAIL** | Mất confirmed business obligation không khôi phục được trong failure model, side effect trùng, queue thiếu quorum trái kế hoạch một-node fault, không có khả năng recover, hoặc vi phạm SLO/timeout threshold đã đặt |
-| **INCONCLUSIVE** | Không có bằng chứng xác định leader/membership lúc dừng, source ledger thiếu IDs, thiếu logs/confirm correlation, fault injection không diễn ra đúng vai trò, hoặc test bị dừng trước khi drain/reconcile |
+| **PASS** | Correct fault injected into verified role, quorum/elections matched theory, source–sink IDs reconciled fully, 0 duplicate business effects, recovery/latency within lab bounds, clean restoration |
+| **FAIL** | Lost confirmed obligation unrecoverably within fault model, duplicate side effects, unexpected quorum loss on single-node stop, failed recovery, or breached pre-set SLO/timeouts |
+| **INCONCLUSIVE** | Missing proof of pre-stop leader/members, incomplete source ID ledger, missing logs/confirm correlation, wrong role injected, or test halted mid-drain/reconciliation |
 
-### Điều kiện bắt buộc cho PASS
+### Mandatory Requirements for PASS
 
-1. **Fault isolation:** chỉ node/lane trong lab đã định bị ảnh hưởng; không có thao tác sai môi trường.
-2. **Quorum:** với T1/T2/T3/T4, queue còn **ít nhất 2/3 members** và có leader hợp lệ sau failover; với T5/T6, phía minority không hoàn tất commits.
-3. **Publisher:** mỗi event có một kết quả publish phù hợp hoặc được retry/reconcile; không mark UNKNOWN là confirmed.
-4. **Subscriber:** mỗi source event có terminal business outcome; duplicates được phát hiện/không tạo thêm side effect.
-5. **Durability:** không có message đã confirm bị mất do lỗi replication ngoài failure budget của test; nếu có TTL/DLX/retention, phải tách nguyên nhân.
-6. **Recovery:** nodes trở lại, followers catch up; không cần destructive reset/delete.
-7. **Observability:** có timeline, quorum_status, producer attempts, subscriber ledger và SQL reconciliation đủ chứng minh.
-8. **SLO:** ngưỡng RTO/tail latency của lab đã đặt trước được đáp ứng, hoặc báo cáo riêng nếu vi phạm.
+1. **Fault isolation:** only designated lab nodes/lanes touched; zero cross-environment spillover.
+2. **Quorum:** for T1/T2/T3/T4, queue retained **≥2/3 members** and elected valid leader; for T5/T6, minority committed nothing.
+3. **Publisher:** every event hit a valid publish state or reconciled via retry; zero `UNKNOWN`s falsely marked confirmed.
+4. **Subscriber:** every source event reached a terminal outcome; duplicates caught with zero extra side effects.
+5. **Durability:** zero confirmed losses from replication bugs inside failure budgets; any TTL/DLX/retention drops separated cleanly.
+6. **Recovery:** nodes returned and followers caught up without destructive resets/deletes.
+7. **Observability:** timeline, `quorum_status`, producer attempts, subscriber ledger, and SQL reconciliations corroborate cleanly.
+8. **SLO:** pre-declared lab RTO/tail-latency bounds met (or violations flagged explicitly).
 
-### Không được gọi PASS trong các tình huống
+### Conditions Disqualifying PASS
 
-- Test nói “leader down” nhưng thực tế người vận hành đã chạy `drain` làm leader chuyển trước khi dừng.
-- Chỉ nhìn thấy `messages_ready=0` mà không có producer source IDs.
-- Producer bỏ qua `UNKNOWN` và không retry; message không có kết quả ở subscriber nhưng báo cáo “RabbitMQ ổn”.
-- Không có consumer idempotency, side effect có thể trùng nhưng test chỉ đếm số row unique được nhìn thấy.
-- Dừng node C khi C là follower của queue Q, nhưng lại làm một queue quan trọng khác mất quorum mà báo cáo không nhắc.
-- Đánh giá node đã phục hồi chỉ vì container Running, không kiểm tra Raft member online/catch-up.
-- Test loss of quorum trên một hệ thống đang có dữ liệu khách hàng hoặc không có rollback path được phê duyệt.
+- Test claims "leader down" after operator ran `drain` moving leadership away prior to stop.
+- Relying solely on `messages_ready=0` with no producer ID ledger.
+- Producer swallows `UNKNOWN` without retrying; missing subscriber outcomes get ignored under "RabbitMQ looks green."
+- Consumer lacks idempotency yet counts distinct database rows masking repeated updates.
+- Stopping follower C silently broke quorum for a second critical queue omitted from the report.
+- Declaring recovery complete from container status `Running` without checking Raft catch-up.
+- Running quorum-loss tests over live customer data or without tested recovery paths.
 
-## 23. Runbook khi thử nghiệm thất bại hoặc kết quả bất thường
+## 23. Runbooks When Experiments Fail or Produce Surprises
 
-### A. Sau khi dừng một follower, publish cũng ngừng
+### A. Stopping a Follower Also Halted Publishing
 
-1. Đọc `quorum_status` để xác định **actual queue members**; queue có thật nhóm 3 online ban đầu không?
-2. Kiểm tra follower dừng có vô tình là leader sau một election vừa xảy ra không.
-3. Đếm reachable online members của **queue**, kiểm tra network partition, disk và memory alarms.
-4. Kiểm tra producer connection có đang nối tới **node bị dừng** mà không có endpoint thay thế không.
-5. Kiểm tra broker logs/Raft replication errors trên nodes còn sống.
-6. Nếu vừa dừng một member khiến còn 1/3, **đã vi phạm preflight**: khôi phục node ngay, không tiêm thêm lỗi.
-7. Không chạy `reset`, `forget_cluster_node` hoặc delete queue để sửa dashboard.
-8. Sau recovery, đối soát event IDs và cập nhật nguyên nhân gốc (member count, endpoint config, network).
+1. Inspect `quorum_status` for **actual queue members**—did the queue truly start with 3/3 online?
+2. Verify whether the "follower" had quietly become leader via an earlier election.
+3. Count mutually reachable members of **this queue**, checking partitions, disk alarms, and memory alarms.
+4. Verify producers weren't pinned solely to the **stopped node** lacking alternative endpoints.
+5. Inspect surviving broker logs and Raft replication errors.
+6. If stopping that node left 1/3, **preflight failed**: restart immediately and halt further fault injections.
+7. Never run `reset`, `forget_cluster_node`, or `queueDelete` to turn dashboards green.
+8. Post-recovery, reconcile event IDs and log root cause (member count, client config, network).
 
-### B. Leader down nhưng sau đó không bầu được leader mới
+### B. Leader Died Yet Peers Failed to Elect a Replacement
 
-1. Xác minh B/C thật sự **là hai members online của queue Q**, không chỉ là hai RabbitMQ nodes sống.
-2. Xem logs election/term/network/disk và `quorum_status` từ node có thể liên lạc.
-3. Xác định có **partition B↔C** hoặc một follower chưa có dữ liệu hợp lệ.
-4. Kiểm tra cluster đang có resource alarms, disk saturation hoặc node quá tải không.
-5. Khôi phục leader cũ/mạng để tái lập majority, ưu tiên phương án không phá dữ liệu.
-6. Giữ producer outbox; không ACK/advance source events khi publish result chưa chắc.
-7. Nếu không thể phục hồi majority, kích hoạt quy trình disaster recovery đúng phiên bản với owner phê duyệt; **không ép force recovery theo một lệnh copy-paste**.
-8. Ghi rõ test FAIL/INCONCLUSIVE, không thay đổi giả thuyết ban đầu cho hợp kết quả.
+1. Verify B and C truly belong to **queue Q's member set**, not just any two cluster nodes.
+2. Check election/term/network/disk logs plus `quorum_status` from a reachable node.
+3. Check for a **B↔C network partition** or an uninitialized follower missing log data.
+4. Check for cluster resource alarms, disk saturation, or CPU overload.
+5. Restore the old leader or heal networking cleanly without wiping disks.
+6. Keep producer outboxes intact; never ACK/advance source rows mid-outage.
+7. If majority cannot return, escalate to version-specific DR with owner sign-off—**never blindly paste copy-paste force commands**.
+8. Mark the test `FAIL`/`INCONCLUSIVE` rather than rewriting hypotheses after the fact.
 
-### C. Confirm ACK của producer giảm, số UNKNOWN tăng
+### C. Publisher Confirm ACKs Dropped and `UNKNOWN` Surged
 
-1. Correlate by `eventId` và `attemptId` với queue leader transition.
-2. Kiểm tra client endpoint, reconnects và publisher-confirm timeout; không tăng retry rate mù khi broker đang elect.
-3. Đảm bảo **source outbox còn nguyên** và không có code đánh dấu UNKNOWN là DELIVERED.
-4. Sau recovery, retry cùng event ID với exponential backoff/jitter và giới hạn inflight.
-5. Kiểm tra return listener để tách **unroutable** ra khỏi ACK; kiểm tra exchange/binding/vhost.
-6. Đối soát consumer DB để phát hiện event đã xử lý trước khi retry attempt mới đến.
-7. Nếu publish confirmed nhưng business vẫn chưa hoàn tất, chuyển điều tra sang consumer/DB/DLX, không kết luận broker mất message.
+1. Correlate `eventId` and `attemptId` timestamps against leader elections.
+2. Check client endpoints, reconnects, and confirm timeouts without blasting tight retry loops mid-election.
+3. Confirm **source outboxes stayed intact** and nothing labeled `UNKNOWN` as `DELIVERED`.
+4. Post-recovery, retry same `eventId` with exponential backoff/jitter and capped in-flight counts.
+5. Inspect return listeners to separate **unroutable** failures from ACKs; check exchanges/bindings/vhosts.
+6. Check consumer DBs for events already applied prior to retry.
+7. If confirmed publishes still fail business completion, investigate consumers, DBs, and DLXs rather than blaming broker replication.
 
-### D. Consumer tạo side effect trùng
+### D. Consumer Produced Duplicate Side Effects
 
-1. Dừng/giới hạn consumer traffic trong lab để tránh khuếch đại lỗi.
-2. Tra `eventId` và processed-event transactions; có unique key không? Có ghi marker và effect **cùng transaction** không?
-3. Kiểm tra listener có ACK **trước DB commit**, có gọi HTTP side effect ngoài DB thiếu idempotency key hoặc có callback `@Async` fire-and-forget không.
-4. Kiểm tra ACK đã mất sau commit trong lúc node/client connection dừng; redelivery **là điều có thể xảy ra**, không chứng minh Raft sai.
-5. Đối soát business state; nếu lỗi logic, đánh dấu **FAIL của ứng dụng**, bổ sung idempotency/consumer outbox trước khi thử lại.
+1. Pause/cap lab consumers immediately to halt amplification.
+2. Inspect `eventId` and `lab_processed_events` transactions: is the unique key active, and do marker + effect share **one transaction**?
+3. Check for ACKing **before DB commit**, non-idempotent external HTTP calls, or fire-and-forget `@Async` handlers.
+4. Verify whether lost ACKs across node/client disconnects triggered redelivery (**expected behavior**, not a Raft bug).
+5. Reconcile business state; mark an **application FAIL** and add transactional idempotency / consumer outbox before retesting.
 
-### E. Node đã restart nhưng một member vẫn offline
+### E. Node Restarted Yet Member Stays Offline
 
-1. Đọc RabbitMQ process/cluster membership và quorum queue member status riêng biệt.
-2. Kiểm tra persistent disk/volume của node còn gắn đúng và không bị tạo cluster/node identity mới.
-3. Kiểm tra node name/Erlang cookie/DNS/TLS/network route giữa members.
-4. Xem logs Raft recovery, disk I/O, catch-up và alarms.
-5. Không dừng member khác cho tới khi queue đủ failure budget.
-6. Nếu node mất dữ liệu vĩnh viễn, cần kế hoạch **membership replacement** đúng release khi những members khác còn quorum; đừng reset cả cluster.
+1. Check RabbitMQ process/cluster membership separately from per-queue membership.
+2. Verify persistent disks/volumes mounted cleanly without regenerating cluster/node identities.
+3. Verify nodenames, Erlang cookies, DNS, TLS, and inter-member routes.
+4. Inspect Raft recovery logs, disk I/O, catch-up lag, and alarms.
+5. Never stop another member until full failure margin returns.
+6. On permanent disk loss, run version-matched **membership replacement** while surviving peers keep majority—never wipe the cluster.
 
-### F. Đối soát phát hiện event IDs thiếu
+### F. Reconciliation Finds Missing Event IDs
 
-1. Đảm bảo đã chờ consumer drain/retry/quarantine theo thời gian và SLO đã đặt; chưa drain thì chưa kết luận loss.
-2. Đọc source outbox: event ID có commit thật không? Có payload hash và attempt log không?
-3. Đọc publisher results: ACK, RETURNED, NACK, UNKNOWN; không dùng trạng thái aggregate mơ hồ “sent”.
-4. Đọc queue/DLQ/dead-letter flow, TTL, overflow limits, delivery limit, expired messages, purge/delete logs.
-5. Đọc consumer processed ledger và business DB; event có thể **đã commit nhưng ACK mất**.
-6. Nếu event còn source durable, **replay cùng event ID** theo rate-limit và idempotency.
-7. Nếu nguồn replay cũng mất, bảo toàn chứng cứ, báo cáo data-loss incident và kích hoạt recovery theo RPO contract.
-8. Đừng “sửa” bằng cách thêm marker processed giả vào DB để query reconciliation trả 0.
+1. Verify consumers/retries/quarantine finished draining within SLOs before calling anything lost.
+2. Check source outbox: did the `eventId` truly commit with a valid hash and attempt log?
+3. Inspect publish attempt history (`ACK`, `RETURNED`, `NACK`, `UNKNOWN`)—never rely on vague "sent" statuses.
+4. Check work queue, DLQ, dead-letter routes, TTLs, overflow caps, delivery limits, purges, and deletes.
+5. Check subscriber processed ledgers and DBs—events may have **committed with lost ACKs**.
+6. If present in a durable outbox, **replay the exact `eventId`** boundedly into idempotent consumers.
+7. If source outbox data itself vanished, preserve forensics, declare a data-loss incident, and invoke RPO recovery plans.
+8. Never "fix" reconciliation reports by inserting fake processed markers into the DB.
 
-## 24. Những yếu tố gây kết luận sai
+## 24. Misleading Signals That Produce False Conclusions
 
-| Hiện tượng | Kết luận sai | Diễn giải đúng |
+| Observation | Wrong conclusion | Accurate interpretation |
 | --- | --- | --- |
-| Ready queue bằng 0 | Không mất message | Có thể đang unacked, xử lý hết, bị DLX/drop hoặc chưa route |
-| Confirm timeout | Broker đã loại message | Outcome UNKNOWN |
-| Confirm ACK | Consumer đã commit | Chỉ broker publish responsibility |
-| Follower dừng và leader không đổi | Test không có giá trị | Đó là kiểm tra quorum continued availability |
-| Leader dừng nhưng ứng dụng không báo lỗi | Chắc chắn không có gap | Có thể cơ chế retry che latency và duplicates |
-| Node Running sau restart | Follower đã catch up | Phải kiểm tra queue member/replication health |
-| Số deliveries > số unique events | Broker replication tạo dữ liệu sai | Redelivery/duplicate publish có thể hợp lệ |
-| Quorum 3 members | Chịu mọi lỗi 1 AZ | Cần ba failure domains/placement thích hợp |
-| Cluster 5 nodes healthy | Mọi queue chịu lỗi 2 nodes | Nhiều queues chỉ có 3 members |
-| Dùng `docker stop` | Đã thử mất disk đột ngột | Chỉ thử process/container stop với volume giữ nguyên |
-| Dùng `drain` rồi dừng | Đã thử unexpected leader crash | Đã chủ động chuyển leadership; test khác |
-| T1 PASS | Mọi dạng failure đều an toàn | Chỉ chứng minh failure model của T1 |
-| Có DLQ | Reject chắc chắn không mất | Dead-letter transfer cần strategy/target availability |
-| SAC enabled | Business exactly-once | Vẫn cần idempotency và checkpoint |
-| Requeue liên tục cho tới khi phục hồi | Reliability tốt hơn | Có thể tạo hot loop, resource exhaustion |
+| `Ready=0` on queue | Zero messages lost | May sit unacked, completed, DLXed/dropped, or unrouted |
+| Confirm timeout | Broker dropped message | Outcome `UNKNOWN` |
+| Confirm ACK | Consumer committed DB | Broker publish acceptance only |
+| Follower stopped and leader stayed | Invalid/useless test | Validates uninterrupted quorum availability |
+| Leader stopped without app errors | Zero interruption occurred | Retries may have hidden latency spikes and duplicates |
+| Node `Running` post-restart | Follower already caught up | Must inspect live queue member and replication state |
+| Deliveries > unique events | Broker replication corrupted data | Redeliveries and `UNKNOWN` retries validly repeat deliveries |
+| 3-member quorum queue | Survives any 1-AZ failure | Requires 3 separate failure domains / proper placement |
+| Healthy 5-node cluster | Every queue survives 2 faults | Many queues only hold 3 members |
+| Using `docker stop` | Tested sudden disk destruction | Only tested graceful process/container stop keeping volumes |
+| Running `drain` before stopping | Tested sudden leader crash | Pre-migrated leadership; tests planned maintenance instead |
+| T1 passed | System survives all faults | Proves T1's specific failure model only |
+| DLQ exists | Rejected items never get lost | Dead-lettering depends on strategy and target health |
+| SAC enabled | Exactly-once business execution | Still demands idempotency and version gates |
+| Unlimited tight requeues | Stronger reliability | Triggers hot loops and resource exhaustion |
 
-## 25. Bài thực hành và bảng ghi kết quả
+## 25. Lab Exercises and Recording Template
 
-Các lab dưới đây **không yêu cầu thay đổi queue production**. Có thể chạy theo thứ tự, nhưng mỗi bài phải phục hồi hoàn toàn cluster trước bài tiếp theo.
+Labs below **never modify production queues**. Run sequentially, restoring cluster health completely between runs.
 
-### Lab A — Tạo baseline không có lỗi
+### Lab A — Fault-Free Baseline
 
-Provision cluster lab A/B/C, quorum queue nhóm 3 và kết nối consumer. Publish 1.000 synthetic event IDs đã commit source trước. Ghi tổng `P`, publisher confirms, consumer DB `B`; xác minh `P=B`, duplicate side effect=0 và `quorum_status` có đủ members.
+Stand up lab cluster A/B/C, a 3-member quorum queue, and consumers. Publish 1,000 synthetic source-committed `eventId`s. Record `P`, publisher confirms, and subscriber DB `B`; prove `P = B`, `duplicateEffects = 0`, and full members in `quorum_status`.
 
-### Lab B — Follower stop
+### Lab B — Follower Stop
 
-Xác định member follower ngay trước khi chạy. Dừng đúng node đó bằng lệnh lab-only `docker stop`. Giữ producer hoạt động và đo publish confirm p99/consumer completion. Khởi động lại node, xác minh log catch-up và majority recovery.
+Verify the current follower role right before stopping. Run lab-only `docker stop` on that node. Keep producers active measuring confirm p99 and consumer completion. Restart the node and verify catch-up plus restored majority.
 
-### Lab C — Leader graceful stop
+### Lab C — Leader Graceful Stop
 
-Xác nhận leader hiện hành. Dừng bằng graceful stop **không chạy drain trước**. Đo khoảng trống confirmations và thời điểm bầu leader mới; kiểm tra 1.000 source IDs được processed hoặc thuộc quarantine đã định. Khôi phục node cũ, đừng ép failback leadership.
+Confirm the current leader. Stop gracefully **without running `drain` beforehand**. Measure confirm downtime gaps and leader election; prove all 1,000 source IDs reach applied DB state or intentional quarantine. Restart the old node without forcing leadership failback.
 
-### Lab D — Leader abrupt process crash
+### Lab D — Abrupt Leader Crash
 
-Trên cluster lab độc lập, dùng `docker kill --signal=SIGKILL` cho node leader hiện hành. So sánh với Lab C về số UNKNOWN attempts, reconnect delay, p95/p99 confirms, consumer redeliveries và khả năng catch-up. Không đụng vào volume.
+On an isolated lab cluster, send `docker kill --signal=SIGKILL` to the active leader. Contrast against Lab C on `UNKNOWN` counts, reconnect delays, p95/p99 confirms, redeliveries, and catch-up—leaving volumes intact.
 
-### Lab E — Client kết nối follower bị dừng
+### Lab E — Stopping a Follower Hosting Client Connections
 
-Giữ leader A healthy, ép producer mở connection ban đầu tới follower C. Dừng C. Xác minh queue vẫn còn majority A+B, nhưng TCP client phải reconnect sang A/B và outstanding attempts có thể UNKNOWN. Không gán lỗi endpoint cho Raft majority.
+Keep leader A healthy while pinning initial producer sockets onto follower C. Stop C. Verify Q keeps A+B majority while TCP clients fail over to A/B and in-flight attempts hit `UNKNOWN`. Do not misattribute endpoint disconnects to lost Raft consensus.
 
-### Lab F — Mất majority 2/3 (lab độc lập)
+### Lab F — Losing 2/3 Majority (Isolated Lab)
 
-Dừng hai trong ba members của quorum queue trong cluster chaos lab. Trước lần dừng thứ hai, chạy quorum-critical check để thấy ngưỡng không an toàn. Chứng minh queue không tiếp tục confirm state changes trên minority; giữ source outbox và khôi phục một member để đạt majority.
+Take down two out of three members in a dedicated chaos cluster. Run `check_if_node_is_quorum_critical` right before stopping the second node to observe the unsafe warning. Prove the minority refuses to confirm state transitions, retain source outboxes, and restore a node to regain majority.
 
-### Lab G — Network partition 2+1
+### Lab G — 2+1 Network Partition
 
-Giữ cả ba processes chạy nhưng dùng network isolation lab khiến A tách khỏi B/C. Quan sát leader mới phía majority, không có commits được confirmed an toàn từ minority. Phục hồi mạng và reconcile cohort.
+Keep all three processes running while isolating A from B/C via lab firewall rules. Observe B/C elect a leader while A confirms zero new writes safely. Heal networking and reconcile the full cohort.
 
-### Lab H — Confirm UNKNOWN và duplicate publish
+### Lab H — Confirm `UNKNOWN` and Duplicate Publishing
 
-Tạo race producer publish E17 với leader failure ngay trước khi confirm được client ghi nhận. Nếu attempt result UNKNOWN, retry **cùng `eventId`**; đo khả năng có nhiều deliveries và chứng minh business effect chỉ một lần.
+Create a publish race around E17 failing the leader right before confirm delivery. On `UNKNOWN`, retry **the same `eventId`**, observe potential multiple deliveries, and prove a single committed business effect.
 
-### Lab I — Consumer commit trước ACK rồi ngắt connection
+### Lab I — Consumer Commits DB Before ACK and Drops Connection
 
-Ghi business effect cho E42 và cố ý đóng connection/channel **trước khi ACK được broker xác nhận**. Cho consumer khởi động lại, quan sát redelivery và unique ledger giữ `effectCount=1`.
+Commit E42's business effect and intentionally close the channel/connection **before broker ACK settles**. Restart the consumer, watch redelivery, and verify unique ledger keeps `effectCount = 1`.
 
-### Lab J — Không có idempotency để thấy lỗi ứng dụng
+### Lab J — Omitting Idempotency to Reveal App Bugs
 
-Trong một DB lab **không có dữ liệu thật**, viết consumer anti-pattern luôn cộng `effectCounter` cho mỗi delivery mà không kiểm tra ID; mô phỏng ACK mất. So sánh với transaction `processed_events + business_effect`; đánh dấu anti-pattern là **FAIL**, không chạy với dịch vụ thực.
+Strictly on a **dummy-data lab DB**, write an anti-pattern consumer incrementing `effectCounter` unconditionally per delivery while dropping ACKs. Compare against atomic `processed_events + business_effects`, marking the anti-pattern `FAIL` without touching real services.
 
-### Lab K — Resource alarm khi failover
+### Lab K — Resource Alarms During Failover
 
-Tạo tải synthetic có giới hạn và giám sát broker disk/memory trên lab. Gây leader failure trong khi publish pressure tăng, đo confirm latency/blocked connections. Dừng khi tới resource guardrail; chứng minh client cần backpressure/backoff thay vì retry nóng.
+Apply bounded synthetic load monitoring broker disk/RAM in the lab. Fail the leader while publish pressure mounts, recording confirm latency and `connection.blocked`. Halt at resource thresholds; verify backpressure/backoff vs. hot loops.
 
-### Lab L — Khi một replica chưa catch up
+### Lab L — Before a Recovering Replica Catches Up
 
-Dừng follower C, publish thêm một cohort rồi khởi động C. Quan sát C catch-up; **không dừng A/B** trong khi C chưa đủ an toàn theo health check. So sánh tình trạng container Running với queue replication thực sự.
+Stop follower C, send another cohort, then start C. Observe C catching up; **never stop A or B** until health checks pass. Contrast container `Running` state against real replication progress.
 
-### Lab M — DLQ/quorum target độc lập
+### Lab M — Independent DLQ / Quorum Target Availability
 
-Gửi một message lỗi có kiểm soát vào queue đã provision DLX. Kiểm tra DLQ membership/target availability riêng, và phân biệt at-most-once dead-letter transfer mặc định với cấu hình at-least-once của quorum source khi đủ điều kiện.
+Send a controlled failing event to a DLX-configured queue. Verify DLQ membership/target health separately, contrasting default at-most-once dead-lettering against quorum at-least-once prerequisites.
 
-### Lab N — Planned drain so với crash
+### Lab N — Planned Drain vs. Unplanned Crash
 
-Trong lab, so sánh hai lượt: (1) `rabbitmq-upgrade drain` rồi dừng node, (2) crash leader bất ngờ. Ghi thời điểm leader chuyển, client reconnects và duplicate/UNKNOWN. Kết luận **hai thao tác đo các kịch bản khác nhau**.
+Compare two lab trials: (1) `rabbitmq-upgrade drain` before stop, vs. (2) abrupt leader crash. Record leadership shift timing, client reconnects, duplicates, and `UNKNOWN`s to distinguish the two scenarios cleanly.
 
-### Lab O — Cluster năm node, queue chỉ ba members
+### Lab O — Five-Node Cluster Where Queue Has Three Members
 
-Dựng cluster năm nodes, nhưng queue `qa.orders.qq` có ba members thực. Chứng minh fault tolerance là dựa trên ba members của **queue**, không phải năm nodes cluster. Không dừng hai members cùng lúc ngoài cluster lab dành riêng.
+Run a 5-node cluster with `qa.orders.qq` holding three actual members. Prove fault tolerance depends on those three **queue members** rather than all five cluster nodes. Never stop two members together outside an isolated lab.
 
-### Lab P — Báo cáo sự cố theo cohort
+### Lab P — Cohort-Level Test Report
 
-Từ một fault run, xuất báo cáo có `runId`, source unique IDs, confirmed attempts, UNKNOWN, returned/NACK, consumer duplicate deliveries, terminal unique IDs, business effect counts, queue leader timeline và RTO. Chỉ PASS khi các bằng chứng nhất quán; nếu thiếu dữ liệu quan sát, ghi **INCONCLUSIVE**.
+From any fault run, output a report holding `runId`, source IDs, confirmed attempts, `UNKNOWN`s, returns/NACKs, duplicate deliveries, terminal IDs, business effect counts, queue leader timeline, and RTO. Score `PASS` only when all evidence aligns; missing telemetry mandates **`INCONCLUSIVE`**.
 
-### Mẫu báo cáo sau một lượt
+### Sample Run Report Template
 
 ```text
-RUN_ID:                  <uuid>
-CLUSTER_RELEASE:          <exact RabbitMQ patch version>
-VHOST/QUEUE:             /qa-quorum / qa.orders.qq
-QUEUE_MEMBERS_BEFORE:    [rabbit@A, rabbit@B, rabbit@C]
-QUEUE_LEADER_BEFORE:     rabbit@A
-FAULT_MODE:              leader abrupt process crash (LAB ONLY)
-FAULT_TARGET:            rabbit@A (verified at T3)
-QUORUM_AFTER_FAULT:      2/3 -> maintained
-NEW_LEADER:              rabbit@B
-SOURCE_COMMITTED_IDS:    1000
-PUBLISH_ATTEMPTS:        1021
-PUBLISH_UNKNOWN:         21
-CONFIRMED_UNIQUE_IDS:    1000
-BUSINESS_APPLIED_IDS:    1000
-QUARANTINED_IDS:         0
-DUPLICATE_DELIVERIES:    17
+RUN_ID:                     <uuid>
+CLUSTER_RELEASE:            <exact RabbitMQ patch version>
+VHOST/QUEUE:                /qa-quorum / qa.orders.qq
+QUEUE_MEMBERS_BEFORE:       [rabbit@A, rabbit@B, rabbit@C]
+QUEUE_LEADER_BEFORE:        rabbit@A
+FAULT_MODE:                 leader abrupt process crash (LAB ONLY)
+FAULT_TARGET:               rabbit@A (verified at T3)
+QUORUM_AFTER_FAULT:         2/3 -> maintained
+NEW_LEADER:                 rabbit@B
+SOURCE_COMMITTED_IDS:       1000
+PUBLISH_ATTEMPTS:           1021
+PUBLISH_UNKNOWN:            21
+CONFIRMED_UNIQUE_IDS:       1000
+BUSINESS_APPLIED_IDS:       1000
+QUARANTINED_IDS:            0
+DUPLICATE_DELIVERIES:       17
 DUPLICATE_BUSINESS_EFFECTS: 0
-UNEXPLAINED_MISSING_IDS: 0
-PUBLISHER_RECOVERY_MS:   <measured>
-BUSINESS_RECOVERY_MS:    <measured>
-REPLICA_CATCHUP:         verified after restart
-TEST_RESULT:             PASS / FAIL / INCONCLUSIVE
-EVIDENCE:                logs, timelines, SQL outputs, quorum_status
+UNEXPLAINED_MISSING_IDS:    0
+PUBLISHER_RECOVERY_MS:      <measured>
+BUSINESS_RECOVERY_MS:       <measured>
+REPLICA_CATCHUP:            verified after restart
+TEST_RESULT:                PASS / FAIL / INCONCLUSIVE
+EVIDENCE:                   logs, timelines, SQL outputs, quorum_status
 ```
 
-Các con số ở mẫu là **dữ liệu giả định để minh họa cách báo cáo**, không phải kết quả thực nghiệm do bài này đã chạy. Đặc biệt 21 UNKNOWN attempts, 17 duplicate deliveries có thể hợp lệ trong thiết kế at-least-once; điều quan trọng là **side effect không trùng và toàn bộ obligations được giải quyết**.
+Figures above are **synthetic placeholders demonstrating report structure**, not results executed by this document. Notably, 21 `UNKNOWN` attempts and 17 duplicate deliveries can be completely valid under at-least-once—what counts is **zero duplicate business effects and full obligation resolution**.
 
-## 26. Checklist trước, trong và sau fault injection
+## 26. Checklist Before, During, and After Fault Injection
 
-### Trước khi dừng node
+### Before Stopping a Node
 
-- [ ] Đã xác minh **lab độc lập** và đúng target node/vhost/queue; không có dữ liệu khách hàng.
-- [ ] Đã có quyền thay đổi và người chịu trách nhiệm rollback/restart.
-- [ ] Đã ghi RabbitMQ release, cluster members, quorum queue members và actual leader.
-- [ ] Đã kiểm tra queue còn majority nếu dừng **một** node.
-- [ ] Đã kiểm tra node mục tiêu có đang ảnh hưởng các quorum queues khác không.
-- [ ] Đã chạy quorum-critical check đúng node trước khi bảo trì/stop (trừ kịch bản minority được cho phép riêng).
-- [ ] Đã xác minh nguồn outbox và subscriber DB có **event ID ledger**.
-- [ ] Đã bật publisher confirms + returns, ACK sau commit, idempotency.
-- [ ] Đã đo baseline confirm latency, redelivery, backlog, business completion.
-- [ ] Đã công bố failure model, stop condition, RTO/RPO target và giới hạn tải.
-- [ ] Đã có công cụ khôi phục node/volume và không cần force-reset.
+- [ ] Verified **isolated lab** and exact target node/vhost/queue; zero customer data.
+- [ ] Obtained change permission and assigned rollback/restart owner.
+- [ ] Logged RabbitMQ release, cluster nodes, queue members, and live leader.
+- [ ] Verified the queue retains majority after stopping **one** node.
+- [ ] Checked whether the target node impacts any other quorum queues.
+- [ ] Ran quorum-critical check on the exact target node pre-stop (excluding approved minority drills).
+- [ ] Verified source outbox and sink DB track an **`eventId` ledger**.
+- [ ] Enabled publisher confirms + returns, post-commit ACKs, and idempotency.
+- [ ] Captured baseline confirm latency, redeliveries, backlog, and business completion.
+- [ ] Published failure model, abort conditions, RTO/RPO goals, and rate limits.
+- [ ] Confirmed node/volume recovery tools require zero force-resets.
 
-### Trong khi node dừng
+### While Node Is Down
 
-- [ ] Ghi timestamp chính xác của fault injection.
-- [ ] Theo dõi quorum_status **từ node đang sống**.
-- [ ] Ghi leader election/changes, node connectivity và majority.
-- [ ] Theo dõi publisher NACK/RETURNED/UNKNOWN riêng biệt.
-- [ ] Theo dõi consumer reconnects, ACK errors, unacked, redeliveries.
-- [ ] Không tạo hot retry loop khi broker đang elect/mất quorum.
-- [ ] Không purge, delete queue, xoá volume hay reset cluster.
-- [ ] Dừng thử nghiệm và khôi phục nếu vượt stop condition.
+- [ ] Logged exact fault-injection timestamp.
+- [ ] Polled `quorum_status` from a **live node**.
+- [ ] Tracked leader elections, inter-node reachability, and majority status.
+- [ ] Logged publisher NACK/RETURNED/`UNKNOWN` separately.
+- [ ] Tracked consumer reconnects, ACK errors, unacked counts, and redeliveries.
+- [ ] Avoided tight hot retry loops during elections or lost quorum.
+- [ ] Executed zero purges, queue deletes, volume wipes, or cluster resets.
+- [ ] Aborted and restored cleanly if stop conditions triggered.
 
-### Sau khi phục hồi
+### After Recovery
 
-- [ ] Node đã join lại đúng cluster với identity/volume hợp lệ.
-- [ ] Quorum queue membership và leader thực tế được xác nhận.
-- [ ] Các replicas đã catch up; không chỉ container báo Running.
-- [ ] Publisher có thể nhận confirm ACK/routed trở lại.
-- [ ] Consumer xử lý xong expected cohort, không tạo side effect trùng.
-- [ ] UNKNOWN attempts được retry/đối soát với cùng eventId.
-- [ ] SQL source–sink reconciliation cho biết không có IDs thiếu không giải thích được.
-- [ ] P95/p99 latency, backlog và business completion trở về baseline/target.
-- [ ] Có báo cáo PASS/FAIL/INCONCLUSIVE kèm timeline và bằng chứng.
-- [ ] Mọi tài nguyên lab còn lại được cleanup **sau khi xác minh không chứa event cần giữ**.
+- [ ] Node rejoined the cluster cleanly with original identity and volume.
+- [ ] Verified live quorum queue membership and active leader.
+- [ ] Verified replicas caught up rather than trusting `Running` container status.
+- [ ] Publishers resumed receiving valid routed confirm ACKs.
+- [ ] Consumers finished expected cohort with zero duplicate side effects.
+- [ ] Retried/reconciled `UNKNOWN` attempts using identical `eventId`.
+- [ ] SQL source–sink reconciliation shows zero unexplained missing IDs.
+- [ ] p95/p99 latency, backlogs, and completion returned to baseline.
+- [ ] Produced PASS/FAIL/INCONCLUSIVE report backed by timelines and evidence.
+- [ ] Cleaned up remaining lab resources only after verifying zero needed records remain.
 
-Checklist này là **một công cụ huấn luyện**. Không thể thay thế đánh giá rủi ro, backup, quyền vận hành, policy và SLO của tổ chức khi thực hiện planned maintenance thực tế.
+This checklist is **an educational training aid**—never a substitute for enterprise risk assessments, backups, authorization, policies, and SLAs during live production maintenance.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Vì sao “cluster có ba node nên không mất message” chưa đủ để kết luận độ an toàn?
-2. Safety của Raft, durability, availability và business correctness khác nhau ở đâu?
-3. Một quorum queue nhóm ba cần bao nhiêu members còn liên lạc để có majority?
-4. Một cluster năm nodes có bảo đảm mọi quorum queue chịu được hai node lỗi không?
-5. Tại sao phải kiểm tra **actual leader ngay trước** fault injection?
-6. Dừng một follower và dừng leader tạo ra khác biệt gì về leader election?
-7. Nếu client nối tới follower C nhưng leader A còn sống, việc C dừng ảnh hưởng client thế nào?
-8. Vì sao việc producer nhận TCP connected từ minority không chứng minh queue đã commit message?
-9. Với partition A | B+C, phía nào có quyền tiếp tục commit thay đổi queue?
-10. Khi chỉ còn 1/3 members, RabbitMQ không nhận publish có nên coi là lỗi safety không?
-11. Tại sao không chạy test mất majority bằng cách dừng hai nodes production?
-12. `rabbitmq-diagnostics check_if_node_is_quorum_critical` phải chạy trên node nào?
-13. Nếu node vừa restart có container status Running nhưng replica đang catch-up, có nên dừng node tiếp theo không?
-14. Planned `rabbitmq-upgrade drain` khác một abrupt process crash như thế nào?
-15. Vì sao chạy drain trước stop leader làm sai mục tiêu test unexpected leader failure?
-16. `docker stop --time=20` và `docker kill --signal=SIGKILL` giả lập cùng một kiểu lỗi không?
-17. Vì sao cả hai thao tác trên **không kiểm tra được mất cả AZ hoặc mất disk vĩnh viễn**?
-18. Một publish attempt timeout khi leader đang thay đổi thuộc ACK, NACK hay UNKNOWN?
-19. Tại sao không sinh một `eventId` mới cho retry publish sau UNKNOWN?
-20. `mandatory=true` và `basic.return` bổ sung điều gì cho publisher confirm?
-21. Publisher confirm ACK có chứng minh consumer đã commit business effect không?
-22. Khi confirm ACK thất lạc, RabbitMQ có thể đã nhận message không?
-23. Khi consumer commit DB rồi ACK mất, tại sao message có thể được giao lại?
-24. Làm sao transaction processed-event ledger bảo đảm không có business effect thứ hai?
-25. Vì sao ghi processed marker và business effect trong hai transaction riêng là sai?
-26. Nếu side effect là charge payment ngoài DB, unique key DB đã đủ bảo vệ chưa?
-27. Trong tập P, A, U, B và Q, tập nào là source obligations và tập nào là terminal business outcomes?
-28. Tại sao `P - A` chưa phải tập các event bị mất khi có UNKNOWN confirms?
-29. Nếu `messages_ready=0` nhưng còn `messages_unacknowledged>0`, có thể coi queue đã drain chưa?
-30. Tại sao test cần biết TTL, delivery-limit, overflow và DLX của queue?
-31. Số deliveries tăng gấp đôi có đồng nghĩa số business effects phải gấp đôi không?
-32. Cách tính `duplicateEffects` khác cách đếm `redelivered=true` ở đâu?
-33. Khi nào một kết quả test phải đánh dấu **INCONCLUSIVE** thay vì PASS?
-34. Tại sao cần kiểm chứng actual queue members ở cả queue chính và DLQ?
-35. `x-quorum-initial-group-size=3` trong code có chứng minh ba replicas thật sự online không?
-36. Tại sao nhiều Java Client endpoints không có nghĩa client đang kết nối đồng thời tới mọi node?
-37. Sau recovery, có nên dùng lại consumer delivery tag đã nhận trên channel cũ không?
-38. Nếu 1.000 producer events đã commit, 1.021 attempts và 17 duplicate deliveries nhưng 1.000 business effects duy nhất, kết quả có thể đạt không?
-39. RTO queue và RTO business khác nhau như thế nào?
-40. Một lượt lab leader-failure PASS có chứng minh toàn bộ failure modes đều an toàn không?
-41. Có thể xem việc node cũ không trở lại vai trò leader là thất bại không?
-42. Nếu test phát hiện event ID bị thiếu, thứ tự tra source/attempt/queue/DLQ/consumer ledger nên thế nào?
-43. Tại sao không xóa queue hoặc volume trong lúc đang cố thu hồi quorum?
-44. Thông tin nào phải có trong báo cáo sau một fault injection để Prime/đội QA kiểm tra lại?
+1. Why is "three-node cluster so zero messages can be lost" insufficient proof of data safety?
+2. How do Raft safety, durability, availability, and business correctness differ?
+3. How many reachable members does a 3-member quorum queue require for majority?
+4. Does a 5-node cluster guarantee every quorum queue survives two node failures?
+5. Why must you check the **actual leader right before** fault injection?
+6. What difference in leader elections arises between stopping a follower vs. stopping a leader?
+7. If a client connects to follower C while leader A stays up, how does stopping C affect the client?
+8. Why does an open TCP connection to a minority node fail to prove message commits?
+9. In partition `A | B+C`, which side holds authority to commit queue changes?
+10. When 1/3 members remain, is RabbitMQ refusing writes a safety bug?
+11. Why never test majority loss by stopping two production nodes?
+12. On which node must `rabbitmq-diagnostics check_if_node_is_quorum_critical` run?
+13. If a restarted node shows container `Running` while still catching up, is stopping the next node safe?
+14. How does planned `rabbitmq-upgrade drain` differ from an abrupt process crash?
+15. Why does running `drain` prior to stopping the leader invalidate an unexpected leader-failure test?
+16. Do `docker stop --time=20` and `docker kill --signal=SIGKILL` simulate identical failures?
+17. Why do neither of those commands test **full AZ outages or permanent disk destruction**?
+18. Does a publish attempt timing out mid-election classify as ACK, NACK, or `UNKNOWN`?
+19. Why must retries after `UNKNOWN` preserve the same `eventId`?
+20. What do `mandatory=true` and `basic.return` add beyond publisher confirms?
+21. Does a publisher confirm ACK prove the consumer committed its business effect?
+22. When a confirm ACK gets lost, could RabbitMQ already have accepted the message?
+23. When a consumer commits DB yet loses its ACK, why can the message redeliver?
+24. How does a transactional processed-event ledger stop second business effects?
+25. Why is writing processed markers and business effects in two separate transactions flawed?
+26. When side effects charge external APIs outside the DB, do DB unique keys alone suffice?
+27. Across sets P, A, U, B, and Q, which denote source obligations vs. terminal business outcomes?
+28. Why isn't `P - A` the set of lost events when `UNKNOWN` confirms occur?
+29. If `messages_ready=0` while `messages_unacknowledged>0`, has the queue drained?
+30. Why must tests know queue TTL, `delivery-limit`, overflow, and DLX settings?
+31. Does doubling physical deliveries imply doubling business effects?
+32. How does calculating `duplicateEffects` differ from counting `redelivered=true`?
+33. When must a test be marked **INCONCLUSIVE** instead of PASS?
+34. Why inspect actual queue members on both the work queue and the DLQ?
+35. Does `x-quorum-initial-group-size=3` in code prove three live replicas exist?
+36. Why don't multiple Java Client endpoints mean simultaneous open links to every node?
+37. Post-recovery, should a consumer ACK an old delivery tag from the prior channel?
+38. With 1,000 committed producer events, 1,021 attempts, 17 duplicate deliveries, and 1,000 distinct business effects, can the run pass?
+39. How do queue RTO and business RTO differ?
+40. Does passing one leader-failure lab prove safety across every failure mode?
+41. Is it a failure if the restarted old leader remains a follower?
+42. If reconciliation spots missing event IDs, in what sequence should you audit source/attempts/queues/DLQs/consumers?
+43. Why avoid deleting queues or wiping volumes while trying to restore quorum?
+44. What evidence belongs in a fault-injection report so QA/Prime teams can verify results?
 
-## 28. Tài liệu tham khảo chính thức
+## 28. Official References
 
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): kiến trúc Raft, majority, membership, leader recovery, replication, poison message và quorum at-least-once dead-lettering.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): kết quả publish trong sự cố network/queue, publisher confirms, redelivery và nhu cầu idempotency.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`, `basic.nack`, delivery tags, publisher confirms và mandatory returns.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): confirms, publish retries, backpressure và handling unmatched/returned messages.
-- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): node identities, cluster health, membership và mạng giữa nodes.
-- [RabbitMQ — Network Partitions](https://www.rabbitmq.com/docs/partitions): network partition và cách các loại queue phản ứng với minority.
-- [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade): rolling upgrades, readiness, quorum-critical checks và maintenance drain.
-- [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status`, membership operations và leader rebalance.
-- [RabbitMQ — rabbitmq-diagnostics CLI](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): health checks, cluster/node diagnostics và quorum-critical verification.
-- [RabbitMQ — rabbitmq-upgrade CLI](https://www.rabbitmq.com/docs/man/rabbitmq-upgrade.8): `drain`, `revive` và các công cụ phục vụ maintenance.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): routing DLX, at-most-once mặc định và các giới hạn data safety.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue metrics, node/cluster metrics, Management/Prometheus và resource alarms.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): automatic recovery, channel lifecycle, connection addresses, publish/consume patterns.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, confirm futures, returns và publish operations.
-- [Spring AMQP — Message Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener ACK modes, exception handling, concurrent consumers và connection recovery.
-- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): nguyên tử của các thay đổi business state và processed-event marker.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft architecture, majority, membership, leader recovery, replication, poison handling, and quorum at-least-once dead-lettering.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publish outcomes across network/queue faults, confirms, redelivery, and idempotency needs.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`, `basic.nack`, delivery tags, confirms, and mandatory returns.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): confirms, publish retries, backpressure, and handling unmatched/returned messages.
+- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): node identities, cluster health, membership, and inter-node networking.
+- [RabbitMQ — Network Partitions](https://www.rabbitmq.com/docs/partitions): partitions and how queue types behave on minority sides.
+- [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade): rolling upgrades, readiness gates, quorum-critical checks, and maintenance drain.
+- [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status`, membership changes, and leader rebalance.
+- [RabbitMQ — rabbitmq-diagnostics CLI](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): health checks, cluster/node diagnostics, and quorum-critical checks.
+- [RabbitMQ — rabbitmq-upgrade CLI](https://www.rabbitmq.com/docs/man/rabbitmq-upgrade.8): `drain`, `revive`, and maintenance tooling.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX routing, default at-most-once limits, and safety caveats.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue metrics, node/cluster metrics, Management/Prometheus, and resource alarms.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): automatic recovery, channel lifecycles, address lists, publish/consume patterns.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, confirm futures, returns, and send APIs.
+- [Spring AMQP — Message Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): ACK modes, error handling, concurrency, and recovery.
+- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): atomicity across business state mutations and processed-event markers.
 
-Tài liệu tham khảo dùng để triển khai các thí nghiệm theo **RabbitMQ và Spring AMQP release đang chạy**. CLI flags, RabbitMQ Management fields, queue-policy behavior và Spring properties có thể thay đổi qua phiên bản. Bài tập yêu cầu ghi **exact release/version** trước khi kết luận kết quả.
+References guide test execution against your **running RabbitMQ and Spring AMQP versions**. CLI flags, Management JSON fields, policy behaviors, and Spring properties evolve across releases; record **exact versions** before certifying results.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**Kiểm chứng độ an toàn của quorum queue là một bài toán đo bằng dữ liệu, không chỉ bằng trạng thái node.** Raft bảo vệ log đã committed khi quorum majority còn khỏe. Với nhóm ba members, dừng **một follower** thường vẫn có leader và 2/3 quorum; dừng **leader** đòi các members còn lại bầu leader mới; dừng **hai members** khiến chỉ còn 1/3 và queue không thể tiếp tục commit an toàn. Một cluster còn nhiều nodes không đồng nghĩa queue nào cũng có majority, bởi **mỗi queue có membership riêng**.
+**Verifying quorum queue data safety is a data-reconciliation exercise, not merely watching node health lights.** Raft protects committed logs while majority holds. In a 3-member group, stopping **one follower** keeps the leader and 2/3 quorum; stopping **the leader** forces peers to elect a replacement; stopping **two members** leaves 1/3 and stops normal commits safely. Live nodes elsewhere in a cluster never prove every queue retains quorum, because **each queue holds its own membership**.
 
-**Trong failover, producer và consumer có thể không biết chắc kết quả của lần gửi/ACK cuối.** Publisher confirm timeout là **UNKNOWN**, không phải bằng chứng đã mất hay đã nhận; retry cùng `eventId` từ durable outbox và chấp nhận duplicate delivery. Consumer phải **commit transaction idempotent trước ACK**; nếu ACK thất lạc và message được giao lại thì side effect chỉ được tạo một lần.
+**During failovers, both producers and consumers can lose visibility into the last send or ACK.** Publisher confirm timeouts signify **`UNKNOWN`**, never proof of loss or receipt; retry the same `eventId` from a durable outbox tolerating duplicate deliveries. Consumers must **commit idempotent DB transactions prior to ACK**; if ACKs drop and deliveries repeat, side effects run once.
 
-**Thử nghiệm có kiểm soát cần đủ sáu bước:** preflight quorum và failure budget; lập baseline và event ledger; fault injection đúng vai trò trong lab; đo election/reconnect/confirms/deliveries; khôi phục node/replica; đối soát **source IDs với terminal business outcomes**. Phân biệt planned maintenance `drain` với crash, container stop với mất disk, queue recovery với business recovery; không dừng thêm node khi quorum chưa hồi phục và không dùng destructive reset để làm dashboard xanh.
+**Controlled tests require six disciplined phases:** preflight quorum and failure budgets; baseline plus event ID ledger; role-verified fault injection inside an isolated lab; measuring elections, reconnects, confirms, and deliveries; clean node/replica recovery; and reconciling **source IDs against terminal business outcomes**. Distinguish `drain` from crashes, container stops from disk loss, and queue recovery from business recovery; never stop additional nodes until quorum fully heals and never run destructive resets to force dashboards green.
 
-Chỉ kết luận **PASS** khi bằng chứng thống nhất: **không mất nghĩa vụ đã commit nguồn ngoài khả năng khôi phục, không có duplicate business effect, quorum phục hồi, tất cả UNKNOWN được xử lý và SLO trong phạm vi lỗi thí nghiệm được đáp ứng**. Nếu chưa đủ log, ID ledger hoặc failover không diễn ra đúng giả thuyết, ghi **INCONCLUSIVE** thay vì đưa ra lời hứa HA chưa được chứng minh.
+Declare **PASS** strictly when all evidence aligns: **zero unrecoverable lost source obligations, zero duplicate business effects, restored quorum, all `UNKNOWN`s resolved, and lab SLOs met**. Whenever telemetry, ID ledgers, or role verification fall short, score **`INCONCLUSIVE`** rather than making unproven HA claims.

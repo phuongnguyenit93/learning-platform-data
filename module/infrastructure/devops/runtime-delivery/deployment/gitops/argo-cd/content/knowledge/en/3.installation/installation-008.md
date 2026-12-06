@@ -1,19 +1,19 @@
-# Cấu hình ingress, TLS và kết nối gRPC hoặc gRPC-Web
+# Configuring Ingress, TLS, and gRPC or gRPC-Web Connectivity
 
-Một endpoint Argo CD phải phục vụ được cả giao diện web và các lời gọi API từ CLI. Trang đăng nhập mở được chưa chứng minh đường gRPC đã đúng; CLI kết nối được bằng `--grpc-web` cũng chưa chứng minh native gRPC đi xuyên qua proxy thành công.
+An Argo CD endpoint must serve both the web UI and API calls from the CLI. Opening the login page does not prove the gRPC path works; connecting the CLI with `--grpc-web` also does not prove native gRPC traverses the proxy successfully.
 
-Bài học thuộc chương **Cài đặt** của module `DEVOPS_ARGO_CD`. Mục tiêu là chọn rõ vị trí kết thúc TLS, cấu hình đường vào Argo CD và kiểm chứng từng loại lưu lượng trước khi dùng endpoint đó để quản lý Application, ApplicationSet và triển khai GitOps.
+This lesson belongs to the **Installation** chapter of the `DEVOPS_ARGO_CD` module. The goal is to clearly choose where TLS terminates, configure the ingress path to Argo CD, and validate each traffic type before using that endpoint to manage Applications, ApplicationSets, and GitOps deployments.
 
-## 1. Hiểu các lớp kết nối
+## 1. Understanding Connection Layers
 
 ```text
-Browser hoặc CLI
+Browser or CLI
       |
-      | DNS + TCP + TLS + giao thức ứng dụng
+      | DNS + TCP + TLS + application protocol
       v
 Load balancer / ingress controller / gateway
       |
-      | HTTP, HTTPS hoặc h2c theo thiết kế backend
+      | HTTP, HTTPS, or h2c per backend design
       v
 Service argocd-server
       |
@@ -21,98 +21,98 @@ Service argocd-server
 Pod argocd-server
 ```
 
-Mỗi mũi tên cần được cấu hình đúng. Ví dụ, client có thể bắt tay TLS thành công với ingress nhưng ingress lại gửi HTTP/1.1 đến một route yêu cầu gRPC trên HTTP/2, khiến CLI vẫn lỗi.
+Every arrow must be configured accurately. For example, a client may complete a TLS handshake with the ingress, yet the ingress sends HTTP/1.1 to a route requiring gRPC over HTTP/2, causing the CLI to fail.
 
-Hãy chốt trước:
+Decide first:
 
-| Dữ kiện | Câu hỏi |
+| Fact | Question |
 |---|---|
-| Hostname | Client dùng tên nào, DNS trỏ đến đâu? |
-| TLS phía client | Thành phần nào đưa certificate cho browser/CLI? |
-| Backend protocol | Từ proxy đến Argo CD là HTTP, h2c hay HTTPS/HTTP2? |
-| Giao thức CLI | Dùng native gRPC, gRPC-Web hay hỗ trợ cả hai? |
-| Path | Argo CD ở `/` hay một subpath? |
-| Quyền sở hữu cấu hình | Helm, Kustomize hoặc repo Git nào quản lý các tài nguyên? |
+| Hostname | Which name do clients use, and where does DNS point? |
+| Client-facing TLS | Which component presents the certificate to browser/CLI? |
+| Backend protocol | Is proxy-to-Argo CD traffic HTTP, h2c, or HTTPS/HTTP2? |
+| CLI protocol | Using native gRPC, gRPC-Web, or supporting both? |
+| Path | Is Argo CD at `/` or a subpath? |
+| Config ownership | Does Helm, Kustomize, or a Git repo manage the resources? |
 
-## 2. HTTP, native gRPC và gRPC-Web khác nhau ở đâu?
+## 2. How HTTP, Native gRPC, and gRPC-Web Differ
 
-| Loại lưu lượng | Yêu cầu cần hiểu | Bằng chứng nên kiểm tra |
+| Traffic Type | Requirement to Understand | Evidence to Check |
 |---|---|---|
-| Web UI/HTTP API | Route HTTP và URL công khai đúng | Trang tải được, đăng nhập và request API đúng |
-| Native gRPC | Đường truyền hỗ trợ gRPC trên HTTP/2, gồm cách chuyển đến backend | CLI thực hiện RPC qua đúng route native |
-| gRPC-Web | Đóng gói giao thức phù hợp đường HTTP/proxy không phục vụ native gRPC như mong muốn | CLI chạy với `--grpc-web` và thao tác thành công |
+| Web UI/HTTP API | Valid HTTP routes and public URL | Page loads, login succeeds, API requests succeed |
+| Native gRPC | Path supports gRPC over HTTP/2, including backend forwarding | CLI executes RPCs over the native route |
+| gRPC-Web | Encapsulates protocol for HTTP/proxy paths not serving native gRPC as expected | CLI runs with `--grpc-web` and operations succeed |
 
-gRPC có các kiểu RPC và trạng thái riêng; một phản hồi HTTP nhìn có vẻ bình thường chưa đủ để xác nhận lời gọi RPC đã thành công. [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/)
+gRPC defines distinct RPC types and statuses; a seemingly normal HTTP response alone does not confirm an RPC succeeded. [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/)
 
-gRPC-Web là giao thức khác native gRPC, không phụ thuộc vào framing HTTP/2 theo cùng cách. Content-Type và cách mang thông tin trạng thái/trailers khác nhau. Vì vậy, đừng route mọi nội dung có chữ `grpc` vào cùng một backend protocol khi chưa hiểu matcher. [gRPC-Web Protocol](https://raw.githubusercontent.com/grpc/grpc/master/doc/PROTOCOL-WEB.md)
+gRPC-Web is a different protocol from native gRPC and does not rely on HTTP/2 framing in the same way. Content-Types and how status/trailers are carried differ. Therefore, do not route everything mentioning `grpc` to the same backend protocol without understanding the matcher. [gRPC-Web Protocol](https://raw.githubusercontent.com/grpc/grpc/master/doc/PROTOCOL-WEB.md)
 
-Argo CD CLI có `--grpc-web` để dùng gRPC-Web, hữu ích khi proxy không hỗ trợ HTTP/2 theo đường CLI cần. Cờ này không thay đổi quyền người dùng, không bỏ kiểm tra TLS và không sửa manifest ứng dụng. [argocd login Options](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/)
+The Argo CD CLI provides `--grpc-web` to use gRPC-Web, useful when a proxy does not support HTTP/2 on the CLI path. This flag does not alter user permissions, skip TLS checks, or modify app manifests. [argocd login Options](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/)
 
-## 3. Chọn mô hình TLS trước khi viết route
+## 3. Choosing a TLS Model Before Writing Routes
 
-### 3.1. Kết thúc TLS ở ingress, backend không TLS
+### 3.1. Terminate TLS at Ingress, Plaintext Backend
 
 ```text
-Client -- HTTPS/TLS --> Edge -- HTTP hoặc h2c --> argocd-server
+Client -- HTTPS/TLS --> Edge -- HTTP or h2c --> argocd-server
 ```
 
-Edge giữ certificate bên ngoài. Argo CD API server được cấu hình không tự phục vụ TLS ở backend. Với native gRPC, backend h2c là HTTP/2 không TLS, không phải một tên khác của HTTPS.
+The edge holds the external certificate. The Argo CD API server is configured not to serve TLS on the backend. For native gRPC, an `h2c` backend means cleartext HTTP/2 without TLS, not another name for HTTPS.
 
-Mô hình này đơn giản để thực hành nhưng đoạn edge–backend không được mã hóa bởi TLS của Argo CD. Phải phù hợp với chính sách mạng của môi trường và giới hạn đường truy cập trực tiếp backend.
+This model is straightforward for practice, though the edge–backend hop is not encrypted by Argo CD's TLS. It must match your environment's network policy and restrict direct backend access.
 
-### 3.2. Kết thúc TLS ở edge rồi mã hóa lại đến backend
+### 3.2. Terminate TLS at Edge and Re-Encrypt to Backend
 
 ```text
 Client -- TLS A --> Edge -- TLS B --> argocd-server
 ```
 
-Có hai phiên TLS độc lập. Proxy phải dùng đúng backend protocol và xác minh certificate phía Argo CD theo hostname/SNI/CA đã cấu hình. Certificate hợp lệ ở edge không tự làm certificate backend hợp lệ.
+Two independent TLS sessions exist. The proxy must use the right backend protocol and verify the Argo CD-side certificate per configured hostname/SNI/CA. A valid edge certificate does not automatically validate the backend certificate.
 
-### 3.3. TLS passthrough
+### 3.3. TLS Passthrough
 
 ```text
-Client -- TLS xuyên qua bộ chuyển tiếp --> argocd-server
+Client -- TLS passed through forwarder --> argocd-server
 ```
 
-Argo CD API server kết thúc TLS. Lớp chuyển tiếp cần hỗ trợ passthrough phù hợp; nó không đồng thời áp dụng các rule HTTP header/path như một proxy đã giải mã cùng kết nối. Certificate ở Argo CD phải phù hợp hostname client dùng.
+The Argo CD API server terminates TLS. The forwarding layer must support appropriate passthrough; it cannot simultaneously apply decrypted HTTP header/path rules on the same connection. Argo CD's certificate must match the hostname clients use.
 
-Argo CD có cấu hình TLS và Secret certificate riêng cho API server; `argocd-server-tls` phục vụ TLS của chính `argocd-server`. Nó không tự cấu hình certificate cho một ingress controller bên ngoài. [Argo CD TLS Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/)
+Argo CD has its own TLS config and certificate Secret for the API server; `argocd-server-tls` serves TLS for `argocd-server` itself. It does not configure certificates for an external ingress controller. [Argo CD TLS Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/)
 
-## 4. Phân biệt ba cấu hình dễ nhầm
+## 4. Distinguishing Three Easily Confused Settings
 
-| Cấu hình | Nơi tác động | Ý nghĩa |
+| Setting | Scope of Effect | Meaning |
 |---|---|---|
-| `server.insecure: "true"` hoặc `argocd-server --insecure` | Tiến trình API server | Tắt TLS ở listener của server đó |
-| `argocd ... --insecure` | Argo CD CLI | Bỏ xác minh certificate/hostname phía server |
-| `argocd ... --plaintext` | Argo CD CLI | Dùng kết nối không TLS |
+| `server.insecure: "true"` or `argocd-server --insecure` | API server process | Disables TLS on that server's listener |
+| `argocd ... --insecure` | Argo CD CLI | Skips verifying server certificate/hostname |
+| `argocd ... --plaintext` | Argo CD CLI | Uses non-TLS connection |
 
-Chúng không thay thế cho nhau. Nếu client vẫn đến endpoint HTTPS ở edge, việc backend server tắt TLS không có nghĩa CLI phải dùng `--plaintext`. Nếu client không tin certificate edge, thêm `--grpc-web` cũng không sửa vấn đề tin cậy.
+They are not interchangeable. If clients still reach an HTTPS endpoint at the edge, disabling TLS on the backend server does not mean the CLI must pass `--plaintext`. If the client does not trust the edge certificate, adding `--grpc-web` will not fix trust either.
 
-Các tùy chọn client và server có phạm vi khác nhau; hãy đọc command reference đúng thành phần trước khi đổi cờ. [Argo CD CLI](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/), [Argo CD Server TLS](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/#inbound-tls-options-for-argocd-server)
+Client and server options have distinct scopes; read the command reference for each component before toggling flags. [Argo CD CLI](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/), [Argo CD Server TLS](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/#inbound-tls-options-for-argocd-server)
 
-## 5. Chuẩn bị môi trường cho ví dụ Traefik v3
+## 5. Preparing the Environment for the Traefik v3 Example
 
-Phần thực hành dùng **Traefik v3 đã được cài**, bật Kubernetes CRD provider và có entryPoint `websecure`. Argo CD multi-tenant đang chạy trong namespace `argocd`, Service `argocd-server` có cổng `80` trỏ đúng Pod API server.
+The hands-on example assumes **Traefik v3 is already installed**, with the Kubernetes CRD provider enabled and a `websecure` entryPoint. Multi-tenant Argo CD runs in namespace `argocd`, with Service `argocd-server` exposing port `80` targeting the API server Pods.
 
-Ví dụ dùng hostname `argocd.example.com`. Thay bằng tên bạn kiểm soát, có DNS hoặc cấu hình phân giải trong lab và certificate phù hợp. Không dùng tên ví dụ nguyên trạng rồi kỳ vọng DNS/certificate công khai tồn tại.
+Examples use hostname `argocd.example.com`. Replace it with a name you control, with lab DNS or resolution configured and a matching certificate. Do not use the literal example name expecting public DNS/certificates to exist.
 
-Chuẩn bị thêm:
+Also prepare:
 
-- CRD `IngressRoute` của Traefik tương thích phiên bản controller đang chạy.
-- Certificate/private key từ CA mà browser/CLI của lab tin cậy.
-- Quyền tạo route và TLS Secret tại namespace `argocd`.
-- Nguồn quản lý các ConfigMap Argo CD đã được xác định để thay đổi không bị ghi đè.
-- Không có route cũ cùng hostname gây xung đột hoặc redirect không rõ nguồn.
+- Traefik `IngressRoute` CRD compatible with the running controller version.
+- Certificate/private key from a CA trusted by the lab browser/CLI.
+- Permissions to create routes and TLS Secrets in namespace `argocd`.
+- Identified management source for Argo CD ConfigMaps so changes are not overwritten.
+- No stale routes sharing the same hostname causing conflicts or unexplained redirects.
 
-Ingress tiêu chuẩn Kubernetes cần một controller thực thi; annotation và hỗ trợ giao thức phụ thuộc implementation. `IngressRoute` bên dưới là CRD của Traefik, không phải `networking.k8s.io/v1 Ingress`. [Kubernetes Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/), [Traefik IngressRoute](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/http/ingressroute/)
+Standard Kubernetes Ingress requires an implementing controller; annotations and protocol support depend on the implementation. `IngressRoute` below is a Traefik CRD, not `networking.k8s.io/v1 Ingress`. [Kubernetes Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/), [Traefik IngressRoute](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/http/ingressroute/)
 
-Về lựa chọn controller, dự án cộng đồng `kubernetes/ingress-nginx` đã nghỉ bảo trì từ tháng 3/2026; cần phân biệt nó với các sản phẩm/controller NGINX khác. Ví dụ này dùng Traefik đã có sẵn trong lab. [Kubernetes: Ingress NGINX Retirement](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
+Regarding controller selection, the community `kubernetes/ingress-nginx` project entered retirement as of March 2026; distinguish it from other NGINX products/controllers. This example uses Traefik already available in the lab. [Kubernetes: Ingress NGINX Retirement](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 
-## 6. Cấu hình Argo CD cho TLS termination tại edge
+## 6. Configuring Argo CD for Edge TLS Termination
 
-### 6.1. Thiết lập backend không TLS
+### 6.1. Setting Plaintext Backend
 
-Ghép trường sau vào nguồn quản lý `argocd-cmd-params-cm`, giữ các cấu hình hiện có:
+Merge the following field into the managed source for `argocd-cmd-params-cm`, preserving existing settings:
 
 ```yaml
 apiVersion: v1
@@ -124,20 +124,20 @@ data:
   server.insecure: "true"
 ```
 
-Đây là lựa chọn cho mô hình edge termination của bài. Không áp dụng cùng giá trị này cho một thiết kế đang cần Argo CD kết thúc TLS hoặc một proxy đang gửi HTTPS đến backend.
+This is a choice for this lesson's edge-termination model. Do not apply this value to a design expecting Argo CD to terminate TLS or a proxy sending HTTPS to the backend.
 
-Cấu hình command parameters được truyền vào các thành phần theo bộ cài; sau khi cập nhật cần bảo đảm Pod server đã nhận cấu hình mới. Nếu cách cài không tự rollout, thực hiện rollout có kiểm soát cho workload server tương ứng. Với tên Deployment chuẩn:
+Command parameters are passed to components per the installation method; after updating, ensure server Pods pick up the new configuration. If your install method does not trigger a rollout automatically, perform a controlled rollout of the server workload. With the standard Deployment name:
 
 ```bash
 kubectl -n argocd rollout restart deployment/argocd-server
 kubectl -n argocd rollout status deployment/argocd-server --timeout=180s
 ```
 
-Nếu Helm/GitOps quản lý server, thay đổi tại values/nguồn tương ứng và theo dõi rollout, tránh duy trì cấu hình thủ công đối nghịch. [Argo CD Command Parameters](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/)
+If Helm/GitOps manages the server, update the corresponding values/source and monitor the rollout, avoiding conflicting manual edits. [Argo CD Command Parameters](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/)
 
-### 6.2. Khai báo URL công khai
+### 6.2. Declaring the Public URL
 
-Ghép URL vào `argocd-cm`:
+Merge the URL into `argocd-cm`:
 
 ```yaml
 apiVersion: v1
@@ -149,9 +149,9 @@ data:
   url: https://argocd.example.com
 ```
 
-URL này là địa chỉ đối ngoại của Argo CD, đặc biệt liên quan khi cấu hình SSO. Nó không tạo DNS, route hay certificate. [Argo CD Configuration: url](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/)
+This URL is Argo CD's external address, especially relevant when configuring SSO. It does not create DNS, routes, or certificates. [Argo CD Configuration: url](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/)
 
-### 6.3. Kiểm tra Service và backend
+### 6.3. Checking Service and Backend
 
 ```bash
 kubectl -n argocd get service argocd-server -o yaml
@@ -159,25 +159,25 @@ kubectl -n argocd get endpointslices -l kubernetes.io/service-name=argocd-server
 kubectl -n argocd get pods -l app.kubernetes.io/name=argocd-server
 ```
 
-Xác nhận route sắp tạo trỏ đúng cổng Service và backend có endpoint sẵn sàng. Số `80`/`443` trên Service là cấu hình định tuyến, không tự chứng minh giao thức tiến trình đang phục vụ; phải đối chiếu cả server mode và target port.
+Verify the route you are about to create targets the right Service port and the backend has ready endpoints. Port numbers `80`/`443` on a Service are routing configs and do not prove which protocol the process serves; check both server mode and target port.
 
-## 7. Tạo certificate tại edge và route cho hai loại lưu lượng
+## 7. Creating the Edge Certificate and Routes for Both Traffic Types
 
-### 7.1. TLS Secret cho Traefik
+### 7.1. TLS Secret for Traefik
 
-Với cặp certificate/private key đã được cấp cho hostname lab, tạo Secret mới:
+With a certificate/private key pair issued for your lab hostname, create a new Secret:
 
 ```bash
 kubectl -n argocd create secret tls argocd-edge-tls --cert=cert.pem --key=key.pem
 ```
 
-Thay đường dẫn file theo nơi lưu an toàn. Private key không được đưa vào Git plaintext. Nếu dùng cert-manager hoặc cơ chế cấp certificate khác, để công cụ đó quản lý Secret; không đồng thời cập nhật cùng Secret bằng nhiều quy trình.
+Adjust file paths to their secure storage location. Never put private keys into plaintext Git. If using cert-manager or another certificate issuer, let that tool manage the Secret; do not have multiple processes updating the same Secret simultaneously.
 
-`argocd-edge-tls` được controller ingress đọc. Nó khác về vai trò với `argocd-server-tls` mà chính tiến trình Argo CD có thể đọc trong mô hình server TLS.
+`argocd-edge-tls` is read by the ingress controller. Its role differs from `argocd-server-tls`, which the Argo CD process itself can read in server-TLS mode.
 
 ### 7.2. IngressRoute
 
-Lưu cấu hình lab:
+Save the lab configuration:
 
 ```yaml
 apiVersion: traefik.io/v1alpha1
@@ -206,57 +206,57 @@ spec:
     secretName: argocd-edge-tls
 ```
 
-Áp dụng theo nguồn cấu hình của lab, ví dụ khi file tên `argocd-edge.yaml`:
+Apply per your lab's config workflow, e.g., when the file is named `argocd-edge.yaml`:
 
 ```bash
 kubectl apply -f argocd-edge.yaml
 kubectl -n argocd get ingressroute argocd-edge
 ```
 
-Route ưu tiên cao nhận native gRPC có Content-Type được nêu và dùng h2c đến backend không TLS. Route còn lại phục vụ lưu lượng HTTP gồm UI và đường gRPC-Web phù hợp. Mẫu phân luồng gRPC/h2c cho Traefik được Argo CD hướng dẫn; với client có Content-Type khác, kiểm tra matcher thực tế thay vì mở rộng nó một cách tùy tiện. [Argo CD: Traefik](https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#traefik-v30)
+The higher-priority route catches native gRPC with the specified `Content-Type` and uses `h2c` to the plaintext backend. The fallback route serves HTTP traffic including UI and matching gRPC-Web paths. This gRPC/h2c splitting pattern for Traefik is documented by Argo CD; for clients sending other Content-Types, verify actual matchers rather than broadening them arbitrarily. [Argo CD: Traefik](https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#traefik-v30)
 
-Traefik quy định `tls.secretName` tham chiếu Secret certificate cùng namespace với IngressRoute. Route priority và entryPoint phải khớp cấu hình controller đang dùng. [Traefik IngressRoute Configuration](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/http/ingressroute/)
+Traefik specifies that `tls.secretName` references a certificate Secret in the same namespace as the IngressRoute. Route priority and entryPoint must match the active controller config. [Traefik IngressRoute Configuration](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/http/ingressroute/)
 
-Luồng kết quả:
+Resulting flows:
 
 ```text
 UI/HTTP/gRPC-Web -- TLS --> Traefik -- HTTP --> Argo CD server
-Native gRPC     -- TLS --> Traefik -- h2c  --> Argo CD server
+Native gRPC      -- TLS --> Traefik -- h2c  --> Argo CD server
 ```
 
-Không có TLS trên hai đoạn backend trong ví dụ. Nếu yêu cầu phải mã hóa đoạn này, chuyển sang thiết kế TLS backend và cấu hình CA/SNI/protocol của Traefik tương ứng; không chỉ bật TLS server mà giữ `scheme: h2c`.
+There is no TLS on the two backend hops in this example. If encrypting this segment is required, switch to a backend-TLS design and configure Traefik's CA/SNI/protocol settings accordingly; do not simply enable server TLS while keeping `scheme: h2c`.
 
-## 8. Kiểm chứng từ DNS đến RPC
+## 8. Verifying From DNS to RPC
 
-### 8.1. Kiểm tra phân giải và certificate
+### 8.1. Checking Name Resolution and Certificate
 
-Xác nhận hostname trỏ đến endpoint ingress. Mở `https://argocd.example.com/` bằng browser và kiểm tra certificate: hostname/SAN, issuer/chain và thời hạn. Không coi việc vượt qua cảnh báo certificate là một kết quả xác minh TLS đạt.
+Confirm the hostname resolves to the ingress endpoint. Open `https://argocd.example.com/` in a browser and inspect the certificate: hostname/SAN, issuer/chain, and validity dates. Do not treat clicking past a certificate warning as a passing TLS verification.
 
-Nếu có OpenSSL trong môi trường:
+If OpenSSL is available in your environment:
 
 ```bash
 openssl s_client -connect argocd.example.com:443 -servername argocd.example.com -alpn h2 -verify_return_error
 ```
 
-Lệnh giúp quan sát phiên TLS và ALPN mà công cụ đang thương lượng. Trust store của OpenSSL có thể khác browser; dùng CA phù hợp của lab khi cần. Có ALPN `h2` ở client–edge vẫn chưa chứng minh edge–backend đã dùng đúng HTTP/2.
+This lets you observe the TLS session and ALPN negotiated by the tool. OpenSSL's trust store may differ from your browser's; pass the appropriate lab CA when needed. Seeing ALPN `h2` on client–edge still does not prove edge–backend used HTTP/2 properly.
 
-Với HTTP client có sẵn, có thể đọc response headers/redirect:
+With an HTTP client, inspect response headers/redirects:
 
 ```bash
 curl -I https://argocd.example.com/
 ```
 
-Trên Windows PowerShell có alias `curl`, dùng `curl.exe` nếu muốn gọi binary curl. Xem hostname, mã phản hồi và `Location`; một vòng redirect liên tục cần được phân tích trước khi thử login nhiều lần.
+In Windows PowerShell, `curl` is an alias; run `curl.exe` to invoke the curl binary. Inspect hostname, status code, and `Location`; an endless redirect loop must be analyzed before retrying login repeatedly.
 
-### 8.2. Kiểm tra UI và đăng nhập
+### 8.2. Checking UI and Login
 
-Xác nhận trang tải được, asset không lỗi và đăng nhập bằng tài khoản/SSO được cấp. Với SSO, kiểm tra URL/callback của identity provider khớp endpoint công khai.
+Verify the page loads, assets have no errors, and login succeeds with an assigned account/SSO. For SSO, check that identity provider URLs/callbacks match the public endpoint.
 
-UI đạt là một phép thử riêng. Tiếp tục kiểm tra CLI vì route/protocol có thể khác.
+A passing UI is a separate check. Continue testing the CLI because routes and protocols can differ.
 
-### 8.3. Kiểm tra native gRPC
+### 8.3. Checking Native gRPC
 
-Đảm bảo cờ/env của terminal không tự bật gRPC-Web trong lần thử native:
+Ensure terminal flags or env vars do not force gRPC-Web during the native test:
 
 ```bash
 argocd login argocd.example.com --name edge-native
@@ -264,9 +264,9 @@ argocd --argocd-context edge-native account get-user-info
 argocd --argocd-context edge-native app list
 ```
 
-Nhập credential tại prompt. Danh sách ứng dụng trống có thể hợp lệ; điều cần xem là RPC thành công và đúng danh tính/phạm vi.
+Enter credentials at the prompt. An empty application list can be valid; what matters is that RPCs succeed with the expected identity/scope.
 
-### 8.4. Kiểm tra gRPC-Web riêng
+### 8.4. Checking gRPC-Web Separately
 
 ```bash
 argocd login argocd.example.com --grpc-web --name edge-web
@@ -274,56 +274,56 @@ argocd --argocd-context edge-web account get-user-info --grpc-web
 argocd --argocd-context edge-web app list --grpc-web
 ```
 
-Dùng tên context riêng giúp phân biệt kết quả. Không đưa password/token trực tiếp vào câu lệnh hoặc báo cáo.
+Using distinct context names keeps results separated. Never include passwords/tokens directly in commands or reports.
 
-Khi gRPC-Web đạt còn native gRPC lỗi, tập trung vào route Content-Type, HTTP/2/h2c và đường proxy của native gRPC. Không kết luận toàn bộ Argo CD lỗi hoặc credential sai chỉ từ một đường giao thức thất bại.
+When gRPC-Web works while native gRPC fails, focus on Content-Type matching, HTTP/2/h2c, and the proxy path for native gRPC. Do not conclude all of Argo CD is broken or credentials are wrong from one failing protocol path.
 
-## 9. Nếu hệ thống dùng Ingress tiêu chuẩn hoặc Gateway API
+## 9. If Your System Uses Standard Ingress or Gateway API
 
-Với `networking.k8s.io/v1 Ingress`, cần đọc tài liệu controller cho backend protocol, TLS termination/passthrough và cách phục vụ native gRPC. Annotation của một controller không có ý nghĩa tương đương trên controller khác. Một số thiết kế dùng hostname riêng cho UI và gRPC; một số hỗ trợ cùng hostname; gRPC-Web có thể phù hợp khi đường HTTP hiện tại không phục vụ native gRPC.
+For `networking.k8s.io/v1 Ingress`, read the controller's docs on backend protocols, TLS termination/passthrough, and native gRPC support. Annotations on one controller are not portable to another. Some designs split UI and gRPC onto separate hostnames; some support a single hostname; gRPC-Web fits when existing HTTP paths cannot serve native gRPC.
 
-Gateway API cung cấp các loại route HTTP/gRPC và chính sách backend TLS theo khả năng implementation. Khi chọn hướng đó, kiểm tra controller có hỗ trợ các tài nguyên/tính năng cần dùng và trạng thái route đã được chấp nhận. Tài liệu ingress của Argo CD có ví dụ Gateway API để tham khảo theo topology. [Argo CD Ingress Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/)
+Gateway API provides HTTP/gRPC route types and backend TLS policies depending on implementation capabilities. When choosing that path, check controller support for required resources/features and verify route acceptance status. Argo CD ingress docs include Gateway API examples by topology. [Argo CD Ingress Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/)
 
-Điều phải giữ nguyên khi chuyển công cụ là bản thiết kế: TLS kết thúc ở đâu, client dùng giao thức nào, proxy đến backend bằng gì và hostname/path có được bảo toàn đúng không.
+What must stay consistent when changing tools is the architecture: where TLS terminates, which protocol clients use, how the proxy speaks to the backend, and whether hostnames/paths are preserved cleanly.
 
-## 10. Khi chạy dưới subpath
+## 10. When Running Under a Subpath
 
-Ví dụ chính đặt Argo CD ở `/`. Nếu muốn dùng `https://platform.example.com/argo-cd`, cần thống nhất:
+The main example mounts Argo CD at `/`. If serving at `https://platform.example.com/argo-cd`, align:
 
-- Route proxy nhận và chuyển prefix thế nào.
-- API server dùng root path nào.
-- UI dựng URL asset theo base href nào.
-- CLI gRPC-Web dùng root path nào.
-- URL đối ngoại và callback SSO có cùng quy ước không.
+- How proxy routes match and forward the prefix.
+- Which root path the API server uses.
+- Which base href the UI uses to build asset URLs.
+- Which root path the gRPC-Web CLI uses.
+- Whether the external URL and SSO callbacks follow the same convention.
 
-Argo CD có các command parameters như `server.rootpath`, `server.basehref`; CLI có `--grpc-web-root-path`. Chúng không tự sửa rule rewrite sai ở proxy. [Argo CD Command Parameters](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/)
+Argo CD provides command parameters such as `server.rootpath` and `server.basehref`; the CLI provides `--grpc-web-root-path`. They do not automatically fix broken rewrite rules in the proxy. [Argo CD Command Parameters](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/)
 
-Ví dụ lời gọi khi hệ thống đã cấu hình subpath tương ứng:
+Example invocation when the system is configured for a matching subpath:
 
 ```bash
 argocd login platform.example.com --grpc-web --grpc-web-root-path /argo-cd
 ```
 
-Đừng thêm subpath chỉ ở URL browser rồi kỳ vọng API và CLI tự suy ra toàn bộ cấu hình. Trong lab mới, hoàn thành endpoint ở root trước sẽ giúp thu hẹp nguyên nhân khi cần thử subpath sau đó.
+Do not just append a subpath in the browser URL and expect the API and CLI to infer the whole configuration. In a new lab, getting the endpoint working at root first narrows down root causes if you test subpaths later.
 
-## 11. Chẩn đoán lỗi theo từng đoạn
+## 11. Diagnosing Errors Hop by Hop
 
-| Triệu chứng | Điểm cần kiểm tra trước |
+| Symptom | Check First |
 |---|---|
-| DNS không tìm được hostname | Bản ghi DNS, nơi truy vấn, endpoint load balancer |
-| Certificate sai tên/không tin cậy | SAN, Secret edge, chain CA, hostname/SNI |
-| Redirect HTTP↔HTTPS lặp | Vị trí termination, server mode, forwarded scheme và URL công khai |
-| `502`/`503` | Backend Service/port, endpoint Ready, backend protocol và log proxy |
-| UI hoạt động, native CLI lỗi | HTTP/2 ở cả đoạn cần thiết, matcher Content-Type, h2c/HTTPS backend |
-| Native lỗi nhưng gRPC-Web đạt | Phân biệt hai route và cơ chế xử lý protocol qua proxy |
-| CLI nhận HTML hoặc lỗi Content-Type | Request đi vào route UI/default backend, redirect hoặc trang auth của proxy |
-| Login được nhưng thao tác bị từ chối | Danh tính và RBAC, không chỉ ingress |
-| UI thiếu asset/API dưới subpath | Root path, base href và rewrite có nhất quán không |
-| Phiên dài/log stream bị cắt | Timeout/buffering/streaming của load balancer và proxy |
+| DNS cannot resolve hostname | DNS records, resolver location, load balancer endpoint |
+| Certificate name mismatch / untrusted | SANs, edge Secret, CA chain, hostname/SNI |
+| HTTP↔HTTPS redirect loop | Termination location, server mode, forwarded scheme, and public URL |
+| `502`/`503` | Backend Service/port, Ready endpoints, backend protocol, and proxy logs |
+| UI works, native CLI fails | HTTP/2 on all required hops, Content-Type matcher, h2c/HTTPS backend |
+| Native fails, gRPC-Web passes | Distinguish the two routes and proxy protocol handling |
+| CLI receives HTML or Content-Type error | Request hit UI/default route, redirect, or proxy auth page |
+| Login succeeds, operations denied | Identity and RBAC, not just ingress |
+| UI missing assets/API under subpath | Consistency across root path, base href, and rewrites |
+| Long sessions/log streams cut off | Load balancer and proxy timeouts/buffering/streaming settings |
 
-Thu thập timestamp, host, path, mã lỗi và router/backend được chọn từ log controller. Đối chiếu với log `argocd-server` để biết request đã đến server hay dừng ở edge. Không ghi token/cookie vào log chia sẻ.
+Collect timestamps, host, path, status codes, and matched router/backend from controller logs. Cross-reference with `argocd-server` logs to see whether requests reached the server or stopped at the edge. Never put tokens/cookies into shared logs.
 
-Các lệnh đọc phía Kubernetes:
+Kubernetes inspection commands:
 
 ```bash
 kubectl -n argocd describe ingressroute argocd-edge
@@ -332,29 +332,29 @@ kubectl -n argocd get endpointslices -l kubernetes.io/service-name=argocd-server
 kubectl -n argocd get pods -l app.kubernetes.io/name=argocd-server
 ```
 
-Để so sánh đường trực tiếp với edge trong đúng mô hình backend HTTP của bài:
+To compare the direct path against the edge within this lesson's exact HTTP backend model:
 
 ```bash
 kubectl -n argocd port-forward svc/argocd-server 8080:80
 ```
 
-Đường loopback này đi đến backend không TLS, nên phép thử CLI trực tiếp phải dùng chế độ phù hợp, ví dụ `--plaintext` khi kết nối `localhost:8080`. Nó chỉ là cách cô lập lỗi trong lab; endpoint ngoài vẫn là HTTPS. Đừng áp dụng cách thử đó nguyên trạng nếu backend thực tế vẫn bật TLS.
+This loopback path reaches a plaintext backend, so direct CLI checks must use the matching mode, e.g., `--plaintext` when connecting to `localhost:8080`. It is only a lab isolation technique; the external endpoint remains HTTPS. Do not apply that test verbatim if the backend still has TLS enabled.
 
-## 12. Giữ cấu hình và tiêu chí nghiệm thu rõ ràng
+## 12. Keeping Configuration and Acceptance Criteria Clear
 
-Lưu route, URL công khai và command parameters trong nguồn cấu hình được quản lý. Với TLS Secret, dùng cơ chế cấp/luân chuyển certificate phù hợp thay vì đưa private key vào repo. Sau khi certificate được gia hạn, kiểm tra client thật đang nhận certificate mới từ đúng lớp termination.
+Store routes, public URLs, and command parameters in a managed configuration source. For TLS Secrets, use an appropriate certificate issuance/rotation mechanism instead of committing private keys to Git. After certificate renewal, verify real clients receive the new certificate from the right termination layer.
 
-Một bản ghi kết quả nên có:
+An acceptance record should contain:
 
-| Mục | Giá trị/bằng chứng |
+| Item | Value/Evidence |
 |---|---|
-| Hostname và DNS | Endpoint thực tế client đi đến |
-| Termination | Edge, mã hóa lại backend hay passthrough |
-| Certificate | Nơi quản lý, SAN/issuer/thời hạn và cách kiểm tra gia hạn |
-| Backend | Service/port, HTTP/h2c/HTTPS và server mode |
-| UI | Kết quả tải trang và đăng nhập |
-| Native gRPC | Kết quả RPC và context thử riêng |
-| gRPC-Web | Kết quả RPC và flags/root path nếu dùng |
-| Giới hạn | Giao thức, SSO, stream hoặc topology chưa được kiểm chứng |
+| Hostname and DNS | Actual endpoint reached by clients |
+| Termination | Edge, backend re-encryption, or passthrough |
+| Certificate | Where managed, SAN/issuer/expiry, and renewal verification |
+| Backend | Service/port, HTTP/h2c/HTTPS, and server mode |
+| UI | Page load and login results |
+| Native gRPC | RPC results and dedicated test context |
+| gRPC-Web | RPC results and flags/root path if used |
+| Limitations | Untested protocols, SSO, streams, or topologies |
 
-Bạn cần giải thích được vì sao UI và CLI có thể cho kết quả khác nhau, TLS được kết thúc tại đâu và từng cờ tác động lên bên nào. Khi ba điều này rõ ràng, việc sửa route, certificate hoặc backend protocol sẽ có căn cứ thay vì thử thêm cờ kết nối một cách ngẫu nhiên.
+You should be able to explain why UI and CLI can behave differently, where TLS terminates, and which side each flag affects. Once those three points are clear, fixing routes, certificates, or backend protocols rests on evidence rather than guessing connection flags.

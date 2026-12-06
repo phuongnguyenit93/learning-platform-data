@@ -1,12 +1,12 @@
-# Headers trong Kafka: mã tương quan, truy vết và phiên bản sự kiện
+# Headers in Kafka: correlation ID, tracing, and event versioning
 
-Kafka record gồm key, value, timestamp và headers. Key và value mang dữ liệu chính của sự kiện; headers mang các metadata nhỏ đi kèm record để producer, consumer và các thành phần trung gian trao đổi ngữ cảnh. Trong ứng dụng event streaming, headers thường được dùng để truyền mã tương quan (correlation ID), ngữ cảnh distributed tracing và thông tin phiên bản hoặc loại sự kiện.
+A Kafka record consists of key, value, timestamp, and headers. Key and value carry the main event data; headers carry small metadata attached to the record so producers, consumers, and intermediary components can exchange context. In event streaming applications, headers are commonly used to pass correlation IDs, distributed tracing context, and event version or event type information.
 
-Headers giúp các dịch vụ liên kết một record với hoạt động đã tạo ra nó mà không phải nhúng mọi thông tin vận hành vào payload. Tuy nhiên, header vẫn là một phần của hợp đồng dữ liệu: các bên cần thống nhất tên, kiểu mã hóa, ý nghĩa, quy tắc thiếu dữ liệu và cách xử lý khi giá trị không hợp lệ.
+Headers help services link a record back to the activity that produced it without embedding every operational detail inside the payload. However, headers are still part of the data contract: parties must agree on names, encoding, semantics, rules for missing data, and how to handle invalid values.
 
-## 1. Cấu trúc và đặc điểm của Kafka record headers
+## 1. Structure and characteristics of Kafka record headers
 
-Trong Kafka Java client, mỗi header có một tên dạng chuỗi và một giá trị dạng mảng byte (`byte[]`). Một record có thể chứa nhiều header. API `Headers` cho phép thêm, tìm và loại bỏ header:
+In the Kafka Java client, each header has a string name and a byte array (`byte[]`) value. A record can contain multiple headers. The `Headers` API allows adding, looking up, and removing headers:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -22,23 +22,23 @@ record.headers().add(
 );
 ```
 
-Một số đặc điểm cần nhớ:
+Several characteristics to remember:
 
-- Header không tham gia lựa chọn partition theo key mặc định. Partition thường được xác định bởi partition được chỉ định hoặc partitioner dựa trên key và metadata topic.
-- Header không thay thế key hoặc value. Key thường phục vụ định tuyến, phân vùng và ngữ nghĩa xử lý theo khóa; value chứa nội dung sự kiện.
-- Header value là byte array. Khi dùng chuỗi, ứng dụng phải thống nhất encoding, thông thường là UTF-8.
-- Kafka cho phép nhiều header có cùng tên. `lastHeader(name)` trả về header cuối cùng có tên đó; `headers(name)` trả về tất cả header cùng tên.
-- Header có thể bị thiếu, có giá trị không hợp lệ hoặc bị thay đổi bởi ứng dụng trung gian. Consumer phải kiểm tra trước khi sử dụng.
+- Headers do not participate in default key-based partition selection. Partition is typically determined by an explicit partition or a partitioner using the key and topic metadata.
+- Headers do not replace the key or value. The key typically serves routing, partitioning, and key-based semantics; the value carries the event content.
+- Header values are byte arrays. When storing strings, applications must agree on encoding, typically UTF-8.
+- Kafka allows multiple headers with the same name. `lastHeader(name)` returns the last header with that name; `headers(name)` returns all headers with that name.
+- Headers can be missing, contain invalid values, or be modified by intermediary applications. Consumers must validate them before use.
 
-Vì tên header có thể lặp, ứng dụng nên định nghĩa rõ một header là đơn trị hay đa trị. Với các metadata như `correlation-id` và `event-version`, thông thường chỉ nên có một giá trị. Khi ghi đè, hãy loại bỏ giá trị cũ rồi thêm giá trị mới thay vì vô tình tạo nhiều giá trị mâu thuẫn.
+Because header names can repeat, applications should clearly define whether a header is single-valued or multi-valued. For metadata like `correlation-id` and `event-version`, there should normally be only one value. When overwriting, remove the old value before adding the new one rather than inadvertently creating multiple conflicting values.
 
-## 2. Dùng correlation ID để liên kết một luồng nghiệp vụ
+## 2. Using correlation IDs to link a business flow
 
-Correlation ID là mã định danh giúp liên kết các thông điệp thuộc cùng một yêu cầu hoặc một luồng nghiệp vụ. Ví dụ, một yêu cầu tạo đơn hàng có thể phát sinh `OrderCreated`, `PaymentRequested` và `InventoryReserved` ở các dịch vụ khác nhau. Nếu mỗi record mang cùng một correlation ID, đội vận hành có thể tìm các sự kiện liên quan trong log, trace hoặc công cụ phân tích.
+A correlation ID is an identifier that links messages belonging to the same request or business flow. For example, a create-order request might trigger `OrderCreated`, `PaymentRequested`, and `InventoryReserved` across different services. If each record carries the same correlation ID, operations teams can locate related events in logs, traces, or analytics tools.
 
-Correlation ID thường được tạo tại ranh giới tiếp nhận yêu cầu, chẳng hạn API gateway hoặc dịch vụ đầu tiên. Mỗi dịch vụ tiếp tục truyền mã này khi phát sinh sự kiện kế tiếp. Nếu một thông điệp được xử lý độc lập hoặc bắt đầu một luồng nghiệp vụ mới, ứng dụng cần quy định rõ việc giữ hay tạo correlation ID mới.
+The correlation ID is usually generated at the request ingress boundary, such as an API gateway or the first service. Each downstream service propagates this ID when emitting subsequent events. If a message is processed independently or starts a new business flow, the application must define explicitly whether to retain the existing correlation ID or generate a new one.
 
-### Ví dụ producer Java
+### Java producer example
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -64,9 +64,9 @@ record.headers().add(
 kafkaTemplate.send(record);
 ```
 
-Đoạn mã minh họa cách thêm metadata trước khi gửi một `ProducerRecord` bằng `KafkaTemplate`. Trong hệ thống thực tế, correlation ID thường đã được tạo ở tầng HTTP hoặc message consumer. Hãy lấy mã từ ngữ cảnh hiện có để truyền tiếp, thay vì tạo UUID mới cho mọi lần publish; nếu tạo mới ở mỗi chặng, khả năng liên kết toàn bộ luồng sẽ mất.
+This snippet demonstrates adding metadata before sending a `ProducerRecord` with `KafkaTemplate`. In real systems, the correlation ID is often already created at the HTTP layer or an upstream message consumer. Extract the ID from the current context to propagate it forward rather than generating a new UUID on every publish; generating a new ID at each hop breaks end-to-end flow correlation.
 
-### Đọc correlation ID ở consumer
+### Reading the correlation ID on the consumer
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -82,31 +82,31 @@ void handle(ConsumerRecord<String, OrderCreated> record) {
         : new String(header.value(), StandardCharsets.UTF_8);
 
     if (correlationId == null || correlationId.isBlank()) {
-        // Áp dụng chính sách cho record thiếu correlation ID.
-        // Ví dụ: ghi log với record.topic(), partition() và offset().
+        // Apply policy for records missing a correlation ID.
+        // For example: log with record.topic(), partition(), and offset().
     }
 
-    // Xử lý sự kiện và truyền correlationId vào log/ngữ cảnh nghiệp vụ.
+    // Process the event and propagate correlationId into logs/business context.
 }
 ```
 
-Không nên loại bỏ record chỉ vì thiếu correlation ID nếu đây không phải điều kiện bắt buộc của hợp đồng sự kiện. Có thể ghi nhận metadata dự phòng từ `topic`, `partition` và `offset` để điều tra. Nếu correlation ID là yêu cầu bắt buộc, hãy xác thực rõ ràng và chuyển record lỗi sang luồng xử lý lỗi phù hợp.
+Do not drop a record simply because `correlation-id` is missing if it is not a mandatory requirement of the event contract. You can log fallback metadata from `topic`, `partition`, and `offset` for investigation. If `correlation-id` is strictly required, validate it explicitly and route invalid records to an appropriate error-handling stream.
 
-Correlation ID không đồng nghĩa với Kafka key. Correlation ID thường phục vụ tìm kiếm và liên kết; key thường ảnh hưởng đến phân vùng. Dùng correlation ID làm key chỉ khi nó cũng phù hợp với yêu cầu phân vùng và ordering của nghiệp vụ.
+Correlation ID is not synonymous with Kafka key. A correlation ID normally serves search and linkage; a key normally affects partitioning. Only use correlation ID as the key when it also satisfies business partitioning and ordering requirements.
 
-## 3. Phân biệt correlation ID với distributed trace context
+## 3. Distinguishing correlation ID from distributed trace context
 
-Correlation ID trả lời câu hỏi: “Các sự kiện này thuộc cùng một yêu cầu hoặc luồng nghiệp vụ nào?”. Distributed tracing trả lời câu hỏi: “Yêu cầu đã đi qua những dịch vụ và thao tác nào, mất bao lâu ở từng bước, và có lỗi ở đâu?”. Hai khái niệm có thể cùng xuất hiện trên một record nhưng có mục đích khác nhau.
+Correlation ID answers the question: "Which request or business flow do these events belong to?" Distributed tracing answers the question: "Which services and operations did the request traverse, how long did each step take, and where did errors occur?" Both concepts can appear on the same record while serving different purposes.
 
-Với W3C Trace Context, ngữ cảnh truy vết thường được truyền qua `traceparent` và `tracestate`. `baggage` thuộc chuẩn W3C Baggage riêng, dùng để truyền các thuộc tính ngữ cảnh khi chính sách cho phép:
+With W3C Trace Context, tracing context is typically propagated via `traceparent` and `tracestate`. `baggage` belongs to the separate W3C Baggage standard, used to pass contextual attributes when policy permits:
 
-- `traceparent`: chứa trace ID, parent span ID và trace flags theo định dạng chuẩn.
-- `tracestate`: mang thông tin bổ sung theo hệ sinh thái tracing của nhà cung cấp.
-- `baggage`: mang các thuộc tính ngữ cảnh được truyền xuyên suốt trace theo quy tắc của W3C Baggage.
+- `traceparent`: contains trace ID, parent span ID, and trace flags in standard format.
+- `tracestate`: carries additional vendor-specific tracing information.
+- `baggage`: carries contextual attributes propagated across a trace per W3C Baggage rules.
 
-Không tự ghép chuỗi `traceparent` bằng UUID hoặc correlation ID. Trace ID và span ID có độ dài, định dạng và ý nghĩa riêng; mỗi thao tác trong trace có thể tạo span mới. Hãy dùng OpenTelemetry hoặc thư viện tracing tương thích để inject và extract context.
+Do not manually assemble `traceparent` strings from UUIDs or correlation IDs. Trace IDs and span IDs have specific lengths, formats, and semantics; each operation in a trace can create a new span. Use OpenTelemetry or a compatible tracing library to inject and extract context.
 
-### Minh họa luồng trace qua Kafka
+### Illustrating trace flow through Kafka
 
 ```mermaid
 flowchart LR
@@ -116,9 +116,9 @@ flowchart LR
     C --> D[Database / downstream service]
 ```
 
-Khi Service A publish record, instrumentation có thể ghi trace context vào Kafka headers. Khi Service B nhận record, instrumentation đọc context đó để tạo span consumer có quan hệ với trace trước. Tùy chế độ instrumentation, span consumer có thể là child span hoặc liên kết (link) với span producer; cách biểu diễn cụ thể phụ thuộc thư viện và cấu hình.
+When Service A publishes a record, instrumentation can write trace context into Kafka headers. When Service B receives the record, instrumentation reads that context to create a consumer span linked to the prior trace. Depending on instrumentation mode, the consumer span may be a child span or linked to the producer span; exact representation depends on the library and configuration.
 
-Trong ứng dụng Java, nên ưu tiên instrumentation tự động của OpenTelemetry cho Kafka producer và consumer khi đã được cấu hình phù hợp. Nếu cần tự quản lý propagation, `TextMapPropagator` cung cấp cơ chế inject/extract trên carrier. Ví dụ setter tối giản cho Kafka `Headers`:
+In Java applications, prefer automatic OpenTelemetry instrumentation for Kafka producers and consumers when properly configured. If manual propagation is needed, `TextMapPropagator` provides inject/extract mechanics over a carrier. Minimal setter example for Kafka `Headers`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -132,11 +132,11 @@ TextMapSetter<Headers> kafkaSetter = (headers, key, value) -> {
     headers.add(key, value.getBytes(StandardCharsets.UTF_8));
 };
 
-// Trước khi gửi record:
+// Before sending the record:
 propagator.inject(Context.current(), record.headers(), kafkaSetter);
 ```
 
-Ở phía consumer, tạo `TextMapGetter<Headers>` để đọc tên và giá trị header rồi gọi `propagator.extract(Context.current(), record.headers(), getter)`. Ví dụ getter và cách kích hoạt context trong phạm vi xử lý:
+On the consumer side, create a `TextMapGetter<Headers>` to read header names and values, then call `propagator.extract(Context.current(), record.headers(), getter)`. Example getter and activating context within the processing scope:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -176,13 +176,13 @@ try (Scope scope = extracted.makeCurrent()) {
 }
 ```
 
-`propagator` là `TextMapPropagator` đã được cấu hình, thường lấy từ OpenTelemetry SDK. Đưa context được trích xuất thành current context trong phạm vi xử lý record để các span tiếp theo nối đúng trace. Không nên chỉ đọc `traceparent` rồi tự dựng span nếu thư viện tracing đã quản lý vòng đời span.
+`propagator` is a configured `TextMapPropagator`, typically obtained from the OpenTelemetry SDK. Making the extracted context current within the record-processing scope ensures subsequent spans connect properly to the trace. Do not read `traceparent` and construct spans manually if a tracing library already manages span lifecycles.
 
-Không đưa dữ liệu nhạy cảm, token, thông tin định danh cá nhân hoặc thuộc tính có kích thước lớn vào `baggage`. Baggage có thể được truyền qua nhiều dịch vụ và được ghi lại ở nhiều nơi. Chỉ truyền các thuộc tính cần thiết, giới hạn kích thước và áp dụng chính sách bảo mật của hệ thống.
+Do not place sensitive data, tokens, personally identifiable information, or large attributes into `baggage`. Baggage can be forwarded across many services and logged in multiple places. Only propagate essential attributes, cap their size, and apply system security policies.
 
-## 4. Đưa phiên bản sự kiện vào header
+## 4. Putting event versions in headers
 
-Khi cấu trúc payload thay đổi theo thời gian, consumer cần biết cách diễn giải sự kiện. Một header do ứng dụng định nghĩa, chẳng hạn `event-version`, có thể mang phiên bản hợp đồng sự kiện:
+As payload structure evolves over time, consumers need to know how to interpret events. An application-defined header, such as `event-version`, can carry the event contract version:
 
 ```text
 event-type: OrderCreated
@@ -190,9 +190,9 @@ event-version: 2
 content-type: application/json
 ```
 
-Các giá trị trên chỉ là ví dụ về quy ước của ứng dụng, không phải header bắt buộc do Kafka tự tạo. Có thể dùng `event-type` để phân biệt loại sự kiện, `event-version` để biểu thị phiên bản hợp đồng và `content-type` để chỉ định định dạng nội dung.
+The values above are examples of application conventions, not mandatory headers auto-generated by Kafka. You can use `event-type` to distinguish event types, `event-version` to denote contract version, and `content-type` to specify content format.
 
-Consumer có thể đọc phiên bản trước khi chọn bộ giải mã hoặc handler:
+Consumers can inspect the version before selecting a decoder or handler:
 
 ```java
 Header versionHeader = record.headers().lastHeader("event-version");
@@ -215,65 +215,65 @@ switch (version) {
 }
 ```
 
-Ví dụ trên giả định ứng dụng có thể đọc payload thành kiểu chung trước khi dispatch. Nếu cấu trúc payload khác nhau đến mức không thể deserialize trước, hãy dùng serializer/deserializer phù hợp hoặc đọc metadata trước khi giải mã value. Khi gặp phiên bản chưa hỗ trợ, chính sách có thể là retry có giới hạn, đưa vào dead-letter topic hoặc cách ly để xử lý sau; không nên âm thầm diễn giải payload theo phiên bản gần nhất.
+This example assumes the application can read the payload into a generic type before dispatching. If payload structures differ enough that deserialization cannot happen beforehand, use appropriate serializers/deserializers or read metadata before decoding the value. When encountering an unsupported version, policies can include bounded retries, routing to a dead-letter topic, or quarantining for later handling; do not silently interpret the payload using the closest version.
 
-### Header phiên bản không thay thế Schema Registry
+### Version headers do not replace Schema Registry
 
-`event-version` là metadata do ứng dụng quy định. Nó không tự xác thực schema, không bảo đảm backward/forward compatibility và không tự chuyển đổi payload. Nếu dùng Avro, Protobuf hoặc JSON Schema với Schema Registry, serializer có thể đã mang schema ID trong định dạng wire hoặc metadata riêng. Cần phân biệt schema ID với phiên bản nghiệp vụ của event.
+`event-version` is application-defined metadata. It does not automatically validate schemas, guarantee backward/forward compatibility, or transform payloads. If using Avro, Protobuf, or JSON Schema with Schema Registry, the serializer may already carry a schema ID in the wire format or separate metadata. Distinguish a schema ID from an event's business version.
 
-Hãy chọn một nguồn có thẩm quyền cho thông tin schema/version. Nếu cả payload, header và Schema Registry cùng biểu diễn phiên bản nhưng không đồng bộ, consumer có thể chọn sai bộ giải mã. Có thể giữ `event-version` khi nó giúp định tuyến hoặc quan sát, nhưng phải quy định rõ cách đối chiếu với schema ID và quy tắc tương thích.
+Designate a single authoritative source for schema/version information. If payload, headers, and Schema Registry all represent versions yet drift out of sync, consumers may select the wrong decoder. You can retain `event-version` when it aids routing or observability, but clearly specify how it reconciles with schema IDs and compatibility rules.
 
-Khi thay đổi hợp đồng sự kiện:
+When changing an event contract:
 
-1. Xác định thay đổi có tương thích với consumer cũ hay không.
-2. Kiểm tra chính sách compatibility của schema và các consumer đang triển khai.
-3. Quy định phiên bản mới, cách consumer xử lý phiên bản cũ và thời gian hỗ trợ song song.
-4. Kiểm thử producer mới với consumer cũ và producer cũ với consumer mới theo ma trận tương thích cần hỗ trợ.
-5. Chỉ ngừng phiên bản cũ khi dữ liệu còn lưu trong topic, consumer chậm và luồng replay đều đã được tính đến.
+1. Determine whether the change is compatible with older consumers.
+2. Check schema compatibility policies and currently deployed consumers.
+3. Define the new version, how consumers handle older versions, and the parallel support window.
+4. Test new producers against old consumers and old producers against new consumers per the supported compatibility matrix.
+5. Retire older versions only after accounting for retained data in topics, lagging consumers, and replay flows.
 
-## 5. Quy ước đặt tên và hợp đồng headers
+## 5. Naming conventions and header contracts
 
-Một quy ước rõ ràng giúp nhiều dịch vụ và nhóm phát triển trao đổi metadata nhất quán. Bảng dưới đây là gợi ý; tổ chức có thể chuẩn hóa prefix hoặc namespace riêng.
+A clear convention helps multiple services and development teams exchange metadata consistently. The table below is a suggestion; organizations can standardize their own prefixes or namespaces.
 
-| Header | Mục đích | Quy ước giá trị |
+| Header | Purpose | Value convention |
 |---|---|---|
-| `correlation-id` | Liên kết một yêu cầu hoặc luồng nghiệp vụ | Chuỗi định danh ổn định trong phạm vi luồng |
-| `traceparent` | Truyền W3C trace context | Do OpenTelemetry hoặc thư viện tương thích tạo |
-| `tracestate` | Metadata tracing theo nhà cung cấp | Theo W3C Trace Context |
-| `baggage` | Thuộc tính ngữ cảnh truyền xuyên dịch vụ | Chỉ chứa thuộc tính được phép, có giới hạn |
-| `event-type` | Nhận diện loại sự kiện | Tên loại ổn định, có namespace nếu cần |
-| `event-version` | Phiên bản hợp đồng sự kiện | Chuỗi phiên bản theo quy ước đã công bố |
-| `content-type` | Định dạng payload | MIME type hoặc quy ước đã thống nhất |
+| `correlation-id` | Link a request or business flow | Stable identifier string scoped to the flow |
+| `traceparent` | Propagate W3C trace context | Generated by OpenTelemetry or compatible library |
+| `tracestate` | Vendor-specific tracing metadata | Per W3C Trace Context |
+| `baggage` | Contextual attributes propagated across services | Only permitted attributes, size-bounded |
+| `event-type` | Identify event type | Stable type name, namespaced if needed |
+| `event-version` | Event contract version | Version string per published convention |
+| `content-type` | Payload format | MIME type or agreed convention |
 
-Với mỗi header, tài liệu hợp đồng nên mô tả:
+For each header, the contract documentation should describe:
 
-- Tên chính xác và ý nghĩa nghiệp vụ/kỹ thuật.
-- Encoding và định dạng giá trị, ví dụ UTF-8, UUID hoặc định dạng chuẩn W3C.
-- Header là bắt buộc hay tùy chọn; consumer làm gì khi thiếu.
-- Header có đơn trị hay đa trị; cách xử lý nếu xuất hiện nhiều giá trị.
-- Giới hạn độ dài, tập giá trị được chấp nhận và chính sách dữ liệu nhạy cảm.
-- Thành phần nào tạo, giữ nguyên, thay thế hoặc loại bỏ header khi forward/retry/replay.
+- Exact name and business/technical meaning.
+- Encoding and value format, e.g., UTF-8, UUID, or W3C standard format.
+- Whether the header is required or optional; what the consumer does when missing.
+- Whether the header is single-valued or multi-valued; how to handle multiple values.
+- Length limits, accepted value sets, and sensitive-data policy.
+- Which component creates, preserves, replaces, or removes the header during forward/retry/replay.
 
-Tên header cần nhất quán giữa producer và consumer. Tránh tạo nhiều tên cho cùng một ý nghĩa như `correlationId`, `correlation-id` và `request-id` nếu không có quy tắc chuyển đổi. Nếu cần tương thích hệ thống cũ, hãy lập kế hoạch alias và thời hạn loại bỏ.
+Header names must be consistent between producer and consumer. Avoid creating multiple names for the same meaning such as `correlationId`, `correlation-id`, and `request-id` without conversion rules. If legacy compatibility is needed, plan aliases and deprecation timelines.
 
-## 6. Bảo toàn headers khi forward, retry và replay
+## 6. Preserving headers on forward, retry, and replay
 
-Một consumer có thể nhận record rồi phát sinh record mới sang topic khác. Kafka không tự suy luận mọi metadata nghiệp vụ cần được sao chép sang record mới. Ứng dụng phải quyết định header nào được giữ, header nào cần cập nhật và header nào không được truyền tiếp.
+A consumer may receive a record and emit a new record to another topic. Kafka does not automatically infer which business metadata should be copied to the new record. The application must decide which headers are preserved, which must be updated, and which must not be forwarded.
 
-Ví dụ, khi một dịch vụ chuyển tiếp sự kiện:
+For example, when a service forwards an event:
 
-- Giữ correlation ID nếu sự kiện mới vẫn thuộc cùng luồng nghiệp vụ.
-- Tạo hoặc inject trace context phù hợp với span hiện tại; không sao chép nguyên trace context cũ một cách mù quáng.
-- Giữ event type/version nếu payload vẫn tuân theo hợp đồng đó; cập nhật nếu đã chuyển đổi sang hợp đồng mới.
-- Có thể thêm metadata như `original-topic` hoặc `replay-source` theo hợp đồng nội bộ, nhưng cần giới hạn và kiểm soát quyền ghi.
+- Keep the correlation ID if the new event still belongs to the same business flow.
+- Create or inject trace context matching the current span; do not blindly copy the old trace context verbatim.
+- Keep event type/version if the payload still adheres to that contract; update if transformed into a new contract.
+- Optionally add metadata such as `original-topic` or `replay-source` per internal contract, while limiting and controlling write permissions.
 
-Khi retry, cần phân biệt retry cùng một lần xử lý với việc tạo một sự kiện nghiệp vụ mới. Correlation ID thường được giữ để liên kết; trace context có thể thay đổi theo lần xử lý hoặc span mới. Với dead-letter topic, nên giữ metadata gốc cần thiết và bổ sung thông tin lỗi như tên exception đã được lọc, thời điểm lỗi hoặc topic nguồn. Tránh đưa stack trace đầy đủ hay dữ liệu nhạy cảm vào header.
+On retry, distinguish retrying the same processing attempt from creating a new business event. Correlation ID is usually preserved for linkage; trace context may change per processing attempt or new span. For dead-letter topics, preserve essential original metadata and add error details such as a sanitized exception name, error timestamp, or source topic. Avoid putting full stack traces or sensitive data in headers.
 
-Khi replay, correlation ID cũ có thể giúp tìm nguồn gốc sự kiện, nhưng trace context cũ có thể đã hết ý nghĩa vận hành. Hãy cân nhắc tạo trace mới cho phiên replay và lưu một metadata tham chiếu đến lần chạy replay. Quy tắc cụ thể cần nhất quán để dashboard không trộn lẫn trace lịch sử với trace của lần phát lại.
+On replay, the original correlation ID can help trace the event's origin, while the old trace context may no longer be operationally meaningful. Consider starting a new trace for the replay session and storing metadata referencing the replay run. Specific rules must be consistent so dashboards do not mix historical traces with replay execution traces.
 
-## 7. Ví dụ với Spring Kafka
+## 7. Example with Spring Kafka
 
-Spring Kafka cho phép gửi trực tiếp `ProducerRecord` qua `KafkaTemplate`, nên có thể thao tác Kafka headers bằng API Kafka Java như ví dụ producer ở trên. Với listener, tham số `ConsumerRecord` cho phép đọc headers và metadata gốc:
+Spring Kafka allows sending `ProducerRecord` directly via `KafkaTemplate`, so you can manipulate Kafka headers using the Kafka Java API as shown in the producer example above. On listeners, a `ConsumerRecord` parameter gives access to original headers and metadata:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -292,15 +292,15 @@ class OrderListener {
             ? "missing"
             : new String(header.value(), StandardCharsets.UTF_8);
 
-        // Đặt correlationId vào MDC hoặc context log trong phạm vi xử lý.
-        // Gọi application service để xử lý record.
+        // Put correlationId into MDC or log context within processing scope.
+        // Invoke application service to process the record.
     }
 }
 ```
 
-Nếu dùng Spring Messaging `Message<?>`, Spring Kafka cũng hỗ trợ ánh xạ Kafka headers sang message headers thông qua header mapper. Cần kiểm tra cấu hình mapper, kiểu dữ liệu và danh sách header được phép ánh xạ. Không giả định mọi header tùy chỉnh đều được chuyển đổi đúng kiểu giữa `byte[]`, chuỗi và object khi đi qua các adapter.
+When using Spring Messaging `Message<?>`, Spring Kafka also supports mapping Kafka headers to message headers through a header mapper. Check the mapper configuration, data types, and list of allowed mapped headers. Do not assume every custom header converts cleanly between `byte[]`, strings, and objects when passing through adapters.
 
-Với MDC (Mapped Diagnostic Context), luôn xóa giá trị sau khi xử lý vì thread consumer có thể được tái sử dụng cho record khác:
+With MDC (Mapped Diagnostic Context), always clear the value after processing because consumer threads can be reused for other records:
 
 ```java
 try {
@@ -311,38 +311,38 @@ try {
 }
 ```
 
-Nếu ứng dụng xử lý bất đồng bộ, không dựa vào MDC theo thread để truyền context sang thread khác. Hãy truyền context rõ ràng hoặc dùng cơ chế context propagation tương ứng.
+If the application processes asynchronously, do not rely on thread-bound MDC to carry context to another thread. Pass context explicitly or use an appropriate context propagation mechanism.
 
-## 8. Bảo mật, hiệu năng và khả năng quan sát
+## 8. Security, performance, and observability
 
-Headers được lưu cùng record và có thể được đọc bởi các consumer hoặc thành phần có quyền đọc topic. Vì vậy:
+Headers are stored with the record and can be read by consumers or components authorized to read the topic. Therefore:
 
-- Không đưa password, access token, session cookie, khóa bí mật hoặc dữ liệu cá nhân nhạy cảm vào headers.
-- Xác thực độ dài và định dạng của header trước khi dùng. Không để một header bất thường làm tăng chi phí xử lý hoặc tạo log không kiểm soát.
-- Giới hạn số lượng và kích thước header. Metadata lớn làm tăng kích thước record, lưu lượng mạng và dung lượng lưu trữ.
-- Chỉ ghi log các giá trị được phép. Correlation ID thường hữu ích để tìm kiếm, nhưng vẫn cần đánh giá liệu nó có chứa hoặc tiết lộ thông tin định danh hay không.
-- Theo dõi tỷ lệ record thiếu correlation ID, event version không hỗ trợ, trace context không hợp lệ và lỗi ánh xạ header.
+- Do not put passwords, access tokens, session cookies, secret keys, or sensitive personal data into headers.
+- Validate header length and format before use. Do not let an abnormal header increase processing overhead or generate uncontrolled logs.
+- Limit the count and size of headers. Large metadata increases record size, network traffic, and storage footprint.
+- Log only permitted values. Correlation IDs are helpful for searching, yet still assess whether they contain or reveal identifying information.
+- Track rates of records missing correlation ID, unsupported event versions, invalid trace contexts, and header mapping errors.
 
-Kafka có giới hạn kích thước message/request ở client và broker. Headers cũng góp phần vào kích thước record; tăng metadata không giới hạn có thể khiến record vượt giới hạn và bị từ chối. Không dùng headers để vận chuyển payload hoặc danh sách dữ liệu lớn.
+Kafka has message/request size limits on clients and brokers. Headers also contribute to record size; unbounded metadata growth can push records over the limit and cause rejections. Do not use headers to transport large payloads or lists of data.
 
-Trong dashboard, nên phân biệt metric tổng hợp với giá trị định danh. Correlation ID phù hợp để tra cứu log hoặc trace cho một yêu cầu; không nên dùng ID có độ phân biệt cao làm nhãn metric vì sẽ tạo cardinality lớn. Với metrics, ưu tiên các nhãn có tập giá trị giới hạn như `event-type`, kết quả xử lý hoặc nhóm phiên bản.
+In dashboards, separate aggregated metrics from high-cardinality identifiers. Correlation IDs belong in log or trace lookups for a specific request; do not use high-cardinality IDs as metric labels as that causes cardinality explosion. For metrics, prefer bounded-value labels such as `event-type`, processing outcome, or version group.
 
-## 9. Kiểm thử hợp đồng headers
+## 9. Testing header contracts
 
-Producer và consumer nên có kiểm thử hợp đồng để bảo đảm metadata không bị mất hoặc hiểu sai khi nâng cấp ứng dụng. Một bộ kiểm thử hữu ích gồm:
+Producers and consumers should have contract tests to ensure metadata is not lost or misinterpreted across application upgrades. A useful test suite covers:
 
-1. Producer tạo đúng tên header và mã hóa giá trị theo UTF-8 hoặc định dạng đã quy định.
-2. Consumer đọc đúng giá trị khi header tồn tại và xử lý có chủ đích khi header thiếu.
-3. Consumer xử lý an toàn header rỗng, byte không hợp lệ, giá trị quá dài và phiên bản không được hỗ trợ.
-4. Khi có header trùng tên, ứng dụng áp dụng chính sách đã công bố thay vì chọn ngẫu nhiên.
-5. Luồng forward, retry, dead-letter và replay giữ hoặc cập nhật đúng các metadata cần thiết.
-6. Instrumentation tracing tạo trace liên tục qua producer và consumer; kiểm tra traceparent bằng công cụ tracing thay vì chỉ xác nhận header có mặt.
-7. Kiểm tra tương thích khi producer hoặc consumer được triển khai phiên bản mới.
+1. Producer emits exact header names and encodes values in UTF-8 or the specified format.
+2. Consumer reads values accurately when headers exist and handles missing headers intentionally.
+3. Consumer safely handles empty headers, invalid bytes, oversized values, and unsupported versions.
+4. When duplicate header names exist, the application follows the published policy rather than picking arbitrarily.
+5. Forward, retry, dead-letter, and replay flows preserve or update required metadata accurately.
+6. Tracing instrumentation creates continuous traces across producer and consumer; verify `traceparent` using tracing tooling rather than merely checking header presence.
+7. Compatibility testing when either producer or consumer is deployed with a new version.
 
-Có thể kiểm tra headers trong Kafka integration test bằng cách gửi record có headers, đọc `ConsumerRecord` và xác nhận `record.headers().lastHeader("correlation-id")` cùng các giá trị liên quan. Nên bổ sung trường hợp thiếu header và header lặp để kiểm tra đúng chính sách của ứng dụng.
+You can test headers in Kafka integration tests by sending a record with headers, reading the `ConsumerRecord`, and asserting `record.headers().lastHeader("correlation-id")` and related values. Include missing-header and repeated-header test cases to verify the application's policy accurately.
 
-## 10. Nguyên tắc áp dụng
+## 10. Application principles
 
-Hãy dùng correlation ID để liên kết sự kiện trong một luồng nghiệp vụ, dùng W3C Trace Context/OpenTelemetry để theo dõi đường đi và thời gian của thao tác phân tán, và dùng event version để giúp consumer chọn cách diễn giải hợp đồng sự kiện khi thực sự cần. Mỗi header cần có tên, encoding, ý nghĩa, giới hạn và chính sách vòng đời rõ ràng.
+Use correlation IDs to link events across a business flow, use W3C Trace Context/OpenTelemetry to track the path and timing of distributed operations, and use event versions to help consumers choose how to interpret event contracts when genuinely needed. Every header must have a clear name, encoding, meaning, limits, and lifecycle policy.
 
-Headers là metadata nhỏ gắn với record, không phải nơi thay thế payload, key, schema registry hay hệ thống tracing. Khi producer, consumer và các thành phần trung gian tuân thủ cùng hợp đồng, headers giúp việc điều tra, quan sát và tiến hóa sự kiện trong hệ thống Kafka dễ kiểm soát hơn.
+Headers are small metadata attached to a record, not a substitute for payload, key, schema registry, or a tracing system. When producers, consumers, and intermediaries adhere to the same contract, headers make investigation, observability, and event evolution in a Kafka system much easier to control.

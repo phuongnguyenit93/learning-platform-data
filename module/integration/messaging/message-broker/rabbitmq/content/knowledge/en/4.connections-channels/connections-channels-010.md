@@ -1,50 +1,50 @@
-# Tách kết nối gửi và nhận khi cần cô lập áp lực tải trong RabbitMQ
+# Separating Publish and Consume Connections When Load Pressure Isolation Is Needed in RabbitMQ
 
-## 1. Bài toán: publisher và consumer cùng làm việc trên một TCP connection
+## 1. The Problem: Publisher and Consumer Sharing One TCP Connection
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, một ứng dụng có thể vừa **nhận message** từ queue, vừa **phát message mới** sang exchange. Ví dụ `OrderProcessor` nhận `OrderCreated`, cập nhật dữ liệu, sau đó publish `OrderValidated`. Hai chiều công việc thường có đặc tính tải khác nhau:
+In an asynchronous messaging system with RabbitMQ, a single application may both **receive messages** from a queue and **publish new messages** to an exchange. For instance, `OrderProcessor` consumes `OrderCreated`, updates data, and then publishes `OrderValidated`. These two traffic directions often exhibit different load characteristics:
 
-- **Publisher** có thể phát thông điệp theo đợt, chờ publisher confirm, bị nghẽn đường truyền hoặc chịu backpressure từ broker.
-- **Consumer** phải liên tục nhận message, xử lý nghiệp vụ, gửi acknowledgement và điều chỉnh số lượng delivery đang xử lý bằng prefetch.
+- **Publishers** may emit messages in bursts, await publisher confirms, experience transport congestion, or face broker backpressure.
+- **Consumers** must continuously receive messages, execute business logic, send acknowledgements, and regulate in-flight deliveries via prefetch.
 
-Nếu cả hai vai trò đi qua cùng **một connection AMQP/TCP**, áp lực hoặc việc connection bị chặn ở chiều gửi có thể ảnh hưởng đến hoạt động nhận và xác nhận ở chiều còn lại. Trong một số tình huống resource alarm/flow control, việc cùng publish và consume trên một connection có thể gây đình trệ khó gỡ.
+If both roles share **one AMQP/TCP connection**, pressure or connection blocking on the sending side can disrupt receiving and acking on the other side. Under certain resource alarm or flow control scenarios, publishing and consuming on the same connection can cause hard-to-debug stalls.
 
-Giải pháp khi có nhu cầu cô lập là **tạo connection riêng cho publisher và consumer**, mỗi connection có channel, timeout, chính sách phục hồi và vòng đời phù hợp. Đây là biện pháp ở **tầng kết nối ứng dụng**; nó cần được kết hợp với publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và quan sát cụm RabbitMQ nếu hệ thống yêu cầu độ tin cậy cao.
+When isolation is needed, the solution is to **create separate connections for publisher and consumer**, each with its own channels, timeouts, recovery policy, and lifecycle. This is an **application-connection-layer** measure; it must be combined with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and RabbitMQ cluster observability when high reliability is required.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa TCP connection, AMQP channel và consumer.
-2. Xác định khi nào publisher và consumer nên dùng connection riêng.
-3. Thiết lập hai connection trong RabbitMQ Java Client, mỗi connection có channel phù hợp.
-4. Cấu hình hai `CachingConnectionFactory` và hai luồng xử lý riêng trong Spring AMQP.
-5. Thiết kế backpressure, prefetch, publisher confirms và acknowledgement mà không giả định tách connection sẽ giải quyết mọi nghẽn tải.
-6. Quan sát và xử lý lỗi kết nối mà không làm mất hoặc xử lý trùng message ngoài dự tính.
+1. Explain the differences between a TCP connection, an AMQP channel, and a consumer.
+2. Identify when publishers and consumers should use separate connections.
+3. Establish two connections in the RabbitMQ Java Client, each with dedicated channels.
+4. Configure two `CachingConnectionFactory` instances and separate flows in Spring AMQP.
+5. Design backpressure, prefetch, publisher confirms, and acknowledgements without assuming connection separation solves every bottleneck.
+6. Monitor and handle connection errors without losing or unexpectedly duplicating messages.
 
-## 2. Connection và channel: đâu là ranh giới cô lập?
+## 2. Connections and Channels: Where Is the Isolation Boundary?
 
-**Connection** là kết nối TCP từ client tới một RabbitMQ node (có thể dùng TLS). Một connection có thể mang **nhiều channel AMQP**. Channel là phiên logic để publish, consume, ack và quản lý các phương thức giao thức. Trong một ứng dụng Java, mở thêm channel trên cùng connection nhẹ hơn mở thêm connection TCP, nhưng **không tạo ra đường TCP độc lập**.
+A **connection** is a TCP link from a client to a RabbitMQ node (optionally using TLS). A connection can carry **multiple AMQP channels**. A channel is a logical session for publishing, consuming, acking, and managing protocol methods. In a Java application, opening extra channels on the same connection is lighter than opening extra TCP connections, yet **does not create independent TCP paths**.
 
-| Lựa chọn | Tài nguyên | Điều được tách | Điều vẫn dùng chung |
+| Option | Resources | What Is Isolated | What Remains Shared |
 |---|---|---|---|
-| Một connection, một channel | Một TCP, một AMQP channel | Hầu như không có ranh giới giữa hai vai trò | Mọi thao tác và trạng thái channel; dễ gây lỗi khi xử lý song song |
-| Một connection, hai channel | Một TCP, channel publish và channel consume riêng | Delivery tags, confirms và vòng đời channel tương ứng | TCP connection, cơ chế flow control/connection shutdown, tài nguyên socket |
-| **Hai connection, mỗi bên có channel riêng** | Hai TCP connection độc lập | Đường vận chuyển và trạng thái connection giữa publisher và consumer | Node, vhost, queue, tài nguyên broker và các phụ thuộc nghiệp vụ |
-| Hai service/process khác nhau | Thường có connection riêng theo từng process | Vòng đời triển khai, tài nguyên ứng dụng và connection | Có thể vẫn dùng chung RabbitMQ cluster và hệ thống downstream |
+| One connection, one channel | One TCP, one AMQP channel | Virtually no boundary between roles | All operations and channel state; error-prone under concurrency |
+| One connection, two channels | One TCP, separate publish and consume channels | Delivery tags, confirms, and respective channel lifecycles | TCP connection, flow control/connection shutdown mechanics, socket resources |
+| **Two connections, each with its own channels** | Two independent TCP connections | Transport path and connection state between publisher and consumer | Node, vhost, queues, broker resources, and business dependencies |
+| Two separate services/processes | Usually separate connections per process | Deployment lifecycle, app resources, and connections | May still share the RabbitMQ cluster and downstream systems |
 
-**Không nên dùng một `Channel` đồng thời từ nhiều thread Java** nếu không có cơ chế đồng bộ/chính sách sử dụng được kiểm soát. Việc tách connection không thay thế nguyên tắc quản lý channel đúng cách. Delivery tag của consumer phải được ack trên **channel đã giao delivery đó**; publisher confirm chỉ liên quan đến channel publish.
+**Do not use a single `Channel` concurrently from multiple Java threads** without controlled synchronization/usage policies. Separating connections does not replace proper channel management. Consumer delivery tags must be acked on **the channel that delivered them**; publisher confirms relate only to the publishing channel.
 
-### Sơ đồ trước và sau khi tách
+### Diagram Before and After Separation
 
 ```mermaid
 flowchart TB
-    subgraph BEFORE["Ban đầu: chung connection"]
-        BP["Publisher"] --> BC["Một TCP connection"]
+    subgraph BEFORE["Initially: shared connection"]
+        BP["Publisher"] --> BC["One TCP connection"]
         BR["Consumer"] --> BC
         BC --> BN["RabbitMQ node"]
     end
-    subgraph AFTER["Khi cần cô lập: connection riêng"]
+    subgraph AFTER["When isolation is needed: separate connections"]
         AP["Publisher"] --> PC["TCP connection: publish<br/>publisher confirms"]
         AR["Consumer"] --> RC["TCP connection: consume<br/>manual ack / prefetch"]
         PC --> AN["RabbitMQ node / cluster"]
@@ -52,73 +52,73 @@ flowchart TB
     end
 ```
 
-Tách connection chủ yếu nhằm tránh tình trạng **gửi nhiều làm gián đoạn đường nhận/ack trên cùng TCP connection**, giúp cấu hình và giám sát từng vai trò riêng biệt. Nếu broker hết đĩa, cụm thiếu quorum hoặc database xử lý quá chậm thì việc tách connection **không tạo thêm tài nguyên broker hay sửa được lỗi nghiệp vụ**.
+Separating connections primarily prevents **heavy publishing from disrupting receiving/acking on the same TCP connection**, and allows independent configuration and monitoring per role. If the broker runs out of disk, the cluster loses quorum, or the database is too slow, separating connections **neither adds broker resources nor fixes business errors**.
 
-## 3. Cơ chế backpressure và lý do tách đường gửi/nhận
+## 3. Backpressure Mechanics and Reasons to Separate Send/Receive Paths
 
-### 3.1. Áp lực phát sinh ở đâu?
+### 3.1. Where Does Pressure Originate?
 
-Một publisher tạo `OrderValidated` nhanh hơn tốc độ consumer xử lý có thể làm `messages_ready` của queue tăng. Tùy loại queue, cấu hình và giới hạn tài nguyên, RabbitMQ có các cơ chế bảo vệ như **flow control**, memory/disk alarms và connection blocking để hạn chế publisher khi cần.
+A publisher producing `OrderValidated` faster than consumers can process it grows the queue's `messages_ready` count. Depending on queue type, configuration, and resource limits, RabbitMQ applies protective mechanisms such as **flow control**, memory/disk alarms, and connection blocking to throttle publishers when necessary.
 
-Các hiện tượng có thể gặp:
+Observed symptoms can include:
 
-| Hiện tượng | Biểu hiện | Vai trò bị tác động |
+| Symptom | Manifestation | Affected Role |
 |---|---|---|
-| Tốc độ publish cao | Confirm trễ, lượng message tồn tăng, bộ đệm ứng dụng đầy | Publisher trước tiên; broker và consumer chịu tải gián tiếp |
-| Memory/disk alarm của broker | Broker hạn chế/chặn hoạt động phát message của những connection liên quan | Publisher; connection dùng chung cho consume cũng có nguy cơ bị ảnh hưởng |
-| Consumer xử lý chậm | `messages_unacknowledged` tăng đến giới hạn prefetch; `messages_ready` tích tụ | Consumer và queue; cuối cùng tạo áp lực ngược lên publisher |
-| Kết nối mạng chậm hoặc mất | Socket write/heartbeat timeout; reconnect | Các channel trên connection bị lỗi |
-| Confirm hoặc ack không chắc chắn sau mất kết nối | Publisher không biết message đã tới broker chưa; consumer có thể bị giao lại | Cả hai vai trò, nhưng cần cách xử lý **khác nhau** |
+| High publish rate | Delayed confirms, growing backlog, full app buffers | Publisher first; broker and consumer impacted indirectly |
+| Broker memory/disk alarm | Broker throttles/blocks publishing on affected connections | Publisher; a connection shared with consuming risks disruption too |
+| Slow consumer processing | `messages_unacknowledged` hits prefetch cap; `messages_ready` accumulates | Consumer and queue; eventually creates backpressure onto publishers |
+| Slow or dropped network link | Socket write/heartbeat timeout; reconnects | All channels on the affected connection |
+| Uncertain confirm or ack after connection loss | Publisher unsure if message reached broker; consumer may face redelivery | Both roles, though requiring **different** handling |
 
-RabbitMQ có thể gửi thông báo `connection.blocked` và `connection.unblocked` cho connection publish khi điều kiện tài nguyên thay đổi, nếu client sử dụng extension này. Trong Java Client, có thể gắn `BlockedListener` để giám sát. Một số loại điều tiết tải diễn ra ở mức socket/transport và không nhất thiết có cùng tín hiệu trong mọi tình huống.
+RabbitMQ can emit `connection.blocked` and `connection.unblocked` notifications to publishing connections when resource conditions change, if the client enables that extension. In the Java Client, attach a `BlockedListener` to monitor them. Some throttling happens at the socket/transport layer and does not always emit identical signals in every scenario.
 
-### 3.2. Nguy cơ khi dùng chung connection
+### 3.2. Risks of Sharing One Connection
 
-Giả sử một consumer cần `basic.ack` để giải phóng message đã xử lý, nhưng cùng TCP connection cũng đang được publisher dùng để đẩy thêm nhiều message. Khi broker chặn hoặc trì hoãn lưu lượng publish do áp lực tài nguyên, đường xử lý hai chiều có thể bị ảnh hưởng; ở trường hợp bất lợi, việc tiếp tục xử lý/ack bị đình trệ và càng khó giảm số message tồn.
+Suppose a consumer needs to send `basic.ack` to release processed messages, while the publisher shares the exact same TCP connection to push heavy traffic. When the broker blocks or delays publishing traffic under resource pressure, bidirectional communication on that connection can degrade; in bad cases, ongoing processing/acking stalls, making it even harder to drain the backlog.
 
-**Hai channel trong một connection chưa giải quyết đầy đủ vấn đề** bởi chúng vẫn multiplex trên cùng socket và chịu một số trạng thái chung của connection. Tách hai connection sẽ giữ đường consumer độc lập hơn với connection đang publish và có thể đang bị broker chặn.
+**Two channels inside one connection do not fully solve this**, because they still multiplex over one socket and share connection-level state. Separating into two connections keeps the consumer path more independent from a publishing connection that may be blocked by the broker.
 
-Điều này **không bảo đảm consumer luôn tiến lên**: broker quá tải, node mất kết nối, queue leader không sẵn sàng, consumer bị nghẽn database hoặc CPU đều vẫn có thể khiến tiêu thụ chậm hoặc dừng. Đối với RabbitMQ cluster, khả năng phục hồi của dữ liệu còn phụ thuộc classic/quorum queue, số replica, quorum và cấu hình mạng.
+This **does not guarantee consumers always make progress**: an overloaded broker, disconnected node, unavailable queue leader, or slow consumer database/CPU can still stall consumption. In a RabbitMQ cluster, data resilience also depends on classic/quorum queues, replica counts, quorum, and network setup.
 
-## 4. Khi nào nên tách và khi nào chưa cần?
+## 4. When Should You Separate and When Is It Unnecessary?
 
-| Hoàn cảnh | Lựa chọn hợp lý | Lý do |
+| Situation | Reasonable Choice | Reason |
 |---|---|---|
-| Microservice chỉ publish, không có consumer | Dùng connection publish được tái sử dụng | Không cần tạo connection consume không sử dụng |
-| Microservice chỉ consume, không phát event | Dùng connection consume được tái sử dụng | Không có traffic publisher cần cô lập |
-| Cùng process vừa consume vừa publish với tải ổn định, thấp | Có thể dùng chung connection nhưng **channel riêng** theo nhu cầu và cân nhắc tách sớm | Đơn giản hóa vận hành; cần theo dõi dấu hiệu nghẽn |
-| Cùng process vừa consume vừa publish, nhiều message/confirm chậm | **Tách publisher và consumer connection** | Giảm sự phụ thuộc của đường tiêu thụ vào pressure trên đường publish |
-| Consumer xử lý nghiệp vụ nặng, publish đột biến | Tách connection và thêm giới hạn luồng/chủ động giảm tốc | Tách socket thôi chưa giới hạn hàng đợi nội bộ hay CPU |
-| Một ứng dụng dùng nhiều nhóm publisher độc lập | Có thể tách theo workload hoặc phân bổ connection theo mức tải | Tránh để một workload bị nghẽn làm ảnh hưởng tất cả, nhưng tăng chi phí socket/channel |
-| RabbitMQ cluster quá tải chung | Tách connection **và** tối ưu topology, queue type, consumer capacity, giới hạn tải | Broker/cluster vẫn là tài nguyên dùng chung |
+| Microservice only publishes, no consumers | Use a reused publish connection | No need for an unused consume connection |
+| Microservice only consumes, emits no events | Use a reused consume connection | No publisher traffic to isolate |
+| Same process consumes and publishes under low, steady load | May share a connection with **separate channels** as needed, while considering early separation | Simplifies operations; monitor for congestion signs |
+| Same process consumes and publishes with high volume/slow confirms | **Separate publisher and consumer connections** | Reduces consumer path dependency on publisher pressure |
+| Heavy consumer business work, bursty publishing | Separate connections and add thread bounds/active throttling | Separating sockets alone does not bound internal queues or CPU |
+| One app runs multiple independent publisher groups | May split by workload or allocate connections by load level | Prevents one congested workload from blocking all others, at higher socket/channel cost |
+| RabbitMQ cluster globally overloaded | Separate connections **and** tune topology, queue types, consumer capacity, and load limits | The broker/cluster remains a shared resource |
 
-Nếu publisher và consumer đã chạy ở hai service riêng, chúng thông thường đã sử dụng connection khác nhau. Khi đó bài toán chính là **capacity planning, retry và quan sát**, thay vì tạo thêm connection chỉ để đạt một con số cố định.
+If publishers and consumers already run in separate services, they normally use separate connections already. In that case, the main concerns are **capacity planning, retries, and observability**, not adding extra connections just to hit an arbitrary number.
 
-## 5. Thiết kế kiến trúc đề xuất
+## 5. Recommended Architectural Design
 
-Một kiến trúc cho service vừa nhận vừa phát sự kiện:
+An architecture for a service that both consumes and emits events:
 
 ```mermaid
 flowchart LR
     IN[("orders.created.q")] -->|deliver| CC["Consumer connection<br/>Consumer channel"]
     CC --> PROC["Business handler<br/>commit / idempotency"]
-    PROC -->|ack sau xử lý| CC
-    PROC -->|"đưa sự kiện vào outbox<br/>nếu cần bảo đảm DB + event"| OUTBOX[("Outbox table")]
+    PROC -->|ack after processing| CC
+    PROC -->|"write event to outbox<br/>when DB + event atomicity needed"| OUTBOX[("Outbox table")]
     OUTBOX --> SENDER["Outbox publisher"]
     SENDER --> PC["Publisher connection<br/>Publisher channel"]
     PC -->|"basic.publish + confirm"| X{"orders.events"}
     X --> OUTQ[("orders.validated.q")]
 ```
 
-Trong sơ đồ này, **consumer connection** chỉ phục vụ nhận, ack/nack và đăng ký listener; **publisher connection** gửi thông điệp và nhận confirms/returns. Có thể dùng chung `ConnectionFactory` của RabbitMQ Java Client để tạo **hai đối tượng `Connection`**, hoặc dùng các factory riêng nếu cần cấu hình/chứng thực/endpoint khác nhau.
+In this diagram, the **consumer connection** only handles receiving, acking/nacking, and listener registration; the **publisher connection** sends messages and receives confirms/returns. You can share one RabbitMQ Java Client `ConnectionFactory` to open **two `Connection` objects**, or use separate factories if differing configs/credentials/endpoints are required.
 
-**Một lưu ý nghiệp vụ quan trọng:** nếu xử lý message yêu cầu vừa commit database vừa chắc chắn phát được sự kiện tiếp theo, chỉ tách connection không làm hai hành động thành một transaction nguyên tử. Có thể sử dụng **transactional outbox** trong cùng transaction với thay đổi dữ liệu, rồi tiến trình publisher gửi outbox và xử lý publisher confirm. Consumer vẫn cần idempotency vì redelivery hoặc publisher retry có thể dẫn đến message trùng.
+**Important business note:** if handling a message requires committing to a database and reliably emitting a follow-up event, separating connections alone does not make those two actions atomic. Use a **transactional outbox** inside the same transaction as the data change, and let a publisher process dispatch outbox rows and handle publisher confirms. Consumers still need idempotency because redeliveries or publisher retries can produce duplicate messages.
 
-## 6. Ví dụ RabbitMQ Java Client: hai connection độc lập
+## 6. RabbitMQ Java Client Example: Two Independent Connections
 
-Ví dụ dưới đây dùng thư viện `com.rabbitmq:amqp-client` với API AMQP 0-9-1. Giả sử topology `orders.events` (exchange `direct` hoặc `topic`) và queue `orders.created.q` đã tồn tại, binding `orders.created` hợp lệ; user có quyền publish và consume trên đúng vhost. Thay các tên này theo môi trường lab.
+The example below uses `com.rabbitmq:amqp-client` with the AMQP 0-9-1 API. It assumes topology `orders.events` (`direct` or `topic` exchange) and queue `orders.created.q` already exist with a valid `orders.created` binding, and the user has publish and consume permissions on the right vhost. Adjust names for your lab environment.
 
-### 6.1. Khởi tạo connection cho hai vai trò
+### 6.1. Initializing Connections for Both Roles
 
 ```java
 import com.rabbitmq.client.Connection;
@@ -128,7 +128,7 @@ public class ConnectionSeparation {
     public static void main(String[] args) throws Exception {
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("RABBITMQ_URI chưa được cấu hình");
+            throw new IllegalStateException("RABBITMQ_URI is not configured");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -146,20 +146,20 @@ public class ConnectionSeparation {
                 publisherConnection.isOpen());
             System.out.println("Consumer connected: " +
                 consumerConnection.isOpen());
-            // Tạo publisher channel từ publisherConnection.
-            // Tạo consumer channel từ consumerConnection.
+            // Create publisher channel from publisherConnection.
+            // Create consumer channel from consumerConnection.
         }
     }
 }
 ```
 
-Hai lần `newConnection(...)` trả về **hai connection vật lý**, dù sử dụng chung thông số của một `ConnectionFactory`. Tên `orders-publisher` và `orders-consumer` là **client-provided connection names**, giúp nhận diện các connection trong Management UI; chúng không phải tên queue hay tên user.
+Calling `newConnection(...)` twice returns **two physical connections**, even though both use the settings of a single `ConnectionFactory`. The names `orders-publisher` and `orders-consumer` are **client-provided connection names** for identifying connections in the Management UI; they are not queue names or usernames.
 
-URI có thể có dạng `amqps://order_app:<encoded-secret>@rabbitmq.internal:5671/orders` nếu broker hỗ trợ TLS. Đừng ghi secret vào source hoặc log. Nếu hai connection cần dùng các node trong cluster, có thể cấu hình danh sách `Address` hoặc load balancer phù hợp cho từng connection; khả năng chọn endpoint còn sống không thay thế quorum của queue.
+The URI may look like `amqps://order_app:<encoded-secret>@rabbitmq.internal:5671/orders` if the broker supports TLS. Never write secrets in source code or logs. If both connections need cluster nodes, configure an `Address` list or suitable load balancer for each connection; endpoint fallback does not replace queue quorum.
 
-### 6.2. Demo publish và consume trên hai channel khác connection
+### 6.2. Demo Publishing and Consuming on Two Channels Across Separate Connections
 
-Đoạn Java này chủ đích minh họa **hai luồng độc lập** trong cùng process. Nó gửi một message thử, chờ xác nhận broker và đợi consumer xử lý một lần; không tự khai báo topology. Đây là code demo có thời gian chờ hữu hạn, không phải worker chạy mãi.
+This Java snippet intentionally demonstrates **two independent flows** in the same process. It publishes one test message, awaits broker confirm, and waits for the consumer to handle it once; it does not declare topology itself. This is a bounded demo, not a perpetually running worker.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -172,15 +172,15 @@ import java.util.concurrent.TimeUnit;
 
 public class PublishAndConsumeSeparately {
     private static void process(byte[] bytes) {
-        // DEMO: thay bằng kiểm tra schema, chống trùng eventId,
-        // transaction nghiệp vụ và commit thành công.
+        // DEMO: replace with schema check, eventId deduplication,
+        // business transaction, and successful commit.
         System.out.println(new String(bytes, StandardCharsets.UTF_8));
     }
 
     public static void main(String[] args) throws Exception {
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_URI");
+            throw new IllegalStateException("Missing RABBITMQ_URI");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -194,8 +194,8 @@ public class PublishAndConsumeSeparately {
              Channel publishChannel = publishConnection.createChannel();
              Channel consumeChannel = consumeConnection.createChannel()) {
 
-            publishChannel.confirmSelect(); // xác nhận publisher
-            consumeChannel.basicQos(10);    // giới hạn delivery chưa ack
+            publishChannel.confirmSelect(); // publisher confirms
+            consumeChannel.basicQos(10);    // limit unacked deliveries
             CountDownLatch processedOne = new CountDownLatch(1);
 
             consumeChannel.basicConsume(
@@ -206,18 +206,18 @@ public class PublishAndConsumeSeparately {
                         delivery.getEnvelope().getDeliveryTag();
                     boolean successful = false;
                     try {
-                        process(delivery.getBody()); // phải commit trước ack
+                        process(delivery.getBody()); // must commit before ack
                         successful = true;
                     } catch (Exception error) {
                         System.err.println(
-                            "Xử lý message lỗi: " + error.getMessage()
+                            "Message processing failed: " + error.getMessage()
                         );
                     }
 
                     if (successful) {
                         consumeChannel.basicAck(deliveryTag, false);
                     } else {
-                        // Cần DLX/DLQ nếu muốn giữ message lỗi để điều tra.
+                        // Requires DLX/DLQ to retain failed messages for inspection.
                         consumeChannel.basicNack(deliveryTag, false, false);
                     }
                     processedOne.countDown();
@@ -244,7 +244,7 @@ public class PublishAndConsumeSeparately {
 
             if (!processedOne.await(30, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
-                    "Không quan sát thấy consumer xử lý trong thời gian chờ"
+                    "Did not observe consumer processing within timeout"
                 );
             }
         }
@@ -252,25 +252,25 @@ public class PublishAndConsumeSeparately {
 }
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-- `publishChannel` được tạo từ `publishConnection`; `consumeChannel` được tạo từ `consumeConnection`. Hai channel **không chia sẻ TCP connection**.
-- `waitForConfirmsOrDie(...)` đợi **publisher confirm**, không đợi nghiệp vụ consumer hoàn tất. Demo chưa đăng ký `basic.return` listener, nên cờ `mandatory=true` chưa đủ để ứng dụng ghi nhận một publish không thể route; ứng dụng thực phải xử lý returned messages.
-- `basicQos(10)` giới hạn delivery chưa ack; `basicAck` dùng **delivery tag từ consumer channel** sau khi `process` hoàn tất. Demo `process` chỉ in payload, nên chưa phải bằng chứng commit nghiệp vụ bền vững.
-- `basicNack(..., requeue=false)` có thể đẩy message vào DLQ nếu queue cấu hình DLX và binding phù hợp; nếu không có đường dead-letter, message có thể bị loại. Lỗi tạm thời cần thiết kế retry có giới hạn và độ trễ thích hợp.
-- Connection riêng làm giảm ảnh hưởng lẫn nhau ở tầng TCP; nếu cùng node mất kết nối hoặc broker chịu resource alarm, cả hai vai trò vẫn có thể bị ảnh hưởng.
+- `publishChannel` comes from `publishConnection`; `consumeChannel` comes from `consumeConnection`. The two channels **do not share a TCP connection**.
+- `waitForConfirmsOrDie(...)` waits for **publisher confirm**, not consumer business completion. The demo does not register a `basic.return` listener, so setting `mandatory=true` alone does not record unroutable publishes; real apps must handle returned messages.
+- `basicQos(10)` limits unacked deliveries; `basicAck` uses the **delivery tag from the consumer channel** after `process` finishes. Since demo `process` only prints the payload, it does not represent a durable business commit.
+- `basicNack(..., requeue=false)` can route the message to a DLQ if the queue has a DLX and matching binding; without a dead-letter path, the message may be dropped. Transient errors need bounded retries with appropriate delays.
+- Separate connections reduce cross-impact at the TCP layer; if the same broker node drops or hits a resource alarm, both roles can still be impacted.
 
-### 6.3. Những điều phải bổ sung khi chạy production
+### 6.3. What Must Be Added for Production
 
-Trong ứng dụng lâu dài, đừng tạo mới rồi đóng cả hai connection cho mỗi sự kiện. Nên khởi tạo connection ở **vòng đời service**, quản lý channel phù hợp từng thread/consumer và đóng khi shutdown. Với workload lớn, có thể dùng riêng executor, nhóm channel và cấu hình phục hồi cho publisher/consumer.
+In long-lived applications, never open and close both connections per event. Initialize connections at **service lifecycle**, manage channels per thread/consumer, and close on shutdown. For heavy workloads, use dedicated executors, channel groups, and recovery settings for publisher and consumer.
 
-Java Client hỗ trợ automatic recovery trong những lỗi kết nối phù hợp, nhưng khi connection được phục hồi, ứng dụng vẫn phải xử lý kết quả publish **chưa được confirm** và delivery **chưa được ack**. Không dùng confirm sequence number hoặc delivery tag của connection cũ như định danh nghiệp vụ bền vững.
+The Java Client supports automatic recovery for eligible connection errors, yet once a connection recovers, the application must still reconcile **unconfirmed** publishes and **unacked** deliveries. Never use confirm sequence numbers or delivery tags from an old connection as durable business identifiers.
 
-## 7. Spring AMQP: hai CachingConnectionFactory tách biệt
+## 7. Spring AMQP: Two Separate `CachingConnectionFactory` Instances
 
-Trong Spring AMQP, `CachingConnectionFactory` quản lý và cache connection/channel cho các component. Nếu một ứng dụng Spring vừa publish qua `RabbitTemplate` vừa có `@RabbitListener`, có thể **chỉ định hai connection factory** để tách riêng hai luồng. Ví dụ dùng Spring AMQP trong một Spring Boot application, với credentials lấy từ environment.
+In Spring AMQP, `CachingConnectionFactory` manages and caches connections/channels for components. If a Spring app both publishes via `RabbitTemplate` and consumes via `@RabbitListener`, you can **configure two connection factories** to separate the two flows. The example uses Spring AMQP in a Spring Boot application with credentials from the environment.
 
-### 7.1. Tạo hai factory và gán đúng vai trò
+### 7.1. Creating Two Factories and Wiring Roles Properly
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -288,7 +288,7 @@ public class SeparateRabbitConnectionsConfig {
         String user = System.getenv("RABBITMQ_USER");
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (host == null || user == null || password == null) {
-            throw new IllegalStateException("Thiếu RabbitMQ environment");
+            throw new IllegalStateException("Missing RabbitMQ environment variables");
         }
 
         CachingConnectionFactory factory =
@@ -326,7 +326,7 @@ public class SeparateRabbitConnectionsConfig {
         RabbitTemplate template =
             new RabbitTemplate(publishConnectionFactory);
         template.setMandatory(true);
-        // Cấu hình ConfirmCallback và ReturnsCallback nếu cần theo dõi.
+        // Configure ConfirmCallback and ReturnsCallback if outcome tracking is needed.
         return template;
     }
 
@@ -347,11 +347,11 @@ public class SeparateRabbitConnectionsConfig {
 }
 ```
 
-Các tên trong ví dụ (`host`, vhost `orders`, port `5672`) chỉ phù hợp một môi trường AMQP không TLS có cấu hình tương ứng. Trong production, đọc vhost/port/TLS từ cấu hình triển khai và dùng secret manager; cần thiết lập TLS/truststore/hostname verification nếu broker dùng `amqps`. Cần khai báo topology `orders.events` và `orders.created.q` bằng cách nhất quán với quy trình triển khai. Với nhiều `ConnectionFactory` bean, hãy gán rõ bean cho `RabbitTemplate`, listener container và `RabbitAdmin` nếu cần tự động khai báo topology.
+The values in the example (`host`, vhost `orders`, port `5672`) only suit a matching non-TLS AMQP setup. In production, load vhost/port/TLS from deployment config and use a secrets manager; configure TLS/truststore/hostname verification if the broker uses `amqps`. Declare topology `orders.events` and `orders.created.q` consistently with your deployment process. With multiple `ConnectionFactory` beans, explicitly wire the right bean to `RabbitTemplate`, listener containers, and `RabbitAdmin` if auto-declaring topology.
 
-Đoạn code dùng **hai factory riêng**, nên đây là ví dụ tách rõ ràng. Một lựa chọn khác ở những phiên bản Spring AMQP hỗ trợ là sử dụng connection dành riêng cho publisher qua cấu hình `RabbitTemplate.setUsePublisherConnection(true)` cùng publisher connection factory liên quan; khi chọn hướng đó cần xác minh phiên bản và cấu hình thực tế. Không giả định chỉ vì có hai channel cache mà publisher và consumer đã dùng hai TCP connection khác nhau.
+The snippet uses **two separate factories**, making separation explicit. Another option in supported Spring AMQP versions is using a dedicated publisher connection via `RabbitTemplate.setUsePublisherConnection(true)` and its underlying publisher connection factory; verify your exact version and behavior when choosing that route. Never assume that having two channel caches means publishers and consumers already use two distinct TCP connections.
 
-### 7.2. Dùng đúng RabbitTemplate và listener factory
+### 7.2. Using the Right `RabbitTemplate` and Listener Factory
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -374,7 +374,7 @@ public class OrderMessagingHandler {
         containerFactory = "ordersListenerContainerFactory"
     )
     public void onOrderCreated(String json) {
-        // Thực hiện nghiệp vụ idempotent, commit trước khi return.
+        // Execute idempotent business logic, commit before returning.
         System.out.println("Received: " + json);
     }
 
@@ -386,37 +386,37 @@ public class OrderMessagingHandler {
 }
 ```
 
-`@RabbitListener` lấy connection từ `consumeConnectionFactory`; `RabbitTemplate` lấy connection từ `publishConnectionFactory`. Với `AcknowledgeMode.AUTO`, listener container thường ack sau khi method xử lý **trả về thành công**; đó không phải cơ chế `autoAck=true` của AMQP. Nếu method throw exception, cách reject/requeue hoặc retry phụ thuộc cấu hình container và error handler: cần chọn chính sách có kiểm soát để tránh requeue liên tục.
+`@RabbitListener` obtains connections from `consumeConnectionFactory`; `RabbitTemplate` obtains connections from `publishConnectionFactory`. With `AcknowledgeMode.AUTO`, the listener container normally acks after the handler method **returns successfully**; that is not AMQP's `autoAck=true`. If the method throws an exception, reject/requeue or retry behavior depends on container settings and error handlers: choose a controlled policy to avoid endless requeues.
 
-Ví dụ xử lý `String` để làm rõ luồng kết nối. Nếu muốn gửi/nhận Java object dưới dạng JSON, hãy cấu hình JSON message converter và schema tương ứng. Khi dùng `CORRELATED` publisher confirms và returns, cần đăng ký callback/correlation data và xử lý confirm `nack`, `return` hoặc timeout; lời gọi `convertAndSend` trở về không đồng nghĩa consumer đã xử lý sự kiện.
+The example handles `String` to keep the connection flow clear. To send/receive Java objects as JSON, configure a JSON message converter and matching schema. When using `CORRELATED` publisher confirms and returns, register callbacks/correlation data and handle `nack`, `return`, or timeout; returning from `convertAndSend` does not mean the consumer has processed the event.
 
-### 7.3. Có cần thêm số lượng connection nữa không?
+### 7.3. Do You Need Even More Connections?
 
-`CachingConnectionFactory` mặc định tối ưu việc tái sử dụng connection và channel; listener container có thể mở nhiều channel trên connection consume tùy concurrency. Thêm nhiều consumer không tự tạo một connection TCP riêng cho từng consumer trong mọi cấu hình. Tách **một publisher connection** và **một consumer connection** thường là điểm khởi đầu hợp lý cho service vừa gửi vừa nhận; điều chỉnh số lượng connection dựa trên metric thực tế, không theo khẩu hiệu “mỗi message một connection”.
+`CachingConnectionFactory` optimizes connection and channel reuse by default; listener containers can open multiple channels on the consume connection according to concurrency. Adding more consumers does not automatically create a dedicated TCP connection per consumer in all configs. Separating **one publisher connection** and **one consumer connection** is usually a sensible starting point for a service that both sends and receives; adjust connection counts based on real metrics rather than a slogan like "one connection per message."
 
-## 8. Tách connection chưa đủ: phải cô lập luồng xử lý và tải
+## 8. Separating Connections Is Not Enough: Isolate Execution Threads and Load
 
-Khi dùng hai connection, publisher và consumer vẫn có thể cạnh tranh **CPU, thread pool, database pool, memory và network** trong cùng process. Một publisher tạo hàng triệu message chờ confirm vẫn có thể làm đầy heap ứng dụng dù consumer dùng TCP socket riêng.
+Even with two connections, publishers and consumers can still contend for **CPU, thread pools, database pools, memory, and network** inside the same process. A publisher queuing millions of messages awaiting confirms can exhaust the application heap even though the consumer uses its own TCP socket.
 
-### 8.1. Giới hạn số message chưa xử lý
+### 8.1. Bounding Unprocessed Messages
 
-Ví dụ listener có `concurrency=4` và `prefetch=20`, trong điều kiện thông thường có thể có khoảng:
+For example, a listener with `concurrency=4` and `prefetch=20` can typically hold up to:
 
 \[
-4\ \text{consumer} \times 20\ \text{delivery chưa ack/consumer}
-=80\ \text{delivery đang chờ xác nhận}.
+4\ \text{consumers} \times 20\ \text{unacked deliveries/consumer}
+=80\ \text{deliveries awaiting acknowledgement}.
 \]
 
-Đây là **giới hạn delivery chưa ack**, không phải giới hạn toàn bộ queue. Nếu mỗi message giữ nhiều dữ liệu hoặc dùng API downstream chậm, mức 80 có thể đã quá lớn. Ngược lại, prefetch quá thấp có thể làm giảm throughput. Việc chọn phải dựa trên thời gian xử lý, độ trễ mạng, memory và khả năng downstream.
+This is the **unacked delivery limit**, not a limit on the entire queue. If each message carries large state or calls a slow downstream API, 80 may already be too high. Conversely, too low a prefetch can limit throughput. Choose based on processing duration, network latency, memory, and downstream capacity.
 
-Nên kết hợp:
+Combine the following:
 
-- **Consumer:** đặt prefetch và concurrency có giới hạn; tránh bắt đầu nhiều task async rồi ack trước khi công việc thật hoàn tất.
-- **Publisher:** giới hạn số message đang chờ confirm, số task publish đang xếp hàng, kích thước payload và tốc độ phát theo tín hiệu backpressure.
-- **Database/downstream:** giới hạn thread/connection pool và timeout; áp dụng circuit breaker hoặc retry có giới hạn nếu phù hợp.
-- **Queue:** quan sát `messages_ready`, `messages_unacknowledged`, consumer capacity, dead-letter rate và độ trễ xử lý.
+- **Consumer:** set bounded prefetch and concurrency; avoid kicking off async tasks and acking before real work finishes.
+- **Publisher:** limit pending unconfirmed messages, queued publish tasks, payload size, and send rate under backpressure signals.
+- **Database/downstream:** bound thread/connection pools and timeouts; apply circuit breakers or bounded retries where appropriate.
+- **Queue:** monitor `messages_ready`, `messages_unacknowledged`, consumer capacity, dead-letter rate, and processing latency.
 
-### 8.2. Publisher confirm và consumer ack là hai mốc độc lập
+### 8.2. Publisher Confirm and Consumer Ack Are Two Independent Milestones
 
 ```mermaid
 sequenceDiagram
@@ -428,80 +428,80 @@ sequenceDiagram
     P->>B: basic.publish(exchange, routing key, payload)
     B-->>P: Publisher confirm
     B->>C: basic.deliver(queue, delivery tag)
-    C->>DB: Xử lý và commit nghiệp vụ
-    DB-->>C: Commit thành công
+    C->>DB: Process and commit business state
+    DB-->>C: Commit succeeded
     C-->>B: basic.ack(delivery tag)
 ```
 
-Thứ tự quan sát confirm và delivery có thể xen kẽ, vì chúng thuộc các luồng độc lập. Publisher confirm báo broker đã nhận trách nhiệm với message theo cơ chế xác nhận; nó không nói consumer đã commit. Consumer ack báo broker có thể kết thúc lần giao message trên queue đó; nó không báo ngược tới publisher nếu ứng dụng không xây thêm giao thức kết quả.
+Observed confirms and deliveries may interleave because they belong to independent flows. Publisher confirm indicates the broker took responsibility for the message per confirm semantics; it does not say the consumer committed. Consumer ack tells the broker it can finish that queue delivery; it does not notify the publisher unless the app builds a separate response protocol.
 
-Các tình huống phải xử lý riêng:
+Failure windows requiring explicit handling:
 
-| Cửa sổ sự cố | Rủi ro | Biện pháp |
+| Failure Window | Risk | Mitigation |
 |---|---|---|
-| Publisher mất connection khi chưa thấy confirm | Message có thể đã đến broker nhưng confirm bị mất; retry tạo trùng | Giữ `eventId` ổn định, retry có giới hạn, consumer idempotent |
-| Consumer commit xong nhưng mất connection trước ack | Broker có thể redeliver cùng sự kiện | Inbox/unique constraint theo `eventId`, ack sau khi xác minh đã xử lý |
-| Consumer ack trước khi commit | Broker có thể xóa message dù nghiệp vụ chưa xong | Commit rồi mới ack; cân nhắc outbox/inbox phù hợp |
-| Lỗi liên tục và `nack(requeue=true)` ngay | Vòng lặp nóng làm tăng tải | Retry có backoff và giới hạn, sau đó dead-letter |
-| Broker mất quorum hoặc hết tài nguyên | Cả publish và consume có thể bị ảnh hưởng | HA queue/cluster đúng thiết kế, capacity planning và cảnh báo |
+| Publisher loses connection before seeing confirm | Message may have reached broker while confirm was lost; retry creates duplicates | Keep stable `eventId`, bounded retries, idempotent consumers |
+| Consumer commits but loses connection before ack | Broker may redeliver the same event | Inbox/unique constraint on `eventId`, ack after confirming processing |
+| Consumer acks before committing | Broker may delete message while business work failed | Commit before acking; consider outbox/inbox as appropriate |
+| Repeated errors and immediate `nack(requeue=true)` | Tight loop amplifies load | Retries with backoff and cap, then dead-letter |
+| Broker loses quorum or runs out of resources | Both publish and consume may suffer | Proper HA queue/cluster design, capacity planning, and alerting |
 
-## 9. Giám sát sự cô lập trong RabbitMQ Management UI
+## 9. Monitoring Separation in RabbitMQ Management UI
 
-Đặt **client-provided name** hoặc connection name strategy để quan sát rõ các vai trò trong tab **Connections**:
+Set **client-provided names** or a connection name strategy so roles stand out clearly under the **Connections** tab:
 
-| Connection name | Vai trò | Những điều nên quan sát |
+| Connection Name | Role | What to Observe |
 |---|---|---|
-| `orders-publisher` | Publish và nhận publisher confirm/return | Tốc độ publish, confirm latency, blocked/unblocked, reconnect, số channel |
-| `orders-consumer` | Consume và gửi ack/nack | Consumer count, deliver/ack rate, unacked, reconnect, số channel |
+| `orders-publisher` | Publish and receive publisher confirms/returns | Publish rate, confirm latency, blocked/unblocked, reconnects, channel count |
+| `orders-consumer` | Consume and send ack/nack | Consumer count, deliver/ack rate, unacked, reconnects, channel count |
 
-Cần ghép thêm metric tại queue và node:
+Correlate with queue and node metrics:
 
-- `messages_ready`: queue đang tích tụ message chờ giao hay không?
-- `messages_unacknowledged`: consumer đang giữ bao nhiêu delivery chưa ack?
-- `publish`, `deliver`, `ack`, `redeliver`, `return`: tốc độ đưa vào, giao, xác nhận, giao lại và không route được.
-- Memory/disk alarms, trạng thái node và quorum queue: tài nguyên broker có đang là nút thắt?
-- Confirm latency, tuổi message, thời gian thực thi nghiệp vụ và số sự kiện trong outbox: tác động từ ứng dụng tới end-to-end latency.
+- `messages_ready`: is the queue accumulating messages waiting to be delivered?
+- `messages_unacknowledged`: how many unacked deliveries are consumers holding?
+- `publish`, `deliver`, `ack`, `redeliver`, `return`: ingress, delivery, confirmation, redelivery, and unroutable rates.
+- Memory/disk alarms, node status, and quorum queues: are broker resources the bottleneck?
+- Confirm latency, message age, business execution time, and outbox depth: application impact on end-to-end latency.
 
-**Một kết nối publish bị blocked không đồng nghĩa consumer chắc chắn khỏe**. Hãy kiểm tra consumer ack rate cùng `unacked`, lỗi downstream và tình trạng broker. Ngược lại, `ready` tăng không tự chứng minh connection consumer lỗi; có thể publisher sản xuất nhanh hơn năng lực xử lý.
+**A blocked publish connection does not automatically mean consumers are healthy.** Check consumer ack rate alongside `unacked`, downstream errors, and broker health. Conversely, growing `ready` counts do not prove the consumer connection is broken; the publisher may simply be producing faster than consumption capacity.
 
-### Thử nghiệm lab an toàn
+### Safe Lab Experiment
 
-1. Sử dụng RabbitMQ lab riêng, khai báo exchange/queue/binding và tạo publisher + consumer theo ví dụ Java hoặc Spring.
-2. Gán hai tên connection khác nhau, mở Management UI → **Connections** để xác nhận tồn tại **hai connection TCP** khi chương trình đang hoạt động.
-3. Publish một loạt message có `eventId` riêng; theo dõi tốc độ publish/confirm, `ready`, `unacked` và ack.
-4. Làm consumer xử lý chậm **trong môi trường lab** (ví dụ delay giả lập được giới hạn), quan sát ready/unacked tăng và xác định publisher queue có giới hạn hay không.
-5. Tắt riêng **publisher connection** trong lab và xác minh consumer connection còn hoạt động; sau đó đánh giá cách ứng dụng retry publish chưa confirm.
-6. Tắt riêng **consumer connection** và quan sát các delivery chưa ack được giao lại khi consumer phục hồi; xác minh `eventId` không tạo hiệu ứng nghiệp vụ trùng.
+1. Use an isolated RabbitMQ lab, declare exchange/queue/binding, and create publisher + consumer using the Java or Spring example.
+2. Assign two distinct connection names and open Management UI → **Connections** to verify **two TCP connections** exist while the program runs.
+3. Publish a batch of messages with distinct `eventId`s; observe publish/confirm rates, `ready`, `unacked`, and acks.
+4. Make the consumer slow **in the lab environment** (e.g., a bounded simulated delay), watch `ready`/`unacked` rise, and verify whether the publisher queue is bounded.
+5. Close only the **publisher connection** in the lab and verify the consumer connection keeps working; then verify how the app retries unconfirmed publishes.
+6. Close only the **consumer connection** and observe unacked deliveries being redelivered upon recovery; verify `eventId` prevents duplicate business effects.
 
-Không cần cố tình gây **disk/memory alarm** trên cluster dùng chung để chứng minh bài học: thao tác đó có thể ảnh hưởng mọi ứng dụng trên broker. Việc kiểm thử resource alarm chỉ nên thực hiện trên môi trường cô lập đã được chuẩn bị cho thử nghiệm lỗi.
+Do not deliberately trigger **disk/memory alarms** on a shared cluster just for the exercise: doing so affects all applications on the broker. Resource alarm tests belong only in isolated fault-testing environments.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Cách làm sai hoặc thiếu | Vì sao có vấn đề? | Cách sửa |
+| Mistake or Omission | Why It Is a Problem | Fix |
 |---|---|---|
-| Mở hai channel rồi khẳng định đã tách publisher/consumer connection | Channel vẫn dùng chung TCP connection | Tạo hai đối tượng `Connection` hoặc hai connection factory thực sự |
-| Mở một connection mới cho mỗi message publish | Tăng handshake, socket, authentication và tài nguyên node | Giữ connection lâu dài, cache/quản lý channel |
-| Dùng một channel chung cho nhiều thread | Race condition, confirm/delivery tag lẫn nhau và lỗi protocol | Channel theo vai trò/thread phù hợp, hoặc dùng framework quản lý channel |
-| Tách connection nhưng dùng cùng executor không giới hạn | Publisher backlog vẫn chiếm CPU/heap và làm consumer thiếu tài nguyên | Tách executor, bounded queue, giới hạn số request in-flight |
-| Thấy publisher confirm rồi ack sớm message đang consume | Confirm không bảo đảm đã commit nghiệp vụ của consumer | Ack sau khi business transaction hoàn tất |
-| Coi TCP reconnect là retry message tự động đúng một lần | Kết quả publish/ack lúc đứt mạng có thể không chắc chắn | Dùng event ID, idempotency, outbox/inbox nếu cần |
-| Chỉ tăng consumer count khi ready tăng | Downstream có thể là nút thắt; quá nhiều consumer càng nghẽn | Đo thời gian xử lý, tối ưu downstream, chọn concurrency/prefetch |
-| Chỉ tách connection để khắc phục memory/disk alarm broker | Alarm là giới hạn tài nguyên dùng chung | Capacity planning, queue limits, quorum/cluster và backpressure |
-| Hai factory dùng sai vhost hoặc topology | Publisher và consumer có thể nhìn thấy những tài nguyên khác nhau | Kiểm tra URI/vhost, quyền configure/write/read, exchange/queue/binding |
-| Có DLX nhưng không có queue/binding nhận dead-letter | Message lỗi có thể không đến đích điều tra | Kiểm tra đầy đủ dead-letter exchange, route, DLQ và quy trình replay |
+| Opening two channels and claiming publisher/consumer connections are separated | Channels still share one TCP connection | Create two `Connection` instances or two actual connection factories |
+| Opening a new connection for every published message | Inflates handshakes, sockets, authentication, and node resources | Keep long-lived connections; cache/manage channels |
+| Sharing one channel across multiple threads | Race conditions, scrambled confirms/delivery tags, and protocol errors | Use channels per role/thread or let the framework manage channels |
+| Separating connections while sharing an unbounded executor | Publisher backlog still exhausts CPU/heap and starves consumers | Separate executors, bound queues, cap in-flight requests |
+| Acking a consumed message early upon seeing a publisher confirm | Confirm does not guarantee consumer business commit | Ack after the business transaction commits |
+| Treating TCP reconnect as automatic exactly-once retry | Publish/ack results during network drops can be uncertain | Use event IDs, idempotency, and outbox/inbox if needed |
+| Only raising consumer count when `ready` climbs | Downstream may be the bottleneck; more consumers worsen contention | Measure processing time, optimize downstream, tune concurrency/prefetch |
+| Only separating connections to resolve broker memory/disk alarms | Alarms are shared broker resource limits | Capacity planning, queue limits, quorum/cluster tuning, and backpressure |
+| Two factories pointing to wrong vhost or topology | Publisher and consumer may see different resources | Check URI/vhost, configure/write/read permissions, exchanges/queues/bindings |
+| Configuring a DLX with no bound DLQ | Failed messages may fail to reach an inspection queue | Verify full DLX, routing, DLQ, and replay workflows |
 
-## 11. Checklist triển khai thực tế
+## 11. Production Readiness Checklist
 
-Trước khi đưa ứng dụng vừa publish vừa consume vào môi trường production, hãy xác minh:
+Before shipping an application that both publishes and consumes to production, verify:
 
-- [ ] Có bằng chứng rõ ràng về việc **hai TCP connection độc lập** được dùng khi cần cô lập; chỉ thêm channel không được tính là tách connection.
-- [ ] Connection/channel được tái sử dụng, đóng đúng vòng đời service, có timeout/heartbeat/recovery phù hợp.
-- [ ] Publisher bật confirms và xử lý nacks, returns, timeout, reconnect; số publish đang chờ confirm được giới hạn.
-- [ ] Consumer dùng acknowledgement mode đúng, ack sau commit và xử lý redelivery idempotent.
-- [ ] Prefetch, listener concurrency, executor, DB pool và retry được giới hạn theo năng lực hệ thống.
-- [ ] Exchange/queue/binding được khai báo nhất quán; dead-letter và retry có cơ chế giám sát/điều tra.
-- [ ] Nếu dùng quorum queue/cluster, đã đánh giá quorum, replication, giới hạn tải và hành vi khi node/connection lỗi.
-- [ ] Credentials, vhost permissions, TLS và secrets đáp ứng yêu cầu bảo mật; publish và consume có thể dùng account quyền khác nhau nếu cần.
-- [ ] Management UI/metrics phân biệt được connection publisher và consumer, cùng các chỉ số confirm, ready, unacked và ack.
+- [ ] Clear evidence that **two independent TCP connections** are used when isolation is required; extra channels alone do not count as separated connections.
+- [ ] Connections/channels are reused, closed properly with service lifecycle, and configured with suitable timeouts/heartbeats/recovery.
+- [ ] Publishers enable confirms and handle nacks, returns, timeouts, and reconnects; pending unconfirmed publishes are bounded.
+- [ ] Consumers use the right acknowledgement mode, ack after commit, and handle redeliveries idempotently.
+- [ ] Prefetch, listener concurrency, executors, DB pools, and retries are bounded to system capacity.
+- [ ] Exchanges/queues/bindings are declared consistently; dead-lettering and retries have monitoring/investigation procedures.
+- [ ] If using quorum queues/clusters, quorum, replication, load limits, and node/connection failure behaviors have been evaluated.
+- [ ] Credentials, vhost permissions, TLS, and secrets meet security requirements; publishing and consuming can use separate least-privilege accounts if needed.
+- [ ] Management UI/metrics clearly distinguish publisher and consumer connections alongside confirm, ready, unacked, and ack metrics.
 
-**Ghi nhớ:** tách kết nối gửi và nhận là cách thiết lập **hai con đường AMQP/TCP riêng**, nhằm giảm tác động lẫn nhau khi publisher chịu backpressure hoặc connection bị chặn. Nó không tách tài nguyên broker, database hay tính đúng đắn nghiệp vụ. Khi kết hợp giới hạn tải, publisher confirms, manual ack/idempotency, retry và giám sát, kiến trúc này giúp một dịch vụ RabbitMQ vừa phát vừa xử lý thông điệp ổn định hơn dưới tải thực tế.
+**Key takeaway:** separating send and receive connections establishes **two distinct AMQP/TCP paths**, reducing mutual interference when publishers hit backpressure or connection blocking. It does not separate broker resources, databases, or business correctness. Combined with load limits, publisher confirms, manual ack/idempotency, retries, and monitoring, this architecture keeps a RabbitMQ service that both emits and processes messages stable under real load.

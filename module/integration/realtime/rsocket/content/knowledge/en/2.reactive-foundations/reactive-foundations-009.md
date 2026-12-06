@@ -1,23 +1,23 @@
-# Các toán tử Reactor cần dùng khi xây dựng ứng dụng RSocket
+# Essential Reactor Operators When Building RSocket Applications
 
-## Bối cảnh: Reactor là nền tảng xử lý dữ liệu bất đồng bộ
+## Context: Reactor as the Foundation for Asynchronous Data Processing
 
-RSocket cho phép client và server trao đổi request-response, fire-and-forget, request-stream và request-channel. Trong ứng dụng Java dùng Spring, dữ liệu của các tương tác này thường được biểu diễn bằng Reactor: **Mono** đại diện cho một kết quả có thể xuất hiện bất đồng bộ (0 hoặc 1 phần tử), còn **Flux** đại diện cho một chuỗi có thể phát ra 0 đến nhiều phần tử theo thời gian.
+RSocket enables clients and servers to exchange request-response, fire-and-forget, request-stream, and request-channel interactions. In Java applications using Spring, the data for these interactions is typically represented with Reactor: **Mono** represents a result that may arrive asynchronously (0 or 1 element), while **Flux** represents a sequence that may emit 0 to many elements over time.
 
-Reactor là một implementation của Reactive Streams. Một pipeline Reactor mô tả cách dữ liệu được tạo, biến đổi, kết hợp, xử lý lỗi và tiêu thụ. Pipeline thường chỉ bắt đầu phát dữ liệu khi có subscriber. Vì vậy, khi xây dựng ứng dụng RSocket, cần hiểu cả cách chọn toán tử lẫn thời điểm subscription, hủy subscription và yêu cầu dữ liệu.
+Reactor is an implementation of Reactive Streams. A Reactor pipeline describes how data is created, transformed, combined, error-handled, and consumed. A pipeline normally begins emitting data only when there is a subscriber. Therefore, when building RSocket applications, you need to understand both operator selection and when subscriptions, cancellations, and data requests occur.
 
-Bài học này tập trung vào các toán tử thường gặp khi triển khai RSocket client/server bằng Spring WebFlux và Spring Messaging. Mục tiêu là chọn đúng toán tử cho từng luồng dữ liệu, giữ được thứ tự khi cần, kiểm soát tải và xử lý lỗi đúng vòng đời.
+This lesson focuses on the operators commonly encountered when implementing RSocket clients/servers with Spring WebFlux and Spring Messaging. The goal is to choose the right operator for each data stream, preserve order when needed, control load, and handle errors within the proper lifecycle.
 
-## 1. Mono, Flux và vòng đời của một pipeline
+## 1. Mono, Flux, and the Lifecycle of a Pipeline
 
-### Mono và Flux
+### Mono and Flux
 
-| Kiểu | Số phần tử tối đa | Ví dụ |
+| Type | Maximum Elements | Example |
 |---|---:|---|
-| Mono<T> | 1 | Tra cứu trạng thái thiết bị, lấy cấu hình, gửi một lệnh |
-| Flux<T> | Không giới hạn cố định | Luồng telemetry, danh sách sự kiện, các lệnh gửi liên tục |
+| Mono<T> | 1 | Look up device status, fetch configuration, send one command |
+| Flux<T> | No fixed limit | Telemetry stream, event list, continuous command stream |
 
-Một Mono có thể hoàn tất mà không phát phần tử nào, chẳng hạn khi không tìm thấy dữ liệu và service trả về Mono.empty(). Một Flux cũng có thể rỗng. Cả hai đều có thể kết thúc bình thường hoặc kết thúc bằng lỗi.
+A Mono can complete without emitting any element, such as when data is not found and the service returns Mono.empty(). A Flux can also be empty. Both can terminate normally or terminate with an error.
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -27,21 +27,21 @@ Flux<Reading> readings =
     readingRepository.findRecentBySensorId("sensor-01");
 ~~~
 
-Kiểu trả về cho biết hình dạng dữ liệu mà caller có thể nhận, nhưng không tự đảm bảo thao tác bên trong là non-blocking. Nếu repository dùng JDBC blocking, bọc lời gọi đó trong Mono không biến JDBC thành non-blocking.
+The return type indicates the shape of data the caller may receive, but does not by itself guarantee the underlying operation is non-blocking. If a repository uses blocking JDBC, wrapping that call in a Mono does not make JDBC non-blocking.
 
-### Pipeline chỉ chạy khi có subscription
+### A Pipeline Runs Only Upon Subscription
 
-Các toán tử thường tạo thành một pipeline khai báo. Khi subscriber đăng ký, tín hiệu subscription đi ngược về upstream; sau đó các phần tử được phát xuôi về downstream.
+Operators typically form a declarative pipeline. When a subscriber subscribes, the subscription signal travels upstream; elements are then emitted downstream.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["map / filter"]
+    A["Data source"] --> B["map / filter"]
     B --> C["flatMap / concatMap"]
     C --> D["onErrorResume"]
-    D --> E["subscribe hoặc RSocket runtime"]
+    D --> E["subscribe or RSocket runtime"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<String> names = Flux.just("an", "binh", "chi")
@@ -49,34 +49,34 @@ Flux<String> names = Flux.just("an", "binh", "chi")
     .filter(name -> name.startsWith("A"));
 ~~~
 
-Đoạn mã trên mới mô tả pipeline. Việc khai báo biến names chưa khiến dữ liệu được tiêu thụ. Khi một thành phần của Spring RSocket runtime nhận Mono hoặc Flux làm kết quả của route, framework sẽ quản lý subscription phù hợp với tương tác. Trong mã ứng dụng thông thường, chỉ subscribe ở ranh giới thực sự sở hữu vòng đời tiêu thụ, chẳng hạn tầng giao diện hoặc một tác vụ độc lập đã được thiết kế rõ ràng.
+The snippet above only defines the pipeline. Declaring the `names` variable does not cause data to be consumed yet. When a Spring RSocket runtime component receives a Mono or Flux as the result of a route, the framework manages the subscription according to the interaction. In regular application code, subscribe only at the boundary that truly owns the consumption lifecycle, such as the UI layer or an explicitly designed standalone task.
 
-### Ba tín hiệu chính
+### Three Core Signals
 
-Reactive Streams có ba loại tín hiệu từ publisher đến subscriber:
+Reactive Streams defines three signal types from publisher to subscriber:
 
-- **onNext(value):** phát một phần tử.
-- **onComplete():** kết thúc bình thường.
-- **onError(error):** kết thúc do lỗi.
+- **onNext(value):** emits an element.
+- **onComplete():** terminates normally.
+- **onError(error):** terminates due to an error.
 
-Sau onComplete hoặc onError, stream đã kết thúc và không phát thêm phần tử. Subscription cũng có thể bị hủy từ phía subscriber. Hủy là tín hiệu điều khiển vòng đời, không phải một phần tử dữ liệu.
+After onComplete or onError, the stream has ended and emits no further elements. A subscription can also be canceled from the subscriber side. Cancellation is a lifecycle-control signal, not a data element.
 
-## 2. Tạo nguồn dữ liệu
+## 2. Creating Data Sources
 
-Các toán tử tạo nguồn giúp xây dựng Mono hoặc Flux từ giá trị có sẵn, collection, tác vụ trì hoãn hoặc một publisher khác.
+Creation operators build a Mono or Flux from existing values, collections, deferred tasks, or another publisher.
 
-| Toán tử | Mục đích | Ví dụ |
+| Operator | Purpose | Example |
 |---|---|---|
-| just | Phát giá trị đã có | Mono.just(status) |
-| empty | Hoàn tất không có phần tử | Mono.empty() |
-| error | Kết thúc bằng lỗi | Mono.error(exception) |
-| fromIterable | Phát các phần tử từ collection | Flux.fromIterable(items) |
-| defer | Tạo publisher mới khi có subscriber | Mono.defer(this::loadStatus) |
-| fromCallable | Chuyển một Callable thành Mono | Mono.fromCallable(this::readValue) |
+| just | Emit an already available value | Mono.just(status) |
+| empty | Complete with no elements | Mono.empty() |
+| error | Terminate with an error | Mono.error(exception) |
+| fromIterable | Emit elements from a collection | Flux.fromIterable(items) |
+| defer | Create a new publisher per subscriber | Mono.defer(this::loadStatus) |
+| fromCallable | Wrap a Callable as a Mono | Mono.fromCallable(this::readValue) |
 
-### just và defer khác nhau ở thời điểm lấy giá trị
+### just and defer Differ in When Values Are Evaluated
 
-Mono.just(value) giữ giá trị ngay khi biểu thức được thực thi. Nếu giá trị cần được tính mới cho mỗi subscriber, dùng defer để trì hoãn việc tạo publisher đến thời điểm subscription.
+Mono.just(value) captures the value immediately when the expression executes. If the value must be computed fresh for each subscriber, use defer to postpone publisher creation until subscription time.
 
 ~~~java
 Mono<Instant> fixedTime = Mono.just(Instant.now());
@@ -85,9 +85,9 @@ Mono<Instant> timePerSubscription =
     Mono.defer(() -> Mono.just(Instant.now()));
 ~~~
 
-fixedTime phát cùng một Instant cho mọi subscriber. timePerSubscription tạo Instant mới cho mỗi lần đăng ký. Sự khác biệt này quan trọng với route RSocket có thể được nhiều client gọi ở các thời điểm khác nhau.
+fixedTime emits the same Instant to every subscriber. timePerSubscription creates a new Instant for each subscription. This distinction matters for RSocket routes that may be called by many clients at different times.
 
-### fromCallable không tự biến lời gọi blocking thành non-blocking
+### fromCallable Does Not Automatically Make a Blocking Call Non-Blocking
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -95,17 +95,17 @@ Mono<DeviceStatus> status =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Ví dụ trên chuyển công việc blocking sang boundedElastic để tránh chạy nó trên event loop. Đây là giải pháp tương thích cho API blocking hiện có. Với ứng dụng cần thông lượng cao, nên ưu tiên driver và client có API non-blocking phù hợp.
+The example above offloads blocking work to boundedElastic to avoid running it on an event loop. This is a compatibility workaround for existing blocking APIs. For applications needing high throughput, prefer drivers and clients with proper non-blocking APIs.
 
-Không nên đưa thao tác blocking vào Mono.just(legacyCall()), vì legacyCall() sẽ chạy ngay trong lúc tạo biểu thức, trước khi subscriber đăng ký.
+Never place a blocking operation inside Mono.just(legacyCall()), because legacyCall() runs immediately while evaluating the expression, before any subscriber subscribes.
 
-## 3. Biến đổi dữ liệu: map, flatMap và concatMap
+## 3. Transforming Data: map, flatMap, and concatMap
 
-Đây là nhóm toán tử được sử dụng thường xuyên nhất khi một route RSocket cần gọi service hoặc chuyển đổi payload.
+This is the most frequently used operator group when an RSocket route needs to call services or transform payloads.
 
-### map: biến đổi một phần tử thành một giá trị khác
+### map: Transform One Element into Another Value
 
-Dùng map khi phép biến đổi là đồng bộ và trả về trực tiếp một giá trị.
+Use map when the transformation is synchronous and directly returns a value.
 
 ~~~java
 Mono<DeviceSummary> summary =
@@ -117,11 +117,11 @@ Mono<DeviceSummary> summary =
         ));
 ~~~
 
-Với Flux, map áp dụng phép biến đổi cho từng phần tử và giữ nguyên số lượng phần tử nếu không có lỗi.
+With Flux, map applies the transformation to each element and preserves the element count unless an error occurs.
 
-### flatMap: biến đổi thành publisher khác và hợp nhất kết quả
+### flatMap: Transform into Another Publisher and Merge Results
 
-Dùng flatMap khi mỗi phần tử cần gọi một thao tác trả về Mono hoặc Flux khác, ví dụ truy vấn thêm dữ liệu hoặc gọi dịch vụ từ xa.
+Use flatMap when each element needs to invoke an operation returning another Mono or Flux, such as querying extra data or calling a remote service.
 
 ~~~java
 Mono<DeviceView> view =
@@ -132,7 +132,7 @@ Mono<DeviceView> view =
         );
 ~~~
 
-Với Flux, flatMap có thể đăng ký nhiều publisher con đồng thời và hợp nhất kết quả khi chúng phát ra. Vì vậy, thứ tự phần tử đầu ra không nhất thiết trùng thứ tự đầu vào.
+With Flux, flatMap can subscribe to multiple inner publishers concurrently and merge results as they emit. Therefore, output element order does not necessarily match input order.
 
 ~~~java
 Flux<DeviceStatus> statuses =
@@ -140,43 +140,43 @@ Flux<DeviceStatus> statuses =
         .flatMap(statusService::findStatus);
 ~~~
 
-Nếu các lời gọi hoàn tất theo thứ tự khác nhau, kết quả có thể đến theo thứ tự hoàn tất. Có thể giới hạn số publisher con đồng thời:
+If the calls finish in different orders, results may arrive in completion order. You can limit the number of concurrent inner publishers:
 
 ~~~java
 Flux<DeviceStatus> statuses =
     sensorIds.flatMap(statusService::findStatus, 8);
 ~~~
 
-Tham số 8 giới hạn số publisher con đang được xử lý đồng thời. Giá trị phù hợp phụ thuộc vào độ trễ, giới hạn kết nối và khả năng của dịch vụ đích.
+The `8` parameter limits how many inner publishers are processed concurrently. An appropriate value depends on latency, connection limits, and the target service's capacity.
 
-### concatMap: giữ thứ tự và xử lý tuần tự
+### concatMap: Preserve Order and Process Sequentially
 
-Khi thứ tự command có ý nghĩa, dùng concatMap để chỉ xử lý publisher con kế tiếp sau khi publisher hiện tại hoàn tất.
+When command order is significant, use concatMap to process the next inner publisher only after the current one completes.
 
 ~~~java
 Flux<DeviceEvent> events =
     commands.concatMap(deviceService::handle);
 ~~~
 
-Ví dụ một thiết bị nhận các lệnh START, SET_SPEED và STOP. Nếu thứ tự là một phần của nghiệp vụ, việc xử lý đồng thời các lệnh có thể khiến trạng thái thiết bị không đúng mong đợi. concatMap giữ thứ tự xử lý theo thứ tự phần tử đầu vào.
+For example, a device receives START, SET_SPEED, and STOP commands. If ordering is part of business semantics, processing commands concurrently could leave device state inconsistent with expectations. concatMap preserves processing order according to input element order.
 
-Đổi lại, concatMap có thể giảm throughput nếu mỗi thao tác chậm. Chỉ dùng nó khi thứ tự là yêu cầu thực sự.
+On the flip side, concatMap can reduce throughput if each operation is slow. Use it only when ordering is genuinely required.
 
-### flatMapSequential: chạy đồng thời nhưng giữ thứ tự phát kết quả
+### flatMapSequential: Run Concurrently While Preserving Emission Order
 
-flatMapSequential cho phép các publisher con chạy đồng thời, nhưng phát kết quả theo thứ tự publisher đầu vào. Các kết quả hoàn tất sớm có thể phải chờ trong bộ đệm để giữ thứ tự.
+flatMapSequential lets inner publishers run concurrently, yet emits results in the order of the input publishers. Results finishing early may wait in a buffer to maintain order.
 
-| Toán tử | Xử lý publisher con | Thứ tự đầu ra |
+| Operator | Inner Publisher Execution | Output Order |
 |---|---|---|
-| flatMap | Có thể đồng thời | Theo thời điểm phát kết quả |
-| concatMap | Tuần tự | Theo thứ tự đầu vào |
-| flatMapSequential | Có thể đồng thời | Theo thứ tự publisher đầu vào |
+| flatMap | Can be concurrent | By result emission time |
+| concatMap | Sequential | By input order |
+| flatMapSequential | Can be concurrent | By input publisher order |
 
-Chọn toán tử dựa trên yêu cầu nghiệp vụ. Không dùng flatMap chỉ vì nó phổ biến nếu thứ tự command phải được bảo toàn.
+Choose the operator based on business requirements. Do not use flatMap merely because it is common if command order must be preserved.
 
-## 4. Lọc và giới hạn phần tử
+## 4. Filtering and Limiting Elements
 
-Các toán tử lọc giúp loại dữ liệu không cần thiết trước khi gửi qua RSocket hoặc trước khi xử lý nghiệp vụ.
+Filtering operators help remove unneeded data before sending it over RSocket or before business processing.
 
 ~~~java
 Flux<DeviceStatus> usefulStatuses =
@@ -186,24 +186,24 @@ Flux<DeviceStatus> usefulStatuses =
         .take(100);
 ~~~
 
-Một số toán tử thường dùng:
+Commonly used operators:
 
-- **filter(predicate):** chỉ giữ phần tử thỏa điều kiện.
-- **distinct():** loại phần tử trùng nhau theo equals; có thể dùng distinct(keySelector) để so sánh theo khóa.
-- **take(n):** chỉ nhận tối đa n phần tử rồi hoàn tất.
-- **skip(n):** bỏ qua n phần tử đầu.
-- **takeUntil(predicate):** nhận đến khi điều kiện dừng được thỏa.
-- **next():** lấy phần tử đầu tiên và trả về Mono.
+- **filter(predicate):** keeps only elements matching the condition.
+- **distinct():** removes duplicate elements using equals; `distinct(keySelector)` can compare by key.
+- **take(n):** takes at most n elements and then completes.
+- **skip(n):** skips the first n elements.
+- **takeUntil(predicate):** takes elements until the stop condition is satisfied.
+- **next():** takes the first element and returns a Mono.
 
-Với luồng vô hạn, take hoặc takeUntil có thể tạo một điều kiện kết thúc hữu hạn. Tuy nhiên, nếu client cần theo dõi lâu dài, không nên tự giới hạn số phần tử khi chưa có yêu cầu nghiệp vụ.
+With unbounded streams, take or takeUntil can impose a finite termination condition. However, if a client needs long-running monitoring, do not arbitrarily cap element counts without a business requirement.
 
-## 5. Kết hợp nhiều nguồn dữ liệu
+## 5. Combining Multiple Data Sources
 
-Một route có thể cần dữ liệu từ nhiều service hoặc kết hợp các luồng sự kiện.
+A route may need data from multiple services or combine event streams.
 
-### zip: đợi một phần tử từ mỗi nguồn
+### zip: Wait for One Element from Each Source
 
-zip kết hợp các phần tử theo vị trí: phần tử thứ nhất của mỗi nguồn tạo thành một tuple, phần tử thứ hai tạo thành tuple tiếp theo.
+zip combines elements positionally: the first element from each source forms a tuple, the second elements form the next tuple, and so on.
 
 ~~~java
 Mono<DeviceDashboard> dashboard =
@@ -218,9 +218,9 @@ Mono<DeviceDashboard> dashboard =
     ));
 ~~~
 
-Với Mono, zip hữu ích khi cần tất cả kết quả đơn lẻ trước khi tạo response. Nếu một nguồn hoàn tất rỗng, zip có thể hoàn tất mà không tạo tuple. Nếu nghiệp vụ cho phép thiếu dữ liệu, hãy quy định giá trị mặc định bằng defaultIfEmpty hoặc switchIfEmpty trước khi zip.
+With Mono, zip is useful when all individual results are needed before building a response. If one source completes empty, zip can complete without producing a tuple. If business rules allow missing data, specify defaults via defaultIfEmpty or switchIfEmpty before zipping.
 
-### merge: hợp nhất các luồng khi dữ liệu đến
+### merge: Combine Streams as Data Arrives
 
 ~~~java
 Flux<DeviceEvent> allEvents =
@@ -231,9 +231,9 @@ Flux<DeviceEvent> allEvents =
     );
 ~~~
 
-merge phát dữ liệu theo thời điểm các nguồn phát ra. Không có cam kết giữ thứ tự tổng thể giữa các nguồn.
+merge emits data in the order the sources emit. There is no guarantee of overall ordering across sources.
 
-### concat: nối các luồng theo thứ tự
+### concat: Concatenate Streams Sequentially
 
 ~~~java
 Flux<LogEntry> history =
@@ -243,21 +243,21 @@ Flux<LogEntry> history =
     );
 ~~~
 
-concat đợi nguồn trước hoàn tất rồi mới đăng ký nguồn kế tiếp. Với nguồn live không bao giờ hoàn tất, nguồn phía sau sẽ không được đăng ký. Hãy kiểm tra vòng đời của từng nguồn trước khi nối.
+concat waits for the preceding source to complete before subscribing to the next source. With a live source that never completes, subsequent sources will never be subscribed to. Check each source's lifecycle before concatenating.
 
-### combineLatest: phát kết quả khi bất kỳ nguồn nào cập nhật
+### combineLatest: Emit Whenever Any Source Updates
 
-combineLatest giữ giá trị gần nhất của mỗi nguồn và tạo kết quả mới khi một nguồn phát giá trị, sau khi tất cả nguồn đã có ít nhất một giá trị. Toán tử này phù hợp để cập nhật dashboard từ nhiều trạng thái độc lập.
+combineLatest retains the latest value from each source and produces a new result whenever any source emits a value, once all sources have emitted at least one value. This operator fits updating dashboards from multiple independent states.
 
-Khi chọn toán tử kết hợp, hãy xác định rõ liệu cần ghép theo vị trí, hợp nhất theo thời gian, nối tuần tự hay luôn dùng giá trị mới nhất. Mỗi cách có ngữ nghĩa khác nhau.
+When choosing a combining operator, clarify whether you need positional pairing, time-based merging, sequential concatenation, or always the latest values. Each option has distinct semantics.
 
-## 6. Xử lý trường hợp rỗng và lỗi
+## 6. Handling Empty Cases and Errors
 
-Trong một stream, không tìm thấy dữ liệu và xảy ra lỗi là hai tình huống khác nhau. Mono.empty() biểu thị không có phần tử; onError biểu thị thao tác thất bại.
+In a stream, finding no data and encountering an error are two different situations. Mono.empty() indicates no element; onError indicates a failed operation.
 
-### switchIfEmpty và defaultIfEmpty
+### switchIfEmpty and defaultIfEmpty
 
-Dùng defaultIfEmpty khi cần thay thế bằng một giá trị mặc định:
+Use defaultIfEmpty when replacing with a default value:
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -265,7 +265,7 @@ Mono<DeviceStatus> status =
         .defaultIfEmpty(DeviceStatus.offline(sensorId));
 ~~~
 
-Dùng switchIfEmpty khi cần chạy một publisher thay thế:
+Use switchIfEmpty when running a fallback publisher:
 
 ~~~java
 Mono<DeviceProfile> profile =
@@ -273,9 +273,9 @@ Mono<DeviceProfile> profile =
         .switchIfEmpty(profileService.createDefaultProfile(sensorId));
 ~~~
 
-Nếu publisher thay thế cần được tạo trễ, có thể đặt nó trong Mono.defer để tránh thực hiện công việc sớm.
+If the fallback publisher should be created lazily, wrap it in Mono.defer to avoid executing work eagerly.
 
-### onErrorReturn, onErrorResume và onErrorMap
+### onErrorReturn, onErrorResume, and onErrorMap
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -283,7 +283,7 @@ Mono<DeviceStatus> status =
         .onErrorReturn(DeviceStatus.unknown(sensorId));
 ~~~
 
-onErrorReturn thay lỗi bằng một giá trị dự phòng. Cách này chỉ phù hợp nếu giá trị dự phòng có ý nghĩa nghiệp vụ và không che giấu lỗi cần được quan sát.
+onErrorReturn replaces an error with a fallback value. This is appropriate only if the fallback value has business meaning and does not hide errors that should be observed.
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -292,7 +292,7 @@ Mono<DeviceStatus> status =
             error -> cacheService.findLastKnownStatus(sensorId));
 ~~~
 
-onErrorResume chuyển sang một publisher khác. Có thể phân nhánh theo loại lỗi để chỉ fallback cho lỗi tạm thời hoặc lỗi đã được xác định.
+onErrorResume switches to another publisher. You can branch by error type to fall back only for transient or well-defined errors.
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -301,9 +301,9 @@ Mono<DeviceStatus> status =
             new DeviceLookupException(sensorId, error));
 ~~~
 
-onErrorMap chuyển lỗi hiện tại thành lỗi miền nghiệp vụ khác, giữ nguyên nguyên nhân để phục vụ chẩn đoán.
+onErrorMap translates the current error into another domain error, preserving the original cause for diagnostics.
 
-### doOnError không xử lý thay thế lỗi
+### doOnError Does Not Handle or Replace Errors
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -312,11 +312,11 @@ Mono<DeviceStatus> status =
             metrics.incrementLookupFailure(sensorId));
 ~~~
 
-doOnError phù hợp cho logging, metrics hoặc quan sát. Lỗi vẫn tiếp tục truyền downstream. Nếu cần fallback, dùng onErrorResume hoặc toán tử xử lý lỗi phù hợp.
+doOnError fits logging, metrics, or observation. The error still propagates downstream. If fallback recovery is needed, use onErrorResume or an appropriate error-handling operator.
 
-### retry và retryWhen
+### retry and retryWhen
 
-Retry đăng ký lại upstream khi gặp lỗi. Điều này có thể hữu ích với lỗi mạng tạm thời, nhưng cũng có thể lặp lại tác dụng phụ.
+Retry resubscribes upstream on error. This can help with transient network errors, but can also repeat side effects.
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -326,13 +326,13 @@ Mono<DeviceStatus> status =
             .filter(this::isTransientFailure));
 ~~~
 
-Ví dụ trên thử lại tối đa 3 lần với khoảng chờ tăng dần, chỉ khi lỗi được xem là tạm thời. Cần đặt timeout tổng thể và giới hạn retry để tránh giữ request quá lâu.
+The example retries up to 3 times with increasing backoff, only when the error is considered transient. Set an overall timeout and retry limit to avoid holding requests for too long.
 
-Không retry mù quáng thao tác ghi hoặc lệnh điều khiển. Nếu server đã thực hiện lệnh nhưng phản hồi bị mất, lần retry có thể thực hiện lệnh lần thứ hai. Với thao tác có tác dụng phụ, hãy thiết kế idempotency key hoặc cơ chế khử trùng lặp.
+Never blindly retry write operations or control commands. If the server already executed the command and the response was lost, a retry could execute the command a second time. For operations with side effects, design idempotency keys or deduplication mechanisms.
 
-## 7. Timeout, fallback và vòng đời subscription
+## 7. Timeouts, Fallbacks, and Subscription Lifecycle
 
-Một tương tác realtime có thể tồn tại lâu, nhưng một request-response thường cần giới hạn thời gian chờ.
+A realtime interaction can be long-lived, yet a request-response interaction usually needs a wait-time limit.
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -342,15 +342,15 @@ Mono<DeviceStatus> status =
             error -> cacheService.findLastKnownStatus(sensorId));
 ~~~
 
-timeout phát lỗi nếu nguồn không phát dữ liệu trong khoảng thời gian quy định. Với Mono, thời gian này thường áp dụng cho việc chờ kết quả. Với Flux, timeout có thể áp dụng giữa các phần tử; hãy hiểu rõ overload được chọn và đặt timeout theo yêu cầu của luồng.
+timeout emits an error if the source emits no data within the specified duration. For Mono, this duration normally applies to waiting for the result. For Flux, timeout can apply between elements; understand the chosen overload and set timeouts according to the stream's requirements.
 
-Các toán tử quan sát vòng đời thường gặp:
+Common lifecycle observation operators:
 
-- **doOnSubscribe:** quan sát lúc subscriber đăng ký.
-- **doOnNext:** quan sát từng phần tử.
-- **doOnComplete:** quan sát khi hoàn tất bình thường.
-- **doOnError:** quan sát lỗi.
-- **doFinally:** chạy khi kết thúc bằng complete, error hoặc cancel.
+- **doOnSubscribe:** observes when a subscriber subscribes.
+- **doOnNext:** observes each element.
+- **doOnComplete:** observes normal completion.
+- **doOnError:** observes errors.
+- **doFinally:** runs when terminating via complete, error, or cancel.
 
 ~~~java
 Flux<Reading> readings =
@@ -361,17 +361,17 @@ Flux<Reading> readings =
         .doFinally(signal -> metrics.streamEnded(sensorId, signal));
 ~~~
 
-doFinally hữu ích để ghi nhận cả trường hợp client hủy stream. Không dùng doOnNext để thay đổi dữ liệu hoặc thực hiện một tác vụ blocking kéo dài; hãy dùng toán tử biến đổi hoặc thiết kế tác vụ riêng phù hợp.
+doFinally is useful for recording cases where the client cancels the stream as well. Do not use doOnNext to mutate data or perform long blocking tasks; use transformation operators or design dedicated tasks appropriately.
 
-## 8. Điều tiết luồng: backpressure, buffer, window và sample
+## 8. Flow Control: Backpressure, Buffer, Window, and Sample
 
-RSocket hỗ trợ flow control ở mức giao thức cho các interaction model streaming. Trong Reactor, subscriber thể hiện nhu cầu bằng request(n), còn các toán tử có thể điều chỉnh cách upstream được yêu cầu và cách dữ liệu được giữ khi downstream chậm.
+RSocket supports protocol-level flow control for streaming interaction models. In Reactor, subscribers express demand via request(n), while operators can adjust how upstream is requested and how data is held when downstream is slow.
 
-Hai lớp này có liên quan nhưng không nên xem là một khái niệm duy nhất. Flow control của RSocket điều tiết việc gửi payload qua giao thức; toán tử Reactor xử lý nhu cầu và hàng đợi trong pipeline ứng dụng. Một toán tử buffer không giới hạn có thể làm tăng bộ nhớ dù kết nối có flow control.
+These two layers are related but should not be treated as a single concept. RSocket flow control regulates payload transmission over the protocol; Reactor operators handle demand and queues inside the application pipeline. An unbounded buffer operator can grow memory even when the connection has flow control.
 
 ### limitRate
 
-limitRate chia yêu cầu downstream thành các đợt nhỏ hơn khi yêu cầu upstream. Toán tử này có thể giúp điều tiết mức yêu cầu trong một pipeline.
+limitRate splits downstream requests into smaller batches when requesting from upstream. This operator helps regulate request sizing inside a pipeline.
 
 ~~~java
 Flux<Reading> readings =
@@ -379,11 +379,11 @@ Flux<Reading> readings =
         .limitRate(64);
 ~~~
 
-limitRate không phải giới hạn tốc độ theo số phần tử mỗi giây và cũng không thay thế việc giới hạn tài nguyên ở producer.
+limitRate is not a per-second element rate limiter and does not replace resource limits at the producer.
 
-### onBackpressureBuffer, onBackpressureDrop và onBackpressureLatest
+### onBackpressureBuffer, onBackpressureDrop, and onBackpressureLatest
 
-Các toán tử này hữu ích khi upstream không thể hoặc không tuân theo nhịp yêu cầu của downstream, chẳng hạn khi kết nối với nguồn phát nóng hoặc API callback. Chúng thường yêu cầu upstream phát không giới hạn rồi tự quản lý buffer hoặc phần tử bị bỏ ở ranh giới toán tử. Vì vậy, hãy đặt chúng đúng tại nguồn không thể tuân theo backpressure và chọn chính sách overflow có chủ đích; không thêm chúng vào mọi pipeline.
+These operators are useful when upstream cannot or does not follow downstream's demand pace, such as when connecting to a hot source or callback API. They often request unbounded emission from upstream and then manage buffers or dropped elements at the operator boundary. Therefore, place them specifically at sources that cannot honor backpressure and choose overflow policies intentionally; do not add them to every pipeline.
 
 ~~~java
 Flux<Reading> buffered =
@@ -394,14 +394,14 @@ Flux<Reading> buffered =
         );
 ~~~
 
-Buffer có giới hạn 500 phần tử. Khi đầy, ứng dụng phải xử lý overflow theo chính sách đã chọn; overload và hành vi cụ thể cần được kiểm tra theo phiên bản Reactor.
+The buffer has a 500-element limit. When full, the application must handle overflow according to the chosen policy; exact overloads and behavior should be checked against your Reactor version.
 
 ~~~java
 Flux<Reading> latest =
     hotSensorSource().onBackpressureLatest();
 ~~~
 
-onBackpressureLatest giữ giá trị mới nhất khi downstream chậm. Đây có thể là lựa chọn hợp lý cho dashboard chỉ cần trạng thái hiện tại.
+onBackpressureLatest keeps the latest value when downstream is slow. This can be a reasonable choice for dashboards needing only current status.
 
 ~~~java
 Flux<Reading> lossy =
@@ -410,16 +410,16 @@ Flux<Reading> lossy =
     );
 ~~~
 
-onBackpressureDrop bỏ các phần tử không thể chuyển tiếp ngay. Chỉ dùng khi nghiệp vụ cho phép mất dữ liệu và cần theo dõi số phần tử bị bỏ.
+onBackpressureDrop discards elements that cannot be forwarded immediately. Use only when business rules tolerate data loss, and track the count of dropped elements.
 
-### buffer, window và sample
+### buffer, window, and sample
 
-- **buffer(n):** gom n phần tử thành một collection rồi phát collection đó.
-- **window(n):** chia luồng thành các Flux con, mỗi Flux con chứa một nhóm phần tử.
-- **sample(duration):** định kỳ phát phần tử gần nhất trong khoảng thời gian.
-- **debounce(duration):** chỉ phát phần tử sau khi không có phần tử mới trong khoảng thời gian quy định.
+- **buffer(n):** groups n elements into a collection and emits that collection.
+- **window(n):** splits the stream into inner Fluxes, each containing a group of elements.
+- **sample(duration):** periodically emits the most recent element within each time window.
+- **debounce(duration):** emits an element only after no new elements arrive for a specified duration.
 
-Ví dụ gộp telemetry theo lô:
+Example batching telemetry:
 
 ~~~java
 Flux<List<Reading>> batches =
@@ -427,9 +427,9 @@ Flux<List<Reading>> batches =
         .bufferTimeout(100, Duration.ofSeconds(1));
 ~~~
 
-Mỗi batch được phát khi đạt 100 phần tử hoặc khi hết một giây, tùy điều kiện nào đến trước. Cách này có thể giảm chi phí ghi hoặc gửi theo lô, nhưng làm tăng độ trễ của từng phần tử.
+Each batch is emitted upon reaching 100 elements or after one second, whichever comes first. This can reduce write or transmission overhead in batches, while increasing per-element latency.
 
-Ví dụ dashboard chỉ cần cập nhật giá trị gần nhất mỗi 250 ms:
+Example of a dashboard needing only the latest update every 250 ms:
 
 ~~~java
 Flux<Reading> displayUpdates =
@@ -437,15 +437,15 @@ Flux<Reading> displayUpdates =
         .sample(Duration.ofMillis(250));
 ~~~
 
-Không dùng sample hoặc drop cho dữ liệu cần kiểm toán đầy đủ như giao dịch, lệnh thanh toán hoặc nhật ký bảo mật. Chính sách điều tiết phải phù hợp với giá trị nghiệp vụ của từng sự kiện.
+Do not use sample or drop for data requiring complete auditing, such as transactions, payment commands, or security logs. Flow-control policies must match the business value of each event.
 
-## 9. Scheduler và thao tác blocking
+## 9. Schedulers and Blocking Operations
 
-Reactor thường chạy trên các thread được quản lý bởi runtime. Trong ứng dụng Spring WebFlux và RSocket, không nên giả định mỗi request có một thread riêng. Các event loop cần được giữ thông thoáng để xử lý nhiều kết nối.
+Reactor normally runs on runtime-managed threads. In Spring WebFlux and RSocket applications, do not assume every request has a dedicated thread. Event loops must remain free to handle many connections.
 
-### subscribeOn và publishOn
+### subscribeOn and publishOn
 
-subscribeOn ảnh hưởng scheduler dùng để thực hiện subscription và công việc upstream. publishOn chuyển các tín hiệu downstream tiếp theo sang scheduler được chỉ định.
+subscribeOn affects the scheduler used to perform subscription and upstream work. publishOn shifts subsequent downstream signals to the specified scheduler.
 
 ~~~java
 Mono<DeviceStatus> status =
@@ -456,55 +456,55 @@ Mono<DeviceStatus> status =
         .map(this::calculateDisplayScore);
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Lời gọi repository blocking được chạy trên boundedElastic.
-- Các bước sau publishOn được xử lý trên scheduler parallel.
-- Việc chuyển scheduler có chi phí chuyển tiếp và không nên thêm tùy tiện.
+- The blocking repository call runs on boundedElastic.
+- Steps after publishOn are handled on the parallel scheduler.
+- Switching schedulers adds handoff overhead and should not be added arbitrarily.
 
-Không dùng Schedulers.parallel() để chạy JDBC blocking hoặc thao tác chờ I/O dài. Với API blocking, boundedElastic thường phù hợp hơn; giải pháp tốt hơn về lâu dài là dùng client non-blocking.
+Do not use Schedulers.parallel() to run blocking JDBC or long I/O waits. For blocking APIs, boundedElastic is generally more suitable; the better long-term solution is using non-blocking clients.
 
-### Tránh block trong pipeline
+### Avoid Blocking Inside Pipelines
 
 ~~~java
-// Không nên trong controller hoặc pipeline reactive:
+// Avoid in controllers or reactive pipelines:
 DeviceStatus status = statusService.findStatus(sensorId).block();
 ~~~
 
-block() biến luồng xử lý bất đồng bộ thành chờ đồng bộ. Nếu chạy trên event loop, nó có thể làm nghẽn nhiều request hoặc gây lỗi tùy ngữ cảnh. Hãy trả Mono hoặc Flux từ controller/service và nối các thao tác bằng toán tử reactive.
+block() turns asynchronous processing into synchronous waiting. If executed on an event loop, it can stall multiple requests or fail with an error depending on context. Return Mono or Flux from controllers/services and compose operations using reactive operators.
 
-Cũng không nên gọi subscribe() tùy tiện bên trong một service để “chạy nền”. Làm vậy tạo một subscription tách khỏi vòng đời request, khiến caller khó kiểm soát lỗi, hủy, timeout và tài nguyên. Hãy trả publisher cho tầng sở hữu vòng đời tiêu thụ.
+Likewise, avoid calling subscribe() arbitrarily inside a service to "run in the background". Doing so detaches a subscription from the request lifecycle, making errors, cancellation, timeouts, and resources hard for the caller to control. Return the publisher to the layer that owns the consumption lifecycle.
 
-## 10. Hot publisher, cold publisher và chia sẻ luồng
+## 10. Hot Publishers, Cold Publishers, and Stream Sharing
 
-Cold publisher thường tạo dữ liệu riêng cho từng subscriber. Ví dụ, một Mono gọi service có thể thực hiện lại lời gọi cho mỗi subscription. Hot publisher phát dữ liệu độc lập với một subscriber cụ thể; subscriber tham gia muộn có thể bỏ lỡ các phần tử trước đó.
+A cold publisher typically creates dedicated data per subscriber. For example, a Mono calling a service may re-execute the call for each subscription. A hot publisher emits data independently of a specific subscriber; a subscriber joining late may miss earlier elements.
 
 ~~~java
 Flux<Reading> cold =
     Flux.defer(() -> sensorService.readings(sensorId));
 ~~~
 
-Mỗi subscriber tạo một luồng đọc mới. Điều này phù hợp khi mỗi client RSocket cần một subscription độc lập hoặc có bộ lọc riêng.
+Each subscriber creates a new read stream. This fits when each RSocket client needs an independent subscription or its own filter.
 
 ~~~java
 Flux<Reading> shared =
     sensorService.readings(sensorId).share();
 ~~~
 
-share() cho phép nhiều subscriber cùng chia sẻ một nguồn trong thời gian có subscriber. Hành vi kết nối lại và vòng đời chia sẻ phụ thuộc trạng thái subscriber; không nên xem share như một kho lưu trữ hoặc cơ chế phát lại bền vững.
+share() lets multiple subscribers share a single source while subscribers remain active. Reconnection behavior and sharing lifecycle depend on subscriber state; do not treat share as a persistent store or durable replay mechanism.
 
-Một số toán tử liên quan:
+Related operators:
 
-- **share():** chia sẻ subscription giữa nhiều subscriber đang tham gia.
-- **publish().refCount(n):** chỉ kết nối nguồn khi có đủ số subscriber theo cấu hình.
-- **cache():** lưu và phát lại tín hiệu đã nhận cho subscriber sau; cần chú ý thời hạn và bộ nhớ.
-- **replay():** chia sẻ nguồn kèm khả năng phát lại một số phần tử đã lưu tùy cấu hình.
+- **share():** shares a subscription among active participating subscribers.
+- **publish().refCount(n):** connects to the source only once the configured number of subscribers is reached.
+- **cache():** stores and replays received signals for later subscribers; watch expiration and memory usage.
+- **replay():** shares a source with configurable replay of a number of stored elements.
 
-Với server RSocket phát telemetry cho nhiều client, cần quyết định mỗi client có được luồng riêng hay nhiều client cùng nghe một nguồn. Nếu chia sẻ nguồn, hãy xác định quyền truy cập, bộ lọc theo tenant/thiết bị, vòng đời khi subscriber cuối cùng rời đi và chính sách replay. Không dùng cache không giới hạn cho luồng vô hạn.
+With an RSocket server emitting telemetry to multiple clients, decide whether each client gets its own stream or multiple clients listen to one shared source. If sharing a source, define access permissions, tenant/device filtering, lifecycle when the last subscriber leaves, and replay policy. Do not use unbounded cache on an infinite stream.
 
-## 11. Reactor Context và metadata RSocket
+## 11. Reactor Context and RSocket Metadata
 
-Reactor Context là vùng dữ liệu gắn với subscriber, thường dùng để truyền thông tin xuyên qua pipeline như correlation ID, tenant hoặc thông tin phục vụ tracing. Nó khác với metadata của RSocket: metadata là dữ liệu được truyền qua giao thức giữa các peer, còn Reactor Context là ngữ cảnh trong quá trình thực thi reactive ở một phía.
+Reactor Context is a data carrier attached to the subscriber, commonly used to propagate information across a pipeline such as correlation IDs, tenant info, or tracing context. It differs from RSocket metadata: metadata is data transmitted over the protocol between peers, whereas Reactor Context is context within reactive execution on one side.
 
 ~~~java
 String requestId = UUID.randomUUID().toString();
@@ -522,13 +522,13 @@ Mono<DeviceStatus> status =
     .contextWrite(context -> context.put("requestId", requestId));
 ~~~
 
-Ví dụ tạo requestId để minh họa cách ghi và đọc Reactor Context. Trong ứng dụng thực tế, giá trị này thường được lấy từ metadata RSocket sau khi kiểm tra và xác thực, rồi đưa vào Reactor Context để tracing xuyên suốt pipeline.
+The example generates a requestId to illustrate writing and reading Reactor Context. In real applications, this value is often extracted from RSocket metadata after validation and authentication, then placed into Reactor Context for end-to-end pipeline tracing.
 
-Không đưa secret hoặc dữ liệu nhạy cảm vào log. Metadata do client gửi phải được xem là đầu vào không tin cậy; server cần xác thực và phân quyền độc lập với việc một giá trị tenant hoặc user ID xuất hiện trong metadata.
+Never log secrets or sensitive data. Client-sent metadata must be treated as untrusted input; the server must authenticate and authorize independently of any tenant or user ID appearing in metadata.
 
-## 12. Áp dụng toán tử vào bốn interaction model RSocket
+## 12. Applying Operators to the Four RSocket Interaction Models
 
-Spring RSocket có thể ánh xạ route bằng @MessageMapping. Kiểu tham số và kiểu trả về reactive giúp thể hiện hình dạng tương tác.
+Spring RSocket can map routes using @MessageMapping. Reactive parameter and return types express the interaction shape.
 
 ~~~java
 @Controller
@@ -544,7 +544,7 @@ class SensorController {
         this.deviceService = deviceService;
     }
 
-    // Request-response: một query, một trạng thái.
+    // Request-response: one query, one status.
     @MessageMapping("sensor.status")
     Mono<DeviceStatus> status(SensorQuery query) {
         return sensorService.findStatus(query.sensorId())
@@ -554,16 +554,16 @@ class SensorController {
             .timeout(Duration.ofSeconds(2));
     }
 
-    // Request-stream: một query, nhiều reading.
+    // Request-stream: one query, many readings.
     @MessageMapping("sensor.readings")
     Flux<Reading> readings(SensorQuery query) {
         return sensorService.readings(query.sensorId())
             .filter(Reading::isValid)
-            // Chỉ dùng nếu dashboard có thể bỏ qua giá trị trung gian.
+            // Use only if the dashboard can skip intermediate values.
             .onBackpressureLatest();
     }
 
-    // Request-channel: nhận nhiều command và phát nhiều event.
+    // Request-channel: receive many commands and emit many events.
     @MessageMapping("sensor.control")
     Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
         return commands
@@ -575,7 +575,7 @@ class SensorController {
                 ));
     }
 
-    // Fire-and-forget: gửi sự kiện không cần response nghiệp vụ.
+    // Fire-and-forget: send an event without needing a business response.
     @MessageMapping("sensor.telemetry")
     Mono<Void> telemetry(Reading reading) {
         return sensorService.record(reading);
@@ -583,18 +583,18 @@ class SensorController {
 }
 ~~~
 
-Các điểm cần chú ý:
+Points to note:
 
-- Request-response thường trả Mono<T>; lỗi và trường hợp không tìm thấy dữ liệu cần có ngữ nghĩa rõ ràng.
-- Request-stream thường trả Flux<T>; cần tính đến cancellation, backpressure và lỗi giữa luồng.
-- Request-channel nhận một Flux<T> và có thể trả một Flux<R>; concatMap phù hợp khi thứ tự command phải được giữ.
-- Fire-and-forget không trả kết quả nghiệp vụ cho caller. Mono<Void> biểu diễn việc hoàn tất xử lý phía server trong pipeline, nhưng client không nhận một response nghiệp vụ để xác nhận kết quả.
+- Request-response normally returns Mono<T>; errors and not-found cases need explicit semantics.
+- Request-stream normally returns Flux<T>; account for cancellation, backpressure, and mid-stream errors.
+- Request-channel accepts a Flux<T> and can return a Flux<R>; concatMap fits when command order must be preserved.
+- Fire-and-forget returns no business result to the caller. Mono<Void> represents completion of server-side pipeline processing, but the client does not receive a business response confirming the outcome.
 
-Đoạn code là ví dụ minh họa. Các DTO, service, exception và cấu hình RSocket cần được định nghĩa trong ứng dụng. Với fire-and-forget, hãy quyết định cách quan sát lỗi phía server vì client không có response nghiệp vụ để nhận lỗi xử lý.
+The code snippet is an illustrative example. DTOs, services, exceptions, and RSocket configuration must be defined in the application. With fire-and-forget, decide how server-side errors are observed because the client has no business response to receive processing failures.
 
-## 13. Kiểm thử pipeline bằng StepVerifier
+## 13. Testing Pipelines with StepVerifier
 
-StepVerifier thuộc Reactor Test, giúp kiểm tra các tín hiệu mà publisher phát ra mà không cần tự subscribe và ghi nhận thủ công.
+StepVerifier belongs to Reactor Test and helps verify signals emitted by a publisher without manually subscribing and recording them.
 
 ~~~java
 @Test
@@ -612,7 +612,7 @@ void filtersInvalidReadings() {
 }
 ~~~
 
-Có thể kiểm tra lỗi và fallback:
+You can test errors and fallbacks:
 
 ~~~java
 @Test
@@ -626,25 +626,25 @@ void usesFallbackWhenLookupIsEmpty() {
 }
 ~~~
 
-Với publisher có delay hoặc timeout, StepVerifier.withVirtualTime có thể giúp kiểm tra thời gian mà không phải chờ thật. Với RSocket end-to-end, ngoài unit test toán tử, nên có integration test cho kết nối, route, metadata, cancellation và xử lý lỗi khi peer ngắt kết nối.
+For publishers with delays or timeouts, StepVerifier.withVirtualTime helps test time-based behavior without real waiting. For end-to-end RSocket, beyond operator unit tests, include integration tests covering connections, routes, metadata, cancellation, and error handling when a peer disconnects.
 
-## 14. Lỗi thường gặp khi sử dụng Reactor trong ứng dụng RSocket
+## 14. Common Pitfalls When Using Reactor in RSocket Applications
 
-| Cách làm dễ gây lỗi | Hệ quả | Cách xử lý |
+| Error-Prone Practice | Consequence | Fix |
 |---|---|---|
-| Dùng map khi hàm trả về Mono/Flux | Tạo Mono<Mono<T>> hoặc Flux<Mono<T>> | Dùng flatMap hoặc concatMap |
-| Dùng flatMap cho command cần đúng thứ tự | Kết quả có thể đến không theo thứ tự đầu vào | Dùng concatMap hoặc flatMapSequential khi phù hợp |
-| Gọi block() trên event loop | Chặn xử lý các kết nối khác | Giữ pipeline reactive hoặc chuyển API blocking sang boundedElastic |
-| Gọi subscribe() trong service để chạy nền | Caller mất quyền quản lý lỗi và cancellation | Trả publisher cho tầng sở hữu subscription |
-| Retry thao tác ghi không có idempotency | Có thể thực hiện tác dụng phụ nhiều lần | Thiết kế idempotency và giới hạn retry |
-| Dùng buffer không giới hạn | Bộ nhớ có thể tăng liên tục khi consumer chậm | Dùng giới hạn và chính sách overflow rõ ràng |
-| Dùng onErrorReturn cho mọi lỗi | Che giấu sự cố và tạo dữ liệu giả | Chỉ fallback cho lỗi đã xác định, ghi nhận lỗi còn lại |
-| Cache một Flux vô hạn | Giữ dữ liệu và tài nguyên không giới hạn | Dùng chia sẻ phù hợp hoặc cache có giới hạn/thời hạn |
-| Bỏ qua cancellation | Công việc vẫn chạy sau khi client rời stream | Propagate cancellation và giải phóng tài nguyên |
-| Chạy I/O blocking trên parallel/event loop | Làm nghẽn scheduler | Dùng boundedElastic tạm thời hoặc client non-blocking |
+| Using map when the function returns Mono/Flux | Produces Mono<Mono<T>> or Flux<Mono<T>> | Use flatMap or concatMap |
+| Using flatMap for commands requiring strict order | Results may arrive out of input order | Use concatMap or flatMapSequential where appropriate |
+| Calling block() on an event loop | Blocks processing for other connections | Keep the pipeline reactive or offload blocking APIs to boundedElastic |
+| Calling subscribe() inside a service to run in background | Caller loses control over errors and cancellation | Return the publisher to the layer owning the subscription |
+| Retrying writes without idempotency | May apply side effects multiple times | Design idempotency and cap retries |
+| Using unbounded buffers | Memory can grow continuously when consumer is slow | Use bounds and an explicit overflow policy |
+| Using onErrorReturn for all errors | Hides failures and fabricates fallback data | Fall back only for identified errors and record the rest |
+| Caching an infinite Flux | Retains data and resources without bound | Use appropriate sharing or a bounded/expiring cache |
+| Ignoring cancellation | Work keeps running after client leaves stream | Propagate cancellation and release resources |
+| Running blocking I/O on parallel/event loop | Stalls the scheduler | Use boundedElastic temporarily or a non-blocking client |
 
-## Kết luận
+## Conclusion
 
-Khi xây dựng ứng dụng RSocket với Reactor, hãy bắt đầu từ hình dạng tương tác: Mono cho kết quả đơn, Flux cho chuỗi phần tử. Dùng map để biến đổi giá trị, flatMap để nối các thao tác bất đồng bộ, concatMap để bảo toàn thứ tự, và các toán tử kết hợp để phối hợp nhiều nguồn.
+When building RSocket applications with Reactor, start with the interaction shape: Mono for a single result, Flux for a sequence of elements. Use map for value transformation, flatMap to chain asynchronous operations, concatMap to preserve order, and combination operators to coordinate multiple sources.
 
-Sau đó thiết kế vòng đời của pipeline: xử lý dữ liệu rỗng, lỗi, timeout, retry và cancellation; điều tiết dữ liệu bằng backpressure và buffer có giới hạn; tránh block trên event loop; kiểm soát cách chia sẻ publisher giữa các client. Khi những quyết định này rõ ràng, các route request-response, fire-and-forget, request-stream và request-channel sẽ dễ vận hành và kiểm thử hơn.
+Then design the pipeline lifecycle: handle empty results, errors, timeouts, retries, and cancellation; regulate data with backpressure and bounded buffers; avoid blocking on event loops; and control how publishers are shared across clients. When these decisions are clear, request-response, fire-and-forget, request-stream, and request-channel routes become far easier to operate and test.

@@ -1,18 +1,18 @@
-# Cân bằng số partition, số client và mức concurrency
+# Balancing Partition Count, Client Count, and Concurrency
 
-Hiệu năng Kafka phụ thuộc vào cách phân phối dữ liệu và công việc giữa partition, broker và client. Tăng partition có thể tăng khả năng ghi/đọc song song; tăng consumer hoặc thread có thể tận dụng thêm partition; thêm producer có thể tăng khả năng tạo tải. Nhưng nếu các con số không cân bằng, hệ thống sẽ tốn tài nguyên cho connection, buffer, rebalance và replica mà throughput không tăng tương ứng.
+Kafka performance depends on how data and work are distributed across partitions, brokers, and clients. Increasing partitions can increase parallel read/write capability; adding consumers or threads can leverage additional partitions; adding producers can raise load-generation capacity. However, if these numbers are out of balance, the system wastes resources on connections, buffers, rebalances, and replicas without proportional throughput gains.
 
-Thiết kế tốt bắt đầu từ workload và phép đo: cần bao nhiêu record/byte mỗi giây, latency mục tiêu là bao nhiêu, key phân bố ra sao, cần bao nhiêu consumer chạy đồng thời và cluster còn chịu được tải khi một broker hoặc instance lỗi hay không. Không có một công thức cố định như “mỗi broker 100 partition” hoặc “mỗi partition một consumer” phù hợp cho mọi hệ thống.
+Good design starts with the workload and measurements: how many records/bytes per second are needed, what is the target latency, how are keys distributed, how many consumers must run concurrently, and can the cluster still handle load when a broker or instance fails. No fixed rule like "100 partitions per broker" or "one consumer per partition" fits every system.
 
-## 1. Vai trò của partition, client và concurrency
+## 1. Roles of Partitions, Clients, and Concurrency
 
-Ba khái niệm liên quan nhưng không thay thế nhau:
+Three related concepts that do not substitute for one another:
 
-| Thành phần | Quyết định điều gì? | Có thể tăng bằng cách |
+| Component | What Does It Determine? | How Can It Be Scaled? |
 |---|---|---|
-| Partition | Đơn vị lưu trữ, thứ tự và phân phối song song trong một topic | Tạo topic với nhiều partition hoặc tăng partition count |
-| Client | Tiến trình ứng dụng kết nối Kafka | Thêm producer/consumer instance |
-| Concurrency | Số luồng/task xử lý đồng thời bên trong ứng dụng | Tăng listener concurrency, stream threads hoặc connector tasks |
+| Partition | Unit of storage, ordering, and parallel distribution within a topic | Create the topic with more partitions or increase partition count |
+| Client | Application process connecting to Kafka | Add producer/consumer instances |
+| Concurrency | Number of threads/tasks processing concurrently inside the application | Increase listener concurrency, stream threads, or connector tasks |
 
 ~~~mermaid
 flowchart TB
@@ -32,50 +32,50 @@ flowchart TB
     T --> C3
 ~~~
 
-Partition là đơn vị song song quan trọng nhất của consumer group. Client là tiến trình tạo hoặc xử lý dữ liệu; concurrency là số luồng/task mà tiến trình sử dụng. Một consumer có thể đọc nhiều partition, nhưng một partition trong cùng consumer group chỉ được gán cho tối đa một consumer tại một thời điểm.
+Partitions are the primary unit of parallelism for a consumer group. Clients are the processes generating or processing data; concurrency is the number of threads/tasks those processes use. One consumer can read multiple partitions, whereas a single partition within the same consumer group can be assigned to at most one consumer at a time.
 
-## 2. Partition ảnh hưởng đến throughput và ordering
+## 2. How Partitions Affect Throughput and Ordering
 
-Kafka chia topic thành nhiều partition. Mỗi partition là một log append-only có offset tăng dần. Producer ghi record vào partition; consumer đọc partition theo thứ tự offset.
+Kafka splits a topic into multiple partitions. Each partition is an append-only log with monotonically increasing offsets. Producers append records to partitions; consumers read partitions in offset order.
 
-Lợi ích khi có nhiều partition:
+Benefits of more partitions:
 
-- Nhiều broker có thể giữ leader của các partition khác nhau.
-- Producer có thể ghi đồng thời đến nhiều partition.
-- Consumer group có thể chia partition cho nhiều consumer.
-- Kafka Streams tạo nhiều task hơn khi input partition count tăng.
-- Có thể tăng tổng throughput bằng cách phân tán tải.
+- Multiple brokers can host leaders of different partitions.
+- Producers can write concurrently to multiple partitions.
+- A consumer group can spread partitions across multiple consumers.
+- Kafka Streams creates more tasks as input partition count grows.
+- Total throughput can scale by distributing load.
 
-Đổi lại, partition nhiều hơn làm tăng:
+In trade-off, more partitions increase:
 
-- Metadata, file segment, index và file handle trên broker.
-- Số replica phải phục vụ fetch/replication.
-- Công việc leader election, reassignment và recovery.
-- Số task, state store và changelog cần quản lý trong ứng dụng stateful.
-- Chi phí rebalance và thời gian khởi động/khôi phục ở một số workload.
+- Metadata, log segments, indexes, and file handles on brokers.
+- Replicas requiring fetch/replication service.
+- Leader election, reassignment, and recovery work.
+- Tasks, state stores, and changelogs to manage in stateful applications.
+- Rebalance costs and startup/recovery times in certain workloads.
 
-Kafka chỉ bảo đảm thứ tự trong một partition. Nếu các event của cùng order phải theo đúng chuỗi Created -> Paid -> Shipped, hãy dùng order ID làm key để chúng đi vào cùng partition. Nhiều partition cho phép song song giữa các order khác nhau, không tạo thứ tự toàn cục giữa mọi order.
+Kafka guarantees ordering only within a partition. If events for the same order must follow Created -> Paid -> Shipped, use the order ID as the key so they land in the same partition. More partitions enable parallelism across different orders, not global ordering across all orders.
 
-### Key quyết định cách phân phối
+### Keys Determine Distribution
 
-Với keyed record, partitioner mặc định thường hash key để chọn partition. Vì vậy:
+For keyed records, the default partitioner typically hashes the key to select a partition. Therefore:
 
-- Cùng key thường vào cùng partition.
-- Key phân bố đều thường tạo tải tương đối cân bằng.
-- Một hot key vẫn dồn vào một partition dù topic có nhiều partition.
-- Record không có key có thể được phân phối theo sticky partitioning để tăng batching; hành vi cụ thể phụ thuộc partitioner/client version.
+- Same keys normally route to the same partition.
+- Uniformly distributed keys usually generate balanced load.
+- A hot key still concentrates onto one partition regardless of total partition count.
+- Keyless records may be distributed via sticky partitioning to improve batching; exact behavior depends on partitioner/client version.
 
-Không chọn partition count chỉ dựa trên tổng record mỗi giây. Cần đo phân bố key, kích thước record và tải trên từng partition.
+Do not pick partition counts solely from total records per second. Measure key distribution, record size, and per-partition load.
 
-## 3. Tính số partition từ throughput mục tiêu
+## 3. Calculating Partition Count from Target Throughput
 
-Một cách thực tế để ước lượng là benchmark throughput bền vững của một partition trong điều kiện gần với production. Gọi:
+A practical way to estimate is benchmarking the sustainable throughput of a single partition under production-like conditions. Let:
 
-- \(T_{target}\): throughput mục tiêu của topic, tính bằng byte/s hoặc record/s.
-- \(T_{partition}\): throughput bền vững đo được trên một partition ở latency mục tiêu.
-- \(H\): hệ số headroom để xử lý peak, skew và tăng trưởng.
+- \(T_{target}\): target topic throughput in bytes/s or records/s.
+- \(T_{partition}\): measured sustainable throughput of one partition at target latency.
+- \(H\): headroom multiplier for peaks, skew, and growth.
 
-Ước lượng ban đầu:
+Initial estimate:
 
 \[
 P_{throughput} =
@@ -84,7 +84,7 @@ P_{throughput} =
 \right\rceil
 \]
 
-Ví dụ topic cần 120 MB/s, một partition chịu ổn định 8 MB/s ở p99 latency mục tiêu, và chọn headroom 1.5:
+For example, a topic requires 120 MB/s, one partition sustains 8 MB/s at target p99 latency, and headroom is 1.5:
 
 \[
 P_{throughput} =
@@ -93,90 +93,90 @@ P_{throughput} =
 \right\rceil = 23
 \]
 
-Đây là điểm bắt đầu để thử nghiệm, không phải kết quả sizing cuối. Throughput mỗi partition thay đổi theo record size, compression, acks, replication factor, broker disk/network, key skew, producer batching và consumer fetch pattern.
+This is an experimental starting point, not a final sizing answer. Per-partition throughput varies with record size, compression, `acks`, replication factor, broker disk/network, key skew, producer batching, and consumer fetch patterns.
 
-Sau khi có P_throughput, kiểm tra thêm:
+After computing `P_throughput`, also check:
 
-- Consumer cần bao nhiêu partition hoạt động đồng thời?
-- Có cần chịu peak khi một broker hoặc một consumer instance dừng?
-- Replica có phân bố được trên đủ broker/rack không?
-- Số partition có làm tăng state store/task hoặc thời gian rebalance vượt ngân sách?
-- Có thể tăng partition sau này mà không phá vỡ yêu cầu ordering theo key không?
+- How many active partitions do consumers need concurrently?
+- Must it sustain peak load when a broker or consumer instance stops?
+- Can replicas be distributed across enough brokers/racks?
+- Does the partition count push state store/task count or rebalance time over budget?
+- Can partitions be increased later without breaking key-ordering requirements?
 
-### Đừng dùng một con số partition/broker cố định
+### Do Not Use a Fixed Partitions-Per-Broker Number
 
-Sức chứa broker phụ thuộc CPU, RAM, disk IOPS, network, record size, replication factor, retention, số topic, traffic và cấu hình. Hai cluster cùng số broker nhưng khác workload có thể chịu số partition rất khác nhau.
+Broker capacity depends on CPU, RAM, disk IOPS, network, record size, replication factor, retention, topic count, traffic, and configuration. Two clusters with the same broker count but different workloads can support vastly different partition counts.
 
-## 4. Replication factor và tải trên broker
+## 4. Replication Factor and Broker Load
 
-Nếu topic có P partition và replication factor RF, tổng số replica là:
+If a topic has $P$ partitions and replication factor $RF$, total replicas equal:
 
 \[
 R_{total} = P \times RF
 \]
 
-Với 36 partition, replication factor 3, cluster quản lý 108 replica. Nếu có 6 broker và phân phối cân bằng, trung bình mỗi broker giữ khoảng 18 replica của topic đó; thực tế cần xét cả replica của topic khác và phân bố leader.
+With 36 partitions and replication factor 3, the cluster manages 108 replicas. Across 6 balanced brokers, each broker averages about 18 replicas for that topic; in practice, also factor in replicas of other topics and leader placement.
 
-Replication giúp chịu lỗi broker nhưng tạo thêm disk và network traffic. Leader nhận produce request và phục vụ read theo cấu hình; follower fetch dữ liệu để duy trì replica. Khi tăng RF, không chỉ dung lượng lưu trữ tăng mà traffic replication và công việc I/O cũng tăng.
+Replication provides broker fault tolerance at the cost of extra disk and network traffic. Leaders accept produce requests and serve reads per configuration; followers fetch data to maintain replicas. Increasing $RF$ increases not only storage usage but also replication traffic and I/O work.
 
-acks=all kết hợp min.insync.replicas kiểm soát mức xác nhận ghi. Ví dụ RF=3 và min ISR=2 có thể tiếp tục ghi khi còn ít nhất hai replica trong ISR; nếu ISR tụt dưới ngưỡng, broker từ chối ghi để giữ mức durability đã chọn. Đây là trade-off độ bền và khả năng ghi khi lỗi, không nên giảm min ISR chỉ để benchmark có throughput cao hơn.
+`acks=all` combined with `min.insync.replicas` controls write acknowledgement guarantees. For instance, $RF=3$ and min ISR=2 allows writes to continue when at least two replicas remain in ISR; if ISR drops below the threshold, brokers reject writes to preserve the chosen durability level. This is a durability vs. write-availability trade-off; do not lower min ISR simply to achieve higher benchmark throughput.
 
-### Phân bố leader và replica
+### Leader and Replica Distribution
 
-Kiểm tra phân bố:
+Inspect distribution:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders.events
 ~~~
 
-Đọc Leader, Replicas và Isr của từng partition. Cần quan sát cả:
+Check Leader, Replicas, and Isr for every partition. Also observe:
 
-- Số leader partition trên từng broker.
-- Tổng replica và disk footprint trên từng broker.
-- Bytes in/out và request latency theo broker.
-- Under-replicated partition và offline partition.
-- Broker nào trở thành bottleneck về network hoặc disk.
+- Leader partition count per broker.
+- Total replicas and disk footprint per broker.
+- Bytes in/out and request latency per broker.
+- Under-replicated partitions and offline partitions.
+- Which broker becomes a network or disk bottleneck.
 
-Partition count hợp lý vẫn có thể tạo mất cân bằng nếu leader hoặc replica assignment bị lệch.
+Even a well-chosen partition count can create imbalance if leader or replica assignments are skewed.
 
-## 5. Consumer group: concurrency tối đa bị giới hạn bởi partition
+## 5. Consumer Groups: Maximum Concurrency Is Bounded by Partitions
 
-Với một topic có P partition và một consumer group có C consumer instance, số consumer có thể nhận partition đồng thời tối đa là:
+For a topic with $P$ partitions and a consumer group with $C$ consumer instances, the maximum consumers able to receive partitions simultaneously is:
 
 \[
 C_{active} = \min(P, C)
 \]
 
-Ví dụ topic có 12 partition:
+For example, a 12-partition topic:
 
-| Consumer trong group | Consumer active tối đa | Nhận xét |
+| Consumers in Group | Max Active Consumers | Notes |
 |---:|---:|---|
-| 3 | 3 | Mỗi consumer có thể nhận khoảng 4 partition |
-| 6 | 6 | Mỗi consumer có thể nhận khoảng 2 partition |
-| 12 | 12 | Có thể đạt một consumer cho mỗi partition |
-| 16 | 12 | Có ít nhất 4 consumer không được gán partition |
+| 3 | 3 | Each consumer receives roughly 4 partitions |
+| 6 | 6 | Each consumer receives roughly 2 partitions |
+| 12 | 12 | Can reach one consumer per partition |
+| 16 | 12 | At least 4 consumers receive no partitions |
 
-Phân bổ thực tế phụ thuộc assignor, số topic được subscribe và partition assignment. Với nhiều topic, một consumer có thể nhận các partition từ nhiều topic.
+Actual assignment depends on the assignor, subscribed topics, and partition assignment. With multiple topics, one consumer can receive partitions across multiple topics.
 
-Thêm consumer khi đã có nhiều consumer hơn partition không tăng parallelism đọc của group. Nó vẫn tạo thêm process, socket, heartbeat, metrics và chi phí vận hành.
+Adding consumers beyond partition count does not raise the group's read parallelism. It still adds processes, sockets, heartbeats, metrics, and operational overhead.
 
-### Một consumer đọc nhiều partition có phải vấn đề?
+### Is One Consumer Reading Multiple Partitions a Problem?
 
-Không nhất thiết. Consumer được thiết kế để đọc nhiều partition. Số consumer hợp lý phụ thuộc throughput mỗi partition, CPU xử lý record, thời gian gọi dịch vụ ngoài và khả năng batch/fetch. Một consumer xử lý được 4 partition có thể hiệu quả hơn 4 consumer rất nhàn rỗi.
+Not necessarily. Consumers are designed to read multiple partitions. The right consumer count depends on per-partition throughput, record processing CPU, external service call time, and batch/fetch efficiency. One consumer handling 4 partitions can be more efficient than 4 mostly idle consumers.
 
-Nếu consumer xử lý mỗi record rất nặng, có thể tăng số consumer đến gần partition count. Nếu xử lý nhẹ và broker/network là bottleneck, thêm consumer có thể không tăng throughput.
+If per-record processing is heavy, scaling consumers close to partition count can help. If processing is light and brokers/network are the bottleneck, adding consumers may not raise throughput.
 
-## 6. Sizing consumer theo throughput và thời gian xử lý
+## 6. Sizing Consumers by Throughput and Processing Time
 
-Giả sử:
+Suppose:
 
-- Topic có P partition.
-- Mỗi partition nhận trung bình r_p record/s.
-- Một consumer xử lý bền vững r_c record/s với logic thực tế.
-- Cần headroom H.
+- Topic has $P$ partitions.
+- Each partition receives an average of $r_p$ records/s.
+- One consumer sustainably processes $r_c$ records/s with real logic.
+- Headroom $H$ is required.
 
-Số consumer ước lượng:
+Estimated consumers needed:
 
 \[
 C_{needed} =
@@ -185,13 +185,13 @@ C_{needed} =
 \right\rceil
 \]
 
-Sau đó giới hạn theo partition:
+Then cap by partition count:
 
 \[
 C_{effective} = \min(P,\ C_{needed})
 \]
 
-Ví dụ 12 partition, mỗi partition 2.000 record/s, một consumer xử lý được 5.000 record/s và headroom 1.25:
+For example, 12 partitions, 2,000 records/s per partition, one consumer handles 5,000 records/s, and headroom 1.25:
 
 \[
 C_{needed} =
@@ -200,38 +200,38 @@ C_{needed} =
 \right\rceil = 6
 \]
 
-Sáu consumer có thể đáp ứng tải trung bình theo phép ước lượng. Cần benchmark lại với record size, key skew, database latency, commit và retry thật. Nếu một partition nóng gấp nhiều lần phần còn lại, tổng công suất trung bình không đủ để kết luận.
+Six consumers can handle the average load per this estimate. Re-benchmark with real record sizes, key skew, database latency, commits, and retries. If one partition is many times hotter than the rest, average cluster capacity is insufficient to draw conclusions.
 
-### Concurrency và xử lý bất đồng bộ
+### Concurrency and Asynchronous Processing
 
-Consumer poll records theo partition assignment. Nếu ứng dụng đẩy record sang thread pool để xử lý song song, cần bảo đảm:
+Consumers poll records per partition assignment. If the application offloads records to a thread pool for parallel execution, ensure:
 
-- Không commit offset vượt qua record chưa xử lý xong ở offset thấp hơn.
-- Không làm đảo thứ tự cập nhật cùng entity nếu nghiệp vụ yêu cầu ordering.
-- Giới hạn queue để tránh tăng heap và consumer lag khi downstream chậm.
-- Pause/resume partition khi queue đạt ngưỡng.
-- Xử lý shutdown/rebalance để chờ hoặc hủy công việc đang chạy an toàn.
+- Offsets are never committed past lower-offset records that are still incomplete.
+- Updates to the same entity are not reordered if business logic requires ordering.
+- Queues are bounded to avoid heap growth and consumer lag when downstream slows.
+- Partitions are paused/resumed when queues hit thresholds.
+- Shutdown/rebalances wait for or safely cancel in-flight work.
 
-Tăng thread pool không đồng nghĩa tăng số partition mà consumer group có thể đọc.
+Increasing a thread pool does not increase how many partitions a consumer group can read.
 
-## 7. Producer client count và số partition
+## 7. Producer Client Count and Partition Count
 
-Producer không tham gia consumer group. Vì vậy không có công thức “một producer cho mỗi partition”. Một producer instance có thể gửi đến nhiều partition và nhiều broker.
+Producers do not join consumer groups. Therefore, there is no rule like "one producer per partition." A single producer instance can send to many partitions and brokers.
 
-Điều cần cân bằng là:
+What must be balanced:
 
-- Số producer instance tạo tải đồng thời.
-- Số partition mà mỗi producer ghi.
-- Số connection/request đến broker.
-- Buffer memory và batch accumulator của từng producer.
-- Khả năng gom batch theo từng partition.
-- CPU dùng để serialize/compress.
+- Number of producer instances generating concurrent load.
+- Number of partitions each producer writes to.
+- Connections/requests to brokers.
+- Buffer memory and batch accumulators per producer.
+- Batch-packing efficiency per partition.
+- CPU spent on serialization/compression.
 
-Nếu có quá nhiều producer nhỏ, mỗi producer gửi ít record đến mỗi partition, batch có thể không đầy và số request tăng. Một số producer instance có tải đều, tái sử dụng lâu dài thường hiệu quả hơn tạo producer mới cho mỗi request.
+With too many small producers, each sending few records per partition, batches stay underfilled and request counts rise. A smaller number of steady, long-lived, reused producer instances is usually far more efficient than creating new producers per request.
 
-### Batch và compression
+### Batching and Compression
 
-Ví dụ cấu hình Java producer để tăng batching:
+Example Java producer configuration to increase batching:
 
 ~~~java
 import java.util.Properties;
@@ -255,19 +255,19 @@ props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "lz4");
 props.put(ProducerConfig.BUFFER_MEMORY_CONFIG, 64L * 1024 * 1024);
 ~~~
 
-Các giá trị 64 KiB, 5 ms và 64 MiB là điểm thử nghiệm, không phải mặc định tối ưu. batch.size là mục tiêu kích thước batch cho mỗi partition; linger.ms cho producer thêm thời gian gom record; compression giảm byte trên network/disk nhưng tiêu thụ CPU.
+Values `64 KiB`, `5 ms`, and `64 MiB` are experimental starting points, not optimal defaults. `batch.size` is the target batch size per partition; `linger.ms` gives the producer extra time to accumulate records; compression reduces bytes on network and disk at the cost of CPU.
 
-Đo p50/p95/p99 produce latency và throughput trước/sau thay đổi. Tăng linger có thể tăng throughput nhưng cũng làm tăng latency chờ gửi. Với workload latency rất thấp, cần chọn trade-off khác với workload bulk ingestion.
+Measure p50/p95/p99 produce latency and throughput before and after changes. Raising linger can boost throughput while increasing send wait latency. Very low-latency workloads require different trade-offs than bulk ingestion workloads.
 
-### Producer concurrency không thay thế partition
+### Producer Concurrency Does Not Replace Partitions
 
-Thêm producer có thể tăng khả năng tạo tải nếu client CPU hoặc một producer instance là bottleneck. Nhưng nhiều producer vẫn có thể dồn vào một partition nếu mọi record có cùng key. Khi đó leader của partition đó vẫn là điểm nóng.
+Adding producers can increase load generation if client CPU or a single producer instance is the bottleneck. Yet multiple producers still funnel into a single partition if all records share the same key. That partition's leader remains the hotspot.
 
-Không tạo một producer object cho mỗi record hoặc mỗi HTTP request. Tái sử dụng producer, dùng async send và quản lý lifecycle/close rõ ràng.
+Do not instantiate a producer object per record or HTTP request. Reuse producers, use async sends, and manage lifecycle/close explicitly.
 
-## 8. Spring Kafka: cân bằng listener concurrency
+## 8. Spring Kafka: Balancing Listener Concurrency
 
-Spring Kafka cho phép cấu hình concurrency của listener container:
+Spring Kafka allows configuring concurrency on a listener container:
 
 ~~~java
 @KafkaListener(
@@ -280,7 +280,7 @@ public void onOrder(OrderEvent event) {
 }
 ~~~
 
-Hoặc cấu hình concurrency qua application.yml:
+Or configuring concurrency via `application.yml`:
 
 ~~~yaml
 app:
@@ -288,23 +288,23 @@ app:
     listener-concurrency: 6
 ~~~
 
-concurrency=6 tạo tối đa sáu consumer thread/container child cho listener đó trong cùng group. Nếu topic có 4 partition, tối đa bốn consumer được gán partition; hai consumer còn lại không có partition. Nếu topic có 12 partition, sáu consumer có thể chia nhau các partition.
+`concurrency=6` creates up to six consumer threads/child containers for that listener in the same group. If the topic has 4 partitions, at most four consumers are assigned partitions; the remaining two receive none. If the topic has 12 partitions, the six consumers share the partitions.
 
-Một vài điểm cần kiểm tra:
+Points to verify:
 
-- Concurrency có thể được cấu hình theo listener, không nhất thiết bằng số core CPU.
-- Nhiều @KafkaListener cùng group/topic sẽ cùng tham gia assignment theo group semantics.
-- Khi số consumer hoặc partition thay đổi, group có thể rebalance.
-- Nếu listener gọi database/API chậm, đo thời gian xử lý và pool connection trước khi tăng concurrency.
-- Không đặt concurrency cao hơn khả năng connection pool hoặc giới hạn downstream.
+- Concurrency can be tuned per listener, not necessarily equal to CPU cores.
+- Multiple `@KafkaListener` instances sharing a group/topic participate together per group semantics.
+- Changing consumer or partition counts triggers group rebalances.
+- If listeners call slow databases/APIs, measure processing time and connection pools before raising concurrency.
+- Do not set concurrency higher than connection pool capacity or downstream limits.
 
-Ví dụ nếu listener concurrency là 12 nhưng datasource chỉ cho 5 connection, nhiều thread có thể chờ connection và làm tăng latency thay vì tăng throughput.
+For example, if listener concurrency is 12 while the datasource allows only 5 connections, threads block waiting for connections, raising latency instead of throughput.
 
-## 9. Kafka Streams: partition tạo task, stream thread chạy task
+## 9. Kafka Streams: Partitions Create Tasks, Stream Threads Run Tasks
 
-Kafka Streams chia topology thành task dựa trên partition của source/repartition topics. Stream thread thực thi các task được gán. Số thread không tự tạo thêm task vượt quá parallelism mà partition cung cấp.
+Kafka Streams divides a topology into tasks based on source/repartition topic partitions. Stream threads execute assigned tasks. Adding threads does not create tasks beyond the parallelism provided by partitions.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Properties;
@@ -317,21 +317,21 @@ props.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "kafka-1:9092");
 props.put(StreamsConfig.NUM_STREAM_THREADS_CONFIG, 6);
 ~~~
 
-Nếu subtopology có 4 task mà cấu hình 8 stream threads, một số thread sẽ không có task để chạy. Nếu có 12 task và 3 stream threads, mỗi thread có thể thực thi nhiều task.
+If a subtopology has 4 tasks and 8 stream threads are configured, some threads have no tasks to run. If there are 12 tasks and 3 stream threads, each thread executes multiple tasks.
 
-Khi cần tăng parallelism:
+To increase parallelism:
 
-1. Kiểm tra partition count của source topic.
-2. Kiểm tra repartition topics trong topology.
-3. Kiểm tra số task theo Topology.describe().
-4. Đảm bảo key distribution đủ đều.
-5. Tăng stream threads hoặc instance khi còn task cần được phân phối.
+1. Check partition count of source topics.
+2. Check repartition topics in the topology.
+3. Check task count via `Topology.describe()`.
+4. Ensure key distribution is sufficiently even.
+5. Add stream threads or instances while unallocated tasks remain.
 
-Với stateful topology, tăng partition có thể tạo thêm task/state store và làm tăng changelog, restore traffic. Cần đo thời gian restore và dung lượng local state trước khi tăng partition.
+For stateful topologies, adding partitions creates more tasks/state stores and increases changelogs and restore traffic. Measure restore duration and local state size before increasing partitions.
 
-## 10. Kafka Connect: tasks.max không phải số task được bảo đảm
+## 10. Kafka Connect: `tasks.max` Is Not a Guaranteed Task Count
 
-Kafka Connect dùng connector để tạo task. tasks.max là giới hạn tối đa mà người vận hành yêu cầu:
+Kafka Connect uses connectors to create tasks. `tasks.max` is the upper bound requested by the operator:
 
 ~~~json
 {
@@ -344,78 +344,78 @@ Kafka Connect dùng connector để tạo task. tasks.max là giới hạn tối
 }
 ~~~
 
-Nếu sink connector đọc topic có 4 partition, thông thường không thể có hơn 4 task đọc độc lập các partition đó trong cùng consumer group. Nếu plugin chỉ chia source thành 2 phần, đặt tasks.max=16 vẫn có thể chỉ tạo 2 task.
+If a sink connector reads a 4-partition topic, normally at most 4 tasks can read those partitions independently in the same consumer group. If a plugin splits a source into only 2 parts, setting `tasks.max=16` still creates only 2 tasks.
 
-Số task thực tế phụ thuộc:
+Actual task count depends on:
 
-- Khả năng chia nhỏ của connector plugin.
-- Số partition/topic hoặc shard nguồn.
-- Cấu hình connector.
-- Số worker và tài nguyên mỗi worker.
-- Giới hạn concurrency của hệ thống đích.
+- How the connector plugin splits work.
+- Source partition/topic or shard count.
+- Connector configuration.
+- Number of workers and resources per worker.
+- Concurrency limits of the target system.
 
-Distributed mode phân phối task trên worker. Thêm worker giúp khi có đủ task chưa được chạy hoặc worker hiện tại thiếu CPU/RAM/network; thêm worker không tự tạo thêm task.
+Distributed mode spreads tasks across workers. Adding workers helps when unassigned tasks exist or current workers lack CPU/RAM/network; adding workers does not create extra tasks.
 
-## 11. Broker cũng có giới hạn concurrency
+## 11. Brokers Also Have Concurrency Limits
 
-Partition và client chỉ có ích khi broker còn khả năng phục vụ. Broker xử lý request qua network thread, request handler, disk I/O, replication và page cache.
+Partitions and clients only help while brokers retain capacity to serve them. Brokers handle requests through network threads, request handlers, disk I/O, replication, and page cache.
 
-Các tài nguyên cần đo:
+Resources to measure:
 
 - CPU: request handling, compression/decompression, TLS, replication.
-- Network: ingress, egress, replication traffic và số connection.
-- Disk: throughput, IOPS, fsync/flush, page cache và retention cleanup.
-- RAM: page cache, network buffers, request buffers và JVM heap.
-- Request queue: thời gian chờ xử lý và mức bão hòa.
-- Partition/leader distribution: broker nào giữ nhiều leader hoặc replica hơn.
+- Network: ingress, egress, replication traffic, and connection count.
+- Disk: throughput, IOPS, fsync/flush, page cache, and retention cleanup.
+- RAM: page cache, network buffers, request buffers, and JVM heap.
+- Request queues: queue wait times and saturation levels.
+- Partition/leader distribution: whether specific brokers hold more leaders or replicas.
 
-Tăng client concurrency khi broker đã bão hòa có thể làm queue và latency tăng. Trước khi thêm client, xác định bottleneck nằm ở producer, consumer, broker, network, disk hay downstream.
+Raising client concurrency when brokers are already saturated increases queues and latency. Before adding clients, determine whether the bottleneck lies in producers, consumers, brokers, network, disk, or downstream.
 
-## 12. Mô hình sizing tổng thể
+## 12. Holistic Sizing Model
 
-Một quy trình sizing nên xét đồng thời:
+A sizing process should evaluate simultaneously:
 
-| Bước | Câu hỏi | Đầu ra |
+| Step | Question | Output |
 |---|---|---|
-| Workload | Peak records/s, bytes/s, record size, retention và latency SLO? | Tải mục tiêu |
-| Partition | Một partition chịu được bao nhiêu tải ở SLO? Key có skew không? | Partition count ban đầu |
-| Replication | RF, min ISR và broker/rack capacity? | Replica count và durability |
-| Producer | Bao nhiêu producer instance, batch, linger, compression? | Producer count/config |
-| Consumer | Một consumer xử lý được bao nhiêu tải? Có bao nhiêu partition? | Consumer count/concurrency |
-| Processing | Listener/Streams/Connect có bao nhiêu thread/task thực tế? | Mức concurrency |
-| Headroom | Khi peak hoặc một instance/broker lỗi, hệ thống còn đạt SLO? | Dự phòng |
+| Workload | Peak records/s, bytes/s, record size, retention, and latency SLO? | Target load |
+| Partitions | How much load does one partition handle within SLO? Is there key skew? | Initial partition count |
+| Replication | RF, min ISR, and broker/rack capacity? | Replica count and durability |
+| Producer | How many producer instances, batch, linger, compression? | Producer count/config |
+| Consumer | How much load can one consumer handle? How many partitions exist? | Consumer count/concurrency |
+| Processing | How many actual threads/tasks do Listeners/Streams/Connect run? | Concurrency level |
+| Headroom | During peaks or an instance/broker failure, does the system still meet SLO? | Reserve capacity |
 
-Ví dụ topic orders.events:
+Example for topic `orders.events`:
 
-- Peak 60.000 record/s, record trung bình 1 KiB.
-- Benchmark một partition chịu 5.000 record/s ở p99 latency mục tiêu.
-- Chọn headroom 1.4.
-- Consumer xử lý 8.000 record/s mỗi instance.
-- Cần tối thiểu 17 partition để đạt mục tiêu throughput theo benchmark.
+- Peak 60,000 records/s, average record 1 KiB.
+- Benchmark shows one partition handles 5,000 records/s at target p99 latency.
+- Choose headroom 1.4.
+- Each consumer handles 8,000 records/s.
+- Minimum 17 partitions needed to meet throughput target per benchmark.
 
-Tính sơ bộ:
+Rough calculation:
 
 \[
 P = \left\lceil \frac{60{,}000 \times 1.4}{5{,}000} \right\rceil = 17
 \]
 
-Với 17 partition, tổng tải mục tiêu có headroom khoảng 84.000 record/s. Consumer ước lượng:
+With 17 partitions, target load with headroom is roughly 84,000 records/s. Estimated consumers:
 
 \[
 C = \left\lceil \frac{84{,}000}{8{,}000} \right\rceil = 11
 \]
 
-Chọn 11 consumer active, nhưng số consumer tối đa có partition là 17. Đây chỉ là phép tính minh họa; benchmark phải chạy với cùng record size, compression, replication, key distribution và logic xử lý thực tế.
+Select 11 active consumers, while max consumers able to receive partitions is 17. This is an illustrative calculation only; benchmarks must run with real record sizes, compression, replication, key distributions, and processing logic.
 
-Nếu RF=3, topic có 17 partition sẽ có 51 replica. Với 3 broker, trung bình khoảng 17 replica/broker cho topic này, nhưng cần kiểm tra leader balance và tải của các topic khác.
+With RF=3, 17 partitions mean 51 replicas. Across 3 brokers, that averages about 17 replicas/broker for this topic, though leader balance and load from other topics must be checked.
 
-## 13. Benchmark producer và consumer
+## 13. Producer and Consumer Benchmarking
 
-Benchmark phải tách rõ producer throughput, consumer throughput và end-to-end latency. Không dùng một con số records/s duy nhất để kết luận cluster đủ tải.
+Benchmarks must separate producer throughput, consumer throughput, and end-to-end latency. Do not rely on a single records/s number to conclude the cluster has enough capacity.
 
-### Producer performance test
+### Producer Performance Test
 
-Ví dụ dùng Kafka CLI:
+Example using Kafka CLI:
 
 ~~~bash
 bin/kafka-producer-perf-test.sh \
@@ -431,9 +431,9 @@ bin/kafka-producer-perf-test.sh \
     linger.ms=5
 ~~~
 
-Lệnh tạo tải với record kích thước 1 KiB. Chạy nhiều lần với các batch size, linger, compression và producer instance khác nhau. Đảm bảo topic có partition count và replication factor giống môi trường dự kiến.
+This command generates load with 1 KiB records. Run multiple iterations varying batch size, linger, compression, and producer instances. Ensure the topic uses the planned partition count and replication factor.
 
-### Consumer performance test
+### Consumer Performance Test
 
 ~~~bash
 bin/kafka-consumer-perf-test.sh \
@@ -443,147 +443,147 @@ bin/kafka-consumer-perf-test.sh \
   --group orders-perf-readers
 ~~~
 
-Kiểm tra option chính xác theo phiên bản Kafka đang cài. Consumer perf test không bao gồm logic nghiệp vụ như gọi database, validate schema hoặc ghi dịch vụ ngoài; cần thêm benchmark ứng dụng thực tế.
+Verify exact options for your installed Kafka version. Consumer perf tests exclude business logic such as database calls, schema validation, or writing to external services; supplement with realistic application benchmarks.
 
-Trên Windows, dùng các script .bat tương ứng trong thư mục bin\windows của Kafka distribution.
+On Windows, use the corresponding `.bat` scripts in the `bin\windows` directory of the Kafka distribution.
 
-### Ma trận benchmark
+### Benchmark Matrix
 
-Thay đổi từng biến một:
+Vary one dimension at a time:
 
-| Lần chạy | Partitions | Producers | Consumers | Mục tiêu |
+| Run | Partitions | Producers | Consumers | Goal |
 |---|---:|---:|---:|---|
 | A | 6 | 1 | 3 | Baseline |
-| B | 12 | 1 | 6 | Tăng partition/consumer parallelism |
-| C | 12 | 2 | 6 | Kiểm tra producer scaling |
-| D | 12 | 2 | 12 | Kiểm tra consumer scaling |
-| E | 24 | 2 | 12 | Kiểm tra lợi ích partition thêm |
-| F | 24 | 4 | 24 | Kiểm tra giới hạn broker/client |
+| B | 12 | 1 | 6 | Increase partition/consumer parallelism |
+| C | 12 | 2 | 6 | Test producer scaling |
+| D | 12 | 2 | 12 | Test consumer scaling |
+| E | 24 | 2 | 12 | Test benefit of extra partitions |
+| F | 24 | 4 | 24 | Test broker/client limits |
 
-Không thay đồng thời tất cả biến rồi suy ra nguyên nhân. Giữ record size, key distribution, replication factor, acks, compression và phần cứng giống nhau để so sánh có ý nghĩa.
+Do not change all variables simultaneously and guess causality. Hold record size, key distribution, replication factor, `acks`, compression, and hardware constant for meaningful comparisons.
 
-## 14. Metrics cần theo dõi
+## 14. Metrics to Monitor
 
 ### Broker
 
-- BytesInPerSec và BytesOutPerSec.
-- MessagesInPerSec.
-- RequestHandlerAvgIdlePercent.
-- NetworkProcessorAvgIdlePercent.
-- Request queue time và request local/remote time.
-- UnderReplicatedPartitions và OfflinePartitionsCount.
-- LeaderCount, PartitionCount và replica distribution.
-- Disk utilization, disk latency và network saturation.
+- `BytesInPerSec` and `BytesOutPerSec`.
+- `MessagesInPerSec`.
+- `RequestHandlerAvgIdlePercent`.
+- `NetworkProcessorAvgIdlePercent`.
+- Request queue time and request local/remote time.
+- `UnderReplicatedPartitions` and `OfflinePartitionsCount`.
+- `LeaderCount`, `PartitionCount`, and replica distribution.
+- Disk utilization, disk latency, and network saturation.
 
 ### Producer
 
-- record-send-rate.
-- record-error-rate.
-- request-latency-avg và request-latency-max.
-- batch-size-avg.
-- record-queue-time-avg.
-- buffer-available-bytes.
-- compression-rate.
+- `record-send-rate`.
+- `record-error-rate`.
+- `request-latency-avg` and `request-latency-max`.
+- `batch-size-avg`.
+- `record-queue-time-avg`.
+- `buffer-available-bytes`.
+- `compression-rate`.
 
 ### Consumer
 
-- records-consumed-rate.
-- fetch-latency-avg.
-- records-lag-max hoặc lag theo partition.
-- commit latency/failure.
-- time-between-poll và poll idle ratio.
-- processing latency và downstream queue depth.
+- `records-consumed-rate`.
+- `fetch-latency-avg`.
+- `records-lag-max` or per-partition lag.
+- Commit latency/failure.
+- `time-between-poll` and poll idle ratio.
+- Processing latency and downstream queue depth.
 
-Tên metric JMX cụ thể phụ thuộc client/broker version và metric reporter. Dùng JMX/metrics catalog của phiên bản đang chạy để xác nhận tên và scope; so sánh theo client ID, broker, topic, partition và task thay vì chỉ nhìn cluster average.
+Exact JMX metric names depend on client/broker versions and metric reporters. Consult the JMX/metrics catalog of the running version to confirm names and scopes; compare by client ID, broker, topic, partition, and task rather than cluster averages alone.
 
-### Consumer lag
+### Consumer Lag
 
-Consumer lag là khoảng cách giữa log end offset và offset consumer group đã commit/đang xử lý. Lag tăng liên tục có thể do:
+Consumer lag is the gap between log end offset and the offset a consumer group has committed/is processing. Continuously growing lag can result from:
 
-- Consumer concurrency thấp.
-- Một partition nóng.
-- Consumer xử lý chậm hoặc downstream bị nghẽn.
-- Rebalance liên tục.
-- Fetch/batch config không phù hợp.
-- Lỗi retry khiến record bị xử lý lặp.
+- Low consumer concurrency.
+- A hot partition.
+- Slow consumer processing or congested downstream systems.
+- Frequent rebalances.
+- Suboptimal fetch/batch configs.
+- Error retries causing repeated record processing.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 bin/kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --describe --group orders-reporting
 ~~~
 
-Quan sát lag theo từng partition. Một partition có lag cao hơn nhiều partition khác là dấu hiệu key skew hoặc consumer assignment không cân bằng.
+Observe lag per partition. One partition lagging far more than others points to key skew or unbalanced consumer assignment.
 
-## 15. Những thay đổi cần thận trọng
+## 15. Changes Requiring Extra Caution
 
-### Tăng partition count
+### Increasing Partition Count
 
-Tăng partition count không tự phân phối lại record cũ. Với keyed record, partitioner hash key theo số partition hiện tại; sau khi tăng partition, record mới của cùng key có thể vào partition khác record cũ. Điều này có thể phá vỡ ordering theo entity khi consumer xử lý hai partition song song.
+Increasing partition count does not redistribute existing records. With keyed records, the partitioner hashes keys modulo current partition count; after expansion, new records for the same key may land in a different partition than older records. This can break per-entity ordering when consumers process two partitions concurrently.
 
-Nếu ordering theo key là yêu cầu cứng:
+If key ordering is a strict requirement:
 
-- Lập kế hoạch migration sang topic mới với partition count mới.
-- Dùng partitioning strategy ổn định có kiểm soát.
-- Có cơ chế cutover/dual-read/dual-write phù hợp.
-- Kiểm tra downstream state, offset và replay.
+- Plan migration to a new topic with the updated partition count.
+- Use a controlled, stable partitioning strategy.
+- Implement appropriate cutover/dual-read/dual-write mechanisms.
+- Verify downstream state, offsets, and replay.
 
-Không tăng partition trong production chỉ vì CPU còn rảnh mà chưa đánh giá key mapping và ordering.
+Do not increase partitions in production merely because CPU has headroom without evaluating key mapping and ordering.
 
-### Tăng consumer concurrency
+### Increasing Consumer Concurrency
 
-Consumer mới tham gia group sẽ gây rebalance và thay đổi assignment. Trong thời gian rebalance, một phần consumer có thể tạm ngừng nhận partition. Tăng/giảm liên tục theo autoscaling threshold quá nhạy có thể làm hệ thống rebalance thường xuyên.
+New consumers joining a group trigger rebalances and assignment shifts. During rebalances, some consumers may pause partition consumption. Scaling up/down aggressively on sensitive autoscaling thresholds can cause frequent rebalancing.
 
-Đặt cooldown, scale theo lag có thời gian duy trì và quan sát thời gian rebalance. Với workload cần latency ổn định, tránh scale up/down liên tục chỉ theo một mẫu lag ngắn.
+Configure cooldowns, scale on sustained lag, and monitor rebalance duration. For workloads requiring steady latency, avoid frequent scaling triggered by brief lag spikes.
 
-### Tăng producer count
+### Increasing Producer Count
 
-Producer mới tăng connection và buffer. Nếu mỗi producer có nhiều partition, memory cho accumulator/buffer có thể tăng đáng kể. Theo dõi buffer available, request rate và batch size; tái sử dụng producer thay vì tạo producer ngắn hạn.
+New producers add connections and buffers. When each producer writes to many partitions, accumulator/buffer memory can rise substantially. Monitor available buffers, request rates, and batch sizes; reuse producers instead of creating short-lived ones.
 
-## 16. Quy trình tối ưu theo từng bước
+## 16. Step-by-Step Optimization Process
 
-1. Ghi lại SLO: peak throughput, p95/p99 latency, lag tối đa và thời gian phục hồi.
-2. Đo baseline trên đúng record size, key distribution, replication và retention.
-3. Kiểm tra leader/replica balance và bottleneck broker.
-4. Tính partition count sơ bộ từ throughput/partition đã benchmark.
-5. Chọn consumer count/concurrency không vượt parallelism partition cần thiết.
-6. Chọn producer count vừa đủ, tối ưu batching và compression.
-7. Kiểm tra concurrency của Spring Kafka, Kafka Streams và Connect task.
-8. Chạy benchmark thay đổi từng biến một.
-9. Kiểm tra cả cluster average lẫn từng partition/task/client.
-10. Thử peak và một tình huống lỗi broker/consumer để xác nhận headroom.
-11. Ghi lại cấu hình, kết quả, trade-off và điều kiện cần benchmark lại.
+1. Document SLOs: peak throughput, p95/p99 latency, max lag, and recovery time.
+2. Measure baseline with real record sizes, key distribution, replication, and retention.
+3. Check leader/replica balance and broker bottlenecks.
+4. Calculate initial partition count from benchmarked per-partition throughput.
+5. Choose consumer count/concurrency not exceeding needed partition parallelism.
+6. Choose just enough producer instances, optimizing batching and compression.
+7. Verify concurrency of Spring Kafka, Kafka Streams, and Connect tasks.
+8. Run benchmarks varying one variable at a time.
+9. Inspect both cluster averages and per-partition/task/client metrics.
+10. Test peak load and a broker/consumer failure scenario to confirm headroom.
+11. Document configurations, results, trade-offs, and conditions requiring re-benchmarking.
 
-## 17. Lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Thêm consumer nhưng throughput không tăng | Consumer nhiều hơn partition hoặc broker đã bão hòa | Kiểm tra assignment và broker metrics |
-| Một partition lag cao | Hot key hoặc tải phân bố lệch | Kiểm tra key histogram, salting nếu semantics cho phép |
-| Producer tăng nhưng batch size giảm | Nhiều producer nhỏ gửi ít record mỗi partition | Tái sử dụng producer, điều chỉnh batching |
-| Tăng partition nhưng ordering sai | Key remap sang partition khác | Migration có kế hoạch và giữ partitioning strategy |
-| Kafka Streams có thread nhàn rỗi | Số task nhỏ hơn số stream threads | Kiểm tra task count/topology và partition source |
-| Connect tasks không tăng theo tasks.max | Plugin không thể chia source hoặc thiếu partition | Kiểm tra connector task configs và source parallelism |
-| Consumer lag tăng sau scale | Rebalance hoặc downstream không đủ capacity | Kiểm tra rebalance time, pool và processing latency |
-| Broker network bão hòa | Quá nhiều client/request hoặc replication traffic | Giảm request overhead, cân bằng replica/broker |
-| Disk tăng mạnh sau tăng partition/RF | Nhiều replica, segment và state/changelog hơn | Tính lại storage, retention và RF |
+| Adding consumers does not raise throughput | More consumers than partitions or brokers already saturated | Inspect assignments and broker metrics |
+| High lag on one partition | Hot key or skewed distribution | Inspect key histogram; consider salting if semantics allow |
+| More producers shrink batch size | Many small producers sending few records per partition | Reuse producers, tune batching |
+| Ordering breaks after adding partitions | Keys remap to different partitions | Plan topic migration and keep partitioning strategy consistent |
+| Idle threads in Kafka Streams | Fewer tasks than stream threads | Check task count/topology and source partitions |
+| Connect tasks do not grow with `tasks.max` | Plugin cannot split source or insufficient partitions | Check connector task configs and source parallelism |
+| Consumer lag grows after scaling | Rebalance or insufficient downstream capacity | Inspect rebalance time, connection pools, and processing latency |
+| Broker network saturated | Excessive clients/requests or replication traffic | Reduce request overhead, balance replicas/brokers |
+| Disk grows sharply after adding partitions/RF | More replicas, segments, and state/changelogs | Recalculate storage, retention, and RF |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao partition là đơn vị song song chính của consumer group?
-2. Một topic có 10 partition và group có 14 consumer thì tối đa bao nhiêu consumer được gán partition?
-3. Vì sao producer không cần một instance riêng cho mỗi partition?
-4. Số partition ảnh hưởng đến replica count và broker storage như thế nào?
-5. Vì sao một hot key không được giải quyết chỉ bằng cách tăng partition count?
-6. Kafka Streams phân biệt task và stream thread ra sao?
-7. Vì sao tasks.max=16 không đảm bảo Connect chạy 16 task?
-8. batch.size, linger.ms và compression ảnh hưởng throughput/latency như thế nào?
-9. Vì sao tăng partition count có thể làm thay đổi ordering theo key?
-10. Cần theo dõi metric nào để biết consumer lag do một partition nóng hay do toàn bộ consumer group thiếu capacity?
+1. Why is a partition the primary unit of parallelism for a consumer group?
+2. With a 10-partition topic and a group of 14 consumers, at most how many consumers are assigned partitions?
+3. Why does a producer not need a separate instance per partition?
+4. How does partition count affect replica count and broker storage?
+5. Why is a hot key not solved solely by increasing partition count?
+6. How does Kafka Streams distinguish tasks from stream threads?
+7. Why does `tasks.max=16` not guarantee Connect runs 16 tasks?
+8. How do `batch.size`, `linger.ms`, and compression affect throughput/latency?
+9. Why can increasing partition count alter per-key ordering?
+10. Which metrics indicate whether consumer lag stems from one hot partition or group-wide under-capacity?
 
-## Kết luận
+## Conclusion
 
-Cân bằng Kafka cần sizing đồng thời partition, replica, producer/consumer client và concurrency bên trong ứng dụng. Partition quyết định mức song song có thể khai thác; consumer group không thể có nhiều consumer active hơn số partition được gán; Kafka Streams và Connect còn bị giới hạn bởi task thực tế mà topology/plugin tạo ra. Producer có thể ghi nhiều partition từ một instance, nhưng quá nhiều producer nhỏ có thể làm giảm batching và tăng connection/buffer overhead.
+Balancing Kafka requires sizing partitions, replicas, producer/consumer clients, and application-level concurrency together. Partitions define exploitable parallelism; a consumer group cannot run more active consumers than assigned partitions; Kafka Streams and Connect are further bounded by actual tasks created by topologies/plugins. Producers can write to many partitions from a single instance, while too many small producers can hurt batching and inflate connection/buffer overhead.
 
-Hãy dùng throughput/partition đo được, key distribution, latency SLO, replication factor và headroom để chọn cấu hình ban đầu. Sau đó benchmark từng biến, quan sát lag/latency theo partition và kiểm thử tình huống lỗi. Tăng partition, client hoặc thread chỉ tạo lợi ích khi bottleneck tương ứng được xác định và ordering, durability cùng khả năng phục hồi vẫn được bảo toàn.
+Use measured per-partition throughput, key distribution, latency SLOs, replication factor, and headroom to pick initial configurations. Then benchmark one variable at a time, observe per-partition lag/latency, and test failure scenarios. Adding partitions, clients, or threads pays off only when the corresponding bottleneck is confirmed and ordering, durability, and recoverability remain intact.

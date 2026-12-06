@@ -1,107 +1,107 @@
-# Xác định đầu vào và đầu ra của từng công đoạn
+# Defining Inputs and Outputs for Each Stage
 
-> **Chương:** Thiết kế luồng  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Flow Design  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while addressing state, time windows, load throttling, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Chuyển một yêu cầu nghiệp vụ thành **chuỗi công đoạn có hợp đồng đầu vào/đầu ra** rõ ràng, thay vì mô tả pipeline bằng vài tên thao tác chung chung.
-2. Chỉ ra tại mỗi công đoạn: **schema, grain (đơn vị bản ghi), khóa định danh, ngữ nghĩa thời gian, điều kiện đầu vào, bất biến đầu ra, cardinality, nhánh lỗi và người chịu trách nhiệm**.
-3. Phân biệt **biến đổi một-một, lọc một-không, tách một-nhiều, join, loại trùng và tổng hợp nhiều-một**; dự đoán số bản ghi và khả năng mất hoặc nhân dữ liệu.
-4. Dùng Java Collections và Stream API để diễn đạt một pipeline dữ liệu hữu hạn theo từng bước, rồi xác định phần cần bổ sung khi chạy batch, micro-batch hoặc streaming phân tán.
-5. Thiết kế checkpoint, dữ liệu đến muộn, idempotency, khả năng truy vết và bộ kiểm thử để một công đoạn có thể được thay thế mà vẫn giữ đúng hợp đồng bàn giao.
+1. Translate a business requirement into a **sequence of stages with explicit input/output contracts**, rather than describing a pipeline using a few generic operation names.
+2. Specify for every stage: **schema, grain (unit of record), identifier keys, time semantics, preconditions, output invariants, cardinality, error branch, and owner**.
+3. Distinguish **one-to-one transformations, one-to-zero filtering, one-to-many expansion, joins, deduplication, and many-to-one aggregations**; predict record counts and risks of data loss or row multiplication.
+4. Use Java Collections and the Stream API to express a bounded data pipeline step by step, then identify what must be added for batch, micro-batch, or distributed streaming.
+5. Design checkpoints, late data handling, idempotency, traceability, and test suites so any stage can be replaced while preserving its handoff contract.
 
-## 2. Từ yêu cầu nghiệp vụ đến ranh giới các công đoạn
+## 2. From Business Requirement to Stage Boundaries
 
-Giả sử nhóm phân tích cần **tổng số tiền giao dịch có trạng thái PAID theo tài khoản, theo từng phút xảy ra giao dịch, phân tách theo nhóm khách hàng**. Trong ví dụ, `PAID` được *giả định* là trạng thái được nghiệp vụ chấp thuận để tính chỉ số; hệ thống thật phải xác nhận rõ đây là tiền đặt hàng, tiền đã thu hay tiền đã quyết toán.
+Suppose the analytics team needs **total transaction amount with status PAID per account, per transaction minute, broken down by customer segment**. In this example, `PAID` is *assumed* to be the business-approved status for computing the metric; a production system must explicitly confirm whether this means ordered amount, collected amount, or settled amount.
 
-Đầu vào là các thông điệp thanh toán dạng thô. Một bảng tra cứu tài khoản cung cấp `segment`. Sau xử lý, đầu ra là các hàng tổng hợp mà dashboard có thể đọc.
+Inputs are raw payment messages. An account lookup table provides `segment`. After processing, outputs are aggregated rows readable by a dashboard.
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn sự kiện\nRawPayment"] --> N["1. Chuẩn hóa\nPayment"]
-    N --> V["2. Kiểm tra hợp lệ\nValidPayment"]
-    V --> F["3. Lọc nghiệp vụ\nPaidPayment"]
-    F --> D["4. Loại trùng\nUniquePayment"]
-    D --> J["5. Join nhóm KH\nEnrichedPayment"]
-    J --> A["6. Tổng hợp theo phút\nWindowTotal"]
-    A --> O["7. Ghi kết quả\nServing table"]
-    N -->|"Lỗi parse"| Q["Quarantine / DLQ"]
-    V -->|"Vi phạm hợp đồng"| Q
-    D -->|"Cùng ID khác nội dung"| Q
-    J -->|"Không tìm được ánh xạ"| Q
-    O -->|"Lỗi ghi tạm thời"| R["Retry có giới hạn"]
+    S["Event source\nRawPayment"] --> N["1. Normalize\nPayment"]
+    N --> V["2. Validate\nValidPayment"]
+    V --> F["3. Business filter\nPaidPayment"]
+    F --> D["4. Deduplicate\nUniquePayment"]
+    D --> J["5. Join customer segment\nEnrichedPayment"]
+    J --> A["6. Aggregate by minute\nWindowTotal"]
+    A --> O["7. Write results\nServing table"]
+    N -->|"Parse error"| Q["Quarantine / DLQ"]
+    V -->|"Contract violation"| Q
+    D -->|"Same ID different content"| Q
+    J -->|"Missing mapping"| Q
+    O -->|"Transient write error"| R["Bounded retry"]
 ~~~
 
-Sơ đồ là **thiết kế logic**. Trong một hệ thống sản xuất, ranh giới thực thi có thể khác: hai công đoạn được gộp vào cùng một job, một phép lọc được đẩy xuống nguồn, hay trạng thái loại trùng được duy trì trong kho riêng. Dù tối ưu thế nào, **điều kiện đầu vào và cam kết đầu ra phải giữ nguyên**.
+The diagram is a **logical design**. In a production system, physical execution boundaries may differ: two stages might merge into one job, a filter might be pushed down to the source, or deduplication state might live in a separate store. Regardless of optimization, **preconditions and output guarantees must remain intact**.
 
-### 2.1. Bộ dữ liệu mẫu có thể đối chiếu bằng tay
+### 2.1. Sample Dataset Verifiable by Hand
 
-Mọi thời điểm trong bảng dưới là **UTC**; số tiền tính bằng **VND nguyên**.
+All timestamps below are **UTC**; amounts are in **integer VND**.
 
-| Dòng đến | eventId | paymentId | accountId | occurredAt | amountVnd | status | Diễn giải |
+| Arrival Row | eventId | paymentId | accountId | occurredAt | amountVnd | status | Interpretation |
 | --- | --- | --- | --- | --- | ---: | --- | --- |
-| 1 | E101 | P01 | A | 10:00:10 | 120000 | PAID | Hợp lệ |
-| 2 | E102 | P02 | A | 10:00:50 | 80000 | PAID | Hợp lệ |
-| 3 | E103 | P03 | B | 10:01:03 | 50000 | PAID | Hợp lệ |
-| 4 | E102 | P02 | A | 10:00:50 | 80000 | PAID | Gửi lặp cùng sự kiện |
-| 5 | E104 | P04 | A | 10:01:25 | 70000 | PENDING | Không thuộc chỉ số |
-| 6 | E105 | P05 | B | 10:01:40 | -10000 | PAID | Sai quy tắc số tiền |
+| 1 | E101 | P01 | A | 10:00:10 | 120000 | PAID | Valid |
+| 2 | E102 | P02 | A | 10:00:50 | 80000 | PAID | Valid |
+| 3 | E103 | P03 | B | 10:01:03 | 50000 | PAID | Valid |
+| 4 | E102 | P02 | A | 10:00:50 | 80000 | PAID | Duplicate delivery of same event |
+| 5 | E104 | P04 | A | 10:01:25 | 70000 | PENDING | Excluded from metric |
+| 6 | E105 | P05 | B | 10:01:40 | -10000 | PAID | Violates amount rule |
 
-Bảng tham chiếu `AccountSegment` có hai ánh xạ: **A → Retail**, **B → Wholesale**.
+Reference table `AccountSegment` has two mappings: **A → Retail**, **B → Wholesale**.
 
-Kết quả mong đợi khi tính theo **thời gian giao dịch**:
+Expected results computed by **transaction time**:
 
 | accountId | segment | windowStartUtc | totalAmountVnd |
 | --- | --- | --- | ---: |
 | A | Retail | 10:00:00 | 200000 |
 | B | Wholesale | 10:01:00 | 50000 |
 
-Quy tắc cửa sổ là `[10:00:00, 10:01:00)` và `[10:01:00, 10:02:00)`; đầu khoảng được lấy, cuối khoảng không được lấy. Bản E102 gửi lại chỉ được tính một lần; PENDING không được tính; tiền âm trong ví dụ bị cách ly. Khi thay đổi những giả định này, kết quả và hợp đồng phải được điều chỉnh.
+Window rules are `[10:00:00, 10:01:00)` and `[10:01:00, 10:02:00)`; start inclusive, end exclusive. Replayed E102 is counted once; PENDING is excluded; negative amounts in this example are quarantined. Changing any of these assumptions requires updating both results and contracts.
 
-## 3. Cấu trúc của một hợp đồng công đoạn
+## 3. Structure of a Stage Contract
 
-Một công đoạn có thể mô tả bằng bộ thông tin sau:
+A stage can be specified using the following checklist:
 
-| Thành phần | Câu hỏi phải trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| **Tên và trách nhiệm** | Công đoạn làm đúng việc gì, ai sở hữu? | `NormalizePayment` chuyển kiểu và chuẩn hóa múi giờ |
-| **Input schema** | Nhận kiểu dữ liệu nào, trường nào bắt buộc? | `RawPayment` có `amountVnd: string` |
-| **Grain của input** | Một bản ghi biểu diễn đơn vị nào? | Một thông điệp được nguồn phát ra |
-| **Khóa/phiên bản** | Dựa vào gì để nhận diện và sắp thứ tự? | `eventId`; nếu có cập nhật, thêm `paymentId + revision` |
-| **Điều kiện trước (precondition)** | Consumer được quyền giả định điều gì? | Chuỗi thời gian tuân định dạng đã công bố |
-| **Biến đổi được phép** | Đổi kiểu, lọc, tách, join hoặc tính toán gì? | Chuyển `amountVnd` sang `long` |
-| **Output schema và grain** | Trả về kiểu gì, mỗi bản ghi mang nghĩa nào? | `Payment` với `Instant occurredAt` |
-| **Điều kiện sau (postcondition)** | Điều gì đúng với mọi bản ghi thành công? | Không còn timestamp không phân tích được |
-| **Cardinality** | Một đầu vào có thể tạo bao nhiêu đầu ra? | Chuẩn hóa thành công: 1→1; lỗi: 1→0 + thông báo lỗi |
-| **Nhánh lỗi** | Bản ghi lỗi đi đâu, có retry không? | Parse lỗi → quarantine, giữ payload và nguyên nhân |
-| **State, thời gian và đảm bảo** | Có lưu trạng thái, watermark, checkpoint không? | Dedup cần nhớ `eventId` đã xử lý |
-| **Truy vết và chỉ số** | Kiểm chứng bằng gì? | Đếm vào/ra/lỗi, contract version, offset |
+| **Name and responsibility** | What exact job does the stage perform, and who owns it? | `NormalizePayment` converts types and normalizes timezones |
+| **Input schema** | Which data types are accepted, and which fields are required? | `RawPayment` with `amountVnd: string` |
+| **Input grain** | What unit does one record represent? | One message emitted by the source |
+| **Key / version** | What identifies and orders records? | `eventId`; if updates exist, add `paymentId + revision` |
+| **Precondition** | What may the consumer assume? | Timestamp strings adhere to published format |
+| **Permitted transformations** | What type conversions, filters, splits, joins, or calculations happen? | Convert `amountVnd` to `long` |
+| **Output schema and grain** | What type is returned, and what does each record mean? | `Payment` with `Instant occurredAt` |
+| **Postcondition** | What holds true for every successful record? | No unparseable timestamps remain |
+| **Cardinality** | How many outputs can one input produce? | Successful normalization: 1→1; error: 1→0 + error record |
+| **Error branch** | Where do invalid records go, and are they retried? | Parse error → quarantine, preserving payload and reason |
+| **State, time, and guarantees** | Does it retain state, watermarks, or checkpoints? | Dedup must remember processed `eventId`s |
+| **Traceability and metrics** | How is it verified? | Input/output/error counts, contract version, offset |
 
-Hợp đồng này khác với mô tả hàm `input → output` đơn thuần. Nó còn xác định **ngữ nghĩa** và các trường hợp khi hàm không thể tạo đầu ra hợp lệ. Với pipeline nhiều bước, những điều này giúp phát hiện mâu thuẫn ngay trước khi triển khai.
+This contract goes beyond a plain `input → output` function signature. It also defines **semantics** and cases where a function cannot produce a valid output. In multi-step pipelines, this catches conflicts before implementation begins.
 
-### 3.1. Grain và cardinality là hai thông tin bắt buộc
+### 3.1. Grain and Cardinality Are Mandatory Details
 
-**Grain** là ý nghĩa của *một hàng*: một lần giao sự kiện, một giao dịch hợp lệ, một dòng sản phẩm, một tài khoản hay một cửa sổ tổng hợp. **Cardinality** cho biết một bản ghi vào có thể sinh bao nhiêu bản ghi ra.
+**Grain** is the meaning of *one row*: a single event delivery, a valid transaction, a line item, an account, or an aggregated window. **Cardinality** tells how many output records one input record can generate.
 
-| Phép xử lý | Cardinality thường gặp | Nguy cơ |
+| Operation | Typical Cardinality | Risk |
 | --- | --- | --- |
-| Chuẩn hóa kiểu hoặc đổi tên trường | 1→1 khi hợp lệ | Làm mất đơn vị/múi giờ |
-| Validation có quarantine | 1→1 thành công; 1→0 và ghi lỗi khi thất bại | Lặng lẽ bỏ dữ liệu |
-| Filter | 1→0 hoặc 1→1 | Lọc sai trạng thái nghiệp vụ |
-| Deduplication | Nhiều lần giao→một sự kiện logic | Nhầm bản cập nhật với sự kiện trùng |
-| Flatten/explode mảng | 1→N | Nhân số dòng và tổng tiền |
-| Join nhiều-một | 1→1 nếu tham chiếu duy nhất, đầy đủ | Thiếu khóa hoặc bảng tham chiếu trùng |
-| Join một-nhiều | 1→N | Nhân giá trị ở phía 1 |
-| Group/aggregate | N→1 cho mỗi khóa nhóm/cửa sổ | Mất nguồn gốc hoặc cộng trùng |
+| Type normalization or field renaming | 1→1 when valid | Losing units or timezones |
+| Validation with quarantine | 1→1 on success; 1→0 plus error log on failure | Silently dropping data |
+| Filter | 1→0 or 1→1 | Filtering the wrong business status |
+| Deduplication | Multiple deliveries → one logical event | Confusing an update with a duplicate event |
+| Flatten/explode array | 1→N | Multiplying row counts and sums |
+| Many-to-one join | 1→1 if reference is unique and complete | Missing keys or duplicate reference rows |
+| One-to-many join | 1→N | Multiplying amounts from the "1" side |
+| Group/aggregate | N→1 per group/window key | Losing lineage or double-counting |
 
-Một bước `join` không thể được ghi đơn giản là “giữ nguyên số bản ghi” nếu hợp đồng **không bảo đảm tính duy nhất** của phía được join. Một bước `groupBy` không thể được mô tả là “giữ nguyên khóa giao dịch” vì đầu ra đã chuyển grain sang **khóa nhóm**.
+A `join` step cannot be documented simply as "preserves record count" unless the contract **guarantees uniqueness** on the joined side. A `groupBy` step cannot be described as "preserves transaction key" because the output grain shifts to the **group key**.
 
-### 3.2. Ranh giới kiểu dữ liệu và ranh giới tin cậy
+### 3.2. Type Boundaries and Trust Boundaries
 
-Tên các kiểu logic gợi ý mức bảo đảm sau từng công đoạn:
+Logical type names suggest the guarantee level after each stage:
 
 ~~~text
 RawPayment
@@ -119,132 +119,132 @@ EnrichedPayment
 WindowTotal
 ~~~
 
-Đây là **tên kiểu logic trong tài liệu hợp đồng**; không bắt buộc tạo bảy class Java thật. Điều cần giữ là: một consumer của `ValidPayment` có thể tin rằng trường bắt buộc, số tiền và trạng thái đã được kiểm tra; một consumer của `UniquePayment` có thể tin rằng **các bản phát lại nằm trong phạm vi dedup đã cam kết** không còn xuất hiện hai lần.
+These are **logical type names in contract documentation**; creating seven actual Java classes is not mandatory. What must be preserved is that a consumer of `ValidPayment` can trust required fields, amounts, and statuses have been checked; a consumer of `UniquePayment` can trust **replays within the committed dedup scope** no longer appear twice.
 
-Nếu cùng một bản ghi `Payment` được truyền qua mọi bước nhưng không ghi rõ mức bảo đảm của nó, lập trình viên rất dễ kiểm tra trùng hoặc kiểm tra null lặp lại, hoặc nguy hiểm hơn là **bỏ sót kiểm tra**.
+If the same `Payment` record passes through every step without documenting its guarantee level, developers easily repeat null/validation checks—or worse, **miss critical checks**.
 
-## 4. Viết hợp đồng cho từng công đoạn của pipeline mẫu
+## 4. Writing Contracts for Each Stage of the Sample Pipeline
 
-### 4.1. Công đoạn 0 — Đọc dữ liệu nguồn
+### 4.1. Stage 0 — Reading the Source
 
-**Input:** thông điệp thô từ topic, file hoặc API; gồm payload và thông tin nguồn như `sourceSystem`, `partition`, `offset`, `ingestedAt`, `schemaVersion`.
+**Input:** raw messages from a topic, file, or API; includes payload and source metadata such as `sourceSystem`, `partition`, `offset`, `ingestedAt`, and `schemaVersion`.
 
-**Output:** `RawPayment` còn giữ giá trị theo định dạng nguồn (ví dụ số tiền và thời gian dạng chuỗi), cùng metadata có thể giúp đọc lại hoặc truy vết. **Grain:** một lần giao thông điệp.
+**Output:** `RawPayment` retaining source-formatted values (e.g., string amount and timestamp), plus metadata supporting replays or traceability. **Grain:** one message delivery.
 
-Trách nhiệm của bước đọc là xác định **phạm vi dữ liệu đã đọc**, ghi nhận vị trí nguồn và xử lý lỗi truyền tải. Nó không được tự quyết định rằng `PENDING` tương đương `PAID` hay lấy thời gian nhận làm thời gian giao dịch khi yêu cầu nghiệp vụ không như vậy.
+The read step is responsible for establishing **the range of data read**, recording source positions, and handling transport errors. It must not decide on its own that `PENDING` equals `PAID` or substitute ingestion time for transaction time when business rules require otherwise.
 
-**Các điều kiện cần thống nhất:** nguồn có đảm bảo thứ tự trong từng partition không; có phát lại sau lỗi không; snapshot có bị thay đổi trong khi đọc không; producer thông báo phiên bản schema ra sao; giới hạn kích thước payload là gì?
+**Points to align:** does the source guarantee per-partition ordering; can it replay after failures; can snapshots mutate mid-read; how do producers announce schema versions; what is the payload size limit?
 
-### 4.2. Công đoạn 1 — Chuẩn hóa (normalize)
+### 4.2. Stage 1 — Normalize
 
 **Input:** `RawPayment(eventId, paymentId, accountId, occurredAt: string, amountVnd: string, status: string)`.
 
-**Output thành công:** `Payment(eventId, paymentId, accountId, occurredAt: Instant, amountVnd: long, status: enum/string chuẩn)`. Bản ghi phải giữ định danh và ngữ nghĩa của sự kiện nguồn.
+**Success output:** `Payment(eventId, paymentId, accountId, occurredAt: Instant, amountVnd: long, status: canonical enum/string)`. Records must preserve source event identifiers and semantics.
 
-**Biến đổi cho phép:** cắt khoảng trắng được quy định; chuẩn hóa chữ hoa của `status`; parse thời điểm ISO-8601 có offset rõ ràng về `Instant`; parse số nguyên VND. Không chuyển đổi giá tiền theo một tỷ giá tự chọn; không gán thời điểm máy chủ nếu thiếu `occurredAt`.
+**Permitted transformations:** specified whitespace trimming; uppercasing `status`; parsing ISO-8601 timestamps with explicit offset to `Instant`; parsing integer VND amounts. Do not convert currencies using an ad-hoc exchange rate; do not substitute server time if `occurredAt` is missing.
 
-**Cardinality:** 1→1 nếu parse thành công; bản ghi lỗi parse được đưa sang `ParseError`. Ví dụ nguồn gửi `amountVnd="abc"` thì không nên âm thầm biến thành 0.
+**Cardinality:** 1→1 on parse success; unparseable records go to `ParseError`. For example, if the source sends `amountVnd="abc"`, do not silently coerce it to 0.
 
-**Điều kiện sau:** trường thời gian và số tiền đã có kiểu dữ liệu mà công đoạn tiếp theo có thể xử lý; vẫn cần validation nghiệp vụ riêng.
+**Postcondition:** timestamp and amount fields now have types that subsequent stages can process; business validation is still required separately.
 
-### 4.3. Công đoạn 2 — Kiểm tra hợp lệ (validate)
+### 4.3. Stage 2 — Validate
 
-**Input:** `Payment` đã parse thành công.
+**Input:** successfully parsed `Payment`.
 
-**Output thành công:** `ValidPayment` thỏa các ràng buộc đã công bố: ID không rỗng, `amountVnd > 0` cho loại thanh toán mẫu, `status ∈ {PAID, PENDING}`, `occurredAt` hợp lệ.
+**Success output:** `ValidPayment` satisfying published constraints: non-blank IDs, `amountVnd > 0` for the sample payment type, `status ∈ {PAID, PENDING}`, valid `occurredAt`.
 
-**Đầu ra lỗi:** `ValidationError` chứa `eventId` nếu có, vị trí nguồn, field gây lỗi, mã lỗi, phiên bản hợp đồng và dữ liệu gốc được bảo vệ theo quy định. Dữ liệu sai có thể vào **quarantine/DLQ** để sửa hoặc điều tra.
+**Error output:** `ValidationError` containing `eventId` if present, source position, offending field, error code, contract version, and original data protected per security policy. Invalid records can go to **quarantine/DLQ** for correction or investigation.
 
-**Cardinality:** 1→1 hoặc 1→0 + một biên bản lỗi. **Không retry vô hạn** với lỗi do dữ liệu vốn không hợp lệ; retry chỉ thích hợp cho nguyên nhân tạm thời có thể phục hồi.
+**Cardinality:** 1→1 or 1→0 plus one error record. **Never retry indefinitely** on intrinsically invalid data; retries suit only transient, recoverable causes.
 
-Ví dụ E105 có `amountVnd=-10000`, dù parse được thành `long`, vẫn thất bại ở bước này. Điều đó minh họa ranh giới giữa **đúng kiểu** và **đúng nghiệp vụ**.
+For example, E105 has `amountVnd=-10000`; though parseable as a `long`, it fails here. That illustrates the boundary between **well-typed** and **business-valid**.
 
-### 4.4. Công đoạn 3 — Lọc theo quy tắc nghiệp vụ (filter)
+### 4.4. Stage 3 — Business Filter
 
-**Input:** `ValidPayment`, đã được chứng thực rằng `status` nằm trong miền giá trị hợp lệ.
+**Input:** `ValidPayment`, already certified that `status` belongs to the valid domain.
 
-**Output:** `PaidPayment` chỉ có `status=PAID`. PENDING bị loại **khỏi chỉ số này**, không có nghĩa bản ghi nguồn bị xóa hoặc bị kết luận là lỗi.
+**Output:** `PaidPayment` with `status=PAID` only. PENDING is excluded **from this metric**, which does not mean the source record is deleted or flagged as erroneous.
 
-**Cardinality:** 1→0 hoặc 1→1. **Bất biến:** mọi output đều là PAID; không thay đổi `amountVnd` và `occurredAt` của bản ghi được giữ.
+**Cardinality:** 1→0 or 1→1. **Invariant:** all outputs are PAID; `amountVnd` and `occurredAt` of retained records remain unchanged.
 
-Ví dụ E104 hợp lệ về schema nhưng không được tính vào phép tổng vì trạng thái PENDING. Nhờ phân biệt validation với filter, biểu đồ vận hành có thể báo **“1 record bị loại bởi nghiệp vụ”** thay vì gộp nhầm vào “record lỗi”.
+For example, E104 is schema-valid yet excluded from the sum because its status is PENDING. By separating validation from filtering, operational dashboards can report **"1 record excluded by business rule"** instead of misreporting it as an "error record".
 
-### 4.5. Công đoạn 4 — Loại trùng (deduplicate)
+### 4.5. Stage 4 — Deduplicate
 
-**Input:** `PaidPayment`, có `eventId` do nguồn cung cấp.
+**Input:** `PaidPayment`, carrying source-supplied `eventId`.
 
-**Output:** `UniquePayment` gồm một bản đại diện cho mỗi **sự kiện logic** trong phạm vi thời gian/khóa đã cam kết. Trong ví dụ, E102 xuất hiện hai lần với **nội dung giống nhau**, nên chỉ một bản tiếp tục sang bước join.
+**Output:** `UniquePayment` containing one representative per **logical event** within the committed key/time horizon. In the example, E102 appears twice with **identical content**, so only one advances to the join step.
 
-**Các quyết định bắt buộc của hợp đồng:**
+**Mandatory contract decisions:**
 
-- **Khóa dedup:** `eventId`, hay cặp `(source, eventId)` nếu ID chỉ duy nhất trong một nguồn? Không tự coi `paymentId` là khóa delivery.
-- **Phạm vi thời gian:** nhớ ID trong bao lâu, có đủ để chịu các lần replay muộn không?
-- **Xung đột:** hai bản cùng ID nhưng khác `amountVnd` hoặc `occurredAt` phải **báo xung đột**, không tùy tiện lấy bản đầu/cuối.
-- **Bản cập nhật:** nếu một `paymentId` có nhiều `revision` hợp lệ, đây không phải lỗi gửi trùng; cần công đoạn versioning/upsert hoặc logic điều chỉnh riêng.
-- **Tính bền vững:** trong streaming, dedup phải lưu state và khôi phục nhất quán với offset/checkpoint.
+- **Dedup key:** `eventId`, or `(source, eventId)` if IDs are unique only per source? Do not assume `paymentId` is the delivery key.
+- **Time horizon:** how long IDs are remembered—long enough to cover late replays?
+- **Conflicts:** two deliveries sharing an ID with different `amountVnd` or `occurredAt` must **report a conflict**, never arbitrarily pick first or last.
+- **Updates:** if one `paymentId` has multiple valid `revision`s, that is not duplicate delivery; a dedicated versioning/upsert or adjustment stage is required.
+- **Durability:** in streaming, deduplication must persist state and recover consistently with offsets/checkpoints.
 
-**Cardinality:** N lần giao trùng → 1 sự kiện; E102 làm giảm số bản ghi từ **4 xuống 3** ở công đoạn này.
+**Cardinality:** N duplicate deliveries → 1 event; E102 reduces the record count from **4 down to 3** at this stage.
 
-### 4.6. Công đoạn 5 — Join dữ liệu tham chiếu (enrich)
+### 4.6. Stage 5 — Join Reference Data (Enrich)
 
-**Input chính:** `UniquePayment`; **input phụ:** bảng `AccountSegment(accountId, segment, validFrom, validTo?)` hoặc snapshot đã được chỉ định.
+**Primary input:** `UniquePayment`; **secondary input:** `AccountSegment(accountId, segment, validFrom, validTo?)` table or designated snapshot.
 
-**Output:** `EnrichedPayment` có đầy đủ thuộc tính gốc và `segment`. Với tập mẫu: A → Retail, B → Wholesale.
+**Output:** `EnrichedPayment` containing all original attributes plus `segment`. For the sample set: A → Retail, B → Wholesale.
 
-**Hợp đồng cần làm rõ:**
+**Contract clarifications needed:**
 
-1. **Khóa join:** `accountId` chính xác, có hay không chuẩn hóa case/tenant.
-2. **Cardinality:** mỗi `accountId` ở mốc thời gian cần **một** nhóm khách hàng; nếu bảng tham chiếu có hai dòng cùng hiệu lực, phải xử lý xung đột, không nhân đôi giao dịch.
-3. **Ngữ nghĩa thời gian:** lấy `segment` *hiện hành* hay *tại thời điểm occurredAt*? Nếu báo cáo lịch sử theo phân nhóm lúc giao dịch, cần **temporal/as-of join**.
-4. **Thiếu ánh xạ:** chờ bảng tham chiếu, gán `UNKNOWN` theo quy tắc, cách ly, hoặc chuyển sang nhánh xử lý riêng; phải có quyết định nghiệp vụ trước khi triển khai.
-5. **Độ mới của bảng tham chiếu:** dùng snapshot nào, bao lâu refresh, cách chạy lại nếu ánh xạ thay đổi.
+1. **Join key:** exact `accountId`, and whether case/tenant normalization applies.
+2. **Cardinality:** each `accountId` at a point in time needs **one** customer segment; if the reference table has two overlapping active rows, resolve conflict rather than duplicating the transaction.
+3. **Time semantics:** use *current* `segment` or segment *at `occurredAt`* ? Historical reporting reflecting segment at transaction time requires a **temporal/as-of join**.
+4. **Missing mapping:** wait for reference data, assign `UNKNOWN` per rule, quarantine, or route separately; a business decision is required before coding.
+5. **Reference freshness:** which snapshot is used, how often it refreshes, and how reruns work if mappings change.
 
-**Cardinality kỳ vọng:** 1→1 khi tra cứu đầy đủ và duy nhất. Nếu input có 3 giao dịch mà output thành 5 vì bảng tham chiếu bị nhân bản, kết quả tổng sẽ sai.
+**Expected cardinality:** 1→1 when lookup is complete and unique. If 3 input transactions turn into 5 outputs due to duplicate reference rows, totals will be wrong.
 
-### 4.7. Công đoạn 6 — Gom nhóm và tổng hợp theo cửa sổ (aggregate)
+### 4.7. Stage 6 — Windowed Grouping and Aggregation
 
-**Input:** `EnrichedPayment` với số tiền VND, `accountId`, `segment` và `occurredAt`.
+**Input:** `EnrichedPayment` with VND amount, `accountId`, `segment`, and `occurredAt`.
 
-**Khóa nhóm:** `(accountId, segment, windowStartUtc)`. **Cửa sổ:** tumbling window dài một phút, xác định bằng **event time** `occurredAt`, khoảng nửa mở `[start, end)`.
+**Group key:** `(accountId, segment, windowStartUtc)`. **Window:** one-minute tumbling window determined by **event time** `occurredAt`, half-open interval `[start, end)`.
 
-**Output:** `WindowTotal(accountId, segment, windowStartUtc, totalAmountVnd, outputRevision?)`. **Grain:** một kết quả cho mỗi khóa nhóm/cửa sổ, có thể được phát lại dưới revision mới nếu cho phép sửa số liệu.
+**Output:** `WindowTotal(accountId, segment, windowStartUtc, totalAmountVnd, outputRevision?)`. **Grain:** one result per group/window key, potentially re-emitted under a new revision if corrections are allowed.
 
-**Biến đổi:** tổng `amountVnd` của các giao dịch hợp lệ và duy nhất trong cùng nhóm. Ví dụ A/Retail lúc 10:00 có 120000 + 80000 = 200000; B/Wholesale lúc 10:01 có 50000.
+**Transformation:** sum `amountVnd` of valid, unique transactions in the same group. Example: A/Retail at 10:00 yields 120000 + 80000 = 200000; B/Wholesale at 10:01 yields 50000.
 
-**Cardinality:** N giao dịch→một kết quả cho **mỗi nhóm**; không thể đếm “số giao dịch” bằng “số hàng output”.
+**Cardinality:** N transactions → one result per **group**; you cannot count "transactions" by counting "output rows".
 
-**State và thời gian:** trong batch có thể tính từ snapshot đã chốt; trong streaming phải giữ tổng tích lũy theo khóa. Watermark và chính sách cho phép đến muộn quyết định khi nào phát/chốt kết quả và xử lý sửa đổi. **Watermark không bảo đảm** mọi sự kiện cũ đã đến. Nếu sự kiện tới muộn sau khi đã công bố, công đoạn cần hợp đồng cho correction hoặc luồng đối soát/backfill.
+**State and time:** batch can compute from a pinned snapshot; streaming must retain running sums per key. Watermarks and allowed-lateness policies decide when to emit/finalize results and handle revisions. **Watermarks do not guarantee** every older event has arrived. If an event arrives past publication, the stage needs a contract for corrections or reconciliation/backfill.
 
-### 4.8. Công đoạn 7 — Ghi kết quả (sink)
+### 4.8. Stage 7 — Write Results (Sink)
 
-**Input:** `WindowTotal` cùng metadata như `contractVersion`, `sourceSnapshot/offsetRange`, `jobRunId` hoặc `checkpointId` và `outputRevision` khi cần.
+**Input:** `WindowTotal` alongside metadata such as `contractVersion`, `sourceSnapshot/offsetRange`, `jobRunId` or `checkpointId`, and `outputRevision` when needed.
 
-**Output nghiệp vụ:** dòng có thể truy vấn trong bảng/dashboard theo khóa xác định. Hợp đồng phải ghi rõ **upsert theo khóa nhóm**, hay append event kết quả có revision, hay chốt partition bất biến. Đừng giả định mọi sink đều xử lý việc phát lại an toàn.
+**Business output:** queryable rows in a table/dashboard by defined key. The contract must state whether to **upsert by group key**, append versioned result events, or replace immutable partitions. Never assume every sink handles replays safely.
 
-**Đảm bảo cần quyết định:**
+**Guarantees to decide:**
 
-- Khi ghi thành công nhưng consumer chết trước checkpoint, thông điệp có thể được đọc lại. Sink phải chịu được **ghi lặp**, ví dụ **upsert idempotent theo khóa và revision** hoặc giao dịch phù hợp.
-- Khi ghi thất bại do mạng, dùng retry có backoff và giới hạn; nếu không thể ghi, chuyển trạng thái lỗi và **không xác nhận đã xử lý thành công**.
-- Nếu báo cáo có bản tạm thời và bản cuối, cần định nghĩa trạng thái `PRELIMINARY/FINAL/CORRECTED` hoặc revision. Đừng tự công bố bản tạm thời là đã chốt.
-- Nếu sink chỉ hỗ trợ thao tác “cộng thêm”, replay có thể làm tổng tăng hai lần; cần giao dịch hoặc cơ chế kiểm soát lần ghi.
+- When writes succeed but the consumer crashes before checkpointing, messages can be re-read. The sink must tolerate **duplicate writes**, e.g., **idempotent upsert by key and revision** or suitable transactions.
+- When writes fail due to network issues, use bounded retries with backoff; if still failing, transition to an error state and **do not acknowledge processing success**.
+- If reports distinguish preliminary and final results, define `PRELIMINARY/FINAL/CORRECTED` statuses or revisions. Never publish preliminary results as finalized.
+- If a sink only supports "add delta", replays can double totals; transactions or write-deduplication controls are required.
 
-**Điều kiện sau:** người đọc thấy đúng bản kết quả theo khóa/revision đã cam kết, kèm trạng thái dữ liệu và khả năng truy vết.
+**Postcondition:** readers see the committed result per key/revision along with data status and traceability.
 
-## 5. Bảng hợp đồng bàn giao giữa các công đoạn
+## 5. Inter-Stage Handoff Contract Matrix
 
-Bảng sau có thể dùng làm **tài liệu rà soát thiết kế** trước khi viết Java hoặc SQL.
+The table below can serve as a **design review document** before writing Java or SQL.
 
-| Ranh giới | Đầu vào | Đầu ra thành công | Bất biến / kiểm tra |
+| Boundary | Input | Successful Output | Invariant / Check |
 | --- | --- | --- | --- |
-| Source → Normalize | `RawPayment`, metadata nguồn | `Payment` đã parse và chuẩn hóa | Giữ `eventId`; thời gian có offset rõ; parse lỗi tách riêng |
-| Normalize → Validate | `Payment` có kiểu | `ValidPayment` | ID không rỗng; tiền dương; trạng thái hợp lệ |
-| Validate → Filter | `ValidPayment` | `PaidPayment` | Chỉ PAID, không thay đổi tiền và event time |
-| Filter → Dedup | `PaidPayment` | `UniquePayment` | Một event logic/ID; cùng ID khác payload báo xung đột |
-| Dedup → Join | `UniquePayment` và snapshot tài khoản | `EnrichedPayment` | Một segment phù hợp cho mỗi giao dịch; không nhân hàng |
-| Join → Aggregate | `EnrichedPayment` | `WindowTotal` | Tổng theo khóa và phút UTC, có chính sách dữ liệu muộn |
-| Aggregate → Sink | `WindowTotal` + revision/provenance | Bảng kết quả | Ghi idempotent; biết trạng thái publish/checkpoint |
+| Source → Normalize | `RawPayment`, source metadata | Parsed & normalized `Payment` | Preserves `eventId`; explicit offset on time; parse errors separated |
+| Normalize → Validate | Typed `Payment` | `ValidPayment` | Non-blank IDs; positive amount; valid status |
+| Validate → Filter | `ValidPayment` | `PaidPayment` | Only PAID; amount and event time unchanged |
+| Filter → Dedup | `PaidPayment` | `UniquePayment` | One logical event per ID; same ID different payload flags conflict |
+| Dedup → Join | `UniquePayment` and account snapshot | `EnrichedPayment` | Exactly one segment per transaction; no row multiplication |
+| Join → Aggregate | `EnrichedPayment` | `WindowTotal` | Sum by key and UTC minute with late-data policy |
+| Aggregate → Sink | `WindowTotal` + revision/provenance | Output table | Idempotent write; known publish/checkpoint state |
 
-**Ví dụ hợp đồng dưới dạng tài liệu cấu trúc:** đây chỉ là bản minh họa thiết kế, không phải YAML metadata bài học hay cấu hình của framework cụ thể.
+**Structured contract document example:** this is purely a design illustration, not lesson metadata YAML or a specific framework config.
 
 ~~~yaml
 stage: aggregate-payment-per-minute
@@ -285,49 +285,49 @@ observability:
   - corrected-windows
 ~~~
 
-Trong hệ thống thật, các giá trị `lateEventPolicy`, thời gian lưu state, ngưỡng lag, loại transaction và schema output phải được xác định **cụ thể**, không thể chỉ ghi tên chính sách chung rồi xem như đã đủ để vận hành.
+In production systems, `lateEventPolicy`, state retention duration, lag thresholds, transaction types, and output schemas must be **concretely** specified—listing generic policy names alone is insufficient to operate.
 
-## 6. Kiểm tra số bản ghi qua từng ranh giới
+## 6. Checking Record Counts Across Every Boundary
 
-Trên bộ dữ liệu ở mục 2:
+On the dataset in section 2:
 
-| Công đoạn | Số vào | Số ra thành công | Số không đi tiếp | Nguyên nhân |
+| Stage | In | Out (Success) | Dropped/Diverted | Reason |
 | --- | ---: | ---: | ---: | --- |
-| Đọc nguồn | 6 | 6 | 0 | Tất cả đã được đọc thành công |
-| Chuẩn hóa | 6 | 6 | 0 | Tất cả parse được |
-| Validation | 6 | 5 | 1 | E105 có số tiền âm |
-| Lọc `PAID` | 5 | 4 | 1 | E104 có status PENDING |
-| Loại trùng | 4 | 3 | 1 | Bản gửi lại E102 |
-| Join segment | 3 | 3 | 0 | A và B có ánh xạ duy nhất |
-| Tổng hợp | 3 | 2 nhóm | — | Ba giao dịch gom thành hai cửa sổ |
-| Ghi sink | 2 nhóm | 2 dòng đích | 0 | Upsert thành công |
+| Read source | 6 | 6 | 0 | All read successfully |
+| Normalize | 6 | 6 | 0 | All parsed |
+| Validation | 6 | 5 | 1 | E105 has negative amount |
+| Filter `PAID` | 5 | 4 | 1 | E104 has status PENDING |
+| Deduplicate | 4 | 3 | 1 | Replay of E102 |
+| Join segment | 3 | 3 | 0 | A and B have unique mappings |
+| Aggregate | 3 | 2 groups | — | Three transactions grouped into two windows |
+| Write sink | 2 groups | 2 target rows | 0 | Upsert succeeded |
 
-Ở **những bước một-một hoặc loại bỏ bản ghi**, ta có thể đối chiếu:
-
-~~~text
-6 bản ghi nguồn
-= 1 bản ghi không hợp lệ
-+ 1 bản ghi hợp lệ nhưng không thuộc chỉ số
-+ 1 bản giao trùng
-+ 3 sự kiện hợp lệ, duy nhất, được tính
-~~~
-
-Ở bước **tổng hợp**, không dùng phép so sánh số hàng vào bằng số hàng ra; phải đối soát theo **giá trị**, **khóa nhóm** và **số thành phần**:
+For **one-to-one or record-dropping steps**, we can reconcile:
 
 ~~~text
-3 sự kiện được tính
-= 2 sự kiện của A/Retail trong phút 10:00
-+ 1 sự kiện của B/Wholesale trong phút 10:01
-
-Tổng tiền trước aggregate = 120000 + 80000 + 50000 = 250000 VND
-Tổng tiền các nhóm output = 200000 + 50000 = 250000 VND
+6 source records
+= 1 invalid record
++ 1 valid record outside metric
++ 1 duplicate delivery
++ 3 valid, unique, counted events
 ~~~
 
-Những phương trình trên chỉ đúng trong điều kiện của bài: dữ liệu nguồn đã được phân lớp đầy đủ, không còn nhánh chưa thống kê, join không nhân hàng, và mỗi giao dịch được tính đúng một lần. Nếu có `explode` hoặc join một-nhiều hợp lệ, phải đối chiếu theo **đúng grain** thay vì so sánh số hàng trực tiếp.
+For the **aggregation** step, do not assert input row count equals output row count; reconcile by **value**, **group key**, and **component counts**:
 
-## 7. Ví dụ Java 17 với hợp đồng đầu vào/đầu ra tách bạch
+~~~text
+3 counted events
+= 2 events for A/Retail in minute 10:00
++ 1 event for B/Wholesale in minute 10:01
 
-Chương trình sau mô phỏng pipeline trên **một tập dữ liệu hữu hạn**. Các record là cấu trúc dữ liệu nội bộ; từng danh sách và map thể hiện ranh giới của một công đoạn. Ví dụ giữ lại các đầu ra trung gian để việc kiểm tra và đối soát dễ hiểu.
+Total amount before aggregate = 120000 + 80000 + 50000 = 250000 VND
+Total amount across output groups = 200000 + 50000 = 250000 VND
+~~~
+
+These equations hold under the lesson's conditions: source data is exhaustively classified, no uncounted branch exists, the join does not multiply rows, and each transaction is counted once. If a valid `explode` or one-to-many join occurs, reconcile at the **appropriate grain** rather than comparing raw row counts directly.
+
+## 7. Java 17 Example with Explicit Input/Output Contracts
+
+The program below simulates the pipeline over **a bounded dataset**. Records are internal data structures; each list and map represents a stage boundary. The example retains intermediate outputs to make checking and reconciliation easy to follow.
 
 ~~~java
 import java.time.Instant;
@@ -341,22 +341,22 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 public class StageContractsExample {
-    // Input: bản ghi đã được giải mã khỏi phương tiện truyền.
+    // Input: record decoded from transport.
     record RawPayment(
         String eventId, String paymentId, String accountId,
         String occurredAt, String amountVnd, String status
     ) {}
 
-    // Sau normalize: số tiền và thời gian đã có kiểu cụ thể.
+    // After normalize: amount and timestamp have concrete types.
     record Payment(
         String eventId, String paymentId, String accountId,
         Instant occurredAt, long amountVnd, String status
     ) {}
 
-    // Sau enrich: bổ sung nhóm khách hàng.
+    // After enrich: customer segment added.
     record EnrichedPayment(Payment payment, String segment) {}
 
-    // Sau aggregate: một hàng cho mỗi khóa nhóm và phút.
+    // After aggregate: one row per group key and minute.
     record WindowKey(String accountId, String segment, Instant minuteStartUtc) {}
 
     static String trimOrEmpty(String text) {
@@ -386,8 +386,8 @@ public class StageContractsExample {
         Map<String, Payment> uniqueByEvent = new LinkedHashMap<>();
         for (Payment payment : payments) {
             Payment prior = uniqueByEvent.putIfAbsent(payment.eventId(), payment);
-            // Nếu hai bản dùng chung eventId nhưng khác nội dung, không được
-            // tùy ý chọn một để cộng vào kết quả nghiệp vụ.
+            // If two records share an eventId with different content, do not
+            // arbitrarily pick one to include in business results.
             if (prior != null && !prior.equals(payment)) {
                 throw new IllegalStateException(
                     "Conflicting eventId: " + payment.eventId()
@@ -413,7 +413,7 @@ public class StageContractsExample {
                 "2026-11-29T10:01:40Z", "-10000", "PAID")
         );
 
-        // 1. Normalize. Lỗi parse đi vào nhánh quarantine.
+        // 1. Normalize. Parse errors go to quarantine.
         List<Payment> normalized = new ArrayList<>();
         List<String> quarantine = new ArrayList<>();
         for (RawPayment raw : input) {
@@ -424,7 +424,7 @@ public class StageContractsExample {
             }
         }
 
-        // 2. Validate. Dữ liệu parse được vẫn có thể sai nghiệp vụ.
+        // 2. Validate. Parseable data can still violate business rules.
         List<Payment> validPayments = new ArrayList<>();
         for (Payment p : normalized) {
             if (valid(p)) {
@@ -434,15 +434,15 @@ public class StageContractsExample {
             }
         }
 
-        // 3. Filter. PENDING hợp lệ nhưng không thuộc chỉ số này.
+        // 3. Filter. PENDING is valid but outside this metric.
         List<Payment> paid = validPayments.stream()
             .filter(p -> p.status().equals("PAID"))
             .toList();
 
-        // 4. Dedup. Bản E102 trùng được giữ đúng một lần.
+        // 4. Dedup. Duplicate E102 is retained once.
         Map<String, Payment> unique = deduplicate(paid);
 
-        // 5. Join với snapshot tham chiếu duy nhất theo accountId.
+        // 5. Join with unique reference snapshot by accountId.
         Map<String, String> segmentByAccount = Map.of(
             "A", "Retail", "B", "Wholesale"
         );
@@ -458,8 +458,8 @@ public class StageContractsExample {
             })
             .toList();
 
-        // 6. Tổng hợp theo event time, phút UTC.
-        // Math.addExact giúp phát hiện tràn long thay vì cộng sai âm thầm.
+        // 6. Aggregate by event time, UTC minute.
+        // Math.addExact detects long overflow instead of silently wrapping.
         Map<WindowKey, Long> totals = enriched.stream()
             .collect(Collectors.groupingBy(
                 ep -> new WindowKey(
@@ -475,7 +475,7 @@ public class StageContractsExample {
                 )
             ));
 
-        // 7. Bản demo in kết quả; production sẽ dùng sink idempotent.
+        // 7. Demo prints results; production uses an idempotent sink.
         System.out.printf(
             "raw=%d normalized=%d valid=%d paid=%d unique=%d "
                 + "enriched=%d windows=%d quarantined=%d%n",
@@ -499,7 +499,7 @@ public class StageContractsExample {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 raw=6 normalized=6 valid=5 paid=4 unique=3 enriched=3 windows=2 quarantined=1
@@ -507,155 +507,155 @@ A | Retail | 2026-11-29T10:00:00Z | 200000
 B | Wholesale | 2026-11-29T10:01:00Z | 50000
 ~~~
 
-### 7.1. Các giới hạn cố ý của mã minh họa
+### 7.1. Intentional Limitations of the Sample Code
 
-- `java.util.stream.Stream` trong ví dụ xử lý **collection hữu hạn trong JVM**. Nó không tự đảm bảo offset, checkpoint, backpressure, watermark hay exactly-once trong hệ thống streaming.
-- Đây là ví dụ **một snapshot dữ liệu**: các sự kiện đã tới đầy đủ trong đầu vào. Mã chưa xử lý **dữ liệu đến muộn, phiên bản cập nhật giao dịch hoặc hoàn tiền**. Các trường hợp đó cần hợp đồng nghiệp vụ và state bổ sung.
-- `normalize` và `valid` được tách để người học quan sát rõ **parse/đổi kiểu** khác **validation**. Với dữ liệu sản xuất, lỗi phải giữ metadata nguồn và mã lỗi chi tiết theo quy định, thay vì chỉ tạo một chuỗi thông báo.
-- Dedup dùng map **trong bộ nhớ một lần chạy**. Khả năng phát lại sau restart cần lưu trạng thái bền vững và thời gian giữ khóa dedup phù hợp.
-- Ví dụ **dừng job** nếu hai bản có cùng ID nhưng khác payload hoặc join thiếu ánh xạ. Một pipeline production thường phải chuyển bản ghi sang nhánh cách ly hoặc phát cảnh báo theo chính sách được phê duyệt.
-- Kết quả ví dụ được **in ra stdout**, chưa được ghi vào sink thật. Khi dùng sink, phải xác định khóa, revision, giao dịch, retry và cách xử lý ghi lặp.
-- Mã gộp theo `segment` từ snapshot hiện tại. Nếu yêu cầu **nhóm khách hàng tại thời điểm giao dịch**, tham chiếu phải hỗ trợ phiên bản hiệu lực theo thời gian.
-- Với các nhóm có hàng triệu sự kiện, phải kiểm soát tràn số, kích thước state và khả năng phân vùng; `Math.addExact` phát hiện overflow nhưng tự nó không giải quyết được phạm vi giá trị.
+- `java.util.stream.Stream` here processes **bounded collections inside one JVM**. It does not automatically provide offsets, checkpoints, backpressure, watermarks, or exactly-once guarantees in streaming systems.
+- This is a **single data snapshot**: all events are already present in the input. The code does not handle **late-arriving data, transaction update revisions, or refunds**. Those require business contracts and additional state.
+- `normalize` and `valid` are separated so learners clearly see **parsing/type conversion** versus **validation**. With production data, errors must preserve source metadata and detailed error codes per policy rather than just creating a message string.
+- Deduplication uses an **in-memory single-run map**. Surviving restarts requires durable state storage and appropriate deduplication key retention.
+- The example **aborts the job** if two deliveries share an ID with different payloads or if a join misses a mapping. A production pipeline normally routes those records to quarantine or emits alerts per approved policy.
+- Results are **printed to stdout**, not written to a real sink. When writing to a sink, define keys, revisions, transactions, retries, and duplicate-write handling.
+- The code joins `segment` from a current snapshot. If business rules require **customer segment at transaction time**, the reference table must support time-effective versions.
+- For groups with millions of events, manage overflow, state size, and partitioning; `Math.addExact` catches overflow but does not itself expand the numeric range.
 
-Điểm học quan trọng là **người nhận mỗi danh sách không phải đoán danh sách đã trải qua các kiểm tra nào**. Tên ranh giới và bất biến giúp thiết kế kiểm thử cục bộ, gắn trách nhiệm rõ ràng và phát hiện lỗi nhanh.
+The key takeaway is that **the recipient of each list does not have to guess which checks the list has already passed**. Explicit boundary names and invariants enable local testing, clear ownership, and faster bug detection.
 
-## 8. Hợp đồng khác nhau thế nào giữa batch, micro-batch và streaming?
+## 8. How Contracts Differ Across Batch, Micro-Batch, and Streaming
 
-**Hợp đồng nghiệp vụ** về `PAID`, `amountVnd`, dedup, join và cửa sổ cần thống nhất; **hợp đồng thực thi** bổ sung các đảm bảo riêng của từng cách chạy.
+**Business contracts** for `PAID`, `amountVnd`, dedup, joins, and windows should stay unified; **execution contracts** add guarantees specific to each runtime mode.
 
-| Nội dung | Batch | Micro-batch | Streaming liên tục |
+| Topic | Batch | Micro-batch | Continuous Streaming |
 | --- | --- | --- | --- |
-| Phạm vi input | Snapshot/tệp/phân vùng chốt rõ ràng | Dòng đến được chia thành các lô nhỏ | Dòng sự kiện có thể không kết thúc |
-| Ranh giới xử lý | Một job trên tập hữu hạn | Lần chạy có batch ID và offsets | Sự kiện + trạng thái cập nhật liên tục |
-| Dedup | Có thể giữ tập ID trong phạm vi job hoặc truy vấn | State dedup phải tồn tại qua lô | State bền vững qua event/restart |
-| Join | Snapshot hoặc bảng tham chiếu đã chốt | Dữ liệu hai phía có thể nằm ở các lô khác nhau | Temporal/stream-stream join với thời gian giữ state |
-| Cửa sổ | Tính trên snapshot với phạm vi thời gian | Cửa sổ nghiệp vụ có thể qua nhiều lô | Watermark, trạng thái cửa sổ, late events |
-| Khôi phục | Chạy lại job/partition theo nguồn cố định | Replay batch từ checkpoint/offset | Replay event log + phục hồi state |
-| Ghi đích | Ghi có phiên bản hoặc thay partition an toàn | Upsert/transaction và checkpoint nhất quán | Idempotent sink hoặc giao dịch theo khả năng nền tảng |
+| Input scope | Clearly pinned snapshot/files/partitions | Incoming stream split into small batches | Potentially unbounded event stream |
+| Processing boundary | One job over a bounded set | Run with batch ID and offsets | Events + continuously updated state |
+| Dedup | Can hold ID set per job or query | Dedup state must persist across batches | Durable state across events/restarts |
+| Join | Snapshot or pinned reference table | Both sides may land in different batches | Temporal/stream-stream join with state retention |
+| Window | Computed on snapshot with time range | Business window may span micro-batches | Watermarks, window state, late events |
+| Recovery | Rerun job/partition from fixed source | Replay batch from checkpoint/offset | Replay event log + restore state |
+| Sink write | Versioned write or safe partition replace | Consistent upsert/transaction and checkpoint | Idempotent sink or transactions per platform capability |
 
-### 8.1. Đừng nhầm lô thực thi với cửa sổ nghiệp vụ
+### 8.1. Do Not Confuse Execution Batches with Business Windows
 
-Micro-batch xử lý một nhóm thông điệp **nhận trong khoảng vận hành**, chẳng hạn 2 giây. Cửa sổ nghiệp vụ `[10:00, 10:01)` nhóm sự kiện theo **occurredAt**. Một cửa sổ có thể nhận sự kiện từ nhiều micro-batch; một micro-batch cũng có thể chứa nhiều phút event time.
+A micro-batch processes a group of messages **received during an operational interval**, such as 2 seconds. Business window `[10:00, 10:01)` groups events by **occurredAt**. One business window can receive events from multiple micro-batches; one micro-batch can likewise span multiple event-time minutes.
 
-Nếu ghi tổng sau từng micro-batch, công đoạn sink phải biết kết quả là **giá trị tích lũy để upsert** hay **delta để cộng**. Nhầm hai loại này tạo ra lỗi cộng đôi rất khó phát hiện.
+When writing totals after each micro-batch, the sink stage must know whether the output is an **accumulated value to upsert** or a **delta to add**. Confusing the two creates subtle double-counting bugs.
 
-### 8.2. Metadata dùng để giữ tính nhất quán khi chạy phân tán
+### 8.2. Metadata Used to Maintain Consistency in Distributed Runs
 
-Ít nhất cần xem xét:
+Consider at least:
 
-- **`sourcePartition` / `sourceOffset` / `snapshotId`:** xác định chính xác phạm vi đã đọc.
-- **`eventId`, `paymentId`, `revision`:** phân biệt lần giao trùng và cập nhật hợp lệ.
-- **`eventTime`, `ingestedAt`, `processedAt`:** xác định cửa sổ và đo độ trễ, tránh trộn lẫn thời điểm nghiệp vụ với giờ nhận.
-- **`contractVersion` / `schemaVersion`:** để áp dụng đúng logic chuyển đổi và kiểm chứng sau khi nguồn đổi định dạng.
-- **`checkpointId` / `batchId` / `runId` / `outputRevision`:** giúp khôi phục, đối soát và xử lý ghi lại kết quả.
+- **`sourcePartition` / `sourceOffset` / `snapshotId`:** uniquely identifies the range read.
+- **`eventId`, `paymentId`, `revision`:** distinguishes duplicate deliveries from valid updates.
+- **`eventTime`, `ingestedAt`, `processedAt`:** assigns windows and measures latency without mixing business time with arrival time.
+- **`contractVersion` / `schemaVersion`:** applies the right transformation logic and validates after source format changes.
+- **`checkpointId` / `batchId` / `runId` / `outputRevision`:** supports recovery, reconciliation, and output rewrites.
 
-Không phải mọi metadata phải trở thành cột trong mỗi bảng dữ liệu cuối; có thể lưu ở manifest, state hoặc hệ thống lineage. Nhưng **phải có cách truy vết từ output về phạm vi input thực sự đã đóng góp**.
+Not every piece of metadata needs to become a column in every final table; some can live in manifests, state, or lineage systems. However, **there must be a way to trace outputs back to the exact input range that contributed to them**.
 
-### 8.3. Backpressure và điều tiết tải
+### 8.3. Backpressure and Load Throttling
 
-Nếu nguồn phát **10.000 sự kiện/giây** còn pipeline chỉ xử lý **7.000 sự kiện/giây**, backlog tăng khoảng **3.000 sự kiện/giây** khi tốc độ giữ nguyên. Một công đoạn join chậm hoặc một tài khoản có quá nhiều giao dịch có thể tạo điểm nghẽn.
+If the source emits **10,000 events/sec** while the pipeline only processes **7,000 events/sec**, backlog grows by roughly **3,000 events/sec** at sustained rates. A slow join stage or a single account with high transaction volume can create a bottleneck.
 
-Cần xác định tại mỗi ranh giới: giới hạn hàng đợi, năng lực xử lý, kích thước batch tối đa, cách tăng số consumer/partition, chính sách retry và giới hạn bộ nhớ/state. **Không được tự làm rơi dữ liệu tài chính** để giảm tải nếu hợp đồng không cho phép. Độ trễ tích lũy và kích thước hàng đợi là tín hiệu trực tiếp để vận hành backpressure.
+At each boundary, specify: queue limits, processing capacity, maximum batch size, scaling strategy for consumers/partitions, retry policy, and memory/state bounds. **Never drop financial data** to shed load unless the contract explicitly permits it. Growing lag and queue depth are direct signals to engage backpressure.
 
-## 9. Thiết kế các nhánh lỗi như những đầu ra chính thức
+## 9. Designing Error Branches as First-Class Outputs
 
-Chỉ ghi một mũi tên “happy path” là chưa đủ. Mỗi công đoạn có thể có **nhiều cổng đầu ra**:
+Drawing only a "happy path" arrow is insufficient. Each stage can have **multiple output ports**:
 
 ~~~mermaid
 flowchart TD
-    I["Stage input + source metadata"] --> C{"Kiểm tra theo hợp đồng"}
-    C -->|"Hợp lệ"| O["Success output"]
-    C -->|"Lỗi dữ liệu cố định"| Q["Quarantine + reason"]
-    C -->|"Lỗi phụ thuộc tạm thời"| R["Retry có giới hạn + backoff"]
+    I["Stage input + source metadata"] --> C{"Validate against contract"}
+    C -->|"Valid"| O["Success output"]
+    C -->|"Permanent data error"| Q["Quarantine + reason"]
+    C -->|"Transient dependency error"| R["Bounded retry + backoff"]
     R --> C
-    R -->|"Hết khả năng retry"| F["Incident / failed batch"]
+    R -->|"Retries exhausted"| F["Incident / failed batch"]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Nguyên nhân | Đầu ra phù hợp | Có retry tự động? |
+| Cause | Appropriate Output | Automatic Retry? |
 | --- | --- | --- |
-| `occurredAt` sai định dạng | `ParseError` / quarantine | Thường không, trừ khi nguồn được sửa |
-| `amountVnd` âm theo hợp đồng mẫu | `ValidationError` / quarantine | Không retry nguyên dữ liệu hỏng |
-| `PENDING` không thuộc metric | Filtered count / nhánh quan sát | Không phải lỗi |
-| Trùng `eventId`, cùng payload | Dedup metric | Không tạo thêm kết quả |
-| Trùng `eventId`, khác payload | Conflict record / cảnh báo | Cần phân xử; không chọn ngẫu nhiên |
-| Không có segment | Quarantine, chờ join hoặc `UNKNOWN` theo hợp đồng | Có thể chờ tham chiếu được bổ sung |
-| Sink timeout | Retry/backoff và kiểm soát lần ghi | Có, với cơ chế idempotent |
-| Checkpoint bị hỏng | Fail/recovery theo thiết kế state backend | Không được báo xử lý thành công tùy tiện |
+| Malformed `occurredAt` | `ParseError` / quarantine | Generally no, unless source is fixed |
+| Negative `amountVnd` under sample contract | `ValidationError` / quarantine | Do not retry inherently bad data |
+| `PENDING` excluded from metric | Filtered count / observability branch | Not an error |
+| Duplicate `eventId`, same payload | Dedup metric | Produces no additional output |
+| Duplicate `eventId`, different payload | Conflict record / alert | Needs adjudication; do not pick randomly |
+| Missing segment | Quarantine, wait for join, or `UNKNOWN` per contract | May wait if reference data arrives shortly |
+| Sink timeout | Retry/backoff with write control | Yes, using idempotent mechanisms |
+| Corrupted checkpoint | Fail/recover per state backend design | Never arbitrarily report success |
 
-Một bản ghi trong quarantine nên giữ **vị trí nguồn, mã lỗi, phiên bản hợp đồng, thời điểm và định danh để phát lại an toàn**. Không cần log toàn bộ dữ liệu nhạy cảm; việc lưu payload thô và quyền truy cập phải theo chính sách bảo vệ dữ liệu của hệ thống.
+A quarantined record should capture **source position, error code, contract version, timestamp, and safe replay identifiers**. Avoid logging sensitive raw payloads wholesale; storing raw payloads and access rights must obey the system's data protection policy.
 
-## 10. Kiểm thử từng hợp đồng và kiểm thử xuyên công đoạn
+## 10. Testing Individual Contracts and End-to-End Pipelines
 
-### 10.1. Contract test theo bước
+### 10.1. Per-Step Contract Tests
 
-| Công đoạn | Input kiểm thử | Điều cần xác nhận |
+| Stage | Test Input | What to Verify |
 | --- | --- | --- |
-| Normalize | `amountVnd=" 80000 "`, thời gian có `Z` | Parse đúng 80000 và `Instant` |
-| Normalize | `occurredAt="not-a-time"` | Đi nhánh lỗi parse, không sinh Payment sai |
-| Validate | `amountVnd=-10000` | Bị cách ly, không lọt vào lọc/tổng hợp |
-| Filter | `status=PENDING` hợp lệ | Không vào metric, vẫn thống kê filtered |
-| Dedup | Hai lần giao E102 giống nhau | Chỉ một UniquePayment |
-| Dedup | E102 cùng ID nhưng khác tiền | Có cảnh báo/xung đột, không chọn bừa |
-| Join | A có đúng một segment | EnrichedPayment giữ đúng số tiền và event time |
-| Join | Một tài khoản có hai segment cùng hiệu lực | Không nhân đôi record; phát hiện cardinality |
-| Aggregate | E101 + E102 của A trong cùng phút | Tổng đúng 200000 VND |
-| Aggregate | E103 của B thuộc phút 10:01 | Không trộn vào phút 10:00 |
-| Sink | Ghi xong nhưng crash trước checkpoint | Replay không tạo kết quả cộng đôi |
-| End-to-end | Sáu dòng mẫu ban đầu | 2 dòng output, 1 invalid, 1 filtered, 1 duplicate |
+| Normalize | `amountVnd=" 80000 "`, timestamp with `Z` | Parses to 80000 and `Instant` |
+| Normalize | `occurredAt="not-a-time"` | Routes to parse error without emitting invalid Payment |
+| Validate | `amountVnd=-10000` | Quarantined, never reaches filter/aggregate |
+| Filter | Valid `status=PENDING` | Excluded from metric, still counted in filtered metrics |
+| Dedup | Two identical deliveries of E102 | Only one UniquePayment |
+| Dedup | E102 same ID, different amount | Alert/conflict raised, no arbitrary choice |
+| Join | A has exactly one segment | EnrichedPayment preserves amount and event time |
+| Join | Account with two overlapping active segments | Does not duplicate rows; detects cardinality violation |
+| Aggregate | E101 + E102 for A in same minute | Sum equals 200000 VND |
+| Aggregate | E103 for B in minute 10:01 | Not mixed into minute 10:00 |
+| Sink | Write succeeds then crash before checkpoint | Replay does not double-count |
+| End-to-end | Six initial sample rows | 2 output rows, 1 invalid, 1 filtered, 1 duplicate |
 
-**Contract test** nên chỉ dùng những bảo đảm mà upstream thực sự cam kết. Nếu upstream cho phép trường `segment` thiếu, downstream không thể tự ghi “luôn có segment” trừ khi công đoạn join bổ sung một chính sách rõ ràng.
+**Contract tests** should rely only on guarantees that upstream actually commits to. If upstream allows `segment` to be missing, downstream cannot assert "segment always present" unless the join stage adds an explicit fallback policy.
 
-### 10.2. Bộ bất biến end-to-end
+### 10.2. End-to-End Invariants
 
-Một số bất biến quan trọng:
+Several crucial invariants:
 
-1. **Phân loại đầy đủ ở bước một-một/lọc:** input = success + rejected/filtered/duplicate theo từng lý do, nếu mọi bản ghi đều đi qua đúng một nhánh.
-2. **Bảo toàn định danh:** các bước chỉ chuẩn hóa, validate hoặc enrich không được tự thay `eventId` hay `paymentId`.
-3. **Bảo toàn tổng tiền đủ điều kiện:** sau khi loại bản không hợp lệ, không thuộc metric và trùng, tổng tiền đầu vào hợp lệ bằng tổng tiền kết quả nếu join một-một và không có phép biến đổi tiền khác.
-4. **Bảo toàn ngữ nghĩa thời gian:** nếu metric theo `eventTime`, mọi công đoạn phải duy trì `occurredAt` hoặc phiên bản chuyển đổi tương đương; không lặng lẽ thay bằng processing time.
-5. **Không nhân bởi join:** với join nhiều-một có khóa tham chiếu duy nhất, output record count bằng input record count khi mọi khóa đều được tìm thấy.
-6. **Replay nhất quán:** cùng snapshot đầu vào, cùng version hợp đồng và cùng dữ liệu tham chiếu phải tạo cùng kết quả cuối; trong streaming, khôi phục từ checkpoint không cộng đôi.
-7. **Giới hạn tài nguyên:** những công đoạn có trạng thái hoặc mở rộng N bản ghi từ một bản ghi phải có ràng buộc kích thước, TTL hoặc chính sách backpressure phù hợp.
+1. **Exhaustive classification on 1:1/filter steps:** input = success + rejected/filtered/duplicate by reason, when every record traverses exactly one branch.
+2. **Identifier preservation:** steps performing only normalization, validation, or enrichment must not alter `eventId` or `paymentId`.
+3. **Conservation of eligible amounts:** after removing invalid, out-of-scope, and duplicate records, total eligible input amount equals total output amount if joins are 1:1 and no other monetary transform applies.
+4. **Time-semantics preservation:** if a metric uses `eventTime`, every stage must preserve `occurredAt` or an equivalent converted value; never silently replace it with processing time.
+5. **No join multiplication:** for a many-to-one join with unique reference keys, output count equals input count when all keys match.
+6. **Consistent replay:** the same input snapshot, contract version, and reference data must yield the same final output; in streaming, checkpoint recovery must not double-count.
+7. **Resource bounds:** stateful stages or 1:N expansions must have appropriate size bounds, TTLs, or backpressure policies.
 
-### 10.3. Những câu hỏi phải giải quyết trước khi bàn giao pipeline
+### 10.3. Questions to Resolve Before Handing Off a Pipeline
 
-- Tên và ngữ nghĩa của từng field có đủ để người nhận phân biệt **giá trị gốc, giá trị chuẩn hóa và giá trị suy ra** không?
-- Chúng ta biết **một record output đại diện cho cái gì** sau mỗi bước chưa?
-- Khóa định danh, dedup và phiên bản nghiệp vụ có bị nhầm thành một khóa duy nhất không?
-- Một bản ghi bị loại, sai hoặc đến muộn được **đếm, lưu và xử lý** thế nào?
-- Có kiểm tra được **số lượng và tổng giá trị** trước/sau join hoặc explode không?
-- Khi một bước thay đổi schema, metric hoặc cách tính, contract version và các downstream đã được cập nhật chưa?
-- Nếu worker dừng giữa hai thao tác ghi/checkpoint, có cách kiểm chứng và phục hồi để không mất hoặc cộng đôi kết quả không?
+- Are field names and semantics clear enough for consumers to distinguish **raw, normalized, and derived values**?
+- Do we know **what one output record represents** after every step?
+- Are identity keys, dedup keys, and business revision keys being conflated into a single key?
+- How are dropped, invalid, or late records **counted, stored, and processed**?
+- Can **counts and total values** be checked before and after joins or explodes?
+- When a step changes schema, metrics, or calculations, have the contract version and downstream consumers been updated?
+- If a worker stops between write and checkpoint, is there a way to verify and recover without losing or double-counting results?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Xác định grain.** Pipeline nhận JSON đơn hàng có mảng `items[]`. Trước `flatMap`, một bản ghi là một đơn; sau `flatMap`, mỗi bản ghi là gì? Chuyện gì xảy ra nếu đếm đơn bằng `count()` trên kết quả?
+**Exercise 1 — Identify grain.** A pipeline receives order JSON with an `items[]` array. Before `flatMap`, one record is one order; after `flatMap`, what is each record? What happens if you count orders using `count()` on the result?
 
-**Đáp án:** Sau `flatMap`, mỗi bản ghi là một **dòng sản phẩm**. `count()` đếm dòng sản phẩm chứ không đếm đơn, và đơn có danh sách rỗng có thể biến mất. Muốn đếm đơn cần đếm khóa cha duy nhất hoặc giữ tập đơn riêng.
+**Answer:** After `flatMap`, each record is one **line item**. `count()` counts line items rather than orders, and orders with empty arrays may vanish. To count orders, count distinct parent keys or keep the order set separate.
 
-**Bài 2 — Làm rõ hợp đồng join.** Bảng nhóm khách hàng có hai phiên bản của tài khoản A: Retail có hiệu lực trước 10:00, Premium có hiệu lực từ 10:00. Giao dịch của A xảy ra lúc 10:00:10. Cần chọn nhóm nào?
+**Exercise 2 — Clarify join contract.** A customer segment table has two effective versions for account A: Retail active before 10:00, Premium active from 10:00 onward. A transaction for A occurs at 10:00:10. Which segment should be selected?
 
-**Đáp án:** Nếu hợp đồng yêu cầu **nhóm tại thời điểm giao dịch**, chọn Premium bằng temporal/as-of join, với điều kiện mốc hiệu lực đã được định nghĩa chính xác. Nếu hợp đồng yêu cầu nhóm hiện tại tại thời điểm chạy, câu trả lời phụ thuộc snapshot tham chiếu được chỉ định. Không thể lựa chọn chỉ dựa trên tên phép join.
+**Answer:** If the contract requires **segment at transaction time**, select Premium via a temporal/as-of join, provided effective boundaries are defined precisely. If it requires current segment at run time, the answer depends on the designated reference snapshot. You cannot choose solely from the word "join".
 
-**Bài 3 — Kiểm tra số lượng.** Có 100 bản ghi hợp lệ, 7 bản bị filter, 3 lần giao trùng trong phần còn lại; join nhiều-một có đầy đủ ánh xạ. Có bao nhiêu sự kiện tối đa được chuyển tới bước aggregate?
+**Exercise 3 — Check record counts.** There are 100 valid records, 7 filtered out, and 3 duplicate deliveries in the remainder; a many-to-one join has complete mappings. At most how many events reach the aggregate step?
 
-**Đáp án:** **90** nếu 7 bản bị loại và 3 bản trùng là các bản ghi phân biệt được thống kê riêng: `100 - 7 - 3 = 90`. Join nhiều-một hợp lệ không làm tăng số bản ghi.
+**Answer:** **90** if the 7 excluded and 3 duplicate records are distinct counts tracked separately: `100 - 7 - 3 = 90`. A valid many-to-one join does not increase record count.
 
-**Bài 4 — Đầu ra lỗi.** Một bản ghi có `amountVnd="xyz"`, và một bản khác có `amountVnd="-100"`. Chúng thất bại ở cùng công đoạn không?
+**Exercise 4 — Error outputs.** One record has `amountVnd="xyz"`, and another has `amountVnd="-100"`. Do they fail at the same stage?
 
-**Đáp án:** Không nhất thiết. `"xyz"` thất bại ở **normalize/parse** vì không chuyển được sang số nguyên; `"-100"` parse được nhưng thất bại ở **validation** vì vi phạm số tiền dương theo hợp đồng mẫu.
+**Answer:** Not necessarily. `"xyz"` fails at **normalize/parse** because it cannot be parsed as an integer; `"-100"` parses cleanly yet fails **validation** for violating positive amount under the sample contract.
 
-**Bài 5 — Sự kiện đến muộn.** Sau khi phát kết quả phút 10:00, hệ thống nhận một giao dịch PAID mới có `occurredAt=10:00:45`. Điều gì phải được quy định trước khi bổ sung vào pipeline?
+**Exercise 5 — Late events.** After emitting the 10:00 minute result, the system receives a new PAID transaction with `occurredAt=10:00:45`. What must be defined before adding this to the pipeline?
 
-**Gợi ý:** Watermark và chính sách late event; thời gian giữ trạng thái; bản tạm thời/bản đã chốt; khả năng sửa lại tổng; output revision và idempotent sink; cách đối soát nếu sự kiện đến sau thời hạn cho phép.
+**Hint:** Watermark and late-event policy; state retention duration; preliminary vs. finalized states; ability to revise totals; output revisions and idempotent sinks; reconciliation if the event arrives past allowed lateness.
 
-**Bài 6 — Rà soát thiết kế.** Một tài liệu stage chỉ ghi “Input: payments; Output: payments cleaned”. Hãy bổ sung tối thiểu năm thông tin còn thiếu.
+**Exercise 6 — Design review.** A stage doc only states "Input: payments; Output: payments cleaned". Add at least five missing details.
 
-**Gợi ý:** Schema và đơn vị tiền; grain input/output; khóa `eventId`/`paymentId`; quy tắc chuẩn hóa và validation; điều kiện sau; cardinality; nhánh lỗi; metadata truy vết; version; thời gian và cách test.
+**Hint:** Schema and currency unit; input/output grain; `eventId`/`paymentId` keys; normalization and validation rules; postconditions; cardinality; error branches; lineage metadata; version; time semantics and test cases.
 
 ---
 
-**Ghi nhớ:** Thiết kế luồng đáng tin cậy bắt đầu từ việc ghi rõ **mỗi công đoạn được nhận dữ liệu gì, trả dữ liệu gì, giữ bất biến nào và giải quyết bản ghi bất thường ra sao**. Khi schema, grain, khóa, thời gian, cardinality, trạng thái và khả năng khôi phục được ghi thành hợp đồng, các thao tác chuẩn hóa, lọc, biến đổi, join và tổng hợp sẽ có thể kiểm chứng độc lập, kết nối an toàn và vận hành ổn định trong DATA_PROCESSING.
+**Takeaway:** Reliable flow design starts by stating explicitly **what data each stage accepts, what it returns, which invariants it preserves, and how anomalous records are handled**. When schema, grain, keys, time, cardinality, state, and recovery are written into contracts, normalization, filtering, transformation, joining, and aggregation can be verified independently, connected safely, and operated reliably in DATA_PROCESSING.

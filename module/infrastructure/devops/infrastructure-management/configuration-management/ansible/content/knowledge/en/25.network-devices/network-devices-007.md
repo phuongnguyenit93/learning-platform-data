@@ -1,71 +1,71 @@
-# Kiểm tra diff, phạm vi thay đổi và nguy cơ mất kết nối quản trị khi tự động hóa thiết bị mạng bằng Ansible
+# Checking Diffs, Change Scope, and Management Connectivity Risks in Ansible Network Automation
 
-Khi Ansible thay đổi cấu hình máy chủ, một lỗi thường khiến một dịch vụ hoạt động sai. Với **router, switch hoặc firewall**, một lệnh cấu hình còn có thể làm **mất chính đường kết nối mà Ansible đang dùng để quản trị thiết bị**: đổi địa chỉ management IP, shutdown interface uplink, xóa route về control node, thay ACL trên VTY hoặc thay cơ chế AAA. Khi SSH/NETCONF/HTTP API bị cắt, Ansible có thể không còn khả năng thực hiện lệnh khôi phục qua cùng phiên quản trị đó.
+When Ansible modifies a server configuration, a mistake usually breaks one service. With a **router, switch, or firewall**, a single configuration command can also **cut the very connection Ansible uses to manage the device**: changing the management IP, shutting down an uplink interface, deleting the route to the control node, altering a VTY ACL, or breaking AAA. Once SSH/NETCONF/HTTP API connectivity drops, Ansible can no longer issue recovery commands over that same management session.
 
-Do vậy, trước khi áp dụng cấu hình, người vận hành cần trả lời ba câu hỏi: **thực tế sẽ thay đổi dòng hoặc resource nào; phạm vi tác động tới đâu; nếu mất kết nối quản trị thì còn đường khôi phục nào?** Các bước `--check`, `--diff` và backup rất hữu ích, nhưng chỉ là một phần của quá trình đánh giá.
+Therefore, before applying configuration, operators must answer three questions: **which lines or resources will actually change; how wide is the blast radius; and if management connectivity drops, what recovery path remains?** Steps like `--check`, `--diff`, and backups are very helpful, yet form only part of the evaluation.
 
-Bài học thuộc chương **Thiết bị mạng** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Đây là bước vận dụng inventory, kết nối, playbook, module, biến Jinja2, roles, collections và Vault để tự động hóa cấu hình hạ tầng trên nhiều thiết bị **nhất quán, có đánh giá tác động, kiểm tra trước khi chạy và có kế hoạch phục hồi**.
+This lesson belongs to the **Network Devices** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It applies inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, and Vault to automate multi-device infrastructure **consistently, with impact assessment, pre-run verification, and a recovery plan**.
 
-> **Phạm vi ví dụ:** Bài sử dụng Cisco IOS/IOS XE và collection `cisco.ios` để minh họa. Tên interface, câu lệnh, cơ chế commit/rollback và hỗ trợ check/diff khác nhau theo hệ điều hành mạng, model thiết bị và phiên bản collection. Chỉ thử lệnh ghi cấu hình trên lab hoặc hệ thống đã được cấp quyền.
+> **Example scope:** This lesson uses Cisco IOS/IOS XE and the `cisco.ios` collection for illustration. Interface names, commands, commit/rollback mechanisms, and check/diff support vary by network OS, device model, and collection version. Only run configuration-writing commands in labs or authorized environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **running configuration**, **startup configuration**, **intended configuration** và **candidate commands**.
-- Dùng `ansible-playbook --check --diff` đúng kỳ vọng, hiểu vì sao kết quả mô phỏng có giới hạn.
-- Tận dụng các trạng thái `gathered`, `rendered`, `parsed` của network resource modules để xem cấu hình mà chưa thay đổi thiết bị.
-- So sánh `merged`, `replaced`, `overridden` và `deleted` về phạm vi ảnh hưởng; nhận biết khi nào dùng `ios_config` cho từng block cấu hình.
-- Đánh giá **blast radius** ở cấp câu lệnh, interface, VLAN, VRF, thiết bị và cả cụm mạng.
-- Dùng assertion để chặn thay đổi nhầm cổng quản trị, xác minh kết nối trước/sau và thử thay đổi từng thiết bị.
-- Tổ chức backup, kế hoạch rollback, truy cập out-of-band (OOB) và thời điểm lưu cấu hình xuống startup.
-- Rà soát nguy cơ lộ secret khi xuất diff, running-config, log hoặc backup.
+- Distinguish **running configuration**, **startup configuration**, **intended configuration**, and **candidate commands**.
+- Use `ansible-playbook --check --diff` with realistic expectations, understanding why simulation has limits.
+- Leverage `gathered`, `rendered`, and `parsed` states on network resource modules to inspect configs without altering devices.
+- Compare `merged`, `replaced`, `overridden`, and `deleted` by impact scope; identify when to use `ios_config` for configuration blocks.
+- Assess **blast radius** across commands, interfaces, VLANs, VRFs, devices, and entire network clusters.
+- Use assertions to block accidental edits to management ports, verify pre/post connectivity, and roll out one device at a time.
+- Organize backups, rollback plans, out-of-band (OOB) access, and startup-config save timing.
+- Audit secret exposure risks when outputting diffs, running-configs, logs, or backups.
 
-## 2. Phân biệt các trạng thái cấu hình
+## 2. Distinguishing Configuration States
 
-| Thuật ngữ | Ý nghĩa | Câu hỏi cần trả lời |
+| Term | Meaning | Question Answered |
 |---|---|---|
-| **Running configuration** | Trạng thái cấu hình đang có hiệu lực trên thiết bị | Thiết bị đang chạy thế nào **ngay lúc này**? |
-| **Startup configuration** | Cấu hình sẽ được tải khi thiết bị khởi động (tùy nền tảng) | Sau reboot, cấu hình nào có thể được áp dụng? |
-| **Intended configuration** | Trạng thái mong muốn được mô tả trong Git, inventory, template hoặc policy | Đội vận hành **muốn** cấu hình là gì? |
-| **Candidate configuration** | Thay đổi được đề xuất nhưng chưa được commit/áp dụng, nếu nền tảng hỗ trợ | Đề xuất thay đổi có gì so với trạng thái hiện tại? |
-| **Rendered commands** | Các câu lệnh CLI được tạo từ dữ liệu cấu hình có cấu trúc | Module dự định sinh ra những lệnh nào? |
-| **Diff** | Phần khác biệt giữa hai ảnh chụp/trạng thái cấu hình | Khác biệt nằm ở scope nào? |
+| **Running configuration** | Configuration state currently active on the device | How is the device configured **right now**? |
+| **Startup configuration** | Configuration loaded when the device boots (platform-dependent) | Which configuration applies after a reboot? |
+| **Intended configuration** | Desired state defined in Git, inventory, templates, or policy | What **does** the operations team want configured? |
+| **Candidate configuration** | Proposed changes not yet committed/applied, if supported by the platform | How does the proposed change differ from current state? |
+| **Rendered commands** | CLI commands generated from structured configuration data | Which commands does the module intend to generate? |
+| **Diff** | Differences between two snapshots or configuration states | Within what scope do differences lie? |
 
-Một diff chỉ có ý nghĩa khi biết rõ **đang so sánh hai trạng thái nào**.
+A diff is only meaningful when you know **which two states are being compared**.
 
 ~~~text
-Intended (Git) ---- so sánh với ----> Running (thiết bị)
-                                           |
-                                           | chưa lưu?
-                                           v
-                                        Startup
-                                           |
-                                 trước/sau thao tác ghi
-                                           |
-                                           v
-                                     Applied / After
+Intended (Git) ---- compared with ----> Running (device)
+                                            |
+                                            | unsaved?
+                                            v
+                                         Startup
+                                            |
+                                  before/after write op
+                                            |
+                                            v
+                                      Applied / After
 ~~~
 
-Ví dụ:
+Examples:
 
-- **Running ↔ Startup:** phát hiện cấu hình đang chạy nhưng chưa được lưu hoặc khác với cấu hình lúc khởi động.
-- **Intended ↔ Running:** tìm sai lệch so với chuẩn quản lý cấu hình (drift).
-- **Before ↔ After:** ghi lại điều gì thực sự thay đổi khi một task đã chạy.
-- **Candidate ↔ Running:** nếu module/hệ điều hành hỗ trợ, xem thay đổi dự kiến trước khi áp dụng.
+- **Running ↔ Startup:** detects active changes not yet saved or differing from boot configuration.
+- **Intended ↔ Running:** detects deviation from configuration standards (drift).
+- **Before ↔ After:** records what actually changed when a task executed.
+- **Candidate ↔ Running:** where supported by module/OS, inspects proposed changes before commit.
 
-**Sai lầm thường gặp:** thấy `changed: true` rồi kết luận chắc chắn một cấu hình sẽ thay đổi đúng như mong muốn. `changed` chỉ là trạng thái do module báo; nó không thay thế kiểm tra lệnh cụ thể, ảnh hưởng tới traffic hoặc xác nhận kết nối quản trị.
+**Common mistake:** seeing `changed: true` and assuming the configuration changed exactly as intended. `changed` is only a module status flag; it does not replace inspecting concrete commands, checking traffic impact, or verifying management connectivity.
 
-## 3. Vì sao một thay đổi nhỏ có thể khóa đường quản trị?
+## 3. Why Can a Small Change Lock Out the Management Path?
 
-Giả sử control node SSH đến switch `sw01` qua mạng quản trị:
+Suppose the control node SSHes to switch `sw01` over the management network:
 
 ~~~text
 Control node 192.0.2.100
          |
          | SSH / network_cli
          v
-    [Router / Firewall] ---- đường route + ACL quản trị
+    [Router / Firewall] ---- route path + management ACL
          |
          v
   sw01: GigabitEthernet1 (management)
@@ -73,44 +73,44 @@ Control node 192.0.2.100
          +--> uplink / trunk / SVI / VRF
 ~~~
 
-Các ví dụ có thể gây gián đoạn quản trị:
+Examples that can disrupt management access:
 
-| Phần cấu hình thay đổi | Nguy cơ trực tiếp | Nguy cơ gián tiếp |
+| Modified Section | Direct Risk | Indirect Risk |
 |---|---|---|
-| IP/mask trên interface quản trị | Mất địa chỉ đang SSH/NETCONF | Route control node và source IP thay đổi |
-| `shutdown` trên management interface/uplink | Rớt interface, phiên SSH đứt | Mất nhiều dịch vụ đi cùng link |
-| Default route hoặc route tới control node | Mất đường trả lời gói tin | Routing hội tụ lại hoặc blackhole |
-| VRF của management interface | Thay đổi bảng định tuyến | Không còn tuyến tới jump host/AAA |
-| ACL của VTY hoặc control plane | Chặn SSH/SNMP/NETCONF | Khóa cả truy cập từ jump host dự phòng |
-| AAA/RADIUS/TACACS+ | Không thể xác thực hoặc vào enable mode | Mất đường đăng nhập khi server AAA lỗi |
-| VLAN/trunk/native VLAN | Thay đổi lớp 2 trên uplink | Mất đường tới management SVI và hàng loạt mạng khác |
-| BGP/OSPF/BFD | Láng giềng/routing thay đổi | Mất đường quản trị dù interface vẫn up |
-| Firmware/reload | Khởi động lại hoặc thay hành vi CLI | Mất phiên và trạng thái trong quá trình nâng cấp |
+| IP/mask on management interface | Loses active SSH/NETCONF IP | Return route to control node and source IP change |
+| `shutdown` on management interface/uplink | Drops interface and SSH session | Breaks multiple services sharing that link |
+| Default route or route to control node | Drops return packet path | Routing reconvergence or blackholing |
+| Management interface VRF | Alters routing table | Unreachable jump hosts or AAA servers |
+| VTY or control-plane ACL | Blocks SSH/SNMP/NETCONF | Locks out backup jump hosts as well |
+| AAA/RADIUS/TACACS+ | Fails authentication or enable mode | Locks out logins if AAA servers fail |
+| VLAN/trunk/native VLAN | Breaks Layer 2 on uplink | Severs management SVI and downstream networks |
+| BGP/OSPF/BFD | Resets neighbors/routing | Breaks management reachability even while interfaces stay up |
+| Firmware/reload | Reboots or changes CLI behavior | Drops sessions and state during upgrade |
 
-**Không phải cứ không sửa interface mang tên `Management` thì an toàn.** Một thay đổi ở ACL, default route, STP, BGP hoặc uplink vẫn có thể làm mất kết nối tới địa chỉ `ansible_host`.
+**Not touching an interface literally named `Management` does not make a change safe.** Edits to ACLs, default routes, STP, BGP, or uplinks can still cut reachability to `ansible_host`.
 
-### Đường điều khiển và đường dữ liệu
+### Control Plane vs. Data Plane
 
-- **Management plane:** SSH, NETCONF, API, TACACS+/RADIUS, SNMP và đường truy cập vận hành.
-- **Control plane:** giao thức định tuyến, neighbor, các cơ chế điều khiển.
-- **Data plane:** lưu lượng ứng dụng đi qua router/switch/firewall.
+- **Management plane:** SSH, NETCONF, APIs, TACACS+/RADIUS, SNMP, and operational access paths.
+- **Control plane:** routing protocols, neighbor adjacencies, and control mechanisms.
+- **Data plane:** application traffic flowing through routers, switches, and firewalls.
 
-Một thay đổi giao diện người dùng tưởng là “chỉ trên data port” đôi khi tác động gián tiếp lên control/management plane. Rà soát cả **các phụ thuộc về topology**, không chỉ tên interface xuất hiện trong diff.
+A change perceived as "only on a data port" can indirectly affect the control or management plane. Review **topology dependencies**, not merely interface names appearing in the diff.
 
-## 4. Preflight: cố định scope, nguồn và kết nối
+## 4. Preflight: Locking Down Scope, Sources, and Connectivity
 
-Trước khi chạy playbook ghi cấu hình, cần xác định:
+Before running configuration-writing playbooks, confirm:
 
-1. **Danh sách host được phép thay đổi:** địa chỉ, hostname, địa điểm, vai trò, phần cứng/OS và thời gian bảo trì.
-2. **Nguồn kết nối quản trị:** control node hoặc jump host nào truy cập tới từng thiết bị, đang đi qua interface/route/ACL nào.
-3. **Phạm vi thay đổi:** interface/VLAN/VRF/ACL cụ thể; cấu hình nào phải giữ nguyên; thiết bị nào là canary đầu tiên.
-4. **Bản sao cấu hình hiện tại:** thông tin version, running/startup, backup bảo mật và cách kiểm tra checksum/timestamp.
-5. **Kế hoạch fallback:** OOB console, đường quản trị thứ hai hoặc rollback được thiết bị hỗ trợ và đã thử trong lab.
-6. **Phụ thuộc phần mềm:** phiên bản `ansible-core`, `ansible.netcommon`, collection nền tảng và plugin phù hợp với thiết bị.
+1. **Authorized target hosts:** addresses, hostnames, sites, roles, hardware/OS, and maintenance window.
+2. **Management connection sources:** which control node or jump host reaches each device, and via which interface/route/ACL.
+3. **Change scope:** exact interfaces/VLANs/VRFs/ACLs; what must stay untouched; which device is the first canary.
+4. **Current configuration backup:** OS version, running/startup state, secure backups, and checksum/timestamp validation.
+5. **Fallback plan:** OOB console, secondary management path, or platform-supported rollback tested in a lab.
+6. **Software dependencies:** compatible `ansible-core`, `ansible.netcommon`, platform collection, and plugin versions.
 
-### Ví dụ inventory YAML cho Cisco IOS trong lab
+### YAML Inventory Example for Lab Cisco IOS
 
-Tệp `inventory.yml`:
+File `inventory.yml`:
 
 ~~~yaml
 ---
@@ -132,11 +132,11 @@ all:
         ansible_become_password: "{{ vault_ios_enable_password }}"
 ~~~
 
-Các giá trị `192.0.2.11` và `192.0.2.100` là IP dành cho tài liệu, không phải địa chỉ thiết bị đang hoạt động; thay bằng IP đã được phê duyệt. Ví dụ giả định `GigabitEthernet1` thực sự là interface dùng quản trị và `GigabitEthernet2` là interface lab được phép chỉnh. Xác minh điều này từ topology và cấu hình thiết bị.
+`192.0.2.11` and `192.0.2.100` are documentation IPs, not live devices; replace them with approved addresses. The example assumes `GigabitEthernet1` is the actual management interface and `GigabitEthernet2` is an approved lab port. Verify this against topology and live device configuration.
 
-Đặt các secret `vault_ios_password` và `vault_ios_enable_password` trong `group_vars/ios_lab/vault.yml` đã mã hóa bằng **Ansible Vault** hoặc lấy qua secret manager. Không commit `ansible_password` plaintext. Backup và diff cũng có thể chứa password/hash, key hoặc community string; không in nguyên running-config vào log dùng chung.
+Store `vault_ios_password` and `vault_ios_enable_password` in `group_vars/ios_lab/vault.yml` encrypted with **Ansible Vault**, or retrieve them from a secret manager. Never commit plaintext `ansible_password`. Backups and diffs can also contain passwords/hashes, keys, or community strings; never print full running-configs to shared logs.
 
-Các module `cisco.ios.ios_*` thuộc collection `cisco.ios`, không được bảo đảm có trong `ansible-core` thuần. Trước khi chạy, xem:
+`cisco.ios.ios_*` modules live in the `cisco.ios` collection and are not guaranteed in bare `ansible-core`. Before running, inspect:
 
 ~~~bash
 ansible --version
@@ -145,21 +145,21 @@ ansible-galaxy collection list ansible.netcommon
 ansible-doc -t module cisco.ios.ios_interfaces
 ~~~
 
-Trong dự án dài hạn, ghim phiên bản collection đã kiểm thử bằng `requirements.yml`, tương thích với thiết bị và `ansible-core`. Không dùng cấu hình hoặc snippet dành cho phiên bản khác mà chưa kiểm tra.
+For long-lived projects, pin tested collection versions in `requirements.yml` compatible with devices and `ansible-core`. Never reuse configs or snippets targeting other versions without testing.
 
-## 5. Thu thập hiện trạng mà không thay đổi thiết bị
+## 5. Gathering Current State Without Modifying Devices
 
-Bắt đầu bằng những lệnh **chỉ đọc**:
+Start with **read-only** commands:
 
 ~~~yaml
 ---
-- name: Khảo sát trạng thái network device trước change
+- name: Inspect network device state before change
   hosts: ios_lab
   gather_facts: false
   serial: 1
 
   tasks:
-    - name: Kiểm tra cấu hình các interface liên quan
+    - name: Check relevant interface configurations
       cisco.ios.ios_command:
         commands:
           - show ip interface brief
@@ -168,13 +168,13 @@ Bắt đầu bằng những lệnh **chỉ đọc**:
       changed_when: false
       no_log: true
 
-    - name: Gather thông số interface thành cấu trúc
+    - name: Gather interface parameters into structured data
       cisco.ios.ios_interfaces:
         state: gathered
       register: baseline_interfaces
       changed_when: false
 
-    - name: Hiển thị chỉ tên interface được dự định thay đổi
+    - name: Display only targeted interface names
       ansible.builtin.debug:
         msg:
           - "Host: {{ inventory_hostname }}"
@@ -182,69 +182,69 @@ Bắt đầu bằng những lệnh **chỉ đọc**:
           - "Change interface: {{ change_interface }}"
 ~~~
 
-**Tại sao không in `baseline_show.stdout`?** `show running-config`, kể cả khi lọc theo section, vẫn có thể chứa thông tin hạ tầng nhạy cảm. Task trên dùng `no_log: true` để tránh vô tình ghi nội dung đầy đủ trong callback. `baseline_interfaces.gathered` cũng cần giới hạn người đọc khi lưu kết quả.
+**Why avoid printing `baseline_show.stdout`?** Even section-filtered `show running-config` output can expose sensitive infrastructure details. The task uses `no_log: true` to prevent accidental full output in callbacks. `baseline_interfaces.gathered` should also have restricted read access when persisted.
 
-`state: gathered` của network resource module **đọc dữ liệu từ thiết bị và trả cấu trúc**, không áp dụng thay đổi. `gather_facts: false` tránh phụ thuộc vào Linux/Python fact-gathering trên thiết bị mạng; connection plugin `network_cli` sử dụng cách hoạt động riêng cho thiết bị.
+`state: gathered` on network resource modules **reads device data and returns structured output** without applying changes. `gather_facts: false` avoids relying on Linux/Python fact gathering on network appliances; `network_cli` handles device-specific transport.
 
-**Lưu ý:** Không phải mọi platform hỗ trợ cùng cú pháp lệnh `show` hoặc cùng resource modules. Với Junos/Arista/NX-OS, dùng module và câu lệnh của nền tảng tương ứng.
+**Note:** Not all platforms support identical `show` syntax or identical resource modules. For Junos, Arista, or NX-OS, use the modules and commands matching each platform.
 
-### Backup trước change
+### Pre-Change Backup
 
-Với Cisco IOS, `cisco.ios.ios_config` hỗ trợ lưu bản sao `running-config` lên **control node**:
+On Cisco IOS, `cisco.ios.ios_config` can save a copy of `running-config` to the **control node**:
 
 ~~~yaml
-- name: Sao lưu running-config trước thay đổi
+- name: Back up running-config before changes
   cisco.ios.ios_config:
     backup: true
   register: config_backup
 
-- name: Chỉ hiển thị đường dẫn bản sao đã lưu
+- name: Display only saved backup path
   ansible.builtin.debug:
     msg: "Backup path: {{ config_backup.backup_path }}"
 ~~~
 
-Khi `backup: true`, module lấy cấu hình hiện có trước khi thực hiện thay đổi của task. Trong ví dụ này **không truyền `lines`**, nên tác vụ hướng tới backup, không cấu hình thiết bị.
+When `backup: true` is set, the module fetches existing configuration prior to running task edits. Here **no `lines` are passed**, so the task backs up state without configuring the device.
 
-Việc backup có thể tạo file trên control node **ngay cả khi đang xem trước một playbook**; hãy tách bước backup ra khỏi mô phỏng nếu quy trình yêu cầu môi trường kiểm tra không có side effect trên máy điều khiển. Bảo vệ thư mục backup, thời gian lưu, mã hóa và quyền truy cập vì cấu hình đầy đủ có thể chứa secret hoặc thông tin topology nhạy cảm.
+Backups may write files on the control node **even during a playbook preview**; separate backup tasks from dry runs if your test environment prohibits control-node side effects. Protect the backup folder, retention, encryption, and permissions because full configs can expose secrets and sensitive topology.
 
-**Đã có backup không đồng nghĩa có thể rollback từ xa nếu mất SSH.** Phải biết khôi phục bằng kênh nào và các lệnh restore có phù hợp với thiết bị/phiên bản hay không.
+**Having a backup does not mean you can roll back remotely if SSH drops.** Know which channel restores it and verify restore commands work on that device and OS version.
 
-## 6. Đọc diff đúng cách: so sánh cái gì với cái gì?
+## 6. Reading Diffs Properly: What Is Being Compared to What?
 
-### 6.1. `--syntax-check` không đọc hiện trạng thiết bị
+### 6.1. `--syntax-check` Does Not Read Live Device State
 
 ~~~bash
 ansible-playbook -i inventory.yml change.yml --syntax-check
 ~~~
 
-Cờ này giúp kiểm tra cú pháp playbook/module ở mức có thể phân tích; **không chứng minh** cấu hình phù hợp với thiết bị thật, route quản trị có an toàn hay thay đổi sẽ chạy thành công.
+This flag checks statically parsable playbook/module syntax; **it does not prove** the config fits a real device, management routes are safe, or changes will succeed.
 
-### 6.2. `--check --diff` mô phỏng trong phạm vi module hỗ trợ
+### 6.2. `--check --diff` Simulates Within Module Limits
 
 ~~~bash
 ansible-playbook -i inventory.yml change.yml --check --diff --limit sw01
 ~~~
 
-- `--check` yêu cầu module **dự đoán** các thay đổi mà không áp dụng chúng trên managed node khi module có hỗ trợ check mode.
-- `--diff` yêu cầu hiển thị before/after hoặc diff, **chỉ khi module và connection plugin hỗ trợ**.
-- `--limit sw01` giới hạn phạm vi một host. Đây là cách giảm tác động của lần xem thử; khi chạy thật phải tiếp tục kiểm soát scope.
-- Một số module chỉ dự báo `changed` hoặc tập lệnh, một số không hỗ trợ mô phỏng đầy đủ; không xem output thiếu diff là bằng chứng an toàn.
-- Đặc biệt, nếu phiên quản trị sẽ bị cắt ngay sau một lệnh thật, check mode không thể kiểm chứng được khả năng khôi phục sau khi bị mất kết nối.
+- `--check` asks modules to **predict** changes without applying them on managed nodes where check mode is supported.
+- `--diff` displays before/after diffs **only when supported by both the module and connection plugin**.
+- `--limit sw01` restricts scope to a single host, reducing preview blast radius; continue enforcing scope during real execution.
+- Some modules predict only `changed` or command lists, while others lack full simulation; never treat empty diff output as proof of safety.
+- Specifically, if a real command would sever the management session immediately, check mode cannot test recovery after losing connectivity.
 
-Theo tài liệu Ansible, các module không hỗ trợ check mode có thể bỏ qua tác vụ; hành vi cụ thể cũng phụ thuộc phiên bản collection và plugin của thiết bị. Đọc hướng dẫn module đang dùng trước khi dựa vào dự báo.
+Per Ansible docs, modules lacking check-mode support may skip tasks; exact behavior also depends on collection and platform plugin versions. Read your module's documentation before trusting projections.
 
-### 6.3. Resource module có ba trạng thái đọc/biên dịch hữu ích
+### 6.3. Three Useful Read/Compile States on Resource Modules
 
-| State | Có kết nối thiết bị? | Có thay đổi thiết bị? | Kết quả chính |
+| State | Connects to Device? | Modifies Device? | Primary Output |
 |---|---|---|---|
-| `rendered` | **Không cần** kết nối thiết bị | Không | `rendered`: danh sách câu lệnh native do module dựng từ input |
-| `parsed` | **Không cần** kết nối để parse chuỗi cấu hình đầu vào | Không | `parsed`: dữ liệu có cấu trúc từ `running_config` được cung cấp |
-| `gathered` | **Có**: lấy cấu hình từ thiết bị | Không | `gathered`: cấu hình resource hiện tại trên thiết bị |
+| `rendered` | **No** device connection needed | No | `rendered`: native CLI list built from input |
+| `parsed` | **No** connection needed to parse config string | No | `parsed`: structured data parsed from supplied `running_config` |
+| `gathered` | **Yes**: reads live device config | No | `gathered`: current resource configuration on the device |
 
-Ví dụ render lệnh thay đổi **description** của một interface lab:
+Example rendering a **description** update on a lab interface:
 
 ~~~yaml
-- name: Sinh CLI dự kiến, chưa cấu hình thiết bị
+- name: Generate expected CLI without configuring device
   cisco.ios.ios_interfaces:
     config:
       - name: GigabitEthernet2
@@ -252,78 +252,78 @@ Ví dụ render lệnh thay đổi **description** của một interface lab:
     state: rendered
   register: rendered_plan
 
-- name: Xem CLI do module tạo
+- name: Inspect module-generated CLI
   ansible.builtin.debug:
     var: rendered_plan.rendered
 ~~~
 
-`rendered` chỉ trả CLI được dựng từ dữ liệu cung cấp, **không phải diff với running-config**. Để dự đoán lệnh thực sự cần thay đổi, phải đối chiếu với hiện trạng (`gathered`/`parsed`) hoặc dùng module có check/diff phù hợp. Đừng nhầm kết quả `rendered` với bảo đảm rằng đúng các lệnh ấy sẽ được gửi khi apply.
+`rendered` returns CLI built solely from your input data—**not a diff against running-config**. To predict exact delta commands, compare against live state (`gathered`/`parsed`) or use a module supporting check/diff. Never confuse `rendered` output with a guarantee that those exact lines will execute during apply.
 
-### 6.4. `ios_config diff_against` có ba ý nghĩa khác nhau
+### 6.4. Three Distinct Meanings of `ios_config diff_against`
 
-Module `cisco.ios.ios_config` hỗ trợ:
+`cisco.ios.ios_config` supports:
 
-| `diff_against` | Nội dung so sánh | Ý nghĩa thực tế |
+| `diff_against` | Comparison Source | Practical Meaning |
 |---|---|---|
-| `startup` | `running-config` và `startup-config` | Kiểm tra khác biệt giữa đang chạy và đã lưu |
-| `intended` | `running-config` và `intended_config` | So sánh với cấu hình chuẩn; **không tự sửa thiết bị** chỉ vì khai báo intended |
-| `running` | Trạng thái trước/sau khi module thực sự thao tác running config | Hữu ích để xem diff khi apply; không phải bảo đảm có preflight diff ở check mode |
+| `startup` | `running-config` vs. `startup-config` | Checks unsaved drift between active and saved configs |
+| `intended` | `running-config` vs. `intended_config` | Compares against a standard config; **does not auto-remediate** just by passing intended |
+| `running` | Before/after state when the module edits running config | Useful for observing diff during apply; does not guarantee preflight diff in check mode |
 
-Các tùy chọn này chỉ có tác dụng diff theo cơ chế của module khi yêu cầu `--diff`. Ví dụ chỉ kiểm tra sai lệch running và startup:
+These options activate module diffing when `--diff` is passed. Example checking running vs. startup divergence only:
 
 ~~~yaml
-- name: So sánh running với startup, không ghi cấu hình
+- name: Compare running with startup without writing configuration
   cisco.ios.ios_config:
     diff_against: startup
 ~~~
 
-Chạy với `--diff` để nhận output so sánh, rồi **đọc lại hướng dấu cộng/trừ và thứ tự before/after của module** trước khi ra quyết định. Việc có khác biệt running/startup không nhất thiết do change sắp triển khai; có thể đã có những thay đổi tồn tại từ trước.
+Run with `--diff` to inspect output, then **check the sign direction (`+`/`-`) and before/after ordering** before making decisions. Running/startup differences are not necessarily caused by your upcoming change; pre-existing unsaved edits may already exist.
 
-Ví dụ kiểm tra tuân thủ với cấu hình dự kiến:
+Example compliance check against an expected config:
 
 ~~~yaml
-- name: Đối chiếu running với cấu hình chuẩn đã duyệt
+- name: Compare running against approved standard configuration
   cisco.ios.ios_config:
     diff_against: intended
     intended_config: "{{ lookup('ansible.builtin.file', 'approved.cfg') }}"
 ~~~
 
-`approved.cfg` là tệp đã được duyệt trên control node; ví dụ không yêu cầu tạo tệp này trong bài. Diff loại này có thể lớn hoặc chứa secret. Không bật xuất kết quả trên pipeline công khai và không diễn giải mọi khác biệt thành lệnh cần xóa.
+`approved.cfg` is an approved file on the control node; this lesson does not require creating it. Such diffs can be large or expose secrets. Never publish them on public pipelines, and do not blindly interpret every diff line as something to delete.
 
-**Cảnh báo:** `ios_config diff_against: running` trong check mode có giới hạn được tài liệu/module chỉ rõ; có thể cảnh báo không thể xây dựng diff before/after vì lệnh không thực sự chạy. Không dùng riêng lựa chọn đó làm bằng chứng đủ cho phê duyệt thay đổi.
+**Warning:** `ios_config diff_against: running` has documented check-mode limitations; it may warn that a before/after diff cannot be built because commands did not actually execute. Do not rely on that option alone as sufficient evidence for change approval.
 
-### 6.5. `diff_ignore_lines` chỉ lọc nhiễu
+### 6.5. `diff_ignore_lines` Only Filters Noise
 
-Một số dòng `running-config` tự cập nhật theo thời gian, gây diff không liên quan. Ví dụ `cisco.ios.ios_config` có `diff_ignore_lines` để bỏ qua một tập dòng/regex:
+Some lines in `running-config` update automatically over time, creating irrelevant diffs. `cisco.ios.ios_config` supports `diff_ignore_lines` to ignore specified lines/regexes:
 
 ~~~yaml
-- name: Kiểm tra khác biệt running và startup có lọc nhiễu
+- name: Check running vs. startup diff with noise filtering
   cisco.ios.ios_config:
     diff_against: startup
     diff_ignore_lines:
       - '^ntp clock .*'
 ~~~
 
-Chỉ dùng mẫu đã hiểu rõ trong phiên bản cụ thể. **Không dùng bộ lọc rộng để che các thay đổi khó giải thích** và không giả định mọi module/vendor hỗ trợ cách bỏ qua giống nhau. `diff_ignore_lines` không thay thế rà soát đầy đủ và bảo vệ bí mật trong log.
+Only use patterns thoroughly understood in your specific version. **Never use broad filters to hide unexplained changes**, and do not assume all modules/vendors implement ignores identically. `diff_ignore_lines` is no substitute for full review or log secret protection.
 
-## 7. Phạm vi thay đổi: từ `merged` đến `overridden`
+## 7. Change Scope: From `merged` to `overridden`
 
-Resource modules quản lý một **loại tài nguyên** (ví dụ interface, VLAN, L3 interface hoặc ACL). Các state thường gặp:
+Resource modules manage a **resource category** (interfaces, VLANs, L3 interfaces, ACLs, etc.). Common states:
 
-| State | Mức can thiệp | Tình huống sử dụng | Mức cần thận trọng |
+| State | Intervention Level | Typical Use Case | Caution Level |
 |---|---|---|---|
-| `gathered` | Chỉ đọc từ thiết bị | Chụp hiện trạng | Thấp |
-| `rendered` | Chỉ dựng CLI từ input | Review dự kiến | Thấp |
-| `parsed` | Chỉ chuyển config thành dữ liệu có cấu trúc | Audit offline | Thấp |
-| `merged` | Bổ sung/cập nhật các thuộc tính được khai báo | Thêm description/thuộc tính một resource | Thường nhỏ hơn, nhưng vẫn có thể nguy hiểm |
-| `replaced` | Thay cấu hình **subsection/resource được liệt kê** bằng dữ liệu đầu vào | Chuẩn hóa một số interface đã chỉ định | Cao hơn nếu bỏ sót thuộc tính cần giữ |
-| `overridden` | Đồng bộ **toàn bộ resource cùng loại** theo tập khai báo, có thể loại bỏ cấu hình của resource không liệt kê | Quản lý đầy đủ tập resource khi đã kiểm soát inventory | **Rất cao**, có thể xóa cấu hình management |
-| `deleted` | Xóa/reset thuộc tính được quản lý trong phạm vi chỉ định (tùy module) | Gỡ cấu hình có chủ đích | Cao khi chạm quản trị/routing |
+| `gathered` | Read-only from device | State snapshot | Low |
+| `rendered` | CLI generation from input only | Preview planned commands | Low |
+| `parsed` | Config-to-structured parsing only | Offline auditing | Low |
+| `merged` | Adds/updates declared attributes | Adding a description or attribute to a resource | Usually narrower, yet still risky |
+| `replaced` | Replaces **listed subsection/resource** with input data | Standardizing specific interfaces | Higher if required attributes are omitted |
+| `overridden` | Synchronizes **entire resource type** to declared set; may remove unlisted resources | Managing full resource inventory under strict control | **Very high**; can wipe management config |
+| `deleted` | Deletes/resets managed attributes in specified scope (module-dependent) | Intentional config removal | High when touching management/routing |
 
-Ví dụ chỉ cập nhật description của interface được chọn:
+Example updating only one port's description:
 
 ~~~yaml
-- name: Chỉ quản lý description của GigabitEthernet2
+- name: Manage only GigabitEthernet2 description
   cisco.ios.ios_interfaces:
     config:
       - name: GigabitEthernet2
@@ -331,11 +331,11 @@ Ví dụ chỉ cập nhật description của interface được chọn:
     state: merged
 ~~~
 
-`state: merged` chỉ biểu đạt phạm vi **thuộc tính trong input**, nhưng không phải “safe mode”: nếu bạn đặt `enabled: false` cho management interface trong input, `merged` vẫn có thể phát sinh `shutdown` và làm mất kết nối.
+`state: merged` limits scope to **attributes present in input**, not a "safe mode": putting `enabled: false` on a management interface still generates `shutdown` and drops connectivity.
 
-### Vì sao `overridden` có thể gây mất đường quản trị?
+### Why Can `overridden` Sever the Management Path?
 
-Giả sử thiết bị đang có:
+Suppose a device currently has:
 
 ~~~text
 interface GigabitEthernet1
@@ -348,11 +348,11 @@ interface GigabitEthernet3
  description Production transit
 ~~~
 
-Nếu dùng `cisco.ios.ios_interfaces` với `state: overridden` và chỉ cung cấp `GigabitEthernet2`, module có thể loại bỏ/cài về mặc định các thuộc tính interface khác mà resource này quản lý, kể cả trên `GigabitEthernet1` hoặc `GigabitEthernet3`. Các module tương ứng có phạm vi thuộc tính khác nhau, nhưng **điểm chung** là `overridden` có thể tác động tới các resource **không có trong danh sách input**.
+If you invoke `cisco.ios.ios_interfaces` with `state: overridden` supplying only `GigabitEthernet2`, the module may strip or reset managed interface attributes on other interfaces, including `GigabitEthernet1` and `GigabitEthernet3`. Modules differ in attribute scope, yet the **common risk** is that `overridden` affects resources **omitted from the input list**.
 
 ~~~yaml
-# KHÔNG CHẠY trên thiết bị thật nếu không có kế hoạch thay toàn bộ resource
-- name: Ví dụ rủi ro do overridden
+# DO NOT RUN on live devices without a plan to replace the entire resource
+- name: Example of overridden risk
   cisco.ios.ios_interfaces:
     config:
       - name: GigabitEthernet2
@@ -360,16 +360,16 @@ Nếu dùng `cisco.ios.ios_interfaces` với `state: overridden` và chỉ cung 
     state: overridden
 ~~~
 
-Tài liệu Ansible cảnh báo rõ rằng `overridden` có thể làm mất quyền truy cập thiết bị khi cấu hình management interface bị thay đổi.
+Ansible documentation explicitly warns that `overridden` can break device accessibility when management interface settings are modified.
 
-Một số collection còn hỗ trợ `purged` để xóa **các interface logic được chỉ định**. Không suy luận `deleted` và `purged` tương đương; luôn đọc đặc tả của module/phiên bản hiện hành.
+Some collections also offer `purged` to remove **specified logical interfaces**. Do not assume `deleted` and `purged` are identical; always check the current module/version spec.
 
-### Với module text config: `parents`, `match`, `replace`
+### Text Config Modules: `parents`, `match`, `replace`
 
-`cisco.ios.ios_config` có thể định phạm vi một section:
+`cisco.ios.ios_config` can scope edits to a section:
 
 ~~~yaml
-- name: Đặt description trong đúng interface
+- name: Set description inside the exact interface block
   cisco.ios.ios_config:
     parents:
       - interface GigabitEthernet2
@@ -380,25 +380,25 @@ Một số collection còn hỗ trợ `purged` để xóa **các interface logic
     save_when: never
 ~~~
 
-- `parents` xác định block cấu hình cần xử lý.
-- `lines` là các dòng muốn xuất hiện trong block.
-- `match: line` so từng dòng; `strict`/`exact` có cách đối chiếu chặt hơn.
-- `replace: line` gửi các dòng thay đổi; `replace: block` có thể gửi lại toàn block nếu có sai khác.
-- `save_when: never` tránh tự động copy running sang startup trong task áp dụng; phải có bước lưu riêng sau kiểm thử.
+- `parents` identifies the target configuration block.
+- `lines` lists the lines expected inside that block.
+- `match: line` compares line by line; `strict`/`exact` enforce stricter matching.
+- `replace: line` pushes only changed lines; `replace: block` can re-send the entire block on mismatch.
+- `save_when: never` prevents auto-copying running to startup inside the apply task; saving remains a separate post-test step.
 
-Các câu lệnh nên **viết đầy đủ và có định dạng giống running-config**, kể cả indentation khi dùng block/template. Viết tắt lệnh CLI có thể làm module liên tục báo `changed` vì không khớp nội dung chạy thực tế.
+Write commands **in full using running-config formatting**, including indentation for blocks/templates. Abbreviated CLI syntax can cause repeated `changed` reports due to mismatching live running-config lines.
 
-Đối với thiết bị có resource modules ổn định và mô hình cấu trúc phù hợp, thường dễ đánh giá scope hơn khi dùng resource module thay vì gửi lệnh text lớn.
+Where stable resource modules and data schemas exist, evaluating scope is generally easier with resource modules than pushing large raw text blocks.
 
-## 8. Ví dụ triển khai có guard và chỉ sửa interface lab
+## 8. Guarded Deployment Example Touching Only a Lab Interface
 
-Ví dụ này thiết kế để **không được phép thao tác vào interface quản trị được khai báo trong inventory**. Nó cố định một interface đích và một thuộc tính `description`. Cần xem lại topology thực tế: chỉ so tên interface là **guard tối thiểu**, không chứng minh một thay đổi ở interface khác không ảnh hưởng đường quản trị.
+This example enforces **never modifying the management interface declared in inventory**, fixing one target interface and one `description` attribute. Review actual topology too: comparing interface names is a **minimal guard** and does not prove another interface edit cannot impact management reachability.
 
-Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê duyệt. Tệp `change.yml`:
+Assuming the inventory from section 4 and approved OOB/rollback readiness, file `change.yml`:
 
 ~~~yaml
 ---
-- name: Thay description của interface lab có kiểm soát
+- name: Controlled description update on a lab interface
   hosts: ios_lab
   gather_facts: false
   serial: 1
@@ -408,7 +408,7 @@ Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê d
     new_description: "Uplink to lab switch - CHG-1042"
 
   tasks:
-    - name: Guard phạm vi interface trước khi chạy
+    - name: Guard interface scope before running
       ansible.builtin.assert:
         that:
           - change_interface is defined
@@ -416,15 +416,15 @@ Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê d
           - change_interface != management_interface
           - change_interface is match('^GigabitEthernet[0-9/]+$')
           - new_description | length <= 80
-        fail_msg: "Interface thay đổi không hợp lệ hoặc trùng cổng quản trị."
+        fail_msg: "Target interface is invalid or matches management port."
 
-    - name: Gather trạng thái interface hiện tại
+    - name: Gather current interface state
       cisco.ios.ios_interfaces:
         state: gathered
       register: before_interfaces
       changed_when: false
 
-    - name: Render câu lệnh dự kiến để review
+    - name: Render expected commands for review
       cisco.ios.ios_interfaces:
         config:
           - name: "{{ change_interface }}"
@@ -433,11 +433,11 @@ Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê d
       register: native_preview
       changed_when: false
 
-    - name: Hiển thị lệnh được render
+    - name: Display rendered commands
       ansible.builtin.debug:
         var: native_preview.rendered
 
-    - name: Áp dụng description trong phạm vi một interface
+    - name: Apply description within single-interface scope
       cisco.ios.ios_interfaces:
         config:
           - name: "{{ change_interface }}"
@@ -445,14 +445,14 @@ Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê d
         state: merged
       register: interface_change
 
-    - name: Đọc lại cấu hình các interface sau thao tác
+    - name: Re-read interface configuration after operation
       cisco.ios.ios_interfaces:
         state: gathered
       register: after_interfaces
       changed_when: false
       when: not ansible_check_mode
 
-    - name: Xác minh description thực tế đã đúng
+    - name: Verify applied description matches target
       ansible.builtin.assert:
         that:
           - >-
@@ -463,10 +463,10 @@ Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê d
               | first
               | default('')
             ) == new_description
-        fail_msg: "Description sau thay đổi không trùng yêu cầu."
+        fail_msg: "Post-change description does not match expected value."
       when: not ansible_check_mode
 
-    - name: Kiểm tra kênh quản trị vẫn phản hồi
+    - name: Verify management channel still responds
       cisco.ios.ios_command:
         commands:
           - show ip interface brief
@@ -475,55 +475,55 @@ Giả sử inventory ở mục 4 và bạn đã có OOB/rollback được phê d
       when: not ansible_check_mode
 ~~~
 
-**Điều kiện và giới hạn của playbook:**
+**Playbook conditions and limitations:**
 
-- `serial: 1` thay đổi mỗi lần một thiết bị; `any_errors_fatal: true` giúp ngừng triển khai các thiết bị tiếp theo khi có lỗi nghiêm trọng.
-- `assert` không tạo thay đổi; nó chặn thao tác nếu trùng tên interface quản trị hoặc tên đích bất thường. Chỉ là **một lớp phòng vệ**, không thay thế xem sơ đồ đường quản trị.
-- `rendered` chạy không thay đổi thiết bị, cho phép review CLI dự kiến.
-- `state: merged` chỉ đặt một thuộc tính. Cần đọc diff/CLI và phê duyệt trước khi chạy thật.
-- `gathered` + `assert` chỉ xác minh thuộc tính `description`; chưa chứng minh traffic/route/ACL hoạt động bình thường.
-- `ios_command` sau thay đổi là kiểm tra từ xa, **không chứng minh** control node dự phòng/OOB hoặc các user khác vẫn truy cập được.
-- Nếu phiên bị cắt giữa task apply, các task xác minh sau sẽ không chạy qua kênh đó. `any_errors_fatal` cũng **không tự phục hồi** đường quản trị bị mất.
-- Playbook không lưu sang `startup-config`; việc đó là một quyết định vận hành tách riêng sau khi kiểm tra.
+- `serial: 1` processes one device at a time; `any_errors_fatal: true` halts subsequent devices on critical failures.
+- `assert` performs no mutations; it blocks runs targeting the management interface or malformed port names. It is **one safeguard**, not a replacement for reviewing management path diagrams.
+- `rendered` makes no device changes, allowing CLI review.
+- `state: merged` modifies one attribute only; inspect diffs/CLI and approve before live execution.
+- `gathered` + `assert` checks only `description`; it does not prove traffic, routes, or ACLs are healthy.
+- Post-change `ios_command` checks from the active session and **does not prove** backup control nodes, OOB paths, or other users can still reach the device.
+- If connectivity drops mid-apply, subsequent verification tasks cannot run over that channel. `any_errors_fatal` also **cannot restore** a broken management path.
+- The playbook does not save to `startup-config`; persisting state is a separate operational decision after testing.
 
-**Điểm dễ bỏ sót:** Trong check mode, `state: gathered` có thể đọc được hiện trạng, nhưng task apply chỉ mô phỏng; bước xác minh post-change được bỏ qua có chủ ý. Check mode báo `changed` không có nghĩa giá trị trong `after_interfaces` đã tồn tại thật.
+**Easy-to-miss detail:** Under check mode, `state: gathered` reads live state while the apply task only simulates; post-change checks are intentionally skipped. A check-mode `changed` result does not mean `after_interfaces` actually holds the new value on the device.
 
-### Các bước chạy đề xuất
+### Recommended Execution Sequence
 
 ~~~bash
-# 1. Kiểm tra cấu trúc, chưa kết nối thiết bị để sửa cấu hình
+# 1. Validate structure without connecting to change config
 ansible-playbook -i inventory.yml change.yml --syntax-check
 
-# 2. Kiểm tra trước một thiết bị được phép
+# 2. Pre-check against one authorized device
 ansible-playbook -i inventory.yml change.yml --check --diff --limit sw01
 
-# 3. Chỉ sau khi xác minh OOB, backup, change window: áp dụng một thiết bị
+# 3. Only after confirming OOB, backups, and change window: apply to one device
 ansible-playbook -i inventory.yml change.yml --limit sw01
 
-# 4. Sau khi đo tác động và xác nhận canary đạt: mới mở rộng scope
+# 4. After measuring impact and confirming canary health: expand scope
 ansible-playbook -i inventory.yml change.yml
 ~~~
 
-Đây là **các lệnh minh họa quy trình**, không phải yêu cầu chạy trên thiết bị đang khai thác. Bước 4 chỉ thực hiện khi việc thay đổi đã được phê duyệt, các host đã được kiểm tra và giới hạn tác động được chấp nhận.
+These are **workflow-illustrating commands**, not instructions to run against live production systems. Step 4 executes only after change approval, host verification, and accepted blast-radius limits.
 
-## 9. Đánh giá diff bằng một checklist cụ thể
+## 9. Evaluating Diffs with a Concrete Checklist
 
-Khi xem diff hoặc danh sách `commands`, đừng chỉ đếm số dòng thêm/bớt. Hãy gắn mỗi thay đổi vào **tác động mạng thực tế**:
+When reviewing a diff or `commands` list, do not merely count added/removed lines. Map each edit to its **real network impact**:
 
-| Câu hỏi review | Ví dụ dấu hiệu đáng chú ý |
+| Review Question | Example Warning Signs |
 |---|---|
-| Host nào sẽ thay đổi? | `--limit` không đúng, inventory group chứa cả production |
-| Module đang quản lý phạm vi nào? | `state: overridden`, `replace: block`, gửi cả template lớn |
-| Lệnh có đảo trạng thái interface? | `shutdown`, `no shutdown`, thay duplex/MTU/uplink |
-| Có tác động địa chỉ/routing? | `ip address`, default route, BGP neighbor, VRF |
-| Có thay đổi security plane? | ACL trên interface/VTY, AAA, SSH keys, policy control plane |
-| Có lệnh xóa hoặc reset? | `no ...`, `deleted`, `purged` |
-| Có lệnh ghi bền vững? | `save_when: always/changed/modified` hoặc copy running startup |
-| Có tham số nhạy cảm trong diff? | User secret, pre-shared key, SNMP community, certificate |
-| Có bằng chứng interface/route này là đường quản trị? | Topology, traceroute, routing table, NMS, OOB mapping |
-| Có thể rollback khi mất session? | OOB có hoạt động, commit-confirmed nền tảng hỗ trợ, kế hoạch console |
+| Which hosts will change? | Incorrect `--limit`, inventory group includes production |
+| What scope does the module manage? | `state: overridden`, `replace: block`, pushing a large template |
+| Do commands toggle interface state? | `shutdown`, `no shutdown`, changing duplex/MTU/uplinks |
+| Are addresses or routing touched? | `ip address`, default routes, BGP neighbors, VRFs |
+| Is the security plane changed? | Interface/VTY ACLs, AAA, SSH keys, control-plane policies |
+| Are there delete or reset commands? | `no ...`, `deleted`, `purged` |
+| Is configuration persisted? | `save_when: always/changed/modified` or `copy running startup` |
+| Are sensitive values in the diff? | User secrets, pre-shared keys, SNMP communities, certificates |
+| Is this interface/route part of the management path? | Topology, traceroute, routing table, NMS, OOB mapping |
+| Can we roll back if the session drops? | Verified OOB, platform commit-confirmed, console recovery plan |
 
-### Ví dụ diff cần từ chối
+### Example Diff to Reject
 
 ~~~diff
  interface GigabitEthernet1
@@ -531,24 +531,24 @@ Khi xem diff hoặc danh sách `commands`, đừng chỉ đếm số dòng thêm
 + shutdown
 ~~~
 
-Một dòng `shutdown` ở interface quản trị cần **dừng thay đổi** cho đến khi có phương án duy trì/quay lại đường quản trị. Diff đẹp, ít dòng hay task có `changed: true` không làm thay đổi này an toàn.
+A single `shutdown` on a management interface requires **halting the change** until an alternate/recovery management path is secured. A short, clean diff or `changed: true` does not make this change safe.
 
-### Ví dụ diff nhỏ nhưng có thể gián tiếp gây mất kết nối
+### Example Small Diff That Can Indirectly Sever Connectivity
 
 ~~~diff
 -ip route 0.0.0.0 0.0.0.0 192.0.2.1
 +ip route 0.0.0.0 0.0.0.0 192.0.2.254
 ~~~
 
-Thay default route có thể làm mất đường trả lời về control node. Muốn duyệt, cần chứng minh route mới đúng, cách quản trị đi/về và cơ chế khôi phục. Không tự suy ra vì interface `up/up` nên SSH vẫn sẽ hoạt động.
+Changing the default route can break the return path to the control node. Approving it requires verifying the new route, bidirectional management paths, and recovery mechanisms. Never assume SSH will keep working merely because interfaces show `up/up`.
 
-### Đặc biệt với ACL
+### Special Caution with ACLs
 
-ACL có thể áp vào quản trị, traffic hoặc cả hai. Đừng chỉ nhìn tên ACL (như `DATA_ONLY`) để kết luận. Phải xác định **ACL gắn ở đâu**, chiều `in/out`, thứ tự rule và trường hợp traffic control node bị deny ngầm. Một sửa đổi một rule có thể chặn toàn bộ các kết nối quản trị mới.
+ACLs may govern management traffic, data traffic, or both. Never judge by ACL name alone (such as `DATA_ONLY`). Verify **where the ACL is attached**, `in/out` direction, rule ordering, and implicit-deny hits against control-node traffic. Modifying one rule can block all new management connections.
 
-## 10. Phạm vi thay đổi trên nhiều thiết bị
+## 10. Blast Radius Across Multiple Devices
 
-Trong một cụm mạng, cùng một playbook có thể an toàn trên lab switch nhưng rất rủi ro trên distribution/core switch. Inventory group cần được thiết kế theo **vai trò và vùng rủi ro**, không chỉ theo vendor.
+Across a network, the same playbook may be harmless on a lab switch yet devastating on distribution or core switches. Structure inventory groups by **role and risk tier**, not only by vendor.
 
 ~~~text
 network_devices
@@ -562,156 +562,156 @@ network_devices
     └── core-b
 ~~~
 
-Cách giới hạn phạm vi:
+Ways to bound blast radius:
 
-- `--limit sw01`: chọn đúng canary.
-- `serial: 1`: từng thiết bị trong play; không đổi đồng loạt cả cụm.
-- `any_errors_fatal: true`: dừng các host/batch tiếp theo nếu có failure.
-- `assert`: kiểm tra device role, interface nằm trong allowlist, trạng thái OOB và change ID.
-- Chọn khung giờ thay đổi, cảnh báo NOC/đội mạng, xác định giao thức định tuyến và đường dự phòng cần quan sát.
+- `--limit sw01`: target the exact canary.
+- `serial: 1`: one device per play batch rather than the entire cluster simultaneously.
+- `any_errors_fatal: true`: halt remaining hosts/batches upon failure.
+- `assert`: validate device role, allowlisted interfaces, OOB readiness, and change ID.
+- Schedule maintenance windows, alert the NOC/network team, and identify routing protocols and redundant paths to watch.
 
-`serial: 1` **không chứng minh hệ thống đã an toàn sau canary**. Một số vấn đề chỉ xuất hiện khi đổi thiết bị thứ hai, ví dụ hai thành viên HA, gateway dự phòng, STP root hoặc uplink redundancies. Rà soát tương quan topology trước mỗi đợt.
+`serial: 1` **does not prove the fleet is safe after the canary**. Some failures emerge only on the second device—such as HA pairs, redundant gateways, STP roots, or uplink redundancies. Review topology interactions before every batch.
 
-**Không mặc định `ignore_errors: true`, `ignore_unreachable: true` hoặc `force_handlers` để “tiếp tục cho xong”.** Với cấu hình mạng, mất kết nối là một tín hiệu để dừng và kiểm tra, không phải một lỗi có thể bỏ qua vô điều kiện.
+**Never set `ignore_errors: true`, `ignore_unreachable: true`, or `force_handlers` just to "push through."** In networking, losing connectivity is a signal to halt and inspect, not an error to suppress unconditionally.
 
-## 11. Kế hoạch giữ đường quản trị và khôi phục
+## 11. Plan for Preserving Management Access and Recovery
 
-### Trước khi apply
+### Before Apply
 
-1. Kiểm tra kênh **out-of-band console** hoạt động và có người/quy trình truy cập.
-2. Ghi lại **management IP, VRF, gateway, route về control node**, ACL và AAA áp dụng.
-3. Sao lưu chạy thực tế, xác định nơi lưu và cách bảo vệ backup.
-4. Thử phương án khôi phục trong lab cùng model/firmware hoặc mô hình càng gần production càng tốt.
-5. Tách thay đổi có nguy cơ rớt kết nối thành đợt riêng với giám sát và phê duyệt rõ ràng.
-6. Biết cách kiểm tra từ **ngoài phiên SSH hiện tại**, ví dụ một hệ thống quản lý độc lập hoặc console.
+1. Verify **out-of-band console** access works and an operator/procedure is ready.
+2. Record **management IP, VRF, gateway, route to control node**, applied ACLs, and AAA settings.
+3. Capture a live backup, confirming storage location and protection controls.
+4. Test recovery steps in a lab matching the production model/firmware as closely as possible.
+5. Isolate connectivity-risk changes into separate batches with explicit monitoring and approval.
+6. Know how to verify from **outside the active SSH session**, such as an independent management host or console.
 
-### Khi áp dụng
+### During Apply
 
-- Bắt đầu từ thiết bị ít rủi ro, sau đó chờ hệ thống ổn định và đánh giá kiểm tra sức khỏe.
-- Nếu đang thay đổi đường quản trị, phải có phương án truy cập khác trước khi gửi lệnh có thể cắt kết nối.
-- Không dựa vào `block/rescue` hay handlers để tự rollback nếu SSH bị đứt: rescue cũng cần một kết nối để gửi lệnh tới thiết bị.
-- Nếu thiết bị hỗ trợ **candidate/commit-confirmed/automatic rollback timer**, cân nhắc dùng cơ chế **gốc của nền tảng** theo quy trình đã kiểm thử. Không giả định mọi router/switch đều có cú pháp hoặc bảo đảm commit-confirmed giống nhau.
+- Start with low-risk devices, wait for stabilization, and check health metrics.
+- When changing management paths, establish alternate access before sending commands that could sever connectivity.
+- Never rely on `block/rescue` or handlers to self-rollback if SSH drops: `rescue` still needs an active connection to send commands.
+- If the device supports **candidate/commit-confirmed/automatic rollback timers**, consider using the **platform-native mechanism** per tested runbooks. Never assume all routers/switches share identical commit-confirmed syntax or guarantees.
 
-### Sau khi áp dụng
+### After Apply
 
-1. Xác minh Ansible có thể kết nối lại bằng **phiên mới**, không chỉ phiên đã tồn tại.
-2. Kiểm tra từ NMS/jump host thứ hai, đường route và giao thức định tuyến liên quan.
-3. Kiểm tra traffic nghiệp vụ hoặc healthcheck được xác định trong change request.
-4. Đối chiếu running configuration với intended configuration.
-5. Chỉ sau khi kết quả đạt yêu cầu mới quyết định lưu startup theo chính sách và thiết bị.
+1. Verify Ansible can reconnect using a **new session**, not merely the pre-existing persistent connection.
+2. Check from an NMS/secondary jump host, inspecting routes and relevant routing protocols.
+3. Verify business traffic or health checks defined in the change request.
+4. Compare running configuration against intended configuration.
+5. Only after all checks pass should you save to startup per organizational and platform policy.
 
-**Quan trọng:** Trên IOS, thay running-config mà **chưa save** không đồng nghĩa có cơ chế rollback an toàn. Lệnh thay đổi có thể có hiệu lực ngay và làm mất SSH, trong khi thiết bị vẫn tiếp tục chạy cấu hình đó. Reboot để “trở lại startup” có thể gây tác động lớn hơn và không phải fallback được chấp nhận nếu chưa có OOB/kế hoạch.
+**Important:** On IOS, changing running-config **without saving** does not equate to a safe rollback mechanism. Commands take effect immediately and can sever SSH while the device continues running that broken config. Rebooting to "revert to startup" causes wider impact and is not an acceptable fallback without OOB and planning.
 
-## 12. Phân biệt áp dụng cấu hình và lưu bền vững
+## 12. Distinguishing Configuration Application from Persistent Saving
 
-Với `cisco.ios.ios_config`:
+With `cisco.ios.ios_config`:
 
-| `save_when` | Hành vi dự kiến |
+| `save_when` | Expected Behavior |
 |---|---|
-| `never` | Không tự copy running-config vào startup-config |
-| `changed` | Save nếu task hiện tại đã thay đổi cấu hình |
-| `modified` | Save nếu running khác startup, kể cả do thay đổi trước đó |
-| `always` | Luôn save |
+| `never` | Does not automatically copy running-config to startup-config |
+| `changed` | Saves if the current task modified configuration |
+| `modified` | Saves whenever running differs from startup, including prior edits |
+| `always` | Always saves |
 
-Ví dụ task ghi cấu hình ở mục 7 đặt `save_when: never`. Nếu đội vận hành đã kiểm tra và có chủ ý lưu trạng thái, có thể dùng task riêng:
+The configuration task in section 7 used `save_when: never`. Once operators verify state and intend to persist it, a separate task can run:
 
 ~~~yaml
-- name: Lưu running-config sau khi đã kiểm tra mọi thay đổi
+- name: Save running-config after verifying all changes
   cisco.ios.ios_config:
     save_when: modified
 ~~~
 
-**Cần cân nhắc:** `modified` có thể lưu **cả những thay đổi của người khác** đã tồn tại trong running-config trước đợt triển khai. Vì vậy trước khi save phải xem diff running-startup, xác minh mọi khác biệt là hợp lệ, tránh tự động lưu những thay đổi chưa được phê duyệt. Chế độ lưu hoặc commit trên nền tảng khác có thể không giống IOS; dùng module tương ứng.
+**Consideration:** `modified` can persist **someone else's pre-existing unsaved changes** in running-config. Always inspect running-vs-startup diffs before saving and confirm all discrepancies are legitimate rather than persisting unapproved edits. Save/commit workflows on other platforms may differ from IOS; use the corresponding module.
 
-Một số thiết bị hỗ trợ **commit confirmed** với timeout tự hoàn tác nếu không xác nhận. Đây là khả năng **phụ thuộc nền tảng**, không phải cờ `--check` hoặc `--diff` chung của Ansible. Đọc tài liệu vendor/module để chọn chính xác và kiểm tra khôi phục trước khi dựa vào nó.
+Some devices support **commit confirmed** with an automatic rollback timeout if unconfirmed. That is a **platform capability**, not a generic Ansible `--check` or `--diff` flag. Read vendor/module docs to configure it accurately and test recovery before relying on it.
 
-## 13. Khi kết nối quản trị mất giữa playbook
+## 13. When Management Connectivity Drops Mid-Playbook
 
-Ví dụ log có thể xuất hiện:
+Logs may show errors like:
 
 ~~~text
 FAILED! => network_cli connection lost
 socket closed / timeout / unreachable
 ~~~
 
-Không nên kết luận ngay đó là lỗi timeout thông thường. Phân loại:
+Do not jump to assuming a simple network timeout. Classify the failure:
 
-| Tình trạng | Khả năng cần kiểm tra | Cách xử lý ban đầu |
+| Condition | Likely Cause to Check | Initial Action |
 |---|---|---|
-| Mất SSH ngay sau task đổi interface/route/ACL | Lệnh vừa áp dụng cắt đường quản trị | Dừng rollout; dùng OOB hoặc kênh dự phòng để kiểm tra |
-| Chỉ một thiết bị bị mất, các thiết bị khác bình thường | Topology riêng, ACL, sai interface, thiếu route | Không tiếp tục áp dụng cùng thay đổi trên toàn cụm |
-| Timeout nhưng phiên quản trị khác vẫn vào được | Session/connection plugin, CPU cao hoặc lệnh chậm | Xác minh trạng thái rồi mới điều chỉnh timeout |
-| Thiết bị reboot hoặc control plane bận | Reload, failover, thay routing | Quan sát console/NMS, kiểm tra boot và logs |
-| Có SSH nhưng login/enable thất bại | AAA, local user, TACACS/RADIUS, privilege | Dùng tài khoản recovery được phép, xem policy |
-| Ping OK nhưng NETCONF/SSH không vào | ACL port, dịch vụ quản trị, certificate/host key | Kiểm tra riêng từng protocol |
-| Cấu hình chạy đúng nhưng traffic nghiệp vụ lỗi | Routing, VLAN, ACL, MTU, STP, NAT | Kiểm tra data plane và rollback theo kế hoạch |
+| SSH drops right after interface/route/ACL task | Applied command severed management path | Halt rollout; inspect via OOB or fallback path |
+| Only one device drops while peers remain healthy | Device-specific topology, ACL, wrong interface, missing route | Do not proceed with the same change across the fleet |
+| Timeout while other management sessions still work | Connection plugin/session stall, high CPU, slow command | Verify live device state before tuning timeouts |
+| Device rebooted or control plane busy | Reload, failover, routing churn | Check console/NMS, boot reason, and logs |
+| SSH connects yet login/enable fails | AAA, local user, TACACS/RADIUS, privilege level | Use authorized recovery account and inspect policy |
+| Ping succeeds yet NETCONF/SSH fails | Port ACL, management service, certificate/host key | Check each protocol independently |
+| Config applied cleanly yet application traffic fails | Routing, VLANs, ACLs, MTU, STP, NAT | Inspect data plane and execute rollback plan |
 
-Ansible hỗ trợ điều chỉnh timeout của persistent connection như `ansible_command_timeout` và `ANSIBLE_PERSISTENT_CONNECT_TIMEOUT`. Chỉ tăng timeout sau khi đã xác định thiết bị vẫn reachable và lệnh thực sự cần thêm thời gian. **Tăng timeout không sửa được route, ACL hoặc interface đã làm mất đường quản trị.**
+Ansible exposes persistent connection timeouts such as `ansible_command_timeout` and `ANSIBLE_PERSISTENT_CONNECT_TIMEOUT`. Increase timeouts only after confirming the device remains reachable and the command genuinely takes longer. **Increasing timeouts never fixes broken routes, ACLs, or downed management interfaces.**
 
-### Vì sao rescue không đủ?
+### Why `rescue` Is Insufficient
 
 ~~~yaml
-# Chỉ để minh họa giới hạn; KHÔNG xem đây là cơ chế rollback bảo đảm
+# Illustrates limitation ONLY; DO NOT treat as guaranteed rollback
 - block:
-    - name: Thực hiện thay đổi
+    - name: Apply configuration change
       cisco.ios.ios_config:
         parents:
           - interface GigabitEthernet2
         lines:
           - description Updated in change window
   rescue:
-    - name: Ghi nhận lỗi trong playbook
+    - name: Record failure in playbook
       ansible.builtin.debug:
-        msg: "Thay đổi thất bại; kiểm tra OOB và trạng thái thiết bị."
+        msg: "Change failed; check OOB and device state."
 ~~~
 
-`rescue` có thể xử lý task báo failed, nhưng không tạo ra đường SSH mới nếu cấu hình đã làm mạng quản trị bị ngắt; host unreachable còn có cách xử lý khác so với failure thông thường. Cơ chế rollback đáng tin cậy phải xét **tình huống mất chính kênh mà Ansible cần để gửi lệnh**.
+`rescue` handles failed tasks, yet cannot establish a new SSH path if the management network was severed; host `unreachable` states also behave differently from normal task failures. Reliable rollback planning must account for **losing the exact control channel Ansible relies on**.
 
-## 14. Bảo vệ bí mật và kiểm soát output của diff
+## 14. Protecting Secrets and Controlling Diff Output
 
-Running-config, startup-config hoặc diff có thể chứa:
+Running-config, startup-config, or diffs can expose:
 
-- Credential/hash của local user, AAA shared secret, SNMP community.
-- Khóa VPN, PSK, credential của các dịch vụ tích hợp.
-- IP quản trị, thiết kế ACL, topology hoặc đường dự phòng.
-- Tên host/đường đi/hệ thống nội bộ nhạy cảm.
+- Local user credentials/hashes, AAA shared secrets, SNMP communities.
+- VPN keys, PSKs, credentials for integrated services.
+- Management IPs, ACL designs, topologies, and backup links.
+- Sensitive internal hostnames, paths, and systems.
 
-Do đó:
+Therefore:
 
-1. Dùng Ansible Vault/secret manager để cấp `ansible_password`, enable password, API token.
-2. Kiểm soát quyền truy cập thư mục backup và artifact; định kỳ xóa/rotate theo chính sách.
-3. Chỉ bật `--diff` trên thiết bị phù hợp, tránh publish nguyên diff lên log CI hoặc issue tracker công khai.
-4. Với task nhạy cảm, đặt `no_log: true` và/hoặc `diff: false` khi cần. Điều này làm giảm khả năng review output, nên kết hợp với kiểm tra được phê duyệt riêng.
-5. Hạn chế `-vvv`/`-vvvv` trên pipeline có secret; không bật debug transport ngoài phạm vi chẩn đoán có kiểm soát.
-6. Với tập lệnh cấu hình chứa password, không in `register.commands`, `stdout` hoặc `running-config` tự do.
-7. Nếu phát hiện secret đã vào log, xử lý như sự cố rò rỉ: giới hạn truy cập, thu hồi/rotate và rà soát artifact; xóa dòng debug khỏi Git không xóa log đã lưu.
+1. Use Ansible Vault or a secret manager for `ansible_password`, enable passwords, and API tokens.
+2. Restrict permissions on backup and artifact directories; rotate/purge per policy.
+3. Enable `--diff` only on appropriate targets, avoiding publishing raw diffs in public CI logs or issue trackers.
+4. Set `no_log: true` and/or `diff: false` on sensitive tasks as needed. Since that limits output review, pair it with separately approved checks.
+5. Avoid `-vvv`/`-vvvv` in pipelines handling secrets; never enable transport debugging outside controlled diagnostics.
+6. When tasks configure passwords, never print `register.commands`, `stdout`, or `running-config` freely.
+7. If a secret leaks into logs, treat it as an exposure incident: restrict access, revoke/rotate credentials, and audit artifacts; removing a debug line from Git does not scrub saved logs.
 
-`diff_ignore_lines` dùng để giảm nhiễu cấu hình, **không phải giải pháp bảo mật thay cho `no_log`**; một output diff đầy đủ có thể vẫn chứa các giá trị nhạy cảm khác.
+`diff_ignore_lines` reduces configuration noise—**it is not a security substitute for `no_log`**; full diff output can still expose other sensitive values.
 
-## 15. Checklist review trước change window
+## 15. Pre-Change-Window Review Checklist
 
-| Hạng mục | Câu hỏi bắt buộc |
+| Item | Mandatory Question |
 |---|---|
-| **Đúng thiết bị** | Đã xác nhận host group, IP, model/OS và phiên bản? |
-| **Đúng quyền** | Credential được bảo vệ, chỉ có quyền cần thiết? |
-| **Đúng scope** | Chỉ thay tài nguyên đã duyệt, không dùng `overridden` vô ý? |
-| **Diff rõ nguồn** | Biết diff so running/startup/intended hay before/after? |
-| **Diff đã được duyệt** | Không có route/management/AAA/ACL/interface quan trọng ngoài phạm vi? |
-| **Ứng phó sự cố** | OOB console hoặc kênh thay thế đã được thử? |
-| **Backup** | Có snapshot hiện trạng, nơi lưu an toàn và cách restore phù hợp? |
-| **Khôi phục** | Có lệnh, người chịu trách nhiệm và điều kiện rollback? |
-| **Xác minh sau change** | Có reconnect từ phiên mới và phép thử traffic/route? |
-| **Lưu startup** | Biết khi nào save, các thay đổi chạy tồn đọng đã được duyệt? |
-| **Giảm tác động** | Có canary, `--limit`, `serial` và stop-on-failure? |
-| **Bảo vệ output** | Diff/backup/log không làm lộ secret và topology? |
+| **Right devices** | Confirmed host group, IPs, models/OS, and versions? |
+| **Right privileges** | Credentials protected and scoped to minimum required rights? |
+| **Right scope** | Touching only approved resources, no unintended `overridden`? |
+| **Clear diff baseline** | Clear whether diff compares running/startup/intended or before/after? |
+| **Approved diff** | No unapproved changes to routes, management, AAA, ACLs, or critical interfaces? |
+| **Incident response** | OOB console or alternate path tested? |
+| **Backups** | Current snapshot captured, stored securely, with viable restore method? |
+| **Recovery** | Rollback commands, owner, and trigger criteria defined? |
+| **Post-change checks** | Fresh-session reconnect and traffic/route tests planned? |
+| **Startup save** | Save timing defined and pre-existing running drift approved? |
+| **Blast-radius limits** | Canary, `--limit`, `serial`, and stop-on-failure configured? |
+| **Output security** | Diffs, backups, and logs protected from leaking secrets or topology? |
 
-Nếu không thể trả lời các câu hỏi liên quan **đường quản trị và phương án khôi phục**, không nên áp dụng những thay đổi có thể làm đứt phiên quản trị.
+If you cannot answer the questions covering **management paths and recovery plans**, do not apply changes capable of dropping management sessions.
 
-## 16. Bài thực hành và tình huống ôn tập
+## 16. Practice Exercises and Review Scenarios
 
-### Bài 1 — Đọc và phân loại diff
+### Exercise 1 — Read and Classify a Diff
 
-Với diff sau, chỉ ra những dòng nào có thể làm mất kết nối quản trị:
+In the diff below, identify which lines could cause loss of management connectivity:
 
 ~~~diff
  interface GigabitEthernet1
@@ -726,63 +726,63 @@ Với diff sau, chỉ ra những dòng nào có thể làm mất kết nối qu�
 + deny 192.0.2.100
 ~~~
 
-Gợi ý: `description` thường ít ảnh hưởng tới kết nối; `shutdown` có rủi ro nếu cổng liên quan tới path; ACL từ chối control node có rủi ro trực tiếp nếu nó áp trên VTY hoặc control-plane. Cần kiểm tra **nơi ACL được áp dụng** trước khi kết luận.
+Hint: `description` rarely affects connectivity; `shutdown` is risky if that port carries traffic/management paths; an ACL denying the control node poses a direct risk if attached to VTY or the control plane. Check **where the ACL is applied** before concluding.
 
-### Bài 2 — Phân biệt các trạng thái resource
+### Exercise 2 — Distinguish Resource States
 
-Giả sử thiết bị có ba interface, trong đó một là management. Bạn chỉ muốn thêm description cho interface thứ ba.
+Suppose a device has three interfaces, one of which is management. You only want to add a description to the third interface.
 
-1. Bạn chọn `merged`, `replaced` hay `overridden`? Vì sao?
-2. `rendered` chứng minh được những gì?
-3. `gathered` cung cấp những gì?
-4. Khi nào `--check --diff` vẫn không đủ để bảo đảm an toàn?
+1. Would you choose `merged`, `replaced`, or `overridden`? Why?
+2. What does `rendered` prove?
+3. What does `gathered` provide?
+4. When is `--check --diff` still insufficient to guarantee safety?
 
-### Bài 3 — Thiết kế guard trong playbook
+### Exercise 3 — Design a Playbook Guard
 
-Dựa trên inventory có `management_interface` và `change_interface`, tạo assertion để dừng nếu chúng trùng nhau; bổ sung allowlist cho các interface được phép thay đổi trên từng host. Giải thích vì sao chỉ kiểm tra tên interface chưa đủ khi path quản trị còn phụ thuộc route/ACL/uplink.
+Using an inventory containing `management_interface` and `change_interface`, write an assertion that halts execution if they match; add a per-host allowlist of modifiable interfaces. Explain why checking interface names alone is insufficient when the management path also depends on routes, ACLs, or uplinks.
 
-### Bài 4 — Lập kế hoạch canary và rollback
+### Exercise 4 — Plan Canary and Rollback
 
-Bạn cần sửa ACL trên 12 switch ở ba khu vực. Hãy đề xuất:
+You need to update an ACL across 12 switches in three sites. Propose:
 
-- Thiết bị canary đầu tiên và tiêu chí lựa chọn.
-- Kênh OOB và trạng thái backup phải có trước change.
-- Các phép thử từ control node và NMS sau mỗi đợt.
-- Cách dừng khi một host mất SSH hoặc một nhóm thiết bị mất traffic.
-- Khi nào được phép save running xuống startup.
+- The first canary device and selection criteria.
+- Required OOB channel and backup status before the change.
+- Control-node and NMS checks after each batch.
+- Stop conditions if one host drops SSH or a group drops traffic.
+- When running-config may be saved to startup-config.
 
-### Bài 5 — Giải thích diff running/startup
+### Exercise 5 — Explain a Running/Startup Diff
 
-Một switch có `running-config` khác `startup-config` trước khi Ansible chạy. Task mới chỉ thay `description` của một port. Vì sao `save_when: modified` có thể lưu nhiều thay đổi hơn dự kiến? Bạn sẽ kiểm tra những gì trước khi save?
+A switch has existing differences between `running-config` and `startup-config` before Ansible runs. A new task changes only one port's `description`. Why can `save_when: modified` persist more changes than intended? What should you inspect before saving?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `--syntax-check` có xác định được lệnh nào làm mất SSH không?
-2. `state: rendered` có tự đọc running-config trên thiết bị không?
-3. Vì sao `state: overridden` có thể gây nguy hiểm khi chỉ truyền một interface?
-4. `diff_against: startup` giúp so sánh hai cấu hình nào?
-5. Lý do `--check --diff` không thể bảo đảm đầy đủ rằng một thay đổi route là an toàn?
-6. Nếu đang SSH thì link bị cắt, liệu `rescue` có chắc gửi được lệnh khôi phục?
-7. `serial: 1` giải quyết được vấn đề gì và không giải quyết được vấn đề gì?
-8. Tại sao bản backup chưa đủ khi không có OOB?
-9. `save_when: modified` khác `changed` ra sao?
-10. Vì sao không nên ghi running-config/diff đầy đủ ra log CI?
+1. Can `--syntax-check` identify which command will drop SSH?
+2. Does `state: rendered` read `running-config` from the device?
+3. Why is `state: overridden` dangerous when passing only a single interface?
+4. Which two configurations does `diff_against: startup` compare?
+5. Why can `--check --diff` not fully guarantee that a route edit is safe?
+6. If the link drops mid-SSH, can `rescue` reliably send revert commands?
+7. What problem does `serial: 1` solve, and what does it not solve?
+8. Why is a backup insufficient without OOB access?
+9. How does `save_when: modified` differ from `changed`?
+10. Why should full running-config or diffs not be logged in CI?
 
-**Gợi ý đáp án:** (1) Không; (2) không, nó dựng CLI từ input; (3) có thể reset/xóa thuộc tính của resource không liệt kê; (4) running với startup; (5) mô phỏng không kiểm chứng được sự mất kết nối thật hoặc hiệu ứng routing; (6) không; (7) giảm phạm vi mỗi đợt nhưng không đảm bảo HA và rollback; (8) không có đường gửi lệnh phục hồi; (9) `modified` so running/startup, `changed` chỉ save khi task đó thay đổi; (10) có thể lộ secret và topology.
+**Suggested answers:** (1) No; (2) no, it builds CLI from input; (3) it can reset/remove attributes on unlisted resources; (4) running vs. startup; (5) simulation cannot validate real session loss or routing effects; (6) no; (7) reduces batch size, but does not ensure HA safety or rollback; (8) no path remains to send recovery commands; (9) `modified` checks running vs. startup, whereas `changed` saves only when that task made changes; (10) can expose secrets and topology.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Kiểm tra thay đổi trên network device đòi hỏi nhiều hơn việc chạy `ansible-playbook --check --diff`. Người vận hành phải xác định rõ **nguồn so sánh của diff**, đánh giá **phạm vi thay đổi** của module/state, hiểu topology để tìm các thay đổi có thể ảnh hưởng management plane, và chuẩn bị đường **khôi phục độc lập** khi kênh quản trị bị cắt.
+Validating changes on network devices requires far more than running `ansible-playbook --check --diff`. Operators must know **what the diff compares against**, assess the **change scope** of the module and state, trace topology for management-plane impacts, and prepare an **independent recovery path** in case the management channel drops.
 
-Một quy trình vận hành đáng tin cậy là: **chụp hiện trạng → giới hạn scope → render/diff → review → backup/OOB → chạy canary → xác minh reconnect và traffic → save có kiểm soát → mở rộng triển khai**. Kết hợp Ansible Vault và kiểm soát output để quy trình review không làm rò rỉ dữ liệu hạ tầng nhạy cảm.
+A reliable operational workflow is: **capture live state → bound scope → render/diff → review → verify backup/OOB → run canary → confirm fresh reconnect and traffic → save under control → expand rollout**. Combine Ansible Vault with strict output controls so reviews never leak sensitive infrastructure data.
 
-## Tài liệu chính thức để đọc thêm
+## Official Documentation for Further Reading
 
-- [Ansible — Network Resource Modules](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_resource_modules.html): các state `merged`, `replaced`, `overridden`, `deleted`, `rendered`, `parsed`, `gathered` và cảnh báo management connectivity.
-- [Ansible — `cisco.ios.ios_interfaces`](https://docs.ansible.com/projects/ansible/latest/collections/cisco/ios/ios_interfaces_module.html): schema, state và các ví dụ quản lý interface IOS.
-- [Ansible — `cisco.ios.ios_config`](https://docs.ansible.com/projects/ansible/latest/collections/cisco/ios/ios_config_module.html): `parents`, `match`, `replace`, `backup`, `save_when` và `diff_against`.
-- [Ansible — `ansible.netcommon.cli_config`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/netcommon/cli_config_module.html): diff và hỗ trợ check mode khác nhau theo platform/cliconf.
-- [Ansible — Check Mode và Diff Mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): cách dùng và giới hạn của `--check`, `--diff`.
-- [Ansible — Network Connection Options](https://docs.ansible.com/projects/ansible/latest/network/getting_started/network_connection_options.html): `network_cli`, `netconf`, `httpapi` và timeout.
-- [Ansible — Network Debug and Troubleshooting](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_debug_troubleshooting.html): kiểm tra lỗi persistent connection, timeout và khuyến nghị chẩn đoán.
-- [Ansible — Network Best Practices](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_best_practices_2.5.html): cấu trúc inventory, network OS, `become: enable`, lưu backup và cách vận hành.
+- [Ansible — Network Resource Modules](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_resource_modules.html): `merged`, `replaced`, `overridden`, `deleted`, `rendered`, `parsed`, `gathered` states and management connectivity warnings.
+- [Ansible — `cisco.ios.ios_interfaces`](https://docs.ansible.com/projects/ansible/latest/collections/cisco/ios/ios_interfaces_module.html): schema, states, and IOS interface management examples.
+- [Ansible — `cisco.ios.ios_config`](https://docs.ansible.com/projects/ansible/latest/collections/cisco/ios/ios_config_module.html): `parents`, `match`, `replace`, `backup`, `save_when`, and `diff_against`.
+- [Ansible — `ansible.netcommon.cli_config`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/netcommon/cli_config_module.html): diff and check-mode support variations across platforms/cliconf plugins.
+- [Ansible — Check Mode and Diff Mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): usage and limitations of `--check` and `--diff`.
+- [Ansible — Network Connection Options](https://docs.ansible.com/projects/ansible/latest/network/getting_started/network_connection_options.html): `network_cli`, `netconf`, `httpapi`, and timeouts.
+- [Ansible — Network Debug and Troubleshooting](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_debug_troubleshooting.html): diagnosing persistent connection errors, timeouts, and recommended troubleshooting steps.
+- [Ansible — Network Best Practices](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_best_practices_2.5.html): inventory layout, network OS settings, `become: enable`, backups, and operational workflows.

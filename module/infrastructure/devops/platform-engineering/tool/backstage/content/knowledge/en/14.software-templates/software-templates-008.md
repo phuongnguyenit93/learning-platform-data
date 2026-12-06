@@ -1,12 +1,12 @@
-# Tổ chức steps, action, input và output của template
+# Organizing Template Steps, Actions, Inputs, and Outputs
 
-## 1. Cấu trúc của một Software Template
+## 1. Structure of a Software Template
 
-Software Template của Backstage mô tả cách tạo một đơn vị phần mềm theo quy trình có thể lặp lại. Template thường gồm metadata để người dùng tìm thấy và hiểu mục đích, form để thu thập thông tin, danh sách step để thực thi công việc và output để hiển thị kết quả sau khi hoàn thành.
+A Backstage Software Template defines how to create a unit of software through a repeatable workflow. A template typically consists of metadata so users can find and understand its purpose, a form to collect information, a list of steps to execute tasks, and outputs to display results after completion.
 
-Trong module **DEVOPS_BACKSTAGE**, Software Templates giúp developer tự tạo service, website, thư viện hoặc tác vụ dữ liệu theo chuẩn của tổ chức. Một template có thể sinh source code, điền metadata owner, publish repository lên GitHub/GitLab/Azure DevOps, đăng ký Component vào Software Catalog và trả về liên kết tới repository cùng trang entity. Cấu trúc `steps`, `action`, `input` và `output` là phần điều phối chính của quy trình đó.
+In the **DEVOPS_BACKSTAGE** module, Software Templates enable developers to self-provision services, websites, libraries, or data jobs according to organizational standards. A template can generate source code, populate owner metadata, publish a repository to GitHub/GitLab/Azure DevOps, register the Component in the Software Catalog, and return links to both the repository and the entity page. The structure of `steps`, `action`, `input`, and `output` forms the core orchestration layer of that workflow.
 
-Template descriptor thường là file `template.yaml` với `apiVersion: scaffolder.backstage.io/v1beta3` và `kind: Template`:
+A template descriptor is typically `template.yaml` with `apiVersion: scaffolder.backstage.io/v1beta3` and `kind: Template`:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -14,7 +14,7 @@ kind: Template
 metadata:
   name: node-service
   title: Node.js Service
-  description: Tạo service Node.js theo chuẩn Platform Team
+  description: Create a Node.js service following Platform Team standards
 spec:
   owner: group:default/platform-team
   type: service
@@ -23,71 +23,71 @@ spec:
   output: {}
 ```
 
-Các trường trong ví dụ:
+Fields in the example:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `metadata` | Tên, tiêu đề, mô tả, tags và thông tin để người dùng tìm template |
-| `spec.owner` | User/Group chịu trách nhiệm duy trì template |
-| `spec.type` | Loại Component mà template tạo ra, ví dụ `service`, `website`, `library` |
-| `spec.parameters` | JSON Schema mô tả form đầu vào cho người chạy template |
-| `spec.steps` | Danh sách action được Scaffolder backend thực thi theo thứ tự |
-| `spec.output` | Liên kết và nội dung được hiển thị sau khi task hoàn tất |
+| `metadata` | Name, title, description, tags, and info helping users find the template |
+| `spec.owner` | User/Group responsible for maintaining the template |
+| `spec.type` | Type of Component created by the template, e.g., `service`, `website`, `library` |
+| `spec.parameters` | JSON Schema defining the input form for the template runner |
+| `spec.steps` | List of actions executed sequentially by the Scaffolder backend |
+| `spec.output` | Links and content shown after the task finishes |
 
-Template cũng là một entity trong Software Catalog với `kind: Template`. Vì vậy, template cần được đăng ký vào Catalog thông qua location/provider phù hợp trước khi xuất hiện trong trang `/create`.
+A Template is also an entity in the Software Catalog with `kind: Template`. Therefore, templates must be registered in the Catalog via an appropriate location/provider before appearing on the `/create` page.
 
-## 2. Phân biệt parameters, step input và output
+## 2. Distinguishing Parameters, Step Inputs, and Outputs
 
-Ba khái niệm này liên kết với nhau nhưng có nhiệm vụ khác nhau:
+These three concepts are interconnected yet serve distinct responsibilities:
 
-| Khái niệm | Được khai báo ở đâu? | Dữ liệu đến từ đâu? | Dùng để làm gì? |
+| Concept | Where Declared? | Where Does Data Come From? | Purpose |
 | --- | --- | --- | --- |
-| **Parameters** | `spec.parameters` | Form do người dùng nhập/chọn | Thu thập dữ liệu để tạo Component hoặc cấu hình quy trình |
-| **Step input** | `spec.steps[].input` | Parameters, output của step trước, user context, secrets hoặc giá trị cố định | Truyền đối số cho action cụ thể |
-| **Step output** | Do action tạo trong lúc chạy | Kết quả action, được ghi qua `ctx.output` hoặc built-in action | Cấp dữ liệu cho step sau và template output |
-| **Template output** | `spec.output` | Biểu thức tham chiếu parameters/step outputs | Hiển thị link và nội dung tổng kết cho người dùng |
+| **Parameters** | `spec.parameters` | Form filled/selected by the user | Collects data to create the Component or configure the workflow |
+| **Step input** | `spec.steps[].input` | Parameters, prior step outputs, user context, secrets, or static values | Passes arguments to a specific action |
+| **Step output** | Produced by an action at runtime | Action results emitted via `ctx.output` or built-in actions | Supplies data to subsequent steps and template outputs |
+| **Template output** | `spec.output` | Expressions referencing parameters/step outputs | Displays summary links and content to the user |
 
-Ví dụ luồng dữ liệu:
+Example data flow:
 
 ```mermaid
 flowchart TD
-    A[spec.parameters<br/>Form người dùng] --> B[Template expressions]
+    A[spec.parameters<br/>User form] --> B[Template expressions]
     B --> C[spec.steps[].input]
     C --> D[Action handler]
     D --> E[Step output]
-    E --> F[Step tiếp theo]
+    E --> F[Next step]
     E --> G[spec.output.links / text]
-    G --> H[Trang kết quả Scaffolder]
+    G --> H[Scaffolder results page]
 ```
 
-Một lỗi thiết kế thường gặp là coi `parameters` và `input` là một cấu trúc duy nhất. Parameters định nghĩa dữ liệu người dùng được phép cung cấp; `input` là hợp đồng đầu vào của từng action. Một parameter có thể được truyền vào nhiều action với tên field khác nhau, còn một action có thể nhận dữ liệu từ parameter, output của step khác hoặc secret.
+A common design mistake is treating `parameters` and `input` as the same structure. Parameters define what data users are allowed to provide; `input` is the input contract of an individual action. One parameter can be passed to multiple actions under different field names, while a single action can receive data from parameters, another step's output, or secrets.
 
-## 3. `spec.parameters`: định nghĩa form đầu vào
+## 3. `spec.parameters`: Defining the Input Form
 
-`parameters` là JSON Schema được frontend Scaffolder dùng để tạo form và validate dữ liệu trước khi tạo task. Có thể chia thành nhiều form page bằng cách khai báo một mảng các object, mỗi object có `title`, `required` và `properties`.
+`parameters` is a JSON Schema used by the Scaffolder frontend to generate forms and validate inputs before creating a task. It can be split into multiple form pages by declaring an array of objects, each having `title`, `required`, and `properties`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
   parameters:
-    - title: Thông tin service
+    - title: Service information
       required:
         - name
         - description
         - owner
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
-          description: Tên định danh dùng cho repository và Catalog
+          description: Identifier used for the repository and Catalog
         description:
-          title: Mô tả
+          title: Description
           type: string
           minLength: 10
         owner:
-          title: Nhóm sở hữu
+          title: Owning team
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -107,52 +107,52 @@ spec:
               - github.com
 ```
 
-Trong ví dụ này, frontend hiển thị hai bước form: thông tin service và vị trí repository. `OwnerPicker` giúp chọn Group từ Catalog; `RepoUrlPicker` giúp chọn host/owner/repository theo SCM integration đã cấu hình.
+In this example, the frontend displays two form steps: service information and repository location. `OwnerPicker` selects a Group from the Catalog; `RepoUrlPicker` selects a host/owner/repository matching configured SCM integrations.
 
-Các thuộc tính JSON Schema như `type`, `required`, `default`, `enum`, `pattern`, `minLength`, `maximum` giúp xác thực dữ liệu. `ui:field` và `ui:options` điều khiển custom field component và cách hiển thị form. Những giá trị UI này không thay thế validation ở backend hoặc authorization.
+JSON Schema properties such as `type`, `required`, `default`, `enum`, `pattern`, `minLength`, and `maximum` validate data. `ui:field` and `ui:options` control custom field components and presentation. These UI settings do not replace backend validation or authorization.
 
-### Chia form theo nhóm thông tin
+### Splitting Forms by Information Group
 
-Nên chia parameters thành các trang có ý nghĩa với người dùng, ví dụ:
+Split parameters into pages that make sense to users, such as:
 
-- Thông tin Component: tên, mô tả, owner, System, lifecycle.
-- Cấu hình runtime: ngôn ngữ, framework, database, deployment target.
-- Repository: host, organization/project, repository name và visibility.
+- Component details: name, description, owner, System, lifecycle.
+- Runtime configuration: language, framework, database, deployment target.
+- Repository: host, organization/project, repository name, and visibility.
 
-Không nên hỏi người dùng những giá trị mà platform đã có thể suy ra an toàn, ví dụ domain mặc định hoặc registry nội bộ. Có thể đặt default hoặc đưa chúng vào `scaffolder.defaultEnvironment` nếu đó là cấu hình dùng chung.
+Do not ask users for values the platform can safely infer, such as default domains or internal registries. Use defaults or place shared settings into `scaffolder.defaultEnvironment`.
 
-## 4. `spec.steps`: danh sách công việc được thực thi tuần tự
+## 4. `spec.steps`: List of Sequentially Executed Tasks
 
-`steps` là một mảng các step. Scaffolder backend chạy các step theo thứ tự khai báo; mỗi step gọi một action đã được đăng ký. Step thường có các trường:
+`steps` is an array of steps. The Scaffolder backend executes steps in declared order; each step invokes a registered action. Steps commonly have these fields:
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 | --- | --- | --- |
-| `id` | Không bắt buộc trong mọi schema, nhưng nên có | Định danh ổn định để tham chiếu output của step |
-| `name` | Không bắt buộc | Tên hiển thị trong giao diện tiến trình |
-| `action` | Có | ID của action được đăng ký trong backend |
-| `input` | Tùy action | Đối tượng đối số truyền vào action handler |
-| `if` | Không | Điều kiện để chạy hoặc bỏ qua step |
-| `each` | Không | Lặp cùng một step theo từng phần tử của array/object |
+| `id` | Not required in every schema, but recommended | Stable identifier for referencing the step's output |
+| `name` | Optional | Display label in the progress UI |
+| `action` | Yes | ID of an action registered in the backend |
+| `input` | Depends on action | Argument object passed to the action handler |
+| `if` | Optional | Condition to run or skip the step |
+| `each` | Optional | Repeat the same step per item in an array/object |
 
-Một pipeline phổ biến:
+A common pipeline:
 
-1. Lấy skeleton/template files vào workspace.
-2. Thay thế biến trong file và tên file.
-3. Kiểm tra hoặc tạo metadata cần thiết.
-4. Publish source code lên SCM.
-5. Đăng ký `catalog-info.yaml` vào Catalog.
-6. Trả link repository và entity cho người dùng.
+1. Fetch skeleton/template files into the workspace.
+2. Substitute variables in file contents and file names.
+3. Validate or generate required metadata.
+4. Publish source code to the SCM.
+5. Register `catalog-info.yaml` in the Catalog.
+6. Return repository and entity links to the user.
 
-Thứ tự rất quan trọng. Ví dụ, step đăng ký Catalog cần URL repository do step publish tạo ra, nên nó phải chạy sau publish.
+Ordering is critical. For example, the Catalog registration step needs the repository URL produced by the publish step, so it must run after publish.
 
-## 5. `id`, `name` và `action` khác nhau thế nào?
+## 5. How Do `id`, `name`, and `action` Differ?
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
   - id: fetchSkeleton
-    name: Lấy bộ khung service
+    name: Fetch service skeleton
     action: fetch:template
     input:
       url: ./skeleton
@@ -160,32 +160,32 @@ steps:
         name: ${{ parameters.name }}
 ```
 
-- `id: fetchSkeleton` là định danh nội bộ của step. Các biểu thức ở step sau dùng nó để đọc output, ví dụ `steps.fetchSkeleton.output.someValue`.
-- `name: Lấy bộ khung service` là nhãn hiển thị trong giao diện chạy task, giúp người dùng hiểu tiến trình.
-- `action: fetch:template` là ID action đã được backend đăng ký. Nếu action không tồn tại, task sẽ lỗi khi thực thi.
+- `id: fetchSkeleton` is the internal identifier of the step. Expressions in later steps use it to read outputs, e.g., `steps.fetchSkeleton.output.someValue`.
+- `name: Fetch service skeleton` is the display label shown in the task runner UI to help users follow progress.
+- `action: fetch:template` is the action ID registered in the backend. If the action does not exist, the task fails during execution.
 
-`id` của step nên duy nhất trong template và dễ đọc. Với custom action, nên dùng ID có namespace theo convention như `acme:repository:validateOwner` để tránh xung đột với built-in actions.
+A step `id` should be unique within the template and easy to read. For custom actions, use a namespaced ID following conventions such as `acme:repository:validateOwner` to avoid collisions with built-in actions.
 
-**Lưu ý về cách đặt tên:** nên dùng `camelCase` cho step `id` vì biểu thức tham chiếu output thường dùng dấu chấm, ví dụ `steps.publishRepo.output.remoteUrl`. Nếu step ID có dấu gạch ngang, dùng bracket notation như `steps['publish-repo'].output.remoteUrl`. Với custom action, dùng namespace và động từ rõ ràng theo convention `provider:entity:verb`, ví dụ `acme:repository:validateOwner`; ưu tiên `camelCase` thay cho `kebab-case` ở phần tên thao tác. Hai ID này khác nhau: `id` định danh step trong template, còn `action` chọn handler được đăng ký ở backend.
+**Naming note:** use `camelCase` for step `id` because output reference expressions typically use dot notation, e.g., `steps.publishRepo.output.remoteUrl`. If a step ID contains hyphens, use bracket notation like `steps['publish-repo'].output.remoteUrl`. For custom actions, use a clear namespace and verb following `provider:entity:verb`, such as `acme:repository:validateOwner`; prefer `camelCase` over `kebab-case` for the operation part. These two IDs differ: `id` identifies a step in the template, while `action` selects a handler registered in the backend.
 
-## 6. `action`: gọi một hành động đã đăng ký
+## 6. `action`: Calling a Registered Operation
 
-`action` xác định logic thực thi của step. Backstage Scaffolder cung cấp một số built-in actions và các action module cho provider/extension khác.
+`action` specifies the execution logic of the step. Backstage Scaffolder provides built-in actions plus action modules for additional providers/extensions.
 
-| Action | Công việc tiêu biểu |
+| Action | Typical Work |
 | --- | --- |
-| `fetch:template` | Tải skeleton, thay thế biến và tạo nội dung trong workspace |
-| `fetch:plain` | Tải nội dung mà không chạy templating |
-| `catalog:register` | Đăng ký entity descriptor vào Software Catalog |
-| `publish:github` | Publish workspace thành repository trên GitHub |
-| `publish:gitlab` | Publish workspace lên GitLab |
-| `publish:azure` | Publish lên Azure DevOps khi action module tương ứng được cài |
-| `publish:bitbucketCloud` / action Bitbucket tương ứng | Publish lên Bitbucket theo module và phiên bản đã cài |
-| Custom action | Thực hiện nghiệp vụ nội bộ như validate owner, tạo namespace hoặc gọi API platform |
+| `fetch:template` | Downloads skeleton, substitutes variables, and writes contents to the workspace |
+| `fetch:plain` | Downloads content without running templating |
+| `catalog:register` | Registers an entity descriptor in the Software Catalog |
+| `publish:github` | Publishes the workspace as a repository on GitHub |
+| `publish:gitlab` | Publishes the workspace to GitLab |
+| `publish:azure` | Publishes to Azure DevOps when the matching action module is installed |
+| `publish:bitbucketCloud` / matching Bitbucket action | Publishes to Bitbucket per installed module and version |
+| Custom action | Runs internal business logic such as validating owners, creating namespaces, or calling platform APIs |
 
-Không phải mọi action đều có sẵn trong mọi backend. Các action publish theo provider cần action module tương ứng được cài và đăng ký. Có thể xem danh sách action thực tế của instance tại route `/create/actions`.
+Not every action is available in every backend. Provider-specific publish actions require installing and registering the corresponding action modules. You can inspect the actual list of actions available on your instance at `/create/actions`.
 
-Ví dụ đăng ký GitHub action module trong new backend system:
+Example registering the GitHub action module in the new backend system:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -198,18 +198,18 @@ backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 backend.start();
 ```
 
-Action `publish:github` chỉ hoạt động nếu backend đã có module và SCM integration/credential phù hợp. Việc viết tên action vào YAML không tự cài hoặc đăng ký action đó.
+The `publish:github` action works only if the backend has the module along with proper SCM integrations and credentials. Putting an action name in YAML does not automatically install or register it.
 
-## 7. `input`: truyền dữ liệu vào action
+## 7. `input`: Passing Data into Actions
 
-`input` là object được truyền vào handler của action. Các field hợp lệ phụ thuộc schema mà action khai báo. Ví dụ `fetch:template` nhận `url` và `values`; `publish:github` nhận `repoUrl`, description hoặc cấu hình publish; `catalog:register` nhận URL nội dung repository và đường dẫn descriptor.
+`input` is the object passed to the action handler. Valid fields depend on the schema declared by that action. For example, `fetch:template` accepts `url` and `values`; `publish:github` accepts `repoUrl`, description, or publish settings; `catalog:register` accepts the repository contents URL and descriptor path.
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
   - id: fetchSkeleton
-    name: Tạo source code từ skeleton
+    name: Generate source code from skeleton
     action: fetch:template
     input:
       url: ./skeleton
@@ -227,23 +227,23 @@ steps:
       defaultBranch: main
 ```
 
-`parameters.name` được lấy từ form. `values` là input riêng của `fetch:template`, được dùng để thay thế placeholder trong skeleton. `repoUrl` là input của action publish, được lấy từ `RepoUrlPicker`.
+`parameters.name` comes from the form. `values` is a specific input of `fetch:template` used to replace placeholders in the skeleton. `repoUrl` is an input of the publish action obtained from `RepoUrlPicker`.
 
-Không giả định các action có cùng input schema. Nếu truyền một field không được action hỗ trợ hoặc thiếu field bắt buộc, task có thể fail khi validate action input. Kiểm tra tài liệu action hoặc `/create/actions` của instance trước khi viết template.
+Never assume different actions share identical input schemas. Passing an unsupported field or omitting a required field can cause the task to fail input validation. Consult action documentation or `/create/actions` on your instance before authoring templates.
 
-## 8. Biểu thức `${{ }}` và dữ liệu có thể tham chiếu
+## 8. `${{ }}` Expressions and Referenceable Contexts
 
-Template dùng biểu thức `${{ ... }}` để kết nối các phần dữ liệu. Những context thường dùng:
+Templates use `${{ ... }}` expressions to wire data across sections. Common contexts:
 
-| Context | Ví dụ | Nguồn |
+| Context | Example | Source |
 | --- | --- | --- |
-| `parameters` | `${{ parameters.name }}` | Dữ liệu form do người dùng nhập |
-| `steps` | `${{ steps.publish.output.remoteUrl }}` | Output từ step đã chạy |
-| `user` | `${{ user.entity.metadata.name }}` | Danh tính người dùng chạy task, nếu đã cấu hình sign-in resolver và User entity |
-| `secrets` | `${{ secrets.USER_OAUTH_TOKEN }}` | Secret được truyền vào task theo cơ chế Scaffolder |
-| `each` | `${{ each.value }}` | Giá trị của vòng lặp step có `each` |
+| `parameters` | `${{ parameters.name }}` | Form data entered by the user |
+| `steps` | `${{ steps.publish.output.remoteUrl }}` | Output from an already executed step |
+| `user` | `${{ user.entity.metadata.name }}` | Identity of the task runner, if a sign-in resolver and User entity are configured |
+| `secrets` | `${{ secrets.USER_OAUTH_TOKEN }}` | Secret passed into the task via Scaffolder's secret mechanism |
+| `each` | `${{ each.value }}` | Iteration value in a step using `each` |
 
-Ví dụ lấy người tạo task để gán Git author:
+Example reading the task creator to set the Git author:
 
 ```yaml
 steps:
@@ -256,13 +256,13 @@ steps:
       gitAuthorEmail: ${{ user.entity.spec.profile.email }}
 ```
 
-Context `user.entity` chỉ có dữ liệu nếu Backstage sign-in và resolver ánh xạ người dùng tới User entity trong Catalog. Nếu ứng dụng không có thông tin này, không giả định expression sẽ có giá trị.
+The `user.entity` context contains data only when Backstage sign-in and a resolver map the user to a User entity in the Catalog. If the app lacks this mapping, do not assume the expression will resolve to a value.
 
-Template expression được đánh giá bằng Nunjucks-compatible engine của Backstage (Nunjitsu), không phải toàn bộ cú pháp Nunjucks đều được hỗ trợ. Dùng các biểu thức được tài liệu hóa và kiểm tra giá trị/type trong template thay vì viết logic phức tạp ngay trong YAML.
+Template expressions are evaluated by Backstage's Nunjucks-compatible engine (Nunjitsu), so not every Nunjucks syntax construct is supported. Stick to documented expressions and check types/values in templates rather than writing complex logic inside YAML.
 
-## 9. Truyền output từ step trước sang step sau
+## 9. Passing Output from Earlier Steps to Later Steps
 
-Action có thể tạo output để step tiếp theo sử dụng. Ví dụ, `publish:github` trả về `remoteUrl` và `repoContentsUrl`; `catalog:register` nhận `repoContentsUrl` để đăng ký descriptor.
+Actions can emit outputs for subsequent steps to consume. For instance, `publish:github` returns `remoteUrl` and `repoContentsUrl`; `catalog:register` takes `repoContentsUrl` to register the descriptor.
 
 ```yaml
 steps:
@@ -281,25 +281,25 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ```
 
-`steps.publish.output.repoContentsUrl` là dữ liệu output của step có ID `publish`. Nó không phải field của `parameters` và cũng không phải một URL được tự tạo từ `repoUrl`; nó được action publish cung cấp sau khi thao tác hoàn tất.
+`steps.publish.output.repoContentsUrl` is output emitted by the step with ID `publish`. It is neither a field on `parameters` nor a URL manually constructed from `repoUrl`; it is supplied by the publish action once completed.
 
-Để tham chiếu an toàn:
+To reference outputs safely:
 
-- Step producer phải đứng trước step consumer.
-- ID phải đúng và duy nhất.
-- Tên output phải khớp schema/output thực tế của action.
-- Nếu producer có thể bị skip bằng `if`, step consumer cần có điều kiện tương ứng hoặc xử lý trường hợp output không tồn tại.
+- The producer step must precede the consumer step.
+- The ID must be accurate and unique.
+- Output field names must match the action's actual schema/output.
+- If the producer can be skipped via `if`, the consumer step needs a matching condition or must handle missing outputs.
 
-Nếu step ID chứa dấu gạch ngang, dùng bracket notation, ví dụ `${{ steps['publish-repo'].output.remoteUrl }}`. Tốt nhất dùng ID camelCase để biểu thức dễ đọc.
+If a step ID contains hyphens, use bracket notation such as `${{ steps['publish-repo'].output.remoteUrl }}`. Prefer camelCase IDs for readable expressions.
 
-## 10. `spec.output`: kết quả cuối cùng hiển thị cho người dùng
+## 10. `spec.output`: Final Results Shown to Users
 
-`spec.output` mô tả những gì người dùng nhìn thấy sau khi task kết thúc. Hai nhóm thường dùng là `links` và `text`:
+`spec.output` defines what users see after the task completes. Two common sections are `links` and `text`:
 
-- `links`: danh sách liên kết tới repository, entity Catalog, dashboard hoặc tài nguyên được tạo.
-- `text`: các khối Markdown để hướng dẫn bước tiếp theo hoặc tóm tắt kết quả.
+- `links`: list of links to repositories, Catalog entities, dashboards, or created resources.
+- `text`: Markdown blocks guiding next steps or summarizing results.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -307,22 +307,22 @@ spec:
     links:
       - title: Repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở trong Catalog
+      - title: Open in Catalog
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
     text:
-      - title: Bước tiếp theo
+      - title: Next steps
         content: |
-          Service đã được tạo.
+          Service has been created.
 
-          - Kiểm tra repository và branch mặc định.
-          - Hoàn thiện pipeline CI.
-          - Đọc hướng dẫn vận hành trong TechDocs.
+          - Review the repository and default branch.
+          - Complete the CI pipeline.
+          - Read operational guidelines in TechDocs.
 ```
 
-`links` có thể dùng `url` để mở URL ngoài hoặc `entityRef` để điều hướng tới entity Catalog. `title` là nhãn người dùng nhìn thấy; `icon` có thể chỉ định biểu tượng phù hợp. `text.content` hỗ trợ Markdown.
+`links` can use `url` for external URLs or `entityRef` to navigate to Catalog entities. `title` is the label shown to users; `icon` can specify an appropriate icon. `text.content` supports Markdown.
 
-Có thể thêm `if` cho từng output item để chỉ hiển thị link hoặc text khi điều kiện đúng:
+You can attach `if` to individual output items to render a link or text block conditionally:
 
 ```yaml
 output:
@@ -334,11 +334,11 @@ output:
       url: ${{ steps.createDashboard.output.dashboardUrl }}
 ```
 
-Đảm bảo step tạo dashboard thực sự chạy khi `enableDashboard` đúng và output tồn tại. Nếu step bị skip, output link cũng phải được loại bỏ hoặc có giá trị fallback hợp lệ.
+Ensure the dashboard-creation step actually runs when `enableDashboard` is true and emits the output. If the step is skipped, the output link should likewise be omitted or have a valid fallback.
 
-## 11. Ví dụ hoàn chỉnh: tạo service, publish và đăng ký Catalog
+## 11. Complete Example: Create Service, Publish, and Register in Catalog
 
-Ví dụ dưới đây kết hợp parameters, steps, action input, step outputs và template output. Nó minh họa luồng tạo một Node.js service theo chuẩn của developer portal.
+The example below combines parameters, steps, action inputs, step outputs, and template outputs. It illustrates a standard workflow for creating a Node.js service in a developer portal.
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -346,7 +346,7 @@ kind: Template
 metadata:
   name: node-service
   title: Node.js Service
-  description: Tạo service Node.js và đăng ký vào Backstage Catalog
+  description: Create a Node.js service and register it in the Backstage Catalog
   tags:
     - recommended
     - nodejs
@@ -355,21 +355,21 @@ spec:
   type: service
 
   parameters:
-    - title: Thông tin service
+    - title: Service information
       required:
         - name
         - description
         - owner
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
         description:
-          title: Mô tả
+          title: Description
           type: string
         owner:
-          title: Nhóm sở hữu
+          title: Owning team
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -390,7 +390,7 @@ spec:
 
   steps:
     - id: fetchSkeleton
-      name: Lấy bộ khung Node.js
+      name: Fetch Node.js skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -418,46 +418,46 @@ spec:
     links:
       - title: Repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở trong Catalog
+      - title: Open in Catalog
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
     text:
-      - title: Hoàn tất
+      - title: Complete
         content: |
-          Service `${{ parameters.name }}` đã được tạo và đăng ký vào Catalog.
+          Service `${{ parameters.name }}` has been created and registered in the Catalog.
 
           Owner: `${{ parameters.owner }}`
 ```
 
-Để template hoạt động, backend phải có Scaffolder plugin, GitHub publish action module, GitHub integration/credential và các action tương ứng. Thư mục `./skeleton` phải tồn tại tương đối với nguồn template và có file `catalog-info.yaml` được render với các giá trị đã truyền. `catalog:register` sẽ đăng ký entity từ repository vừa publish; entity có thể mất một khoảng thời gian để Catalog ingest và xuất hiện.
+For this template to work, the backend must have the Scaffolder plugin, GitHub publish action module, GitHub integration/credentials, and corresponding actions. The `./skeleton` folder must exist relative to the template source and include a `catalog-info.yaml` rendered with the passed values. `catalog:register` registers the entity from the newly published repository; it may take a moment for the Catalog to ingest and display the entity.
 
-Ví dụ này dùng GitHub. Nếu tổ chức dùng GitLab, Bitbucket hoặc Azure DevOps, cần đổi publish action, module và host picker theo provider được cấu hình.
+This example uses GitHub. If your organization uses GitLab, Bitbucket, or Azure DevOps, update the publish action, module, and picker host according to the configured provider.
 
-## 12. `if` và `each`: điều kiện và lặp step
+## 12. `if` and `each`: Conditional and Repeated Steps
 
-### Điều kiện `if`
+### `if` Condition
 
-`if` cho phép chạy step khi biểu thức đúng. Nếu không có `if`, step được chạy theo luồng bình thường. Ví dụ chỉ tạo database khi người dùng bật lựa chọn:
+`if` runs a step when its expression evaluates to true. Without `if`, the step runs normally. For example, create a database only when the user enables the option:
 
 ```yaml
 steps:
   - id: createDatabase
-    name: Tạo database
+    name: Create database
     action: acme:database:create
     if: ${{ parameters.enableDatabase }}
     input:
       serviceName: ${{ parameters.name }}
 ```
 
-Điều kiện được đánh giá theo giá trị truthy/falsy. Các giá trị như `false`, `undefined`, `null`, chuỗi rỗng, `0` hoặc mảng rỗng được xem là false. Hãy dùng boolean parameter nếu mục tiêu là bật/tắt một bước.
+Conditions are evaluated for truthiness/falsiness. Values like `false`, `undefined`, `null`, empty string, `0`, or an empty array evaluate to false. Use boolean parameters when the goal is toggling a step on or off.
 
-### Lặp bằng `each`
+### Repeating with `each`
 
-`each` cho phép thực thi cùng một step cho mỗi phần tử của array hoặc object. Giá trị hiện tại có thể truy cập qua `each.value`.
+`each` executes the same step once per element in an array or object. The current item can be accessed via `each.value`.
 
 ```yaml
 parameters:
-  - title: Các môi trường
+  - title: Environments
     required:
       - environments
     properties:
@@ -472,7 +472,7 @@ parameters:
 
 steps:
   - id: configureEnvironment
-    name: Cấu hình từng môi trường
+    name: Configure each environment
     each: ${{ parameters.environments }}
     action: acme:environment:configure
     input:
@@ -480,7 +480,7 @@ steps:
       environment: ${{ each.value }}
 ```
 
-Nếu `each` nhận danh sách object, có thể truy cập field của phần tử hiện tại:
+If `each` receives a list of objects, fields of the current item can be accessed directly:
 
 ```yaml
 each:
@@ -496,13 +496,13 @@ input:
   region: ${{ each.value.region }}
 ```
 
-Output của step được lặp sẽ được trả về dưới dạng mảng output theo từng lần lặp. Cần thiết kế output consumer hiểu được cấu trúc mảng đó.
+Outputs from a repeated step are returned as an array of outputs per iteration. Output consumers must be designed to handle that array structure.
 
-## 13. Custom action: định nghĩa input và output của riêng tổ chức
+## 13. Custom Actions: Defining Organizational Inputs and Outputs
 
-Khi built-in action không đủ cho nghiệp vụ platform, có thể tạo custom Scaffolder action. Action được đăng ký trong backend và khai báo schema để Scaffolder biết input/output hợp lệ.
+When built-in actions fall short of platform requirements, you can create custom Scaffolder actions. Actions are registered in the backend and declare schemas so Scaffolder knows valid inputs and outputs.
 
-Ví dụ custom action kiểm tra mã service và trả về mã chuẩn hóa:
+Example custom action validating a service code and returning a normalized name:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -510,7 +510,7 @@ import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 export const createNormalizeServiceNameAction = () =>
   createTemplateAction({
     id: 'acme:service:normalizeName',
-    description: 'Chuẩn hóa tên service theo quy ước của tổ chức',
+    description: 'Normalize a service name according to organizational conventions',
     schema: {
       input: {
         name: z => z.string({ min: 1 }),
@@ -527,7 +527,7 @@ export const createNormalizeServiceNameAction = () =>
         .replace(/^-|-$/g, '');
 
       if (!normalizedName) {
-        throw new Error('Tên service không tạo được giá trị hợp lệ');
+        throw new Error('Service name does not produce a valid value');
       }
 
       ctx.output('normalizedName', normalizedName);
@@ -535,20 +535,20 @@ export const createNormalizeServiceNameAction = () =>
   });
 ```
 
-Đoạn code minh họa schema Zod theo API `createTemplateAction` hiện hành; trong file thực tế cần import type/helper cần thiết theo package và phiên bản Backstage đã pin. `ctx.input` chứa dữ liệu đã được validate theo schema; `ctx.output(name, value)` ghi output để các step sau tham chiếu.
+This snippet illustrates Zod schemas under the current `createTemplateAction` API; in real files, import the exact types/helpers matching your pinned Backstage packages and version. `ctx.input` contains schema-validated data; `ctx.output(name, value)` emits output for subsequent steps to reference.
 
-Template dùng action đó:
+Template consuming that action:
 
 ```yaml
 steps:
   - id: normalizeName
-    name: Chuẩn hóa tên
+    name: Normalize name
     action: acme:service:normalizeName
     input:
       name: ${{ parameters.name }}
 
   - id: fetchSkeleton
-    name: Lấy skeleton
+    name: Fetch skeleton
     action: fetch:template
     input:
       url: ./skeleton
@@ -556,18 +556,18 @@ steps:
         name: ${{ steps.normalizeName.output.normalizedName }}
 ```
 
-Custom action nên có ID duy nhất, mô tả rõ, schema input/output, lỗi có thể hiểu được và unit test. Không để action nhận path tùy ý rồi ghi file ngoài `ctx.workspacePath`; dùng helper như `resolveSafeChildPath` khi thao tác filesystem để tránh path traversal.
+Custom actions should have unique IDs, clear descriptions, input/output schemas, understandable errors, and unit tests. Never allow an action to accept arbitrary paths and write files outside `ctx.workspacePath`; use helpers like `resolveSafeChildPath` during filesystem operations to prevent path traversal.
 
-## 14. Xử lý lỗi, cleanup và điều kiện sau thất bại
+## 14. Error Handling, Cleanup, and Failure Conditions
 
-Theo mặc định, nếu một step thất bại, các step tiếp theo sẽ bị bỏ qua và task được đánh dấu failed. Điều này phù hợp với pipeline thông thường, nhưng có thể để lại tài nguyên dở dang nếu template đã tạo repository, cloud resource hoặc namespace trước khi một step sau thất bại.
+By default, if a step fails, subsequent steps are skipped and the task is marked `failed`. That works well for standard pipelines, yet it can leave dangling resources if the template already created a repository, cloud resource, or namespace before a later step failed.
 
-Backstage hỗ trợ status-check functions trong điều kiện step, ví dụ `failure()` và `always()`:
+Backstage supports status-check functions in step conditions, such as `failure()` and `always()`:
 
 ```yaml
 steps:
   - id: publish
-    name: Tạo repository
+    name: Create repository
     action: publish:github
     input:
       repoUrl: ${{ parameters.repoUrl }}
@@ -579,33 +579,33 @@ steps:
       serviceName: ${{ parameters.name }}
 
   - id: cleanup
-    name: Dọn tài nguyên nếu task thất bại
+    name: Clean up resources on task failure
     action: acme:environment:cleanup
     if: ${{ failure() }}
     input:
       serviceName: ${{ parameters.name }}
 
   - id: audit
-    name: Ghi audit event
+    name: Record audit event
     action: acme:audit:record
     if: ${{ always() }}
     input:
       templateName: node-service
 ```
 
-Cleanup action cần được thiết kế idempotent và chỉ xóa tài nguyên do task hiện tại tạo ra. Không dùng `always()` để thực hiện hành động ghi/xóa nguy hiểm mà không có kiểm soát. Nếu cleanup cần output của step đã fail hoặc bị skip, phải xử lý giá trị không tồn tại.
+Cleanup actions must be idempotent and delete only resources created by the current task. Never use `always()` to execute dangerous write/delete actions without safeguards. If cleanup needs output from a failed or skipped step, handle missing values gracefully.
 
-Khi người dùng cancel task, Scaffolder gửi abort signal; step hiện tại chỉ dừng ngay nếu action hỗ trợ cancellation. Custom action gọi API dài hạn nên hỗ trợ signal/cancellation theo API của phiên bản để tránh tạo tài nguyên sau khi task đã bị hủy.
+When a user cancels a task, Scaffolder sends an abort signal; the current step stops immediately only if the action supports cancellation. Custom actions calling long-running APIs should honor cancellation signals per your Backstage version's API to avoid creating resources after task cancellation.
 
-## 15. Bảo mật input, secrets và quyền chạy action
+## 15. Securing Inputs, Secrets, and Action Permissions
 
-Template có thể nhận dữ liệu người dùng và thực hiện thao tác có quyền cao. Vì vậy, cần phân biệt dữ liệu thường với secret:
+Templates can accept user inputs and perform privileged operations. Distinguish regular data from secrets:
 
-- `parameters` dùng cho thông tin người dùng được phép xem lại trong form/task, như tên service, mô tả, owner hoặc repository.
-- `secrets` dùng cho credential được cấp qua cơ chế secret của Scaffolder, không hiển thị như parameter thông thường.
-- Backend integration credential dùng cho tác vụ nền cần được quản lý trong secret manager và cấp quyền tối thiểu.
+- `parameters` are for user information safe to review in forms/tasks, such as service name, description, owner, or repository.
+- `secrets` are for credentials supplied via Scaffolder's secret mechanism, hidden from ordinary parameter views.
+- Backend integration credentials for background tasks should live in a secret manager with least privilege.
 
-Ví dụ yêu cầu OAuth token từ người dùng qua `RepoUrlPicker`:
+Example requesting an OAuth token from the user via `RepoUrlPicker`:
 
 ```yaml
 parameters:
@@ -635,60 +635,60 @@ steps:
       token: ${{ secrets.USER_OAUTH_TOKEN }}
 ```
 
-Luồng này yêu cầu auth provider và `ScmAuthApi` được cấu hình để xin credential người dùng. Nếu bật `scaffolder.requireScmUserCredentials`, các SCM mutation actions được hỗ trợ có thể yêu cầu token do người dùng cung cấp thay vì chỉ dùng integration credential backend. Hãy kiểm tra cấu hình và action được hỗ trợ trong phiên bản triển khai.
+This flow requires configuring an auth provider and `ScmAuthApi` to request user credentials. Enabling `scaffolder.requireScmUserCredentials` can require supported SCM mutation actions to use user-supplied tokens rather than relying solely on backend integration credentials. Check your deployed version's configuration and supported actions.
 
-Ngoài secret handling, cần kiểm soát permission cho template, parameter, step và action. Backstage có permission resources cho Scaffolder; policy có thể giới hạn ai được xem template, đọc parameter hoặc thực thi action. Không chỉ ẩn template trên frontend: backend phải enforce permission tương ứng.
+Beyond secret handling, enforce permissions across templates, parameters, steps, and actions. Backstage provides permission resources for Scaffolder; policies can restrict who may view templates, read parameters, or execute actions. Never rely solely on hiding templates in the frontend: enforce permissions on the backend.
 
-Không ghi token vào log, `metadata`, template output hoặc link. Không truyền secret vào `fetch:template` để render thẳng vào file được commit. Credential chỉ nên được dùng trong action cần nó và không xuất hiện trong repository tạo ra.
+Never log tokens or include them in `metadata`, template outputs, or links. Never pass secrets into `fetch:template` to be rendered into committed files. Credentials should only be used inside the actions that require them and never appear in generated repositories.
 
-## 16. Tổ chức template để dễ đọc và bảo trì
+## 16. Organizing Templates for Readability and Maintainability
 
-Một template tốt có thể được đọc như một workflow rõ ràng. Một số nguyên tắc:
+A good template reads like a clear workflow. Key principles:
 
-1. **Một step, một trách nhiệm:** tránh gom fetch, validate, publish và register vào một custom action lớn khó quan sát.
-2. **ID có ý nghĩa:** `fetchSkeleton`, `publish`, `registerCatalog` dễ hiểu hơn `step1`, `step2`.
-3. **Tên hiển thị hướng hành động:** `Tạo source code`, `Publish repository`, `Đăng ký Component` giúp người dùng hiểu tiến trình.
-4. **Input tối thiểu:** chỉ truyền field mà action cần; không lặp lại dữ liệu không cần thiết.
-5. **Output có hợp đồng:** custom action khai báo schema output và tài liệu hóa field để template khác sử dụng ổn định.
-6. **Tách provider-specific steps:** nếu hỗ trợ nhiều SCM, dùng template riêng hoặc cấu trúc có điều kiện rõ ràng thay vì một step có input không tương thích nhiều provider.
-7. **Không hardcode môi trường nhạy cảm:** region, registry, namespace mặc định có thể được quản lý bằng config/environment phù hợp; secret không đặt trong template.
-8. **Output có ích:** trả repository, Catalog entity và hướng dẫn bước tiếp theo, không trả dump toàn bộ context/task.
-9. **Có cleanup khi tạo tài nguyên:** thiết kế hành động rollback có giới hạn và idempotent.
-10. **Tài liệu hóa action:** dùng mô tả, schema và examples để người tạo template hiểu input/output.
+1. **One step, one responsibility:** avoid cramming fetch, validate, publish, and register into one giant opaque custom action.
+2. **Meaningful IDs:** `fetchSkeleton`, `publish`, `registerCatalog` are clearer than `step1`, `step2`.
+3. **Action-oriented display names:** `Generate source code`, `Publish repository`, `Register Component` help users follow progress.
+4. **Minimal inputs:** pass only fields an action needs; avoid repeating unnecessary data.
+5. **Contracted outputs:** custom actions declare output schemas and document fields so templates can rely on them.
+6. **Separate provider-specific steps:** if supporting multiple SCMs, use separate templates or clear conditional structures instead of one step with incompatible provider inputs.
+7. **Avoid hardcoding sensitive environments:** manage default regions, registries, and namespaces through appropriate config/environments; never hardcode secrets in templates.
+8. **Useful outputs:** return the repository, Catalog entity, and next-step guidance rather than dumping entire context/task objects.
+9. **Clean up provisioned resources:** design scoped, idempotent rollback actions.
+10. **Document actions:** provide descriptions, schemas, and examples so template authors understand inputs/outputs.
 
-Với template lớn, có thể tách `parameters.yaml` hoặc `action.yaml` thành file riêng và dùng placeholder `$yaml` để tái sử dụng nội dung từ URL remote được hỗ trợ. Tính năng này có giới hạn về nguồn remote và việc kiểm thử create/edit; chỉ dùng khi cấu trúc chia sẻ thực sự giúp bảo trì tốt hơn.
+For large templates, `parameters.yaml` or `action.yaml` can be split into separate files and reused via `$yaml` placeholders from supported remote URLs. This feature has constraints around remote sources and `/create/edit` testing; use it only when shared definitions genuinely improve maintainability.
 
-## 17. Kiểm tra và debug template
+## 17. Testing and Debugging Templates
 
-Khi template không chạy như mong đợi, hãy kiểm tra theo từng lớp:
+When a template misbehaves, inspect layer by layer:
 
-| Lớp | Điều cần xác minh | Dấu hiệu lỗi |
+| Layer | What to Verify | Error Indicators |
 | --- | --- | --- |
-| Template registration | Template entity đã được Catalog ingest và refresh chưa? | Không thấy template trong `/create` |
-| Parameters | JSON Schema, required, picker và default có hợp lệ? | Form không render hoặc không submit được |
-| Action registration | Action ID có trong backend không? | `Action not found` hoặc không có action trong `/create/actions` |
-| Action input | Input có khớp schema action? | Task fail khi validate input |
-| Expressions | `parameters`, `steps`, `secrets`, `user` có tồn tại và đúng tên? | Giá trị undefined hoặc expression lỗi |
-| Step order | Step consumer có chạy sau producer? | Output không tồn tại |
-| Step output | Action đã gọi `ctx.output` hoặc trả output đúng? | `steps.id.output.field` rỗng |
-| Template output | Link/text có tham chiếu output hợp lệ? | Trang kết quả thiếu link hoặc link sai |
-| Credential/permission | Token và quyền SCM/cloud có đủ? | `401`, `403` hoặc action bị từ chối |
+| Template registration | Has the Template entity been ingested and refreshed by the Catalog? | Template missing from `/create` |
+| Parameters | Are JSON Schema, `required`, pickers, and defaults valid? | Form fails to render or submit |
+| Action registration | Is the action ID registered in the backend? | `Action not found` or action missing in `/create/actions` |
+| Action input | Does input match the action schema? | Task fails during input validation |
+| Expressions | Do `parameters`, `steps`, `secrets`, and `user` exist with exact names? | `undefined` values or expression error |
+| Step order | Does consumer step run after producer step? | Output does not exist |
+| Step output | Did action call `ctx.output` or return expected output? | `steps.id.output.field` is empty |
+| Template output | Do links/text reference valid outputs? | Results page missing links or broken links |
+| Credentials/permissions | Are tokens and SCM/cloud permissions sufficient? | `401`, `403`, or action denied |
 
-Các công cụ kiểm tra hữu ích:
+Useful diagnostic tools:
 
-- `/create/actions`: xem các action đã được backend đăng ký, schema và ví dụ.
-- `/create`: chạy template và xem tiến trình từng step.
-- Task details: xem log của step lỗi và input/output mà giao diện cho phép hiển thị.
-- Catalog Locations: refresh location chứa Template nếu vừa thay đổi descriptor.
-- Config check và backend logs: xác minh action module, integration và credential được nạp.
+- `/create/actions`: inspect backend-registered actions, schemas, and examples.
+- `/create`: execute templates and monitor progress per step.
+- Task details: inspect logs of failing steps and visible inputs/outputs.
+- Catalog Locations: refresh the location containing the Template after descriptor edits.
+- Config check and backend logs: verify action modules, integrations, and credentials are loaded.
 
-Không log secret hoặc toàn bộ environment để debug. Có thể log ID task, tên step, trạng thái, mã lỗi đã lọc và thông tin không nhạy cảm.
+Never log secrets or entire environments while debugging. You can safely log task IDs, step names, statuses, sanitized error codes, and non-sensitive context.
 
-## 18. Kiểm thử action và workflow
+## 18. Testing Actions and Workflows
 
-Custom action nên có unit test cho input hợp lệ, input không hợp lệ, lỗi từ external API, output và cancellation nếu action hỗ trợ. Template hoàn chỉnh cần được chạy thử trong sandbox để xác nhận chuỗi step.
+Custom actions should have unit tests covering valid inputs, invalid inputs, external API failures, outputs, and cancellation if supported. Complete templates should be exercised in a sandbox to validate the end-to-end step chain.
 
-Ví dụ kiểm thử logic chuẩn hóa tên (minh họa):
+Illustrative unit test for name normalization logic:
 
 ```ts
 function normalizeServiceName(value: string): string {
@@ -699,7 +699,7 @@ function normalizeServiceName(value: string): string {
     .replace(/^-|-$/g, '');
 
   if (!normalizedName) {
-    throw new Error('Tên service không tạo được giá trị hợp lệ');
+    throw new Error('Service name does not produce a valid value');
   }
 
   return normalizedName;
@@ -717,74 +717,74 @@ describe('normalize service name', () => {
 });
 ```
 
-Đối với template, nên có ít nhất các tình huống:
+For templates, test at least these scenarios:
 
-- Người dùng nhập đầy đủ parameters và workflow hoàn tất.
-- Parameter không hợp lệ bị form/schema từ chối.
-- Một step thất bại và các step sau được skip theo mặc định.
-- Conditional step được chạy và được skip đúng điều kiện.
-- Output từ publish được truyền chính xác sang register.
-- Template output chứa link repository và entity đúng.
-- Permission policy từ chối user không đủ quyền.
-- Credential hết hạn hoặc thiếu scope được báo lỗi rõ mà không lộ secret.
+- User supplies complete parameters and the workflow finishes.
+- Invalid parameters are rejected by form/schema validation.
+- A step fails and subsequent steps are skipped by default.
+- Conditional steps run when matched and are skipped otherwise.
+- Output from publish passes accurately into register.
+- Template output displays accurate repository and entity links.
+- Permission policies reject unauthorized users.
+- Expired tokens or missing scopes fail clearly without leaking secrets.
 
-Nếu action tạo tài nguyên thật, dùng organization/project sandbox và có cleanup trước khi chạy test lặp lại.
+If actions create real resources, use a sandbox organization/project and clean up before rerunning tests.
 
-## 19. Bài thực hành
+## 19. Practical Exercise
 
-Tạo một Software Template tên `node-service` cho developer portal:
+Create a Software Template named `node-service` for the developer portal:
 
-1. Khai báo metadata, owner và `spec.type: service`.
-2. Tạo form `parameters` gồm name, description, owner và repoUrl.
-3. Dùng `OwnerPicker` để chọn Group và `RepoUrlPicker` để chọn GitHub host/repository.
-4. Tạo step `fetchSkeleton` dùng `fetch:template` để render source code và `catalog-info.yaml`.
-5. Tạo step `publish` dùng `publish:github` để tạo repository.
-6. Tạo step `register` dùng `catalog:register`, truyền `repoContentsUrl` từ output của `publish`.
-7. Khai báo `spec.output.links` cho repository và Catalog entity.
-8. Thêm `spec.output.text` hướng dẫn người dùng bước tiếp theo.
-9. Nếu có bước tạo dashboard hoặc namespace tùy chọn, dùng `if` để điều kiện hóa.
-10. Tạo custom action thử nghiệm có input/output schema và tham chiếu output trong step sau.
-11. Chạy template trong sandbox, xác minh repository, descriptor và entity Catalog.
-12. Thử làm sai một input hoặc action ID để quan sát lỗi, sau đó sửa và chạy lại.
+1. Declare metadata, owner, and `spec.type: service`.
+2. Build a `parameters` form with `name`, `description`, `owner`, and `repoUrl`.
+3. Use `OwnerPicker` to select a Group and `RepoUrlPicker` to pick the GitHub host/repository.
+4. Create a `fetchSkeleton` step using `fetch:template` to render source code and `catalog-info.yaml`.
+5. Create a `publish` step using `publish:github` to create the repository.
+6. Create a `register` step using `catalog:register`, passing `repoContentsUrl` from `publish` output.
+7. Declare `spec.output.links` for the repository and Catalog entity.
+8. Add `spec.output.text` guiding the user on next steps.
+9. If optional dashboard or namespace steps exist, make them conditional with `if`.
+10. Build an experimental custom action with an input/output schema and consume its output in a later step.
+11. Run the template in a sandbox and verify the repository, descriptor, and Catalog entity.
+12. Intentionally break an input or action ID to observe the error, then fix and rerun.
 
-Bảng ghi nhận kết quả:
+Results tracking table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to Verify | Notes |
 | --- | --- | --- |
-| Parameters | Form hiển thị đúng, required/validation hoạt động | ... |
-| Steps | Các bước chạy đúng thứ tự | ... |
-| Actions | Tất cả action IDs đã đăng ký | ... |
-| Input mapping | Parameters được truyền đúng vào action | ... |
-| Step outputs | Output publish được dùng ở register | ... |
-| Template output | Link repository và Catalog entity đúng | ... |
-| Error handling | Failure/conditional/cleanup hoạt động | ... |
-| Security | Secret không xuất hiện trong source/log/output | ... |
+| Parameters | Form renders accurately; `required`/validation work | ... |
+| Steps | Steps execute in the proper order | ... |
+| Actions | All action IDs are registered | ... |
+| Input mapping | Parameters pass properly into actions | ... |
+| Step outputs | Publish output is consumed by register | ... |
+| Template output | Repository and Catalog entity links work | ... |
+| Error handling | Failure/conditional/cleanup behavior works | ... |
+| Security | Secrets never appear in source/logs/outputs | ... |
 
-## 20. Checklist và tiêu chí hoàn thành
+## 20. Checklist and Completion Criteria
 
-Trước khi đưa một template vào developer portal, hãy xác nhận:
+Before releasing a template to the developer portal, verify:
 
-- [ ] Template có `apiVersion: scaffolder.backstage.io/v1beta3`, `kind: Template` và metadata rõ ràng.
-- [ ] `spec.owner` là User/Group chịu trách nhiệm duy trì template.
-- [ ] `spec.parameters` chỉ thu thập dữ liệu người dùng cần cung cấp, có schema/required/default phù hợp.
-- [ ] Đã phân biệt parameter form với input của từng action.
-- [ ] `spec.steps` được chia theo trách nhiệm và khai báo theo đúng thứ tự phụ thuộc.
-- [ ] Mỗi step có ID duy nhất, name dễ hiểu và action ID đã được backend đăng ký.
-- [ ] Input khớp schema của action; không truyền field thừa hoặc sai kiểu.
-- [ ] Step outputs được tạo và tham chiếu bằng đúng step ID/field name.
-- [ ] Custom actions khai báo schema input/output và gọi `ctx.output` cho kết quả cần chia sẻ.
-- [ ] Action ID custom ưu tiên camelCase để tránh lỗi expression khi tham chiếu.
-- [ ] `if`/`each` được dùng có kiểm soát; consumer xử lý trường hợp step bị skip.
-- [ ] `spec.output.links` và `text` trả kết quả hữu ích, không chứa secret.
-- [ ] SCM action module, integration credential và permission đã được cấu hình đúng.
-- [ ] Có cleanup/failure handling cho bước tạo tài nguyên bên ngoài.
-- [ ] Có permission policy cho template, parameter, step/action nhạy cảm và backend enforcement.
-- [ ] Template đã được chạy thử trong sandbox với happy path, failure path và permission negative test.
-- [ ] Đã kiểm tra `/create/actions`, task logs và Catalog entity sau khi publish/register.
+- [ ] Template has `apiVersion: scaffolder.backstage.io/v1beta3`, `kind: Template`, and clear metadata.
+- [ ] `spec.owner` is the User/Group accountable for maintaining the template.
+- [ ] `spec.parameters` gathers only data users need to provide, with proper schema/`required`/defaults.
+- [ ] Form parameters are clearly distinguished from individual action inputs.
+- [ ] `spec.steps` is split by responsibility and ordered according to dependencies.
+- [ ] Each step has a unique ID, readable `name`, and backend-registered `action` ID.
+- [ ] Inputs match action schemas with no extra or mistyped fields.
+- [ ] Step outputs are emitted and referenced using exact step IDs and field names.
+- [ ] Custom actions declare input/output schemas and call `ctx.output` for shared results.
+- [ ] Custom step/action IDs prefer camelCase to avoid expression parsing issues.
+- [ ] `if`/`each` are used carefully; consumers handle skipped steps.
+- [ ] `spec.output.links` and `text` return useful results containing no secrets.
+- [ ] SCM action modules, integration credentials, and permissions are properly configured.
+- [ ] Failure/cleanup handling exists for steps creating external resources.
+- [ ] Permission policies exist for templates, parameters, sensitive steps/actions, and backend enforcement.
+- [ ] Template has been tested in a sandbox across happy path, failure path, and negative permission tests.
+- [ ] Checked `/create/actions`, task logs, and Catalog entity after publish/register.
 
-Người học hoàn thành chủ đề **Software Templates — Tổ chức steps, action, input và output của template** khi có thể đọc và viết một `template.yaml` v1beta3, thiết kế form parameters, chia workflow thành các step/action rõ ràng, truyền input, dùng output của step trước và trả kết quả cuối qua `spec.output`. Đây là kỹ năng cốt lõi để **DEVOPS_BACKSTAGE** cung cấp quy trình tự phục vụ có thể lặp lại, dễ quan sát, an toàn và nhất quán với Software Catalog.
+Learners complete the **Software Templates — Organizing Template Steps, Actions, Inputs, and Outputs** topic when they can read and author a v1beta3 `template.yaml`, design parameter forms, structure workflows into clear steps/actions, map inputs, consume prior step outputs, and render final results via `spec.output`. This is a core capability enabling **DEVOPS_BACKSTAGE** to deliver repeatable, observable, secure self-service workflows aligned with the Software Catalog.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
 - [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/)

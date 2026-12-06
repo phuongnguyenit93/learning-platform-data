@@ -1,115 +1,115 @@
-# Sao chép hoặc lưu session tập trung và yêu cầu tương thích dữ liệu
+# Session Replication or Centralized Session Storage and Data Compatibility Requirements
 
-Một flow đặt hàng chạy ổn trên một JVM chưa chắc tiếp tục được khi request sau chuyển sang node khác. Dữ liệu còn nằm trên node cũ, snapshot không đọc được ở bản ứng dụng mới hoặc hai node cùng ghi đè session đều có thể làm người dùng mất hành trình đang thực hiện.
+An ordering flow that runs smoothly on a single JVM is not guaranteed to resume when the next request hits another node. State left on the old node, a snapshot unreadable by the new application version, or two nodes overwriting the same session can all cause users to lose their in-progress journey.
 
-Bài thuộc chương **Hiệu năng và vận hành** của module **SPRING_WEB_FLOW**. Trọng tâm là lựa chọn cách lưu session cho hành trình nhiều bước, nhận diện dữ liệu cần tương thích và kiểm thử việc tiếp tục flow khi failover, triển khai từng phần hoặc rollback.
+This lesson belongs to the **Performance and Operations** chapter of the **SPRING_WEB_FLOW** module. It focuses on choosing session storage for multi-step journeys, identifying data compatibility requirements, and testing flow continuation across failovers, rolling deployments, or rollbacks.
 
-## 1. Mục tiêu và các khái niệm cần tách biệt
+## 1. Objectives and Concepts to Separate
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- So sánh sticky session, sao chép session giữa node và kho session tập trung.
-- Phân biệt serialization snapshot của Web Flow với serialization thuộc tính HTTP session.
-- Thiết kế DTO trong scope để có thể lưu, đọc và nâng phiên bản có kiểm soát.
-- Nhận diện rủi ro ghi đè session và giới hạn của khóa cục bộ.
-- Lập ma trận kiểm thử tương thích giữa các bản ứng dụng.
-- Ước lượng chi phí lưu trữ, truyền dữ liệu và phục hồi execution.
+- Compare sticky sessions, cross-node session replication, and centralized session stores.
+- Distinguish Web Flow snapshot serialization from HTTP session attribute serialization.
+- Design scoped DTOs so they can be stored, read, and versioned safely.
+- Identify session overwrite risks and local lock limitations.
+- Build a cross-version compatibility test matrix.
+- Estimate storage, data transfer, and execution restoration costs.
 
-Ba câu hỏi khác nhau phải được trả lời:
+Three distinct questions must be answered:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| Node B có truy cập được trạng thái mà A đã lưu không? | Khả năng chia sẻ dữ liệu và độ mới của dữ liệu |
-| B có đọc và hiểu được trạng thái đó không? | Tương thích định dạng, lớp dữ liệu và flow definition |
-| A và B có thể cập nhật trạng thái mà không làm mất thay đổi không? | Điều phối đồng thời và quy tắc ghi |
+| Can node B access the state that node A saved? | Data sharing capability and data freshness |
+| Can node B read and understand that state? | Format, data class, and flow definition compatibility |
+| Can A and B update state without losing changes? | Concurrency coordination and write semantics |
 
-Có một kho Redis dùng chung mới trả lời được một phần câu hỏi đầu. Nó không tự chứng minh hai câu hỏi còn lại.
+Merely having a shared Redis instance only partially answers the first question. It does not prove the remaining two.
 
-## 2. Web Flow lưu gì trong session?
+## 2. What Does Web Flow Store in the Session?
 
-Với cơ chế thông dụng dựa trên [SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html), các conversation được lưu qua thuộc tính session. [ConversationContainer](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/ConversationContainer.html) là container nội bộ chứa những conversation đó và có vòng đời gắn với session.
+With the common mechanism based on [SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html), conversations are stored via a session attribute. [ConversationContainer](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/ConversationContainer.html) is the internal container holding those conversations, with a lifecycle tied to the session.
 
-Tùy repository và snapshot factory, trạng thái liên quan có thể gồm:
+Depending on the repository and snapshot factory, associated state may include:
 
-- Các execution đang hoạt động và nhóm snapshot của chúng.
-- Dữ liệu form trong flow scope hoặc view scope cần giữ qua request.
-- Dữ liệu conversation scope dùng chung giữa flow gốc và subflow.
-- Thuộc tính khác của ứng dụng hoặc hạ tầng xác thực trong cùng HTTP session.
+- Active executions and their snapshot groups.
+- Form data in flow scope or view scope kept across requests.
+- Conversation-scoped data shared between root flows and subflows.
+- Other application or authentication infrastructure attributes in the same HTTP session.
 
-Không đồng nhất toàn bộ HTTP session với một flow execution. Một người dùng có thể mở nhiều hành trình trong cùng session; dung lượng và nguy cơ tranh chấp phải tính cho tổng các hành trình đó.
+Do not equate the entire HTTP session with a single flow execution. One user may open multiple journeys within the same session; storage capacity and contention risk must account for the total across all those journeys.
 
-Flow definition cũng không phải một bản sao đầy đủ nằm trong mọi snapshot. [FlowExecutionStateRestorer API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/FlowExecutionStateRestorer.html) cho thấy việc phục hồi còn cần definition và bộ tìm definition của subflow. Node nhận request phải có cấu hình và tài nguyên tương ứng, không chỉ có byte dữ liệu.
+Nor is a full copy of the flow definition embedded in every snapshot. The [FlowExecutionStateRestorer API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/FlowExecutionStateRestorer.html) shows that restoration also requires the definition and a subflow definition locator. The receiving node must possess the corresponding definitions and resources, not merely raw bytes.
 
-Nếu dự án dùng repository tùy biến, cần kiểm tra vị trí lưu và hợp đồng phục hồi của implementation đó trước khi áp dụng kết luận về session.
+If the project uses a custom repository, check that implementation's storage location and restoration contract before drawing conclusions about sessions.
 
-## 3. So sánh ba cách vận hành
+## 3. Comparing Three Operational Approaches
 
-| Cách tổ chức | Trạng thái chính nằm ở đâu? | Điểm thuận lợi | Điều phải giải quyết |
+| Organization | Where Does Primary State Live? | Advantages | What Must Be Solved |
 | --- | --- | --- | --- |
-| Sticky session, dữ liệu cục bộ | Heap của node đang phục vụ | Ít truyền trạng thái giữa node trong đường đi bình thường | Node mất thì hành trình có thể mất; khó đổi node cho phiên đang chạy |
-| Sao chép session | Node chính và một hoặc nhiều bản sao theo container/giải pháp | Có thể tiếp tục trên bản sao khi failover | Độ trễ sao chép, kích thước dữ liệu, tương thích và đồng thời |
-| Session tập trung | Kho dùng chung như Redis hoặc JDBC qua hạ tầng session | Các node có thể đọc cùng một nguồn trạng thái | I/O, serialization, khả dụng của kho, chính sách ghi và tranh chấp |
+| Sticky session, local data | Serving node's heap | Minimal cross-node state transfer on the normal path | Node loss can lose journeys; hard to move active sessions across nodes |
+| Session replication | Primary node and one or more replicas per container/solution | Can resume on a replica during failover | Replication latency, payload size, compatibility, and concurrency |
+| Centralized session | Shared store like Redis or JDBC via session infrastructure | Nodes can read from the same state source | I/O, serialization, store availability, write policy, and contention |
 
-Đây là so sánh kiến trúc, không phải cam kết mọi container sao chép đồng bộ hoặc mọi kho tập trung có cùng tính nhất quán. Phải biết khi nào một thay đổi được coi là đã lưu thành công và node khác đọc từ đâu.
+This is an architectural comparison, not a guarantee that every container replicates synchronously or every centralized store offers identical consistency. You must know when a change is considered durably saved and where other nodes read from.
 
-Sticky session có thể dùng cùng replication hoặc kho tập trung để giảm một số lần chuyển node. Nó không thay thế kiểm thử failover và không tự làm khóa Java thành khóa phân tán.
+Sticky sessions can be combined with replication or a centralized store to reduce node switching. They do not replace failover testing and do not turn Java locks into distributed locks.
 
-### Luồng xử lý với session tập trung
+### Processing Flow with Centralized Sessions
 
 ```mermaid
 flowchart LR
-    C[Trình duyệt và cookie session] --> LB[Load balancer]
+    C[Browser and session cookie] --> LB[Load balancer]
     LB --> A[Node A]
     LB --> B[Node B]
-    A --> S[Kho HTTP session chung]
+    A --> S[Shared HTTP session store]
     B --> S
-    A --> D[Kho dữ liệu nghiệp vụ]
+    A --> D[Business data store]
     B --> D
 ```
 
-Kho session phục vụ việc tiếp tục hội thoại. Kho nghiệp vụ phục vụ đơn hàng, thanh toán và bản nháp bền vững. Hai vai trò có thể dùng công nghệ tương tự, nhưng vòng đời và hợp đồng dữ liệu khác nhau.
+The session store serves conversation continuation. The business store serves orders, payments, and durable drafts. Both roles may use similar technology, yet their lifecycles and data contracts differ.
 
-## 4. Có thể có hai lớp serialization
+## 4. Two Serialization Layers May Exist
 
-Đây là điểm dễ bỏ sót khi chuyển từ một node sang lưu session tập trung:
+This is easily overlooked when moving from a single node to centralized sessions:
 
 ```text
-DTO trong scope
-    ↓ serialization của snapshot factory, nếu cấu hình dùng nó
-Snapshot của Web Flow
-    ↓ nằm trong cấu trúc conversation/session
-Thuộc tính HTTP session
-    ↓ serializer của cơ chế replication hoặc session repository
-Byte lưu trong bản sao hoặc kho tập trung
+DTO in scope
+    ↓ serialization by snapshot factory, if configured
+Web Flow snapshot
+    ↓ inside conversation/session structure
+HTTP session attribute
+    ↓ serializer of replication mechanism or session repository
+Bytes stored in replica or centralized store
 ```
 
-[SerializedFlowExecutionSnapshotFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html) tạo snapshot bằng Java serialization và có tùy chọn nén. Trong khi đó, hạ tầng HTTP session có serializer riêng cho các thuộc tính mà nó lưu.
+[SerializedFlowExecutionSnapshotFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html) creates snapshots via Java serialization with optional compression. Meanwhile, the HTTP session infrastructure has its own serializer for the attributes it stores.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Đổi serializer session sang JSON không tự đổi định dạng byte bên trong snapshot Web Flow.
-- DTO đơn lẻ chuyển được sang JSON chưa chứng minh conversation container, snapshot và thuộc tính xác thực đều chuyển được.
-- Snapshot serialize thành công chưa chứng minh lớp lưu session đã ghi dữ liệu đó thành công.
-- Node B cần đọc được cả cấu trúc session bên ngoài và trạng thái flow bên trong.
+- Switching the session serializer to JSON does not automatically change the byte format inside a Web Flow snapshot.
+- A standalone DTO converting to JSON does not prove the conversation container, snapshots, and authentication attributes can all serialize.
+- A snapshot serializing successfully does not prove the session storage layer wrote that data successfully.
+- Node B must be able to read both the outer session structure and the inner flow state.
 
-[Redis Configurations của Spring Session](https://docs.spring.io/spring-session/reference/configuration/redis.html) mô tả tùy biến serializer của session và việc dùng namespace để tách dữ liệu. Khi thay serializer, phải kiểm thử toàn bộ đồ thị thuộc tính thực tế, gồm cả các kiểu nội bộ framework; không chỉ thử một DTO ứng dụng.
+[Spring Session's Redis Configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html) document customizing session serializers and using namespaces to isolate data. When swapping serializers, test the full actual attribute graph, including framework-internal types—not just a single application DTO.
 
-Một lần đổi serializer hoặc định dạng nén là thay đổi hợp đồng dữ liệu đang lưu. Các node dùng chung dữ liệu phải có chính sách đọc tương thích, chuyển đổi hoặc tách miền session rõ ràng.
+Changing serializers or compression formats alters the stored data contract. Nodes sharing data must have compatible read policies, migration paths, or clear session domain isolation.
 
-## 5. Thiết kế dữ liệu trong scope để chuyển node được
+## 5. Designing Scoped Data for Cross-Node Portability
 
-| Nên giữ trong trạng thái hội thoại | Nên tải lại hoặc quản lý ngoài scope |
+| Keep in Conversation State | Reload or Manage Outside Scope |
 | --- | --- |
-| ID bản nháp, ID giỏ hàng, lựa chọn của người dùng | Connection, stream, thread, executor |
-| DTO form có đồ thị dữ liệu nhỏ và rõ | Service bean, repository bean, resource đang mở |
-| Giá trị văn bản, số, thời điểm theo hợp đồng | Request/response hoặc context của một lượt gọi |
-| Danh sách ID hoặc bản tóm tắt cần thiết | Đồ thị entity lớn, proxy/lazy association chưa kiểm soát |
+| Draft IDs, cart IDs, user selections | Connections, streams, threads, executors |
+| Form DTOs with small, explicit object graphs | Service beans, repository beans, open resources |
+| Text, numeric, and timestamp values per contract | Request/response objects or single-call context |
+| Lists of IDs or essential summaries | Large entity graphs, uncontrolled proxies/lazy associations |
 
-Với Java serialization, `implements Serializable` trên object gốc không đủ nếu đồ thị còn chứa object không hỗ trợ serialization. [Serializable API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Serializable.html) mô tả việc duyệt đồ thị và lỗi khi gặp object không thể serialize.
+With Java serialization, `implements Serializable` on the root object is insufficient if the graph contains any non-serializable object. The [Serializable API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Serializable.html) documents graph traversal and failing upon encountering non-serializable objects.
 
-Giữ ID rồi tải lại dữ liệu giúp giảm kích thước snapshot, nhưng phải xác định dữ liệu nào cần phản ánh thời điểm hiện tại và dữ liệu nào cần giữ theo bản chụp người dùng đã xác nhận. Ví dụ, tải lại giá sản phẩm mới nhất có thể thay đổi báo giá; đây là quyết định nghiệp vụ, không chỉ là tối ưu dung lượng.
+Keeping IDs and reloading data reduces snapshot size, but you must decide which data should reflect the current moment and which must remain fixed to the snapshot the user confirmed. For example, reloading the latest product price can alter a quote; this is a business decision, not just a space optimization.
 
-### DTO minh họa
+### Illustrative DTO
 
 ```java
 package example.checkout;
@@ -156,36 +156,36 @@ public final class CheckoutDraft implements Serializable {
 }
 ```
 
-DTO này minh họa dữ liệu nhỏ, không giữ service hay connection. Nó vẫn mutable để phục vụ form binding, nên không tự an toàn nếu được chia sẻ đồng thời. Setter cũng giả định danh sách đầu vào khác null; validation và quy tắc chuẩn hóa cần được định nghĩa trong ứng dụng thật.
+This DTO illustrates compact data holding no services or connections. It remains mutable for form binding, so it is not automatically safe if shared concurrently. The setter also assumes a non-null input list; validation and normalization rules must be defined in the real application.
 
-`schemaVersion` diễn đạt phiên bản cấu trúc theo quy ước ứng dụng. Nó không tự nâng cấp snapshot và không thay thế versioning của toàn bộ flow/runtime.
+`schemaVersion` expresses structural versioning per application convention. It does not automatically upgrade snapshots and does not replace versioning of the overall flow/runtime.
 
-## 6. Tương thích dữ liệu không chỉ là giữ serialVersionUID
+## 6. Data Compatibility Is More Than Keeping `serialVersionUID`
 
-Tách ít nhất ba lớp tương thích:
+Separate at least three compatibility layers:
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to Answer |
 | --- | --- |
-| Định dạng và kiểu | Node mới có đọc được byte do node cũ ghi không? |
-| Ý nghĩa dữ liệu | Giá trị đọc được còn thỏa quy tắc nghiệp vụ không? |
-| Hành vi flow | State, event, subflow và expression còn phù hợp với dữ liệu đã lưu không? |
+| Format and types | Can the new node read bytes written by the old node? |
+| Data semantics | Do the read values still satisfy business rules? |
+| Flow behavior | Do states, events, subflows, and expressions still match the saved data? |
 
-`serialVersionUID` là một phần cơ chế tương thích Java serialization. Giữ nguyên UID không bảo đảm ý nghĩa dữ liệu không đổi, và đổi UID không phải một chiến lược migrate.
+`serialVersionUID` is one piece of Java serialization compatibility. Keeping the same UID does not guarantee data semantics haven't changed, and changing the UID is not a migration strategy.
 
-Ví dụ các thay đổi cần phân tích:
+Examples of changes requiring analysis:
 
-- Thêm trường tùy chọn: dữ liệu cũ có thể thiếu giá trị mà mã mới mong đợi.
-- Đổi trường số tiền sang cách biểu diễn hoặc đơn vị khác: byte có thể đọc được nhưng ý nghĩa sai.
-- Đổi tên package hoặc đổi kiểu field: có thể làm quá trình đọc không còn tương thích.
-- Thêm một giá trị enum mà bản cũ không hiểu: đường rollback cần được thử riêng.
+- Adding an optional field: legacy data may lack values that new code expects.
+- Changing an amount field's representation or unit: bytes deserialize cleanly, yet semantics break.
+- Renaming packages or changing field types: can make reading incompatible.
+- Adding an enum value unknown to the older version: rollback paths must be tested separately.
 
-[Java Serialization Specification, phần Versioning](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html) nêu trách nhiệm giữ hợp đồng giữa các phiên bản và phân biệt thay đổi tương thích/không tương thích. Đọc được object chưa đủ để kết luận một hành trình đang chạy sẽ xử lý đúng.
+The [Java Serialization Specification, Versioning section](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html) outlines the responsibility to preserve contracts across versions and distinguishes compatible from incompatible changes. Deserializing an object is not enough to conclude an active journey will execute properly.
 
-### Trường mới và giá trị mặc định
+### New Fields and Default Values
 
-Giả sử bản mới thêm `deliveryMethod` và muốn mặc định là `STANDARD`. Không mặc định một field initializer luôn chạy để cung cấp giá trị cho dữ liệu Java serialization cũ. Cần có bước chuẩn hóa hoặc cơ chế đọc tương thích phù hợp.
+Suppose a new release adds `deliveryMethod` and wants a default of `STANDARD`. Never assume a field initializer will always run to populate values for old Java-serialized data. You need an explicit normalization step or compatible read logic.
 
-Ví dụ logic chuẩn hóa theo hợp đồng ứng dụng:
+Example normalization logic per application contract:
 
 ```java
 public String resolveDeliveryMethod(String storedValue) {
@@ -193,71 +193,71 @@ public String resolveDeliveryMethod(String storedValue) {
 }
 ```
 
-Quy tắc này chỉ đúng nếu `STANDARD` thật sự là ý nghĩa hợp lệ cho dữ liệu cũ. Với tiền tệ hoặc trạng thái thanh toán, suy đoán một giá trị mặc định có thể gây lỗi nghiệp vụ; cần nguồn dữ liệu và quy tắc chuyển đổi rõ ràng.
+This rule holds only if `STANDARD` is truly valid semantics for legacy data. For currency or payment status, guessing a default value can cause business errors; you need explicit data sources and conversion rules.
 
-Thay đổi `schemaVersion` cũng phải có quy tắc đọc bản cũ. Nếu trường version chưa tồn tại trong dữ liệu lịch sử, bộ đọc phải xử lý trường hợp vắng mặt theo hợp đồng đã chọn thay vì nhận ngẫu nhiên một giá trị là hợp lệ.
+Changing `schemaVersion` also requires rules for reading legacy records. If a version field did not exist in historical data, the reader must handle its absence according to the chosen contract instead of blindly treating arbitrary values as valid.
 
-## 7. Flow definition và dependency cũng phải tương thích
+## 7. Flow Definitions and Dependencies Must Also Be Compatible
 
-Một snapshot có thể chứa trạng thái tại `reviewOrder`, nhưng bản mới đã đổi hoặc xóa state đó. DTO vẫn đọc được chưa chắc đủ để execution tiếp tục.
+A snapshot may capture state paused at `reviewOrder`, yet the new release renamed or removed that state. A readable DTO is not enough for the execution to continue.
 
-Các thay đổi cần đưa vào đánh giá triển khai:
+Changes to include in deployment reviews:
 
-- Đổi flow ID hoặc đường đăng ký definition trong registry.
-- Đổi tên state đang có execution dừng lại.
-- Đổi subflow ID, input/output hoặc outcome của subflow.
-- Đổi tên biến trong scope mà expression ở bước tiếp theo sử dụng.
-- Đổi service, converter hoặc validator mà flow cần khi tiếp tục.
-- Đổi dependency Spring Web Flow/Spring Framework ảnh hưởng dữ liệu hoặc cơ chế phục hồi.
+- Changing flow IDs or definition registration paths in the registry.
+- Renaming a state where executions are currently paused.
+- Changing subflow IDs, inputs/outputs, or subflow outcomes.
+- Renaming scoped variables referenced by expressions in later steps.
+- Changing services, converters, or validators needed when resuming the flow.
+- Upgrading Spring Web Flow / Spring Framework dependencies affecting data structures or restoration mechanisms.
 
-Những mục trên là ranh giới tương thích cần kiểm thử, không phải kết luận rằng mọi thay đổi đều chắc chắn làm hỏng mọi snapshot. Mức ảnh hưởng phụ thuộc đường đi và implementation đang sử dụng.
+These items are compatibility boundaries to test, not a claim that every change breaks every snapshot. Impact depends on execution paths and the implementation in use.
 
-Một cách giảm rủi ro là duy trì definition cũ cho execution đang chạy và đưa hành trình mới vào definition đã được version hóa theo cơ chế định tuyến của ứng dụng. Tuy nhiên, cách này vẫn phải giữ tương thích của session container, serializer và các dependency chung; chỉ đổi tên flow không cô lập được mọi lớp dữ liệu.
+One risk-reduction technique is keeping old definitions for in-flight executions while routing new journeys to versioned definitions via application routing. Even then, you must preserve compatibility of the session container, serializers, and shared dependencies; renaming a flow alone does not isolate every data layer.
 
-Nếu không duy trì được tương thích, sản phẩm phải chọn chiến lược cho người dùng tiếp tục từ bản nháp bền vững hoặc bắt đầu lại có thông báo. Không coi snapshot nội bộ của framework là định dạng lưu trữ lâu dài có thể tự nâng cấp qua mọi phiên bản.
+When compatibility cannot be maintained, the product must decide whether users resume from a durable draft or restart with a clear notice. Never treat internal framework snapshots as a long-term storage format capable of auto-upgrading across arbitrary versions.
 
-## 8. Đọc lại cùng object và phát hiện thay đổi session
+## 8. Re-Reading the Same Object and Session Dirty Tracking
 
-Trong một JVM dùng session cục bộ, sửa object lồng trong session có thể lập tức nhìn thấy ở request sau vì vẫn đang dùng cùng object trong bộ nhớ. Kho session ngoài JVM thường có quá trình đọc–sửa–ghi và cơ chế xác định thay đổi riêng.
+In a single JVM using local sessions, mutating a nested object in the session can be immediately visible on the next request because the same in-memory object is reused. Out-of-JVM session stores typically follow a read–modify–write cycle with their own change-detection mechanisms.
 
-Ví dụ tổng quát:
+General example:
 
 ```java
 CheckoutDraft draft = (CheckoutDraft) session.getAttribute("checkoutDraft");
-draft.setRecipientName("An Nguyễn");
+draft.setRecipientName("An Nguyen");
 ```
 
-Đoạn mã chỉ thể hiện việc đổi object. Có được lưu lại hay không phụ thuộc cơ chế session và cách tích hợp phát hiện thay đổi.
+This snippet only mutates the object. Whether the change gets persisted depends on the session mechanism and how dirty tracking is integrated.
 
-Với thuộc tính **do ứng dụng trực tiếp quản lý**, cách cập nhật có thể là:
+For attributes **managed directly by the application**, an explicit update might look like:
 
 ```java
 CheckoutDraft draft = (CheckoutDraft) session.getAttribute("checkoutDraft");
-draft.setRecipientName("An Nguyễn");
+draft.setRecipientName("An Nguyen");
 session.setAttribute("checkoutDraft", draft);
 ```
 
-Không áp dụng máy móc bằng cách tự sửa hoặc set lại các container nội bộ Web Flow. Với dữ liệu nằm trong flow scope, kiểm tra đường lưu của Web Flow kết hợp session repository thực tế, rồi dùng API mở rộng được hỗ trợ nếu cần điều chỉnh.
+Do not apply this blindly by manually mutating or re-setting Web Flow's internal containers. For data in flow scope, inspect Web Flow's save path alongside the actual session repository, and use supported extension APIs if customization is needed.
 
-### SaveMode và FlushMode là hai việc khác nhau
+### `SaveMode` and `FlushMode` Are Two Different Things
 
-[SaveMode API](https://docs.spring.io/spring-session/reference/3.5/api/java/org/springframework/session/SaveMode.html) mô tả cách theo dõi thuộc tính cần lưu: theo thao tác set, bổ sung những thuộc tính đã get hoặc lưu mọi thuộc tính. [FlushMode API](https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/FlushMode.html) mô tả thời điểm ghi, như khi save hoặc sớm nhất có thể.
+The [SaveMode API](https://docs.spring.io/spring-session/reference/3.5/api/java/org/springframework/session/SaveMode.html) describes how attributes needing persistence are tracked: on set calls, also attributes that were retrieved via get, or saving all attributes. The [FlushMode API](https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/FlushMode.html) describes when writes occur, such as on save or as early as possible.
 
-Câu hỏi kiểm thử tương ứng là:
+Corresponding test questions:
 
 ```text
-Thay đổi đã được đánh dấu để lưu chưa?
+Was the change marked to be saved?
         ↓
-Đến thời điểm nào thao tác lưu thật sự xảy ra?
+When does the actual save operation happen?
         ↓
-Sau đó node khác có đọc được thay đổi đúng không?
+Can another node read the updated value afterward?
 ```
 
-Bật chế độ ghi sớm không tự phát hiện mọi thay đổi object lồng. Lưu mọi thuộc tính cũng có thể làm tăng ghi đè giữa các request đồng thời; không dùng nó như một cách sửa chung mà không kiểm tra.
+Enabling immediate flush does not automatically detect nested object mutations. Saving all attributes unconditionally can also increase overwrites under concurrent requests; never treat it as a universal fix without testing.
 
-## 9. Ví dụ cấu hình session tập trung cần được hiểu trong ngữ cảnh
+## 9. Centralized Session Config Examples Need Context
 
-Một cấu hình minh họa cho Spring Session Redis bằng annotation:
+An illustrative Spring Session Redis configuration using annotations:
 
 ```java
 package example.config;
@@ -277,244 +277,244 @@ public class HttpSessionConfig {
 }
 ```
 
-Đây không phải cấu hình hoàn chỉnh. Ứng dụng còn cần dependency, Redis connection factory và cơ chế tích hợp filter phù hợp. Nếu dự án đã dùng auto-configuration, chọn một đường cấu hình nhất quán thay vì bật chồng nhiều session repository.
+This is not a complete configuration. The application also needs dependencies, a Redis connection factory, and appropriate filter wiring. If the project already uses auto-configuration, pick one consistent configuration path rather than stacking multiple session repositories.
 
-Các thuộc tính annotation được mô tả trong [EnableRedisIndexedHttpSession API](https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/data/redis/config/annotation/web/http/EnableRedisIndexedHttpSession.html). Các giá trị trong ví dụ chỉ minh họa nơi cấu hình, không chứng minh tổ hợp save mode và Web Flow của một dự án cụ thể đã hoạt động đúng.
+Annotation attributes are documented in the [EnableRedisIndexedHttpSession API](https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/data/redis/config/annotation/web/http/EnableRedisIndexedHttpSession.html). The values above merely show where settings live—they do not prove that a specific project's combination of save mode and Web Flow works properly.
 
-Tất cả node định chia sẻ session cần thống nhất kho, namespace, serializer và các cấu hình truy cập liên quan. Dùng chung cookie nhưng khác namespace có thể khiến request tới node mới trông giống mất session. Ngược lại, dùng chung namespace cho hai bản không đọc được dữ liệu của nhau có thể gây lỗi deserialize hoặc thay đổi sai dữ liệu.
+All nodes sharing sessions must agree on the store, namespace, serializer, and access configurations. Sharing cookies across different namespaces makes requests hitting a new node look like lost sessions. Conversely, sharing a namespace between two mutually unreadable versions causes deserialization failures or corrupted mutations.
 
-Đổi namespace theo phiên bản chỉ cô lập được dữ liệu theo chiến lược đã thiết kế; người dùng còn cần được định tuyến đến đúng nhóm phiên bản. Không có cơ chế định tuyến đó, họ có thể liên tục rơi vào phiên mới mỗi khi đổi node.
+Changing namespaces per version only isolates data according to a routing plan; users must also be routed to the matching version group. Without that routing, users will repeatedly land on fresh sessions whenever switching nodes.
 
-## 10. Session tập trung không cung cấp khóa phân tán cho flow
+## 10. Centralized Sessions Do Not Provide Distributed Flow Locks
 
-Giả sử hai request cùng session đến A và B:
+Suppose two requests for the same session hit A and B:
 
 ```text
-A đọc session ở phiên bản dữ liệu X.
-B đọc session ở phiên bản dữ liệu X.
-A cập nhật execution thứ nhất và lưu session.
-B cập nhật execution thứ hai từ bản đã đọc, rồi lưu thuộc tính chung.
+A reads the session at data version X.
+B reads the session at data version X.
+A updates execution 1 and saves the session.
+B updates execution 2 from its stale copy, then saves the shared attribute.
 ```
 
-Tùy cấu trúc lưu và chính sách ghi, thay đổi của A có thể bị ghi đè dù hai request đang thao tác hai execution khác nhau. Ghi theo từng thuộc tính có thể giảm phạm vi cập nhật, nhưng một thuộc tính chứa cả container conversation vẫn là đơn vị dữ liệu cần xem xét.
+Depending on storage structure and write policies, A's update may be overwritten even though both requests acted on two separate executions. Writing per attribute reduces update blast radius, yet a single attribute holding the entire conversation container remains a single unit of contention.
 
-[JdkConcurrentConversationLock](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/JdkConcurrentConversationLock.html) dựa trên `ReentrantLock`. Từ cơ chế đó, không thể suy ra hai bản object đã được đọc độc lập trong hai JVM chia sẻ một khóa phân tán.
+[JdkConcurrentConversationLock](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/JdkConcurrentConversationLock.html) is backed by `ReentrantLock`. From that mechanism, you cannot infer that two object copies read independently in two JVMs share a distributed lock.
 
-Cần xác định chiến lược điều phối theo hệ thống thực tế, chẳng hạn:
+Define coordination strategies based on your real system, such as:
 
-- Định tuyến các request đang hoạt động của session về cùng chủ sở hữu, kèm chính sách failover rõ ràng.
-- Dùng repository hoặc cơ chế đồng thời được thiết kế cho việc chia sẻ trạng thái giữa node.
-- Áp dụng kiểm tra version/khóa phù hợp tại đơn vị dữ liệu cần bảo vệ.
+- Routing active requests of a session to the same owner node, paired with a clear failover policy.
+- Using a repository or concurrency mechanism designed for cross-node state sharing.
+- Applying version checks/locks at the specific data unit requiring protection.
 
-Nếu có lease hoặc khóa phân tán, phải xét cả việc lease hết hạn trong khi xử lý chưa xong, thao tác ghi của chủ sở hữu cũ và tiến trình chết. Thêm một lock Redis đơn giản không tự bảo đảm mọi request đã được điều phối đúng.
+When using leases or distributed locks, also account for lease expiration mid-processing, stale-owner writes, and dead processes. Adding a naive Redis lock does not automatically guarantee all requests are coordinated safely.
 
-Riêng thanh toán hoặc tạo đơn cần ràng buộc và idempotency ở tầng nghiệp vụ. Khóa session không thay thế các bảo đảm đó.
+Specifically, payments or order creation require business-layer constraints and idempotency. Session locks never replace those guarantees.
 
-## 11. Triển khai từng phần và rollback cần tương thích hai chiều
+## 11. Rolling Deployments and Rollbacks Require Bidirectional Compatibility
 
-Trong thời gian rolling deployment, A có thể chạy bản cũ và B chạy bản mới. Một session có thể được ghi bởi cả hai.
+During a rolling deployment, A may run the old build while B runs the new build. A single session can be written by both.
 
-| Bên ghi | Bên đọc | Mục tiêu kiểm thử |
+| Writer | Reader | Test Objective |
 | --- | --- | --- |
-| V1 | V1 | Hành vi nền của bản đang chạy |
-| V1 | V2 | Bản mới đọc và tiếp tục dữ liệu cũ |
-| V2 | V2 | Bản mới xử lý dữ liệu do chính nó tạo |
-| V2 | V1 | Dữ liệu sau khi bản mới ghi còn dùng được nếu quay lại bản cũ |
+| V1 | V1 | Baseline behavior of the running version |
+| V1 | V2 | New version reads and resumes legacy data |
+| V2 | V2 | New version handles data it produced itself |
+| V2 | V1 | Data written by new version remains usable if rolling back to old version |
 
-Chỉ kiểm tra V1 → V2 chưa đủ cho rollback. Sau khi V2 ghi một enum mới, thay ý nghĩa field hoặc cập nhật cấu trúc snapshot, V1 có thể không tiếp tục được nữa.
+Testing only V1 → V2 is insufficient for rollbacks. Once V2 writes a new enum constant, alters field meaning, or updates snapshot structure, V1 may fail to continue.
 
-Các chiến lược thường cần cân nhắc:
+Strategies to evaluate:
 
-| Chiến lược | Khi phù hợp | Điều kiện đi kèm |
+| Strategy | When Appropriate | Accompanying Conditions |
 | --- | --- | --- |
-| Chia sẻ session với tương thích hai chiều | Cần chuyển request giữa các bản trong rollout | Chứng minh ma trận đọc–ghi và hợp đồng flow |
-| Giữ phiên cũ trên nhóm V1, phiên mới vào V2 | Muốn drain hành trình cũ trước khi tắt bản cũ | Định tuyến, thời hạn drain và xử lý node cũ hỏng |
-| Tách namespace/nhóm phiên bản | Định dạng không thể dùng chung | Định tuyến cả vòng đời session và trải nghiệm chuyển đổi |
-| Chủ động kết thúc phiên flow và bắt đầu lại | Không hỗ trợ tiếp tục trạng thái cũ | Thông báo rõ, giữ kết quả nghiệp vụ và bản nháp cần thiết |
+| Shared sessions with bidirectional compatibility | Need to shift requests across versions during rollout | Prove the read–write matrix and flow contracts |
+| Pin old sessions to V1 group, new sessions to V2 | Want to drain legacy journeys before shutting down old nodes | Routing, drain window, and handling old-node failures |
+| Separate namespaces / version groups | Formats cannot be shared | Route entire session lifecycle and handle transition UX |
+| Proactively terminate old flow sessions and restart | Resuming legacy state is unsupported | Clear notice, preserve needed business results and drafts |
 
-Drain kết nối HTTP chưa đủ: flow có thể pause nhiều phút giữa hai request. Chính sách drain phải xét hành trình chưa hoàn tất, không chỉ số request đang xử lý tại một thời điểm.
+Draining HTTP connections is not enough: flows can pause for minutes between requests. Drain policies must account for incomplete journeys, not merely in-flight HTTP requests at an instant.
 
-Rollback binary cũng chưa đủ nếu dữ liệu session đã chuyển sang dạng mà binary cũ không đọc được. Cần quyết định trước có thể quay lui dữ liệu hay phải phục hồi bằng một đường nghiệp vụ khác.
+Rolling back binaries is also insufficient if session data has already transitioned into a format old binaries cannot read. Decide upfront whether data can be rolled back or must recover via an alternate business path.
 
-## 12. Kiểm thử failover đúng cách
+## 12. Properly Testing Failover
 
-Một test chỉ truy cập `/health` của node B không chứng minh B tiếp tục được execution tạo ở A. Kịch bản cần giữ cùng ngữ cảnh session và đi qua trạng thái đã lưu.
-
-```text
-1. Chạy A và B với cùng cấu hình kho/session cần kiểm thử.
-2. Buộc client khởi chạy flow trên A.
-3. Đi đến review, lưu form và dừng ở một view-state.
-4. Xác nhận thay đổi đã được lưu theo hợp đồng của hạ tầng.
-5. Chuyển request tiếp theo sang B, giữ cookie và key của client.
-6. Gửi event hợp lệ từ màn hình đang mở.
-7. Kiểm tra state, dữ liệu form, validation và output cuối.
-8. Xác nhận không có thêm tác dụng phụ nghiệp vụ ngoài hợp đồng.
-```
-
-Cần có bằng chứng request sau thực sự tới B, chẳng hạn dấu vết node trong telemetry kiểm thử. Dùng direct URL khác hostname một cách tùy tiện có thể làm cookie không được gửi và biến test failover thành test phiên mới.
-
-Tách các điểm sự cố:
-
-- A dừng sau khi trạng thái đã được lưu và response đã tới client.
-- A dừng giữa lúc xử lý request trước khi lưu trạng thái mới.
-- A đã ghi nghiệp vụ nhưng chưa hoàn tất lưu session hoặc gửi response.
-
-Ba tình huống có mức độ mất dữ liệu và khả năng gửi lại khác nhau. Session store và transaction nghiệp vụ không mặc nhiên tham gia cùng một giao dịch nguyên tử.
-
-Với replication bất đồng bộ, một bản sao có thể chưa có snapshot mới nhất khi failover. Hợp đồng khôi phục phải dựa trên mức nhất quán của cơ chế đã chọn; chỉ thấy “có bản sao” chưa đủ.
-
-## 13. Kiểm thử tương thích qua hai bản build
-
-Một test serialize rồi deserialize DTO bằng cùng classpath chủ yếu kiểm tra đồ thị hiện tại có lưu được không. Nó chưa kiểm tra dữ liệu do bản trước tạo ra.
-
-Quy trình phù hợp hơn:
+A test that only hits `/health` on node B does not prove B can resume an execution created on A. The scenario must preserve the same session context and advance through saved state.
 
 ```text
-Build V1 tạo dữ liệu fixture bằng cấu hình serializer/snapshot thật.
-        ↓
-Build V2 đọc fixture, kiểm tra dữ liệu và tiếp tục flow.
-        ↓
-V2 xử lý một bước rồi ghi lại trạng thái.
-        ↓
-V1 đọc dữ liệu đã được V2 ghi, nếu rollback là yêu cầu.
+1. Run A and B with the exact store/session configuration under test.
+2. Force the client to launch the flow on A.
+3. Advance to review, save form data, and pause at a view-state.
+4. Confirm changes are persisted per the infrastructure contract.
+5. Route the next request to B, preserving client cookies and keys.
+6. Submit a valid event from the open screen.
+7. Verify state, form data, validation, and final output.
+8. Confirm zero unintended duplicate business side effects.
 ```
 
-Không nạp hai bản lớp cùng tên vào cùng classpath rồi cho rằng đã thử hai phiên bản độc lập. Có thể dùng hai tiến trình hoặc hai container với artifact tương ứng và hạ tầng test kiểm soát dữ liệu trao đổi.
+Include evidence that the second request actually landed on B, such as a node identifier in test telemetry. Arbitrarily hitting direct URLs on different hostnames can prevent cookies from being sent and turn a failover test into a new-session test.
 
-Fixture cần bao phủ các điểm dừng quan trọng:
+Separate failure timing scenarios:
 
-- Form còn thiếu trường hoặc có lỗi validation.
-- View-state chứa DTO đã binding đầy đủ.
-- Flow cha đang gọi subflow và dữ liệu conversation scope.
-- Bước trước thao tác ghi cuối cùng.
-- Nhiều execution trong cùng session.
-- Snapshot lịch sử nếu sản phẩm cho phép Back.
+- A stops after state was saved and the response reached the client.
+- A stops mid-request before saving the new state.
+- A committed business writes but failed to finish saving the session or sending the response.
 
-Kiểm tra cả dữ liệu, hành vi và kết quả nghiệp vụ. Chỉ assert “không ném exception khi đọc” có thể bỏ sót việc trường mới mang giá trị không hợp lệ hoặc flow chuyển sang state khác với hợp đồng.
+These three cases differ in data loss and retry characteristics. The session store and business transaction do not automatically participate in one atomic transaction.
 
-Khi đổi phiên bản framework, test bằng snapshot và session thật của phiên bản cũ là cần thiết nếu mục tiêu là tiếp tục phiên đang chạy. Test DTO riêng không bao phủ các lớp nội bộ của framework.
+With asynchronous replication, a replica may lack the latest snapshot upon failover. Recovery contracts must align with the consistency guarantees of the chosen mechanism; simply seeing "a replica exists" is not enough.
 
-## 14. Ước lượng chi phí lưu và truyền session
+## 13. Testing Compatibility Across Two Builds
 
-Một mô hình gần đúng cho dung lượng payload logic:
+A test serializing and deserializing a DTO on the same classpath mainly verifies that the current object graph can be saved. It does not test data produced by a previous build.
+
+A better workflow:
+
+```text
+Build V1 generates fixture data using the real serializer/snapshot config.
+        ↓
+Build V2 reads the fixture, validates data, and resumes the flow.
+        ↓
+V2 processes a step and writes state back out.
+        ↓
+V1 reads the data written by V2, if rollback is required.
+```
+
+Do not load two versions of identically named classes onto the same classpath and assume you tested two independent versions. Use two separate processes or containers with their respective artifacts and test infrastructure controlling exchanged payloads.
+
+Fixtures should cover critical pause points:
+
+- Forms with missing fields or validation errors.
+- View-states containing fully bound DTOs.
+- Parent flows currently inside a subflow with conversation-scoped data.
+- The step immediately preceding the final write action.
+- Multiple executions in the same session.
+- History snapshots if the product permits Back navigation.
+
+Verify data, behavior, and business outcomes. Asserting solely "throws no exception on read" can miss new fields holding invalid values or flows routing to unexpected states.
+
+When upgrading framework versions, testing with real snapshots and sessions from the old version is mandatory if preserving active sessions is a goal. DTO-only tests do not cover framework-internal classes.
+
+## 14. Estimating Session Storage and Transfer Costs
+
+An approximate model for logical payload size:
 
 ```text
 M ≈ S × [B + E × N × P]
 
-S: số session còn được giữ
-B: dữ liệu nền và phần conversation ngoài snapshot của mỗi session
-E: số execution trung bình mỗi session
-N: số snapshot trung bình được giữ cho mỗi execution
-P: kích thước serialized trung bình mỗi snapshot
+S: retained sessions
+B: baseline data and non-snapshot conversation parts per session
+E: average executions per session
+N: average retained snapshots per execution
+P: average serialized size per snapshot
 ```
 
-Mô hình này cố ý đơn giản, chưa tính đầy đủ metadata của kho, index, heap object, buffer, nén và các bản sao. Không nhân bản conversation scope vào mọi snapshot theo giả định nếu implementation thực tế lưu phần đó riêng.
+This model is intentionally simplified, omitting full store metadata, indexes, heap objects, buffers, compression, and replicas. Do not multiply `conversationScope` into every snapshot by assumption if the actual implementation stores it separately.
 
-Ví dụ giả định:
+Illustrative assumption:
 
 ```text
-S = 12.000 session
+S = 12,000 sessions
 B = 8 KiB
-E = 2 execution/session
-N = 6 snapshot/execution
+E = 2 executions/session
+N = 6 snapshots/execution
 P = 24 KiB/snapshot
 
-M ≈ 12.000 × (8 + 2 × 6 × 24) KiB
-  = 3.552.000 KiB
-  ≈ 3,39 GiB payload logic
+M ≈ 12,000 × (8 + 2 × 6 × 24) KiB
+  = 3,552,000 KiB
+  ≈ 3.39 GiB logical payload
 ```
 
-Nếu lưu tổng cộng ba bản sao của payload này, riêng phần payload xấp xỉ 10,16 GiB, trước overhead. Đây là phép tính minh họa từ giả định, không phải benchmark của Spring Web Flow.
+With three total copies of this payload stored, payloads alone total roughly 10.16 GiB before overhead. This is an illustrative calculation from assumptions, not a Spring Web Flow benchmark.
 
-Băng thông ghi còn phụ thuộc đơn vị cập nhật. Nếu mỗi lần ghi lại toàn bộ thuộc tính chứa container lớn, payload thay đổi có thể lớn hơn nhiều so với một field form vừa sửa. Delta ở cấp thuộc tính session không nhất thiết là delta của từng field trong DTO hoặc từng snapshot.
+Write bandwidth also depends on the unit of update. If every write re-persists an attribute holding a large container, changed payload bytes can vastly exceed the single form field edited. Session-attribute-level deltas do not necessarily equal field-level deltas within a DTO or individual snapshot.
 
-Các số đo cần thu:
+Metrics to collect:
 
-| Số đo | Dùng để quyết định |
+| Metric | Used to Decide |
 | --- | --- |
-| Kích thước session và snapshot theo p50/p95/p99 | Form hoặc hành trình nào làm trạng thái phình to |
-| Thời gian serialize/deserialize | Chi phí CPU khi pause và resume |
-| Độ trễ đọc/ghi kho session | Đóng góp I/O vào thời gian phản hồi |
-| Tần suất ghi và byte truyền | Áp lực mạng và kho trạng thái |
-| Số execution/snapshot đang giữ | Chính sách giới hạn và lịch sử |
-| Tỷ lệ lỗi phục hồi theo node/bản ứng dụng | Failover và tương thích triển khai |
+| Session and snapshot sizes at p50/p95/p99 | Which forms or journeys bloat state |
+| Serialization/deserialization duration | CPU cost during pause and resume |
+| Session store read/write latency | I/O contribution to response times |
+| Write frequency and transferred bytes | Network and state-store pressure |
+| Retained executions/snapshots | Limits and history policies |
+| Recovery error rate by node/app build | Failover and deployment compatibility |
 
-Đo cả hành trình có dữ liệu lớn và nhiều tab. Số trung bình thấp có thể che một nhóm session rất lớn gây tail latency hoặc áp lực bộ nhớ.
+Measure journeys with large payloads and multiple tabs too. Low averages can hide a cohort of huge sessions causing tail latency or memory pressure.
 
-## 15. Tối ưu theo nguyên nhân đã đo
+## 15. Optimizing Based on Measured Causes
 
-| Quan sát | Hướng cải thiện cần kiểm chứng |
+| Observation | Improvement Path to Verify |
 | --- | --- |
-| Snapshot lớn do danh sách entity | Giữ ID/bản tóm tắt, phân trang hoặc tải lại theo hợp đồng dữ liệu |
-| Nhiều snapshot không cần thiết | Điều chỉnh giới hạn và history theo trải nghiệm Back mong muốn |
-| Serialize tốn CPU | Giảm đồ thị dữ liệu, đo cấu hình nén và tần suất snapshot |
-| I/O session cao | Kiểm tra đơn vị ghi, save/flush mode và truy cập session không cần thiết |
-| Đổi node bị mất cập nhật | Kiểm tra lưu thay đổi, điều phối đồng thời và đơn vị ghi |
-| Deploy mới làm restore lỗi | Kiểm tra lớp dữ liệu, serializer, definition và dependency |
+| Large snapshots from entity lists | Store IDs/summaries, paginate, or reload per data contract |
+| Many unnecessary snapshots | Tune limits and history around desired Back experience |
+| CPU-heavy serialization | Shrink object graphs, benchmark compression settings and snapshot frequency |
+| High session I/O | Inspect update units, save/flush modes, and unnecessary session accesses |
+| Updates lost on node switch | Check change persistence, concurrency coordination, and write units |
+| New deploy breaks restoration | Inspect data classes, serializers, definitions, and dependencies |
 
-Nén có thể giảm byte lưu/truyền nhưng tăng CPU; không có giá trị tối ưu chung cho mọi flow. Giảm số snapshot cũng có thể giảm khả năng quay lại lịch sử, nên phải có test hành vi đi kèm.
+Compression reduces stored/transferred bytes at the cost of CPU; there is no universal optimal setting for all flows. Reducing snapshot counts can limit history navigation, so pair it with behavioral tests.
 
-Tăng timeout không sửa deserialize lỗi, tăng pool kết nối không giảm kích thước session và thêm sticky session không chứng minh tính đúng khi failover. Chọn thay đổi gắn với bằng chứng đo được.
+Increasing timeouts does not fix deserialization errors, enlarging connection pools does not shrink session sizes, and adding sticky sessions does not prove failover correctness. Tie every change to measured evidence.
 
-## 16. Khi kho session không khả dụng hoặc dữ liệu mất
+## 16. When the Session Store Is Unavailable or Data Is Lost
 
-Phân biệt ít nhất ba trạng thái vận hành:
+Distinguish at least three operational states:
 
-- Session thực sự hết hạn hoặc execution đã bị loại theo vòng đời.
-- Kho session tạm thời không truy cập được.
-- Dữ liệu tồn tại nhưng không đọc được do không tương thích.
+- The session genuinely expired or the execution was evicted per lifecycle.
+- The session store is temporarily unreachable.
+- Data exists but cannot be read due to incompatibility.
 
-Không gom tất cả thành “phiên hết hạn” trong telemetry. Người dùng có thể nhận một trải nghiệm phục hồi đơn giản, nhưng đội vận hành cần giữ được nguyên nhân kỹ thuật.
+Do not lump all three into "session expired" in telemetry. Users may receive a simple recovery UX, but operations needs to preserve the true technical root cause.
 
-Không âm thầm chuyển request sang một session cục bộ mới rồi gửi lại thao tác xác nhận cũ. Làm vậy có thể tạo một hành trình khác và làm mất khả năng đối chiếu lệnh đã chạy.
+Never silently route the request to a fresh local session and replay an old confirmation action. Doing so can spawn a duplicate journey and break traceability of executed commands.
 
-Khi flow không phục hồi được, trước hết đối chiếu kết quả nghiệp vụ theo mã yêu cầu ổn định. Nếu đã tạo đơn, hướng người dùng tới kết quả đã lưu; nếu có bản nháp bền vững, có thể khởi chạy execution mới từ bản nháp theo chính sách sản phẩm.
+When a flow cannot be restored, first reconcile business outcomes using a stable request ID. If an order was already created, direct the user to the saved result; if a durable draft exists, start a fresh execution from that draft per product policy.
 
-Kho session có replication hoặc backup vẫn không nên là nơi duy nhất lưu đơn hàng đã xác nhận. Session có TTL và có thể bị thu hồi theo vòng đời; dữ liệu nghiệp vụ cần hợp đồng lưu bền vững riêng.
+Even a replicated or backed-up session store should never be the sole home for confirmed orders. Sessions have TTLs and can be reclaimed per lifecycle; business records require their own durable persistence contract.
 
-## 17. Bài thực hành và tiêu chí hoàn thành
+## 17. Practice Exercise and Completion Criteria
 
-Với một flow có form, validation và subflow:
+For a flow with forms, validation, and subflows:
 
-1. Vẽ nơi lưu session, conversation, snapshot và bản nháp nghiệp vụ của hệ thống.
-2. Liệt kê serializer ở từng lớp và phiên bản dependency trên mỗi node.
-3. Đo kích thước trạng thái tại ba bước có dữ liệu khác nhau.
-4. Thực hiện A → B sau khi lưu form và xác nhận dữ liệu được giữ đúng.
-5. Chạy đồng thời hai request cùng session trên hai node, kiểm tra mất cập nhật.
-6. Kiểm tra V1 → V2 và V2 → V1 nếu yêu cầu hỗ trợ rollback.
-7. Mô phỏng kho session tạm thời không khả dụng và kiểm tra phục hồi không làm lặp lệnh.
+1. Diagram where your system stores sessions, conversations, snapshots, and business drafts.
+2. List the serializer at every layer and dependency versions on each node.
+3. Measure state size across three steps carrying different amounts of data.
+4. Execute A → B after saving a form and confirm data is preserved accurately.
+5. Run two concurrent requests for the same session across two nodes and check for lost updates.
+6. Test V1 → V2 and V2 → V1 if rollback support is required.
+7. Simulate temporary session store unavailability and verify recovery creates no duplicate commands.
 
-Hoàn thành khi có bằng chứng về tiếp tục hành trình, tương thích dữ liệu, hành vi đồng thời và kết quả nghiệp vụ; không chỉ có bằng chứng rằng Redis chứa một key session.
+Complete when you have verified evidence of journey resumption, data compatibility, concurrency behavior, and business outcomes—not merely evidence that Redis holds a session key.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Dùng Redis có làm mọi node tiếp tục flow được ngay không?**
+**Does using Redis allow any node to resume flows immediately?**
 
-Không. Cần trạng thái được lưu đúng, serializer và definition tương thích, cùng cơ chế điều phối phù hợp.
+No. State must be persisted properly, serializers and definitions must be compatible, and appropriate concurrency coordination must be in place.
 
-**Đổi serializer session sang JSON có loại bỏ Java serialization của snapshot không?**
+**Does changing the session serializer to JSON eliminate Java serialization of snapshots?**
 
-Không tự động. Snapshot factory và serializer session có thể là hai lớp độc lập.
+Not automatically. The snapshot factory and the session serializer can be two independent layers.
 
-**Giữ nguyên serialVersionUID có đủ cho rolling deployment không?**
+**Is keeping `serialVersionUID` unchanged enough for rolling deployments?**
 
-Không. Còn hợp đồng dữ liệu, state/subflow, dependency và chiều ghi từ bản mới về bản cũ.
+No. Data semantics, states/subflows, dependencies, and backward writes from the new build to the old build also matter.
 
-**Test DTO round-trip trong cùng JVM chứng minh được gì?**
+**What does a DTO round-trip test within the same JVM prove?**
 
-Nó kiểm tra một phần đồ thị dữ liệu và cấu hình hiện tại. Nó chưa chứng minh tính tương thích giữa hai build hoặc tiếp tục execution thật trên node khác.
+It checks part of the data graph under current configuration. It does not prove compatibility between two builds or real execution resumption on another node.
 
-**Vì sao hai execution khác nhau vẫn có thể làm mất cập nhật session?**
+**Why can two distinct executions still cause lost session updates?**
 
-Nếu chúng cùng cập nhật một thuộc tính container được đọc–sửa–ghi độc lập, lần ghi sau có thể mang dữ liệu cũ của phần mà request kia đã thay đổi.
+If both mutate a shared container attribute using independent read–modify–write cycles, the later write can overwrite changes made by the other request.
 
-## 19. Tài liệu đối chiếu
+## 19. References
 
-- [SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html): conversation gắn với session.
-- [SerializedFlowExecutionSnapshotFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html): Java serialization và nén snapshot.
-- [FlowExecutionStateRestorer](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/FlowExecutionStateRestorer.html): dữ liệu và definition cần khi phục hồi.
-- [Spring Session — Redis Configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html): serializer và namespace của session.
-- [Spring Session — API Documentation](https://docs.spring.io/spring-session/reference/api.html): trách nhiệm của session repository.
-- [Java Serialization Specification — Versioning](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html): tương thích dữ liệu serialized giữa các phiên bản.
+- [SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html): session-bound conversations.
+- [SerializedFlowExecutionSnapshotFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html): Java serialization and snapshot compression.
+- [FlowExecutionStateRestorer](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/FlowExecutionStateRestorer.html): data and definitions needed during restoration.
+- [Spring Session — Redis Configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html): session serializers and namespaces.
+- [Spring Session — API Documentation](https://docs.spring.io/spring-session/reference/api.html): session repository responsibilities.
+- [Java Serialization Specification — Versioning](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/version.html): serialized data compatibility across versions.
 
-Các ví dụ là nội dung học tập và chưa được chạy trên repository của bạn. Liên kết `current` và tài liệu không khóa phiên bản có thể thay đổi; đối chiếu đúng Spring Web Flow, Spring Session, Servlet API và JDK đang dùng trước khi áp dụng cấu hình.
+Examples are educational content and have not been executed against your repository. Links to `current` and unpinned docs may change; verify against the exact versions of Spring Web Flow, Spring Session, Servlet API, and JDK in use before applying configurations.

@@ -1,88 +1,88 @@
-# Phân nhóm bằng partitioningBy
+# Splitting into Two Groups with partitioningBy
 
-## 1. Khi nào dữ liệu nên được chia thành đúng hai nhánh?
+## 1. When Should Data Be Split into Exactly Two Branches?
 
-Trong module **DATA_PROCESSING**, pipeline thường đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng **Java Collections và Stream API**. Không phải mọi quyết định đều cần nhóm theo hàng chục khóa. Nhiều bước chỉ cần trả lời **một điều kiện có đúng hay không**:
+In the **DATA_PROCESSING** module, pipelines read, normalize, filter, transform, group, join, and aggregate data using **Java Collections and the Stream API**. Not every decision requires grouping across dozens of keys. Many stages simply answer **whether one condition holds or not**:
 
-- Đơn hàng đã `CONFIRMED` hay chưa?
-- Record đã đạt ngưỡng chất lượng để đi tiếp hay cần xem xét?
-- Event nằm trong khoảng thời gian của một batch/window hay ngoài khoảng đó?
-- Kết quả kiểm tra có được phép công bố hay phải giữ lại?
-- Gói tin có được định tuyến vào nhánh ưu tiên hay nhánh thông thường?
+- Is the order `CONFIRMED` or not?
+- Did the record pass the quality threshold to proceed or does it need review?
+- Does the event fall inside a batch/window time range or outside it?
+- Is the check result allowed to be published or must it be held back?
+- Should the record be routed to the priority branch or the standard branch?
 
-Khi cần **hai nhóm bổ sung cho nhau** dựa trên cùng một điều kiện boolean, Java cung cấp collector:
+When you need **two complementary groups** based on a single boolean condition, Java provides the collector:
 
 ~~~java
 Collectors.partitioningBy(predicate)
 ~~~
 
-Nó dùng `Predicate<T>` để tạo một `Map<Boolean, List<T>>`, trong đó:
+It uses a `Predicate<T>` to produce a `Map<Boolean, List<T>>`, where:
 
-- `true` là những phần tử thỏa điều kiện;
-- `false` là những phần tử không thỏa điều kiện.
+- `true` holds elements matching the condition;
+- `false` holds elements not matching the condition.
 
-Khác với chỉ dùng `filter`, `partitioningBy` **giữ cả hai nhánh trong kết quả**. Điều này hữu ích cho việc đối soát: những record không đủ điều kiện **không tự biến mất** khỏi khả năng quan sát của pipeline.
+Unlike `filter` alone, `partitioningBy` **retains both branches in the result**. This helps reconciliation: ineligible records **do not silently vanish** from pipeline observability.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng cả hai overload của `Collectors.partitioningBy` trong Java 17.
-2. Hiểu vì sao kết quả luôn có hai khóa `Boolean.TRUE` và `Boolean.FALSE`, ngay cả khi một nhánh rỗng.
-3. Lựa chọn giữa `partitioningBy`, `filter` và `groupingBy` theo **grain dữ liệu** và mục tiêu xử lý.
-4. Kết hợp downstream collectors như `counting`, `mapping`, `reducing`, `groupingBy` và `collectingAndThen`.
-5. Giữ đúng các bất biến **số dòng, số tiền, thứ tự và tính duy nhất**.
-6. Tránh biến các record **invalid** hoặc **duplicate** thành “nhánh false” mà không có chính sách.
-7. Hiểu chi phí materialization, xử lý song song, batch, streaming và xử lý phân tán.
-8. Kiểm thử việc phân nhánh, gộp partial và công bố kết quả.
+1. Use both overloads of `Collectors.partitioningBy` in Java 17.
+2. Explain why the result always contains both `Boolean.TRUE` and `Boolean.FALSE` keys, even when one branch is empty.
+3. Choose among `partitioningBy`, `filter`, and `groupingBy` based on **data grain** and processing goals.
+4. Combine downstream collectors such as `counting`, `mapping`, `reducing`, `groupingBy`, and `collectingAndThen`.
+5. Preserve invariants for **row counts, monetary sums, ordering, and uniqueness**.
+6. Avoid dumping **invalid** or **duplicate** records into the "false branch" without an explicit policy.
+7. Understand materialization costs, parallel execution, batch, streaming, and distributed processing.
+8. Test branching, merging partials, and publishing results.
 
-## 2. Mô hình của `partitioningBy`
+## 2. Model of `partitioningBy`
 
-Với tập hữu hạn `D` và điều kiện `p(x)`, hai tập kết quả:
+Given a finite set `D` and predicate `p(x)`, the two result sets are:
 
 \[
 D_{\mathrm{true}}=\{x\in D\mid p(x)\},\quad
 D_{\mathrm{false}}=\{x\in D\mid \neg p(x)\}.
 \]
 
-Nếu mỗi phần tử được đánh giá một lần theo **một quy tắc ổn định**, chúng tạo thành một phân hoạch:
+When each element is evaluated once by **a deterministic rule**, they form a partition:
 
 \[
 D_{\mathrm{true}}\cap D_{\mathrm{false}}=\varnothing
 \]
 
-và:
+and:
 
 \[
 D_{\mathrm{true}}\cup D_{\mathrm{false}}=D.
 \]
 
-Do đó:
+Therefore:
 
 \[
 |D|=|D_{\mathrm{true}}|+|D_{\mathrm{false}}|.
 \]
 
-Đây là **bất biến bảo toàn số lượng** quan trọng nhất của bài. Nhưng nó chỉ nói rằng các phần tử **đã đưa vào collector** được phân nhánh. Nó **không chứng minh** reader đã đọc đủ source partitions, đã loại duplicate đúng hoặc record không hợp lệ đã được xử lý đúng chính sách.
+This is the most important **count-conservation invariant** of the lesson. However, it only states that elements **fed into the collector** were partitioned. It **does not prove** that the reader read all source partitions, deduplicated properly, or handled invalid records per policy.
 
 ~~~mermaid
 flowchart TD
-    A["Input đã validate và chốt snapshot"] --> B["Predicate: điều kiện nghiệp vụ?"]
-    B -->|true| C["Nhánh đạt điều kiện"]
-    B -->|false| D["Nhánh không đạt"]
-    C --> E["Downstream collector cho true"]
-    D --> F["Downstream collector cho false"]
+    A["Validated and snapshot-locked input"] --> B["Predicate: business condition?"]
+    B -->|true| C["Eligible branch"]
+    B -->|false| D["Ineligible branch"]
+    C --> E["Downstream collector for true"]
+    D --> F["Downstream collector for false"]
     E --> G["Map<Boolean, D>"]
     F --> G
-    G --> H["Đối soát true + false"]
-    H --> I["Publish hoặc định tuyến tiếp"]
+    G --> H["Reconcile true + false"]
+    H --> I["Publish or route downstream"]
 ~~~
 
-`D` ở `Map<Boolean,D>` là **kiểu kết quả downstream**, không nhất thiết là danh sách bản ghi.
+`D` in `Map<Boolean,D>` is the **downstream result type**, not necessarily a list of records.
 
-### 2.1. Mọi phần tử đầu vào thuộc đúng một nhánh
+### 2.1. Every Input Element Belongs to Exactly One Branch
 
-Predicate có kiểu:
+A predicate has type:
 
 ~~~java
 @FunctionalInterface
@@ -91,26 +91,26 @@ interface Predicate<T> {
 }
 ~~~
 
-`boolean` chỉ có hai giá trị. Không có trạng thái thứ ba “unknown” trong một `Predicate` thông thường. Nếu trường dùng để xác định điều kiện là `null` hoặc bị lỗi parse, cần xử lý **trước collector** hoặc thiết kế mô hình phân loại có thêm trạng thái; không được tự động coi “không tính được” là `false` rồi gọi đó là dữ liệu không đạt điều kiện nghiệp vụ.
+`boolean` has only two values. There is no third "unknown" state in a regular `Predicate`. If the field used to evaluate the condition is `null` or fails parsing, handle it **before the collector** or model a multi-state classification; never automatically treat "uncomputable" as `false` and label it as failing a business rule.
 
-### 2.2. Cùng một điều kiện áp dụng cho hai nhánh
+### 2.2. The Same Condition Applies to Both Branches
 
-Một collector như `partitioningBy(Order::isConfirmed)` không chạy hai bộ lọc độc lập. Trong một lần collect, nó dùng cùng predicate để quyết định mỗi phần tử thuộc nhánh nào. Điều này giảm nguy cơ hai filter được viết khác nhau, khiến một record bị thiếu cả hai nhánh hoặc thuộc cả hai nhánh.
+A collector such as `partitioningBy(Order::isConfirmed)` does not run two independent filters. In a single collect pass, it uses the same predicate to assign each element to its branch. This reduces the risk of two differently written filters causing a record to miss both branches or land in both.
 
-Vẫn cần bảo đảm predicate **thuần, ổn định và không can thiệp nguồn**. Nếu predicate dựa vào `Random`, thời gian hệ thống đang thay đổi hoặc một biến mutable chung, các lần chạy lại có thể phân loại khác nhau.
+You must still ensure the predicate is **pure, stable, and non-interfering with the source**. If the predicate depends on `Random`, a changing system clock, or a shared mutable variable, reruns can classify records differently.
 
-## 3. Hai overload chính trong Java 17
+## 3. Two Main Overloads in Java 17
 
 ### 3.1. `partitioningBy(Predicate)`
 
-Chữ ký khái niệm:
+Conceptual signature:
 
 ~~~java
 static <T> Collector<T, ?, Map<Boolean, List<T>>>
 partitioningBy(Predicate<? super T> predicate)
 ~~~
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 List<Integer> numbers = List.of(1, 2, 3, 4, 5, 6);
@@ -124,11 +124,11 @@ System.out.println(partitioned.get(true));  // [2, 4, 6]
 System.out.println(partitioned.get(false)); // [1, 3, 5]
 ~~~
 
-`true` là số chẵn; `false` là số lẻ. Viết `get(true)` sử dụng autoboxing tới `Boolean.TRUE`, không có khác biệt nghiệp vụ.
+`true` holds even numbers; `false` holds odd numbers. Writing `get(true)` uses autoboxing to `Boolean.TRUE`, with no business difference.
 
 ### 3.2. `partitioningBy(Predicate, downstream)`
 
-Chữ ký khái niệm:
+Conceptual signature:
 
 ~~~java
 static <T, D, A> Collector<T, ?, Map<Boolean, D>>
@@ -137,9 +137,9 @@ partitioningBy(
         Collector<? super T, A, D> downstream)
 ~~~
 
-Downstream quyết định **làm gì với mỗi nhánh**: giữ danh sách, đếm, cộng, chọn min/max, biến đổi phần tử hoặc nhóm thêm.
+The downstream decides **what to do with each branch**: keep a list, count, sum, find min/max, map elements, or group further.
 
-Đếm số chẵn/lẻ:
+Counting evens/odds:
 
 ~~~java
 Map<Boolean, Long> counts = numbers.stream()
@@ -151,7 +151,7 @@ System.out.println(counts.get(true));  // 3
 System.out.println(counts.get(false)); // 3
 ~~~
 
-Tính tổng bằng downstream:
+Summing with a downstream:
 
 ~~~java
 Map<Boolean, Integer> sums = numbers.stream()
@@ -163,11 +163,11 @@ System.out.println(sums.get(true));  // 12
 System.out.println(sums.get(false)); // 9
 ~~~
 
-**Lưu ý:** những ví dụ số nhỏ này an toàn về miền số. Khi xử lý tiền, cần kiểu số, currency/scale và chính sách overflow rõ ràng; `summingInt` hoặc `summingLong` không thay được bảo đảm kiểm tra tràn tùy nghiệp vụ.
+**Note:** these small-number examples are safe in range. When handling money, use explicit numeric types, currency/scale, and overflow policies; `summingInt` or `summingLong` does not replace business overflow checks.
 
-### 3.3. Kết quả luôn có hai khóa, kể cả khi rỗng
+### 3.3. The Result Always Contains Both Keys, Even When Empty
 
-Theo hợp đồng của `Collectors.partitioningBy`, map kết quả **luôn có mapping cho cả `false` và `true`**. Giá trị mỗi khóa là kết quả downstream của nhánh tương ứng, ngay cả khi nhánh đó không có phần tử.
+By the contract of `Collectors.partitioningBy`, the resulting map **always contains mappings for both `false` and `true`**. Each key's value is the downstream result for that branch, even when the branch receives zero elements.
 
 ~~~java
 Map<Boolean, List<Integer>> empty =
@@ -189,26 +189,26 @@ System.out.println(onlyPositive.get(true));  // 3
 System.out.println(onlyPositive.get(false)); // 0
 ~~~
 
-Điểm này khác một số cách `groupingBy` trên khóa Boolean khi **nhóm không có phần tử có thể không xuất hiện**. Do đó code đọc `partitioned.get(false)` có thể dựa vào sự tồn tại của hai khóa, nhưng **không nên dựa vào khả năng mutable, loại map cụ thể hoặc iteration order** của map trả về.
+This differs from using `groupingBy` on a Boolean key, where **a group with zero elements does not appear**. Code calling `partitioned.get(false)` can rely on both keys existing, yet **must not rely on mutability, concrete map class, or iteration order** of the returned map.
 
-### 3.4. Không tự suy ra map/list có thể sửa
+### 3.4. Do Not Assume the Map or Lists Are Mutable
 
-Java không bảo đảm kiểu cụ thể, khả năng mutable, serializable hay thread-safety cho map kết quả của `partitioningBy`. Cũng không nên xem các danh sách downstream là một hợp đồng mutable lâu dài chỉ vì một phiên bản JDK cho phép thao tác sửa. Nếu muốn một immutable snapshot do bạn kiểm soát, hãy kết hợp dữ liệu bất biến với `List.copyOf`/`Map.copyOf` ở thời điểm bàn giao phù hợp.
+Java does not guarantee the concrete class, mutability, serializability, or thread safety of the map returned by `partitioningBy`. Nor should downstream lists be treated as a long-term mutable contract just because one JDK version allows mutation. If you want an immutable snapshot you control, combine immutable data with `List.copyOf`/`Map.copyOf` at the handoff boundary.
 
-## 4. So sánh với `filter` và `groupingBy`
+## 4. Comparison with `filter` and `groupingBy`
 
-| Tiêu chí | `filter` | `partitioningBy` | `groupingBy` |
+| Criterion | `filter` | `partitioningBy` | `groupingBy` |
 | --- | --- | --- | --- |
-| Mục đích | Chỉ giữ phần tử thỏa điều kiện | Giữ **hai nhánh true/false** | Gom theo khóa tùy ý |
-| Output thường gặp | `Stream<T>`, sau terminal có `List<T>` | `Map<Boolean, List<T>>` hoặc downstream result | `Map<K, List<T>>` hoặc downstream result |
-| Nhánh không đạt | Không đi tiếp trong stream | Có mặt ở `false` | Phụ thuộc classifier/key |
-| Số nhóm | Không phải API tạo nhóm | Luôn đúng 2 Boolean keys | Theo số khóa đã gặp |
-| Nhóm rỗng | Không có | Có giá trị downstream cho cả hai keys | Thường chỉ tạo nhóm cho keys xuất hiện |
-| Downstream riêng | Terminal của stream còn lại | Một downstream collector áp trên từng nhánh | Downstream collector áp trên từng khóa |
-| Phù hợp | Chỉ cần dữ liệu hợp lệ | Cần cả accepted/rejected hoặc hai summaries | Nhiều tenant, region, status, window |
-| Bẫy | Có thể mất lineage của phần bị loại | False không giải thích *vì sao* bị loại | Khóa `null` cần chính sách rõ; group cardinality có thể lớn |
+| Purpose | Keep only matching elements | Keep **both true/false branches** | Group by arbitrary key |
+| Typical output | `Stream<T>`, after terminal `List<T>` | `Map<Boolean, List<T>>` or downstream result | `Map<K, List<T>>` or downstream result |
+| Non-matching branch | Dropped from stream | Present under `false` | Depends on classifier/key |
+| Number of groups | Not a grouping API | Always exactly 2 Boolean keys | Equal to distinct keys seen |
+| Empty groups | None | Downstream identity value for both keys | Typically created only for observed keys |
+| Separate downstream | Terminal of remaining stream | One downstream collector applied per branch | Downstream collector applied per key |
+| Best suited for | Need only valid data | Need both accepted/rejected or two summaries | Multiple tenants, regions, statuses, windows |
+| Pitfall | Can lose lineage of dropped rows | `false` does not explain *why* excluded | `null` keys need explicit policy; group cardinality can be huge |
 
-### 4.1. Chỉ cần nhánh đạt thì `filter` là tự nhiên
+### 4.1. When Only the Passing Branch Is Needed, `filter` Is Natural
 
 ~~~java
 List<Order> confirmed = orders.stream()
@@ -216,9 +216,9 @@ List<Order> confirmed = orders.stream()
         .toList();
 ~~~
 
-Nếu nhánh không đạt hoàn toàn không cần xuất hiện trong output và đã có ledger/reason code riêng để kiểm toán, `filter` thường rõ ràng. Không cần xây `Map<Boolean,List<Order>>` chỉ để lấy một nhánh.
+If the non-matching branch does not need to appear in output and separate ledgers/reason codes handle auditing, `filter` is cleaner. Do not build a `Map<Boolean,List<Order>>` just to discard one branch.
 
-### 4.2. Cần cả hai nhánh thì `partitioningBy` diễn đạt đúng hơn
+### 4.2. When Both Branches Are Needed, `partitioningBy` Expresses Intent Clearly
 
 ~~~java
 Map<Boolean, List<Order>> split =
@@ -230,11 +230,11 @@ List<Order> confirmed = split.get(true);
 List<Order> notConfirmed = split.get(false);
 ~~~
 
-Một lần collect giữ cả danh sách. Nếu dữ liệu lớn và downstream chỉ cần **count/sum**, hãy dùng downstream reduction để tránh giữ toàn bộ records trong RAM.
+One collect pass retains both lists. If data is large and downstream needs only **count/sum**, use a downstream reduction to avoid keeping all records in RAM.
 
-### 4.3. Nhiều trạng thái thì `groupingBy` có ý nghĩa hơn
+### 4.3. Multiple Statuses Are Better Handled by `groupingBy`
 
-Nếu `Status` có `CONFIRMED`, `CANCELED`, `PENDING`, và cần **phân biệt từng nguyên nhân**, dùng:
+If `Status` has `CONFIRMED`, `CANCELED`, `PENDING` and you must **distinguish each cause**, use:
 
 ~~~java
 Map<Status, Long> byStatus = orders.stream()
@@ -243,9 +243,9 @@ Map<Status, Long> byStatus = orders.stream()
                 Collectors.counting()));
 ~~~
 
-`partitioningBy(o -> o.status() == CONFIRMED)` chỉ cho biết **đủ điều kiện / không đủ điều kiện**. Nó không phân biệt bao nhiêu đơn `CANCELED` với `PENDING`. Nếu cần cả tổng quan boolean lẫn lý do chi tiết, dùng thêm một phép phân loại theo status hoặc lưu ledger theo reason codes.
+`partitioningBy(o -> o.status() == CONFIRMED)` tells you only **eligible / ineligible**. It does not tell how many orders are `CANCELED` versus `PENDING`. If you need both a boolean overview and detailed reasons, add a status classification or maintain a reason-code ledger.
 
-### 4.4. Có thể lồng `groupingBy` bên trong `partitioningBy`
+### 4.4. `groupingBy` Can Be Nested Inside `partitioningBy`
 
 ~~~java
 Map<Boolean, Map<String, Long>> byBranchAndRegion =
@@ -257,19 +257,19 @@ Map<Boolean, Map<String, Long>> byBranchAndRegion =
                         Collectors.counting())));
 ~~~
 
-Kết quả có hai nhánh Boolean, mỗi nhánh chứa map đếm theo vùng. Cách lồng này có ích khi cần so **đạt/không đạt theo tenant/vùng**, nhưng complexity và bộ nhớ tăng theo số lượng nhóm thực tế. Phải chốt business grain trước khi nhóm; một join 1:N có thể khiến một đơn bị tính thành nhiều contributions dù hai nhánh vẫn cân về **số dòng sau join**.
+The result has two Boolean branches, each containing a per-region count map. Nesting helps compare **eligible/ineligible across tenants or regions**, though complexity and memory grow with actual group counts. Lock down business grain before grouping; a 1:N join can turn one order into multiple contributions even while both branches still balance on **post-join row count**.
 
-## 5. Thiết kế predicate đúng nghĩa vụ nghiệp vụ
+## 5. Designing Business-Accurate Predicates
 
-### 5.1. Predicate nên nói rõ điều kiện nào đang được đo
+### 5.1. A Predicate Should State Clearly What It Measures
 
-So sánh:
+Compare:
 
 ~~~java
 o -> o.status() == Status.CONFIRMED
 ~~~
 
-với:
+against:
 
 ~~~java
 o -> o.status() == Status.CONFIRMED
@@ -277,15 +277,15 @@ o -> o.status() == Status.CONFIRMED
         && o.region() != null
 ~~~
 
-Dạng thứ hai trộn **validity của schema**, **quy tắc nghiệp vụ** và có thể **quality policy** vào cùng một cờ. Nếu false tăng, không biết vì status hay vì lỗi dữ liệu. Thường nên:
+The second form mixes **schema validity**, **business rules**, and possibly **quality policies** into a single flag. If `false` rises, you cannot tell whether it is due to status or bad data. Usually it is better to:
 
-1. **Validate và normalize** input (null, số âm nếu không hợp lệ, currency, timestamp, schema version).
-2. **Chọn current entity/khử trùng** theo grain nếu nguồn có revision/duplicate.
-3. Dùng predicate cho quyết định **duy nhất của bước này** (ví dụ status CONFIRMED).
-4. Đối soát true/false với số record đã vào collector.
-5. Giữ reason codes cho các nhánh không hợp lệ/không được chọn theo policy.
+1. **Validate and normalize** inputs (nulls, invalid negative amounts, currencies, timestamps, schema versions).
+2. **Select current entity / deduplicate** by grain when the source has revisions/duplicates.
+3. Use the predicate for **this stage's single decision** (e.g., status `CONFIRMED`).
+4. Reconcile `true`/`false` counts against records entering the collector.
+5. Retain reason codes for invalid/unselected branches per policy.
 
-### 5.2. Short-circuit có ích nhưng không thay validation
+### 5.2. Short-Circuiting Helps but Does Not Replace Validation
 
 ~~~java
 Predicate<Order> eligible =
@@ -293,36 +293,36 @@ Predicate<Order> eligible =
                 && o.amountCents() >= 0;
 ~~~
 
-`&&` được short-circuit: điều kiện thứ hai không chạy khi điều kiện đầu false. Nhưng nếu `o == null`, `o.status()` sẽ ném `NullPointerException`. Một predicate:
+`&&` short-circuits: the second check does not run when the first is false. Still, if `o == null`, `o.status()` throws `NullPointerException`. Writing:
 
 ~~~java
 o -> o != null && o.status() == Status.CONFIRMED
 ~~~
 
-có thể tránh exception, nhưng nó xếp phần tử null vào nhánh false. **Điều đó chỉ đúng nếu hợp đồng phân loại cho phép null là “không đạt điều kiện”**. Với quality gate yêu cầu quarantine dữ liệu hỏng, cần phân loại trước thay vì che lỗi vào false.
+avoids the exception, yet routes null elements into `false`. **That is right only if the classification contract treats null as "ineligible."** For quality gates requiring quarantine of corrupt records, classify beforehand instead of hiding errors in `false`.
 
-### 5.3. Predicate không được làm mutate state nguồn
+### 5.3. Predicates Must Not Mutate Source State
 
-Không dùng:
+Avoid:
 
 ~~~java
-// Sai: mỗi lần test thay đổi đối tượng hoặc counter chung.
+// Wrong: each test mutates an external object or shared counter.
 o -> {
     auditRows.add(o);   // shared mutable side effect
     return o.isConfirmed();
 }
 ~~~
 
-Trong parallel stream, side effect có thể chạy đồng thời, gây data race hoặc thứ tự khác. Một predicate phụ thuộc `AtomicInteger.incrementAndGet()` để “chọn mỗi đơn thứ ba” cũng sẽ phân nhánh theo scheduling chứ không theo source cut.
+On a parallel stream, side effects run concurrently, causing data races or non-deterministic order. A predicate using `AtomicInteger.incrementAndGet()` to "pick every third order" will branch based on thread scheduling rather than the source cut.
 
-Predicate tốt thường là **deterministic, non-interfering, không phụ thuộc mutable shared state**; giá trị liên quan (ví dụ `ruleVersion`, cutoff time, threshold) nên được chốt trong contract trước khi collect.
+A good predicate is **deterministic, non-interfering, and free of shared mutable state**; relevant parameters (`ruleVersion`, cutoff time, threshold) should be pinned in the contract before collecting.
 
-### 5.4. Predicate dựa vào thời gian phải chốt mốc tham chiếu
+### 5.4. Time-Based Predicates Must Pin the Reference Timestamp
 
-Đừng viết một predicate “còn trong 24 giờ qua” bằng cách gọi `Instant.now()` cho từng record nếu muốn retry/repartition cho cùng kết quả:
+Do not write a "within the last 24 hours" predicate by calling `Instant.now()` per record if retries or repartitioning must yield identical results:
 
 ~~~java
-// Chốt mốc một lần khi bắt đầu logical run.
+// Pin the cutoff once when the logical run begins.
 Instant runCut = Instant.parse("2026-11-30T00:00:00Z");
 Predicate<Event> recent =
         e -> !e.eventTime().isBefore(
@@ -330,13 +330,13 @@ Predicate<Event> recent =
                 && e.eventTime().isBefore(runCut);
 ~~~
 
-Cần import `java.time.*` và xác định time semantics tương ứng. **Event time** khác thời điểm đọc hoặc ingestion time; với lịch ngày ở `Asia/Ho_Chi_Minh`, dùng `LocalDate.atStartOfDay(ZoneId)` khi tính khoảng `[start,end)`, không mặc nhiên dùng 24 giờ UTC cho mọi ngày nghiệp vụ.
+Import `java.time.*` and define time semantics appropriately. **Event time** differs from read time or ingestion time; for calendar days in `Asia/Ho_Chi_Minh`, use `LocalDate.atStartOfDay(ZoneId)` to compute `[start,end)` instead of assuming 24 UTC hours for every business day.
 
-## 6. Ví dụ dữ liệu: đơn hàng được chia theo CONFIRMED
+## 6. Sample Dataset: Orders Partitioned by CONFIRMED
 
-Giả sử một batch chứa **12 đơn hiện hành đã validate, không duplicate**, chia ở ba source partitions `P0,P1,P2`. Mỗi dòng đại diện **một trạng thái đơn** tại một source cut đã chốt. `amountCents` thuộc cùng currency, số tiền không âm.
+Assume a batch contains **12 validated, deduplicated current-state orders** across three source partitions `P0,P1,P2`. Each row represents **one order state** at a locked source cut. `amountCents` shares a single currency and is non-negative.
 
-| Partition | Order | Tenant | Region | Amount cents | Status | Nhánh |
+| Partition | Order | Tenant | Region | Amount cents | Status | Branch |
 | --- | --- | --- | --- | ---: | --- | --- |
 | P0 | O01 | A | HCM | 1000 | CONFIRMED | true |
 | P0 | O02 | A | HN | 2000 | CONFIRMED | true |
@@ -351,56 +351,56 @@ Giả sử một batch chứa **12 đơn hiện hành đã validate, không dupl
 | P2 | O11 | B | HCM | 700 | PENDING | false |
 | P2 | O12 | B | HN | 2500 | CONFIRMED | true |
 
-Nhánh `true` có **9 đơn**, tổng **15.500 cents**. Nhánh `false` có **3 đơn**, tổng **2.200 cents**. Toàn bộ 12 dòng có tổng amount:
+The `true` branch has **9 orders**, totaling **15,500 cents**. The `false` branch has **3 orders**, totaling **2,200 cents**. Across all 12 rows, total amount is:
 
 \[
 15500+2200=17700.
 \]
 
-Lưu ý: `false.sum=2200` là **tổng amount trên những đơn không thuộc báo cáo CONFIRMED**, không được cộng nó vào doanh thu đã xác nhận nếu contract chỉ lấy nhánh true. Giữ tổng false chỉ nhằm kiểm chứng/quan sát và minh họa downstream reduction; với record `CANCELED`, số tiền cũ có thể không có ý nghĩa doanh thu hiện hành.
+Note: `false.sum=2200` is **the sum of amounts on orders excluded from the CONFIRMED report**; it must not be added to confirmed revenue if the contract counts only the `true` branch. Retaining `false`'s sum is strictly for reconciliation/observability and illustrating downstream reduction; for `CANCELED` records, the old amount has no current revenue meaning.
 
-### 6.1. Kết quả theo partition
+### 6.1. Results Per Partition
 
 | Partition | True count | True sum | False count | False sum |
 | --- | ---: | ---: | ---: | ---: |
 | P0 | 3 | 3000 | 1 | 500 |
 | P1 | 3 | 8500 | 1 | 1000 |
 | P2 | 3 | 4000 | 1 | 700 |
-| **Toàn bộ** | **9** | **15500** | **3** | **2200** |
+| **Total** | **9** | **15500** | **3** | **2200** |
 
-Kiểm chứng:
+Verification:
 
 \[
 9+3=12
 \]
 
-và
+and
 
 \[
 3000+8500+4000=15500,\quad 500+1000+700=2200.
 \]
 
-### 6.2. Nhánh true sau khi nhóm theo tenant/region
+### 6.2. The `true` Branch Grouped by Tenant/Region
 
-| GroupKey | Các đơn true | Sum cents | Count |
+| GroupKey | True Orders | Sum cents | Count |
 | --- | --- | ---: | ---: |
 | (A,HCM) | O01, O04, O10 | 1500 | 3 |
 | (A,HN) | O02, O09 | 3000 | 2 |
 | (B,HCM) | O08 | 1500 | 1 |
 | (B,HN) | O05, O07, O12 | 9500 | 3 |
-| **Tổng** | 9 đơn true | **15500** | **9** |
+| **Total** | 9 true orders | **15500** | **9** |
 
-Tính trung bình cho nhánh true phải dựa trên `sum/count`:
+Computing the average for the `true` branch must use `sum/count`:
 
 \[
-average_{\mathrm{true}}=15500/9\approx1722.22\ \text{cents/đơn}.
+average_{\mathrm{true}}=15500/9\approx1722.22\ \text{cents/order}.
 \]
 
-Không lấy trung bình không trọng số của bốn average nhóm. Đơn O04 có `amount=0` vẫn phải tăng `count`; nếu lọc những amount bằng 0 thay vì status, sum có thể đúng nhưng count bị thấp.
+Never take the unweighted mean of the four group averages. Order `O04` with `amount=0` must still increment `count`; filtering out zero-amount orders instead of by status might leave `sum` unchanged while undercounting `count`.
 
-## 7. Downstream collectors: không phải lúc nào cũng giữ hai danh sách
+## 7. Downstream Collectors: You Do Not Always Need Two Lists
 
-### 7.1. `counting`: đếm cả true và false
+### 7.1. `counting`: Counting Both True and False
 
 ~~~java
 Map<Boolean, Long> counts = orders.stream()
@@ -412,9 +412,9 @@ long accepted = counts.get(true);
 long notAccepted = counts.get(false);
 ~~~
 
-Bất biến cơ bản: `accepted + notAccepted == orders.size()` **khi `orders` là tập snapshot đã vào collector**. Với streaming source vô hạn, đây chỉ là kiểm tra một **micro-batch/source-cut hữu hạn**, không phải tổng vĩnh viễn.
+Basic invariant: `accepted + notAccepted == orders.size()` **when `orders` is the snapshot entering the collector**. For an unbounded streaming source, this applies only to a **finite micro-batch/source cut**, not an eternal total.
 
-### 7.2. `mapping`: chỉ giữ những ID hoặc trường cần thiết
+### 7.2. `mapping`: Keeping Only Necessary IDs or Fields
 
 ~~~java
 Map<Boolean, List<String>> ids = orders.stream()
@@ -425,9 +425,9 @@ Map<Boolean, List<String>> ids = orders.stream()
                         Collectors.toList())));
 ~~~
 
-Kết quả có các `List<String>` ID, không giữ toàn bộ `Order` trong output. Tuy nhiên `Collectors.toList()` không có cam kết API về kiểu list/mutability cụ thể. Nếu downstream cần snapshot chỉ đọc, có thể dùng `collectingAndThen(Collectors.toList(), List::copyOf)` khi tất cả ID không null.
+The result holds `List<String>` IDs rather than full `Order` objects. However, `Collectors.toList()` carries no API guarantee on concrete list type/mutability. If downstream needs a read-only snapshot, use `collectingAndThen(Collectors.toList(), List::copyOf)` when all IDs are non-null.
 
-### 7.3. `summingLong`: tổng mỗi nhánh
+### 7.3. `summingLong`: Per-Branch Sum
 
 ~~~java
 Map<Boolean, Long> amountByBranch =
@@ -438,11 +438,11 @@ Map<Boolean, Long> amountByBranch =
                             Order::amountCents)));
 ~~~
 
-`summingLong` phù hợp về cú pháp nhưng **không tự kiểm tra overflow**. Với số tiền tài chính và nhiều worker, có thể dùng một downstream accumulator `(sum,count)` với `Math.addExact` hoặc kiểu `BigInteger`/`BigDecimal` phù hợp hợp đồng.
+`summingLong` is concise syntactically, yet **does not check for overflow**. For financial amounts across many workers, use a downstream accumulator `(sum,count)` with `Math.addExact` or `BigInteger`/`BigDecimal` matching the contract.
 
-### 7.4. `reducing`: giữ state tổng hợp bất biến
+### 7.4. `reducing`: Maintaining an Immutable Aggregate State
 
-Định nghĩa:
+Define:
 
 ~~~java
 record Totals(long sumCents, long count) {
@@ -454,7 +454,7 @@ record Totals(long sumCents, long count) {
 }
 ~~~
 
-Rồi:
+Then:
 
 ~~~java
 Map<Boolean, Totals> totals =
@@ -467,9 +467,9 @@ Map<Boolean, Totals> totals =
                         Totals::plus)));
 ~~~
 
-Điều kiện: `Totals(0,0)` là identity, `plus` kết hợp trên miền số học **không tràn**, và map mỗi record sang đúng một `Totals(amount,1)`. `Math.addExact` giúp **phát hiện** overflow chứ không tự cho phép mọi thứ tự cộng với các giá trị lớn có hủy nhau; nếu cần loại bỏ phụ thuộc miền `long`, dùng kiểu số lớn hơn.
+Conditions: `Totals(0,0)` is the identity, `plus` is associative over the **non-overflowing** arithmetic domain, and each record maps to exactly one `Totals(amount,1)`. `Math.addExact` **detects** overflow rather than guaranteeing every summation order works with huge canceling values; to eliminate `long` domain dependency, use a wider numeric type.
 
-### 7.5. `groupingBy` lồng trong `partitioningBy`
+### 7.5. `groupingBy` Nested Inside `partitioningBy`
 
 ~~~java
 Map<Boolean, Map<GroupKey, Long>> groupedCounts =
@@ -482,9 +482,9 @@ Map<Boolean, Map<GroupKey, Long>> groupedCounts =
                         Collectors.counting())));
 ~~~
 
-Khi chỉ có một kết quả cần đọc cho nhánh true, `groupedCounts.get(true)` trả map các nhóm đã xuất hiện ở true. Nếu không có phần tử true nào, nhánh true vẫn tồn tại nhưng **map nhóm bên trong có thể rỗng**, không tự chứa mọi `GroupKey` khả dĩ.
+When reading only the `true` branch, `groupedCounts.get(true)` returns a map of groups observed in `true`. If no `true` elements exist, the `true` key still exists, though its **inner group map will be empty** rather than pre-populated with every possible `GroupKey`.
 
-### 7.6. `collectingAndThen`: đóng kết quả tại ranh giới handoff
+### 7.6. `collectingAndThen`: Freezing Results at Handoff Boundaries
 
 ~~~java
 Map<Boolean, List<Order>> snapshots =
@@ -496,9 +496,9 @@ Map<Boolean, List<Order>> snapshots =
                         List::copyOf)));
 ~~~
 
-Mỗi nhánh được kết thúc bằng `List.copyOf`, tạo list unmodifiable. Nhưng **đó vẫn là shallow copy phần tử**; nếu `Order` có trường mutable, dữ liệu nghiệp vụ vẫn có thể thay đổi nội tại. Trong ví dụ về immutable record, cách này phù hợp để bàn giao list giữa các stages trong một JVM.
+Each branch is finished with `List.copyOf`, yielding an unmodifiable list. However, **this is still a shallow copy of elements**; if `Order` has mutable fields, business data can still change internally. With immutable records as in this example, it safely hands off lists between stages in one JVM.
 
-### 7.7. `maxBy`: xử lý nhánh rỗng bằng Optional
+### 7.7. `maxBy`: Handling Empty Branches via Optional
 
 ~~~java
 Map<Boolean, Optional<Order>> largest =
@@ -510,31 +510,30 @@ Map<Boolean, Optional<Order>> largest =
                                 Order::amountCents))));
 ~~~
 
-Nhánh không có đơn nào trả `Optional.empty()`; nó vẫn là **giá trị** của Boolean key đó. Nếu có nhiều đơn bằng số tiền lớn nhất và cần chọn một đơn có thẩm quyền, thêm comparator/tie-breaker như `orderId` hoặc `sourceSequence` theo quy tắc nghiệp vụ. Không dựa vào thứ tự hoàn thành task trong parallel reduction.
+A branch with zero orders yields `Optional.empty()`; it remains the **value** of that Boolean key. If multiple orders tie for the highest amount and an authoritative winner must be chosen, add a comparator tie-breaker such as `orderId` or `sourceSequence` per business rules. Never rely on task completion order in parallel reductions.
 
+## 8. Downstream Contract: Conditions Required Under Parallelism
 
-## 8. Hợp đồng downstream: những điều kiện phải giữ khi chạy song song
+A collector is more than a function turning a List into a Map. When calling `stream.parallel()`, Java may **split input into chunks**, give each an intermediate state, and merge them with the combiner.
 
-Một collector không chỉ là hàm biến List thành Map. Khi `stream.parallel()`, Java có thể **chia input thành các phần**, mỗi phần có một state trung gian, rồi dùng combiner gộp chúng.
+With `Collectors.partitioningBy(predicate, downstream)`, each branch maintains a downstream accumulation state. For correctness, the downstream must obey the Collector contract and have a proper merge operation.
 
-Với `Collectors.partitioningBy(predicate, downstream)`, mỗi nhánh có một downstream accumulation state. Để kết quả đúng, downstream cần tuân thủ hợp đồng Collector và phép merge phù hợp.
+### 8.1. Supplier, Accumulator, Combiner, Finisher
 
-### 8.1. Supplier, accumulator, combiner, finisher
+A `Collector<T,A,R>` has four core roles:
 
-Một `Collector<T,A,R>` có bốn vai trò chính:
-
-| Thành phần | Chức năng |
+| Component | Purpose |
 | --- | --- |
-| **supplier** | Tạo một accumulation container mới |
-| **accumulator** | Thêm một phần tử T vào container A |
-| **combiner** | Gộp hai containers A khi parallel |
-| **finisher** | Chuyển A thành result R nếu cần |
+| **supplier** | Create a fresh accumulation container |
+| **accumulator** | Fold one element `T` into container `A` |
+| **combiner** | Merge two `A` containers during parallel execution |
+| **finisher** | Transform `A` into result `R` if needed |
 
-Các thành phần cần có **identity và tính kết hợp tương thích**, không phá nguồn đang duyệt. Không được tùy tiện dùng một global mutable map hoặc array bên ngoài rồi để mọi tasks cùng sửa.
+Components must preserve **compatible identity and associativity** without corrupting the source being traversed. Never use an external global mutable map or array and let all tasks mutate it simultaneously.
 
-### 8.2. Dùng collector mutable đúng cách
+### 8.2. Using a Mutable Collector Properly
 
-`Collectors.reducing` với immutable `Totals` dễ hiểu, nhưng có thể tạo một object `Totals` cho nhiều lần cộng. Với một tập lớn, có thể dùng **custom downstream collector** có accumulation state mutable **riêng cho từng container**, ví dụ:
+`Collectors.reducing` with immutable `Totals` is easy to follow, yet allocates a `Totals` object on many additions. For large datasets, you can write a **custom downstream collector** with per-container mutable accumulation state, for example:
 
 ~~~java
 static final class TotalsBuffer {
@@ -557,7 +556,7 @@ static final class TotalsBuffer {
     }
 }
 
-// Trích đoạn nằm trong một class có định nghĩa Order và Totals.
+// Snippet placed inside a class defining Order and Totals.
 Collector<Order, TotalsBuffer, Totals> collector =
         Collector.of(
                 TotalsBuffer::new,
@@ -570,20 +569,20 @@ Map<Boolean, Totals> result = orders.parallelStream()
                 Order::isConfirmed, collector));
 ~~~
 
-Điều quan trọng:
+Key rules:
 
-- Mỗi `TotalsBuffer` thuộc về việc tích lũy của collector, **không phải một biến static dùng chung**.
-- `merge` gộp hai states theo đúng `sum/count` và trả container kết quả.
-- Không thêm đặc tính `CONCURRENT` chỉ vì muốn “nhanh hơn”: nếu một container bị nhiều thread đồng thời mutate, các trường `long` trên không có synchronization.
-- Không đưa buffer đang mutable cho consumer như kết quả hoàn chỉnh; `finisher` tạo immutable `Totals`.
-- `Math.addExact` phát hiện overflow; giả thiết số tiền cùng currency và miền phép cộng hợp lệ vẫn phải được bảo vệ.
-- Source object `Order` không bị sửa trong accumulator/predicate.
+- Each `TotalsBuffer` belongs to collector accumulation, **never a shared `static` variable**.
+- `merge` combines two states accurately on `sum/count` and returns the combined container.
+- Never add the `CONCURRENT` characteristic just to "go faster": if multiple threads mutate one container simultaneously, these `long` fields lack synchronization.
+- Do not hand the mutable buffer to consumers as the final result; `finisher` creates an immutable `Totals`.
+- `Math.addExact` detects overflow; the assumption that amounts share a currency and stay within valid addition range must still be upheld.
+- Source `Order` objects are never mutated inside the accumulator or predicate.
 
-Với số group ít (đặc biệt chỉ có hai Boolean keys), mutable downstream accumulator có thể tiết kiệm allocation. Nhưng cũng cần đo contention, overhead của parallel tasks và số phần tử; không mặc định nhanh hơn `reducing`.
+With few groups (especially just two Boolean keys), a mutable downstream accumulator can reduce allocations. Still, measure contention, parallel task overhead, and element counts; do not assume it automatically outperforms `reducing`.
 
-### 8.3. Một `partitioningBy` không thay thế phân loại có nhiều trạng thái
+### 8.3. One `partitioningBy` Does Not Replace Multi-State Classification
 
-Hai Boolean keys không thể biểu diễn đồng thời `INVALID`, `DUPLICATE`, `FILTERED` và `ELIGIBLE` như bốn nhánh tách biệt mà không mất thông tin. Có thể dùng `partitioningBy` **sau** những bước khác:
+Two Boolean keys cannot simultaneously represent `INVALID`, `DUPLICATE`, `FILTERED`, and `ELIGIBLE` as four distinct branches without losing information. You can place `partitioningBy` **after** earlier stages:
 
 ~~~text
 Raw rows
@@ -594,32 +593,32 @@ Raw rows
          false -> summarize not-confirmed
 ~~~
 
-Nếu cần kiểm toán đầy đủ, ledger có thể là:
+For a complete audit, the ledger can look like:
 
 \[
 scanned=invalid+duplicate+notConfirmed+confirmed,
 \]
 
-theo thứ tự phân loại đã chọn và với các nhóm **không giao nhau**. Khi đó `partitioningBy` chỉ bảo toàn `confirmed+notConfirmed` **trên input đã validate và dedup**, không trực tiếp trên mọi raw record.
+following the chosen classification order with **disjoint** categories. Then `partitioningBy` conserves `confirmed+notConfirmed` **over validated, deduplicated inputs**, not directly over raw records.
 
-## 9. Ví dụ Java 17 tự chứa: chia hai nhánh, đối soát và gộp partition
+## 9. Self-Contained Java 17 Example: Splitting, Reconciling, and Merging Partitions
 
-Ví dụ này mô phỏng batch `orders-cut-2026-11-29` gồm ba partition nguồn. Nó kiểm tra:
+This example simulates batch `orders-cut-2026-11-29` across three source partitions. It checks:
 
-1. **Manifest coverage:** có đúng `P0,P1,P2` và đúng số dòng từng partition được kỳ vọng theo fixture.
-2. **Entity uniqueness:** một `(tenantId,orderId)` chỉ xuất hiện một lần trong snapshot current-state.
-3. **Default collector:** chia List<Order> thành hai nhóm true/false.
-4. **Downstream counting:** có 9 true và 3 false, tổng là 12.
-5. **Downstream reducing:** true `(15500,9)`, false `(2200,3)`.
-6. **Nested grouping:** nhánh true chia theo tenant/region có bốn nhóm đúng bảng tham chiếu.
-7. **Parallel equivalence:** result từ `parallelStream()` tương đương result tuần tự.
-8. **Partition merge:** tính hai Totals trên mỗi source partition rồi merge thành result toàn bộ.
-9. **Empty branch:** hai khóa Boolean luôn tồn tại ngay cả khi collector nhận input rỗng.
-10. **Retry/duplicate partition:** một source partition lặp ID bị chặn trước khi gộp.
+1. **Manifest coverage:** exact `P0,P1,P2` partitions and expected row counts per fixture.
+2. **Entity uniqueness:** each `(tenantId,orderId)` appears only once in the current-state snapshot.
+3. **Default collector:** splitting `List<Order>` into `true`/`false` groups.
+4. **Downstream counting:** 9 `true` and 3 `false`, totaling 12.
+5. **Downstream reducing:** `true` `(15500,9)`, `false` `(2200,3)`.
+6. **Nested grouping:** `true` branch grouped by tenant/region produces four groups matching the reference table.
+7. **Parallel equivalence:** `parallelStream()` matches sequential results.
+8. **Partition merge:** computing two `Totals` per source partition and merging them into global totals.
+9. **Empty branch:** both Boolean keys still exist when the collector receives empty input.
+10. **Retry/duplicate partition:** a repeated source partition ID is rejected before merging.
 
-**Phạm vi minh họa:** mọi record đã được normalize và được xác định là một current-state order duy nhất. Chưa có database, actual source manifest, durable checkpoint hoặc sink transaction. Những kiểm tra hardcoded trong `main` là **bộ dữ liệu tham chiếu để học**, không thay thế một nguồn control totals có thẩm quyền trong production.
+**Scope of illustration:** all records are already normalized and represent unique current-state orders. There is no database, real source manifest, durable checkpoint, or sink transaction. Hardcoded checks in `main` are a **learning reference dataset**, not a replacement for authoritative production control totals.
 
-### 9.1. Lưu thành `PartitioningByExample.java`
+### 9.1. Save as `PartitioningByExample.java`
 
 ~~~java
 import java.util.*;
@@ -797,7 +796,6 @@ public final class PartitioningByExample {
     // Merge partials from disjoint, authoritative partitions.
     public static Map<Boolean, Totals> mergePartitions(
             List<Partition> partitions) {
-
         validateSnapshot(partitions);
 
         Map<Boolean, Totals> all = new HashMap<>();
@@ -1015,7 +1013,7 @@ public final class PartitioningByExample {
 }
 ~~~
 
-### 9.2. Kết quả kỳ vọng của `main`
+### 9.2. Expected Output of `main`
 
 ~~~text
 RAW_ROWS=12
@@ -1036,34 +1034,34 @@ GroupKey[tenantId=B, region=HN]=Totals[sumCents=9500, count=3]
 CHECKS=PASS
 ~~~
 
-`Map<Boolean,...>` không cam kết thứ tự duyệt hai Boolean keys, nên chương trình **in từng metric theo key** rồi chủ động sort GroupKey khi xuất danh sách nhóm. Vì `List<Order>` đầu vào là ordered, ví dụ `ids.get(true)` cũng giữ encounter order cho collector có hành vi ordered thích hợp; không lấy thứ tự này làm business revision order nếu nguồn thực tế đã unordered.
+`Map<Boolean,...>` does not guarantee iteration order for its two Boolean keys, so the program **prints each metric by explicit key** and explicitly sorts `GroupKey` when printing the group list. Because the input `List<Order>` is ordered, `ids.get(true)` also preserves encounter order for ordered-capable collectors; never treat that order as business revision order when the real source is unordered.
 
-### 9.3. Ý nghĩa của từng bước kiểm tra
+### 9.3. Purpose of Each Verification Step
 
-- `split` chứng minh `partitioningBy` giữ cả hai nhánh.
-- `counts` chứng minh `9+3=12`; chỉ là bất biến **input đã vào collector**.
-- `summarize` dùng downstream `reducing` tạo trạng thái `Totals` gồm sum/count.
-- `byBranchAndGroup` minh họa **lồng collectors**; kiểm tra per-group phát hiện sai phân bổ mà tổng toàn cục có thể không phát hiện.
-- `parallel` so đầu ra theo giá trị với xử lý tuần tự; không dùng thứ tự iterating `Map`.
-- `fromPartitions` tổng hợp partials có cùng logic; `validateSnapshot` ngăn thiếu/trùng source partition và current-order key trong fixture.
-- `readOnlyBranches` tạo list không cho sửa trực tiếp, nhưng dữ liệu sâu vẫn phải đủ bất biến.
-- `empty` chứng minh collector trả **cả hai khóa** khi không có record.
-- `largest` minh họa xử lý `Optional` và tie-breaker.
-- Kiểm tra tổng amount 17.700 chứng minh sum của hai nhánh bằng sum của những dòng đã đọc; **không** phải một chứng cứ độc lập rằng nguồn nghiệp vụ đã đầy đủ.
+- `split` proves `partitioningBy` retains both branches.
+- `counts` proves `9+3=12`; this invariant covers **inputs entering the collector**.
+- `summarize` uses downstream `reducing` to build `Totals` holding sum/count.
+- `byBranchAndGroup` illustrates **nested collectors**; per-group checks detect misallocations that global totals miss.
+- `parallel` compares values against sequential execution without relying on `Map` iteration order.
+- `fromPartitions` merges per-partition partials with identical logic; `validateSnapshot` prevents missing/duplicate source partitions and repeated current-order keys in the fixture.
+- `readOnlyBranches` produces unmodifiable branch lists, though deeper data must also be immutable.
+- `empty` proves the collector returns **both keys** on zero records.
+- `largest` illustrates `Optional` handling and deterministic tie-breaking.
+- Checking the 17,700 total confirms the sum of both branches equals the sum of read rows; it is **not** independent proof that the business source is complete.
 
-### 9.4. Ranh giới mà ví dụ không giải quyết
+### 9.4. Boundaries Not Solved by This Example
 
-- Một danh sách Java bất biến và `Map.copyOf` **không phải snapshot dữ liệu nguồn bền vững**.
-- `MANIFEST` được hardcode theo fixture; production cần manifest/offset ranges/checksums có thẩm quyền từ hệ thống nguồn.
-- Không có event-time windows, watermark, grace period, state TTL hoặc late data correction trong code.
-- Không có actual database sink, atomic publication, transaction hay source checkpoint.
-- Snapshot mẫu không chứa duplicate/revision; production phải xử lý chúng theo entity grain **trước** khi tính tổng.
-- Code không chứng minh mọi workload có hiệu năng tốt hơn với `parallelStream`; nó chỉ kiểm chứng ngữ nghĩa với bộ dữ liệu đã cho.
-- Kết quả `CHECKS=PASS` trong code là kiểm thử của ví dụ, **không phải Content QA chuyên môn STEP 6**.
+- An unmodifiable Java list and `Map.copyOf` are **not a durable source snapshot**.
+- `MANIFEST` is hardcoded to the fixture; production needs authoritative manifests, offset ranges, and checksums from the source system.
+- There are no event-time windows, watermarks, grace periods, state TTL, or late-data corrections in the code.
+- There is no real database sink, atomic publication, transaction, or source checkpoint.
+- The sample snapshot contains no duplicates/revisions; production must resolve them at entity grain **before** summing.
+- The code does not benchmark whether `parallelStream` improves performance for every workload; it verifies semantics on the given dataset.
+- `CHECKS=PASS` in the code is the example's self-test, **not STEP 6 specialized Content QA**.
 
-## 10. Những bẫy khi thay downstream collector
+## 10. Pitfalls When Swapping Downstream Collectors
 
-### 10.1. Đừng nhầm `counting` với `summingLong`
+### 10.1. Do Not Confuse `counting` with `summingLong`
 
 ~~~java
 Map<Boolean, Long> countByFlag =
@@ -1073,9 +1071,9 @@ Map<Boolean, Long> countByFlag =
                     Collectors.counting()));
 ~~~
 
-`countByFlag.get(true)` là số **record** true, không phải tổng amount. Nếu muốn giá trị tiền, `summingLong` hoặc `Totals` cần được áp riêng. Trong ví dụ, `count=9` và `sum=15500` là hai chỉ số độc lập; đơn amount 0 minh họa rõ vì sao chúng khác nhau.
+`countByFlag.get(true)` is the count of `true` **records**, not the total amount. For monetary values, `summingLong` or `Totals` must be used explicitly. In the example, `count=9` and `sum=15500` are independent metrics; the zero-amount order highlights why they differ.
 
-### 10.2. `averagingLong` trả double, không trả `(sum,count)`
+### 10.2. `averagingLong` Returns double, Not `(sum,count)`
 
 ~~~java
 Map<Boolean, Double> averages =
@@ -1086,19 +1084,19 @@ Map<Boolean, Double> averages =
                         Order::amountCents)));
 ~~~
 
-`averagingLong` thuận tiện để xem average của một nhánh hữu hạn, nhưng không nên dùng **average mỗi partition rồi cộng/average chúng** để suy global average. Khi cần merge/retry/window updates, giữ `Totals(sum,count)` và chia **sau khi gộp**.
+`averagingLong` is convenient for viewing a single finite batch's average, but you must never compute **per-partition averages and sum/average them** to derive a global average. When merging across partitions, retries, or window updates, keep `Totals(sum,count)` and divide **after merging**.
 
-Ví dụ:
+Example:
 
 \[
 Average_{\mathrm{true}}=\frac{15500}{9}\approx 1722.22.
 \]
 
-Nếu số lượng record của hai source partitions khác nhau, average của averages sẽ lệch về phía partition nhỏ. Một downstream chỉ trả `double` cũng đã bỏ mất denominator cần thiết để đối soát.
+When two source partitions have different record counts, an average of averages skews toward the smaller partition. A downstream returning only `double` also discards the denominator needed for reconciliation.
 
-### 10.3. Downstream không làm cho nhánh false trở thành lý do từ chối
+### 10.3. Downstream Collectors Do Not Turn the `false` Branch into Rejection Reasons
 
-`false` có thể gồm CANCELED, PENDING, hoặc những trạng thái hợp lệ khác. Nếu muốn báo cáo đầy đủ:
+`false` may include `CANCELED`, `PENDING`, or other valid statuses. For a detailed breakdown:
 
 ~~~java
 Map<Boolean, Map<Status, Long>> reasons =
@@ -1110,11 +1108,11 @@ Map<Boolean, Map<Status, Long>> reasons =
                     Collectors.counting())));
 ~~~
 
-Dù vậy, tên “reasons” chỉ có nghĩa **lý do không được xác nhận theo status**, không phải lỗi dữ liệu chung. Dữ liệu invalid/null đã phải đi nhánh quality validation riêng.
+Even then, "reasons" means **status-based reasons for not being confirmed**, not general data errors. Invalid/null records must already follow a dedicated quality-validation branch.
 
-### 10.4. Không lưu `Map<Boolean,List<Order>>` vô thời hạn nếu chỉ cần summary
+### 10.4. Do Not Retain `Map<Boolean,List<Order>>` Indefinitely If Only Summaries Are Needed
 
-Mỗi nhánh List có thể giữ tham chiếu tới mọi `Order`. Với hàng triệu record, điều này tốn bộ nhớ và tăng áp lực GC. Nếu mục đích chỉ là thống kê hai nhóm:
+Each branch List holds references to every `Order`. Across millions of records, this wastes memory and increases GC pressure. If only two-group stats are required:
 
 ~~~java
 Map<Boolean, Totals> compact =
@@ -1127,11 +1125,11 @@ Map<Boolean, Totals> compact =
                         Totals::plus)));
 ~~~
 
-Bộ nhớ cho kết quả chỉ có **hai Totals**, không tăng theo số record đầu vào; nhưng bản thân source `orders` và object trung gian vẫn có chi phí. Nếu downstream là nested grouping, bộ nhớ tăng theo số **GroupKey** có mặt, không chỉ theo hai Boolean keys.
+Result memory holds only **two `Totals`**, independent of input record count, though the source `orders` and intermediate objects still have cost. If the downstream is nested grouping, memory scales with observed **GroupKey**s, not merely the two Boolean keys.
 
-### 10.5. Downstream mutable state không có nghĩa an toàn nếu dùng global state
+### 10.5. Mutable Downstream State Is Unsafe If Replaced with Global State
 
-`collect` cho phép mutable accumulation **theo đúng hợp đồng Collector**. Nhưng code dưới đây không an toàn trong parallel stream:
+`collect` permits mutable accumulation **under the Collector contract**. By contrast, the code below is unsafe on a parallel stream:
 
 ~~~java
 Map<String, Long> global = new HashMap<>();
@@ -1142,25 +1140,24 @@ orders.parallelStream().forEach(o -> {
 });
 ~~~
 
-`HashMap` không thread-safe cho cập nhật đồng thời. Dùng `partitioningBy(...,counting())` để framework quản lý accumulation/combining theo đúng abstraction. Nếu chuyển sang `ConcurrentHashMap` cũng chưa giải quyết tính đúng của source cut, duplicate, delivery semantics hoặc atomic snapshot.
+`HashMap` is not thread-safe for concurrent updates. Use `partitioningBy(...,counting())` so the framework manages accumulation and combining cleanly. Even switching to `ConcurrentHashMap` does not solve source-cut correctness, duplicates, delivery semantics, or atomic snapshots.
 
+## 11. Batch Processing: Partitioning Cannot Replace Source Reconciliation
 
-## 11. Batch processing: phân nhánh không thể thay bước đối soát nguồn
+In finite batches, `partitioningBy` is great for getting passing/failing results in **a single pass over read data**. Still, distinguish:
 
-Ở batch hữu hạn, `partitioningBy` rất tiện để lấy danh sách đạt/không đạt trong **một lần xử lý tập đã đọc**. Nhưng cần phân biệt:
+1. **How many raw records were read?**
+2. **How many passed validation?**
+3. **How many were deduplicated or superseded by another revision?**
+4. **How many remaining elements entered the collector?**
+5. **How many were partitioned into `true`/`false`?**
+6. **How many output rows were published?**
 
-1. **Đã đọc bao nhiêu raw records?**
-2. **Bao nhiêu record qua validation?**
-3. **Bao nhiêu record bị dedup hoặc chọn revision khác?**
-4. **Bao nhiêu phần tử còn lại vào collector?**
-5. **Bao nhiêu phần tử phân vào true/false?**
-6. **Bao nhiêu output rows được công bố?**
+Specifically, output may consist of **two summaries** (two Boolean keys) even when 12 records entered the collector; never confuse output row count with source row count.
 
-Đặc biệt, output có thể là **hai summaries** (hai Boolean keys) dù 12 records đã vào collector; không được nhầm số dòng output với số dòng nguồn.
+### 11.1. Properly Scoped Ledger
 
-### 11.1. Ledger đúng phạm vi
-
-Giả sử raw source có 15 dòng vật lý:
+Suppose the raw source has 15 physical rows:
 
 ~~~text
 rawScanned        = 15
@@ -1171,30 +1168,30 @@ partitionTrue     = 9
 partitionFalse    = 3
 ~~~
 
-Hai đẳng thức cần kiểm chứng độc lập:
+Two identities to verify independently:
 
 \[
 15=1+2+12
 \]
 
-và
+and
 
 \[
 12=9+3.
 \]
 
-**Đây là ví dụ ledger mở rộng**, không phải `sample()` có 15 dòng. `sample()` trong Java ở mục 9 đã nhận trực tiếp **12 current-state orders hợp lệ**, không có invalid hay duplicate.
+**This is an extended ledger example**, not `sample()` having 15 rows. `sample()` in Section 9's Java program receives **12 valid current-state orders** directly, with zero invalids or duplicates.
 
-Những lỗi thường gặp:
+Common errors:
 
-- Đếm `invalid` cả ở nhánh false **và** một nhánh quarantine riêng, khiến tổng cộng hai lần.
-- Bỏ duplicate nhưng không ghi `duplicateCount`, khiến số input/accepted không giải thích được.
-- Dùng `falseCount` như tên gọi “tất cả dữ liệu lỗi” dù false chỉ biểu diễn `status!=CONFIRMED`.
-- Không có source manifest rồi lấy `true+false==rows.size()` làm bằng chứng đã đọc đủ file.
+- Counting `invalid` in both the `false` branch **and** a separate quarantine branch, counting them twice.
+- Dropping duplicates without tracking `duplicateCount`, making input/accepted numbers impossible to reconcile.
+- Labeling `falseCount` as "all bad data" even though `false` only represents `status!=CONFIRMED`.
+- Skipping source manifests and treating `true+false==rows.size()` as proof that all files were read.
 
-### 11.2. Batch có nhiều source partitions
+### 11.2. Batch with Multiple Source Partitions
 
-Nếu input gồm P0/P1/P2:
+Given inputs `P0/P1/P2`:
 
 ~~~text
 P0 -> partitioningBy(predicate, reducing(Totals))
@@ -1209,9 +1206,9 @@ P2 -> partitioningBy(predicate, reducing(Totals))
                 Global reconciliation
 ~~~
 
-Khi merge, **không** gọi lại predicate trên **partial Totals**; partial đã là summaries của những record được phân nhánh. Chỉ dùng phép gộp `Totals::plus` đúng kiểu.
+When merging, **never** re-run the predicate on **partial `Totals`**; partials are already summaries of partitioned records. Apply only the properly typed `Totals::plus` merge.
 
-Đoạn ý tưởng:
+Conceptual snippet:
 
 ~~~java
 Map<Boolean, Totals> result = new HashMap<>();
@@ -1226,42 +1223,42 @@ for (Partition part : committedPartitions) {
 }
 ~~~
 
-Các `committedPartitions` phải **không chồng lặp và bao phủ đủ source cut**. Chỉ phép gộp đúng toán học chưa bảo đảm các partial đến từ đúng manifest hoặc đúng rule version.
+`committedPartitions` must be **disjoint and cover the full source cut**. Mathematically sound merging alone does not prove partials came from the right manifest or rule version.
 
-### 11.3. Khi nào lưu cả List true/false?
+### 11.3. When Should You Retain Both `true` and `false` Lists?
 
-- Cần **route từng record** sang hai downstream sinks khác nhau.
-- Cần audit/troubleshoot những record false và còn đủ memory.
-- Cần tách lô nhỏ để xử lý riêng ngay sau khi collect.
+- When you need to **route individual records** to two separate downstream sinks.
+- When you need to audit/troubleshoot `false` records and memory allows.
+- When you need to split a small batch for separate immediate processing.
 
-Khi chỉ cần counters, amount summaries hoặc một vài nhóm, hãy sử dụng downstream collectors để tránh giữ mọi record. Với input rất lớn, materialize toàn bộ `Map<Boolean,List<Order>>` có thể là một quyết định không cần thiết và gây áp lực heap/backpressure.
+When only counters, amount summaries, or a few groups are needed, use downstream collectors to avoid retaining all records. On very large inputs, materializing the full `Map<Boolean,List<Order>>` is unnecessary and creates heap/backpressure strain.
 
-### 11.4. Publication phải có ranh giới riêng
+### 11.4. Publication Needs Its Own Boundary
 
-Giả sử `true` được gửi sang sink chính, `false` sang audit store. Nếu ghi `true` thành công rồi `false` thất bại, job không thể tự tuyên bố cả hai output đã commit thành công. Cần chính sách:
+Suppose `true` goes to the main sink and `false` to an audit store. If writing `true` succeeds and `false` fails, the job cannot claim both outputs committed cleanly. Define policies for:
 
-- Có bắt buộc lưu false/audit bền vững trước khi commit source offset không?
-- Có cần transaction nhiều sinks hoặc cơ chế outbox/checkpoint không?
-- Retry có làm append duplicate ở một sink không?
-- Kết quả true có được công bố FINAL khi ledger false chưa persist không?
+- Must `false`/audit records persist durably before committing source offsets?
+- Is a multi-sink transaction or outbox/checkpoint mechanism needed?
+- Will retries append duplicates at one sink?
+- Can `true` be published as `FINAL` while the `false` ledger has not yet persisted?
 
-**Hai nhánh trong một Map không tự tạo một transaction hai sinks.**
+**Two branches in one Map do not automatically form an atomic two-sink transaction.**
 
-## 12. Streaming và micro-batch: `partitioningBy` là phép tính trên một tập đã chốt
+## 12. Streaming and Micro-Batching: `partitioningBy` Computes Over a Locked Set
 
-Một **Java Stream** tạo từ một List hữu hạn có thể dùng `partitioningBy` ngay. Nhưng một event stream sống lâu thường có:
+A **Java Stream** over a finite List can use `partitioningBy` directly. A long-lived event stream, however, involves:
 
-- Source offsets và phân vùng log.
-- Keyed state, revision, dedup, TTL.
-- Event time, processing time và watermark.
-- Cửa sổ thời gian, allowed lateness, timer.
-- Checkpoint/restore và logic sink commit.
+- Source offsets and log partitions.
+- Keyed state, revisions, deduplication, and TTL.
+- Event time, processing time, and watermarks.
+- Time windows, allowed lateness, and timers.
+- Checkpoints/restores and sink commit logic.
 
-Java `Collectors.partitioningBy` **không tự cung cấp** các thành phần đó.
+Java `Collectors.partitioningBy` **does not provide any of these**.
 
-### 12.1. Phân nhánh mỗi micro-batch
+### 12.1. Partitioning Each Micro-Batch
 
-Một micro-batch có thể chứa 1.000 event đã parse. Sau validation, dùng:
+A micro-batch might hold 1,000 parsed events. After validation, you can run:
 
 ~~~java
 Map<Boolean, Totals> batchTotals =
@@ -1275,32 +1272,32 @@ Map<Boolean, Totals> batchTotals =
                     Totals::plus)));
 ~~~
 
-Đoạn code là **ý tưởng** với `Event` có các phương thức cần thiết và `Totals` được định nghĩa trước đó.
+This snippet is **conceptual**, assuming `Event` provides the necessary methods and `Totals` is defined beforehand.
 
-Nếu `batchTotals.get(true)` là **đóng góp mới**, có thể gộp với state trước bằng phép cộng khi input ranges không trùng và nghiệp vụ là additive. Nếu nó là **ảnh trạng thái hiện hành của cùng entity đã xử lý trước**, cộng lần nữa sẽ double-count.
+If `batchTotals.get(true)` represents **new additive contributions**, it can be added to prior state provided input ranges are disjoint and business rules are additive. If it represents **current-state snapshots of already-processed entities**, adding again double-counts them.
 
-### 12.2. Retries và duplicate events
+### 12.2. Retries and Duplicate Events
 
-Giả sử event E01 ở micro-batch 10 được xử lý xong nhưng checkpoint thất bại, sau restart engine nhận lại E01.
+Suppose event `E01` in micro-batch 10 is processed, checkpoints fail, and after restart the engine receives `E01` again:
 
 ~~~text
 Batch 10 (attempt 1): E01 -> true, +1000
 Batch 10 (attempt 2): E01 -> true, +1000
 ~~~
 
-`partitioningBy` đưa E01 vào true đúng cả hai lần, nhưng **không có idempotency** giữa hai attempts. Nếu reducer cộng cả hai partial, output tăng thừa 1000.
+`partitioningBy` puts `E01` into `true` accurately both times, yet **provides no idempotency** across attempts. If a reducer adds both partials, output increases by an extra 1000.
 
-Giải pháp phụ thuộc source/state/sink: event-ID dedup, source offset và state checkpoint nhất quán, keyed update có revision guard hoặc transactional/idempotent sink. Một phép `collect` hợp lệ không giải quyết được duplication của dữ liệu **ngoài phạm vi lần collect**.
+Solutions live at the source/state/sink layer: event-ID dedup, aligned source offset and state checkpoints, revision-guarded keyed updates, or transactional/idempotent sinks. A valid `collect` call cannot eliminate duplication **across separate collect invocations**.
 
-### 12.3. Event-time window cần chọn mốc đầu và cuối
+### 12.3. Event-Time Windows Need Explicit Start and End Bounds
 
-Với cửa sổ:
+For a window:
 
 \[
 W=[startInclusive,endExclusive),
 \]
 
-một predicate event time:
+an event-time predicate:
 
 ~~~java
 Predicate<Event> inWindow =
@@ -1308,42 +1305,42 @@ Predicate<Event> inWindow =
                 && e.eventTime().isBefore(end);
 ~~~
 
-chỉ cho phép chia **tập event hữu hạn đang có** thành hai nhóm “nằm trong/ngoài window”. Nó không quản lý watermark hoặc bổ sung event đến muộn từ tương lai. Nếu giữ quá nhiều windows, dùng keyed state/window API thích hợp, không quét toàn bộ historical events rồi `partitioningBy` lại mỗi giây.
+only splits **the finite batch in hand** into "inside/outside window." It does not track watermarks or incorporate late events from the future. With many windows, use keyed state and proper windowing APIs rather than rescanning all historical events with `partitioningBy` every second.
 
-Một event nằm đúng `endExclusive` thuộc window kế tiếp, không thuộc window hiện tại. Nếu phân theo ngày ở `Asia/Ho_Chi_Minh`, chốt `ZoneId` và chuyển mốc ngày sang `Instant` có thứ tự; không so chuỗi ngày hoặc lấy `Instant.now()` khác nhau giữa workers.
+An event at exactly `endExclusive` belongs to the next window, not the current one. When grouping by calendar day in `Asia/Ho_Chi_Minh`, pin `ZoneId` and convert day boundaries to ordered `Instant`s; never compare date strings or call `Instant.now()` differently across workers.
 
-### 12.4. Late data và correction
+### 12.4. Late Data and Corrections
 
-Một window đã phát `trueCount=50`, sau đó nhận late event hợp lệ:
+A window has already emitted `trueCount=50`, and then receives a valid late event:
 
-- Nếu policy cho phép update: state cần tăng count và xuất bản result version mới hoặc delta có operation ID.
-- Nếu beyond-grace: side-output/quarantine hoặc backfill/correction theo contract.
-- Nếu event là **revision của entity cũ**: cần retract contribution cũ và áp contribution mới, không chỉ cộng vào true.
-- Nếu trạng thái đổi `CANCELED→CONFIRMED`: một entity chuyển từ false sang true; cần giải quyết state trước khi cập nhật counters.
+- If policy allows updates: update state and publish a new result version or a delta with an operation ID.
+- If beyond grace period: route to side-output/quarantine or backfill/correction per contract.
+- If the event is a **revision of a past entity**: retract the old contribution and apply the new one rather than blindly incrementing `true`.
+- If status changes `CANCELED→CONFIRMED`: an entity moved from `false` to `true`; resolve entity state before updating counters.
 
-Hai Boolean summaries tính từ **mỗi micro-batch** không phải tự nhiên là current totals của một window. Cần nhất quán giữa source positions, keyed state và output publication.
+Two Boolean summaries computed per **micro-batch** are not automatically current totals for a window. Maintain consistency across source positions, keyed state, and output publication.
 
-### 12.5. Backpressure và memory
+### 12.5. Backpressure and Memory
 
-`partitioningBy(Predicate)` với downstream `toList()` sẽ giữ references tới mọi record của batch. Nếu producer tạo batch nhanh hơn consumer gửi cả true/false xuống sinks, queue lớn có thể gây out-of-memory. Cần giới hạn kích thước batch, bounded queue, rate limiting và downstream aggregation gọn, thay vì materialize toàn bộ lịch sử vô hạn.
+`partitioningBy(Predicate)` with default `toList()` holds references to every record in a batch. If the producer builds batches faster than consumers flush `true`/`false` to sinks, large queues risk OOM. Enforce bounded batch sizes, bounded queues, rate limits, and compact downstream aggregations instead of materializing unbounded history.
 
-## 13. Xử lý phân tán: Boolean partition khác physical partition
+## 13. Distributed Processing: Boolean Partition vs. Physical Partition
 
-Tên **`partitioningBy`** dễ gây nhầm với **partitioning dữ liệu theo shard** trong distributed systems.
+The name **`partitioningBy`** is easily confused with **sharded data partitioning** in distributed systems.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `Collectors.partitioningBy` | Chia những phần tử **trong một Java Stream** thành hai Boolean groups |
-| Source partition | Shard/log partition/file-range do hệ thống nguồn quản lý |
-| Key partition/shuffle | Chuyển records cùng key đến worker owner để join/dedup/group |
-| Output partition | Cách sink lưu hoặc phân vùng file/bảng kết quả |
-| Business partition | Phạm vi như tenant, date hoặc region |
+| `Collectors.partitioningBy` | Splits elements **within one Java Stream** into two Boolean groups |
+| Source partition | Shard/log partition/file range managed by the source system |
+| Key partition/shuffle | Routes records sharing a key to an owner worker for join/dedup/group |
+| Output partition | How a sink stores or partitions output files/tables |
+| Business partition | Scope such as tenant, date, or region |
 
-`Collectors.partitioningBy` không tự điều phối nhiều JVM, không tạo Kafka partitions, không phân phối dữ liệu theo hash key, và không đảm bảo tất cả records của một entity đến cùng worker.
+`Collectors.partitioningBy` does not coordinate multiple JVMs, create Kafka partitions, hash-distribute data, or ensure all records for an entity reach the same worker.
 
-### 13.1. False/true của worker không phải full global result
+### 13.1. A Worker's False/True Is Not the Full Global Result
 
-Worker A có thể có:
+Worker A may produce:
 
 ~~~text
 sourcePartition P0 -> {true: (3000,3), false: (500,1)}
@@ -1361,82 +1358,82 @@ Worker C:
 sourcePartition P2 -> {true: (4000,3), false: (700,1)}
 ~~~
 
-Chỉ sau khi coordinator xác minh đủ `P0,P1,P2` và gộp mỗi partial **đúng một lần**, kết quả mới là:
+Only after the coordinator verifies all `P0,P1,P2` arrived and merges each partial **exactly once** is the global result:
 
 ~~~text
 {true: (15500,9), false: (2200,3)}
 ~~~
 
-Nếu P2 thiếu, các partial còn lại có thể tự cân bằng nhưng global result vẫn thiếu. Nếu P1 retry tạo hai partial cùng scope, cộng cả hai sẽ làm tăng sai cả sum và count.
+If `P2` is missing, the remaining partials still balance internally while the global result is short. If `P1` retries and emits two partials for the same scope, adding both inflates sum and count.
 
-### 13.2. Sum/count có tính kết hợp nhưng không idempotent
+### 13.2. Sum/Count Is Associative but Not Idempotent
 
-Với `Totals(sum,count)`:
+For `Totals(sum,count)`:
 
 \[
 (s_1,c_1)\oplus(s_2,c_2)
 =(s_1+s_2,c_1+c_2).
 \]
 
-Trong miền số chính xác không overflow, phép gộp là associative và có identity `(0,0)`. Nhưng:
+Within exact non-overflowing numbers, merging is associative with identity `(0,0)`. However:
 
 \[
 x\oplus x \neq x
 \]
 
-nói chung, vì một partial bị cộng hai lần thành **hai đóng góp**. Do đó phải phân biệt:
+in general, because adding a partial twice produces **two contributions**. Therefore distinguish:
 
-- **Associativity:** đổi cách đặt ngoặc gộp mà không đổi kết quả.
-- **Commutativity:** đổi thứ tự partial mà không đổi kết quả.
-- **Idempotency:** xử lý lại cùng logical partial mà **không** thay kết quả đã commit.
+- **Associativity:** regrouping merges leaves the result unchanged.
+- **Commutativity:** reordering partials leaves the result unchanged.
+- **Idempotency:** reprocessing the same logical partial **does not** change the committed result.
 
-`partitioningBy` không cung cấp idempotency xuyên các lần chạy. Nó chỉ xác định hai nhánh trong từng lần collect.
+`partitioningBy` does not provide cross-run idempotency. It only splits two branches inside a single `collect`.
 
-### 13.3. Repartition và hot key
+### 13.3. Repartitioning and Hot Keys
 
-Nếu rescale tách P1 thành P1a/P1b, coordinator phải cập nhật manifest/generation để không gộp P1 cũ **cùng lúc** với hai phần mới có cùng dữ liệu.
+If rescaling splits `P1` into `P1a/P1b`, the coordinator must update its manifest/generation so old `P1` is never merged **alongside** the two new splits covering the same data.
 
-Nếu một vùng/tenant có 90% records, nested `groupingBy` có thể gặp hot key khi giảm các partial theo region. `partitioningBy` chỉ có hai Boolean buckets và không giải quyết skew theo business key. Có thể cần local pre-aggregation, partitioner theo entity key, load regulation và chiến lược sharding; khi làm vậy vẫn phải giữ phép gộp và correction semantics.
+If one region/tenant holds 90% of records, nested `groupingBy` can hit hot-key bottlenecks when reducing per region. `partitioningBy` has only two Boolean buckets and does not cure business-key skew. You may need local pre-aggregation, entity-key partitioning, backpressure, and sharding strategies while keeping merge and correction semantics intact.
 
-### 13.4. Fencing writer cũ
+### 13.4. Fencing Out Stale Writers
 
-Worker A mất lease sau pause dài, worker B tiếp quản source partition và publish result version mới. A tỉnh lại và cố commit partial cũ. Nếu sink/coordinator không kiểm tra owner epoch, source cut và result version, A có thể ghi đè dữ liệu mới. Kiểm tra `Map<Boolean,Totals>` nội bộ của A là đúng **không chứng minh A còn quyền công bố**.
+Worker A loses its lease after a long GC pause; Worker B takes over the source partition and publishes a new result version. A wakes up and attempts to commit its stale partial. Without checking owner epoch, source cut, and result version at the sink/coordinator, A can overwrite newer data. A locally consistent `Map<Boolean,Totals>` inside A **does not prove A still owns publication rights**.
 
-## 14. Hiệu năng và memory: downstream collector quyết định nhiều hơn hai khóa Boolean
+## 14. Performance and Memory: Downstream Collectors Matter More Than Two Boolean Keys
 
-Với input n record, đánh giá predicate thường có chi phí tuyến tính theo n, cộng thêm chi phí downstream. Nhưng allocation và state phụ thuộc mạnh vào **collector phía dưới**.
+Given `n` input records, evaluating the predicate is typically linear in `n`, plus downstream cost. Allocation and memory state depend heavily on **the downstream collector**:
 
-| Downstream | State/output cần giữ | Đánh đổi |
+| Downstream | State/Output Retained | Trade-Off |
 | --- | --- | --- |
-| Không downstream tường minh | Hai `List<T>` chứa các references | Cần giữ mọi phần tử, thuận tiện route |
-| `counting()` | Hai counters | Rất gọn, không giữ record |
-| `summingLong()` | Hai long sums | Gọn nhưng cần xét overflow |
-| `reducing(Totals)` | Hai aggregate states + objects trung gian | Dễ chứng minh sum/count đúng |
-| Custom `Collector.of` cho mutable buffer | Hai buffers nội bộ + finished states | Giảm allocation có thể, cần combiner đúng |
-| `mapping(...,toList())` | Hai lists của giá trị chiếu | Có thể giảm retained payload nhưng vẫn O(n) |
-| `groupingBy(...)` | Hai maps với tổng số group keys | Memory tăng theo key cardinality |
-| `maxBy(...)` | Hai `Optional<T>` | Không giữ mọi record; cần tie-breaker |
-| `collectingAndThen(toList(),List::copyOf)` | Hai lists đã chốt | Thêm copy, shallow, cần memory |
+| No explicit downstream | Two `List<T>` holding references | Retains every element, convenient for routing |
+| `counting()` | Two counters | Very compact, retains no records |
+| `summingLong()` | Two `long` sums | Compact, must guard overflow |
+| `reducing(Totals)` | Two aggregate states + intermediate objects | Easy to prove sum/count correctness |
+| Custom `Collector.of` mutable buffer | Two internal buffers + finished states | Can cut allocations; requires right combiner |
+| `mapping(...,toList())` | Two lists of projected values | Can shrink retained payload, still O(n) |
+| `groupingBy(...)` | Two maps with total group keys | Memory grows with key cardinality |
+| `maxBy(...)` | Two `Optional<T>` | Does not keep all records; needs tie-breaker |
+| `collectingAndThen(toList(),List::copyOf)` | Two frozen lists | Extra copy, shallow, memory cost |
 
-### 14.1. Không mặc định `parallelStream()` nhanh hơn
+### 14.1. Do Not Assume `parallelStream()` Is Faster
 
-`parallelStream()` có chi phí chia task, scheduling, combining và memory. Với input vài chục hoặc vài trăm dòng, overhead có thể lớn hơn lợi ích. Với millions records, hiệu quả còn phụ thuộc:
+`parallelStream()` incurs task splitting, scheduling, combining, and memory overhead. On dozens or hundreds of rows, overhead can outweigh gains. On millions of records, speedup depends on:
 
-- Độ phức tạp predicate.
-- Chi phí per-record mapping/validation.
-- Kiểu nguồn và khả năng split.
-- Số cores, contention với tasks khác.
-- Memory allocation của downstream reducer.
-- Cardinality/hot keys trong nested grouping.
-- Yêu cầu giữ encounter order.
-- Throughput downstream và backpressure.
-- Overflow/rounding khi thay merge tree.
+- Predicate complexity.
+- Per-record mapping/validation cost.
+- Source type and split quality.
+- Core count and contention with other tasks.
+- Downstream reducer memory allocation.
+- Cardinality/hot keys in nested grouping.
+- Encounter-order preservation requirements.
+- Downstream throughput and backpressure.
+- Overflow/rounding under altered merge trees.
 
-Không lấy một ví dụ 12 records làm benchmark cho production. Đo trên workload thực tế, warmup JVM, kiểm tra GC/allocation, p95 latency và **đối soát cùng kết quả** trước khi so tốc độ.
+Never benchmark production using a 12-record example. Measure realistic workloads, warm up the JVM, monitor GC/allocations and p95 latency, and **reconcile identical outputs** before comparing speeds.
 
-### 14.2. Hai lần `filter` so với một lần `partitioningBy`
+### 14.2. Two `filter` Passes vs. One `partitioningBy`
 
-Nếu cần cả hai nhánh, bạn có thể viết:
+When you need both branches, you could write:
 
 ~~~java
 List<Order> yes = orders.stream()
@@ -1448,171 +1445,170 @@ List<Order> no = orders.stream()
         .toList();
 ~~~
 
-Code này duyệt input **hai lần** và đánh giá hai điều kiện. Với List bất biến và predicate thuần, kết quả hợp lệ; nếu nguồn là một stream **chỉ dùng một lần** hoặc có state/side effect, không dùng lại cùng `Stream` object cho terminal thứ hai.
+This traverses the input **twice** and evaluates two conditions. With an immutable List and pure predicates, results are valid; for a **single-use** stream or stateful/side-effecting source, you cannot reuse the same `Stream` object for the second terminal op.
 
-`partitioningBy` thường diễn đạt rõ hơn và duyệt input một lần khi **cần cả hai nhánh**. Nhưng nếu chỉ cần nhánh true, `filter` thường rẻ/rõ hơn vì không materialize nhánh false.
+`partitioningBy` is usually clearer and traverses the input once when **both branches are needed**. If you need only the `true` branch, `filter` is cheaper and clearer because it avoids materializing `false`.
 
-### 14.3. Thứ tự phần tử
+### 14.3. Element Ordering
 
-Với một **ordered stream**, mặc định phân hoạch vào List giữ encounter-order semantics của các phần tử trong mỗi nhánh khi collector/downstream phù hợp. Nhưng `Map<Boolean,...>` **không cung cấp thứ tự keys theo business meaning**. Nếu code xuất kết quả thành file deterministic, truy cập `get(false)` và `get(true)` tường minh hoặc sort output keys.
+On an **ordered stream**, default list partitioning preserves encounter-order semantics inside each branch when the downstream collector supports order. Yet `Map<Boolean,...>` **assigns no business-meaningful key order**. When writing deterministic files, access `get(false)` and `get(true)` explicitly or sort output keys.
 
-Nếu nguồn unordered hoặc sử dụng một collector có `UNORDERED` semantics, không giả output list có cùng thứ tự như một nguồn có sequence cố định. Và **thứ tự encounter** không nhất thiết là source event-time/revision order; chúng có thể khác trong streaming.
+If the source is unordered or uses an `UNORDERED` collector, do not assume output lists match a fixed sequence order. And **encounter order** need not equal source event-time or revision order; they often diverge in streaming.
 
-### 14.4. Chốt kết quả trước khi handoff
+### 14.4. Freezing Results Before Handoff
 
-`Map<Boolean,List<Order>>` trong bộ nhớ có thể chứa references tới các `Order` mutable; nếu producer tiếp tục sửa objects, consumer có thể thấy giá trị thay đổi sau collect. Nếu cần snapshot đọc an toàn, dùng immutable DTOs/records và defensive copy đúng ranh giới. `List.copyOf`/`Map.copyOf` là **shallow snapshots**, không thay một giao thức source cut/transaction của engine.
+An in-memory `Map<Boolean,List<Order>>` may hold references to mutable `Order` objects; if producers keep mutating them, consumers observe post-collect mutations. For safe read snapshots, use immutable DTOs/records and defensive copies at boundaries. `List.copyOf`/`Map.copyOf` are **shallow snapshots**, not engine-level source cuts or transactions.
 
+## 15. Proper Reconciliation: Source, Collector, and Publication Are Three Distinct Layers
 
-## 15. Đối soát đúng: nguồn, collector và công bố là ba lớp khác nhau
+A balanced `Map<Boolean,Totals>` pair can still be wrong if a source partition was skipped or an event was double-counted before the collector ran. Distinguish:
 
-Một cặp `Map<Boolean,Totals>` cân bằng có thể vẫn sai nếu một source partition bị bỏ qua hoặc một event bị tính trùng trước khi collector chạy. Nên phân biệt:
-
-| Lớp | Bằng chứng | Phát hiện được |
+| Layer | Evidence | Detects |
 | --- | --- | --- |
-| **Source coverage** | Snapshot ID, manifest, source ranges, expected counts/checksums | Thiếu hoặc trùng đầu vào trước collector |
-| **Collector consistency** | `trueCount+falseCount=inputCount`, tổng theo nhánh/GroupKey | Sai phân loại hoặc bỏ đóng góp trong phần đã đọc |
-| **Publication consistency** | Result version, transaction, commit ID/fencing, sink readback | Output bị nhân bản, ghi dở hoặc bị writer cũ ghi đè |
+| **Source coverage** | Snapshot ID, manifest, source ranges, expected counts/checksums | Missing or duplicated inputs before collector |
+| **Collector consistency** | `trueCount+falseCount=inputCount`, branch/GroupKey totals | Misclassification or dropped contributions in read input |
+| **Publication consistency** | Result version, transaction, commit ID/fencing, sink readback | Duplicated output, partial writes, stale writer overwrites |
 
-Nếu raw source có 15 bản ghi vật lý, 1 invalid, 2 duplicate và 12 current-state records hợp lệ, hai phương trình có thể là:
+If the raw source has 15 physical records—1 invalid, 2 duplicates, and 12 valid current-state records—two equations hold:
 
 \[
 15=1+2+12,\qquad12=9+3.
 \]
 
-Đây là **tình huống mở rộng**; ví dụ Java mục 9 đã nhận trực tiếp 12 dòng current-state hợp lệ nên không có bước invalid/dedup trong code.
+This is an **extended scenario**; Section 9's Java example receives the 12 valid current-state rows directly, so it has no invalid/dedup step in code.
 
-### 15.1. Conservation theo count và sum
+### 15.1. Count and Sum Conservation
 
 \[
 InputCount=TrueCount+FalseCount.
 \]
 
-Nếu mọi input row có amount cùng currency và hợp lệ về số:
+When every input row has a valid numeric amount in the same currency:
 
 \[
 InputAmount=TrueAmount+FalseAmount.
 \]
 
-Trong dữ liệu mẫu:
+In the sample dataset:
 
 \[
 12=9+3,\qquad17700=15500+2200.
 \]
 
-Bên trong nhánh true, nếu mỗi record chỉ thuộc một `GroupKey`:
+Inside the `true` branch, when each record belongs to exactly one `GroupKey`:
 
 \[
 \sum_g count_g=9,\quad\sum_g sum_g=15500.
 \]
 
-**Không nhầm falseAmount=2200 với doanh thu chưa xác nhận**: false chứa cả CANCELED và PENDING; muốn số tiền pending phải phân theo status chi tiết.
+**Do not call `falseAmount=2200` "unconfirmed revenue"**: `false` mixes `CANCELED` and `PENDING`; to measure pending amounts, break down further by detailed status.
 
-### 15.2. Bảo toàn tổng không chứng minh business correctness
+### 15.2. Conserving Totals Does Not Prove Business Correctness
 
-- Bỏ một đơn amount=0: sum không đổi, count sai.
-- Bỏ một đơn 1000 và đếm trùng đơn khác 1000: sum giữ nguyên, uniqueness sai.
-- Chuyển đơn HCM sang HN: global trueSum không đổi, per-region sai.
-- Đảo true/false hai đơn có amount như nhau: sum mỗi nhánh vẫn có thể giống, business rule sai.
-- Bỏ cả P2 trước khi collector: tổng của P0/P1 vẫn cân nhưng source thiếu.
+- Dropping a zero-amount order leaves `sum` unchanged while `count` is wrong.
+- Dropping one 1000-cent order and double-counting another 1000-cent order preserves `sum` while breaking uniqueness.
+- Moving an order from `HCM` to `HN` preserves global `trueSum` while per-region figures are wrong.
+- Swapping `true`/`false` on two equal-amount orders preserves branch sums while breaking business rules.
+- Dropping `P2` before the collector leaves `P0/P1` totals internally balanced while the source is incomplete.
 
-Phải phối hợp **manifest, grain, entity uniqueness, counters, per-group results và result version**. Nếu join 1:N xảy ra trước partitioning, `trueCount+falseCount` là số **dòng sau join**, không nhất thiết là số đơn duy nhất.
+Combine **manifests, grain, entity uniqueness, counters, per-group results, and result versions**. If a 1:N join occurs before partitioning, `trueCount+falseCount` counts **post-join rows**, not necessarily unique orders.
 
-## 16. Ma trận kiểm thử `partitioningBy`
+## 16. Test Matrix for `partitioningBy`
 
-| Trường hợp | Điều kiện PASS |
+| Case | Pass Condition |
 | --- | --- |
-| 1..6, predicate số chẵn | True `[2,4,6]`, false `[1,3,5]` |
-| Stream rỗng | Cả hai Boolean keys tồn tại |
-| Input toàn true | False nhận downstream empty value |
-| Input toàn false | True nhận downstream empty value |
-| `counting` trên input rỗng | Hai counts bằng 0 |
-| `maxBy` trên nhánh rỗng | `Optional.empty()` |
-| CANCELED, PENDING | False khi predicate là CONFIRMED |
-| Element `null` không hợp lệ | Validation từ chối trước collector |
-| Amount âm trái business contract | Quarantine/reject, không ngầm gộp false |
-| Đơn CONFIRMED amount=0 | True count tăng 1, sum tăng 0 |
-| 12 đơn mẫu | True=9, false=3 |
-| True/false sums | 15500/2200 cents |
-| Source amount sum | 17700=15500+2200 |
-| Mapping Order → orderId | Mỗi record vào đúng một danh sách ID |
-| Lồng groupingBy | 4 true GroupKeys theo bảng |
-| Per-group sum/count | Khớp branch Totals |
-| `collectingAndThen(toList,List.copyOf)` | Không cho sửa List nhánh trực tiếp |
-| Outer `Map` iteration order | Không phụ thuộc thứ tự keys |
-| `parallelStream` | Summary bằng sequential trên input đã chốt |
-| Predicate có shared mutable counter | Không dùng vì không non-interfering |
-| Predicate dùng clock thay đổi | Chốt source/run cut |
-| Custom downstream `Collector.of` | Supplier, accumulator, combiner, finisher đúng hợp đồng |
-| Long sum quá miền | Detect overflow hoặc dùng kiểu số lớn hơn |
-| Average | Dùng global sum/count, không lấy average of averages |
-| Source P2 thiếu | Manifest coverage FAIL |
-| P1 bị đưa hai lần sau retry | Không gộp hai logical partials |
-| Duplicate OrderKey | Dedup/revision hoặc chặn trước collector |
-| Join 1:N | Đối soát theo grain sau join |
-| Cùng amount, khác currency | Không cộng trực tiếp |
-| Window event time biên exclusive | Event đúng end thuộc window sau |
-| Late event sau FINAL | Correction/side output theo contract |
-| Crash sau sink trước source checkpoint | Không nhân side effects khi replay |
-| Writer cũ mất lease | Fencing chặn commit |
-| Chuyển 4→12 worker | Cùng source cut/rule cho cùng kết quả nghiệp vụ |
-| Ghi hai nhánh vào hai sinks | Không coi toàn job FINAL khi một sink bắt buộc chưa commit |
+| 1..6, even-number predicate | `true` `[2,4,6]`, `false` `[1,3,5]` |
+| Empty stream | Both Boolean keys exist |
+| All-true input | `false` gets downstream empty value |
+| All-false input | `true` gets downstream empty value |
+| `counting` on empty input | Both counts equal `0` |
+| `maxBy` on empty branch | `Optional.empty()` |
+| `CANCELED`, `PENDING` | `false` when predicate is `CONFIRMED` |
+| Invalid `null` element | Validation rejects before collector |
+| Negative amount violating contract | Quarantined/rejected, never silently routed to `false` |
+| `CONFIRMED` order with `amount=0` | `true` count increments by 1, sum increases by 0 |
+| 12 sample orders | `true=9`, `false=3` |
+| True/false sums | `15500`/`2200` cents |
+| Source amount conservation | `17700=15500+2200` |
+| Mapping `Order → orderId` | Each record lands in exactly one ID list |
+| Nested `groupingBy` | 4 `true` `GroupKey`s matching table |
+| Per-group sum/count | Matches branch `Totals` |
+| `collectingAndThen(toList,List.copyOf)` | Direct mutation of branch List rejected |
+| Outer `Map` iteration order | No reliance on key order |
+| `parallelStream` | Summary equals sequential on locked input |
+| Predicate with shared mutable counter | Rejected as interfering |
+| Predicate using changing clock | Source/run cut pinned |
+| Custom downstream `Collector.of` | Supplier, accumulator, combiner, finisher follow contract |
+| Long sum exceeding range | Overflow detected or wider numeric type used |
+| Average | Uses global `sum/count`, not average of averages |
+| Missing source `P2` | Manifest coverage FAILS |
+| `P1` submitted twice on retry | Two logical partials never merged twice |
+| Duplicate `OrderKey` | Deduplicated/resolved or blocked before collector |
+| 1:N join | Reconciled at post-join grain |
+| Same amount, different currencies | Never added together directly |
+| Exclusive event-time window boundary | Event at `end` belongs to next window |
+| Late event after `FINAL` | Correction/side-output per contract |
+| Crash after sink before source checkpoint | Replay does not duplicate effects |
+| Stale writer loses lease | Fencing blocks commit |
+| Scaling 4→12 workers | Same source cut/rules produce identical business result |
+| Two branches written to two sinks | Job not marked `FINAL` if either mandatory sink uncommitted |
 
-### 16.1. Property-based tests
+### 16.1. Property-Based Tests
 
-Một bộ generator nên tạo đủ các nhóm input: rỗng, toàn true, toàn false, status pha trộn, amount 0, duplicate và null (đưa qua validation), nhiều region, hot keys, và dữ liệu có source cuts/versions khác nhau.
+A generator should cover empty inputs, all-true, all-false, mixed statuses, zero amounts, duplicates and nulls (passed through validation), multiple regions, hot keys, and differing source cuts/versions.
 
-Các tính chất đáng kiểm:
+Properties worth checking:
 
-1. **Completeness theo occurrence:** với list hợp lệ, `true.size()+false.size()==input.size()`.
-2. **Disjointness:** mỗi vị trí/phần tử đầu vào được phân vào đúng một nhánh; không dùng `Set` nếu hai input occurrences bằng nhau vẫn phải được đếm riêng.
-3. **Predicate agreement:** mọi phần tử true phải thỏa predicate đã chốt; false phải không thỏa.
-4. **Empty group guarantee:** cả hai keys tồn tại, kể cả input rỗng.
-5. **Downstream equivalence:** `counting` khớp kích thước hai Lists trên cùng snapshot.
-6. **Numeric conservation:** sum hai nhánh bằng sum input trong miền số và currency hợp lệ.
-7. **Group conservation:** cộng `Totals` trong nested GroupKeys bằng branch `Totals`.
-8. **Permutation invariance:** với predicate thuần và sum/count giao hoán, đổi thứ tự không đổi tổng; không yêu cầu List output có thứ tự bằng nhau sau khi đảo input.
-9. **Partition invariance:** chia một input thành nhiều phần không chồng rồi merge partials cho cùng tổng.
-10. **Retry idempotency:** coordinator không cộng một partial đã committed lần hai; riêng `Totals::plus` không idempotent.
-11. **Sequential/parallel equivalence:** so theo giá trị, không theo `Map.entrySet` order.
-12. **No interference:** không mutate source/DTO trong predicate hoặc downstream.
-13. **Reference stability:** cùng source cut, rule version và dimension version cho cùng kết quả.
-14. **Publication safety:** result version cũ không ghi đè bản đã commit mới.
+1. **Completeness by occurrence:** for valid lists, `true.size()+false.size()==input.size()`.
+2. **Disjointness:** every input position/element goes into exactly one branch; do not use `Set` if two equal input occurrences must each be counted.
+3. **Predicate agreement:** every element in `true` satisfies the pinned predicate; every element in `false` does not.
+4. **Empty group guarantee:** both keys exist, even on empty input.
+5. **Downstream equivalence:** `counting` matches the sizes of the two Lists on the same snapshot.
+6. **Numeric conservation:** sum of both branches equals input sum within valid numeric range and single currency.
+7. **Group conservation:** summing `Totals` across nested `GroupKey`s equals branch `Totals`.
+8. **Permutation invariance:** with pure predicates and commutative sum/count, reordering input preserves totals (do not require List output order to stay equal after shuffling input).
+9. **Partition invariance:** splitting an input into disjoint parts and merging partials yields identical totals.
+10. **Retry idempotency:** the coordinator never adds the same committed partial twice; `Totals::plus` itself is not idempotent.
+11. **Sequential/parallel equivalence:** compare by values, not `Map.entrySet` order.
+12. **No interference:** never mutate sources/DTOs inside predicates or downstream collectors.
+13. **Reference stability:** identical source cut, rule version, and dimension version yield identical results.
+14. **Publication safety:** an older result version never overwrites a newly committed one.
 
-Property tests không thay integration/fault tests ở source broker, checkpoint và sink.
+Property tests do not replace integration/fault tests around source brokers, checkpoints, and sinks.
 
-## 17. Chẩn đoán các lỗi thường gặp
+## 17. Diagnosing Common Failures
 
-### 17.1. False bị đặt tên “invalid”
+### 17.1. `false` Labeled as "Invalid"
 
-Nếu `falseCount=500`, điều đó chỉ có nghĩa **500 records không thỏa predicate**, không nhất thiết là lỗi schema/nguồn. Với `Order::isConfirmed`, CANCELED/PENDING là những trạng thái hợp lệ. Đổi nhãn thành `notConfirmedCount`, và quản lý `invalidCount`/quarantine riêng.
+If `falseCount=500`, that only means **500 records did not satisfy the predicate**, not necessarily schema/source errors. With `Order::isConfirmed`, `CANCELED` and `PENDING` are valid statuses. Rename to `notConfirmedCount`, and track `invalidCount`/quarantine separately.
 
-### 17.2. Chỉ một nhánh có phần tử
+### 17.2. Only One Branch Has Elements
 
-Một số người đợi `map.get(false)==null` khi đầu vào toàn true. Nhưng `partitioningBy` **vẫn chứa false key**: với `toList` là List rỗng; với `counting` là 0; với `maxBy` là Optional rỗng. Đừng tạo fake Order hoặc coi null là empty result.
+Some developers expect `map.get(false)==null` on all-true inputs. Yet `partitioningBy` **still contains the `false` key**: an empty List for `toList`, `0` for `counting`, empty `Optional` for `maxBy`. Never fabricate dummy Orders or treat null as empty.
 
-### 17.3. Đổi downstream làm đổi kiểu dữ liệu
+### 17.3. Changing Downstream Changes Result Type
 
-Sau khi chuyển từ `partitioningBy(predicate)` sang `partitioningBy(predicate,counting())`, kiểu value đổi từ `List<T>` sang `Long`. Consumer không thể tiếp tục gọi `.size()` trên value. Dùng generic types chuẩn và kiểm thử API contract.
+Switching from `partitioningBy(predicate)` to `partitioningBy(predicate,counting())` changes the value type from `List<T>` to `Long`. Consumers can no longer call `.size()` on values. Use explicit generic types and test API contracts.
 
-### 17.4. Predicate có null/side effect/clock
+### 17.4. Predicates with Nulls, Side Effects, or Unpinned Clocks
 
-Nếu `Order::status` ném lỗi do null hoặc predicate tự thêm các records vào global list, `partitioningBy` không sửa được vấn đề. Validate trước, dùng predicate thuần, chốt cutoff/rule version thay vì gọi `Instant.now()` liên tục. Đừng dùng một shared counter để quyết định “mỗi record thứ N” trên parallel stream.
+If `Order::status` throws on null or a predicate appends records to a global list, `partitioningBy` cannot fix it. Validate upfront, keep predicates pure, and pin cutoff/rule versions rather than calling `Instant.now()` repeatedly. Never use a shared counter to pick "every Nth record" on parallel streams.
 
-### 17.5. Toàn cục đúng nhưng tenant sai
+### 17.5. Globally Right, Tenant-Wrong
 
-`trueSum=15500` có thể đúng dù một record được đặt nhầm vùng/tenant. Kiểm tra `GroupKey` đủ chiều, so per-tenant/per-region output với control totals có thẩm quyền. Tránh phụ thuộc iteration order của `HashMap`/`Map.copyOf` khi xuất file deterministic.
+`trueSum=15500` can still pass even if a record landed in the wrong region/tenant. Verify full `GroupKey` dimensions and compare per-tenant/per-region outputs against authoritative control totals. Avoid relying on `HashMap`/`Map.copyOf` iteration order for deterministic file output.
 
-### 17.6. Parallel chạy khác tuần tự
+### 17.6. Parallel Differs from Sequential
 
-Điều tra shared mutable predicate/downstream state, source bị mutate đồng thời, combiner không đúng, duplicate/revision không ổn định, hoặc floating-point rounding. Với sum/count integer, `Math.addExact` kiểm soát overflow; nếu cần miền lớn có hủy nhau, cân nhắc `BigInteger` thay vì tin mọi cây gộp `long` luôn an toàn.
+Investigate shared mutable predicate/downstream state, concurrent source mutation, broken combiners, unstable duplicates/revisions, or floating-point rounding. For integer sum/count, `Math.addExact` checks overflow; if large canceling numbers can temporarily exceed `long`, consider `BigInteger` rather than assuming every `long` reduction tree is safe.
 
-### 17.7. JVM hết RAM khi giữ hai Lists
+### 17.7. JVM Runs Out of Memory Retaining Two Lists
 
-`Map<Boolean,List<Order>>` giữ references tới tất cả records sau collect. Nếu chỉ cần counters/sums, chuyển sang `counting`/`reducing` hoặc collector riêng. Nếu cần route records, chia batch có giới hạn và dùng bounded queues/backpressure; đừng collect một event stream vô hạn vào RAM.
+`Map<Boolean,List<Order>>` keeps references to all records after `collect`. When only counters/sums are needed, switch to `counting`/`reducing` or a custom collector. When routing records, batch in bounded chunks with bounded queues/backpressure; never collect an unbounded event stream into RAM.
 
-## 18. Bài tập thực hành có đáp án
+## 18. Practice Exercises with Answers
 
-### 18.1. Số chẵn/lẻ
+### 18.1. Even/Odd
 
 ~~~java
 Map<Boolean, List<Integer>> result =
@@ -1621,9 +1617,9 @@ Map<Boolean, List<Integer>> result =
                     n -> n % 2 == 0));
 ~~~
 
-**Đáp án:** `result.get(true)=[2,8]`, `result.get(false)=[7,11]` theo encounter order. Không giả outer map lặp true trước false.
+**Answer:** `result.get(true)=[2,8]`, `result.get(false)=[7,11]` in encounter order. Do not assume the outer map iterates `true` before `false`.
 
-### 18.2. Stream rỗng
+### 18.2. Empty Stream
 
 ~~~java
 Map<Boolean, Long> counts = Stream.<String>empty()
@@ -1631,91 +1627,91 @@ Map<Boolean, Long> counts = Stream.<String>empty()
                 String::isBlank, Collectors.counting()));
 ~~~
 
-**Đáp án:** Có cả `true` và `false`, mỗi giá trị bằng 0L.
+**Answer:** Both `true` and `false` keys exist, each mapped to `0L`.
 
-### 18.3. Input chỉ true
+### 18.3. All-True Input
 
-**Hỏi:** `partitioningBy(n -> n>0)` với `[1,2,3]` có false key không?
+**Question:** Does `partitioningBy(n -> n>0)` on `[1,2,3]` have a `false` key?
 
-**Đáp án:** Có; false value là List rỗng với overload mặc định.
+**Answer:** Yes; the `false` value is an empty List under the default overload.
 
-### 18.4. 12 đơn trong bảng mẫu
+### 18.4. 12 Orders in the Sample Table
 
-**Hỏi:** Bao nhiêu `CONFIRMED`, tổng số tiền theo nhánh?
+**Question:** How many are `CONFIRMED`, and what are the branch sums?
 
-**Đáp án:** True=9 đơn, 15500 cents; false=3 đơn, 2200 cents. False không có nghĩa toàn bộ tiền 2200 là doanh thu hợp lệ.
+**Answer:** `true=9` orders, `15500` cents; `false=3` orders, `2200` cents. `false` does not imply the `2200` is valid revenue.
 
-### 18.5. Đơn amount=0
+### 18.5. Zero-Amount Order
 
-**Hỏi:** O04 được CONFIRMED nhưng amount=0 có thuộc true không?
+**Question:** `O04` is `CONFIRMED` with `amount=0`; does it belong to `true`?
 
-**Đáp án:** Có, vì điều kiện là status. Nó tăng count nhưng không tăng sum.
+**Answer:** Yes, because the predicate checks status. It increments count by 1 without increasing sum.
 
-### 18.6. Chỉ cần accepted list
+### 18.6. Only the Accepted List Needed
 
-**Hỏi:** Chọn `filter` hay `partitioningBy`?
+**Question:** Choose `filter` or `partitioningBy`?
 
-**Đáp án:** `filter` tự nhiên nếu không cần nhánh false và lineage của các record bị loại đã được giải quyết ở bước khác.
+**Answer:** `filter` is natural when the `false` branch is unneeded and lineage of dropped records is tracked elsewhere.
 
-### 18.7. Đếm ba trạng thái
+### 18.7. Counting Three Statuses
 
-**Hỏi:** Cần đếm CONFIRMED, CANCELED, PENDING riêng lẻ.
+**Question:** Need individual counts for `CONFIRMED`, `CANCELED`, `PENDING`.
 
-**Đáp án:** `groupingBy(Order::status, counting())` phù hợp hơn. `partitioningBy(Order::isConfirmed)` chỉ tạo hai nhánh; có thể lồng `groupingBy` để lấy chi tiết.
+**Answer:** `groupingBy(Order::status, counting())` fits better. `partitioningBy(Order::isConfirmed)` creates only two branches; you can nest `groupingBy` inside it for details.
 
-### 18.8. Nhánh rỗng và `maxBy`
+### 18.8. Empty Branch and `maxBy`
 
-**Đáp án:** Boolean key có value `Optional.empty()`, không phải null và không phải một Order giả.
+**Answer:** The empty Boolean key maps to `Optional.empty()`, not `null` and not a fake Order.
 
-### 18.9. P2 thiếu nhưng các partial còn lại cân bằng
+### 18.9. Missing `P2` While Remaining Partitions Balance
 
-**Đáp án:** Không được công bố FINAL; kiểm tra manifest/source ranges và control totals. `true+false=inputSeen` không chứng minh đủ nguồn.
+**Answer:** Do not publish `FINAL`; inspect manifests/source ranges and control totals. `true+false=inputSeen` does not prove full source coverage.
 
-### 18.10. P1 gửi hai partial sau retry
+### 18.10. `P1` Sends Two Partials After Retry
 
-**Đáp án:** Chỉ một partial committed cho cùng logical partition/source cut được gộp; `Totals::plus` associative nhưng không idempotent.
+**Answer:** Merge only one committed partial per logical partition/source cut; `Totals::plus` is associative, not idempotent.
 
-### 18.11. Hai currency trong cùng nhánh true
+### 18.11. Two Currencies in the Same `true` Branch
 
-**Đáp án:** Không cộng `amountCents` của USD và VND như cùng một đơn vị. Thêm `currency` vào grouping hoặc quy đổi theo tỷ giá/as-of version đã chốt.
+**Answer:** Never add USD and VND `amountCents` as a single unit. Include `currency` in grouping or convert using pinned exchange rates/as-of versions.
 
-### 18.12. Join 1:N tạo ba rows cho một order
+### 18.12. 1:N Join Creates Three Rows for One Order
 
-**Đáp án:** Collector đếm ba **joined rows**. Nếu cần số đơn duy nhất phải giải quyết grain/cardinality trước khi tổng hợp.
+**Answer:** The collector counts three **joined rows**. If unique order counts are needed, resolve grain/cardinality before aggregating.
 
-### 18.13. Late event sau window FINAL
+### 18.13. Late Event After Window `FINAL`
 
-**Đáp án:** Collector trên batch cũ không tự cập nhật. Tầng streaming phải áp allowed lateness, correction version hoặc side output theo hợp đồng.
+**Answer:** A batch collector on old data does not update automatically. The streaming layer must apply allowed lateness, correction versions, or side outputs per contract.
 
-### 18.14. Hai nhánh ghi hai sinks
+### 18.14. Writing Two Branches to Two Sinks
 
-**Đáp án:** Collector hoàn tất không nghĩa hai sink đã commit. Cần durable staging, quality gate và giao thức commit/checkpoint/idempotency phù hợp trước khi gọi job FINAL.
+**Answer:** Collector completion does not mean both sinks committed. Require durable staging, quality gates, and proper commit/checkpoint/idempotency protocols before calling the job `FINAL`.
 
-## 19. Checklist trước khi áp dụng vào pipeline
+## 19. Pre-Pipeline Application Checklist
 
-- **Source:** Đã chốt snapshot/cut, manifest, expected partitions/offset ranges?
-- **Grain:** Mỗi input là physical event, current entity hay joined contribution?
-- **Validation:** Null, schema, currency, negative amounts đã xử lý theo policy trước collector?
-- **Dedup/revision:** Một entity có bị cộng nhiều phiên bản không?
-- **Predicate:** Điều kiện true/false có nghĩa nghiệp vụ chính xác và deterministic?
-- **Names:** False được gọi đúng tên, không nhầm với invalid?
-- **Empty:** Consumer có xử lý được hai Boolean keys khi một nhánh rỗng?
-- **Downstream:** Muốn List, count, sum, grouped map, max hay immutable snapshot?
-- **State:** Mutable accumulator có supplier/combiner đúng, không dùng global shared state?
-- **Numerics:** Count/sum/average, overflow, currency và scale đã kiểm soát?
-- **Grouping:** GroupKey có đầy đủ tenant, region, date, window, currency nếu cần?
-- **Conservation:** `inputCount=trueCount+falseCount` và per-group sum/count đúng?
-- **Completeness:** Đối soát với source manifest chứ không chỉ input đã đọc?
-- **Parallel:** Predicate/collector non-interfering, outputs tuần tự/song song tương đương?
-- **Batch:** Các partial không thiếu/trùng, retry không cộng hai attempts?
-- **Streaming:** Watermark, late data, retractions, state TTL và checkpoint có hợp đồng?
-- **Distributed:** Ownership, repartition, hot key, fencing được kiểm chứng?
-- **Publication:** Sink true/false có commit markers và result versions phù hợp?
-- **Memory:** Có cần giữ tất cả records hay chỉ summaries compact?
-- **Tests:** Có test rỗng, all-true/all-false, null, amount=0, duplicate, join, overflow, crash và retry?
+- **Source:** Are snapshot/cut, manifest, expected partitions/offset ranges locked?
+- **Grain:** Is each input a physical event, current entity, or joined contribution?
+- **Validation:** Are nulls, schemas, currencies, and negative amounts handled per policy before collector?
+- **Dedup/revision:** Can one entity be summed across multiple versions?
+- **Predicate:** Is the true/false condition business-accurate and deterministic?
+- **Naming:** Is `false` properly named instead of confused with `invalid`?
+- **Empty:** Can consumers handle both Boolean keys when one branch is empty?
+- **Downstream:** Do you need List, count, sum, grouped map, max, or immutable snapshot?
+- **State:** Do mutable accumulators have proper supplier/combiner and avoid global shared state?
+- **Numerics:** Are count/sum/average, overflow, currency, and scale controlled?
+- **Grouping:** Does `GroupKey` include tenant, region, date, window, and currency as needed?
+- **Conservation:** Do `inputCount=trueCount+falseCount` and per-group sum/count hold?
+- **Completeness:** Reconciled against source manifests, not merely read inputs?
+- **Parallel:** Are predicates/collectors non-interfering and sequential/parallel equivalent?
+- **Batch:** Are partials free of gaps/duplicates, and retries guarded against double-adding attempts?
+- **Streaming:** Are watermarks, late data, retractions, state TTL, and checkpoints contracted?
+- **Distributed:** Are ownership, repartitioning, hot keys, and fencing verified?
+- **Publication:** Do true/false sinks have commit markers and result versions?
+- **Memory:** Do we need to retain all records or only compact summaries?
+- **Tests:** Do tests cover empty, all-true/all-false, null, amount=0, duplicates, joins, overflow, crashes, and retries?
 
-## 20. Tổng kết: hai nhánh Boolean không thay thế hợp đồng xử lý dữ liệu
+## 20. Summary: Two Boolean Branches Do Not Replace a Data Processing Contract
 
-`Collectors.partitioningBy` là lựa chọn rõ ràng khi cần **chia một tập input hữu hạn thành hai nhóm bổ sung nhau** theo một `Predicate`. Overload mặc định trả `Map<Boolean,List<T>>`; overload có downstream cho phép đếm, tính tổng, biến đổi, tìm cực trị và nhóm thêm bên trong từng nhánh. Kết quả luôn chứa **cả hai Boolean keys**, kể cả khi một nhánh rỗng.
+`Collectors.partitioningBy` is a clean choice when **splitting a finite input set into two complementary groups** by a `Predicate`. The default overload returns `Map<Boolean,List<T>>`; the downstream overload enables counting, summing, mapping, finding extrema, and further grouping inside each branch. Results always contain **both Boolean keys**, even when one branch is empty.
 
-Trong DATA_PROCESSING, giá trị lớn nhất của `partitioningBy` không chỉ là cú pháp ngắn gọn mà là khả năng giữ cả **nhánh đạt và nhánh không đạt** để định tuyến và đối soát. Tuy nhiên, collector không tự làm sạch dữ liệu, chọn revision, khử duplicate, quản lý event-time window, chịu backpressure, tạo consistent distributed snapshot hay commit hai sinks nguyên tử. Muốn kết quả đúng khi chuyển từ Java Collections/Stream API sang batch, streaming và phân tán, phải chốt **source cut, grain, predicate, downstream accumulator, source coverage, retry và publication contract**. Khi những yếu tố đó đúng, việc phân nhóm true/false mới trở thành một bước đáng tin cậy trong pipeline thay vì chỉ là một Map dễ đọc.
+In `DATA_PROCESSING`, the greatest value of `partitioningBy` is not merely concise syntax, but preserving **both passing and non-passing branches** for routing and reconciliation. Still, the collector does not clean data, resolve revisions, deduplicate, manage event-time windows, enforce backpressure, build consistent distributed snapshots, or atomically commit two sinks. To get reliable results from Java Collections/Stream API through batch, streaming, and distributed pipelines, lock down **source cuts, grain, predicates, downstream accumulators, source coverage, retries, and publication contracts**. Once those are right, true/false partitioning becomes a trustworthy pipeline stage rather than merely a readable Map.

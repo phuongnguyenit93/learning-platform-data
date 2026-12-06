@@ -1,28 +1,28 @@
-# Phân biệt up, create và start trong vòng đời ứng dụng
+# Distinguishing `up`, `create`, and `start` in the Application Lifecycle
 
-Trong chương **Vòng đời và lệnh CLI**, ba lệnh Docker Compose dễ bị nhầm là `docker compose up`, `docker compose create` và `docker compose start`. Cả ba đều làm việc với các service được khai báo trong `compose.yaml`, nhưng **mục đích và điều kiện thực hiện khác nhau**:
+In the **CLI and Lifecycle** chapter, three Docker Compose commands that are easily confused are `docker compose up`, `docker compose create`, and `docker compose start`. All three work with the services declared in `compose.yaml`, but **their purpose and execution conditions differ**:
 
-- **`up`**: đưa stack về mô hình service đang chạy theo cấu hình hiện tại; có thể tạo container mới hoặc tạo lại container cần cập nhật.
-- **`create`**: chuẩn bị các container từ mô hình Compose nhưng **chưa khởi động** chúng.
-- **`start`**: khởi động các container Compose **đã được tạo trước đó**; không tạo container còn thiếu và không áp dụng các thay đổi cấu hình.
+- **`up`**: brings the stack to the running service model defined by the current configuration; it can create new containers or recreate containers that need updating.
+- **`create`**: prepares containers from the Compose model without **starting** them yet.
+- **`start`**: starts **previously created** Compose containers; it does not create missing containers and does not apply configuration changes.
 
-Hiểu khác biệt này giúp bạn chọn lệnh đúng trong môi trường phát triển, kiểm thử tích hợp và vận hành nhiều container, nhất là khi stack có network, volume, biến môi trường, secret, healthcheck và quan hệ phụ thuộc.
+Understanding this difference helps you choose the right command in development, integration testing, and multi-container operations, especially when a stack includes networks, volumes, environment variables, secrets, healthchecks, and dependencies.
 
-## 1. Tư duy vòng đời: mô hình khác container đang tồn tại
+## 1. Lifecycle Mindset: The Model vs. Existing Containers
 
-Docker Compose sử dụng tệp khai báo để mô tả **trạng thái mong muốn**. Docker Engine lưu **trạng thái thực tế** dưới dạng container, network, volume, image, mount và trạng thái chạy. Hai lớp này không tự đồng bộ chỉ vì bạn sửa YAML.
+Docker Compose uses a declarative file to describe the **desired state**. Docker Engine stores the **actual state** as containers, networks, volumes, images, mounts, and running statuses. These two layers do not automatically stay in sync just because you edit the YAML file.
 
-Một service có thể đi qua các tình trạng:
+A service can go through the following states:
 
-1. **Chưa có container**: định nghĩa có trong YAML nhưng Docker Engine chưa tạo đối tượng container tương ứng.
-2. **Created**: container đã được tạo với cấu hình image, network, mount, môi trường và cổng; tiến trình ứng dụng **chưa chạy**.
-3. **Running**: container đã được khởi động; ứng dụng bên trong có thể cần thời gian để sẵn sàng.
-4. **Exited/Stopped**: container còn tồn tại nhưng tiến trình đã kết thúc hoặc được yêu cầu dừng.
-5. **Removed**: container đã bị xóa; có thể vẫn còn named volume chứa dữ liệu và image trong cache.
+1. **No container yet**: the definition exists in YAML, but Docker Engine has not created the corresponding container object.
+2. **Created**: the container has been created with its image, network, mount, environment, and port configuration; the application process is **not running yet**.
+3. **Running**: the container has been started; the application inside may need time to become ready.
+4. **Exited/Stopped**: the container still exists, but the process has exited or was requested to stop.
+5. **Removed**: the container has been deleted; named volumes containing data and cached images may still remain.
 
 ~~~mermaid
 flowchart LR
-    A["Chưa có container"] -->|"docker compose create"| B["Created"]
+    A["No container yet"] -->|"docker compose create"| B["Created"]
     B -->|"docker compose start"| C["Running"]
     A -->|"docker compose up -d"| C
     B -->|"docker compose up -d"| C
@@ -31,53 +31,53 @@ flowchart LR
     D -->|"docker compose up -d"| C
     C -->|"docker compose down"| A
     D -->|"docker compose down"| A
-    C -->|"Sửa cấu hình + docker compose up -d"| E["Container được tạo lại khi cần"]
+    C -->|"Edit config + docker compose up -d"| E["Container recreated when needed"]
     E --> C
 ~~~
 
-Sơ đồ là mô hình đơn giản để học. **Trạng thái thực tế có thể có nhiều container cho một service**, container có thể tự thoát do lỗi, hoặc đạt trạng thái `running` nhưng healthcheck báo `unhealthy`. Khi `up` tạo lại container, container ID mới khác ID cũ; network hoặc named volume có thể được sử dụng lại.
+The diagram is a simplified model for learning. **The actual state can have multiple containers for a single service**, a container may exit on its own due to an error, or it may reach the `running` state while its healthcheck reports `unhealthy`. When `up` recreates a container, the new container ID differs from the old ID; networks or named volumes can be reused.
 
-### Vì sao “Created” chưa phải “Ready”?
+### Why Is “Created” Not Yet “Ready”?
 
-Một container được tạo ở trạng thái `created` đã có cấu hình chạy nhưng chưa có tiến trình ứng dụng đang phục vụ. Khi container đã `running`, tiến trình đang hoạt động nhưng ứng dụng vẫn có thể chưa sẵn sàng nhận kết nối. **Healthy** là kết quả của phép thử do `healthcheck` khai báo, không đồng nhất với Running.
+A container created in the `created` state already has its runtime configuration, but no application process is serving yet. Once the container is `running`, the process is active, yet the application might still not be ready to accept connections. **Healthy** is the result of the check declared by `healthcheck`, not synonymous with Running.
 
-Ví dụ, PostgreSQL có thể đang khởi động và chưa nhận kết nối; hoặc Nginx đã running nhưng endpoint nghiệp vụ chưa sẵn sàng. Vì vậy sau `start` hoặc `up`, cần quan sát `docker compose ps` và `docker compose logs`, hay chờ healthcheck khi cần.
+For example, PostgreSQL may still be initializing and not accepting connections yet; or Nginx may be running while the business endpoint is not ready. Therefore, after `start` or `up`, you should inspect `docker compose ps` and `docker compose logs`, or wait for the healthcheck when needed.
 
-## 2. Bảng so sánh: up, create và start
+## 2. Comparison Table: `up`, `create`, and `start`
 
-| Tiêu chí | `docker compose up` | `docker compose create` | `docker compose start` |
+| Criterion | `docker compose up` | `docker compose create` | `docker compose start` |
 | --- | --- | --- | --- |
-| Mục tiêu | Tạo/cập nhật và chạy stack theo cấu hình | Tạo container từ mô hình, **chưa chạy** | Chạy lại container **đã tồn tại** |
-| Khi chưa có container | Tạo và khởi động | Tạo, để trạng thái created | Không có container để khởi động |
-| Khi container đã dừng | Khởi động và áp dụng cấu hình cần thiết | Chuẩn bị/tạo lại nếu cần, **không chạy** | Khởi động container cũ |
-| Khi sửa YAML (image, cổng, environment...) | Có thể tạo lại container để áp dụng | Có thể chuẩn bị lại container theo cấu hình và tùy chọn | **Không áp dụng** thay đổi vào container cũ |
-| Có chạy tiến trình ứng dụng sau lệnh? | Có, trừ khi dùng tùy chọn không khởi động | Không | Có |
-| Quan sát log trực tiếp mặc định | `up` không có `-d` gắn vào log | Không | Không gắn log liên tục |
-| Dùng khi nào | Dựng môi trường lần đầu, cập nhật stack | Chuẩn bị container cho bước chạy sau | Tiếp tục stack đã `stop`, không đổi cấu hình |
+| Goal | Create/update and run the stack according to configuration | Create containers from the model, **without running** | Restart **existing** containers |
+| When no container exists yet | Creates and starts | Creates and leaves in `created` state | No container to start |
+| When container is stopped | Starts and applies necessary configuration | Prepares/recreates if needed, **does not run** | Starts the old container |
+| When YAML is edited (image, ports, environment, etc.) | Can recreate containers to apply changes | Can re-prepare containers per configuration and options | **Does not apply** changes to old containers |
+| Runs the application process after the command? | Yes, unless using a no-start option | No | Yes |
+| Default live log attachment | `up` without `-d` attaches to logs | No | Does not attach continuously to logs |
+| When to use | Standing up an environment initially, updating a stack | Preparing containers for a later start step | Resuming a `stop`ped stack with no config changes |
 
-**Quy tắc chọn nhanh:** muốn đảm bảo service được tạo và chạy theo `compose.yaml` hiện tại, dùng `up`; muốn tạo sẵn container mà chưa chạy, dùng `create`; muốn bật lại container từng dừng mà không thay đổi cấu hình, dùng `start`.
+**Quick selection rule:** to ensure services are created and running per the current `compose.yaml`, use `up`; to pre-create containers without running them yet, use `create`; to turn previously stopped containers back on without changing configuration, use `start`.
 
-### Các lệnh khác dễ bị nhầm
+### Other Easily Confused Commands
 
-- `docker compose stop`: dừng container hiện có **nhưng giữ container**.
-- `docker compose restart`: khởi động lại container hiện có, **không áp dụng YAML mới**.
-- `docker compose down`: dừng và **xóa container cùng network** Compose quản lý; mặc định **giữ named volume**.
-- `docker compose build`: build image cho service có `build`, chưa phải khởi động cả stack.
-- `docker compose run`: tạo container chạy tác vụ một lần theo service; mục đích khác với `up` duy trì các service của stack.
-- `docker compose exec`: chạy lệnh **bên trong container đang chạy**, không phải lệnh tạo hoặc khởi động container mới.
+- `docker compose stop`: stops existing containers **while keeping the containers**.
+- `docker compose restart`: restarts existing containers, **does not apply new YAML**.
+- `docker compose down`: stops and **removes containers and networks** managed by Compose; **keeps named volumes** by default.
+- `docker compose build`: builds images for services with `build`, without starting the whole stack.
+- `docker compose run`: creates a container to run a one-off task for a service; its purpose differs from `up`, which maintains the stack's services.
+- `docker compose exec`: runs a command **inside an already running container**, not a command to create or start a new container.
 
-## 3. Môi trường thực hành PostgreSQL + Adminer
+## 3. Hands-On Environment: PostgreSQL + Adminer
 
-Ta dùng stack hai service để quan sát rõ trạng thái created, running và stopped. PostgreSQL có named volume lưu dữ liệu, mật khẩu được cấp qua secret file và healthcheck; Adminer phụ thuộc DB để truy cập từ trình duyệt. Các ví dụ phù hợp với môi trường phát triển hoặc kiểm thử tích hợp, không phải cấu hình production đầy đủ.
+We will use a two-service stack to clearly observe the `created`, `running`, and `stopped` states. PostgreSQL has a named volume to persist data, a password provided via a secret file, and a healthcheck; Adminer depends on the DB for browser access. These examples are suitable for development or integration testing environments, not a full production configuration.
 
-**Yêu cầu:** Docker Engine/Docker Desktop và Docker Compose CLI v2 hoạt động. Xác minh bằng:
+**Prerequisites:** Working Docker Engine/Docker Desktop and Docker Compose CLI v2. Verify with:
 
 ~~~bash
 docker compose version
 docker info
 ~~~
 
-Tạo thư mục lab:
+Create the lab directory:
 
 ~~~text
 compose-lifecycle-lab/
@@ -87,7 +87,7 @@ compose-lifecycle-lab/
     └── db_password.txt
 ~~~
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 name: compose-lifecycle-lab
@@ -135,7 +135,7 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Nội dung `.env`:
+Contents of `.env`:
 
 ~~~dotenv
 DB_USER=demo
@@ -143,9 +143,9 @@ DB_NAME=demo_db
 ADMINER_PORT=8080
 ~~~
 
-Tạo `secrets/db_password.txt` chứa một mật khẩu mạnh trên một dòng. Không đưa tệp mật khẩu vào Git; thêm `secrets/` vào `.gitignore` và bảo vệ quyền đọc file. Secret từ file cục bộ được mount trong container được cấp quyền; nó không tự biến thành kho secret mã hóa hoặc dịch vụ Docker Swarm secret.
+Create `secrets/db_password.txt` containing a strong password on a single line. Do not commit the password file to Git; add `secrets/` to `.gitignore` and protect file read permissions. A local file secret mounted into a container grants read access; it does not automatically turn into an encrypted secret store or a Docker Swarm secret service.
 
-**Đọc cấu hình trước khi chạy:**
+**Read the configuration before running:**
 
 ~~~bash
 docker compose config -q
@@ -153,28 +153,28 @@ docker compose config
 docker compose config --services
 ~~~
 
-- `config -q` giúp phát hiện lỗi cú pháp/schema cơ bản mà không in toàn bộ cấu hình.
-- `config` cho thấy mô hình sau nội suy các giá trị từ `.env`; lệnh này **không tạo container**.
-- `--services` liệt kê `db` và `adminer`, là tên logic để tham chiếu trong lệnh Compose.
-- `.env` phục vụ nội suy `${...}`; không tự động đưa tất cả biến vào container nếu chúng không được khai báo tại `environment` hoặc `env_file`.
+- `config -q` detects basic syntax/schema errors without printing the entire configuration.
+- `config` shows the model after interpolating values from `.env`; this command **does not create containers**.
+- `--services` lists `db` and `adminer`, which are logical names referenced in Compose commands.
+- `.env` serves `${...}` interpolation; it does not automatically inject all variables into containers unless they are declared under `environment` or `env_file`.
 
-Các phần quan trọng của mô hình:
+Key parts of the model:
 
-| Thành phần | Điều gì diễn ra khi container chạy? |
+| Component | What happens when the containers run? |
 | --- | --- |
-| `services.db` | PostgreSQL chạy trên cổng nội bộ `5432`, không publish cổng ra host. |
-| `services.adminer` | Web Adminer chạy cổng `8080` trong container, map ra `127.0.0.1:8080` trên host. |
-| `networks.backend` | Hai service cùng network, Adminer truy cập DB qua hostname `db`. |
-| `volumes.db_data` | Docker named volume gắn vào nơi PostgreSQL lưu dữ liệu, tồn tại qua lần tạo lại container. |
-| `secrets.db_password` | Cấp file `/run/secrets/db_password` cho DB; image PostgreSQL đọc qua `POSTGRES_PASSWORD_FILE`. |
-| `healthcheck` | `pg_isready` kiểm tra DB có chấp nhận kết nối; trả healthy/unhealthy sau khi container chạy. |
-| `depends_on` | Khi Compose khởi động theo phụ thuộc, yêu cầu DB healthy trước khi khởi động Adminer. |
+| `services.db` | PostgreSQL runs on internal port `5432`, with no port published to the host. |
+| `services.adminer` | Adminer web UI runs on port `8080` inside the container, mapped to `127.0.0.1:8080` on the host. |
+| `networks.backend` | Both services share the network; Adminer reaches the DB via hostname `db`. |
+| `volumes.db_data` | A Docker named volume attached to where PostgreSQL stores data, persisting across container recreations. |
+| `secrets.db_password` | Provides `/run/secrets/db_password` to the DB; the PostgreSQL image reads it via `POSTGRES_PASSWORD_FILE`. |
+| `healthcheck` | `pg_isready` checks if the DB accepts connections; returns healthy/unhealthy after the container starts. |
+| `depends_on` | When Compose starts following dependencies, requires the DB to be healthy before starting Adminer. |
 
-`$$POSTGRES_USER` và `$$POSTGRES_DB` trong healthcheck giữ dấu `$` cho shell **bên trong container**, tránh nội suy quá sớm ở máy host.
+`$$POSTGRES_USER` and `$$POSTGRES_DB` in the healthcheck preserve the `$` sign for the shell **inside the container**, avoiding premature interpolation on the host machine.
 
-## 4. Thí nghiệm A: create tạo container nhưng chưa chạy
+## 4. Experiment A: `create` Creates Containers Without Running Them
 
-Trong thư mục lab, sau khi cấu hình hợp lệ:
+In the lab directory, once the configuration is valid:
 
 ~~~bash
 docker compose create
@@ -183,23 +183,23 @@ docker compose ps -a -q db
 docker compose ps -a -q adminer
 ~~~
 
-`docker compose create` chuẩn bị container theo định nghĩa các service. Nếu image chưa sẵn có, Compose cần lấy hoặc xây dựng image theo chính sách và tùy chọn tương ứng. Các tài nguyên cần thiết như network và volume có thể được chuẩn bị trong giai đoạn tạo. Nhưng **create không khởi động tiến trình PostgreSQL hoặc Adminer**.
+`docker compose create` prepares containers according to the service definitions. If an image is not yet available locally, Compose will pull or build the image based on the corresponding policy and options. Necessary resources such as networks and volumes can be prepared during the creation phase. However, **`create` does not start the PostgreSQL or Adminer processes**.
 
-Kết quả quan sát dự kiến:
+Expected observations:
 
-| Hạng mục | Sau `create` |
+| Item | After `create` |
 | --- | --- |
-| Container DB | Tồn tại trong Docker Engine; trạng thái `created`. |
-| Container Adminer | Tồn tại; trạng thái `created`. |
-| Tiến trình PostgreSQL | Chưa chạy, chưa khởi tạo database từ image. |
-| Healthcheck DB | Chưa có chu kỳ kiểm tra khi tiến trình chưa chạy. |
-| Cổng Adminer trên host | Chưa có ứng dụng Adminer đang phục vụ kết nối. |
-| Network Compose | Được chuẩn bị để kết nối container theo cấu hình. |
-| Named volume DB | Có thể đã được tạo và mount theo cấu hình, chưa có dữ liệu do tiến trình DB ghi. |
+| DB Container | Exists in Docker Engine; state is `created`. |
+| Adminer Container | Exists; state is `created`. |
+| PostgreSQL Process | Not running yet; database not initialized from the image yet. |
+| DB Healthcheck | No check cycles yet since the process is not running. |
+| Adminer Port on Host | No Adminer application serving connections yet. |
+| Compose Network | Prepared to connect containers per the configuration. |
+| DB Named Volume | May have been created and mounted per configuration, with no data written by the DB process yet. |
 
-**Quan sát bằng `ps -a` thay vì chỉ `ps`:** lệnh `docker compose ps` mặc định tập trung container đang chạy; với `-a` nó cho thấy cả container đã tạo nhưng chưa chạy hoặc đã thoát. Tên container ở Compose v2 thông thường có dạng `compose-lifecycle-lab-db-1` và `compose-lifecycle-lab-adminer-1`, song hãy lấy tên thực tế từ `ps -a`.
+**Observe with `ps -a` instead of just `ps`:** `docker compose ps` defaults to focusing on running containers; with `-a`, it shows containers that are created but not yet running or have exited. In Compose v2, container names typically look like `compose-lifecycle-lab-db-1` and `compose-lifecycle-lab-adminer-1`, though you should always get the actual names from `ps -a`.
 
-Muốn quan sát chi tiết trạng thái bằng Docker Engine, có thể dùng:
+To inspect detailed state via Docker Engine, you can use:
 
 ~~~bash
 docker container inspect compose-lifecycle-lab-db-1
@@ -207,19 +207,19 @@ docker network ls --filter "label=com.docker.compose.project=compose-lifecycle-l
 docker volume ls --filter "label=com.docker.compose.project=compose-lifecycle-lab"
 ~~~
 
-Trong kết quả container inspect, tìm `State.Status`, `Config.Image`, `Config.Labels`, `NetworkSettings` và `Mounts`. Đừng nhầm **container đã được tạo** với **database đã chạy**: chưa thể chạy `docker compose exec db ...` khi DB vẫn `created`, vì `exec` cần container đang hoạt động.
+In the container inspect output, look for `State.Status`, `Config.Image`, `Config.Labels`, `NetworkSettings`, and `Mounts`. Do not confuse **a created container** with **a running database**: you cannot run `docker compose exec db ...` while the DB is still `created`, because `exec` requires an active running container.
 
-> Khi ứng dụng chưa chạy, bạn vẫn có thể kiểm tra cấu hình container và tài nguyên đã cấp, nhưng không thể kết luận healthcheck đạt hoặc endpoint web trả lời.
+> When the application is not running yet, you can still inspect the container configuration and allocated resources, but you cannot conclude that the healthcheck passes or that the web endpoint responds.
 
-### Khi nào `create` có ích?
+### When Is `create` Useful?
 
-`create` hữu ích khi quy trình vận hành tách rõ **bước chuẩn bị** và **bước chạy**, chẳng hạn muốn quan sát container, mount, environment hoặc port mapping trước khi tiến trình ứng dụng bắt đầu; hoặc công cụ điều phối bên ngoài sẽ phát lệnh `start` sau. Trong quy trình thường ngày chỉ cần dựng stack đang chạy, `up -d` gọn hơn vì thực hiện cả việc chuẩn bị và khởi động.
+`create` is useful when an operational workflow separates the **preparation step** from the **execution step**—for example, when you want to inspect containers, mounts, environment, or port mappings before application processes start, or when an external orchestration tool will issue `start` later. In everyday workflows where you just need to bring up a running stack, `up -d` is more concise because it performs both preparation and startup.
 
-Một cách gần tương đương về ý định là `docker compose up --no-start`: áp dụng bước tạo nhưng để container chưa khởi động. Tuy nhiên khi học phân biệt CLI, `create` làm rõ hành động “tạo, chưa chạy”.
+A closely equivalent option in intent is `docker compose up --no-start`: it applies the creation step while leaving containers unstarted. However, when learning to distinguish CLI commands, `create` makes the “create, do not run yet” action explicit.
 
-## 5. Thí nghiệm B: start chạy container đã có
+## 5. Experiment B: `start` Runs Existing Containers
 
-Tiếp tục ngay sau `create`:
+Continue immediately after `create`:
 
 ~~~bash
 docker compose start
@@ -227,9 +227,9 @@ docker compose ps
 docker compose logs --tail=80 db
 ~~~
 
-`docker compose start` yêu cầu Docker Engine **khởi động các container Compose đang tồn tại**. Sau lệnh, các container có thể chuyển sang `running`. PostgreSQL có thể cần thời gian khởi tạo dữ liệu lần đầu; xem `ps` và log để biết DB đã nhận kết nối chưa. Nếu service không khởi động được do thiếu file, lỗi bind port hoặc lỗi ứng dụng, lệnh có thể thất bại hay container thoát sớm, cần kiểm tra `ps -a` và log.
+`docker compose start` instructs Docker Engine to **start existing Compose containers**. After the command, the containers can transition to `running`. PostgreSQL may need time for initial data initialization; check `ps` and logs to see if the DB is accepting connections yet. If a service fails to start due to a missing file, port bind error, or application error, the command may fail or the container may exit early, requiring you to check `ps -a` and logs.
 
-Xác nhận trạng thái:
+Verify the state:
 
 ~~~bash
 docker compose ps -a
@@ -237,89 +237,89 @@ docker compose exec db pg_isready -U demo -d demo_db
 docker compose logs --tail=50 adminer
 ~~~
 
-Nếu DB chưa ready, `pg_isready` có thể trả mã lỗi; kiểm tra lại log và chờ hoàn thành khởi tạo. Dùng giá trị user/database thực tế nếu đã thay `DB_USER` hoặc `DB_NAME`.
+If the DB is not ready yet, `pg_isready` may return a non-zero exit code; check the logs again and wait for initialization to complete. Use your actual user/database values if you changed `DB_USER` or `DB_NAME`.
 
-Khi Adminer phục vụ, mở **http://localhost:8080** trên máy chạy Docker. Trong Adminer, chọn PostgreSQL, server `db`, user `demo`, database `demo_db` và mật khẩu trong file secret. Trình duyệt kết nối vào cổng publish của Adminer; bên trong network Compose, Adminer kết nối tới hostname `db` và cổng `5432`.
+Once Adminer is serving, open **http://localhost:8080** on the machine running Docker. In Adminer, select PostgreSQL, server `db`, user `demo`, database `demo_db`, and the password from the secret file. The browser connects to Adminer's published port; inside the Compose network, Adminer connects to hostname `db` on port `5432`.
 
-**Giới hạn quan trọng của `start`:** nó khởi động cấu hình container **đã được tạo từ trước**. Nếu bạn sửa `compose.yaml` hoặc `.env` sau khi `create`, `start` không tạo lại container để áp dụng cổng, image, biến môi trường hoặc mount mới. Để đồng bộ định nghĩa service, chạy lại `docker compose up -d`.
+**Important limitation of `start`:** it starts the container configuration **that was previously created**. If you edit `compose.yaml` or `.env` after `create`, `start` will not recreate containers to apply new ports, images, environment variables, or mounts. To synchronize service definitions, run `docker compose up -d` again.
 
-### Vì sao healthcheck và phụ thuộc vẫn đáng quan sát?
+### Why Are Healthchecks and Dependencies Still Worth Observing?
 
-`depends_on: condition: service_healthy` diễn tả yêu cầu phụ thuộc giữa service, rõ nhất khi Compose thực hiện quy trình tạo/khởi động bằng `up`. Nó không tự thay thế các cơ chế ứng dụng phải có như retry kết nối DB. Một container có thể đang `running` nhưng healthcheck báo `unhealthy`; chính sách điều phối khởi động không bảo đảm ứng dụng duy trì khỏe mạnh vĩnh viễn.
+`depends_on: condition: service_healthy` expresses a dependency requirement between services, clearest when Compose performs creation/startup via `up`. It does not replace mechanisms the application must implement itself, such as DB connection retries. A container can be `running` while its healthcheck reports `unhealthy`; startup orchestration policies do not guarantee an application stays healthy forever.
 
-Khi cần chờ sẵn sàng sau khi tạo/khởi động theo mô hình, dùng một lần:
+When you need to wait for readiness after creating/starting per the model, use once:
 
 ~~~bash
 docker compose up -d --wait
 docker compose ps
 ~~~
 
-Tùy phiên bản Compose, `--wait` đợi các service đạt running hoặc healthy theo healthcheck của chúng. Với Adminer chưa có healthcheck trong ví dụ, chỉ biết container running chứ chưa chắc mọi HTTP request đã đáp ứng. Nếu CLI không hỗ trợ `--wait`, chạy `up -d` rồi theo dõi `ps` và log.
+Depending on the Compose version, `--wait` waits for services to reach `running` or `healthy` according to their healthchecks. For Adminer, which has no healthcheck in this example, you only know the container is running, not necessarily that every HTTP request is being served. If your CLI does not support `--wait`, run `up -d` and then monitor `ps` and logs.
 
-## 6. Thí nghiệm C: up tự tạo và chạy theo cấu hình
+## 6. Experiment C: `up` Automatically Creates and Runs Per Configuration
 
-Giả sử bạn chưa tạo gì, hoặc đã `down` xóa các container. Thông thường chỉ cần:
+Suppose you haven't created anything yet, or you ran `down` to remove the containers. Usually, all you need is:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-`up` kết hợp các bước cần thiết để ứng dụng chạy theo mô hình Compose hiện tại:
+`up` combines the steps required to get the application running according to the current Compose model:
 
-1. Đọc và nội suy cấu hình.
-2. Chuẩn bị image theo chính sách/tùy chọn, tạo network, volume và container còn thiếu.
-3. Đối chiếu container service đang có với cấu hình/image được yêu cầu, tạo lại những container cần thay đổi.
-4. Khởi động các service chưa chạy và xử lý các quan hệ phụ thuộc mà Compose hỗ trợ.
-5. Với `-d`, trả terminal về để container tiếp tục chạy ở nền.
+1. Read and interpolate the configuration.
+2. Prepare images per policy/options, and create missing networks, volumes, and containers.
+3. Compare existing service containers against the requested configuration/image, recreating any containers that need changes.
+4. Start unstarted services and handle dependencies supported by Compose.
+5. With `-d`, return the terminal so containers continue running in the background.
 
-**`up` có thể tạo lại container đang tồn tại.** Ví dụ, sửa ánh xạ cổng `adminer` từ `8080` sang `8081` rồi chạy `up -d`, Compose cần thay container Adminer vì mapping cổng thuộc cấu hình khi tạo container. Việc thay container có thể gây gián đoạn ngắn. Volume DB vẫn có thể được gắn lại mà không xóa dữ liệu.
+**`up` can recreate existing containers.** For example, if you change `adminer`'s port mapping from `8080` to `8081` and run `up -d`, Compose needs to replace the Adminer container because port mappings are fixed at container creation time. Replacing a container can cause a brief interruption. The DB volume can still be reattached without deleting data.
 
-### `up` ở foreground và detached khác nhau
+### Foreground vs. Detached `up`
 
 ~~~bash
 docker compose up
 ~~~
 
-Dạng mặc định gắn terminal vào output từ các service để theo dõi log. Nếu bạn nhấn `Ctrl+C` để dừng lệnh foreground theo cách thông thường, Compose cũng dừng các container của phiên đó. Đối với môi trường cần chạy ở nền khi terminal được trả về, dùng:
+The default form attaches the terminal to output from the services to follow logs. If you press `Ctrl+C` to stop the foreground command normally, Compose also stops the containers from that session. For environments that need to run in the background while returning the terminal, use:
 
 ~~~bash
 docker compose up -d
 docker compose logs -f
 ~~~
 
-Lệnh `logs -f` chỉ theo dõi log; nhấn `Ctrl+C` ở màn hình log không có nghĩa dừng các container đang chạy ở chế độ detached. Cần dừng stack thì dùng `docker compose stop` hoặc `docker compose down` tùy mục tiêu.
+The `logs -f` command only tails logs; pressing `Ctrl+C` in the log view does not stop containers running in detached mode. To stop the stack, use `docker compose stop` or `docker compose down` depending on your goal.
 
-### Cờ CLI của `up` cần hiểu đúng
+### CLI Flags of `up` to Understand Correctly
 
-| Tùy chọn | Hành vi chính | Dùng khi |
+| Option | Primary Behavior | When to Use |
 | --- | --- | --- |
-| `-d` / `--detach` | Chạy container ở nền, trả terminal. | Môi trường dev/test. |
-| `--wait` | Đợi service running/healthy; chế độ này hoạt động detached. | Kịch bản kiểm thử cần kiểm tra sẵn sàng cơ bản. |
-| `--build` | Build image trước khi khởi động các service có `build`. | Mã nguồn ứng dụng thay đổi. |
-| `--force-recreate` | Buộc tạo lại container dù Compose không phát hiện thay đổi cấu hình/image. | Chủ động làm mới container. |
-| `--no-recreate` | Không tạo lại container hiện có. | Có lý do rõ ràng để giữ container đang tồn tại. |
-| `--no-start` | Tạo/chuẩn bị container nhưng không khởi động. | Muốn chuẩn bị trước tương tự mục đích `create`. |
-| `--remove-orphans` | Dọn container của service không còn trong mô hình hiện tại. | Đã xác nhận các service cũ có thể bỏ. |
+| `-d` / `--detach` | Runs containers in the background, returns terminal. | Dev/test environments. |
+| `--wait` | Waits for services to be running/healthy; implies detached mode. | Test scripts needing basic readiness checks. |
+| `--build` | Builds images before starting services with `build`. | Application source code has changed. |
+| `--force-recreate` | Forces container recreation even if Compose detects no config/image changes. | Intentionally refreshing containers. |
+| `--no-recreate` | Does not recreate existing containers. | When there is a clear reason to preserve existing containers. |
+| `--no-start` | Creates/prepares containers without starting them. | Wanting to pre-stage similarly to `create`. |
+| `--remove-orphans` | Cleans up containers for services no longer in the current model. | After confirming old services can be removed. |
 
-Một số cờ có thể xung đột về ý nghĩa hoặc không phù hợp khi dùng cùng nhau. Trước khi dùng `--force-recreate`, cân nhắc tác động lên kết nối và các tác vụ đang chạy; **tạo lại container không tự xóa named volume**, nhưng tiến trình trong container bị thay thế.
+Some flags may conflict in meaning or be inappropriate together. Before using `--force-recreate`, consider the impact on active connections and running tasks; **recreating a container does not automatically delete named volumes**, but the process inside the container is replaced.
 
-### Tải image mới từ registry có tự động không?
+### Are New Images Pulled from the Registry Automatically?
 
-Không nên hiểu `up` là một bộ giám sát tự động cập nhật mọi tag image từ xa. Nếu image đang ở local và chính sách pull không yêu cầu kiểm tra bản mới, Compose có thể dùng image hiện có. Khi chủ động muốn lấy image cập nhật rồi áp dụng:
+Do not think of `up` as a watcher that automatically updates every remote image tag. If an image is already local and the pull policy does not require checking for updates, Compose can use the existing image. When you intentionally want to fetch updated images and apply them:
 
 ~~~bash
 docker compose pull
 docker compose up -d
 ~~~
 
-Đối với môi trường kiểm thử có yêu cầu tái tạo chính xác, nên dùng phiên bản image cụ thể hoặc digest, đồng thời quản lý dữ liệu volume, biến môi trường và secret. Một image tag cố định theo số phiên bản vẫn có thể bị cập nhật trên registry nếu nhà phát hành thay đổi tag.
+For test environments requiring exact reproducibility, use specific image versions or digests while managing volume data, environment variables, and secrets. A version-pinned image tag can still be overwritten on a registry if the publisher mutates the tag.
 
-## 7. Thí nghiệm D: stop → start; down → up
+## 7. Experiment D: `stop` → `start`; `down` → `up`
 
-Điểm dễ nhớ nhất là **`stop` giữ container, còn `down` xóa container**.
+The easiest point to remember is that **`stop` keeps containers, whereas `down` removes containers**.
 
-### Trường hợp 1: tạm dừng rồi tiếp tục
+### Case 1: Pause and Resume
 
 ~~~bash
 docker compose stop
@@ -328,9 +328,9 @@ docker compose start
 docker compose ps
 ~~~
 
-Sau `stop`, container DB/Adminer còn tồn tại và thường có trạng thái `exited`. `start` khởi động lại chính các container đó. Nếu không có thay đổi yêu cầu áp dụng, quy trình này phù hợp với việc tạm dừng stack và tiếp tục sau đó.
+After `stop`, the DB/Adminer containers still exist and typically have status `exited`. `start` restarts those exact containers. If no changes need to be applied, this workflow fits pausing a stack and resuming it later.
 
-Bạn có thể so container ID trước/sau:
+You can compare container IDs before and after:
 
 ~~~bash
 docker compose ps -q db
@@ -339,9 +339,9 @@ docker compose start
 docker compose ps -q db
 ~~~
 
-Đối với một container chỉ bị stop rồi start, ID giữ nguyên vì đối tượng container không bị xóa. Nếu container đã bị tạo lại bằng lệnh khác ở giữa, kết luận này không còn đúng.
+For a container that is only stopped and started, the ID remains unchanged because the container object was never deleted. If the container was recreated by another command in between, that no longer holds.
 
-### Trường hợp 2: xóa container rồi tạo lại
+### Case 2: Remove Containers and Recreate
 
 ~~~bash
 docker compose down
@@ -349,37 +349,37 @@ docker compose ps -a
 docker compose start
 ~~~
 
-Sau `down`, container của project không còn; vì vậy `start` **không thể tự tạo lại stack**. Cách phù hợp là:
+After `down`, the project's containers are gone; therefore, `start` **cannot recreate the stack on its own**. The appropriate approach is:
 
 ~~~bash
 docker compose up -d --wait
 docker compose ps
 ~~~
 
-Sau `up`, DB và Adminer được tạo lại với container ID mới. Named volume `db_data` vẫn thường tồn tại vì `down` **mặc định giữ named volume**, nhờ đó dữ liệu DB có thể tiếp tục được dùng. Network do Compose quản lý sẽ được tạo lại nếu đã bị xóa.
+After `up`, DB and Adminer are recreated with new container IDs. The named volume `db_data` typically remains because `down` **keeps named volumes by default**, allowing DB data to continue being used. Compose-managed networks are recreated if they were removed.
 
-### Bảng vòng đời tài nguyên
+### Resource Lifecycle Table
 
-| Lệnh | Container | Network do Compose quản lý | Named volume | Dữ liệu ứng dụng |
+| Command | Containers | Compose-Managed Networks | Named Volumes | Application Data |
 | --- | --- | --- | --- | --- |
-| `create` | Tạo, chưa chạy | Chuẩn bị khi cần | Tạo/gắn khi cần | Chưa có dữ liệu do ứng dụng đang chạy tạo |
-| `start` | Khởi động container đang có | Dùng network của container | Dùng mount đã cấu hình | Giữ theo trạng thái lưu trữ hiện tại |
-| `up -d` | Tạo/khởi động/tạo lại khi cần | Tạo/dùng lại khi cần | Tạo/dùng lại khi cần | Named volume vẫn lưu dữ liệu nếu không xóa |
-| `stop` | Dừng, giữ container | Giữ | Giữ | Giữ trên volume |
-| `down` | Xóa container | Xóa network project có thể xóa | **Giữ mặc định** | Thường giữ nếu lưu trên named volume |
-| `down --volumes` | Xóa container | Xóa network project | **Xóa named volume khai báo và anonymous volume liên quan** | Có thể **mất dữ liệu không thể khôi phục** nếu chưa sao lưu |
+| `create` | Created, not running | Prepared as needed | Created/attached as needed | No data written by a running app yet |
+| `start` | Starts existing containers | Uses containers' existing networks | Uses configured mounts | Preserved per current storage state |
+| `up -d` | Creates/starts/recreates as needed | Creates/reuses as needed | Creates/reuses as needed | Named volumes retain data unless deleted |
+| `stop` | Stops, keeps containers | Kept | Kept | Preserved on volumes |
+| `down` | Removes containers | Removes removable project networks | **Kept by default** | Usually preserved if stored on named volumes |
+| `down --volumes` | Removes containers | Removes project networks | **Removes declared named volumes and related anonymous volumes** | Can cause **unrecoverable data loss** if not backed up |
 
-Không chạy `docker compose down --volumes` trên môi trường chứa dữ liệu cần giữ. Trong thực hành, muốn reset hoàn toàn cơ sở dữ liệu để kiểm thử từ đầu thì cần chủ động quyết định và sao lưu nếu cần. Lệnh `down` không xóa secret file ở máy host hoặc image cục bộ theo mặc định.
+Do not run `docker compose down --volumes` on an environment containing data you need to keep. In practice, if you want to completely reset a database to test from scratch, decide deliberately and back up if necessary. By default, `down` does not delete secret files on the host or local images.
 
-## 8. Thí nghiệm E: sửa cấu hình và kiểm tra lệnh nào áp dụng
+## 8. Experiment E: Edit Configuration and Check Which Command Applies It
 
-Khi container đã được tạo với cổng `8080`, thay dòng trong `.env`:
+Once the container has been created with port `8080`, edit the line in `.env`:
 
 ~~~dotenv
 ADMINER_PORT=8081
 ~~~
 
-Sau đó thực hiện:
+Then run:
 
 ~~~bash
 docker compose config
@@ -388,9 +388,9 @@ docker compose start adminer
 docker compose ps
 ~~~
 
-`docker compose config` lúc này cho thấy cổng host **mong muốn** là `8081`. Nhưng `start adminer` khởi động container cũ với port mapping đã được tạo trước đó, nên nó vẫn dùng mapping cũ `8080`. Đây là ví dụ điển hình cho việc **file Compose đã đổi nhưng container thực tế chưa đổi**.
+`docker compose config` now shows the **desired** host port as `8081`. However, `start adminer` starts the old container with its previously created port mapping, so it still uses the old `8080` mapping. This is a classic example of **the Compose file changing while the actual container has not changed**.
 
-Áp dụng bằng:
+Apply it with:
 
 ~~~bash
 docker compose up -d
@@ -398,32 +398,32 @@ docker compose ps
 docker compose port adminer 8080
 ~~~
 
-Lúc này Compose có thể tạo lại container Adminer và map cổng host theo giá trị mới, dự kiến `127.0.0.1:8081`. Kiểm tra URL mới trên trình duyệt. Cách này cũng áp dụng với thay đổi image, environment, mount, healthcheck và phần cấu hình service cần tạo lại.
+Compose can now recreate the Adminer container and map the host port to the new value, expected to be `127.0.0.1:8081`. Verify the new URL in your browser. The same applies to changes in image, environment, mounts, healthcheck, and service configuration that require recreation.
 
-**Cần phân biệt cập nhật cấu hình với dữ liệu DB:** đổi `DB_USER`, `DB_NAME` hoặc file mật khẩu sau khi PostgreSQL đã khởi tạo volume không tự đổi người dùng/database/mật khẩu trong dữ liệu cũ. Các biến khởi tạo của official PostgreSQL image chủ yếu có tác dụng khi thư mục dữ liệu trống. Muốn sửa dữ liệu DB phải dùng SQL/migration hoặc quy trình quản trị, không dùng `up` như một lệnh sửa nội dung database.
+**Distinguish configuration updates from DB data:** changing `DB_USER`, `DB_NAME`, or the password file after PostgreSQL has already initialized the volume does not automatically change users/databases/passwords inside the existing data. The initialization variables of the official PostgreSQL image primarily take effect when the data directory is empty. To modify DB data, use SQL/migrations or administrative procedures—do not use `up` as a command to alter database contents.
 
-### Khi nào `create` cần dùng lại?
+### When Is `create` Needed Again?
 
-Nếu muốn chuẩn bị container theo YAML mới nhưng **chưa cho ứng dụng chạy**, có thể dùng `docker compose create` để chuẩn bị và quan sát trạng thái. Tuy nhiên việc kiểm soát container có sẵn, tạo lại hay giữ lại cần xem các tùy chọn như `--no-recreate` và `--force-recreate` mà phiên bản Compose hỗ trợ. Với nhu cầu thông thường là **áp dụng cấu hình và chạy**, `up -d` dễ truyền đạt ý định nhất. `start` là lệnh rõ nghĩa khi **không có yêu cầu cập nhật**.
+If you want to prepare containers according to new YAML **without running the application yet**, you can use `docker compose create` to prepare and inspect state. However, controlling whether existing containers are recreated or preserved requires checking options like `--no-recreate` and `--force-recreate` supported by your Compose version. For the standard need of **applying configuration and running**, `up -d` communicates intent most clearly. `start` is the clear command when **no update is required**.
 
-## 9. Tình huống lỗi thực tế và lệnh phù hợp
+## 9. Real-World Failure Scenarios and Appropriate Commands
 
-| Tình huống | Nên dùng/kiểm tra | Lý do |
+| Scenario | Recommended Command/Check | Reason |
 | --- | --- | --- |
-| Mới clone repository, chưa có container | `docker compose config -q`, rồi `up -d` | Cần tạo và chạy ứng dụng. |
-| Muốn chuẩn bị container rồi kiểm tra inspect trước khi tiến trình chạy | `docker compose create`, `ps -a`, `docker container inspect` | Chỉ tạo; chưa phục vụ HTTP/DB. |
-| Vừa `docker compose stop`, không sửa cấu hình | `docker compose start` | Container còn tồn tại, chỉ cần khởi động lại. |
-| Vừa `docker compose down`, muốn chạy lại | `docker compose up -d` | `down` đã xóa container, `start` không tạo mới. |
-| Đổi biến cổng/entrypoint/image trong Compose YAML | `docker compose up -d` | Cần đối chiếu và có thể tạo lại container. |
-| Dựng stack cho bài test tích hợp cần DB healthy | `up -d --wait`, `ps`, `logs` | Chờ tín hiệu running/healthy, rồi mới chạy test nghiệp vụ. |
-| Container running nhưng healthcheck unhealthy | `docker compose ps -a`, `logs db`, `exec db ...` | Phải chẩn đoán DB; `start` không tự sửa health lỗi. |
-| DB mất kết nối sau khi Adminer đã chạy | Log ứng dụng, retry kết nối, healthcheck | `depends_on` không thay thế cơ chế phục hồi runtime. |
-| Muốn dọn container nhưng giữ DB | `docker compose down` | Giữ named volume mặc định. |
-| Muốn xóa toàn bộ data lab | Xem volume/sao lưu trước; chỉ khi có chủ ý mới `down --volumes` | Tránh mất dữ liệu. |
+| Freshly cloned repository, no containers yet | `docker compose config -q`, then `up -d` | Need to create and run the application. |
+| Want to prepare containers and inspect them before processes run | `docker compose create`, `ps -a`, `docker container inspect` | Only creates; does not serve HTTP/DB yet. |
+| Just ran `docker compose stop`, no config edits | `docker compose start` | Containers still exist, just need to be started again. |
+| Just ran `docker compose down`, want to run again | `docker compose up -d` | `down` removed the containers; `start` does not create new ones. |
+| Changed port/entrypoint/image variables in Compose YAML | `docker compose up -d` | Need to reconcile and potentially recreate containers. |
+| Standing up stack for integration tests needing a healthy DB | `up -d --wait`, `ps`, `logs` | Wait for running/healthy signals before running business tests. |
+| Container running but healthcheck unhealthy | `docker compose ps -a`, `logs db`, `exec db ...` | Must diagnose the DB; `start` does not fix failing healthchecks. |
+| DB loses connection after Adminer is already running | App logs, connection retries, healthchecks | `depends_on` does not replace runtime recovery mechanisms. |
+| Want to clean up containers while keeping the DB | `docker compose down` | Keeps named volumes by default. |
+| Want to wipe all lab data | Check volumes/back up first; only when intentional run `down --volumes` | Avoid accidental data loss. |
 
-### Quan sát thay vì đoán
+### Observe Instead of Guessing
 
-Dùng các lệnh sau khi một thao tác không cho kết quả mong đợi:
+Use these commands when an operation does not produce the expected result:
 
 ~~~bash
 docker compose config
@@ -433,42 +433,42 @@ docker compose logs --tail=100 adminer
 docker compose ls
 ~~~
 
-- `config` giúp xác nhận **mô hình Compose hiện tại**.
-- `ps -a` cho thấy **trạng thái container thực tế**; phân biệt created, running, exited và health.
-- `logs` giải thích tại sao tiến trình DB/web không khởi động hoặc thoát.
-- `ls` giúp kiểm tra có đang nhìn đúng project Compose hay không.
+- `config` helps verify the **current Compose model**.
+- `ps -a` shows **actual container state**; distinguish created, running, exited, and health.
+- `logs` explains why DB/web processes fail to start or exit.
+- `ls` helps verify whether you are looking at the right Compose project.
 
-Có thể so tên hoặc ID container trước/sau `up` bằng `docker compose ps -q <service>` để xác nhận container có bị thay thế. Khi có nhiều project, dùng `docker compose -p <project> ...` đúng nhất quán để tránh xem hoặc sửa nhầm tài nguyên.
+You can compare container names or IDs before and after `up` using `docker compose ps -q <service>` to confirm whether a container was replaced. When working with multiple projects, use `docker compose -p <project> ...` consistently to avoid inspecting or modifying the wrong resources.
 
-## 10. Các hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-**Hiểu lầm 1: “create đã mở cổng web vì container có cấu hình ports.”** Một container có `HostConfig.PortBindings` nhưng chưa running thì chưa có ứng dụng web đang phục vụ. Tạo container và khởi động tiến trình là hai bước khác nhau.
+**Misconception 1: “`create` already opened the web port because the container has a `ports` configuration.”** A container with `HostConfig.PortBindings` that is not yet running has no web application serving. Creating a container and starting its process are two separate steps.
 
-**Hiểu lầm 2: “start là phiên bản ngắn của up.”** `start` chỉ khởi động container hiện có. `up` còn có thể tạo và tạo lại container để khớp với mô hình Compose mới.
+**Misconception 2: “`start` is a short version of `up`.”** `start` only starts existing containers. `up` can also create and recreate containers to match a new Compose model.
 
-**Hiểu lầm 3: “đổi .env rồi start là đủ.”** Biến môi trường và ánh xạ cổng được cố định trong cấu hình container khi nó được tạo. Cần `up` để áp dụng các phần thay đổi yêu cầu tạo lại.
+**Misconception 3: “Editing `.env` and running `start` is enough.”** Environment variables and port mappings are baked into the container configuration when it is created. You need `up` to apply changes that require recreation.
 
-**Hiểu lầm 4: “down giống stop.”** `stop` giữ container; `down` xóa container và network do project tạo, nhưng mặc định giữ named volume. Sự khác biệt quyết định `start` còn chạy được hay không.
+**Misconception 4: “`down` is the same as `stop`.”** `stop` preserves containers; `down` removes containers and project-created networks, though it keeps named volumes by default. That difference determines whether `start` can still run.
 
-**Hiểu lầm 5: “running là healthy.”** Running nói rằng tiến trình container đang hoạt động; healthy nói rằng phép healthcheck thành công. Một service có thể running nhưng unhealthy.
+**Misconception 5: “`running` means `healthy`.”** Running means the container process is active; healthy means the healthcheck succeeded. A service can be running yet unhealthy.
 
-**Hiểu lầm 6: “up -d tự theo dõi và sửa mọi thay đổi mãi mãi.”** `up` áp dụng trạng thái tại thời điểm gọi; chỉnh sửa YAML không được tự triển khai khi lệnh kết thúc. Docker Engine có chính sách restart và ứng dụng có thể có retry, nhưng chúng có mục đích khác một vòng điều khiển liên tục.
+**Misconception 6: “`up -d` watches and fixes every change forever.”** `up` applies state at the time it is invoked; editing YAML is not automatically deployed once the command finishes. Docker Engine has restart policies and apps can have retries, but they serve a different purpose than a continuous reconciliation loop.
 
-**Hiểu lầm 7: “tạo lại container xóa hết dữ liệu.”** Dữ liệu trong writable layer của container có thể mất khi container bị thay, còn dữ liệu trong named volume được giữ nếu không xóa volume và service gắn lại đúng volume. Cần phân biệt **vòng đời container** với **vòng đời dữ liệu**.
+**Misconception 7: “Recreating a container deletes all data.”** Data in a container's writable layer can be lost when the container is replaced, whereas data in a named volume is preserved if the volume is not deleted and the service reattaches to the same volume. Distinguish **container lifecycle** from **data lifecycle**.
 
-## 11. Bài tập thực hành tự kiểm tra
+## 11. Self-Check Hands-On Exercises
 
-Thực hiện lần lượt với stack `compose-lifecycle-lab`:
+Perform these sequentially with the `compose-lifecycle-lab` stack:
 
-1. **Phân biệt mô hình và runtime.** Trước khi chạy, dùng `docker compose config -q` và `config --services`. Vì sao các lệnh này chưa thể khiến `http://localhost:8080` hoạt động?
-2. **Tạo nhưng chưa chạy.** Chạy `docker compose create` rồi `ps -a`. Ghi lại trạng thái của `db` và `adminer`. Vì sao `docker compose exec db ...` chưa phù hợp ở thời điểm này?
-3. **Khởi động container cũ.** Chạy `start` rồi `ps` và log. Phân biệt trạng thái running của PostgreSQL với việc kiểm tra `pg_isready`. Nêu hành vi dự kiến của `depends_on`/healthcheck ở giai đoạn khởi động.
-4. **Stop và start.** Ghi container ID của `db`, `stop` rồi `start`, so lại ID. Vì sao nó thường giữ nguyên?
-5. **Down và start.** Chạy `down` rồi `start`. Giải thích vì sao không thể khôi phục stack bằng `start` và thay bằng `up -d`. Kiểm tra named volume còn hay không.
-6. **Sửa cấu hình.** Đổi `ADMINER_PORT` sang `8081`, thử `stop adminer`/`start adminer` rồi quan sát cổng. Tiếp theo `up -d` và quan sát sự khác biệt.
-7. **Dữ liệu bền vững.** Tạo một bảng/record thử trong PostgreSQL, chạy `down` rồi `up`; giải thích vì sao record còn nếu volume được giữ. Nêu nguy cơ khi chạy `down --volumes`.
+1. **Distinguish model and runtime.** Before running, use `docker compose config -q` and `config --services`. Why can't these commands make `http://localhost:8080` work yet?
+2. **Create without running.** Run `docker compose create` then `ps -a`. Record the status of `db` and `adminer`. Why isn't `docker compose exec db ...` appropriate at this moment?
+3. **Start existing containers.** Run `start`, then `ps` and logs. Distinguish PostgreSQL's `running` state from the `pg_isready` check. State the expected behavior of `depends_on`/healthcheck during startup.
+4. **Stop and start.** Note the container ID of `db`, run `stop` then `start`, and compare the ID again. Why does it usually stay the same?
+5. **Down and start.** Run `down` then `start`. Explain why you cannot restore the stack with `start` and use `up -d` instead. Check whether the named volume still exists.
+6. **Edit configuration.** Change `ADMINER_PORT` to `8081`, try `stop adminer`/`start adminer`, and observe the port. Next, run `up -d` and observe the difference.
+7. **Persistent data.** Create a test table/record in PostgreSQL, run `down` then `up`; explain why the record remains if the volume is preserved. State the risk of running `down --volumes`.
 
-Ví dụ tạo dữ liệu (giả định vẫn dùng `demo`/`demo_db`):
+Example data creation (assuming `demo`/`demo_db` are still used):
 
 ~~~bash
 docker compose exec db psql -U demo -d demo_db -c "CREATE TABLE IF NOT EXISTS lifecycle_probe (id integer PRIMARY KEY);"
@@ -478,10 +478,10 @@ docker compose up -d --wait
 docker compose exec db psql -U demo -d demo_db -c "SELECT * FROM lifecycle_probe;"
 ~~~
 
-Kết quả có hàng `id = 1` khi volume cũ được dùng lại. Nếu dữ liệu đã tồn tại trước bài lab và đang dùng tên project khác, tránh chạy các lệnh dọn dẹp trên project chưa xác minh.
+The output contains the row `id = 1` when the existing volume is reused. If data existed before this lab and you are using a different project name, avoid running cleanup commands on an unverified project.
 
-**Tiêu chí đạt:** bạn có thể dự đoán đúng thao tác nào sẽ tạo container, thao tác nào chỉ khởi động container, thao tác nào có thể tạo lại để áp dụng YAML, giải thích trạng thái created/running/healthy/exited, và chọn lệnh đúng để tiếp tục hoặc dựng lại stack mà không làm mất dữ liệu ngoài ý muốn.
+**Completion criteria:** you can accurately predict which operation creates containers, which only starts containers, and which can recreate them to apply YAML; explain the `created`/`running`/`healthy`/`exited` states; and select the right command to resume or rebuild a stack without unintended data loss.
 
-## Ghi nhớ
+## Key Takeaways
 
-Ba lệnh chủ chốt thể hiện ba ý định khác nhau: **`create` chuẩn bị container chưa chạy; `start` chạy container đã có; `up` tạo, cập nhật khi cần và chạy service theo mô hình Compose hiện tại**. `stop` giữ container để `start` được; `down` xóa container nên cần `up` để tạo lại. Việc ứng dụng hoạt động ổn định còn phụ thuộc network, volume, secret, healthcheck, xử lý kết nối, cấu hình image và dữ liệu thực tế. Khi chưa rõ trạng thái, so `docker compose config` với `docker compose ps -a` và `logs` trước khi quyết định hành động.
+The three core commands express three different intents: **`create` prepares unstarted containers; `start` runs existing containers; `up` creates, updates when needed, and runs services per the current Compose model**. `stop` keeps containers so `start` works; `down` removes containers so `up` is needed to recreate them. Stable application operation also depends on networks, volumes, secrets, healthchecks, connection handling, image configuration, and actual data. When state is unclear, compare `docker compose config` with `docker compose ps -a` and `logs` before deciding what to do.

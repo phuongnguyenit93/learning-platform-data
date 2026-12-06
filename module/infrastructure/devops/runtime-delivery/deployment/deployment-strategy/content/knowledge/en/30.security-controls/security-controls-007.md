@@ -1,299 +1,299 @@
-# Thiết lập thời hạn, giám sát và hậu kiểm khi sử dụng quyền ngoại lệ
+# Setting Expirations, Monitoring, and Post-Use Reviews for Exception Permissions
 
-## 1. Vì sao quyền ngoại lệ cần thời hạn và hậu kiểm?
+## 1. Why Do Exception Permissions Need Expirations and Post-Use Reviews?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Những hoạt động này đôi khi cần quyền cao hơn quyền vận hành thường ngày: thay đổi traffic routing, cập nhật production workload, đọc secret để khôi phục dịch vụ, sửa policy mạng hoặc can thiệp vào controller khi release gặp sự cố.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn how to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk levels; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud platforms. These activities sometimes require privileges higher than day-to-day operational access: modifying traffic routing, updating production workloads, reading secrets to restore a service, adjusting network policies, or intervening in controllers when a release runs into trouble.
 
-Quyền ngoại lệ là quyền truy cập hoặc hành động được cho phép tạm thời ngoài baseline thông thường để xử lý một nhu cầu cụ thể. Ví dụ: kỹ sư trực ca cần quyền cập nhật một Deployment trong namespace production trong 45 phút; pipeline cần quyền promote một image đã được phê duyệt; nhóm ứng phó sự cố cần quyền đọc log có dữ liệu nhạy cảm; hoặc một release cần ngoại lệ có kiểm soát đối với maintenance window.
+An exception permission is access or an action temporarily permitted outside the normal baseline to address a specific need. Examples: an on-call engineer needs permission to update a Deployment in the `production` namespace for 45 minutes; a pipeline needs permission to promote an approved image; an incident response team needs to read logs containing sensitive data; or a release requires a controlled exception to a maintenance window.
 
-Nếu quyền ngoại lệ không có ngày hết hạn, phạm vi rõ ràng và người chịu trách nhiệm, quyền tạm thời dễ trở thành quyền thường trực. Nếu không giám sát, tổ chức khó biết quyền đó đã được dùng vào việc gì. Nếu không hậu kiểm, quyền có thể còn sót, hành động không được ghi nhận hoặc một ngoại lệ không phù hợp bị lặp lại ở lần release sau.
+Without an expiration date, explicit scope, and accountable owner, temporary privileges easily become permanent privileges. Without monitoring, an organization cannot tell what the privilege was actually used for. Without post-use review, lingering privileges may remain, actions go unrecorded, or an inappropriate exception gets repeated in subsequent releases.
 
-Một quy trình tốt phải xác định được: ai được cấp quyền, vì sao cần, được làm gì, trên tài nguyên nào, trong bao lâu, ai phê duyệt, hành động nào cần giám sát, cách thu hồi và cách xác minh sau khi kết thúc.
+A sound process must specify: who receives the permission, why it is needed, what can be done, on which resources, for how long, who approves it, which actions are monitored, how it is revoked, and how it is verified afterward.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt quyền thường trực, quyền ngoại lệ và quyền break-glass.
-- Đánh giá rủi ro và xác định phạm vi quyền tối thiểu.
-- Thiết lập thời điểm bắt đầu, thời hạn tối đa và tự động thu hồi.
-- Thiết kế quy trình yêu cầu, phê duyệt, cấp và gia hạn quyền.
-- Giám sát hoạt động của danh tính con người, service account và pipeline.
-- Gắn ngoại lệ với release ID, incident ID, change record và audit trail.
-- Xử lý quyền ngoại lệ trong Kubernetes và cloud IAM.
-- Hậu kiểm, xác minh thu hồi và cải thiện baseline sau sự cố.
+- Distinguish permanent permissions, exception permissions, and break-glass permissions.
+- Assess risk and define least-privilege scope.
+- Set start times, maximum durations, and automated revocation.
+- Design workflows for requesting, approving, granting, and extending privileges.
+- Monitor activities of human identities, service accounts, and pipelines.
+- Bind exceptions to release IDs, incident IDs, change records, and audit trails.
+- Handle exception permissions in Kubernetes and cloud IAM.
+- Conduct post-use reviews, verify revocation, and improve baselines after incidents.
 
-## 2. Quyền ngoại lệ là gì?
+## 2. What Is an Exception Permission?
 
-Quyền ngoại lệ là một quyền hoặc một điều kiện cho phép vượt khỏi cấu hình quyền thông thường trong phạm vi và thời gian đã được phê duyệt. Nó có thể là quyền truy cập bổ sung, một hành động quản trị được mở tạm thời hoặc một ngoại lệ đối với policy kiểm soát release.
+An exception permission is a privilege or condition permitting deviation from standard permission configurations within an approved scope and timeframe. It may be supplemental access, a temporarily unlocked administrative action, or an exemption from a release-control policy.
 
-Ví dụ:
+Examples:
 
-- Một kỹ sư được cấp quyền patch một Deployment production trong một incident.
-- Một operator được phép đọc một secret cụ thể để xác minh cấu hình lỗi.
-- Một pipeline được cấp quyền thay đổi traffic weight cho Canary trong release window.
-- Một nhóm được phép mở tạm một rule mạng để kiểm tra kết nối giữa hai service.
-- Một release khẩn cấp được phép tiếp tục ngoài change window thông thường sau khi có approval và guardrail bổ sung.
+- An engineer granted permission to patch one production Deployment during an incident.
+- An operator allowed to read one specific secret to diagnose a misconfiguration.
+- A pipeline granted permission to adjust Canary traffic weights during a release window.
+- A team allowed to open a temporary network rule to test connectivity between two services.
+- An emergency release allowed to proceed outside the normal change window after approval and added guardrails.
 
-Quyền ngoại lệ không đồng nghĩa với bỏ kiểm soát. Ngoại lệ cần có lý do, chủ sở hữu, phạm vi, thời hạn, biện pháp giảm thiểu và bằng chứng hậu kiểm.
+An exception permission does not mean dropping controls. Exceptions require justification, an owner, scope, expiration, mitigating controls, and post-use review evidence.
 
-### 2.1. Phân biệt ba loại quyền
+### 2.1. Distinguishing Three Types of Permissions
 
-| Loại quyền | Đặc điểm | Ví dụ |
+| Permission Type | Characteristics | Example |
 | --- | --- | --- |
-| Quyền thường trực | Được cấp theo vai trò và nhu cầu công việc ổn định | Read-only xem trạng thái workload trong namespace |
-| Quyền ngoại lệ có thời hạn | Mở rộng quyền cho mục tiêu cụ thể và khoảng thời gian giới hạn | Patch một Deployment trong 45 phút |
-| Break-glass | Quyền khẩn cấp dùng khi quy trình thường không đáp ứng RTO hoặc có sự cố nghiêm trọng | Truy cập quản trị khẩn cấp khi identity provider chính gặp lỗi |
+| Permanent permission | Granted by role and steady-state job needs | Read-only workload status access in a namespace |
+| Time-bound exception permission | Privilege elevation for a specific goal and bounded duration | Patching one Deployment for 45 minutes |
+| Break-glass | Emergency privileges used when normal processes cannot meet RTO or during severe incidents | Emergency administrative access when the primary identity provider fails |
 
-Break-glass là một trường hợp đặc biệt của quyền ngoại lệ, thường có mức quyền cao và quy trình sử dụng nghiêm ngặt hơn. Nó không nên trở thành đường truy cập tiện lợi để tránh approval thường lệ.
+Break-glass is a special category of exception permission, typically carrying higher privileges and stricter procedures. It must never become a convenient shortcut to avoid routine approvals.
 
-### 2.2. Ngoại lệ quyền và ngoại lệ policy
+### 2.2. Permission Exceptions vs. Policy Exceptions
 
-Cần phân biệt:
-- **Ngoại lệ quyền truy cập:** cho phép một danh tính thực hiện hành động vốn không có trong role hiện tại.
-- **Ngoại lệ policy:** cho phép một release hoặc tài nguyên tạm thời không đáp ứng một quy tắc baseline, ví dụ release ngoài maintenance window hoặc tạm chấp nhận một finding có kiểm soát.
-- **Ngoại lệ quy trình:** cho phép thay đổi thứ tự hoặc rút gọn một bước phê duyệt trong tình huống khẩn cấp.
+Distinguish between:
+- **Access permission exception:** allows an identity to perform an action absent from its current role.
+- **Policy exception:** allows a release or resource to temporarily deviate from a baseline rule, such as releasing outside a maintenance window or accepting a finding under controlled conditions.
+- **Process exception:** allows reordering or shortening an approval step during an emergency.
 
-Ba loại có thể xuất hiện cùng lúc nhưng cần được ghi nhận riêng. Việc cấp quyền deploy không tự động phê duyệt việc bỏ qua security scan; việc có policy exception cũng không tự cấp quyền quản trị cluster.
+All three may occur together, yet must be recorded distinctly. Granting deploy access does not automatically approve skipping security scans; holding a policy exception does not automatically grant cluster-admin rights.
 
-## 3. Nguyên tắc quản trị quyền ngoại lệ
+## 3. Principles of Exception Permission Governance
 
-### 3.1. Least privilege
+### 3.1. Least Privilege
 
-Chỉ cấp các action cần thiết cho mục tiêu cụ thể. Nếu cần restart một workload, không cấp quyền quản trị toàn cluster. Nếu cần đọc một secret, giới hạn đúng secret và đúng namespace. Nếu cần đổi traffic weight, không cấp quyền sửa database hoặc IAM.
+Grant only actions required for the specific objective. If a workload needs a restart, do not grant cluster-wide admin privileges. If one secret must be read, restrict to that exact secret and namespace. If traffic weights need adjustment, do not grant permissions to modify databases or IAM.
 
-### 3.2. Just-in-time access
+### 3.2. Just-in-Time Access
 
-Cấp quyền khi có nhu cầu, sau khi yêu cầu được phê duyệt và ngay trước thời điểm thực hiện. Khi hết thời hạn hoặc hoàn tất công việc, quyền phải được thu hồi. JIT giúp giảm thời gian một danh tính có khả năng thực hiện hành động nhạy cảm.
+Grant access only when needed, after approval, and immediately prior to execution. Once expired or once the task finishes, revoke it immediately. JIT reduces the window during which an identity can perform sensitive actions.
 
-### 3.3. Time-bound by default
+### 3.3. Time-Bound by Default
 
-Mọi quyền ngoại lệ phải có thời điểm hết hạn. Không dùng trạng thái “đến khi có thông báo mới” hoặc ngày hết hạn bỏ trống. Thời hạn tối đa phụ thuộc mức rủi ro và policy tổ chức.
+Every exception permission must have an expiration time. Never leave statuses like "until further notice" or blank end dates. Maximum duration depends on risk tier and organizational policy.
 
-### 3.4. Scope-bound
+### 3.4. Scope-Bound
 
-Gắn quyền với resource, environment, namespace, cluster, account/project, action và release/incident cụ thể. Tránh wildcard nếu không có lý do được phê duyệt.
+Bind privileges to specific resources, environments, namespaces, clusters, accounts/projects, actions, and release/incident IDs. Avoid wildcards unless explicitly justified and approved.
 
-### 3.5. Separation of duties
+### 3.5. Separation of Duties
 
-Người yêu cầu không nên tự phê duyệt ngoại lệ rủi ro cao. Người phê duyệt phải có đủ ngữ cảnh để đánh giá tác động. Với break-glass, có thể dùng cơ chế hậu phê duyệt khi tình huống khẩn cấp không thể chờ, nhưng phải có người review độc lập ngay sau đó.
+Requesters should not self-approve high-risk exceptions. Approvers must have sufficient context to assess impact. For break-glass, retrospective approval may be used when emergencies cannot wait, provided an independent review occurs immediately afterward.
 
 ### 3.6. Auditability
 
-Ghi lại danh tính, thời gian, lý do, phạm vi, approval, hành động thực tế, kết quả và thời điểm thu hồi. Audit log cần chống sửa đổi theo policy lưu trữ của tổ chức.
+Record identity, timestamps, justification, scope, approval, actual actions taken, outcomes, and revocation timestamp. Audit logs must be tamper-resistant per organizational retention policies.
 
-## 4. Khi nào nên yêu cầu quyền ngoại lệ?
+## 4. When Should an Exception Permission Be Requested?
 
-Chỉ yêu cầu khi quyền thường trực không đáp ứng một công việc cụ thể và không có phương án an toàn hơn với quyền thấp hơn.
+Request an exception only when permanent permissions cannot accomplish a specific task and no safer lower-privilege alternative exists.
 
-Các tình huống thường gặp trong deployment:
+Common deployment scenarios:
 
-- Rollout bị kẹt và cần can thiệp vào controller hoặc traffic route.
-- Production incident yêu cầu restart, rollback hoặc scale workload.
-- Cần đọc một secret cụ thể để điều tra lỗi xác thực.
-- Cần thay đổi tạm thời security group, network policy hoặc firewall.
-- Release khẩn cấp phải thực hiện ngoài change window.
-- Cần chạy một migration hoặc reconciliation có quyền cao trong thời gian ngắn.
+- A rollout stalls and requires controller or traffic route intervention.
+- A production incident requires restarting, rolling back, or scaling a workload.
+- A specific secret must be read to investigate authentication failures.
+- A security group, network policy, or firewall needs a temporary adjustment.
+- An emergency release must execute outside the change window.
+- A high-privilege migration or reconciliation must run briefly.
 
-Không nên dùng quyền ngoại lệ để:
-- Tránh quy trình review code hoặc approval thông thường.
-- Chạy thử lệnh chưa rõ tác động trên production.
-- Dùng chung một tài khoản admin cho nhiều người.
-- Giữ quyền quản trị để “phòng khi cần”.
-- Vượt qua guardrail bảo mật mà không có phân tích rủi ro và biện pháp bù đắp.
+Never use exception permissions to:
+- Bypass normal code review or approval workflows.
+- Trial commands with unknown impact directly on production.
+- Share one admin account across multiple people.
+- Retain admin privileges "just in case."
+- Bypass security guardrails without risk analysis and compensating controls.
 
-### 4.1. Kiểm tra trước khi yêu cầu
+### 4.1. Pre-Request Checks
 
-Trước khi mở ngoại lệ, xác định:
-1. Công việc cụ thể cần hoàn thành.
-2. Quyền hiện tại còn thiếu action nào.
-3. Resource nào bị tác động.
-4. Có thể dùng role có sẵn hoặc automation an toàn hơn không.
-5. Tác động nếu hành động sai hoặc credential bị lộ.
-6. Cách quan sát và xác minh kết quả.
-7. Thời điểm phải kết thúc và thu hồi quyền.
+Before opening an exception, identify:
+1. The exact task to accomplish.
+2. Which actions are missing from current permissions.
+3. Which resources will be affected.
+4. Whether an existing role or safer automation can be used instead.
+5. Impact if an action goes wrong or the credential leaks.
+6. How outcomes will be observed and verified.
+7. When the task must end and privileges be revoked.
 
-## 5. Phân loại mức rủi ro và thời hạn
+## 5. Risk Tiering and Expiration Durations
 
-Thời hạn phải phù hợp với phạm vi quyền, môi trường và mức độ ảnh hưởng. Không có một duration đúng cho mọi tổ chức; policy nên quy định maximum duration theo risk tier và yêu cầu phê duyệt tương ứng.
+Expiration durations must reflect privilege scope, environment, and blast radius. No single duration fits every organization; policy should specify maximum durations per risk tier and corresponding approval rules.
 
-| Mức rủi ro | Ví dụ | Kiểm soát tối thiểu | Cách xác định thời hạn |
+| Risk Level | Example | Minimum Controls | How to Determine Duration |
 | --- | --- | --- | --- |
-| Thấp | Read-only xem metrics của một namespace | Ticket, scope hẹp, audit | Đủ cho phiên điều tra hoặc ca trực |
-| Trung bình | Restart hoặc scale một workload production | Approval, JIT, audit và health check | Theo cửa sổ change/incident đã định |
-| Cao | Sửa traffic routing, network policy hoặc secret access | Hai bên review, MFA, monitoring tăng cường | Ngắn nhất đủ hoàn tất thao tác |
-| Rất cao | Admin cluster/account hoặc break-glass | Strong auth, dual control khi khả thi, alert tức thời, hậu kiểm bắt buộc | Thời hạn rất ngắn theo emergency policy |
+| Low | Read-only metrics view for one namespace | Ticket, narrow scope, audit | Sufficient for investigation session or shift |
+| Medium | Restart or scale one production workload | Approval, JIT, audit, and health checks | Aligned with defined change/incident window |
+| High | Edit traffic routing, network policies, or secret access | Two-party review, MFA, heightened monitoring | Shortest time sufficient to complete the action |
+| Very High | Cluster/account admin or break-glass | Strong auth, dual control where feasible, immediate alerts, mandatory post-review | Very short duration per emergency policy |
 
-Mức rủi ro không chỉ phụ thuộc tên role. Một quyền read-only có thể rủi ro cao nếu đọc được secret, dữ liệu cá nhân hoặc log nhạy cảm. Một quyền deploy có thể rất rộng nếu cho phép thay mọi image và cấu hình trong production.
+Risk does not depend solely on role names. Read-only access can be high risk if it reads secrets, personal data, or sensitive logs. Deploy permission can be overly broad if it allows replacing any image and configuration in production.
 
-## 6. Ghi nhận yêu cầu ngoại lệ
+## 6. Recording Exception Requests
 
-Mỗi yêu cầu cần một record có cấu trúc để có thể review và tự động hóa.
+Every request needs a structured record to enable review and automation.
 
-### 6.1. Trường thông tin bắt buộc
+### 6.1. Mandatory Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Exception ID | Định danh duy nhất |
-| Requester | Người hoặc workload yêu cầu |
-| Approver | Người phê duyệt và vai trò |
-| Business reason | Lý do và kết quả cần đạt |
-| Incident/change/release ID | Liên kết công việc cụ thể |
-| Principal | User, group, service account hoặc pipeline identity |
-| Resource scope | Cluster, namespace, project, account, service hoặc secret |
-| Allowed actions | Action được phép |
-| Denied actions | Action bị cấm nếu cần diễn đạt rõ |
-| Start time | Thời điểm bắt đầu hiệu lực |
-| Expiry time | Thời điểm hết hạn tuyệt đối |
-| Maximum duration | Giới hạn thời lượng theo policy |
-| Risk tier | Mức rủi ro |
-| Compensating controls | Guardrail bổ sung |
-| Monitoring plan | Event và alert cần theo dõi |
-| Revocation method | Cách thu hồi và người chịu trách nhiệm |
-| Post-review owner | Người thực hiện hậu kiểm |
+| Exception ID | Unique identifier |
+| Requester | Requesting person or workload |
+| Approver | Approving person and role |
+| Business reason | Justification and expected outcome |
+| Incident/change/release ID | Link to the specific work item |
+| Principal | User, group, service account, or pipeline identity |
+| Resource scope | Cluster, namespace, project, account, service, or secret |
+| Allowed actions | Permitted actions |
+| Denied actions | Explicitly forbidden actions if clarification is needed |
+| Start time | Effective start timestamp |
+| Expiry time | Absolute expiration timestamp |
+| Maximum duration | Duration cap per policy |
+| Risk tier | Risk classification |
+| Compensating controls | Supplemental guardrails |
+| Monitoring plan | Events and alerts to watch |
+| Revocation method | How revocation happens and accountable owner |
+| Post-review owner | Person conducting the post-use review |
 
-### 6.2. Lý do phải có thời điểm tuyệt đối
+### 6.2. Why Absolute Timestamps Are Required
 
-Thời hạn dạng “trong 60 phút” dễ gây nhầm khi ticket được phê duyệt nhưng quyền chỉ được cấp sau đó. Ghi cả thời điểm bắt đầu và hết hạn theo UTC hoặc timezone được thống nhất. Khi hệ thống cấp quyền, lưu thời gian thực tế và expiry thực tế để đối chiếu.
+Durations like "for 60 minutes" cause ambiguity when a ticket is approved early but privileges are granted later. Record both start and expiration timestamps in UTC or a standardized timezone. When the system grants access, log the actual grant time and actual expiry for reconciliation.
 
-### 6.3. Liên kết với release và incident
+### 6.3. Linking to Releases and Incidents
 
-Nếu ngoại lệ phục vụ một release, gắn release ID, artifact digest, environment và change record. Nếu phục vụ incident, gắn incident ID, severity, commander và runbook. Liên kết giúp hậu kiểm biết quyền được dùng trong bối cảnh nào.
+If an exception serves a release, attach the release ID, artifact digest, environment, and change record. If it serves an incident, attach the incident ID, severity, commander, and runbook. Linking shows post-use reviewers the exact context in which privileges were exercised.
 
-## 7. Thiết kế thời hạn và tự động thu hồi
+## 7. Designing Expirations and Automated Revocation
 
-### 7.1. Expiry là thuộc tính bắt buộc
+### 7.1. Expiry Is a Mandatory Attribute
 
-Không tạo ngoại lệ nếu thiếu expiry. Nếu hệ thống cấp quyền không hỗ trợ thời hạn trực tiếp, phải có automation hoặc quy trình quản lý bên ngoài để thu hồi đúng hạn. Cần kiểm thử đường đi cấp và thu hồi trước khi đưa vào production.
+Never create an exception without an expiry. If the privilege system does not natively support expirations, use external automation or management workflows to revoke on time. Test both grant and revocation paths before deploying to production.
 
-### 7.2. Thời hạn bắt đầu khi nào?
+### 7.2. When Does the Duration Clock Start?
 
-Phân biệt:
-- Requested at: lúc gửi yêu cầu.
-- Approved at: lúc phê duyệt.
-- Granted at: lúc quyền thực sự có hiệu lực.
-- Expires at: lúc quyền hết hiệu lực.
+Distinguish:
+- `Requested at`: when the request is submitted.
+- `Approved at`: when approval occurs.
+- `Granted at`: when privileges actually take effect.
+- `Expires at`: when privileges terminate.
 
-Tính duration từ thời điểm grant hoặc theo policy được định nghĩa rõ, không suy ra từ thời điểm requester mở ticket.
+Calculate duration from grant time or per clearly defined policy—never infer it vaguely from when the requester opened the ticket.
 
-### 7.3. Thu hồi tự động
+### 7.3. Automated Revocation
 
-Một expiry controller hoặc access workflow có thể:
-- Đọc exception record đã được phê duyệt.
-- Cấp role/binding đúng scope.
-- Ghi thời gian grant.
-- Lên lịch thu hồi tại expiry.
-- Gửi cảnh báo trước khi hết hạn.
-- Thu hồi binding, group membership hoặc credential theo cơ chế của nền tảng.
-- Xác minh quyền đã mất hiệu lực.
-- Ghi kết quả vào audit record.
+An expiry controller or access workflow can:
+- Read approved exception records.
+- Grant the scoped role/binding.
+- Log the grant timestamp.
+- Schedule revocation at expiry.
+- Send pre-expiration warnings.
+- Revoke bindings, group memberships, or credentials via platform APIs.
+- Verify privileges have ceased to take effect.
+- Write the result to the audit record.
 
-Nếu automation lỗi, phải phát cảnh báo và chuyển sang quy trình thu hồi thủ công có owner. Không giả định job đã chạy chỉ vì ticket có trạng thái expired.
+If automation fails, fire an alert and fail over to a manual revocation process with a named owner. Never assume a job succeeded merely because a ticket shows an `expired` status.
 
-### 7.4. Không dựa vào việc xóa một đối tượng duy nhất
+### 7.4. Do Not Rely on Deleting a Single Object
 
-Quyền hiệu lực có thể đến từ nhiều nguồn: group membership, inherited role, direct binding, cloud policy, cached token hoặc credential riêng. Thu hồi một RoleBinding chưa chắc loại bỏ quyền nếu danh tính vẫn nhận role tương đương từ group khác. Cần kiểm tra effective permissions sau khi thu hồi.
+Effective permissions can stem from multiple sources: group memberships, inherited roles, direct bindings, cloud policies, cached tokens, or separate credentials. Deleting one `RoleBinding` may not remove access if the identity still inherits an equivalent role from another group. Verify effective permissions after revocation.
 
-### 7.5. Token và session còn hiệu lực
+### 7.5. Still-Valid Tokens and Sessions
 
-Một số token hoặc session đã phát hành có thể tiếp tục hợp lệ đến khi hết TTL dù role assignment đã bị gỡ. Cơ chế thu hồi phụ thuộc nền tảng và loại credential. Thiết kế thời hạn token ngắn, session revocation hoặc credential rotation khi cần; kiểm thử behavior thực tế thay vì mặc định rằng xóa binding sẽ vô hiệu hóa mọi session ngay lập tức.
+Issued tokens or sessions may remain valid until their TTL expires even after role assignments are removed. Revocation mechanics depend on the platform and credential type. Design short token lifetimes, session revocation, or credential rotation where needed; test actual behavior rather than assuming binding deletion invalidates every active session immediately.
 
-## 8. Gia hạn ngoại lệ
+## 8. Extending Exceptions
 
-Gia hạn là một quyết định mới, không phải hành động mặc định khi công việc kéo dài.
+Extension is a fresh decision, not a default step when work runs long.
 
-Trước khi gia hạn:
-1. Nêu lý do công việc chưa hoàn tất.
-2. Xác minh ngoại lệ đã được dùng đúng phạm vi.
-3. Kiểm tra log và cảnh báo trong thời gian vừa qua.
-4. Đánh giá liệu quyền hiện tại còn cần thiết không.
-5. Thu hẹp scope nếu có thể.
-6. Đặt expiry mới và ghi người phê duyệt.
-7. Gửi thông báo cho owner và người giám sát.
+Before extending:
+1. Explain why work did not finish.
+2. Verify the exception was used strictly within scope.
+3. Inspect logs and alerts from the elapsed period.
+4. Assess whether current privileges are still required.
+5. Narrow scope if possible.
+6. Set a new expiry and record the approver.
+7. Notify the owner and monitors.
 
-Không tự động gia hạn chỉ vì có hoạt động gần thời điểm hết hạn. Nếu cần nhiều phiên thao tác định kỳ, thiết kế role chuẩn hoặc workflow JIT có thời hạn ngắn cho từng phiên.
+Never auto-extend merely because activity occurred near expiration. If recurring operations are needed, design a standard role or short-lived JIT workflow per session.
 
-## 9. Break-glass và truy cập khẩn cấp
+## 9. Break-Glass and Emergency Access
 
-Break-glass dùng khi quyền thường hoặc hệ thống phê duyệt thông thường không thể đáp ứng nhu cầu phục hồi trong RTO. Vì quyền này thường rộng, phải có kiểm soát riêng.
+Break-glass is used when standard privileges or normal approval systems cannot meet recovery RTOs. Because these privileges are typically broad, they require strict controls.
 
-### 9.1. Điều kiện kích hoạt
+### 9.1. Activation Conditions
 
-- Có incident nghiêm trọng hoặc tình huống được emergency policy định nghĩa.
-- Có người chịu trách nhiệm điều phối.
-- Có lý do, phạm vi và hành động dự kiến.
-- Có strong authentication và alert.
-- Có record để hậu kiểm ngay sau khi hệ thống ổn định.
+- Active severe incident or scenario defined in emergency policy.
+- Designated coordinator in charge.
+- Stated justification, scope, and planned actions.
+- Strong authentication and alerting.
+- Record created for immediate post-incident review once stabilized.
 
-### 9.2. Credential khẩn cấp
+### 9.2. Emergency Credentials
 
-Credential break-glass phải được lưu trong vault hoặc cơ chế quản lý an toàn, có kiểm soát truy cập và rotation. Không chia sẻ mật khẩu admin qua chat hoặc tài liệu. Mỗi lần sử dụng phải tạo alert và ghi nhận người sử dụng, thời gian, lý do.
+Store break-glass credentials in a vault or equivalent secure manager with access controls and rotation. Never share admin passwords in chat or documents. Every use must trigger an alert and log the user, timestamp, and reason.
 
-Nếu có thể, dùng tài khoản cá nhân được nâng quyền tạm thời thay vì một tài khoản dùng chung. Nếu bắt buộc có tài khoản khẩn cấp dùng chung do hạn chế nền tảng, cần cơ chế checkout/approval, audit và rotation ngay sau phiên sử dụng.
+Whenever possible, temporarily elevate individual accounts rather than using shared accounts. If platform constraints force a shared emergency account, enforce checkout/approval, auditing, and immediate rotation after the session.
 
-### 9.3. Hậu kiểm sau break-glass
+### 9.3. Post-Use Review After Break-Glass
 
-Ngay khi kết thúc:
-- Thu hồi hoặc disable quyền/credential.
-- Rotate secret hoặc credential có nguy cơ bị lộ.
-- Xác minh không có binding hoặc policy tạm còn sót.
-- Review toàn bộ hành động đã thực hiện.
-- Kiểm tra thay đổi production và dấu hiệu persistence.
-- Ghi lại lý do quy trình thường không đáp ứng.
-- Tạo remediation để giảm nhu cầu dùng break-glass trong tương lai.
+Immediately upon completion:
+- Revoke or disable the privileges/credentials.
+- Rotate any secrets or credentials potentially exposed.
+- Verify no leftover temporary bindings or policies remain.
+- Review every action performed.
+- Inspect production changes for signs of persistence.
+- Document why standard processes were insufficient.
+- Create remediation items to reduce future reliance on break-glass.
 
-## 10. Giám sát trong thời gian quyền ngoại lệ có hiệu lực
+## 10. Monitoring While an Exception Is Active
 
-Giám sát phải bám theo danh tính, resource, action, thời gian và mục tiêu ngoại lệ. Chỉ bật audit log nhưng không có alert hoặc người review sẽ không đủ cho quyền rủi ro cao.
+Monitoring must track the identity, resources, actions, timestamps, and exception objective. Simply enabling audit logs without alerts or human review is insufficient for high-risk privileges.
 
-### 10.1. Những sự kiện cần ghi nhận
+### 10.1. Events to Record
 
-- Grant, deny, approval, renewal và revoke.
-- Đăng nhập, MFA, session start/end và credential use.
-- API call hoặc lệnh quản trị.
-- Thay đổi role, group, RoleBinding, ClusterRoleBinding hoặc IAM policy.
-- Đọc secret, thay network rule, cập nhật workload và traffic route.
-- Thay đổi image, command, replica, service account hoặc admission policy.
-- Tạo token, key, credential hoặc service account mới.
-- Hành động ngoài resource scope hoặc sau expiry.
-- Lỗi automation thu hồi và quyền còn tồn tại.
+- Grant, deny, approval, renewal, and revocation.
+- Logins, MFA, session start/end, and credential usage.
+- API calls or administrative commands.
+- Changes to roles, groups, RoleBindings, ClusterRoleBindings, or IAM policies.
+- Secret reads, network rule edits, workload updates, and traffic route changes.
+- Changes to images, commands, replicas, service accounts, or admission policies.
+- Creation of new tokens, keys, credentials, or service accounts.
+- Out-of-scope or post-expiry actions.
+- Revocation automation failures and lingering permissions.
 
-### 10.2. Alert cần thiết
+### 10.2. Essential Alerts
 
-| Tín hiệu | Ý nghĩa | Phản ứng |
+| Signal | Meaning | Response |
 | --- | --- | --- |
-| Quyền được cấp ngoài approval | Workflow hoặc policy có thể bị bypass | Xác minh requester và revoke nếu không hợp lệ |
-| Action ngoài scope | Quyền đang bị dùng sai mục tiêu | Alert owner, dừng session và điều tra |
-| Thay đổi IAM/RBAC | Có thể mở rộng quyền ngoài dự kiến | Review diff và kiểm tra quyền hiệu lực |
-| Đọc secret bất thường | Có nguy cơ truy cập dữ liệu nhạy cảm | Xác minh lý do, nguồn truy cập và rotate nếu cần |
-| Sử dụng sau expiry | Thu hồi không thành công hoặc token còn hiệu lực | Revoke session/credential và xử lý automation |
-| Không có audit event | Logging pipeline có thể bị lỗi | Dừng cấp ngoại lệ mới cho scope bị ảnh hưởng nếu policy yêu cầu |
-| Break-glass activated | Có thao tác khẩn cấp | Thông báo incident commander và security on-call |
-| Thay đổi ngoài release window | Có thể là hành động không được phê duyệt | Đối chiếu change/incident record |
+| Privilege granted without approval | Workflow or policy may have been bypassed | Verify requester and revoke if invalid |
+| Out-of-scope action | Privilege being misused | Alert owner, terminate session, and investigate |
+| IAM/RBAC change | Unexpected privilege expansion | Review diff and verify effective permissions |
+| Anomalous secret read | Risk of sensitive data access | Verify justification, source, and rotate if needed |
+| Post-expiry usage | Revocation failed or token still valid | Revoke sessions/credentials and fix automation |
+| Missing audit events | Logging pipeline may be broken | Halt new exception grants for affected scope per policy |
+| Break-glass activated | Emergency action occurring | Notify incident commander and security on-call |
+| Out-of-window change | Possible unapproved action | Reconcile against change/incident records |
 
-### 10.3. Correlate log
+### 10.3. Correlating Logs
 
-Dùng Exception ID, principal, session ID, release ID và incident ID làm trường liên kết. Đồng bộ thời gian giữa identity provider, cluster, cloud audit và pipeline. Nếu timestamp lệch, timeline hậu kiểm sẽ không đáng tin.
+Use Exception ID, principal, session ID, release ID, and incident ID as correlation keys. Synchronize clocks across identity providers, clusters, cloud audits, and pipelines. Skewed timestamps make post-use timelines unreliable.
 
-### 10.4. Monitoring owner
+### 10.4. Monitoring Owner
 
-Mỗi ngoại lệ phải xác định ai nhận alert và ai có quyền yêu cầu dừng thao tác. Với production, có thể phân công incident commander, service owner và security on-call. Không để alert chỉ gửi vào một kênh mà không có người trực.
+Every exception must name who receives alerts and who holds authority to halt execution. For production, assign the incident commander, service owner, and security on-call. Never route alerts only to an unmonitored channel.
 
-## 11. Kubernetes: cấp quyền ngoại lệ có thời hạn
+## 11. Kubernetes: Granting Time-Bound Exception Permissions
 
-Kubernetes RBAC cung cấp Role, ClusterRole, RoleBinding và ClusterRoleBinding để mô tả quyền. RBAC object tự thân không phải cơ chế TTL tổng quát. Nếu cần binding hết hạn tự động, phải dùng workflow/controller/automation quản lý vòng đời và xác minh thu hồi.
+Kubernetes RBAC provides `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding` to express permissions. RBAC objects themselves do not natively provide a general TTL mechanism. Automated expiration requires a workflow/controller/automation managing the lifecycle and verifying revocation.
 
-### 11.1. Scope theo namespace
+### 11.1. Namespace Scoping
 
-Ưu tiên Role và RoleBinding trong namespace khi công việc chỉ cần tác động tới một namespace. ClusterRoleBinding có phạm vi cluster-wide và cần mức phê duyệt cao hơn. Kiểm tra cả quyền kế thừa từ group và các binding khác.
+Prefer `Role` and `RoleBinding` within a namespace when work impacts only one namespace. `ClusterRoleBinding` applies cluster-wide and demands higher approval. Check inherited permissions from groups and other bindings as well.
 
-### 11.2. Ví dụ policy ngoại lệ khái niệm
+### 11.2. Conceptual Exception Policy Example
 
-Ví dụ dưới đây mô tả record quản trị, không phải Kubernetes manifest hay schema chuẩn của một sản phẩm:
+The example below illustrates a governance record, not a Kubernetes manifest or standard product schema:
 
 ~~~yaml
 exception:
   id: EX-2026-0042
   principal: user:oncall-operator
-  purpose: rollback orders-api trong incident INC-2048
+  purpose: rollback orders-api during incident INC-2048
   environment: production
   resource_scope:
     cluster: prod-cluster-a
@@ -318,248 +318,248 @@ exception:
   post_review_owner: service-owner
 ~~~
 
-Tên action và resource phải được kiểm tra theo API group và verb thực tế. Ví dụ patch Deployment không tự động cần quyền đọc Secret. Tránh cấp quyền wildcard nếu công việc chỉ cần một resource cụ thể.
+Action and resource names must be verified against actual API groups and verbs. For instance, patching a Deployment does not inherently require reading Secrets. Avoid wildcard grants when only a single resource is needed.
 
-### 11.3. Kiểm tra effective permissions
+### 11.3. Checking Effective Permissions
 
-Trước khi bắt đầu, xác minh danh tính có đúng quyền cần thiết và không có quyền rộng hơn ngoài dự kiến. Sau khi thu hồi, kiểm tra lại bằng công cụ authorization của cluster và thử một hành động bị cấm trong môi trường kiểm thử phù hợp.
+Before starting, confirm the identity holds only needed privileges and nothing broader than expected. After revocation, re-verify via the cluster's authorization tools and test a forbidden action in an appropriate test environment.
 
-### 11.4. Không bỏ qua service account
+### 11.4. Do Not Overlook Service Accounts
 
-Pipeline, operator và controller cũng là principal. Nếu cần quyền ngoại lệ cho một pipeline, tạo identity riêng, scope theo namespace/resource, giới hạn thời gian hoặc thời điểm chạy và ghi nhận run ID. Không tái sử dụng service account có quyền admin của cluster cho mọi pipeline.
+Pipelines, operators, and controllers are principals too. If a pipeline needs an exception permission, use a dedicated identity scoped to namespace/resource, time-bound or run-bound, and log the run ID. Never reuse a cluster-admin service account across all pipelines.
 
-## 12. Cloud IAM: session và quyền tạm thời
+## 12. Cloud IAM: Sessions and Temporary Privileges
 
-Cloud IAM thường có nhiều lớp: user/group, role assignment, policy, session, workload identity và resource policy. Cách hết hạn và thu hồi phụ thuộc provider.
+Cloud IAM spans multiple layers: users/groups, role assignments, policies, sessions, workload identities, and resource policies. Expiration and revocation behavior vary by provider.
 
-Các nguyên tắc chung:
-- Dùng role/session tạm thời thay credential dài hạn khi nền tảng hỗ trợ.
-- Giới hạn session duration theo policy.
-- Dùng condition theo resource, action, tag, environment hoặc source identity.
-- Yêu cầu MFA hoặc approval cho quyền nhạy cảm.
-- Ghi principal/session identity trong audit log.
-- Kiểm tra quyền hiệu lực sau khi role assignment bị thu hồi.
-- Rotate/revoke credential nếu session hoặc key có nguy cơ bị lộ.
+General principles:
+- Prefer temporary roles/sessions over long-lived credentials wherever supported.
+- Bound session durations per policy.
+- Apply conditions by resource, action, tag, environment, or source identity.
+- Require MFA or approvals for sensitive privileges.
+- Record principal/session identities in audit logs.
+- Check effective permissions after role assignment revocation.
+- Rotate/revoke credentials if sessions or keys risk exposure.
 
-Một role assignment có thể hết hạn nhưng session token đã phát hành vẫn có thể có hiệu lực đến TTL. Phải hiểu cơ chế revoke của provider và thiết kế session ngắn đủ cho mục đích. Không coi việc xóa policy là bằng chứng mọi credential đã bị vô hiệu hóa.
+A role assignment may expire while previously issued session tokens remain active until their TTL ends. Understand provider revocation mechanics and keep sessions short enough for the task. Never treat policy deletion as proof that every issued credential is immediately invalidated.
 
-## 13. Quyền ngoại lệ trong CI/CD và GitOps
+## 13. Exception Permissions in CI/CD and GitOps
 
-Deployment pipeline thường có quyền publish image, update manifest, promote environment hoặc thay đổi traffic. Quyền của pipeline cần được phân tách theo giai đoạn.
+Deployment pipelines often hold rights to publish images, update manifests, promote environments, or modify traffic. Pipeline privileges must be segmented by stage.
 
-### 13.1. Tách identity theo nhiệm vụ
+### 13.1. Separating Identities by Duty
 
-- Build identity: đọc source và ghi artifact vào registry.
-- Promotion identity: cập nhật release reference hoặc tạo change request.
-- Deploy identity: apply tài nguyên trong scope được phép.
-- GitOps controller: đọc desired state và reconcile đúng cluster/namespace.
-- Break-glass operator: quyền can thiệp khẩn cấp có audit.
+- Build identity: reads source and pushes artifacts to registries.
+- Promotion identity: updates release references or creates change requests.
+- Deploy identity: applies resources within granted scope.
+- GitOps controller: reads desired state and reconciles target clusters/namespaces.
+- Break-glass operator: audited emergency intervention rights.
 
-Không dùng một credential toàn quyền cho build, promotion và deploy nếu có thể tách vai trò.
+Never use one all-powerful credential for build, promotion, and deploy when roles can be separated.
 
-### 13.2. Ngoại lệ cho release
+### 13.2. Release Exceptions
 
-Ví dụ release cần quyền tạm thay đổi traffic weight hoặc vượt maintenance window. Record phải gắn:
-- Release ID và image digest.
-- Environment và service.
-- Người yêu cầu/phê duyệt.
-- Guardrail thay thế.
-- Thời hạn ngoại lệ.
-- Điều kiện tự động dừng hoặc rollback.
-- Người xác minh sau release.
+For example, a release may temporarily need permission to adjust traffic weights or run outside a maintenance window. The record must bind:
+- Release ID and image digest.
+- Environment and service.
+- Requester/approver.
+- Compensating guardrails.
+- Exception expiry.
+- Automatic halt or rollback conditions.
+- Post-release verifier.
 
-Ngoại lệ cho thời gian release không có nghĩa bỏ qua image signature, vulnerability policy hoặc health check nếu những kiểm soát đó không nằm trong phạm vi đã phê duyệt.
+A release timing exception does not waive image signatures, vulnerability policies, or health checks unless those controls are explicitly within the approved exception scope.
 
-### 13.3. Bảo vệ pipeline
+### 13.3. Protecting Pipelines
 
-Giới hạn ai có thể sửa workflow, secret, environment protection và deploy credential. Chặn pull request không tin cậy sử dụng secret production. Ghi lại pipeline run ID và actor; không để log in ra credential hoặc token.
+Restrict who can edit workflows, secrets, environment protections, and deploy credentials. Block untrusted pull requests from accessing production secrets. Log pipeline run IDs and actors; never print credentials or tokens to logs.
 
-## 14. Biện pháp bù đắp khi không thể dùng kiểm soát chuẩn
+## 14. Compensating Controls When Standard Controls Cannot Apply
 
-Có trường hợp khẩn cấp không thể đáp ứng toàn bộ baseline. Khi đó, cần xác định kiểm soát thay thế để giảm rủi ro trong thời gian ngoại lệ.
+Emergencies sometimes prevent satisfying the full baseline. Define alternative controls to reduce risk during the exception window.
 
-Ví dụ:
-- Không thể có hai người phê duyệt trước incident: yêu cầu incident commander, MFA và hậu kiểm độc lập sau đó.
-- Không thể chờ full security scan: dùng artifact đã ký từ builder tin cậy, scan nhanh theo policy và đặt thời hạn hoàn tất scan đầy đủ.
-- Cần truy cập production từ vị trí khẩn cấp: dùng managed session, ghi session transcript và giới hạn resource.
-- Cần mở network rule: giới hạn source/destination/port, đặt expiry và bật flow logging.
-- Cần rollback ngay: giới hạn quyền vào workload cụ thể, xác minh image digest và theo dõi health.
+Examples:
+- Cannot get two pre-approvers in an incident: require incident commander, MFA, and independent post-use review afterward.
+- Cannot wait for a full security scan: use a signed artifact from a trusted builder, run a fast policy scan, and set a deadline to complete the full scan.
+- Need emergency production access from an unusual location: use a managed session, record session transcripts, and restrict resources.
+- Need to open a network rule: restrict source/destination/port, set expiry, and enable flow logging.
+- Need immediate rollback: limit privileges to the target workload, verify image digest, and monitor health.
 
-Biện pháp bù đắp phải được ghi trong exception record, có owner và tiêu chí đóng. Không dùng câu “đã được giám sát” nếu chưa chỉ rõ log nào, ai nhận alert và sẽ phản ứng ra sao.
+Compensating controls must be documented in the exception record with an owner and closure criteria. Never write "monitored" without specifying which logs, who receives alerts, and how they will respond.
 
-## 15. Thu hồi và xác minh sau khi hết hạn
+## 15. Revocation and Post-Expiration Verification
 
-Khi đến expiry, quyền phải được thu hồi theo cơ chế đã định. Không chờ người dùng nhớ tự gỡ quyền.
+At expiry, revoke privileges via the defined mechanism. Never wait for users to remember to remove permissions themselves.
 
-### 15.1. Trình tự thu hồi
+### 15.1. Revocation Sequence
 
-1. Dừng cấp thêm session hoặc credential mới.
-2. Gỡ role assignment, group membership hoặc binding tạm.
-3. Revoke session/token nếu nền tảng hỗ trợ và cần thiết.
-4. Rotate credential nếu đã chia sẻ hoặc có nguy cơ lộ.
-5. Kiểm tra inherited/effective permissions.
-6. Xác minh service account và pipeline không còn quyền tạm.
-7. Kiểm tra resource không còn policy hoặc network rule tạm.
-8. Ghi kết quả và bằng chứng thu hồi vào exception record.
+1. Stop issuing new sessions or credentials.
+2. Remove temporary role assignments, group memberships, or bindings.
+3. Revoke active sessions/tokens if supported and required.
+4. Rotate credentials if shared or potentially exposed.
+5. Inspect inherited/effective permissions.
+6. Confirm service accounts and pipelines no longer hold temporary rights.
+7. Confirm no temporary policies or network rules remain on resources.
+8. Record revocation results and evidence in the exception record.
 
-### 15.2. Nếu thu hồi thất bại
+### 15.2. If Revocation Fails
 
-Nếu automation không thể thu hồi, tạo alert mức phù hợp, chỉ định owner và xử lý ngay theo incident procedure. Có thể cần disable principal, revoke session hoặc dùng cơ chế quản trị khác. Ghi lại thời gian phát hiện, thời gian quyền thực sự bị vô hiệu hóa và tác động của khoảng trễ.
+If automation fails to revoke, trigger an appropriately severe alert, assign an owner, and act immediately per incident procedure. This may require disabling the principal, revoking sessions, or using alternate admin controls. Record detection time, actual revocation time, and the impact of the delay window.
 
-### 15.3. Kiểm tra tài nguyên đã thay đổi
+### 15.3. Inspecting Modified Resources
 
-Thu hồi quyền không đảo ngược thay đổi đã được thực hiện. Kiểm tra Deployment, traffic route, firewall, secret, IAM policy, autoscaling setting và các resource khác đã bị tác động. Khôi phục cấu hình tạm khi cần và có phê duyệt.
+Revoking privileges does not undo changes already made. Inspect Deployments, traffic routes, firewalls, secrets, IAM policies, autoscaling settings, and other touched resources. Restore temporary configurations when needed with proper approval.
 
-## 16. Hậu kiểm sau khi sử dụng quyền ngoại lệ
+## 16. Post-Use Review After Using Exception Permissions
 
-Hậu kiểm xác minh ngoại lệ đã được dùng đúng mục tiêu, không để lại quyền hoặc thay đổi ngoài dự kiến và có đủ bằng chứng. Với quyền rủi ro cao hoặc break-glass, hậu kiểm là bước bắt buộc.
+Post-use review confirms the exception served its intended purpose, left behind no unexpected privileges or changes, and has complete evidence. For high-risk or break-glass privileges, post-use review is mandatory.
 
-### 16.1. Nội dung hậu kiểm
+### 16.1. Review Checklist
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Business reason | Ngoại lệ có thực sự cần thiết không? |
-| Approval | Đúng người phê duyệt và đúng quy trình chưa? |
-| Scope | Principal chỉ tác động đúng resource/action không? |
-| Duration | Quyền có được thu hồi đúng hạn không? |
-| Activity | Có hành động bất thường hoặc ngoài mục tiêu không? |
-| Change outcome | Kết quả có đạt và có gây side effect không? |
-| Compensating controls | Kiểm soát bù đắp có hoạt động không? |
-| Residual access | Có token, group, binding hoặc key còn hiệu lực không? |
-| Configuration drift | Có policy, route hoặc resource tạm còn sót không? |
-| Evidence | Log, ticket, approval và release record có liên kết đầy đủ không? |
-| Improvement | Có thể sửa quy trình hoặc automation để không cần ngoại lệ lần sau không? |
+| Business reason | Was the exception genuinely necessary? |
+| Approval | Did the right approver authorize it via the right process? |
+| Scope | Did the principal touch only authorized resources/actions? |
+| Duration | Were privileges revoked on schedule? |
+| Activity | Were there any anomalous or out-of-purpose actions? |
+| Change outcome | Was the objective met without unintended side effects? |
+| Compensating controls | Did the compensating controls function as intended? |
+| Residual access | Do any tokens, groups, bindings, or keys remain active? |
+| Configuration drift | Do any temporary policies, routes, or resources remain? |
+| Evidence | Are logs, tickets, approvals, and release records fully linked? |
+| Improvement | Can standard processes or automation eliminate future need for this exception? |
 
-### 16.2. Thời điểm hậu kiểm
+### 16.2. Review Timing
 
-Thời hạn hậu kiểm tùy risk tier và incident policy. Ngoại lệ thấp có thể review trong chu kỳ vận hành gần nhất; ngoại lệ cao và break-glass cần review sớm sau khi ổn định, không chờ đến kỳ audit định kỳ. Ghi rõ deadline và reviewer độc lập.
+Post-use review deadlines depend on risk tier and incident policy. Low-risk exceptions can be reviewed in the next operational cycle; high-risk and break-glass exceptions require prompt review once stabilized rather than waiting for periodic audits. Specify clear deadlines and independent reviewers.
 
-### 16.3. Kết quả hậu kiểm
+### 16.3. Review Outcomes
 
-Mỗi record kết thúc với một trạng thái rõ:
-- Closed: mục tiêu đạt, quyền đã thu hồi, bằng chứng đủ.
-- Closed with findings: quyền đã thu hồi nhưng có vấn đề cần remediation.
-- Extended: được phê duyệt lại với expiry mới.
-- Revoked early: quyền bị thu hồi trước hạn do không còn cần hoặc có rủi ro.
-- Incident follow-up: cần mở hành động khắc phục hoặc điều tra riêng.
+Every record closes with an explicit status:
+- `Closed`: goal met, privileges revoked, evidence complete.
+- `Closed with findings`: privileges revoked, but issues require remediation.
+- `Extended`: re-approved with a new expiration.
+- `Revoked early`: revoked before expiry because no longer needed or due to risk.
+- `Incident follow-up`: requires separate remediation or investigation.
 
-Không đóng ticket chỉ vì thời gian hết hạn; phải có bằng chứng thu hồi và xác minh.
+Never close a ticket merely because time expired; require verified revocation evidence.
 
-## 17. Hậu kiểm gắn với deployment strategy
+## 17. Tying Post-Use Reviews to Deployment Strategies
 
-Quyền ngoại lệ trong release cần được review cùng kết quả rollout.
+Exception permissions used during a release must be reviewed alongside rollout outcomes.
 
 ### 17.1. Recreate
 
-Nếu operator được cấp quyền dừng workload cũ hoặc tạo workload mới, hậu kiểm:
-- Xác minh downtime thực tế và thời gian readiness.
-- Kiểm tra số replica và resource quota.
-- Xác minh không còn quyền tạm hoặc maintenance flag.
-- Kiểm tra health và data integrity sau khi hệ thống hoạt động.
+If an operator received privileges to stop old workloads or launch new ones, review:
+- Verify actual downtime and readiness duration.
+- Check replica counts and resource quotas.
+- Verify no temporary privileges or maintenance flags remain.
+- Check health and data integrity after service resumption.
 
 ### 17.2. Rolling Update
 
-Nếu ngoại lệ cho phép thay đổi surge, unavailable hoặc rollout pause:
-- Xem lại giá trị đã thay và ai thay đổi.
-- Xác minh Pod cũ/mới đạt trạng thái mong muốn.
-- Kiểm tra capacity, Pending Pod, restart và traffic.
-- Khôi phục rollout policy chuẩn nếu ngoại lệ chỉ dành cho một lần release.
+If an exception allowed changing surge, unavailable limits, or rollout pauses:
+- Review changed values and who changed them.
+- Confirm old/new Pods reached desired state.
+- Inspect capacity, Pending Pods, restarts, and traffic.
+- Restore standard rollout policies if the exception was single-release only.
 
 ### 17.3. Blue-Green
 
-Nếu quyền ngoại lệ cho phép tạo pool mới hoặc đổi traffic:
-- Xác minh pool cũ và mới, route, target và connection drain.
-- Kiểm tra không còn route thử nghiệm hoặc rule tạm.
-- Xác minh pool cũ có bị giữ lại quá rollback window không.
-- Thu hồi quyền tạo/sửa target group hoặc traffic rule.
+If an exception allowed creating a new pool or shifting traffic:
+- Inspect old and new pools, routes, targets, and connection draining.
+- Confirm no test routes or temporary rules remain.
+- Check whether the old pool was kept beyond the rollback window.
+- Revoke permissions to create/edit target groups or traffic rules.
 
 ### 17.4. Canary
 
-Nếu quyền ngoại lệ cho phép tăng traffic weight hoặc tạm đổi analysis gate:
-- Lưu lại từng stage, weight, timestamp và người quyết định.
-- Xác minh metric gate và lý do promote/abort.
-- Kiểm tra traffic cuối cùng đã ở stable version.
-- Khôi phục ngưỡng phân tích chuẩn và thu hồi quyền sửa routing.
+If an exception allowed raising traffic weights or temporarily altering analysis gates:
+- Record every stage, weight, timestamp, and decision maker.
+- Verify metric gates and promote/abort rationale.
+- Confirm traffic ultimately settled on a stable version.
+- Restore standard analysis thresholds and revoke route-editing privileges.
 
-Một release thành công không chứng minh ngoại lệ đã được quản lý tốt. Hậu kiểm phải xem cả hành vi cấp quyền, hoạt động thực tế và việc thu hồi.
+A successful release does not prove the exception was well governed. Reviews must examine privilege granting, actual usage, and revocation.
 
-## 18. Ví dụ vòng đời một quyền ngoại lệ
+## 18. Example Lifecycle of an Exception Permission
 
-Một kỹ sư trực ca cần rollback orders-api trong production vì release mới làm tăng lỗi thanh toán. Quyền thường trực chỉ cho phép xem trạng thái workload. Incident commander mở yêu cầu EX-2026-0042, liên kết INC-2048 và xác định:
-- Principal: danh tính cá nhân của kỹ sư trực ca.
-- Scope: một Deployment trong namespace orders của cluster production.
-- Actions: đọc trạng thái, xem ReplicaSet và patch image reference về digest đã phê duyệt.
-- Không được: sửa RBAC, đọc secret, xóa namespace hoặc thay policy mạng.
-- Risk tier: cao.
-- Approval: incident commander và người có thẩm quyền platform.
-- Expiry: 45 phút kể từ lúc quyền được grant.
-- Monitoring: audit event, alert khi action ngoài scope, theo dõi release ID.
+An on-call engineer must roll back `orders-api` in production because a new release spiked payment failures. Permanent permissions allow viewing workload status only. The incident commander opens request `EX-2026-0042`, links `INC-2048`, and defines:
+- Principal: the on-call engineer's individual identity.
+- Scope: one Deployment in the `orders` namespace of the production cluster.
+- Actions: read status, view ReplicaSets, and patch the image reference to an approved digest.
+- Prohibited: edit RBAC, read secrets, delete namespaces, or modify network policies.
+- Risk tier: high.
+- Approval: incident commander and authorized platform owner.
+- Expiry: 45 minutes from grant time.
+- Monitoring: audit events, alerts on out-of-scope actions, release ID tracking.
 - Post-review owner: service owner.
 
-Sau khi được cấp quyền, kỹ sư rollback về image digest đã biết tốt. Health check, error rate và synthetic payment journey được xác minh. Automation thu hồi RoleBinding tạm và session khi hết hạn. Reviewer kiểm tra audit log, image digest, traffic, database compatibility và xác nhận không còn quyền hoặc policy tạm.
+Once granted, the engineer rolls back to the known-good image digest. Health checks, error rates, and synthetic payment journeys are verified. Automation revokes the temporary `RoleBinding` and session at expiration. The reviewer inspects audit logs, image digest, traffic, and database compatibility, confirming no temporary privileges or policies remain.
 
-Nếu kỹ sư cần thêm thời gian, phải yêu cầu gia hạn với lý do và expiry mới. Nếu hệ thống thu hồi bị lỗi, alert được gửi cho platform on-call; owner xác minh effective permissions và thu hồi thủ công. Record chỉ được đóng khi có bằng chứng.
+If the engineer needed more time, they would request an extension with justification and a new expiry. If revocation failed, an alert would page platform on-call; the owner would verify effective permissions and revoke manually. The record closes only with evidence.
 
-## 19. Bài thực hành: thiết kế exception access cho release khẩn cấp
+## 19. Hands-On Exercise: Designing Exception Access for an Emergency Release
 
-Một release checkout cần rollback ngoài change window. Người trực có quyền read-only nhưng không có quyền sửa traffic route. Incident commander yêu cầu cấp quyền tạm để chuyển traffic từ Canary về stable. Hệ thống dùng Kubernetes, ingress controller và cloud audit log.
+A `checkout` release requires rollback outside its change window. The on-call operator has read-only access and cannot modify traffic routes. The incident commander requests temporary permission to shift traffic from Canary back to stable. The stack uses Kubernetes, an ingress controller, and cloud audit logs.
 
-Hãy thiết kế:
+Design:
 
-1. Exception record với requester, approver, incident ID và risk tier.
-2. Principal và resource scope tối thiểu.
-3. Action được phép và action bị cấm.
-4. Start time, expiry và maximum duration.
-5. Approval và xác thực danh tính.
-6. Monitoring event và alert.
-7. Cách tự động thu hồi quyền.
-8. Cách xác minh session/token không còn hiệu lực.
-9. Hậu kiểm traffic, health và dữ liệu.
-10. Cách xử lý nếu quyền không được thu hồi đúng hạn.
+1. An exception record with requester, approver, incident ID, and risk tier.
+2. Minimum principal and resource scope.
+3. Allowed actions and denied actions.
+4. Start time, expiry, and maximum duration.
+5. Approval and identity authentication.
+6. Monitoring events and alerts.
+7. Automated revocation method.
+8. How to verify sessions/tokens are no longer valid.
+9. Post-use review of traffic, health, and data.
+10. Handling if privileges fail to revoke on time.
 
-### Hướng giải quyết tham khảo
+### Reference Solution Approach
 
-Cấp quyền cho danh tính cá nhân của operator, giới hạn vào resource route hoặc ingress liên quan trong namespace/service cụ thể. Cho phép action cần để chuyển traffic; không cấp quyền quản trị cluster hoặc IAM. Gắn incident ID và release ID, yêu cầu approval của incident commander và platform owner, đặt expiry ngắn theo emergency policy.
+Grant privileges to the operator's individual identity, scoped to the relevant route or ingress resource in the specific namespace/service. Permit only actions needed to shift traffic; do not grant cluster-admin or IAM administration rights. Bind the incident ID and release ID, require approval from the incident commander and platform owner, and enforce a short expiry per emergency policy.
 
-Trong lúc quyền có hiệu lực, audit mọi thay đổi route và alert nếu principal thay resource khác. Sau khi chuyển traffic, xác minh stable nhận đủ request, Canary không còn traffic ngoài kế hoạch, health và business journey đạt. Automation thu hồi binding hoặc role assignment; reviewer kiểm tra effective permissions và session behavior. Nếu thu hồi lỗi, báo động, revoke session/credential hoặc disable principal theo runbook, sau đó ghi nhận khoảng thời gian quyền còn tồn tại.
+While active, audit all route modifications and alert if the principal touches any other resource. After shifting traffic, confirm stable receives full requests, Canary receives zero unplanned traffic, and health/business journeys pass. Automation revokes the binding or role assignment; the reviewer verifies effective permissions and session behavior. If revocation fails, raise an alarm, revoke sessions/credentials or disable the principal per runbook, and document the window during which privileges lingered.
 
-Hậu kiểm phải xác nhận thay đổi traffic đã được lưu trong change record, không còn route thử nghiệm, quyền tạm đã mất, và nguyên nhân phải dùng ngoại lệ đã được xử lý. Nếu hệ thống thường xuyên cần thao tác này, tạo workflow rollback chuẩn với quyền JIT tích hợp thay vì tiếp tục cấp ngoại lệ thủ công.
+The post-use review must verify traffic changes are logged in the change record, no test routes remain, temporary privileges are gone, and the root cause requiring the exception is addressed. If teams frequently need this intervention, build a standard rollback workflow with integrated JIT privileges rather than continuing manual exceptions.
 
-## 20. Checklist và nguyên tắc vận hành
+## 20. Operational Checklists and Principles
 
-### Trước khi cấp
+### Before Granting
 
-- [ ] Có lý do công việc, incident/change/release ID.
-- [ ] Xác định principal cá nhân hoặc workload identity.
-- [ ] Chọn resource scope và allowed actions tối thiểu.
-- [ ] Đánh giá risk tier và compensating controls.
-- [ ] Có requester, approver và post-review owner.
-- [ ] Có start time, expiry time và maximum duration.
-- [ ] Có monitoring plan và revocation method.
-- [ ] Không dùng shared credential nếu có phương án danh tính riêng.
+- [ ] Business justification, incident/change/release ID documented.
+- [ ] Individual principal or workload identity identified.
+- [ ] Minimum resource scope and allowed actions chosen.
+- [ ] Risk tier and compensating controls evaluated.
+- [ ] Requester, approver, and post-review owner assigned.
+- [ ] Start time, expiry time, and maximum duration set.
+- [ ] Monitoring plan and revocation method defined.
+- [ ] No shared credentials used when individual identities are available.
 
-### Trong thời gian có hiệu lực
+### While Active
 
-- [ ] Audit log ghi được grant, session và action.
-- [ ] Alert cho action ngoài scope hoặc sau expiry.
-- [ ] Correlate Exception ID với incident/release.
-- [ ] Có người nhận alert và quyền dừng thao tác.
-- [ ] Gia hạn phải qua review và expiry mới.
-- [ ] Theo dõi token/session còn hiệu lực theo cơ chế nền tảng.
+- [ ] Audit logs capture grant, session, and actions.
+- [ ] Alerts configured for out-of-scope or post-expiry actions.
+- [ ] Exception ID correlated with incident/release.
+- [ ] Alert recipients and halt authority assigned.
+- [ ] Extensions go through fresh review and new expirations.
+- [ ] Active tokens/sessions tracked per platform mechanics.
 
-### Khi thu hồi và hậu kiểm
+### At Revocation and Post-Use Review
 
-- [ ] Role/binding/group membership hoặc policy tạm đã được gỡ.
-- [ ] Token/session/credential được revoke hoặc expire theo policy.
-- [ ] Effective permissions đã được xác minh.
-- [ ] Không còn network rule, route hoặc resource tạm ngoài dự kiến.
-- [ ] Review toàn bộ hành động và kết quả release.
-- [ ] Credential có nguy cơ lộ đã được rotate.
-- [ ] Hậu kiểm có reviewer và deadline.
-- [ ] Findings có owner, remediation và thời hạn đóng.
+- [ ] Temporary roles/bindings/group memberships or policies removed.
+- [ ] Tokens/sessions/credentials revoked or expired per policy.
+- [ ] Effective permissions verified.
+- [ ] No unintended temporary network rules, routes, or resources remain.
+- [ ] All actions and release outcomes reviewed.
+- [ ] Potentially exposed credentials rotated.
+- [ ] Post-use review assigned a reviewer and deadline.
+- [ ] Findings have owners, remediation plans, and closure deadlines.
 
-### Nguyên tắc vận hành
+### Operational Principles
 
-Quyền ngoại lệ phải có mục tiêu cụ thể, phạm vi tối thiểu, người phê duyệt, thời hạn và cách thu hồi được kiểm thử. JIT giảm thời gian quyền có hiệu lực; monitoring cho biết quyền đã được dùng như thế nào; hậu kiểm xác minh kết quả và phát hiện quyền hoặc thay đổi còn sót.
+Exception permissions require a clear objective, minimum scope, an approver, an expiration, and a tested revocation path. JIT shrinks the active privilege window; monitoring shows how privileges were used; post-use review verifies results and catches lingering permissions or changes.
 
-Không coi ticket expired là bằng chứng quyền đã mất. Xác minh effective permissions, session và credential theo behavior của nền tảng. Với deployment, gắn ngoại lệ với release hoặc incident để biết ai thay đổi traffic, workload, policy và vào thời điểm nào. Mọi ngoại lệ lặp lại nhiều lần là tín hiệu cần cải thiện role, automation hoặc runbook chuẩn.
+Never treat an expired ticket as proof that privileges are gone. Verify effective permissions, sessions, and credentials according to platform behavior. For deployments, link exceptions to releases or incidents so you know who altered traffic, workloads, or policies and when. Repeated exceptions for the same task signal a need to improve standard roles, automation, or runbooks.

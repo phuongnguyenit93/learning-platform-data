@@ -1,78 +1,78 @@
-# Kết nối một container với nhiều mạng để tách luồng giao tiếp
+# Connecting a Container to Multiple Networks to Isolate Traffic Flows
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một ứng dụng chạy trong container thường cần giao tiếp với nhiều nhóm hệ thống: người dùng hoặc reverse proxy, dịch vụ nội bộ, cơ sở dữ liệu, message broker, hệ thống giám sát và các dịch vụ bên ngoài. Nếu tất cả container đều nằm trên cùng một mạng, các workload có thể nhìn thấy và kết nối đến nhau rộng hơn mức cần thiết. Khi số lượng dịch vụ tăng, việc quản lý địa chỉ, luồng truy cập và ranh giới tin cậy cũng trở nên khó khăn.
+An application running in a container often needs to communicate with multiple system groups: users or reverse proxies, internal services, databases, message brokers, monitoring systems, and external services. If all containers reside on the same network, workloads can see and connect to each other more broadly than necessary. As the number of services grows, managing addresses, access flows, and trust boundaries also becomes harder.
 
-Docker cho phép một container kết nối đồng thời với nhiều network. Mỗi network cung cấp một phạm vi kết nối riêng; container được gắn vào nhiều network sẽ có các network interface tương ứng và có thể giao tiếp với các workload thuộc từng mạng. Cách tổ chức này thường được gọi là multi-homing.
+Docker allows a single container to connect to multiple networks simultaneously. Each network provides an isolated connectivity scope; a container attached to multiple networks gets corresponding network interfaces and can communicate with workloads belonging to each network. This layout is commonly called multi-homing.
 
-Ví dụ, một API có thể tham gia mạng frontend để nhận request từ reverse proxy và mạng backend để truy cập database. Database chỉ tham gia backend nên không cần xuất hiện trên mạng frontend. Việc chia mạng giúp giới hạn phạm vi kết nối trực tiếp và làm rõ kiến trúc giao tiếp.
+For example, an API can join a frontend network to accept requests from a reverse proxy and a backend network to reach a database. The database joins only backend, so it does not need to appear on the frontend network. Segmenting networks limits direct reachability and clarifies communication architecture.
 
-Bài học thuộc chương **Mạng container, DNS và công bố dịch vụ** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Kết nối container với nhiều mạng là kỹ thuật quan trọng để tổ chức luồng giao tiếp trong ứng dụng nhiều tầng.
+This lesson belongs to the **Container Networking, DNS, and Service Publishing** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. Connecting containers to multiple networks is an important technique for organizing communication flows in multi-tier applications.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích cách một container tham gia nhiều Docker network.
-- Thiết kế mạng riêng cho frontend, backend và data.
-- Kết nối hoặc ngắt một container khỏi network đang chạy.
-- Dùng DNS và network alias trong phạm vi từng mạng.
-- Phân biệt kết nối nội bộ giữa container với port publishing ra host.
-- Nhận diện ảnh hưởng của default route, network driver và ranh giới bảo mật.
-- Khai báo nhiều mạng trong Docker Compose và hiểu mô hình tương ứng trong Kubernetes.
+- Explain how a container participates in multiple Docker networks.
+- Design separate networks for frontend, backend, and data tiers.
+- Connect or disconnect a container from a running network.
+- Use DNS and network aliases scoped to each network.
+- Distinguish internal inter-container connections from host port publishing.
+- Identify the effects of default routes, network drivers, and security boundaries.
+- Declare multiple networks in Docker Compose and understand the corresponding model in Kubernetes.
 
-## 2. Network và endpoint trong Docker
+## 2. Networks and Endpoints in Docker
 
-### 2.1. Network là phạm vi kết nối
+### 2.1. A Network Is a Connectivity Scope
 
-Docker network là đối tượng quản lý kết nối giữa các endpoint. Với network driver bridge trên một host Linux, Docker tạo hạ tầng mạng ảo để các container tham gia cùng network có thể giao tiếp. Mỗi container có một network endpoint trên network đó, thường được thể hiện bằng một interface trong network namespace của container.
+A Docker network is an object that manages connectivity between endpoints. With the bridge network driver on a Linux host, Docker creates virtual network infrastructure so containers participating in the same network can communicate. Each container has a network endpoint on that network, typically represented by an interface inside the container's network namespace.
 
-Một container có thể tham gia nhiều network. Khi được kết nối vào network thứ hai, container nhận thêm endpoint và interface tương ứng. Các interface cùng tồn tại trong một network namespace của container, cùng với bảng định tuyến và cấu hình mạng của namespace đó.
+One container can participate in multiple networks. When connected to a second network, the container receives an additional endpoint and corresponding interface. All interfaces coexist inside the container's single network namespace, sharing that namespace's routing table and network configuration.
 
 ~~~mermaid
 flowchart TD
-    C["Container API"] --> NS["Network namespace của API"]
-    NS --> E1["eth0: endpoint trên frontend"]
-    NS --> E2["eth1: endpoint trên backend"]
+    C["API container"] --> NS["API's network namespace"]
+    NS --> E1["eth0: endpoint on frontend"]
+    NS --> E2["eth1: endpoint on backend"]
     E1 --> F["Network frontend"]
     E2 --> B["Network backend"]
     F --> P["Reverse proxy"]
     B --> DB["Database"]
 ~~~
 
-Sơ đồ minh họa một API có hai interface. Tên interface thực tế phụ thuộc runtime và môi trường; không nên dựa vào tên eth0/eth1 cố định khi viết script. Hãy quan sát địa chỉ và route thực tế trong container.
+The diagram illustrates an API with two interfaces. Actual interface names depend on the runtime and environment; do not rely on fixed eth0/eth1 names in scripts. Observe actual addresses and routes inside the container.
 
-### 2.2. Kết nối cùng network cho phép giao tiếp trực tiếp
+### 2.2. Joining the Same Network Enables Direct Communication
 
-Các container cùng tham gia một user-defined bridge network có thể giao tiếp qua địa chỉ IP nội bộ và thường có thể phân giải tên container hoặc network alias thông qua DNS tích hợp của Docker.
+Containers sharing a user-defined bridge network can communicate via internal IP addresses and can generally resolve container names or network aliases through Docker's embedded DNS.
 
-Không cần publish port ra host chỉ để một container khác trong cùng network truy cập dịch vụ. Ứng dụng chỉ cần lắng nghe trên interface phù hợp trong container và firewall/policy cho phép luồng giao tiếp.
+Port publishing to the host is not required merely for another container on the same network to reach the service. The application simply needs to listen on an appropriate interface inside the container, with firewalls/policies permitting the traffic flow.
 
-Nếu hai container không có network chung, chúng thường không thể giao tiếp trực tiếp qua địa chỉ nội bộ của các user-defined network đó. Có thể kết nối một container vào thêm network chung hoặc thiết kế một điểm giao tiếp có kiểm soát.
+If two containers have no common network, they normally cannot communicate directly using the internal addresses of those user-defined networks. You can connect one container to an additional shared network or design a controlled communication point.
 
-### 2.3. Một container, nhiều network
+### 2.3. One Container, Multiple Networks
 
-Khi kết nối container vào nhiều network:
+When connecting a container to multiple networks:
 
-- Mỗi network tạo một endpoint riêng cho container.
-- Container có thể nhận địa chỉ IP riêng trên từng network.
-- DNS alias được đăng ký trong phạm vi network tương ứng.
-- Container có thể giao tiếp với workload trên từng network mà nó tham gia.
-- Bảng định tuyến quyết định đường đi cho lưu lượng IP.
-- Việc gắn thêm network không tự động bật IP forwarding giữa các interface.
+- Each network creates a separate endpoint for the container.
+- The container can receive a separate IP address on each network.
+- DNS aliases are registered within the scope of each respective network.
+- The container can communicate with workloads on each network it joins.
+- The routing table determines the path for IP traffic.
+- Attaching an additional network does not automatically enable IP forwarding between interfaces.
 
-Container multi-homed có thể trở thành điểm nối giữa các vùng mạng nếu ứng dụng hoạt động như proxy, router hoặc bật forwarding. Vì vậy, thiết kế nhiều network phải đi cùng kiểm soát tiến trình, quyền và chính sách firewall.
+A multi-homed container can become a bridge between network zones if the application acts as a proxy, router, or enables forwarding. Therefore, multi-network designs must be paired with process, privilege, and firewall controls.
 
-## 3. Thiết kế phân tách frontend, backend và data
+## 3. Designing Frontend, Backend, and Data Segmentation
 
-### 3.1. Mô hình ba vùng
+### 3.1. Three-Zone Model
 
-Một mô hình phổ biến gồm:
+A common layout consists of:
 
-- **Frontend network:** nơi reverse proxy hoặc gateway nhận kết nối từ phía ngoài và chuyển request đến ứng dụng.
-- **Backend network:** nơi API giao tiếp với worker hoặc dịch vụ nghiệp vụ.
-- **Data network:** nơi API hoặc worker truy cập database, cache hoặc message broker.
+- **Frontend network:** Where a reverse proxy or gateway receives external connections and forwards requests to the application.
+- **Backend network:** Where the API communicates with workers or business services.
+- **Data network:** Where the API or workers access databases, caches, or message brokers.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -93,36 +93,36 @@ flowchart LR
     end
 ~~~
 
-Trong sơ đồ, API tham gia nhiều mạng để nhận request từ proxy và truy cập dịch vụ dữ liệu. Database chỉ tham gia data network; nó không cần endpoint trên frontend network. Worker có thể tham gia backend và data tùy nhu cầu.
+In the diagram, the API joins multiple networks to receive requests from the proxy and access data services. The database joins only the data network; it needs no endpoint on the frontend network. Workers can join backend and data as needed.
 
-### 3.2. Nguyên tắc phân quyền kết nối
+### 3.2. Connection Authorization Principles
 
-Khi thiết kế, hãy lập ma trận luồng giao tiếp trước khi tạo network:
+When designing, build a communication-flow matrix before creating networks:
 
-| Nguồn | Đích | Có cần kết nối? | Lý do |
+| Source | Destination | Connection needed? | Reason |
 |---|---|---|---|
-| Client | Reverse proxy | Có | Nhận HTTPS hoặc request công khai |
-| Reverse proxy | API | Có | Chuyển request vào ứng dụng |
-| API | Database | Có | Đọc/ghi dữ liệu nghiệp vụ |
-| API | Message broker | Theo nhu cầu | Gửi hoặc nhận message |
-| Database | Reverse proxy | Không | Database không phục vụ request người dùng trực tiếp |
-| Client | Database | Không | Tránh mở đường truy cập trực tiếp đến data tier |
-| Worker | Database | Theo nghiệp vụ | Chỉ khi worker cần dữ liệu |
-| Worker | API | Theo nghiệp vụ | Giao tiếp nội bộ có xác thực |
+| Client | Reverse proxy | Yes | Receive HTTPS or public requests |
+| Reverse proxy | API | Yes | Forward requests to the application |
+| API | Database | Yes | Read/write business data |
+| API | Message broker | As needed | Send or receive messages |
+| Database | Reverse proxy | No | Database does not serve user requests directly |
+| Client | Database | No | Avoid opening direct access to the data tier |
+| Worker | Database | By business need | Only when the worker requires data access |
+| Worker | API | By business need | Authenticated internal communication |
 
-Mỗi container chỉ nên tham gia những network cần thiết cho chức năng của nó. Một dịch vụ có nhiều network không có nghĩa mọi network phải cho phép mọi cổng; ứng dụng vẫn cần xác thực và kiểm soát quyền ở tầng giao thức.
+Each container should participate only in the networks required for its function. A service having multiple networks does not mean every network should allow every port; applications still require protocol-layer authentication and access control.
 
-### 3.3. Multi-homing không tự biến container thành router
+### 3.3. Multi-Homing Does Not Automatically Turn a Container into a Router
 
-Docker gắn nhiều interface vào cùng network namespace nhưng không mặc định bật chức năng chuyển tiếp gói tin giữa các interface. Một container API thông thường chỉ nhận request trên một interface và gửi request khác qua interface thích hợp.
+Docker attaches multiple interfaces into the same network namespace without enabling packet forwarding between interfaces by default. A typical API container simply receives requests on one interface and sends separate requests through the appropriate interface.
 
-Tuy nhiên, nếu container chạy phần mềm proxy, router hoặc bật IP forwarding, nó có thể chuyển lưu lượng giữa các mạng. Khi đó, container trở thành điểm nối giữa các vùng tin cậy và cần được quản lý như một gateway: giới hạn port, kiểm soát route, xác thực, logging và quyền hệ thống.
+However, if a container runs proxy or router software, or enables IP forwarding, it can pass traffic between networks. In that case, the container becomes a junction between trust zones and must be managed like a gateway: port restrictions, route controls, authentication, logging, and system privileges.
 
-## 4. Tạo các Docker network riêng
+## 4. Creating Custom Docker Networks
 
-### 4.1. Tạo user-defined bridge network
+### 4.1. Create User-Defined Bridge Networks
 
-Ví dụ tạo ba mạng trên một Docker host:
+Example creating three networks on a single Docker host:
 
 ~~~bash
 docker network create --driver bridge frontend
@@ -130,11 +130,11 @@ docker network create --driver bridge --internal backend
 docker network create --driver bridge --internal data
 ~~~
 
-Frontend network cho phép kết nối theo cấu hình bridge thông thường. Backend và data được tạo với tùy chọn internal để hạn chế kết nối ra ngoài qua các mạng này. Network internal vẫn cho phép các endpoint trong cùng network giao tiếp với nhau.
+The frontend network permits connectivity per standard bridge settings. Backend and data are created with the internal option to restrict outbound external connections over those networks. Internal networks still allow endpoints within the same network to communicate with one another.
 
-Tùy chọn internal không thay thế firewall của host, chính sách egress ở hạ tầng hoặc xác thực ở ứng dụng. Nếu một container tham gia cả internal network và một network khác có đường ra ngoài, lưu lượng đi ra có thể sử dụng network khác theo bảng định tuyến.
+The internal option does not replace host firewalls, infrastructure egress policies, or application authentication. If a container joins both an internal network and another network with an external path, outbound traffic can still use the other network according to the routing table.
 
-Có thể chỉ định subnet và gateway khi cần:
+You can specify subnets and gateways when needed:
 
 ~~~bash
 docker network create \
@@ -144,9 +144,9 @@ docker network create \
   frontend
 ~~~
 
-Không nên chọn subnet trùng với mạng LAN, VPN, cloud VPC hoặc các network Docker khác. Subnet bị chồng lấn có thể làm route mơ hồ và gây lỗi kết nối khó chẩn đoán.
+Do not choose a subnet overlapping with LANs, VPNs, cloud VPCs, or other Docker networks. Overlapping subnets can make routes ambiguous and cause hard-to-diagnose connectivity errors.
 
-### 4.2. Kiểm tra network
+### 4.2. Inspect Networks
 
 ~~~bash
 docker network ls
@@ -155,25 +155,25 @@ docker network inspect backend
 docker network inspect data
 ~~~
 
-docker network inspect hiển thị driver, subnet, gateway, tùy chọn và các container endpoint đang tham gia. Có thể dùng kết quả để xác minh database chỉ xuất hiện trên data network và API xuất hiện trên những mạng được dự kiến.
+docker network inspect shows the driver, subnet, gateway, options, and participating container endpoints. You can use the output to verify the database appears only on the data network and the API appears on its intended networks.
 
-### 4.3. Chọn driver theo phạm vi triển khai
+### 4.3. Choosing Drivers by Deployment Scope
 
-| Driver | Phạm vi và đặc điểm | Trường hợp thường gặp |
+| Driver | Scope and characteristics | Common use case |
 |---|---|---|
-| bridge | Mạng ảo trên một Docker host | Tách frontend/backend/data trên một máy |
-| overlay | Mạng nhiều host trong Docker Swarm | Kết nối service chạy trên nhiều node Swarm |
-| macvlan | Gán địa chỉ MAC riêng để container xuất hiện trực tiếp trên mạng lớp 2 | Tích hợp workload với mạng vật lý có yêu cầu riêng |
-| ipvlan | Chia sẻ hoặc quản lý địa chỉ lớp 2/lớp 3 theo chế độ driver | Môi trường cần kiểm soát địa chỉ và tích hợp hạ tầng |
-| host | Container dùng network namespace của host | Workload đặc biệt cần mạng host; giảm mức cô lập mạng |
+| bridge | Virtual network on a single Docker host | Separating frontend/backend/data on one machine |
+| overlay | Multi-host network in Docker Swarm | Connecting services running across multiple Swarm nodes |
+| macvlan | Assigns dedicated MAC addresses so containers appear directly on Layer 2 network | Integrating workloads with physical networks having specific requirements |
+| ipvlan | Shares or manages Layer 2/Layer 3 addressing by driver mode | Environments needing strict address control and infrastructure integration |
+| host | Container uses the host's network namespace | Specialized workloads needing host networking; reduces network isolation |
 
-Đối với bài thực hành trên một host, user-defined bridge thường là lựa chọn phù hợp. Overlay yêu cầu môi trường điều phối tương ứng; macvlan/ipvlan cần hiểu thiết kế mạng vật lý và giới hạn của hạ tầng.
+For single-host labs, a user-defined bridge is usually appropriate. Overlay requires a matching orchestration environment; macvlan/ipvlan require understanding physical network design and infrastructure constraints.
 
-## 5. Kết nối một container với nhiều network
+## 5. Connecting a Container to Multiple Networks
 
-### 5.1. Tạo container trên network đầu tiên
+### 5.1. Create the Container on the First Network
 
-Có thể chỉ định network ban đầu khi chạy container:
+You can specify the initial network when running the container:
 
 ~~~bash
 docker run -d \
@@ -183,43 +183,43 @@ docker run -d \
   registry.example.com/team/api:1.0
 ~~~
 
-Container api tham gia frontend network và có alias api trong phạm vi network đó. Tùy cấu hình image, ứng dụng cần lắng nghe trên địa chỉ phù hợp, thường là 0.0.0.0 trong container nếu cần nhận kết nối từ endpoint khác.
+Container api joins the frontend network and has alias api within that network's scope. Depending on image config, the application must listen on an appropriate address, typically 0.0.0.0 inside the container when accepting connections from other endpoints.
 
-### 5.2. Kết nối vào network thứ hai
+### 5.2. Connect to a Second Network
 
-Dùng docker network connect để gắn container đang chạy vào một network khác:
+Use docker network connect to attach a running container to another network:
 
 ~~~bash
 docker network connect --alias api backend api
 ~~~
 
-Sau lệnh này, container api tham gia cả frontend và backend. Alias api được đăng ký trên backend network. Các container trong backend network có thể phân giải alias đó bằng DNS tích hợp của Docker.
+After this command, container api participates in both frontend and backend. Alias api is registered on the backend network. Containers on the backend network can resolve that alias using Docker's embedded DNS.
 
-Có thể thêm nhiều network lần lượt:
+Multiple networks can be added sequentially:
 
 ~~~bash
 docker network connect data api
 ~~~
 
-Nếu cần chỉ định IP tĩnh, network phải được tạo với subnet phù hợp và địa chỉ phải nằm trong dải hợp lệ, không xung đột với endpoint khác:
+If a static IP is required, the network must be created with an appropriate subnet and the address must fall within a valid range without colliding with other endpoints:
 
 ~~~bash
 docker network connect --ip 172.30.30.10 data api
 ~~~
 
-IP tĩnh làm cấu hình phụ thuộc vào sơ đồ địa chỉ và cần được quản lý tránh trùng lặp. Với phần lớn ứng dụng, dùng DNS service/container name hoặc alias ổn định thường dễ vận hành hơn.
+Static IPs couple configuration to an addressing plan and must be managed to prevent duplicates. For most applications, using stable DNS service/container names or aliases is easier to operate.
 
-### 5.3. Ngắt kết nối khỏi một network
+### 5.3. Disconnect from a Network
 
-Khi không còn cần một đường giao tiếp, có thể ngắt container khỏi network:
+When a communication path is no longer needed, disconnect the container from the network:
 
 ~~~bash
 docker network disconnect frontend api
 ~~~
 
-Container vẫn chạy nếu còn ít nhất một network được kết nối. Nếu ngắt network cuối cùng hoặc container không còn đường đến dependency cần thiết, ứng dụng có thể mất kết nối. Hãy cập nhật cấu hình ứng dụng và kiểm tra các luồng đang hoạt động trước khi disconnect trong production.
+The container keeps running if at least one network remains connected. If the last network is disconnected or the container loses its path to a required dependency, the application may lose connectivity. Update application config and check active flows before disconnecting in production.
 
-### 5.4. Kiểm tra endpoint và interface
+### 5.4. Inspect Endpoints and Interfaces
 
 ~~~bash
 docker network inspect frontend
@@ -227,7 +227,7 @@ docker network inspect backend
 docker inspect api
 ~~~
 
-Nếu image có công cụ iproute2, có thể kiểm tra bên trong container:
+If the image includes iproute2 tools, inspect inside the container:
 
 ~~~bash
 docker exec api ip address
@@ -235,57 +235,57 @@ docker exec api ip route
 docker exec api cat /etc/resolv.conf
 ~~~
 
-Image tối giản có thể không có shell hoặc lệnh ip. Khi đó, dùng docker inspect, docker network inspect, công cụ quan sát từ host hoặc một container chẩn đoán được gắn vào đúng network.
+Minimal images may lack a shell or the ip command. In that case, use docker inspect, docker network inspect, host observation tools, or a diagnostic container attached to the right network.
 
-## 6. DNS và alias theo từng network
+## 6. DNS and Aliases per Network
 
-### 6.1. Phạm vi DNS
+### 6.1. DNS Scope
 
-Trên user-defined bridge network, Docker cung cấp DNS tích hợp để các container tìm nhau bằng tên hoặc network alias. Việc phân giải chỉ có ý nghĩa trong phạm vi network mà các endpoint cùng tham gia.
+On a user-defined bridge network, Docker provides built-in DNS so containers can locate one another by name or network alias. Resolution is meaningful only within the scope of networks that endpoints share.
 
-Ví dụ, API có alias api trên frontend và backend. Một proxy ở frontend có thể phân giải api; database ở data không nhất thiết phân giải được api nếu không có network chung. Tương tự, API có thể phân giải db nếu database và API cùng tham gia data network và database có tên hoặc alias db trên mạng đó.
+For instance, the API has alias api on frontend and backend. A proxy on frontend can resolve api; the database on data cannot necessarily resolve api if they share no common network. Similarly, the API can resolve db if the database and API share the data network and the database has name or alias db on that network.
 
-Alias có phạm vi theo network. Có thể đặt tên khác nhau cho cùng một container trên các mạng khác nhau để phản ánh vai trò kết nối, nhưng cần tránh tên gây nhầm lẫn.
+Aliases are network-scoped. You can give the same container different names on different networks to reflect connection roles, while avoiding confusing names.
 
-### 6.2. Ví dụ kiểm tra DNS
+### 6.2. DNS Inspection Examples
 
-Nếu image có công cụ DNS như getent hoặc nslookup:
+If the image includes DNS utilities such as getent or nslookup:
 
 ~~~bash
 docker exec proxy getent hosts api
 docker exec api getent hosts db
 ~~~
 
-Các lệnh chỉ thành công nếu proxy và api cùng network có alias api, hoặc api và db cùng network có alias db, và công cụ có trong image. Không nên giả định DNS của Docker hoạt động giống nhau trên default bridge cũ, user-defined bridge, overlay và các môi trường điều phối khác.
+These commands succeed only if proxy and api share a network with alias api, or api and db share a network with alias db, and the utility exists in the image. Do not assume Docker DNS behaves identically across legacy default bridge, user-defined bridge, overlay, and other orchestration environments.
 
-### 6.3. Không dùng IP container làm cấu hình lâu dài
+### 6.3. Do Not Use Container IPs as Long-Term Configuration
 
-Địa chỉ IP của endpoint có thể thay đổi khi container được tạo lại hoặc kết nối lại. Nên dùng tên service hoặc network alias cho kết nối nội bộ. IP tĩnh chỉ nên dùng khi có yêu cầu hạ tầng rõ ràng và có quản lý dải địa chỉ.
+An endpoint's IP address can change when a container is recreated or reconnected. Use service names or network aliases for internal connections. Static IPs should only be used when there is a clear infrastructure requirement and address-range management.
 
-Trong ứng dụng, cấu hình hostname database có thể là db hoặc tên service tương ứng. Không nên lưu IP container tạm thời trong source code hoặc file cấu hình phát hành.
+In applications, the database hostname configuration can be db or the corresponding service name. Avoid storing ephemeral container IPs in source code or release configuration files.
 
-## 7. Default route và lưu lượng đi ra
+## 7. Default Routes and Outbound Traffic
 
-Một container tham gia nhiều network có thể nhận nhiều interface và nhiều route. Bảng định tuyến quyết định interface nào được dùng cho từng đích. Với lưu lượng không có route cụ thể, default route có vai trò quan trọng.
+A container participating in multiple networks can receive multiple interfaces and multiple routes. The routing table decides which interface is used for each destination. For traffic without a specific route, the default route plays a major role.
 
-Khi gắn nhiều network, cần kiểm tra:
+When attaching multiple networks, check:
 
-- Network nào cung cấp default gateway.
-- Các subnet có bị chồng lấn hay không.
-- Ứng dụng có cần truy cập Internet hoặc dịch vụ ngoài không.
-- DNS server nào được sử dụng.
-- Có route cụ thể đến mạng riêng hoặc VPN không.
-- Network nào được phép nhận traffic từ host hoặc bên ngoài.
+- Which network provides the default gateway.
+- Whether subnets overlap.
+- Whether the application needs Internet or external service access.
+- Which DNS server is used.
+- Whether specific routes exist to private networks or VPNs.
+- Which network is allowed to receive traffic from the host or outside.
 
-Không nên giả định interface đầu tiên luôn là đường ra mong muốn. Docker có cơ chế lựa chọn gateway và có thể cấu hình ưu tiên gateway ở những phiên bản hỗ trợ. Hãy xem docker inspect và bảng route thực tế thay vì dựa vào thứ tự network connect.
+Do not assume the first interface is always the intended outbound path. Docker uses a gateway selection mechanism and supports gateway priority configuration in supported versions. Inspect docker inspect and the actual routing table rather than relying on the order of network connect calls.
 
-Nếu API cần truy cập database trong internal network và gọi dịch vụ ngoài, có thể gắn thêm một network có đường ra được kiểm soát. Khi đó cần xác định rõ egress path và tránh để một network phụ vô tình mở đường truy cập ngoài dự kiến.
+If an API needs to access a database on an internal network while calling an external service, you can attach an additional network with a controlled outbound path. Clearly determine the egress path and prevent an auxiliary network from inadvertently opening unexpected external access.
 
-## 8. Phân biệt network nội bộ và port publishing
+## 8. Distinguishing Internal Networks from Port Publishing
 
-Kết nối container với network chung cho phép các endpoint giao tiếp bằng IP/port nội bộ. Port publishing lại tạo đường từ host đến cổng của container thông qua cơ chế NAT/proxy của Docker.
+Connecting containers to a shared network lets endpoints communicate via internal IPs/ports. Port publishing, by contrast, creates a path from the host to a container port via Docker's NAT/proxy mechanism.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -295,29 +295,29 @@ docker run -d \
   nginx:1.27-alpine
 ~~~
 
-Port 8080 trên loopback của host được chuyển đến port 80 của container proxy. Giới hạn bind vào 127.0.0.1 giúp cổng chỉ lắng nghe trên loopback host trong cấu hình này; nếu bind 0.0.0.0, cổng có thể được truy cập từ các interface host khác theo firewall và hạ tầng.
+Port 8080 on the host's loopback is forwarded to port 80 of the proxy container. Restricting binding to 127.0.0.1 keeps the port listening only on host loopback in this setup; binding 0.0.0.0 may expose the port on other host interfaces depending on firewalls and infrastructure.
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- Container cùng network có thể truy cập cổng ứng dụng nội bộ mà không cần publish.
-- Publish port không tự làm container tham gia một network mới.
-- Chỉ publish cổng cần thiết ra host.
-- Không publish database chỉ để API trong cùng data network truy cập nó.
-- Docker Compose ports công bố cổng host; expose chỉ mô tả cổng container cho cấu hình Compose và không tạo port mapping ra host.
+- Containers on the same network can reach internal application ports without publishing.
+- Publishing a port does not attach a container to a new network.
+- Publish only necessary ports to the host.
+- Do not publish a database port solely for an API on the same data network to reach it.
+- Docker Compose ports publishes host ports; expose only documents container ports for Compose config and creates no host port mapping.
 
-Port publishing cần được xem như một quyết định mở đường truy cập, không phải bước bắt buộc cho mọi service.
+Port publishing should be treated as an intentional decision to open an access path, not a mandatory step for every service.
 
-## 9. Ví dụ hoàn chỉnh bằng Docker CLI
+## 9. Complete Example Using the Docker CLI
 
-Mô hình gồm reverse proxy, API và database:
+Topology comprising a reverse proxy, API, and database:
 
 ~~~bash
-# Tạo các mạng
+# Create the networks
 docker network create frontend
 docker network create --internal backend
 docker network create --internal data
 
-# Khởi chạy database chỉ trên data network
+# Start database only on the data network
 docker run -d \
   --name db \
   --network data \
@@ -325,7 +325,7 @@ docker run -d \
   -e POSTGRES_PASSWORD=change-me \
   postgres:16
 
-# Khởi chạy API trên frontend network trước
+# Start API on the frontend network first
 docker run -d \
   --name api \
   --network frontend \
@@ -333,11 +333,11 @@ docker run -d \
   -e DB_HOST=db \
   registry.example.com/team/api:1.0
 
-# Kết nối API vào backend và data
+# Connect API to backend and data
 docker network connect backend api
 docker network connect data api
 
-# Khởi chạy reverse proxy trên frontend
+# Start reverse proxy on frontend
 docker run -d \
   --name proxy \
   --network frontend \
@@ -345,9 +345,9 @@ docker run -d \
   nginx:1.27-alpine
 ~~~
 
-Trong ví dụ, API tham gia cả frontend, backend và data; database chỉ tham gia data; proxy chỉ tham gia frontend. Có thể điều chỉnh theo kiến trúc thực tế. Ví dụ dùng mật khẩu minh họa để giải thích cấu hình; trong môi trường thật, dùng secret management phù hợp và không ghi credential cố định vào command history hoặc Dockerfile.
+In this example, API joins frontend, backend, and data; database joins only data; proxy joins only frontend. Adjust according to real architecture. The example uses a placeholder password to explain configuration; in real environments, use appropriate secret management and avoid placing fixed credentials in command history or Dockerfiles.
 
-Kiểm tra network membership:
+Check network membership:
 
 ~~~bash
 docker network inspect frontend
@@ -356,18 +356,18 @@ docker network inspect data
 docker inspect api
 ~~~
 
-Dọn dẹp sau thực hành:
+Clean up after practice:
 
 ~~~bash
 docker rm -f proxy api db
 docker network rm frontend backend data
 ~~~
 
-Chỉ xóa network sau khi các container đã rời khỏi mạng. Không chạy lệnh dọn dẹp trên workload thật nếu chưa xác nhận tên tài nguyên và tác động.
+Remove networks only after containers have left them. Never run cleanup commands on real workloads without confirming resource names and impact.
 
-## 10. Khai báo nhiều network bằng Docker Compose
+## 10. Declaring Multiple Networks in Docker Compose
 
-Compose cho phép định nghĩa network ở cấp project và gắn service vào một hoặc nhiều network. Ví dụ:
+Compose lets you define project-level networks and attach services to one or more networks. Example:
 
 ~~~yaml
 services:
@@ -411,15 +411,15 @@ networks:
     internal: true
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- proxy và api cùng frontend nên proxy có thể phân giải tên api.
-- api và worker cùng backend nên có thể giao tiếp trong mạng nghiệp vụ.
-- api, worker và db cùng data nên truy cập database qua tên db.
-- db không tham gia frontend nên không có kết nối trực tiếp từ proxy qua network này.
-- Chỉ proxy publish port 8080 ra host.
+- proxy and api share frontend, so proxy can resolve api.
+- api and worker share backend, so they can communicate on the business network.
+- api, worker, and db share data, accessing the database via db.
+- db does not join frontend, so proxy has no direct path to it across that network.
+- Only proxy publishes port 8080 to the host.
 
-Khởi chạy và kiểm tra:
+Start and inspect:
 
 ~~~bash
 docker compose up -d
@@ -428,75 +428,75 @@ docker network ls
 docker compose exec api getent hosts db
 ~~~
 
-Tên network thực tế thường được Compose tạo theo project name, vì vậy có thể có tiền tố project. Dùng docker compose config và docker network ls để kiểm tra cấu hình đã được phân giải.
+Actual network names are typically generated by Compose using the project name, so they may carry a project prefix. Use docker compose config and docker network ls to inspect resolved configuration.
 
-Nếu một service cần truy cập Internet, hãy xem xét network egress riêng hoặc chính sách gateway phù hợp. Không nên gỡ internal chỉ để xử lý lỗi DNS hoặc lỗi route khi chưa xác định nguyên nhân.
+If a service needs Internet access, consider a dedicated egress network or suitable gateway policy. Do not remove internal solely to work around DNS or routing errors without identifying the root cause.
 
-## 11. Khác biệt giữa Docker networking và Kubernetes
+## 11. Differences Between Docker Networking and Kubernetes
 
-Docker Engine cho phép kết nối trực tiếp một container vào nhiều network bằng docker network connect. Trong Kubernetes, mô hình cơ bản khác: các container trong cùng một Pod chia sẻ network namespace và địa chỉ IP của Pod. Các container trong Pod giao tiếp với nhau qua localhost và cùng dùng một tập interface của Pod.
+Docker Engine allows directly attaching a container to multiple networks via docker network connect. In Kubernetes, the fundamental model differs: containers inside the same Pod share a network namespace and the Pod's IP address. Containers within a Pod communicate via localhost and share one set of Pod interfaces.
 
-CNI plugin cung cấp kết nối mạng cho Pod. Theo mô hình thông thường, mỗi Pod có một network attachment chính. Nếu cần nhiều network interface hoặc nhiều network attachment cho một Pod, cluster thường cần giải pháp bổ sung như Multus CNI cùng các network attachment definition và plugin tương ứng.
+A CNI plugin provides network connectivity for Pods. In the standard model, each Pod has one primary network attachment. If a Pod needs multiple network interfaces or multiple network attachments, the cluster typically needs an add-on such as Multus CNI along with corresponding network attachment definitions and plugins.
 
-NetworkPolicy trong Kubernetes kiểm soát luồng ingress/egress ở cấp Pod theo khả năng của CNI plugin. Nó không đồng nghĩa với việc gắn thêm interface. Service cung cấp địa chỉ truy cập ổn định đến các Pod backend; DNS service discovery thường được dùng thay cho IP Pod thay đổi.
+NetworkPolicy in Kubernetes controls ingress/egress flows at the Pod level according to CNI plugin capabilities. It is not synonymous with attaching extra interfaces. Services provide stable access addresses to backend Pods; DNS service discovery is normally used instead of ephemeral Pod IPs.
 
-| Nhu cầu | Docker Engine | Kubernetes |
+| Need | Docker Engine | Kubernetes |
 |---|---|---|
-| Gắn workload vào nhiều mạng | docker network connect | Multi-network CNI, thường qua Multus |
-| Phân giải service | DNS tích hợp trên user-defined network | DNS service trong cluster |
-| Phân đoạn luồng | Tách Docker networks, firewall và chính sách host | NetworkPolicy và khả năng của CNI |
-| Chia sẻ network namespace | Có thể cấu hình theo network mode | Các container trong cùng Pod chia sẻ network namespace |
-| Công bố dịch vụ | Publish port hoặc kết nối nội bộ | Service, Ingress/Gateway hoặc host port theo nhu cầu |
+| Attach workload to multiple networks | docker network connect | Multi-network CNI, commonly via Multus |
+| Service resolution | Built-in DNS on user-defined networks | Cluster DNS service |
+| Flow segmentation | Separate Docker networks, firewalls, and host policies | NetworkPolicy and CNI capabilities |
+| Share network namespace | Configurable per network mode | Containers in the same Pod share a network namespace |
+| Publish services | Publish ports or internal connections | Service, Ingress/Gateway, or hostPort as needed |
 
-Không nên chuyển nguyên cấu hình Docker Compose nhiều network sang Kubernetes và giả định mỗi container trong Pod có network độc lập. Cần thiết kế theo ranh giới Pod, Service, NetworkPolicy và khả năng multi-network của cluster.
+Do not port a multi-network Docker Compose configuration straight to Kubernetes assuming each container in a Pod has an independent network. Design around Pod boundaries, Services, NetworkPolicies, and the cluster's multi-network capabilities.
 
-## 12. Bảo mật khi dùng container multi-homed
+## 12. Security When Using Multi-Homed Containers
 
-Kết nối nhiều network giúp thu hẹp phạm vi giao tiếp trực tiếp, nhưng container tham gia nhiều vùng cũng trở thành điểm giao nhau giữa các vùng đó. Nếu container bị xâm nhập, kẻ tấn công có thể sử dụng các kết nối mà workload được phép để tiếp cận dịch vụ ở các mạng khác.
+Connecting multiple networks narrows direct reachability, yet a container participating in multiple zones also becomes an intersection point between those zones. If the container is compromised, an attacker can leverage the workload's permitted connections to reach services on the other networks.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-1. **Least connectivity:** chỉ gắn container vào network cần thiết cho chức năng của nó.
-2. **Không dùng container làm router ngoài ý muốn:** không bật IP forwarding hoặc chạy proxy tùy tiện.
-3. **Kiểm soát cổng ứng dụng:** chỉ lắng nghe và cho phép port thực sự cần.
-4. **Giới hạn egress:** kiểm soát đường ra Internet, cloud metadata và hệ thống nội bộ.
-5. **Xác thực giữa service:** network membership không thay thế authentication, authorization hoặc TLS.
-6. **Không publish cổng dữ liệu:** database và broker chỉ mở trong network cần thiết trừ khi có yêu cầu rõ ràng.
-7. **Theo dõi route và DNS:** kiểm tra thay đổi network, alias và default gateway.
-8. **Quản lý quyền Docker:** quyền truy cập Docker daemon có thể tương đương quyền rất cao trên host; chỉ cấp cho người và pipeline cần thiết.
-9. **Dùng network policy phù hợp:** kết hợp firewall host, chính sách cloud và cơ chế điều phối khi cần kiểm soát sâu hơn.
+1. **Least connectivity:** Attach containers only to the networks required for their function.
+2. **Do not let containers act as unintended routers:** Do not enable IP forwarding or run proxies arbitrarily.
+3. **Control application ports:** Listen on and permit only genuinely needed ports.
+4. **Restrict egress:** Control paths to the Internet, cloud metadata, and internal systems.
+5. **Authenticate between services:** Network membership does not replace authentication, authorization, or TLS.
+6. **Do not publish data ports:** Databases and brokers should be open only on required networks unless explicitly needed.
+7. **Monitor routes and DNS:** Watch for changes to networks, aliases, and the default gateway.
+8. **Manage Docker permissions:** Access to the Docker daemon can equate to very high privileges on the host; grant only to necessary users and pipelines.
+9. **Use appropriate network policies:** Combine host firewalls, cloud policies, and orchestration controls when deeper enforcement is needed.
 
-Một container kết nối frontend và backend có thể truy cập cả hai mạng, nhưng các container chỉ tham gia frontend không tự động được phép truy cập database nếu database chỉ ở backend/data. Đây là một ranh giới kết nối hữu ích, song vẫn cần xác thực và lọc traffic để bảo vệ dữ liệu.
+A container connected to both frontend and backend can reach both networks, whereas containers only on frontend are not automatically able to reach a database residing only on backend/data. This is a useful connectivity boundary, yet authentication and traffic filtering remain necessary to protect data.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| API không truy cập được database | API chưa tham gia data network hoặc DNS alias sai | docker network inspect data, kiểm tra endpoint và DNS |
-| Proxy không phân giải được tên API | Hai container không có network chung hoặc alias không tồn tại | Kiểm tra frontend membership và alias |
-| Container có IP nhưng không ra Internet | Network internal, thiếu default route hoặc firewall chặn | Xem ip route, network driver và egress policy |
-| Kết nối đi qua interface không mong muốn | Nhiều default route hoặc subnet chồng lấn | Xem bảng route và cấu hình gateway |
-| Container không thể tham gia network | Network không tồn tại, driver không tương thích hoặc giới hạn endpoint | Xem lỗi docker network connect và inspect network |
-| Publish port không truy cập được | Bind sai địa chỉ, firewall hoặc ứng dụng không lắng nghe | Kiểm tra docker port, host firewall và listener |
-| Tên service phân giải sai | Alias trùng hoặc client đang ở network khác | Kiểm tra DNS scope và alias từng network |
-| Database bị truy cập từ vùng ngoài dự kiến | Database được gắn thêm network hoặc port bị publish | Inspect network membership và port mapping |
-| Compose tạo network có tên khác | Project name hoặc external network cấu hình khác | docker compose config và docker network ls |
+| API cannot reach database | API has not joined data network or wrong DNS alias | docker network inspect data, check endpoints and DNS |
+| Proxy cannot resolve API name | Two containers lack a shared network or alias missing | Check frontend membership and aliases |
+| Container has IP but cannot reach Internet | Internal network, missing default route, or firewall blocking | Check ip route, network driver, and egress policy |
+| Connections traverse unexpected interface | Multiple default routes or overlapping subnets | Inspect routing table and gateway config |
+| Container cannot join network | Network does not exist, incompatible driver, or endpoint limit | Check docker network connect error and inspect network |
+| Published port unreachable | Wrong bind address, firewall, or app not listening | Check docker port, host firewall, and listener |
+| Service name resolves incorrectly | Duplicate aliases or client on different network | Check DNS scope and per-network aliases |
+| Database accessed from unexpected zone | Database attached to extra network or port published | Inspect network membership and port mappings |
+| Compose creates differently named network | Different project name or external network config | docker compose config and docker network ls |
 
-Quy trình điều tra nên đi từ cấu hình đến đường đi thực tế:
+An investigation workflow should move from configuration to the live path:
 
-1. Xác nhận container đang chạy và tên đúng.
-2. Kiểm tra container tham gia network nào bằng docker inspect.
-3. Kiểm tra endpoint, subnet và alias bằng docker network inspect.
-4. Kiểm tra IP, route và DNS trong network namespace nếu có công cụ.
-5. Kiểm tra ứng dụng đang lắng nghe đúng địa chỉ và port.
-6. Kiểm tra firewall, port publishing và chính sách egress.
-7. Thử kết nối từ một container chẩn đoán thuộc đúng network.
+1. Confirm containers are running and names are correct.
+2. Check which networks the container participates in via docker inspect.
+3. Check endpoints, subnets, and aliases via docker network inspect.
+4. Check IPs, routes, and DNS inside the network namespace if tools exist.
+5. Verify the application listens on the right address and port.
+6. Check firewalls, port publishing, and egress policies.
+7. Test connecting from a diagnostic container on the right network.
 
-Không nên giải quyết lỗi kết nối bằng cách gắn mọi container vào mọi network. Cách đó có thể làm mất mục tiêu phân đoạn và khiến phạm vi truy cập rộng hơn.
+Do not resolve connectivity errors by attaching every container to every network. That defeats segmentation and widens the access surface.
 
-## 14. Bài thực hành: tách mạng cho ứng dụng ba tầng
+## 14. Hands-On Lab: Separating Networks for a Three-Tier Application
 
-### Bước 1: tạo ba network
+### Step 1: Create Three Networks
 
 ~~~bash
 docker network create frontend
@@ -504,7 +504,7 @@ docker network create --internal backend
 docker network create --internal data
 ~~~
 
-### Bước 2: chạy database trên data
+### Step 2: Run Database on Data
 
 ~~~bash
 docker run -d \
@@ -515,7 +515,7 @@ docker run -d \
   postgres:16
 ~~~
 
-### Bước 3: chạy API trên frontend rồi kết nối thêm backend và data
+### Step 3: Run API on Frontend, Then Connect Backend and Data
 
 ~~~bash
 docker run -d \
@@ -528,7 +528,7 @@ docker network connect backend lab-api
 docker network connect data lab-api
 ~~~
 
-### Bước 4: chạy reverse proxy trên frontend
+### Step 4: Run Reverse Proxy on Frontend
 
 ~~~bash
 docker run -d \
@@ -538,7 +538,7 @@ docker run -d \
   nginx:1.27-alpine
 ~~~
 
-### Bước 5: quan sát membership
+### Step 5: Observe Membership
 
 ~~~bash
 docker network inspect frontend
@@ -547,41 +547,41 @@ docker network inspect data
 docker inspect lab-api
 ~~~
 
-Kết quả mong đợi: proxy chỉ tham gia frontend; database chỉ tham gia data; API tham gia cả ba mạng. Nếu image API không có công cụ DNS, dùng container chẩn đoán có công cụ phù hợp và kết nối nó vào network cần kiểm tra.
+Expected result: proxy participates only in frontend; database participates only in data; API participates in all three networks. If the API image lacks DNS tools, use a diagnostic container with appropriate tools and connect it to the network to be tested.
 
-### Bước 6: kiểm tra và dọn dẹp
+### Step 6: Verify and Clean Up
 
-Xác nhận API có thể phân giải tên database trong data network và proxy có thể phân giải API trong frontend network. Xác nhận proxy không có endpoint trực tiếp trên data network. Sau khi hoàn tất:
+Verify the API can resolve the database name on the data network and the proxy can resolve the API on the frontend network. Confirm the proxy has no direct endpoint on the data network. When finished:
 
 ~~~bash
 docker rm -f lab-proxy lab-api lab-db
 docker network rm frontend backend data
 ~~~
 
-Bài thực hành sử dụng image minh họa; cần thay bằng image ứng dụng phù hợp nếu muốn kiểm tra kết nối ở tầng giao thức thực tế. Không dùng mật khẩu mẫu trong môi trường thật.
+This lab uses illustrative images; substitute appropriate application images if testing real protocol-level connectivity. Never use sample passwords in real environments.
 
-## 15. Checklist thiết kế nhiều network
+## 15. Multi-Network Design Checklist
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, confirm:
 
-- Đã lập danh sách luồng giao tiếp hợp lệ giữa các service.
-- Mỗi network có mục đích và phạm vi tin cậy rõ ràng.
-- Container chỉ tham gia những network cần thiết.
-- Database và broker không bị gắn vào frontend nếu không cần.
-- Alias DNS được định nghĩa rõ và không trùng gây nhầm lẫn.
-- Subnet không chồng lấn với LAN, VPN, VPC hoặc Docker network khác.
-- Default route và egress path đã được kiểm tra.
-- Port publishing chỉ mở các cổng cần thiết.
-- Network internal được dùng đúng mục đích và không bị xem như firewall toàn diện.
-- Container multi-homed không vô tình hoạt động như router.
-- Ứng dụng có authentication, authorization và TLS phù hợp.
-- Compose hoặc CNI/NetworkPolicy phản ánh đúng kiến trúc khi triển khai.
-- Có log, metrics và quy trình kiểm tra DNS, route, endpoint khi xảy ra sự cố.
+- A list of valid communication flows between services has been documented.
+- Each network has a clear purpose and trust scope.
+- Containers participate only in the networks they require.
+- Databases and brokers are not attached to frontend unless necessary.
+- DNS aliases are clearly defined without confusing duplicates.
+- Subnets do not overlap with LANs, VPNs, VPCs, or other Docker networks.
+- Default routes and egress paths have been verified.
+- Port publishing opens only required ports.
+- Internal networks are used appropriately and not mistaken for comprehensive firewalls.
+- Multi-homed containers do not inadvertently act as routers.
+- Applications enforce proper authentication, authorization, and TLS.
+- Compose or CNI/NetworkPolicy accurately reflects the architecture at deployment time.
+- Logs, metrics, and procedures exist to inspect DNS, routes, and endpoints during incidents.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Một container có thể tham gia nhiều Docker network để giao tiếp với các nhóm workload khác nhau. Mỗi network tạo endpoint và phạm vi kết nối riêng; container multi-homed có thể truy cập các network mà nó tham gia. Cách tổ chức frontend, backend và data giúp database hoặc dịch vụ nhạy cảm không cần xuất hiện trên mạng dành cho request công khai.
+A single container can participate in multiple Docker networks to communicate with different workload groups. Each network creates a distinct endpoint and connectivity scope; multi-homed containers can access the networks they join. Separating frontend, backend, and data tiers prevents databases or sensitive services from needing to appear on networks handling public requests.
 
-Docker network connect và disconnect cho phép thay đổi membership trong vòng đời container; network alias cung cấp tên phân giải trong phạm vi mạng chung. Port publishing là cơ chế đưa cổng container ra host và không cần thiết cho giao tiếp nội bộ giữa các container cùng network. Bảng định tuyến, default gateway, DNS và network driver quyết định đường đi thực tế.
+docker network connect and disconnect allow changing membership during a container's lifecycle; network aliases provide resolution names within shared network scopes. Port publishing exposes container ports to the host and is unnecessary for internal communication between containers on the same network. Routing tables, default gateways, DNS, and network drivers determine the actual traffic path.
 
-Nhiều network tạo ranh giới kết nối hữu ích nhưng không tự thay thế firewall, xác thực hoặc chính sách egress. Một container tham gia nhiều vùng phải được quản lý cẩn thận vì nó có thể trở thành điểm giao giữa các vùng tin cậy. Thiết kế tốt bắt đầu từ ma trận luồng giao tiếp, giới hạn network membership, kiểm tra route/DNS và xác minh hành vi trong môi trường triển khai thực tế.
+Multiple networks create useful connectivity boundaries, though they do not replace firewalls, authentication, or egress policies on their own. A container joining multiple zones must be managed carefully because it can become a junction between trust zones. Good design starts from a communication-flow matrix, limits network membership, verifies routes/DNS, and confirms behavior in real deployment environments.

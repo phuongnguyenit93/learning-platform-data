@@ -1,52 +1,52 @@
-# Phân biệt cấu hình frontend, backend và trường nhạy cảm
+# Distinguishing Frontend, Backend, and Sensitive Configuration Fields
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Cấu hình**, bạn có thể:
+After this lesson in the **Configuration** chapter, you will be able to:
 
-1. Phân biệt cấu hình dành cho giao diện Backstage, cấu hình chỉ dùng ở backend và dữ liệu bí mật.
-2. Tổ chức cấu hình theo môi trường bằng `app-config.yaml`, file cấu hình bổ sung và biến môi trường.
-3. Xác định những giá trị nào được phép gửi xuống trình duyệt, giá trị nào phải được giữ trong backend hoặc secret manager.
-4. Cấu hình ví dụ cho URL ứng dụng, backend, database và tích hợp Git mà không làm lộ credential.
-5. Kiểm tra cấu hình, quản lý vòng đời secret và xử lý lỗi khi triển khai portal.
+1. Distinguish configuration intended for the Backstage UI, configuration used only on the backend, and secret data.
+2. Organize configuration per environment using `app-config.yaml`, additional configuration files, and environment variables.
+3. Identify which values are permitted to be sent down to the browser and which values must remain on the backend or in a secret manager.
+4. Configure examples for application URL, backend, database, and Git integration without exposing credentials.
+5. Validate configuration, manage secret lifecycles, and troubleshoot errors when deploying the portal.
 
-Mô-đun **DEVOPS_BACKSTAGE** xây dựng developer portal với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs và plugin DevOps. Cấu hình là ranh giới quan trọng giữa trải nghiệm người dùng và các hệ thống thực thi phía sau. Một giá trị đặt sai phạm vi có thể làm giao diện không hoạt động, kết nối backend thất bại hoặc làm lộ credential của Git, database và nền tảng hạ tầng.
+The **DEVOPS_BACKSTAGE** module builds a developer portal with Backstage, combining the Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps plugins. Configuration is a critical boundary between user experience and the underlying execution systems. A value placed in the wrong scope can break the UI, cause backend connections to fail, or leak credentials for Git, databases, and infrastructure platforms.
 
-## 1. Ba nhóm cấu hình cần phân biệt
+## 1. Three Configuration Groups to Distinguish
 
-Trong Backstage, nên phân loại cấu hình theo **nơi sử dụng** và **mức độ nhạy cảm**. Hai câu hỏi này liên quan nhưng không giống nhau: một giá trị có thể chỉ được backend sử dụng và đồng thời là bí mật; một giá trị khác chỉ dành cho backend nhưng không phải bí mật.
+In Backstage, configuration should be classified by **where it is used** and **sensitivity level**. These two questions are related but not identical: a value can be used only by the backend and also be a secret; another value can be backend-only without being a secret.
 
-| Nhóm | Nơi sử dụng | Ví dụ | Quy tắc |
+| Group | Where Used | Examples | Rule |
 | --- | --- | --- | --- |
-| **Frontend configuration** | Giao diện chạy trong trình duyệt | Tên portal, URL ứng dụng, cấu hình hiển thị công khai, feature flag không nhạy cảm | Người dùng có thể xem qua trình duyệt; không chứa secret |
-| **Backend configuration** | Backend process và plugin server-side | Port, database pool, catalog provider, địa chỉ hệ thống nội bộ, timeout | Chỉ backend cần truy cập; không expose nếu frontend không cần |
-| **Secret configuration** | Backend hoặc tiến trình có trách nhiệm thực thi | Git token, OAuth client secret, database password, signing key | Cấp qua secret store/biến môi trường; giới hạn người đọc, không log và không gửi xuống browser |
+| **Frontend configuration** | UI running in the browser | Portal name, application URL, public display settings, non-sensitive feature flags | Users can view via the browser; must not contain secrets |
+| **Backend configuration** | Backend process and server-side plugins | Port, database pool, catalog providers, internal system addresses, timeouts | Only backend needs access; do not expose if frontend does not need it |
+| **Secret configuration** | Backend or authorized execution processes | Git tokens, OAuth client secrets, database passwords, signing keys | Supplied via secret store/environment variables; restrict readers, never log, and never send to the browser |
 
-Có thể hình dung ranh giới như sau:
+You can visualize the boundary as follows:
 
 ```mermaid
 flowchart TB
-  CFG["app-config.yaml + config nguồn triển khai"]
-  CFG --> VIS["Kiểm tra schema và visibility"]
+  CFG["app-config.yaml + deployment config sources"]
+  CFG --> VIS["Schema and visibility check"]
   VIS --> FE["Frontend config"]
   VIS --> BE["Backend config"]
   VIS --> SEC["Secret values"]
-  FE --> BROWSER["Trình duyệt người dùng"]
+  FE --> BROWSER["User browser"]
   BE --> SERVER["Backstage backend"]
   SEC --> SERVER
   SERVER --> EXT["Git / IdP / Database / CI/CD / Cloud"]
-  BROWSER -. "API qua backend" .-> SERVER
+  BROWSER -. "API via backend" .-> SERVER
 ```
 
-Frontend chạy trên máy người dùng. Vì thế mọi giá trị được gửi đến frontend phải được xem là **công khai đối với người dùng có thể truy cập portal**, kể cả khi giá trị đó được viết trong file cấu hình nội bộ. Việc đặt một key dưới tên `private`, `internal` hoặc `token` không tự làm cho nó bí mật.
+The frontend runs on the user's machine. Therefore, every value sent to the frontend must be considered **public to anyone who can access the portal**, even if that value was written in an internal configuration file. Naming a key `private`, `internal`, or `token` does not automatically make it secret.
 
-Backend là nơi phù hợp để giữ credential và gọi hệ thống ngoài. Frontend nên gọi API của Backstage hoặc plugin backend đã được bảo vệ; backend thực hiện xác thực, kiểm tra quyền và gọi dịch vụ đích bằng credential được quản lý.
+The backend is the right place to hold credentials and call external systems. The frontend should call protected Backstage or plugin backend APIs; the backend performs authentication, authorization checks, and calls target services using managed credentials.
 
-## 2. Cấu trúc cấu hình của Backstage
+## 2. Backstage Configuration Structure
 
-Một ứng dụng Backstage thường có file `app-config.yaml` ở thư mục gốc ứng dụng. File này chứa các nhóm cấu hình có cấu trúc như `app`, `backend`, `integrations`, `auth`, `catalog`, `scaffolder`, `techdocs` và các plugin khác.
+A Backstage application typically has an `app-config.yaml` file in the application root directory. This file contains structured configuration groups such as `app`, `backend`, `integrations`, `auth`, `catalog`, `scaffolder`, `techdocs`, and other plugins.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```yaml
 app:
@@ -72,33 +72,33 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Đây là ví dụ khung để giải thích các nhóm cấu hình. Một ứng dụng thật cần cấu hình đầy đủ theo phiên bản Backstage, plugin đã cài và môi trường triển khai. `APP_BASE_URL`, `BACKEND_BASE_URL` và `GITHUB_TOKEN` phải được cung cấp từ môi trường chạy; không nên đưa token thật vào file được commit.
+This is a skeletal example to explain configuration groups. A real application needs complete configuration tailored to its Backstage version, installed plugins, and deployment environment. `APP_BASE_URL`, `BACKEND_BASE_URL`, and `GITHUB_TOKEN` must be supplied from the runtime environment; never put real tokens into committed files.
 
-### Vai trò của các nhóm phổ biến
+### Roles of Common Groups
 
-| Nhóm | Trách nhiệm thường gặp | Phạm vi cần kiểm soát |
+| Group | Common Responsibilities | Scope to Control |
 | --- | --- | --- |
-| `app` | Tiêu đề, URL và cấu hình giao diện | Frontend-visible nếu được gửi đến browser |
-| `backend` | URL, listen, CORS, database, auth backend và server runtime | Backend |
-| `integrations` | Kết nối GitHub/GitLab và các nhà cung cấp nguồn | Token là secret; host và thông tin định tuyến có thể không nhạy cảm |
-| `auth` | Nhà cung cấp đăng nhập, client ID, callback và secret | Client secret/keys phải giữ ở backend |
-| `catalog` | Provider, location, rules và xử lý entity | Backend; một số dữ liệu kết quả được hiển thị qua Catalog API |
-| `scaffolder` | Template locations, action và tích hợp tạo tài nguyên | Backend; credential và action có tác động cần bảo vệ |
-| `techdocs` | Builder, generator, publisher và storage | Backend; credential của kho lưu trữ là secret |
-| `proxy` | Định tuyến API từ frontend qua backend | Backend; xác thực và header cần kiểm soát |
+| `app` | Title, URL, and UI settings | Frontend-visible if sent to the browser |
+| `backend` | URL, listen, CORS, database, auth backend, and server runtime | Backend |
+| `integrations` | Connections to GitHub/GitLab and source providers | Tokens are secrets; hosts and routing info may be non-sensitive |
+| `auth` | Sign-in providers, client ID, callbacks, and secrets | Client secrets/keys must stay on the backend |
+| `catalog` | Providers, locations, rules, and entity processing | Backend; some resulting data is displayed via Catalog API |
+| `scaffolder` | Template locations, actions, and resource creation integrations | Backend; credentials and impactful actions must be protected |
+| `techdocs` | Builder, generator, publisher, and storage | Backend; storage credentials are secrets |
+| `proxy` | API routing from frontend through backend | Backend; authentication and headers must be controlled |
 
-Tên nhóm không tự xác định độ nhạy cảm của mọi trường con. Hãy xem schema của cấu hình/plugin và cách Backstage phân phối config sang frontend để biết một giá trị có bị lộ hay không.
+The group name does not automatically determine the sensitivity of every child field. Check the configuration/plugin schema and how Backstage distributes config to the frontend to know whether a value is exposed.
 
-## 3. Frontend configuration: chỉ đưa những gì trình duyệt cần
+## 3. Frontend Configuration: Only Ship What the Browser Needs
 
-Frontend configuration phục vụ những quyết định giao diện mà browser cần biết. Ví dụ:
+Frontend configuration serves UI decisions that the browser needs to know. For example:
 
-- Tên và thông tin nhận diện portal.
-- URL công khai của frontend và các URL điều hướng cần thiết.
-- Cấu hình giao diện hoặc feature flag không nhạy cảm.
-- Thông tin hiển thị về một tích hợp, nếu người dùng cần biết và giá trị đó không cấp quyền truy cập.
+- Portal name and branding details.
+- Public frontend URL and necessary navigation URLs.
+- Non-sensitive UI settings or feature flags.
+- Display information about an integration, if users need it and the value grants no access privileges.
 
-Ví dụ:
+Example:
 
 ```yaml
 app:
@@ -106,50 +106,50 @@ app:
   baseUrl: https://portal.example.com
 ```
 
-Giá trị `app.title` giúp giao diện hiển thị tên portal; `app.baseUrl` dùng làm URL gốc của ứng dụng. Hai giá trị này không phải thông tin xác thực.
+`app.title` helps the UI display the portal name; `app.baseUrl` serves as the application's base URL. Neither value is authentication credential material.
 
-**Không đặt các giá trị sau vào frontend configuration:**
+**Do not put the following values into frontend configuration:**
 
-- Git personal access token hoặc deploy key.
-- OAuth `clientSecret`, signing key hoặc private key.
-- Mật khẩu database, cloud credential và Kubernetes token.
-- Token có thể gọi API nội bộ với quyền của service account.
-- Thông tin kết nối chứa username/password hoặc query string bí mật.
+- Git personal access tokens or deploy keys.
+- OAuth `clientSecret`, signing keys, or private keys.
+- Database passwords, cloud credentials, and Kubernetes tokens.
+- Tokens that can call internal APIs with service account privileges.
+- Connection strings containing usernames/passwords or secret query strings.
 
-Không có cách che giấu secret trong JavaScript bundle, request, response hay browser storage trước người dùng có quyền mở portal. Minify, encode Base64 hoặc đổi tên biến cũng không phải biện pháp bảo mật.
+There is no way to hide secrets inside JavaScript bundles, requests, responses, or browser storage from users authorized to open the portal. Minification, Base64 encoding, or variable renaming are not security controls.
 
-### Frontend gọi API như thế nào?
+### How Does the Frontend Call APIs?
 
-Khi một trang cần trạng thái pipeline, luồng nên là:
+When a page needs pipeline status, the flow should be:
 
-1. Frontend gửi request tới API của Backstage backend.
-2. Backend xác định identity và kiểm tra permission phù hợp.
-3. Backend lấy credential từ cấu hình bí mật hoặc secret manager.
-4. Backend gọi API CI/CD với quyền tối thiểu.
-5. Backend trả về dữ liệu đã lọc cho người dùng.
+1. The frontend sends a request to a Backstage backend API.
+2. The backend identifies the user's identity and checks appropriate permissions.
+3. The backend retrieves credentials from secret configuration or a secret manager.
+4. The backend calls the CI/CD API with least privilege.
+5. The backend returns filtered data to the user.
 
 ```mermaid
 sequenceDiagram
-  actor User as Người dùng
+  actor User as User
   participant FE as Backstage Frontend
   participant BE as Plugin Backend
   participant CI as CI/CD API
-  User->>FE: Mở trang service
+  User->>FE: Open service page
   FE->>BE: GET /api/pipeline/status
-  BE->>BE: Xác thực identity và permission
-  BE->>CI: Request với token server-side
+  BE->>BE: Authenticate identity and check permissions
+  BE->>CI: Request with server-side token
   CI-->>BE: Pipeline status
-  BE-->>FE: Dữ liệu đã lọc
-  FE-->>User: Hiển thị trạng thái
+  BE-->>FE: Filtered data
+  FE-->>User: Display status
 ```
 
-Frontend không nhận token CI/CD. Nếu request không đủ quyền, backend trả lỗi phù hợp thay vì dựa vào việc ẩn component trên giao diện.
+The frontend never receives the CI/CD token. If the request lacks sufficient permissions, the backend returns an appropriate error rather than relying on hiding UI components.
 
-## 4. Backend configuration: cấu hình cho tiến trình server
+## 4. Backend Configuration: Settings for the Server Process
 
-Backend configuration kiểm soát cách Backstage khởi động, lưu trữ dữ liệu, xác thực request và tích hợp các hệ thống khác.
+Backend configuration controls how Backstage starts, stores data, authenticates requests, and integrates with external systems.
 
-Ví dụ cấu hình database:
+Database configuration example:
 
 ```yaml
 backend:
@@ -163,9 +163,9 @@ backend:
       database: backstage
 ```
 
-Các biến `POSTGRES_*` được cung cấp khi backend khởi chạy. Password là secret; host, port, username và tên database cũng cần được giới hạn theo môi trường và chính sách nội bộ, dù chúng không phải lúc nào cũng là secret theo nghĩa credential.
+The `POSTGRES_*` variables are supplied when the backend starts. The password is a secret; the host, port, username, and database name should also be scoped per environment and internal policy, even though they are not always secrets in the credential sense.
 
-Backend cũng cần URL chính xác để tạo callback, xử lý CORS và phục vụ request. Ví dụ:
+The backend also needs accurate URLs to construct callbacks, handle CORS, and serve requests. Example:
 
 ```yaml
 backend:
@@ -176,28 +176,28 @@ backend:
     credentials: true
 ```
 
-`backend.baseUrl` phải phản ánh địa chỉ mà client thực sự dùng để gọi backend. `cors.origin` nên giới hạn đúng origin frontend; tránh wildcard khi bật credentials. Nếu triển khai sau reverse proxy hoặc ingress, cần thống nhất URL ngoài, TLS termination và header proxy tin cậy.
+`backend.baseUrl` must reflect the address clients actually use to call the backend. `cors.origin` should be restricted to the exact frontend origin; avoid wildcards when credentials are enabled. When deployed behind a reverse proxy or ingress, align external URLs, TLS termination, and trusted proxy headers.
 
-Backend configuration có thể chứa cả giá trị không bí mật lẫn secret. Không nên mặc định rằng toàn bộ nhánh `backend` đều nhạy cảm hoặc đều an toàn để hiển thị; cần dựa vào schema và visibility của từng trường.
+Backend configuration can contain both non-secret values and secrets. Never assume the entire `backend` branch is either sensitive or safe to expose; rely on the schema and visibility of each individual field.
 
-## 5. Secret configuration: quản lý bí mật theo vòng đời
+## 5. Secret Configuration: Managing Secrets Across Their Lifecycle
 
-Secret là giá trị mà người không có thẩm quyền không được đọc, nhưng tiến trình cần sử dụng để xác thực hoặc ký dữ liệu. Ví dụ:
+A secret is a value that unauthorized parties must not read, yet the process needs to authenticate or sign data. Examples:
 
-| Secret | Nơi sử dụng | Rủi ro khi lộ |
+| Secret | Where Used | Risk if Exposed |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | Git integration, Scaffolder action | Đọc/ghi repository theo scope của token |
-| OAuth `clientSecret` | Backend auth provider | Giả mạo client hoặc làm sai luồng xác thực |
-| `POSTGRES_PASSWORD` | Kết nối database | Đọc/sửa dữ liệu portal |
-| `BACKEND_SECRET` hoặc signing key | Ký/kiểm tra token hoặc session theo cấu hình | Giả mạo hoặc làm mất tính tin cậy của phiên |
-| Cloud/service credential | Plugin hoặc workflow provision tài nguyên | Truy cập tài nguyên ngoài phạm vi dự kiến |
-| Storage credential | TechDocs publisher hoặc object storage | Đọc hoặc ghi nội dung tài liệu |
+| `GITHUB_TOKEN` | Git integration, Scaffolder actions | Read/write repositories per token scope |
+| OAuth `clientSecret` | Backend auth provider | Impersonate client or compromise auth flow |
+| `POSTGRES_PASSWORD` | Database connection | Read/modify portal data |
+| `BACKEND_SECRET` or signing key | Signing/verifying tokens or sessions per config | Forge or compromise session trust |
+| Cloud/service credentials | Plugins or resource-provisioning workflows | Access resources beyond intended scope |
+| Storage credentials | TechDocs publisher or object storage | Read or overwrite documentation contents |
 
-### Lưu secret ở đâu?
+### Where Should Secrets Be Stored?
 
-Trong phát triển local, có thể dùng biến môi trường được nạp từ file `.env` nằm ngoài Git hoặc cơ chế quản lý secret của máy phát triển. Trong staging/production, ưu tiên secret manager hoặc cơ chế secret của nền tảng triển khai, ví dụ Kubernetes Secret được bảo vệ phù hợp, cloud secret manager hoặc hệ thống vault của tổ chức.
+In local development, you can use environment variables loaded from a `.env` file outside Git or your developer machine's secret management mechanism. In staging/production, prefer a secret manager or the deployment platform's secret mechanism, such as properly protected Kubernetes Secrets, a cloud secret manager, or your organization's vault system.
 
-File cấu hình chỉ tham chiếu tên biến:
+Configuration files reference only variable names:
 
 ```yaml
 integrations:
@@ -206,41 +206,41 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Giá trị thật được cấp khi chạy backend, chẳng hạn thông qua môi trường của container hoặc secret volume theo cách triển khai. Không commit token thật vào `app-config.yaml`, `.env`, Docker image, manifest công khai hoặc file mẫu.
+Real values are injected when running the backend, such as via container environment variables or secret volumes depending on deployment. Never commit real tokens into `app-config.yaml`, `.env`, Docker images, public manifests, or example files.
 
-### Dùng cấu hình visibility
+### Using Configuration Visibility
 
-Backstage có cơ chế **configuration visibility** để giới hạn cấu hình được phân phối cho frontend, backend hoặc được coi là secret. Khi khai báo cấu hình, hãy đánh dấu rõ phạm vi theo cú pháp được hỗ trợ bởi phiên bản `@backstage/config`/config loader và schema tương ứng:
+Backstage provides **configuration visibility** to restrict which configuration is distributed to the frontend, backend, or treated as a secret. When declaring configuration, mark the scope explicitly using the syntax supported by your `@backstage/config`/config loader version and corresponding schema:
 
-- `frontend`: trường có thể được frontend sử dụng và do đó được xem là công khai với người dùng portal.
-- `backend`: trường chỉ cần ở backend.
-- `secret`: giá trị bí mật, không được chuyển xuống frontend.
+- `frontend`: field may be used by the frontend and is therefore treated as public to portal users.
+- `backend`: field is needed only on the backend.
+- `secret`: sensitive value that must not be sent down to the frontend.
 
-Không nên dựa vào vị trí của key hoặc tên plugin để suy luận visibility. Hãy kiểm tra config schema và kết quả cấu hình frontend thực tế. Một trường backend-only vẫn không tự động trở thành secret; một giá trị secret vẫn phải được giữ an toàn trong hệ thống cấp phát và log.
+Do not rely on key location or plugin name to infer visibility. Inspect the config schema and the actual frontend configuration output. A backend-only field does not automatically become a secret; a secret value must still be kept secure in provisioning systems and logs.
 
-## 6. Biến môi trường và nhiều lớp cấu hình
+## 6. Environment Variables and Multiple Configuration Layers
 
-Backstage có thể nạp nhiều file cấu hình và hợp nhất chúng theo thứ tự ưu tiên. Cách làm phổ biến:
+Backstage can load multiple configuration files and merge them in precedence order. Common approach:
 
 ```text
-app-config.yaml             Cấu hình mặc định, có thể commit
-app-config.local.yaml       Ghi đè cho môi trường phát triển local
-app-config.production.yaml  Ghi đè cho môi trường production
-Environment variables      Giá trị phụ thuộc môi trường / secret
+app-config.yaml             Default configuration, committable
+app-config.local.yaml       Overrides for local development
+app-config.production.yaml  Overrides for production
+Environment variables       Environment-dependent values / secrets
 ```
 
-Khi khởi động, có thể truyền nhiều file bằng các tùy chọn `--config` của lệnh Backstage CLI. File được nạp sau có thể ghi đè giá trị trước theo quy tắc hợp nhất cấu hình. Cần xác minh thứ tự và hành vi merge của lệnh chạy thực tế, nhất là với mảng provider, rule hoặc integration.
+At startup, multiple files can be passed with `--config` options of the Backstage CLI command. Files loaded later can override earlier values according to configuration merge rules. Verify the actual load order and merge behavior of your launch command, especially for arrays of providers, rules, or integrations.
 
-Ví dụ:
+Example:
 
 ```bash
 yarn backstage-cli config:check --config app-config.yaml
 yarn backstage-cli config:check --config app-config.yaml --config app-config.local.yaml
 ```
 
-Đây là lệnh kiểm tra cấu hình; khi dùng trong monorepo hoặc workspace khác, chạy từ thư mục ứng dụng Backstage và dùng đúng CLI/script của dự án.
+These are configuration check commands; in a monorepo or another workspace, run them from the Backstage application directory using the project's exact CLI/scripts.
 
-### Ví dụ cấu hình theo môi trường
+### Environment-Specific Configuration Example
 
 `app-config.yaml`:
 
@@ -267,30 +267,30 @@ backend:
     origin: https://portal.example.com
 ```
 
-Khi triển khai production, cấp các secret qua môi trường:
+When deploying to production, supply secrets via the environment:
 
 ```text
 APP_BASE_URL=https://portal.example.com
 BACKEND_BASE_URL=https://api.portal.example.com
-GITHUB_TOKEN=<được cấp từ secret manager>
-POSTGRES_PASSWORD=<được cấp từ secret manager>
+GITHUB_TOKEN=<provisioned from secret manager>
+POSTGRES_PASSWORD=<provisioned from secret manager>
 ```
 
-Các dòng có dấu `<...>` chỉ mô tả nguồn cấp, không phải giá trị có thể dùng trực tiếp. Tránh ghi secret vào shell history, log pipeline hoặc output chẩn đoán.
+Lines with `<...>` only describe the provisioning source, not literal usable values. Avoid recording secrets in shell history, pipeline logs, or diagnostic output.
 
-### Quy tắc thay thế biến
+### Variable Substitution Rules
 
-Giá trị cấu hình có thể tham chiếu biến môi trường theo cú pháp hỗ trợ của config loader, ví dụ `${GITHUB_TOKEN}`. Khi biến bắt buộc không tồn tại, quá trình tải/kiểm tra cấu hình cần thất bại rõ ràng để tránh chạy với credential rỗng hoặc sai. Với secret production, không đặt giá trị mặc định yếu chỉ để ứng dụng khởi động được.
+Configuration values can reference environment variables using the syntax supported by the config loader, such as `${GITHUB_TOKEN}`. When a required variable does not exist, config loading/validation should fail clearly to avoid running with empty or invalid credentials. For production secrets, do not set weak default values just so the application starts.
 
-Không dùng một file cấu hình chứa token production chung cho local, CI và production. Mỗi môi trường nên có identity, quyền, endpoint và secret riêng; token thử nghiệm cũng nên có scope tối thiểu.
+Do not use one configuration file containing production tokens across local, CI, and production. Each environment should have its own identity, permissions, endpoints, and secrets; test tokens should also have least-privilege scopes.
 
-## 7. Ví dụ cấu hình đăng nhập và tích hợp Git
+## 7. Examples: Sign-In and Git Integration Configuration
 
-### Đăng nhập OAuth
+### OAuth Sign-In
 
-Một provider OAuth thường cần client ID, client secret và callback URL. Client ID thường là định danh công khai của ứng dụng OAuth; **client secret phải ở backend**.
+An OAuth provider typically needs a client ID, client secret, and callback URL. The client ID is usually a public identifier of the OAuth app; **the client secret must stay on the backend**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 auth:
@@ -302,11 +302,11 @@ auth:
         clientSecret: ${GITHUB_CLIENT_SECRET}
 ```
 
-Tên provider, cấu trúc và các trường bắt buộc tùy theo plugin auth được cài. Cần cấu hình callback URL trùng với URL mà nhà cung cấp OAuth đã đăng ký, dùng HTTPS trong production và xác định đúng cơ chế sign-in resolver/identity mapping của tổ chức.
+Provider names, structure, and required fields depend on the installed auth plugin. Configure the callback URL to match the URL registered with the OAuth provider, use HTTPS in production, and configure the organization's proper sign-in resolver/identity mapping mechanism.
 
-Không nhầm `clientId` với `clientSecret`: client ID có thể xuất hiện trong luồng OAuth phía browser tùy loại ứng dụng, còn client secret không được đưa xuống frontend. Cũng không đưa signing key, session key hay private key vào file được commit.
+Do not confuse `clientId` with `clientSecret`: the client ID may appear in browser-side OAuth flows depending on app type, whereas the client secret must never be sent to the frontend. Never put signing keys, session keys, or private keys into committed files.
 
-### GitHub integration
+### GitHub Integration
 
 ```yaml
 integrations:
@@ -315,133 +315,133 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Git token cho phép backend truy cập GitHub thay mặt integration. Cần:
+The Git token allows the backend to access GitHub on behalf of the integration. Make sure to:
 
-- Chỉ cấp scope hoặc repository permission thật sự cần.
-- Ưu tiên credential theo ứng dụng/tổ chức có khả năng thu hồi và luân chuyển.
-- Tách token cho Catalog discovery, Scaffolder publish và tác vụ vận hành nếu quyền khác nhau.
-- Theo dõi hạn dùng, rate limit và lỗi xác thực.
-- Không in token vào log, task output hoặc thông báo lỗi.
+- Grant only the scopes or repository permissions actually needed.
+- Prefer app/organization-level credentials that support revocation and rotation.
+- Separate tokens for Catalog discovery, Scaffolder publishing, and operational tasks if permissions differ.
+- Monitor expiration dates, rate limits, and authentication failures.
+- Never print tokens into logs, task output, or error messages.
 
-Một token backend có quyền ghi repository không nên được dùng trực tiếp bởi frontend. Scaffolder phải kiểm tra người chạy tác vụ, template/action được phép và phạm vi repository trước khi sử dụng credential.
+A backend token with repository write permissions should not be used directly by the frontend. Scaffolder must verify the task runner, allowed templates/actions, and repository scope before using credentials.
 
-## 8. Cấu hình plugin và nguy cơ lộ dữ liệu
+## 8. Plugin Configuration and Data Exposure Risks
 
-Mỗi plugin có schema riêng. Ví dụ, Catalog cần nguồn entity và provider; TechDocs cần builder/publisher; Scaffolder cần action và tích hợp SCM; plugin CI/CD cần endpoint và credential. Không nên sao chép cấu hình của plugin khác chỉ vì tên trường trông giống nhau.
+Each plugin has its own schema. For example, Catalog needs entity sources and providers; TechDocs needs a builder/publisher; Scaffolder needs actions and SCM integrations; CI/CD plugins need endpoints and credentials. Do not copy another plugin's configuration simply because field names look similar.
 
-| Thành phần | Giá trị cấu hình thường gặp | Lưu ý bảo mật |
+| Component | Common Configuration Values | Security Notes |
 | --- | --- | --- |
-| Software Catalog | Git locations, entity providers, refresh interval | Giới hạn nguồn được phép ingest; tránh tin mọi location do người dùng tự khai báo |
-| Scaffolder | Template locations, action, SCM integration | Action có thể tạo tài nguyên; kiểm tra permission, input và log |
-| TechDocs | Builder, publisher, storage | Bảo vệ credential ghi object storage và nội dung tài liệu nội bộ |
-| Auth | Provider, client ID/secret, callback | Secret ở backend; kiểm tra redirect/callback và identity resolver |
-| Proxy | Target API, header, token | Tránh tạo proxy mở tới host tùy ý; lọc header và giới hạn đích |
-| CI/CD plugin | Base URL, project mapping, token | Credential tối thiểu; backend kiểm tra quyền người gọi |
+| Software Catalog | Git locations, entity providers, refresh interval | Restrict allowed ingestion sources; avoid trusting arbitrary user-supplied locations |
+| Scaffolder | Template locations, actions, SCM integration | Actions can create resources; validate permissions, inputs, and logs |
+| TechDocs | Builder, publisher, storage | Protect object storage write credentials and internal documentation content |
+| Auth | Providers, client ID/secret, callbacks | Keep secrets on backend; verify redirects/callbacks and identity resolvers |
+| Proxy | Target APIs, headers, tokens | Avoid creating an open proxy to arbitrary hosts; filter headers and restrict targets |
+| CI/CD plugin | Base URL, project mapping, token | Least-privilege credentials; backend enforces caller permissions |
 
-Đặc biệt, cấu hình proxy cần giới hạn host đích và đường dẫn để tránh biến backend thành điểm truy cập tùy ý vào mạng nội bộ. Cấu hình Catalog location và Scaffolder template cũng cần quy tắc tin cậy: nguồn được ingest và action được thực thi có thể ảnh hưởng đến toàn bộ tổ chức.
+In particular, proxy configuration must restrict target hosts and paths to avoid turning the backend into an arbitrary entry point into the internal network. Catalog locations and Scaffolder templates also require trust rules: ingested sources and executed actions can impact the entire organization.
 
-## 9. Kiểm tra cấu hình trước khi triển khai
+## 9. Validating Configuration Before Deployment
 
-Một quy trình kiểm tra tốt nên bao gồm:
+A solid validation workflow should include:
 
-1. **Kiểm tra cú pháp và schema:** chạy `config:check` với đúng tập file cấu hình sẽ dùng khi triển khai.
-2. **Kiểm tra biến môi trường:** xác nhận mọi biến bắt buộc có mặt và không bị rỗng; không in giá trị secret khi kiểm tra.
-3. **Kiểm tra visibility:** xác minh config frontend chỉ chứa trường công khai; secret và backend-only không xuất hiện trong response cấu hình frontend hoặc bundle.
-4. **Kiểm tra kết nối:** backend kết nối được database, Git, IdP và storage bằng credential của đúng môi trường.
-5. **Kiểm tra quyền:** tài khoản thường không chạy được action quản trị; token integration chỉ có quyền cần thiết.
-6. **Kiểm tra URL và TLS:** frontend base URL, backend base URL, callback, CORS và proxy phù hợp domain triển khai.
-7. **Kiểm tra log:** log lỗi không chứa password, token, authorization header hoặc nội dung nhạy cảm.
+1. **Syntax and schema validation:** run `config:check` with the exact set of configuration files used at deployment.
+2. **Environment variable check:** confirm every required variable is present and non-empty; never print secret values during checks.
+3. **Visibility check:** verify frontend config contains only public fields; secrets and backend-only fields do not appear in frontend config responses or bundles.
+4. **Connectivity check:** confirm the backend connects to the database, Git, IdP, and storage using the target environment's credentials.
+5. **Permission check:** regular users cannot run admin actions; integration tokens have only required permissions.
+6. **URL and TLS check:** frontend base URL, backend base URL, callbacks, CORS, and proxies match the deployment domain.
+7. **Log check:** error logs do not contain passwords, tokens, authorization headers, or sensitive payloads.
 
-Ví dụ một số lệnh kiểm tra:
+Example validation commands:
 
 ```bash
-# Chạy tại thư mục ứng dụng Backstage
+# Run in the Backstage application directory
 yarn backstage-cli config:check --config app-config.yaml
 
-# Kiểm tra thêm lớp production
+# Validate with the production layer added
 yarn backstage-cli config:check \
   --config app-config.yaml \
   --config app-config.production.yaml
 ```
 
-`config:check` kiểm tra cấu hình theo schema có sẵn; nó không thay thế kiểm tra kết nối, kiểm thử permission, rà soát secret leak hoặc xác minh nghiệp vụ của plugin. Các plugin tùy chỉnh cần khai báo schema phù hợp để nhận được kiểm tra đầy đủ.
+`config:check` validates configuration against available schemas; it does not replace connectivity checks, permission testing, secret leak audits, or plugin business-logic verification. Custom plugins must declare appropriate schemas to receive full validation.
 
-### Kiểm tra frontend có lộ secret hay không
+### Checking Whether the Frontend Leaks Secrets
 
-Trong môi trường kiểm thử, kiểm tra response cấu hình frontend và các request mà browser thực hiện. Tìm những giá trị nhạy cảm đã biết ở dạng kiểm thử hoặc dấu hiệu token, password và private key. Không sử dụng token production thật làm dữ liệu dò tìm.
+In a test environment, inspect the frontend configuration response and browser network requests. Search for known test-form sensitive values or patterns of tokens, passwords, and private keys. Never use real production tokens as search probes.
 
-Nếu phát hiện secret trong frontend:
+If a secret is detected in the frontend:
 
-1. Thu hồi/rotate secret đã lộ theo quy trình của nhà cung cấp.
-2. Gỡ giá trị khỏi frontend config và bundle.
-3. Chuyển thao tác cần credential sang backend API.
-4. Rà soát log, cache, artifact build và lịch sử commit có thể đã chứa secret.
-5. Bổ sung kiểm tra tự động để ngăn tái diễn.
+1. Revoke/rotate the exposed secret per the provider's procedure.
+2. Remove the value from frontend config and bundles.
+3. Move operations requiring the credential to a backend API.
+4. Audit logs, caches, build artifacts, and commit history that may have captured the secret.
+5. Add automated checks to prevent recurrence.
 
-Chỉ xóa secret khỏi file hiện tại không làm mất các bản sao đã được commit, build hoặc phát tán.
+Simply deleting a secret from the current file does not eliminate copies already committed, built, or distributed.
 
-## 10. Quản lý vòng đời secret
+## 10. Managing the Secret Lifecycle
 
-Secret cần có chủ sở hữu, mục đích, phạm vi, thời hạn và quy trình thu hồi. Một quy trình thực tế gồm:
+Every secret needs an owner, purpose, scope, expiration, and revocation procedure. A practical lifecycle includes:
 
-**Cấp phát:** tạo credential trong hệ thống nguồn, gắn với service identity phù hợp và cấp quyền tối thiểu.
+**Provisioning:** create credentials in the source system, bind them to an appropriate service identity, and grant least-privilege permissions.
 
-**Phân phối:** đưa secret vào runtime qua secret manager, workload identity hoặc cơ chế bảo mật của nền tảng. Hạn chế người và tiến trình có quyền đọc.
+**Distribution:** deliver secrets to runtime via a secret manager, workload identity, or platform security mechanism. Restrict users and processes with read access.
 
-**Sử dụng:** backend chỉ đọc secret khi cần; tránh copy sang log, task output, metric label hoặc error message.
+**Usage:** backend reads secrets only when needed; avoid copying them into logs, task outputs, metric labels, or error messages.
 
-**Luân chuyển:** thay credential trước khi hết hạn, cập nhật nơi cấp phát, xác minh kết nối rồi thu hồi credential cũ.
+**Rotation:** replace credentials before expiration, update the provisioning source, verify connectivity, and then revoke old credentials.
 
-**Thu hồi:** khi nghi ngờ bị lộ, nhân sự rời nhóm hoặc tích hợp không còn sử dụng, thu hồi và kiểm tra hoạt động bất thường.
+**Revocation:** when exposure is suspected, personnel leave the team, or an integration is retired, revoke immediately and audit for anomalous activity.
 
-Không nên dùng một token quản trị toàn quyền cho tất cả plugin. Tách danh tính theo tác vụ giúp giảm ảnh hưởng nếu một tích hợp bị lỗi hoặc credential bị lộ.
+Avoid using a single full-admin token across all plugins. Separating identities per task limits blast radius if an integration malfunctions or a credential leaks.
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Browser không gọi được backend | `backend.baseUrl`, CORS hoặc reverse proxy sai | Kiểm tra network request, origin và URL ngoài |
-| OAuth callback lỗi | Callback URL không khớp, provider config sai hoặc secret không hợp lệ | Đối chiếu provider console, auth backend log đã lọc secret |
-| Git integration trả 401/403 | Token thiếu quyền, hết hạn hoặc sai host | Kiểm tra scope, repository access và token rotation |
-| Catalog không thấy entity | Location/provider sai hoặc file descriptor không hợp lệ | Kiểm tra backend config, provider status và entity processing errors |
-| Database không kết nối | Biến môi trường thiếu, sai endpoint hoặc TLS | Kiểm tra sự hiện diện biến, connectivity và cấu hình database |
-| Frontend không đọc được setting | Trường bị đánh dấu backend/secret hoặc key không đúng schema | Kiểm tra config visibility và config schema |
-| Plugin hoạt động local nhưng lỗi production | Khác file config, secret, URL hoặc network policy | So sánh tên biến, config đã merge và quyền runtime |
+| Browser cannot call backend | Wrong `backend.baseUrl`, CORS, or reverse proxy | Inspect network requests, origins, and external URLs |
+| OAuth callback fails | Mismatched callback URL, wrong provider config, or invalid secret | Cross-check provider console and secret-redacted auth backend logs |
+| Git integration returns 401/403 | Under-scoped, expired token, or wrong host | Verify scopes, repository access, and token rotation |
+| Catalog sees no entities | Wrong location/provider or invalid descriptor file | Check backend config, provider status, and entity processing errors |
+| Database fails to connect | Missing environment variable, wrong endpoint, or TLS issue | Check variable presence, connectivity, and database settings |
+| Frontend cannot read setting | Field marked backend/secret or key misses schema | Check config visibility and config schema |
+| Plugin works locally but fails in production | Different config files, secrets, URLs, or network policies | Compare variable names, merged config, and runtime permissions |
 
-Khi debug, trước tiên xác định lỗi xảy ra ở browser, Backstage backend hay hệ thống ngoài. Chỉ đọc những phần log cần thiết và luôn che giá trị credential. Không bật log dump toàn bộ config trong môi trường production.
+When debugging, first determine whether the failure occurs in the browser, Backstage backend, or external system. Read only necessary log sections and always mask credential values. Never enable full-config log dumps in production.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-**Bối cảnh:** bạn triển khai Backstage cho nhóm Platform Engineering. Portal dùng GitHub để đọc Catalog và tạo repository qua Scaffolder, PostgreSQL để lưu dữ liệu, GitHub OAuth để đăng nhập và TechDocs publisher để lưu tài liệu.
+**Scenario:** you are deploying Backstage for the Platform Engineering team. The portal uses GitHub to read the Catalog and create repositories via Scaffolder, PostgreSQL for data storage, GitHub OAuth for sign-in, and a TechDocs publisher for documentation storage.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chia các trường sau thành frontend, backend và secret: `app.title`, `app.baseUrl`, `backend.baseUrl`, `POSTGRES_PASSWORD`, `GITHUB_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, storage credential.
-2. Viết khung `app-config.yaml` dùng biến môi trường cho mọi credential; không đưa giá trị thật vào file.
-3. Tách cấu hình production khỏi local bằng file cấu hình bổ sung và biến môi trường.
-4. Mô tả request để frontend hiển thị pipeline status mà không nhận GitHub token.
-5. Đề xuất cách kiểm tra config schema, visibility, quyền token, CORS, OAuth callback và log trước khi phát hành.
+1. Classify the following fields into frontend, backend, and secret: `app.title`, `app.baseUrl`, `backend.baseUrl`, `POSTGRES_PASSWORD`, `GITHUB_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, storage credentials.
+2. Write a skeletal `app-config.yaml` using environment variables for all credentials; include no real values in the file.
+3. Separate production configuration from local using an override config file and environment variables.
+4. Describe the request flow for the frontend to display pipeline status without receiving the GitHub token.
+5. Propose how to verify config schema, visibility, token permissions, CORS, OAuth callbacks, and logs prior to release.
 
-**Tiêu chí hoàn thành:** một reviewer có thể xác định mỗi trường được đọc ở đâu, ai cấp giá trị, secret được phân phối thế nào, browser nhìn thấy gì và cách thu hồi credential khi có sự cố. Bản cấu hình mẫu không chứa secret thật và có thể kiểm tra schema trong ứng dụng đã cài các plugin tương ứng.
+**Completion criteria:** a reviewer can identify where each field is read, who supplies its value, how secrets are distributed, what the browser sees, and how to revoke credentials in an incident. Sample configurations contain no real secrets and pass schema validation in an application with the corresponding plugins installed.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao một giá trị nằm trong `app-config.yaml` vẫn có thể bị lộ cho người dùng browser?
-2. `backend-only` khác `secret` ở điểm nào?
-3. Vì sao GitHub token nên được backend sử dụng thay vì frontend?
-4. Client ID và client secret của OAuth có cùng mức độ nhạy cảm không?
-5. `config:check` xác nhận được điều gì và không xác nhận được điều gì?
-6. Khi đổi secret trong secret manager, cần xác minh và thu hồi credential cũ như thế nào?
+1. Why can a value located inside `app-config.yaml` still be exposed to browser users?
+2. How does `backend-only` differ from `secret`?
+3. Why should a GitHub token be used by the backend rather than the frontend?
+4. Do an OAuth client ID and client secret share the same sensitivity level?
+5. What does `config:check` verify and what does it not verify?
+6. When rotating a secret in a secret manager, how should the new credential be verified and the old credential revoked?
 
-**Gợi ý:** browser-visible nghĩa là người dùng có thể đọc; backend-only xác định nơi sử dụng còn secret xác định độ nhạy cảm; token cần nằm server-side; client ID thường công khai còn client secret phải giữ kín; schema check không kiểm tra toàn bộ kết nối hay permission; rotation phải kiểm tra credential mới hoạt động trước khi thu hồi credential cũ.
+**Hints:** browser-visible means users can read it; backend-only specifies where it is used while secret specifies sensitivity; tokens must stay server-side; client IDs are typically public while client secrets must stay private; schema checks do not verify full connectivity or permissions; rotation must verify the new credential works before revoking the old one.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Configuration](https://backstage.io/docs/conf/) — tổng quan cấu hình ứng dụng và backend.
-- [Backstage – Writing Configuration](https://backstage.io/docs/conf/writing/) — file cấu hình, biến môi trường và cách tổ chức cấu hình.
-- [Backstage – Configuration Visibility](https://backstage.io/docs/conf/writing/#configuration-visibility) — phạm vi frontend, backend và secret.
-- [Backstage – Configuration Schema](https://backstage.io/docs/conf/defining/) — khai báo và kiểm tra schema cấu hình.
-- [Backstage – Reading Configuration](https://backstage.io/docs/conf/reading/) — đọc và sử dụng cấu hình trong code.
-- [Backstage – Authentication](https://backstage.io/docs/auth/) — thiết lập xác thực và identity.
+- [Backstage – Configuration](https://backstage.io/docs/conf/) — overview of application and backend configuration.
+- [Backstage – Writing Configuration](https://backstage.io/docs/conf/writing/) — configuration files, environment variables, and configuration organization.
+- [Backstage – Configuration Visibility](https://backstage.io/docs/conf/writing/#configuration-visibility) — frontend, backend, and secret scopes.
+- [Backstage – Configuration Schema](https://backstage.io/docs/conf/defining/) — declaring and validating configuration schemas.
+- [Backstage – Reading Configuration](https://backstage.io/docs/conf/reading/) — reading and using configuration in code.
+- [Backstage – Authentication](https://backstage.io/docs/auth/) — configuring authentication and identity.
 
-Ví dụ trong bài là khung cấu hình minh họa. Tên trường, schema, cách đánh dấu visibility và hành vi plugin cần được đối chiếu với phiên bản Backstage cùng các package thực tế của ứng dụng trước khi triển khai.
+Examples in this lesson are illustrative configuration templates. Field names, schemas, visibility annotations, and plugin behavior must be verified against the exact Backstage version and packages of your application before deployment.

@@ -1,77 +1,77 @@
-# Phối hợp luồng lệnh đầu vào với luồng kết quả đầu ra
+# Coordinating an inbound command stream with an outbound result stream
 
-Trong một ứng dụng realtime, client có thể liên tục gửi lệnh tới server trong khi vẫn cần nhận kết quả, trạng thái hoặc tiến độ xử lý. Ví dụ, một dashboard gửi lệnh điều khiển thiết bị và đồng thời nhận phản hồi của từng lệnh. Nếu tách thành nhiều request-response, client phải quản lý nhiều stream riêng và tự ghép các kết quả. RSocket Request-Channel cung cấp một stream hai chiều để hai bên vừa gửi vừa nhận dữ liệu trên cùng một interaction.
+In a realtime application, a client can continuously send commands to a server while needing to receive results, statuses, or processing progress. For example, a dashboard sends device control commands and simultaneously receives feedback for each command. If split into multiple request-response calls, the client has to manage many separate streams and correlate results itself. RSocket Request-Channel provides a bidirectional stream so both sides can send and receive data within the same interaction.
 
-Bài học này xây dựng mô hình phối hợp giữa luồng lệnh đầu vào và luồng kết quả đầu ra. Trọng tâm là cách hai phía điều tiết demand độc lập, ghép kết quả với lệnh gốc, xử lý thứ tự và lỗi, đồng thời quản lý vòng đời của cả hai nửa stream.
+This lesson builds a coordination model between an inbound command stream and an outbound result stream. The focus is on how both sides independently regulate demand, correlate results back to original commands, handle ordering and errors, and manage the lifecycle of both stream halves.
 
-## 1. Request-Channel là gì?
+## 1. What is Request-Channel?
 
-Request-Channel là một trong bốn interaction model của RSocket. Bên khởi tạo mở một channel bằng frame `REQUEST_CHANNEL`, gửi payload đầu tiên và khai báo nhu cầu ban đầu đối với dữ liệu phản hồi. Sau đó cả requester và responder đều có thể tiếp tục phát nhiều payload trên cùng stream.
+Request-Channel is one of RSocket's four interaction models. The initiator opens a channel with a `REQUEST_CHANNEL` frame, sends the first payload, and declares initial demand for response data. Afterward, both requester and responder can continue emitting multiple payloads on the same stream.
 
-Hai luồng dữ liệu có hướng ngược nhau:
+The two data streams run in opposite directions:
 
-- **Luồng đầu vào:** requester gửi lệnh hoặc dữ liệu tới responder.
-- **Luồng đầu ra:** responder gửi kết quả, trạng thái hoặc sự kiện liên quan về requester.
+- **Inbound stream:** the requester sends commands or data to the responder.
+- **Outbound stream:** the responder sends results, statuses, or related events back to the requester.
 
 ```text
 Requester / Client                         Responder / Server
        |                                          |
-       |--- REQUEST_CHANNEL (lệnh đầu tiên) ----->|
+       |--- REQUEST_CHANNEL (first command) ----->|
        |                                          |
-       |--- PAYLOAD (lệnh tiếp theo) ------------>|
-       |<-- PAYLOAD (kết quả / tiến độ) -----------|
-       |--- PAYLOAD (lệnh tiếp theo) ------------>|
-       |<-- PAYLOAD (kết quả / tiến độ) -----------|
-       |<-- PAYLOAD (kết quả cuối) ----------------|
+       |--- PAYLOAD (next command) -------------->|
+       |<-- PAYLOAD (result / progress) ----------|
+       |--- PAYLOAD (next command) -------------->|
+       |<-- PAYLOAD (result / progress) ----------|
+       |<-- PAYLOAD (final result) ---------------|
        |                                          |
-       |--- COMPLETE (hết lệnh) ----------------->|
-       |<-- COMPLETE (hết kết quả) ----------------|
+       |--- COMPLETE (no more commands) --------->|
+       |<-- COMPLETE (no more results) -----------|
 ```
 
-Một channel có thể phù hợp với các tình huống như:
+A channel can fit scenarios such as:
 
-- Client gửi nhiều lệnh điều khiển và nhận trạng thái thực thi tương ứng.
-- Ứng dụng gửi dữ liệu đầu vào liên tục trong khi server trả kết quả phân tích theo thời gian thực.
-- Client gửi các câu hỏi hoặc tác vụ vào một phiên làm việc và nhận các sự kiện tiến độ, cảnh báo cùng kết quả cuối.
-- Hai dịch vụ trao đổi các bản tin liên tục trong cùng một interaction, thay vì tạo một request độc lập cho từng bản tin.
+- A client sends multiple control commands and receives corresponding execution statuses.
+- An application streams continuous input data while the server returns realtime analysis results.
+- A client submits questions or tasks into a session and receives progress events, warnings, and final results.
+- Two services exchange continuous messages within the same interaction instead of creating an independent request per message.
 
-Request-Channel khác với request-response ở chỗ mỗi phía có thể phát nhiều payload. Nó cũng khác request-stream: request-stream chỉ có một phía phát chuỗi dữ liệu phản hồi, còn request-channel cho phép cả hai phía phát chuỗi dữ liệu.
+Request-Channel differs from request-response in that each side can emit multiple payloads. It also differs from request-stream: request-stream has only one side emitting a response sequence, whereas request-channel lets both sides emit sequences of data.
 
-## 2. Hai chiều demand được điều tiết độc lập
+## 2. Both demand directions are regulated independently
 
-Request-Channel không phải một hàng đợi chung mà hai phía cùng đọc. Mỗi phía có publisher riêng và phải tuân thủ nhu cầu do peer gửi về.
+Request-Channel is not a shared queue that both sides read from. Each side has its own publisher and must adhere to the demand sent back by its peer.
 
-- Client muốn nhận thêm kết quả từ server thì gửi `REQUEST_N` cho server.
-- Server muốn nhận thêm lệnh từ client thì gửi `REQUEST_N` cho client.
-- Mỗi phía chỉ phát số payload trong giới hạn demand mà peer đã cấp.
+- When the client wants more results from the server, it sends `REQUEST_N` to the server.
+- When the server wants more commands from the client, it sends `REQUEST_N` to the client.
+- Each side emits only up to the demand limit granted by its peer.
 
-Frame `REQUEST_CHANNEL` đầu tiên có chứa payload mở channel và giá trị `initial request N`. Giá trị này thể hiện số payload đầu ra ban đầu mà requester sẵn sàng nhận từ responder. Sau đó requester có thể yêu cầu thêm kết quả bằng các frame `REQUEST_N` tiếp theo. Ở chiều ngược lại, responder yêu cầu thêm lệnh từ publisher phía requester thông qua demand của chính chiều đó.
+The first `REQUEST_CHANNEL` frame contains the channel-opening payload and the `initial request N` value. This value represents the initial number of outbound payloads the requester is ready to receive from the responder. Afterward, the requester can request more results with subsequent `REQUEST_N` frames. In the reverse direction, the responder requests more commands from the requester's publisher through demand in that direction.
 
-Sơ đồ demand hai chiều:
+Bidirectional demand diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Client requester
     participant S as Server responder
-    C->>S: REQUEST_CHANNEL (payload đầu, initial N)
-    Note over C: N là nhu cầu nhận kết quả từ server
-    C->>S: REQUEST_N (thêm kết quả cần nhận)
-    S->>C: REQUEST_N (yêu cầu thêm lệnh đầu vào)
-    C->>S: PAYLOAD (lệnh tiếp theo)
-    S->>C: PAYLOAD (kết quả)
-    C->>S: PAYLOAD (lệnh tiếp theo)
-    S->>C: PAYLOAD (kết quả)
+    C->>S: REQUEST_CHANNEL (first payload, initial N)
+    Note over C: N is demand for receiving results from server
+    C->>S: REQUEST_N (more results needed)
+    S->>C: REQUEST_N (request more inbound commands)
+    C->>S: PAYLOAD (next command)
+    S->>C: PAYLOAD (result)
+    C->>S: PAYLOAD (next command)
+    S->>C: PAYLOAD (result)
 ```
 
-Điểm cần nhớ là `REQUEST_N` luôn được gửi từ phía muốn nhận thêm dữ liệu tới phía đang phát dữ liệu. Do đó, hai chiều có thể có nhịp khác nhau: client có thể gửi lệnh nhanh nhưng server xử lý kết quả chậm; hoặc server phát nhiều sự kiện kết quả trong khi client đang xử lý chậm.
+Remember that `REQUEST_N` is always sent from the side wanting more data to the side emitting data. Therefore, the two directions can operate at different paces: the client may send commands fast while the server processes results slowly, or the server may emit many result events while the client processes slowly.
 
-Backpressure giúp giới hạn số payload đang được yêu cầu. Nó không tự quyết định chính sách nghiệp vụ khi một bên quá tải. Ứng dụng vẫn cần giới hạn buffer, concurrency và thời gian xử lý.
+Backpressure bounds the number of payloads requested. It does not automatically decide the business policy when one side is overloaded. The application still needs buffer, concurrency, and processing-time limits.
 
-## 3. Thiết kế message để ghép lệnh với kết quả
+## 3. Designing messages to correlate commands with results
 
-Trong channel, thứ tự hai luồng không nhất thiết tạo thành từng cặp một-một. Một lệnh có thể sinh nhiều sự kiện tiến độ, một kết quả có thể đến sau các lệnh khác, hoặc server có thể phát sự kiện chung không thuộc riêng một lệnh. Vì vậy nên mang định danh tương quan trong message.
+Within a channel, the ordering of the two streams does not necessarily form one-to-one pairs. A command may generate multiple progress events, a result may arrive after other commands, or the server may emit general events not tied to a single command. Therefore, messages should carry correlation identifiers.
 
-Ví dụ model Java:
+Java model example:
 
 ```java
 public record DeviceCommand(
@@ -92,18 +92,18 @@ public record CommandEvent(
 ) {}
 ```
 
-Ý nghĩa các trường quan trọng:
+Meaning of key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `commandId` | Ghép event với lệnh đã tạo ra nó |
-| `deviceId` | Xác định thiết bị liên quan và kiểm tra quyền truy cập |
-| `action` | Loại thao tác, ví dụ `SET_TEMPERATURE` hoặc `RESTART` |
-| `eventType` | Phân biệt `ACCEPTED`, `PROGRESS`, `COMPLETED` hoặc `FAILED` |
-| `sequence` | Sắp xếp các event trong phạm vi command hoặc device theo quy ước |
-| `occurredAtEpochMs` | Thời điểm server tạo event |
+| `commandId` | Correlates an event with the command that produced it |
+| `deviceId` | Identifies the target device and verifies access permissions |
+| `action` | Operation type, such as `SET_TEMPERATURE` or `RESTART` |
+| `eventType` | Distinguishes `ACCEPTED`, `PROGRESS`, `COMPLETED`, or `FAILED` |
+| `sequence` | Orders events within a command or device scope by convention |
+| `occurredAtEpochMs` | Timestamp when the server created the event |
 
-Một command có thể tạo ra nhiều event:
+One command can produce multiple events:
 
 ```text
 commandId = cmd-1001
@@ -113,11 +113,11 @@ commandId = cmd-1001
     COMPLETED  sequence=4
 ```
 
-Không nên ghép kết quả bằng cách giả định payload thứ nhất ở chiều ra tương ứng với payload thứ nhất ở chiều vào. Hãy dùng `commandId` và quy tắc sequence. Nếu server có thể xử lý song song, các event của nhiều command có thể xen kẽ nhau.
+Do not match results by assuming the first payload on the outbound stream corresponds to the first payload on the inbound stream. Use `commandId` and sequence rules. If the server can process concurrently, events from multiple commands can interleave.
 
-## 4. Xây dựng handler Request-Channel ở Spring RSocket
+## 4. Building a Request-Channel handler in Spring RSocket
 
-Trong Spring, handler request-channel thường nhận `Flux<T>` làm tham số đầu vào và trả về `Flux<R>` làm luồng phản hồi. Ví dụ sau nhận các lệnh điều khiển thiết bị và trả về các event tương ứng:
+In Spring, a request-channel handler typically accepts `Flux<T>` as its input parameter and returns `Flux<R>` as the response stream. The following example receives device control commands and returns corresponding events:
 
 ```java
 @Controller
@@ -138,9 +138,9 @@ public class DeviceChannelController {
 }
 ```
 
-`commands` là publisher nhận các payload do client phát. Kết quả trả về là publisher phát các `CommandEvent` tới client. Khi client hoàn tất luồng lệnh, server vẫn có thể phát nốt các kết quả cho những lệnh đã nhận và đang xử lý, rồi mới hoàn tất luồng đầu ra.
+`commands` is the publisher receiving payloads emitted by the client. The return value is the publisher emitting `CommandEvent` items to the client. When the client completes the command stream, the server can still emit remaining results for commands already received and in flight before completing the output stream.
 
-Ví dụ service trả về một event cuối:
+Example service returning a single final event:
 
 ```java
 public Mono<CommandEvent> execute(DeviceCommand command) {
@@ -156,13 +156,13 @@ public Mono<CommandEvent> execute(DeviceCommand command) {
 }
 ```
 
-Trong hệ thống thực tế, service có thể phát nhiều event cho mỗi command, chẳng hạn `ACCEPTED`, nhiều `PROGRESS` và `COMPLETED`. Khi đó có thể trả về `Flux<CommandEvent>` cho mỗi command và nối chúng bằng `concatMap` hoặc operator phù hợp.
+In a real system, the service might emit multiple events per command, such as `ACCEPTED`, multiple `PROGRESS` events, and `COMPLETED`. In that case, it can return `Flux<CommandEvent>` per command and chain them using `concatMap` or an appropriate operator.
 
-Không gom toàn bộ `commands` bằng `collectList()` nếu mục tiêu là xử lý realtime. Cách đó buộc server chờ đầu vào hoàn tất mới xử lý danh sách, làm tăng độ trễ và có thể tiêu tốn bộ nhớ lớn. Hãy xử lý theo từng phần tử và giữ pipeline reactive xuyên suốt.
+Do not collect all `commands` with `collectList()` if the goal is realtime processing. That forces the server to wait for input completion before processing the list, increasing latency and potentially consuming large amounts of memory. Process element-by-element and keep the pipeline reactive end-to-end.
 
-## 5. Mở Request-Channel từ client
+## 5. Opening a Request-Channel from the client
 
-Client cung cấp publisher các command cho `.data(...)` và nhận publisher các event bằng `.retrieveFlux(...)`:
+The client supplies the command publisher to `.data(...)` and receives the event publisher via `.retrieveFlux(...)`:
 
 ```java
 Flux<DeviceCommand> commands = commandSource;
@@ -173,7 +173,7 @@ Flux<CommandEvent> events = requester
         .retrieveFlux(CommandEvent.class);
 ```
 
-`commandSource` có thể là `Flux` từ hàng đợi giao diện, dữ liệu cảm biến, hoặc một nguồn sự kiện khác. Client cần subscribe vào `events` hoặc nối nó với pipeline tiêu thụ để channel thực sự được thực thi:
+`commandSource` can be a `Flux` from a UI queue, sensor data, or another event source. The client needs to subscribe to `events` or chain it into a consuming pipeline so the channel actually executes:
 
 ```java
 events.subscribe(
@@ -183,15 +183,15 @@ events.subscribe(
 );
 ```
 
-Trong ứng dụng thực tế, nên trả publisher về tầng gọi hoặc quản lý subscription bằng lifecycle của component thay vì tạo nhiều subscription tùy tiện. Mỗi lần subscribe vào một publisher tạo channel mới và có thể đăng ký lại nguồn `commands`; nếu nguồn là hot publisher, sự kiện phát trước khi subscription được thiết lập có thể bị bỏ lỡ.
+In real applications, return the publisher to the caller or manage the subscription through component lifecycle rather than creating ad-hoc subscriptions arbitrarily. Each subscription to a publisher creates a new channel and may re-subscribe to the `commands` source; if the source is a hot publisher, events emitted before the subscription is established may be missed.
 
-Để quản lý channel như một phiên làm việc, hãy giữ subscription ở đúng phạm vi vòng đời: mở khi thiết bị hoặc người dùng bắt đầu phiên, hủy khi rời phiên, và xử lý reconnect bằng chính sách rõ ràng.
+To manage a channel as a session, keep the subscription scoped to the proper lifecycle: open when the device or user starts the session, cancel on leave, and handle reconnects with a clear policy.
 
-## 6. Phối hợp xử lý tuần tự và song song
+## 6. Coordinating sequential and parallel processing
 
-Lựa chọn operator ở server ảnh hưởng đến thứ tự event, throughput và tài nguyên.
+Operator choice on the server affects event ordering, throughput, and resources.
 
-### 6.1. concatMap: xử lý tuần tự
+### 6.1. concatMap: sequential processing
 
 ```java
 @MessageMapping("devices.control")
@@ -200,9 +200,9 @@ public Flux<CommandEvent> control(Flux<DeviceCommand> commands) {
 }
 ```
 
-`concatMap` chờ publisher xử lý của command hiện tại hoàn tất rồi mới chuyển sang command tiếp theo. Cách này dễ giữ thứ tự xử lý và phù hợp khi các lệnh cùng tác động tới một thiết bị hoặc trạng thái có phụ thuộc.
+`concatMap` waits for the current command's processing publisher to complete before moving to the next command. This preserves processing order easily and is suitable when commands mutate the same device or have state dependencies.
 
-### 6.2. flatMap: xử lý song song
+### 6.2. flatMap: parallel processing
 
 ```java
 @MessageMapping("devices.control")
@@ -211,17 +211,17 @@ public Flux<CommandEvent> control(Flux<DeviceCommand> commands) {
 }
 ```
 
-`flatMap` cho phép xử lý nhiều command đồng thời với giới hạn concurrency. Kết quả có thể xen kẽ và hoàn tất khác thứ tự đầu vào. Điều này phù hợp khi command độc lập và cần tăng throughput.
+`flatMap` allows processing multiple commands concurrently with a concurrency limit. Results may interleave and finish out of input order. This is appropriate when commands are independent and higher throughput is needed.
 
-Nếu cần chạy song song nhưng phát kết quả theo thứ tự nguồn, có thể cân nhắc `flatMapSequential`. Operator này vẫn có thể phải giữ kết quả của tác vụ hoàn tất sớm trong buffer để chờ tác vụ trước đó; hãy chọn concurrency và prefetch có giới hạn.
+If you need parallel execution while emitting results in source order, consider `flatMapSequential`. That operator may still need to buffer results of tasks that finish early while waiting for earlier tasks; choose bounded concurrency and prefetch.
 
-Không dùng song song cho các lệnh phụ thuộc trạng thái nếu chưa có cơ chế đồng bộ theo `deviceId` hoặc partition. Ví dụ hai lệnh `SET_MODE` và `RESTART` trên cùng thiết bị có thể cần được xử lý theo thứ tự, trong khi lệnh trên hai thiết bị khác nhau có thể chạy song song.
+Do not use parallel execution for state-dependent commands without synchronization by `deviceId` or partition. For instance, two commands `SET_MODE` and `RESTART` on the same device may need sequential processing, whereas commands on two different devices can run in parallel.
 
-## 7. Lỗi nghiệp vụ và lỗi cấp channel
+## 7. Business errors and channel-level errors
 
-Cần phân biệt lỗi của một command với lỗi khiến toàn bộ channel không thể tiếp tục.
+Distinguish between an error in a single command and an error making the entire channel unable to continue.
 
-**Lỗi nghiệp vụ của một command:** thiết bị không online, tham số nằm ngoài giới hạn hoặc command không được phép. Nếu client cần nhận kết quả cho các command khác, hãy chuyển lỗi đó thành một `CommandEvent` có trạng thái `FAILED`:
+**Business error of a single command:** device offline, parameter out of range, or command forbidden. If the client still needs to receive results for other commands, convert that error into a `CommandEvent` with status `FAILED`:
 
 ```java
 public Flux<CommandEvent> control(Flux<DeviceCommand> commands) {
@@ -241,22 +241,22 @@ public Flux<CommandEvent> control(Flux<DeviceCommand> commands) {
 }
 ```
 
-Đây là ví dụ cho service chỉ phát một event cuối mỗi command. Nếu service phát nhiều event, có thể dùng `onErrorResume` ở từng inner `Flux` để phát một event lỗi rồi tiếp tục command tiếp theo.
+This is an example for a service emitting one final event per command. If the service emits multiple events, `onErrorResume` can be placed on each inner `Flux` to emit an error event and then continue with the next command.
 
-**Lỗi cấp channel:** kết nối bị đóng, protocol error, lỗi codec hoặc lỗi không thể khôi phục trong pipeline. Khi publisher trả về terminal error, stream kết thúc và client cần xử lý lỗi ở cấp channel. Không nên chuyển mọi lỗi thành event `FAILED` nếu lỗi đó có nghĩa là channel không còn an toàn để tiếp tục.
+**Channel-level error:** connection closed, protocol error, codec failure, or unrecoverable pipeline failure. When the publisher returns a terminal error, the stream ends and the client must handle the error at the channel level. Do not convert every error into a `FAILED` event if the error means the channel is no longer safe to continue.
 
-Không đưa stack trace, token, thông tin xác thực hoặc dữ liệu nội bộ nhạy cảm vào `detail` trả về client. Hãy ghi chi tiết kỹ thuật ở server log với correlation ID, còn event gửi ra chỉ chứa mã lỗi và thông điệp an toàn.
+Do not include stack traces, tokens, credentials, or sensitive internal data in `detail` returned to the client. Log technical details in server logs with a correlation ID, while emitting only safe error codes and messages in the event.
 
-## 8. Hoàn tất độc lập hai nửa stream
+## 8. Independent completion of the two stream halves
 
-Request-Channel có hai hướng payload và mỗi hướng có thể kết thúc độc lập:
+Request-Channel has two payload directions and each direction can end independently:
 
-- Client hoàn tất luồng command bằng cách kết thúc publisher đầu vào. Server không nhận thêm command mới nhưng có thể tiếp tục phát event cho các command đã nhận.
-- Server hoàn tất publisher kết quả khi không còn event nào cần gửi. Điều đó không nhất thiết có nghĩa publisher command ở client đã hoàn tất.
-- Khi cả hai hướng đã hoàn tất, channel kết thúc bình thường.
-- Hủy stream hoặc lỗi terminal có thể chấm dứt toàn bộ interaction; ứng dụng cần dọn tài nguyên ở cả hai phía.
+- The client completes the command stream by finishing the input publisher. The server receives no more new commands, yet can continue emitting events for commands already received.
+- The server completes the result publisher when there are no more events to send. That does not necessarily mean the client's command publisher has completed.
+- Once both directions have completed, the channel ends normally.
+- Cancelling the stream or a terminal error can terminate the entire interaction; the application must clean up resources on both sides.
 
-Ví dụ client gửi một batch command hữu hạn, sau đó chờ kết quả cuối:
+Example where the client sends a finite batch of commands and then waits for final results:
 
 ```java
 Flux<DeviceCommand> batch = Flux.just(
@@ -271,42 +271,42 @@ Flux<CommandEvent> events = requester
         .retrieveFlux(CommandEvent.class);
 ```
 
-Khi `batch` hoàn tất, server biết không còn command mới. Nếu command thứ ba đang xử lý bất đồng bộ, server vẫn có thể gửi `PROGRESS` hoặc `COMPLETED` trước khi đóng chiều kết quả.
+When `batch` completes, the server knows there are no more commands. If the third command is still processing asynchronously, the server can still send `PROGRESS` or `COMPLETED` before closing the result direction.
 
-Với nguồn vô hạn như giao diện điều khiển realtime, channel có thể tồn tại lâu. Cần có điều kiện dừng, timeout, giám sát keepalive và xử lý cancel để tránh giữ session, buffer hoặc tài nguyên thiết bị sau khi người dùng đã rời đi.
+With unbounded sources like a realtime control UI, a channel can stay open for a long time. Termination conditions, timeouts, keepalive monitoring, and cancellation handling are needed to avoid holding sessions, buffers, or device resources after the user has left.
 
-## 9. Metadata và bảo mật cho channel
+## 9. Metadata and security for the channel
 
-Route của channel thường được truyền qua routing metadata. Ngoài route, kết nối hoặc từng payload có thể mang metadata phục vụ xác thực, tracing và ngữ cảnh tenant tùy thiết kế ứng dụng.
+The channel route is typically passed via routing metadata. Beyond the route, the connection or individual payloads can carry metadata for authentication, tracing, and tenant context depending on application design.
 
-Một số nguyên tắc:
+Some principles:
 
-- Xác thực peer trước khi cho phép mở channel hoặc thực thi command.
-- Kiểm tra quyền trên từng `deviceId` và từng loại `action`; không tin `deviceId` do client tự gửi.
-- Giới hạn số channel đồng thời theo user, tenant hoặc thiết bị.
-- Đặt giới hạn kích thước command và event, đồng thời validate dữ liệu trước khi chuyển tới thiết bị.
-- Dùng TLS khi yêu cầu bảo vệ dữ liệu trên đường truyền.
-- Truyền correlation ID qua log và tracing; tránh log payload nhạy cảm.
-- Nếu channel sống lâu, cập nhật hoặc thu hồi quyền khi session hết hạn, tài khoản bị khóa hoặc thiết bị mất quyền.
+- Authenticate the peer before allowing a channel to open or commands to execute.
+- Check permissions per `deviceId` and per `action` type; do not trust a `deviceId` self-reported by the client.
+- Limit concurrent channels per user, tenant, or device.
+- Set size limits on commands and events, and validate data before forwarding to devices.
+- Use TLS when protecting data in transit is required.
+- Propagate correlation IDs across logs and tracing; avoid logging sensitive payloads.
+- For long-lived channels, refresh or revoke permissions when sessions expire, accounts are locked, or devices lose access.
 
-## 10. Kiểm thử phối hợp luồng đầu vào và đầu ra
+## 10. Testing coordination of inbound and outbound streams
 
-Không chỉ kiểm tra một command có tạo ra một event. Cần kiểm tra cả backpressure, thứ tự, hoàn tất và lỗi ở hai chiều.
+Do not only test whether one command produces one event. Test backpressure, ordering, completion, and errors in both directions.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Một command, một result | Event có đúng `commandId` và nội dung dự kiến |
-| Một command, nhiều event | Event `ACCEPTED`, `PROGRESS`, `COMPLETED` được phát theo quy ước |
-| Nhiều command | Kết quả được ghép bằng ID, kể cả khi các event xen kẽ |
-| `concatMap` | Command được xử lý tuần tự theo thứ tự đầu vào |
-| `flatMap` | Concurrency bị giới hạn; kết quả có thể hoàn tất khác thứ tự |
-| Client gửi chậm | Server không đọc vượt quá demand của chiều đầu vào |
-| Client nhận chậm | Server không phát vượt quá demand của chiều đầu ra |
-| Client hoàn tất input | Server vẫn phát nốt kết quả của command đã nhận |
-| Một command lỗi nghiệp vụ | Có event `FAILED` và các command khác tiếp tục nếu chính sách cho phép |
-| Lỗi cấp channel hoặc cancel | Hai phía dừng và giải phóng tài nguyên đúng cách |
+| One command, one result | Event has the right `commandId` and expected content |
+| One command, multiple events | `ACCEPTED`, `PROGRESS`, `COMPLETED` events are emitted per contract |
+| Multiple commands | Results are correlated by ID even when events interleave |
+| `concatMap` | Commands are processed sequentially in input order |
+| `flatMap` | Concurrency is bounded; results can complete out of order |
+| Slow client sending | Server does not read beyond inbound demand |
+| Slow client receiving | Server does not emit beyond outbound demand |
+| Client completes input | Server still emits remaining results for received commands |
+| Single command business error | `FAILED` event is emitted and other commands continue if policy permits |
+| Channel-level error or cancel | Both sides stop and release resources properly |
 
-Ví dụ kiểm thử đơn giản cho service có một result mỗi command:
+Simple test example for a service with one result per command:
 
 ```java
 StepVerifier.create(
@@ -321,30 +321,30 @@ StepVerifier.create(
 .verifyComplete();
 ```
 
-Với kiểm thử channel end-to-end, khởi động RSocket server, mở channel bằng client publisher, gửi nhiều command và xác nhận event đầu ra. Dùng `StepVerifier` để điều khiển demand và kiểm tra tín hiệu; dùng deadline hữu hạn cho test bất đồng bộ. Tránh `Thread.sleep` cố định vì không chứng minh được quan hệ giữa demand và tín hiệu.
+For end-to-end channel tests, start an RSocket server, open a channel with a client publisher, send multiple commands, and assert outbound events. Use `StepVerifier` to control demand and verify signals; use finite deadlines for asynchronous tests. Avoid fixed `Thread.sleep` calls because they do not prove the relationship between demand and signals.
 
-## 11. Khi nào dùng Request-Channel?
+## 11. When to use Request-Channel?
 
-Request-Channel phù hợp khi cùng một phiên tương tác cần cả hai phía phát dữ liệu liên tục và mỗi phía cần điều tiết tốc độ riêng. Ví dụ, client gửi lệnh trong khi server phát tiến độ, kết quả hoặc cảnh báo.
+Request-Channel fits when a single interaction session requires both sides to continuously emit data and each side needs to regulate its own speed. For example, the client sends commands while the server emits progress, results, or alerts.
 
-Hãy cân nhắc interaction model khác khi:
+Consider another interaction model when:
 
-- Một request chỉ cần một kết quả: dùng request-response.
-- Client chỉ gửi một sự kiện và không cần nhận dữ liệu: dùng fire-and-forget.
-- Client gửi một luồng và chỉ nhận một luồng phản hồi do server khởi tạo: request-stream có thể đơn giản hơn.
-- Dữ liệu cần lưu bền qua thời gian mất kết nối: kết hợp channel với durable queue/outbox hoặc broker; channel tự nó không phải kho lưu trữ.
+- One request needs only one result: use request-response.
+- The client sends one event and needs no data back: use fire-and-forget.
+- The client sends a single request and only receives a server-initiated response stream: request-stream may be simpler.
+- Data must survive disconnections durably: combine the channel with a durable queue/outbox or broker; the channel itself is not a storage layer.
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Client gửi publisher command bằng `.data(commands)` và nhận publisher event bằng `.retrieveFlux(...)`.
-- [ ] Server nhận `Flux<Command>` và trả `Flux<Event>` trên route tương ứng.
-- [ ] Hai phía thống nhất codec, data MIME type và metadata cần thiết.
-- [ ] Mỗi command có `commandId`; event mang lại ID để correlation.
-- [ ] Chọn `concatMap`, `flatMap` hoặc `flatMapSequential` theo yêu cầu thứ tự và concurrency.
-- [ ] Demand được giới hạn độc lập ở cả chiều command và chiều result.
-- [ ] Lỗi nghiệp vụ được biểu diễn thành event nếu channel cần tiếp tục.
-- [ ] Lỗi terminal, cancel và hoàn tất từng nửa stream được xử lý đúng.
-- [ ] Có timeout, giới hạn buffer, giới hạn channel và cơ chế giải phóng tài nguyên.
-- [ ] Kiểm thử cả thứ tự, backpressure, correlation, half-close và lỗi.
+- [ ] Client sends command publisher via `.data(commands)` and receives event publisher via `.retrieveFlux(...)`.
+- [ ] Server receives `Flux<Command>` and returns `Flux<Event>` on the corresponding route.
+- [ ] Both sides agree on codecs, data MIME type, and required metadata.
+- [ ] Each command has a `commandId`; events carry the ID back for correlation.
+- [ ] Choose `concatMap`, `flatMap`, or `flatMapSequential` based on ordering and concurrency requirements.
+- [ ] Demand is bounded independently in both command and result directions.
+- [ ] Business errors are represented as events if the channel should continue.
+- [ ] Terminal errors, cancellation, and half-stream completion are handled properly.
+- [ ] Timeouts, buffer limits, channel limits, and resource cleanup mechanisms are in place.
+- [ ] Test ordering, backpressure, correlation, half-close, and errors.
 
-Khi phối hợp luồng lệnh với luồng kết quả, hãy thiết kế hai publisher như hai luồng độc lập có chung ngữ cảnh tương quan. Request-Channel cung cấp transport hai chiều và backpressure ở cả hai hướng; ứng dụng vẫn phải định nghĩa ID, thứ tự, chính sách lỗi và thời điểm kết thúc để cuộc trao đổi có thể vận hành ổn định.
+When coordinating a command stream with a result stream, design the two publishers as two independent streams sharing a correlation context. Request-Channel provides bidirectional transport and backpressure in both directions; the application must still define IDs, ordering, error policies, and termination conditions so the exchange can operate reliably.

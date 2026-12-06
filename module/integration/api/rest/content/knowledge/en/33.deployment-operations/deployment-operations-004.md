@@ -1,14 +1,14 @@
-# TLS termination, giới hạn nội dung và timeout giữa các tầng
+# TLS Termination, Content Limits, and Timeouts Across Layers
 
-## 1. Một REST API không chỉ chạy trong Spring Boot
+## 1. A REST API Does Not Run Only Inside Spring Boot
 
-Khi ứng dụng chạy sau CDN, load balancer, ingress hoặc API gateway, một lời gọi REST không còn là một kết nối trực tiếp từ người dùng tới `@RestController`. Mỗi tầng có thể **kết thúc TLS**, kiểm tra kích thước request, giữ bộ đệm, chờ upstream hoặc tự tạo response lỗi. Nếu các chính sách không khớp, một request có thể bị từ chối tại ingress trước khi Spring nhận được, hoặc hết hạn ở client dù transaction trong database vừa commit.
+When an application sits behind a CDN, load balancer, ingress, or API gateway, a REST call is no longer a direct connection from a user to a `@RestController`. Each layer may **terminate TLS**, inspect request size, buffer payloads, wait on upstream, or generate error responses of its own. When policies fall out of sync, a request may be rejected at ingress before Spring ever sees it, or time out at the client right as a database transaction commits.
 
 ```mermaid
 flowchart LR
     C[Java/browser client] -->|HTTPS| E[Edge / CDN]
     E -->|HTTPS| G[Gateway / ingress]
-    G -->|HTTP riêng tư hoặc HTTPS| A[Spring REST API]
+    G -->|Private HTTP or HTTPS| A[Spring REST API]
     A -->|JDBC| D[(Database)]
     A -->|HTTPS| U[Downstream REST API]
     E -. body/header limit, timeout .-> C
@@ -16,54 +16,54 @@ flowchart LR
     A -. validation, deadline, pool limits .-> D
 ```
 
-Bài thuộc chương **Triển khai và vận hành** của module **INTEGRATION_API_REST**: thiết kế REST dựa trên resource, URI, HTTP method/status và hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Deployment and Operations** chapter of the **INTEGRATION_API_REST** module: designing REST APIs with explicit resources, URIs, HTTP methods/statuses, and data contracts; practicing pagination, caching, idempotency, OpenAPI, authN/authZ, error handling, and testing with Java/Spring or equivalent technologies.
 
-**Mục tiêu:** lựa chọn ranh giới TLS và mTLS; bảo vệ `Forwarded`/`X-Forwarded-*`; đặt giới hạn request body, headers, multipart và nội dung giải nén; phân biệt timeout kết nối, đọc, request tổng và deadline nghiệp vụ; giữ đúng mã HTTP, an toàn retry; triển khai ví dụ Nginx/Spring/Java, kiểm thử xuyên tầng và xây runbook vận hành.
+**Objectives:** choose TLS and mTLS boundaries; protect `Forwarded`/`X-Forwarded-*`; enforce limits on request bodies, headers, multipart uploads, and decompressed payloads; distinguish connect, read, overall request timeouts, and business deadlines; preserve accurate HTTP status codes and retry safety; implement Nginx/Spring/Java examples, test across layers, and build operational runbooks.
 
-### 1.1. Ba sự cố thường gặp
+### 1.1. Three Common Failures
 
-1. **TLS kết thúc tại gateway:** backend tin `X-Forwarded-Proto: https` do người dùng tự gửi, tạo redirect/cookie hoặc quyết định bảo mật sai khi có đường gọi trực tiếp.
-2. **Giới hạn không đồng nhất:** gateway nhận upload 20 MB nhưng Spring chỉ cho 10 MB; client thấy `413` không rõ do tầng nào. Một JSON nhỏ khi nén lại có thể mở rộng tới hàng trăm MB nếu server tự giải nén không giới hạn.
-3. **Timeout đảo thứ tự:** gateway ngừng chờ sau 5 giây nhưng application/DB tiếp tục chạy 30 giây. Client retry POST bằng key mới và phát sinh side effect trùng.
+1. **TLS terminates at the gateway:** the backend trusts client-sent `X-Forwarded-Proto: https`, producing wrong redirects/cookies or security decisions when direct access paths exist.
+2. **Mismatched limits:** the gateway allows 20 MB uploads while Spring caps at 10 MB; clients see `413` with unclear attribution. A small compressed JSON payload can expand to hundreds of MB if the server decompresses without bounds.
+3. **Inverted timeouts:** the gateway stops waiting after 5 seconds while the application/DB runs for 30 seconds. The client retries POST with a new key and triggers duplicate side effects.
 
-Điểm chung: **TLS, content limit và timeout đều là chính sách của một *chuỗi hop***. Không thể xem một property Spring Boot là đủ cho toàn tuyến.
+Common thread: **TLS, content limits, and timeouts are policies across a *chain of hops***. A single Spring Boot property cannot govern the entire path.
 
-## 2. TLS termination: chọn nơi xác thực kết nối
+## 2. TLS Termination: Choosing Where Connections Are Authenticated
 
-### 2.1. Ba kiểu topology
+### 2.1. Three Topology Patterns
 
-| Kiểu | Luồng kết nối | Ưu điểm | Ranh giới phải kiểm soát |
+| Pattern | Connection flow | Advantages | Boundary to control |
 | --- | --- | --- | --- |
-| **TLS termination tại edge/gateway** | Client `HTTPS` → Gateway; Gateway `HTTP` → App | Quản lý cert, routing, WAF và observability tập trung | Hop nội bộ không mã hóa; chặn bypass, giới hạn network và identity |
-| **TLS termination + re-encryption** | Client `HTTPS` → Gateway; Gateway `HTTPS` → App | Bảo vệ cả hop nội bộ, kiểm chứng upstream identity | Gateway phải verify CA/SAN/hostname upstream; rotation cả hai đầu |
-| **TLS passthrough** | Client `TLS` → proxy L4 → App | App trực tiếp verify TLS client, phù hợp mTLS end-to-end | L4 proxy thường không inspect HTTP path/body để áp L7 policies |
+| **TLS termination at edge/gateway** | Client `HTTPS` → Gateway; Gateway `HTTP` → App | Centralized cert management, routing, WAF, observability | Unencrypted internal hop; block bypasses, restrict network and identity |
+| **TLS termination + re-encryption** | Client `HTTPS` → Gateway; Gateway `HTTPS` → App | Protects internal hops, verifies upstream identity | Gateway must verify upstream CA/SAN/hostname; rotation on both ends |
+| **TLS passthrough** | Client `TLS` → L4 proxy → App | App directly verifies client TLS, suits end-to-end mTLS | L4 proxies typically cannot inspect HTTP paths/bodies for L7 policies |
 
-**TLS termination không “chuyển” một kết nối TLS gốc vào Spring.** Gateway xác thực và giải mã request rồi tạo một kết nối mới tới upstream. Nếu re-encrypt, chứng chỉ mà application thấy ở hop nội bộ thường là identity của gateway/sidecar, **không mặc nhiên là client certificate Internet ban đầu**.
+**TLS termination does not "forward" the original TLS connection into Spring.** The gateway authenticates and decrypts the request, then opens a new connection upstream. Under re-encryption, the certificate the application sees internally is typically the gateway/sidecar's identity, **not by default the original Internet client certificate**.
 
-Đặc biệt với **mTLS**, cần ghi rõ ai là TLS client/server trên từng hop, CA nào được tin và identity nào được phép gọi API. Không tin một chuỗi `X-Client-Cert`/`X-Forwarded-Client-Cert` chỉ vì header tồn tại: client có thể tự gửi nó nếu gateway không xóa/ghi đè. Nếu cần truyền danh tính qua proxy, chỉ nhận từ proxy đã xác thực, qua kết nối bảo vệ, và bảo đảm không tồn tại đường bypass backend.
+For **mTLS** especially, document clearly who acts as TLS client/server at each hop, which CAs are trusted, and which identities may call the API. Never trust an `X-Client-Cert`/`X-Forwarded-Client-Cert` string merely because the header is present: clients can spoof it unless stripped/overwritten by the gateway. If passing identity across proxies, accept it only from authenticated proxies over protected connections, ensuring zero backend bypass paths.
 
-### 2.2. Checklist của một TLS boundary
+### 2.2. Checklist for a TLS Boundary
 
-- **Server certificate:** chain hợp lệ, SAN khớp hostname mà peer kết nối, private key được bảo vệ, có lịch rotate trước ngày hết hạn.
-- **Protocol/cipher:** dùng TLS 1.2/1.3 theo baseline tổ chức, vô hiệu phiên bản/cipher yếu; không bật `trustAll` hoặc bỏ hostname verification trong Java client.
-- **SNI và ALPN:** có thể ảnh hưởng chọn certificate và HTTP/1.1, HTTP/2 hoặc HTTP/3; HTTP/3 dùng QUIC và phải kiểm tra khả năng hỗ trợ của hạ tầng.
-- **Redirect từ HTTP:** nếu dùng `http://` cho port 80, chỉ redirect tới HTTPS ở ranh giới phù hợp; không để tài nguyên nhạy cảm phục vụ qua HTTP.
-- **HSTS:** chỉ gửi trên response HTTPS của host đã được quản trị; `includeSubDomains`/preload chỉ khi tất cả host liên quan sẵn sàng cho HTTPS.
-- **Cert rotation/renewal:** test trên kết nối TLS **mới**, không chỉ keep-alive connection đã handshake; có giám sát cert expiry và thủ tục rollback.
+- **Server certificate:** valid chain, SAN matching the hostname the peer connects to, protected private key, scheduled rotation prior to expiration.
+- **Protocol/ciphers:** enforce TLS 1.2/1.3 per organizational baseline, disable weak versions/ciphers; never enable `trustAll` or skip hostname verification in Java clients.
+- **SNI and ALPN:** affect certificate selection and HTTP/1.1, HTTP/2, or HTTP/3 negotiation; HTTP/3 runs over QUIC and requires verifying infrastructure support.
+- **Redirect from HTTP:** if listening on port 80 `http://`, redirect to HTTPS only at proper boundaries; never serve sensitive resources over HTTP.
+- **HSTS:** emit only on HTTPS responses for managed hosts; enable `includeSubDomains`/preload only when all covered hosts are ready for HTTPS.
+- **Cert rotation/renewal:** test on **new** TLS connections, not solely already-handshaked keep-alive connections; monitor cert expiry and maintain rollback procedures.
 
-`Host` trong HTTP request và `SNI` trong TLS có liên quan nhưng **không phải một chứng cứ danh tính tương đương**. Xác minh server phải dựa trên TLS certificate/SAN và endpoint định cấu hình; không cấp quyền cho một workload chỉ vì nó có thể đặt `Host: admin.example.test`.
+HTTP `Host` and TLS `SNI` are related yet **not equivalent identity proofs**. Server verification must rely on TLS certificates/SANs and configured endpoints; never grant privileges to a workload merely because it sent `Host: admin.example.test`.
 
-### 2.3. Trust boundary và HTTP status
+### 2.3. Trust Boundaries and HTTP Status Codes
 
-Một TLS handshake thất bại (sai CA, hostname, cert hết hạn hoặc mTLS client cert không hợp lệ) thường khiến client nhận **lỗi kết nối/TLS**, không có HTTP response từ REST controller. Chỉ sau handshake hoàn tất, gateway/application mới có thể trả `401 Unauthorized`, `403 Forbidden`, `413 Content Too Large` hoặc `503 Service Unavailable` theo trạng thái xử lý.
+A TLS handshake failure (wrong CA, hostname, expired cert, or invalid mTLS client cert) normally leaves the client with a **connection/TLS error** and no HTTP response from any REST controller. Only after the handshake completes can the gateway/application return `401 Unauthorized`, `403 Forbidden`, `413 Content Too Large`, or `503 Service Unavailable` depending on processing state.
 
-Nhật ký của proxy nên phân biệt **TLS handshake failures** và **HTTP status distribution**; nếu chỉ đếm status của Spring, toàn bộ request bị chặn ở TLS boundary sẽ không xuất hiện.
+Proxy logs should distinguish **TLS handshake failures** from **HTTP status distributions**; counting only Spring statuses misses all traffic rejected at the TLS boundary.
 
-## 3. Nginx và Spring: termination kèm forwarded headers an toàn
+## 3. Nginx and Spring: Termination with Safe Forwarded Headers
 
-### 3.1. Ví dụ reverse proxy có giới hạn và timeout
+### 3.1. Reverse Proxy Example with Limits and Timeouts
 
-Giả sử Nginx là **edge đáng tin cậy trực tiếp nhận traffic Internet** và application chỉ nghe trên mạng nội bộ. File dưới đây là đoạn cấu hình minh họa trong `http` context; đường dẫn cert/hostname phải được thay bằng tài sản được quản trị thực tế:
+Suppose Nginx is the **trusted edge directly receiving Internet traffic** and the application listens only on a private network. Below is an illustrative snippet inside an `http` context; certificate paths and hostnames must be replaced with real managed assets:
 
 ```nginx
 server {
@@ -74,10 +74,10 @@ server {
     ssl_certificate_key /etc/nginx/tls/api-private.key;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Chỉ bật HSTS sau khi host public đã hoàn tất HTTPS cutover.
+    # Enable HSTS only after public host HTTPS cutover is complete.
     add_header Strict-Transport-Security "max-age=31536000" always;
 
-    # Limit của toàn HTTP body; mỗi API còn có limit nhỏ hơn.
+    # Global HTTP body limit; individual APIs enforce tighter limits.
     client_max_body_size 12m;
     client_body_timeout 10s;
 
@@ -85,7 +85,7 @@ server {
         proxy_pass http://orders-api.internal:8080;
         proxy_http_version 1.1;
 
-        # Edge đầu tiên ghi đè, không tin identity headers do client tự gửi.
+        # First edge overwrites headers, ignoring client-sent identity headers.
         proxy_set_header Host              $host;
         proxy_set_header X-Forwarded-Host  $host;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -105,10 +105,10 @@ server {
 }
 ```
 
-Trong topology này, `HTTP` từ Nginx đến application **chỉ chấp nhận được nếu hop đó thực sự được cách ly** (network policy, không có ingress công khai tới port 8080, kiểm soát máy chủ trung gian). Nếu cluster hay tổ chức bắt buộc mã hóa trong mọi hop, sử dụng **re-encryption**:
+In this topology, `HTTP` from Nginx to the application is **acceptable only when that hop is genuinely isolated** (network policies, no public ingress to port 8080, controlled hosts). When cluster or organizational rules require encryption on every hop, use **re-encryption**:
 
 ```nginx
-# Biến thể trong location /api/, thay cho proxy_pass HTTP.
+# Variant inside location /api/, replacing HTTP proxy_pass.
 proxy_pass https://orders-api.internal:8443;
 proxy_ssl_server_name on;
 proxy_ssl_name orders-api.internal.example;
@@ -117,13 +117,13 @@ proxy_ssl_trusted_certificate /etc/nginx/trust/internal-ca.pem;
 proxy_ssl_verify_depth 3;
 ```
 
-Chứng chỉ upstream phải có SAN khớp `orders-api.internal.example`; đừng bỏ `proxy_ssl_verify` để “khắc phục” lỗi tên host. Nếu cần **mTLS gateway → backend**, cấu hình thêm `proxy_ssl_certificate`/`proxy_ssl_certificate_key` theo chính sách của PKI. Hai đoạn là **hai lựa chọn triển khai**, không áp cùng lúc; kết nối HTTPS upstream cũng cần network policy và authorization.
+The upstream certificate must carry a SAN matching `orders-api.internal.example`; never disable `proxy_ssl_verify` to "fix" hostname mismatches. If **gateway → backend mTLS** is required, additionally configure `proxy_ssl_certificate`/`proxy_ssl_certificate_key` per PKI policy. These two snippets are **mutually exclusive deployment options**, not applied together; upstream HTTPS connections still require network policies and authorization.
 
-**Lưu ý:** `client_body_timeout`, `proxy_send_timeout` và `proxy_read_timeout` của Nginx chủ yếu đo **khoảng gián đoạn giữa các thao tác đọc/ghi**, không phải deadline tổng từ khi client bắt đầu request đến khi nhận response hoàn chỉnh. Một upstream liên tục gửi byte nhỏ có thể kéo dài vượt giá trị `proxy_read_timeout`; cần hard deadline ở các tầng hỗ trợ nếu business yêu cầu. Cấu hình bộ đệm `proxy_request_buffering on` có thể làm Nginx đọc hết body trước khi kết nối upstream; thời gian tải lên phía client **không nằm trọn** trong proxy read timeout.
+**Note:** Nginx's `client_body_timeout`, `proxy_send_timeout`, and `proxy_read_timeout` primarily bound **gaps between successive read/write operations**, not the total wall-clock deadline from request start to complete response. An upstream trickling small bytes continuously can exceed `proxy_read_timeout` in total time; enforce hard deadlines in supporting layers if business rules require them. With `proxy_request_buffering on`, Nginx may finish reading the entire body before connecting upstream, so client upload duration **is not wholly bounded** by proxy read timeouts.
 
-### 3.2. Spring chỉ tin forwarded headers từ proxy đáng tin
+### 3.2. Spring Trusts Forwarded Headers Only from Trusted Proxies
 
-Spring Boot có thể sử dụng forwarded headers để dựng đúng scheme, host và port public cho redirect, `Location` và absolute links:
+Spring Boot can use forwarded headers to reconstruct the public scheme, host, and port for redirects, `Location`, and absolute links:
 
 ```yaml
 server:
@@ -131,9 +131,9 @@ server:
   forward-headers-strategy: framework
 ```
 
-Với `framework`, Spring có thể dùng `ForwardedHeaderFilter` để diễn giải `Forwarded`/`X-Forwarded-*`. **Bộ lọc không tự chứng minh proxy gửi header là đáng tin.** Ở ví dụ trên Nginx đã ghi đè giá trị tin cậy, xóa những identity header không dùng, và backend phải bị chặn gọi trực tiếp từ Internet. Không cấp quyền theo `X-Forwarded-For` do caller gửi; địa chỉ IP cũng không thay authentication, mTLS hoặc quyền trên từng resource.
+With `framework`, Spring can use `ForwardedHeaderFilter` to interpret `Forwarded`/`X-Forwarded-*`. **The filter itself does not prove the sending proxy is trustworthy.** In the example above, Nginx overwrites trusted values and clears unused identity headers, and the backend must be blocked from direct Internet calls. Never grant permissions based on caller-supplied `X-Forwarded-For`; IP addresses also do not replace authentication, mTLS, or per-resource authorization.
 
-Ví dụ tạo `Location` trên một API mới:
+Example `Location` emitted on a new resource:
 
 ```http
 HTTP/1.1 201 Created
@@ -143,47 +143,47 @@ Content-Type: application/json
 {"id":"ord-42","status":"CREATED"}
 ```
 
-Nếu application hiểu sai scheme là `http`, nó có thể tạo link HTTP, cookie không an toàn hoặc vòng lặp redirect HTTPS. Cách sửa là **chỉnh trust boundary và forwarded headers**, không hardcode URL public vào mọi controller. Tách cookie/CSRF policies khi API phục vụ browser với session; CORS không phải một cơ chế xác thực hoặc phân quyền.
+If the app misinterprets the scheme as `http`, it may produce HTTP links, insecure cookies, or HTTPS redirect loops. The fix is **correcting trust boundaries and forwarded headers**, not hardcoding public URLs in every controller. Separate cookie/CSRF policies when serving browser sessions; CORS is neither authentication nor authorization.
 
-**Khi có nhiều proxy:** không tự tin rằng `$remote_addr` luôn là IP người dùng gốc; có thể là IP của CDN. Hãy cấu hình `real_ip`/trusted proxy CIDRs hoặc cơ chế tương ứng để xác định client address, chỉ tin chain headers do hạ tầng kiểm soát, không nhận địa chỉ tự khai báo của một public caller. IP address phục vụ rate limit/risk signals, nhưng token/service identity vẫn phải được xác minh riêng.
+**With multiple proxies:** do not assume `$remote_addr` is always the end-user IP; it may be a CDN IP. Configure `real_ip`/trusted proxy CIDRs or the corresponding mechanism to resolve the client address, trusting only infrastructure-controlled chains and ignoring self-asserted public caller addresses. IP addresses inform rate limits/risk signals, while tokens/service identities must still be verified independently.
 
-## 4. Giới hạn nội dung: không chỉ `Content-Length`
+## 4. Content Limits: Beyond `Content-Length`
 
-### 4.1. Đặt giới hạn theo từng kiểu dữ liệu
+### 4.1. Setting Limits by Payload Kind
 
-| Loại dữ liệu | Giới hạn ví dụ | Tầng áp dụng |
+| Payload type | Example limit | Enforcement layer |
 | --- | --- | --- |
-| HTTP request headers | Tổng bytes và số field hợp lý | CDN/gateway/HTTP connector |
-| JSON tạo đơn | 1 MiB body giải mã tối đa | Gateway/servlet filter/route + JSON parser |
-| Multipart upload | Một file 8 MiB, tổng request 10 MiB | Gateway 12 MiB + Spring multipart |
-| JSON array/query pagination | Số phần tử/độ sâu/`limit` trang | Bean Validation + domain service |
-| Payload gzip/zip/ảnh | Bytes **sau giải nén**, file count, depth, pixel count | Decoder, scanner, storage workflow |
-| Response/export | Kích thước output, phân trang/streaming, thời gian tạo | Service, gateway/client memory budget |
+| HTTP request headers | Reasonable total bytes and field count | CDN/gateway/HTTP connector |
+| Order creation JSON | 1 MiB max decoded body | Gateway/servlet filter/route + JSON parser |
+| Multipart upload | 8 MiB per file, 10 MiB total request | Gateway 12 MiB + Spring multipart |
+| JSON arrays/query pagination | Element count/depth/page `limit` | Bean Validation + domain service |
+| Gzip/zip/image payloads | **Decompressed** bytes, file count, depth, pixel count | Decoder, scanner, storage workflow |
+| Response/export | Output size, pagination/streaming, generation time | Service, gateway/client memory budget |
 
-Nên có **hard cap** ở edge để loại bỏ payload cực lớn trước khi vào ứng dụng và **limit nhỏ hơn theo operation** tại backend. Ví dụ edge 12 MiB, multipart tổng 10 MiB và mỗi file 8 MiB; phần dư bao gồm form fields, multipart framing và các nội dung khác. Với JSON thông thường, cap 1 MiB giúp tránh việc toàn API mặc nhiên chấp nhận request tới 12 MiB chỉ vì có upload endpoint.
+Set a **hard cap** at the edge to reject grossly oversized payloads before entering the app, plus **tighter per-operation limits** in the backend. For instance, edge 12 MiB, multipart total 10 MiB, and 8 MiB per file; the headroom covers form fields, multipart framing, and metadata. For regular JSON endpoints, a 1 MiB cap stops the whole API from implicitly accepting 12 MiB payloads just because an upload endpoint exists.
 
-`Content-Length` chỉ là gợi ý kích thước ở thời điểm đầu; không được lấy giá trị header làm bằng chứng duy nhất. HTTP/1.1 có thể dùng `Transfer-Encoding: chunked`; HTTP/2 có data frames; proxy có thể reframe request; một số request bị nén lại. **Cần chặn trên số bytes thực đọc**, đồng thời giới hạn kích thước **sau giải nén** và độ phức tạp parse (JSON nesting, chuỗi quá dài, số field) để phòng payload nhỏ nhưng gây cạn CPU/RAM.
+`Content-Length` is only an initial size hint; never rely on it alone. HTTP/1.1 can use `Transfer-Encoding: chunked`; HTTP/2 uses data frames; proxies can reframe requests; some payloads arrive compressed. **Cap the actual bytes read**, while bounding **decompressed size** and parser complexity (JSON nesting depth, overly long strings, field counts) to defend against small payloads that exhaust CPU/RAM.
 
-### 4.2. Những HTTP status cần phân biệt
+### 4.2. HTTP Status Codes to Distinguish
 
-| Mã | Ý nghĩa trong deployment | Ai thường phát sinh |
+| Code | Deployment meaning | Typical origin |
 | --- | --- | --- |
-| **400 Bad Request** | Cú pháp/framing JSON không hợp lệ hoặc input sai theo contract | Parser, controller, gateway |
-| **408 Request Timeout** | Server không nhận đủ request trong thời gian sẵn sàng chờ | HTTP server/gateway |
-| **413 Content Too Large** | Request content vượt giới hạn mà server muốn/cho phép xử lý | Gateway, multipart/parser |
-| **414 URI Too Long** | URI/query vượt ngưỡng cho phép | Gateway/server |
-| **415 Unsupported Media Type** | Loại nội dung không được endpoint chấp nhận | Controller/content negotiation |
-| **422 Unprocessable Content** | Nội dung đúng cú pháp nhưng không thể xử lý theo rule domain, nếu contract dùng | Service |
-| **429 Too Many Requests** | Caller vượt quota/rate limit | Gateway/rate limiter |
-| **431 Request Header Fields Too Large** | Header fields quá lớn | Edge/server |
+| **400 Bad Request** | Invalid JSON syntax/framing or contract-violating input | Parser, controller, gateway |
+| **408 Request Timeout** | Server did not receive the complete request within its wait window | HTTP server/gateway |
+| **413 Content Too Large** | Request content exceeds what the server is willing/able to process | Gateway, multipart/parser |
+| **414 URI Too Long** | URI/query exceeds permitted length | Gateway/server |
+| **415 Unsupported Media Type** | Content type not accepted by the endpoint | Controller/content negotiation |
+| **422 Unprocessable Content** | Syntactically valid content failing domain rules, if used by contract | Service |
+| **429 Too Many Requests** | Caller exceeded quota/rate limit | Gateway/rate limiter |
+| **431 Request Header Fields Too Large** | Header fields too large | Edge/server |
 
-`413` từng được biết đến qua tên cũ *Payload Too Large*; theo HTTP Semantics hiện hành tên là **Content Too Large**. Server có thể đóng kết nối thay vì trả JSON chuẩn nếu request đã bị từ chối **trước** khi routing hoàn tất, hoặc theo hành vi/giới hạn connector. **Không cam kết mọi 413 đều có `application/problem+json`**, nhất là khi response xuất phát từ CDN/Nginx chứ không phải Spring.
+`413` was formerly known as *Payload Too Large*; current HTTP Semantics calls it **Content Too Large**. A server may close the connection instead of sending structured JSON if the request is rejected **before** routing completes or depending on connector behavior. **Never promise that every 413 returns `application/problem+json`**, especially when emitted by a CDN/Nginx rather than Spring.
 
-Một `Expect: 100-continue` có thể giúp client tránh gửi toàn bộ body nếu server từ chối sớm, nhưng cần kiểm thử hỗ trợ thực tế trên client/proxy và vẫn duy trì giới hạn bytes khi đọc. Không chỉ tin `Expect` hoặc `Content-Length` như biện pháp an ninh.
+`Expect: 100-continue` can help clients avoid sending full bodies when rejected early, but requires testing real client/proxy support and keeping byte-read caps in place. Never rely solely on `Expect` or `Content-Length` as security controls.
 
-### 4.3. Spring Boot: phân biệt multipart, form và JSON
+### 4.3. Spring Boot: Separating Multipart, Form, and JSON
 
-Ví dụ cấu hình cho **Java 17, Spring Boot 3.x với embedded Tomcat**:
+Example configuration for **Java 17, Spring Boot 3.x with embedded Tomcat**:
 
 ```yaml
 server:
@@ -200,19 +200,19 @@ spring:
       file-size-threshold: 0B
 ```
 
-**Phạm vi của từng property phải chính xác:**
+**Verify the exact scope of each property:**
 
-- `server.max-http-request-header-size` bảo vệ kích thước HTTP **request headers**, không phải toàn body.
-- `server.tomcat.max-http-form-post-size` liên quan parsing **form data** ở Tomcat; **không** giới hạn mọi `application/json` request.
-- `spring.servlet.multipart.max-file-size` và `max-request-size` áp cho **multipart uploads** qua Spring multipart handling; không tự áp cho một JSON POST thông thường.
-- `file-size-threshold: 0B` hướng dữ liệu multipart qua cơ chế lưu tạm theo implementation; cần cấu hình thư mục tạm, quota disk, cleanup, permission và virus/malware scanning khi upload rủi ro.
-- `server.tomcat.connection-timeout` chủ yếu liên quan timeout của connector khi chờ dữ liệu đầu request/kết nối, **không** phải thời hạn xử lý logic controller.
+- `server.max-http-request-header-size` protects HTTP **request header** size, not the whole body.
+- `server.tomcat.max-http-form-post-size` applies to Tomcat **form data** parsing; it does **not** cap arbitrary `application/json` requests.
+- `spring.servlet.multipart.max-file-size` and `max-request-size` apply to **multipart uploads** handled by Spring multipart resolution; they do not automatically limit ordinary JSON POSTs.
+- `file-size-threshold: 0B` directs multipart data through temporary storage per implementation; configure temp directories, disk quotas, cleanup, permissions, and malware scanning for risky uploads.
+- `server.tomcat.connection-timeout` primarily governs connector timeouts while awaiting initial request data/connections, **not** controller business execution deadlines.
 
-**Không có một property Spring Boot chung tên `server.max-request-size` áp mọi loại request.** Tách limits theo tầng, và với JSON, cân nhắc filter/handler đọc bytes có giới hạn, constraints của JSON parser và request concurrency.
+**There is no single global Spring Boot property named `server.max-request-size` covering all request types.** Enforce limits per layer, and for JSON consider bounded stream-reading filters/handlers, JSON parser constraints, and request concurrency caps.
 
-### 4.4. Ví dụ Java/Spring: giới hạn thực bytes đọc cho endpoint JSON
+### 4.4. Java/Spring Example: Bounding Actual Bytes Read on a JSON Endpoint
 
-Đoạn dưới minh họa một endpoint **nhỏ, chuyên biệt** chỉ nhận JSON tối đa 1 MiB. Nó đọc **tối đa MAX+1 bytes** từ servlet input stream, không dựa vào `Content-Length` của client:
+The snippet below shows a **small, dedicated** endpoint accepting at most 1 MiB of JSON. It reads **at most MAX+1 bytes** from the servlet input stream without trusting client `Content-Length`:
 
 ```java
 package example.orders.api;
@@ -249,7 +249,7 @@ class ImportPreviewController {
                 HttpStatus.PAYLOAD_TOO_LARGE);
         }
 
-        // Ngay cả chunked request không có Content-Length vẫn bị chặn.
+        // Even chunked requests without Content-Length are capped.
         byte[] bytes = request.getInputStream()
             .readNBytes(MAX_JSON_BYTES + 1);
         if (bytes.length > MAX_JSON_BYTES) {
@@ -273,46 +273,46 @@ class ImportPreviewController {
                 HttpStatus.BAD_REQUEST, "Invalid product list");
         }
 
-        // Preview không thực thi import có side effect.
+        // Preview executes no side-effecting import.
         return Map.of("items", dto.productIds().size());
     }
 }
 ```
 
-Đây là **một kỹ thuật bounding theo route**, không phải middleware bảo vệ toàn hệ thống. `readNBytes` chỉ đọc đến ngưỡng và có thể phải chờ cho đến khi có dữ liệu/EOF; cần timeout body ở proxy/connector và chính sách đóng/drain kết nối sau khi từ chối. Trong production, cần **giới hạn concurrency** để 1 MiB × số request đồng thời không làm cạn heap. Khi có request decompression trong application, đặt giới hạn **sau khi giải nén**, chống zip/gzip bombs; đặt ranh giới JSON parser cho nesting depth, string length, array/number constraints theo phiên bản Jackson.
+This is a **per-route bounding technique**, not system-wide protective middleware. `readNBytes` reads up to the cap and may block waiting for data/EOF; ensure proxy/connector body timeouts and connection close/drain policies on rejection. In production, **bound concurrency** so 1 MiB × concurrent requests cannot exhaust heap. If the application decompresses requests, apply caps **after decompression** to block zip/gzip bombs, and configure Jackson limits for nesting depth, string length, and array/number constraints matching your Jackson version.
 
-Không tự đọc servlet input stream trước một controller `@RequestBody` khác rồi mong Spring deserialize lần nữa: body có thể chỉ đọc được một lần nếu không có wrapper/caching được thiết kế đúng. Với API thường dùng DTO `@Valid @RequestBody`, nên áp max body tại gateway cộng với filter **đếm bytes thực qua stream** hoặc cấu hình container chuyên dụng, rồi dùng Bean Validation cho semantics; triển khai filter phải tương thích async dispatch, multipart và lifecycle của servlet. Ví dụ trên chỉ dùng `HttpServletRequest` để minh họa trực tiếp giới hạn.
+Do not read the servlet input stream before another `@RequestBody` controller expecting Spring to deserialize it again: streams are single-read unless wrapped with carefully designed caching. For standard `@Valid @RequestBody` DTO APIs, enforce max body size at the gateway plus a filter **counting actual streamed bytes** or dedicated container config, then use Bean Validation for semantics; ensure any filter works cleanly with async dispatches, multipart, and servlet lifecycles. This example uses `HttpServletRequest` directly only to illustrate the byte cap clearly.
 
-Controller minh họa không khai báo `SecurityFilterChain`; khi đưa vào REST API thực tế phải yêu cầu access token/scope và kiểm tra quyền của caller **trước khi thực hiện import hoặc ghi dữ liệu**. Giới hạn body bảo vệ capacity, không thay thế authentication, authorization hay anti-abuse quotas.
+The illustrative controller omits `SecurityFilterChain`; real REST APIs must require access tokens/scopes and verify caller permissions **before executing imports or writes**. Body limits protect capacity, not authentication, authorization, or anti-abuse quotas.
 
-### 4.5. Multipart, nội dung nén và response lớn
+### 4.5. Multipart, Compressed Content, and Large Responses
 
-- Upload file phải kiểm tra file size **sau khi multipart parser xử lý**, số lượng file/part, MIME type thực, tên file/đường dẫn, phần mở rộng được phép và quét mã độc khi phù hợp. **Không tin filename hoặc `Content-Type` do client khai** để tạo filesystem path.
-- Với `Content-Encoding: gzip`, hãy xác định tầng nào giải nén; limit bytes **trước và sau** giải nén. Tương tự, ảnh có kích thước pixel khổng lồ hoặc zip chứa quá nhiều entry có thể gây cạn memory/disk dù file nén nhỏ.
-- Response JSON quá lớn cũng gây tác động memory, proxy buffering và client timeout. Dùng **pagination/cursor**, streaming có giới hạn, hoặc export bất đồng bộ `202 Accepted` + operation resource khi cần; kiểm tra authorization và retention của file export.
-- Nếu proxy bật **request/response buffering**, đo disk/temp usage, write amplification và memory; với SSE/streaming cần chính sách buffering/idle-timeout riêng, không tắt buffering toàn cụm mà không có capacity guard.
+- File uploads must validate file sizes **after multipart parsing**, part counts, true MIME types, filenames/paths, allowed extensions, and malware scanning where appropriate. **Never trust client-supplied filenames or `Content-Type`** to build filesystem paths.
+- For `Content-Encoding: gzip`, define which layer decompresses; limit bytes **before and after** decompression. Likewise, huge pixel dimensions in images or zip files with excessive entries can exhaust memory/disk despite small compressed sizes.
+- Huge JSON responses also strain memory, proxy buffering, and client timeouts. Use **pagination/cursors**, bounded streaming, or async exports (`202 Accepted` + operation resource) when needed; enforce authorization and retention on exported files.
+- When proxies enable **request/response buffering**, measure temp disk usage, write amplification, and memory; for SSE/streaming, set dedicated buffering/idle-timeout policies rather than disabling buffering cluster-wide without capacity guards.
 
-## 5. Timeout giữa các tầng: mỗi loại có một ý nghĩa khác nhau
+## 5. Timeouts Across Layers: Each Name Means Something Different
 
-| Timeout/budget | Bắt đầu và kết thúc thường gặp | Điều **không** được suy ra |
+| Timeout/budget | Typical start and end | What **must not** be inferred |
 | --- | --- | --- |
-| TLS handshake timeout | Đợi thương lượng TLS, certificate exchange | Không phải HTTP `504` sau khi controller chạy |
-| Client total/request timeout | Từ client gửi/đợi operation theo API client | Server chắc chắn đã rollback khi client timeout |
-| Gateway client-body timeout | Giới hạn khoảng chờ dữ liệu request body | Luôn là deadline tổng upload |
-| Proxy connect timeout | Chờ kết nối TCP/TLS tới upstream | Không giới hạn thời gian upstream tính toán |
-| Proxy send timeout | Chờ gửi request tới upstream theo hành vi proxy | Không giới hạn toàn bộ thời gian xử lý |
-| Proxy read timeout | Chờ nhận dữ liệu response từ upstream | Không luôn là tổng deadline một response streaming |
-| Server connector timeout | Chờ request line/header/idle socket tùy container | Không hủy `@Transactional` đang chạy |
-| Application workflow deadline | Toàn nghiệp vụ trong service đã định nghĩa rõ | Tự rollback external side effects sau cancel |
-| DB pool-acquire timeout | Chờ mượn JDBC connection | SQL đã nhận connection chắc chắn hoàn tất đúng hạn |
-| DB statement/transaction timeout | Thời gian SQL/transaction theo DB/driver | Không hạn chế tất cả remote HTTP requests |
-| Outbound connect/read timeout | Kết nối hoặc đợi bytes từ dependency | Bảo đảm một retry đã không gây side effect |
+| TLS handshake timeout | Waits on TLS negotiation, certificate exchange | Not an HTTP `504` after controller runs |
+| Client total/request timeout | Client-side send/wait duration per HTTP client API | Server definitely rolled back when client timed out |
+| Gateway client-body timeout | Bounds wait between incoming body chunks | Always the total upload deadline |
+| Proxy connect timeout | Waiting for TCP/TLS connect to upstream | Does not bound upstream computation time |
+| Proxy send timeout | Waiting to transmit request to upstream per proxy rules | Does not bound total processing time |
+| Proxy read timeout | Waiting for response data from upstream | Not always a hard total deadline for streaming responses |
+| Server connector timeout | Waiting for request line/headers/idle socket per container | Does not cancel an active `@Transactional` execution |
+| Application workflow deadline | Explicitly enforced full business workflow in service | Automatically rolls back external side effects on cancel |
+| DB pool-acquire timeout | Waiting to borrow a JDBC connection | SQL that obtained a connection will finish on time |
+| DB statement/transaction timeout | SQL/transaction duration per DB/driver | Does not bound remote HTTP calls |
+| Outbound connect/read timeout | Connecting or waiting on bytes from dependency | Guarantees a retry did not cause duplicate side effects |
 
-**Đừng nhầm “idle timeout” với “absolute deadline”.** Ví dụ `proxy_read_timeout 9s` có thể được làm mới nếu upstream tiếp tục truyền dữ liệu; một controller chạy lâu và streaming từng chunk có thể không bị đóng trong tổng 9 giây. Nếu nghiệp vụ bắt buộc tổng 7 giây, phải áp deadline ở application/worker hoặc một tầng hỗ trợ **hard request deadline**, không chỉ dựa vào timer giữa các lần đọc.
+**Never confuse an "idle timeout" with an "absolute deadline".** For instance, `proxy_read_timeout 9s` resets whenever upstream keeps sending bytes; a long-running controller streaming chunks could stay open well past 9 seconds total. If business rules require a 7-second total cap, enforce a **hard request deadline** in the app/worker or a supporting layer, not just inter-read timers.
 
-### 5.1. Vẽ timeout budget theo thứ tự, nhưng không coi đó là phép cộng đơn giản
+### 5.1. Budget Timeouts in Order, Without Treating Them as Simple Addition
 
-Một thiết kế cho request **đồng bộ, không streaming** có thể đặt:
+A design for a **synchronous, non-streaming** request might allocate:
 
 ```text
 HTTP client total budget                    12 s
@@ -325,21 +325,21 @@ HTTP client total budget                    12 s
       Validation, serialization, overhead   ~1 s
 ```
 
-Các con số là **ví dụ có giả định** (một DB operation và một outbound call chính), không áp máy móc cho mọi API. Không đơn giản cộng tất cả sub-budgets nếu các tác vụ song song, có wait time ở pool hoặc nhiều attempts; hãy xem **critical path** và ngân sách còn lại tại từng bước. Cần dự trữ cho network jitter, serialization và ghi response, đồng thời bảo đảm client/gateway thường chờ lâu hơn thời gian application có thể trả lỗi có kiểm soát.
+These numbers are **illustrative under assumed conditions** (one main DB operation and one main outbound call); never copy them blindly for every API. Never naively sum sub-budgets when tasks run concurrently, wait in pools, or make multiple attempts; track the **critical path** and remaining budget at every step. Reserve margin for network jitter, serialization, and response writes, while ensuring clients/gateways generally wait longer than the application takes to fail cleanly.
 
-Lưu ý: cấu hình Nginx ở mục 3 dùng `proxy_read_timeout 9s`, là **idle timeout**, nên nó **không thực thi chính xác “gateway absolute max 10s”** trong sơ đồ. Nếu cần hard cap 10 giây, chọn gateway/runtime có hỗ trợ deadline tổng hoặc bổ sung một cơ chế time-budget phù hợp và kiểm thử nó.
+Note: the Nginx config in Section 3 uses `proxy_read_timeout 9s`, an **idle timeout**, so it **does not strictly enforce the "gateway absolute max 10s"** shown in the diagram. If a hard 10-second cap is needed, pick a gateway/runtime supporting total request deadlines or add and test an explicit time-budget mechanism.
 
-### 5.2. Timeout phải đi cùng cancellation, transaction và retry
+### 5.2. Timeouts Must Pair with Cancellation, Transactions, and Retries
 
-Client gặp `SocketTimeoutException` khi gửi POST có side effect **không biết** server đã commit hay chưa. Nếu tạo order/reservation/payment, dùng `Idempotency-Key` ổn định cho cùng ý định, lưu outcome bền vững và có resource tra cứu trạng thái. Timeout ở gateway **không phải** lệnh rollback một transaction đã chạy trong backend; việc client ngắt kết nối cũng không đảm bảo external payment call bị hủy.
+A client hitting `SocketTimeoutException` on a side-effecting POST **does not know** whether the server committed. For order/reservation/payment creation, use a stable `Idempotency-Key` per intent, persist outcomes durably, and provide a status lookup resource. A gateway timeout **is not** a rollback command for a running backend transaction; client disconnects also do not guarantee external payment calls were aborted.
 
-Đừng bật retry ở **tất cả** client, gateway và service: một request có thể bị nhân số attempts, làm dependency đang yếu càng quá tải. Đặt retry budget tổng, exponential backoff/jitter, giới hạn tối đa, tôn trọng `Retry-After` theo policy, không retry `400/401/403/409/412` như lỗi transport. Với streaming hoặc background jobs, cancellation cần đóng input/output stream, trả connection và chuyển state operation đúng; không che bằng response thành công giả.
+Never enable retries simultaneously across **all** clients, gateways, and services: attempts multiply and overwhelm degraded dependencies. Enforce a global retry budget, exponential backoff/jitter, max attempts, respect `Retry-After` per policy, and never retry `400/401/403/409/412` as transport errors. For streams or background jobs, cancellation must close streams, return connections, and transition operation states cleanly rather than masking failures with fake successes.
 
-## 6. Java/Spring: cấu hình đúng chỗ, không nhầm timeout tên giống nhau
+## 6. Java/Spring: Configure the Right Timeout Without Confusing Similar Names
 
-### 6.1. Outbound HTTP client với connect/read timeout
+### 6.1. Outbound HTTP Client with Connect/Read Timeouts
 
-Ví dụ **Spring Boot 3.2+ / Spring Framework 6.1+, Java 17** dùng `RestClient` và JDK transport:
+Example for **Spring Boot 3.2+ / Spring Framework 6.1+, Java 17** using `RestClient` and the JDK transport:
 
 ```java
 package example.orders.integration;
@@ -375,9 +375,9 @@ class InventoryHttpConfiguration {
 }
 ```
 
-`baseUrl` phải là HTTPS endpoint đáng tin đã được cấu hình; không nhận trực tiếp URL của người dùng rồi forward bearer token hoặc mTLS credentials sang host mới (**SSRF**). `connectTimeout` giới hạn thời gian thiết lập kết nối trong điều kiện áp dụng; `setReadTimeout` đặt read timeout của request factory/HTTP client. **Không coi hai giá trị này là deadline của toàn workflow** khi có nhiều calls, retries, DB queries và thời gian chờ lấy connection.
+`baseUrl` must be a configured, trusted HTTPS endpoint; never accept user-supplied URLs and forward bearer tokens or mTLS credentials to arbitrary hosts (**SSRF**). `connectTimeout` caps connection establishment under applicable conditions; `setReadTimeout` configures the request factory/HTTP client read timeout. **Do not treat these two values as a whole-workflow deadline** when workflows span multiple calls, retries, DB queries, and pool waits.
 
-Nếu dùng thuần JDK `HttpClient`, mỗi request còn có timeout:
+With plain JDK `HttpClient`, individual requests also accept timeouts:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -390,9 +390,9 @@ HttpResponse<String> response = transport.send(
     request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn là minh họa trong method có `transport` đã cấu hình và imports `java.net.URI`, `java.net.http.*`, `Duration`. `HttpRequest.timeout()` giới hạn khoảng thời gian cho **request cụ thể** theo implementation của JDK client; nhiều attempts vẫn cần một **ngân sách tổng**. Không bỏ kiểm tra TLS server certificate/hostname; khi dùng streaming body handler, đọc/đóng stream cần chính sách timeout riêng phù hợp ứng dụng.
+This snippet illustrates usage inside a method with a configured `transport` and imports `java.net.URI`, `java.net.http.*`, and `Duration`. `HttpRequest.timeout()` bounds the duration of **that single request** per the JDK client implementation; multiple attempts still need a **total budget**. Never disable TLS certificate/hostname verification; when using streaming body handlers, apply appropriate stream read/close timeouts.
 
-### 6.2. Server-side: property nào không phải business deadline?
+### 6.2. Server-Side: Which Properties Are Not Business Deadlines?
 
 ```yaml
 spring:
@@ -404,46 +404,46 @@ spring:
       request-timeout: 7s
 ```
 
-- `spring.datasource.hikari.connection-timeout` (millisecond) giới hạn **thời gian đợi mượn connection**. SQL đã lấy được connection vẫn có thể chạy lâu; cần statement timeout, query planning, lock timeout và database capacity.
-- `spring.mvc.async.request-timeout` ảnh hưởng **Spring MVC asynchronous request processing**, chẳng hạn `Callable`/`DeferredResult`; **không** áp hard deadline cho mọi synchronous `@RestController` method.
-- `@Transactional(timeout = 5)` là ngân sách transaction theo transaction manager, có thể ảnh hưởng JDBC/JPA statements theo khả năng stack, **không** tự hủy tất cả các HTTP calls bên ngoài và không biến transaction DB thành distributed transaction.
-- Servlet response write timeout/client disconnect cũng khác deadline nghiệp vụ; framework có thể nhận biết client đã đi mất **sau khi** transaction vừa commit.
+- `spring.datasource.hikari.connection-timeout` (milliseconds) bounds **how long to wait when borrowing a connection**. SQL that acquires a connection can still run longer; you still need statement timeouts, query planning, lock timeouts, and DB capacity.
+- `spring.mvc.async.request-timeout` affects **Spring MVC asynchronous request processing**, such as `Callable`/`DeferredResult`; it does **not** enforce a hard deadline on every synchronous `@RestController` method.
+- `@Transactional(timeout = 5)` is a transaction manager budget that can constrain JDBC/JPA statements depending on the stack; it **does not** cancel outbound HTTP calls and does not turn a DB transaction into a distributed transaction.
+- Servlet response write timeouts/client disconnects also differ from business deadlines; the framework may detect a client disconnect **after** the transaction has already committed.
 
-Với PostgreSQL có thể cấu hình/thiết lập `statement_timeout` phù hợp ở session/transaction để giới hạn SQL, đồng thời theo dõi `pg_stat_activity`, lock waits và connection pool. Đừng mặc định chỉ cần đặt read timeout 3 giây cho một downstream là request đầu-cuối luôn hoàn tất trong 3 giây. Khi triển khai WebFlux, `.timeout(...)` báo lỗi/cancel pipeline nhưng **không đảm bảo** remote side effect đã rollback.
+With PostgreSQL, configure `statement_timeout` per session/transaction to bound SQL execution, while monitoring `pg_stat_activity`, lock waits, and connection pools. Never assume setting a 3-second read timeout on one downstream guarantees the end-to-end request finishes in 3 seconds. Under WebFlux, `.timeout(...)` errors/cancels the reactive pipeline but **does not guarantee** remote side effects rolled back.
 
-### 6.3. Deadline propagation giữa các service
+### 6.3. Deadline Propagation Across Services
 
-Với một workflow `Order → Inventory → Payment`, giả sử còn 5 giây ngân sách: Order không nên trao mỗi downstream một timeout cố định 5 giây rồi retry ba lần. Có thể truyền **deadline tuyệt đối đã được chuẩn hóa ở ranh giới đáng tin** hoặc tính thời gian còn lại nội bộ; mỗi hop giới hạn request budget theo policy, dành thời gian ghi response và bù network jitter.
+For an `Order → Inventory → Payment` workflow with 5 seconds of budget left: Order should not hand each downstream a fixed 5-second timeout plus three retries. You can propagate a **normalized absolute deadline at trusted boundaries** or compute remaining time internally; each hop bounds its requests per policy, leaving margin to write responses and absorb jitter.
 
-Header kiểu `X-Request-Deadline` tự đặt **không phải một chuẩn HTTP buộc mọi proxy tuân theo**, và giá trị từ client không được tin vô điều kiện. Nếu sử dụng, gateway phải validate/giới hạn, chọn clock policy rõ ràng và không cho caller kéo deadline vượt ngân sách server. Trace context hữu ích cho correlation, **không** tự tạo cancellation distributed. Với batch/long-running operations, mô hình `202 Accepted` và resource `/operations/{id}` có thể đúng hơn việc kéo một HTTP request qua nhiều timeout.
+Custom headers like `X-Request-Deadline` **are not standard HTTP directives honored by proxies**, and client-supplied values must never be trusted unconditionally. If used, the gateway must validate/cap them, enforce consistent clock policies, and forbid callers from extending deadlines beyond server budgets. Trace context aids correlation, **not** distributed cancellation. For batch/long-running work, `202 Accepted` with `/operations/{id}` is often cleaner than stretching a single HTTP request across multiple timeouts.
 
-## 7. HTTP error mapping và xử lý hậu quả của timeout
+## 7. HTTP Error Mapping and Handling Timeout Aftermath
 
-Một request có thể bị ngắt ở ba vị trí khác nhau:
+A request can fail at three distinct places:
 
 ```text
-A. Client -> edge: request body còn thiếu / quá lớn
-   Edge có thể trả 408, 413, 414, 431 hoặc đóng kết nối
+A. Client -> edge: request body incomplete / too large
+   Edge may return 408, 413, 414, 431 or close connection
 
-B. Edge/gateway -> Spring: upstream không kết nối/đọc được
-   Gateway có thể trả 502, 503, 504; Spring không thấy request
+B. Edge/gateway -> Spring: upstream unreachable / unreadable
+   Gateway may return 502, 503, 504; Spring never sees the request
 
-C. Spring -> DB/downstream: app đã nhận request, dependency lỗi
-   Spring trả status/error contract nếu còn kịp phản hồi
+C. Spring -> DB/downstream: app received request, dependency fails
+   Spring returns error contract/status if time remains to respond
 ```
 
-| Status/kết quả | Diễn giải đúng trong vận hành |
+| Status/outcome | Proper operational interpretation |
 | --- | --- |
-| **502 Bad Gateway** | Gateway/proxy nhận phản hồi không hợp lệ từ upstream, theo nguyên nhân cụ thể |
-| **503 Service Unavailable** | Service tạm không xử lý được (quá tải, maintenance, dependency unavailable), có thể có `Retry-After` |
-| **504 Gateway Timeout** | Gateway/proxy không nhận phản hồi từ upstream đúng thời gian cần thiết |
-| **408 Request Timeout** | Server không nhận request hoàn chỉnh trong thời gian sẵn sàng chờ; **khác 504** |
-| **429 Too Many Requests** | Quota của caller bị vượt; **không đồng nghĩa** DB pool đã hết |
-| **Client timeout/connection reset** | Không nhất thiết có HTTP response; outcome nghiệp vụ có thể **UNKNOWN** |
+| **502 Bad Gateway** | Gateway/proxy received an invalid response from upstream, per specific cause |
+| **503 Service Unavailable** | Service temporarily unable to process (overload, maintenance, dependency unavailable); may include `Retry-After` |
+| **504 Gateway Timeout** | Gateway/proxy did not get an upstream response in time |
+| **408 Request Timeout** | Server did not receive a complete request in time; **distinct from 504** |
+| **429 Too Many Requests** | Caller quota exceeded; **does not mean** DB pool is exhausted |
+| **Client timeout/connection reset** | Not guaranteed to carry an HTTP response; business outcome may be **UNKNOWN** |
 
-Một số reverse proxies ghi **`499`** trong access logs để biểu thị client đóng kết nối; đó là **mã riêng không chuẩn hóa trong HTTP Semantics**, không phải response HTTP `499` mà mọi client nhất thiết nhận. Với client thấy `SocketTimeoutException`, không thể kết luận upstream đã hay chưa commit chỉ dựa trên exception. Phải kiểm tra operation theo idempotency key hoặc trạng thái authoritative.
+Some reverse proxies log **`499`** in access logs when the client closes the connection; that is a **non-standard vendor log code in HTTP Semantics**, not an HTTP `499` response clients receive. When a client sees `SocketTimeoutException`, it cannot conclude from the exception alone whether upstream committed. Check the operation via its idempotency key or authoritative status.
 
-Ví dụ Problem Details khi **Spring thực sự xử lý** và thấy dependency unavailable:
+Example Problem Details when **Spring actually handles the request** and sees a dependency unavailable:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -459,9 +459,9 @@ Retry-After: 2
 }
 ```
 
-Khi `413` do gateway phát, body có thể là HTML/không có body; khi TLS handshake thất bại, **không có HTTP response** từ Spring. Client tốt phải xử lý cả ba: `application/problem+json`, lỗi do proxy với format khác, và exception network/TLS. Không gửi raw SQL, stack trace, nội bộ host, request body nhạy cảm, certificate private key hoặc token trong error messages.
+When the gateway emits `413`, the body may be HTML or empty; when a TLS handshake fails, **Spring produces no HTTP response**. Robust clients must handle all three: `application/problem+json`, proxy-formatted errors, and network/TLS exceptions. Never include raw SQL, stack traces, internal hosts, sensitive request bodies, certificate private keys, or tokens in error messages.
 
-### 7.1. Spring xử lý lỗi multipart vượt giới hạn
+### 7.1. Spring Handling Multipart Size Violations
 
 ```java
 package example.orders.api;
@@ -489,13 +489,13 @@ class UploadErrorAdvice {
 }
 ```
 
-`@RestControllerAdvice` chỉ xử lý **exception mà request tới được Spring MVC**; nếu Nginx từ chối `client_max_body_size` trước đó, advice không chạy. Cùng status `413` nhưng các tầng khác nhau có thể tạo body/headers khác nhau. Khi streaming request bị từ chối, server có thể phải đóng connection thay vì cố đọc toàn bộ body để giữ keep-alive; test client phải chịu được tình huống đó.
+`@RestControllerAdvice` only handles **exceptions for requests that reach Spring MVC**; if Nginx already rejected `client_max_body_size`, the advice never executes. The same `413` status may carry different bodies/headers depending on which layer returned it. When rejecting a streaming upload, the server may close the connection rather than draining the entire body to keep keep-alive alive; test clients must tolerate that.
 
-## 8. Kiểm thử xuyên tầng: đúng điểm đo, đúng failure mode
+## 8. Cross-Layer Testing: Right Measurement Point, Right Failure Mode
 
-### 8.1. MockMvc chỉ chứng minh logic Spring, không chứng minh gateway
+### 8.1. MockMvc Proves Spring Logic, Not the Gateway
 
-JUnit 5 + Spring Test kiểm tra handler `ImportPreviewController` với payload vượt 1 MiB; ví dụ sử dụng `MockMvcBuilders.standaloneSetup(...)` để cố ý **không** cần TLS/socket/proxy:
+JUnit 5 + Spring Test verifies `ImportPreviewController` with payloads over 1 MiB; using `MockMvcBuilders.standaloneSetup(...)` intentionally avoids TLS/sockets/proxies:
 
 ```java
 package example.orders.api;
@@ -537,11 +537,11 @@ class ImportPreviewControllerTest {
 }
 ```
 
-**Giới hạn của test:** trong `standaloneSetup` không có đầy đủ Spring Security/servlet connector/network. Vì vậy nó **không chứng minh** `client_max_body_size`, multipart parser behavior thực, TLS SAN validation, `Content-Length`/chunked framing ở gateway hoặc thứ tự timeout trên socket. Những yêu cầu này cần real-HTTP/TLS integration tests với cấu hình deployment tương ứng.
+**Test limitations:** `standaloneSetup` lacks full Spring Security, servlet connectors, and networking. Thus it **does not prove** `client_max_body_size`, real multipart parser behavior, TLS SAN validation, gateway `Content-Length`/chunked framing, or socket timeout ordering. Those require real-HTTP/TLS integration tests matching deployment configs.
 
-### 8.2. TLS/HTTP integration bằng curl có xác minh certificate
+### 8.2. TLS/HTTP Integration via curl with Certificate Verification
 
-Với test environment có Nginx đang nghe tại loopback và chứng chỉ `api.example.test` do test CA cấp:
+In a test environment where Nginx listens on loopback with an `api.example.test` certificate issued by a test CA:
 
 ```bash
 curl --verbose \
@@ -551,9 +551,9 @@ curl --verbose \
   https://api.example.test/api/orders/ord-42
 ```
 
-`--resolve` chỉ thay kết quả DNS, **giữ hostname TLS và `Host`**, cho phép kiểm chứng SAN/CA ngay cả khi dịch vụ local. **Không dùng `-k`/`--insecure`** để biến một cấu hình certificate sai thành test xanh. Với mTLS ở edge, thêm `--cert`/`--key` bằng chứng chỉ test, rồi thử cert client sai CA, hết hạn hoặc thiếu cert; TLS handshake failure **khác** HTTP 401/403 sau handshake.
+`--resolve` overrides only DNS resolution, **preserving the TLS hostname and `Host`**, enabling SAN/CA verification even locally. **Never use `-k`/`--insecure`** to turn a broken certificate setup into a passing test. For edge mTLS, pass `--cert`/`--key` with test certs, then test wrong-CA, expired, or missing client certs; TLS handshake failure **is distinct from** HTTP 401/403 after handshake.
 
-Để thử gateway body limit (sử dụng fixture **đã tạo sẵn trong test**):
+To test the gateway body limit (using a fixture **created ahead of time in the test**):
 
 ```bash
 curl --resolve api.example.test:443:127.0.0.1 \
@@ -566,117 +566,116 @@ curl --resolve api.example.test:443:127.0.0.1 \
   https://api.example.test/api/import-previews
 ```
 
-Kỳ vọng edge từ chối (thường `413`) **trước khi forward**; đối chiếu request/trace counters ở gateway và Spring để xác nhận không có side effect. Với payload cỡ 2 MiB, Nginx 12 MiB cho đi qua nhưng **handler JSON 1 MiB** phải trả `413`; hai test này cùng mã HTTP nhưng ở **hai ranh giới khác nhau**. `payload-over-12m.bin`/`response-body.txt` chỉ là đường dẫn fixture/lệnh ví dụ, không phải file mà worker tạo.
+Expect the edge to reject (typically `413`) **before forwarding**; cross-check gateway and Spring request/trace counters to confirm zero side effects. With a 2 MiB payload, Nginx's 12 MiB cap passes it through, while the **1 MiB JSON handler** must return `413`; both tests produce the same HTTP status at **two different boundaries**. `payload-over-12m.bin`/`response-body.txt` are illustrative fixture/command paths, not files created by a worker.
 
-### 8.3. Ma trận các ca cần bắt buộc
+### 8.3. Required Test Case Matrix
 
-| Ca | Thiết lập | Bằng chứng/kỳ vọng |
+| Case | Setup | Evidence/expectation |
 | --- | --- | --- |
-| **TLS-1** | Hostname SAN hoặc CA sai | Client từ chối TLS, **không** dùng `-k`; không xử lý nghiệp vụ |
-| **TLS-2** | mTLS yêu cầu nhưng thiếu/sai client cert | Handshake fail; không giả định Spring trả HTTP 401 |
-| **PROXY-1** | Caller tự gửi `X-Forwarded-Proto`, `Forwarded`, `X-Forwarded-Client-Cert` giả | Edge ghi đè/xóa, backend không tin spoofed identity |
-| **PROXY-2** | Backend port bị gọi trực tiếp từ ngoài | Network policy từ chối; không bypass auth/limits |
-| **BODY-1** | JSON 1 MiB + 1 byte hoặc chunked không `Content-Length` | Backend reject 413, không đọc/ghi không giới hạn |
-| **BODY-2** | Multipart 9 MiB trong một file khi limit 8 MiB | Spring reject, temp file cleanup; edge có thể vẫn nhận request |
-| **BODY-3** | JSON nén nhỏ nhưng giải nén cực lớn, JSON nesting sâu | Decompression/parser limit chặn, không OOM |
-| **HEADER-1** | Cookie/Authorization headers quá lớn | 431 hoặc connector rejection có kiểm soát |
-| **TIME-1** | Client gửi body rất chậm | Đúng request-body timeout; không kéo dài socket vô hạn |
-| **TIME-2** | Upstream mất kết nối hoặc không trả header/bytes | Proxy trả 502/504 theo tình huống; app counters khác gateway |
-| **TIME-3** | Controller trả stream từng chunk | Kiểm tra **idle timeout** khác **hard deadline** |
-| **RETRY-1** | POST commit rồi gateway/client làm mất response | Retry cùng idempotency key không tạo hai side effects |
-| **OPS-1** | Deployment đổi cert và limits | Canaries, log, metrics, rollback và connection mới hoạt động |
+| **TLS-1** | Wrong SAN hostname or CA | Client rejects TLS, **never** use `-k`; zero business execution |
+| **TLS-2** | mTLS required but client cert missing/invalid | Handshake fails; do not assume Spring returns HTTP 401 |
+| **PROXY-1** | Caller sends spoofed `X-Forwarded-Proto`, `Forwarded`, `X-Forwarded-Client-Cert` | Edge overwrites/strips, backend ignores spoofed identity |
+| **PROXY-2** | Backend port called directly from outside | Network policy denies; cannot bypass auth/limits |
+| **BODY-1** | 1 MiB + 1 byte JSON or chunked without `Content-Length` | Backend rejects 413, no unbounded read/write |
+| **BODY-2** | 9 MiB single file in multipart when limit is 8 MiB | Spring rejects, cleans temp files; edge may still accept the request |
+| **BODY-3** | Small compressed JSON expanding massively, deep JSON nesting | Decompression/parser limits block, no OOM |
+| **HEADER-1** | Oversized Cookie/Authorization headers | 431 or controlled connector rejection |
+| **TIME-1** | Client trickles request body slowly | Request-body timeout triggers; socket not held indefinitely |
+| **TIME-2** | Upstream disconnects or sends no headers/bytes | Proxy returns 502/504 per failure; app counters differ from gateway |
+| **TIME-3** | Controller streams chunks slowly | Verify **idle timeout** vs. **hard deadline** |
+| **RETRY-1** | POST commits then gateway/client drops response | Retry with same idempotency key causes zero duplicate side effects |
+| **OPS-1** | Deployment updates certs and limits | Canaries, logs, metrics, rollback, and new connections succeed |
 
-Test lỗi HTTP framing (header mâu thuẫn, `Content-Length`/`Transfer-Encoding` không hợp lệ, request smuggling giữa các parser) phải theo **bộ kiểm thử giao thức được cho phép** trên hạ tầng test. Dùng gateway/server được vá lỗi, cấu hình chặn framing mơ hồ, thay vì tự parse HTTP headers một cách tùy tiện trong controller.
+HTTP framing violation tests (conflicting `Content-Length`/`Transfer-Encoding` headers, cross-parser request smuggling) must follow **authorized protocol test suites** on test infrastructure. Run patched gateways/servers configured to reject ambiguous framing instead of writing ad hoc HTTP header parsers inside controllers.
 
-### 8.4. Không nhầm công cụ và nơi xác minh
+### 8.4. Do Not Confuse Tools and Verification Scope
 
-- `MockMvc`: request mapping, validation, Spring status/Problem Details, policy của filter khi chạy đầy đủ Spring context.
-- Real HTTP tới embedded Tomcat: connector behavior, request streaming, socket close, JWT filter chain, giới hạn body app nếu đã cấu hình.
-- Real HTTPS qua ingress/gateway: TLS cert/SAN, forwarded headers, edge body/header limit, upstream TLS verification và timeout từng hop.
-- Fault injection tới DB/downstream: thời gian chờ pool/SQL, cancellation, timeout sau commit, retry/idempotency.
-- Load tests có giới hạn: memory/disk temp usage, thread/connection pool saturation, latency p95/p99 và HTTP 413/429/5xx dưới tải.
+- `MockMvc`: request mapping, validation, Spring statuses/Problem Details, filter policies within a full Spring context.
+- Real HTTP to embedded Tomcat: connector behavior, request streaming, socket closure, JWT filter chain, app-level body limits if configured.
+- Real HTTPS via ingress/gateway: TLS cert/SAN, forwarded headers, edge body/header limits, upstream TLS verification, per-hop timeouts.
+- Fault injection to DB/downstreams: pool/SQL wait behavior, cancellation, post-commit timeouts, retries/idempotency.
+- Bounded load tests: memory/temp disk usage, thread/connection pool saturation, p95/p99 latency, and HTTP 413/429/5xx under load.
 
-Không xem `MockMvc` thành công là bằng chứng đã test TLS hoặc proxy. Không cần thử lỗi an ninh trên production khi chưa có phạm vi được cho phép.
+Do not treat a green `MockMvc` run as proof of TLS or proxy testing. Do not run security fault tests against production without explicit authorization.
 
-## 9. Observability và runbook: xác định tầng nào trả lỗi
+## 9. Observability and Runbook: Pinpointing Which Layer Returned an Error
 
-### 9.1. Metrics/logs tối thiểu trên mỗi ranh giới
+### 9.1. Minimum Metrics/Logs at Each Boundary
 
-| Tầng | Quan sát đề xuất | Giải thích |
+| Layer | Recommended signals | Explanation |
 | --- | --- | --- |
-| Edge/CDN | TLS handshake failure, request/response sizes, 413/431, request duration | Request có thể dừng trước gateway |
-| Gateway/ingress | Upstream connect/response timings, gateway status vs upstream status, 502/504 | Phân biệt gateway tạo lỗi hay proxy chuyển lỗi |
-| Spring server | `http.server.requests`, p95/p99, active/queued threads, 413/5xx | Chỉ thấy request đã đến Spring |
-| Multipart/parser | Request rejection, temp disk usage, parser errors, decompression ratio | Không để memory/disk tăng không giới hạn |
-| DB/HTTP client | Pool acquisition, statement latency, outbound timeout, retry attempts | Giải thích gốc tail latency và saturation |
-| Business operations | Idempotency replay, operation status, outbox backlog, duplicate side effect | Phát hiện timeout đã thành commit hoặc workflow kẹt |
+| Edge/CDN | TLS handshake failures, request/response sizes, 413/431, request duration | Requests may terminate before reaching gateway |
+| Gateway/ingress | Upstream connect/response timings, gateway status vs. upstream status, 502/504 | Distinguishes gateway-generated errors from proxied errors |
+| Spring server | `http.server.requests`, p95/p99, active/queued threads, 413/5xx | Observes only requests that reached Spring |
+| Multipart/parser | Request rejections, temp disk usage, parser errors, decompression ratio | Prevents unbounded memory/disk growth |
+| DB/HTTP client | Pool acquisition, statement latency, outbound timeouts, retry attempts | Explains root of tail latency and saturation |
+| Business operations | Idempotency replays, operation statuses, outbox backlog, duplicate side effects | Detects timeouts that committed or stalled workflows |
 
-Với Nginx có thể log **edge request ID**, request time, upstream response time/status và số byte request/response; kết hợp `X-Request-Id` do edge cấp với trace IDs tại Spring. **Không** đưa raw JWT, cookie, signed URL, body PII hoặc certificate private key vào logs. Metric labels dùng **route template**, status group, bounded dependency name; không gắn `orderId`, userId hoặc idempotency key để tránh cardinality vô hạn và rò thông tin.
+In Nginx, log **edge request ID**, request time, upstream response time/status, and request/response byte counts; correlate edge-issued `X-Request-Id` with Spring trace IDs. **Never** log raw JWTs, cookies, signed URLs, PII bodies, or certificate private keys. Metric labels should use **route template**, status group, and bounded dependency names; never attach `orderId`, userId, or idempotency keys to avoid unbounded cardinality and data leaks.
 
-Đặc biệt, nếu client báo timeout mà Spring **không có request log**, hãy kiểm tra CDN/gateway/TLS/body limits trước khi chẩn đoán service. Nếu gateway trả 504 nhưng Spring đã commit transaction, cần kiểm tra **business outcome/DB idempotency record**, không tự đánh dấu operation thất bại chỉ từ gateway status.
+Specifically, if a client reports a timeout while Spring **has no request log**, inspect CDN/gateway/TLS/body limits before blaming the service. If the gateway returns 504 yet Spring committed the transaction, inspect the **business outcome/DB idempotency record** rather than marking the operation failed solely from the gateway status.
 
-### 9.2. Runbook ngắn theo triệu chứng
+### 9.2. Short Symptom-Based Runbooks
 
-1. **TLS handshake lỗi:** xác minh hostname/SAN/CA, chain, expiry, protocol, SNI, trust bundle và client cert nếu mTLS; test một kết nối mới có hostname verification.
-2. **413/431 tăng:** tách status ở gateway và app; xem API operation, kích thước body/header, multipart boundaries, gzip ratio, temp disk; chỉ tăng limit sau khi xác nhận nhu cầu và budget.
-3. **504 nhưng app vẫn chạy:** so gateway timeout với app/DB/outbound durations; xác định idle vs hard cap, đo idempotency replay, pool waits và side effects.
-4. **Redirect HTTP/HTTPS vòng lặp:** kiểm tra forwarded host/proto bị giả mạo, trust proxy network, TLS termination topology và cookie Secure.
-5. **SSE/upload treo:** kiểm tra buffering, slow client behavior, stream cleanup, idle timeouts và số socket đang giữ.
+1. **TLS handshake failure:** verify hostname/SAN/CA, chain, expiry, protocol, SNI, trust bundle, and client cert for mTLS; test a fresh connection with hostname verification.
+2. **413/431 spike:** separate gateway vs. app status; inspect API operation, body/header sizes, multipart boundaries, gzip ratios, temp disk; raise limits only after confirming business need and memory/disk budgets.
+3. **504 while app keeps running:** compare gateway timeouts with app/DB/outbound durations; separate idle vs. hard caps; check idempotency replays, pool waits, and side effects.
+4. **HTTP/HTTPS redirect loop:** check spoofed forwarded host/proto, trusted proxy networks, TLS termination topology, and Secure cookies.
+5. **Hanging SSE/uploads:** check buffering, slow client behavior, stream cleanup, idle timeouts, and open socket counts.
 
-Thay đổi cert, proxy limits và timeouts nên qua **canary**, kiểm tra metric/trace và rollback plan. Đừng đồng loạt tăng timeout khi upstream đang quá tải; đó có thể tăng số connections bị giữ và khiến lỗi lan truyền.
+Roll out cert, proxy limit, and timeout changes via **canary**, checking metrics/traces and keeping a rollback plan. Avoid raising timeouts across the board when upstream is overloaded; that holds connections open longer and spreads failures.
 
-## 10. Bài tập tình huống: triển khai Order API sau gateway
+## 10. Case Study Exercise: Deploying Order API Behind a Gateway
 
-**Bối cảnh:** `Orders Service` chạy Spring Boot 3 trên cổng 8080 trong cluster, chỉ Nginx ingress được phép kết nối. Public URL là `https://api.example.test`. API có:
+**Context:** `Orders Service` runs Spring Boot 3 on port 8080 inside a cluster; only Nginx ingress can connect. Public URL is `https://api.example.test`. The API exposes:
 
 ```text
-POST /api/orders                 JSON <= 1 MiB
+POST /api/orders                   JSON <= 1 MiB
 POST /api/orders/{id}/attachments  multipart: file <= 8 MiB, total <= 10 MiB
-GET  /api/orders/{id}            JSON phân trang/giới hạn field
-POST /api/orders/{id}/submit     có side effect, cần idempotency
+GET  /api/orders/{id}              paginated / field-bounded JSON
+POST /api/orders/{id}/submit       side-effecting, requires idempotency
 ```
 
-Edge cho tối đa 12 MiB body; controller JSON có limit 1 MiB; multipart Spring có trần 8/10 MiB. Một yêu cầu bình thường có deadline ứng dụng 7 giây, HTTP client total 12 giây; Inventory API là upstream có timeout tối đa 3 giây. Nginx `proxy_read_timeout` là 9 giây (idle). Giả định tất cả tầng đều được cấu hình như các ví dụ trong bài.
+The edge caps body size at 12 MiB; the JSON controller enforces 1 MiB; Spring multipart caps at 8/10 MiB. A normal request has a 7-second application deadline and 12-second HTTP client total timeout; Inventory API is an upstream with a 3-second max timeout. Nginx `proxy_read_timeout` is 9 seconds (idle). Assume all layers are configured as illustrated in this lesson.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vẽ lại TLS topology khi gateway chỉ kết thúc TLS với client rồi gọi backend HTTP nội bộ. Nêu hai thay đổi cần làm để chuyển sang TLS re-encryption có hostname verification. Nếu backend nhận `X-Forwarded-Proto` trực tiếp từ Internet thì có vấn đề gì?
-2. Giải thích hành vi với (a) JSON 1 MiB + 1 byte; (b) multipart chứa một file 9 MiB, tổng 9,5 MiB; (c) payload HTTP 13 MiB; (d) request chunked không có `Content-Length` nhưng vượt limit.
-3. Client nhận `504` sau `POST /submit`; server đã ghi order và outbox nhưng proxy hết hạn trước khi nhận response. Client nên làm gì để **không** tạo order/submission thứ hai?
-4. Vì sao `proxy_read_timeout 9s` **không** chứng minh “mọi request sẽ trả sau tối đa 9 giây”? Hãy đề xuất chỗ thực thi hard deadline 7 giây và cách đo client/ingress/service.
-5. Viết ít nhất sáu test gồm một test TLS, hai test content limit, một test header spoof, một test slow response và một test retry sau response loss. Mỗi test phải nêu **điểm quan sát** và kỳ vọng về side effect.
+1. Diagram the TLS topology when the gateway terminates client TLS and calls the backend over internal HTTP. Name two changes required to enable TLS re-encryption with hostname verification. What goes wrong if the backend accepts `X-Forwarded-Proto` directly from the Internet?
+2. Explain behavior for (a) 1 MiB + 1 byte JSON; (b) multipart containing one 9 MiB file, 9.5 MiB total; (c) 13 MiB HTTP payload; (d) chunked request lacking `Content-Length` that exceeds the limit.
+3. Client receives `504` on `POST /submit`; the server already wrote the order and outbox, but the proxy timed out before receiving the response. What must the client do to **avoid** creating a second order/submission?
+4. Why does `proxy_read_timeout 9s` **not** prove "every request responds within at most 9 seconds"? Propose where to enforce the 7-second hard deadline and how to measure client/ingress/service.
+5. Write at least six tests: one TLS test, two content-limit tests, one header-spoof test, one slow-response test, and one retry-after-response-loss test. Each must state the **observation point** and side-effect expectations.
 
-### 10.1. Hướng giải và tiêu chí chấm
+### 10.1. Solution Guide and Grading Criteria
 
-**Câu 1:** topology hiện tại `client --HTTPS--> Nginx --HTTP private--> Spring`; nếu re-encrypt: `proxy_pass https://...` và **bật verify upstream CA/hostname** (`proxy_ssl_verify on`, trusted CA, `proxy_ssl_name` khớp SAN). `X-Forwarded-Proto` không phải dữ liệu có thể tin từ public caller; edge phải ghi đè, backend chỉ nhận traffic từ proxy.
+**Q1:** current topology is `client --HTTPS--> Nginx --private HTTP--> Spring`; for re-encryption: `proxy_pass https://...` and **enable upstream CA/hostname verification** (`proxy_ssl_verify on`, trusted CA, `proxy_ssl_name` matching SAN). `X-Forwarded-Proto` cannot be trusted from public callers; the edge must overwrite it, and the backend must accept traffic only from the proxy.
 
-**Câu 2:** (a) proxy nhận vì dưới 12 MiB nhưng JSON handler từ chối `413`; (b) proxy nhận nếu body thực dưới 12 MiB nhưng Spring multipart từ chối do file > 8 MiB; (c) edge từ chối sớm, thường `413`, Spring không thấy request; (d) vẫn phải chặn theo bytes thực đọc, không được bỏ limit vì thiếu Content-Length. Khi proxy đóng socket giữa upload, client có thể thấy lỗi connection thay vì body JSON chuẩn.
+**Q2:** (a) proxy accepts since under 12 MiB, but the JSON handler rejects `413`; (b) proxy accepts if actual body is under 12 MiB, but Spring multipart rejects because file > 8 MiB; (c) edge rejects early, typically `413`, Spring never sees the request; (d) must still cap by actual bytes read, never skip limits due to missing Content-Length. When the proxy closes the socket mid-upload, the client may see a connection error instead of a standard JSON body.
 
-**Câu 3:** client giữ **cùng idempotency key, payload và scope**, kiểm tra operation/resource authoritative hoặc replay theo contract; không tự tạo key khác vì đã thấy 504. Phải xác minh ở database có **một logical submission/outbox event**, không chỉ một response `201/202`.
+**Q3:** client keeps **the same idempotency key, payload, and scope**, querying the authoritative operation/resource or replaying per contract; never invent a new key just because 504 arrived. Verify in the database that **one logical submission/outbox event** exists, not merely a `201/202` response.
 
-**Câu 4:** Nginx `proxy_read_timeout` là khoảng chờ giữa các lần nhận dữ liệu upstream. Hard deadline nghiệp vụ cần được thực thi ở application/workflow hoặc gateway hỗ trợ tổng thời gian, kèm cancellation/transaction-safe state; metrics ở ingress và app phải phân biệt `gateway 504`, `application 503`, timeout ở DB/pool và client cancel.
+**Q4:** Nginx `proxy_read_timeout` waits between consecutive upstream reads. Hard business deadlines must be enforced in the application/workflow or a gateway supporting total duration, paired with cancellation/transaction-safe state; ingress and app metrics must separate `gateway 504`, `application 503`, DB/pool timeouts, and client cancellations.
 
-**Câu 5:** kiểm thử qua HTTPS thật với test CA và hostname, upload qua edge, chunked/body cap trong backend, fake forwarded headers không vượt qua identity policy, stub upstream gửi chậm, POST commit rồi mất response. Với trường hợp từ chối trước processing, xác minh **không có DB side effect**; với response loss sau commit, xác minh **không có side effect thứ hai**.
+**Q5:** test via real HTTPS with test CA and hostname, upload through edge, chunked/body caps in backend, spoofed forwarded headers rejected by identity policy, slow-sending stub upstream, and POST commit followed by dropped response. For pre-processing rejections, verify **zero DB side effects**; for post-commit response loss, verify **zero duplicate side effects**.
 
-## 11. Checklist cuối trước khi phát hành
+## 11. Final Pre-Release Checklist
 
-- [ ] Có sơ đồ rõ mỗi TLS hop, cert/CA/SAN, mTLS policy và người sở hữu rotation; verify hostname trên kết nối mới.
-- [ ] Backend không có đường truy cập trái phép bypass ingress; forwarded headers chỉ được dùng từ proxy đáng tin.
-- [ ] Content limits nhất quán giữa CDN/gateway/connector/multipart/JSON parser; kiểm tra cả bytes thực đọc, decompression và temp disk.
-- [ ] Phân biệt 408, 413, 414, 415, 431, 429 với 502/503/504 và lỗi TLS/transport không có HTTP response.
-- [ ] Có bảng **idle timeout vs hard deadline** cho client, gateway, servlet, JDBC, outbound HTTP; dành ngân sách trả response.
-- [ ] Retry hữu hạn; POST có side effect được bảo vệ bằng idempotency/outcome bền vững và tra cứu trạng thái khi timeout.
-- [ ] Lỗi Proxy và Spring được đo riêng; quan sát p95/p99, 413, 431, 502/503/504, pool pending, temp disk và trace correlation.
-- [ ] Đã chạy MockMvc, HTTP integration và real-TLS/gateway tests; gồm ca spoofed header, oversized chunked, multipart, slow upload, timeout và retry sau commit.
-- [ ] Có canary/rollback, dashboard và owner chịu trách nhiệm cho cấu hình TLS, body limits và timeouts.
+- [ ] Clear diagram of every TLS hop, cert/CA/SAN, mTLS policy, and rotation owner; hostname verification verified on fresh connections.
+- [ ] Backend has no unauthorized path bypassing ingress; forwarded headers accepted only from trusted proxies.
+- [ ] Content limits align across CDN/gateway/connector/multipart/JSON parser; checks cover actual bytes read, decompression, and temp disk.
+- [ ] Distinguish 408, 413, 414, 415, 431, and 429 from 502/503/504 and TLS/transport errors lacking HTTP responses.
+- [ ] Table of **idle timeouts vs. hard deadlines** across client, gateway, servlet, JDBC, and outbound HTTP; reserve time to send responses.
+- [ ] Bounded retries; side-effecting POSTs protected by idempotency/durable outcomes and status lookup on timeout.
+- [ ] Proxy and Spring errors measured separately; observe p95/p99, 413, 431, 502/503/504, pool pending, temp disk, and trace correlation.
+- [ ] Ran MockMvc, HTTP integration, and real-TLS/gateway tests; including spoofed headers, oversized chunked, multipart, slow upload, timeout, and retry-after-commit.
+- [ ] Canary/rollback, dashboards, and owners assigned for TLS, body limits, and timeout configs.
 
-**Kết luận:** TLS termination quyết định **ranh giới tin cậy**, body/header limits bảo vệ **tài nguyên của từng hop**, còn timeout quyết định **mỗi tầng được chờ bao lâu**. Một REST API Java/Spring đáng vận hành phải đặt chính sách nhất quán, kiểm thử tại **tầng thực sự xử lý**, và giữ đúng semantics HTTP/idempotency ngay cả khi gateway đóng kết nối trước khi nghiệp vụ hoàn tất.
+**Conclusion:** TLS termination defines the **trust boundary**, body/header limits protect **each hop's resources**, and timeouts define **how long each layer waits**. An operationally sound Java/Spring REST API sets consistent policies, tests at the **layer that actually handles each concern**, and preserves HTTP/idempotency semantics even when the gateway closes the connection before business work finishes.
 
-### Tài liệu chuẩn tham khảo
+### Authoritative References
 
-- [RFC 8446 – TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) và [RFC 6797 – HSTS](https://www.rfc-editor.org/rfc/rfc6797).
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (413, 408, 502/503/504, idempotency); [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585) (431) và [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
-- [Nginx – HTTP Core Module](https://nginx.org/en/docs/http/ngx_http_core_module.html) (`client_max_body_size`, `client_body_timeout`) và [Proxy Module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) (`proxy_*_timeout`, buffering, upstream TLS).
-- [Spring Boot – Multipart Support](https://docs.spring.io/spring-boot/reference/web/servlet.html) và [Spring MVC – Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
-- [Java HttpClient API](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) và [HttpRequest API](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.html).
-
+- [RFC 8446 – TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) and [RFC 6797 – HSTS](https://www.rfc-editor.org/rfc/rfc6797).
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (413, 408, 502/503/504, idempotency); [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585) (431) and [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
+- [Nginx – HTTP Core Module](https://nginx.org/en/docs/http/ngx_http_core_module.html) (`client_max_body_size`, `client_body_timeout`) and [Proxy Module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) (`proxy_*_timeout`, buffering, upstream TLS).
+- [Spring Boot – Multipart Support](https://docs.spring.io/spring-boot/reference/web/servlet.html) and [Spring MVC – Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
+- [Java HttpClient API](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) and [HttpRequest API](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.html).

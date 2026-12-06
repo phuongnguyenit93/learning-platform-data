@@ -1,254 +1,254 @@
-# Diễn tập rollback và đo thời gian phục hồi thực tế
+# Rehearsing Rollbacks and Measuring Actual Recovery Time
 
-## 1. Vì sao phải diễn tập rollback?
+## 1. Why rehearse rollbacks?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Một chiến lược triển khai chỉ đáng tin khi đội ngũ có thể phục hồi có kiểm soát nếu release gây lỗi.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; and practice traffic shifting, health checking, release observation, data compatibility, and rolling back on Kubernetes or cloud. A deployment strategy is reliable only if the team can recover safely when a release introduces failures.
 
-Có runbook rollback không đồng nghĩa hệ thống đã sẵn sàng rollback. Khi sự cố xảy ra, nhóm có thể phát hiện chậm, không biết revision nào ổn định, thiếu quyền truy cập, traffic không chuyển như dự kiến, Pod cũ không còn đủ capacity hoặc database đã nhận dữ liệu mà phiên bản cũ không đọc được. Một thao tác rollback có thể hoàn tất ở Kubernetes nhưng người dùng vẫn gặp lỗi vì cache, queue, session, DNS hoặc dependency chưa phục hồi.
+Having a rollback runbook does not mean the system is ready to roll back. During a real incident, teams may detect failures slowly, not know which revision is stable, lack permissions, find traffic does not shift as expected, discover old Pods lack capacity, or learn the database holds records the old version cannot read. A rollback operation can finish in Kubernetes while users still encounter errors because caches, queues, sessions, DNS, or dependencies have not recovered.
 
-Diễn tập rollback giúp kiểm tra toàn bộ quy trình trước khi có sự cố thật. Nhóm thực hành nhận diện tín hiệu, quyết định dừng rollout, khôi phục phiên bản hoặc chuyển traffic, xác minh dữ liệu và đo thời gian cho từng bước. Kết quả giúp biết thời gian phục hồi thực tế, điểm nghẽn và khoảng cách với mục tiêu RTO/RPO.
+Rollback rehearsals test the entire workflow before a real outage hits. Teams practice recognizing signals, deciding to halt rollouts, restoring versions or shifting traffic, verifying data, and timing each step. The results reveal actual recovery times, bottlenecks, and gaps against RTO/RPO targets.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt rollback, roll-forward, restore và disaster recovery.
-- Hiểu RTO, RPO và cách đo thời gian phục hồi thực tế.
-- Thiết kế buổi diễn tập rollback có phạm vi, giả thuyết và tiêu chí thành công rõ ràng.
-- Đo thời gian phát hiện, quyết định, thực thi, khôi phục dịch vụ và xác minh dữ liệu.
-- Thực hành rollback cho Kubernetes, Canary, Blue-Green, database và worker.
-- Xác định khi nào nên rollback, khi nào nên roll-forward hoặc phục hồi dữ liệu.
-- Ghi lại bằng chứng, sai lệch và hành động cải thiện sau diễn tập.
+- Distinguish rollback, roll-forward, restore, and disaster recovery.
+- Understand RTO, RPO, and how to measure actual recovery times.
+- Design a rollback rehearsal with clear scope, hypotheses, and success criteria.
+- Measure detection, decision, execution, service recovery, and data verification durations.
+- Practice rollbacks for Kubernetes, Canary, Blue-Green, databases, and workers.
+- Determine when to roll back vs. when to roll forward or restore data.
+- Document evidence, variances, and post-rehearsal improvement actions.
 
-## 2. Phân biệt rollback, roll-forward và restore
+## 2. Distinguishing rollback, roll-forward, and restore
 
-Ba cách phục hồi này giải quyết các tình huống khác nhau.
+These recovery paths address different situations.
 
-| Cách | Ý nghĩa | Khi phù hợp | Rủi ro cần xem xét |
-| --- | --- | --- | --- |
-| Rollback | Quay ứng dụng, cấu hình hoặc traffic về trạng thái trước đó | Release mới gây lỗi và trạng thái cũ vẫn tương thích | Schema/dữ liệu mới có thể không tương thích với bản cũ |
-| Roll-forward | Sửa lỗi bằng một phiên bản mới hơn hoặc thay đổi tiến về phía trước | Không thể quay về bản cũ an toàn hoặc hotfix nhanh hơn | Cần kiểm thử và kiểm soát thay đổi tiếp theo |
-| Restore | Khôi phục dữ liệu/hệ thống từ backup hoặc recovery point | Dữ liệu bị hỏng, mất hoặc cần khôi phục trạng thái đã lưu | Có thể mất dữ liệu phát sinh sau recovery point; thời gian phục hồi dài |
-| Disaster recovery | Khôi phục dịch vụ ở site/region/hệ thống dự phòng | Mất hạ tầng hoặc vùng hoạt động chính | Phụ thuộc replication, DNS, identity, network và quy trình failover |
+| Approach | Meaning | When suitable | Risks to consider |
+|---|---|---|---|
+| Rollback | Revert application, config, or traffic to a prior state | New release fails and old state stays compatible | New schema/data may be incompatible with old code |
+| Roll-forward | Fix the bug with a newer version or forward change | Cannot safely revert to old version or hotfix is faster | Requires testing and controlling subsequent changes |
+| Restore | Restore data/system from backup or recovery point | Data is corrupted, lost, or needs saved state restored | May lose data created after recovery point; long recovery time |
+| Disaster recovery | Restore service on backup site/region/system | Primary infrastructure or operating region lost | Depends on replication, DNS, identity, network, failover procedures |
 
-Rollback ứng dụng không tự rollback database, queue, object storage hay side effect ở hệ thống ngoài. Restore database cũng không phải cách mặc định để xử lý mọi release lỗi: khôi phục snapshot cũ có thể làm mất giao dịch hợp lệ phát sinh sau snapshot.
+Application rollback does not automatically roll back databases, queues, object storage, or external side effects. Database restore is also not the default answer for every faulty release: reverting to an old snapshot can erase valid transactions written afterward.
 
-Trước khi diễn tập, xác định chính xác đối tượng sẽ rollback: image, Deployment revision, route, feature flag, config, schema, dữ liệu hay toàn bộ region. Tránh dùng từ “rollback” chung chung mà không nói trạng thái nào sẽ được đưa về đâu.
+Before rehearsing, specify exactly what is being rolled back: image, Deployment revision, route, feature flag, config, schema, data, or an entire region. Avoid vague uses of "rollback" that fail to specify which state moves where.
 
-## 3. RTO, RPO và thời gian phục hồi thực tế
+## 3. RTO, RPO, and actual recovery time
 
 ### 3.1. RTO — Recovery Time Objective
 
-RTO là khoảng thời gian mục tiêu tối đa để khôi phục dịch vụ về mức hoạt động đã thỏa thuận sau một sự cố. RTO cần gắn với định nghĩa “dịch vụ đã phục hồi”: endpoint trả lời được, critical journey hoạt động, hay toàn bộ workload đã ổn định.
+RTO is the maximum target duration to restore a service to an agreed operational level after an incident. RTO must be tied to a concrete definition of "service recovered": endpoints responding, critical journeys working, or all workloads stabilized.
 
-Ví dụ, RTO 30 phút có thể có nghĩa là trong vòng 30 phút từ khi sự cố bắt đầu, người dùng có thể hoàn tất checkout ở mức SLO tối thiểu. Nó không nhất thiết có nghĩa mọi batch, dashboard hoặc tác vụ hậu kiểm đều đã hoàn tất.
+For example, a 30-minute RTO might mean users can complete checkout within minimum SLO within 30 minutes of incident onset. It does not necessarily mean every batch job, dashboard, or post-incident reconciliation task has finished.
 
 ### 3.2. RPO — Recovery Point Objective
 
-RPO là mức mất dữ liệu tối đa có thể chấp nhận được, thường được diễn tả bằng khoảng thời gian dữ liệu. RPO 5 phút có nghĩa điểm khôi phục có thể thiếu tối đa khoảng 5 phút dữ liệu theo định nghĩa và cơ chế bảo vệ đã thống nhất.
+RPO is the maximum tolerable data loss, commonly expressed as a time window of data. A 5-minute RPO means the recovery point may lack at most roughly 5 minutes of data under the agreed definition and protection mechanism.
 
-RPO không phải thời gian rollback. Một hệ thống có thể phục hồi ứng dụng trong 2 phút nhưng mất 20 phút dữ liệu nếu chỉ có recovery point cũ. Ngược lại, replication gần thời gian thực có thể giữ RPO rất thấp nhưng cần nhiều thời gian để chuyển traffic và xác minh dịch vụ.
+RPO is not rollback duration. A system can restore its application in 2 minutes yet lose 20 minutes of data if only an older recovery point exists. Conversely, near-real-time replication can keep RPO very low while still taking longer to switch traffic and verify service health.
 
-### 3.3. Thời gian phục hồi thực tế
+### 3.3. Actual recovery time
 
-Thời gian phục hồi thực tế phải được đo bằng timestamp từ các sự kiện đã định nghĩa. Một cách đo hữu ích là:
+Actual recovery time must be measured from timestamps of defined milestones. A useful breakdown:
 
-- T0 — sự cố hoặc lỗi được chủ động kích hoạt.
-- T_detect — hệ thống hoặc người trực phát hiện.
-- T_ack — người chịu trách nhiệm xác nhận và bắt đầu xử lý.
-- T_decide — quyết định rollback, roll-forward hoặc phương án khác được đưa ra.
-- T_action — bắt đầu hành động phục hồi.
-- T_service — critical service/journey hoạt động trở lại ở mức đã định nghĩa.
-- T_data — dữ liệu và side effect được xác minh an toàn.
-- T_stable — dịch vụ duy trì ổn định hết cửa sổ quan sát.
+- `T0` — incident or fault is intentionally injected.
+- `T_detect` — system or on-call detects the failure.
+- `T_ack` — accountable responder acknowledges and begins handling.
+- `T_decide` — decision is made to roll back, roll forward, or take another action.
+- `T_action` — recovery action begins.
+- `T_service` — critical service/journey works again at the defined level.
+- `T_data` — data and side effects are verified safe.
+- `T_stable` — service stays stable through the observation window.
 
-Các khoảng thời gian có thể tính:
+Intervals that can be computed:
 
-| Chỉ số | Cách tính | Ý nghĩa |
-| --- | --- | --- |
-| MTTD | T_detect − T0 | Thời gian phát hiện |
-| Acknowledgement time | T_ack − T_detect | Thời gian có người nhận xử lý |
-| Decision time | T_decide − T_ack | Thời gian chọn phương án |
-| Execution time | T_service − T_action | Thời gian thực thi đến khi dịch vụ trở lại |
-| Service recovery time | T_service − T0 | Thời gian từ lúc sự cố bắt đầu đến khi dịch vụ phục hồi |
-| Data recovery time | T_data − T0 | Thời gian đến khi dữ liệu được xác minh |
-| Stable recovery time | T_stable − T0 | Thời gian đến khi dịch vụ ổn định qua cửa sổ quan sát |
+| Metric | Formula | Meaning |
+|---|---|---|
+| MTTD | T_detect − T0 | Time to detect |
+| Acknowledgement time | T_ack − T_detect | Time for someone to pick up the incident |
+| Decision time | T_decide − T_ack | Time to select recovery path |
+| Execution time | T_service − T_action | Time from executing action until service returns |
+| Service recovery time | T_service − T0 | Elapsed time from incident onset to service restoration |
+| Data recovery time | T_data − T0 | Elapsed time until data is verified |
+| Stable recovery time | T_stable − T0 | Elapsed time until service stays stable across observation window |
 
-Không nên chỉ đo thời gian chạy lệnh kubectl hoặc thời gian đổi traffic. Người dùng chỉ thực sự được phục vụ khi critical journey hoạt động và các điều kiện dữ liệu cần thiết đã đạt.
+Do not measure only the `kubectl` command or traffic-switch duration. Users are truly served only once critical journeys function and required data checks pass.
 
-### 3.4. Định nghĩa điểm kết thúc trước khi diễn tập
+### 3.4. Defining completion milestones prior to the drill
 
-Một buổi diễn tập có thể có nhiều mốc kết thúc:
+A drill may track multiple completion milestones:
 
-- **Service restored:** request quan trọng thành công và latency/error nằm trong ngưỡng.
-- **Data safe:** dữ liệu, event và side effect đã được đối chiếu; không có mất hoặc nhân đôi giao dịch ngoài mức cho phép.
-- **Stable:** các chỉ số duy trì trong ngưỡng qua một cửa sổ quan sát.
-- **Fully recovered:** cả service, data, worker, queue và tác vụ vận hành đã hoạt động bình thường.
+- **Service restored:** critical requests succeed and latency/errors sit within thresholds.
+- **Data safe:** data, events, and side effects reconciled; no loss or duplicate transactions beyond tolerances.
+- **Stable:** metrics remain within thresholds over an observation window.
+- **Fully recovered:** service, data, workers, queues, and operational tasks all run normally.
 
-RTO cần ghi rõ mốc nào được dùng. Nếu chỉ dùng Service restored, hãy báo riêng Data recovery time và Stable recovery time để không che phần công việc còn lại.
+RTO must state which milestone applies. If using Service restored, report Data recovery time and Stable recovery time separately so remaining work is never hidden.
 
-## 4. Thiết kế mục tiêu phục hồi có thể kiểm chứng
+## 4. Designing verifiable recovery objectives
 
-Mục tiêu cần cụ thể, có thể đo và gắn với nghiệp vụ.
+Objectives must be specific, measurable, and tied to business outcomes.
 
-Ví dụ:
+Example:
 
-| Thành phần | Mục tiêu minh họa | Cách xác minh |
-| --- | --- | --- |
-| Checkout API | Service restored trong 15 phút | Synthetic checkout thành công, 5xx và p95 trong ngưỡng |
-| Order database | RPO không quá 1 phút | So sánh commit position, transaction log và order đã xác nhận |
-| Order worker | Catch up backlog trong 20 phút sau khi API phục hồi | Oldest message age và consumer lag giảm về ngưỡng |
-| Payment | Không tạo charge trùng hoặc mất trạng thái giao dịch | Đối chiếu provider reference và payment ledger |
-| Toàn journey | Stable trong 10 phút liên tục | Synthetic journey và business invariants đạt |
+| Component | Illustrative target | How verified |
+|---|---|---|
+| Checkout API | Service restored within 15 minutes | Synthetic checkout succeeds; 5xx and p95 within limits |
+| Order database | RPO no more than 1 minute | Compare commit positions, transaction logs, and confirmed orders |
+| Order worker | Clear backlog within 20 minutes after API recovers | Oldest message age and consumer lag return below limit |
+| Payment | Zero duplicate charges or lost transaction states | Reconcile provider references against payment ledger |
+| Full journey | Stable for 10 consecutive minutes | Synthetic journeys and business invariants pass |
 
-Đây chỉ là ví dụ. Mục tiêu thực tế phải xuất phát từ SLO, yêu cầu nghiệp vụ, khả năng hạ tầng và mức chấp nhận mất dữ liệu. Không đặt RTO thấp hơn khả năng kỹ thuật đã được thử nghiệm.
+These are examples only. Real targets must come from SLOs, business needs, infrastructure capabilities, and data-loss tolerances. Never set RTO lower than technically tested capability.
 
-### 4.1. Xác định phạm vi dịch vụ tối thiểu
+### 4.1. Defining minimum viable service scope
 
-Với mỗi dịch vụ, ghi rõ:
+For each service, document:
 
-- Critical user journey nào phải hoạt động trước.
-- Endpoint hoặc thao tác nào có thể tạm degrade.
-- Dependency nào bắt buộc, dependency nào có fallback.
-- Tác vụ nền nào có thể chạy bù sau khi API phục hồi.
-- Mức dữ liệu có thể chấp nhận thiếu hoặc trễ.
-- Ai xác nhận service restored và ai xác nhận data safe.
+- Which critical user journeys must work first.
+- Which endpoints or operations can temporarily degrade.
+- Which dependencies are mandatory vs. which have fallbacks.
+- Which background tasks can catch up after the API recovers.
+- How much missing or delayed data is acceptable.
+- Who signs off on service restored and who signs off on data safe.
 
-Một API health endpoint trả 200 chưa đủ nếu người dùng không thể tạo đơn hoặc tra cứu trạng thái thanh toán.
+A 200 API health check is insufficient if users cannot place orders or check payment status.
 
-## 5. Chọn kịch bản diễn tập
+## 5. Choosing a rehearsal scenario
 
-Không bắt đầu bằng cách làm hỏng toàn hệ thống. Chọn một kịch bản có giả thuyết rõ, phạm vi kiểm soát và cách dừng.
+Do not start by breaking the entire system. Pick a scenario with a clear hypothesis, controlled scope, and explicit stop conditions.
 
-| Kịch bản | Sự cố mô phỏng | Mục tiêu diễn tập |
-| --- | --- | --- |
-| Release lỗi | v2 tăng 5xx hoặc latency | Phát hiện, hold Canary và rollback traffic |
-| Pod không Ready | Startup/config lỗi sau deploy | Nhận biết rollout stalled và khôi phục replica |
-| Lỗi cấu hình | Secret/flag/config mới sai | Xác định config revision và quay về giá trị tốt |
-| Blue-Green cutover lỗi | Green trả lỗi sau khi nhận traffic | Chuyển route về Blue và drain connection |
-| Migration tương thích kém | N không đọc được schema/dữ liệu mới | Quyết định rollback app hay roll-forward schema/code |
-| Consumer lỗi | Worker N+1 không đọc message mới | Giữ message, rollback hoặc dùng compatibility consumer |
-| Dependency suy giảm | Cache/DB/payment provider timeout | Xác định blast radius và dùng fallback |
-| Region outage | Một vùng không phục vụ được | Failover traffic và đo recovery theo vùng |
+| Scenario | Simulated failure | Rehearsal objective |
+|---|---|---|
+| Faulty release | v2 raises 5xx or latency | Detect, hold Canary, and roll back traffic |
+| Pod not Ready | Startup/config error post-deploy | Recognize stalled rollout and restore replicas |
+| Misconfiguration | Bad new secret/flag/config | Identify config revision and revert to good value |
+| Failed Blue-Green cutover | Green errors after receiving traffic | Switch route back to Blue and drain connections |
+| Poorly compatible migration | N cannot read new schema/data | Decide app rollback vs. schema/code roll-forward |
+| Failing consumer | Worker N+1 fails on new messages | Preserve messages, roll back, or use compatibility consumer |
+| Degraded dependency | Cache/DB/payment provider timeouts | Scope blast radius and engage fallback |
+| Region outage | One region unavailable | Fail over traffic and measure per-region recovery |
 
-Kịch bản phải phù hợp mức độ sẵn sàng của đội ngũ. Bắt đầu với staging hoặc môi trường rehearsal gần production; chỉ thực hiện production game day khi đã có phạm vi, phê duyệt vận hành, guardrail và phương án dừng rõ ràng.
+Match scenarios to team readiness. Begin in staging or a production-like rehearsal environment; run production game days only with explicit scope, operational sign-off, guardrails, and clear stop mechanisms.
 
-## 6. Chuẩn bị buổi rollback rehearsal
+## 6. Preparing a rollback rehearsal
 
-### 6.1. Viết giả thuyết
+### 6.1. Writing a hypothesis
 
-Một giả thuyết tốt có thể kiểm chứng. Ví dụ:
+A good hypothesis is falsifiable. Example:
 
-“Khi checkout v2 vượt ngưỡng 5xx trong 3 phút ở Canary 10%, on-call phát hiện trong 2 phút, pause traffic trong 1 phút, chuyển traffic về v1 trong 4 phút, sau đó synthetic checkout phục hồi và không có duplicate order.”
+"When checkout v2 exceeds the 5xx threshold for 3 minutes at 10% Canary, on-call detects it within 2 minutes, pauses traffic within 1 minute, shifts traffic back to v1 within 4 minutes, after which synthetic checkout recovers with zero duplicate orders."
 
-Giả thuyết cần nêu điều kiện ban đầu, sự kiện kích hoạt, hành động mong đợi, mốc thời gian và kết quả cần xác minh.
+The hypothesis should state initial conditions, trigger event, expected actions, time milestones, and verification outcomes.
 
-### 6.2. Xác định người tham gia và vai trò
+### 6.2. Assigning participants and roles
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| Exercise lead | Điều phối, giữ phạm vi và quyết định dừng diễn tập |
-| Incident commander | Tiếp nhận tín hiệu, phân công và ghi quyết định |
-| Release operator | Thực hiện pause/rollback/traffic switch |
-| Service owner | Xác nhận behavior và critical journey |
-| Data owner/DBA | Xác minh schema, transaction, backup và data integrity |
-| Observer/timekeeper | Ghi timestamp, hành động, trở ngại và bằng chứng |
-| Communications owner | Cập nhật trạng thái cho nhóm liên quan theo kênh đã thống nhất |
+| Role | Responsibility |
+|---|---|
+| Exercise lead | Coordinates, guards scope, decides whether to halt the drill |
+| Incident commander | Receives signals, delegates tasks, logs decisions |
+| Release operator | Executes pause/rollback/traffic switch |
+| Service owner | Confirms behavior and critical journeys |
+| Data owner/DBA | Verifies schemas, transactions, backups, and data integrity |
+| Observer/timekeeper | Records timestamps, actions, blockers, and evidence |
+| Communications owner | Broadcasts status updates to stakeholders via agreed channels |
 
-Một người có thể kiêm nhiều vai trò trong nhóm nhỏ, nhưng người thực thi không nên là người duy nhất ghi lại thời gian và tự xác nhận thành công.
+One person may wear multiple hats in small teams, yet the operator executing actions should never be the sole timekeeper and self-approver of success.
 
-### 6.3. Xác định điều kiện dừng
+### 6.3. Defining stop conditions
 
-Dừng diễn tập nếu:
+Halt the drill immediately if:
 
-- Traffic hoặc dữ liệu thật bị ảnh hưởng ngoài phạm vi đã phê duyệt.
-- Có nguy cơ mất dữ liệu hoặc side effect không thể đảo ngược.
-- Dependency dùng chung vượt guardrail.
-- Không còn phương án khôi phục đã xác minh.
-- Người điều phối hoặc service owner yêu cầu dừng.
-- Kịch bản không còn phản ánh điều kiện dự kiến và có thể gây rủi ro ngoài mục tiêu.
+- Real traffic or data is impacted beyond approved scope.
+- Data loss or irreversible side effects become a risk.
+- Shared dependencies breach guardrails.
+- No verified recovery path remains.
+- Exercise lead or service owner calls a stop.
+- Scenario diverges from expected conditions and introduces unintended risk.
 
-Điều kiện dừng phải được thống nhất trước khi bắt đầu, không đợi tới khi sự cố lan rộng.
+Stop conditions must be agreed upon before starting, never improvised once issues spread.
 
-### 6.4. Chuẩn bị trước khi kích hoạt
+### 6.4. Pre-injection preparation
 
-- Ghi lại release ID, image digest, Deployment revision và config version.
-- Xác minh bản ổn định trước đó còn tồn tại và có thể chạy.
-- Xác minh capacity để nhận lại traffic.
-- Kiểm tra database schema và backward compatibility.
-- Kiểm tra queue, in-flight message, consumer offset/ack và DLQ.
-- Kiểm tra backup/recovery point nếu kịch bản liên quan dữ liệu.
-- Mở dashboard, log, trace, event timeline và synthetic monitor.
-- Xác nhận quyền thao tác và runbook.
-- Thông báo các nhóm có dependency hoặc shared resource.
-- Ghi timestamp đồng bộ, thống nhất timezone.
+- Record release ID, image digest, Deployment revision, and config version.
+- Confirm the previous stable version still exists and can start.
+- Verify capacity to absorb returning traffic.
+- Check database schema and backward compatibility.
+- Check queues, in-flight messages, consumer offsets/acks, and DLQs.
+- Verify backups/recovery points if the scenario involves data.
+- Open dashboards, logs, traces, event timelines, and synthetic monitors.
+- Verify access permissions and runbooks.
+- Notify teams sharing dependencies or resources.
+- Synchronize clocks and agree on timezone.
 
-Không bắt đầu khi không biết rõ phiên bản ổn định là gì hoặc không xác minh được phương án phục hồi.
+Never start without knowing the exact stable version or verifying the recovery path.
 
-## 7. Các bước thực hiện một buổi diễn tập
+## 7. Steps to run a rehearsal
 
-Một vòng diễn tập chuẩn có thể đi theo trình tự:
+A standard drill round follows this sequence:
 
-1. **Baseline:** xác nhận service khỏe, traffic và dữ liệu ở trạng thái bình thường.
-2. **Inject:** kích hoạt lỗi trong phạm vi đã chọn.
-3. **Detect:** quan sát alert/synthetic monitor và ghi thời điểm phát hiện.
-4. **Triage:** xác định version, route, region, cohort và dependency bị ảnh hưởng.
-5. **Decide:** chọn rollback, roll-forward, traffic shift hoặc pause.
-6. **Execute:** thực hiện hành động qua runbook.
-7. **Verify service:** kiểm tra critical journey, error rate, latency và capacity.
-8. **Verify data:** đối chiếu record, event, payment và các side effect.
-9. **Observe stability:** giữ cửa sổ quan sát đủ dài để phát hiện lỗi trễ.
-10. **Close:** ghi kết quả, thời gian, sai lệch và action items.
+1. **Baseline:** confirm the service is healthy and traffic/data are normal.
+2. **Inject:** trigger the fault within the chosen scope.
+3. **Detect:** watch alerts/synthetic monitors and log detection time.
+4. **Triage:** identify affected version, route, region, cohort, and dependencies.
+5. **Decide:** choose rollback, roll-forward, traffic shift, or pause.
+6. **Execute:** carry out actions per runbook.
+7. **Verify service:** check critical journeys, error rates, latency, and capacity.
+8. **Verify data:** reconcile records, events, payments, and side effects.
+9. **Observe stability:** hold an observation window long enough to catch delayed failures.
+10. **Close:** document results, timings, variances, and action items.
 
-Không bỏ qua bước Verify data chỉ vì service đã trả response thành công. Một thao tác có thể được phục hồi ở tầng HTTP nhưng dữ liệu đã bị ghi sai hoặc message đang bị kẹt.
+Never skip "Verify data" merely because HTTP responses succeed. The HTTP layer can recover while corrupted records or stuck messages remain.
 
-## 8. Đo thời gian bằng timeline có bằng chứng
+## 8. Timing recovery with an evidence-backed timeline
 
-### 8.1. Ghi timestamp theo sự kiện
+### 8.1. Recording event timestamps
 
-Observer nên ghi lại timestamp tự động từ alert, deployment event, audit log, broker và synthetic monitor. Nếu cần ghi thủ công, thống nhất đồng hồ và timezone.
+Observers should pull automated timestamps from alerts, deployment events, audit logs, brokers, and synthetic monitors. For manual timestamps, standardize clocks and timezones.
 
-| Mốc | Timestamp | Bằng chứng |
-| --- | --- | --- |
-| T0 — lỗi được inject | 10:00:00 | Exercise event / change log |
-| T_detect — alert phát | 10:01:20 | Alert event |
-| T_ack — on-call nhận | 10:02:10 | Incident timeline |
-| T_decide — chọn rollback | 10:03:40 | Decision log |
-| T_action — bắt đầu rollback | 10:04:00 | Deployment audit |
-| T_service — synthetic pass | 10:08:30 | Synthetic result |
-| T_data — đối chiếu đạt | 10:12:00 | Reconciliation report |
-| T_stable — ổn định đủ cửa sổ | 10:18:30 | Dashboard snapshot |
+| Milestone | Timestamp | Evidence |
+|---|---|---|
+| T0 — fault injected | 10:00:00 | Exercise event / change log |
+| T_detect — alert fires | 10:01:20 | Alert event |
+| T_ack — on-call acknowledges | 10:02:10 | Incident timeline |
+| T_decide — rollback chosen | 10:03:40 | Decision log |
+| T_action — rollback starts | 10:04:00 | Deployment audit |
+| T_service — synthetic passes | 10:08:30 | Synthetic result |
+| T_data — reconciliation passes | 10:12:00 | Reconciliation report |
+| T_stable — stable over window | 10:18:30 | Dashboard snapshot |
 
-Với ví dụ này:
-- MTTD = 1 phút 20 giây.
-- Acknowledgement time = 50 giây.
-- Decision time = 1 phút 30 giây.
-- Service recovery time = 8 phút 30 giây.
-- Data recovery time = 12 phút.
-- Stable recovery time = 18 phút 30 giây.
+In this example:
+- MTTD = 1 minute 20 seconds.
+- Acknowledgement time = 50 seconds.
+- Decision time = 1 minute 30 seconds.
+- Service recovery time = 8 minutes 30 seconds.
+- Data recovery time = 12 minutes.
+- Stable recovery time = 18 minutes 30 seconds.
 
-Các mốc chỉ minh họa. Chỉ tính chỉ số khi timestamp có nguồn và định nghĩa rõ ràng.
+Milestones are illustrative. Calculate metrics only when timestamps have clear sources and definitions.
 
-### 8.2. Không đo từ lúc người trực bắt đầu gõ lệnh
+### 8.2. Do not measure only from when the operator starts typing
 
-Nếu chỉ đo thời gian thực thi lệnh rollback, nhóm bỏ qua thời gian phát hiện, phân tích, chờ phê duyệt và xác minh. Đối với RTO, cần đo từ điểm bắt đầu sự cố đã thống nhất đến mốc service restored hoặc fully recovered theo định nghĩa.
+Measuring only rollback command execution omits detection, triage, approval waiting, and verification. For RTO, measure from agreed incident onset to the defined `service restored` or `fully recovered` milestone.
 
-### 8.3. Ghi cả thời gian chờ
+### 8.3. Record waiting times too
 
-Thời gian phục hồi thường có phần lớn là chờ:
-- Chờ alert được route tới đúng người.
-- Chờ xác định release hoặc dependency.
-- Chờ approval hoặc quyền truy cập.
-- Chờ Pod startup/readiness.
-- Chờ DNS/cache/session hết hiệu lực.
-- Chờ queue catch up.
-- Chờ reconciliation hoặc data validation.
+Recovery duration often consists mostly of waiting:
+- Waiting for alerts to route to the right responder.
+- Waiting to identify the release or dependency.
+- Waiting for approvals or access permissions.
+- Waiting for Pod startup/readiness.
+- Waiting for DNS/cache/session expiration.
+- Waiting for queues to catch up.
+- Waiting for reconciliation or data validation.
 
-Ghi rõ thời gian chủ động thao tác và thời gian chờ để biết cần tối ưu công cụ, quy trình hay năng lực hệ thống.
+Separate active work time from wait time to see whether tooling, processes, or system capacity needs optimization.
 
-## 9. Diễn tập rollback trên Kubernetes
+## 9. Rehearsing rollback on Kubernetes
 
-Giả sử Deployment checkout-api đang chạy v42 và cần quay về revision ổn định v41.
+Suppose Deployment `checkout-api` runs v42 and must revert to stable revision v41.
 
-### 9.1. Xác nhận cluster và trạng thái hiện tại
+### 9.1. Confirm cluster and current state
 
 ~~~bash
 kubectl config current-context
@@ -258,9 +258,9 @@ kubectl -n checkout get pods -l app=checkout-api -L version -o wide
 kubectl -n checkout rollout history deployment/checkout-api
 ~~~
 
-Xác minh đúng cluster, namespace, Deployment và revision trước khi thay đổi. Không chạy rollback dựa trên tên service gần giống hoặc context chưa xác nhận.
+Verify exact cluster, namespace, Deployment, and revision before mutating anything. Never run rollback against a similar-looking service name or unverified context.
 
-### 9.2. Thực hiện rollback
+### 9.2. Execute rollback
 
 ~~~bash
 kubectl -n checkout rollout undo deployment/checkout-api
@@ -268,336 +268,336 @@ kubectl -n checkout rollout status deployment/checkout-api --timeout=180s
 kubectl -n checkout get pods -l app=checkout-api -L version -o wide
 ~~~
 
-Lệnh undo khôi phục Pod template theo revision trước đó mà Kubernetes lưu. Trong production, nên xác minh revision mục tiêu và image digest trước khi chạy; có thể dùng tham số revision cụ thể khi đã xác nhận lịch sử. Không giả định revision liền trước luôn là bản ổn định mong muốn.
+`undo` restores the Pod template from Kubernetes's prior revision. In production, verify target revision and image digest first; pass an explicit revision number after checking history. Never assume the immediately preceding revision is always the intended stable version.
 
-### 9.3. Xác minh sau rollback
+### 9.3. Post-rollback verification
 
-- Deployment và ReplicaSet đạt trạng thái mong muốn.
-- Pod Ready và không tăng restart bất thường.
-- Traffic thực tế đã về v41.
-- Synthetic login/checkout hoặc journey critical đạt.
-- 5xx, timeout và p95/p99 trở lại trong ngưỡng.
-- DB connection, cache, queue và downstream không bị quá tải.
-- Không có dữ liệu mới mà v41 không đọc được.
-- Không có request hoặc job bị xử lý trùng.
+- Deployment and ReplicaSet reach desired state.
+- Pods are Ready without abnormal restart spikes.
+- Actual traffic returned to v41.
+- Synthetic login/checkout or critical journeys pass.
+- 5xx, timeouts, and p95/p99 return within limits.
+- DB connections, caches, queues, and downstreams are not overloaded.
+- No new records exist that v41 cannot read.
+- No requests or jobs were processed in duplicate.
 
-### 9.4. Giới hạn của rollout undo
+### 9.4. Limitations of `rollout undo`
 
-Lệnh kubectl rollout undo chỉ đổi Pod template. Nó không:
-- Rollback database migration.
-- Khôi phục message đã ack/commit hoặc xóa event đã publish.
-- Hoàn tác payment, email, webhook hay side effect bên ngoài.
-- Xóa cache hoặc session đã ghi theo format mới.
-- Chuyển DNS/Gateway/feature flag nếu chúng nằm ngoài Deployment.
+`kubectl rollout undo` changes only the Pod template. It does not:
+- Roll back database migrations.
+- Restore acked/committed messages or recall published events.
+- Undo payments, emails, webhooks, or external side effects.
+- Clear caches or sessions written in a new format.
+- Switch DNS/Gateways/feature flags outside the Deployment.
 
-Runbook phải có các bước riêng cho những trạng thái này.
+Runbooks must include separate steps for all of those states.
 
-## 10. Diễn tập Blue-Green và Canary
+## 10. Rehearsing Blue-Green and Canary
 
 ### 10.1. Blue-Green
 
-Với Blue-Green, hai môi trường chạy song song. Khi Green lỗi sau cutover:
+In Blue-Green, two environments run in parallel. When Green fails post-cutover:
 
-1. Xác nhận lỗi thuộc Green hay dependency dùng chung.
-2. Kiểm tra Blue còn hoạt động và đủ capacity.
-3. Chuyển route/service selector về Blue theo cơ chế đã định.
-4. Xác nhận traffic thực tế về Blue.
-5. Drain connection/session tới Green theo kế hoạch.
-6. Chạy synthetic journey và kiểm tra business outcome.
-7. Xác minh Blue đọc được dữ liệu Green đã ghi.
-8. Giữ Green ở trạng thái cách ly để điều tra, không xóa ngay.
+1. Confirm whether the fault belongs to Green or a shared dependency.
+2. Check Blue is still running and has sufficient capacity.
+3. Switch routes/service selectors back to Blue via the defined mechanism.
+4. Confirm live traffic actually returned to Blue.
+5. Drain Green connections/sessions per plan.
+6. Run synthetic journeys and check business outcomes.
+7. Verify Blue can read data written by Green.
+8. Keep Green isolated for investigation rather than deleting right away.
 
-Nếu Green đã ghi schema hoặc giá trị mà Blue không hiểu, chuyển traffic về Blue có thể khiến lỗi dữ liệu xuất hiện sau cutover. Kiểm thử compatibility trước diễn tập.
+If Green wrote schemas or values Blue cannot parse, switching traffic back to Blue can trigger post-cutover data errors. Test compatibility before the drill.
 
 ### 10.2. Canary
 
-Với Canary, rollback có thể là đưa weight v2 về 0%, tắt cohort/feature flag hoặc route toàn bộ traffic về v1.
+In Canary, rollback may mean setting v2 weight to 0%, turning off cohorts/feature flags, or routing 100% traffic to v1.
 
-1. Pause bước tăng traffic.
-2. Xác định cohort/version bị ảnh hưởng.
-3. Đưa weight v2 về 0 hoặc tắt flag theo runbook.
-4. Xác nhận request mới không còn tới v2.
-5. Drain in-flight request và worker nếu có.
-6. Kiểm tra v1 có đủ capacity và tương thích dữ liệu.
-7. Chạy synthetic checks trên v1.
-8. Quan sát dependency shared và dữ liệu do v2 đã ghi.
+1. Pause traffic ramp steps.
+2. Identify affected cohorts/versions.
+3. Set v2 weight to 0 or turn off flags per runbook.
+4. Confirm new requests no longer hit v2.
+5. Drain in-flight requests and workers if present.
+6. Verify v1 has capacity and data compatibility.
+7. Run synthetic checks against v1.
+8. Monitor shared dependencies and data written by v2.
 
-Rollback traffic không tự động dừng worker hoặc hoàn tác side effect. Hãy kiểm tra tất cả workload thuộc release.
+Traffic rollback does not automatically stop workers or undo side effects. Check every workload tied to the release.
 
-### 10.3. Đo thời gian theo từng stage
+### 10.3. Measuring stage durations
 
-Với Canary nhiều stage, ghi thời gian pause, giảm weight, drain và đạt synthetic pass. Với Blue-Green, đo riêng thời gian route switch và thời gian session drain. Điều này giúp biết phần nào thực sự chi phối RTO.
+In multi-stage Canary, log durations for pause, weight reduction, draining, and achieving synthetic pass. In Blue-Green, measure route switch and session draining separately. This reveals what truly dominates RTO.
 
-## 11. Diễn tập rollback database và dữ liệu
+## 11. Rehearsing database and data rollback
 
-Database là phần cần thận trọng nhất vì nhiều migration không thể đảo ngược an toàn.
+Databases require maximum care because many migrations cannot be safely reversed.
 
-### 11.1. Phân loại thay đổi
+### 11.1. Classifying changes
 
-| Thay đổi | Khả năng rollback | Cách tiếp cận |
-| --- | --- | --- |
-| Additive column/table | Thường có thể giữ lại khi rollback app | Giữ schema mở rộng, quay app về phiên bản tương thích |
-| Backfill dữ liệu | Phụ thuộc mapping và write đồng thời | Reconcile, forward-fix hoặc phục hồi từ bản sao |
-| Đổi tên/xóa cột | Có thể phá binary cũ | Expand-Migrate-Contract; tránh drop trong rollback window |
-| Đổi semantics/enum | Khó đảo ngược nếu giá trị mới đã được ghi | Giữ compatibility reader hoặc roll-forward |
-| Data transformation mất thông tin | Không thể đảo ngược từ dữ liệu đã chuyển | Backup, mapping log và recovery plan |
-| DDL phá hủy | Có thể cần restore/forward-fix | Diễn tập trên bản sao tương đương production |
+| Change | Rollback feasibility | Approach |
+|---|---|---|
+| Additive column/table | Usually safe to retain when rolling back app | Keep expanded schema; revert app to compatible version |
+| Data backfill | Depends on mappings and concurrent writes | Reconcile, forward-fix, or recover from copies |
+| Rename/drop column | Can break old binaries | Expand-Migrate-Contract; avoid drops during rollback window |
+| Semantics/enum change | Hard to invert once new values are written | Keep compatibility readers or roll forward |
+| Lossy data transformation | Cannot invert from transformed data alone | Backups, mapping logs, and recovery plans |
+| Destructive DDL | May require restore/forward-fix | Rehearse on production-equivalent copies |
 
-### 11.2. Rollback ứng dụng, giữ schema mở rộng
+### 11.2. Rolling back application while keeping expanded schema
 
-Đây thường là lựa chọn an toàn hơn khi N+1 chỉ thêm cột hoặc bảng và N vẫn chạy được trên schema mới. Quay ứng dụng về N nhưng giữ cấu trúc database mới. Sau khi điều tra, nhóm có thể roll-forward code hoặc hoàn tất migration.
+This is usually safer when N+1 only added columns/tables and N still runs against the new schema. Revert the app to N while retaining the new DB structure. After investigation, teams can roll forward code or complete the migration.
 
-Không cần xóa cột mới chỉ để “đưa database về như cũ”. DDL xóa cột có thể gây lock, mất dữ liệu hoặc tạo thêm rủi ro.
+There is no need to drop new columns just to "make the database look like before." Column-dropping DDL can cause locks, data loss, or additional risk.
 
-### 11.3. Khi nào cần restore dữ liệu?
+### 11.3. When is data restore needed?
 
-Restore phù hợp khi dữ liệu bị hỏng hoặc mất và không thể sửa an toàn bằng forward-fix/reconciliation. Trước khi restore:
-- Xác định recovery point và dữ liệu phát sinh sau đó.
-- Tính RPO thực tế.
-- Xác định giao dịch cần replay từ log/queue/provider.
-- Kiểm tra ảnh hưởng tới các service dùng chung database.
-- Thử restore trên môi trường riêng và đo thời gian.
-- Có owner phê duyệt việc mất hoặc tái tạo dữ liệu.
+Restore fits when data is corrupted or lost and cannot be fixed safely via forward-fix/reconciliation. Before restoring:
+- Determine the recovery point and data written afterward.
+- Calculate actual RPO.
+- Identify transactions needing replay from logs/queues/providers.
+- Assess impact on other services sharing the database.
+- Test restore in an isolated environment and measure duration.
+- Obtain owner approval for any data loss or reconstruction.
 
-Không restore snapshot cũ một cách máy móc nếu sẽ làm mất giao dịch hợp lệ sau snapshot.
+Never restore an old snapshot mechanically if it will wipe valid transactions after the snapshot.
 
-## 12. Diễn tập queue, worker và tác vụ nền
+## 12. Rehearsing queues, workers, and background tasks
 
-Rollback consumer phải bảo toàn message đã được publish.
+Consumer rollback must preserve already-published messages.
 
-Kiểm tra:
-- Consumer N có đọc được message do producer N+1 tạo không?
-- Message nào đang in-flight hoặc chưa ack/commit?
-- Offset có được giữ đúng khi đổi binary không?
-- Retry/DLQ có chứa schema mới không?
-- Consumer có idempotent khi nhận lại message không?
-- Queue backlog có tăng vượt SLA không?
-- Event đã phát tiếp có side effect nào cần đối chiếu không?
+Check:
+- Can consumer N read messages created by producer N+1?
+- Which messages are in-flight or unacked/uncommitted?
+- Are offsets preserved cleanly when swapping binaries?
+- Do retries/DLQs contain new schemas?
+- Are consumers idempotent upon redelivery?
+- Does queue backlog grow past SLA?
+- Do downstream emitted events have side effects needing reconciliation?
 
-Trong diễn tập, dừng poll/fetch, drain handler, ack/commit những message hoàn tất và để broker giao lại message chưa hoàn tất. Không purge queue hoặc reset offset chỉ để làm dashboard hết lag.
+During drills, stop polling/fetching, drain handlers, ack/commit completed messages, and let the broker redeliver unfinished ones. Never purge queues or reset offsets merely to make dashboard lag hit zero.
 
-Sau rollback, chạy consumer với concurrency thấp, kiểm tra schema và business invariant, rồi tăng dần tốc độ. Đo riêng thời gian service API phục hồi và thời gian queue catch up.
+Post-rollback, restart consumers at low concurrency, verify schemas and business invariants, then ramp speed gradually. Measure API service recovery time separately from queue catch-up time.
 
-## 13. Kiểm tra dependency, cache, session và routing
+## 13. Checking dependencies, caches, sessions, and routing
 
-Một rollback ứng dụng có thể chưa phục hồi trải nghiệm nếu trạng thái phụ trợ vẫn ở phiên bản mới.
+An application rollback may still leave user experience broken if auxiliary state stays on the new version.
 
-| Thành phần | Vấn đề sau rollback | Cách xác minh/phục hồi |
-| --- | --- | --- |
-| Cache | v2 ghi serializer/key mà v1 không đọc được | Version hóa key, reader đa format hoặc invalidate có kiểm soát |
-| Session/token | Claim hoặc signing key mới không tương thích | Xác minh validator, key rotation và session lifetime |
-| DNS/Gateway | Traffic vẫn route tới endpoint mới | Kiểm tra route, weight, TTL và actual request version |
-| Connection pool | Connection cũ còn giữ session hoặc endpoint | Drain, reconnect và quan sát pool saturation |
-| Feature flag | Flag vẫn bật cho cohort lỗi | Xác nhận evaluation và propagation ở mọi replica |
-| Identity provider | Config/redirect/certificate mới còn hiệu lực | Kiểm tra login journey và trust configuration |
-| External provider | Payment/webhook đã thực hiện side effect | Tra cứu reference và reconciliation, không gọi lại bằng key mới |
-| Object storage/CDN | File hoặc cache asset mới đã phát ra | Kiểm tra versioning, cache invalidation và backward compatibility |
+| Component | Post-rollback issue | Verification/recovery approach |
+|---|---|---|
+| Cache | v2 wrote serializers/keys v1 cannot parse | Key versioning, multi-format readers, controlled invalidation |
+| Session/token | New claims or signing keys incompatible | Verify validators, key rotation, session lifetimes |
+| DNS/Gateway | Traffic still routes to new endpoint | Check routes, weights, TTLs, actual request versions |
+| Connection pool | Old connections hold stale sessions or endpoints | Drain, reconnect, monitor pool saturation |
+| Feature flag | Flag stays enabled for failing cohort | Confirm evaluation and propagation across all replicas |
+| Identity provider | New config/redirect/certificate active | Check login journeys and trust configurations |
+| External provider | Payment/webhook already executed side effects | Query references and reconcile; do not retry with new keys |
+| Object storage/CDN | New files or cached assets published | Check versioning, cache invalidation, backward compatibility |
 
-Không xóa cache toàn hệ thống như phản xạ mặc định. Cache invalidation có thể tạo stampede và làm database quá tải. Chọn phạm vi và tốc độ phù hợp.
+Never flush caches globally by reflex. Blanket cache invalidation can trigger stampedes and overload databases. Pick appropriate scope and pacing.
 
-## 14. Xác minh phục hồi bằng nhiều lớp bằng chứng
+## 14. Verifying recovery across multiple layers of evidence
 
-Một buổi diễn tập chỉ đạt khi có bằng chứng ở các lớp cần thiết.
+A rehearsal passes only when evidence covers all required layers.
 
-### 14.1. Workload
+### 14.1. Workloads
 
-- Deployment/ReplicaSet/Pod ở trạng thái mong muốn.
-- Đúng image digest/version.
-- Pod Ready, restart và termination ổn định.
-- Capacity đủ cho traffic hiện tại.
+- Deployments/ReplicaSets/Pods in desired state.
+- Exact image digest/version running.
+- Pods Ready; restarts and terminations stable.
+- Capacity sufficient for current traffic.
 
-### 14.2. Traffic và trải nghiệm
+### 14.2. Traffic and user experience
 
-- Routing thực tế tới version đúng.
-- Synthetic critical journey thành công.
-- Error rate, timeout và latency trong ngưỡng.
-- Không có cohort/region quan trọng bị che bởi metric tổng.
+- Live routing hits the right version.
+- Synthetic critical journeys succeed.
+- Error rates, timeouts, and latency within bounds.
+- No important cohorts/regions masked by global averages.
 
-### 14.3. Dữ liệu và nghiệp vụ
+### 14.3. Data and business logic
 
-- Record count, invariant và trạng thái giao dịch hợp lệ.
-- Không có duplicate payment/order ngoài quy tắc.
-- Event/queue được xử lý đúng và không mất message.
-- CDC/replication bắt kịp nếu liên quan.
-- Side effect ngoài được đối chiếu.
+- Record counts, invariants, and transaction states valid.
+- Zero duplicate payments/orders outside rules.
+- Events/queues processed accurately without dropped messages.
+- CDC/replication caught up if relevant.
+- External side effects reconciled.
 
-### 14.4. Ổn định
+### 14.4. Stability
 
-- Các chỉ số giữ trong ngưỡng qua cửa sổ quan sát.
-- Queue backlog giảm về mức bình thường.
-- Dependency không tiếp tục tăng saturation.
-- Không xuất hiện lỗi trễ từ job hoặc client cũ.
-- Người phụ trách xác nhận trạng thái.
+- Metrics hold within limits across the observation window.
+- Queue backlogs shrink back to normal.
+- Dependencies show no rising saturation.
+- No delayed failures emerge from jobs or old clients.
+- Accountable owners sign off on status.
 
-## 15. Tính thời gian phục hồi và so sánh với mục tiêu
+## 15. Calculating recovery times and comparing against targets
 
-Ví dụ một dịch vụ đặt RTO 15 phút và RPO 1 phút. Trong buổi diễn tập:
+Example: a service sets RTO at 15 minutes and RPO at 1 minute. During the drill:
 
-| Chỉ số | Kết quả đo | Mục tiêu | Đánh giá |
-| --- | ---: | ---: | --- |
-| MTTD | 1 phút 20 giây | ≤ 2 phút | Đạt |
-| Acknowledgement | 50 giây | ≤ 1 phút | Đạt |
-| Decision time | 1 phút 30 giây | ≤ 2 phút | Đạt |
-| Service recovery | 8 phút 30 giây | ≤ 15 phút | Đạt |
-| Data recovery | 12 phút | ≤ 15 phút | Đạt |
-| Stable recovery | 18 phút 30 giây | ≤ 15 phút nếu RTO bao gồm ổn định | Không đạt |
-| Data loss window | 20 giây | ≤ 1 phút | Đạt |
+| Metric | Measured | Target | Assessment |
+|---|---|---|---|
+| MTTD | 1 min 20 sec | ≤ 2 min | Pass |
+| Acknowledgement | 50 sec | ≤ 1 min | Pass |
+| Decision time | 1 min 30 sec | ≤ 2 min | Pass |
+| Service recovery | 8 min 30 sec | ≤ 15 min | Pass |
+| Data recovery | 12 min | ≤ 15 min | Pass |
+| Stable recovery | 18 min 30 sec | ≤ 15 min if RTO includes stability | Fail |
+| Data loss window | 20 sec | ≤ 1 min | Pass |
 
-Kết quả cho thấy endpoint phục hồi trong RTO 15 phút, nhưng trạng thái ổn định chỉ đạt sau 18 phút 30 giây. Nếu RTO của tổ chức được định nghĩa là Fully recovered, buổi diễn tập chưa đạt. Cần sửa định nghĩa hoặc cải thiện quy trình, không thay đổi nhãn kết quả để làm đẹp báo cáo.
+Results show endpoints recovered within the 15-minute RTO, yet full stability took 18 minutes 30 seconds. If organizational RTO is defined as Fully recovered, the drill failed. Adjust either definitions or workflows—never relabel results just to polish a report.
 
-RPO được đánh giá riêng qua dữ liệu mất hoặc transaction gap, không suy ra từ service recovery time.
+RPO is assessed separately via lost data or transaction gaps, never inferred from service recovery time.
 
-### 15.1. Phân tích phần thời gian chiếm nhiều nhất
+### 15.1. Analyzing the largest time contributors
 
-Tách tổng thời gian thành:
-- Phát hiện và route alert.
-- Xác nhận/triage.
-- Quyết định.
-- Thực thi rollback.
-- Startup/readiness/traffic drain.
+Break total duration into:
+- Alert detection and routing.
+- Acknowledgement/triage.
+- Decision making.
+- Rollback execution.
+- Startup/readiness/traffic draining.
 - Data reconciliation.
 - Stable observation.
 
-Ưu tiên cải thiện đoạn chiếm nhiều thời gian hoặc có biến động lớn giữa các lần diễn tập. Ví dụ nếu thao tác rollback chỉ mất 2 phút nhưng chờ phê duyệt mất 8 phút, tối ưu câu lệnh không giải quyết được điểm nghẽn chính.
+Focus improvements on the longest or highest-variance segments. For instance, if rollback commands take 2 minutes while waiting for approval takes 8 minutes, optimizing CLI flags will not fix the main bottleneck.
 
-## 16. Ghi nhận kết quả và cải thiện runbook
+## 16. Documenting results and improving runbooks
 
-Sau buổi diễn tập, tạo một record có thể kiểm tra lại.
+After the drill, produce an auditable record.
 
-| Trường | Nội dung |
-| --- | --- |
-| Exercise ID | Mã buổi diễn tập |
+| Field | Contents |
+|---|---|
+| Exercise ID | Drill identifier |
 | Service/release | Service, release ID, image digest |
 | Strategy/stage | Canary 10%, Blue-Green, Rolling Update... |
-| Scenario | Sự cố được mô phỏng |
+| Scenario | Simulated failure |
 | Start/end | T0, T_service, T_data, T_stable |
-| RTO/RPO | Mục tiêu áp dụng |
-| Actual recovery | Service/data/stable recovery time |
-| Data validation | Kết quả đối chiếu và sai lệch |
-| Evidence | Alert, deployment audit, logs, traces, dashboard |
+| RTO/RPO | Applicable targets |
+| Actual recovery | Service/data/stable recovery times |
+| Data validation | Reconciliation outcomes and discrepancies |
+| Evidence | Alerts, deployment audits, logs, traces, dashboards |
 | Outcome | Pass/Fail/Partial |
-| Blockers | Quyền, công cụ, thiếu thông tin, dependency |
-| Action items | Việc cần làm, owner, due date và cách xác minh |
+| Blockers | Permissions, tooling, missing info, dependencies |
+| Action items | Tasks, owners, due dates, verification criteria |
 
-### 16.1. Action item phải đo được
+### 16.1. Action items must be measurable
 
-Tránh ghi “cải thiện rollback”. Hãy ghi hành động cụ thể, ví dụ:
+Avoid vague items like "improve rollback." Write concrete actions, such as:
 
-- Bổ sung release ID và image digest vào dashboard trước ngày X.
-- Tự động kiểm tra revision ổn định trong pipeline.
-- Thêm synthetic checkout theo version và region.
-- Tạo test xác minh N đọc được schema sau migration.
-- Bổ sung inbox/idempotency cho consumer trước khi cho phép retry.
-- Diễn tập lại và chứng minh service recovery dưới 10 phút.
+- Add release ID and image digest labels to dashboards by date X.
+- Automate stable revision lookup in the pipeline.
+- Add per-version and per-region synthetic checkout checks.
+- Add tests verifying N can read post-migration schemas.
+- Add inbox/idempotency to consumers before allowing retries.
+- Re-rehearse and prove service recovery under 10 minutes.
 
-Mỗi action item cần owner, hạn hoàn thành và bằng chứng kiểm chứng.
+Each action item needs an owner, due date, and verification evidence.
 
-## 17. Những lỗi thường gặp khi diễn tập rollback
+## 17. Common mistakes during rollback rehearsals
 
-**Chỉ chạy lệnh undo.** Điều này chứng minh thao tác Kubernetes, không chứng minh người dùng đã phục hồi. Bổ sung synthetic journey, routing và business checks.
+**Only running `undo`.** This proves Kubernetes mechanics, not user recovery. Add synthetic journeys, routing checks, and business validations.
 
-**Không ghi baseline.** Không thể biết hệ thống đã trở lại bình thường hay chưa. Lưu baseline và SLO trước khi inject lỗi.
+**Skipping baseline capture.** Without a baseline, you cannot confirm normal operation returned. Save baselines and SLOs before injecting faults.
 
-**Không đo từ T0.** Chỉ đo execution time làm RTO có vẻ ngắn hơn thực tế. Ghi cả detect, decision, execution, data và stable time.
+**Failing to measure from T0.** Measuring only execution time makes RTO look artificially short. Track detection, decision, execution, data, and stability times.
 
-**Rollback ứng dụng cùng lúc xóa schema mới.** Có thể làm mất dữ liệu hoặc gây lock. Giữ schema mở rộng trong rollback window và dùng Expand-Migrate-Contract.
+**Dropping new schemas alongside app rollback.** Risks data loss or table locks. Keep expanded schemas through the rollback window using Expand-Migrate-Contract.
 
-**Bỏ qua queue và side effect.** API có thể xanh trong khi message bị mất hoặc payment bị trùng. Đối chiếu broker, worker và external provider.
+**Ignoring queues and side effects.** APIs can look green while messages are lost or payments duplicate. Reconcile brokers, workers, and external providers.
 
-**Dùng dữ liệu thật trong game day không kiểm soát.** Có thể tạo giao dịch hoặc tác động ngoài phạm vi. Dùng tenant/test data, sandbox và điều kiện dừng.
+**Using real data carelessly in game days.** Risks real transactions or unintended impact. Use test tenants/data, sandboxes, and stop conditions.
 
-**Không kiểm tra capacity của phiên bản cũ.** v1 có thể không đủ tải khi nhận lại 100% traffic. Kiểm tra autoscaling, connection pool và dependency trước khi rollback.
+**Skipping capacity checks on old versions.** v1 may choke when taking 100% traffic back. Verify autoscaling, connection pools, and dependencies before rolling back.
 
-**Đóng diễn tập ngay khi alert xanh.** Lỗi trễ hoặc backlog có thể xuất hiện sau đó. Duy trì cửa sổ ổn định và kiểm tra tác vụ nền.
+**Closing the drill the instant alerts turn green.** Delayed errors or backlogs can appear later. Hold the stability window and check background tasks.
 
-**Không diễn tập đủ thường xuyên.** Runbook, quyền và môi trường thay đổi. Lập lịch theo mức độ critical và sau các thay đổi lớn.
+**Rehearsing too infrequently.** Runbooks, permissions, and environments drift. Schedule drills by criticality and after major changes.
 
-## 18. Bài thực hành: đo RTO/RPO của rollback checkout
+## 18. Lab exercise: measuring checkout rollback RTO/RPO
 
-Một dịch vụ checkout triển khai v42 bằng Canary 10%. Sau 3 phút, synthetic checkout phát hiện lỗi 5xx và duplicate order ở cohort thử nghiệm. Hệ thống có:
-- Kubernetes Deployment với v41 và v42.
-- Database dùng chung, schema đã được Expand.
-- Queue order-events với consumer v41/v42.
-- Payment provider sandbox có idempotency key.
+A checkout service deploys v42 at 10% Canary. After 3 minutes, synthetic checkout detects 5xx errors and duplicate orders in the test cohort. The setup includes:
+- Kubernetes Deployments with v41 and v42.
+- Shared database with an already-expanded schema.
+- `order-events` queue with v41/v42 consumers.
+- Payment provider sandbox supporting idempotency keys.
 - Gateway weighted routing.
-- RTO mục tiêu 15 phút, RPO mục tiêu 1 phút.
+- Target RTO 15 minutes, target RPO 1 minute.
 
-Trong diễn tập, nhóm ghi nhận:
+During the drill, the team records:
 
-| Sự kiện | Thời điểm |
-| --- | --- |
-| Inject lỗi v42 | 09:00:00 |
-| Alert phát | 09:01:10 |
-| On-call xác nhận | 09:02:00 |
-| Quyết định rollback | 09:03:30 |
-| Pause Canary | 09:04:00 |
-| Traffic chuyển về v41 | 09:06:00 |
-| Synthetic checkout thành công | 09:07:30 |
-| Đối chiếu order/payment hoàn tất | 09:11:00 |
-| Queue catch up và ổn định | 09:17:00 |
+| Event | Time |
+|---|---|
+| Inject v42 fault | 09:00:00 |
+| Alert fires | 09:01:10 |
+| On-call acknowledges | 09:02:00 |
+| Rollback decided | 09:03:30 |
+| Canary paused | 09:04:00 |
+| Traffic shifted back to v41 | 09:06:00 |
+| Synthetic checkout succeeds | 09:07:30 |
+| Order/payment reconciliation completes | 09:11:00 |
+| Queue catches up and stabilizes | 09:17:00 |
 
-Hãy trả lời:
+Answer:
 
-1. MTTD, acknowledgement time, decision time và service recovery time là bao nhiêu?
-2. Data recovery time và stable recovery time là bao nhiêu?
-3. Nếu RTO được định nghĩa tới Service restored, diễn tập có đạt không?
-4. Nếu RTO được định nghĩa tới Fully recovered, kết quả ra sao?
-5. Cần xác minh gì trước khi đưa traffic 100% về v41?
-6. Xử lý duplicate order/payment và message đã publish thế nào?
-7. Vì sao không nên xóa schema mới ngay sau rollback?
-8. Đề xuất ba action items giúp giảm thời gian phục hồi lần sau.
+1. What are MTTD, acknowledgement time, decision time, and service recovery time?
+2. What are data recovery time and stable recovery time?
+3. If RTO is defined up to Service restored, did the drill pass?
+4. If RTO is defined up to Fully recovered, what is the outcome?
+5. What must be verified before shifting 100% traffic back to v41?
+6. How should duplicate orders/payments and published messages be handled?
+7. Why shouldn't the new schema be dropped immediately after rollback?
+8. Propose three action items to shorten recovery time next round.
 
-### Hướng giải quyết tham khảo
+### Reference guidance
 
-- MTTD = 1 phút 10 giây.
-- Acknowledgement time = 50 giây.
-- Decision time = 1 phút 30 giây.
-- Service recovery time = 7 phút 30 giây.
-- Data recovery time = 11 phút.
-- Stable recovery time = 17 phút.
+- MTTD = 1 minute 10 seconds.
+- Acknowledgement time = 50 seconds.
+- Decision time = 1 minute 30 seconds.
+- Service recovery time = 7 minutes 30 seconds.
+- Data recovery time = 11 minutes.
+- Stable recovery time = 17 minutes.
 
-Nếu RTO 15 phút kết thúc ở Service restored, kết quả đạt. Nếu RTO kết thúc ở Fully recovered và cần queue catch up/ổn định, kết quả không đạt vì mất 17 phút. Cần ghi rõ định nghĩa RTO trong service agreement.
+If the 15-minute RTO ends at Service restored, the drill passes. If RTO ends at Fully recovered requiring queue catch-up/stability, it fails at 17 minutes. Document the exact RTO definition in the service agreement.
 
-Trước khi đưa traffic 100% về v41, xác minh v41 đủ capacity, đọc được schema đã Expand, tương thích event còn trong queue, cache/session và feature flag ở trạng thái phù hợp. Đối chiếu order ID, payment provider reference, inbox/deduplication record và message đã ack/commit. Không tạo payment mới bằng idempotency key khác để “thử lại” giao dịch chưa rõ kết quả.
+Before routing 100% traffic back to v41, verify v41 has enough capacity, reads the expanded schema, handles events remaining in the queue, and has compatible cache/session and feature flag states. Reconcile order IDs, payment provider references, inbox/deduplication records, and acked/committed messages. Never issue a new payment with a different idempotency key to "retry" an uncertain transaction.
 
-Giữ schema mở rộng sau rollback. Điều tra duplicate và dữ liệu do v42 ghi; chỉ contract khi hết rollback window và mọi reader/writer cũ đã được xử lý. Action items có thể gồm tự động hóa pause/traffic switch, thêm dashboard theo version và queue, và bổ sung reconciliation/idempotency test cho order/payment.
+Keep the expanded schema after rollback. Investigate duplicates and data written by v42; contract only after the rollback window closes and all old readers/writers are resolved. Action items might include automating pause/traffic switching, adding per-version and queue dashboards, and adding order/payment reconciliation/idempotency tests.
 
-## 19. Checklist tổ chức rollback rehearsal
+## 19. Rollback rehearsal checklist
 
-### Trước diễn tập
+### Before the drill
 
-- [ ] Có giả thuyết, phạm vi, mục tiêu RTO/RPO và tiêu chí thành công.
-- [ ] Đã định nghĩa T0, Service restored, Data safe và Stable.
-- [ ] Có owner, exercise lead, operator và observer/timekeeper.
-- [ ] Xác minh cluster/context, release ID, image digest và revision ổn định.
-- [ ] Kiểm tra capacity phiên bản cũ và compatibility database/event/cache.
-- [ ] Có dashboard, log, trace, synthetic monitor và deployment audit.
-- [ ] Có điều kiện dừng, phạm vi dữ liệu và phương án khôi phục.
-- [ ] Đã thông báo các nhóm liên quan và xác nhận quyền thao tác.
+- [ ] Hypothesis, scope, RTO/RPO targets, and success criteria defined.
+- [ ] T0, Service restored, Data safe, and Stable milestones defined.
+- [ ] Owner, exercise lead, operator, and observer/timekeeper assigned.
+- [ ] Cluster/context, release ID, image digest, and stable revision verified.
+- [ ] Old version capacity and database/event/cache compatibility checked.
+- [ ] Dashboards, logs, traces, synthetic monitors, and deployment audits ready.
+- [ ] Stop conditions, data boundaries, and fallback recovery plan established.
+- [ ] Stakeholder teams notified and operator permissions confirmed.
 
-### Trong diễn tập
+### During the drill
 
-- [ ] Ghi timestamp từ nguồn có bằng chứng.
-- [ ] Đo detect, acknowledgement, decision và execution riêng.
-- [ ] Pause rollout và kiểm tra blast radius.
-- [ ] Thực hiện rollback/traffic switch theo runbook.
-- [ ] Xác minh Pod, routing, synthetic journey và SLO.
-- [ ] Đối chiếu database, queue, payment và side effect.
-- [ ] Theo dõi backlog và cửa sổ ổn định.
-- [ ] Dừng diễn tập nếu vượt guardrail hoặc có nguy cơ dữ liệu thật.
+- [ ] Timestamps recorded from verifiable sources.
+- [ ] Detection, acknowledgement, decision, and execution measured separately.
+- [ ] Rollout paused and blast radius inspected.
+- [ ] Rollback/traffic switch executed per runbook.
+- [ ] Pods, routing, synthetic journeys, and SLOs verified.
+- [ ] Databases, queues, payments, and side effects reconciled.
+- [ ] Backlogs and stability window monitored.
+- [ ] Drill halted if guardrails breach or real data is at risk.
 
-### Sau diễn tập
+### After the drill
 
-- [ ] Tính service/data/stable recovery time.
-- [ ] Đánh giá RTO/RPO theo định nghĩa đã thống nhất.
-- [ ] Lưu evidence và ghi rõ ngoại lệ.
-- [ ] Xác định bottleneck và nguyên nhân.
-- [ ] Tạo action item có owner, hạn và cách xác minh.
-- [ ] Cập nhật runbook/dashboard/test sau khi thay đổi.
-- [ ] Lên lịch diễn tập lại cho các điểm chưa đạt.
+- [ ] Service/data/stable recovery times calculated.
+- [ ] RTO/RPO evaluated against agreed definitions.
+- [ ] Evidence archived with explicit exceptions noted.
+- [ ] Bottlenecks and root causes identified.
+- [ ] Action items created with owners, due dates, and verification methods.
+- [ ] Runbooks/dashboards/tests updated after changes.
+- [ ] Follow-up rehearsal scheduled for unmet criteria.
 
-## 20. Nguyên tắc vận hành cần nhớ
+## 20. Operational principles to remember
 
-Diễn tập rollback phải kiểm tra toàn bộ hành trình từ lúc sự cố bắt đầu đến khi dịch vụ và dữ liệu thực sự an toàn. Hãy tách RTO khỏi RPO, định nghĩa rõ mốc Service restored, Data safe và Stable, rồi ghi timestamp có bằng chứng cho từng bước. Thời gian chạy lệnh rollback chỉ là một phần nhỏ của thời gian phục hồi.
+Rollback rehearsals must test the entire journey from incident onset until both service and data are genuinely safe. Separate RTO from RPO, define Service restored, Data safe, and Stable milestones explicitly, and log evidence-backed timestamps for every step. Command execution time is only a small fraction of total recovery time.
 
-Chọn kịch bản có phạm vi kiểm soát, xác minh capacity và compatibility trước khi thực hiện, giữ dữ liệu và message an toàn, rồi kiểm tra critical journey cùng business invariant. Nếu rollback ứng dụng không an toàn với schema hoặc dữ liệu mới, cân nhắc giữ schema mở rộng, roll-forward hoặc phục hồi dữ liệu theo kế hoạch. Sau mỗi lần diễn tập, chuyển các điểm nghẽn thành action item có owner và diễn tập lại để chứng minh thời gian phục hồi đã cải thiện.
+Choose controlled-scope scenarios, verify capacity and compatibility before acting, protect data and messages, and validate critical journeys alongside business invariants. If application rollback is unsafe against new schemas or data, consider keeping expanded schemas, rolling forward, or executing planned data recovery. After each drill, convert bottlenecks into owned action items and re-rehearse to prove recovery times improved.

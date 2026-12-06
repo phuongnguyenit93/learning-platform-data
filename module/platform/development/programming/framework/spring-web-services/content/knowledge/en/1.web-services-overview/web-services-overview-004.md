@@ -1,55 +1,55 @@
-# Spring-WS, JAX-WS và Apache CXF: mô hình lập trình và ranh giới trách nhiệm
+# Spring-WS, JAX-WS, and Apache CXF: Programming Models and Responsibility Boundaries
 
-> **Chương:** Tổng quan Spring-WS  
-> **Trọng tâm:** Phân biệt mô hình endpoint theo thông điệp của Spring Web Services (Spring-WS), chuẩn API JAX-WS và nền tảng triển khai Apache CXF; từ đó chọn đúng công cụ khi phát triển SOAP theo hướng **contract-first**.
+> **Chapter:** Spring-WS Overview  
+> **Focus:** Distinguish the message-based endpoint model of Spring Web Services (Spring-WS), the JAX-WS API standard, and the Apache CXF runtime platform; from there, choose the right tool when developing **contract-first** SOAP services.
 
-## 1. Ba tên gọi, ba vai trò không cùng một tầng
+## 1. Three names, three roles across different layers
 
-Khi tích hợp SOAP trong Java, các tên **Spring-WS**, **JAX-WS** và **Apache CXF** thường xuất hiện cạnh nhau. Tuy nhiên, không nên xem chúng đơn giản là ba thư viện có thể thay thế nhau từng API:
+When integrating SOAP in Java, the names **Spring-WS**, **JAX-WS**, and **Apache CXF** frequently appear side by side. However, they should not be viewed simply as three libraries that can replace each other API-for-API:
 
-- **Spring-WS (Spring Web Services)** là framework của hệ sinh thái Spring chuyên xử lý *XML message*. Endpoint được định tuyến chủ yếu theo nội dung SOAP Body, thường bằng `QName` của phần tử XML gốc. Thiết kế contract-first với XSD/WSDL là cách làm trung tâm.
-- **JAX-WS** là tên lịch sử của **Java API for XML Web Services**; các phiên bản thuộc hệ Jakarta EE được gọi là **Jakarta XML Web Services**. Đây là **đặc tả/API lập trình** cho SOAP service và client, chẳng hạn `@WebService`, `@WebMethod`, `Service` và `BindingProvider`. API cần có một **runtime triển khai** để nhận, gửi và xử lý SOAP.
-- **Apache CXF** là **framework/runtime** cung cấp triển khai JAX-WS, công cụ sinh mã từ WSDL, transport, interceptor và nhiều khả năng WS-*; CXF cũng hỗ trợ JAX-RS cho REST. Vì vậy, **JAX-WS và CXF có thể đi cùng nhau**: mã ứng dụng dùng API JAX-WS, còn CXF thực thi nó.
+- **Spring-WS (Spring Web Services)** is a framework in the Spring ecosystem dedicated to handling *XML messages*. Endpoints are routed primarily by SOAP Body content, typically via the `QName` of the root XML element. Contract-first design with XSD/WSDL is the central approach.
+- **JAX-WS** is the historical name of **Java API for XML Web Services**; versions under Jakarta EE are called **Jakarta XML Web Services**. It is a **programming specification/API** for SOAP services and clients, such as `@WebService`, `@WebMethod`, `Service`, and `BindingProvider`. The API requires an **implementation runtime** to receive, send, and process SOAP.
+- **Apache CXF** is a **framework/runtime** providing a JAX-WS implementation, WSDL code-generation tools, transports, interceptors, and many WS-* capabilities; CXF also supports JAX-RS for REST. Thus, **JAX-WS and CXF can go together**: application code uses the JAX-WS API, while CXF executes it.
 
-Điểm quan trọng nhất: **Spring-WS và JAX-WS khác nhau về mô hình lập trình; JAX-WS và CXF khác nhau về mức trừu tượng**. Một dự án có thể chạy endpoint JAX-WS bằng CXF mà không dùng Spring-WS; hoặc dùng Spring-WS hoàn toàn không cần runtime JAX-WS. CXF tích hợp được với Spring, nhưng điều đó không biến endpoint CXF thành `@Endpoint` của Spring-WS.
+The most important point: **Spring-WS and JAX-WS differ in programming model; JAX-WS and CXF differ in abstraction level**. A project can run JAX-WS endpoints on CXF without Spring-WS, or use Spring-WS with no JAX-WS runtime at all. CXF integrates with Spring, yet doing so does not turn a CXF endpoint into a Spring-WS `@Endpoint`.
 
-| Câu hỏi | Spring-WS | JAX-WS / Jakarta XML WS | Apache CXF |
+| Question | Spring-WS | JAX-WS / Jakarta XML WS | Apache CXF |
 |---|---|---|---|
-| Bản chất | Framework SOAP của Spring | Đặc tả và API chuẩn | Runtime/framework, có triển khai JAX-WS |
-| Đơn vị lập trình chính | XML payload, `@Endpoint`, `@PayloadRoot` | Service/port, Java operation, `@WebService`, `@WebMethod` | Endpoint JAX-WS hoặc API riêng của CXF |
-| Điểm xuất phát quen thuộc | XSD/WSDL, rồi ánh xạ request/response | Có thể code-first hoặc WSDL-first | Có thể Java-first hoặc WSDL-first |
-| Định tuyến request | `MessageDispatcher`, endpoint mapping theo payload hoặc SOAP action | Runtime ánh xạ SOAP operation với service/port/method theo binding | Bus, transport, interceptor chain và frontend JAX-WS |
-| SOAP client | `WebServiceTemplate` | `Service` và proxy `port` | Proxy JAX-WS, client API/cấu hình CXF |
-| Ánh xạ XML ↔ Java | JAXB, DOM, `Source`, StAX, v.v. tùy adapter | Binding theo đặc tả; JAXB là cơ chế thường gặp | JAXB và data binding khác do CXF cung cấp |
-| Điểm mở rộng | `EndpointInterceptor`, resolver, marshaller | Handler và API mở rộng chuẩn | CXF interceptor, feature, policy, transport |
-| WS-Security | Tích hợp WSS4J qua Spring-WS Security | Phụ thuộc runtime; API JAX-WS không tự bảo đảm mọi tính năng WS-* | WSS4J, policy và các extension của CXF |
+| Nature | Spring's SOAP framework | Standard specification and API | Runtime/framework, includes a JAX-WS implementation |
+| Primary programming unit | XML payload, `@Endpoint`, `@PayloadRoot` | Service/port, Java operations, `@WebService`, `@WebMethod` | JAX-WS endpoints or CXF-specific APIs |
+| Typical starting point | XSD/WSDL, then map requests/responses | Can be code-first or WSDL-first | Can be Java-first or WSDL-first |
+| Request routing | `MessageDispatcher`, endpoint mapping by payload or SOAP action | Runtime maps SOAP operation to service/port/method per binding | Bus, transport, interceptor chain, and JAX-WS frontend |
+| SOAP client | `WebServiceTemplate` | `Service` and `port` proxy | JAX-WS proxy, CXF client APIs/configuration |
+| XML ↔ Java mapping | JAXB, DOM, `Source`, StAX, etc., depending on adapter | Spec-compliant binding; JAXB is most common | JAXB and other data bindings provided by CXF |
+| Extension points | `EndpointInterceptor`, resolvers, marshallers | Handlers and standard extension APIs | CXF interceptors, features, policies, transports |
+| WS-Security | Integrates WSS4J via Spring-WS Security | Runtime-dependent; JAX-WS API alone does not guarantee all WS-* features | WSS4J, policies, and CXF extensions |
 
-**Lưu ý tên gói Java:** mã cũ thường import `javax.jws.*`, `javax.xml.ws.*`, `javax.xml.bind.*`; hệ Jakarta mới dùng `jakarta.jws.*`, `jakarta.xml.ws.*`, `jakarta.xml.bind.*`. Không trộn tùy tiện các bộ API/runtime giữa hai thế hệ. Từ JDK 11, JAX-WS và JAXB không còn được đóng gói sẵn trong JDK như thời Java 8; cần khai báo dependency và công cụ sinh mã tương ứng.
+**Java package note:** legacy code often imports `javax.jws.*`, `javax.xml.ws.*`, `javax.xml.bind.*`; modern Jakarta stacks use `jakarta.jws.*`, `jakarta.xml.ws.*`, `jakarta.xml.bind.*`. Never mix API/runtime stacks across these two generations arbitrarily. Since JDK 11, JAX-WS and JAXB are no longer bundled in the JDK as in Java 8; you must declare the corresponding dependencies and code-generation tools.
 
-## 2. Ranh giới quan trọng nhất nằm ở SOAP contract
+## 2. The most important boundary lies in the SOAP contract
 
-**Contract-first** nghĩa là xác định dữ liệu và giao thức mà hai hệ thống trao đổi **trước** khi thiết kế lớp Java triển khai:
+**Contract-first** means defining the data and protocol exchanged by two systems **before** designing the implementing Java classes:
 
-1. **XSD** quy định tên phần tử, namespace, cấu trúc, kiểu dữ liệu và ràng buộc của XML.
-2. **WSDL** mô tả service, operation, message, port, binding, endpoint và cách đặt payload vào SOAP.
-3. **SOAP** là định dạng thông điệp trên đường truyền, gồm `Envelope`, phần `Header` tùy chọn, `Body` và quy ước `Fault`.
-4. **Java framework/runtime** đọc và phát XML theo contract; lớp endpoint, proxy hay JAXB chỉ là cách hiện thực phía trong.
+1. **XSD** defines element names, namespaces, structure, data types, and XML constraints.
+2. **WSDL** describes services, operations, messages, ports, bindings, endpoints, and how payloads sit in SOAP.
+3. **SOAP** is the over-the-wire message format consisting of `Envelope`, optional `Header`, `Body`, and `Fault` conventions.
+4. **The Java framework/runtime** reads and emits XML per the contract; endpoint classes, proxies, or JAXB are purely internal implementation details.
 
 ```mermaid
 flowchart TB
-    C["Contract dùng chung: XSD + WSDL"] --> Consumer["Client từ Java, .NET, hệ thống khác"]
-    C --> Server["Service phía Java"]
-    Consumer -->|"SOAP XML qua HTTP(S), hoặc transport phù hợp"| Server
-    Server --> Choice{"Mô hình lập trình"}
+    C["Shared contract: XSD + WSDL"] --> Consumer["Clients in Java, .NET, or other systems"]
+    C --> Server["Java-side service"]
+    Consumer -->|"SOAP XML over HTTP(S), or suitable transport"| Server
+    Server --> Choice{"Programming model"}
     Choice --> WS["Spring-WS: MessageDispatcher → @Endpoint"]
-    Choice --> JAX["JAX-WS API → runtime, ví dụ Apache CXF"]
+    Choice --> JAX["JAX-WS API → runtime, e.g., Apache CXF"]
 ```
 
-Đối tác phía ngoài **không cần biết** server dùng Spring-WS, CXF hay một stack khác. Điều quyết định khả năng tương thích là **WSDL/XSD và thông điệp SOAP thực tế**: `targetNamespace`, QName của body, tên operation, document/literal binding, SOAP version, header, fault, chính sách bảo mật… Nếu thay thư viện mà vô tình đổi WSDL, client vẫn có thể hỏng dù mã Java phía server biên dịch thành công.
+External partners **do not need to know** whether the server runs Spring-WS, CXF, or another stack. What determines compatibility is **the WSDL/XSD and actual SOAP messages**: `targetNamespace`, body QName, operation names, document/literal binding, SOAP version, headers, faults, security policies, etc. Swapping libraries and accidentally altering the WSDL can still break clients even though server-side Java compiles cleanly.
 
-### Ví dụ contract của dịch vụ tra cứu đơn hàng
+### Example contract for an order lookup service
 
-Giả sử nghiệp vụ yêu cầu gửi `orderId` và nhận `status`. Ta định nghĩa XSD trước; ví dụ dưới đây là phần cốt lõi của `orders.xsd`:
+Suppose the business requirement is to send `orderId` and receive `status`. We define the XSD first; the example below shows the core of `orders.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,7 +75,7 @@ Giả sử nghiệp vụ yêu cầu gửi `orderId` và nhận `status`. Ta đ�
 </xs:schema>
 ```
 
-Một SOAP 1.1 request hợp lệ về mặt cấu trúc cho XSD này có thể là:
+A structurally valid SOAP 1.1 request for this XSD could be:
 
 ```xml
 <soapenv:Envelope
@@ -90,11 +90,11 @@ Một SOAP 1.1 request hợp lệ về mặt cấu trúc cho XSD này có thể 
 </soapenv:Envelope>
 ```
 
-Ở đây `GetOrderRequest` và namespace `urn:demo:orders:v1` là dữ liệu **trên wire**, không phải tên phương thức Java. Một client CXF/JAX-WS vẫn có thể gọi server Spring-WS nếu cả hai khớp cùng WSDL, binding và các yêu cầu vận hành.
+Here `GetOrderRequest` and namespace `urn:demo:orders:v1` are data **on the wire**, not Java method names. A CXF/JAX-WS client can still call a Spring-WS server as long as both match the same WSDL, binding, and operational requirements.
 
-## 3. Mô hình Spring-WS: nhận thông điệp, xử lý payload
+## 3. Spring-WS model: receive messages, process payloads
 
-Trong Spring-WS, `MessageDispatcherServlet` tiếp nhận SOAP request và chuyển cho `MessageDispatcher`. Dispatcher dùng endpoint mapping, endpoint adapter cùng các thành phần liên quan để gọi handler phù hợp. Một mô hình phổ biến là định tuyến bằng `@PayloadRoot`, dựa vào **namespace** và **localPart** của phần tử XML đầu tiên trong SOAP Body.
+In Spring-WS, `MessageDispatcherServlet` receives the SOAP request and hands it to `MessageDispatcher`. The dispatcher uses endpoint mappings, endpoint adapters, and related components to invoke the right handler. A common pattern is routing via `@PayloadRoot`, based on the **namespace** and **localPart** of the first XML element in the SOAP Body.
 
 ```java
 @Endpoint
@@ -111,14 +111,14 @@ public class OrdersEndpoint {
     }
 
     private String findStatus(String orderId) {
-        return "PROCESSING"; // Minh họa; thực tế gọi tầng nghiệp vụ.
+        return "PROCESSING"; // Illustrative; in practice, call the business layer.
     }
 }
 ```
 
-`GetOrderRequest` và `GetOrderResponse` trong ví dụ là **lớp JAXB tương ứng với XSD**, được sinh từ schema hoặc xây dựng với annotation JAXB phù hợp. Cần bảo đảm có XML binding và method argument/return adapter hỗ trợ kiểu đối tượng được sử dụng; JAXB không tự phát sinh chỉ vì thêm `@Endpoint`.
+`GetOrderRequest` and `GetOrderResponse` in the example are **JAXB classes matching the XSD**, generated from the schema or written with appropriate JAXB annotations. You must ensure XML binding and method argument/return adapters support the types used; JAXB is not generated automatically merely by adding `@Endpoint`.
 
-Một cấu hình minh họa để cung cấp WSDL 1.1 từ schema trong ứng dụng Spring-WS:
+An illustrative configuration to expose WSDL 1.1 from a schema in a Spring-WS application:
 
 ```java
 @Configuration
@@ -142,9 +142,9 @@ public class WsConfig {
 }
 ```
 
-Để cấu hình trên hoạt động qua HTTP còn cần đăng ký `MessageDispatcherServlet` và mapping URL thích hợp, ví dụ `/ws/*` (hoặc dùng auto-configuration phù hợp với phiên bản Spring Boot). Khi servlet được map như vậy, bean WSDL tên `orders` thường được công bố tại `/ws/orders.wsdl`. `DefaultWsdl11Definition` suy ra operation theo các hậu tố mặc định `Request`/`Response`; do đó cách đặt tên `GetOrderRequest` và `GetOrderResponse` trong ví dụ là có chủ ý. **WSDL sinh động** cần được kiểm tra và ổn định hóa trước khi công bố cho đối tác; nếu WSDL được cung cấp cố định từ bên ngoài, cần tuân thủ nguyên bản contract đó.
+For this configuration to work over HTTP, you also need to register `MessageDispatcherServlet` and a suitable URL mapping such as `/ws/*` (or use auto-configuration appropriate for your Spring Boot version). When the servlet is mapped that way, the WSDL bean named `orders` is typically exposed at `/ws/orders.wsdl`. `DefaultWsdl11Definition` infers operations using default `Request`/`Response` suffixes; hence naming `GetOrderRequest` and `GetOrderResponse` in the example is intentional. **Dynamically generated WSDLs** should be inspected and stabilized before publishing to partners; if a static WSDL is supplied externally, adhere strictly to that contract.
 
-Luồng xử lý thường có dạng:
+The processing flow typically looks like:
 
 ```text
 HTTP → MessageDispatcherServlet → MessageDispatcher
@@ -153,19 +153,19 @@ HTTP → MessageDispatcherServlet → MessageDispatcher
      → response payload → SOAP response
 ```
 
-Các ranh giới trách nhiệm trong Spring-WS khá rõ:
+Responsibility boundaries in Spring-WS are quite clear:
 
-- **XSD/WSDL:** hợp đồng bên ngoài, version và tương thích dữ liệu.
-- **`@Endpoint`:** ánh xạ thông điệp đến use case nghiệp vụ; không nên nhồi truy vấn database, quy tắc nghiệp vụ phức tạp hay logic xác thực phân tán vào đây.
-- **JAXB/marshaller:** chuyển đổi XML ↔ Java; không thay thế kiểm tra ràng buộc nghiệp vụ.
-- **`EndpointInterceptor`, resolver:** ghi log an toàn, kiểm tra schema, xử lý SOAP fault và các quan tâm xuyên suốt.
-- **`WebServiceTemplate`:** client gửi/nhận SOAP, quản lý marshalling, transport, callback và lỗi phía client.
+- **XSD/WSDL:** external contract, versioning, and data compatibility.
+- **`@Endpoint`:** maps the message to a business use case; avoid stuffing database queries, complex business rules, or distributed authentication logic here.
+- **JAXB/marshaller:** converts between XML and Java; does not replace business constraint validation.
+- **`EndpointInterceptor`, resolvers:** safe logging, schema validation, SOAP fault handling, and cross-cutting concerns.
+- **`WebServiceTemplate`:** client sending/receiving SOAP, managing marshalling, transport, callbacks, and client-side errors.
 
-Điểm mạnh của Spring-WS là giữ trọng tâm ở **message contract**. Điều này rất phù hợp khi doanh nghiệp đang sở hữu XSD chặt chẽ, muốn tách XML boundary khỏi domain model và cần phát triển SOAP theo contract-first.
+Spring-WS's strength lies in keeping the focus on the **message contract**. This fits particularly well when an organization owns strict XSDs, wants to decouple XML boundaries from domain models, and needs contract-first SOAP development.
 
-## 4. Mô hình JAX-WS: service, port và Java operation
+## 4. JAX-WS model: service, port, and Java operations
 
-JAX-WS cung cấp bộ annotation và API chuẩn để biểu diễn web service dưới dạng các operation Java. Trong mô hình **code-first**, runtime có thể dựa trên method/annotation để xuất WSDL:
+JAX-WS provides a standard set of annotations and APIs to express web services as Java operations. In a **code-first** model, the runtime can derive and publish a WSDL from methods/annotations:
 
 ```java
 import jakarta.jws.WebMethod;
@@ -183,15 +183,15 @@ public class OrdersServiceEndpoint {
 }
 ```
 
-Đây là **ví dụ riêng về code-first**, không ngụ ý rằng nó tạo WSDL giống hệt XSD `GetOrderRequest` ở phần trước. Tùy wrapper style, annotation và binding, runtime có thể sinh message XML khác với contract mong muốn. Với hệ thống tích hợp có WSDL cố định, **đừng bắt đầu bằng đoạn code-first rồi mặc định client sẽ tương thích**.
+This is a **separate code-first example**, not implying that it generates a WSDL identical to the `GetOrderRequest` XSD in the previous section. Depending on wrapper style, annotations, and bindings, the runtime may emit XML messages that differ from the intended contract. In integrations with a fixed WSDL, **do not start with a code-first snippet and assume clients will be compatible**.
 
-Trong mô hình **WSDL-first** của JAX-WS, thường dùng công cụ như `wsimport` hoặc `wsdl2java` để sinh:
+In the **WSDL-first** model of JAX-WS, tools such as `wsimport` or `wsdl2java` are typically used to generate:
 
-1. **SEI (Service Endpoint Interface)** có `@WebService` mô tả operation/binding từ WSDL.
-2. **JAXB model** cho kiểu XML dùng trong message.
-3. **Service/port proxy** ở phía client.
+1. **SEI (Service Endpoint Interface)** annotated with `@WebService` describing operations/bindings from the WSDL.
+2. **JAXB model** for XML types used in messages.
+3. **Service/port proxy** on the client side.
 
-Lớp triển khai phía server viết logic cho interface đã sinh, chẳng hạn (chữ ký method là minh họa và phải tuân thủ đúng SEI mà công cụ sinh ra):
+The server implementation class writes logic for the generated interface, for example (the method signature is illustrative and must match the exact SEI generated by the tool):
 
 ```java
 @WebService(endpointInterface = "demo.orders.OrdersPortType")
@@ -205,24 +205,24 @@ public class OrdersPortImpl implements OrdersPortType {
 }
 ```
 
-Trên thực tế chữ ký method phụ thuộc WSDL và quy tắc parameter style; code sinh ra có thể *unwrap* request/response thành các tham số khác. **Đọc SEI được sinh**, không sửa tay để khớp một chữ ký tưởng tượng.
+In practice, method signatures depend on the WSDL and parameter style rules; generated code may *unwrap* requests/responses into separate parameters. **Read the generated SEI** rather than hand-editing it to fit an imagined signature.
 
-Ở phía client, ứng dụng gọi proxy gần giống gọi một Java method, nhưng runtime vẫn gửi SOAP:
+On the client side, the application calls the proxy almost like a normal Java method, while the runtime still sends SOAP:
 
 ```java
-// OrdersService và OrdersPortType do công cụ WSDL-first sinh ra.
+// OrdersService and OrdersPortType are generated by WSDL-first tooling.
 OrdersService service = new OrdersService();
 OrdersPortType port = service.getOrdersPort();
 GetOrderResponse response = port.getOrder(request);
 ```
 
-Các tên `getOrdersPort()`/`getOrder()` phụ thuộc WSDL và mã sinh; chúng chỉ là ví dụ minh họa. `BindingProvider` cho phép cấu hình endpoint address, request context và một số thuộc tính binding của proxy. **JAX-WS chỉ định API và quy tắc tương tác**; việc mở cổng HTTP, triển khai runtime, tích hợp servlet, SOAP handler, bảo mật và công cụ build còn cần lựa chọn tương thích bên ngoài API.
+Names like `getOrdersPort()`/`getOrder()` depend on the WSDL and generated code; they are illustrative only. `BindingProvider` allows configuring the endpoint address, request context, and certain proxy binding properties. **JAX-WS specifies only the API and interaction rules**; opening HTTP ports, deploying a runtime, servlet integration, SOAP handlers, security, and build tooling still require compatible choices outside the API.
 
-## 5. Apache CXF: runtime và lớp tích hợp
+## 5. Apache CXF: runtime and integration layer
 
-CXF có thể **triển khai JAX-WS**: lớp ứng dụng giữ các annotation/SEI chuẩn, còn CXF đảm nhiệm tạo endpoint, xử lý SOAP binding, data binding, transport, interceptor, feature và policy. CXF cũng cung cấp `wsdl2java` để sinh mã WSDL-first, `java2ws` cho một số trường hợp Java-first và các phương án cấu hình endpoint/client tích hợp với Spring.
+CXF can **implement JAX-WS**: application classes keep the standard annotations/SEI, while CXF handles endpoint creation, SOAP binding, data binding, transports, interceptors, features, and policies. CXF also supplies `wsdl2java` for WSDL-first generation, `java2ws` for certain Java-first scenarios, and Spring-integrated endpoint/client configuration options.
 
-Ví dụ khái niệm khi công bố một service JAX-WS thông qua CXF:
+Conceptual example when publishing a JAX-WS service via CXF:
 
 ```java
 JaxWsServerFactoryBean factory = new JaxWsServerFactoryBean();
@@ -232,122 +232,122 @@ factory.setAddress("http://localhost:8080/services/orders");
 factory.create();
 ```
 
-Đây là **mảnh cấu hình runtime**, không phải một chương trình đầy đủ: ứng dụng còn phải có dependency CXF, transport/server phù hợp và interface/implementation hợp lệ. Cách công bố endpoint trong Spring Boot hoặc servlet container có thể khác.
+This is a **runtime configuration fragment**, not a complete program: the application still needs CXF dependencies, an appropriate transport/server, and valid interface/implementation classes. Publishing endpoints in Spring Boot or a servlet container may look different.
 
-Điểm mạnh riêng của CXF nằm ở **chuỗi xử lý và khả năng tích hợp**: một `Interceptor` có thể xử lý thông điệp ở các pha inbound/outbound; `Feature` đóng gói cấu hình; WS-Security/WSS4J và WS-SecurityPolicy hỗ trợ nhiều yêu cầu bảo mật doanh nghiệp, với phiên bản và module phù hợp. Khi đối tác trao WSDL + policy yêu cầu chữ ký XML, mã hóa, timestamp, token hoặc MTOM, cần xem **runtime cụ thể** có hỗ trợ đúng profile và cấu hình hay không.
+CXF's distinct strength lies in its **processing pipeline and integration breadth**: an `Interceptor` can process messages across inbound/outbound phases; a `Feature` encapsulates configuration; WS-Security/WSS4J and WS-SecurityPolicy support diverse enterprise security requirements with the right versions and modules. When a partner provides a WSDL + policy requiring XML signatures, encryption, timestamps, tokens, or MTOM, check whether the **specific runtime** supports the exact profile and configuration.
 
-**Không đồng nhất ba khái niệm sau:**
+**Do not conflate these three concepts:**
 
-| Khái niệm | Nó chịu trách nhiệm gì? | Ví dụ |
+| Concept | What is it responsible for? | Examples |
 |---|---|---|
-| API/specification | Quy ước lập trình và semantics portable | `@WebService`, `BindingProvider` của Jakarta XML WS |
-| Runtime/framework | Thực hiện dispatch, SOAP binding, transport, bảo mật, lifecycle | Apache CXF, Eclipse Metro; Spring-WS là một framework SOAP theo API riêng |
-| Contract | Giao diện XML mà các hệ thống cam kết trao đổi | `orders.xsd`, `orders.wsdl`, fault và chính sách giao tiếp |
+| API/specification | Programming conventions and portable semantics | `@WebService`, `BindingProvider` from Jakarta XML WS |
+| Runtime/framework | Dispatching, SOAP binding, transport, security, lifecycle | Apache CXF, Eclipse Metro; Spring-WS is a SOAP framework with its own API |
+| Contract | XML interface that systems commit to exchanging | `orders.xsd`, `orders.wsdl`, faults, and communication policies |
 
-Việc dùng **Spring Framework/Boot** để quản lý bean của CXF cũng không làm cho CXF trở thành Spring-WS: `@WebService`/SEI của CXF và `@Endpoint`/`@PayloadRoot` của Spring-WS thuộc hai cơ chế dispatch khác nhau.
+Using **Spring Framework/Boot** to manage CXF beans does not turn CXF into Spring-WS either: CXF's `@WebService`/SEI and Spring-WS's `@Endpoint`/`@PayloadRoot` belong to two different dispatch mechanisms.
 
-## 6. Cùng nghiệp vụ, hai cách xây endpoint
+## 6. Same business logic, two ways to build an endpoint
 
-Giả sử WSDL quy định operation lấy trạng thái đơn hàng:
+Suppose the WSDL defines an operation to fetch order status:
 
-| Khâu | Spring-WS | JAX-WS chạy bằng CXF |
+| Step | Spring-WS | JAX-WS running on CXF |
 |---|---|---|
-| Tạo hợp đồng | Viết XSD, định nghĩa/công bố WSDL và kiểm soát QName | Nhận WSDL, dùng `wsdl2java` sinh SEI/JAXB; cũng có thể Java-first nếu chưa có contract |
-| Viết handler | `@Endpoint`, `@PayloadRoot(namespace, localPart)` | Lớp implement SEI được sinh, thường dùng `@WebService` |
-| Dispatch | Match phần tử gốc trong SOAP Body tới method thích hợp | Match service/port/operation theo WSDL binding tới method |
-| Xử lý dữ liệu | JAXB hoặc dạng XML `Source`/DOM; tự chọn mức tách khỏi domain | Data binding qua runtime và SEI; method có thể dùng Java type đã sinh |
-| Client | `WebServiceTemplate.marshalSendAndReceive(...)` | `Service.getPort(...)`, gọi method proxy hoặc client CXF |
-| Mở rộng hạ tầng | Spring-WS interceptor, fault resolver, security interceptor | CXF interceptor, handler, feature, WS-* policy |
+| Contract creation | Write XSD, define/publish WSDL, and control QNames | Receive WSDL, run `wsdl2java` to generate SEI/JAXB; also supports Java-first if no contract exists yet |
+| Handler authoring | `@Endpoint`, `@PayloadRoot(namespace, localPart)` | Class implementing the generated SEI, typically with `@WebService` |
+| Dispatch | Matches root element in SOAP Body to the right method | Matches service/port/operation per WSDL binding to the method |
+| Data handling | JAXB or XML `Source`/DOM; choose your separation from domain | Data binding via runtime and SEI; methods can use generated Java types |
+| Client | `WebServiceTemplate.marshalSendAndReceive(...)` | `Service.getPort(...)`, call proxy methods or CXF client |
+| Infrastructure extensions | Spring-WS interceptors, fault resolvers, security interceptors | CXF interceptors, handlers, features, WS-* policies |
 
-**Tình huống A — nội bộ kiểm soát XSD, thay đổi Java thường xuyên:** Spring-WS giúp team nhìn rõ ranh giới XML request và business use case; JAXB model có thể độc lập với domain entity.
+**Scenario A — internal team controls XSD, Java changes frequently:** Spring-WS keeps the boundary between XML requests and business use cases explicit; the JAXB model can stay independent of domain entities.
 
-**Tình huống B — đối tác cấp WSDL lớn cùng nhiều operation và WS-SecurityPolicy:** JAX-WS qua CXF thường thuận tiện nhờ mã sinh từ WSDL, proxy và các extension của runtime. Tuy nhiên, vẫn cần kiểm chứng WSDL cụ thể vì công cụ sinh mã có quy tắc binding riêng.
+**Scenario B — partner provides a large WSDL with many operations and WS-SecurityPolicy:** JAX-WS via CXF is often convenient thanks to WSDL-generated code, proxies, and runtime extensions. Still, verify the concrete WSDL because code-generation tools have their own binding rules.
 
-**Tình huống C — hệ thống cần API JAX-WS và có khả năng thay runtime:** viết theo đặc tả giúp giảm phụ thuộc vào một nhà cung cấp tại lớp service/port cơ bản; nhưng mọi phần dùng API extension, policy, interceptor và cấu hình deployment vẫn phải được xem xét khi chuyển runtime.
+**Scenario C — system needs the JAX-WS API and potential runtime portability:** coding to the specification reduces vendor lock-in for basic service/port layers; however, any extension APIs, policies, interceptors, and deployment configs must still be reviewed when switching runtimes.
 
-## 7. SOAP Fault, validation, security: ai làm việc gì?
+## 7. SOAP Faults, validation, security: who does what?
 
-Các khía cạnh vận hành là nơi dễ nhầm giữa **chuẩn SOAP**, **contract** và **khả năng cụ thể của framework**.
+Operational aspects are where **SOAP standards**, **contracts**, and **framework-specific capabilities** are easily confused.
 
-### 7.1 Lỗi nghiệp vụ và SOAP Fault
+### 7.1 Business errors and SOAP Faults
 
-SOAP Fault là **thông điệp lỗi theo định dạng SOAP**, không phải HTTP error tùy ý hay Java stack trace. WSDL có thể khai báo *modeled fault*, thường mang phần `detail` được định nghĩa bằng XSD. Vì thế, API nghiệp vụ cần thống nhất mã lỗi, SOAP fault code/reason và cấu trúc `detail` với đối tác.
+A SOAP Fault is a **SOAP-formatted error message**, not an arbitrary HTTP error or Java stack trace. A WSDL can declare *modeled faults*, often carrying an XSD-defined `detail` section. Therefore, business APIs must align on error codes, SOAP fault codes/reasons, and `detail` structures with partners.
 
-- Spring-WS: có thể dùng `SoapFaultMappingExceptionResolver` hoặc resolver tùy biến để ánh xạ exception sang fault; `EndpointExceptionResolver` xử lý ở tầng endpoint.
-- JAX-WS/CXF: lỗi khai báo trong WSDL có thể ánh xạ thành checked exception (thường gắn `@WebFault`); runtime cũng xử lý fault không khai báo và các `SOAPFaultException` tùy trường hợp.
-- Cả hai: **không trả exception Java nội bộ trực tiếp** cho đối tác; cần giới hạn thông tin nhạy cảm và kiểm thử cấu trúc fault thực gửi.
+- Spring-WS: can use `SoapFaultMappingExceptionResolver` or a custom resolver to map exceptions to faults; `EndpointExceptionResolver` operates at the endpoint layer.
+- JAX-WS/CXF: faults declared in the WSDL can map to checked exceptions (typically annotated with `@WebFault`); the runtime also handles undeclared faults and `SOAPFaultException` depending on the case.
+- Both: **never return internal Java exceptions directly** to partners; restrict sensitive information and test the actual fault structure sent over the wire.
 
-### 7.2 XSD validation và bảo vệ XML
+### 7.2 XSD validation and XML protection
 
-Tạo JAXB class từ XSD **không mặc nhiên** bảo đảm mọi SOAP request sẽ được validate đầy đủ theo schema ở runtime. Với Spring-WS, `PayloadValidatingInterceptor` có thể kiểm tra XML payload theo XSD; với CXF có thể bật schema validation bằng cơ chế phù hợp phiên bản/binding. Sau validation vẫn phải kiểm tra nghiệp vụ, như đơn hàng tồn tại hay người gọi có quyền truy cập.
+Generating JAXB classes from XSD **does not automatically** guarantee every SOAP request is fully schema-validated at runtime. With Spring-WS, `PayloadValidatingInterceptor` can validate XML payloads against XSD; with CXF, schema validation can be enabled via mechanisms matching your version/binding. Even after validation, business checks are still required, such as verifying the order exists or the caller is authorized.
 
-Ở tầng XML parser cần cấu hình an toàn trước các rủi ro như XXE, external entity và xử lý tài nguyên quá mức; không nên cho phép DTD/external schema không tin cậy được tự tải trong pipeline. Các giới hạn kích thước payload, timeout và logging an toàn cũng thuộc cấu hình ứng dụng/hạ tầng, không được WSDL giải quyết thay.
+At the XML parser layer, configure defenses against risks like XXE, external entities, and excessive resource consumption; untrusted DTDs/external schemas must not be fetched automatically in the pipeline. Payload size limits, timeouts, and safe logging also belong to application/infrastructure configuration and are not solved by the WSDL.
 
-### 7.3 TLS, WS-Security và chữ ký
+### 7.3 TLS, WS-Security, and signatures
 
-**TLS/HTTPS** bảo vệ kênh truyền giữa hai điểm kết nối. **WS-Security** đặt token, chữ ký XML, mã hóa XML và timestamp ở mức SOAP message; nó đặc biệt quan trọng khi thông điệp phải đi qua trung gian hoặc đối tác yêu cầu chính sách bảo mật cụ thể. Đây là hai lớp có thể cần dùng cùng nhau.
+**TLS/HTTPS** protects the transport channel between two connected endpoints. **WS-Security** places tokens, XML signatures, XML encryption, and timestamps at the SOAP message level; it is especially critical when messages traverse intermediaries or when partners mandate specific security policies. These are two complementary layers that often need to work together.
 
-- Spring-WS có module security sử dụng **WSS4J**, thường cấu hình qua `Wss4jSecurityInterceptor`.
-- CXF tích hợp **WSS4J** qua interceptor và có khả năng xử lý các yêu cầu **WS-SecurityPolicy** tùy module/runtime.
-- **JAX-WS API một mình không cam kết** tính năng WS-Security cụ thể; phải kiểm tra runtime và policy/profile đang dùng.
+- Spring-WS has a security module using **WSS4J**, commonly configured via `Wss4jSecurityInterceptor`.
+- CXF integrates **WSS4J** via interceptors and can process **WS-SecurityPolicy** requirements depending on modules/runtime.
+- **The JAX-WS API alone does not guarantee** specific WS-Security features; inspect the runtime and active policy/profile.
 
-Quản lý keystore, truststore, chứng chỉ, xoay vòng khóa, kiểm tra certificate chain, chống replay và ủy quyền nghiệp vụ vẫn thuộc trách nhiệm ứng dụng và đơn vị vận hành. Có chứng chỉ hợp lệ **không đồng nghĩa** người gửi được phép thực hiện mọi operation.
+Managing keystores, truststores, certificates, key rotation, certificate chain verification, replay protection, and business authorization remains the responsibility of the application and operations team. Having a valid certificate **does not mean** the sender is authorized to invoke every operation.
 
-## 8. Khả năng tương thích và bẫy khi thay stack
+## 8. Compatibility and pitfalls when switching stacks
 
-Một thay đổi từ Spring-WS sang CXF, hoặc thay runtime JAX-WS, chỉ được coi là tương thích khi **contract và thông điệp trên wire** còn đáp ứng yêu cầu của client thực tế.
+A migration from Spring-WS to CXF, or swapping a JAX-WS runtime, is compatible only when **the contract and over-the-wire messages** still satisfy real clients.
 
-| Cần kiểm tra | Vì sao quan trọng? |
+| Item to verify | Why does it matter? |
 |---|---|
-| `targetNamespace`, QName của phần tử request/response | Sai namespace hoặc tên XML có thể làm endpoint không được định tuyến |
-| WSDL `portType`, operation, `message`, `binding`, `service/port` | Client sinh mã dựa vào WSDL, không dựa vào tên method do server tự đặt |
-| SOAP 1.1 / SOAP 1.2, HTTP `Content-Type`, SOAPAction (nếu binding yêu cầu) | Hai phiên bản SOAP và quy tắc dispatch không hoàn toàn đồng nhất |
-| Document/literal, wrapped/bare, thứ tự XML và tùy chọn/nil | Ảnh hưởng trực tiếp đến JAXB/SEI và khả năng parse của client |
-| Fault code, `detail` và HTTP status khi lỗi | Client có thể phụ thuộc chính xác vào fault schema và behavior |
-| WS-Addressing, MTOM, WS-Security, chữ ký, thuật toán và chứng chỉ | Hai hệ thống có thể hiểu SOAP cơ bản nhưng không khớp extension/policy |
-| WSDL công bố, địa chỉ endpoint và đường dẫn reverse proxy | WSDL động có thể chứa URL môi trường nội bộ, làm hỏng client bên ngoài |
+| `targetNamespace`, request/response element QNames | Wrong namespace or XML name prevents the endpoint from routing |
+| WSDL `portType`, operations, `message`, `binding`, `service/port` | Clients generate code from WSDL, not from server-chosen method names |
+| SOAP 1.1 / SOAP 1.2, HTTP `Content-Type`, SOAPAction (if required by binding) | The two SOAP versions and dispatch rules are not completely uniform |
+| Document/literal, wrapped/bare, XML element order, optional/nil | Directly affects JAXB/SEI and client parsing |
+| Fault codes, `detail`, and HTTP status on error | Clients may depend strictly on fault schema and behavior |
+| WS-Addressing, MTOM, WS-Security, signatures, algorithms, and certificates | Two systems can understand basic SOAP yet disagree on extensions/policies |
+| Published WSDL, endpoint address, and reverse proxy path | Dynamic WSDLs may expose internal URLs, breaking external clients |
 
-Quy trình kiểm thử thiết thực cho tích hợp doanh nghiệp:
+A practical testing workflow for enterprise integrations:
 
-1. **Chốt contract:** lưu bản WSDL/XSD đã được đối tác phê duyệt; kiểm tra dependency và namespace của mọi schema import.
-2. **Sinh client độc lập:** thử ít nhất một client dùng tooling/stack của phía tiêu thụ (ví dụ Java CXF/JAX-WS hoặc .NET), không chỉ gọi nội bộ qua cùng một marshaller.
-3. **So sánh thông điệp:** lưu mẫu SOAP request/response và fault; đối chiếu QName, namespace, content type, header và giá trị thực tế.
-4. **Thử ca lỗi:** schema sai, không tìm thấy dữ liệu, không đủ quyền, sai chứng chỉ, token hết hạn, timeout và retry khi thích hợp.
-5. **Kiểm tra triển khai:** TLS, WS-SecurityPolicy, path qua gateway/proxy, WSDL URL thực tế và tương thích sau khi nâng phiên bản thư viện.
+1. **Lock the contract:** store the partner-approved WSDL/XSD; verify dependencies and namespaces of all imported schemas.
+2. **Generate an independent client:** test at least one client built with the consumer's tooling/stack (e.g., Java CXF/JAX-WS or .NET), not just internal calls sharing the same marshaller.
+3. **Compare messages:** capture sample SOAP requests/responses and faults; verify QNames, namespaces, content types, headers, and actual values.
+4. **Test error cases:** invalid schema, missing data, insufficient permissions, invalid certificates, expired tokens, timeouts, and retries where appropriate.
+5. **Verify deployment:** TLS, WS-SecurityPolicy, gateway/proxy paths, actual WSDL URLs, and compatibility after library upgrades.
 
-Ví dụ một lỗi thường gặp: hệ thống đang nhận `<ord:GetOrderRequest>`, nhưng sau khi đổi sang JAX-WS code-first, WSDL mới sinh operation wrapper `<ord:getOrderStatus>`. Java service vẫn khởi động, song client cũ gửi đúng message **theo contract cũ** và thất bại. Gốc lỗi là **contract bị đổi**, không phải SOAP nói chung không tương thích giữa các framework.
+Example common bug: a system expects `<ord:GetOrderRequest>`, but after switching to code-first JAX-WS, the new WSDL generates a wrapper operation `<ord:getOrderStatus>`. The Java service starts up fine, yet existing clients send messages **per the old contract** and fail. The root cause is a **changed contract**, not general SOAP incompatibility between frameworks.
 
-## 9. Chọn Spring-WS hay CXF/JAX-WS như thế nào?
+## 9. How to choose between Spring-WS and CXF/JAX-WS
 
-| Bối cảnh | Hướng ưu tiên | Điều cần xác nhận |
+| Context | Preferred direction | Things to confirm |
 |---|---|---|
-| Thiết kế SOAP mới, XSD là nguồn sự thật, team đã dùng Spring | **Spring-WS** | WSDL, mapping payload, JAXB, validation, fault và security interceptor |
-| WSDL-first từ đối tác; nhiều operation và Java port proxy | **JAX-WS với runtime như CXF** | SEI được sinh, binding style, package namespace, tính năng WS-* |
-| Policy phức tạp: chữ ký, mã hóa, WS-Addressing, MTOM | **Đánh giá CXF** cùng hồ sơ policy thực | Module CXF/WSS4J, khả năng tương thích và cấu hình thuật toán/chứng chỉ |
-| Muốn code dựa trên đặc tả Jakarta XML WS | **API JAX-WS** + runtime được chọn | Khả năng portable và các extension phụ thuộc runtime |
-| Đã có Spring-WS chạy ổn định, contract không đổi | **Tiếp tục Spring-WS** nếu đáp ứng nhu cầu | Không chuyển chỉ vì bên kia dùng client CXF/JAX-WS |
+| Designing new SOAP services, XSD as source of truth, team uses Spring | **Spring-WS** | WSDL, payload mapping, JAXB, validation, fault, and security interceptors |
+| WSDL-first from partner; many operations and Java port proxies | **JAX-WS with a runtime like CXF** | Generated SEI, binding style, namespace packages, WS-* features |
+| Complex policies: signing, encryption, WS-Addressing, MTOM | **Evaluate CXF** against actual policy profiles | CXF/WSS4J modules, compatibility, and algorithm/certificate configs |
+| Want code based on Jakarta XML WS specification | **JAX-WS API** + chosen runtime | Portability and runtime-dependent extensions |
+| Spring-WS already runs reliably, contract unchanged | **Keep Spring-WS** if it meets requirements | Do not migrate solely because the other side uses a CXF/JAX-WS client |
 
-Đây là **tiêu chí chọn**, không phải khẳng định framework nào luôn tốt hơn. Sự ổn định của hợp đồng XML, năng lực vận hành và yêu cầu từ đối tác thường quyết định nhiều hơn tên thư viện.
+These are **selection criteria**, not claims that one framework is always superior. Stability of the XML contract, operational maturity, and partner requirements usually matter far more than library names.
 
-## 10. Bài tập tư duy và checklist tự đánh giá
+## 10. Thought exercise and self-assessment checklist
 
-**Tình huống:** Một ngân hàng gửi `PaymentStatusRequest` theo WSDL 1.1, yêu cầu SOAP 1.1 qua HTTPS, chữ ký XML cho SOAP Body, timestamp, fault theo XSD, và chỉ chấp nhận namespace `urn:bank:payment:v2`.
+**Scenario:** A bank sends `PaymentStatusRequest` under WSDL 1.1, requiring SOAP 1.1 over HTTPS, XML signature on the SOAP Body, timestamp, XSD-defined faults, and accepting only the `urn:bank:payment:v2` namespace.
 
-Hãy thử tự trả lời trước khi đọc gợi ý:
+Try answering on your own before reading the hints:
 
-1. Nếu viết server bằng Spring-WS, thành phần nào match `PaymentStatusRequest`? **Gợi ý:** `@PayloadRoot` và endpoint mapping; không chỉ tên Java method.
-2. Nếu dùng JAX-WS qua CXF, thứ gì giữ vai trò interface của endpoint? **Gợi ý:** SEI được sinh từ WSDL và class implement nó; CXF làm runtime.
-3. Chỉ thêm HTTPS có đáp ứng yêu cầu chữ ký SOAP Body không? **Không.** Cần cấu hình WS-Security và kiểm tra chữ ký, timestamp theo policy đối tác.
-4. Nếu JAXB unmarshalling thành công, có chắc request hợp lệ theo mọi ràng buộc XSD và nghiệp vụ không? **Không.** Cần validation theo schema và kiểm tra nghiệp vụ riêng.
-5. Nếu đổi từ Spring-WS sang CXF nhưng giữ nguyên WSDL, đã đủ kết luận tương thích chưa? **Chưa.** Phải thử SOAP thực, header, fault, chữ ký, chứng chỉ, endpoint và hành vi lỗi.
+1. If writing the server in Spring-WS, which component matches `PaymentStatusRequest`? **Hint:** `@PayloadRoot` and endpoint mapping; not simply the Java method name.
+2. If using JAX-WS via CXF, what serves as the endpoint interface? **Hint:** the SEI generated from the WSDL and the class implementing it; CXF acts as the runtime.
+3. Does enabling HTTPS alone satisfy the SOAP Body signature requirement? **No.** You must configure WS-Security and validate signatures and timestamps per the partner policy.
+4. If JAXB unmarshalling succeeds, is the request guaranteed to satisfy all XSD and business constraints? **No.** Dedicated schema validation and business checks are required.
+5. If switching from Spring-WS to CXF while keeping the same WSDL, is that enough to conclude compatibility? **Not yet.** You must test actual SOAP exchanges, headers, faults, signatures, certificates, endpoints, and error behavior.
 
-Checklist trước khi bắt đầu một dự án SOAP contract-first:
+Checklist before starting a contract-first SOAP project:
 
-- [ ] Có XSD/WSDL chuẩn và người chịu trách nhiệm version/compatibility.
-- [ ] Hiểu rõ khác biệt giữa API JAX-WS, runtime CXF và framework Spring-WS.
-- [ ] Biết dự án định tuyến theo QName của payload hay operation/SEI.
-- [ ] Chọn cơ chế XML binding, schema validation và mapping fault rõ ràng.
-- [ ] Xác định SOAP version, transport, WS-SecurityPolicy và yêu cầu chứng chỉ.
-- [ ] Có test trao đổi SOAP với client độc lập và bộ thông điệp mẫu.
+- [ ] Canonical XSD/WSDL is in place with an owner for versioning/compatibility.
+- [ ] Team clearly understands the differences between the JAX-WS API, CXF runtime, and Spring-WS framework.
+- [ ] Clear choice on whether routing uses payload QName or operation/SEI.
+- [ ] Explicit strategy for XML binding, schema validation, and fault mapping.
+- [ ] Identified SOAP version, transport, WS-SecurityPolicy, and certificate requirements.
+- [ ] SOAP exchange tests using an independent client and golden sample messages.
 
-**Kết luận:** Với **Spring Web Services**, tư duy cốt lõi là *XML contract → SOAP message → endpoint theo payload → nghiệp vụ*. Với **JAX-WS**, ứng dụng lập trình quanh *service/port/operation* theo API chuẩn; với **Apache CXF**, một runtime cụ thể biến mô hình đó thành khả năng vận hành cùng các tích hợp doanh nghiệp. Nắm được ranh giới này giúp thiết kế XSD/WSDL đúng ngay từ đầu, bảo toàn khả năng tương thích và đặt JAXB, SOAP Fault, interceptor và WS-Security vào đúng trách nhiệm của chúng.
+**Conclusion:** With **Spring Web Services**, the core mindset is *XML contract → SOAP message → payload-routed endpoint → business logic*. With **JAX-WS**, applications program around *service/port/operation* using a standard API; with **Apache CXF**, a concrete runtime brings that model to life for enterprise integrations. Grasping these boundaries helps design XSD/WSDL cleanly from the start, preserve interoperability, and place JAXB, SOAP Faults, interceptors, and WS-Security in their proper roles.

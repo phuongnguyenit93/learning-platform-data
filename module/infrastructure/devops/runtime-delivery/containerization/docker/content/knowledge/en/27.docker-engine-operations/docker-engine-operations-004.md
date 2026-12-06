@@ -1,187 +1,187 @@
-# Phân biệt storage driver, image store và volume driver
+# Distinguishing Storage Driver, Image Store, and Volume Driver
 
-Một Docker host có thể có hàng chục image, nhiều container và những volume chứa dữ liệu quan trọng. Khi ổ đĩa đầy, ứng dụng mất dữ liệu sau khi recreate, hoặc `docker image ls` bỗng trống sau khi thay cấu hình Engine, câu hỏi thường xuất hiện là: **Docker đang lưu cái gì, ở đâu, và thành phần nào quản lý nó?**
+A Docker host can hold dozens of images, many containers, and volumes containing critical data. When the disk fills up, an application loses data after recreation, or `docker image ls` suddenly appears empty after changing Engine configuration, the common question is: **What is Docker storing, where is it stored, and which component manages it?**
 
-Ba thuật ngữ dễ bị dùng lẫn nhau:
+Three terms are easily used interchangeably:
 
-- **Storage driver** theo kiến trúc Docker cổ điển: quản lý **các image layers và writable layer của container**; ví dụ `overlay2`, `btrfs`, `zfs`, `vfs`.
-- **Image store**: backend giữ **image objects/metadata và dữ liệu layer** mà Docker dùng để pull, build, lưu, tra cứu và chạy image. Docker hiện có **classic image store** dùng graph/storage drivers và **containerd image store** dùng **content store + snapshotters**.
-- **Volume driver**: quản lý **volumes dành cho dữ liệu ứng dụng**, độc lập với writable layer của container; mặc định thường là `local`, ngoài ra có thể sử dụng volume plugins.
+- **Storage driver** (in classic Docker architecture): manages **image layers and the container's writable layer**; for example `overlay2`, `btrfs`, `zfs`, `vfs`.
+- **Image store**: the backend holding **image objects/metadata and layer data** that Docker uses to pull, build, store, look up, and run images. Docker currently has the **classic image store** using graph/storage drivers and the **containerd image store** using a **content store + snapshotters**.
+- **Volume driver**: manages **volumes for application data**, independent of the container's writable layer; the default is typically `local`, and volume plugins may also be used.
 
-**Một volume dùng driver `local` không có nghĩa Docker Engine đang dùng storage driver `local`.** Một máy dùng `overlay2` hoặc containerd `overlayfs` cho image vẫn có thể dùng `local` cho hàng chục named volumes.
+**A volume using the `local` driver does not mean Docker Engine uses a storage driver named `local`.** A machine using `overlay2` or containerd `overlayfs` for images can still use `local` for dozens of named volumes.
 
-Bài thuộc chương **Vận hành Docker Engine** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức kết nối Docker Engine, image/container, Dockerfile/BuildKit, Compose, persistent storage và bảo mật: hiểu ba lớp này giúp phân loại sự cố dung lượng, giữ dữ liệu đúng vòng đời, lựa chọn backend và tránh những thao tác xóa hoặc di chuyển dữ liệu nguy hiểm.
+This lesson belongs to the **Docker Engine Operations** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. It connects Docker Engine, images/containers, Dockerfile/BuildKit, Compose, persistent storage, and security: understanding these three planes helps classify capacity incidents, preserve data across the right lifecycle, choose backends, and avoid dangerous data deletion or migration actions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chỉ ra **image layer**, **container writable layer** và **mounted volume** nằm ở các vòng đời khác nhau.
-2. Phân biệt classic storage driver (`overlay2`, `vfs`, `btrfs`, `zfs`) với containerd snapshotter (`overlayfs` và các backend khác).
-3. Giải thích vì sao **containerd image store** có thể giữ multi-platform image indices và build attestations, trong khi classic image store không hỗ trợ những đối tượng đó theo cùng cách.
-4. Đọc `docker info`, đặc biệt `Storage Driver` và `driver-type`, để xác định **backend thật** của Docker daemon.
-5. Đọc `docker volume inspect` để biết volume name, `Driver`, `Scope`, `Options` và mountpoint nếu có.
-6. Giải thích `volume driver: local` khác với bind mount, tmpfs, filesystem host và remote/plugin volume.
-7. Tạo một lab chứng minh file ở **container layer biến mất khi container bị xóa**, trong khi dữ liệu trong **named volume tồn tại**.
-8. Hiểu ảnh hưởng của Docker Engine 29+, Docker Desktop, rootless mode, `data-root` và chuyển đổi image store.
-9. Phân tích disk usage, backup, retention, plugin permissions và các rủi ro khi dùng `prune` hoặc `down -v`.
-10. Xây dựng checklist chẩn đoán mà **không chỉnh sửa trực tiếp** thư mục dữ liệu nội bộ của Docker.
+1. Show that **image layers**, **container writable layers**, and **mounted volumes** belong to different lifecycles.
+2. Distinguish classic storage drivers (`overlay2`, `vfs`, `btrfs`, `zfs`) from containerd snapshotters (`overlayfs` and other backends).
+3. Explain why the **containerd image store** can store multi-platform image indices and build attestations, whereas the classic image store does not support those objects in the same way.
+4. Read `docker info`, especially `Storage Driver` and `driver-type`, to identify the **actual backend** of a Docker daemon.
+5. Read `docker volume inspect` to determine volume name, `Driver`, `Scope`, `Options`, and mountpoint if present.
+6. Explain how `volume driver: local` differs from bind mounts, tmpfs, host filesystems, and remote/plugin volumes.
+7. Build a lab proving that files in the **container layer disappear when the container is removed**, while data in a **named volume persists**.
+8. Understand the effects of Docker Engine 29+, Docker Desktop, rootless mode, `data-root`, and switching image stores.
+9. Analyze disk usage, backups, retention, plugin permissions, and risks when using `prune` or `down -v`.
+10. Build a diagnostic checklist **without directly modifying** Docker's internal data directories.
 
-**Phạm vi chính:** Docker Engine chạy Linux containers. Windows-native containers, Docker Desktop VM, rootless daemon và remote Docker context có chi tiết on-disk khác nhau; các đường dẫn Linux chỉ là ví dụ có điều kiện.
+**Primary scope:** Docker Engine running Linux containers. Windows-native containers, Docker Desktop VMs, rootless daemons, and remote Docker contexts have different on-disk details; Linux paths are conditional examples only.
 
-## 2. Ba mặt phẳng lưu trữ trong một container
+## 2. Three Storage Planes in a Container
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng trong container"] --> FS["Container filesystem view"]
+    APP["Application in container"] --> FS["Container filesystem view"]
     IMG["OCI image: manifest/config/layers"] --> IS["Image store"]
-    IS --> SNAP["Snapshotter hoặc classic storage driver"]
-    SNAP --> LOWER["Image readonly layers"]
+    IS --> SNAP["Snapshotter or classic storage driver"]
+    SNAP --> LOWER["Image read-only layers"]
     SNAP --> UPPER["Container writable layer"]
     LOWER --> FS
     UPPER --> FS
-    VOL["Docker volume<br/>driver: local/plugin"] --> MOUNT["Mount tại /data"]
-    BIND["Bind mount từ host path"] --> BM["Mount tại /config"]
-    TMP["tmpfs memory-backed"] --> TM["Mount tại /tmp"]
+    VOL["Docker volume<br/>driver: local/plugin"] --> MOUNT["Mount at /data"]
+    BIND["Bind mount from host path"] --> BM["Mount at /config"]
+    TMP["tmpfs memory-backed"] --> TM["Mount at /tmp"]
     MOUNT --> FS
     BM --> FS
     TM --> FS
 ~~~
 
-Sơ đồ là **mô hình logic**. Nó không mô tả nguyên văn cấu trúc thư mục của mọi backend. Điểm cần nhớ:
+The diagram is a **logical model**. It does not literally describe the directory layout of every backend. Key points:
 
-- **Image layers** là thành phần của artifact được pull/build; nhiều containers có thể dùng chung lớp image bất biến.
-- **Writable layer** là phần thay đổi của một container; nó thường bị bỏ khi container bị xóa/recreate.
-- **Volume** là một object có vòng đời riêng, được gắn vào đường dẫn bên trong container; Docker quản lý object đó qua volume driver.
-- **Bind mount** trực tiếp tham chiếu source path ở host; Docker không tạo named volume object qua volume driver cho nó.
-- **tmpfs** giữ dữ liệu tạm trong RAM/swap theo semantics hệ thống; không trở thành persistent volume.
+- **Image layers** are part of the pulled/built artifact; multiple containers can share immutable image layers.
+- **Writable layer** holds container-specific modifications; it is usually discarded when the container is removed/recreated.
+- **Volume** is an object with an independent lifecycle attached at a path inside the container; Docker manages that object via a volume driver.
+- **Bind mount** directly references a source path on the host; Docker does not create a named volume object via a volume driver for it.
+- **tmpfs** keeps temporary data in RAM/swap per system semantics; it does not become a persistent volume.
 
-Một đường dẫn xuất hiện bên trong container, ví dụ `/data`, **chưa đủ để biết dữ liệu thực sự nằm ở image layer, writable layer, volume, bind mount hay tmpfs**. Phải xem cấu hình mount thực tế.
+A path appearing inside a container, such as `/data`, **is not enough to know whether data actually lives in an image layer, writable layer, volume, bind mount, or tmpfs**. You must inspect the actual mount configuration.
 
-### 2.1. Ví dụ /app, /tmp và /data
+### 2.1. Example: `/app`, `/tmp`, and `/data`
 
-Giả sử image chứa file `/app/release.txt`, app ghi log tạm vào `/tmp/worker.log`, rồi lưu đơn hàng vào named volume mount ở `/data`:
+Suppose an image contains `/app/release.txt`, the app writes a temporary log to `/tmp/worker.log`, and stores orders in a named volume mounted at `/data`:
 
-| Đường dẫn trong container | Nguồn dữ liệu ví dụ | Vòng đời kỳ vọng |
+| Path in container | Example data source | Expected lifecycle |
 | --- | --- | --- |
-| `/app/release.txt` | File đã `COPY`/`RUN` khi build image | Theo image artifact; không đổi khi container bị recreate từ cùng image |
-| `/tmp/worker.log` | Writable layer nếu không có mount đè lên `/tmp` | Theo container; có nguy cơ mất khi recreate/remove |
-| `/data/orders.db` | Named volume `orders-data` | Theo volume; có thể giữ khi container cũ bị xóa |
-| `/etc/app/config.yml` | Bind mount file từ host | Theo file trên host; thay đổi ngoài container có thể tác động ngay |
-| `/run/cache` | tmpfs nếu được mount tại đây | Tạm thời; không dùng để giữ dữ liệu bền vững |
+| `/app/release.txt` | File `COPY`ed/`RUN` during image build | Tied to image artifact; unchanged when container is recreated from same image |
+| `/tmp/worker.log` | Writable layer if no mount overrides `/tmp` | Tied to container; risks loss on recreate/remove |
+| `/data/orders.db` | Named volume `orders-data` | Tied to volume; retained when old container is removed |
+| `/etc/app/config.yml` | Bind-mounted file from host | Tied to host file; external changes can take effect immediately |
+| `/run/cache` | tmpfs if mounted here | Temporary; not for durable data storage |
 
-**Đừng quyết định nơi lưu dữ liệu bằng tên thư mục**. `/var/lib/postgresql/data` có thể vô tình nằm trên container writable layer nếu volume bị khai báo sai; `/tmp` cũng có thể là tmpfs nếu được cấu hình.
+**Never decide where data is stored by directory name alone.** `/var/lib/postgresql/data` can accidentally sit on the container writable layer if the volume is misdeclared; `/tmp` can also be tmpfs if configured that way.
 
-## 3. Storage driver cổ điển: image layers và container writable layer
+## 3. Classic Storage Drivers: Image Layers and Container Writable Layer
 
-Theo kiến trúc **classic Docker image store**, một **storage driver** (thường còn gọi graphdriver) quản lý việc kết hợp các filesystem layers của image và writable layer của container.
+In the **classic Docker image store** architecture, a **storage driver** (often also called a graphdriver) manages combining the image's filesystem layers with the container's writable layer.
 
-Ví dụ:
+Examples:
 
-- `overlay2`: dựa trên OverlayFS, dùng copy-on-write.
-- `btrfs`/`zfs`: tận dụng tính năng snapshot và dữ liệu của filesystem tương ứng trong cấu hình hỗ trợ.
-- `vfs`: dùng deep copy thay vì copy-on-write; đơn giản nhưng tốn disk hơn cho nhiều workloads.
-- `fuse-overlayfs`: có vai trò ở một số môi trường rootless/host chưa hỗ trợ `overlay2` rootless phù hợp.
+- `overlay2`: based on OverlayFS, using copy-on-write.
+- `btrfs`/`zfs`: leverages snapshot and data features of the respective filesystem in supported configurations.
+- `vfs`: uses deep copies instead of copy-on-write; simple but consumes much more disk for many workloads.
+- `fuse-overlayfs`: plays a role in certain rootless/host environments lacking suitable rootless `overlay2` support.
 
-Đây là những tên ở **mặt phẳng image/container filesystem**, không phải lựa chọn để lưu dữ liệu Postgres trong một persistent volume.
+These are names on the **image/container filesystem plane**, not options for storing Postgres data inside a persistent volume.
 
-### 3.1. OverlayFS và copy-on-write
+### 3.1. OverlayFS and Copy-on-Write
 
 ~~~mermaid
 flowchart TD
-    F["Container thấy filesystem hợp nhất"] --> M["merged"]
+    F["Container sees merged filesystem"] --> M["merged"]
     L1["Image layer A<br/>lowerdir"] --> M
     L2["Image layer B<br/>lowerdir"] --> M
     U["Writable container layer<br/>upperdir"] --> M
-    W["Ghi file đã nằm ở lower layer"] --> C["Copy-up vào upperdir khi cần"]
+    W["Write to file already in lower layer"] --> C["Copy-up to upperdir when needed"]
     C --> U
 ~~~
 
-Với classic `overlay2`, các khái niệm thường gặp:
+With classic `overlay2`, common concepts include:
 
-- `lowerdir`: các lớp dữ liệu bên dưới, thường chỉ đọc.
-- `upperdir`: lớp writable riêng của container.
-- `merged`: góc nhìn hợp nhất các lớp.
-- `workdir`: thư mục trợ giúp OverlayFS.
+- `lowerdir`: underlying data layers, usually read-only.
+- `upperdir`: container's own writable layer.
+- `merged`: unified view of all layers.
+- `workdir`: OverlayFS helper directory.
 
-Khi sửa một file vốn ở image layer, OverlayFS có thể **copy-up** file vào writable layer trước khi ghi. Việc ghi thay đổi **không sửa trực tiếp image layer dùng chung**. Khi container bị remove, writable layer của container có thể bị bỏ đi; image còn nguyên.
+When modifying a file originally in an image layer, OverlayFS can **copy-up** the file into the writable layer before writing. Writing modifications **does not directly modify the shared image layer**. When the container is removed, its writable layer can be discarded while the image remains intact.
 
-### 3.2. Vì sao database không nên ghi trực tiếp vào writable layer?
+### 3.2. Why Should Databases Not Write Directly to the Writable Layer?
 
-- Writable layer gắn với vòng đời container; recreate có thể làm mất thay đổi không nằm ở volume.
-- Cơ chế copy-on-write và layer semantics có thể phát sinh overhead cho workloads ghi nhiều.
-- Backup/snapshot/lifecycle dữ liệu khó quản lý đúng hơn so với volume hoặc storage backend được thiết kế.
-- Cần tách **artifact application** khỏi **persistent business state** để rollback image không vô tình xóa dữ liệu.
-- Không phải storage driver nào cũng có cùng tính năng/quota và hỗ trợ backing filesystem.
+- The writable layer is tied to the container's lifecycle; recreation can lose changes not stored on a volume.
+- Copy-on-write and layer semantics can introduce overhead for write-heavy workloads.
+- Backups/snapshots/data lifecycles are harder to manage properly than with a volume or dedicated storage backend.
+- **Application artifacts** must be separated from **persistent business state** so rolling back an image does not accidentally delete data.
+- Not all storage drivers provide the same features/quotas and backing filesystem support.
 
-Vì vậy, **dữ liệu nghiệp vụ cần tồn tại lâu dài phải được thiết kế trên volume, bind mount đã kiểm soát hoặc storage service thích hợp**, không dựa vào writable layer của container.
+Therefore, **business data that needs to persist long-term must be designed on volumes, controlled bind mounts, or appropriate storage services**, not on the container's writable layer.
 
-### 3.3. Storage driver có thể khác nhau giữa hosts
+### 3.3. Storage Drivers Can Vary Across Hosts
 
-Classic `overlay2` yêu cầu kernel/filesystem phù hợp. Một số cấu hình XFS cần `d_type`/ftype support. `btrfs`/`zfs` yêu cầu filesystem và quản trị tương ứng. Trong những điều kiện đặc biệt, `vfs` hoạt động đơn giản nhưng deep copy chậm và chiếm nhiều dung lượng.
+Classic `overlay2` requires a compatible kernel/filesystem. Some XFS setups require `d_type`/`ftype` support. `btrfs`/`zfs` require the corresponding filesystems and administration. Under special conditions, `vfs` works simply, though deep copies are slow and disk-heavy.
 
-**Không đổi driver chỉ vì nghe tên một driver có tốc độ cao hơn.** Hãy kiểm tra distro, kernel, backing filesystem, workload, khả năng sao lưu và hướng dẫn tương thích của Docker Engine version thực tế.
+**Do not switch drivers just because you heard one is faster.** Check the distro, kernel, backing filesystem, workload, backup capabilities, and compatibility guidance for your actual Docker Engine version.
 
-## 4. Image store: backend giữ image metadata, content và snapshots
+## 4. Image Store: The Backend Holding Image Metadata, Content, and Snapshots
 
-Một **image** không chỉ là một thư mục đã giải nén. Trong mô hình OCI, image có manifest hoặc image index, image configuration, descriptors và content blobs/layers. Image store tổ chức chúng để Docker pull, list, inspect và chạy container.
+An **image** is not merely an extracted folder. In the OCI model, an image has a manifest or image index, image configuration, descriptors, and content blobs/layers. The image store organizes them so Docker can pull, list, inspect, and run containers.
 
-Hai họ backend quan trọng:
+Two major backend families:
 
-| Khía cạnh | Classic image store | containerd image store |
+| Aspect | Classic image store | containerd image store |
 | --- | --- | --- |
-| Quản lý image/container filesystem | Classic storage/graph driver như `overlay2` | containerd **content store + snapshotters** |
-| Tên thường thấy trong `docker info` | `Storage Driver: overlay2` | `Storage Driver: overlayfs` và `driver-type: io.containerd.snapshotter.v1` |
-| Multi-platform OCI index/manifest list lưu cục bộ | Hạn chế; không lưu index đa nền tảng theo cách mới | Hỗ trợ image indices đa nền tảng |
-| Provenance/SBOM attestations gắn index | Không giữ theo định dạng hiện đại tương ứng | Hỗ trợ index/attestation artifacts |
-| Vị trí lưu mặc định Linux | Chủ yếu dưới Docker data-root, thường `/var/lib/docker` | Image contents/container snapshots thường dưới `/var/lib/containerd`; Docker volumes/configs vẫn ở Docker data-root |
-| Engine mặc định | Thường gặp ở bản cài cũ đã nâng cấp | **Docker Engine 29+ cài mới** mặc định dùng containerd store, theo Docker Docs |
-| Tác động khi đổi backend | Images/containers cũ có thể không hiển thị | Chuyển lại backend cũ có thể thấy dữ liệu cũ nếu chưa bị xóa |
+| Image/container filesystem management | Classic storage/graph driver like `overlay2` | containerd **content store + snapshotters** |
+| Typical name in `docker info` | `Storage Driver: overlay2` | `Storage Driver: overlayfs` and `driver-type: io.containerd.snapshotter.v1` |
+| Local multi-platform OCI index/manifest list storage | Limited; does not store multi-platform indices in the modern way | Supports multi-platform image indices |
+| Provenance/SBOM attestations attached to index | Not retained in the corresponding modern format | Supports index/attestation artifacts |
+| Default Linux storage location | Primarily under Docker `data-root`, typically `/var/lib/docker` | Image contents/container snapshots typically under `/var/lib/containerd`; Docker volumes/configs stay in Docker `data-root` |
+| Engine default | Common on upgraded older installs | **Fresh Docker Engine 29+ installs** default to containerd store, per Docker Docs |
+| Impact when switching backends | Old images/containers may disappear from view | Switching back can reveal old data if not yet deleted |
 
-**Không suy ra backend chỉ từ phiên bản Docker CLI.** Docker daemon có thể là bản nâng cấp giữ `overlay2`, Docker Desktop có cấu hình riêng, hoặc CLI đang trỏ tới host từ xa.
+**Do not infer the backend solely from the Docker CLI version.** The Docker daemon may be an upgraded install still using `overlay2`, Docker Desktop has its own config, or the CLI may point to a remote host.
 
-### 4.1. Containerd image store không phải một “volume driver mới”
+### 4.1. The containerd Image Store Is Not a "New Volume Driver"
 
-Trong containerd backend:
+In the containerd backend:
 
-- **Content store** lưu content blobs/metadata của image theo cách content-addressed.
-- **Snapshotter** quản lý các snapshot/unpacked filesystem dùng để chạy image/container.
-- **Volume driver** vẫn là lớp Docker volume riêng, ví dụ `local` hoặc plugin.
+- **Content store** saves image content blobs/metadata in a content-addressed manner.
+- **Snapshotter** manages snapshots/unpacked filesystems used to run images/containers.
+- **Volume driver** remains a separate Docker volume layer, such as `local` or plugins.
 
-Tên snapshotter `overlayfs` và classic driver `overlay2` có liên hệ công nghệ OverlayFS, nhưng **không nên coi chúng là cùng một implementation và cùng layout thư mục trên disk**.
+The `overlayfs` snapshotter name and classic `overlay2` driver are both related to OverlayFS technology, but **they should not be treated as the same implementation or disk directory layout**.
 
-### 4.2. Docker Engine 29.0 trở lên có thay đổi mặc định
+### 4.2. Docker Engine 29.0 and Newer Changed the Default
 
-Theo tài liệu Docker Engine hiện hành:
+Per current Docker Engine documentation:
 
-- **Cài đặt mới của Docker Engine 29.0+** mặc định dùng **containerd image store**, trừ một số cấu hình ngoại lệ.
-- **Máy nâng cấp** từ Engine cũ có thể tiếp tục dùng classic storage driver (`overlay2`) cho tới khi được chuyển đổi.
-- **Docker Desktop** quản lý lựa chọn backend trong cơ chế của Desktop; đừng cố chỉnh Docker daemon files như một Linux host thường.
-- `userns-remap` có giới hạn tương thích với containerd image store trong những phiên bản Engine được tài liệu mô tả; cần kiểm tra trước migration.
+- **Fresh installations of Docker Engine 29.0+** use the **containerd image store** by default, aside from certain configuration exceptions.
+- **Upgraded machines** from older Engines may continue using the classic storage driver (`overlay2`) until converted.
+- **Docker Desktop** manages backend selection within Desktop's own mechanism; do not try to edit Docker daemon files as if it were a plain Linux host.
+- `userns-remap` has compatibility limits with the containerd image store in documented Engine versions; verify before migrating.
 
-**Không có quy tắc “Engine 29 thì luôn containerd store”**. Hãy **đọc `docker info` của daemon thực tế**.
+**There is no rule that "Engine 29 always means containerd store."** Always **read `docker info` from the actual daemon**.
 
-### 4.3. Tại sao containerd store hữu ích cho BuildKit?
+### 4.3. Why Is the containerd Store Useful for BuildKit?
 
-BuildKit/Buildx có thể tạo:
+BuildKit/Buildx can produce:
 
-- OCI image **index** chứa nhiều platform image manifests.
-- Provenance attestations (thông tin nguồn và quá trình build).
-- SBOM attestations (inventory thành phần phần mềm).
+- An OCI image **index** containing multiple platform image manifests.
+- Provenance attestations (source and build process details).
+- SBOM attestations (software component inventory).
 
-Classic image store không hỗ trợ lưu các image indices/attestations theo cách containerd store hỗ trợ. Vì thế, một workflow `docker buildx build --platform linux/amd64,linux/arm64 --load` trên backend classic có thể không có khả năng lưu trọn output như kỳ vọng.
+The classic image store does not support storing image indices/attestations the way the containerd store does. Consequently, a `docker buildx build --platform linux/amd64,linux/arm64 --load` workflow on a classic backend may fail to save the full output locally as expected.
 
-**Cần phân biệt Buildx builder driver** (ví dụ `docker`, `docker-container`) **với Docker image store**. Một builder dùng driver `docker-container` có thể build và **push** multi-platform image lên registry dù local Docker Engine đang dùng classic store. Nhưng điều đó không có nghĩa classic local image store tự hỗ trợ nạp toàn bộ multi-platform index.
+**Distinguish the Buildx builder driver** (such as `docker`, `docker-container`) **from the Docker image store**. A builder using the `docker-container` driver can build and **push** multi-platform images to a registry even when the local Docker Engine uses the classic store. However, that does not mean the classic local image store can load a full multi-platform index locally.
 
-### 4.4. Containerd store có thể dùng thêm disk
+### 4.4. The containerd Store May Use More Disk
 
-Containerd image store có thể giữ **cả compressed blobs và unpacked snapshots** để phục vụ pull/push nhanh và chạy container. Vì vậy, cùng image có thể chiếm nhiều disk hơn backend classic trong một số tình huống.
+The containerd image store may retain **both compressed blobs and unpacked snapshots** to enable fast pulls/pushes and container runs. Thus the same image can occupy more disk than on the classic backend in certain scenarios.
 
-**Không so trực tiếp kích thước từ `docker image ls` với kích thước của một thư mục rồi kết luận có dữ liệu bị mất.** Compression, shared layers, snapshot usage và cache có cách tính khác nhau.
+**Do not compare sizes from `docker image ls` directly against a directory size and conclude data is missing.** Compression, shared layers, snapshot usage, and caches are calculated differently.
 
-## 5. Nhận diện backend thật bằng docker info
+## 5. Identifying the Real Backend via `docker info`
 
-Đây là nhóm lệnh **read-only** nên thực hiện trước khi bàn về driver hoặc dọn dẹp dữ liệu:
+This is a **read-only** command set to run before discussing drivers or data cleanup:
 
 ~~~bash
 docker context show
@@ -189,21 +189,21 @@ docker version
 docker info
 ~~~
 
-Trong output Docker Engine có thể xuất hiện:
+Docker Engine output may look like:
 
 ~~~text
-# Classic backend, minh họa
+# Classic backend, illustrative
 Storage Driver: overlay2
  Backing Filesystem: extfs
 
-# Containerd backend, minh họa
+# Containerd backend, illustrative
 Storage Driver: overlayfs
  driver-type: io.containerd.snapshotter.v1
 ~~~
 
-Các dòng chỉ là **mẫu diễn giải**, không phải output chính xác của mọi distro. Đừng xác định backend bằng từ `overlay` một mình.
+These lines are **illustrative patterns**, not exact output across every distro. Do not identify a backend solely by the word `overlay`.
 
-### 5.1. Lọc các trường có ích
+### 5.1. Filtering Useful Fields
 
 ~~~bash
 docker info --format 'Server={{.ServerVersion}}'
@@ -212,17 +212,17 @@ docker info --format 'DriverStatus={{json .DriverStatus}}'
 docker info --format 'DockerRootDir={{.DockerRootDir}}'
 ~~~
 
-Nếu `DriverStatus` có entry tương tự:
+If `DriverStatus` contains an entry like:
 
 ~~~text
 driver-type = io.containerd.snapshotter.v1
 ~~~
 
-thì daemon đang sử dụng **containerd image store/snapshotter path**. Nếu báo `overlay2` classic mà không có entry snapshotter, đó là dấu hiệu classic storage driver.
+then the daemon is using the **containerd image store/snapshotter path**. If it reports classic `overlay2` with no snapshotter entry, that indicates the classic storage driver.
 
-Các template fields/format có thể khác theo CLI/API version; nếu template không hoạt động, đọc `docker info` thông thường. **Không chỉnh daemon config chỉ vì không thấy một trường trong output đã lọc**.
+Template fields/formats can vary by CLI/API version; if a template fails, read plain `docker info`. **Do not edit daemon config just because a field is absent in filtered output.**
 
-### 5.2. Kiểm tra hỗ trợ build nhiều nền tảng
+### 5.2. Checking Multi-Platform Build Support
 
 ~~~bash
 docker buildx version
@@ -230,9 +230,9 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-`docker buildx ls` nói về **builder instances và drivers của Buildx**. Nó **không cho biết volume driver**. Để xác minh khả năng lưu image index/attestations vào local Engine, cần biết cả builder/exporter **và** image store.
+`docker buildx ls` describes **Buildx builder instances and drivers**. It **does not show the volume driver**. To verify the ability to load image indices/attestations into the local Engine, check both the builder/exporter **and** the image store.
 
-### 5.3. Đọc network, log và volume driver riêng
+### 5.3. Inspecting Network, Log, and Volume Drivers Separately
 
 ~~~bash
 docker info --format 'VolumePlugins={{json .Plugins.Volume}}'
@@ -240,22 +240,22 @@ docker volume ls
 docker plugin ls
 ~~~
 
-Danh sách `VolumePlugins` mô tả các volume drivers/plugins **có thể sử dụng**, không phải “storage driver hiện tại”, cũng không có nghĩa **tất cả volumes đang dùng một driver duy nhất**. `docker plugin ls` tập trung vào plugin Docker quản lý; kết quả và các external drivers khả dụng còn tùy host.
+`VolumePlugins` lists **available** volume drivers/plugins, not the "current storage driver," nor does it mean **all volumes use one single driver**. `docker plugin ls` focuses on Docker-managed plugins; results and available external drivers vary by host.
 
-Một Docker host có thể đồng thời chứa volume `local` và volume do plugin khác cung cấp, trong khi chỉ dùng **một image storage backend** cho daemon đang hoạt động.
+A Docker host can simultaneously contain `local` volumes and plugin-backed volumes while using only **one image storage backend** for the active daemon.
 
-## 6. Volume driver: quản lý dữ liệu ứng dụng ngoài writable layer
+## 6. Volume Driver: Managing Application Data Outside the Writable Layer
 
-**Docker volume** là một tài nguyên có tên hoặc ẩn danh, được cấp phát qua **volume driver**. Khi mount vào container, nó được nhìn thấy ở một `target` cụ thể; dữ liệu trong volume có thể tồn tại sau khi container bị xóa.
+A **Docker volume** is a named or anonymous resource provisioned through a **volume driver**. When mounted into a container, it appears at a specific `target`; data in the volume can outlive container removal.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker volume create --driver local --name engine-data-lab-004
 docker volume inspect engine-data-lab-004
 ~~~
 
-Output thường có dạng khái niệm:
+Conceptual output typically looks like:
 
 ~~~json
 [
@@ -270,23 +270,23 @@ Output thường có dạng khái niệm:
 ]
 ~~~
 
-**Mountpoint ví dụ chỉ phù hợp trên một Linux host cấu hình mặc định.** Docker Desktop có VM và path khác; Docker Engine rootless có data-root khác; plugin volume có thể trả mountpoint khác hoặc do remote backend quản lý.
+**The example mountpoint only applies to a standard Linux host.** Docker Desktop has a VM and different paths; rootless Docker Engine has a different `data-root`; plugin volumes may return another mountpoint or be backed remotely.
 
-### 6.1. Local volume driver làm gì?
+### 6.1. What Does the `local` Volume Driver Do?
 
-`local` là volume driver mặc định của Docker Engine cho named volumes thông thường. Nó cung cấp một vùng dữ liệu được quản lý qua Docker và gắn vào container theo `--mount type=volume` hoặc Compose `volumes:`.
+`local` is Docker Engine's default volume driver for standard named volumes. It provides a Docker-managed storage area attached to containers via `--mount type=volume` or Compose `volumes:`.
 
-Một local volume:
+A local volume:
 
-- Không nằm trong writable layer của container.
-- Có object/name riêng; `docker volume ls` và `docker volume inspect` quản lý được.
-- Thường **không bị xóa khi container bị xóa**, trừ những hành động rõ ràng hoặc policy khác.
-- Có thể được mount bởi nhiều containers trên cùng host; **không tự cung cấp lock/transaction consistency**.
-- **Không mặc định trở thành distributed shared volume** khi nhiều Docker hosts có volume cùng tên.
+- Does not live inside the container's writable layer.
+- Has its own object/name; manageable via `docker volume ls` and `docker volume inspect`.
+- Usually **is not deleted when the container is removed**, absent explicit actions or policies.
+- Can be mounted by multiple containers on the same host; **does not automatically provide lock/transaction consistency**.
+- **Does not automatically become a distributed shared volume** when multiple Docker hosts have volumes with the same name.
 
-### 6.2. local driver không nhất thiết có nghĩa “chỉ trên local disk”
+### 6.2. The `local` Driver Does Not Always Mean "Local Disk Only"
 
-Local driver có thể được cấu hình **driver options** để dùng host filesystem mounts như NFS, tùy Linux host/kernel và tùy chọn hợp lệ. Ví dụ Compose minh họa:
+The `local` driver can be configured with **driver options** to use host filesystem mounts like NFS, depending on Linux host/kernel and valid options. Illustrative Compose example:
 
 ~~~yaml
 volumes:
@@ -298,29 +298,29 @@ volumes:
       device: ":/exports/shared"
 ~~~
 
-`192.0.2.20` là IP **tài liệu minh họa**, không phải NFS server thật. Đừng chạy trước khi có server, mount policy, credential và data-consistency plan. `soft` mount có rủi ro với workloads ghi dữ liệu quan trọng; chọn NFS options theo hướng dẫn storage team, không coi dòng ví dụ là cấu hình production.
+`192.0.2.20` is a **documentation placeholder IP**, not a real NFS server. Do not run without a server, mount policy, credentials, and data-consistency plan. `soft` mounts carry risks for critical write workloads; choose NFS options per your storage team's guidance rather than treating the example line as production config.
 
-**Điểm cốt lõi:** `driver: local` cho biết **Docker volume driver**, không chứng minh dữ liệu ở local SSD; có thể là host filesystem mount do local driver quản lý. NFS vẫn là **remote storage backend** ở tầng dưới.
+**Key takeaway:** `driver: local` identifies the **Docker volume driver**, not proof that data sits on a local SSD; it can be a host filesystem mount managed by the local driver. NFS remains a **remote storage backend** underneath.
 
-### 6.3. Volume plugins và external storage
+### 6.3. Volume Plugins and External Storage
 
-Các plugin/driver khác có thể tích hợp với storage service, network filesystem hoặc hệ thống quản trị volumes của tổ chức.
+Other plugins/drivers can integrate with storage services, network filesystems, or enterprise volume managers.
 
-Một plugin có thể xử lý lifecycle `Create`, `Mount`, `Unmount`, `Remove` và cấp một mountpoint để Docker đưa vào container. Khả năng snapshot, encryption, replication, multi-host sharing hay failover **phụ thuộc từng driver**, không phải tính năng tự động của mọi Docker volumes.
+A plugin can handle `Create`, `Mount`, `Unmount`, and `Remove` lifecycles and provide a mountpoint for Docker to attach into a container. Snapshots, encryption, replication, multi-host sharing, and failover **depend on each driver**, not every Docker volume automatically.
 
-Với plugin, cần kiểm tra:
+With plugins, verify:
 
-- Driver name/version và tính tương thích Docker Engine/kernel.
-- Plugin được cài/enable ở **đúng host** hay chưa.
-- Quyền truy cập backend storage, service identity và secrets.
-- Data path, encryption at rest/in transit, snapshot/backup và restore.
-- Semantics concurrent read/write, locks, durability, availability và error recovery.
-- Quyền của plugin: một số plugin cần quyền rộng với host để mount devices/filesystems.
-- Các lệnh `docker volume inspect`/plugin diagnostics và audit policy.
+- Driver name/version and Docker Engine/kernel compatibility.
+- Whether the plugin is installed/enabled on the **right host**.
+- Storage backend access permissions, service identities, and secrets.
+- Data paths, encryption at rest/in transit, snapshot/backup, and restore.
+- Concurrent read/write semantics, locks, durability, availability, and error recovery.
+- Plugin permissions: some plugins require broad host privileges to mount devices/filesystems.
+- `docker volume inspect`/plugin diagnostics and audit policies.
 
-**Không chạy `docker plugin install --grant-all-permissions` một cách tùy tiện** trên host dùng chung. Volume plugin mở rộng bề mặt tin cậy của Docker daemon.
+**Do not run `docker plugin install --grant-all-permissions` casually** on shared hosts. Volume plugins expand the trust surface of the Docker daemon.
 
-### 6.4. Volume driver không đồng nghĩa storage driver
+### 6.4. Volume Driver Is Not Storage Driver
 
 ~~~text
 Docker Engine image backend:  containerd image store
@@ -331,77 +331,77 @@ Container web:                image layers + writable snapshot + mount Volume A
 Container db:                 image layers + writable snapshot + mount Volume B
 ~~~
 
-Tất cả có thể đồng thời đúng. Không cần và không nên đổi Docker image backend khi muốn chuyển DB sang remote volume.
+All of these can be true simultaneously. You neither need nor should change the Docker image backend just to move a DB to a remote volume.
 
-## 7. Named volume, bind mount và tmpfs khác nhau thế nào?
+## 7. How Do Named Volumes, Bind Mounts, and tmpfs Differ?
 
-| Đặc tính | Named volume | Bind mount | tmpfs |
+| Property | Named volume | Bind mount | tmpfs |
 | --- | --- | --- | --- |
-| Docker volume object | Có | **Không** | **Không** |
-| Dùng volume driver | **Có**, mặc định `local` | Không | Không |
-| Nguồn | Tài nguyên do volume driver quản lý | Host path cụ thể | Bộ nhớ theo tmpfs semantics |
-| Bền vững qua container recreate | Thường có nếu vẫn dùng cùng volume | Có theo file trên host | Không |
-| `docker volume ls` | Có thể thấy | Không thấy như named volume | Không thấy |
-| Chuyển host | Phải backup/migrate hoặc dùng backend hỗ trợ | Phải đảm bảo host path/dữ liệu có mặt | Không phù hợp |
-| Use case | Database, uploads, dữ liệu ứng dụng | Source dev, config file, host paths có chủ đích | Secret/cache/scratch ngắn hạn khi phù hợp |
-| Rủi ro | Xóa nhầm volume, chọn sai driver | Phụ thuộc host path, quyền host, có thể ghi ngoài ý muốn | Mất dữ liệu khi dừng/xóa; áp lực memory |
-| Liên quan image storage driver | Độc lập | Độc lập | Độc lập |
+| Docker volume object | Yes | **No** | **No** |
+| Uses volume driver | **Yes**, default `local` | No | No |
+| Source | Resource managed by volume driver | Specific host path | Memory per tmpfs semantics |
+| Survives container recreate | Usually yes if reusing same volume | Yes per host file | No |
+| Visible in `docker volume ls` | Yes | Not shown as named volume | Not shown |
+| Moving hosts | Must back up/migrate or use supporting backend | Must ensure host path/data exist | Not applicable |
+| Use cases | Databases, uploads, app data | Dev source, config files, intentional host paths | Short-lived secrets/cache/scratch when appropriate |
+| Risks | Accidental deletion, wrong driver choice | Host path dependency, host permissions, unintended writes | Data lost on stop/remove; memory pressure |
+| Related to image storage driver | Independent | Independent | Independent |
 
-### 7.1. Ba cú pháp mount minh họa
+### 7.1. Three Illustrative Mount Syntaxes
 
 ~~~bash
-# Named volume: dùng volume driver
+# Named volume: uses a volume driver
 docker run --rm \
   --mount type=volume,source=engine-data-lab-004,target=/data \
   alpine:3.21 ls -la /data
 
-# Bind mount: nguồn là đường dẫn host, KHÔNG tạo Docker volume
+# Bind mount: source is a host path; creates NO Docker volume
 docker run --rm \
   --mount type=bind,source="$PWD",target=/source,readonly \
   alpine:3.21 ls -la /source
 
-# tmpfs: vùng tạm, không phải volume driver
+# tmpfs: temporary area, not a volume driver
 docker run --rm \
   --mount type=tmpfs,target=/scratch \
   alpine:3.21 sh -c 'echo temp >/scratch/note; cat /scratch/note'
 ~~~
 
-Các lệnh giả định Bash/Linux/macOS/WSL, đúng Docker context và cho phép truy cập `$PWD`. Trên Windows PowerShell, cách truyền path có thể cần điều chỉnh. Trên Docker daemon remote, **bind source tồn tại ở daemon host**, không mặc nhiên ở máy CLI.
+These commands assume Bash/Linux/macOS/WSL, the right Docker context, and access to `$PWD`. On Windows PowerShell, path passing syntax may need adjustment. With a remote Docker daemon, the **bind source exists on the daemon host**, not automatically on the CLI machine.
 
-### 7.2. Mount có thể che nội dung image
+### 7.2. Mounts Can Obscure Image Contents
 
-Nếu image chứa `/data/default.txt`, mount volume hoặc bind mount tại `/data` có thể **che nội dung image tại đường dẫn đó** trong filesystem view của container.
+If an image contains `/data/default.txt`, mounting a volume or bind mount at `/data` can **obscure the image's contents at that path** in the container's filesystem view.
 
-Một empty Docker volume khi được mount lần đầu vào target có sẵn dữ liệu có thể được **populate/copy-up** nội dung ban đầu từ image; điều này khác bind mount và có thể bị ngăn bằng `volume-nocopy`.
+An empty Docker volume mounted for the first time onto a target with pre-existing files can be **populated/copied-up** with initial contents from the image; this differs from bind mounts and can be disabled with `volume-nocopy`.
 
-**Không nhầm “file biến mất trong container” với “image layer bị xóa”.** Có thể file chỉ bị mount che. Hãy xem `.Mounts` trước khi thay Dockerfile.
+**Do not confuse "a file disappeared inside the container" with "the image layer was deleted."** The file may simply be obscured by a mount. Inspect `.Mounts` before changing the Dockerfile.
 
-### 7.3. Nhiều container dùng chung named volume chưa chắc an toàn
+### 7.3. Multiple Containers Sharing a Named Volume Is Not Automatically Safe
 
-Local volume có thể được mount vào hai containers trên cùng daemon, nhưng:
+A local volume can be mounted into two containers on the same daemon, yet:
 
-- Hai processes cùng ghi một SQLite file có thể gây tranh chấp và yêu cầu locking đúng.
-- Database server không tự cho phép nhiều DB processes ghi cùng data directory.
-- Remote/NFS volume có consistency/locking semantics khác local filesystem.
-- Volume **không phải một cơ chế application-level distributed transaction**.
+- Two processes writing to one SQLite file can contend and require proper locking.
+- Database servers do not automatically allow multiple DB processes to write to the same data directory.
+- Remote/NFS volumes have different consistency/locking semantics than local filesystems.
+- A volume **is not an application-level distributed transaction mechanism**.
 
-Quyết định shared storage cần dựa vào semantics dữ liệu và storage backend, không chỉ vào khả năng Docker chấp nhận mount.
+Shared storage decisions must rely on data semantics and the storage backend, not merely whether Docker accepts the mount.
 
-## 8. Thực hành: chứng minh image layer, writable layer và volume khác vòng đời
+## 8. Hands-On: Proving Image Layers, Writable Layers, and Volumes Have Different Lifecycles
 
-Phần này dùng **một lab riêng** trên Docker host được phép, không sửa daemon config, storage driver hay dữ liệu hệ thống.
+This section uses a **dedicated lab** on an authorized Docker host without editing daemon config, storage drivers, or system data.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- Docker Engine chạy Linux containers và có thể pull `alpine:3.21`.
-- Người học có quyền build/run/inspect trong Docker daemon phù hợp.
-- Tên image `engine-store-app:lab004`, volume `engine-data-lab-004`, container `engine-store-one-004` chưa thuộc workload khác.
-- Có thư mục lab riêng; các lệnh shell bên dưới theo Bash.
-- **Không thao tác trên production/shared host** khi chưa có quyền xác nhận phạm vi tài nguyên.
+- Docker Engine running Linux containers with ability to pull `alpine:3.21`.
+- Learner has permission to build/run/inspect on the right Docker daemon.
+- Image `engine-store-app:lab004`, volume `engine-data-lab-004`, and container `engine-store-one-004` do not belong to any other workload.
+- Dedicated lab directory; shell commands below use Bash.
+- **Do not run on production/shared hosts** without permission confirming resource scope.
 
-### 8.1. Dockerfile: tạo một file ở image layer
+### 8.1. Dockerfile: Create a File in an Image Layer
 
-Trong thư mục riêng `engine-storage-lab`, tạo `Dockerfile`:
+In a dedicated `engine-storage-lab` directory, create `Dockerfile`:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -420,9 +420,9 @@ docker image inspect engine-store-app:lab004 \
   --format 'ImageID={{.Id}}'
 ~~~
 
-`/app/release.txt` nằm trong image đã build. Lệnh `RUN` khi build tạo **image filesystem layer**; nó không tạo Docker volume.
+`/app/release.txt` lives inside the built image. The `RUN` build step creates an **image filesystem layer**; it does not create a Docker volume.
 
-### 8.2. Tạo volume bằng driver local
+### 8.2. Create a Volume Using the `local` Driver
 
 ~~~bash
 docker volume create \
@@ -433,9 +433,9 @@ docker volume create \
 docker volume inspect engine-data-lab-004
 ~~~
 
-Kiểm tra trong output `Driver: local`. **Không suy ra `Storage Driver` của Docker Engine từ kết quả `docker volume inspect`**.
+Verify `Driver: local` in the output. **Do not infer the Docker Engine `Storage Driver` from `docker volume inspect`.**
 
-### 8.3. Chạy container và ghi hai nơi
+### 8.3. Run the Container and Write to Two Locations
 
 ~~~bash
 docker run -d \
@@ -450,7 +450,7 @@ docker exec engine-store-one-004 \
   sh -c 'cat /app/release.txt; cat /tmp/container-only.txt; cat /data/state.txt'
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 image-release-v1
@@ -458,9 +458,9 @@ layer-temporary
 volume-persistent
 ~~~
 
-Đến đây, ba file **nhìn thấy trong cùng container**, nhưng không có cùng nguồn hoặc vòng đời.
+At this point, all three files are **visible inside the same container**, yet do not share the same origin or lifecycle.
 
-### 8.4. Quan sát mounts và writable size
+### 8.4. Observe Mounts and Writable Size
 
 ~~~bash
 docker inspect engine-store-one-004 \
@@ -473,15 +473,15 @@ docker ps -s --filter name=engine-store-one-004
 docker system df -v
 ~~~
 
-`.Mounts` thường liệt kê volume `engine-data-lab-004` với `Type=volume`, `Destination=/data` và `Driver=local`.
+`.Mounts` typically lists volume `engine-data-lab-004` with `Type=volume`, `Destination=/data`, and `Driver=local`.
 
-`GraphDriver` phản ánh một số metadata về container/image filesystem backend; output/fields có thể khác hoặc trống trên containerd image store. **Không dùng `.GraphDriver` để xác định volume driver**.
+`GraphDriver` reflects some container/image filesystem backend metadata; output/fields may differ or be empty on the containerd image store. **Do not use `.GraphDriver` to identify the volume driver.**
 
-`docker ps -s` hiển thị kích thước writable layer theo cách CLI hỗ trợ, **không bao gồm đầy đủ dữ liệu named volumes**. Muốn đánh giá volume size, cần công cụ/thống kê của volume driver/backend, không chỉ số `SIZE` của container.
+`docker ps -s` displays writable layer size per CLI support, **not including full named volume data**. To assess volume size, use volume driver/backend tools/metrics, not container `SIZE`.
 
-### 8.5. Xóa container, giữ volume
+### 8.5. Remove the Container, Keep the Volume
 
-Chỉ khi đã xác nhận đúng tên container lab:
+Only after verifying the exact lab container name:
 
 ~~~bash
 docker rm -f engine-store-one-004
@@ -490,9 +490,9 @@ docker volume ls --filter name=engine-data-lab-004
 docker volume inspect engine-data-lab-004
 ~~~
 
-Lệnh `docker rm` xóa container và writable layer của nó, nhưng không tự xóa named volume trong ví dụ này.
+`docker rm` deletes the container and its writable layer, yet does not delete the named volume in this example.
 
-### 8.6. Tạo container khác từ cùng image và volume
+### 8.6. Create Another Container from the Same Image and Volume
 
 ~~~bash
 docker run --rm \
@@ -509,7 +509,7 @@ docker run --rm \
   '
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 image-release-v1
@@ -517,32 +517,32 @@ writable-layer-file-is-gone
 volume-persistent
 ~~~
 
-**Kết luận thực nghiệm:**
+**Experimental conclusions:**
 
-1. Image layer còn vì image vẫn tồn tại.
-2. File chỉ ghi ở writable layer của container cũ không còn trong container mới.
-3. File trên named volume còn vì volume có vòng đời riêng và được mount lại.
-4. Storage driver/image store **không quyết định chính sách xóa named volume**.
+1. The image layer remains because the image still exists.
+2. The file written only to the old container's writable layer is gone in the new container.
+3. The file in the named volume remains because the volume has an independent lifecycle and was remounted.
+4. Storage driver/image store **does not govern named volume deletion policies**.
 
-### 8.7. Dọn lab có kiểm soát
+### 8.7. Controlled Lab Cleanup
 
-Giữ volume nếu muốn tiếp tục bài Compose bên dưới. Nếu muốn bỏ dữ liệu giả và đã chắc chắn volume **do chính lab này tạo, không gắn container khác**, dùng:
+Keep the volume if continuing to the Compose exercise below. If you want to discard the dummy data and are certain the volume **was created by this lab and is attached to no other container**, run:
 
 ~~~bash
-# Đọc trạng thái trước; lệnh rm phía dưới xóa dữ liệu giả trong volume
+# Read status first; the rm command below deletes the dummy data inside the volume
 docker volume inspect engine-data-lab-004
 
-# Chỉ chạy sau khi hoàn thành lab và xác nhận không cần dữ liệu nữa
+# Run only after completing the lab and confirming the data is no longer needed
 docker volume rm engine-data-lab-004
 ~~~
 
-**Không xóa `/var/lib/docker/volumes/...` bằng shell để “dọn cho nhanh”**; chỉ dùng Docker API/CLI và backup nếu cần. Không chạy `docker volume prune` trên host chia sẻ vì nó có phạm vi rộng hơn một volume.
+**Do not delete `/var/lib/docker/volumes/...` from the shell to "clean up quickly"**; use only Docker API/CLI and back up if needed. Do not run `docker volume prune` on a shared host because its scope extends beyond a single volume.
 
-## 9. Lab Compose: image store của daemon và volume driver của service
+## 9. Compose Lab: Daemon Image Store and Service Volume Driver
 
-Docker Compose khai báo volume driver trong **application model**, không đổi storage driver/image store của Docker daemon.
+Docker Compose declares the volume driver in the **application model**, without changing the Docker daemon's storage driver/image store.
 
-Ví dụ `compose.yaml` đặt trong thư mục lab đã build image:
+Example `compose.yaml` placed in the lab directory where the image was built:
 
 ~~~yaml
 name: engine-storage-compose-004
@@ -568,16 +568,16 @@ volumes:
       lesson: engine-store-004
 ~~~
 
-**Quan sát các lớp:**
+**Observing the layers:**
 
-- `image: engine-store-app:lab004`: Docker tìm image trong **image store của daemon** đang được CLI/Compose chọn.
-- `read_only`: chính sách runtime cho container root filesystem. Lab này giữ user mặc định của image (root) để việc ghi vào volume mới khởi tạo đơn giản; **đây không phải cấu hình quyền được khuyến nghị cho production**.
-- `tmpfs`: chỗ ghi tạm tách khỏi writable layer.
-- `services.app.volumes`: service được gắn volume vào `/data`.
-- `volumes.app_data.driver: local`: **Docker volume driver**, không phải snapshotter.
-- Top-level volume được Compose tạo với tên có phạm vi project (ví dụ gần `engine-storage-compose-004_app_data`), trừ khi cấu hình `name:` riêng.
+- `image: engine-store-app:lab004`: Docker looks up the image in the **image store of the daemon** selected by CLI/Compose.
+- `read_only`: runtime policy for the container root filesystem. This lab keeps the image's default user (root) so writing to a newly initialized volume works simply; **this is not a recommended permission setup for production**.
+- `tmpfs`: temporary scratch space separate from the writable layer.
+- `services.app.volumes`: attaches the volume to the service at `/data`.
+- `volumes.app_data.driver: local`: **Docker volume driver**, not a snapshotter.
+- The top-level volume is created by Compose with a project-scoped name (something like `engine-storage-compose-004_app_data`), unless a custom `name:` is specified.
 
-### 9.1. Kiểm tra Compose model
+### 9.1. Inspect the Compose Model
 
 ~~~bash
 docker compose config --quiet
@@ -585,9 +585,9 @@ docker compose config
 docker compose config --volumes
 ~~~
 
-Cần nhớ `docker compose config` chỉ cho biết **effective model**, không chứng minh volume đã được tạo, đang mount đúng source hoặc dữ liệu có thể ghi bằng UID 10001.
+Remember `docker compose config` only shows the **effective model**; it does not prove the volume already exists, is mounted from the right source, or is writable by UID 10001.
 
-### 9.2. Chạy và xác minh volume
+### 9.2. Run and Verify the Volume
 
 ~~~bash
 docker compose up -d app
@@ -602,25 +602,25 @@ docker inspect "$(docker compose ps -q app)" \
   --format '{{json .Mounts}}'
 ~~~
 
-**Lưu ý thực tế:** volume mới thường được Docker tạo/mount với quyền root hoặc quyền phụ thuộc backend. Lab dùng user mặc định root nên việc ghi file vào volume `local` mới thường hoạt động ngay. **Trong production, nên chạy app bằng UID/GID không phải root**, khởi tạo owner/ACL volume qua quy trình init job hoặc storage provisioning được kiểm soát, và kiểm tra `id`, `ls -ld /data`, `.Mounts`. Nếu chuyển service sang `user: "10001:10001"` mà chưa chuẩn bị quyền source, thao tác ghi có thể thất bại dù `read_only: true` chỉ áp lên root filesystem. Không sửa bằng `chmod 777` hoặc `--privileged`.
+**Practical note:** A new volume is often created/mounted by Docker with root ownership or backend-dependent permissions. The lab uses the default root user so writing to a new `local` volume works immediately. **In production, run apps as a non-root UID/GID**, initialize volume ownership/ACLs via a controlled init job or storage provisioning workflow, and inspect `id`, `ls -ld /data`, and `.Mounts`. Switching the service to `user: "10001:10001"` without preparing source permissions can cause write failures even though `read_only: true` applies only to the root filesystem. Never fix this with `chmod 777` or `--privileged`.
 
-### 9.3. down và down --volumes khác nhau
+### 9.3. `down` and `down --volumes` Differ
 
 ~~~bash
 docker compose ps
 docker compose down
 ~~~
 
-Lệnh `down` thông thường xóa service containers và networks do project tạo, **không tự xóa named volume**.
+Standard `down` stops and removes service containers and project-created networks, **without automatically deleting named volumes**.
 
 ~~~bash
-# KHÔNG chạy trên volume có dữ liệu thật
+# DO NOT run on volumes containing real data
 docker compose down --volumes
 ~~~
 
-Cờ `--volumes` là yêu cầu xóa volumes được định nghĩa trong project (và anonymous volumes gắn với containers) theo semantics Compose, có thể **mất dữ liệu nghiệp vụ**. Một volume `external: true` có vòng đời bên ngoài project và thường không bị Compose quản lý/xóa theo cách đó.
+The `--volumes` flag requests deleting volumes defined in the project (and anonymous volumes attached to containers) per Compose semantics, which can **destroy business data**. An `external: true` volume lives outside the project lifecycle and is normally not managed/deleted by Compose this way.
 
-### 9.4. Volume external là ranh giới quản trị khác
+### 9.4. External Volumes Mark a Different Administrative Boundary
 
 ~~~yaml
 services:
@@ -635,11 +635,11 @@ volumes:
     name: organization-postgres-data
 ~~~
 
-Đây là mẫu minh họa, **không phải Postgres stack hoàn chỉnh** (thiếu credentials, readiness, backup, policy). `external: true` yêu cầu volume tồn tại và do hệ thống bên ngoài quản lý lifecycle. Nó không tự thiết lập replication, backup hoặc remote driver.
+This is an illustrative snippet, **not a complete Postgres stack** (missing credentials, readiness, backups, policies). `external: true` requires the volume to exist with its lifecycle managed externally. It does not set up replication, backups, or a remote driver on its own.
 
-## 10. Không nhầm volume driver với các loại driver khác
+## 10. Do Not Confuse Volume Drivers with Other Driver Types
 
-Lệnh `docker info` có thể cùng lúc liệt kê:
+`docker info` can simultaneously list:
 
 ~~~text
 Storage Driver: overlayfs
@@ -654,22 +654,22 @@ Buildx builder driver:
  docker / docker-container / remote / kubernetes ...
 ~~~
 
-Bốn từ “driver” không có cùng mục đích:
+These four uses of "driver" serve completely different purposes:
 
-| Thuật ngữ | Quản lý việc gì? | Công cụ kiểm tra |
+| Term | What does it manage? | Inspection tool |
 | --- | --- | --- |
-| **Classic storage driver** | Image layers và container writable layer theo legacy backend | `docker info`, `.GraphDriver` khi khả dụng |
-| **containerd snapshotter** | Unpacked filesystem snapshots dùng cùng containerd image store | `docker info` `driver-type`, cấu hình containerd |
-| **Volume driver** | Docker volumes và lifecycle mount source | `docker volume inspect`, `docker info` plugins |
-| **Buildx builder driver** | BuildKit builder chạy ở đâu và exporter/capabilities | `docker buildx ls` |
+| **Classic storage driver** | Image layers and container writable layers in legacy backend | `docker info`, `.GraphDriver` when available |
+| **containerd snapshotter** | Unpacked filesystem snapshots used with containerd image store | `docker info` `driver-type`, containerd config |
+| **Volume driver** | Docker volumes and mount source lifecycle | `docker volume inspect`, `docker info` plugins |
+| **Buildx builder driver** | Where BuildKit builders run and exporter/capabilities | `docker buildx ls` |
 | **Network driver** | Network connectivity/topology | `docker network inspect` |
-| **Logging driver** | Thu thập/ghi logs container | `docker info`, `docker inspect .HostConfig.LogConfig` |
+| **Logging driver** | Capturing/writing container logs | `docker info`, `docker inspect .HostConfig.LogConfig` |
 
-Ví dụ **`docker buildx ls` hiển thị `docker-container` không có nghĩa volume driver là `docker-container`**. **`Log: local` cũng không phải `Volume: local`**; chúng chỉ trùng tên cấu hình của những subsystem khác nhau.
+For example, **`docker buildx ls` showing `docker-container` does not mean the volume driver is `docker-container`**. **`Log: local` is also not `Volume: local`**; they merely share a configuration name across unrelated subsystems.
 
-### 10.1. Docker BuildKit cache là một lớp lưu trữ khác
+### 10.1. Docker BuildKit Cache Is Another Storage Layer
 
-Dockerfile/BuildKit có cache cho các bước build, và `RUN --mount=type=cache` có thể duy trì dữ liệu giữa các lần build theo chính sách của builder. Cache này **không đồng nghĩa** với Docker named volume và không phải container runtime writable layer.
+Dockerfile/BuildKit maintains cache for build steps, and `RUN --mount=type=cache` can persist data across builds per builder policy. This cache **is not equivalent** to a Docker named volume and is not a container runtime writable layer.
 
 ~~~bash
 docker buildx ls
@@ -677,63 +677,63 @@ docker buildx du
 docker system df -v
 ~~~
 
-Tùy builder driver, cache có thể nằm trong môi trường BuildKit riêng. Vì vậy, xóa image không nhất thiết giải phóng toàn bộ build cache, và xóa volume không phải cách dọn BuildKit cache.
+Depending on the builder driver, cache may reside in a dedicated BuildKit environment. Hence removing an image does not necessarily free all build cache, and deleting a volume is not how you clean BuildKit cache.
 
-**Đừng gọi `docker builder prune` hoặc `docker buildx prune` trước khi kiểm tra builder/CI workload và mục tiêu dọn cache.**
+**Do not call `docker builder prune` or `docker buildx prune` before checking active builder/CI workloads and cleanup goals.**
 
-## 11. Nơi dữ liệu nằm trên disk: Docker data-root và containerd root
+## 11. Where Data Lives on Disk: Docker `data-root` and Containerd Root
 
-Trên Linux Docker Engine cấu hình mặc định phổ biến:
+On a common default Linux Docker Engine installation:
 
 ~~~text
 Classic storage driver:
   /var/lib/docker/
     image/
-    overlay2/              # nếu dùng classic overlay2
+    overlay2/              # if using classic overlay2
     containers/
     volumes/
-    buildkit/              # tùy daemon/builder
+    buildkit/              # depends on daemon/builder
 
 containerd image store:
-  /var/lib/containerd/     # image content + snapshots (mặc định điển hình)
-  /var/lib/docker/         # volumes, configs, phần metadata khác của Docker
+  /var/lib/containerd/     # image content + snapshots (typical default)
+  /var/lib/docker/         # volumes, configs, other Docker metadata
 ~~~
 
-**Đây là bản đồ khái niệm**, không phải danh mục thư mục chắc chắn có ở mọi Docker version/distro. Không mở hoặc chỉnh các thư mục đó để “sửa metadata”.
+**This is a conceptual map**, not a guaranteed directory listing for every Docker version/distro. Never open or modify those directories to "fix metadata."
 
-### 11.1. data-root không nhất thiết di chuyển mọi image
+### 11.1. `data-root` Does Not Necessarily Move All Images
 
-Trong classic backend, Docker daemon `data-root` xác định phần lớn vùng dữ liệu Docker, thường mặc định `/var/lib/docker` trên Linux.
+In the classic backend, Docker daemon `data-root` determines most Docker storage, defaulting to `/var/lib/docker` on Linux.
 
-Với containerd image store, Docker Docs nêu rõ:
+For the containerd image store, Docker Docs state clearly:
 
-- Image contents/container snapshots được lưu dưới **containerd data root**, thường `/var/lib/containerd`.
-- Volumes và một số daemon data khác tiếp tục ở Docker data-root.
-- Thay đổi Docker daemon `data-root` **không tự di chuyển containerd data root**.
+- Image contents/container snapshots are stored under the **containerd data root**, usually `/var/lib/containerd`.
+- Volumes and certain other daemon data remain in Docker `data-root`.
+- Changing Docker daemon `data-root` **does not automatically move the containerd data root**.
 
-Vì vậy, nếu chuyển Docker data-root sang ổ khác nhưng ổ hệ thống vẫn đầy, cần xác định containerd store vẫn ghi ở đâu. Việc đổi **containerd root** đòi quản trị riêng, migration/backup và cấu hình containerd phù hợp; không chỉ sửa một JSON key của dockerd.
+Therefore, if you move Docker `data-root` to another drive yet the system drive still fills up, check where the containerd store is still writing. Changing the **containerd root** requires separate administration, migration/backup, and proper containerd configuration—not just editing one `dockerd` JSON key.
 
-### 11.2. Docker Desktop và rootless khác
+### 11.2. Docker Desktop and Rootless Differences
 
-- Docker Desktop chạy Linux engine và storage trong VM/disk image theo hệ điều hành và cấu hình Desktop; đường dẫn host không trùng `/var/lib/docker` theo nghĩa truy cập trực tiếp.
-- Rootless Docker dùng đường dẫn data riêng dưới home/XDG data directories hoặc cài đặt tương ứng.
-- Docker context trỏ tới remote host có nghĩa mọi đường dẫn trên là **đường dẫn của daemon host**, không phải laptop đang gõ CLI.
+- Docker Desktop runs the Linux engine and storage inside a VM/disk image per OS and Desktop configuration; host paths do not directly expose `/var/lib/docker`.
+- Rootless Docker uses dedicated data paths under home/XDG data directories or corresponding install locations.
+- A Docker context pointing to a remote host means all those paths are **paths on the daemon host**, not on the laptop running the CLI.
 
-Không dùng `du -sh /var/lib/docker` trên laptop để giải thích dung lượng của **remote Docker daemon**.
+Do not run `du -sh /var/lib/docker` on your laptop to explain disk usage of a **remote Docker daemon**.
 
-### 11.3. Vì sao không chỉnh file trực tiếp dưới data-root?
+### 11.3. Why Never Edit Files Directly Under `data-root`?
 
-Docker/containerd quản lý content hashes, reference counts, layer/snapshot metadata, mount state, GC và file ownership. Xóa thủ công một directory `overlay2`, `volumes` hoặc containerd blob có thể làm metadata rơi vào trạng thái không nhất quán và gây mất dữ liệu.
+Docker/containerd manage content hashes, reference counts, layer/snapshot metadata, mount states, GC, and file ownership. Manually deleting an `overlay2`, `volumes`, or containerd blob directory can leave metadata inconsistent and corrupt data.
 
-**Quản lý bằng Docker API/CLI, snapshot/backup chính thức và quy trình dừng daemon được kiểm soát**. Với production, trước mọi migration phải có restore test và plan rollback.
+**Manage data via Docker API/CLI, official snapshots/backups, and controlled daemon shutdown procedures.** In production, always run restore tests and prepare a rollback plan before any migration.
 
-## 12. Chuyển image store có thể khiến image/container “biến mất”
+## 12. Switching Image Stores Can Make Images/Containers "Disappear"
 
-Đây là rủi ro vận hành đáng chú ý khi đi từ classic `overlay2` sang containerd image store.
+This is a notable operational risk when migrating from classic `overlay2` to the containerd image store.
 
-### 12.1. Hiện tượng
+### 12.1. Symptom
 
-Trước thay đổi, Docker daemon báo:
+Before the change, the Docker daemon reports:
 
 ~~~text
 Storage Driver: overlay2
@@ -741,13 +741,13 @@ Images: 50
 Containers: 14
 ~~~
 
-Sau khi bật containerd image store và restart daemon, `docker image ls` hoặc `docker ps -a` có thể hiển thị **ít hơn hoặc trống**.
+After enabling the containerd image store and restarting the daemon, `docker image ls` or `docker ps -a` may show **fewer items or nothing**.
 
-**Không vội kết luận tất cả image/container bị xóa vật lý**. Docker Docs giải thích: backend được chuyển đổi có thể tạm **che khuất những image/container thuộc backend cũ**. Nếu đổi lại backend và dữ liệu cũ chưa bị thay đổi/xóa, chúng có thể xuất hiện trở lại.
+**Do not rush to conclude all images/containers were physically deleted.** Docker Docs explain that switching backends can temporarily **hide images/containers belonging to the previous backend**. Switching back while the old data remains untouched can make them reappear.
 
-### 12.2. Ví dụ config mang tính giải thích, KHÔNG chạy trong lab
+### 12.2. Explanatory Config Example — DO NOT Run in Lab
 
-Một Docker Engine được nâng cấp có thể bật containerd image store với cấu hình daemon:
+An upgraded Docker Engine can enable the containerd image store via daemon config:
 
 ~~~json
 {
@@ -757,34 +757,34 @@ Một Docker Engine được nâng cấp có thể bật containerd image store 
 }
 ~~~
 
-Tài liệu Docker yêu cầu chỉnh daemon configuration và restart Engine để áp thay đổi. **Không tự sửa `/etc/docker/daemon.json` hoặc restart Docker daemon trên host dùng chung/production trong bài này.** Việc restart có thể gián đoạn workloads, và đổi backend khiến một tập containers/images không còn hiển thị.
+Docker documentation requires editing daemon configuration and restarting the Engine to apply the change. **Do not edit `/etc/docker/daemon.json` or restart the Docker daemon on a shared/production host in this lesson.** Restarting can disrupt workloads, and switching backends hides a set of containers/images.
 
-Đây là một **hạng mục migration cần change control**, không phải lựa chọn runtime per-container.
+This is a **migration item requiring change control**, not a per-container runtime flag.
 
-### 12.3. Runbook tối thiểu trước khi đổi backend
+### 12.3. Minimal Runbook Before Switching Backends
 
-1. Xác nhận **Docker context/daemon**, phiên bản Engine, `Storage Driver`, `DriverStatus`, Docker root, containerd root.
-2. Kiểm kê images, containers, build caches, volumes, plugin dependencies và Compose projects.
-3. Lập danh sách OCI digest của image releases; bảo đảm image có thể pull lại từ registry hoặc export đúng cách trước thay đổi.
-4. **Backup dữ liệu ứng dụng trên volumes và các bind mounts riêng**; không đồng nhất backup image với backup database.
-5. Kiểm tra free disk space vì hai backend có thể dùng hai vùng dữ liệu song song.
-6. Đánh giá containerd store compatibility, `userns-remap`, runtime, Buildx, Docker Desktop/rootless constraints.
-7. Có maintenance window, restore test và plan rollback đủ rõ ràng.
-8. Thử chuyển đổi trên staging có kernel/filesystem giống production.
-9. Sau đổi backend, kiểm tra `docker info`, images, manifests, containers, volumes, mounts, networking, health và dữ liệu.
-10. Không xóa storage directory cũ cho tới khi đã xác nhận migration và chính sách giữ dữ liệu.
+1. Confirm **Docker context/daemon**, Engine version, `Storage Driver`, `DriverStatus`, Docker root, and containerd root.
+2. Inventory images, containers, build caches, volumes, plugin dependencies, and Compose projects.
+3. Record OCI digests of release images; ensure images can be re-pulled from a registry or properly exported before changing.
+4. **Back up application data in volumes and bind mounts separately**; do not equate image backups with database backups.
+5. Check free disk space because both backends may temporarily hold separate data areas in parallel.
+6. Assess containerd store compatibility, `userns-remap`, runtime, Buildx, and Docker Desktop/rootless constraints.
+7. Establish a maintenance window, restore tests, and a clear rollback plan.
+8. Test the conversion in staging with the same kernel/filesystem as production.
+9. After switching backends, verify `docker info`, images, manifests, containers, volumes, mounts, networking, health, and data.
+10. Do not delete old storage directories until migration and retention policies are confirmed.
 
-**Một phương án thường dùng là đưa images lên registry trước để pull lại bằng digest**, còn persistent data được backup/migrate bằng quy trình volume/storage riêng. Image layers và volume data không phải cùng một loại tài nguyên để di chuyển.
+**A common strategy is pushing images to a registry first so they can be re-pulled by digest**, while persistent data is backed up/migrated via dedicated volume/storage procedures. Image layers and volume data are not the same kind of resource to move.
 
-### 12.4. Không coi việc không thấy image là phép xóa an toàn
+### 12.4. Do Not Treat Missing Images as Permission to Delete Safely
 
-Sau switch, nếu `docker image ls` trống, đừng chạy hàng loạt `prune`/dọn `/var/lib/docker` để “giải phóng rác”. Những dữ liệu backend cũ có thể vẫn cần cho rollback. Cần hiểu backend nào đang active và kế hoạch migration trước khi làm cleanup.
+After a switch, if `docker image ls` looks empty, do not run bulk `prune` or wipe `/var/lib/docker` to "free junk." Old backend data may still be needed for rollback. Understand which backend is active and follow the migration plan before performing cleanup.
 
-## 13. Quan sát dung lượng đúng tầng
+## 13. Observing Disk Usage at the Right Layer
 
-Một container ghi rất ít vào writable layer vẫn có thể khiến Docker host đầy vì **image blobs, build cache, named volumes hoặc remote storage cache**.
+A container writing very little to its writable layer can still fill up a Docker host via **image blobs, build cache, named volumes, or remote storage cache**.
 
-### 13.1. Các lệnh an toàn để kiểm kê
+### 13.1. Safe Inventory Commands
 
 ~~~bash
 docker context show
@@ -803,121 +803,121 @@ docker buildx ls
 docker buildx du
 ~~~
 
-`docker system df -v` có thể phân tích image/container/volume/cache usage theo dữ liệu Docker nắm được, nhưng **không nhất thiết là phép đo vật lý đầy đủ của mọi backend/plugin/remote storage**. Đừng cộng thẳng các con số có thể dùng shared layers hoặc compressed/uncompressed representations để suy đoán disk thực.
+`docker system df -v` can break down image/container/volume/cache usage per Docker's records, yet **is not necessarily a complete physical measurement across every backend/plugin/remote storage**. Never add numbers that may include shared layers or compressed/uncompressed representations directly to guess physical disk usage.
 
-### 13.2. Vì sao docker ps --size không đo volume?
+### 13.2. Why Does `docker ps --size` Not Measure Volumes?
 
-`docker ps -s` và `docker container ls -a --size` tập trung vào container writable layer/virtual size theo CLI. **Dữ liệu do application ghi vào named volume không phải phần chính của container writable layer**, nên có thể cực lớn mà container `SIZE` vẫn nhỏ.
+`docker ps -s` and `docker container ls -a --size` focus on container writable layer/virtual sizes per CLI reporting. **Data written by applications to named volumes is not part of the container's writable layer**, so it can be huge while container `SIZE` stays tiny.
 
-Ví dụ DB volume 200 GB và image 500 MB không đồng nghĩa `docker ps -s` phải báo 200.5 GB. Kiểm tra volume/backend metrics riêng.
+For instance, a 200 GB DB volume and a 500 MB image do not mean `docker ps -s` reports 200.5 GB. Check volume/backend metrics separately.
 
-### 13.3. Containerd compressed và unpacked layer data
+### 13.3. Containerd Compressed and Unpacked Layer Data
 
-Containerd store có thể lưu:
+The containerd store may keep:
 
-- Compressed content blobs lấy từ registry.
-- Unpacked filesystem snapshots cho runtime.
-- Content/snapshots được nhiều images/containers dùng chung.
-- Metadata/attestations và cache tùy hệ thống.
+- Compressed content blobs fetched from registries.
+- Unpacked filesystem snapshots for runtime.
+- Content/snapshots shared across multiple images/containers.
+- System-dependent metadata/attestations and caches.
 
-Vì vậy **image store có thể tăng dung lượng sau migration** mà không có thêm nhiều application data. Cần thiết kế capacity riêng cho containerd root thay vì giả định Docker `data-root` đã chứa tất cả.
+Consequently, **image store usage can grow after migration** without adding much application data. Plan capacity separately for the containerd root instead of assuming Docker `data-root` covers everything.
 
-### 13.4. Dữ liệu do volume plugin quản lý nằm ở đâu?
+### 13.4. Where Does Data Managed by a Volume Plugin Live?
 
-Với plugin remote storage, Docker `Mountpoint` có thể chỉ là một path được mount trên host, còn dữ liệu thực nằm trên NFS/SAN/object-backed service. `df -h` trong container có thể phản ánh filesystem được mount nhưng metric/capacity/quotas thực tế phải lấy từ backend.
+With a remote storage plugin, Docker's `Mountpoint` may simply be a host mountpoint while actual bytes live on an NFS/SAN/object-backed service. `df -h` inside the container may reflect the mounted filesystem, while true capacity/quotas/metrics must come from the backend.
 
-Không dùng `du` trên mountpoint plugin như cơ chế backup chuẩn; có thể tốn I/O, bị permission denied hoặc không thấy snapshots/metadata của storage service.
+Do not run `du` over plugin mountpoints as a standard backup/check mechanism; it can incur heavy I/O, fail with permission denied, or miss storage-service snapshots/metadata.
 
-## 14. Dọn dung lượng: prune cái gì và rủi ro gì?
+## 14. Disk Cleanup: What Gets Pruned and What Are the Risks?
 
-| Đối tượng | Lệnh liên quan | Cần lưu ý |
+| Object | Related command | Caveats to note |
 | --- | --- | --- |
-| Image dangling | `docker image prune` | Không phải lệnh xóa volume |
-| Image không dùng | `docker image prune -a` | Có thể xóa image còn cần rollback dù chưa có container tham chiếu |
-| Stopped containers | `docker container prune` | Xóa writable layers của containers đã dừng |
-| Builder cache | `docker builder prune`, `docker buildx prune` | Có thể làm build sau chậm, không xóa volume dữ liệu |
-| Unused volumes | `docker volume prune` và tùy chọn `--all` nếu CLI hỗ trợ | Có thể **mất dữ liệu** dù volume hiện không gắn container |
-| Compose volumes | `docker compose down -v` | Xóa volumes thuộc phạm vi project theo semantics |
-| Nhiều loại objects | `docker system prune` | Dọn images/containers/networks/cache; `--volumes` tăng phạm vi xóa |
+| Dangling images | `docker image prune` | Not a volume-deletion command |
+| Unused images | `docker image prune -a` | May remove images still needed for rollback despite no container references |
+| Stopped containers | `docker container prune` | Deletes writable layers of stopped containers |
+| Builder cache | `docker builder prune`, `docker buildx prune` | May slow subsequent builds; does not delete data volumes |
+| Unused volumes | `docker volume prune` and `--all` option if CLI supports | May **destroy business data** even when not attached to a container |
+| Compose volumes | `docker compose down -v` | Deletes project-scoped volumes per Compose semantics |
+| Multiple object types | `docker system prune` | Cleans images/containers/networks/cache; `--volumes` widens deletion scope |
 
-**Không chạy các lệnh prune trong bài học**. Chúng được liệt kê để phân biệt phạm vi. Khi cần dọn production:
+**Do not run prune commands in this lesson.** They are listed only to contrast scopes. When production cleanup is required:
 
-1. Đọc `docker system df -v`, `docker volume ls`, `docker ps -a`, labels, backup và ownership.
-2. Xác nhận kiểu object, project, tenant và retention policy.
-3. Đảm bảo không có image rollback/volume backup đang giữ bằng trạng thái “unused”.
-4. Lọc có chủ đích hoặc xóa bằng **object name/ID đã kiểm chứng**, thay vì prune toàn host.
-5. Đo lại disk/backend usage sau thao tác và ghi audit.
+1. Read `docker system df -v`, `docker volume ls`, `docker ps -a`, labels, backups, and ownership.
+2. Confirm object type, project, tenant, and retention policy.
+3. Ensure no rollback image or backup volume is sitting in an "unused" state.
+4. Filter intentionally or delete by **verified object name/ID**, rather than pruning the entire host.
+5. Re-measure disk/backend usage afterward and record an audit log.
 
-Lưu ý phiên bản: tài liệu Docker Engine hiện hành mô tả `docker volume prune` mặc định nhắm anonymous unused volumes, còn `--all` có thể bao gồm named unused volumes. **Kiểm tra `docker volume prune --help` trên đúng phiên bản CLI** trước khi dựa vào semantics xóa.
+Version note: current Docker Engine documentation describes `docker volume prune` as targeting unused anonymous volumes by default, whereas `--all` can include unused named volumes. **Check `docker volume prune --help` on your exact CLI version** before relying on deletion semantics.
 
-## 15. Quyền truy cập dữ liệu và rủi ro của volume plugins
+## 15. Data Access Permissions and Risks of Volume Plugins
 
-### 15.1. Docker daemon có quyền host rất lớn
+### 15.1. The Docker Daemon Holds High Host Privileges
 
-Người dùng có quyền điều khiển Docker daemon thông thường có thể tạo containers với host bind mounts và nhiều khả năng nhạy cảm. Không coi `docker volume create` là quyền vô hại nếu user đó có thể tạo container privileged hoặc mount các host paths nhạy cảm.
+Users authorized to control a standard Docker daemon can create containers with host bind mounts and other sensitive capabilities. Never treat `docker volume create` as harmless if that user can also create privileged containers or mount sensitive host paths.
 
-Quản trị Docker socket/API, rootless mode, authorization plugin và host security policy phải được xem cùng storage design.
+Docker socket/API access, rootless mode, authorization plugins, and host security policies must be designed alongside storage.
 
-### 15.2. Volume không tự mã hóa dữ liệu
+### 15.2. Volumes Do Not Automatically Encrypt Data
 
-`driver: local` **không tự đảm bảo encryption at rest**. Nếu yêu cầu mã hóa, xem filesystem/block device encryption, cloud KMS, storage backend encryption hoặc ứng dụng tự mã hóa theo threat model.
+`driver: local` **does not guarantee encryption at rest**. If encryption is required, evaluate filesystem/block-device encryption, cloud KMS, storage backend encryption, or application-level encryption per your threat model.
 
-Nếu volume plugin nói “encrypted”, phải hiểu key lifecycle, IAM, disk/transport encryption, backup copies và failure modes. Không suy ra dữ liệu được bảo vệ chỉ từ tên driver.
+If a volume plugin advertises "encrypted," understand its key lifecycle, IAM, disk/transport encryption, backup copies, and failure modes. Never assume data protection from a driver name alone.
 
-### 15.3. NFS/remote volumes có yêu cầu an toàn riêng
+### 15.3. NFS/Remote Volumes Have Dedicated Security Requirements
 
-- Không hard-code password/token vào Compose `driver_opts` hoặc lệnh CLI có thể xuất hiện trong shell history, inspect hoặc logs.
-- Kiểm soát network, NFS export permissions, IAM/service accounts và audit.
-- Đánh giá đồng bộ ghi, fsync, locking, split-brain, failure recovery.
-- Đảm bảo các hosts cùng dùng đúng source/export và policies; trùng volume name **không đủ**.
-- Backup/restore/retention ở tầng storage backend, không chỉ tại Docker container.
+- Never hard-code passwords/tokens in Compose `driver_opts` or CLI commands that can surface in shell history, inspect output, or logs.
+- Control network access, NFS export permissions, IAM/service accounts, and auditing.
+- Evaluate write synchronization, `fsync`, locking, split-brain, and failure recovery.
+- Ensure all hosts use the exact same source/export and policies; matching volume names **are not enough**.
+- Handle backup/restore/retention at the storage backend layer, not just at the Docker container level.
 
-### 15.4. SELinux/AppArmor và quyền volume
+### 15.4. SELinux/AppArmor and Volume Permissions
 
-Một bind mount hoặc volume được gắn đúng nhưng application bị `Permission denied` có thể do:
+A properly attached bind mount or volume can still fail with `Permission denied` due to:
 
-- UID/GID/mode bits/ACL không khớp.
-- SELinux label hoặc AppArmor policy từ chối.
-- Filesystem được mount read-only.
-- Volume plugin không cấp mount permission phù hợp.
+- Mismatched UID/GID/mode bits/ACLs.
+- SELinux label or AppArmor policy denial.
+- Filesystem mounted read-only.
+- Volume plugin not granting appropriate mount permissions.
 - `userns-remap`/rootless UID mapping.
-- Host filesystem hoặc network storage policy.
+- Host filesystem or network storage policies.
 
-Không giải quyết bằng `chmod 777`, `--privileged` hoặc `:Z` trên thư mục hệ thống. Phân loại nguồn mount và cơ chế chặn trước khi chỉnh quyền tối thiểu.
+Never solve this with `chmod 777`, `--privileged`, or `:Z` on system directories. Identify the mount source and blocking mechanism before making minimal permission adjustments.
 
-## 16. Troubleshooting: từ triệu chứng đến đúng thành phần
+## 16. Troubleshooting: From Symptom to the Right Component
 
-| Hiện tượng | Cần nghĩ tới | Lệnh/chẩn đoán đầu tiên |
+| Symptom | What to consider | First command/diagnostic |
 | --- | --- | --- |
-| `docker info` báo `overlay2` | Classic image store/graphdriver | `docker info`, backing filesystem, daemon version |
-| `docker info` báo `overlayfs` | Có thể là containerd snapshotter | Xem `driver-type: io.containerd.snapshotter.v1` |
-| `docker volume inspect` báo `Driver: local` | Named volume dùng volume driver local | Không suy ra image storage backend |
-| `docker image ls` trống sau khi bật snapshotter | Image/container của backend cũ bị che | Kiểm tra đổi backend, không prune |
-| Image multi-platform `--load` thất bại | Classic store không giữ index multi-platform | Image store, Buildx driver, `--push` |
-| Attestation/SBOM không thấy ở local image | Store/exporter không hỗ trợ lưu OCI index | Kiểm tra containerd store/registry |
-| Image pull xong nhưng root disk đầy | containerd content/snapshots ở root riêng | Docker info, containerd root, disk usage |
-| DB mất dữ liệu sau recreate | DB viết vào writable layer hoặc mount đổi | `docker inspect .Mounts`, volume name |
-| `docker ps -s` nhỏ nhưng disk vẫn đầy | Volume, image blobs hoặc build cache lớn | `docker system df -v`, volume/backend metrics |
-| `docker volume ls` không thấy bind mount | Bind mount không phải volume object | Inspect container `.Mounts`, source path |
-| Compose volume mới có tên khác kỳ vọng | Project name prefix hoặc `name:` override | `docker compose config`, `volume ls` |
-| `volume is in use` khi rm | Container running/stopped vẫn tham chiếu | `docker ps -a`, inspect mounts |
-| Plugin driver không tìm thấy | Chưa cài/enable ở đúng host | `docker plugin ls`, `docker info` |
+| `docker info` reports `overlay2` | Classic image store/graphdriver | `docker info`, backing filesystem, daemon version |
+| `docker info` reports `overlayfs` | Likely containerd snapshotter | Check `driver-type: io.containerd.snapshotter.v1` |
+| `docker volume inspect` reports `Driver: local` | Named volume uses local volume driver | Do not infer image storage backend |
+| `docker image ls` empty after enabling snapshotter | Old backend images/containers hidden | Check backend switch; do not prune |
+| Multi-platform image `--load` fails | Classic store does not retain multi-platform indices | Image store, Buildx driver, `--push` |
+| Attestation/SBOM missing on local image | Store/exporter lacks OCI index support | Check containerd store/registry |
+| Root disk fills after pulling images | containerd content/snapshots in separate root | `docker info`, containerd root, disk usage |
+| DB loses data after recreate | DB wrote to writable layer or mount changed | `docker inspect .Mounts`, volume name |
+| `docker ps -s` small yet disk still full | Volumes, image blobs, or build cache large | `docker system df -v`, volume/backend metrics |
+| `docker volume ls` does not show bind mount | Bind mount is not a volume object | Inspect container `.Mounts`, source path |
+| New Compose volume has unexpected name | Project name prefix or `name:` override | `docker compose config`, `volume ls` |
+| `volume is in use` on `rm` | Running/stopped container still references it | `docker ps -a`, inspect mounts |
+| Plugin driver not found | Not installed/enabled on the right host | `docker plugin ls`, `docker info` |
 | Remote volume mount timeout | Backend network, IAM, DNS, mount options | Plugin logs, host/driver connectivity |
-| Container ghi volume bị Permission denied | UID/GID, read-only, LSM, plugin policy | `id`, `ls -ld`, `inspect .Mounts`, audit |
-| File có trong image nhưng “mất” khi chạy | Mount đã che image content ở target | `docker inspect .Mounts`, image filesystem |
-| Empty volume bỗng có file | Volume population lần mount đầu | Xem target image content, `volume-nocopy` |
-| Cùng volume name trên hai hosts nhưng dữ liệu khác | Local volumes thuộc từng daemon | Xác minh Docker context, driver/backend |
-| `docker compose down -v` làm mất database | Volumes bị xóa theo project | Backup/restore; không blind recreate |
-| Build chậm sau prune | BuildKit cache bị xóa | `docker buildx du`, CI cache strategy |
-| Daemon không start sau chỉnh storage | Config JSON/backend/filesystem không tương thích | Daemon logs, change rollback, storage runbook |
-| Docker Desktop path khác Linux host | Dữ liệu nằm trong VM | Docker Desktop settings/VM storage diagnostics |
-| Rootless driver không giống tài liệu host rootful | Filesystem/kernel/userns khác | Docker info, rootless mode support |
-| Volume plugin không báo dung lượng đúng | Backend từ xa ngoài Docker local accounting | Metrics từ plugin/storage service |
+| Container gets `Permission denied` writing volume | UID/GID, read-only, LSM, plugin policy | `id`, `ls -ld`, `inspect .Mounts`, audit |
+| File present in image yet "missing" at runtime | Mount obscured image content at target | `docker inspect .Mounts`, image filesystem |
+| Empty volume suddenly contains files | Initial mount volume population | Check image target contents, `volume-nocopy` |
+| Same volume name on two hosts has different data | Local volumes are per-daemon | Verify Docker context, driver/backend |
+| `docker compose down -v` deletes database | Volumes removed per project scope | Backup/restore; no blind recreation |
+| Slow builds after prune | BuildKit cache was deleted | `docker buildx du`, CI cache strategy |
+| Daemon fails to start after editing storage config | Incompatible JSON/backend/filesystem | Daemon logs, rollback change, storage runbook |
+| Docker Desktop path differs from Linux host | Data resides inside VM | Docker Desktop settings/VM storage diagnostics |
+| Rootless driver differs from rootful host docs | Different filesystem/kernel/userns | `docker info`, rootless mode docs |
+| Volume plugin reports inaccurate size | Remote backend outside local Docker accounting | Plugin/storage service metrics |
 
-### 16.1. Chuỗi lệnh read-only điều tra nhanh
+### 16.1. Fast Read-Only Investigation Sequence
 
 ~~~bash
-# 1. Đang nói chuyện với daemon nào?
+# 1. Which daemon are we talking to?
 docker context show
 docker version
 
@@ -926,143 +926,143 @@ docker info --format 'Driver={{.Driver}}'
 docker info --format 'DriverStatus={{json .DriverStatus}}'
 docker info --format 'DockerRootDir={{.DockerRootDir}}'
 
-# 3. Volume drivers khả dụng và volume objects
+# 3. Available volume drivers and volume objects
 docker info --format 'VolumePlugins={{json .Plugins.Volume}}'
 docker volume ls
-docker volume inspect TEN_VOLUME
+docker volume inspect VOLUME_NAME
 
-# 4. Container thực tế dùng mount gì?
-docker inspect TEN_CONTAINER \
+# 4. What mounts does the container actually use?
+docker inspect CONTAINER_NAME \
   --format 'Mounts={{json .Mounts}}'
 
-# 5. Dung lượng images, containers, volumes và builder cache
+# 5. Space usage for images, containers, volumes, and builder cache
 docker system df -v
 docker buildx ls
 docker buildx du
 ~~~
 
-`TEN_VOLUME`, `TEN_CONTAINER` là placeholders. Dùng đúng object names và Docker context trước khi chạy. `docker inspect .Mounts` có thể hiển thị **host source paths**, cần bảo vệ output trong môi trường nhạy cảm.
+`VOLUME_NAME` and `CONTAINER_NAME` are placeholders. Substitute real object names and verify Docker context first. `docker inspect .Mounts` can reveal **host source paths**; protect output in sensitive environments.
 
-### 16.2. Luồng chẩn đoán
+### 16.2. Diagnostic Flow
 
 ~~~mermaid
 flowchart TD
-    S["Sự cố disk/data/driver"] --> Q{"Đối tượng có vấn đề?"}
-    Q -->|"Image / layers / local multi-platform"| I["docker info DriverStatus<br/>classic hay containerd store?"]
-    Q -->|"Dữ liệu /data trong container"| V["docker inspect .Mounts<br/>volume, bind hay writable layer?"]
+    S["Disk/data/driver incident"] --> Q{"Which object has the issue?"}
+    Q -->|"Images / layers / local multi-platform"| I["docker info DriverStatus<br/>classic or containerd store?"]
+    Q -->|"/data inside container"| V["docker inspect .Mounts<br/>volume, bind, or writable layer?"]
     Q -->|"Build cache"| B["docker buildx ls / du"]
-    I --> II{"Đổi backend gần đây?"}
-    II -->|Có| H["Ảnh/container cũ có thể bị ẩn<br/>Không prune, dùng migration runbook"]
-    II -->|Không| IM["Kiểm tra image digest,<br/>exporter/store/disk usage"]
+    I --> II{"Recent backend switch?"}
+    II -->|Yes| H["Old images/containers may be hidden<br/>Do not prune; use migration runbook"]
+    II -->|No| IM["Check image digest,<br/>exporter/store/disk usage"]
     V --> VV{"Type=volume?"}
-    VV -->|Có| VD["docker volume inspect<br/>Driver, Options, Scope, permissions"]
-    VV -->|Không| BD["Kiểm tra bind source, tmpfs,<br/>writable layer và lifecycle"]
-    VD --> VALID["Kiểm tra backup, dữ liệu,<br/>permissions và runtime"]
+    VV -->|Yes| VD["docker volume inspect<br/>Driver, Options, Scope, permissions"]
+    VV -->|No| BD["Check bind source, tmpfs,<br/>writable layer, and lifecycle"]
+    VD --> VALID["Verify backups, data,<br/>permissions, and runtime"]
     BD --> VALID
     IM --> VALID
     H --> VALID
     B --> VALID
 ~~~
 
-**Sự cố “disk đầy” và “dữ liệu mất” cần phân tích hai luồng khác nhau.** Dọn image layer không sửa một lỗi permission của remote volume; thay volume driver cũng không làm classic image store hỗ trợ multi-platform attestations.
+**"Disk full" and "data lost" incidents require separate investigation paths.** Cleaning image layers will not fix a remote volume permission error; changing a volume driver will not make the classic image store support multi-platform attestations.
 
-## 17. Chọn giải pháp lưu trữ theo loại workload
+## 17. Choosing Storage Solutions by Workload Type
 
-| Workload | Lựa chọn khởi đầu | Lý do |
+| Workload | Starting option | Rationale |
 | --- | --- | --- |
-| Web API stateless | Image layers + writable layer rất ít, tmpfs cho scratch khi cần | State ở service khác; recreate dễ |
-| Redis cache có thể tái tạo | Volume nếu cần bền vững; tmpfs nếu thật sự ephemeral | Rõ yêu cầu persistence/restore |
-| PostgreSQL/DB | Named volume/backend đã kiểm chứng | Quản lý dữ liệu qua vòng đời containers |
-| Uploads lớn | Volume hoặc object storage tùy kiến trúc | Backup, khả năng mở rộng và chia sẻ |
-| Source code dev | Bind mount từ host | Hot reload; không phù hợp mặc định cho immutable production |
-| Runtime secret ngắn hạn | Docker/Compose secret hoặc secret manager, có thể tmpfs | Không đưa credential vào image/writable layer |
-| Shared data nhiều hosts | Storage driver/plugin/backend có multi-host semantics đã chứng minh | Local volume name không đủ tạo shared storage |
-| CI build nhiều nền tảng | Registry push hoặc containerd image store + Buildx builder phù hợp | Image index/attestation support |
-| CI temporary build files | BuildKit cache, build contexts có policy | Tách build cache khỏi runtime volume |
-| Logs | stdout/stderr và logging pipeline | Tránh ghi vô hạn vào writable layer |
+| Stateless Web API | Image layers + minimal writable layer, tmpfs for scratch if needed | State lives in external services; easy recreate |
+| Reconstructible Redis cache | Volume if persistence desired; tmpfs if truly ephemeral | Clarify persistence/restore requirements |
+| PostgreSQL/DB | Verified named volume/backend | Preserves data across container lifecycles |
+| Large uploads | Volume or object storage depending on architecture | Backups, scalability, and sharing |
+| Dev source code | Bind mount from host | Hot reload; unsuitable as default for immutable production |
+| Short-lived runtime secrets | Docker/Compose secrets or secret manager, optionally tmpfs | Never embed credentials in image/writable layers |
+| Multi-host shared data | Storage driver/plugin/backend with proven multi-host semantics | Matching local volume names do not create shared storage |
+| Multi-platform CI builds | Registry push or containerd image store + suitable Buildx builder | Image index/attestation support |
+| Temporary CI build files | BuildKit cache, scoped build contexts | Separate build cache from runtime volumes |
+| Logs | stdout/stderr and logging pipeline | Avoid unbounded writes to the writable layer |
 
-**Không có một “driver nhanh nhất” phù hợp tất cả hệ thống.** Cần thử benchmark theo kiểu I/O (random writes, fsync, many small files, metadata ops), durability, backup, security, cost và giới hạn kernel/filesystem.
+**There is no single "fastest driver" for all systems.** Benchmark according to I/O patterns (random writes, `fsync`, many small files, metadata ops), durability, backups, security, cost, and kernel/filesystem constraints.
 
-### 17.1. Đưa ra quyết định về image store
+### 17.1. Making Image Store Decisions
 
-Chọn giữa classic và containerd image store là **quyết định cấp daemon**, không phải một flag riêng cho từng container. Nếu cần local multi-platform image indices, attestations/provenance/SBOM và snapshotter features, containerd store có lợi thế rõ rệt.
+Choosing between the classic and containerd image stores is a **daemon-level decision**, not a per-container flag. If you need local multi-platform image indices, attestations/provenance/SBOMs, and snapshotter capabilities, the containerd store offers clear advantages.
 
-Nếu host đang chạy ổn trên classic và có ràng buộc compatibility, cần kế hoạch migration thay vì đổi ngay trong giờ làm việc. Docker Engine 29+ fresh installs đã dùng containerd mặc định nên **không cần “migrate” một host mới không có dữ liệu cũ**.
+If a host is running stably on classic with compatibility constraints, plan a migration rather than switching mid-day. Fresh Docker Engine 29+ installs already default to containerd, so **a new host with no legacy data needs no "migration."**
 
-### 17.2. Đưa ra quyết định về volume driver
+### 17.2. Making Volume Driver Decisions
 
-Câu hỏi thực tế:
+Practical questions:
 
-- Dữ liệu có cần tồn tại sau container remove/recreate không?
-- Có phải shared data giữa hosts hoặc chỉ một daemon?
-- Khối lượng, IOPS/latency và consistency yêu cầu?
-- Khả năng snapshot, backup/restore và RPO/RTO?
-- Quyền UID/GID, rootless/userns, SELinux, encryption và network access?
-- Driver/plugin được cập nhật, hỗ trợ, audit như thế nào?
-- Có cần object storage hoặc managed database **thay vì filesystem volume**?
+- Must data survive container removal/recreation?
+- Is data shared across hosts or confined to one daemon?
+- What are the capacity, IOPS/latency, and consistency requirements?
+- What are snapshot, backup/restore, and RPO/RTO capabilities?
+- What are UID/GID, rootless/userns, SELinux, encryption, and network access requirements?
+- How is the driver/plugin updated, supported, and audited?
+- Is object storage or a managed database needed **instead of a filesystem volume**?
 
-Volume driver `local` là lựa chọn hợp lý cho nhiều single-host workloads; remote/plugin backend chỉ nên được thêm khi thực sự cần và vận hành được.
+The `local` volume driver is a sensible choice for many single-host workloads; remote/plugin backends should be added only when genuinely required and supportable.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Storage driver classic quản lý đối tượng gì?** Image layers và container writable layer.
-2. **Image store là gì?** Backend tổ chức image metadata/content và filesystem snapshots cho pull/build/run.
-3. **Volume driver quản lý cái gì?** Volumes/mount lifecycle dành cho dữ liệu ứng dụng.
-4. **`overlay2` và `local` có thể xuất hiện cùng một host không?** Có; `overlay2` cho classic image, `local` cho volume.
-5. **`overlayfs` trong containerd store có đồng nghĩa `overlay2` classic không?** Không; liên quan OverlayFS nhưng subsystem/implementation khác.
-6. **Engine 29+ fresh install dùng image store mặc định nào?** containerd image store theo Docker Docs, trừ ngoại lệ cấu hình.
-7. **Engine 29 nâng cấp từ bản cũ có luôn chuyển sang containerd không?** Không; có thể vẫn dùng classic `overlay2`.
-8. **Dấu hiệu `docker info` đang dùng containerd snapshotter là gì?** `driver-type: io.containerd.snapshotter.v1`.
-9. **`docker volume inspect` báo `Driver: local` có xác định image store không?** Không.
-10. **Vì sao containerd store có thể cần nhiều disk hơn classic?** Có thể giữ compressed blobs và unpacked snapshots.
-11. **`docker image ls` trống sau đổi backend có chứng minh dữ liệu đã bị xóa?** Không; images/containers backend cũ có thể tạm bị ẩn.
-12. **`data-root` của Docker có tự di chuyển containerd content store không?** Không theo cấu hình Engine/containerd hiện hành.
-13. **Docker Desktop path storage có luôn là `/var/lib/docker` của laptop không?** Không; Linux Engine thường nằm trong VM.
-14. **Vì sao app viết nhiều vào writable layer có nguy cơ?** Dữ liệu gắn với container, có thể mất khi recreate; có COW overhead.
-15. **Dữ liệu trong named volume có mất khi `docker rm` container không?** Thường không; volume object có lifecycle riêng.
-16. **`docker compose down` và `down -v` khác ở đâu?** `-v` yêu cầu xóa volumes thuộc project theo semantics.
-17. **Bind mount có được `docker volume ls` liệt kê không?** Không.
-18. **tmpfs có phải Docker volume driver không?** Không.
-19. **Một `local` volume driver có thể dùng NFS ở dưới không?** Có, với driver_opts/mount phù hợp.
-20. **Volume plugin có mặc định cung cấp multi-host replication không?** Không; phụ thuộc driver/backend.
-21. **Dùng cùng tên local volume trên hai Docker hosts có bảo đảm chung dữ liệu không?** Không.
-22. **`docker ps -s` có đo toàn bộ dữ liệu volume không?** Không.
-23. **Vì sao `docker system df` có thể khác disk physical?** Shared layers, compression, backend/cache/remote plugin semantics.
-24. **Lệnh nào xem volume driver của một volume cụ thể?** `docker volume inspect TEN_VOLUME`.
-25. **Lệnh nào xem container đang dùng loại mount gì?** `docker inspect TEN_CONTAINER` với `.Mounts`.
-26. **`docker buildx ls` hiển thị driver nào?** Buildx builder driver, không phải volume driver.
-27. **BuildKit cache mount có phải persistent runtime volume không?** Không; build cache có lifecycle khác.
-28. **Vì sao file trong image có thể “mất” khi mount volume?** Mount target có thể che nội dung image.
-29. **Empty volume có thể được populate từ image target không?** Có trong trường hợp mặc định thích hợp; `volume-nocopy` có thể ngăn.
-30. **Hai containers cùng ghi một volume có tự bảo đảm nhất quán không?** Không.
-31. **Vì sao không xóa tay folder `overlay2`/`containerd`?** Docker/containerd quản lý content, refs và metadata; dễ hỏng data.
-32. **Một Docker context remote ảnh hưởng cách hiểu host path thế nào?** Source path và storage thuộc daemon host.
-33. **Đổi image store có phải cách di chuyển DB data không?** Không; volumes cần backup/migration riêng.
-34. **Vì sao chạy `docker volume prune` trên host chung nguy hiểm?** Có thể xóa dữ liệu volume hiện không gắn container nhưng vẫn cần.
-35. **Volume local có tự cung cấp encryption-at-rest không?** Không.
-36. **Khi mount volume bị `Permission denied`, có chắc storage driver lỗi không?** Không; có thể do UID/GID, SELinux, AppArmor, readonly hoặc plugin.
-37. **`volume=local` và `log driver=local` có cùng ý nghĩa không?** Không; khác subsystem.
-38. **Muốn giữ image attestations local, cần chú ý gì?** Buildx exporter/builder và containerd-capable image store.
-39. **Muốn chuyển image store production, trước tiên cần gì?** Inventory, backups, compatibility, disk capacity, maintenance/rollback plan.
-40. **Mô hình ghi nhớ ba lớp là gì?** Image store/storage driver quản lý artifact và root filesystem layers; volume driver quản lý persistent application volumes.
+1. **What do classic storage drivers manage?** Image layers and container writable layers.
+2. **What is an image store?** The backend organizing image metadata/content and filesystem snapshots for pull/build/run.
+3. **What does a volume driver manage?** Volumes and mount lifecycles for application data.
+4. **Can `overlay2` and `local` coexist on one host?** Yes; `overlay2` for classic images, `local` for volumes.
+5. **Is `overlayfs` in the containerd store identical to classic `overlay2`?** No; both relate to OverlayFS, yet are different subsystems/implementations.
+6. **Which image store do fresh Engine 29+ installs use by default?** The containerd image store per Docker Docs, barring configuration exceptions.
+7. **Does upgrading to Engine 29 from an older version always switch to containerd?** No; upgraded hosts may keep classic `overlay2`.
+8. **What `docker info` signal shows the containerd snapshotter is active?** `driver-type: io.containerd.snapshotter.v1`.
+9. **Does `docker volume inspect` reporting `Driver: local` identify the image store?** No.
+10. **Why can the containerd store require more disk than classic?** It may retain both compressed blobs and unpacked snapshots.
+11. **Does an empty `docker image ls` after switching backends prove data was deleted?** No; old backend images/containers may simply be hidden.
+12. **Does Docker `data-root` automatically move the containerd content store?** No under current Engine/containerd configuration.
+13. **Is Docker Desktop storage always `/var/lib/docker` on the laptop?** No; the Linux Engine usually runs inside a VM.
+14. **Why is heavy writing by an app to the writable layer risky?** Data is tied to the container and lost on recreate; plus COW overhead.
+15. **Is data in a named volume lost on `docker rm`?** Usually not; volume objects have an independent lifecycle.
+16. **How do `docker compose down` and `down -v` differ?** `-v` requests deleting project-scoped volumes per Compose semantics.
+17. **Are bind mounts listed by `docker volume ls`?** No.
+18. **Is tmpfs a Docker volume driver?** No.
+19. **Can a `local` volume driver use NFS underneath?** Yes, with appropriate `driver_opts`/mount configuration.
+20. **Do volume plugins provide multi-host replication by default?** No; it depends on the driver/backend.
+21. **Does using the same local volume name on two Docker hosts share data?** No.
+22. **Does `docker ps -s` measure all volume data?** No.
+23. **Why can `docker system df` differ from physical disk usage?** Shared layers, compression, backend/cache/remote plugin semantics.
+24. **Which command shows the volume driver of a specific volume?** `docker volume inspect VOLUME_NAME`.
+25. **Which command shows what mounts a container is using?** `docker inspect CONTAINER_NAME` with `.Mounts`.
+26. **Which driver does `docker buildx ls` display?** Buildx builder drivers, not volume drivers.
+27. **Is a BuildKit cache mount a persistent runtime volume?** No; build cache has a separate lifecycle.
+28. **Why might a file inside an image "disappear" when mounting a volume?** The mount target can obscure image contents.
+29. **Can an empty volume be populated from an image target?** Yes under appropriate default conditions; `volume-nocopy` can prevent it.
+30. **Do two containers writing to one volume automatically stay consistent?** No.
+31. **Why never manually delete `overlay2`/`containerd` folders?** Docker/containerd manage content, refs, and metadata; manual edits easily corrupt data.
+32. **How does a remote Docker context affect interpreting host paths?** Source paths and storage belong to the daemon host.
+33. **Is switching image stores a way to migrate DB data?** No; volumes need separate backup/migration.
+34. **Why is running `docker volume prune` on a shared host dangerous?** It may delete unattached volume data that is still needed.
+35. **Does a `local` volume automatically provide encryption at rest?** No.
+36. **If a volume mount gets `Permission denied`, is the storage driver definitely broken?** No; it may be UID/GID, SELinux, AppArmor, read-only, or plugin policy.
+37. **Do `volume=local` and `log driver=local` mean the same thing?** No; different subsystems.
+38. **To retain image attestations locally, what must you check?** Buildx exporter/builder and a containerd-capable image store.
+39. **Before switching a production image store, what is needed first?** Inventory, backups, compatibility, disk capacity, maintenance/rollback plan.
+40. **What is the three-layer mental model?** Image store/storage driver manages artifacts and root filesystem layers; volume driver manages persistent application volumes.
 
-## 19. Tài liệu chính thức
+## 19. Official References
 
-- [Docker Docs – Storage drivers](https://docs.docker.com/engine/storage/drivers/): classic image layers, writable layer và sự khác nhau với volumes.
-- [Docker Docs – Select a storage driver](https://docs.docker.com/engine/storage/drivers/select-storage-driver/): `overlay2`, rootless, backing filesystem và lựa chọn backend.
-- [Docker Docs – OverlayFS storage driver](https://docs.docker.com/engine/storage/drivers/overlayfs-driver/): lower/upper/merged, copy-on-write và lưu ý không chỉnh `/var/lib/docker`.
-- [Docker Docs – containerd image store](https://docs.docker.com/engine/storage/containerd/): Docker Engine 29+ fresh installs, snapshotters, attestations, data roots và migration visibility.
-- [Docker Docs – Docker daemon configuration](https://docs.docker.com/engine/daemon/): Docker data-root và containerd data location.
-- [Docker Docs – Docker Engine 29 release notes](https://docs.docker.com/engine/release-notes/29/): mặc định containerd image store và các ngoại lệ.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): tạo, inspect, volume copy-up, lifecycle và volume drivers.
-- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): source path và những khác biệt với volumes.
-- [Docker Docs – tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): tạm thời, memory-backed.
-- [Docker Docs – Volume plugins](https://docs.docker.com/engine/extend/plugins_volume/): giao diện plugin, driver operations và mountpoints.
+- [Docker Docs – Storage drivers](https://docs.docker.com/engine/storage/drivers/): classic image layers, writable layers, and differences from volumes.
+- [Docker Docs – Select a storage driver](https://docs.docker.com/engine/storage/drivers/select-storage-driver/): `overlay2`, rootless, backing filesystems, and backend selection.
+- [Docker Docs – OverlayFS storage driver](https://docs.docker.com/engine/storage/drivers/overlayfs-driver/): lower/upper/merged, copy-on-write, and warnings against editing `/var/lib/docker`.
+- [Docker Docs – containerd image store](https://docs.docker.com/engine/storage/containerd/): Docker Engine 29+ fresh installs, snapshotters, attestations, data roots, and migration visibility.
+- [Docker Docs – Docker daemon configuration](https://docs.docker.com/engine/daemon/): Docker `data-root` and containerd data location.
+- [Docker Docs – Docker Engine 29 release notes](https://docs.docker.com/engine/release-notes/29/): default containerd image store and exceptions.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): creating, inspecting, volume copy-up, lifecycle, and volume drivers.
+- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): source paths and differences from volumes.
+- [Docker Docs – tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): temporary, memory-backed mounts.
+- [Docker Docs – Volume plugins](https://docs.docker.com/engine/extend/plugins_volume/): plugin interface, driver operations, and mountpoints.
 - [Docker Docs – Compose volumes](https://docs.docker.com/reference/compose-file/volumes/): `driver`, `driver_opts`, `external`, lifecycle.
-- [Docker Docs – Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): phạm vi cleanup image/container/volume/cache.
-- [Docker Docs – Docker system df](https://docs.docker.com/reference/cli/docker/system/df/): thống kê image/container/volume/build cache.
-- [Docker Docs – Buildx builder drivers](https://docs.docker.com/build/builders/drivers/): phân biệt builder driver và image store.
-- [Docker Docs – Multi-platform images](https://docs.docker.com/build/building/multi-platform/): image index và các backend hỗ trợ.
-- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance/SBOM và image-store/exporter compatibility.
+- [Docker Docs – Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): image/container/volume/cache cleanup scopes.
+- [Docker Docs – Docker system df](https://docs.docker.com/reference/cli/docker/system/df/): image/container/volume/build cache statistics.
+- [Docker Docs – Buildx builder drivers](https://docs.docker.com/build/builders/drivers/): distinguishing builder drivers from image stores.
+- [Docker Docs – Multi-platform images](https://docs.docker.com/build/building/multi-platform/): image indices and supported backends.
+- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance/SBOM and image-store/exporter compatibility.
 
-**Mô hình ghi nhớ:** **Storage driver (classic) hoặc containerd snapshotter quản lý image layers và writable layer của container; image store là nơi Docker tổ chức image content/metadata; volume driver quản lý Docker volumes cho dữ liệu ứng dụng.** Docker Engine 29+ mới cài thường dùng **containerd image store** với snapshotter, trong khi host nâng cấp có thể còn `overlay2`; cả hai vẫn có thể dùng **volume driver `local`**. Đọc `docker info` để biết image backend, `docker volume inspect` để biết driver của một volume, `docker inspect .Mounts` để biết dữ liệu trong container thật sự đến từ đâu. **Đổi backend image không phải migration dữ liệu volume; dọn image/cache cũng không thay thế backup và quản trị persistent data.**
+**Mental model:** **A storage driver (classic) or containerd snapshotter manages image layers and the container's writable layer; the image store is where Docker organizes image content/metadata; a volume driver manages Docker volumes for application data.** Fresh Docker Engine 29+ installs typically use the **containerd image store** with snapshotters, while upgraded hosts may still use `overlay2`; both can still use the **`local` volume driver**. Read `docker info` to check the image backend, `docker volume inspect` to check a volume's driver, and `docker inspect .Mounts` to see where container data actually comes from. **Switching image backends is not volume data migration; cleaning images/caches never replaces backups and persistent data governance.**

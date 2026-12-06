@@ -1,17 +1,17 @@
-# Phân biệt lời gọi qua Mapper proxy với statement id dạng chuỗi
+# Comparing Calls via Mapper Proxy vs. String Statement ID
 
-## 1. Hai cách gọi, cùng nền tảng thực thi
+## 1. Two Calling Approaches, One Execution Foundation
 
-Trong module MYBATIS, ứng dụng chủ động viết SQL và dùng MyBatis để ánh xạ tham số, kết quả về đối tượng Java. Một câu lệnh đã đăng ký có thể được truy cập qua phương thức Mapper hoặc bằng API của `SqlSession` nhận statement ID dạng chuỗi.
+In the MYBATIS module, applications actively write SQL and use MyBatis to map parameters and results back to Java objects. A registered statement can be accessed either through a Mapper method or via `SqlSession` APIs that take a string statement ID.
 
-Qua Mapper proxy:
+Via Mapper proxy:
 
 ```java
 CustomerRow customer = session.getMapper(CustomerMapper.class)
         .findById(10L);
 ```
 
-Qua statement ID:
+Via statement ID:
 
 ```java
 CustomerRow customer = session.selectOne(
@@ -19,21 +19,21 @@ CustomerRow customer = session.selectOne(
         java.util.Collections.singletonMap("customerId", 10L));
 ```
 
-Hai lời gọi có thể chọn cùng một `MappedStatement` và đi vào cùng cơ chế executor, JDBC, TypeHandler, result map và cache. Điểm khác nhau chủ yếu nằm ở lớp hợp đồng trước khi thực thi: ai chọn ID, ai đóng gói tham số và ai quyết định cách chuyển kết quả về kiểu Java mong muốn.
+Both calls can select the same `MappedStatement` and enter the same executor, JDBC, TypeHandler, result map, and caching machinery. The primary difference sits at the contract layer before execution: who chooses the ID, who packages the parameters, and who decides how results are adapted to the expected Java type.
 
-Bài học thuộc chương **Mapper**, giúp bạn phân biệt hai đường gọi để thiết kế mã ứng dụng, đọc lỗi binding và chuyển đổi giữa các API mà không vô tình thay đổi ý nghĩa.
+This lesson belongs to the **Mapper** chapter and helps you distinguish the two calling paths to design application code, read binding errors, and switch between APIs without accidentally altering semantics.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định điều kiện cần để dùng Mapper proxy hoặc statement ID.
-- Giải thích cách MyBatis liên hệ interface với metadata câu lệnh.
-- Tạo đúng hình dạng đối tượng tham số khi gọi session trực tiếp.
-- Chọn đúng API cho một dòng, nhiều dòng hoặc cập nhật dữ liệu.
-- Giữ nguyên ranh giới session, giao dịch và cấu hình khi so sánh hai cách gọi.
+- Identify prerequisites for using Mapper proxies vs. statement IDs.
+- Explain how MyBatis relates interfaces to statement metadata.
+- Construct the right parameter object shape when calling `SqlSession` directly.
+- Pick the right API for single-row, multi-row, or update operations.
+- Keep session, transaction, and configuration boundaries consistent when comparing both approaches.
 
-## 2. Statement ID là định danh, không phải SQL
+## 2. Statement ID Is an Identifier, Not SQL
 
-Với Mapper XML:
+With Mapper XML:
 
 ```xml
 <mapper namespace="example.mybatis.CustomerMapper">
@@ -45,30 +45,30 @@ Với Mapper XML:
 </mapper>
 ```
 
-ID đầy đủ là:
+The full ID is:
 
 ```text
 example.mybatis.CustomerMapper.findById
 ```
 
-Nó kết hợp namespace với ID khai báo của statement. Khi gọi session trực tiếp, chuỗi này dùng để tra metadata trong `Configuration` của session hiện tại.
+It combines the namespace with the statement's declared ID. When calling the session directly, this string is used to look up metadata in the current session's `Configuration`.
 
-Đoạn sau không phải cách truyền SQL thô cho MyBatis:
+The following is not how you pass raw SQL to MyBatis:
 
 ```java
-// Sai mục đích API: đối số đầu được hiểu là statement ID.
+// Misuse of API: the first argument is interpreted as a statement ID.
 session.selectOne("SELECT id FROM customer WHERE id = 10");
 ```
 
-MyBatis sẽ tìm một statement đã đăng ký mang tên chuỗi đó, không tự phân tích đối số như câu SQL mới.
+MyBatis searches for a registered statement bearing that string name rather than parsing the argument as a new SQL query.
 
-Trong một số tình huống, registry có thể nhận diện tên rút gọn nếu không mơ hồ. Tuy nhiên, nên dùng ID đầy đủ khi gọi bằng chuỗi. Tên ngắn như `findById` dễ xung đột khi nhiều namespace cùng định nghĩa một câu lệnh có tên đó.
+In some situations, the registry can resolve a shortened name if unambiguous. However, always use the full ID when calling with strings. Short names like `findById` easily collide when multiple namespaces define statements with that name.
 
-Statement ID cũng không phải type alias, tên file Mapper hoặc tên bean Spring. File tên `CustomerSql.xml` vẫn có thể khai báo namespace `example.mybatis.CustomerMapper`; sau khi nạp, định danh câu lệnh dựa trên namespace và ID bên trong.
+A statement ID is also not a type alias, Mapper filename, or Spring bean name. A file named `CustomerSql.xml` can still declare namespace `example.mybatis.CustomerMapper`; once loaded, statement identification relies on the namespace and internal ID.
 
-## 3. Mapper proxy làm thêm những gì?
+## 3. What Extra Work Does the Mapper Proxy Do?
 
-Một Mapper interface có thể khai báo:
+A Mapper interface can declare:
 
 ```java
 package example.mybatis;
@@ -80,67 +80,67 @@ public interface CustomerMapper {
 }
 ```
 
-Ứng dụng không tự viết một lớp triển khai `CustomerMapperImpl` chỉ để chuyển tiếp lời gọi sang MyBatis. Khi interface được đăng ký, `session.getMapper(...)` trả một proxy triển khai interface đó.
+The application does not manually write an implementation class `CustomerMapperImpl` just to forward calls to MyBatis. Once the interface is registered, `session.getMapper(...)` returns a proxy implementing that interface.
 
-Với phương thức ánh xạ SQL thông thường, đường xử lý có thể hiểu như sau:
+For a standard SQL-mapped method, the processing flow can be understood as:
 
-1. Proxy nhận phương thức Java và các đối số.
-2. Metadata Mapper xác định statement tương ứng và loại lệnh.
-3. MyBatis chuẩn hóa các đối số thành parameter object, có xét `@Param`.
-4. Lớp xử lý phương thức chọn thao tác session phù hợp với câu lệnh và kiểu trả về.
-5. `SqlSession` chuyển yêu cầu đến executor và các thành phần thực thi.
-6. Kết quả được điều chỉnh về hợp đồng phương thức khi cần, rồi trả cho bên gọi.
+1. The proxy receives the Java method and arguments.
+2. Mapper metadata identifies the corresponding statement and command type.
+3. MyBatis normalizes arguments into a parameter object, respecting `@Param`.
+4. The method handler selects the session operation suited to the command and return type.
+5. `SqlSession` forwards the request to the executor and execution components.
+6. The result is adapted to the method contract if needed, then returned to the caller.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng gọi phương thức Mapper] --> B[Mapper proxy và metadata phương thức]
-    B --> C[Chọn statement và chuẩn hóa tham số]
+    A[Application calls Mapper method] --> B[Mapper proxy and method metadata]
+    B --> C[Select statement and normalize parameters]
     C --> D[SqlSession]
-    E[Ứng dụng truyền statement ID và parameter object] --> D
-    D --> F[MappedStatement và Executor]
-    F --> G[JDBC hoặc kết quả cache phù hợp]
-    G --> H[Ánh xạ kết quả]
+    E[Application passes statement ID and parameter object] --> D
+    D --> F[MappedStatement and Executor]
+    F --> G[JDBC or appropriate cache result]
+    G --> H[Map result]
 ```
 
-Không phải mọi phương thức gọi trên proxy đều tương đương một SQL. Ví dụ, default method của interface có thể thực hiện mã Java hoặc gọi các phương thức khác; các phương thức như `toString()` cũng có cách xử lý riêng. Bài học tập trung vào phương thức Mapper ánh xạ statement.
+Not every method call on a proxy corresponds to an SQL statement. For instance, an interface's default method can execute Java code or call other methods; `Object` methods like `toString()` also have special handling. This lesson focuses on Mapper methods mapped to statements.
 
-### Namespace, phương thức kế thừa và overload
+### Namespace, Inherited Methods, and Overloading
 
-Trong trường hợp trực tiếp, statement thường có ID là tên đầy đủ interface cộng tên phương thức. Với Mapper kế thừa interface khác, cơ chế tìm metadata có thể xét phương thức ở interface cha; không kết luận mọi phương thức luôn có namespace của interface con mà không xem khai báo thực tế.
+In the direct case, the statement typically has an ID formed by the interface's fully qualified name plus the method name. For a Mapper inheriting another interface, metadata lookup may inspect methods on parent interfaces; do not conclude every method always uses the child interface's namespace without inspecting actual declarations.
 
-Không dùng overload chỉ khác kiểu tham số rồi kỳ vọng XML phân biệt bằng toàn bộ chữ ký Java:
+Do not use overloads differing only in parameter types expecting XML to distinguish them by full Java signature:
 
 ```java
-// Không thiết kế hai statement chỉ bằng khác biệt kiểu tham số như vậy.
+// Do not design two statements relying solely on parameter type differences like this.
 CustomerRow find(long id);
 CustomerRow find(String code);
 ```
 
-Tên kiểu tham số không tự được thêm vào statement ID. Các tên `findById` và `findByCode` giúp hợp đồng rõ và tránh xung đột định danh.
+Parameter type names are not automatically appended to statement IDs. Names like `findById` and `findByCode` keep the contract clear and avoid identifier collisions.
 
-## 4. Bảng đối chiếu trách nhiệm
+## 4. Table of Responsibilities Comparison
 
-| Khía cạnh | Qua Mapper proxy | Qua statement ID |
+| Aspect | Via Mapper Proxy | Via Statement ID |
 | --- | --- | --- |
-| Cách gọi | Phương thức Java trên interface | `selectOne`, `selectList`, `update`... của session |
-| Chọn statement | Dựa trên metadata interface/phương thức | Bên gọi cung cấp chuỗi ID |
-| Hợp đồng tham số | Chữ ký phương thức và `@Param` | Một parameter object do bên gọi chuẩn bị |
-| Hợp đồng kiểu trả về | Kiểu Java của phương thức | API session và kiểu mà bên gọi tiếp nhận |
-| Đổi tên phương thức | Công cụ Java hỗ trợ cập nhật chỗ gọi; XML vẫn phải đồng bộ | Chuỗi ID rải rác cần được kiểm soát riêng |
-| Điều kiện đăng ký | Cần Mapper interface và statement phù hợp | Cần statement; không bắt buộc có interface tương ứng |
-| Session/giao dịch | Theo session mà proxy sử dụng | Theo session trực tiếp nhận lời gọi |
-| SQL, result map, handler | Dùng metadata đã nạp | Dùng metadata đã nạp |
-| Khả năng gọi sai ở runtime | Sai namespace, statement, ánh xạ vẫn có thể lỗi | Thêm rủi ro gõ sai ID và truyền sai hình dạng tham số |
+| Invocation style | Java method on interface | `selectOne`, `selectList`, `update`, etc. on session |
+| Statement selection | Derived from interface/method metadata | Caller supplies ID string |
+| Parameter contract | Method signature and `@Param` | Single parameter object prepared by caller |
+| Return type contract | Method's Java return type | Session API and type accepted by caller |
+| Renaming a method | Java tools assist updating call sites; XML still needs syncing | Scattered ID strings must be tracked separately |
+| Registration requirement | Requires Mapper interface and suitable statement | Requires statement; corresponding interface not mandatory |
+| Session/transaction | Uses the session backing the proxy | Uses the session receiving the direct call |
+| SQL, result map, handlers | Uses loaded metadata | Uses loaded metadata |
+| Runtime failure modes | Wrong namespace, statement, or mapping can still fail | Adds risk of ID typos and wrong parameter shape |
 
-Mapper proxy tăng khả năng kiểm tra ở mức Java: không thể gọi phương thức không tồn tại hoặc truyền sai số đối số theo chữ ký mà vẫn biên dịch bình thường. Tuy nhiên, nó không khiến SQL và XML trở thành phần được trình biên dịch Java xác minh đầy đủ.
+Mapper proxies strengthen Java-level checks: you cannot call a nonexistent method or pass the wrong argument count per signature and still compile normally. However, they do not make SQL and XML fully verified by the Java compiler.
 
-Đường chuỗi vẫn có generic API, nhưng generic không xác nhận kiểu thực của result map. Một phép gán biên dịch được vẫn có thể dẫn đến lỗi ép kiểu hoặc sử dụng sai cấu trúc kết quả khi chạy.
+The string path still has generic APIs, yet generics do not validate the actual runtime type of a result map. An assignment that compiles can still fail with a cast error or misshaped result at runtime.
 
-## 5. Khác biệt quan trọng nhất: parameter object
+## 5. The Most Important Difference: The Parameter Object
 
-### 5.1. Nhiều đối số được gộp thành một đầu vào
+### 5.1. Multiple Arguments Are Bundled into One Input
 
-Xét phương thức:
+Consider the method:
 
 ```java
 java.util.List<CustomerRow> search(
@@ -148,7 +148,7 @@ java.util.List<CustomerRow> search(
         @Param("limit") int limit);
 ```
 
-MyBatis nhận hai đối số Java và xây dựng cấu trúc tham số có các tên `filter`, `limit` cùng những tên tổng quát mà cơ chế binding có thể cung cấp. XML có thể dùng:
+MyBatis takes both Java arguments and builds a parameter structure containing names `filter` and `limit`, alongside generic names the binding mechanism provides. XML can use:
 
 ```xml
 <if test="filter.active != null">
@@ -157,7 +157,7 @@ MyBatis nhận hai đối số Java và xây dựng cấu trúc tham số có c�
 LIMIT #{limit}
 ```
 
-Khi gọi bằng statement ID, session không nhận metadata chữ ký phương thức để tự tạo cấu trúc đó. Bên gọi cần chuẩn bị parameter object phù hợp:
+When calling by statement ID, the session lacks method-signature metadata to construct that structure automatically. The caller must prepare a matching parameter object:
 
 ```java
 java.util.Map<String, Object> parameters = new java.util.HashMap<>();
@@ -168,77 +168,77 @@ java.util.List<CustomerRow> rows = session.selectList(
         "example.mybatis.CustomerMapper.search", parameters);
 ```
 
-Không cần bắt chước mọi tên tổng quát nếu SQL chỉ tham chiếu `filter` và `limit`. Điều cần giữ là các tên, giá trị và đường dẫn mà metadata SQL thực sự sử dụng.
+You do not need to mimic every generic alias if SQL only references `filter` and `limit`. What must be preserved are the names, values, and paths that SQL metadata actually accesses.
 
-Nếu truyền trực tiếp `filter` thay vì map, XML đang tìm thuộc tính `filter.active` trong một cấu trúc khác với đầu vào dự kiến. Đó là lỗi hình dạng tham số, không phải bằng chứng statement ID đang chọn câu SQL khác.
+If you pass `filter` directly instead of a map, XML looks for property `filter.active` on a structure different from the expected input. That is a parameter-shape error, not proof that the statement ID selects a different SQL query.
 
-### 5.2. Một JavaBean không có @Param
+### 5.2. Single JavaBean Without @Param
 
-Nếu chữ ký là:
+If the signature is:
 
 ```java
 java.util.List<CustomerRow> search(CustomerFilter filter);
 ```
 
-Với JavaBean đơn thông thường, XML có thể đọc trực tiếp thuộc tính như `#{city}`. Khi chuyển sang session trực tiếp, truyền chính JavaBean đó có thể là đầu vào tương đương.
+With a standard single JavaBean, XML can read properties directly such as `#{city}`. When switching to calling the session directly, passing that JavaBean itself can serve as the equivalent input.
 
-Nếu sau này thêm `@Param("filter")`, XML và chỗ gọi trực tiếp phải được xem xét đồng bộ. Annotation thay đổi tên bao ngoài của đối tượng trong cơ chế binding, không chỉ làm tài liệu dễ đọc hơn.
+If `@Param("filter")` is added later, XML and direct callers must be updated in sync. The annotation changes the outer wrapper name seen by binding, not just readability.
 
-### 5.3. Tham số scalar có xử lý riêng
+### 5.3. Scalar Parameters Have Special Handling
 
-Với kiểu đơn giản có TypeHandler phù hợp, chẳng hạn `Long` hoặc `String`, MyBatis có thể lấy giá trị trực tiếp từ parameter object thay vì truy cập một thuộc tính JavaBean theo tên trong placeholder.
+For simple types with an appropriate TypeHandler, such as `Long` or `String`, MyBatis can take the value directly from the parameter object rather than accessing a JavaBean property by name in the placeholder.
 
-Vì vậy, không khẳng định rằng một lời gọi trực tiếp truyền `10L` sẽ luôn lỗi chỉ vì SQL viết `#{customerId}`. Trong nhiều truy vấn scalar đơn giản, nó vẫn hoạt động. Tuy nhiên, điều đó không chứng minh parameter object giống hoàn toàn cấu trúc `@Param`, đặc biệt khi SQL dùng biểu thức động hoặc tham chiếu thêm thuộc tính.
+Therefore, do not assert that a direct call passing `10L` will always fail just because SQL writes `#{customerId}`. In many simple scalar queries, it still works. However, that does not prove the parameter object matches the `@Param` structure identically, especially when SQL uses dynamic expressions or accesses additional properties.
 
-Muốn so sánh hai đường gọi một cách rõ ràng, dùng đầu vào phù hợp với cấu trúc XML đã thiết kế thay vì dựa vào một truy vấn scalar tình cờ thành công.
+To compare both calling paths cleanly, supply input matching the designed XML structure rather than relying on a scalar query that happens to work.
 
-### 5.4. Tên ràng buộc không phải phép ghép chuỗi
+### 5.4. Bound Names Are Not String Concatenation
 
-Cả hai đường gọi đều có thể sử dụng `#{...}` và `PreparedStatement`. Truyền statement ID dạng chuỗi không có nghĩa ghép trực tiếp giá trị vào SQL.
+Both calling paths can use `#{...}` and `PreparedStatement`. Passing a statement ID as a string does not mean concatenating values directly into SQL.
 
-Ngược lại, dùng Mapper proxy không tự làm một đoạn `${...}` với đầu vào không kiểm soát trở nên an toàn. Cách ràng buộc do SQL và metadata quyết định, không phải do bên gọi chọn proxy hay chuỗi ID.
+Conversely, using a Mapper proxy does not automatically make a `${...}` fragment safe with untrusted input. Binding behavior is governed by SQL and metadata, not whether the caller chose a proxy or an ID string.
 
-## 6. Khác biệt về cách nhận kết quả
+## 6. Differences in Receiving Results
 
-### 6.1. Một dòng và nhiều dòng
+### 6.1. Single Row vs. Multiple Rows
 
-Proxy có thể xét kiểu trả về của phương thức để dùng đường chọn một hoặc nhiều kết quả. Khi gọi trực tiếp, bên gọi phải chọn API tương ứng:
+A proxy inspects the method return type to choose single-result or multi-result execution. When calling directly, the caller must pick the matching API:
 
 ```java
 CustomerRow one = session.selectOne(statementId, parameters);
 java.util.List<CustomerRow> many = session.selectList(statementId, parameters);
 ```
 
-Không chỉ đổi biến nhận thành `List<CustomerRow>` rồi giữ `selectOne(...)` để mong API tự chuyển sang nhiều dòng. `selectOne` có ngữ nghĩa chọn tối đa một đối tượng; nếu kết quả có nhiều dòng, có thể phát sinh `TooManyResultsException`.
+Do not simply change the receiving variable to `List<CustomerRow>` while keeping `selectOne(...)` expecting the API to switch to multi-row mode. `selectOne` has at-most-one semantics; if the query produces multiple objects, `TooManyResultsException` can occur.
 
-Với đường chọn một, không có dữ liệu thường trả `null`. Kiểu primitive của Mapper không nhận được `null`; cần thiết kế SQL hoặc kiểu trả về phù hợp. Với đường danh sách thông thường, không có dữ liệu được biểu diễn bằng danh sách rỗng.
+On the single-result path, missing data normally returns `null`. Primitive Mapper return types cannot accept `null`; design SQL or return types accordingly. On the normal list path, missing data is represented by an empty list.
 
-### 6.2. Optional và Map có thêm quy ước
+### 6.2. Optional and Map Involve Additional Conventions
 
-Mapper trả `Optional<CustomerRow>` có thể được lớp xử lý phương thức bọc kết quả theo hỗ trợ của MyBatis. API `session.selectOne(...)` không tự trả Optional chỉ vì biến bên trái được khai báo như vậy; bên gọi cần tự bọc khi sử dụng API đó.
+A Mapper returning `Optional<CustomerRow>` can have its result wrapped by the method handler per MyBatis support. `session.selectOne(...)` does not return `Optional` just because the left-hand variable is typed that way; callers must wrap it themselves when using that API.
 
-Một Mapper trả `Map<String, Object>` không mặc nhiên có nghĩa chọn nhiều dòng rồi đánh khóa. Nếu có `@MapKey`, lớp xử lý phương thức có thể dùng đường `selectMap`; gọi trực tiếp cần cung cấp khóa tương ứng:
+A Mapper returning `Map<String, Object>` does not automatically mean selecting multiple rows and keying them. If `@MapKey` is present, the method handler can use the `selectMap` path; direct callers must supply the key property explicitly:
 
 ```java
 java.util.Map<Long, CustomerRow> byId = session.selectMap(
         statementId, parameters, "id");
 ```
 
-Khóa phải phù hợp với thuộc tính kết quả và chính sách dữ liệu; các dòng có khóa trùng có thể ghi đè nhau trong map. Không chuyển đổi giữa `selectList`, `selectOne` và `selectMap` chỉ bằng thay kiểu biến nhận.
+The key must match the result property and data policy; rows with duplicate keys can overwrite one another in the map. You cannot switch between `selectList`, `selectOne`, and `selectMap` merely by changing the receiving variable type.
 
-### 6.3. Cập nhật dữ liệu
+### 6.3. Data Updates
 
-Mapper `int updateName(...)` thường trả số dòng tác động trong chế độ thực thi thông thường. Gọi trực tiếp dùng `session.update(id, parameters)` cũng trả `int`.
+A Mapper method `int updateName(...)` normally returns affected row counts in standard execution mode. Direct calls using `session.update(id, parameters)` also return `int`.
 
-Proxy còn có quy tắc chuyển kết quả cập nhật sang một số kiểu trả về được hỗ trợ, chẳng hạn boolean biểu diễn có dòng tác động. Không suy ra rằng session trực tiếp sẽ tự áp dụng quy ước đó chỉ dựa vào tên statement.
+Proxies also have rules converting update results to other supported return types, such as boolean representing whether any rows were affected. Do not assume direct session calls apply that conversion based solely on statement name.
 
-Số dòng tác động không phải ID sinh tự động. Khi có generated keys, ID thường được ghi về đối tượng tham số theo `keyProperty`/`keyColumn` và chiến lược khóa đã cấu hình.
+Affected row count is not an auto-generated ID. When generated keys are configured, IDs are written back onto the parameter object per `keyProperty`/`keyColumn` and the configured key strategy.
 
-## 7. Ví dụ đầy đủ về hai đường gọi
+## 7. Complete Example of Both Calling Paths
 
-Ví dụ sử dụng PostgreSQL và SQL `LIMIT`. Ứng dụng thực hành cần MyBatis, JDBC driver, DataSource và factory đã được cấu hình; các đoạn dưới tập trung vào interface, XML, đầu vào và lời gọi.
+This example uses PostgreSQL and SQL `LIMIT`. A working application needs MyBatis, JDBC driver, DataSource, and configured factory; the snippets below focus on interface, XML, inputs, and calls.
 
-### 7.1. Dữ liệu minh họa
+### 7.1. Illustrative Data
 
 ```sql
 CREATE TABLE customer (
@@ -255,7 +255,7 @@ VALUES
     (12, 'Lê Đức Nam', 'Hồ Chí Minh', FALSE);
 ```
 
-### 7.2. Lớp kết quả
+### 7.2. Result Class
 
 ```java
 package example.mybatis;
@@ -300,7 +300,7 @@ public class CustomerRow {
 }
 ```
 
-### 7.3. Đối tượng điều kiện
+### 7.3. Criteria Object
 
 ```java
 package example.mybatis;
@@ -327,9 +327,9 @@ public class CustomerFilter {
 }
 ```
 
-`active=null` nghĩa là không lọc theo trạng thái, còn `false` nghĩa là lọc khách hàng không hoạt động. `city=null` nghĩa là bỏ qua bộ lọc thành phố.
+`active=null` means do not filter by status, while `false` means filter for inactive customers. `city=null` means skip the city filter.
 
-### 7.4. Mapper interface
+### 7.4. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -350,11 +350,11 @@ public interface CustomerMapper {
 }
 ```
 
-Hợp đồng `search` yêu cầu filter không `null` và limit dương, có giới hạn phù hợp. `rename` yêu cầu tên hợp lệ theo quy tắc ứng dụng. Kiểm tra đó thuộc lớp tiếp nhận yêu cầu/service trước khi gọi Mapper hoặc session trực tiếp.
+The `search` contract requires non-null `filter` and a positive `limit` within an appropriate bound. `rename` requires a valid name per application rules. Those checks belong in the request-handling/service layer before calling the Mapper or session directly.
 
 ### 7.5. Mapper XML
 
-Đặt tài nguyên tại `mapper/CustomerMapper.xml` trên classpath:
+Place the resource at `mapper/CustomerMapper.xml` on the classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -398,9 +398,9 @@ Hợp đồng `search` yêu cầu filter không `null` và limit dương, có gi
 </mapper>
 ```
 
-Ví dụ đầu bài dùng `resultType` để minh họa statement ID ngắn gọn. Ở phiên bản đầy đủ này, result map tường minh ánh xạ `display_name` sang `displayName` mà không phụ thuộc setting tự chuyển tên cột.
+The opening example used `resultType` to illustrate statement IDs concisely. In this complete version, an explicit result map translates `display_name` to `displayName` without depending on automatic column-name conversion settings.
 
-Trong cấu hình core đã có environment/DataSource, nạp resource bằng:
+In core configuration already having an environment/DataSource, load the resource with:
 
 ```xml
 <mappers>
@@ -408,9 +408,9 @@ Trong cấu hình core đã có environment/DataSource, nạp resource bằng:
 </mappers>
 ```
 
-Namespace khớp interface, nên quá trình nạp XML có thể liên kết interface tương ứng. Không chỉ đặt file trong resources rồi giả định nó đã được nạp.
+The namespace matches the interface, so loading the XML can register the corresponding interface. Do not merely place the file in resources and assume it is loaded.
 
-### 7.6. Gọi truy vấn bằng cả hai cách
+### 7.6. Invoking Queries Both Ways
 
 ```java
 package example.mybatis;
@@ -452,9 +452,9 @@ public final class CustomerCalls {
 }
 ```
 
-Các hàm nhận session từ bên ngoài và không tự đóng nó. Bên mở session chịu trách nhiệm vòng đời và giao dịch. Cách tổ chức này giúp so sánh đúng hai lớp gọi mà không vô tình dùng hai factory hoặc hai phạm vi giao dịch khác nhau.
+These helpers accept a session from the caller and do not close it. Whoever opens the session owns its lifecycle and transaction. Organizing the code this way allows accurately comparing both calling layers without accidentally using different factories or transaction scopes.
 
-Một điểm sử dụng:
+Usage site:
 
 ```java
 CustomerFilter filter = new CustomerFilter();
@@ -472,45 +472,45 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Với dữ liệu mẫu và không có thay đổi đồng thời, cả hai danh sách có khách hàng ID `10`. Không dùng `List.equals(...)` để chứng minh ánh xạ tương đương nếu DTO chưa có quy tắc `equals` phù hợp; có thể đối chiếu ID và các trường cần thiết.
+With the sample data and no concurrent updates, both lists contain customer ID `10`. Do not use `List.equals(...)` to prove mapping equivalence if the DTO lacks an appropriate `equals` implementation; compare IDs and relevant fields directly.
 
-Hai lời gọi nối tiếp trên cùng session có thể dùng cache. Việc nhận cùng dữ liệu không chứng minh đã có hai lần thực thi JDBC; cần kiểm soát cache riêng nếu mục tiêu là quan sát SQL gửi xuống database.
+Two consecutive calls on the same session can hit the cache. Receiving identical data does not prove two JDBC executions happened; control caching explicitly if the goal is observing SQL sent to the database.
 
-### 7.7. Cập nhật bằng hai cách tương ứng
+### 7.7. Equivalent Updates Both Ways
 
-Qua proxy:
+Via proxy:
 
 ```java
 int changed = session.getMapper(CustomerMapper.class)
-        .rename(10L, "Nguyễn Minh An mới");
+        .rename(10L, "Nguyễn Minh An Updated");
 ```
 
-Qua ID:
+Via ID:
 
 ```java
 Map<String, Object> parameters = new HashMap<>();
 parameters.put("customerId", 10L);
-parameters.put("displayName", "Nguyễn Minh An mới");
+parameters.put("displayName", "Nguyễn Minh An Updated");
 
 int changed = session.update(
         "example.mybatis.CustomerMapper.rename", parameters);
 ```
 
-Đây là hai cách thay thế để gọi cùng cập nhật, không phải yêu cầu chạy cả hai liên tiếp. Với session Java thuần có auto-commit tắt, bên điều phối cần commit khi công việc thành công hoặc rollback khi thất bại.
+These are two alternative ways to invoke the same update, not a requirement to run both sequentially. With a plain Java session where auto-commit is off, the coordinator must commit when work succeeds or roll back on failure.
 
-Giá trị `changed` phải được diễn giải trong chế độ executor đang sử dụng. Với batch, việc gom lệnh làm kết quả thực tế chưa nhất thiết có ngay sau lời gọi.
+`changed` must be interpreted under the active executor mode. Under batching, statement queuing means final results are not necessarily available immediately after the call.
 
-## 8. Điều kiện đăng ký không hoàn toàn giống nhau
+## 8. Registration Prerequisites Are Not Completely Identical
 
-### 8.1. Proxy cần interface được MyBatis biết đến
+### 8.1. Proxy Requires MyBatis to Know the Interface
 
-`session.getMapper(CustomerMapper.class)` cần interface có trong Mapper registry của cấu hình hiện tại. Chỉ có file `.class` trên classpath chưa đủ để lấy proxy từ mọi factory.
+`session.getMapper(CustomerMapper.class)` requires the interface to be in the current configuration's Mapper registry. Merely having the `.class` file on the classpath is insufficient to retrieve a proxy from every factory.
 
-Sau khi có proxy, một phương thức vẫn có thể lỗi nếu statement tương ứng chưa tồn tại hoặc khai báo không đúng. Hai trạng thái “Mapper đã đăng ký” và “phương thức có statement phù hợp” cần được kiểm tra riêng.
+Once you have a proxy, a method can still fail if its corresponding statement does not exist or is declared improperly. The two states—"Mapper is registered" and "method has a matching statement"—must be checked separately.
 
-### 8.2. Statement có thể tồn tại mà không có interface
+### 8.2. Statements Can Exist Without an Interface
 
-Ví dụ một tài nguyên XML dùng namespace nghiệp vụ:
+For example, an XML resource using a domain namespace:
 
 ```xml
 <mapper namespace="catalog.customer.read">
@@ -523,20 +523,20 @@ Ví dụ một tài nguyên XML dùng namespace nghiệp vụ:
 </mapper>
 ```
 
-Đây là fragment Mapper minh họa; khi tạo file thực tế vẫn cần phần khai báo XML/DTD phù hợp và phải nạp tài nguyên. Namespace này không bắt buộc tương ứng một Java interface.
+This is an illustrative Mapper fragment; in an actual file you still need the XML/DTD header and must load the resource. This namespace does not have to correspond to a Java interface.
 
-Sau khi statement đã được đăng ký, có thể gọi:
+Once the statement is registered, it can be called via:
 
 ```java
 List<CustomerRow> rows = session.selectList(
         "catalog.customer.read.findActive");
 ```
 
-Không thể chỉ viết `session.getMapper(...)` cho một interface chưa tồn tại/được đăng ký rồi mong MyBatis suy ra hợp đồng từ namespace chuỗi tùy ý.
+You cannot simply write `session.getMapper(...)` for a nonexistent/unregistered interface expecting MyBatis to infer a contract from an arbitrary string namespace.
 
-### 8.3. Annotation cũng tạo statement
+### 8.3. Annotations Also Create Statements
 
-Mapper annotation là một nguồn khác của metadata:
+Annotated Mappers are another metadata source:
 
 ```java
 package example.mybatis;
@@ -559,89 +559,89 @@ public interface AnnotatedCustomerMapper {
 }
 ```
 
-Sau khi interface annotation được đăng ký, statement như `example.mybatis.AnnotatedCustomerMapper.findById` có thể được gọi bằng API session theo ID. Đường chuỗi không chỉ dành cho XML, còn proxy không chỉ dành cho annotation.
+Once the annotated interface is registered, a statement like `example.mybatis.AnnotatedCustomerMapper.findById` can be invoked via session ID APIs. The string path is not exclusive to XML, nor are proxies exclusive to annotations.
 
-Không giữ hai nguồn khai báo độc lập cùng ID rồi mong proxy và chuỗi mỗi bên tự chọn một nguồn riêng. Trong cùng cấu hình, hai đường gọi đều tra metadata statement đã được đăng ký.
+Do not keep two independent declaration sources with the same ID expecting proxy and string paths to each pick a different source. Within the same configuration, both calling paths look up the same registered statement metadata.
 
-## 9. Những điều không đổi khi đổi cách gọi
+## 9. What Stays the Same When Changing Calling Style
 
-### 9.1. Giao dịch và vòng đời session
+### 9.1. Transactions and Session Lifecycle
 
-Proxy gắn với session Java thuần không tự tạo một giao dịch hoàn toàn khác mỗi lần gọi. Gọi bằng ID cũng không mặc định auto-commit chỉ vì bỏ qua interface.
+A proxy bound to a plain Java session does not create an entirely separate transaction per call. Calling by ID does not default to auto-commit simply because the interface is bypassed.
 
-Nếu cả hai đi qua cùng session, chúng dùng cùng cơ chế giao dịch của session đó. Commit/rollback và đóng session thuộc ranh giới công việc do ứng dụng hoặc framework quản lý.
+If both go through the same session, they share that session's transaction mechanics. Commit/rollback and closing belong to the unit-of-work boundary managed by the application or framework.
 
-Không lưu Mapper proxy từ session Java thuần vào singleton để dùng sau khi session đã đóng. Không chia sẻ một `DefaultSqlSession` giữa các luồng. Đường gọi bằng chuỗi không loại bỏ các quy tắc tài nguyên này.
+Do not store a Mapper proxy from a plain Java session in a singleton for use after the session closes. Do not share a `DefaultSqlSession` across threads. The string-calling path does not bypass these resource rules.
 
-### 9.2. Cache
+### 9.2. Caching
 
-Không có một cache kết quả truy vấn độc lập chỉ vì lời gọi đi qua Mapper proxy. Proxy có thể lưu metadata xử lý phương thức, nhưng cache kết quả SQL thuộc các cơ chế cache của executor/MyBatis.
+There is no separate query result cache just because a call goes through a Mapper proxy. The proxy may cache method-handling metadata, whereas SQL result caching belongs to executor/MyBatis cache mechanisms.
 
-Trong executor chuẩn, cache key liên quan statement ID, SQL cụ thể, các giá trị tham số, phân trang `RowBounds` và environment khi có. Chỉ khác lớp gọi proxy/chuỗi không tự tạo một khóa cache khác.
+In standard executors, the cache key depends on statement ID, concrete SQL, parameter values, `RowBounds` pagination, and environment when applicable. Changing only the proxy/string calling layer does not by itself create a different cache key.
 
-Hai đầu vào có hình dạng khác nhau vẫn có thể dẫn tới SQL và giá trị ràng buộc tương đương, nhưng không được giả định điều đó nếu biểu thức động đọc chúng khác nhau. Muốn kết luận về cache, phải xét `BoundSql` và các điều kiện thực tế.
+Two differently shaped inputs can still yield equivalent SQL and bound values, though that should not be assumed if dynamic expressions evaluate them differently. To conclude anything about caching, inspect `BoundSql` and actual runtime conditions.
 
-Nếu cần xác minh SQL thực sự chạy khi so sánh, kiểm soát local cache và cache cấp hai. `session.clearCache()` xử lý local cache; nó không tự làm sạch mọi cache cấp hai của ứng dụng.
+When verifying actual SQL execution in comparisons, control both local cache and second-level cache. `session.clearCache()` clears local cache; it does not automatically flush every second-level cache in the application.
 
-### 9.3. Executor và batch
+### 9.3. Executor and Batching
 
-Cùng session dùng executor batch thì cả proxy và API cập nhật trực tiếp đều chịu hành vi gom lệnh tương ứng. Chuyển từ `mapper.rename(...)` sang `session.update(...)` không phải cách buộc statement trong session batch thực thi ngay.
+If the same session uses a batch executor, both proxy calls and direct update APIs undergo statement queuing. Switching from `mapper.rename(...)` to `session.update(...)` is not a way to force immediate execution inside a batch session.
 
-Kết quả cập nhật và generated keys phải được xét theo thời điểm flush/commit và hỗ trợ JDBC. Không kiểm tra `rows == 1` như kết quả cuối cùng trước khi hiểu chế độ batch đang dùng.
+Update counts and generated keys must be evaluated at flush/commit time per JDBC support. Do not check `rows == 1` as a final outcome without understanding the active batch mode.
 
-### 9.4. SQL, TypeHandler và result map
+### 9.4. SQL, TypeHandlers, and Result Maps
 
-Với cùng statement và đầu vào tương đương, hai cách gọi dùng cùng metadata chuyển đổi dữ liệu. Nếu một kiểu nghiệp vụ cần TypeHandler, việc bỏ qua proxy không tự loại bỏ yêu cầu đó.
+Given the same statement and equivalent input, both calling paths use identical data-conversion metadata. If a business type requires a TypeHandler, bypassing the proxy does not remove that requirement.
 
-Tương tự, SQL thiếu index, join quá nhiều dòng hoặc ánh xạ cột sai vẫn cần được sửa ở đúng lớp. Proxy không tự tối ưu SQL; statement ID cũng không tự làm đường JDBC nhanh hơn một cách có ý nghĩa cho mọi ứng dụng.
+Similarly, missing indexes, excessive join rows, or incorrect column mappings still need fixing at the right layer. Proxies do not optimize SQL; statement IDs do not inherently make JDBC paths noticeably faster for every application.
 
-## 10. Khi dùng Spring Boot và MyBatis-Spring
+## 10. Using Spring Boot and MyBatis-Spring
 
-Trong ứng dụng Spring, Mapper bean thường được cơ chế tích hợp tạo và phối hợp với `SqlSessionTemplate` để tham gia giao dịch hiện tại. Đây là vòng đời được quản lý, khác việc tự mở session rồi giữ proxy thủ công.
+In Spring applications, Mapper beans are typically created by the integration layer and backed by `SqlSessionTemplate` to participate in the active transaction. This is a managed lifecycle, distinct from manually opening sessions and holding proxies.
 
-Có thể dùng API nhận ID qua `SqlSessionTemplate` khi thiết kế cần, nhưng vẫn cần giữ đúng cấu hình và giao dịch do Spring quản lý. Không tự gọi `factory.openSession()` trong một service rồi mặc định session mới sẽ cùng giao dịch với Mapper đã được tiêm.
+You can use ID-based APIs through `SqlSessionTemplate` when design calls for it, while still respecting Spring-managed configuration and transactions. Do not manually call `factory.openSession()` inside a service and assume the new session shares the transaction of injected Mappers.
 
-Với API session được Spring quản lý, không sao chép máy móc mẫu `commit()`, `rollback()` hoặc `close()` của session Java thuần; giao dịch và tài nguyên được điều phối theo hợp đồng tích hợp. Ranh giới thường đặt ở service qua cơ chế giao dịch Spring phù hợp.
+With Spring-managed session APIs, do not mechanically copy plain-Java `commit()`, `rollback()`, or `close()` calls; transactions and resources are coordinated per the integration contract. Boundaries normally sit at the service layer via Spring's transaction mechanism.
 
-Nếu có nhiều factory/DataSource, phải xác minh Mapper bean và session/template trực tiếp cùng trỏ đến cấu hình dự kiến. So sánh proxy từ factory A với statement ID trên factory B không còn là so sánh hai cách truy cập cùng một statement trong cùng ngữ cảnh.
+When multiple factories/DataSources exist, verify that both Mapper beans and direct session/template references point to the intended configuration. Comparing a proxy from factory A against a statement ID on factory B is no longer comparing two ways of accessing the same statement in the same context.
 
-## 11. Chọn cách gọi theo bối cảnh
+## 11. Choosing Calling Style by Context
 
-### Ưu tiên Mapper interface trong mã nghiệp vụ ổn định
+### Prefer Mapper Interfaces in Stable Business Code
 
-Interface có tên phương thức, tham số và kiểu trả về rõ ràng, hỗ trợ điều hướng mã và refactor Java. Nó cũng giúp service công bố phụ thuộc vào hợp đồng truy cập dữ liệu cụ thể thay vì tự biết nhiều chuỗi ID.
+Interfaces provide clear method names, parameters, and return types, aiding code navigation and Java refactoring. They also let services declare dependencies on explicit data access contracts instead of embedding numerous ID strings.
 
-Tuy nhiên, khi đổi tên interface hoặc phương thức phải cập nhật XML/namespace/ID tương ứng. Công cụ refactor Java không bảo đảm tự sửa mọi chuỗi trong tài nguyên hoặc cấu hình bên ngoài.
+However, renaming an interface or method requires updating matching XML/namespaces/IDs. Java refactoring tools do not guarantee updating every string inside external resources or configuration.
 
-### Dùng statement ID khi có nhu cầu trực tiếp rõ ràng
+### Use Statement IDs When a Direct Need Is Clear
 
-Đường này phù hợp với mã tích hợp cũ, một lớp hạ tầng đã có hợp đồng điều phối riêng hoặc tài nguyên SQL được tổ chức không gắn interface. Khi dùng, nên:
+This path fits legacy integration code, an infrastructure layer with its own orchestration contract, or SQL resources organized without interfaces. When using it:
 
-- Tập trung ID đầy đủ vào nơi có thể kiểm soát.
-- Định nghĩa rõ cấu trúc parameter object.
-- Dùng API session đúng ngữ nghĩa một dòng, danh sách, map hoặc cập nhật.
-- Kiểm tra binding và ánh xạ với cấu hình thực tế.
+- Centralize full IDs where they can be controlled.
+- Define clear parameter object shapes.
+- Use session APIs matching single-row, list, map, or update semantics.
+- Verify binding and mapping against real configuration.
 
-Không cho client bên ngoài tùy ý gửi statement ID rồi gọi trực tiếp. Dù ID không phải SQL thô, việc cho chọn một statement bất kỳ có thể vượt khỏi tập thao tác và phạm vi dữ liệu mà chức năng cho phép.
+Never allow external clients to pass arbitrary statement IDs for direct execution. Even though an ID is not raw SQL, allowing arbitrary statement selection can bypass the operations and data scopes permitted by a feature.
 
-Không cần tạo thêm một lớp bao tổng quát chỉ để biến mọi phương thức Mapper thành `execute(String, Map)`; cách đó có thể làm mất lợi ích của hợp đồng kiểu dữ liệu đã có.
+There is also no need to introduce a generic wrapper layer turning every Mapper method into `execute(String, Map)`; doing so throws away the benefits of typed contracts you already have.
 
-## 12. Khoanh vùng lỗi khi hai cách gọi cho hành vi khác nhau
+## 12. Isolating Errors When Both Calling Paths Behave Differently
 
-| Triệu chứng | Cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Lấy proxy thất bại nhưng chuỗi gọi được | Interface đã đăng ký trong đúng Mapper registry chưa |
-| Proxy gọi được nhưng chuỗi báo thiếu statement | ID đầy đủ có đúng không, có đang dùng cùng factory không |
-| Cả hai báo thiếu statement | Tài nguyên/annotation có được nạp, namespace và ID có khớp không |
-| Cùng ID nhưng lỗi thuộc tính tham số ở một đường | Parameter object có cùng các tên và đường dẫn SQL cần không |
-| Direct call lỗi nhiều kết quả | Có dùng `selectOne` cho statement trả nhiều dòng không |
-| Direct call lỗi ép kiểu | Result map thực sự tạo lớp nào, kiểu nhận có đúng không |
-| Optional hoặc map không như Mapper | Có thiếu bước bọc kết quả hoặc API `selectMap`/map key không |
-| Cập nhật không được giữ lại | Session/giao dịch có commit theo đúng cơ chế quản lý không |
-| Gọi lần hai không thấy SQL trong log | Local cache/cache cấp hai có trả kết quả không |
-| Batch chưa có số dòng/khóa ngay | Đã đến thời điểm thực thi/flush tương ứng chưa |
+| Proxy retrieval fails, string call succeeds | Is the interface registered in the right Mapper registry? |
+| Proxy call works, string call reports missing statement | Is the full ID exact, and are both using the same factory? |
+| Both report missing statement | Are resources/annotations loaded, and do namespace and ID match? |
+| Same ID, parameter property error on one path | Does the parameter object match the names and paths SQL expects? |
+| Direct call fails with too many results | Is `selectOne` being used on a multi-row statement? |
+| Direct call throws cast exception | What class does the result map actually construct, and is the receiving type right? |
+| Optional or map behaves differently from Mapper | Is result wrapping or `selectMap`/map key API missing? |
+| Updates are not persisted | Are session/transactions committing per the active management model? |
+| Second call shows no SQL in logs | Did local cache or second-level cache serve the result? |
+| Batch lacks immediate counts or keys | Has the corresponding execution/flush point occurred yet? |
 
-Có thể kiểm tra metadata ở factory đang dùng:
+You can inspect metadata on the factory in use:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -652,18 +652,18 @@ System.out.println(configuration.hasStatement(
         "example.mybatis.CustomerMapper.search"));
 ```
 
-Nếu cần khảo sát sâu hơn, lấy `MappedStatement`, tạo `BoundSql` với đúng đầu vào rồi đối chiếu SQL và parameter mappings. Tạo `BoundSql` thành công chưa chứng minh database chấp nhận SQL hoặc ánh xạ mọi dữ liệu thực tế đều đúng.
+For deeper inspection, retrieve the `MappedStatement`, construct `BoundSql` with the exact input, and inspect the generated SQL and parameter mappings. Successfully building `BoundSql` still does not prove the database accepts the SQL or that all real-world data maps cleanly.
 
-Chỉ ghi thông tin cần thiết khi chẩn đoán. Statement ID và tên tham số thường hữu ích; giá trị tham số có thể chứa dữ liệu nhạy cảm. Không tự thay mọi dấu `?` bằng chuỗi giá trị rồi coi đó là biểu diễn chính xác của `PreparedStatement`.
+Log only necessary diagnostic details. Statement IDs and parameter names are generally helpful; parameter values may contain sensitive data. Do not substitute `?` placeholders with raw value strings and treat that as an exact representation of a `PreparedStatement`.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Với schema và Mapper của ví dụ, gọi `findById` qua proxy và ID đầy đủ. Đối chiếu các trường của DTO, không chỉ số dòng.
-2. Gọi `search` bằng map có `filter` và `limit`, sau đó cố ý truyền trực tiếp JavaBean filter. Giải thích sự khác biệt hình dạng tham số thay vì đổi ngẫu nhiên tên placeholder.
-3. Dùng `selectOne` cho truy vấn search trả hai khách hàng. Xác định vì sao generic kiểu nhận không thay đổi ngữ nghĩa của API.
-4. Tạo một Mapper XML có namespace không gắn interface, nạp nó rồi gọi qua statement ID. Phân biệt việc statement tồn tại với việc interface có proxy.
-5. Đăng ký Mapper annotation và gọi statement tương ứng bằng ID. Giải thích vì sao nguồn SQL và lớp gọi là hai quyết định độc lập.
-6. So sánh hai cách gọi trên cùng session khi có local cache, rồi thiết kế phép kiểm tra SQL thực thi có kiểm soát cache. Chỉ ra giới hạn của `clearCache()`.
-7. Thực hiện cập nhật theo hai cách thay thế trong một ứng dụng thử nghiệm, lần lượt commit và rollback. Xác định hành vi do session/giao dịch quyết định, không do có hay không có proxy.
+1. Using the example schema and Mapper, call `findById` via proxy and via full ID. Compare DTO fields, not just row counts.
+2. Call `search` using a map containing `filter` and `limit`, then intentionally pass the `CustomerFilter` JavaBean directly. Explain the parameter-shape difference rather than randomly renaming placeholders.
+3. Call `selectOne` for a search query returning two customers. Explain why generic receiving types do not alter API cardinality semantics.
+4. Create a Mapper XML with a namespace not tied to an interface, load it, and invoke via statement ID. Distinguish statement existence from proxy availability.
+5. Register an annotated Mapper and call its statement by ID. Explain why SQL source and calling style are independent choices.
+6. Compare both calling styles in the same session when local cache is active, then design a SQL execution check with controlled cache clearing. Point out the limits of `clearCache()`.
+7. Perform updates both ways in a test application, committing and rolling back in turn. Verify that persistence behavior is governed by session/transaction management, not proxy presence.
 
-Bài làm đạt yêu cầu khi bạn xác định được statement thực sự được chọn, parameter object mà SQL nhìn thấy, API nhận kết quả và session/factory đang quản lý lời gọi. Bốn yếu tố này giúp giải thích phần lớn khác biệt quan sát được giữa Mapper proxy và statement ID dạng chuỗi.
+Your work meets expectations when you can identify the actual statement selected, the parameter object seen by SQL, the result-receiving API, and the session/factory managing the call. Those four factors explain most observed differences between Mapper proxies and string statement IDs.

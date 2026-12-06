@@ -1,31 +1,31 @@
-# Tiếp cận model cùng cơ chế binding trong view MVC
+# Accessing the Model and Binding in MVC Views
 
-Trong chương **Tích hợp Spring MVC**, Spring Web Flow có thể dùng các view do Spring MVC render và tận dụng hệ thống form tag, binding, chuyển đổi kiểu cùng hiển thị lỗi của Spring. Khi một `view-state` khai báo model, đối tượng đó được đưa vào ngữ cảnh render để view MVC có thể hiển thị và bind các trường nhập liệu. Khi người dùng gửi event của flow, Spring Web Flow xử lý request, bind dữ liệu vào model theo cấu hình rồi quyết định transition.
+In the **Spring MVC Integration** chapter, Spring Web Flow can use views rendered by Spring MVC and leverage Spring's form tags, binding, type conversion, and error display. When a `view-state` declares a model, that object is exposed to the render context so the MVC view can display and bind input fields. When the user submits a flow event, Spring Web Flow processes the request, binds data to the model per configuration, and then decides the transition.
 
-Module `SPRING_WEB_FLOW` tập trung mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên; tích hợp Spring MVC; kiểm thử và phục hồi luồng khi có lỗi. Hiểu cách model đi từ flow definition tới view MVC giúp tổ chức form nhiều bước rõ ràng, tận dụng công cụ binding quen thuộc và kiểm soát chính xác dữ liệu nào được phép cập nhật ở mỗi bước.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys using states, events, transitions, and subflows; practicing form binding, validation, scope and session management; Spring MVC integration; testing; and error recovery. Understanding how a model flows from the flow definition to the MVC view helps organize multi-step forms cleanly, take advantage of familiar binding tools, and strictly control which fields can be updated at each step.
 
-## 1. Spring MVC tham gia vào request của flow như thế nào?
+## 1. How Spring MVC Participates in a Flow Request
 
-Trong ứng dụng web tích hợp, `DispatcherServlet` của Spring MVC tiếp nhận HTTP request. `FlowHandlerMapping` nhận diện request thuộc một flow và `FlowHandlerAdapter` chuyển việc xử lý cho `FlowExecutor`. Flow engine khôi phục hoặc khởi tạo execution, xử lý event, thực hiện action/transition và yêu cầu render view state hiện tại. View được phân giải qua hệ thống view resolver của ứng dụng.
+In an integrated web application, Spring MVC's `DispatcherServlet` receives the HTTP request. `FlowHandlerMapping` recognizes the request as belonging to a flow, and `FlowHandlerAdapter` hands processing over to `FlowExecutor`. The flow engine restores or initializes the execution, processes the event, executes actions/transitions, and asks to render the current view state. The view is resolved through the application's view resolver infrastructure.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt gửi HTTP request] --> B[DispatcherServlet]
+    A[Browser sends HTTP request] --> B[DispatcherServlet]
     B --> C[FlowHandlerMapping]
     C --> D[FlowHandlerAdapter]
     D --> E[FlowExecutor]
-    E --> F[Bind model và xử lý event]
-    F --> G[Chọn state hoặc transition]
+    E --> F[Bind model and handle event]
+    F --> G[Select state or transition]
     G --> H[ViewResolver]
-    H --> I[JSP hoặc MVC view]
-    I --> J[Trả response cho trình duyệt]
+    H --> I[JSP or MVC view]
+    I --> J[Return response to browser]
 ```
 
-Nhờ tích hợp này, controller không cần tự điều phối từng bước của một hành trình dài. Flow definition quản lý state và event; Spring MVC tiếp tục cung cấp hạ tầng HTTP, view resolution và các thành phần web dùng chung.
+With this integration, controllers no longer have to coordinate each step of a long journey themselves. Flow definitions manage states and events; Spring MVC continues providing the HTTP infrastructure, view resolution, and shared web components.
 
-Trong cấu hình Java/XML, ứng dụng cần đăng ký flow registry, flow executor, `FlowHandlerMapping` và `FlowHandlerAdapter` theo cách phù hợp với phiên bản Spring Web Flow. Ví dụ XML khái quát:
+In Java or XML configuration, the application registers the flow registry, flow executor, `FlowHandlerMapping`, and `FlowHandlerAdapter` according to the Spring Web Flow version. High-level XML example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry" base-path="/WEB-INF/flows">
@@ -43,11 +43,11 @@ Trong cấu hình Java/XML, ứng dụng cần đăng ký flow registry, flow ex
 </bean>
 ```
 
-Đoạn cấu hình minh họa các thành phần cốt lõi. Namespace, thứ tự mapping, view resolver, security và các thuộc tính bổ sung cần được cấu hình theo phiên bản framework và cấu trúc ứng dụng thực tế.
+This snippet illustrates the core components. Namespaces, mapping order, view resolvers, security, and extra properties must be configured to match your framework version and application structure.
 
-## 2. Model của view-state được đưa vào view MVC
+## 2. Exposing the view-state Model to the MVC View
 
-Một `view-state` có thể khai báo thuộc tính `model` để chỉ ra đối tượng dùng làm model cho view. Đối tượng đó thường được tạo như flow variable hoặc được chuẩn bị bởi action trước khi đi vào view state.
+A `view-state` can declare a `model` attribute identifying the object used as the view's model. That object is usually declared as a flow variable or prepared by an action before entering the view state.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -68,63 +68,63 @@ Một `view-state` có thể khai báo thuộc tính `model` để chỉ ra đ�
 </flow>
 ```
 
-Ở đây, `bookingForm` là đối tượng dữ liệu dùng cho view `booking/details`. Khi state được render, Spring Web Flow đưa model vào ngữ cảnh view để JSP hoặc công nghệ view MVC khác có thể truy cập theo tên model. Khi event `continue` được gửi, dữ liệu form có thể được bind trở lại `bookingForm` trước khi flow chuyển tới `review`.
+Here, `bookingForm` is the data object backing the `booking/details` view. When the state renders, Spring Web Flow places the model into the view context so JSP or another MVC view technology can access it by model name. When the `continue` event is submitted, form data is bound back into `bookingForm` before the flow moves to `review`.
 
-Model của view-state là model dành cho binding của view hiện tại. Nó không đồng nghĩa với `ModelMap` mà một controller Spring MVC tự tạo trong một request thông thường. Flow engine quản lý vòng đời execution và scope; MVC view nhận dữ liệu cần thiết để render. Không nên dùng controller model như một kho trạng thái thay thế `flowScope`.
+A `view-state` model is the binding model for the current view. It is not synonymous with a `ModelMap` created by a Spring MVC controller for a single request. The flow engine manages execution and scope lifecycles; the MVC view receives what it needs to render. Do not use a controller model as a state store in place of `flowScope`.
 
-Một form object/DTO riêng thường phù hợp hơn việc bind trực tiếp entity của domain. Nó giới hạn dữ liệu mà trình duyệt được phép gửi và giữ cho cấu trúc form không phụ thuộc toàn bộ mô hình lưu trữ.
+A dedicated form object/DTO is usually preferable to binding directly onto a domain entity. It limits the data the browser is allowed to submit and keeps form structure decoupled from the persistence model.
 
-## 3. Dùng Spring form tags trong JSP
+## 3. Using Spring Form Tags in JSP
 
-Với JSP, Spring cung cấp tag library `spring-form` để liên kết input với thuộc tính của model. Trong view do flow render, `modelAttribute` của `<form:form>` phải khớp tên model được khai báo ở `view-state`.
+For JSP, Spring provides the `spring-form` tag library to bind inputs to model properties. In a flow-rendered view, the `modelAttribute` of `<form:form>` must match the model name declared on the `view-state`.
 
-Ví dụ view `booking/details.jsp`:
+Example `booking/details.jsp` view:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Thông tin đặt chỗ</h1>
+<h1>Booking Information</h1>
 
 <form:form modelAttribute="bookingForm"
            action="${flowExecutionUrl}"
            method="post">
 
     <div>
-        <label for="guestName">Tên người đặt</label>
+        <label for="guestName">Guest Name</label>
         <form:input path="guestName" id="guestName" />
         <form:errors path="guestName" cssClass="field-error" />
     </div>
 
     <div>
-        <label for="checkIn">Ngày nhận phòng</label>
+        <label for="checkIn">Check-in Date</label>
         <form:input path="checkIn" id="checkIn" />
         <form:errors path="checkIn" cssClass="field-error" />
     </div>
 
     <div>
-        <label for="guestCount">Số khách</label>
+        <label for="guestCount">Guest Count</label>
         <form:input path="guestCount" id="guestCount" />
         <form:errors path="guestCount" cssClass="field-error" />
     </div>
 
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_continue">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form:form>
 ```
 
-Các điểm cần chú ý:
+Key details:
 
-- `modelAttribute="bookingForm"` liên kết form với model của view-state.
-- `path` là tên thuộc tính của form object, không phải tên tùy ý của phần tử HTML.
-- `action="${flowExecutionUrl}"` gửi form về URL của flow execution hiện tại.
-- Tên nút `_eventId_continue` tạo event `continue`; `_eventId_cancel` tạo event `cancel`.
-- `form:errors` hiển thị lỗi binding/validation tương ứng với thuộc tính, theo cách Spring MVC view integration cung cấp binding status.
+- `modelAttribute="bookingForm"` links the form to the view-state's model.
+- `path` refers to a property on the form object, not an arbitrary HTML element name.
+- `action="${flowExecutionUrl}"` posts the form back to the current flow execution URL.
+- Button name `_eventId_continue` triggers event `continue`; `_eventId_cancel` triggers event `cancel`.
+- `form:errors` displays binding/validation errors for the property via Spring MVC view integration's binding status.
 
-Nếu dùng HTML thuần, có thể gửi event bằng tên input theo quy ước `_eventId_<eventId>`. Hãy giữ tên event khớp `on` trong transition. Không hard-code execution URL hoặc execution key vào view; dùng các thuộc tính do flow cung cấp để request tiếp tục đúng execution.
+If using plain HTML, you can submit events using input names following `_eventId_<eventId>`. Keep event names matched with transition `on` attributes. Never hardcode execution URLs or execution keys in views; use the flow-provided attributes so requests resume the right execution.
 
-## 4. Binding model theo thuộc tính và whitelist
+## 4. Property Binding and Allowlisting
 
-Spring Web Flow có thể cấu hình binder trong view-state để chỉ rõ những thuộc tính nào được bind. Đây là cách quan trọng để giới hạn bề mặt dữ liệu mà client có thể cập nhật.
+Spring Web Flow lets you configure a `<binder>` inside `view-state` to specify exactly which properties may be bound. This is an important way to restrict the data surface clients can update.
 
 ```xml
 <view-state id="enterDetails"
@@ -142,27 +142,27 @@ Spring Web Flow có thể cấu hình binder trong view-state để chỉ rõ nh
 </view-state>
 ```
 
-Binder khai báo những property mà view được phép bind. Với dữ liệu quan trọng như `ownerId`, `approved`, `totalPrice`, `paymentStatus` hoặc quyền người dùng, không đưa chúng vào danh sách binding chỉ vì chúng tồn tại trên object. Những giá trị đó phải do máy chủ xác định và bảo vệ ở service/domain layer.
+The binder declares which properties the view is allowed to bind. For sensitive fields like `ownerId`, `approved`, `totalPrice`, `paymentStatus`, or user roles, never include them in the binding list merely because they exist on the object. Those values must be determined by the server and enforced in the service/domain layer.
 
-`required="true"` trong khai báo binding giúp đánh dấu property cần có theo cấu hình binder. Nó không thay thế toàn bộ validation nghiệp vụ, chẳng hạn kiểm tra ngày hợp lệ, số lượng nằm trong giới hạn hay booking còn khả dụng.
+`required="true"` in a binding declaration marks the property as required by the binder configuration. It does not replace full business validation, such as checking valid dates, count bounds, or booking availability.
 
-Nếu ứng dụng không khai báo binder rõ ràng, phạm vi binding mặc định phụ thuộc cơ chế và cấu hình phiên bản. Để tránh vô tình cho phép bind quá rộng, hãy định nghĩa các property được phép cho form có dữ liệu nhạy cảm và kiểm tra bằng test tích hợp.
+If the application omits an explicit binder, the default binding scope depends on version mechanisms and configuration. To avoid accidentally allowing overly broad binding, explicitly define allowed properties for forms with sensitive data and verify with integration tests.
 
-## 5. Chuyển đổi kiểu và định dạng dữ liệu
+## 5. Type Conversion and Data Formatting
 
-Form HTML gửi dữ liệu dưới dạng chuỗi. Model Java có thể dùng `LocalDate`, `BigDecimal`, enum hoặc kiểu số. Binding cần converter/formatter để chuyển chuỗi thành kiểu phù hợp và định dạng giá trị khi render view.
+HTML forms send data as strings. Java models may use `LocalDate`, `BigDecimal`, enums, or numeric types. Binding needs converters/formatters to parse strings into the target types and format values when rendering views.
 
-Ví dụ, trường ngày có thể được biểu diễn trong form theo định dạng `yyyy-MM-dd` và chuyển thành `LocalDate`. Với tiền tệ, cần xác định locale, dấu thập phân và quy tắc làm tròn. Không nên tự parse chuỗi ngày hoặc tiền bằng logic tùy tiện trong controller nếu Spring ConversionService/Formatter có thể đảm nhiệm nhất quán.
+For instance, a date field may appear in the form formatted as `yyyy-MM-dd` and convert into a `LocalDate`. For currency, consider locale, decimal separators, and rounding rules. Avoid writing ad-hoc date or money parsing in controllers when Spring's `ConversionService`/Formatters can handle it consistently.
 
-Trong ứng dụng Spring Web Flow, conversion service có thể được cấu hình thông qua flow builder services; tích hợp Spring MVC cũng có thể dùng cấu hình formatter/converter của MVC. Cần bảo đảm hai phần sử dụng quy tắc tương thích để giá trị hiển thị và giá trị bind không khác nhau ngoài ý muốn.
+In a Spring Web Flow application, a conversion service can be configured through flow builder services; Spring MVC integration can also reuse MVC formatter/converter configuration. Make sure both sides use consistent rules so displayed values and bound values do not unexpectedly diverge.
 
-Khi conversion thất bại, model không nhận được giá trị đúng kiểu và lỗi binding được đưa vào ngữ cảnh lỗi để view hiển thị. Ví dụ, chuỗi `abc` không thể chuyển thành số khách. Người dùng cần thấy thông báo rõ ràng và flow phải ở lại view state để họ sửa.
+When conversion fails, the model does not receive an invalid typed value and a binding error is recorded in the error context for display. For example, `"abc"` cannot be converted into a guest count. Users should see a clear message and the flow must remain on the view state so they can correct it.
 
-## 6. Hiển thị lỗi binding và validation trong MVC view
+## 6. Displaying Binding and Validation Errors in MVC Views
 
-Spring form tags hỗ trợ hiển thị lỗi theo property. `form:errors` có thể đặt ngay dưới input để người dùng biết trường nào cần sửa. Lỗi chung của form có thể được trình bày trong vùng thông báo tổng quát bằng cơ chế message của ứng dụng.
+Spring form tags support per-property error rendering. `form:errors` can sit right beneath an input so users know which field to fix. General form errors can be presented in a summary banner via the application's message mechanism.
 
-Ví dụ:
+Example:
 
 ```jsp
 <form:form modelAttribute="bookingForm"
@@ -170,21 +170,21 @@ Ví dụ:
            method="post">
     <form:errors path="*" cssClass="form-error-summary" />
 
-    <form:label path="guestName">Tên người đặt</form:label>
+    <form:label path="guestName">Guest Name</form:label>
     <form:input path="guestName" />
     <form:errors path="guestName" cssClass="field-error" />
 
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
+    <button type="submit" name="_eventId_continue">Continue</button>
 </form:form>
 ```
 
-Khi validation của view-state thất bại, transition không được thực hiện; view hiện tại được render lại cùng model và lỗi. Điều này giúp giữ trải nghiệm form nhiều bước liền mạch. Nội dung lỗi nên hướng dẫn người dùng sửa dữ liệu, không hiển thị stack trace, tên class hoặc chi tiết hệ thống nội bộ.
+When view-state validation fails, the transition does not execute; the current view re-renders with the model and error messages. This keeps the multi-step form experience seamless. Error messages should guide the user to fix their input without exposing stack traces, class names, or internal system details.
 
-Nếu dùng Thymeleaf hoặc một view technology khác, cách hiển thị lỗi sẽ theo tích hợp của view đó. Nguyên tắc vẫn giữ nguyên: model và lỗi được cung cấp trong ngữ cảnh render, view gắn lỗi với đúng field, còn flow quyết định có được phép chuyển bước hay không.
+If using Thymeleaf or another view technology, error rendering follows that view's integration. The principle remains the same: the model and errors are provided in the render context, the view associates errors with their fields, and the flow decides whether advancing is allowed.
 
-## 7. Binding và validation theo từng event
+## 7. Per-Event Binding and Validation
 
-Một view có thể có nhiều nút với ý nghĩa khác nhau. Event `continue` cần bind và validate; `back` có thể bind để giữ dữ liệu nhưng bỏ qua validation; `cancel` có thể bỏ cả binding lẫn validation.
+A single view can have multiple buttons with different semantics. Event `continue` needs binding and validation; `back` may bind to preserve edits while skipping validation; `cancel` can skip both binding and validation.
 
 ```xml
 <view-state id="enterDetails"
@@ -201,124 +201,124 @@ Một view có thể có nhiều nút với ý nghĩa khác nhau. Event `continu
 </view-state>
 ```
 
-| Event | Binding | Validation | Kết quả mong muốn |
+| Event | Binding | Validation | Expected outcome |
 |---|---:|---:|---|
-| `continue` | Có | Có | Chỉ chuyển tới review khi dữ liệu hợp lệ |
-| `back` | Có | Không | Giữ dữ liệu người dùng vừa nhập và quay lại bước trước |
-| `cancel` | Không | Không | Bỏ qua thay đổi đang gửi và đi theo nhánh hủy |
+| `continue` | Yes | Yes | Moves to review only when data is valid |
+| `back` | Yes | No | Preserves newly entered values and returns to previous step |
+| `cancel` | No | No | Ignores submitted edits and takes the cancel branch |
 
-`bind="false"` không xóa model hiện có hoặc hoàn tác dữ liệu đã lưu; nó chỉ bỏ binding của view cho transition đó. `validate="false"` không bỏ qua authorization hoặc kiểm tra nghiệp vụ trong service. Các thao tác như hủy booking vẫn phải kiểm tra quyền và trạng thái tài nguyên.
+`bind="false"` does not wipe the existing model or revert already saved data; it simply skips view binding for that transition. `validate="false"` does not bypass authorization or service-level business checks. Actions like canceling a booking must still verify permissions and resource state.
 
-## 8. View MVC và flow scope có vòng đời khác nhau
+## 8. MVC Views and Flow Scope Have Different Lifecycles
 
-Model được cung cấp cho view là dữ liệu cần thiết để render và binding tại state hiện tại. `flowScope` có vòng đời theo một flow execution, cho phép giữ bản nháp qua nhiều request. `requestScope` chỉ tồn tại trong request đang xử lý. HTTP session có thể chứa nhiều execution và nhiều tab của cùng người dùng.
+The model passed to a view is the data needed for rendering and binding at the current state. `flowScope` lives for the duration of a single flow execution, retaining drafts across requests. `requestScope` exists only for the request currently being processed. An HTTP session can hold multiple executions and multiple browser tabs for the same user.
 
-| Thành phần | Vai trò | Dùng cho |
+| Component | Role | Used for |
 |---|---|---|
-| Model của view-state | Đối tượng mà view hiện tại bind và hiển thị | Form object như `bookingForm` |
-| `requestScope` | Dữ liệu tạm trong request hiện tại | Cờ hiển thị hoặc thông báo chỉ dùng cho lần render này |
-| `flowScope` | Dữ liệu gắn với một lần thực thi flow | Bản nháp nhiều bước và dữ liệu dùng qua các state |
-| `conversationScope` | Dữ liệu chia sẻ trong conversation có flow cha/subflow | Thông tin cần dùng chung giữa các flow liên quan |
-| HTTP session | Trạng thái gắn với phiên người dùng | Locale hoặc tùy chọn phiên theo thiết kế ứng dụng |
+| `view-state` model | Object bound and rendered by the current view | Form objects like `bookingForm` |
+| `requestScope` | Temporary data for the current request | Display flags or notices used only for this render |
+| `flowScope` | Data bound to a single flow execution | Multi-step drafts and data shared across states |
+| `conversationScope` | Data shared across a parent/subflow conversation | Information shared among related flows |
+| HTTP session | State tied to the user's HTTP session | Locale or session preferences per application design |
 
-Tránh lưu một thuộc tính như `currentBooking` dùng chung trong HTTP session nếu nhiều tab có thể chạy các flow đặt chỗ độc lập. Mỗi execution nên có model/bản nháp riêng trong scope phù hợp. Khi flow kết thúc, dữ liệu cần tồn tại lâu dài phải được lưu vào repository/domain model, không phụ thuộc view model hoặc flow scope.
+Avoid storing a shared attribute like `currentBooking` in the HTTP session if multiple tabs can run independent booking flows. Each execution should keep its own model/draft in the appropriate scope. When the flow ends, durable data must be persisted to a repository/domain model rather than relying on view models or flow scope.
 
-## 9. Tích hợp view MVC với Spring Security
+## 9. Integrating MVC Views with Spring Security
 
-Form gửi event flow là một HTTP POST và cần tuân thủ cơ chế bảo vệ request của ứng dụng. Nếu Spring Security bật CSRF protection, view cần gửi token theo cách mà tích hợp Spring Security và view technology đang dùng yêu cầu. Không tắt CSRF chỉ để form flow hoạt động.
+A form submitting a flow event is an HTTP POST and must comply with the application's request protection rules. When Spring Security enables CSRF protection, views must submit the token in the manner required by Spring Security and the view technology in use. Never disable CSRF just to make flow forms work.
 
-Một số nguyên tắc:
+Key guidelines:
 
-- Giữ action form trỏ tới `${flowExecutionUrl}` để tiếp tục đúng execution.
-- Đảm bảo CSRF token được render trong form theo cấu hình Spring Security.
-- Không coi flow execution key là bằng chứng xác thực hoặc quyền truy cập.
-- Kiểm tra quyền truy cập bản ghi ở service/domain layer cho từng thao tác.
-- Giới hạn property được bind bằng binder/form DTO; không bind trường quản trị hoặc trường do máy chủ quyết định.
-- Không đưa dữ liệu nhạy cảm vào hidden input chỉ vì view cần giữ trạng thái.
+- Keep the form action pointing to `${flowExecutionUrl}` so the right execution continues.
+- Ensure the CSRF token renders inside the form per Spring Security configuration.
+- Never treat a flow execution key as proof of authentication or authorization.
+- Check record access rights in the service/domain layer for every operation.
+- Restrict bindable properties via `<binder>`/form DTOs; never bind admin or server-derived fields.
+- Never put sensitive data into hidden inputs merely to retain state across views.
 
-Flow điều phối hành trình, còn Spring Security xác thực và phân quyền request. Hai cơ chế bổ sung nhau nhưng không thay thế nhau.
+The flow orchestrates the journey, while Spring Security authenticates and authorizes requests. These mechanisms complement each other without replacing one another.
 
-## 10. Kiểm thử model và binding trong MVC view
+## 10. Testing Models and Binding in MVC Views
 
-Kiểm thử cần xác nhận model được cung cấp đúng tên, field được bind đúng, event được gửi tới flow và lỗi được hiển thị khi dữ liệu không hợp lệ. Có thể kết hợp test flow execution với kiểm thử MVC view/rendering.
+Tests should verify that the model is exposed under the expected name, fields bind properly, events reach the flow, and errors display when data is invalid. You can combine flow execution tests with MVC view/rendering tests.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Render view-state lần đầu | Model attribute `bookingForm` có mặt và view resolver tìm đúng view |
-| Submit `continue` hợp lệ | Form fields được bind và flow chuyển tới `review` |
-| Submit dữ liệu sai kiểu | Binding error được tạo, view hiện tại được render lại |
-| Validation thất bại | Transition bị chặn và field/global error hiển thị đúng |
-| Submit `cancel` | Binding không cập nhật model từ payload của form theo cấu hình transition |
-| Gửi event không khớp transition | Flow xử lý event không hợp lệ theo chính sách, không chuyển nhầm state |
-| Binder nhận field ngoài whitelist | Field không được cập nhật hoặc bị từ chối theo cấu hình binder |
-| Hai execution cùng session | Model và flow scope không bị trộn giữa các tab |
-| CSRF token thiếu hoặc sai | Security layer từ chối request theo chính sách |
+| Initial `view-state` render | `bookingForm` model attribute is present and view resolver locates the right view |
+| Submit valid `continue` | Form fields bind and flow moves to `review` |
+| Submit wrong data type | Binding error is recorded and current view re-renders |
+| Validation failure | Transition is blocked and field/global errors render properly |
+| Submit `cancel` | Binding does not overwrite the model from form payload per transition config |
+| Submit event with no matching transition | Flow handles invalid event per policy without mis-transitioning |
+| Binder receives non-allowlisted field | Field is ignored or rejected per binder configuration |
+| Two executions in same session | Models and flow scopes remain isolated across tabs |
+| Missing or invalid CSRF token | Security layer rejects the request per policy |
 
-Spring Web Flow có test support để khởi chạy flow, gửi event và kiểm tra state/model. Spring MVC cũng có công cụ kiểm thử controller và view integration. API cụ thể phụ thuộc phiên bản. Nên có integration test cho form thực tế hoặc view template để xác nhận `modelAttribute`, `path`, event parameter và hiển thị lỗi hoạt động cùng nhau.
+Spring Web Flow provides test support to start flows, send events, and inspect states/models. Spring MVC also provides tools for controller and view integration testing. Exact APIs depend on version. Include integration tests for actual forms or view templates to confirm `modelAttribute`, `path`, event parameters, and error rendering work together.
 
-Ví dụ các khẳng định cần có trong test (mã giả):
+Example test assertions (pseudocode):
 
 ```java
-// Form hợp lệ: event continue đưa flow tới review.
+// Valid form: continue event moves flow to review.
 assertThat(flow.currentState()).isEqualTo("review");
 assertThat(flow.flowScope().get("bookingForm").getGuestName())
         .isEqualTo("Lan");
 
-// Form sai kiểu hoặc validation lỗi: flow vẫn ở enterDetails.
+// Type error or validation error: flow stays on enterDetails.
 assertThat(invalidFlow.currentState()).isEqualTo("enterDetails");
 assertThat(invalidFlow.messageContext().hasErrorMessages()).isTrue();
 ```
 
-Đây là mã giả mô tả điều cần kiểm tra; cách gửi request, lấy model và message context phải dùng test API của phiên bản đang chạy. Kiểm thử service riêng để xác minh authorization và quy tắc nghiệp vụ không phụ thuộc vào việc request đến từ MVC view hay một caller khác.
+This pseudocode illustrates what to assert; sending requests, reading the model, and checking message contexts must use the test APIs of your active version. Test services separately to verify authorization and business rules independently of whether calls originate from an MVC view or another caller.
 
-## 11. Lỗi tích hợp thường gặp
+## 11. Common Integration Mistakes
 
-### Tên model không khớp
+### Model Name Mismatch
 
-`view-state model="bookingForm"` nhưng JSP dùng `modelAttribute="booking"`. Spring form tags không tìm thấy model mong đợi hoặc binding status không được tạo đúng. Giữ tên model nhất quán giữa flow definition và view.
+`view-state model="bookingForm"` while the JSP uses `modelAttribute="booking"`. Spring form tags cannot locate the expected model or fail to build binding status. Keep model names consistent between the flow definition and the view.
 
-### Form gửi sai event
+### Form Sends the Wrong Event
 
-Nút submit có tên `_eventId_next` nhưng flow khai báo `on="continue"`. Flow không tìm thấy transition phù hợp. Tên event trong HTML phải khớp chính xác transition.
+A submit button is named `_eventId_next` while the flow declares `on="continue"`. The flow finds no matching transition. Event names in HTML must match transitions exactly.
 
-### Hard-code flow execution URL
+### Hardcoding the Flow Execution URL
 
-Execution URL có thể chứa thông tin định danh/continuation thay đổi theo từng request. Dùng `${flowExecutionUrl}` được flow cung cấp thay vì ghép URL thủ công.
+The execution URL can contain continuation identifiers that change on each request. Use the flow-provided `${flowExecutionUrl}` instead of constructing URLs manually.
 
-### Bind trực tiếp domain entity
+### Binding Directly to Domain Entities
 
-Form có thể gửi thêm thuộc tính không hiển thị trong UI. Dùng form DTO và binder whitelist, sau đó chuyển dữ liệu được phép sang domain object qua service.
+A form payload can include properties not rendered in the UI. Use form DTOs and binder allowlists, then transfer allowed values to domain objects via a service.
 
-### Coi MVC model là flow state
+### Treating MVC Model as Flow State
 
-Model phục vụ render request không phải nơi lưu trạng thái qua nhiều bước. Dữ liệu cần tiếp tục giữa các request phải nằm trong flow scope hoặc kho lưu trữ phù hợp.
+A request-scoped rendering model is not meant to hold multi-step state. Data needed across requests must live in flow scope or an appropriate store.
 
-### Thiếu converter hoặc formatter
+### Missing Converters or Formatters
 
-Ngày, tiền hoặc enum có thể hiển thị đúng nhưng bind thất bại do định dạng không khớp. Cấu hình conversion service/formatter thống nhất giữa flow và MVC, rồi kiểm thử cả chiều render và submit.
+Dates, currencies, or enums may render nicely yet fail on bind due to format mismatches. Configure conversion services and formatters consistently between flow and MVC, and test both rendering and submission.
 
-### Validation chỉ chạy ở controller
+### Running Validation Only in Controllers
 
-Flow có thể không đi qua controller method dự kiến cho từng bước. Đặt validation ở transition/view-state hoặc service/domain layer phù hợp với trách nhiệm; không dựa vào một controller handler không tham gia vào request của flow.
+Flows may bypass the controller method expected for individual steps. Place validation on transitions/view-states or in the service/domain layer as appropriate; do not rely on a controller handler that never participates in flow requests.
 
-## 12. Checklist khi xây dựng view MVC cho flow
+## 12. Checklist When Building MVC Views for Flows
 
-Trước khi hoàn thiện một view-state, hãy kiểm tra:
+Before finalizing a `view-state`, check:
 
-1. Flow được đăng ký và request được định tuyến qua `FlowHandlerMapping`/`FlowHandlerAdapter` đúng cấu hình.
-2. `view-state` có model hợp lệ và đối tượng model được khởi tạo trong đúng scope.
-3. `modelAttribute` của Spring form tags khớp tên model trong flow definition.
-4. `path` của từng input khớp property hợp lệ của form object.
-5. Form action dùng `${flowExecutionUrl}` và nút submit gửi đúng `_eventId_<eventId>`.
-6. Binder chỉ cho phép các field cần thiết; trường nhạy cảm do máy chủ quản lý.
-7. Converter, formatter và validation được cấu hình nhất quán.
-8. Binding/validation error được hiển thị rõ ràng trong view.
-9. Back, Continue và Cancel có chính sách binding/validation phù hợp.
-10. CSRF và authorization được kiểm tra ở đúng lớp.
-11. Test bao phủ render, submit, binding lỗi, validation lỗi và nhiều execution.
+1. The flow is registered and requests route properly through `FlowHandlerMapping`/`FlowHandlerAdapter`.
+2. The `view-state` has a valid model initialized in the proper scope.
+3. `modelAttribute` on Spring form tags matches the model name in the flow definition.
+4. Each input's `path` matches a valid property on the form object.
+5. The form action uses `${flowExecutionUrl}` and submit buttons send exact `_eventId_<eventId>` names.
+6. The binder allows only necessary fields; sensitive fields remain server-managed.
+7. Converters, formatters, and validation are configured consistently.
+8. Binding and validation errors render clearly in the view.
+9. Back, Continue, and Cancel have appropriate binding/validation policies.
+10. CSRF and authorization are enforced at the proper layers.
+11. Tests cover rendering, submission, binding errors, validation errors, and concurrent executions.
 
-## Kết luận
+## Conclusion
 
-Trong tích hợp Spring MVC, model của `view-state` được cung cấp cho view để Spring form tags hoặc công nghệ view khác có thể render và bind dữ liệu. Form gửi về `${flowExecutionUrl}` cùng event `_eventId_<eventId>`; Spring Web Flow tiếp nhận request, bind theo binder và transition, chạy validation rồi mới chuyển state. FlowHandlerMapping và FlowHandlerAdapter kết nối request MVC với FlowExecutor, còn view resolver chịu trách nhiệm render view.
+In Spring MVC integration, a `view-state`'s model is exposed to the view so Spring form tags or another view technology can render and bind data. Forms post to `${flowExecutionUrl}` with event `_eventId_<eventId>`; Spring Web Flow receives the request, binds according to the binder and transition, runs validation, and only then transitions states. `FlowHandlerMapping` and `FlowHandlerAdapter` connect MVC requests to `FlowExecutor`, while view resolvers render the view.
 
-Giữ tên model nhất quán, dùng form DTO và binder whitelist, cấu hình converter/formatter cùng message hiển thị lỗi, và kiểm soát binding theo từng event. Flow scope quản lý bản nháp qua nhiều bước; service/domain layer vẫn chịu trách nhiệm phân quyền, kiểm tra invariant và lưu dữ liệu bền vững. Cách phân chia này giúp tận dụng hệ sinh thái Spring MVC mà vẫn giữ được hành trình nhiều bước rõ ràng và có thể kiểm thử.
+Keep model names consistent, use form DTOs and binder allowlists, configure converters/formatters with clear error messages, and control binding per event. Flow scope manages multi-step drafts; the service/domain layer remains responsible for authorization, invariants, and durable persistence. This division lets you leverage the Spring MVC ecosystem while keeping multi-step journeys clear and testable.

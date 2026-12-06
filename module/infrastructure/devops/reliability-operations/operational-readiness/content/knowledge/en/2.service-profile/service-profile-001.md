@@ -1,295 +1,295 @@
-# Xác định mục đích, người sử dụng và giá trị nghiệp vụ của dịch vụ
+# Defining Service Purpose, Users, and Business Value
 
-Trước khi quyết định một dịch vụ đã sẵn sàng chạy production hay chưa, nhóm phát triển, vận hành và chủ sở hữu nghiệp vụ cần hiểu cùng một điều: dịch vụ này tồn tại để làm gì, ai phụ thuộc vào nó và điều gì sẽ xảy ra nếu nó ngừng hoạt động. Nếu mỗi nhóm hiểu phạm vi dịch vụ theo một cách khác nhau, Operational Readiness Review (ORR) rất dễ tập trung vào những chi tiết kỹ thuật rời rạc mà bỏ sót hành trình nghiệp vụ thực sự cần được bảo vệ.
+Before deciding whether a service is ready for production, the development team, operations team, and business owners must share the same understanding: why this service exists, who depends on it, and what happens if it stops working. If each team understands the service scope differently, an Operational Readiness Review (ORR) can easily focus on isolated technical details while missing the actual business journeys that need to be protected.
 
-Hồ sơ dịch vụ (service profile) ghi lại bối cảnh đó bằng những thông tin có thể kiểm chứng. Hồ sơ giúp xác định đúng ranh giới cần đánh giá, người cần tham gia quyết định, tác động của sự cố và các kết quả mà chỉ số vận hành phải bảo vệ. Đây là điểm xuất phát để xây dựng SLI/SLO, đánh giá năng lực, thiết kế cảnh báo, chuẩn bị runbook và bàn giao trách nhiệm trực vận hành.
+A service profile records that context using verifiable information. The profile helps define the right boundary to evaluate, who needs to participate in decisions, the impact of incidents, and the outcomes that operational metrics must protect. It is the starting point for establishing SLIs/SLOs, assessing capacity, designing alerts, preparing runbooks, and handing over on-call operational responsibilities.
 
-## 1. Hồ sơ dịch vụ trả lời những câu hỏi nào?
+## 1. What questions does a service profile answer?
 
-Trong phạm vi Operational Readiness, một dịch vụ là năng lực mà tổ chức cung cấp và duy trì cho một nhóm người dùng hoặc hệ thống tiêu thụ. Dịch vụ có thể được triển khai bởi một ứng dụng, một API, một nhóm microservice hoặc một nền tảng dùng chung. Ranh giới dịch vụ nên được xác định theo năng lực và cam kết mà người sử dụng nhận được, không chỉ theo số lượng repository hay deployment.
+Within Operational Readiness, a service is a capability that an organization provides and maintains for a group of users or consuming systems. A service can be implemented by an application, an API, a group of microservices, or a shared platform. Service boundaries should be defined by the capabilities and commitments delivered to users, not merely by the number of repositories or deployments.
 
-Một hồ sơ dịch vụ đủ dùng cần trả lời được sáu câu hỏi:
+An adequate service profile should answer six questions:
 
-1. **Mục đích:** Dịch vụ giải quyết nhu cầu hoặc công việc nào?
-2. **Người sử dụng:** Ai trực tiếp sử dụng, hệ thống nào gọi đến và nhóm nào chịu ảnh hưởng khi dịch vụ gặp lỗi?
-3. **Giá trị:** Kết quả nghiệp vụ nào được tạo ra hoặc được bảo vệ nhờ dịch vụ?
-4. **Ranh giới:** Trách nhiệm của dịch vụ bắt đầu và kết thúc ở đâu?
-5. **Mức độ quan trọng:** Hành trình nào bị ảnh hưởng, vào thời điểm nào và với hậu quả gì?
-6. **Trách nhiệm:** Ai sở hữu quyết định nghiệp vụ, ai chịu trách nhiệm kỹ thuật và ai tiếp nhận cảnh báo hoặc sự cố?
+1. **Purpose:** What need or job does the service address?
+2. **Users:** Who uses it directly, which systems call it, and which teams are affected when the service fails?
+3. **Value:** What business outcome is created or protected by the service?
+4. **Boundaries:** Where do the service's responsibilities start and end?
+5. **Criticality:** Which journeys are affected, at what times, and with what consequences?
+6. **Accountability:** Who owns business decisions, who holds technical responsibility, and who receives alerts or incidents?
 
-Hồ sơ dịch vụ không phải tài liệu giới thiệu sản phẩm hay bản mô tả toàn bộ kiến trúc. Nó cần đủ ngắn gọn để người tham gia ORR nhanh chóng hiểu bối cảnh, đồng thời đủ cụ thể để liên kết từng nhận định với bằng chứng như hợp đồng API, sơ đồ phụ thuộc, dashboard, số liệu nghiệp vụ, lịch trực và lịch sử sự cố.
+A service profile is not a product marketing document or a full architecture specification. It must be concise enough for ORR participants to quickly grasp the context, while specific enough to link each statement to evidence such as API contracts, dependency diagrams, dashboards, business metrics, on-call schedules, and incident history.
 
-## 2. Xác định mục đích từ nhu cầu nghiệp vụ
+## 2. Defining purpose from business needs
 
-Mô tả dịch vụ thường bắt đầu bằng chức năng kỹ thuật, chẳng hạn “cung cấp REST API”, “đọc dữ liệu từ Kafka” hoặc “lưu thông tin vào PostgreSQL”. Những câu này cho biết dịch vụ được xây dựng như thế nào, nhưng chưa giải thích vì sao tổ chức cần vận hành nó.
+Service descriptions often start with technical functions, such as "provides a REST API," "consumes data from Kafka," or "persists information to PostgreSQL." These statements explain how the service is built, but do not explain why the organization needs to operate it.
 
-Hãy lần lượt làm rõ ba lớp:
+Clarify three layers in sequence:
 
-- **Nhu cầu:** Người dùng hoặc quy trình đang cần hoàn thành công việc gì?
-- **Năng lực:** Dịch vụ cung cấp hành vi hoặc khả năng nào để hỗ trợ công việc đó?
-- **Kết quả:** Khi dịch vụ hoạt động đúng, người dùng hoặc doanh nghiệp đạt được điều gì?
+- **Need:** What job or task are users or processes trying to complete?
+- **Capability:** What behavior or capability does the service provide to support that job?
+- **Outcome:** When the service works properly, what do users or the business achieve?
 
-Có thể dùng cấu trúc sau để viết một câu mô tả mục đích:
+You can use the following structure to write a purpose statement:
 
-> Đối với **[đối tượng sử dụng]** cần **[công việc hoặc nhu cầu]**, **[tên dịch vụ]** cung cấp **[năng lực chính]** để **[kết quả nghiệp vụ]**, trong phạm vi **[ranh giới trách nhiệm]**.
+> For **[target users]** who need **[job or need]**, **[service name]** provides **[core capability]** to **[business outcome]**, within **[responsibility boundaries]**.
 
-Ví dụ, thay vì viết “Order Processing API nhận request và ghi dữ liệu vào database”, có thể viết:
+For example, instead of writing "Order Processing API receives requests and writes data to a database," you can write:
 
-> Dịch vụ xử lý đơn hàng tiếp nhận yêu cầu đặt hàng đã được xác thực, tạo định danh đơn hàng và điều phối trạng thái ban đầu để khách hàng có thể hoàn tất việc đặt hàng, còn các hệ thống nội bộ có thể tiếp tục xử lý đơn một cách nhất quán.
+> The Order Processing Service accepts validated order placement requests, generates an order identifier, and orchestrates the initial state so customers can complete order placement while internal systems can continue processing orders consistently.
 
-Mô tả này chỉ ra người hưởng lợi, năng lực và kết quả. Chi tiết API, cơ sở dữ liệu và cơ chế điều phối vẫn cần có trong tài liệu kỹ thuật, nhưng không thay thế mục đích của dịch vụ.
+This description identifies the beneficiaries, capability, and outcome. Details about APIs, databases, and orchestration mechanisms are still required in technical documentation, but they do not replace the service's purpose.
 
-### Phân định phạm vi
+### Defining scope boundaries
 
-Mục đích chỉ có ý nghĩa khi người đọc biết dịch vụ chịu trách nhiệm đến đâu. Hãy ghi rõ:
+Purpose is only meaningful when readers know where the service's responsibility stops. Explicitly record:
 
-- **Điểm bắt đầu:** Sự kiện hoặc điều kiện nào khiến dịch vụ nhận trách nhiệm xử lý?
-- **Điểm kết thúc:** Kết quả nào được xem là hoàn thành trong phạm vi dịch vụ?
-- **Năng lực thuộc phạm vi:** Những hành vi, dữ liệu hoặc cam kết mà nhóm sở hữu trực tiếp.
-- **Ngoài phạm vi:** Những việc do dịch vụ, nhóm hoặc nhà cung cấp khác chịu trách nhiệm.
-- **Điều kiện vận hành:** Kênh sử dụng, khu vực, khung giờ, mùa cao điểm hoặc giới hạn đã biết.
+- **Starting point:** What event or condition causes the service to assume processing responsibility?
+- **Ending point:** What outcome is considered complete within the service's scope?
+- **In-scope capabilities:** Behaviors, data, or commitments directly owned by the team.
+- **Out of scope:** Responsibilities owned by other services, teams, or providers.
+- **Operating conditions:** Usage channels, regions, time windows, peak seasons, or known limitations.
 
-Ví dụ với dịch vụ xử lý đơn hàng, điểm bắt đầu có thể là lúc nhận yêu cầu đặt hàng đã qua bước kiểm tra giỏ hàng. Điểm kết thúc có thể là khi đơn hàng được ghi nhận với mã định danh ổn định và sự kiện trạng thái ban đầu được phát ra. Việc giao hàng vật lý thuộc hệ thống thực hiện đơn; việc xác thực giao dịch thẻ thuộc cổng thanh toán. Hai hệ thống đó là phụ thuộc hoặc đối tác trong luồng nghiệp vụ, không tự động trở thành trách nhiệm nội bộ của dịch vụ xử lý đơn.
+For example, with the order processing service, the starting point might be receiving an order placement request that has already passed cart validation. The ending point might be recording the order with a stable identifier and emitting the initial status event. Physical delivery belongs to the fulfillment system; card transaction authorization belongs to the payment gateway. Those two systems are dependencies or partners in the business flow, and do not automatically become internal responsibilities of the order processing service.
 
-Không nên mở rộng ranh giới chỉ vì một thành phần có mặt trong cùng sơ đồ kiến trúc. Ngược lại, cũng không nên thu hẹp ranh giới đến mức bỏ qua một bước mà người dùng xem là một phần của cùng hành trình. Hãy mô tả ranh giới từ góc nhìn hợp đồng dịch vụ và trách nhiệm vận hành, sau đó kiểm tra lại với chủ sở hữu các hệ thống liên quan.
+Do not expand the boundary just because a component appears in the same architecture diagram. Conversely, do not narrow the boundary to the point of excluding a step that users perceive as part of the same journey. Describe the boundary from the perspective of service contracts and operational responsibility, then verify it with the owners of related systems.
 
-## 3. Xác định đầy đủ người sử dụng và bên liên quan
+## 3. Identifying all users and stakeholders
 
-“Người sử dụng” không chỉ là người đăng nhập vào giao diện. Một dịch vụ backend có thể không có giao diện trực tiếp nhưng vẫn phục vụ nhiều ứng dụng, quy trình tự động và nhóm vận hành. Nếu hồ sơ chỉ ghi “người dùng cuối”, nhóm ORR có thể bỏ sót các consumer quan trọng hoặc những người phải xử lý hậu quả khi dịch vụ lỗi.
+"Users" are not only people logging into a UI. A backend service may have no direct user interface yet still serve multiple applications, automated processes, and operations teams. If the profile only lists "end users," the ORR team may miss critical consumers or people who must deal with the consequences when the service fails.
 
-Nên phân biệt các nhóm sau:
+Distinguish the following groups:
 
-| Nhóm | Cách tương tác với dịch vụ | Điều họ cần |
+| Group | How they interact with the service | What they need |
 |---|---|---|
-| Người dùng cuối | Thực hiện hành trình qua web, mobile, thiết bị hoặc kênh hỗ trợ | Hoàn thành công việc, nhận phản hồi dễ hiểu và dữ liệu chính xác |
-| Consumer kỹ thuật | Gọi API, nhận sự kiện, đọc dữ liệu hoặc tích hợp qua hợp đồng | Giao diện ổn định, schema tương thích, lỗi có thể xử lý và thay đổi có thông báo |
-| Người vận hành | Theo dõi dashboard, nhận cảnh báo, chạy runbook và khôi phục dịch vụ | Tín hiệu đáng tin cậy, quyền truy cập phù hợp, hướng dẫn xử lý và đầu mối escalation |
-| Chủ sở hữu nghiệp vụ | Quyết định ưu tiên, mức ảnh hưởng chấp nhận được và tiêu chí phục vụ | Kết quả nghiệp vụ, mức độ rủi ro và thông tin để quyết định khi có gián đoạn |
-| Chủ sở hữu kỹ thuật | Phát triển, triển khai, bảo trì và quản lý phụ thuộc | Ranh giới trách nhiệm, khả năng quan sát, năng lực hệ thống và quy trình thay đổi |
-| Nhóm hỗ trợ hoặc tuân thủ | Tiếp nhận phản ánh, xử lý dữ liệu hoặc kiểm tra nghĩa vụ liên quan | Thông tin sự cố, khả năng truy vết, quy trình hỗ trợ và bằng chứng cần thiết |
+| End users | Execute journeys via web, mobile, devices, or support channels | Complete tasks, receive clear feedback, and get accurate data |
+| Technical consumers | Call APIs, consume events, read data, or integrate via contracts | Stable interfaces, compatible schemas, handleable errors, and advance notice of changes |
+| Operators | Monitor dashboards, receive alerts, run runbooks, and restore service | Reliable signals, appropriate access permissions, troubleshooting guidance, and escalation contacts |
+| Business owners | Decide priorities, acceptable impact levels, and service criteria | Business outcomes, risk visibility, and information to make decisions during disruptions |
+| Technical owners | Develop, deploy, maintain, and manage dependencies | Clear responsibility boundaries, observability, system capacity, and change processes |
+| Support or compliance teams | Handle user reports, process data, or verify related obligations | Incident information, traceability, support procedures, and required evidence |
 
-Với từng nhóm, hãy ghi ít nhất bốn thông tin: tên vai trò hoặc nhóm, cách họ sử dụng dịch vụ, hành trình họ phụ thuộc vào và hậu quả họ gặp khi dịch vụ suy giảm. Nếu có nhiều ứng dụng gọi cùng một API, hãy liệt kê consumer quan trọng thay vì gom tất cả thành “hệ thống nội bộ”.
+For each group, record at least four items: role or group name, how they use the service, which journey they depend on, and the consequences they face when the service degrades. If multiple applications call the same API, list the critical consumers instead of grouping them all under "internal systems."
 
-Phân biệt người sử dụng với người sở hữu. Nhóm trực vận hành có thể là người sử dụng dashboard và runbook, nhưng không nhất thiết có quyền quyết định mức gián đoạn nghiệp vụ chấp nhận được. Tương tự, chủ sở hữu sản phẩm có thể chịu trách nhiệm về kết quả kinh doanh nhưng không trực tiếp xử lý lỗi hạ tầng. Hồ sơ cần nêu rõ các vai trò này để ORR mời đúng người và tránh tình trạng không ai nhận trách nhiệm khi xảy ra sự cố.
+Distinguish users from owners. The on-call operations team may be users of dashboards and runbooks, but may not have the authority to accept business disruption levels. Similarly, a product owner may be responsible for business outcomes without directly handling infrastructure failures. The profile must state these roles clearly so the ORR invites the right people and prevents situations where nobody takes ownership during an incident.
 
-### Lập bản đồ người dùng theo hành trình
+### Mapping users by journey
 
-Một nhóm người dùng có thể phụ thuộc vào nhiều dịch vụ trong cùng một hành trình. Hãy mô tả luồng theo cách người dùng nhận biết được, ví dụ:
+A user group may depend on multiple services within the same journey. Describe the flow in a way users recognize, for example:
 
-1. Khách hàng gửi yêu cầu đặt hàng từ ứng dụng.
-2. Dịch vụ xử lý đơn hàng tiếp nhận và ghi nhận đơn.
-3. Hệ thống thanh toán xác nhận kết quả giao dịch.
-4. Hệ thống thực hiện đơn nhận thông tin để chuẩn bị giao hàng.
-5. Khách hàng và nhân viên hỗ trợ tra cứu trạng thái.
+1. Customer submits an order request from the application.
+2. Order processing service receives and records the order.
+3. Payment system confirms the transaction result.
+4. Fulfillment system receives the order details to prepare delivery.
+5. Customers and support staff look up order status.
 
-Với mỗi bước, ghi dịch vụ chịu trách nhiệm, consumer hoặc hệ thống phụ thuộc, dữ liệu đầu vào/đầu ra và điều gì xảy ra nếu bước đó thất bại. Cách làm này giúp phát hiện các phụ thuộc gián tiếp, điểm nghẽn và khoảng trống sở hữu trước khi chuyển sang đánh giá kỹ thuật.
+For each step, record the responsible service, dependent consumers or systems, input/output data, and what happens if that step fails. This approach uncovers indirect dependencies, bottlenecks, and ownership gaps before moving into technical evaluation.
 
-## 4. Diễn đạt giá trị nghiệp vụ bằng kết quả có thể quan sát
+## 4. Expressing business value through observable outcomes
 
-Giá trị nghiệp vụ là kết quả mà tổ chức nhận được khi dịch vụ đáp ứng nhu cầu của người sử dụng. Các cụm từ như “hiệu năng cao”, “độ sẵn sàng tốt” hay “hệ thống hiện đại” thường mô tả thuộc tính kỹ thuật, chưa đủ để giải thích giá trị. Hãy nối năng lực của dịch vụ với hành vi của người dùng và kết quả mà doanh nghiệp quan tâm.
+Business value is the result an organization gains when a service fulfills user needs. Phrases like "high performance," "good availability," or "modern system" describe technical attributes and are not enough to explain value. Connect service capabilities to user behaviors and outcomes that matter to the business.
 
-Có ba nhóm giá trị thường gặp:
+There are three common value categories:
 
-| Nhóm giá trị | Câu hỏi cần trả lời | Ví dụ kết quả |
+| Value category | Question to answer | Example outcomes |
 |---|---|---|
-| Tăng trưởng và doanh thu | Dịch vụ giúp khách hàng hoàn thành giao dịch hoặc sử dụng sản phẩm ra sao? | Tăng tỷ lệ hoàn tất đặt hàng, giảm giao dịch bị bỏ dở |
-| Năng suất và chi phí | Dịch vụ giảm thao tác thủ công hoặc thời gian xử lý nào? | Giảm số yêu cầu hỗ trợ, giảm đối soát thủ công, rút ngắn thời gian xử lý |
-| Rủi ro và niềm tin | Dịch vụ bảo vệ dữ liệu, tính chính xác hoặc nghĩa vụ nào? | Giảm đơn hàng trùng, duy trì khả năng truy vết, hạn chế sai lệch trạng thái |
+| Growth and revenue | How does the service help customers complete transactions or use products? | Higher order completion rate, fewer abandoned transactions |
+| Productivity and cost | Which manual steps or processing times does the service reduce? | Fewer support tickets, less manual reconciliation, shorter processing time |
+| Risk and trust | What data, accuracy, or obligations does the service protect? | Fewer duplicate orders, maintained traceability, reduced state discrepancies |
 
-Một cách thực tế là lập chuỗi liên kết:
+A practical approach is to build a causal chain:
 
-**Năng lực dịch vụ → hành vi người dùng → kết quả nghiệp vụ → chỉ báo đo lường.**
+**Service capability → user behavior → business outcome → measurable indicator.**
 
-Ví dụ:
+For example:
 
-| Năng lực | Hành vi được hỗ trợ | Kết quả nghiệp vụ | Chỉ báo có thể theo dõi |
+| Capability | Supported behavior | Business outcome | Observable indicator |
 |---|---|---|---|
-| Ghi nhận đơn hàng với định danh duy nhất | Khách hàng gửi yêu cầu đặt hàng và nhận xác nhận | Đơn được tiếp nhận nhất quán, giảm nguy cơ xử lý trùng | Tỷ lệ yêu cầu đặt hàng được ghi nhận thành công; tỷ lệ đơn trùng |
-| Cung cấp trạng thái đơn hàng mới nhất | Khách hàng và nhân viên hỗ trợ tra cứu tiến độ | Người dùng có thông tin rõ ràng, giảm nhu cầu hỏi hỗ trợ | Độ trễ cập nhật trạng thái; số liên hệ hỗ trợ liên quan đến tra cứu |
-| Phát sự kiện đơn hàng cho hệ thống tiếp theo | Hệ thống thực hiện đơn nhận công việc mà không cần nhập lại | Quy trình xử lý tiếp tục tự động và ít thao tác thủ công | Tỷ lệ sự kiện được chuyển giao thành công; tuổi của sự kiện đang chờ |
+| Record orders with a unique identifier | Customers submit order requests and receive confirmation | Orders are accepted consistently, reducing duplicate processing risk | Successful order recording rate; duplicate order rate |
+| Provide latest order status | Customers and support staff look up progress | Users have clear visibility, reducing support inquiries | Status update latency; support contacts related to status lookups |
+| Emit order events to downstream systems | Fulfillment systems receive work without re-entry | Processing continues automatically with minimal manual effort | Successful event delivery rate; age of pending events |
 
-Chỉ báo nghiệp vụ và chỉ số vận hành có liên hệ nhưng không đồng nhất. Tỷ lệ hoàn tất đặt hàng phản ánh kết quả của cả hành trình và có thể bị ảnh hưởng bởi giao diện, giá, tồn kho hoặc thanh toán. Tỷ lệ request thành công, độ trễ, tỷ lệ lỗi và tuổi hàng đợi giúp đánh giá hành vi của riêng dịch vụ. ORR cần xác định chỉ số nào phản ánh trải nghiệm người dùng, chỉ số nào giúp nhóm vận hành chẩn đoán nguyên nhân và mối liên hệ giữa chúng.
+Business indicators and operational metrics are related but not identical. Order completion rate reflects the outcome of the entire journey and can be affected by the UI, pricing, inventory, or payment. Request success rate, latency, error rate, and queue age help evaluate the behavior of the service itself. ORR must determine which metrics reflect user experience, which metrics help operations teams diagnose root causes, and how they relate to one another.
 
-Từ hành trình quan trọng, nhóm có thể xác định các SLI phù hợp, chẳng hạn tỷ lệ yêu cầu hợp lệ được xử lý thành công, độ trễ phản hồi, độ mới của dữ liệu hoặc thời gian chuyển giao sự kiện. SLO là mục tiêu độ tin cậy được thống nhất dựa trên nhu cầu nghiệp vụ, rủi ro, dữ liệu thực tế và năng lực kỹ thuật. Không đặt ngưỡng SLO chỉ vì một con số phổ biến trong ngành; cần có chủ sở hữu nghiệp vụ và kỹ thuật cùng xác nhận mức dịch vụ cần bảo vệ.
+From critical journeys, the team can define appropriate SLIs, such as the proportion of valid requests handled successfully, response latency, data freshness, or event delivery time. An SLO is a reliability target agreed upon based on business needs, risk, historical data, and technical capability. Do not set SLO thresholds solely because a number is common in the industry; both business and technical owners must confirm the service level to protect.
 
-Giá trị cũng có thể là giá trị bảo vệ. Một dịch vụ kiểm soát quyền truy cập có thể không trực tiếp tạo doanh thu, nhưng giúp ngăn truy cập trái phép và bảo vệ dữ liệu. Một dịch vụ đối soát có thể chạy theo lịch, nhưng nếu kết quả sai hoặc đến muộn thì các nhóm tài chính phải xử lý thủ công. Những dịch vụ như vậy vẫn có mức độ quan trọng cao dù số lượng người dùng trực tiếp thấp.
+Value can also be protective. An access control service may not directly generate revenue, yet it prevents unauthorized access and protects data. A reconciliation service may run on a schedule, yet if results are wrong or arrive late, finance teams must handle them manually. Such services still carry high criticality even if the number of direct users is low.
 
-## 5. Gắn mục đích và giá trị với mức độ quan trọng của dịch vụ
+## 5. Linking purpose and value to service criticality
 
-Mức độ quan trọng nên được đánh giá từ hậu quả đối với người dùng và tổ chức khi dịch vụ không đáp ứng cam kết. Không thể kết luận một dịch vụ ít quan trọng chỉ vì nó là backend, ít có request hoặc chỉ chạy theo lịch. Một tác vụ định kỳ có thể quyết định khả năng đối soát, chốt sổ hoặc đồng bộ dữ liệu cho nhiều hệ thống.
+Criticality should be evaluated from the consequences to users and the organization when the service fails to meet its commitments. You cannot conclude a service is low-criticality merely because it is a backend service, receives few requests, or only runs on a schedule. A periodic job may govern reconciliation, financial close, or data synchronization across many systems.
 
-Khi mô tả tác động, hãy xem xét:
+When describing impact, consider:
 
-- **Phạm vi ảnh hưởng:** Một người dùng, một nhóm khách hàng, một quy trình nội bộ hay nhiều dịch vụ phụ thuộc?
-- **Mức độ ảnh hưởng:** Người dùng bị chậm, không thể hoàn thành công việc, nhận dữ liệu sai hay có nguy cơ mất dữ liệu?
-- **Thời gian:** Ảnh hưởng xuất hiện ngay, tích lũy theo thời gian hay chỉ lộ ra khi chạy một quy trình cuối ngày?
-- **Khả năng thay thế:** Có quy trình dự phòng, thao tác thủ công hoặc dịch vụ thay thế đã được kiểm chứng không?
-- **Tính khôi phục:** Có thể phát lại sự kiện, đối soát hoặc khôi phục dữ liệu mà không gây giao dịch trùng không?
-- **Yêu cầu đặc thù:** Có nghĩa vụ về dữ liệu, bảo mật, kiểm toán hoặc thời hạn nghiệp vụ cần được đáp ứng không?
+- **Blast radius:** One user, a customer segment, an internal process, or multiple dependent services?
+- **Severity of impact:** Are users experiencing slowness, unable to complete tasks, receiving incorrect data, or facing data loss risk?
+- **Timing:** Does the impact appear immediately, accumulate over time, or only surface during an end-of-day process?
+- **Substitutability:** Is there a verified fallback process, manual workaround, or alternative service?
+- **Recoverability:** Can events be replayed, reconciled, or data restored without creating duplicate transactions?
+- **Special requirements:** Are there data, security, audit, or business deadline obligations that must be met?
 
-Hãy mô tả tình huống suy giảm cụ thể. “Ảnh hưởng đến doanh thu” là nhận định quá rộng nếu không nêu hành trình nào bị chặn và cách xác nhận tác động. Một mô tả hữu ích hơn là: “Khi API ghi nhận đơn hàng không khả dụng trong giờ bán hàng, khách hàng không thể hoàn tất bước đặt hàng; các đơn đã gửi nhưng chưa nhận phản hồi cần được đối soát để tránh gửi lại và tạo đơn trùng.”
+Describe specific degradation scenarios. "Impacts revenue" is too broad without specifying which journey is blocked and how impact is verified. A more useful description is: "When the order recording API is unavailable during sales hours, customers cannot complete checkout; requests already submitted without a response must be reconciled to avoid retries creating duplicate orders."
 
-Thông tin về mức độ quan trọng giúp nhóm quyết định hành trình nào cần SLO, cảnh báo nào cần đánh thức người trực, mức dự phòng nào cần xem xét và sự cố nào phải escalation đến chủ sở hữu nghiệp vụ. Mức độ quan trọng không nên chỉ là nhãn High/Medium/Low; hãy lưu cả lý do, phạm vi và người xác nhận.
+Criticality information helps the team decide which journeys require SLOs, which alerts must page the on-call responder, what redundancy levels to consider, and which incidents must be escalated to business owners. Criticality should not be just a High/Medium/Low label; record the rationale, scope, and who confirmed it.
 
-## 6. Thu thập bằng chứng để lập hồ sơ đáng tin cậy
+## 6. Gathering evidence to build a reliable profile
 
-Hồ sơ tốt phản ánh cách dịch vụ đang được sử dụng và vận hành. Không nên chỉ dựa vào trí nhớ của người viết hoặc mô tả ban đầu trong tài liệu thiết kế. Hãy đối chiếu nhiều nguồn:
+A good profile reflects how the service is actually being used and operated. Do not rely solely on the author's memory or the original description in design docs. Cross-check multiple sources:
 
-| Nguồn bằng chứng | Có thể xác nhận điều gì? |
+| Evidence source | What can it confirm? |
 |---|---|
-| Tài liệu sản phẩm, yêu cầu nghiệp vụ, quy trình nghiệp vụ | Nhu cầu, hành trình, kết quả mong đợi và thời điểm quan trọng |
-| Hợp đồng API, schema sự kiện, danh sách consumer | Ai đang gọi dịch vụ, dữ liệu trao đổi và cam kết tương thích |
-| Sơ đồ kiến trúc và danh mục phụ thuộc | Ranh giới kỹ thuật, upstream, downstream và điểm tích hợp |
-| Dashboard, log, trace và số liệu sử dụng | Mẫu lưu lượng, lỗi thường gặp, độ trễ và hành vi thực tế |
-| Ticket hỗ trợ và lịch sử sự cố | Tác động người dùng, cách phát hiện, thời gian khôi phục và vấn đề lặp lại |
-| Trao đổi với chủ sở hữu nghiệp vụ và nhóm vận hành | Mức độ quan trọng, quy trình dự phòng, đầu mối quyết định và trách nhiệm trực |
+| Product documentation, business requirements, business processes | Needs, journeys, expected outcomes, and critical time windows |
+| API contracts, event schemas, consumer lists | Who calls the service, exchanged data, and compatibility commitments |
+| Architecture diagrams and dependency catalogs | Technical boundaries, upstream/downstream systems, and integration points |
+| Dashboards, logs, traces, and usage metrics | Traffic patterns, common errors, latency, and actual behavior |
+| Support tickets and incident history | User impact, detection methods, recovery times, and recurring issues |
+| Discussions with business owners and operations teams | Criticality, fallback procedures, decision contacts, and on-call responsibilities |
 
-Khi ghi nhận thông tin, phân biệt rõ **đã xác nhận**, **giả định** và **chưa biết**. Ví dụ, danh sách consumer lấy từ hợp đồng tích hợp có thể đã được xác nhận, nhưng một consumer cũ còn hoạt động hay không cần kiểm tra bằng telemetry hoặc với nhóm sở hữu. Đừng biến giả định thành sự thật chỉ để hoàn thành biểu mẫu.
+When recording information, clearly distinguish between **confirmed**, **assumed**, and **unknown**. For instance, a consumer list from an integration contract may be confirmed, while whether a legacy consumer is still active requires checking telemetry or confirming with the owning team. Do not turn assumptions into facts just to complete a form.
 
-Nếu bằng chứng mâu thuẫn, ghi lại nguồn, thời điểm và người cần xác nhận. Chẳng hạn, tài liệu sản phẩm nói dịch vụ chỉ phục vụ một ứng dụng, trong khi log cho thấy nhiều client đang gọi API. Đây là khoảng trống cần xử lý trước khi chốt phạm vi đánh giá, vì thay đổi hoặc gián đoạn API có thể ảnh hưởng đến những consumer chưa được tính đến.
+If evidence conflicts, record the sources, timestamps, and who needs to confirm. For example, product documentation states the service only serves one application, whereas logs show multiple clients calling the API. This is a gap to resolve before finalizing the review scope, because API changes or disruptions could affect unaccounted consumers.
 
-## 7. Quy trình xây dựng hồ sơ dịch vụ
+## 7. Process for building a service profile
 
-Có thể thực hiện theo sáu bước sau trong buổi làm việc giữa chủ sở hữu nghiệp vụ, chủ sở hữu kỹ thuật và đại diện vận hành.
+You can follow these six steps in a working session among business owners, technical owners, and operations representatives.
 
-### Bước 1: Chọn dịch vụ và xác định ranh giới ban đầu
+### Step 1: Select the service and define initial boundaries
 
-Ghi tên dịch vụ, năng lực chính, điểm tiếp nhận yêu cầu và kết quả mà dịch vụ chịu trách nhiệm cung cấp. Liệt kê các thành phần triển khai chính và những phần được quản lý bởi nhóm khác. Nếu chưa thống nhất ranh giới, ghi lại câu hỏi cần giải quyết thay vì tự chọn một ranh giới thuận tiện cho nhóm phát triển.
+Record the service name, core capability, request entry points, and outcomes the service is responsible for delivering. List main deployment components and parts managed by other teams. If boundaries are not yet agreed upon, record the open questions to resolve instead of arbitrarily picking a boundary convenient for the development team.
 
-### Bước 2: Mô tả hành trình nghiệp vụ
+### Step 2: Describe business journeys
 
-Chọn một hoặc vài hành trình quan trọng nhất mà dịch vụ hỗ trợ. Mô tả điều kiện bắt đầu, các bước liên quan, kết quả thành công và cách người dùng nhận biết lỗi. Hỏi rõ hành trình có giới hạn thời gian hoặc thời điểm cao điểm hay không.
+Select one or a few of the most critical journeys supported by the service. Describe the starting conditions, involved steps, success outcomes, and how users perceive failures. Ask explicitly whether the journey has time constraints or peak periods.
 
-### Bước 3: Lập danh sách người dùng và consumer
+### Step 3: List users and consumers
 
-Kết hợp phỏng vấn các nhóm liên quan với hợp đồng tích hợp, log và số liệu truy cập. Ghi rõ người dùng trực tiếp, consumer kỹ thuật, nhóm hỗ trợ và người chịu trách nhiệm quyết định. Xác định đầu mối cho các consumer quan trọng để thông báo thay đổi hoặc điều phối sự cố.
+Combine stakeholder interviews with integration contracts, logs, and access metrics. Clearly list direct users, technical consumers, support teams, and decision owners. Identify contacts for critical consumers to communicate changes or coordinate incidents.
 
-### Bước 4: Nối năng lực với giá trị và tác động
+### Step 4: Connect capabilities to value and impact
 
-Với mỗi năng lực chính, viết kết quả mà nó tạo ra, chỉ báo có thể quan sát và hậu quả nếu kết quả không đạt. Xác định các chế độ lỗi như không khả dụng, phản hồi chậm, dữ liệu cũ, dữ liệu sai hoặc xử lý trùng. Đánh dấu những tác động cần chủ sở hữu nghiệp vụ xác nhận.
+For each core capability, write the outcome it produces, observable indicators, and consequences if the outcome is not achieved. Identify failure modes such as unavailability, slow responses, stale data, incorrect data, or duplicate processing. Flag impacts that require confirmation from business owners.
 
-### Bước 5: Xác nhận trách nhiệm và bằng chứng
+### Step 5: Confirm accountability and evidence
 
-Chỉ định rõ business owner, technical/service owner và nhóm vận hành hoặc trực chính. Gắn nguồn cho các thông tin quan trọng: tài liệu hành trình, hợp đồng, dashboard, lịch sử sự cố hoặc quyết định đã được phê duyệt. Ghi lại giả định và câu hỏi còn mở cùng người chịu trách nhiệm giải quyết.
+Explicitly assign the business owner, technical/service owner, and primary operations or on-call team. Attach sources for key facts: journey documentation, contracts, dashboards, incident history, or approved decisions. Record assumptions and open questions along with who is responsible for resolving them.
 
-### Bước 6: Dùng hồ sơ làm đầu vào cho ORR
+### Step 6: Use the profile as input for ORR
 
-Đối chiếu từng hành trình quan trọng với bằng chứng sẵn sàng: SLI/SLO, dashboard, cảnh báo, runbook, năng lực, bảo mật, sao lưu và quy trình ứng phó sự cố. Nếu hồ sơ chỉ ra một consumer quan trọng nhưng chưa có đầu mối hỗ trợ, đó là vấn đề cần được giải quyết trước khi bàn giao. Nếu chưa biết tác động của việc mất một phụ thuộc, cần bổ sung phân tích thay vì tự đánh giá rủi ro thấp.
+Map each critical journey against readiness evidence: SLIs/SLOs, dashboards, alerts, runbooks, capacity, security, backups, and incident response procedures. If the profile identifies a critical consumer without a support contact, that is an issue to resolve before handover. If the impact of losing a dependency is unknown, add analysis rather than assuming low risk.
 
-## 8. Ví dụ: hồ sơ cho dịch vụ xử lý đơn hàng
+## 8. Example: profile for an order processing service
 
-Ví dụ dưới đây minh họa cách biến mô tả chức năng thành thông tin có thể dùng trong ORR. Tên nhóm, hệ thống và chỉ báo chỉ mang tính minh họa; một dự án thực tế phải thay bằng dữ liệu và chủ sở hữu đã được xác nhận.
+The example below illustrates how to turn a functional description into actionable information for an ORR. Team names, systems, and indicators are illustrative; an actual project must replace them with verified data and owners.
 
-| Trường hồ sơ | Nội dung minh họa |
+| Profile field | Illustrative content |
 |---|---|
-| Tên dịch vụ | Order Processing API |
-| Mục đích | Tiếp nhận yêu cầu đặt hàng hợp lệ, tạo mã đơn ổn định và khởi tạo vòng đời xử lý đơn |
-| Người sử dụng trực tiếp | Khách hàng đặt hàng qua web hoặc mobile |
-| Consumer kỹ thuật | Ứng dụng bán hàng, hệ thống thanh toán, hệ thống thực hiện đơn và dịch vụ thông báo |
-| Chủ sở hữu nghiệp vụ | Nhóm phụ trách quy trình bán hàng hoặc thương mại điện tử |
-| Chủ sở hữu kỹ thuật | Nhóm phát triển và chịu trách nhiệm dịch vụ xử lý đơn |
-| Nhóm vận hành | Nhóm trực ứng dụng hoặc nền tảng theo mô hình hỗ trợ đã thống nhất |
-| Giá trị chính | Giúp khách hàng hoàn tất đặt hàng và giúp các hệ thống tiếp theo xử lý cùng một đơn hàng nhất quán |
-| Hành trình quan trọng | Gửi yêu cầu đặt hàng → nhận xác nhận → tra cứu được trạng thái ban đầu |
-| Điểm bắt đầu và kết thúc | Bắt đầu khi nhận yêu cầu đặt hàng đã qua bước kiểm tra đầu vào; kết thúc khi đơn được ghi nhận và trạng thái ban đầu được công bố theo hợp đồng |
-| Phụ thuộc chính | Dịch vụ định danh, kiểm tra giá và tồn kho, cổng thanh toán, cơ sở dữ liệu và hệ thống truyền sự kiện |
-| Tác động khi lỗi | Khách hàng không thể đặt hàng hoặc không biết yêu cầu đã được ghi nhận; retry không an toàn có thể tạo đơn trùng; hệ thống thực hiện đơn thiếu dữ liệu |
-| Bằng chứng cần có | Tỷ lệ ghi nhận đơn thành công, tỷ lệ đơn trùng, độ trễ phản hồi, tuổi sự kiện chờ xử lý, dashboard và quy trình đối soát |
+| Service name | Order Processing API |
+| Purpose | Accept valid order requests, generate stable order IDs, and initialize the order processing lifecycle |
+| Direct users | Customers placing orders via web or mobile |
+| Technical consumers | Sales application, payment system, fulfillment system, and notification service |
+| Business owner | Team responsible for sales processes or e-commerce |
+| Technical owner | Team developing and owning the order processing service |
+| Operations team | Application or platform on-call team per the agreed support model |
+| Core value | Enables customers to complete orders and allows downstream systems to process the same order consistently |
+| Critical journey | Submit order request → receive confirmation → look up initial status |
+| Start and end points | Starts upon receiving an order request that passed input validation; ends when the order is recorded and initial status is published per contract |
+| Key dependencies | Identity service, pricing and inventory check, payment gateway, database, and event messaging system |
+| Failure impact | Customers cannot place orders or do not know if requests were recorded; unsafe retries may create duplicate orders; fulfillment lacks data |
+| Required evidence | Order recording success rate, duplicate order rate, response latency, pending event age, dashboards, and reconciliation procedure |
 
-Từ hồ sơ này, nhóm ORR có thể đặt câu hỏi cụ thể:
+From this profile, the ORR team can ask concrete questions:
 
-- Khi khách hàng gửi lại yêu cầu vì timeout, dịch vụ có bảo đảm tính idempotency để tránh tạo đơn trùng không?
-- Nếu cơ sở dữ liệu hoặc hệ thống truyền sự kiện không khả dụng, đơn đã ghi nhận được khôi phục và phát lại như thế nào?
-- Dashboard có phân biệt được lỗi ở dịch vụ xử lý đơn với lỗi từ cổng thanh toán hoặc hệ thống tồn kho không?
-- Cảnh báo nào cần gọi người trực ngay vì hành trình đặt hàng đang bị chặn?
-- Ai có quyền quyết định tiếp tục, tạm dừng hoặc giới hạn lưu lượng khi rủi ro ảnh hưởng đến giao dịch?
-- Có quy trình đối soát các yêu cầu đã gửi nhưng client chưa nhận được phản hồi không?
+- When customers retry a request due to a timeout, does the service guarantee idempotency to avoid creating duplicate orders?
+- If the database or event messaging system is unavailable, how are recorded orders recovered and replayed?
+- Do dashboards distinguish errors in the order processing service from errors in the payment gateway or inventory system?
+- Which alerts must page the on-call responder immediately because the ordering journey is blocked?
+- Who has authority to decide whether to continue, pause, or rate-limit traffic when risks threaten transactions?
+- Is there a reconciliation process for submitted requests where clients never received a response?
 
-Những câu hỏi này xuất phát từ mục đích, người sử dụng và giá trị đã ghi trong hồ sơ. Chúng giúp các phần tiếp theo của ORR tập trung vào rủi ro thực tế thay vì kiểm tra một danh sách cấu hình không gắn với hành trình nghiệp vụ.
+These questions stem directly from the purpose, users, and value documented in the profile. They keep subsequent ORR stages focused on real risks rather than checking a generic configuration list detached from business journeys.
 
-## 9. Mẫu thông tin hồ sơ dịch vụ
+## 9. Service profile template
 
-Có thể dùng bảng sau làm khung trao đổi hoặc chuyển thành biểu mẫu trong hệ thống quản lý dịch vụ. Không phải mọi dịch vụ đều cần cùng một mức chi tiết; hãy giữ lại các trường giúp xác định trách nhiệm, tác động và bằng chứng vận hành.
+The table below can serve as a discussion framework or be converted into a form in a service management system. Not every service needs the same level of detail; keep the fields that help establish accountability, impact, and operational evidence.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Tên và mô tả ngắn | Tên được sử dụng thống nhất và một câu mô tả năng lực chính |
-| Mục đích nghiệp vụ | Nhu cầu được giải quyết và kết quả người dùng nhận được |
-| Phạm vi dịch vụ | Điểm bắt đầu, điểm kết thúc, năng lực thuộc phạm vi và phần ngoài phạm vi |
-| Người dùng và consumer | Vai trò, ứng dụng hoặc hệ thống sử dụng dịch vụ; hành trình họ phụ thuộc |
-| Chủ sở hữu | Business owner, technical/service owner, nhóm vận hành và đầu mối escalation |
-| Hành trình quan trọng | Các bước, điều kiện thành công, thời điểm quan trọng và cách nhận biết thất bại |
-| Giá trị và chỉ báo | Kết quả nghiệp vụ, chỉ báo đo lường và mối liên hệ với SLI/SLO |
-| Mức độ quan trọng | Phạm vi, mức độ và thời gian ảnh hưởng; khả năng thay thế hoặc khôi phục |
-| Phụ thuộc | Hệ thống upstream/downstream, nhà cung cấp và hợp đồng tích hợp |
-| Bối cảnh vận hành | Mẫu lưu lượng, giờ cao điểm, cửa sổ xử lý, khu vực và điều kiện đặc thù |
-| Bằng chứng | Liên kết đến tài liệu, dashboard, hợp đồng, lịch sử sự cố và quyết định đã xác nhận |
-| Giả định và câu hỏi mở | Nội dung chưa được xác minh, người phụ trách và thời hạn xác nhận |
+| Name and short description | Consistent name and a one-sentence description of the core capability |
+| Business purpose | The need addressed and the outcome users receive |
+| Service scope | Starting point, ending point, in-scope capabilities, and out-of-scope parts |
+| Users and consumers | Roles, applications, or systems using the service; journeys they depend on |
+| Owners | Business owner, technical/service owner, operations team, and escalation contacts |
+| Critical journeys | Steps, success conditions, critical timing, and failure visibility |
+| Value and indicators | Business outcomes, measurable indicators, and links to SLIs/SLOs |
+| Criticality | Scope, severity, and timing of impact; substitutability or recoverability |
+| Dependencies | Upstream/downstream systems, vendors, and integration contracts |
+| Operational context | Traffic patterns, peak hours, processing windows, regions, and special conditions |
+| Evidence | Links to docs, dashboards, contracts, incident history, and verified decisions |
+| Assumptions and open questions | Unverified items, responsible owners, and verification deadlines |
 
-Ví dụ cấu trúc dữ liệu rút gọn:
+Condensed data structure example:
 
 ~~~yaml
 service:
   name: "Order Processing API"
-  purpose: "Tiếp nhận và ghi nhận đơn hàng để khởi tạo vòng đời xử lý"
+  purpose: "Accept and record orders to initialize the processing lifecycle"
   scope:
-    starts_when: "Nhận yêu cầu đặt hàng đã qua kiểm tra đầu vào"
-    ends_when: "Đơn được ghi nhận và trạng thái ban đầu được công bố"
+    starts_when: "Receiving an order request that passed input validation"
+    ends_when: "Order is recorded and initial status is published"
   owners:
-    business: "[nhóm hoặc vai trò đã xác nhận]"
-    technical: "[nhóm sở hữu dịch vụ đã xác nhận]"
-    operations: "[nhóm trực và hỗ trợ đã xác nhận]"
+    business: "[confirmed team or role]"
+    technical: "[confirmed service-owning team]"
+    operations: "[confirmed on-call and support team]"
   users:
-    - "Khách hàng qua web/mobile"
+    - "Customers via web/mobile"
   consumers:
-    - "Ứng dụng bán hàng"
-    - "Hệ thống thực hiện đơn"
+    - "Sales application"
+    - "Fulfillment system"
   critical_journeys:
-    - "Gửi yêu cầu đặt hàng và nhận xác nhận"
+    - "Submit order request and receive confirmation"
   business_outcomes:
-    - outcome: "Đơn hàng được ghi nhận nhất quán"
+    - outcome: "Orders are recorded consistently"
       indicators:
-        - "Tỷ lệ ghi nhận đơn thành công"
-        - "Tỷ lệ đơn trùng"
+        - "Order recording success rate"
+        - "Duplicate order rate"
   dependencies:
-    - "Dịch vụ định danh"
-    - "Cổng thanh toán"
-    - "Cơ sở dữ liệu"
+    - "Identity service"
+    - "Payment gateway"
+    - "Database"
   open_questions:
-    - "Xác nhận quy trình đối soát khi client timeout"
+    - "Confirm reconciliation process on client timeout"
 ~~~
 
-Đây là ví dụ về cách tổ chức thông tin, không phải schema bắt buộc cho mọi hệ thống. Những giá trị trong dấu ngoặc vuông cần được thay bằng tên nhóm hoặc vai trò thực tế. Không điền tên cá nhân, ngưỡng SLO hay cam kết hỗ trợ nếu chưa có xác nhận.
+This is an example of how to organize information, not a mandatory schema for every system. Values in square brackets must be replaced with actual team or role names. Do not fill in individual names, SLO thresholds, or support commitments without confirmation.
 
-## 10. Tiêu chí hoàn thành hồ sơ trước khi ORR
+## 10. Completion criteria before ORR
 
-Hồ sơ có thể được xem là đủ để đưa vào ORR khi nhóm có thể trả lời rõ ràng các câu hỏi sau:
+A profile can be considered sufficient for ORR when the team can clearly answer the following:
 
-- Có thể giải thích mục đích của dịch vụ trong một hoặc hai câu, gắn với nhu cầu và kết quả nghiệp vụ.
-- Đã xác định điểm bắt đầu, điểm kết thúc và những trách nhiệm nằm ngoài ranh giới dịch vụ.
-- Đã liệt kê người dùng trực tiếp, consumer kỹ thuật và các nhóm chịu ảnh hưởng khi có sự cố.
-- Các hành trình quan trọng có chủ sở hữu và mô tả được hậu quả khi thất bại hoặc suy giảm.
-- Giá trị nghiệp vụ được nối với chỉ báo có thể quan sát; các SLI/SLO cần thiết có cơ sở để thảo luận.
-- Có business owner, technical/service owner và đầu mối vận hành hoặc escalation rõ ràng.
-- Các phụ thuộc quan trọng và nguồn bằng chứng đã được ghi nhận.
-- Giả định, điểm chưa biết và mâu thuẫn có người chịu trách nhiệm xác minh.
+- Can the service's purpose be explained in one or two sentences tied to business needs and outcomes?
+- Have the starting point, ending point, and responsibilities outside the service boundary been defined?
+- Are direct users, technical consumers, and groups affected during incidents listed?
+- Do critical journeys have owners and descriptions of consequences when degraded or failed?
+- Is business value connected to observable indicators, providing a basis to discuss required SLIs/SLOs?
+- Are there clear business owners, technical/service owners, and operations or escalation contacts?
+- Have key dependencies and evidence sources been documented?
+- Do assumptions, unknowns, and discrepancies have assigned owners responsible for verification?
 
-Nếu chưa đạt một tiêu chí, hãy ghi rõ khoảng trống, mức ảnh hưởng và người chịu trách nhiệm xử lý. Một hồ sơ trung thực về những điều chưa biết giúp người tham gia ORR đưa ra quyết định có căn cứ hơn một hồ sơ đầy đủ hình thức nhưng chứa các giả định chưa được xác nhận.
+If a criterion is not yet met, clearly record the gap, impact level, and owner responsible for resolving it. A profile that is honest about unknowns helps ORR participants make better-informed decisions than a formally complete profile filled with unverified assumptions.
 
-## 11. Những lỗi thường gặp khi lập hồ sơ
+## 11. Common mistakes when creating a profile
 
-**Chỉ mô tả công nghệ.** Danh sách framework, database và cloud service hữu ích cho kiến trúc, nhưng không nói được ai phụ thuộc vào dịch vụ hoặc hậu quả khi dịch vụ lỗi. Bổ sung nhu cầu, hành trình và kết quả nghiệp vụ.
+**Describing only technology.** A list of frameworks, databases, and cloud services is useful for architecture, but fails to state who depends on the service or the consequences of failure. Add needs, journeys, and business outcomes.
 
-**Chỉ ghi người dùng cuối.** API nội bộ, job định kỳ và luồng sự kiện cũng có consumer. Đối chiếu hợp đồng tích hợp, telemetry và nhóm sở hữu để tìm các consumer thực tế.
+**Listing only end users.** Internal APIs, scheduled jobs, and event streams also have consumers. Cross-check integration contracts, telemetry, and owning teams to find actual consumers.
 
-**Đồng nhất giá trị với độ sẵn sàng.** Độ sẵn sàng là một thuộc tính vận hành. Giá trị có thể là hoàn tất giao dịch, dữ liệu chính xác, giảm công việc thủ công hoặc kiểm soát rủi ro. Nêu rõ kết quả cần bảo vệ rồi mới chọn chỉ số độ tin cậy phù hợp.
+**Equating value with availability.** Availability is an operational attribute. Value may be completing transactions, accurate data, reduced manual work, or risk control. State the outcome to protect first, then choose appropriate reliability metrics.
 
-**Không phân biệt chủ sở hữu và người vận hành.** Người trực có thể phát hiện và xử lý sự cố nhưng không có thẩm quyền chấp nhận rủi ro nghiệp vụ. Hồ sơ phải chỉ rõ ai quyết định và ai thực thi.
+**Failing to distinguish owners from operators.** On-call responders can detect and resolve incidents, but do not have authority to accept business risk. The profile must clearly indicate who decides and who executes.
 
-**Bỏ qua tác động tích lũy.** Một job chạy mỗi đêm có thể không tạo lỗi tức thời nhưng làm dữ liệu chậm dần, khiến báo cáo hoặc đối soát không hoàn thành đúng hạn. Hãy xét cả thời điểm phát sinh và thời điểm hậu quả xuất hiện.
+**Ignoring cumulative impact.** A nightly job may not cause immediate errors yet gradually delay data, causing reports or reconciliations to miss deadlines. Consider both when errors occur and when consequences surface.
 
-**Ghi phụ thuộc mà không ghi trách nhiệm.** Tên một hệ thống upstream chưa đủ. Cần biết nhóm sở hữu, hợp đồng liên quan, cách nhận biết lỗi và kênh phối hợp khi sự cố lan truyền.
+**Listing dependencies without responsibilities.** Naming an upstream system is not enough. You need to know the owning team, relevant contracts, how errors are detected, and coordination channels when incidents propagate.
 
-**Đặt chỉ tiêu khi chưa có cơ sở.** Không sao chép một ngưỡng SLO chung cho mọi dịch vụ. Hãy dùng hành trình, mức ảnh hưởng, dữ liệu lịch sử và thỏa thuận của chủ sở hữu để xác định mục tiêu.
+**Setting targets without basis.** Do not copy a generic SLO threshold across all services. Use journeys, impact levels, historical data, and owner agreements to define targets.
 
-Khi mục đích, người sử dụng và giá trị nghiệp vụ đã được xác định bằng bằng chứng, nhóm có nền tảng chung để đánh giá mọi khía cạnh sẵn sàng vận hành. Mỗi SLI/SLO, cảnh báo, runbook, phương án năng lực và quyết định bàn giao khi đó đều có thể được giải thích bằng hành trình cần bảo vệ, người chịu ảnh hưởng và kết quả mà dịch vụ cam kết mang lại.
+Once purpose, users, and business value are established with evidence, the team has a shared foundation to evaluate every aspect of operational readiness. Every SLI/SLO, alert, runbook, capacity plan, and handover decision can then be explained through the journeys to protect, the people affected, and the outcomes the service commits to deliver.

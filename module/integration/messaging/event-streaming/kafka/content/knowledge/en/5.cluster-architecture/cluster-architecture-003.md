@@ -1,21 +1,21 @@
-# Luồng đọc từ consumer đến broker
+# Read flow from consumer to broker
 
-Trong Kafka, consumer không nhận message bằng cách kết nối vào một hàng đợi trung tâm rồi chờ broker đẩy từng message đến. Consumer chủ động gửi yêu cầu đọc dữ liệu (fetch) đến broker đang giữ vai trò leader của từng partition mà nó được giao. Trước khi fetch, client cần biết địa chỉ broker và leader thông qua metadata; nếu tham gia consumer group, nó còn phải phối hợp với group coordinator để nhận assignment và lưu offset.
+In Kafka, a consumer does not receive messages by connecting to a central queue and waiting for the broker to push each message. The consumer actively sends read requests (fetch) to the broker acting as the leader of each partition assigned to it. Before fetching, the client needs to know broker addresses and leaders via metadata; if participating in a consumer group, it must also coordinate with the group coordinator to receive assignments and store offsets.
 
-Hiểu đúng luồng này giúp giải thích vì sao consumer cần bootstrap server, tại sao broker leader thay đổi thì client phải cập nhật metadata, vì sao offset được commit đến coordinator, và vì sao một consumer group có thể rebalance khi thành viên thay đổi.
+Understanding this flow helps explain why consumers need bootstrap servers, why clients must refresh metadata when a broker leader changes, why offsets are committed to the coordinator, and why a consumer group can rebalance when membership changes.
 
-## 1. Các thành phần tham gia vào luồng đọc
+## 1. Components involved in the read flow
 
-Một luồng đọc Kafka có một số vai trò riêng:
+A Kafka read flow has several distinct roles:
 
-- **Consumer application:** ứng dụng gọi `poll()`, xử lý record và quyết định thời điểm commit offset.
-- **Bootstrap broker:** broker đầu tiên mà client kết nối để lấy metadata. Đây không nhất thiết là broker sẽ phục vụ mọi lần fetch.
-- **Partition leader:** broker đang giữ vai trò leader của partition; consumer thông thường gửi Fetch request đến broker này.
-- **Group coordinator:** broker chịu trách nhiệm quản lý membership, generation và offset của một consumer group.
-- **Controller:** thành phần quản lý metadata và các thay đổi trạng thái cụm, như thay đổi leader. Controller không phải điểm nhận mọi Fetch request của consumer.
-- **Replica/follower:** broker giữ bản sao partition để tăng khả năng chịu lỗi và có thể tiếp quản khi leader thay đổi.
+- **Consumer application:** the application that calls `poll()`, processes records, and decides when to commit offsets.
+- **Bootstrap broker:** the first broker the client connects to in order to fetch metadata. This is not necessarily the broker that will serve every fetch.
+- **Partition leader:** the broker acting as the leader of the partition; consumers normally send Fetch requests to this broker.
+- **Group coordinator:** the broker responsible for managing membership, generation, and offsets of a consumer group.
+- **Controller:** the component that manages metadata and cluster state changes, such as leader changes. The controller is not the endpoint receiving every Fetch request from consumers.
+- **Replica/follower:** a broker holding a copy of a partition to increase fault tolerance and potentially take over when the leader changes.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
@@ -27,144 +27,144 @@ flowchart TD
     L -->|"Record batches + watermark"| C
     C -->|"4. Commit offset"| G
     G --> O[("__consumer_offsets")]
-    K["Kafka controller"] -. "Quản lý metadata và thay đổi leader" .-> L
+    K["Kafka controller"] -. "Manages metadata and leader changes" .-> L
     L -. "Replication" .-> R["Follower replicas"]
 ```
 
-Group coordinator và partition leader là hai vai trò logic khác nhau. Một broker có thể đồng thời giữ cả hai vai trò cho các tài nguyên khác nhau, nhưng consumer vẫn phải thực hiện hai loại giao tiếp với mục đích riêng: coordinator quản lý group/offset; leader phục vụ dữ liệu partition.
+The group coordinator and partition leader are two different logical roles. A single broker can hold both roles simultaneously for different resources, yet the consumer still performs two types of communication with separate purposes: the coordinator manages the group and offsets; the leader serves partition data.
 
-## 2. Bước 1 — Bootstrap và lấy metadata
+## 2. Step 1 — Bootstrap and fetch metadata
 
-Ứng dụng cấu hình `bootstrap.servers` bằng một hoặc nhiều địa chỉ broker:
+The application configures `bootstrap.servers` with one or more broker addresses:
 
 ```properties
 bootstrap.servers=broker-1:9092,broker-2:9092,broker-3:9092
 ```
 
-Đây là danh sách điểm khởi đầu để client kết nối vào cluster. Client không cần biết trước leader của từng partition. Khi kết nối được một broker, nó có thể yêu cầu metadata để biết:
+This is a list of starting points for the client to connect to the cluster. The client does not need to know the leader of each partition in advance. Once connected to a broker, it can request metadata to learn:
 
-- Danh sách broker và địa chỉ kết nối được quảng bá.
-- Topic và partition liên quan.
-- Broker nào đang là leader của từng partition.
-- Replica và trạng thái ISR của partition.
-- Số partition hiện có của topic.
+- The list of brokers and their advertised connection addresses.
+- Relevant topics and partitions.
+- Which broker is currently the leader of each partition.
+- Partition replicas and ISR status.
+- The current partition count of the topic.
 
-Ví dụ topic `orders` có ba partition:
+For example, topic `orders` has three partitions:
 
-| Partition | Leader hiện tại | Replicas minh họa |
+| Partition | Current leader | Illustrative replicas |
 |---|---|---|
 | `orders-0` | Broker 1 | Broker 1, 2, 3 |
 | `orders-1` | Broker 2 | Broker 2, 3, 1 |
 | `orders-2` | Broker 3 | Broker 3, 1, 2 |
 
-Consumer cần đọc `orders-0` sẽ gửi Fetch request đến Broker 1. Khi đọc `orders-1`, nó gửi request đến Broker 2. Một consumer có thể fetch nhiều partition từ nhiều broker trong cùng một chu kỳ.
+A consumer needing to read `orders-0` sends Fetch requests to Broker 1. When reading `orders-1`, it sends requests to Broker 2. A single consumer can fetch multiple partitions from multiple brokers within the same cycle.
 
-**Bootstrap broker không phải proxy cho toàn bộ dữ liệu.** Sau khi nhận metadata, client thường kết nối trực tiếp đến các broker leader cần thiết. Nếu leader thay đổi, client nhận lỗi phù hợp hoặc phát hiện metadata đã cũ, sau đó refresh metadata và gửi fetch đến leader mới.
+**The bootstrap broker is not a proxy for all data.** After receiving metadata, the client typically connects directly to the required leader brokers. If a leader changes, the client receives an appropriate error or detects stale metadata, then refreshes metadata and sends fetches to the new leader.
 
-### 2.1. Vì sao advertised.listeners quan trọng?
+### 2.1. Why is advertised.listeners important?
 
-Broker quảng bá địa chỉ để client dùng sau khi nhận metadata. Giá trị `advertised.listeners` phải có thể truy cập từ mạng của consumer.
+Brokers advertise addresses for clients to use after receiving metadata. The `advertised.listeners` value must be reachable from the consumer's network.
 
-Ví dụ, một ứng dụng chạy trong Docker network có thể truy cập `kafka:9092`, nhưng ứng dụng chạy trên máy host lại cần một listener quảng bá `localhost:29092`. Nếu broker trả metadata chứa hostname chỉ phân giải được bên trong container cho client bên ngoài, client có thể bootstrap thành công nhưng fetch thất bại.
+For example, an application running inside a Docker network may reach `kafka:9092`, whereas an application running on the host machine needs a listener advertising `localhost:29092`. If the broker returns metadata containing a hostname that only resolves inside containers to an external client, the client may bootstrap successfully but fail to fetch.
 
-Khi debug, hãy kiểm tra cả:
+When debugging, check all of the following:
 
-- Địa chỉ trong `bootstrap.servers`.
-- Listener mà client kết nối.
-- Địa chỉ broker được trả về trong metadata.
-- DNS, port, firewall và route từ đúng môi trường chạy consumer.
+- Addresses in `bootstrap.servers`.
+- The listener the client connects to.
+- Broker addresses returned in metadata.
+- DNS, ports, firewalls, and routes from the exact environment running the consumer.
 
-### 2.2. Metadata được làm mới khi nào?
+### 2.2. When is metadata refreshed?
 
-Client giữ metadata trong bộ nhớ để tránh phải hỏi cluster cho từng record. Metadata được cập nhật định kỳ hoặc khi gặp các lỗi cho thấy thông tin hiện tại không còn đúng, chẳng hạn leader đã chuyển sang broker khác hoặc topic vừa được thay đổi.
+The client keeps metadata in memory to avoid querying the cluster for every record. Metadata is updated periodically or when encountering errors indicating that current information is no longer accurate, such as when a leader has moved to another broker or a topic was just modified.
 
-Không nên hard-code partition leader trong ứng dụng. Vai trò leader có thể thay đổi khi broker dừng, partition được phục hồi hoặc cluster thực hiện reassignment.
+Do not hard-code partition leaders in the application. The leader role can change when a broker stops, a partition recovers, or the cluster performs reassignment.
 
-## 3. Bước 2 — Consumer tham gia consumer group
+## 3. Step 2 — Consumer joins a consumer group
 
-Nếu ứng dụng dùng `subscribe()` với `group.id`, nó tham gia một consumer group. Các instance có cùng `group.id` cùng chia nhau đọc các partition của topic đã subscribe theo assignment của group.
+If the application uses `subscribe()` with `group.id`, it joins a consumer group. Instances sharing the same `group.id` divide reading the partitions of the subscribed topics according to the group's assignment.
 
-Ví dụ:
+Example:
 
 ```properties
 group.id=order-projection
 ```
 
-Một topic có sáu partition và group có ba consumer có thể nhận assignment như sau:
+A topic with six partitions and a group with three consumers can receive an assignment such as:
 
-| Consumer | Partition được giao |
+| Consumer | Assigned partitions |
 |---|---|
 | Consumer A | 0, 1 |
 | Consumer B | 2, 3 |
 | Consumer C | 4, 5 |
 
-Trong cùng một group, tại một thời điểm, một partition chỉ được giao cho tối đa một consumer đang hoạt động. Nếu có tám consumer nhưng topic chỉ có sáu partition, ít nhất hai consumer có thể không được giao partition nào. Một group khác vẫn có thể đọc toàn bộ sáu partition độc lập.
+Within the same group, at any given time, a partition is assigned to at most one active consumer. If there are eight consumers but the topic only has six partitions, at least two consumers may not be assigned any partition. Another group can still read all six partitions independently.
 
-### 3.1. Group coordinator làm gì?
+### 3.1. What does the group coordinator do?
 
-Consumer cần tìm broker đang làm group coordinator. Client gửi yêu cầu tìm coordinator dựa trên `group.id`, sau đó kết nối đến broker đó để tham gia group.
+The consumer must find the broker acting as the group coordinator. The client sends a request to locate the coordinator based on `group.id`, then connects to that broker to join the group.
 
-Ở giao thức consumer group truyền thống, các bước thường được mô tả bằng:
+In the classic consumer group protocol, the steps are typically described as:
 
-1. `FindCoordinator`: tìm broker quản lý group.
-2. `JoinGroup`: đăng ký thành viên, metadata subscription và protocol hỗ trợ.
-3. `SyncGroup`: đồng bộ assignment được chọn.
-4. `Heartbeat`: duy trì trạng thái thành viên.
-5. `OffsetCommit` và `OffsetFetch`: lưu hoặc đọc vị trí tiêu thụ.
+1. `FindCoordinator`: locate the broker managing the group.
+2. `JoinGroup`: register membership, subscription metadata, and supported protocols.
+3. `SyncGroup`: synchronize the chosen assignment.
+4. `Heartbeat`: maintain member liveness.
+5. `OffsetCommit` and `OffsetFetch`: store or read consumption positions.
 
-Các phiên bản Kafka mới có consumer group protocol mới với cách phân phối assignment và heartbeat khác. Vì vậy, tên API và chi tiết trình tự có thể thay đổi theo phiên bản client, broker và cấu hình group protocol; các bước trên mô tả các trách nhiệm logic chính.
+Newer Kafka versions include a new consumer group protocol with a different assignment distribution and heartbeat mechanism. Therefore, API names and sequence details may vary by client version, broker version, and group protocol configuration; the steps above describe the core logical responsibilities.
 
-Coordinator quản lý membership, generation và offset. Nó không phải broker mà consumer phải gửi mọi Fetch request đến.
+The coordinator manages membership, generation, and offsets. It is not the broker to which the consumer must send every Fetch request.
 
-### 3.2. Partition assignment được quyết định như thế nào?
+### 3.2. How is partition assignment decided?
 
-Partition assignor quyết định partition nào thuộc về consumer nào. Các chiến lược phổ biến trong Java client gồm:
+The partition assignor decides which partitions belong to which consumer. Common strategies in the Java client include:
 
-- **RangeAssignor:** chia các partition liên tiếp cho từng consumer theo từng topic.
-- **RoundRobinAssignor:** phân phối lần lượt partition cho các consumer đủ điều kiện.
-- **StickyAssignor:** cố gắng giữ assignment ổn định qua các lần rebalance trong khi vẫn cân bằng tải.
-- **CooperativeStickyAssignor:** hỗ trợ chuyển assignment theo từng phần để giảm việc thu hồi toàn bộ partition trong một lần rebalance.
+- **RangeAssignor:** divides consecutive partitions among consumers per topic.
+- **RoundRobinAssignor:** distributes partitions sequentially across eligible consumers.
+- **StickyAssignor:** tries to keep assignments stable across rebalances while balancing load.
+- **CooperativeStickyAssignor:** supports incremental assignment transfers to reduce revoking all partitions during a single rebalance.
 
-Chiến lược phù hợp phụ thuộc vào phiên bản client, protocol và cách subscribe. Không nên giả định thứ tự partition luôn chia đều tuyệt đối giữa các consumer, đặc biệt khi một group subscribe nhiều topic có số partition khác nhau.
+The suitable strategy depends on the client version, protocol, and subscription pattern. Do not assume partition counts are always split strictly evenly among consumers, especially when a group subscribes to multiple topics with different partition counts.
 
-### 3.3. Rebalance xảy ra khi nào?
+### 3.3. When does a rebalance occur?
 
-Group có thể cần phân phối lại partition khi:
+A group may need to redistribute partitions when:
 
-- Một consumer mới tham gia.
-- Một consumer rời group hoặc bị xem là không còn hoạt động.
-- Consumer không heartbeat đúng hạn.
-- Topic được tăng số partition.
-- Subscription của các consumer thay đổi.
-- Một số thay đổi cấu hình hoặc protocol khiến assignment cần được tính lại.
+- A new consumer joins.
+- A consumer leaves the group or is considered inactive.
+- A consumer fails to send heartbeats on time.
+- A topic's partition count is increased.
+- Consumer subscriptions change.
+- Certain configuration or protocol changes require recalculating assignments.
 
-Trong rebalance, consumer có thể phải dừng xử lý partition đang sở hữu, hoàn tất hoặc hủy các công việc còn dang dở, rồi nhận assignment mới. Tùy protocol và assignor, mức độ gián đoạn khác nhau.
+During a rebalance, a consumer may have to stop processing currently owned partitions, finish or abort in-flight work, and then receive a new assignment. Depending on the protocol and assignor, the degree of disruption varies.
 
-Các cấu hình thường liên quan:
+Commonly related configurations:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `session.timeout.ms` | Thời gian coordinator chờ heartbeat trước khi xem consumer không còn hoạt động |
-| `heartbeat.interval.ms` | Khoảng thời gian gửi heartbeat trong các protocol hỗ trợ cấu hình này |
-| `max.poll.interval.ms` | Giới hạn thời gian giữa các lần `poll()` để phát hiện consumer không tiến triển xử lý |
-| `group.instance.id` | Định danh thành viên tĩnh, giúp giảm rebalance khi instance khởi động lại với cùng identity |
+| `session.timeout.ms` | Duration the coordinator waits for heartbeats before considering a consumer inactive |
+| `heartbeat.interval.ms` | Interval between sending heartbeats in protocols that support this configuration |
+| `max.poll.interval.ms` | Time limit between `poll()` calls to detect a consumer making no processing progress |
+| `group.instance.id` | Static member identifier, helping reduce rebalances when an instance restarts with the same identity |
 
-Không nên tăng timeout chỉ để che giấu việc xử lý bị treo. Hãy đo thời gian xử lý batch, thiết kế giới hạn công việc mỗi lần poll và bảo đảm consumer tiếp tục gọi `poll()` theo đúng yêu cầu của client.
+Do not increase timeouts just to mask stalled processing. Measure batch processing time, design work limits per poll, and ensure the consumer continues calling `poll()` as required by the client.
 
-## 4. Bước 3 — Consumer gửi Fetch request đến partition leader
+## 4. Step 3 — Consumer sends Fetch requests to the partition leader
 
-Sau khi nhận assignment, consumer xác định offset cần đọc cho từng partition. Client gửi Fetch request đến broker đang giữ leader của partition đó.
+After receiving an assignment, the consumer determines the offset to read for each partition. The client sends Fetch requests to the broker holding the leader of that partition.
 
-Ví dụ consumer đang được giao:
+For example, the consumer is assigned:
 
-- `orders-0`, bắt đầu từ offset 120.
-- `orders-1`, bắt đầu từ offset 85.
+- `orders-0`, starting from offset 120.
+- `orders-1`, starting from offset 85.
 
-Nó có thể gửi yêu cầu đọc tương ứng đến broker leader của từng partition. Fetch request về bản chất gồm thông tin partition, offset bắt đầu, giới hạn dữ liệu và các tham số đọc khác.
+It can send corresponding read requests to each partition's leader broker. A Fetch request essentially includes partition details, starting offset, data limits, and other read parameters.
 
-Trong luồng thông thường, consumer fetch từ partition leader. Một số cấu hình rack-aware có thể cho phép đọc từ replica phù hợp, nhưng cần thiết kế và xác minh riêng. Broker phục vụ fetch kiểm tra yêu cầu, đọc các record batch phù hợp từ log và trả kết quả cho consumer. Broker có thể lấy dữ liệu từ page cache của hệ điều hành hoặc thực hiện I/O đĩa khi cần. Kafka tận dụng log tuần tự và batching để đọc hiệu quả.
+In the normal flow, consumers fetch from the partition leader. Certain rack-aware configurations can allow reading from an eligible replica, but this requires separate design and verification. The broker serving the fetch validates the request, reads matching record batches from the log, and returns the result to the consumer. The broker may serve data from the OS page cache or perform disk I/O when needed. Kafka leverages sequential logs and batching to read efficiently.
 
-### 4.1. Luồng fetch chi tiết
+### 4.1. Detailed fetch flow
 
 ```mermaid
 sequenceDiagram
@@ -174,50 +174,50 @@ sequenceDiagram
     participant Disk as Log / page cache
     App->>Client: poll()
     Client->>Leader: Fetch(partition, offset, limits)
-    Leader->>Leader: Kiểm tra leader và trạng thái partition
-    Leader->>Disk: Đọc log segment từ offset
+    Leader->>Leader: Check leader and partition state
+    Leader->>Disk: Read log segment from offset
     Disk-->>Leader: Record batches
     Leader-->>Client: Fetch response + watermark
     Client-->>App: ConsumerRecords
-    App->>App: Deserialize và xử lý record
+    App->>App: Deserialize and process records
 ```
 
-Consumer thường fetch theo batch thay vì yêu cầu từng record một. Điều này giảm số lần round trip và tận dụng truyền dữ liệu tuần tự.
+Consumers typically fetch in batches rather than requesting one record at a time. This reduces round trips and takes advantage of sequential data transfer.
 
-Nếu chưa đủ dữ liệu để trả về, broker có thể giữ request trong thời gian chờ theo các tham số fetch như `fetch.min.bytes` và `fetch.max.wait.ms`. Cơ chế long polling giúp cân bằng giữa độ trễ và hiệu quả batching.
+If there is not yet enough data to return, the broker can hold the request waiting according to fetch parameters such as `fetch.min.bytes` and `fetch.max.wait.ms`. This long-polling mechanism balances latency and batching efficiency.
 
-### 4.2. Các giới hạn kích thước fetch
+### 4.2. Fetch size limits
 
-Một số cấu hình quan trọng:
+Several important configurations:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `fetch.min.bytes` | Lượng dữ liệu tối thiểu broker cố gắng tích lũy trước khi trả response |
-| `fetch.max.wait.ms` | Thời gian tối đa broker chờ để đáp ứng điều kiện fetch tối thiểu |
-| `max.partition.fetch.bytes` | Giới hạn dữ liệu fetch cho mỗi partition trong một response |
-| `fetch.max.bytes` | Giới hạn tổng dữ liệu fetch trong một request |
-| `max.poll.records` | Số record tối đa trả về cho ứng dụng trong một lần `poll()` |
+| `fetch.min.bytes` | Minimum amount of data the broker attempts to accumulate before returning a response |
+| `fetch.max.wait.ms` | Maximum time the broker waits to satisfy the minimum fetch condition |
+| `max.partition.fetch.bytes` | Limit on fetch data per partition in a single response |
+| `fetch.max.bytes` | Limit on total fetch data in a single request |
+| `max.poll.records` | Maximum number of records returned to the application in a single `poll()` call |
 
-Các giới hạn fetch và giới hạn số record trả cho ứng dụng là những khái niệm khác nhau. Client có thể nhận các batch dữ liệu qua mạng rồi chỉ trả một số record giới hạn cho lần `poll()` hiện tại.
+Fetch limits and the limit on records returned to the application are distinct concepts. The client can receive data batches over the network and then return only a limited number of records for the current `poll()` call.
 
-Cấu hình quá nhỏ có thể làm giảm throughput hoặc khiến consumer cần nhiều vòng fetch. Cấu hình quá lớn có thể tăng bộ nhớ và thời gian xử lý batch. Ngoài ra, một record batch có thể lớn hơn giới hạn fetch thông thường trong một số trường hợp để consumer vẫn có thể tiến triển khi gặp batch lớn; vì vậy cần cấu hình kích thước message và fetch tương thích với nhau.
+Values that are too small can reduce throughput or force the consumer into many fetch rounds. Values that are too large can increase memory usage and batch processing time. In addition, a single record batch can exceed normal fetch limits in certain cases so the consumer can still make progress when encountering large batches; therefore, message sizes and fetch settings must be configured compatibly.
 
-### 4.3. Broker trả những thông tin gì?
+### 4.3. What information does the broker return?
 
-Fetch response chứa record batches và thông tin trạng thái của partition. Các thông tin quan trọng gồm:
+A Fetch response contains record batches and partition state information. Important fields include:
 
-- **High watermark (HW):** offset ranh giới (exclusive) đến đó dữ liệu đã được replication xác nhận theo định nghĩa Kafka; record có offset nhỏ hơn HW có thể được consumer thông thường đọc.
-- **Last stable offset (LSO):** offset ranh giới (exclusive) cho consumer `read_committed`; consumer không đọc vượt qua LSO để tránh thấy kết quả của transaction chưa kết thúc.
-- **Log start offset:** offset đầu tiên còn được giữ trong log, có thể tăng khi retention xóa dữ liệu cũ.
-- **Errors/leader state:** mã lỗi để client cập nhật metadata hoặc thử lại theo loại lỗi.
+- **High watermark (HW):** the exclusive boundary offset up to which data has been confirmed replicated per Kafka's definition; records with offsets below HW can be read by normal consumers.
+- **Last stable offset (LSO):** the exclusive boundary offset for `read_committed` consumers; consumers do not read past LSO to avoid seeing results of unfinished transactions.
+- **Log start offset:** the earliest offset still retained in the log, which can advance when retention deletes old data.
+- **Errors/leader state:** error codes for the client to update metadata or retry depending on the error type.
 
-Offset là vị trí trong từng partition, không phải một số thứ tự toàn cục cho cả topic. `orders-0:120` và `orders-1:120` là hai vị trí độc lập.
+An offset is a position within an individual partition, not a topic-wide global sequence number. `orders-0:120` and `orders-1:120` are two independent positions.
 
-## 5. Bước 4 — Deserialize và xử lý record trong ứng dụng
+## 5. Step 4 — Deserialize and process records in the application
 
-Khi client nhận record batches, Kafka client giải mã framing/protocol và gọi deserializer để chuyển key/value thành kiểu dữ liệu ứng dụng. API `poll()` trả về tập `ConsumerRecords`, có thể chứa record từ nhiều partition được giao.
+When the client receives record batches, the Kafka client decodes framing/protocol and invokes deserializers to convert keys and values into application data types. The `poll()` API returns a collection of `ConsumerRecords`, which may contain records from multiple assigned partitions.
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ```java
 Properties props = new Properties();
@@ -251,7 +251,7 @@ KafkaConsumer<String, String> consumer =
     new KafkaConsumer<>(props);
 ```
 
-Đăng ký topic và đọc dữ liệu:
+Subscribing to a topic and reading data:
 
 ```java
 consumer.subscribe(List.of("orders"));
@@ -274,7 +274,7 @@ try {
             processOrderEvent(record.value());
         }
 
-        // Commit sau khi batch đã được xử lý thành công.
+        // Commit after the batch has been processed successfully.
         consumer.commitSync();
     }
 } finally {
@@ -282,53 +282,53 @@ try {
 }
 ```
 
-Đây là ví dụ minh họa cho consumer một luồng xử lý tuần tự. Trong ứng dụng thực tế, cần bổ sung xử lý exception, shutdown signal, retry, dead-letter flow và quản lý thời gian xử lý. Nếu một record trong batch lỗi, không nên commit offset vượt qua record đó trừ khi chính sách nghiệp vụ đã quyết định cách xử lý lỗi.
+This is an illustrative example of a single-threaded sequential consumer. In a real application, exception handling, shutdown signals, retries, dead-letter flows, and processing-time management must be added. If a record in the batch fails, do not commit offsets past that record unless business policy explicitly defines how to handle the error.
 
-KafkaConsumer không an toàn khi nhiều thread cùng gọi các API của cùng một instance. Nếu muốn xử lý song song, hãy thiết kế rõ việc pause/resume partition, quản lý offset theo partition và bảo đảm không commit vượt qua công việc chưa hoàn tất.
+`KafkaConsumer` is not thread-safe when multiple threads call APIs on the same instance concurrently. To process in parallel, design partition pause/resume clearly, manage offsets per partition, and ensure commits do not advance past unfinished work.
 
-### 5.1. Offset bắt đầu từ đâu?
+### 5.1. Where do offsets start?
 
-Nếu group đã có committed offset hợp lệ cho partition, consumer tiếp tục từ vị trí đó. Nếu chưa có offset, hoặc offset không còn nằm trong vùng dữ liệu có thể đọc, `auto.offset.reset` quyết định hành vi:
+If the group already has a valid committed offset for the partition, the consumer resumes from that position. If there is no offset yet, or the offset is no longer within the readable data range, `auto.offset.reset` determines the behavior:
 
-- `earliest`: bắt đầu từ offset sớm nhất còn được giữ.
-- `latest`: bắt đầu từ cuối log hiện tại.
-- `none`: ném lỗi nếu không có offset hợp lệ.
+- `earliest`: start from the earliest offset still retained.
+- `latest`: start from the current end of the log.
+- `none`: throw an error if no valid offset exists.
 
-`auto.offset.reset` không ghi đè committed offset đang hợp lệ. Nó là chính sách khi client không có vị trí bắt đầu hợp lệ.
+`auto.offset.reset` does not overwrite an existing valid committed offset. It is the fallback policy when the client has no valid starting position.
 
-### 5.2. Offset là vị trí tiếp theo cần đọc
+### 5.2. An offset is the next position to read
 
-Khi consumer đọc record offset 120, vị trí commit thường là 121, tức offset tiếp theo cần đọc. Offset commit được lưu theo bộ ba:
+When a consumer reads the record at offset 120, the committed position is usually 121, i.e., the next offset to read. Committed offsets are stored by the tuple:
 
 `(group.id, topic, partition)`
 
-Mỗi partition có vị trí riêng. Vì vậy, một consumer group có thể đã đọc đến offset 500 của partition 0 nhưng mới đến offset 90 của partition 1.
+Each partition has its own position. Therefore, a consumer group may have read up to offset 500 of partition 0 while only reaching offset 90 of partition 1.
 
-## 6. Bước 5 — Commit offset về group coordinator
+## 6. Step 5 — Commit offsets to the group coordinator
 
-Sau khi xử lý record, consumer cần lưu tiến độ để lần sau có thể tiếp tục. Client gửi OffsetCommit request đến group coordinator. Coordinator lưu offset theo group, topic và partition trong topic nội bộ `__consumer_offsets`.
+After processing records, the consumer needs to save progress so it can resume next time. The client sends an OffsetCommit request to the group coordinator. The coordinator stores offsets by group, topic, and partition in the internal `__consumer_offsets` topic.
 
-Có hai cách commit phổ biến:
+There are two common commit approaches:
 
-- **Auto commit:** client tự commit theo chu kỳ cấu hình.
-- **Manual commit:** ứng dụng gọi `commitSync()` hoặc `commitAsync()` khi đã đạt mốc xử lý phù hợp.
+- **Auto commit:** the client commits automatically at a configured interval.
+- **Manual commit:** the application calls `commitSync()` or `commitAsync()` upon reaching an appropriate processing milestone.
 
-Với xử lý nghiệp vụ cần kiểm soát, manual commit sau khi xử lý thành công thường dễ reasoning hơn. Tuy nhiên, nếu ứng dụng đã ghi database thành công nhưng chết trước khi commit offset, record có thể được đọc lại. Đây là lý do consumer nên idempotent hoặc có cơ chế chống trùng.
+For business processing requiring control, manual commit after successful processing is usually easier to reason about. However, if the application writes to a database successfully but crashes before committing the offset, the record may be read again. This is why consumers should be idempotent or have deduplication mechanisms.
 
-### 6.1. Commit sớm và commit muộn
+### 6.1. Early commit vs. late commit
 
-| Thời điểm commit | Hệ quả khi consumer gặp sự cố |
+| Commit timing | Consequence when the consumer fails |
 |---|---|
-| Commit trước khi xử lý | Có thể mất xử lý: offset đã tiến lên nhưng nghiệp vụ chưa hoàn tất |
-| Commit sau khi xử lý thành công | Có thể xử lý lặp nếu chết trước commit; thường là at-least-once |
-| Commit cùng output trong Kafka transaction | Có thể đạt exactly-once semantics trong phạm vi luồng Kafka được cấu hình đúng |
-| Ghi database rồi commit Kafka offset | Hai thao tác không tự động nằm trong cùng transaction; cần idempotency/outbox hoặc cơ chế phối hợp |
+| Commit before processing | Processing can be lost: the offset advanced while business work is incomplete |
+| Commit after successful processing | Duplicate processing can occur if crashing before commit; typically at-least-once |
+| Commit together with output in a Kafka transaction | Can achieve exactly-once semantics within properly configured Kafka flows |
+| Write to database then commit Kafka offset | The two operations are not automatically in the same transaction; requires idempotency/outbox or coordination mechanism |
 
-Commit offset không phải acknowledgement cho từng message theo kiểu queue truyền thống. Nó là checkpoint tiến độ đọc của group.
+An offset commit is not a per-message acknowledgement in the style of traditional queues. It is a checkpoint of the group's read progress.
 
-### 6.2. Consumer group và offset storage
+### 6.2. Consumer groups and offset storage
 
-Mỗi group có offset độc lập. Ví dụ:
+Each group has independent offsets. Example:
 
 | Group | Topic/partition | Committed offset |
 |---|---|---:|
@@ -336,57 +336,57 @@ Mỗi group có offset độc lập. Ví dụ:
 | `inventory` | `orders-0` | 95 |
 | `analytics` | `orders-0` | 400 |
 
-Cả ba group đọc cùng partition nhưng có thể ở những vị trí khác nhau. Điều này cho phép một ứng dụng xử lý nghiệp vụ gần thời gian thực, trong khi pipeline analytics có thể đọc chậm hơn hoặc phát lại dữ liệu.
+All three groups read the same partition yet can be at different positions. This allows one application to process business events in near real time, while an analytics pipeline can read more slowly or replay data.
 
-Topic `__consumer_offsets` là topic nội bộ Kafka. Không nên xóa hoặc chỉnh sửa trực tiếp topic này để reset một group. Dùng công cụ quản trị consumer group hoặc API phù hợp để xem và thay đổi offset.
+The `__consumer_offsets` topic is a Kafka internal topic. Do not delete or directly edit this topic to reset a group. Use consumer group administration tools or appropriate APIs to view and modify offsets.
 
-## 7. Read isolation: đọc dữ liệu đã replication hay transaction đã commit?
+## 7. Read isolation: reading replicated data or committed transactions?
 
-Với producer không dùng transaction, consumer thường đọc dữ liệu theo chính sách mặc định `read_uncommitted`. Nếu producer dùng transaction, consumer có thể chọn:
+With non-transactional producers, consumers typically read data under the default `read_uncommitted` policy. When producers use transactions, consumers can choose:
 
-- **read_uncommitted:** có thể nhìn thấy record transactional trước khi transaction hoàn tất và có thể thấy record thuộc transaction bị abort.
-- **read_committed:** chỉ trả record thuộc transaction đã commit, đồng thời bỏ qua record thuộc transaction bị abort.
+- **read_uncommitted:** can see transactional records before the transaction finishes and can see records belonging to aborted transactions.
+- **read_committed:** returns only records belonging to committed transactions, while filtering out records from aborted transactions.
 
-Với `read_committed`, consumer không đọc vượt qua last stable offset. Nếu có transaction đang mở trên partition, dữ liệu phía sau transaction đó có thể phải chờ kết quả commit/abort trước khi được trả về.
+With `read_committed`, the consumer does not read past the last stable offset. If an open transaction exists on a partition, data behind that transaction may have to wait for the commit/abort outcome before being returned.
 
-Ví dụ:
+Example:
 
 ```properties
 isolation.level=read_committed
 ```
 
-Chọn `read_committed` khi ứng dụng cần chỉ xử lý kết quả transaction đã commit, đặc biệt trong pipeline consume-transform-produce dùng Kafka transactions. Cần hiểu rằng chế độ này có thể làm dữ liệu mới hơn tạm thời chưa hiển thị khi có transaction mở lâu.
+Choose `read_committed` when the application must process only committed transaction results, especially in consume-transform-produce pipelines using Kafka transactions. Understand that this mode may temporarily hide newer data while a long-running transaction remains open.
 
-## 8. Consumer lag và khả năng đọc theo kịp producer
+## 8. Consumer lag and keeping up with the producer
 
-Consumer lag phản ánh khoảng cách giữa vị trí dữ liệu mới nhất của partition và tiến độ consumer đã xử lý/commit. Cách tính cụ thể phụ thuộc metric và công cụ giám sát; cần phân biệt log end offset, high watermark, committed offset và vị trí hiện tại của consumer.
+Consumer lag reflects the distance between a partition's latest data position and the consumer's processed/committed progress. The exact calculation depends on the metric and monitoring tool; distinguish between log end offset, high watermark, committed offset, and the consumer's current position.
 
-Lag tăng kéo dài có thể do:
+Sustained rising lag can be caused by:
 
-- Producer tăng tốc độ ghi.
-- Consumer xử lý record chậm.
-- Downstream database hoặc API bị nghẽn.
-- Consumer thường xuyên rebalance.
-- Fetch batch quá nhỏ hoặc network có độ trễ cao.
-- Một partition nóng khiến một consumer phải xử lý quá nhiều dữ liệu.
-- Consumer bị lỗi và retry cùng một record liên tục.
+- Producer increasing write rate.
+- Consumer processing records slowly.
+- Downstream database or API bottlenecked.
+- Consumer rebalancing frequently.
+- Fetch batches too small or high network latency.
+- A hot partition forcing one consumer to process too much data.
+- Consumer failing and retrying the same record repeatedly.
 
-Một số hướng kiểm tra:
+Several checks to perform:
 
-1. So sánh record rate và byte rate ở producer với consumer.
-2. Xem lag theo từng partition để phát hiện partition nóng.
-3. Kiểm tra thời gian xử lý record và thời gian gọi downstream.
-4. Kiểm tra log rebalance, heartbeat và lỗi fetch.
-5. Xem số partition so với số consumer trong group.
-6. Kiểm tra disk, network và trạng thái broker leader.
+1. Compare producer and consumer record rates and byte rates.
+2. Inspect lag per partition to spot hot partitions.
+3. Check record processing time and downstream call durations.
+4. Check rebalance logs, heartbeats, and fetch errors.
+5. Compare partition count against consumer count in the group.
+6. Check disk, network, and broker leader status.
 
-Tăng số consumer chỉ tăng khả năng song song khi group còn partition chưa được giao. Một partition không thể được chia cho nhiều consumer cùng group để cùng đọc song song theo cách thông thường.
+Increasing the number of consumers only increases parallelism while the group still has unassigned partitions. A single partition cannot be split across multiple consumers in the same group to read in parallel in the standard model.
 
-## 9. Luồng đọc trong Spring Kafka
+## 9. Read flow in Spring Kafka
 
-Spring Kafka bọc KafkaConsumer trong listener container. Ứng dụng thường khai báo listener bằng `@KafkaListener`, còn container quản lý vòng lặp poll, thread consumer, assignment và lifecycle.
+Spring Kafka wraps `KafkaConsumer` inside a listener container. Applications typically declare listeners using `@KafkaListener`, while the container manages the poll loop, consumer threads, assignments, and lifecycle.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -405,11 +405,11 @@ public class OrderListener {
 }
 ```
 
-`concurrency = "3"` yêu cầu listener container tạo ba consumer thread cho endpoint này. Số consumer thực tế được giao partition còn phụ thuộc số partition và các consumer khác trong cùng group.
+`concurrency = "3"` instructs the listener container to create three consumer threads for this endpoint. The actual number of consumers assigned partitions still depends on the partition count and other consumers in the same group.
 
-Spring Kafka cung cấp các chế độ acknowledgement và quản lý offset. Với listener thông thường, container có thể commit theo ack mode đã cấu hình. Nếu listener dùng manual acknowledgement, ứng dụng cần gọi `Acknowledgment.acknowledge()` sau khi xử lý đạt điều kiện thành công.
+Spring Kafka provides acknowledgment modes and offset management. With standard listeners, the container can commit according to the configured ack mode. If the listener uses manual acknowledgment, the application needs to call `Acknowledgment.acknowledge()` after processing succeeds.
 
-Ví dụ manual acknowledgement:
+Manual acknowledgment example:
 
 ```java
 @KafkaListener(
@@ -425,58 +425,58 @@ public void onMessage(
 }
 ```
 
-Cách cấu hình container factory, `AckMode`, error handler và retry topic cần thống nhất với phiên bản Spring Kafka đang sử dụng. Với ví dụ manual acknowledgement, hãy cấu hình container factory dùng `AckMode.MANUAL` hoặc `AckMode.MANUAL_IMMEDIATE` theo semantics mong muốn để `Acknowledgment` được xử lý đúng. Không nên đồng thời tự commit bằng KafkaConsumer bên trong listener do Spring quản lý nếu không hiểu rõ quyền sở hữu consumer và offset.
+Container factory configuration, `AckMode`, error handlers, and retry topics must align with the Spring Kafka version in use. For the manual acknowledgment example, configure the container factory to use `AckMode.MANUAL` or `AckMode.MANUAL_IMMEDIATE` according to the desired semantics so `Acknowledgment` is handled properly. Do not also manually commit directly via `KafkaConsumer` inside a Spring-managed listener unless you clearly understand consumer and offset ownership.
 
-## 10. Những lỗi thường gặp trong luồng đọc
+## 10. Common errors in the read flow
 
-### 10.1. Bootstrap thành công nhưng fetch timeout
+### 10.1. Bootstrap succeeds but fetch times out
 
-Nguyên nhân thường gặp là broker quảng bá địa chỉ trong metadata mà consumer không truy cập được. Kiểm tra `advertised.listeners`, DNS, port mapping và network từ đúng môi trường chạy ứng dụng.
+A common cause is that the broker advertises an address in metadata that the consumer cannot reach. Check `advertised.listeners`, DNS, port mappings, and networking from the exact environment running the application.
 
-### 10.2. Consumer không nhận record dù topic có dữ liệu
+### 10.2. Consumer receives no records even though the topic has data
 
-Kiểm tra:
+Check:
 
-- Consumer có subscribe đúng topic không?
-- Group có partition được assign không?
-- `auto.offset.reset` có khiến consumer bắt đầu ở cuối log không?
-- Group đã có committed offset cũ không?
-- Record có bị lọc bởi `read_committed` vì transaction chưa hoàn tất không?
-- Consumer có đang đọc nhầm cluster hoặc listener không?
+- Is the consumer subscribed to the right topic?
+- Does the group have assigned partitions?
+- Did `auto.offset.reset` cause the consumer to start at the end of the log?
+- Does the group already have an old committed offset?
+- Are records filtered by `read_committed` because of an unfinished transaction?
+- Is the consumer reading from the wrong cluster or listener?
 
-Có thể dùng `kafka-consumer-groups.sh --describe` để xem member, assignment, current offset, log end offset và lag.
+You can use `kafka-consumer-groups.sh --describe` to inspect members, assignments, current offset, log end offset, and lag.
 
-### 10.3. Consumer đọc lại record sau khi khởi động lại
+### 10.3. Consumer re-reads records after restart
 
-Nếu ứng dụng xử lý xong nhưng chưa commit offset, record có thể được phát lại. Đây là hành vi bình thường của at-least-once. Hãy kiểm tra thời điểm commit, auto commit và thiết kế idempotency của nghiệp vụ.
+If the application finished processing but did not commit the offset, records can be redelivered. This is normal at-least-once behavior. Check commit timing, auto commit, and business idempotency design.
 
-### 10.4. Consumer bỏ qua một số record
+### 10.4. Consumer skips some records
 
-Có thể ứng dụng đã commit offset trước khi xử lý xong, hoặc exception handler/logic nghiệp vụ đã chủ động bỏ qua record. Kiểm tra committed offset theo từng partition và log xử lý. Không chỉnh offset ngay trước khi xác định record bị bỏ qua do đâu.
+The application may have committed offsets before finishing processing, or an exception handler/business logic intentionally skipped records. Inspect committed offsets per partition and processing logs. Do not alter offsets immediately before determining why records were skipped.
 
-### 10.5. Consumer liên tục rebalance
+### 10.5. Consumer rebalances continuously
 
-Kiểm tra thời gian xử lý giữa các lần `poll()`, heartbeat, network, session timeout, max poll interval và lỗi trong listener. Nếu xử lý một batch quá lâu, có thể giảm `max.poll.records`, tách công việc nặng khỏi thread poll theo mô hình có kiểm soát, hoặc điều chỉnh timeout sau khi đo đạc.
+Check processing time between `poll()` calls, heartbeats, networking, session timeout, max poll interval, and exceptions in the listener. If processing a batch takes too long, reduce `max.poll.records`, offload heavy work from the poll thread in a controlled manner, or adjust timeouts after measuring.
 
-### 10.6. Consumer lag tăng dù đã tăng concurrency
+### 10.6. Consumer lag increases despite higher concurrency
 
-Nếu số consumer lớn hơn số partition, consumer bổ sung sẽ không nhận thêm partition. Nếu lag tập trung vào một partition, hãy xem lại key và phân bố tải. Nếu consumer đã fetch nhanh nhưng xử lý chậm, bottleneck có thể ở database, API hoặc logic ứng dụng.
+If the consumer count exceeds the partition count, additional consumers will not receive partitions. If lag is concentrated on one partition, review the key and load distribution. If the consumer fetches quickly but processes slowly, the bottleneck may be in the database, API, or application logic.
 
-## 11. Quy trình kiểm tra từ consumer đến broker
+## 11. Diagnostic procedure from consumer to broker
 
-Khi cần chẩn đoán một consumer, đi theo thứ tự:
+When diagnosing a consumer, follow this order:
 
-1. **Bootstrap:** xác minh `bootstrap.servers` và khả năng kết nối ít nhất một broker.
-2. **Metadata:** xác minh client nhận được danh sách broker và partition leader có địa chỉ truy cập được.
-3. **Group:** xác minh `group.id`, coordinator, membership và trạng thái rebalance.
-4. **Assignment:** xác minh consumer được giao đúng partition cần đọc.
-5. **Fetch:** xác minh request đến broker leader, offset bắt đầu và lỗi fetch.
-6. **Deserialize:** xác minh key/value deserializer và schema tương thích.
-7. **Process:** đo thời gian xử lý và cách xử lý exception.
-8. **Commit:** xác minh offset được commit sau đúng mốc nghiệp vụ.
-9. **Lag:** so sánh committed/current offset với log end hoặc high watermark theo metric đang dùng.
+1. **Bootstrap:** verify `bootstrap.servers` and connectivity to at least one broker.
+2. **Metadata:** verify the client receives the broker list and partition leaders with reachable addresses.
+3. **Group:** verify `group.id`, coordinator, membership, and rebalance state.
+4. **Assignment:** verify the consumer is assigned the expected partitions to read.
+5. **Fetch:** verify requests reach the broker leader, starting offsets, and fetch errors.
+6. **Deserialize:** verify key/value deserializers and schema compatibility.
+7. **Process:** measure processing duration and exception handling.
+8. **Commit:** verify offsets are committed after the right business milestone.
+9. **Lag:** compare committed/current offsets against log end or high watermark per the metric used.
 
-Lệnh xem trạng thái group:
+Command to inspect group status:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -485,21 +485,21 @@ kafka-consumer-groups.sh \
   --group order-projection
 ```
 
-Lệnh này giúp kiểm tra partition assignment, current offset, log end offset và lag theo từng partition. Tên script hoặc vị trí binary có thể khác theo cách cài Kafka.
+This command helps inspect partition assignments, current offset, log end offset, and lag per partition. Script names or binary paths may differ depending on how Kafka is installed.
 
-## 12. Checklist thiết kế consumer
+## 12. Consumer design checklist
 
-- [ ] Bootstrap broker và advertised listener truy cập được từ môi trường chạy consumer.
-- [ ] Consumer dùng đúng `group.id` và subscribe đúng topic.
-- [ ] Đã hiểu vai trò group coordinator và partition leader.
-- [ ] Assignment phù hợp với số partition và số consumer.
-- [ ] Offset reset được cấu hình rõ cho group mới hoặc offset không còn hợp lệ.
-- [ ] Commit offset sau khi xử lý đạt điều kiện thành công.
-- [ ] Xử lý record có tính idempotent hoặc có cơ chế chống trùng.
-- [ ] Thời gian xử lý phù hợp với `max.poll.interval.ms` và heartbeat.
-- [ ] Fetch size, poll batch và memory được điều chỉnh theo kích thước record.
-- [ ] Isolation level phù hợp với việc sử dụng Kafka transaction.
-- [ ] Theo dõi lag, rebalance, fetch errors và thời gian xử lý.
-- [ ] Có quy trình shutdown để dừng consumer và đóng tài nguyên đúng cách.
+- [ ] Bootstrap brokers and advertised listeners are reachable from the consumer's runtime environment.
+- [ ] Consumer uses the right `group.id` and subscribes to the right topics.
+- [ ] Roles of the group coordinator and partition leader are understood.
+- [ ] Assignment matches the partition count and consumer count.
+- [ ] Offset reset is explicitly configured for new groups or invalid offsets.
+- [ ] Offsets are committed after processing satisfies success criteria.
+- [ ] Record processing is idempotent or has deduplication mechanisms.
+- [ ] Processing time aligns with `max.poll.interval.ms` and heartbeats.
+- [ ] Fetch size, poll batch, and memory are tuned for record sizes.
+- [ ] Isolation level aligns with Kafka transaction usage.
+- [ ] Lag, rebalances, fetch errors, and processing durations are monitored.
+- [ ] A shutdown procedure exists to stop consumers and close resources cleanly.
 
-Luồng đọc Kafka là sự phối hợp giữa metadata của cluster, điều phối consumer group, fetch từ partition leader và checkpoint offset tại group coordinator. Consumer không đọc dữ liệu qua controller hay qua một broker trung tâm duy nhất. Nắm được từng chặng sẽ giúp xác định đúng nơi cần kiểm tra khi gặp lỗi kết nối, rebalance, fetch, xử lý record hoặc commit offset.
+The Kafka read flow is a coordination among cluster metadata, consumer group coordination, fetching from partition leaders, and checkpointing offsets at the group coordinator. Consumers do not read data through the controller or through a single central broker. Understanding each stage helps pinpoint where to inspect when encountering connection errors, rebalances, fetch issues, record processing errors, or offset commit failures.

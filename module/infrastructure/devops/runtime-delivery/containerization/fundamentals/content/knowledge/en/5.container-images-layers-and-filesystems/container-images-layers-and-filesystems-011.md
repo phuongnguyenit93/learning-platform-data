@@ -1,62 +1,62 @@
-# Đọc metadata bằng docker image inspect và lịch sử bằng docker history
+# Inspecting Metadata with `docker image inspect` and History with `docker history`
 
-Khi nhận một container image để triển khai, chỉ nhìn tên và tag chưa đủ để biết image thực sự chứa gì. Cần kiểm tra hệ điều hành, kiến trúc, digest, cấu hình mặc định, filesystem layer và các bước đã tạo nên image. Docker cung cấp hai lệnh hữu ích cho việc này: **docker image inspect** đọc metadata của image, còn **docker history** hiển thị lịch sử các thay đổi được ghi nhận trong quá trình tạo image.
+When receiving a container image for deployment, checking only its name and tag is not enough to know what the image actually contains. You need to inspect its operating system, architecture, digests, default configuration, filesystem layers, and the steps that built it. Docker provides two useful commands for this purpose: **`docker image inspect`** reads image metadata, while **`docker history`** displays the recorded history of changes made during image creation.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này hướng dẫn đọc kết quả của hai lệnh để xác định image đang có trên máy, hiểu cấu hình khi khởi chạy, xem layer và tìm nguyên nhân khiến image lớn hoặc có hành vi không mong muốn.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. This lesson teaches how to interpret output from both commands to identify locally stored images, understand launch configurations, inspect layers, and pinpoint causes of oversized images or unexpected behavior.
 
-## 1. Chuẩn bị image để quan sát
+## 1. Preparing an Image for Inspection
 
-Các lệnh inspect và history đọc image trong kho cục bộ của Docker Engine. Nếu image chưa có trên máy, hãy pull trước:
+Both `inspect` and `history` read images from Docker Engine's local store. If the image is not yet on the machine, pull it first:
 
 ~~~bash
 docker pull alpine:3.20
 ~~~
 
-Kiểm tra image đã có trong kho:
+Verify the image is present locally:
 
 ~~~bash
 docker image ls alpine
 ~~~
 
-Sau đó có thể dùng tag, image ID hoặc một reference hợp lệ để tra cứu. Tag như **alpine:3.20** giúp chọn phiên bản thuận tiện, nhưng có thể được cập nhật. Khi cần ghi nhận chính xác nội dung đã kiểm tra, hãy lưu cả image ID và RepoDigest mà Docker hiển thị.
+You can then query by tag, image ID, or any valid reference. Tags like **alpine:3.20** make selecting a version convenient, though tags can be updated. When recording the exact content you inspected, save both the image ID and the `RepoDigest` displayed by Docker.
 
-## 2. Đọc metadata tổng thể bằng docker image inspect
+## 2. Reading Overall Metadata with `docker image inspect`
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 docker image inspect alpine:3.20
 ~~~
 
-Docker trả về một mảng JSON, mỗi phần tử mô tả một image được yêu cầu. Khi chỉ inspect một image, kết quả thường là mảng có một object. Dùng JSON đầy đủ giúp xem metadata mà CLI không hiển thị trong bảng rút gọn.
+Docker returns a JSON array where each element describes one requested image. When inspecting a single image, the output is normally a one-element array. Reading the full JSON exposes metadata omitted from compact CLI tables.
 
-Một số trường cấp cao thường cần đọc:
+Common top-level fields to inspect:
 
-| Trường | Nội dung | Cách sử dụng |
+| Field | Content | How to use |
 |---|---|---|
-| **Id** | Image ID, thường là digest của image config | Định danh image cục bộ và so sánh giữa các lần build |
-| **RepoTags** | Các repository/tag đang gắn với image trong kho cục bộ | Xem tên tham chiếu dễ đọc |
-| **RepoDigests** | Các reference repository@digest đã ghi nhận | Truy vết nội dung được lấy từ registry |
-| **Created** | Thời điểm tạo được ghi trong metadata | Hỗ trợ xác định tuổi image |
-| **Os** | Hệ điều hành mục tiêu | Kiểm tra image có phù hợp môi trường chạy |
-| **Architecture** | Kiến trúc CPU, ví dụ amd64 hoặc arm64 | Phát hiện image không phù hợp kiến trúc |
-| **Variant** | Biến thể kiến trúc nếu có | Phân biệt một số nền tảng ARM |
-| **Size** | Kích thước image theo cách Docker báo cáo | Ước lượng dung lượng lưu trữ cục bộ |
-| **Config** | Cấu hình mặc định của image | Kiểm tra lệnh, user, biến môi trường, cổng và thư mục làm việc |
-| **RootFS** | Thông tin các filesystem layer đã giải nén | Đọc DiffID của layer |
-| **GraphDriver** | Metadata của storage driver đang quản lý image | Hỗ trợ chẩn đoán lưu trữ ở mức engine |
+| **Id** | Image ID, usually the digest of the image config | Identify local images and compare across builds |
+| **RepoTags** | Repository/tags attached to the image in the local store | View human-readable reference names |
+| **RepoDigests** | Recorded `repository@digest` references | Trace content pulled from a registry |
+| **Created** | Creation timestamp recorded in metadata | Help determine image age |
+| **Os** | Target operating system | Verify image matches runtime environment |
+| **Architecture** | CPU architecture, e.g., `amd64` or `arm64` | Catch architecture mismatches |
+| **Variant** | Architecture variant, if present | Distinguish certain ARM platforms |
+| **Size** | Image size as reported by Docker | Estimate local storage usage |
+| **Config** | Default image configuration | Inspect command, user, environment variables, ports, and working directory |
+| **RootFS** | Information on unpacked filesystem layers | Read layer DiffIDs |
+| **GraphDriver** | Metadata of the storage driver managing the image | Assist engine-level storage troubleshooting |
 
-Kết quả inspect phản ánh image mà Docker Engine đang lưu cục bộ. Nó không phải là bản dump nguyên vẹn của OCI manifest trên registry. Khi cần kiểm tra raw manifest hoặc image index từ registry, có thể dùng công cụ chuyên dụng như Skopeo hoặc Crane.
+`inspect` output reflects the image stored locally by Docker Engine. It is not a verbatim dump of the OCI manifest on the registry. To inspect raw manifests or image indexes directly from a registry, use dedicated tools such as Skopeo or Crane.
 
-## 3. Phân biệt Image ID, RepoDigest và DiffID
+## 3. Distinguishing Image ID, RepoDigest, and DiffID
 
-Ba loại định danh thường bị nhầm lẫn:
+Three identifiers are frequently confused:
 
-- **Image ID:** trường Id của inspect thường là SHA-256 của config JSON. Nó định danh cấu hình image và liên kết với RootFS DiffID.
-- **RepoDigest:** reference dạng repository@sha256:... ghi nhận digest của nội dung được phân phối từ registry. Nó giúp truy vết image theo nội dung registry thay vì chỉ dựa vào tag.
-- **RootFS.Layers:** danh sách DiffID của các layer ở dạng nội dung tar đã giải nén. Các giá trị này mô tả filesystem changes theo thứ tự.
+- **Image ID:** the `Id` field from `inspect` is usually the SHA-256 of the config JSON. It identifies the image configuration and links to `RootFS` DiffIDs.
+- **RepoDigest:** a `repository@sha256:...` reference recording the digest of content distributed by a registry. It traces the image by registry content rather than relying solely on a tag.
+- **RootFS.Layers:** ordered list of DiffIDs representing layers as unpacked tar archive contents. These values describe sequential filesystem changes.
 
-Ví dụ đọc nhanh:
+Quick lookup examples:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' alpine:3.20
@@ -65,33 +65,33 @@ docker image inspect --format '{{json .RepoDigests}}' alpine:3.20
 docker image inspect --format '{{json .RootFS.Layers}}' alpine:3.20
 ~~~
 
-Image ID không phải lúc nào cũng bằng RepoDigest. RepoDigest có thể vắng mặt nếu image được build cục bộ và chưa được push/pull theo một repository digest. RootFS DiffID cũng không phải digest của blob nén trong manifest: blob digest được tính trên bytes được phân phối, còn DiffID được tính trên nội dung layer sau giải nén.
+The Image ID does not always equal the RepoDigest. `RepoDigest` may be absent if an image was built locally and never pushed to or pulled from a registry by repository digest. `RootFS` DiffIDs are also not the compressed blob digests in a manifest: blob digests are computed over distributed bytes, whereas DiffIDs are computed over uncompressed layer content.
 
-Khi so sánh hai image:
+When comparing two images:
 
-- Cùng image ID nghĩa là config bytes giống nhau; config còn tham chiếu đến danh sách DiffID.
-- Cùng RepoDigest nghĩa là cùng nội dung manifest theo digest được ghi nhận.
-- Cùng DiffID ở một vị trí cho biết nội dung layer đã giải nén tương ứng giống nhau, dù cách nén blob có thể khác.
+- Identical image IDs mean identical config bytes; the config also references the DiffID list.
+- Identical RepoDigests mean identical manifest content per the recorded digest.
+- Identical DiffIDs at the same position indicate identical unpacked layer content, even if blob compression differed.
 
-Để xác định chính xác bản image được triển khai, nên ghi lại reference theo digest và kiểm tra platform. Không dùng tag thay cho digest trong hồ sơ phát hành có yêu cầu tái lập.
+To pin the exact deployed image version, record the digest reference and verify the platform. Do not rely on tags instead of digests in release records requiring reproducibility.
 
-## 4. Đọc cấu hình mặc định trong trường Config
+## 4. Reading Default Configuration in the `Config` Field
 
-Phần **Config** cho biết các giá trị mặc định mà Docker sử dụng khi tạo container. Những trường thường cần kiểm tra:
+The **Config** section shows defaults Docker applies when creating a container. Common fields to check:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **User** | User hoặc UID/GID mặc định chạy tiến trình |
-| **WorkingDir** | Thư mục làm việc |
-| **Entrypoint** | Chương trình hoặc lệnh chính |
-| **Cmd** | Tham số hoặc lệnh mặc định kết hợp với Entrypoint |
-| **Env** | Danh sách biến môi trường mặc định |
-| **ExposedPorts** | Cổng được khai báo trong metadata image |
-| **Volumes** | Đường dẫn được khai báo là mount point |
-| **Labels** | Metadata dạng key/value |
-| **Healthcheck** | Cấu hình kiểm tra tình trạng ứng dụng nếu được khai báo |
+| **User** | Default user or UID/GID running the process |
+| **WorkingDir** | Working directory |
+| **Entrypoint** | Main program or command |
+| **Cmd** | Default arguments or command combined with `Entrypoint` |
+| **Env** | List of default environment variables |
+| **ExposedPorts** | Ports declared in image metadata |
+| **Volumes** | Paths declared as mount points |
+| **Labels** | Key/value metadata |
+| **Healthcheck** | Application health check configuration, if declared |
 
-Có thể chỉ in một số trường thay vì toàn bộ JSON:
+You can print specific fields instead of the full JSON:
 
 ~~~bash
 docker image inspect --format \
@@ -99,7 +99,7 @@ docker image inspect --format \
   alpine:3.20
 ~~~
 
-Xem Entrypoint và Cmd:
+Inspect `Entrypoint` and `Cmd`:
 
 ~~~bash
 docker image inspect --format \
@@ -107,20 +107,20 @@ docker image inspect --format \
   alpine:3.20
 ~~~
 
-Xem biến môi trường và cổng:
+Inspect environment variables and ports:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Env}}' alpine:3.20
 docker image inspect --format '{{json .Config.ExposedPorts}}' alpine:3.20
 ~~~
 
-Một số image không khai báo User, WorkingDir, Entrypoint hoặc Healthcheck. Giá trị rỗng hay null không nhất thiết là lỗi; cần hiểu hành vi mặc định của engine và mục đích image. Ví dụ, nếu User không được khai báo, Docker thường chạy tiến trình với user mặc định của image, thường là root. Đây là lý do nên kiểm tra và cấu hình user rõ ràng cho image ứng dụng.
+Some images do not declare `User`, `WorkingDir`, `Entrypoint`, or `Healthcheck`. Empty or `null` values are not necessarily errors; understand engine defaults and the image's intent. For example, if `User` is unset, Docker typically runs the process as the image's default user, often `root`. That is why you should check and explicitly configure users for application images.
 
-### Entrypoint và Cmd
+### Entrypoint and Cmd
 
-Entrypoint xác định chương trình chính. Cmd thường cung cấp lệnh hoặc tham số mặc định. Khi tạo container, các tùy chọn CLI có thể ghi đè Cmd hoặc thay đổi command được thực thi. Vì vậy, metadata image chỉ cho biết mặc định; lệnh thực tế của một container có thể khác nếu người vận hành truyền tham số khác.
+`Entrypoint` specifies the main executable. `Cmd` usually provides default commands or arguments. When creating a container, CLI options can override `Cmd` or change the executed command. Thus, image metadata shows only defaults; the actual command of a running container may differ if the operator passes different arguments.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -128,67 +128,67 @@ ENTRYPOINT ["echo"]
 CMD ["hello from image"]
 ~~~
 
-Sau khi build image, inspect cho biết hai trường mặc định. Khi chạy image không truyền command, Docker kết hợp Entrypoint và Cmd để in thông báo mặc định. Nếu truyền đối số khác, đối số đó có thể thay Cmd:
+After building the image, `inspect` shows both default fields. When running the image without a command argument, Docker combines `Entrypoint` and `Cmd` to print the default message. Passing other arguments overrides `Cmd`:
 
 ~~~bash
 docker run --rm my-echo-image "hello from command line"
 ~~~
 
-### ExposedPorts không đồng nghĩa publish port
+### ExposedPorts Does Not Mean Publishing Ports
 
-Trường ExposedPorts chỉ là metadata mô tả cổng mà ứng dụng dự kiến sử dụng. Nó không tự tạo ánh xạ cổng từ host vào container. Để publish, cần cấu hình khi chạy, ví dụ:
+The `ExposedPorts` field is purely metadata documenting ports the application is expected to listen on. It does not automatically create port mappings from the host into the container. To publish ports, configure mapping at runtime, for example:
 
 ~~~bash
 docker run -p 8080:80 my-web-image
 ~~~
 
-Tương tự, trường Volumes trong image config mô tả đường dẫn mount point. Dữ liệu thực tế và nguồn lưu trữ được quyết định khi tạo container.
+Similarly, the `Volumes` field in image config documents mount point paths. Actual data and storage backends are determined when the container is created.
 
-## 5. Đọc RootFS và danh sách layer
+## 5. Reading `RootFS` and the Layer List
 
-Trường **RootFS** thường có type và danh sách Layers. Ví dụ:
+The **RootFS** field typically contains `Type` and a list of `Layers`. Example:
 
 ~~~bash
 docker image inspect --format '{{json .RootFS}}' alpine:3.20
 ~~~
 
-Danh sách RootFS.Layers chứa DiffID theo thứ tự áp dụng layer. DiffID xác định nội dung layer sau giải nén, không phải kích thước hoặc digest blob nén được tải từ registry.
+The `RootFS.Layers` list holds DiffIDs in the order layers are applied. DiffIDs identify unpacked layer contents, not compressed blob digests or sizes downloaded from a registry.
 
-Đếm số DiffID:
+Count the number of DiffIDs:
 
 ~~~bash
 docker image inspect --format '{{len .RootFS.Layers}}' alpine:3.20
 ~~~
 
-In từng DiffID trên một dòng:
+Print each DiffID on its own line:
 
 ~~~bash
 docker image inspect --format '{{range .RootFS.Layers}}{{println .}}{{end}}' alpine:3.20
 ~~~
 
-Số DiffID giúp hiểu image có bao nhiêu filesystem changes theo metadata. Không nên mặc định con số này bằng số dòng trong docker history: history có thể chứa các bước không tạo layer filesystem, còn cách công cụ build ghi lại lịch sử có thể khác nhau.
+The DiffID count helps show how many filesystem changes the image records in metadata. Do not assume this count equals the number of rows in `docker history`: history can include steps that produce no filesystem layer, and different build tools record history differently.
 
-## 6. Đọc lịch sử tạo image bằng docker history
+## 6. Reading Image Build History with `docker history`
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 docker history alpine:3.20
 ~~~
 
-Kết quả mặc định hiển thị các cột thường gặp:
+Default output displays common columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| **IMAGE** | ID hoặc tiền tố ID của layer/đối tượng lịch sử |
-| **CREATED** | Thời gian tương đối kể từ khi bước được tạo |
-| **CREATED BY** | Lệnh hoặc thông tin build được ghi nhận cho bước đó |
-| **SIZE** | Kích thước thay đổi filesystem được gán cho bước |
-| **COMMENT** | Ghi chú nếu có |
+| **IMAGE** | ID or ID prefix of the layer/history entry |
+| **CREATED** | Relative time since the step was created |
+| **CREATED BY** | Command or build info recorded for that step |
+| **SIZE** | Size of filesystem changes attributed to the step |
+| **COMMENT** | Comment, if any |
 
-Lịch sử thường hiển thị từ bước mới nhất về bước cũ hơn. Đọc từ trên xuống giúp thấy những thay đổi gần nhất trước, còn đọc từ dưới lên giúp hình dung quá trình bắt đầu từ image nền.
+History is typically displayed from newest step to oldest step. Reading top-down reveals the most recent changes first, while reading bottom-up traces the build starting from the base image.
 
-Ví dụ, nếu một image được tạo bằng Dockerfile:
+For example, if an image was built from this Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -200,23 +200,23 @@ USER 10001
 ENTRYPOINT ["/app/healthcheck.sh"]
 ~~~
 
-History có thể cho thấy bước cài curl và copy tệp có SIZE khác 0, trong khi WORKDIR, ENV, USER hoặc ENTRYPOINT có thể hiển thị 0B vì chúng chủ yếu thay đổi metadata cấu hình. Cách hiển thị cụ thể phụ thuộc công cụ build và phiên bản engine.
+History may show `curl` installation and file copying with non-zero `SIZE`, while `WORKDIR`, `ENV`, `USER`, or `ENTRYPOINT` show `0B` because they primarily update configuration metadata. Exact output depends on the build tool and engine version.
 
-## 7. Hiển thị đầy đủ và định dạng kết quả history
+## 7. Showing Full Output and Formatting `history`
 
-Docker thường rút gọn nội dung CREATED BY và ID để bảng dễ đọc. Dùng **--no-trunc** để xem đầy đủ hơn:
+Docker normally truncates `CREATED BY` and `IMAGE` values so tables stay readable. Use **`--no-trunc`** to view full details:
 
 ~~~bash
 docker history --no-trunc alpine:3.20
 ~~~
 
-Có thể tắt cách hiển thị thời gian và kích thước thân thiện cho con người:
+You can disable human-friendly timestamps and sizes:
 
 ~~~bash
 docker history --human=false alpine:3.20
 ~~~
 
-Để lấy các trường cần thiết trong định dạng riêng:
+To extract specific fields in a custom format:
 
 ~~~bash
 docker history --format \
@@ -224,53 +224,53 @@ docker history --format \
   alpine:3.20
 ~~~
 
-Nếu muốn xử lý bằng script, dùng định dạng JSON cho từng dòng khi template hỗ trợ hoặc kết hợp output có cấu trúc với công cụ phân tích. Không nên phân tích bảng căn cột bằng cách tách khoảng trắng vì CREATED BY có thể chứa nhiều từ và dấu cách.
+When processing output in scripts, use per-line JSON formatting where supported by templates or pair structured output with parsing tools. Avoid parsing aligned text tables by splitting on whitespace because `CREATED BY` often contains multiple words and spaces.
 
-## 8. Hiểu đúng ý nghĩa của CREATED BY và SIZE
+## 8. Properly Understanding `CREATED BY` and `SIZE`
 
-Trường CREATED BY là thông tin lịch sử mà công cụ build ghi lại. Nó có thể phản ánh lệnh RUN, COPY hoặc một bước build khác, nhưng không phải lúc nào cũng là dòng Dockerfile nguyên bản. BuildKit, trình build khác, bước build được gộp và metadata lịch sử có thể làm nội dung hiển thị khác với câu lệnh người viết đã nhập.
+The `CREATED BY` field holds historical info recorded by the build tool. It may reflect `RUN`, `COPY`, or another build step, though it is not always a verbatim Dockerfile line. BuildKit, alternative builders, squashed steps, and history metadata can make displayed text differ from what the author typed.
 
-SIZE biểu diễn thay đổi filesystem được gán cho mục lịch sử đó. Một số bước chỉ cập nhật metadata nên có thể là 0B. Không cộng các dòng history một cách máy móc rồi xem kết quả là kích thước truyền qua registry hoặc dung lượng đĩa chính xác:
+`SIZE` represents filesystem changes attributed to that history entry. Metadata-only steps appear as `0B`. Never mechanically sum history rows and treat the result as registry transfer size or exact disk usage:
 
-- Image có thể chia sẻ layer với image khác, nên dung lượng lưu trữ thực tế phụ thuộc layer đã có trong image store.
-- Kích thước blob nén trong registry khác với kích thước nội dung layer sau giải nén.
-- Writable layer của container không được tính là layer của image.
-- Các bước lịch sử có thể không tương ứng một-một với layer filesystem.
-- Kích thước báo cáo còn phụ thuộc cách engine và storage driver biểu diễn dữ liệu.
+- An image can share layers with other images, so actual disk consumption depends on layers already in the image store.
+- Compressed blob size in a registry differs from unpacked layer content size.
+- Container writable layers are not counted as image layers.
+- History entries may not map one-to-one with filesystem layers.
+- Reported sizes also depend on how the engine and storage driver represent data.
 
-Khi cần biết kích thước tổng thể mà Docker báo cho image, đọc trường Size từ inspect hoặc dùng bảng image ls. Khi cần xem mức thay đổi theo bước build, history là chỉ dấu hữu ích để tìm layer lớn, nhưng cần kết hợp với công cụ phân tích image khi cần số liệu chi tiết.
+To see the overall size Docker reports for an image, read `Size` from `inspect` or check the `docker image ls` table. To inspect per-step build changes, `history` is a helpful pointer for finding large layers, though you should pair it with image analysis tools when exact metrics are needed.
 
-## 9. Kết hợp inspect và history để điều tra image
+## 9. Combining `inspect` and `history` to Investigate Images
 
-Hai lệnh bổ sung cho nhau:
+The two commands complement each other:
 
-| Câu hỏi | Lệnh nên dùng | Thông tin cần xem |
+| Question | Command to use | Information to check |
 |---|---|---|
-| Image có hỗ trợ đúng OS/CPU không? | **docker image inspect** | Os, Architecture, Variant |
-| Image chạy bằng user nào? | **docker image inspect** | Config.User |
-| Lệnh mặc định là gì? | **docker image inspect** | Config.Entrypoint, Config.Cmd |
-| Image khai báo biến môi trường nào? | **docker image inspect** | Config.Env |
-| Image có bao nhiêu DiffID? | **docker image inspect** | RootFS.Layers |
-| Image có digest nào? | **docker image inspect** | Id, RepoDigests |
-| Bước build nào thêm nhiều dữ liệu? | **docker history** | CreatedBy, Size |
-| Có bước metadata 0B nào không? | **docker history** | CreatedBy, Size |
-| Vì sao xóa file mà image vẫn lớn? | **docker history** | Các bước thêm/xóa ở layer khác nhau |
-| Image có metadata cấu hình gì sau build? | **docker image inspect** | Config và RootFS |
+| Does the image support the right OS/CPU? | **`docker image inspect`** | `Os`, `Architecture`, `Variant` |
+| Which user does the image run as? | **`docker image inspect`** | `Config.User` |
+| What is the default command? | **`docker image inspect`** | `Config.Entrypoint`, `Config.Cmd` |
+| Which environment variables are declared? | **`docker image inspect`** | `Config.Env` |
+| How many DiffIDs does the image have? | **`docker image inspect`** | `RootFS.Layers` |
+| Which digests does the image have? | **`docker image inspect`** | `Id`, `RepoDigests` |
+| Which build step added a lot of data? | **`docker history`** | `CreatedBy`, `Size` |
+| Are there `0B` metadata steps? | **`docker history`** | `CreatedBy`, `Size` |
+| Why is the image large despite deleted files? | **`docker history`** | Add/delete steps across separate layers |
+| What configuration metadata does the built image have? | **`docker image inspect`** | `Config` and `RootFS` |
 
-Một quy trình điều tra có thể làm theo thứ tự:
+An investigative workflow can follow this order:
 
-1. Xác định đúng image bằng tag, ID hoặc digest.
-2. Dùng inspect để kiểm tra OS, architecture, User, Entrypoint, Cmd, Env và RootFS.
-3. Dùng history để tìm các bước tạo image có kích thước lớn hoặc lệnh không mong muốn.
-4. Đối chiếu các bước history với cấu trúc Dockerfile và quy trình build đang sử dụng.
-5. Nếu cần xác minh manifest hoặc blob từ registry, dùng công cụ OCI hoặc registry API để xem nội dung theo digest.
-6. Nếu cần hiểu cấu hình thực tế của container đang chạy, inspect container thay vì chỉ inspect image.
+1. Identify the exact image by tag, ID, or digest.
+2. Use `inspect` to check OS, architecture, `User`, `Entrypoint`, `Cmd`, `Env`, and `RootFS`.
+3. Use `history` to locate build steps creating large sizes or unexpected commands.
+4. Cross-check history entries against the Dockerfile structure and build pipeline.
+5. If you need to verify manifests or blobs on a registry, use OCI tools or registry APIs to inspect contents by digest.
+6. To understand the actual configuration of a running container, inspect the container rather than only inspecting the image.
 
-## 10. Phân biệt inspect image và inspect container
+## 10. Distinguishing Image Inspection from Container Inspection
 
-Lệnh **docker image inspect** đọc metadata của image. Lệnh **docker container inspect** (hoặc **docker inspect** với tên container) đọc trạng thái và cấu hình của một container cụ thể.
+**`docker image inspect`** reads metadata from an image. **`docker container inspect`** (or `docker inspect` with a container name) reads state and configuration of a specific container.
 
-Một container có thể được tạo với các giá trị ghi đè so với image:
+A container can be created with values overriding image defaults:
 
 ~~~bash
 docker run -d --name web-test \
@@ -282,72 +282,72 @@ docker image inspect alpine:3.20
 docker container inspect web-test
 ~~~
 
-Trong ví dụ, image có cấu hình mặc định, còn container được tạo với biến môi trường và user được truyền lúc chạy. Inspect image giúp biết mặc định được đóng gói; inspect container cho biết cấu hình áp dụng cho instance cụ thể cùng trạng thái, network settings, mounts và thông tin runtime.
+In this example, the image defines defaults, while the container receives runtime environment variables and user overrides. Inspecting the image reveals packaged defaults; inspecting the container shows the settings applied to that specific instance along with its state, network settings, mounts, and runtime info.
 
-Sau khi quan sát, xóa container thử nghiệm:
+After observing, remove the test container:
 
 ~~~bash
 docker rm -f web-test
 ~~~
 
-Khi điều tra lỗi ứng dụng, cần kiểm tra cả hai cấp. Image có thể khai báo lệnh đúng, nhưng container có thể bị ghi đè command, environment, user, mount hoặc network settings.
+When troubleshooting application errors, inspect both levels. An image may declare the right default command while the container overrides command, environment, user, mounts, or network settings.
 
-## 11. Tìm các vấn đề thường gặp từ kết quả inspect và history
+## 11. Spotting Common Issues from `inspect` and `history` Output
 
-| Dấu hiệu | Điều có thể suy ra | Bước kiểm tra tiếp theo |
+| Symptom | Possible inference | Next check |
 |---|---|---|
-| Architecture không khớp máy đích | Image được build cho nền tảng khác | Kiểm tra image index hoặc build đúng platform |
-| Config.User rỗng hoặc root | Tiến trình có thể chạy với quyền cao | Xác định yêu cầu quyền và cân nhắc user không đặc quyền |
-| Entrypoint/Cmd không như mong đợi | Image có thể khởi chạy sai chương trình hoặc tham số | Đối chiếu Dockerfile và command khi tạo container |
-| Env chứa giá trị nhạy cảm | Secret có thể đã bị đóng gói vào image | Thay credential, loại bỏ secret khỏi build và phát hành image mới |
-| History có bước cài package lớn | Package cache hoặc dependency có thể làm image tăng kích thước | Xem cách cài đặt, dọn cache trong cùng bước và cân nhắc multi-stage build |
-| History có bước xóa file nhưng image vẫn lớn | File vẫn tồn tại trong layer trước | Tránh thêm file không cần thiết vào layer hoặc tạo image mới theo quy trình phù hợp |
-| RepoDigests rỗng | Image có thể chưa gắn với digest registry | Kiểm tra nguồn image hoặc push/pull để có reference registry |
-| RootFS có nhiều DiffID | Image có nhiều filesystem changes | Dùng history để tìm nguồn thay đổi; số DiffID không tự nói layer nào lớn |
-| History chứa lệnh hoặc thông tin không mong muốn | Metadata lịch sử có thể để lộ chi tiết build | Rà soát build process và dữ liệu được đưa vào image |
+| Architecture does not match target host | Image built for another platform | Check image index or build for target platform |
+| `Config.User` empty or `root` | Process may run with elevated privileges | Review privilege requirements and consider a non-privileged user |
+| `Entrypoint`/`Cmd` differs from expectations | Image may launch wrong binary or arguments | Compare Dockerfile and container creation command |
+| `Env` contains sensitive values | Secret may have been baked into the image | Rotate credentials, strip secrets from build, release new image |
+| History shows large package install step | Package caches or dependencies inflated image | Check install command, clean cache in same step, consider multi-stage builds |
+| History shows file deletion yet image stays large | Files remain in an earlier layer | Avoid adding unneeded files in early layers or rebuild cleanly |
+| `RepoDigests` is empty | Image may lack a registry digest link | Verify image source or push/pull for a registry reference |
+| `RootFS` has many DiffIDs | Image has many filesystem changes | Use `history` to find change sources; DiffID count alone does not identify large layers |
+| History reveals unwanted commands or info | History metadata may expose build details | Review build process and inputs passed to image |
 
-History có thể chứa chuỗi lệnh build. Không đưa token, mật khẩu hoặc secret vào lệnh Dockerfile vì chúng có thể bị lưu trong metadata, layer hoặc cache. Dùng cơ chế secret của BuildKit hoặc hệ thống secret của pipeline cho dữ liệu nhạy cảm cần thiết trong quá trình build.
+History can expose build command strings. Never embed tokens, passwords, or secrets in Dockerfile commands because they can persist in metadata, layers, or caches. Use BuildKit secret mounts or pipeline secret management for sensitive data needed during builds.
 
-## 12. Ví dụ quy trình kiểm tra image trước khi phát hành
+## 12. Example Pre-Release Image Verification Workflow
 
-Với image ứng dụng đã build và gắn tag:
+For a built and tagged application image:
 
 ~~~bash
-# Xem danh sách image và digest
+# List image and digests
 docker image ls --digests orders-api
 
-# Đọc metadata tổng thể
+# Read overall metadata
 docker image inspect orders-api:1.4.2
 
-# Kiểm tra platform và lệnh mặc định
+# Check platform and default command
 docker image inspect --format \
   'OS={{.Os}} ARCH={{.Architecture}} USER={{.Config.User}} ENTRYPOINT={{json .Config.Entrypoint}} CMD={{json .Config.Cmd}}' \
   orders-api:1.4.2
 
-# Xem filesystem DiffID
+# View filesystem DiffIDs
 docker image inspect --format '{{json .RootFS.Layers}}' orders-api:1.4.2
 
-# Đọc lịch sử đầy đủ
+# Read full history
 docker history --no-trunc orders-api:1.4.2
 ~~~
 
-Sau khi đọc kết quả, xác nhận image chạy đúng platform, có user và command phù hợp, không chứa secret, có layer hợp lý và có digest truy vết được. Nếu cần kiểm tra hành vi thực tế, tạo container thử nghiệm với cấu hình gần production, đọc log và inspect container đó trước khi phát hành.
+After reviewing output, confirm the image targets the right platform, has the intended user and command, contains no secrets, has sensible layers, and carries a traceable digest. To validate runtime behavior, launch a test container with production-like settings, check logs, and inspect that container before releasing.
 
-## 13. Checklist khi đọc metadata và lịch sử
+## 13. Checklist for Reading Metadata and History
 
-Trước khi phê duyệt một image để triển khai, hãy xác nhận:
+Before approving an image for deployment, verify:
 
-- Đã chọn đúng repository, tag hoặc image ID.
-- Đã ghi lại RepoDigest nếu image có reference từ registry.
-- OS, architecture và variant phù hợp với môi trường đích.
-- User, WorkingDir, Entrypoint và Cmd đúng với mục đích ứng dụng.
-- Env, Labels, ExposedPorts, Volumes và Healthcheck được hiểu đúng.
-- Không có secret hoặc dữ liệu nhạy cảm trong metadata và lịch sử build.
-- RootFS DiffID được hiểu đúng là định danh layer đã giải nén.
-- History đã được đọc đầy đủ khi cần và các bước có kích thước lớn đã được giải thích.
-- Không nhầm SIZE của history với dung lượng blob nén hoặc dung lượng lưu trữ thực tế.
-- Đã phân biệt metadata mặc định của image với cấu hình runtime của container.
+- The correct repository, tag, or image ID is selected.
+- `RepoDigest` is recorded if the image has a registry reference.
+- `Os`, `Architecture`, and `Variant` match the target environment.
+- `User`, `WorkingDir`, `Entrypoint`, and `Cmd` match application intent.
+- `Env`, `Labels`, `ExposedPorts`, `Volumes`, and `Healthcheck` are properly understood.
+- No secrets or sensitive data appear in metadata or build history.
+- `RootFS` DiffIDs are properly understood as unpacked layer identifiers.
+- Full `history` has been reviewed where needed and large steps are accounted for.
+- `SIZE` in `history` is not mistaken for compressed blob size or physical disk usage.
+- Default image metadata is distinguished from container runtime configuration.
 
-## Kết luận
+## Conclusion
 
-**docker image inspect** cho biết metadata của image như ID, RepoTags, RepoDigests, OS, architecture, cấu hình mặc định và RootFS DiffID. **docker history** cho thấy các bước lịch sử được ghi nhận khi tạo image cùng thông tin lệnh và kích thước thay đổi. Đọc kết hợp hai kết quả giúp xác định image có phù hợp nền tảng, chạy đúng user và command, chứa layer nào lớn và có metadata bất thường hay không. Cần phân biệt image ID, registry digest và DiffID, đồng thời nhớ rằng history không phải bản sao chính xác của Dockerfile hay phép đo đầy đủ dung lượng registry. Khi cần biết cấu hình của instance đang chạy, hãy inspect chính container đó.
+**`docker image inspect`** reveals image metadata including `Id`, `RepoTags`, `RepoDigests`, `Os`, `Architecture`, default configuration, and `RootFS` DiffIDs. **`docker history`** shows recorded build steps along with commands and change sizes. Combining both outputs helps verify platform compatibility, user and command defaults, large layers, and unusual metadata. Always distinguish image IDs, registry digests, and DiffIDs, and remember that history is neither a literal Dockerfile copy nor a complete measure of registry storage. When you need the configuration of a running instance, inspect the container itself.

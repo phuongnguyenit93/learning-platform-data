@@ -1,44 +1,44 @@
-# Tương tác với client ngoài Java và các khác biệt trong mã được sinh
+# Interoperating with Non-Java Clients and Differences in Generated Code
 
-## 1. Vì sao phải kiểm thử SOAP với client ngoài Java?
+## 1. Why Test SOAP with Non-Java Clients?
 
-**Spring Web Services (Spring-WS)** hướng tới phát triển SOAP theo hướng contract-first: XSD mô tả cấu trúc XML, WSDL mô tả service/operation/message/binding, còn Java và Spring-WS là một cách triển khai contract đó. Trong môi trường doanh nghiệp, service Spring-WS thường được gọi bởi ứng dụng .NET, Python, PHP, Java SOAP stack khác, ESB hoặc nền tảng tích hợp cũ.
+**Spring Web Services (Spring-WS)** focuses on contract-first SOAP development: XSD describes XML structure, WSDL describes services/operations/messages/bindings, and Java and Spring-WS are just one implementation of that contract. In enterprise environments, Spring-WS services are frequently called by .NET, Python, PHP, other Java SOAP stacks, ESBs, or legacy integration platforms.
 
-Một contract có thể hợp lệ theo XSD và vẫn gây lỗi interoperability khi mỗi toolchain sinh client code theo quy tắc riêng. Ví dụ, JAXB có thể biểu diễn optional element bằng `JAXBElement<T>` hoặc trạng thái null; .NET svcutil có thể sinh `Specified` flag cho value type; Python Zeep có thể biểu diễn optional/nil qua sentinel hoặc object wrapper. Những khác biệt này thuộc code generation. Điều quyết định tương thích vẫn là XML được gửi và nhận trên wire.
+A contract may be valid XSD yet still trigger interoperability errors because each toolchain generates client code under different rules. For instance, JAXB may represent an optional element with `JAXBElement<T>` or null state; .NET `svcutil` may generate a `Specified` flag for value types; Python Zeep may represent optional/nil via sentinels or object wrappers. These differences belong to code generation. What governs compatibility is the XML sent and received on the wire.
 
-Bài này tập trung vào cách thiết kế và kiểm thử tích hợp SOAP giữa Spring-WS và client ngoài Java. Mục tiêu là làm rõ WSDL/XSD, SOAP binding, ánh xạ kiểu dữ liệu, cách xác minh message và quy trình tạo client từ WSDL bằng toolchain khác.
+This lesson focuses on designing and testing SOAP interoperability between Spring-WS and non-Java clients. The goal is to clarify WSDL/XSD, SOAP bindings, data type mappings, message verification, and generating clients from WSDL using non-Java toolchains.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao không nên dùng generated Java classes làm định nghĩa SOAP contract.
-2. Đọc WSDL binding, SOAP version, operation style/use, endpoint address và XSD imports.
-3. So sánh JAXB/XJC với .NET dotnet-svcutil/svcutil và Python Zeep ở cấp độ ánh xạ XML.
-4. Nhận diện khác biệt về optional, nillable, choice, sequence, enum, decimal, date/time, QName và arrays.
-5. Thiết kế contract document/literal và namespace ổn định cho client đa nền tảng.
-6. Kiểm thử request từ client ngoài Java với Spring-WS endpoint và response của Spring-WS với client đó.
-7. Kiểm tra SOAPAction, SOAP Header, Fault detail, WS-Addressing, WS-Security và MTOM khi cần.
-8. Dùng raw SOAP fixtures và wire-level traces để chẩn đoán lỗi code generation.
-9. Xây dựng compatibility test matrix và tiêu chí versioning.
+1. Explain why generated Java classes should not serve as the definition of the SOAP contract.
+2. Read WSDL bindings, SOAP versions, operation style/use, endpoint addresses, and XSD imports.
+3. Compare JAXB/XJC with .NET `dotnet-svcutil`/`svcutil` and Python Zeep at the XML mapping level.
+4. Identify differences in optional, nillable, choice, sequence, enums, decimals, date/time, QNames, and arrays.
+5. Design document/literal contracts and stable namespaces for multi-platform clients.
+6. Test requests from non-Java clients against a Spring-WS endpoint and Spring-WS responses in those clients.
+7. Check `SOAPAction`, SOAP Headers, Fault details, WS-Addressing, WS-Security, and MTOM when required.
+8. Use raw SOAP fixtures and wire-level traces to diagnose code generation errors.
+9. Build a compatibility test matrix and versioning criteria.
 
-## 2. Hợp đồng trên wire mới là điểm giao giữa các nền tảng
+## 2. The Wire Contract Is the Intersection Between Platforms
 
-Một SOAP exchange gồm những thành phần quan sát được trên wire:
+A SOAP exchange consists of elements observable on the wire:
 
-1. Transport endpoint và protocol (ví dụ HTTPS).
-2. SOAP version và Envelope namespace.
+1. Transport endpoint and protocol (e.g., HTTPS).
+2. SOAP version and Envelope namespace.
 3. SOAP Header blocks, action/WS-Addressing metadata.
 4. SOAP Body payload XML.
-5. Fault code/reason/detail nếu operation thất bại.
-6. Attachments/MIME parts nếu service hỗ trợ MTOM/SOAP with Attachments.
-7. Message-level security tokens, signatures, encryption và timestamps nếu dùng WS-Security.
+5. Fault code/reason/detail when an operation fails.
+6. Attachments/MIME parts if the service supports MTOM/SOAP with Attachments.
+7. Message-level security tokens, signatures, encryption, and timestamps if WS-Security is used.
 
-Client Java, C# hoặc Python không cần cùng tên class, method hoặc package. Chúng cần tạo ra và hiểu được cùng một message theo contract.
+Java, C#, or Python clients do not need identical class names, method names, or package names. They need to produce and understand the same messages per the contract.
 
-Ví dụ WSDL khai báo operation SubmitOrder và XSD khai báo global element SubmitOrderRequest. Một Java generator có thể tạo SubmitOrderRequest, SubmitOrderResponse và ObjectFactory; một .NET generator có thể tạo OrdersPortTypeClient cùng các class có XmlSerializer attributes; Python Zeep thường cung cấp service/proxy và dynamic type objects từ WSDL. Tất cả cách biểu diễn đó đều có thể tương thích nếu serialize cùng XML contract.
+For example, the WSDL declares operation `SubmitOrder` and the XSD declares global element `SubmitOrderRequest`. A Java generator may produce `SubmitOrderRequest`, `SubmitOrderResponse`, and `ObjectFactory`; a .NET generator may produce `OrdersPortTypeClient` alongside classes with `XmlSerializer` attributes; Python Zeep typically provides a service proxy and dynamic type objects from the WSDL. All of these representations are compatible if they serialize the same XML contract.
 
-### 2.1. Sơ đồ interoperability
+### 2.1. Interoperability Diagram
 
 ```mermaid
 flowchart TB
@@ -59,32 +59,32 @@ flowchart TB
     R --> O
 ```
 
-Contract-first làm giảm coupling giữa schema và implementation, nhưng **không tự bảo đảm interoperability**. Phải kiểm tra generated client thực tế vì toolchain có thể hỗ trợ khác nhau về WSDL extensions, XSD features, WS-* policies, SOAP version và binding metadata.
+Contract-first reduces coupling between schema and implementation, yet **does not automatically guarantee interoperability**. You must test real generated clients because toolchains differ in support for WSDL extensions, XSD features, WS-* policies, SOAP versions, and binding metadata.
 
-## 3. WSDL cần đọc những gì trước khi sinh client?
+## 3. What to Inspect in a WSDL Before Generating a Client
 
-Khi nhận WSDL từ service Spring-WS, hãy kiểm tra các phần chính:
+When receiving a WSDL from a Spring-WS service, inspect the main sections:
 
-| WSDL component | Ý nghĩa | Câu hỏi interoperability |
+| WSDL Component | Meaning | Interoperability Questions |
 |---|---|---|
-| types | XSD schema definitions | Imports/includes có truy cập được? Types có portable? |
-| message | Message parts | Part trỏ tới element hay type? |
-| portType | Abstract operations | Operation names và input/output/faults rõ chưa? |
-| binding | SOAP protocol/style/use/action | SOAP 1.1 hay 1.2? Document/literal? Action nào? |
-| service | Service collection | Có service/port tên ổn định? |
-| port | Binding + endpoint address | Address có đúng môi trường/deployment? |
+| `types` | XSD schema definitions | Are imports/includes reachable? Are types portable? |
+| `message` | Message parts | Do parts point to elements or types? |
+| `portType` | Abstract operations | Are operation names and input/output/faults clear? |
+| `binding` | SOAP protocol/style/use/action | SOAP 1.1 or 1.2? Document/literal? Which action? |
+| `service` | Service collection | Are service/port names stable? |
+| `port` | Binding + endpoint address | Does the address match the environment/deployment? |
 
-Một client generator có thể thành công khi đọc WSDL nhưng runtime vẫn lỗi vì XSD import URL trả 404/cần authentication; WSDL soap:address trỏ endpoint nội bộ; SOAP 1.1 binding được dùng trong khi client cấu hình SOAP 1.2; SOAPAction khác; WSDL extension/policy bị generator bỏ qua; hoặc TLS trust chain không hợp lệ.
+A client generator may succeed when reading the WSDL yet still fail at runtime because an XSD import URL returns 404/requires auth; WSDL `soap:address` points to an internal endpoint; a SOAP 1.1 binding is used while the client is configured for SOAP 1.2; `SOAPAction` differs; a WSDL extension/policy was ignored by the generator; or the TLS trust chain is invalid.
 
-### 3.1. Document/literal là lựa chọn interoperable phổ biến
+### 3.1. Document/Literal Is the Common Interoperable Choice
 
-Với SOAP service mới, document/literal (thường là wrapped document/literal) là lựa chọn phổ biến vì Body mang XML element được mô tả bởi XSD. Nó giúp toolchains độc lập hiểu contract mà không cần dựa vào Java object graph hoặc RPC/encoded conventions.
+For new SOAP services, document/literal (commonly wrapped document/literal) is the standard choice because the Body carries an XML element described by XSD. This enables independent toolchains to understand the contract without relying on a Java object graph or RPC/encoded conventions.
 
-Spring-WS khuyến nghị tập trung vào XML contract; document/literal phù hợp hướng đó và WS-I Basic Profile. Tránh để generated classes hoặc Java collections tự quyết định wire representation.
+Spring-WS recommends focusing on the XML contract; document/literal aligns with that philosophy and WS-I Basic Profile. Avoid letting generated classes or Java collections dictate the wire representation.
 
-### 3.2. WSDL và XSD imports/includes
+### 3.2. WSDL and XSD Imports/Includes
 
-Một WSDL có thể import schema từ nhiều file hoặc URI. Client generator cần truy cập toàn bộ dependency graph.
+A WSDL may import schemas from multiple files or URIs. Client generators need access to the entire dependency graph.
 
 ```text
 contracts/
@@ -95,24 +95,24 @@ contracts/
     order-service.xsd
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Dùng namespace URI ổn định cho từng schema.
-- Dùng relative imports/includes có thể resolve trong gói contract khi phù hợp.
-- Không để schema import trỏ vào filesystem path của máy developer.
-- Đóng gói WSDL và toàn bộ XSD dependency để partner tải offline nếu cần.
-- Bảo đảm schemaLocation và WSDL import URLs đúng khi expose qua HTTPS/reverse proxy.
-- Kiểm tra generated client được tạo từ artifact phát hành, không phải WSDL local khác.
+- Use stable namespace URIs for each schema.
+- Use relative imports/includes resolvable within the contract bundle where appropriate.
+- Never leave schema imports pointing to a developer's local filesystem path.
+- Package the WSDL and all XSD dependencies for offline partner download if needed.
+- Ensure `schemaLocation` and WSDL import URLs remain valid when exposed via HTTPS/reverse proxy.
+- Verify the generated client was built from the released artifact, not a different local WSDL.
 
-### 3.3. Static WSDL và contract drift
+### 3.3. Static WSDL and Contract Drift
 
-Nếu server generate WSDL động từ XSD, output có thể phụ thuộc version/framework/configuration. Khi contract đã công bố, lưu snapshot WSDL/XSD phát hành và kiểm tra thay đổi có chủ đích. Spring-WS hỗ trợ expose static WSDL; đây là lựa chọn giúp kiểm soát contract ổn định hơn khi service cần interoperability dài hạn.
+If the server generates WSDL dynamically from XSD, output may vary with framework versions/configuration. Once a contract is published, save a snapshot of the released WSDL/XSD and review intentional changes. Spring-WS supports exposing static WSDLs; this gives stronger contract stability when a service requires long-term interoperability.
 
-Dù WSDL static, endpoint implementation vẫn phải tuân thủ contract đó. Có thể thêm contract tests để serialize schema fixtures, validate request/response và kiểm tra endpoint mapping.
+Even with a static WSDL, the endpoint implementation must adhere to that contract. Add contract tests to serialize schema fixtures, validate requests/responses, and check endpoint mappings.
 
-## 4. Namespace và QName: nguồn lỗi thường gặp nhất
+## 4. Namespaces and QNames: The Most Frequent Source of Errors
 
-XML namespace được định danh bằng URI, không phải prefix. Hai tài liệu sau biểu diễn cùng QName cho root element:
+An XML namespace is identified by its URI, not its prefix. The following two documents express the exact same QName for the root element:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -126,9 +126,9 @@ XML namespace được định danh bằng URI, không phải prefix. Hai tài l
 </o:SubmitOrderRequest>
 ```
 
-Cả hai có namespace URI và local name giống nhau. Prefix có thể khác nhau. Nếu client kiểm tra string XML bằng exact prefix snapshot, test có thể fail dù QName tương thích.
+Both have the same namespace URI and local name. Prefixes may differ. If a test checks XML strings via an exact prefix snapshot, it may fail even though the QNames are compatible.
 
-Ngược lại, hai XML sau **khác QName** dù local name giống nhau:
+Conversely, the next two XML snippets have **different QNames** despite identical local names:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -140,11 +140,11 @@ Ngược lại, hai XML sau **khác QName** dù local name giống nhau:
     xmlns:ord="https://example.net/orders/v1"/>
 ```
 
-Spring-WS annotation như `@PayloadRoot(namespace = ..., localPart = ...)` định tuyến theo QName. Client ngoài Java cần gửi đúng namespace URI được công bố.
+Spring-WS annotations like `@PayloadRoot(namespace = ..., localPart = ...)` route by QName. Non-Java clients must send the exact published namespace URI.
 
-### 4.1. elementFormDefault và qualified local elements
+### 4.1. elementFormDefault and Qualified Local Elements
 
-XSD có thể khai báo:
+An XSD may declare:
 
 ```xml
 <xs:schema
@@ -153,33 +153,33 @@ XSD có thể khai báo:
     xmlns:xs="http://www.w3.org/2001/XMLSchema">
 ```
 
-`elementFormDefault="qualified"` yêu cầu local elements được namespace-qualified theo target namespace (trừ khi khai báo khác). Nếu client generator tạo XML với local elements không namespace hoặc namespace khác, server có thể không bind/unmarshal được.
+`elementFormDefault="qualified"` requires local elements to be namespace-qualified under the target namespace (unless specified otherwise). If a client generator produces XML with unqualified local elements or a different namespace, the server may fail to bind/unmarshal them.
 
-Đừng khắc phục bằng cách bỏ namespace ở server nếu đó là một phần contract. Xác minh request bytes và XSD chính xác.
+Do not work around this by stripping namespaces on the server if namespaces are part of the contract. Inspect the actual request bytes and XSD.
 
-### 4.2. Namespace mapping trong generated code
+### 4.2. Namespace Mapping in Generated Code
 
-Các generator có thể map namespace URI sang package/namespace ngôn ngữ khác nhau:
+Generators map namespace URIs to language packages/namespaces differently:
 
-- XJC/JAXB: package Java có thể được cấu hình qua binding files, package annotations hoặc command options.
-- .NET: namespace XML được lưu trong attributes/schema metadata; C# namespace có thể đổi độc lập.
-- Zeep: type/element QName được quản lý từ WSDL/XSD, object API phản ánh namespace và type definitions.
+- XJC/JAXB: Java packages can be configured via binding files, package annotations, or CLI options.
+- .NET: XML namespaces are stored in attributes/schema metadata; C# namespaces can change independently.
+- Zeep: type/element QNames are managed from the WSDL/XSD, and the object API reflects namespaces and type definitions.
 
-Tên package C# hoặc Python module không có ý nghĩa với Spring-WS; XML QName gửi đi mới quan trọng.
+C# namespace names or Python module names mean nothing to Spring-WS; the XML QName sent on the wire is what matters.
 
-## 5. Khác biệt trong ánh xạ XSD sang Java, C# và Python
+## 5. Differences in Mapping XSD to Java, C#, and Python
 
-Code generator chuyển XSD types thành language types. Các kiểu đó giúp lập trình viên thao tác thuận tiện, nhưng có thể biểu diễn nhiều trạng thái XML khác nhau. Khi thiết kế contract, hãy xét trạng thái XML trước khi xét tên class được sinh.
+Code generators translate XSD types into language types. Those types make development convenient, but they may represent multiple distinct XML states. When designing a contract, think about XML states before generated class names.
 
-### 5.1. Optional khác nil
+### 5.1. Optional Differs from Nil
 
-XSD phân biệt:
+XSD distinguishes:
 
-- `minOccurs="0"`: element có thể vắng mặt.
-- `nillable="true"`: element có thể xuất hiện nhưng có `xsi:nil="true"`.
-- Element bắt buộc và không nillable: phải xuất hiện với nội dung hợp lệ.
+- `minOccurs="0"`: the element may be absent.
+- `nillable="true"`: the element may appear with `xsi:nil="true"`.
+- Required and non-nillable element: must appear with valid content.
 
-Ví dụ:
+Example:
 
 ```xml
 <xs:element name="middleName"
@@ -188,38 +188,38 @@ Ví dụ:
             nillable="true"/>
 ```
 
-Ba trạng thái có thể có:
+Three possible states:
 
 ```xml
-<!-- element vắng mặt -->
+<!-- element absent -->
 <ord:Customer/>
 
-<!-- element có mặt, rỗng -->
+<!-- element present, empty -->
 <ord:Customer>
     <ord:middleName/>
 </ord:Customer>
 
-<!-- element có mặt, nil -->
+<!-- element present, nil -->
 <ord:Customer xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <ord:middleName xsi:nil="true"/>
 </ord:Customer>
 ```
 
-Không nên mặc định ba trường hợp có cùng ý nghĩa business. Ví dụ, vắng mặt có thể là không cập nhật; rỗng là xóa giá trị; nil là giá trị hiện không xác định. Semantics phải được business contract xác định, XSD tự nó không định nghĩa ý nghĩa nghiệp vụ.
+Do not assume these three cases carry the same business meaning. For example, absent might mean "do not update"; empty might mean "clear value"; nil might mean "value currently unknown". Semantics must be defined by the business contract; XSD itself does not assign business meaning.
 
-| XSD state | JAXB có thể biểu diễn | .NET có thể biểu diễn | Kiểm tra wire |
+| XSD State | JAXB Representation | .NET Representation | Wire Check |
 |---|---|---|---|
-| Optional absent | null, JAXBElement hoặc presence state tùy binding | Nullable reference, Specified flag hoặc wrapper | Element không xuất hiện |
-| Present empty | Empty String/object | Empty String/object | Tag có mặt, không text |
-| Present nil | JAXBElement nil/nillable handling tùy binding | IsNullable/nullable serialization | xsi:nil="true" |
+| Optional absent | `null`, `JAXBElement`, or presence state depending on binding | Nullable reference, `Specified` flag, or wrapper | Element does not appear |
+| Present empty | Empty `String`/object | Empty `String`/object | Tag present, no text |
+| Present nil | `JAXBElement` nil/nillable handling depending on binding | `IsNullable`/nullable serialization | `xsi:nil="true"` |
 
-Không suy luận XML chỉ từ giá trị property sau deserialize; code generator/runtime có thể gộp một số trạng thái. Hãy tạo fixture cho cả ba dạng và kiểm tra serialization/deserialization thực tế.
+Do not infer XML solely from a property's value after deserialization; generators/runtimes may collapse states. Create fixtures for all three forms and test actual serialization/deserialization.
 
-### 5.2. Java primitive và .NET value types
+### 5.2. Java Primitives and .NET Value Types
 
-Một XSD xs:int có thể trở thành Java int, Integer, JAXBElement<Integer> hoặc wrapper khác tùy binding. Trong C#, nó có thể trở thành int cộng PropertyNameSpecified, hoặc int? nếu generator/options hỗ trợ nullable mapping.
+An XSD `xs:int` can become Java `int`, `Integer`, `JAXBElement<Integer>`, or another wrapper depending on binding. In C#, it can become `int` plus `PropertyNameSpecified`, or `int?` if the generator/options support nullable mapping.
 
-Ví dụ C# generated class có thể có pattern:
+Example C# generated class pattern:
 
 ```csharp
 public int Quantity { get; set; }
@@ -227,19 +227,19 @@ public int Quantity { get; set; }
 public bool QuantitySpecified { get; set; }
 ```
 
-Nếu QuantitySpecified là false, serializer có thể bỏ element khỏi XML; nếu true, nó serialize giá trị (kể cả zero). Nếu developer chỉ set Quantity = 0 mà quên set QuantitySpecified = true, server có thể nhận element absent thay vì zero.
+If `QuantitySpecified` is `false`, the serializer may omit the element from XML; if `true`, it serializes the value (including zero). If a developer sets `Quantity = 0` but forgets `QuantitySpecified = true`, the server may receive an absent element instead of zero.
 
-Không được coi 0, false, empty string và element absent là một trạng thái.
+Never treat `0`, `false`, empty string, and an absent element as the same state.
 
-### 5.3. xs:sequence, xs:all và xs:choice
+### 5.3. xs:sequence, xs:all, and xs:choice
 
-| XSD compositor | Semantics | Rủi ro interoperability |
+| XSD Compositor | Semantics | Interoperability Risk |
 |---|---|---|
-| xs:sequence | Elements theo thứ tự khai báo | Serializer phải tuân thủ order |
-| xs:all | Các element có thể xuất hiện theo thứ tự bất kỳ trong giới hạn schema | Generator vẫn có thể serialize một thứ tự cố định |
-| xs:choice | Chọn một nhánh (hoặc số lượng theo min/maxOccurs) | Generated choice wrappers/identifiers khác nhau |
+| `xs:sequence` | Elements in declared order | Serializers must respect order |
+| `xs:all` | Elements may appear in any order within schema constraints | Generators may still serialize a fixed order |
+| `xs:choice` | Select one branch (or count per min/maxOccurs) | Generated choice wrappers/identifiers vary |
 
-Ví dụ choice:
+Choice example:
 
 ```xml
 <xs:choice>
@@ -248,9 +248,9 @@ Ví dụ choice:
 </xs:choice>
 ```
 
-JAXB có thể tạo một property chung, JAXBElement variants hoặc annotations cho alternatives; .NET có thể tạo choice identifier enum cùng nhiều properties; Zeep có thể yêu cầu object tương ứng element đã chọn. Không kỳ vọng model class giống nhau. Hãy xác minh XML chỉ chứa lựa chọn hợp lệ và không serialize cả hai alternatives.
+JAXB may generate a shared property, `JAXBElement` variants, or annotations for alternatives; .NET may generate a choice identifier enum alongside multiple properties; Zeep may require an object matching the chosen element. Do not expect identical model classes. Verify that the XML contains only the valid choice and does not serialize both alternatives.
 
-### 5.4. Repeating elements và arrays/lists
+### 5.4. Repeating Elements and Arrays/Lists
 
 XSD:
 
@@ -261,9 +261,9 @@ XSD:
             maxOccurs="unbounded"/>
 ```
 
-có thể sinh List<OrderLine> trong Java, collection/array trong C#, và list trong Python object model. Hãy thống nhất zero items biểu diễn container absent hay empty; thứ tự repeated elements; duplicates có được phép; maxOccurs; pagination/chunking cho danh sách lớn.
+can produce `List<OrderLine>` in Java, a collection/array in C#, and a list in Python object models. Agree on whether zero items means an absent or empty container; order of repeated elements; whether duplicates are permitted; `maxOccurs`; and pagination/chunking for large lists.
 
-Đừng nhầm repeated sibling elements với wrapper element. Hai XML shape sau khác schema:
+Do not confuse repeated sibling elements with a wrapper element. These two XML shapes have different schemas:
 
 ```xml
 <ord:lines>
@@ -277,28 +277,28 @@ có thể sinh List<OrderLine> trong Java, collection/array trong C#, và list t
 <ord:line>...</ord:line>
 ```
 
-### 5.5. Enum và unknown values
+### 5.5. Enums and Unknown Values
 
-XSD enumeration có thể sinh Java enum, C# enum hoặc string/dynamic value ở Python. Khác biệt xảy ra khi server thêm enum value mới nhưng client generated cũ chưa biết giá trị.
+An XSD enumeration may generate a Java enum, C# enum, or string/dynamic value in Python. Divergence occurs when the server adds a new enum value that older generated clients do not yet recognize.
 
-Cần quyết định enum có đóng hay mở; client cũ gặp unknown value sẽ reject, giữ raw string hay mapping fallback; có cần versioned schema/operation cho thay đổi breaking; có quy ước unknown/other value trong contract không.
+Decide whether enums are closed or open; whether older clients encountering an unknown value reject, preserve the raw string, or map a fallback; whether versioned schemas/operations are needed for breaking changes; and whether the contract defines an `UNKNOWN`/`OTHER` value.
 
-Nếu consumer phải forward-compatible, cân nhắc string + validation/documentation hoặc extension pattern được contract hỗ trợ thay vì giả định mọi generator xử lý unknown enum giống nhau.
+If consumers must be forward-compatible, consider `string` + validation/documentation or a contract-supported extension pattern rather than assuming every generator handles unknown enums the same way.
 
-### 5.6. xs:date, xs:dateTime, timezone và duration
+### 5.6. xs:date, xs:dateTime, Timezone, and Duration
 
-Đây là lỗi liên nền tảng rất phổ biến:
+This is a very common cross-platform pitfall:
 
-| XSD type | Ý nghĩa | Kiểu ngôn ngữ thường gặp |
+| XSD Type | Meaning | Common Language Types |
 |---|---|---|
-| xs:date | Ngày lịch, không có time-of-day | LocalDate, DateOnly, Python date |
-| xs:time | Giờ trong ngày | LocalTime, TimeOnly, Python time |
-| xs:dateTime | Ngày + giờ, timezone có thể có/không | XMLGregorianCalendar, DateTime/DateTimeOffset, Python datetime |
-| xs:duration | Khoảng thời gian theo XML Schema | Duration/custom wrapper |
+| `xs:date` | Calendar date, no time-of-day | `LocalDate`, `DateOnly`, Python `date` |
+| `xs:time` | Time of day | `LocalTime`, `TimeOnly`, Python `time` |
+| `xs:dateTime` | Date + time, timezone optional or present | `XMLGregorianCalendar`, `DateTime`/`DateTimeOffset`, Python `datetime` |
+| `xs:duration` | Time duration per XML Schema | `Duration`/custom wrapper |
 
-Không map xs:date sang Instant nếu contract chỉ nói ngày lịch. Instant đại diện một thời điểm UTC; ngày lịch không có timezone. Với xs:dateTime, phải xác định timezone bắt buộc hay tùy chọn và quy tắc normalized UTC. Không để server hiểu timestamp không offset theo timezone mặc định JVM/OS.
+Do not map `xs:date` to `Instant` if the contract specifies only a calendar date. `Instant` represents a UTC point in time; calendar dates have no timezone. For `xs:dateTime`, specify whether timezone is required or optional and define UTC normalization rules. Never let the server interpret offsetless timestamps using the JVM/OS default timezone.
 
-Các ví dụ XML:
+XML examples:
 
 ```xml
 <!-- Date only -->
@@ -311,11 +311,11 @@ Các ví dụ XML:
 <ord:createdAt>2026-11-27T16:30:00+07:00</ord:createdAt>
 ```
 
-Các biểu diễn có offset tương đương có thể chỉ cùng một instant, nhưng chúng không thể thay thế ý nghĩa date-only. Test ngày nhuận, midnight, offset và timezone transition phù hợp hệ thống.
+Representations with equivalent offsets can refer to the same instant, yet they cannot substitute for date-only semantics. Test leap days, midnight, offsets, and timezone transitions relevant to the system.
 
-### 5.7. Decimal, precision và rounding
+### 5.7. Decimal, Precision, and Rounding
 
-xs:decimal là số thập phân chính xác theo lexical decimal, không phải floating-point binary. Java BigDecimal, .NET decimal và Python Decimal thường phù hợp hơn double/float cho tiền tệ.
+`xs:decimal` is an exact decimal number in lexical form, not binary floating-point. Java `BigDecimal`, .NET `decimal`, and Python `Decimal` are typically much better suited than `double`/`float` for monetary values.
 
 ```xml
 <xs:simpleType name="Money">
@@ -327,55 +327,55 @@ xs:decimal là số thập phân chính xác theo lexical decimal, không phải
 </xs:simpleType>
 ```
 
-Test cần xác minh giới hạn digits/fraction, số âm, rounding và lexical formats. Không dùng double rồi kỳ vọng serialize/decode giữ decimal chính xác. Quy tắc rounding thuộc business contract; XSD facets chỉ giới hạn lexical/value space.
+Tests must verify digit/fraction limits, negative numbers, rounding, and lexical formats. Do not use `double` and expect serialization/decoding to preserve exact decimals. Rounding rules belong to the business contract; XSD facets only constrain lexical/value spaces.
 
-### 5.8. QName, any và wildcard schema
+### 5.8. QName, any, and Wildcard Schemas
 
-XSD xs:QName là một giá trị có namespace URI và local name, được viết bằng prefix trong XML lexical form. Prefix phải được khai báo; generated code có thể biểu diễn QName bằng javax.xml.namespace.QName hoặc kiểu tương ứng ở .NET/Python.
+XSD `xs:QName` is a value carrying a namespace URI and local name, written with a prefix in XML lexical form. The prefix must be declared; generated code may represent `QName` via `javax.xml.namespace.QName` or an equivalent type in .NET/Python.
 
-Với xs:any hoặc xs:anyAttribute, schema cho phép extension content. Các generator có thể map nội dung mở sang DOM Element, XmlElement, XmlAnyElement, lxml element hoặc object tùy stack. Interoperability test cần xác minh:
+With `xs:any` or `xs:anyAttribute`, the schema permits extension content. Generators may map open content to DOM `Element`, `XmlElement`, `XmlAnyElement`, `lxml` elements, or objects depending on the stack. Interoperability tests must verify:
 
-- Namespace của extension element được bảo toàn.
-- Nội dung lạ không bị silently drop khi client parse rồi serialize lại.
-- processContents/namespace constraints của wildcard được tôn trọng.
-- Server xử lý unknown extension theo policy đã công bố.
+- The namespace of extension elements is preserved.
+- Unknown content is not silently dropped when a client parses and re-serializes.
+- Wildcard `processContents`/namespace constraints are honored.
+- The server handles unknown extensions per the published policy.
 
-Dùng wildcard có chủ đích và giới hạn namespace/size. Một schema quá mở có thể làm client không biết phải validate hay authorize extension như thế nào.
+Use wildcards intentionally and bound namespaces/sizes. Overly permissive schemas leave clients unsure how to validate or authorize extensions.
 
-### 5.9. Binary, base64 và attachments
+### 5.9. Binary, Base64, and Attachments
 
-XSD xs:base64Binary có thể được ánh xạ thành byte[], byte[], bytes hoặc stream/wrapper. Khi dùng inline base64, XML payload chứa chuỗi Base64; khi dùng MTOM/XOP, SOAP package có thể tham chiếu MIME part bên ngoài.
+XSD `xs:base64Binary` can be mapped to `byte[]`, `byte[]`, `bytes`, or streams/wrappers. When using inline base64, the XML payload contains a Base64 string; when using MTOM/XOP, the SOAP package may reference an external MIME part.
 
-Đó là hai wire representation khác nhau. Client phải hỗ trợ đúng cơ chế server công bố. Kiểm tra byte content, media type, content ID, size limit và cleanup; không chỉ assert rằng property generated không null.
+These are two distinct wire representations. The client must support the exact mechanism published by the server. Verify byte content, media type, content ID, size limits, and cleanup; do not merely assert that the generated property is non-null.
 
-## 6. Toolchain sinh client ngoài Java
+## 6. Non-Java Client Generation Toolchains
 
-Tạo client từ **WSDL artifact phát hành**. Ghi lại version toolchain và options để việc build client có thể lặp lại.
+Generate clients from the **released WSDL artifact**. Record toolchain versions and options so client generation is reproducible.
 
 ### 6.1. Java JAXB/XJC
 
-XJC tạo Java model từ XSD; JAXB annotations và binding files điều khiển package/type mapping. Cùng schema nhưng thay package mapping hoặc JAXB version có thể thay đổi generated source mà không đổi XML contract.
+XJC generates Java models from XSD; JAXB annotations and binding files control package/type mapping. With the same schema, changing package mappings or JAXB versions can alter generated sources without changing the XML contract.
 
-Ví dụ gọi client qua Spring-WS không nhất thiết phải dùng SOAP stack sinh từ WSDL: ứng dụng có thể dùng JAXB generated classes với WebServiceTemplate, SOAPActionCallback và một WebServiceMessageSender. Spring-WS tập trung vào document-driven SOAP messaging; không bắt buộc sử dụng generated JAX-WS proxy.
+Calling a service from a Spring-WS client does not require a WSDL-generated SOAP stack: the application can use JAXB-generated classes with `WebServiceTemplate`, `SOAPActionCallback`, and a `WebServiceMessageSender`. Spring-WS focuses on document-driven SOAP messaging; generated JAX-WS proxies are not required.
 
-### 6.2. .NET và dotnet-svcutil
+### 6.2. .NET and dotnet-svcutil
 
-Các dự án .NET có thể dùng dotnet-svcutil để tạo proxy/client code từ metadata WSDL. Tool tạo operation methods, request/response types, serializer attributes và cấu hình binding/endpoint. Một số dự án cũ dùng svcutil.exe cùng WCF tooling.
+.NET projects can use `dotnet-svcutil` to generate proxy/client code from WSDL metadata. The tool generates operation methods, request/response types, serializer attributes, and binding/endpoint configuration. Some legacy projects use `svcutil.exe` with WCF tooling.
 
-Ví dụ quy trình tổng quát:
+General workflow example:
 
 ```powershell
 dotnet tool install --global dotnet-svcutil
 dotnet-svcutil https://partner.example.org/orders.wsdl
 ```
 
-Lệnh/options cụ thể tùy SDK và target framework. Sau khi sinh code, xem generated configuration/binding: SOAP version, message encoding, security mode, endpoint URI và SOAPAction. Không commit endpoint URL dev/secret trong generated config.
+Exact commands/options depend on the SDK and target framework. After generating code, inspect the generated configuration/bindings: SOAP version, message encoding, security mode, endpoint URI, and `SOAPAction`. Never commit dev endpoint URLs or secrets in generated configs.
 
-.NET generated client có thể dùng XmlSerializer hoặc DataContractSerializer tùy tool/options. Hãy kiểm tra attributes và serialization output; class C# không bảo đảm tự động serialize đúng tất cả schema constructs.
+A .NET generated client may use `XmlSerializer` or `DataContractSerializer` depending on tool/options. Inspect attributes and serialization output; a C# class does not automatically guarantee accurate serialization of every schema construct.
 
 ### 6.3. Python Zeep
 
-Zeep consume WSDL/XSD và tạo service proxy/dynamic types. Ví dụ:
+Zeep consumes WSDL/XSD and builds a service proxy/dynamic types. Example:
 
 ```python
 from zeep import Client
@@ -399,39 +399,38 @@ result = service.SubmitOrder(
 print(result)
 ```
 
-Đây là skeleton để minh họa WSDL-driven client. Chính xác tên operation/argument shape do WSDL binding/type definitions quyết định. Không tắt TLS verification cho convenience; cấu hình CA/test certificates thích hợp. Zeep có thể introspect service/types để xem signature được tạo từ WSDL.
+This is a skeleton illustrating a WSDL-driven client. Exact operation names/argument shapes are governed by WSDL binding/type definitions. Never disable TLS verification for convenience; configure appropriate CA/test certificates. Zeep can introspect services/types to inspect signatures created from the WSDL.
 
-### 6.4. SoapUI và raw SOAP client
+### 6.4. SoapUI and Raw SOAP Clients
 
-SoapUI hoặc công cụ SOAP-capable tương đương hữu ích để import WSDL, tạo sample requests, chỉnh Header và lưu raw request/response. Dùng chúng để kiểm tra contract độc lập với generated code; nếu SoapUI thành công nhưng generated .NET client fail, hãy so sánh raw wire XML và transport/security configuration.
+SoapUI or an equivalent SOAP-capable tool is useful for importing a WSDL, generating sample requests, editing Headers, and saving raw requests/responses. Use them to test the contract independently of generated code; if SoapUI succeeds while a generated .NET client fails, compare the raw wire XML and transport/security configuration.
 
-Raw HTTP/SOAP fixture cũng hữu ích trong CI, nhưng phải đảm bảo Content-Type, SOAPAction và Envelope version phù hợp binding. Không chỉ gửi XML Body trần khi endpoint cần SOAP Envelope.
+Raw HTTP/SOAP fixtures are also useful in CI, provided `Content-Type`, `SOAPAction`, and Envelope version match the binding. Do not send a bare XML Body when the endpoint expects a SOAP Envelope.
 
-### 6.5. Phiên bản generator là một dependency
+### 6.5. Generator Version Is a Dependency
 
-Lưu trong integration test documentation:
+Record in integration test documentation:
 
 - WSDL/XSD artifact hash/version.
-- Java/JDK và JAXB/XJC version.
-- .NET SDK/dotnet-svcutil version hoặc WCF package versions.
-- Python/ZeeP versions và transport dependencies.
+- Java/JDK and JAXB/XJC versions.
+- .NET SDK/`dotnet-svcutil` version or WCF package versions.
+- Python/Zeep versions and transport dependencies.
 - Code generation options/binding files.
-- SOAP version, endpoint URI profile và WS-* requirements.
+- SOAP version, endpoint URI profile, and WS-* requirements.
 
-Khi update generator, diff generated source và raw serialized XML. Không chấp nhận thay đổi behavior chỉ vì source code diff trông có vẻ là refactor.
+When upgrading a generator, diff both the generated source and the raw serialized XML. Do not accept behavioral shifts just because the source diff looks like a refactor.
 
+## 7. Testing the Spring-WS Server with Requests from Non-Java Clients
 
-## 7. Kiểm thử Spring-WS server bằng request từ client ngoài Java
+The most reliable way to verify interoperability is taking raw requests produced by a real client (or real generator) and sending them to the Spring-WS server. Three complementary test layers exist:
 
-Cách chắc chắn để xác minh interoperability là lấy raw request được tạo từ client thực (hoặc generator thực) rồi gửi tới Spring-WS server. Có ba lớp test bổ trợ:
+1. **Generated-client tests:** use the WSDL-generated client to call a test/staging endpoint.
+2. **Wire fixture tests:** store real SOAP requests/responses and replay them in integration tests.
+3. **Cross-stack round-trip tests:** non-Java client sends a request, Spring-WS returns a response, and the client deserializes and asserts the business result.
 
-1. **Generated-client test:** dùng client được sinh từ WSDL gọi endpoint test/staging.
-2. **Wire fixture test:** lưu request/response SOAP thực tế, replay trong integration tests.
-3. **Cross-stack round-trip:** client ngoài Java gửi request, Spring-WS trả response, client deserialize và assert business result.
+### 7.1. Illustrative Spring-WS Endpoint
 
-### 7.1. Endpoint Spring-WS minh họa
-
-Giả sử contract có request:
+Suppose the contract has the request:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -442,7 +441,7 @@ Giả sử contract có request:
 </ord:SubmitOrderRequest>
 ```
 
-Endpoint có thể xử lý bằng JAXB generated class:
+The endpoint can process it using JAXB-generated classes:
 
 ```java
 @Endpoint
@@ -467,17 +466,17 @@ public class OrdersEndpoint {
 }
 ```
 
-Class request/response minh họa là types được sinh từ XSD hoặc model có XML binding phù hợp. Endpoint nhận XML đã được Spring-WS parse/unmarshal; client ngoài Java không cần biết tên class Java, constructor hay package.
+The illustrative request/response classes are types generated from the XSD or models with matching XML bindings. The endpoint receives XML already parsed/unmarshalled by Spring-WS; non-Java clients need no knowledge of Java class names, constructors, or packages.
 
-### 7.2. Contract tests trên server
+### 7.2. Server-Side Contract Tests
 
-MockWebServiceClient có thể test message pipeline trong JVM, nhưng không mô phỏng toàn bộ wire request từ .NET/Python serializer. Lưu một số SOAP envelopes đã được tạo bởi external clients và validate/replay qua server.
+`MockWebServiceClient` can test the message pipeline inside the JVM, but it does not emulate every wire request from a .NET/Python serializer. Store several SOAP envelopes captured from external clients and validate/replay them against the server.
 
-Test nên assert QName/namespace của Body root; element presence/absence/nil/order; numeric/date/time values; headers/SOAPAction nếu binding yêu cầu; response payload/Fault detail; và việc domain service chỉ chạy khi message hợp lệ.
+Tests should assert Body root QName/namespace; element presence/absence/nil/order; numeric/date/time values; headers/`SOAPAction` if required by the binding; response payload/Fault detail; and that the domain service runs only when the message is valid.
 
-### 7.3. HTTP endpoint smoke test
+### 7.3. HTTP Endpoint Smoke Test
 
-Một request thật cần đầy đủ HTTP headers phù hợp binding:
+A real request requires full HTTP headers matching the binding:
 
 ```http
 POST /soap/orders HTTP/1.1
@@ -498,47 +497,47 @@ SOAPAction: "urn:orders:SubmitOrder"
 </soap:Envelope>
 ```
 
-Đây là ví dụ SOAP 1.1 qua HTTP. Với SOAP 1.2, Envelope namespace và HTTP Content-Type/action parameter khác. Không copy header SOAP 1.1 sang binding SOAP 1.2.
+This is a SOAP 1.1 over HTTP example. For SOAP 1.2, the Envelope namespace and HTTP `Content-Type`/`action` parameter differ. Do not copy SOAP 1.1 headers onto a SOAP 1.2 binding.
 
-### 7.4. CI pipeline cho generated clients
+### 7.4. CI Pipeline for Generated Clients
 
-1. Download WSDL và toàn bộ XSD imports từ build artifact/version cố định.
-2. Chạy generator .NET/Python/Java với version và options đã pin.
-3. Build generated client.
-4. Gọi endpoint integration environment.
-5. Kiểm tra response object và error mapping.
-6. Lưu sanitized raw SOAP exchange làm fixture/diagnostic artifact.
-7. So sánh contract hash/diff nếu WSDL/XSD thay đổi.
+1. Download the WSDL and all XSD imports from a fixed build artifact/version.
+2. Run the .NET/Python/Java generator with pinned versions and options.
+3. Build the generated client.
+4. Invoke the integration environment endpoint.
+5. Verify response objects and error mapping.
+6. Store sanitized raw SOAP exchanges as fixture/diagnostic artifacts.
+7. Compare contract hashes/diffs if WSDL/XSD changed.
 
-Không chỉ generate code và xác nhận compile. Code có thể compile nhưng serialize XML sai namespace/order/action.
+Do not stop at generating code and confirming compilation. Code can compile while serializing XML with the wrong namespace/order/action.
 
-## 8. Kiểm thử client ngoài Java bằng .NET
+## 8. Testing Non-Java Clients with .NET
 
-Một client .NET generated từ WSDL thường cung cấp proxy methods; generated request/response classes có attributes điều khiển XML serialization. Tên C# property và class không cần giống JAXB model.
+A .NET client generated from WSDL typically provides proxy methods; generated request/response classes carry attributes governing XML serialization. C# property and class names do not have to match the JAXB model.
 
-### 8.1. Sinh service reference
+### 8.1. Generating a Service Reference
 
-Với .NET toolchain có WCF client support, dotnet-svcutil có thể sinh service client từ WSDL hoặc metadata endpoint:
+With a .NET toolchain supporting WCF clients, `dotnet-svcutil` can generate a service client from a WSDL or metadata endpoint:
 
 ```powershell
 dotnet tool install --global dotnet-svcutil
 dotnet-svcutil https://partner.example.org/orders.wsdl
 ```
 
-Có thể dùng Visual Studio Connected Services hoặc metadata tooling phù hợp target framework. Với legacy .NET Framework, svcutil.exe là công cụ thường gặp.
+You can use Visual Studio Connected Services or metadata tooling appropriate for the target framework. For legacy .NET Framework, `svcutil.exe` is the common tool.
 
-Khi generate, kiểm tra tool output và configuration:
+When generating, check the tool output and configuration:
 
-- Binding SOAP 1.1/1.2 có khớp service không.
-- Message encoding là text XML hay MTOM.
-- Endpoint address đúng môi trường không.
-- Security mode/credentials có đúng contract không.
-- SOAPAction/operation action có đúng.
-- WSDL/XSD imports có resolve được từ network/build agent.
+- Does the SOAP 1.1/1.2 binding match the service?
+- Is message encoding text XML or MTOM?
+- Is the endpoint address accurate for the environment?
+- Do security mode/credentials match the contract?
+- Are `SOAPAction`/operation actions right?
+- Do WSDL/XSD imports resolve from the network/build agent?
 
-### 8.2. Gọi client .NET sinh tự động
+### 8.2. Invoking the Generated .NET Client
 
-Code cụ thể phụ thuộc tên proxy và method generator tạo; mẫu tổng quát WCF-style:
+Exact code depends on proxy and method names created by the generator; general WCF-style pattern:
 
 ```csharp
 var binding = new BasicHttpBinding(BasicHttpSecurityMode.Transport);
@@ -562,36 +561,35 @@ if (response.Status != "ACCEPTED")
 }
 ```
 
-Đây là minh họa WCF-style proxy; constructor, async method, binding name và generated property names phụ thuộc WSDL/generator. Không copy nguyên code nếu source generated client có API khác.
+This illustrates a WCF-style proxy; constructors, async methods, binding names, and generated property names depend on the WSDL/generator. Do not copy verbatim if your generated client source has a different API.
 
-### 8.3. Kiểm tra raw XML khi .NET client gặp lỗi
+### 8.3. Inspecting Raw XML When a .NET Client Fails
 
-Khi proxy .NET gọi Spring-WS thất bại:
+When a .NET proxy fails calling Spring-WS:
 
-- Bật message logging/tracing ở môi trường test và masking.
-- Đọc SOAP Envelope thực tế gửi đi.
-- So sánh namespace URI, element order, absent/nil fields và SOAPAction.
-- Kiểm tra Specified flags hoặc serializer attributes.
-- Kiểm tra binding version và Content-Type.
-- Kiểm tra Fault detail/body server trả về.
-- Xác minh client không dùng endpoint address dev/internal từ WSDL.
+- Enable message logging/tracing in the test environment with masking.
+- Read the actual outbound SOAP Envelope.
+- Compare namespace URIs, element order, absent/nil fields, and `SOAPAction`.
+- Check `Specified` flags or serializer attributes.
+- Check binding version and `Content-Type`.
+- Inspect the Fault detail/body returned by the server.
+- Verify the client is not using a dev/internal endpoint address from the WSDL.
 
-Đừng sửa generated code bằng tay như giải pháp lâu dài nếu issue đến từ WSDL mapping. Ưu tiên chỉnh contract hoặc generator customization/binding options, rồi regenerate để thay đổi có thể tái lập.
+Do not hand-edit generated code as a permanent fix if the issue stems from WSDL mapping. Prefer adjusting the contract or generator customizations/binding options, then regenerate so changes remain reproducible.
 
+## 9. Testing Python Zeep Clients
 
-## 9. Kiểm thử client Python Zeep
+Zeep reads WSDL/XSD to construct a service proxy and dynamic types. This provides a Java-independent way to verify the contract. Zeep documentation describes support for SOAP 1.1/1.2; WS-Addressing, WS-Security, and attachments have specific support levels that must be checked for the pinned version.
 
-Zeep đọc WSDL/XSD để xây dựng service proxy và dynamic types. Đây là cách độc lập với Java để xác minh contract. Tài liệu Zeep mô tả hỗ trợ SOAP 1.1/1.2; WS-Addressing, WS-Security và attachments có mức hỗ trợ riêng, cần kiểm tra theo version đã pin.
-
-### 9.1. Inspect WSDL trước khi gọi
+### 9.1. Inspect the WSDL Before Calling
 
 ```bash
 python -mzeep https://api.example.org/soap/orders.wsdl
 ```
 
-Lệnh introspection giúp xem service, port, binding, operations và type signatures mà Zeep nhận diện. Nếu không thấy operation mong muốn, kiểm tra WSDL service/port và binding trước khi sửa request code.
+This introspection command shows services, ports, bindings, operations, and type signatures recognized by Zeep. If the expected operation is missing, check WSDL service/port and binding before changing request code.
 
-### 9.2. Gọi operation
+### 9.2. Invoking an Operation
 
 ```python
 from zeep import Client
@@ -621,77 +619,77 @@ response = client.service.SubmitOrder(
 assert response.status == "ACCEPTED"
 ```
 
-Đây là ví dụ dựa trên Zeep service proxy; exact argument names và nested object structure do WSDL định nghĩa. Transport timeout dành cho WSDL/XSD loading khác operation timeout. Session TLS verification giữ bật; dùng CA bundle được quản lý nếu endpoint dùng private CA.
+This example uses the Zeep service proxy; exact argument names and nested object structures are defined by the WSDL. Transport timeout for WSDL/XSD loading differs from operation timeout. Keep session TLS verification enabled; supply a managed CA bundle if the endpoint uses a private CA.
 
-### 9.3. Optional values và xsd:choice trong Zeep
+### 9.3. Optional Values and xsd:choice in Zeep
 
-Zeep có sentinel/value helpers cho trường hợp special như bỏ qua optional element, và helpers cho xsd:choice. Cần đọc datastructures guide của version đang pin thay vì tự set None cho tất cả states.
+Zeep provides sentinel/value helpers for special cases such as omitting an optional element, and helpers for `xsd:choice`. Consult the datastructures guide for your pinned version instead of passing `None` for every state.
 
-Kiểm thử các dạng: bỏ qua element optional; gửi element nil nếu XSD cho phép; gửi empty string; chọn đúng nhánh xs:choice; repeated element zero/one/many; unknown enum hoặc wildcard values nếu schema cho phép.
+Test these variations: omitting an optional element; sending a nil element if allowed by XSD; sending an empty string; picking the exact `xs:choice` branch; zero/one/many repeated elements; and unknown enums or wildcard values if allowed by schema.
 
-Với test cần raw request XML, dùng Zeep plugin/history hoặc Client.create_message() để tạo XML message chưa gửi, rồi so với contract fixture. Không chụp log chứa credentials hoặc PII vào CI artifact.
+For tests needing raw request XML, use Zeep's history/plugin or `Client.create_message()` to build the XML message unsent, then compare against contract fixtures. Never capture logs containing credentials or PII into CI artifacts.
 
-### 9.4. Zeep strict mode và XML security
+### 9.4. Zeep Strict Mode and XML Security
 
-Zeep settings có strict mode và các tùy chọn parsing XML. Không tắt strict hoặc cho phép DTD/external entities chỉ để làm một service không chuẩn chạy được. Trước tiên xác định WSDL/XSD invalid ở đâu và sửa contract/service nếu thuộc quyền kiểm soát; nếu buộc phải có compatibility setting, giới hạn ở client đó và có test regression rõ ràng.
+Zeep settings include strict mode and XML parsing options. Do not disable strict mode or allow DTDs/external entities merely to get a non-standard service working. First pinpoint where the WSDL/XSD is invalid and fix the contract/service if under your control; if a compatibility setting is unavoidable, scope it strictly to that client with an explicit regression test.
 
-Giữ XML external entity protections; chỉ tải WSDL/XSD từ nguồn tin cậy; hạn chế kích thước/độ sâu XML và timeout. Caching WSDL/XSD có ích cho tốc độ nhưng cache cần gắn với contract version để tránh chạy client với schema cũ không được nhận biết.
+Preserve XML external entity protections; fetch WSDL/XSD only from trusted sources; bound XML size/depth and timeouts. WSDL/XSD caching helps performance, though caches must be keyed to contract versions to avoid silently running clients against stale schemas.
 
-## 10. So sánh trực tiếp các kiểu dữ liệu được sinh
+## 10. Direct Comparison of Generated Data Types
 
-Bảng dưới đây mô tả cách ánh xạ **thường gặp**, không phải cam kết cho mọi generator. Mapping chính xác phụ thuộc XSD facets, binding files, command options, serializer và version runtime.
+The table below describes **common** mappings, not guarantees across all generators. Exact mappings depend on XSD facets, binding files, CLI options, serializers, and runtime versions.
 
-| XSD/XML | Java JAXB thường gặp | .NET thường gặp | Python Zeep thường gặp | Điều cần kiểm tra |
+| XSD/XML | Common Java JAXB | Common .NET | Common Python Zeep | What to Check |
 |---|---|---|---|---|
-| xs:string | String | string | str | Encoding, empty/absent |
-| xs:boolean | boolean/Boolean | bool/bool? | bool | true/false lexical và absent |
-| xs:int | int/Integer | int/int? + Specified | int | Range và presence |
-| xs:long | long/Long | long/long? | int | 64-bit range |
-| xs:decimal | BigDecimal | decimal | Decimal | Precision/fractionDigits |
-| xs:date | XMLGregorianCalendar hoặc binding tùy chỉnh | DateOnly/DateTime tùy tool | date | Không gán timezone |
-| xs:dateTime | XMLGregorianCalendar/calendar type | DateTime/DateTimeOffset tùy tool | datetime | Offset/UTC/naive timestamp |
-| xs:base64Binary | byte[] | byte[] | bytes | Binary vs MTOM |
-| xs:QName | javax.xml.namespace.QName | XmlQualifiedName | QName object | Namespace URI/local name |
-| xs:enum restriction | Java enum hoặc string | enum/string | str/dynamic type | Unknown values |
-| xs:choice | JAXBElement/choice binding | choice identifier/alternative fields | compound/choice helper | Chỉ một branch hợp lệ |
-| xs:any | DOM/Element/custom type | XmlElement/Any | lxml/object | Namespace wildcard policy |
-| repeated element | List<T> | collection/array | list | Empty vs absent, order |
+| `xs:string` | `String` | `string` | `str` | Encoding, empty/absent |
+| `xs:boolean` | `boolean`/`Boolean` | `bool`/`bool?` | `bool` | `true`/`false` lexical form and absent |
+| `xs:int` | `int`/`Integer` | `int`/`int?` + `Specified` | `int` | Range and presence |
+| `xs:long` | `long`/`Long` | `long`/`long?` | `int` | 64-bit range |
+| `xs:decimal` | `BigDecimal` | `decimal` | `Decimal` | Precision/`fractionDigits` |
+| `xs:date` | `XMLGregorianCalendar` or custom binding | `DateOnly`/`DateTime` depending on tool | `date` | Do not attach timezone |
+| `xs:dateTime` | `XMLGregorianCalendar`/calendar type | `DateTime`/`DateTimeOffset` depending on tool | `datetime` | Offset/UTC/naive timestamp |
+| `xs:base64Binary` | `byte[]` | `byte[]` | `bytes` | Binary vs. MTOM |
+| `xs:QName` | `javax.xml.namespace.QName` | `XmlQualifiedName` | QName object | Namespace URI/local name |
+| `xs:enum` restriction | Java enum or string | enum/string | `str`/dynamic type | Unknown values |
+| `xs:choice` | `JAXBElement`/choice binding | choice identifier/alternative fields | compound/choice helper | Only one valid branch |
+| `xs:any` | DOM/`Element`/custom type | `XmlElement`/Any | `lxml`/object | Namespace wildcard policy |
+| repeated element | `List<T>` | collection/array | `list` | Empty vs. absent, order |
 
-### 10.1. Generated code khác không có nghĩa là contract khác
+### 10.1. Different Generated Code Does Not Mean a Different Contract
 
-Ví dụ, Java có thể expose method `getDeliveryDate()` trả XMLGregorianCalendar; .NET expose property DeliveryDate; Python Zeep trả object date/datetime. Cả ba có thể serialize thành lexical XML tương thích.
+For example, Java may expose `getDeliveryDate()` returning `XMLGregorianCalendar`; .NET exposes property `DeliveryDate`; Python Zeep returns a `date`/`datetime` object. All three can serialize into compatible lexical XML.
 
-Không viết test yêu cầu field/method name giống nhau giữa ngôn ngữ. Test wire XML và business semantics.
+Do not write tests requiring field/method names to match across languages. Test wire XML and business semantics.
 
-### 10.2. Binding customizations có thể làm lệch behavior
+### 10.2. Binding Customizations Can Shift Behavior
 
-JAXB external binding file, XJC plugins, .NET serializer options hoặc Zeep custom settings có thể thay đổi generated code behavior. Lưu customization trong source control và test raw serialization. Nếu một platform cần manual mapping layer để giữ schema semantics, đặt mapping này trong adapter/service boundary, không leak vào domain model.
+JAXB external binding files, XJC plugins, .NET serializer options, or Zeep custom settings can alter generated code behavior. Store customizations in source control and test raw serialization. If one platform requires a manual mapping layer to preserve schema semantics, keep that mapping at the adapter/service boundary rather than leaking it into the domain model.
 
-## 11. SOAPAction, SOAP version và HTTP binding
+## 11. SOAPAction, SOAP Version, and HTTP Binding
 
-SOAPAction là nơi client ngoài Java thường gặp mismatch do WSDL/binding/runtime convention khác nhau.
+`SOAPAction` is where non-Java clients often hit mismatches due to differing WSDL/binding/runtime conventions.
 
 ### 11.1. SOAP 1.1
 
-SOAP 1.1 over HTTP thường truyền SOAPAction qua HTTP header. Binding có thể khai báo action cho operation; client generated dùng giá trị đó khi invoke. Nếu header thiếu hoặc sai và server mapping dựa SOAPAction, dispatcher có thể không chọn operation đúng dù Body XML hợp lệ.
+SOAP 1.1 over HTTP typically passes `SOAPAction` in an HTTP header. The binding may declare an action per operation; generated clients send that value on invocation. If the header is missing or wrong and server mapping relies on `SOAPAction`, the dispatcher may fail to select the right operation even with a valid Body XML.
 
 ### 11.2. SOAP 1.2
 
-SOAP 1.2 dùng content type application/soap+xml; action có thể được biểu diễn như parameter của content type theo SOAP 1.2 HTTP binding. Đừng giả định header SOAPAction của SOAP 1.1 luôn xuất hiện.
+SOAP 1.2 uses content type `application/soap+xml`; action can be represented as a content type parameter per the SOAP 1.2 HTTP binding. Do not assume SOAP 1.1's `SOAPAction` header is always present.
 
-### 11.3. Kiểm tra cả body và action
+### 11.3. Checking Both Body and Action
 
-Một compatibility test cần xác minh SOAP Envelope namespace đúng version; HTTP Content-Type đúng binding; SOAPAction/action parameter đúng WSDL binding; Body root QName đúng operation message; response content type và SOAP version tương ứng; Fault status/body được client parser nhận đúng.
+A compatibility test must verify that the SOAP Envelope namespace matches the version; HTTP `Content-Type` matches the binding; `SOAPAction`/`action` parameter matches the WSDL binding; Body root QName matches the operation message; response content type and SOAP version align; and Fault status/body are parsed properly by the client.
 
-Nếu server mapping dùng payload root QName, SOAPAction sai có thể không ảnh hưởng endpoint selection nhưng vẫn vi phạm contract/interoperability với partner khác. Hãy kiểm tra action khi WSDL định nghĩa nó, không chỉ kiểm tra endpoint đã được gọi.
+If server mapping uses the payload root QName, a wrong `SOAPAction` might not break endpoint selection yet still violates the contract/interoperability with other partners. Verify action whenever defined by the WSDL, not merely whether the endpoint was invoked.
 
-## 12. SOAP Headers, WS-Addressing và metadata ngoài Body
+## 12. SOAP Headers, WS-Addressing, and Out-of-Body Metadata
 
-Không phải mọi dữ liệu thuộc SOAP message đều nằm trong Body. Client ngoài Java có thể thêm header block như correlation ID, WS-Addressing Action/To/MessageID, tenant metadata hoặc security tokens. Spring-WS endpoint/interceptors có thể đọc các headers này.
+Not all data in a SOAP message lives in the Body. Non-Java clients may add header blocks such as correlation IDs, WS-Addressing `Action`/`To`/`MessageID`, tenant metadata, or security tokens. Spring-WS endpoints/interceptors can read these headers.
 
-### 12.1. SOAP Header là XML có QName và role
+### 12.1. SOAP Headers Are XML with QName and Role
 
-Ví dụ:
+Example:
 
 ```xml
 <soap:Envelope
@@ -709,38 +707,38 @@ Ví dụ:
 </soap:Envelope>
 ```
 
-Header QName gồm namespace URI + local name. Prefix có thể thay đổi. Các SOAP roles/actor và mustUnderstand semantics cũng quan trọng; một header block nhắm tới receiver có thể bắt buộc phải được hiểu.
+A Header QName consists of namespace URI + local name. Prefixes may vary. SOAP `role`/`actor` and `mustUnderstand` semantics also matter; a header block targeted at a receiver may be mandatory to understand.
 
-### 12.2. WS-Addressing không phải SOAPAction
+### 12.2. WS-Addressing Is Not SOAPAction
 
-WS-Addressing là một bộ SOAP header properties như Action, To, MessageID, RelatesTo và ReplyTo. SOAPAction trong binding/HTTP có thể liên quan operation action nhưng không tự động thay thế toàn bộ WS-Addressing.
+WS-Addressing is a set of SOAP header properties such as `Action`, `To`, `MessageID`, `RelatesTo`, and `ReplyTo`. `SOAPAction` in the binding/HTTP may relate to the operation action, yet does not automatically substitute for full WS-Addressing.
 
-Hai phía phải thống nhất:
+Both sides must agree on:
 
-- Có dùng WS-Addressing không và dùng version nào.
-- Action URI cho từng operation.
-- To endpoint URI có được kiểm tra không.
-- ReplyTo/anonymous addressing behavior.
-- MessageID và RelatesTo correlation semantics.
-- Fault mapping nếu action/header không hợp lệ.
+- Whether WS-Addressing is used and which version.
+- Action URI per operation.
+- Whether the `To` endpoint URI is validated.
+- `ReplyTo`/anonymous addressing behavior.
+- `MessageID` and `RelatesTo` correlation semantics.
+- Fault mapping if actions/headers are invalid.
 
-Một client có thể gửi Body đúng nhưng WS-Addressing Action sai, làm endpoint mapping hoặc interceptor từ chối request.
+A client might send a valid Body yet the wrong WS-Addressing `Action`, causing endpoint mapping or an interceptor to reject the request.
 
-### 12.3. Kiểm tra Header bằng raw XML và API
+### 12.3. Inspecting Headers via Raw XML and APIs
 
-Với client generated, xác minh header thực tế thay vì chỉ xem proxy method arguments. .NET/WCF có thể dùng message inspectors/operation contexts; Zeep có SOAP headers/WSA helpers/plugins; Java Spring-WS client có callback/interceptor và SOAP message APIs.
+With generated clients, inspect actual headers rather than only checking proxy method arguments. .NET/WCF can use message inspectors/operation contexts; Zeep has SOAP headers/WSA helpers/plugins; Java Spring-WS clients have callbacks/interceptors and SOAP message APIs.
 
-Nếu server bắt buộc header, hãy test absent, malformed, unsupported role và mustUnderstand. Nếu correlation metadata đi qua header, xác minh nó được đưa vào đúng business/audit context và response có RelatesTo/correlation tương ứng theo contract.
+If the server mandates a header, test absent, malformed, unsupported role, and `mustUnderstand`. If correlation metadata arrives via a header, verify it reaches the right business/audit context and the response carries the corresponding `RelatesTo`/correlation per contract.
 
-## 13. SOAP Fault interoperability và exception mapping
+## 13. SOAP Fault Interoperability and Exception Mapping
 
-Các SOAP stacks có thể chuyển cùng một Fault thành các exception class khác nhau. Không nên đòi Java/.NET/Python ném cùng exception type. Hãy so sánh Fault XML và business outcome.
+Different SOAP stacks translate the same Fault into different exception classes. Do not require Java/.NET/Python to throw the exact same exception type. Compare the Fault XML and business outcome.
 
-SOAP 1.1 Fault thường chứa faultcode, faultstring, faultactor (optional) và detail. SOAP 1.2 Fault có Code, Reason, Node/Role tùy cấu trúc, và Detail.
+A SOAP 1.1 Fault typically contains `faultcode`, `faultstring`, `faultactor` (optional), and `detail`. A SOAP 1.2 Fault has `Code`, `Reason`, optional `Node`/`Role`, and `Detail`.
 
-### 13.1. Fault detail cần là contract
+### 13.1. Fault Detail Must Be Part of the Contract
 
-Ví dụ XSD có thể định nghĩa:
+Example XSD definition:
 
 ```xml
 <xs:element name="OrderFault">
@@ -754,66 +752,66 @@ Ví dụ XSD có thể định nghĩa:
 </xs:element>
 ```
 
-Spring-WS server nên map application errors thành SOAP Fault detail có namespace và fields ổn định. Client .NET/Python/Java đọc detail và ánh xạ sang exception/domain result theo implementation riêng.
+The Spring-WS server should map application errors to a SOAP Fault detail with a stable namespace and fields. .NET/Python/Java clients read the detail and map it to exceptions/domain results per their own implementation.
 
-Không đặt Java class name hoặc Java stack trace vào detail schema. Detail chỉ nên công bố thông tin partner cần xử lý như error code, correlation ID, field violations và retryability nếu contract quy định.
+Never put Java class names or Java stack traces inside the detail schema. Details should expose only information partners need to handle errors, such as error code, correlation ID, field violations, and retryability if defined by the contract.
 
-### 13.2. Test Fault từ cả hai phía
+### 13.2. Testing Faults from Both Sides
 
-| Test origin | Tạo lỗi | Điều cần xác minh |
+| Test Origin | Error Source | What to Verify |
 |---|---|---|
-| Server Spring-WS | Endpoint/exception resolver trả Fault | External client parse code/reason/detail |
-| Client ngoài Java | Gửi malformed request hoặc request bị business reject | Spring-WS trả Fault theo contract |
-| Partner service giả lập | Trả Fault envelope fixture | Java client classify/rethrow đúng |
-| HTTP gateway | Trả non-SOAP status/error page | Client phân biệt transport error với SOAP Fault |
+| Spring-WS server | Endpoint/exception resolver returns Fault | External client parses code/reason/detail |
+| Non-Java client | Sends malformed request or business-rejected request | Spring-WS returns Fault per contract |
+| Mock partner service | Returns Fault envelope fixture | Java client classifies/rethrows properly |
+| HTTP gateway | Returns non-SOAP status/error page | Client distinguishes transport error from SOAP Fault |
 
-Một HTTP 502/503 HTML page không phải SOAP Fault hợp lệ, dù client stack có thể ném exception chung. Nếu client retry theo fault code, hãy bảo đảm lỗi transport được phân loại riêng.
+An HTTP 502/503 HTML page is not a valid SOAP Fault, even though a client stack may throw a generic exception. If the client retries by fault code, ensure transport errors are classified separately.
 
-### 13.3. Fault code không tự quyết định retry
+### 13.3. Fault Code Alone Does Not Dictate Retries
 
-SOAP Server/Receiver Fault có thể là lỗi tạm thời hoặc lỗi business; Client/Sender Fault thường biểu thị request không hợp lệ nhưng cần xem contract detail. Retry phải dựa vào code/detail policy, idempotency key, operation semantics và bounded attempts.
+A SOAP Server/Receiver Fault may be transient or a business failure; a Client/Sender Fault usually indicates an invalid request, yet you must inspect the contract detail. Retries must rely on code/detail policy, idempotency keys, operation semantics, and bounded attempts.
 
-Kiểm thử cả Fault Detail hợp lệ lẫn Detail không nhận diện để client có fallback an toàn. Không retry vô hạn do một partner trả Server Fault liên tục.
+Test both recognized Fault Details and unrecognized Details so clients have a safe fallback. Never retry indefinitely when a partner continuously returns a Server Fault.
 
-## 14. WS-Security và chứng chỉ giữa các SOAP stacks
+## 14. WS-Security and Certificates Across SOAP Stacks
 
-WS-Security message-level security độc lập với ngôn ngữ. XML Signature, XML Encryption, tokens và timestamps cần được serialize/verify theo các profile và canonicalization rules thống nhất.
+WS-Security message-level security is language-independent. XML Signature, XML Encryption, tokens, and timestamps must be serialized/verified under agreed profiles and canonicalization rules.
 
-### 14.1. Các khác biệt thường gặp
+### 14.1. Common Differences
 
-- UsernameToken password text/digest và nonce/created handling.
-- X.509 token inclusion mode (BinarySecurityToken, issuer/serial, thumbprint).
-- Signature algorithms, digest algorithms và canonicalization.
+- `UsernameToken` password text/digest and nonce/created handling.
+- X.509 token inclusion mode (`BinarySecurityToken`, issuer/serial, thumbprint).
+- Signature algorithms, digest algorithms, and canonicalization.
 - Signed parts: Body, Timestamp, To/Action/custom headers.
 - Encryption target/algorithm/key transport.
-- Timestamp TTL, clock skew và replay cache.
-- Trust chain, certificate alias và key identifier.
-- SOAP 1.1/1.2 namespaces và WS-Security policy assertions.
+- Timestamp TTL, clock skew, and replay cache.
+- Trust chain, certificate alias, and key identifier.
+- SOAP 1.1/1.2 namespaces and WS-Security policy assertions.
 
-Một Java client ký message hợp lệ với một certificate không tự động chứng minh .NET/WCF client có cấu hình token/algorithm/parts giống nhau. Cần cross-stack tests bằng credentials test và message fixtures.
+A Java client validly signing a message with a certificate does not automatically prove a .NET/WCF client shares the same token/algorithm/parts configuration. Cross-stack tests with test credentials and message fixtures are required.
 
-### 14.2. TLS broker/HTTPS khác WS-Security
+### 14.2. TLS Broker/HTTPS Differs from WS-Security
 
-HTTPS bảo vệ transport hop giữa client và endpoint (hoặc reverse proxy). WS-Security bảo vệ SOAP message-level content và có thể giữ integrity/confidentiality qua intermediary theo policy. TLS không thay chữ ký message nếu cần end-to-end proof; chữ ký message cũng không thay hostname validation/TLS.
+HTTPS protects the transport hop between client and endpoint (or reverse proxy). WS-Security protects SOAP message-level content and can preserve integrity/confidentiality across intermediaries per policy. TLS does not replace message signatures when end-to-end proof is needed; message signatures do not replace hostname validation/TLS.
 
-### 14.3. Security test matrix
+### 14.3. Security Test Matrix
 
-- Client không có credential → server reject.
-- UsernameToken sai password → reject trước business service.
-- X.509 certificate untrusted/expired → reject.
-- Signature bị thay đổi sau khi ký → reject.
-- Body signed nhưng header routing không ký → test threat model; ký các headers ảnh hưởng nghiệp vụ nếu policy yêu cầu.
-- Timestamp quá hạn/future quá ngưỡng → reject theo clock-skew policy.
-- Replay cùng signed request → replay cache/idempotency policy ngăn duplicate.
-- TLS CA/hostname sai → handshake/connection fail trước SOAP parsing.
+- Client lacks credentials → server rejects.
+- `UsernameToken` wrong password → rejected before business service.
+- X.509 certificate untrusted/expired → rejected.
+- Signature modified after signing → rejected.
+- Body signed while routing header unsigned → test threat model; sign business-affecting headers if required by policy.
+- Timestamp expired/future beyond threshold → rejected per clock-skew policy.
+- Replay of same signed request → replay cache/idempotency policy blocks duplicates.
+- Wrong TLS CA/hostname → handshake/connection fails before SOAP parsing.
 
-Không dùng production private key trong tests hoặc fixtures. Quản lý test certificates/key stores riêng, hạn chế quyền, rotate và không log security header/token/signature material nhạy cảm.
+Never use production private keys in tests or fixtures. Manage separate test certificates/keystores, restrict permissions, rotate them, and never log sensitive security headers/tokens/signature material.
 
-## 15. MTOM/SOAP with Attachments giữa nhiều nền tảng
+## 15. MTOM/SOAP with Attachments Across Platforms
 
-XSD xs:base64Binary có thể được truyền inline trong Body hoặc tối ưu bằng MTOM/XOP. Khi MTOM bật, SOAP Envelope có thể tham chiếu MIME part qua xop:Include và Content-ID.
+XSD `xs:base64Binary` can be transmitted inline in the Body or optimized with MTOM/XOP. When MTOM is enabled, the SOAP Envelope may reference a MIME part via `xop:Include` and `Content-ID`.
 
-### 15.1. Wire representation
+### 15.1. Wire Representation
 
 Inline:
 
@@ -831,31 +829,30 @@ MTOM/XOP:
 </doc:content>
 ```
 
-MIME part đi kèm message, có Content-ID tương ứng. Không coi hai cách truyền giống nhau ở transport layer dù chúng có thể khôi phục cùng binary value trong object model.
+A MIME part accompanies the message with a matching `Content-ID`. Do not treat the two transfer forms as identical at the transport layer even though they restore the same binary value in the object model.
 
-### 15.2. Compatibility checklist cho attachments
+### 15.2. Attachment Compatibility Checklist
 
-- Client có bật MTOM/attachment support?
-- SOAP version và Content-Type multipart/related đúng chưa?
-- XOP Include href có trỏ đúng Content-ID?
-- Content type và filename metadata có ổn định?
-- Binary payload có bị base64 decode/encode hai lần không?
-- Payload size limits ở client, gateway, server, proxy có tương thích?
-- Streaming/temp-file lifecycle có tránh giữ toàn file trong memory không?
-- Signature/encryption policy có bảo vệ attachment content như yêu cầu?
+- Is MTOM/attachment support enabled on the client?
+- Are SOAP version and `Content-Type: multipart/related` accurate?
+- Does `xop:Include` `href` point to the right `Content-ID`?
+- Are content type and file name metadata stable?
+- Is the binary payload accidentally Base64 decoded/encoded twice?
+- Are payload size limits aligned across client, gateway, server, and proxy?
+- Does streaming/temp-file lifecycle avoid holding whole files in memory?
+- Does the signature/encryption policy protect attachment contents as required?
 
-### 15.3. Test với file thực
+### 15.3. Testing with Real Files
 
-Tạo fixture file binary có checksum xác định. Gửi từ client .NET/Python/Java và xác minh server nhận đúng byte length/hash; tạo response attachment ngược lại và verify ở client. Bao phủ file rỗng, file nhỏ, file gần giới hạn, MIME type khác nhau và lỗi content ID.
+Create binary file fixtures with known checksums. Send from .NET/Python/Java clients and verify the server receives the exact byte length/hash; generate response attachments in reverse and verify on the client. Cover empty files, small files, near-limit files, varying MIME types, and invalid content IDs.
 
-Không chỉ test một chuỗi text nhỏ; encoding/caching và buffering behavior có thể khác đáng kể với file lớn.
+Do not test only a tiny text string; encoding/caching and buffering behavior can differ significantly with large files.
 
+## 16. Spring-WS Client Calling a Non-Java Partner Service
 
-## 16. Spring-WS client gọi service của đối tác ngoài Java
+Spring-WS does not need a generated JAX-WS proxy to invoke SOAP. `WebServiceTemplate` can send an XML `Source` directly or marshal JAXB objects, preserving a contract-centric approach.
 
-Spring-WS không cần generated proxy JAX-WS để gọi SOAP. `WebServiceTemplate` có thể gửi XML `Source` trực tiếp hoặc marshal JAXB objects, cho phép giữ contract-centric approach.
-
-### 16.1. Client dùng generated JAXB types
+### 16.1. Client Using Generated JAXB Types
 
 ```java
 @Configuration
@@ -882,9 +879,9 @@ public class PartnerSoapConfiguration {
 }
 ```
 
-Package context là JAXB package được sinh từ partner XSD. Trong production, chọn sender phù hợp cho TLS, authentication, pooling và timeout. Ví dụ chỉ minh họa template + marshaller; không đưa credentials hoặc private keys vào source.
+The package context is the JAXB package generated from the partner's XSD. In production, select an appropriate sender for TLS, authentication, pooling, and timeouts. The example only illustrates template + marshaller; never hardcode credentials or private keys in source.
 
-Gọi service:
+Calling the service:
 
 ```java
 public SubmitOrderResponse submitOrder(
@@ -897,11 +894,11 @@ public SubmitOrderResponse submitOrder(
 }
 ```
 
-SoapActionCallback phù hợp khi binding cần SOAPAction. Nếu partner dùng SOAP 1.2, WS-Addressing action hoặc custom headers, cấu hình đúng theo WSDL/policy; không mặc định callback SOAP 1.1 giải quyết mọi action/header.
+`SoapActionCallback` fits when the binding requires `SOAPAction`. If the partner uses SOAP 1.2, WS-Addressing actions, or custom headers, configure them according to the WSDL/policy; do not assume a SOAP 1.1 callback covers every action/header.
 
-### 16.2. Client gửi XML Source trực tiếp
+### 16.2. Client Sending an XML Source Directly
 
-Nếu không muốn generated JAXB classes quyết định model, có thể gửi XML Source:
+If you do not want generated JAXB classes dictating the model, you can send an XML `Source`:
 
 ```java
 Source request = new StringSource("""
@@ -918,274 +915,272 @@ Source response = template.sendSourceAndReceive(
     responseMessage -> responseMessage.getPayloadSource());
 ```
 
-Cách này hữu ích cho contract-centric integration hoặc XML structures không map thuận tiện sang Java object model. Tuy nhiên, ứng dụng phải quản lý XML creation/parsing/validation rõ ràng. Không nối chuỗi user input vào XML; dùng marshaller/XML writer để escaping và validation đúng.
+This helps for contract-centric integration or XML structures that do not map cleanly to a Java object model. However, the application must explicitly manage XML construction/parsing/validation. Never concatenate user input into XML strings; use a marshaller/XML writer for proper escaping and validation.
 
-### 16.3. Kiểm thử outgoing Java client với MockWebServiceServer
+### 16.3. Testing Outgoing Java Clients with MockWebServiceServer
 
-MockWebServiceServer xác minh request Spring-WS client gửi, và tạo response giả lập. Nó hữu ích cho unit/in-process tests nhưng không thay thế gọi endpoint ngoài Java thật. Với interoperability acceptance, chạy generated client trên runtime/platform thật và xác minh raw exchange.
+`MockWebServiceServer` verifies requests sent by a Spring-WS client and supplies simulated responses. It is useful for unit/in-process tests, yet does not replace calling a real non-Java endpoint. For interoperability acceptance, run generated clients on real runtimes/platforms and verify raw exchanges.
 
-## 17. Cross-platform test matrix
+## 17. Cross-Platform Test Matrix
 
-Một integration plan nên test theo cặp producer/consumer, không chỉ test một stack ở một phía.
+An integration plan should test producer/consumer pairs rather than testing only one stack on one side.
 
-| Producer | Consumer | Mục tiêu |
+| Producer | Consumer | Goal |
 |---|---|---|
-| Spring-WS Java client | Spring-WS server | Baseline same-stack |
+| Spring-WS Java client | Spring-WS server | Same-stack baseline |
 | .NET generated client | Spring-WS server | External client request interoperability |
 | Python Zeep | Spring-WS server | Independent WSDL/XSD interpretation |
 | Spring-WS client | .NET/WCF service | External server response/Fault compatibility |
 | Spring-WS client | Python SOAP service | Cross-stack response parsing |
-| Raw SOAP fixture/SoapUI | Spring-WS server | Wire-level contract independent of generator |
+| Raw SOAP fixture/SoapUI | Spring-WS server | Wire-level contract independent of generators |
 
-### 17.1. Coverage theo operation và message shape
+### 17.1. Coverage by Operation and Message Shape
 
-Với từng operation, ít nhất xác minh:
+For each operation, verify at minimum:
 
-- Một success request/response điển hình.
+- A typical success request/response.
 - Required/optional/nillable element variants.
-- Repeated values và empty collection.
+- Repeated values and empty collections.
 - Decimal precision, date/time/timezone.
-- Namespace and QName correctness.
-- SOAPAction/WS-Addressing if applicable.
-- Business Fault và protocol Fault.
-- Invalid XML/schema và unknown enum/choice.
-- Security valid/invalid nếu service bật WS-Security.
-- Attachment/MTOM nếu operation có binary data.
+- Namespace and QName accuracy.
+- `SOAPAction`/WS-Addressing if applicable.
+- Business Faults and protocol Faults.
+- Invalid XML/schema and unknown enum/choice.
+- Valid/invalid security if the service enables WS-Security.
+- Attachments/MTOM if the operation carries binary data.
 
-Không phải operation nào cũng cần mọi case; hãy dựa contract risk và usage. Những schema constructs phức tạp như choice, substitution groups, wildcard và imports nên được test sớm.
+Not every operation needs every single case; prioritize by contract risk and usage. Complex schema constructs such as `choice`, substitution groups, wildcards, and imports should be tested early.
 
-### 17.2. Tương thích theo version
+### 17.2. Compatibility by Version
 
-Lập ma trận client generation/runtime version:
+Build a client generation/runtime version matrix:
 
-| Contract | Java generator/runtime | .NET generator/runtime | Python Zeep | Kết quả |
+| Contract | Java Generator/Runtime | .NET Generator/Runtime | Python Zeep | Result |
 |---|---|---|---|---|
 | v1.0 | Pinned baseline | Pinned baseline | Pinned baseline | Pass/Fail + notes |
 | v1.1 compatible | Regenerate/old client | Old/new generated client | Pinned/new | Backward compatibility |
 | v2.0 breaking | New client | New client | New client | Migration test |
 
-Test ít nhất hai tình huống: client cũ gọi server mới (backward compatibility) và client mới gọi server cũ (forward compatibility) nếu tổ chức cam kết. Không giả định schema addition luôn an toàn; required fields, enums, choice branches và unknown elements có thể làm old clients fail.
+Test at least two directions: old client calling new server (backward compatibility) and new client calling old server (forward compatibility) if committed by the organization. Never assume schema additions are automatically safe; required fields, enums, choice branches, and unknown elements can break old clients.
 
-## 18. Backward compatibility và versioning contract
+## 18. Backward Compatibility and Contract Versioning
 
-Thay đổi WSDL/XSD cần được đánh giá theo consumer impact:
+Evaluate WSDL/XSD changes by consumer impact:
 
-| Thay đổi | Rủi ro | Khuyến nghị |
+| Change | Risk | Recommendation |
 |---|---|---|
-| Thêm optional element | Thường compatible nếu unknown elements được xử lý đúng | Test old/new generated clients |
-| Thêm required element | Breaking với client cũ không gửi field | Version operation/schema hoặc rollout staged |
-| Xóa element | Breaking nếu consumer mong đợi | Deprecate trước, version sau |
-| Đổi namespace URI | Thường breaking toàn diện | Namespace versioning/migration |
-| Đổi type/facets | Có thể làm narrowing value space | Compatibility review và boundary tests |
-| Thêm enum value | Client generated cũ có thể reject | Unknown-value strategy/version |
-| Thêm choice branch | Client generator cũ có thể không hiểu | Test old clients; version nếu cần |
-| Đổi SOAPAction | Client proxy có thể vẫn gửi action cũ | Version binding/operation and generated code |
-| Đổi SOAP 1.1 sang 1.2 | Binding/Content-Type/Fault semantics đổi | Expose new port/binding hoặc migration profile |
-| Thêm mandatory SOAP Header | Client cũ có thể không gửi | Optional rollout rồi enforce sau |
+| Add optional element | Usually compatible if unknown elements are handled properly | Test old/new generated clients |
+| Add required element | Breaking for old clients omitting the field | Version operation/schema or staged rollout |
+| Remove element | Breaking if consumers expect it | Deprecate first, version later |
+| Change namespace URI | Usually broadly breaking | Namespace versioning/migration |
+| Change type/facets | May narrow value space | Compatibility review and boundary tests |
+| Add enum value | Old generated clients may reject | Unknown-value strategy/version |
+| Add choice branch | Old client generators may not recognize it | Test old clients; version if needed |
+| Change `SOAPAction` | Client proxies may still send old action | Version binding/operation and generated code |
+| Switch SOAP 1.1 to 1.2 | Binding/`Content-Type`/Fault semantics change | Expose new port/binding or migration profile |
+| Add mandatory SOAP Header | Old clients may not send it | Optional rollout, enforce later |
 
-### 18.1. Additive changes không tự động an toàn
+### 18.1. Additive Changes Are Not Automatically Safe
 
-Một optional XSD element mới có thể được XML parser phía client bỏ qua, nhưng JAXB/.NET serializer có thể reject hoặc không preserve unknown element tùy configuration. Thêm enum value có thể tạo deserialization error cho enum closed. Vì vậy, «chỉ thêm field» cần compatibility test chứ không phải mặc định pass.
+A new optional XSD element might be ignored by a client XML parser, yet JAXB/.NET serializers may reject or fail to preserve unknown elements depending on configuration. Adding an enum value can trigger deserialization errors on closed enums. Therefore, "just adding a field" requires compatibility tests rather than assuming it passes.
 
-### 18.2. Schema namespace versioning
+### 18.2. Schema Namespace Versioning
 
-Một chiến lược phổ biến là namespace versioned:
+A common strategy is versioned namespaces:
 
 ```xml
 targetNamespace="https://example.org/orders/v1"
 ```
 
-Khi có breaking contract, phát hành namespace/port mới và duy trì v1 trong thời gian migration. Không đổi namespace giữa chừng mà giữ cùng endpoint rồi kỳ vọng generated clients tự hiểu.
+When a breaking contract occurs, publish a new namespace/port and maintain v1 throughout a migration window. Never change a namespace mid-flight on the same endpoint and expect generated clients to adapt automatically.
 
-### 18.3. Deprecation và rollout
+### 18.3. Deprecation and Rollout
 
-- Công bố ngày deprecation/removal cho operation/version cũ.
-- Theo dõi consumer identity/version qua metadata đáng tin cậy.
-- Chạy compatibility tests với client packages thật.
-- Rollout server trước khi gửi client mới nếu change backward-compatible.
-- Với breaking change, triển khai song song port/namespace mới.
-- Có rollback path và schema artifact được version control.
+- Announce deprecation/removal dates for old operations/versions.
+- Track consumer identity/version via trusted metadata.
+- Run compatibility tests against real client packages.
+- Roll out the server before shipping new clients for backward-compatible changes.
+- For breaking changes, deploy new ports/namespaces in parallel.
+- Maintain a rollback path and version-controlled schema artifacts.
 
-## 19. Chẩn đoán lỗi interoperability
+## 19. Diagnosing Interoperability Failures
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 |---|---|---|
-| Server báo NoEndpointFound | Body root QName/namespace sai | Raw SOAP Body và endpoint mapping |
-| JAXB UnmarshalException | Element order/type/nillable mismatch | XSD validation và generated binding |
-| .NET bỏ field zero/false | Specified flag chưa set | Raw serialized XML và generated class |
-| Optional field thành xsi:nil | Generator/runtime mapping | Compare absent/empty/nil fixture |
-| Zeep không tìm thấy operation | WSDL service/port/binding selection | python -mzeep và binding QName |
-| SOAPAction mismatch | SOAP 1.1 action/binding khác client setting | HTTP headers + WSDL soapAction |
-| SOAP 1.2 media type lỗi | Content-Type/Envelope version sai | HTTP request/response headers |
-| Unknown enum parse fail | Client generated enum closed | Raw XML and deserializer exception |
-| DateTime lệch giờ | Local/offset/UTC handling | Raw lexical value, timezone mapping |
-| Decimal sai rounding | Float/double used | Serialize exact decimal; facets |
-| Missing vs nil bị gộp | Generated type không giữ presence | Presence flags/JAXBElement/wire fixtures |
-| Fault detail bị mất | Client framework không expose detail mặc định | Raw Fault Envelope, inspect SOAP fault object |
-| HTTP 500 bị hiểu là SOAP Fault | Gateway trả HTML/non-SOAP | Content-Type/body và transport exception |
+| Server reports `NoEndpointFound` | Wrong Body root QName/namespace | Raw SOAP Body and endpoint mapping |
+| JAXB `UnmarshalException` | Element order/type/nillable mismatch | XSD validation and generated binding |
+| .NET omits zero/false fields | `Specified` flag unset | Raw serialized XML and generated class |
+| Optional field becomes `xsi:nil` | Generator/runtime mapping | Compare absent/empty/nil fixtures |
+| Zeep cannot find operation | WSDL service/port/binding selection | `python -mzeep` and binding QName |
+| `SOAPAction` mismatch | SOAP 1.1 action/binding differs from client setting | HTTP headers + WSDL `soapAction` |
+| SOAP 1.2 media type error | Wrong `Content-Type`/Envelope version | HTTP request/response headers |
+| Unknown enum parse failure | Closed client-generated enum | Raw XML and deserializer exception |
+| `DateTime` shifted by hours | Local/offset/UTC handling | Raw lexical value, timezone mapping |
+| Decimal rounding error | `float`/`double` used | Serialize exact decimal; facets |
+| Missing vs. nil conflated | Generated type drops presence | Presence flags/`JAXBElement`/wire fixtures |
+| Fault detail lost | Client framework omits detail by default | Raw Fault Envelope, inspect SOAP fault object |
+| HTTP 500 treated as SOAP Fault | Gateway returned HTML/non-SOAP | `Content-Type`/body and transport exception |
 | Signature invalid | Canonicalization/algorithm/parts/cert mismatch | WS-Security policy and signed XML |
-| Attachment empty | MTOM disabled or Content-ID mismatch | MIME boundary/Content-ID/XOP |
-| WSDL load succeeds but call fails | soap:address points wrong endpoint | Inspect binding/service/port and resolved URL |
-| Request works from Java only | Java-specific type/serialization assumptions | External generated-client round trip |
+| Attachment empty | MTOM disabled or `Content-ID` mismatch | MIME boundary/`Content-ID`/XOP |
+| WSDL loads yet calls fail | `soap:address` points to wrong endpoint | Inspect binding/service/port and resolved URL |
+| Request works only from Java | Java-specific type/serialization assumptions | External generated-client round-trip |
 
-### 19.1. Quy trình điều tra có thứ tự
+### 19.1. Ordered Investigation Workflow
 
-1. Giữ nguyên raw request/response đã masking; không chỉ đọc generated object.
-2. Kiểm tra HTTP status, Content-Type, SOAP version và endpoint address.
-3. Xác minh WSDL binding, operation, action và namespace.
-4. Parse XML và xác minh QName/order/nillable/choice theo XSD.
-5. Validate message với XSD artifact đúng version.
-6. Kiểm tra generated client serializer/deserializer và binding options.
-7. Kiểm tra SOAP Header, WS-Addressing và security policy.
-8. Kiểm tra Fault detail hoặc HTTP gateway body.
-9. Reproduce bằng một client độc lập (SoapUI/Zeep/.NET) để cô lập stack issue.
-10. Sửa contract/configuration/custom binding rồi regenerate client và chạy lại ma trận.
+1. Preserve masked raw requests/responses; do not inspect only generated objects.
+2. Check HTTP status, `Content-Type`, SOAP version, and endpoint address.
+3. Verify WSDL binding, operation, action, and namespace.
+4. Parse XML and check QName/order/nillable/choice against the XSD.
+5. Validate the message against the versioned XSD artifact.
+6. Inspect the generated client serializer/deserializer and binding options.
+7. Check SOAP Headers, WS-Addressing, and security policy.
+8. Inspect Fault detail or HTTP gateway body.
+9. Reproduce using an independent client (SoapUI/Zeep/.NET) to isolate stack issues.
+10. Fix contract/configuration/custom bindings, regenerate clients, and re-run the matrix.
 
-Đừng gửi production SOAP logs chưa che dữ liệu cá nhân, credentials, tokens hoặc payment information cho tool/vendor bên ngoài.
+Never send unmasked production SOAP logs containing personal data, credentials, tokens, or payment information to external tools/vendors.
 
+## 20. Hands-On Exercise: Spring-WS Orders Service with .NET and Python Clients
 
-## 20. Bài thực hành: Spring-WS Orders service với .NET và Python clients
+The objective is to prove a Spring-WS endpoint accepts requests from two clients on different platforms and both clients process responses/Faults per contract.
 
-Mục tiêu là chứng minh một Spring-WS endpoint nhận request từ hai client khác nền tảng và hai client xử lý được response/Fault theo contract.
+### Phase A — Standardize the Contract
 
-### Giai đoạn A — Chuẩn hóa contract
+1. Create namespace `https://example.org/orders/v1`.
+2. Define XSDs for `SubmitOrderRequest`/`Response`, `OrderLine`, `Money`, and `OrderFault`.
+3. Define required/optional/nillable fields.
+4. Define ordering via `xs:sequence` and alternatives via `xs:choice` as needed.
+5. Define date/dateTime/timezone, decimal facets, enums, and repeated elements.
+6. Create a document/literal WSDL with explicit SOAP version and actions.
+7. Package WSDL/XSD imports and verify every URI/`schemaLocation`.
+8. Store versioned/hashed contract artifacts.
 
-1. Tạo namespace `https://example.org/orders/v1`.
-2. Định nghĩa XSD cho SubmitOrderRequest/Response, OrderLine, Money, OrderFault.
-3. Xác định required/optional/nillable fields.
-4. Xác định order qua xs:sequence và lựa chọn qua xs:choice nếu cần.
-5. Định nghĩa date/dateTime/timezone, decimal facets, enum và repeated elements.
-6. Tạo document/literal WSDL với SOAP version và action rõ ràng.
-7. Đóng gói WSDL/XSD imports và xác minh mọi URI/schemaLocation.
-8. Lưu contract artifact có version/hash.
+### Phase B — Spring-WS Server
 
-### Giai đoạn B — Spring-WS server
+9. Generate JAXB classes from XSD or use XML payload mapping.
+10. Create `OrdersEndpoint` with `@PayloadRoot` and application service.
+11. Configure `MessageDispatcherServlet`, message factory, OXM, validation, and interceptors.
+12. Configure Fault mapping with stable fault codes/details.
+13. Expose WSDL/endpoint addresses matching the test environment.
+14. Write `MockWebServiceClient` tests for QName, schema, validation, and business Faults.
+15. Write HTTP integration smoke tests for URLs, SOAP version, `SOAPAction`, and TLS.
 
-9. Sinh JAXB classes từ XSD hoặc dùng XML payload mapping.
-10. Tạo OrdersEndpoint với @PayloadRoot và application service.
-11. Cấu hình MessageDispatcherServlet, message factory, OXM, validation và interceptors.
-12. Cấu hình Fault mapping có stable fault code/detail.
-13. Expose WSDL/endpoint address phù hợp test environment.
-14. Viết MockWebServiceClient tests cho QName, schema, validation, business Fault.
-15. Viết HTTP integration smoke test cho URL, SOAP version, SOAPAction và TLS.
+### Phase C — .NET Client
 
-### Giai đoạn C — .NET client
-
-16. Sinh client từ WSDL artifact bằng dotnet-svcutil hoặc Connected Services phù hợp target.
-17. Ghi lại SDK/tool version và generated files.
+16. Generate a client from the WSDL artifact using `dotnet-svcutil` or Connected Services for your target.
+17. Record SDK/tool versions and generated files.
 18. Inspect generated bindings/endpoint configuration.
-19. Gọi SubmitOrder và xác minh response object.
-20. Capture raw SOAP request/response ở môi trường test.
-21. Test optional absent, nil, quantity zero, decimal boundaries và dateTime offset.
-22. Test Fault detail và invalid request.
-23. Test MTOM nếu operation có binary attachment.
+19. Invoke `SubmitOrder` and verify the response object.
+20. Capture raw SOAP requests/responses in the test environment.
+21. Test optional absent, nil, quantity zero, decimal boundaries, and `dateTime` offsets.
+22. Test Fault details and invalid requests.
+23. Test MTOM if the operation includes binary attachments.
 
-### Giai đoạn D — Python Zeep client
+### Phase D — Python Zeep Client
 
-24. Chạy python -mzeep để inspect WSDL service/port/operations.
-25. Pin Zeep và dependencies.
-26. Tạo Client với TLS verification và operation timeout.
-27. Gọi SubmitOrder rồi kiểm tra response.
-28. Test optional/nil, choice, repeated values và enum handling.
-29. Capture raw message qua plugin/history hoặc create_message.
-30. Test SOAP Fault và response detail.
-31. Nếu cần, test WSSE/WS-Addressing/MTOM theo mức hỗ trợ của version Zeep.
+24. Run `python -mzeep` to inspect WSDL services/ports/operations.
+25. Pin Zeep and dependencies.
+26. Build a `Client` with TLS verification and operation timeout.
+27. Invoke `SubmitOrder` and verify the response.
+28. Test optional/nil, choice, repeated values, and enum handling.
+29. Capture raw messages via plugin/history or `create_message`.
+30. Test SOAP Faults and response details.
+31. If needed, test WSSE/WS-Addressing/MTOM per Zeep version support.
 
-### Giai đoạn E — Cross-platform acceptance
+### Phase E — Cross-Platform Acceptance
 
-32. Gửi cùng fixture semantics từ .NET và Python; so sánh QName, fields và values sau deserialize.
-33. Gửi request sai namespace; server phải từ chối/map lỗi nhất quán.
-34. Gửi optional absent/nil/empty; xác minh semantics không bị gộp ngoài ý muốn.
-35. Gửi decimal/dateTime boundary cases.
-36. Test SOAP 1.1 và 1.2 nếu service công bố cả hai.
-37. Test WS-Addressing Action/MessageID/ReplyTo nếu profile yêu cầu.
-38. Test signature/certificate/time skew và replay theo security policy.
-39. Test HTTP gateway non-SOAP error và phân biệt với SOAP Fault.
-40. Chạy compatibility suite với generated clients cũ và mới khi phát hành contract version mới.
-41. Lưu sanitized fixtures, generator versions và report kết quả.
+32. Send equivalent fixture semantics from .NET and Python; compare QNames, fields, and values after deserialization.
+33. Send requests with the wrong namespace; the server must reject/map errors consistently.
+34. Send optional absent/nil/empty; verify semantics are not unintentionally collapsed.
+35. Send decimal/dateTime boundary cases.
+36. Test both SOAP 1.1 and 1.2 if the service publishes both.
+37. Test WS-Addressing `Action`/`MessageID`/`ReplyTo` if required by profile.
+38. Test signatures/certificates/time skew and replay per security policy.
+39. Test HTTP gateway non-SOAP errors and distinguish them from SOAP Faults.
+40. Run the compatibility suite with old and new generated clients when releasing new contract versions.
+41. Archive sanitized fixtures, generator versions, and result reports.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao XML wire contract quan trọng hơn tên generated class?
-2. WSDL types/message/portType/binding/service/port có vai trò gì?
-3. Vì sao document/literal thường phù hợp cho interoperability?
-4. Prefix XML có phải một phần của QName không?
-5. Khác nhau giữa minOccurs=0 và nillable=true?
-6. JAXB JAXBElement và .NET Specified flag có thể giữ trạng thái gì?
-7. xs:sequence khác xs:choice thế nào?
-8. Vì sao xs:date không nên map trực tiếp thành Instant?
-9. Khi nào BigDecimal/decimal/Decimal nên dùng thay double/float?
-10. Unknown enum value có thể phá compatibility như thế nào?
-11. WSDL imports cần được đóng gói ra sao cho build agent?
-12. SOAP 1.1 SOAPAction khác action parameter của SOAP 1.2 như thế nào?
-13. WS-Addressing Action có thay SOAPAction không?
-14. SOAP Fault Detail nên được thiết kế ra sao cho cross-platform?
-15. Vì sao HTTP 502 HTML không phải SOAP Fault?
-16. TLS và WS-Security bảo vệ hai boundary nào?
-17. MTOM/XOP khác inline base64 ở wire representation thế nào?
-18. Toolchain version ảnh hưởng generated client như thế nào?
-19. Làm sao chứng minh client ngoài Java thật sự gọi được Spring-WS?
-20. Tại sao nên kiểm thử cả old client → new server và new client → old server?
+1. Why is the XML wire contract more important than generated class names?
+2. What roles do WSDL `types`/`message`/`portType`/`binding`/`service`/`port` play?
+3. Why is document/literal generally preferred for interoperability?
+4. Is an XML prefix part of a QName?
+5. What is the difference between `minOccurs="0"` and `nillable="true"`?
+6. Which states can JAXB `JAXBElement` and the .NET `Specified` flag preserve?
+7. How does `xs:sequence` differ from `xs:choice`?
+8. Why should `xs:date` not map directly to `Instant`?
+9. When should `BigDecimal`/`decimal`/`Decimal` be used instead of `double`/`float`?
+10. How can an unknown enum value break compatibility?
+11. How should WSDL imports be packaged for build agents?
+12. How does SOAP 1.1 `SOAPAction` differ from SOAP 1.2's `action` parameter?
+13. Does WS-Addressing `Action` replace `SOAPAction`?
+14. How should SOAP Fault `Detail` be designed for cross-platform use?
+15. Why is an HTTP 502 HTML response not a SOAP Fault?
+16. Which two boundaries do TLS and WS-Security protect?
+17. How does MTOM/XOP differ from inline Base64 on the wire?
+18. How do toolchain versions impact generated clients?
+19. How do you prove a non-Java client can truly call Spring-WS?
+20. Why test both old client → new server and new client → old server?
 
-## 21. Definition of Done — External SOAP client interoperability
+## 21. Definition of Done — External SOAP Client Interoperability
 
-Một service được xem là sẵn sàng tích hợp client ngoài Java khi:
+A service is considered ready for non-Java client integration when:
 
 ### Contract
 
-- [ ] WSDL/XSD là artifact có version, ổn định và có dependency graph đầy đủ.
-- [ ] Binding style/use, SOAP version, actions, endpoint URI và fault contract được công bố.
-- [ ] Namespace/QName, elementFormDefault và imports/includes được xác minh.
-- [ ] Optional, nillable, sequence, choice, repeated values và enum semantics được tài liệu hóa.
-- [ ] Date/time/timezone, decimal precision, binary/MTOM representation được xác định.
-- [ ] Contract không phụ thuộc Java class names, Map/Set semantics hoặc proprietary object graph.
+- [ ] WSDL/XSD are versioned, stable artifacts with a complete dependency graph.
+- [ ] Binding style/use, SOAP version, actions, endpoint URI, and fault contract are published.
+- [ ] Namespace/QName, `elementFormDefault`, and imports/includes are verified.
+- [ ] Optional, nillable, sequence, choice, repeated values, and enum semantics are documented.
+- [ ] Date/time/timezone, decimal precision, and binary/MTOM representations are specified.
+- [ ] Contract does not rely on Java class names, `Map`/`Set` semantics, or proprietary object graphs.
 
-### Generated clients
+### Generated Clients
 
-- [ ] Java/JAXB client được generate/build từ WSDL/XSD phát hành.
-- [ ] .NET client được generate/build từ WSDL/XSD phát hành nếu partner dùng .NET.
-- [ ] Python Zeep hoặc client stack khác inspect được WSDL và gọi operation cần thiết.
-- [ ] Generator/runtime versions và customization options được pin/document.
-- [ ] Raw SOAP request từ mỗi client khớp QName, namespace, body structure và action.
-- [ ] Generated source có thể regenerate mà không chỉnh tay ngoài quy trình đã ghi.
+- [ ] Java/JAXB client is generated/built from the released WSDL/XSD.
+- [ ] .NET client is generated/built from the released WSDL/XSD if partners use .NET.
+- [ ] Python Zeep or another client stack inspects the WSDL and invokes required operations.
+- [ ] Generator/runtime versions and customization options are pinned/documented.
+- [ ] Raw SOAP requests from each client match QName, namespace, body structure, and action.
+- [ ] Generated sources can be regenerated without manual edits outside documented processes.
 
-### Runtime interoperability
+### Runtime Interoperability
 
-- [ ] Spring-WS nhận request từ client ngoài Java trong HTTP integration environment.
-- [ ] Client ngoài Java deserialize response đúng contract.
-- [ ] Client phân tích được Fault code/reason/detail.
-- [ ] Header, WS-Addressing và SOAPAction được kiểm tra nếu sử dụng.
-- [ ] SOAP 1.1/1.2 được test theo từng binding nếu service công bố cả hai.
-- [ ] WS-Security token/signature/certificate/time policy được cross-test.
-- [ ] MTOM/attachments được test bằng MIME integration nếu operation hỗ trợ.
-- [ ] Transport errors và SOAP Fault được phân loại riêng.
+- [ ] Spring-WS accepts requests from non-Java clients in an HTTP integration environment.
+- [ ] Non-Java clients deserialize responses per contract.
+- [ ] Clients parse Fault code/reason/detail.
+- [ ] Headers, WS-Addressing, and `SOAPAction` are verified if used.
+- [ ] SOAP 1.1/1.2 are tested per binding if the service publishes both.
+- [ ] WS-Security token/signature/certificate/time policies are cross-tested.
+- [ ] MTOM/attachments are tested with MIME integration if operations support them.
+- [ ] Transport errors and SOAP Faults are classified separately.
 
-### Versioning và vận hành
+### Versioning and Operations
 
-- [ ] Compatibility matrix bao gồm client cũ/mới với server mới/cũ theo cam kết.
-- [ ] Breaking changes có migration/versioning plan.
-- [ ] Có sanitized raw-message fixtures và contract regression tests trong CI.
-- [ ] Có logging/tracing an toàn, che PII, credentials, tokens và binary payload.
-- [ ] Có giới hạn payload/XML depth/timeouts, TLS validation và external schema access policy.
-- [ ] Có runbook để so sánh WSDL, regenerate client, capture wire message và phân loại Fault/transport errors.
+- [ ] Compatibility matrix covers old/new clients against new/old servers as committed.
+- [ ] Breaking changes have a migration/versioning plan.
+- [ ] Sanitized raw-message fixtures and contract regression tests run in CI.
+- [ ] Safe logging/tracing redacts PII, credentials, tokens, and binary payloads.
+- [ ] Payload/XML depth/timeout limits, TLS validation, and external schema access policies are enforced.
+- [ ] Runbook covers comparing WSDLs, regenerating clients, capturing wire messages, and classifying Fault/transport errors.
 
-**Ghi nhớ:** Client ngoài Java không cần giống generated Java model; chúng cần trao đổi đúng XML/SOAP contract. Kiểm tra WSDL/XSD đã phát hành, generated-client behavior và raw wire messages từ từng stack. Khi có lỗi, đối chiếu QName, presence/nil, order, data types, binding/action, Fault detail, headers và security policy trước khi thay đổi business code.
+**Remember:** Non-Java clients do not need to resemble generated Java models; they need to exchange the exact XML/SOAP contract. Inspect the published WSDL/XSD, generated-client behavior, and raw wire messages from each stack. When errors arise, cross-check QName, presence/nil, ordering, data types, binding/action, Fault details, headers, and security policies before altering business code.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Spring Web Services 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): contract-first, supported standards, XML marshalling, client API, server API và WS-Security.
-- [Spring-WS 4.1.x — WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceTemplate.html): SOAP client execution, send/receive, callbacks và transport abstraction.
-- [Microsoft Learn — Generating a WCF Client from Service Metadata](https://learn.microsoft.com/en-us/dotnet/framework/wcf/feature-details/generating-a-wcf-client-from-service-metadata): svcutil sinh client từ WSDL/service metadata và options cho generated clients.
-- [Microsoft Learn — dotnet-svcutil tool](https://learn.microsoft.com/en-us/dotnet/core/additional-tools/dotnet-svcutil-guide): WCF client generation cho .NET projects.
-- [Zeep — Python SOAP client documentation](https://docs.python-zeep.org/en/latest/): WSDL-driven service proxy, SOAP 1.1/1.2, transport, data structures, attachments, WS-Addressing và WS-Security.
-- [Zeep — Client object](https://docs.python-zeep.org/en/stable/client.html): service/port binding, WSDL/XSD caching, custom service address và raw XML creation.
-- [Zeep — Transports](https://docs.python-zeep.org/en/stable/transport.html): TLS verification, timeout, session/proxy và caching.
-- [Zeep — Settings](https://docs.python-zeep.org/en/latest/settings.html): strict mode, XML parsing settings và external entity controls.
-- [W3C — SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/): SOAP Envelope, Header, Body, Fault và HTTP binding.
-- [W3C — SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): SOAP 1.2 processing model, envelope, roles, mustUnderstand và Fault.
-- [W3C — SOAP 1.2 Part 2](https://www.w3.org/TR/soap12-part2/): SOAP 1.2 HTTP binding và action parameter.
-- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): WSDL types, message, portType, binding, service và port.
-- [W3C — XML Schema 1.1 Part 1](https://www.w3.org/TR/xmlschema11-1/): schema type system, facets, occurrence, nillable, choice và sequence.
+- [Spring Web Services 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): contract-first, supported standards, XML marshalling, client API, server API, and WS-Security.
+- [Spring-WS 4.1.x — WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceTemplate.html): SOAP client execution, send/receive, callbacks, and transport abstraction.
+- [Microsoft Learn — Generating a WCF Client from Service Metadata](https://learn.microsoft.com/en-us/dotnet/framework/wcf/feature-details/generating-a-wcf-client-from-service-metadata): `svcutil` generating clients from WSDL/service metadata and options for generated clients.
+- [Microsoft Learn — dotnet-svcutil tool](https://learn.microsoft.com/en-us/dotnet/core/additional-tools/dotnet-svcutil-guide): WCF client generation for .NET projects.
+- [Zeep — Python SOAP client documentation](https://docs.python-zeep.org/en/latest/): WSDL-driven service proxy, SOAP 1.1/1.2, transport, data structures, attachments, WS-Addressing, and WS-Security.
+- [Zeep — Client object](https://docs.python-zeep.org/en/stable/client.html): service/port binding, WSDL/XSD caching, custom service address, and raw XML creation.
+- [Zeep — Transports](https://docs.python-zeep.org/en/stable/transport.html): TLS verification, timeouts, session/proxy, and caching.
+- [Zeep — Settings](https://docs.python-zeep.org/en/latest/settings.html): strict mode, XML parsing settings, and external entity controls.
+- [W3C — SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/): SOAP Envelope, Header, Body, Fault, and HTTP binding.
+- [W3C — SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): SOAP 1.2 processing model, envelope, roles, `mustUnderstand`, and Fault.
+- [W3C — SOAP 1.2 Part 2](https://www.w3.org/TR/soap12-part2/): SOAP 1.2 HTTP binding and `action` parameter.
+- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): WSDL `types`, `message`, `portType`, `binding`, `service`, and `port`.
+- [W3C — XML Schema 1.1 Part 1](https://www.w3.org/TR/xmlschema11-1/): schema type system, facets, occurrence, nillable, choice, and sequence.
 - [W3C — MTOM](https://www.w3.org/TR/soap12-mtom/): SOAP Message Transmission Optimization Mechanism.
-- [OASIS — WS-Security SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP tokens, XML Signature và Encryption.
-
+- [OASIS — WS-Security SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP tokens, XML Signature, and Encryption.

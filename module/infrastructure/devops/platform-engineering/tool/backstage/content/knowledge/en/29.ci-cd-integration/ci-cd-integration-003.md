@@ -1,41 +1,41 @@
-# Chạy kiểm thử theo package và kiểm thử tích hợp cần thiết
+# Running Package-Scoped Tests and Essential Integration Tests
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Tích hợp CI/CD  
-> **Mục tiêu:** Thiết kế quy trình kiểm thử phù hợp với cấu trúc Yarn workspaces của Backstage. Bài học hướng dẫn chạy test theo package và phạm vi thay đổi, chọn đúng kiểm thử đơn vị/tích hợp/E2E, kiểm thử database và dịch vụ ngoài, rồi kết nối các bước này vào CI để phát hiện lỗi trước khi merge và phát hành portal.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** CI/CD Integration  
+> **Objective:** Design a testing workflow tailored to Backstage's Yarn workspaces structure. This lesson guides running tests per package and change scope, selecting appropriate unit/integration/E2E tests, testing databases and external services, and wiring these steps into CI to catch defects before merging and releasing the portal.
 
-## 1. Vì sao cần kiểm thử theo package?
+## 1. Why Is Package-Scoped Testing Needed?
 
-Backstage thường được tổ chức thành một monorepo gồm frontend app, backend app, plugin, backend module, thư viện dùng chung và các package cấu hình. Một thay đổi nhỏ trong một plugin có thể ảnh hưởng tới package khác thông qua dependency, extension point hoặc service contract.
+Backstage is typically structured as a monorepo containing a frontend app, backend app, plugins, backend modules, shared libraries, and configuration packages. A small change in one plugin can affect other packages through dependencies, extension points, or service contracts.
 
-Chạy toàn bộ test sau mỗi lần sửa một file làm chậm vòng phản hồi. Chỉ chạy một test file lại có thể bỏ sót lỗi ở package phụ thuộc hoặc integration boundary. Cần chọn phạm vi test theo mức độ rủi ro:
+Running the entire test suite after editing a single file slows down the feedback loop. Running only a single test file can miss regressions in dependent packages or integration boundaries. Test scope should be chosen based on risk:
 
-- Khi đang phát triển một hàm hoặc component, chạy test liên quan trực tiếp.
-- Khi thay đổi một package, chạy toàn bộ test của package đó.
-- Khi thay đổi public API, extension point hoặc dependency dùng chung, kiểm tra các package consumer bị ảnh hưởng.
-- Trước khi merge, chạy pipeline CI có lint, type-check, test, build và kiểm tra cấu hình.
-- Trước release hoặc khi thay đổi database/auth/network, chạy thêm integration và E2E cần thiết.
+- While developing a function or component, run the directly related tests.
+- When changing a package, run all tests in that package.
+- When changing a public API, extension point, or shared dependency, test affected consumer packages.
+- Before merging, run a CI pipeline covering lint, type-check, tests, build, and configuration checks.
+- Before a release or when changing database/auth/networking, run additional required integration and E2E tests.
 
-Backstage CLI có lệnh **repo test** để điều phối test trong monorepo và **package test** để chạy test theo cấu hình của một package. Dùng đúng lệnh giúp thống nhất Jest setup, test discovery và hành vi watch/CI giữa các package.
+Backstage CLI provides **repo test** to orchestrate tests across the monorepo and **package test** to run tests per a package's configuration. Using the right commands keeps Jest setup, test discovery, and watch/CI behavior consistent across packages.
 
-## 2. Phân biệt các tầng kiểm thử
+## 2. Distinguishing Testing Layers
 
-Không phải mọi test đều cần khởi động toàn bộ Backstage backend hoặc gọi hệ thống thật. Chọn tầng kiểm thử theo hợp đồng cần xác minh:
+Not every test needs to boot the entire Backstage backend or call real external systems. Choose the test layer according to the contract being verified:
 
-| Tầng | Phạm vi | Dùng để xác minh | Chi phí |
+| Layer | Scope | Used to Verify | Cost |
 | --- | --- | --- | --- |
-| Unit test | Một hàm, class hoặc component | Logic, nhánh lỗi, mapping, validation | Thấp |
-| Package test | Toàn bộ test trong một package | Hành vi nội bộ package và regression cục bộ | Thấp đến vừa |
-| Integration test | Nhiều thành phần qua interface thật | Router + service, migration + database, plugin + core service | Vừa |
-| Contract test | Producer/consumer của API hoặc schema | Request/response, compatibility, OpenAPI | Vừa |
-| End-to-end test | Portal chạy như người dùng thực tế | Sign-in, navigation, plugin interaction, workflow xuyên hệ thống | Cao |
-| Smoke test sau deploy | Instance đã triển khai | Readiness, route chính, kết nối phụ thuộc | Thấp nhưng cần môi trường |
+| Unit test | A single function, class, or component | Logic, error branches, mapping, validation | Low |
+| Package test | All tests within one package | Internal package behavior and local regressions | Low to medium |
+| Integration test | Multiple components across real interfaces | Router + service, migration + database, plugin + core services | Medium |
+| Contract test | Producer/consumer of an API or schema | Request/response, compatibility, OpenAPI | Medium |
+| End-to-end test | Portal running as a real user | Sign-in, navigation, plugin interaction, cross-system workflows | High |
+| Post-deploy smoke test | Deployed instance | Readiness, primary routes, dependency connectivity | Low, but requires an environment |
 
-Một test có chữ integration trong tên không nhất thiết phải khởi động production-like environment. Ví dụ dùng startTestBackend với mock service là integration test cho backend plugin vì nó chạy qua backend harness, HTTP router và request thực. Test database với PostgreSQL thật kiểm tra thêm dialect, migration và transaction.
+A test with "integration" in its name does not necessarily require booting a production-like environment. For instance, using `startTestBackend` with mock services is an integration test for a backend plugin because it runs through the backend harness, HTTP router, and real requests. Database tests against real PostgreSQL additionally verify dialect behavior, migrations, and transactions.
 
-## 3. Xác định package và dependency trước khi chạy test
+## 3. Identifying Packages and Dependencies Before Testing
 
-Trong Backstage monorepo, package thường có tên như:
+In a Backstage monorepo, packages are typically named like:
 
 ~~~text
 packages/
@@ -52,9 +52,9 @@ plugins/
     package.json
 ~~~
 
-Tên workspace thực tế được khai báo trong package.json của package. Không suy ra tên workspace chỉ từ tên folder; hãy đọc field name.
+The actual workspace name is declared in the package's `package.json`. Do not infer the workspace name solely from the folder name; read the `name` field.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -67,13 +67,13 @@ Ví dụ:
 }
 ~~~
 
-Một thay đổi trong plugin-catalog-backend-module-metadata-rules có thể ảnh hưởng tới package backend đang cài module, package node chứa extension point và các package dùng chung model. Khi sửa public API, kiểm tra consumer và compatibility, không chỉ test package tạo ra API đó.
+A change in `plugin-catalog-backend-module-metadata-rules` can impact the backend package installing the module, node packages containing extension points, and packages sharing models. When modifying a public API, test consumers and compatibility rather than only testing the package producing that API.
 
-## 4. Chuẩn hóa test script cho package
+## 4. Standardizing Package Test Scripts
 
-Backstage CLI cung cấp cấu hình Jest mặc định cho package. Test file thường đặt trong src và dùng infix .test.; ví dụ ComponentMetadataProcessor.test.ts.
+Backstage CLI provides a default Jest configuration for packages. Test files are usually placed under `src` with the `.test.` infix, such as `ComponentMetadataProcessor.test.ts`.
 
-Ví dụ package script:
+Example package scripts:
 
 ~~~json
 {
@@ -86,7 +86,7 @@ Ví dụ package script:
 }
 ~~~
 
-Ở root package.json, script test thường trỏ tới backstage-cli repo test:
+In the root `package.json`, the `test` script normally points to `backstage-cli repo test`:
 
 ~~~json
 {
@@ -96,106 +96,106 @@ Ví dụ package script:
 }
 ~~~
 
-Khi mọi package tuân theo convention này, root CLI có thể gom các package có test script vào grouped configuration để điều phối test. Tránh tự tạo nhiều Jest config không cần thiết cho từng package vì sẽ làm khác biệt môi trường chạy giữa local và CI.
+When every package follows this convention, the root CLI can group packages with test scripts into a grouped configuration to orchestrate execution. Avoid creating unnecessary custom Jest configs per package as this causes execution differences between local machines and CI.
 
-Nếu repository dùng test runner hoặc script riêng, giữ nguyên convention của repository và xác minh lệnh từ package.json thực tế trước khi đưa vào pipeline.
+If a repository uses a custom test runner or script, preserve repository conventions and verify the exact command from `package.json` before putting it into a pipeline.
 
-## 5. Chạy một test file trong lúc phát triển
+## 5. Running a Single Test File During Development
 
-Khi đang sửa một test hoặc một hành vi cụ thể, truyền đường dẫn test file cho repo test:
+When working on a specific test or behavior, pass the test file path to `repo test`:
 
 ~~~bash
 yarn backstage-cli repo test plugins/catalog-backend-module-metadata-rules/src/ComponentMetadataProcessor.test.ts
 ~~~
 
-Có thể truyền các tùy chọn Jest sau lệnh:
+Jest options can be passed after the command:
 
 ~~~bash
 yarn backstage-cli repo test plugins/catalog-backend-module-metadata-rules/src/ComponentMetadataProcessor.test.ts --runInBand
 ~~~
 
-runInBand hữu ích khi cần chẩn đoán lỗi phụ thuộc thứ tự hoặc giới hạn tài nguyên. Không nên bật mặc định cho toàn bộ suite nếu test có thể chạy song song an toàn.
+`--runInBand` is useful for diagnosing order-dependent failures or resource constraints. Do not enable it by default for the entire suite if tests can safely run in parallel.
 
-Một số lưu ý:
+Notes:
 
-- Chạy từ repository root để CLI tìm đúng workspace configuration.
-- Dùng path tương đối với root để lệnh dễ dùng trong CI.
-- Không đặt test trong thư mục build output.
-- Tên test nên mô tả hành vi cần xác minh.
-- Nếu test phụ thuộc thời gian, random hoặc trạng thái toàn cục, sửa nguyên nhân thay vì chỉ chạy lại cho đến khi pass.
+- Run from the repository root so the CLI locates workspace configurations properly.
+- Use root-relative paths so commands are portable in CI.
+- Do not place tests inside build output directories.
+- Test names should describe the behavior being verified.
+- If a test depends on time, randomness, or global state, fix the root cause instead of re-running until it passes.
 
-## 6. Chạy toàn bộ test của một package
+## 6. Running All Tests for One Package
 
-Có hai cách thường dùng, tùy package script và Yarn version:
+Two common approaches exist depending on package scripts and Yarn version:
 
 ~~~bash
-# Từ repository root, gọi script test của workspace
+# From the repository root, invoke the workspace's test script
 yarn workspace @internal/plugin-catalog-backend-module-metadata-rules test
 
-# Hoặc vào thư mục package và chạy CLI package test
+# Or navigate into the package directory and run CLI package test
 cd plugins/catalog-backend-module-metadata-rules
 yarn backstage-cli package test
 ~~~
 
-Lệnh package test dùng cấu hình Jest mặc định của Backstage CLI và forward các option không nhận diện sang Jest. NODE_ENV được đặt thành test trong lúc chạy.
+The `package test` command uses Backstage CLI's default Jest configuration and forwards unrecognized flags to Jest. `NODE_ENV` is set to `test` during execution.
 
-Ví dụ chạy không watch:
+Example running without watch mode:
 
 ~~~bash
 yarn workspace @internal/plugin-catalog-backend-module-metadata-rules test --runInBand
 ~~~
 
-Nếu package không khai báo test script, dùng trực tiếp yarn backstage-cli package test trong workspace hoặc bổ sung script theo convention dự án. Tên workspace trong lệnh phải khớp field name của package.
+If a package does not declare a test script, run `yarn backstage-cli package test` directly inside the workspace or add the script per project convention. The workspace name in the command must match the package's `name` field.
 
-## 7. Chạy các package bị ảnh hưởng trong monorepo
+## 7. Running Affected Packages in the Monorepo
 
-repo test hỗ trợ --since <ref> để chỉ chạy test ở các package thay đổi kể từ Git ref:
+`repo test` supports `--since <ref>` to run tests only for packages changed since a Git ref:
 
 ~~~bash
 yarn backstage-cli repo test --since origin/main
 ~~~
 
-Lệnh này hữu ích trong pull request khi CI đã fetch ref cần so sánh. Cần bảo đảm origin/main tồn tại trong checkout và trỏ tới base branch đúng của PR. Với shallow checkout, pipeline có thể phải fetch thêm history hoặc base ref.
+This command is useful in pull requests once CI has fetched the comparison ref. Ensure `origin/main` exists in the checkout and points to the PR's correct base branch. With shallow checkouts, pipelines may need to fetch additional history or the base ref.
 
-Có thể dùng success cache để bỏ qua package không đổi đã test thành công ở lần chạy trước:
+A success cache can be used to skip unchanged packages that already passed in a previous run:
 
 ~~~bash
 yarn backstage-cli repo test --since origin/main --success-cache
 ~~~
 
-Cache mặc định của CLI nằm trong node_modules/.cache/backstage-cli. Có thể chọn thư mục khác:
+The CLI's default cache resides in `node_modules/.cache/backstage-cli`. A custom directory can be specified:
 
 ~~~bash
 yarn backstage-cli repo test --success-cache --success-cache-dir .cache/backstage-tests
 ~~~
 
-Không dùng success cache như bằng chứng test đã chạy nếu cache key không phản ánh đầy đủ input liên quan. Khi thay Node version, lockfile, Jest config, shared test setup hoặc biến môi trường, cân nhắc xóa cache hay chạy full suite.
+Do not rely on the success cache as proof tests ran if the cache key does not capture all relevant inputs. When changing Node versions, lockfiles, Jest configs, shared test setups, or environment variables, clear the cache or run the full suite.
 
-## 8. Phân biệt changed package và impacted package
+## 8. Distinguishing Changed Packages and Impacted Packages
 
-Package có file thay đổi chưa chắc là toàn bộ phạm vi bị ảnh hưởng. Ví dụ:
+Packages with modified files are not necessarily the entire impacted scope. For example:
 
-- Sửa implementation riêng trong một backend plugin thường ảnh hưởng trực tiếp package đó.
-- Sửa type/interface trong package -node có thể ảnh hưởng nhiều plugin và backend module đang import nó.
-- Sửa shared config, test helper hoặc entity model có thể ảnh hưởng rộng hơn danh sách file thay đổi.
-- Sửa package app có thể ảnh hưởng build frontend và E2E của portal.
+- Modifying private implementation inside a backend plugin typically affects only that package directly.
+- Modifying types/interfaces in a `-node` package can affect multiple plugins and backend modules importing it.
+- Modifying shared configs, test helpers, or entity models can have broader impact beyond the changed file list.
+- Modifying the `app` package can affect frontend builds and portal E2E tests.
 
-Dùng --since để giảm phạm vi ban đầu, sau đó bổ sung test cho các consumer hoặc boundary có liên quan. Với thay đổi public API, hãy test producer và ít nhất một consumer thực tế.
+Use `--since` to narrow the initial scope, then add tests for relevant consumers or boundaries. For public API changes, test the producer and at least one real consumer.
 
-| Loại thay đổi | Phạm vi test khuyến nghị |
+| Change Type | Recommended Test Scope |
 | --- | --- |
-| Private helper không export | Test file và package sở hữu helper |
-| Backend route nội bộ | Package backend plugin + integration HTTP test |
-| Public service interface | Package cung cấp interface + package consumer |
-| Database migration | Unit test service + database integration test trên dialect production |
-| Config schema | Config validation + plugin initialization test |
-| Permission policy | Permission unit test + endpoint integration test 401/403/allow |
-| Frontend route hoặc page | Package frontend + build + E2E route chính |
-| Shared Backstage API package | Package thay đổi + các consumer được chọn + full type check |
+| Unexported private helper | Test file and owning package |
+| Internal backend route | Backend plugin package + HTTP integration tests |
+| Public service interface | Interface-providing package + consumer packages |
+| Database migration | Service unit tests + database integration tests on production dialect |
+| Config schema | Config validation + plugin initialization tests |
+| Permission policy | Permission unit tests + 401/403/allow endpoint integration tests |
+| Frontend route or page | Frontend package + build + core route E2E |
+| Shared Backstage API package | Changed package + selected consumers + full type check |
 
-## 9. Unit test và package test cần xác minh điều gì?
+## 9. What Should Unit Tests and Package Tests Verify?
 
-Unit test nên tập trung vào logic thuần, không dựng hạ tầng không cần thiết. Ví dụ một hàm ánh xạ trạng thái CI/CD:
+Unit tests should focus on pure logic without spinning up unnecessary infrastructure. For example, a CI/CD status mapping function:
 
 ~~~typescript
 type ExternalBuildStatus =
@@ -229,7 +229,7 @@ export function mapBuildStatus(
 }
 ~~~
 
-Test các trường hợp thành công và biên:
+Test success and edge cases:
 
 ~~~typescript
 describe('mapBuildStatus', () => {
@@ -251,23 +251,23 @@ describe('mapBuildStatus', () => {
 });
 ~~~
 
-Trong ví dụ thực tế, nếu cần phân biệt cancelled với failed thì bổ sung trạng thái domain riêng thay vì gộp hai trạng thái. Test cần phản ánh contract của sản phẩm.
+In real applications, if `cancelled` must be distinguished from `failed`, add a separate domain status rather than collapsing both states. Tests must reflect the product contract.
 
-Package test nên bao phủ:
+Package tests should cover:
 
-- Hành vi public export.
-- Input hợp lệ và không hợp lệ.
-- Lỗi từ dependency.
-- Giá trị mặc định và cấu hình.
-- Quy tắc idempotency/retry nếu package xử lý event.
-- Serialization và mapping response.
-- Regression cho lỗi đã từng xảy ra.
+- Public export behavior.
+- Valid and invalid inputs.
+- Dependency errors.
+- Default values and configurations.
+- Idempotency/retry rules if the package processes events.
+- Serialization and response mapping.
+- Regressions for previously encountered bugs.
 
-Không viết test chỉ lặp lại implementation từng dòng; kiểm tra kết quả có ý nghĩa với caller.
+Do not write tests that merely mirror implementation line by line; verify outcomes meaningful to callers.
 
-## 10. Integration test backend plugin bằng test backend harness
+## 10. Integration Testing Backend Plugins with the Test Backend Harness
 
-Với backend plugin New Backend System, @backstage/backend-test-utils cung cấp startTestBackend. Hàm này khởi động backend harness cùng mock core services, nhận plugin/module cần kiểm thử và trả HTTP server để Supertest gọi route.
+For New Backend System backend plugins, `@backstage/backend-test-utils` provides `startTestBackend`. It boots a backend harness with mock core services, accepts the plugins/modules under test, and returns an HTTP server for Supertest route requests.
 
 ~~~typescript
 import {
@@ -296,31 +296,31 @@ describe('deployment plugin integration', () => {
 });
 ~~~
 
-Đây là test tích hợp vì request đi qua backend harness, plugin registration, HTTP router và handler. Mock service giúp kiểm soát dependency mà không cần chạy toàn bộ hệ thống ngoài.
+This is an integration test because requests pass through the backend harness, plugin registration, HTTP router, and handler. Mock services keep dependencies controlled without running full external systems.
 
-Dùng mockServices.<service>.mock() khi cần assert lời gọi hoặc cung cấp implementation giả. Dùng .factory() khi chỉ cần một mock service mặc định. Nếu plugin có extension point hoặc module registration, thêm module đó vào features để xác minh wiring.
+Use `mockServices.<service>.mock()` when needing to assert calls or supply fake implementations. Use `.factory()` when only a default mock service is needed. If a plugin has extension points or module registrations, include those modules in `features` to verify wiring.
 
-## 11. Kiểm thử với service giả và service thật
+## 11. Testing with Fake Services vs. Real Services
 
-Chọn mock hay real service dựa trên câu hỏi cần kiểm tra:
+Choose mocks or real services based on the question being tested:
 
-| Dependency | Dùng mock/fake khi | Dùng service thật khi |
+| Dependency | Use Mock/Fake When | Use Real Service When |
 | --- | --- | --- |
-| Logger | Kiểm tra message/context được ghi | Ít khi cần trong test plugin |
-| Config | Kiểm tra nhánh cấu hình khác nhau | Kiểm tra config schema và merge config |
-| Database | Test logic không phụ thuộc dialect | Test query, migration, transaction và constraint |
-| HTTP client/upstream | Kiểm tra mapping lỗi/response | Kiểm tra integration trong môi trường sandbox |
-| Permission service | Kiểm tra allow/deny branch | Test wiring và policy integration |
-| Scheduler | Kiểm tra task registration/callback | Test phối hợp scheduler với nhiều instance |
-| Catalog API | Kiểm tra service xử lý entity | Test query/permission trên backend harness |
+| Logger | Verifying logged messages/context | Rarely needed in plugin tests |
+| Config | Testing different config branches | Testing config schema and config merging |
+| Database | Testing dialect-independent logic | Testing queries, migrations, transactions, and constraints |
+| HTTP client/upstream | Testing error/response mapping | Testing integration in a sandbox environment |
+| Permission service | Testing allow/deny branches | Testing wiring and policy integration |
+| Scheduler | Testing task registration/callbacks | Testing multi-instance scheduler coordination |
+| Catalog API | Testing services processing entities | Testing queries/permissions on the backend harness |
 
-Mock service không chứng minh database migration chạy được hoặc HTTP contract tương thích với upstream. Ngược lại, test dùng real database cho mọi nhánh input thường chậm và khó chẩn đoán.
+Mock services do not prove database migrations execute cleanly or HTTP contracts match upstream systems. Conversely, testing every input branch against a real database is slow and harder to diagnose.
 
-Một bộ test tốt dùng nhiều tầng: unit test với fake, integration test với service phù hợp và một số contract/smoke test với dependency thật trong môi trường cô lập.
+A solid test suite spans multiple layers: unit tests with fakes, integration tests with appropriate services, and targeted contract/smoke tests against real dependencies in isolated environments.
 
-## 12. Kiểm thử lời gọi HTTP tới hệ thống bên ngoài bằng MSW
+## 12. Testing External HTTP Calls with MSW
 
-Plugin Backstage thường gọi GitHub, GitLab, Kubernetes, Argo CD hoặc hệ thống nội bộ. Không để test gọi Internet hoặc production API thật. Dùng Mock Service Worker (MSW) để chặn HTTP request ở network boundary, trong khi giữ HTTP client thật của plugin.
+Backstage plugins often call GitHub, GitLab, Kubernetes, Argo CD, or internal systems. Do not let tests call the Internet or real production APIs. Use Mock Service Worker (MSW) to intercept HTTP requests at the network boundary while exercising the plugin's real HTTP client.
 
 ~~~typescript
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
@@ -356,23 +356,23 @@ describe('CI provider client', () => {
 });
 ~~~
 
-registerMswTestHooks thiết lập và dọn MSW theo vòng đời Jest; cấu hình của Backstage có thể từ chối request không khớp handler. Điều này ngăn test vô tình gọi API thật khi thiếu mock.
+`registerMswTestHooks` sets up and tears down MSW with the Jest lifecycle; Backstage configuration can reject unmatched requests. This prevents tests from accidentally hitting real APIs when a mock is missing.
 
-Hãy viết handler cho các trường hợp:
+Write handlers for:
 
-- 200 với payload hợp lệ.
-- 401/403 khi credential sai hoặc thiếu quyền.
-- 404 khi resource không tồn tại.
-- 429 với Retry-After.
-- 5xx và timeout.
-- Payload sai schema hoặc thiếu field.
-- Pagination, event trùng và response đến trễ.
+- 200 with valid payloads.
+- 401/403 when credentials are wrong or permissions are missing.
+- 404 when resources do not exist.
+- 429 with `Retry-After`.
+- 5xx and timeouts.
+- Malformed schemas or missing fields.
+- Pagination, duplicate events, and delayed responses.
 
-Không mock method nội bộ của HTTP client nếu mục tiêu là kiểm tra request thực tế, header, URL và response parsing.
+Do not mock internal methods of the HTTP client if the goal is to verify actual requests, headers, URLs, and response parsing.
 
-## 13. Database integration test với TestDatabases
+## 13. Database Integration Tests with TestDatabases
 
-@backstage/backend-test-utils cung cấp TestDatabases để chạy test trên database engine thực, thường dùng Testcontainers/Docker. Cùng một test có thể chạy trên SQLite, PostgreSQL hoặc MySQL nếu plugin tuyên bố hỗ trợ các dialect đó.
+`@backstage/backend-test-utils` provides `TestDatabases` to run tests against real database engines, typically via Testcontainers/Docker. The same test can run against SQLite, PostgreSQL, or MySQL if the plugin declares support for those dialects.
 
 ~~~typescript
 import {
@@ -415,13 +415,13 @@ describe('DeploymentStore', () => {
 });
 ~~~
 
-Các database ID trong ví dụ chỉ là minh họa; chọn đúng các ID mà phiên bản Backstage và package đang hỗ trợ. Tạo một TestDatabases instance trong mỗi test file/describe scope theo hướng dẫn API; không khởi tạo container vật lý riêng cho từng test case nếu có thể tái sử dụng database instance.
+Database IDs in the example are illustrative; choose the exact IDs supported by your Backstage version and package. Create one `TestDatabases` instance per test file/describe scope per API guidance; do not spin up a separate physical container per test case when a database instance can be reused.
 
-Khi chạy local, test database thường chỉ dùng SQLite để phản hồi nhanh. Khi CI được đặt, TestDatabases có thể chạy tất cả engine đã khai báo. Testcontainers cần Docker hoặc runtime container tương thích.
+When running locally, database tests usually run only SQLite for fast feedback. When `CI` is set, `TestDatabases` can execute all declared engines. Testcontainers requires Docker or a compatible container runtime.
 
-## 14. Chạy integration test với database do CI cấp
+## 14. Running Integration Tests with CI-Provided Databases
 
-Nếu CI không cho phép Docker/Testcontainers, TestDatabases hỗ trợ connection string từ environment variables. Các tên được tài liệu Backstage công bố gồm:
+If CI does not permit Docker/Testcontainers, `TestDatabases` supports connection strings from environment variables. Names documented by Backstage include:
 
 ~~~bash
 BACKSTAGE_TEST_DATABASE_POSTGRES17_CONNECTION_STRING
@@ -429,17 +429,17 @@ BACKSTAGE_TEST_DATABASE_POSTGRES13_CONNECTION_STRING
 BACKSTAGE_TEST_DATABASE_MYSQL8_CONNECTION_STRING
 ~~~
 
-Tên engine và phiên bản phải khớp với phiên bản package đang dùng. Có thể cung cấp database service riêng cho job CI, sau đó truyền connection string qua secret/environment của runner.
+Engine names and versions must match the package version in use. A dedicated database service can be provisioned for the CI job, and its connection string passed via runner secrets/environment.
 
-Chỉ dùng database test chuyên dụng, có thể xóa và không chứa dữ liệu thật. Không áp dụng cấu hình giảm durability hoặc tắt fsync lên database dùng chung hay production. Nếu CI dùng PostgreSQL service riêng, việc tối ưu durability chỉ được thực hiện theo hướng dẫn Backstage và chỉ trên instance disposable dành riêng cho test.
+Only use dedicated, disposable test databases containing no real data. Never apply durability-reducing settings or disable `fsync` on shared or production databases. If CI uses a dedicated PostgreSQL service, durability optimizations should only follow Backstage guidance and apply exclusively to disposable test-only instances.
 
-Sau mỗi test, dọn record/schema/container theo API quản lý của test harness. Không để test phụ thuộc thứ tự chạy hoặc dữ liệu còn lại từ job trước.
+After each test, clean up records/schemas/containers using the test harness's management API. Never let tests depend on execution order or leftover data from previous runs.
 
-## 15. Kiểm thử module và service factory
+## 15. Testing Modules and Service Factories
 
-Backend module có thể đăng ký service factory hoặc mở rộng plugin qua extension point. Unit test cho function đơn lẻ không xác minh được module có đăng ký đúng dependency và factory hay không.
+A backend module can register a service factory or extend a plugin via an extension point. Unit tests for individual functions do not verify whether a module registers dependencies and factories properly.
 
-Dùng startTestBackend để khởi động feature set có plugin và module; dùng ServiceFactoryTester khi chỉ cần kiểm tra service factory trong context cô lập:
+Use `startTestBackend` to boot a feature set with the plugin and module; use `ServiceFactoryTester` when only needing to test a service factory in an isolated context:
 
 ~~~typescript
 import {
@@ -473,67 +473,67 @@ describe('deploymentSummaryServiceFactory', () => {
 });
 ~~~
 
-Dùng test backend harness nếu cần kiểm tra plugin/module registration, extension point, HTTP router hoặc lifecycle. Dùng ServiceFactoryTester cho factory nhỏ để test dependency injection và kết quả khởi tạo mà không dựng HTTP server.
+Use the test backend harness when verifying plugin/module registration, extension points, HTTP routers, or lifecycle. Use `ServiceFactoryTester` for small factories to test dependency injection and initialization without spinning up an HTTP server.
 
-## 16. Frontend integration và end-to-end test
+## 16. Frontend Integration and End-to-End Tests
 
-Frontend package có thể kiểm tra component/page bằng React Testing Library, mock API ở network boundary hoặc test router trong app test harness. Các test này nên xác minh hành vi người dùng:
+Frontend packages can test components/pages with React Testing Library, mock APIs at the network boundary, or test routers inside an app test harness. These tests should verify user behavior:
 
-- Component hiển thị đúng trạng thái loading/error/empty.
-- Action bị disable khi user không có permission.
-- Click link điều hướng tới route đúng.
-- API response được render theo contract.
-- Form validation chặn dữ liệu không hợp lệ.
+- Components render loading/error/empty states accurately.
+- Actions are disabled when users lack permissions.
+- Clicking links navigates to the right routes.
+- API responses render according to contract.
+- Form validation blocks invalid inputs.
 
-E2E test dùng Playwright để chạy ứng dụng trong browser thật và xác minh luồng xuyên frontend/backend. Với Backstage app được tạo từ template, cấu hình Playwright có thể cung cấp script test:e2e:
+E2E tests use Playwright to run the application in a real browser and verify cross-frontend/backend flows. In template-generated Backstage apps, the Playwright configuration may provide a `test:e2e` script:
 
 ~~~bash
 yarn test:e2e
 ~~~
 
-E2E nên tập trung vào luồng có giá trị cao như sign-in, Catalog navigation, tạo template, xem TechDocs hoặc gửi deployment request. Không biến mọi nhánh validation thành E2E vì sẽ làm suite chậm và khó ổn định.
+E2E tests should focus on high-value flows like sign-in, Catalog navigation, template creation, viewing TechDocs, or submitting deployment requests. Do not turn every validation branch into an E2E test as it makes the suite slow and brittle.
 
-Dùng test account, seed data và mock/sandbox integration. Không dùng tài khoản cá nhân hoặc credential production trong browser automation.
+Use test accounts, seed data, and mock/sandbox integrations. Never use personal accounts or production credentials in browser automation.
 
-## 17. Kiểm tra lint, type và build cùng test
+## 17. Running Lint, Type Check, and Build Alongside Tests
 
-Test pass không có nghĩa package có thể build hoặc backend khởi động. CI của Backstage thường kiểm tra nhiều lớp:
+Passing tests do not guarantee packages build or the backend starts. Backstage CI typically validates multiple layers:
 
 ~~~bash
-# Lint toàn repository
+# Lint the entire repository
 yarn backstage-cli repo lint
 
-# Type check đầy đủ, không dựa vào incremental cache
+# Full type check, without relying on incremental cache
 yarn tsc:full
 
-# Test tất cả package
+# Test all packages
 yarn backstage-cli repo test
 
-# Phát hiện API deprecated
+# Detect deprecated APIs
 yarn backstage-cli repo list-deprecations
 
-# Build toàn bộ package và backend bundle
+# Build all packages and backend bundle
 yarn build:all
 
-# Kiểm tra config mặc định và production
+# Validate default and production configs
 yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-tsc:full thực hiện type check nghiêm ngặt hơn lệnh incremental thông thường. build:all bắt lỗi đóng gói/import mà type check có thể không phát hiện.
+`tsc:full` performs stricter type checking than normal incremental commands. `build:all` catches packaging/import issues that type checking may miss.
 
-Config check dùng --lax để cho phép environment variable chưa được resolve trong CI khi secret production không có mặt; --strict vẫn kiểm tra cấu trúc theo config schema. Cần truyền đủ config file mà production dùng.
+Config check uses `--lax` to permit unresolved environment variables in CI when production secrets are absent; `--strict` still validates structure against the config schema. Pass all config files used in production.
 
-Docker build có thể chạy sau build:all:
+Docker build can run after `build:all`:
 
 ~~~bash
 yarn build-image
 ~~~
 
-Đây là bước có chi phí cao hơn; nhiều nhóm chạy ở nhánh chính hoặc release workflow thay vì mọi pull request.
+This step is costlier; many teams run it on the main branch or release workflows rather than every pull request.
 
-## 18. Tổ chức CI pipeline theo lớp kiểm tra
+## 18. Organizing CI Pipelines by Check Layer
 
-Một pipeline pull request có thể chia thành các stage:
+A pull request pipeline can be divided into stages:
 
 ~~~mermaid
 flowchart TD
@@ -553,18 +553,18 @@ flowchart TD
   Gate -->|No| Block
 ~~~
 
-Không nhất thiết chạy mọi test nặng trong mọi PR. Có thể thiết kế:
+Not every heavy test must run on every PR. You can design:
 
 - **PR fast lane:** lint, type-check, changed package tests, config check.
-- **PR integration lane:** integration tests cho package có thay đổi ở DB/auth/API/permission.
+- **PR integration lane:** integration tests for packages with changes to DB/auth/API/permissions.
 - **Main branch:** full repo tests, build all, image build.
-- **Nightly/release:** full database matrix, E2E suite, smoke test và vulnerability scan.
+- **Nightly/release:** full database matrix, E2E suite, smoke tests, and vulnerability scans.
 
-Branch protection phải yêu cầu đúng các status check cần thiết. Một job bị skip vì path filter không được vô tình coi là đã xác minh nếu thay đổi đó vẫn ảnh hưởng consumer.
+Branch protection must require the right status checks. A job skipped due to path filters must never be mistakenly treated as verified if the change still impacts consumers.
 
-## 19. Ví dụ GitHub Actions cho Backstage
+## 19. GitHub Actions Example for Backstage
 
-Workflow mẫu sau cài dependency một lần, chạy các kiểm tra bắt buộc trên pull request và nhánh chính. Điều chỉnh Node/Yarn theo package.json, .yarnrc.yml và phiên bản Backstage của repository.
+The sample workflow below installs dependencies once and runs required checks on pull requests and the main branch. Adjust Node/Yarn according to your repository's `package.json`, `.yarnrc.yml`, and Backstage version.
 
 ~~~yaml
 name: Backstage CI
@@ -620,25 +620,25 @@ jobs:
         run: yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-Các điểm cần lưu ý:
+Key points to note:
 
-- CI=true làm test chạy không watch và chọn hành vi CI deterministic.
-- NODE_OPTIONS tăng heap cho TypeScript và bundling trong monorepo lớn.
-- yarn install --immutable bảo đảm lockfile không bị thay đổi ngầm trong CI.
-- Cấu hình production cần có trong repository dưới dạng cấu trúc không chứa secret; giá trị secret vẫn được resolve từ environment.
-- Thêm Docker build sau build:all nếu muốn kiểm tra image trong PR.
-- Thêm test:e2e trong job riêng nếu workflow có browser dependencies và test environment phù hợp.
+- `CI=true` runs tests without watch mode and selects deterministic CI behavior.
+- `NODE_OPTIONS` increases heap memory for TypeScript and bundling in large monorepos.
+- `yarn install --immutable` ensures the lockfile is not silently mutated in CI.
+- Production configuration should exist in the repository as a secret-free structure; secret values are still resolved from the environment.
+- Add Docker build after `build:all` if image verification is desired on PRs.
+- Add `test:e2e` in a separate job if the workflow has browser dependencies and a suitable test environment.
 
-## 20. Ví dụ chạy test theo phạm vi PR
+## 20. Example of Running PR-Scoped Tests
 
-Với repository lớn, có thể dùng một job nhanh chạy test các package thay đổi:
+For large repositories, a fast job can test changed packages:
 
 ~~~yaml
 - name: Test changed packages
   run: yarn backstage-cli repo test --since origin/main
 ~~~
 
-Trước bước này, cần fetch base branch để ref có sẵn:
+Before this step, fetch the base branch so the ref is available:
 
 ~~~yaml
 - name: Checkout full history
@@ -647,223 +647,223 @@ Trước bước này, cần fetch base branch để ref có sẵn:
     fetch-depth: 0
 ~~~
 
-Nếu dùng success-cache, cấu hình cache key phải tính đến các đầu vào ảnh hưởng tới kết quả test như lockfile, Node version, test config và source. Không cache kết quả test qua một thay đổi dependency hoặc test environment mà không invalidation.
+If using `success-cache`, the cache key must incorporate inputs affecting test outcomes such as lockfile, Node version, test configs, and sources. Never cache test results across a dependency or test environment change without invalidation.
 
-Đối với thay đổi public API, thêm job kiểm thử consumer hoặc chạy full suite. Changed package selection tối ưu thời gian, nhưng không thay phân tích dependency graph và rủi ro tương thích.
+For public API changes, add a consumer test job or run the full suite. Changed-package selection optimizes time, but does not replace dependency graph analysis and compatibility risk assessment.
 
-## 21. Cache dependency và artifact đúng cách
+## 21. Caching Dependencies and Artifacts Properly
 
-Cache CI có thể giảm thời gian cài Yarn và build, nhưng cache không được làm thay đổi kết quả kiểm thử.
+CI caches can reduce Yarn installation and build times, but caches must never alter test outcomes.
 
-| Dữ liệu | Cache? | Key nên dựa vào |
+| Data | Cache? | Key Should Be Based On |
 | --- | --- | --- |
-| Yarn download cache | Có | OS + Node/Yarn + lockfile |
-| node_modules | Có thể, tùy CI và install strategy | OS + Node + lockfile |
-| Backstage CLI success cache | Có | Source/ref + lockfile + test config |
-| Build output | Chỉ khi pipeline kiểm soát dependency | Source + lockfile + build config |
-| Docker layer cache | Có | Dockerfile + build context/dependency |
-| Test database data | Không tái sử dụng giữa job độc lập | Tạo mới hoặc reset rõ ràng |
-| Test report/coverage | Lưu artifact để xem | Run ID/commit SHA |
+| Yarn download cache | Yes | OS + Node/Yarn + lockfile |
+| node_modules | Possible, depending on CI and install strategy | OS + Node + lockfile |
+| Backstage CLI success cache | Yes | Source/ref + lockfile + test config |
+| Build output | Only when pipeline controls dependencies | Source + lockfile + build config |
+| Docker layer cache | Yes | Dockerfile + build context/dependencies |
+| Test database data | Do not reuse across independent jobs | Create fresh or reset explicitly |
+| Test reports/coverage | Store as artifacts for inspection | Run ID/commit SHA |
 
-Không cache database volume giữa các PR test nếu test không đảm bảo isolation. Không tải artifact build từ branch khác mà không xác minh commit SHA và dependency lockfile.
+Do not cache database volumes across PR test runs if tests do not guarantee isolation. Never download build artifacts from another branch without verifying commit SHA and dependency lockfile.
 
-## 22. Coverage, test report và quality gate
+## 22. Coverage, Test Reports, and Quality Gates
 
-Coverage giúp tìm vùng code ít được test, nhưng tỷ lệ cao không tự chứng minh test có chất lượng. Một test gọi hàm mà không assert kết quả vẫn có thể tăng coverage.
+Coverage helps locate under-tested code areas, but a high percentage alone does not prove test quality. A test calling a function without asserting outcomes still increases coverage.
 
-Đặt coverage theo package hoặc vùng rủi ro:
+Set coverage targets by package or risk area:
 
-- Business logic và state transition.
-- Authorization/permission decision.
-- Error mapping và retry logic.
-- Migration, transaction và idempotency.
-- Parser/normalizer cho payload bên ngoài.
-- Các nhánh timeout, rate limit và fallback.
+- Business logic and state transitions.
+- Authorization/permission decisions.
+- Error mapping and retry logic.
+- Migrations, transactions, and idempotency.
+- Parsers/normalizers for external payloads.
+- Timeout, rate-limit, and fallback branches.
 
-Ví dụ bật coverage cho package:
+Example enabling coverage for a package:
 
 ~~~bash
 yarn workspace @internal/plugin-deployment-backend test --coverage
 ~~~
 
-Jest hỗ trợ xuất coverage report theo cấu hình package. Lưu report dạng artifact hoặc gửi tới hệ thống coverage nếu tổ chức có sử dụng. Nếu đặt threshold, bắt đầu từ baseline có thể duy trì và tăng dần; không hạ threshold tự động khi PR thất bại.
+Jest supports exporting coverage reports per package configuration. Save reports as artifacts or send them to a coverage platform if used by the organization. When setting thresholds, start from a maintainable baseline and raise them gradually; never automatically lower thresholds when a PR fails.
 
-Quality gate nên ưu tiên hành vi quan trọng và test regression có ý nghĩa hơn là một con số coverage duy nhất.
+Quality gates should prioritize critical behaviors and meaningful regression tests over a single coverage number.
 
-## 23. Làm test ổn định trong CI
+## 23. Keeping Tests Reliable in CI
 
-Một test chỉ pass trên máy lập trình viên nhưng thất bại ngẫu nhiên trên CI làm giảm độ tin cậy của pipeline.
+Tests that pass locally but fail intermittently in CI erode confidence in the pipeline.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Phụ thuộc thứ tự chạy hoặc state dùng chung giữa test.
-- Không cleanup server, database, timer, event listener hoặc file tạm.
-- Dùng sleep để chờ tác vụ bất đồng bộ thay vì chờ condition.
-- Gọi API thật hoặc dùng credential thật.
-- Phụ thuộc timezone, locale hoặc clock hiện tại.
-- Dùng random ID không seed hoặc snapshot không ổn định.
-- Test chạy song song nhưng ghi chung file/database.
-- Timeout quá thấp cho testcontainer hoặc CI runner.
+- Execution order dependencies or shared state across tests.
+- Failing to clean up servers, databases, timers, event listeners, or temporary files.
+- Using `sleep` to wait for async tasks instead of waiting on conditions.
+- Calling real APIs or using real credentials.
+- Depending on timezone, locale, or current clock time.
+- Using unseeded random IDs or unstable snapshots.
+- Parallel tests writing to shared files/databases.
+- Timeouts too low for testcontainers or CI runners.
 
-Cách khắc phục:
+Remediation:
 
-- Tạo fixture riêng và cleanup trong afterEach/afterAll.
-- Dùng fake clock khi test logic thời gian.
-- Dùng MSW và từ chối HTTP request không có handler.
-- Tạo database riêng hoặc schema riêng cho mỗi test suite.
-- Dùng unique key và idempotent setup.
-- Chờ event/promise hoặc condition có timeout rõ ràng.
-- Chạy lại test flaky để điều tra, không dùng retry để che lỗi.
+- Create isolated fixtures and clean up in `afterEach`/`afterAll`.
+- Use fake clocks when testing time-dependent logic.
+- Use MSW and reject HTTP requests without handlers.
+- Create separate databases or schemas per test suite.
+- Use unique keys and idempotent setup.
+- Await events/promises or conditions with explicit timeouts.
+- Re-run flaky tests to investigate root causes rather than masking failures with retries.
 
-## 24. Bảo vệ secret và dữ liệu trong CI
+## 24. Protecting Secrets and Data in CI
 
-CI có thể cần token để tải package private, gọi sandbox API hoặc publish image. Test không nên nhận nhiều quyền hơn cần thiết.
+CI may need tokens to download private packages, call sandbox APIs, or push images. Tests should never receive more privileges than required.
 
-- Dùng token chỉ đọc cho install và token có quyền tối thiểu cho publish.
-- Tách secret của pull request từ fork khỏi secret của trusted branch.
-- Không in environment, request headers hoặc full config vào log.
-- Không dùng production database hoặc production API cho integration test.
-- Dùng fixture đã làm sạch, không dùng bản sao dữ liệu người dùng thật.
-- Thu hồi token ngắn hạn sau khi job hoàn tất nếu hệ thống hỗ trợ.
-- Giới hạn permissions của GitHub Actions theo job.
-- Không chạy script từ pull request không tin cậy với secret có quyền ghi.
+- Use read-only tokens for installs and least-privilege tokens for publishing.
+- Separate secrets for fork pull requests from secrets for trusted branches.
+- Do not print environments, request headers, or full configs to logs.
+- Do not use production databases or production APIs for integration tests.
+- Use sanitized fixtures, never copies of real user data.
+- Revoke short-lived tokens after job completion if supported.
+- Scope GitHub Actions permissions per job.
+- Never run scripts from untrusted pull requests with write-scoped secrets.
 
-Với external service, ưu tiên MSW hoặc sandbox account. Nếu phải dùng service thật, tạo environment test riêng và giới hạn dữ liệu, quyền, quota và thời gian sống của credential.
+For external services, prefer MSW or sandbox accounts. If a real service must be used, provision a dedicated test environment and restrict data, permissions, quotas, and credential lifetimes.
 
-## 25. Troubleshooting lỗi test và pipeline
+## 25. Troubleshooting Test and Pipeline Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| repo test chỉ chạy một phần khi local | CLI chạy changed tests/watch theo mặc định | Đặt CI=true hoặc chỉ định phạm vi test rõ ràng |
-| CI không tìm thấy base ref | Checkout nông hoặc chưa fetch branch | Fetch base branch và xác minh ref trước --since |
-| Package không có test được phát hiện | Thiếu test script hoặc sai tên file | Thêm backstage-cli package test, dùng .test. trong filename |
-| Workspace command báo không tìm thấy package | Dùng sai tên workspace | Đọc name trong package package.json |
-| Jest không tìm thấy module | Dependency khai báo sai workspace hoặc import path | Kiểm tra dependency và package exports |
-| Test chạy local nhưng fail trong CI | Dựa vào watch, state, timezone hoặc môi trường cục bộ | Chạy với CI=true, cố định fixture và cleanup |
-| Integration test gọi Internet | Thiếu MSW handler | Bật unmatched request rejection và khai báo handler |
-| Database test chỉ chạy SQLite | Chưa bật CI hoặc chưa khai báo engine | Đặt CI=true, khai báo TestDatabases IDs và cấp Docker/connection string |
-| Testcontainers không khởi động | Docker/runtime không sẵn sàng | Cấp service phù hợp cho CI runner |
-| Migration pass SQLite nhưng fail PostgreSQL | SQL/dialect hoặc constraint khác nhau | Chạy TestDatabases trên dialect production |
-| Test suite timeout khi cleanup DB | Nhiều database instance hoặc drop database chậm | Tái sử dụng TestDatabases theo file và giảm concurrency phù hợp |
-| tsc:full hết bộ nhớ | Monorepo lớn, heap mặc định thấp | Tăng NODE_OPTIONS theo tài nguyên runner |
-| build:all pass nhưng Docker build fail | Dockerfile cần bundle hoặc file bị thiếu | Chạy build trước image, kiểm tra build context |
-| Config check báo thiếu env | CI không có secret production | Dùng --lax --strict và cung cấp config cấu trúc hợp lệ |
-| Coverage thấp dù nhiều test | Test không bao phủ nhánh hoặc chỉ assert sơ sài | Bổ sung assertion và case lỗi quan trọng |
-| Test flaky khi chạy song song | Shared state hoặc race condition | Tách fixture/resource và kiểm tra concurrency |
-| PR xanh nhưng release lỗi | Thiếu config/build/image/E2E gate | Bổ sung bước phù hợp với rủi ro release |
+| repo test only runs partially locally | CLI runs changed tests/watch by default | Set CI=true or specify test scope explicitly |
+| CI cannot find base ref | Shallow checkout or base branch not fetched | Fetch base branch and verify ref before --since |
+| No tests discovered for package | Missing test script or wrong filename | Add backstage-cli package test, use .test. in filenames |
+| Workspace command reports package not found | Wrong workspace name used | Read name field in package's package.json |
+| Jest cannot find module | Dependency declared in wrong workspace or bad import path | Check dependencies and package exports |
+| Test passes locally but fails in CI | Relies on watch mode, local state, timezone, or environment | Run with CI=true, pin fixtures, and enforce cleanup |
+| Integration test hits the Internet | Missing MSW handler | Enable unmatched request rejection and register handlers |
+| Database tests only run SQLite | CI not enabled or engines not declared | Set CI=true, declare TestDatabases IDs, and provide Docker/connection strings |
+| Testcontainers fails to start | Docker/runtime unavailable | Provision suitable service for CI runner |
+| Migration passes SQLite but fails PostgreSQL | SQL/dialect or constraint differences | Run TestDatabases on production dialect |
+| Test suite times out during DB cleanup | Too many database instances or slow drops | Reuse TestDatabases per file and adjust concurrency |
+| tsc:full runs out of memory | Large monorepo, low default heap | Increase NODE_OPTIONS based on runner memory |
+| build:all passes but Docker build fails | Dockerfile needs bundle or missing files | Build before image step, inspect build context |
+| Config check reports missing env | CI lacks production secrets | Use --lax --strict and provide structurally valid config |
+| Low coverage despite many tests | Tests omit branches or have weak assertions | Add assertions and key error cases |
+| Tests flaky when run in parallel | Shared state or race conditions | Isolate fixtures/resources and review concurrency |
+| PR is green but release fails | Missing config/build/image/E2E gates | Add gates proportional to release risk |
 
-## 26. Bài thực hành: thiết lập kiểm thử CI cho plugin triển khai
+## 26. Hands-On Exercise: Setting Up CI Testing for a Deployment Plugin
 
-### Tình huống
+### Scenario
 
-DEVOPS_BACKSTAGE có package @internal/plugin-deployment-backend. Plugin cung cấp API tạo deployment, lưu request trong PostgreSQL, đọc trạng thái từ CI provider và dùng permission để bảo vệ production deployment.
+DEVOPS_BACKSTAGE has a package `@internal/plugin-deployment-backend`. The plugin exposes an API to create deployments, persists requests in PostgreSQL, reads status from a CI provider, and uses permissions to protect production deployments.
 
-### Bước 1 — Chia test theo tầng
+### Step 1 — Divide Tests by Layer
 
-| Package/Boundary | Test cần có |
+| Package/Boundary | Required Tests |
 | --- | --- |
-| plugin-deployment-backend | Unit test mapping trạng thái, validation và state transition |
-| Router + service | Integration test qua startTestBackend và Supertest |
-| Database store | Test migration, unique constraint, transaction trên SQLite và PostgreSQL |
-| CI provider client | MSW test cho 200/401/403/404/429/5xx/timeout |
-| Permission | Test allow/deny và endpoint trả 403 khi thiếu quyền |
-| Frontend deployment page | Component test cho loading/error/success |
-| Toàn portal | Playwright E2E cho luồng gửi request và xem trạng thái |
+| plugin-deployment-backend | Unit tests for status mapping, validation, and state transitions |
+| Router + service | Integration tests via startTestBackend and Supertest |
+| Database store | Migration, unique constraint, and transaction tests on SQLite and PostgreSQL |
+| CI provider client | MSW tests for 200/401/403/404/429/5xx/timeout |
+| Permission | Allow/deny tests and 403 endpoint responses when unauthorized |
+| Frontend deployment page | Component tests for loading/error/success |
+| Full portal | Playwright E2E for submitting requests and viewing status |
 
-### Bước 2 — Chạy nhanh trong lúc phát triển
+### Step 2 — Run Fast During Development
 
 ~~~bash
-# Một test file
+# Single test file
 yarn backstage-cli repo test plugins/deployment-backend/src/service/DeploymentStore.test.ts
 
-# Toàn package
+# Entire package
 yarn workspace @internal/plugin-deployment-backend test
 
-# Các package thay đổi kể từ main
+# Packages changed since main
 yarn backstage-cli repo test --since origin/main
 ~~~
 
-Sau khi thay đổi service interface hoặc extension point, chạy thêm package consumer bị ảnh hưởng.
+After changing a service interface or extension point, also run affected consumer packages.
 
-### Bước 3 — Chạy integration test
+### Step 3 — Run Integration Tests
 
-- Khởi động plugin bằng startTestBackend.
-- Inject mock permission/config/logger service.
-- Dùng Supertest gọi endpoint thật.
-- Dùng MSW chặn HTTP tới CI provider.
-- Dùng TestDatabases để chạy migration và query trên SQLite/PostgreSQL.
-- Xác minh test không gửi request ra Internet khi thiếu handler.
+- Boot the plugin with `startTestBackend`.
+- Inject mock permission/config/logger services.
+- Use Supertest to call real endpoints.
+- Use MSW to intercept HTTP calls to the CI provider.
+- Use `TestDatabases` to run migrations and queries on SQLite/PostgreSQL.
+- Verify tests make no outbound Internet requests when handlers are missing.
 
-### Bước 4 — Thiết lập PR pipeline
+### Step 4 — Configure the PR Pipeline
 
-- Cài dependency bằng yarn install --immutable.
-- Chạy lint và full type-check.
-- Chạy test changed packages để phản hồi nhanh.
-- Chạy integration tests của plugin deployment.
-- Chạy config check.
-- Chạy build all trước Docker image build.
-- Chạy E2E trên môi trường test nếu PR thay đổi luồng người dùng.
+- Install dependencies with `yarn install --immutable`.
+- Run lint and full type-check.
+- Run changed package tests for fast feedback.
+- Run integration tests for the deployment plugin.
+- Run config check.
+- Run `build:all` before Docker image build.
+- Run E2E on a test environment if the PR alters user flows.
 
-### Bước 5 — Thiết lập release gate
+### Step 5 — Establish Release Gates
 
-Trước khi deploy:
+Before deploying:
 
-- Chạy full test suite với CI=true.
-- Chạy database test trên dialect production.
-- Kiểm tra config production không chứa secret hard-code.
-- Build image từ đúng commit đã kiểm thử.
-- Lưu image digest và test report làm release evidence.
-- Sau deploy, chạy smoke test health/API và kiểm tra log/metrics.
+- Run the full test suite with `CI=true`.
+- Run database tests on the production dialect.
+- Verify production config contains no hardcoded secrets.
+- Build the image from the exact tested commit.
+- Store the image digest and test reports as release evidence.
+- Post-deploy, run health/API smoke tests and check logs/metrics.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có test script theo convention cho package.
-- Có lệnh chạy một test file, một package và changed packages.
-- Có unit, backend integration, database integration và remote HTTP tests.
-- Có test E2E cho luồng quan trọng.
-- CI chạy lint, type-check, tests, config check và build.
-- Database test không truy cập dữ liệu production.
-- CI không gọi external API ngoài mock/sandbox đã khai báo.
-- Test report và commit SHA được gắn với kết quả pipeline.
+- Package test scripts follow conventions.
+- Commands exist to run a single test file, one package, and changed packages.
+- Unit, backend integration, database integration, and remote HTTP tests are present.
+- E2E tests cover critical flows.
+- CI runs lint, type-check, tests, config check, and build.
+- Database tests do not access production data.
+- CI calls no external APIs outside declared mocks/sandboxes.
+- Test reports and commit SHAs are linked to pipeline results.
 
-## 27. Checklist trước khi bật CI required checks
+## 27. Checklist Before Enabling Required CI Checks
 
-- [ ] Mỗi package có test script phù hợp với Backstage CLI.
-- [ ] Test file dùng convention .test. và nằm trong source test root.
-- [ ] Có thể chạy một test file từ repository root.
-- [ ] Có thể chạy toàn bộ test của một workspace.
-- [ ] Có thể chạy changed package bằng repo test --since.
-- [ ] Base ref được fetch đầy đủ trong pull request.
-- [ ] Full CI dùng CI=true để tắt watch và chạy suite theo chế độ CI.
-- [ ] Unit test tập trung vào business logic và error branch.
-- [ ] Backend integration test dùng startTestBackend và Supertest khi cần.
-- [ ] External HTTP test dùng MSW và chặn unmatched request.
-- [ ] Database integration test dùng TestDatabases cho dialect cần hỗ trợ.
-- [ ] Testcontainers có Docker/runtime phù hợp.
-- [ ] Migration được chạy trong test và cleanup rõ ràng.
-- [ ] Test permission bao phủ allow/deny và resource access.
-- [ ] E2E chỉ tập trung vào luồng người dùng quan trọng.
-- [ ] Lint và tsc:full được chạy trong CI.
-- [ ] repo list-deprecations được dùng khi phù hợp.
-- [ ] Config check bao gồm cấu hình production.
-- [ ] build:all chạy trước Docker image build.
-- [ ] CI cache key dựa trên dependency/config phù hợp.
-- [ ] Không cache dữ liệu test giữa job nếu không bảo đảm isolation.
-- [ ] Không dùng production secret/API/database cho test.
-- [ ] Test cleanup server, timer, database và temporary resources.
-- [ ] Flaky test được điều tra, không bị che bằng retry vô hạn.
-- [ ] Branch protection yêu cầu các status checks cần thiết.
-- [ ] Artifact, test report và commit SHA được lưu làm release evidence.
+- [ ] Every package has a test script matching Backstage CLI conventions.
+- [ ] Test files use `.test.` naming and reside in source test roots.
+- [ ] A single test file can be run from repository root.
+- [ ] All tests for a single workspace can be run.
+- [ ] Changed packages can be run via `repo test --since`.
+- [ ] Base ref is fully fetched in pull requests.
+- [ ] Full CI sets `CI=true` to disable watch mode and run suites deterministically.
+- [ ] Unit tests focus on business logic and error branches.
+- [ ] Backend integration tests use `startTestBackend` and Supertest as needed.
+- [ ] External HTTP tests use MSW and block unmatched requests.
+- [ ] Database integration tests use `TestDatabases` for supported dialects.
+- [ ] Testcontainers has a compatible Docker/container runtime.
+- [ ] Migrations run in tests with explicit cleanup.
+- [ ] Permission tests cover allow/deny and resource access.
+- [ ] E2E tests focus only on critical user flows.
+- [ ] Lint and `tsc:full` run in CI.
+- [ ] `repo list-deprecations` is used where appropriate.
+- [ ] Config check includes production configuration.
+- [ ] `build:all` runs before Docker image builds.
+- [ ] CI cache keys are based on appropriate dependencies/configs.
+- [ ] Test data is never cached between jobs unless isolation is guaranteed.
+- [ ] Production secrets/APIs/databases are never used for tests.
+- [ ] Tests clean up servers, timers, databases, and temporary resources.
+- [ ] Flaky tests are investigated rather than hidden behind infinite retries.
+- [ ] Branch protection requires necessary status checks.
+- [ ] Artifacts, test reports, and commit SHAs are saved as release evidence.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/): pipeline CI, lint, type-check, test, config validation, build và Docker image.
-- [Backstage — Test Module](https://backstage.io/docs/tooling/cli/module-test/): repo test, package test, --since, success cache và Jest options.
-- [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/): startTestBackend, mock services, MSW, TestDatabases và ServiceFactoryTester.
-- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend plugin/module architecture và test harness.
-- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): cấu hình package build, Jest và TypeScript.
-- [Backstage — Contributing](https://backstage.io/docs/contribute/): quy trình phát triển và các lệnh kiểm tra trong monorepo.
-- [MSW — Mock Service Worker](https://mswjs.io/docs/): chặn request tại network boundary và mô phỏng response HTTP.
-- [Playwright — Test Runner](https://playwright.dev/docs/test-intro): browser automation và E2E testing.
+- [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/): CI pipeline, lint, type-check, test, config validation, build, and Docker image.
+- [Backstage — Test Module](https://backstage.io/docs/tooling/cli/module-test/): repo test, package test, --since, success cache, and Jest options.
+- [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/): startTestBackend, mock services, MSW, TestDatabases, and ServiceFactoryTester.
+- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend plugin/module architecture and test harness.
+- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): package build configuration, Jest, and TypeScript.
+- [Backstage — Contributing](https://backstage.io/docs/contribute/): development workflow and monorepo verification commands.
+- [MSW — Mock Service Worker](https://mswjs.io/docs/): network-boundary request interception and HTTP response simulation.
+- [Playwright — Test Runner](https://playwright.dev/docs/test-intro): browser automation and E2E testing.
 
-> **Lưu ý phiên bản:** Ví dụ tập trung vào Yarn workspaces, Backstage CLI và New Backend System. Tên package workspace, Node/Yarn version, database ID và test script phải khớp repository thực tế. Kiểm tra package.json, lockfile và tài liệu của đúng Backstage release trước khi đưa lệnh vào CI.
+> **Version Note:** Examples focus on Yarn workspaces, Backstage CLI, and the New Backend System. Workspace package names, Node/Yarn versions, database IDs, and test scripts must match your actual repository. Verify `package.json`, lockfiles, and documentation for your specific Backstage release before placing commands into CI.

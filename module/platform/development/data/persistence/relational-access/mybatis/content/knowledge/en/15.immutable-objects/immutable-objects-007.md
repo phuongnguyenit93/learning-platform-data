@@ -1,51 +1,51 @@
-# Giữ bất biến của value object khi nhận dữ liệu từ cơ sở dữ liệu
+# Preserving Value Object Invariants When Receiving Data from the Database
 
-## 1. Đọc được dữ liệu chưa có nghĩa là có đối tượng hợp lệ
+## 1. Reading Data Successfully Does Not Mean Having a Valid Object
 
-Giả sử hệ thống quy định mã sản phẩm phải gồm chữ cái in hoa, chữ số và dấu gạch ngang, dài từ 3 đến 20 ký tự. Cơ sở dữ liệu lưu mã bằng `VARCHAR`, còn Java dùng `String`. Hai kiểu kỹ thuật này đều có thể chứa chuỗi `"abc"`, chuỗi rỗng hoặc chuỗi vượt độ dài mà nghiệp vụ cho phép.
+Suppose the system requires product codes to consist of uppercase letters, digits, and hyphens, with a length of 3 to 20 characters. The database stores the code as `VARCHAR`, while Java uses `String`. Both technical types can hold `"abc"`, an empty string, or a string exceeding the length allowed by the domain.
 
-Nếu một Mapper đọc thẳng cột thành `String`, việc chuyển đổi JDBC có thể thành công trong khi dữ liệu vẫn không thỏa quy tắc của ứng dụng. Một value object như `ProductCode` giúp biểu diễn quy tắc đó trong kiểu Java:
+If a Mapper reads the column directly as `String`, the JDBC conversion can succeed while the data still violates application rules. A value object such as `ProductCode` expresses those rules in the Java type:
 
 ```text
-Giá trị cột SQL
-    → chuyển đổi kiểu kỹ thuật
-    → kiểm tra quy tắc của ProductCode
-    → tạo đối tượng hợp lệ
-    → giữ nguyên giá trị sau khi tạo
+SQL column value
+    → technical type conversion
+    → validate ProductCode rules
+    → create valid object
+    → keep value unchanged after creation
 ```
 
-Trong bài này, cần giữ đồng thời hai thuộc tính:
+In this lesson, two properties must be maintained simultaneously:
 
-- **Quy tắc luôn đúng của đối tượng:** mọi `ProductCode` đã tạo đều thỏa định dạng được chọn.
-- **Tính bất biến của trạng thái:** mã không bị sửa sau khi đối tượng đã được tạo hợp lệ.
+- **Class invariant:** every instantiated `ProductCode` conforms to the chosen format.
+- **State immutability:** the code cannot be modified after the object has been validly created.
 
-MyBatis hỗ trợ ánh xạ cột và chuyển đổi kiểu, nhưng lớp Java vẫn cần xác định hợp đồng của mình. Constructor mapping và `TypeHandler` phải đi qua hợp đồng đó khi đưa dữ liệu từ cơ sở dữ liệu vào ứng dụng.
+MyBatis supports column mapping and type conversion, yet the Java class must still define its contract. Constructor mapping and `TypeHandler` must go through that contract when bringing data from the database into the application.
 
-## 2. Value object có trách nhiệm gì?
+## 2. What Is a Value Object Responsible For?
 
-Value object biểu diễn một giá trị có ý nghĩa trong miền bài toán. Hai đối tượng được so sánh theo giá trị thay vì dựa vào một định danh riêng của thực thể.
+A value object represents a meaningful value in the problem domain. Two instances are compared by value rather than by a separate entity identity.
 
-Ví dụ:
+Examples:
 
-- `ProductCode` biểu diễn mã sản phẩm hợp lệ.
-- `Money` biểu diễn số tiền cùng đơn vị tiền tệ.
-- `DateRange` biểu diễn khoảng ngày có thứ tự đầu cuối hợp lệ.
+- `ProductCode` represents a valid product code.
+- `Money` represents an amount together with a currency unit.
+- `DateRange` represents a date interval with valid start-to-end ordering.
 
-Đối với `ProductCode`, các quy tắc của ví dụ được chốt như sau:
+For `ProductCode`, the example's rules are defined as follows:
 
-| Quy tắc | Ý nghĩa |
+| Rule | Meaning |
 | --- | --- |
-| Không chấp nhận `null` | Một giá trị mã đã tồn tại phải có nội dung |
-| Dài từ 3 đến 20 ký tự | Giới hạn do nghiệp vụ của ví dụ quy định |
-| Ký tự đầu là chữ in hoa hoặc chữ số | Không bắt đầu bằng dấu gạch ngang |
-| Ký tự sau gồm `A-Z`, `0-9`, `-` | Có một dạng biểu diễn chuẩn được kiểm soát |
-| Không đổi sau khi tạo | Mã dùng trong so sánh hoặc làm khóa tập hợp giữ ổn định |
+| Does not accept `null` | An existing code value must have content |
+| 3 to 20 characters long | Length boundary set by the example's domain |
+| First character is an uppercase letter or digit | Does not start with a hyphen |
+| Subsequent characters are `A-Z`, `0-9`, `-` | Enforces a controlled canonical representation |
+| Immutable after creation | Codes used in comparisons or as collection keys remain stable |
 
-Đây là quy tắc minh họa, không phải chuẩn chung cho mọi hệ thống sản phẩm. Nếu hệ thống thật cho phép chữ thường hoặc ký tự khác, phải thiết kế lại hợp đồng cho đúng nghiệp vụ.
+These are illustrative rules, not a universal standard for all product systems. If a real system allows lowercase letters or other characters, redesign the contract to match the domain.
 
-## 3. Đặt quy tắc ở đường tạo đối tượng
+## 3. Placing Rules on the Object Creation Path
 
-Ví dụ dùng Java 17 và một record:
+The example uses Java 17 and a record:
 
 ```java
 package example.mybatis.domain;
@@ -68,7 +68,7 @@ public record ProductCode(String value) {
 }
 ```
 
-`ProductCode` không có setter. Giá trị thành phần là `String`, một kiểu bất biến. Constructor chuẩn của record được bổ sung kiểm tra để không có đường tạo công khai thông thường nào bỏ qua quy tắc đó.
+`ProductCode` has no setters. Its component value is `String`, an immutable type. The record's canonical constructor includes validation so no ordinary public creation path can bypass those rules.
 
 ```java
 ProductCode first = new ProductCode("BOOK-JAVA-01");
@@ -78,7 +78,7 @@ System.out.println(first.equals(second)); // true
 System.out.println(first.value());        // BOOK-JAVA-01
 ```
 
-Các trường hợp sau bị từ chối:
+The following cases are rejected:
 
 ```java
 new ProductCode(null);
@@ -88,17 +88,17 @@ new ProductCode("book-java-01");
 new ProductCode(" BOOK-JAVA-01 ");
 ```
 
-Ví dụ chủ động từ chối dữ liệu không đúng dạng chuẩn. Nó không tự cắt khoảng trắng hoặc chuyển chữ hoa trong lúc đọc cơ sở dữ liệu.
+The example deliberately rejects non-canonical data. It does not automatically trim whitespace or uppercase characters while reading from the database.
 
-### Vì sao không tự sửa chuỗi khi đọc?
+### Why Not Auto-Fix Strings When Reading?
 
-Chuẩn hóa có thể là quyết định nghiệp vụ hợp lệ, nhưng phải được lựa chọn rõ ràng. Nếu cơ sở dữ liệu đã chứa hai mã `"abc"` và `"ABC"`, việc tự đổi cả hai thành `"ABC"` khi đọc có thể làm hai giá trị khác nhau trở thành một trong ứng dụng.
+Normalization can be a valid domain decision, but it must be explicitly chosen. If the database already contains both `"abc"` and `"ABC"`, silently turning both into `"ABC"` on read can cause two distinct values to collapse into one inside the application.
 
-Một chính sách an toàn cho ví dụ này là chuẩn hóa ở đường nhận đầu vào có kiểm soát, lưu dạng chuẩn vào cơ sở dữ liệu, và từ chối dữ liệu lưu trữ không thỏa hợp đồng. Nếu cần chuyển đổi dữ liệu lịch sử, thực hiện bằng quy trình sửa dữ liệu riêng có kiểm tra xung đột.
+A safe policy for this example is to normalize on a controlled input path, store the canonical form in the database, and reject stored data that violates the contract. If historical data needs conversion, perform it through a dedicated data-migration process with conflict checks.
 
-## 4. Kết nối một cột với value object bằng `TypeHandler`
+## 4. Connecting a Column to a Value Object with `TypeHandler`
 
-`VARCHAR` là dạng lưu trữ, còn `ProductCode` là kiểu ứng dụng. Một `TypeHandler` làm cầu nối cho một giá trị cột:
+`VARCHAR` is the storage format, whereas `ProductCode` is the application type. A `TypeHandler` bridges a single column value:
 
 ```java
 package example.mybatis.persistence;
@@ -161,15 +161,15 @@ public final class ProductCodeTypeHandler
 }
 ```
 
-Điểm quyết định nằm ở `new ProductCode(raw)`: dữ liệu đọc từ cơ sở dữ liệu đi qua cùng constructor kiểm tra hợp đồng như dữ liệu do ứng dụng tự tạo.
+The decisive point lies in `new ProductCode(raw)`: data read from the database passes through the exact same constructor validating the contract as data created by the application itself.
 
-Handler không gán thẳng vào trường nội bộ, không tạo một `ProductCode` rỗng rồi điền dần, và không biến chuỗi sai thành một mã mặc định. Ngoại lệ có nguyên nhân gốc để phục vụ chẩn đoán; thông báo trong ví dụ không chép nguyên dữ liệu cột vào log.
+The handler does not assign directly to internal fields, does not instantiate an empty `ProductCode` and populate it gradually, and does not turn an invalid string into a default code. The exception preserves the root cause for diagnostics; the message in the example avoids copying raw column data into logs.
 
-Handler trên chưa được đăng ký toàn cục. Phần tiếp theo chỉ định nó tường minh ở ánh xạ cần dùng để làm rõ phạm vi áp dụng.
+The handler above is not globally registered yet. The next section specifies it explicitly in the mapping where it is used to make its scope clear.
 
-## 5. Ánh xạ mô hình đọc qua constructor
+## 5. Mapping a Read Model Through a Constructor
 
-Giả sử có bảng:
+Suppose we have the table:
 
 ```sql
 CREATE TABLE product (
@@ -179,7 +179,7 @@ CREATE TABLE product (
 );
 ```
 
-Mô hình đọc giữ `ProductCode` thay cho chuỗi thô:
+The read model holds `ProductCode` instead of a raw string:
 
 ```java
 package example.mybatis.readmodel;
@@ -203,7 +203,7 @@ public record ProductCard(Long id, ProductCode code, String title) {
 }
 ```
 
-Mapper XML:
+XML Mapper:
 
 ```xml
 <resultMap id="productCardMap"
@@ -229,50 +229,50 @@ Mapper XML:
 </select>
 ```
 
-Một phương thức Mapper tương ứng:
+A corresponding Mapper method:
 
 ```java
 ProductCard findCardById(@Param("id") Long id);
 ```
 
-Phương thức này đặt trong Mapper interface có namespace XML phù hợp và import `org.apache.ibatis.annotations.Param`.
+This method sits in a Mapper interface matching the XML namespace and importing `org.apache.ibatis.annotations.Param`.
 
-Luồng dựng kết quả là:
+The result construction flow is:
 
 ```text
 product_code = "BOOK-JAVA-01"
     → ProductCodeTypeHandler
     → new ProductCode("BOOK-JAVA-01")
-    → ProductCode hợp lệ
+    → valid ProductCode
     → constructor ProductCard(id, code, title)
-    → ProductCard hợp lệ
+    → valid ProductCard
 ```
 
-Có hai tầng kiểm tra khác nhau. `ProductCode` bảo đảm quy tắc riêng của mã. `ProductCard` bảo đảm mã là bắt buộc trong mô hình đọc này, cùng các yêu cầu đối với `id` và `title`.
+There are two distinct validation layers. `ProductCode` enforces the rules of the code itself. `ProductCard` ensures the code is required in this read model, along with the requirements on `id` and `title`.
 
-Việc dùng constructor tường minh cũng thể hiện rõ cách MyBatis tạo đối tượng. Chỉ bỏ setter mà không kiểm soát cách ánh xạ chưa phải bằng chứng rằng mọi giá trị đều đã đi qua constructor nghiệp vụ mong muốn.
+Using an explicit constructor also makes clear how MyBatis creates the object. Removing setters without controlling how mapping occurs is not proof that every value has gone through the desired domain constructor.
 
-## 6. Phân biệt SQL `NULL`, dữ liệu sai và không có hàng
+## 6. Distinguishing SQL `NULL`, Invalid Data, and Missing Rows
 
-Ba trường hợp cần được xử lý riêng:
+Three cases must be handled separately:
 
-| Trường hợp | Cách hiểu trong ví dụ |
+| Case | Interpretation in the example |
 | --- | --- |
-| Không tìm thấy hàng sản phẩm | Phương thức trả một đối tượng có thể trả `null`; không có `ProductCard` được tạo |
-| Có hàng nhưng `product_code` là SQL `NULL` | Handler trả `null`; constructor `ProductCard` từ chối vì mã là bắt buộc |
-| Có hàng với mã `"book-01"` | Handler gọi constructor `ProductCode`; dữ liệu bị từ chối vì sai hợp đồng |
+| No product row found | Method returning a single object can return `null`; no `ProductCard` is created |
+| Row exists but `product_code` is SQL `NULL` | Handler returns `null`; `ProductCard` constructor rejects because code is required |
+| Row exists with code `"book-01"` | Handler calls `ProductCode` constructor; data is rejected for violating the contract |
 
-`ProductCodeTypeHandler` nhận `null` từ `getString` khi cột SQL là `NULL` và trả `null` về cơ chế ánh xạ. Nó không tạo một value object chứa `null`. Mô hình bao ngoài quyết định trường đó có bắt buộc hay không.
+`ProductCodeTypeHandler` receives `null` from `getString` when the SQL column is `NULL` and returns `null` to the mapping layer. It does not create a value object wrapping `null`. The enclosing model decides whether that field is required.
 
-Một phép `LEFT JOIN` có thể sinh `NULL` dù cột của bảng gốc được khai báo `NOT NULL`. Vì vậy, hợp đồng mô hình đọc phải phù hợp với kết quả SQL thực tế. Nếu quan hệ là tùy chọn, có thể cần mô hình cho phép vắng mặt hoặc ánh xạ đối tượng con phù hợp.
+A `LEFT JOIN` can produce `NULL` even if the base table's column is declared `NOT NULL`. Therefore, the read model contract must fit the actual SQL result. If the relationship is optional, a model allowing absence or appropriate child object mapping may be needed.
 
-Không dùng `COALESCE(product_code, 'UNKNOWN')` chỉ để vượt qua constructor nếu `'UNKNOWN'` không có nghĩa được nghiệp vụ chấp nhận. Một giá trị mặc định có thể che việc thiếu dữ liệu và làm ứng dụng coi thông tin suy đoán là dữ liệu thật.
+Do not use `COALESCE(product_code, 'UNKNOWN')` just to get past the constructor if `'UNKNOWN'` is not an accepted domain meaning. A substitute default can mask missing data and cause the application to treat inferred information as real data.
 
-## 7. Quy tắc nhiều cột cần được kiểm tra cùng nhau
+## 7. Multi-Column Rules Must Be Checked Together
 
-Một `TypeHandler` cho `ProductCode` phù hợp với một giá trị cột. Với value object như `Money(amount, currency)` hoặc `DateRange(start, end)`, tính hợp lệ phụ thuộc nhiều giá trị.
+A `TypeHandler` for `ProductCode` fits a single column value. For value objects like `Money(amount, currency)` or `DateRange(start, end)`, validity depends on multiple values.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalDate;
@@ -291,17 +291,17 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Hai `TypeHandler<LocalDate>` riêng lẻ chỉ chuyển đổi từng ngày. Chúng không tự kiểm tra quan hệ `end >= start`. Cần có một bước dựng `DateRange` nhận cả hai giá trị và áp dụng quy tắc chung.
+Two individual `TypeHandler<LocalDate>` instances only convert each date. They do not automatically verify `end >= start`. A `DateRange` construction step is needed that receives both values and applies the combined rule.
 
-Tùy mô hình, bước đó có thể nằm trong constructor của một đối tượng được ánh xạ bằng `resultMap`, hoặc một bước chuyển projection sang đối tượng nghiệp vụ. Không nên cố nhét toàn bộ hàng kết quả vào một handler vốn được dùng để xử lý một cột nếu cấu trúc lưu trữ không phù hợp.
+Depending on the model, that step can live in the constructor of an object mapped by `resultMap`, or in a step converting a projection into a domain object. Do not force an entire result row into a handler meant for a single column if the storage layout does not fit.
 
-## 8. Bảo vệ dữ liệu có thể thay đổi sau khi tạo
+## 8. Protecting Mutable Data After Creation
 
-Một lớp không có setter vẫn có thể bị thay đổi gián tiếp nếu giữ tham chiếu đến mảng, collection hoặc đối tượng con có thể sửa.
+A class without setters can still be indirectly mutated if it holds references to arrays, collections, or mutable child objects.
 
-### 8.1. Mảng cần bản sao ở cả hai chiều
+### 8.1. Arrays Need Copies in Both Directions
 
-Ví dụ một value object biểu diễn nội dung nhị phân:
+Example of a value object representing binary content:
 
 ```java
 import java.util.Arrays;
@@ -332,72 +332,72 @@ public final class BinaryValue {
 }
 ```
 
-Bản sao trong constructor ngăn bên cung cấp mảng sửa trạng thái bên trong sau khi tạo. Bản sao ở phương thức đọc ngăn bên nhận sửa chính mảng nội bộ. So sánh và hash được tính theo nội dung mảng vì đây là giá trị cần biểu diễn.
+The copy in the constructor prevents the caller supplying the array from mutating internal state after creation. The copy in the accessor prevents the recipient from mutating the internal array itself. Equality and hash code are computed over array contents because that is the value being represented.
 
-Nếu chỉ dùng record `BinaryValue(byte[] bytes)` mặc định, record không tự sao chép mảng và cũng không tự chuyển phép so sánh mảng thành so sánh nội dung. Cần thiết kế thêm nếu muốn đạt hợp đồng như ví dụ trên.
+Using a plain default `BinaryValue(byte[] bytes)` record does not automatically copy the array, nor does it turn array equality into content-based equality. Additional design is needed to achieve the contract shown above.
 
-### 8.2. Collection cần xét cả phần tử
+### 8.2. Collections Must Consider Elements Too
 
-Với một danh sách chuỗi, có thể tạo bản sao không cho sửa:
+For a list of strings, you can create an unmodifiable copy:
 
 ```java
 this.labels = List.copyOf(labels);
 ```
 
-Cách này có hợp đồng riêng, trong đó không chấp nhận phần tử `null`. Nó cũng không sao chép sâu các phần tử. Nếu danh sách chứa những đối tượng có thể thay đổi, việc không cho thêm hoặc xóa phần tử chưa đủ bảo đảm trạng thái toàn bộ cấu trúc bất biến.
+This approach has its own contract, including rejecting `null` elements. It also does not deep-copy elements. If the list contains mutable objects, preventing additions or removals is not enough to guarantee the entire structure's state is immutable.
 
-Khi thiết kế đối tượng nhận từ MyBatis, hãy xem mọi đường đưa tham chiếu vào và trả tham chiếu ra, thay vì chỉ kiểm tra xem lớp có setter hay không.
+When designing objects received from MyBatis, inspect every path that passes references in or returns references out, rather than merely checking whether the class has setters.
 
-## 9. Cơ sở dữ liệu và Java cùng bảo vệ hợp đồng
+## 9. Database and Java Both Protect the Contract
 
-Ràng buộc cơ sở dữ liệu như `NOT NULL`, `UNIQUE`, `CHECK` hoặc khóa ngoại giúp ngăn dữ liệu sai tại nơi lưu trữ. Constructor và value object bảo vệ ứng dụng khi dữ liệu đến từ nhiều nguồn khác nhau.
+Database constraints such as `NOT NULL`, `UNIQUE`, `CHECK`, or foreign keys help prevent invalid data at the storage layer. Constructors and value objects protect the application when data arrives from multiple sources.
 
-Không nên suy rằng đã có kiểm tra Java thì cơ sở dữ liệu không cần ràng buộc. Một tác vụ nhập dữ liệu, công cụ quản trị hoặc ứng dụng khác có thể ghi trực tiếp vào bảng. Ngược lại, một ràng buộc SQL chưa chắc diễn đạt toàn bộ quy tắc của mô hình Java.
+Do not assume that having Java checks means the database needs no constraints. An import job, admin tool, or another application can write directly to the table. Conversely, a SQL constraint may not express every rule of the Java model.
 
-Với mã sản phẩm, cần đối chiếu thêm:
+For product codes, also verify:
 
-- Độ dài và tập ký tự mà cột có thể lưu.
-- Quy tắc so sánh chữ hoa, chữ thường của cơ sở dữ liệu.
-- Ràng buộc duy nhất nếu mã phải là duy nhất theo nghiệp vụ.
-- Hợp đồng chuẩn hóa ở các đường ghi.
-- Dữ liệu lịch sử trước khi áp dụng value object mới.
+- Length and character set the column can store.
+- Case-sensitivity / collation rules of the database.
+- Unique constraints if the code must be unique in the domain.
+- Normalization contracts on write paths.
+- Historical data prior to adopting the new value object.
 
-Khi phát hiện dữ liệu vi phạm trong lúc đọc, không tự cập nhật cơ sở dữ liệu trong constructor hay `TypeHandler`. Các thành phần này nên tạo và chuyển đổi giá trị một cách có thể dự đoán. Việc sửa dữ liệu cần một thao tác ghi riêng với giao dịch và thẩm quyền phù hợp.
+When encountering invalid data during a read, do not silently update the database inside a constructor or `TypeHandler`. Those components should construct and convert values predictably. Data repair belongs in a separate write operation with proper transactions and authorization.
 
-## 10. Bất biến không đồng nghĩa dữ liệu luôn mới
+## 10. Immutability Does Not Mean Data Is Always Fresh
 
-`ProductCode` và `ProductCard` có thể bất biến trong bộ nhớ, nhưng kết quả truy vấn vẫn chịu tác động của thời điểm đọc, mức cô lập giao dịch và cache.
+`ProductCode` and `ProductCard` may be immutable in memory, yet query results remain subject to read timing, transaction isolation levels, and caching.
 
-Một bản ghi sản phẩm có thể đổi tên sau khi ứng dụng đã nhận `ProductCard`. Đối tượng hiện có tiếp tục chứa tên cũ theo hợp đồng snapshot của nó. Nếu cần dữ liệu mới, phải xác định khi nào truy vấn lại và cách xử lý cache.
+A product record can change its title after the application has received `ProductCard`. The existing instance continues to hold the old title per its snapshot contract. If fresh data is needed, determine when to re-query and how to handle caches.
 
-Tính bất biến giúp tránh việc nhiều nơi cùng sửa một đối tượng kết quả. Nó không làm cho `SqlSession` trở thành thành phần có thể chia sẻ giữa các luồng, và không tự giải quyết cập nhật đồng thời trong cơ sở dữ liệu.
+Immutability prevents multiple places from mutating the same result object. It does not make `SqlSession` safe to share across threads, nor does it automatically solve concurrent updates in the database.
 
-Với mô hình cập nhật, ứng dụng có thể dùng lệnh ghi riêng, khóa lạc quan hoặc ranh giới giao dịch phù hợp. Không cần làm đối tượng đọc thay đổi được chỉ để giải quyết những vấn đề thuộc thao tác ghi.
+For update models, the application can use separate write statements, optimistic locking, or appropriate transaction boundaries. There is no need to make read objects mutable just to solve problems belonging to write operations.
 
-## 11. Các tình huống nên tự kiểm tra
+## 11. Scenarios Worth Testing Yourself
 
-| Tình huống | Kết quả mong đợi theo hợp đồng ví dụ |
+| Scenario | Expected outcome under the example contract |
 | --- | --- |
-| Đọc `BOOK-JAVA-01` | Tạo `ProductCode` hợp lệ |
-| Đọc mã chữ thường | Thao tác ánh xạ thất bại, giữ nguyên nguyên nhân để chẩn đoán |
-| Đọc chuỗi có khoảng trắng thừa | Bị từ chối theo quy tắc dạng chuẩn đã chọn |
-| Đọc `NULL` cho mã bắt buộc của `ProductCard` | Không tạo được mô hình đọc hợp lệ |
-| Hai `ProductCode` có cùng giá trị | `equals` và `hashCode` nhất quán theo giá trị |
-| Ghi `ProductCode` làm tham số SQL | Handler đưa dạng biểu diễn chuẩn vào `PreparedStatement` |
-| Sửa mảng gốc sau khi tạo `BinaryValue` | Nội dung đã giữ trong value object không đổi |
-| Sửa mảng nhận từ `BinaryValue.bytes()` | Nội dung bên trong value object không đổi |
-| Cơ sở dữ liệu cập nhật sau một lần đọc | Đối tượng cũ vẫn là snapshot; cần quyết định đọc mới riêng |
+| Read `BOOK-JAVA-01` | Creates a valid `ProductCode` |
+| Read a lowercase code | Mapping fails, preserving the root cause for diagnostics |
+| Read a string with extra whitespace | Rejected under the chosen canonical-format rule |
+| Read `NULL` for a required code on `ProductCard` | Fails to build a valid read model |
+| Two `ProductCode` instances with the same value | `equals` and `hashCode` are consistent by value |
+| Pass `ProductCode` as a SQL parameter | Handler binds the canonical representation into `PreparedStatement` |
+| Mutate original array after creating `BinaryValue` | Contents retained in the value object remain unchanged |
+| Mutate array returned by `BinaryValue.bytes()` | Internal contents of the value object remain unchanged |
+| Database updated after a read | Old object remains a snapshot; a separate fresh read decision is required |
 
-Đây là các tình huống để xây bài thực hành hoặc kiểm thử ở giai đoạn phù hợp. Khi đọc lỗi, cần xác định rõ lỗi nằm ở SQL, chuyển đổi JDBC, quy tắc value object hay mô hình bao ngoài trước khi sửa cấu hình.
+These are scenarios for building hands-on exercises or tests at the appropriate stage. When reading errors, pinpoint whether the failure occurred in SQL, JDBC conversion, value object rules, or the enclosing model before editing configuration.
 
-## 12. Các câu hỏi khi thiết kế ánh xạ
+## 12. Questions When Designing the Mapping
 
-- Mỗi value object biểu diễn giá trị nghiệp vụ nào, và quy tắc hợp lệ cụ thể là gì?
-- Dữ liệu đi qua constructor hoặc factory có kiểm tra hợp đồng khi được đọc từ SQL không?
-- Trường hợp `NULL` có được phân biệt với một giá trị sai định dạng không?
-- Có bước nào tự sửa dữ liệu mà chưa được nghiệp vụ chấp nhận không?
-- Các tham chiếu có thể thay đổi đã được sao chép hoặc bao bọc đúng cách chưa?
-- `equals` và `hashCode` có phản ánh giá trị cần biểu diễn không?
-- Ràng buộc cơ sở dữ liệu, đường ghi và đường đọc có cùng cách hiểu về dạng chuẩn không?
+- Which domain value does each value object represent, and what are its exact validity rules?
+- Does data going through the constructor or factory validate the contract when read from SQL?
+- Is `NULL` distinguished from a malformed value?
+- Is any step silently fixing data in a way the domain has not approved?
+- Have mutable references been copied or wrapped properly?
+- Do `equals` and `hashCode` reflect the represented value?
+- Do database constraints, write paths, and read paths share the same understanding of canonical form?
 
-Giữ hợp đồng ở đường tạo đối tượng và kiểm soát các tham chiếu sau khi tạo giúp value object tiếp tục đáng tin cậy khi nguồn dữ liệu là cơ sở dữ liệu. Trong MyBatis, ánh xạ constructor và `TypeHandler` là hai điểm thích hợp để nối dữ liệu SQL với thiết kế đó.
+Enforcing the contract on the object creation path and controlling references after creation keeps value objects reliable when the data source is a database. In MyBatis, constructor mapping and `TypeHandler` are two appropriate points for connecting SQL data to that design.

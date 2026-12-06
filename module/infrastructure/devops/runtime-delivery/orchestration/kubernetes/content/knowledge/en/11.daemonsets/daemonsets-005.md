@@ -1,58 +1,58 @@
-# Quản lý tài nguyên, quyền đặc biệt và tác động lên toàn cụm
+# Resource Management, Privileged Access, and Cluster-Wide Impact
 
-## 1. Một DaemonSet có thể ảnh hưởng toàn cluster như thế nào?
+## 1. How Can One DaemonSet Affect the Entire Cluster?
 
-Trong Kubernetes, **DaemonSet** quản lý một tập Pod chạy trên **các node đủ điều kiện** thay vì đặt tổng số replica như Deployment. Khi có node mới phù hợp, controller cố gắng tạo Pod DaemonSet trên node đó; khi thay đổi nhãn, taint, lịch cập nhật hoặc vòng đời node, tập Pod mục tiêu cũng thay đổi. Mô hình này lý tưởng cho các thành phần hoạt động ở cấp node như thu thập log, giám sát, CNI, CSI node plugin hoặc agent bảo mật.
+In Kubernetes, a **DaemonSet** manages a set of Pods running on **eligible nodes** instead of setting a total replica count like a Deployment. When a new eligible node appears, the controller attempts to create a DaemonSet Pod on that node; when labels, taints, update schedules, or node lifecycles change, the target Pod set changes as well. This model is ideal for node-level components such as log collectors, monitoring, CNI, CSI node plugins, or security agents.
 
-Nhưng một thay đổi nhỏ có thể nhân lên theo số node:
+However, a small change can multiply across nodes:
 
-- Một agent dùng thêm 128 MiB RAM trên 100 node có thể tiêu tốn thêm **12.800 MiB**, tương đương khoảng **12,5 GiB**, trên toàn cluster.
-- Một image lỗi được rollout trên nhiều node có thể đồng loạt làm mất tín hiệu log/metrics.
-- Một agent có quyền `privileged` hoặc mount filesystem host trên mọi node làm bề mặt rủi ro bảo mật lan rộng.
-- Một DaemonSet mạng hoặc lưu trữ bị cập nhật sai có thể ảnh hưởng nhiều workload không nằm trong namespace của chính agent.
+- An agent using an extra 128 MiB of RAM across 100 nodes can consume **12,800 MiB**, roughly **12.5 GiB**, cluster-wide.
+- A broken image rolled out across many nodes can simultaneously cut off log/metrics signals.
+- An agent with `privileged` access or host filesystem mounts across every node expands the security risk surface.
+- A mis-updated networking or storage DaemonSet can impact many workloads outside the agent's own namespace.
 
-Bài thuộc chương **DaemonSet** trong mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, tập trung vào quản lý tài nguyên, quyền đặc biệt và tác động lên toàn cụm. Tư duy xuyên suốt là Kubernetes cố gắng đưa **trạng thái thực tế** về **trạng thái mong muốn**, nhưng người vận hành phải khai báo đúng tài nguyên, quyền, phạm vi node và quy trình thay đổi an toàn.
+This lesson belongs to the **DaemonSet** chapter in the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, focusing on resource management, elevated privileges, and cluster-wide impact. The guiding principle is that Kubernetes works to reconcile **actual state** toward **desired state**, but operators must declare appropriate resources, privileges, node scope, and safe change procedures.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích node nào phải chạy Pod của DaemonSet và vì sao `DESIRED` khác số node toàn cluster.
-2. Lập ngân sách requests/limits theo node và toàn cụm, liên hệ với QoS, OOM, eviction và autoscaling.
-3. Đánh giá các quyền `privileged`, `hostNetwork`, `hostPID`, `hostPath`, Linux capabilities và ServiceAccount/RBAC.
-4. Giới hạn blast radius bằng node selection, toleration, admission policy và RollingUpdate.
-5. Tự triển khai và quan sát một DaemonSet **không đặc quyền** trên cluster lab, xử lý sự cố và dọn dẹp đúng phạm vi.
+1. Explain which nodes should run DaemonSet Pods and why `DESIRED` differs from the total cluster node count.
+2. Budget requests/limits per node and cluster-wide, connecting them to QoS, OOM, eviction, and autoscaling.
+3. Evaluate `privileged`, `hostNetwork`, `hostPID`, `hostPath`, Linux capabilities, and ServiceAccount/RBAC permissions.
+4. Limit blast radius using node selection, tolerations, admission policies, and `RollingUpdate`.
+5. Deploy and observe a **non-privileged** DaemonSet in a lab cluster, troubleshoot issues, and clean up within scope.
 
-## 2. DaemonSet đặt Pod lên node nào?
+## 2. Which Nodes Does a DaemonSet Place Pods On?
 
-Một DaemonSet được triển khai theo `spec.selector` và `spec.template` giống các workload controller khác, nhưng **không có trường `spec.replicas`**. Controller xác định node đủ điều kiện qua label, node affinity, taint/toleration và các điều kiện liên quan, rồi tạo Pod với ràng buộc node để scheduler hoàn tất quá trình placement.
+A DaemonSet is deployed with `spec.selector` and `spec.template` like other workload controllers, but **has no `spec.replicas` field**. The controller determines eligible nodes through labels, node affinity, taints/tolerations, and related rules, then creates Pods with node constraints for the scheduler to finish placement.
 
 ```mermaid
 flowchart TD
-  A["DaemonSet: selector + Pod template"] --> B["Xét các node trong cluster"]
-  B --> C{"Khớp nodeSelector/affinity?"}
-  C -->|Không| D["Không chạy Pod trên node"]
-  C -->|Có| E{"Taint/toleration phù hợp?"}
-  E -->|Không| D
-  E -->|Có| F["Node thuộc tập mong muốn"]
-  F --> G["Tạo Pod với ràng buộc node"]
-  G --> H{"Scheduler, admission, tài nguyên cho phép?"}
-  H -->|Chưa| I["Pending / chờ xử lý"]
-  H -->|Có| J["Pod được khởi động và kiểm tra Ready"]
+  A["DaemonSet: selector + Pod template"] --> B["Evaluate nodes in cluster"]
+  B --> C{"Matches nodeSelector/affinity?"}
+  C -->|No| D["Do not run Pod on node"]
+  C -->|Yes| E{"Taints/tolerations compatible?"}
+  E -->|No| D
+  E -->|Yes| F["Node belongs to desired set"]
+  F --> G["Create Pod with node constraint"]
+  G --> H{"Scheduler, admission, resources allow?"}
+  H -->|Not yet| I["Pending / waiting"]
+  H -->|Yes| J["Pod started and Ready checked"]
 ```
 
-**Một Pod trên mỗi node** là trạng thái mục tiêu thông thường, không phải bảo đảm tức thời tại mọi thời điểm. Trong rollout, lỗi node hoặc chuyển tiếp trạng thái, có thể tạm thiếu Pod; với một số cấu hình RollingUpdate hỗ trợ `maxSurge`, có thể tạm có hơn một instance trên một node.
+**One Pod per node** is the normal target state, not an instantaneous guarantee at every moment. During rollouts, node failures, or state transitions, Pods may be temporarily missing; with `RollingUpdate` configurations supporting `maxSurge`, more than one instance may temporarily exist on a node.
 
-Đọc các trường của DaemonSet:
+Reading DaemonSet status fields:
 
-| Trường trạng thái | Ý nghĩa khi vận hành |
+| Status Field | Operational Meaning |
 | --- | --- |
-| `desiredNumberScheduled` | Số node controller xác định cần có Pod của DaemonSet |
-| `currentNumberScheduled` | Số node mong muốn hiện có Pod tương ứng |
-| `numberReady` | Số node mong muốn có Pod Ready |
-| `numberAvailable` | Số node có Pod đủ điều kiện available, kể cả `minReadySeconds` nếu đặt |
-| `updatedNumberScheduled` | Số node mong muốn đã có Pod dùng template cập nhật |
-| `numberMisscheduled` | Số node đang chạy Pod DaemonSet dù không còn là node đích theo tiêu chí hiện hành |
+| `desiredNumberScheduled` | Number of nodes the controller determines need a DaemonSet Pod |
+| `currentNumberScheduled` | Number of desired nodes currently having a corresponding Pod |
+| `numberReady` | Number of desired nodes with a Ready Pod |
+| `numberAvailable` | Number of nodes with an available Pod, including `minReadySeconds` if set |
+| `updatedNumberScheduled` | Number of desired nodes with a Pod running the updated template |
+| `numberMisscheduled` | Number of nodes running a DaemonSet Pod even though no longer a target node under current criteria |
 
-Các lệnh đọc (thay `LAB_CONTEXT` bằng context thực tế và tên tài nguyên nếu cần):
+Read-only commands (replace `LAB_CONTEXT` with your actual context and resource names if needed):
 
 ```bash
 kubectl config get-contexts
@@ -61,11 +61,11 @@ kubectl --context LAB_CONTEXT -n ds-lab get daemonsets -o wide
 kubectl --context LAB_CONTEXT -n ds-lab describe daemonset node-footprint
 ```
 
-Trước khi tạo lab ở mục 8, namespace và DaemonSet có thể chưa tồn tại; `NotFound` không phải lỗi cấu hình.
+Before creating the lab in Section 8, the namespace and DaemonSet may not exist yet; `NotFound` is not a configuration error.
 
-### 2.1. Node selector và affinity
+### 2.1. Node Selector and Affinity
 
-`nodeSelector` giới hạn nhóm node có label khớp:
+`nodeSelector` restricts nodes to those with matching labels:
 
 ```yaml
 spec:
@@ -75,13 +75,13 @@ spec:
         kubernetes.io/os: linux
 ```
 
-Nếu hầu hết node là Linux, cấu hình này **vẫn bao phủ gần toàn cluster**. Muốn triển khai canary trên vài node, cần nhãn do nhóm vận hành quản trị (chẳng hạn `observability.example.com/canary: "true"`) và chọn đúng nhóm đó. `nodeAffinity` có thể biểu diễn nhiều điều kiện hơn, nhưng không thay thế nguyên tắc xác minh nhãn trước khi triển khai.
+If almost all nodes are Linux, this setting **still covers nearly the entire cluster**. To run a canary on a few nodes, use an admin-managed label (for example `observability.example.com/canary: "true"`) and select that exact group. `nodeAffinity` can express richer rules, but never replaces verifying labels before deployment.
 
-### 2.2. Taint và toleration
+### 2.2. Taints and Tolerations
 
-Kubernetes tự bổ sung một số toleration cho Pod DaemonSet với các taint hệ thống để hỗ trợ agent ở cấp node, chẳng hạn `node.kubernetes.io/not-ready`, `unreachable`, `disk-pressure`, `memory-pressure`, `pid-pressure` và `unschedulable`; các Pod dùng `hostNetwork` còn có trường hợp liên quan `network-unavailable`. Taint tùy chỉnh, bao gồm taint control-plane của nhiều cluster, **không mặc định được dung thứ**.
+Kubernetes automatically adds several tolerations to DaemonSet Pods for system taints to support node-level agents, such as `node.kubernetes.io/not-ready`, `unreachable`, `disk-pressure`, `memory-pressure`, `pid-pressure`, and `unschedulable`; Pods using `hostNetwork` also receive handling related to `network-unavailable`. Custom taints, including control-plane taints on many clusters, **are not tolerated by default**.
 
-Ví dụ một toleration có phạm vi:
+Example of a scoped toleration:
 
 ```yaml
 tolerations:
@@ -91,22 +91,22 @@ tolerations:
     effect: NoSchedule
 ```
 
-**Toleration chỉ cho phép scheduling lên node có taint tương ứng, không buộc scheduler chọn node đó.** Nếu cần nhóm node observability, kết hợp một nhãn và selector/affinity tương ứng. Không thêm `operator: Exists` cho mọi taint hoặc dung thứ control-plane chỉ vì muốn `DESIRED` tăng.
+**A toleration only permits scheduling onto nodes with the matching taint; it does not force the scheduler to choose those nodes.** If you want the observability node group, pair it with a matching label and selector/affinity. Never add `operator: Exists` for all taints or tolerate the control plane just to raise `DESIRED`.
 
-## 3. Tính ngân sách requests/limits cho mỗi node và toàn cluster
+## 3. Budgeting Requests/Limits per Node and Cluster-Wide
 
-DaemonSet thường hiện diện trên nhiều node, nên cấu hình resources phải được kiểm tra cả **theo node** và **theo tổng số node mục tiêu**.
+DaemonSets typically run across many nodes, so resource settings must be checked both **per node** and **across the total target node count**.
 
-| Cấu hình | Ý nghĩa | Rủi ro khi không phù hợp |
+| Setting | Meaning | Risk If Misconfigured |
 | --- | --- | --- |
-| `requests.cpu` | Scheduler dùng để tính khả năng đặt Pod theo CPU | Request quá cao khiến Pod Pending, giảm CPU khả dụng cho ứng dụng |
-| `limits.cpu` | Giới hạn mức CPU mà container có thể sử dụng | Thấp quá có thể gây throttling, log/metrics xử lý chậm |
-| `requests.memory` | Bộ nhớ dành cho tính toán scheduling và hành vi xử lý thiếu tài nguyên | Quá thấp dẫn đến đánh giá thiếu nhu cầu thực tế trên node |
-| `limits.memory` | Giới hạn bộ nhớ tại runtime | Vượt giới hạn có thể gây OOM kill, restart lặp lại |
-| `requests/limits.ephemeral-storage` | Quản lý nhu cầu dung lượng tạm trên node | Cache và buffer lớn có thể làm tăng disk pressure/eviction |
-| `emptyDir` hoặc hostPath | Lưu dữ liệu tạm hoặc truy cập đường dẫn host | Phải xét quyền, giới hạn dung lượng và cleanup trên từng node |
+| `requests.cpu` | Used by the scheduler to calculate CPU placement capacity | Too high causes Pending Pods and reduces CPU available to apps |
+| `limits.cpu` | Caps how much CPU a container can use | Too low can cause throttling and slow log/metrics processing |
+| `requests.memory` | Memory reserved for scheduling calculations and resource-shortage handling | Too low underestimates actual per-node demand |
+| `limits.memory` | Runtime memory cap | Exceeding it can trigger OOM kills and repeated restarts |
+| `requests/limits.ephemeral-storage` | Manages temporary disk space demand on nodes | Large caches and buffers can increase disk pressure/eviction |
+| `emptyDir` or `hostPath` | Stores temporary data or accesses host paths | Must account for permissions, size limits, and per-node cleanup |
 
-Ví dụ **đoạn container spec** cho agent có tải vừa phải:
+Example **container spec snippet** for a moderate-load agent:
 
 ```yaml
 resources:
@@ -120,43 +120,43 @@ resources:
     ephemeral-storage: "1Gi"
 ```
 
-Với 40 node đích, requests như trên tương ứng tổng khoảng **4 CPU và 5 GiB RAM** của DaemonSet; đây là *ngân sách scheduler*, không phải số đo mức dùng tức thời. Cần cộng thêm sidecar, Pod overhead và DaemonSet khác. Khi autoscaler tăng số node, số Pod DaemonSet và tổng ngân sách thường tăng theo; vì vậy chi phí vận hành có thể tăng ngay cả khi Deployment ứng dụng chưa scale.
+With 40 target nodes, those requests total roughly **4 CPUs and 5 GiB of RAM** for the DaemonSet; this is the *scheduler budget*, not an instantaneous usage reading. You must add sidecars, Pod overhead, and other DaemonSets. When an autoscaler adds nodes, DaemonSet Pods and total budgets scale up too; operational cost can rise even before application Deployments scale.
 
-**Đừng mặc định rằng limit là request.** Khi một limit được đặt mà request bị bỏ trống, các quy tắc mặc định/admission có thể gán request bằng limit nếu chưa có giá trị khác. Tốt nhất khai báo cả hai trên cơ sở số liệu đo được và chính sách `LimitRange` của namespace.
+**Do not assume limits automatically imply empty requests are safe.** When a limit is set while requests are omitted, defaults/admission rules may set request equal to limit if no other default applies. Declare both based on measured data and namespace `LimitRange` policies.
 
-### 3.1. QoS, OOM và eviction
+### 3.1. QoS, OOM, and Eviction
 
-Theo cấu hình CPU/memory, Pod thường được phân loại `Guaranteed`, `Burstable` hoặc `BestEffort`. Với Guaranteed, các container cần đặt requests và limits CPU/memory bằng nhau theo quy tắc QoS; Burstable có ít nhất một dạng đảm bảo nhưng không đủ điều kiện Guaranteed; BestEffort thiếu các yêu cầu tương ứng. QoS ảnh hưởng cách Kubernetes ưu tiên xử lý áp lực tài nguyên, nhưng **không bảo đảm Pod miễn nhiễm với lỗi node hoặc OOM**.
+Based on CPU/memory settings, Pods are typically classified as `Guaranteed`, `Burstable`, or `BestEffort`. For Guaranteed, containers must set equal CPU/memory requests and limits per QoS rules; Burstable provides at least one guarantee without meeting Guaranteed criteria; BestEffort lacks corresponding requests/limits. QoS affects how Kubernetes prioritizes resource pressure handling, but **does not make a Pod immune to node failures or OOM**.
 
-- **CPU throttling:** agent vẫn chạy nhưng có thể không kịp đẩy log, metric, packet hoặc event.
-- **Memory OOM:** container bị kết thúc; DaemonSet controller vẫn giữ Pod mong muốn, container có thể restart liên tục.
-- **Disk pressure:** cache, log buffer hay ghi file tạm có thể làm thiếu dung lượng node, ảnh hưởng workload khác.
-- **Eviction:** kubelet có thể ưu tiên loại Pod theo mức sử dụng tài nguyên, requests, priority và tín hiệu thiếu tài nguyên.
+- **CPU throttling:** the agent keeps running but may fall behind shipping logs, metrics, packets, or events.
+- **Memory OOM:** the container is terminated; the DaemonSet controller maintains the desired Pod, so the container may restart repeatedly.
+- **Disk pressure:** caches, log buffers, or temp files can exhaust node disk and affect other workloads.
+- **Eviction:** kubelet may evict Pods based on resource usage, requests, priority, and resource-shortage signals.
 
-Không cấp priority cao chỉ để che việc sizing không đúng. Nên đo CPU/memory p95/p99, mức tăng đột biến của log và buffer, kiểm thử ở node nhỏ nhất và node bận nhất trước khi rollout diện rộng.
+Do not assign high priority just to mask poor sizing. Measure p95/p99 CPU/memory, log bursts, and buffer spikes, and test on both the smallest and busiest nodes before wide rollout.
 
-## 4. Quyền đặc biệt: quyền container, host và Kubernetes API không giống nhau
+## 4. Privileges: Container, Host, and Kubernetes API Permissions Differ
 
-Một số DaemonSet làm việc với host thật sự cần quyền rộng hơn ứng dụng thông thường: CNI cấu hình mạng, CSI node plugin thao tác mount, log collector đọc log runtime, monitoring agent đọc thông tin node. Tuy nhiên, **không phải DaemonSet nào cũng cần root hoặc privileged**.
+Some host-facing DaemonSets genuinely need broader access than ordinary apps: CNI configures networking, CSI node plugins perform mounts, log collectors read runtime logs, and monitoring agents read node info. Still, **not every DaemonSet needs root or `privileged`**.
 
-| Cơ chế | Có thể cho phép | Rủi ro cần kiểm soát |
+| Mechanism | What It Allows | Risks to Control |
 | --- | --- | --- |
-| `privileged: true` | Container có quyền mạnh với host | Làm giảm cách ly, tăng ảnh hưởng nếu image/agent bị xâm phạm |
-| `runAsUser: 0` | Chạy với UID root **trong container** | Không đồng nghĩa `privileged`, nhưng nguy hiểm hơn khi kết hợp host mounts |
-| `allowPrivilegeEscalation` | Cho phép tiến trình tăng quyền theo điều kiện hệ thống | Ưu tiên `false` nếu không cần |
-| `capabilities.add` | Thêm Linux capabilities như quyền quản trị mạng | Chỉ cấp capability cụ thể sau review, tránh `SYS_ADMIN` nếu không có nhu cầu bắt buộc |
-| `hostNetwork: true` | Dùng network namespace của node | Có thể đụng host port, tiếp cận dịch vụ localhost của node; NetworkPolicy phụ thuộc CNI |
-| `hostPID: true` | Tham gia PID namespace của node | Tăng khả năng quan sát và tác động vào process host |
-| `hostIPC: true` | Chia sẻ IPC namespace của host | Tăng bề mặt truy cập IPC ngoài phạm vi Pod |
-| `hostPath` | Mount filesystem node vào container | Có thể lộ dữ liệu, credential hoặc cho phép ghi thay đổi host |
-| `hostPort` | Ràng buộc cổng trên node | Xung đột với ứng dụng/agent khác, giới hạn khả năng scheduling |
-| `ServiceAccount` + RBAC | Quyền truy cập Kubernetes API | Có thể ảnh hưởng toàn cụm nếu gắn ClusterRoleBinding rộng |
+| `privileged: true` | Container gets broad privileges over the host | Weakens isolation, increases impact if image/agent is compromised |
+| `runAsUser: 0` | Runs as UID root **inside the container** | Not identical to `privileged`, but far riskier when combined with host mounts |
+| `allowPrivilegeEscalation` | Lets processes gain privileges under OS rules | Prefer `false` unless required |
+| `capabilities.add` | Grants Linux capabilities like network admin | Grant specific capabilities only after review; avoid `SYS_ADMIN` unless strictly needed |
+| `hostNetwork: true` | Uses the node's network namespace | Can collide on host ports, reach node localhost services; NetworkPolicy depends on CNI |
+| `hostPID: true` | Shares the node's PID namespace | Expands visibility into and interaction with host processes |
+| `hostIPC: true` | Shares the host's IPC namespace | Expands IPC access surface beyond the Pod |
+| `hostPath` | Mounts node filesystem into container | Can expose data, credentials, or allow writes modifying the host |
+| `hostPort` | Binds a port on the node | Conflicts with other apps/agents, restricts scheduling |
+| `ServiceAccount` + RBAC | Kubernetes API access permissions | Can impact the entire cluster if bound to a broad ClusterRoleBinding |
 
-**Đặc quyền OS/container, quyền truy cập host và quyền Kubernetes API là các chiều khác nhau.** Container không chạy root vẫn có thể truy cập API rộng nếu có token ServiceAccount với RBAC rộng. Một Pod không có token API nhưng mount hostPath nhạy cảm vẫn có thể ảnh hưởng node.
+**OS/container privileges, host access, and Kubernetes API permissions are distinct dimensions.** A non-root container can still wield broad API access via a ServiceAccount token with permissive RBAC. Conversely, a Pod without an API token can still compromise a node if it mounts a sensitive `hostPath`.
 
-### 4.1. Ví dụ hostPath: chỉ đọc chưa phải hoàn toàn an toàn
+### 4.1. hostPath Example: Read-Only Is Not Completely Safe
 
-Một cấu hình collector đọc log host có thể có đoạn:
+A collector reading host logs might contain:
 
 ```yaml
 volumes:
@@ -173,27 +173,27 @@ containers:
         readOnly: true
 ```
 
-**Đây là mẫu để đánh giá rủi ro, không phải manifest lab có thể triển khai trực tiếp.** Mount `readOnly` giảm rủi ro ghi đè log nhưng không hạn chế việc đọc dữ liệu nhạy cảm trong đường dẫn đó. `hostPath` truy cập filesystem của **từng node**, không phải volume chia sẻ giữa các Pod. Đừng mount `/`, socket runtime hoặc thư mục credential chỉ để đơn giản hóa debug.
+**This is a risk-evaluation snippet, not a directly deployable lab manifest.** Mounting `readOnly` lowers the risk of overwriting logs, yet does not restrict reading sensitive data inside that path. `hostPath` accesses **each node's local filesystem**, not a shared volume across Pods. Never mount `/`, runtime sockets, or credential directories just to simplify debugging.
 
 ### 4.2. Pod Security Admission
 
-Kubernetes có các mức Pod Security Standard phổ biến: `privileged`, `baseline` và `restricted`. Khi namespace áp dụng `restricted`, Pod sử dụng `privileged`, `hostNetwork`, `hostPID` hoặc `hostPath` có thể bị admission từ chối. Đối với CNI/CSI hoặc agent bắt buộc truy cập host, tổ chức cần có namespace và quy trình cấp ngoại lệ **có phạm vi**, không tắt policy trên mọi namespace để vượt lỗi.
+Kubernetes defines common Pod Security Standard levels: `privileged`, `baseline`, and `restricted`. When a namespace enforces `restricted`, Pods using `privileged`, `hostNetwork`, `hostPID`, or `hostPath` will be rejected by admission. For CNI/CSI or agents strictly requiring host access, the organization needs dedicated namespaces and **scoped** exception workflows—never disable policies across all namespaces to bypass errors.
 
-Trong lab không đặc quyền, chúng ta dùng namespace gắn nhãn `restricted`, container không root, `seccompProfile: RuntimeDefault`, filesystem chỉ đọc, drop capabilities và không mount token API.
+In our non-privileged lab, we use a namespace labeled `restricted`, a non-root container, `seccompProfile: RuntimeDefault`, a read-only root filesystem, dropped capabilities, and no mounted API token.
 
-## 5. ServiceAccount và RBAC: tránh nhân quyền API lên mọi node
+## 5. ServiceAccount and RBAC: Avoid Multiplying API Permissions Across Every Node
 
-Các Pod DaemonSet thường dùng cùng ServiceAccount. Khi agent có quyền truy cập API cluster-wide, sự cố một Pod trên một node có thể mở đường truy cập đến resource ở nhiều namespace.
+DaemonSet Pods typically share the same ServiceAccount. When an agent holds cluster-wide API access, a compromise of one Pod on one node can open access to resources across many namespaces.
 
-| Nhu cầu thực | Quyền nên cân nhắc | Không nên cấp mặc định |
+| Actual Need | Permissions to Consider | Do Not Grant by Default |
 | --- | --- | --- |
-| Agent chỉ ghi log ra stdout | `automountServiceAccountToken: false`, không cần Role | Token API không dùng hoặc `cluster-admin` |
-| Đọc Pod metadata trong một namespace | Role với `get/list/watch pods` trong namespace | Wildcard verbs/resources toàn cluster |
-| Thu thập Pod metadata toàn cluster | ClusterRole chỉ với resource, verb thực sự cần và review | Quyền đọc mọi Secret |
-| Đọc metadata Node | `get/list/watch nodes` nếu có nhu cầu hợp lệ | `update/patch nodes`, `nodes/proxy` không có lý do |
-| CNI/CSI đặc thù | RBAC theo contract của plugin, audit và ServiceAccount riêng | Dùng mặc định `default` rồi cấp wildcard |
+| Agent only writes logs to stdout | `automountServiceAccountToken: false`, no Role needed | Unused API tokens or `cluster-admin` |
+| Read Pod metadata in one namespace | Role with `get/list/watch pods` in that namespace | Cluster-wide wildcard verbs/resources |
+| Collect Pod metadata cluster-wide | ClusterRole with only needed resources/verbs, reviewed | Permission to read all Secrets |
+| Read Node metadata | `get/list/watch nodes` if legitimately needed | `update/patch nodes`, `nodes/proxy` without justification |
+| Specialized CNI/CSI | RBAC per plugin contract, audited, dedicated ServiceAccount | Using `default` and granting wildcards |
 
-Ví dụ **ClusterRole chỉ đọc thông tin Node** (minh họa phạm vi quyền, **không phải yêu cầu triển khai cho lab**):
+Example **read-only ClusterRole for Node info** (illustrates permission scope, **not required for the lab**):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -206,26 +206,26 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-ClusterRole **chưa cấp quyền cho ai** nếu thiếu RoleBinding hoặc ClusterRoleBinding gắn với danh tính cụ thể. Nếu agent không cần gọi API, bỏ cả role và token. Trong lab, biến `NODE_NAME` lấy từ **Downward API**, không cần quyền đọc Node. Khi kiểm tra RBAC của user, `kubectl auth can-i` phản ánh quyền của danh tính trong kubeconfig, **không chứng minh** ServiceAccount của agent có quyền tương tự.
+A ClusterRole **grants permissions to no one** without a RoleBinding or ClusterRoleBinding tying it to a specific identity. If an agent does not need API calls, omit both roles and tokens. In the lab, `NODE_NAME` comes from the **Downward API**, requiring no Node read permission. When checking user RBAC, `kubectl auth can-i` reflects the kubeconfig identity's permissions, **not** the agent ServiceAccount's permissions.
 
-Với người vận hành, quyền `pods/exec`, `pods/attach`, `pods/portforward` có thể cho phép tương tác với agent nhạy cảm. Hãy phân quyền chúng tách biệt với quyền chỉ xem `pods/log` và bật audit theo chính sách tổ chức.
+For operators, `pods/exec`, `pods/attach`, and `pods/portforward` allow interacting with sensitive agents. Separate those from read-only `pods/log` permissions and enable auditing per organizational policy.
 
-## 6. Khoanh vùng tác động của DaemonSet
+## 6. Containing the Blast Radius of a DaemonSet
 
-Phạm vi chạy trên node, quyền, tài nguyên và priority phải được đánh giá **đồng thời**:
+Node scope, privileges, resources, and priority must be evaluated **together**:
 
-1. **Node selection:** dùng `nodeSelector`/`nodeAffinity` theo nhóm node đã xác minh; hạn chế canary trên một tập nhỏ bằng nhãn do quản trị viên quản lý.
-2. **Taint/toleration:** chỉ dung thứ đúng taint thật sự cần; toleration không ép node được chọn, nên kết hợp selection.
-3. **Resources:** xét `allocatable` của node nhỏ nhất, requests/limits và tải tăng đột biến.
-4. **PriorityClass:** chỉ tăng ưu tiên khi agent thật sự cần thiết cho hoạt động node; ưu tiên quá cao có thể làm Pod ứng dụng bị preempt hoặc khó schedule.
-5. **Pod Security và RBAC:** hạn chế quyền host, API và khả năng người khác cập nhật image của DaemonSet.
-6. **Lịch triển khai:** canary riêng rồi mở rộng theo nhóm node với điều kiện kiểm chứng rõ ràng.
+1. **Node selection:** use `nodeSelector`/`nodeAffinity` on verified node groups; restrict canaries to a small subset via admin-managed labels.
+2. **Taints/tolerations:** tolerate only genuinely required taints; tolerations do not force node selection, so pair them with selection rules.
+3. **Resources:** check `allocatable` on the smallest node, requests/limits, and traffic spikes.
+4. **PriorityClass:** raise priority only when the agent is truly essential for node operation; excessive priority can preempt application Pods or block scheduling.
+5. **Pod Security and RBAC:** restrict host access, API access, and who can modify the DaemonSet's image.
+6. **Rollout schedule:** canary separately, then expand in batches with clear verification criteria.
 
-Ví dụ, đặt `priorityClassName: system-node-critical` cho một agent ghi metrics thông thường có thể gây ảnh hưởng lớn hơn lỗi thiếu metrics ban đầu. Tương tự, đặt `nodeSelector: kubernetes.io/os=linux` chỉ tránh node Windows, **không tạo canary** nếu toàn bộ node sản xuất đều chạy Linux.
+For instance, setting `priorityClassName: system-node-critical` on a routine metrics agent can cause far worse damage than missing metrics. Likewise, `nodeSelector: kubernetes.io/os=linux` only excludes Windows nodes—it **does not create a canary** if all production nodes run Linux.
 
-## 7. RollingUpdate, OnDelete và nguy cơ lỗi hàng loạt
+## 7. RollingUpdate, OnDelete, and Mass-Failure Risks
 
-Khi `spec.template` của DaemonSet thay đổi (image, env, resources, securityContext...), `updateStrategy.type: RollingUpdate` sẽ điều phối thay Pod theo ngân sách:
+When a DaemonSet's `spec.template` changes (image, env, resources, `securityContext`, etc.), `updateStrategy.type: RollingUpdate` coordinates Pod replacement within a budget:
 
 ```yaml
 updateStrategy:
@@ -235,23 +235,23 @@ updateStrategy:
     maxSurge: 0
 ```
 
-- `maxUnavailable` giới hạn số Pod DaemonSet có thể tạm không sẵn sàng do quá trình cập nhật trên các node đủ điều kiện.
-- `maxSurge`, khi được phiên bản Kubernetes hỗ trợ, cho phép một số Pod mới được tạo thêm trong lúc Pod cũ còn tồn tại. Với agent thao tác host hoặc dùng cổng độc quyền, hai instance chồng lấn có thể không an toàn.
-- Không đặt đồng thời `maxUnavailable` và `maxSurge` bằng 0.
+- `maxUnavailable` limits how many DaemonSet Pods can be temporarily unavailable due to updates across eligible nodes.
+- `maxSurge`, when supported by the Kubernetes version, lets new Pods be created while old Pods still exist. For agents modifying the host or binding exclusive ports, two overlapping instances may be unsafe.
+- Never set both `maxUnavailable` and `maxSurge` to 0.
 
-Giới hạn `maxUnavailable: 1` làm rollout thận trọng hơn nhưng **không bảo đảm zero downtime**, đặc biệt nếu cluster chỉ có một node đủ điều kiện. Ngược lại, một tỷ lệ quá cao khiến nhiều node đồng thời mất collector, CNI hoặc thành phần lưu trữ.
+`maxUnavailable: 1` makes rollouts more cautious, yet **does not guarantee zero downtime**, especially if only one eligible node exists. Conversely, too high a percentage drops collectors, CNI, or storage components across many nodes simultaneously.
 
-Với `updateStrategy.type: OnDelete`, controller không tự thay Pod cũ ngay sau thay đổi Pod template; Pod cần được xóa có chủ đích để được tái tạo. Kiểu này cho phép kiểm soát lịch thay Pod, nhưng đòi quy trình vận hành chặt chẽ.
+With `updateStrategy.type: OnDelete`, the controller does not replace old Pods automatically after template edits; Pods must be intentionally deleted to be recreated. This gives control over replacement timing, but requires disciplined operational procedures.
 
-**Trình tự triển khai an toàn:** xác minh tài nguyên và permission → chạy canary trên một nhóm node nhỏ → xem logs/metrics/Pod readiness và sức khỏe node → mở rộng theo batch → xác nhận tình trạng workload ứng dụng → chuẩn bị và thử rollback ở lab. Rollback cũng tạo ra một lượt thay Pod mới và không tự phục hồi thay đổi dữ liệu/hạ tầng ngoài cluster.
+**Safe rollout sequence:** verify resources and permissions → run canary on a small node group → check logs/metrics/Pod readiness and node health → expand in batches → confirm application workload health → prepare and test rollback in a lab. Rollback also triggers a new round of Pod replacements and does not automatically revert external data/infrastructure changes.
 
-## 8. Lab: DaemonSet không đặc quyền và theo dõi độ phủ node
+## 8. Lab: Non-Privileged DaemonSet and Tracking Node Coverage
 
-**Mục tiêu:** chạy một Pod nhỏ trên mỗi node Linux đủ điều kiện của **cluster thử nghiệm**, in tên node qua Downward API, quan sát requests/limits, bảo mật và rollout. Lab **không tạo hostPath, không sử dụng `privileged`, không yêu cầu ClusterRole**.
+**Goal:** run a small Pod on each eligible Linux node of a **test cluster**, print the node name via the Downward API, and observe requests/limits, security settings, and rollouts. The lab **creates no `hostPath`, uses no `privileged` mode, and requires no ClusterRole**.
 
-### 8.1. Xác minh context và namespace
+### 8.1. Verify Context and Namespace
 
-Chỉ thực hành trên kind, minikube hoặc cluster lab đã được phê duyệt. **`LAB_CONTEXT` là placeholder**: thay bằng tên context đã kiểm tra, không chạy nguyên chuỗi đó. Nếu namespace `ds-lab` đã tồn tại và có tài nguyên của người khác, chọn tên riêng rồi cập nhật thống nhất manifest/lệnh.
+Practice only on kind, minikube, or an approved lab cluster. **`LAB_CONTEXT` is a placeholder**: replace it with your verified context name rather than running that literal string. If namespace `ds-lab` already exists with someone else's resources, choose your own name and update manifests/commands consistently.
 
 ```bash
 kubectl config get-contexts
@@ -261,11 +261,11 @@ kubectl --context LAB_CONTEXT get nodes -l kubernetes.io/os=linux -o wide
 kubectl --context LAB_CONTEXT get namespace ds-lab
 ```
 
-Lệnh `get namespace` trả `NotFound` khi namespace chưa được tạo là bình thường. Nếu lab chỉ có node Windows hoặc không có node Linux được phép schedule, bạn cần môi trường thử nghiệm khác phù hợp thay vì vô hiệu hóa chính sách node đang có.
+`get namespace` returning `NotFound` before creation is normal. If the lab has only Windows nodes or no schedulable Linux nodes, use another suitable test environment instead of disabling existing node policies.
 
-### 8.2. Manifest đầy đủ
+### 8.2. Complete Manifest
 
-Lưu nội dung dưới đây thành `daemonset-safe-lab.yaml`:
+Save the following as `daemonset-safe-lab.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -344,17 +344,17 @@ spec:
               drop: ["ALL"]
 ```
 
-Lý do bảo mật:
+Security rationale:
 
-- `automountServiceAccountToken: false` vì tiến trình chỉ cần tên node từ Downward API.
-- `runAsNonRoot` và UID/GID 65534, `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`, `seccompProfile: RuntimeDefault` giảm quyền tiến trình.
-- `readOnlyRootFilesystem: true` phù hợp với container chỉ in stdout, không tạo file.
-- Không có `hostNetwork`, `hostPID`, `hostPath`, `privileged` hay quyền API cluster-wide.
-- Requests/limits nhỏ phục vụ lab, **không phải cấu hình sizing khuyến nghị cho agent production**.
+- `automountServiceAccountToken: false` because the process only needs the node name from the Downward API.
+- `runAsNonRoot` with UID/GID 65534, `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`, and `seccompProfile: RuntimeDefault` minimize process privileges.
+- `readOnlyRootFilesystem: true` fits a container that only writes to stdout and creates no files.
+- No `hostNetwork`, `hostPID`, `hostPath`, `privileged`, or cluster-wide API access.
+- Small requests/limits are for the lab, **not recommended sizing for production agents**.
 
-Lab không khai báo probe vì vòng lặp chỉ in log, không có endpoint thể hiện sức khỏe nghiệp vụ. `Pod Ready` ở đây cho biết container chạy, **không chứng minh collector production đang thực hiện chức năng**.
+The lab omits probes because the loop only prints logs and exposes no health endpoint. `Pod Ready` here shows the container is running, **not that a production collector is fulfilling its duties**.
 
-### 8.3. Triển khai và quan sát Pod trên node
+### 8.3. Deploy and Observe Pods on Nodes
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f daemonset-safe-lab.yaml
@@ -364,7 +364,7 @@ kubectl --context LAB_CONTEXT -n ds-lab get pods -l app=node-footprint -o wide
 kubectl --context LAB_CONTEXT get nodes -l kubernetes.io/os=linux -o wide
 ```
 
-Kỳ vọng: mỗi **node Linux đủ điều kiện** có một Pod lab, `DESIRED` và `READY` dần hội tụ. Một cluster đơn node thường chỉ có một Pod; cluster có control-plane taint hoặc các node thiếu tài nguyên có thể xuất hiện ít Pod hơn số node Linux được liệt kê. **Không vội thêm toleration để Pod chạy trên node mà tổ chức cố tình bảo vệ.**
+Expected: each **eligible Linux node** gets one lab Pod, with `DESIRED` and `READY` converging. A single-node cluster typically shows one Pod; clusters with control-plane taints or resource-constrained nodes may have fewer Pods than listed Linux nodes. **Do not hastily add tolerations to place Pods on intentionally protected nodes.**
 
 ```bash
 kubectl --context LAB_CONTEXT -n ds-lab logs -l app=node-footprint --all-containers=true --prefix=true --tail=10
@@ -372,22 +372,22 @@ kubectl --context LAB_CONTEXT -n ds-lab describe daemonset node-footprint
 kubectl --context LAB_CONTEXT -n ds-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Đối chiếu `node=<NODE>` từ log với cột `NODE` của `get pods -o wide`. Mỗi Pod lấy tên node thông qua Downward API; không cần tạo token hoặc cấp `list nodes` cho Pod.
+Compare `node=<NODE>` from logs with the `NODE` column in `get pods -o wide`. Each Pod receives its node name via the Downward API without generating a token or granting `list nodes` to the Pod.
 
-### 8.4. Theo dõi mức dùng tài nguyên
+### 8.4. Monitor Resource Usage
 
 ```bash
 kubectl --context LAB_CONTEXT -n ds-lab top pods
 kubectl --context LAB_CONTEXT -n ds-lab get pods -l app=node-footprint -o yaml
 ```
 
-`kubectl top` cần Metrics API/metrics-server. Nếu gặp `Metrics API not available`, đó là **thiếu nguồn số đo** chứ không chứng minh Pod có lỗi. Dùng `describe`/Events và nguồn metric sẵn có của môi trường lab; không cài agent cluster-wide khác chỉ vì bước tùy chọn.
+`kubectl top` requires the Metrics API/metrics-server. Seeing `Metrics API not available` indicates a **missing metric source**, not a Pod failure. Use `describe`/Events and existing lab metric sources; do not install another cluster-wide agent just for this optional step.
 
-Xem trường `spec.automountServiceAccountToken` và securityContext trên Pod để xác nhận manifest đã được áp dụng. Không mở shell để tìm token hoặc nội dung nhạy cảm.
+Inspect `spec.automountServiceAccountToken` and `securityContext` on the Pod to verify the manifest took effect. Do not exec in to search for tokens or sensitive contents.
 
-### 8.5. Cập nhật Pod template và xem RollingUpdate
+### 8.5. Update the Pod Template and Watch RollingUpdate
 
-Trong namespace lab, thay một biến môi trường:
+In the lab namespace, change an environment variable:
 
 ```bash
 kubectl --context LAB_CONTEXT -n ds-lab set env daemonset/node-footprint LAB_REVISION=v2
@@ -397,9 +397,9 @@ kubectl --context LAB_CONTEXT -n ds-lab get pods -l app=node-footprint -o wide
 kubectl --context LAB_CONTEXT -n ds-lab logs -l app=node-footprint --all-containers=true --prefix=true --tail=10
 ```
 
-Vì `LAB_REVISION` là một phần `spec.template`, thay đổi tạo revision mới và DaemonSet controller thay Pod theo RollingUpdate. Kỳ vọng log mới có `rev=v2`. Với một node, có thể có khoảng ngắn không có Pod của agent dù đã đặt `maxUnavailable: 1`.
+Since `LAB_REVISION` is part of `spec.template`, the edit creates a new revision and the DaemonSet controller replaces Pods via `RollingUpdate`. New logs should show `rev=v2`. On a single node, there may be a brief gap without an agent Pod despite `maxUnavailable: 1`.
 
-Đọc lịch sử và (nếu muốn) thử rollback **chỉ trên lab**:
+Check history and (optionally) practice rollback **only in the lab**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n ds-lab rollout history daemonset/node-footprint
@@ -407,11 +407,11 @@ kubectl --context LAB_CONTEXT -n ds-lab rollout undo daemonset/node-footprint
 kubectl --context LAB_CONTEXT -n ds-lab rollout status daemonset/node-footprint --timeout=120s
 ```
 
-Rollback cũng thay Pod; trên DaemonSet CNI/CSI hoặc agent đặc quyền, phải dùng runbook riêng, theo dõi node-by-node và không giả định có thể quay lại dữ liệu/hạ tầng ngoài cluster.
+Rollback also replaces Pods; on CNI/CSI or privileged agents, follow dedicated runbooks, monitor node by node, and never assume external data or infrastructure can be rolled back automatically.
 
-### 8.6. Dọn namespace lab
+### 8.6. Clean Up the Lab Namespace
 
-Chỉ xóa namespace nếu **`ds-lab` do bạn tạo và không chứa tài nguyên của người khác**:
+Delete the namespace only if **`ds-lab` was created by you and contains no one else's resources**:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace ds-lab
@@ -420,11 +420,11 @@ kubectl --context LAB_CONTEXT delete namespace ds-lab --wait=false
 kubectl --context LAB_CONTEXT wait --for=delete namespace/ds-lab --timeout=120s
 ```
 
-Nếu namespace dùng chung, chỉ xóa DaemonSet `node-footprint` và tài nguyên của lab. Lab không tạo volume host, PV hoặc cloud resource. Nếu namespace `Terminating` lâu, kiểm tra resource/finalizer trước khi can thiệp.
+If using a shared namespace, delete only the `node-footprint` DaemonSet and lab resources. The lab creates no host volumes, PVs, or cloud resources. If the namespace stays `Terminating`, inspect remaining resources/finalizers before intervening.
 
-## 9. Runbook chẩn đoán DaemonSet lỗi hoặc ảnh hưởng nhiều node
+## 9. Runbook for Diagnosing Broken or Multi-Node-Impacting DaemonSets
 
-**Ưu tiên lệnh chỉ đọc** và đối chiếu cùng một mốc thời gian khi điều tra:
+**Prioritize read-only commands** and align timestamps during investigation:
 
 ```bash
 kubectl config get-contexts
@@ -434,98 +434,98 @@ kubectl --context LAB_CONTEXT -n ds-lab get events --sort-by=.metadata.creationT
 kubectl --context LAB_CONTEXT get nodes -o wide
 ```
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra và cách xử lý |
+| Symptom | Common Possibility | Check and Remediation |
 | --- | --- | --- |
-| `DESIRED` nhỏ hơn số node | Selector, affinity, taint hoặc OS/nhóm node khác nhau | Kiểm tra label, taint và phạm vi thật sự cần chạy |
-| `DESIRED` đúng nhưng `CURRENT` thấp | Scheduling, quota, admission hoặc Pod chưa tạo được | `describe daemonset` và Events, node allocatable |
-| Pod `Pending` với `FailedScheduling` | Requests vượt tài nguyên, affinity/taint xung đột | `describe pod`, requests, node pressure và taints |
-| `ImagePullBackOff` trên nhiều node | Registry, image/tag hoặc pull credentials | Events Pod và cấu hình pull/image |
-| `READY` thấp, `CrashLoopBackOff` | OOM, lỗi image/config, readiness hoặc quyền | `describe pod`, `logs --previous`, container state |
-| Logging mất dữ liệu hoặc tăng độ trễ | CPU throttling, buffer quá nhỏ, mạng ra ngoài lỗi | Metrics, queue backlog, resource limits và agent logs |
-| Node xuất hiện `MemoryPressure`/`DiskPressure` sau rollout | Agent ăn RAM/ephemeral storage hoặc ghi host | So sánh tài nguyên trước/sau, buffer, eviction và quota |
-| Admission từ chối Pod | Pod Security hoặc policy không cho quyền host | Xem thông điệp lỗi; sửa theo chính sách, không tắt bảo vệ toàn cụm |
-| Agent không đọc được log host | Mount path, permission, runtime layout khác nhau | Xác minh nhu cầu, đường dẫn chính xác và quyền read-only |
-| Pod không chạy trên control-plane | Taint bảo vệ control-plane không được toleration | Đánh giá có thật sự cần agent trên node này không |
-| `UP-TO-DATE` không hội tụ | Rollout bị chặn do Pod lỗi hoặc cập nhật không phù hợp | `rollout status`, Events, updateStrategy, Pod readiness |
-| Network nhiều node bất thường sau sửa CNI DaemonSet | Bản cập nhật agent mạng tác động host | Dùng runbook CNI, cô lập mốc thay đổi và tránh xóa hàng loạt |
+| `DESIRED` lower than node count | Selector, affinity, taint, or OS/node-group differences | Verify labels, taints, and intended target scope |
+| `DESIRED` right but `CURRENT` low | Scheduling, quota, admission, or Pod creation failure | `describe daemonset`, Events, node `allocatable` |
+| Pod `Pending` with `FailedScheduling` | Requests exceed capacity, affinity/taint conflict | `describe pod`, requests, node pressure, and taints |
+| `ImagePullBackOff` on many nodes | Registry, image/tag, or pull credentials | Pod Events and image/pull configuration |
+| Low `READY`, `CrashLoopBackOff` | OOM, image/config error, readiness, or permissions | `describe pod`, `logs --previous`, container state |
+| Logging drops data or latency spikes | CPU throttling, undersized buffer, outbound network error | Metrics, queue backlog, resource limits, and agent logs |
+| Nodes show `MemoryPressure`/`DiskPressure` after rollout | Agent consuming excess RAM/ephemeral storage or writing host | Compare before/after resource usage, buffers, eviction, and quotas |
+| Admission rejects Pod | Pod Security or policy forbids host privileges | Read error message; fix per policy rather than disabling cluster protections |
+| Agent cannot read host logs | Different mount path, permissions, or runtime layout | Verify need, exact path, and read-only permissions |
+| Pod absent on control-plane | Control-plane protection taint not tolerated | Evaluate whether the agent actually belongs on these nodes |
+| `UP-TO-DATE` fails to converge | Rollout blocked by failing Pods or incompatible update | `rollout status`, Events, `updateStrategy`, Pod readiness |
+| Multi-node networking abnormal after editing CNI DaemonSet | Network agent update affected hosts | Follow CNI runbook, isolate change window, avoid mass deletion |
 
-Để xem Pod cụ thể, thay `TEN_POD` và `TEN_CONTAINER`:
+To inspect a specific Pod, substitute `POD_NAME` and `CONTAINER_NAME`:
 
 ```bash
-kubectl --context LAB_CONTEXT -n ds-lab describe pod TEN_POD
-kubectl --context LAB_CONTEXT -n ds-lab logs pod/TEN_POD -c TEN_CONTAINER --tail=100
-kubectl --context LAB_CONTEXT -n ds-lab logs pod/TEN_POD -c TEN_CONTAINER --previous --tail=100
+kubectl --context LAB_CONTEXT -n ds-lab describe pod POD_NAME
+kubectl --context LAB_CONTEXT -n ds-lab logs pod/POD_NAME -c CONTAINER_NAME --tail=100
+kubectl --context LAB_CONTEXT -n ds-lab logs pod/POD_NAME -c CONTAINER_NAME --previous --tail=100
 ```
 
-`--previous` chỉ trả log phiên container trước nếu có; báo lỗi khi chưa restart là bình thường. Việc đọc log đòi `get pods/log`, xem Pod/DaemonSet/Node đòi `get/list` phù hợp. Nếu `Forbidden`, xác minh kubeconfig và RBAC, không cấp `cluster-admin` chỉ để xem log.
+`--previous` only returns logs from a prior container instance if one existed; an error before any restart is normal. Reading logs requires `get pods/log`; viewing Pods/DaemonSets/Nodes requires appropriate `get/list` permissions. On `Forbidden`, verify kubeconfig and RBAC—never grant `cluster-admin` just to read logs.
 
-### Quy trình xử lý sự cố phạm vi cụm
+### Cluster-Wide Incident Workflow
 
-1. Xác minh context, namespace, tên DaemonSet và **revision** mới nhất; xác định những node bắt đầu lỗi.
-2. Đối chiếu `DESIRED`, `CURRENT`, `READY`, `UP-TO-DATE` và `MISSCHEDULED`.
-3. So sánh Pod ở một node khỏe và một node lỗi: image, resources, securityContext, mount, node selectors, tolerations, logs và Events.
-4. Kiểm tra tác động lan sang workload khác: Node Ready, memory/disk pressure, network, khả năng attach volume và độ trễ API.
-5. Xác định có thể sửa config an toàn, rollback theo runbook hay cần dừng mở rộng rollout; với CNI/CSI **không xóa hàng loạt Pod lõi để thử**.
-6. Xác nhận hồi phục qua cả trạng thái DaemonSet **và chức năng thật**: log/metrics về đủ, giao tiếp mạng và workload ứng dụng phục hồi.
+1. Confirm context, namespace, DaemonSet name, and latest **revision**; identify which nodes started failing.
+2. Cross-check `DESIRED`, `CURRENT`, `READY`, `UP-TO-DATE`, and `MISSCHEDULED`.
+3. Compare a Pod on a healthy node with one on a failing node: image, resources, `securityContext`, mounts, node selectors, tolerations, logs, and Events.
+4. Check blast radius onto other workloads: Node Ready, memory/disk pressure, networking, volume attachability, and API latency.
+5. Decide whether config can be fixed safely, rolled back per runbook, or rollout halted; for CNI/CSI, **do not mass-delete core Pods to test**.
+6. Verify recovery via both DaemonSet status **and real functionality**: logs/metrics arriving, network traffic flowing, and application workloads recovered.
 
-## 10. Các tình huống vận hành thực tế
+## 10. Real-World Operational Scenarios
 
-### A. Collector tốn RAM trên mọi node
+### A. Collector Consumes Excessive RAM on Every Node
 
-Một logging agent chạy trên 120 node, mỗi Pod có buffer ngày càng lớn trong giờ cao điểm. Một số Pod bị OOM, một số node báo MemoryPressure. Chỉ tăng limit bộ nhớ có thể chuyển vấn đề sang workload khác; cần đo kích thước buffer, lưu lượng log, cơ chế backpressure, throughput và requests/limits. Triển khai thay đổi qua canary, kiểm chứng node bận nhất rồi mới mở rộng.
+A logging agent runs on 120 nodes, each Pod growing its buffer during peak hours. Some Pods OOM, and some nodes report `MemoryPressure`. Simply raising memory limits can shift the problem onto other workloads; measure buffer sizing, log rates, backpressure behavior, throughput, and requests/limits. Roll out changes via canary, validate on the busiest node, then expand.
 
-### B. Agent cần đọc `/var/log` nhưng được cấp privileged toàn phần
+### B. Agent Needs `/var/log` Access but Was Given Full Privileged Mode
 
-Nhu cầu thực là đọc vài đường dẫn log. Cần đánh giá mount `readOnly` đường dẫn hẹp, UID/GID và đường log của runtime hiện có, thay vì mount `/` hoặc dùng `privileged` mặc định. Mount chỉ đọc vẫn là quyền đọc dữ liệu có thể nhạy cảm; cần chính sách bảo mật log.
+The actual requirement is reading a few log paths. Evaluate narrow `readOnly` mounts, UID/GID, and the current runtime's log paths instead of mounting `/` or defaulting to `privileged`. Read-only mounts still grant read access to potentially sensitive data; enforce log security policies.
 
-### C. CNI DaemonSet cập nhật sai
+### C. Faulty CNI DaemonSet Update
 
-Một bản cập nhật làm networking giữa Pod lỗi trên nhiều node. Xóa đồng loạt Pod CNI có thể khiến mất đường phục hồi và làm sự cố lan rộng. Hãy theo dõi tình trạng node, thay đổi revision, logs/Events, áp dụng rollback theo runbook CNI từng nhóm node và xác nhận dataplane thực sự hồi phục.
+An update breaks Pod-to-Pod networking across many nodes. Deleting CNI Pods en masse can sever recovery paths and widen the outage. Track node health, revision changes, and logs/Events, roll back node group by node group per the CNI runbook, and verify the dataplane actually recovers.
 
-### D. DaemonSet không chạy trên control-plane
+### D. DaemonSet Not Running on Control-Plane
 
-Control-plane có taint bảo vệ nên agent chỉ chạy trên worker. Nếu mục tiêu giám sát cần dữ liệu trên control-plane, phải đánh giá thêm toleration và tài nguyên node cẩn thận. Không thêm wildcard toleration chỉ để làm cột `DESIRED` bằng toàn bộ số node.
+The control plane has protective taints, so the agent runs only on workers. If monitoring requires control-plane data, carefully evaluate adding tolerations and node capacity. Never add wildcard tolerations just to make the `DESIRED` column equal the total node count.
 
-### E. Agent không cần API nhưng có ClusterRoleBinding rộng
+### E. Agent Needs No API Access Yet Has a Broad ClusterRoleBinding
 
-Nếu Pod chỉ cần tên node từ Downward API, hãy tắt automount token, loại bỏ quyền API không cần thiết và review người được phép sửa image. Khi cần đọc API, chỉ cấp resource/verb bắt buộc và audit thay đổi RBAC.
+If a Pod only needs its node name from the Downward API, disable token automount, remove unnecessary API permissions, and review who can modify the image. When API reads are needed, grant only mandatory resources/verbs and audit RBAC changes.
 
-## 11. Checklist triển khai và câu hỏi tự kiểm tra
+## 11. Deployment Checklist and Self-Check Questions
 
-### Checklist trước rollout diện rộng
+### Pre-Wide-Rollout Checklist
 
-| Câu hỏi | Cần xác minh |
+| Question | What to Verify |
 | --- | --- |
-| DaemonSet chạy trên những node nào? | Node selector, affinity, taints và tolerations đúng phạm vi |
-| Đã tính tài nguyên tổng chưa? | Requests theo số node, dung lượng trên node nhỏ nhất và headroom |
-| Agent cần quyền host nào? | `privileged`, host namespaces, hostPath/hostPort, capabilities đều có lý do |
-| Có thật sự cần truy cập Kubernetes API? | ServiceAccount riêng, token nếu cần, RBAC tối thiểu |
-| Pod Security Admission có chấp nhận? | Chính sách namespace phù hợp, không vô hiệu hóa bảo vệ cluster |
-| Rollout có canary không? | Nhóm node nhỏ và tiêu chí quan sát rõ ràng |
-| Ngân sách cập nhật phù hợp chưa? | `maxUnavailable`/`maxSurge` và tác động nếu node tạm mất agent |
-| Có kế hoạch khôi phục không? | Revision, rollback, logs/metrics và runbook cho tác vụ node |
-| Đã kiểm tra khả năng phục vụ thực chưa? | Không chỉ `READY` mà còn log/metrics/networking/storage |
+| Which nodes does the DaemonSet run on? | `nodeSelector`, affinity, taints, and tolerations match intended scope |
+| Are total resources budgeted? | Requests across node count, capacity on smallest node, and headroom |
+| Which host privileges does the agent need? | `privileged`, host namespaces, `hostPath`/`hostPort`, capabilities all justified |
+| Is Kubernetes API access genuinely needed? | Dedicated ServiceAccount, token only if needed, least-privilege RBAC |
+| Does Pod Security Admission allow it? | Namespace policy fits without disabling cluster protections |
+| Is there a canary rollout? | Small node group and clear observation criteria |
+| Is the update budget appropriate? | `maxUnavailable`/`maxSurge` and impact if a node briefly loses the agent |
+| Is there a recovery plan? | Revisions, rollback, logs/metrics, and node-level runbook |
+| Has actual service health been verified? | Not just `READY`, but also logging/metrics/networking/storage |
 
-### Câu hỏi
+### Questions
 
-1. **Vì sao không đặt `replicas: 5` trên DaemonSet?** Vì DaemonSet quản lý độ phủ theo số node đủ điều kiện; không có `spec.replicas` như Deployment.
-2. **100 node, mỗi Pod request 100m CPU: tổng requests bao nhiêu?** Khoảng 10 CPU cho DaemonSet trên 100 node, chưa tính thành phần khác.
-3. **`nodeSelector` chỉ Linux có tạo canary nhỏ không?** Không nếu hầu hết node là Linux. Cần chọn một nhóm node có nhãn canary rõ ràng.
-4. **Toleration `operator: Exists` có nên dùng mặc định?** Không. Nó có thể mở phạm vi đến các node cần bảo vệ; chỉ dung thứ taint cần thiết.
-5. **`privileged: false` có nghĩa Pod không thể truy cập nhiều namespace qua API?** Không. Quyền API do ServiceAccount/RBAC quyết định riêng.
-6. **`hostPath` read-only có bảo đảm an toàn dữ liệu không?** Không. Vẫn có rủi ro đọc log/credential hoặc dữ liệu nhạy cảm.
-7. **Pod bị OOM trên nhiều node, nên cấp `system-node-critical` để tránh restart?** Không. Phải xử lý memory usage/limits, OOM và rủi ro ảnh hưởng workload khác.
-8. **Vì sao DaemonSet mới không Ready trên control-plane có thể là đúng?** Node có taint/label/affinity không cho agent chạy; cần xác nhận phạm vi thiết kế.
-9. **`maxUnavailable: 1` có bảo đảm không mất agent trên cluster một node không?** Không. Vẫn có thể tạm thiếu Pod trong update.
-10. **Rollback DaemonSet CNI có tự bảo đảm khôi phục networking không?** Không. Cần theo dõi thực tế các node/dataplane theo runbook hạ tầng.
+1. **Why not set `replicas: 5` on a DaemonSet?** Because DaemonSet manages coverage by eligible nodes; it has no `spec.replicas` like a Deployment.
+2. **100 nodes, each Pod requests 100m CPU: what is total CPU requested?** About 10 CPUs for that DaemonSet across 100 nodes, excluding other components.
+3. **Does a Linux-only `nodeSelector` create a small canary?** Not if nearly all nodes are Linux. Select a small group of nodes with an explicit canary label.
+4. **Should `operator: Exists` toleration be used by default?** No. It can expose protected nodes; tolerate only required taints.
+5. **Does `privileged: false` mean a Pod cannot access multiple namespaces via the API?** No. API permissions are governed separately by ServiceAccount/RBAC.
+6. **Does read-only `hostPath` guarantee data security?** No. Risks of reading logs/credentials or sensitive data remain.
+7. **Pods OOM on multiple nodes: should you assign `system-node-critical` to prevent restarts?** No. Fix memory usage/limits, OOM causes, and risk to other workloads.
+8. **Why might a new DaemonSet not being Ready on the control plane be expected?** Control-plane nodes may have taints/labels/affinity excluding the agent; verify the intended scope.
+9. **Does `maxUnavailable: 1` guarantee zero agent downtime on a single-node cluster?** No. A temporary Pod gap can still occur during updates.
+10. **Does rolling back a CNI DaemonSet automatically guarantee networking recovers?** No. Monitor actual node/dataplane health per the infrastructure runbook.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Tác động DaemonSet nhân theo số node**: CPU, RAM, đĩa, quyền host và cả lỗi rollout.
-- **Requests/limits, node selection, toleration và priority phải được thiết kế cùng nhau**, không chỉnh tùy tiện chỉ để Pod chạy.
-- **Quyền host, quyền container và quyền Kubernetes API là ba lớp khác nhau**; cấp tối thiểu và audit cả ba.
-- **Không phải mọi DaemonSet đều cần privileged**. Lab đã dùng non-root, drop capabilities, seccomp, read-only filesystem và không token API.
-- **Thay đổi DaemonSet là thay đổi trên nhiều node**; hãy canary, giới hạn rollout và có phương án khôi phục.
-- **Quan sát trạng thái mong muốn và chức năng thực tế**: `DESIRED/READY/UPDATED` chỉ là bước đầu; cần biết agent có thực sự phục vụ logging, networking hoặc storage hay không.
+- **DaemonSet impact scales with node count**: CPU, RAM, disk, host privileges, and rollout errors.
+- **Requests/limits, node selection, tolerations, and priority must be designed together**, not tweaked haphazardly just to get Pods running.
+- **Host permissions, container permissions, and Kubernetes API permissions are three separate layers**; apply least privilege and audit all three.
+- **Not every DaemonSet needs `privileged`**. The lab used non-root, dropped capabilities, seccomp, read-only root filesystem, and no API token.
+- **Changing a DaemonSet changes many nodes**; canary first, bound rollouts, and keep a recovery plan.
+- **Monitor both desired state and actual function**: `DESIRED/READY/UPDATED` are only the first step; verify the agent actually delivers logging, networking, or storage.
 
-Một DaemonSet được vận hành tốt không chỉ có mặt trên node cần thiết, mà còn **dùng tài nguyên dự đoán được, có phạm vi quyền nhỏ nhất và không làm rủi ro lan rộng ngoài mức có thể kiểm soát**.
+A well-operated DaemonSet is not only present on the right nodes, but also **uses predictable resources, holds minimal privileges, and keeps blast radius strictly bounded**.

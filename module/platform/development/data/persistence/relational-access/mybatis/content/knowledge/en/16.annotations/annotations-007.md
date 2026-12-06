@@ -1,34 +1,34 @@
-# Ánh xạ constructor bằng @ConstructorArgs và @Arg
+# Constructor Mapping with @ConstructorArgs and @Arg
 
-Đối tượng bất biến thường được tạo với đầy đủ dữ liệu ngay trong constructor và không cung cấp setter. Với MyBatis, `@ConstructorArgs` và `@Arg` cho phép mô tả cách đọc các cột SQL để tạo bộ tham số cho constructor đó.
+Immutable objects are typically constructed with all their data upfront in a constructor and provide no setters. In MyBatis, `@ConstructorArgs` and `@Arg` let you describe how SQL columns are read to build the argument list for that constructor.
 
-Cách ánh xạ này giúp giữ được thiết kế Java yêu cầu đối tượng hợp lệ ngay từ lúc khởi tạo, đồng thời vẫn chủ động viết SQL và quy định rõ kiểu dữ liệu tại ranh giới JDBC.
+This mapping approach preserves a Java design where objects are valid from the moment of instantiation, while keeping full control over SQL and explicit data types at the JDBC boundary.
 
-## 1. Ánh xạ thuộc tính khác ánh xạ constructor
+## 1. Property Mapping vs. Constructor Mapping
 
-Với một JavaBean, quá trình ánh xạ có thể được hình dung là:
-
-```text
-Tạo đối tượng
-    -> Gán id
-    -> Gán displayName
-    -> Gán unitPrice
-```
-
-Với constructor mapping, luồng là:
+For a JavaBean, the mapping process can be pictured as:
 
 ```text
-Đọc id, display_name, unit_price
-    -> Chuyển thành Long, String, BigDecimal
-    -> Gọi constructor với toàn bộ tham số
-    -> Nhận đối tượng đã được khởi tạo
+Create object
+    -> Assign id
+    -> Assign displayName
+    -> Assign unitPrice
 ```
 
-`@Result(property = "displayName", ...)` mô tả thuộc tính đích. Ngược lại, `@Arg(column = "display_name", ...)` trong `@ConstructorArgs` mô tả một tham số dùng để gọi constructor. Khi cần làm rõ thứ tự và kiểu của bộ tham số khởi tạo, hãy dùng các annotation dành cho constructor thay vì dựa vào khả năng ánh xạ thuộc tính bằng phản chiếu.
+With constructor mapping, the flow is:
 
-## 2. Một lớp bất biến hoàn chỉnh
+```text
+Read id, display_name, unit_price
+    -> Convert to Long, String, BigDecimal
+    -> Invoke constructor with all arguments
+    -> Receive initialized object
+```
 
-Giả sử bảng `product` có các cột `id`, `display_name`, `unit_price`. Mô hình Java là:
+`@Result(property = "displayName", ...)` describes a target property. By contrast, `@Arg(column = "display_name", ...)` inside `@ConstructorArgs` describes an argument used to invoke the constructor. When you need to make constructor parameter order and types explicit, use constructor annotations rather than relying on reflection-based property access.
+
+## 2. A Complete Immutable Class
+
+Suppose the `product` table has columns `id`, `display_name`, and `unit_price`. The Java model is:
 
 ```java
 package example.model;
@@ -73,13 +73,13 @@ public final class ProductSnapshot {
 }
 ```
 
-Lớp không có constructor rỗng và không có setter. Các thành phần `Long`, `String`, `BigDecimal` cũng là những kiểu bất biến, nên người gọi không thể sửa nội dung của chúng để làm thay đổi trạng thái bên trong snapshot.
+The class has no no-arg constructor and no setters. Its components `Long`, `String`, and `BigDecimal` are also immutable types, so callers cannot mutate their contents to alter the snapshot's internal state.
 
-Nếu mô hình chứa danh sách, mảng hoặc đối tượng mutable, chỉ dùng `final` là chưa đủ. Constructor còn cần kiểm soát tham chiếu được lưu, chẳng hạn sao chép dữ liệu đầu vào thích hợp. Constructor mapping giúp tạo đối tượng; nó không tự làm toàn bộ đồ thị đối tượng trở nên bất biến.
+If a model contains lists, arrays, or mutable objects, `final` alone is not enough. The constructor also needs to protect stored references, such as copying input data appropriately. Constructor mapping constructs the object; it does not automatically make the entire object graph immutable.
 
-## 3. Khai báo @ConstructorArgs theo thứ tự
+## 3. Declaring @ConstructorArgs in Order
 
-Mapper cho lớp trên:
+Mapper for the class above:
 
 ```java
 package example.persistence;
@@ -107,36 +107,36 @@ public interface ProductMapper {
 }
 ```
 
-Ví dụ dùng text block, có từ Java 15; phần kiểm tra chuỗi trong mô hình dùng `String.isBlank()`, có từ Java 11. Với dự án Java cũ hơn, cần thay cú pháp hoặc API tương ứng.
+The example uses text blocks, available since Java 15; the string validation in the model uses `String.isBlank()`, available since Java 11. For older Java versions, adapt the syntax or APIs accordingly.
 
-Các `@Arg` không khai báo `name` trong ví dụ được sắp theo đúng thứ tự của constructor:
+The `@Arg` annotations without `name` in this example are ordered to match the constructor:
 
-| Vị trí | Cột kết quả | Kiểu Java | Tham số constructor |
+| Position | Result Column | Java Type | Constructor Parameter |
 | --- | --- | --- | --- |
 | 1 | `id` | `Long` | `id` |
 | 2 | `display_name` | `String` | `displayName` |
 | 3 | `unit_price` | `BigDecimal` | `unitPrice` |
 
-Thứ tự các cột trong `SELECT` không bắt buộc giống thứ tự tham số, vì từng `@Arg` đọc theo nhãn cột đã khai báo. Điều cần khớp là thứ tự bộ đối số constructor khi không dùng tên tham số để sắp lại.
+Column order in `SELECT` does not have to match parameter order, because each `@Arg` reads by its declared column label. What must match is the constructor argument order when parameter names are not used to reorder them.
 
-Không cần thêm constructor không tham số chỉ để MyBatis tạo được lớp này. Constructor hiện có chính là hợp đồng khởi tạo được mapper sử dụng.
+There is no need to add a no-arg constructor just for MyBatis to instantiate this class. The existing constructor is the instantiation contract used by the mapper.
 
-## 4. Hiểu các thuộc tính của @Arg
+## 4. Understanding the Attributes of @Arg
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| `column` | Cột hoặc alias được đọc từ kết quả SQL |
-| `javaType` | Kiểu Java của tham số constructor |
-| `name` | Tên tham số constructor để ánh xạ theo tên khi có metadata phù hợp |
-| `id` | Đánh dấu tham số thuộc thành phần định danh của đối tượng |
-| `jdbcType` | Chỉ rõ kiểu JDBC khi cần cho quy tắc xử lý dữ liệu |
-| `typeHandler` | Chỉ rõ handler chuyển giá trị JDBC sang kiểu Java |
-| `select` | Chỉ định statement đọc một giá trị hoặc đối tượng liên quan |
-| `resultMap` | Tham chiếu result map cho nhu cầu ánh xạ lồng nhau phù hợp |
+| `column` | Column or alias read from SQL results |
+| `javaType` | Java type of the constructor parameter |
+| `name` | Constructor parameter name for name-based mapping when appropriate metadata is available |
+| `id` | Marks the parameter as part of the object's identity |
+| `jdbcType` | Explicitly specifies the JDBC type when needed for data-handling rules |
+| `typeHandler` | Explicitly specifies the handler converting JDBC values to Java types |
+| `select` | Specifies a statement to load a related value or object |
+| `resultMap` | References a result map for appropriate nested mapping needs |
 
-`id = true` ở `@Arg` không phải khai báo khóa chính cho bảng. Nó cũng không làm SQL tự loại trùng hay chỉ trả một dòng. Thông tin này đánh dấu thành phần định danh trong result mapping, có ý nghĩa với cách MyBatis tổ chức các ánh xạ liên quan.
+`id = true` in `@Arg` does not declare a primary key for the table. Nor does it make SQL automatically deduplicate or return a single row. It marks an identifier component in result mapping, which matters for how MyBatis organizes related mappings.
 
-`name` không phải tên cột. Ví dụ, cột `display_name` có thể được dùng cho tham số Java tên `displayName`:
+`name` is not the column name. For instance, column `display_name` can feed a Java parameter named `displayName`:
 
 ```java
 @Arg(
@@ -146,11 +146,11 @@ Không cần thêm constructor không tham số chỉ để MyBatis tạo đư�
 )
 ```
 
-Hai tên nằm ở hai phía khác nhau của hợp đồng: `column` thuộc kết quả SQL, còn `name` thuộc constructor Java.
+The two names sit on opposite sides of the contract: `column` belongs to the SQL result, while `name` belongs to the Java constructor.
 
-## 5. javaType phải khớp constructor thực tế
+## 5. javaType Must Match the Actual Constructor
 
-Hai chữ ký sau khác nhau:
+These two signatures are different:
 
 ```java
 ProductSnapshot(Long id, String displayName, BigDecimal unitPrice)
@@ -160,7 +160,7 @@ ProductSnapshot(Long id, String displayName, BigDecimal unitPrice)
 ProductSnapshot(long id, String displayName, BigDecimal unitPrice)
 ```
 
-Trong annotation Java, khai báo tương ứng cũng khác:
+In Java annotations, the corresponding declarations also differ:
 
 ```java
 @Arg(column = "id", javaType = Long.class)
@@ -170,19 +170,19 @@ Trong annotation Java, khai báo tương ứng cũng khác:
 @Arg(column = "id", javaType = long.class)
 ```
 
-MyBatis dùng thông tin kiểu để xác định và gọi constructor. Không nên dựa vào việc Java có thể boxing hoặc unboxing trong một lời gọi viết tay để giả định cơ chế phản chiếu sẽ tự chọn một constructor khác kiểu.
+MyBatis uses type information to resolve and invoke the constructor. Do not rely on Java's ability to box or unbox in a handwritten call to assume reflection will choose a constructor with a different type.
 
-Ví dụ ánh xạ khai báo `Long.class` nhưng lớp chỉ có constructor nhận `long` có thể thất bại khi tìm constructor phù hợp. Đây là lỗi chữ ký khởi tạo, khác với lỗi SQL `NULL` không thể đi vào primitive.
+For instance, a mapping declaring `Long.class` when the class only has a constructor taking `long` can fail to find a matching constructor. This is an instantiation-signature error, distinct from SQL `NULL` failing to pass into a primitive.
 
-Khác XML mapper, `javaType` trong `@Arg` nhận class literal của Java. Viết `long.class` hoặc `Long.class`, không dùng chuỗi alias XML như `_long`.
+Unlike XML mappers, `javaType` in `@Arg` accepts a Java class literal. Write `long.class` or `Long.class`, not XML alias strings like `_long`.
 
-Với lớp có nhiều constructor overload, việc khai báo rõ bộ kiểu tham số càng quan trọng. Khi mục đích là tạo một đối tượng nghiệp vụ cụ thể, nên chọn một constructor khởi tạo rõ ràng và giữ mapping đồng bộ với nó.
+When a class has overloaded constructors, declaring the exact parameter types is even more important. When the goal is creating a specific business object, pick one clear instantiation constructor and keep the mapping synchronized with it.
 
-## 6. Sai thứ tự có thể không gây lỗi ngay
+## 6. Wrong Order Might Not Fail Immediately
 
-Nếu các tham số có kiểu khác nhau, sai thứ tự thường làm MyBatis không tìm được constructor. Nhưng khi nhiều tham số có cùng kiểu, mapping vẫn có thể chạy và tạo dữ liệu sai.
+If parameters have different types, wrong ordering usually prevents MyBatis from finding a constructor. But when multiple parameters share the same type, mapping can still run and produce corrupted data.
 
-Ví dụ constructor:
+Example constructor:
 
 ```java
 public PersonName(String firstName, String lastName) {
@@ -191,24 +191,24 @@ public PersonName(String firstName, String lastName) {
 }
 ```
 
-Nếu các `@Arg` được khai báo lần lượt là `last_name`, `first_name`, cả hai vẫn là `String`. Constructor có thể được gọi bình thường nhưng tên và họ bị đảo.
+If `@Arg` entries are declared in the order `last_name`, `first_name`, both are still `String`. The constructor invokes normally, yet first and last names are swapped.
 
-Vì vậy, một kiểm thử chỉ xác nhận “không ném ngoại lệ” chưa đủ. Cần kiểm tra từng giá trị đi đúng vào từng thành phần của đối tượng.
+Therefore, a test asserting only "no exception thrown" is insufficient. Verify that every value lands in the exact intended component of the object.
 
-Với ánh xạ theo thứ tự, khi đổi thứ tự tham số constructor, phải cập nhật mapping cùng lúc. Việc tên thuộc tính và getter vẫn giữ nguyên không bảo vệ được bộ đối số đã bị đổi thứ tự.
+With positional mapping, whenever constructor parameter order changes, update the mapping at the same time. Unchanged property names and getters will not protect a reordered argument list.
 
-## 7. Ánh xạ theo tên bằng name
+## 7. Name-Based Mapping with name
 
-Khi muốn khai báo `@Arg` không phụ thuộc thứ tự viết annotation, có thể dùng tên tham số constructor. Điều kiện là MyBatis phải biết tên thực sự của các tham số.
+When you want `@Arg` declarations to be independent of annotation order, you can use constructor parameter names. The requirement is that MyBatis must know the actual parameter names.
 
-Hai cách phổ biến cung cấp tên là:
+Two common ways to supply names are:
 
-1. Biên dịch Java với tùy chọn `-parameters` và sử dụng cấu hình `useActualParamName` phù hợp.
-2. Đặt `@Param` của MyBatis trực tiếp lên các tham số constructor.
+1. Compile Java with the `-parameters` flag and use an appropriate `useActualParamName` setting.
+2. Place MyBatis's `@Param` directly on constructor parameters.
 
-Chỉ viết tên biến trong file `.java` chưa bảo đảm tên đó được giữ trong bytecode theo cách MyBatis cần. Đây là điểm dễ bị bỏ sót khi mã chạy ở máy phát triển nhưng hỏng sau khi đổi cấu hình build.
+Merely writing variable names in a `.java` source file does not guarantee those names are retained in bytecode the way MyBatis needs. This is an easy detail to miss when code works on a developer's machine but breaks after a build configuration change.
 
-Nếu dùng `-parameters` cho constructor `ProductSnapshot` ban đầu, mapping có thể viết theo thứ tự khác nhưng vẫn chỉ rõ đầy đủ tên:
+If `-parameters` is used for the original `ProductSnapshot` constructor, the mapping can be written in a different order while explicitly specifying all names:
 
 ```java
 @ConstructorArgs({
@@ -221,9 +221,9 @@ Nếu dùng `-parameters` cho constructor `ProductSnapshot` ban đầu, mapping 
 })
 ```
 
-MyBatis có metadata tên phù hợp để sắp các giá trị về đúng chữ ký constructor. Nên đặt tên cho toàn bộ bộ tham số thay vì trộn một phần có tên, một phần chỉ dựa vào vị trí.
+MyBatis has the name metadata needed to align values with the constructor signature. Name the entire parameter set rather than mixing some named arguments with positional ones.
 
-Nếu chọn cách khai báo trực tiếp bằng `@Param`, thay chữ ký constructor trong lớp bằng dạng dưới, đồng thời thêm import `org.apache.ibatis.annotations.Param`:
+If choosing to annotate directly with `@Param`, replace the constructor signature in the class with the form below, adding `import org.apache.ibatis.annotations.Param`:
 
 ```java
 public ProductSnapshot(
@@ -245,13 +245,13 @@ public ProductSnapshot(
 }
 ```
 
-Cách này làm mô hình Java phụ thuộc vào annotation MyBatis. Nếu dự án muốn giữ mô hình độc lập với framework, có thể chọn metadata `-parameters` hoặc tiếp tục ánh xạ theo thứ tự với một hợp đồng được kiểm thử rõ ràng.
+This makes the Java model depend on a MyBatis annotation. If the project wants to keep domain models framework-independent, choose `-parameters` metadata or stay with positional mapping backed by clear tests.
 
-`@Param` trên tham số phương thức mapper và `@Param` trên tham số constructor phục vụ hai điểm khác nhau: cái đầu đặt tên dữ liệu đầu vào SQL, cái sau hỗ trợ nhận diện đối số khởi tạo khi dùng named constructor mapping.
+`@Param` on mapper method parameters and `@Param` on constructor parameters serve two different points: the former names SQL input data, while the latter identifies initialization arguments for named constructor mapping.
 
-## 8. SQL NULL và điều kiện hợp lệ của constructor
+## 8. SQL NULL and Constructor Validation Rules
 
-Giả sử SQL trả dòng:
+Suppose SQL returns a row:
 
 ```text
 id = 42
@@ -259,31 +259,31 @@ display_name = "Bàn phím"
 unit_price = NULL
 ```
 
-Với mapper ban đầu, bộ tham số trở thành:
+With the original mapper, the argument list becomes:
 
 ```text
 [42L, "Bàn phím", null]
 ```
 
-Constructor `ProductSnapshot` từ chối giá thiếu. Lệnh truy vấn thất bại và lỗi khởi tạo có thể được bọc qua các lớp ngoại lệ của MyBatis hoặc lớp tích hợp Spring. Khi chẩn đoán, cần xem nguyên nhân bên trong để tìm điều kiện nào bị vi phạm.
+The `ProductSnapshot` constructor rejects the missing price. The query fails and the instantiation error may be wrapped in MyBatis or Spring integration exceptions. When diagnosing, inspect the inner cause to see which constraint was violated.
 
-Không nên xóa kiểm tra trong constructor chỉ để truy vấn đi qua. Hãy quyết định ý nghĩa dữ liệu:
+Do not remove constructor checks just to let the query pass. Decide the data semantics:
 
-| Ý nghĩa của giá trị thiếu | Cách xử lý phù hợp |
+| Meaning of Missing Value | Appropriate Handling |
 | --- | --- |
-| Dữ liệu sai vì sản phẩm bắt buộc có giá | Giữ lỗi, sửa dữ liệu và luồng ghi |
-| Giá chưa được xác định ở giai đoạn nháp | Dùng mô hình đọc hoặc kiểu trạng thái biểu diễn được việc chưa có giá |
-| Nghiệp vụ có mặc định hợp lệ | Chuẩn hóa bằng SQL hoặc bước chuyển đổi có quy tắc rõ |
+| Invalid data because products must have a price | Keep the error; fix data and write paths |
+| Price not yet decided in draft stage | Use a read model or state type that represents an unset price |
+| Business has a valid default | Normalize via SQL or a clearly defined conversion step |
 
-`COALESCE(unit_price, 0)` chỉ hợp lý nếu thiếu giá được định nghĩa là giá bằng không. Nếu `NULL` nghĩa là “chưa có giá”, thay bằng `0` tạo một đối tượng hợp lệ về kiểu nhưng sai về thông tin.
+`COALESCE(unit_price, 0)` only makes sense if a missing price is defined as zero price. If `NULL` means "no price yet", replacing it with `0` produces a type-valid object with false information.
 
-`jdbcType` không tạo giá trị mặc định. `callSettersOnNulls` cũng không giải quyết constructor vì nó liên quan tới gán thuộc tính, không làm một tham số bắt buộc tự có dữ liệu.
+`jdbcType` does not supply a default value. Nor does `callSettersOnNulls` affect constructors, because it relates to property assignment and cannot populate a required parameter with data.
 
-Cần phân biệt không có dòng và có dòng chứa `NULL`. Với phương thức mapper trả một đối tượng, không có dòng thường cho kết quả `null` mà không gọi constructor. Một dòng có toàn bộ giá trị ánh xạ là null còn có thể được xử lý tùy `returnInstanceForEmptyRow` và đường ánh xạ. Không nên coi kiểm tra trong constructor là bằng chứng rằng mọi dòng SQL luôn được khởi tạo và kiểm tra; truy vấn sản phẩm nên trả cả mã định danh thực sự có giá trị.
+Distinguish zero rows from a row containing `NULL`. For a mapper method returning a single object, zero rows normally produce `null` without calling the constructor. A row whose mapped values are all null can also be handled depending on `returnInstanceForEmptyRow` and the mapping path. Do not treat constructor checks as proof that every SQL row is always constructed and validated; product queries should return a genuinely non-null identifier as well.
 
-## 9. Ánh xạ record
+## 9. Mapping Records
 
-Record phù hợp với constructor mapping vì các thành phần được truyền qua canonical constructor. Ví dụ dùng Java 17:
+Records fit constructor mapping naturally because their components pass through the canonical constructor. Example using Java 17:
 
 ```java
 package example.model;
@@ -304,7 +304,7 @@ public record ProductRecord(
 }
 ```
 
-Mapper có thể khai báo tường minh theo thứ tự canonical constructor:
+The mapper can declare arguments explicitly in canonical constructor order:
 
 ```java
 @Select("""
@@ -320,13 +320,13 @@ Mapper có thể khai báo tường minh theo thứ tự canonical constructor:
 example.model.ProductRecord findRecordById(@Param("id") long id);
 ```
 
-Đoạn phương thức này có thể đặt trong mapper đã có các import của ví dụ đầu. Tên accessor của record là `id()`, `displayName()`, `unitPrice()`; không cần tạo setter hoặc getter theo mẫu JavaBean chỉ để dùng constructor mapping.
+This method snippet can be placed in the mapper that already has the imports from the first example. The record's accessors are `id()`, `displayName()`, and `unitPrice()`; no JavaBean-style getters or setters are needed just for constructor mapping.
 
-MyBatis còn có các cơ chế tự động suy luận constructor trong những cấu hình phù hợp. Khi đã chọn `@ConstructorArgs` tường minh, nên đọc mapping theo chính bộ cột và kiểu đã khai báo, tránh giả định cấu hình auto mapping sẽ sửa một chữ ký sai.
+MyBatis also supports automatic constructor inference under appropriate configurations. When choosing explicit `@ConstructorArgs`, read the mapping by the exact columns and types declared rather than assuming auto-mapping will fix a mismatched signature.
 
-## 10. Constructor có một đối tượng liên quan
+## 10. Constructor with a Related Object
 
-`@Arg` có thể nhận đối tượng được tải bởi một statement khác thông qua `select`. Ví dụ dùng hai record, mỗi public record nằm trong file Java riêng:
+`@Arg` can receive an object loaded by another statement via `select`. Example using two records, each public record in its own Java file:
 
 ```java
 package example.model;
@@ -345,7 +345,7 @@ public record ProductWithCategory(
 }
 ```
 
-Mapper đọc nhóm:
+Mapper reading the category:
 
 ```java
 package example.persistence;
@@ -367,7 +367,7 @@ public interface CategoryMapper {
 }
 ```
 
-Trong mapper sản phẩm:
+In the product mapper:
 
 ```java
 @Select("""
@@ -388,15 +388,15 @@ example.model.ProductWithCategory findWithCategoryById(
         @Param("id") long id);
 ```
 
-Giá trị `category_id` là đầu vào cho truy vấn nhóm; đối tượng `CategorySnapshot` trả về trở thành đối số thứ ba của constructor `ProductWithCategory`. Vì vậy, `javaType` của `@Arg` này là `CategorySnapshot.class`, không phải `Long.class` chỉ vì cột đầu vào là một khóa số.
+The `category_id` value feeds the category query; the returned `CategorySnapshot` becomes the third argument to `ProductWithCategory`'s constructor. Therefore, `javaType` on this `@Arg` is `CategorySnapshot.class`, not `Long.class` simply because the input column is a numeric key.
 
-Cả hai mapper phải được đăng ký trong cùng cấu hình. Record ví dụ cho phép `category` vắng mặt; nếu mô hình nghiệp vụ không cho phép điều đó, constructor cần kiểm tra và ứng dụng phải xác định cách xử lý khi quan hệ không tồn tại.
+Both mappers must be registered in the same configuration. The example record permits `category` to be absent; if the business model forbids that, the constructor must validate it and the application must decide how to handle a missing relationship.
 
-Nested select có thể phát sinh thêm truy vấn cho từng khóa quan hệ, đặc biệt khi đọc danh sách. Với nhiều khóa khác nhau, thiết kế có thể dẫn tới N+1. Constructor mapping không loại được chi phí đó; cần cân nhắc projection join, tải theo lô hoặc result map phù hợp với tập dữ liệu cần dùng.
+Nested selects can trigger extra queries per related key, especially when reading lists. Across many distinct keys, this design can lead to N+1 queries. Constructor mapping does not eliminate that cost; consider join projections, batch loading, or result maps appropriate for the target dataset.
 
-## 11. TypeHandler vẫn tham gia trước khi constructor được gọi
+## 11. TypeHandlers Still Run Before the Constructor Is Called
 
-Constructor nhận giá trị Java sau bước chuyển đổi từ JDBC. Nếu một cột cần quy tắc chuyển đổi riêng, có thể chỉ định handler trong `@Arg`:
+The constructor receives Java values after conversion from JDBC. When a column needs custom conversion rules, specify the handler on `@Arg`:
 
 ```java
 @Arg(
@@ -406,27 +406,27 @@ Constructor nhận giá trị Java sau bước chuyển đổi từ JDBC. Nếu 
 )
 ```
 
-Đoạn cấu hình này minh họa trường hợp ứng dụng đã định nghĩa `ProductStatus`, `ProductStatusTypeHandler` và một constructor có tham số tương ứng. Các lớp đó không phải kiểu có sẵn của MyBatis.
+This configuration snippet illustrates a case where the application defines `ProductStatus`, `ProductStatusTypeHandler`, and a constructor with a matching parameter. Those classes are not built-in MyBatis types.
 
-Handler phải giữ đúng ý nghĩa dữ liệu, bao gồm `NULL` và mã không hợp lệ. Ví dụ, nếu handler đọc SQL `NULL` bằng một getter JDBC primitive rồi trả `0` mà không kiểm tra `wasNull()`, constructor sẽ chỉ thấy số `0`. Một kiểm tra `requireNonNull` không thể phát hiện thông tin thiếu đã bị bước chuyển đổi làm mất.
+The handler must preserve data semantics, including `NULL` and invalid codes. For example, if a handler reads SQL `NULL` via a primitive JDBC getter and returns `0` without checking `wasNull()`, the constructor only sees `0`. A `requireNonNull` check cannot detect missing information already lost in the conversion step.
 
-Do đó, hãy xem pipeline đầy đủ:
+Therefore, view the full pipeline:
 
 ```text
 SQL projection
-    -> Giá trị JDBC
+    -> JDBC value
     -> TypeHandler
-    -> Bộ tham số constructor
-    -> Điều kiện hợp lệ của đối tượng
+    -> Constructor argument list
+    -> Object validation invariants
 ```
 
-Mỗi bước cần bảo toàn thông tin hoặc chuyển đổi theo một quy tắc được chấp nhận, thay vì để constructor gánh trách nhiệm sửa mọi sai lệch từ các bước trước.
+Each stage must preserve information or convert according to an agreed rule, rather than making the constructor responsible for fixing distortions from earlier stages.
 
-## 12. Đăng ký và sử dụng mapper
+## 12. Registering and Using the Mapper
 
-Các annotation được MyBatis xử lý khi mapper được đăng ký. Có thể đăng ký qua `Configuration.addMapper(ProductMapper.class)` trong ứng dụng dùng MyBatis trực tiếp, hoặc qua cơ chế mapper scanning của tích hợp Spring.
+Annotations are processed by MyBatis when the mapper is registered. Register via `Configuration.addMapper(ProductMapper.class)` in plain MyBatis applications, or via mapper scanning in Spring integration.
 
-Khi đã có `SqlSessionFactory` được cấu hình, lời gọi với MyBatis trực tiếp có dạng:
+Once a configured `SqlSessionFactory` is available, direct MyBatis calls look like:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
@@ -439,52 +439,52 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
 }
 ```
 
-Trong Spring, ứng dụng thường inject mapper để thành phần tích hợp quản lý session và giao dịch. Không cần tự tạo lớp triển khai mapper hoặc tự gọi constructor thay cho MyBatis trong mã truy xuất dữ liệu.
+In Spring, applications typically inject the mapper so the integration layer manages sessions and transactions. You do not manually implement the mapper or invoke constructors in place of MyBatis in data-access code.
 
-Một bài kiểm thử tự gọi `new ProductSnapshot(...)` giúp kiểm tra constructor nhưng chưa xác minh mapping. Muốn xác minh annotation, phải gọi mapper thật để đi qua SQL, JDBC và quá trình tạo đối tượng.
+A unit test calling `new ProductSnapshot(...)` tests the constructor but does not verify the mapping. To verify annotations, call the real mapper through SQL, JDBC, and object construction.
 
-## 13. Các lỗi thường gặp và cách kiểm tra
+## 13. Common Errors and How to Check Them
 
-| Biểu hiện | Nguyên nhân cần đối chiếu |
+| Symptom | Cause to Cross-Check |
 | --- | --- |
-| Không tìm được constructor phù hợp | Số lượng, thứ tự hoặc kiểu `@Arg` không khớp chữ ký |
-| Named mapping không nhận diện được constructor | Sai `name`, thiếu metadata tên hoặc tên không khớp với `@Param` trên constructor |
-| Lỗi đọc cột | `column` không có trong kết quả hoặc alias đã thay đổi |
-| Đối tượng tạo được nhưng dữ liệu bị đảo | Các tham số cùng kiểu bị ánh xạ sai thứ tự |
-| Lỗi từ constructor được bọc trong lỗi truy vấn | Dữ liệu vi phạm điều kiện như `null`, chuỗi trắng hoặc số âm |
-| Quan hệ không được tải đúng | Sai statement `select`, sai cột khóa, mapper liên quan chưa được đăng ký |
-| Danh sách đọc chậm | Nested select tạo thêm nhiều SQL |
+| No matching constructor found | Count, order, or types of `@Arg` do not match signature |
+| Named mapping fails to resolve constructor | Wrong `name`, missing name metadata, or name mismatches constructor `@Param` |
+| Column read error | `column` absent from result or alias changed |
+| Object created with swapped data | Same-type parameters mapped in wrong order |
+| Constructor error wrapped in query exception | Data violates invariant such as `null`, blank string, or negative number |
+| Relationship not loaded properly | Wrong `select` statement, wrong key column, related mapper unregistered |
+| List reads slowly | Nested select issuing extra SQL queries |
 
-Khi chẩn đoán, lấy chữ ký constructor thực tế làm điểm đối chiếu. Sau đó lập bảng gồm thứ tự, tên nếu dùng, cột, kiểu Java và một giá trị mẫu cho từng `@Arg`.
+When diagnosing, take the actual constructor signature as the reference point. Then build a table with position, name if used, column, Java type, and a sample value for each `@Arg`.
 
-Ví dụ:
+Example:
 
-| Vị trí gọi constructor | Cột | Kiểu | Giá trị thực tế |
+| Constructor Call Position | Column | Type | Actual Value |
 | --- | --- | --- | --- |
 | 1 | `id` | `Long` | `42L` |
 | 2 | `display_name` | `String` | `"Bàn phím"` |
 | 3 | `unit_price` | `BigDecimal` | `null` |
 
-Bảng này cho thấy constructor đã được xác định đúng nhưng dữ liệu giá vi phạm điều kiện. Nếu cùng bảng đó lại khai báo kiểu đầu là `Integer` trong khi constructor yêu cầu `Long`, cần sửa mapping kiểu trước khi điều tra kiểm tra nghiệp vụ.
+This table shows the constructor was resolved properly, while the price data violated an invariant. If that same table declared the first type as `Integer` while the constructor expected `Long`, fix the type mapping before investigating business validation.
 
-## 14. Các kiểm thử có giá trị
+## 14. Valuable Tests
 
-Một bộ kiểm thử tích hợp nhỏ nên bao phủ:
+A small integration test suite should cover:
 
-1. Một dòng có đầy đủ giá trị, xác nhận từng getter hoặc record accessor nhận đúng dữ liệu.
-2. Không có dòng, xác nhận hợp đồng kết quả vắng mặt.
-3. Một giá trị bắt buộc là SQL `NULL`, xác nhận chính sách từ chối hoặc biểu diễn thiếu được thực hiện.
-4. Giá bằng `0`, xác nhận không bị nhầm với giá thiếu.
-5. Nhiều tham số cùng kiểu, xác nhận không đảo vị trí.
-6. Nếu dùng `name`, chạy với cấu hình build thực tế để xác nhận metadata tên được cung cấp.
-7. Nếu dùng nested select, xác nhận đối tượng liên quan và số SQL phù hợp với thiết kế.
+1. A row with complete values, asserting each getter or record accessor receives the exact data.
+2. Zero rows, confirming the absent-result contract.
+3. A required value as SQL `NULL`, confirming the rejection policy or absent representation works.
+4. Price equal to `0`, confirming it is not confused with a missing price.
+5. Multiple parameters of the same type, confirming positions are not swapped.
+6. If using `name`, running under the actual build configuration to confirm name metadata is present.
+7. If using nested selects, verifying the related object and SQL count match design.
 
-Không chỉ kiểm tra số lượng đối tượng được trả về. Constructor mapping sai giữa hai trường `String` vẫn có thể trả đúng số dòng và không ném lỗi.
+Do not assert only the number of returned objects. A constructor mapping mismatch between two `String` fields still returns the right row count without throwing an exception.
 
-Khi kiểm tra lỗi dữ liệu, nên xác nhận nguyên nhân có liên quan tới điều kiện mong đợi, thay vì buộc test phụ thuộc hoàn toàn vào mọi lớp bọc ngoại lệ của một phiên bản tích hợp cụ thể.
+When testing data errors, assert that the root cause relates to the expected invariant, rather than coupling tests tightly to every exception wrapper layer of a specific integration version.
 
-## 15. Giữ mapping đồng bộ với mô hình
+## 15. Keeping Mappings Synchronized with Models
 
-Một thay đổi constructor là thay đổi hợp đồng khởi tạo, dù public getter hoặc hình dạng JSON bên ngoài chưa đổi. Khi thêm, bớt, đổi kiểu hoặc đổi thứ tự tham số, hãy rà soát các `@ConstructorArgs` sử dụng lớp đó.
+Changing a constructor changes the instantiation contract, even if public getters or external JSON shapes remain unchanged. Whenever adding, removing, changing types, or reordering parameters, review all `@ConstructorArgs` targeting that class.
 
-Dùng mapping theo thứ tự khi chữ ký ngắn và ổn định; dùng `name` khi cần làm rõ các đối số và đã kiểm soát được metadata tên. Trong cả hai trường hợp, khai báo đúng kiểu, giữ các điều kiện hợp lệ trong constructor và kiểm thử qua mapper thật. Nhờ đó, MyBatis có thể dựng đối tượng bất biến mà không cần một giai đoạn cập nhật trạng thái sau khi khởi tạo.
+Use positional mapping when signatures are short and stable; use `name` when arguments need extra clarity and name metadata is under control. In both cases, declare exact types, keep invariants inside the constructor, and test through real mappers. That allows MyBatis to instantiate immutable objects without needing a post-construction mutation phase.

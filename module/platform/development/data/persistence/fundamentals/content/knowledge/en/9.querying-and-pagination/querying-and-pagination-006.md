@@ -1,58 +1,58 @@
-# Giới hạn kết quả để kiểm soát bộ nhớ và thời gian xử lý
+# Limiting Results to Control Memory and Processing Time
 
-Trong chương **Truy vấn và phân trang** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một câu lệnh đọc dữ liệu không chỉ cần trả về **đúng hàng** mà còn phải trả về **đúng lượng dữ liệu, trong thời gian và ngân sách tài nguyên đã xác định**. Một endpoint Java truy vấn vài chục bản ghi thường ổn, nhưng nếu vô tình đọc vài triệu hàng, nó có thể làm đầy heap, tăng thời gian GC, giữ kết nối database quá lâu, chiếm băng thông và khiến các giao dịch khác chậm đi.
+In the **Querying and Pagination** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a read query must not only return **the right rows**, it must also return **the right amount of data within a defined time and resource budget**. A Java endpoint fetching a few dozen records usually behaves fine, yet accidentally reading millions of rows can fill the heap, spike GC pauses, hold database connections open too long, saturate bandwidth, and slow down concurrent transactions.
 
-**Giới hạn kết quả** không đơn thuần là thêm `LIMIT 100`. Nó gồm phạm vi dữ liệu được phép truy vấn, số hàng mỗi lần trả, kích thước từng hàng, cơ chế phân trang, chỉ mục, timeout, bộ đệm JDBC, mức đồng thời và cách xử lý các thao tác cần xuất toàn bộ dữ liệu. Thiết kế phải phù hợp với ranh giới persistence Java, truy vấn/chỉ mục, giao dịch, cô lập, tính nhất quán, bảo mật, sao lưu và khả năng vận hành của mô-đun.
+**Limiting results** is not merely slapping on `LIMIT 100`. It encompasses the authorized query scope, rows per response, row width, pagination mechanism, indexes, timeouts, JDBC buffering, concurrency limits, and safe mechanisms for full-dataset exports. The design must align with Java persistence boundaries, querying/indexing, transactions, isolation, consistency, security, backups, and operational needs across the module.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-- Phân biệt số hàng **được trả**, số hàng **database phải xử lý** và số byte **ứng dụng phải giữ trong bộ nhớ**.
-- Giới hạn phạm vi và kích thước trang với `LIMIT`, `ORDER BY`, keyset pagination và tham số được xác thực.
-- Nhận diện đánh đổi giữa `OFFSET` và cursor/keyset khi dữ liệu lớn hoặc có ghi đồng thời.
-- Dùng JDBC để tải dữ liệu theo trang hoặc theo luồng mà không vô tình materialize toàn bộ kết quả.
-- Thiết kế timeout, giới hạn tổng byte, quyền truy cập và cơ chế xuất dữ liệu lớn an toàn.
-- Kiểm thử độ trễ p95/p99, memory/GC, truy vấn quét sâu, tính nhất quán giữa các trang và lỗi kết nối.
+- Distinguish **rows returned**, **rows processed by the database**, and **bytes held in application memory**.
+- Bound scope and page size using `LIMIT`, `ORDER BY`, keyset pagination, and validated parameters.
+- Identify trade-offs between `OFFSET` and cursor/keyset at scale or under concurrent writes.
+- Use JDBC to load data in pages or streams without accidentally materializing the entire result set.
+- Design timeouts, byte caps, access controls, and safe large-export pipelines.
+- Test p95/p99 latency, memory/GC, deep scans, cross-page consistency, and connection failures.
 
-## 1. Vấn đề: trả một danh sách không có điểm kết thúc
+## 1. The Problem: Returning an Unbounded List
 
-Giả sử một nền tảng bán hàng cho phép khách xem các đơn của họ:
+Suppose an e-commerce platform lets customers view their orders:
 
 ~~~java
-// Ví dụ phản diện: không giới hạn số hàng, có thể tiêu thụ nhiều heap.
+// Antipattern: unbounded row count, risking heavy heap consumption.
 List<Order> orders = orderRepository.findAllByCustomerId(customerId);
 return orders;
 ~~~
 
-Nếu một khách chỉ có 10 đơn, vấn đề khó nhận ra. Nhưng nếu một tài khoản doanh nghiệp có 2 triệu đơn và mỗi đối tượng Java (gồm các trường, cấu trúc và overhead) chiếm trung bình 1 KiB, riêng phần dữ liệu đã vào khoảng **2 GiB** trước khi cộng serialization, response buffer, ORM tracking và các bản sao tạm.
+If a customer has only 10 orders, the flaw stays hidden. Yet if an enterprise account has 2 million orders and each Java object (fields, structure, and object overhead) averages 1 KiB, the data alone takes roughly **2 GiB** before counting serialization, response buffers, ORM tracking, and temporary copies.
 
-Những ước lượng này chỉ để hình dung: kích thước object thực tế phụ thuộc JVM, mô hình object, các tham chiếu, thư viện ORM và dữ liệu. Quan trọng là **bộ nhớ ứng dụng tăng theo tổng số hàng được materialize**, còn thời gian query, JSON serialization và truyền mạng tăng theo dữ liệu thực phải xử lý.
+These estimates are purely illustrative: actual object sizes depend on the JVM, object model, references, ORM library, and data. The key point is that **application memory grows with total materialized rows**, while query time, JSON serialization, and network transfer scale with the actual data processed.
 
-Một luồng truy vấn không giới hạn có thể gây chuỗi hậu quả:
+An unbounded query path can trigger a cascade of failures:
 
-1. Database phải đọc/sắp xếp hoặc JOIN một tập rất lớn.
-2. Kết nối trong pool bị giữ trong thời gian dài; request khác phải chờ.
-3. Driver/ORM có thể đệm hàng hoặc xây toàn bộ object graph.
-4. Java heap, GC và response buffer chịu áp lực; server chậm, timeout hoặc `OutOfMemoryError`.
-5. Truyền hàng trăm MB đến client ngay cả khi giao diện chỉ hiển thị 20 mục.
-6. Giao dịch đọc dài có thể giữ snapshot và cản trở dọn phiên bản cũ trong các DBMS dùng MVCC.
+1. The database must read, sort, or join a huge dataset.
+2. Pool connections are held for extended durations; other requests wait.
+3. The driver/ORM may buffer rows or build a massive object graph.
+4. Java heap, GC, and response buffers suffer pressure; the server slows, times out, or throws `OutOfMemoryError`.
+5. Hundreds of MB are sent to the client even if the UI displays only 20 items.
+6. Long read transactions can pin snapshots and impede vacuuming old row versions in MVCC DBMSs.
 
-**Không nên chờ tới khi có OOM mới đặt giới hạn.** Số hàng được phép trả và cách đọc kết quả là một phần hợp đồng API.
+**Do not wait for an OOM before imposing limits.** How many rows may be returned and how results are read form part of the API contract.
 
-## 2. Ba lớp giới hạn phải phân biệt
+## 2. Three Layers of Limits to Distinguish
 
-| Lớp | Câu hỏi cần kiểm soát | Công cụ thường dùng |
+| Layer | Question to control | Common tools |
 | --- | --- | --- |
-| **Phạm vi nghiệp vụ** | Ai được xem dữ liệu nào, trong khoảng thời gian và trạng thái nào? | `tenant_id`, `customer_id`, quyền, khoảng ngày, bộ lọc có giới hạn |
-| **Khối lượng truy vấn** | Database tìm, lọc, JOIN và sắp xếp bao nhiêu hàng/byte? | Chỉ mục, phân vùng, điều kiện chọn lọc, query plan, `LIMIT` |
-| **Khối lượng đưa lên ứng dụng** | Bao nhiêu hàng/byte được chuyển, đệm và serialize? | Projection, page size, fetch size, streaming, timeout, byte cap |
+| **Business scope** | Who may see what data, over what time window and statuses? | `tenant_id`, `customer_id`, permissions, date ranges, bounded filters |
+| **Query work** | How many rows/bytes must the DB locate, filter, join, and sort? | Indexes, partitioning, selective predicates, query plans, `LIMIT` |
+| **Application payload** | How many rows/bytes are transferred, buffered, and serialized? | Projection, page size, fetch size, streaming, timeouts, byte caps |
 
-Ví dụ, một `SELECT *` với `LIMIT 100` có thể chỉ trả 100 hàng nhưng mỗi hàng chứa một BLOB 10 MB: response vẫn có thể gần 1 GB. Ngược lại, một query `GROUP BY` trên 200 triệu hàng có thể chỉ trả 20 nhóm nhưng vẫn phải quét nhiều dữ liệu trước khi trả kết quả.
+For instance, a `SELECT *` with `LIMIT 100` returns only 100 rows, yet if each row carries a 10 MB BLOB, the response still approaches 1 GB. Conversely, a `GROUP BY` over 200 million rows returns only 20 groups yet still scans huge volumes before producing the result.
 
-**Quy tắc:** giới hạn số hàng, giới hạn kích thước hàng và giới hạn *công việc truy vấn* là ba bài toán khác nhau. Một `LIMIT` chỉ giải quyết trực tiếp phần đầu, và đôi khi giúp database ngừng đọc sớm nếu có kế hoạch truy vấn phù hợp.
+**Rule:** bounding row count, bounding row size, and bounding *query work* are three separate problems. `LIMIT` directly addresses only the first, and sometimes allows the database to stop reading early when paired with an appropriate execution plan.
 
-## 3. Mô hình dữ liệu minh họa và truy vấn có thứ tự ổn định
+## 3. Sample Data Model and Deterministically Ordered Query
 
-Các ví dụ SQL dùng PostgreSQL, dựa trên bảng đơn hàng:
+SQL examples use PostgreSQL based on an orders table:
 
 ~~~sql
 CREATE TABLE sales_order (
@@ -67,14 +67,14 @@ CREATE TABLE sales_order (
     currency CHAR(3) NOT NULL
 );
 
--- Hỗ trợ liệt kê đơn của một tenant theo thời gian và khóa phụ.
+-- Supports listing a tenant's orders by timestamp and tie-breaker key.
 CREATE INDEX idx_order_tenant_created_id
 ON sales_order (tenant_id, created_at DESC, order_id DESC);
 ~~~
 
-Trong ví dụ, `created_at` được coi là **bất biến sau khi tạo** và `order_id` là khóa duy nhất. Các lệnh lọc theo tenant phải nhận tenant từ danh tính đã xác thực, **không** tin một tenant ID tùy ý do client gửi.
+In this example, `created_at` is treated as **immutable after creation** and `order_id` is unique. Tenant-filtering predicates must receive the tenant from the authenticated identity, **never** trusting an arbitrary tenant ID sent by the client.
 
-Truy vấn danh sách đơn mới nhất:
+Newest-orders list query:
 
 ~~~sql
 SELECT order_id, created_at, status, total_minor, currency
@@ -84,36 +84,36 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT :page_size;
 ~~~
 
-Ký hiệu `:parameter` chỉ để giải thích; với JDBC cơ bản hãy dùng dấu `?` và bind tham số. Index ở trên có thể giúp DB tìm các hàng theo tenant đúng thứ tự mà không cần sắp xếp toàn bộ tập kết quả, **tùy kế hoạch thực thi và thống kê dữ liệu**.
+The `:parameter` syntax is illustrative; in raw JDBC use `?` and bind parameters. The index above can let the DB locate tenant rows in order without sorting the entire result set, **depending on the execution plan and table statistics**.
 
-### 3.1. Vì sao ORDER BY cần khóa phụ duy nhất?
+### 3.1. Why Does ORDER BY Need a Unique Secondary Key?
 
-Giả sử ba đơn có cùng `created_at` tới độ phân giải microsecond. Nếu chỉ `ORDER BY created_at DESC`, thứ tự giữa ba hàng này **không được xác định**. Khi phân trang, chúng có thể đổi vị trí giữa các lần query và gây trùng/bỏ sót.
+Suppose three orders share the exact same `created_at` down to microsecond precision. With only `ORDER BY created_at DESC`, the order among those three rows is **undefined**. During pagination, they can swap places between queries and cause duplicates or omissions.
 
-Thêm `order_id DESC` giúp tạo **thứ tự toàn phần** trong tập được lọc:
+Adding `order_id DESC` establishes a **total order** over the filtered set:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-Không nên dựa vào thứ tự “tự nhiên” của index, insertion order hoặc khóa chính nếu truy vấn không có `ORDER BY`. Database được quyền trả các hàng theo thứ tự khác khi đổi execution plan hoặc tình trạng dữ liệu.
+Do not rely on the "natural" order of an index, insertion order, or primary key if the query omits `ORDER BY`. The database is free to return rows in a different order whenever execution plans or data conditions change.
 
-### 3.2. Bắt buộc có phạm vi và page size hợp lệ
+### 3.2. Mandatory Scope and Valid Page Sizes
 
-Một chính sách API minh họa:
+An illustrative API policy:
 
-| Thuộc tính | Giá trị minh họa | Vì sao |
+| Property | Illustrative value | Why |
 | --- | --- | --- |
-| Trang mặc định | 20 hàng | Phù hợp giao diện danh sách |
-| Trang tối đa | 100 hàng | Chặn request `size=10000000` |
-| Trang tối thiểu | 1 hàng | Tránh giá trị âm, 0 và phép tính không mong muốn |
-| Khoảng lịch sử báo cáo | Ví dụ tối đa 90 ngày cho API đồng bộ | Giảm truy vấn quá rộng; nhu cầu dài hơn dùng export |
-| Số byte mỗi response | Giới hạn theo API/gateway | Tránh hàng quá lớn dù số hàng nhỏ |
-| Timeout | Mức phù hợp SLO đã đo | Ngăn một request chiếm tài nguyên vô hạn |
+| Default page size | 20 rows | Fits list UIs |
+| Max page size | 100 rows | Blocks `size=10000000` requests |
+| Min page size | 1 row | Avoids negative, 0, and unexpected math |
+| Report history window | e.g., max 90 days for sync API | Curbs overly broad queries; longer ranges use exports |
+| Bytes per response | Capped at API/gateway | Prevents oversized rows even with small row counts |
+| Timeout | Aligned with measured SLOs | Stops one request from monopolizing resources |
 
-Đây là **thông số giả định**, không phải chuẩn bắt buộc cho mọi hệ thống. Chọn ngưỡng dựa trên độ rộng bản ghi, SLO, hành vi khách hàng và kết quả đo tải.
+These are **hypothetical parameters**, not universal standards. Pick thresholds based on record width, SLOs, client behavior, and load test measurements.
 
-Kiểm tra giá trị trước khi chuyển vào JDBC, không ghép `LIMIT` từ chuỗi request chưa xác thực. Ví dụ Java:
+Validate values before passing them to JDBC; never concatenate `LIMIT` from unvalidated request strings. Java example:
 
 ~~~java
 static int validatePageSize(Integer requested) {
@@ -125,11 +125,11 @@ static int validatePageSize(Integer requested) {
 }
 ~~~
 
-Có thể chọn chính sách *clamp* (giảm về max) hoặc *reject* (trả lỗi); hãy công bố và thực thi nhất quán. Giới hạn tổng số request, concurrency và rate limit vẫn cần thiết: 1.000 request hợp lệ mỗi request 100 hàng cũng có thể tạo tải lớn.
+You can choose either a *clamp* (cap at max) or *reject* (return error) policy; document and enforce it consistently. Request rate limits and concurrency caps remain necessary: 1,000 valid requests of 100 rows each still impose heavy load.
 
-## 4. Phân trang OFFSET/LIMIT: đơn giản nhưng có giới hạn
+## 4. OFFSET/LIMIT Pagination: Simple, With Known Limits
 
-Trang 1, 2, 3 tương ứng với offset 0, 20, 40:
+Pages 1, 2, 3 correspond to offsets 0, 20, 40:
 
 ~~~sql
 SELECT order_id, created_at, status, total_minor, currency
@@ -139,42 +139,42 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Với page size `S` và trang đánh số bắt đầu từ 1, offset là `(pageNumber - 1) * S`. Khi tính bằng Java, cần dùng số nguyên đủ rộng, kiểm tra overflow, và đặt giới hạn page number/offset cho endpoint đồng bộ.
+For page size `S` and 1-based page numbers, offset is `(pageNumber - 1) * S`. In Java, use a wide integer type, check for overflow, and cap page numbers/offsets on synchronous endpoints.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Dễ hiểu: client yêu cầu trang số 5.
-- Hữu ích khi tập dữ liệu nhỏ, ít thay đổi hoặc giao diện cần nhảy trực tiếp tới một trang.
-- Phù hợp nhiều bảng quản trị nội bộ có giới hạn lượng dữ liệu.
+- Easy to understand: the client requests page 5.
+- Helpful when datasets are small, rarely change, or the UI needs to jump straight to a page.
+- Fits many bounded internal admin tables.
 
-**Hạn chế:**
+**Limitations:**
 
-- Với offset sâu, database thường vẫn cần duyệt/loại những hàng phía trước. `LIMIT 20 OFFSET 1000000` không đồng nghĩa chỉ xử lý 20 hàng.
-- Mỗi trang là một truy vấn riêng, nên khi có thêm/xóa dữ liệu giữa các lần đọc, vị trí các hàng thay đổi.
-- `COUNT(*)` để tính tổng số trang có thể trở thành truy vấn đắt, nhất là cùng bộ lọc lớn.
+- At deep offsets, the database still typically walks through and skips preceding rows. `LIMIT 20 OFFSET 1000000` does not mean only 20 rows are processed.
+- Each page is a separate query, so inserts or deletes between reads shift row positions.
+- `COUNT(*)` for total page counts can become expensive, especially over broad filters.
 
-### 4.1. OFFSET gây trùng hoặc bỏ sót khi dữ liệu thay đổi
+### 4.1. OFFSET Causes Duplicates or Omissions When Data Changes
 
-Giả sử danh sách theo thứ tự mới nhất là:
+Suppose the newest-first list is:
 
 ~~~text
-Trước khi có bản ghi mới: [A, B, C, D, E, F]
-Trang 1, size=3:         [A, B, C]
+Before new record:       [A, B, C, D, E, F]
+Page 1, size=3:          [A, B, C]
 
-Có đơn X mới đứng đầu:  [X, A, B, C, D, E, F]
-Trang 2 với OFFSET 3:   [C, D, E]
+New order X prepended:   [X, A, B, C, D, E, F]
+Page 2 with OFFSET 3:    [C, D, E]
 ~~~
 
-`C` đã xuất hiện ở cả hai trang. Nếu một hàng phía trước bị xóa, một hàng ở trang sau có thể bị bỏ qua. `ORDER BY` ổn định **không khắc phục việc vị trí thay đổi giữa hai truy vấn**.
+`C` appeared on both pages. If a leading row is deleted, a row on the next page can be skipped. A deterministic `ORDER BY` **does not prevent position shifts between two queries**.
 
-Khi cần tải tiếp dòng dữ liệu cập nhật liên tục (news feed, lịch sử thanh toán, đơn hàng mới), **keyset/cursor pagination** thường thích hợp hơn.
+For continuously updating streams (news feeds, payment histories, live orders), **keyset/cursor pagination** is usually more suitable.
 
-## 5. Keyset pagination: tiếp tục sau hàng cuối cùng
+## 5. Keyset Pagination: Continuing After the Last Row
 
-Thay vì bảo database “bỏ qua 10.000 hàng đầu”, client gửi khóa sắp xếp của **hàng cuối đã hiển thị**:
+Instead of telling the database "skip the first 10,000 rows," the client passes the sort keys of **the last displayed row**:
 
 ~~~sql
--- Trang đầu tiên
+-- First page
 SELECT order_id, created_at, status, total_minor, currency
 FROM sales_order
 WHERE tenant_id = :tenant_id
@@ -182,7 +182,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT :size_plus_one;
 ~~~
 
-Trang kế tiếp dùng **tuple comparison** của PostgreSQL:
+The next page uses PostgreSQL's **tuple comparison**:
 
 ~~~sql
 SELECT order_id, created_at, status, total_minor, currency
@@ -193,32 +193,32 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT :size_plus_one;
 ~~~
 
-Vì cả hai khóa đều sắp xếp **giảm dần** và không null, phép so sánh tuple `<` đúng theo thứ tự seek này. Nếu sắp xếp hỗn hợp chiều, có giá trị `NULL` hoặc collation đặc biệt, predicate phải viết lại cho đúng. Đừng sao chép tuple predicate cho mọi kiểu sort.
+Because both keys are sorted **descending** and non-null, the `<` tuple comparison matches this seek order. With mixed sort directions, nullable values, or special collations, the predicate must be written explicitly. Do not blindly copy the tuple predicate for every sort style.
 
-**Ví dụ:** danh sách đã sắp theo `(created_at DESC, order_id DESC)` gồm các khóa `(12:00, 109)`, `(12:00, 108)`, `(11:59, 110)`, `(11:58, 120)`. Nếu trang đầu trả hai hàng đầu, cursor là `(12:00, 108)`; truy vấn sau tiếp tục ở `(11:59, 110)`, không lặp hàng thứ hai.
+**Example:** a list sorted by `(created_at DESC, order_id DESC)` has keys `(12:00, 109)`, `(12:00, 108)`, `(11:59, 110)`, `(11:58, 120)`. If page 1 returns the first two rows, the cursor is `(12:00, 108)`; the next query resumes at `(11:59, 110)` without repeating the second row.
 
-### 5.1. Tại sao lấy size + 1?
+### 5.1. Why Fetch `size + 1`?
 
-Nếu trang có kích thước `S = 20`, truy vấn lấy tối đa **21** hàng:
+If the page size is `S = 20`, query up to **21** rows:
 
-- Có 21 hàng → trả 20 hàng đầu, `hasNext = true`; tạo cursor từ **hàng cuối được trả**, không phải hàng thứ 21.
-- Có 20 hàng hoặc ít hơn → trả tất cả và `hasNext = false` cho trạng thái truy vấn hiện tại.
+- 21 rows returned → return the first 20 rows, `hasNext = true`; build the cursor from **the last returned row**, not the 21st row.
+- 20 or fewer rows returned → return all and set `hasNext = false` for this query state.
 
-Phương án này tránh một câu `COUNT(*)` chỉ để biết có trang tiếp hay không. Tuy nhiên, `hasNext` không bảo đảm trang sau vẫn có dữ liệu nếu các hàng bị xóa hoặc quyền/bộ lọc thay đổi trước lúc client truy vấn tiếp.
+This avoids running a `COUNT(*)` just to check whether a next page exists. However, `hasNext` does not guarantee data will still be there on the next request if rows are deleted or permissions/filters change.
 
-### 5.2. Điều kiện để keyset hoạt động đúng
+### 5.2. Conditions for Keyset to Work Properly
 
-1. Dùng **thứ tự ổn định, có khóa phụ duy nhất**: `created_at DESC, order_id DESC`.
-2. Các trường dùng trong cursor phải thuộc các hàng có thể đọc; cursor không được nhảy qua tenant hay bộ lọc khác.
-3. Trường sắp xếp nên **bất biến** khi phân trang. Nếu `status`, điểm xếp hạng hay `updated_at` có thể đổi, hàng có thể di chuyển qua ranh giới và gây trùng/bỏ sót.
-4. Mọi trang phải dùng cùng filter, sort và chính sách phân quyền.
-5. Chỉ mục phải phù hợp với tiền tố filter và sort; đo plan thực thay vì kết luận chỉ từ câu SQL.
+1. Use a **deterministic order with a unique tie-breaker**: `created_at DESC, order_id DESC`.
+2. Cursor fields must come from readable rows; a cursor must never jump across tenants or other filters.
+3. Sort fields should be **immutable** during pagination. If `status`, rank score, or `updated_at` can change, rows can cross boundaries and duplicate or disappear.
+4. All pages must keep the same filters, sort order, and authorization rules.
+5. Indexes must match the leading filter and sort order; verify actual plans instead of guessing from SQL alone.
 
-**Giới hạn:** keyset giảm chi phí offset sâu và các lỗi dịch chuyển vị trí do insert ở đầu danh sách, **không tự cung cấp snapshot nhất quán qua nhiều request**. Với cập nhật/xóa, phân trang trên dữ liệu đang thay đổi vẫn có thể không biểu diễn một tập dữ liệu cố định tại một thời điểm.
+**Limitation:** keyset eliminates deep-offset scanning and top-insertion shifts, **but does not provide a consistent multi-request snapshot**. Updates and deletes on changing data mean pages still may not represent a fixed point-in-time dataset.
 
-## 6. Cursor trong API: ký hiệu tiếp tục, không phải quyền truy cập
+## 6. Cursors in APIs: Continuation Markers, Not Access Grants
 
-Một API có thể trả:
+An API may return:
 
 ~~~json
 {
@@ -231,7 +231,7 @@ Một API có thể trả:
 }
 ~~~
 
-**Cursor public nên là token opaque**, không phải một câu SQL hay đoạn filter tùy ý. Nội dung logic của token có thể gồm:
+**Public cursors should be opaque tokens**, never raw SQL fragments or arbitrary filter strings. Logical token contents might include:
 
 ~~~json
 {
@@ -245,13 +245,13 @@ Một API có thể trả:
 }
 ~~~
 
-Đây là **mô tả logic**, không phải token thực cần gửi nguyên JSON cho client. Server nên ký/MAC token hoặc dùng một opaque ID tra metadata phía server; mã hóa nếu cần giấu nội dung. Khi nhận cursor, xác minh chữ ký, hạn sử dụng, phiên bản token, bộ lọc, tenant và quyền hiện tại. Không tin `lastOrderId` do client tự sửa thành giá trị tùy ý nếu điều đó có thể rò rỉ dữ liệu hoặc làm tăng chi phí truy vấn.
+This is a **logical description**, not a raw JSON token to hand directly to clients. The server should sign/MAC the token or use an opaque ID backed by server-side metadata; encrypt if contents must remain hidden. On receiving a cursor, validate signature, expiration, version, filter fingerprint, tenant, and current permissions. Never trust a client-tampered `lastOrderId` if doing so could leak data or trigger expensive queries.
 
-Một cursor **không cấp quyền**: API vẫn kiểm tra tenant/actor ở mọi request. Cần xử lý token hỏng, hết hạn hoặc không tương thích sau khi thay đổi schema bằng phản hồi rõ và hướng dẫn client tải lại từ đầu.
+A cursor **grants no authorization**: the API must check tenant/actor rights on every request. Handle corrupt, expired, or schema-incompatible tokens with clear error responses prompting the client to restart from the beginning.
 
-## 7. Java/JDBC: trả một trang hữu hạn
+## 7. Java/JDBC: Returning a Bounded Page
 
-Ví dụ Java 17+ sau dùng JDBC với schema `sales_order` ở trên. Chương trình giả định tầng API đã xác thực tenant, xác minh token cursor và kiểm tra page size; repository nhận một `OrderCursor` nội bộ đã tin cậy.
+The Java 17+ example below uses JDBC with the `sales_order` schema above. It assumes the API layer already authenticated the tenant, verified the cursor token, and checked page size; the repository accepts a trusted internal `OrderCursor`.
 
 ~~~java
 import java.sql.Connection;
@@ -291,7 +291,7 @@ public final class OrderPageRepository {
         String seek = nextPage
                 ? "AND (created_at, order_id) < (?, ?) "
                 : "";
-        // Chỉ nối mảnh SQL cố định do server chọn; không nối input client.
+        // Append only fixed SQL fragments chosen by server; never client input.
         String sql = """
                 SELECT order_id, created_at, status, total_minor, currency
                 FROM sales_order
@@ -304,7 +304,7 @@ public final class OrderPageRepository {
         List<OrderRow> rows = new ArrayList<>(pageSize + 1);
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setQueryTimeout(10);  // Giới hạn phụ thuộc driver
+            statement.setQueryTimeout(10);  // Limit depends on driver
             int pos = 1;
             statement.setObject(pos++, tenantId);
             if (nextPage) {
@@ -330,7 +330,7 @@ public final class OrderPageRepository {
 
         boolean hasNext = rows.size() > pageSize;
         if (hasNext) {
-            rows.remove(rows.size() - 1); // Hàng thăm dò, không trả về.
+            rows.remove(rows.size() - 1); // Probe row, not returned.
         }
         OrderCursor nextCursor = null;
         if (hasNext && !rows.isEmpty()) {
@@ -342,31 +342,31 @@ public final class OrderPageRepository {
 }
 ~~~
 
-**Điều ví dụ bảo đảm:** câu SQL có `LIMIT pageSize + 1`; Java không tải toàn bộ tập đơn vào một `List`; thứ tự có khóa phụ; tenant được bind; điều kiện cursor do server tạo; connection/statement/result set được đóng bằng try-with-resources. Với 100 hàng mỗi trang, danh sách tạm giữ tối đa 101 đối tượng DTO.
+**What the example guarantees:** the SQL includes `LIMIT pageSize + 1`; Java never loads the entire order set into a `List`; ordering has a tie-breaker; tenant is bound; the cursor clause is server-constructed; connection/statement/result set close via try-with-resources. With 100 rows per page, the temporary list holds at most 101 DTOs.
 
-**Điều chưa được minh họa:** xác thực và giải mã token cursor từ HTTP, phân quyền cấp đơn, response HTTP/JSON, rate limit, giới hạn byte mỗi hàng, metrics và phân loại lỗi. Kết quả không phải snapshot nhiều trang. Cách bind `TIMESTAMPTZ` cần kiểm tra với driver JDBC đang dùng và cấu hình múi giờ. `setQueryTimeout(10)` là giới hạn cấp statement phụ thuộc khả năng driver, không phải bảo đảm tuyệt đối mọi tác vụ kết thúc đúng ở giây thứ 10.
+**What is omitted here:** HTTP cursor token verification/decoding, order-level authorization, HTTP/JSON responses, rate limiting, per-row byte caps, metrics, and error mapping. Results are not a multi-page snapshot. Verify `TIMESTAMPTZ` binding with your JDBC driver and time zone configuration. `setQueryTimeout(10)` is a statement-level hint dependent on driver support, not a strict wall-clock guarantee that every operation finishes in 10 seconds.
 
-### 7.1. Projection: đừng SELECT *
+### 7.1. Projection: Do Not SELECT \*
 
-Ví dụ trên chỉ chọn năm cột cần hiển thị. Nếu bảng có JSON chi tiết đơn hoặc tài liệu nhúng lớn, `SELECT *` có thể khiến mỗi page ngốn nhiều bộ nhớ và băng thông dù `LIMIT 20`.
+The example selects only the five display columns. If a table holds order detail JSON or large embedded documents, `SELECT *` can cause every page to consume heavy memory and bandwidth even with `LIMIT 20`.
 
-Dùng DTO nhỏ cho danh sách; chỉ tải chi tiết nặng khi người dùng mở một đơn cụ thể. Với quan hệ một-nhiều, hạn chế fetch join vô điều kiện vì có thể nhân số hàng trả; **phân trang trên parent ID trước, rồi tải child cho đúng tập parent** hoặc dùng chiến lược truy vấn khác đã kiểm chứng.
+Use compact DTOs for lists; load heavy details only when opening a specific order. For one-to-many relations, avoid unconditional fetch joins that multiply returned rows; **paginate on parent IDs first, then load children for that exact parent set**, or use another verified query strategy.
 
-## 8. Fetch size và streaming: khác với page size
+## 8. Fetch Size and Streaming: Distinct from Page Size
 
-Ba con số không đồng nghĩa:
+These three concepts are not synonymous:
 
-| Thuộc tính | Mục đích | Có ngăn query trả quá nhiều hàng không? |
+| Setting | Purpose | Does it prevent the query from returning too many rows? |
 | --- | --- | --- |
-| `LIMIT` / keyset page size | Giới hạn số hàng trong **một page kết quả** | Có, ở mức hàng trả từ query (không nhất thiết giới hạn công việc nội bộ) |
-| `setFetchSize(n)` | Gợi ý driver lấy số hàng từng đợt | **Không**; toàn bộ truy vấn vẫn có thể có hàng triệu hàng |
-| `setMaxRows(n)` | Yêu cầu JDBC giới hạn số hàng trong `ResultSet` theo khả năng driver | Không thay thế `LIMIT` trong SQL, plan hay phân quyền |
+| `LIMIT` / keyset page size | Caps rows in **one result page** | Yes, at the query output level (does not bound internal DB work) |
+| `setFetchSize(n)` | Hints to driver how many rows to fetch per batch | **No**; the full query can still span millions of rows |
+| `setMaxRows(n)` | Asks JDBC to cap rows in `ResultSet` per driver support | Does not replace SQL `LIMIT`, query plans, or authorization |
 
-Với endpoint danh sách, ưu tiên **page hữu hạn**. Khi thật sự cần xử lý tất cả hàng (export, migration được cấp quyền, tính toán batch), có thể đọc theo luồng hoặc nhiều page có checkpoint.
+For list endpoints, prefer **bounded pages**. When you genuinely must process all rows (exports, authorized migrations, batch computations), use streaming or checkpointed multi-page iteration.
 
-### 8.1. Ví dụ đọc theo luồng PostgreSQL JDBC
+### 8.1. PostgreSQL JDBC Streaming Example
 
-Trong PostgreSQL JDBC, để driver sử dụng cursor/fetch theo đợt cho truy vấn thích hợp, thông thường cần **tắt auto-commit** và đặt fetch size dương. Ví dụ chỉ minh họa một tập kết quả được xử lý tuần tự, không tự ý dồn vào `List`:
+In PostgreSQL JDBC, to enable cursor/batched fetching on eligible queries, you normally must **disable auto-commit** and set a positive fetch size. This example merely illustrates sequential processing without piling rows into a `List`:
 
 ~~~java
 import java.sql.Connection;
@@ -407,7 +407,7 @@ public final class OrderExportReader {
                         while (result.next()) {
                             String line = result.getLong("order_id")
                                     + "," + result.getString("status");
-                            sink.accept(line); // Xử lý từng dòng; không gom tất cả.
+                            sink.accept(line); // Process row-by-row; never accumulate.
                         }
                     }
                 }
@@ -425,25 +425,25 @@ public final class OrderExportReader {
 }
 ~~~
 
-Ví dụ không xử lý escape CSV đầy đủ, lỗi I/O của đích xuất, audit hoặc giới hạn số hàng; nó chỉ cho thấy **vòng đọc không tích lũy kết quả**. Nếu ghi CSV thực, hãy dùng encoder CSV chuẩn, xử lý dấu phẩy/dấu nháy/newline và chú ý formula injection khi file sẽ được mở trong bảng tính.
+This example omits proper CSV escaping, destination I/O handling, auditing, and row caps; it simply demonstrates **a non-accumulating read loop**. For real CSV output, use a standard CSV encoder, escape commas/quotes/newlines, and guard against formula injection if opened in spreadsheets.
 
-**Rủi ro vận hành:** một cursor đọc hàng triệu hàng vẫn giữ connection/transaction và có thể giữ snapshot lâu, gây áp lực MVCC/VACUUM trong PostgreSQL. `fetchSize=200` giảm kích thước batch truyền/đệm nhưng **không biến một export dài nhiều giờ thành truy vấn không tốn tài nguyên**. Với export lớn, nên cân nhắc background job, chia page/keyset, checkpoint, giới hạn thời gian, lưu file kết quả ở object storage và trả trạng thái job cho client.
+**Operational risk:** a cursor reading millions of rows still holds a connection and transaction open and can pin a snapshot for a long time, pressuring MVCC/VACUUM in PostgreSQL. `fetchSize=200` shrinks per-batch transfer/buffering, yet **does not turn a multi-hour export into a cheap query**. For large exports, consider background jobs, keyset chunking, checkpoints, time limits, storing the output in object storage, and returning job status to the client.
 
-### 8.2. ORM có thể materialize vượt quá dự kiến
+### 8.2. ORMs Can Materialize More Than Expected
 
-Các cơ chế ORM như JPA/Hibernate có thể giữ entity trong persistence context, tạo bản sao hoặc tải quan hệ lười khi serialize JSON. `Page<Entity>`, `List<Entity>` hoặc streaming repository không tự chứng minh bộ nhớ được giới hạn.
+ORM mechanisms like JPA/Hibernate can retain entities in the persistence context, make dirty-checking copies, or trigger lazy relationships during JSON serialization. `Page<Entity>`, `List<Entity>`, or streaming repositories do not guarantee bounded memory on their own.
 
-Một số cách giảm rủi ro:
+Ways to mitigate the risk:
 
-- Dùng projection/DTO chỉ chứa trường cần thiết.
-- Đặt page size ở truy vấn, không `findAll()` rồi mới `subList()` trong Java.
-- Với batch dài, flush/clear persistence context theo lô khi phù hợp; xem hành vi transaction.
-- Tránh N+1: 20 đơn nhưng mỗi đơn tải 10 lần query child vẫn có thể tạo hơn 200 round trip.
-- Kiểm tra SQL thực ORM phát ra: fetch join collection với pagination có thể bị xử lý trong bộ nhớ hoặc cần kế hoạch truy vấn khác tùy phiên bản/cấu hình.
+- Use projections/DTOs containing only needed fields.
+- Enforce page sizes in the query, never `findAll()` followed by `subList()` in Java.
+- In long batch jobs, flush/clear the persistence context periodically where appropriate; understand transaction behavior.
+- Avoid N+1: 20 orders each loading 10 child queries still causes over 200 round trips.
+- Inspect the actual SQL emitted by the ORM: collection fetch joins combined with pagination can fall back to in-memory pagination or require different query plans depending on provider version and settings.
 
-## 9. LIMIT không luôn giảm công việc trong database
+## 9. LIMIT Does Not Always Reduce Work Inside the Database
 
-Câu truy vấn có `LIMIT 20` vẫn có thể rất chậm nếu database phải xử lý tập lớn trước khi xác định 20 hàng đầu:
+A query with `LIMIT 20` can still be very slow if the database must process a huge set before identifying the top 20 rows:
 
 ~~~sql
 SELECT customer_id, SUM(total_minor) AS gross_minor
@@ -454,9 +454,9 @@ ORDER BY gross_minor DESC
 LIMIT 20;
 ~~~
 
-Để tìm **20 khách có tổng tiền lớn nhất**, database thường cần đọc và tổng hợp dữ liệu của nhiều khách trước khi chọn top 20. Index `(tenant_id, created_at DESC, order_id DESC)` dành cho danh sách theo thời gian không tự tối ưu truy vấn này.
+To find **the top 20 customers by total spend**, the database typically must read and aggregate data across many customers before picking the top 20. An index `(tenant_id, created_at DESC, order_id DESC)` built for chronological lists does not optimize this query.
 
-Một ví dụ khác:
+Another example:
 
 ~~~sql
 SELECT order_id, created_at
@@ -467,31 +467,31 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ~~~
 
-Nếu rất ít đơn có `status = 'PAID'` và số lượng hàng lớn, index chỉ theo tenant/thời gian có thể phải quét nhiều hàng trước khi tìm đủ 50. Có thể **cân nhắc** index:
+If very few orders have `status = 'PAID'` across a huge table, an index ordered solely by tenant and time may have to scan many rows before finding 50 matches. You might **consider** an index:
 
 ~~~sql
 CREATE INDEX idx_order_tenant_status_created_id
 ON sales_order (tenant_id, status, created_at DESC, order_id DESC);
 ~~~
 
-Đây là quyết định dựa trên workload, không phải yêu cầu phải tạo mọi index minh họa trong cùng môi trường. Index tăng dung lượng và chi phí ghi; cần xem `EXPLAIN (ANALYZE, BUFFERS)` trên môi trường kiểm thử có dữ liệu đại diện, quan sát scan/rows removed, sort, buffer và thời gian. `EXPLAIN ANALYZE` **thực thi truy vấn**, nên phải thận trọng với câu lệnh thay đổi dữ liệu và tải hệ thống.
+This is a workload-driven decision, not a mandate to create every illustrative index in the same database. Indexes add storage and write costs; inspect `EXPLAIN (ANALYZE, BUFFERS)` in a test environment with representative data, examining scans, rows removed, sorts, buffers, and timings. `EXPLAIN ANALYZE` **executes the query**, so exercise caution with mutating statements and production load.
 
-### 9.1. LIMIT sau JOIN có thể cắt sai đối tượng
+### 9.1. LIMIT After a JOIN Can Slice the Wrong Unit
 
-Ví dụ một đơn hàng có 10 dòng. Nếu JOIN `sales_order` với `order_line` rồi `LIMIT 20`, 20 **hàng kết quả JOIN** không nhất thiết tương đương với **20 đơn hàng**. Thậm chí các dòng của đơn cuối có thể bị cắt.
+Suppose an order has 10 lines. Joining `sales_order` with `order_line` and applying `LIMIT 20` means 20 **joined rows**, not necessarily **20 orders**. Even the last order's lines can be truncated mid-order.
 
-Cách an toàn hơn khi cần trả 20 parent kèm child:
+A safer approach when returning 20 parents with children:
 
-1. Truy vấn trước 20 `order_id` theo filter và thứ tự ổn định.
-2. Truy vấn child bằng `WHERE order_id IN (...)` hoặc JOIN với tập parent đã giới hạn.
-3. Ghép dữ liệu theo parent ID, bảo toàn thứ tự và giới hạn số lượng child khi cần.
-4. Kiểm tra tổng số hàng và byte ở cả parent lẫn child, tránh một parent có vô số child.
+1. First query 20 `order_id`s with filters and deterministic order.
+2. Query children via `WHERE order_id IN (...)` or join against that bounded parent set.
+3. Assemble children by parent ID, preserving order and capping child counts if needed.
+4. Bound total rows and bytes across both parent and child sets to avoid a single parent with unbounded children.
 
-Nếu cần một snapshot nhất quán giữa hai câu lệnh, phải chọn transaction/isolation hoặc phương án query phù hợp; hai truy vấn độc lập ở `READ COMMITTED` có thể nhìn các thời điểm khác nhau.
+If the two queries require a consistent snapshot, choose appropriate transaction isolation or a combined query shape; two separate statements under `READ COMMITTED` can observe different points in time.
 
-## 10. COUNT(*), totalPages và bài toán “trang cuối”
+## 10. COUNT(\*), totalPages, and the "Last Page" Problem
 
-Nhiều endpoint trả:
+Many endpoints return:
 
 ~~~json
 {
@@ -503,136 +503,136 @@ Nhiều endpoint trả:
 }
 ~~~
 
-Để trả `totalElements` chính xác, server thường phải chạy `COUNT(*)` trên toàn bộ tập đủ điều kiện, có thể đắt hơn truy vấn lấy một page. Khi dữ liệu đang thay đổi, con số count cũng có thể lệch với danh sách trả trong cùng response nếu hai query không cùng snapshot.
+To return an accurate `totalElements`, the server normally runs `COUNT(*)` across the entire qualifying set, which can be costlier than fetching a single page. When data changes concurrently, the count can also diverge from the list in the same response unless both queries share a snapshot.
 
-**Các lựa chọn:**
+**Options:**
 
-- **Không trả total count:** với infinite scroll, chỉ có `items`, `hasNext` và `nextCursor`.
-- **Tính count khi được yêu cầu:** ví dụ nhấn “Xem tổng số kết quả” hoặc báo cáo riêng, có timeout và cache phù hợp.
-- **Dùng số ước lượng:** ghi rõ đây là estimate, không hiển thị như số chính xác.
-- **Dùng bảng tổng hợp/counter:** phải thiết kế cách cập nhật, sửa sai và đối soát.
+- **Omit total count:** for infinite scroll, return only `items`, `hasNext`, and `nextCursor`.
+- **Compute count on demand:** e.g., when clicking "Show total results" or in separate reports, with appropriate timeouts and caching.
+- **Use an estimate:** clearly label it as an estimate rather than displaying it as exact.
+- **Maintain summary/counter tables:** requires careful update, repair, and reconciliation design.
 
-Tránh chạy một `COUNT(*)` mới ở **mọi page** chỉ vì thư viện trả kiểu `Page` có sẵn. Đối với các use case chỉ cần biết có phần tiếp, mô hình `Slice` hoặc `size+1` thường tiết kiệm hơn.
+Avoid running a fresh `COUNT(*)` on **every page** merely because a library defaults to returning `Page`. For use cases that only need to know whether more items exist, `Slice` or `size+1` is usually cheaper.
 
-## 11. Tính nhất quán qua nhiều trang và dữ liệu thay đổi
+## 11. Cross-Page Consistency and Mutating Data
 
-Mỗi request phân trang thường là một transaction riêng. Khi dữ liệu đang được tạo, sửa, xóa, **không có bảo đảm tất cả trang cùng mô tả một ảnh chụp duy nhất** nếu không có cơ chế bổ sung.
+Each paginated request typically runs in its own transaction. While data is inserted, updated, and deleted, **there is no automatic guarantee that all pages describe a single snapshot** without extra mechanisms.
 
-| Yêu cầu | Phương án thường phù hợp | Đánh đổi |
-| --- | --- | --- |
-| Danh sách UI chấp nhận cập nhật liên tục | Keyset + thứ tự bất biến | Có thể bỏ qua thay đổi nằm ngoài cursor; không phải snapshot cố định |
-| Báo cáo cần đúng tập tại một thời điểm | Snapshot giao dịch/chiến lược `as_of`, hoặc xuất từ bản dữ liệu bất biến | Giữ snapshot lâu tốn tài nguyên; cần quản lý phiên và thời gian |
-| Export hàng triệu bản ghi | Background job + chunk/keyset + checkpoint hoặc snapshot nhất quán | Pipeline phức tạp hơn, cần lưu trạng thái tiến độ |
-| Báo cáo số liệu chính thức | Mốc dữ liệu chốt, định nghĩa business và đối soát | Chấp nhận độ trễ hoặc chi phí lưu tập dữ liệu chốt |
+| Requirement | Typically suitable approach | Trade-off |
+|---|---|---|
+| List UI tolerating live updates | Keyset + immutable ordering | May miss changes outside the cursor; not a fixed snapshot |
+| Report needing an exact point-in-time set | Transaction snapshot / `as_of` strategy, or immutable export source | Holding snapshots long is costly; requires session and time management |
+| Exporting millions of records | Background job + chunk/keyset + checkpoints or consistent snapshot | More complex pipeline; must persist progress state |
+| Official financial reporting | Cutoff boundary, business definitions, and reconciliation | Accepts latency or storage cost for cutoff datasets |
 
-Có thể đưa một **mốc giới hạn** từ trang đầu vào các trang sau, ví dụ `created_at <= :as_of`, để tránh nhiều bản ghi mới nhất chen vào phía trước. Tuy vậy, điều kiện đó **không đủ** tạo snapshot cố định nếu có backdated insert, update hoặc delete. Muốn đảm bảo toàn bộ tập kết quả không thay đổi, phải dùng cơ chế snapshot/phiên bản dữ liệu phù hợp, và hiểu chi phí giữ nó.
+You can pass an **upper bound** from the first page to later pages, e.g., `created_at <= :as_of`, to stop newer records from entering at the head. Even so, that condition is **insufficient** for a fixed snapshot if backdated inserts, updates, or deletes occur. To guarantee the entire result set stays invariant, use an appropriate snapshot or versioned data mechanism and account for its retention cost.
 
-Thời gian của client không phải mốc chốt đáng tin cậy. Nếu có SLA về dữ liệu mới, phải định nghĩa nguồn thời gian, timezone và mức lệch cho phép.
+Client clocks are not reliable cutoff markers. If freshness SLAs apply, define the authoritative time source, time zone, and allowable skew.
 
-## 12. Timeout, hủy truy vấn và bảo vệ tài nguyên
+## 12. Timeouts, Query Cancellation, and Resource Protection
 
-Giới hạn kết quả cần kết hợp với giới hạn **thời gian** và **mức đồng thời**:
+Result limits must pair with **time** and **concurrency** limits:
 
-- **Timeout ở API:** chặn request chờ quá SLO; xử lý hủy an toàn khi client ngắt kết nối.
-- **Statement timeout ở JDBC/DBMS:** giới hạn truy vấn quá dài; hành vi hủy phụ thuộc driver/database, không phải timer chính xác tuyệt đối.
-- **Connection-pool timeout và pool size:** tránh hàng nghìn request cùng chiếm connection; theo dõi pool wait.
-- **Rate limit và concurrency cap:** một người dùng không được chạy hàng trăm truy vấn báo cáo nặng cùng lúc.
-- **Giới hạn độ rộng filter:** từ chối khoảng ngày quá dài hoặc sort không được hỗ trợ cho API đồng bộ.
-- **Giới hạn hàng và byte:** hạn chế trường lớn, số entity liên quan, lượng JSON sinh ra và kích thước response.
-- **Export bất đồng bộ:** chạy job trong pool riêng, quản lý quota, cung cấp trạng thái và file kết quả có thời hạn.
+- **API timeouts:** stop requests exceeding SLOs; propagate cancellation safely when clients disconnect.
+- **Statement timeouts in JDBC/DBMS:** abort runaway queries; cancellation behavior depends on driver/database and is not an exact stopwatch.
+- **Connection-pool timeouts and pool size:** prevent thousands of requests from piling onto connections; monitor pool wait times.
+- **Rate limits and concurrency caps:** stop a single user from launching hundreds of heavy report queries concurrently.
+- **Filter-width limits:** reject overly wide date ranges or unsupported sorts on synchronous APIs.
+- **Row and byte caps:** restrict large fields, related entity counts, generated JSON, and response sizes.
+- **Asynchronous exports:** run jobs in dedicated worker pools, enforce quotas, expose job status, and expire result files.
 
-Không nên retry vô hạn khi truy vấn timeout. Nếu timeout do query plan xấu hoặc tài nguyên bão hòa, retry ngay lập tức với nhiều client có thể tạo *retry storm*. Hãy dùng backoff có giới hạn, phân loại lỗi tạm thời, tối ưu query, index và admission control.
+Never retry timed-out queries endlessly. If timeouts stem from bad plans or saturated resources, immediate client retries trigger *retry storms*. Use bounded backoff, classify transient errors, tune queries and indexes, and apply admission control.
 
-### 12.1. API truy vấn cần chống lạm dụng
+### 12.1. Query APIs Must Defend Against Abuse
 
-Người dùng có thể gửi `size=999999999`, `offset=-1`, sort theo trường rất đắt hoặc cursor đã bị sửa. API nên:
+Users can send `size=999999999`, `offset=-1`, sort by unindexed columns, or tamper with cursors. The API should:
 
-1. Đặt **allowlist** các trường và chiều sắp xếp; tên cột/`ORDER BY` không thể được bind như dữ liệu nên không nối raw client input vào SQL.
-2. Bind mọi giá trị lọc bằng prepared statement để tránh SQL injection.
-3. Giới hạn `pageSize`, độ sâu offset, thời gian truy vấn và tổng byte.
-4. Kiểm tra tenant/owner và cả quyền đọc từng trường nhạy cảm.
-5. Xác thực token cursor (scope, filter fingerprint, TTL, integrity).
-6. Ghi metrics và audit phù hợp, không đưa dữ liệu cá nhân hoặc cursor nhạy cảm vào log.
+1. Enforce an **allowlist** for sort fields and directions; column names/`ORDER BY` cannot be bound as data values, so never concatenate raw client input into SQL.
+2. Bind all filter values via prepared statements to prevent SQL injection.
+3. Cap `pageSize`, offset depth, query duration, and total bytes.
+4. Enforce tenant/owner access and field-level read permissions for sensitive columns.
+5. Validate cursor tokens (scope, filter fingerprint, TTL, integrity).
+6. Record metrics and audit logs appropriately without logging PII or sensitive cursors.
 
-Giới hạn kết quả vừa là yêu cầu hiệu năng vừa là **biện pháp chống resource exhaustion**. Nhưng nó không thay thế authorization: trả 20 hàng của tenant khác vẫn là vi phạm nghiêm trọng.
+Result limits are both a performance requirement and a **defense against resource exhaustion**. Yet they never replace authorization: returning 20 rows belonging to another tenant remains a critical violation.
 
-## 13. Xử lý lỗi kết nối, retry và trạng thái phân trang
+## 13. Connection Errors, Retries, and Pagination State
 
-Một trang truy vấn thuần đọc có thể retry khi mất kết nối tạm thời, nhưng cần phân biệt:
+A read-only page query can be retried on transient connection drops, with important distinctions:
 
-| Tình huống | Rủi ro | Cách xử lý |
-| --- | --- | --- |
-| Timeout trước khi có bất kỳ kết quả nào | Không biết database đã thực thi bao lâu | Giới hạn retry, backoff, xem lại plan và tải |
-| Response bị ngắt sau khi gửi một phần JSON | Client có dữ liệu không hoàn chỉnh | Không coi page đã hợp lệ; tải lại bằng cursor cũ hoặc yêu cầu mới |
-| Dữ liệu thay đổi giữa retry | Trang có thể khác lần đầu | Chấp nhận theo hợp đồng UI hoặc dùng snapshot/`as_of` |
-| Cursor hết hạn hoặc sai filter | Tiếp tục sai phạm vi | Trả lỗi rõ, yêu cầu khởi động phân trang mới |
-| Export đã xử lý một số chunk trước khi lỗi | Nguy cơ ghi lặp hoặc thiếu chunk | Lưu checkpoint theo khóa cuối và version/snapshot; ghi kết quả idempotent |
+| Situation | Risk | Handling |
+|---|---|---|
+| Timeout before any results arrive | Unknown how long the DB executed | Cap retries, apply backoff, inspect plans and load |
+| Response severed mid-JSON | Client holds incomplete data | Treat page as invalid; re-fetch using old cursor or restart |
+| Data changed between retries | Retried page differs from first attempt | Accept per UI contract or use snapshot/`as_of` |
+| Expired cursor or mismatched filter | Continues in wrong scope | Return clear error, ask client to restart pagination |
+| Export processed chunks before failing | Risk of duplicate or missing chunks | Checkpoint by last key and version/snapshot; make writes idempotent |
 
-Với một **HTTP response đã được gửi dở**, server không thể “đổi thành mã lỗi mới” sau khi client đã nhận header. Vì thế endpoint đồng bộ nên giữ page nhỏ để có thể xây response hữu hạn trước khi gửi; còn export lớn dùng một giao thức streaming có xử lý lỗi riêng hoặc job bất đồng bộ với file đã hoàn tất rồi mới công bố.
+Once an **HTTP response has started streaming partially**, the server cannot retroactively "switch to an error status code" after headers were sent. Synchronous endpoints should therefore keep pages small enough to construct bounded responses before sending, while large exports should use streaming protocols with dedicated error handling or asynchronous jobs that publish completed files only after finishing.
 
-Nếu cần chỉ đọc dữ liệu **đã commit** trong một transaction, dùng mức isolation và read source phù hợp. Đọc từ replica có lag có thể khiến dữ liệu mới chưa xuất hiện, dù page size đã đúng. Khi vừa ghi xong rồi mở danh sách, lựa chọn read-your-writes cần được giải quyết riêng.
+If only **committed** data within a transaction must be visible, use an appropriate isolation level and read source. Reading from a lagging replica can hide newly written records even with the right page size. Read-your-writes after writing must be addressed explicitly.
 
-## 14. Tối ưu truy vấn và giám sát thực tế
+## 14. Practical Query Optimization and Monitoring
 
-Các số đo quan trọng:
+Key metrics to track:
 
-| Số đo | Tín hiệu |
-| --- | --- |
-| `rows_returned`, `bytes_returned` | Dung lượng thật trả về cho client |
-| `rows_scanned` / `rows_removed_by_filter` | Query đang đọc nhiều hơn trả về bao nhiêu |
-| `sort_spill`, temp bytes, I/O wait | Sort/JOIN vượt bộ nhớ và phải dùng đĩa |
-| p50/p95/p99 query và API | Độ trễ thường gặp và phần đuôi khi tải cao |
-| JDBC pool wait, active connection | Request đang chờ kết nối hoặc chiếm connection lâu |
-| JVM heap, GC pause, allocation rate | Có materialize quá nhiều đối tượng/JSON không |
-| Page size/offset/cursor depth | Truy vấn nào gây quét sâu |
-| Timeout, cancellation, retry rate | Dấu hiệu quá tải hoặc kế hoạch truy vấn không phù hợp |
-| Export duration, backlog, bytes per job | Job lớn ảnh hưởng nguồn giao dịch ra sao |
+| Metric | Signal |
+|---|---|
+| `rows_returned`, `bytes_returned` | Actual volume sent to clients |
+| `rows_scanned` / `rows_removed_by_filter` | How much extra data the query reads vs. returns |
+| `sort_spill`, temp bytes, I/O wait | Sorts/JOINs spilling past memory onto disk |
+| p50/p95/p99 query and API latency | Typical latency and tail degradation under load |
+| JDBC pool wait, active connections | Requests waiting on connections or pinning them too long |
+| JVM heap, GC pauses, allocation rate | Whether too many objects/JSON payloads are materialized |
+| Page size/offset/cursor depth | Which queries trigger deep scans |
+| Timeout, cancellation, retry rates | Signs of overload or poor query plans |
+| Export duration, backlog, bytes per job | How large jobs impact the transactional store |
 
-Thử nghiệm cần có dữ liệu **cùng phân bố** với production: nhiều đơn cũ, một số tenant rất lớn, số lượng trạng thái không đều, nhiều bản ghi có timestamp trùng và truy vấn ở giờ cao điểm. Benchmark chỉ trên 10.000 hàng với cache ấm không chứng minh được hiệu năng khi dữ liệu tăng lên hàng trăm triệu hàng.
+Testing must match **production data distributions**: many old orders, a few huge tenants, skewed status counts, tied timestamps, and peak traffic queries. Benchmarking on 10,000 rows with a warm cache proves nothing about performance at hundreds of millions of rows.
 
-### 14.1. Khi nào LIMIT làm API nhanh hơn rõ rệt?
+### 14.1. When Does LIMIT Make an API Dramatically Faster?
 
-Ví dụ `WHERE tenant_id = ? ORDER BY created_at DESC, order_id DESC LIMIT 20` thường có khả năng ngừng sớm khi có index phù hợp và dữ liệu chọn lọc. Ngược lại, `ORDER BY SUM(...) DESC LIMIT 20` phải tổng hợp trước, khó được cứu chỉ bằng `LIMIT`.
+For example, `WHERE tenant_id = ? ORDER BY created_at DESC, order_id DESC LIMIT 20` can often stop early when backed by a matching index and selective predicates. Conversely, `ORDER BY SUM(...) DESC LIMIT 20` must aggregate first and rarely gets rescued by `LIMIT` alone.
 
-Do đó cần nhìn **kế hoạch thực thi**: index scan hay full scan, sort có thể tránh không, số hàng thực đọc, số hàng bị lọc, bộ nhớ tạm và tổng thời gian. Nếu kết quả rất rộng, có thể cần đổi yêu cầu sang báo cáo tổng hợp hoặc workflow export, không chỉ tăng timeout.
+Always inspect **the execution plan**: index scan vs. full scan, whether sorts are avoided, actual rows read, rows filtered out, temporary memory, and total time. If results are huge, switch requirements to summary reports or export workflows instead of just raising timeouts.
 
-## 15. Bài tập tình huống: API lịch sử đơn hàng bị quá tải
+## 15. Case Study: Overloaded Order History API
 
-Một dịch vụ Java chạy với PostgreSQL và có các triệu chứng sau (dữ liệu giả định):
+A Java service on PostgreSQL shows these symptoms (hypothetical numbers):
 
-- Bảng `sales_order` chứa **85 triệu** hàng; một tenant lớn có **4 triệu** đơn.
-- API `GET /orders` dùng `SELECT *`, trả tất cả đơn của tenant trong một `List<Entity>`.
-- Sau khi khách mở trang, p99 tăng từ 300 ms lên 8 giây; Java heap tăng mạnh và connection pool cạn.
-- Nhóm phát triển thêm `LIMIT 100` nhưng một số truy vấn sắp xếp theo tổng tiền vẫn rất chậm.
-- Sản phẩm yêu cầu UI tải thêm 30 đơn/lần; bộ phận kế toán cần export toàn bộ dữ liệu trong một khoảng ngày có thể lên tới 24 tháng.
-- Các đơn mới có thể tiếp tục được tạo trong lúc người dùng đang kéo danh sách.
+- The `sales_order` table holds **85 million** rows; one large tenant has **4 million** orders.
+- `GET /orders` runs `SELECT *`, returning all tenant orders in a `List<Entity>`.
+- When that customer opens the page, p99 jumps from 300 ms to 8 seconds; Java heap spikes and the connection pool exhausts.
+- The team adds `LIMIT 100`, yet queries sorting by total amount remain very slow.
+- Product requires the UI to load 30 orders at a time; finance needs full exports spanning up to 24 months.
+- New orders continue arriving while users scroll the list.
 
-**Hãy thiết kế lại:**
+**Redesign tasks:**
 
-1. Xác định ít nhất năm nguyên nhân có thể gây độ trễ/heap tăng từ SQL, JDBC, ORM và response JSON.
-2. Viết truy vấn cho trang đầu và trang kế tiếp theo `created_at DESC, order_id DESC` với `LIMIT 31`.
-3. Đề xuất API có `items`, `hasNext` và `nextCursor`; nêu thông tin cursor phải được xác thực.
-4. Giải thích vì sao `OFFSET 3000000` tốn tài nguyên và có thể trùng/bỏ sót dưới tải ghi.
-5. Trình bày vì sao truy vấn `SUM(total_minor) GROUP BY customer_id ORDER BY SUM(...) DESC LIMIT 100` vẫn chậm.
-6. Tách export 24 tháng thành job có quota, checkpoint, kiểm tra quyền và file kết quả; nêu đánh đổi về snapshot nhất quán.
-7. Đề xuất ít nhất tám phép đo và sáu ca kiểm thử.
+1. Identify at least five causes of latency/heap growth across SQL, JDBC, ORM, and JSON responses.
+2. Write the first-page and next-page queries ordered by `created_at DESC, order_id DESC` with `LIMIT 31`.
+3. Propose an API returning `items`, `hasNext`, and `nextCursor`; specify what cursor claims must be verified.
+4. Explain why `OFFSET 3000000` is costly and can duplicate/drop rows under writes.
+5. Explain why `SUM(total_minor) GROUP BY customer_id ORDER BY SUM(...) DESC LIMIT 100` remains slow.
+6. Split the 24-month export into a job with quotas, checkpoints, permission checks, and result files; note snapshot consistency trade-offs.
+7. Propose at least eight metrics and six test cases.
 
-**Hướng giải tham khảo:** dùng DTO nhỏ, index phù hợp với tenant và thứ tự, keyset pagination với khóa phụ duy nhất và lấy `pageSize+1`. UI lấy từng trang hữu hạn và không gọi `COUNT(*)` mỗi lần. Truy vấn tổng hợp có thể chuyển sang bảng/warehouse phân tích nếu workload cần; không coi `LIMIT` là cách giảm mọi phép GROUP BY. Export nên có job chạy riêng, giới hạn tài nguyên, ghi file theo stream/chunk và công bố chỉ khi hoàn tất. Kiểm thử insert/delete giữa các trang, timestamp trùng, cursor bị sửa, tenant khác, timeout, big row, export retry và đối soát tập dữ liệu đã xuất.
+**Reference solution outline:** use compact DTOs, an index aligned with tenant and sort order, keyset pagination with a unique tie-breaker, and `pageSize+1` fetching. The UI fetches bounded pages without calling `COUNT(*)` on every page. Heavy aggregation queries can move to summary tables or an analytics warehouse if workload requires; never rely on `LIMIT` to speed up arbitrary `GROUP BY`s. Exports should run via dedicated jobs with resource caps, streaming/chunked file writes, and atomic publication on completion. Test cross-page inserts/deletes, tied timestamps, tampered cursors, cross-tenant access, timeouts, wide rows, export retries, and output reconciliation.
 
-## 16. Checklist áp dụng
+## 16. Implementation Checklist
 
-- [ ] Mọi API danh sách có **page size mặc định và tối đa** được kiểm tra tại server.
-- [ ] Có phạm vi tenant/quyền, điều kiện lọc và giới hạn thời gian/byte phù hợp.
-- [ ] Query phân trang luôn có `ORDER BY` xác định với khóa phụ duy nhất.
-- [ ] Chọn `OFFSET` hay keyset dựa trên độ sâu, mẫu sử dụng và thay đổi dữ liệu.
-- [ ] Cursor được xác minh scope, sort/filter, hạn dùng và tính toàn vẹn.
-- [ ] Thường dùng `LIMIT size+1` để biết còn trang kế mà không bắt buộc `COUNT(*)`.
-- [ ] Chỉ chọn các cột cần thiết, tránh BLOB và JOIN làm nhân số hàng ngoài dự kiến.
-- [ ] Đã xác minh index và execution plan, không mặc định có `LIMIT` thì công việc DB ít.
-- [ ] Java/JDBC không gom toàn bộ tập kết quả; hiểu rõ sự khác biệt giữa `LIMIT`, fetch size và streaming.
-- [ ] Export lớn có cơ chế riêng, quota, checkpoint, phục hồi và nguồn dữ liệu nhất quán theo yêu cầu.
-- [ ] Có timeout, rate limit, giới hạn concurrency và phân loại retry đúng.
-- [ ] Có kiểm thử snapshot/cập nhật đồng thời, khóa phụ trùng, lỗi kết nối và phân quyền đa tenant.
-- [ ] Có metrics về rows/bytes/heap/GC/p95/p99/connection pool và kế hoạch tối ưu khi tăng trưởng.
+- [ ] Every list API enforces **default and max page sizes** validated on the server.
+- [ ] Appropriate tenant/permission scopes, filters, and time/byte limits are applied.
+- [ ] Paginated queries always have deterministic `ORDER BY` with a unique tie-breaker.
+- [ ] Choice between `OFFSET` and keyset reflects depth, access pattern, and data volatility.
+- [ ] Cursors are validated for scope, sort/filter match, expiration, and integrity.
+- [ ] `LIMIT size+1` is used when checking for a next page without forcing `COUNT(*)`.
+- [ ] Only required columns are selected; avoid BLOBs and unexpected row-multiplying JOINs.
+- [ ] Indexes and execution plans are verified instead of assuming `LIMIT` makes DB work cheap.
+- [ ] Java/JDBC avoids accumulating whole result sets; understands `LIMIT`, fetch size, and streaming.
+- [ ] Large exports use dedicated pipelines with quotas, checkpoints, recovery, and consistent sources as needed.
+- [ ] Timeouts, rate limits, concurrency caps, and sound retry policies exist.
+- [ ] Tests cover concurrent mutations/snapshots, tied tie-breakers, connection failures, and multi-tenant isolation.
+- [ ] Metrics track rows/bytes/heap/GC/p95/p99/connection pools with scaling plans ready.
 
-**Ghi nhớ:** Giới hạn kết quả là **hợp đồng tài nguyên** của một thao tác đọc. `LIMIT` quyết định số hàng trả về trong một câu truy vấn, nhưng hiệu năng và bộ nhớ còn phụ thuộc vào phạm vi dữ liệu, chỉ mục, phép JOIN/sort/group, độ rộng từng hàng, cách JDBC/ORM đệm kết quả và số request đồng thời. Với ứng dụng Java bền vững, hãy dùng **thứ tự ổn định, phân trang đúng, projection gọn, giới hạn nhiều lớp và cơ chế export riêng**, rồi chứng minh bằng đo đạc và kiểm thử khi dữ liệu thay đổi.
+**Takeaway:** Limiting results is a **resource contract** for read operations. `LIMIT` determines how many rows one query returns, while true performance and memory usage depend on data scope, indexes, JOINs/sorts/groups, row width, JDBC/ORM buffering, and concurrent requests. For resilient Java applications, combine **deterministic ordering, proper pagination, lean projections, multi-layered limits, and dedicated export pipelines**, verified through measurements and concurrency testing.

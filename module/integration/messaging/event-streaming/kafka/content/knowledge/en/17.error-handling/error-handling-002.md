@@ -1,121 +1,121 @@
-# Thử lại có giới hạn với backoff và jitter
+# Bounded Retries with Backoff and Jitter
 
-Trong hệ thống Kafka, lỗi tạm thời có thể xuất hiện ở broker, network, database hoặc dịch vụ downstream. Một lần gọi thất bại chưa chắc có nghĩa thao tác không thể hoàn thành; nhưng thử lại liên tục ngay lập tức có thể làm dịch vụ đang quá tải càng khó phục hồi. Cách xử lý phổ biến là **bounded retry**: giới hạn số lần thử, tăng dần thời gian chờ bằng backoff và thêm jitter để các client không đồng loạt retry cùng lúc.
+In Kafka systems, transient errors can appear at the broker, network, database, or downstream services. A single failed call does not necessarily mean the operation cannot succeed; however, retrying immediately in a tight loop can make an overloaded service even harder to recover. The standard approach is **bounded retry**: limiting the number of attempts, progressively increasing wait intervals with backoff, and adding jitter so clients do not retry simultaneously.
 
-Retry cần được thiết kế cùng timeout, deadline, idempotency và chính sách xử lý lỗi cuối cùng. Kafka Producer đã có retry nội bộ; Kafka Consumer và Spring Kafka có các cơ chế retry/blocking retry hoặc retry topic. Bài viết phân biệt các tầng này, trình bày thuật toán backoff/jitter và cách đưa lỗi không thể phục hồi sang Dead Letter Topic (DLT).
+Retries must be designed alongside timeouts, deadlines, idempotency, and terminal error-handling policies. The Kafka Producer already has built-in retries; Kafka Consumers and Spring Kafka provide retry/blocking retry or retry topic mechanisms. This article distinguishes these layers, presents backoff/jitter algorithms, and explains how to route unrecoverable failures to a Dead Letter Topic (DLT).
 
-## 1. Khi nào nên retry?
+## 1. When Should You Retry?
 
-Retry phù hợp với lỗi có khả năng tự biến mất sau một khoảng thời gian ngắn, ví dụ:
+Retries are suited for errors likely to disappear after a brief period, such as:
 
-- Network tạm thời mất kết nối hoặc connection reset.
-- Broker đang bầu leader, partition tạm thời chưa có leader hoặc request bị throttle.
-- Database từ chối kết nối trong thời gian ngắn hoặc deadlock có thể thử lại.
-- HTTP service trả `429 Too Many Requests` hoặc `503 Service Unavailable`.
-- Dịch vụ downstream có sự cố quá tải ngắn hạn và cung cấp thời điểm thử lại.
+- Temporary network disconnect or connection reset.
+- Broker undergoing leader election, partition temporarily leaderless, or throttled requests.
+- Database briefly refusing connections or encountering a retryable deadlock.
+- HTTP service returning `429 Too Many Requests` or `503 Service Unavailable`.
+- Downstream service experiencing brief overload and providing a retry time.
 
-Không nên retry vô điều kiện mọi exception. Các lỗi sau thường cần sửa dữ liệu hoặc cấu hình thay vì thử lại cùng request:
+Do not unconditionally retry every exception. The following failures typically require fixing data or configuration rather than repeating the same request:
 
-- Payload sai schema, thiếu trường bắt buộc hoặc vi phạm validation.
-- Không có quyền truy cập, credential sai hoặc ACL bị từ chối.
-- Topic/partition không tồn tại do cấu hình sai.
-- Business rule từ chối thao tác, ví dụ tài khoản bị khóa hoặc đơn hàng đã ở trạng thái không cho phép.
-- Code gặp lỗi lập trình như `NullPointerException`.
+- Payload violates schema, misses required fields, or fails validation.
+- Unauthorized access, invalid credentials, or ACL denial.
+- Missing topic/partition due to misconfiguration.
+- Business rules reject the operation, such as a locked account or an order in a disallowed state.
+- Application code defects such as `NullPointerException`.
 
-Một số lỗi phụ thuộc ngữ cảnh: HTTP 404 có thể là lỗi vĩnh viễn, nhưng cũng có thể là eventual consistency khi tài nguyên vừa được tạo; lỗi database constraint thường không retry, còn deadlock có thể retry. Phân loại theo ý nghĩa nghiệp vụ và loại lỗi cụ thể, không chỉ theo lớp exception cha.
+Some errors depend on context: HTTP 404 may be permanent, or caused by eventual consistency right after resource creation; database constraint violations are generally not retryable, whereas deadlocks can be retried. Classify by business semantics and specific error type, not just by parent exception class.
 
-## 2. Giới hạn số lần thử và định nghĩa attempt
+## 2. Limiting Attempts and Defining "Attempt"
 
-Một chính sách retry cần nói rõ số lần thử được tính như thế nào. Trong bài này, **`maxAttempts` là tổng số lần thực thi, bao gồm lần đầu**.
+A retry policy must explicitly define how attempts are counted. In this article, **`maxAttempts` is the total number of executions, including the initial attempt**.
 
-Ví dụ:
+For example:
 
-| `maxAttempts` | Lần đầu | Số lần retry tối đa |
+| `maxAttempts` | Initial Run | Maximum Retries |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 1 | 2 |
 | 5 | 1 | 4 |
 
-Một số framework đặt tên cấu hình theo `maxRetries`, nghĩa là số lần thử lại sau lần đầu. Cần kiểm tra semantics của API đang dùng để tránh cấu hình 5 retries nhưng tưởng chỉ có 5 lần thử tổng cộng.
+Some frameworks name configuration properties `maxRetries`, meaning the number of retries after the first run. Check the semantics of the API in use so you do not configure 5 retries expecting only 5 total executions.
 
-Giới hạn số lần thử ngăn một message bị lặp vô hạn. Tuy nhiên, chỉ giới hạn số lần chưa đủ: nếu mỗi lần gọi có timeout dài, tổng thời gian xử lý vẫn có thể vượt SLA. Vì vậy, nên có cả:
+Capping attempts prevents a message from looping forever. However, capping attempts alone is not enough: if each call has a long timeout, total processing time can still violate SLAs. Therefore, include all of the following:
 
-- **Attempt limit:** số lần thực thi tối đa.
-- **Per-attempt timeout:** thời gian tối đa cho từng lần gọi.
-- **Total deadline:** thời hạn tổng cho toàn bộ thao tác, bao gồm thời gian chờ backoff.
-- **Backoff cap:** thời gian chờ tối đa giữa hai lần thử.
+- **Attempt limit:** maximum total executions.
+- **Per-attempt timeout:** maximum duration per individual call.
+- **Total deadline:** overall time limit for the entire operation, including backoff delays.
+- **Backoff cap:** maximum wait time between attempts.
 
-Nếu downstream hỗ trợ header `Retry-After`, có thể tôn trọng gợi ý đó nhưng vẫn phải giới hạn bởi deadline và chính sách tối đa của ứng dụng.
+If downstream supports the `Retry-After` header, you can honor that hint while still staying within the application's overall deadline and maximum policy limits.
 
-## 3. Exponential backoff
+## 3. Exponential Backoff
 
-Exponential backoff tăng dần thời gian chờ sau mỗi lần thất bại. Một công thức phổ biến là:
+Exponential backoff increases wait duration after each failure. A common formula is:
 
 \[
 d_n = \min(d_{max}, d_0 \times r^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- `d0` là khoảng chờ ban đầu.
-- `r` là hệ số tăng, thường từ 2 trở lên.
-- `n` là số thứ tự lần retry.
-- `dmax` là mức chờ tối đa (cap).
+- `d0` is the initial wait interval.
+- `r` is the multiplier, typically 2 or greater.
+- `n` is the retry sequence number.
+- `dmax` is the maximum delay cap.
 
-Ví dụ với `d0 = 200 ms`, `r = 2` và `dmax = 5 s`:
+Example with `d0 = 200 ms`, `r = 2`, and `dmax = 5 s`:
 
-| Lần retry | Backoff trước jitter |
+| Retry Attempt | Backoff Before Jitter |
 |---:|---:|
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
-| 5 | 3.200 ms |
-| 6 trở đi | 5.000 ms |
+| 4 | 1,600 ms |
+| 5 | 3,200 ms |
+| 6 onward | 5,000 ms |
 
-Backoff cho downstream thời gian phục hồi và tránh tạo request mới liên tục. Nếu dùng fixed delay, mọi lần retry có cùng khoảng chờ; cách này dễ dự đoán nhưng có thể không đủ khi sự cố kéo dài.
+Backoff gives downstream services time to recover and avoids continuous request bursts. Fixed delays keep every retry interval identical; this is predictable, though sometimes insufficient during extended outages.
 
-## 4. Vì sao cần jitter?
+## 4. Why Is Jitter Needed?
 
-Nếu hàng nghìn client cùng gặp lỗi tại một thời điểm và đều dùng backoff 1, 2, 4, 8 giây, chúng có thể retry đồng loạt theo từng đợt. Hiện tượng này gọi là *thundering herd*: khi dịch vụ vừa phục hồi, lượng request đồng bộ lại làm nó quá tải và tiếp tục lỗi.
+If thousands of clients fail at the same moment and all use backoffs of 1, 2, 4, and 8 seconds, they can retry together in synchronized waves. This phenomenon is called a *thundering herd*: right as the service recovers, synchronized traffic spikes overload it again and trigger further failures.
 
-**Jitter** thêm yếu tố ngẫu nhiên vào thời gian chờ để phân tán các lần retry theo thời gian. Một lựa chọn phổ biến là *full jitter*:
+**Jitter** adds randomness to wait times to spread retries over time. A common choice is *full jitter*:
 
 \[
 sleep_n \sim U(0, d_n)
 \]
 
-Trong đó `U(0, d_n)` là giá trị ngẫu nhiên trong khoảng từ 0 tới backoff cap của lần retry đó.
+Where `U(0, d_n)` is a random value between 0 and that retry's backoff cap.
 
-Ví dụ, lần retry có backoff ceiling 800 ms thì mỗi client chọn ngẫu nhiên một thời gian từ 0 đến 800 ms. Các client sẽ không cùng gửi request tại một mốc cố định.
+For example, if a retry has a backoff ceiling of 800 ms, each client picks a random duration from 0 to 800 ms. Clients will not fire requests at the exact same instant.
 
-Các biến thể khác:
+Other variants:
 
-| Kiểu jitter | Cách chọn thời gian | Đặc điểm |
+| Jitter Type | Wait Selection | Characteristics |
 |---|---|---|
-| Full jitter | Ngẫu nhiên từ 0 đến backoff ceiling | Phân tán mạnh, giảm đồng bộ retry |
-| Equal jitter | Một nửa ceiling cộng phần ngẫu nhiên trong nửa còn lại | Giữ mức chờ tối thiểu, vẫn phân tán |
-| Decorrelated jitter | Mức chờ mới phụ thuộc lần chờ trước và một khoảng ngẫu nhiên | Tránh chuỗi thời gian chờ đồng bộ, phân phối biến động hơn |
+| Full jitter | Random from 0 to backoff ceiling | Strong dispersion, reduces retry synchronization |
+| Equal jitter | Half the ceiling plus a random value in the remaining half | Preserves a minimum wait while still dispersing |
+| Decorrelated jitter | Next wait depends on previous wait and a random range | Avoids synchronized wait schedules, wider distribution |
 
-Không cần tự xây thuật toán phức tạp nếu thư viện đã cung cấp jitter phù hợp. Điều quan trọng là cap thời gian chờ, giới hạn tổng thời gian và đo kết quả dưới tải thực tế.
+There is no need to build complex algorithms manually if a library already provides suitable jitter. What matters is capping wait times, bounding total duration, and measuring behavior under realistic load.
 
-## 5. Retry budget và deadline
+## 5. Retry Budgets and Deadlines
 
-Retry làm tăng tải. Nếu 1.000 request ban đầu đều thất bại và mỗi request được thử thêm 5 lần, downstream có thể nhận tới 6.000 lần gọi cho cùng lượng công việc ban đầu. Khi dịch vụ đã quá tải, retry không giới hạn có thể tạo vòng lặp khuếch đại sự cố.
+Retries amplify load. If 1,000 initial requests fail and each is retried 5 more times, downstream may receive up to 6,000 calls for the same initial workload. When a service is already overloaded, unbounded retries can create an incident-amplifying feedback loop.
 
-Một chính sách production nên có retry budget:
+A production policy should include a retry budget:
 
-- Giới hạn số lần thử cho từng event/request.
-- Giới hạn thời gian tổng cho một thao tác.
-- Có thể giới hạn tỷ lệ retry trên tổng request trong một cửa sổ thời gian.
-- Tạm ngừng hoặc giảm retry khi tỷ lệ lỗi vượt ngưỡng (circuit breaker/load shedding).
-- Không retry đồng thời ở mọi tầng nếu tầng dưới đã tự retry.
+- Limit attempt counts per event/request.
+- Limit total duration for an operation.
+- Optionally cap the ratio of retries to total requests within a time window.
+- Pause or throttle retries when error rates cross a threshold (circuit breaker/load shedding).
+- Avoid retrying at multiple layers simultaneously if a lower layer already retries.
 
-Ví dụ, một HTTP call có deadline tổng 8 giây. Dù còn attempt, nếu thời gian còn lại không đủ cho backoff và một lần gọi có ý nghĩa, nên kết thúc sớm và chuyển sang xử lý lỗi. Timeout của từng lần gọi phải nhỏ hơn hoặc bằng thời gian còn lại.
+For example, suppose an HTTP call has an 8-second total deadline. Even if attempts remain, if the remaining time cannot accommodate backoff plus a meaningful call, terminate early and transition to error handling. Each individual attempt timeout must be less than or equal to the remaining time.
 
-## 6. Java: bounded exponential backoff với full jitter
+## 6. Java: Bounded Exponential Backoff with Full Jitter
 
-Ví dụ sau minh họa retry một lời gọi downstream. `maxAttempts` bao gồm lần gọi đầu tiên; mỗi attempt nhận thời gian còn lại để đặt timeout cho HTTP/database client.
+The following example demonstrates retrying a downstream call. `maxAttempts` includes the initial invocation; each attempt receives the remaining time to apply as a timeout on the HTTP/database client.
 
 ```java
 import java.time.Duration;
@@ -192,51 +192,51 @@ public final class RetrySupport {
 }
 ```
 
-Ví dụ gọi:
+Example usage:
 
 ```java
 String result = RetrySupport.execute(
         remaining -> paymentClient.authorize(
                 request,
-                remaining), // client phải áp dụng timeout này
+                remaining), // client must enforce this timeout
         ex -> ex instanceof java.net.SocketTimeoutException
                 || ex instanceof java.net.ConnectException,
-        4,                         // tổng 4 attempts: 1 lần đầu + tối đa 3 retries
+        4,                         // 4 total attempts: 1 initial + up to 3 retries
         Duration.ofMillis(200),
         Duration.ofSeconds(3),
         Duration.ofSeconds(8));
 ```
 
-Đây là helper minh họa; `paymentClient.authorize` cần là API do ứng dụng triển khai và phải thực sự áp dụng timeout được truyền vào. Nếu thư viện downstream bỏ qua timeout, deadline bên ngoài không thể tự dừng một lời gọi đang block. Trong code production cần bổ sung metric attempt, log có correlation/event ID, kiểm tra overflow cho các duration cực lớn và phân loại exception theo API thực tế.
+This is an illustrative helper; `paymentClient.authorize` must be an application-implemented API that genuinely enforces the passed timeout. If the downstream library ignores timeouts, an outer deadline cannot interrupt a blocking call by itself. Production code should add attempt metrics, logs with correlation/event IDs, overflow checks for very large durations, and exception classification matching the real API.
 
-Không bắt `Throwable` để retry. Các lỗi như `OutOfMemoryError`, `StackOverflowError` hoặc lỗi runtime nghiêm trọng không nên được xử lý bằng retry thông thường. Khi thread bị interrupt, cần khôi phục interrupt flag và kết thúc thay vì tiếp tục retry.
+Do not catch `Throwable` to retry. Errors such as `OutOfMemoryError`, `StackOverflowError`, or critical runtime failures should not undergo normal retries. When a thread is interrupted, restore the interrupt flag and exit instead of continuing retries.
 
-## 7. Idempotency trước khi retry side effect
+## 7. Idempotency Before Retrying Side Effects
 
-Retry có thể khiến cùng một thao tác được gửi nhiều lần. Với timeout, client đôi khi không biết server đã thực hiện thao tác hay chưa. Ví dụ payment API đã trừ tiền nhưng phản hồi bị mất; gửi lại request không có idempotency có thể trừ tiền lần hai.
+Retries can cause the same operation to be sent multiple times. On timeout, the client sometimes cannot tell whether the server already executed the operation. For instance, a payment API may have charged the account while the response was lost; resending the request without idempotency could charge twice.
 
-Trước khi retry side effect, cần có một trong các bảo vệ sau:
+Before retrying side effects, put one of the following protections in place:
 
-- Idempotency key ổn định, ví dụ `eventId` hoặc `paymentCommandId`, được hệ thống đích lưu và kiểm tra.
-- Unique constraint hoặc inbox table để ngăn áp dụng cùng event nhiều lần.
-- Upsert theo entity version hoặc sequence để từ chối cập nhật cũ.
-- Transactional outbox/inbox cho giao tiếp giữa các dịch vụ.
+- A stable idempotency key, such as `eventId` or `paymentCommandId`, stored and checked by the target system.
+- A unique constraint or inbox table to prevent applying the same event multiple times.
+- An upsert guarded by entity version or sequence to reject stale updates.
+- Transactional outbox/inbox for inter-service communication.
 
-Không sinh idempotency key mới cho mỗi attempt. Tất cả lần thử của cùng một thao tác phải dùng cùng key để hệ thống đích nhận ra đó là cùng một yêu cầu.
+Do not generate a new idempotency key on each attempt. Every attempt for the same operation must use the same key so the target system recognizes it as the same request.
 
-## 8. Kafka Producer đã có retry nội bộ
+## 8. Kafka Producer Already Has Internal Retries
 
-Kafka Java Producer tự xử lý retry cho các lỗi có thể thử lại. Một số cấu hình quan trọng:
+The Kafka Java Producer automatically handles retries for retriable errors. Key configurations:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `retries` | Số lần producer có thể retry request lỗi; giá trị hiệu lực phụ thuộc client version và cấu hình khác |
-| `delivery.timeout.ms` | Giới hạn tổng thời gian producer cố gắng gửi record, bao gồm chờ batch, request và retry |
-| `request.timeout.ms` | Thời gian chờ phản hồi cho một request riêng lẻ |
-| `enable.idempotence` | Bảo vệ khỏi duplicate do retry trong phạm vi producer session và bảo đảm thứ tự batch theo điều kiện Kafka hỗ trợ |
-| `acks` | Mức xác nhận producer yêu cầu từ broker |
+| `retries` | Number of times the producer can retry a failed request; effective behavior depends on client version and other settings |
+| `delivery.timeout.ms` | Total time limit the producer spends trying to send a record, including batching wait, requests, and retries |
+| `request.timeout.ms` | Wait time for a response to an individual request |
+| `enable.idempotence` | Protects against duplicates from retries within a producer session and preserves batch order under Kafka's supported guarantees |
+| `acks` | Acknowledgment level required from brokers |
 
-Ví dụ cấu hình producer:
+Example producer configuration:
 
 ```properties
 acks=all
@@ -247,44 +247,44 @@ request.timeout.ms=30000
 max.in.flight.requests.per.connection=5
 ```
 
-Giá trị trên chỉ minh họa một cấu hình có retry và idempotence; cần kiểm tra tương thích theo Kafka client version. `delivery.timeout.ms` là giới hạn tổng quan trọng: đặt `retries` rất lớn không có nghĩa producer thử vô hạn. Khi hết delivery timeout, callback/future báo lỗi.
+These values only illustrate a configuration with retry and idempotence; verify compatibility with your Kafka client version. `delivery.timeout.ms` is the critical overall bound: setting `retries` very high does not make the producer retry indefinitely. Once the delivery timeout expires, the callback/future reports an error.
 
-### Không bọc retry ứng dụng quanh `send()` một cách máy móc
+### Do Not Mechanically Wrap `send()` in Application Retries
 
-Nếu producer `send()` đã thất bại hoặc timeout, ứng dụng có thể không biết chắc broker đã append record hay phản hồi bị mất. Gọi `send()` lại như một thao tác mới có thể tạo duplicate; idempotent producer không tự deduplicate hai lần `send()` độc lập chỉ vì payload giống nhau.
+If producer `send()` fails or times out, the application may not know for sure whether the broker appended the record or the response was lost. Calling `send()` again as a brand-new operation can create duplicates; an idempotent producer does not automatically deduplicate two independent `send()` calls just because their payloads match.
 
-Ưu tiên để Kafka Producer quản lý retry request nội bộ. Nếu ứng dụng cần phát lại ở tầng nghiệp vụ, giữ nguyên event ID và dùng consumer deduplication/idempotency ở phía nhận. Không block bằng `Future.get()` rồi gửi lại không giới hạn mỗi khi timeout.
+Prefer letting the Kafka Producer manage internal request retries. If the application must re-publish at the business layer, preserve the event ID and rely on consumer deduplication/idempotency on the receiving side. Do not block on `Future.get()` and blindly re-send indefinitely on every timeout.
 
-## 9. Kafka Consumer: blocking retry và retry topic
+## 9. Kafka Consumer: Blocking Retry vs. Retry Topics
 
-Consumer có hai chiến lược phổ biến khi xử lý record lỗi:
+Consumers have two common strategies for handling failed records:
 
-### Blocking retry
+### Blocking Retry
 
-Consumer/container giữ record đang lỗi và thử lại sau backoff trước khi tiếp tục xử lý luồng. Cách này giữ thứ tự trong partition tốt hơn vì record sau thường phải chờ record trước được xử lý hoặc recover.
+The consumer/container holds the failing record and retries after backoff before advancing the stream. This better preserves per-partition ordering because subsequent records usually wait until the preceding record is processed or recovered.
 
-Đánh đổi:
+Trade-offs:
 
-- Partition có thể bị chặn trong thời gian retry.
-- Consumer throughput giảm nếu lỗi kéo dài.
-- Tổng thời gian retry phải phù hợp với `max.poll.interval.ms` và cách container quản lý poll/pause.
-- Một poison message không thể xử lý có thể chặn các record sau nếu không có giới hạn và recoverer.
+- The partition can be blocked during retries.
+- Consumer throughput drops if failures persist.
+- Total retry time must fit within `max.poll.interval.ms` and container poll/pause behavior.
+- An unprocessable poison message can block later records unless bounded with a recoverer.
 
-### Retry topic (non-blocking retry)
+### Retry Topic (Non-Blocking Retry)
 
-Consumer chuyển record lỗi sang retry topic với thời điểm xử lý lại, rồi tiếp tục record tiếp theo ở topic gốc. Cách này tránh giữ partition gốc trong thời gian chờ dài, nhưng có thể làm thay đổi ordering: record N thất bại được đưa sang retry topic trong khi record N+1 ở topic gốc đã được xử lý trước.
+The consumer forwards the failing record to a retry topic scheduled for later execution, then moves on to the next record in the original topic. This avoids stalling the source partition for long waits, but can alter ordering: record N fails and moves to the retry topic while record N+1 on the source topic is processed first.
 
-Retry topic phù hợp khi:
+Retry topics fit when:
 
-- Có thể chấp nhận eventual ordering hoặc xử lý theo version/sequence.
-- Thời gian chờ retry dài hơn ngân sách poll.
-- Muốn tách tải retry khỏi luồng chính.
+- Eventual ordering or version/sequence-based processing is acceptable.
+- Retry wait times exceed the poll budget.
+- You want to isolate retry load from the main flow.
 
-Nếu nghiệp vụ bắt buộc ordering nghiêm ngặt theo key, cần cân nhắc blocking retry hoặc thiết kế sequence/version và consumer có thể phát hiện dữ liệu đến sai thứ tự. Không bật non-blocking retry chỉ vì cấu hình dễ hơn.
+If strict per-key ordering is required by the business, consider blocking retry or introduce sequence/version checks so consumers can detect out-of-order arrivals. Do not enable non-blocking retry merely because configuration looks simpler.
 
-## 10. Spring Kafka: `DefaultErrorHandler` với exponential backoff
+## 10. Spring Kafka: `DefaultErrorHandler` with Exponential Backoff
 
-Với Spring Kafka, `DefaultErrorHandler` có thể cấu hình blocking retry và recoverer. Ví dụ:
+In Spring Kafka, `DefaultErrorHandler` can be configured for blocking retries and a recoverer. Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -298,7 +298,7 @@ import org.springframework.kafka.support.serializer.DeserializationException;
 DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
     var recoverer = new DeadLetterPublishingRecoverer(template);
 
-    // 4 retries sau lần xử lý đầu tiên = tối đa 5 attempts.
+    // 4 retries after the initial attempt = max 5 attempts.
     var backOff = new ExponentialBackOffWithMaxRetries(4);
     backOff.setInitialInterval(1_000L);
     backOff.setMultiplier(2.0);
@@ -313,19 +313,19 @@ DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
 }
 ```
 
-Ví dụ dùng exponential backoff có giới hạn và gửi record sang DLT sau khi hết retry. `ExponentialBackOffWithMaxRetries(4)` nghĩa là bốn lần retry sau lần xử lý ban đầu. Các class/package và cấu hình có thể khác theo phiên bản Spring Kafka; hãy xác nhận API trong phiên bản dự án.
+This example uses bounded exponential backoff and routes records to a DLT once retries are exhausted. `ExponentialBackOffWithMaxRetries(4)` means four retries after the initial processing attempt. Classes, packages, and settings may vary by Spring Kafka version; verify the API against your project's version.
 
-Với `DeadLetterPublishingRecoverer` mặc định, đích thường là topic gốc cộng hậu tố `.DLT` và giữ partition tương ứng. Topic DLT cần được tạo với số partition phù hợp; nếu không, cấu hình destination resolver tường minh. Cần cấu hình serializer/deserializer của `KafkaTemplate` để có thể publish cả key, value và header của record lỗi.
+With default `DeadLetterPublishingRecoverer`, the destination is typically the original topic with a `.DLT` suffix and the matching partition. The DLT topic must be created with matching partition counts; otherwise, configure an explicit destination resolver. Configure `KafkaTemplate` serializers/deserializers to publish the key, value, and headers of failed records.
 
-### Phân loại exception
+### Exception Classification
 
-Chỉ retry lỗi có khả năng phục hồi. Các lỗi deserialize hoặc validation thường nên được phân loại non-retryable và đưa thẳng tới DLT/quy trình xử lý riêng. Không retry lỗi schema sai hàng trăm lần vì dữ liệu không tự trở nên hợp lệ sau vài giây.
+Retry only recoverable failures. Deserialization or validation errors should usually be classified as non-retryable and routed directly to a DLT or separate handling flow. Do not retry malformed-schema errors hundreds of times—the data will not magically become valid a few seconds later.
 
-Recoverer chỉ nên xem record đã được recover khi việc publish DLT thành công. Nếu publish DLT thất bại, cần để lỗi được quan sát và xử lý theo cấu hình error handler, tránh âm thầm bỏ qua record.
+The recoverer should only consider a record recovered once the DLT publish succeeds. If DLT publishing fails, surface the error for observability and handling by the error handler rather than silently dropping the record.
 
-## 11. Spring Kafka: retry topic với `@RetryableTopic`
+## 11. Spring Kafka: Retry Topics with `@RetryableTopic`
 
-Với retry không chặn luồng chính, Spring Kafka hỗ trợ `@RetryableTopic`:
+For retries that do not block the main flow, Spring Kafka supports `@RetryableTopic`:
 
 ```java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -337,7 +337,7 @@ import org.springframework.stereotype.Component;
 public class OrderListener {
 
     @RetryableTopic(
-            attempts = "4", // tổng số lần xử lý, gồm lần đầu
+            attempts = "4", // total executions, including the initial attempt
             backoff = @Backoff(
                     delay = 1_000,
                     multiplier = 2.0,
@@ -349,43 +349,43 @@ public class OrderListener {
 }
 ```
 
-Trong ví dụ, `attempts="4"` là tổng bốn lần xử lý (một lần đầu và tối đa ba lần trên retry topic), khác với constructor `ExponentialBackOffWithMaxRetries(4)` ở ví dụ trước. Cần đọc đúng semantics của annotation ở phiên bản Spring Kafka đang dùng.
+In this example, `attempts="4"` represents four total processing attempts (one initial plus up to three on retry topics), differing from the `ExponentialBackOffWithMaxRetries(4)` constructor in the previous example. Read the annotation semantics for your Spring Kafka version carefully.
 
-Retry topic tạo thêm topic và luồng chuyển tiếp. Cần xác định suffix, số partition, replication factor, retention, consumer group, DLT và cách khôi phục record. Non-blocking retry có thể làm event sau được xử lý trước event đang chờ retry; bảo vệ ordering bằng key/sequence/version nếu nghiệp vụ cần.
+Retry topics introduce additional topics and forwarding pipelines. Define suffixes, partition counts, replication factors, retention, consumer groups, DLT, and recovery procedures. Non-blocking retries can cause later events to process ahead of events waiting in retry; protect ordering via keys, sequences, or versions when business logic requires it.
 
-## 12. DLT: kết thúc retry có kiểm soát
+## 12. DLT: Controlled Termination of Retries
 
-Dead Letter Topic (DLT) là nơi lưu record không thể xử lý sau khi đã hết retry hoặc gặp lỗi được phân loại không retry. DLT giúp luồng chính tiếp tục và giữ lại dữ liệu để điều tra hoặc replay có kiểm soát.
+A Dead Letter Topic (DLT) stores records that remain unprocessable after exhausting retries or hitting non-retryable errors. A DLT keeps the main flow moving while preserving data for investigation or controlled replay.
 
-Một record DLT nên giữ:
+A DLT record should retain:
 
-- Original topic, partition và offset.
-- Event ID/correlation ID nếu có.
-- Exception class và thông tin lỗi đã được làm sạch.
-- Timestamp lần xử lý lỗi cuối.
-- Số attempt hoặc retry history nếu framework cung cấp.
-- Payload gốc và headers cần thiết, tuân thủ chính sách bảo vệ dữ liệu.
+- Original topic, partition, and offset.
+- Event ID/correlation ID if available.
+- Exception class and sanitized error details.
+- Timestamp of the last failed attempt.
+- Attempt count or retry history if provided by the framework.
+- Original payload and required headers, adhering to data protection policies.
 
-Không nên đưa credential, token hoặc thông tin cá nhân nhạy cảm vào exception header/log. DLT cần có owner, retention, cảnh báo, quy trình điều tra và replay; nếu không, nó chỉ trở thành nơi chứa lỗi không ai xử lý.
+Do not place credentials, tokens, or sensitive personal information in exception headers or logs. A DLT needs an owner, retention, alerting, investigation workflow, and replay process; otherwise, it becomes an unhandled error graveyard.
 
-Replay từ DLT phải có kiểm soát. Trước khi gửi lại, xác định nguyên nhân đã được sửa, giữ event ID ổn định và bảo đảm consumer downstream idempotent. Tránh replay hàng loạt khi lỗi gốc vẫn tồn tại vì có thể tạo thêm một đợt quá tải.
+DTL replays must be controlled. Before re-sending, verify the root cause is fixed, keep event IDs stable, and ensure downstream consumers are idempotent. Avoid bulk replaying while the underlying fault still exists, as it can trigger another overload wave.
 
-## 13. Retry và ordering
+## 13. Retries and Ordering
 
-Retry có thể thay đổi thứ tự quan sát record tùy chiến lược:
+Retries can alter observed record ordering depending on the strategy:
 
-| Chiến lược | Ordering trong partition gốc | Tác động |
+| Strategy | Per-Partition Ordering in Source Partition | Impact |
 |---|---|---|
-| Blocking retry | Thường giữ thứ tự vì record lỗi chặn record sau | Giảm throughput partition trong lúc chờ |
-| Retry topic | Có thể đảo thứ tự giữa record đang retry và record mới | Luồng chính tiếp tục, cần sequence/version nếu phải khôi phục thứ tự |
-| Producer retry nội bộ với idempotence | Kafka bảo vệ thứ tự batch trong điều kiện cấu hình hỗ trợ | Không thay thế ordering giữa nhiều producer hoặc nhiều partition |
-| Application republish | Phụ thuộc key, partition và thời điểm gửi lại | Có thể tạo duplicate hoặc đưa event cũ xuống sau event mới |
+| Blocking retry | Usually preserved because failing record blocks subsequent ones | Reduces partition throughput while waiting |
+| Retry topic | May reorder between retrying record and newer records | Main flow continues; sequence/version needed if order must be restored |
+| Producer internal retry with idempotence | Kafka preserves batch order under supported configuration conditions | Does not replace ordering across multiple producers or partitions |
+| Application republish | Depends on key, partition, and re-send timing | May create duplicates or land old events behind newer events |
 
-Nếu ordering theo entity là bắt buộc, dùng key ổn định để các event của entity vào cùng partition, giữ thứ tự gửi và tránh retry topic làm vượt qua event trước. Nếu dùng retry topic, có thể lưu sequence number và chỉ áp dụng event khi version kế tiếp hợp lệ; event đến sớm cần được buffer hoặc chờ predecessor.
+If strict per-entity ordering is mandatory, use a stable key so the entity's events share one partition, preserve send ordering, and prevent retry topics from letting later events bypass earlier ones. If using retry topics, store sequence numbers and only apply an event when it matches the next valid version; early arrivals must be buffered or wait for their predecessor.
 
-## 14. Tránh retry lồng nhau và khuếch đại tải
+## 14. Avoiding Nested Retries and Load Amplification
 
-Một request có thể đi qua nhiều tầng:
+A single request can traverse multiple layers:
 
 ```text
 Kafka consumer
@@ -395,70 +395,70 @@ Kafka consumer
               -> downstream retry
 ```
 
-Nếu mỗi tầng thử lại 3 lần, một event có thể tạo số request lớn hơn nhiều so với dự kiến. Hãy chọn một tầng sở hữu retry chính, các tầng khác có timeout rõ ràng và chỉ retry lỗi mà tầng đó hiểu.
+If each layer retries 3 times, a single event can trigger far more requests than expected. Designate one layer as the primary retry owner, give other layers clear timeouts, and only retry errors understood at that layer.
 
-Nguyên tắc:
+Guidelines:
 
-- Xác định tổng deadline xuyên suốt các tầng.
-- Tránh mỗi tầng tự áp dụng số lần retry độc lập.
-- Dùng exponential backoff có cap và jitter ở client gọi dịch vụ.
-- Tôn trọng `Retry-After` nhưng không vượt deadline.
-- Có circuit breaker hoặc load shedding khi downstream liên tục lỗi.
-- Giới hạn số record trong retry topic và tốc độ replay.
-- Theo dõi retry rate, DLT rate và số lần gọi downstream trên mỗi event.
+- Define a total end-to-end deadline across all layers.
+- Avoid independent retry counts at every layer.
+- Use capped exponential backoff with jitter in service clients.
+- Honor `Retry-After` without exceeding the deadline.
+- Apply circuit breakers or load shedding when downstream repeatedly fails.
+- Cap records in retry topics and throttle replay rates.
+- Track retry rate, DLT rate, and downstream calls per event.
 
-## 15. Theo dõi và vận hành retry
+## 15. Monitoring and Operating Retries
 
-Các chỉ số nên có:
+Recommended metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `retry_attempts_total` | Tổng số attempt bổ sung sau lần đầu |
-| `retry_exhausted_total` | Số thao tác hết retry/deadline |
-| `retry_delay_seconds` | Phân bố thời gian chờ giữa các lần thử |
-| `retry_success_total` | Số thao tác thành công sau retry |
-| `dlt_records_total` | Số record được chuyển tới DLT |
-| `downstream_error_rate` | Tỷ lệ lỗi dịch vụ đang được retry |
-| `consumer_lag` | Lag của consumer group trong lúc retry |
-| `retry_queue_age` | Tuổi record đang chờ trong retry topic |
+| `retry_attempts_total` | Total additional attempts after the initial run |
+| `retry_exhausted_total` | Count of operations exhausting retries/deadline |
+| `retry_delay_seconds` | Distribution of wait times between attempts |
+| `retry_success_total` | Count of operations succeeding after retry |
+| `dlt_records_total` | Count of records moved to DLT |
+| `downstream_error_rate` | Error rate of the service being retried |
+| `consumer_lag` | Consumer group lag during retries |
+| `retry_queue_age` | Age of records waiting in retry topics |
 
-Log nên có event ID, topic, partition, offset, attempt hiện tại, max attempts, exception class, delay và deadline còn lại. Dùng correlation ID để nối các log qua dịch vụ. Tránh log toàn bộ payload hoặc secret.
+Logs should include event ID, topic, partition, offset, current attempt, max attempts, exception class, delay, and remaining deadline. Use correlation IDs to link logs across services. Avoid logging entire payloads or secrets.
 
-Một đợt retry tăng nhanh cùng downstream latency tăng là dấu hiệu hệ thống đang khuếch đại tải. Cần giảm tốc độ, mở circuit breaker hoặc tạm dừng luồng phụ thuộc thay vì tăng số retry.
+A rapid spike in retries alongside rising downstream latency indicates load amplification. Slow down traffic, trip circuit breakers, or pause dependent flows instead of increasing retry counts.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Retry không dừng | Không đặt attempt limit hoặc exception bị phân loại retryable quá rộng | Đặt `maxAttempts`, deadline và danh sách lỗi retry rõ ràng |
-| Nhiều client retry cùng thời điểm | Dùng backoff cố định hoặc exponential không jitter | Thêm full/equal jitter và cap |
-| Downstream càng retry càng quá tải | Retry budget quá lớn hoặc retry lồng nhau | Giới hạn tỷ lệ retry, deadline, circuit breaker và một tầng retry chính |
-| Payment bị thực hiện hai lần | Retry thao tác không idempotent sau timeout mơ hồ | Dùng idempotency key ổn định và dedup ở hệ thống đích |
-| Kafka Producer gửi duplicate | Ứng dụng gọi `send()` mới sau lỗi không rõ kết quả | Dùng producer retry nội bộ/idempotence; giữ event ID nếu republish ở tầng nghiệp vụ |
-| Consumer partition bị chặn lâu | Blocking retry kéo dài hoặc poison message | Giới hạn retry/backoff, recover sang DLT hoặc dùng retry topic khi ordering cho phép |
-| Event sau được xử lý trước event lỗi | Non-blocking retry đưa event lỗi sang topic khác | Dùng blocking retry hoặc sequence/version để kiểm soát ordering |
-| DLT publish thất bại | Topic đích thiếu partition, serializer sai hoặc broker lỗi | Kiểm tra DLT topology, serializer, ACL và không đánh dấu recover thành công khi publish thất bại |
-| Record DLT không được xử lý | Không có owner, alert hoặc quy trình replay | Thiết lập dashboard, retention, runbook và replay có kiểm soát |
+| Retries never stop | No attempt limit or overly broad retryable exception classification | Set `maxAttempts`, deadline, and explicit retryable error list |
+| Many clients retry simultaneously | Fixed backoff or exponential backoff without jitter | Add full/equal jitter and a cap |
+| Downstream grows more overloaded with retries | Oversized retry budget or nested retries | Cap retry ratios, enforce deadlines, circuit breakers, and single primary retry layer |
+| Payment executed twice | Retrying non-idempotent operation after ambiguous timeout | Use stable idempotency keys and target-side deduplication |
+| Kafka Producer sends duplicates | Application issues new `send()` after ambiguous failure | Rely on producer internal retry/idempotence; preserve event ID on business-level republish |
+| Consumer partition stalled for long periods | Prolonged blocking retry or poison message | Bound retries/backoff, recover to DLT, or use retry topics if ordering permits |
+| Later event processed before failing event | Non-blocking retry moves failing event to another topic | Use blocking retry or sequence/version guards to enforce ordering |
+| DLT publish fails | Target topic lacks partitions, wrong serializer, or broker outage | Verify DLT topology, serializer, ACLs, and never mark recovery successful on publish failure |
+| DLT records pile up unhandled | No owner, alerting, or replay runbook | Establish dashboards, retention, runbooks, and controlled replay |
 
-## 17. Checklist thiết kế bounded retry
+## 17. Bounded Retry Design Checklist
 
-- Phân loại rõ lỗi transient, permanent và lỗi cần điều tra.
-- Định nghĩa `maxAttempts` là tổng lần thử hay số retries sau lần đầu.
-- Đặt per-attempt timeout và total deadline.
-- Dùng exponential backoff có cap khi sự cố có thể kéo dài.
-- Thêm jitter để phân tán retry giữa nhiều client.
-- Tôn trọng `Retry-After` nhưng vẫn giữ retry budget.
-- Chỉ retry side effect khi có idempotency key hoặc cơ chế dedup phù hợp.
-- Với Kafka Producer, ưu tiên retry nội bộ và `delivery.timeout.ms`; tránh application retry mù.
-- Với Kafka Consumer, chọn blocking retry hay retry topic theo yêu cầu ordering và poll interval.
-- Phân loại exception non-retryable và cấu hình DLT/recoverer.
-- Không retry lồng nhau ở mọi tầng.
-- Theo dõi attempt, delay, retry success/exhausted, consumer lag và DLT.
-- Có runbook sửa nguyên nhân và replay DLT an toàn.
-- Kiểm thử outage, timeout mơ hồ, poison message và downstream phục hồi trong staging.
+- Clearly classify transient errors, permanent errors, and errors requiring investigation.
+- Clarify whether `maxAttempts` means total attempts or retries after the first run.
+- Set per-attempt timeouts and an overall deadline.
+- Use capped exponential backoff when outages may persist.
+- Add jitter to spread retries across multiple clients.
+- Honor `Retry-After` while staying within the retry budget.
+- Only retry side effects protected by an idempotency key or appropriate deduplication.
+- For Kafka Producer, prefer internal retries and `delivery.timeout.ms`; avoid blind application retries.
+- For Kafka Consumer, choose blocking retry or retry topics based on ordering and poll interval constraints.
+- Classify non-retryable exceptions and configure a DLT/recoverer.
+- Avoid nested retries across every layer.
+- Track attempts, delays, retry success/exhausted counts, consumer lag, and DLT.
+- Maintain runbooks to fix root causes and safely replay DLT records.
+- Test outages, ambiguous timeouts, poison messages, and downstream recovery in staging.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Bounded retry cần giới hạn số lần thử và thời gian tổng. Exponential backoff tăng khoảng chờ theo cấp số nhân; jitter phân tán thời điểm retry để tránh thundering herd. Retry chỉ dành cho lỗi có khả năng phục hồi và side effect phải idempotent vì timeout không luôn cho biết thao tác đã xảy ra hay chưa.
+Bounded retries must cap both attempt counts and total duration. Exponential backoff grows wait intervals exponentially; jitter disperses retry timing to prevent thundering herds. Retries apply only to recoverable errors, and side effects must be idempotent because timeouts do not tell you whether an operation succeeded.
 
-Kafka Producer đã có retry nội bộ được kiểm soát bởi `delivery.timeout.ms` và idempotence. Kafka Consumer cần chọn blocking retry hoặc retry topic theo yêu cầu ordering; lỗi hết retry nên được recover vào DLT có quy trình xử lý rõ ràng. Kết hợp attempt limit, deadline, backoff cap, jitter, retry budget và quan sát vận hành giúp hệ thống phục hồi lỗi tạm thời mà không khuếch đại sự cố.
+The Kafka Producer has built-in retries governed by `delivery.timeout.ms` and idempotence. Kafka Consumers must choose between blocking retries and retry topics based on ordering needs; records exhausting retries should be recovered into a DLT with a clear handling process. Combining attempt limits, deadlines, backoff caps, jitter, retry budgets, and operational observability enables recovery from transient failures without amplifying incidents.

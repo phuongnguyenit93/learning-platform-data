@@ -1,26 +1,26 @@
-# Đo độ trễ, tỷ lệ lỗi và tốc độ tải lên hoặc tải xuống
+# Measuring Latency, Error Rate, and Upload or Download Throughput
 
-> **Chương:** Quan sát hệ thống
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Xây dựng observability cho Sonatype Nexus Repository từ góc nhìn client, reverse proxy, request logs, metrics và upstream; đo latency, error rate, request/byte throughput cho download/upload và biến dữ liệu thành dashboard, alert, SLI/SLO.
+> **Chapter:** System Observability
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Build observability for Sonatype Nexus Repository from the perspectives of clients, reverse proxies, request logs, metrics, and upstreams; measure latency, error rate, and request/byte throughput for downloads/uploads; and turn data into dashboards, alerts, and SLIs/SLOs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt usage metrics, health checks và performance metrics.
-2. Xác định điểm đo latency từ client, ingress, Nexus và upstream.
-3. Tính request rate, error rate và latency percentiles.
-4. Đo tốc độ download/upload theo bytes và thời gian, có phân biệt hướng truyền.
-5. Thu thập Prometheus metrics và Nexus request/outbound logs theo đúng version.
-6. Thiết kế dashboard để phân biệt lỗi client, Nexus, reverse proxy, storage và upstream.
-7. Đặt alert theo SLI/SLO, tránh cảnh báo dựa trên một mẫu nhỏ.
-8. Thực hiện bài lab đo tải Maven/npm/Docker và diễn giải kết quả.
+After this lesson, you can:
+1. Distinguish between usage metrics, health checks, and performance metrics.
+2. Identify latency measurement points across clients, ingress, Nexus, and upstreams.
+3. Calculate request rate, error rate, and latency percentiles.
+4. Measure download/upload speeds by bytes and duration, distinguishing transfer direction.
+5. Collect Prometheus metrics and Nexus request/outbound logs according to the exact version.
+6. Design dashboards that distinguish client, Nexus, reverse proxy, storage, and upstream issues.
+7. Set alerts based on SLIs/SLOs while avoiding alerting on small sample sizes.
+8. Perform a lab measuring Maven/npm/Docker load and interpret the results.
 
-**Nguyên tắc:** đo bằng request thực tế và bytes thực tế. Tổng request trong Usage Center không phải số lần download; p95 latency không thể suy ra từ average; throughput của một HTTP response không đại diện toàn bộ tốc độ một package/image nhiều request.
+**Principle:** measure using actual requests and actual bytes. Total requests in Usage Center do not equal download counts; p95 latency cannot be derived from averages; the throughput of a single HTTP response does not represent the overall speed of a multi-request package or image operation.
 
-## 2. Mô hình quan sát end-to-end
+## 2. End-to-End Observability Model
 
-Latency một lần tải artifact có thể đi qua nhiều lớp:
+Latency for a single artifact download can span multiple layers:
 
 ```mermaid
 flowchart LR
@@ -35,113 +35,113 @@ flowchart LR
     M -. collect .-> C
 ```
 
-Trong luồng cache hit, Nexus có thể phục vụ từ blob store mà không gọi upstream. Cache miss cần outbound fetch và có thể bị chi phối bởi DNS, outbound proxy, TLS, upstream latency hoặc rate limit. Upload hosted thường không đi tới upstream nhưng phụ thuộc request body, validation, blob store và metadata/database.
+In a cache hit flow, Nexus can serve from the blob store without calling upstream. A cache miss requires an outbound fetch and may be governed by DNS, outbound proxy, TLS, upstream latency, or rate limits. Hosted uploads usually do not go upstream, but depend on request body, validation, blob store, and metadata/database.
 
-### 2.1. Các góc nhìn đo
+### 2.1. Measurement perspectives
 
-| Điểm đo | Đại lượng | Trả lời câu hỏi |
+| Measurement point | Metrics | Question answered |
 | --- | --- | --- |
-| Client | End-to-end elapsed time, bytes received/sent, retry | Người dùng/CI thực sự chờ bao lâu? |
-| Reverse proxy/LB | Request duration, upstream duration, request/response size, status | Thời gian nằm ở ingress hay upstream? |
-| Nexus request log | HTTP status, bytes sent, total response time, user/client metadata | Nexus xử lý request mất bao lâu? |
-| Nexus outbound log | Remote status, bytes sent/received, response time | Proxy fetch từ upstream mất bao lâu? |
-| Prometheus/JMX metrics | JVM, process, connector, repository/system metrics tùy version | Có nghẽn tài nguyên hoặc xu hướng hệ thống không? |
-| Storage/database | I/O latency, throughput, queue, connection pool | Đọc/ghi blob hay database có bị nghẽn? |
+| Client | End-to-end elapsed time, bytes received/sent, retries | How long do users/CI actually wait? |
+| Reverse proxy/LB | Request duration, upstream duration, request/response size, status | Is time spent at ingress or upstream? |
+| Nexus request log | HTTP status, bytes sent, total response time, user/client metadata | How long did Nexus take to process the request? |
+| Nexus outbound log | Remote status, bytes sent/received, response time | How long did the proxy fetch from upstream take? |
+| Prometheus/JMX metrics | JVM, process, connector, repository/system metrics depending on version | Is there resource saturation or a system trend? |
+| Storage/database | I/O latency, throughput, queue, connection pool | Are blob reads/writes or database operations bottlenecked? |
 
-Không cộng các duration một cách máy móc: một số lớp đo bao gồm thời gian của lớp bên trong. Ví dụ reverse proxy total duration có thể bao gồm toàn bộ thời gian Nexus xử lý request.
+Do not mechanically add durations together: some measurement layers include the time of inner layers. For example, reverse proxy total duration may include the entire time Nexus spent handling the request.
 
-## 3. Định nghĩa SLI và công thức
+## 3. Defining SLIs and Formulas
 
 ### 3.1. Request rate
 
-Request rate là số HTTP requests mỗi giây trong một cửa sổ thời gian:
+Request rate is the number of HTTP requests per second within a time window:
 
 \[
-RPS = \frac{\text{Số request trong cửa sổ}}{\text{Số giây của cửa sổ}}
+RPS = \frac{\text{Number of requests in window}}{\text{Window duration in seconds}}
 \]
 
-Ví dụ 12.000 request trong 5 phút:
+For example, 12,000 requests in 5 minutes:
 
 \[
 RPS = \frac{12000}{300} = 40
 \]
 
-Một lần `docker pull` có thể tạo nhiều request: token challenge, manifest, blob và retry. Vì vậy RPS không tương đương số package/image download.
+A single `docker pull` can generate multiple requests: token challenge, manifest, blobs, and retries. Therefore, RPS is not equivalent to the number of package/image downloads.
 
 ### 3.2. Error rate
 
-Định nghĩa error phải phù hợp với SLI và client semantics. Có thể bắt đầu với:
+Error definitions must align with SLIs and client semantics. You can start with:
 
 \[
-Error\ Rate = \frac{\text{Số response lỗi}}{\text{Tổng request}} \times 100\%
+Error\ Rate = \frac{\text{Number of error responses}}{\text{Total requests}} \times 100\%
 \]
 
-Không mặc định mọi 4xx là lỗi Nexus:
+Do not assume every 4xx is a Nexus fault:
 
-| Status | Diễn giải thường gặp | Đưa vào server error SLI? |
+| Status | Common interpretation | Include in server error SLI? |
 | --- | --- | --- |
-| 2xx | Thành công | Không |
-| 3xx | Redirect | Theo dõi riêng, không mặc định lỗi |
-| 400 | Request/client config sai | Thường tách khỏi server failure |
-| 401/403 | Authentication/authorization | Tách riêng; có thể là lỗi người dùng hoặc cấu hình |
-| 404 | Resource/path không tồn tại hoặc behavior che quyền | Phân loại theo endpoint |
-| 408/429 | Timeout/rate limiting | Theo dõi riêng theo mục tiêu dịch vụ |
-| 5xx | Server/proxy/upstream failure | Thường tính vào availability/error SLI |
+| 2xx | Success | No |
+| 3xx | Redirect | Track separately, not treated as an error by default |
+| 400 | Invalid request/client config | Usually separated from server failures |
+| 401/403 | Authentication/authorization | Track separately; may be user error or misconfiguration |
+| 404 | Resource/path does not exist or permission-hiding behavior | Classify by endpoint |
+| 408/429 | Timeout/rate limiting | Track separately per service objective |
+| 5xx | Server/proxy/upstream failure | Usually counted in availability/error SLI |
 
-Đối với consumer experience, có thể định nghĩa failed artifact operation gồm các request khiến package install/pull thất bại, kể cả 401 do secret hết hạn. Đối với Nexus server reliability, nên tách client auth/config errors khỏi 5xx. Ghi rõ denominator, status classes và excluded routes.
+For consumer experience, you may define failed artifact operations as requests that cause package install/pull failures, including 401s caused by expired secrets. For Nexus server reliability, separate client auth/config errors from 5xx. Clearly document denominators, status classes, and excluded routes.
 
 ### 3.3. Latency percentiles
 
-Latency là thời gian từ lúc request bắt đầu đến khi response hoàn tất theo điểm đo đã chọn. Theo dõi p50, p90, p95 và p99 thay vì chỉ average:
+Latency is the time from when a request starts until the response completes at the chosen measurement point. Track p50, p90, p95, and p99 instead of only averages:
 
-- p50 mô tả request điển hình;
-- p95 cho thấy phần chậm của đa số request;
-- p99 làm lộ tail latency, nhưng nhạy với traffic nhỏ;
-- max hữu ích để điều tra nhưng không ổn định làm SLO.
+- p50 describes typical requests;
+- p95 shows the slow portion of most requests;
+- p99 exposes tail latency, though it is sensitive to low traffic;
+- max is useful for investigations but unstable as an SLO.
 
-Percentile phải tính từ phân phối observations trong cùng cửa sổ/nhóm. Không lấy trung bình p95 từ nhiều node hoặc nhiều phút để ra p95 toàn cụm; cần histogram buckets hoặc raw samples phù hợp.
+Percentiles must be computed from the distribution of observations within the same window/group. Do not average p95 values across multiple nodes or minutes to derive a cluster-wide p95; use histogram buckets or raw samples appropriately.
 
 ### 3.4. Download throughput
 
 \[
-Download\ throughput = \frac{\text{Số bytes response}}{\text{Elapsed seconds}}
+Download\ throughput = \frac{\text{Response bytes}}{\text{Elapsed seconds}}
 \]
 
-Đơn vị thường dùng MB/s hoặc MiB/s. Ghi rõ decimal (MB = 10^6 bytes) hay binary (MiB = 2^20 bytes). Đo ở client phản ánh end-to-end delivery; đo `bytes sent` ở request log phản ánh response body bytes mà Nexus ghi nhận theo semantics của logger.
+Common units are MB/s or MiB/s. Specify whether using decimal (MB = 10^6 bytes) or binary (MiB = 2^20 bytes). Client-side measurement reflects end-to-end delivery; measuring `bytes sent` in the request log reflects response body bytes recorded by Nexus according to the logger's semantics.
 
 ### 3.5. Upload throughput
 
 \[
-Upload\ throughput = \frac{\text{Số bytes request body}}{\text{Elapsed seconds}}
+Upload\ throughput = \frac{\text{Request body bytes}}{\text{Elapsed seconds}}
 \]
 
-Để đo upload, cần request body size/received bytes và thời gian upload. Nexus `request.log` có thể ghi response bytes sent và duration; đừng giả định field đó là upload body size. Dùng reverse proxy/LB access log hoặc client instrumentation có request size/upload duration, rồi correlate với Nexus log bằng request ID, URI và timestamp.
+To measure uploads, you need the request body size/received bytes and upload duration. Nexus `request.log` may log response bytes sent and duration; do not assume that field represents upload body size. Use reverse proxy/LB access logs or client instrumentation with request size/upload duration, then correlate with Nexus logs via request ID, URI, and timestamp.
 
-### 3.6. Tách cache hit và cache miss
+### 3.6. Separating cache hits and cache misses
 
-Đối với proxy repository, đo riêng:
+For proxy repositories, measure separately:
 
-- Cache hit: component đã có trong Nexus, không cần lấy upstream;
-- Cache miss: Nexus phải fetch upstream;
-- Upstream error/timeout: remote không phục vụ được;
-- Revalidation/metadata: request kiểm tra metadata/ETag có thể không truyền toàn bộ artifact.
+- Cache hit: component is already in Nexus, no upstream fetch needed;
+- Cache miss: Nexus must fetch upstream;
+- Upstream error/timeout: remote cannot serve the request;
+- Revalidation/metadata: requests checking metadata/ETags that may not transfer the full artifact.
 
-Nếu gộp các nhóm, một upstream chậm có thể làm latency dashboard tăng dù cache-hit latency bình thường.
+If these groups are combined, a slow upstream can make the latency dashboard spike even when cache-hit latency is normal.
 
-## 4. Nexus metrics endpoint và Prometheus
+## 4. Nexus Metrics Endpoints and Prometheus
 
-Nexus Repository có thể export metrics ở định dạng Prometheus. Endpoint phụ thuộc version:
+Nexus Repository can export metrics in Prometheus format. Endpoints depend on version:
 
 | Nexus version | Prometheus metrics path |
 | --- | --- |
-| Trước 3.81.0 | `/service/metrics/prometheus` |
-| 3.81.0 trở lên | `/service/rest/metrics/prometheus` |
+| Before 3.81.0 | `/service/metrics/prometheus` |
+| 3.81.0 and later | `/service/rest/metrics/prometheus` |
 
-Endpoint yêu cầu privilege `nx-metrics-all` theo tài liệu Prometheus hiện hành. Tài liệu Support cũng mô tả `/service/rest/metrics/*` yêu cầu administrator hoặc user có `nx-metrics-all`. Cấp riêng scrape identity với đúng quyền metrics; không dùng admin token cho Prometheus.
+The endpoint requires the `nx-metrics-all` privilege according to current Prometheus documentation. Support documentation also notes `/service/rest/metrics/*` requires an administrator or a user with `nx-metrics-all`. Assign a dedicated scrape identity with exact metrics permissions; do not use an admin token for Prometheus.
 
-### 4.1. Ví dụ scrape config
+### 4.1. Scrape config example
 
-Ví dụ dưới đây dùng endpoint Nexus 3.81+; thay hostname/port/auth theo deployment:
+The example below uses the Nexus 3.81+ endpoint; adjust hostname/port/auth per deployment:
 
 ```yaml
 scrape_configs:
@@ -158,9 +158,9 @@ scrape_configs:
       password_file: /etc/prometheus/secrets/nexus-metrics-password
 ```
 
-Đây là ví dụ cơ bản. Trong production, nên dùng secret management của Prometheus/secret file mount, kiểm tra TLS CA, không để password trong config được commit và bảo đảm endpoint metrics không public.
+This is a basic example. In production, use Prometheus secret management/secret file mounts, verify TLS CAs, avoid committing passwords in config, and ensure the metrics endpoint is not public.
 
-### 4.2. Kiểm tra endpoint thủ công
+### 4.2. Manual endpoint check
 
 ```bash
 curl --fail --silent --show-error \
@@ -168,131 +168,131 @@ curl --fail --silent --show-error \
   https://nexus.example.internal/service/rest/metrics/prometheus
 ```
 
-Ví dụ dùng Basic auth để minh họa. Authentication scheme có thể khác theo cấu hình. Không bật shell tracing hoặc lưu output có secret.
+The example uses Basic auth for illustration. Authentication schemes may differ by configuration. Do not enable shell tracing or save output containing secrets.
 
-### 4.3. JSON metrics và status endpoints
+### 4.3. JSON metrics and status endpoints
 
-Support documentation hiện ghi Nexus 3.81+ có các endpoint metrics:
+Current Support documentation states Nexus 3.81+ provides these metrics endpoints:
 
-| Endpoint | Mục đích | Quyền |
+| Endpoint | Purpose | Privilege |
 | --- | --- | --- |
-| `/service/rest/metrics/data` | JSON formatted metric data | Admin hoặc `nx-metrics-all` / metrics permission theo version |
-| `/service/rest/metrics/ping` | Kiểm tra HTTP connector còn sống | Metrics permission |
-| `/service/rest/metrics/threads` | Chụp thread dump | Metrics permission; thao tác nhạy cảm, bảo vệ chặt |
-| `/service/rest/metrics/prometheus` | Metrics Prometheus | Metrics permission |
+| `/service/rest/metrics/data` | JSON formatted metric data | Admin or `nx-metrics-all` / metrics permission per version |
+| `/service/rest/metrics/ping` | Check if HTTP connector is alive | Metrics permission |
+| `/service/rest/metrics/threads` | Capture thread dump | Metrics permission; sensitive operation, protect strictly |
+| `/service/rest/metrics/prometheus` | Prometheus metrics | Metrics permission |
 
-Trước 3.81, path dùng prefix `/service/metrics/*`. Status endpoints `/service/rest/v1/status` và `/status/writable` có lịch sử hỗ trợ riêng; `/status/check` yêu cầu authentication với quyền thích hợp và có thể trả 200 dù một số checks thất bại. Đọc mô tả endpoint của version đang chạy, không chỉ dựa status code.
+Prior to 3.81, paths used the `/service/metrics/*` prefix. Status endpoints `/service/rest/v1/status` and `/status/writable` have their own support history; `/status/check` requires authentication with appropriate privileges and can return 200 even if some checks fail. Read the endpoint documentation for the running version instead of relying solely on status codes.
 
-Không scrape thread dump liên tục. Thread dump là dữ liệu chẩn đoán có thể chứa thông tin nội bộ và tạo tải.
+Do not scrape thread dumps continuously. Thread dumps contain diagnostic data that may expose internal details and generate load.
 
-### 4.4. Metrics có sẵn không đồng nghĩa đã có mọi SLI
+### 4.4. Available metrics do not guarantee every SLI exists
 
-Prometheus endpoint có thể expose JVM, process, connector và Nexus metrics tùy release. Không giả định mọi bản Nexus cung cấp histogram HTTP request latency hoặc upload bytes với cùng tên metric. Trước khi viết PromQL:
+The Prometheus endpoint may expose JVM, process, connector, and Nexus metrics depending on the release. Do not assume every Nexus version provides HTTP request latency histograms or upload bytes with the same metric names. Before writing PromQL:
 
-1. Scrape một sample từ instance.
-2. Xem metric names, type (counter/gauge/histogram) và labels.
-3. Ghi version/edition.
-4. Kiểm tra cardinality và labels có chứa username/path không.
-5. Chỉ dùng `rate()` cho counter.
-6. Nếu thiếu request histogram, thu latency từ reverse proxy/request logs hoặc instrument client.
+1. Scrape a sample from the instance.
+2. Inspect metric names, types (counter/gauge/histogram), and labels.
+3. Record the version/edition.
+4. Check cardinality and whether labels contain usernames/paths.
+5. Use `rate()` only on counters.
+6. If request histograms are missing, gather latency from reverse proxy/request logs or client instrumentation.
 
-Không bịa metric name dựa trên tên dashboard khác phiên bản.
+Do not invent metric names based on dashboards from other versions.
 
-## 5. Request logs: nguồn chi tiết cho latency và throughput
+## 5. Request Logs: Detailed Source for Latency and Throughput
 
-Sonatype lưu log trong `$data-dir/log/`. Các log quan trọng:
+Sonatype stores logs in `$data-dir/log/`. Key logs:
 
-| Log | Dữ liệu chính | Dùng để |
+| Log | Key data | Used for |
 | --- | --- | --- |
-| `request.log` | Inbound HTTP request: timestamp, client IP, authenticated user, user-agent, status, bytes sent, total response time | Latency/error/response bytes theo request |
-| `outbound-request.log` | Outbound HTTP: time, user, method, URL, status, bytes sent/received, response time, thread ID | Proxy fetch và upstream performance |
-| `nexus.log` | Startup/shutdown, application activity, warning, error, debug | Correlate lỗi application |
-| `tasks/*.log` | Log riêng của scheduled/system tasks | Cleanup, compact, repair và background task |
-| `audit.log` | Login, permission changes và sensitive operational events khi auditing bật | Security/administrative event |
-| `jvm.log` | JVM stdout/stderr và thread dumps khi được trigger | Chẩn đoán JVM |
+| `request.log` | Inbound HTTP requests: timestamp, client IP, authenticated user, user-agent, status, bytes sent, total response time | Per-request latency/errors/response bytes |
+| `outbound-request.log` | Outbound HTTP: time, user, method, URL, status, bytes sent/received, response time, thread ID | Proxy fetches and upstream performance |
+| `nexus.log` | Startup/shutdown, application activity, warnings, errors, debug | Correlating application errors |
+| `tasks/*.log` | Per-task logs for scheduled/system tasks | Cleanup, compact, repair, and background tasks |
+| `audit.log` | Logins, permission changes, and sensitive operational events when auditing is enabled | Security/administrative events |
+| `jvm.log` | JVM stdout/stderr and thread dumps when triggered | JVM diagnostics |
 
 ### 5.1. Inbound request log
 
-`request.log` là nguồn quan trọng để đo performance HTTP repository endpoint. Log có thông tin response status, bytes sent và total response time cùng user/client metadata. Có thể tổng hợp theo:
+`request.log` is a key source for measuring HTTP repository endpoint performance. It records response status, bytes sent, and total response time along with user/client metadata. You can aggregate by:
 
 - Repository path/format;
-- HTTP method và status class;
-- User hoặc service identity (đảm bảo privacy);
+- HTTP method and status class;
+- User or service identity (while protecting privacy);
 - Client subnet/user-agent;
 - Time bucket;
 - Response bytes;
 - Response duration.
 
-Field layout có thể thay đổi theo version/logging configuration. Đọc parser theo format thực tế, không giả định cột cố định.
+Field layouts can change across versions/logging configurations. Parse according to the actual format rather than assuming fixed columns.
 
 ### 5.2. Outbound request log
 
-`outbound-request.log` được giới thiệu từ Nexus 3.59.0 theo tài liệu Support. Log này cho biết Nexus gọi remote URL nào, status, bytes sent/received và response time. Mặc định tài liệu hiện hành nêu log rotate hàng ngày và giữ lịch sử 90 ngày; xác minh retention/config tại instance.
+`outbound-request.log` was introduced in Nexus 3.59.0 according to Support documentation. It shows which remote URLs Nexus called, status, bytes sent/received, and response time. Current documentation states the log rotates daily and retains 90 days by default; verify retention/config on your instance.
 
-Dùng log này để phân biệt:
+Use this log to distinguish:
 
-- Remote chậm;
-- Outbound proxy chậm hoặc trả lỗi;
-- TLS/DNS/connectivity failure;
+- Slow remote;
+- Slow or erroring outbound proxy;
+- TLS/DNS/connectivity failures;
 - Remote rate limiting;
-- Request gửi tới host ngoài dự kiến.
+- Requests sent to unexpected hosts.
 
-Không bật verbose request/response logging ở mức cao lâu dài nếu chưa đánh giá dữ liệu nhạy cảm và log volume.
+Do not keep verbose request/response logging enabled at high levels long-term without evaluating sensitive data and log volume.
 
 ### 5.3. Correlation
 
-Để ghép một request inbound với outbound fetch:
+To correlate an inbound request with an outbound fetch:
 
-1. Đồng bộ NTP trên client, proxy, Nexus và collector.
-2. Ghi timestamp với timezone rõ.
-3. Dùng request ID/correlation header nếu reverse proxy và logging có hỗ trợ.
-4. Đối chiếu thread ID/URI/host và khoảng thời gian.
-5. Mask credential/query token trong log tập trung.
+1. Synchronize NTP across clients, proxies, Nexus, and collectors.
+2. Record timestamps with explicit timezones.
+3. Use a request ID/correlation header if supported by reverse proxies and logging.
+4. Cross-check thread ID/URI/host and time windows.
+5. Mask credentials/query tokens in centralized logs.
 
-Không phải mọi version có correlation ID xuyên suốt. Khi thiếu ID, dùng timestamp, endpoint, client identity, URI và thread information cẩn trọng.
+Not every version supports an end-to-end correlation ID. When missing, carefully combine timestamp, endpoint, client identity, URI, and thread information.
 
 ### 5.4. Log Viewer
 
-Nexus UI có Log Viewer trong Settings → Logs. Tài liệu Sonatype nêu user có `nx-all` privilege có thể xem log qua UI; trong HA deployment, Log Viewer không có sẵn trong UI và log được lưu riêng từng node. Với HA, cần thu log từ từng node/volume vào hệ thống tập trung.
+The Nexus UI includes Log Viewer under Settings → Logs. Sonatype documentation notes that users with the `nx-all` privilege can view logs via the UI; in HA deployments, Log Viewer is unavailable in the UI and logs are stored per node. In HA, collect logs from each node/volume into a centralized system.
 
-## 6. Dashboard: latency, error rate và throughput
+## 6. Dashboards: Latency, Error Rate, and Throughput
 
-### 6.1. Dashboard cấp dịch vụ
+### 6.1. Service-level dashboard
 
-Dashboard tổng quan nên có:
+An overview dashboard should include:
 
-| Panel | Metric/SLI | Nhóm |
+| Panel | Metric/SLI | Group |
 | --- | --- | --- |
 | Request rate | Requests/s | Inbound |
 | 5xx error rate | 5xx / total requests | Inbound |
 | 4xx breakdown | 401, 403, 404, 429 | Client/auth/rate |
 | Latency | p50/p95/p99 | Inbound |
-| Download throughput | Response bytes/s và per-download MB/s | Inbound |
-| Upload throughput | Request bytes/s và per-upload MB/s | Inbound |
+| Download throughput | Response bytes/s and per-download MB/s | Inbound |
+| Upload throughput | Request bytes/s and per-upload MB/s | Inbound |
 | Upstream latency | Outbound response time p95 | Outbound |
 | Upstream error rate | Outbound 4xx/5xx/connect errors | Outbound |
 | JVM | Heap, GC, threads, CPU | Runtime |
 | Storage | Blob I/O latency/throughput/capacity | Data |
-| Task health | Duration, failure, last successful run | Background |
+| Task health | Duration, failures, last successful run | Background |
 
-Phân tách theo repository format/type khi cần. Không đưa username, full package path hoặc arbitrary URL làm Prometheus labels nếu tạo cardinality cao; các dimension chi tiết phù hợp log analytics hơn.
+Break down by repository format/type when needed. Do not put usernames, full package paths, or arbitrary URLs into Prometheus labels if they create high cardinality; fine-grained dimensions belong in log analytics.
 
-### 6.2. Dashboard theo client experience
+### 6.2. Client-experience dashboard
 
-Với Maven/npm/Docker, hiển thị:
+For Maven/npm/Docker, display:
 
 - Resolve/pull/install duration;
-- Số request trong một package operation;
+- Number of requests in a package operation;
 - Bytes transferred;
-- Cache hit/miss nếu log/metrics hỗ trợ;
-- Retry và timeout;
-- HTTP status cuối cùng của operation.
+- Cache hit/miss if supported by logs/metrics;
+- Retries and timeouts;
+- Final HTTP status of the operation.
 
-Đo ở client giúp phát hiện vấn đề mà server request log không thể hiểu trọn vẹn, ví dụ Maven resolve gồm hàng trăm metadata/POM/JAR requests hoặc Docker pull gồm nhiều manifest/layer requests.
+Client-side measurement catches issues that server request logs cannot fully reflect—for example, a Maven resolve involving hundreds of metadata/POM/JAR requests or a Docker pull with multiple manifest/layer requests.
 
-### 6.3. Tính latency percentiles từ histogram
+### 6.3. Computing latency percentiles from histograms
 
-Nếu scrape metrics có histogram HTTP duration (xác nhận metric name trước), PromQL dạng tổng quát:
+If scraped metrics include an HTTP duration histogram (confirm the metric name first), general PromQL syntax is:
 
 ```promql
 histogram_quantile(
@@ -301,17 +301,17 @@ histogram_quantile(
 )
 ```
 
-`<http_request_duration_seconds_bucket>` là placeholder. Thay bằng histogram metric có thật trên instance hoặc instrument từ reverse proxy. Không chạy nguyên văn với placeholder.
+`<http_request_duration_seconds_bucket>` is a placeholder. Replace it with the real histogram metric on your instance or instrument it from the reverse proxy. Do not run verbatim with placeholders.
 
-### 6.4. Request rate và error ratio
+### 6.4. Request rate and error ratio
 
-Với counter request có labels status/method/repository, công thức tổng quát:
+With a request counter having status/method/repository labels, general formulas are:
 
 ```promql
 sum(rate(<http_requests_total>[5m]))
 ```
 
-Error ratio cho 5xx:
+Error ratio for 5xx:
 
 ```promql
 sum(rate(<http_requests_total>{status=~"5.."}[5m]))
@@ -319,37 +319,37 @@ sum(rate(<http_requests_total>{status=~"5.."}[5m]))
 sum(rate(<http_requests_total>[5m]))
 ```
 
-Đây là template. Nếu request log được export qua Loki/Elastic thay vì Prometheus, dùng query tương ứng trên log metrics. Chuẩn hóa status label và loại trừ health checks/static UI requests nếu SLI không tính chúng.
+This is a template. If request logs are exported via Loki/Elastic instead of Prometheus, use the corresponding query on log metrics. Normalize status labels and exclude health checks/static UI requests if the SLI excludes them.
 
 ### 6.5. Throughput
 
-Với byte counter:
+With a byte counter:
 
 ```promql
 sum(rate(<nexus_response_bytes_total>[5m]))
 ```
 
-Với upload body bytes, cần metric/proxy log có request bytes received:
+For upload body bytes, you need a metric/proxy log containing request bytes received:
 
 ```promql
 sum(rate(<http_request_body_bytes_total>[5m]))
 ```
 
-Metric trong dấu `<...>` là placeholder, không phải tên metric Nexus đảm bảo có sẵn. Nếu chưa có byte counters, tính từ request/proxy logs hoặc client telemetry.
+Metrics in `<...>` are placeholders, not guaranteed Nexus metric names. If byte counters are unavailable, compute from request/proxy logs or client telemetry.
 
-## 7. Đo tốc độ download
+## 7. Measuring Download Speed
 
-### 7.1. Theo từng response
+### 7.1. Per response
 
-Client nên ghi:
+Clients should record:
 
-- Start timestamp và end timestamp;
+- Start timestamp and end timestamp;
 - HTTP status;
-- Total bytes thực nhận;
+- Actual total bytes received;
 - Retry count;
 - URL/repository/format;
-- Cache state nếu biết;
-- Client environment và network zone.
+- Cache state if known;
+- Client environment and network zone.
 
 Per-response throughput:
 
@@ -357,203 +357,203 @@ Per-response throughput:
 MB/s = \frac{\text{bytes received}}{\text{duration in seconds} \times 10^6}
 \]
 
-Ví dụ client tải 250 MiB trong 5 giây:
+For example, a client downloading 250 MiB in 5 seconds:
 
 \[
 250 \times 2^{20} / 5 / 10^6 \approx 52.4\ MB/s
 \]
 
-### 7.2. Package operation gồm nhiều requests
+### 7.2. Multi-request package operations
 
-Maven dependency resolve và Docker image pull thường gồm nhiều HTTP requests. Đo operation-level throughput bằng tổng bytes nhận chia cho thời gian toàn bộ operation, không cộng các per-request throughput.
+Maven dependency resolution and Docker image pulls typically consist of many HTTP requests. Measure operation-level throughput by dividing total bytes received by the entire operation duration, rather than summing per-request throughputs.
 
-Ví dụ Docker image 1.2 GiB tải trong 40 giây:
+For example, a 1.2 GiB Docker image downloaded in 40 seconds:
 
 \[
 1.2 \times 2^{30} / 40 \approx 32.2\ MiB/s
 \]
 
-Đây là throughput hiệu dụng phía client; có thể thấp hơn tổng tốc độ các layer do request overlap, retries, decompression, disk write và network contention.
+This is effective client-side throughput; it may be lower than the sum of individual layer speeds due to request overlap, retries, decompression, disk writes, and network contention.
 
-### 7.3. Log bytes sent
+### 7.3. Logged bytes sent
 
-`request.log` ghi bytes sent theo semantics của inbound HTTP logger. Với download response, đây là chỉ số hữu ích để ước lượng bytes server gửi. Đối chiếu với client bytes để nhận diện abort/partial transfer và proxy buffering. Không dùng một response với status 200 làm bằng chứng toàn bộ file đã được client lưu thành công.
+`request.log` logs bytes sent according to the inbound HTTP logger's semantics. For download responses, this is useful for estimating bytes sent by the server. Compare with client bytes to spot aborted/partial transfers and proxy buffering. Do not treat a single 200 response as proof that the entire file was saved successfully by the client.
 
-## 8. Đo tốc độ upload
+## 8. Measuring Upload Speed
 
 ### 8.1. Client-side measurement
 
-Đo thời gian bắt đầu gửi body đến khi nhận kết quả hoàn tất. Ghi bytes được gửi, request ID, response status và retry. Client instrumentation là cách rõ nhất để tính upload operation throughput.
+Measure from the start of sending the body until the completion response is received. Record bytes sent, request ID, response status, and retries. Client instrumentation is the clearest way to measure upload operation throughput.
 
 ### 8.2. Reverse proxy access log
 
-Nếu reverse proxy đứng trước Nexus, cấu hình log fields tương ứng:
+If a reverse proxy sits in front of Nexus, configure corresponding log fields:
 
-- Request body bytes hoặc request length;
+- Request body bytes or request length;
 - Response bytes;
 - Request duration;
 - Upstream response time;
-- Status và upstream status;
+- Status and upstream status;
 - Request ID;
-- Client source và route.
+- Client source and route.
 
-Tên field phụ thuộc NGINX/Envoy/HAProxy/load balancer. Kiểm tra semantics: `$request_length` có thể gồm request line/header/body, không phải body bytes thuần; nếu cần body-only, dùng field/telemetry chính xác của proxy.
+Field names depend on NGINX/Envoy/HAProxy/load balancer. Check semantics: `$request_length` may include the request line/headers/body rather than pure body bytes; if pure body bytes are needed, use the exact proxy field or telemetry.
 
-### 8.3. Upload có thể bị chi phối bởi gì?
+### 8.3. What can govern upload speed?
 
 - Client uplink/network;
-- Reverse proxy body size limit, buffering và timeout;
-- TLS encryption và CPU;
-- Nexus request processing và format validation;
+- Reverse proxy body size limits, buffering, and timeouts;
+- TLS encryption and CPU;
+- Nexus request processing and format validation;
 - Blob store write latency/throughput;
-- Database metadata transaction;
-- Concurrent upload và thread pools;
-- Antivirus/content scanning hoặc lifecycle integration nếu nằm trong path.
+- Database metadata transactions;
+- Concurrent uploads and thread pools;
+- Antivirus/content scanning or lifecycle integration if in the request path.
 
-Phân biệt client-to-proxy duration với proxy-to-Nexus upstream duration để xác định bottleneck.
+Separate client-to-proxy duration from proxy-to-Nexus upstream duration to pinpoint bottlenecks.
 
-## 9. Usage Metrics không phải performance SLI
+## 9. Usage Metrics Are Not Performance SLIs
 
-Nexus Usage Center hiển thị component/request usage tùy Community/Pro edition. Các usage metrics được cập nhật theo chu kỳ, không phải real-time performance dashboard:
+Nexus Usage Center displays component/request usage depending on Community/Pro edition. Usage metrics update periodically and are not a real-time performance dashboard:
 
-- Một số request counts chỉ đếm HTTP requests tới `/repository/*`;
-- Một download component có thể tạo nhiều request;
-- Metadata, Docker token/manifest lookup, upload và browse cũng làm tăng request count;
-- Một số số liệu cập nhật theo giờ, monthly request metrics theo ngày;
-- Usage Center dùng cho quy mô/entitlement review, không thay thế latency/error/throughput monitoring.
+- Some request counts only count HTTP requests to `/repository/*`;
+- One component download can generate multiple requests;
+- Metadata, Docker token/manifest lookups, uploads, and browsing also increment request counts;
+- Some metrics update hourly, while monthly request metrics update daily;
+- Usage Center is for scale/entitlement reviews and does not replace latency/error/throughput monitoring.
 
-Nexus Repository Cloud có egress/storage usage metrics; đó là tổng lượng dữ liệu theo tháng và dung lượng lưu trữ, không phải instantaneous MB/s.
+Nexus Repository Cloud has egress/storage usage metrics; those reflect monthly data totals and storage consumption rather than instantaneous MB/s.
 
-## 10. SLO và cảnh báo
+## 10. SLOs and Alerting
 
-### 10.1. Chọn SLO theo loại operation
+### 10.1. Choosing SLOs by operation type
 
-Không dùng một latency target cho cả health endpoint, Maven metadata, JAR lớn và Docker multi-layer pull. Ví dụ SLO nội bộ có thể tách:
+Do not apply a single latency target across health endpoints, Maven metadata, large JARs, and multi-layer Docker pulls. Example internal SLOs may separate:
 
-| SLI | Mục tiêu ví dụ để thảo luận | Lưu ý |
+| SLI | Example target for discussion | Notes |
 | --- | --- | --- |
-| Repository read availability | 99.9% successful eligible requests trong 30 ngày | Loại client errors có chủ đích nếu policy xác định |
-| Download latency | p95 dưới ngưỡng theo repository/size class | So sánh cùng nhóm kích thước |
-| Upload latency | p95 dưới ngưỡng theo artifact size class | Tách validation/storage time |
-| 5xx error rate | Dưới ngưỡng trong cửa sổ 5 phút | Cần minimum request volume |
-| Upstream proxy health | Outbound success/latency theo remote | Cache hit không kiểm chứng upstream |
+| Repository read availability | 99.9% successful eligible requests over 30 days | Exclude intentional client errors if defined by policy |
+| Download latency | p95 below threshold by repository/size class | Compare within the same size class |
+| Upload latency | p95 below threshold by artifact size class | Separate validation/storage time |
+| 5xx error rate | Below threshold in a 5-minute window | Requires minimum request volume |
+| Upstream proxy health | Outbound success/latency per remote | Cache hits do not verify upstream |
 
-Con số mục tiêu cần đo baseline và thống nhất với consumer teams; bảng không phải SLA Sonatype.
+Targets must be baselined and agreed upon with consumer teams; this table is not a Sonatype SLA.
 
-### 10.2. Alert gợi ý
+### 10.2. Suggested alerts
 
-- 5xx rate vượt threshold liên tục trong nhiều cửa sổ;
-- p95/p99 latency tăng đồng thời với request volume;
-- Download throughput giảm ở client nhưng Nexus response bytes/duration ổn định (gợi ý network/client bottleneck);
-- Upstream error/latency tăng trong khi cache-hit requests bình thường;
-- JVM heap/GC/threads gần giới hạn;
-- Blob store latency/capacity bất thường;
-- Request timeout/429 tăng;
-- Task cleanup/compact kéo dài hoặc fail;
-- Certificate sắp hết hạn.
+- 5xx rate exceeding threshold across consecutive windows;
+- p95/p99 latency rising alongside request volume;
+- Client download throughput dropping while Nexus response bytes/duration stay stable (suggests network/client bottleneck);
+- Upstream error/latency rising while cache-hit requests remain normal;
+- JVM heap/GC/threads approaching limits;
+- Abnormal blob store latency/capacity;
+- Rising request timeouts/429s;
+- Cleanup/compact tasks running long or failing;
+- Certificates nearing expiration.
 
-Alert cần có minimum traffic, `for` duration, runbook link và owner. Tránh alert trên một request thất bại hoặc một p99 không có đủ sample.
+Alerts require minimum traffic, a `for` duration, runbook links, and owners. Avoid alerting on a single failed request or a p99 without sufficient samples.
 
 ### 10.3. Error budget
 
-Với SLO availability 99.9%, error budget trong 30 ngày xấp xỉ 0.1% tổng eligible operations. Theo dõi burn rate ở cửa sổ ngắn và dài để ưu tiên reliability work. Định nghĩa eligible operation và user-visible failure trước khi tính.
+With a 99.9% availability SLO, the 30-day error budget is roughly 0.1% of total eligible operations. Track burn rates across short and long windows to prioritize reliability work. Define eligible operations and user-visible failures before calculating.
 
-## 11. Chẩn đoán theo tín hiệu
+## 11. Diagnosing by Signal
 
-| Quan sát | Khả năng | Hướng kiểm tra |
+| Observation | Possibility | What to check |
 | --- | --- | --- |
-| Client latency cao, Nexus request duration thấp | DNS/TLS/network/client disk/proxy buffering | Client trace, ingress duration, network metrics |
-| Reverse proxy upstream time cao, Nexus time cao | Nexus/storage/database/runtime | Nexus logs, JVM, blob/database metrics |
-| Inbound latency tăng, outbound latency tăng | Upstream/downstream registry chậm | `outbound-request.log`, proxy status, remote health |
-| Cache hit tốt, cache miss chậm | Upstream hoặc egress | DNS, TLS trust, outbound proxy, remote rate limit |
-| 5xx tăng, RPS bình thường | Regression/dependency/storage/runtime | `nexus.log`, request log, task logs |
-| 401/403 tăng | Credentials, token rotation, role changes | Auth logs, CI secrets, audit log |
-| Upload chậm, download bình thường | Blob store writes, request body limits, client uplink | Proxy request size/upstream time, storage write metrics |
-| Download chậm ở một format | Connector/routing/remote metadata/cache | Repository-specific request logs and client trace |
-| Latency tăng khi cleanup/compact | Background I/O contention | `tasks/*.log`, storage I/O, task schedule |
-| HA node lệch latency | Node/network/load balancer/storage path | Per-node logs/metrics, LB routing and data layer |
+| High client latency, low Nexus request duration | DNS/TLS/network/client disk/proxy buffering | Client trace, ingress duration, network metrics |
+| High reverse proxy upstream time, high Nexus time | Nexus/storage/database/runtime | Nexus logs, JVM, blob/database metrics |
+| Inbound latency up, outbound latency up | Slow upstream/downstream registry | `outbound-request.log`, proxy status, remote health |
+| Cache hits healthy, cache misses slow | Upstream or egress | DNS, TLS trust, outbound proxy, remote rate limits |
+| 5xx rising, normal RPS | Regression/dependency/storage/runtime | `nexus.log`, request log, task logs |
+| 401/403 rising | Credentials, token rotation, role changes | Auth logs, CI secrets, audit log |
+| Uploads slow, downloads normal | Blob store writes, request body limits, client uplink | Proxy request size/upstream time, storage write metrics |
+| Downloads slow for one format | Connector/routing/remote metadata/cache | Repository-specific request logs and client traces |
+| Latency rises during cleanup/compact | Background I/O contention | `tasks/*.log`, storage I/O, task schedule |
+| Latency skewed across HA nodes | Node/network/load balancer/storage path | Per-node logs/metrics, LB routing, and data layer |
 
-### 11.1. Ví dụ cache miss chậm
+### 11.1. Example: slow cache miss
 
-1. Client request qua group.
-2. Request log cho thấy endpoint proxy và response duration cao.
-3. Outbound log có cùng khoảng thời gian, remote response chậm/timeout.
-4. Blob store không phải bottleneck trong cùng thời gian.
-5. Kết luận vấn đề thuộc upstream/egress, không phải toàn bộ Nexus request handling.
+1. Client requests through a group.
+2. Request log shows a proxy endpoint and high response duration.
+3. Outbound log in the same timeframe shows slow/timed-out remote responses.
+4. Blob store is not a bottleneck during the same window.
+5. Conclude the issue is upstream/egress, not general Nexus request handling.
 
-### 11.2. Ví dụ upload chậm
+### 11.2. Example: slow upload
 
-1. Client đo upload 800 MiB mất 90 giây.
-2. Reverse proxy ghi request length và upstream time cao.
-3. Nexus response status 201 nhưng tổng duration cao.
-4. Storage telemetry ghi write latency tăng cùng lúc.
-5. Kiểm tra blob store throughput, concurrent uploads, proxy buffering và I/O queue.
+1. Client measures an 800 MiB upload taking 90 seconds.
+2. Reverse proxy records high request length and upstream time.
+3. Nexus returns status 201, but total duration is high.
+4. Storage telemetry shows elevated write latency at the same time.
+5. Inspect blob store throughput, concurrent uploads, proxy buffering, and I/O queues.
 
-Không kết luận storage là nguyên nhân chỉ từ một triệu chứng; cần tương quan theo thời gian và cùng request.
+Do not conclude storage is the root cause from a single symptom alone; correlate by timestamp and the same request.
 
-## 12. Thực hành: đo latency, error rate và throughput
+## 12. Hands-On: Measuring Latency, Error Rate, and Throughput
 
-### Điều kiện lab
+### Lab prerequisites
 
-- Nexus Repository lab/staging;
-- Prometheus và Grafana hoặc log analytics;
-- Scrape identity có `nx-metrics-all`/metrics read privilege;
-- Một Maven/npm/Docker client;
-- Một hosted và một proxy/group repository;
-- Có thể xem `$data-dir/log/request.log`, `outbound-request.log` và Nexus logs;
-- Test artifacts kích thước nhỏ/vừa/lớn không chứa dữ liệu nhạy cảm.
+- Lab/staging Nexus Repository;
+- Prometheus and Grafana or log analytics;
+- Scrape identity with `nx-metrics-all`/metrics read privilege;
+- A Maven/npm/Docker client;
+- One hosted and one proxy/group repository;
+- Access to `$data-dir/log/request.log`, `outbound-request.log`, and Nexus logs;
+- Small/medium/large test artifacts containing no sensitive data.
 
-### Bước A — Thu baseline
+### Step A — Collect baseline
 
-1. Ghi Nexus version/edition và node topology.
-2. Lấy Prometheus metrics endpoint theo version.
-3. Lưu metric names/types và xác nhận scrape target UP.
-4. Thu request.log và outbound-request.log trong thời gian baseline.
-5. Ghi JVM/storage/network baseline.
+1. Record Nexus version/edition and node topology.
+2. Identify the Prometheus metrics endpoint per version.
+3. Save metric names/types and confirm the scrape target is UP.
+4. Collect `request.log` and `outbound-request.log` during the baseline period.
+5. Record JVM/storage/network baselines.
 
-### Bước B — Đo download cache hit
+### Step B — Measure cache-hit downloads
 
-1. Dùng client tải một artifact đã có trong hosted/proxy cache.
-2. Ghi start/end, bytes và status.
-3. Lặp lại nhiều lần với cùng client/network.
-4. Tính p50/p95 và MB/s từ client samples.
-5. Đối chiếu request.log và Nexus metrics.
+1. Use the client to download an artifact already cached in hosted/proxy.
+2. Record start/end, bytes, and status.
+3. Repeat multiple times from the same client/network.
+4. Compute p50/p95 and MB/s from client samples.
+5. Cross-check `request.log` and Nexus metrics.
 
-### Bước C — Đo cache miss
+### Step C — Measure cache misses
 
-1. Chọn dependency test chưa có trong proxy cache.
-2. Tải qua Nexus proxy.
-3. Đối chiếu inbound request với outbound-request.log.
-4. Ghi remote status, bytes received và response time.
-5. Tải lại lần hai để so cache hit.
+1. Pick a test dependency not yet in the proxy cache.
+2. Download via the Nexus proxy.
+3. Correlate the inbound request with `outbound-request.log`.
+4. Record remote status, bytes received, and response time.
+5. Download a second time to compare against cache hit.
 
-### Bước D — Đo upload
+### Step D — Measure uploads
 
-1. Publish artifact test có kích thước được ghi rõ vào hosted.
-2. Ghi client upload bytes/duration.
-3. Thu proxy request length/body bytes và upstream time.
-4. Đối chiếu Nexus request.log status/duration.
-5. Kiểm tra component/asset có được lưu và checksum khớp.
+1. Publish a test artifact of recorded size to hosted.
+2. Record client upload bytes/duration.
+3. Capture proxy request length/body bytes and upstream time.
+4. Cross-check Nexus `request.log` status/duration.
+5. Verify the component/asset is stored and checksums match.
 
-### Bước E — Tạo một lỗi có kiểm soát
+### Step E — Induce a controlled error
 
-1. Dùng identity read-only thử publish vào hosted lab.
-2. Ghi 401/403 và Nexus audit/request logs.
-3. Không tính auth denial là Nexus 5xx failure.
-4. Dùng test endpoint/upstream lab không khả dụng nếu được phép để quan sát 5xx/outbound error.
-5. Khôi phục cấu hình và xác nhận lỗi biến mất.
+1. Use a read-only identity to attempt publishing to lab hosted.
+2. Record the 401/403 and Nexus audit/request logs.
+3. Do not count auth denials as Nexus 5xx failures.
+4. Use an unavailable lab test endpoint/upstream if permitted to observe 5xx/outbound errors.
+5. Restore configuration and verify errors disappear.
 
-### Bước F — Dashboard và alert
+### Step F — Dashboards and alerts
 
-1. Tạo panels RPS, status classes và latency percentiles.
-2. Tạo upload/download throughput riêng.
-3. Phân biệt cache hit/miss và upstream response time.
-4. Thiết lập alert có threshold, duration, min traffic và owner.
-5. Gắn dashboard/runbook vào release/operations documentation.
+1. Build panels for RPS, status classes, and latency percentiles.
+2. Build separate panels for upload/download throughput.
+3. Distinguish cache hits/misses and upstream response times.
+4. Configure alerts with thresholds, duration, minimum traffic, and owners.
+5. Link dashboards/runbooks to release/operations documentation.
 
-### Phiếu nghiệm thu
+### Acceptance Form
 
-| Hạng mục | Kết quả | Evidence |
+| Item | Result | Evidence |
 | --- | --- | --- |
 | Prometheus scrape | PASS/FAIL | Target status/scrape sample |
 | Metrics version path | PASS/FAIL | Nexus version and endpoint |
@@ -565,38 +565,38 @@ Không kết luận storage là nguyên nhân chỉ từ một triệu chứng; 
 | Dashboard | PASS/FAIL | Panel screenshot/link |
 | Alerts | PASS/FAIL | Rule evaluation evidence |
 
-**Tiêu chí đạt:** đo được latency distribution, request error ratio, download và upload throughput; phân biệt cache hit/miss và inbound/outbound; metric names/path khớp version; 4xx/5xx được phân loại; dashboard có runbook.
+**Passing criteria:** measure latency distribution, request error ratio, download and upload throughput; distinguish cache hits/misses and inbound/outbound; match metric names/paths to version; classify 4xx/5xx; link dashboards to runbooks.
 
-## 13. Best practices và giới hạn
+## 13. Best Practices and Limitations
 
-- Scrape metrics qua private management/monitoring network; không expose metrics endpoint public.
-- Dùng dedicated metrics identity, chỉ cấp quyền đọc metrics.
-- Không dùng admin credential trong Prometheus.
-- Giữ log tập trung với timestamp/timezone đồng bộ.
-- Tránh label cardinality cao từ username, package path, request ID hoặc arbitrary URL.
-- Sampling/retention phù hợp volume; bảo vệ request logs vì có thể chứa path/user/IP.
-- Không bật debug logging lâu dài trên production nếu chưa đánh giá overhead.
-- Đo operation ở client cho Maven/npm/Docker thay vì coi mỗi HTTP request là một download.
-- Phân tách upload body bytes và response bytes.
-- So sánh cùng size class và cùng network zone.
-- Theo dõi theo node trong HA; không gom log của một node rồi suy cho toàn cluster.
-- Kiểm tra metrics schema sau upgrade Nexus.
+- Scrape metrics over a private management/monitoring network; never expose metrics endpoints publicly.
+- Use a dedicated metrics identity with metrics-read privileges only.
+- Do not use admin credentials in Prometheus.
+- Centralize logs with synchronized timestamps/timezones.
+- Avoid high-cardinality labels from usernames, package paths, request IDs, or arbitrary URLs.
+- Match sampling/retention to volume; protect request logs as they may contain paths/users/IPs.
+- Do not leave debug logging enabled long-term in production without evaluating overhead.
+- Measure client-side operations for Maven/npm/Docker instead of treating each HTTP request as one download.
+- Separate upload body bytes from response bytes.
+- Compare within the same size class and network zone.
+- Monitor per node in HA; do not aggregate one node's logs to infer the whole cluster.
+- Verify metrics schemas after Nexus upgrades.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-Đối chiếu theo Nexus Repository version và deployment model đang chạy:
+Verify against the Nexus Repository version and deployment model you run:
 
-1. [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html): Prometheus metrics endpoint, path change ở Nexus 3.81 và `nx-metrics-all` privilege.
-2. [Sonatype — Logging](https://help.sonatype.com/en/logging.html): `request.log`, `outbound-request.log`, `nexus.log`, task/audit logs và Log Viewer.
-3. [Sonatype Support — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository): status và metrics endpoints theo version.
-4. [Sonatype — Service Metrics Data API](https://help.sonatype.com/en/service-metrics-data-api.html): JSON usage metrics và privilege.
-5. [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): cách tính request/component usage và giới hạn diễn giải.
-6. [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): usage/scale metrics và Community/Pro distinctions.
-7. [Sonatype Support — Debug Outbound HTTP Requests](https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3): outbound request log từ 3.59.0 và cách chẩn đoán upstream.
-8. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile calculation và histogram aggregation.
+1. [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html): Prometheus metrics endpoint, path change in Nexus 3.81, and `nx-metrics-all` privilege.
+2. [Sonatype — Logging](https://help.sonatype.com/en/logging.html): `request.log`, `outbound-request.log`, `nexus.log`, task/audit logs, and Log Viewer.
+3. [Sonatype Support — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository): status and metrics endpoints by version.
+4. [Sonatype — Service Metrics Data API](https://help.sonatype.com/en/service-metrics-data-api.html): JSON usage metrics and privileges.
+5. [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): how request/component usage is counted and interpretation limits.
+6. [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): usage/scale metrics and Community/Pro distinctions.
+7. [Sonatype Support — Debug Outbound HTTP Requests](https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3): outbound request log since 3.59.0 and upstream diagnostics.
+8. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile calculation and histogram aggregation.
 
-## 15. Tổng kết
+## 15. Summary
 
-Đo latency, error rate và throughput cho Nexus cần kết hợp client telemetry, reverse proxy, Nexus request/outbound logs và Prometheus metrics. Request log cho biết status, bytes sent và response duration; outbound-request log giúp đo upstream; Prometheus giúp quan sát runtime/system metrics. Endpoint Prometheus đổi ở Nexus 3.81, và scrape identity cần quyền metrics riêng.
+Measuring latency, error rate, and throughput for Nexus requires combining client telemetry, reverse proxies, Nexus request/outbound logs, and Prometheus metrics. Request logs provide status, bytes sent, and response duration; outbound-request logs help measure upstream; Prometheus provides runtime/system metrics. The Prometheus endpoint changed in Nexus 3.81, and the scrape identity requires dedicated metrics permissions.
 
-Đừng nhầm Usage Center với performance SLI: request count không phải download count, average không thay p95, response bytes không phải upload body bytes và một Docker pull không phải một HTTP request. Đo operation ở client, correlate với logs, tách cache hit/miss và dùng dashboard/alerts theo persona và repository. Khi định nghĩa rõ denominator, status classes, percentile window và byte direction, nhóm vận hành có thể xác định bottleneck ở client, ingress, Nexus, storage hay upstream và hành động dựa trên bằng chứng.
+Do not confuse Usage Center with performance SLIs: request count is not download count, averages do not replace p95, response bytes are not upload body bytes, and a Docker pull is not a single HTTP request. Measure client operations, correlate with logs, separate cache hits/misses, and build dashboards/alerts by persona and repository. With clear denominators, status classes, percentile windows, and byte directions, operations teams can isolate bottlenecks across clients, ingress, Nexus, storage, or upstreams and act on evidence.

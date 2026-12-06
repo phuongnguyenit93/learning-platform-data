@@ -1,71 +1,71 @@
-# Xử lý EntityNotFoundException khi tham chiếu không còn hợp lệ
+# Handling EntityNotFoundException When a Reference Is No Longer Valid
 
-Trong JPA, một đối tượng tham chiếu tới entity khác **không nhất thiết đồng nghĩa bản ghi được tham chiếu đang tồn tại trong database tại thời điểm truy cập**. Khi sử dụng `EntityManager.getReference()` hoặc một quan hệ lazy, provider có thể tạo một **reference/proxy** trước khi cần truy vấn toàn bộ state. Nếu sau đó ứng dụng thực sự cần nạp entity nhưng hàng tương ứng không tồn tại, JPA có thể ném **`jakarta.persistence.EntityNotFoundException`**.
+In JPA, having a Java reference to another entity **does not necessarily mean the referenced record exists in the database at the time of access**. When using `EntityManager.getReference()` or a lazy relationship, the provider can create a **reference/proxy** before needing to query the full state. If the application later needs to load the entity and the corresponding row does not exist, JPA can throw **`jakarta.persistence.EntityNotFoundException`**.
 
-Một tình huống điển hình:
+A typical scenario:
 
 ```java
 Customer customer = em.getReference(Customer.class, 404L);
 
-// Ở thời điểm này, một provider có thể chưa SELECT khách hàng.
+// At this point, a provider may not have run SELECT for the customer yet.
 String name = customer.getName();
 
-// Nếu Customer #404 không tồn tại, thao tác tải state có thể ném
+// If Customer #404 does not exist, loading state may throw
 // EntityNotFoundException.
 ```
 
-Điều cần hiểu đầu tiên là: **`getReference()` không phải một phép xác nhận tồn tại đáng tin cậy**, và một proxy hợp lệ về mặt Java không đảm bảo foreign key/row phía database vẫn hợp lệ.
+The first thing to understand is: **`getReference()` is not a reliable existence check**, and a valid Java proxy does not guarantee the database foreign key/row is still valid.
 
-Bài **“Xử lý EntityNotFoundException khi tham chiếu không còn hợp lệ”** thuộc chương **Lỗi và phục hồi** của chủ đề **Data Persistence Relational Access ORM JPA**. Bài hướng dẫn xác định nguồn exception, phân biệt với các lỗi gần giống, quản lý transaction sau failure, chuyển lỗi thành phản hồi nghiệp vụ phù hợp, sửa dữ liệu mồ côi và phòng ngừa bằng foreign key, cùng các bài integration test thực tế.
+This article **"Handling EntityNotFoundException When a Reference Is No Longer Valid"** belongs to the **Errors and Recovery** chapter of the **Data Persistence Relational Access ORM JPA** topic. It covers identifying exception sources, distinguishing similar errors, managing transactions after failure, translating errors into appropriate business responses, fixing orphaned data and preventing them with foreign keys, along with practical integration tests.
 
-Các ví dụ dùng Java 17+, Jakarta Persistence 3.x (`jakarta.persistence`), SQL quan hệ, JUnit 5; ví dụ Spring Data JPA/Hibernate được đánh dấu riêng. Với JPA 2.x cũ, package tương ứng là `javax.persistence`. Những chi tiết về SQL được phát, thời điểm khởi tạo proxy và exception được framework bọc phụ thuộc JPA provider/transaction manager, nên bài phân biệt rõ **contract JPA** với **hành vi triển khai**.
+Examples use Java 17+, Jakarta Persistence 3.x (`jakarta.persistence`), relational SQL, and JUnit 5; Spring Data JPA/Hibernate examples are labeled separately. For legacy JPA 2.x, the corresponding package is `javax.persistence`. Details of emitted SQL, proxy initialization timing, and framework exception wrapping depend on the JPA provider/transaction manager, so the article clearly distinguishes the **JPA contract** from **implementation behavior**.
 
 ---
 
-## 1. Bản chất của EntityNotFoundException
+## 1. Nature of EntityNotFoundException
 
-`EntityNotFoundException` là một loại `PersistenceException` dùng cho trường hợp JPA cần truy cập một entity/reference nhưng không tìm thấy persistent entity tương ứng theo điều kiện được mong đợi.
+`EntityNotFoundException` is a `PersistenceException` subtype used when JPA needs to access an entity/reference and cannot find the corresponding persistent entity under the expected conditions.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityNotFoundException;
 ```
 
-Khả năng quan sát thường gặp:
+Common observable sequence:
 
-1. `getReference(Customer.class, id)` được gọi với ID chưa có row.
-2. JPA trả về một reference được trì hoãn truy vấn dữ liệu, hoặc phát hiện thiếu row ngay tại lời gọi.
-3. Ứng dụng truy cập một thuộc tính cần nạp state của Customer.
-4. Provider không thể nạp row Customer đó.
-5. `EntityNotFoundException` được phát ra.
+1. `getReference(Customer.class, id)` is called with an ID that has no row.
+2. JPA returns a reference that defers querying data, or detects the missing row right at the call.
+3. The application accesses a property requiring the Customer's state to be loaded.
+4. The provider cannot load that Customer row.
+5. `EntityNotFoundException` is thrown.
 
-Một nguồn khác là một quan hệ `@ManyToOne(fetch = FetchType.LAZY)` chứa foreign key trỏ tới hàng không còn tồn tại, đặc biệt khi schema thiếu foreign key thật hoặc đã có dữ liệu mồ côi.
+Another source is a `@ManyToOne(fetch = FetchType.LAZY)` association holding a foreign key that points to a row no longer existing, especially when the schema lacks a real foreign key or already contains orphaned data.
 
-**Exception không có nghĩa mọi lệnh đọc không tìm thấy entity đều phải ném lỗi.** `EntityManager.find()` với một ID không tồn tại thông thường trả về `null`, trong khi `getReference()` mang hợp đồng khác.
+**The exception does not mean every read that fails to find an entity must throw an error.** `EntityManager.find()` with a non-existent ID normally returns `null`, whereas `getReference()` carries a different contract.
 
-### Từ khóa cần ghi nhớ
+### Key Terms to Remember
 
-- **Reference:** đại diện cho một entity identity, có thể chưa nạp state.
-- **Proxy/lazy initialization:** cơ chế triển khai trì hoãn truy vấn DB.
-- **Dangling reference:** khóa tham chiếu trỏ tới entity không tồn tại hoặc không thể resolve.
-- **Database foreign key:** ràng buộc có thể ngăn dangling reference được commit.
-- **Transaction failure:** sau lỗi persistence, transaction có thể bị đánh dấu rollback-only; không nên tiếp tục unit of work như chưa có gì xảy ra.
+- **Reference:** represents an entity identity whose state may not yet be loaded.
+- **Proxy/lazy initialization:** an implementation mechanism that defers DB queries.
+- **Dangling reference:** a reference key pointing to a non-existent or unresolvable entity.
+- **Database foreign key:** a constraint capable of preventing dangling references from being committed.
+- **Transaction failure:** after a persistence error, the transaction may be marked rollback-only; do not continue the unit of work as if nothing happened.
 
-## 2. Phân biệt `find()` và `getReference()`
+## 2. Distinguishing `find()` and `getReference()`
 
-| Đặc điểm | `EntityManager.find(Entity.class, id)` | `EntityManager.getReference(Entity.class, id)` |
+| Characteristic | `EntityManager.find(Entity.class, id)` | `EntityManager.getReference(Entity.class, id)` |
 | --- | --- | --- |
-| Ý định chính | Tìm entity theo ID | Lấy reference đại diện cho identity |
-| Nếu row không tồn tại | Thông thường trả `null` | Có thể ném `EntityNotFoundException` khi gọi hoặc khi state được truy cập |
-| Có thể tránh tải state ngay? | Có thể tận dụng L1/L2 nhưng ý định là tìm entity | Có, được thiết kế để có thể trì hoãn tải |
-| Có thể dùng làm kiểm tra tồn tại? | Phù hợp hơn trong context mới, nhưng vẫn có race | **Không** |
-| Kết quả có thể là proxy? | Có thể tùy provider/mapping | Thường có lazy reference/proxy |
-| Có ngăn transaction khác xóa row sau đó? | Không | Không |
-| Có tự kiểm tra quyền hoặc tenant? | Không | Không |
-| Có tự thay FK constraint? | Không | Không |
+| Primary intent | Find entity by ID | Obtain a reference representing the identity |
+| If row does not exist | Normally returns `null` | May throw `EntityNotFoundException` on call or when state is accessed |
+| Can avoid immediate state load? | May leverage L1/L2, though intent is finding the entity | Yes, designed to allow deferred loading |
+| Can be used as existence check? | More suitable in a fresh context, though races still apply | **No** |
+| Can result be a proxy? | Possible depending on provider/mapping | Usually returns a lazy reference/proxy |
+| Prevents another transaction from deleting the row later? | No | No |
+| Checks authorization or tenant automatically? | No | No |
+| Replaces an FK constraint automatically? | No | No |
 
-Ví dụ:
+Example:
 
 ```java
 Customer found = em.find(Customer.class, 404L);
@@ -75,7 +75,7 @@ if (found == null) {
 }
 ```
 
-So với:
+Compared to:
 
 ```java
 Customer reference = em.getReference(
@@ -83,17 +83,17 @@ Customer reference = em.getReference(
     404L
 );
 
-// Không nên coi dòng trên là bằng chứng
-// Customer #404 hiện tồn tại trong DB.
+// Do not treat the line above as proof that
+// Customer #404 currently exists in the DB.
 ```
 
-Nếu business logic cần xác nhận Customer tồn tại, còn hoạt động và thuộc đúng tenant, nên **tìm, kiểm tra và áp dụng nghiệp vụ rõ ràng** thay vì lấy một proxy rồi hy vọng provider sẽ xác nhận hộ.
+If business logic needs to confirm that the Customer exists, is active, and belongs to the right tenant, **find, validate, and apply business rules explicitly** rather than grabbing a proxy and hoping the provider validates it for you.
 
-## 3. Vì sao JPA cung cấp `getReference()`?
+## 3. Why Does JPA Provide `getReference()`?
 
-Có những trường hợp ứng dụng chỉ cần **entity identity** để thiết lập một association, không cần toàn bộ state của entity liên quan.
+There are cases where the application only needs **entity identity** to set an association, without needing the full state of the related entity.
 
-Ví dụ tạo PurchaseOrder thuộc Customer:
+Example creating a PurchaseOrder belonging to a Customer:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -107,21 +107,21 @@ order.setCustomer(customer);
 em.persist(order);
 ```
 
-Một provider có thể dùng customerId để đặt foreign key mà không chạy SELECT toàn bộ Customer. Điều này có thể tiết kiệm query trong trường hợp ID đã được xác minh từ nguồn đáng tin và nghiệp vụ không cần đọc Customer.
+A provider can use `customerId` to populate the foreign key without running a full SELECT on Customer. This can save a query when the ID is already verified from a trusted source and business logic does not need to read Customer.
 
-Nhưng sự tối ưu đó có đánh đổi:
+However, that optimization involves trade-offs:
 
-- `getReference()` có thể chưa xác minh Customer tồn tại.
-- Nếu không có FK thật, một order có thể lưu ID tham chiếu mồ côi.
-- Nếu có FK, DB có thể từ chối INSERT ở `flush()` hoặc `commit()`.
-- Nếu chỉ đọc reference sau khi Customer đã bị xóa, `EntityNotFoundException` có thể xuất hiện.
-- Nếu nghiệp vụ cần trạng thái `Customer.active`, reference-by-ID không đủ để kiểm tra.
+- `getReference()` may not have verified that Customer exists.
+- Without a real FK, an order could persist an orphaned reference ID.
+- With an FK, the DB may reject the INSERT at `flush()` or `commit()`.
+- If the reference is only read after Customer was deleted, `EntityNotFoundException` can occur.
+- If business logic needs `Customer.active` state, reference-by-ID is insufficient to check it.
 
-**`getReference()` là công cụ làm việc với identity, không phải một API xác thực đầu vào.**
+**`getReference()` is a tool for working with identity, not an input validation API.**
 
-## 4. Một entity model dùng xuyên suốt
+## 4. A Running Entity Model
 
-Ta dùng Customer và PurchaseOrder:
+We use `Customer` and `PurchaseOrder`:
 
 ```java
 import jakarta.persistence.*;
@@ -202,7 +202,7 @@ public class PurchaseOrder {
 }
 ```
 
-DDL ý tưởng:
+Conceptual DDL:
 
 ```sql
 CREATE TABLE customers (
@@ -223,50 +223,50 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-DDL có thể khác theo DB dialect và ID/version strategy. Đây là mô hình để giải thích lỗi, không phải migration tự động áp được nguyên văn trên mọi database.
+DDL may vary by DB dialect and ID/version strategy. This model illustrates error behavior, not a migration to apply verbatim on every database.
 
-### Điểm đáng chú ý
+### Notable Points
 
-- `@ManyToOne(fetch = LAZY)` cho phép trì hoãn tải Customer.
-- `optional = false` và `nullable = false` mô tả quan hệ bắt buộc trong mapping.
-- **Ràng buộc SQL `FOREIGN KEY` được triển khai thật** mới bảo vệ tham chiếu khi writers dùng native SQL/JDBC.
-- `@Version` xử lý optimistic concurrency của từng entity, không phải một phép kiểm tra Customer tồn tại.
-- Một Customer không còn active vẫn là một entity **có tồn tại**; `EntityNotFoundException` không phải lỗi nghiệp vụ “khách hàng chưa hoạt động”.
+- `@ManyToOne(fetch = LAZY)` allows deferring loading of Customer.
+- `optional = false` and `nullable = false` describe a required relationship in the mapping.
+- **An actually deployed SQL `FOREIGN KEY` constraint** is what protects references when writers use native SQL/JDBC.
+- `@Version` handles optimistic concurrency per entity, not Customer existence checks.
+- An inactive Customer is still an entity that **exists**; `EntityNotFoundException` is not the business error "customer is inactive."
 
 ---
 
-## 5. Timeline: reference được tạo trước khi lỗi xuất hiện
+## 5. Timeline: Reference Created Before the Error Appears
 
-Ví dụ provider hỗ trợ lazy proxy:
+Example with a provider supporting lazy proxies:
 
 ```text
 Transaction A
    │
    ├─ em.getReference(Customer, 404)
    │       │
-   │       └─ proxy/reference với identity 404
-   │          (có thể chưa SELECT)
+   │       └─ proxy/reference with identity 404
+   │          (may not SELECT yet)
    │
    ├─ order.setCustomer(reference)
    │
    ├─ em.persist(order)
    │
-   ├─ một bước khác cần customer.getDisplayName()
+   ├─ another step needs customer.getDisplayName()
    │       │
    │       └─ SELECT Customer WHERE id=404
    │                       │
-   │                       └─ Không có row
+   │                       └─ No row
    │
    └─ EntityNotFoundException
 ```
 
-Một implementation có thể phát `EntityNotFoundException` **ngay tại `getReference()`** nếu nó chọn xác minh row sớm. Vì vậy các tests và handler không nên dựa vào giả định exception luôn xuất hiện đúng ở getter.
+An implementation may throw `EntityNotFoundException` **right at `getReference()`** if it chooses eager row verification. Therefore, tests and handlers should not assume the exception always surfaces specifically at the getter.
 
-Một implementation cũng có thể giữ reference nhưng **lỗi database FK** xuất hiện khi order được INSERT, trước khi có ai gọi `customer.getDisplayName()`. Hai lỗi phản ánh hai kiểm tra khác nhau.
+An implementation may also hold the reference and instead trigger a **database FK error** when the order is inserted, before anyone calls `customer.getDisplayName()`. Those two failures reflect two different checks.
 
-## 6. `getId()` có làm proxy khởi tạo không?
+## 6. Does `getId()` Initialize the Proxy?
 
-Nhiều provider, nhất là Hibernate với một số kiểu proxy, có thể trả identifier từ reference mà không truy vấn toàn bộ entity:
+Many providers, particularly Hibernate with certain proxy modes, can return the identifier from a reference without querying the full entity:
 
 ```java
 Customer reference = em.getReference(
@@ -276,15 +276,15 @@ Customer reference = em.getReference(
 Long id = reference.getId();
 ```
 
-Tuy nhiên, **không dựa vào thao tác lấy ID như một phép chứng minh tồn tại hoặc một trigger tải row portable**. Cách proxy định nghĩa getters, bytecode enhancement, access type và provider behavior có thể khác.
+However, **do not rely on reading the ID as proof of existence or as a portable row-loading trigger**. How proxies define getters, bytecode enhancement, access types, and provider behavior can vary.
 
-Nếu muốn kiểm tra reference thực sự được resolve, phải thực hiện thao tác có contract tải state tương ứng trong môi trường thực tế; còn nếu mục tiêu chỉ là tồn tại, hãy dùng một phép tìm với business checks rõ ràng.
+If you want to test whether a reference actually resolves, execute an operation whose contract loads the corresponding state in the real environment; if the goal is existence checking, use a lookup with explicit business checks.
 
-Một API cũng không nên trả về entity proxy rồi mong JSON serializer tự lựa chọn đúng mốc kiểm tra tồn tại.
+An API also should not return an entity proxy and rely on the JSON serializer to pick the right moment to verify existence.
 
-## 7. Một FK bị hỏng sẽ biểu hiện thế nào?
+## 7. How Does a Broken FK Manifest?
 
-Giả sử schema legacy không có foreign key:
+Suppose a legacy schema lacks a foreign key:
 
 ```text
 customers:
@@ -293,10 +293,10 @@ customers:
 purchase_orders:
   id=500, customer_id=99
 
-customers id=99: KHÔNG TỒN TẠI
+customers id=99: DOES NOT EXIST
 ```
 
-Khi load PurchaseOrder #500:
+When loading PurchaseOrder #500:
 
 ```java
 PurchaseOrder order = em.find(
@@ -307,40 +307,40 @@ PurchaseOrder order = em.find(
 Customer customer = order.getCustomer();
 ```
 
-Tùy provider và mapping, `getCustomer()` có thể trả lazy reference cho ID 99. Khi truy cập:
+Depending on the provider and mapping, `getCustomer()` may return a lazy reference for ID 99. When accessed:
 
 ```java
 String name = customer.getDisplayName();
 ```
 
-JPA phải cố lấy state Customer #99. Vì không có row, `EntityNotFoundException` (hoặc exception provider-specific được translation) có thể xảy ra.
+JPA must try to load state for Customer #99. Because no row exists, `EntityNotFoundException` (or a translated provider-specific exception) can occur.
 
-**Order #500 vẫn tồn tại.** Nếu API đang GET order và lỗi xuất hiện khi nạp Customer, việc trả “order không tồn tại” là sai về ngữ nghĩa. Đây thường là **lỗi toàn vẹn dữ liệu tham chiếu** cần giám sát và sửa nguồn.
+**Order #500 still exists.** If an API is executing GET order and the error happens while loading Customer, returning "order not found" is semantically wrong. This is usually a **referential data integrity error** that needs monitoring and source remediation.
 
-## 8. Tại sao dữ liệu mồ côi có thể tồn tại?
+## 8. Why Can Orphaned Data Exist?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Schema production chưa tạo FK thật, dù Java có `@ManyToOne`.
-2. FK bị disable trong giai đoạn import dữ liệu.
-3. Dữ liệu legacy có trước khi constraint được thêm.
-4. Batch JDBC/native SQL ghi `customer_id` không hợp lệ.
-5. Customer bị xóa bằng script bên ngoài khi constraint không hoạt động.
-6. Một hệ thống khác ghi trực tiếp vào database.
-7. Dữ liệu được di chuyển hoặc đồng bộ không đầy đủ giữa databases.
-8. Đọc từ replica chưa đồng bộ, hoặc consistency window làm row liên quan chưa thấy được.
-9. Provider/cache/persistence context giữ reference cũ trong khi trạng thái database đã thay đổi.
-10. Mapping trỏ sai schema/table/tenant hoặc định danh không khớp.
-11. Soft-delete filters khiến hàng vật lý vẫn tồn tại nhưng không được resolve theo cách query/provider đang dùng.
-12. Logic ứng dụng lạm dụng `getReference()` để gán quan hệ từ ID do client gửi mà không có policy kiểm tra.
+1. Production schema never created a real FK, even though Java has `@ManyToOne`.
+2. The FK was disabled during a data import phase.
+3. Legacy data predated adding the constraint.
+4. Batch JDBC/native SQL wrote an invalid `customer_id`.
+5. Customer was deleted by an external script while the constraint was inactive.
+6. Another system writes directly to the database.
+7. Data was migrated or synced incompletely across databases.
+8. Reading from a lagging replica, or a consistency window prevents seeing the related row yet.
+9. Provider/cache/persistence context holds an old reference while database state changed.
+10. Mapping points to the wrong schema/table/tenant, or identifiers mismatch.
+11. Soft-delete filters leave the physical row present yet unresolvable via the active query/provider path.
+12. Application logic abuses `getReference()` to assign relationships from client-supplied IDs without validation policy.
 
-Không phải nguyên nhân nào cũng tạo ra đúng cùng exception. Một số trường hợp sẽ báo DB FK violation, `OptimisticLockException`, `LazyInitializationException` hoặc lỗi tenant access thay vì `EntityNotFoundException`.
+Not every cause produces the exact same exception class. Some cases will throw a DB FK violation, `OptimisticLockException`, `LazyInitializationException`, or tenant access error instead of `EntityNotFoundException`.
 
-Đừng kết luận “database có orphan” chỉ dựa trên class exception; cần điều tra entity identity, SQL, transaction và mappings.
+Do not conclude "the database has orphans" based solely on the exception class; investigate entity identity, SQL, transactions, and mappings.
 
-## 9. Tìm dữ liệu mồ côi bằng SQL
+## 9. Finding Orphaned Data with SQL
 
-Với hai bảng ví dụ:
+With the two example tables:
 
 ```sql
 SELECT
@@ -353,20 +353,20 @@ WHERE o.customer_id IS NOT NULL
   AND c.id IS NULL;
 ```
 
-Câu SQL trả về các PurchaseOrders có `customer_id` nhưng không có Customer cùng ID.
+This SQL returns PurchaseOrders that have a `customer_id` without a matching Customer ID.
 
-Đây là một **data-quality query**, không phải biện pháp tự sửa. Khi phát hiện rows:
+This is a **data-quality query**, not an auto-fix mechanism. When rows are detected:
 
-- Xác định chúng có bị tạo bởi import/job cụ thể không.
-- Kiểm tra có thiếu constraint trong migration không.
-- Xác minh dữ liệu có bị xóa hợp lệ theo chính sách hay không.
-- Kiểm tra replicated/partitioned/tenant databases đúng context.
-- Xác định restore Customer, reassign Order hoặc xử lý dữ liệu theo business decision.
-- Sau cleanup, thêm FK và giám sát integrity.
+- Determine whether they were created by a specific import/job.
+- Check whether a migration is missing a constraint.
+- Verify whether data was legitimately deleted per policy.
+- Check replicated/partitioned/tenant databases in the right context.
+- Decide whether to restore Customer, reassign Order, or remediate per business decision.
+- After cleanup, add the FK and monitor integrity.
 
-**Không tự sửa `customer_id` thành bất kỳ Customer ID nào chỉ để exception biến mất.** Việc gắn nhầm Customer có thể gây sai dữ liệu giao dịch và vi phạm quyền riêng tư.
+**Do not blindly overwrite `customer_id` with an arbitrary Customer ID just to make the exception disappear.** Linking the wrong Customer corrupts transaction records and violates privacy.
 
-## 10. `optional = false` có ngăn orphan không?
+## 10. Does `optional = false` Prevent Orphans?
 
 Annotation:
 
@@ -378,9 +378,9 @@ Annotation:
 private Customer customer;
 ```
 
-biểu đạt một association bắt buộc ở mapping level.
+expresses a required association at the mapping level.
 
-Nó không tự chứng minh database production đã được tạo FK. Thêm:
+It does not prove the production database actually has an FK created. Adding:
 
 ```java
 @JoinColumn(
@@ -389,23 +389,23 @@ Nó không tự chứng minh database production đã được tạo FK. Thêm:
 )
 ```
 
-có thể giúp DDL generation/mapping, nhưng **schema đang chạy mới là nguồn sự thật**.
+can assist DDL generation/mapping, yet **the running schema is the source of truth**.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Điều bảo vệ |
+| Mechanism | What it protects |
 | --- | --- |
-| `optional = false` | Ý định quan hệ không được null trong object mapping |
-| `@JoinColumn(nullable = false)` | Metadata nullability cột, hỗ trợ tạo DDL |
-| `@NotNull` trên property | Bean Validation khi được kích hoạt |
-| SQL `customer_id NOT NULL` | Cột không chứa SQL NULL |
-| SQL `FOREIGN KEY(customer_id) REFERENCES customers(id)` | ID trỏ tới parent tồn tại theo DB constraint semantics |
+| `optional = false` | Intent that the relationship cannot be null in object mapping |
+| `@JoinColumn(nullable = false)` | Column nullability metadata, assists DDL generation |
+| `@NotNull` on property | Bean Validation when enabled |
+| SQL `customer_id NOT NULL` | Column cannot store SQL NULL |
+| SQL `FOREIGN KEY(customer_id) REFERENCES customers(id)` | ID points to an existing parent per DB constraint semantics |
 
-Một cột `customer_id NOT NULL` vẫn có thể chứa 99 khi bảng customers không có 99 **nếu thiếu FK**. NOT NULL và FOREIGN KEY không hoán đổi cho nhau.
+A `customer_id NOT NULL` column can still hold 99 when `customers` has no 99 **if the FK is missing**. NOT NULL and FOREIGN KEY are not interchangeable.
 
-## 11. Foreign key là hàng rào quan trọng nhất
+## 11. Foreign Keys Are the Most Important Guardrail
 
-Với ràng buộc:
+With the constraint:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -414,33 +414,33 @@ FOREIGN KEY (customer_id)
 REFERENCES customers(id);
 ```
 
-database có thể ngăn INSERT/UPDATE order trỏ tới Customer không có row, và kiểm soát DELETE parent khi còn rows tham chiếu theo referential action.
+the database can reject INSERT/UPDATE of an order pointing to a non-existent Customer, and control parent DELETE when referencing rows exist per the referential action.
 
-Lợi ích:
+Benefits:
 
-- Bảo vệ kể cả các writers ngoài JPA.
-- Tránh orphan do gán ID sai.
-- Ngăn xóa parent làm quan hệ mất integrity khi `ON DELETE` action phù hợp.
-- Làm lỗi xuất hiện ở thời điểm ghi thay vì đợi lazy navigation của một request khác.
-- Cung cấp hợp đồng dữ liệu rõ cho import/migration.
+- Protects even non-JPA writers.
+- Prevents orphans from invalid ID assignment.
+- Prevents deleting parents in a way that breaks integrity when an appropriate `ON DELETE` action is set.
+- Surfaces the error at write time rather than waiting for lazy navigation on another request.
+- Establishes a clear data contract for imports/migrations.
 
-### Ranh giới của FK
+### Boundaries of an FK
 
-Foreign key **không** thay thế:
+A foreign key **does not** replace:
 
-- Kiểm tra Customer active.
+- Checking whether Customer is active.
 - Authorization/tenant scoping.
-- Business rule không được đặt Order cho Customer bị suspended.
-- Soft-delete policy.
-- Transaction isolation/locking cho quy tắc phức tạp.
-- Kiểm tra dữ liệu từ replica đọc chậm.
-- Chính sách archive hoặc GDPR deletion.
+- Business rules forbidding placing Orders for a suspended Customer.
+- Soft-delete policies.
+- Transaction isolation/locking for complex rules.
+- Handling stale reads from lagging replicas.
+- Archiving or GDPR deletion policies.
 
-FK trả lời câu hỏi “ID được tham chiếu có hợp lệ theo ràng buộc database không?”, không trả lời mọi câu hỏi nghiệp vụ.
+An FK answers "is the referenced ID valid under database constraints?", not every business question.
 
-## 12. Tại sao một FK đúng có thể cho lỗi khác EntityNotFoundException?
+## 12. Why Can a Valid FK Produce a Different Error Than EntityNotFoundException?
 
-Giả sử:
+Suppose:
 
 ```java
 Customer ghost = em.getReference(
@@ -457,40 +457,40 @@ em.persist(order);
 em.flush();
 ```
 
-Nếu ứng dụng **chưa đọc state của ghost**, provider có thể chỉ dùng ID 404 cho `customer_id`. Khi INSERT order, database thấy FK trỏ row không có và từ chối.
+If the application **has not read `ghost`'s state**, the provider may simply use ID 404 for `customer_id`. When inserting the order, the database sees the FK points to a missing row and rejects it.
 
-Kết quả có thể là một `PersistenceException` có cause SQL FK constraint violation, không phải `EntityNotFoundException`.
+The outcome may be a `PersistenceException` whose cause is an SQL FK constraint violation, not `EntityNotFoundException`.
 
-Vậy:
+Thus:
 
-- **Lỗi khi giải tham chiếu:** thường biểu hiện `EntityNotFoundException`.
-- **Lỗi khi lưu foreign key trỏ ID thiếu:** thường biểu hiện database integrity/foreign-key violation.
-- **Lỗi khi parent bị xóa trong transaction khác:** có thể biểu hiện lock/constraint/concurrency exception theo schedule.
+- **Error when dereferencing:** often manifests as `EntityNotFoundException`.
+- **Error when saving a foreign key to a missing ID:** often manifests as a database integrity/foreign-key violation.
+- **Error when parent is deleted in another transaction:** may manifest as a lock/constraint/concurrency exception depending on schedule.
 
-Không chỉ bắt `EntityNotFoundException` rồi cho rằng đã xử lý mọi trường hợp “Customer không tồn tại”.
+Do not catch only `EntityNotFoundException` and assume every "Customer does not exist" case is covered.
 
 ---
 
-## 13. Phân biệt `EntityNotFoundException` và các lỗi gần giống
+## 13. Distinguishing `EntityNotFoundException` from Similar Errors
 
-| Lỗi/cơ chế | Tình huống điển hình | Hướng xử lý |
+| Error/mechanism | Typical scenario | Handling direction |
 | --- | --- | --- |
-| `EntityNotFoundException` | Reference/proxy không resolve được entity | Xác định ID, nguồn reference, rollback, kiểm tra integrity |
-| `EntityManager.find(...) == null` | Tra cứu ID không có row | Chuyển thành domain NotFound/404 nếu phù hợp |
-| `NoResultException` | `getSingleResult()` không tìm thấy row | Xử lý kết quả query trống theo API |
-| `NonUniqueResultException` | `getSingleResult()` có nhiều kết quả | Sửa query/unique business invariant |
-| `OptimisticLockException` | Version/state stale khi ghi | Rollback, reload, xử lý conflict/retry có kiểm soát |
-| `TransactionRequiredException` | Cần transaction active nhưng không có | Sửa transaction boundary |
-| `LazyInitializationException` (Hibernate) | Truy cập lazy proxy ngoài Session/context phù hợp | Sửa fetch/DTO/service boundary, không mặc định row mất |
-| SQL FK violation | INSERT/UPDATE/DELETE vi phạm referential constraint | Xác định constraint, sửa write path/data |
-| `EntityExistsException` | Persist identity đã tồn tại theo context/DB | Xử lý duplicate identity/unique conflict |
-| Access denied/tenant mismatch | Caller không được xem entity | Authorization/tenant mapping, không coi là orphan mặc định |
+| `EntityNotFoundException` | Reference/proxy cannot resolve entity | Identify ID, reference source, roll back, check integrity |
+| `EntityManager.find(...) == null` | ID lookup finds no row | Translate to domain NotFound/404 if appropriate |
+| `NoResultException` | `getSingleResult()` finds no row | Handle empty query result per API contract |
+| `NonUniqueResultException` | `getSingleResult()` finds multiple results | Fix query / unique business invariant |
+| `OptimisticLockException` | Stale version/state on write | Roll back, reload, handle conflict / controlled retry |
+| `TransactionRequiredException` | Active transaction needed but absent | Fix transaction boundary |
+| `LazyInitializationException` (Hibernate) | Lazy proxy accessed outside valid Session/context | Fix fetch/DTO/service boundary; do not assume row is gone |
+| SQL FK violation | INSERT/UPDATE/DELETE violates referential constraint | Identify constraint, fix write path/data |
+| `EntityExistsException` | Persisting an identity that already exists in context/DB | Handle duplicate identity/unique conflict |
+| Access denied / tenant mismatch | Caller not allowed to view entity | Authorization/tenant mapping; do not treat as orphan by default |
 
-**Tên exception là tín hiệu, không phải toàn bộ chẩn đoán.** Hãy xem khi nào nó phát sinh và dữ liệu thực tế ở database.
+**An exception name is a signal, not the full diagnosis.** Inspect when it occurred and the actual database data.
 
-## 14. `NoResultException` không giống `EntityNotFoundException`
+## 14. `NoResultException` Is Not the Same as `EntityNotFoundException`
 
-Một query:
+A query:
 
 ```java
 Customer customer = em.createQuery(
@@ -500,15 +500,15 @@ Customer customer = em.createQuery(
  .getSingleResult();
 ```
 
-Nếu không có result, tùy API/version JPA có thể ném:
+If there is no result, depending on the JPA API/version it may throw:
 
 ```java
 jakarta.persistence.NoResultException
 ```
 
-Điều đó khác việc có một reference rồi **không thể resolve persistent entity**.
+That differs from holding a reference and **failing to resolve the persistent entity**.
 
-Một cách tránh exception cho lookup:
+One way to avoid exceptions for lookups:
 
 ```java
 Customer customer = em.find(
@@ -521,7 +521,7 @@ if (customer == null) {
 }
 ```
 
-Hoặc Spring Data:
+Or Spring Data:
 
 ```java
 Customer customer = repository.findById(customerId)
@@ -530,69 +530,69 @@ Customer customer = repository.findById(customerId)
     );
 ```
 
-Điều này giúp business intent rõ: caller tìm Customer ID và không thấy. Nhưng vẫn cần transaction/locking/constraints nếu Customer có thể bị xóa sau bước kiểm tra.
+This clarifies business intent: the caller looked up the Customer ID and did not find it. Transactions/locking/constraints are still needed if the Customer could be deleted after the check.
 
-## 15. `LazyInitializationException` không đồng nghĩa row đã mất
+## 15. `LazyInitializationException` Does Not Mean the Row Is Lost
 
-Với Hibernate:
+With Hibernate:
 
 ```java
 PurchaseOrder order = service.loadOrder(id);
 
-// Transaction/Session đã đóng.
+// Transaction/Session is already closed.
 String name = order.getCustomer().getDisplayName();
 ```
 
-Nếu association lazy chưa initialized và không còn Session thích hợp, có thể ném:
+If the lazy association is uninitialized and no valid Session remains, it may throw:
 
 ```java
 org.hibernate.LazyInitializationException
 ```
 
-Ở đây database **có thể vẫn chứa Customer hợp lệ**; chỉ là ứng dụng đã cố truy cập lazy state ngoài lifecycle của persistence context.
+Here the database **may still contain a valid Customer**; the application simply tried to access lazy state outside the persistence context lifecycle.
 
-Ngược lại, nếu session còn mở và JPA cố load Customer nhưng row không tồn tại, có thể gặp `EntityNotFoundException`.
+Conversely, if the session is open and JPA tries to load the Customer while the row is missing, `EntityNotFoundException` can occur.
 
-Giải pháp cho lỗi Session không còn:
+Fixes for closed-Session errors:
 
-- Lấy những dữ liệu cần thiết trong service transaction.
-- Dùng DTO projection.
-- Fetch join hoặc `EntityGraph` theo use case.
-- Không trả entity graphs chứa lazy proxies ra API serializer.
-- Không chỉ bật Open Session in View để che thiết kế fetch plan chưa rõ.
+- Load required data within the service transaction.
+- Use DTO projections.
+- Use fetch joins or `EntityGraph` per use case.
+- Do not return entity graphs containing lazy proxies to an API serializer.
+- Do not merely turn on Open Session in View to hide an unclear fetch plan.
 
-**Không sửa dữ liệu hoặc thêm FK một cách mù quáng khi lỗi thực sự là LazyInitializationException.**
+**Do not blindly edit data or add FKs when the real error is `LazyInitializationException`.**
 
-## 16. `EntityNotFoundException` và soft delete
+## 16. `EntityNotFoundException` and Soft Delete
 
-Giả sử Customer không bị xóa vật lý nhưng có:
+Suppose Customer is not physically deleted, but has:
 
 ```java
 private boolean deleted;
 ```
 
-Một hệ thống áp filter “chỉ đọc customer chưa bị soft-delete”. Khi Order trỏ tới Customer đã soft-delete:
+A system applies a filter "read only non-soft-deleted customers." When an Order points to a soft-deleted Customer:
 
-- Row Customer có thể **vẫn tồn tại vật lý**.
-- Filter/provider-specific SQL restriction có thể làm association không resolve được theo một số loading paths.
-- Hành vi có thể là null, exception, proxy không khởi tạo được hoặc provider-specific; cần kiểm tra mapping thật.
-- Không nên tự đồng nhất “không resolve được” với “row bị xóa vật lý”.
+- The Customer row may **still exist physically**.
+- Filter/provider-specific SQL restrictions can prevent the association from resolving along certain loading paths.
+- Behavior may be null, an exception, an uninitializable proxy, or provider-specific; check the actual mapping.
+- Do not automatically equate "cannot resolve" with "row physically deleted."
 
-### Chính sách nên rõ ràng
+### Policies Should Be Explicit
 
-Chọn một trong các cách phù hợp nghiệp vụ:
+Choose one approach matching business needs:
 
-1. Giữ association tới Customer đã inactive/soft-deleted để bảo toàn lịch sử đơn hàng, nhưng hạn chế hiển thị thông tin nhạy cảm.
-2. Tạo một snapshot các thông tin khách hàng cần thiết ngay trên Order (theo chính sách lưu trữ).
-3. Tách active filter khỏi đường resolve lịch sử có quyền truy cập.
-4. Dùng một đối tượng lưu trữ/archived reference riêng có semantics rõ.
-5. Không xóa dữ liệu quan hệ đang được nghiệp vụ yêu cầu giữ lại.
+1. Keep the association to inactive/soft-deleted Customers to preserve order history, while restricting sensitive data display per policy.
+2. Store a snapshot of required customer details directly on the Order (per retention policy).
+3. Separate the active filter from authorized historical resolution paths.
+4. Use a dedicated archived reference object with clear semantics.
+5. Do not delete relational data still required by the business.
 
-Không dùng `@NotFound(IGNORE)` như một giải pháp mặc định cho mọi soft-delete issue.
+Do not use `@NotFound(IGNORE)` as a blanket fix for every soft-delete issue.
 
-## 17. `@NotFound(IGNORE)` của Hibernate là gì?
+## 17. What Is Hibernate's `@NotFound(IGNORE)`?
 
-Hibernate có extension:
+Hibernate has an extension:
 
 ```java
 @org.hibernate.annotations.NotFound(
@@ -600,61 +600,61 @@ Hibernate có extension:
 )
 ```
 
-Trong một số mappings, extension này hướng Hibernate xử lý association có FK tham chiếu row không tồn tại như không có association, thay vì throw, **theo semantics provider-specific**.
+In certain mappings, this instructs Hibernate to treat an association whose FK references a missing row as having no association instead of throwing, **with provider-specific semantics**.
 
-Điều cần cân nhắc:
+Considerations:
 
-- Không thuộc Jakarta Persistence chuẩn.
-- Có thể làm relation “tưởng là null” dù FK column không null.
-- Che dữ liệu mồ côi và làm báo cáo không đầy đủ.
-- Một số cách mapping có thể ảnh hưởng lazy fetching/khởi tạo, dẫn tới truy vấn eager ngoài dự kiến.
-- Không sửa database integrity.
-- Có thể làm business logic nhầm “chưa gán Customer” với “Customer đã mất”.
-- Hành vi tùy Hibernate version, mapping và constraints.
+- Not part of standard Jakarta Persistence.
+- Can make a relation "appear null" even though the FK column is not null.
+- Hides orphaned data and leads to incomplete reports.
+- Some mappings can affect lazy fetching/initialization, leading to unexpected eager queries.
+- Does not fix database integrity.
+- Can cause business logic to confuse "no Customer assigned" with "Customer vanished."
+- Behavior varies across Hibernate versions, mappings, and constraints.
 
-Chỉ dùng khi **có quyết định rõ ràng về dữ liệu legacy không sửa được ngay**, có test và observability, đồng thời vẫn lập kế hoạch xử lý nguồn tạo orphan.
+Use it only when **an explicit decision exists for legacy data that cannot be fixed immediately**, backed by tests and observability, while still planning to eliminate the source of orphans.
 
-## 18. Tránh nhầm “null association” và “dangling association”
+## 18. Avoid Confusing "Null Association" with "Dangling Association"
 
-Ba trạng thái khác nhau:
+Three distinct states:
 
 ```text
 A) order.customer_id = NULL
-   → Không có association theo schema/mapping cho phép.
+   → No association allowed by schema/mapping.
 
 B) order.customer_id = 20
-   customers.id=20 tồn tại
-   → Association hợp lệ.
+   customers.id=20 exists
+   → Valid association.
 
 C) order.customer_id = 99
-   customers.id=99 không tồn tại
+   customers.id=99 does not exist
    → Dangling/invalid reference.
 ```
 
-Nếu ứng dụng chuyển trường hợp C thành `null`, nó có thể:
+If the application turns case C into `null`, it can:
 
-- Làm người dùng tưởng đơn hàng không có khách hàng.
-- Phá logic báo cáo “số order guest”.
-- Che import job gây lỗi.
-- Khiến audit không thấy nguyên nhân thiếu dữ liệu.
-- Làm khó thêm FK sau này.
+- Trick users into thinking the order has no customer.
+- Corrupt "guest order count" reporting logic.
+- Mask a faulty import job.
+- Hide the cause of missing data from audits.
+- Make adding an FK later harder.
 
-**Một association không có giá trị được cho phép** và **một association bị đứt referential integrity** nên có cách xử lý/ghi nhận khác nhau.
+**An association permitted to have no value** and **an association with broken referential integrity** should be handled and recorded differently.
 
-## 19. Trường hợp nào nên dùng `find()` thay vì `getReference()`?
+## 19. When Should You Use `find()` Instead of `getReference()`?
 
-Nên chọn `find()` khi:
+Choose `find()` when:
 
-- ID do client/request truyền vào chưa tin cậy.
-- Cần trả 404 có chủ ý nếu Customer không tồn tại.
-- Cần kiểm tra `active` hoặc business policy.
-- Cần đọc thuộc tính Customer.
-- Cần áp tenant/authorization filter trong query.
-- Cần thông báo lỗi domain trước khi tạo Order.
-- Muốn tránh mang proxy không kiểm chứng tới nhiều layers.
-- Nếu hàng không tồn tại, logic phải dừng **ngay trước** các bước khác.
+- The ID comes from an untrusted client/request.
+- You need to deliberately return 404 if Customer does not exist.
+- You need to inspect `active` or business policies.
+- You need to read Customer attributes.
+- You need to apply tenant/authorization filters in the query.
+- You need to raise a domain error before creating the Order.
+- You want to avoid passing unverified proxies across multiple layers.
+- When no row exists, logic must stop **immediately before** subsequent steps.
 
-Ví dụ:
+Example:
 
 ```java
 public PurchaseOrder createOrder(
@@ -688,20 +688,20 @@ public PurchaseOrder createOrder(
 }
 ```
 
-Method này giả định caller đã thiết lập transaction và quyền/tenant context đúng. Nó không tự giải quyết deletion race sau bước find; DB foreign key và transaction policy vẫn cần thiết.
+This method assumes the caller established the transaction and proper permission/tenant context. It does not by itself eliminate a deletion race after the `find` step; DB foreign keys and transaction policies remain necessary.
 
-## 20. Khi nào `getReference()` là lựa chọn hợp lý?
+## 20. When Is `getReference()` a Reasonable Choice?
 
-Có thể dùng khi:
+It can be used when:
 
-- ID đã được xác minh trong một flow được tin cậy.
-- Business operation chỉ cần relationship-by-ID.
-- Không cần đọc thuộc tính của target.
-- Muốn tránh SELECT không cần thiết trong một transaction ngắn.
-- Database có FK và application xử lý integrity failure đúng.
-- Không có một policy yêu cầu target active/owned-by-tenant phải được kiểm tra tại thời điểm này.
+- The ID has already been verified in a trusted flow.
+- The business operation only needs a relationship-by-ID.
+- No attributes of the target need to be read.
+- You want to avoid an unnecessary SELECT in a short transaction.
+- The database has an FK and the application handles integrity failures properly.
+- No policy requires checking target active/owned-by-tenant status at this moment.
 
-Ví dụ một import nội bộ có Customer IDs đã qua kiểm tra:
+Example of an internal import with pre-validated Customer IDs:
 
 ```java
 Customer customer = em.getReference(
@@ -718,9 +718,9 @@ PurchaseOrder order = new PurchaseOrder(
 em.persist(order);
 ```
 
-Nhưng “trusted” là giả định về nguồn; nó **không bảo đảm Customer không bị xóa bởi concurrent transaction**. Foreign key vẫn là lớp bảo vệ quan trọng.
+However, "trusted" is an assumption about the source; it **does not guarantee Customer is not deleted by a concurrent transaction**. A foreign key remains an essential layer of defense.
 
-### Không dùng `getReference()` làm “exists”
+### Do Not Use `getReference()` as "exists"
 
 Anti-pattern:
 
@@ -730,19 +730,19 @@ Customer customer = em.getReference(
     customerId
 );
 
-return customer != null; // Không kiểm tra DB.
+return customer != null; // Does not check the DB.
 ```
 
-Reference có thể không null ngay cả khi row không có.
+The reference can be non-null even when no row exists.
 
-## 21. Một lần `find()` cũng không chống race condition
+## 21. A Single `find()` Also Does Not Prevent Race Conditions
 
-Giả sử:
+Suppose:
 
 ```text
 Transaction A                          Transaction B
        │                                     │
-find(Customer #10) → tồn tại                │
+find(Customer #10) → exists                 │
        │                                DELETE Customer #10
        │                                     │
        │                                  COMMIT
@@ -754,24 +754,24 @@ flush()/commit()
 FK violation / lock wait / conflict
 ```
 
-Nếu DB có FK, insert child và delete parent được phối hợp theo khóa/constraint semantics; kết quả cụ thể phụ thuộc engine và thời điểm. Nhưng **“đã find thấy Customer” không giữ được row tồn tại mãi mãi**.
+If the DB has an FK, child insert and parent delete coordinate under locking/constraint semantics; the exact result depends on the engine and timing. Still, **"find saw the Customer" does not keep the row alive forever**.
 
-Để đạt đúng nghiệp vụ có thể cần:
+Achieving business correctness may require:
 
-- FK chuẩn.
-- Transaction boundaries ngắn.
-- Khóa phù hợp nếu cần bảo vệ parent state trong toàn operation.
-- Quy tắc xóa parent có child.
-- Optimistic versioning khi parent state liên quan quyết định.
-- Retry có kiểm soát khi là conflict tạm thời.
+- Proper FKs.
+- Short transaction boundaries.
+- Appropriate locks if parent state must be protected throughout the operation.
+- Rules for deleting parents that have children.
+- Optimistic versioning when parent state matters decisively.
+- Controlled retries when a conflict is transient.
 
-`find()` cải thiện semantic lookup và error clarity, không thay concurrency control.
+`find()` improves lookup semantics and error clarity; it does not replace concurrency control.
 
-## 22. Có nên khóa Customer khi tạo Order?
+## 22. Should You Lock Customer When Creating an Order?
 
-Nếu rule là “không được tạo Order khi Customer đã bị deactivate hoặc đang bị xóa”, chỉ đọc state rồi tạo có thể chưa đủ khi có concurrent writers.
+If the rule is "Orders cannot be created once Customer is deactivated or being deleted," reading state and then creating may not suffice under concurrent writers.
 
-Một phương án là yêu cầu lock thích hợp:
+One option is requesting an appropriate lock:
 
 ```java
 Customer customer = em.find(
@@ -781,7 +781,7 @@ Customer customer = em.find(
 );
 ```
 
-hoặc:
+or:
 
 ```java
 Customer customer = em.find(
@@ -791,40 +791,40 @@ Customer customer = em.find(
 );
 ```
 
-Lựa chọn phụ thuộc DB isolation, contention và nghiệp vụ. `PESSIMISTIC_READ` không phải shared-lock bảo đảm giống nhau trên mọi DB; `WRITE` mạnh hơn nhưng tăng tranh chấp. Đối với thao tác tạo child, DB FK có thể đã cung cấp một mức phối hợp tồn tại phù hợp, nhưng kiểm tra **trạng thái active** có thể cần policy bổ sung.
+The choice depends on DB isolation, contention, and business logic. `PESSIMISTIC_READ` does not provide identical shared-lock guarantees across all DBs; `WRITE` is stronger but increases contention. For creating a child, a DB FK may already provide adequate existence coordination, whereas checking **active status** may require extra policy.
 
-Không bật WRITE lock trên mọi Customer chỉ để tránh một ngoại lệ hiếm nếu business invariant và workload không đòi hỏi.
+Do not enable WRITE locks on every Customer solely to avoid a rare exception if business invariants and workload do not warrant it.
 
-## 23. `EntityNotFoundException` có tự rollback transaction không?
+## 23. Does `EntityNotFoundException` Automatically Roll Back the Transaction?
 
-JPA xem `EntityNotFoundException` là một persistence failure; với persistence context tham gia một transaction đang hoạt động, exception do provider ném có thể đánh dấu transaction **rollback-only** theo contract JPA áp dụng.
+JPA considers `EntityNotFoundException` a persistence failure; with a persistence context participating in an active transaction, an exception thrown by the provider can mark the transaction **rollback-only** under the applicable JPA contract.
 
-Thực hành an toàn:
+Safe practice:
 
-1. **Không cố tiếp tục unit of work như thành công.**
-2. Phân loại exception và ghi log context phù hợp.
-3. Rollback transaction hiện tại nếu bạn sở hữu nó.
-4. Kết thúc/đóng EntityManager của unit of work thất bại.
-5. Nếu cần phục hồi, tạo transaction và context mới.
-6. Tải lại dữ liệu thật; không tin proxy/stale managed graph cũ.
-7. Xử lý business result hoặc retry theo nguyên nhân.
+1. **Do not attempt to continue the unit of work as successful.**
+2. Classify the exception and log appropriate context.
+3. Roll back the current transaction if you own it.
+4. End/close the failed unit of work's EntityManager.
+5. If recovery is needed, create a new transaction and context.
+6. Reload real data; do not trust old proxies or stale managed graphs.
+7. Handle the business result or retry based on root cause.
 
-Đừng viết:
+Do not write:
 
 ```java
 try {
     customer.getDisplayName();
 } catch (EntityNotFoundException ignored) {
-    // Bỏ qua.
+    // Ignore.
 }
 
 em.persist(anotherOrder);
-em.getTransaction().commit(); // Có thể thất bại, rollback-only.
+em.getTransaction().commit(); // May fail, rollback-only.
 ```
 
-Ngay cả khi `EntityTransaction.isActive()` còn true, điều đó **không chứng minh transaction có thể commit**. Hãy coi failure nghiêm trọng và rollback, trừ khi một contract cụ thể được kiểm chứng cho phép recovery trong transaction hiện tại.
+Even if `EntityTransaction.isActive()` is still true, that **does not prove the transaction can commit**. Treat the failure seriously and roll back unless a verified specific contract allows recovery within the current transaction.
 
-## 24. Mẫu rollback resource-local đúng
+## 24. Correct Resource-Local Rollback Pattern
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -839,7 +839,7 @@ try {
 
     String name = reference.getDisplayName();
 
-    // Thao tác nghiệp vụ khác trong cùng transaction...
+    // Other business operations in the same transaction...
 
     em.getTransaction().commit();
 } catch (RuntimeException failure) {
@@ -857,28 +857,28 @@ try {
 }
 ```
 
-Trong môi trường Spring/JTA, transaction manager thường sở hữu commit/rollback; **không gọi thủ công `em.getTransaction()`** trên transaction-scoped container-managed EntityManager.
+In Spring/JTA environments, the transaction manager normally owns commit/rollback; **do not manually call `em.getTransaction()`** on a transaction-scoped container-managed EntityManager.
 
-Mẫu chỉ minh họa quản lý tài nguyên; trong service production nên biết exception từ reference được map ở tầng nào và không làm lộ implementation details cho client.
+This template only illustrates resource management; in production services, know which layer maps reference exceptions and avoid leaking implementation details to clients.
 
-## 25. Vì sao không dùng lại reference sau rollback?
+## 25. Why Not Reuse a Reference After Rollback?
 
-Một proxy/reference được tạo trong persistence context đã lỗi có thể:
+A proxy/reference created in a failed persistence context may:
 
-- Mang identifier nhưng chưa từng nạp state hợp lệ.
-- Gắn với EntityManager/Session đã đóng.
-- Không phản ánh dữ liệu vừa được sửa/khôi phục ở database.
-- Gây exception khác khi truy cập (ví dụ lazy initialization failure).
-- Bị detached, không còn lifecycle phù hợp.
+- Carry an identifier without ever having loaded valid state.
+- Be bound to a closed EntityManager/Session.
+- Fail to reflect newly repaired/restored database data.
+- Throw another exception on access (such as lazy initialization failure).
+- Be detached and lack a valid lifecycle.
 
-Sau rollback:
+After rollback:
 
 ```java
-// KHÔNG coi "oldReference" là đại diện cho DB hiện tại.
+// DO NOT treat "oldReference" as representing the current DB.
 Customer oldReference = ...;
 ```
 
-Nếu muốn kiểm tra lại:
+To re-check:
 
 ```java
 EntityManager fresh = emf.createEntityManager();
@@ -889,17 +889,17 @@ try {
         customerId
     );
 
-    // null hoặc entity theo committed state được nhìn thấy.
+    // null or entity per observed committed state.
 } finally {
     fresh.close();
 }
 ```
 
-Tạo context mới cũng loại ảnh hưởng của identity map cũ. Nếu dùng L2 cache hoặc replica, còn cần xem cache/isolation policy để hiểu độ mới của dữ liệu.
+Creating a new context also eliminates effects of the old identity map. If using an L2 cache or replica, also check cache/isolation policies to understand data freshness.
 
-## 26. Khác biệt giữa Java object state và database state
+## 26. Difference Between Java Object State and Database State
 
-Giả sử một PurchaseOrder managed đã load Customer proxy. Trong lúc khác, một writer trực tiếp xóa Customer hoặc database đã có orphan.
+Suppose a managed PurchaseOrder already loaded a Customer proxy. Meanwhile, a direct writer deletes the Customer or the database already contains an orphan.
 
 ```java
 PurchaseOrder order = em.find(
@@ -910,60 +910,60 @@ PurchaseOrder order = em.find(
 Customer ref = order.getCustomer();
 ```
 
-Ở Java, `ref` có thể tồn tại và `ref != null`. Nhưng DB có thể không có row tương ứng.
+In Java, `ref` may exist and `ref != null`. Yet the DB may lack the corresponding row.
 
 **Java reference ≠ referential integrity.**
 
-Tương tự, sau rollback, các setters/callbacks trên Order object không tự được khôi phục về giá trị DB committed. Không serialize object từ failed transaction rồi gọi đó là dữ liệu chính thức.
+Similarly, after rollback, setters/callbacks executed on an Order object are not automatically reverted to committed DB values. Do not serialize an object from a failed transaction and present it as official data.
 
-## 27. EntityManager đã có entity trong L1 thì sao?
+## 27. What If EntityManager Already Has the Entity in L1?
 
-JPA duy trì identity map trong persistence context. Giả sử:
+JPA maintains an identity map in the persistence context. Suppose:
 
 ```java
 Customer customer = em.find(Customer.class, 10L);
 ```
 
-Sau đó một transaction khác xóa Customer #10 và commit. Nếu EntityManager hiện tại vẫn giữ Customer #10 managed:
+Then another transaction deletes Customer #10 and commits. If the current EntityManager still holds Customer #10 managed:
 
 ```java
 Customer again = em.find(Customer.class, 10L);
 ```
 
-nó có thể trả cùng managed representative mà **không query DB mới**. Không nên suy rằng lần `find` sau chứng minh row còn tồn tại.
+it may return the same managed instance **without querying the DB again**. Do not infer from the second `find` that the row still exists.
 
-Khi cần kiểm tra committed state mới:
+When you need to check fresh committed state:
 
-- Dùng EntityManager mới.
-- Cân nhắc `refresh()` hoặc load policy thích hợp, nhưng refresh thiếu row có thể ném exception.
-- Xem transaction isolation/snapshot.
-- Xem L2 cache và read replica.
-- Không tái sử dụng extended persistence context dài hạn cho freshness checks mà không có policy.
+- Use a fresh EntityManager.
+- Consider `refresh()` or an appropriate load policy, noting that refreshing a missing row can throw an exception.
+- Check transaction isolation/snapshots.
+- Check L2 cache and read replicas.
+- Do not reuse a long-lived extended persistence context for freshness checks without a clear policy.
 
-Như vậy, một lỗi missing reference có thể bị phát hiện muộn, còn một entity đã managed có thể tạm thời chưa phát hiện row đã mất.
+Thus, a missing reference error can be detected late, while an already-managed entity may temporarily mask a deleted row.
 
-## 28. `refresh()` có giúp phát hiện row đã bị xóa không?
+## 28. Does `refresh()` Help Detect a Deleted Row?
 
-Khi entity đang managed, có thể:
+When an entity is managed, you can call:
 
 ```java
 em.refresh(customer);
 ```
 
-Đây là một yêu cầu JPA đọc lại state persistent từ database. Nếu row không tồn tại theo visibility của transaction/provider, refresh có thể ném `EntityNotFoundException` theo contract áp dụng.
+This instructs JPA to reload persistent state from the database. If the row does not exist under transaction/provider visibility, refresh can throw `EntityNotFoundException` per the applicable contract.
 
-Nhưng:
+However:
 
-- `refresh()` không phải một phép kiểm tra tồn tại không có tác dụng phụ.
-- Nó có thể ghi đè changes chưa flush của managed entity.
-- Có thể liên quan cascade REFRESH.
-- Isolation level có thể giới hạn state được thấy.
-- Sau exception phải xem transaction rollback-only.
-- Không nên gọi refresh trên detached entity rồi kỳ vọng thành công.
+- `refresh()` is not a side-effect-free existence check.
+- It can overwrite unflushed changes on the managed entity.
+- It may trigger cascade REFRESH.
+- Isolation levels can restrict visible state.
+- After an exception, treat the transaction as potentially rollback-only.
+- Do not call refresh on a detached entity expecting it to succeed.
 
-Dùng refresh khi thật sự có mục tiêu reload state của một managed entity, không chỉ làm “phép thử” cho mọi ID client gửi.
+Use refresh when your goal is genuinely to reload a managed entity's state, not as a "probe" for every client-submitted ID.
 
-## 29. Một entity bị xóa giữa `getReference` và getter
+## 29. An Entity Deleted Between `getReference` and the Getter
 
 Timeline:
 
@@ -974,20 +974,20 @@ B: DELETE Customer #10, COMMIT
          │
 A: customer.getDisplayName()
          │
-A: cố nạp row #10, không thấy
+A: tries to load row #10, not found
          │
 A: EntityNotFoundException
 ```
 
-Điều này có thể xảy ra trong hệ thống không có lock/transaction visibility đủ để giữ row tồn tại qua khoảng đó. Nhưng nếu A đã load/lock row hoặc isolation cho snapshot cũ, kết quả có thể khác.
+This can occur in systems without sufficient locking/transaction visibility to keep the row alive across that window. If A already loaded/locked the row or isolation provides an older snapshot, the outcome may differ.
 
-Đây là lý do không xem `getReference` như việc “đặt chỗ” một entity identity cho tương lai.
+This is why `getReference` should not be treated as "reserving" an entity identity for later use.
 
-Nếu nghiệp vụ cần “Customer tồn tại và active trong suốt thao tác Order”, cần **thiết kế transaction và business coordination**, không chỉ sửa catch block.
+If business logic requires "Customer exists and remains active throughout the Order operation," design **transaction and business coordination** rather than merely patching catch blocks.
 
-## 30. Khi exception đến từ kết quả JSON serialization
+## 30. When the Exception Comes from JSON Serialization
 
-Một API trả entity trực tiếp:
+An API returning an entity directly:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -996,23 +996,23 @@ public PurchaseOrder get(@PathVariable Long id) {
 }
 ```
 
-Nếu serializer duyệt:
+If the serializer traverses:
 
 ```text
 PurchaseOrder.customer.displayName
 ```
 
-nó có thể kích hoạt lazy initialization ở **ngoài service transaction**. Khi target thiếu, lỗi có thể phát sinh ở serializer thay vì repository/service.
+it can trigger lazy initialization **outside the service transaction**. When the target is missing, the error surfaces inside the serializer instead of the repository/service.
 
-Hậu quả:
+Consequences:
 
-- Lỗi xảy ra muộn, đôi khi HTTP response đã bắt đầu ghi.
-- Controller/service không dễ phân loại nguyên nhân.
-- Exception có thể bị framework wrap.
-- Log trông như lỗi JSON thay vì lỗi dữ liệu.
-- Có nguy cơ vô tình tải sâu association graph hoặc lộ dữ liệu.
+- The error happens late, sometimes after HTTP response writing has begun.
+- Controller/service cannot easily classify the cause.
+- The exception may get wrapped by the framework.
+- Logs look like a JSON error instead of a data error.
+- Risk of accidentally loading deep association graphs or leaking data.
 
-Hướng tốt hơn: **trả DTO** và resolve các association cần thiết trong transaction.
+Better approach: **return a DTO** and resolve required associations inside the transaction.
 
 ```java
 public record OrderView(
@@ -1023,11 +1023,11 @@ public record OrderView(
 ) {}
 ```
 
-Service chuẩn bị DTO khi còn transaction, đồng thời kiểm soát missing relation.
+The service prepares the DTO while still inside the transaction, handling missing relations cleanly.
 
-## 31. Một service chuyển entity sang DTO rõ ràng
+## 31. A Service Converting Entity to DTO Explicitly
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(readOnly = true)
@@ -1042,7 +1042,7 @@ public OrderView getOrder(Long id) {
     try {
         customer = order.getCustomer();
 
-        // Truy cập thuộc tính cần thiết, có thể kích hoạt lazy load.
+        // Access needed attribute, may trigger lazy load.
         String customerName = customer.getDisplayName();
 
         return new OrderView(
@@ -1061,13 +1061,13 @@ public OrderView getOrder(Long id) {
 }
 ```
 
-Đây là Spring-style example, phụ thuộc các classes/repositories/exceptions của ứng dụng. Quan trọng: khi catch `EntityNotFoundException`, **transaction có thể rollback-only**, nên custom exception vẫn phải được propagate để transaction boundary rollback. Không catch rồi trả thành công.
+This is a Spring-style example depending on application classes/repositories/exceptions. Crucially: when catching `EntityNotFoundException`, **the transaction may be rollback-only**, so the custom exception must still propagate for the transaction boundary to roll back. Do not catch and return success.
 
-Cũng không được map trường hợp này thành `OrderNotFoundException`, vì Order tồn tại; dữ liệu Customer liên quan mới không resolve được.
+Also do not map this case to `OrderNotFoundException`, because the Order exists; the related Customer data failed to resolve.
 
-Nếu ứng dụng cần trả một Order lịch sử dù Customer bị xóa, hãy thiết kế **data representation/snapshot policy** thay vì cố dereference một FK hỏng.
+If the application must return a historical Order even if the Customer was deleted, design a **data representation/snapshot policy** rather than dereferencing a broken FK.
 
-## 32. Tránh bắt lỗi quá rộng
+## 32. Avoid Catching Errors Too Broadly
 
 Anti-pattern:
 
@@ -1079,44 +1079,44 @@ try {
 }
 ```
 
-Điều này nuốt:
+This swallows:
 
-- EntityNotFoundException.
-- LazyInitializationException.
-- Database connection failure.
+- `EntityNotFoundException`.
+- `LazyInitializationException`.
+- Database connection failures.
 - Programming bugs.
 - Security violations.
 - Mapping errors.
 
-Hậu quả: API trả dữ liệu trông hợp lệ, còn hệ thống mất tín hiệu lỗi integrity.
+Consequence: the API returns seemingly valid data while the system loses integrity error signals.
 
-Nếu nghiệp vụ thật sự chấp nhận “Customer không còn dữ liệu hiển thị”, phải định nghĩa **một trạng thái domain rõ** và có cách lấy Order không làm vỡ transaction, ví dụ thông tin được snapshot ở Order hoặc một đường query/phép chiếu biết Customer có thể vắng mặt.
+If business logic truly allows "Customer no longer has displayable data," define an **explicit domain state** and query the Order without breaking the transaction—for instance, information snapshotted on the Order or a query/projection designed knowing Customer may be absent.
 
-Đừng coi mọi exception là “khách hàng đã xóa”.
+Do not treat every exception as "customer was deleted."
 
-## 33. Nên trả HTTP 404, 409 hay 500?
+## 33. Should You Return HTTP 404, 409, or 500?
 
-Không có một mã HTTP duy nhất áp cho mọi `EntityNotFoundException`. Chọn theo **nguồn ID và đối tượng người dùng đang thao tác**.
+There is no single HTTP code for every `EntityNotFoundException`. Choose based on **ID source and the object the user is operating on**.
 
-| Trường hợp | Mã thường phù hợp | Giải thích |
+| Case | Usually appropriate code | Explanation |
 | --- | --- | --- |
-| Client GET `/customers/404`, Customer không tồn tại | 404 | Resource được yêu cầu không có |
-| Client POST Order với customerId không hợp lệ | 400/404/422 theo API contract | Related resource không hợp lệ, cần trả lỗi rõ |
-| Customer vừa bị xóa trong request tạo Order | 409 hoặc 422 theo policy | Conflict với trạng thái mới; cân nhắc retry/reload |
-| GET `/orders/500`, Order tồn tại nhưng FK customer mồ côi | 500 hoặc lỗi integrity được xử lý nội bộ | Không nên giả vờ Order không tồn tại |
-| Query `getSingleResult` không có row | 404/empty result theo use case | Không phải mặc định EntityNotFound |
-| User không được xem Customer trong tenant khác | 403 hoặc 404 không lộ tồn tại | Authorization policy, không phải dữ liệu mồ côi mặc định |
-| Transaction/DB unavailable | 500/503 | Infrastructure error; không chuyển thành customer-not-found |
+| Client GET `/customers/404`, Customer does not exist | 404 | Requested resource does not exist |
+| Client POST Order with invalid `customerId` | 400/404/422 per API contract | Related resource is invalid; return clear error |
+| Customer deleted concurrently during Order creation | 409 or 422 per policy | Conflict with new state; consider retry/reload |
+| GET `/orders/500`, Order exists but customer FK is orphaned | 500 or internally handled integrity error | Do not pretend the Order does not exist |
+| `getSingleResult` query finds no row | 404/empty result per use case | Not EntityNotFound by default |
+| User cannot view Customer in another tenant | 403 or non-leaking 404 | Authorization policy, not orphaned data by default |
+| Transaction/DB unavailable | 500/503 | Infrastructure error; do not turn into customer-not-found |
 
-Một hệ thống có thể cố định contract khác (ví dụ 422 cho missing related resource), miễn **ổn định và phân biệt đúng domain state**.
+A system may standardize a different contract (such as 422 for missing related resources), as long as it is **consistent and accurately distinguishes domain states**.
 
-### Không phơi bày identity nội bộ
+### Do Not Expose Internal Identities
 
-Nếu thiếu Customer vì lỗi data integrity, log nên đủ correlation ID/order ID để điều tra, nhưng response không nên công khai raw SQL, stack trace hay thông tin của Customer thuộc tenant khác.
+If Customer is missing due to data integrity issues, logs should hold sufficient correlation ID/order ID for investigation, while responses must not expose raw SQL, stack traces, or Customer details from other tenants.
 
-## 34. Xử lý ở application boundary thay vì proxy boundary
+## 34. Handle at the Application Boundary Instead of the Proxy Boundary
 
-Một kiểu exception domain:
+A domain exception type:
 
 ```java
 public final class CustomerNotFoundException
@@ -1148,7 +1148,7 @@ public Long createOrder(CreateOrderCommand command) {
             )
         );
 
-    // Kiểm tra quyền, tenant, active, business invariants.
+    // Check permissions, tenant, active status, business invariants.
     PurchaseOrder order = createDomainOrder(customer, command);
 
     orderRepository.save(order);
@@ -1156,11 +1156,11 @@ public Long createOrder(CreateOrderCommand command) {
 }
 ```
 
-`CreateOrderCommand` và `createDomainOrder` là application types/helpers cần triển khai. Điểm chính: **chuyển ý nghĩa ID không hợp lệ sang domain exception chủ động**, thay vì đợi JPA proxy fail muộn.
+`CreateOrderCommand` and `createDomainOrder` are application types/helpers to implement. Key point: **proactively translate invalid IDs into a domain exception**, rather than waiting for a JPA proxy to fail late.
 
-Database FK vẫn cần tồn tại để chặn race, vì Customer có thể bị xóa giữa check và INSERT.
+A database FK is still required to block races, since Customer could be deleted between check and INSERT.
 
-## 35. Spring Data JPA `findById` và `getReferenceById`
+## 35. Spring Data JPA `findById` and `getReferenceById`
 
 Repository:
 
@@ -1169,65 +1169,65 @@ public interface CustomerRepository
         extends JpaRepository<Customer, Long> {}
 ```
 
-Hai API thường gặp:
+Two common APIs:
 
 ```java
 Optional<Customer> found =
     customerRepository.findById(id);
 ```
 
-và:
+and:
 
 ```java
 Customer reference =
     customerRepository.getReferenceById(id);
 ```
 
-**`getReferenceById` của Spring Data JPA** thường dựa trên cơ chế JPA `getReference` và có thể trả lazy reference, không bảo đảm row đã được kiểm tra.
+**Spring Data JPA's `getReferenceById`** normally relies on JPA `getReference` and can return a lazy reference without guaranteeing the row was verified.
 
-Đừng dùng:
+Do not write:
 
 ```java
 Customer customer = repository.getReferenceById(id);
 
 if (customer != null) {
-    // Tưởng Customer tồn tại.
+    // Assumes Customer exists.
 }
 ```
 
-Thay bằng `findById` nếu business flow cần xác nhận tồn tại và nạp state.
+Use `findById` instead when the business flow needs to confirm existence and load state.
 
-### Tên các API cũ
+### Legacy API Names
 
-Một số version Spring Data có `getOne` hoặc `getById` với lazy-reference semantics; chúng đã được thay thế/deprecate theo các phiên bản thư viện. Khi đọc code cũ, cần kiểm tra **contract thực tế của method theo Spring Data version** trước khi suy nó đã truy vấn DB.
+Some Spring Data versions had `getOne` or `getById` with lazy-reference semantics; they were replaced/deprecated across library versions. When reading older code, verify the **actual method contract for that Spring Data version** before assuming it queried the DB.
 
-## 36. Exception translation của Spring có thể thay đổi type
+## 36. Spring Exception Translation Can Change the Type
 
-Trong ứng dụng Spring, JPA provider exceptions có thể được Spring DAO layer dịch thành exception khác, ví dụ một dạng object retrieval failure.
+In Spring applications, JPA provider exceptions can be translated by the Spring DAO layer into another exception, such as an object retrieval failure subtype.
 
-Vì vậy:
+Therefore:
 
 ```java
 catch (EntityNotFoundException ex)
 ```
 
-ở controller không phải lúc nào cũng bắt đúng exception sau repository proxy/transaction interceptor.
+in a controller will not always catch the exact exception coming out of a repository proxy or transaction interceptor.
 
-Thực hành:
+Practice:
 
-1. Xác định exception nào Spring đang expose ở boundary.
-2. Xem cause chain và class gốc.
-3. Map các failure đã biết sang domain/API responses.
-4. Không catch toàn bộ `DataAccessException` rồi coi là 404.
-5. Xem transaction đã bị rollback-only chưa.
-6. Giữ log nội bộ có nguyên nhân đầy đủ.
-7. Viết integration test cho handler trên **stack Spring/provider thực tế**.
+1. Identify which exception Spring exposes at the boundary.
+2. Inspect the cause chain and root class.
+3. Map known failures to domain/API responses.
+4. Do not catch all `DataAccessException` instances and treat them as 404.
+5. Check whether the transaction was marked rollback-only.
+6. Retain internal logs with the full cause.
+7. Write integration tests for handlers on the **actual Spring/provider stack**.
 
-Một exception translation strategy tốt tách business lookup `findById(...).orElseThrow()` khỏi unexpected dangling references.
+A solid exception translation strategy separates business lookups (`findById(...).orElseThrow()`) from unexpected dangling references.
 
-## 37. Không nuốt exception trong `@Transactional` rồi commit
+## 37. Do Not Swallow Exceptions Inside `@Transactional` and Commit
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Transactional
@@ -1238,60 +1238,60 @@ public void processOrder(Long orderId) {
     try {
         order.getCustomer().getDisplayName();
     } catch (EntityNotFoundException ex) {
-        // Bỏ qua và tiếp tục.
+        // Ignore and continue.
     }
 
     anotherRepository.save(...);
 }
 ```
 
-Vì persistence failure có thể đánh dấu transaction rollback-only, transaction manager có thể ném rollback-related error lúc method kết thúc. Ngay cả khi không ném ngay, đơn vị công việc có thể không còn đáng tin để tiếp tục.
+Because a persistence failure can mark the transaction rollback-only, the transaction manager may throw a rollback-related error when the method finishes. Even if it does not throw immediately, the unit of work may no longer be trustworthy to continue.
 
-Hướng tốt hơn:
+Better direction:
 
-- Ném domain/integrity exception ra ngoài transaction.
-- Để transaction interceptor rollback.
-- Nếu có thể phục hồi, thực hiện việc đó **trong một transaction mới**.
-- Không dùng lại entities/proxies từ context thất bại.
+- Throw a domain/integrity exception out of the transaction.
+- Let the transaction interceptor roll back.
+- If recovery is possible, perform it **in a new transaction**.
+- Do not reuse entities/proxies from the failed context.
 
-Trong Spring, một method được gọi qua `this.method()` nội bộ có thể không đi qua transaction proxy theo proxy-based configuration; vì vậy cần hiểu transaction boundary thật trước khi thiết kế recovery.
+In Spring, an internal `this.method()` call may bypass the transaction proxy under proxy-based configuration; understand the real transaction boundary before designing recovery.
 
-## 38. Recovery có nghĩa là gì trong trường hợp entity missing?
+## 38. What Does Recovery Mean When an Entity Is Missing?
 
-Không phải mọi lỗi đều phù hợp retry.
+Not every error is suitable for retrying.
 
-Phân loại nguyên nhân:
+Classify by cause:
 
-| Nguyên nhân | Recovery hợp lý |
+| Cause | Appropriate recovery |
 | --- | --- |
-| Client gửi ID không có | Trả domain validation/not found; yêu cầu chọn ID hợp lệ |
-| Customer bị xóa theo nghiệp vụ | Không tạo Order mới; chọn Customer khác hoặc báo conflict |
-| Order có FK mồ côi do dữ liệu cũ | Sửa data migration/integrity, không retry vô hạn |
-| Replica chưa đồng bộ | Áp dụng read consistency policy, có thể retry có giới hạn theo thiết kế |
-| Transaction đang đọc stale state | Rollback, mở context mới, đọc lại current state |
-| Sai tenant/schema mapping | Sửa query/mapping/authorization, không retry |
-| Hibernate proxy bị dùng sau Session đóng | Sửa fetch/DTO/transaction boundary |
-| Database FK violation khi commit | Xác định constraint, xử lý domain conflict, rollback |
-| Cấu hình soft-delete khiến liên kết lịch sử không resolve được | Sửa modeling/filter access policy |
+| Client sent non-existent ID | Return domain validation/not-found; ask for a valid ID |
+| Customer deleted per business rules | Do not create new Order; pick another Customer or return conflict |
+| Order has orphan FK from legacy data | Fix data migration/integrity; do not retry infinitely |
+| Replica out of sync | Apply read-consistency policy; bounded retry may fit by design |
+| Transaction reading stale state | Roll back, open new context, read current state |
+| Wrong tenant/schema mapping | Fix query/mapping/authorization; do not retry |
+| Hibernate proxy used after Session closed | Fix fetch/DTO/transaction boundary |
+| Database FK violation at commit | Identify constraint, handle domain conflict, roll back |
+| Soft-delete setup stops history link from resolving | Fix modeling / filter access policy |
 
-**Đừng lập trình `retry(3)` mặc định cho EntityNotFoundException.** Nếu parent đã bị xóa thật, retry không tạo lại row và chỉ tăng tải DB.
+**Do not hardcode `retry(3)` by default for `EntityNotFoundException`.** If the parent was genuinely deleted, retrying will not recreate the row and only increases DB load.
 
-## 39. Khi nào retry có giới hạn được xem xét?
+## 39. When Are Bounded Retries Considered?
 
-Một số hệ thống phân tán có eventual consistency hoặc read replica lag. Một reference có thể chưa resolve được trên replica tại thời điểm đọc nhưng dữ liệu sẽ xuất hiện sau replication delay.
+Some distributed systems have eventual consistency or read-replica lag. A reference may fail to resolve on a replica at read time, while the data appears after replication delay.
 
-Trong tình huống này cần:
+In this situation you need:
 
-- Bằng chứng về nguyên nhân tạm thời, không chỉ suy đoán.
-- Một consistency policy nêu rõ reader có thể stale.
-- Bounded retry/backoff hoặc đọc lại primary khi cần.
-- Idempotency cho operation có side effects.
-- Transaction/context mới cho mỗi attempt sau persistence failure.
-- Giới hạn thời gian tổng và timeout.
-- Metrics để phát hiện tình trạng kéo dài.
-- Trả lỗi rõ nếu dữ liệu vẫn không có.
+- Evidence of a transient cause, not mere speculation.
+- A consistency policy stating explicitly that readers may be stale.
+- Bounded retry/backoff or fallback to reading primary when needed.
+- Idempotency for operations with side effects.
+- A new transaction/context for each attempt after persistence failure.
+- Overall time limits and timeouts.
+- Metrics to detect prolonged lag.
+- A clear error if data remains absent.
 
-Ví dụ sơ đồ:
+Example flow:
 
 ```text
 Attempt #1:
@@ -1301,8 +1301,8 @@ Attempt #1:
 
 Check known transient condition (e.g. replica lag policy)
           │
-          ├─ không có bằng chứng transient → fail
-          └─ có → bounded backoff
+          ├─ no transient evidence → fail
+          └─ yes → bounded backoff
                         │
                         ▼
 Attempt #2:
@@ -1310,25 +1310,25 @@ Attempt #2:
   repeat authoritative lookup
 ```
 
-Không tái sử dụng một EntityManager đã rollback để “thử lại” cùng proxy; không retry vô hạn.
+Do not reuse a rolled-back EntityManager to "retry" the same proxy; do not retry infinitely.
 
-## 40. Soft-delete và hard-delete cần được thiết kế cho lịch sử
+## 40. Soft Delete and Hard Delete Must Be Designed for History
 
-Trong hệ thống đơn hàng, xóa cứng Customer có thể phá khả năng tra cứu lịch sử. Những lựa chọn:
+In an order system, hard-deleting a Customer can break historical lookups. Options:
 
-1. **Không hard-delete** Customer đang được Order tham chiếu; DB FK mặc định RESTRICT/NO ACTION tùy engine.
-2. **Soft-delete** Customer, vẫn giữ row để association hợp lệ; hạn chế dữ liệu hiển thị theo policy.
-3. **Snapshot** các thông tin cần lưu bền vững của Customer trong Order tại thời điểm giao dịch.
-4. **Tách bảng archive** và xây mapping/query lịch sử có chủ đích.
-5. **Cascade deletion** nếu nghiệp vụ thật sự cho phép xóa toàn bộ child; cân nhắc audit/legal retention.
-6. **SET NULL** cho optional association nếu nghiệp vụ cho phép Order không còn Customer.
-7. **Anonymization** thay xóa row để tuân chính sách dữ liệu mà vẫn giữ integrity.
+1. **Do not hard-delete** Customers referenced by Orders; DB FKs default to RESTRICT/NO ACTION depending on engine.
+2. **Soft-delete** the Customer, keeping the row so the association stays valid; restrict displayed data per policy.
+3. **Snapshot** durable Customer info onto the Order at transaction time.
+4. **Separate archive tables** and build intentional historical mappings/queries.
+5. **Cascade deletion** if the business truly permits deleting all children; consider audit/legal retention.
+6. **SET NULL** for optional associations if Orders are allowed to exist without a Customer.
+7. **Anonymization** instead of row deletion to meet data policies while preserving integrity.
 
-Không chọn `ON DELETE CASCADE` chỉ để tránh `EntityNotFoundException` nếu nó sẽ xóa cả đơn hàng lịch sử ngoài ý muốn.
+Do not pick `ON DELETE CASCADE` just to avoid `EntityNotFoundException` if it would unintentionally wipe out historical orders.
 
-## 41. `ON DELETE` trong database khác JPA cascade
+## 41. Database `ON DELETE` Differs from JPA Cascade
 
-Ví dụ FK:
+Example FK:
 
 ```sql
 FOREIGN KEY (customer_id)
@@ -1336,24 +1336,24 @@ REFERENCES customers(id)
 ON DELETE CASCADE
 ```
 
-khi database xóa Customer, DB có thể tự xóa những PurchaseOrders tham chiếu.
+When the database deletes a Customer, the DB can automatically delete referencing PurchaseOrders.
 
-Đây không đồng nghĩa:
+This is not equivalent to:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private Customer customer;
 ```
 
-JPA cascade là propagation của **entity lifecycle operations** trong ORM; DB cascade là SQL referential action. Hai cơ chế khác nhau về callback, persistence context, cache và những writer ngoài ORM.
+JPA cascade is propagation of **entity lifecycle operations** within the ORM; DB cascade is an SQL referential action. The two mechanisms differ in callbacks, persistence context, caches, and non-ORM writers.
 
-Đặc biệt, **không nên đặt `CascadeType.REMOVE` tùy tiện trên @ManyToOne Customer**: xóa một Order có thể khiến ORM cố xóa Customer dùng chung, tác động các Orders khác. Đây thường là mapping nguy hiểm.
+In particular, **do not carelessly put `CascadeType.REMOVE` on `@ManyToOne Customer`**: deleting one Order could make the ORM attempt to delete the shared Customer, impacting other Orders. This is usually a dangerous mapping.
 
-Muốn bảo vệ Order → Customer, thông thường để Customer tồn tại độc lập và dùng FK rõ ràng.
+To protect Order → Customer, normally let Customer have an independent lifecycle and use an explicit FK.
 
-## 42. `ON DELETE SET NULL` có phù hợp không?
+## 42. Is `ON DELETE SET NULL` Appropriate?
 
-Nếu business cho phép Order giữ lại sau khi Customer bị xóa nhưng không còn reference:
+If business rules allow an Order to remain after Customer deletion without a reference:
 
 ```sql
 FOREIGN KEY (customer_id)
@@ -1361,15 +1361,15 @@ REFERENCES customers(id)
 ON DELETE SET NULL
 ```
 
-có thể là một cách, với điều kiện cột `customer_id` **cho phép NULL**. Nếu schema định nghĩa `NOT NULL` hoặc mapping `optional = false` theo domain invariant, cần thay đổi mô hình phù hợp trước.
+can be an approach, provided the `customer_id` column **allows NULL**. If the schema defines `NOT NULL` or mapping sets `optional = false` per a domain invariant, update the model appropriately first.
 
-Đừng chọn SET NULL nếu Order bắt buộc có Customer để tính thuế/đối soát. Có thể thay bằng snapshot hoặc archived customer reference.
+Do not choose SET NULL if Orders require a Customer for tax or reconciliation. Snapshots or archived customer references may be used instead.
 
-**Sửa EntityNotFoundException bằng cách chuyển dữ liệu sang null chỉ đúng khi business contract cho phép quan hệ không còn tồn tại.**
+**Fixing `EntityNotFoundException` by nulling data is only valid when the business contract permits the relationship to cease existing.**
 
-## 43. Phòng ngừa orphan khi import/bulk jobs
+## 43. Preventing Orphans in Imports and Bulk Jobs
 
-Một import job có thể bỏ qua JPA mapping:
+An import job may bypass JPA mappings:
 
 ```sql
 INSERT INTO purchase_orders
@@ -1377,47 +1377,47 @@ INSERT INTO purchase_orders
 VALUES (1000, 0, 999, 'Imported order');
 ```
 
-Nếu FK chưa tồn tại, hàng mồ côi có thể được ghi và chỉ gây lỗi khi một application request lazy-load Customer.
+If no FK exists yet, orphaned rows can be written and fail only when an application request lazy-loads the Customer.
 
-Một import pipeline tốt:
+A sound import pipeline:
 
-- Kiểm tra schema FK trước khi chạy.
-- Validate input IDs và normalize.
-- Nếu cần, load/validate parent keys theo batch.
-- Viết child rows trong DB transaction phù hợp.
-- Để FK chặn những IDs không còn hợp lệ do race.
-- Lưu rejected rows với reason codes.
-- Không tắt FK tùy tiện để tăng tốc.
-- Nếu phải tắt constraint cho migration, kiểm tra lại và rebuild/validate trước production traffic.
-- Theo dõi số rows orphan sau import.
-- Có chính sách xử lý records không map được Customer.
+- Checks schema FKs before running.
+- Validates and normalizes input IDs.
+- Loads/validates parent keys in batches if needed.
+- Writes child rows inside an appropriate DB transaction.
+- Lets the FK block IDs invalidated by concurrent races.
+- Records rejected rows with reason codes.
+- Does not disable FKs arbitrarily for speed.
+- If constraints must be disabled for a migration, re-verifies and rebuilds/validates before production traffic.
+- Tracks orphan row counts post-import.
+- Defines a policy for records that fail to map to a Customer.
 
-Application pre-check giúp báo lỗi import thân thiện, nhưng **không thay FK**.
+Application pre-checks provide friendly import errors, but **do not replace FKs**.
 
-## 44. Quy trình sửa dữ liệu mồ côi hiện hữu
+## 44. Process for Fixing Existing Orphaned Data
 
-Nếu đã có Order #500 trỏ Customer #99 không tồn tại, quy trình thường gồm:
+If Order #500 already points to missing Customer #99, remediation usually includes:
 
-1. **Đóng băng hành động gây lỗi** nếu vẫn đang viết orphan.
-2. Truy vấn danh sách orphans theo các joins phù hợp.
-3. Đếm số lượng và phân loại nguồn tạo.
-4. Đối chiếu audit/backup/source systems.
-5. Quyết định business-approved remediation:
-   - Khôi phục Customer nếu hợp lệ và đủ dữ liệu.
-   - Gắn Order sang Customer đúng đã xác minh.
-   - Chuyển sang mô hình archived/snapshot/nullable nếu nghiệp vụ cho phép.
-   - Quarantine record để xử lý thủ công nếu không đủ chứng cứ.
-6. Chạy migration trong transaction/batch có kiểm soát.
-7. Kiểm tra không còn orphans thuộc phạm vi rule.
-8. Thêm FK/NOT NULL hoặc nâng cấp constraint.
-9. Triển khai application code tương thích.
-10. Đặt monitoring để phát hiện nếu lỗi tái diễn.
+1. **Freeze the offending writer** if orphans are still being generated.
+2. Query the orphan list via appropriate joins.
+3. Count them and classify creation sources.
+4. Cross-check audits, backups, and source systems.
+5. Choose a business-approved remediation:
+   - Restore Customer if valid and sufficient data exists.
+   - Reassign Order to the verified true Customer.
+   - Migrate to an archived/snapshot/nullable model if business allows.
+   - Quarantine records for manual handling if evidence is insufficient.
+6. Run the migration in controlled transactions/batches.
+7. Verify zero orphans remain within rule scope.
+8. Add FK/NOT NULL or upgrade constraints.
+9. Deploy compatible application code.
+10. Set up monitoring to catch recurrence.
 
-Không được tự chọn một Customer “default” cho tất cả Orders vì có thể ghép sai dữ liệu giao dịch, phá tenant isolation và vi phạm nghĩa vụ lưu trữ.
+Do not assign a single "default" Customer to all orphaned Orders, as this mixes transaction records, breaks tenant isolation, and violates retention rules.
 
-## 45. Migration thêm foreign key cần xử lý dữ liệu cũ
+## 45. Migrations Adding Foreign Keys Must Handle Legacy Data
 
-Không nên chạy:
+Do not run:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -1426,9 +1426,9 @@ FOREIGN KEY (customer_id)
 REFERENCES customers(id);
 ```
 
-và mặc định thành công khi schema đã chứa orphans. Nhiều DB sẽ từ chối tạo FK nếu dữ liệu cũ vi phạm.
+and assume it will succeed when the schema already contains orphans. Many DBs reject creating an FK if existing data violates it.
 
-Trước migration:
+Before migrating:
 
 ```sql
 SELECT COUNT(*) AS orphan_count
@@ -1438,58 +1438,58 @@ WHERE o.customer_id IS NOT NULL
   AND c.id IS NULL;
 ```
 
-Sau cleanup, thêm FK theo cách phù hợp database. Với bảng lớn, cần kế hoạch online migration, lock duration, constraint validation và rolling deploy. Các khả năng như `NOT VALID`/`VALIDATE CONSTRAINT` là **dialect-specific**; không coi là câu SQL JPA portable.
+After cleanup, add the FK appropriately for your database. For large tables, plan online migrations, lock durations, constraint validation, and rolling deploys. Capabilities like `NOT VALID`/`VALIDATE CONSTRAINT` are **dialect-specific**; do not treat them as portable JPA SQL.
 
-### Giám sát sau khi triển khai
+### Post-Deployment Monitoring
 
-- Count orphan rows = 0.
-- FK constraint thực tồn tại và enabled.
-- Số FK violations theo import/service.
-- Rate EntityNotFoundException theo entity/association.
-- Các endpoints có lỗi data integrity.
-- Thời gian lock/timeout khi tạo/xóa parents.
-- Sai lệch giữa primary và replicas nếu có.
+- Orphan row count = 0.
+- FK constraint physically exists and is enabled.
+- FK violation counts per import/service.
+- `EntityNotFoundException` rate by entity/association.
+- Endpoints experiencing data integrity errors.
+- Lock wait/timeout durations when creating/deleting parents.
+- Divergence between primary and replicas if any.
 
-## 46. Read replica, cache và transaction isolation
+## 46. Read Replicas, Caches, and Transaction Isolation
 
-Một lỗi reference không resolve được có thể bị ảnh hưởng bởi data visibility:
+A reference resolution failure can be affected by data visibility:
 
-- **Read replica lag:** row parent mới được ghi ở primary nhưng replica chưa nhận.
-- **Transaction isolation:** snapshot có thể không thấy thay đổi từ transaction khác.
-- **First-level cache:** EntityManager giữ một entity đã load từ trước.
-- **Second-level cache:** shared cache có thể giữ state/identity cũ nếu invalidation không đúng.
-- **Tenant schema routing:** parent và child query chạy vào hai schema/tenants khác nhau.
-- **Soft-delete filters:** parent vật lý còn nhưng bị lọc khỏi một đường fetch.
+- **Read replica lag:** parent row was just written on primary, not yet received by replica.
+- **Transaction isolation:** snapshot may not see changes from another transaction.
+- **First-level cache:** EntityManager holds a previously loaded entity.
+- **Second-level cache:** shared cache may retain stale state/identity if invalidation fails.
+- **Tenant schema routing:** parent and child queries hit two different schemas/tenants.
+- **Soft-delete filters:** parent physically exists yet is filtered out along one fetch path.
 
-Không nên bật `CacheRetrieveMode.BYPASS` rồi kết luận mọi visibility issue sẽ biến mất. Bypass L2 không phá first-level identity map và không sửa replica lag.
+Do not enable `CacheRetrieveMode.BYPASS` and assume every visibility issue vanishes. Bypassing L2 does not clear the first-level identity map and does not cure replica lag.
 
-Khi điều tra, xác định **database endpoint, transaction, schema, tenant, EntityManagerFactory và cache policy** trước khi đổi mapping.
+During investigation, identify **database endpoint, transaction, schema, tenant, EntityManagerFactory, and cache policy** before altering mappings.
 
-## 47. Mapping tenant mismatch có thể giống missing row
+## 47. Tenant Mapping Mismatches Can Mimic Missing Rows
 
-Giả sử Customer #10 tồn tại trong tenant A, Order thuộc tenant B có `customer_id=10` nhưng query Customer luôn lọc tenant B.
+Suppose Customer #10 exists in tenant A, Order belongs to tenant B with `customer_id=10`, and Customer queries always filter by tenant B.
 
-Nếu application chỉ dùng ID toàn cục và FK sai phạm vi, quan hệ có thể:
+If the application uses only global IDs and an improperly scoped FK, the relationship may:
 
-- Resolve sai Customer của tenant khác.
-- Không resolve được vì filter.
-- Dẫn tới lỗi bảo mật hoặc EntityNotFoundException.
-- Gây khó thêm constraint composite.
+- Resolve the wrong Customer from another tenant.
+- Fail to resolve due to filters.
+- Lead to security bugs or `EntityNotFoundException`.
+- Make adding composite constraints harder.
 
-Một mô hình multi-tenant cần suy xét:
+A multi-tenant model must examine:
 
-- IDs toàn cục hay chỉ unique theo tenant?
-- FK có bao gồm `tenant_id` không?
-- Join columns có trỏ đúng schema không?
-- Application service có kiểm tra tenant scope?
-- Có DB row-level security phù hợp không?
-- Soft-delete/security filters có nhất quán giữa root và association không?
+- Are IDs global or only unique per tenant?
+- Do FKs include `tenant_id`?
+- Do join columns point to the right schema?
+- Does the application service verify tenant scope?
+- Is DB row-level security configured appropriately?
+- Are soft-delete/security filters consistent between roots and associations?
 
-**Đừng trả 404 cho một ID không thuộc quyền chỉ sau khi tùy tiện dereference cross-tenant proxy.** Authorization phải được kiểm soát ở boundary trước khi lộ dữ liệu.
+**Do not return 404 for an unauthorized ID only after arbitrarily dereferencing a cross-tenant proxy.** Authorization must be enforced at the boundary before exposing data.
 
-## 48. Dùng DTO projection để tránh dereference không cần thiết
+## 48. Use DTO Projections to Avoid Unnecessary Dereferencing
 
-Nếu một màn hình chỉ cần Customer ID của Order, không cần tên Customer, có thể query scalar/DTO:
+If a screen only needs an Order's Customer ID rather than the Customer name, you can query a scalar/DTO:
 
 ```java
 public record OrderSummary(
@@ -1499,7 +1499,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Nếu PurchaseOrder mapping có association Customer, JPQL có thể dùng path đến identifier tùy provider semantics, nhưng nếu muốn **đảm bảo chỉ đọc FK column** với mapping/SQL cụ thể, cần kiểm tra generated SQL. Một native/SQL projection có thể rõ hơn trong những trường hợp điều tra dữ liệu legacy:
+If PurchaseOrder maps a Customer association, JPQL can navigate paths to the identifier depending on provider semantics, though if you want **guaranteed reads of only the FK column** for a specific mapping/SQL, check the generated SQL. A native/SQL projection may be clearer when investigating legacy data:
 
 ```sql
 SELECT id, customer_id, description
@@ -1507,13 +1507,13 @@ FROM purchase_orders
 WHERE id = ?;
 ```
 
-Điều này có thể cho phép hiển thị thông tin Order cơ bản mà không cần truy vấn Customer row.
+This allows displaying basic Order info without querying the Customer row.
 
-Nhưng DTO projection **không tự sửa FK hỏng**. Đây là một lựa chọn chỉ khi business use case thật sự không cần Customer state và API có hợp đồng hiển thị phù hợp.
+Still, DTO projections **do not fix a broken FK**. Use this option only when the business use case genuinely does not need Customer state and the API contract supports it.
 
-## 49. Dùng JOIN FETCH có chữa được orphan không?
+## 49. Does `JOIN FETCH` Cure Orphans?
 
-Ví dụ:
+Example:
 
 ```java
 SELECT o
@@ -1522,11 +1522,11 @@ JOIN FETCH o.customer
 WHERE o.id = :id
 ```
 
-Với inner join, Order có Customer FK mồ côi có thể **không xuất hiện trong result**, vì không có parent row để join.
+With an inner join, an Order with an orphaned Customer FK may **disappear from results**, because there is no parent row to join.
 
-Đây không phải bằng chứng Order không tồn tại.
+That does not prove the Order does not exist.
 
-Một LEFT JOIN FETCH:
+A `LEFT JOIN FETCH`:
 
 ```java
 SELECT o
@@ -1535,34 +1535,34 @@ LEFT JOIN FETCH o.customer
 WHERE o.id = :id
 ```
 
-có thể làm cách quan sát khác đi, nhưng behavior mapping với FK invalid vẫn phải được kiểm tra theo provider. **Không dùng join fetch như data integrity repair.** Nó chỉ thay fetch plan/query shape và có thể che rows mồ côi khỏi result nếu dùng inner join.
+may change observed behavior, though mapping behavior with an invalid FK must still be checked per provider. **Do not use join fetch as data integrity repair.** It only changes the fetch plan/query shape and can hide orphaned rows when using an inner join.
 
-Khi chẩn đoán, SQL LEFT JOIN + `WHERE c.id IS NULL` là công cụ chính xác hơn để tìm orphan.
+For diagnosis, SQL `LEFT JOIN` + `WHERE c.id IS NULL` is the accurate tool to find orphans.
 
-## 50. Một API “tự phục hồi” không nên làm gì?
+## 50. What Should a "Self-Healing" API Never Do?
 
-Tránh các cách xử lý tưởng nhanh:
+Avoid seemingly quick hacks:
 
-- Catch `EntityNotFoundException` rồi silently return `null` cho mọi association.
-- Tự động tạo Customer placeholder ở ID thiếu.
-- Bật Hibernate `@NotFound(IGNORE)` trên toàn bộ domain model.
-- Xóa Order mồ côi không qua phê duyệt nghiệp vụ.
-- Retry vô hạn trong cùng transaction.
-- Bỏ database foreign keys để giảm exception.
-- Tắt optimistic locking khi thấy lỗi retrieval.
-- Trả raw stack trace cho client.
-- Dùng `EntityManager.clear()` để “sửa DB”.
-- Coi `getReference(...) != null` là existence check.
-- Chuyển mọi lỗi reference thành HTTP 404 của resource root.
-- Gửi success event/email trước khi transaction được commit.
+- Catch `EntityNotFoundException` and silently return `null` for every association.
+- Automatically insert a placeholder Customer at the missing ID.
+- Enable Hibernate `@NotFound(IGNORE)` across the entire domain model.
+- Delete orphaned Orders without business approval.
+- Retry infinitely within the same transaction.
+- Drop database foreign keys to reduce exceptions.
+- Disable optimistic locking when encountering retrieval errors.
+- Return raw stack traces to clients.
+- Use `EntityManager.clear()` to "fix the DB."
+- Treat `getReference(...) != null` as an existence check.
+- Turn every reference error into HTTP 404 on the root resource.
+- Send success events/emails before the transaction commits.
 
-Phục hồi đúng không chỉ là ngăn exception xuất hiện; nó phải **giữ đúng dữ liệu, business semantics và khả năng điều tra lỗi**.
+Proper recovery is not merely suppressing exceptions; it must **preserve data correctness, business semantics, and debuggability**.
 
 ---
 
-## 51. Kiểm thử cơ bản: `find()` trả null nếu row không tồn tại
+## 51. Basic Test: `find()` Returns Null If Row Does Not Exist
 
-Một test JUnit 5 đơn giản với `EntityManagerFactory emf` đã cấu hình:
+A simple JUnit 5 test with a configured `EntityManagerFactory emf`:
 
 ```java
 @Test
@@ -1584,13 +1584,13 @@ void findReturnsNullForMissingCustomer() {
 }
 ```
 
-`chooseNonexistentCustomerId` phải là helper chọn ID chắc chắn không tồn tại trong fixture, không chỉ hardcode một số tùy ý rồi hy vọng database không dùng.
+`chooseNonexistentCustomerId` must be a helper picking an ID guaranteed not to exist in the fixture, not hardcoding an arbitrary number hoping the database hasn't used it.
 
-Test chứng minh **lookup semantics của find** trong test context. Nó chưa chứng minh transaction khác không thể tạo Customer cùng ID ngay sau thời điểm find.
+The test proves **lookup semantics of `find`** in the test context. It does not prove another transaction cannot create a Customer with that ID right after `find`.
 
-## 52. Kiểm thử quan trọng: `getReference()` với ID không tồn tại
+## 52. Key Test: `getReference()` with a Non-Existent ID
 
-Do thời điểm ném exception có thể là lúc gọi `getReference` hoặc khi truy cập state, test nên bao cả hai:
+Because the exception may be thrown at `getReference` or when accessing state, the test should cover both:
 
 ```java
 @Test
@@ -1610,8 +1610,8 @@ void getReferenceThrowsWhenMissingEntityStateIsNeeded() {
                     missingId
                 );
 
-                // Buộc truy cập state, thay vì chỉ so sánh
-                // reference != null hoặc lấy ID.
+                // Force state access rather than only checking
+                // reference != null or reading ID.
                 reference.getDisplayName();
             }
         );
@@ -1624,20 +1624,20 @@ void getReferenceThrowsWhenMissingEntityStateIsNeeded() {
 }
 ```
 
-Test mục tiêu Jakarta Persistence `EntityNotFoundException`. Với provider/framework có wrapping hoặc translation, cần xác minh root cause đúng thay vì chấp nhận mọi RuntimeException.
+The test targets Jakarta Persistence `EntityNotFoundException`. With providers/frameworks that wrap or translate exceptions, assert the proper root cause instead of accepting any `RuntimeException`.
 
-Không nên viết test chỉ:
+Do not write tests that merely do:
 
 ```java
 Customer ref = em.getReference(Customer.class, missingId);
 assertNotNull(ref);
 ```
 
-rồi kết luận ref có row hợp lệ. Reference có thể được tạo mà chưa hề SELECT.
+and conclude `ref` has a valid row. The reference may be created without any SELECT.
 
-## 53. Kiểm thử trong transaction mới sau exception
+## 53. Testing in a New Transaction After an Exception
 
-Một test recovery:
+A recovery test:
 
 ```java
 @Test
@@ -1679,26 +1679,26 @@ void failedReferenceAccessDoesNotCorruptCommittedData() {
 }
 ```
 
-`seedAndCommitCustomer` là fixture helper tạo Customer trong transaction hoàn tất. Test chứng minh sau khi transaction lỗi được rollback/đóng, thao tác tra cứu khác có thể được thực hiện trên context mới.
+`seedAndCommitCustomer` is a fixture helper that creates a Customer in a completed transaction. The test proves that after the failed transaction is rolled back/closed, further lookups succeed in a fresh context.
 
-Không tái sử dụng `failing` sau exception để đánh giá DB state.
+Do not reuse `failing` after the exception to inspect DB state.
 
-## 54. Tạo fixture dữ liệu orphan có kiểm soát
+## 54. Creating Controlled Orphan Data Fixtures
 
-Để test lazy association trỏ tới row thiếu, database **có FK đúng sẽ không cho tạo dữ liệu mồ côi**. Đừng phá schema production để tạo fixture.
+To test a lazy association pointing to a missing row, a database **with a proper FK will reject creating orphaned data**. Do not break production schemas to create fixtures.
 
-Một trong các lựa chọn test:
+Test options include:
 
-1. Test riêng trên một schema/fixture **cố ý không có FK**, mô phỏng legacy DB.
-2. Tạo một bảng thử nghiệm không có FK, map entity test chuyên dụng.
-3. Dùng migration fixture được kiểm soát trên disposable database.
-4. Nếu database có cách tạm disable constraint cho migration, chỉ dùng trong một test DB cô lập, sau đó restore/validate; tránh nếu không cần.
-5. Dùng `getReference` với ID thiếu để test cơ chế EntityNotFound **mà không cần orphan row**.
+1. Test separately against a schema/fixture **intentionally lacking an FK**, simulating a legacy DB.
+2. Create an experimental table without an FK and map a dedicated test entity.
+3. Use a controlled migration fixture on a disposable database.
+4. If the database allows temporarily disabling constraints for migration, do so only in an isolated test DB and restore/validate afterward; avoid if unnecessary.
+5. Use `getReference` with a missing ID to test `EntityNotFound` **without needing an orphan row**.
 
-Một fixture schema legacy:
+A legacy schema fixture:
 
 ```sql
--- Chỉ dùng trong disposable test database cố ý thiếu FK.
+-- Use only in a disposable test database intentionally lacking an FK.
 CREATE TABLE legacy_orders (
     id BIGINT PRIMARY KEY,
     customer_id BIGINT NOT NULL,
@@ -1713,11 +1713,11 @@ VALUES (
 );
 ```
 
-Để test thực tế, cần mapping `LegacyOrder` tới bảng này và association tới Customer, cùng ID strategy/schema thích hợp. Không nên dùng cùng production `purchase_orders` rồi drop FK trên database thật.
+For a realistic test, map `LegacyOrder` to this table with an association to Customer and an appropriate ID strategy/schema. Never target the real `purchase_orders` table and drop FKs on a live database.
 
-## 55. Integration test lazy association bị đứt
+## 55. Integration Test for a Broken Lazy Association
 
-Với fixture legacy có Order #500 → Customer #999 không tồn tại:
+With the legacy fixture having Order #500 → missing Customer #999:
 
 ```java
 @Test
@@ -1748,19 +1748,19 @@ void accessingBrokenLazyAssociationFails() {
 }
 ```
 
-Test giả định:
+Test assumptions:
 
-- `LegacyOrder` có `@ManyToOne(fetch=LAZY)` tương ứng.
-- FK column trỏ ID không có Customer.
-- Provider hỗ trợ lazy association và ném exception như mục tiêu trên stack đó.
-- Không có provider-specific `@NotFound(IGNORE)` hoặc một filter thay đổi behavior.
-- Không có stale object trong L1/L2 từ fixture khác.
+- `LegacyOrder` has `@ManyToOne(fetch=LAZY)` accordingly.
+- The FK column points to an ID with no Customer.
+- The provider supports lazy associations and throws the expected exception on that stack.
+- No provider-specific `@NotFound(IGNORE)` or filter alters behavior.
+- No stale object resides in L1/L2 from another fixture.
 
-Nếu provider khởi tạo association sớm hoặc ném lúc load Order, assertion boundary có thể cần bao cả `find` và navigation. Để kiểm tra portable **“invalid relation bị phát hiện”**, bao trọn thao tác; để kiểm tra **đúng timing lazy dereference**, cần stack-specific test.
+If the provider initializes the association eagerly or throws when loading Order, the assertion boundary may need to encompass both `find` and navigation. To test portably that **"invalid relation is detected"**, wrap the whole operation; to test **exact lazy dereference timing**, write a stack-specific test.
 
-## 56. Test database FK bằng JDBC trực tiếp
+## 56. Testing Database FKs Directly with JDBC
 
-Để chứng minh schema được bảo vệ, test nên cố tạo Order trỏ Customer thiếu qua JDBC:
+To prove the schema is protected, test inserting an Order pointing to a missing Customer via JDBC:
 
 ```java
 @Test
@@ -1787,15 +1787,15 @@ void databaseRejectsDanglingForeignKey() {
 }
 ```
 
-Test minh họa cho database có FK check ngay khi INSERT và connection autocommit phù hợp. Với **deferrable FK constraints**, có thể cần commit để DB báo lỗi; với transaction do test quản lý cần rollback/cleanup thích hợp.
+The test assumes a database with immediate FK checks on INSERT and appropriate connection autocommit. With **deferrable FK constraints**, commit may be needed for the DB to raise the error; with test-managed transactions, perform appropriate rollback/cleanup.
 
-Test này **không** kiểm tra EntityNotFoundException; nó kiểm tra lớp phòng vệ khác: DB từ chối orphan trước khi dữ liệu được commit.
+This test **does not** verify `EntityNotFoundException`; it tests the other line of defense: the DB rejecting orphans before data can commit.
 
-Cả hai tests quan trọng nếu hệ thống cần tương thích legacy DB và đồng thời ngăn tạo orphan mới.
+Both tests matter when a system must tolerate legacy DBs while preventing new orphans.
 
-## 57. Test Spring Data: `getReferenceById` khác `findById`
+## 57. Spring Data Test: `getReferenceById` vs. `findById`
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -1812,9 +1812,9 @@ void referenceByIdMayFailWhenAccessed() {
 }
 ```
 
-Ở Spring, exception được translation/wrapping tùy provider/repository layer, nên test cần điều chỉnh loại exception mong đợi theo stack. Ngoài ra, `@Transactional` test có thể rollback sau test, nên không coi nó là kiểm thử commit/constraint đã được xác nhận.
+In Spring, exceptions are translated/wrapped depending on the provider/repository layer, so adjust the expected exception type to match your stack. Also, a `@Transactional` test may roll back afterward, so do not treat it as a test of committed constraint enforcement.
 
-Test khác:
+Another test:
 
 ```java
 @Test
@@ -1828,13 +1828,13 @@ void findByIdReportsMissingAsOptionalEmpty() {
 }
 ```
 
-Hai test giúp team đọc method names và không dùng `getReferenceById` để kiểm tra tồn tại.
+Both tests help the team read method names accurately and avoid using `getReferenceById` to check existence.
 
-## 58. Kiểm thử concurrency: Customer bị xóa sau khi tìm
+## 58. Concurrency Test: Customer Deleted After Lookup
 
-Một test đúng cần **hai transactions độc lập** và một database có locking/FK semantics tương đương production.
+A proper test requires **two independent transactions** and a database with locking/FK semantics equivalent to production.
 
-Ví dụ schedule:
+Example schedule:
 
 ```text
 Transaction A                 Transaction B
@@ -1853,48 +1853,48 @@ Flush / Commit                      │
           must remain valid
 ```
 
-Kết quả có thể là A commit và B delete bị FK từ chối, B delete trước và A insert bị FK từ chối, hoặc một transaction chờ/timeout theo isolation và scheduling.
+Outcomes may be A commits and B's delete is rejected by the FK, B deletes first and A's insert is rejected by the FK, or one transaction waits/times out depending on isolation and scheduling.
 
-**Không nên assert một exception class/timing tuyệt đối cho mọi DB**, mà assert bất biến cuối:
+**Do not assert a single rigid exception class/timing across all DBs**; instead assert the final invariant:
 
-- Không có committed Order trỏ Customer không tồn tại.
-- Một transaction có thể bị từ chối hợp lệ.
-- Error mapping không coi dữ liệu đã lưu khi transaction rollback.
-- Test dùng hai EntityManagers/connections riêng, không share một EntityManager giữa threads.
+- No committed Order points to a non-existent Customer.
+- One transaction may be validly rejected.
+- Error mapping does not report data as saved when the transaction rolled back.
+- The test uses two separate EntityManagers/connections, never sharing one EntityManager across threads.
 
-Dùng `CountDownLatch`/`ExecutorService` để điều khiển thứ tự, tránh `Thread.sleep` làm test flaky.
+Use `CountDownLatch`/`ExecutorService` to coordinate ordering and avoid `Thread.sleep` flakiness.
 
-## 59. Khi xóa parent đang có child
+## 59. Deleting a Parent That Still Has Children
 
-Giả sử:
+Suppose:
 
 ```text
 Customer #10
  └─ PurchaseOrder #500 (customer_id=10)
 ```
 
-Nếu DB FK mặc định không cho xóa parent khi còn child, thao tác:
+If the DB FK defaults to disallowing parent deletion while children remain, executing:
 
 ```sql
 DELETE FROM customers WHERE id=10;
 ```
 
-sẽ bị từ chối khi constraint được kiểm tra, trừ khi referential action/migration cho phép cách xử lý khác.
+will be rejected when constraints are checked, unless a referential action or migration allows another behavior.
 
-Đây thường là **hành vi mong muốn** nếu Order phải được giữ để đối soát.
+This is usually **desired behavior** if Orders must be retained for reconciliation.
 
-Ở JPA, nếu gọi:
+In JPA, calling:
 
 ```java
 em.remove(customer);
 em.flush();
 ```
 
-lỗi database có thể xuất hiện dưới dạng FK constraint violation, không phải EntityNotFoundException. Đừng catch EntityNotFoundException để xử lý “Customer còn Order không thể xóa”; hãy xử lý referential integrity/business rule phù hợp.
+may surface the database error as an FK constraint violation, not `EntityNotFoundException`. Do not catch `EntityNotFoundException` to handle "Customer still has Orders and cannot be deleted"; handle referential integrity/business rules appropriately.
 
-## 60. Cấu trúc logging khi phát hiện broken reference
+## 60. Structured Logging When Detecting a Broken Reference
 
-Một log hữu ích có thể ghi:
+A useful log might record:
 
 ```text
 event=JPA_DANGLING_REFERENCE
@@ -1908,42 +1908,42 @@ tenant_id=...
 root_cause=EntityNotFoundException
 ```
 
-Chỉ log những fields được phép; không ghi raw Customer PII hoặc dữ liệu thẻ thanh toán.
+Log only permitted fields; never log raw Customer PII or payment card data.
 
-Các thông tin cần chẩn đoán:
+Diagnostic details needed:
 
-1. Entity/association gây lỗi.
-2. Identity của root và target (nếu có quyền log).
-3. Query/use case và transaction boundary.
-4. ID do client nhập hay đến từ FK lưu trong DB?
-5. Database/schema/tenant/replica đang đọc.
-6. Có L1/L2 cache hoặc soft-delete filter không?
-7. Có migration/import/batch chạy gần thời điểm lỗi không?
-8. Actual SQL đã phát tại mốc exception.
-9. Error cause chain qua ORM/Spring.
-10. Transaction đã rollback và connection được trả về pool chưa?
+1. Entity/association causing the error.
+2. Root and target identities (if authorized to log).
+3. Query/use case and transaction boundary.
+4. Was the ID supplied by the client or stored as an FK in the DB?
+5. Database/schema/tenant/replica being read.
+6. Are L1/L2 caches or soft-delete filters active?
+7. Did any migration/import/batch job run around the time of the error?
+8. Actual SQL emitted at the point of the exception.
+9. Error cause chain across ORM/Spring.
+10. Has the transaction rolled back and the connection returned to the pool?
 
-Không dựa vào việc đoán nguyên nhân chỉ từ một câu “Unable to find entity with id …”.
+Do not guess the root cause merely from a message like "Unable to find entity with id …".
 
-## 61. Đo và cảnh báo lỗi tham chiếu trong production
+## 61. Measuring and Alerting Reference Errors in Production
 
-Có thể thêm metrics:
+Metrics to add:
 
-- `entity_not_found_total` theo entity type/association.
-- `dangling_fk_rows` từ data-quality job.
-- `fk_violation_total` theo constraint.
-- Rate 404 của client input không tồn tại.
-- Rate 500 do unexpected broken relation.
+- `entity_not_found_total` by entity type/association.
+- `dangling_fk_rows` from data-quality jobs.
+- `fk_violation_total` by constraint.
+- Rate of 404s for non-existent client input.
+- Rate of 500s from unexpected broken relations.
 - Import rejection count.
-- Retry attempts do replica lag policy.
-- Số errors theo tenant/schema/provider version.
-- Time-to-remediate của integrity incidents.
+- Retry attempts under replica-lag policies.
+- Error counts by tenant/schema/provider version.
+- Time-to-remediate for integrity incidents.
 
-Quan trọng là **không gộp 404 hợp lệ do người dùng tìm ID không có với lỗi data integrity thật**; nếu gộp, hệ thống rất khó phát hiện một migration đang tạo orphan rows.
+Crucially, **do not mix valid user 404s for non-existent IDs with true data integrity errors**; mixing them hides migrations that are producing orphan rows.
 
-Đối với dữ liệu mồ côi, một cảnh báo có thể chủ động quét SQL LEFT JOIN theo lịch với giới hạn tải và báo phát hiện để dừng nguồn tạo dữ liệu lỗi.
+For orphaned data, an alert can run scheduled load-bounded SQL `LEFT JOIN` scans and notify operators to stop the source of bad writes.
 
-## 62. Bài tập 1: Nhận diện lỗi ở `getReference`
+## 62. Exercise 1: Identifying the Error at `getReference`
 
 ```java
 Customer c = em.getReference(
@@ -1953,17 +1953,17 @@ Customer c = em.getReference(
 System.out.println(c != null);
 ```
 
-**Câu hỏi:** In `true` có chứng minh Customer #999 tồn tại không?
+**Question:** Does printing `true` prove Customer #999 exists?
 
-**Đáp án:** Không. Reference có thể được tạo mà chưa kiểm tra row. Truy cập state có thể ném `EntityNotFoundException`, và provider có thể chọn ném sớm tại `getReference`.
+**Answer:** No. The reference can be created without checking the row. Accessing state may throw `EntityNotFoundException`, and a provider may also choose to throw eagerly at `getReference`.
 
-## 63. Bài tập 2: Chọn API để trả 404 chủ động
+## 63. Exercise 2: Choosing an API to Actively Return 404
 
-Một GET endpoint cần tìm Customer bằng ID và trả 404 nếu thiếu.
+A GET endpoint needs to look up a Customer by ID and return 404 if missing.
 
-**Gợi ý:** `em.find(Customer.class, id)` rồi kiểm tra `null`, hoặc Spring `findById(id).orElseThrow(...)`. Không dùng `getReference` làm existence check.
+**Hint:** `em.find(Customer.class, id)` then check `null`, or Spring `findById(id).orElseThrow(...)`. Do not use `getReference` as an existence check.
 
-## 64. Bài tập 3: Tạo Order bằng proxy
+## 64. Exercise 3: Creating an Order with a Proxy
 
 ```java
 Customer c = em.getReference(Customer.class, 999L);
@@ -1972,65 +1972,65 @@ em.persist(o);
 em.flush();
 ```
 
-DB có FK Customer.
+The DB has a Customer FK.
 
-**Câu hỏi:** Chắc chắn nhận `EntityNotFoundException` ở flush không?
+**Question:** Are you guaranteed to get `EntityNotFoundException` at flush?
 
-**Đáp án:** Không. Nếu provider chỉ dùng ID 999 khi INSERT, DB có thể từ chối bằng FK constraint violation. `EntityNotFoundException` thường liên quan việc resolve entity state, không phải mọi FK insert failures.
+**Answer:** No. If the provider uses only ID 999 during INSERT, the DB may reject it with an FK constraint violation. `EntityNotFoundException` usually relates to resolving entity state, not all FK insert failures.
 
-## 65. Bài tập 4: Quan hệ lazy bị đứt
+## 65. Exercise 4: Broken Lazy Relationship
 
-Order #500 có `customer_id=999`, DB không có Customer #999.
+Order #500 has `customer_id=999`, and the DB lacks Customer #999.
 
-**Câu hỏi:** Vì sao `order.getCustomer()` có thể chưa ném, nhưng `getDisplayName()` ném?
+**Question:** Why might `order.getCustomer()` not throw, while `getDisplayName()` throws?
 
-**Đáp án:** Getter association có thể trả proxy; khi đọc persistent state, provider mới phải SELECT Customer và phát hiện thiếu row.
+**Answer:** The association getter can return a proxy; only when persistent state is read must the provider SELECT Customer and discover the missing row.
 
-## 66. Bài tập 5: DB NOT NULL và FK
+## 66. Exercise 5: DB NOT NULL and FK
 
-`customer_id BIGINT NOT NULL`, nhưng thiếu FOREIGN KEY.
+`customer_id BIGINT NOT NULL`, yet no FOREIGN KEY exists.
 
-**Câu hỏi:** Có thể lưu customer_id=999 không?
+**Question:** Can `customer_id=999` be saved?
 
-**Đáp án:** Có nếu SQL engine không có ràng buộc khác chặn. NOT NULL chỉ cấm NULL, không kiểm tra target row.
+**Answer:** Yes, if no other SQL constraint blocks it. NOT NULL only forbids NULL; it does not check the target row.
 
-## 67. Bài tập 6: Phân biệt lỗi
+## 67. Exercise 6: Distinguishing Errors
 
-Một request load Order thành công, khi serializer lấy customer.name thì ném `LazyInitializationException`.
+A request loads Order successfully; when the serializer reads `customer.name`, it throws `LazyInitializationException`.
 
-**Câu hỏi:** Có cần sửa Customer missing không?
+**Question:** Should you fix a missing Customer row?
 
-**Đáp án:** Chưa thể kết luận row thiếu. Đây thường là vấn đề truy cập lazy state ngoài Hibernate Session; sửa fetch/DTO/transaction boundary trước.
+**Answer:** You cannot conclude the row is missing yet. This is typically accessing lazy state outside the Hibernate Session; fix fetch/DTO/transaction boundaries first.
 
-## 68. Bài tập 7: Wrong HTTP status
+## 68. Exercise 7: Wrong HTTP Status
 
-GET `/orders/500`: Order tồn tại nhưng FK customer trỏ ID không có.
+GET `/orders/500`: Order exists, but the customer FK points to a missing ID.
 
-**Câu hỏi:** Có nên trả 404 “Order not found” không?
+**Question:** Should you return 404 "Order not found"?
 
-**Đáp án:** Không. Root resource tồn tại; đây là lỗi integrity/association. Phân loại và xử lý theo API/data remediation policy, không che lỗi.
+**Answer:** No. The root resource exists; this is an integrity/association error. Classify and handle per API/data remediation policy rather than hiding the error.
 
-## 69. Bài tập 8: Rollback-only
+## 69. Exercise 8: Rollback-Only
 
-Catch `EntityNotFoundException` trong transaction rồi tiếp tục persist một entity mới.
+Catching `EntityNotFoundException` inside a transaction and continuing to persist a new entity.
 
-**Câu hỏi:** Có an toàn không?
+**Question:** Is this safe?
 
-**Đáp án:** Không nên. Persistence failure có thể đánh dấu rollback-only. Rollback, đóng context, rồi tạo transaction mới nếu cần phục hồi.
+**Answer:** No. Persistence failures can mark the transaction rollback-only. Roll back, close the context, and start a new transaction if recovery is needed.
 
-## 70. Bài tập 9: Retry
+## 70. Exercise 9: Retry
 
-Customer #999 đã bị hard-delete thật.
+Customer #999 was genuinely hard-deleted.
 
-**Câu hỏi:** Retry getReference 100 lần có giúp không?
+**Question:** Will retrying `getReference` 100 times help?
 
-**Đáp án:** Không. Cần sửa ID/business flow hoặc integrity; chỉ retry có giới hạn khi có bằng chứng nguyên nhân tạm thời như replica lag.
+**Answer:** No. Fix the ID/business flow or data integrity; use bounded retries only with evidence of a transient cause such as replica lag.
 
-## 71. Bài tập 10: Tìm orphans
+## 71. Exercise 10: Finding Orphans
 
-Viết SQL phát hiện Orders có Customer FK không tồn tại.
+Write SQL to detect Orders whose Customer FK does not exist.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ```sql
 SELECT o.id, o.customer_id
@@ -2040,191 +2040,191 @@ WHERE o.customer_id IS NOT NULL
   AND c.id IS NULL;
 ```
 
-## 72. Bài tập 11: Xóa Customer
+## 72. Exercise 11: Deleting a Customer
 
-Một Customer có nhiều Orders cần lưu để đối soát.
+A Customer has many Orders that must be preserved for reconciliation.
 
-**Câu hỏi:** Nên thêm `ON DELETE CASCADE` để không còn lỗi reference?
+**Question:** Should you add `ON DELETE CASCADE` to stop reference errors?
 
-**Đáp án:** Thường không. Cascade có thể xóa Orders lịch sử ngoài ý muốn. Cần chính sách không xóa, soft-delete, anonymization hoặc snapshot phù hợp.
+**Answer:** Usually no. Cascading could unintentionally delete historical Orders. Use a no-delete, soft-delete, anonymization, or snapshot policy as appropriate.
 
-## 73. Bài tập 12: Soft delete
+## 73. Exercise 12: Soft Delete
 
-Customer row còn trong DB, nhưng filter active-only làm lazy association không resolve.
+The Customer row remains in the DB, yet an active-only filter keeps the lazy association from resolving.
 
-**Câu hỏi:** Có phải chắc chắn là FK hỏng vật lý không?
+**Question:** Is this definitely a physically broken FK?
 
-**Đáp án:** Không. Cần kiểm tra filters/tenant visibility và mapping. Thiết kế đường đọc lịch sử riêng khi cần.
+**Answer:** No. Inspect filters, tenant visibility, and mappings. Design dedicated historical read paths when needed.
 
-## 74. Bài tập 13: Spring Data JPA
+## 74. Exercise 13: Spring Data JPA
 
-`repository.getReferenceById(id)` trả object không null.
+`repository.getReferenceById(id)` returns a non-null object.
 
-**Câu hỏi:** Method có xác nhận row tồn tại chưa?
+**Question:** Has the method verified the row exists?
 
-**Đáp án:** Không có bảo đảm như vậy. Với input chưa tin cậy, dùng `findById` và xử lý `Optional.empty`.
+**Answer:** No such guarantee. For untrusted input, use `findById` and handle `Optional.empty`.
 
-## 75. Bài tập 14: L1 stale state
+## 75. Exercise 14: L1 Stale State
 
-Customer đã được quản lý trong EntityManager A; EntityManager B xóa row và commit.
+Customer is managed in EntityManager A; EntityManager B deletes the row and commits.
 
-**Câu hỏi:** `emA.find(Customer.class,id)` lần nữa chắc chắn đọc DB không?
+**Question:** Is `emA.find(Customer.class, id)` guaranteed to query the DB?
 
-**Đáp án:** Không. L1 có thể trả managed object cũ. Dùng context mới/refresh theo policy nếu cần committed state mới.
+**Answer:** No. L1 can return the old managed object. Use a new context or refresh per policy if fresh committed state is needed.
 
-## 76. Bài tập 15: Kiểm thử thật
+## 76. Exercise 15: Real Testing
 
-Một unit test mock `EntityManager.getReference` trả Customer giả.
+A unit test mocks `EntityManager.getReference` to return a fake Customer.
 
-**Câu hỏi:** Test này có chứng minh `EntityNotFoundException` khi row thiếu không?
+**Question:** Does this test prove `EntityNotFoundException` occurs when a row is missing?
 
-**Đáp án:** Không. Cần JPA provider + database integration test, không chỉ Mockito mock.
+**Answer:** No. A JPA provider + database integration test is required, not just a Mockito mock.
 
-## 77. Bài tập 16: Hai giao dịch đồng thời
+## 77. Exercise 16: Two Concurrent Transactions
 
-A tìm thấy Customer, B xóa Customer, A tạo Order trỏ Customer.
+A finds Customer, B deletes Customer, A creates Order pointing to Customer.
 
-**Câu hỏi:** Bước find có đủ để tránh orphan không?
+**Question:** Is the `find` step sufficient to prevent orphans?
 
-**Đáp án:** Không. DB FK/transaction locking/invariant mới bảo vệ khi races xảy ra.
+**Answer:** No. DB FKs, transaction locking, and invariants are what protect against races.
 
-## 78. Bài tập 17: Mapping và production schema
+## 78. Exercise 17: Mapping vs. Production Schema
 
-Java khai báo `@JoinColumn(nullable=false)` nhưng DB migration không có FK.
+Java declares `@JoinColumn(nullable=false)` while the DB migration lacks an FK.
 
-**Câu hỏi:** Có chắc reference hợp lệ không?
+**Question:** Are references guaranteed valid?
 
-**Đáp án:** Không. Mapping metadata và DB referential constraint là hai lớp khác nhau. Phải kiểm tra schema đang chạy.
+**Answer:** No. Mapping metadata and DB referential constraints are separate layers. Verify the running schema.
 
-## 79. Bài tập 18: HTTP input ID sai
+## 79. Exercise 18: Wrong HTTP Input ID
 
-Client gửi `customerId=999` trong CreateOrderRequest, ID không có.
+Client sends `customerId=999` in `CreateOrderRequest`, which does not exist.
 
-**Câu hỏi:** Nên trả lỗi ở đâu?
+**Question:** Where should the error be returned?
 
-**Đáp án:** Application service xác minh Customer, chuyển thành domain error, API map 404/400/422 theo contract. FK vẫn cần cho race/external writers.
+**Answer:** The application service verifies Customer, raises a domain error, and the API maps 404/400/422 per contract. An FK is still needed for races/external writers.
 
-## 80. Bài tập 19: `@NotFound(IGNORE)`
+## 80. Exercise 19: `@NotFound(IGNORE)`
 
-Hibernate `@NotFound(IGNORE)` làm association trở thành null khi target thiếu.
+Hibernate `@NotFound(IGNORE)` turns an association into null when the target is missing.
 
-**Câu hỏi:** Nó có sửa dữ liệu mồ côi không?
+**Question:** Does it fix orphaned data?
 
-**Đáp án:** Không. Đây là vendor extension có thể che lỗi và thay fetching behavior. Cần remediation và policy rõ.
+**Answer:** No. It is a vendor extension that can mask errors and alter fetching behavior. Proper remediation and explicit policies are required.
 
-## 81. Bài tập 20: DTO thay entity serialization
+## 81. Exercise 20: DTO Instead of Entity Serialization
 
-Controller trả trực tiếp PurchaseOrder, serializer truy cập lazy Customer và lỗi.
+Controller returns `PurchaseOrder` directly; serializer accesses lazy Customer and crashes.
 
-**Câu hỏi:** Thay đổi thiết kế nào phù hợp?
+**Question:** What design change is appropriate?
 
-**Đáp án:** Service load/projection dữ liệu cần thiết trong transaction rồi trả OrderView DTO. Phân loại missing association ở service, không đợi serializer.
+**Answer:** Have the service load/project the necessary data within the transaction and return an `OrderView` DTO. Classify missing associations in the service, not in the serializer.
 
-## 82. Bài tập 21: Parent bị xóa
+## 82. Exercise 21: Parent Deletion
 
-`em.remove(customer)` thất bại do FK constraint đang giữ Orders.
+`em.remove(customer)` fails due to an FK constraint holding Orders.
 
-**Câu hỏi:** Có phải `EntityNotFoundException` không?
+**Question:** Is this `EntityNotFoundException`?
 
-**Đáp án:** Không nhất thiết; đây thường là DB referential-integrity violation. Xử lý rule xóa Customer có Orders.
+**Answer:** Not necessarily; this is typically a DB referential-integrity violation. Handle the rule for deleting Customers that have Orders.
 
-## 83. Bài tập 22: Refetch sau rollback
+## 83. Exercise 22: Refetch After Rollback
 
-Transaction lỗi tạo proxy ID=999 và bị rollback.
+A transaction fails creating a proxy with ID=999 and rolls back.
 
-**Câu hỏi:** Có nên tiếp tục đọc proxy cũ trong request tiếp theo không?
+**Question:** Should the next request keep reading the old proxy?
 
-**Đáp án:** Không. Mở transaction/context mới, tải lại state nếu cần, không tái sử dụng proxy từ context thất bại.
+**Answer:** No. Open a new transaction/context, reload state if needed, and do not reuse proxies from a failed context.
 
-## 84. Bài tập 23: Cần tạo placeholder Customer?
+## 84. Exercise 23: Should You Create a Placeholder Customer?
 
-Import Order thiếu Customer nhưng có email/tên không rõ thuộc tài khoản nào.
+An imported Order lacks a Customer, having only an email/name of uncertain account ownership.
 
-**Câu hỏi:** Có nên tự tạo Customer #999 cho đủ FK?
+**Question:** Should you create Customer #999 to satisfy the FK?
 
-**Đáp án:** Không khi chưa xác minh identity. Quarantine Order, đối chiếu source/audit và xử lý theo business-approved remediation.
+**Answer:** Not without verifying identity. Quarantine the Order, cross-check sources/audits, and apply business-approved remediation.
 
-## 85. Bài tập 24: SQL inner join
+## 85. Exercise 24: SQL Inner Join
 
-`SELECT o FROM PurchaseOrder o JOIN FETCH o.customer` không trả một Order legacy có FK mồ côi.
+`SELECT o FROM PurchaseOrder o JOIN FETCH o.customer` omits a legacy Order with an orphaned FK.
 
-**Câu hỏi:** Có chứng minh Order không tồn tại không?
+**Question:** Does this prove the Order does not exist?
 
-**Đáp án:** Không. Inner join có thể loại row không có parent. Dùng direct order lookup/LEFT JOIN diagnostic SQL để xác minh orphan.
+**Answer:** No. An inner join can exclude rows lacking a parent. Use a direct order lookup or `LEFT JOIN` diagnostic SQL to confirm orphans.
 
-## 86. Bài tập 25: Recovery plan
+## 86. Exercise 25: Recovery Plan
 
-**Yêu cầu:** Hệ thống báo `EntityNotFoundException` liên tục ở `PurchaseOrder.customer` sau một đợt import.
+**Requirement:** The system repeatedly throws `EntityNotFoundException` on `PurchaseOrder.customer` after an import batch.
 
-**Gợi ý giải quyết:** Thu thập IDs và transaction context, kiểm tra FK/schema, chạy orphan query, xác định import source, ngăn thêm orphan, làm sạch theo business policy, thêm/validate FK, sửa import writer, integration test JDBC + JPA lazy access, giám sát lỗi sau deploy. Không chỉ thêm catch trả null.
+**Suggested resolution:** Gather IDs and transaction context, inspect FKs/schema, run the orphan query, pinpoint the import source, stop creating more orphans, clean up per business policy, add/validate the FK, fix the import writer, write JDBC + JPA lazy-access integration tests, and monitor errors post-deploy. Do not just add a catch returning null.
 
 ---
 
-## 87. Checklist chẩn đoán và xử lý trên production
+## 87. Production Diagnosis and Handling Checklist
 
-Khi gặp `EntityNotFoundException`:
+When encountering `EntityNotFoundException`:
 
-1. Xác định exception gốc là `jakarta.persistence.EntityNotFoundException` hay wrapper/provider exception chưa?
-2. Nó phát tại `getReference`, property getter, `refresh`, query, serializer hay flush?
-3. Có gọi `find` trên root entity trước đó không?
-4. ID thiếu do client gửi hay đã tồn tại trong foreign key của một row khác?
-5. Entity root có tồn tại không, hay chỉ association target không tồn tại?
-6. Mapping có `@ManyToOne(fetch = LAZY)` hoặc `@OneToOne` lazy không?
-7. Có dùng Spring `getReferenceById` như phép kiểm tra tồn tại không?
-8. Có phân biệt `NoResultException`, `LazyInitializationException`, `OptimisticLockException` và FK constraint violation không?
-9. Persistence context đang managed/detached/closed ở thời điểm lỗi?
-10. Transaction đã bị đánh dấu rollback-only chưa?
-11. Đã rollback và đóng EntityManager đúng quyền sở hữu chưa?
-12. Có đang tiếp tục dùng proxy sau rollback hoặc sau EntityManager close không?
-13. Có foreign key thật trong schema production không?
-14. FK có đang enabled/validated hay bị disable khi import không?
-15. Có dữ liệu legacy mồ côi do external writers không?
-16. Có `NOT NULL` nhưng thiếu `FOREIGN KEY` không?
-17. FK có scope đúng tenant/schema/partition không?
-18. Có soft-delete filter làm target không resolve không?
-19. Có đọc từ replica lag hoặc cache stale không?
-20. Có dùng `@NotFound(IGNORE)` che dữ liệu invalid không?
-21. Có SQL LEFT JOIN diagnostic query để liệt kê orphans không?
-22. Có business-approved remediation cho từng loại orphan không?
-23. Có tránh tự gán ID placeholder vào Customer khác không?
-24. Có fix đường tạo orphan trong JDBC/native/bulk import không?
-25. Có transaction/locking/versioning policy cho parent deletion race không?
-26. API có trả đúng 404 cho missing root nhưng không che orphan association không?
-27. Có DTO projection để tránh lazy access trong JSON serializer không?
-28. Có exception translation/cause chain phù hợp Spring/provider không?
-29. Có integration test `getReference` tới missing row không?
-30. Có integration test lazy association tới orphan trong fixture cô lập không?
-31. Có JDBC FK constraint test dùng schema thật không?
-32. Có concurrency test parent delete vs child insert không?
-33. Có readback dữ liệu committed bằng context mới sau rollback không?
-34. Có monitoring tách client 404 và unexpected broken FK không?
-35. Có kiểm tra schema migration/cleanup trước khi thêm FK không?
-36. Có chính sách xóa/ẩn danh Customer mà không phá Order history không?
-37. Có tránh gọi network side effects khi unit of work chưa commit không?
-38. Có tránh retry vô hạn một missing entity thật không?
-39. Có bảo vệ thông tin tenant/PII trong log và error response không?
-40. Có tài liệu hóa identity/fetch/recovery conventions để các code paths dùng nhất quán không?
+1. Did you verify whether the root exception is `jakarta.persistence.EntityNotFoundException` or a wrapper/provider exception?
+2. Did it occur at `getReference`, property getter, `refresh`, query, serializer, or flush?
+3. Was `find` called on the root entity beforehand?
+4. Was the missing ID submitted by a client or already stored in a foreign key of another row?
+5. Does the root entity exist while only the association target is missing?
+6. Does the mapping use `@ManyToOne(fetch = LAZY)` or lazy `@OneToOne`?
+7. Was Spring `getReferenceById` misused as an existence check?
+8. Did you distinguish `NoResultException`, `LazyInitializationException`, `OptimisticLockException`, and FK constraint violations?
+9. Was the persistence context managed, detached, or closed at failure time?
+10. Was the transaction marked rollback-only?
+11. Did you roll back and close the EntityManager according to ownership?
+12. Is any code reusing a proxy after rollback or EntityManager close?
+13. Does an actual foreign key exist in the production schema?
+14. Is the FK enabled/validated or disabled during imports?
+15. Is there legacy orphaned data from external writers?
+16. Is `NOT NULL` present without a `FOREIGN KEY`?
+17. Is the FK scoped properly across tenant/schema/partition?
+18. Could a soft-delete filter prevent the target from resolving?
+19. Are reads coming from a lagging replica or stale cache?
+20. Is `@NotFound(IGNORE)` hiding invalid data?
+21. Is there an SQL `LEFT JOIN` diagnostic query to list orphans?
+22. Is there business-approved remediation for each orphan type?
+23. Did you avoid assigning placeholder IDs to unrelated Customers?
+24. Was the orphan-creation path fixed in JDBC/native/bulk imports?
+25. Is there a transaction/locking/versioning policy for parent deletion races?
+26. Does the API return 404 for missing roots without masking orphaned associations?
+27. Are DTO projections used to avoid lazy access inside JSON serializers?
+28. Are exception translation and cause chains handled properly for Spring/the provider?
+29. Is there an integration test for `getReference` to a missing row?
+30. Is there an integration test for lazy associations to orphans in an isolated fixture?
+31. Is there a JDBC FK constraint test against the real schema?
+32. Is there a concurrency test for parent delete vs. child insert?
+33. Is committed state read back in a fresh context after rollback?
+34. Does monitoring separate client 404s from unexpected broken FKs?
+35. Are schema migrations/cleanup checked before adding FKs?
+36. Is there a Customer deletion/anonymization policy that preserves Order history?
+37. Are network side effects avoided before the unit of work commits?
+38. Are infinite retries prevented for genuinely missing entities?
+39. Are tenant info and PII protected in logs and error responses?
+40. Are identity/fetch/recovery conventions documented for consistent use across code paths?
 
-Checklist giúp tách ba nhóm quyết định:
+This checklist separates three decision groups:
 
-- **Giải quyết request hiện tại:** xác định ID bị thiếu, trả lỗi domain hay integrity đúng nghĩa.
-- **Đảm bảo transaction:** rollback/context mới, không tiếp tục unit of work lỗi.
-- **Sửa hệ thống tận gốc:** FK, migration, import, soft-delete, concurrency và monitoring.
+- **Resolving the current request:** identify the missing ID and return an accurate domain or integrity error.
+- **Safeguarding transactions:** roll back / open a new context, and do not continue a failed unit of work.
+- **Fixing the system at the root:** FKs, migrations, imports, soft deletes, concurrency, and monitoring.
 
-## Kết luận
+## Conclusion
 
-**`EntityNotFoundException` là tín hiệu một entity/reference mà JPA cần resolve không còn hợp lệ hoặc không tìm thấy ở thời điểm tải state.** Nó đặc biệt dễ gặp khi dùng `getReference()` và lazy associations vì **Java reference có thể tồn tại trước khi database row được kiểm tra**.
+**`EntityNotFoundException` signals that an entity or reference JPA needs to resolve is no longer valid or cannot be found when state is loaded.** It is especially common with `getReference()` and lazy associations because **a Java reference can exist before the database row is checked**.
 
-Những nguyên tắc cần nhớ:
+Key principles to remember:
 
-- `EntityManager.find()` thường trả `null` cho ID không có; `getReference()` có thể trì hoãn kiểm tra và ném `EntityNotFoundException` lúc gọi hoặc khi truy cập state.
-- `getReferenceById()` của Spring Data JPA cũng không phải một existence check đáng tin.
-- Một Order có FK tới Customer bị thiếu không đồng nghĩa Order không tồn tại; không tự map thành HTTP 404 của Order.
-- Đừng nhầm `EntityNotFoundException` với `NoResultException`, Hibernate `LazyInitializationException`, `OptimisticLockException` hoặc database FK violation.
-- Sau persistence failure, transaction có thể rollback-only. **Rollback, đóng context, và dùng transaction mới để phục hồi hoặc đọc lại**, thay vì nuốt exception rồi tiếp tục.
-- **Database foreign key thật** là lớp phòng vệ chính chống references mồ côi do nhiều writers và races; JPA mapping annotations không tự chứng minh production schema đã có FK.
-- Khi có orphan, cần chẩn đoán bằng SQL, xác định nguồn tạo lỗi và sửa dữ liệu theo nghiệp vụ; `@NotFound(IGNORE)` không phải cách sửa integrity mặc định.
-- Soft-delete, cache, replica lag, tenant filters và serialization có thể ảnh hưởng việc resolve; phải kiểm tra đúng bối cảnh.
-- Integration test cần JPA provider, database, transaction và contexts độc lập, không chỉ mock `getReference`.
+- `EntityManager.find()` normally returns `null` for missing IDs; `getReference()` can defer verification and throw `EntityNotFoundException` on invocation or when state is accessed.
+- Spring Data JPA's `getReferenceById()` is likewise not a reliable existence check.
+- An Order with an FK to a missing Customer does not mean the Order does not exist; do not automatically map it to an HTTP 404 for the Order.
+- Do not confuse `EntityNotFoundException` with `NoResultException`, Hibernate `LazyInitializationException`, `OptimisticLockException`, or database FK violations.
+- After a persistence failure, the transaction may be rollback-only. **Roll back, close the context, and use a new transaction to recover or re-read**, rather than swallowing the exception and continuing.
+- **Real database foreign keys** are the primary defense against orphaned references from multiple writers and races; JPA mapping annotations do not guarantee production schemas have FKs.
+- When orphans exist, diagnose with SQL, identify the source, and repair data per business rules; `@NotFound(IGNORE)` is not a default integrity fix.
+- Soft deletes, caches, replica lag, tenant filters, and serialization can affect resolution; inspect the exact context.
+- Integration tests require a real JPA provider, database, transactions, and independent contexts—not just mocked `getReference`.
 
-Bốn câu hỏi quan trọng khi xử lý là: **“Tham chiếu này đến từ đâu? Row thực sự thiếu hay chỉ không nhìn thấy được? Transaction hiện tại còn an toàn để tiếp tục không? Và ràng buộc nào sẽ ngăn lỗi tương tự được commit lần sau?”**. Trả lời rõ sẽ giúp xử lý `EntityNotFoundException` như **một vấn đề về identity, lifecycle, integrity và phục hồi**, thay vì chỉ thêm `try/catch` để che đi một tham chiếu không còn hợp lệ.
+Four essential questions when handling this error are: **"Where did this reference come from? Is the row truly missing or merely hidden from view? Is the current transaction still safe to continue? And what constraint will prevent a similar error from committing next time?"** Answering them clearly turns `EntityNotFoundException` from a quick `try/catch` patch into **a disciplined approach to identity, lifecycle, integrity, and recovery**.

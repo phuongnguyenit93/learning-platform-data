@@ -1,33 +1,33 @@
-# Đo thời gian xác nhận cảnh báo và bắt đầu ứng phó
+# Measuring Alert Acknowledgement Time and Response Start Time
 
-Một cảnh báo được phát lúc 09:00. Nền tảng paging gửi notification tới primary on-call lúc 09:00:04. Người trực mở điện thoại lúc 09:02, bấm acknowledge lúc 09:03 rồi quay lại họp. Đến 09:08 một responder khác mới nhận ownership, kiểm tra dashboard và xác nhận có ảnh hưởng khách hàng. Nếu báo cáo chỉ ghi MTTA là ba phút, đội có thể tưởng response đã bắt đầu trong khi incident vẫn chưa có người thực sự xử lý.
+An alert fires at 09:00. The paging platform delivers the notification to primary on-call at 09:00:04. The engineer opens their phone at 09:02, taps acknowledge at 09:03, and returns to a meeting. Not until 09:08 does another responder claim ownership, inspect dashboards, and confirm customer impact. If a report only lists MTTA as three minutes, the team may assume response began while the incident actually sat unhandled.
 
-Một notification được gửi thành công không đồng nghĩa người trực đã nhận. Một lần mở notification không đồng nghĩa đã nhận trách nhiệm. Một thao tác acknowledge có thể chỉ dừng escalation timer. Và acknowledge không đồng nghĩa đã bắt đầu điều tra, giảm thiểu hoặc khôi phục.
+A successfully delivered notification does not mean the on-call saw it. Opening a notification does not mean taking responsibility. Clicking acknowledge might only stop an escalation timer. And acknowledgement does not mean investigation, mitigation, or recovery has started.
 
-**Đo thời gian xác nhận cảnh báo và bắt đầu ứng phó cần tách ít nhất ba câu hỏi: cảnh báo đến được đúng đích khi nào, một người có trách nhiệm nhận nó khi nào, và hoạt động ứng phó có ý nghĩa bắt đầu khi nào?** Các mốc này có thể cách nhau vài giây hoặc nhiều phút; mỗi đoạn phản ánh một phần khác nhau của hệ thống on-call.
+**Measuring alert acknowledgement and response start requires separating at least three questions: when did the alert reach the right destination, when did an accountable person claim it, and when did meaningful response activity begin?** These milestones may be separated by seconds or many minutes; each segment reflects a different part of the on-call system.
 
-Bài thuộc chương **Đo lường vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **đo thời gian xác nhận cảnh báo và bắt đầu ứng phó** để đánh giá độ tin cậy của paging, quy trình ownership, khả năng huy động responder và chất lượng phản ứng ban đầu.
+This lesson belongs to the **Operational Metrics** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **measuring alert acknowledgement time and response start time** to evaluate paging reliability, ownership workflows, responder mobilization, and initial response quality.
 
-> **Nguyên tắc:** MTTA không tự động đo thời gian bắt đầu ứng phó. Hãy phân biệt notification delivered, viewed, acknowledged, ownership accepted và first meaningful response action. Metric phải định nghĩa rõ sự kiện nào là kết thúc và công cụ nào ghi nhận nó.
+> **Principle:** MTTA does not automatically measure response start time. Distinguish notification delivered, viewed, acknowledged, ownership accepted, and first meaningful response action. Metrics must explicitly define the end event and which tool records it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt alert fired, notification queued, delivered, received, viewed, acknowledged, ownership accepted, engaged và response started.
-2. Định nghĩa Mean Time to Acknowledge (MTTA) và time to begin response theo metric contract.
-3. Đo notification delivery latency, acknowledgement latency, escalation delay và first meaningful action latency.
-4. Phân biệt alert-level, incident-level và responder-level metrics.
-5. Thiết kế escalation policy, primary/secondary/fallback routing và acknowledgement timeout.
-6. Nhận diện các trường hợp ack giả, ack tự động, duplicate notification, reassignment và paging loop.
-7. Chọn nguồn dữ liệu có audit trail cho delivery, acknowledgement, assignment và response action.
-8. Phân tích ảnh hưởng của alert fatigue, lịch trực, timezone, handoff, staffing và công cụ.
-9. Đánh giá công bằng theo mức độ ưu tiên, thời gian trực, độ phức tạp và khả năng kiểm soát của đội.
-10. Xây dựng dashboard, runbook và Game Day để cải thiện thời gian huy động mà không khuyến khích hành vi bấm ack cho đẹp số.
+1. Distinguish alert fired, notification queued, delivered, received, viewed, acknowledged, ownership accepted, engaged, and response started.
+2. Define Mean Time to Acknowledge (MTTA) and time to begin response within a metric contract.
+3. Measure notification delivery latency, acknowledgement latency, escalation delay, and first meaningful action latency.
+4. Separate alert-level, incident-level, and responder-level metrics.
+5. Design escalation policies, primary/secondary/fallback routing, and acknowledgement timeouts.
+6. Identify false acks, auto-acks, duplicate notifications, reassignments, and paging loops.
+7. Choose auditable data sources for delivery, acknowledgement, assignment, and response actions.
+8. Analyze the effects of alert fatigue, schedules, timezones, handoffs, staffing, and tooling.
+9. Evaluate fairly by priority, shift timing, complexity, and team controllability.
+10. Build dashboards, runbooks, and Game Days to speed up mobilization without incentivizing empty ack-clicking.
 
-## 1. Vòng đời của một cảnh báo và response
+## 1. Lifecycle of an Alert and Response
 
-Một alert có thể đi qua nhiều trạng thái trước khi người chịu trách nhiệm bắt đầu hành động.
+An alert passes through multiple states before an accountable person takes action.
 
 ~~~mermaid
 flowchart LR
@@ -42,128 +42,128 @@ flowchart LR
     I --> J["Incident declared / IC engaged"]
 ~~~
 
-Trong thực tế, một số bước có thể diễn ra đồng thời hoặc theo thứ tự khác. Responder có thể bắt đầu điều tra trước khi acknowledge; IC có thể được gọi trước khi alert được nhận; một alert có thể được tự động acknowledge bởi integration. Lưu event thực tế thay vì ép timeline vào một trình tự giả định.
+In practice, some steps happen concurrently or out of order. A responder may begin investigating before acknowledging; an IC may be paged before an alert arrives; an integration might auto-acknowledge an alert. Record actual events instead of forcing timelines into an assumed order.
 
-| Mốc | Ý nghĩa | Câu hỏi |
+| Milestone | Meaning | Question |
 | --- | --- | --- |
-| **Alert fired** | Rule hoặc detector phát alert event. | Hệ thống đã xác định điều kiện actionable chưa? |
-| **Notification queued** | Notification được đưa vào hàng gửi. | Hệ thống có bắt đầu dispatch không? |
-| **Notification delivered** | Provider/receiver xác nhận gửi hoặc nhận theo semantics đã định nghĩa. | Alert đã tới endpoint/kênh chưa? |
-| **Received** | Thiết bị/kênh đích nhận notification. | Có bằng chứng notification tới thiết bị không? |
-| **Viewed** | Người trực mở hoặc xem notification. | Người trực đã nhìn thấy chưa? |
-| **Acknowledged** | Người dùng/công cụ ghi nhận thao tác acknowledge. | Có người đã bấm nhận alert chưa? |
-| **Ownership accepted** | Một responder có thẩm quyền nhận trách nhiệm xử lý. | Ai đang chịu trách nhiệm tiếp theo? |
-| **Engaged** | Responder đã tham gia xử lý, có thể join bridge hoặc nhận task. | Có người đang tham gia incident không? |
-| **First meaningful action** | Hành động ứng phó đầu tiên có giá trị, theo tiêu chí. | Response thực sự bắt đầu lúc nào? |
-| **Response started** | Response workflow được coi là bắt đầu theo contract. | Đội đã chuyển sang xử lý có tổ chức chưa? |
+| **Alert fired** | Rule or detector emits an alert event. | Has the system flagged an actionable condition? |
+| **Notification queued** | Notification enters the outbound dispatch queue. | Did dispatching begin? |
+| **Notification delivered** | Provider/receiver confirms sent or received per defined semantics. | Did the alert reach the endpoint/channel? |
+| **Received** | Target device/channel received the notification. | Is there proof it reached the device? |
+| **Viewed** | On-call engineer opens or views the notification. | Has the on-call seen it? |
+| **Acknowledged** | User/tool logs an acknowledgement action. | Did someone click ack on the alert? |
+| **Ownership accepted** | An authorized responder takes responsibility. | Who owns the next steps? |
+| **Engaged** | Responder joins the work, e.g., joins bridge or claims task. | Is someone actively working the incident? |
+| **First meaningful action** | First valuable response action meeting criteria. | When did real response begin? |
+| **Response started** | Response workflow is considered started per contract. | Has the team shifted into organized handling? |
 
-Không phải công cụ nào cũng cung cấp tất cả các event. Nếu chỉ có acknowledgement timestamp, đừng suy ra người trực đã xem hoặc đã điều tra.
+Not every tool emits all of these events. If you only have an acknowledgement timestamp, do not infer that the responder read or investigated the alert.
 
-## 2. Định nghĩa MTTA
+## 2. Defining MTTA
 
-MTTA thường được hiểu là Mean Time to Acknowledge. Tuy nhiên, một số tổ chức dùng MTTA cho mean time to respond hoặc accept. Metric catalog phải ghi tên đầy đủ và boundary.
+MTTA is commonly understood as Mean Time to Acknowledge. However, some organizations use MTTA for mean time to respond or accept. Your metric catalog must write out the full name and boundaries.
 
-### Định nghĩa alert-level phổ biến
+### Common Alert-Level Definition
 
-**Acknowledgement latency = acknowledged_at − notification_delivered_at**
+**Acknowledgement latency = `acknowledged_at` − `notification_delivered_at`**
 
-**MTTA = mean(acknowledgement latency của các alert hợp lệ trong population)**
+**MTTA = mean(acknowledgement latency across eligible alerts in population)**
 
-Định nghĩa này đo thời gian từ notification delivered tới thao tác acknowledge. Nó hữu ích để đánh giá paging/on-call acknowledgement, nhưng không chứng minh response đã bắt đầu.
+This measures elapsed time from notification delivery to the acknowledgement action. It is useful for evaluating paging and on-call ack responsiveness, though it does not prove response started.
 
-### Các biến thể phải tách riêng
+### Variants to Separate
 
-| Metric | Start | End | Ý nghĩa |
+| Metric | Start | End | Meaning |
 | --- | --- | --- | --- |
-| **Alert delivery latency** | Alert fired | Notification delivered | Hệ thống paging gửi cảnh báo nhanh tới đâu? |
-| **Time to view** | Notification delivered | Viewed | Notification mất bao lâu để được mở/xem? |
-| **Time to acknowledge** | Notification delivered | Acknowledged | Mất bao lâu để có thao tác acknowledge? |
-| **Time to accept ownership** | Notification delivered | Ownership accepted | Mất bao lâu để một responder nhận trách nhiệm rõ ràng? |
-| **Time to engage** | Notification delivered hoặc incident declared theo contract | Responder engaged | Mất bao lâu để người xử lý tham gia? |
-| **Time to first action** | Notification delivered hoặc detection theo contract | First meaningful action | Mất bao lâu để có hành động ứng phó có ý nghĩa? |
-| **Time to incident command** | Detection/incident declared | IC engaged | Mất bao lâu để có điều phối incident? |
+| **Alert delivery latency** | Alert fired | Notification delivered | How fast does paging deliver alerts? |
+| **Time to view** | Notification delivered | Viewed | How long until the notification is opened/seen? |
+| **Time to acknowledge** | Notification delivered | Acknowledged | How long until an ack occurs? |
+| **Time to accept ownership** | Notification delivered | Ownership accepted | How long until an owner clearly claims responsibility? |
+| **Time to engage** | Notification delivered or incident declared per contract | Responder engaged | How long until a responder joins? |
+| **Time to first action** | Notification delivered or detection per contract | First meaningful action | How long until meaningful response action begins? |
+| **Time to incident command** | Detection/incident declared | IC engaged | How long until incident coordination starts? |
 
-Đừng đặt cùng tên MTTA cho các phép đo khác nhau. Nếu tổ chức chọn MTTA là time to accept ownership, hãy ghi rõ trong contract và giữ acknowledgement click như một event riêng.
+Never give different measurements the same "MTTA" label. If your organization defines MTTA as time to accept ownership, state that explicitly in the contract and keep the ack click as a separate event.
 
-## 3. Acknowledge không phải là response
+## 3. Acknowledgement Is Not Response
 
-Acknowledge thường giúp:
-- xác nhận notification đã được nhận;
-- dừng hoặc tạm dừng escalation timer;
-- thông báo cho alert manager có responder nhận alert;
-- tránh nhiều người cùng xử lý một alert không được phân công.
+Acknowledging typically does the following:
+- confirms the notification was received;
+- stops or pauses the escalation timer;
+- tells the alert manager someone saw the alert;
+- prevents multiple responders from duplicating work on an unassigned alert.
 
-Nhưng thao tác đó không nhất thiết:
-- xác minh incident có thật;
-- xác định impact hoặc severity;
-- nhận ownership theo nghĩa tổ chức;
-- liên hệ TL/IC;
-- kiểm tra dashboard/logs;
-- bắt đầu mitigation;
-- khôi phục service.
+However, it does not guarantee:
+- the incident is verified as real;
+- impact or severity is assessed;
+- organizational ownership is accepted;
+- TL/IC is contacted;
+- dashboards/logs are checked;
+- mitigation has started;
+- the service is recovering.
 
-### Ví dụ
+### Example
 
-Một on-call acknowledge lúc 09:03 để ngăn paging tiếp tục trong lúc đang lái xe. Người này chưa thể mở laptop hoặc thực hiện triage. Nếu hệ thống chỉ đo ack, dashboard ghi MTTA = 3 phút. Nếu first meaningful action lúc 09:12, time to first action là 12 phút tính từ notification delivery 09:00.
+An on-call responder acknowledges at 09:03 while driving to stop repeated paging. They cannot open a laptop or triage yet. If only ack is measured, the dashboard shows MTTA = 3 minutes. If first meaningful action occurs at 09:12, time to first action is 12 minutes from the 09:00 delivery.
 
-Hai metric đều đúng theo định nghĩa; chúng không thể thay thế nhau.
+Both metrics are valid by definition; neither replaces the other.
 
-### Quy tắc ownership
+### Ownership Rule
 
-Một acknowledgement chỉ nên được coi là ownership accepted nếu công cụ hoặc quy trình xác nhận:
-- responder là người/đội đủ thẩm quyền;
-- alert/incident được gán cho người/đội đó;
-- có khả năng thực hiện hoặc điều phối bước tiếp theo;
-- có handoff rõ nếu responder không thể tiếp tục.
+An acknowledgement should only count as ownership accepted when the tool or workflow verifies:
+- the responder is an authorized person/team;
+- the alert/incident is assigned to that person/team;
+- they are able to execute or coordinate the next step;
+- an explicit handoff occurs if the responder cannot continue.
 
-Nếu ack chỉ dừng paging, hãy gọi nó là acknowledgement và đo ownership separately.
+If ack merely silences the pager, call it acknowledgement and measure ownership separately.
 
-## 4. First meaningful response action là gì?
+## 4. What Is a First Meaningful Response Action?
 
-Đây là mốc khó đo hơn acknowledgement vì “hành động đầu tiên” có thể bị diễn giải tùy ý.
+This milestone is harder to measure than acknowledgement because "first action" can be interpreted loosely.
 
-### Ví dụ hành động có thể đủ điều kiện
+### Examples That Typically Qualify
 
-- responder mở incident context và xác nhận service/impact;
-- responder tham gia bridge/incident channel và nhận vai trò;
-- responder giao task điều tra cụ thể cho owner;
-- responder kiểm tra dashboard/runbook và ghi nhận hypothesis/evidence;
-- responder thực hiện một containment/mitigation action đã được phê duyệt;
-- responder kích hoạt IC hoặc escalation theo severity;
-- responder xác minh customer impact và cập nhật incident timeline.
+- responder opens incident context and confirms service/impact;
+- responder joins the incident bridge/channel and claims a role;
+- responder assigns a specific investigation task to an owner;
+- responder reviews dashboards/runbooks and logs a hypothesis/evidence;
+- responder executes an approved containment/mitigation action;
+- responder activates an IC or severity-based escalation;
+- responder verifies customer impact and updates the incident timeline.
 
-### Hành động thường không đủ
+### Actions That Usually Do Not Qualify
 
-- mở notification nhưng không tiếp tục;
-- bấm acknowledge tự động;
-- gửi emoji hoặc tin nhắn “đang xem” không có ownership;
-- mở dashboard nhưng không xác định incident/service;
-- chạy lệnh không liên quan;
-- restart một thành phần tùy tiện mà không có scope/approval.
+- opening a notification and stopping there;
+- automated ack firing;
+- posting an emoji or "looking" without taking ownership;
+- opening a dashboard without identifying the incident/service;
+- running unrelated commands;
+- blindly restarting a component without scope or approval.
 
-### Metric contract cần tránh tạo hành vi sai
+### Contracts Must Avoid Incentivizing Bad Behavior
 
-Định nghĩa first meaningful action theo event có thể audit, không đánh giá chất lượng bằng số lần click. Một response action đúng có thể là “không restart vì cần bảo toàn bằng chứng” hoặc “gọi Security Owner”; không phải cứ có command execution mới được tính.
+Define first meaningful action using auditable events rather than click counts. A valid response action could be "do not restart in order to preserve evidence" or "page Security Owner"—running a shell command is not the only valid action.
 
-## 5. Metric contract cho acknowledgement và response
+## 5. Metric Contract for Acknowledgement and Response
 
-### Các trường cần có
+### Required Fields
 
-| Trường | Cần định nghĩa |
+| Field | Needs Definition |
 | --- | --- |
 | Metric name | MTTA, ownership latency, first action latency… |
-| Grain | Alert, incident, page attempt hay response episode. |
-| Population | Actionable alerts, production SEV, on-call pages… |
+| Grain | Alert, incident, page attempt, or response episode. |
+| Population | Actionable alerts, production SEVs, on-call pages… |
 | Start event | Alert fired, notification delivered, incident declared… |
 | End event | Acknowledged, ownership accepted, first meaningful action… |
 | Formula/unit | Timestamp difference, seconds/minutes. |
 | Exclusions | Test alerts, scheduled drills, duplicate pages… |
-| Escalation semantics | Re-page, reassignment, fallback và ack reset. |
+| Escalation semantics | Re-page, reassignment, fallback, and ack reset. |
 | Source of truth | Paging platform, incident system, audit/event stream. |
 | Missing rule | Undelivered, unacknowledged, auto-ack, missing action. |
-| Owner/version | On-call/Incident Ops, version và effective date. |
+| Owner/version | On-call/Incident Ops, version, and effective date. |
 
-### Ví dụ metric contract
+### Metric Contract Example
 
 ~~~yaml
 metric_id: "oncall.time_to_acknowledge.v1"
@@ -198,47 +198,47 @@ timezone: "UTC"
 definition_version: 1
 ~~~
 
-Mẫu này minh họa semantics; tên field thực tế tùy nền tảng. Không lấy auto-ack event làm human acknowledgement.
+This example illustrates semantics; actual field names depend on your platform. Never count an auto-ack event as a human acknowledgement.
 
-## 6. Alert-level, incident-level và response-episode metrics
+## 6. Alert-Level, Incident-Level, and Response-Episode Metrics
 
-Một incident có thể tạo nhiều alerts; một alert có thể được gửi nhiều lần; một responder có thể nhận rồi handoff. Chọn grain trước khi tính.
+One incident can trigger many alerts; one alert can send many notifications; one responder can accept and then hand off. Pick your grain before calculating.
 
-| Grain | Đơn vị đo | Ví dụ sử dụng |
+| Grain | Measurement Unit | Example Use |
 | --- | --- | --- |
-| **Notification attempt** | Một lần gửi qua một kênh/receiver. | Delivery latency, delivery failure. |
-| **Alert episode** | Một alert firing lifecycle sau dedupe. | Ack latency, escalation. |
-| **Incident** | Một sự cố được quản lý. | Time to first responder/IC. |
-| **Response episode** | Một giai đoạn có người/đội nhận trách nhiệm. | Handoff, reassignment, re-engagement. |
-| **Responder shift** | Một ca trực. | Workload, page volume, missed handoff. |
-| **Service/severity cohort** | Nhóm service/SEV trong window. | MTTA distribution, coverage. |
+| **Notification attempt** | One send via one channel/receiver. | Delivery latency, delivery failure. |
+| **Alert episode** | One alert firing lifecycle after dedupe. | Ack latency, escalation. |
+| **Incident** | One managed incident. | Time to first responder/IC. |
+| **Response episode** | One interval with an assigned person/team. | Handoff, reassignment, re-engagement. |
+| **Responder shift** | One on-call shift. | Workload, page volume, missed handoffs. |
+| **Service/severity cohort** | Service/SEV group in a window. | MTTA distribution, coverage. |
 
-### Ví dụ multi-alert incident
+### Multi-Alert Incident Example
 
-Một DB outage tạo 50 alerts từ 20 services. Nếu tính MTTA theo alert, incident đó có thể chiếm phần lớn denominator. Nếu tính theo incident, cần xác định first actionable notification của incident và first valid ownership/response. Có thể báo cả alert-level và incident-level, nhưng không trộn chúng.
+A DB outage spawns 50 alerts across 20 services. Measuring MTTA per alert lets that single outage dominate the denominator. Measuring per incident requires identifying the incident's first actionable notification and first valid ownership/response. You may report both alert-level and incident-level metrics, but never mix them.
 
-### Correlation và deduplication
+### Correlation and Deduplication
 
-Dùng incident ID, alert fingerprint, service, dependency, time window và correlation metadata. Giữ liên kết alert-to-incident để có thể drill down. Không gộp alert khác severity hoặc khác owner nếu việc gộp làm che mất paging cần thiết.
+Use incident ID, alert fingerprint, service, dependency, time window, and correlation metadata. Preserve alert-to-incident links for drill-down. Never merge alerts of different severities or owners if merging hides necessary paging.
 
-## 7. Đo notification delivery latency
+## 7. Measuring Notification Delivery Latency
 
-MTTA chỉ bắt đầu sau mốc notification delivery nếu contract dùng delivery làm start. Vì vậy cần biết notification đã tới đâu.
+If a contract starts MTTA at notification delivery, you need to know how far the notification actually traveled.
 
-### Các giai đoạn delivery
+### Delivery Stages
 
 - alert firing;
 - notification queued;
 - dispatch attempt;
 - provider accepted;
 - destination endpoint received;
-- device received (nếu có receipt);
+- device received (if receipt exists);
 - notification displayed;
 - human viewed.
 
-Không phải channel nào cũng cung cấp delivery receipt đáng tin. Email provider có thể báo accepted nhưng message còn nằm trong spam; SMS provider có thể báo delivered theo carrier receipt; push notification có thể tới device nhưng OS không hiển thị.
+Not every channel provides trustworthy delivery receipts. An email provider may report accepted while the message sits in spam; SMS providers report carrier receipts; push notifications may reach a device without the OS displaying them.
 
-### Nên đo
+### What to Measure
 
 - alert-to-queue latency;
 - queue-to-dispatch latency;
@@ -249,15 +249,15 @@ Không phải channel nào cũng cung cấp delivery receipt đáng tin. Email p
 - time to first successful channel;
 - notification duplication count.
 
-### Không dùng “sent” làm “delivered”
+### Do Not Treat "Sent" as "Delivered"
 
-Nếu API trả 200 khi nhận yêu cầu gửi, đó có thể chỉ là accepted/queued. Metric name cần phản ánh chính xác semantics.
+An API returning HTTP 200 upon accepting a send request often only means accepted/queued. Metric names must reflect exact semantics.
 
-## 8. Escalation policy và timeout
+## 8. Escalation Policies and Timeouts
 
-Escalation policy xác định điều gì xảy ra khi alert chưa được acknowledge hoặc ownership chưa rõ.
+Escalation policies govern what happens when an alert goes unacknowledged or lacks clear ownership.
 
-### Mẫu escalation chain
+### Escalation Chain Pattern
 
 ~~~mermaid
 flowchart TD
@@ -271,96 +271,96 @@ flowchart TD
     G --> H["Human follow-up and response assignment"]
 ~~~
 
-Mỗi bước cần:
+Each step needs:
 - timeout;
 - recipient/schedule;
 - channel;
 - retry policy;
 - escalation condition;
 - owner;
-- fallback khi provider hoặc schedule không hoạt động.
+- fallback when the provider or schedule fails.
 
-### Ack timeout không phải incident response SLA
+### Ack Timeout Is Not Incident Response SLA
 
-Một policy có thể yêu cầu primary acknowledge trong 5 phút. Điều đó không có nghĩa incident phải được chẩn đoán hoặc khôi phục trong 5 phút. Tách:
+A policy requiring primary acknowledgement within 5 minutes does not mean the incident must be diagnosed or recovered in 5 minutes. Separate:
 - notification delivery objective;
 - acknowledgement objective;
 - ownership objective;
 - first response action objective;
 - mitigation/recovery objective.
 
-### Escalation không nên reset mất dấu vết
+### Escalation Must Preserve Traceability
 
-Khi alert chuyển từ primary sang secondary, giữ timestamp:
+When an alert escalates from primary to secondary, preserve timestamps for:
 - first delivery;
 - primary timeout;
 - secondary delivery;
 - first valid human ack;
 - ownership transfer;
 - first action.
-Không bắt đầu lại MTTA ở lần re-page nếu muốn đo thời gian từ notification đầu tiên.
+Do not reset the MTTA clock upon re-paging if your goal is measuring total time since the first notification.
 
-## 9. Primary, secondary và fallback routing
+## 9. Primary, Secondary, and Fallback Routing
 
-Routing phải đưa alert tới người/đội có năng lực và thẩm quyền xử lý.
+Routing must send alerts to people/teams with the capability and authority to act.
 
-### Kiểm tra schedule
+### Schedule Checks
 
-- primary và secondary on-call có tồn tại;
-- timezone và holiday coverage;
-- handoff boundary và overlapping shifts;
+- primary and secondary on-call exist;
+- timezone and holiday coverage;
+- handoff boundaries and overlapping shifts;
 - vacation/leave overrides;
 - team/service ownership metadata;
-- escalation target có active;
-- fallback khi không có responder;
-- schedule sync giữa paging platform và roster.
+- escalation target is active;
+- fallback when no responder is scheduled;
+- schedule sync between paging platform and roster.
 
 ### Fallback
 
-Nếu primary không nhận, route tới secondary/team lead/Incident Commander theo policy. Nếu paging provider lỗi, có kênh dự phòng độc lập. Fallback phải được kiểm thử định kỳ; một route chỉ tồn tại trong config nhưng chưa từng được test không phải bằng chứng resilience.
+If primary does not respond, route to secondary, team lead, or Incident Commander per policy. If the paging provider fails, maintain an independent backup channel. Fallbacks must be tested periodically; an untested config entry is not resilience.
 
 ### Handoff
 
-Một ca trực kết thúc trong khi alert đang mở cần có:
+A shift ending while an alert is open requires:
 - alert/incident context;
 - current owner;
 - current status and severity;
 - actions taken;
 - unknowns;
 - next checkpoint;
-- explicit acceptance của ca tiếp theo.
+- explicit acceptance by the incoming shift.
 
-Không coi việc đổi ca theo lịch là ownership transfer hoàn tất.
+Never treat a scheduled clock change as a completed ownership transfer.
 
-## 10. Nhiều kênh notification và xác định first delivery
+## 10. Multi-Channel Notifications and Determining First Delivery
 
-Một alert có thể được gửi qua push, SMS, voice call, email và chat.
+An alert may dispatch over push, SMS, voice call, email, and chat.
 
-### Metric choices
+### Metric Choices
 
-- **First successful delivery:** thời điểm sớm nhất một channel báo delivery theo semantics.
-- **All-channel delivery:** khi tất cả channel bắt buộc đã hoàn tất.
-- **Primary-channel delivery:** chỉ channel chính.
-- **Human receipt:** người nhận xác nhận đã nhận, nếu có bằng chứng.
+- **First successful delivery:** earliest timestamp any channel reports delivery per semantics.
+- **All-channel delivery:** when all required channels complete.
+- **Primary-channel delivery:** primary channel only.
+- **Human receipt:** recipient confirms receipt, if evidence exists.
 
-Đối với MTTA, first successful delivery thường là start hợp lý nếu mục tiêu đo thời gian từ lúc người trực có thể biết alert. Nhưng cần giữ channel và delivery confidence. Nếu SMS tới sau push nhưng push bị OS suppress, metric first delivery có thể đánh giá thấp trải nghiệm thật.
+For MTTA, first successful delivery is usually a sensible start if measuring from when on-call could first know. Preserve channel and delivery confidence. If SMS arrives after push, yet push was suppressed by OS Do-Not-Disturb, first-delivery metrics underestimate real human latency.
 
-### Duplicate notification
+### Duplicate Notifications
 
-Nhiều channel có thể gửi cùng một alert. Deduplicate theo alert episode khi tính alert-level MTTA, nhưng vẫn giữ delivery attempts để phân tích reliability.
+Multiple channels can deliver the same alert. Deduplicate by alert episode when calculating alert-level MTTA, while keeping individual delivery attempts to analyze reliability.
 
-## 11. Auto-ack, auto-resolve và integration acknowledgement
+## 11. Auto-Ack, Auto-Resolve, and Integration Acknowledgements
 
-Một số integration có thể tự acknowledge alert khi:
-- ticket được tạo;
-- webhook được nhận;
-- bot nhận event;
-- alert được route tới queue;
-- automation thực hiện action.
+Some integrations automatically acknowledge alerts when:
+- a ticket is created;
+- a webhook is received;
+- a bot picks up an event;
+- an alert is routed to a queue;
+- automation runs an action.
 
-Điều đó không chứng minh một người đã nhận ownership.
+That does not prove a human accepted ownership.
 
-### Phân loại
+### Classification
 
 - human acknowledgement;
 - system/integration acknowledgement;
@@ -369,41 +369,41 @@ Một số integration có thể tự acknowledge alert khi:
 - timeout/escalated;
 - invalid/duplicate acknowledgement.
 
-Metric human MTTA cần loại hoặc báo riêng auto-ack. Nếu automation thực sự thực hiện response action tự động, đo automation response latency riêng và kiểm tra outcome.
+Human MTTA metrics must exclude or separately report auto-acks. If automation executes a real automated response action, measure automation response latency separately and verify the outcome.
 
-## 12. Reassignment, handoff và acknowledgement bị thu hồi
+## 12. Reassignment, Handoffs, and Revoked Acknowledgements
 
-Một responder có thể acknowledge nhưng sau đó:
-- nhận ra alert thuộc team khác;
-- đang xử lý incident khác;
-- mất kết nối;
-- handoff sang secondary;
-- escalation chuyển quyền;
-- incident được merge vào parent incident.
+A responder may acknowledge an alert and then:
+- realize it belongs to another team;
+- already be handling another incident;
+- lose connectivity;
+- hand off to secondary;
+- have escalation transfer authority;
+- merge the incident into a parent incident.
 
-Cần lưu:
-- acknowledged_at;
-- accepted_owner;
-- ownership_started_at;
-- ownership_ended_at;
-- reassigned_at;
-- new_owner;
-- handoff_reason;
+Record:
+- `acknowledged_at`;
+- `accepted_owner`;
+- `ownership_started_at`;
+- `ownership_ended_at`;
+- `reassigned_at`;
+- `new_owner`;
+- `handoff_reason`;
 - first action timestamp.
 
-Nếu chỉ tính lần ack đầu tiên, metric có thể đẹp dù ownership bị bỏ trống sau đó. Có thể đo thêm:
+Counting only the first ack can make metrics look great even when ownership sat vacant afterward. Additional useful metrics:
 - time to stable ownership;
 - unowned duration;
 - number of handoffs;
 - time from reassignment to new owner acceptance.
 
-Không dùng số handoff đơn lẻ để đánh giá hiệu suất; nhiều handoff có thể phản ánh routing sai hoặc incident cross-team.
+Do not judge performance from raw handoff counts alone; multiple handoffs often indicate bad routing or cross-team incidents.
 
-## 13. First response action và response quality
+## 13. First Response Action and Response Quality
 
-Đếm thời gian đến first meaningful action đòi hỏi event model tốt hơn ack event.
+Measuring time to first meaningful action requires a richer event model than simple ack clicks.
 
-### Các event có thể ghi nhận
+### Recordable Events
 
 - responder joins incident bridge;
 - incident channel created and owner assigned;
@@ -415,9 +415,9 @@ Không dùng số handoff đơn lẻ để đánh giá hiệu suất; nhiều ha
 - evidence capture started;
 - incident declared/IC assigned.
 
-### Không đánh đồng action với hiệu quả
+### Do Not Equate Action with Effectiveness
 
-Một hành động sớm nhưng sai có thể làm incident tệ hơn. Metric time to first action cần đi kèm:
+An early but wrong action can worsen an incident. Time to first action should be paired with:
 - action type;
 - approval/authorization;
 - outcome;
@@ -425,23 +425,23 @@ Một hành động sớm nhưng sai có thể làm incident tệ hơn. Metric t
 - whether it reduced impact;
 - quality review.
 
-Mục tiêu là huy động đúng năng lực và bắt đầu xử lý có tổ chức, không phải khuyến khích hành động vội.
+The goal is mobilizing the right capability and starting organized handling—not encouraging hasty clicks.
 
-## 14. Alert fatigue và tác động lên MTTA
+## 14. Alert Fatigue and Its Impact on MTTA
 
-Alert fatigue xảy ra khi lượng cảnh báo, noise hoặc duplicate vượt khả năng chú ý của responder.
+Alert fatigue happens when alert volume, noise, or duplicates exceed responder attention capacity.
 
-### Dấu hiệu
+### Warning Signs
 
-- pages per shift tăng;
-- tỷ lệ acknowledge tăng chậm theo giờ trực;
-- alerts bị acknowledge nhưng không có action;
-- responder bỏ lỡ critical page;
-- notification muted/disabled;
-- duplicate alerts từ cùng root cause;
-- on-call burnout và handoff thiếu chất lượng.
+- rising pages per shift;
+- acknowledgement rate slowing later in shifts;
+- alerts acknowledged with no follow-up action;
+- responders missing critical pages;
+- notifications muted/disabled;
+- duplicate alerts from the same root cause;
+- on-call burnout and poor handoffs.
 
-### Chỉ số cần xem cùng MTTA
+### Metrics to View Alongside MTTA
 
 - actionable alert ratio;
 - pages per responder shift;
@@ -454,59 +454,59 @@ Alert fatigue xảy ra khi lượng cảnh báo, noise hoặc duplicate vượt 
 - first action latency;
 - responder feedback.
 
-MTTA thấp cùng với alert noise cao không nhất thiết là một hệ thống khỏe.
+Low MTTA combined with high alert noise does not indicate a healthy system.
 
-## 15. Đo lường công bằng và không đổ lỗi cá nhân
+## 15. Fair Measurement Without Blaming Individuals
 
-Thời gian acknowledge chịu ảnh hưởng bởi:
+Acknowledgement time is shaped by:
 - alert priority/severity;
 - channel/provider delivery;
 - schedule accuracy;
-- timezone và giờ nghỉ;
-- responder workload và concurrent incidents;
+- timezone and off-hours timing;
+- responder workload and concurrent incidents;
 - incident complexity;
 - network/device availability;
 - accessibility needs;
-- policy và staffing;
+- policy and staffing;
 - alert quality/actionability.
 
-Không xếp hạng cá nhân chỉ theo MTTA. Điều đó có thể khuyến khích bấm acknowledge ngay rồi bỏ alert, giữ điện thoại luôn bật hoặc né nhận ca. Dùng metric để cải thiện hệ thống paging, staffing, routing, alert quality và runbook.
+Never rank individuals by MTTA alone. Doing so incentivizes clicking ack immediately and ignoring the alert, keeping phones constantly awake, or avoiding shifts. Use metrics to improve paging infrastructure, staffing, routing, alert quality, and runbooks.
 
-### Cách phân tích hợp lý
+### Sensible Analysis Practices
 
-- so sánh cùng severity và loại alert;
-- tách giờ làm/ngoài giờ nếu phù hợp;
-- xem median/p90 và unacknowledged rate;
-- kiểm tra notification delivery trước khi kết luận responder chậm;
-- phân tích incident workload và concurrent pages;
-- xem handoff/fallback và provider outage;
-- dùng dữ liệu tổng hợp, giới hạn quyền truy cập.
+- compare within the same severity and alert type;
+- separate business hours from off-hours where appropriate;
+- examine median/p90 and unacknowledged rate;
+- verify notification delivery before assuming slow responder action;
+- factor in incident workload and concurrent pages;
+- inspect handoffs/fallbacks and provider outages;
+- aggregate data and restrict access to individual logs.
 
-Metric có thể hỗ trợ staffing và policy review; không phải công cụ tự động kết luận lỗi cá nhân.
+Metrics support staffing and policy reviews; they are not automated tools for assigning personal fault.
 
-## 16. Incident-level time to first responder
+## 16. Incident-Level Time to First Responder
 
-Với một incident có nhiều alerts, một chỉ số hữu ích là thời gian từ notification actionable đầu tiên tới khi một responder đủ năng lực nhận ownership.
+For an incident generating many alerts, a useful metric is elapsed time from the first actionable notification to a capable responder accepting ownership.
 
-**Incident time to first ownership = first_valid_ownership_at − first_actionable_delivery_at**
+**Incident time to first ownership = `first_valid_ownership_at` − `first_actionable_delivery_at`**
 
-Một biến thể khác:
+Another variant:
 
-**Incident time to first response = first_meaningful_action_at − first_detection_at**
+**Incident time to first response = `first_meaningful_action_at` − `first_detection_at`**
 
-Phải ghi rõ:
+Specify:
 - first actionable alert;
 - correlation rule;
 - valid owner definition;
 - action criteria;
-- treatment of customer-discovered incidents without page;
-- multiple teams and shared ownership.
+- handling of customer-discovered incidents without a page;
+- multi-team and shared ownership.
 
-Nếu incident được phát hiện bởi customer report, không có notification delivery. Metric này có thể Not Applicable; hãy đo customer-report-to-owner-accepted riêng thay vì ép một start giả.
+If an incident was discovered via a customer report, no notification delivery exists. That metric may be Not Applicable; measure customer-report-to-owner-accepted separately instead of inventing a fake start timestamp.
 
-## 17. Công thức và ví dụ tính
+## 17. Formulas and Calculation Example
 
-Giả sử:
+Suppose:
 - alert fired 09:00:00;
 - notification delivered 09:00:04;
 - viewed 09:02:00;
@@ -515,47 +515,47 @@ Giả sử:
 - first meaningful action 09:09:30;
 - IC engaged 09:12:00.
 
-Khi đó:
-- alert-to-delivery = 4 giây;
-- delivery-to-view = 1 phút 56 giây;
-- delivery-to-acknowledge = 2 phút 56 giây;
-- delivery-to-ownership = 7 phút 56 giây;
-- delivery-to-first-action = 9 phút 26 giây;
-- detection-to-IC-engaged nếu alert fired là detection = 12 phút.
+Then:
+- alert-to-delivery = 4 seconds;
+- delivery-to-view = 1 minute 56 seconds;
+- delivery-to-acknowledge = 2 minutes 56 seconds;
+- delivery-to-ownership = 7 minutes 56 seconds;
+- delivery-to-first-action = 9 minutes 26 seconds;
+- detection-to-IC-engaged (if alert fired = detection) = 12 minutes.
 
-Các metric trả lời những câu hỏi khác nhau. Nếu ack event chỉ dừng paging và ownership chưa được nhận tới 09:08, không báo time to ownership là 2 phút 56 giây.
+Each metric answers a different question. If ack merely stopped paging and ownership was unclaimed until 09:08, do not report time to ownership as 2 minutes 56 seconds.
 
-## 18. Mean, median, p90 và unacknowledged pages
+## 18. Mean, Median, p90, and Unacknowledged Pages
 
 ### Mean MTTA
 
-Trung bình acknowledgement latency của alert hợp lệ. Nhạy với page không được ack hoặc thời gian rất dài; cần quy tắc censoring.
+Average acknowledgement latency across eligible alerts. Sensitive to unacknowledged pages or long outliers; requires censoring rules.
 
 ### Median MTTA
 
-Thời gian ở giữa phân phối các alert đã ack. Có thể che nhóm alert không bao giờ được ack.
+Middle value of acknowledged alerts. Can mask pages that were never acknowledged.
 
 ### p90/p95
 
-Cho thấy tail latency. Cần ghi thuật toán percentile và population.
+Reveals tail latency. Document the percentile algorithm and population.
 
-### Unacknowledged rate
+### Unacknowledged Rate
 
-**Unacknowledged rate = actionable pages không có valid human ack trong timeout/population actionable pages**
+**Unacknowledged rate = actionable pages without valid human ack within timeout / eligible actionable pages**
 
-Cần phân biệt:
-- không delivery;
-- delivery nhưng không ack;
-- ack sau timeout;
-- auto-ack;
-- alert bị resolve trước timeout;
-- alert không actionable/test.
+Distinguish:
+- undelivered;
+- delivered but unacknowledged;
+- acknowledged after timeout;
+- auto-acked;
+- alert resolved before timeout;
+- non-actionable/test alert.
 
-Không loại page unacknowledged khỏi mọi báo cáo chỉ vì không có timestamp end; báo riêng số lượng và tỷ lệ.
+Never drop unacknowledged pages from all reporting simply because they lack an end timestamp; report counts and rates separately.
 
-## 19. Escalation latency và stable ownership
+## 19. Escalation Latency and Stable Ownership
 
-Escalation có thể diễn ra nhiều vòng.
+Escalation can span multiple hops.
 
 ### Metrics
 
@@ -568,41 +568,41 @@ Escalation có thể diễn ra nhiều vòng.
 - fallback delivery success;
 - ownership gap duration.
 
-### Stable ownership
+### Stable Ownership
 
-Có thể định nghĩa stable ownership là một responder/team đã nhận trách nhiệm và không bị reassigned trong một khoảng xác nhận hoặc tới khi IC phân vai. Đây là metric phức tạp; đừng tạo định nghĩa nếu chưa có use case. Có thể đo unowned intervals trực tiếp và giữ lịch sử owner.
+Stable ownership can be defined as a responder/team accepting responsibility and not being reassigned during a confirmation interval or until the IC assigns roles. This is a complex metric; do not invent a definition without a concrete use case. You can measure unowned intervals directly and keep owner history.
 
-## 20. Nguồn dữ liệu và source of truth
+## 20. Data Sources and Source of Truth
 
-| Nguồn | Event phù hợp | Kiểm tra |
+| Source | Appropriate Events | Check |
 | --- | --- | --- |
 | **Alert manager** | Alert fired, grouped, inhibited, silenced, resolved. | Event ID, fingerprint, route, timestamps. |
-| **Paging platform** | Dispatch, delivery, ack, escalation, reassignment. | Human vs integration, delivery semantics, audit. |
+| **Paging platform** | Dispatch, delivery, ack, escalation, reassignment. | Human vs. integration, delivery semantics, audit. |
 | **Push/SMS/voice provider** | Provider accepted/delivered/failed. | Receipt semantics, retries, carrier/device limits. |
-| **On-call schedule** | Primary/secondary/fallback assignment. | Timezone, override, roster sync. |
+| **On-call schedule** | Primary/secondary/fallback assignment. | Timezone, overrides, roster sync. |
 | **Incident system** | Incident declared, roles assigned, resolved. | Audit history, manual-entry delay. |
-| **Chat/bridge** | Join, ownership, first response context. | Message timestamp không tự chứng minh action. |
-| **Ticket/task system** | Task assignment and start. | Created vs assigned vs accepted vs started. |
+| **Chat/bridge** | Join, ownership, first response context. | Message timestamps do not automatically prove action. |
+| **Ticket/task system** | Task assignment and start. | Created vs. assigned vs. accepted vs. started. |
 | **Change/audit system** | Mitigation action. | Approved, executed, verified timestamps. |
 | **Responder timeline** | First meaningful action. | Structured event, owner, incident ID. |
 
-### Source hierarchy
+### Source Hierarchy
 
-Paging platform thường là source of truth cho ack event; notification provider cho delivery receipt; on-call roster cho scheduled target; incident system cho declare/IC assignment; task/timeline cho ownership and action. Không dùng chat message làm source duy nhất nếu không có event semantics.
+The paging platform is usually the source of truth for ack events; notification providers for delivery receipts; on-call rosters for scheduled targets; the incident system for declare/IC assignment; tasks/timelines for ownership and actions. Avoid relying solely on chat messages without defined event semantics.
 
-## 21. Timestamp, timezone và clock synchronization
+## 21. Timestamps, Timezones, and Clock Synchronization
 
-Lưu timestamp ở UTC và giữ raw event/offset nếu có. Kiểm tra:
-- clock của alert manager;
+Store timestamps in UTC and retain raw events/offsets when present. Verify clocks across:
+- alert manager;
 - paging platform;
-- notification provider;
-- mobile/device receipt nếu có;
+- notification providers;
+- mobile/device receipts if available;
 - incident system;
 - task/chat systems.
 
-Clock skew có thể khiến delivery trông xảy ra sau acknowledgement hoặc first action. Không chỉ sort event theo timestamp rồi kết luận thứ tự nếu các hệ thống có clock uncertainty.
+Clock skew can make delivery appear to occur after acknowledgement or first action. Never sort events solely by timestamp to infer ordering across systems with clock uncertainty.
 
-Phân biệt:
+Distinguish:
 - event time;
 - provider accepted time;
 - delivered time;
@@ -610,31 +610,31 @@ Phân biệt:
 - ingestion time;
 - recorded time.
 
-Precision nhiều chữ số không bảo đảm clock accuracy. Gắn quality flag nếu event chỉ có approximate time hoặc manual entry.
+Multi-digit precision does not guarantee clock accuracy. Add quality flags when events have approximate or manually entered timestamps.
 
-## 22. Missing, late, duplicate và invalid acknowledgement events
+## 22. Missing, Late, Duplicate, and Invalid Acknowledgement Events
 
-### Missing events
+### Missing Events
 
-- delivery không có receipt;
-- ack xảy ra qua điện thoại nhưng không ghi trong tool;
-- responder bắt đầu action trước khi ack;
-- incident được phát hiện bởi support/customer;
-- paging provider mất webhook.
+- delivery lacks a receipt;
+- ack happened via phone call without tool logging;
+- responder began acting before acknowledging;
+- incident was discovered via support/customer;
+- paging provider dropped a webhook.
 
-Không thay missing timestamp bằng zero hoặc bỏ record mà không báo coverage.
+Never replace missing timestamps with zero or drop records without reporting coverage.
 
-### Late events
+### Late Events
 
-Webhook ack có thể đến trễ. Dùng event time khi đáng tin và ingestion time để đo pipeline lag.
+Ack webhooks can arrive late. Use event time when trustworthy, and ingestion time to measure pipeline lag.
 
-### Duplicate events
+### Duplicate Events
 
-Deduplicate theo notification/alert episode ID. Giữ số attempts để đo reliability.
+Deduplicate by notification/alert episode ID. Keep attempt counts to measure reliability.
 
-### Invalid/auto acknowledgement
+### Invalid/Auto Acknowledgements
 
-Phân loại rõ:
+Classify explicitly:
 - human ack;
 - integration ack;
 - auto-ack;
@@ -642,284 +642,284 @@ Phân loại rõ:
 - ack after incident resolved;
 - ack for test page.
 
-Chỉ tính event phù hợp với contract.
+Count only events that satisfy the contract.
 
-## 23. Dashboard cho acknowledgement và response
+## 23. Dashboard for Acknowledgement and Response
 
-Dashboard nên có các panel:
+A dashboard should include panels for:
 
-1. MTTA median/p90 theo severity/service.
-2. Time to first ownership và time to first meaningful action.
+1. MTTA median/p90 by severity/service.
+2. Time to first ownership and time to first meaningful action.
 3. Alert fired-to-delivered latency.
-4. Delivery success/failure theo channel.
-5. Unacknowledged rate và timeout count.
+4. Delivery success/failure by channel.
+5. Unacknowledged rate and timeout count.
 6. Primary/secondary/fallback escalation rate.
-7. Stable ownership latency và unowned duration.
-8. Auto-ack vs human ack.
-9. Pages per shift và duplicate pages per incident.
-10. After-hours page load và concurrent incidents.
-11. First response action type và outcome.
-12. Missing event coverage và provider freshness.
+7. Stable ownership latency and unowned duration.
+8. Auto-ack vs. human ack.
+9. Pages per shift and duplicate pages per incident.
+10. After-hours page load and concurrent incidents.
+11. First response action type and outcome.
+12. Missing event coverage and provider freshness.
 
-### Dashboard context
+### Dashboard Context
 
-Hiển thị:
+Display:
 - metric definition/version;
-- start/end boundary;
+- start/end boundaries;
 - grain/population;
 - unit/window/timezone;
 - severity/cohort;
 - excluded/test/auto-ack counts;
 - source links/event IDs;
 - owner;
-- data freshness và confidence.
+- data freshness and confidence.
 
-Không hiển thị bảng xếp hạng cá nhân như mục tiêu chính. Ưu tiên hệ thống-level trend và workload.
+Never make individual leaderboards the primary view. Prioritize system-level trends and workload.
 
-## 24. Runbook điều tra MTTA cao
+## 24. Runbook for Investigating High MTTA
 
-1. Chọn incident/alert cohort có MTTA cao.
-2. Xác định alert fired và first actionable notification.
-3. Kiểm tra notification queued/dispatch/provider accepted/delivered.
-4. Xác minh channel và semantics của delivery receipt.
-5. Kiểm tra schedule, primary/secondary, override và timezone.
-6. Kiểm tra ack event có phải human ack hay integration/auto-ack.
-7. So acknowledged_at với ownership accepted_at.
-8. Tìm first meaningful action event và xác định tiêu chí.
-9. Kiểm tra escalation timeout, re-page, grouping và duplicate alerts.
-10. Xem pages per shift, concurrent incidents, severity và after-hours load.
-11. Phân loại bottleneck: provider, route, roster, human availability, ownership hoặc alert quality.
-12. Giao action có owner, deadline và test.
-13. Re-run delivery/ack/escalation Game Day.
-14. Theo dõi MTTA, ownership latency, first action và alert fatigue cùng nhau.
+1. Select the high-MTTA incident/alert cohort.
+2. Identify alert fired and first actionable notification.
+3. Inspect notification queued/dispatch/provider accepted/delivered.
+4. Verify the channel and delivery receipt semantics.
+5. Check schedules, primary/secondary assignments, overrides, and timezones.
+6. Check whether ack events were human or integration/auto-ack.
+7. Compare `acknowledged_at` with `ownership_accepted_at`.
+8. Locate the first meaningful action event and verify criteria.
+9. Check escalation timeouts, re-paging, grouping, and duplicate alerts.
+10. Review pages per shift, concurrent incidents, severity, and after-hours load.
+11. Classify the bottleneck: provider, route, roster, human availability, ownership, or alert quality.
+12. Assign actions with owners, deadlines, and tests.
+13. Re-run delivery/ack/escalation Game Days.
+14. Track MTTA, ownership latency, first action, and alert fatigue together.
 
-## 25. Incident Command và phân vai
+## 25. Incident Command and Role Assignments
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander** | Đảm bảo incident có owner, response structure và escalation phù hợp. |
-| **On-call Responder** | Nhận alert, xác nhận ownership và bắt đầu triage. |
-| **Technical Lead** | Huy động SME và điều phối điều tra kỹ thuật. |
-| **On-call/Schedule Owner** | Roster, primary/secondary/fallback và handoff. |
-| **Observability Owner** | Alert actionability, grouping, route và metric quality. |
-| **Paging Platform Owner** | Dispatch, delivery, ack, escalation và provider integration. |
-| **Business Owner** | Xác định impact/priority và xác nhận outcome nghiệp vụ. |
-| **Scribe** | Timeline, owner, ack/action events và decisions. |
-| **Communications Lead** | Cập nhật stakeholder theo trạng thái đã xác minh. |
+| **Incident Commander** | Ensures the incident has an owner, response structure, and proper escalation. |
+| **On-call Responder** | Receives alerts, confirms ownership, and starts triage. |
+| **Technical Lead** | Mobilizes SMEs and coordinates technical investigation. |
+| **On-call/Schedule Owner** | Rosters, primary/secondary/fallbacks, and handoffs. |
+| **Observability Owner** | Alert actionability, grouping, routing, and metric quality. |
+| **Paging Platform Owner** | Dispatch, delivery, ack, escalation, and provider integrations. |
+| **Business Owner** | Determines impact/priority and confirms business outcomes. |
+| **Scribe** | Timeline, owners, ack/action events, and decisions. |
+| **Communications Lead** | Updates stakeholders on verified status. |
 
-Một người có thể giữ nhiều vai trò ở incident nhỏ, nhưng trách nhiệm ownership phải rõ. Không coi “đã có người bấm ack” là đủ nếu incident cần IC hoặc specialist.
+One person can wear multiple hats during a small incident, but ownership must remain unambiguous. "Someone clicked ack" is not enough if the incident requires an IC or specialist.
 
-## 26. Truyền thông và handoff khi responder acknowledge
+## 26. Communication and Handoffs Upon Acknowledgement
 
-### Nội bộ khi nhận ownership
+### Internal Ownership Acceptance
 
 ~~~text
 [INC-620] 09:08 ICT — Ownership accepted
-Responder A đã nhận trách nhiệm triage alert checkout-api.
-Đang xác minh phạm vi ảnh hưởng, service/region và các thay đổi gần đây.
-Nếu cần chuyên môn Payments/Platform, sẽ gọi owner theo escalation roster.
-Checkpoint tiếp theo: 09:15 ICT.
+Responder A has accepted ownership to triage the checkout-api alert.
+Verifying impact scope, affected services/regions, and recent changes.
+If Payments/Platform expertise is needed, will page owners via the escalation roster.
+Next checkpoint: 09:15 ICT.
 ~~~
 
 ### Handoff
 
 ~~~text
 [INC-620] 10:00 ICT — Ownership handoff
-Owner hiện tại: Responder A.
-Owner tiếp theo: Responder B; đã xác nhận nhận bàn giao.
-Tình trạng: API error rate đã giảm sau mitigation; payment reconciliation còn pending.
-Đã làm: evidence capture, rollback approved change, synthetic check.
-Chưa làm: đối soát transaction window và kiểm tra secondary region.
-Rủi ro/stop conditions: không retry payment UNKNOWN.
+Current owner: Responder A.
+Incoming owner: Responder B; handoff acceptance confirmed.
+Status: API error rate dropped after mitigation; payment reconciliation still pending.
+Completed: evidence capture, approved change rollback, synthetic check.
+Remaining: transaction window reconciliation and secondary region verification.
+Risks/stop conditions: do not retry UNKNOWN payments.
 Next checkpoint: 10:15 ICT.
 ~~~
 
-Handoff cần explicit acceptance. Một message “tôi nghỉ ca” không chứng minh người khác đã nhận ownership.
+Handoffs require explicit acceptance. A message saying "I'm off shift" does not prove someone else accepted ownership.
 
-## 27. Tình huống 1 — Notification delivery chậm
+## 27. Scenario 1 — Slow Notification Delivery
 
-Alert fired lúc 09:00 nhưng notification tới primary lúc 09:07. Responder acknowledge trong 30 giây.
+An alert fires at 09:00, yet the notification reaches primary on-call at 09:07. The responder acknowledges in 30 seconds.
 
-### Phân tích
+### Analysis
 
-MTTA tính từ delivery chỉ 30 giây, nhưng user impact đã kéo dài trước đó. Kiểm tra queue dispatch, provider latency, retry, rate limit, route và channel fallback. Báo cáo delivery latency riêng; không kết luận on-call response tốt chỉ từ MTTA.
+MTTA measured from delivery is only 30 seconds, while user impact continued beforehand. Check dispatch queues, provider latency, retries, rate limits, routing, and channel fallbacks. Report delivery latency separately; do not assume overall response is fast based on MTTA alone.
 
-## 28. Tình huống 2 — Acknowledge nhanh, ownership không có
+## 28. Scenario 2 — Fast Ack, Missing Ownership
 
-Primary bấm ack trong 1 phút nhưng không nhận incident/task. Alert không escalate; team khác phát hiện vấn đề 10 phút sau.
+Primary clicks ack in 1 minute without claiming the incident/task. The alert does not escalate; another team discovers the issue 10 minutes later.
 
-### Phân tích
+### Analysis
 
-- ack semantics chỉ dừng paging;
-- ownership accepted không được ghi;
-- no-response timeout không tồn tại;
-- incident assignment không rõ.
+- ack semantics only stop paging;
+- ownership accepted was never logged;
+- no no-response timeout existed;
+- incident assignment was unclear.
 
-Cải tiến bằng explicit assignment/ownership, timeout cho first meaningful action hoặc manual escalation theo policy. Đừng chỉ giảm MTTA target.
+Improve with explicit assignment/ownership, a timeout for first meaningful action, or policy-based manual escalation. Do not just tighten the MTTA target.
 
-## 29. Tình huống 3 — Primary không phản hồi, secondary nhận
+## 29. Scenario 3 — Primary Unresponsive, Secondary Claims
 
-Primary không acknowledge. Secondary nhận notification sau timeout, acknowledge và bắt đầu triage.
+Primary fails to acknowledge. Secondary receives notification after timeout, acknowledges, and begins triage.
 
-### Phân tích
+### Analysis
 
-Lưu first delivery, primary timeout, secondary delivery, secondary ack và first action. Tính MTTA từ first actionable delivery tới first valid human ack; đo escalation delay riêng. Không reset start time khi gửi tới secondary nếu mục tiêu là tổng thời gian huy động.
+Store first delivery, primary timeout, secondary delivery, secondary ack, and first action. Calculate MTTA from first actionable delivery to first valid human ack; measure escalation delay separately. Do not reset the start clock upon secondary delivery if measuring total mobilization time.
 
-## 30. Tình huống 4 — Alert storm và duplicate pages
+## 30. Scenario 4 — Alert Storm and Duplicate Pages
 
-Một dependency outage tạo 100 pages. On-call acknowledge một alert nhưng không nhận ra 99 alert khác cùng root cause.
+A dependency outage generates 100 pages. On-call acknowledges one alert without realizing 99 others share the same root cause.
 
-### Phân tích
+### Analysis
 
 - grouping/correlation;
-- alert fingerprint;
-- root-cause vs symptom;
-- page volume và concurrency;
+- alert fingerprints;
+- root-cause vs. symptom;
+- page volume and concurrency;
 - critical alert isolation;
-- ownership ở incident-level.
+- incident-level ownership.
 
-Có thể đo first incident ownership từ alert đầu tiên, đồng thời giữ per-alert ack coverage. Không để dedup làm mất critical signal hoặc làm owner mơ hồ.
+You can measure first incident ownership from the first alert while maintaining per-alert ack coverage. Do not let deduplication hide critical signals or blur ownership.
 
-## 31. Tình huống 5 — Handoff giữa ca trực
+## 31. Scenario 5 — Mid-Shift Handoff Gap
 
-Alert được giao gần cuối ca. Người trực cũ đã acknowledge; ca mới chưa nhận. Trong 20 phút incident không có owner hoạt động.
+An alert arrives near shift end. The outgoing responder acknowledged it; the incoming shift has not claimed it. For 20 minutes the incident has no active owner.
 
-### Phân tích
+### Analysis
 
-Đo ownership gap từ ownership end tới ownership start mới. Cải thiện overlapping shifts, explicit acceptance, handoff template và escalation khi ca mới không nhận. Ack lịch sử không thay thế ownership hiện tại.
+Measure ownership gap from ownership end to new ownership start. Improve overlapping shifts, explicit acceptance, handoff templates, and escalation when the incoming shift fails to claim. Historical acks do not replace active ownership.
 
-## 32. Tình huống 6 — Auto-ack làm MTTA đẹp giả
+## 32. Scenario 6 — Auto-Ack Artificially Improves MTTA
 
-Integration tự acknowledge ngay khi tạo ticket. Dashboard MTTA gần bằng 0, nhưng kỹ sư chưa nhận notification.
+An integration auto-acknowledges immediately upon creating a ticket. Dashboard MTTA is near zero, yet no engineer has received a notification.
 
-### Phân tích
+### Analysis
 
-Phân loại integration ack và human ack. Nếu ticket automation có tạo assignment, đo time to assignment/accepted separately. Không tính bot ack vào human MTTA.
+Separate integration acks from human acks. If ticket automation creates an assignment, measure time to assignment/acceptance separately. Never include bot acks in human MTTA.
 
-## 33. Tình huống 7 — Responder xem alert nhưng không thể hành động
+## 33. Scenario 7 — Responder Views Alert Without Ability to Act
 
-Push notification được viewed lúc 02:00 nhưng responder đang ở nơi không có kết nối laptop. Acknowledge lúc 02:01; first action lúc 02:20 khi người dự phòng nhận ownership.
+A push notification is viewed at 02:00, but the responder is somewhere without laptop connectivity. They acknowledge at 02:01; first action occurs at 02:20 when backup takes ownership.
 
-### Phân tích
+### Analysis
 
-Đây có thể là vấn đề staffing, fallback, coverage hoặc actionability, không đơn giản là cá nhân chậm. Đo view, ack, ownership, action và escalation; xem policy có cho phép chuyển sớm sang backup không.
+This points to staffing, fallback, coverage, or actionability—not simply a slow individual. Measure view, ack, ownership, action, and escalation; check whether policy allows early handoff to backup.
 
-## 34. Tình huống 8 — Paging provider gặp sự cố
+## 34. Scenario 8 — Paging Provider Outage
 
-Paging API chấp nhận notification nhưng SMS/push delivery bị chậm trên diện rộng. Một kênh dự phòng qua voice call vẫn hoạt động.
+The paging API accepts notifications, but SMS/push deliveries suffer widespread delays. A voice-call fallback channel remains operational.
 
-### Phân tích
+### Analysis
 
-Tách provider accepted với actual delivery. Đo per-channel delivery success/latency, fallback activation và time to first successful human receipt. Test provider outage và đảm bảo fallback độc lập.
+Separate provider accepted from actual delivery. Track per-channel delivery success/latency, fallback activation, and time to first successful human receipt. Test provider outages and ensure fallbacks are independent.
 
-## 35. Game Day: từ page tới first response
+## 35. Game Day: From Page to First Response
 
-Phân vai IC, Primary, Secondary, On-call Manager, Paging Owner, TL và Scribe. Dùng sandbox và inject:
+Assign roles: IC, Primary, Secondary, On-call Manager, Paging Owner, TL, and Scribe. Use a sandbox with injects:
 
-1. **Phút 0:** Alert SEV-2 firing.
-2. **Phút 2:** Provider báo accepted nhưng device receipt chưa có.
-3. **Phút 4:** Primary mở notification nhưng chưa acknowledge.
-4. **Phút 6:** Primary acknowledge nhưng chưa nhận ownership.
-5. **Phút 8:** Ack timeout policy đã dừng escalation sai semantics.
-6. **Phút 10:** Secondary được gọi thủ công và nhận ownership.
-7. **Phút 12:** Secondary bắt đầu triage và ghi first meaningful action.
-8. **Phút 16:** TL được huy động, IC được assign.
-9. **Phút 20:** Incident có mitigation plan.
-10. **Phút 24:** Handoff sang ca khác; owner mới phải explicit accept.
-11. **Phút 27:** Scribe dựng timeline delivery/ack/ownership/action.
-12. **Phút 30:** Nhóm báo MTTA, time to ownership, first action, escalation delay và missing events.
+1. **Minute 0:** SEV-2 alert fires.
+2. **Minute 2:** Provider reports accepted, but no device receipt yet.
+3. **Minute 4:** Primary opens notification without acknowledging.
+4. **Minute 6:** Primary acknowledges without taking ownership.
+5. **Minute 8:** Ack timeout policy halts escalation under flawed semantics.
+6. **Minute 10:** Secondary is manually paged and accepts ownership.
+7. **Minute 12:** Secondary starts triage and logs first meaningful action.
+8. **Minute 16:** TL is mobilized and IC is assigned.
+9. **Minute 20:** Incident has a mitigation plan.
+10. **Minute 24:** Shift handoff occurs; incoming owner must explicitly accept.
+11. **Minute 27:** Scribe builds the delivery/ack/ownership/action timeline.
+12. **Minute 30:** Team reports MTTA, time to ownership, first action, escalation delay, and missing events.
 
-### Đánh giá
+### Evaluation
 
-- Delivery được phân biệt với provider accepted?
-- Ack có thực sự đồng nghĩa ownership?
-- Secondary/fallback có hoạt động?
-- First action có tiêu chí audit?
-- Handoff có explicit acceptance?
-- Metric có giữ first delivery sau escalation?
-- Có phát hiện ack nhanh nhưng response chậm?
+- Was delivery distinguished from provider accepted?
+- Was ack treated differently from ownership?
+- Did secondary/fallback work?
+- Did first action meet auditable criteria?
+- Did handoff include explicit acceptance?
+- Did metrics retain first delivery after escalation?
+- Were fast-ack/slow-response patterns spotted?
 
-## 36. Checklist trước khi công bố MTTA và response latency
+## 36. Pre-Publication Checklist for MTTA and Response Latency
 
 ### Definition
 
-- [ ] MTTA được mở rộng đầy đủ và có start/end boundary.
-- [ ] Human ack tách khỏi auto/integration ack.
-- [ ] Ownership accepted tách khỏi acknowledgement click.
-- [ ] First meaningful action có tiêu chí.
-- [ ] Grain alert/incident/notification/response episode được xác định.
-- [ ] Exclusions, test alerts và duplicate policy được ghi.
+- [ ] MTTA is fully expanded with explicit start/end boundaries.
+- [ ] Human ack is separated from auto/integration ack.
+- [ ] Ownership accepted is separated from acknowledgement click.
+- [ ] First meaningful action has explicit criteria.
+- [ ] Alert/incident/notification/response-episode grain is defined.
+- [ ] Exclusions, test alerts, and duplicate policies are documented.
 
-### Delivery and routing
+### Delivery and Routing
 
-- [ ] Provider accepted khác delivered/received được phân biệt.
-- [ ] Primary/secondary/fallback schedule có owner.
-- [ ] Timeouts, escalation và re-page semantics rõ.
-- [ ] Channel delivery failure được báo riêng.
-- [ ] Handoff và reassignment có event/audit.
+- [ ] Provider accepted is distinguished from delivered/received.
+- [ ] Primary/secondary/fallback schedules have owners.
+- [ ] Timeouts, escalation, and re-page semantics are clear.
+- [ ] Channel delivery failures are reported separately.
+- [ ] Handoffs and reassignments have events/audit trails.
 
 ### Interpretation
 
-- [ ] Median/p90, count và unacknowledged rate được báo.
-- [ ] Severity, shift, after-hours và workload được xem xét.
-- [ ] Delivery latency và MTTA không bị gộp.
-- [ ] Ownership latency và first action được xem khi phù hợp.
-- [ ] Không dùng MTTA đơn lẻ để xếp hạng cá nhân.
-- [ ] Metric có owner, version, source và data quality flags.
+- [ ] Median/p90, counts, and unacknowledged rates are reported.
+- [ ] Severity, shift, after-hours, and workload are considered.
+- [ ] Delivery latency and MTTA are not merged.
+- [ ] Ownership latency and first action are reviewed when relevant.
+- [ ] MTTA is never used alone to rank individuals.
+- [ ] Metrics have owners, versions, sources, and data quality flags.
 
-## 37. Anti-pattern thường gặp
+## 37. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Proper Practice |
 | --- | --- | --- |
-| Gọi ack là response started. | Che thời gian ownership/action còn thiếu. | Đo ack, ownership và first action riêng. |
-| Dùng provider accepted làm delivered. | Đánh giá thấp delivery latency. | Dùng receipt semantics rõ. |
-| Tính bot ack vào human MTTA. | MTTA đẹp giả. | Tách integration/auto ack. |
-| Reset MTTA khi escalate. | Che thời gian primary không phản hồi. | Giữ first actionable delivery. |
-| Chỉ đo mean. | Che tail và unacknowledged pages. | Median, p90, count và timeout rate. |
-| Không đo ownership gap. | Alert có ack nhưng không ai xử lý. | Assignment/acceptance/handoff events. |
-| Xếp hạng cá nhân theo MTTA. | Khuyến khích ack nhanh, action kém. | Phân tích system-level, workload và severity. |
-| Không test fallback. | Primary/provider failure làm page mất. | Game Day schedule/provider failover. |
-| Group alert quá rộng. | Critical page bị che hoặc chậm. | Correlation có guardrails. |
-| Coi handoff theo lịch là đủ. | Incident có thể mất owner. | Explicit acceptance và handoff record. |
-| First action = bất kỳ click nào. | Metric dễ bị gaming. | Meaningful action criteria có audit. |
-| Bỏ qua alert fatigue. | MTTA xấu dần và critical alert bị bỏ lỡ. | Actionability/noise/workload metrics. |
+| Treating ack as response started. | Masks missing ownership/action time. | Measure ack, ownership, and first action separately. |
+| Treating provider accepted as delivered. | Underestimates delivery latency. | Use clear receipt semantics. |
+| Counting bot acks in human MTTA. | Artificially flattering MTTA. | Separate integration/auto acks. |
+| Resetting MTTA on escalation. | Hides unresponsive primary time. | Keep first actionable delivery. |
+| Measuring only the mean. | Hides tails and unacknowledged pages. | Median, p90, count, and timeout rate. |
+| Ignoring ownership gaps. | Alerts get acked with nobody working them. | Track assignment/acceptance/handoff events. |
+| Ranking individuals by MTTA. | Encourages quick acks and poor action. | Analyze at system level with workload and severity. |
+| Never testing fallbacks. | Primary/provider outage drops pages. | Schedule/provider failover Game Days. |
+| Grouping alerts too broadly. | Critical pages get buried or delayed. | Correlate with guardrails. |
+| Relying on scheduled shift boundaries alone. | Incidents lose owners mid-shift. | Explicit acceptance and handoff records. |
+| Defining first action as any click. | Metric easily gamed. | Auditable meaningful-action criteria. |
+| Ignoring alert fatigue. | MTTA degrades and critical alerts are missed. | Track actionability/noise/workload metrics. |
 
-## 38. Postmortem và cải tiến on-call response
+## 38. Postmortems and Improving On-Call Response
 
-Postmortem không nên kết luận “on-call acknowledge chậm” khi chưa kiểm tra delivery, routing, ownership và workload.
+Postmortems should never conclude "on-call acknowledged slowly" without checking delivery, routing, ownership, and workload.
 
-### Câu hỏi hậu kiểm
+### Post-Incident Review Questions
 
-1. Alert fired lúc nào và notification queued/delivered lúc nào?
-2. Delivery receipt phản ánh provider accepted, device received hay actual display?
-3. Primary schedule/route có đúng?
-4. Ack là human hay integration?
-5. Ack có dừng escalation trước khi ownership được nhận?
-6. Ai là owner hợp lệ và thời điểm accepted?
-7. First meaningful action là gì và có evidence?
-8. Có ownership gap hoặc handoff không rõ?
-9. Alert volume/noise/concurrent incidents ảnh hưởng responder?
-10. Fallback/escalation có hoạt động?
-11. MTTA có được tính từ đúng start boundary?
-12. Có cohort theo severity, shift, channel hoặc provider cần tách?
-13. Metric có tạo động lực bấm ack mà không xử lý?
-14. Corrective action có owner, deadline và test?
+1. When did the alert fire, and when was the notification queued/delivered?
+2. Did the delivery receipt mean provider accepted, device received, or actual display?
+3. Were primary schedules and routes accurate?
+4. Was the ack human or an integration?
+5. Did the ack halt escalation before ownership was claimed?
+6. Who was the valid owner and when did they accept?
+7. What was the first meaningful action and its evidence?
+8. Were there ownership gaps or unclear handoffs?
+9. Did alert volume/noise/concurrent incidents affect the responder?
+10. Did fallback/escalation work?
+11. Was MTTA calculated from the proper start boundary?
+12. Should cohorts be split by severity, shift, channel, or provider?
+13. Do metrics incentivize clicking ack without acting?
+14. Do corrective actions have owners, deadlines, and tests?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Provider accepted nhưng delivery chậm. | Per-channel delivery telemetry và fallback. | Paging provider outage drill. |
-| Ack dừng escalation nhưng không có owner. | Explicit ownership acceptance và response timeout. | Ack-without-action Game Day. |
-| Primary route sai. | Roster validation và fallback receiver. | Test từng service/severity route. |
-| Handoff tạo ownership gap. | Overlapping shifts và handoff acceptance. | Drill giao ca khi incident đang mở. |
-| Bot ack làm metric sai. | Human/system acknowledgement classification. | Integration test auto-ack. |
-| Alert storm gây fatigue. | Grouping, dedupe và actionable alert review. | Multi-replica dependency outage simulation. |
-| MTTA được dùng xếp hạng cá nhân. | Metric governance và privacy-aware aggregate reporting. | Review dashboard/management use. |
-| First action không được ghi. | Structured incident timeline/action event. | Tabletop auditability test. |
+| Provider accepted, slow delivery. | Per-channel delivery telemetry and fallbacks. | Paging provider outage drill. |
+| Ack halts escalation without owner. | Explicit ownership acceptance and response timeout. | Ack-without-action Game Day. |
+| Wrong primary route. | Roster validation and fallback receiver. | Test every service/severity route. |
+| Handoff causes ownership gap. | Overlapping shifts and handoff acceptance. | Live-incident shift handoff drill. |
+| Bot acks skew metrics. | Human/system acknowledgement classification. | Auto-ack integration test. |
+| Alert storm causes fatigue. | Grouping, dedupe, and actionable alert review. | Multi-replica dependency outage simulation. |
+| MTTA used to rank individuals. | Metric governance and privacy-aware aggregate reporting. | Audit dashboard/management usage. |
+| First action unrecorded. | Structured incident timeline/action events. | Tabletop auditability check. |
 
-Mỗi action cần owner, deadline, tiêu chí hoàn thành và phép thử lại. Không đổ lỗi cho responder trước khi xác minh notification có tới đúng người, ownership có rõ và workload có hợp lý.
+Every action needs an owner, deadline, completion criteria, and retest. Never blame responders before verifying that notifications reached the right person, ownership was clear, and workload was reasonable.
 
-## Ghi nhớ
+## Key Takeaways
 
-**MTTA đo thời gian xác nhận cảnh báo theo boundary đã định nghĩa; nó không tự chứng minh ứng phó đã bắt đầu.** Phân biệt alert fired, provider accepted, notification delivered/received/viewed, human acknowledgement, ownership accepted và first meaningful action. Đo riêng delivery latency, acknowledgement latency, escalation delay, ownership latency và time to first response. Giữ grain alert/incident/response episode rõ ràng; phân loại auto-ack, duplicate, re-page, reassignment và handoff. Xem schedule, primary/secondary/fallback, provider health, alert fatigue, severity và workload. Không xếp hạng cá nhân theo MTTA đơn lẻ hoặc khuyến khích bấm ack cho đẹp số. **Hệ thống on-call tốt đưa cảnh báo actionable tới đúng người, xác nhận ownership rõ ràng và bắt đầu response có tổ chức**, với timestamp, source, audit và tiêu chí hành động minh bạch.
+**MTTA measures alert acknowledgement time within defined boundaries; it does not prove response has begun.** Distinguish alert fired, provider accepted, notification delivered/received/viewed, human acknowledgement, ownership accepted, and first meaningful action. Separately measure delivery latency, acknowledgement latency, escalation delay, ownership latency, and time to first response. Keep alert/incident/response-episode grains unambiguous; classify auto-acks, duplicates, re-pages, reassignments, and handoffs. Account for schedules, primary/secondary/fallbacks, provider health, alert fatigue, severity, and workload. Never rank individuals by MTTA alone or incentivize empty ack clicks. **A healthy on-call system delivers actionable alerts to the right person, confirms clear ownership, and initiates organized response**, backed by transparent timestamps, sources, audit trails, and action criteria.

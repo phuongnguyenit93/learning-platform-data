@@ -1,59 +1,59 @@
-# Kiểm tra mất thông tin khi chuyển kiểu dữ liệu trong JDBC
+# Checking for Information Loss During Data Type Conversion in JDBC
 
-## 1. Vì sao chuyển kiểu có thể làm dữ liệu sai mà không báo lỗi?
+## 1. Why can type conversion corrupt data without throwing an error?
 
-**JDBC (Java Database Connectivity)** là API giúp ứng dụng Java truy cập cơ sở dữ liệu quan hệ. Khi ứng dụng gọi `PreparedStatement.setXxx(...)` hoặc `ResultSet.getXxx(...)`, dữ liệu phải đi qua ranh giới giữa **kiểu dữ liệu Java**, **kiểu SQL**, **JDBC driver** và đôi khi cả **biểu thức chuyển kiểu trên database**.
+**JDBC (Java Database Connectivity)** is the API enabling Java applications to access relational databases. When an application calls `PreparedStatement.setXxx(...)` or `ResultSet.getXxx(...)`, data must cross the boundary between **Java data types**, **SQL types**, the **JDBC driver**, and sometimes **type-conversion expressions inside the database**.
 
-Một phép chuyển kiểu có thể hoàn tất mà không ném `SQLException`, nhưng giá trị sau chuyển đổi **không còn mang đủ thông tin như ban đầu**. Ví dụ:
+A conversion can complete without throwing `SQLException`, yet the converted value **no longer carries all of the original information**. For example:
 
-- `DECIMAL(12,2)` chỉ giữ hai chữ số thập phân; giá trị `12.345` có thể bị từ chối hoặc làm tròn theo quy tắc của DBMS.
-- Số nguyên `3_000_000_000L` không nằm trong khoảng của `int` Java; thu hẹp bằng ép kiểu có thể cho số hoàn toàn khác.
-- Số tiền `0.1` biểu diễn bằng `double` không lưu chính xác phân số thập phân `1/10`.
-- Giá trị SQL `NULL` được đọc bằng `getInt()` có thể cho số `0`, nếu không kiểm tra `wasNull()` sẽ lẫn với số không thực.
-- Một chuỗi Unicode có thể vượt giới hạn cột dù số ký tự nhìn thấy ít hơn giới hạn byte của DBMS.
-- Một thời điểm có múi giờ có thể đổi ý nghĩa khi được đọc vào `LocalDateTime` hoặc được chuyển qua các múi giờ khác nhau.
+- `DECIMAL(12,2)` retains only two decimal places; `12.345` may be rejected or rounded according to DBMS rules.
+- The integer `3_000_000_000L` is outside the Java `int` range; narrowing via a cast can yield an entirely different number.
+- The monetary amount `0.1` represented as `double` does not store the exact decimal fraction `1/10`.
+- A SQL `NULL` value read with `getInt()` produces `0`, which without checking `wasNull()` blends with a real zero.
+- A Unicode string may exceed a column limit even if its visible character count is smaller than the DBMS's byte limit.
+- A timestamp with a time zone can change meaning when read into `LocalDateTime` or converted across time zones.
 
-Bài học trong chương **Kiểu dữ liệu và NULL** tập trung vào việc **phát hiện sớm, kiểm tra có chủ đích và ngăn mất thông tin** khi dữ liệu đi từ Java vào database hoặc từ database về Java.
+This lesson in the **Data Types and NULLs** chapter focuses on **detecting early, verifying intentionally, and preventing information loss** when data travels from Java to the database or from the database back to Java.
 
-### 1.1. Sơ đồ đường đi của dữ liệu
+### 1.1. Data path diagram
 
 ~~~mermaid
 flowchart LR
-    A[Giá trị Java] --> B[PreparedStatement.setXxx / setObject]
+    A[Java value] --> B[PreparedStatement.setXxx / setObject]
     B --> C[JDBC Driver]
-    C --> D[Kiểu cột / CAST / ràng buộc SQL]
-    D --> E[(Dữ liệu đã lưu)]
-    E --> F[SQL SELECT / biểu thức]
+    C --> D[Column type / CAST / SQL constraints]
+    D --> E[(Stored data)]
+    E --> F[SQL SELECT / expression]
     F --> G[ResultSet.getXxx / getObject]
-    G --> H[Kiểu Java nhận]
-    H --> I[Đối chiếu với hợp đồng dữ liệu]
+    G --> H[Received Java type]
+    H --> I[Verify against data contract]
 ~~~
 
-Có **hai chiều cần kiểm tra độc lập**:
+There are **two independent directions to verify**:
 
-1. **Java → SQL:** dữ liệu đưa vào có vừa kiểu SQL mục tiêu và có giữ đúng ý nghĩa không?
-2. **SQL → Java:** kiểu đọc ở Java có đủ miền giá trị, độ chính xác và thông tin ngữ nghĩa của dữ liệu SQL không?
+1. **Java → SQL:** does the input data fit the target SQL type and preserve its exact meaning?
+2. **SQL → Java:** does the Java read type have sufficient value range, precision, and semantic information for the SQL data?
 
-Một phép thử chỉ “insert thành công” chưa đủ; cần xem dữ liệu **được lưu và đọc lại** có đúng hợp đồng nghiệp vụ hay không.
+A test checking only “insert succeeded” is insufficient; you must verify whether **stored and read-back** data satisfies the business contract.
 
-## 2. Những dạng mất thông tin thường gặp
+## 2. Common forms of information loss
 
-| Nhóm | Dạng mất thông tin | Ví dụ | Cách nhận biết |
+| Category | Form of information loss | Example | How to detect |
 | --- | --- | --- | --- |
-| Số nguyên | Tràn miền giá trị khi thu hẹp kiểu | `long → int` | Kiểm tra giới hạn hoặc dùng `Math.toIntExact(...)`. |
-| Số thập phân | Làm tròn hoặc cắt phần lẻ | `12.345 → DECIMAL(...,2)` | Dùng `BigDecimal.setScale(..., UNNECESSARY)` trước khi bind. |
-| Số thực dấu phẩy động | Sai số biểu diễn nhị phân | `0.1 double` | So sánh bằng decimal đúng nghĩa, không dùng `double` cho tiền. |
-| Kiểu chuỗi | Cắt chuỗi, thay ký tự, đệm dấu cách | `VARCHAR(n)` / `CHAR(n)` | Kiểm tra giới hạn DBMS, encoding và round-trip. |
-| Ngày giờ | Mất offset, vùng giờ hoặc phần lẻ giây | `TIMESTAMP → LocalDateTime` | Chọn kiểu thời gian đúng ngữ nghĩa và kiểm tra precision/time zone. |
-| `NULL` | Biến NULL thành giá trị mặc định của primitive | `getInt(NULL) → 0` | Gọi `wasNull()` ngay sau getter hoặc dùng kiểu reference. |
-| BOOLEAN/ENUM | Ép nhiều trạng thái thành ít trạng thái | Chuỗi trạng thái → boolean | Định nghĩa mapping và xử lý giá trị ngoài miền. |
-| Dữ liệu nhị phân/LOB | Cắt bytes hoặc đọc chưa hết stream | BLOB → `byte[]` không đầy đủ | Kiểm tra độ dài, checksum, vòng đời stream. |
+| Integers | Value-range overflow on narrowing | `long → int` | Check bounds or use `Math.toIntExact(...)`. |
+| Decimals | Rounding or fractional truncation | `12.345 → DECIMAL(...,2)` | Use `BigDecimal.setScale(..., UNNECESSARY)` before binding. |
+| Floating-point numbers | Binary representation error | `0.1 double` | Compare using true decimals; never use `double` for money. |
+| Strings | Truncation, character substitution, space padding | `VARCHAR(n)` / `CHAR(n)` | Check DBMS limits, encoding, and round-trip behavior. |
+| Date and time | Loss of offset, time zone, or fractional seconds | `TIMESTAMP → LocalDateTime` | Pick semantically accurate temporal types and verify precision/time zone. |
+| `NULL` | Turning NULL into a primitive default | `getInt(NULL) → 0` | Call `wasNull()` right after getter or use a reference type. |
+| BOOLEAN/ENUM | Collapsing multiple states into fewer states | Status string → boolean | Define mappings and handle out-of-domain values. |
+| Binary/LOB data | Byte truncation or incomplete stream reads | BLOB → incomplete `byte[]` | Verify length, checksum, and stream lifecycle. |
 
-**Cần phân biệt “đúng kiểu” với “đúng giá trị”:** Truy vấn có thể trả một `String` hợp lệ hoặc một `long` hợp lệ về mặt Java nhưng vẫn sai về mặt nghiệp vụ vì đã bị biến đổi trước đó.
+**Distinguish “valid type” from “valid value”:** A query can return a Java-valid `String` or `long` that is still wrong from a business perspective because it was altered earlier.
 
-## 3. Bắt đầu từ hợp đồng kiểu SQL và metadata
+## 3. Start from the SQL type contract and metadata
 
-Trước khi chọn getter hoặc setter, hãy biết **kiểu cột thực tế**. `ResultSetMetaData` giúp xem kiểu SQL mà driver công bố cho một kết quả truy vấn:
+Before choosing getters or setters, know the **actual column type**. `ResultSetMetaData` lets you inspect the SQL type reported by the driver for a query result:
 
 ~~~java
 import java.sql.ResultSet;
@@ -76,46 +76,46 @@ public static void printColumnMetadata(ResultSet rs)
 }
 ~~~
 
-Trong JDBC, **chỉ số cột bắt đầu từ 1**. Các giá trị `precision` và `scale` có ý nghĩa quan trọng với kiểu số; với chuỗi, cách diễn giải chiều dài có thể khác. Không xem mọi giá trị `0` trả về bởi metadata là chứng cứ rằng cột thật sự không chứa chữ số hay không có độ dài: driver có thể không công bố được giới hạn cho một biểu thức.
+In JDBC, **column indices start at 1**. `precision` and `scale` are particularly important for numeric types; for strings, length interpretation may differ. Do not treat every `0` returned by metadata as proof that the column genuinely holds zero digits or has zero length: the driver may simply be unable to report bounds for an expression.
 
-Một số API metadata liên quan:
+Related metadata APIs:
 
-| API | Cho biết điều gì? | Giới hạn cần nhớ |
+| API | What does it report? | Limitations to remember |
 | --- | --- | --- |
-| `ResultSetMetaData.getColumnType(i)` | Mã kiểu theo `java.sql.Types` cho kết quả SELECT. | Kiểu có thể là kiểu **sau biểu thức CAST**, không phải kiểu cột gốc. |
-| `getColumnTypeName(i)` | Tên kiểu SQL do driver/DBMS báo. | Tên có thể đặc thù theo DBMS. |
-| `getPrecision(i)` / `getScale(i)` | Độ chính xác và số chữ số thập phân, tùy loại SQL. | Không phải lúc nào cũng đầy đủ hoặc áp dụng giống nhau. |
-| `isNullable(i)` | Khả năng chứa NULL của cột kết quả theo metadata. | Có thể trả `columnNullableUnknown`. |
-| `DatabaseMetaData.getColumns(...)` | Kiểu cột theo schema/table, gồm `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `DECIMAL_DIGITS`. | Phụ thuộc quyền, schema và cách driver báo metadata. |
-| `ParameterMetaData` | Thông tin tham số của `PreparedStatement`. | Một số driver không suy được type/precision khi SQL chưa prepare ở server. |
+| `ResultSetMetaData.getColumnType(i)` | Type code per `java.sql.Types` for SELECT results. | May reflect the type **after a `CAST` expression**, not the original column type. |
+| `getColumnTypeName(i)` | SQL type name reported by the driver/DBMS. | Names can be DBMS-specific. |
+| `getPrecision(i)` / `getScale(i)` | Precision and decimal digits, depending on SQL kind. | Not always complete or applied identically. |
+| `isNullable(i)` | Result column nullability per metadata. | Can return `columnNullableUnknown`. |
+| `DatabaseMetaData.getColumns(...)` | Column types per schema/table, including `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `DECIMAL_DIGITS`. | Depends on privileges, schema, and driver metadata reporting. |
+| `ParameterMetaData` | Parameter info for `PreparedStatement`. | Some drivers cannot infer type/precision before server-side prepare. |
 
-**Không dùng metadata làm biện pháp xác minh duy nhất.** Một cột báo `DECIMAL(10,2)` có thể nhận dữ liệu đầu vào theo một quy tắc làm tròn của DBMS; cần xác minh giá trị đã lưu nếu độ chính xác là yêu cầu quan trọng.
+**Do not use metadata as the sole verification measure.** A column reporting `DECIMAL(10,2)` may accept input values under a DBMS rounding mode; verify stored values when precision is critical.
 
-## 4. Số nguyên: phát hiện tràn thay vì ép kiểu
+## 4. Integers: detect overflow instead of casting
 
-Java có các miền giá trị cố định:
+Java has fixed integer value ranges:
 
-| Kiểu Java | Miền giá trị |
+| Java type | Value range |
 | --- | --- |
-| `byte` | −128 đến 127 |
-| `short` | −32.768 đến 32.767 |
-| `int` | −2.147.483.648 đến 2.147.483.647 |
-| `long` | −9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 |
+| `byte` | −128 to 127 |
+| `short` | −32,768 to 32,767 |
+| `int` | −2,147,483,648 to 2,147,483,647 |
+| `long` | −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 |
 
-Các kiểu SQL tương tự `TINYINT`, `SMALLINT`, `INTEGER` và `BIGINT` thường được dùng để lưu số nguyên nhưng **miền giá trị chính xác còn phụ thuộc DBMS**. Ví dụ, một số DBMS có biến thể `UNSIGNED` mà Java `long` có thể không chứa hết.
+Corresponding SQL types `TINYINT`, `SMALLINT`, `INTEGER`, and `BIGINT` store integers, though **exact ranges depend on the DBMS**. For instance, some DBMSs have `UNSIGNED` variants that Java's signed `long` cannot fully hold.
 
-### 4.1. Ví dụ ép kiểu gây sai âm thầm
+### 4.1. Example of silent corruption via casting
 
 ~~~java
 long databaseValue = 3_000_000_000L;
 
 int unsafe = (int) databaseValue;
-System.out.println(unsafe); // Giá trị khác 3_000_000_000.
+System.out.println(unsafe); // A value completely different from 3_000_000_000.
 ~~~
 
-Lệnh ép kiểu này không tự ném exception khi giá trị vượt `int`. Nếu ID hoặc số lượng bị biến đổi, việc truy cập đối tượng sai có thể gây lỗi nghiệp vụ nghiêm trọng.
+This cast does not throw an exception when the value exceeds `int`. If an ID or quantity is altered, accessing the wrong object can cause severe business bugs.
 
-### 4.2. Chuyển đổi có kiểm tra
+### 4.2. Checked conversion
 
 ~~~java
 long databaseValue = 3_000_000_000L;
@@ -125,83 +125,83 @@ try {
     System.out.println(safe);
 } catch (ArithmeticException ex) {
     throw new IllegalArgumentException(
-            "Giá trị vượt miền int Java: " + databaseValue, ex);
+            "Value exceeds Java int range: " + databaseValue, ex);
 }
 ~~~
 
-`Math.toIntExact(long)` ném `ArithmeticException` nếu kết quả không thể biểu diễn chính xác bằng `int`. Khi nguồn là `BigDecimal`:
+`Math.toIntExact(long)` throws `ArithmeticException` if the value cannot be represented exactly as an `int`. When the source is `BigDecimal`:
 
 ~~~java
 BigDecimal value = new BigDecimal("123.00");
 
-int exact = value.intValueExact(); // 123, không mất phần lẻ.
+int exact = value.intValueExact(); // 123, no fractional loss.
 
 BigDecimal fractional = new BigDecimal("123.45");
-fractional.intValueExact(); // ArithmeticException: có phần thập phân.
+fractional.intValueExact(); // ArithmeticException: has fractional part.
 ~~~
 
-`BigDecimal.intValue()` / `longValue()` **có thể loại bỏ phần lẻ hoặc làm sai giá trị khi không vừa miền**, nên dùng `intValueExact()` / `longValueExact()` nếu hợp đồng cần chuyển đổi chính xác.
+`BigDecimal.intValue()` / `longValue()` **can drop fractional parts or corrupt out-of-range values**, so use `intValueExact()` / `longValueExact()` when the contract requires exact conversion.
 
-### 4.3. Chọn getter đúng ngay từ đầu
+### 4.3. Choose the right getter from the start
 
-Nếu cột SQL là `BIGINT` có thể lớn hơn giới hạn `int`, hãy đọc về `long`:
+If a SQL `BIGINT` column can exceed the `int` limit, read it as `long`:
 
 ~~~java
 long orderId = rs.getLong("order_id");
 ~~~
 
-Tránh đọc ngay bằng `getInt("order_id")` rồi hy vọng driver tự phát hiện tràn. Mức kiểm tra tràn/sự biến đổi của driver có thể không đồng nhất giữa các hệ quản trị.
+Avoid calling `getInt("order_id")` hoping the driver detects overflow automatically. Driver overflow/truncation checks may be inconsistent across DBMSs.
 
-Nếu business layer thật sự cần `int`:
+If the business layer genuinely needs an `int`:
 
 ~~~java
 long orderIdLong = rs.getLong("order_id");
 if (rs.wasNull()) {
-    throw new IllegalStateException("order_id không được NULL");
+    throw new IllegalStateException("order_id cannot be NULL");
 }
 int orderId = Math.toIntExact(orderIdLong);
 ~~~
 
-**Đặt `wasNull()` ngay sau getter cần kiểm tra.** Một lời gọi getter khác trước đó có thể khiến `wasNull()` áp dụng cho cột khác.
+**Place `wasNull()` immediately after the getter being checked.** Another getter call beforehand can make `wasNull()` apply to a different column.
 
-## 5. DECIMAL/NUMERIC: kiểm soát precision và scale
+## 5. DECIMAL/NUMERIC: controlling precision and scale
 
-Các kiểu `DECIMAL(p,s)` hoặc `NUMERIC(p,s)` thường dành cho giá trị thập phân có độ chính xác xác định.
+`DECIMAL(p,s)` or `NUMERIC(p,s)` types are intended for decimal values with defined precision.
 
-- **Precision `p`:** tổng số chữ số thập phân có thể chứa theo định nghĩa kiểu.
-- **Scale `s`:** số chữ số ở bên phải dấu thập phân.
-- Với `DECIMAL(10,2)`, phần nguyên tối đa thường có **8 chữ số**, phần lẻ tối đa có **2 chữ số**.
+- **Precision `p`:** total number of decimal digits allowed by the type definition.
+- **Scale `s`:** number of digits to the right of the decimal point.
+- With `DECIMAL(10,2)`, the integer part typically holds up to **8 digits**, and the fractional part holds up to **2 digits**.
 
-Ví dụ:
+Examples:
 
-| Giá trị | `DECIMAL(10,2)` có thể lưu chính xác? | Lý do |
+| Value | Can `DECIMAL(10,2)` store it exactly? | Reason |
 | --- | --- | --- |
-| `12.34` | Có. | Vừa precision và scale. |
-| `99999999.99` | Có theo miền giá trị thông thường. | 8 chữ số phần nguyên, 2 chữ số phần lẻ. |
-| `100000000.00` | Không. | Phần nguyên 9 chữ số vượt giới hạn. |
-| `12.345` | Không thể giữ nguyên ở scale 2. | Cần làm tròn hoặc từ chối. |
-| `12.340` | Có cùng **giá trị số** sau khi đưa về scale 2. | Chữ số 0 cuối không đổi giá trị, nhưng biểu diễn scale có thay đổi. |
+| `12.34` | Yes. | Fits precision and scale. |
+| `99999999.99` | Yes under typical value ranges. | 8 integer digits, 2 fractional digits. |
+| `100000000.00` | No. | 9-digit integer part exceeds limit. |
+| `12.345` | Cannot be kept unchanged at scale 2. | Must be rounded or rejected. |
+| `12.340` | Has the same **numeric value** after normalizing to scale 2. | Trailing zero does not change numeric value, though scale representation changes. |
 
-Việc DBMS từ chối, làm tròn hay sinh cảnh báo khi nhận giá trị không vừa kiểu phụ thuộc hệ quản trị và chế độ cấu hình. **Không dựa vào sự khác biệt đó để bảo vệ dữ liệu tài chính.**
+Whether the DBMS rejects, rounds, or warns on values exceeding the type depends on the DBMS and configuration mode. **Do not rely on those differences to protect financial data.**
 
-### 5.1. Ưu tiên `BigDecimal` thay vì `double` cho tiền và decimal exact
+### 5.1. Prefer `BigDecimal` over `double` for money and exact decimals
 
 ~~~java
-// Giá trị thập phân được định nghĩa chính xác từ chuỗi.
+// Decimal value defined exactly from a string.
 BigDecimal amount = new BigDecimal("1200.35");
 
-// Không nên lấy BigDecimal từ literal double nếu muốn số thập phân đúng nghĩa.
+// Avoid constructing BigDecimal from a double literal for exact decimals.
 BigDecimal fromBinary = new BigDecimal(0.1);
-System.out.println(fromBinary); // Thể hiện sai số biểu diễn nhị phân.
+System.out.println(fromBinary); // Exposes binary representation error.
 ~~~
 
-`new BigDecimal("0.1")` thể hiện chính xác số thập phân `0.1`. `BigDecimal.valueOf(0.1)` dùng biểu diễn decimal của giá trị `double`, thường tiện cho chuyển đổi hơn constructor nhận `double`, nhưng **không khôi phục được độ chính xác gốc nếu phép tính đã mất thông tin trước đó**.
+`new BigDecimal("0.1")` represents the exact decimal `0.1`. `BigDecimal.valueOf(0.1)` uses the decimal representation of the `double` value, which is generally safer than the `double` constructor, though it **cannot restore original precision if prior arithmetic already lost accuracy**.
 
-**Mẫu an toàn với tiền:** Nhận giá trị ở định dạng decimal hợp lệ, parse trực tiếp bằng `BigDecimal(String)` và truyền với `PreparedStatement.setBigDecimal(...)`.
+**Safe pattern for money:** Receive values in valid decimal format, parse directly with `BigDecimal(String)`, and bind with `PreparedStatement.setBigDecimal(...)`.
 
-### 5.2. Kiểm tra decimal trước khi ghi
+### 5.2. Validate decimals before writing
 
-Hàm sau yêu cầu số **vừa `DECIMAL(p,s)` mà không phải làm tròn**:
+The following method requires numbers to **fit `DECIMAL(p,s)` without rounding**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -217,17 +217,17 @@ public final class DecimalConstraints {
 
         if (precision <= 0 || scale < 0 || scale > precision) {
             throw new IllegalArgumentException(
-                    "Yêu cầu 0 <= scale <= precision và precision > 0");
+                    "Requires 0 <= scale <= precision and precision > 0");
         }
 
         final BigDecimal normalized;
         try {
-            // Cho phép 12.340 -> 12.34, nhưng không cho 12.345 -> 12.35.
+            // Allows 12.340 -> 12.34, but rejects 12.345 -> 12.35.
             normalized = value.setScale(
                     scale, RoundingMode.UNNECESSARY);
         } catch (ArithmeticException ex) {
             throw new IllegalArgumentException(
-                    "Số chữ số thập phân vượt scale=" + scale, ex);
+                    "Decimal digits exceed scale=" + scale, ex);
         }
 
         int integerDigits = Math.max(
@@ -235,7 +235,7 @@ public final class DecimalConstraints {
 
         if (integerDigits > precision - scale) {
             throw new IllegalArgumentException(
-                    "Phần nguyên vượt DECIMAL(" + precision
+                    "Integer part exceeds DECIMAL(" + precision
                     + "," + scale + ")");
         }
 
@@ -244,26 +244,26 @@ public final class DecimalConstraints {
 }
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~java
 DecimalConstraints.requireExact(
         new BigDecimal("12.340"), 10, 2);       // 12.34
 
 DecimalConstraints.requireExact(
-        new BigDecimal("12.345"), 10, 2);       // Ném exception.
+        new BigDecimal("12.345"), 10, 2);       // Throws exception.
 
 DecimalConstraints.requireExact(
-        new BigDecimal("100000000.00"), 10, 2); // Ném exception.
+        new BigDecimal("100000000.00"), 10, 2); // Throws exception.
 ~~~
 
-Đoạn mã giới hạn theo mô hình `DECIMAL(p,s)` phổ biến với `0 <= s <= p`. Một số DBMS cho phép khai báo scale ngoài miền đó hoặc diễn giải kiểu numeric khác; muốn hỗ trợ các biến thể đặc thù cần viết chính sách riêng theo tài liệu DBMS.
+This snippet is scoped to the common `DECIMAL(p,s)` model with `0 <= s <= p`. Some DBMSs allow declaring scales outside that range or interpret numeric types differently; supporting such variants requires dedicated policy per DBMS docs.
 
-Đây là **kiểm tra tại ứng dụng** để phát hiện lỗi sớm, không thay thế ràng buộc cột, quyền, transaction hay xác minh dữ liệu đã ghi ở database.
+This is **application-side validation** to catch errors early; it does not replace column constraints, permissions, transactions, or verifying written data in the database.
 
-### 5.3. Làm tròn có chủ đích là nghiệp vụ riêng
+### 5.3. Intentional rounding is a business rule
 
-Nếu nghiệp vụ **cho phép** làm tròn, phải chọn chính sách rõ ràng:
+If business logic **permits** rounding, pick an explicit policy:
 
 ~~~java
 BigDecimal original = new BigDecimal("12.345");
@@ -272,13 +272,13 @@ BigDecimal rounded = original.setScale(
         2, RoundingMode.HALF_UP); // 12.35
 ~~~
 
-`HALF_UP`, `HALF_EVEN`, `DOWN`... không tương đương. Không âm thầm chọn một kiểu làm tròn chỉ để insert không báo lỗi; với giá cả, thuế, tỷ giá và đơn vị tiền tệ, quy tắc cần được xác định bởi hợp đồng nghiệp vụ.
+`HALF_UP`, `HALF_EVEN`, `DOWN`, etc. are not equivalent. Never silently pick a rounding mode merely so inserts succeed; for prices, taxes, exchange rates, and currencies, the rule must come from the business contract.
 
-**Lưu ý:** Hai giá trị `new BigDecimal("12.340")` và `new BigDecimal("12.34")` bằng nhau về **giá trị số** khi dùng `compareTo(...) == 0`, nhưng `equals(...)` còn xét scale. Vì vậy, khi kiểm tra round-trip, phải quyết định cần giữ nguyên **giá trị**, hay còn yêu cầu giữ cả **biểu diễn/scale**.
+**Note:** `new BigDecimal("12.340")` and `new BigDecimal("12.34")` are equal in **numeric value** when compared with `compareTo(...) == 0`, whereas `equals(...)` also compares scale. Therefore, in round-trip checks, decide whether you need to preserve **numeric value** or also **scale representation**.
 
-## 6. Ghi dữ liệu có kiểm tra với `PreparedStatement`
+## 6. Validated writes with `PreparedStatement`
 
-Giả sử bảng có cột `amount DECIMAL(10,2)` và `quantity INTEGER`:
+Suppose a table has `amount DECIMAL(10,2)` and `quantity INTEGER`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -316,52 +316,52 @@ public final class InvoiceWriter {
 }
 ~~~
 
-Ở đây `DecimalConstraints` là lớp đã định nghĩa ở mục trước. `setBigDecimal(...)` và `setInt(...)` truyền **kiểu Java phù hợp** với dữ liệu cần lưu; chúng **không bảo đảm** DBMS sẽ giữ nguyên dữ liệu nếu định nghĩa cột thực tế khác giả định.
+Here `DecimalConstraints` is the class defined in the previous section. `setBigDecimal(...)` and `setInt(...)` pass **matching Java types** for the data to be stored; they **do not guarantee** the DBMS will keep the data intact if the real column definition differs from assumptions.
 
-Nếu một môi trường đổi schema từ `DECIMAL(10,2)` thành `DECIMAL(8,1)` nhưng ứng dụng không biết, việc kiểm tra local theo thông số cũ vẫn chưa đủ. Cần đồng bộ hợp đồng schema/metadata và thử nghiệm tích hợp với database mục tiêu.
+If an environment alters the schema from `DECIMAL(10,2)` to `DECIMAL(8,1)` without updating the application, local checks against old parameters are insufficient. Synchronize schema/metadata contracts and run integration tests against the target database.
 
-### 6.1. `setObject(...)` có thể hữu ích nhưng không miễn kiểm tra kiểu
+### 6.1. `setObject(...)` can help, but does not exempt type validation
 
-`PreparedStatement.setObject(index, value)` và các overload nhận `java.sql.Types`/`SQLType` giúp biểu diễn kiểu đích, chẳng hạn:
+`PreparedStatement.setObject(index, value)` and overloads accepting `java.sql.Types`/`SQLType` help express target types, such as:
 
 ~~~java
 ps.setObject(2, new BigDecimal("18.50"), java.sql.Types.DECIMAL);
 ~~~
 
-Việc chỉ định kiểu SQL giúp driver biết ý định chuyển đổi, nhưng **không có nghĩa sẽ tự phát hiện mọi mất thông tin hoặc kiểm soát scale theo nghiệp vụ**. Khi yêu cầu exact, hãy validate `BigDecimal` trước rồi kiểm chứng kết quả trên DBMS.
+Specifying the SQL type informs the driver of conversion intent, yet **does not automatically detect all information loss or enforce business scale rules**. When exactness is required, validate `BigDecimal` upfront and verify the result on the DBMS.
 
-### 6.2. Không tự chuyển qua `String` để tránh lỗi type
+### 6.2. Do not convert to `String` to avoid type errors
 
-Ví dụ:
+Example:
 
 ~~~java
-// Không khuyến nghị: đưa mọi dữ liệu về String để DBMS tự CAST.
+// Not recommended: converting everything to String for implicit DBMS CAST.
 ps.setString(1, "123.456");
 ~~~
 
-Nếu cột đích là DECIMAL hoặc INTEGER, driver/DBMS có thể từ chối hoặc chuyển đổi theo quy tắc riêng; lỗi và ý nghĩa còn phụ thuộc thiết lập SQL mode, locale hoặc driver. Hãy dùng setter có kiểu phù hợp, chẳng hạn `setBigDecimal`, `setInt`, `setLong` hoặc `setObject` có kiểu SQL minh bạch.
+If the target column is DECIMAL or INTEGER, the driver/DBMS may reject it or convert according to its own rules; errors and semantics also depend on SQL mode, locale, or driver settings. Use a properly typed setter such as `setBigDecimal`, `setInt`, `setLong`, or `setObject` with an explicit SQL type.
 
-## 7. Đọc dữ liệu không mất thông tin: chọn getter đúng
+## 7. Lossless reading: choose the right getter
 
-Một câu SELECT có thể trả giá trị SQL hợp lệ nhưng getter Java quá hẹp:
+A SELECT query may return valid SQL values while the Java getter is too narrow:
 
 ~~~java
-// Cột amount là DECIMAL(18,2).
+// amount column is DECIMAL(18,2).
 double wrongForMoney = rs.getDouble("amount");
 ~~~
 
-Giá trị `double` phù hợp tính toán gần đúng, nhưng không phải nơi lưu giá trị tiền tệ có yêu cầu chính xác tới cent hoặc các chữ số decimal cố định.
+`double` suits approximate calculations, not storing monetary amounts requiring exactness to cents or fixed decimal places.
 
-Thay vào đó:
+Instead:
 
 ~~~java
 BigDecimal amount = rs.getBigDecimal("amount");
 if (amount == null) {
-    // Bên gọi quyết định xử lý SQL NULL.
+    // Caller decides how to handle SQL NULL.
 }
 ~~~
 
-Nếu cần biến decimal thành integer, không nên gọi `getInt(...)` ngay trên cột có phần thập phân. Đọc `BigDecimal`, xác minh null rồi chuyển exact:
+If you need to turn a decimal into an integer, do not call `getInt(...)` directly on a column that may have a fractional part. Read `BigDecimal`, check for null, then convert exact:
 
 ~~~java
 BigDecimal quantityDecimal = rs.getBigDecimal("quantity");
@@ -371,11 +371,11 @@ Integer quantity = (quantityDecimal == null)
         : quantityDecimal.intValueExact();
 ~~~
 
-Tùy driver, việc gọi getter sai kiểu có thể ném `SQLException`, hoặc nó có thể chuyển đổi bằng quy tắc riêng. **Đừng dựa vào một hành vi ngầm định khi hợp đồng dữ liệu yêu cầu bảo toàn chính xác.**
+Depending on the driver, calling the wrong getter may throw `SQLException` or convert via proprietary rules. **Do not rely on implicit behavior when the data contract requires exact preservation.**
 
-### 7.1. Mẫu repository đọc strict mapping
+### 7.1. Strict-mapping repository reader pattern
 
-Ví dụ SQL bảng `invoice(id BIGINT, amount DECIMAL(10,2), quantity INTEGER)`:
+SQL example table `invoice(id BIGINT, amount DECIMAL(10,2), quantity INTEGER)`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -411,13 +411,13 @@ public final class InvoiceReader {
 
                 long dbId = rs.getLong("id");
                 if (rs.wasNull()) {
-                    throw new SQLException("invoice.id bất ngờ là NULL");
+                    throw new SQLException("invoice.id was unexpectedly NULL");
                 }
 
                 BigDecimal amount = rs.getBigDecimal("amount");
-                // Ví dụ quy ước amount NOT NULL.
+                // Example assumes amount is NOT NULL.
                 if (amount == null) {
-                    throw new SQLException("invoice.amount là NULL");
+                    throw new SQLException("invoice.amount is NULL");
                 }
 
                 int rawQuantity = rs.getInt("quantity");
@@ -433,41 +433,41 @@ public final class InvoiceReader {
 }
 ~~~
 
-Lưu ý: ví dụ chọn `getInt("quantity")` vì cột **được khai báo INTEGER** trong hợp đồng schema. Nếu cột thực tế là `BIGINT` và có thể lớn hơn miền `int`, hãy đọc `getLong` và kiểm tra bằng `Math.toIntExact` trước khi tạo DTO.
+Note: the example picks `getInt("quantity")` because the column **is declared INTEGER** in the schema contract. If the actual column is `BIGINT` and could exceed the `int` range, read with `getLong` and verify with `Math.toIntExact` before building the DTO.
 
-DTO trả ra đã được materialize, nên vẫn dùng được sau khi `ResultSet`, `PreparedStatement` và `Connection` đóng.
+The returned DTO is materialized, so it remains usable after `ResultSet`, `PreparedStatement`, and `Connection` close.
 
-## 8. NULL: dữ liệu không có giá trị khác với số 0 và chuỗi rỗng
+## 8. NULL: absent data differs from 0 and empty strings
 
-Một số getter dùng kiểu nguyên thủy trả **giá trị mặc định** khi cột SQL là `NULL`:
+Primitive-returning getters return a **default value** when the SQL column is `NULL`:
 
-| Getter | Kiểu Java | Giá trị Java khi SQL NULL | Cách phân biệt |
+| Getter | Java type | Java value when SQL NULL | How to distinguish |
 | --- | --- | --- | --- |
 | `getInt(...)` | `int` | `0` | `rs.wasNull()` |
 | `getLong(...)` | `long` | `0L` | `rs.wasNull()` |
 | `getDouble(...)` | `double` | `0.0` | `rs.wasNull()` |
 | `getBoolean(...)` | `boolean` | `false` | `rs.wasNull()` |
-| `getString(...)` | `String` | `null` | Có thể kiểm tra trực tiếp. |
-| `getBigDecimal(...)` | `BigDecimal` | `null` | Có thể kiểm tra trực tiếp. |
+| `getString(...)` | `String` | `null` | Can check directly. |
+| `getBigDecimal(...)` | `BigDecimal` | `null` | Can check directly. |
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ~~~java
 int retryCount = rs.getInt("retry_count");
 
-// retryCount == 0 không cho biết DB lưu 0 hay NULL.
+// retryCount == 0 does not tell whether DB stored 0 or NULL.
 ~~~
 
-Cách đúng khi field nullable:
+Correct approach for a nullable field:
 
 ~~~java
 int raw = rs.getInt("retry_count");
 Integer retryCount = rs.wasNull() ? null : raw;
 ~~~
 
-**Không gọi getter khác giữa `getInt(...)` và `wasNull()`.** Phương thức `wasNull()` cho biết giá trị **vừa được đọc cuối cùng** có là SQL NULL hay không.
+**Do not call another getter between `getInt(...)` and `wasNull()`.** `wasNull()` indicates whether **the last column read** was SQL NULL.
 
-Khi ghi `NULL`:
+When writing `NULL`:
 
 ~~~java
 if (retryCount == null) {
@@ -477,111 +477,111 @@ if (retryCount == null) {
 }
 ~~~
 
-Không tự đổi Java `null` thành `0`, chuỗi rỗng hoặc ngày mặc định trừ khi đó là **quy tắc nghiệp vụ được chấp nhận**. Lưu ý một số DBMS có xử lý đặc thù với chuỗi rỗng (ví dụ không phải mọi hệ quản trị đều phân biệt chuỗi rỗng với SQL NULL theo cùng cách).
+Do not silently convert Java `null` to `0`, an empty string, or a default date unless that is an **accepted business rule**. Note that some DBMSs handle empty strings specially (for instance, not all DBMSs distinguish empty strings from SQL NULL in the same way).
 
-### 8.1. Có nên dùng `getObject(...)`?
+### 8.1. Should `getObject(...)` be used?
 
-Với các kiểu tham chiếu được hỗ trợ, `ResultSet.getObject(column, Type.class)` có thể đọc về Java type cần thiết:
+For supported reference types, `ResultSet.getObject(column, Type.class)` can read into the required Java type:
 
 ~~~java
 Integer retries = rs.getObject("retry_count", Integer.class);
 ~~~
 
-Cách này tiện khi driver hỗ trợ mapping tương ứng, nhưng **không phải cam kết mọi phiên bản driver đều hỗ trợ mọi chuyển đổi yêu cầu**. Với kiểu dữ liệu đặc thù hoặc driver cũ, kiểm thử thực tế hoặc dùng getter tường minh + `wasNull()`.
+This is convenient when the driver supports the corresponding mapping, though **it is not a guarantee every driver version supports every requested conversion**. For vendor-specific types or older drivers, test empirically or use explicit getters + `wasNull()`.
 
-## 9. FLOAT/DOUBLE: sai số biểu diễn và độ chính xác
+## 9. FLOAT/DOUBLE: representation error and precision
 
-Không phải mọi vấn đề đều đến từ kiểu cột có precision/scale. Các kiểu số thực dấu phẩy động `float` và `double` là biểu diễn **xấp xỉ** theo cơ số hai.
+Not every issue comes from columns with precision/scale. Floating-point types `float` and `double` are **approximate** base-2 representations.
 
 ~~~java
 double x = 0.1;
 double y = 0.2;
 
-System.out.println(x + y); // Thường in 0.30000000000000004.
+System.out.println(x + y); // Typically prints 0.30000000000000004.
 System.out.println((x + y) == 0.3); // false
 ~~~
 
-Khi dữ liệu được lưu bằng kiểu SQL gần đúng như `REAL` / `FLOAT` / `DOUBLE PRECISION`, độ chính xác và quy tắc làm tròn còn tùy DBMS. Đọc lại bằng `double` không biến giá trị thành số decimal exact.
+When data is stored in approximate SQL types like `REAL` / `FLOAT` / `DOUBLE PRECISION`, precision and rounding rules also vary by DBMS. Reading back as `double` does not turn the value into an exact decimal.
 
-Nên:
+Best practices:
 
-- Dùng **`DECIMAL/NUMERIC + BigDecimal`** khi hợp đồng cần số thập phân chính xác (tiền, số lượng với precision xác định).
-- Dùng `float`/`double` cho đại lượng **cho phép sai số**; xác định tolerance theo miền bài toán.
-- Không so sánh hai kết quả xấp xỉ bằng `==` trong bài toán tính toán có sai số.
-- Khi dùng `double` ở dữ liệu đầu vào, kiểm tra `Double.isFinite(value)` nếu nghiệp vụ không cho phép NaN/Infinity; hỗ trợ các giá trị đặc biệt khác nhau giữa DBMS.
-- Khi chuyển kết quả số thực sang số nguyên hoặc decimal, kiểm tra chính xác và giới hạn theo **chính sách riêng**, không mặc định ép kiểu là không mất dữ liệu.
+- Use **`DECIMAL/NUMERIC + BigDecimal`** when the contract demands exact decimal values (money, quantities with fixed precision).
+- Use `float`/`double` for quantities **tolerating approximation**; define tolerance per the problem domain.
+- Do not compare two approximate results with `==` in error-prone computations.
+- When accepting `double` inputs, check `Double.isFinite(value)` if business logic disallows NaN/Infinity; support for special values varies across DBMSs.
+- When converting floating-point results to integers or decimals, validate exactness and bounds using an **explicit policy**, never assuming casting is lossless.
 
-**Ví dụ về kiểm tra sai số:** Với dữ liệu khoa học, có thể định nghĩa sai số tuyệt đối hoặc tương đối được phép. Giá trị tolerance phải gắn với đơn vị đo và miền giá trị; không sử dụng một epsilon cố định cho mọi bài toán.
+**Example of tolerance checking:** For scientific data, define an acceptable absolute or relative error. Tolerance must match the unit of measurement and value domain; do not apply one fixed epsilon across every problem.
 
-## 10. Chuỗi ký tự: độ dài, encoding và làm mất ký tự
+## 10. Strings: length, encoding, and character loss
 
-Một cột `VARCHAR(n)` có thể giới hạn độ dài theo **ký tự**, **đơn vị mã** hoặc **byte** tùy DBMS, charset và cấu hình kiểu. Không nên cho rằng `String.length() <= n` luôn đủ.
+A `VARCHAR(n)` column may limit length by **characters**, **code units**, or **bytes** depending on the DBMS, charset, and type configuration. Do not assume `String.length() <= n` is always sufficient.
 
-Trong Java, `String.length()` đếm **đơn vị mã UTF-16**, còn `codePointCount(...)` đếm **Unicode code point**:
+In Java, `String.length()` counts **UTF-16 code units**, while `codePointCount(...)` counts **Unicode code points**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
 
 String text = "A😀";
 
-System.out.println(text.length()); // 3 đơn vị mã UTF-16.
-System.out.println(text.codePointCount(0, text.length())); // 2 code point.
+System.out.println(text.length()); // 3 UTF-16 code units.
+System.out.println(text.codePointCount(0, text.length())); // 2 code points.
 System.out.println(text.getBytes(StandardCharsets.UTF_8).length);
-                                                    // 5 byte UTF-8.
+                                                    // 5 UTF-8 bytes.
 ~~~
 
-Những số này không nhất thiết bằng số **ký tự hiển thị** (grapheme cluster). Ví dụ một chữ có dấu có thể gồm nhiều code point, còn emoji có thể gồm chuỗi code point kết hợp.
+These counts do not necessarily equal **user-perceived characters** (grapheme clusters). For example, an accented letter may consist of multiple code points, and an emoji can be a combining sequence of code points.
 
-### 10.1. Kiểm tra trước khi ghi
+### 10.1. Validate before writing
 
-Với cột bị giới hạn byte theo UTF-8, có thể dùng:
+For columns limited by UTF-8 bytes, you can use:
 
 ~~~java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 
 if (bytes.length > maxUtf8Bytes) {
     throw new IllegalArgumentException(
-            "Chuỗi vượt giới hạn byte được phép");
+            "String exceeds allowed byte limit");
 }
 ~~~
 
-Nhưng đây chỉ là kiểm tra đúng khi **hợp đồng DBMS xác định giới hạn theo bytes của UTF-8**. Nếu database sử dụng charset khác hoặc cột định nghĩa giới hạn theo ký tự, phải kiểm tra theo semantics thực của cột.
+However, this check is accurate only when **the DBMS contract defines the limit in UTF-8 bytes**. If the database uses another charset or defines the limit in characters, validate according to the column's actual semantics.
 
-Không cắt tùy tiện bằng `substring(0, n)` rồi cho rằng đã giải quyết vì:
+Do not arbitrarily truncate with `substring(0, n)` assuming the problem is solved, because:
 
-- Có thể chia cắt một cặp surrogate hoặc cụm ký tự Unicode.
-- Có thể làm thay đổi ý nghĩa tên, địa chỉ hoặc dữ liệu định danh.
-- Độ dài Java không phản ánh hoàn toàn giới hạn byte/char của cột.
-- Một số DBMS **đệm dấu cách** cho kiểu cố định như `CHAR(n)` hoặc loại bỏ một số dấu cách theo quy tắc riêng.
+- It can split a surrogate pair or Unicode character cluster.
+- It can alter the meaning of names, addresses, or identifiers.
+- Java string length does not fully reflect the column's byte/character limit.
+- Some DBMSs **space-pad** fixed types like `CHAR(n)` or strip certain trailing spaces per their own rules.
 
-Nếu ứng dụng cho phép cắt chuỗi, quy tắc cắt phải là **quy tắc sản phẩm** đã được mô tả và kiểm thử; không biến cắt dữ liệu thành hành vi mặc định của tầng JDBC.
+If the application permits truncation, the truncation rule must be a documented and tested **product rule**; never make silent data truncation the default behavior of the JDBC layer.
 
-### 10.2. Phát hiện sai khác khi đọc lại
+### 10.2. Detecting alterations on read-back
 
-Với giá trị có dấu, emoji và ký tự bổ sung, kiểm thử round-trip:
+For values containing diacritics, emojis, and supplementary characters, run round-trip tests:
 
 ~~~java
 String original = "Tiếng Việt 😀";
-String persisted = /* đọc lại bằng ResultSet.getString(...) */ "";
+String persisted = /* read back via ResultSet.getString(...) */ "";
 
 if (!original.equals(persisted)) {
     throw new IllegalStateException(
-            "Nội dung Unicode đã thay đổi sau khi lưu/đọc");
+            "Unicode content changed after write/read");
 }
 ~~~
 
-Đoạn trích minh họa phép đối chiếu; cần gán `persisted` bằng dữ liệu đọc thật từ database thử nghiệm. Nếu hợp đồng cho phép chuẩn hóa Unicode hoặc chuyển đổi hoa/thường, phải **chuẩn hóa có chủ đích trên hai phía** trước khi so. Không xem sự khác biệt là chấp nhận được chỉ vì tìm kiếm `LIKE` vẫn khớp.
+This snippet illustrates the comparison; assign `persisted` from actual data read from a test database. If the contract permits Unicode normalization or case folding, **normalize intentionally on both sides** before comparing. Do not treat differences as acceptable merely because `LIKE` searches still match.
 
-**Đối với dữ liệu nhị phân**, so sánh bằng `Arrays.equals(expected, actual)` hoặc checksum phù hợp; checksum chỉ là phép kiểm tra nhất quán chứ không tự giải thích nguyên nhân sai.
+**For binary data**, compare with `Arrays.equals(expected, actual)` or an appropriate checksum; a checksum verifies consistency rather than explaining the root cause of corruption.
 
-## 11. Ngày giờ: mất offset, múi giờ hoặc phần lẻ giây
+## 11. Date and time: losing offset, time zone, or fractional seconds
 
-Các kiểu thời gian có hai nhóm ngữ nghĩa cần tách:
+Temporal types fall into two semantic groups that must be separated:
 
-- **Thời điểm thực trên trục thời gian:** ví dụ sự kiện xảy ra tại một instant xác định, có thể biểu diễn bằng `Instant` hoặc `OffsetDateTime` khi mapping hỗ trợ.
-- **Ngày giờ địa phương không gắn múi giờ:** ví dụ cuộc hẹn lúc `09:00` theo lịch địa phương, có thể biểu diễn bằng `LocalDateTime` nhưng cần thêm thông tin vùng giờ nếu muốn xác định instant.
+- **Actual instants on the timeline:** e.g., an event occurring at a definite instant, representable as `Instant` or `OffsetDateTime` when supported by the mapping.
+- **Local date/time without an attached time zone:** e.g., an appointment at `09:00` on a local calendar, representable as `LocalDateTime`, requiring additional zone information to pinpoint an instant.
 
-JDBC 4.2 đưa ra mapping với nhiều kiểu `java.time`, nhưng mức hỗ trợ thực tế phụ thuộc driver và kiểu SQL. Một cách dùng phổ biến:
+JDBC 4.2 specifies mappings for several `java.time` types, though actual support depends on the driver and SQL type. A common pattern:
 
 ~~~java
 LocalDate date = rs.getObject("business_date", LocalDate.class);
@@ -591,65 +591,65 @@ OffsetDateTime occurredAt = rs.getObject(
         "occurred_at", OffsetDateTime.class);
 ~~~
 
-Các câu lệnh trên giả sử cột SQL và driver hỗ trợ mapping tương ứng, ví dụ `DATE`, `TIMESTAMP WITHOUT TIME ZONE` và một kiểu timestamp with time zone phù hợp. **Không áp dụng mù quáng `OffsetDateTime` cho mọi cột `TIMESTAMP`**.
+These calls assume the SQL column and driver support the corresponding mappings, such as `DATE`, `TIMESTAMP WITHOUT TIME ZONE`, and an appropriate timestamp-with-time-zone type. **Do not blindly apply `OffsetDateTime` to every `TIMESTAMP` column.**
 
-### 11.1. Vì sao `LocalDateTime` có thể làm mất ý nghĩa?
+### 11.1. Why can `LocalDateTime` lose meaning?
 
-Giả sử hai chuỗi đầu vào:
+Consider two input strings:
 
 ~~~text
 2026-11-16T09:00:00+07:00
 2026-11-16T09:00:00+00:00
 ~~~
 
-Chúng có **cùng giờ hiển thị nhưng là hai thời điểm cách nhau bảy tiếng**. Nếu chỉ giữ phần `2026-11-16T09:00:00` trong `LocalDateTime`, thông tin offset đã mất và không thể khôi phục chính xác hai instant ban đầu.
+They share the **same displayed clock time, yet represent two instants seven hours apart**. Keeping only `2026-11-16T09:00:00` in `LocalDateTime` drops the offset information and makes it impossible to recover the two original instants.
 
-Ngược lại, hai offset khác nhau có thể chỉ cùng **một instant**. Nếu hệ thống chỉ cần thời điểm tuyệt đối, lưu/so sánh theo instant thích hợp; nếu cần giữ **offset gốc do người dùng cung cấp**, phải quyết định lưu thêm offset (hoặc thông tin vùng giờ) tùy mục tiêu nghiệp vụ.
+Conversely, two different offsets can denote the **same instant**. If the system only needs an absolute instant, store/compare by instant appropriately; if you need to keep the **original user-supplied offset**, decide whether to store the offset (or zone info) separately depending on business goals.
 
-Không đồng nhất `OffsetDateTime` với `ZonedDateTime`: offset `+07:00` không chứa đầy đủ quy tắc múi giờ theo vùng, ví dụ thay đổi giờ mùa hè trong lịch sử/tương lai.
+Do not equate `OffsetDateTime` with `ZonedDateTime`: an offset like `+07:00` does not contain full regional time zone rules, such as historical or future daylight saving transitions.
 
-### 11.2. Precision của phần lẻ giây
+### 11.2. Precision of fractional seconds
 
-Một nguồn mất thông tin khác là phần lẻ giây:
+Another source of information loss is fractional seconds:
 
 ~~~text
-Giá trị Java:  2026-11-16T09:00:00.123456789
-Cột SQL:       TIMESTAMP(3)
-Giá trị lưu:   có thể bị làm tròn/cắt về mức millisecond theo DBMS.
+Java value:    2026-11-16T09:00:00.123456789
+SQL column:    TIMESTAMP(3)
+Stored value:  may be rounded/truncated to millisecond precision by the DBMS.
 ~~~
 
-Nếu hợp đồng yêu cầu nanosecond, cần biết DBMS/driver hỗ trợ tối đa bao nhiêu chữ số phần lẻ giây và áp dụng chính sách làm tròn hoặc từ chối trước khi lưu.
+If the contract requires nanoseconds, know the maximum fractional-second digits supported by the DBMS/driver and apply a rounding or rejection policy before saving.
 
-**Đừng dựa vào format chuỗi hiển thị để đánh giá mất thông tin.** Hãy lấy lại giá trị dưới dạng temporal type có ngữ nghĩa đúng rồi so sánh theo `Instant`, `LocalDateTime` hoặc thành phần mà hợp đồng thực sự yêu cầu.
+**Do not rely on formatted display strings to evaluate information loss.** Retrieve the value as a semantically accurate temporal type and compare using `Instant`, `LocalDateTime`, or the exact components required by the contract.
 
-### 11.3. Chú ý múi giờ mặc định và DST
+### 11.3. Watch default time zones and DST
 
-Các API JDBC cũ như `getTimestamp(...)` và `setTimestamp(...)`, hoặc các overload có `Calendar`, có thể phụ thuộc múi giờ mặc định/Calendar và cách driver diễn giải kiểu SQL. Một thay đổi timezone của JVM hoặc ngày chuyển giờ mùa hè có thể làm kết quả khác nhau.
+Legacy JDBC APIs such as `getTimestamp(...)` and `setTimestamp(...)`, or overloads taking `Calendar`, can depend on the default time zone/`Calendar` and how the driver interprets the SQL type. A change in JVM time zone or a daylight saving transition date can produce different results.
 
-Nên thực hiện integration test với: giá trị UTC, offset khác nhau, các ngày sát thời điểm chuyển DST và thời điểm có phần lẻ giây. Không thử chuyển kiểu bằng một ngày bình thường duy nhất rồi kết luận cả năm sẽ đúng.
+Write integration tests covering: UTC values, varied offsets, dates near DST transitions, and timestamps with fractional seconds. Never test conversion using only one ordinary date and conclude the whole year is safe.
 
-## 12. Dữ liệu ngoài kiểu số: Boolean, JSON, UUID và LOB
+## 12. Non-numeric data: Boolean, JSON, UUID, and LOBs
 
-Bên cạnh numeric/text/date, một số kiểu cần hợp đồng chuyển đổi riêng:
+Beyond numeric/text/date types, several types need explicit conversion contracts:
 
-| Dữ liệu | Rủi ro | Cách kiểm tra |
+| Data | Risk | How to verify |
 | --- | --- | --- |
-| `BOOLEAN`/`BIT` | DBMS/driver có thể dùng bit, số hoặc chuỗi để biểu diễn; NULL khác false. | Đọc kiểu tương ứng, kiểm tra `wasNull()` với `getBoolean()`. |
-| ENUM/trạng thái | Giá trị mới trên DB không có trong enum Java; fallback “UNKNOWN” có thể làm mất nghĩa. | Mapping đầy đủ, xử lý giá trị ngoài miền và kế hoạch tương thích schema. |
-| UUID | DBMS có thể lưu kiểu UUID native, `CHAR(36)` hoặc binary. | Kiểm tra định dạng, thứ tự byte và round-trip theo DBMS/driver. |
-| JSON | Số lớn có thể bị parser chuyển thành `double`, bỏ mất chữ số; object field có thể thay đổi. | Parser giữ precision cần thiết; kiểm thử giá trị lớn, NULL, thứ tự/kiểu dữ liệu theo yêu cầu. |
-| `BINARY/VARBINARY/BLOB` | Cắt bytes, bỏ phần stream, sai mã hóa giữa byte và String. | Giữ kiểu `byte[]`/stream đúng, kiểm tra length/checksum và resource lifetime. |
-| SQL `ARRAY` | Kiểu phần tử hoặc NULL phần tử không tương thích Java array mong muốn. | Kiểm tra metadata, dữ liệu phần tử và driver trước khi chuyển. |
+| `BOOLEAN`/`BIT` | DBMS/driver may represent using bits, numbers, or strings; NULL differs from false. | Read matching type; check `wasNull()` with `getBoolean()`. |
+| ENUM/status | New DB value absent from Java enum; falling back to “UNKNOWN” can lose meaning. | Complete mappings, handle out-of-domain values, plan schema compatibility. |
+| UUID | DBMS may store native UUID, `CHAR(36)`, or binary. | Verify format, byte order, and round-trip per DBMS/driver. |
+| JSON | Large numbers may be parsed as `double`, losing digits; object fields may change. | Use parser preserving required precision; test large numbers, NULL, ordering/types per requirements. |
+| `BINARY/VARBINARY/BLOB` | Byte truncation, incomplete stream reads, wrong byte-to-String encoding. | Keep proper `byte[]`/stream types, verify length/checksum and resource lifetime. |
+| SQL `ARRAY` | Element type or NULL elements incompatible with desired Java array. | Check metadata, element data, and driver before converting. |
 
-Đặc biệt, nếu một `BIGINT` lớn hơn `2^53 - 1` được đưa qua JavaScript number trong API JSON, có thể mất chữ số **sau khi đã đọc JDBC chính xác**. Do đó, kiểm tra mất thông tin phải bao quát toàn bộ đường đi **database → Java → JSON/UI** khi nghiệp vụ cần giữ ID/số chính xác.
+In particular, if a `BIGINT` larger than `2^53 - 1` is sent as a JavaScript number in a JSON API, digits can be lost **even after reading accurately from JDBC**. Therefore, information-loss checks must cover the full **database → Java → JSON/UI** path when business logic requires exact IDs/numbers.
 
-Với BLOB/CLOB, đừng trả stream hoặc locator vẫn phụ thuộc `ResultSet` đã đóng. Đọc đủ dữ liệu trong phạm vi JDBC còn mở hoặc copy có kiểm soát vào đích do caller sở hữu.
+For BLOB/CLOB, do not return streams or locators still tied to a closed `ResultSet`. Read all data while JDBC resources remain open, or perform a controlled copy into a caller-owned destination.
 
-## 13. SQLWarning và lỗi: tín hiệu hữu ích nhưng chưa đủ
+## 13. SQLWarning and errors: useful signals, but not enough
 
-Một số chuyển đổi được database/driver thông báo qua `SQLException` hoặc `SQLWarning`, nhưng **không phải mọi mất thông tin đều tạo cảnh báo**. Ví dụ, `double` biểu diễn `0.1` xấp xỉ là tính chất số học, không nhất thiết là lỗi hoặc warning của driver.
+Some conversions are reported by the database/driver via `SQLException` or `SQLWarning`, but **not every information loss generates a warning**. For example, `double` approximating `0.1` is a property of binary arithmetic, not necessarily a driver error or warning.
 
-`SQLWarning` có thể gắn với `Connection`, `Statement` hoặc `ResultSet`. Có thể thu thập khi cần chẩn đoán:
+`SQLWarning` can be attached to `Connection`, `Statement`, or `ResultSet`. You can collect them for diagnostics:
 
 ~~~java
 import java.sql.SQLWarning;
@@ -666,39 +666,39 @@ public static void reportWarnings(SQLWarning warning) {
     }
 }
 
-// Gọi ở vị trí phù hợp, ngay sau thao tác quan tâm:
+// Call at the appropriate point, right after the operation of interest:
 reportWarnings(ps.getWarnings());
 reportWarnings(connection.getWarnings());
 ~~~
 
-Trong production, không in trực tiếp thông điệp lỗi nếu nó chứa dữ liệu nhạy cảm; hãy lọc/sanitise log. Warnings có thể được xóa theo các thao tác statement/connection hoặc cách triển khai driver, nên **đọc ở thời điểm gần thao tác** đang đánh giá.
+In production, do not print raw error messages directly if they may contain sensitive data; filter/sanitize logs. Warnings may be cleared by subsequent statement/connection operations depending on driver implementation, so **read them close to the operation** being evaluated.
 
-| Tín hiệu | Cách diễn giải |
+| Signal | Interpretation |
 | --- | --- |
-| `SQLException` | Có lỗi khi thao tác. Xem SQLState, vendor code và trạng thái transaction. |
-| `SQLDataException` (một nhánh của `SQLException`) | Lỗi liên quan dữ liệu/chuyển đổi theo loại exception của JDBC khi driver sử dụng. |
-| `SQLWarning` | Thao tác có thể hoàn tất nhưng có cảnh báo; cần xem lý do. |
-| Không lỗi/cảnh báo | **Chưa đủ bằng chứng** giá trị được bảo toàn chính xác. Cần round-trip và đối chiếu nghiệp vụ. |
+| `SQLException` | Operation error occurred. Inspect SQLState, vendor code, and transaction state. |
+| `SQLDataException` (a subclass of `SQLException`) | Data/conversion-related error per JDBC exception hierarchy when used by the driver. |
+| `SQLWarning` | Operation may have completed with a warning; investigate the reason. |
+| No error/warning | **Insufficient proof** that the value was preserved accurately. Run round-trip and business-contract checks. |
 
-Không bắt mọi `SQLException` rồi mặc định sửa bằng cách cắt chuỗi hoặc làm tròn số. Khi phát hiện mất dữ liệu, cần quyết định **từ chối, chuyển đổi có chủ đích hoặc nâng schema**.
+Do not catch all `SQLException`s and fix them by default via string truncation or rounding. When data loss is detected, decide to **reject, convert intentionally, or widen the schema**.
 
-## 14. Kiểm tra round-trip trên database thật
+## 14. Round-trip testing on a real database
 
-Để phát hiện mất thông tin do driver hoặc server, hãy ghi **dữ liệu thử nghiệm**, đọc lại rồi so sánh với kỳ vọng.
+To catch information loss caused by the driver or server, write **test data**, read it back, and compare against expectations.
 
 ~~~mermaid
 flowchart LR
-    A[Giá trị đầu vào] --> B[Validate theo hợp đồng]
-    B --> C[Bind đúng kiểu và INSERT/UPDATE trong test transaction]
-    C --> D[SELECT đọc lại bằng getter phù hợp]
-    D --> E{Giá trị còn đúng?}
-    E -- Có --> F[PASS]
-    E -- Không --> G[FAIL: đo phạm vi mất thông tin]
-    F --> H[Rollback dữ liệu test]
+    A[Input value] --> B[Validate against contract]
+    B --> C[Bind with exact type and INSERT/UPDATE in test transaction]
+    C --> D[SELECT back using appropriate getter]
+    D --> E{Value still accurate?}
+    E -- Yes --> F[PASS]
+    E -- No --> G[FAIL: measure scope of data loss]
+    F --> H[Rollback test data]
     G --> H
 ~~~
 
-Ví dụ kiểm tra với bảng test `conversion_probe(id VARCHAR(36) PRIMARY KEY, amount DECIMAL(10,2))` đã được tạo trong **database thử nghiệm**:
+Example test against a `conversion_probe(id VARCHAR(36) PRIMARY KEY, amount DECIMAL(10,2))` table created in a **test database**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -719,7 +719,7 @@ public static void assertDecimalRoundTrip(
     try (Connection connection = dataSource.getConnection()) {
         if (!connection.getAutoCommit()) {
             throw new SQLException(
-                    "Ví dụ yêu cầu kết nối test ở autoCommit=true");
+                    "Example requires test connection with autoCommit=true");
         }
 
         connection.setAutoCommit(false);
@@ -739,19 +739,19 @@ public static void assertDecimalRoundTrip(
 
                 try (ResultSet rs = select.executeQuery()) {
                     if (!rs.next()) {
-                        throw new SQLException("Không tìm thấy dữ liệu test");
+                        throw new SQLException("Test data not found");
                     }
 
                     BigDecimal actual = rs.getBigDecimal("amount");
                     if (actual == null
                             || expected.compareTo(actual) != 0) {
                         throw new SQLException(
-                                "Round-trip sai giá trị DECIMAL");
+                                "Round-trip DECIMAL value mismatch");
                     }
                 }
             }
         } finally {
-            // Rollback dữ liệu test cả khi kiểm tra thất bại.
+            // Roll back test data even when the check fails.
             try {
                 connection.rollback();
             } finally {
@@ -762,48 +762,48 @@ public static void assertDecimalRoundTrip(
 }
 ~~~
 
-**Ý nghĩa của ví dụ:**
+**Significance of the example:**
 
-- `requireExact(...)` chặn giá trị không vừa `DECIMAL(10,2)` trước khi ghi.
-- `setBigDecimal/getBigDecimal` giữ đường dữ liệu theo decimal.
-- `compareTo(...) == 0` kiểm tra giá trị số, tránh nhầm scale hiển thị.
-- Transaction được rollback để không giữ lại hàng test.
+- `requireExact(...)` blocks values that do not fit `DECIMAL(10,2)` before writing.
+- `setBigDecimal/getBigDecimal` keeps the data path decimal-typed.
+- `compareTo(...) == 0` checks numeric equality without conflating display scale.
+- The transaction is rolled back so no test rows remain.
 
-Đoạn mã giả định kết nối test **không do transaction manager khác sở hữu** và bảng đã có sẵn. Khi chạy trong framework/connection pool, hãy để tầng sở hữu transaction quản lý rollback và khôi phục trạng thái. Nếu rollback hoặc reset thất bại, connection có thể không còn đáng tin; cần để pool/framework xử lý lỗi và tránh tiếp tục dùng connection đó.
+This snippet assumes the test connection is **not owned by another transaction manager** and the table already exists. When running inside a framework/connection pool, let the transaction-owning layer manage rollback and state restoration. If rollback or reset fails, the connection may no longer be trustworthy; let the pool/framework handle the error and avoid reusing that connection.
 
-**Không chạy phép thử ghi trên dữ liệu production.** Dùng database test có cùng DBMS, schema, driver, cấu hình charset, timezone và chế độ SQL với môi trường triển khai. Nếu chỉ dùng H2 thay cho PostgreSQL/MySQL/SQL Server, bạn mới kiểm tra **H2**, chưa xác nhận quy tắc chuyển đổi của production.
+**Never run write probes against production data.** Use a test database matching the deployment environment's DBMS, schema, driver, charset settings, time zone, and SQL mode. If you only test on H2 instead of PostgreSQL/MySQL/SQL Server, you have only verified **H2**, not production's conversion rules.
 
-### 14.1. Thử trên dữ liệu ranh giới
+### 14.1. Testing boundary data
 
-Một bộ test nên bao gồm:
+A test suite should include:
 
-| Nhóm | Dữ liệu cần thử | Mục đích |
+| Group | Data to test | Purpose |
 | --- | --- | --- |
-| `DECIMAL(10,2)` | `0.00`, `99999999.99`, `-99999999.99`, `12.345`, `100000000.00` | Giới hạn precision, scale và dấu âm. |
-| Số nguyên | `Integer.MAX_VALUE`, thêm 1, `Long.MAX_VALUE` nếu hợp lệ | Phát hiện narrowing/overflow. |
-| Nullable | `NULL`, `0`, `false`, chuỗi rỗng | Không nhập nhằng giá trị mặc định với thiếu dữ liệu. |
-| Unicode | Tiếng Việt có dấu, emoji, ký tự ghép, chuỗi sát giới hạn | Charset và độ dài. |
-| Thời gian | Giữa ngày, sát midnight, DST, nanosecond | Offset, timezone, precision. |
-| Số thực gần đúng | `0.1`, số rất lớn/nhỏ, không hữu hạn nếu có | Sai số và giới hạn floating-point. |
-| Binary/LOB | Dữ liệu trống, bytes `0x00`, kích thước lớn | Không cắt, không biến đổi bytes. |
+| `DECIMAL(10,2)` | `0.00`, `99999999.99`, `-99999999.99`, `12.345`, `100000000.00` | Precision, scale, and sign boundaries. |
+| Integers | `Integer.MAX_VALUE`, plus 1, `Long.MAX_VALUE` if valid | Detect narrowing/overflow. |
+| Nullables | `NULL`, `0`, `false`, empty string | Prevent conflating defaults with missing data. |
+| Unicode | Accented Vietnamese, emojis, combining characters, near-limit strings | Charset and length limits. |
+| Time | Midday, near midnight, DST, nanoseconds | Offsets, time zones, precision. |
+| Approximate floats | `0.1`, very large/small numbers, non-finite if applicable | Rounding error and floating-point limits. |
+| Binary/LOB | Empty data, `0x00` bytes, large sizes | No truncation, no byte alteration. |
 
-Ngoài dữ liệu thành công, phải kiểm tra **phản hồi khi dữ liệu không hợp lệ**: exception có xảy ra, warning có xuất hiện, DBMS có tự làm tròn và transaction có bị ảnh hưởng không.
+Beyond valid data, test **error handling on invalid data**: whether exceptions occur, warnings appear, the DBMS rounds silently, and transactions are affected.
 
-## 15. Checklist khi thiết kế mapping không mất thông tin
+## 15. Checklist for designing lossless mappings
 
-- [ ] Biết **kiểu SQL thực tế**, precision, scale, nullability và charset/timezone liên quan.
-- [ ] Chọn **Java type có đủ miền giá trị**, không đọc `BIGINT` lớn thành `int`.
-- [ ] Dùng `Math.toIntExact`, `BigDecimal.intValueExact` hoặc kiểm tra miền khi thu hẹp kiểu số.
-- [ ] Dùng `BigDecimal` cho decimal exact; không chuyển tiền qua `float/double`.
-- [ ] Với `DECIMAL(p,s)`, kiểm tra khả năng biểu diễn không làm tròn bằng `setScale(..., UNNECESSARY)` và precision phù hợp.
-- [ ] Nếu nghiệp vụ chấp nhận rounding/truncation, định nghĩa **quy tắc rõ ràng**, có test và theo dõi.
-- [ ] Phân biệt SQL `NULL` với `0`/`false` bằng `wasNull()` hoặc kiểu Java nullable.
-- [ ] Kiểm tra giới hạn chuỗi theo semantics thật của DBMS; không đồng nhất UTF-16 units, Unicode code points và UTF-8 bytes.
-- [ ] Chọn temporal type theo **instant, local date-time, offset hoặc zone**; kiểm tra precision phần lẻ giây và DST.
-- [ ] Xem xét typed getter/setter thay vì trông cậy vào implicit conversion qua `setString`/`getString`.
-- [ ] Xem `SQLException`/`SQLWarning` như tín hiệu chẩn đoán; **không xem thiếu warning là bằng chứng giá trị còn nguyên**.
-- [ ] Chạy **round-trip integration test** với dữ liệu ranh giới trên đúng DBMS và driver triển khai.
-- [ ] Kiểm tra cả đường đi sau JDBC như JSON serialization, ORM và API client nếu giá trị cần giữ chính xác.
-- [ ] Chỉ dùng phép chuyển kiểu mất thông tin khi chính sách nghiệp vụ cho phép và đã công bố rõ.
+- [ ] Know the **actual SQL type**, precision, scale, nullability, and related charset/time zone.
+- [ ] Pick a **Java type with sufficient range**; do not read large `BIGINT` values as `int`.
+- [ ] Use `Math.toIntExact`, `BigDecimal.intValueExact`, or range checks when narrowing numeric types.
+- [ ] Use `BigDecimal` for exact decimals; never pass money through `float/double`.
+- [ ] For `DECIMAL(p,s)`, verify representability without rounding via `setScale(..., UNNECESSARY)` and matching precision.
+- [ ] If business rules allow rounding/truncation, define **explicit rules** with tests and monitoring.
+- [ ] Distinguish SQL `NULL` from `0`/`false` using `wasNull()` or nullable Java types.
+- [ ] Validate string limits against actual DBMS semantics; do not conflate UTF-16 code units, Unicode code points, and UTF-8 bytes.
+- [ ] Pick temporal types based on **instant, local date-time, offset, or zone**; test fractional-second precision and DST.
+- [ ] Prefer typed getters/setters rather than relying on implicit conversion via `setString`/`getString`.
+- [ ] Treat `SQLException`/`SQLWarning` as diagnostic signals; **never take the absence of warnings as proof that values survived intact**.
+- [ ] Run **round-trip integration tests** with boundary data on the exact deployed DBMS and driver.
+- [ ] Check downstream paths after JDBC such as JSON serialization, ORM, and API clients when values must stay exact.
+- [ ] Only use lossy conversions when permitted by business policy and explicitly documented.
 
-**Ghi nhớ:** Trong JDBC, chuyển đổi “thành công” về mặt API không đồng nghĩa **không mất thông tin**. Hãy kiểm tra cả **miền giá trị, precision/scale, NULL, encoding, timezone** và ngữ nghĩa kiểu dữ liệu trước khi bind hoặc sau khi đọc. Với các giá trị cần chính xác tuyệt đối, chọn kiểu Java phù hợp, áp dụng chuyển đổi exact, kiểm chứng round-trip trên database đích và xem việc làm tròn/cắt dữ liệu là quyết định nghiệp vụ tường minh.
+**Key takeaway:** In JDBC, an API-level “successful” conversion does not mean **lossless**. Verify **value range, precision/scale, NULL, encoding, time zone**, and type semantics before binding or after reading. For values requiring strict exactness, pick matching Java types, apply exact conversions, verify round-trips against the target database, and treat any rounding or truncation as an explicit business decision.

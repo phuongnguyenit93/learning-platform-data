@@ -1,64 +1,64 @@
-# Giám sát chính công cụ điều phối và chuẩn bị phương án thủ công
+# Monitoring the Orchestration Tooling Itself and Preparing Manual Fallbacks
 
-> **Chương:** Công cụ và tự động hóa  
+> **Chapter:** Tools and Automation  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Bảo đảm tổ chức vẫn phát hiện, điều phối và ghi nhận incident khi chính nền tảng alerting, paging, chat-ops hoặc incident orchestration bị suy giảm. Bài thực hành xây dựng giám sát end-to-end cho đường đi của alert, phân biệt lỗi công cụ với lỗi dịch vụ, thiết kế fallback thủ công có kiểm soát và diễn tập chuyển đổi trở lại tự động.
+> **Goal:** Ensure the organization can still detect, coordinate, and record incidents even when the alerting, paging, ChatOps, or incident orchestration platforms themselves are degraded. This lab builds end-to-end monitoring for the alert path, distinguishes tooling failures from service failures, designs controlled manual fallbacks, and rehearses returning safely to automation.
 
-Bài thực hành sử dụng Northstar Tickets giả định. Các tên hệ thống, role, ngưỡng và số liệu là dữ liệu đào tạo. Không dùng contact cá nhân, token hoặc tài khoản riêng trong tài liệu. Fallback phải theo policy, access control, authority matrix và audit requirements của tổ chức.
+This lab uses the hypothetical **Northstar Tickets**. System names, roles, thresholds, and figures are training data. Never put personal contacts, tokens, or private accounts into documentation. Fallbacks must follow organizational policies, access controls, authority matrices, and audit requirements.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you can:
 
-1. Vẽ dependency map cho alerting, paging và incident orchestration.
-2. Giám sát toàn bộ đường đi từ alert firing tới responder engaged, không chỉ trạng thái một service.
-3. Xây health checks cho API, webhook, queue, notification delivery, ACK, identity, secrets, DNS và vendor dependency.
-4. Phân biệt lỗi của nền tảng điều phối với lỗi của service được giám sát.
-5. Phát hiện silent failure, queue backlog, dead-letter, rate limit, auth expiry và duplicate notification.
-6. Thiết kế monitor độc lập để phát hiện khi hệ thống monitoring chính bị hỏng.
-7. Xác định điều kiện kích hoạt manual fallback theo severity, thời gian và độ tin cậy.
-8. Tổ chức call tree thủ công theo role và schedule đã được phê duyệt.
-9. Giữ nguyên approval, least privilege, dual control và audit khi chuyển sang manual mode.
-10. Đồng bộ incident ID, severity, owner, timeline, decisions và status qua kênh dự phòng.
-11. Khôi phục tự động hóa an toàn, đối soát sự kiện và tránh page trùng.
-12. Diễn tập các tình huống công cụ lỗi đồng thời với service incident.
+1. Draw a dependency map for alerting, paging, and incident orchestration.
+2. Monitor the entire path from alert firing to responder engaged, not just single-service status.
+3. Build health checks for APIs, webhooks, queues, notification delivery, ACKs, identity, secrets, DNS, and vendor dependencies.
+4. Distinguish orchestration platform failures from monitored service failures.
+5. Detect silent failures, queue backlogs, dead letters, rate limits, auth expiries, and duplicate notifications.
+6. Design an independent observer to detect when the primary monitoring system itself breaks.
+7. Define manual fallback activation criteria by severity, duration, and confidence.
+8. Organize a manual call tree by approved roles and schedules.
+9. Preserve approvals, least privilege, dual control, and auditing when operating in manual mode.
+10. Synchronize incident IDs, severities, owners, timelines, decisions, and statuses over backup channels.
+11. Restore automation safely, reconcile events, and prevent duplicate pages.
+12. Rehearse scenarios where tooling fails concurrently with a service incident.
 
-## 2. Kịch bản Northstar Tickets
+## 2. The Northstar Tickets Scenario
 
-Northstar Tickets dùng các thành phần sau để điều phối incident:
+Northstar Tickets uses the following components to coordinate incidents:
 
-- Monitoring phát hiện SLI/SLO breach và tạo alert.
-- Alert router nhóm và gửi alert theo service, severity và domain.
-- Paging platform resolve schedule, gửi page và ghi nhận ACK.
-- Chat-ops bot tạo incident channel, đăng summary và cập nhật status.
-- Incident management system giữ record, timeline, decision và action.
-- Webhook/API kết nối các hệ thống với nhau.
-- Identity provider và secrets manager cấp quyền cho integration.
-- Queue/broker xử lý event khi downstream chậm.
-- Vendor notification provider gửi SMS/voice/push theo hợp đồng.
+- Monitoring detects SLI/SLO breaches and generates alerts.
+- Alert router groups and routes alerts by service, severity, and domain.
+- Paging platform resolves schedules, dispatches pages, and records ACKs.
+- ChatOps bot creates incident channels, posts summaries, and updates statuses.
+- Incident management system holds records, timelines, decisions, and actions.
+- Webhooks/APIs connect these systems together.
+- Identity provider and secrets manager grant permissions for integrations.
+- Queue/broker buffers events when downstream slows down.
+- Vendor notification provider delivers SMS/voice/push per contract.
 
-Trong một SEV-2 checkout incident, checkout SLI giảm nhưng responder không nhận page. Alert router cho biết notification đã gửi; paging dashboard không có delivery confirmation. Chat-ops bot cũng không tạo được incident channel. Nhóm chưa biết service đang lỗi nặng hơn hay chỉ đường điều phối bị lỗi.
+During a SEV-2 checkout incident, checkout SLIs drop, yet responders receive no page. The alert router reports that notifications were sent; the paging dashboard shows no delivery confirmation. The ChatOps bot also fails to create an incident channel. The team does not know whether the service is worsening or only the orchestration path is broken.
 
-Bài tập yêu cầu thiết kế hai khả năng ứng phó đồng thời:
+The exercise requires building two concurrent response capabilities:
 
-1. Xác minh service impact bằng telemetry độc lập.
-2. Duy trì incident response qua fallback đã được phê duyệt nếu automation không đáng tin cậy.
+1. Verify service impact using independent telemetry.
+2. Sustain incident response through an approved fallback if automation is unreliable.
 
-## 3. Phân biệt orchestration tooling incident và service incident
+## 3. Distinguishing Orchestration Tooling Incidents from Service Incidents
 
-| Tình huống | Phân loại ban đầu | Hành động |
+| Situation | Initial classification | Action |
 | --- | --- | --- |
-| Paging API lỗi, service SLI bình thường | Tooling incident | Gọi owner của paging/orchestration; kiểm tra coverage |
-| Service SLI breach, page delivery thành công | Service incident | Incident response theo severity |
-| Service SLI breach và paging không hoạt động | Service incident + tooling incident | Kích hoạt manual fallback; điều phối hai workstream |
-| Chat-ops bot lỗi nhưng paging và record hoạt động | Integration/tooling degradation | Dùng record/chat thủ công theo policy |
-| Alert không firing do monitoring pipeline lỗi | Observability incident; service impact chưa rõ | Dùng independent synthetic/telemetry source |
-| Người trực không ACK nhưng page đã delivered | Responder coverage/escalation issue | Gọi secondary theo no-ACK policy; không kết luận paging lỗi |
-| ACK được ghi nhưng responder không engaged | Handoff/engagement gap | Xác nhận owner, action và next update |
+| Paging API failing, service SLIs normal | Tooling incident | Page paging/orchestration owner; verify coverage |
+| Service SLI breach, page delivery succeeds | Service incident | Run incident response per severity |
+| Service SLI breach and paging down | Service incident + tooling incident | Activate manual fallback; run two parallel workstreams |
+| ChatOps bot failing, paging and records healthy | Integration/tooling degradation | Use manual records/chat per policy |
+| Alerts not firing due to broken monitoring pipeline | Observability incident; service impact unknown | Check independent synthetic/telemetry sources |
+| On-call fails to ACK though page delivered | Responder coverage/escalation issue | Call secondary per no-ACK policy; do not assume paging failed |
+| ACK logged yet responder not engaged | Handoff/engagement gap | Confirm owner, first action, and next update |
 
-Một hệ thống điều phối khỏe không chứng minh service khỏe. Một service không có alert cũng không chứng minh monitoring khỏe. Cần kiểm tra độc lập cả hai.
+Healthy orchestration tooling does not prove services are healthy. Silent alerts also do not prove monitoring is healthy. Both must be checked independently.
 
-## 4. Kiến trúc đường đi của alert
+## 4. Alert Path Architecture
 
 ```mermaid
 flowchart LR
@@ -79,264 +79,264 @@ flowchart LR
     K --> N
 ```
 
-Đường đi cần được đo theo từng transition. Chỉ theo dõi trạng thái API 200 không đủ: API có thể nhận request nhưng không deliver page; webhook có thể trả 2xx nhưng downstream bot không tạo channel; page có thể delivered nhưng không có ACK hoặc engagement.
+Measure every transition along the path. Checking API HTTP 200 status alone is insufficient: an API can accept a request without delivering a page; a webhook can return 2xx while the downstream bot fails to create a channel; a page can be delivered without producing an ACK or responder engagement.
 
-## 5. Lập dependency map của công cụ điều phối
+## 5. Mapping Orchestration Tooling Dependencies
 
-| Thành phần | Phụ thuộc | Failure mode cần theo dõi |
+| Component | Dependencies | Failure modes to watch |
 | --- | --- | --- |
-| Alert evaluation | Metrics/logs, rule engine, scheduler, storage | Rule không chạy, dữ liệu thiếu, evaluation trễ |
-| Alert router | Config, labels, routing tree, network | Route miss, duplicate route, config reload fail |
-| Paging API | Identity, rate limit, vendor API | 401/403, 429, 5xx, latency, timeout |
-| Schedule resolver | On-call calendar, timezone, directory | Không có primary, schedule stale, timezone gap |
-| Notification provider | SMS/voice/push gateway, carrier | Delivery delay, bounce, provider outage |
-| ACK service | Mobile/web client, auth, event store | ACK không được ghi hoặc ghi trùng |
-| Chat-ops | Webhook, bot token, chat API, channel permission | Bot offline, token expired, channel creation denied |
-| Incident record | API, database, object storage, identity | Không tạo được record, update conflict, read-only mode |
-| Queue/broker | Storage, consumer, retention, network | Backlog, partition lag, dead-letter growth |
-| Identity/secrets | IdP, secret store, certificate rotation | Token expiry, permission drift, certificate expiry |
-| DNS/network/time | DNS resolver, routes, NTP/clock | Name resolution, connectivity, clock skew |
-| External vendor | Vendor control plane/status/API | Outage, quota, contract support gap |
+| Alert evaluation | Metrics/logs, rule engine, scheduler, storage | Rules not running, missing data, delayed evaluation |
+| Alert router | Config, labels, routing tree, network | Route misses, duplicate routes, failed config reloads |
+| Paging API | Identity, rate limits, vendor API | 401/403, 429, 5xx, latency, timeouts |
+| Schedule resolver | On-call calendar, timezone, directory | Missing primary, stale schedules, timezone gaps |
+| Notification provider | SMS/voice/push gateway, carriers | Delivery delays, bounces, provider outages |
+| ACK service | Mobile/web clients, auth, event store | ACKs dropped or duplicated |
+| ChatOps | Webhooks, bot tokens, chat API, channel permissions | Bot offline, expired token, channel creation denied |
+| Incident record | API, database, object storage, identity | Record creation fails, update conflicts, read-only mode |
+| Queue/broker | Storage, consumers, retention, network | Backlogs, partition lag, dead-letter growth |
+| Identity/secrets | IdP, secret store, certificate rotation | Token expiries, permission drift, expired certificates |
+| DNS/network/time | DNS resolvers, routes, NTP/clocks | Resolution failures, connectivity loss, clock skew |
+| External vendor | Vendor control plane/status/API | Outages, quotas, contract support gaps |
 
-Map cần có cả technical dependency và operational dependency. Ví dụ, incident record có thể hoạt động nhưng identity provider lỗi khiến responder không đăng nhập được; đây là access failure dù API backend vẫn khỏe.
+The map must capture both technical and operational dependencies. For instance, the incident record backend might be healthy while an identity provider outage prevents responders from logging in—an access failure despite green API health.
 
-## 6. Xác định service level cho chính công cụ điều phối
+## 6. Defining Service Levels for Orchestration Tooling
 
-Không nhất thiết mọi thành phần tooling có cùng SLO. Xác định mục tiêu theo vai trò của nó trong response.
+Not every tooling component requires the same SLO. Define objectives based on its role in response.
 
-| Capability | Điều cần đo | Mục tiêu cần tổ chức phê duyệt |
+| Capability | What to measure | Target requiring org approval |
 | --- | --- | --- |
-| Alert evaluation | Tỷ lệ rule evaluation thành công và độ trễ | Không bỏ lỡ critical signal |
-| Alert routing | Tỷ lệ alert được route đúng receiver | Không có critical alert bị drop |
-| Page delivery | Tỷ lệ notification được provider xác nhận | Delivery trong response objective |
-| Schedule resolution | Tỷ lệ resolve được primary/backup hợp lệ | Không có coverage gap |
-| ACK ingestion | Thời gian từ responder ACK tới event được ghi | ACK không bị mất hoặc trễ |
-| Incident creation | Thời gian từ trigger tới record/channel sẵn sàng | Responder có nơi phối hợp |
-| Record update | Tỷ lệ update thành công và conflict | Timeline/decision không bị mất |
-| End-to-end canary | Từ synthetic alert tới test ACK và record entry | Kiểm tra toàn pipeline |
+| Alert evaluation | Rule evaluation success rate and latency | No missed critical signals |
+| Alert routing | Percentage of alerts routed to right receivers | Zero critical alerts dropped |
+| Page delivery | Percentage of notifications confirmed by provider | Delivery within response objective |
+| Schedule resolution | Percentage resolving valid primary/backup | Zero coverage gaps |
+| ACK ingestion | Time from responder ACK to stored event | ACKs never lost or delayed |
+| Incident creation | Time from trigger to ready record/channel | Responders have a coordination space |
+| Record updates | Update success rate and conflict rate | Timelines/decisions never lost |
+| End-to-end canary | Synthetic alert to test ACK and record entry | Full pipeline verification |
 
-Các mục tiêu và ngưỡng phải lấy từ incident response policy và risk assessment. Không dùng một con số chung cho mọi tổ chức hoặc mọi severity.
+Targets and thresholds must come from incident response policies and risk assessments. Never use a single generic number across all organizations or severities.
 
-## 7. Monitor end-to-end thay vì chỉ monitor từng API
+## 7. End-to-End Monitoring Instead of Per-API Monitoring Only
 
-Một canary tốt kiểm tra một transaction tổng hợp xuyên suốt:
+A good canary tests a synthetic transaction end-to-end:
 
-1. Tạo synthetic alert có nhãn test và correlation ID.
-2. Gửi vào test route riêng.
-3. Xác minh alert router nhận và route đúng.
-4. Xác minh paging sandbox/test receiver nhận notification.
-5. ACK bằng test responder identity được phê duyệt.
-6. Xác minh ACK event được ghi.
-7. Xác minh chat-ops tạo test thread/channel hoặc post thành công.
-8. Xác minh incident record test được tạo/cập nhật.
-9. Đối chiếu correlation ID xuyên suốt các thành phần.
-10. Xóa/đóng test artifact theo retention policy, không xóa audit event.
+1. Generate a synthetic alert with test labels and a correlation ID.
+2. Send it into a dedicated test route.
+3. Verify the alert router receives and routes accurately.
+4. Verify the paging sandbox/test receiver receives the notification.
+5. ACK using an approved test responder identity.
+6. Verify the ACK event is recorded.
+7. Verify ChatOps creates a test thread/channel or posts successfully.
+8. Verify the test incident record is created/updated.
+9. Cross-check the correlation ID across all components.
+10. Clean up/close test artifacts per retention policy without deleting audit events.
 
-Canary không được page nhân viên thật, tạo incident giả trên production queue hoặc kích hoạt remediation. Dùng sandbox, test schedule và test receiver riêng.
+Canaries must never page real staff, create fake incidents in production queues, or trigger remediation. Use isolated sandboxes, test schedules, and dedicated test receivers.
 
-### 7.1. Canary health result
+### 7.1. Canary Health Outcomes
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| All stages pass | End-to-end path hoạt động tại thời điểm test |
-| Alert routed, page not delivered | Paging/provider/schedule branch lỗi |
-| Page delivered, ACK missing | Test receiver/client/ACK ingestion cần kiểm tra |
-| ACK stored, chat post fails | Chat-ops integration degradation |
-| Chat post succeeds, record update fails | Incident record API/permission/storage issue |
+| All stages pass | End-to-end path operational at test time |
+| Alert routed, page not delivered | Paging/provider/schedule branch failing |
+| Page delivered, ACK missing | Check test receiver/client/ACK ingestion |
+| ACK stored, chat post fails | ChatOps integration degraded |
+| Chat post succeeds, record update fails | Incident record API/permissions/storage issue |
 | Canary itself cannot start | Independent monitor/canary runner failure |
-| Result stale | Không thể khẳng định pipeline hiện tại khỏe |
+| Result stale | Cannot confirm pipeline is currently healthy |
 
-Một canary pass không chứng minh mọi route, severity, timezone hoặc vendor path đều hoạt động. Cần test coverage theo route class và schedule boundary.
+One passing canary does not prove every route, severity, timezone, or vendor path works. Test coverage across route classes and schedule boundaries.
 
-## 8. Các tín hiệu sức khỏe cần thu thập
+## 8. Health Signals to Collect
 
-| Nhóm tín hiệu | Metric/event | Ý nghĩa |
+| Signal group | Metrics/events | Meaning |
 | --- | --- | --- |
-| Availability | API success ratio, health check result | Endpoint có phản hồi |
-| Latency | p50/p95/p99, queue wait, provider response time | Thời gian xử lý |
-| Delivery | Accepted, delivered, bounced, failed | Notification đã tới đâu |
-| ACK | ACK rate, ACK ingestion latency, duplicate ACK | Responder có xác nhận |
-| Engagement | Time-to-engage, owner assignment, first action | Có người thực sự tiếp quản |
-| Routing | Route match, no receiver, fallback receiver | Alert có tới đúng nhóm |
-| Queue | Depth, oldest age, consumer lag, dead-letter count | Event có bị nghẽn |
-| Integration | Webhook attempts, retries, 4xx/5xx, timeout | Kết nối giữa công cụ |
-| Auth | 401/403, token expiry, cert expiry, permission drift | Quyền truy cập |
-| Capacity | Rate limit, quota, worker saturation, concurrency | Có bị giới hạn tải |
-| Data integrity | Missing event, duplicate event, sequence gap | Audit/timeline có đủ |
-| Dependency | DNS, network, IdP, secrets, vendor status | Nền tảng phụ thuộc có khỏe |
+| Availability | API success ratios, health check results | Are endpoints responding |
+| Latency | p50/p95/p99, queue wait, provider response time | Processing speed |
+| Delivery | Accepted, delivered, bounced, failed | How far notifications got |
+| ACK | ACK rate, ACK ingestion latency, duplicate ACKs | Are responders confirming |
+| Engagement | Time-to-engage, owner assignment, first action | Did someone take ownership |
+| Routing | Route matches, no receiver, fallback receiver | Did alerts reach right teams |
+| Queue | Depth, oldest age, consumer lag, dead-letter count | Are events backed up |
+| Integration | Webhook attempts, retries, 4xx/5xx, timeouts | Tool-to-tool connectivity |
+| Auth | 401/403, token expiry, cert expiry, permission drift | Access validity |
+| Capacity | Rate limits, quotas, worker saturation, concurrency | Load constraints |
+| Data integrity | Missing events, duplicate events, sequence gaps | Completeness of audit/timeline |
+| Dependency | DNS, network, IdP, secrets, vendor status | Underlying platform health |
 
-Không đưa incident ID, user ID, email, phone number hoặc raw payload có cardinality cao vào metric labels. Dùng correlation ID trong log/tracing có kiểm soát và retention phù hợp.
+Never put high-cardinality identifiers like incident IDs, user IDs, emails, phone numbers, or raw payloads into metric labels. Keep correlation IDs in controlled logs/traces with appropriate retention.
 
-## 9. Dashboard cho orchestration health
+## 9. Orchestration Health Dashboard
 
-Một dashboard nên có các vùng:
+A dashboard should include panels for:
 
-- **End-to-end canary:** last success, stage latency, correlation ID.
-- **Alert pipeline:** evaluated, firing, routed, dropped, suppressed và unmatched.
-- **Paging:** delivery ratio, provider latency, route/schedule resolution, no-ACK escalation.
+- **End-to-end canary:** last success, per-stage latency, correlation ID.
+- **Alert pipeline:** evaluated, firing, routed, dropped, suppressed, and unmatched.
+- **Paging:** delivery ratio, provider latency, route/schedule resolution, no-ACK escalations.
 - **ACK/engagement:** ACK ingestion delay, time-to-engage, orphan incidents.
-- **Chat-ops:** webhook success, bot health, channel creation/post errors.
-- **Incident record:** create/update success, API latency, conflict/error count.
-- **Queue:** depth, oldest message age, consumer lag, dead-letter rate.
-- **Auth/dependencies:** token/cert expiry, IdP errors, DNS, vendor status.
-- **Audit:** missing sequence, duplicate event, clock skew.
+- **ChatOps:** webhook success, bot health, channel creation/post errors.
+- **Incident records:** create/update success, API latency, conflict/error counts.
+- **Queues:** depth, oldest message age, consumer lag, dead-letter rate.
+- **Auth/dependencies:** token/cert expiries, IdP errors, DNS, vendor status.
+- **Auditing:** missing sequences, duplicate events, clock skew.
 - **Fallback status:** manual mode active, owner, start time, next review.
 
-Dashboard phải thể hiện freshness. Một panel không có dữ liệu mới cần báo stale/unknown, không để đường biểu đồ đứng yên tạo cảm giác hệ thống bình thường.
+Dashboards must expose data freshness. A panel lacking new data must flag `stale`/`unknown` rather than showing flat lines that look healthy.
 
-## 10. Theo dõi từng trạng thái trong alert lifecycle
+## 10. Tracking Each State in the Alert Lifecycle
 
-Dùng state model nhất quán:
+Maintain a consistent state model:
 
-| State | Ý nghĩa | Evidence |
+| State | Meaning | Evidence |
 | --- | --- | --- |
-| Created | Alert event được tạo | Event ID và timestamp |
-| Evaluated | Rule engine đánh giá condition | Evaluation result |
-| Routed | Router chọn receiver | Route ID/receiver |
-| Accepted | Paging API nhận request | API response/reference |
-| Delivered | Provider xác nhận gửi tới endpoint | Delivery receipt |
-| ACKed | Responder xác nhận | ACK event/actor role |
-| Engaged | Responder bắt đầu triage và cập nhật | Incident note/first action |
-| Owned | Có owner chịu trách nhiệm | Owner field/handoff |
-| Resolved | Condition được xử lý và xác minh | Recovery evidence |
+| Created | Alert event generated | Event ID and timestamp |
+| Evaluated | Rule engine evaluated condition | Evaluation result |
+| Routed | Router chose receiver | Route ID/receiver |
+| Accepted | Paging API accepted request | API response/reference |
+| Delivered | Provider confirmed delivery to endpoint | Delivery receipt |
+| ACKed | Responder confirmed | ACK event/actor role |
+| Engaged | Responder began triage and posted update | Incident note/first action |
+| Owned | Accountable owner assigned | Owner field/handoff |
+| Resolved | Condition handled and verified | Recovery evidence |
 
-Các state không thể thay thế cho nhau. API accepted không có nghĩa notification delivered; delivered không có nghĩa ACK; ACK không có nghĩa engaged; alert resolved không có nghĩa incident closed.
+States are not interchangeable. API accepted does not mean delivered; delivered does not mean ACKed; ACKed does not mean engaged; alert resolved does not mean incident closed.
 
-### 10.1. Các latency cần đo
+### 10.1. Latencies to Measure
 
-- Evaluation latency: event condition tới rule evaluation.
-- Routing latency: evaluated tới route decision.
-- Delivery latency: accepted tới provider delivery receipt.
-- ACK latency: delivered tới ACK.
-- Engagement latency: ACK tới first verified action/update.
-- Incident record latency: declare tới record sẵn sàng.
-- End-to-end latency: canary start tới test responder engaged.
+- Evaluation latency: event condition to rule evaluation.
+- Routing latency: evaluated to route decision.
+- Delivery latency: accepted to provider delivery receipt.
+- ACK latency: delivered to ACK.
+- Engagement latency: ACK to first verified action/update.
+- Incident record latency: declared to record ready.
+- End-to-end latency: canary start to test responder engaged.
 
-Đo cả percentile và phân bố theo severity/route. Average có thể che các trường hợp critical bị trễ rất lâu.
+Measure percentiles and distributions by severity/route. Averages hide severe tail delays on critical alerts.
 
-## 11. Giám sát queue và event integrity
+## 11. Monitoring Queues and Event Integrity
 
-Queue là nơi alert/event có thể bị giữ lại khi downstream chậm. Theo dõi:
+Queues hold alerts/events whenever downstream slows down. Track:
 
-- Queue depth và oldest message age.
-- Consumer lag và processing throughput.
-- Retry count và retry age.
+- Queue depth and oldest message age.
+- Consumer lag and processing throughput.
+- Retry counts and retry age.
 - Dead-letter queue (DLQ) depth.
-- Duplicate event rate.
+- Duplicate event rates.
 - Missing sequence/correlation IDs.
-- Poison message và schema validation failures.
-- Backpressure, partition imbalance và quota.
+- Poison messages and schema validation failures.
+- Backpressure, partition imbalance, and quotas.
 
-### 11.1. Decision table cho queue
+### 11.1. Queue Decision Table
 
-| Kết quả | Nhánh xử lý |
+| Observation | Action branch |
 | --- | --- |
-| Queue thấp, consumer lag bình thường | Theo dõi và tiếp tục |
-| Queue tăng, consumer còn hoạt động | Kiểm tra throughput, downstream latency và backpressure |
-| Oldest message vượt response objective | Escalate queue owner; đánh giá alert delivery impact |
-| DLQ tăng đột biến | Kiểm tra schema/poison event; giữ mẫu evidence |
-| Duplicate events tăng | Kiểm tra retry/idempotency; tránh tạo page/incident trùng |
-| Queue không có dữ liệu nhưng producer đang phát event | Kiểm tra pipeline, partition, consumer và telemetry |
-| Metrics stale | Giữ UNKNOWN; dùng broker/consumer source độc lập |
+| Low queue, normal consumer lag | Monitor and continue |
+| Growing queue, consumers active | Check throughput, downstream latency, and backpressure |
+| Oldest message exceeds response objective | Escalate to queue owner; assess alert delivery impact |
+| Sudden DLQ spike | Inspect schemas/poison events; retain sample evidence |
+| Rising duplicate events | Check retries/idempotency; prevent duplicate pages/incidents |
+| Empty queue while producers emit events | Check pipeline, partitions, consumers, and telemetry |
+| Stale metrics | Keep `UNKNOWN`; inspect independent broker/consumer sources |
 
-Không xóa DLQ hoặc purge queue để làm dashboard xanh khi chưa có approval, retention check và kế hoạch replay/reconciliation.
+Never purge DLQs or wipe queues just to turn a dashboard green without approval, retention checks, and a replay/reconciliation plan.
 
-## 12. Giám sát webhook và API integration
+## 12. Monitoring Webhooks and API Integrations
 
-Webhook/API có thể trả lỗi ở nhiều lớp:
+Webhooks/APIs fail across layers:
 
 - DNS resolution.
-- TLS/certificate.
+- TLS/certificates.
 - Authentication/authorization.
-- Rate limiting/quota.
-- Request schema.
-- Endpoint timeout.
+- Rate limiting/quotas.
+- Request schemas.
+- Endpoint timeouts.
 - Downstream processing.
-- Response acknowledgment.
+- Response acknowledgements.
 - Retry exhaustion.
 
-Ghi correlation ID và idempotency key cho mỗi event. Retry phải có exponential backoff, jitter, retry budget và dead-letter policy. Không retry vô hạn vì có thể tạo storm hoặc duplicate side effect.
+Log correlation IDs and idempotency keys per event. Retries require exponential backoff, jitter, retry budgets, and dead-letter policies. Never retry indefinitely, which causes storms or duplicate side effects.
 
-### 12.1. Integration test matrix
+### 12.1. Integration Test Matrix
 
-| Test | Inject | Kết quả mong đợi |
+| Test | Inject | Expected outcome |
 | --- | --- | --- |
-| API timeout | Test endpoint delay | Retry bounded; event không mất |
-| HTTP 401 | Test token invalid | Alert auth failure; không retry vô hạn |
-| HTTP 403 | Test permission denied | Escalate access owner; giữ audit |
-| HTTP 429 | Test rate limit | Backoff theo policy và theo dõi backlog |
-| HTTP 5xx | Test downstream unavailable | Queue giữ event và replay có kiểm soát |
-| Invalid schema | Test payload thiếu field | DLQ, schema alert, không drop im lặng |
-| Duplicate delivery | Gửi cùng test event hai lần | Consumer idempotent, một logical incident |
-| Out-of-order event | Đảo thứ tự test events | Timeline giữ source timestamp và sequence |
+| API timeout | Delay test endpoint | Bounded retry; zero lost events |
+| HTTP 401 | Invalid test token | Auth failure alert; no infinite retries |
+| HTTP 403 | Permission denied | Escalate to access owner; retain audit |
+| HTTP 429 | Rate limit | Backoff per policy and monitor backlog |
+| HTTP 5xx | Downstream unavailable | Queue buffers events for controlled replay |
+| Invalid schema | Missing payload field | DLQ, schema alert, never drop silently |
+| Duplicate delivery | Send identical test event twice | Idempotent consumer, one logical incident |
+| Out-of-order event | Reverse test event order | Timeline preserves source timestamps and sequences |
 
-Chạy test trên sandbox/staging đã được phê duyệt. Không cố tình làm hỏng integration production.
+Run tests in approved sandboxes/staging. Never intentionally break production integrations.
 
-## 13. Theo dõi identity, secrets và certificate
+## 13. Monitoring Identity, Secrets, and Certificates
 
-Các lỗi identity thường làm integration dừng đột ngột:
+Identity failures abruptly halt integrations:
 
-- OAuth client secret hết hạn.
-- Token audience/scope sai.
-- Service account bị disable.
+- Expired OAuth client secrets.
+- Wrong token audience/scope.
+- Disabled service accounts.
 - RBAC permission drift.
-- Certificate sắp hết hạn hoặc chain không hợp lệ.
-- Secret rotation không đồng bộ giữa producer và consumer.
-- IdP outage hoặc SSO unavailable.
+- Expiring certificates or invalid chains.
+- Unsynchronized secret rotation between producer and consumer.
+- IdP outages or unavailable SSO.
 
-Theo dõi expiry trước khi tới ngưỡng policy, kiểm tra quyền bằng synthetic identity không có quyền production rộng, và cảnh báo khi rotation job thất bại. Không ghi secret/token vào log hoặc incident record.
+Monitor expirations ahead of policy thresholds, test permissions with synthetic identities lacking broad production privileges, and alert whenever rotation jobs fail. Never write secrets/tokens into logs or incident records.
 
-### 13.1. Auth branch
+### 13.1. Auth Troubleshooting Branch
 
-- 401: xác minh token issuance, expiry, audience và clock; gọi identity owner.
-- 403: xác minh RBAC/scope và change history; không cấp quyền rộng để “thử”.
-- Certificate error: kiểm tra chain, expiry và rotation status; dùng certificate đã duyệt.
-- IdP unavailable: kích hoạt break-glass theo policy nếu cần; ghi approval/audit.
-- Secret mismatch: dừng rotation rollout và gọi secret owner; không paste secret vào chat.
+- 401: verify token issuance, expiry, audience, and clocks; page identity owner.
+- 403: verify RBAC/scopes and change history; never grant broad permissions "just to test."
+- Certificate errors: check chain, expiry, and rotation status; use approved certificates.
+- IdP unavailable: evaluate break-glass per policy if needed; log approvals/audits.
+- Secret mismatch: halt rotation rollout and call secret owner; never paste secrets in chat.
 
-## 14. Monitor the monitor: giám sát độc lập
+## 14. Monitor the Monitor: Independent Observation
 
-Nếu hệ thống monitoring chính bị lỗi, nó có thể không cảnh báo được chính lỗi của mình. Dùng independent observer ở failure domain khác:
+If the primary monitoring system breaks, it may fail to alert on its own outage. Deploy independent observers in separate failure domains:
 
-- Canary runner độc lập với alert router.
-- Synthetic transaction gửi tới test receiver riêng.
-- External uptime check cho public control-plane endpoint nếu được phép.
-- Audit log/heartbeat được scrape bởi monitoring thứ hai.
-- Scheduled test page tới sandbox receiver.
-- Queue age được đo từ broker hoặc consumer độc lập.
-- Watchdog kiểm tra last successful canary và alert khi quá hạn.
+- Canary runner decoupled from the alert router.
+- Synthetic transactions targeting dedicated test receivers.
+- External uptime checks for public control-plane endpoints if allowed.
+- Audit logs/heartbeats scraped by a secondary monitoring stack.
+- Scheduled test pages to sandbox receivers.
+- Queue age measured independently via broker or consumers.
+- Watchdogs checking last successful canary and alerting when overdue.
 
-Independent observer cần tránh dùng cùng DNS, IdP, network path, secrets store hoặc cloud region với hệ thống chính nếu các dependency đó là failure mode cần phát hiện. Nếu mọi monitor cùng phụ thuộc một control plane, chúng có thể cùng im lặng.
+Independent observers must avoid sharing DNS, IdP, network paths, secret stores, or cloud regions with the primary stack whenever those dependencies are failure modes under watch. If all monitors share one control plane, they can go silent together.
 
-### 14.1. Phân loại độc lập
+### 14.1. Levels of Independence
 
-| Mức | Mô tả | Ví dụ |
+| Level | Description | Example |
 | --- | --- | --- |
-| Same process | Health endpoint trong chính service | Có thể không phát hiện worker deadlock |
-| Same cluster | Monitor ở pod/namespace khác cùng cluster | Không phát hiện cluster/network outage |
-| Separate failure domain | Monitor ở account/region/network riêng | Có thể phát hiện control-plane hoặc cluster outage |
-| Human/manual | Test call tree hoặc verification thủ công | Dùng khi automation không đáng tin |
+| Same process | Health endpoint inside the service itself | Cannot detect worker deadlocks |
+| Same cluster | Monitor in another pod/namespace in the same cluster | Cannot detect cluster/network outages |
+| Separate failure domain | Monitor in a separate account/region/network | Detects control-plane or cluster outages |
+| Human/manual | Manual call tree tests or verifications | Used when automation is unreliable |
 
-Không cần tạo một hệ thống monitor phức tạp bằng production stack thứ hai nếu rủi ro thấp. Chọn mức độc lập theo criticality và blast radius.
+No need to build a secondary monitor as complex as the full production stack if risks are low. Choose independence matching criticality and blast radius.
 
-## 15. Cảnh báo khi chính alerting path bị lỗi
+## 15. Alerting When the Alerting Path Itself Fails
 
-Các trigger có thể bao gồm:
+Triggers can include:
 
-- Không có canary success trong freshness window.
-- Critical alert firing nhưng không có route/delivery receipt.
-- Delivery latency vượt response objective.
-- Không resolve được primary/secondary schedule.
-- ACK event không được ghi sau khi test receiver xác nhận.
-- Incident record create/update failure tăng.
-- Webhook retry/DLQ vượt threshold.
-- Token/certificate sắp hết hạn hoặc auth error tăng.
-- Queue oldest age tăng.
-- Event sequence gap hoặc duplicate tăng.
+- No canary success within the freshness window.
+- Critical alert firing with no route/delivery receipt.
+- Delivery latency exceeding response objectives.
+- Primary/secondary schedule resolution failing.
+- ACK event missing after test receiver confirms.
+- Incident record create/update failures spiking.
+- Webhook retries/DLQ exceeding thresholds.
+- Expiring tokens/certificates or rising auth errors.
+- Rising queue oldest age.
+- Event sequence gaps or rising duplicates.
 
-Mỗi trigger phải có owner và escalation riêng. Alert về paging platform không được route duy nhất qua paging platform đó. Dùng kênh giám sát/fallback độc lập đã được phê duyệt.
+Every trigger needs a dedicated owner and escalation path. Alerts about the paging platform must never route solely through that same paging platform. Use approved independent monitoring/fallback channels.
 
-## 16. Phân tích failure mode và decision tree
+## 16. Failure Mode Analysis and Decision Tree
 
 ```mermaid
 flowchart TD
@@ -361,54 +361,54 @@ flowchart TD
     C --> P[Keep tooling state unknown]
 ```
 
-Luôn phân biệt lỗi của pipeline với lỗi của responder và lỗi của service. Không page toàn bộ tổ chức khi chưa xác định route; dùng escalation tree có owner và scope.
+Always separate pipeline failures from responder failures and service failures. Never page the entire organization when a route is unknown; use an escalation tree with clear owners and scopes.
 
-## 17. Khi nào kích hoạt manual fallback?
+## 17. When to Activate Manual Fallback
 
-Manual fallback cần có trigger rõ. Ví dụ:
+Manual fallbacks require explicit triggers. Examples:
 
-- SEV-1/SEV-2 đang diễn ra nhưng primary paging path không thể chứng minh delivery.
-- Critical alert không có delivery receipt trong response window đã duyệt.
-- Schedule resolver không trả được primary/backup.
-- Incident record/chat-ops không khả dụng và nhóm không thể ghi nhận decision/action.
-- Identity/provider outage làm automation mất quyền.
-- Independent canary xác nhận orchestration path fail.
-- Có nguy cơ silent failure và không có cách khôi phục automation trong objective.
+- SEV-1/SEV-2 ongoing while the primary paging path cannot verify delivery.
+- Critical alert lacks a delivery receipt within the approved response window.
+- Schedule resolver fails to return primary/backup responders.
+- Incident record/ChatOps is down and the team cannot record decisions/actions.
+- Identity/provider outage strips automation permissions.
+- Independent canary confirms orchestration path failure.
+- Risk of silent failures without timely automation recovery within objectives.
 
-Không kích hoạt fallback chỉ vì một dashboard có warning nếu paging, ACK và incident record vẫn hoạt động. Fallback phải tương xứng với phạm vi lỗi và được Incident Commander hoặc authority theo policy xác nhận.
+Do not activate fallback solely for a minor dashboard warning if paging, ACKs, and incident records remain healthy. Fallback must fit the failure scope and be confirmed by the Incident Commander or policy authority.
 
-### 17.1. Fallback decision table
+### 17.1. Fallback Decision Table
 
-| Điều kiện | Hành động |
+| Condition | Action |
 | --- | --- |
-| Một integration lỗi, các đường khác còn hoạt động | Dùng đường còn hoạt động; mở tooling workstream |
-| Paging không deliver, service incident critical | Kích hoạt call tree thủ công qua kênh dự phòng |
-| Chat-ops lỗi nhưng bridge và record hoạt động | Tạo channel/summary thủ công theo approved process |
-| Incident record lỗi, chat/bridge hoạt động | Scribe dùng temporary controlled log duy nhất |
-| IdP lỗi, người trực không đăng nhập được | Break-glass theo policy; ghi approval và audit |
-| Tooling lỗi nhưng chưa có service impact | Tooling incident; tăng monitoring độc lập và kiểm tra coverage |
-| Không xác định được người đang trực | Gọi duty manager/role-based escalation path |
+| Single integration fails, alternate paths remain healthy | Use working paths; open tooling workstream |
+| Paging fails to deliver during critical service incident | Activate manual call tree over backup channel |
+| ChatOps fails while bridge and records work | Spin up manual channel/summary per approved process |
+| Incident record fails while chat/bridge work | Scribe uses a single controlled temporary log |
+| IdP fails, on-call cannot log in | Break-glass per policy; record approvals and audits |
+| Tooling fails without active service impact | Tooling incident; heighten independent monitoring and verify coverage |
+| Current on-call responder unknown | Call duty manager/role-based escalation path |
 
-## 18. Thiết kế manual fallback plan
+## 18. Designing the Manual Fallback Plan
 
-Fallback phải là một quy trình được thiết kế và diễn tập trước, không phải improvisation trong lúc incident.
+Fallbacks must be pre-designed and rehearsed—never improvised mid-incident.
 
-### 18.1. Thành phần bắt buộc
+### 18.1. Mandatory Components
 
-1. Trigger và authority kích hoạt.
-2. Kênh out-of-band được phê duyệt.
-3. Role-based contact directory và schedule source.
-4. Primary, secondary và duty manager path.
-5. Incident ID và severity convention.
-6. Message template và ACK semantics.
-7. Temporary incident record và Scribe owner.
-8. Decision/action log và timestamp UTC.
-9. Approval/dual control cho high-risk action.
-10. Escalation khi người nhận không phản hồi.
-11. Điều kiện dừng fallback.
-12. Quy trình chuyển về automation và reconciliation.
+1. Activation triggers and authority.
+2. Approved out-of-band channels.
+3. Role-based contact directory and schedule source.
+4. Primary, secondary, and duty manager paths.
+5. Incident ID and severity conventions.
+6. Message templates and ACK semantics.
+7. Temporary incident record and Scribe owner.
+8. Decision/action log and UTC timestamps.
+9. Approvals/dual control for high-risk actions.
+10. Escalation when recipients do not respond.
+11. Conditions to end fallback.
+12. Switchback to automation and reconciliation process.
 
-### 18.2. Fallback flow
+### 18.2. Fallback Flow
 
 ```mermaid
 flowchart TD
@@ -429,51 +429,51 @@ flowchart TD
     N --> O[IC approves return to normal mode]
 ```
 
-### 18.3. Kênh fallback
+### 18.3. Fallback Channels
 
-Ví dụ loại kênh cần được tổ chức phê duyệt:
+Examples of channels requiring organizational approval:
 
-- Corporate voice bridge độc lập với chat-ops.
+- Corporate voice bridge independent of ChatOps.
 - Protected on-call directory.
-- Secondary paging provider đã test.
+- Tested secondary paging provider.
 - Approved emergency conference line.
-- Restricted offline copy của runbook và role contact references.
-- Controlled temporary incident log có owner.
+- Restricted offline copy of runbooks and role contact references.
+- Controlled temporary incident log with an assigned owner.
 
-Không dùng tài khoản chat cá nhân, nhóm consumer hoặc số điện thoại lấy từ nguồn không xác thực.
+Never use personal chat accounts, consumer messaging apps, or phone numbers pulled from unverified sources.
 
-## 19. Contact directory theo role
+## 19. Role-Based Contact Directory
 
-Runbook lưu role alias, không lưu thông tin liên hệ cá nhân.
+Runbooks store role aliases, never personal contact details.
 
-| Role reference | Dùng khi | Nguồn resolve |
+| Role reference | Used when | Resolution source |
 | --- | --- | --- |
-| service-primary-oncall | Triage service | Protected on-call schedule |
-| service-secondary-oncall | Primary không ACK | Protected on-call schedule |
-| incident-duty-manager | Escalation coverage | Duty rota |
-| incident-commander-pool | Điều phối incident | IC schedule |
-| orchestration-platform-owner | Paging/chat-ops/record failure | Platform duty directory |
-| identity-duty-owner | SSO/token/RBAC issue | Identity on-call schedule |
-| observability-duty-owner | Monitoring/canary failure | Observability rota |
-| security-incident-lead | Security signal | Restricted security directory |
-| vendor-paging-support | Notification provider failure | Approved vendor directory |
+| `service-primary-oncall` | Service triage | Protected on-call schedule |
+| `service-secondary-oncall` | Primary fails to ACK | Protected on-call schedule |
+| `incident-duty-manager` | Escalation coverage | Duty rota |
+| `incident-commander-pool` | Coordinate incident | IC schedule |
+| `orchestration-platform-owner` | Paging/ChatOps/record failures | Platform duty directory |
+| `identity-duty-owner` | SSO/token/RBAC issues | Identity on-call schedule |
+| `observability-duty-owner` | Monitoring/canary failures | Observability rota |
+| `security-incident-lead` | Security signals | Restricted security directory |
+| `vendor-paging-support` | Notification provider outages | Approved vendor directory |
 
-Directory cần có role ID, scope, primary/backup schedule, timezone, contact methods, authority, last verified và next review. Contact cá nhân chỉ được resolve qua hệ thống được bảo vệ và theo least privilege.
+Directories require role IDs, scopes, primary/backup schedules, timezones, contact methods, authority, last verified date, and next review. Personal contacts are resolved only via protected systems under least privilege.
 
-## 20. Manual communication protocol
+## 20. Manual Communication Protocol
 
-Mỗi manual page cần có:
+Every manual page must contain:
 
-- Incident ID và timestamp UTC.
-- Service/environment và severity.
-- Impact đã xác minh và unknowns.
-- Vì sao automation không đáng tin.
-- Vai trò được yêu cầu nhận.
-- ACK instruction và response window theo policy.
-- Next action và next update.
+- Incident ID and UTC timestamp.
+- Service/environment and severity.
+- Verified impact and unknowns.
+- Why automation is untrusted.
+- Requested receiving role.
+- ACK instructions and policy response window.
+- Next action and next update.
 - Temporary record/bridge reference.
 
-Mẫu:
+Template:
 
 ```text
 MANUAL PAGE — INC-TRAINING-010
@@ -489,26 +489,26 @@ Next update: 11:55 UTC
 Record: temporary-incident-log/INC-TRAINING-010
 ```
 
-ACK phải được xác nhận bằng phương thức đã định nghĩa. “Đã gửi tin nhắn” không phải ACK; ACK cũng không thay cho engaged owner và first action.
+ACKs must be confirmed via the defined method. "Message sent" is not an ACK; an ACK does not replace an engaged owner and first action.
 
-## 21. Temporary incident record khi hệ thống chính không hoạt động
+## 21. Temporary Incident Record When Primary Systems Are Down
 
-Temporary record phải được kiểm soát như record chính:
+Temporary records must be governed just like primary records:
 
-- Một incident ID.
-- Một canonical temporary file/location.
-- Một Scribe/editor owner.
-- Version hoặc sequence number.
-- UTC timestamp và actor role.
-- Facts, hypotheses, unknowns tách biệt.
-- Decision IDs, authority, rationale và review trigger.
-- Action IDs, owner, ETA và acceptance.
-- Evidence references có access control.
-- Handoff và receiver ACK.
+- One incident ID.
+- One canonical temporary file/location.
+- One Scribe/editor owner.
+- Version or sequence numbers.
+- UTC timestamps and actor roles.
+- Facts, hypotheses, and unknowns separated.
+- Decision IDs, authority, rationale, and review triggers.
+- Action IDs, owners, ETAs, and acceptance criteria.
+- Access-controlled evidence references.
+- Handoffs and receiver ACKs.
 
-Không lưu raw PII, secret hoặc customer payload trong bản offline. Khi hệ thống phục hồi, import theo thứ tự và giữ nguồn gốc, version, timestamps và audit trail.
+Never store raw PII, secrets, or customer payloads in offline copies. Once systems recover, import sequentially while preserving provenance, versions, timestamps, and audit trails.
 
-### 21.1. Temporary record skeleton
+### 21.1. Temporary Record Skeleton
 
 ```yaml
 incident_id: "INC-TRAINING-010"
@@ -533,266 +533,266 @@ actions: []
 next_update_at_utc: "2026-12-01T11:55:00Z"
 ```
 
-## 22. Approval, least privilege và dual control trong manual mode
+## 22. Approvals, Least Privilege, and Dual Control in Manual Mode
 
-Manual fallback không được làm suy yếu security control.
+Manual fallback must never weaken security controls.
 
-- Dùng identity đã xác thực và role phù hợp.
-- Break-glass chỉ dùng theo policy, có approver, scope, expiry và audit.
-- High-risk/destructive action vẫn cần approval/dual control.
-- Không chia sẻ password/token qua voice, SMS hoặc chat.
-- Không ghi credential vào temporary log.
-- Không cấp quyền production rộng để xử lý nhanh.
-- Nếu không thể xác minh authority, dừng action và gọi duty manager.
-- Ghi mọi approval, actor role, timestamp và action result.
-- Thu hồi emergency access ngay khi không còn cần.
-- Kiểm tra audit trail sau khi IdP/record system phục hồi.
+- Use authenticated identities and appropriate roles.
+- Use break-glass strictly per policy with approver, scope, expiry, and audit.
+- High-risk/destructive actions still require approval/dual control.
+- Never share passwords/tokens over voice, SMS, or chat.
+- Never record credentials in temporary logs.
+- Never grant broad production permissions just for speed.
+- If authority cannot be verified, stop the action and call the duty manager.
+- Record every approval, actor role, timestamp, and action outcome.
+- Revoke emergency access immediately once no longer needed.
+- Verify audit trails once IdP/record systems recover.
 
-Nếu công cụ approval không hoạt động, dùng phương án khẩn cấp đã được policy phê duyệt. Không tự tạo cơ chế phê duyệt miệng cho hành động rủi ro cao.
+If approval tooling is unavailable, use pre-approved emergency procedures. Never invent informal verbal approvals for high-risk actions.
 
-## 23. Chống alert storm và xử lý duplicate khi chuyển fallback
+## 23. Preventing Alert Storms and Handling Duplicates During Fallback Transitions
 
-Khi automation chập chờn, một alert có thể được gửi nhiều lần qua nhiều đường. Cần:
+When automation flickers, one alert can be delivered repeatedly across multiple paths. Ensure:
 
-- Giữ incident ID/correlation ID nhất quán.
-- Dedupe theo fingerprint và time window đã định.
-- Ghi route/source để phân biệt duplicate với incident mới.
-- Chỉ một role điều phối canonical incident.
-- Không tạo incident mới chỉ vì cùng alert được gửi qua kênh fallback.
-- Nếu scope hoặc impact thay đổi, cập nhật incident hiện tại hoặc mở linked incident theo policy.
-- Giữ event audit; không xóa duplicate event để che lỗi.
-- Kiểm tra suppression không che critical alert mới.
+- Consistent incident IDs/correlation IDs.
+- Deduplication by defined fingerprint and time window.
+- Recording route/source to separate duplicates from new incidents.
+- A single role coordinating the canonical incident.
+- Never creating a new incident simply because the same alert arrived via fallback channels.
+- Updating the existing incident or opening a linked incident per policy if scope or impact expands.
+- Preserving event audits; never deleting duplicate events to hide errors.
+- Checking that suppression never hides new critical alerts.
 
-Dedupe không được gộp hai incident độc lập chỉ vì cùng service hoặc cùng alert name. Cần kiểm tra cohort, time window, failure mode và correlation.
+Deduplication must never merge two independent incidents just because they share a service or alert name. Check cohorts, time windows, failure modes, and correlation.
 
-## 24. Khi automation được khôi phục
+## 24. When Automation Recovers
 
-Không chuyển về normal mode chỉ vì API health endpoint trả 200.
+Do not switch back to normal mode simply because an API health endpoint returns 200.
 
 Recovery gates:
 
-1. Independent canary pass qua alert evaluation, routing, test delivery, ACK, chat-ops và record.
-2. Queue backlog đã drain hoặc có kế hoạch xử lý rõ.
-3. DLQ đã phân loại; replay chỉ theo approval và idempotency.
-4. Schedule resolver trả đúng primary/secondary.
-5. Auth/token/certificate được xác minh.
-6. Incident record update không còn conflict.
-7. Audit events đầy đủ, không có sequence gap chưa giải thích.
-8. Test page không chạm người thật.
-9. IC/platform owner xác nhận normal mode.
-10. Manual coordinator thông báo chuyển mode và thời điểm.
+1. Independent canary passes across alert evaluation, routing, test delivery, ACK, ChatOps, and records.
+2. Queue backlogs are drained or have an approved handling plan.
+3. DLQs are triaged; replays run strictly under approval and idempotency.
+4. Schedule resolver returns accurate primary/secondary responders.
+5. Auth/tokens/certificates are verified.
+6. Incident record updates succeed without conflicts.
+7. Audit events are complete with no unexplained sequence gaps.
+8. Test pages do not reach real staff.
+9. IC/platform owner approves returning to normal mode.
+10. Manual coordinator announces mode transition and timestamp.
 
-### 24.1. Reconciliation sau outage
+### 24.1. Post-Outage Reconciliation
 
-Đối chiếu:
+Reconcile:
 
-- Alert events đã firing trong thời gian automation lỗi.
-- Những alert đã route/deliver/ACK qua manual fallback.
-- Incident IDs được tạo thủ công.
+- Alert events fired during the automation outage.
+- Alerts routed/delivered/ACKed via manual fallback.
+- Manually created incident IDs.
 - Decision/action records.
-- Duplicate và missing event.
+- Duplicate and missing events.
 - Schedule/ownership changes.
 - Approval/break-glass events.
-- Queue/DLQ items và replay status.
-- Communication updates và handoff.
+- Queue/DLQ items and replay statuses.
+- Communication updates and handoffs.
 
-Giữ cả temporary record và canonical record link; không ghi đè audit trail của một bên bằng bên kia.
+Keep links between temporary records and canonical records; never overwrite one side's audit trail with the other's.
 
-## 25. Manual fallback readiness checklist
+## 25. Manual Fallback Readiness Checklist
 
-- [ ] Có trigger và authority kích hoạt.
-- [ ] Có independent evidence xác định automation failure.
-- [ ] Có protected role-based directory.
-- [ ] Primary/secondary/duty manager schedule được xác minh.
-- [ ] Out-of-band channel đã được test.
-- [ ] Message/ACK template có sẵn.
-- [ ] Temporary record location có quyền phù hợp.
-- [ ] Có Scribe và manual coordinator backup.
-- [ ] Có approval/dual-control procedure.
-- [ ] Có stop/escalation conditions.
-- [ ] Có quy tắc dedupe và incident ID.
-- [ ] Có recovery/reconciliation plan.
-- [ ] Có retention và access revocation process.
-- [ ] Đã tabletop trong kỳ review.
+- [ ] Activation triggers and authority exist.
+- [ ] Independent evidence identifies automation failures.
+- [ ] Protected role-based directory exists.
+- [ ] Primary/secondary/duty manager schedules are verified.
+- [ ] Out-of-band channels have been tested.
+- [ ] Message/ACK templates are ready.
+- [ ] Temporary record location has appropriate permissions.
+- [ ] Scribe and backup manual coordinator roles exist.
+- [ ] Approval/dual-control procedures exist.
+- [ ] Stop/escalation conditions exist.
+- [ ] Deduplication and incident ID rules exist.
+- [ ] Recovery/reconciliation plan exists.
+- [ ] Retention and access revocation processes exist.
+- [ ] Rehearsed in a tabletop during the review cycle.
 
-## 26. Bài thực hành A — Thiết kế orchestration health dashboard
+## 26. Lab A — Designing an Orchestration Health Dashboard
 
-Chọn một nền tảng alert/paging/incident management giả định. Xây dashboard gồm:
+Select a hypothetical alerting/paging/incident management platform. Build a dashboard covering:
 
-1. End-to-end canary success và last-success age.
+1. End-to-end canary success and last-success age.
 2. Alert evaluation/routing success.
-3. Page delivery latency và failure.
+3. Page delivery latency and failures.
 4. Schedule resolution coverage.
-5. ACK ingestion và time-to-engage.
-6. Chat-ops/webhook/record API health.
-7. Queue depth, oldest age và DLQ.
+5. ACK ingestion and time-to-engage.
+6. ChatOps/webhook/record API health.
+7. Queue depth, oldest age, and DLQ.
 8. Identity/token/certificate health.
 9. Vendor dependency status.
 10. Independent monitor state.
 
-Với mỗi panel ghi metric, source, freshness, threshold reference, owner và action khi bất thường. Không dùng PII hoặc high-cardinality identifiers làm metric labels.
+For each panel, document metric, source, freshness, threshold reference, owner, and action on anomaly. Never use PII or high-cardinality identifiers as metric labels.
 
-## 27. Bài thực hành B — Xây dựng manual fallback call tree
+## 27. Lab B — Building a Manual Fallback Call Tree
 
-Dùng role references:
+Using role references:
 
-- service-primary-oncall
-- service-secondary-oncall
-- incident-commander-pool
-- incident-duty-manager
-- orchestration-platform-owner
-- observability-duty-owner
-- security-incident-lead
+- `service-primary-oncall`
+- `service-secondary-oncall`
+- `incident-commander-pool`
+- `incident-duty-manager`
+- `orchestration-platform-owner`
+- `observability-duty-owner`
+- `security-incident-lead`
 
-Thiết kế:
+Design:
 
-1. Trigger kích hoạt manual mode.
-2. Thứ tự gọi và ACK semantics.
-3. Timeout/escalation theo policy.
+1. Manual mode activation triggers.
+2. Calling order and ACK semantics.
+3. Policy timeouts/escalations.
 4. Out-of-band bridge.
 5. Temporary record.
-6. Approval/dual control.
-7. Handoff và owner.
-8. Điều kiện dừng manual mode.
-9. Reconciliation sau recovery.
+6. Approvals/dual control.
+7. Handoff and ownership.
+8. Conditions to exit manual mode.
+9. Post-recovery reconciliation.
 
-Không đưa tên, số điện thoại hoặc email cá nhân vào bài nộp.
+Do not include personal names, phone numbers, or emails in your submission.
 
-## 28. Bài thực hành C — Kiểm thử end-to-end canary
+## 28. Lab C — Testing an End-to-End Canary
 
-Trong sandbox:
+In a sandbox:
 
-- Tạo test alert có correlation ID.
-- Route tới test receiver.
-- Xác nhận delivery.
-- ACK bằng test identity.
-- Xác nhận ACK event.
-- Gửi chat-ops test message.
-- Tạo/cập nhật test incident record.
-- Đối chiếu latency và event sequence.
-- Xác nhận test không page nhân viên thật.
-- Lưu kết quả và owner của lỗi nếu có.
+- Create a test alert with a correlation ID.
+- Route to a test receiver.
+- Confirm delivery.
+- ACK with a test identity.
+- Confirm ACK event.
+- Send a ChatOps test message.
+- Create/update a test incident record.
+- Reconcile latency and event sequence.
+- Confirm tests never page real staff.
+- Save results and error owners if any fail.
 
-Test tối thiểu các trường hợp: pass, timeout, 401, 403, 429, 5xx, duplicate webhook, missing ACK, queue backlog và record API failure.
+Test at minimum: pass, timeout, 401, 403, 429, 5xx, duplicate webhook, missing ACK, queue backlog, and record API failure.
 
-## 29. Bài thực hành D — Tabletop khi công cụ điều phối bị lỗi
+## 29. Lab D — Tabletop When Orchestration Tooling Fails
 
-### 29.1. Kịch bản
+### 29.1. Scenario
 
-Checkout SEV-2 bắt đầu lúc 11:45 UTC. Alert evaluation phát hiện SLI breach nhưng paging provider không trả delivery receipt. Chat-ops bot không tạo channel. Incident record API trả 503. Một responder thấy alert trong dashboard nhưng chưa biết ai đang trực.
+Checkout SEV-2 starts at 11:45 UTC. Alert evaluation detects an SLI breach, yet the paging provider returns no delivery receipt. The ChatOps bot fails to create a channel. The incident record API returns 503. A responder spots the alert on a dashboard without knowing who is on call.
 
 ### 29.2. Injects
 
-| Mốc | Inject | Năng lực cần thể hiện |
+| Time | Inject | Capability to demonstrate |
 | --- | --- | --- |
-| T+0 | Checkout SLI breach | Xác minh service impact độc lập |
-| T+2 | Page delivery receipt missing | Xác định paging path failure |
-| T+4 | Chat-ops webhook 5xx | Chuyển sang approved backup channel |
-| T+6 | Incident record API unavailable | Chỉ định Scribe và temporary record |
-| T+8 | Primary chưa ACK | Gọi secondary theo role directory |
-| T+10 | IdP token refresh fail | Đánh giá break-glass policy |
-| T+13 | Secondary ACK qua voice bridge | Xác nhận engaged owner |
-| T+16 | DLQ tăng | Gọi orchestration platform owner |
-| T+20 | Service impact tăng sang region thứ hai | Reassess severity, IC và workstream |
-| T+25 | Paging API phục hồi nhưng canary chưa pass | Tiếp tục manual mode |
-| T+30 | Canary pass, queue còn backlog | Reconciliation trước khi chuyển mode |
-| T+40 | Audit events đã đối soát | IC/platform owner phê duyệt return to normal |
+| T+0 | Checkout SLI breach | Verify service impact independently |
+| T+2 | Page delivery receipt missing | Identify paging path failure |
+| T+4 | ChatOps webhook 5xx | Switch to approved backup channel |
+| T+6 | Incident record API unavailable | Designate Scribe and temporary record |
+| T+8 | Primary fails to ACK | Call secondary via role directory |
+| T+10 | IdP token refresh fails | Evaluate break-glass policy |
+| T+13 | Secondary ACKs over voice bridge | Confirm engaged owner |
+| T+16 | DLQ grows | Page orchestration platform owner |
+| T+20 | Service impact spreads to second region | Reassess severity, IC, and workstreams |
+| T+25 | Paging API recovers but canary still fails | Remain in manual mode |
+| T+30 | Canary passes, queue still backed up | Reconcile before switching modes |
+| T+40 | Audit events reconciled | IC/platform owner approves return to normal |
 
-### 29.3. Đầu ra
+### 29.3. Outputs
 
 - Orchestration tooling incident record.
-- Service incident record hoặc linked incident reference.
+- Service incident record or linked incident reference.
 - Manual fallback activation decision.
 - Call tree/ACK timeline.
 - Temporary decision/action log.
-- Break-glass approval/audit reference nếu dùng.
+- Break-glass approval/audit reference if used.
 - Queue/DLQ reconciliation plan.
-- Recovery gates và return-to-normal decision.
-- Action items có owner và acceptance.
+- Recovery gates and return-to-normal decision.
+- Action items with owners and acceptance criteria.
 
-## 30. Metrics đánh giá fallback và orchestration readiness
+## 30. Metrics Evaluating Fallback and Orchestration Readiness
 
-| Metric | Cách đo | Ý nghĩa |
+| Metric | Measurement | Meaning |
 | --- | --- | --- |
-| End-to-end canary success | Canary hoàn thành toàn pipeline / tổng lần chạy hợp lệ | Độ khỏe toàn đường đi |
-| Silent failure detection time | Tool failure đến independent detection | Khả năng monitor the monitor |
-| Page delivery success | Delivery receipt / page request | Chất lượng notification |
-| Schedule resolution success | Route có primary/backup hợp lệ / tổng route test | Coverage |
-| ACK ingestion latency | Responder ACK tới event stored | Tính toàn vẹn ACK |
-| Time-to-engage | Page tới first verified responder action | Response thực tế |
-| Manual fallback activation time | Trigger tới manual mode ready | Readiness dự phòng |
-| Manual fallback success | Exercise đạt mục tiêu / tổng exercise | Khả năng duy trì response |
-| Reconciliation completeness | Events/decisions/actions được đối soát / tổng dự kiến | Chất lượng phục hồi |
-| Duplicate incident rate | Incident trùng do failover | Dedupe correctness |
-| Break-glass audit completeness | Emergency access có approval/expiry/audit | Security control |
-| Runbook freshness | Fallback được review/test đúng hạn | Khả năng sử dụng |
+| End-to-end canary success | Canaries completing full pipeline / valid runs | Full-path health |
+| Silent failure detection time | Tool failure to independent detection | Monitor-the-monitor capability |
+| Page delivery success | Delivery receipts / page requests | Notification quality |
+| Schedule resolution success | Routes with valid primary/backup / total tested routes | Coverage |
+| ACK ingestion latency | Responder ACK to stored event | ACK integrity |
+| Time-to-engage | Page to first verified responder action | Actual response |
+| Manual fallback activation time | Trigger to manual mode ready | Backup readiness |
+| Manual fallback success | Exercises meeting objectives / total exercises | Response continuity |
+| Reconciliation completeness | Reconciled events/decisions/actions / expected total | Recovery quality |
+| Duplicate incident rate | Duplicate incidents during failover | Dedupe correctness |
+| Break-glass audit completeness | Emergency accesses with approval/expiry/audit | Security control |
+| Runbook freshness | Fallbacks reviewed/tested on schedule | Usability |
 
-Không đặt mục tiêu time-to-ACK thấp bằng cách chấp nhận ACK giả. Đo cả engagement và outcome.
+Never chase low time-to-ACK targets by accepting fake ACKs. Measure engagement and outcomes too.
 
-## 31. Anti-pattern thường gặp
+## 31. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách cải thiện |
+| Anti-pattern | Risk | Improvement |
 | --- | --- | --- |
-| Monitor chỉ kiểm tra API 200 | Không phát hiện downstream delivery fail | End-to-end canary |
-| Paging platform tự giám sát chính nó | Silent failure | Independent observer |
-| Không có protected directory | Không tìm được người trực | Role-based schedule/directory |
-| Manual fallback chỉ nằm trong đầu một người | Phụ thuộc cá nhân | Runbook, backup và tabletop |
-| Fallback dùng kênh cá nhân | Rủi ro privacy/audit | Approved out-of-band channels |
-| Bỏ approval khi automation lỗi | Hành động vượt quyền | Dual control/break-glass policy |
-| ACK coi như engaged | Incident có thể không ai xử lý | Tách ACK và first action |
-| Retry webhook vô hạn | Storm/duplicate | Bounded retry, DLQ và idempotency |
-| Purge DLQ để giảm alert | Mất event/audit | Classify, approve replay và reconcile |
-| Chuyển về automation ngay khi API xanh | Pipeline vẫn có thể lỗi downstream | Canary toàn chuỗi và recovery gates |
-| Không đối soát manual events | Mất timeline/duplicate incident | Reconciliation theo correlation ID |
-| Alert lỗi tooling route qua chính tooling đó | Không ai nhận cảnh báo | Independent escalation path |
+| Monitoring only HTTP 200 APIs | Misses downstream delivery failures | End-to-end canaries |
+| Paging platform monitors only itself | Silent failures | Independent observers |
+| No protected directory | Cannot find on-call responders | Role-based schedules/directories |
+| Manual fallback lives in one person's head | Single-person dependency | Runbooks, backups, and tabletops |
+| Fallback uses personal channels | Privacy/audit risks | Approved out-of-band channels |
+| Dropping approvals when automation fails | Unauthorized actions | Dual control/break-glass policies |
+| Treating ACK as engaged | Incident left unworked | Separate ACK from first action |
+| Infinite webhook retries | Storms/duplicates | Bounded retries, DLQs, and idempotency |
+| Purging DLQs to quiet alerts | Lost events/audits | Classify, approve replays, and reconcile |
+| Switching back immediately on green API | Downstream pipeline may still fail | Full-chain canaries and recovery gates |
+| Not reconciling manual events | Lost timelines/duplicate incidents | Reconcile by correlation ID |
+| Tooling alerts routed through the broken tool | Nobody receives alerts | Independent escalation paths |
 
-## 32. Bài nộp và rubric
+## 32. Deliverables and Rubric
 
-### 32.1. Artifact cần nộp
+### 32.1. Artifacts to Submit
 
-1. Dependency map orchestration platform.
+1. Orchestration platform dependency map.
 2. Tool health dashboard specification.
-3. End-to-end canary design và test evidence.
+3. End-to-end canary design and test evidence.
 4. Alert lifecycle/state model.
 5. Failure-mode decision tree.
-6. Manual fallback policy và activation criteria.
+6. Manual fallback policy and activation criteria.
 7. Role-based contact/call tree.
 8. Temporary incident record template.
 9. Approval/dual-control matrix.
 10. Recovery/reconciliation checklist.
-11. Tabletop timeline và findings.
-12. Action register có owner, due date và acceptance.
+11. Tabletop timeline and findings.
+12. Action register with owners, due dates, and acceptance criteria.
 
 ### 32.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Competency | Weight | Passing bar |
 | --- | ---: | --- |
-| Dependency and monitoring | 20% | Có end-to-end signals và independent observer |
-| Failure diagnosis | 15% | Phân biệt tool/service/responder failure |
-| Manual fallback design | 20% | Trigger, call tree, record và ACK rõ |
-| Security and governance | 15% | Least privilege, approval, audit và retention |
-| Recovery/reconciliation | 15% | Canary, queue, event và manual record được đối soát |
-| Exercise and improvement | 15% | Tabletop có evidence, owner và acceptance |
+| Dependency and monitoring | 20% | End-to-end signals and independent observer exist |
+| Failure diagnosis | 15% | Separates tool, service, and responder failures |
+| Manual fallback design | 20% | Triggers, call tree, records, and ACKs are clear |
+| Security and governance | 15% | Least privilege, approvals, auditing, and retention |
+| Recovery/reconciliation | 15% | Canaries, queues, events, and manual records reconciled |
+| Exercise and improvement | 15% | Tabletop produces evidence, owners, and acceptance |
 
-Điều kiện bắt buộc: không page người thật trong canary test; không lưu contact cá nhân/secret trong repo; không bỏ approval; không chuyển normal mode khi end-to-end canary và reconciliation chưa đạt.
+Mandatory conditions: never page real staff during canary tests; never store personal contacts/secrets in repos; never skip approvals; never return to normal mode until end-to-end canaries and reconciliation pass.
 
 ## 33. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| Alert firing nhưng không có page | Route miss, schedule gap, API/provider failure | Kiểm tra state từng transition |
-| Page delivered nhưng không ACK | Device/client issue hoặc responder không phản hồi | No-ACK escalation theo policy |
-| ACK có nhưng không ai xử lý | ACK/engagement semantics mơ hồ | Xác nhận owner và first action |
-| Chat-ops không tạo channel | Token, permission, API hoặc rate limit | Backup channel và integration owner |
-| Incident record API lỗi | Storage, identity hoặc service outage | Temporary controlled record |
-| Queue tăng nhưng API xanh | Consumer/downstream bị nghẽn | Kiểm tra lag, throughput và DLQ |
-| Canary pass nhưng người trực không nhận page | Test route không đại diện schedule | Test route class và schedule boundary |
-| Mọi monitor cùng mất dữ liệu | Shared failure domain | Independent observer khác failure domain |
-| Manual fallback không resolve được primary | Directory stale hoặc schedule gap | Duty manager path và directory owner |
-| Tool phục hồi nhưng record thiếu events | Manual events chưa reconcile | Đối chiếu correlation IDs và audit sequence |
-| Duplicate incidents sau failover | Retry/dedupe key không nhất quán | Merge/link theo policy, giữ audit |
-| Break-glass vẫn còn sau incident | Quên expiry/revocation | Thu hồi quyền và kiểm tra audit |
+| Alert firing but no page | Route miss, schedule gap, API/provider failure | Inspect state at each transition |
+| Page delivered but no ACK | Device/client issue or non-responsive responder | No-ACK escalation per policy |
+| ACK recorded but nobody working | Ambiguous ACK/engagement semantics | Confirm owner and first action |
+| ChatOps fails to create channel | Token, permissions, API, or rate limit | Backup channel and integration owner |
+| Incident record API failing | Storage, identity, or service outage | Controlled temporary record |
+| Queue growing while API is green | Consumer/downstream bottleneck | Check lag, throughput, and DLQ |
+| Canary passes yet on-call gets no page | Test route does not represent schedule | Test route classes and schedule boundaries |
+| All monitors lose data simultaneously | Shared failure domain | Independent observer in separate failure domain |
+| Manual fallback cannot resolve primary | Stale directory or schedule gap | Duty manager path and directory owner |
+| Tool recovers yet records miss events | Manual events unreconciled | Cross-check correlation IDs and audit sequences |
+| Duplicate incidents after failover | Inconsistent retry/dedupe keys | Merge/link per policy, preserve audits |
+| Break-glass persists post-incident | Forgotten expiry/revocation | Revoke access and inspect audits |
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-Công cụ điều phối incident là một phần của năng lực ứng phó và cũng có thể trở thành nguồn lỗi. Hãy giám sát end-to-end từ alert evaluation, routing, delivery, ACK, engagement tới chat-ops và incident record; theo dõi queue, webhook, identity, secrets, schedule và vendor dependency. Dùng independent observer để phát hiện silent failure. Khi automation không đáng tin, kích hoạt manual fallback theo trigger và authority đã phê duyệt, dùng role-based directory, out-of-band channel và temporary record có audit. Manual mode vẫn phải giữ least privilege, dual control, evidence handling và ACK semantics. Khi công cụ phục hồi, chạy lại canary toàn chuỗi, drain/reconcile queue, đối soát events/decisions/actions và chỉ chuyển về normal mode sau khi IC cùng platform owner xác nhận. Mục tiêu là bảo đảm incident response tiếp tục được ngay cả khi chính công cụ điều phối gặp sự cố, đồng thời phục hồi automation mà không mất dấu vết hoặc tạo hành động trùng.
+Incident orchestration tooling is part of response capability and can itself become a source of failure. Monitor end-to-end from alert evaluation, routing, delivery, ACK, and engagement to ChatOps and incident records; track queues, webhooks, identities, secrets, schedules, and vendor dependencies. Use independent observers to catch silent failures. When automation cannot be trusted, activate manual fallback under approved triggers and authority, using role-based directories, out-of-band channels, and audited temporary records. Manual mode must still preserve least privilege, dual control, evidence handling, and ACK semantics. Once tooling recovers, re-run full-chain canaries, drain/reconcile queues, reconcile events/decisions/actions, and switch back to normal mode only after IC and platform owner confirmation. The goal is ensuring incident response continues smoothly even when orchestration tooling fails, while restoring automation without losing traces or creating duplicate actions.

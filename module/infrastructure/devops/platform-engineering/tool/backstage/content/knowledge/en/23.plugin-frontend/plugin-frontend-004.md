@@ -1,103 +1,103 @@
-# Lựa chọn extension blueprint, cấu hình hoặc override phù hợp
+# Choosing the Right Extension Blueprint, Configuration, or Override
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Plugin frontend  
-> **Mục tiêu:** Chọn đúng cơ chế mở rộng Backstage Frontend System khi cần điều chỉnh giao diện portal. Bài học phân biệt extension blueprint, extension configuration, makeWithOverrides, extension override và plugin/frontend module; hướng dẫn xác định extension ID, cài đặt và kiểm tra thay đổi trong ứng dụng.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Frontend Plugins  
+> **Objective:** Choose the right Backstage Frontend System extensibility mechanism when customizing the portal UI. This lesson distinguishes extension blueprints, extension configuration, `makeWithOverrides`, extension overrides, and plugins/frontend modules; it guides you through identifying extension IDs, installing, and verifying changes in the application.
 
-## 1. Bắt đầu từ nhu cầu thay đổi
+## 1. Starting from the Customization Need
 
-Backstage Frontend System mới xây dựng ứng dụng từ các plugin và extension. Plugin đóng gói chức năng; extension đóng góp một phần cụ thể vào cây ứng dụng, chẳng hạn page, tab, card, API, navigation item hoặc wrapper. Blueprint cung cấp mẫu có kiểu cho một loại extension để plugin và app tạo extension theo cùng một hợp đồng.
+The new Backstage Frontend System builds applications from plugins and extensions. A plugin packages functionality; an extension contributes a specific part to the app tree, such as a page, tab, card, API, navigation item, or wrapper. A blueprint provides a typed template for one kind of extension so plugins and apps create extensions following the same contract.
 
-Khi cần tùy chỉnh giao diện DEVOPS_BACKSTAGE, hãy mô tả chính xác điều cần thay đổi:
+When customizing the DEVOPS_BACKSTAGE UI, describe precisely what needs to change:
 
-- Đổi một giá trị đã có sẵn như title, icon, path, layout hoặc danh sách hiển thị?
-- Thêm page, tab, card, API hoặc thành phần độc lập mới?
-- Thêm input hoặc setting mới cho một extension được tạo từ blueprint?
-- Thay implementation của extension hiện tại vì cấu hình và input không đủ?
-- Thay toàn bộ plugin, bỏ một extension hoặc bổ sung một extension vào plugin có sẵn?
+- Changing an existing value such as title, icon, path, layout, or display list?
+- Adding a new page, tab, card, API, or standalone component?
+- Adding a new input or setting to an extension created from a blueprint?
+- Replacing an existing extension's implementation because configuration and inputs are insufficient?
+- Replacing an entire plugin, disabling an extension, or adding an extension to an existing plugin?
 
-Câu trả lời quyết định cơ chế cần dùng. Chọn sai cơ chế thường làm app phức tạp hơn: ví dụ thay cả trang Search chỉ để đổi cách render một kết quả, hoặc tạo override trong khi extension đã có cấu hình cho đúng nhu cầu.
+The answer determines which mechanism to use. Choosing the wrong mechanism often adds unnecessary complexity: for example, replacing the entire Search page just to customize how one result renders, or writing an override when the extension already exposes a configuration setting for that exact need.
 
-## 2. Phân biệt plugin, extension, blueprint và frontend module
+## 2. Distinguishing Plugins, Extensions, Blueprints, and Frontend Modules
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Plugin | Đóng gói một nhóm chức năng và các extension liên quan | Catalog, Search, TechDocs |
-| Extension | Một đơn vị đóng góp vào cây giao diện hoặc API của app | page:catalog, card trên entity page |
-| Extension blueprint | Mẫu tạo extension cùng loại với API tham số có kiểu | PageBlueprint, EntityCardBlueprint |
-| Frontend module | Gói extension tùy chỉnh gắn với một plugin đã cài | Module thêm hoặc override Search page |
-| Extension configuration | Giá trị cấu hình mà extension đã công bố trong schema | Đổi path hoặc title |
-| Extension override | Tạo extension có cùng identity để thay đổi extension đang có | Thay loader của Catalog page |
+| Plugin | Packages a group of features and related extensions | Catalog, Search, TechDocs |
+| Extension | A unit contributing to the app's UI or API tree | `page:catalog`, card on entity page |
+| Extension blueprint | Template for creating extensions of the same kind with typed parameter APIs | `PageBlueprint`, `EntityCardBlueprint` |
+| Frontend module | Custom extension bundle attached to an installed plugin | Module adding or overriding the Search page |
+| Extension configuration | Settings exposed by an extension in its config schema | Changing `path` or `title` |
+| Extension override | Creating an extension with the same identity to modify an existing one | Replacing the Catalog page loader |
 
-Một extension có attachment point, inputs, outputs, config schema và factory. Parent extension nhận output từ các extension con qua input tương ứng. Do đó, một card muốn xuất hiện trong trang Catalog entity phải attach đúng page/input và cung cấp đúng loại output mà input đó yêu cầu.
+An extension has an attachment point, inputs, outputs, config schema, and factory. A parent extension receives outputs from child extensions through corresponding inputs. Therefore, a card intending to appear on the Catalog entity page must attach to the right page/input and provide the exact output type required by that input.
 
-Blueprint là abstraction ở mức cao hơn createExtension. Backstage cung cấp nhiều blueprint chuyên biệt để plugin author không phải tự khai báo toàn bộ attachment point, output và factory. Chỉ dùng createExtension trực tiếp khi thực sự cần một extension cấp thấp mà blueprint có sẵn không đáp ứng.
+Blueprints are higher-level abstractions over `createExtension`. Backstage supplies many specialized blueprints so plugin authors do not have to manually declare every attachment point, output, and factory. Only use `createExtension` directly when you genuinely need a low-level extension not covered by built-in blueprints.
 
-## 3. Quy tắc chọn cơ chế tùy chỉnh
+## 3. Rules for Selecting a Customization Mechanism
 
-Tài liệu Backstage khuyến nghị dùng cơ chế ít xâm lấn nhất đáp ứng được yêu cầu:
+Backstage documentation recommends using the least invasive mechanism that satisfies the requirement:
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Requirement | Appropriate mechanism | Reason |
 | --- | --- | --- |
-| Đổi một setting đã được extension công bố | app.extensions trong app-config.yaml | Không cần viết code mới |
-| Thêm page, theme, API hoặc extension độc lập | Blueprint và frontend module/plugin | Tạo phần đóng góp mới theo hợp đồng có sẵn |
-| Tạo nhiều extension cùng loại | Blueprint .make() | Tái sử dụng một mẫu có kiểu |
-| Bổ sung config/input khi tạo extension từ blueprint | .makeWithOverrides() | Giữ blueprint gốc và mở rộng điểm tích hợp |
-| Thay hành vi extension hiện có khi config/input không đủ | .override() hoặc plugin.withOverrides() | Giữ phần còn lại của plugin |
-| Tùy biến nhiều extension thuộc cùng plugin | plugin.withOverrides() hoặc frontend module | Đóng gói thay đổi theo plugin |
-| App dùng old frontend system | Cơ chế legacy tương ứng hoặc migration theo giai đoạn | Blueprint/override NFS không thay thế trực tiếp wiring cũ |
+| Change a setting already exposed by the extension | `app.extensions` in `app-config.yaml` | No new code required |
+| Add a new page, theme, API, or standalone extension | Blueprint and frontend module/plugin | Creates a new contribution following an existing contract |
+| Create multiple extensions of the same kind | Blueprint `.make()` | Reuses a typed template |
+| Add config/inputs when creating an extension from a blueprint | `.makeWithOverrides()` | Keeps the original blueprint while extending integration points |
+| Change existing extension behavior when config/inputs fall short | `.override()` or `plugin.withOverrides()` | Preserves the rest of the plugin |
+| Customize multiple extensions belonging to the same plugin | `plugin.withOverrides()` or frontend module | Packages changes per plugin |
+| App uses the old frontend system | Equivalent legacy mechanism or phased migration | NFS blueprints/overrides do not directly replace legacy wiring |
 
-Hãy kiểm tra README và API của plugin trước khi viết override. Nhiều plugin đã có extension inputs để bổ sung nội dung, renderer hoặc card. Dùng extension point được thiết kế sẵn thường dễ bảo trì hơn thay cả extension cha.
+Inspect the plugin's README and API before writing an override. Many plugins already expose extension inputs for adding content, renderers, or cards. Using designed extension points is usually far easier to maintain than replacing the entire parent extension.
 
-Quy trình quyết định có thể tóm tắt như sau:
+The decision flow can be summarized as follows:
 
 ~~~mermaid
 flowchart TD
-  Need["Xác định điều cần tùy chỉnh"]
-  Setting{"Extension đã có setting phù hợp?"}
-  New{"Cần thêm extension độc lập?"}
-  Blueprint{"Đã có blueprint phù hợp?"}
-  Existing{"Cần thay extension hiện có?"}
-  Config["Cấu hình app.extensions"]
+  Need["Identify what needs customizing"]
+  Setting{"Does the extension already expose a setting?"}
+  New{"Need to add an independent extension?"}
+  Blueprint{"Is a suitable blueprint available?"}
+  Existing{"Need to replace an existing extension?"}
+  Config["Configure app.extensions"]
   Make["Blueprint .make()"]
   MakeOverrides["Blueprint .makeWithOverrides()"]
   Override[".override() / plugin.withOverrides()"]
-  Legacy["Kiểm tra old frontend system / hybrid"]
+  Legacy["Check old frontend system / hybrid"]
   Need --> Setting
-  Setting -->|Có| Config
-  Setting -->|Không| New
-  New -->|Có| Blueprint
-  Blueprint -->|Có| Make
-  Blueprint -->|Cần thêm input/config| MakeOverrides
-  Blueprint -->|Không| MakeOverrides
-  New -->|Không| Existing
-  Existing -->|Có| Override
-  Existing -->|Không| Legacy
+  Setting -->|Yes| Config
+  Setting -->|No| New
+  New -->|Yes| Blueprint
+  Blueprint -->|Yes| Make
+  Blueprint -->|Need extra input/config| MakeOverrides
+  Blueprint -->|No| MakeOverrides
+  New -->|No| Existing
+  Existing -->|Yes| Override
+  Existing -->|No| Legacy
 ~~~
 
-## 4. Tìm blueprint và cấu hình mà plugin hỗ trợ
+## 4. Finding Blueprints and Configurations Supported by a Plugin
 
-Blueprint thường được export với tên <Kind>Blueprint, ví dụ PageBlueprint, SubPageBlueprint, ApiBlueprint hoặc EntityCardBlueprint. Hãy tìm các export *Blueprint trong API package của Backstage hoặc package *-react của plugin.
+Blueprints are usually exported as `<Kind>Blueprint`, such as `PageBlueprint`, `SubPageBlueprint`, `ApiBlueprint`, or `EntityCardBlueprint`. Search for `*Blueprint` exports in Backstage API packages or a plugin's `*-react` package.
 
-Các nhóm blueprint thường gặp:
+Common blueprint groups:
 
-| Package | Blueprint/extension | Dùng để |
+| Package | Blueprint/extension | Used for |
 | --- | --- | --- |
-| @backstage/frontend-plugin-api | PageBlueprint | Tạo page và route |
-| @backstage/frontend-plugin-api | SubPageBlueprint | Tạo tab/sub-page trong page |
-| @backstage/frontend-plugin-api | ApiBlueprint | Đăng ký Utility API factory |
-| @backstage/frontend-plugin-api | PluginHeaderActionBlueprint | Thêm action vào header của plugin |
-| @backstage/frontend-plugin-api | PluginWrapperBlueprint | Bọc nội dung plugin bằng provider/wrapper |
-| @backstage/plugin-app-react | SignInPageBlueprint | Thay sign-in page |
-| @backstage/plugin-app-react | SwappableComponentBlueprint | Thay implementation component có điểm hoán đổi |
+| `@backstage/frontend-plugin-api` | `PageBlueprint` | Creating pages and routes |
+| `@backstage/frontend-plugin-api` | `SubPageBlueprint` | Creating tabs/sub-pages inside a page |
+| `@backstage/frontend-plugin-api` | `ApiBlueprint` | Registering Utility API factories |
+| `@backstage/frontend-plugin-api` | `PluginHeaderActionBlueprint` | Adding actions to a plugin's header |
+| `@backstage/frontend-plugin-api` | `PluginWrapperBlueprint` | Wrapping plugin content with a provider/wrapper |
+| `@backstage/plugin-app-react` | `SignInPageBlueprint` | Replacing the sign-in page |
+| `@backstage/plugin-app-react` | `SwappableComponentBlueprint` | Replacing a swappable component implementation |
 
-Danh sách này là các ví dụ phổ biến; plugin có thể export blueprint riêng cho entity card, search result, tab hoặc widget. Kiểm tra đúng phiên bản package đang dùng vì export và tham số blueprint có thể thay đổi theo release.
+This list contains common examples; plugins may export custom blueprints for entity cards, search results, tabs, or widgets. Check the exact package version in use because exports and blueprint parameters can change across releases.
 
-## 5. Dùng configuration khi extension đã công bố setting
+## 5. Using Configuration When Extensions Expose Settings
 
-Extension có thể khai báo configSchema bằng thư viện hỗ trợ Standard Schema và JSON Schema, chẳng hạn Zod. Schema xác thực giá trị runtime và cung cấp default. App truyền cấu hình theo extension ID trong app-config.yaml.
+An extension can declare a `configSchema` using libraries supporting Standard Schema and JSON Schema, such as Zod. The schema validates runtime values and provides defaults. The app passes configuration keyed by extension ID in `app-config.yaml`.
 
-Ví dụ extension navigation có setting title:
+Example navigation extension with a `title` setting:
 
 ~~~typescript
 import { z } from 'zod';
@@ -122,7 +122,7 @@ const navigationExtension = createExtension({
 });
 ~~~
 
-Extension có namespace app và name nav, nên ID là app/nav. Có thể đổi title mà không thay factory:
+The extension has namespace `app` and name `nav`, so its ID is `app/nav`. You can change `title` without altering the factory:
 
 ~~~yaml
 app:
@@ -132,7 +132,7 @@ app:
           title: Backstage
 ~~~
 
-Với plugin Tech Radar, tài liệu ví dụ dùng ID page:tech-radar để cấu hình path:
+For the Tech Radar plugin, documentation examples use the ID `page:tech-radar` to configure `path`:
 
 ~~~yaml
 app:
@@ -142,11 +142,11 @@ app:
           path: /technology-radar
 ~~~
 
-Chỉ những field được khai báo trong config schema mới có thể được cấu hình. Nếu cần thêm hành vi mà schema chưa công bố, trước hết xem plugin có extension input hay setting khác hỗ trợ hay không.
+Only fields declared in the config schema can be configured. If you need behavior not yet exposed by the schema, first check whether the plugin supports extension inputs or other settings.
 
-## 6. Bật, tắt và điều kiện hóa extension
+## 6. Enabling, Disabling, and Conditioning Extensions
 
-Một extension có thể được bật/tắt theo cấu hình. Ví dụ, để tắt hẳn Catalog page extension:
+An extension can be enabled or disabled via configuration. For instance, to disable the Catalog page extension entirely:
 
 ~~~yaml
 app:
@@ -154,11 +154,11 @@ app:
     - page:catalog: false
 ~~~
 
-Tắt extension có nghĩa extension không được khởi tạo và parent không nhận output từ nó. Đây là cách bỏ extension khỏi app tree; nếu chỉ muốn ẩn navigation item nhưng vẫn giữ route, hãy tùy biến navigation để không render item đó.
+Disabling an extension means it is not instantiated and its parent receives no output from it. This removes the extension from the app tree; if you only want to hide a navigation item while keeping the route active, customize navigation not to render that item.
 
-Extension cũng có thể được khai báo disabled mặc định trong code, sau đó bật ở từng môi trường. Điều này hữu ích khi nhiều lựa chọn cùng attach vào một điểm nhưng chỉ một số lựa chọn được phép xuất hiện.
+Extensions can also be declared disabled by default in code and then selectively enabled per environment. This is useful when multiple options attach to the same point but only certain choices should be active.
 
-Có thể dùng if predicate để bật extension theo feature flag hoặc permission:
+You can use an `if` predicate to enable an extension based on feature flags or permissions:
 
 ~~~typescript
 const experimentalPage = PageBlueprint.make({
@@ -173,13 +173,13 @@ const experimentalPage = PageBlueprint.make({
 });
 ~~~
 
-Điều kiện có thể kết hợp bằng $all, $any và $not. Permission predicate có thể dùng dạng permission#action để kiểm tra action cụ thể. Điều kiện được đánh giá khi app tree được chuẩn bị; nếu feature flag hoặc permission thay đổi, cần chuẩn bị lại/reload app để cập nhật cây extension.
+Conditions can be combined with `$all`, `$any`, and `$not`. Permission predicates can use the `permission#action` format to check a specific action. Conditions are evaluated when the app tree is prepared; if feature flags or permissions change, the app must be re-prepared/reloaded to update the extension tree.
 
-Điều kiện hiển thị ở frontend không thay thế authorization ở backend. API và dữ liệu nhạy cảm vẫn phải được bảo vệ bằng permission policy ở server.
+Frontend visibility conditions do not replace backend authorization. Sensitive APIs and data must still be protected by server-side permission policies.
 
-## 7. Thêm page mới bằng PageBlueprint
+## 7. Adding a New Page with PageBlueprint
 
-Nếu nhu cầu là tạo page độc lập mới, dùng PageBlueprint.make():
+If your goal is creating a new standalone page, use `PageBlueprint.make()`:
 
 ~~~tsx
 import { PageBlueprint, createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -199,15 +199,15 @@ export default createFrontendPlugin({
 });
 ~~~
 
-Trong ví dụ, plugin operations cung cấp page có path /operations. Page được lazy-load thông qua loader, giúp chỉ tải component khi người dùng mở page.
+In this example, the `operations` plugin provides a page with path `/operations`. The page is lazy-loaded through `loader`, ensuring the component is fetched only when a user opens the page.
 
-Khi page thuộc một plugin do nhóm phát triển, đặt extension trong plugin đó. Nếu page là phần tùy biến riêng của app và không cần phát hành thành plugin độc lập, có thể đóng gói extension trong frontend module gắn với plugin app.
+When a page belongs to an internally developed plugin, place the extension inside that plugin. If the page is an app-specific customization that does not need to be distributed as an independent plugin, package the extension inside a frontend module attached to the `app` plugin.
 
-Page extension tự đăng ký với app routes và thường tạo navigation item từ title/icon của plugin. Không cần tự thêm một SidebarItem legacy chỉ để hiển thị page mới.
+Page extensions register themselves with app routes and typically generate navigation items from the plugin's title/icon. You do not need to manually add a legacy `SidebarItem` just to display the new page.
 
-## 8. Thêm extension riêng cho ứng dụng bằng frontend module
+## 8. Adding App-Specific Extensions with Frontend Modules
 
-Frontend module là một feature chứa các extension gắn với plugin đã cài. Ví dụ app cần thêm một page nội bộ ở cấp ứng dụng:
+A frontend module is a feature containing extensions attached to an installed plugin. For example, an app needing a custom app-level internal page:
 
 ~~~tsx
 import {
@@ -229,7 +229,7 @@ const platformRunbooksModule = createFrontendModule({
 });
 ~~~
 
-Cài module vào app:
+Install the module in the app:
 
 ~~~tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -242,13 +242,13 @@ const app = createApp({
 export default app.createRoot();
 ~~~
 
-pluginId là plugin mà module đóng góp extension vào. Plugin đó phải được cài trong app để module được nạp. Với extension app-level, dùng plugin ID app; với module bổ sung tab cho Catalog hoặc override Search, dùng ID plugin tương ứng.
+`pluginId` is the plugin to which the module contributes extensions. That plugin must be installed in the app for the module to load. For app-level extensions, use plugin ID `app`; for modules adding a tab to Catalog or overriding Search, use the corresponding plugin ID.
 
-Frontend module có thể gom nhiều extension cùng thuộc một plugin, có điều kiện if chung và có ownership riêng trong workspace.
+A frontend module can bundle multiple extensions belonging to the same plugin, share an `if` condition, and have dedicated ownership in the workspace.
 
-## 9. Dùng .make() hay .makeWithOverrides()?
+## 9. Using .make() or .makeWithOverrides()?
 
-.make() là lựa chọn đơn giản khi các tham số của blueprint đã đủ:
+`.make()` is the simplest choice when the blueprint's built-in parameters suffice:
 
 ~~~typescript
 const runbookPage = PageBlueprint.make({
@@ -259,7 +259,7 @@ const runbookPage = PageBlueprint.make({
 });
 ~~~
 
-Dùng .makeWithOverrides() khi cần thêm config schema, input hoặc logic tính tham số từ context. Ví dụ một page có layout grid hoặc rows và nhận thêm nội dung từ extension con:
+Use `.makeWithOverrides()` when you need to add a config schema, inputs, or logic computing parameters from context. For example, a page supporting `grid` or `rows` layout and accepting extra content from a child extension:
 
 ~~~tsx
 import { z } from 'zod';
@@ -294,15 +294,15 @@ const configurablePage = PageBlueprint.makeWithOverrides({
 });
 ~~~
 
-Ở đây blueprint factory gốc vẫn tạo Page extension; phần makeWithOverrides bổ sung setting và input trước khi chuyển tham số vào factory gốc. Dùng cách này khi đang tạo một extension mới từ blueprint nhưng muốn mở rộng contract của extension đó.
+Here the original blueprint factory still creates the Page extension; `makeWithOverrides` adds the setting and input before passing parameters to the original factory. Use this approach when creating a new extension from a blueprint while extending that extension's contract.
 
-makeWithOverrides không phải cách thay extension đã được cài từ plugin khác. Khi muốn sửa extension hiện có, hãy tìm extension gốc và dùng .override() hoặc plugin.withOverrides().
+`makeWithOverrides` is not how you replace an extension already installed by another plugin. To modify an existing extension, obtain the original extension and use `.override()` or `plugin.withOverrides()`.
 
-## 10. Override extension hiện có khi config không đủ
+## 10. Overriding Existing Extensions When Configuration Is Not Enough
 
-Mỗi extension tạo bằng createExtension hoặc blueprint đều có method .override(). Method này tạo extension mới có cùng identity để thay extension gốc khi cài trong cùng app; nó không sửa object extension ban đầu.
+Every extension created with `createExtension` or a blueprint has an `.override()` method. This method creates a new extension with the same identity to replace the original extension when installed in the same app; it does not mutate the original extension object.
 
-Ví dụ thay loader của Catalog page nhưng giữ route và phần cấu hình khác:
+Example replacing the Catalog page loader while keeping its route and other config:
 
 ~~~tsx
 import catalogPlugin from '@backstage/plugin-catalog/alpha';
@@ -319,13 +319,13 @@ const customCatalogPage = catalogPlugin
   });
 ~~~
 
-originalFactory cho phép giữ nguyên các output và hành vi gốc mà extension có thể cung cấp. Trong ví dụ, chỉ thay loader component. Nếu không cần thay đổi gì, có thể forward nguyên kết quả từ factory gốc.
+`originalFactory` allows you to preserve original outputs and behavior provided by the extension. In this example, only the loader component is replaced. If no changes are needed, you can forward the original factory output directly.
 
-Hãy giữ override nhỏ và có mục đích. Nếu chỉ đổi path, dùng config. Nếu cần thêm một page mới, tạo page extension riêng. Chỉ thay loader của Catalog page khi thật sự muốn thay implementation của chính page đó.
+Keep overrides small and purposeful. If only changing `path`, use config. If adding a new page, create a separate page extension. Only replace the Catalog page loader when you truly intend to replace that page's implementation.
 
-## 11. Giữ output và input gốc khi override
+## 11. Preserving Original Outputs and Inputs When Overriding
 
-Override factory có thể gọi originalFactory() để lấy output ban đầu rồi bổ sung hoặc thay output. Ví dụ thêm wrapper vào React element gốc:
+An override factory can call `originalFactory()` to obtain the initial output, then add to or replace outputs. For example, wrapping the original React element:
 
 ~~~tsx
 const decoratedExtension = originalExtension.override({
@@ -345,15 +345,15 @@ const decoratedExtension = originalExtension.override({
 });
 ~~~
 
-Khi cùng một extension data reference được trả về nhiều lần, output cuối cùng cho reference đó được sử dụng. Vì vậy, việc bổ sung output mới có thể thay output cũ nếu cùng reference; hãy hiểu contract của parent trước khi làm.
+When the same extension data reference is returned multiple times, the last output for that reference takes effect. Thus, appending a new output can replace an earlier output of the same reference; understand the parent's contract before doing so.
 
-Override có thể khai báo thêm input mới. Input cũ vẫn được giữ; factory override có thể đọc input mới và chuyển chúng vào component. Khi gọi factory gốc với context mới, cần forward các input gốc mà muốn giữ lại.
+An override can declare new inputs. Existing inputs are preserved; the override factory can read the new inputs and pass them into the component. When calling the original factory with a modified context, forward the original inputs you wish to retain.
 
-Nếu thay toàn bộ khai báo output, phải khai báo lại mọi output cần forward. Nếu bỏ một input khỏi context chuyển vào factory gốc, extension gốc sẽ không nhận input đó. Đây là nguyên nhân thường gây lỗi khi override một extension có nhiều child contributions.
+If you replace the entire output declaration, you must re-declare every output you need to forward. If you omit an input from the context passed to the original factory, the original extension will not receive that input. This is a common source of bugs when overriding extensions that accept multiple child contributions.
 
-## 12. Override cấu hình và tham số blueprint
+## 12. Overriding Configuration and Blueprint Parameters
 
-Khi extension được tạo từ blueprint, .override() có thể sửa các blueprint params đã truyền ban đầu. Ví dụ thay component loader nhưng giữ path:
+When an extension is created from a blueprint, `.override()` can modify the initially provided blueprint params. For example, replacing the component loader while keeping the path:
 
 ~~~tsx
 const originalPage = PageBlueprint.make({
@@ -372,17 +372,17 @@ const replacementPage = originalPage.override({
 });
 ~~~
 
-Có thể truyền params mới khi gọi originalFactory trong override factory. Các params mới được merge với params blueprint ban đầu.
+You can also pass new params when invoking `originalFactory` inside an override factory. New params are merged with the initial blueprint params.
 
-Override cũng có thể bổ sung config schema mới. Các field mới được merge với schema cũ; không khai báo lại field đã tồn tại. Khi truyền config mới vào originalFactory, lưu ý object config được truyền sẽ thay toàn bộ config đã xử lý của factory gốc, không tự merge với config cũ và không chạy lại default của schema.
+An override can also add new config schema fields. New fields merge with the existing schema; do not re-declare already existing fields. When passing a new config object to `originalFactory`, note that the passed config object replaces the entire processed config of the original factory—it does not merge automatically with the old config and does not re-apply schema defaults.
 
-Vì vậy, nếu override thay config context, hãy forward các giá trị gốc cần giữ và bổ sung giá trị mới một cách tường minh.
+Therefore, if an override replaces the config context, explicitly forward all original values you need to retain along with the new values.
 
-## 13. Cài override bằng plugin.withOverrides()
+## 13. Installing Overrides via plugin.withOverrides()
 
-Khi tùy chỉnh một plugin, plugin.withOverrides() tạo bản sao plugin với các extension bổ sung hoặc override. Đây là cách được khuyến nghị để cài extension override trong app.
+When customizing a plugin, `plugin.withOverrides()` creates a copy of the plugin with added or overridden extensions. This is the recommended way to install extension overrides in an app.
 
-Ví dụ override Catalog plugin:
+Example overriding the Catalog plugin:
 
 ~~~tsx
 import catalogPlugin from '@backstage/plugin-catalog/alpha';
@@ -401,45 +401,45 @@ const customizedCatalogPlugin = catalogPlugin.withOverrides({
 });
 ~~~
 
-Sau đó dùng customizedCatalogPlugin trong features của createApp, hoặc xuất nó từ package nội bộ để app import. Override extension được hợp nhất với các extension ban đầu của plugin.
+Then pass `customizedCatalogPlugin` to `features` in `createApp`, or export it from an internal package for the app to import. Overridden extensions merge with the plugin's original extensions.
 
-Có thể tạo extension mới bằng blueprint hoặc createExtension rồi đưa vào withOverrides. Nếu extension mới có cùng kind, namespace và name với extension hiện tại, nó tạo cùng extension ID và có thể override extension đó.
+You can create new extensions with blueprints or `createExtension` and pass them into `withOverrides`. If a new extension has the same kind, namespace, and name as an existing one, it forms the same extension ID and can override that extension.
 
-Nếu chỉ cần thêm một module tùy chỉnh mà không muốn tạo bản plugin mới, createFrontendModule({ pluginId, extensions }) cũng là lựa chọn phù hợp.
+If you only want to add a custom module without creating a modified plugin copy, `createFrontendModule({ pluginId, extensions })` is also an appropriate choice.
 
-## 14. Hiểu extension ID trước khi override
+## 14. Understanding Extension IDs Before Overriding
 
-Extension ID được hình thành từ kind, namespace và name. Dạng tổng quát:
+Extension IDs are formed from `kind`, `namespace`, and `name`. General format:
 
 ~~~text
 [kind:]namespace[/name]
 ~~~
 
-Ví dụ:
+Examples:
 
 | Kind | Namespace | Name | Extension ID |
 | --- | --- | --- | --- |
-| page | catalog | — | page:catalog |
-| page | search | — | page:search |
-| page | app | runbooks | page:app/runbooks |
-| entity-card | catalog | about | entity-card:catalog/about |
+| `page` | `catalog` | — | `page:catalog` |
+| `page` | `search` | — | `page:search` |
+| `page` | `app` | `runbooks` | `page:app/runbooks` |
+| `entity-card` | `catalog` | `about` | `entity-card:catalog/about` |
 
-Extension do plugin cung cấp thường lấy namespace mặc định từ plugin ID. Khi override, extension mới phải có đúng identity để được nhận diện là thay thế extension cũ.
+Extensions provided by a plugin default their namespace to the plugin ID. When overriding, the new extension must share the exact identity to be recognized as replacing the old extension.
 
-Không đổi tên extension một cách tùy tiện. Đổi namespace hoặc name có thể tạo extension mới thay vì override extension cũ, khiến app hiển thị cả hai page/card hoặc gặp xung đột route.
+Do not rename extensions arbitrarily. Changing the namespace or name creates a new extension instead of overriding the old one, causing the app to render both pages/cards or encounter route conflicts.
 
-Một app chỉ có thể có một extension cho mỗi ID. Nếu nhiều extension cùng ID được cài, kết quả có thể là lỗi hoặc một extension ghi đè extension còn lại theo quy tắc lựa chọn của app.
+An app can only have one extension per ID. If multiple extensions with the same ID are installed, the outcome can be an error or one extension overwriting the other according to app precedence rules.
 
-## 15. Kết hợp feature discovery và import tường minh
+## 15. Combining Feature Discovery and Explicit Imports
 
-Trong New Frontend System, app có thể tự phát hiện plugin từ package đã cài:
+In the New Frontend System, an app can automatically discover plugins from installed packages:
 
 ~~~yaml
 app:
   packages: all
 ~~~
 
-Với cấu hình này, plugin được thêm vào workspace có thể được tự động cài mà không cần import thủ công. Nếu cần kiểm soát chính xác feature nào được nạp hoặc app chưa bật feature discovery, có thể import plugin rõ ràng:
+With this configuration, plugins added to the workspace can be installed automatically without manual imports. When you need exact control over which features load or when feature discovery is disabled, import plugins explicitly:
 
 ~~~tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -452,52 +452,52 @@ const app = createApp({
 export default app.createRoot();
 ~~~
 
-Nếu cùng một plugin vừa được auto-discover vừa import tường minh, app deduplicate theo plugin ID và bản import tường minh được ưu tiên. Điều này quan trọng khi package còn export legacy plugin ở root nhưng phiên bản New Frontend System nằm ở subpath /alpha.
+If the same plugin is both auto-discovered and explicitly imported, the app deduplicates by plugin ID and gives precedence to the explicit import. This matters when a package exports a legacy plugin at the root while the New Frontend System version lives at the `/alpha` subpath.
 
-Trước khi viết override, xác nhận app đang nạp đúng plugin entrypoint. Nếu đang override plugin legacy trong khi app đã nạp bản /alpha, extension mới có thể không được sử dụng như mong đợi.
+Before writing an override, verify which plugin entrypoint the app is loading. If you override a legacy plugin while the app loads `/alpha`, the new extension will not take effect as expected.
 
-## 16. Ứng dụng old frontend system và giai đoạn hybrid
+## 16. Legacy Frontend System Apps and Hybrid Mode
 
-Các ví dụ PageBlueprint, createFrontendModule, app.extensions và plugin.withOverrides thuộc New Frontend System. Ứng dụng cũ dùng createApp từ @backstage/app-defaults, createRoutableExtension, route JSX và các helper legacy.
+Examples using `PageBlueprint`, `createFrontendModule`, `app.extensions`, and `plugin.withOverrides` belong to the New Frontend System. Legacy apps use `createApp` from `@backstage/app-defaults`, `createRoutableExtension`, JSX routes, and legacy helpers.
 
-Không áp dụng cú pháp app.extensions vào app cũ nếu app chưa chạy New Frontend System. Với app cũ:
+Do not apply `app.extensions` syntax to an app that is not yet running the New Frontend System. For legacy apps:
 
-- Kiểm tra plugin README và cách cài plugin legacy.
-- Route page thường được nối trong packages/app/src/App.tsx.
-- Entity page contributions thường được thêm vào EntityPage.tsx.
-- Plugin có thể cần createRoutableExtension và route refs.
-- Kiểm tra phiên bản plugin có hỗ trợ New Frontend System hay chưa.
+- Check the plugin README and legacy installation instructions.
+- Page routes are usually wired in `packages/app/src/App.tsx`.
+- Entity page contributions are usually added to `EntityPage.tsx`.
+- Plugins may require `createRoutableExtension` and route refs.
+- Check whether the plugin version supports the New Frontend System yet.
 
-Backstage hỗ trợ chuyển đổi theo hai giai đoạn: bật hybrid mode với thay đổi tối thiểu, sau đó dần chuyển plugin và route sang extension. Không nên duy trì hybrid lâu dài vì compatibility helpers và legacy support sẽ bị loại bỏ theo lộ trình framework.
+Backstage supports a two-phase migration: enable hybrid mode with minimal changes, then gradually move plugins and routes to extensions. Do not stay in hybrid mode long term because compatibility helpers and legacy support are scheduled for removal along the framework roadmap.
 
-Trong giai đoạn hybrid, feature discovery có thể phát hiện plugin mới nhưng route legacy cùng plugin ID vẫn có thể được ưu tiên. Khi chuyển một plugin, cần di chuyển đầy đủ các route của plugin đó, xác minh phiên bản mới hoạt động rồi mới xóa wiring legacy.
+During hybrid mode, feature discovery may detect new plugins while legacy routes sharing the same plugin ID still take precedence. When migrating a plugin, move all of its routes, verify the new version works, and then delete the legacy wiring.
 
-## 17. Các lỗi thường gặp khi chọn cơ chế
+## 17. Common Mistakes When Choosing a Mechanism
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| app.extensions không thay đổi giao diện | App đang dùng old frontend system hoặc sai extension ID | Xác minh frontend system và ID của extension |
-| Config bị từ chối | Field không có trong configSchema hoặc sai kiểu | Đọc schema và plugin README |
-| Extension mới không xuất hiện | Chưa cài module/plugin hoặc sai pluginId | Kiểm tra feature registration và plugin dependency |
-| Page bị trùng | Tạo extension mới nhưng identity trùng hoặc route legacy vẫn tồn tại | Kiểm tra extension ID, route và plugin registration |
-| Override không có tác dụng | Sai kind/namespace/name hoặc app nạp plugin khác entrypoint | Kiểm tra getExtension() và /alpha export |
-| Override làm mất child card/tab | Không forward input gốc | Chuyển tiếp input mà factory gốc cần |
-| Override làm mất output | Thay output declaration nhưng quên khai báo output gốc | Khai báo và forward các output cần giữ |
-| Config gốc bị mất sau override | Truyền config object mới thay cho config đã validate | Forward đầy đủ giá trị gốc cần dùng |
-| Module không được load | Plugin được module nhắm tới chưa cài | Cài plugin trước hoặc xác nhận feature discovery |
-| Permission-gated extension làm app không khởi động | Permission backend lỗi hoặc permission không được cấp | Kiểm tra policy/backend; điều kiện được đánh giá khi app tree chuẩn bị |
-| Page ẩn khỏi sidebar nhưng URL vẫn truy cập được | Chỉ ẩn nav item | Tắt page extension nếu muốn bỏ route; bảo vệ dữ liệu bằng backend authorization |
-| Plugin legacy vẫn xuất hiện | Feature discovery chọn default export cũ | Import /alpha entrypoint và kiểm tra precedence |
+| `app.extensions` does not change UI | App uses old frontend system or wrong extension ID | Verify frontend system and extension ID |
+| Config rejected | Field absent from `configSchema` or wrong type | Read schema and plugin README |
+| New extension does not appear | Module/plugin not installed or wrong `pluginId` | Check feature registration and plugin dependency |
+| Duplicate pages | Created a new extension with mismatched identity or legacy route remains | Check extension ID, routes, and plugin registration |
+| Override has no effect | Wrong kind/namespace/name or app loads a different plugin entrypoint | Check `getExtension()` and `/alpha` export |
+| Override drops child cards/tabs | Original inputs not forwarded | Forward inputs required by the original factory |
+| Override loses outputs | Replaced output declaration without re-declaring original outputs | Declare and forward required outputs |
+| Original config lost after override | Passed a new config object replacing validated config | Forward all original values needed |
+| Module not loaded | Target plugin not installed | Install target plugin or check feature discovery |
+| Permission-gated extension stops app startup | Permission backend error or permission denied | Check policy/backend; conditions evaluate when app tree is prepared |
+| Page hidden from sidebar but URL still reachable | Only hid nav item | Disable the page extension to remove the route; enforce backend authorization for data |
+| Legacy plugin still shows up | Feature discovery picks legacy default export | Import `/alpha` entrypoint and verify precedence |
 
-## 18. Bài thực hành: tùy biến portal bằng ba cơ chế
+## 18. Practice Lab: Customizing the Portal Using Three Mechanisms
 
-### Tình huống
+### Scenario
 
-DEVOPS_BACKSTAGE muốn đổi đường dẫn Tech Radar, thêm một trang runbook riêng và thay implementation của Catalog index bằng giao diện tùy chỉnh.
+DEVOPS_BACKSTAGE wants to change the Tech Radar path, add a custom runbooks page, and replace the Catalog index implementation with a custom UI.
 
-### Bước 1 — Đổi path Tech Radar bằng config
+### Step 1 — Change Tech Radar Path via Config
 
-Extension Tech Radar công bố setting path, vì vậy chỉ cần cấu hình:
+The Tech Radar extension exposes a `path` setting, so configuration alone is sufficient:
 
 ~~~yaml
 app:
@@ -507,9 +507,9 @@ app:
           path: /technology-radar
 ~~~
 
-Kiểm tra schema của phiên bản plugin trước khi dùng. Nếu một extension khác không có field path trong schema, không tự thêm field vào config rồi kỳ vọng framework chấp nhận.
+Check the plugin version's schema before using it. If another extension lacks a `path` field in its schema, do not add the field to config and expect the framework to accept it.
 
-### Bước 2 — Thêm page runbook độc lập bằng blueprint
+### Step 2 — Add a Standalone Runbooks Page via Blueprint
 
 ~~~tsx
 const runbooksPage = PageBlueprint.make({
@@ -526,9 +526,9 @@ const runbooksModule = createFrontendModule({
 });
 ~~~
 
-Đăng ký runbooksModule trong features của app và xác nhận route /runbooks hoạt động.
+Register `runbooksModule` in the app's `features` and verify the `/runbooks` route works.
 
-### Bước 3 — Override Catalog page khi cần thay implementation
+### Step 3 — Override the Catalog Page When Replacing Implementation
 
 ~~~tsx
 import catalogPlugin from '@backstage/plugin-catalog/alpha';
@@ -547,63 +547,63 @@ const customCatalog = catalogPlugin.withOverrides({
 });
 ~~~
 
-Đăng ký customCatalog thay cho plugin Catalog gốc trong features. Kiểm tra app không cài đồng thời hai bản Catalog độc lập và route cũ không còn xung đột.
+Register `customCatalog` in `features` instead of the original Catalog plugin. Ensure the app does not install two independent Catalog instances simultaneously and that old routes do not conflict.
 
-### Bước 4 — Xác minh
+### Step 4 — Verify
 
-- Kiểm tra page Catalog ở đường dẫn mới.
-- Kiểm tra page Runbooks xuất hiện trên navigation.
-- Kiểm tra Catalog index render implementation tùy chỉnh.
-- Kiểm tra các entity page, route liên kết và chức năng Catalog còn hoạt động.
-- Kiểm tra browser console và backend API khi tải page.
-- Kiểm tra app với feature discovery bật và tắt nếu hai cấu hình được hỗ trợ.
+- Verify the Catalog page at the new path.
+- Verify the Runbooks page appears in navigation.
+- Verify the Catalog index renders the custom implementation.
+- Verify entity pages, linked routes, and Catalog features still work.
+- Inspect browser console and backend API calls when loading pages.
+- Test the app with feature discovery both enabled and disabled if both setups are supported.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Config đổi field có trong schema | Extension nhận giá trị mới |
-| Config dùng field không có trong schema | Validation báo lỗi |
-| Blueprint tạo page mới với ID riêng | Page mới được cài độc lập |
-| Module gắn với plugin chưa được cài | Module không được nạp như mong đợi |
-| Override dùng đúng extension ID | Extension gốc được thay thế |
-| Override forward output/input gốc | Child contributions và contract được giữ |
-| Override thay output nhưng bỏ output cũ | Parent có thể mất dữ liệu cần thiết |
-| Feature discovery và import tường minh cùng plugin ID | Bản import tường minh được ưu tiên |
-| App dùng legacy frontend system | Cấu hình NFS không tự áp dụng |
-| Page chỉ bị ẩn khỏi nav | Route vẫn có thể tồn tại |
+| Config changes a field in schema | Extension receives the new value |
+| Config uses a field not in schema | Validation reports an error |
+| Blueprint creates a new page with unique ID | New page installs independently |
+| Module attaches to an uninstalled plugin | Module does not load as expected |
+| Override uses exact extension ID | Original extension is replaced |
+| Override forwards original outputs/inputs | Child contributions and contracts are preserved |
+| Override replaces outputs but drops original output | Parent loses required data |
+| Feature discovery and explicit import share plugin ID | Explicit import takes precedence |
+| App uses legacy frontend system | NFS config does not apply automatically |
+| Page only hidden from nav | Route may still exist |
 
-## 19. Checklist trước khi merge customization
+## 19. Pre-Merge Checklist for Customizations
 
-- [ ] Xác nhận app đang dùng New Frontend System, old system hay hybrid mode.
-- [ ] Xác định đúng plugin package và entrypoint được cài.
-- [ ] Đọc README/API của plugin và kiểm tra phiên bản.
-- [ ] Xác định extension ID từ kind, namespace, name.
-- [ ] Kiểm tra extension config schema trước khi thêm app.extensions.
-- [ ] Dùng config cho setting đã được công bố.
-- [ ] Dùng blueprint cho page, tab, card, API hoặc extension mới.
-- [ ] Dùng makeWithOverrides khi tạo extension mới từ blueprint và cần thêm config/input.
-- [ ] Dùng override khi cần thay extension hiện có ngoài khả năng config/input.
-- [ ] Dùng plugin.withOverrides để đóng gói plugin override.
-- [ ] Dùng frontend module khi thêm extension app-level hoặc module-specific.
-- [ ] Module pluginId trỏ tới plugin đã được cài.
-- [ ] Override giữ các input/output gốc cần thiết.
-- [ ] Config mới không vô tình xóa giá trị đã validate của factory gốc.
-- [ ] Không tạo nhiều extension trùng ID hoặc route.
-- [ ] Kiểm tra feature discovery và explicit import precedence.
-- [ ] Kiểm tra feature flag/permission predicate nếu có.
-- [ ] Không dùng điều kiện hiển thị frontend thay cho backend authorization.
-- [ ] Kiểm thử route, navigation, entity page và plugin interactions.
-- [ ] Có kế hoạch bỏ compatibility helper và legacy wiring nếu đang hybrid.
+- [ ] Confirm whether the app uses New Frontend System, old system, or hybrid mode.
+- [ ] Identify the exact plugin package and entrypoint installed.
+- [ ] Read the plugin README/API and check version compatibility.
+- [ ] Determine the extension ID from kind, namespace, and name.
+- [ ] Inspect the extension config schema before adding `app.extensions`.
+- [ ] Use config for settings already exposed.
+- [ ] Use blueprints for new pages, tabs, cards, APIs, or extensions.
+- [ ] Use `makeWithOverrides` when creating a new extension from a blueprint needing extra config/inputs.
+- [ ] Use `override` when replacing an existing extension beyond config/input capabilities.
+- [ ] Use `plugin.withOverrides` to package plugin overrides.
+- [ ] Use frontend modules when adding app-level or module-specific extensions.
+- [ ] Module `pluginId` points to an installed plugin.
+- [ ] Overrides preserve required original inputs/outputs.
+- [ ] New config does not accidentally wipe out validated values of the original factory.
+- [ ] No duplicate extension IDs or conflicting routes are introduced.
+- [ ] Verify feature discovery and explicit import precedence.
+- [ ] Test feature flag/permission predicates if applicable.
+- [ ] Do not rely on frontend visibility conditions in place of backend authorization.
+- [ ] Test routes, navigation, entity pages, and plugin interactions.
+- [ ] Have a plan to remove compatibility helpers and legacy wiring if in hybrid mode.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Frontend System: Extensions](https://backstage.io/docs/frontend-system/architecture/extensions/): cấu trúc extension, ID, inputs, outputs, config schema, disabled và conditions.
-- [Backstage — Extension Blueprints](https://backstage.io/docs/frontend-system/architecture/extension-blueprints/): make, makeWithOverrides và tạo blueprint.
-- [Backstage — Extension Overrides](https://backstage.io/docs/frontend-system/architecture/extension-overrides/): override factory, params, inputs, outputs và cài đặt override.
-- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): plugin creation, plugin.withOverrides, extension registration và feature discovery.
-- [Backstage — Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/): các blueprint có sẵn trong frontend framework và plugin packages.
-- [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/): cài plugin, feature discovery và cấu hình extension.
-- [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/): chọn customization mechanism và chuyển old frontend system sang hybrid/NFS.
+- [Backstage — Frontend System: Extensions](https://backstage.io/docs/frontend-system/architecture/extensions/): extension structure, IDs, inputs, outputs, config schemas, disabling, and conditions.
+- [Backstage — Extension Blueprints](https://backstage.io/docs/frontend-system/architecture/extension-blueprints/): `make`, `makeWithOverrides`, and creating blueprints.
+- [Backstage — Extension Overrides](https://backstage.io/docs/frontend-system/architecture/extension-overrides/): overriding factories, params, inputs, outputs, and installing overrides.
+- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): plugin creation, `plugin.withOverrides`, extension registration, and feature discovery.
+- [Backstage — Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/): built-in blueprints in the frontend framework and plugin packages.
+- [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/): installing plugins, feature discovery, and extension configuration.
+- [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/): choosing customization mechanisms and migrating old frontend systems to hybrid/NFS.
 
-> **Lưu ý phiên bản:** New Frontend System là mặc định của app Backstage mới, nhưng nhiều app hiện hữu vẫn dùng old frontend system hoặc hybrid mode. Cú pháp, blueprint export và plugin entrypoint cần được đối chiếu với version trong lockfile. Bài tập trung vào New Frontend System; phần legacy chỉ mô tả ranh giới tương thích và hướng migration.
+> **Version note:** The New Frontend System is the default for new Backstage apps, though many existing apps still use the old frontend system or hybrid mode. Syntax, blueprint exports, and plugin entrypoints should be verified against the versions in your lockfile. This lesson focuses on the New Frontend System; legacy notes only describe compatibility boundaries and migration paths.

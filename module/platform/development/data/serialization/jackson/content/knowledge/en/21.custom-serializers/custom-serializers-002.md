@@ -1,14 +1,14 @@
-# Thiết kế serializer cho một kiểu giá trị nghiệp vụ
+# Designing a Serializer for a Business Value Type
 
-Trong ứng dụng Java, nhiều kiểu dữ liệu đại diện cho khái niệm nghiệp vụ có quy tắc riêng: tiền tệ (`Money`), khoảng thời gian (`DateRange`), số điện thoại (`PhoneNumber`), mã đơn hàng hoặc tọa độ. Những kiểu này thường được thiết kế thành value object để bảo vệ invariant và cung cấp hành vi có ý nghĩa.
+In Java applications, many data types represent business concepts with their own rules: money (`Money`), date ranges (`DateRange`), phone numbers (`PhoneNumber`), order codes, or coordinates. These types are often designed as value objects to protect invariants and provide meaningful behavior.
 
-Khi đưa value object vào JSON, cấu trúc Java không phải lúc nào cũng là cấu trúc JSON mà API muốn công bố. Một kiểu `Money` có thể được biểu diễn thành object gồm số tiền và mã tiền tệ, thành chuỗi `"125000.50 VND"`, hoặc thành một cấu trúc khác theo hợp đồng. Nếu cách ánh xạ mặc định của Jackson không đáp ứng hợp đồng, có thể viết custom serializer.
+When serializing value objects to JSON, the Java structure is not always the JSON structure an API wants to expose. A `Money` type might be represented as an object containing an amount and a currency code, as a string `"125000.50 VND"`, or as another structure defined by the contract. When Jackson's default mapping does not satisfy the contract, you can write a custom serializer.
 
-Jackson cung cấp `JsonSerializer<T>` và lớp tiện ích `StdSerializer<T>` để định nghĩa cách ghi một giá trị Java thành JSON. Serializer dùng `JsonGenerator` để ghi token và `SerializerProvider` để truy cập các serializer/dịch vụ của Databind. Sau đó, serializer được gắn bằng `@JsonSerialize` hoặc đăng ký qua module như `SimpleModule`.
+Jackson provides `JsonSerializer<T>` and the convenience base class `StdSerializer<T>` to define how a Java value is written as JSON. A serializer uses `JsonGenerator` to write tokens and `SerializerProvider` to access Databind serializers and services. The serializer is then attached using `@JsonSerialize` or registered through a module such as `SimpleModule`.
 
-## 1. Khi nào cần custom serializer?
+## 1. When is a custom serializer needed?
 
-Giả sử ứng dụng có value object `Money`:
+Suppose an application has a `Money` value object:
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency) {
@@ -19,7 +19,7 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Kiểu này mang hai thông tin: số tiền và loại tiền. Nó có thể xuất hiện trong nhiều domain object:
+This type carries two pieces of information: the amount and the currency. It can appear in multiple domain objects:
 
 ~~~java
 public class InvoiceResponse {
@@ -27,13 +27,13 @@ public class InvoiceResponse {
     private Money total;
     private Money tax;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Nếu không có cấu hình riêng, Jackson có thể serialize `Money` dựa trên các property mà nó nhận diện từ record hoặc class. Điều đó có thể tạo ra JSON phù hợp về mặt kỹ thuật nhưng chưa chắc phù hợp với hợp đồng API.
+Without custom configuration, Jackson can serialize `Money` based on the properties it discovers from the record or class. That may produce technically valid JSON that does not necessarily fit the API contract.
 
-Ví dụ API muốn:
+For example, the API might want:
 
 ~~~json
 {
@@ -49,22 +49,22 @@ Ví dụ API muốn:
 }
 ~~~
 
-Custom serializer hữu ích khi:
+A custom serializer is useful when:
 
-- JSON cần có cấu trúc khác với property Java mặc định.
-- Một value object cần được biểu diễn thống nhất ở nhiều DTO.
-- Cần chuẩn hóa định dạng, ví dụ mã tiền tệ viết hoa hoặc timestamp theo hợp đồng.
-- Cần ẩn chi tiết nội bộ của value object khỏi JSON.
-- Cần ghi một giá trị dưới dạng scalar hoặc object có cấu trúc riêng.
-- Cần áp dụng quy tắc serialization chuyên biệt mà annotation đơn giản không diễn đạt được.
+- JSON needs a different structure from the default Java properties.
+- A value object needs a consistent representation across multiple DTOs.
+- Formatting needs to be normalized, such as uppercase currency codes or contract-defined timestamps.
+- Internal details of a value object need to be hidden from JSON.
+- A value needs to be written as a scalar or a custom-structured object.
+- Specialized serialization rules need to be applied that simple annotations cannot express.
 
-Không nên viết serializer chỉ để thay đổi một tên field đơn giản nếu `@JsonProperty` đã giải quyết được. Serializer tùy biến tạo thêm mã cần kiểm thử và bảo trì; chỉ dùng khi hợp đồng biểu diễn thực sự cần logic riêng.
+Do not write a serializer solely to change a simple field name if `@JsonProperty` already solves it. Custom serializers introduce code that requires testing and maintenance; use them only when the representation contract genuinely needs custom logic.
 
-## 2. Xác định hợp đồng JSON trước khi viết code
+## 2. Define the JSON contract before writing code
 
-Trước khi triển khai serializer, hãy quyết định JSON phải biểu diễn điều gì. Cùng một `Money` có nhiều hình thức hợp lệ nhưng không tương đương.
+Before implementing a serializer, decide what the JSON should represent. The same `Money` can have multiple valid, non-equivalent forms.
 
-### 2.1. Dạng object
+### 2.1. Object form
 
 ~~~json
 {
@@ -73,17 +73,17 @@ Trước khi triển khai serializer, hãy quyết định JSON phải biểu di
 }
 ~~~
 
-Ưu điểm là tên field rõ nghĩa, dễ mở rộng thêm metadata như đơn vị hoặc nguồn quy đổi. Consumer có thể kiểm tra từng trường. Đây là lựa chọn phù hợp cho API nghiệp vụ cần mô tả rõ giá trị và loại tiền.
+The advantage is clear field names that are easy to extend with metadata such as units or conversion sources. Consumers can inspect each field individually. This is a good choice for business APIs that need to describe both value and currency explicitly.
 
-### 2.2. Dạng chuỗi
+### 2.2. String form
 
 ~~~json
 "125000.50 VND"
 ~~~
 
-Dạng này ngắn gọn, dễ hiển thị, nhưng consumer phải parse chuỗi theo một format cụ thể. Nếu thay đổi dấu phân cách, quy ước dấu thập phân hoặc vị trí mã tiền tệ, hợp đồng có thể bị ảnh hưởng.
+This form is concise and easy to display, but consumers must parse the string according to a specific format. Changing the separator, decimal convention, or currency code position can break the contract.
 
-### 2.3. Dạng số JSON
+### 2.3. JSON number form
 
 ~~~json
 {
@@ -92,13 +92,13 @@ Dạng này ngắn gọn, dễ hiển thị, nhưng consumer phải parse chuỗ
 }
 ~~~
 
-JSON number thuận tiện cho nhiều client, nhưng một số nền tảng như JavaScript thường parse number thành kiểu dấu phẩy động binary64. Giá trị tài chính có thể mất độ chính xác ở phía consumer. Nếu yêu cầu giữ chính xác thập phân xuyên nền tảng, biểu diễn amount bằng chuỗi thập phân là một lựa chọn an toàn hơn; nếu hợp đồng bắt buộc number, cần tài liệu hóa miền giá trị và độ chính xác.
+JSON numbers are convenient for many clients, though some platforms such as JavaScript typically parse numbers into binary64 floating-point values. Financial values may lose precision on the consumer side. If cross-platform decimal precision must be preserved, representing `amount` as a decimal string is a safer option; if the contract requires a number, document the value range and precision.
 
-Trong bài này, serializer dùng object với `amount` là chuỗi thập phân và `currency` là mã ISO 4217. Đây là quyết định hợp đồng cho ví dụ, không phải quy tắc bắt buộc của Jackson hay mọi API.
+In this article, the serializer uses an object with `amount` as a decimal string and `currency` as an ISO 4217 code. This is a contract choice for the example, not a mandatory rule of Jackson or every API.
 
-## 3. Viết serializer bằng StdSerializer
+## 3. Writing a serializer with StdSerializer
 
-Jackson có thể triển khai trực tiếp `JsonSerializer<Money>`. Trong thực tế, `StdSerializer<Money>` thường tiện hơn vì cung cấp sẵn kiểu đích và một số hành vi nền tảng.
+You can implement `JsonSerializer<Money>` directly in Jackson. In practice, `StdSerializer<Money>` is often more convenient because it provides the target type and foundational behavior out of the box.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -131,27 +131,27 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `extends StdSerializer<Money>` khai báo serializer dành cho kiểu `Money`.
-- `super(Money.class)` cung cấp kiểu Java mà serializer xử lý.
-- `serialize(...)` được Jackson gọi khi cần ghi một giá trị `Money` khác null.
-- `JsonGenerator` ghi cấu trúc JSON theo thứ tự token.
-- `SerializerProvider` chứa ngữ cảnh serialization và các serializer đã đăng ký; ví dụ này chưa cần gọi trực tiếp provider.
-- `toPlainString()` tạo chuỗi thập phân không dùng ký pháp số mũ, giúp hợp đồng ví dụ dễ đọc.
-- `Currency.getCurrencyCode()` trả mã tiền tệ như `VND`, `USD`, `EUR`.
+- `extends StdSerializer<Money>` declares a serializer for the `Money` type.
+- `super(Money.class)` supplies the Java type handled by the serializer.
+- `serialize(...)` is invoked by Jackson when it needs to write a non-null `Money` value.
+- `JsonGenerator` writes the JSON structure in token order.
+- `SerializerProvider` holds the serialization context and registered serializers; this example does not need to call the provider directly yet.
+- `toPlainString()` produces a decimal string without scientific notation, making the example contract easy to read.
+- `Currency.getCurrencyCode()` returns currency codes such as `VND`, `USD`, or `EUR`.
 
-Với `BigDecimal`, không nên gọi `doubleValue()` rồi ghi thành số dấu phẩy động nếu cần giữ chính xác. Nếu hợp đồng muốn JSON number thay vì chuỗi, có thể thay cách ghi amount bằng:
+With `BigDecimal`, avoid calling `doubleValue()` and writing a floating-point number if precision must be preserved. If the contract wants a JSON number instead of a string, you can change how `amount` is written to:
 
 ~~~java
 generator.writeNumberField("amount", value.amount());
 ~~~
 
-`JsonGenerator` tự escape chuỗi và ghi token đúng cấu trúc. Không tự ghép JSON bằng nối chuỗi hoặc `writeRaw()` cho dữ liệu nghiệp vụ; làm vậy dễ tạo JSON không hợp lệ hoặc bỏ sót escaping.
+`JsonGenerator` automatically escapes strings and writes structurally valid tokens. Do not assemble JSON manually via string concatenation or `writeRaw()` for business data; doing so risks invalid JSON or missed escaping.
 
-## 4. Gắn serializer bằng @JsonSerialize
+## 4. Attaching a serializer with @JsonSerialize
 
-Có thể gắn serializer ngay trên kiểu value object:
+You can attach the serializer directly on the value object type:
 
 ~~~java
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -165,9 +165,9 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Khi Jackson gặp `Money`, annotation chỉ định serializer cần dùng. Cách này phù hợp khi kiểu `Money` do ứng dụng sở hữu và một biểu diễn JSON duy nhất được dùng ở mọi nơi.
+When Jackson encounters `Money`, the annotation specifies which serializer to use. This approach works well when `Money` is owned by the application and a single JSON representation is used everywhere.
 
-Cũng có thể đặt annotation trên property nếu chỉ một thuộc tính cần serializer riêng:
+You can also place the annotation on a property if only one attribute needs a custom serializer:
 
 ~~~java
 public class InvoiceResponse {
@@ -178,11 +178,11 @@ public class InvoiceResponse {
 }
 ~~~
 
-Trong ví dụ, `total` dùng serializer tùy biến; `internalCalculation` vẫn theo quy tắc serializer đang áp dụng cho kiểu `Money` ở nơi khác. Hãy tránh tạo nhiều biểu diễn khác nhau cho cùng một value object nếu hợp đồng không có lý do rõ ràng.
+In this example, `total` uses the custom serializer; `internalCalculation` still follows whatever serialization rule applies to `Money` elsewhere. Avoid creating multiple different representations for the same value object unless the contract has a clear reason.
 
-## 5. Đăng ký serializer bằng SimpleModule
+## 5. Registering a serializer with SimpleModule
 
-Nếu không muốn sửa class `Money`, hoặc muốn gom quy tắc serialization vào cấu hình Jackson, hãy đăng ký serializer qua module:
+If you do not want to modify the `Money` class, or want to centralize serialization rules in Jackson configuration, register the serializer through a module:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -195,9 +195,9 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(moneyModule);
 ~~~
 
-Sau khi đăng ký, các property kiểu `Money` được xử lý bằng `MoneySerializer` theo cấu hình module.
+Once registered, properties of type `Money` are handled by `MoneySerializer` according to the module configuration.
 
-Có thể dùng `JsonMapper` builder:
+You can use the `JsonMapper` builder:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -205,21 +205,21 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-### 5.1. Khi nào dùng annotation, khi nào dùng module?
+### 5.1. When to use annotations vs. modules?
 
-| Tiêu chí | `@JsonSerialize` | `SimpleModule` |
+| Criterion | `@JsonSerialize` | `SimpleModule` |
 |---|---|---|
-| Vị trí cấu hình | Trên class hoặc property | Tại cấu hình mapper |
-| Có cần sửa class nguồn? | Có nếu đặt trên class; không nếu đặt trên property của DTO | Không |
-| Tác động | Kiểu hoặc property được gắn annotation | Các mapper đăng ký module |
-| Phù hợp | Kiểu thuộc ứng dụng, có một quy tắc cố định | Kiểu bên thứ ba hoặc chính sách theo ứng dụng/tích hợp |
-| Khả năng tái sử dụng | Annotation đi cùng class/property | Module có thể dùng ở nhiều mapper |
+| Configuration location | On class or property | In mapper configuration |
+| Need to edit source class? | Yes if placed on class; no if placed on a DTO property | No |
+| Scope of effect | Annotated type or property | Mappers that register the module |
+| Best suited for | Application-owned types with a single fixed rule | Third-party types or per-application/per-integration policies |
+| Reusability | Annotation travels with the class/property | Module can be reused across multiple mappers |
 
-Hãy chọn một nơi làm nguồn cấu hình rõ ràng. Nếu annotation trên kiểu và module cùng đăng ký serializer cho một kiểu, cần kiểm thử serializer thực tế được chọn trong cấu hình của dự án; tránh để nhiều cơ chế cùng định nghĩa một hợp đồng mà không có chủ đích.
+Pick one clear source of configuration. If both a type-level annotation and a module register a serializer for the same type, test which serializer is actually selected in your project's configuration; avoid having multiple mechanisms define the same contract unintentionally.
 
-### 5.2. Đăng ký trong Spring Boot
+### 5.2. Registering in Spring Boot
 
-Với Spring Boot, có thể cung cấp module bean để mapper do framework quản lý tự đăng ký:
+With Spring Boot, you can provide a `Module` bean so the framework-managed mapper registers it automatically:
 
 ~~~java
 import com.fasterxml.jackson.databind.Module;
@@ -238,32 +238,32 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Spring Boot thường tự phát hiện các bean `Module` và đăng ký vào `ObjectMapper` được auto-configure. Cách tích hợp cụ thể có thể phụ thuộc phiên bản Boot và cách ứng dụng đã tùy chỉnh mapper. Không tạo `new ObjectMapper()` trong controller chỉ để sử dụng serializer, vì mapper đó có thể thiếu module và chính sách chung của ứng dụng.
+Spring Boot typically discovers `Module` beans and registers them with the auto-configured `ObjectMapper`. Exact integration details can depend on the Boot version and how the application customizes its mapper. Do not instantiate `new ObjectMapper()` inside a controller just to use a serializer, as that mapper may lack application-wide modules and policies.
 
-## 6. Dùng SerializerProvider khi cần serialize giá trị lồng nhau
+## 6. Using SerializerProvider to serialize nested values
 
-Một serializer nghiệp vụ có thể cần ghi thêm giá trị thuộc kiểu khác. Thay vì tự tạo serializer hoặc chuyển thành chuỗi thủ công, hãy dùng `SerializerProvider` để ủy quyền cho Jackson:
+A business serializer may need to write additional values of other types. Instead of instantiating serializers manually or converting them to strings by hand, use `SerializerProvider` to delegate to Jackson:
 
 ~~~java
 provider.defaultSerializeValue(value.someNestedValue(), generator);
 ~~~
 
-Phương thức này sử dụng serializer phù hợp đã đăng ký cho giá trị lồng nhau. Nếu giá trị là null, provider dùng null serializer mặc định.
+This method uses the appropriate registered serializer for the nested value. If the value is null, the provider uses the default null serializer.
 
-Ví dụ một value object phức tạp có trường `effectiveAt`:
+For example, a complex value object with an `effectiveAt` field:
 
 ~~~java
 generator.writeFieldName("effectiveAt");
 provider.defaultSerializeValue(value.effectiveAt(), generator);
 ~~~
 
-Nếu `effectiveAt` là `Instant`, mapper cần có module Java Time phù hợp và cấu hình định dạng đúng. Custom serializer không nên tự format mọi kiểu con bằng `toString()` vì có thể phá vỡ naming strategy, date format hoặc serializer chuyên biệt của ứng dụng.
+If `effectiveAt` is an `Instant`, the mapper needs an appropriate Java Time module and formatting configuration. A custom serializer should not manually format every nested type with `toString()`, as that can bypass naming strategies, date formats, or specialized application serializers.
 
-## 7. Xử lý null đúng cách
+## 7. Handling null properly
 
-Jackson thường không gọi phương thức `serialize()` của serializer giá trị cho property null. Việc ghi null được xử lý bởi null serializer của `SerializerProvider` và chính sách null của property/container.
+Jackson normally does not call a value serializer's `serialize()` method for a null property. Writing null is handled by `SerializerProvider`'s null serializer and the property/container's null policy.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class InvoiceResponse {
@@ -271,17 +271,17 @@ public class InvoiceResponse {
 }
 ~~~
 
-Nếu `total == null`, Jackson thường ghi `"total": null` theo chính sách mặc định. Nếu ứng dụng dùng `@JsonInclude(Include.NON_NULL)`, property có thể bị bỏ khỏi JSON.
+If `total == null`, Jackson normally writes `"total": null` under the default policy. If the application uses `@JsonInclude(Include.NON_NULL)`, the property may be omitted from the JSON.
 
-Không cần viết `if (value == null)` trong `MoneySerializer.serialize()` cho luồng thông thường, vì serializer được gọi với giá trị khác null. Nếu code tự ghi giá trị con có thể null, hãy dùng:
+You do not need to write `if (value == null)` inside `MoneySerializer.serialize()` for the normal flow, because the serializer is called with a non-null value. If your code manually writes a nested value that might be null, use:
 
 ~~~java
 provider.defaultSerializeNull(generator);
 ~~~
 
-hoặc để `defaultSerializeValue()` xử lý null.
+or let `defaultSerializeValue()` handle null.
 
-Null và một `Money` có amount bằng zero là hai trường hợp khác nhau:
+Null and a `Money` with a zero amount are two different cases:
 
 ~~~json
 {
@@ -289,7 +289,7 @@ Null và một `Money` có amount bằng zero là hai trường hợp khác nhau
 }
 ~~~
 
-khác với:
+is different from:
 
 ~~~json
 {
@@ -300,28 +300,28 @@ khác với:
 }
 ~~~
 
-Đừng biến null thành zero trong serializer nếu hợp đồng nghiệp vụ không quy định rõ. Serializer nên biểu diễn giá trị; việc thiếu, null hay zero phải được quyết định ở domain và DTO.
+Do not turn null into zero inside a serializer unless the business contract explicitly specifies it. A serializer should represent values; whether something is absent, null, or zero must be decided in the domain and DTO layers.
 
-## 8. Giữ serializer không trạng thái và an toàn khi dùng nhiều thread
+## 8. Keeping serializers stateless and thread-safe
 
-`ObjectMapper` thường được chia sẻ giữa nhiều request. Serializer được đăng ký trong mapper cũng có thể được gọi đồng thời từ nhiều thread. Vì vậy, serializer nên không trạng thái (stateless): không giữ dữ liệu của lần serialize trước trong field mutable.
+`ObjectMapper` is typically shared across many requests. Serializers registered in the mapper can also be called concurrently from multiple threads. Therefore, a serializer should be stateless: do not store data from previous serializations in mutable fields.
 
-Không nên giữ một `StringBuilder` mutable dùng chung trong serializer. Nếu cần biến tạm, tạo biến local bên trong `serialize()`:
+Avoid keeping a shared mutable `StringBuilder` in a serializer. When temporary variables are needed, create local variables inside `serialize()`:
 
 ~~~java
 String amountText = value.amount().toPlainString();
 generator.writeStringField("amount", amountText);
 ~~~
 
-Không lưu `JsonGenerator`, object đang serialize hoặc request context vào field serializer. Nếu cần thông tin theo property/request, hãy dùng cơ chế contextual hoặc inject/configure serializer theo thiết kế thread-safe.
+Do not store `JsonGenerator`, the object being serialized, or request context in serializer fields. If per-property or per-request information is needed, use the contextual mechanism or pass/configure the serializer in a thread-safe design.
 
-## 9. Serializer theo ngữ cảnh với ContextualSerializer
+## 9. Property-contextual serializers with ContextualSerializer
 
-Một số kiểu cần format khác nhau theo property. Ví dụ `Money` có thể được hiển thị theo dạng chuỗi ở một field nhưng theo object ở field khác, hoặc scale/đơn vị phụ thuộc annotation. Khi đó, một serializer cố định có thể chưa đủ.
+Some types need different formats depending on the property. For example, `Money` might be displayed as a string on one field and as an object on another, or its scale/unit might depend on an annotation. In such cases, a single fixed serializer may not be enough.
 
-Jackson có `ContextualSerializer`, cho phép serializer nhận metadata của property đang sử dụng nó và tạo một instance phù hợp.
+Jackson provides `ContextualSerializer`, allowing a serializer to inspect metadata on the property using it and return a properly configured instance.
 
-Ví dụ annotation tùy chỉnh khai báo format:
+Example custom annotation declaring the format:
 
 ~~~java
 @Target({ElementType.FIELD, ElementType.METHOD})
@@ -336,7 +336,7 @@ public @interface MoneyFormat {
 }
 ~~~
 
-Serializer contextual có thể đọc annotation từ `BeanProperty` trong `createContextual(...)`, rồi trả về instance cấu hình theo style:
+A contextual serializer can read the annotation from `BeanProperty` inside `createContextual(...)`, then return an instance configured with that style:
 
 ~~~java
 public final class ContextualMoneySerializer
@@ -395,20 +395,20 @@ public final class ContextualMoneySerializer
 }
 ~~~
 
-Phác thảo này cần các import Jackson (`BeanProperty`, `JsonSerializer`, `ContextualSerializer`, `JsonGenerator`, `SerializerProvider`, `StdSerializer`) và import annotation Java. Sau đó có thể đặt `@MoneyFormat(MoneyFormat.Style.STRING)` trên property cần dạng chuỗi.
+This sketch requires the Jackson imports (`BeanProperty`, `JsonSerializer`, `ContextualSerializer`, `JsonGenerator`, `SerializerProvider`, `StdSerializer`) and Java annotation imports. You can then place `@MoneyFormat(MoneyFormat.Style.STRING)` on a property that requires string format.
 
-Điểm quan trọng:
+Key points:
 
-- `createContextual()` có thể được gọi trong quá trình Jackson resolve serializer cho property.
-- Không sửa instance dùng chung; trả về instance mới bất biến chứa style được chọn.
-- `property` có thể null trong một số ngữ cảnh root hoặc khi không có property cụ thể; luôn xử lý trường hợp này.
-- Nếu chỉ có một format toàn hệ thống, không cần contextual serializer; `StdSerializer` đơn giản dễ bảo trì hơn.
+- `createContextual()` may be called when Jackson resolves the serializer for a property.
+- Do not mutate a shared instance; return a new immutable instance holding the selected style.
+- `property` can be null in some root contexts or when there is no specific property; always handle that case.
+- If there is only one system-wide format, a contextual serializer is unnecessary; a plain `StdSerializer` is easier to maintain.
 
-## 10. Serializer không tự cung cấp deserializer
+## 10. A serializer does not automatically provide a deserializer
 
-Custom serializer chỉ định cách ghi Java thành JSON. Nó không tự định nghĩa cách đọc JSON trở lại thành value object.
+A custom serializer only defines how Java is written to JSON. It does not define how JSON is read back into a value object.
 
-Nếu API cần round-trip `Money`, cần có deserializer tương ứng hoặc một cơ chế creator mà Jackson có thể dùng. Có thể đăng ký cả hai trong module:
+If the API needs round-tripping for `Money`, you need a corresponding deserializer or a creator mechanism Jackson can use. Both can be registered in the module:
 
 ~~~java
 SimpleModule moneyModule = new SimpleModule("MoneyModule");
@@ -416,7 +416,7 @@ moneyModule.addSerializer(Money.class, new MoneySerializer());
 moneyModule.addDeserializer(Money.class, new MoneyDeserializer());
 ~~~
 
-`MoneyDeserializer` phải xác thực `amount` và `currency`, parse `BigDecimal` và tra cứu mã tiền tệ hợp lệ. Nếu JSON dùng amount dạng chuỗi:
+`MoneyDeserializer` must validate `amount` and `currency`, parse `BigDecimal`, and look up a valid currency code. If the JSON uses a string amount:
 
 ~~~java
 BigDecimal amount = new BigDecimal(amountNode.textValue());
@@ -424,31 +424,31 @@ Currency currency = Currency.getInstance(currencyNode.textValue());
 return new Money(amount, currency);
 ~~~
 
-Không nên cho rằng serialize và deserialize luôn là hai thao tác đối xứng tự động. Hãy xác định rõ:
+Do not assume serialization and deserialization are always automatically symmetric. Clearly define:
 
-- JSON có chấp nhận amount dạng number hay chỉ string?
-- Có chấp nhận khoảng trắng hoặc dấu phân cách khác không?
-- Mã currency có phân biệt hoa/thường không?
-- Currency không hợp lệ được báo lỗi như thế nào?
-- Scale có được giữ nguyên hay chuẩn hóa theo quy tắc nghiệp vụ?
-- Có chấp nhận null hay không?
+- Does JSON accept numeric amounts or only strings?
+- Are whitespace or alternative separators allowed?
+- Is the currency code case-sensitive?
+- How are invalid currencies reported?
+- Is scale preserved or normalized according to business rules?
+- Is null accepted?
 
-Nếu ứng dụng chỉ trả response và không bao giờ nhận `Money` từ JSON, custom serializer đơn lẻ có thể đủ. Nếu dùng kiểu này trong request DTO, cần kiểm thử cả chiều đọc.
+If the application only returns responses and never accepts `Money` from JSON, a standalone custom serializer may suffice. If the type is used in request DTOs, test the reading direction as well.
 
-## 11. Kiểm tra invariant trước khi serialize
+## 11. Enforcing invariants before serialization
 
-Value object nên bảo vệ invariant ngay từ lúc tạo. Ví dụ `Money` không cho phép amount hoặc currency null. Các quy tắc như scale tối đa, làm tròn, số tiền âm có được phép hay không cần nằm ở domain constructor/factory hoặc nghiệp vụ.
+Value objects should protect invariants upon construction. For instance, `Money` disallows null `amount` or `currency`. Rules such as maximum scale, rounding, and whether negative amounts are permitted belong in domain constructors/factories or business logic.
 
-Serializer không nên âm thầm sửa dữ liệu:
+A serializer should not silently alter data:
 
 ~~~java
-// Không nên tự ý làm tròn trong serializer.
+// Avoid arbitrarily rounding inside a serializer.
 BigDecimal normalized = value.amount().setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Việc làm tròn có thể thay đổi giá trị nghiệp vụ. Nếu hợp đồng yêu cầu hai chữ số thập phân, hãy xác định rõ domain có lưu scale cố định hay serializer chỉ định dạng theo một quy tắc đã thống nhất. Nếu có làm tròn, phải có chính sách và test riêng.
+Rounding can change business values. If the contract requires two decimal places, clarify whether the domain stores a fixed scale or the serializer merely formats according to an agreed rule. If rounding is performed, it must have an explicit policy and dedicated tests.
 
-Nếu value object không hợp lệ, hãy để constructor/factory từ chối trước khi serializer được gọi. Nếu vẫn có thể nhận trạng thái không hợp lệ do legacy code hoặc reflection, serializer có thể ném lỗi ánh xạ thay vì phát JSON sai:
+If a value object is invalid, let the constructor/factory reject it before the serializer is ever called. If an invalid state can still arrive due to legacy code or reflection, the serializer can throw a mapping exception rather than emitting invalid JSON:
 
 ~~~java
 if (value.amount() == null || value.currency() == null) {
@@ -459,41 +459,41 @@ if (value.amount() == null || value.currency() == null) {
 }
 ~~~
 
-Với record có compact constructor và `Objects.requireNonNull`, kiểm tra này thường đã được thực hiện từ lúc tạo object.
+With a record having a compact constructor and `Objects.requireNonNull`, this check is normally already enforced when the object is created.
 
-## 12. Không tự tạo ObjectMapper bên trong serializer
+## 12. Do not instantiate ObjectMapper inside a serializer
 
-Một anti-pattern là gọi `new ObjectMapper()` trong `serialize()` để serialize một field con:
+An anti-pattern is calling `new ObjectMapper()` inside `serialize()` to serialize a nested field:
 
 ~~~java
-// Không nên.
+// Avoid this.
 String nestedJson = new ObjectMapper().writeValueAsString(value.details());
 generator.writeStringField("details", nestedJson);
 ~~~
 
-Vấn đề:
+Problems:
 
-- Tạo mapper mới lặp lại, gây chi phí và bỏ qua cấu hình ứng dụng.
-- Có thể thiếu module, naming strategy, serializer hoặc date format.
-- JSON con bị ghi thành một chuỗi chứa JSON thay vì object JSON lồng nhau.
-- Dễ tạo vòng serialize lồng nhau khó kiểm soát.
+- Repeatedly creates new mappers, incurring overhead and bypassing application configuration.
+- May miss modules, naming strategies, serializers, or date formats.
+- Writes the nested JSON as a string containing JSON instead of a nested JSON object.
+- Easily creates hard-to-control nested serialization loops.
 
-Hãy ghi cấu trúc trực tiếp bằng generator hoặc ủy quyền cho provider:
+Write the structure directly with the generator or delegate to the provider:
 
 ~~~java
 generator.writeFieldName("details");
 provider.defaultSerializeValue(value.details(), generator);
 ~~~
 
-Nếu cần một kiểu đích cụ thể, dùng serializer phù hợp đã được resolve từ provider thay vì tự tạo mapper độc lập.
+If a specific target type is needed, use the appropriate serializer resolved from the provider instead of creating a standalone mapper.
 
-## 13. Tôn trọng naming, escaping và cấu trúc JSON
+## 13. Respect naming, escaping, and JSON structure
 
-Custom serializer chủ động quyết định tên field trong JSON. Naming strategy của mapper không nhất thiết tự đổi các tên được ghi trực tiếp bằng `writeStringField()` hoặc `writeFieldName()` trong serializer.
+A custom serializer actively determines JSON field names. The mapper's naming strategy does not automatically rename names written directly via `writeStringField()` or `writeFieldName()` inside a serializer.
 
-Ví dụ serializer ghi `currency` thì JSON dùng đúng `currency`, kể cả mapper đang áp dụng snake case cho các bean property khác. Nếu hợp đồng cần `currency_code`, hãy ghi chính tên đó trong serializer hoặc đọc metadata cấu hình phù hợp.
+For example, if a serializer writes `currency`, JSON uses `currency` verbatim, even if the mapper applies snake case to other bean properties. If the contract expects `currency_code`, write that exact name in the serializer or read the appropriate configuration metadata.
 
-Luôn dùng API typed của `JsonGenerator`:
+Always use typed APIs on `JsonGenerator`:
 
 ~~~java
 generator.writeStringField("currency", currencyCode);
@@ -503,13 +503,13 @@ generator.writeStartArray();
 generator.writeEndArray();
 ~~~
 
-Các phương thức này xử lý escaping và cấu trúc token. Không nối chuỗi JSON bằng dấu ngoặc, dấu phẩy hoặc dấu nháy tự tạo. Đặc biệt, tên hoặc giá trị do user cung cấp phải được ghi qua API string để ký tự đặc biệt được escape đúng.
+These methods handle escaping and token structure. Do not concatenate JSON strings using manual braces, commas, or quotes. In particular, user-supplied names or values must be written via string APIs so special characters are properly escaped.
 
-## 14. Xử lý collection và value object lồng nhau
+## 14. Handling collections and nested value objects
 
-Jackson tự tìm serializer cho từng phần tử trong collection. Nếu `List<Money>` được ghi qua Data Binding, serializer đã đăng ký cho `Money` sẽ được sử dụng cho các phần tử.
+Jackson automatically looks up the serializer for each element in a collection. If `List<Money>` is written through Data Binding, the serializer registered for `Money` is used for the elements.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class CartResponse {
@@ -525,7 +525,7 @@ public class CartResponse {
 }
 ~~~
 
-Nếu serializer của một aggregate tự ghi danh sách con, có thể dùng:
+If an aggregate's serializer manually writes a child list, it can use:
 
 ~~~java
 generator.writeArrayFieldStart("lineTotals");
@@ -535,13 +535,13 @@ for (Money item : value.lineTotals()) {
 generator.writeEndArray();
 ~~~
 
-Cách này giữ việc lựa chọn serializer cho `Money` theo cấu hình mapper. Nếu phần tử null, `defaultSerializeValue()` dùng null serializer tương ứng.
+This preserves serializer selection for `Money` according to the mapper configuration. If an element is null, `defaultSerializeValue()` uses the corresponding null serializer.
 
-## 15. Kiểm thử custom serializer
+## 15. Testing custom serializers
 
-Custom serializer nên được kiểm thử qua `ObjectMapper` đã cấu hình thực tế, không chỉ gọi trực tiếp phương thức `serialize()`. Điều đó xác nhận Jackson đã chọn đúng serializer và output đúng cấu trúc.
+A custom serializer should be tested through a realistically configured `ObjectMapper`, not only by invoking `serialize()` directly. That confirms Jackson selects the right serializer and the output has the right structure.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ~~~java
 class MoneySerializerTest {
@@ -590,118 +590,118 @@ class MoneySerializerTest {
 }
 ~~~
 
-Hai test xác nhận serializer hoạt động ở root và khi `Money` là property lồng trong DTO. So sánh `JsonNode` giúp test tập trung vào cấu trúc và giá trị, không phụ thuộc khoảng trắng hoặc thứ tự field.
+The two tests confirm the serializer works at the root and when `Money` is a nested property inside a DTO. Comparing via `JsonNode` keeps tests focused on structure and values without depending on whitespace or field order.
 
-Nên bổ sung các trường hợp:
+Add cases for:
 
-- Amount âm nếu domain cho phép (refund/adjustment).
-- Amount bằng zero.
-- Amount có scale khác nhau như `1.0` và `1.00`.
-- Currency code hợp lệ và không hợp lệ ở constructor/deserializer.
-- Property Money null và chính sách `@JsonInclude`.
-- List chứa Money và phần tử null.
-- DTO dùng nhiều property Money.
-- Serializer được đăng ký qua Spring Boot/module thực tế.
-- Output không chứa field nội bộ của value object.
+- Negative amounts if allowed by the domain (refunds/adjustments).
+- Zero amounts.
+- Amounts with different scales such as `1.0` and `1.00`.
+- Valid and invalid currency codes in constructors/deserializers.
+- Null `Money` properties and `@JsonInclude` policies.
+- Lists containing `Money` and null elements.
+- DTOs with multiple `Money` properties.
+- Serializers registered through real Spring Boot/module setups.
+- Ensuring output contains no internal fields of the value object.
 
-Nếu serializer hỗ trợ nhiều format theo `ContextualSerializer`, cần test từng annotation style và trường hợp property metadata null.
+If the serializer supports multiple formats via `ContextualSerializer`, test each annotation style as well as null property metadata.
 
-## 16. Đánh giá tác động đến hợp đồng API
+## 16. Evaluating API contract impact
 
-Thay đổi custom serializer có thể làm thay đổi JSON của mọi endpoint dùng kiểu đó. Ví dụ chuyển `amount` từ JSON number sang JSON string:
+Changing a custom serializer can alter the JSON of every endpoint that uses that type. For example, changing `amount` from a JSON number to a JSON string:
 
 ~~~json
 {"amount": 125000.50}
 ~~~
 
-thành:
+to:
 
 ~~~json
 {"amount": "125000.50"}
 ~~~
 
-Đây là thay đổi kiểu dữ liệu trong hợp đồng, có thể khiến client cũ không parse được. Tương tự, đổi object thành scalar hoặc đổi tên field có thể là breaking change.
+This is a data-type change in the contract that can break older clients' parsing. Similarly, changing an object to a scalar or renaming fields can be a breaking change.
 
-Trước khi thay serializer dùng chung:
+Before modifying a shared serializer:
 
-- Xác định tất cả DTO/endpoint đang dùng value object.
-- Kiểm tra client và consumer của JSON.
-- Xác định có cần version API hoặc serializer theo property không.
-- Cập nhật schema OpenAPI/JSON Schema nếu có.
-- Viết contract test để phát hiện thay đổi ngoài ý muốn.
-- Tránh thay đổi mapper singleton theo từng request để phục vụ một endpoint.
+- Identify all DTOs/endpoints using the value object.
+- Check JSON clients and consumers.
+- Determine whether API versioning or a property-level serializer is needed.
+- Update OpenAPI/JSON Schema definitions if present.
+- Write contract tests to catch unintended changes.
+- Avoid mutating a singleton mapper per request to serve a single endpoint.
 
-Nếu chỉ một endpoint có hợp đồng khác, serializer gắn ở property hoặc DTO riêng có thể phù hợp hơn việc thay đổi serializer toàn cục cho kiểu `Money`.
+If only one endpoint has a different contract, a property-attached serializer or a separate DTO may be preferable to changing the global serializer for `Money`.
 
-## 17. Các lỗi thường gặp
+## 17. Common pitfalls
 
-### Serializer được viết nhưng Jackson không sử dụng
+### Serializer written, but Jackson does not use it
 
-Nguyên nhân thường là annotation đặt sai class/property hoặc module chưa được đăng ký vào mapper thực tế đang dùng. Hãy kiểm thử qua đúng mapper/HTTP converter của ứng dụng.
+The cause is usually placing the annotation on the wrong class/property or failing to register the module on the mapper actually in use. Test with the application's real mapper/HTTP converter.
 
-### Ghi JSON bằng nối chuỗi
+### Writing JSON via string concatenation
 
-Nối chuỗi không xử lý escaping và dấu phân cách an toàn. Dùng `JsonGenerator` để ghi token có kiểu.
+String concatenation does not handle escaping and delimiters safely. Use `JsonGenerator` to write typed tokens.
 
-### Chuyển BigDecimal sang double
+### Converting BigDecimal to double
 
-Việc này có thể làm mất chính xác. Dùng `toPlainString()` nếu hợp đồng dùng chuỗi hoặc `writeNumber(BigDecimal)` nếu hợp đồng yêu cầu JSON number.
+This can lose precision. Use `toPlainString()` if the contract uses strings, or `writeNumber(BigDecimal)` if the contract requires a JSON number.
 
-### Làm tròn trong serializer
+### Rounding inside the serializer
 
-Serializer không nên tự thay đổi giá trị nghiệp vụ. Scale và rounding thuộc domain hoặc hợp đồng được định nghĩa rõ.
+A serializer should not silently alter business values. Scale and rounding belong to the domain or an explicitly defined contract.
 
-### Tạo ObjectMapper mới trong serializer
+### Creating a new ObjectMapper inside a serializer
 
-Mapper mới bỏ qua module và cấu hình ứng dụng, đồng thời có thể biến object lồng thành JSON string. Dùng generator và provider.
+A new mapper skips application modules and settings and can turn nested objects into JSON strings. Use the generator and provider.
 
-### Serializer giữ state mutable
+### Serializer holding mutable state
 
-Mapper có thể dùng serializer đồng thời ở nhiều thread. Giữ serializer stateless hoặc tạo instance contextual bất biến.
+A mapper may invoke a serializer concurrently across threads. Keep serializers stateless or create immutable contextual instances.
 
-### Cho rằng serializer cũng xử lý chiều đọc
+### Assuming a serializer also handles reading
 
-Serializer chỉ ghi Java thành JSON. Nếu cần đọc JSON thành value object, hãy cung cấp deserializer hoặc creator phù hợp.
+A serializer only writes Java to JSON. If reading JSON into a value object is needed, provide an appropriate deserializer or creator.
 
-### Quên chính sách null
+### Forgetting null policies
 
-Null thường do null serializer xử lý, không đi qua `serialize()` của serializer giá trị. Kiểm thử riêng null và zero/empty.
+Nulls are typically handled by a null serializer rather than passing through the value serializer's `serialize()`. Test null and zero/empty separately.
 
-### Đổi format nhưng không kiểm tra consumer
+### Changing format without checking consumers
 
-Đổi number thành string hoặc object thành scalar là thay đổi hợp đồng. Cần đánh giá compatibility trước khi phát hành.
+Changing a number to a string or an object to a scalar is a contract change. Evaluate compatibility before releasing.
 
-## 18. Quy trình thiết kế serializer cho value object
+## 18. Process for designing a value object serializer
 
-1. Xác định ý nghĩa nghiệp vụ và invariant của value object.
-2. Định nghĩa JSON contract: object, scalar hay string; tên field, kiểu token, null và format.
-3. Xác định có cần giữ chính xác số thập phân, scale, timezone hoặc đơn vị hay không.
-4. Chọn `StdSerializer<T>` và triển khai `serialize()` bằng `JsonGenerator`.
-5. Dùng `SerializerProvider` cho các giá trị lồng nhau để tái sử dụng cấu hình Jackson.
-6. Gắn bằng `@JsonSerialize` nếu quy tắc thuộc kiểu/property, hoặc đăng ký qua `SimpleModule` nếu thuộc cấu hình mapper.
-7. Nếu format phụ thuộc property, cân nhắc `ContextualSerializer` với instance bất biến.
-8. Xác định riêng cách deserialize nếu ứng dụng nhận kiểu đó từ JSON.
-9. Kiểm thử root, property lồng nhau, collection, null và các giá trị biên.
-10. Kiểm tra serializer được dùng trong mapper/converter thực tế.
-11. Đánh giá ảnh hưởng đến schema và consumer trước khi thay đổi hợp đồng.
+1. Identify the business meaning and invariants of the value object.
+2. Define the JSON contract: object, scalar, or string; field names, token types, null handling, and format.
+3. Determine whether decimal precision, scale, timezone, or unit must be preserved.
+4. Choose `StdSerializer<T>` and implement `serialize()` with `JsonGenerator`.
+5. Use `SerializerProvider` for nested values to reuse Jackson configuration.
+6. Attach with `@JsonSerialize` if the rule belongs to the type/property, or register via `SimpleModule` if it belongs to mapper configuration.
+7. If format varies by property, consider `ContextualSerializer` with immutable instances.
+8. Define deserialization separately if the application receives that type from JSON.
+9. Test root, nested properties, collections, nulls, and boundary values.
+10. Verify the serializer is used by the application's actual mapper/converter.
+11. Assess impact on schemas and consumers before changing a contract.
 
-## 19. Bảng ghi nhớ
+## 19. Quick reference table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Tùy biến cách ghi một kiểu Java | `JsonSerializer<T>` hoặc `StdSerializer<T>` |
-| Ghi object/array/scalar đúng cấu trúc | `JsonGenerator` |
-| Truy cập serializer và chính sách Databind | `SerializerProvider` |
-| Gắn serializer cho class/property | `@JsonSerialize(using = ...)` |
-| Đăng ký serializer không sửa class nguồn | `SimpleModule.addSerializer(...)` |
-| Ghi giá trị lồng nhau theo mapper | `provider.defaultSerializeValue(...)` |
-| Format phụ thuộc property | `ContextualSerializer` |
-| Xử lý JSON null | Null serializer và `@JsonInclude`/null policy phù hợp |
-| Đọc JSON trở lại value object | `JsonDeserializer<T>` hoặc creator riêng |
-| Kiểm tra hợp đồng | Test qua `ObjectMapper`/HTTP converter thực tế |
+| Customize how a Java type is written | `JsonSerializer<T>` or `StdSerializer<T>` |
+| Write properly structured objects/arrays/scalars | `JsonGenerator` |
+| Access Databind serializers and policies | `SerializerProvider` |
+| Attach a serializer to a class/property | `@JsonSerialize(using = ...)` |
+| Register a serializer without editing source class | `SimpleModule.addSerializer(...)` |
+| Write nested values using mapper configuration | `provider.defaultSerializeValue(...)` |
+| Property-dependent format | `ContextualSerializer` |
+| Handle JSON null | Null serializer and appropriate `@JsonInclude`/null policy |
+| Read JSON back into a value object | `JsonDeserializer<T>` or custom creator |
+| Verify the contract | Test through the actual `ObjectMapper`/HTTP converter |
 
-## 20. Kết luận
+## 20. Conclusion
 
-Custom serializer cho phép Jackson biểu diễn một kiểu giá trị nghiệp vụ theo đúng hợp đồng JSON thay vì phụ thuộc vào cấu trúc Java mặc định. Hãy bắt đầu bằng việc xác định JSON cần là object, chuỗi hay số; sau đó triển khai `StdSerializer<T>` bằng `JsonGenerator`, dùng `SerializerProvider` cho giá trị lồng nhau và đăng ký qua `@JsonSerialize` hoặc `SimpleModule`.
+A custom serializer lets Jackson represent a business value type according to the exact JSON contract instead of relying on default Java structure. Start by deciding whether the JSON should be an object, a string, or a number; then implement `StdSerializer<T>` using `JsonGenerator`, use `SerializerProvider` for nested values, and register it via `@JsonSerialize` or `SimpleModule`.
 
-Serializer nên stateless, không tự tạo mapper, không làm tròn hoặc thay đổi giá trị nghiệp vụ ngoài hợp đồng và phải xử lý null theo chính sách rõ ràng. Nếu format phụ thuộc từng property, dùng contextual serializer với cấu hình bất biến. Cuối cùng, serializer chỉ giải quyết chiều ghi; nếu cần round-trip, hãy thiết kế deserializer riêng và kiểm thử cả cấu trúc JSON, độ chính xác dữ liệu, consumer và mapper thực tế của ứng dụng.
+Serializers should be stateless, should not instantiate mappers, should not round or mutate business values outside the contract, and must handle null according to an explicit policy. When format depends on individual properties, use a contextual serializer with immutable configuration. Finally, a serializer only handles writing; if round-tripping is required, design a dedicated deserializer and test JSON structure, data accuracy, consumers, and the application's actual mapper.

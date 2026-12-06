@@ -1,70 +1,70 @@
-# Thực hành thay container ứng dụng mà vẫn bảo toàn dữ liệu trên volume
+# Hands-on Practice: Replacing an Application Container While Preserving Data on a Volume
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, container là đơn vị chạy có thể được tạo mới, dừng hoặc thay thế trong quá trình phát hành. Dữ liệu nghiệp vụ cần tồn tại qua những lần thay đổi đó phải được lưu ở một nơi có vòng đời độc lập với container. Named volume là một lựa chọn phổ biến: image cung cấp chương trình, container cung cấp tiến trình và cấu hình chạy, còn volume giữ dữ liệu.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, containers are runtime units that can be newly created, stopped, or replaced during releases. Business data that must survive those changes must be stored in a location with a lifecycle independent of the container. Named volumes are a common choice: the image provides the program, the container provides the process and runtime configuration, and the volume holds the data.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học hướng dẫn thay container ứng dụng bằng image mới trong khi tiếp tục sử dụng volume cũ, xác minh dữ liệu sau khi thay thế, sao lưu và khôi phục volume, cũng như tránh các thao tác có thể xóa dữ liệu ngoài ý muốn.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. This lesson walks through replacing an application container with a new image while continuing to use the old volume, verifying data after replacement, backing up and restoring volumes, and avoiding operations that can delete data unintentionally.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt vòng đời của image, container và volume.
-- Tạo named volume và gắn volume vào đúng đường dẫn dữ liệu của ứng dụng.
-- Dừng, xóa và tạo lại container mà vẫn giữ dữ liệu trên named volume.
-- Cập nhật image hoặc cấu hình container mà không tạo nhầm volume mới.
-- Thực hiện quy trình tương ứng bằng Docker CLI và Docker Compose.
-- Sao lưu, khôi phục và xác minh dữ liệu trong volume.
-- Lập kế hoạch migration schema, rollback và bảo trì dữ liệu khi phát hành phiên bản mới.
-- Nhận biết các lệnh có thể xóa volume và dữ liệu bên trong.
+- Distinguish the lifecycles of images, containers, and volumes.
+- Create a named volume and attach it to the application's exact data path.
+- Stop, remove, and recreate containers while retaining data on a named volume.
+- Update container images or configurations without accidentally creating a new volume.
+- Perform the corresponding workflow using Docker CLI and Docker Compose.
+- Back up, restore, and verify data inside a volume.
+- Plan schema migrations, rollbacks, and data maintenance when releasing new versions.
+- Recognize commands that can delete volumes and the data inside them.
 
-## 1. Tách image, container và volume
+## 1. Separating image, container, and volume
 
-Image, container và volume có vòng đời khác nhau:
+Images, containers, and volumes have distinct lifecycles:
 
-- **Image** chứa filesystem nền, layer và metadata cần để tạo container. Image thường được thay khi phát hành phiên bản ứng dụng mới.
-- **Container** là một instance được tạo từ image, có cấu hình runtime và writable layer riêng. Container có thể bị dừng, xóa và tạo lại.
-- **Volume** lưu dữ liệu bên ngoài writable layer của container. Named volume có thể tiếp tục được gắn vào container mới sau khi container cũ bị xóa.
+- **Image** contains the base filesystem, layers, and metadata needed to create containers. Images are typically replaced when releasing a new application version.
+- **Container** is an instance created from an image, with runtime configuration and its own writable layer. Containers can be stopped, removed, and recreated.
+- **Volume** stores data outside the container's writable layer. Named volumes can continue to be attached to new containers after old containers are removed.
 
 ~~~mermaid
 flowchart TD
-    I1["Image phiên bản 1"] --> C1["Container phiên bản 1"]
-    I2["Image phiên bản 2"] --> C2["Container phiên bản 2"]
-    V["Named volume: dữ liệu ứng dụng"]
+    I1["Image version 1"] --> C1["Container version 1"]
+    I2["Image version 2"] --> C2["Container version 2"]
+    V["Named volume: application data"]
     C1 <--> V
     C2 <--> V
-    C1 -. "dừng và xóa" .-> X["Container cũ được loại bỏ"]
+    C1 -. "stop and remove" .-> X["Old container removed"]
 ~~~
 
-Khi container phiên bản 1 được thay bằng container phiên bản 2, hai container có thể lần lượt gắn cùng một named volume. Dữ liệu vẫn ở volume trong khi writable layer của container cũ không còn được sử dụng.
+When container version 1 is replaced with container version 2, the two containers can successively attach the same named volume. Data stays in the volume while the old container's writable layer is discarded.
 
-Điều này chỉ đúng với dữ liệu thực sự được ghi vào volume. Nếu ứng dụng ghi dữ liệu vào một thư mục không được mount, dữ liệu đó nằm trong writable layer và sẽ mất khi container bị xóa.
+This only holds true for data actually written into the volume. If the application writes data to an unmounted directory, that data sits in the writable layer and will be lost when the container is removed.
 
-## 2. Chọn đường dẫn lưu dữ liệu trong ứng dụng
+## 2. Choosing data storage paths in the application
 
-Trước khi thay container, cần xác định ứng dụng ghi dữ liệu ở đâu. Ví dụ:
+Before replacing a container, identify where the application writes data. Example:
 
-| Loại dữ liệu | Đường dẫn ví dụ | Cách lưu trữ |
+| Data Type | Example Path | Storage Approach |
 |---|---|---|
-| Database file | /var/lib/myapp | Named volume hoặc storage chuyên dụng |
-| File người dùng tải lên | /srv/myapp/uploads | Named volume hoặc object storage |
-| File tạm | /tmp/myapp | tmpfs hoặc vùng tạm có thể tái tạo |
-| Cache | /var/cache/myapp | Cache có thể tái tạo, volume nếu cần |
-| Log | stdout/stderr hoặc /var/log/myapp | Logging driver hoặc volume/log service |
-| Cấu hình môi trường | /etc/myapp | Config mount hoặc cấu hình triển khai |
+| Database files | `/var/lib/myapp` | Named volume or dedicated storage |
+| User-uploaded files | `/srv/myapp/uploads` | Named volume or object storage |
+| Temporary files | `/tmp/myapp` | tmpfs or regenerable temporary area |
+| Cache | `/var/cache/myapp` | Regenerable cache; volume if needed |
+| Logs | stdout/stderr or `/var/log/myapp` | Logging driver or volume/log service |
+| Environment configuration | `/etc/myapp` | Config mount or deployment config |
 
-Không nên coi mọi thư mục ghi được là dữ liệu cần bảo toàn. Cache và file tạm có thể tạo lại; database và file người dùng cần quy trình lưu trữ, backup và phục hồi riêng.
+Do not treat every writable directory as data that must be preserved. Caches and temporary files can be regenerated; databases and user files require dedicated storage, backup, and recovery workflows.
 
-Giả sử ứng dụng ghi dữ liệu nghiệp vụ vào /var/lib/myapp. Đây sẽ là mount point của named volume. Khi container mới được tạo, Docker gắn lại volume vào đúng đường dẫn đó để ứng dụng đọc dữ liệu cũ và tiếp tục ghi dữ liệu mới.
+Suppose the application writes business data to `/var/lib/myapp`. This will be the named volume's mount point. When the new container is created, Docker reattaches the volume to that exact path so the application reads old data and continues writing new data.
 
-## 3. Named volume khác writable layer như thế nào?
+## 3. How does a named volume differ from the writable layer?
 
-Nếu không khai báo mount, dữ liệu ứng dụng ghi vào filesystem của container sẽ nằm trong writable layer:
+If no mount is declared, data written by the application to the container filesystem resides in the writable layer:
 
 ~~~bash
 docker run -d --name app-no-volume myapp:1.0
 ~~~
 
-Nếu ứng dụng ghi vào /var/lib/myapp nhưng đường dẫn này không được mount, dữ liệu nằm trong writable layer. Xóa container sẽ loại bỏ layer đó.
+If the application writes to `/var/lib/myapp` without that path mounted, data sits in the writable layer. Removing the container deletes that layer.
 
-Với named volume:
+With a named volume:
 
 ~~~bash
 docker volume create myapp-data
@@ -75,53 +75,53 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Docker quản lý volume có tên myapp-data. Khi container bị xóa, volume vẫn tồn tại cho tới khi có thao tác xóa volume riêng. Container khác có thể mount lại cùng volume.
+Docker manages the volume named `myapp-data`. When the container is removed, the volume continues to exist until a separate volume removal operation is run. Another container can reattach the same volume.
 
-Nên dùng cú pháp --mount khi muốn thể hiện rõ loại mount, source và destination. Cú pháp -v myapp-data:/var/lib/myapp cũng hợp lệ cho named volume, nhưng cần phân biệt rõ tên volume với đường dẫn bind mount.
+Use the `--mount` syntax when you want to state mount type, source, and destination explicitly. The `-v myapp-data:/var/lib/myapp` syntax is also valid for named volumes, though you must clearly distinguish volume names from bind mount paths.
 
-## 4. Tạo named volume và kiểm tra trước khi dùng
+## 4. Creating a named volume and inspecting before use
 
-Tạo volume:
+Create the volume:
 
 ~~~bash
 docker volume create myapp-data
 ~~~
 
-Liệt kê volume:
+List volumes:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Xem thông tin chi tiết:
+View detailed info:
 
 ~~~bash
 docker volume inspect myapp-data
 ~~~
 
-Thông tin inspect có thể cho biết driver, tên volume, mountpoint mà Docker quản lý và labels. Trên Docker Desktop, mountpoint thực tế có thể nằm trong môi trường Linux do Desktop quản lý, không nhất thiết là một đường dẫn có thể thao tác trực tiếp từ host.
+Inspect output shows the driver, volume name, Docker-managed mountpoint, and labels. On Docker Desktop, the actual mountpoint may reside inside the Desktop-managed Linux environment, not necessarily as a path manipulable directly from the host.
 
-Trước khi gắn volume, xác định:
+Before attaching a volume, verify:
 
-- Tên volume sẽ được tái sử dụng ở các lần triển khai.
-- Đường dẫn destination mà ứng dụng thực sự dùng.
-- User và group chạy ứng dụng.
-- Volume mới hay volume đã có dữ liệu.
-- Quyền truy cập và chính sách backup.
+- The volume name that will be reused across deployments.
+- The destination path the application actually uses.
+- The user and group running the application.
+- Whether the volume is new or already contains data.
+- Access permissions and backup policies.
 
-Nếu tên volume bị thay đổi, container mới có thể nhận một volume rỗng khác. Vì vậy, tên volume là một phần quan trọng của cấu hình triển khai.
+If the volume name changes, the new container may receive a different empty volume. Therefore, the volume name is a critical part of deployment configuration.
 
-## 5. Thực hành thay container bằng Docker CLI
+## 5. Practicing container replacement with the Docker CLI
 
-Ví dụ sau mô phỏng hai phiên bản ứng dụng dùng cùng một named volume. Image Alpine được dùng làm tiến trình minh họa để tập trung vào vòng đời container và volume.
+The following example simulates two application versions using the same named volume. The Alpine image serves as an illustrative process to focus on container and volume lifecycles.
 
-### Bước 1: Tạo volume
+### Step 1: Create the volume
 
 ~~~bash
 docker volume create app-data
 ~~~
 
-### Bước 2: Tạo container phiên bản đầu và ghi dữ liệu
+### Step 2: Create the first-version container and write data
 
 ~~~bash
 docker run -d \
@@ -131,24 +131,24 @@ docker run -d \
   sh -c 'printf "record created by version 1\n" > /data/record.txt; exec sleep 3600'
 ~~~
 
-Lệnh tạo container nền, mount app-data vào /data, ghi một dòng vào file rồi giữ tiến trình chạy. Trong ứng dụng thực tế, thao tác ghi này do ứng dụng thực hiện.
+The command launches a background container, mounts `app-data` at `/data`, writes a line to a file, and keeps the process running. In a real application, this write operation is performed by the application itself.
 
-Đọc dữ liệu:
+Read the data:
 
 ~~~bash
 docker exec app-v1 cat /data/record.txt
 ~~~
 
-### Bước 3: Dừng và xóa container cũ
+### Step 3: Stop and remove the old container
 
 ~~~bash
 docker stop app-v1
 docker rm app-v1
 ~~~
 
-Lệnh docker rm ở đây không có tùy chọn -v. Named volume app-data vẫn tồn tại. Writable layer của container app-v1 bị loại bỏ, nhưng file record.txt nằm trong volume.
+The `docker rm` command here omits the `-v` option. The named volume `app-data` remains intact. The writable layer of `app-v1` is discarded, while `record.txt` resides in the volume.
 
-### Bước 4: Tạo container phiên bản mới với cùng volume
+### Step 4: Create a new-version container with the same volume
 
 ~~~bash
 docker run --rm \
@@ -158,16 +158,16 @@ docker run --rm \
   cat /data/record.txt
 ~~~
 
-Container phiên bản mới đọc được file do phiên bản trước tạo ra. Image đã thay đổi từ Alpine 3.20 sang 3.21, còn named volume vẫn là app-data.
+The new-version container reads the file created by the previous version. The image changed from Alpine `3.20` to `3.21`, while the named volume remained `app-data`.
 
-### Bước 5: Kiểm tra volume sau khi thay container
+### Step 5: Inspect the volume after replacing the container
 
 ~~~bash
 docker volume inspect app-data
 docker volume ls
 ~~~
 
-Có thể tạo thêm một container kiểm tra tạm thời để đọc nội dung:
+You can launch an extra temporary inspection container to read contents:
 
 ~~~bash
 docker run --rm \
@@ -176,11 +176,11 @@ docker run --rm \
   cat /data/record.txt
 ~~~
 
-Mount ở chế độ chỉ đọc giúp xác minh dữ liệu mà không cho container kiểm tra sửa nội dung volume.
+Mounting read-only verifies data without allowing the inspection container to modify volume contents.
 
-## 6. Vì sao không được nhầm named volume với anonymous volume?
+## 6. Why must you not confuse named volumes with anonymous volumes?
 
-Named volume có tên do người triển khai chỉ định:
+A named volume has a deployer-specified name:
 
 ~~~bash
 docker run -d \
@@ -189,7 +189,7 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Anonymous volume được tạo mà không đặt tên rõ ràng:
+An anonymous volume is created without an explicit name:
 
 ~~~bash
 docker run -d \
@@ -198,32 +198,32 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Docker cấp một tên định danh cho anonymous volume. Nếu không ghi nhận tên đó, việc tìm và gắn lại đúng volume ở lần triển khai sau sẽ khó hơn.
+Docker assigns an identifier name to an anonymous volume. Without recording that name, finding and reattaching the exact volume on a subsequent deployment becomes harder.
 
-Với named volume, có thể tham chiếu ổn định bằng tên myapp-data. Đây là lựa chọn phù hợp cho dữ liệu cần giữ qua các lần thay container.
+With a named volume, you can reliably reference it by the name `myapp-data`. This is the suitable choice for data that must persist across container replacements.
 
-Một số lệnh có hành vi khác nhau đối với named và anonymous volume:
+Some commands behave differently for named vs. anonymous volumes:
 
-- docker rm container xóa container nhưng không xóa named volume.
-- docker rm -v container yêu cầu xóa anonymous volume gắn với container; named volume không bị xóa theo cách này.
-- docker run --rm tự dọn container và các anonymous volume gắn với nó khi container kết thúc; không dùng anonymous volume cho dữ liệu cần giữ lâu dài nếu chưa có quy trình quản lý rõ ràng.
+- `docker rm container` deletes the container without deleting named volumes.
+- `docker rm -v container` requests removal of anonymous volumes attached to the container; named volumes are not deleted this way.
+- `docker run --rm` automatically cleans up the container and attached anonymous volumes when the container exits; do not use anonymous volumes for data needing long-term retention without an explicit management process.
 
-Đối với dữ liệu quan trọng, hãy dùng named volume và quản lý vòng đời của nó như một tài nguyên độc lập.
+For important data, use named volumes and manage their lifecycle as independent resources.
 
-## 7. Thay container bằng image mới nhưng giữ nguyên volume
+## 7. Replacing a container with a new image while keeping the volume
 
-Trong một đợt phát hành, có thể thay đổi:
+During a release, you might change:
 
-- Image tag hoặc digest.
-- Biến môi trường.
-- Command và entrypoint.
+- Image tag or digest.
+- Environment variables.
+- Command and entrypoint.
 - Resource limits.
-- Network, port mapping và health check.
-- Secret/config mount.
+- Network, port mappings, and health checks.
+- Secret/config mounts.
 
-Named volume vẫn được giữ nếu cấu hình mới gắn đúng volume cũ.
+The named volume is preserved if the new configuration attaches the exact old volume.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker stop myapp
@@ -237,15 +237,15 @@ docker run -d \
   myapp:2.0
 ~~~
 
-Trong quy trình thật, cần lưu lại cấu hình cũ và kiểm tra image mới trước khi chuyển traffic. Không nên thay container khi ứng dụng vẫn đang ghi dữ liệu nếu thao tác dừng không bảo đảm trạng thái dữ liệu nhất quán.
+In real workflows, save the old configuration and verify the new image before shifting traffic. Do not replace a container while the application is actively writing data unless stopping guarantees a consistent data state.
 
-Nếu cần giảm downtime, có thể tạo container mới trên một cổng hoặc network riêng, kiểm tra readiness, sau đó chuyển traffic. Tuy nhiên, hai phiên bản không nên đồng thời ghi cùng một volume nếu ứng dụng hoặc database không hỗ trợ truy cập đồng thời và tương thích dữ liệu.
+If downtime must be minimized, you can create the new container on a separate port or network, verify readiness, and then shift traffic. However, two versions should not write to the same volume simultaneously unless the application or database supports concurrent access and data compatibility.
 
-## 8. Thay container bằng Docker Compose
+## 8. Replacing containers with Docker Compose
 
-Compose giúp mô tả service và named volume trong cùng một file cấu hình.
+Compose lets you describe services and named volumes in a single configuration file.
 
-Ví dụ compose.yaml:
+Example `compose.yaml`:
 
 ~~~yaml
 services:
@@ -262,15 +262,15 @@ volumes:
   app-data:
 ~~~
 
-Compose tạo named volume theo project name và volume key. Nếu project có tên demo, tên thực tế thường là demo_app-data. Dùng cùng project name và cấu hình volume giúp các lần triển khai tham chiếu lại cùng volume.
+Compose creates the named volume based on the project name and volume key. If the project is named `demo`, the actual name is typically `demo_app-data`. Using the same project name and volume configuration ensures subsequent deployments reference the same volume.
 
-Khởi động:
+Start:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker compose ps
@@ -278,9 +278,9 @@ docker volume ls
 docker inspect myapp
 ~~~
 
-### Cập nhật image
+### Updating the image
 
-Thay tag image trong Compose:
+Change the image tag in Compose:
 
 ~~~yaml
 services:
@@ -297,51 +297,51 @@ volumes:
   app-data:
 ~~~
 
-Sau khi image myapp:2.0 đã có trên máy hoặc registry sẵn sàng truy cập, chạy:
+Once `myapp:2.0` is available locally or in an accessible registry, run:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose nhận biết thay đổi cấu hình/image và tạo lại container khi cần. Volume được giữ nếu service vẫn mount cùng volume trong cùng project.
+Compose detects configuration/image changes and recreates the container as needed. The volume is preserved as long as the service still mounts the same volume within the same project.
 
-Nếu image được build lại tại chỗ nhưng tag không đổi, Compose có thể cần build/pull lại image hoặc ép tạo lại container theo mục tiêu triển khai:
+If the image was rebuilt locally without changing the tag, Compose may need to rebuild/pull or force container recreation depending on deployment goals:
 
 ~~~bash
 docker compose build app
 docker compose up -d --force-recreate app
 ~~~
 
---force-recreate buộc tạo lại container; nó không có nghĩa là xóa named volume. Cần xác minh cấu hình volume trước khi chạy lệnh.
+`--force-recreate` forces container recreation; it does not mean deleting named volumes. Verify volume configuration before running the command.
 
-### Dừng stack và giữ dữ liệu
+### Stopping the stack while keeping data
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này xóa container và network do Compose quản lý nhưng giữ named volume mặc định. Có thể chạy docker compose up -d sau đó để tạo lại container và gắn volume.
+This command deletes Compose-managed containers and networks while preserving named volumes by default. You can run `docker compose up -d` afterward to recreate containers and attach volumes.
 
-Không dùng lệnh sau nếu muốn giữ dữ liệu:
+Do not run the following command if you want to keep data:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Tùy chọn -v yêu cầu Compose xóa các named volume được khai báo trong cấu hình cùng anonymous volume gắn với container. Volume ngoài được khai báo external có quy tắc vòng đời riêng. Trước khi chạy lệnh cleanup, phải xác minh chính xác volume nào sẽ bị xóa.
+The `-v` option instructs Compose to delete named volumes declared in the configuration along with anonymous volumes attached to containers. Volumes declared `external` have separate lifecycle rules. Before running cleanup commands, verify precisely which volumes will be deleted.
 
-## 9. Giữ ổn định tên volume giữa các lần triển khai Compose
+## 9. Keeping volume names stable across Compose deployments
 
-Compose thường thêm project name vào trước volume name. Vì vậy, hai thư mục hoặc hai project name khác nhau có thể tạo hai volume khác nhau dù cùng khai báo key app-data.
+Compose normally prepends the project name to volume names. Thus, two different directories or two different project names can create two distinct volumes even if both declare the key `app-data`.
 
-Có thể xem tên volume thực tế:
+You can view actual volume names:
 
 ~~~bash
 docker compose config
 docker volume ls
 ~~~
 
-Nếu cần dùng tên volume cố định giữa nhiều lần triển khai, có thể khai báo tên rõ ràng:
+If a fixed volume name is needed across deployments, declare the name explicitly:
 
 ~~~yaml
 volumes:
@@ -349,7 +349,7 @@ volumes:
     name: myapp-production-data
 ~~~
 
-Hoặc khai báo volume đã được quản lý bên ngoài Compose:
+Or declare a volume managed outside Compose:
 
 ~~~yaml
 volumes:
@@ -358,19 +358,19 @@ volumes:
     name: myapp-production-data
 ~~~
 
-Trong trường hợp external, volume phải được tạo trước:
+In the external case, the volume must be created beforehand:
 
 ~~~bash
 docker volume create myapp-production-data
 ~~~
 
-Compose sẽ dùng volume có sẵn và không quản lý việc tạo/xóa nó như volume nội bộ thông thường. Cách này hữu ích khi dữ liệu có vòng đời độc lập với stack, nhưng cần quản lý quyền và backup riêng.
+Compose will use the existing volume and will not manage its creation/deletion like regular internal volumes. This is useful when data has a lifecycle independent of the stack, though permissions and backups must be managed separately.
 
-## 10. Volume mới, volume cũ và hành vi copy-up
+## 10. New volumes, old volumes, and copy-up behavior
 
-Khi mount một named volume rỗng vào một thư mục đã có dữ liệu trong image, Docker mặc định có thể sao chép nội dung ban đầu của thư mục image vào volume. Đây là cơ chế copy-up.
+When mounting an empty named volume onto a directory that already has data in the image, Docker by default can copy the initial contents of the image directory into the volume. This is the copy-up mechanism.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -378,33 +378,33 @@ RUN mkdir -p /var/lib/myapp \
     && printf "initial seed\n" > /var/lib/myapp/seed.txt
 ~~~
 
-Nếu volume mới được gắn vào /var/lib/myapp, file seed.txt có thể được sao chép vào volume. Nhưng khi volume đã có dữ liệu, nội dung trong image không tự động ghi đè dữ liệu volume.
+If a new volume is attached to `/var/lib/myapp`, `seed.txt` can be copied into the volume. However, once a volume already contains data, contents in the image do not automatically overwrite volume data.
 
-Điều này quan trọng khi thay image:
+This matters when changing images:
 
-- Image mới có thể chứa file mặc định hoặc cấu trúc thư mục mới.
-- Volume cũ tiếp tục cung cấp nội dung tại mount point.
-- Nội dung trong image ở đúng mount point bị che khuất bởi volume.
-- Việc thay đổi file seed trong image không tự động cập nhật file đã có trong volume.
+- The new image may include new default files or directory structures.
+- The old volume continues providing contents at the mount point.
+- Image contents at that exact mount point are obscured by the volume.
+- Updating seed files in the image does not automatically update files already present in the volume.
 
-Nếu cần cập nhật dữ liệu khởi tạo hoặc schema, hãy dùng migration có chủ đích thay vì kỳ vọng copy-up chạy lại trên volume đã tồn tại.
+If initialization data or schemas need updating, use intentional migrations rather than expecting copy-up to run again on an existing volume.
 
-## 11. Sao lưu volume trước khi thay container
+## 11. Backing up volumes before replacing containers
 
-Trước khi nâng cấp ứng dụng hoặc database, nên có bản backup có thể khôi phục. Với ứng dụng ghi liên tục, cần bảo đảm dữ liệu nhất quán.
+Before upgrading an application or database, have a recoverable backup. For continuously writing applications, ensure data consistency.
 
-Các lựa chọn:
+Options:
 
-- Dừng ứng dụng trước khi sao lưu.
-- Dùng chế độ maintenance hoặc snapshot nhất quán của storage driver.
-- Dùng công cụ backup riêng của database, ví dụ dump hoặc physical backup theo tài liệu database.
-- Sao lưu volume khi ứng dụng đã flush dữ liệu và không còn ghi.
+- Stop the application before backing up.
+- Use maintenance mode or consistent snapshots from the storage driver.
+- Use database-specific backup tools, such as dumps or physical backups per database documentation.
+- Back up the volume once the application has flushed data and stopped writing.
 
-Không phải mọi filesystem archive đều tạo ra backup nhất quán của database đang hoạt động. Với database, ưu tiên cơ chế backup được database hỗ trợ.
+Not every filesystem archive creates a consistent backup of an active database. For databases, prefer database-supported backup mechanisms.
 
-### Backup volume bằng container helper
+### Backing up a volume with a helper container
 
-Ví dụ dưới đây giả định ứng dụng đã dừng ghi và named volume tên myapp-data:
+The example below assumes the application has stopped writing and the named volume is `myapp-data`:
 
 ~~~bash
 docker run --rm \
@@ -415,26 +415,26 @@ docker run --rm \
   tar -czpf /backup/myapp-data-backup.tar.gz -C /data .
 ~~~
 
-Container helper mount volume ở chế độ chỉ đọc và ghi archive vào thư mục hiện tại của host. Tùy chọn -p của tar giữ permission; chạy helper bằng root hỗ trợ bảo toàn owner/group trong archive trên Linux.
+The helper container mounts the volume read-only and writes the archive to the host's current directory. The `-p` option of `tar` preserves permissions; running the helper as root helps preserve owner/group in the archive on Linux.
 
-Tính checksum:
+Compute checksum:
 
 ~~~bash
 sha256sum myapp-data-backup.tar.gz > myapp-data-backup.tar.gz.sha256
 sha256sum -c myapp-data-backup.tar.gz.sha256
 ~~~
 
-Lưu backup ở vị trí khác với máy/container đang vận hành nếu yêu cầu khôi phục sau sự cố host. Một bản archive nằm trên cùng ổ đĩa không bảo vệ khỏi hỏng ổ hoặc mất máy.
+Store backups in a different location from the running machine/container if recovery from host failure is required. An archive sitting on the same disk does not protect against disk failure or host loss.
 
-### Khôi phục volume
+### Restoring a volume
 
-Chỉ khôi phục vào volume đích đã được xác định rõ. Ví dụ tạo volume mới:
+Only restore into a clearly identified target volume. Example creating a new volume:
 
 ~~~bash
 docker volume create myapp-data-restore
 ~~~
 
-Giải nén backup vào volume mới:
+Extract the backup into the new volume:
 
 ~~~bash
 docker run --rm \
@@ -445,7 +445,7 @@ docker run --rm \
   tar -xzpf /backup/myapp-data-backup.tar.gz -C /data
 ~~~
 
-Kiểm tra file và owner trong volume khôi phục trước khi gắn vào ứng dụng:
+Inspect files and ownership inside the restored volume before attaching it to the application:
 
 ~~~bash
 docker run --rm \
@@ -454,94 +454,94 @@ docker run --rm \
   ls -lan /data
 ~~~
 
-Không giải nén backup vào volume production đang được ứng dụng sử dụng. Khôi phục có thể ghi đè hoặc trộn dữ liệu cũ/mới. Hãy dùng volume đích riêng, xác minh xong rồi mới chuyển ứng dụng sang volume đó.
+Do not extract backups into a production volume actively used by the application. Restoring can overwrite or mix old and new data. Use a separate target volume, verify completely, and only then switch the application to that volume.
 
-## 12. Quyền truy cập volume sau khi thay container
+## 12. Volume access permissions after replacing containers
 
-Container mới có thể chạy bằng UID/GID khác phiên bản cũ. Khi đó, volume vẫn giữ owner/mode hiện tại và ứng dụng mới có thể gặp lỗi permission denied.
+A new container may run under a different UID/GID than the old version. In that case, the volume retains its current owner/mode and the new application may hit permission denied errors.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 USER 10001:10001
 ~~~
 
-Nếu volume có thư mục gốc thuộc UID 1000 với mode 0750, user 10001 có thể không ghi được. Trước khi triển khai, cần:
+If the volume root directory belongs to UID `1000` with mode `0750`, user `10001` may be unable to write. Before deploying, you must:
 
-- Xác định UID/GID của ứng dụng mới.
-- Kiểm tra owner/group và mode trong volume.
-- Kiểm tra supplementary groups, ACL và user namespace mapping.
-- Chuẩn bị migration quyền nếu UID/GID thay đổi.
-- Thử đọc/ghi bằng đúng user của ứng dụng.
+- Identify the UID/GID of the new application.
+- Check owner/group and mode inside the volume.
+- Check supplementary groups, ACLs, and user namespace mapping.
+- Prepare a permission migration if UID/GID changed.
+- Test reading/writing under the application's actual user.
 
-Không chạy chown -R trên volume production một cách tự động ở mọi lần khởi động. Thao tác này có thể tốn thời gian, gây I/O lớn, thay đổi quyền dữ liệu không liên quan hoặc thất bại trên một số loại storage.
+Do not run `chown -R` automatically on production volumes on every startup. That operation can be slow, cause heavy I/O, alter permissions on unrelated data, or fail on certain storage types.
 
-## 13. Migration dữ liệu và tương thích giữa các phiên bản
+## 13. Data migrations and compatibility across versions
 
-Giữ nguyên volume không có nghĩa image mới luôn đọc được dữ liệu cũ. Ứng dụng có thể thay đổi schema, định dạng file hoặc cấu trúc thư mục.
+Keeping the volume intact does not mean a new image can always read old data. The application may change schemas, file formats, or directory structures.
 
-Trước khi thay container, cần xác định:
+Before replacing a container, determine:
 
-- Phiên bản mới có tự chạy migration khi khởi động không?
-- Migration có thể chạy lại an toàn không?
-- Có cần dừng toàn bộ writer trước migration không?
-- Schema mới có tương thích với phiên bản cũ không?
-- Có thể rollback binary mà không rollback dữ liệu không?
-- Có backup đã được kiểm tra khả năng restore không?
+- Does the new version automatically run migrations at startup?
+- Can migrations be re-run safely?
+- Do all writers need to stop before migrating?
+- Is the new schema compatible with the old version?
+- Can binaries be rolled back without rolling back data?
+- Is there a backup tested for restore capability?
 
-### Migration tương thích ngược
+### Backward-compatible migrations
 
-Một chiến lược an toàn hơn là mở rộng schema trước, phát hành ứng dụng tương thích với cả cấu trúc cũ và mới, chuyển dữ liệu, rồi mới loại bỏ cấu trúc cũ ở một release sau. Cách này giúp giảm rủi ro khi phải quay lại phiên bản ứng dụng trước.
+A safer strategy is to expand the schema first, release an application compatible with both old and new structures, migrate data, and only drop the old structure in a later release. This reduces risk if you need to revert to the previous application version.
 
-### Rollback không chỉ là quay lại image cũ
+### Rollback is not just reverting to the old image
 
-Nếu image mới đã thay đổi schema theo hướng không tương thích ngược, chạy lại image cũ trên cùng volume có thể thất bại hoặc làm hỏng dữ liệu. Rollback cần bao gồm cả quyết định về dữ liệu:
+If the new image applied a backward-incompatible schema change, running the old image against the same volume may fail or corrupt data. Rollback must include data decisions:
 
-- Khôi phục backup trước migration.
-- Chạy migration ngược nếu ứng dụng hỗ trợ và đã được kiểm chứng.
-- Giữ image cũ tương thích với schema mới.
-- Dùng chiến lược expand/contract để tránh thay đổi phá vỡ tương thích ngay lập tức.
+- Restore a pre-migration backup.
+- Run a down migration if supported and tested by the application.
+- Keep the old image compatible with the new schema.
+- Use an expand/contract strategy to avoid breaking compatibility immediately.
 
-Không xóa volume khi rollback. Volume là dữ liệu cần được bảo vệ trong suốt quy trình.
+Do not delete the volume during rollback. The volume holds data that must be protected throughout the workflow.
 
-## 14. Dừng ứng dụng an toàn trước khi thay container
+## 14. Stopping the application gracefully before replacing containers
 
-Khi container bị dừng đột ngột, ứng dụng có thể chưa flush buffer hoặc hoàn tất transaction. Cần cấu hình thời gian shutdown và xử lý tín hiệu phù hợp.
+When a container is stopped abruptly, the application may not have flushed buffers or finished transactions. Configure appropriate shutdown timeouts and signal handling.
 
-Docker gửi tín hiệu dừng tới tiến trình chính của container. Ứng dụng nên xử lý SIGTERM để:
+Docker sends the stop signal to the container's main process. The application should handle `SIGTERM` to:
 
-- Ngừng nhận request hoặc job mới.
-- Hoàn tất hoặc hủy an toàn công việc đang chạy.
-- Commit/rollback transaction.
-- Flush dữ liệu và đóng file.
-- Đóng kết nối database và message broker.
+- Stop accepting new requests or jobs.
+- Finish or safely cancel in-flight work.
+- Commit/roll back transactions.
+- Flush data and close files.
+- Close database and message broker connections.
 
-Có thể cấu hình thời gian chờ:
+You can configure the timeout:
 
 ~~~bash
 docker stop --time 30 myapp
 ~~~
 
-Sau thời gian chờ, Docker có thể gửi SIGKILL nếu tiến trình chưa kết thúc. Thời gian phù hợp phụ thuộc ứng dụng và workload. Nếu entrypoint dùng shell wrapper, cần bảo đảm tín hiệu được chuyển tiếp tới tiến trình ứng dụng, thường bằng exec.
+After the wait period, Docker may send `SIGKILL` if the process has not exited. Appropriate duration depends on the application and workload. If the entrypoint uses a shell wrapper, ensure signals are forwarded to the application process, typically via `exec`.
 
-Không nên dùng docker kill như bước mặc định khi triển khai ứng dụng có dữ liệu đang ghi.
+Do not use `docker kill` as a default step when deploying applications with active data writes.
 
-## 15. Những lệnh cần cẩn trọng vì có thể xóa dữ liệu
+## 15. Commands requiring caution because they can delete data
 
-| Lệnh | Tác động | Cần kiểm tra |
+| Command | Impact | What to Check |
 |---|---|---|
-| docker rm app | Xóa container; named volume vẫn giữ | Container có ghi dữ liệu ngoài volume không |
-| docker rm -v app | Yêu cầu xóa anonymous volume gắn với container | Volume có phải anonymous và có dữ liệu cần giữ không |
-| docker volume rm myapp-data | Xóa named volume được chỉ định | Đã backup và xác định đúng volume chưa |
-| docker compose down | Xóa container và network của project; giữ named volume mặc định | Cấu hình project và volume đang dùng |
-| docker compose down -v | Xóa volume được Compose quản lý trong phạm vi lệnh | Có chắc chắn muốn xóa dữ liệu không |
-| docker volume prune | Xóa volume không được container sử dụng theo phạm vi prune | Có volume tạm thời đang chờ tái sử dụng không |
+| `docker rm app` | Removes container; named volumes are kept | Whether container wrote data outside volumes |
+| `docker rm -v app` | Requests removal of anonymous volumes attached to container | Whether volumes are anonymous and hold data to keep |
+| `docker volume rm myapp-data` | Deletes specified named volume | Whether backed up and exact volume confirmed |
+| `docker compose down` | Deletes project containers and networks; keeps named volumes by default | Project config and active volumes |
+| `docker compose down -v` | Deletes Compose-managed volumes in command scope | Whether you are certain you want to delete data |
+| `docker volume prune` | Deletes unused volumes within prune scope | Whether dormant volumes are awaiting reuse |
 
-Đặc biệt, không dùng docker compose down -v hoặc docker volume prune như bước cleanup mặc định trong pipeline phát hành. Một volume đang không được gắn vào container có thể vẫn chứa dữ liệu cần cho lần triển khai tiếp theo hoặc phục hồi.
+In particular, never use `docker compose down -v` or `docker volume prune` as a default cleanup step in release pipelines. A volume not currently attached to a container may still hold data needed for the next deployment or recovery.
 
-## 16. Thực hành: thay phiên bản ứng dụng bằng Compose
+## 16. Hands-on practice: upgrading application version with Compose
 
-Giả sử ứng dụng ghi dữ liệu vào /var/lib/myapp. Tạo file compose.yaml:
+Suppose an application writes data to `/var/lib/myapp`. Create `compose.yaml`:
 
 ~~~yaml
 services:
@@ -555,20 +555,20 @@ volumes:
   app-data:
 ~~~
 
-Khởi chạy:
+Start:
 
 ~~~bash
 docker compose up -d
 docker compose exec app cat /var/lib/myapp/releases.txt
 ~~~
 
-Ghi nhận tên volume thực tế:
+Note the actual volume name:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Thay image và command thành phiên bản 2:
+Update image and command to version 2:
 
 ~~~yaml
 services:
@@ -582,44 +582,44 @@ volumes:
   app-data:
 ~~~
 
-Tạo lại container:
+Recreate the container:
 
 ~~~bash
 docker compose up -d --force-recreate
 docker compose exec app cat /var/lib/myapp/releases.txt
 ~~~
 
-File phải có cả dòng version-1 và version-2, vì container mới dùng lại named volume cũ. Kiểm tra mount:
+The file must contain both `version-1` and `version-2` lines, because the new container reused the old named volume. Inspect mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' "$(docker compose ps -q app)"
 ~~~
 
-Cuối bài thực hành, có thể dừng stack:
+At the end of the lab, you can tear down the stack:
 
 ~~~bash
 docker compose down
 ~~~
 
-Named volume vẫn còn. Có thể khởi động lại bằng docker compose up -d và kiểm tra dữ liệu lần nữa. Không thêm -v nếu mục tiêu là giữ dữ liệu.
+The named volume remains. You can start it again with `docker compose up -d` and verify the data once more. Do not add `-v` if the goal is to preserve data.
 
-## 17. Xác minh sau khi thay container
+## 17. Verification after replacing a container
 
-Không chỉ kiểm tra container mới ở trạng thái running. Cần xác minh dữ liệu và khả năng ứng dụng sử dụng dữ liệu.
+Do not just verify the new container is in the `running` state. Verify the data and the application's ability to use it.
 
-Checklist xác minh:
+Verification checklist:
 
-1. Container mới dùng đúng image tag/digest đã dự kiến.
-2. Mount source là đúng named volume cũ.
-3. Destination trùng với đường dẫn dữ liệu của ứng dụng.
-4. Owner, group và permission phù hợp với UID/GID mới.
-5. Ứng dụng đọc được dữ liệu đã tồn tại.
-6. Một thao tác ghi thử hoặc giao dịch kiểm thử hoàn tất thành công.
-7. Dữ liệu mới vẫn còn sau khi container được tạo lại lần nữa.
-8. Log không có lỗi migration, permission hoặc corruption.
-9. Backup gần nhất có thể đọc và quy trình restore đã được kiểm tra.
+1. The new container uses the intended image tag/digest.
+2. Mount source is the exact old named volume.
+3. Destination matches the application's data path.
+4. Owner, group, and permissions match the new UID/GID.
+5. The application can read existing data.
+6. A test write operation or test transaction succeeds.
+7. New data persists after the container is recreated again.
+8. Logs show no migration, permission, or corruption errors.
+9. The latest backup is readable and restore procedures have been verified.
 
-Có thể dùng các lệnh:
+Useful commands:
 
 ~~~bash
 docker compose ps
@@ -628,49 +628,49 @@ docker volume inspect myapp-data
 docker inspect --format '{{json .Mounts}}' myapp
 ~~~
 
-Nếu dùng tên volume do Compose tự tạo, hãy lấy tên thực tế từ docker volume ls hoặc cấu hình đã resolve bằng docker compose config.
+If using a Compose-generated volume name, retrieve the actual name from `docker volume ls` or the resolved config via `docker compose config`.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common misconceptions
 
-**“Xóa container sẽ xóa named volume.”** Xóa container không tự xóa named volume. Volume có vòng đời riêng và vẫn tồn tại cho tới khi được xóa bằng thao tác quản lý volume.
+**"Removing a container deletes named volumes."** Removing a container does not automatically delete named volumes. Volumes have their own lifecycle and persist until removed via a volume management operation.
 
-**“Restart container là thay container.”** Restart dừng và khởi động lại cùng container, giữ nguyên writable layer. Recreate tạo container mới, thường từ image/cấu hình mới.
+**"Restarting a container is replacing a container."** Restart stops and starts the same container, keeping its writable layer. Recreating builds a new container, usually from a new image/configuration.
 
-**“Chỉ cần dùng cùng mount destination là sẽ dùng lại dữ liệu.”** Cần mount đúng source volume. Hai volume khác nhau gắn vào cùng destination vẫn chứa dữ liệu khác nhau.
+**"Using the same mount destination automatically reuses data."** You must mount the exact source volume. Two different volumes attached to the same destination still hold different data.
 
-**“Volume mới luôn rỗng.”** Docker có thể copy-up nội dung thư mục trong image vào volume mới rỗng. Volume đã có dữ liệu không tự bị image mới ghi đè.
+**"A new volume is always empty."** Docker can copy up image directory contents into a new empty volume. Volumes that already have data are not automatically overwritten by a new image.
 
-**“Compose down luôn xóa volume.”** docker compose down giữ named volume mặc định. Tùy chọn -v mới yêu cầu xóa các volume do Compose quản lý trong phạm vi lệnh.
+**"Compose down always deletes volumes."** `docker compose down` keeps named volumes by default. Only the `-v` option requests deleting Compose-managed volumes within the command's scope.
 
-**“Dữ liệu đã nằm trong volume thì không cần backup.”** Volume vẫn có thể bị xóa, hỏng, ghi sai hoặc bị migration làm thay đổi. Cần backup và kiểm tra restore.
+**"Data inside a volume needs no backup."** Volumes can still be deleted, corrupted, miswritten, or altered by migrations. Backups and restore testing are required.
 
-**“Rollback chỉ cần đổi image về tag cũ.”** Image cũ có thể không tương thích schema đã được phiên bản mới thay đổi. Rollback phải tính cả trạng thái dữ liệu.
+**"Rollback only means switching the image back to the old tag."** The old image may be incompatible with schemas altered by the new version. Rollbacks must account for data state as well.
 
-**“Volume được gắn đúng thì ứng dụng chắc chắn ghi được.”** UID/GID, owner, mode, ACL và chính sách bảo mật vẫn có thể chặn truy cập.
+**"If the volume is attached properly, the app can definitely write."** UID/GID, owner, mode, ACLs, and security policies can still block access.
 
-## 19. Kiểm tra mức độ hiểu bài
+## 19. Check your understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or walk through the following scenarios:
 
-1. Container phiên bản 1 ghi file vào /var/lib/app, đường dẫn này được mount bằng named volume app-data. Sau khi xóa container và tạo container phiên bản 2 với cùng volume, vì sao file vẫn còn?
-2. Điều gì xảy ra nếu container mới mount nhầm một volume khác vào cùng destination?
-3. Phân biệt docker stop/docker start với docker rm rồi docker run khi thay image.
-4. Vì sao docker compose down giữ dữ liệu nhưng docker compose down -v có thể xóa dữ liệu?
-5. Một volume cũ có owner 1000:1000, còn image mới chạy UID 10001. Cần làm gì trước khi chuyển traffic?
-6. Vì sao không nên backup file database bằng cách tar volume trong khi database vẫn đang ghi nếu không có cơ chế snapshot nhất quán?
-7. Image mới thực hiện migration không tương thích ngược. Vì sao chỉ quay lại image cũ có thể không khôi phục ứng dụng?
-8. Làm thế nào xác minh volume mới vẫn chứa dữ liệu cũ sau khi Compose recreate service?
-9. Khi nào cần dùng init service để chuẩn hóa quyền volume và vì sao không nên chạy chown -R ở mọi lần khởi động?
-10. Vì sao named volume nên được đặt tên và quản lý ổn định qua các lần triển khai?
+1. Container version 1 writes files to `/var/lib/app`, mounted with named volume `app-data`. After removing the container and creating version 2 with the same volume, why are the files still there?
+2. What happens if the new container accidentally mounts a different volume to the same destination?
+3. Distinguish `docker stop`/`docker start` from `docker rm` followed by `docker run` when changing images.
+4. Why does `docker compose down` preserve data while `docker compose down -v` can delete data?
+5. An old volume has owner `1000:1000`, while the new image runs as UID `10001`. What needs to be done before shifting traffic?
+6. Why should database files not be backed up by tarring the volume while the database is still writing without a consistent snapshot mechanism?
+7. The new image runs a backward-incompatible migration. Why might simply reverting to the old image fail to restore the application?
+8. How do you verify the new container still holds old data after Compose recreates a service?
+9. When is an init service needed to normalize volume permissions, and why should `chown -R` not run on every startup?
+10. Why should named volumes be named and managed stably across deployments?
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- Image, container và volume có vòng đời riêng. Thay container không làm mất named volume nếu không xóa volume.
-- Gắn cùng named volume vào đúng destination giúp container mới tiếp tục sử dụng dữ liệu của container cũ.
-- Dữ liệu nằm trong writable layer không được bảo toàn khi container bị xóa; chỉ dữ liệu đã ghi vào volume hoặc storage độc lập mới có vòng đời riêng.
-- Dùng docker rm không kèm -v để xóa container mà giữ named volume; quản lý volume bằng lệnh riêng.
-- Trong Compose, docker compose down giữ named volume mặc định; docker compose down -v có thể xóa volume do Compose quản lý.
-- Backup phải nhất quán với ứng dụng, có checksum hoặc metadata phù hợp và cần thử restore.
-- Kiểm tra UID/GID, owner và permission khi phiên bản mới thay đổi user chạy ứng dụng.
-- Migration schema và rollback phải xem xét cả image lẫn dữ liệu; đổi lại image không tự đảo ngược thay đổi trong volume.
-- Xác minh source volume, destination, dữ liệu đọc/ghi và log sau mỗi lần recreate.
+- Images, containers, and volumes have separate lifecycles. Replacing a container does not lose a named volume unless the volume is deleted.
+- Attaching the same named volume to the exact destination lets the new container continue using the old container's data.
+- Data residing in the writable layer is not preserved when a container is removed; only data written to volumes or independent storage has a separate lifecycle.
+- Use `docker rm` without `-v` to remove a container while keeping named volumes; manage volumes with dedicated commands.
+- In Compose, `docker compose down` preserves named volumes by default; `docker compose down -v` can delete Compose-managed volumes.
+- Backups must be application-consistent, include appropriate checksums or metadata, and be restore-tested.
+- Check UID/GID, ownership, and permissions when a new version changes the application user.
+- Schema migrations and rollbacks must account for both images and data; reverting the image does not automatically undo changes inside the volume.
+- Verify source volume, destination, read/write data, and logs after every recreation.

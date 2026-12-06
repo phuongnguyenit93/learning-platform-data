@@ -1,80 +1,80 @@
-# Gộp yêu cầu theo lô khi engine hỗ trợ
+# Batching Requests When the Engine Supports It
 
-## 1. Bài toán hiệu năng trong Spring Vault
+## 1. The Performance Problem in Spring Vault
 
-Một ứng dụng Java dùng **Spring Vault** có thể gọi **VaultTemplate/VaultOperations** để đọc KV secrets, sử dụng Transit encryption, yêu cầu chứng thư PKI hoặc làm việc với token và lease. Với một khối lượng lớn dữ liệu, việc gọi Vault riêng lẻ cho từng item gây thêm lượt HTTP, độ trễ mạng, chi phí xác thực/routing và áp lực lên Vault.
+A Java application using **Spring Vault** may invoke **`VaultTemplate`/`VaultOperations`** to read KV secrets, perform Transit encryption, request PKI certificates, or manage tokens and leases. Under high data volumes, calling Vault individually for each item adds extra HTTP round trips, network latency, authentication/routing overhead, and pressure on Vault.
 
-**Gộp yêu cầu theo lô (batching)** là gửi nhiều phần tử **trong một request tới endpoint có hỗ trợ batch**, thay vì phát sinh một request cho mỗi phần tử. Ví dụ rõ ràng trong HashiCorp Vault là **Transit Secrets Engine**: các API encrypt, decrypt, rewrap và một số thao tác mật mã khác nhận trường **batch_input**. Spring Vault cung cấp phương thức batch tương ứng cho encrypt/decrypt/rewrap.
+**Batching** means sending multiple elements **in a single request to an endpoint that supports batching**, rather than issuing one request per element. The clearest example in HashiCorp Vault is the **Transit Secrets Engine**: its encrypt, decrypt, rewrap, and several other cryptographic APIs accept a **`batch_input`** field. Spring Vault provides corresponding batch methods for encrypt/decrypt/rewrap.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Hiểu khác biệt giữa batching, concurrency và retry.
-- Nhận diện endpoint hỗ trợ batch, tránh suy ra mọi secrets engine đều có batch.
-- Tạo request mã hóa/giải mã danh sách bằng **VaultTransitOperations** trong Java.
-- Bảo toàn thứ tự và định danh các item, kiểm tra lỗi từng phần tử lẫn lỗi toàn request.
-- Thiết kế giới hạn batch size, byte size, thời gian chờ và concurrency.
-- Đo latency, throughput, p95/p99, CPU, request count và tỷ lệ lỗi.
-- Bảo vệ dữ liệu nhạy cảm, tuân thủ policy phân quyền theo workload và kiểm thử tích hợp.
+- Understand the differences between batching, concurrency, and retries.
+- Identify endpoints that support batching, avoiding the assumption that every secrets engine supports it.
+- Build list-encryption/decryption requests using **`VaultTransitOperations`** in Java.
+- Preserve item ordering and identifiers while checking both per-item and whole-request errors.
+- Design limits for batch size, byte size, wait time, and concurrency.
+- Measure latency, throughput, p95/p99, CPU, request count, and error rates.
+- Protect sensitive data, enforce per-workload authorization policies, and write integration tests.
 
-Tình huống minh họa: dịch vụ **orders-api** cần mã hóa 70 chuỗi định danh đơn hàng trước khi lưu vào database. Các giá trị ví dụ như **order-001**, **order-002** là dữ liệu giả, không chứa bí mật thực.
+Illustrative scenario: the **`orders-api`** service needs to encrypt 70 order identifier strings before saving them to the database. Sample values like **`order-001`** and **`order-002`** are dummy data containing no real secrets.
 
-## 2. Batch thực sự khác gửi nhiều request song song
+## 2. True Batching Differs from Sending Concurrent Individual Requests
 
 ~~~mermaid
 flowchart TB
-    subgraph Single["70 lời gọi riêng lẻ"]
-        S["Ứng dụng"] --> R1["HTTP: encrypt item 1"]
+    subgraph Single["70 individual calls"]
+        S["Application"] --> R1["HTTP: encrypt item 1"]
         S --> R2["HTTP: encrypt item 2"]
-        S --> R3["... 68 HTTP requests khác"]
+        S --> R3["... 68 other HTTP requests"]
     end
-    subgraph Batch["Gộp 32 item/lô"]
-        B["Ứng dụng"] --> T1["HTTP: batch 1 - 32 item"]
-        B --> T2["HTTP: batch 2 - 32 item"]
-        B --> T3["HTTP: batch 3 - 6 item"]
+    subgraph Batch["Batching 32 items/batch"]
+        B["Application"] --> T1["HTTP: batch 1 - 32 items"]
+        B --> T2["HTTP: batch 2 - 32 items"]
+        B --> T3["HTTP: batch 3 - 6 items"]
     end
 ~~~
 
-Với ví dụ 70 item, nếu dùng giới hạn 32 item/lô, ứng dụng gửi **3 request batch** trong điều kiện không có lỗi hoặc retry. Nếu dùng 70 lời gọi đơn lẻ bằng **CompletableFuture**, đó vẫn là **70 request HTTP**, dù chúng chạy đồng thời.
+In the 70-item example, with a limit of 32 items/batch, the application sends **3 batch requests** when there are no errors or retries. Using 70 individual calls via **`CompletableFuture`** still produces **70 HTTP requests**, even though they execute concurrently.
 
-Một mô hình lý thuyết có thể giúp hình dung:
+A theoretical cost model helps visualize this:
 
-- Gọi riêng lẻ N item: chi phí gần **N × (L + C)**.
-- Gửi một batch N item: chi phí gần **L + N × C + B**.
+- Calling N items individually: cost approximates **N × (L + C)**.
+- Sending one batch of N items: cost approximates **L + N × C + B**.
 
-Trong đó **L** là chi phí cố định mỗi request, **C** là chi phí tính toán một item và **B** là chi phí serialize/parse batch. Đây chỉ là mô hình giải thích; hiệu năng thật phụ thuộc Vault cluster, TLS, HSM, kích thước dữ liệu, concurrency, CPU và mạng. Batch có thể giảm round trip nhưng **không bỏ qua thao tác mật mã cho mỗi item**.
+Here **L** is the fixed per-request overhead, **C** is the computation cost per item, and **B** is the batch serialization/parsing cost. This is only an explanatory model; real performance depends on the Vault cluster, TLS, HSM, data sizes, concurrency, CPU, and network. Batching cuts round trips but **does not skip cryptographic work for each item**.
 
-| Yếu tố | Gọi riêng lẻ | Batch request |
+| Factor | Individual Calls | Batch Request |
 | --- | --- | --- |
-| Số HTTP calls cho N item | N | Có thể còn 1 hoặc vài request |
-| Chi phí request chung | Lặp lại nhiều lần | Ít lần hơn |
-| Chi phí mật mã | Xử lý từng item | Vẫn xử lý từng item |
-| Kích thước payload | Nhỏ mỗi request | Lớn hơn theo số item |
-| Lỗi một item | Riêng request | Có thể thành lỗi từng phần tử |
-| Thời gian item chờ | Không cần chờ gom | Có thể chờ đủ item hoặc max wait |
-| Quan sát | Request latency | Cần đo request latency và item latency |
-| Retry | Theo request | Phải xét kết quả đã thành công một phần |
+| HTTP calls for N items | N | Potentially 1 or a few requests |
+| Fixed request overhead | Repeated many times | Paid fewer times |
+| Cryptographic cost | Processed per item | Still processed per item |
+| Payload size | Small per request | Scales with item count |
+| Single-item error | Isolated to one request | Can become a per-element error |
+| Item wait time | No waiting to accumulate | May wait for full batch or max wait |
+| Observability | Request latency | Measure both request latency and item latency |
+| Retries | Per request | Must account for partially succeeded results |
 
-**Không đánh đồng batching với cache:** batch giảm lượt gọi cho các item được xử lý cùng lúc; cache giảm số lần gọi khi có dữ liệu được phép tái sử dụng. Cache cho secret cần xét TTL, revoke, rotation và tính nhất quán riêng.
+**Do not equate batching with caching:** batching reduces calls for items processed together; caching reduces calls when data may be reused. Secret caching requires separate handling of TTL, revocation, rotation, and consistency.
 
-## 3. Chọn đúng engine và endpoint
+## 3. Choosing the Right Engine and Endpoint
 
-**Batching chỉ hợp lệ khi contract của endpoint cho phép.** Không thể tự thêm **batch_input** vào một request bất kỳ rồi mong Vault thực hiện nhiều thao tác.
+**Batching is valid only when the endpoint contract allows it.** You cannot arbitrarily add **`batch_input`** to any request and expect Vault to perform multiple operations.
 
-| Engine / nghiệp vụ | Hỗ trợ batch liên quan | Cách áp dụng |
+| Engine / Operation | Relevant Batch Support | How to Apply |
 | --- | --- | --- |
-| **Transit encrypt/decrypt/rewrap** | Có **batch_input** và Spring Vault overload List | Phạm vi ví dụ chính |
-| **Transit HMAC/sign/verify** | Một số endpoint HTTP có **batch_input** | Đọc đúng tài liệu thuật toán và schema |
-| **KV v1/v2 đọc nhiều path** | API KV đọc chuẩn theo path, không có batch-get chung | Không giả lập batch bằng body đa path |
-| **Database dynamic credentials** | Đọc credentials có thể phát hành lease mới | Không tự gom hoặc retry như đọc thuần túy |
-| **PKI issue** | Phát hành certificate riêng theo role và request | Không mặc định có batch nếu endpoint không hỗ trợ |
-| **Token/lease và wrapping** | Có vòng đời, quyền và tác dụng phụ riêng | Chọn API cụ thể, không trộn vào Transit batch |
-| **System API** | Quản trị cấu hình, mount, auth, policy | Không gộp request quản trị tùy tiện |
+| **Transit encrypt/decrypt/rewrap** | Supports **`batch_input`** and Spring Vault `List` overloads | Primary scope of examples |
+| **Transit HMAC/sign/verify** | Certain HTTP endpoints accept **`batch_input`** | Read the exact algorithm and schema docs |
+| **KV v1/v2 multi-path reads** | Standard KV API reads by single path; no generic batch-get | Do not fake batching with multi-path bodies |
+| **Database dynamic credentials** | Reading credentials can issue new leases | Never batch or retry as pure reads |
+| **PKI issue** | Issues individual certificates per role and request | Never assume batch support unless the endpoint provides it |
+| **Token/lease and wrapping** | Distinct lifecycles, permissions, and side effects | Use dedicated APIs; never mix into Transit batches |
+| **System API** | Manages config, mounts, auth, and policies | Never arbitrarily batch administrative requests |
 
-Nếu sử dụng một plugin secrets engine hoặc phiên bản Vault riêng, hãy xác minh schema request/response từ tài liệu **đúng endpoint và đúng phiên bản**. Việc tăng concurrency không tạo thành API batch và có thể khiến cluster quá tải.
+If using a custom secrets engine plugin or a specific Vault version, verify the request/response schema from docs for **the exact endpoint and exact version**. Raising concurrency does not create a batch API and can overload the cluster.
 
-## 4. HTTP API Transit với batch_input
+## 4. Transit HTTP API with `batch_input`
 
-Giả sử quản trị viên đã bật Transit tại mount **transit** và tạo key **orders**. Các endpoint:
+Suppose an administrator enabled Transit at mount **`transit`** and created key **`orders`**. Endpoints:
 
 ~~~text
 POST /v1/transit/encrypt/orders
@@ -82,7 +82,7 @@ POST /v1/transit/decrypt/orders
 POST /v1/transit/rewrap/orders
 ~~~
 
-Một request mã hóa ba item:
+A request encrypting three items:
 
 ~~~json
 {
@@ -94,9 +94,9 @@ Một request mã hóa ba item:
 }
 ~~~
 
-Giá trị **plaintext** phải là **Base64 của byte plaintext** khi gọi Vault HTTP trực tiếp. Ba chuỗi trên tương ứng **order-001**, **order-002** và **order-003**. Base64 chỉ là encoding để truyền an toàn qua JSON, **không phải thuật toán bảo mật**.
+The **`plaintext`** value must be **Base64-encoded plaintext bytes** when calling Vault HTTP directly. The three strings above represent **`order-001`**, **`order-002`**, and **`order-003`**. Base64 is merely an encoding for safe JSON transport, **not a security mechanism**.
 
-Response thành công có hình dạng:
+A successful response has the shape:
 
 ~~~json
 {
@@ -110,19 +110,19 @@ Response thành công có hình dạng:
 }
 ~~~
 
-**Các chuỗi có dấu < và > chỉ là placeholder mô tả**, không phải ciphertext hợp lệ để decrypt. Khi gọi Vault thật, các mục ciphertext chứa kết quả mã hóa do engine trả về.
+**Strings with `<` and `>` are descriptive placeholders**, not valid ciphertexts for decryption. When calling real Vault, ciphertext entries hold encrypted results returned by the engine.
 
-Điểm cần nhớ:
+Key points to remember:
 
-1. **Một endpoint gắn với một key** thông qua tên **orders** trong URL. Các item dùng key khác phải nhóm sang request khác.
-2. **batch_results giữ thứ tự** tương ứng với **batch_input**; raw HTTP hỗ trợ **reference** tùy chọn để đối chiếu.
-3. Nếu key bật **derived key**, từng item có thể cần **context** đúng định dạng; context phải được giữ tương ứng khi decrypt.
-4. Khi dùng **batch_input**, tham số plaintext/context cấp top-level có thể bị bỏ qua; phải điền đúng schema từng item.
-5. Một phần tử sai có thể khiến **một item lỗi** trong khi phần tử khác thành công. Phần xử lý lỗi ở mục 8 là bắt buộc.
+1. **One endpoint binds to one key** via **`orders`** in the URL. Items using another key must be grouped into a separate request.
+2. **`batch_results` preserves order** matching **`batch_input`**; raw HTTP supports an optional **`reference`** field for correlation.
+3. If the key uses **key derivation**, each item may need a properly formatted **`context`**; the same context must be provided when decrypting.
+4. When using **`batch_input`**, top-level plaintext/context parameters may be ignored; populate the per-item schema accurately.
+5. One bad element can cause **a single item to fail** while others succeed. Error handling in Section 8 is mandatory.
 
-### Phân quyền theo workload
+### Per-Workload Authorization
 
-Chỉ cấp quyền cho path cần dùng:
+Grant permissions only for required paths:
 
 ~~~hcl
 path "transit/encrypt/orders" {
@@ -134,20 +134,20 @@ path "transit/decrypt/orders" {
 }
 ~~~
 
-Service chỉ encrypt có thể **không cần** quyền decrypt. Batch không vượt qua ACL; Vault áp dụng policy cho endpoint như với lời gọi đơn. Không dùng root token trong ứng dụng.
+An encrypt-only service **does not need** decrypt permission. Batching does not bypass ACLs; Vault enforces policies on the endpoint just as for single calls. Never use a root token in applications.
 
-Để thiết lập Vault lab (chỉ cho quản trị viên, và chỉ thực hiện khi mount/key chưa tồn tại):
+For lab setup (administrator only, and only when the mount/key does not yet exist):
 
 ~~~bash
 vault secrets enable -path=transit transit
 vault write -f transit/keys/orders
 ~~~
 
-Không đưa thao tác bật mount và tạo key vào startup hook của ứng dụng nghiệp vụ. Ứng dụng chỉ dùng khóa đã được provisioning theo quy trình quản trị.
+Do not put mount-enabling or key-creation commands into a business application's startup hook. Applications should only use keys provisioned through administrative workflows.
 
-## 5. Gọi batch bằng Spring Vault
+## 5. Calling Batch APIs with Spring Vault
 
-Spring Vault có phương thức:
+Spring Vault exposes these methods:
 
 ~~~java
 List<VaultEncryptionResult> encrypt(
@@ -157,9 +157,9 @@ List<VaultDecryptionResult> decrypt(
         String keyName, List<Ciphertext> batchRequest);
 ~~~
 
-Đây là overload thực của **VaultTransitOperations**. **Plaintext** và **Ciphertext** là value objects của Spring Vault; result object hỗ trợ **isSuccessful()**, **getCause()** và **get()**.
+These are actual overloads on **`VaultTransitOperations`**. **`Plaintext`** and **`Ciphertext`** are Spring Vault value objects; result objects provide **`isSuccessful()`**, **`getCause()`**, and **`get()`**.
 
-Ví dụ ngắn với Java 17:
+Short Java 17 example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -175,12 +175,12 @@ VaultTransitOperations transit = vaultOperations.opsForTransit();
 List<Plaintext> input = List.of(
         Plaintext.of("order-001", StandardCharsets.UTF_8),
         Plaintext.of("order-002", StandardCharsets.UTF_8),
-        Plaintext.of("Đơn hàng 003", StandardCharsets.UTF_8));
+        Plaintext.of("Order 003 — €", StandardCharsets.UTF_8));
 
 List<VaultEncryptionResult> encrypted = transit.encrypt("orders", input);
 
 if (encrypted.size() != input.size()) {
-    throw new IllegalStateException("Số kết quả batch không hợp lệ");
+    throw new IllegalStateException("Invalid batch result count");
 }
 
 for (int i = 0; i < encrypted.size(); i++) {
@@ -188,21 +188,21 @@ for (int i = 0; i < encrypted.size(); i++) {
 
     if (!item.isSuccessful()) {
         throw new IllegalStateException(
-                "Mã hóa lỗi tại index " + i, item.getCause());
+                "Encryption failed at index " + i, item.getCause());
     }
 
-    // Giá trị cần lưu được lấy từ item.get().getCiphertext().
-    // Không log ciphertext đầy đủ hoặc plaintext.
+    // Value to store comes from item.get().getCiphertext().
+    // Never log full ciphertext or plaintext.
 }
 ~~~
 
-**Dùng UTF-8 rõ ràng** với **Plaintext.of(value, StandardCharsets.UTF_8)** để tránh khác biệt charset. Với dữ liệu nhị phân, có thể dùng **Plaintext.of(byte[])**. Spring Vault tự xử lý encoding cần thiết khi gọi Transit; không tự Base64 chuỗi rồi lại đưa vào **Plaintext.of**.
+**Specify UTF-8 explicitly** with **`Plaintext.of(value, StandardCharsets.UTF_8)`** to avoid charset mismatches. For binary data, use **`Plaintext.of(byte[])`**. Spring Vault handles the required encoding when calling Transit; do not manually Base64-encode a string before passing it to **`Plaintext.of`**.
 
-Nếu thao tác được thực hiện ở một mount khác **transit**, sử dụng **vaultOperations.opsForTransit(mountPath)**. Thư viện và authentication vẫn cần cấu hình Vault endpoint/TLS phù hợp.
+If Transit is mounted at a path other than **`transit`**, use **`vaultOperations.opsForTransit(mountPath)`**. The library and authentication still require proper Vault endpoint/TLS configuration.
 
-## 6. Service Java chia lô 32 item và bảo toàn thứ tự
+## 6. Java Service Splitting 32-Item Batches and Preserving Order
 
-Ví dụ sau đặt **MAX_ITEMS_PER_BATCH = 32** như một **quyết định của ứng dụng**, không phải giới hạn mặc định do Vault quy định. Cả encrypt và decrypt đều chia danh sách thành nhiều lô, kiểm tra số lượng và trạng thái từng kết quả.
+The example below sets **`MAX_ITEMS_PER_BATCH = 32`** as an **application decision**, not a default Vault-imposed limit. Both encrypt and decrypt split lists into batches, checking result counts and per-item status.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -233,11 +233,11 @@ public class OrderTransitBatchService {
     public List<String> encrypt(List<String> values) {
         Objects.requireNonNull(values, "values");
 
-        // Kiểm tra toàn bộ input trước khi gửi tới Vault.
+        // Validate all inputs before sending anything to Vault.
         for (String value : values) {
             if (value == null || value.isEmpty()) {
                 throw new IllegalArgumentException(
-                        "Plaintext phải khác null và không rỗng");
+                        "Plaintext must be non-null and non-empty");
             }
         }
 
@@ -258,7 +258,7 @@ public class OrderTransitBatchService {
 
             if (results.size() != batch.size()) {
                 throw new IllegalStateException(
-                        "Transit trả thiếu hoặc thừa kết quả");
+                        "Transit returned fewer or more results than sent");
             }
 
             for (int i = 0; i < results.size(); i++) {
@@ -266,12 +266,12 @@ public class OrderTransitBatchService {
 
                 if (!result.isSuccessful()) {
                     throw new IllegalStateException(
-                            "Encrypt lỗi ở index " + (start + i),
+                            "Encrypt failed at index " + (start + i),
                             result.getCause());
                 }
 
                 Ciphertext value = Objects.requireNonNull(result.get(),
-                        "Thiếu ciphertext trong kết quả thành công");
+                        "Missing ciphertext in successful result");
                 output.add(value.getCiphertext());
             }
         }
@@ -297,7 +297,7 @@ public class OrderTransitBatchService {
 
             if (results.size() != batch.size()) {
                 throw new IllegalStateException(
-                        "Transit trả thiếu hoặc thừa kết quả decrypt");
+                        "Transit returned fewer or more decrypt results");
             }
 
             for (int i = 0; i < results.size(); i++) {
@@ -305,12 +305,12 @@ public class OrderTransitBatchService {
 
                 if (!result.isSuccessful()) {
                     throw new IllegalStateException(
-                            "Decrypt lỗi ở index " + (start + i),
+                            "Decrypt failed at index " + (start + i),
                             result.getCause());
                 }
 
                 Plaintext value = Objects.requireNonNull(result.get(),
-                        "Thiếu plaintext trong kết quả thành công");
+                        "Missing plaintext in successful result");
                 output.add(value.asString(StandardCharsets.UTF_8));
             }
         }
@@ -319,64 +319,64 @@ public class OrderTransitBatchService {
 }
 ~~~
 
-Ví dụ dùng trong logic ứng dụng:
+Example usage in application logic:
 
 ~~~java
 List<String> original = List.of(
-        "order-001", "order-002", "Đơn hàng 003");
+        "order-001", "order-002", "Order 003 — €");
 
 List<String> ciphertexts = batchService.encrypt(original);
 List<String> recovered = batchService.decrypt(ciphertexts);
 
 if (!original.equals(recovered)) {
-    throw new IllegalStateException("Round-trip không khớp");
+    throw new IllegalStateException("Round-trip mismatch");
 }
 ~~~
 
-**Bảo toàn thứ tự:** Spring Vault trả danh sách kết quả tương ứng thứ tự input. Caller phải gắn vị trí **i** với **business ID** gốc. Nếu thay đổi thứ tự, lọc item hoặc nhóm lại theo key/tenant, cần lưu mapping ID → vị trí. Không được gán ciphertext cho bản ghi chỉ bằng cách giả định thứ tự database trả về giống thứ tự request.
+**Preserving order:** Spring Vault returns a result list matching the input order. The caller must map index **`i`** back to the original **business ID**. If reordering, filtering, or grouping items by key/tenant, maintain an ID -> index mapping. Never assign ciphertexts to records by assuming database query order matches request order.
 
-**Giới hạn lỗi:** service trên tích lũy kết quả trong bộ nhớ và chỉ return khi hoàn thành, nhưng các request trước đó đã được Vault xử lý. Nếu batch thứ ba lỗi sau hai batch thành công, không có transaction chung ở phía Vault. Tầng lưu database phải quyết định ghi toàn bộ hay ghi theo nhóm với trạng thái riêng.
+**Failure boundaries:** the service above accumulates results in memory and returns only when all chunks finish, yet earlier requests were already processed by Vault. If the third batch fails after two succeeded, there is no cross-batch transaction on Vault. The database persistence layer must decide whether to write atomically or persist per chunk with explicit status tracking.
 
-**Giới hạn kích thước:** mã đang giới hạn **số item**; môi trường production cần thêm **max bytes**, max wait, deadline và concurrency limit như mục 9.
+**Size limits:** this code bounds only **item count**; production requires adding **max bytes**, max wait, deadlines, and concurrency limits as detailed in Section 9.
 
-## 7. Nhóm dữ liệu trước khi batch
+## 7. Grouping Data Before Batching
 
-Gộp tùy tiện mọi item thành một lô có thể vi phạm giới hạn bảo mật và gây sai kết quả.
+Blindly combining arbitrary items into one batch can violate security boundaries and corrupt results.
 
 ~~~text
 tenant-a / transit key orders-a -> batch A
 tenant-b / transit key orders-b -> batch B
 
-Một request /transit/encrypt/orders-a
-không thể đồng thời dùng key orders-b.
+One /transit/encrypt/orders-a request
+cannot simultaneously use key orders-b.
 ~~~
 
-Những thuộc tính cần xem khi nhóm:
+Attributes to check when grouping:
 
-- **Operation:** encrypt, decrypt và rewrap là những request khác nhau.
-- **Mount + keyName:** endpoint gắn với một key đã được Vault quản lý.
-- **Workload/tenant/security boundary:** không đưa dữ liệu của tenant khác vào cùng hàng đợi nếu điều đó làm lộ metadata hoặc sai chính sách cách ly.
-- **Key configuration:** derived key hoặc convergent encryption có thể cần context/nonce đúng theo từng item.
-- **Deadline:** item ưu tiên cao hoặc sắp hết thời gian không nên bị giữ quá lâu chỉ để đủ batch.
-- **Payload size:** một item lớn có thể làm cả lô vượt ngưỡng byte.
+- **Operation:** encrypt, decrypt, and rewrap are distinct requests.
+- **Mount + keyName:** each endpoint binds to a single Vault-managed key.
+- **Workload/tenant/security boundary:** never mix items from different tenants into the same queue if doing so leaks metadata or violates isolation policies.
+- **Key configuration:** derived keys or convergent encryption may require per-item context/nonce values.
+- **Deadline:** high-priority or near-deadline items should not be held long just to fill a batch.
+- **Payload size:** one oversized item can push the entire batch over the byte threshold.
 
-Nếu khóa dùng derived key, tạo **Plaintext.with(VaultTransitContext)** cho mỗi item theo tài liệu Spring Vault. Giữ context tương ứng khi decrypt qua **Ciphertext.with(VaultTransitContext)**. Không tự dùng lại nonce với cùng khóa/context trong các chế độ yêu cầu nonce duy nhất.
+When using derived keys, create **`Plaintext.with(VaultTransitContext)`** per item per Spring Vault documentation. Supply the matching context on decrypt via **`Ciphertext.with(VaultTransitContext)`**. Never reuse a nonce with the same key/context in modes requiring unique nonces.
 
-## 8. Lỗi toàn request và lỗi từng phần tử
+## 8. Whole-Request Errors vs. Per-Element Errors
 
-Một request batch cần kiểm tra cả **HTTP response** và **kết quả từng item**.
+A batch request must inspect both the **HTTP response** and **each individual item's result**.
 
-| Tình huống | Hệ quả | Cách xử lý |
+| Situation | Consequence | How to Handle |
 | --- | --- | --- |
-| Token thiếu quyền **update** | Toàn request bị từ chối, thường 403 | Kiểm tra ACL workload; không tăng quyền tùy tiện |
-| Mount/key sai | Toàn request thất bại | Đối chiếu mount/key/config |
-| Vault timeout hoặc 5xx | Có thể không nhận được kết quả | Không retry toàn batch một cách mù quáng |
-| Payload quá lớn | Request bị từ chối ở listener/proxy | Chia lô theo số item và byte |
-| Một item có context/ciphertext sai | Có thể có thành công một phần | Xem index và error của từng item |
-| Số lượng kết quả không khớp | Không thể map đúng với input | Dừng ghi dữ liệu và cảnh báo |
-| Decrypt ra lỗi | Có thể do ciphertext/key/context không hợp lệ | Không thay bằng chuỗi rỗng, điều tra nguồn dữ liệu |
+| Token lacks **`update`** permission | Whole request rejected, typically 403 | Check workload ACL; do not widen permissions arbitrarily |
+| Wrong mount/key | Whole request fails | Verify mount/key/config |
+| Vault timeout or 5xx | Results may be lost | Do not blindly retry the whole batch |
+| Payload too large | Request rejected at listener/proxy | Split batches by both item count and bytes |
+| One item has invalid context/ciphertext | Partial success may occur | Inspect per-item index and error |
+| Result count mismatch | Cannot map safely back to input | Abort persistence and alert |
+| Decrypt fails | Invalid ciphertext/key/context | Do not substitute an empty string; investigate data source |
 
-Ví dụ **raw HTTP response minh họa**, trong đó item thứ hai lỗi:
+Illustrative **raw HTTP response** where the second item failed:
 
 ~~~json
 {
@@ -390,70 +390,70 @@ Ví dụ **raw HTTP response minh họa**, trong đó item thứ hai lỗi:
 }
 ~~~
 
-**Điểm rất quan trọng của Transit HTTP API:** tham số **partial_failure_response_code** cho encrypt/decrypt có giá trị mặc định **400** khi một số item lỗi nhưng item khác thành công. Do đó, dù Vault có dữ liệu **batch_results** trong raw response, HTTP client hoặc Spring Vault có thể ném exception do HTTP 400 **trước khi** cung cấp danh sách **VaultEncryptionResult** cho ứng dụng. Không được mặc định mã Java luôn nhận List trong trường hợp partial failure.
+**Crucial detail of the Transit HTTP API:** the **`partial_failure_response_code`** parameter for encrypt/decrypt defaults to **`400`** when some items fail while others succeed. Consequently, even though Vault includes **`batch_results`** in the raw response, the HTTP client or Spring Vault may throw an exception on HTTP 400 **before** returning a `List<VaultEncryptionResult>` to the application. Never assume Java code always receives a `List` on partial failures.
 
-Nếu Spring Vault thực sự trả **List<VaultEncryptionResult>**, hãy kiểm tra **isSuccessful()**, **getCause()** và độ dài danh sách; **get()** của item lỗi có thể ném **VaultException**. Nếu HTTP request thất bại trước đó, bắt lỗi ở tầng gọi request và xử lý theo contract API/thư viện của phiên bản triển khai.
+If Spring Vault does return **`List<VaultEncryptionResult>`**, check **`isSuccessful()`**, **`getCause()`**, and list length; calling **`get()`** on a failed item can throw **`VaultException`**. If the HTTP request fails earlier, catch the error at the request call site and handle it per your deployed library/API contract.
 
-**Không coi partial success là thành công của cả lô.** Nếu nghiệp vụ yêu cầu all-or-nothing, chỉ ghi sau khi mọi phần tử được xác nhận. Nếu nghiệp vụ cho phép thành công một phần, cần cấu trúc kết quả riêng gồm business ID, trạng thái, mã lỗi được làm sạch và cơ chế xử lý lại cho từng item.
+**Never treat partial success as whole-batch success.** If business rules require all-or-nothing semantics, persist only after every element is confirmed. If partial success is allowed, build a dedicated result model containing business ID, status, sanitized error code, and per-item retry handling.
 
-### Retry và idempotency
+### Retries and Idempotency
 
-Với Transit encrypt thông thường, gửi lại cùng plaintext có thể sinh ciphertext khác do nonce ngẫu nhiên. Nếu lần gửi trước đã xử lý thành công nhưng client mất response, việc retry cả batch tạo thêm kết quả mật mã không chứng minh dữ liệu đã được ghi đúng.
+With standard Transit encryption, resending the same plaintext generates a different ciphertext due to random nonces. If the previous attempt succeeded on Vault but the client lost the response, retrying the whole batch produces extra cryptographic outputs without proving records were stored cleanly.
 
-Không gửi lại toàn lô chỉ vì timeout mà chưa xác định kết quả phía nghiệp vụ. Hãy gắn **ID nghiệp vụ** với mỗi phần tử, tách bước ghi database, và chỉ retry những phần có cơ chế idempotency/đối chiếu phù hợp. Đặc biệt, lỗi decrypt của một item không nên bị bỏ qua vì có thể liên quan ciphertext đã bị sửa hoặc context không khớp.
+Do not resend an entire batch solely on timeout without checking business-side outcomes. Attach a **business ID** to each element, separate the database write step, and retry only items with proper idempotency/reconciliation. In particular, never ignore a per-item decryption failure, as it may indicate tampered ciphertext or a mismatched context.
 
-## 9. Giới hạn lô và hàng đợi để tránh quá tải
+## 9. Batch and Queue Limits to Prevent Overload
 
-Gộp càng nhiều chưa chắc càng nhanh. Khi tăng batch size, kích thước request/response và thời gian chờ item có thể tăng đáng kể.
+Larger batches are not always faster. As batch size increases, request/response payload sizes and item wait times can rise noticeably.
 
-| Giới hạn cần đặt | Mục đích |
+| Limit to Configure | Purpose |
 | --- | --- |
-| **maxItems** | Chặn số phần tử trong một request |
-| **maxBytes** | Giới hạn byte UTF-8 + Base64/JSON overhead |
-| **maxWait** | Không để item đầu tiên chờ quá lâu để đủ lô |
-| **maxConcurrentBatches** | Giới hạn số batch request đồng thời |
-| **queueCapacity** | Chặn bộ nhớ tăng vô hạn khi Vault chậm |
-| **request timeout** | Tránh HTTP call giữ thread vô hạn |
-| **overall deadline** | Bao gồm cả chờ queue và thời gian Vault xử lý |
-| **per-tenant quota** | Một tenant không chiếm hết tài nguyên batcher |
+| **`maxItems`** | Caps the number of elements in a single request |
+| **`maxBytes`** | Caps UTF-8 bytes + Base64/JSON overhead |
+| **`maxWait`** | Prevents the first item from waiting too long to fill a batch |
+| **`maxConcurrentBatches`** | Caps simultaneous in-flight batch requests |
+| **`queueCapacity`** | Prevents unbounded memory growth when Vault is slow |
+| **request timeout** | Prevents HTTP calls from pinning threads indefinitely |
+| **overall deadline** | Covers both queue wait time and Vault processing time |
+| **per-tenant quota** | Stops one tenant from starving the batcher |
 
-Mẫu flush phổ biến:
+Common flush pattern:
 
 ~~~text
-flush khi đủ maxItems
-HOẶC sắp vượt maxBytes (flush trước khi thêm item mới)
-HOẶC oldestItemWait >= maxWait
+flush when maxItems is reached
+OR adding the next item would exceed maxBytes (flush before appending)
+OR oldestItemWait >= maxWait
 ~~~
 
-Ngưỡng **32 item** trong ví dụ là lựa chọn minh họa của ứng dụng. Với item lớn, 32 item có thể vượt giới hạn byte. Base64 tăng kích thước dữ liệu truyền và JSON có overhead; Vault/proxy có thể áp dụng giới hạn request body. Tài liệu Transit mô tả giới hạn HTTP request mặc định trong bối cảnh server là **32 MB**, có thể được cấu hình lại; không thiết kế production sát ngưỡng đó.
+The **32-item** threshold in the example is an illustrative application choice. For large items, 32 items can exceed byte limits. Base64 expands data size and JSON adds overhead; Vault or proxies may enforce request body limits. Transit docs note a default HTTP request body limit of **32 MB** on the server side, which is configurable; never design production workloads anywhere near that ceiling.
 
-**Giới hạn đồng thời cần được đo:** một batch 64 item vẫn tiêu tốn CPU mật mã cho 64 item. Nếu Transit dùng HSM hoặc Vault đang gần bão hòa, tăng kích thước lô hoặc số batch concurrent có thể khiến p99 cao hơn. Khi queue đầy, ưu tiên backpressure hoặc từ chối có kiểm soát thay vì nhận vô hạn.
+**Measure concurrency limits:** a 64-item batch still consumes cryptographic CPU for all 64 items. If Transit uses an HSM or Vault is near saturation, raising batch size or concurrent batches can worsen p99 latency. When queues fill up, prefer backpressure or controlled rejection over unbounded buffering.
 
-Đối với luồng liên tục, chọn **maxWait nhỏ** để latency đầu cuối phù hợp với SLA; với xử lý offline, có thể dùng lô lớn hơn vì throughput thường quan trọng hơn thời gian phản hồi từng item.
+For continuous online streams, pick a **small `maxWait`** so end-to-end latency stays within SLA; for offline processing, larger batches can pay off because throughput outweighs single-item latency.
 
-## 10. Quan sát hiệu năng theo item và theo batch
+## 10. Observing Per-Item and Per-Batch Performance
 
-Một HTTP batch chứa **32 item** tương ứng **1 request** và **32 phép xử lý**. Nếu chỉ nhìn requests/s sẽ dễ đánh giá sai throughput.
+One HTTP batch holding **32 items** represents **1 request** and **32 operations**. Watching only requests/second easily misrepresents throughput.
 
-Các metric có thể xây dựng bằng **Micrometer** quanh lớp batcher:
+Metrics to build with **Micrometer** around the batcher layer:
 
-| Metric gợi ý | Để trả lời |
+| Suggested Metric | What It Answers |
 | --- | --- |
-| **vault_transit_batch_requests_total** | Bao nhiêu HTTP batch request thực tế? |
-| **vault_transit_batch_items_total** | Bao nhiêu item được đưa vào batch? |
-| **vault_transit_batch_size** | Phân phối item/request đang là bao nhiêu? |
-| **vault_transit_batch_item_failures_total** | Có bao nhiêu item lỗi? |
-| **vault_transit_batch_request_failures_total** | Có bao nhiêu request HTTP lỗi? |
-| **vault_transit_batch_duration_seconds** | p50/p95/p99 latency của batch? |
-| **vault_transit_item_latency_seconds** | Mỗi item mất bao lâu từ lúc vào queue đến kết quả? |
-| **vault_transit_batch_queue_wait_seconds** | Item chờ để được gom lô bao lâu? |
-| **vault_transit_batch_inflight** | Có bao nhiêu batch đang xử lý đồng thời? |
-| **vault_transit_batch_payload_bytes** | Lô có đang gần ngưỡng byte? |
-| **vault_transit_batch_retries_total** | Có phát sinh retry storm hay không? |
+| **`vault_transit_batch_requests_total`** | How many actual HTTP batch requests occurred? |
+| **`vault_transit_batch_items_total`** | How many items entered batching? |
+| **`vault_transit_batch_size`** | What is the distribution of items per request? |
+| **`vault_transit_batch_item_failures_total`** | How many individual items failed? |
+| **`vault_transit_batch_request_failures_total`** | How many HTTP requests failed? |
+| **`vault_transit_batch_duration_seconds`** | What is batch p50/p95/p99 latency? |
+| **`vault_transit_item_latency_seconds`** | How long does each item take from queue entry to result? |
+| **`vault_transit_batch_queue_wait_seconds`** | How long do items wait to be grouped into a batch? |
+| **`vault_transit_batch_inflight`** | How many batches are executing concurrently? |
+| **`vault_transit_batch_payload_bytes`** | Are batches approaching the byte threshold? |
+| **`vault_transit_batch_retries_total`** | Is a retry storm happening? |
 
-Đây là **tên metric đề xuất**, không phải metric Spring Vault tự tạo. Có thể đo bằng Timer, Counter và DistributionSummary, đồng thời đối chiếu với Vault telemetry và audit.
+These are **suggested metric names**, not metrics automatically generated by Spring Vault. Measure them with Timers, Counters, and DistributionSummaries, and cross-check with Vault telemetry and audit logs.
 
-Phân biệt:
+Distinguish:
 
 ~~~text
 item end-to-end latency =
@@ -461,28 +461,28 @@ item end-to-end latency =
   + concurrency wait
   + Vault HTTP round trip
   + parse result
-  + lưu/tiêu thụ kết quả
+  + store/consume result
 ~~~
 
-Batch làm ít HTTP hơn nhưng có thể khiến item đầu tiên chờ gom dữ liệu. Vì vậy luôn đo **item latency p95/p99** bên cạnh **batch latency**, **items/s**, CPU và memory.
+Batching cuts HTTP calls, yet can make early items wait for batch assembly. Always track **item p95/p99 latency** alongside **batch latency**, **items/s**, CPU, and memory.
 
-**Không gắn plaintext, full ciphertext, Vault token, tên secret nhạy cảm hoặc business ID tự do vào metric labels**. Nhãn nên có cardinality thấp như **operation=encrypt/decrypt**, **outcome=success/error**, **batch_size_bucket** và key group đã được phép quan sát.
+**Never attach plaintext, full ciphertext, Vault tokens, sensitive secret names, or arbitrary business IDs to metric labels.** Keep tags low-cardinality, such as **`operation=encrypt/decrypt`**, **`outcome=success/error`**, **`batch_size_bucket`**, and approved key groups.
 
-## 11. Benchmark: chọn kích thước lô dựa trên số liệu
+## 11. Benchmarking: Choosing Batch Size from Data
 
-Thử nghiệm trên Vault lab với một khóa Transit, TLS và xác thực workload tương tự production:
+Test on a lab Vault with a Transit key, TLS, and production-like workload authentication:
 
-1. Chuẩn bị cùng tập item giả, cùng kích thước và phân bố UTF-8 cho các lần đo.
-2. Warm up JVM và HTTP connection pool, tránh tính việc tạo key vào latency.
-3. So sánh các mức **batch size 1, 8, 16, 32, 64** dưới cùng concurrency và tổng số item.
-4. Thu **HTTP requests**, **items/s**, **batch p50/p95/p99**, **item p50/p95/p99**, CPU/memory Vault và client.
-5. Lặp lại ở lưu lượng thấp để phát hiện tác động của **maxWait**, sau đó tăng tải để tìm điểm bão hòa.
-6. Đo tỷ lệ lỗi, partial failures, độ trễ proxy, ảnh hưởng HTTP timeout và retry.
-7. Chọn cấu hình dựa trên SLO ứng dụng và kiểm tra lại sau khi rollout.
+1. Prepare an identical set of dummy items with consistent sizes and UTF-8 distribution across runs.
+2. Warm up the JVM and HTTP connection pool, excluding key creation from latency measurements.
+3. Compare **batch sizes 1, 8, 16, 32, 64** under identical concurrency and total item counts.
+4. Collect **HTTP requests**, **items/s**, **batch p50/p95/p99**, **item p50/p95/p99**, and Vault/client CPU and memory.
+5. Repeat at low traffic to spot **`maxWait`** effects, then ramp load to find the saturation point.
+6. Measure error rates, partial failures, proxy latency, HTTP timeouts, and retry behavior.
+7. Pick settings matching application SLAs and re-verify after rollout.
 
-Ví dụ số request **lý thuyết** cho 320 item, giả định mọi batch được lấp đầy và không có lỗi:
+**Theoretical** request counts for 320 items, assuming full batches and zero errors:
 
-| Batch size | Số request |
+| Batch Size | Request Count |
 | ---: | ---: |
 | 1 | 320 |
 | 8 | 40 |
@@ -490,13 +490,13 @@ Ví dụ số request **lý thuyết** cho 320 item, giả định mọi batch �
 | 32 | 10 |
 | 64 | 5 |
 
-Đây chỉ là phép chia số item, **không phải benchmark throughput đã chạy**. Trong thực tế, khi flush do maxWait, chia nhóm theo key, retry hoặc lỗi, số request có thể cao hơn.
+This is simple division of item counts, **not an executed throughput benchmark**. In practice, `maxWait` flushes, grouping by key, retries, or failures will push request counts higher.
 
-Nếu lưu lượng là **1 item mỗi 300 ms**, chờ đủ 32 item có thể tạo độ trễ rất lớn; lựa chọn gọi đơn hoặc flush theo thời gian sẽ phù hợp hơn. Với workload hàng triệu item offline, batch lớn hơn có thể có lợi nếu được kiểm tra dưới tải.
+If traffic is **1 item every 300 ms**, waiting for 32 items adds huge latency; single calls or time-based flushes fit better. For offline workloads processing millions of items, larger batches can help if tested under load.
 
-## 12. Kiểm thử tích hợp với Vault
+## 12. Integration Testing with Vault
 
-Các ví dụ kiểm thử cần Vault test đã bật Transit, có khóa **orders**, và token có capability **update** trên **transit/encrypt/orders** và **transit/decrypt/orders**.
+These test examples require a test Vault with Transit enabled, key **`orders`** present, and a token holding **`update`** capability on **`transit/encrypt/orders`** and **`transit/decrypt/orders`**.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -517,7 +517,7 @@ class OrderTransitBatchServiceIT {
     @Test
     void batchRoundTripPreservesOrderAndUnicode() {
         List<String> input = List.of(
-                "order-001", "Đơn hàng 002", "order-003");
+                "order-001", "Order 002 — €", "order-003");
 
         List<String> encrypted = batchService.encrypt(input);
         List<String> restored = batchService.decrypt(encrypted);
@@ -540,45 +540,45 @@ class OrderTransitBatchServiceIT {
 }
 ~~~
 
-Bài test thứ hai dùng **70 item**, vượt ngưỡng 32 của service nên phải xử lý qua **3 batch**. Các assertion ở đây xác minh nội dung round-trip và thứ tự. Muốn xác nhận **chính xác 3 HTTP requests**, cần instrument HTTP client/proxy hoặc một test adapter đo số lời gọi vào Transit.
+The second test uses **70 items**, exceeding the service's 32-item limit so it runs across **3 batches**. The assertions here verify round-trip content and order. To assert **exactly 3 HTTP requests**, instrument the HTTP client/proxy or add a test adapter counting Transit invocations.
 
-Các ca thử bổ sung:
+Additional test cases:
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Danh sách rỗng | Trả danh sách rỗng; không gọi Vault |
-| Null/rỗng trong encrypt input | Bị từ chối trước khi tạo request |
-| 32/33/64/65 item | Chia chunk đúng, giữ nguyên số lượng và thứ tự |
-| Dữ liệu Unicode hoặc nhị phân | Giữ đúng UTF-8 hoặc byte[] |
-| Token không có quyền | Request bị Vault từ chối, không có kết quả được ghi |
-| Ciphertext/context sai | Báo lỗi item hoặc request; không trả chuỗi rỗng |
-| Một item lỗi trong lô | Xác minh hành vi partial failure theo HTTP và Spring Vault |
-| Timeout sau xử lý | Không retry toàn lô mù quáng |
-| Byte limit vượt ngưỡng | Chia lô hoặc từ chối có kiểm soát trước request |
-| Tải đồng thời cao | Queue/inflight/p99 không vượt budget |
+| Empty list | Returns empty list; makes zero Vault calls |
+| Null/empty entry in encrypt input | Rejected before sending a request |
+| 32/33/64/65 items | Chunks cleanly, preserves count and order |
+| Unicode or binary data | Preserves UTF-8 or `byte[]` accurately |
+| Unauthorized token | Rejected by Vault; nothing persisted |
+| Invalid ciphertext/context | Reports item or request error; never returns empty strings |
+| One bad item in batch | Verifies partial failure behavior at HTTP and Spring Vault layers |
+| Timeout after processing | Does not blindly retry the whole batch |
+| Byte limit exceeded | Splits batches or fails cleanly before sending |
+| High concurrent load | Queue/inflight/p99 remain within budget |
 
-### Kiểm tra partial failure thực tế
+### Testing Real Partial Failures
 
-Dựng một request raw HTTP trong Vault test với ít nhất một item không hợp lệ và so sánh **status**, **batch_results** với behavior của Spring Vault. Vì mặc định partial failure của Transit có thể trả **HTTP 400**, đừng giả định phương thức Java luôn trả List khi request có item lỗi. Kiểm thử phải phân biệt **response HTTP lỗi** với **kết quả theo item** khi thư viện cung cấp được.
+Construct a raw HTTP request against the test Vault with at least one invalid item and compare **status** and **`batch_results`** with Spring Vault's behavior. Because Transit's default partial failure response returns **HTTP 400**, never assume the Java method always returns a `List` when a batch contains a bad item. Tests should distinguish **failed HTTP responses** from **per-item results** wherever the library exposes them.
 
-Không dùng secret production hoặc ghi body chứa plaintext/ciphertext vào test report. Khi thao tác thất bại, chỉ ghi loại lỗi, index, operation và correlation ID đã làm sạch.
+Never use production secrets or write request bodies containing plaintext/ciphertext into test reports. When operations fail, log only error category, index, operation, and sanitized correlation IDs.
 
-## 13. Checklist đưa batching vào vận hành
+## 13. Checklist for Shipping Batching to Production
 
-1. Kiểm tra đúng **engine + endpoint** hỗ trợ batch, không giả định KV/PKI/token có batch chung.
-2. Phân nhóm theo **mount, key, operation, tenant và context**, tuân thủ ACL workload.
-3. Dùng **VaultTransitOperations.encrypt/decrypt(List)** với Plaintext/Ciphertext đúng kiểu và UTF-8 rõ ràng.
-4. Kiểm tra **size/isSuccessful/getCause** từng item; xử lý cả HTTP error và partial failure.
-5. Bảo toàn **business ID + index**, không đổi thứ tự hoặc ghi dở dang khi nghiệp vụ yêu cầu nguyên lô.
-6. Giới hạn **maxItems, maxBytes, maxWait, queueCapacity, concurrent batches** và deadline tổng.
-7. Không retry toàn batch nếu kết quả request trước còn mơ hồ; dùng cơ chế idempotency nghiệp vụ.
-8. Không log plaintext, token, request body hoặc ciphertext đầy đủ; bảo vệ dữ liệu trong bộ nhớ và đường truyền TLS.
-9. Benchmark theo **items/s, HTTP requests, item latency, batch latency, p95/p99, errors, CPU**.
-10. Kiểm thử 70 item/chunk, Unicode, input sai, thiếu quyền, context sai, timeout và partial failure.
+1. Verify the exact **engine + endpoint** supports batching; never assume KV/PKI/token endpoints share batch APIs.
+2. Group by **mount, key, operation, tenant, and context**, respecting workload ACLs.
+3. Use **`VaultTransitOperations.encrypt/decrypt(List)`** with properly typed `Plaintext`/`Ciphertext` and explicit UTF-8.
+4. Check **`size`/`isSuccessful`/`getCause`** per item; handle both HTTP errors and partial failures.
+5. Preserve **business ID + index**; never scramble order or persist partial state when business rules require all-or-nothing.
+6. Bound **`maxItems`, `maxBytes`, `maxWait`, `queueCapacity`, `concurrent batches`**, and overall deadlines.
+7. Never retry a whole batch when previous outcomes are ambiguous; enforce business-level idempotency.
+8. Never log plaintext, tokens, request bodies, or full ciphertexts; protect data in memory and over TLS.
+9. Benchmark by **items/s, HTTP requests, item latency, batch latency, p95/p99, errors, and CPU**.
+10. Test 70-item chunking, Unicode, invalid inputs, missing permissions, wrong contexts, timeouts, and partial failures.
 
-**Điểm cần ghi nhớ:** batching trong **SPRING_VAULT** thực sự hiệu quả khi **Vault secrets engine có API batch chính thức**, điển hình là **Transit batch_input**. Giảm số HTTP requests không đồng nghĩa bỏ qua chi phí mật mã hay tự bảo đảm tất cả item thành công. Một thiết kế tốt luôn đo latency cả ở mức batch và item, giới hạn tải và xử lý lỗi theo đúng kết quả từng phần tử.
+**Key takeaway:** batching in **SPRING_VAULT** pays off when the **Vault secrets engine offers an official batch API**, notably **Transit `batch_input`**. Cutting HTTP requests does not eliminate cryptographic work or guarantee every element succeeds. A solid design measures latency at both batch and item levels, bounds load, and handles errors per element.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — VaultTransitOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html).
 - [Spring Vault — Plaintext API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Plaintext.html).

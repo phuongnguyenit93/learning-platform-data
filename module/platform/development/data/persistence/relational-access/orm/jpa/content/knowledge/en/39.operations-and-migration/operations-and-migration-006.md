@@ -1,73 +1,73 @@
-# Theo dõi lỗi khóa, timeout và lỗi đồng bộ dữ liệu khi vận hành JPA
+# Monitoring Lock Errors, Timeouts, and Data Synchronization Errors in JPA Operations
 
-Ứng dụng sử dụng JPA/Hibernate có thể chạy ổn trong môi trường phát triển nhưng phát sinh lỗi khi lượng giao dịch tăng, nhiều tiến trình cập nhật cùng một bản ghi, tác vụ di trú chạy song song với người dùng, hoặc dữ liệu được đồng bộ giữa database và các hệ thống khác. Những lỗi này thường chỉ xuất hiện ngắt quãng, rất khó tái hiện nếu không thu thập được ngữ cảnh của **giao dịch, câu SQL, đối tượng bị tranh chấp và tiến trình đang chờ**.
+Applications using JPA/Hibernate may run smoothly in development yet encounter failures when transaction volume rises, multiple processes update the same record concurrently, migration jobs run alongside live users, or data is synchronized between the database and external systems. These errors often appear intermittently and are very difficult to reproduce without capturing the context of the **transaction, SQL statements, contended objects, and waiting processes**.
 
-Bài này tập trung vào cách phát hiện, phân loại, quan sát và xử lý **lỗi khóa (lock contention/deadlock), timeout và sai lệch đồng bộ dữ liệu** trong hệ thống Spring Data JPA; đồng thời nêu các biện pháp vận hành an toàn khi migrate schema hoặc backfill dữ liệu.
+This article focuses on detecting, classifying, observing, and handling **lock errors (lock contention/deadlocks), timeouts, and data synchronization mismatches** in Spring Data JPA systems, while outlining safe operational practices during schema migrations or data backfills.
 
-> Nguyên tắc vận hành: xem exception của Hibernate/Spring là dấu hiệu ở tầng ứng dụng; để xác định nguyên nhân thực tế cần đối chiếu với transaction, SQL và thông tin giám sát ở database. Một timeout không tự chứng minh database đang bị deadlock, và một lỗi cập nhật đồng thời không nhất thiết là lỗi kết nối.
+> Operational principle: treat Hibernate/Spring exceptions as application-layer symptoms; to determine the true root cause, correlate them with transactions, SQL, and database-level monitoring. A timeout does not automatically prove a database deadlock, and a concurrent update failure is not necessarily a connectivity error.
 
-## 1. Phân loại triệu chứng trước khi can thiệp
+## 1. Classifying Symptoms Before Intervening
 
-| Triệu chứng | Khả năng liên quan | Dấu hiệu xác minh | Hướng xử lý ban đầu |
+| Symptom | Likely Area Involved | Verification Signals | Initial Action |
 | --- | --- | --- | --- |
-| Request cập nhật chờ lâu rồi lỗi | Row lock bị giữ, truy vấn chậm, pool hết kết nối | Wait event, blocking session, duration, pool metrics | Xác định transaction đang chặn và nơi giữ lock |
-| Database báo deadlock | Hai hay nhiều giao dịch chờ vòng tròn | Deadlock report, SQL và thứ tự truy cập bản ghi | Sửa thứ tự khóa, rút ngắn transaction; retry có điều kiện |
-| `OptimisticLockException` hoặc lỗi version | Dữ liệu đã bị transaction khác thay đổi | ID, version trước/sau, số dòng update | Báo xung đột, đọc lại dữ liệu, retry theo nghiệp vụ |
-| Hết thời gian chờ nhận connection | Pool cạn, connection rò rỉ, truy vấn giữ connection lâu | Active/idle/pending, connection acquisition time | Phân tích pool, transaction và số connection DB |
-| Query timeout | SQL quá chậm, bị chờ lock, deadline truy vấn | SQL duration, execution plan, database wait | Phân biệt chờ lock với kế hoạch truy vấn kém |
-| Transaction timeout | Công việc trong transaction vượt giới hạn | Transaction start/end, số query, network call | Thu hẹp transaction, chia batch phù hợp |
-| API đọc thấy dữ liệu cũ | Persistence context cache, cache tầng 2, replica lag | Source database, entity state, cache hit, replica lag | Kiểm tra nguồn đọc và chiến lược nhất quán |
-| Dữ liệu giữa các hệ thống lệch nhau | Event thất lạc/trùng/thứ tự sai, CDC lag, backfill lỗi | Event ID, offset, checkpoint, số bản ghi, tổng tiền | Khoanh vùng sai lệch, replay idempotent, đối soát |
-| Migration đột nhiên làm tăng latency | DDL chờ lock, backfill giữ transaction dài | Migration ID, lock wait, DDL activity | Dừng/giảm nhịp tác vụ phù hợp và xem lock graph |
+| Update request waits long then fails | Held row lock, slow query, exhausted pool | Wait events, blocking sessions, durations, pool metrics | Identify blocking transaction and where lock is held |
+| Database reports deadlock | Circular wait across two or more transactions | Deadlock report, SQL, and record access order | Fix lock ordering, shorten transactions; conditional retry |
+| `OptimisticLockException` or version error | Data modified by another transaction | ID, before/after version, updated row count | Report conflict, reload data, business-level retry |
+| Timed out waiting for connection | Pool exhaustion, connection leak, long-held connections | Active/idle/pending, connection acquisition time | Analyze pool, transactions, and DB connection count |
+| Query timeout | Overly slow SQL, lock wait, query deadline | SQL duration, execution plan, database waits | Separate lock waits from poor query plans |
+| Transaction timeout | Work inside transaction exceeded limit | Transaction start/end, query count, network calls | Narrow transaction, batch appropriately |
+| API reads stale data | Persistence context cache, L2 cache, replica lag | Source DB, entity state, cache hits, replica lag | Check read source and consistency strategy |
+| Data diverges across systems | Lost/duplicate/reordered events, CDC lag, failed backfill | Event IDs, offsets, checkpoints, row counts, totals | Scope discrepancy, idempotent replay, reconcile |
+| Migration suddenly spikes latency | DDL waiting on locks, backfill holding long transactions | Migration ID, lock waits, DDL activity | Pause/throttle task appropriately and inspect lock graph |
 
-Cùng một request có thể để lại nhiều lỗi ở các tầng khác nhau. Ví dụ một transaction giữ row lock lâu khiến query khác chờ, request bị gateway timeout, rồi hệ thống lại báo connection pool cạn vì các request đang giữ connection. Hãy phân biệt **sự kiện gốc** và **hậu quả dây chuyền** trước khi thay cấu hình timeout hoặc tăng pool size.
+A single request can surface errors across multiple layers. For example, one transaction holding a row lock long causes another query to wait, the gateway times out the request, and the system reports connection pool exhaustion because waiting requests hold connections. Distinguish the **root event** from **cascading consequences** before changing timeout settings or enlarging pools.
 
-## 2. Hiểu vòng đời transaction và vị trí phát sinh lỗi
+## 2. Understanding Transaction Lifecycles and Where Errors Occur
 
-Trong JPA, entity được quản lý bởi **persistence context**. Thay đổi trạng thái entity có thể chỉ được gửi thành câu SQL khi Hibernate thực hiện **flush** hoặc commit transaction. Vì vậy:
+In JPA, entities are managed by a **persistence context**. Entity state changes may only be emitted as SQL when Hibernate performs a **flush** or commits the transaction. Therefore:
 
-1. Service gọi `repository.findById(...)` và lấy entity.
-2. Code sửa các thuộc tính; Hibernate ghi nhận thay đổi.
-3. Hibernate thực hiện `UPDATE` khi flush hoặc commit, có thể lúc thực thi một truy vấn cần đồng bộ trạng thái.
-4. Database kiểm tra version, constraint và lock; lỗi có thể xuất hiện ở bước 3, không nhất thiết tại dòng setter.
-5. Transaction được commit hoặc rollback; transaction đã bị đánh dấu rollback-only không thể tiếp tục commit thành công.
+1. The service calls `repository.findById(...)` and obtains an entity.
+2. Code mutates properties; Hibernate tracks the changes.
+3. Hibernate executes `UPDATE` on flush or commit, or when executing a query requiring state synchronization.
+4. The database evaluates versions, constraints, and locks; failures can surface at step 3 rather than on the setter line.
+5. The transaction commits or rolls back; a transaction marked rollback-only cannot subsequently commit successfully.
 
-Điều này giải thích vì sao stack trace đôi khi chỉ vào `saveAndFlush`, `flush`, `TransactionInterceptor` hoặc thời điểm kết thúc `@Transactional` dù logic thực hiện thay đổi trước đó.
+This explains why stack traces sometimes point to `saveAndFlush`, `flush`, `TransactionInterceptor`, or the exit of `@Transactional` even though mutations occurred earlier.
 
-### 2.1. Ví dụ cập nhật cạnh tranh
+### 2.1. Concurrent Update Example
 
-Giả sử hai giao dịch cùng điều chỉnh tồn kho của sản phẩm ID 42:
+Suppose two transactions concurrently adjust inventory for product ID 42:
 
 ```text
-T1: BEGIN ── đọc tồn kho ── sửa ── UPDATE/giữ lock ───────── COMMIT
-T2:        BEGIN ── đọc tồn kho ── sửa ── chờ T1 ── UPDATE hoặc lỗi
-                                    ↑
-                           chờ khóa tại database
+T1: BEGIN ── read stock ── modify ── UPDATE/hold lock ───────── COMMIT
+T2:        BEGIN ── read stock ── modify ── wait on T1 ── UPDATE or fail
+                                        ↑
+                             waiting on lock at database
 ```
 
-Kết quả cụ thể phụ thuộc mức isolation, điều kiện cập nhật, version column và loại lock sử dụng. Nếu không có biện pháp bảo vệ, ứng dụng có thể gặp **lost update**. Nếu bật optimistic locking, một bên có thể nhận lỗi version và cần xử lý xung đột.
+Exact behavior depends on isolation level, update predicates, version columns, and lock types used. Without protection, the application can suffer a **lost update**. With optimistic locking enabled, one side may receive a version error and must resolve the conflict.
 
-### 2.2. Tránh transaction dài
+### 2.2. Avoiding Long Transactions
 
-Những việc làm transaction kéo dài thường gồm gọi HTTP sang hệ thống khác, xử lý file lớn, gửi email, sleep/retry trong transaction, đọc tập dữ liệu không phân trang hoặc backfill hàng trăm nghìn bản ghi trong một transaction.
+Activities that prolong transactions include calling external HTTP APIs, processing large files, sending emails, sleeping/retrying inside a transaction, reading unpaginated datasets, or backfilling hundreds of thousands of rows in a single transaction.
 
-Một transaction dài có thể kéo theo:
+A long transaction can cause:
 
-- Giữ lock và connection lâu.
-- Khiến giao dịch khác chờ.
-- Tăng kích thước vùng quản lý entity và chi phí dirty checking.
-- Làm hệ thống giữ snapshot lâu, gây áp lực lên cơ chế quản lý phiên bản dữ liệu của DB.
-- Khó rollback hoặc phục hồi nếu migration bị gián đoạn.
+- Holding locks and connections longer.
+- Blocking other transactions.
+- Growing managed entity state and dirty-checking overhead.
+- Retaining long-lived snapshots, pressuring the DB's row-version management.
+- Difficult rollbacks or recovery if a migration is interrupted.
 
-Đặt ranh giới transaction quanh **một đơn vị công việc cần tính nguyên tử**, không bao quanh toàn bộ luồng điều phối kéo dài.
+Place transaction boundaries around **a single atomic unit of work**, not around an entire long-running orchestration flow.
 
-## 3. Quan sát và xử lý lỗi khóa
+## 3. Observing and Handling Lock Errors
 
-### 3.1. Pessimistic locking
+### 3.1. Pessimistic Locking
 
-Pessimistic lock yêu cầu database bảo vệ tài nguyên ngay lúc truy cập. JPA có các chế độ như `PESSIMISTIC_READ` và `PESSIMISTIC_WRITE`. Trong nhiều hệ quản trị, `PESSIMISTIC_WRITE` được hiện thực bằng một dạng `SELECT ... FOR UPDATE` hoặc cơ chế khóa tương đương.
+Pessimistic locks instruct the database to protect a resource upon access. JPA offers modes such as `PESSIMISTIC_READ` and `PESSIMISTIC_WRITE`. In many DBMSs, `PESSIMISTIC_WRITE` is implemented via `SELECT ... FOR UPDATE` or an equivalent locking mechanism.
 
-Ví dụ Spring Data JPA:
+Spring Data JPA example:
 
 ~~~java
 public interface InventoryRepository extends JpaRepository<Inventory, Long> {
@@ -96,15 +96,15 @@ public class InventoryService {
 }
 ~~~
 
-Khóa có ý nghĩa khi truy vấn chạy **trong transaction đủ dài để thực hiện cập nhật**. Nếu thao tác đọc khóa ở một transaction rồi cập nhật ở transaction khác, khóa trước đó có thể đã được giải phóng. Không gọi API chậm hoặc chờ người dùng trong lúc giữ khóa.
+A lock is effective only when the query runs **inside a transaction spanning the update**. Reading with a lock in one transaction and updating in another releases the lock prematurely. Never make slow API calls or wait on user input while holding a lock.
 
-JPA hỗ trợ hint `jakarta.persistence.lock.timeout` nhưng cách dịch sang database, việc hỗ trợ giá trị và đặc biệt hành vi “không chờ” đều phụ thuộc provider và dialect. Hãy kiểm tra Hibernate và database cụ thể thay vì xem hint là cam kết độc lập với nền tảng.
+JPA supports the `jakarta.persistence.lock.timeout` hint, though translation to the database, value support, and specifically "no-wait" semantics depend on provider and dialect. Verify against the specific Hibernate and database version rather than treating the hint as platform-independent.
 
-### 3.2. Deadlock khác với lock wait
+### 3.2. Deadlocks vs. Lock Waits
 
-**Lock wait:** T2 cần bản ghi đang được T1 giữ. Nếu T1 commit kịp thời, T2 có thể tiếp tục.
+**Lock wait:** T2 needs a row held by T1. If T1 commits promptly, T2 proceeds.
 
-**Deadlock:** T1 đã khóa A rồi muốn B, trong khi T2 đã khóa B rồi muốn A. Hai giao dịch chờ lẫn nhau; database thường phát hiện chu trình và chọn một transaction làm nạn nhân để rollback.
+**Deadlock:** T1 locked A and wants B, while T2 locked B and wants A. Both wait on each other; the database usually detects the cycle and picks one transaction as a victim to roll back.
 
 ~~~text
 Transaction A                  Transaction B
@@ -112,67 +112,67 @@ LOCK order 10                  LOCK order 20
 request LOCK order 20 ─┐   ┌─ request LOCK order 10
                        └───┘
                   DEADLOCK
-```
+~~~
 
-Hướng phòng tránh:
+Prevention approaches:
 
-- Khi cần khóa nhiều bản ghi cùng loại, lấy theo **thứ tự cố định** (ví dụ ID tăng dần) ở mọi code path.
-- Tránh cập nhật nhiều bảng theo thứ tự khác nhau ở các use case.
-- Chỉ khóa tập bản ghi thực sự cần; query phải có index phù hợp để giảm phạm vi scan và thời gian giữ lock.
-- Giữ transaction ngắn, tách tác vụ I/O hoặc tính toán nặng khỏi transaction.
-- Khi retry deadlock, thực hiện lại **toàn bộ đơn vị công việc trong transaction mới**, với giới hạn số lần và khoảng dừng phù hợp.
+- When locking multiple rows of the same type, acquire locks in a **consistent order** (e.g., ascending ID) across all code paths.
+- Avoid updating multiple tables in conflicting orders across different use cases.
+- Lock only the rows truly needed; ensure queries have proper indexes to minimize scan scope and lock hold time.
+- Keep transactions short; move heavy I/O or computation outside transactions.
+- When retrying a deadlock, re-execute the **entire unit of work in a new transaction**, with bounded attempts and appropriate backoff.
 
-Không nên chỉ tăng timeout: deadlock là vòng chờ, tăng thời gian chờ không loại bỏ nguyên nhân.
+Do not simply increase timeouts: a deadlock is a circular wait, so waiting longer will not resolve the root cause.
 
-### 3.3. Phân biệt nhóm exception
+### 3.3. Distinguishing Exception Groups
 
-Tên exception có thể thay đổi theo Hibernate version, database và cơ chế chuyển đổi exception của Spring. Một số trường hợp thường gặp:
+Exception names can vary by Hibernate version, database, and Spring exception translation. Common cases:
 
-| Lớp/lỗi | Ý nghĩa gợi ý | Cách phản ứng |
+| Class / Error | Indicative Meaning | Response |
 | --- | --- | --- |
-| `jakarta.persistence.OptimisticLockException` | Cập nhật dựa trên phiên bản cũ | Đọc lại và giải quyết xung đột |
-| `ObjectOptimisticLockingFailureException` | Spring phát hiện thất bại optimistic locking | Trả lỗi xung đột hoặc retry có kiểm soát |
-| `jakarta.persistence.LockTimeoutException` | Thao tác chờ lock vượt giới hạn trong trường hợp nhà cung cấp hỗ trợ | Kiểm tra blocking session và thời gian chờ |
-| `jakarta.persistence.PessimisticLockException` | Thất bại khi lấy pessimistic lock | Kiểm tra khả năng transaction đã bị rollback |
-| `CannotAcquireLockException` | Spring chuyển đổi một số lỗi không lấy được lock | Tìm SQLState, mã lỗi DB và deadlock report |
-| `DeadlockLoserDataAccessException` | Tên exception Spring từng dùng cho nạn nhân deadlock | Đối chiếu version/framework, không phụ thuộc riêng tên này |
-| `org.springframework.dao.QueryTimeoutException` | Truy vấn vượt timeout | Kiểm tra query duration và thời gian chờ |
-| `CannotGetJdbcConnectionException` hoặc lỗi pool | Không lấy được connection JDBC | Kiểm tra pool và khả năng kết nối DB |
+| `jakarta.persistence.OptimisticLockException` | Update based on stale version | Reload and resolve conflict |
+| `ObjectOptimisticLockingFailureException` | Spring detected optimistic locking failure | Return conflict or perform controlled retry |
+| `jakarta.persistence.LockTimeoutException` | Lock wait exceeded limit where supported by provider | Inspect blocking session and wait duration |
+| `jakarta.persistence.PessimisticLockException` | Failed to acquire pessimistic lock | Check whether transaction was rolled back |
+| `CannotAcquireLockException` | Spring translation for certain lock acquisition failures | Inspect SQLState, DB error code, and deadlock report |
+| `DeadlockLoserDataAccessException` | Legacy/version-dependent Spring exception for deadlock victim | Verify framework version; do not rely solely on this name |
+| `org.springframework.dao.QueryTimeoutException` | Query exceeded timeout | Inspect query duration and wait time |
+| `CannotGetJdbcConnectionException` or pool error | Failed to acquire JDBC connection | Check pool and DB connectivity |
 
-**Không ánh xạ tất cả lỗi khóa thành cùng một “retry ngay”**. Một số lỗi khiến transaction đã bị rollback hoặc bị đánh dấu rollback-only; tiếp tục xử lý trong transaction đó không an toàn. Số lần retry phải bị chặn và phải dựa trên mã lỗi thực tế cũng như tính idempotent của thao tác.
+**Do not map every lock error to a blanket "retry immediately."** Some errors roll back the transaction or mark it rollback-only; continuing work inside that transaction is unsafe. Retries must be bounded and based on actual error codes and operation idempotency.
 
-## 4. Timeout có nhiều tầng độc lập
+## 4. Timeouts Exist Across Multiple Independent Layers
 
-Một hệ thống thường có nhiều đồng hồ:
+A system typically has several distinct clocks:
 
-| Timeout | Nơi phát sinh | Câu hỏi cần trả lời |
+| Timeout | Where It Occurs | Question to Answer |
 | --- | --- | --- |
-| HTTP gateway/client deadline | Gateway, API consumer | Người gọi có còn chờ response không? |
-| Connection acquisition timeout | HikariCP hoặc connection pool | Lấy connection từ pool có quá lâu không? |
-| JDBC connect/login/socket timeout | Driver và mạng | Kết nối hoặc đọc kết quả từ DB có bị nghẽn không? |
-| Query/statement timeout | ORM, JDBC, database | Một câu SQL được phép chạy bao lâu? |
-| Lock wait timeout | Database hoặc hint lock | Một giao dịch được phép chờ khóa bao lâu? |
-| Transaction timeout | Spring transaction manager/DB | Toàn bộ transaction đã vượt thời gian cho phép chưa? |
-| Idle transaction timeout | Database | Session mở transaction nhưng không chạy SQL bao lâu? |
+| HTTP gateway/client deadline | Gateway, API consumer | Is the caller still waiting for a response? |
+| Connection acquisition timeout | HikariCP or connection pool | Did borrowing a connection take too long? |
+| JDBC connect/login/socket timeout | Driver and network | Is connecting or reading DB responses stalled? |
+| Query/statement timeout | ORM, JDBC, database | How long may one SQL statement run? |
+| Lock wait timeout | Database or lock hint | How long may a transaction wait for a lock? |
+| Transaction timeout | Spring transaction manager/DB | Did the entire transaction exceed its allowed time? |
+| Idle transaction timeout | Database | How long has a session been open in a transaction without running SQL? |
 
-Timeout request 10 giây không đồng nghĩa mọi query sẽ dừng ở 10 giây. Việc cancel query và rollback còn phụ thuộc JDBC driver, database, hạ tầng mạng và cách framework xử lý interrupt/cancellation.
+A 10-second request timeout does not guarantee every query stops at 10 seconds. Query cancellation and rollback also depend on the JDBC driver, database, network infrastructure, and how the framework handles interrupts/cancellation.
 
-### 4.1. Ví dụ cấu hình Spring Boot
+### 4.1. Spring Boot Configuration Example
 
 ~~~yaml
 spring:
   datasource:
     hikari:
       maximum-pool-size: 20
-      connection-timeout: 3000  # ms: thời gian chờ mượn connection
+      connection-timeout: 3000  # ms: wait time to borrow a connection
   jpa:
     properties:
-      jakarta.persistence.query.timeout: 5000  # ms: hint query mặc định, phụ thuộc provider
+      jakarta.persistence.query.timeout: 5000  # ms: default query hint, provider-dependent
 ~~~
 
-Các con số là **minh họa**, không phải ngưỡng áp dụng chung. `maximum-pool-size` phải được quyết định dựa trên giới hạn connection của database, số instance và năng lực xử lý. Tăng pool quá lớn có thể làm database bão hòa nhanh hơn.
+These numbers are **illustrative**, not universal thresholds. `maximum-pool-size` must reflect database connection limits, instance count, and throughput capacity. Oversizing the pool can saturate the database faster.
 
-Với Spring, có thể giới hạn transaction theo nghiệp vụ:
+In Spring, business methods can bound transaction duration:
 
 ~~~java
 @Transactional(timeout = 10)
@@ -182,48 +182,48 @@ public void updatePrice(Long productId, BigDecimal price) {
 }
 ~~~
 
-`@Transactional(timeout = 10)` sử dụng đơn vị **giây**. Mức độ enforcement phụ thuộc transaction manager và việc chuyển deadline đến các statement. Không dùng transaction timeout để thay thế kiểm soát truy vấn, lock và pool.
+`@Transactional(timeout = 10)` uses **seconds**. Enforcement depends on the transaction manager and deadline propagation to statements. Do not use transaction timeouts as a substitute for query, lock, and pool controls.
 
-### 4.2. Cách chẩn đoán timeout theo đường đi
+### 4.2. Diagnosing Timeouts Along the Execution Path
 
 ~~~text
-Request bắt đầu
+Request begins
     |
     v
-Chờ connection từ pool? ── Có ──> kiểm tra Hikari active / idle / pending
+Waiting for pool connection? ── Yes ──> inspect Hikari active / idle / pending
     |
-   Không
+    No
     v
-Có SQL đang thực thi? ────── Không ──> kiểm tra code khác trong transaction
-    |
-    v
-SQL đang chờ lock? ───────── Có ──> tìm blocker, tuổi transaction, loại lock
-    |
-   Không
-    v
-SQL đang chạy CPU/I/O? ───── Có ──> EXPLAIN, index, số dòng và thống kê
+Is SQL executing? ───────────── No  ──> inspect other code inside transaction
     |
     v
-Kiểm tra mạng/driver và thời gian lấy kết quả
-```
+Is SQL waiting on lock? ─────── Yes ──> find blocker, transaction age, lock type
+    |
+    No
+    v
+Is SQL burning CPU/I/O? ─────── Yes ──> EXPLAIN, indexes, row counts, statistics
+    |
+    v
+Inspect network/driver and result-fetch time
+~~~
 
-Một transaction bị lock wait cũng chiếm connection, nên sự cố khóa kéo dài có thể biến thành pool timeout của nhiều request khác. Đó là lý do cần correlation ID để ghép log request với transaction và dữ liệu theo thời điểm từ database.
+A lock-blocked transaction still holds its connection, so prolonged lock contention can cascade into pool timeouts across many other requests. That is why correlation IDs are needed to tie request logs to concurrent transactions and database snapshots.
 
-## 5. Theo dõi ở tầng ứng dụng: log, metric và trace
+## 5. Application-Layer Observability: Logs, Metrics, and Traces
 
-### 5.1. Log có cấu trúc để điều tra
+### 5.1. Structured Logs for Investigation
 
-Mỗi request hoặc job ghi dữ liệu nên có tối thiểu:
+Each write request or job should record at minimum:
 
-- `traceId`, `requestId` hoặc `jobId`.
-- Tên thao tác nghiệp vụ, tên repository/query (không bắt buộc toàn bộ SQL ở production).
-- Thời gian bắt đầu và kết thúc, `durationMs`, số lần thử lại.
-- Loại exception, root cause, SQLState và vendor error code nếu được cung cấp.
-- Loại tác vụ: API, batch, migration, CDC consumer, reconciliation.
-- Entity type, khóa nghiệp vụ đã chuẩn hóa hoặc hash khi cần; giới hạn thông tin nhạy cảm.
-- `transactionId` hoặc database session ID khi thu thập được và an toàn.
+- `traceId`, `requestId`, or `jobId`.
+- Business operation name, repository/query name (full raw SQL is not required in production).
+- Start and end timestamps, `durationMs`, retry attempt count.
+- Exception type, root cause, SQLState, and vendor error code if available.
+- Workload type: API, batch, migration, CDC consumer, reconciliation.
+- Entity type, normalized business key or hashed identifier where needed; restrict sensitive data.
+- `transactionId` or database session ID when safely obtainable.
 
-Ví dụ bản ghi log mô tả một lần cập nhật thất bại:
+Example log entry describing a failed update:
 
 ~~~json
 {
@@ -241,27 +241,27 @@ Ví dụ bản ghi log mô tả một lần cập nhật thất bại:
 }
 ~~~
 
-Không ghi password, access token, chuỗi kết nối có secret, giá trị cá nhân hoặc toàn bộ tham số SQL nhạy cảm. Nếu cần truy vết khóa của một đối tượng, có thể lưu ID nội bộ đã được phê duyệt hoặc một định danh đã hash phù hợp.
+Never log passwords, access tokens, connection strings with secrets, personal data, or full sensitive SQL parameters. If key tracing is needed, store approved internal IDs or appropriate hashed identifiers.
 
-### 5.2. Nhóm metric nên có
+### 5.2. Recommended Metric Groups
 
-| Metric | Ý nghĩa | Ví dụ cách sử dụng |
+| Metric | Meaning | Example Usage |
 | --- | --- | --- |
-| `http.server.requests` latency p95/p99 | Request đang chậm lên ở endpoint nào | Kết hợp với trace và dependency |
-| Hikari active/idle/pending connections | Áp lực pool | Pending tăng cùng active gần mức tối đa |
-| Hikari connection acquire time | Độ trễ mượn kết nối | Tăng khi pool cạn hoặc connection bị giữ lâu |
-| `db.lock.wait.duration` và số lỗi khóa (custom) | Mức tranh chấp khóa | Phân nhóm theo operation và loại DB error |
-| `db.deadlock.count` (DB metric) | Tần suất deadlock | Theo dõi thay đổi so với baseline |
-| `db.query.duration` p95/p99 | Câu SQL chậm | Theo fingerprint query, tránh raw SQL làm label |
-| `transaction.rollback.count` | Tỷ lệ rollback bất thường | Phân tách business reject và lỗi hệ thống |
-| `sync.consumer.lag` | Độ trễ đồng bộ event/CDC | Theo consumer/topic hoặc pipeline |
-| `sync.reconciliation.mismatch` | Số bản ghi/giá trị đối soát sai | Cần điều tra dữ liệu thực tế |
+| `http.server.requests` latency p95/p99 | Which endpoints are slowing down | Correlate with traces and dependencies |
+| Hikari active/idle/pending connections | Pool pressure | Pending rising with active near maximum |
+| Hikari connection acquire time | Connection checkout delay | Rises when pool exhausts or connections held long |
+| `db.lock.wait.duration` & lock error count (custom) | Lock contention level | Group by operation and DB error type |
+| `db.deadlock.count` (DB metric) | Deadlock frequency | Compare deviations against baseline |
+| `db.query.duration` p95/p99 | Slow SQL statements | By query fingerprint; avoid raw SQL labels |
+| `transaction.rollback.count` | Abnormal rollback rate | Separate business rejections from system errors |
+| `sync.consumer.lag` | Event/CDC sync delay | By consumer/topic or pipeline |
+| `sync.reconciliation.mismatch` | Mismatched record/value counts | Requires real-data investigation |
 
-Với Spring Boot Actuator và Micrometer, thường có metric của HikariCP và HTTP nếu cấu hình instrumentation tương ứng. Custom metric có thể dùng `Counter` hoặc `Timer`. Không dùng ID người dùng, order ID, exception message hoặc SQL nguyên văn làm label vì tạo quá nhiều tổ hợp (high cardinality).
+With Spring Boot Actuator and Micrometer, HikariCP and HTTP metrics are typically available when instrumented. Custom metrics can use `Counter` or `Timer`. Never use user IDs, order IDs, exception messages, or raw SQL as labels due to high cardinality.
 
-### 5.3. Theo dõi trace trên ranh giới transaction
+### 5.3. Tracing Across Transaction Boundaries
 
-Gắn các span hoặc event cho:
+Attach spans or events for:
 
 ~~~text
 HTTP POST /reservations
@@ -271,15 +271,15 @@ HTTP POST /reservations
  │   ├─ repository.flush
  │   └─ tx.commit
  └─ response
-```
+~~~
 
-Tên và cấu trúc span cụ thể phụ thuộc thư viện tracing. Thời gian giữa các span giúp phân biệt thời gian chạy code Java với lúc chờ JDBC hoặc database. Kết nối thời điểm lỗi với snapshot lock trong DB có giá trị hơn việc chỉ đọc một stack trace sau khi blocker đã biến mất.
+Exact span names and structure depend on the tracing library. Intervals between spans distinguish Java execution time from JDBC or database waits. Correlating failure timestamps with DB lock snapshots is far more valuable than reading a stack trace after the blocker has vanished.
 
-## 6. Chẩn đoán trực tiếp ở database
+## 6. Direct Database-Side Diagnostics
 
-### 6.1. PostgreSQL: tìm session đang chờ và session chặn
+### 6.1. PostgreSQL: Finding Waiting and Blocking Sessions
 
-Truy vấn sau giúp nhận diện các session hiện đang bị chặn, thời lượng transaction và tiến trình chặn:
+The following query identifies currently blocked sessions, transaction ages, and blocking processes:
 
 ~~~sql
 SELECT
@@ -298,9 +298,9 @@ WHERE cardinality(pg_blocking_pids(a.pid)) > 0
 ORDER BY a.query_start NULLS LAST;
 ~~~
 
-Truy vấn dựa trên `pg_stat_activity` và `pg_blocking_pids`; quyền xem SQL của session khác phụ thuộc quyền PostgreSQL. `query_sample` có thể chứa thông tin nhạy cảm, vì vậy cần giới hạn quyền truy cập và không đẩy tự động câu SQL chưa xử lý vào nơi công khai.
+This relies on `pg_stat_activity` and `pg_blocking_pids`; visibility of other sessions' SQL depends on PostgreSQL privileges. `query_sample` may contain sensitive data, so restrict access and never dump raw SQL automatically to public logs.
 
-Để xem transaction mở lâu hoặc đang idle trong transaction:
+To inspect long-running or idle-in-transaction sessions:
 
 ~~~sql
 SELECT
@@ -315,57 +315,57 @@ WHERE xact_start IS NOT NULL
 ORDER BY xact_start ASC;
 ~~~
 
-Các metric/chỉ số đáng chú ý:
+Key metrics and indicators:
 
-- `pg_stat_database.deadlocks`: bộ đếm deadlock theo database, cần tính chênh lệch theo thời gian.
-- `pg_locks`: các lock đang được giữ/yêu cầu; kết hợp với session để điều tra sâu hơn.
-- `pg_stat_statements` (nếu cài extension và cấp quyền): thống kê câu SQL theo dạng chuẩn hóa.
-- PostgreSQL log: bật ghi nhận lock wait/deadlock phù hợp, cấu hình `log_lock_waits` và `deadlock_timeout` cần cân nhắc overhead.
-- `lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`: ba giới hạn khác nhau.
+- `pg_stat_database.deadlocks`: per-database deadlock counter; compute deltas over time.
+- `pg_locks`: held/requested locks; join with session views for deeper inspection.
+- `pg_stat_statements` (if extension installed and permitted): normalized SQL execution statistics.
+- PostgreSQL logs: enable lock wait/deadlock logging appropriately; weigh overhead of `log_lock_waits` and `deadlock_timeout`.
+- `lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`: three distinct limits.
 
-Ví dụ minh họa cấu hình theo **một transaction**:
+Illustrative configuration scoped to **one transaction**:
 
 ~~~sql
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '8s';
--- thao tác cập nhật cần kiểm soát
+-- controlled update operations
 COMMIT;
 ~~~
 
-`SET LOCAL` có hiệu lực trong transaction hiện tại. Nếu `lock_timeout` lớn hơn hoặc bằng `statement_timeout`, statement timeout có thể xảy ra trước, khiến khó quan sát riêng nguyên nhân khóa. Chọn cấu hình theo SLO và bằng chứng thực tế.
+`SET LOCAL` applies to the current transaction. If `lock_timeout` is greater than or equal to `statement_timeout`, the statement timeout may fire first, obscuring lock contention. Choose settings based on SLOs and empirical evidence.
 
-**Không tùy tiện kết thúc backend của người khác.** Hủy query hoặc terminate session có thể rollback công việc quan trọng. Trong sự cố production, cần xác nhận owner, tuổi transaction và tác động trước khi can thiệp. Cách sửa bền vững là tìm code path giữ khóa lâu.
+**Never terminate other users' backends arbitrarily.** Canceling queries or terminating sessions can roll back critical work. In production incidents, verify owner, transaction age, and business impact before intervening. The lasting fix is optimizing the code path holding locks too long.
 
 ### 6.2. MySQL / InnoDB
 
-Với MySQL 8, có thể tra cứu trạng thái lock tại `performance_schema.data_locks` và `performance_schema.data_lock_waits`. Trên các hệ thống có schema `sys`, view `sys.innodb_lock_waits` cung cấp cách đọc thuận tiện hơn:
+On MySQL 8, lock state can be inspected via `performance_schema.data_locks` and `performance_schema.data_lock_waits`. Systems with the `sys` schema provide a friendlier `sys.innodb_lock_waits` view:
 
 ~~~sql
 SELECT *
 FROM sys.innodb_lock_waits;
 ~~~
 
-Các nguồn bổ sung thường dùng:
+Other commonly used sources:
 
-- `SHOW ENGINE INNODB STATUS`: tình trạng InnoDB và thông tin deadlock gần đây.
-- `performance_schema.events_statements_*`: dấu vết statement khi được cấu hình.
-- `information_schema.innodb_trx`: trạng thái transaction InnoDB.
-- Bộ đếm deadlock, lock wait và số connection từ monitoring database.
+- `SHOW ENGINE INNODB STATUS`: InnoDB status and recent deadlock details.
+- `performance_schema.events_statements_*`: statement traces when enabled.
+- `information_schema.innodb_trx`: active InnoDB transaction state.
+- Database monitoring counters for deadlocks, lock waits, and connections.
 
-Nhớ phân biệt `innodb_lock_wait_timeout` với statement timeout hoặc timeout ở ứng dụng. Lock wait timeout có thể rollback statement hiện tại, còn deadlock thường khiến InnoDB rollback transaction bị chọn; ứng dụng phải kiểm tra rõ transaction còn hợp lệ trước khi tiếp tục.
+Distinguish `innodb_lock_wait_timeout` from statement timeouts or application timeouts. Lock wait timeout may roll back only the current statement, whereas a deadlock typically causes InnoDB to roll back the chosen victim transaction; the application must check transaction validity before continuing.
 
-### 6.3. Oracle Database và các hệ quản trị khác
+### 6.3. Oracle Database and Other DBMSs
 
-Với Oracle, các view như `V$SESSION`, `V$LOCK` và `V$SQL` giúp xác định session đang chờ, blocker và SQL liên quan; cần quyền phù hợp. Những lỗi như `ORA-00060` (deadlock detected) hoặc `ORA-00054` (resource busy trong trường hợp thao tác yêu cầu lock không lấy được) là tín hiệu hữu ích, nhưng phải đối chiếu thông báo và hoạt động thực tế. Không dùng SQL/PostgreSQL timeout hay mã lỗi của một DB để suy đoán trực tiếp hành vi của DB khác.
+On Oracle, views like `V$SESSION`, `V$LOCK`, and `V$SQL` help pinpoint waiting sessions, blockers, and SQL with appropriate permissions. Errors like `ORA-00060` (deadlock detected) or `ORA-00054` (resource busy when a lock cannot be acquired) are useful signals, though they must be cross-checked against actual activity. Never extrapolate SQL/PostgreSQL timeouts or error codes directly to another DBMS.
 
-Khi thay đổi dialect, driver hoặc database, hãy lưu lại bảng ánh xạ **mã lỗi vendor/SQLState → loại sự cố → chính sách xử lý** theo môi trường đang vận hành.
+When switching dialects, drivers, or databases, maintain a mapping table of **vendor error code/SQLState → incident category → handling policy** tailored to the operating environment.
 
-## 7. Optimistic locking để phát hiện cập nhật mất dữ liệu
+## 7. Optimistic Locking to Detect Lost Updates
 
-### 7.1. Dùng `@Version`
+### 7.1. Using `@Version`
 
-Đây là cách phổ biến để phát hiện hai transaction cùng ghi một entity mà không giữ pessimistic lock từ lúc đọc.
+This is a common way to detect two transactions concurrently modifying an entity without holding pessimistic locks from read time.
 
 ~~~java
 @Entity
@@ -392,7 +392,7 @@ public class Inventory {
 }
 ~~~
 
-Ở mức khái niệm, ORM sẽ phát sinh phép cập nhật tương đương:
+Conceptually, the ORM generates an update equivalent to:
 
 ~~~sql
 UPDATE inventories
@@ -402,17 +402,17 @@ WHERE id = :id
   AND version = :expected_version;
 ~~~
 
-Nếu số bản ghi được cập nhật không khớp kỳ vọng vì version đã thay đổi, Hibernate/JPA có thể ném lỗi optimistic locking. Hệ quả nghiệp vụ:
+If affected row count mismatches expectations because the version changed, Hibernate/JPA throws an optimistic locking failure. Business implications:
 
-- Không ghi đè âm thầm bản cập nhật khác.
-- Trả về xung đột cho client để nạp lại dữ liệu, hoặc retry có kiểm soát.
-- Nếu sử dụng retry, phải đọc lại entity ở **transaction mới** và chạy lại kiểm tra nghiệp vụ, không chỉ ghi lại giá trị cũ.
+- Prevent silent overwrites of concurrent updates.
+- Return a conflict to the client to reload data, or perform a controlled retry.
+- When retrying, reload the entity in a **new transaction** and re-run business validations—never simply re-apply stale values.
 
-Với API công khai, `409 Conflict` thường thích hợp cho xung đột trạng thái nghiệp vụ. Với lỗi thiếu phiên bản/điều kiện request như `If-Match`, có thể áp dụng chiến lược HTTP precondition tương ứng nếu API đã định nghĩa; HTTP status không nên được quyết định duy nhất bởi tên exception.
+For public APIs, `409 Conflict` is often suitable for business state conflicts. For missing version/precondition headers such as `If-Match`, apply corresponding HTTP precondition semantics if defined by the API; HTTP status codes should not be dictated solely by exception class names.
 
-### 7.2. Cẩn trọng với JPQL bulk update và native update
+### 7.2. Caution with JPQL Bulk Updates and Native Updates
 
-Bulk JPQL như:
+Bulk JPQL such as:
 
 ~~~java
 @Modifying
@@ -420,9 +420,9 @@ Bulk JPQL như:
 int overwriteQuantity(@Param("id") Long id, @Param("value") int value);
 ~~~
 
-không thực hiện dirty checking từng entity như cập nhật entity được quản lý; bulk update cũng **không tự áp dụng kiểm tra optimistic version trên từng entity** theo cách cập nhật entity thông thường. Nếu ứng dụng phụ thuộc version, phải thiết kế điều kiện version và cập nhật version tường minh, hoặc dùng managed entity.
+does not perform per-entity dirty checking like managed entity updates; bulk updates also **do not automatically enforce optimistic version checks per entity** the way standard entity updates do. If the application relies on versioning, explicitly include version predicates and increments, or use managed entities.
 
-Ví dụ compare-and-set theo version:
+Example compare-and-set by version:
 
 ~~~java
 @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -440,42 +440,42 @@ int compareAndSetQuantity(
 );
 ~~~
 
-Nếu trả về 0 dòng cập nhật, service phải coi đó là dấu hiệu cần điều tra: ID có thể không tồn tại hoặc version đã thay đổi. Với một số dạng version (ví dụ timestamp), phép tăng số học không phù hợp; thiết kế câu query theo kiểu dữ liệu version thực tế.
+If zero rows are updated, the service must investigate: the ID may not exist or the version may have changed. For certain version types (such as timestamps), arithmetic increment is inappropriate; design the query for the actual version type.
 
-Sau bulk update/native DML, các entity cùng ID đã được nạp trong persistence context có thể **không phản ánh dữ liệu mới**. `clearAutomatically = true` có thể dọn context sau thao tác, nhưng cần chú ý thay đổi chưa flush; ở ví dụ trên `flushAutomatically = true` yêu cầu flush trước. Khi cần giữ các object khác, cân nhắc `refresh` hoặc ranh giới transaction thay vì clear toàn bộ tùy tiện.
+After bulk updates/native DML, entities with the same ID already loaded in the persistence context may **not reflect the new data**. `clearAutomatically = true` clears the context afterward, though unflushed changes must be considered; above, `flushAutomatically = true` flushes prior to execution. When other managed objects must be retained, consider `refresh` or separate transaction boundaries rather than clearing everything indiscriminately.
 
-## 8. “Lỗi đồng bộ dữ liệu” có thể nằm ở nhiều tầng
+## 8. "Data Synchronization Errors" Can Occur at Many Layers
 
-Trước khi sửa, cần xác định dữ liệu nào đang được đồng bộ và mô hình nhất quán mong muốn.
+Before fixing, identify which data is being synchronized and the intended consistency model.
 
-| Tầng đồng bộ | Ví dụ sai lệch | Nguyên nhân thường gặp |
+| Sync Layer | Example Discrepancy | Common Cause |
 | --- | --- | --- |
-| Entity và persistence context | Entity đang quản lý giữ giá trị cũ sau bulk update | First-level cache, truy vấn bulk bỏ qua entity state |
-| Transaction song song | Hai request cùng ghi và mất cập nhật | Thiếu version hoặc điều kiện nguyên tử |
-| Cache và database | Cache ứng dụng trả bản cũ | TTL, invalidation, cache key hoặc thời điểm xóa cache |
-| Primary và read replica | Đọc sau ghi thấy trạng thái cũ | Replica lag và định tuyến truy vấn đọc |
-| Database và message broker | DB đã commit nhưng không phát sự kiện | Dual-write không nguyên tử |
-| Nhiều consumer/hệ thống | Nhận event trùng hoặc đảo thứ tự | Retry delivery, redelivery, consumer cạnh tranh |
-| Job migration/backfill | Thiếu dòng, ghi đè dữ liệu mới | Checkpoint sai, race với giao dịch online, batch rollback |
+| Entity and persistence context | Managed entity holds stale value after bulk update | First-level cache, bulk queries bypassing entity state |
+| Concurrent transactions | Two requests write concurrently and lose an update | Missing version or atomic predicate |
+| Cache and database | Application cache returns stale copy | TTL, invalidation timing, cache key, or eviction point |
+| Primary and read replica | Read-after-write sees old state | Replica lag and read query routing |
+| Database and message broker | DB committed but event not published | Non-atomic dual write |
+| Multiple consumers/systems | Duplicate or out-of-order events received | Retry delivery, redelivery, competing consumers |
+| Migration/backfill jobs | Missing rows, overwritten newer data | Bad checkpoints, race with online traffic, batch rollbacks |
 
-### 8.1. Đọc sau ghi ở replica
+### 8.1. Read-After-Write on Replicas
 
-Một giao dịch ghi thành công trên primary không bảo đảm query đi vào read replica ngay sau đó nhìn thấy cùng dữ liệu. Trong API yêu cầu **read-your-writes**, nên dùng primary cho bước đọc xác nhận hoặc có cơ chế consistency token phù hợp. Đặt TTL cache nhỏ không giải quyết được replica lag ở nguồn dữ liệu.
+A write committed on primary does not guarantee a subsequent query hitting a read replica sees the same data immediately. In APIs requiring **read-your-writes**, route confirmation reads to primary or use an appropriate consistency token mechanism. Lowering cache TTL does not eliminate replica lag at the data source.
 
-Theo dõi độ trễ replica, error của replication, vị trí WAL/binlog, backlog và thời gian catch-up. Cách lấy metric phụ thuộc engine và dịch vụ database.
+Monitor replica lag, replication errors, WAL/binlog positions, backlog, and catch-up duration. Specific metrics depend on the database engine and managed service.
 
-### 8.2. Đồng bộ DB và event: Transactional Outbox
+### 8.2. DB and Event Synchronization: Transactional Outbox
 
-Một thiết kế dễ lỗi:
+An error-prone design:
 
 ~~~text
-1. UPDATE order trong DB
+1. UPDATE order in DB
 2. COMMIT DB
-3. publish OrderConfirmed lên broker
-   ↳ process chết ở bước 3 => DB đã đổi nhưng event mất
-```
+3. publish OrderConfirmed to broker
+   ↳ process crashes at step 3 => DB changed but event lost
+~~~
 
-Với **Transactional Outbox**, cùng một transaction ghi dữ liệu nghiệp vụ và bản ghi sự kiện vào bảng outbox:
+With **Transactional Outbox**, the same transaction writes both business data and an event record to an outbox table:
 
 ~~~text
 BEGIN
@@ -485,44 +485,44 @@ BEGIN
 COMMIT
 
 Outbox publisher / CDC:
-  đọc bản ghi đã commit → publish event → ghi nhận tiến độ
-```
+  read committed rows → publish event → record progress
+~~~
 
-Cơ chế này bảo đảm ý định phát sự kiện được lưu atomically cùng thay đổi database, nhưng **không tự tạo bảo đảm exactly-once ở phía consumer**. Publisher có thể gửi trùng sau crash/retry, do đó consumer cần deduplicate theo `event_id` hoặc một khóa idempotency, xử lý thứ tự theo aggregate khi nghiệp vụ yêu cầu và có cơ chế replay.
+This guarantees the intent to emit an event is stored atomically with the database change, yet **does not automatically provide exactly-once delivery on the consumer side**. Publishers may emit duplicates after crashes/retries, so consumers must deduplicate by `event_id` or idempotency key, handle per-aggregate ordering where required, and support replay.
 
-Lưu ý: không mặc định ghi dấu “đã publish” trước khi broker xác nhận. Nếu dùng polling publisher, phải thiết kế chuyển trạng thái/retry trong trường hợp crash giữa publish và cập nhật bảng outbox; nếu dùng CDC, cần quản lý offset và trạng thái connector.
+Note: do not mark events as "published" before broker confirmation. For polling publishers, design state transitions/retries for crashes between publishing and updating the outbox table; for CDC, manage offsets and connector state.
 
-### 8.3. Đối soát và phục hồi sai lệch
+### 8.3. Reconciling and Recovering Discrepancies
 
-Các metric “consumer đang chạy” và “không có exception” chưa chứng minh dữ liệu đúng. Cần đối soát định kỳ giữa nguồn chuẩn và nơi nhận:
+Metrics saying "consumer is running" and "zero exceptions" do not prove data accuracy. Periodically reconcile authoritative sources against destinations:
 
-- Số lượng bản ghi theo khoảng thời gian/trạng thái.
-- Tổng giá trị nghiệp vụ (ví dụ tổng tiền), có kiểm soát sai số/đơn vị tiền.
-- Checksum/hash theo nhóm bản ghi nếu có chuẩn hóa dữ liệu đầu vào.
-- Mốc `updated_at`, version hoặc sequence/offset để phát hiện cập nhật bỏ sót.
-- Số event pending, retry, dead-letter và độ trễ lâu nhất.
-- Kết quả reconcile theo `jobId`, khoảng dữ liệu và số bản ghi đã sửa.
+- Record counts by time window/status.
+- Business value sums (e.g., total amounts), controlling for rounding/currency units.
+- Group checksums/hashes with canonicalized input formatting.
+- `updated_at` watermarks, versions, or sequences/offsets to detect missed updates.
+- Pending, retried, and dead-letter event counts plus oldest event age.
+- Reconciliation outcomes tracked by `jobId`, data range, and repaired row counts.
 
-Khi phát hiện mismatch, trước tiên lưu dấu **nguồn sự thật (source of truth)**, khóa nghiệp vụ, khoảng thời gian, checkpoint và loại sai lệch. Một job sửa chữa nên có chế độ dry-run, log từng batch, có khả năng chạy lại an toàn, và không ghi đè giao dịch mới hơn.
+When mismatches occur, record the **source of truth**, business keys, time range, checkpoints, and mismatch classification first. Repair jobs should support dry-run mode, per-batch logging, safe re-execution, and guards against overwriting newer transactions.
 
-## 9. Vận hành an toàn trong schema migration và backfill
+## 9. Safe Operations During Schema Migrations and Backfills
 
-Migration là giai đoạn nhạy cảm vì ứng dụng cũ/mới có thể chạy đồng thời và DDL có thể đợi lock hoặc chặn DML tùy database. Dưới đây là các nguyên tắc thực tế.
+Migrations are sensitive because old/new application versions may run concurrently and DDL may wait on locks or block DML depending on the database. Practical safeguards follow.
 
 ### 9.1. Expand → Backfill → Switch → Contract
 
-1. **Expand:** thêm bảng/cột hoặc cấu trúc mới theo hướng tương thích với phiên bản ứng dụng đang chạy; xem ảnh hưởng DDL lock.
-2. **Deploy ứng dụng tương thích:** ghi/đọc theo chiến lược đã xác định; tránh giả định mọi instance được cập nhật cùng lúc.
-3. **Backfill:** chuyển dữ liệu lịch sử theo batch nhỏ có checkpoint; giới hạn tài nguyên.
-4. **Validate:** đối soát số dòng và giá trị, kiểm tra dữ liệu mới được ghi trong lúc backfill.
-5. **Switch:** chuyển ứng dụng sang đường đọc/ghi mới sau khi xác minh.
-6. **Contract:** xóa cấu trúc cũ ở đợt sau khi không còn code phụ thuộc và có phương án phục hồi.
+1. **Expand:** add tables/columns or structures compatible with currently running app versions; evaluate DDL lock impact.
+2. **Deploy compatible application:** read/write per defined strategy; do not assume all instances update simultaneously.
+3. **Backfill:** convert historical data in small checkpointed batches; throttle resource usage.
+4. **Validate:** reconcile row counts and values, checking new data written during backfill.
+5. **Switch:** move application to new read/write paths after verification.
+6. **Contract:** drop old structures in a later release once no code depends on them and a recovery path exists.
 
-Ví dụ: thay vì thêm cột NOT NULL có tính toán phức tạp rồi cập nhật toàn bảng trong một transaction, có thể thêm cột nullable trước, backfill dần, xác minh và sau đó mới siết constraint theo khả năng của DB. Việc thêm constraint hoặc index có thể cần chiến thuật online riêng của từng engine.
+For instance, instead of adding a `NOT NULL` column with complex computation and updating the whole table in one transaction, add it nullable first, backfill incrementally, verify, and tighten constraints according to DB capabilities. Adding constraints or indexes may require engine-specific online strategies.
 
-### 9.2. Backfill theo batch có checkpoint
+### 9.2. Checkpointed Batched Backfills
 
-Pseudo-code thể hiện hướng triển khai:
+Illustrative pseudo-code:
 
 ~~~java
 long cursor = checkpointRepository.lastProcessedId(jobId);
@@ -533,48 +533,48 @@ while (true) {
         break;
     }
 
-    // Thực hiện batch trong một transaction riêng.
+    // Execute batch in an independent transaction.
     batchService.migrateIds(ids);
 
-    // Ghi checkpoint tương ứng với batch đã commit thành công;
-    // checkpoint cần được thiết kế để phục hồi an toàn sau crash.
+    // Record checkpoint matching the successfully committed batch;
+    // checkpoints must be designed for safe crash recovery.
     cursor = ids.get(ids.size() - 1);
     checkpointRepository.saveProgress(jobId, cursor);
 }
 ~~~
 
-Đây là pseudo-code minh họa, không phải implementation hoàn chỉnh: việc đọc ID, commit batch và lưu checkpoint cần được thiết kế theo thứ tự an toàn. Nếu checkpoint được lưu sau commit riêng biệt, crash có thể khiến batch chạy lại, nên phép backfill phải **idempotent**. Nếu checkpoint ở cùng transaction, cần cân nhắc isolation và cách resume. Không dùng offset pagination cho dữ liệu đang biến động nếu có nguy cơ bỏ sót hoặc đọc trùng; keyset theo khóa ổn định thường dễ resume hơn.
+This pseudo-code is illustrative, not a complete implementation: reading IDs, committing batches, and persisting checkpoints must be ordered safely. If checkpoints persist separately after commit, a crash may re-run a batch, so the backfill operation must be **idempotent**. If checkpoints share the batch transaction, consider isolation and resume semantics. Never use offset pagination on mutating datasets where rows may be skipped or duplicated; stable keyset cursors are easier to resume.
 
-Từng batch nên:
+Each batch should:
 
-- Giới hạn số dòng và thời gian transaction.
-- Chỉ ghi dữ liệu chưa migrate hoặc có điều kiện chống ghi đè cập nhật mới.
-- Ghi số bản ghi đọc/cập nhật/bỏ qua/thất bại cùng checkpoint.
-- Có ngưỡng giảm tốc hoặc tạm dừng khi production latency/lock wait vượt giới hạn.
-- Tách retry cho các batch bị deadlock/timeout sau rollback.
-- Phân biệt “đã thử” với “đã commit thành công”.
+- Bound row count and transaction duration.
+- Only write unmigrated rows or guard against overwriting newer updates.
+- Log counts of rows read/updated/skipped/failed alongside checkpoints.
+- Include throttle or pause thresholds if production latency/lock waits breach limits.
+- Isolate retries for batches hitting deadlocks/timeouts after rollback.
+- Distinguish "attempted" from "committed successfully."
 
-### 9.3. Migration tool có thể tự dùng lock
+### 9.3. Migration Tools May Acquire Locks Themselves
 
-Flyway và Liquibase có cơ chế điều phối việc áp dụng migration; việc khóa schema history/changelog hoặc database lock phụ thuộc công cụ và engine. Nếu chạy nhiều instance cùng startup, cần quan sát instance nào đang migrate, lỗi lock và thời gian chờ. Đừng đồng thời chạy migration bằng script thủ công mà không có quy trình phối hợp.
+Flyway and Liquibase coordinate migration execution; locking the schema history/changelog table or database lock depends on the tool and engine. When multiple instances start concurrently, monitor which instance is migrating, lock errors, and wait times. Never run manual migration scripts concurrently without coordination.
 
-Ví dụ PostgreSQL hỗ trợ `CREATE INDEX CONCURRENTLY` để giảm ảnh hưởng ghi trong nhiều tình huống, nhưng lệnh này **không chạy trong một transaction block thông thường**. Migration runner phải được cấu hình phù hợp từng migration và database. Không áp dụng nguyên văn cho MySQL/Oracle vì cú pháp và tính chất lock khác nhau.
+For example, PostgreSQL supports `CREATE INDEX CONCURRENTLY` to minimize write impact in many scenarios, but it **cannot run inside a standard transaction block**. The migration runner must be configured appropriately per migration and database. Do not apply verbatim to MySQL/Oracle since syntax and locking differ.
 
-### 9.4. Tín hiệu cần dừng hoặc giảm nhịp backfill
+### 9.4. Signals to Pause or Throttle Backfills
 
-Nếu đang chạy backfill mà p99 request tăng đột biến, lock wait xuất hiện nhiều, pool gần cạn, replica lag tăng liên tục hoặc deadlock vượt mức nền, cần ưu tiên giảm concurrency/batch size và xác định nguyên nhân. Đừng tăng số worker “để chạy cho xong” khi database đã có dấu hiệu bão hòa.
+If during backfill request p99 spikes, lock waits surge, pools approach exhaustion, replica lag climbs steadily, or deadlocks exceed baseline, immediately prioritize reducing concurrency/batch size and diagnosing root cause. Never add more workers "to finish faster" when the database already shows saturation.
 
-## 10. Thiết kế chính sách retry đúng ranh giới
+## 10. Designing Retry Policies at the Right Boundary
 
-Không phải lỗi tạm thời nào cũng nên retry tự động. Với deadlock hoặc một số lỗi lock/transient connection, retry có thể hữu ích khi:
+Not every transient error should be retried automatically. For deadlocks or certain lock/transient connection failures, retries help when:
 
-- Transaction lỗi đã kết thúc và phiên thử mới dùng **transaction mới**.
-- Toàn bộ hành động có thể thực hiện lại an toàn hoặc có idempotency key.
-- Có số lần thử giới hạn, backoff và jitter.
-- Không giữ nguyên entity stale hoặc sử dụng lại persistence context hỏng.
-- Có metric về lần thử, tỷ lệ phục hồi và tác động đến database.
+- The failed transaction has ended and the next attempt starts a **new transaction**.
+- The entire action is safe to re-run or carries an idempotency key.
+- Attempts are bounded with backoff and jitter.
+- No stale entities or broken persistence contexts are reused.
+- Metrics track attempt counts, recovery rates, and database impact.
 
-Ví dụ ranh giới service:
+Service boundary example:
 
 ~~~java
 @Service
@@ -586,8 +586,8 @@ public class ReservationCommandService {
     }
 
     public void reserve(String requestId, Long inventoryId, int quantity) {
-        // Lớp ngoài điều phối retry theo chính sách đã cấu hình.
-        // Mỗi lần gọi qua Spring proxy bên dưới mở transaction mới.
+        // Outer layer coordinates retries per configured policy.
+        // Each call through the Spring proxy below opens a new transaction.
         txService.reserveOnce(requestId, inventoryId, quantity);
     }
 }
@@ -596,89 +596,89 @@ public class ReservationCommandService {
 public class ReservationTxService {
     @Transactional
     public void reserveOnce(String requestId, Long inventoryId, int quantity) {
-        // Kiểm tra requestId để chống xử lý trùng; nạp lại Inventory;
-        // kiểm tra tồn kho; ghi reservation và dữ liệu nghiệp vụ.
+        // Check requestId to prevent duplicate processing; reload Inventory;
+        // check stock; persist reservation and business data.
     }
 }
 ~~~
 
-Cấu trúc này chỉ minh họa **ranh giới transaction**; chưa cài đặt chính sách retry. Nếu dùng Spring Retry hay Resilience4j, phải xác định thứ tự advice/transaction, loại exception cần retry và test các trường hợp crash sau commit. Đặc biệt, nếu request bị timeout sau khi DB đã commit nhưng response thất lạc, client retry có thể tạo giao dịch trùng; idempotency key phải được xác thực và ràng buộc bằng unique constraint hoặc cơ chế tương đương.
+This structure illustrates **transaction boundaries** only; retry logic is not yet implemented here. When using Spring Retry or Resilience4j, define advice/transaction ordering, retryable exception types, and test post-commit crash cases. Specifically, if a request times out after the DB committed while the response was lost, a client retry can duplicate the transaction; idempotency keys must be validated and enforced by unique constraints or equivalent mechanisms.
 
-### 10.1. Chuyển lỗi thành phản hồi API phù hợp
+### 10.1. Mapping Errors to Appropriate API Responses
 
-Có thể phân chia thành:
+Common considerations:
 
-| Trường hợp | Phản hồi thường cân nhắc | Nội dung gửi client |
+| Scenario | Commonly Considered Response | Client Payload |
 | --- | --- | --- |
-| Xung đột optimistic version | `409 Conflict` | Dữ liệu đã thay đổi; yêu cầu tải lại hoặc hòa giải |
-| Trạng thái nghiệp vụ không hợp lệ | `409` hoặc `422` tùy API contract | Lý do nghiệp vụ, mã lỗi ổn định |
-| Lỗi lock tạm thời đã retry hết | `503 Service Unavailable` hoặc mã đã quy ước | Có thể thử lại sau nếu request idempotent |
-| DB không sẵn sàng / connection pool cạn | `503` | Lỗi tạm thời; không lộ thông tin nội bộ |
-| Query chậm hoặc timeout ở upstream | `504` ở gateway hoặc status theo trách nhiệm tầng xử lý | Thông báo timeout và request ID |
+| Optimistic version conflict | `409 Conflict` | Data changed; request reload or reconciliation |
+| Invalid business state | `409` or `422` per API contract | Business reason, stable error code |
+| Transient lock error after retries exhausted | `503 Service Unavailable` or agreed code | Retry later if request is idempotent |
+| DB unavailable / pool exhausted | `503` | Temporary error; do not leak internal details |
+| Slow query or upstream timeout | `504` at gateway or layer-appropriate status | Timeout notice and request ID |
 
-Đây là hướng thiết kế, không phải mapping HTTP bắt buộc cho mọi application. Không tiết lộ SQL, stack trace, connection string hoặc chi tiết lock của hệ thống trong response.
+These are design guidelines, not mandatory HTTP mappings for every application. Never expose SQL, stack traces, connection strings, or internal lock details in responses.
 
-## 11. Runbook xử lý sự cố production
+## 11. Production Incident Runbook
 
-### Bước 1 — Xác định phạm vi ảnh hưởng
+### Step 1 — Determine Blast Radius
 
-Ghi thời điểm bắt đầu, môi trường, version ứng dụng, DB node, migration/release gần nhất, endpoint, tỷ lệ lỗi, p95/p99, pool status và retry rate. Kiểm tra sự cố xảy ra mọi request hay chỉ các ID/tenant/partition cụ thể.
+Record start time, environment, application version, DB node, latest migration/release, affected endpoints, error rates, p95/p99, pool status, and retry rates. Determine whether the issue hits all requests or specific IDs/tenants/partitions.
 
-### Bước 2 — Khoanh vùng loại lỗi
+### Step 2 — Narrow Down Error Category
 
-Từ exception và mã lỗi database, xác định đó là optimistic conflict, deadlock, lock timeout, query timeout, pool timeout, lỗi mạng hay sai lệch dữ liệu. Nếu hiện chỉ có `TimeoutException` chung, bổ sung log correlation và root cause thay vì giả định.
+From exceptions and database error codes, classify whether it is an optimistic conflict, deadlock, lock timeout, query timeout, pool timeout, network failure, or data discrepancy. If only a generic `TimeoutException` is logged, add log correlation and root causes instead of guessing.
 
-### Bước 3 — Lấy bằng chứng theo cùng thời điểm
+### Step 3 — Capture Contemporaneous Evidence
 
-Trích trace, slow query/transaction, danh sách blocker/victim, execution plan, bản ghi deadlock và trạng thái migration/consumer. Lock graph thay đổi rất nhanh nên cần số liệu gần thời điểm xảy ra lỗi.
+Collect traces, slow queries/transactions, blocker/victim lists, execution plans, deadlock logs, and migration/consumer states. Lock graphs change rapidly, so capture metrics close to the failure timestamp.
 
-### Bước 4 — Giảm tác động
+### Step 4 — Mitigate Impact
 
-Nếu có backfill hoặc report làm nghẽn DB, giới hạn concurrency hoặc tạm dừng job theo quy trình vận hành. Với endpoint nóng, kiểm tra query/index, phạm vi transaction và số request cùng tranh chấp. Chỉ can thiệp session SQL khi hiểu tác động rollback.
+If backfills or reports saturate the DB, throttle concurrency or pause jobs via operational procedures. For hot endpoints, inspect queries/indexes, transaction scopes, and contending requests. Intervene in SQL sessions only when rollback consequences are understood.
 
-### Bước 5 — Phục hồi và xác minh tính đúng đắn
+### Step 5 — Recover and Verify Correctness
 
-Nếu là deadlock/timeout, kiểm tra transaction thất bại đã rollback trước khi retry có điều kiện. Nếu là lỗi đồng bộ, đối soát nguồn và đích rồi replay/rebuild đúng phạm vi. Luôn xác nhận không có xử lý trùng, mất dữ liệu hoặc cập nhật ghi đè bản mới.
+For deadlocks/timeouts, verify failed transactions rolled back before conditional retries. For sync errors, reconcile source and target, then replay/rebuild within exact scope. Always verify zero duplicate processing, lost data, or overwritten newer updates.
 
-### Bước 6 — Sửa nguyên nhân và đặt cảnh báo
+### Step 6 — Fix Root Cause and Configure Alerts
 
-Sửa thứ tự lấy khóa, tối ưu query/index, tách transaction, thêm version, chỉnh chiến lược pool/timeout hoặc bổ sung outbox/idempotency. Đặt alert theo tỷ lệ lỗi và thời gian bị ảnh hưởng so với baseline; tránh cảnh báo chỉ vì một lần optimistic conflict vốn có thể là kết quả nghiệp vụ bình thường.
+Fix lock acquisition order, optimize queries/indexes, split transactions, add versioning, tune pool/timeout policies, or add outbox/idempotency. Alert on error rates and sustained duration relative to baseline; avoid paging on isolated optimistic conflicts that represent normal business contention.
 
-## 12. Bộ chỉ số cho dashboard vận hành
+## 12. Operational Dashboard Metrics
 
-Một dashboard hữu ích nên ghép số liệu **theo thời gian** để người vận hành thấy quan hệ nhân quả:
+A useful dashboard aligns metrics **over time** so operators see cause-and-effect:
 
-| Nhóm | Chỉ số ưu tiên | Câu hỏi trả lời |
+| Group | Priority Metrics | Question Answered |
 | --- | --- | --- |
-| Traffic/API | Requests/s, error rate, p95/p99 | Sự cố ảnh hưởng người dùng từ lúc nào? |
-| Transaction | Commit/rollback, thời lượng, số transaction mở lâu | Có giao dịch giữ tài nguyên quá lâu không? |
-| SQL/Lock | Slow query, lock wait, deadlock, blocker count | Query hoặc đối tượng nào bị tranh chấp? |
-| Pool/DB | Connection active/idle/pending, DB CPU/IO, session count | Nút nghẽn nằm tại pool hay DB? |
-| Migration | Batch progress, checkpoint age, batch latency, retry rate | Job có đang kẹt, chạy lại hoặc gây tải bất thường không? |
-| Đồng bộ | Event backlog, oldest event age, replica lag, mismatch count | Dữ liệu đã theo kịp và đúng chưa? |
+| Traffic/API | Requests/s, error rate, p95/p99 | When did the incident begin impacting users? |
+| Transaction | Commits/rollbacks, duration, long-open transactions | Are transactions holding resources too long? |
+| SQL/Lock | Slow queries, lock waits, deadlocks, blocker counts | Which query or object is contended? |
+| Pool/DB | Active/idle/pending connections, DB CPU/IO, session counts | Is the bottleneck at the pool or the DB? |
+| Migration | Batch progress, checkpoint age, batch latency, retry rate | Is a job stuck, looping, or causing abnormal load? |
+| Sync | Event backlog, oldest event age, replica lag, mismatch count | Has data caught up and is it accurate? |
 
-Ngưỡng cần được xác lập theo SLA/SLO, traffic và mùa vụ của hệ thống. Ví dụ “p99 tăng gấp đôi so với baseline cùng khung giờ”, “deadlock xuất hiện liên tục trong khoảng quan sát”, hoặc “oldest pending event age vượt mục tiêu đồng bộ” thường hữu ích hơn một ngưỡng cứng áp cho mọi service. Kết hợp burn rate hoặc khoảng thời gian duy trì giúp giảm alert nhiễu.
+Thresholds must be calibrated to each system's SLA/SLO, traffic profile, and seasonality. Relative rules like "p99 doubled vs same-hour baseline", "continuous deadlocks over the observation window", or "oldest pending event age exceeds sync target" are usually far more useful than a rigid threshold across all services. Combining burn rates or sustained durations reduces alert noise.
 
-### Gợi ý quy trình thử nghiệm trước khi phát hành
+### Suggested Pre-Release Testing Workflow
 
-Có thể dựng một môi trường tích hợp với database thật và chạy các kịch bản song song: hai transaction sửa cùng entity có `@Version`; hai transaction lấy khóa ngược thứ tự; một session cố tình giữ lock trong lúc session khác truy vấn; consumer nhận lại cùng event; batch backfill bị kill giữa các lần checkpoint. Theo dõi **kết quả nghiệp vụ**, số bản ghi, transaction rollback và metric; không chỉ xem có exception hay không.
+Spin up an integration environment with a real database and run concurrent scenarios: two transactions updating the same `@Version` entity; two transactions acquiring locks in reverse order; one session intentionally holding a lock while another queries; a consumer redelivering the same event; a batch backfill killed mid-checkpoint. Verify **business outcomes**, row counts, transaction rollbacks, and metrics—not just whether exceptions occurred.
 
-## 13. Các nhầm lẫn cần tránh
+## 13. Misconceptions to Avoid
 
-**“Bị timeout thì tăng timeout là hết lỗi.”** Tăng giới hạn có thể chỉ trì hoãn lỗi và giữ connection lâu hơn. Cần biết timeout xảy ra ở pool, query, lock hay transaction.
+**"When timeouts happen, raising the timeout fixes it."** Raising limits may just delay failures and hold connections longer. Identify whether the timeout occurs at the pool, query, lock, or transaction layer.
 
-**“Optimistic locking đã bật thì không còn conflict.”** `@Version` giúp **phát hiện** cập nhật đồng thời; conflict vẫn xảy ra và phải được xử lý theo nghiệp vụ.
+**"With optimistic locking enabled, conflicts won't happen."** `@Version` **detects** concurrent updates; conflicts still happen and must be handled by business logic.
 
-**“Một deadlock nghĩa là database bị hỏng.”** Deadlock là hiện tượng tranh chấp có thể xuất hiện trong hệ thống transaction. Vấn đề là tỷ lệ deadlock, khả năng hồi phục và thứ tự truy cập dữ liệu.
+**"A deadlock means the database is broken."** Deadlocks are contention phenomena that can occur in transactional systems. What matters is deadlock rate, recovery handling, and data access ordering.
 
-**“Có thể retry ngay bên trong transaction đã thất bại.”** Nhiều lỗi dẫn đến rollback hoặc transaction rollback-only. Retry phải thực hiện với trạng thái mới và transaction hợp lệ.
+**"You can retry immediately inside the failed transaction."** Many failures trigger rollback or mark the transaction rollback-only. Retries must run with fresh state in a valid new transaction.
 
-**“Dữ liệu trong entity luôn khớp DB.”** Persistence context có thể giữ trạng thái cũ sau bulk update hoặc khi transaction khác đã commit. Cache và replica còn tạo các hình thức stale read khác.
+**"Data inside entities always matches the DB."** Persistence contexts can hold stale state after bulk updates or concurrent commits. Caches and replicas introduce other forms of stale reads.
 
-**“Event publish thành công nghĩa là dữ liệu mọi service đã đồng bộ.”** Một event có thể chưa được consumer xử lý, xử lý trùng hoặc thất bại. Cần theo dõi lag, checkpoint, DLQ và đối soát.
+**"Successful event publishing means all services are synchronized."** Events may remain unprocessed, duplicated, or failed at consumers. Monitor lag, checkpoints, DLQs, and reconciliation.
 
-**“Backfill chỉ cần chạy lại từ đầu khi lỗi.”** Nếu dữ liệu nguồn đang thay đổi, chạy lại không có idempotency/version guard có thể ghi đè dữ liệu mới hoặc tạo bản ghi trùng.
+**"Backfills can just restart from the beginning on error."** If source data is changing, restarting without idempotency/version guards can overwrite newer updates or duplicate records.
 
-## Kết luận
+## Conclusion
 
-Vận hành JPA ổn định đòi hỏi quan sát xuyên ba tầng: **ứng dụng** (trace, exception, transaction), **database** (lock graph, slow query, session, connection) và **luồng dữ liệu** (version, event, checkpoint, đối soát). Với lỗi khóa, xác định ai giữ khóa và giảm thời gian tranh chấp; với timeout, tìm đúng lớp đã hết hạn; với sai lệch đồng bộ, xác định nguồn sự thật và khôi phục bằng thao tác có thể chạy lại an toàn. Trong giai đoạn migration, transaction ngắn, batch có checkpoint, schema tương thích và kiểm chứng dữ liệu giúp hạn chế sự cố lan sang hệ thống đang phục vụ người dùng.
+Stable JPA operations require visibility across three layers: **application** (traces, exceptions, transactions), **database** (lock graphs, slow queries, sessions, connections), and **data flows** (versions, events, checkpoints, reconciliation). For lock errors, identify who holds the lock and reduce contention windows; for timeouts, pinpoint which layer expired; for synchronization drift, establish the source of truth and recover via safely re-runnable operations. During migrations, short transactions, checkpointed batches, compatible schemas, and data verification prevent issues from cascading into user-facing outages.

@@ -1,38 +1,38 @@
-# Quản lý connector qua REST API: tạo, đổi cấu hình và xem trạng thái
+# Managing Connectors via REST API: Create, Update Config, and Check Status
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn quản lý Kafka Connect connector thông qua REST API: tạo connector, cập nhật cấu hình, theo dõi trạng thái connector/task, tạm dừng, tiếp tục, khởi động lại và xóa connector.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka; understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. This lesson guides you through managing Kafka Connect connectors via the REST API: creating connectors, updating configurations, monitoring connector/task status, pausing, resuming, restarting, and deleting connectors.
 
-Kafka Connect cung cấp HTTP REST API trên các worker để quản trị luồng tích hợp source và sink. API này quản lý cấu hình và vòng đời connector; dữ liệu thực tế vẫn được source connector đọc từ hệ thống ngoài hoặc sink connector ghi đến hệ thống đích. Trong distributed mode, cấu hình được chia sẻ qua Kafka và các task có thể chạy trên những worker khác nhau. Vì vậy, một lệnh REST thành công chỉ xác nhận thao tác quản trị được chấp nhận hoặc hoàn tất theo endpoint; cần kiểm tra trạng thái task và dữ liệu đầu ra để xác minh pipeline hoạt động.
+Kafka Connect exposes an HTTP REST API on its workers to administer source and sink integration flows. This API manages connector configurations and lifecycles; actual data is still read from external systems by source connectors or written to destination systems by sink connectors. In distributed mode, configurations are shared through Kafka and tasks can run on different workers. Therefore, a successful REST command only confirms the administrative action was accepted or completed by the endpoint; you must check task status and output data to verify the pipeline is working.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Kafka Connect REST API và phân biệt nó với Kafka Admin API.
-- Xác định REST endpoint của Connect worker và cách gọi trong distributed mode.
-- Liệt kê connector và xem cấu hình hiện tại.
-- Tạo connector bằng POST /connectors.
-- Kiểm tra plugin và validate cấu hình trước khi tạo.
-- Thay toàn bộ cấu hình connector bằng PUT /connectors/{name}/config.
-- Theo dõi trạng thái connector, task và lỗi qua REST API.
-- Pause, resume, restart và delete connector đúng cách.
-- Xử lý HTTP status, timeout, lỗi plugin và lỗi worker.
-- Gọi REST API bằng curl, Java HttpClient và Spring RestClient.
-- Bảo vệ REST API, quản lý secret và phân quyền Kafka cho Connect worker.
-- Xây dựng quy trình quản trị có audit, xác minh desired state và kiểm tra dữ liệu sau thay đổi.
+- Explain the role of the Kafka Connect REST API and distinguish it from the Kafka Admin API.
+- Identify Connect worker REST endpoints and how to invoke them in distributed mode.
+- List connectors and view current configurations.
+- Create connectors with `POST /connectors`.
+- Inspect plugins and validate configurations prior to creation.
+- Replace entire connector configurations with `PUT /connectors/{name}/config`.
+- Monitor connector status, task status, and errors via the REST API.
+- Pause, resume, restart, and delete connectors properly.
+- Handle HTTP status codes, timeouts, plugin errors, and worker errors.
+- Invoke the REST API using `curl`, Java `HttpClient`, and Spring `RestClient`.
+- Secure the REST API, manage secrets, and configure Kafka permissions for Connect workers.
+- Establish an administrative workflow with auditing, desired-state verification, and post-change data checks.
 
-## 2. Kafka Connect REST API nằm ở đâu?
+## 2. Where does the Kafka Connect REST API live?
 
-Kafka Connect worker mở HTTP REST server để nhận lệnh quản trị. Port mặc định thường là 8083, nhưng có thể thay đổi theo cấu hình worker.
+Kafka Connect workers start an HTTP REST server to accept administrative commands. The default port is usually 8083, though it can be changed in worker configuration.
 
-Ví dụ:
+Examples:
 
 ~~~text
 http://connect-1:8083
 http://connect-2:8083
 ~~~
 
-Trong distributed mode, nhiều worker tham gia cùng một Connect cluster. Mỗi worker có REST endpoint riêng; các thao tác cần phối hợp cluster được xử lý và chuyển tiếp đến worker điều phối phù hợp. Vì vậy, client quản trị thường có thể gọi một worker REST endpoint đang hoạt động thay vì phải tự tìm task đang chạy ở đâu.
+In distributed mode, multiple workers join the same Connect cluster. Each worker has its own REST endpoint; operations requiring cluster coordination are handled and forwarded to the appropriate coordinating worker. Thus, administrative clients can typically call any active worker REST endpoint rather than manually locating where a task is running.
 
 ~~~mermaid
 flowchart TD
@@ -47,25 +47,25 @@ flowchart TD
     T2 --> S
 ~~~
 
-Trong sơ đồ, internal topics lưu cấu hình, offset và trạng thái của Connect cluster. Worker phối hợp để phân phối connector/task và phục hồi trạng thái khi một worker dừng.
+In the diagram, internal topics store configs, offsets, and status for the Connect cluster. Workers coordinate to distribute connectors/tasks and recover state when a worker stops.
 
-### 2.1. Distributed mode và standalone mode
+### 2.1. Distributed mode and standalone mode
 
-| Đặc điểm | Standalone mode | Distributed mode |
+| Characteristic | Standalone mode | Distributed mode |
 |---|---|---|
-| Worker | Một process quản lý connector cục bộ | Nhiều worker thuộc cùng Connect cluster |
-| Cấu hình | Thường truyền qua file hoặc lệnh chạy worker | Được quản lý qua REST API và lưu trong config topic |
-| Task placement | Trong worker standalone | Có thể phân phối trên nhiều worker |
-| Khả năng chịu lỗi | Process dừng có thể làm connector dừng | Worker còn lại có thể nhận lại task sau khi cluster cân bằng |
-| REST API | Quản lý worker/connector cục bộ | REST API phối hợp cấu hình trong cả cluster |
+| Workers | Single process managing connectors locally | Multiple workers belonging to the same Connect cluster |
+| Configuration | Typically passed via files or worker launch command | Managed via REST API and stored in the config topic |
+| Task placement | Inside the standalone worker | Can be distributed across multiple workers |
+| Fault tolerance | Process stopping stops connectors | Remaining workers can take over tasks after cluster rebalance |
+| REST API | Manages local worker/connectors | REST API coordinates configs across the entire cluster |
 
-Bài học tập trung vào REST API của distributed mode vì đây là mô hình thường dùng cho triển khai nhiều worker. Một số endpoint cũng có thể dùng ở standalone mode, nhưng hành vi phân phối và lưu trạng thái khác nhau.
+This lesson focuses on the distributed mode REST API because it is standard for multi-worker deployments. Many endpoints also work in standalone mode, though distribution and state persistence differ.
 
-### 2.2. Cấu hình REST listener
+### 2.2. Configuring the REST listener
 
-Worker cần có cấu hình listener và địa chỉ quảng bá phù hợp với môi trường. Các thuộc tính host, port và advertised address phụ thuộc phiên bản Kafka Connect và cách triển khai.
+Workers need listener and advertised address configurations suitable for their environment. Exact host, port, and advertised address properties depend on the Kafka Connect version and deployment setup.
 
-Ví dụ cấu hình minh họa:
+Illustrative config example:
 
 ~~~properties
 rest.host.name=0.0.0.0
@@ -74,72 +74,72 @@ rest.advertised.host.name=connect-1.internal
 rest.advertised.port=8083
 ~~~
 
-Không quảng bá hostname chỉ phân giải được trong một container nếu các worker hoặc client ở mạng khác cần truy cập. Kiểm tra DNS, firewall, service discovery và routing giữa các worker.
+Do not advertise a hostname that only resolves inside one container if other workers or clients on different networks need to reach it. Verify DNS, firewalls, service discovery, and routing between workers.
 
-### 2.3. REST API không phải data plane
+### 2.3. The REST API is not the data plane
 
-REST API dùng để quản lý connector:
+The REST API is used to manage connectors:
 
-- Tạo và cập nhật cấu hình.
-- Xem connector/task status.
-- Pause, resume, restart và delete.
+- Create and update configurations.
+- Inspect connector/task status.
+- Pause, resume, restart, and delete.
 
-REST API không truyền toàn bộ record source/sink qua HTTP client quản trị. Connector task mới là thành phần đọc hoặc ghi dữ liệu theo cấu hình. Không dùng REST endpoint để thay thế Kafka producer/consumer hoặc Kafka broker protocol.
+The REST API does not carry source/sink records through the admin HTTP client. Connector tasks are the components reading or writing data per configuration. Do not use REST endpoints to replace Kafka producers/consumers or the Kafka broker protocol.
 
-## 3. Các endpoint quản lý connector thường dùng
+## 3. Common connector management endpoints
 
-Giả sử Connect REST base URL là http://localhost:8083.
+Assume the Connect REST base URL is `http://localhost:8083`.
 
-| HTTP method | Endpoint | Mục đích |
+| HTTP method | Endpoint | Purpose |
 |---|---|---|
-| GET | /connectors | Liệt kê connector |
-| POST | /connectors | Tạo connector |
-| GET | /connectors/{name} | Xem thông tin connector và task |
-| GET | /connectors/{name}/config | Xem cấu hình connector |
-| PUT | /connectors/{name}/config | Thay cấu hình connector |
-| GET | /connectors/{name}/status | Xem trạng thái connector và task |
-| GET | /connectors/{name}/tasks | Liệt kê task của connector |
-| GET | /connectors/{name}/tasks/{taskId}/status | Xem trạng thái một task |
-| PUT | /connectors/{name}/pause | Tạm dừng connector |
-| PUT | /connectors/{name}/resume | Tiếp tục connector |
-| POST | /connectors/{name}/restart | Khởi động lại connector |
-| DELETE | /connectors/{name} | Xóa connector |
-| GET | /connector-plugins | Liệt kê connector plugin |
-| PUT | /connector-plugins/{connectorType}/config/validate | Kiểm tra cấu hình theo plugin |
+| GET | `/connectors` | List connectors |
+| POST | `/connectors` | Create a connector |
+| GET | `/connectors/{name}` | View connector info and tasks |
+| GET | `/connectors/{name}/config` | View connector configuration |
+| PUT | `/connectors/{name}/config` | Replace connector configuration |
+| GET | `/connectors/{name}/status` | View connector and task status |
+| GET | `/connectors/{name}/tasks` | List connector tasks |
+| GET | `/connectors/{name}/tasks/{taskId}/status` | View status of a single task |
+| PUT | `/connectors/{name}/pause` | Pause connector |
+| PUT | `/connectors/{name}/resume` | Resume connector |
+| POST | `/connectors/{name}/restart` | Restart connector |
+| DELETE | `/connectors/{name}` | Delete connector |
+| GET | `/connector-plugins` | List connector plugins |
+| PUT | `/connector-plugins/{connectorType}/config/validate` | Validate config against plugin |
 
-Các endpoint và query parameter có thể thay đổi theo phiên bản Kafka Connect. Hãy đối chiếu REST API reference của đúng phiên bản worker đang chạy trước khi triển khai tự động hóa.
+Endpoints and query parameters can vary by Kafka Connect version. Consult the REST API reference for the exact worker version before automating.
 
-## 4. Kiểm tra worker và plugin trước khi tạo connector
+## 4. Checking workers and plugins before creating a connector
 
-Trước khi gửi cấu hình, cần xác nhận worker REST API truy cập được và plugin cần dùng đã được cài đặt.
+Before submitting a configuration, confirm the worker REST API is reachable and the required plugin is installed.
 
-### 4.1. Kiểm tra REST endpoint
+### 4.1. Checking the REST endpoint
 
 ~~~bash
 curl -i http://localhost:8083/
 ~~~
 
-Nếu kết nối thất bại:
+If the connection fails:
 
-- Kiểm tra worker process có đang chạy không.
-- Kiểm tra REST port và bind address.
-- Kiểm tra DNS, network policy, firewall hoặc container port mapping.
-- Kiểm tra TLS và authentication nếu endpoint được bảo vệ.
-- Xem log khởi động worker để tìm lỗi cấu hình.
+- Check whether the worker process is running.
+- Check the REST port and bind address.
+- Check DNS, network policies, firewalls, or container port mappings.
+- Check TLS and authentication if the endpoint is protected.
+- Check worker startup logs for configuration errors.
 
-Một số bản triển khai không cung cấp nội dung root endpoint có ý nghĩa quản trị. Có thể kiểm tra trực tiếp endpoint liệt kê connector.
+Some deployments do not return meaningful administrative info on the root endpoint. You can query the connectors listing endpoint directly:
 
 ~~~bash
 curl -i http://localhost:8083/connectors
 ~~~
 
-### 4.2. Liệt kê plugin
+### 4.2. Listing plugins
 
 ~~~bash
 curl -s http://localhost:8083/connector-plugins
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~json
 [
@@ -156,30 +156,30 @@ Ví dụ kết quả:
 ]
 ~~~
 
-Kết quả thực tế phụ thuộc plugin đã cài và phiên bản. Nếu connector class không xuất hiện, worker chưa load được plugin hoặc plugin không nằm trong plugin.path.
+Actual output depends on installed plugins and versions. If the connector class does not appear, the worker has not loaded the plugin or the plugin is not inside `plugin.path`.
 
-Trong distributed mode, cài cùng plugin và phiên bản tương thích trên mọi worker có thể nhận task. Nếu chỉ một worker có plugin, task có thể được phân công sang worker khác rồi thất bại do không tìm thấy class.
+In distributed mode, install the same plugin and compatible version on every worker that can receive tasks. If only one worker has the plugin, tasks may be assigned to another worker and fail with class-not-found errors.
 
 ### 4.3. Plugin path
 
-Worker dùng cấu hình plugin.path để tìm connector, converter và transform plugin.
+Workers use `plugin.path` to locate connector, converter, and transform plugins.
 
 ~~~properties
 plugin.path=/opt/kafka/plugins,/usr/local/share/kafka/plugins
 ~~~
 
-Sau khi cài hoặc cập nhật plugin, cần khởi động lại worker theo quy trình triển khai. Kiểm tra log để xác nhận plugin được phát hiện và không có xung đột dependency.
+After installing or updating a plugin, restart workers following your deployment procedure. Check logs to confirm the plugin was discovered without dependency conflicts.
 
-Ví dụ FileStream connector trong bài thực hành yêu cầu plugin tương ứng có sẵn trong Kafka Connect distribution hoặc được cài vào plugin path. Đường dẫn file phải tồn tại trên worker được giao chạy task; trong cluster nhiều worker, nên dùng volume hoặc filesystem được triển khai nhất quán.
+For example, the `FileStream` connector in hands-on exercises requires the corresponding plugin to be present in the Kafka Connect distribution or installed into `plugin.path`. File paths must exist on whichever worker is assigned the task; in multi-worker clusters, use consistently deployed volumes or filesystems.
 
-## 5. Tạo connector bằng POST /connectors
+## 5. Creating a connector with `POST /connectors`
 
-Để tạo connector, gửi POST đến /connectors với JSON gồm hai trường:
+To create a connector, send a `POST` to `/connectors` with JSON containing two fields:
 
-- name: tên định danh connector trong Connect cluster.
-- config: map cấu hình connector dưới dạng key/value string.
+- `name`: unique identifier for the connector in the Connect cluster.
+- `config`: connector configuration map as string key/value pairs.
 
-Ví dụ tạo FileStream Source Connector đọc file và ghi vào topic orders.raw:
+Example creating a FileStream Source Connector reading a file and writing to topic `orders.raw`:
 
 ~~~json
 {
@@ -193,66 +193,66 @@ Ví dụ tạo FileStream Source Connector đọc file và ghi vào topic orders
 }
 ~~~
 
-Gọi REST API:
+Call the REST API:
 
 ~~~bash
 curl -i -X POST -H "Content-Type: application/json" --data-binary @orders-file-source.json http://localhost:8083/connectors
 ~~~
 
-Trên Windows PowerShell, dùng curl.exe nếu cần gọi chương trình curl thật:
+On Windows PowerShell, use `curl.exe` when calling the actual `curl` binary:
 
 ~~~powershell
 curl.exe -i -X POST -H "Content-Type: application/json" --data-binary "@orders-file-source.json" http://localhost:8083/connectors
 ~~~
 
-Nếu tạo thành công, REST API thường trả HTTP 201 Created và thông tin connector. Nếu tên đã tồn tại, request thường trả conflict. Hãy kiểm tra connector hiện tại trước khi quyết định cập nhật.
+On success, the REST API typically returns `HTTP 201 Created` and the connector details. If the name already exists, the request usually returns a conflict. Inspect the existing connector before deciding to update.
 
-### 5.1. Ý nghĩa cấu hình
+### 5.1. Configuration fields
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| name | Tên connector được quản lý trong Connect cluster. |
-| connector.class | Tên class triển khai connector plugin. |
-| tasks.max | Số task tối đa connector được yêu cầu tạo. |
-| file | Đường dẫn file mà FileStream Source Connector đọc. |
-| topic | Kafka topic đích cho source record. |
+| `name` | Connector name managed inside the Connect cluster. |
+| `connector.class` | Class name implementing the connector plugin. |
+| `tasks.max` | Maximum number of tasks requested for the connector. |
+| `file` | Path of the file read by `FileStreamSourceConnector`. |
+| `topic` | Target Kafka topic for source records. |
 
-Đây là cấu hình mẫu để học REST API, không phải cấu hình production cho tích hợp file. Connector thực tế có thể cần endpoint database, credentials, schema, converter, topic mapping hoặc nhiều tham số riêng của plugin.
+This is a sample configuration for learning the REST API, not a production configuration for file integration. Real connectors may require database endpoints, credentials, schemas, converters, topic mappings, or various plugin-specific parameters.
 
-### 5.2. tasks.max không bảo đảm có đúng số task
+### 5.2. `tasks.max` does not guarantee an exact task count
 
-tasks.max là giới hạn mong muốn cho số task. Connector quyết định có thể chia công việc thành bao nhiêu task dựa trên loại plugin, số nguồn dữ liệu và cấu hình.
+`tasks.max` is the desired upper limit on tasks. The connector decides how many tasks it can divide work into based on plugin type, number of data sources, and configuration.
 
-Ví dụ, một connector có thể chỉ tạo một task dù tasks.max đặt bằng 8. Kiểm tra endpoint tasks và status để biết số task thực tế.
+For example, a connector may create only one task even when `tasks.max` is set to 8. Inspect the `tasks` and `status` endpoints to see the actual task count.
 
-### 5.3. Tạo connector idempotent ở tầng quản trị
+### 5.3. Idempotent connector creation at the admin layer
 
-POST /connectors không phải upsert. Nếu tên đã tồn tại, hãy:
+`POST /connectors` is not an upsert. If the name already exists:
 
-1. GET /connectors/{name}/config.
-2. So sánh với desired config.
-3. Nếu cần thay đổi, dùng PUT /connectors/{name}/config.
-4. GET /connectors/{name}/status để xác nhận task chạy lại.
+1. `GET /connectors/{name}/config`.
+2. Compare against the desired config.
+3. If changes are needed, use `PUT /connectors/{name}/config`.
+4. `GET /connectors/{name}/status` to verify tasks are running again.
 
-Không xóa connector rồi tạo lại chỉ để đổi một thuộc tính nếu API cập nhật cấu hình đáp ứng được yêu cầu.
+Do not delete and recreate a connector just to change one property when the config update API handles it.
 
-## 6. Validate cấu hình trước khi tạo
+## 6. Validating configuration before creation
 
-Kafka Connect có endpoint kiểm tra cấu hình theo connector plugin:
+Kafka Connect provides a configuration validation endpoint per connector plugin:
 
 ~~~text
 PUT /connector-plugins/{connectorType}/config/validate
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -i -X PUT -H "Content-Type: application/json" --data-binary @orders-file-source-config.json http://localhost:8083/connector-plugins/org.apache.kafka.connect.file.FileStreamSourceConnector/config/validate
 ~~~
 
-Body là map cấu hình connector, không bọc trong đối tượng có name và config như POST /connectors.
+The body is the connector config map itself, without the outer `name` and `config` wrapper used in `POST /connectors`.
 
-Ví dụ body:
+Example body:
 
 ~~~json
 {
@@ -263,25 +263,25 @@ Ví dụ body:
 }
 ~~~
 
-Kết quả validation thường chứa:
+The validation output typically contains:
 
-- Config keys đã nhận diện.
-- Giá trị hiện tại.
-- Trạng thái valid.
-- Danh sách error message.
-- Các giá trị phụ thuộc hoặc recommended value theo plugin.
+- Recognized config keys.
+- Current values.
+- Valid status.
+- List of error messages.
+- Dependent fields or recommended values per plugin.
 
-Validation có thể phát hiện thiếu field bắt buộc, sai kiểu dữ liệu hoặc giá trị không hợp lệ. Tuy nhiên, validation không chứng minh database, file, API hoặc Kafka topic có thể truy cập được tại thời điểm task chạy.
+Validation catches missing required fields, wrong data types, or invalid values. However, validation does not prove that databases, files, APIs, or Kafka topics are reachable when tasks run.
 
-## 7. Liệt kê và xem thông tin connector
+## 7. Listing and viewing connector info
 
-### 7.1. Liệt kê tên connector
+### 7.1. Listing connector names
 
 ~~~bash
 curl -s http://localhost:8083/connectors
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~json
 [
@@ -291,23 +291,23 @@ Ví dụ kết quả:
 ]
 ~~~
 
-Danh sách tên giúp tìm connector hiện có trước khi tạo hoặc cập nhật.
+The list of names helps locate existing connectors before creating or updating.
 
-### 7.2. Xem thông tin connector
+### 7.2. Viewing connector information
 
 ~~~bash
 curl -s http://localhost:8083/connectors/orders-file-source
 ~~~
 
-Endpoint này trả thông tin connector và task được khai báo trong cấu hình hiện tại. Để lấy cấu hình riêng, dùng endpoint config.
+This endpoint returns connector details and tasks declared in the current configuration. To fetch only the configuration map, use the `config` endpoint.
 
-### 7.3. Xem cấu hình connector
+### 7.3. Viewing connector configuration
 
 ~~~bash
 curl -s http://localhost:8083/connectors/orders-file-source/config
 ~~~
 
-Kết quả là map cấu hình:
+The result is a configuration map:
 
 ~~~json
 {
@@ -318,17 +318,17 @@ Kết quả là map cấu hình:
 }
 ~~~
 
-Cấu hình trả về có thể xử lý giá trị nhạy cảm theo cơ chế masking hoặc ConfigProvider của phiên bản worker. Không giả định GET config luôn trả lại secret rõ hoặc có thể dùng nguyên response làm file backup mà không kiểm tra.
+Returned configurations may mask or substitute sensitive values depending on worker version masking or `ConfigProvider`. Do not assume `GET config` always returns plaintext secrets or can be reused verbatim as a backup without verification.
 
-## 8. Thay đổi cấu hình bằng PUT /connectors/{name}/config
+## 8. Updating configuration with `PUT /connectors/{name}/config`
 
-Để cập nhật cấu hình, gửi PUT đến endpoint:
+To update configuration, send a `PUT` to:
 
 ~~~text
 PUT /connectors/orders-file-source/config
 ~~~
 
-Body là toàn bộ map cấu hình mới, không có lớp bọc name/config.
+The body is the complete new configuration map, without the `name`/`config` wrapper.
 
 ~~~json
 {
@@ -339,67 +339,67 @@ Body là toàn bộ map cấu hình mới, không có lớp bọc name/config.
 }
 ~~~
 
-Lệnh curl:
+`curl` command:
 
 ~~~bash
 curl -i -X PUT -H "Content-Type: application/json" --data-binary @orders-file-source-config.json http://localhost:8083/connectors/orders-file-source/config
 ~~~
 
-### 8.1. PUT là thay toàn bộ config
+### 8.1. `PUT` replaces the entire config
 
-PUT /config thay cấu hình connector bằng cấu hình được gửi lên. Không xem đây là PATCH chỉ cập nhật một field.
+`PUT /config` replaces the connector's configuration with the submitted map. Do not treat it as a `PATCH` updating a single field.
 
-Khi thay đổi, hãy gửi đủ các field bắt buộc:
+When updating, include all required fields:
 
-- connector.class.
-- tasks.max.
-- Các field bắt buộc của plugin.
-- Các field tùy chọn mà ứng dụng cần giữ nguyên.
-- Converter, transform hoặc security setting nếu chúng nằm trong connector config.
+- `connector.class`.
+- `tasks.max`.
+- Required plugin fields.
+- Optional fields the application needs to keep.
+- Converters, transforms, or security settings if present in connector config.
 
-Nếu chỉ gửi tasks.max mà bỏ file, topic hoặc JDBC URL, cấu hình mới có thể thiếu field và connector sẽ chuyển sang FAILED hoặc không khởi động được.
+If you send only `tasks.max` and omit `file`, `topic`, or JDBC URL, the new config will lack required fields and the connector will transition to `FAILED` or fail to start.
 
-### 8.2. Cập nhật có thể làm task được khởi tạo lại
+### 8.2. Updates can recreate tasks
 
-Khi cấu hình thay đổi, Connect cluster có thể dừng và tạo lại task theo cấu hình mới, đồng thời phân phối lại task giữa worker.
+When config changes, the Connect cluster may stop and recreate tasks with the new config, and redistribute tasks across workers.
 
-Tác động phụ thuộc loại connector và field thay đổi:
+Impact depends on connector type and changed fields:
 
-- Task có thể tạm ngừng xử lý.
-- Source có thể tiếp tục từ offset đã lưu.
-- Sink có thể đọc lại record chưa commit hoặc chưa ghi nhận.
-- Thay đổi topic mapping hoặc database query có thể thay đổi phạm vi dữ liệu.
-- Thay đổi số task có thể làm thay đổi song song và thứ tự xử lý.
+- Tasks may pause processing temporarily.
+- Sources may resume from saved offsets.
+- Sinks may re-read uncommitted or unacknowledged records.
+- Changing topic mappings or database queries can alter data scope.
+- Changing task counts can alter parallelism and processing order.
 
-Trước khi cập nhật production, cần đánh giá connector semantics, offset behavior và khả năng replay. Với sink, hệ thống đích nên có idempotency hoặc upsert nếu connector có thể retry record.
+Before updating production, assess connector semantics, offset behavior, and replay safety. For sinks, destination systems should support idempotency or upserts if connectors may retry records.
 
-### 8.3. Xác minh sau cập nhật
+### 8.3. Post-update verification
 
-Sau khi PUT thành công:
+After a successful `PUT`:
 
-1. GET /connectors/{name}/config để kiểm tra cấu hình đã lưu.
-2. GET /connectors/{name}/status để kiểm tra connector và task.
-3. Xem log worker nếu có task FAILED.
-4. Kiểm tra metric source/sink và dữ liệu thực tế.
-5. Theo dõi lag hoặc throughput sau khi task được phân phối lại.
+1. `GET /connectors/{name}/config` to verify the saved configuration.
+2. `GET /connectors/{name}/status` to inspect the connector and tasks.
+3. Inspect worker logs if any task is `FAILED`.
+4. Check source/sink metrics and actual data.
+5. Monitor lag or throughput after tasks are redistributed.
 
-Không coi HTTP 200 là bằng chứng toàn bộ task đã RUNNING và dữ liệu đang đi qua pipeline.
+Do not treat `HTTP 200` as proof that all tasks are `RUNNING` and data is flowing through the pipeline.
 
-## 9. Xem trạng thái connector và task
+## 9. Viewing connector and task status
 
-Endpoint quan trọng:
+Key endpoint:
 
 ~~~text
 GET /connectors/{name}/status
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -s http://localhost:8083/connectors/orders-file-source/status
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~json
 {
@@ -419,36 +419,36 @@ Kết quả minh họa:
 }
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| name | Tên connector. |
-| connector.state | Trạng thái connector instance. |
-| connector.worker_id | Worker đang chạy connector instance. |
-| tasks | Danh sách task và trạng thái từng task. |
-| tasks[].id | ID task trong connector. |
-| tasks[].state | Trạng thái task. |
-| tasks[].worker_id | Worker đang chạy task. |
-| type | Loại connector, thường là source hoặc sink. |
+| `name` | Connector name. |
+| `connector.state` | Connector instance state. |
+| `connector.worker_id` | Worker running the connector instance. |
+| `tasks` | List of tasks and each task's state. |
+| `tasks[].id` | Task ID within the connector. |
+| `tasks[].state` | Task state. |
+| `tasks[].worker_id` | Worker running the task. |
+| `type` | Connector type, usually `source` or `sink`. |
 
-Khi FAILED, response có thể kèm trace hoặc thông tin lỗi tùy phiên bản. Hãy lấy log worker tương ứng để xem stack trace đầy đủ.
+When `FAILED`, the response may include a `trace` or error details depending on version. Retrieve the corresponding worker logs for the full stack trace.
 
-### 9.1. Các trạng thái thường gặp
+### 9.1. Common states
 
-| State | Ý nghĩa khái quát |
+| State | General meaning |
 |---|---|
-| RUNNING | Connector hoặc task đang chạy. |
-| PAUSED | Connector/task đang được tạm dừng. |
-| FAILED | Connector/task đã thất bại. |
-| UNASSIGNED | Chưa được gán cho worker hoặc chưa hoàn tất phân phối. |
-| RESTARTING | Đang trong quá trình restart nếu phiên bản hiển thị trạng thái này. |
+| `RUNNING` | Connector or task is running. |
+| `PAUSED` | Connector/task is paused. |
+| `FAILED` | Connector/task has failed. |
+| `UNASSIGNED` | Not yet assigned to a worker or distribution incomplete. |
+| `RESTARTING` | Currently restarting if the version displays this state. |
 
-Tên và trạng thái trung gian có thể khác theo phiên bản Connect. Trạng thái cần được đọc cùng loại component và thời điểm quan sát.
+Intermediate names and states can vary by Connect version. Interpret state together with component type and observation timing.
 
-### 9.2. Connector RUNNING nhưng task FAILED
+### 9.2. Connector `RUNNING` while task is `FAILED`
 
-Connector instance có thể RUNNING trong khi một hoặc nhiều task FAILED. Vì vậy, cần kiểm tra từng task chứ không chỉ đọc connector.state.
+The connector instance can report `RUNNING` while one or more tasks are `FAILED`. Therefore, inspect every task rather than reading `connector.state` alone.
 
 ~~~text
 Connector: RUNNING
@@ -457,72 +457,72 @@ Task 1: FAILED
 Task 2: RUNNING
 ~~~
 
-Trong trường hợp này, pipeline chỉ xử lý phần công việc do task còn sống phụ trách. Một connector có trạng thái tổng thể RUNNING không có nghĩa toàn bộ dữ liệu đã được đồng bộ.
+In this situation, the pipeline processes only the portion of work owned by surviving tasks. A connector whose overall state is `RUNNING` does not mean all data is being synchronized.
 
-### 9.3. Xem task riêng lẻ
+### 9.3. Inspecting individual tasks
 
 ~~~bash
 curl -s http://localhost:8083/connectors/orders-file-source/tasks
 ~~~
 
-Xem trạng thái task 0:
+Inspect status of task 0:
 
 ~~~bash
 curl -s http://localhost:8083/connectors/orders-file-source/tasks/0/status
 ~~~
 
-Các endpoint này hữu ích khi connector có nhiều task và cần xác định worker nào đang chạy task lỗi.
+These endpoints are helpful when a connector has many tasks and you need to identify which worker is running a failing task.
 
-## 10. Pause và resume connector
+## 10. Pausing and resuming a connector
 
-Pause tạm dừng hoạt động connector và các task liên quan:
+Pausing halts connector execution and its associated tasks:
 
 ~~~bash
 curl -i -X PUT http://localhost:8083/connectors/orders-file-source/pause
 ~~~
 
-Resume tiếp tục hoạt động:
+Resuming restarts execution:
 
 ~~~bash
 curl -i -X PUT http://localhost:8083/connectors/orders-file-source/resume
 ~~~
 
-Pause hữu ích khi:
+Pausing is useful when:
 
-- Hệ thống đích đang bảo trì.
-- Cần ngừng sink trước khi thay đổi schema.
-- Cần điều tra lỗi dữ liệu.
-- Cần tạm dừng source trong lúc kiểm tra upstream.
-- Cần kiểm soát tải trước khi triển khai thay đổi.
+- The destination system is under maintenance.
+- A sink must pause prior to a schema change.
+- Investigating data errors.
+- Temporarily pausing a source while inspecting upstream.
+- Controlling load prior to deploying changes.
 
-### 10.1. Pause không đồng nghĩa delete
+### 10.1. Pause does not mean delete
 
-Pause giữ connector configuration và trạng thái quản lý trong Connect cluster. Resume có thể tiếp tục từ offset mà connector đã lưu, tùy semantics của connector.
+Pausing preserves connector configuration and managed state in the Connect cluster. Resuming can continue from the connector's saved offsets, depending on connector semantics.
 
-Pause không:
+Pausing does not:
 
-- Xóa connector.
-- Xóa Kafka topic.
-- Xóa offset connector.
-- Xóa dữ liệu trong hệ thống nguồn hoặc đích.
+- Delete the connector.
+- Delete Kafka topics.
+- Delete connector offsets.
+- Delete data in source or destination systems.
 
-Đừng dùng pause thay cho quy trình backup hoặc thay đổi cấu hình.
+Do not use pause as a substitute for backups or configuration changes.
 
-### 10.2. Kiểm tra trạng thái sau pause/resume
+### 10.2. Checking status after pause/resume
 
-Các lệnh pause/resume có thể trả về trước khi mọi task chuyển trạng thái hoàn toàn. Hãy poll endpoint status cho đến khi connector và task đạt trạng thái mong muốn hoặc timeout vận hành.
+Pause/resume commands may return before all tasks finish transitioning states. Poll the `status` endpoint until the connector and tasks reach the desired state or hit an operational timeout.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -s http://localhost:8083/connectors/orders-file-source/status
 ~~~
 
-Nếu task vẫn RUNNING sau pause, chờ trong giới hạn hợp lý rồi kiểm tra log worker và trạng thái connector. Không gửi lặp pause/resume liên tục vì có thể làm khó quan sát vòng đời task.
+If tasks remain `RUNNING` after pausing, wait within a reasonable bound, then check worker logs and connector status. Avoid sending repeated pause/resume requests back-to-back, which complicates observing task lifecycles.
 
-## 11. Restart connector hoặc task
+## 11. Restarting a connector or task
 
-Khi task FAILED do lỗi tạm thời đã được xử lý, có thể restart.
+When a task is `FAILED` due to a transient error that has been resolved, it can be restarted.
 
 Restart connector:
 
@@ -530,130 +530,130 @@ Restart connector:
 curl -i -X POST http://localhost:8083/connectors/orders-file-source/restart
 ~~~
 
-Một số phiên bản hỗ trợ query parameter để chọn restart task và chỉ restart thành phần FAILED:
+Some versions support query parameters to also restart tasks and target only `FAILED` components:
 
 ~~~bash
 curl -i -X POST "http://localhost:8083/connectors/orders-file-source/restart?includeTasks=true&onlyFailed=true"
 ~~~
 
-Ý nghĩa thường gặp:
+Common meanings:
 
-- includeTasks=true: yêu cầu restart cả task thuộc connector.
-- onlyFailed=true: chỉ restart thành phần đang FAILED thay vì tất cả.
+- `includeTasks=true`: requests restarting tasks belonging to the connector too.
+- `onlyFailed=true`: restarts only `FAILED` components rather than all of them.
 
-Hãy xác nhận query parameter được hỗ trợ bởi phiên bản Connect đang chạy. Sau restart, kiểm tra lại connector status và task status.
+Confirm query parameter support in your running Connect version. After restarting, re-check connector status and task statuses.
 
-### 11.1. Restart không sửa nguyên nhân gốc
+### 11.1. Restarting does not fix root causes
 
-Nếu task FAILED do:
+If a task is `FAILED` due to:
 
-- Sai database credential.
-- Plugin thiếu dependency.
-- Schema không tương thích.
-- Topic không tồn tại hoặc thiếu ACL.
-- Database query sai.
-- API đích trả lỗi dữ liệu vĩnh viễn.
+- Wrong database credentials.
+- Missing plugin dependencies.
+- Incompatible schemas.
+- Missing topics or missing ACLs.
+- Bad database queries.
+- Destination API returning permanent data errors.
 
-Thì restart có thể khiến task FAILED lại ngay. Trước khi restart, cần xem error trace và sửa cấu hình hoặc dependency liên quan.
+Then restarting will cause the task to fail again immediately. Before restarting, inspect the error trace and fix the relevant configuration or dependency.
 
-### 11.2. Restart task riêng
+### 11.2. Restarting an individual task
 
-Một số phiên bản cung cấp endpoint restart task:
+Some versions expose a task restart endpoint:
 
 ~~~text
 POST /connectors/{name}/tasks/{taskId}/restart
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -i -X POST http://localhost:8083/connectors/orders-file-source/tasks/0/restart
 ~~~
 
-Kiểm tra API reference đúng phiên bản trước khi dùng. Sau restart, task có thể được phân phối lại và worker_id thay đổi.
+Verify the API reference for your exact version before using. After restart, a task may be reassigned and its `worker_id` can change.
 
-## 12. Xóa connector bằng DELETE
+## 12. Deleting a connector with `DELETE`
 
-Xóa connector:
+Delete connector:
 
 ~~~bash
 curl -i -X DELETE http://localhost:8083/connectors/orders-file-source
 ~~~
 
-Thao tác này yêu cầu Connect xóa cấu hình connector và dừng các task liên quan. Nó không đồng nghĩa với xóa topic Kafka, xóa bảng database hoặc xóa dữ liệu trong hệ thống ngoài.
+This tells Connect to remove the connector configuration and stop associated tasks. It does not delete Kafka topics, database tables, or data in external systems.
 
-Trước khi xóa:
+Before deleting:
 
-1. Xác minh đúng Connect cluster.
-2. Xác minh connector name chính xác.
-3. Kiểm tra connector có đang phục vụ pipeline production không.
-4. Xác định hệ thống downstream có còn phụ thuộc dữ liệu không.
-5. Lưu cấu hình và thông tin vận hành cần thiết.
-6. Xác nhận quy trình change/decommission.
-7. Ghi audit người yêu cầu và kết quả.
+1. Verify the target Connect cluster.
+2. Verify the exact connector name.
+3. Check whether the connector serves a production pipeline.
+4. Determine whether downstream systems still depend on the data.
+5. Save configs and required operational details.
+6. Confirm change/decommission approval.
+7. Log an audit trail of requester and outcome.
 
-Connector offsets được lưu riêng trong offset storage topic. Không suy luận rằng DELETE connector sẽ xóa toàn bộ offset hoặc dữ liệu nguồn/đích. Hành vi quản lý/reset offsets có API riêng và phụ thuộc phiên bản cùng loại connector.
+Connector offsets are stored separately in the offset storage topic. Do not assume `DELETE` on a connector erases all offsets or source/destination data. Offset management/reset behavior has separate APIs and depends on Connect version and connector type.
 
-### 12.1. Xác minh sau delete
+### 12.1. Post-delete verification
 
-Sau khi DELETE:
+After `DELETE`:
 
-- GET /connectors để xác nhận tên không còn trong danh sách.
-- Kiểm tra task đã dừng.
-- Kiểm tra source/sink không còn phát sinh request.
-- Xác minh topic và dữ liệu đích theo chính sách retention riêng.
-- Lưu lại cấu hình, offset hoặc audit nếu quy trình yêu cầu.
+- `GET /connectors` to confirm the name is gone from the list.
+- Confirm tasks have stopped.
+- Confirm source/sink no longer generates requests.
+- Verify topics and destination data under separate retention policies.
+- Archive configs, offsets, or audit records if required by process.
 
-Nếu client timeout khi DELETE, kiểm tra lại danh sách và trạng thái trước khi retry. Request có thể đã được xử lý dù response bị mất.
+If the client times out during `DELETE`, re-check the list and status before retrying. The request may have succeeded even if the response was lost.
 
-## 13. Mã HTTP và xử lý lỗi REST
+## 13. HTTP status codes and REST error handling
 
-Các mã thường gặp:
+Common codes:
 
-| HTTP status | Ý nghĩa thường gặp | Cách xử lý |
+| HTTP status | Common meaning | How to handle |
 |---|---|---|
-| 200 OK | GET hoặc cập nhật trả kết quả thành công | Đọc body và xác minh trạng thái. |
-| 201 Created | Connector được tạo | Lưu tên và kiểm tra status. |
-| 202 Accepted | Pause, resume hoặc restart được chấp nhận xử lý | Poll status để xác nhận chuyển trạng thái. |
-| 204 No Content | Xóa thành công, không có body | Kiểm tra lại danh sách connector. |
-| 400 Bad Request | JSON hoặc connector config không hợp lệ | Đọc error message và validation result. |
-| 401 Unauthorized | Thiếu hoặc sai thông tin xác thực | Kiểm tra auth của REST endpoint. |
-| 403 Forbidden | Principal không có quyền REST operation | Kiểm tra REST authorization policy. |
-| 404 Not Found | Connector, task hoặc endpoint không tồn tại | Kiểm tra tên và API version. |
-| 409 Conflict | Connector name đã tồn tại hoặc trạng thái không cho phép thao tác | GET connector và quyết định PUT/retry. |
-| 5xx | Worker, plugin, broker hoặc cluster gặp lỗi | Kiểm tra worker log, broker health và retry có kiểm soát. |
+| `200 OK` | `GET` or update returned successfully | Read body and verify state. |
+| `201 Created` | Connector created | Record name and check status. |
+| `202 Accepted` | Pause, resume, or restart accepted for processing | Poll status to confirm state transition. |
+| `204 No Content` | Deletion succeeded, no body | Re-check connector list. |
+| `400 Bad Request` | Invalid JSON or connector config | Read error message and validation result. |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Check REST endpoint auth. |
+| `403 Forbidden` | Principal lacks permission for REST operation | Check REST authorization policy. |
+| `404 Not Found` | Connector, task, or endpoint does not exist | Check name and API version. |
+| `409 Conflict` | Connector name already exists or state forbids operation | `GET` connector and decide `PUT`/retry. |
+| `5xx` | Worker, plugin, broker, or cluster error | Check worker logs, broker health, and retry with control. |
 
-Mã cụ thể có thể khác theo endpoint và phiên bản. Không dựa duy nhất vào status code; đọc response body để lấy error message.
+Exact codes can vary by endpoint and version. Never rely solely on status code; read the response body for the error message.
 
-### 13.1. Timeout và kết quả không rõ ràng
+### 13.1. Timeouts and ambiguous outcomes
 
-Nếu HTTP client timeout sau khi gửi POST hoặc PUT, server có thể đã xử lý request. Trước khi gửi lại:
+If an HTTP client times out after sending `POST` or `PUT`, the server may have already processed the request. Before resending:
 
-- GET /connectors.
-- GET /connectors/{name}/config.
-- GET /connectors/{name}/status.
-- So sánh desired config với trạng thái thực tế.
+- `GET /connectors`.
+- `GET /connectors/{name}/config`.
+- `GET /connectors/{name}/status`.
+- Compare desired config against actual state.
 
-Với POST create, retry mù có thể nhận conflict vì connector đã được tạo. Với PUT, gửi lại cùng desired config thường dễ kiểm soát hơn nhưng vẫn cần xem tác động reconfiguration.
+For `POST` create, blind retries may hit a conflict because the connector was already created. For `PUT`, resending the same desired config is usually more controllable, though reconfiguration impacts must still be considered.
 
-### 13.2. Retry REST request
+### 13.2. Retrying REST requests
 
-Không retry mọi mã lỗi:
+Do not retry every error code:
 
-- 400: sửa request/config trước.
-- 401/403: sửa authentication/authorization.
-- 404: kiểm tra connector name hoặc endpoint.
-- 409: đọc trạng thái hiện tại.
-- 429: tôn trọng Retry-After nếu proxy/API gateway trả về.
-- 5xx hoặc network timeout: retry giới hạn với exponential backoff và jitter sau khi xác minh operation state.
+- `400`: fix request/config first.
+- `401`/`403`: fix authentication/authorization.
+- `404`: check connector name or endpoint.
+- `409`: inspect current state.
+- `429`: respect `Retry-After` if returned by a proxy/API gateway.
+- `5xx` or network timeout: bounded retries with exponential backoff and jitter after checking operation state.
 
-Đối với DELETE và restart, luôn kiểm tra trạng thái trước khi retry vì đây là thao tác có side effect.
+For `DELETE` and restarts, always verify state before retrying because these operations have side effects.
 
-## 14. Ví dụ quản lý connector bằng Java HttpClient
+## 14. Example managing connectors with Java `HttpClient`
 
-Java 11 trở lên có HttpClient để gọi REST API mà không cần thư viện HTTP bên ngoài.
+Java 11+ includes `HttpClient` to call the REST API without external HTTP libraries.
 
-Ví dụ tạo connector:
+Example creating a connector:
 
 ~~~java
 import java.io.IOException;
@@ -750,7 +750,7 @@ public class ConnectRestClient {
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 String connectorJson = """
@@ -776,13 +776,13 @@ System.out.println(status.statusCode());
 System.out.println(status.body());
 ~~~
 
-Ví dụ này dùng HTTP không mã hóa cho lab. Production cần cấu hình TLS và authentication theo REST security layer. Cũng cần encode connector name khi đưa vào URL nếu tên có ký tự đặc biệt; nên giới hạn tên theo naming convention đơn giản.
+This example uses unencrypted HTTP for lab purposes. Production requires configuring TLS and authentication according to the REST security layer. Also URL-encode connector names if names can contain special characters; restrict names using a simple naming convention.
 
-## 15. Tích hợp Spring bằng RestClient
+## 15. Spring integration with `RestClient`
 
-Trong Spring Framework 6.1 / Spring Boot 3.2 trở lên, có thể dùng RestClient để gọi Connect REST API.
+In Spring Framework 6.1 / Spring Boot 3.2+, `RestClient` can be used to invoke the Connect REST API.
 
-Cấu hình base URL:
+Base URL configuration:
 
 ~~~yaml
 kafka:
@@ -790,7 +790,7 @@ kafka:
     base-url: http://connect-1.internal:8083
 ~~~
 
-Khai báo bean:
+Bean declaration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -816,7 +816,7 @@ public class ConnectRestConfiguration {
 }
 ~~~
 
-Service gọi API:
+Service calling the API:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -868,279 +868,278 @@ public class ConnectManagementService {
 }
 ~~~
 
-Trong ứng dụng thực tế, nên dùng DTO thay cho Map để validate request, phân loại response và không để caller truyền tùy ý connector class hoặc config nhạy cảm. Cấu hình authentication, TLS, timeout và error handler trên RestClient theo môi trường.
+In real applications, use DTOs instead of `Map` to validate requests, classify responses, and prevent callers from passing arbitrary connector classes or sensitive configs. Configure authentication, TLS, timeouts, and error handlers on `RestClient` per environment.
 
-Nếu dùng Spring phiên bản cũ hơn, có thể dùng RestTemplate hoặc WebClient. REST client chỉ gọi API quản trị; không thay thế Kafka Connect worker và không thực hiện thay connector task.
+If using older Spring versions, `RestTemplate` or `WebClient` can be used. The REST client only calls the management API; it does not replace Kafka Connect workers and does not execute connector tasks.
 
-## 16. Secret và bảo mật REST API
+## 16. Secrets and REST API security
 
-Connector config có thể chứa database password, API token, private key hoặc credential hệ thống đích. REST API là bề mặt quản trị nhạy cảm: người có quyền sửa connector có thể thay đổi luồng dữ liệu, đọc dữ liệu nguồn hoặc ghi dữ liệu đến hệ thống khác.
+Connector configs can hold database passwords, API tokens, private keys, or destination system credentials. The REST API is a sensitive management surface: anyone permitted to edit connectors can alter data flows, read source data, or write data to other systems.
 
-Các nguyên tắc:
+Principles:
 
-- Không expose Connect REST API trực tiếp ra Internet.
-- Đặt REST endpoint trong mạng quản trị nội bộ hoặc qua gateway được bảo vệ.
-- Dùng TLS để mã hóa kết nối.
-- Bật authentication/authorization qua cơ chế bảo vệ REST phù hợp với triển khai.
-- Dùng REST extension hoặc reverse proxy có kiểm soát nếu cần tích hợp danh tính.
-- Giới hạn quyền create/update/delete connector theo role.
-- Ghi audit cho mọi thay đổi cấu hình, pause, resume, restart và delete.
-- Không log nguyên văn secret hoặc toàn bộ config nhạy cảm.
-- Dùng ConfigProvider để lấy secret từ file/secret manager thay vì gửi password dạng rõ trong JSON.
-- Bảo vệ Kafka broker ACL cho principal mà Connect worker sử dụng.
+- Do not expose the Connect REST API directly to the Internet.
+- Place REST endpoints inside an internal admin network or behind a protected gateway.
+- Use TLS to encrypt connections.
+- Enable authentication/authorization via a REST protection mechanism suited to your deployment.
+- Use REST extensions or a controlled reverse proxy if identity integration is needed.
+- Restrict create/update/delete connector permissions by role.
+- Audit all config changes, pauses, resumes, restarts, and deletions.
+- Never log verbatim secrets or entire sensitive configs.
+- Use `ConfigProvider` to fetch secrets from files/secret managers instead of sending plaintext passwords in JSON.
+- Protect Kafka broker ACLs for the principal used by Connect workers.
 
-Bảo vệ Kafka broker không tự động bảo vệ HTTP REST endpoint. Hai lớp cần được cấu hình riêng.
+Securing Kafka brokers does not automatically secure the HTTP REST endpoint. Both layers must be configured separately.
 
-### 16.1. Kafka ACL cho Connect worker
+### 16.1. Kafka ACLs for Connect workers
 
-Connect worker cần quyền trên:
+Connect workers need permissions on:
 
 - Internal config topic.
 - Internal offset topic.
 - Internal status topic.
-- Kafka topic mà source connector ghi vào.
-- Kafka topic mà sink connector đọc.
-- Các resource khác tùy connector, converter và plugin.
+- Kafka topics written to by source connectors.
+- Kafka topics read by sink connectors.
+- Other resources depending on connectors, converters, and plugins.
 
-Nên dùng principal riêng cho Connect worker và cấp quyền theo đúng connector workload. Không dùng superuser cho mọi connector nếu không cần.
+Use a dedicated principal for Connect workers and grant permissions tailored to each connector workload. Avoid using a superuser for all connectors unless necessary.
 
-### 16.2. Internal topics trong distributed mode
+### 16.2. Internal topics in distributed mode
 
-Distributed worker sử dụng các topic nội bộ:
+Distributed workers use internal topics:
 
-| Worker config | Mục đích |
+| Worker config | Purpose |
 |---|---|
-| config.storage.topic | Lưu cấu hình connector và task. |
-| offset.storage.topic | Lưu source connector offsets. |
-| status.storage.topic | Lưu trạng thái connector/task. |
+| `config.storage.topic` | Stores connector and task configs. |
+| `offset.storage.topic` | Stores source connector offsets. |
+| `status.storage.topic` | Stores connector/task statuses. |
 
-Các topic này cần được cấu hình phù hợp với durability, replication và compaction. Trong production, thường nên tạo trước với replication factor phù hợp, ví dụ 3 nếu cluster có đủ broker và failure domain.
+These topics must be configured for durability, replication, and compaction. In production, pre-create them with an appropriate replication factor, such as 3 when the cluster has enough brokers and failure domains.
 
-Không xóa hoặc chỉnh sửa thủ công các internal topic này khi Connect cluster đang hoạt động. Làm vậy có thể khiến worker mất cấu hình, offset hoặc trạng thái và cần quy trình khôi phục riêng.
+Never manually delete or edit these internal topics while the Connect cluster is running. Doing so can cause workers to lose configs, offsets, or status and require a dedicated recovery procedure.
 
-## 17. Quan sát trạng thái không đủ để xác minh dữ liệu
+## 17. Observing status is not enough to verify data
 
-REST status cho biết connector/task đang ở trạng thái nào, nhưng không chứng minh record đã được chuyển thành công đến hệ thống đích.
+REST status reports what state the connector/tasks are in, but it does not prove records are successfully reaching the destination system.
 
-Ví dụ connector và task đều RUNNING nhưng:
+For example, both connector and tasks can be `RUNNING` while:
 
-- Source không có dữ liệu mới.
-- File path không được cập nhật.
-- JDBC query trả về 0 row.
-- Sink bị chậm do downstream throttling.
-- Record bị lỗi converter hoặc SMT.
-- Topic đích không có consumer kiểm tra.
+- The source has no new data.
+- The file path is not being updated.
+- A JDBC query returns 0 rows.
+- The sink is slowed by downstream throttling.
+- Records fail in converters or SMTs.
+- No consumer is verifying the target topic.
 
-Cần kết hợp status với:
+Combine status with:
 
-- Worker log và task error trace.
+- Worker logs and task error traces.
 - Connect JMX metrics.
 - Source record poll rate.
 - Sink record write rate.
-- Error/retry/dead-letter metrics nếu plugin có hỗ trợ.
-- Kafka topic offset và consumer lag.
-- Kiểm tra dữ liệu thực tế ở nguồn hoặc đích.
+- Error/retry/dead-letter metrics if supported by the plugin.
+- Kafka topic offsets and consumer lag.
+- Actual data checks at the source or destination.
 
-### 17.1. Checklist kiểm tra connector RUNNING
+### 17.1. Checklist for verifying a `RUNNING` connector
 
-1. Connector state là RUNNING.
-2. Tất cả task cần thiết đều RUNNING.
-3. Worker ID đúng và worker đó khỏe.
-4. Source/sink metrics có hoạt động phù hợp.
-5. Không có lỗi lặp trong worker log.
-6. Kafka topic hoặc hệ thống đích có dữ liệu mới.
-7. Offset tiến triển theo kỳ vọng.
-8. Không có backlog hoặc retry tăng liên tục.
+1. Connector state is `RUNNING`.
+2. All expected tasks are `RUNNING`.
+3. `worker_id` is expected and that worker is healthy.
+4. Source/sink metrics show appropriate activity.
+5. No recurring errors in worker logs.
+6. Kafka topic or destination system shows new data.
+7. Offsets advance as expected.
+8. No steadily growing backlog or retries.
 
-Nếu task RUNNING nhưng dữ liệu không di chuyển, hãy điều tra connector-specific behavior thay vì restart liên tục.
+If tasks are `RUNNING` but data is not moving, investigate connector-specific behavior rather than restarting repeatedly.
 
-## 18. Quy trình thay đổi connector an toàn
+## 18. Safe connector change workflow
 
-Một quy trình quản trị có thể dùng cho CI/CD hoặc trang quản trị nội bộ:
+An administrative workflow suitable for CI/CD or internal admin portals:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu thay đổi] --> B[Kiểm tra Connect cluster]
-    B --> C[GET connector config và status]
+    A[Receive change request] --> B[Check Connect cluster]
+    B --> C[GET connector config and status]
     C --> D[Validate plugin config]
-    D --> E{Config hợp lệ?}
-    E -->|Không| F[Trả lỗi và dừng]
-    E -->|Có| G[PUT full connector config]
+    D --> E{Config valid?}
+    E -->|No| F[Return error and stop]
+    E -->|Yes| G[PUT full connector config]
     G --> H[Poll connector/task status]
-    H --> I{Tất cả task cần thiết RUNNING?}
-    I -->|Không| J[Đọc worker log và error trace]
-    I -->|Có| K[Kiểm tra record/offset thực tế]
-    K --> L{Data flow đúng?}
-    L -->|Không| J
-    L -->|Có| M[Ghi audit và hoàn tất]
+    H --> I{All required tasks RUNNING?}
+    I -->|No| J[Read worker logs and error trace]
+    I -->|Yes| K[Verify actual records/offsets]
+    K --> L{Data flow healthy?}
+    L -->|No| J
+    L -->|Yes| M[Record audit and complete]
 ~~~
 
-Các bước cụ thể:
+Concrete steps:
 
-1. Ghi nhận người yêu cầu, connector name và môi trường.
-2. GET config/status hiện tại.
-3. Lưu snapshot config theo chính sách bảo mật.
-4. Validate cấu hình mới bằng plugin validation endpoint.
-5. Đánh giá tác động của field thay đổi.
-6. PUT toàn bộ config mới.
-7. Poll status theo timeout có giới hạn.
-8. Kiểm tra task, log và dữ liệu thực tế.
-9. Nếu thất bại, quyết định rollback config hoặc xử lý nguyên nhân.
-10. Ghi audit kết quả và thời điểm thay đổi.
+1. Record the requester, connector name, and environment.
+2. `GET` current config/status.
+3. Save a config snapshot per security policy.
+4. Validate the new config via the plugin validation endpoint.
+5. Assess the impact of changed fields.
+6. `PUT` the full new config.
+7. Poll status with a bounded timeout.
+8. Inspect tasks, logs, and actual data.
+9. On failure, decide whether to roll back config or address root cause.
+10. Log audit outcome and timestamp of change.
 
-Rollback bằng PUT cấu hình cũ chỉ an toàn nếu connector semantics cho phép và offset/source state không bị ảnh hưởng ngoài dự kiến. Không giả định rollback config sẽ hoàn tác dữ liệu đã ghi sang Kafka hoặc hệ thống đích.
+Rolling back by `PUT`ting the old config is only safe if connector semantics allow it and offsets/source state were not unexpectedly affected. Do not assume a config rollback reverts data already written to Kafka or the destination system.
 
 ## 19. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| REST API connection refused | Worker chưa chạy, sai port hoặc bind address. | Kiểm tra process, rest.port, network và firewall. |
-| POST /connectors trả 409 | Connector name đã tồn tại. | GET config/status và dùng PUT nếu cần cập nhật. |
-| POST trả 400 | Thiếu config, sai kiểu hoặc field plugin không hợp lệ. | Gọi config validation và đọc response body. |
-| Plugin class not found | Plugin chưa cài hoặc plugin.path sai trên worker được giao task. | Cài plugin đồng nhất và restart worker theo quy trình. |
-| Connector RUNNING nhưng task FAILED | Task không truy cập được source/sink hoặc lỗi dữ liệu. | Xem task status, error trace và worker log. |
-| PUT config xong task không RUNNING | Config thiếu field hoặc task reconfiguration thất bại. | GET config, validate và xem log. |
-| Pause trả thành công nhưng task vẫn RUNNING | Trạng thái chuyển đổi chưa hoàn tất hoặc worker chưa xử lý xong. | Poll status và kiểm tra log trước khi gửi lệnh tiếp. |
-| Resume không phục hồi task FAILED | Lỗi gốc chưa được sửa. | Sửa config/dependency rồi restart theo chính sách. |
-| Restart xong FAILED ngay | Lỗi plugin, auth, schema hoặc downstream vẫn còn. | Điều tra nguyên nhân gốc; không restart lặp vô hạn. |
-| DELETE timeout | Server có thể đã xử lý nhưng response bị mất. | GET /connectors để xác minh trước khi retry. |
-| Task liên tục đổi worker | Worker restart, rebalance hoặc cluster không ổn định. | Kiểm tra worker health, group membership và internal topics. |
-| REST API truy cập được nhưng broker ACL lỗi | REST authentication và Kafka broker ACL là hai lớp riêng. | Kiểm tra principal và quyền Kafka của Connect worker. |
-| Status RUNNING nhưng không có dữ liệu | Source không có record hoặc sink không ghi được dữ liệu kỳ vọng. | Kiểm tra metrics, connector log, offset và hệ thống nguồn/đích. |
+| REST API connection refused | Worker not running, wrong port, or bind address. | Check process, `rest.port`, network, and firewall. |
+| `POST /connectors` returns `409` | Connector name already exists. | `GET` config/status and use `PUT` if updating. |
+| `POST` returns `400` | Missing config, wrong type, or invalid plugin field. | Call config validation and read response body. |
+| Plugin class not found | Plugin not installed or wrong `plugin.path` on assigned worker. | Install plugin uniformly and restart workers per procedure. |
+| Connector `RUNNING` but task `FAILED` | Task cannot access source/sink or data error. | Check task status, error trace, and worker logs. |
+| After `PUT` config, task not `RUNNING` | Config missing fields or task reconfiguration failed. | `GET` config, validate, and check logs. |
+| Pause succeeds but task still `RUNNING` | State transition incomplete or worker still finishing. | Poll status and check logs before issuing further commands. |
+| Resume does not recover `FAILED` task | Root cause not fixed. | Fix config/dependency, then restart per policy. |
+| Immediately `FAILED` after restart | Plugin, auth, schema, or downstream error persists. | Investigate root cause; avoid endless restart loops. |
+| `DELETE` timeout | Server may have processed it but response was lost. | `GET /connectors` to verify before retrying. |
+| Task keeps moving across workers | Worker restarts, rebalances, or unstable cluster. | Check worker health, group membership, and internal topics. |
+| REST API reachable but broker ACL error | REST authentication and Kafka broker ACLs are separate layers. | Check Connect worker's Kafka principal and permissions. |
+| Status `RUNNING` but no data | Source has no records or sink fails to write expected data. | Check metrics, connector logs, offsets, and source/destination systems. |
 
-## 20. Checklist production
+## 20. Production checklist
 
-Trước khi quản lý connector production, hãy xác nhận:
+Before managing production connectors, verify:
 
-1. Đang gọi đúng Connect cluster và REST endpoint chưa?
-2. Plugin class có mặt trên tất cả worker có thể chạy task không?
-3. Plugin version có tương thích giữa các worker không?
-4. Connector name có theo naming convention không?
-5. Cấu hình đã được validate trước khi tạo/cập nhật chưa?
-6. PUT request có gửi đầy đủ toàn bộ config cần thiết không?
-7. Secret có được lấy qua ConfigProvider hoặc secret manager không?
-8. REST API có TLS và authentication/authorization phù hợp không?
-9. Kafka ACL của Connect worker có đúng least privilege không?
-10. Config, offset và status internal topics có replication/compaction phù hợp không?
-11. Có snapshot config và audit log trước khi thay đổi không?
-12. Sau PUT, connector và từng task có RUNNING không?
-13. Đã kiểm tra record thực tế ở Kafka hoặc hệ thống đích chưa?
-14. Có timeout và backoff khi poll status không?
-15. Có rollback plan cho cấu hình mới không?
-16. DELETE có được bảo vệ bởi xác nhận và allowlist connector không?
-17. Worker log, JMX metric và task error trace có được giám sát không?
+1. Are you targeting the right Connect cluster and REST endpoint?
+2. Is the plugin class present on all workers capable of running tasks?
+3. Are plugin versions compatible across workers?
+4. Does the connector name follow naming conventions?
+5. Was the configuration validated prior to creation/update?
+6. Does the `PUT` request include the complete required config?
+7. Are secrets retrieved via `ConfigProvider` or secret manager?
+8. Does the REST API enforce TLS and proper authentication/authorization?
+9. Do Connect worker Kafka ACLs follow least privilege?
+10. Do config, offset, and status internal topics have proper replication/compaction?
+11. Are config snapshots and audit logs captured prior to changes?
+12. After `PUT`, are the connector and every task `RUNNING`?
+13. Have actual records in Kafka or the destination system been verified?
+14. Are timeouts and backoff configured when polling status?
+15. Is there a rollback plan for the new configuration?
+16. Is `DELETE` protected by confirmation and a connector allowlist?
+17. Are worker logs, JMX metrics, and task error traces monitored?
 
-## 21. Bài tập thực hành
+## 21. Hands-on exercises
 
-### Bài 1: Liệt kê plugin và connector
+### Exercise 1: Listing plugins and connectors
 
-1. Khởi động Kafka Connect distributed mode.
-2. Gọi GET /connector-plugins.
-3. Gọi GET /connectors.
-4. Ghi lại plugin class, version và connector hiện có.
-5. Xác định plugin cần dùng cho bài thực hành.
-6. Kiểm tra plugin có trên mọi worker hay không.
+1. Start Kafka Connect in distributed mode.
+2. Call `GET /connector-plugins`.
+3. Call `GET /connectors`.
+4. Record plugin classes, versions, and existing connectors.
+5. Identify the plugin needed for the exercises.
+6. Verify whether the plugin exists on every worker.
 
-### Bài 2: Tạo FileStream Source Connector
+### Exercise 2: Creating a `FileStream` Source Connector
 
-1. Chuẩn bị file orders.txt trên đường dẫn mà Connect worker có thể đọc.
-2. Tạo JSON config cho FileStreamSourceConnector.
-3. Gọi endpoint config validation.
-4. Gọi POST /connectors.
-5. Gọi GET /connectors/orders-file-source/status.
-6. Ghi thêm dòng vào file.
-7. Kiểm tra topic orders.raw có record mới.
-8. Giải thích vì sao task RUNNING chưa đủ chứng minh record đã được ghi.
+1. Prepare an `orders.txt` file at a path readable by the Connect worker.
+2. Create JSON config for `FileStreamSourceConnector`.
+3. Call the config validation endpoint.
+4. Call `POST /connectors`.
+5. Call `GET /connectors/orders-file-source/status`.
+6. Append lines to the file.
+7. Check topic `orders.raw` for new records.
+8. Explain why task `RUNNING` alone is insufficient proof that records were written.
 
-### Bài 3: Cập nhật cấu hình
+### Exercise 3: Updating configuration
 
-1. GET /connectors/orders-file-source/config.
-2. Thay file path hoặc tasks.max trong desired config.
-3. Gửi PUT /connectors/orders-file-source/config với toàn bộ config.
-4. Poll status cho đến khi task ổn định.
-5. Kiểm tra record tiếp tục được đọc theo semantics của connector.
-6. Quan sát log và worker ID nếu task được phân phối lại.
+1. `GET /connectors/orders-file-source/config`.
+2. Change the file path or `tasks.max` in the desired config.
+3. Send `PUT /connectors/orders-file-source/config` with the full config.
+4. Poll status until tasks stabilize.
+5. Verify records continue being read per connector semantics.
+6. Observe logs and `worker_id` if tasks were redistributed.
 
-### Bài 4: Pause và resume
+### Exercise 4: Pause and resume
 
-1. Gọi PUT /connectors/orders-file-source/pause.
-2. Poll status và xác nhận connector/task PAUSED.
-3. Thêm dữ liệu vào file nguồn.
-4. Kiểm tra dữ liệu chưa được chuyển trong lúc pause.
-5. Gọi PUT /connectors/orders-file-source/resume.
-6. Xác minh record được xử lý tiếp theo.
+1. Call `PUT /connectors/orders-file-source/pause`.
+2. Poll status and verify connector/tasks are `PAUSED`.
+3. Append data to the source file.
+4. Verify data is not transferred while paused.
+5. Call `PUT /connectors/orders-file-source/resume`.
+6. Verify records are processed afterward.
 
-### Bài 5: Restart task lỗi
+### Exercise 5: Restarting a failed task
 
-1. Cố ý cấu hình sai file path hoặc topic trong môi trường lab.
-2. Quan sát connector/task status.
-3. Đọc error trace và worker log.
-4. Sửa config.
-5. Restart connector hoặc task theo API phiên bản đang chạy.
-6. Kiểm tra task RUNNING và data flow phục hồi.
+1. Intentionally configure a wrong file path or topic in the lab environment.
+2. Observe connector/task status.
+3. Read error trace and worker logs.
+4. Fix the configuration.
+5. Restart the connector or task per your running version's API.
+6. Verify tasks return to `RUNNING` and data flow recovers.
 
-### Bài 6: Xóa connector lab
+### Exercise 6: Deleting the lab connector
 
-1. GET config/status để lưu snapshot.
-2. Xác minh connector name là connector lab.
-3. Gọi DELETE /connectors/orders-file-source.
-4. GET /connectors để xác nhận connector biến mất.
-5. Kiểm tra topic orders.raw vẫn tồn tại.
-6. Giải thích vì sao xóa connector không đồng nghĩa xóa topic hoặc dữ liệu đã ghi.
+1. `GET` config/status to save a snapshot.
+2. Confirm the connector name is the lab connector.
+3. Call `DELETE /connectors/orders-file-source`.
+4. `GET /connectors` to confirm the connector is gone.
+5. Verify the `orders.raw` topic still exists.
+6. Explain why deleting a connector does not delete topics or already-written data.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Kafka Connect REST API chạy ở thành phần nào?
-2. REST API khác Kafka Admin API như thế nào?
-3. Trong distributed mode, vì sao có thể gọi REST endpoint của một worker để quản lý connector?
-4. POST /connectors cần những trường JSON nào?
-5. tasks.max có bảo đảm connector tạo đúng số task không?
-6. Endpoint nào liệt kê connector plugin?
-7. Config validation endpoint nhận body có cấu trúc gì?
-8. PUT /connectors/{name}/config là cập nhật một field hay thay toàn bộ config?
-9. Vì sao cần GET config và status sau PUT?
-10. Connector RUNNING nhưng task FAILED có ý nghĩa gì?
-11. Pause khác delete connector như thế nào?
-12. Restart task có sửa được lỗi cấu hình sai không?
-13. DELETE connector có xóa Kafka topic và dữ liệu đích không?
-14. Vì sao REST authentication và Kafka ACL phải được cấu hình riêng?
-15. Secret nên được đưa vào connector config bằng cách nào?
-16. Vì sao plugin phải có mặt trên mọi worker có thể nhận task?
-17. HTTP 202 sau pause/resume có chứng minh task đã chuyển trạng thái không?
-18. Nếu POST timeout, làm sao tránh tạo connector trùng?
-19. Vì sao status RUNNING không chứng minh data flow đang hoạt động?
-20. Cần kiểm tra gì trước khi xóa connector production?
+1. Which component runs the Kafka Connect REST API?
+2. How does the REST API differ from the Kafka Admin API?
+3. In distributed mode, why can you call one worker's REST endpoint to manage connectors?
+4. Which JSON fields does `POST /connectors` require?
+5. Does `tasks.max` guarantee the connector creates that exact number of tasks?
+6. Which endpoint lists connector plugins?
+7. What structure does the config validation endpoint body expect?
+8. Does `PUT /connectors/{name}/config` update one field or replace the entire config?
+9. Why should you `GET` config and status after a `PUT`?
+10. What does it mean when a connector is `RUNNING` while a task is `FAILED`?
+11. How does pausing a connector differ from deleting it?
+12. Can restarting a task fix a bad configuration?
+13. Does `DELETE` on a connector delete Kafka topics or destination data?
+14. Why must REST authentication and Kafka ACLs be configured separately?
+15. How should secrets be supplied in connector configs?
+16. Why must plugins be present on every worker that can receive tasks?
+17. Does `HTTP 202` after pause/resume prove tasks have transitioned state?
+18. If `POST` times out, how do you avoid creating duplicate connectors?
+19. Why does `RUNNING` status not prove data is actively flowing?
+20. What should be checked before deleting a production connector?
 
-## Kết luận
+## Conclusion
 
-Kafka Connect REST API là giao diện quản trị connector và task trên Connect worker. POST /connectors tạo connector, PUT /connectors/{name}/config thay toàn bộ cấu hình, GET /connectors/{name}/status cho biết trạng thái connector và từng task. Các endpoint pause, resume, restart và DELETE hỗ trợ điều khiển vòng đời connector.
+The Kafka Connect REST API is the administrative interface for connectors and tasks on Connect workers. `POST /connectors` creates a connector, `PUT /connectors/{name}/config` replaces the full configuration, and `GET /connectors/{name}/status` reports the state of the connector and each task. Endpoints for pause, resume, restart, and `DELETE` manage connector lifecycles.
 
-Trong distributed mode, cấu hình và trạng thái được phối hợp qua các internal topics, còn task có thể chạy trên nhiều worker. Plugin cần được cài đồng nhất trên các worker có thể nhận task. Sau mỗi thao tác quản trị, hãy kiểm tra config, connector/task status, worker log và dữ liệu thực tế.
+In distributed mode, configs and statuses are coordinated through internal topics while tasks can run across multiple workers. Plugins must be installed uniformly on every worker that can receive tasks. After every administrative action, inspect configs, connector/task status, worker logs, and actual data.
 
-REST API là bề mặt quản trị có quyền thay đổi luồng dữ liệu, vì vậy cần TLS, authentication/authorization, Kafka ACL, quản lý secret và audit. Với production, hãy validate cấu hình, lưu snapshot, thay đổi theo quy trình và xác minh data flow trước khi kết thúc thao tác.
+Because the REST API is an administrative surface capable of altering data flows, it requires TLS, authentication/authorization, Kafka ACLs, secret management, and auditing. For production, validate configs, save snapshots, apply changes through a controlled workflow, and verify data flow before closing out the operation.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Kafka Connect REST API | HTTP API quản lý connector và task trên Connect worker. |
-| Connect worker | Process chạy connector và task. |
-| Distributed mode | Chế độ nhiều worker phối hợp qua Kafka internal topics. |
-| Connector | Plugin xác định cách đọc từ source hoặc ghi đến sink. |
-| Task | Đơn vị công việc thực thi của connector. |
-| connector.class | Tên class plugin triển khai connector. |
-| tasks.max | Giới hạn số task connector được yêu cầu tạo. |
-| POST /connectors | Endpoint tạo connector. |
-| PUT /connectors/{name}/config | Endpoint thay cấu hình connector. |
-| GET /connectors/{name}/status | Endpoint xem trạng thái connector và task. |
-| Pause / Resume | Tạm dừng hoặc tiếp tục connector. |
-| Restart | Khởi động lại connector hoặc task. |
-| Config validation | Kiểm tra cấu hình theo connector plugin trước khi tạo/cập nhật. |
-| plugin.path | Danh sách đường dẫn worker dùng để tìm plugin. |
-| config.storage.topic | Internal topic lưu connector/task config. |
-| offset.storage.topic | Internal topic lưu source connector offsets. |
-| status.storage.topic | Internal topic lưu trạng thái connector/task. |
-| ConfigProvider | Cơ chế lấy secret hoặc giá trị cấu hình từ nguồn bên ngoài. |
-| Worker ID | Định danh worker đang chạy connector hoặc task. |
-| REST authorization | Cơ chế kiểm soát ai được gọi REST management API. |
-
+| Kafka Connect REST API | HTTP API managing connectors and tasks on Connect workers. |
+| Connect worker | Process executing connectors and tasks. |
+| Distributed mode | Mode where multiple workers coordinate via Kafka internal topics. |
+| Connector | Plugin defining how to read from a source or write to a sink. |
+| Task | Execution unit of work for a connector. |
+| `connector.class` | Plugin class name implementing the connector. |
+| `tasks.max` | Maximum number of tasks requested for the connector to create. |
+| `POST /connectors` | Endpoint to create a connector. |
+| `PUT /connectors/{name}/config` | Endpoint to replace a connector's configuration. |
+| `GET /connectors/{name}/status` | Endpoint to view connector and task status. |
+| Pause / Resume | Temporarily halt or continue a connector. |
+| Restart | Restart a connector or task. |
+| Config validation | Validate config against the connector plugin before creating/updating. |
+| `plugin.path` | List of paths workers scan to locate plugins. |
+| `config.storage.topic` | Internal topic storing connector/task configs. |
+| `offset.storage.topic` | Internal topic storing source connector offsets. |
+| `status.storage.topic` | Internal topic storing connector/task statuses. |
+| `ConfigProvider` | Mechanism fetching secrets or config values from external sources. |
+| Worker ID | Identifier of the worker running a connector or task. |
+| REST authorization | Mechanism controlling who may invoke the management REST API. |

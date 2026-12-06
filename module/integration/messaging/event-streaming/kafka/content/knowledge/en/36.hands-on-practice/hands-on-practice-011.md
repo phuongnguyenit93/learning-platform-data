@@ -1,33 +1,33 @@
-## Mục tiêu thực hành
+## Lab Objectives
 
-Bài lab mô phỏng một hệ thống xử lý đơn hàng chạy trên hai cụm Kafka độc lập: **primary** nhận sự kiện và **backup** nhận bản sao qua MirrorMaker 2. Bạn sẽ chủ động tạo backlog, đo consumer lag, tăng số consumer trong cùng group để rút ngắn thời gian xử lý, sau đó diễn tập chuyển consumer và producer sang cụm dự phòng.
+This lab simulates an order-processing system running across two independent Kafka clusters: **primary** receiving live events and **backup** receiving replicas via MirrorMaker 2. You will deliberately build up a backlog, measure consumer lag, scale consumers within the same group to shorten drain time, and then rehearse failing over consumers and producers to the backup cluster.
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo tải và quan sát backlog qua **CURRENT-OFFSET**, **LOG-END-OFFSET** và **LAG**.
-- Ước lượng thời gian drain backlog và xác định giới hạn song song theo số partition.
-- Mở rộng consumer group bằng cách tăng số instance.
-- Sao chép topic và checkpoint consumer group giữa hai cụm bằng MirrorMaker 2.
-- Chuyển ứng dụng sang cụm dự phòng, kiểm tra offset đã dịch và đánh giá nguy cơ mất hoặc xử lý trùng sự kiện.
+- Generate load and observe backlog via **CURRENT-OFFSET**, **LOG-END-OFFSET**, and **LAG**.
+- Estimate backlog drain time and identify parallelism limits imposed by partition count.
+- Scale out a consumer group by adding more instances.
+- Replicate topics and consumer group checkpoints between two clusters using MirrorMaker 2.
+- Switch applications to the backup cluster, verify translated offsets, and evaluate risks of event loss or duplicate processing.
 
-## 1. Kiến trúc và điều kiện
+## 1. Architecture and Prerequisites
 
-Chuẩn bị hai Kafka cluster độc lập, đều chạy KRaft và có thể truy cập từ máy thực hành:
+Prepare two independent Kafka clusters, both running KRaft and reachable from your lab machine:
 
-| Thành phần | Primary | Backup |
+| Component | Primary | Backup |
 |---|---|---|
 | Bootstrap server | **localhost:9092** | **localhost:9094** |
-| Vai trò | Nhận và xử lý sự kiện ban đầu | Nhận bản sao, sẵn sàng tiếp quản |
-| Topic nguồn/đích | **orders.events** | **primary.orders.events** |
-| Consumer group | **orders-lab-group** | Cùng group ID sau khi offset được đồng bộ |
+| Role | Receives and processes initial events | Receives replicas, ready to take over |
+| Source/target topic | **orders.events** | **primary.orders.events** |
+| Consumer group | **orders-lab-group** | Same group ID once offsets are synced |
 
-Lab giả định hai cluster đã khởi động, mỗi cluster có ít nhất một broker, không bật TLS/SASL và cho phép truy cập bằng Kafka CLI. Dùng Kafka distribution có Kafka Connect và MirrorMaker 2. Ví dụ đặt replication factor bằng 1 để chạy được với broker đơn; môi trường production cần replication factor và **min.insync.replicas** phù hợp với số broker cùng yêu cầu độ bền.
+The lab assumes both clusters are running, each with at least one broker, with TLS/SASL disabled and accessible via Kafka CLI. Use a Kafka distribution that includes Kafka Connect and MirrorMaker 2. Examples set replication factor to 1 to run on single-broker clusters; production environments require replication factors and **min.insync.replicas** suited to broker counts and durability targets.
 
-Bạn cần JDK tương thích với phiên bản Kafka client; mã Java trong bài dùng các API có từ Java 11. Các lệnh dưới đây dùng tên script Linux/macOS. Trên Windows, dùng các file **.bat** tương ứng trong **bin/windows**, ví dụ **kafka-topics.bat**, **kafka-consumer-groups.bat** và **connect-mirror-maker.bat**.
+You need a JDK compatible with your Kafka client version; the Java code here uses APIs available since Java 11. The commands below use Linux/macOS script names. On Windows, use the corresponding **.bat** files in **bin/windows**, such as **kafka-topics.bat**, **kafka-consumer-groups.bat**, and **connect-mirror-maker.bat**.
 
-## 2. Tạo topic trên primary
+## 2. Create the Topic on Primary
 
-Tạo topic có 6 partition để có thể quan sát việc tăng consumer song song đến giới hạn của topic:
+Create a topic with 6 partitions so you can observe scaling parallel consumers up to the topic limit:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -38,7 +38,7 @@ bin/kafka-topics.sh \
   --replication-factor 1
 ~~~
 
-Xác nhận topic và partition:
+Confirm the topic and partitions:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -47,13 +47,13 @@ bin/kafka-topics.sh \
   --topic orders.events
 ~~~
 
-Ghi lại partition count và leader. Không xóa topic đang có dữ liệu nếu chưa xác định rõ quyền sở hữu; hãy chọn tên topic lab khác trong trường hợp tên đã được sử dụng.
+Record the partition count and leader. Do not delete topics containing data unless ownership is clear; choose a different lab topic name if the name is already in use.
 
-Chạy lab một lần trên topic và group ID mới. Khi thực hành lại, hãy tạo tên topic/group riêng rồi cập nhật đồng bộ tên trong mã Java và bộ lọc MirrorMaker 2; hoặc chỉ reset offset sau khi xác nhận đó là group lab và hiểu rõ phạm vi record sẽ được đọc lại.
+Run the lab once on fresh topic and group IDs. When re-running, create distinct topic/group names and update both the Java code and MirrorMaker 2 filters accordingly; or reset offsets only after confirming it is a lab group and understanding the scope of records that will be re-read.
 
-## 3. Cấu hình MirrorMaker 2
+## 3. Configure MirrorMaker 2
 
-Tạo file **mm2-lab.properties** trong thư mục cấu hình của Kafka:
+Create **mm2-lab.properties** in Kafka's config directory:
 
 ~~~properties
 clusters = primary, backup
@@ -75,17 +75,17 @@ heartbeats.topic.replication.factor = 1
 checkpoints.topic.replication.factor = 1
 ~~~
 
-Các thiết lập trên tạo luồng sao chép một chiều từ primary sang backup. Bộ lọc topic giới hạn việc sao chép vào **orders.events**; bộ lọc group giới hạn checkpoint và đồng bộ offset cho **orders-lab-group**. Với replication policy mặc định, topic đích có tiền tố alias cluster nguồn: **primary.orders.events**.
+These settings establish unidirectional replication from primary to backup. The topic filter restricts replication to **orders.events**; the group filter restricts checkpointing and offset syncing to **orders-lab-group**. Under the default replication policy, the target topic carries the source cluster alias prefix: **primary.orders.events**.
 
-Khởi chạy MirrorMaker 2 trong một terminal riêng và giữ tiến trình hoạt động:
+Start MirrorMaker 2 in a dedicated terminal and keep it running:
 
 ~~~bash
 bin/connect-mirror-maker.sh config/mm2-lab.properties
 ~~~
 
-Trên Windows, chạy **bin\windows\connect-mirror-maker.bat config\mm2-lab.properties**. Chạy lệnh từ thư mục gốc của Kafka distribution.
+On Windows, run **bin\windows\connect-mirror-maker.bat config\mm2-lab.properties**. Run the command from the root directory of your Kafka distribution.
 
-Kiểm tra topic trên backup:
+Verify the topic on backup:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -98,13 +98,13 @@ bin/kafka-topics.sh \
   --topic primary.orders.events
 ~~~
 
-Chờ MirrorMaker 2 tạo topic đích và đủ 6 partition trước khi tiếp tục. Nếu topic chưa xuất hiện, xem trạng thái connector/task và log của tiến trình MirrorMaker 2; kiểm tra bootstrap server, quyền tạo/ghi topic, bộ lọc topic và replication factor.
+Wait for MirrorMaker 2 to create the target topic with all 6 partitions before proceeding. If the topic does not appear, inspect connector/task status and MirrorMaker 2 process logs; check bootstrap servers, topic creation/write permissions, topic filters, and replication factor.
 
-MirrorMaker 2 sao chép bất đồng bộ. Record vừa được ghi ở primary có thể chưa xuất hiện ở backup ngay lập tức. Checkpoint consumer group cũng được phát và đồng bộ theo chu kỳ; không coi việc topic đích đã tồn tại là bằng chứng offset đã sẵn sàng cho failover.
+MirrorMaker 2 replicates asynchronously. Records just written to primary may not appear immediately on backup. Consumer group checkpoints are also emitted and synced periodically; do not treat the existence of the target topic as proof that offsets are ready for failover.
 
-## 4. Tạo tải để hình thành backlog
+## 4. Generate Load to Build a Backlog
 
-Tạo class **BacklogProducer** trong một project Java có Kafka client:
+Create the **BacklogProducer** class in a Java project with the Kafka client dependency:
 
 ~~~java
 import java.util.Properties;
@@ -161,17 +161,17 @@ public class BacklogProducer {
 }
 ~~~
 
-Chạy producer trên primary để gửi 10.000 record:
+Run the producer against primary to send 10,000 records:
 
 ~~~text
 BacklogProducer localhost:9092 orders.events primary 10000
 ~~~
 
-Key **customer-0** đến **customer-99** giúp các event của cùng customer được định tuyến cùng partition khi dùng default partitioner. **eventId** duy nhất giúp nhận diện record trong quá trình đối chiếu và phát lại. Producer chờ xác nhận từng lần gửi nên tốc độ tạo tải vừa phải; có thể tăng **recordCount** nếu backlog hình thành chưa rõ.
+Keys **customer-0** through **customer-99** ensure events for the same customer route to the same partition under the default partitioner. Unique **eventId** values help identify records during cross-checking and replay. Because the producer waits for acknowledgement on each send, load generation rate is moderate; increase **recordCount** if the backlog is not pronounced enough.
 
-## 5. Chạy consumer chậm để tạo backlog
+## 5. Run a Slow Consumer to Create Backlog
 
-Tạo class **SlowOrderConsumer**. Consumer xử lý mỗi record với độ trễ giả lập, tắt auto commit và commit offset sau mỗi batch đã xử lý:
+Create the **SlowOrderConsumer** class. The consumer processes each record with a simulated delay, disables auto commit, and commits offsets after each processed batch:
 
 ~~~java
 import java.time.Duration;
@@ -231,7 +231,7 @@ public class SlowOrderConsumer {
                         consumer.poll(Duration.ofMillis(500));
 
                 for (ConsumerRecord<String, String> record : records) {
-                    // Thay bằng xử lý nghiệp vụ thực tế trong ứng dụng.
+                    // Replace with actual business processing in the application.
                     if (delayMs > 0) {
                         Thread.sleep(delayMs);
                     }
@@ -258,15 +258,15 @@ public class SlowOrderConsumer {
 }
 ~~~
 
-Chạy một consumer trên primary với cùng group ID sẽ dùng xuyên suốt bài lab:
+Start one consumer on primary with the group ID used throughout the lab:
 
 ~~~text
 SlowOrderConsumer localhost:9092 orders.events orders-lab-group primary-1 100 earliest
 ~~~
 
-Để tiến trình chạy trong terminal riêng. Tham số **100** tạo độ trễ 100 ms cho mỗi record; **earliest** cho phép group mới đọc từ đầu topic. Vì producer đã ghi 10.000 record trước khi consumer khởi động, group mới sẽ có backlog để xử lý. Muốn quan sát backlog tiếp tục tăng, hãy chạy thêm một producer với **runId** khác trong terminal riêng khi consumer đang hoạt động.
+Leave the process running in its own terminal. Argument **100** introduces a 100 ms delay per record; **earliest** lets the new group read from the start of the topic. Because the producer already wrote 10,000 records before the consumer started, the new group starts with a backlog to process. To watch backlog continue growing, run another producer with a different **runId** in a separate terminal while the consumer is active.
 
-Mở terminal khác và xem lag:
+Open another terminal and inspect lag:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -275,24 +275,24 @@ bin/kafka-consumer-groups.sh \
   --group orders-lab-group
 ~~~
 
-Đọc các cột:
+Read the columns:
 
-- **CURRENT-OFFSET**: offset đã commit của consumer group trên partition.
-- **LOG-END-OFFSET**: vị trí cuối hiện có của partition.
-- **LAG**: số record ước tính còn phải xử lý theo chênh lệch offset.
+- **CURRENT-OFFSET**: committed offset of the consumer group on the partition.
+- **LOG-END-OFFSET**: current end position of the partition.
+- **LAG**: estimated number of records remaining to process based on offset difference.
 
-Ghi lại lag của cả 6 partition. Chạy lệnh nhiều lần để quan sát lag giảm khi consumer xử lý backlog. Nếu chạy thêm producer trong lúc consumer đang hoạt động, lag sẽ tăng khi tốc độ đầu vào lớn hơn throughput xử lý và giảm khi consumer xử lý nhanh hơn tốc độ ghi.
+Record the lag across all 6 partitions. Run the command repeatedly to observe lag shrinking as the consumer drains the backlog. If you run another producer while the consumer is active, lag grows when input rate exceeds processing throughput and shrinks when the consumer processes faster than writes arrive.
 
-## 6. Mở rộng consumer group và đo thời gian drain
+## 6. Scale Out the Consumer Group and Measure Drain Time
 
-Giữ consumer **primary-1** đang chạy, sau đó mở hai terminal và chạy hai instance cùng group ID, mỗi instance có **clientId** riêng:
+Keep consumer **primary-1** running, then open two terminals and start two instances in the same group ID, each with its own **clientId**:
 
 ~~~text
 SlowOrderConsumer localhost:9092 orders.events orders-lab-group primary-2 100 earliest
 SlowOrderConsumer localhost:9092 orders.events orders-lab-group primary-3 100 earliest
 ~~~
 
-Đợi rebalance hoàn tất rồi chạy lại lệnh **kafka-consumer-groups --describe**. Quan sát cách 6 partition được chia cho 3 consumer. Tiếp tục thêm instance thứ tư, thứ năm và thứ sáu:
+Wait for rebalancing to finish, then re-run **kafka-consumer-groups --describe**. Observe how the 6 partitions are split across 3 consumers. Continue adding the fourth, fifth, and sixth instances:
 
 ~~~text
 SlowOrderConsumer localhost:9092 orders.events orders-lab-group primary-4 100 earliest
@@ -300,29 +300,29 @@ SlowOrderConsumer localhost:9092 orders.events orders-lab-group primary-5 100 ea
 SlowOrderConsumer localhost:9092 orders.events orders-lab-group primary-6 100 earliest
 ~~~
 
-Mỗi consumer trong cùng group nhận các partition khác nhau tại một thời điểm. Với 6 partition, tối đa 6 consumer có thể được gán partition của topic này. Thêm consumer thứ bảy không tạo thêm khả năng đọc song song cho topic; instance dư sẽ không được gán partition.
+Each consumer in the same group receives distinct partitions at any moment. With 6 partitions, at most 6 consumers can be assigned partitions for this topic. Adding a seventh consumer creates no extra parallel reading capacity for the topic; the extra instance remains unassigned.
 
-Đo theo từng giai đoạn: ghi lag lúc chỉ có consumer thứ nhất; ghi lại khi hai consumer mới đã tham gia và rebalance hoàn tất; cuối cùng ghi lại khi đủ sáu consumer. Ghi lag ở đầu giai đoạn và sau 30 giây, rồi theo dõi thời gian backlog giảm về gần 0. Có thể dùng bảng:
+Measure in phases: record lag with only the first consumer; record again once two new consumers join and rebalance completes; finally record with all six consumers. Record lag at the start of each phase and after 30 seconds, then track the time for backlog to drop near 0. You can use a table:
 
-| Số consumer | Tổng lag lúc bắt đầu đo | Lag sau 30 giây | Thời gian drain ước tính |
+| Consumers | Total lag at measurement start | Lag after 30 seconds | Estimated drain time |
 |---:|---:|---:|---:|
-| 1 | ghi kết quả | ghi kết quả | ghi kết quả |
-| 3 | ghi kết quả | ghi kết quả | ghi kết quả |
-| 6 | ghi kết quả | ghi kết quả | ghi kết quả |
+| 1 | record result | record result | record result |
+| 3 | record result | record result | record result |
+| 6 | record result | record result | record result |
 
-Ước lượng thời gian drain bằng:
+Estimate drain time using:
 
 ~~~text
-thời gian drain ≈ backlog / (throughput xử lý - throughput đầu vào)
+drain time ≈ backlog / (processing throughput - input throughput)
 ~~~
 
-Công thức chỉ có ý nghĩa khi throughput xử lý lớn hơn throughput đầu vào. Nếu consumer xử lý không nhanh hơn tốc độ producer tiếp tục ghi, backlog sẽ không giảm. Thông lượng thực tế còn phụ thuộc kích thước record, xử lý nghiệp vụ, I/O, batch, rebalance, broker và dependency bên ngoài; không giả định tăng gấp đôi consumer sẽ luôn tăng gấp đôi throughput.
+This formula only applies when processing throughput exceeds input throughput. If consumers cannot process faster than the producer continues writing, backlog will not shrink. Actual throughput also depends on record size, business logic, I/O, batching, rebalances, brokers, and external dependencies; never assume doubling consumers will always double throughput.
 
-Sau khi hoàn tất đo đạc, dừng các instance bằng Ctrl+C và đợi group ổn định. Consumer commit offset theo batch, nên dừng sau khi đã quan sát batch commit gần nhất.
+Once measurements are complete, stop the instances with Ctrl+C and wait for the group to stabilize. Since consumers commit offsets per batch, stop after observing the most recent batch commit.
 
-## 7. Xác nhận dữ liệu và checkpoint đã sang backup
+## 7. Verify Data and Checkpoints Reached Backup
 
-Kiểm tra topic được MirrorMaker 2 tạo trên backup:
+Check the topic created by MirrorMaker 2 on backup:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -331,7 +331,7 @@ bin/kafka-topics.sh \
   --topic primary.orders.events
 ~~~
 
-Topic đích phải có đủ 6 partition. Dùng console consumer để kiểm tra một số record đã được sao chép:
+The target topic must have all 6 partitions. Use the console consumer to inspect some replicated records:
 
 ~~~bash
 bin/kafka-console-consumer.sh \
@@ -344,7 +344,7 @@ bin/kafka-console-consumer.sh \
   --property print.offset=true
 ~~~
 
-Đợi MirrorMaker 2 phát checkpoint sau khi consumer group trên primary đã commit offset và không còn consumer hoạt động. Kiểm tra group trên backup:
+Wait for MirrorMaker 2 to emit checkpoints after the consumer group on primary has committed offsets and no active consumers remain. Inspect the group on backup:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -353,79 +353,79 @@ bin/kafka-consumer-groups.sh \
   --group orders-lab-group
 ~~~
 
-Nếu group chưa có committed offset hoặc chưa có dữ liệu checkpoint, chưa chuyển consumer sang backup. Kiểm tra log và trạng thái MirrorMaker 2, bộ lọc group, checkpoint topic, quyền truy cập và thời điểm commit cuối trên primary. Offset giữa hai cluster có thể khác nhau; không sao chép nguyên số offset từ primary sang backup bằng thao tác thủ công. MirrorMaker 2 dùng offset-sync/checkpoint để ánh xạ vị trí đọc sang topic đích.
+If the group has no committed offsets or checkpoint data yet, do not switch consumers to backup. Inspect MirrorMaker 2 logs and status, group filters, checkpoint topics, permissions, and the latest commit timestamp on primary. Offsets between the two clusters can differ; never manually copy numeric offset values from primary to backup. MirrorMaker 2 uses offset-sync/checkpoint topics to translate read positions to the target topic.
 
-## 8. Diễn tập failover sang backup
+## 8. Rehearse Failover to Backup
 
-Trước khi chuyển cụm, thống nhất thời điểm dừng ghi và dừng consumer trên primary. Trong một hệ thống thật, cần fence primary để tránh hai cụm cùng nhận ghi hoặc cùng xử lý một luồng nghiệp vụ. Lab này chỉ mô phỏng failover trên hai cluster thử nghiệm; không dừng broker hay thay đổi route của môi trường dùng chung.
+Before switching clusters, agree on a point to stop writes and stop consumers on primary. In a real system, primary must be fenced to prevent both clusters from accepting writes or processing the same business stream simultaneously. This lab only simulates failover on two test clusters; do not stop brokers or alter routing in shared environments.
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Dừng producer ghi vào primary.
-2. Dừng tất cả consumer **orders-lab-group** trên primary và xác nhận group không còn member hoạt động.
-3. Đợi MirrorMaker 2 phát checkpoint mới nhất; kiểm tra group **orders-lab-group** trên backup đã có committed offset.
-4. Dừng tiến trình MirrorMaker 2 để kết thúc chiều sao chép primary sang backup trước khi backup nhận ghi mới.
-5. Khởi động consumer trên backup bằng cùng group ID, topic đích và **auto.offset.reset=none**:
+1. Stop the producer writing to primary.
+2. Stop all **orders-lab-group** consumers on primary and confirm the group has no active members.
+3. Wait for MirrorMaker 2 to emit the latest checkpoint; verify group **orders-lab-group** on backup has committed offsets.
+4. Stop the MirrorMaker 2 process to halt primary-to-backup replication before backup begins receiving new writes.
+5. Start a consumer on backup using the same group ID, the target topic, and **auto.offset.reset=none**:
 
 ~~~text
 SlowOrderConsumer localhost:9094 primary.orders.events orders-lab-group backup-1 0 none
 ~~~
 
-Giá trị **none** khiến consumer báo lỗi nếu partition không có offset đã commit. Đây là dấu hiệu cần dừng và điều tra offset translation/checkpoint, thay vì âm thầm đọc từ đầu. Nếu offset đã được đồng bộ, kiểm tra consumer bắt đầu gần vị trí đã xử lý trên primary và tiếp tục đọc phần còn lại.
+Setting **none** causes the consumer to throw an error if a partition has no committed offset. This signals you to stop and investigate offset translation/checkpointing rather than silently re-reading from the beginning. Once offsets are synced, verify the consumer starts near the position last processed on primary and continues reading the remainder.
 
-Gửi một lô sự kiện mới trực tiếp vào topic trên backup:
+Send a new batch of events directly to the topic on backup:
 
 ~~~text
 BacklogProducer localhost:9094 primary.orders.events backup 1000
 ~~~
 
-Xác nhận consumer backup xử lý các event có ID bắt đầu bằng **backup-**. Từ thời điểm này, backup là cụm đang nhận ghi trong kịch bản lab.
+Confirm the backup consumer processes events whose IDs start with **backup-**. From this point onward, backup is the active cluster receiving writes in the lab scenario.
 
-Offset sync và replication của MirrorMaker 2 là bất đồng bộ. Có thể tồn tại một khoảng dữ liệu cuối chưa được sao chép hoặc checkpoint chưa kịp cập nhật tại thời điểm primary gặp sự cố. Đây là phần RPO cần đo và chấp nhận trong thiết kế DR. Khi offset không sẵn sàng, cần một quy trình replay có kiểm soát dựa trên checkpoint và event ID; không tự đặt offset đích bằng con số offset nguồn.
+MirrorMaker 2 replication and offset syncing are asynchronous. A tail window of recent data may remain unreplicated or checkpoints may lag behind at the moment primary fails. This is the RPO to measure and accept in DR design. When offsets are unavailable, follow a controlled replay process based on checkpoints and event IDs; never manually set target offsets to source offset numbers.
 
-## 9. Kiểm soát duplicate và failback
+## 9. Controlling Duplicates and Failback
 
-Failover có thể khiến một số event được xử lý lại, đặc biệt khi record đã được xử lý ở primary nhưng offset cuối chưa được đồng bộ sang backup. Consumer nghiệp vụ nên idempotent. Một cách phổ biến là lưu **eventId** cùng kết quả xử lý trong database có unique constraint, để lần nhận lại cùng event ID không tạo tác dụng phụ lần thứ hai.
+Failover can cause some events to be reprocessed, especially when records were processed on primary before the final offsets synced to backup. Business consumers should be idempotent. A common pattern is storing **eventId** alongside processing outcomes in a database with a unique constraint so redelivering the same event ID never causes a second side effect.
 
-Trong lab, đối chiếu **eventId** của các record cuối cùng đã xử lý ở primary với record đầu tiên consumer đọc ở backup. Ghi nhận:
+In the lab, compare the **eventId** of the last records processed on primary against the first records read by the consumer on backup. Record:
 
-- Event cuối đã commit trên primary.
-- Checkpoint/offset group được nhìn thấy trên backup.
-- Event đầu tiên được xử lý sau failover.
-- Có event bị xử lý lặp hoặc khoảng event chưa được nhận hay không.
+- Last committed event on primary.
+- Group checkpoint/offset observed on backup.
+- First event processed after failover.
+- Whether any events were duplicated or missed.
 
-Không bật đồng thời luồng MirrorMaker 2 ngược từ backup về primary ngay sau khi failover. Failback cần kế hoạch riêng: xác định cụm có thẩm quyền ghi, chặn ghi ở cụm cũ, chọn hướng đồng bộ một chiều, xử lý topic remote và offset translation, đối chiếu event ID rồi mới chuyển producer/consumer. Nếu bật hai chiều thiếu kiểm soát, dữ liệu có thể bị lặp hoặc tạo vòng sao chép.
+Never immediately enable reverse MirrorMaker 2 replication from backup back to primary right after failover. Failback requires its own plan: establish which cluster has write authority, block writes on the old cluster, choose unidirectional sync direction, handle remote topics and offset translation, reconcile event IDs, and only then switch producers/consumers. Enabling bidirectional sync without controls can duplicate data or create replication loops.
 
-## 10. Kết quả và tiêu chí hoàn thành
+## 10. Results and Completion Criteria
 
-Ghi lại kết quả thực nghiệm:
+Record experimental results:
 
-| Chỉ số | Kết quả cần ghi |
+| Metric | Result to record |
 |---|---|
-| Số partition của topic nguồn | 6 |
-| Tổng record đã tạo | 10.000 hoặc số đã chọn |
-| Lag lớn nhất quan sát được | Số đo từ consumer group |
-| Consumer để đo | 1, 3 và 6 |
-| Thời gian drain ở mỗi mức | Thời gian đo thực tế |
-| Topic mirror trên backup | **primary.orders.events**, 6 partition |
-| Group offset trên backup | Có/không và vị trí đã kiểm tra |
-| Event cuối ở primary và event đầu ở backup | Event ID thực tế |
-| Sự kiện trùng hoặc thiếu quan sát được | Kết quả đối chiếu |
+| Source topic partition count | 6 |
+| Total records generated | 10,000 or chosen count |
+| Peak observed lag | Measurement from consumer group |
+| Consumer counts measured | 1, 3, and 6 |
+| Drain time at each level | Actual measured duration |
+| Mirrored topic on backup | **primary.orders.events**, 6 partitions |
+| Group offset on backup | Present/absent and inspected position |
+| Last event on primary and first event on backup | Actual Event IDs |
+| Observed duplicate or missing events | Comparison findings |
 
-Bài lab đạt yêu cầu khi bạn tạo được backlog có số đo, chứng minh lag thay đổi khi scale consumer, xác nhận topic và checkpoint được sao chép, chuyển được consumer sang backup bằng offset đã dịch và giải thích được giới hạn RPO cùng nguy cơ duplicate.
+The lab meets requirements when you can generate measurable backlog, demonstrate lag changing as consumers scale, verify topics and checkpoints are replicated, fail consumers over to backup using translated offsets, and explain RPO bounds along with duplicate risks.
 
-## 11. Câu hỏi phân tích vận hành
+## 11. Operational Analysis Questions
 
-1. Khi nào backlog được xem là sự cố? Bạn sẽ đặt ngưỡng theo tổng lag, tuổi record cũ nhất hay thời gian drain dự kiến?
-2. Vì sao tăng consumer vượt số partition không làm tăng throughput của một topic?
-3. Nếu tốc độ đầu vào liên tục cao hơn throughput xử lý, cần thay đổi consumer, partition, batch, xử lý nghiệp vụ hay năng lực broker?
-4. Vì sao offset số học của primary không thể dùng nguyên trạng trên topic mirror ở backup?
-5. RPO và RTO của hệ thống bị ảnh hưởng bởi replication lag, checkpoint interval, thời gian phát hiện sự cố và thời gian chuyển route như thế nào?
-6. Cần lưu event ID và thiết kế idempotency ra sao để chịu được replay sau failover?
-7. Quy trình failback cần điều kiện gì để tránh split-brain và vòng lặp replication?
+1. When is a backlog considered an incident? Would you alert on total lag, age of the oldest record, or estimated drain time?
+2. Why does adding consumers beyond the partition count not increase throughput for a single topic?
+3. If input rate persistently exceeds processing throughput, should you change consumers, partitions, batching, business logic, or broker capacity?
+4. Why can primary numeric offsets not be used verbatim on the mirrored topic in backup?
+5. How are system RPO and RTO impacted by replication lag, checkpoint interval, failure detection time, and routing switchover time?
+6. How should event IDs be stored and idempotency designed to withstand post-failover replay?
+7. What preconditions are required in a failback procedure to prevent split-brain and replication loops?
 
-## 12. Bài học triển khai production
+## 12. Production Deployment Lessons
 
-Backlog cần được giám sát bằng cả lag, tuổi record và tốc độ tăng/giảm; chỉ nhìn một con số lag có thể che khuất partition bị nghẽn riêng lẻ. Số consumer hữu ích bị giới hạn bởi partition count và năng lực xử lý của từng instance. Hãy scale dựa trên throughput đo được và thời gian drain mà nghiệp vụ chấp nhận.
+Backlogs must be monitored via lag, record age, and rate of change together; watching a single aggregate lag number can hide an individual stalled partition. Useful consumer count is bounded by partition count and per-instance processing capacity. Scale based on measured throughput and business-acceptable drain times.
 
-MirrorMaker 2 cung cấp sao chép liên cluster và checkpoint offset, nhưng không biến hai cluster thành một cụm đồng bộ tức thời. Cần theo dõi replication lag, checkpoint freshness, trạng thái connector/task và dung lượng backup. Thiết kế DR phải xác định rõ RPO, RTO, quyền ghi tại mỗi thời điểm, quy trình fence primary, cách dịch offset, xử lý duplicate và thủ tục failback.
+MirrorMaker 2 provides cross-cluster replication and offset checkpointing, but it does not turn two clusters into a single synchronously consistent cluster. Monitor replication lag, checkpoint freshness, connector/task health, and backup storage capacity. DR designs must clearly define RPO, RTO, write authority at all times, primary fencing procedures, offset translation, duplicate handling, and failback runbooks.

@@ -1,59 +1,59 @@
-# Phân biệt thao tác thất bại với thao tác chưa biết đã hoàn tất hay chưa
+# Distinguishing Failed Operations from Operations with Unknown Completion Status
 
-## 1. Khi timeout xảy ra, một câu trả lời “thất bại” có thể là sai
+## 1. When a Timeout Occurs, Answering "Failed" Can Be Wrong
 
-Một ứng dụng Java nhận yêu cầu `POST /shipments/S-101/deliver` để xác nhận giao một kiện hàng. Nó gửi lệnh cập nhật tới cơ sở dữ liệu, chờ phản hồi rồi gặp `SocketTimeoutException`. Controller trả `500` và ghi log “giao hàng thất bại”. Nhân viên thử lại, hệ thống tạo thêm một bản ghi thưởng hoặc phát hai sự kiện hoàn tất.
+A Java application receives `POST /shipments/S-101/deliver` to confirm parcel delivery. It sends an update command to the database, waits for a response, and encounters a `SocketTimeoutException`. The controller returns `500` and logs "delivery failed." An operator retries, and the system creates a duplicate bonus record or emits two completion events.
 
-Điều gì đã xảy ra? Có thể database **đã thực hiện và commit** thao tác nhưng gói phản hồi từ server về Java bị mất. Từ phía client, một timeout chỉ cho biết **chưa nhận được kết quả xác nhận trong thời hạn**, chứ không chứng minh server chưa làm gì.
+What happened? The database may have **executed and committed** the operation, only for the response packet to be lost on its way back to Java. From the client's perspective, a timeout only means **no confirmation was received within the deadline**—it does not prove the server did nothing.
 
-Đó là chủ đề trung tâm của bài **“Phân biệt thao tác thất bại với thao tác chưa biết đã hoàn tất hay chưa”** trong chương **Xử lý lỗi**, thuộc module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Khi ứng dụng Java đọc/ghi với **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column) và **Neo4j** (graph), cách driver trả exception, mức xác nhận ghi, giao dịch, replication và khả năng retry là khác nhau. Nhưng nguyên tắc nghiệp vụ giống nhau:
+That is the central theme of **"Distinguishing Failed Operations from Operations with Unknown Completion Status"** in the **Error Handling** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. When Java applications read from and write to **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column), and **Neo4j** (graph), drivers differ in how they throw exceptions and handle write acknowledgments, transactions, replication, and retries. Yet the core business principle stays identical:
 
-> **Không đồng nhất việc không nhận được phản hồi với việc thao tác không được thực hiện.**
+> **Do not equate the absence of a response with the operation not having executed.**
 
-Bài học hướng tới khả năng:
+This lesson builds the capability to:
 
-- Phân biệt **thành công đã xác nhận**, **thất bại có căn cứ** và **kết quả chưa xác định**.
-- Đặt ranh giới chính xác giữa lỗi validation, xung đột nghiệp vụ, sự cố giao tiếp, timeout khi ghi và lỗi khi commit.
-- Thiết kế `operationId`/`idempotencyKey`, biên nhận, cơ chế tra cứu/đối soát và retry an toàn.
-- Chuyển ngữ nghĩa lỗi MongoDB, Redis, Cassandra, Neo4j thành hợp đồng Java dễ sử dụng mà không đánh mất thông tin quan trọng.
-- Kiểm thử các thời điểm lỗi trước/sau commit, replication lag và failover bằng kết quả nghiệp vụ, không chỉ số lần HTTP trả 200.
+- Separate **confirmed success**, **definitive failure**, and **indeterminate outcome**.
+- Draw precise boundaries between validation errors, business conflicts, communication errors, write timeouts, and commit errors.
+- Design `operationId`/`idempotencyKey`, receipts, lookup/reconciliation mechanisms, and safe retries.
+- Translate MongoDB, Redis, Cassandra, and Neo4j error semantics into clean Java contracts without losing vital context.
+- Test fault timing before and after commit, replication lag, and failover using business invariants rather than merely counting HTTP 200s.
 
-## 2. Ba kết quả phải được diễn đạt riêng
+## 2. Three Outcomes That Must Be Expressed Separately
 
-Với một thao tác **có tác dụng phụ** như đặt hàng, trừ tồn, tăng điểm, đổi trạng thái hoặc phát một thông báo, nên phân biệt ít nhất ba kết quả:
+For any operation **with side effects**—placing an order, deducting stock, incrementing points, changing status, or publishing notifications—distinguish at least three outcomes:
 
-| Kết quả | Ý nghĩa | Bằng chứng phù hợp | Hành động ứng dụng |
-| --- | --- | --- | --- |
-| **Đã xác nhận hoàn tất** (*confirmed applied*) | Thao tác đã hoàn tất theo ranh giới commit và mức bảo đảm đã công bố | Biên nhận từ nguồn có thẩm quyền, record kết quả đã commit | Trả kết quả thành công, giữ version/operationId |
-| **Đã xác nhận không thực hiện** (*definite not applied/rejected*) | Có căn cứ rằng hiệu ứng được hỏi không được áp dụng | Validation từ chối trước khi gửi; điều kiện ghi bị từ chối dứt khoát trong phạm vi đã nêu | Thông báo lỗi tương ứng hoặc cho người dùng sửa đầu vào |
-| **Chưa rõ đã hoàn tất chưa** (*indeterminate/unknown outcome*) | Request có thể đã được server xử lý nhưng client thiếu bằng chứng cuối cùng | Mất kết nối sau khi gửi, timeout lúc commit hoặc response bị thất lạc | Tra cứu theo mã thao tác, chờ/đối soát hoặc retry **cùng ý định** an toàn |
+| Outcome | Meaning | Supporting Evidence | Application Action |
+|---|---|---|---|
+| **Confirmed applied** | Operation completed under the declared commit boundary and guarantees | Receipt from authoritative source, committed result record | Return success, retain version/operationId |
+| **Definite not applied / rejected** | Evidence confirms the requested effect was not applied | Pre-send validation rejection; write condition definitively rejected within stated scope | Return corresponding error or let user fix input |
+| **Indeterminate / unknown outcome** | Request may have been processed by server, but client lacks final proof | Connection lost after sending, commit timeout, or lost response | Look up by operation ID, wait/reconcile, or safely retry **the same intent** |
 
-Phân loại này theo **hiệu ứng nghiệp vụ quan sát được**, không chỉ theo HTTP status, kiểu exception hay sự tồn tại của bản ghi trong một cache.
+Classify by **observable business effect**, not merely by HTTP status, exception class, or record presence in a cache.
 
-Ví dụ một lệnh `UPDATE` có điều kiện trả `matchedCount=0`. Điều đó xác nhận **lệnh vừa xét không match điều kiện** theo kết quả server. Nhưng nếu đây là lần thử lại của một yêu cầu trước đã commit và tăng phiên bản, `matchedCount=0` không đủ để kết luận **ý định nghiệp vụ ban đầu chưa từng thành công**. Cần kiểm tra `operationId` hoặc biên nhận trước đó.
+For example, a conditional `UPDATE` returning `matchedCount=0` confirms **this specific command did not match the condition** per the server's result. Yet if this was a retry of an earlier request that already committed and bumped the version, `matchedCount=0` is insufficient to conclude **the original business intent never succeeded**. Check `operationId` or the prior receipt.
 
-Tương tự, lỗi `duplicate key` có thể là một **conflict thực sự** hoặc dấu hiệu cùng yêu cầu đã được ghi thành công ở lần gọi trước. Không chuyển mọi duplicate key thành “ghi thất bại” mà không kiểm tra ý nghĩa của khóa.
+Similarly, a `duplicate key` error may represent a **genuine conflict** or signal that the same request already succeeded on a previous attempt. Never turn every duplicate key into "write failed" without checking the key's semantics.
 
-### 2.1. Thất bại vận chuyển khác thất bại nghiệp vụ
+### 2.1. Transport Failure Differs from Business Failure
 
-Một request có hai câu hỏi độc lập:
+Every request raises two independent questions:
 
-1. **Việc giao tiếp có thành công không?** Client có nhận được phản hồi trong hạn hay không?
-2. **Hiệu ứng có được commit không?** Nguồn có thẩm quyền đã ghi thay đổi hay chưa?
+1. **Did communication succeed?** Did the client receive a timely response?
+2. **Did the effect commit?** Did the authoritative source persist the change?
 
-Các kết hợp thường gặp:
+Common combinations:
 
-| Phản hồi mạng | Hiệu ứng ở nguồn | Kết luận của client nếu không có bằng chứng bổ sung |
-| --- | --- | --- |
-| Nhận xác nhận commit hợp lệ | Đã commit theo chính sách | Thành công đã xác nhận |
-| Nhận thông báo từ chối xác định | Không áp dụng hiệu ứng đang xét | Thất bại có căn cứ |
-| Timeout/mất kết nối | Chưa được thực hiện | **Chưa xác định** từ phía client |
-| Timeout/mất kết nối | Đã thực hiện và commit | **Chưa xác định** từ phía client |
-| Nhận phản hồi “đã nhận xử lý” | Công việc vẫn đang chạy | **Chưa hoàn tất**, không được gọi đã commit |
+| Network Response | Effect at Source | Client Conclusion Without Extra Evidence |
+|---|---|---|
+| Valid commit confirmation received | Committed per policy | Confirmed success |
+| Definitive rejection received | Requested effect not applied | Definitive failure |
+| Timeout / connection lost | Not executed | **Indeterminate** from client view |
+| Timeout / connection lost | Executed and committed | **Indeterminate** from client view |
+| "Accepted for processing" received | Work still running | **Not yet completed**; do not claim committed |
 
-Bảng trên làm rõ tại sao một giá trị `false` hoặc `Optional.empty()` không thể diễn đạt đầy đủ kết quả của một lệnh ghi.
+This table shows why a boolean `false` or `Optional.empty()` cannot express the full outcome of a write command.
 
-## 3. Timeline: phản hồi bị mất sau khi server commit
+## 3. Timeline: Lost Response After Server Commit
 
 ```mermaid
 sequenceDiagram
@@ -70,49 +70,49 @@ sequenceDiagram
     Note over C: Return prior result; do not apply twice
 ```
 
-Một lần timeout có thể xuất hiện ở nhiều điểm khác nhau:
+A timeout can occur at several points:
 
-- **Trước khi gửi:** validation hoặc client không thể xây request. Nếu có bằng chứng chắc chắn chưa có request nào được gửi hoặc thực hiện, đây có thể là một thất bại xác định.
-- **Trong lúc gửi:** socket đứt hoặc có lỗi ghi stream; client không chắc server nhận đủ bytes hay chưa.
-- **Trong khi server thực thi:** client hết deadline, server vẫn có thể tiếp tục tới commit.
-- **Trong lúc commit:** một replica, journal hoặc coordinator phản hồi chậm; trạng thái ghi tại các thành viên có thể khác nhau.
-- **Sau commit, trước khi client nhận ACK:** thao tác đã hoàn thành nhưng xác nhận bị thất lạc.
-- **Sau khi đã ACK ở một mức bảo đảm nhất định:** failover có thể ảnh hưởng độ bền nếu cấu hình không bảo vệ được ghi theo failure model; đây là vấn đề độ bền/khôi phục **khác** với việc ACK bị thất lạc.
+- **Before sending:** validation failure or client unable to construct the request. With proof that nothing was sent or executed, this can be a definitive failure.
+- **While sending:** socket drop or stream write error; the client cannot be sure whether the server received all bytes.
+- **During server execution:** the client hits its deadline while the server continues toward commit.
+- **During commit:** a replica, journal, or coordinator responds slowly; write state across members may differ.
+- **After commit, before client receives ACK:** the operation finished, but the acknowledgment was lost.
+- **After ACK under a given guarantee level:** failover may affect durability if configuration does not protect writes under that failure model; this is a **durability/recovery** issue, distinct from a lost ACK.
 
-Không thể chỉ dựa trên thời điểm client đo timeout để biết lỗi nằm ở bước nào. Các log server, trace và biên nhận có thể giúp đối soát, nhưng với quyết định nghiệp vụ nên có **cơ chế tra cứu được thiết kế từ trước**.
+Client-measured timeout duration alone cannot pinpoint which step failed. Server logs, traces, and receipts help reconcile, though business decisions should rely on a **pre-designed lookup mechanism**.
 
-## 4. Bảng phân loại lỗi tại ranh giới repository
+## 4. Error Classification Table at the Repository Boundary
 
-Tầng truy cập dữ liệu cần phân loại exception của driver theo ý nghĩa được cam kết, thay vì lan toàn bộ exception thô ra controller hoặc gộp tất cả vào `RuntimeException`.
+The data access layer should classify driver exceptions by committed semantics rather than leaking raw driver exceptions to controllers or collapsing everything into `RuntimeException`.
 
-| Nhóm tình huống | Có thể xác định hiệu ứng không? | Cách biểu diễn đề xuất |
-| --- | --- | --- |
-| Dữ liệu bị từ chối trước khi gửi | Chưa áp dụng, với điều kiện thực sự chưa có lần gửi nào | `INVALID_INPUT` |
-| Không có quyền hoặc quy tắc nghiệp vụ từ chối dứt khoát | Không áp dụng hiệu ứng được hỏi theo phạm vi xác minh | `REJECTED` / `FORBIDDEN` |
-| Condition/CAS/LWT trả kết quả không thỏa | Lệnh kiểm tra không áp dụng cập nhật mới | `CONFLICT`; nhưng phải đối chiếu với requestId nếu đang retry |
-| Database trả kết quả commit hợp lệ | Đã áp dụng theo mức ACK đã công bố | `APPLIED` kèm receipt/version |
-| Timeout sau khi gửi lệnh | Không xác định | `UNKNOWN_OUTCOME` |
-| Mất kết nối trong commit hoặc response | Không xác định | `UNKNOWN_OUTCOME` |
-| Failover ở coordinator/writer | Phụ thuộc thời điểm lệnh | Nếu không có bằng chứng, `UNKNOWN_OUTCOME` |
-| Lỗi batch/pipeline với kết quả từng lệnh | Có thể **một phần** đã áp dụng | Kết quả cho từng mục hoặc trạng thái `PARTIAL/UNKNOWN` |
-| Lỗi khi đọc trạng thái đối soát | **Không thể xác minh**, không chứng minh không có dữ liệu | `RECONCILIATION_UNAVAILABLE` |
-| Response `202 Accepted` cho công việc async | Yêu cầu được nhận, chưa hoàn tất | `PENDING` kèm operationId |
+| Scenario Category | Can Effect Be Determined? | Recommended Representation |
+|---|---|---|
+| Data rejected before sending | Not applied, provided no attempt was ever sent | `INVALID_INPUT` |
+| Unauthorized or business rule definitively rejects | Requested effect not applied within verified scope | `REJECTED` / `FORBIDDEN` |
+| Condition/CAS/LWT returns unmet | Check command did not apply a new update | `CONFLICT`; must reconcile against requestId if retrying |
+| Database returns valid commit result | Applied per declared ACK level | `APPLIED` with receipt/version |
+| Timeout after sending command | Indeterminate | `UNKNOWN_OUTCOME` |
+| Disconnection during commit or response | Indeterminate | `UNKNOWN_OUTCOME` |
+| Coordinator/writer failover | Depends on command timing | Without proof, `UNKNOWN_OUTCOME` |
+| Batch/pipeline error with per-item results | **Partially** applied possible | Per-item results or `PARTIAL/UNKNOWN` status |
+| Error reading reconciliation state | **Cannot verify**; does not prove absence | `RECONCILIATION_UNAVAILABLE` |
+| `202 Accepted` for async work | Request accepted, not yet complete | `PENDING` with operationId |
 
-Lưu ý: `UNAVAILABLE` trước khi gửi và `UNAVAILABLE` sau khi gửi có thể có ý nghĩa khác nhau về hiệu ứng. Không chọn kết luận chỉ bằng **tên mã lỗi** nếu driver hoặc hệ thống mạng chưa cung cấp bằng chứng chắc chắn thao tác không đến server.
+Note: `UNAVAILABLE` before sending and `UNAVAILABLE` after sending can have different implications for side effects. Never rely solely on an **error code name** unless the driver or network layer provides solid evidence the operation never reached the server.
 
-### 4.1. Phân loại theo ý định, không theo mỗi lần gọi driver
+### 4.1. Classify by Intent, Not Per Driver Call
 
-Giả sử `operationId=OP-101` đã commit ở lần gọi đầu, nhưng client không nhận ACK. Lần hai gọi lại một `UPDATE ... IF version=7` khi phiên bản đã là 8, server trả `condition not met`.
+Suppose `operationId=OP-101` committed on the first call, but the client lost the ACK. A retry sends `UPDATE ... IF version=7` when the version is now 8, and the server returns `condition not met`.
 
-- **Lệnh thử lại lần hai:** không cập nhật.
-- **Ý định nghiệp vụ OP-101:** có thể **đã thành công**.
-- **Quyết định đúng:** kiểm tra receipt hoặc trạng thái của OP-101; không trả “giao hàng thất bại” chỉ vì lệnh hai không match.
+- **The second retry command:** made no update.
+- **Business intent OP-101:** may have **succeeded**.
+- **Correct decision:** check OP-101's receipt or state; do not return "delivery failed" simply because the second command didn't match.
 
-Phân biệt này quan trọng hơn việc chọn `409` hay `500` cho HTTP.
+This distinction matters far more than choosing between HTTP `409` and `500`.
 
-## 5. Hợp đồng Java biểu diễn ba nhánh kết quả
+## 5. Java Contract Expressing Three Outcome Branches
 
-Một kiểu trả về có cấu trúc giúp application service **không bỏ quên trạng thái chưa rõ**.
+A structured return type ensures application services **never overlook the unknown branch**.
 
 ```java
 import java.time.Instant;
@@ -154,19 +154,19 @@ record Indeterminate(
 ) implements DeliveryOutcome {}
 
 interface DeliveryCommandStore {
-    // Chỉ trả Applied khi có biên nhận ở nguồn có thẩm quyền.
-    // Phải có cơ chế chống lặp với cùng operationId.
+    // Return Applied only with a receipt from an authoritative source.
+    // Must prevent duplicate execution for the same operationId.
     DeliveryOutcome deliver(DeliveryCommand command);
 
-    // Tra cứu tại nguồn đủ nhất quán; không dùng cache trễ
-    // để kết luận operationId chưa từng được commit.
+    // Query a sufficiently consistent source; never use a stale cache
+    // to conclude an operationId was never committed.
     DeliveryOutcome inspect(OperationId operationId);
 }
 ```
 
-**Điểm quan trọng về `inspect`:** trạng thái không được tìm thấy ở một bản sao chậm cập nhật **không** cho phép tự tạo `Rejected(NOT_FOUND)` cho ý định gốc. Nếu chưa có cách chứng minh request không được xử lý, `inspect` nên trả `Indeterminate` hoặc một kết quả tra cứu “chưa có bằng chứng” được diễn đạt riêng. Trong hệ thực, có thể dùng model trạng thái phong phú hơn: `ACCEPTED`, `RUNNING`, `APPLIED`, `REJECTED`, `INDETERMINATE`.
+**Crucial point about `inspect`:** not finding the record on a lagging replica does **not** permit fabricating `Rejected(NOT_FOUND)` for the original intent. Without proof the request went unprocessed, `inspect` should return `Indeterminate` or a dedicated "no evidence yet" lookup result. Real systems may use richer state models: `ACCEPTED`, `RUNNING`, `APPLIED`, `REJECTED`, `INDETERMINATE`.
 
-Một application service minh họa:
+Illustrative application service:
 
 ```java
 final class DeliveryService {
@@ -177,12 +177,12 @@ final class DeliveryService {
     }
 
     DeliveryOutcome confirm(DeliveryCommand command) {
-        // Tầng ứng dụng phải kiểm tra quyền và input trước khi gửi.
+        // Application layer must check permissions and input before sending.
         DeliveryOutcome result = store.deliver(command);
 
         if (result instanceof Indeterminate) {
-            // Không tự trả thành công, cũng không kết luận thất bại.
-            // Caller có thể kiểm tra lại bằng operationId.
+            // Do not assume success, and do not conclude failure.
+            // Callers can re-check using operationId.
             return store.inspect(command.operationId());
         }
         return result;
@@ -190,28 +190,28 @@ final class DeliveryService {
 }
 ```
 
-Mẫu này chỉ minh họa **hợp đồng ba kết quả**, chưa có cơ chế idempotency bên trong adapter, timeout, deadline và circuit breaker. Không nên để `inspect` chờ vô hạn trong HTTP request; nếu chưa xác minh được, vẫn trả một trạng thái pending/unknown có đường đối soát sau đó.
+This pattern only demonstrates the **three-outcome contract**; it omits internal adapter idempotency, timeouts, deadlines, and circuit breakers. Never let `inspect` block indefinitely inside an HTTP request; if verification remains inconclusive, return a pending/unknown status with a follow-up reconciliation path.
 
-### 5.1. Không biến mọi exception thành một nhánh kết quả tùy tiện
+### 5.1. Do Not Turn Every Exception into an Arbitrary Result Branch
 
-Cách làm sai:
+Flawed approach:
 
 ```java
 try {
     repository.save(shipment);
     return true;
 } catch (Exception ex) {
-    return false; // Có thể thao tác đã commit trước khi ACK thất lạc.
+    return false; // The operation may have committed before the ACK was lost.
 }
 ```
 
-Cũng không nên bắt mọi lỗi và luôn gọi là `UNKNOWN`: lỗi validation ở phía ứng dụng, dữ liệu không có quyền hoặc thiếu tham số bắt buộc là những nhánh có thể được xác định trước khi gửi.
+Equally, do not catch every error and label it `UNKNOWN`: application-level validation failures, unauthorized access, or missing required parameters can be definitively resolved before sending.
 
-Tầng adapter nên nắm rõ **điểm đã gửi yêu cầu**, mã lỗi cụ thể, trạng thái transaction và hợp đồng của driver. Những gì chưa thể biết phải giữ ở nhánh `Indeterminate`; những gì đã được chứng minh là bị từ chối phải giữ riêng để caller không retry vô hạn.
+The adapter layer should track the **request dispatch point**, specific error codes, transaction state, and driver contract. Keep genuinely unknowable cases in `Indeterminate`, and isolate proven rejections so callers do not retry infinitely.
 
-## 6. Idempotency key: dùng lại cùng ý định, không tạo ý định mới
+## 6. Idempotency Keys: Reusing the Same Intent Without Creating a New One
 
-Khi người dùng bấm “Xác nhận giao hàng”, cần có một định danh ổn định cho **ý định** đó. Trong API HTTP, một ví dụ là:
+When a user clicks "Confirm Delivery," generate a stable identifier for that **intent**. In an HTTP API, for example:
 
 ```text
 POST /shipments/S-101/deliver
@@ -221,71 +221,71 @@ Content-Type: application/json
 {"expectedVersion": 7, "proofId": "P-101"}
 ```
 
-Nếu response bị mất, client **gửi lại cùng key và cùng payload**, không sinh key mới cho mỗi attempt. Server dùng key để nhận biết thao tác trước đó và trả lại kết quả đã được commit hoặc tiếp tục đối soát.
+If the response is lost, the client **resends the same key and payload**, rather than generating a fresh key per attempt. The server uses the key to recognize the earlier operation and either replay the committed result or continue reconciliation.
 
-Một idempotency key hiệu quả cần:
+An effective idempotency key requires:
 
-- **Phạm vi rõ ràng:** ví dụ theo tenant, người dùng hoặc loại command; tránh xung đột giữa hai bên.
-- **Không thể thay đổi payload ngầm:** cùng key nhưng body khác phải bị từ chối hoặc được xử lý theo hợp đồng lỗi rõ ràng.
-- **Ràng buộc unique/atomic:** hai request đồng thời với cùng key không tạo hai hiệu ứng.
-- **Biên nhận đủ thông tin:** ghi `operationId`, `requestHash`, trạng thái, phiên bản kết quả và thời điểm commit.
-- **Chính sách lưu giữ:** receipt phải tồn tại ít nhất trong cửa sổ client có thể retry/đối soát; với tác dụng nghiệp vụ lâu dài có thể cần giữ lâu hơn.
-- **Nguồn có thẩm quyền:** receipt và hiệu ứng phải có đường phục hồi phù hợp; key chỉ nằm trong cache có thể bị evict là chưa đủ.
-- **Hỗ trợ đối soát:** khi timeout, caller phải hỏi được trạng thái của chính operationId mà không cần đoán.
+- **Clear scoping:** e.g., by tenant, user, or command type, preventing cross-actor collisions.
+- **No silent payload mutation:** same key with a different body must be rejected or handled via an explicit error contract.
+- **Unique/atomic guard:** concurrent requests with the same key cannot produce two effects.
+- **Informative receipt:** store `operationId`, `requestHash`, status, resulting version, and commit timestamp.
+- **Retention policy:** the receipt must outlive the client retry/reconciliation window; high-value business effects may require longer retention.
+- **Authoritative backing:** receipts and effects must share a sound recovery path; keeping keys only in an evictable cache is insufficient.
+- **Reconciliation support:** on timeout, the caller must be able to query that exact `operationId`'s status without guessing.
 
-### 6.1. Điểm nguyên tử quan trọng nhất
+### 6.1. The Most Important Atomicity Boundary
 
-Nếu lưu `operationId đã xử lý` và thay đổi nghiệp vụ trong **hai lệnh độc lập**, vẫn có cửa sổ lỗi:
-
-```text
-1. Ghi marker "OP-101 done"
-2. Process crash
-3. Chưa cập nhật trạng thái shipment
-```
-
-Khi client retry, marker nói đã xong trong khi hiệu ứng chính chưa xảy ra. Đảo thứ tự cũng có thể lỗi:
+If storing `processed operationId` and applying the business change are **two separate commands**, failure windows remain:
 
 ```text
-1. Cập nhật trạng thái shipment
-2. Process crash
-3. Chưa kịp lưu marker OP-101
+1. Write marker "OP-101 done"
+2. Process crashes
+3. Shipment status never updated
 ```
 
-Lần retry có thể lặp hiệu ứng. Vì thế, với một commit cần đúng một lần về mặt nghiệp vụ, **ghi hiệu ứng và biên nhận/idempotency marker trong cùng ranh giới nguyên tử**, hoặc dùng một protocol/workflow có trạng thái và đối soát rõ ràng nếu không thể thực hiện nguyên tử.
+When the client retries, the marker claims completion even though the main effect never occurred. Reversing the order fails too:
 
-Đây là yêu cầu về **thiết kế dữ liệu và giao dịch**, không phải chỉ thêm một UUID vào HTTP header.
+```text
+1. Update shipment status
+2. Process crashes
+3. Never wrote marker OP-101
+```
 
-### 6.2. Khi nào một upsert tự nhiên đã đủ lặp an toàn?
+A retry can then repeat the effect. Therefore, for commits that must occur at most once in business terms, **persist the effect and the receipt/idempotency marker within the same atomic boundary**, or use a stateful protocol/workflow with explicit reconciliation when atomicity is unavailable.
 
-Có những thao tác **idempotent theo dữ liệu**. Ví dụ: ghi lại cùng một giá trị cho cùng khóa, không cập nhật `updatedAt` theo thời điểm request và không phát side effect bổ sung, thường dễ lặp an toàn hơn `INCR` hay “cộng thêm một lượt giao”.
+This is a **data and transaction design** requirement, not simply adding a UUID to an HTTP header.
 
-Nhưng cần kiểm tra chi tiết:
+### 6.2. When Is a Natural Upsert Safe to Repeat?
 
-- `SET status=DELIVERED` có thể idempotent về giá trị cuối, nhưng **mỗi attempt phát thêm email** không idempotent.
-- `INSERT` cùng partition và primary key trong Cassandra có thể hội tụ về cùng một hàng, nhưng timestamp, TTL và event phát ra có thể thay đổi.
-- `MERGE` trong Neo4j có thể tránh tạo lại một node theo khóa có uniqueness constraint, nhưng phần `ON MATCH` hoặc tác dụng bên ngoài có thể vẫn được thực thi nhiều lần.
-- `upsert` ở MongoDB có thể tạo một document duy nhất theo unique key, nhưng hai cập nhật phụ thuộc dữ liệu khác cần transaction hoặc điều kiện thích hợp.
-- `SET NX` trong Redis giúp một key chỉ được tạo khi chưa tồn tại, nhưng chưa khiến một lần chuyển khoản ngoài Redis trở nên nguyên tử.
+Some operations are **naturally data-idempotent**. For example, writing the same fixed value to the same key without updating `updatedAt` to request time or firing extra side effects is generally safer to repeat than `INCR` or "increment delivery count."
 
-**Idempotent theo một field** không đồng nghĩa **exactly-once của toàn bộ workflow**.
+Still, check the details:
 
-## 7. HTTP và API: “chưa rõ” không được hiển thị như “thất bại”
+- `SET status=DELIVERED` may converge on the same final value, yet **emitting an email on every attempt** is not idempotent.
+- `INSERT` with the same partition and primary key in Cassandra converges on one row, though timestamps, TTLs, and emitted events may differ.
+- `MERGE` in Neo4j can avoid recreating a node under a uniqueness constraint, yet `ON MATCH` clauses or external side effects can still run multiple times.
+- MongoDB `upsert` can create a single document by unique key, while multi-document dependencies still require transactions or proper conditions.
+- Redis `SET NX` ensures a key is created only when absent, yet cannot make an external bank transfer atomic.
 
-Một hợp đồng API có thể tách:
+**Field-level idempotency** does not equal **end-to-end workflow exactly-once**.
 
-| API outcome | HTTP minh họa | Ý nghĩa cho client |
-| --- | --- | --- |
-| Đã commit và có receipt | `200 OK` hoặc `201 Created` theo loại thao tác | Không cần gửi lại ý định |
-| Đã nhận xử lý bất đồng bộ | `202 Accepted` | Có `operationId` để kiểm tra; **chưa** tuyên bố hoàn tất |
-| Input sai chắc chắn, chưa thực thi | `400 Bad Request` hoặc `422` theo hợp đồng | Sửa input, không tự retry |
-| Xung đột xác định | `409 Conflict` | Có thể yêu cầu đọc lại dữ liệu; kiểm tra duplicate operation |
-| Tài nguyên không tồn tại theo nguồn có thẩm quyền | `404 Not Found` theo phạm vi | Không đồng nghĩa một thao tác ghi trước đó chưa commit |
-| Không sẵn sàng/timeout ở gateway | `503` hoặc `504` theo tầng gây lỗi | **Không** ngầm suy rằng thao tác có side effect chưa xảy ra |
-| Không xác minh được kết quả đã gửi | `202` với trạng thái `UNKNOWN/PENDING`, hoặc lỗi có operationId | Phải có cách tra cứu/đối soát; không tạo ý định mới |
+## 7. HTTP and APIs: "Unknown" Must Not Be Presented as "Failed"
 
-`202 Accepted` thường dành cho yêu cầu được hệ thống nhận và theo dõi xử lý bất đồng bộ. Nếu request **chưa được hệ thống nhận** và server không có biên nhận/trạng thái lưu bền, không được tự nói “accepted” chỉ để che một timeout. Một thiết kế khác có thể trả `503/504` kèm `operationId` và chỉ dẫn kiểm tra; điều quan trọng là **ngữ nghĩa và khả năng đối soát**, không phải cố ép một status code duy nhất.
+An API contract can separate:
 
-Ví dụ phản hồi của một API thực sự quản lý operation status:
+| API Outcome | Illustrative HTTP | Meaning for Client |
+|---|---|---|
+| Committed with receipt | `200 OK` or `201 Created` by operation type | No need to resend intent |
+| Accepted for async processing | `202 Accepted` | Provides `operationId` to poll; **not** declaring completion |
+| Definitely invalid input, unexecuted | `400 Bad Request` or `422` per contract | Fix input, do not auto-retry |
+| Confirmed conflict | `409 Conflict` | May require re-reading data; check duplicate operation |
+| Resource absent at authoritative source | `404 Not Found` per scope | Does not imply a prior write never committed |
+| Unavailable / gateway timeout | `503` or `504` per failing layer | **Do not** assume side-effect operations never ran |
+| Sent write outcome unverifiable | `202` with `UNKNOWN/PENDING` status, or error carrying operationId | Must provide lookup/reconciliation; do not create a new intent |
+
+`202 Accepted` is meant for requests durably accepted and tracked for asynchronous execution. If a request **was never received** and the server holds no durable receipt/status, never falsely report "accepted" just to hide a timeout. An alternative design returns `503/504` with an `operationId` and lookup instructions; what matters is **accurate semantics and reconcilability**, not forcing a single status code.
+
+Sample response for an API that truly manages operation status:
 
 ```json
 {
@@ -296,20 +296,20 @@ Ví dụ phản hồi của một API thực sự quản lý operation status:
 }
 ```
 
-Endpoint `GET /operations/OP-101` phải được xác thực và chỉ trả trạng thái thuộc tenant/user có quyền. Nó nên tra cứu từ nguồn và đường đọc có mức nhất quán phù hợp, không dựa vào một projection có thể chậm để kết luận `FAILED`. Sau khi đã biết commit, phản hồi có thể bao gồm `committedVersion`, `resultId` và kết quả nghiệp vụ đã lưu.
+`GET /operations/OP-101` must require authentication and expose status only to the authorized tenant/user. It should read from a sufficiently consistent source and path, never concluding `FAILED` from a lagging projection. Once commit is confirmed, the response can include `committedVersion`, `resultId`, and the stored business outcome.
 
-## 8. MongoDB: write concern timeout, retryable writes và unknown commit
+## 8. MongoDB: Write Concern Timeouts, Retryable Writes, and Unknown Commits
 
-MongoDB driver cung cấp nhiều tín hiệu khác nhau:
+The MongoDB driver provides multiple distinct signals:
 
-- Kết quả `insertOne`/`updateOne` thành công dưới **write concern được áp dụng** cho biết điều kiện xác nhận đã được thỏa mãn ở mức đó.
-- `MongoWriteException` với lỗi server cụ thể có thể cho biết lệnh bị từ chối (ví dụ validation/unique constraint), nhưng phải xét **ngữ nghĩa của key** và khả năng request cũ đã thành công.
-- **Write concern error/timeout** có thể xảy ra khi thao tác đã được primary áp dụng nhưng mức xác nhận replica/journal yêu cầu chưa được thỏa trong thời gian chờ. **Không suy rằng thao tác chưa diễn ra**.
-- Lỗi socket, mất kết nối hoặc timeout sau khi gửi có thể khiến kết quả chưa rõ.
-- Trong transaction, một **commit bị timeout/mất phản hồi** có thể để lại tình trạng chưa biết giao dịch đã commit hay chưa. Driver/spec có các error labels liên quan đến retry/unknown commit result tùy tình huống; phải dùng cơ chế driver đề xuất và giới hạn retry phù hợp.
-- Trong batch/bulk write, có thể có kết quả từng mục, thao tác đã áp dụng một phần và lỗi cho mục khác. Đừng chỉ nhìn một exception để coi toàn bộ batch rollback.
+- A successful `insertOne`/`updateOne` under the configured **write concern** confirms the acknowledgment criteria were satisfied at that level.
+- `MongoWriteException` with a specific server code indicates command rejection (e.g., validation/unique constraint), though **key semantics** and prior-attempt completion still need checking.
+- **Write concern errors/timeouts** can happen when the primary already applied the write but the requested replica/journal acknowledgments failed to arrive within the wait window. **Do not assume the write didn't happen**.
+- Socket errors, disconnects, or timeouts after dispatch can leave the outcome unknown.
+- Inside transactions, a **commit timeout/lost response** can leave uncertainty about whether the transaction committed. Drivers/specs attach retry and unknown-commit error labels in applicable situations; follow driver-recommended handling and cap retries appropriately.
+- In batch/bulk writes, item-level results may exist where some items applied and others failed. Do not treat a single exception as an automatic full-batch rollback.
 
-### 8.1. Ví dụ Java: cập nhật có điều kiện không phải biên nhận idempotency hoàn chỉnh
+### 8.1. Java Example: Conditional Updates Are Not Complete Idempotency Receipts
 
 ```java
 import com.mongodb.WriteConcern;
@@ -343,42 +343,42 @@ final class MongoShipmentStatusAdapter {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. **Thành công và match** cho biết điều kiện cập nhật theo phiên bản đã được thỏa; vẫn phải hiểu mức write concern và dữ liệu đã lưu.
-2. **Match bằng 0** xác nhận lệnh này không đổi document nào. Nhưng nếu đây là lần retry sau khi request trước đã tăng version, kết quả `0` **không chứng minh ý định gốc bị thất bại**.
-3. **Mất kết nối/timeout:** không thể trả `false` để biểu diễn “chưa ghi”.
-4. Cập nhật `status` còn phải kiểm tra quy tắc chuyển trạng thái nghiệp vụ, quyền và kiểu dữ liệu.
+1. **Success with a match** confirms the version condition held; you must still understand the write concern level and stored data.
+2. **Matched count 0** confirms this command modified no document. Yet if this is a retry after a prior request already bumped the version, `0` **does not prove the original intent failed**.
+3. **Disconnect/timeout:** cannot return `false` to mean "unwritten."
+4. Updating `status` still requires enforcing business transition rules, authorization, and data types.
 
-Để có khả năng retry nguyên vẹn, có thể đưa `operationId` vào mô hình chứng cứ và lưu receipt với hiệu ứng trong **cùng giao dịch** (khi dùng nhiều document được hỗ trợ), hoặc thiết kế một aggregate trong cùng document với điều kiện cập nhật phù hợp. Một field `lastOperationId` duy nhất cũng không phải chiến lược đầy đủ nếu nhiều operation tiếp theo có thể ghi đè nó trong lúc request cũ được retry; cần chính sách lưu giữ các operation và tra cứu lâu dài.
+To support clean retries, include `operationId` in the evidence model and persist receipts alongside effects in **the same transaction** (where multi-document transactions are supported), or model a single-document aggregate with matching update conditions. A single `lastOperationId` field is also insufficient if subsequent operations overwrite it while an older request retries; retain operation history and lookup capability per your retry window.
 
-### 8.2. Driver retry không thay thế idempotency ở domain
+### 8.2. Driver Retries Do Not Replace Domain Idempotency
 
-`retryWrites=true` của MongoDB hỗ trợ một số thao tác đủ điều kiện trong điều kiện driver/deployment tương ứng. Nó không tự tạo `operationId` cho cả quy trình `đặt đơn → trừ tồn → gửi email` và không đảm bảo side effect ngoài database được thực hiện đúng một lần.
+MongoDB `retryWrites=true` supports eligible write operations under compatible driver and deployment settings. It does not generate an `operationId` spanning `create order → deduct stock → send email`, nor guarantee external side effects execute once.
 
-Với transaction, error label như `UnknownTransactionCommitResult` có thể chỉ ra cần xử lý kết quả commit chưa chắc chắn. Nếu driver hỗ trợ retry commit theo hợp đồng, cần áp dụng trong deadline thích hợp; sau đó vẫn có thể phải đối soát tại nguồn có thẩm quyền. Không tự bắt một lỗi commit rồi khởi động lại cả **body của workflow không idempotent** mà không có biên nhận.
+For transactions, error labels such as `UnknownTransactionCommitResult` indicate an uncertain commit outcome requiring dedicated commit-retry handling. Where the driver supports retrying commits, bound it within deadlines and still reconcile against the authoritative source if unresolved. Never catch a commit error and restart an **entire non-idempotent workflow body** without checking receipts.
 
-### 8.3. Đừng kết luận không ghi vì secondary chưa thấy dữ liệu
+### 8.3. Never Conclude "Unwritten" Because a Secondary Hasn't Seen It
 
-Một lần đọc `secondaryPreferred` ngay sau timeout trả rỗng có thể chỉ do replica lag. Để xác nhận kết quả, cần tra cứu theo `operationId` bằng read policy đủ điều kiện, hiểu read concern/session và mức write concern của lần ghi. Thậm chí đọc không thấy ngay tại một nguồn nhất định cũng phải được diễn giải trong phạm vi evidence: có thể request vẫn đang chạy, đang trong transaction hoặc chưa tới mốc commit.
+An immediate `secondaryPreferred` read returning empty after a timeout may simply reflect replica lag. To confirm an outcome, look up `operationId` using an appropriate read policy, understanding read concerns, sessions, and the original write concern. Even finding nothing on a valid read must be interpreted carefully: the request might still be in flight, inside a transaction, or not yet committed.
 
-## 9. Redis: OK bị mất, thao tác không idempotent và failover
+## 9. Redis: Lost OKs, Non-Idempotent Operations, and Failover
 
-Redis làm rõ vấn đề vì các lệnh như `INCRBY`, `LPUSH` hoặc `XADD` tạo hiệu ứng khác nhau khi lặp lại.
+Redis highlights this hazard sharply because commands like `INCRBY`, `LPUSH`, or `XADD` produce cumulative effects when repeated.
 
 ```text
 INCRBY shipment:delivered-count 1
-  -> Server thực hiện tăng counter
-  -> Mất ACK
-  -> Java retry INCRBY 1
-  -> Counter tăng thêm lần thứ hai
+  -> Server executes increment
+  -> ACK lost
+  -> Java retries INCRBY 1
+  -> Counter increments a second time
 ```
 
-Không thể sửa bằng cách “retry nhanh hơn” hay chỉ dùng `MULTI/EXEC`. Transaction Redis cung cấp những bảo đảm nguyên tử theo mô hình Redis, nhưng không có rollback kiểu SQL cho mọi lỗi lúc thực thi; khi client mất phản hồi `EXEC`, nó có thể không biết transaction đã chạy hay chưa. Pipeline cũng có thể có kết quả từng lệnh không đầy đủ khi kết nối bị ngắt.
+You cannot fix this by "retrying faster" or simply wrapping in `MULTI/EXEC`. Redis transactions provide Redis-model atomicity guarantees, not SQL-style rollback on every runtime failure; if the client loses the `EXEC` reply, it still may not know whether the transaction ran. Pipelines can likewise leave partial command outcomes when a connection drops.
 
-### 9.1. Lua script: idempotent trong một lần thực thi Redis
+### 9.1. Lua Script: Idempotent Within a Single Redis Execution
 
-Một mẫu **minh họa** là ghi kết quả theo mã yêu cầu cùng với thay đổi counter trong một Lua script:
+An **illustrative** pattern stores an operation-keyed receipt alongside the counter update in one Lua script:
 
 ```lua
 -- KEYS[1] = counter, KEYS[2] = operation receipt
@@ -393,48 +393,48 @@ redis.call('SET', KEYS[2], tostring(total))
 return tostring(total)
 ```
 
-Trong cùng một Redis instance, lệnh Lua được thực thi nguyên tử theo mô hình xử lý của Redis. Nếu client retry **cùng mã thao tác**, script sẽ tìm receipt thay vì tăng counter lần nữa, **miễn là receipt còn tồn tại trong cùng trạng thái dữ liệu có thẩm quyền**.
+Within a single Redis instance, Lua executes atomically relative to other commands per Redis's execution model. If the client retries **the same operation ID**, the script returns the stored receipt instead of incrementing again—**so long as the receipt remains in the same authoritative dataset**.
 
-Điều kiện thực tế:
+Practical constraints:
 
-- Trong **Redis Cluster**, các key liên quan phải thỏa ràng buộc cùng hash slot, ví dụ `counter:{tenant-101}` và `receipt:{tenant-101}:OP-101` khi cần script truy cập cả hai.
-- Kịch bản này giả định toàn bộ hiệu ứng nằm trong Redis và `ARGV[1]` đã được xác thực; nếu còn gọi API thanh toán bên ngoài thì không nguyên tử xuyên hệ thống.
-- Lua script không bị các lệnh khác xen vào trong lúc thực thi, nhưng **không tự rollback** những lệnh trước nếu một lệnh sau đó phát sinh lỗi. Cần kiểm tra kiểu dữ liệu và khả năng lỗi trước khi thay đổi state; ví dụ chỉ minh họa luồng thành công.
-- Script rút gọn chưa lưu hash của payload. Bản triển khai thật phải phát hiện **cùng operationId nhưng payload khác** và trả conflict, thay vì trả receipt của một yêu cầu không tương đương.
-- Receipt phải được giữ đủ lâu; nếu bị `DEL`, TTL hết hạn hoặc eviction nhưng counter vẫn còn, retry có thể tăng thêm lần nữa.
-- Lua atomicity **không tự đảm bảo** cả counter và receipt sống sót sau crash/failover nếu persistence/replication không đáp ứng yêu cầu.
-- Nếu ACK của script bị mất, phải tra cứu receipt ở nguồn đủ nhất quán trước khi quyết định; một cache miss sau failover không chứng minh lệnh chưa từng chạy.
+- In **Redis Cluster**, involved keys must map to the same hash slot, e.g., `counter:{tenant-101}` and `receipt:{tenant-101}:OP-101` when one script accesses both.
+- This snippet assumes all effects live inside Redis and `ARGV[1]` is pre-validated; external payment APIs cannot participate atomically here.
+- Lua scripts prevent interleaving with other commands, yet **do not automatically roll back** earlier writes if a later command in the script errors. Validate types and error conditions before mutating state; this snippet illustrates only the happy path.
+- The simplified script omits payload hashing. Production code must detect **same operationId with different payload** and return a conflict rather than replaying an unrelated receipt.
+- Receipts must be retained long enough; if deleted via `DEL`, TTL expiration, or eviction while the counter remains, late retries can double-increment.
+- Lua atomicity **does not guarantee** both counter and receipt survive crashes/failovers unless persistence and replication meet requirements.
+- If the script's ACK is lost, inspect the receipt on a sufficiently consistent source before deciding; a post-failover cache miss does not prove the command never ran.
 
-### 9.2. Sentinel/Cluster chuyển vai trò làm tăng tính bất định
+### 9.2. Sentinel/Cluster Failovers Increase Uncertainty
 
-Khi master cũ nhận lệnh rồi mất liên lạc trước khi dữ liệu được replicate sang master mới, một kết quả đã nhìn thấy trước đó có thể không tồn tại sau failover tùy cấu hình Redis. Đó là bài toán **độ bền của ACK** ngoài vấn đề **client có biết ACK hay không**. Cần kiểm tra AOF/RDB, replica ACK, failover và chính sách recovery theo loại dữ liệu.
+When an old master executes a command and disconnects before replicating it to the new master, a previously observed result can disappear after failover depending on Redis configuration. That is a **durability-of-ACK** issue, separate from **whether the client received the ACK**. Evaluate AOF/RDB settings, replica ACKs, failover behavior, and recovery policies per data criticality.
 
-Không coi `WAIT` hoặc `WAITAOF` (khi sản phẩm/phiên bản hỗ trợ) là cách biến mọi thao tác Redis thành giao dịch exactly-once ở mức nghiệp vụ. Những lệnh đó liên quan tới xác nhận replication/persistence theo ngữ nghĩa riêng; chúng không gắn một request HTTP với side effect của dịch vụ khác.
+Do not assume `WAIT` or `WAITAOF` (where supported) turns every Redis operation into a business-level exactly-once transaction. Those commands govern replication/persistence acknowledgments under specific semantics; they do not bind an HTTP request atomically to another service's side effects.
 
-### 9.3. Redis cache khác nguồn sự thật
+### 9.3. Redis Cache Differs from a Source of Truth
 
-Nếu Redis chỉ cache trạng thái đơn hàng, việc không tìm thấy key sau timeout **không có giá trị** để kết luận một lệnh ghi ở MongoDB đã thất bại. Đối soát phải về **nguồn có thẩm quyền**. Ngược lại, nếu Redis là nguồn chính của một thao tác, cần định nghĩa độ bền, TTL, retention và nơi lưu receipt phù hợp; đừng tự coi Redis chỉ là cache trong khi nó là nơi duy nhất biết kết quả.
+If Redis only caches order status, failing to find a key after a timeout **proves nothing** about whether a MongoDB write failed. Reconcile against the **authoritative source**. Conversely, when Redis is the primary store for an operation, define durability, TTL, retention, and receipt storage appropriately; never pretend Redis is "just a cache" when it holds the sole record of an outcome.
 
-## 10. Cassandra: số replica ACK khác trạng thái của ý định nghiệp vụ
+## 10. Cassandra: Replica ACK Counts Differ from Business Intent State
 
-Cassandra có mô hình coordinator và replication; Java driver gửi statement với **consistency level** như `LOCAL_ONE` hoặc `LOCAL_QUORUM`. Một thao tác ghi timeout có thể đã được một số replica áp dụng nhưng chưa nhận đủ xác nhận theo CL, hoặc đã đáp ứng nhưng response thất lạc.
+Cassandra uses a coordinator and replication model; the Java driver sends statements with a **consistency level** such as `LOCAL_ONE` or `LOCAL_QUORUM`. A timed-out write may have been applied on a subset of replicas without gathering enough ACKs for the requested CL, or it may have succeeded with the response lost in transit.
 
-Một số tình huống cần phân biệt:
+Situations to distinguish:
 
-| Tình huống | Có thể suy ra điều gì? | Điều không được suy |
-| --- | --- | --- |
-| `Unavailable` khi coordinator xác định không đủ replica đáp ứng trước khi gửi theo đường hợp lệ | Thao tác này có thể được biết là không thực thi theo thông tin cụ thể từ driver/server | Rằng mọi operation trước đó với cùng ID chưa từng commit |
-| `WriteTimeout` | Số phản hồi cần thiết không đến trong thời hạn theo CL | Rằng không replica nào đã nhận/applied mutation |
-| `WriteFailure` | Lỗi được báo trong quá trình write | Rằng toàn bộ replica giữ trạng thái cũ |
-| Statement trả success tại `LOCAL_QUORUM` | Đủ replica xác nhận theo CL | Mọi replica đã fsync theo mọi cấu hình hoặc mọi DC đã đồng bộ |
-| LWT trả `[applied] = false` | Điều kiện CAS của lần thử này không thỏa | Ý định trước chưa từng thành công nếu đây là retry sau ACK thất lạc |
-| Batch nhiều thao tác | Kết quả phụ thuộc loại batch, partition và khả năng transaction cụ thể | Giao dịch ACID bất kỳ qua mọi partition và dịch vụ |
+| Situation | What Can Be Inferred? | What Must Not Be Inferred? |
+|---|---|---|
+| `Unavailable` when coordinator determines insufficient replicas before valid dispatch | This attempt may be known unexecuted based on specific driver/server details | That prior operations with the same ID never committed |
+| `WriteTimeout` | Required replica responses did not arrive within the CL timeout | That zero replicas received or applied the mutation |
+| `WriteFailure` | Errors reported during the write path | That all replicas retained old state |
+| Statement succeeds at `LOCAL_QUORUM` | Enough replicas acknowledged per CL | That all replicas fsynced under every config or all DCs synced |
+| LWT returns `[applied] = false` | This attempt's CAS condition did not hold | That the prior intent failed if this is a retry after a lost ACK |
+| Multi-operation batch | Behavior depends on batch type, partitions, and transaction scope | Arbitrary ACID transactions across all partitions and services |
 
-Các nhãn lỗi và mức chắc chắn phải được diễn giải theo **phiên bản driver, loại statement, gửi/không gửi và contract cụ thể**, không áp dụng một quy tắc chung rằng exception nào cũng là `UNKNOWN`.
+Error labels and certainty levels must be interpreted per **driver version, statement type, dispatch evidence, and contract**, rather than applying a blanket rule treating every exception as `UNKNOWN`.
 
-### 10.1. Ví dụ CQL cập nhật có điều kiện
+### 10.1. CQL Conditional Update Example
 
-Giả sử `shipment_state` được thiết kế theo `shipment_id` và `version` lưu trong cùng hàng:
+Suppose `shipment_state` stores `shipment_id` and `version` in the same row:
 
 ```sql
 UPDATE shipment_state
@@ -443,9 +443,9 @@ WHERE shipment_id = ?
 IF version = ?;
 ```
 
-LWT `IF version = ?` giúp server quyết định điều kiện cập nhật theo cơ chế phù hợp. Ứng dụng phải kiểm tra kết quả `[applied]`. Tuy nhiên, nếu lần đầu commit thành công và response mất, retry với expected version cũ có thể nhận `[applied] = false`. Muốn biết operation ban đầu đã thành công, vẫn cần **biên nhận theo operationId** hoặc một cơ chế đối soát đáng tin.
+LWT `IF version = ?` lets the server arbitrate the update condition. The application must inspect `[applied]`. Still, if the first attempt commits and its response drops, retrying with the old expected version yields `[applied] = false`. Verifying whether the original operation succeeded still requires an **operationId-keyed receipt** or reliable reconciliation.
 
-Trong Java, code minh họa:
+Java illustration:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -480,19 +480,19 @@ final class CassandraConditionalWriter {
 }
 ```
 
-Đây là ví dụ về **một lệnh LWT**, không phải hệ thống idempotency hoàn chỉnh. Nếu gọi `execute` bị timeout, **không** nhận `false` từ phương thức này: exception cần được adapter phân loại. Nếu muốn liên kết receipt với cập nhật tại cùng nguồn, hãy kiểm tra mô hình dữ liệu và phạm vi atomicity thực tế; không suy rằng ghi receipt ở một partition khác cùng batch luôn có tính nguyên tử mong muốn.
+This illustrates **a single LWT command**, not a complete idempotency system. If `execute` times out, this method does **not** return `false`: the adapter must classify the thrown exception. To couple a receipt with an update at the same source, verify your data model and actual atomicity boundaries; never assume writing a receipt in a different partition within a batch provides full cross-partition atomicity.
 
-### 10.2. Tránh counter và TTL trở thành lỗi retry
+### 10.2. Prevent Counters and TTLs from Turning Retries into Bugs
 
-Cassandra có dữ liệu theo kiểu upsert, nhưng **không phải mọi thao tác đều idempotent**. Với counter, một lần cộng lặp có thể tăng giá trị lần nữa. Với các mutation dùng TTL hoặc write timestamp mới ở mỗi attempt, tác dụng có thể thay đổi dù primary key và giá trị nhìn có vẻ giống nhau.
+Cassandra writes are upsert-oriented, yet **not every operation is idempotent**. With counters, a repeated increment adds again. With mutations assigning a fresh TTL or write timestamp per attempt, effects can differ even when primary key and values look identical.
 
-Khi dùng event ID làm clustering key, lệnh insert lại cùng key có thể giảm việc tạo nhiều hàng, nhưng vẫn phải hiểu quy tắc timestamp/TTL và side effect của các consumer downstream. Một event được phát hai lần bởi ứng dụng vẫn có thể kích hoạt hai email nếu consumer không xử lý lặp an toàn.
+Using an event ID as a clustering key prevents inserting multiple rows on replay, though timestamp/TTL rules and downstream consumer side effects still require attention. An event published twice by the app can still trigger two emails if consumers aren't idempotent.
 
-## 11. Neo4j: commit chưa rõ và callback giao dịch có thể chạy lại
+## 11. Neo4j: Uncertain Commits and Re-Executable Transaction Callbacks
 
-Neo4j Java Driver hỗ trợ **managed transactions** như `Session.executeWrite(...)`, có thể retry transaction function khi gặp một số lỗi retryable theo khả năng driver. Khi server đã commit nhưng ACK bị mất, ứng dụng vẫn phải xem xét **unknown commit outcome** theo ngữ nghĩa của kết nối và transaction.
+Neo4j Java Driver supports **managed transactions** such as `Session.executeWrite(...)`, which can retry transaction functions on eligible retryable errors per driver policy. When the server commits but the ACK is lost, the application must still account for **unknown commit outcomes** per connection and transaction semantics.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.util.Map;
@@ -523,57 +523,56 @@ final class Neo4jDeliveryWriter {
 }
 ```
 
-Đây là một thao tác **gán trạng thái** có thể lặp về mặt giá trị của property; code chưa xử lý version, unique constraints, tác dụng ngoài graph hay receipt. Quan trọng hơn, **không làm việc này bên trong callback**:
+This is a **state-assignment** operation that repeats cleanly with respect to the property value; the snippet omits versioning, unique constraints, external effects, and receipts. Crucially, **never do this inside the callback**:
 
 ```java
 session.executeWrite(tx -> {
     tx.run("...").consume();
-    externalPaymentGateway.charge(); // Sai: callback có thể được chạy lại.
+    externalPaymentGateway.charge(); // Wrong: callback can re-run.
     return null;
 });
 ```
 
-Nếu callback chạy lại sau lỗi tạm thời, side effect ngoài Neo4j có thể phát sinh hai lần. Hãy ghi sự kiện/outbox hoặc operation status trong **cùng transaction Neo4j** nếu nó là nguồn có thẩm quyền, rồi phát tác dụng ngoài qua workflow có idempotency riêng.
+If the callback retries after a transient error, side effects outside Neo4j can execute twice. Persist an event/outbox or operation status inside the **same Neo4j transaction** when Neo4j is the authoritative source, then trigger external effects via an idempotent workflow.
 
-Với ý định như “tạo một relationship chỉ một lần”, có thể dùng mô hình định danh nghiệp vụ cùng ràng buộc tính duy nhất và kiểm tra transaction. `MERGE` hữu ích nhưng không thay thế mọi unique constraint hoặc mọi điều kiện ghi khi có cạnh tranh.
+For intents like "create a relationship at most once," combine business identity modeling, uniqueness constraints, and transaction checks. `MERGE` helps, yet does not replace uniqueness constraints or update preconditions under contention.
 
-### 11.1. Bookmark không phải biên nhận commit của dịch vụ khác
+### 11.1. Bookmarks Are Not Commit Receipts for Other Services
 
-Bookmark/causal context của Neo4j giúp tổ chức quan sát giao dịch theo khả năng cluster và driver. Nhưng một bookmark Neo4j không chứng minh event từ MongoDB đã được relay sang Neo4j và không làm một lần gọi HTTP ngoài database trở thành nguyên tử cùng transaction.
+Neo4j bookmarks/causal contexts organize causal reads across clusters and drivers. However, a Neo4j bookmark does not prove an event from MongoDB has been relayed to Neo4j, nor does it make an external HTTP call atomic with the graph transaction.
 
-Với projection cập nhật từ nguồn khác, “không thấy relationship mới” có thể là do lag; không dùng kết quả rỗng làm bằng chứng thao tác ở nguồn đã thất bại.
+For projections fed from another source, "new relationship not visible" can simply mean lag; never use an empty projection result as proof that the source operation failed.
 
+## 12. Multiple Stores: One Succeeding Step Does Not Complete the Workflow
 
-## 12. Nhiều kho: một bước thành công chưa đủ cho cả workflow
-
-Một quy trình Java có thể làm các việc:
+A Java workflow may perform:
 
 ```text
-1. MongoDB: ghi trạng thái shipment = delivered
-2. Cassandra: thêm sự kiện giao hàng
-3. Redis: làm mới cache
-4. Neo4j: cập nhật graph tuyến đường
-5. Payment service: giải ngân cho đối tác
+1. MongoDB: set shipment status = delivered
+2. Cassandra: append delivery event
+3. Redis: refresh cache
+4. Neo4j: update route graph
+5. Payment service: disburse partner payout
 ```
 
-Nếu bước 1 đã commit nhưng bước 2 timeout, ta không thể tuyên bố mọi bước đã thành công. Nếu bước 2 đã ghi nhưng ACK mất, tạo một event ID mới cho lần retry có thể làm trùng sự kiện. Nếu payment thành công rồi ứng dụng crash trước khi lưu kết quả, một lần gọi payment khác có thể chuyển tiền hai lần.
+If step 1 commits and step 2 times out, we cannot declare the entire workflow successful. If step 2 wrote but lost its ACK, generating a fresh event ID on retry duplicates the event. If payment succeeds and the app crashes before recording it, another payment call can pay twice.
 
-Cần đặt mốc của workflow:
+Define explicit workflow milestones:
 
-| Mốc | Ý nghĩa | Bằng chứng |
-| --- | --- | --- |
-| `ACCEPTED` | Hệ thống nhận yêu cầu để xử lý | Durable command/operation record |
-| `SOURCE_COMMITTED` | Thay đổi tại nguồn có thẩm quyền đã commit | Receipt và committed version |
-| `EVENT_PUBLISHED` | Event được broker/transport nhận theo mức cam kết | Outbox/broker acknowledgment |
-| `PROJECTION_APPLIED` | Bản sao Cassandra/Neo4j/Redis đã xử lý | Consumer checkpoint và eventId |
-| `EXTERNAL_EFFECT_CONFIRMED` | Bên ngoài đã xác nhận tác dụng | Biên nhận hoặc status lookup theo key |
-| `COMPLETED` | Những điều kiện nghiệp vụ bắt buộc đã hoàn tất | Workflow state và chứng cứ từng bước |
+| Milestone | Meaning | Evidence |
+|---|---|---|
+| `ACCEPTED` | System accepted request for processing | Durable command/operation record |
+| `SOURCE_COMMITTED` | Change committed at authoritative source | Receipt and committed version |
+| `EVENT_PUBLISHED` | Event accepted by broker/transport per guarantee | Outbox/broker acknowledgment |
+| `PROJECTION_APPLIED` | Cassandra/Neo4j/Redis replicas processed it | Consumer checkpoint and eventId |
+| `EXTERNAL_EFFECT_CONFIRMED` | External system confirmed side effect | Receipt or key-based status lookup |
+| `COMPLETED` | All mandatory business steps finished | Workflow state and per-step evidence |
 
-Một màn hình có thể công bố “đã giao hàng” tại mốc `SOURCE_COMMITTED`, dù projection chưa bắt kịp; một workflow tính thưởng có thể cần cả `EXTERNAL_EFFECT_CONFIRMED`. Phải viết rõ điều kiện thay vì để HTTP 200 được hiểu theo nhiều cách.
+A UI screen may show "delivered" at `SOURCE_COMMITTED` even while projections catch up; a bonus workflow may wait for `EXTERNAL_EFFECT_CONFIRMED`. Document exact conditions rather than letting HTTP 200 mean multiple conflicting things.
 
-### 12.1. Outbox và consumer idempotent
+### 12.1. Outbox and Idempotent Consumers
 
-Nếu nguồn có thẩm quyền hỗ trợ transaction, lưu thay đổi nghiệp vụ và bản ghi outbox **trong cùng ranh giới nguyên tử**:
+When the authoritative store supports transactions, persist the business change and outbox record **within the same atomic boundary**:
 
 ```mermaid
 flowchart TB
@@ -589,27 +588,27 @@ flowchart TB
     R --> CHECK
 ```
 
-Outbox giảm nguy cơ nguồn đã commit nhưng ứng dụng crash trước khi công bố event. Tuy nhiên, relay có thể gửi lại bản tin khi đã publish nhưng chưa đánh dấu được trong outbox. Vì vậy consumer phải xử lý lặp an toàn theo `eventId`, chỉ áp dụng version mới hơn khi cần và lưu checkpoint phù hợp.
+An outbox reduces the risk of committing at the source and crashing before publishing an event. Still, the relay may re-publish a message if it sent it yet failed to mark the outbox row sent. Consumers must therefore deduplicate safely by `eventId`, apply only newer versions when appropriate, and persist checkpoints.
 
-Outbox **không** làm một lời gọi thanh toán ngoài MongoDB hoặc Neo4j trở thành một phần của transaction. Tác dụng bên ngoài cần idempotency của hệ thống đích và quy trình đối soát theo operation ID.
+An outbox **does not** bring an external payment call outside MongoDB or Neo4j into the local transaction. External side effects require destination-side idempotency and operation-ID reconciliation.
 
-### 12.2. Saga và bù trừ cũng có kết quả chưa xác định
+### 12.2. Sagas and Compensations Also Have Indeterminate Outcomes
 
-Khi không có transaction xuyên các dịch vụ, có thể dùng saga để quản lý các bước và hành động bù. Ví dụ đã giữ tồn kho nhưng thu tiền bị từ chối thì cần hủy giữ tồn.
+When transactions cannot span services, a saga coordinates forward steps and compensating actions—for instance, releasing reserved inventory if payment fails.
 
-Hủy giữ tồn là **một thao tác mới**, có thể timeout hoặc kết quả không rõ. Không được coi “đã gửi yêu cầu hủy” là “đã bù trừ xong”; phải có receipt và cách đối soát. Lưu cả lịch sử thao tác gốc và thao tác bù để kiểm toán.
+Releasing inventory is **a new operation** that can itself time out or yield an unknown outcome. Never equate "sent cancellation request" with "compensated"; require receipts and reconciliation. Log both original and compensating operations for auditing.
 
-## 13. Retry đúng: giữ nguyên ý định và giới hạn tải
+## 13. Proper Retries: Preserve Intent and Bound Load
 
-Một retry chỉ hợp lý khi:
+A retry is justified only when:
 
-1. Lỗi thuộc nhóm có thể thử lại theo driver và hợp đồng.
-2. Thao tác là read-only hoặc có cách thực hiện lặp an toàn theo `operationId`.
-3. Còn **deadline tổng** và số lần thử cho phép.
-4. Có backoff, jitter và giới hạn đồng thời để tránh retry storm.
-5. Mọi fallback vẫn đảm bảo quyền truy cập, mức nhất quán và tính đúng nghiệp vụ.
+1. The failure falls into a retryable class per the driver and contract.
+2. The operation is read-only or safely repeatable via `operationId`.
+3. **Overall deadline** and attempt budgets still have room.
+4. Backoff, jitter, and concurrency limits prevent retry storms.
+5. Every fallback preserves access control, consistency levels, and business correctness.
 
-Thuật toán ứng dụng minh họa:
+Illustrative application algorithm:
 
 ```text
 Given command, stable operationId, deadline, retryBudget:
@@ -627,9 +626,9 @@ Given command, stable operationId, deadline, retryBudget:
    retain the operation for durable reconciliation if supported.
 ```
 
-Không phải mọi lệnh chưa rõ đều có thể retry. Nếu `INCRBY` làm tăng điểm nhưng không có idempotency marker hoặc rollback, thử lại có nguy cơ nhân đôi hiệu ứng. Khi không thể chứng minh retry an toàn, **ưu tiên đối soát và báo chưa xác định**.
+Not every unknown command can be retried. If `INCRBY` increments points without an idempotency marker or rollback, retrying risks doubling the effect. When retry safety cannot be proved, **prefer reconciliation and reporting indeterminate status**.
 
-### 13.1. Cấu hình retry không tự làm thao tác an toàn
+### 13.1. Retry Configuration Does Not Automatically Make an Operation Safe
 
 ```java
 import java.time.Duration;
@@ -659,17 +658,17 @@ final class OutcomeDecisions {
 }
 ```
 
-Đây là mô hình cấu hình, không phải engine retry hoàn chỉnh. Một triển khai thật cần đồng hồ monotonic cho deadline, jitter, cancellation, tôn trọng interruption, giới hạn hàng đợi và phân loại exception từ driver. Không dùng `Thread.sleep` vô hạn trong HTTP worker thread chỉ vì chưa thể xác minh commit.
+This is a configuration model, not a complete retry engine. Production engines require monotonic clocks for deadlines, jitter, cancellation, interruption handling, queue bounds, and driver exception classification. Never `Thread.sleep` indefinitely on an HTTP worker thread simply because commit status isn't verified yet.
 
-### 13.2. Read retry khác write retry
+### 13.2. Read Retries Differ from Write Retries
 
-Đọc thông thường không làm thay đổi dữ liệu và có thể dễ retry hơn, nhưng vẫn cần kiểm tra chi phí quét, replica lag và yêu cầu snapshot. Nếu truy vấn đọc từ cache trả rỗng, không suy ra lệnh ghi trước chưa commit. Một HTTP GET trong ứng dụng cũng có thể kích hoạt cache fill hoặc tác dụng ngoài; cần tách các side effect ấy khỏi callback tự động retry.
+Pure reads do not mutate state and are easier to retry, yet still require checking scan costs, replica lag, and snapshot expectations. If a cache read returns empty, do not infer the prior write didn't commit. Even an HTTP GET in an app might trigger cache population or external effects; isolate such side effects from auto-retried callbacks.
 
-## 14. Đối soát: chọn đúng bằng chứng và đúng nơi đọc
+## 14. Reconciliation: Choosing the Right Evidence and Read Source
 
-Sau timeout, ứng dụng có thể `GET /shipments/S-101`. Nhưng câu trả lời chỉ có `status=delivered` chưa chứng minh rằng **OP-101** đã thực hiện thao tác: một request khác có thể tạo cùng trạng thái. Ngược lại, một cache hoặc replica chưa thấy bản ghi chưa chứng minh OP-101 thất bại.
+After a timeout, the app might call `GET /shipments/S-101`. Seeing `status=delivered` alone does not prove **OP-101** performed it: another request could have produced that state. Conversely, a cache or replica missing the record does not prove OP-101 failed.
 
-Biên nhận nên gắn trực tiếp với ý định:
+Receipts should tie directly to intent:
 
 ```text
 operationId = OP-101
@@ -680,116 +679,115 @@ committedVersion = 8
 resultId = delivery-receipt-101
 ```
 
-Biên nhận cần được commit trong phạm vi có thẩm quyền và sống qua lỗi mà API hứa bảo vệ. Với workflow bất đồng bộ, có thể thêm trạng thái `RUNNING`, `PENDING_RETRY`, `NEEDS_RECONCILIATION` và `COMPENSATING`.
+Commit receipts within the authoritative boundary so they survive every failure mode the API promises to guard against. Async workflows may add `RUNNING`, `PENDING_RETRY`, `NEEDS_RECONCILIATION`, and `COMPENSATING`.
 
-### 14.1. Không thấy operation chưa chứng minh nó chưa từng chạy
+### 14.1. Not Seeing an Operation Does Not Prove It Never Ran
 
-Khi `inspect(operationId)` trả rỗng, có thể do:
+When `inspect(operationId)` returns empty, possible reasons include:
 
-- Yêu cầu chưa đến server.
-- Yêu cầu vẫn đang xử lý hoặc chưa commit.
-- Reader dùng replica đang chậm cập nhật.
-- Receipt đã bị TTL, eviction hoặc retention xóa.
-- Scope/tenant sai hoặc request hash không khớp.
-- Nguồn vừa restore về một mốc trước lúc thực thi.
+- The request never reached the server.
+- The request is still running or not yet committed.
+- The reader hit a lagging replica.
+- The receipt was removed by TTL, eviction, or retention cleanup.
+- Wrong scope/tenant or mismatched request hash.
+- The source was restored to a backup predating execution.
 
-Nếu chưa loại trừ được những khả năng này, kết quả đúng là **chưa đủ bằng chứng**, không tự tạo `Rejected(NOT_FOUND)`.
+Until these possibilities are ruled out, the accurate result is **insufficient evidence**, never fabricated `Rejected(NOT_FOUND)`.
 
-### 14.2. Quy tắc khi idempotency key lặp
+### 14.2. Rules for Repeated Idempotency Keys
 
-| Trường hợp | Phản ứng |
-| --- | --- |
-| Cùng key, cùng payload, đã APPLIED | Trả lại biên nhận đã ghi |
-| Cùng key, cùng payload, đang RUNNING | Trả trạng thái đang xử lý, không tạo effect thứ hai |
-| Cùng key, payload khác | Conflict có thông báo rõ, không thực hiện payload mới |
-| Hai request đồng thời cùng key | Một tác dụng được quyết định trong ranh giới nguyên tử |
-| Key cũ sau khi receipt hết hạn | Tuân theo chính sách giữ key; tránh tạo hiệu ứng trùng |
-| Sau failover | Tra cứu trên nguồn có thẩm quyền với durability và consistency phù hợp |
+| Case | Response |
+|---|---|
+| Same key, same payload, already APPLIED | Return stored receipt |
+| Same key, same payload, currently RUNNING | Return in-progress status; do not create a second effect |
+| Same key, different payload | Explicit conflict; do not execute the new payload |
+| Two concurrent requests with same key | Exactly one execution wins within the atomic boundary |
+| Old key after receipt expiration | Follow key-retention policy; avoid duplicate side effects |
+| After failover | Query authoritative source with appropriate durability and consistency |
 
-Một `ConcurrentHashMap` ở JVM không bảo vệ được qua restart và nhiều replica ứng dụng. Nếu hệ thống cho phép client retry sau nhiều giờ hoặc ngày, retention của operation record phải tương ứng với cửa sổ đó và ảnh hưởng nghiệp vụ.
+An in-JVM `ConcurrentHashMap` fails across restarts and multiple application replicas. If clients may retry hours or days later, operation-record retention must match that window and business impact.
 
-## 15. Kết quả chưa rõ khác với dữ liệu chưa bền
+## 15. Unknown Outcomes Differ from Non-Durable Data
 
-Có hai tình huống độc lập:
+Two independent failure modes exist:
 
-- **ACK thất lạc:** server có thể commit, nhưng Java không biết.
-- **ACK đã nhận nhưng dữ liệu không sống sót qua sự cố:** mức write concern/replication/persistence được chọn có thể không bảo vệ trước failure model đã xảy ra.
+- **Lost ACK:** the server may have committed, while Java never learns of it.
+- **ACK received, data lost in a crash:** the chosen write concern/replication/persistence settings did not survive the realized failure mode.
 
-Ví dụ Redis trả `SET OK` nhưng tiến trình crash trước một lần fsync AOF theo cấu hình. MongoDB có thể ACK `w:1` trước khi ghi được bảo vệ ở majority. Cassandra consistency level xác định số replica trả lời, còn commit-log sync thuộc cấu hình lưu trữ. Neo4j commit database không đồng nghĩa payment bên ngoài đã commit.
+For example, Redis returns `SET OK`, then crashes before its scheduled AOF fsync. MongoDB may ACK `w:1` before writes replicate to a majority. Cassandra consistency levels determine replica responses, while commit-log sync follows storage configuration. A Neo4j database commit does not mean an external payment committed.
 
-Idempotency key **không thay thế durability**. Nếu cả marker và effect mất sau failover, request trước có thể được thực hiện lại khi client đã nhận một ACK. Cần xác định RPO/RTO, journaling, replication, backup và cách đối soát với hệ thống ngoài.
+Idempotency keys **do not replace durability**. If both marker and effect vanish after failover, a prior request may re-execute after the client already received an ACK. Align RPO/RTO, journaling, replication, backups, and external reconciliation.
 
-**Chỉ hứa kết quả ở mức bằng chứng thực tế hỗ trợ**, chứ không chuyển cấu hình “đã nhận lệnh” thành lời cam kết “đã lưu bền qua mọi thảm họa”.
+**Promise only what your actual evidence supports**—never market "command received" as "durable across every disaster."
 
+## 16. Observing and Handling Prolonged Unknown Operations
 
-## 16. Quan sát và xử lý những operation chưa rõ kết quả
+Returning `UNKNOWN` without lookup paths or reconciliation ownership leaves operations incomplete despite clean theoretical classification. Maintain metrics and investigative runbooks.
 
-Nếu hệ thống trả `UNKNOWN` nhưng không có cách tìm lại hoặc không ai chịu trách nhiệm đối soát, việc phân loại chính xác về mặt lý thuyết vẫn chưa đủ cho vận hành. Cần có metric và quy trình điều tra.
+| Metric | Meaning |
+|---|---|
+| `write_applied_total` | Confirmed completed operations by business type |
+| `write_rejected_total` | Definitively rejected operations, classified by reason |
+| `write_unknown_total` | Calls ending without a definitive client conclusion |
+| `pending_reconciliation` | Operations awaiting verification after HTTP request completion |
+| `reconciliation_latency_p95/p99` | Time from UNKNOWN to verified outcome |
+| `duplicate_request_total` | Repeated encounters of the same idempotency key |
+| `payload_key_conflict_total` | Same key reused with differing payloads |
+| `retry_attempts_total` | Retry load and failure causes |
+| `commit_timeout_total` | Timeouts during commit or write-concern wait |
+| `projection_lag` | Replica delay, kept separate from write failures |
+| `external_effect_unknown_total` | External side effects with uncertain completion state |
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| `write_applied_total` | Số operation được xác nhận hoàn tất theo loại nghiệp vụ |
-| `write_rejected_total` | Số operation bị từ chối dứt khoát, phân loại lý do |
-| `write_unknown_total` | Số lần client chưa nhận được kết luận |
-| `pending_reconciliation` | Số operation cần xác minh sau khi HTTP request kết thúc |
-| `reconciliation_latency_p95/p99` | Thời gian từ UNKNOWN đến kết quả đã xác minh |
-| `duplicate_request_total` | Số lần gặp lại cùng idempotency key |
-| `payload_key_conflict_total` | Số lần cùng key nhưng payload khác |
-| `retry_attempts_total` | Tải retry và nguyên nhân lỗi |
-| `commit_timeout_total` | Timeout ở giai đoạn commit hoặc write concern |
-| `projection_lag` | Độ trễ bản sao, không được gộp với thất bại ghi |
-| `external_effect_unknown_total` | Tác dụng ngoài kho chưa biết đã xảy ra chưa |
+Avoid placing raw `operationId`, `customerId`, monetary amounts, or personal data into high-cardinality metric labels. Store investigative identifiers in access-controlled logs/traces with proper retention; keep aggregate dashboard tags bounded (`command_type`, `error_class`, `adapter`).
 
-Tránh đưa toàn bộ `operationId`, `customerId`, số tiền hoặc dữ liệu cá nhân vào label metric có cardinality cao. Có thể lưu các giá trị cần đối soát trong hệ thống log/tracing có quyền truy cập và retention phù hợp; dashboard tổng hợp dùng các nhãn có số giá trị hữu hạn như `command_type`, `error_class`, `adapter`.
+### 16.1. Runbook for Long-Stuck Operations
 
-### 16.1. Runbook khi một thao tác bị treo lâu
+1. Verify `operationId`, tenant, command type, and input hash.
+2. Query the persisted operation receipt/ledger at the authoritative source.
+3. Inspect dispatch timestamps, driver errors, and failover events.
+4. If an APPLIED receipt exists: return the prior result; never re-execute the effect.
+5. If REJECTED evidence exists: close with the business rejection reason.
+6. If still UNKNOWN: preserve state, set a reconciliation deadline, track in a durable queue, or escalate on expiry.
+7. Check outbox and consumers to distinguish committed source state from lagging projections.
+8. For external side effects like payments, query the partner by idempotency key before compensating or retrying.
+9. Once resolved, record root cause and add regression fault tests.
 
-1. Xác minh `operationId`, tenant, loại command và hash đầu vào.
-2. Tra cứu persisted operation receipt/ledger ở nguồn có thẩm quyền.
-3. Kiểm tra timestamp/trace của lần gửi, lỗi driver và sự kiện failover.
-4. Nếu có receipt APPLIED: trả lại kết quả cũ, không thực thi effect lần hai.
-5. Nếu có chứng cứ REJECTED: kết thúc theo lý do nghiệp vụ.
-6. Nếu vẫn UNKNOWN: giữ trạng thái, đặt deadline đối soát, theo dõi tại hàng đợi bền hoặc chuyển vận hành khi quá hạn.
-7. Kiểm tra outbox và consumer để phân biệt state nguồn đã commit với projection chưa theo kịp.
-8. Nếu có tác dụng ngoài như thanh toán, tra cứu qua idempotency key phía đối tác trước khi quyết định bù trừ hoặc retry.
-9. Sau giải quyết, ghi nhận root cause và cập nhật test tình huống lỗi tương ứng.
+Never bulk-convert lingering UNKNOWN operations into FAILED at end of day; doing so erases traces of charges, reservations, or events that actually occurred.
 
-Không tự biến mọi operation còn UNKNOWN vào cuối ngày thành FAILED; điều đó có thể xóa dấu vết của các khoản tiền, reservation hoặc sự kiện đã xảy ra.
+## 17. Fault Injection: Intentionally Dropping ACKs After Commit
 
-## 17. Fault injection: cố ý làm mất ACK sau khi commit
+A "database returns error" test fails to exercise the most dangerous case: **the database commits, and the client loses the ACK**. Test pre-commit, in-commit, and post-commit boundaries.
 
-Một test “database trả lỗi” không mô phỏng trường hợp nguy hiểm nhất: **database đã commit nhưng client không nhận được ACK**. Cần kiểm thử cả ranh giới trước, trong và sau commit.
+### 17.1. Test Matrix
 
-### 17.1. Ma trận kiểm thử
+| ID | Scenario | Expected Outcome |
+|---|---|---|
+| E1 | Validation rejects before sending | REJECTED, no effect |
+| E2 | Stale version update, condition definitively rejected | Current command unapplied; inspect prior op if retrying |
+| E3 | Connection fails before confirming server receipt | Do not guess committed; classify per evidence |
+| E4 | Server commits, proxy drops ACK | UNKNOWN, reconciled to APPLIED, no duplicate effect |
+| E5 | Timeout waiting for replicas or commit | Do not assume entire write failed |
+| E6 | Retry same key and payload | At most one effect, identical receipt |
+| E7 | Retry same key with different payload | Conflict; new payload rejected |
+| E8 | Two concurrent requests with same operationId | Only one gains execution rights |
+| E9 | MongoDB write concern timeout / primary failover | Separate commit uncertainty from condition rejection |
+| E10 | Redis `INCRBY` succeeds, ACK lost | Marker-backed retry avoids double increment within durability guarantees |
+| E11 | Redis master failover, lagging replica receipt | Missing receipt not treated as unapplied |
+| E12 | Cassandra `WriteTimeout` at `LOCAL_QUORUM` | Do not infer zero replicas applied |
+| E13 | Cassandra LWT commits, retry sees `[applied]=false` | Do not conclude original intent failed from retry result |
+| E14 | Neo4j managed transaction callback re-runs | No duplicate emails or payments |
+| E15 | Outbox published, relay crashes before checkpoint | Consumer never applies event twice |
+| E16 | Projection lags behind source state | Never return FAILED from a single replica/cache read |
+| E17 | UNKNOWN exceeds HTTP deadline | Client receives lookup endpoint and durable reconciliation |
+| E18 | Receipt TTL expires earlier than retry window | Test exposes duplicate risk |
+| E19 | Source restored from older backup | Reconciliation rules exist against external service effects |
+| E20 | Compensating a committed effect | Dedicated compensating op with its own receipt and state |
 
-| ID | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| E1 | Validation từ chối trước khi gửi | REJECTED, không có effect |
-| E2 | Cập nhật version sai, điều kiện từ chối dứt khoát | Không áp dụng lệnh hiện tại; xác minh operation cũ nếu retry |
-| E3 | Kết nối lỗi trước khi xác nhận request có tới server | Không đoán đã commit; phân loại theo chứng cứ |
-| E4 | Server commit, ACK bị proxy bỏ | UNKNOWN rồi đối soát ra APPLIED, không lặp effect |
-| E5 | Timeout khi chờ replica hoặc commit | Không coi toàn bộ ghi thất bại |
-| E6 | Retry cùng key và cùng payload | Chỉ một hiệu ứng, cùng receipt |
-| E7 | Retry cùng key nhưng payload khác | Conflict, không xử lý payload mới |
-| E8 | Hai request đồng thời dùng cùng operationId | Chỉ một request sở hữu quyền thực thi effect |
-| E9 | MongoDB write concern timeout/primary failover | Phân biệt commit uncertainty với condition rejection |
-| E10 | Redis `INCRBY` thành công nhưng ACK mất | Retry có marker không tăng lần hai trong phạm vi durability đã cam kết |
-| E11 | Redis master chuyển vai trò, receipt replica chậm | Không coi receipt miss là bằng chứng không áp dụng |
-| E12 | Cassandra `WriteTimeout` tại `LOCAL_QUORUM` | Không suy không replica nào đã thực hiện |
-| E13 | Cassandra LWT commit, retry trả `[applied]=false` | Không kết luận ý định gốc thất bại chỉ dựa vào kết quả lần hai |
-| E14 | Neo4j managed transaction callback bị chạy lại | Không có email hoặc payment lặp |
-| E15 | Outbox publish xong nhưng relay crash trước checkpoint | Consumer không áp dụng event hai lần |
-| E16 | Projection chưa theo kịp trạng thái nguồn | Không trả FAILED từ một lần đọc ở replica/cache |
-| E17 | UNKNOWN kéo dài quá HTTP deadline | Client có đường tra cứu và durable reconciliation |
-| E18 | Receipt TTL hết sớm hơn cửa sổ retry | Test phát hiện nguy cơ duplicate |
-| E19 | Khôi phục nguồn từ backup cũ | Có quy tắc reconciliation với effect ở dịch vụ ngoài |
-| E20 | Bù trừ một effect đã commit | Operation bù riêng có receipt và trạng thái rõ |
+Perform fault injection only in authorized environments using synthetic data, proxies, or controlled hooks. Never disrupt production databases to practice error handling.
 
-Chỉ thực hiện fault injection trên môi trường được phép, dùng dữ liệu giả, proxy hoặc các điểm injection có kiểm soát. Không chủ động làm gián đoạn database production để thực hành.
+### 17.2. Independent Reconciliation Ledger
 
-### 17.2. Lập sổ đối soát độc lập
-
-Ví dụ các lệnh thử nghiệm:
+Example test tracking log:
 
 ```text
 operationId  expectedEffect   clientObserved
@@ -799,87 +797,87 @@ OP-103       deliver S-103    TIMEOUT
 OP-104       deliver S-104    REJECTED
 ```
 
-Sau khi khôi phục, so sánh:
+After recovery, verify:
 
-- Có bao nhiêu operation thực sự đã commit ở nguồn có thẩm quyền?
-- Bao nhiêu TIMEOUT tương ứng với APPLIED?
-- Có operation nào gây **hai hiệu ứng nghiệp vụ** không?
-- Có command nào bị đánh dấu FAILED vì đọc replica cũ không?
-- Có thao tác không được đối soát chỉ vì HTTP request đã đóng không?
-- Những event/projection nào đang chờ xử lý và mất bao lâu để hội tụ?
-- Hệ thống có giữ bất biến tồn kho, thanh toán và quyền truy cập không?
+- How many operations actually committed in the authoritative source?
+- How many TIMEOUTs correspond to APPLIED?
+- Did any operation cause **two business effects**?
+- Was any command marked FAILED due to reading a stale replica?
+- Were any operations left unreconciled merely because the HTTP connection closed?
+- Which events/projections remain pending and how long until convergence?
+- Did inventory, payment, and access-control invariants hold?
 
-Test chỉ đếm số HTTP 200 là không đủ. Quan sát **trạng thái cuối ở nguồn**, biên nhận từng operation và sự phù hợp giữa các hệ thống.
+Counting HTTP 200 responses is insufficient. Inspect **final source state**, per-operation receipts, and cross-store consistency.
 
-### 17.3. Ngăn retry storm khi failover
+### 17.3. Preventing Retry Storms During Failover
 
-Giả sử 500 request đồng thời đều timeout, rồi mỗi request tự động retry ba lần ở nhiều tầng. Cluster đang phục hồi có thể phải xử lý hàng nghìn attempt và truy vấn đối soát.
+Suppose 500 concurrent requests time out, and each automatically retries three times across multiple layers. A recovering cluster can immediately face thousands of attempts and reconciliation reads.
 
-Kiểm tra deadline đầu cuối, giới hạn retry, backoff/jitter, hàng đợi, bulkhead/circuit breaker nếu phù hợp. Nếu hết deadline, nên trả trạng thái trung thực và giao việc đối soát cho workflow bền, không giữ HTTP connection mở vô hạn.
+Enforce end-to-end deadlines, retry caps, backoff/jitter, queues, and bulkheads/circuit breakers where appropriate. When a deadline expires, return an honest status and hand reconciliation to a durable workflow instead of holding HTTP connections open indefinitely.
 
-## 18. Những anti-pattern phổ biến
+## 18. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| `catch (Exception) { return false; }` | Timeout sau commit bị gọi là thất bại | Trả APPLIED/REJECTED/INDETERMINATE riêng |
-| Retry tạo requestId mới | Một ý định có thể gây nhiều hiệu ứng | Giữ idempotency key và payload ổn định |
-| Chỉ lưu key ở bộ nhớ JVM | Restart hoặc nhiều instance làm mất trạng thái | Persist key tại nguồn đủ bền |
-| Marker và effect là hai lệnh rời | Crash giữa chừng tạo bất nhất | Transaction/atomic scope hoặc workflow đối soát |
-| GET từ Redis cache để xác minh ghi MongoDB | Cache lag khiến false failure | Đọc receipt ở nguồn có thẩm quyền |
-| Duplicate key luôn trả 409 | Retry hợp lệ bị coi là lỗi | Kiểm tra request hash và receipt |
-| LWT `[applied]=false` nghĩa là chưa từng commit | Retry sau commit có thể trả false | Tra cứu operation trước |
-| Retry Redis `INCR` tự do | Counter tăng nhiều lần | Script/idempotency và persistence thích hợp |
-| Gọi payment trong Neo4j callback | Callback có thể chạy lại | Outbox và payment idempotency |
-| Gửi email trước commit nguồn | Email tới dù dữ liệu chưa có | Ghi nguồn rồi phát event bền |
-| `202` mà không lưu operation | Client không thể đối soát | Durable status record và status endpoint |
-| Receipt TTL quá ngắn | Retry muộn thực thi lại effect | Retention theo hợp đồng nghiệp vụ |
-| Coi batch là all-or-nothing mặc định | Bỏ qua các thao tác đã áp dụng | Đối soát từng mục/sub-operation |
-| Retry vô hạn vì “lỗi tạm thời” | Retry storm, nghẽn database | Deadline, retry budget, backoff và giới hạn tải |
+| Anti-Pattern | Consequence | Fix |
+|---|---|---|
+| `catch (Exception) { return false; }` | Post-commit timeouts reported as failures | Return APPLIED/REJECTED/INDETERMINATE explicitly |
+| Retries generate new requestIds | One intent causes multiple effects | Keep idempotency key and payload stable |
+| Storing keys only in JVM memory | Restarts or multiple instances lose state | Persist keys in a suitably durable store |
+| Separate commands for marker and effect | Mid-flight crashes cause inconsistency | Same transaction/atomic scope or reconciliation workflow |
+| Redis cache GET used to verify MongoDB write | Cache lag causes false failures | Read receipts from the authoritative source |
+| Mapping every duplicate key to 409 | Valid retries treated as errors | Check request hash and receipt |
+| Treating LWT `[applied]=false` as never committed | Retry after commit returns false | Inspect operation first |
+| Blindly retrying Redis `INCR` | Counter increments multiple times | Scripts/idempotency and adequate persistence |
+| Calling payments inside Neo4j callbacks | Callback re-runs charge twice | Outbox and payment idempotency |
+| Sending email before source commit | Email arrives despite absent data | Commit source first, then publish durable event |
+| Returning `202` without persisting the operation | Client cannot reconcile | Durable status record and status endpoint |
+| Overly short receipt TTL | Late retries re-execute effects | Align retention with business contract |
+| Assuming batches are always all-or-nothing | Applied items get ignored | Reconcile per item/sub-operation |
+| Infinite retries on "transient errors" | Retry storms, database congestion | Deadlines, retry budgets, backoff, and load limits |
 
-## 19. Bài thực hành: hai lần timeout khi xác nhận giao hàng
+## 19. Hands-On Exercise: Double Timeout During Delivery Confirmation
 
-Một dịch vụ Java dùng MongoDB làm nguồn có thẩm quyền lưu shipment; Cassandra giữ lịch sử sự kiện, Redis cache màn hình, Neo4j giữ graph tuyến vận chuyển. Sau khi xác nhận giao thành công, dịch vụ gọi hệ thống tính thưởng ngoài ứng dụng.
+A Java service uses MongoDB as the authoritative shipment store; Cassandra stores event history, Redis caches UI state, and Neo4j maintains shipping route graphs. Upon confirming delivery, the service calls an external rewards system.
 
-Diễn biến:
+Sequence of events:
 
-1. Nhân viên gửi `operationId=OP-501`, `shipmentId=S-501`, `expectedVersion=12`.
-2. MongoDB commit trạng thái giao hàng `version=13`, nhưng ACK tới Java bị mất.
-3. Người dùng bấm “Xác nhận” lần nữa với cùng operationId.
-4. Redis vẫn giữ bản `version=12`.
-5. Consumer Neo4j chưa áp dụng event; Cassandra có thể đã nhận event.
-6. Dịch vụ thưởng có thể đã nhận yêu cầu từ attempt đầu nhưng phản hồi cũng bị mất.
+1. An operator submits `operationId=OP-501`, `shipmentId=S-501`, `expectedVersion=12`.
+2. MongoDB commits delivery state `version=13`, but the ACK to Java is lost.
+3. The user clicks "Confirm" again using the same operationId.
+4. Redis still holds `version=12`.
+5. The Neo4j consumer has not yet applied the event; Cassandra may have received it.
+6. The rewards service may have received the first attempt's call, though its response was also lost.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định kết quả của lần đầu **theo góc nhìn Java** và phân biệt với thực tế nguồn MongoDB đã commit.
-2. Thiết kế operation record gồm `operationId`, request hash, shipment ID, committed version, trạng thái workflow và thời điểm cập nhật.
-3. Viết Java interface cho `submitDelivery` và `inspectOperation` có nhánh kết quả rõ.
-4. Giải thích cách đảm bảo hai attempt cùng OP-501 không phát hai event hoặc tính thưởng hai lần.
-5. Chỉ ra nguồn đọc đúng để đối soát; vì sao Redis version 12 không chứng minh lần ghi thất bại?
-6. Thiết kế outbox/consumer idempotent cho Cassandra và Neo4j.
-7. Đề xuất phản hồi HTTP nếu chưa có kết luận cuối và cơ chế tra cứu operation.
-8. Lập ít nhất tám test case gồm mất ACK, retry đồng thời, key khác payload, failover, projection lag và lỗi cổng thưởng.
-9. Nếu bên thanh toán đã xử lý nhưng ACK mất, làm sao kiểm tra kết quả bằng cùng idempotency key thay vì gửi một lệnh mới?
+1. Determine the outcome of the first attempt **from Java's perspective**, contrasting it with the committed MongoDB truth.
+2. Design an operation record storing `operationId`, request hash, shipment ID, committed version, workflow state, and updated timestamp.
+3. Write Java interfaces for `submitDelivery` and `inspectOperation` with explicit outcome branches.
+4. Explain how to guarantee two attempts with OP-501 never emit two events or grant rewards twice.
+5. Identify the correct source to read for reconciliation; why doesn't Redis version 12 prove the write failed?
+6. Design an idempotent outbox/consumer pipeline for Cassandra and Neo4j.
+7. Propose an HTTP response when no final conclusion is available yet, alongside an operation lookup mechanism.
+8. Design at least eight test cases covering lost ACK, concurrent retry, same key/different payload, failover, projection lag, and rewards gateway failure.
+9. If the payment/rewards side already processed the call yet lost its ACK, how do you verify the result using the same idempotency key rather than sending a new command?
 
-**Tiêu chí đánh giá:** lời giải phải phân biệt bằng chứng đã commit, bằng chứng bị từ chối và kết quả chưa rõ; định nghĩa ranh giới nguyên tử; mô tả retry/đối soát cụ thể chứ không dựa vào suy đoán từ timeout.
+**Evaluation criteria:** solutions must separate commit evidence, rejection evidence, and indeterminate state; define atomic boundaries; and specify concrete retry/reconciliation flows instead of guessing from timeouts.
 
-## 20. Checklist cho ứng dụng Java truy cập NoSQL
+## 20. Checklist for Java Applications Accessing NoSQL
 
-Trước khi triển khai command có side effect, xác nhận:
+Before deploying commands with side effects, verify:
 
-1. Có ba kết quả riêng: **APPLIED**, **REJECTED có căn cứ**, **UNKNOWN_OUTCOME**.
-2. Lỗi validation trước gửi, xung đột, lỗi giao tiếp, write timeout và lỗi commit được phân loại theo bằng chứng.
-3. Cùng ý định luôn dùng cùng operationId và payload; key khác payload bị từ chối.
-4. Receipt/marker cùng effect được bảo vệ bằng transaction, atomic scope hoặc workflow có đối soát.
-5. Có đường tra cứu operationId ở nguồn đủ nhất quán; không suy từ replica/cache miss.
-6. Đã hiểu MongoDB write concern và commit, Redis command/persistence, Cassandra CL/LWT, Neo4j managed transactions.
-7. Retry có deadline, số lần, backoff/jitter và cơ chế ngăn dồn tải.
-8. Side effect ngoài database không nằm trong callback có thể retry nếu không có idempotency.
-9. Outbox, consumer và projection có checkpoint, version và cách chống lặp.
-10. HTTP phản ánh trung thực trạng thái; `202` chỉ khi operation được nhận/theo dõi, `504` không có nghĩa chắc chắn không commit.
-11. Có log, metric và runbook cho UNKNOWN kéo dài.
-12. Có bài test **server commit rồi ACK thất lạc** và bài test cùng key gọi đồng thời.
-13. Có chính sách retention/durability cho operation receipt dài hơn cửa sổ retry.
-14. Đã xác nhận các bất biến nghiệp vụ sau crash, failover, replica lag và restore.
+1. Three distinct outcomes exist: **APPLIED**, **definitive REJECTED**, **UNKNOWN_OUTCOME**.
+2. Pre-send validation, conflicts, transport failures, write timeouts, and commit errors are classified by evidence.
+3. The same intent always reuses the same `operationId` and payload; mismatched payloads are rejected.
+4. Receipts/markers and business effects are guarded by a transaction, atomic scope, or reconcilable workflow.
+5. An `operationId` lookup path exists at a consistent source; never infer from replica/cache misses.
+6. Team understands MongoDB write concern/commits, Redis commands/persistence, Cassandra CL/LWT, and Neo4j managed transactions.
+7. Retries enforce deadlines, attempt limits, backoff/jitter, and overload protections.
+8. External non-idempotent side effects never sit inside retryable callbacks.
+9. Outbox, consumers, and projections maintain checkpoints, versions, and deduplication.
+10. HTTP status reflects reality; `202` is used only for accepted/tracked work, and `504` never asserts non-commit.
+11. Logs, metrics, and runbooks exist for prolonged UNKNOWN states.
+12. Tests cover **server commit + lost ACK** and concurrent duplicate-key submissions.
+13. Receipt retention/durability exceeds the retry window.
+14. Business invariants hold across crashes, failovers, replica lag, and backup restores.
 
-**Kết luận:** một lần gọi database bị lỗi và một thao tác nghiệp vụ không được thực hiện là **hai điều khác nhau**. Khi không có bằng chứng chắc chắn, trạng thái đúng là **chưa biết đã hoàn tất hay chưa**, không phải “thất bại”. Thiết kế bền vững giữ nguyên định danh ý định, bảo vệ hiệu ứng và biên nhận, đối soát từ nguồn có thẩm quyền và không lặp tác dụng nghiệp vụ chỉ vì một phản hồi đã bị mất.
+**Conclusion:** A failed database call and an unexecuted business operation are **two different things**. Without definitive proof, the accurate status is **unknown completion**, not "failed." Resilient designs preserve intent identifiers, guard effects alongside receipts, reconcile from authoritative sources, and never duplicate business side effects just because a response went missing.

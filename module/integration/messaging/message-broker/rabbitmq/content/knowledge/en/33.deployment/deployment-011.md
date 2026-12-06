@@ -1,23 +1,23 @@
-# Kiểm tra sau triển khai bằng gửi nhận và xác minh dữ liệu
+# Post-Deployment Verification via Messaging Round Trips and Data Validation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế **post-deployment verification** cho RabbitMQ theo bốn tầng: node/cluster khỏe, topology và quyền đúng, **gửi–nhận message thật**, kết quả nghiệp vụ được **commit và đối soát**.
-2. Phân biệt TCP listener, health endpoint, publisher confirm, mandatory return, consumer acknowledgement và **business success**; không dùng một chỉ báo thay cho các chỉ báo khác.
-3. Viết **canary/smoke test** bằng RabbitMQ Java Client với `messageId`, `correlationId`, checksum SHA-256, persistent delivery, publisher confirms, mandatory returns, consumer manual ACK và timeout hữu hạn.
-4. Tích hợp kiểm chứng trong Spring AMQP, kiểm tra deserialize/schema, idempotency và transaction commit; phát hiện sai exchange, routing key, binding, virtual host, queue type và quyền ACL.
-5. Kiểm tra quorum/cluster membership, retry/DLX/parking, message TTL, disk/memory alarm, backlog và quan sát từ Prometheus, tránh gây ảnh hưởng tới dữ liệu thật.
-6. Xây dựng các **deployment gates**, cách ra quyết định **GO/NO-GO**, rollback/roll-forward, đối soát event IDs và báo cáo kiểm chứng lặp lại được.
+1. Design **post-deployment verification** for RabbitMQ across four layers: healthy node/cluster, accurate topology and permissions, **real message publish–consume**, and **committed, reconciled business outcomes**.
+2. Distinguish TCP listeners, health endpoints, publisher confirms, mandatory returns, consumer acknowledgements, and **business success**; never substitute one signal for the others.
+3. Write a **canary/smoke test** with the RabbitMQ Java Client using `messageId`, `correlationId`, SHA-256 checksums, persistent delivery, publisher confirms, mandatory returns, manual consumer ACK, and bounded timeouts.
+4. Integrate verification into Spring AMQP, checking deserialization/schemas, idempotency, and transaction commits; catch wrong exchanges, routing keys, bindings, virtual hosts, queue types, and ACL permissions.
+5. Verify quorum/cluster membership, retry/DLX/parking, message TTL, disk/memory alarms, backlogs, and Prometheus metrics without corrupting live production data.
+6. Build **deployment gates**, **GO/NO-GO** decision rules, rollback/roll-forward plans, event ID reconciliation, and repeatable verification reports.
 
-Đây là bài thuộc chương **Triển khai** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ qua exchange, queue, binding, routing bằng Java hoặc Spring AMQP; thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Deployment** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: building asynchronous messaging systems with RabbitMQ using exchanges, queues, bindings, and routing in Java or Spring AMQP; practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-> **Nguyên tắc trọng tâm:** “RabbitMQ đang chạy” **không đồng nghĩa** “ứng dụng gửi–nhận đúng và dữ liệu đã được xử lý”. Chỉ đánh dấu triển khai thành công khi có **bằng chứng cho từng ranh giới trách nhiệm**, từ người phát sự kiện, qua broker, đến consumer và trạng thái bền vững tại đích.
+> **Core principle:** "RabbitMQ is running" **does not equal** "the app sends and receives properly and data was processed." Mark a deployment successful only when you have **evidence at every responsibility boundary**—from the event producer, through the broker, to the consumer and durable destination state.
 
-## 1. Sau triển khai, ta đang kiểm chứng điều gì?
+## 1. After Deployment, What Are We Actually Verifying?
 
-Giả sử hệ thống Orders phát `OrderCreated` vào exchange, RabbitMQ route sang quorum queue `inventory.orders.q` và Inventory consumer cập nhật database:
+Suppose Orders emits `OrderCreated` to an exchange, RabbitMQ routes it to quorum queue `inventory.orders.q`, and the Inventory consumer updates its database:
 
 ~~~mermaid
 flowchart LR
@@ -26,76 +26,76 @@ flowchart LR
     Q --> C["Inventory consumer"]
     C --> DB[("Inventory DB")]
     O -. "publisher confirm" .-> X
-    C -. "manual/AUTO ACK sau commit" .-> Q
+    C -. "manual/AUTO ACK after commit" .-> Q
     Q -->|"reject / DLX"| D[("inventory.orders.parking.q")]
 ~~~
 
-Một lượt kiểm tra chỉ ping broker có thể bỏ sót tất cả các lỗi sau:
+A check that merely pings the broker misses all of these failures:
 
-- Exchange tồn tại nhưng **binding thiếu** hoặc routing key sai.
-- Producer kết nối tới **vhost nhầm** và publish thành công vào topology khác.
-- Queue bị khai báo **classic** trong khi kế hoạch yêu cầu **quorum**.
-- Tài khoản producer có quyền kết nối nhưng **không có write** trên exchange.
-- Producer nhận publisher confirm ACK cho message **không route vào queue nào**.
-- Consumer nhận message nhưng không deserialize được JSON/schema mới.
-- Consumer chạy nhưng database transaction **rollback** hoặc business effect chưa commit.
-- Message được ACK quá sớm, mất khi consumer chết.
-- Retry/DLX bị cấu hình sai, sự kiện lỗi bị **drop** không lưu vào parking.
-- Một quorum queue có ba members trên giấy nhưng một số replica đang offline hoặc chưa bắt kịp.
-- Disk/memory alarm làm publisher bị block dù REST health endpoint còn trả thành công.
+- The exchange exists yet the **binding is missing** or has the wrong routing key.
+- The producer connects to the **wrong vhost** and publishes into a different topology.
+- The queue was declared **classic** when the plan required **quorum**.
+- The producer account can connect yet lacks **`write`** on the exchange.
+- The producer receives a publisher confirm ACK for a message **routed to zero queues**.
+- The consumer receives the message yet fails to deserialize the new JSON/schema.
+- The consumer runs yet its database transaction **rolls back** or business effects never commit.
+- Messages are ACKed too early and lost if the consumer crashes.
+- Retry/DLX is misconfigured so failed events are **dropped** instead of reaching parking.
+- A quorum queue claims three members on paper while one or more replicas are offline or lagging.
+- A disk/memory alarm blocks publishers even while REST health endpoints still return 200.
 
-### Bốn tầng xác minh
+### Four Verification Layers
 
-| Tầng | Kiểm tra | Bằng chứng cần có | **Không chứng minh được** |
+| Layer | Checks | Required Evidence | **Does Not Prove** |
 | --- | --- | --- | --- |
-| **L1: Node/cluster** | Broker running, AMQP listener, resource alarms, vhost | CLI/HTTP health, alarm trạng thái | Binding/consumer/DB đúng |
-| **L2: Topology và bảo mật** | Vhost, exchange, queue, binding, queue type, DLX, ACL | Definitions/runtime checks và broker metadata | Message đã được route/consume thật |
-| **L3: Transport E2E** | Publish → route → consumer nhận → ACK | Canary ID, publisher confirm, no return, checksum match | Business transaction ở consumer production đã commit |
-| **L4: Business E2E** | Outbox → broker → consumer → durable DB commit | Event ID xuất hiện đúng một lần ở business state, reconciliation | Những event khác ngoài phạm vi test chắc chắn đều đúng |
+| **L1: Node/cluster** | Broker running, AMQP listener, resource alarms, vhosts | CLI/HTTP health, alarm states | Correct bindings/consumers/DB |
+| **L2: Topology & security** | Vhost, exchanges, queues, bindings, queue types, DLX, ACLs | Definitions/runtime checks and broker metadata | Messages actually routed/consumed |
+| **L3: Transport E2E** | Publish → route → consumer receives → ACK | Canary ID, publisher confirm, no return, checksum match | Production consumer business transaction committed |
+| **L4: Business E2E** | Outbox → broker → consumer → durable DB commit | Event ID appears once in business state, reconciled | Every other event outside test scope is guaranteed fine |
 
-**L1–L3 là điều kiện cần, không thay cho L4.** Một canary chạy trên queue riêng chứng minh môi trường gửi–nhận **canary path** hoạt động; nó không tự kiểm thử exchange/binding/consumer business thật. Muốn xác nhận logic deploy, cần chạy thêm **business synthetic transaction** trên luồng thật đã được thiết kế an toàn.
+**L1–L3 are necessary, not substitutes for L4.** A canary on a dedicated queue proves the **canary transport path** works; it does not test production exchanges, bindings, or consumer business logic. To validate deployed app logic, also run a **business synthetic transaction** through a safely designed real path.
 
-## 2. Chốt tiêu chí GO/NO-GO trước khi triển khai
+## 2. Lock In GO/NO-GO Criteria Before Deploying
 
-Không nên triển khai xong mới quyết định “được coi là pass nếu thấy queue rỗng”. Lập hợp đồng nghiệm thu:
+Never wait until after deployment to decide "it passes if the queue looks empty." Write the acceptance contract upfront:
 
-| Hạng mục | Điều kiện PASS tối thiểu |
+| Criterion | Minimum PASS Condition |
 | --- | --- |
-| Broker readiness | Các nodes trong phạm vi rollout chạy đúng phiên bản, AMQP listener sẵn sàng, không có alarm bất thường |
-| Topology | Vhost, exchanges, queues, bindings, arguments, policies đúng bản thiết kế |
-| Bảo mật | Producer/consumer đăng nhập đúng identity, write/read chỉ trên tài nguyên cho phép |
-| Canary transport | Publish một message unique `eventId`, nhận confirm ACK, **không có mandatory return**, queue đích nhận đúng bytes/properties |
-| Consumer ACK | ACK chỉ sau khi validate/process thành công; message được xem là hoàn tất ở queue |
-| Business completion | Transaction ở đích đã **commit**; kết quả truy vấn theo eventId và business key khớp |
-| Integrity | Checksum/schema/correlation/eventId đúng, không có unexpected messages hay duplicate business effects |
-| Retry/DLX | Negative case đi đúng retry/parking path, không requeue vô tận hoặc drop không mong muốn |
-| Quorum | Members/leader/majority healthy theo thiết kế HA |
-| SLO | End-to-end latency, publish confirms, lag/backlog trong ngưỡng đã chốt |
-| Phục hồi | Có sẵn rollback/roll-forward plan, giữ lại khả năng xử lý các event đã được chấp nhận |
+| Broker readiness | In-scope nodes run the target version, AMQP listeners ready, zero abnormal alarms |
+| Topology | Vhosts, exchanges, queues, bindings, arguments, and policies match design |
+| Security | Producers/consumers sign in with intended identities; write/read scoped strictly to permitted resources |
+| Canary transport | Publish unique `eventId`, receive confirm ACK, **zero mandatory returns**, target queue receives exact bytes/properties |
+| Consumer ACK | ACK occurs only after valid processing; message marked done on queue |
+| Business completion | Destination transaction **committed**; query by `eventId` and business key matches |
+| Integrity | Checksum/schema/correlation/`eventId` match; zero unexpected messages or duplicate business effects |
+| Retry/DLX | Negative case enters intended retry/parking path without infinite requeues or silent drops |
+| Quorum | Members/leader/majority healthy per HA design |
+| SLO | End-to-end latency, publish confirms, and lag/backlog within agreed bounds |
+| Recovery | Rollback/roll-forward plan ready, preserving ability to process accepted events |
 
-Một chính sách ví dụ:
+Example policy:
 
 ~~~text
 GO:
-  L1 + L2 + L3 + L4 đều PASS
-  Không có critical alarm, missing confirmed event hoặc schema mismatch
-  P95 E2E canary và real-synthetic nằm dưới SLO
+  L1 + L2 + L3 + L4 all PASS
+  Zero critical alarms, missing confirmed events, or schema mismatches
+  P95 E2E canary and real-synthetic latencies within SLO
 
 NO-GO:
-  Bất kỳ verify bắt buộc nào FAIL hoặc UNKNOWN sau timeout
-  Có message vào sai queue/vhost, publisher returned/unconfirmed
-  Consumer commit thất bại hoặc không chứng minh được kết quả
-  Có nguy cơ mất message chưa đối soát
+  Any mandatory check is FAIL or UNKNOWN after timeout
+  Message landed in wrong queue/vhost, publisher returned/unconfirmed
+  Consumer commit failed or outcome unproven
+  Risk of unreconciled message loss
 ~~~
 
-Với canary, “không thấy message trong 15 giây” là **FAIL/TIMEOUT** theo chính sách thử, không phải bằng chứng message đã mất. Trạng thái cuối của message có thể là pending/retry/unroutable/đã bị một consumer khác nhận; phải điều tra và đối soát trước khi retry hoặc rollback.
+For the canary, "message unseen after 15 seconds" is a **FAIL/TIMEOUT** per test policy—not proof the message vanished. Its final state could be pending, retrying, unroutable, or grabbed by another consumer; investigate and reconcile before retrying or rolling back.
 
-## 3. Preflight: kiểm tra node, cluster, listener, alarm
+## 3. Preflight: Checking Nodes, Cluster, Listeners, and Alarms
 
-### 3.1. Các cấp health check chính thức
+### 3.1. Official Health Check Levels
 
 ~~~bash
-# Chạy trên RabbitMQ node/host được phép quản trị.
+# Run on an authorized RabbitMQ node/host.
 rabbitmq-diagnostics -q ping
 rabbitmq-diagnostics -q status
 rabbitmq-diagnostics -q check_running
@@ -104,55 +104,55 @@ rabbitmq-diagnostics -q check_virtual_hosts
 rabbitmq-diagnostics cluster_status
 ~~~
 
-Đọc từng bước:
+Step by step:
 
-- `ping`: Erlang runtime tồn tại, CLI có khả năng kết nối/xác thực đến node.
-- `status`: thông tin chi tiết node, resource statistics.
-- `check_running`: ứng dụng RabbitMQ đang chạy (không stop/pause).
-- `check_local_alarms`: không có resource alarms **trên node ấy**; cần xét thêm các nodes còn lại.
-- `check_virtual_hosts`: kiểm tra trạng thái các vhosts.
-- `cluster_status`: các nodes, mạng Erlang và tổng quan cluster.
+- `ping`: Erlang runtime is alive and CLI can connect/authenticate to the node.
+- `status`: detailed node info and resource stats.
+- `check_running`: the RabbitMQ application is running (not stopped/paused).
+- `check_local_alarms`: zero resource alarms **on that node**; inspect remaining nodes too.
+- `check_virtual_hosts`: checks vhost status.
+- `cluster_status`: cluster nodes, Erlang mesh, and cluster overview.
 
-**Không gộp các lệnh thành một bằng chứng cho thấy message được xử lý:** ngay cả khi tất cả trả exit code 0, producer vẫn có thể sai routing key hoặc consumer không truy cập được DB.
+**Never treat these commands combined as proof messages are processed:** even when all exit 0, a producer may have the wrong routing key or a consumer may lack DB access.
 
-### 3.2. Health qua Management HTTP API
+### 3.2. Health via the Management HTTP API
 
-Nếu bật `rabbitmq_management`, RabbitMQ có endpoint:
+When `rabbitmq_management` is enabled, RabbitMQ exposes:
 
 ~~~http
 GET /api/health/checks/ready-to-serve-clients
 ~~~
 
-Endpoint này trả `200` khi node phù hợp để phục vụ clients theo tổ hợp readiness checks (node in-service, AMQP/AMQPS listener và connection limit); trả `503` khi không đạt. Nó **không thực hiện consumer/producer business round trip**.
+This endpoint returns `200` when the node passes readiness checks (node in service, AMQP/AMQPS listeners up, under connection limits) and `503` otherwise. It **does not exercise consumer/producer business round trips**.
 
 ~~~bash
-# Trong môi trường đã bật HTTPS và xác thực cho Management API:
-# Chỉ minh họa endpoint, không lưu password trong lệnh.
+# In an environment with HTTPS and auth enabled for Management API:
+# Illustrates endpoint only; never embed passwords in commands.
 curl --fail-with-body --silent --show-error \
   --user "$RMQ_MONITOR_USER" \
   "https://rabbit-node.internal:15671/api/health/checks/ready-to-serve-clients"
 ~~~
 
-`curl --user "$RMQ_MONITOR_USER"` có thể yêu cầu nhập password tương tác tùy môi trường; trong CI nên dùng secret injection phù hợp và tránh in credentials. Không bật HTTP plaintext trên Internet chỉ để chạy health check.
+`curl --user "$RMQ_MONITOR_USER"` may prompt interactively depending on environment; in CI use proper secret injection and avoid printing credentials. Never turn on plaintext HTTP over the Internet just to poll a health check.
 
-**Tránh endpoint cũ:** `GET /api/aliveness-test` đã deprecated và thành no-op trên RabbitMQ hiện đại; `rabbitmqctl node_health_check` cũng không phù hợp làm phép thử giao dịch. Sử dụng health checks cụ thể và **canary do ứng dụng kiểm soát**.
+**Avoid deprecated endpoints:** `GET /api/aliveness-test` is deprecated and a no-op in modern RabbitMQ; `rabbitmqctl node_health_check` is likewise unsuitable as a transactional test. Use targeted health checks and an **application-controlled canary**.
 
-### 3.3. Phạm vi phải có cả mọi node liên quan
+### 3.3. Scope Must Cover Every Relevant Node
 
-| Hạng mục | Cần kiểm chứng trên đâu? |
+| Item | Where to Verify |
 | --- | --- |
-| Liveness/readiness broker | Từng node đang rollout, và các nodes liên quan trong cluster |
-| Listener TCP/AMQPS | Endpoint mà **client thực tế** dùng, gồm load balancer/DNS |
-| Disk/memory alarms | Các nodes trong cluster, nhất là nodes chứa replicas |
-| Quorum queue | Leader **và** các members/followers; majority hoạt động |
-| Client authentication | Chính URI/vhost/TLS cert/username producer và consumer đang dùng |
-| Business transaction | Ứng dụng mới triển khai **và** DB/service downstream thật |
+| Broker liveness/readiness | Every node in rollout scope and peer cluster nodes |
+| TCP/AMQPS listener | Exact endpoint **real clients** use, including load balancer/DNS |
+| Disk/memory alarms | Cluster nodes, especially nodes hosting replicas |
+| Quorum queues | Leader **and** followers/members; active majority |
+| Client authentication | Exact URI/vhost/TLS cert/usernames used by producers and consumers |
+| Business transaction | Newly deployed app **and** real downstream DB/service |
 
-Một Kubernetes readiness probe chỉ nhìn `localhost:5672` có thể pass dù TLS proxy, NetworkPolicy hoặc broker vhost credentials mà ứng dụng sử dụng đang sai. **Để đo path thực tế**, chạy một canary kết nối từ cùng network context/identity tương đương ứng dụng triển khai.
+A Kubernetes readiness probe checking only `localhost:5672` can pass even while a TLS proxy, NetworkPolicy, or app vhost credential is broken. **To verify the real path**, run the canary from the same network context and identity as the deployed app.
 
-## 4. Kiểm tra topology và quyền trước khi gửi canary
+## 4. Verifying Topology and Permissions Before Sending the Canary
 
-### 4.1. Những thành phần cần so sánh với manifest
+### 4.1. What to Compare Against Manifests
 
 ~~~mermaid
 flowchart LR
@@ -164,17 +164,17 @@ flowchart LR
     D --> PQ[("inventory.parking.q")]
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. `vhost` đúng; production vhost `/orders` khác `/`. URI AMQP có virtual host path phải encode đúng (`/%2F` cho vhost tên `/`).
-2. Exchange đúng **tên, loại** (direct/topic/fanout/headers), durable và alternate-exchange nếu cần.
-3. Queue đúng type (**classic/quorum/stream**), durable, arguments và thuộc đúng vhost.
-4. Binding đúng source, destination, routing key/pattern. Một chữ sai có thể làm publisher returned.
-5. Permissions đúng: producer có **write** trên exchange, consumer có **read** trên queue, provisioner có quyền configure/bind theo nhu cầu.
-6. DLX, message TTL, delivery limit, overflow policy có chủ đích; không vô tình để `drop-head` cho critical events.
-7. Queue consumers count và trạng thái application; **có consumer** không có nghĩa consumer xử lý/commit thành công.
+1. Exact `vhost`; production `/orders` is distinct from `/`. AMQP URIs with virtual host paths must be percent-encoded properly (`/%2F` for vhost `/`).
+2. Exchange **name, type** (direct/topic/fanout/headers), durable flag, and alternate-exchange if used.
+3. Queue **type** (**classic/quorum/stream**), durability, arguments, and vhost.
+4. Bindings: source, destination, routing key/pattern. One wrong character triggers mandatory returns.
+5. Permissions: producer holds **`write`** on exchange, consumer holds **`read`** on queue, provisioner holds configure/bind as required.
+6. DLX, message TTL, delivery limit, and overflow policies are intentional—never leave `drop-head` silently on critical events.
+7. Queue consumer count and app state; **having consumers** does not guarantee they are processing/committing cleanly.
 
-Ví dụ các lệnh tham khảo trên broker:
+Reference broker commands:
 
 ~~~bash
 rabbitmqctl list_vhosts name
@@ -186,33 +186,33 @@ rabbitmqctl list_permissions -p /orders
 rabbitmq-diagnostics cluster_status
 ~~~
 
-**Lưu ý:** output cấp broker chỉ xác nhận **metadata và trạng thái tại thời điểm đọc**. Trong lúc deploy, rollout còn có thể đổi policies/bindings hoặc consumers reconnect; sau khi topology ổn định vẫn phải chạy thử gửi–nhận thật.
+**Note:** broker CLI output confirms **metadata and state at the moment of inspection**. During deployments, rollouts may still change policies/bindings or reconnect consumers; always run live publish–consume checks once topology settles.
 
-### 4.2. Quorum queue không chỉ là tên chứa chữ “quorum”
+### 4.2. A Quorum Queue Is Not Just the Word "quorum" in Its Name
 
 ~~~bash
 rabbitmq-queues quorum_status -p /orders inventory.orders.q
 ~~~
 
-Kiểm tra leader, số members, trạng thái từng replica, node nào hiện diện và majority. `x-quorum-initial-group-size=3` là tham số khi khai báo **ban đầu**, không phải cam kết rằng mọi member hiện đều khỏe; classic queue nằm trong cluster ba nodes **không tự nhân bản** message.
+Inspect the leader, member count, replica states, active nodes, and majority. `x-quorum-initial-group-size=3` is an **initial declaration** setting, not proof all members are healthy now; classic queues inside a three-node cluster **do not replicate** messages automatically.
 
-**Không thử phá node trên production trong khâu smoke sau deploy.** Đối với kiểm thử failover thực, dùng môi trường staging có cluster tương ứng và kế hoạch fault injection đã được phê duyệt.
+**Never take down nodes in production as part of post-deploy smoke testing.** Run real failover tests in staging with an equivalent cluster and an approved fault-injection plan.
 
-### 4.3. Phân biệt “provision” và “probe”
+### 4.3. Separate "Provision" from "Probe"
 
-**Provisioner** có quyền cấu hình topology; chạy trước ứng dụng. **Probe runtime** nên có quyền tối thiểu để:
+The **provisioner** holds `configure` rights on topology and runs before apps. The **probe runtime** should hold minimal permissions to:
 
-- `read` một queue canary chuyên dụng.
-- `write` một exchange canary chuyên dụng.
-- Không có quyền purge/delete queues production.
-- Không tự tạo exchange/queue trên môi trường production.
-- Không đọc dữ liệu nghiệp vụ không thuộc phạm vi kiểm tra.
+- `read` one dedicated canary queue.
+- `write` one dedicated canary exchange.
+- Never purge/delete production queues.
+- Never auto-create exchanges/queues in production.
+- Never read business data outside its test scope.
 
-**Không chạy `queueDeclare(...)` với username chỉ read/write** rồi giải quyết lỗi bằng cấp administrator. Với probe, dùng `queueDeclarePassive`/`exchangeDeclarePassive` để kiểm tra tài nguyên đã được provision; để xác minh binding, phải publish mandatory và nhận thật.
+**Never call `queueDeclare(...)` with a read/write-only user** and "fix" errors by granting administrator. Inside probes, use `queueDeclarePassive`/`exchangeDeclarePassive` to confirm provisioned resources exist; to verify bindings, publish mandatory and receive live.
 
-## 5. Thiết kế canary có thể kiểm chứng dữ liệu
+## 5. Designing a Data-Verifiable Canary
 
-### 5.1. Dùng một đường canary riêng, có tên tường minh
+### 5.1. Use a Dedicated, Explicitly Named Canary Path
 
 ~~~mermaid
 flowchart LR
@@ -222,24 +222,24 @@ flowchart LR
     EX -. "publisher confirm" .-> CI
 ~~~
 
-Ví dụ vhost `/deployment-lab`:
+Example on vhost `/deployment-lab`:
 
-| Tài nguyên | Giá trị ví dụ | Quyền/quy tắc |
+| Resource | Example Value | Permissions / Rules |
 | --- | --- | --- |
-| Exchange | `deploy.canary.x`, direct durable | Provision trước |
-| Queue | `deploy.canary.q`, durable classic | **Dành riêng** cho một probe run, không có consumer ứng dụng khác |
-| Binding | Key `deploy.canary` | Bắt buộc đúng, kiểm thử bằng actual delivery |
-| Canary identity | `deployment_probe` | Read queue, write exchange; không configure |
-| Message | `eventId` UUID, `correlationId` UUID, SHA-256 body | Không chứa PII, có TTL hợp lý và ownership rõ ràng |
-| Deadline | Ví dụ 15 giây | Timeout hữu hạn, tiêu chí RUN FAILED |
+| Exchange | `deploy.canary.x`, durable direct | Pre-provisioned |
+| Queue | `deploy.canary.q`, durable classic | **Dedicated** to one probe run; zero other app consumers |
+| Binding | Key `deploy.canary` | Must match; verified via live delivery |
+| Canary identity | `deployment_probe` | Read queue, write exchange; zero `configure` |
+| Message | UUID `eventId`, UUID `correlationId`, body SHA-256 | Zero PII, sensible TTL, clear ownership |
+| Deadline | e.g., 15 seconds | Bounded timeout, `RUN FAILED` criterion |
 
-**Tại sao queue riêng?** Nếu canary `basic.get` từ queue nghiệp vụ thật, nó có thể lấy mất một delivery của business consumer; nếu dùng `purge` có thể xóa dữ liệu người dùng. Queue canary riêng cho phép test lặp mà không ảnh hưởng business data.
+**Why a dedicated queue?** If a canary runs `basic.get` on a real business queue, it could steal a delivery from business consumers; calling `purge` could wipe user data. A dedicated canary queue allows repeatable tests without touching business traffic.
 
-**Không tự động xóa queue canary** khi kiểm tra thất bại: còn message chưa ACK hoặc returned sẽ cần đối soát. Dọn đúng tài nguyên do pipeline sở hữu **sau khi** hoàn tất audit theo retention đã duyệt.
+**Never auto-delete the canary queue** when a check fails: unacked or returned messages are needed for investigation. Clean up pipeline-owned resources **after** auditing per approved retention rules.
 
-### 5.2. Dùng checksum để xác minh bytes, không chỉ body “có chữ”
+### 5.2. Use Checksums to Verify Bytes, Not Just "Non-Empty Text"
 
-Message canary gắn:
+Canary message payload:
 
 ~~~json
 {
@@ -252,29 +252,29 @@ Message canary gắn:
 }
 ~~~
 
-Hash SHA-256 được tính từ **byte[] body chính xác** trước publish, gửi trong một header do probe đặt. Consumer phải đọc lại và so sánh **byte-by-byte hash** lẫn `messageId`, `correlationId`, content type, schema marker và payload parse được; không chỉ làm `contains("probe")`.
+Compute SHA-256 over the **exact `byte[]` body** before publishing and send it in a probe-defined header. The consumer reads the delivery and compares **byte-by-byte hash**, `messageId`, `correlationId`, content type, schema marker, and parsed payload—never just `contains("probe")`.
 
-Checksum trong AMQP header giúp phát hiện **sai dữ liệu vô tình hoặc sai serializer**, **không phải chữ ký bảo mật**: nếu kẻ tấn công có quyền publish thì có thể đổi body và hash đồng thời. Muốn chống giả mạo cần HMAC/chữ ký ứng dụng, bảo vệ khóa riêng và xác thực đúng TLS/ACL.
+A checksum in an AMQP header catches **accidental corruption or serializer mismatches**, **not malicious tampering**: any attacker able to publish could alter both body and hash. Preventing tampering requires HMAC/application signatures, protected private keys, and strict TLS/ACLs.
 
-### 5.3. Chọn độ bền theo mục tiêu cần kiểm chứng
+### 5.3. Choose Durability Matching What You Want to Verify
 
-- Canary để chứng minh đường truyền AMQP căn bản có thể dùng **classic durable queue + persistent message + confirms**, hạn chế khởi tạo Raft resources không cần thiết.
-- Nếu cần thử **quorum replication/majority**, dùng queue quorum riêng đã được provision đúng và kiểm tra member health.
-- Nếu production sử dụng **Spring JSON converter**, thêm một business synthetic message qua cùng converter/contract thật; raw byte canary **không** chứng minh converter hoạt động.
-- Nếu là **stream**, phải dùng offset/consumer group semantics; đọc xong không làm record biến mất khỏi retained log.
+- A canary verifying basic AMQP transport can use a **classic durable queue + persistent message + confirms**, avoiding unnecessary Raft churn.
+- To verify **quorum replication/majority**, use a separate properly provisioned quorum queue and inspect member health.
+- If production uses a **Spring JSON converter**, also run a business synthetic message through the exact real converter/contract; a raw-byte canary **does not** test converters.
+- For **streams**, follow offset/consumer-group semantics; reading records does not delete them from the retained log.
 
-Một canary transport “xanh” chỉ kết luận **canary path xanh**. Điều kiện L4 vẫn cần ứng dụng và dữ liệu nghiệp vụ.
+A "green" transport canary only proves the **canary path is green**. L4 still requires verifying the real application and business data.
 
-## 6. Provision topology canary bằng Java Client
+## 6. Provisioning Canary Topology with the Java Client
 
-Bước này chạy **một lần trong giai đoạn provision** bằng account có `configure` trên các tài nguyên `deploy.canary.*`. Không đưa quyền cấu hình cho smoke-test runtime chỉ để lệnh declare thành công.
+Run this **once during provisioning** using an account with `configure` rights on `deploy.canary.*`. Never grant configure permissions to the smoke-test runtime merely to make declare calls succeed.
 
-### 6.1. Dependency Java
+### 6.1. Java Dependency
 
-Ví dụ dùng Java 17 và RabbitMQ AMQP 0-9-1 Java Client 5.x:
+Example uses Java 17 and RabbitMQ AMQP 0-9-1 Java Client 5.x:
 
 ~~~xml
-<!-- Phần dependencies của pom.xml cho ví dụ độc lập -->
+<!-- dependencies section of pom.xml for a standalone example -->
 <dependencies>
   <dependency>
     <groupId>com.rabbitmq</groupId>
@@ -284,9 +284,9 @@ Ví dụ dùng Java 17 và RabbitMQ AMQP 0-9-1 Java Client 5.x:
 </dependencies>
 ~~~
 
-Chọn Java Client version đã được kiểm chứng với BOM, security policy và RabbitMQ release của dự án; `5.38.0` là một bản ổn định được dùng trong ví dụ tại thời điểm biên soạn, không nhất thiết là bản mới nhất ở thời điểm bạn đọc.
+Pick a Java Client version tested against your project's BOM, security policy, and RabbitMQ release; `5.38.0` was a stable version used when authoring this example and may not be the latest when you read it.
 
-### 6.2. Lớp provisioner tách quyền
+### 6.2. Dedicated Least-Privilege Provisioner Class
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -333,15 +333,15 @@ public final class CanaryTopologyProvisioner {
 }
 ~~~
 
-**Giới hạn quyền:** ví dụ sử dụng một URI provisioner riêng; nếu cluster chạy AMQPS, chuẩn bị CA trust và xác minh hostname. `rabbitmqctl set_permissions`, topology provisioning trong IaC hoặc công cụ quản trị cũng được; điểm mấu chốt là **tạo đúng queue và binding một cách có chủ đích**, không tự động tái khai báo production queue với loại/arguments khác.
+**Permission boundary:** this example uses a separate provisioner URI; over AMQPS, supply CA trust and hostname verification. `rabbitmqctl set_permissions`, IaC topology provisioning, or admin tooling work equally well; the key is **creating the exact queue and binding intentionally** without accidentally redeclaring production queues with conflicting types/arguments.
 
-**Queue type:** canary ở trên tạo durable **classic** queue theo default type của vhost/broker (nếu có policy/default queue type khác, hãy kiểm tra kết quả và khai báo tường minh khi cần). Nó chỉ kiểm thử transport. Nếu muốn test quorum, tạo **queue khác** với `x-queue-type=quorum` trên cluster phù hợp; không sửa type của một queue đang tồn tại bằng cách redeclare.
+**Queue type:** this canary declares a durable **classic** queue using the vhost/broker default queue type (if a default queue type policy applies, verify and declare explicitly as needed). It tests transport only. To test quorum, create a **separate queue** with `x-queue-type=quorum` on a multi-node cluster; never change an existing queue's type by redeclaring it.
 
-## 7. Java Client: publish, confirm, receive, verify, ACK
+## 7. Java Client: Publish, Confirm, Receive, Verify, ACK
 
-Đây là **smoke test có giới hạn thời gian**, không phải long-running consumer. Chạy với URI môi trường của **probe identity**; chỉ một process này consume canary queue trong lúc test. Khi validation thất bại, chương trình **không ACK** message không hợp lệ, để delivery trở lại queue khi connection đóng cho operator điều tra.
+This is a **bounded-time smoke test**, not a long-lived consumer. Run it using the **probe identity's** environment URI, with only this process consuming the canary queue during the test. If validation fails, the program **does not ACK** the invalid delivery so it requeues when the channel closes for operator investigation.
 
-### 7.1. Toàn bộ `DeploymentCanary.java`
+### 7.1. Complete `DeploymentCanary.java`
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -439,7 +439,7 @@ public final class DeploymentCanary {
 
         try (Connection connection =
                  factory.newConnection("deployment-canary")) {
-            // Mỗi callback/producer dùng channel riêng.
+            // Consumer callback and publisher use separate channels.
             try (Channel consumer = connection.createChannel();
                  Channel publisher = connection.createChannel()) {
 
@@ -447,7 +447,7 @@ public final class DeploymentCanary {
                 AMQP.Queue.DeclareOk queue =
                     consumer.queueDeclarePassive(QUEUE);
 
-                // Queue DÀNH RIÊNG cho một run, không consumer khác.
+                // Queue DEDICATED to one run; zero other consumers.
                 if (queue.getMessageCount() != 0
                         || queue.getConsumerCount() != 0) {
                     throw new IllegalStateException(
@@ -460,14 +460,14 @@ public final class DeploymentCanary {
                         verify(delivery, eventId, correlationId,
                             payload, expectedHash);
 
-                        // ACK sau khi đã verify dữ liệu.
+                        // ACK after verifying payload integrity.
                         consumer.basicAck(
                             delivery.getEnvelope().getDeliveryTag(),
                             false);
                         consumerAcked.set(true);
                     } catch (Throwable failure) {
-                        // Không ACK/NACK: khi channel đóng,
-                        // broker requeue delivery chưa ACK.
+                        // Do not ACK/NACK: closing the channel
+                        // requeues the unacked delivery.
                         validationError.set(failure);
                     } finally {
                         received.countDown();
@@ -496,8 +496,8 @@ public final class DeploymentCanary {
                 publisher.basicPublish(
                     EXCHANGE, KEY, true, properties, payload);
 
-                // Confirm chứng minh broker nhận publish,
-                // mandatory return chứng minh route thất bại.
+                // Confirm proves broker received publish;
+                // mandatory return proves routing failed.
                 publisher.waitForConfirmsOrDie(10_000);
                 if (returnReason.get() != null) {
                     throw new IllegalStateException(
@@ -530,81 +530,81 @@ public final class DeploymentCanary {
 }
 ~~~
 
-### 7.2. Vì sao code dùng hai channels?
+### 7.2. Why Does This Code Use Two Channels?
 
-RabbitMQ Java Client không khuyến nghị publish **đồng thời từ nhiều threads trên cùng một Channel**. Listener callback ACK trên consumer channel, main thread publish và chờ confirm trên publisher channel; không thao tác publish/ACK cross-thread bằng một channel dùng chung.
+RabbitMQ Java Client advises against publishing **concurrently from multiple threads on the same `Channel`**. Here the listener callback ACKs on the consumer channel while the main thread publishes and awaits confirms on the publisher channel—never sharing one channel across threads for publish/ACK.
 
-### 7.3. Điều mà chương trình thật sự chứng minh
+### 7.3. What Does This Program Actually Prove?
 
-| Bước | Bằng chứng |
+| Step | Proof |
 | --- | --- |
-| Connect bằng `RMQ_PROBE_AMQP_URI` | DNS/network/TLS/credential/vhost đủ để mở AMQP connection |
-| Passive declare exchange/queue | Hai tài nguyên được provision trước, đúng tên/vhost |
-| Queue rỗng và consumer count 0 trước test | Probe có khả năng nhận delivery độc quyền trong thời gian ngắn |
-| `basicPublish(..., mandatory=true)` | Broker phải trả message nếu không route được |
-| `waitForConfirmsOrDie` | Broker đã ACK publish, hoặc test thất bại nếu NACK/timeout |
-| Return listener trống | Không có mandatory return cho publish thử này |
-| Consumer nhận `eventId`/`correlationId` | Message thuộc đúng lượt thử |
-| Body và SHA-256 khớp | Payload không đổi ngoài ý muốn |
-| Consumer gửi `basicAck` thành công ở client | Delivery đã được client ACK theo giao thức |
+| Connect via `RMQ_PROBE_AMQP_URI` | DNS/network/TLS/credentials/vhost allow opening an AMQP connection |
+| Passive declare exchange/queue | Both resources were pre-provisioned with exact names/vhost |
+| Empty queue and 0 consumers beforehand | Probe has exclusive delivery window for this run |
+| `basicPublish(..., mandatory=true)` | Broker must return the message if unroutable |
+| `waitForConfirmsOrDie` | Broker ACKed publish, or test fails on NACK/timeout |
+| Empty return listener | Zero mandatory returns on this test publish |
+| Consumer receives `eventId`/`correlationId` | Message matches this specific run |
+| Body and SHA-256 match | Payload unaltered in transit |
+| Consumer sends `basicAck` without error | Delivery ACKed at protocol level by client |
 
-**Cảnh báo quan trọng:** lời gọi `basicAck` là lệnh một chiều và **không có publisher-style confirm trả về consumer**. Do đó `consumerAcked=true` chứng minh chương trình đã gọi ACK mà không gặp lỗi đồng bộ; nó **không phải** chứng cứ tuyệt đối ACK được broker xử lý nếu network chết đúng lúc. Muốn chắc chắn queue không còn canary, có thể kiểm tra queue **sau khi consumer/channel đã đóng và broker ổn định**, đồng thời dùng durable business completion record cho những test cần mức tin cậy cao hơn.
+**Critical caveat:** `basicAck` is a one-way frame with **no publisher-style confirm sent back to the consumer**. Thus `consumerAcked=true` proves the client sent `basicAck` without a synchronous error; it is **not** absolute proof the broker processed the ACK if the network dropped at that instant. To verify the canary left the queue, inspect the queue **after the consumer/channel closes and the broker settles**, and use a durable business completion record when stronger proof is needed.
 
-Đoạn này **không tạo business effect**, không test DLX/schema của ứng dụng và **không** chứng minh “exactly-once”. Nó chỉ đo **một round trip từ cùng process**, vì `System.nanoTime()` không được trừ giữa các hosts/processes khác nhau.
+This test **creates zero business side effects**, does not test app DLX/schemas, and **never** proves "exactly-once." It measures only a **single-process round trip**, since `System.nanoTime()` cannot be subtracted across different hosts/processes.
 
-### 7.4. Cách chạy an toàn
+### 7.4. How to Run It Safely
 
 ~~~text
-1. Provision exchange, queue và binding bằng CanaryTopologyProvisioner
-   với RMQ_PROVISION_AMQP_URI.
-2. Cấp probe identity quyền write trên deploy.canary.x,
-   read trên deploy.canary.q trong vhost đúng.
-3. Bảo đảm chỉ một pipeline sở hữu queue này;
-   nếu nhiều deployments chạy song song, cấp queue riêng mỗi run.
-4. Set RMQ_PROBE_AMQP_URI bằng secret manager, không in ra CI logs.
-5. Chạy DeploymentCanary, kiểm tra exit code=0 và một dòng PASS.
-6. Thu thập eventId, hash, timestamps, status cho audit.
-7. Nếu FAIL, giữ message/queue để điều tra; không purge tự động.
+1. Provision exchange, queue, and binding via CanaryTopologyProvisioner
+   using RMQ_PROVISION_AMQP_URI.
+2. Grant probe identity write on deploy.canary.x and
+   read on deploy.canary.q in the right vhost.
+3. Ensure only one pipeline run owns this queue;
+   if deployments run concurrently, allocate one queue per run.
+4. Inject RMQ_PROBE_AMQP_URI from secret manager; never print to CI logs.
+5. Run DeploymentCanary; require exit code=0 and one PASS line.
+6. Archive eventId, hash, timestamps, and status for audit.
+7. On FAIL, keep message/queue for investigation; never auto-purge.
 ~~~
 
-Ở các lệnh shell Windows/Linux, cách đưa secret vào environment khác nhau; **không đưa trực tiếp URI chứa password vào bản hướng dẫn hoặc pipeline logs**. Dùng `amqps://` khi đi qua mạng không tin cậy, kiểm tra CA/hostname và NetworkPolicy thực tế. Việc tạo topology nên là một migration/Helm/IaC step riêng, không gắn với producer application startup nếu user runtime thiếu `configure`.
+Windows/Linux shells differ in how secrets enter environment variables; **never put URIs containing passwords directly into instructions or pipeline logs**. Use `amqps://` over untrusted networks and verify CA/hostname and NetworkPolicies. Topology provisioning belongs in a dedicated migration/Helm/IaC step rather than app startup when runtime users lack `configure`.
 
-## 8. Negative controls: kiểm tra test có thực sự phát hiện lỗi
+## 8. Negative Controls: Verify Your Test Actually Catches Failures
 
-Một smoke test “pass liên tục” cũng có thể là **false green**. Để đánh giá probe có phát hiện sai routing/data, chạy các negative controls **chỉ trong lab**:
+A smoke test that "always passes" might be a **false green**. To verify the probe detects routing/data errors, run negative controls **in a lab only**:
 
-| Case | Thay đổi có chủ đích | Kết quả đúng của probe |
+| Case | Intentional Change | Expected Probe Outcome |
 | --- | --- | --- |
-| N01 | Xóa binding `deploy.canary` | Có mandatory return, test FAIL dù confirm ACK |
-| N02 | Truyền URI tới vhost không chứa resources | Passive declare lỗi và FAIL |
-| N03 | Bỏ `write` khỏi exchange | `ACCESS_REFUSED`/channel error, FAIL |
-| N04 | Bỏ `read` khỏi queue | Consume bị từ chối, FAIL |
-| N05 | Thay `messageId` trước khi xác minh | Check event ID thất bại |
-| N06 | Thay một byte body (lab harness) | SHA-256/byte comparison thất bại |
-| N07 | Giữ một message cũ trong canary queue | Preflight queue-not-empty, FAIL thay vì ăn nhầm |
-| N08 | Consumer không ACK | Lệnh/program có thể timeout hoặc queue còn unacked; không báo business success |
-| N09 | RabbitMQ node mất AMQP listener | Connect/readiness FAIL |
-| N10 | Cấu hình TLS trust sai | Handshake FAIL, không được bypass verification |
+| N01 | Delete binding `deploy.canary` | Mandatory return fires; test FAILS despite confirm ACK |
+| N02 | Point URI at vhost missing resources | Passive declare fails; FAILS |
+| N03 | Revoke `write` on exchange | `ACCESS_REFUSED`/channel error; FAILS |
+| N04 | Revoke `read` on queue | Consume rejected; FAILS |
+| N05 | Mutate `messageId` before verification | Event ID check fails |
+| N06 | Flip one byte in body (lab harness) | SHA-256/byte check fails |
+| N07 | Leave a stale message in canary queue | Preflight non-empty check FAILS instead of reading stale data |
+| N08 | Consumer skips ACK | Tool times out or message stays unacked; never reports business success |
+| N09 | RabbitMQ node stops AMQP listener | Connect/readiness FAILS |
+| N10 | Misconfigured TLS trust | Handshake FAILS; verification never bypassed |
 
-**Không chạy negative controls trên business queues production.** Dùng queue test riêng, test IDs giả và quyền có phạm vi. Mục đích là chứng minh test sẽ báo đỏ khi xảy ra lỗi thật, không làm sai dữ liệu sản xuất để “kiểm thử cho chắc”.
+**Never run negative controls against live production business queues.** Use dedicated test queues, fake IDs, and scoped permissions. The goal is proving the check turns red on real faults—not breaking production data "to be thorough."
 
-## 9. Spring AMQP: kiểm chứng consumer thật và database commit
+## 9. Spring AMQP: Verifying Real Consumers and Database Commits
 
-Canary raw bytes đã trả lời câu hỏi “AMQP path hoạt động chưa?”. Bây giờ cần kiểm tra **mã ứng dụng vừa được triển khai**: serializer/JSON converter mới, event schema, listener container, retry rules, transaction, idempotency và kết quả business.
+The raw-bytes canary answered "does the AMQP path work?". Now verify the **newly deployed application code**: new serializer/JSON converter, event schema, listener container, retry rules, transactions, idempotency, and business output.
 
-### 9.1. Không dùng một event giả làm phát sinh tác dụng ngoài ý muốn
+### 9.1. Never Let a Test Event Trigger Unintended Real Side Effects
 
-Một **business synthetic event** cần có hợp đồng an toàn:
+A **business synthetic event** needs a strict safety contract:
 
-- `tenantId=deployment-test` hoặc sandbox entity được ứng dụng hỗ trợ **có chủ đích**; dữ liệu này không được kích hoạt thanh toán/giao hàng/thông báo người dùng thật.
-- Có `eventId` và `orderId` duy nhất cho run, có dấu `synthetic=true` và thời hạn truy vết.
-- Consumer đi qua **đúng handler/schema/transaction path cần kiểm thử**; không route một đường tắt bypass tất cả logic.
-- Kết quả được lưu vào **bảng/audit record bền vững**, có thể query theo eventId sau khi listener ACK.
-- Dọn bản ghi test theo retention/đối soát đã duyệt; **không tự xóa order production**.
+- `tenantId=deployment-test` or an **explicitly supported** application sandbox entity that never triggers real payments, shipments, or user notifications.
+- Unique `eventId` and `orderId` per run, marked `synthetic=true` with a trace expiration.
+- Consumer executes **the exact handler/schema/transaction path under test**—never route a shortcut bypassing real logic.
+- Outcome persists in a **durable table/audit record** queryable by `eventId` after listener ACK.
+- Clean up test records under approved retention/reconciliation rules; **never delete real production orders**.
 
-**Nếu hệ thống chưa có safe synthetic mode, không đưa bừa `OrderCreated` vào luồng thật.** Ưu tiên staging có topology/DB tương đương, hoặc thiết kế một business probe được phê duyệt trước khi bật production canary.
+**If the system lacks a safe synthetic mode, never inject fake `OrderCreated` events into live flows.** Use an equivalent staging setup first, or design an approved business probe before enabling production canaries.
 
-### 9.2. Contract JSON tối thiểu
+### 9.2. Minimum JSON Contract
 
 ~~~json
 {
@@ -619,7 +619,7 @@ Một **business synthetic event** cần có hợp đồng an toàn:
 }
 ~~~
 
-Định nghĩa record tương ứng:
+Corresponding Java record:
 
 ~~~java
 import java.time.Instant;
@@ -636,9 +636,9 @@ public record OrderCreatedEvent(
 ) {}
 ~~~
 
-Ứng dụng có thể dùng Protobuf/Avro thay JSON; khi đó canary phải dùng **đúng serializer và schema registry version**. Không xác nhận schema bằng cách chỉ thấy delivery count tăng.
+Apps may use Protobuf/Avro instead of JSON; when they do, the canary must use the **exact serializer and schema registry version**. Never validate schemas just by seeing delivery counts rise.
 
-### 9.3. Consumer Spring AMQP tách transaction service
+### 9.3. Spring AMQP Consumer Delegating to a Transactional Service
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -672,35 +672,34 @@ public class InventoryOrderListener {
                 "Invalid OrderCreated schema");
         }
 
-        // @Transactional ở bean KHÁC:
-        // khi method return, DB transaction đã commit.
+        // @Transactional lives on a SEPARATE bean:
+        // by the time this call returns, the DB transaction has committed.
         service.applyOnce(event);
 
-        // Container AUTO ACK chỉ sau khi listener return thành công.
+        // Container AUTO ACKs only after the listener returns normally.
     }
 }
 ~~~
 
-Interface nghiệp vụ:
+Business interface:
 
 ~~~java
 public interface InventoryEventService {
     /**
      * Atomically:
-     * - claim eventId bằng unique constraint;
-     * - apply business side effect an toàn/idempotent;
-     * - commit transaction rồi mới return.
+     * - claim eventId via unique constraint;
+     * - apply business side effect safely/idempotently;
+     * - commit transaction before returning.
      *
-     * Trên tenant deployment-test, chỉ ghi audit/test state
-     * theo chế độ đã được phê duyệt.
+     * For tenant deployment-test, write only approved audit/test state.
      */
     boolean applyOnce(OrderCreatedEvent event);
 }
 ~~~
 
-### 9.4. Ví dụ implement idempotency bền vững với PostgreSQL
+### 9.4. Durable Idempotency Implementation Example with PostgreSQL
 
-Ví dụ này dùng PostgreSQL và Spring JDBC; schema tables phải được migration bằng công cụ DB được phê duyệt **trước khi chạy**:
+This example uses PostgreSQL and Spring JDBC; tables must be migrated via approved DB migration tools **before running**:
 
 ~~~sql
 CREATE TABLE inventory_received_events (
@@ -719,7 +718,7 @@ CREATE TABLE inventory_probe_results (
 );
 ~~~
 
-Và một service **chỉ dành cho synthetic tenant** để không mô phỏng cập nhật tồn kho thật bằng các dòng lệnh SQL giả:
+And a **synthetic-tenant-only** service so real inventory updates are not simulated with fake SQL:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -740,8 +739,8 @@ public class SyntheticInventoryEventService
     public boolean applyOnce(OrderCreatedEvent event) {
         if (!event.synthetic()
                 || !"deployment-test".equals(event.tenantId())) {
-            // Đây chỉ là một handler minh họa riêng cho canary.
-            // App production cần handler thật cho event không synthetic.
+            // Illustrative canary-only handler.
+            // Production apps need real handlers for non-synthetic events.
             throw new IllegalArgumentException(
                 "Synthetic handler only");
         }
@@ -772,13 +771,13 @@ public class SyntheticInventoryEventService
 }
 ~~~
 
-**Ranh giới ví dụ:** lớp trên chỉ dùng cho synthetic events; nếu gắn nguyên nó vào queue production nhận cả events thật, events không synthetic sẽ bị từ chối. Để kiểm tra handler business thực, cần tích hợp nhánh synthetic **vào thiết kế đã phê duyệt** mà vẫn đi qua parser, validations, concurrency, DB transaction và idempotency giống luồng thật. Không để production consumer mặc định chỉ nhận canary.
+**Example boundary:** the class above handles synthetic events only; wiring it directly to a production queue receiving real events would reject real traffic. To exercise real business handlers safely, integrate the synthetic branch **into an approved design** traversing the same parser, validations, concurrency, DB transaction, and idempotency as live traffic. Never leave a production consumer accepting only canaries.
 
-Lý do dùng `@Transactional` ở **một Spring bean riêng**: Spring proxy mở và commit transaction khi `service.applyOnce` trở về; listener bên ngoài chỉ return sau khi commit thành công. Nếu đặt `@Transactional` ở method tự gọi trong cùng bean hoặc xử lý async sau khi listener return, phép kiểm tra commit/ACK có thể sai.
+Why put `@Transactional` on a **separate Spring bean**? The Spring proxy opens and commits the transaction when `service.applyOnce` returns, so the outer listener returns only after commit succeeds. Self-invoking `@Transactional` on the same bean or running async work after the listener returns breaks the commit-before-ACK guarantee.
 
-### 9.5. Đọc lại DB để xác minh hậu điều kiện
+### 9.5. Querying the DB Back to Verify Postconditions
 
-Sau khi đã publish eventId canary và chờ timeout hữu hạn, đọc **trạng thái bền vững**:
+After publishing the canary `eventId` and polling within a bounded timeout, read **durable state**:
 
 ~~~sql
 SELECT event_id, order_id, result, committed_at
@@ -786,18 +785,18 @@ FROM inventory_probe_results
 WHERE event_id = :event_id;
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-1. Có **đúng một** row mang `event_id` đã phát; `result='APPLIED'`.
-2. `order_id` khớp event gốc; `committed_at` hợp lệ.
-3. Khi cố tình replay cùng `eventId` trong lab, không có business effect/row thứ hai; có thể có duplicate delivery nhưng unique constraint giữ kết quả một lần.
-4. Số record **không** tăng vì eventId khác đã chạy cùng lúc; phép kiểm tra query đúng khóa.
+1. **Exactly one** row with the published `event_id` and `result='APPLIED'`.
+2. `order_id` matches the original event; `committed_at` is valid.
+3. Replaying the same `eventId` intentionally in the lab yields zero duplicate business rows/effects; duplicate deliveries may occur, yet the unique constraint preserves a single outcome.
+4. Count checks do **not** spuriously pass because another `eventId` ran concurrently; query by the exact key.
 
-**Không kết luận thành công chỉ từ việc listener in log “Received”**. Log có thể được ghi trước DB rollback; ngay cả metric `listener_invocations_total` cũng không bằng số durable business completions.
+**Never declare success just because the listener logged `"Received"`.** Logs can flush before DB rollback; even metric `listener_invocations_total` does not equal durable business completions.
 
-### 9.6. Spring RabbitTemplate publisher confirms và returns
+### 9.6. Spring `RabbitTemplate` Publisher Confirms and Returns
 
-Trong Spring AMQP cần dùng **correlated publisher confirms** và **mandatory returns** nếu routing quan trọng. Ví dụ cấu hình Boot:
+Spring AMQP should enable **correlated publisher confirms** and **mandatory returns** whenever routing matters. Boot config example:
 
 ~~~yaml
 spring:
@@ -812,9 +811,9 @@ spring:
         prefetch: 100
 ~~~
 
-Các khóa trên dành cho Spring Boot phiên bản hỗ trợ chúng; verify `RabbitTemplate`, `CachingConnectionFactory` và listener factory thực tế, nhất là dự án có cấu hình tùy biến. `AUTO` trong Spring là ACK sau khi listener return bình thường; **không đồng nghĩa** RabbitMQ protocol `autoAck=true` khi vừa nhận.
+Verify these keys against your actual Spring Boot version and custom `RabbitTemplate`/`CachingConnectionFactory`/listener factories. `AUTO` in Spring ACKs after the listener returns normally; **it does not equal** AMQP protocol `autoAck=true` on delivery.
 
-Ví dụ publisher tạo `CorrelationData` để theo dõi kết quả:
+Publisher using `CorrelationData` to verify outcome:
 
 ~~~java
 import java.util.UUID;
@@ -867,13 +866,13 @@ public class CheckedBusinessPublisher {
 }
 ~~~
 
-**Không lấy kết quả `confirm.isAck()` làm business success.** Sau đó vẫn phải chờ DB outcome như phần 9.5. Đồng thời, asynchronous callback/reply ordering và exception handling cần kiểm thử trên Spring AMQP version cụ thể; đoạn mẫu minh họa bounded wait cho **một publish canary**, không phải lựa chọn throughput tối ưu cho hàng triệu messages/s.
+**Never treat `confirm.isAck()` as business success.** You must still await the DB outcome from section 9.5. Also test async callback/reply ordering and exception handling on your exact Spring AMQP version; this snippet shows bounded waiting for **one canary publish**, not an optimal high-throughput pattern for millions of messages/s.
 
-**Một điểm cần kiểm tra trong code thật:** việc dùng `convertAndSend` với String có thể tạo content-type/serialization không giống hợp đồng JSON nếu không thiết lập converter phù hợp. Với message schema quan trọng, dùng Jackson JSON converter hoặc gửi bytes đã serialize đúng chuẩn và xác nhận schema end-to-end.
+**Another real-code check:** passing a `String` to `convertAndSend` can produce unexpected content-types/serialization without the right converter. For critical schemas, configure a Jackson JSON converter or send properly serialized bytes and verify the schema end-to-end.
 
-## 10. Xác minh dữ liệu, định danh và tính nhất quán
+## 10. Verifying Data, Identities, and Consistency
 
-### 10.1. Dữ liệu phải đối soát qua những mốc nào?
+### 10.1. Checkpoints Where Data Must Reconcile
 
 ~~~mermaid
 sequenceDiagram
@@ -886,97 +885,97 @@ sequenceDiagram
     O->>P: Outbox relay loads evt-101
     P->>Q: Publish evt-101
     Q-->>P: Publisher confirm ACK
-    Q->>C: Delivery evt-101
+    Q->>C: Deliver evt-101
     C->>D: Idempotent transaction
     D-->>C: Durable commit
     C-->>Q: Consumer ACK
-    Note over O,D: So sánh eventId/payload/business effect
+    Note over O,D: Reconcile eventId/payload/business effect
 ~~~
 
-Với deployment canary, lưu:
+For deployment canaries, record:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `deploymentId` | Phiên rollout/canary (log/traces, không Prometheus label theo từng run) |
-| `eventId` | ID ổn định qua retry/redelivery, dùng dedup và reconciliation |
-| `correlationId` | Gắn publisher/consumer spans cùng một thử nghiệm |
-| `schemaVersion` | Xác minh producer/consumer tương thích |
-| `occurredAtUtc` | Bắt đầu tính business latency theo định nghĩa |
-| `payloadSha256` | So sánh wire bytes nếu message không có transform hợp lệ |
-| `confirmedAt` | Broker xác nhận publish; **chưa** là business commit |
-| `receivedAt` | Consumer bắt đầu xử lý, đo age |
-| `committedAt` | DB transaction success, mốc E2E |
-| `ackAttemptedAt` | Consumer gửi ACK; không có broker-side ACK-confirm |
+| `deploymentId` | Rollout/canary run ID (logs/traces, never a per-run Prometheus label) |
+| `eventId` | Stable ID across retries/redeliveries for dedup and reconciliation |
+| `correlationId` | Links publisher and consumer spans for one test |
+| `schemaVersion` | Verifies producer/consumer compatibility |
+| `occurredAtUtc` | Start timestamp for defined business latency |
+| `payloadSha256` | Verifies wire bytes when no valid transform applies |
+| `confirmedAt` | Broker accepted publish; **not** business commit yet |
+| `receivedAt` | Consumer began processing; measures age |
+| `committedAt` | DB transaction succeeded; E2E milestone |
+| `ackAttemptedAt` | Consumer sent ACK; broker sends no ACK-confirm back |
 | `terminalOutcome` | `COMPLETED`, `REJECTED`, `PARKED`, `PENDING`… |
 
-### 10.2. Không sửa eventId/timestamp khi retry
+### 10.2. Never Alter `eventId` or Timestamp on Retry
 
-Khi producer không nhận confirm, trạng thái có thể là **UNKNOWN**: broker có thể đã nhận publish nhưng ACK bị mất. Retry cùng business event cần:
+When a producer misses a confirm, state is **`UNKNOWN`**: the broker may have stored the message while the ACK was lost. Retrying that business event must:
 
-- Giữ **eventId gốc**, `occurredAt` và nội dung nghiệp vụ không đổi.
-- Consumer dùng **idempotency key** và durable uniqueness/transaction.
-- Nếu retry qua DLX, Shovel hoặc republish app, không tự đặt `occurredAt=now` để làm ngắn E2E giả.
-- Đối soát eventId có thể xuất hiện nhiều lần delivery nhưng **một business effect**.
+- Keep the **original `eventId`**, `occurredAt`, and business payload unchanged.
+- Rely on the consumer's **idempotency key** and durable uniqueness/transaction.
+- Never overwrite `occurredAt=now` during DLX, Shovel, or app republish retries to artificially shorten E2E latency.
+- Reconcile that one `eventId` may show multiple physical deliveries yet **one business effect**.
 
-Không có một thao tác nguyên tử xuyên **source outbox DB → RabbitMQ → destination DB** chỉ vì bật publisher confirms và consumer ACK. Đó là ba ranh giới giao dịch khác nhau.
+There is no single atomic transaction spanning **source outbox DB → RabbitMQ → destination DB** simply from enabling publisher confirms and consumer ACKs. Those remain three distinct transactional boundaries.
 
-### 10.3. Hash sau chuyển đổi schema
+### 10.3. Hashing After Schema Transforms
 
-Nếu consumer có transform hợp lệ như JSON reorder keys, giải nén hoặc chuyển Protobuf version, **raw SHA-256 của body** không nhất thiết giữ nguyên. Cần chia hai phép đo:
+If consumers perform valid transforms—reordering JSON keys, decompressing, or upgrading Protobuf versions—**raw body SHA-256** need not stay identical. Split verification into two checks:
 
-1. **Transport canary:** cùng byte[] trước publish và sau delivery, SHA-256 phải khớp.
-2. **Business synthetic:** parse schema và so sánh các **trường nghiệp vụ** (orderId, SKU, quantity, eventId, kết quả DB), cho phép transform đã được hợp đồng chấp nhận.
+1. **Transport canary:** identical `byte[]` before publish and after delivery; SHA-256 must match.
+2. **Business synthetic:** parse the schema and compare **business fields** (`orderId`, SKU, quantity, `eventId`, DB outcome), allowing contract-approved transforms.
 
-Không kết luận “data corrupt” chỉ vì JSON được normalize thứ tự field, nhưng cũng không bỏ kiểm tra wire bytes ở canary transport nơi không có transform.
+Never cry "data corruption" over normalized JSON key ordering, yet never skip wire-byte verification on raw transport canaries lacking transforms.
 
-## 11. Kiểm chứng routing, topology và tương thích phiên bản
+## 11. Verifying Routing, Topology, and Version Compatibility
 
-### 11.1. Ma trận routing theo event type
+### 11.1. Routing Matrix by Event Type
 
-Với exchange `orders.events.x` kiểu topic, các bindings có thể trông như sau:
+With topic exchange `orders.events.x`, bindings might look like:
 
-| Event/routing key | Destination queue mong đợi | Kỳ vọng |
+| Event / Routing Key | Expected Destination Queue | Expected Behavior |
 | --- | --- | --- |
-| `order.created` | `inventory.orders.q` | Inventory nhận |
-| `order.created` | `audit.orders.q` | Audit nhận **một bản riêng** |
-| `order.cancelled` | `inventory.cancellations.q` | Inventory cancel flow |
-| `invoice.created` | Không có binding tới inventory | Không tới Inventory |
-| `order.malformed` | Error/rejected pathway theo contract | Không tạo business effect |
+| `order.created` | `inventory.orders.q` | Inventory receives |
+| `order.created` | `audit.orders.q` | Audit receives a **separate copy** |
+| `order.cancelled` | `inventory.cancellations.q` | Inventory cancellation flow |
+| `invoice.created` | No binding to inventory | Never reaches Inventory |
+| `order.malformed` | Contract-defined error/rejected path | Creates zero business effects |
 
-Nếu test chỉ publish/consume với default exchange `""` và routing key đúng tên queue, nó **không đi qua exchange/binding ứng dụng**, nên không đủ để kiểm chứng deployment mapping.
+Tests publishing/consuming via the default exchange `""` with routing key = queue name **bypass application exchanges/bindings**, failing to validate real deployment routing.
 
-**Thực hành:** chạy một canary “routing matrix” bằng `mandatory=true` cho các key **phải route**, dùng queue canary độc lập bind cùng exchange với keys kiểm thử và xác minh từng ID ở destination mong đợi. Với key cố ý **không route**, kiểm tra `basic.return`/alternate exchange theo contract — không coi việc publisher confirm ACK là đích nhận.
+**Practice:** run a "routing matrix" canary with `mandatory=true` for keys that **must route**, binding isolated canary queues to the exchange under test keys and verifying each ID lands where expected. For keys intentionally **unrouted**, check `basic.return`/alternate exchange per contract—never treat a publisher confirm ACK as proof of delivery.
 
-### 11.2. Binding có thể đổi ngay sau khi check
+### 11.2. Bindings Can Shift Right After Inspection
 
-Đọc `list_bindings` trước deploy chỉ là snapshot. Sau khi apply Helm/IaC/migration, phải:
+Running `list_bindings` before deploy gives only a snapshot. After Helm/IaC/migrations apply:
 
-1. Đọc lại metadata từ broker mục tiêu.
-2. Chờ rollout ổn định, queue leader/consumer attach xong.
-3. Publish canary qua routing key thật.
-4. Kiểm chứng destination queue/consumer nhận ID.
-5. Theo dõi thay đổi binding/policy trong khoảng quan sát sau deploy.
+1. Re-read metadata from the target broker.
+2. Wait for rollout stabilization, queue leader election, and consumer attachment.
+3. Publish the canary via real routing keys.
+4. Verify destination queues/consumers receive the ID.
+5. Watch for binding/policy drift during the post-deploy observation window.
 
-Nếu một rollout tạo exchange type khác với resource đã tồn tại, RabbitMQ có thể trả `PRECONDITION_FAILED` và đóng channel khi application tự declare. **Không xóa exchange/queue production để “khai báo lại cho sạch”**: có thể làm mất bindings và backlog. Phải lập migration topology có tương thích, dual-publish/dual-consume hoặc cutover được duyệt.
+If a rollout attempts declaring a different exchange type on an existing name, RabbitMQ returns `PRECONDITION_FAILED` and closes the channel. **Never delete production exchanges/queues "to redeclare cleanly"**: you lose bindings and backlogs. Plan compatible topology migrations, dual-publish/dual-consume, or approved cutovers.
 
-### 11.3. Schema producer và consumer
+### 11.3. Producer and Consumer Schemas
 
-| Thay đổi | Rủi ro | Xác minh sau deploy |
+| Change | Risk | Post-Deploy Verification |
 | --- | --- | --- |
-| Thêm JSON field optional | Consumer cũ có thể chấp nhận, nhưng converter tùy cấu hình | Old/new consumer deserialize cùng sample |
-| Đổi tên field bắt buộc | Consumer cũ fail hoặc silently default | Contract test và DLQ monitor |
-| Đổi `contentType` | Converter chọn sai format | Assert header và parser thật |
-| Đổi `schemaVersion` | Consumer không biết version mới | Cả hai chiều tương thích theo rollout order |
-| Đổi routing key | Message có thể unroutable | Mandatory returns, binding matrix |
-| Đổi queue type classic → quorum | Không đổi trực tiếp trong place | Provision queue mới, chuyển dữ liệu có kế hoạch |
-| Đổi DLX/retry policy | Event lỗi có thể drop hoặc loop | Negative E2E retry test |
-| Đổi serialization Avro/Protobuf | Wire bytes/schema registry version thay đổi | Producer/consumer compatibility test |
+| Add optional JSON field | Old consumer may accept, depending on converter settings | Both old/new consumers deserialize same sample |
+| Rename required field | Old consumer fails or silently defaults | Contract test and DLQ monitor |
+| Change `contentType` | Converter picks wrong format | Assert header and real parser |
+| Bump `schemaVersion` | Consumer rejects unknown version | Bidirectional compatibility per rollout order |
+| Change routing key | Messages become unroutable | Mandatory returns, binding matrix |
+| Change queue type classic → quorum | Cannot mutate in-place | Provision new queue, migrate data cleanly |
+| Change DLX/retry policy | Failed events dropped or loop | Negative E2E retry test |
+| Change Avro/Protobuf schema | Wire bytes/schema registry version shifts | Producer/consumer compatibility tests |
 
-**Rollout hai phía phải có chiến lược:** consumer tương thích event mới được đưa lên trước producer phát schema mới; nếu cần quay lại, version cũ vẫn phải hiểu events đang nằm trong backlog. Kiểm thử các **message từ phiên bản cũ còn trong queue** cùng message từ phiên bản mới.
+**Dual-sided rollouts need strategy:** deploy consumers supporting the new schema before producers start emitting it; if rolling back, the older version must still handle events sitting in the backlog. Test **old-version backlog messages** alongside new-version events.
 
-## 12. Kiểm chứng retry, DLX và hành vi message lỗi
+## 12. Verifying Retries, DLX, and Poison-Message Behavior
 
-Một deployment có thể xử lý happy path thành công nhưng **mất message khi phát sinh lỗi** nếu DLX/retry sai.
+A deployment can ace the happy path yet **lose messages on errors** if DLX/retry is misconfigured.
 
 ~~~mermaid
 flowchart LR
@@ -986,156 +985,155 @@ flowchart LR
     Q -->|"reject/nack requeue=false"| DLX{"inventory.retry.x"}
     DLX --> RQ[("inventory.retry.q<br/>TTL/backoff")]
     RQ -->|"expire / route back"| Q
-    Q -->|"permanent/hết lượt"| PX{"inventory.parking.x"}
+    Q -->|"permanent/exhausted"| PX{"inventory.parking.x"}
     PX --> PQ[("inventory.parking.q")]
 ~~~
 
-### 12.1. Lần lượt thử 3 loại lỗi
+### 12.1. Test All Three Failure Classes in Sequence
 
-| Loại sự kiện lỗi | Cách tạo trong staging/lab | Kết quả đúng |
+| Failure Class | How to Simulate in Staging/Lab | Expected Outcome |
 | --- | --- | --- |
-| **Transient**: DB tạm không sẵn sàng | Inject timeout kiểm soát | Retry có giới hạn, không requeue vô hạn, cuối cùng commit |
-| **Permanent**: schema/validation sai | Payload thiếu field bắt buộc | Reject không requeue, vào parking/DLQ đã cấu hình |
-| **Duplicate** sau ACK nguồn thất lạc | Publish lại cùng eventId | Không có business effect lần hai; ACK delivery trùng |
+| **Transient:** DB briefly down | Inject controlled timeout | Bounded retry without infinite requeue; eventually commits |
+| **Permanent:** invalid schema/validation | Payload missing required field | Rejected without requeue; lands in configured parking/DLQ |
+| **Duplicate** from lost ACK | Republish same `eventId` | Zero duplicate business effects; duplicate delivery ACKed |
 
-Kiểm tra:
+Verify:
 
-- Queue có DLX binding đúng và destination queue tồn tại.
-- Retry có `TTL/backoff` và **max attempts** hoặc delivery limit phù hợp.
-- DLX/quorum at-least-once delivery semantics nếu dùng, target queue có năng lực nhận.
-- `x-death` (nếu có dead-letter events) phản ánh queue/reason, không coi nó là toàn bộ số lần xử lý nội bộ Spring Retry.
-- Parking queue có retention/monitoring và runbook replay; không lặng lẽ purge.
-- Mỗi `eventId` có terminal outcome được ghi nhận, không phải biến mất khỏi main queue là thành công.
+- Queue has valid DLX binding and destination queue exists.
+- Retries enforce `TTL/backoff` and **max attempts** or delivery limits.
+- DLX/quorum at-least-once dead-lettering (if used) and target queue capacity verified.
+- `x-death` (where dead-lettering occurs) tracks queue/reasons; never confuse it with internal Spring Retry attempts.
+- Parking queue has retention, monitoring, and a replay runbook—never quietly purged.
+- Every `eventId` has a recorded terminal outcome rather than treating vanishing from the main queue as success.
 
-**Chỉ thực hiện lỗi chủ động trên test vhost/queue hoặc synthetic events đã được thiết kế.** Không tắt database production, reset nodes hoặc phát poison payload vào business flow để chạy smoke “cho đầy đủ”.
+**Trigger intentional errors only on test vhosts/queues or designed synthetic events.** Never shut down production databases, reset nodes, or inject poison payloads into live business flows just "to be thorough."
 
-### 12.2. ACK và NACK có những nghĩa khác nhau
+### 12.2. ACK and NACK Mean Very Different Things
 
-| Hành vi consumer | Tác dụng | Cạm bẫy |
+| Consumer Action | Effect | Pitfall |
 | --- | --- | --- |
-| `basicAck(tag,false)` sau commit | Mark delivery hoàn tất ở queue | Nếu ACK trước DB commit có nguy cơ mất business event |
-| `basicNack(tag,false,true)` | Requeue/redelivery | Nếu lỗi permanent có thể tạo hot loop |
-| `basicNack(tag,false,false)` | Reject/không requeue | Nếu không có DLX, message có thể bị drop |
-| Mất connection khi còn unacked | Broker có thể redeliver | Có thể duplicate do DB đã commit trước khi ACK mất |
-| `autoAck=true` | Broker coi delivery thành công ngay khi giao | Không kiểm chứng business processing |
+| `basicAck(tag,false)` after commit | Marks delivery done on queue | ACKing before DB commit risks losing business events |
+| `basicNack(tag,false,true)` | Requeues/redelivers | Permanent errors create hot loops |
+| `basicNack(tag,false,false)` | Rejects without requeue | Without DLX, messages can be dropped |
+| Connection lost while unacked | Broker redelivers | May duplicate if DB committed before ACK dropped |
+| `autoAck=true` | Broker marks delivered immediately upon dispatch | Skips verifying business processing |
 
-Trong Spring `AcknowledgeMode.AUTO`, container ACK khi listener return thành công và reject/nack theo error handler/requeue policy khi lỗi. Nó **không phải** AMQP protocol auto ACK. Trong post-deploy test, kiểm tra bean/config thực tế và đường đi của exception, không suy từ tên một property duy nhất.
+In Spring `AcknowledgeMode.AUTO`, the container ACKs when the listener returns cleanly and rejects/nacks per error handler/requeue policy on exception. It is **not** AMQP protocol auto-ack. In post-deploy tests, inspect actual beans/configs and exception paths rather than guessing from one property name.
 
-### 12.3. Quorum queue delivery limit và poison message
+### 12.3. Quorum Queue Delivery Limits and Poison Messages
 
-Quorum queue có thể quản lý `delivery-limit`; những delivery redeliver quá nhiều lần có thể bị dead-letter hoặc dropped tùy topology và policy. Trong staging, tạo một poison event có `eventId` duy nhất rồi kiểm tra:
+Quorum queues enforce `delivery-limit`; messages redelivered beyond the limit are dead-lettered or dropped depending on topology/policy. In staging, inject a poison event with a unique `eventId` and verify:
 
-1. Số lượt reject/requeue phù hợp.
-2. Nó vào **parking queue thật** chứ không biến mất khỏi mọi queue.
-3. Không có vòng lặp DLX → source queue vô hạn.
-4. Main queue tiếp tục phục vụ events hợp lệ khác.
-5. Cảnh báo DLQ/parking tăng theo ngưỡng vận hành.
+1. Reject/requeue attempts match the limit.
+2. It lands in the **real parking queue** rather than vanishing everywhere.
+3. No infinite DLX → source queue loop occurs.
+4. The main queue keeps processing valid events normally.
+5. DLQ/parking alerts fire per operational thresholds.
 
-**Không thay đổi `delivery-limit`/overflow policy trong production chỉ để bài test pass.** Những chính sách đó ảnh hưởng dữ liệu thật và cần change control.
+**Never alter production `delivery-limit`/overflow policies merely to make a test pass.** Those policies govern real data and require change control.
 
-## 13. Xác minh cluster, quorum và khả năng phục hồi
+## 13. Verifying Cluster, Quorum, and Recoverability
 
-### 13.1. Phân biệt readiness với redundancy
+### 13.1. Readiness Is Not Redundancy
 
-Một queue `quorum` có thể publish/consume được khi đủ majority, nhưng **không chắc đang ở trạng thái redundancy lý tưởng**. Ví dụ thiết kế có ba members A/B/C; nếu một member offline, canary vẫn pass trên A/B còn sống nhưng khả năng chịu thêm một lỗi đã giảm.
+A `quorum` queue keeps publishing/consuming whenever majority holds, yet **may already have lost planned redundancy**. If designed for three members A/B/C and one drops offline, the canary passes on A/B while zero fault tolerance remains.
 
 ~~~text
 Expected: 3 quorum members across 3 RabbitMQ nodes
 Actual:   leader A, follower B, follower C
-GO:       all members healthy, majority available, no alarm
+GO:       all members healthy, majority available, no alarms
 
 Degraded: leader A, follower B, C offline
-Decision: transport canary may PASS but HA gate may FAIL
+Decision: transport canary may PASS while HA gate FAILS
 ~~~
 
-Quan sát:
+Inspect:
 
 ~~~bash
 rabbitmq-diagnostics cluster_status
-rabbitmq-queues quorum_status \
-  -p /orders inventory.orders.q
+rabbitmq-queues quorum_status -p /orders inventory.orders.q
 rabbitmqctl list_queues -p /orders \
   name type messages_ready messages_unacknowledged consumers
 ~~~
 
-**Không dùng check này cho stream như thể nó là quorum work queue**: stream có leader/replica/retention và offset semantics riêng. Với native stream use case, kiểm tra `rabbitmq-streams stream_status` cùng consumer group/offset lag; record được giữ sau khi consumer đọc, nên `messages_ready` của work queue không đại diện stream backlog.
+**Do not use these checks on a Stream as if it were a quorum work queue**: Streams have distinct leader/replica/retention and offset semantics. For native Streams, check `rabbitmq-streams stream_status` alongside consumer-group/offset lag; retained records persist after reads, so work-queue `messages_ready` does not represent Stream backlog.
 
-### 13.2. Quorum failover là một test riêng
+### 13.2. Quorum Failover Is a Dedicated Resilience Test
 
-Khi muốn chứng minh rollout chịu được mất một member:
+To prove a rollout survives losing one member:
 
-1. Tạo **cluster staging ba nodes thật**, queue quorum có ba members healthy.
-2. Gửi tập events có eventId và publisher confirms.
-3. Dừng một node/leader **trong staging** theo fault injection được cho phép.
-4. Quan sát election, publisher reconnection, consumer redelivery, DB idempotency.
-5. Khôi phục node, kiểm tra member catch-up và backlog drain.
-6. Đối soát **toàn bộ confirmed event IDs**, không chỉ dựa vào một canary PASS sau hồi phục.
+1. Stand up a **real three-node staging cluster** with a healthy three-member quorum queue.
+2. Send a batch of events with `eventId` and publisher confirms.
+3. Stop one node/leader **in staging** via approved fault injection.
+4. Observe leader election, publisher reconnects, consumer redeliveries, and DB idempotency.
+5. Restore the node; verify member catch-up and backlog drain.
+6. Reconcile **all confirmed event IDs**, not just a single passing canary after recovery.
 
-Đó không phải health probe chạy mỗi lần Kubernetes liveness check; phải là bài **resilience/integration test** định kỳ hoặc trước release có rủi ro. Tránh tự động kill node production trong gate mỗi deploy.
+This is not a probe to run inside Kubernetes liveness checks; make it a periodic **resilience/integration test** or pre-release gate for high-risk changes. Never kill production nodes routinely on every deploy gate.
 
-### 13.3. DLX và source khác cluster
+### 13.3. Cross-Cluster DLX and Bridges
 
-Nếu có Shovel/Federation/bridge liên-cluster, canary trên broker A không chứng minh broker B đã nhận event. Phải theo dõi:
+With Shovel/Federation/cross-cluster bridges, a canary on Broker A does not prove Broker B received events. Track:
 
-- **Source broker:** producer confirm, message ready/unacked ở dedicated source queue.
-- **Shovel/Federation/bridge:** worker status, reconnect, retry.
-- **Destination broker:** destination queue/consumer nhận eventId.
-- **Destination DB:** business commit, idempotency.
+- **Source broker:** producer confirms, ready/unacked counts on dedicated source queue.
+- **Shovel/Federation/bridge:** worker state, reconnects, retries.
+- **Destination broker:** target queue/consumer receives `eventId`.
+- **Destination DB:** business commit and idempotency.
 
-Shovel `on-confirm` có thể gửi trùng khi destination đã confirm nhưng source ACK thất lạc. Với nhiều brokers, ghi eventId/occurredAt xuyên suốt và **đối soát ở đích**, không coi nguồn ACK là end-to-end success.
+Shovel `on-confirm` can duplicate deliveries if the destination confirms yet the source ACK fails. Across multiple brokers, propagate `eventId`/`occurredAt` end-to-end and **reconcile at the destination**, never calling source ACK end-to-end success.
 
-## 14. Observability: chứng minh bằng metrics chứ không chỉ một dòng PASS
+## 14. Observability: Prove with Metrics, Not Just One `PASS` Line
 
-### 14.1. Metrics từ broker
+### 14.1. Broker Metrics
 
-Bật exporter trong môi trường quản trị được phê duyệt:
+Enable the exporter in an authorized admin context:
 
 ~~~bash
 rabbitmq-plugins enable rabbitmq_prometheus
 ~~~
 
-RabbitMQ Prometheus plugin thường expose trên port `15692`. Với nhiều queues, dùng `/metrics` tổng hợp hoặc `/metrics/detailed` có lọc families/vhost/queue để hạn chế overhead; không scrape `/metrics/per-object` bừa bãi trên cluster có hàng trăm nghìn resources.
+The RabbitMQ Prometheus plugin usually listens on port `15692`. With many queues, scrape aggregated `/metrics` or filtered `/metrics/detailed` by family/vhost/queue to cap overhead; never blindly scrape `/metrics/per-object` on clusters with hundreds of thousands of objects.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics&vhost=%2Forders&queue=^inventory%5C.orders%5C.q$
 ~~~
 
-Trong ví dụ, `vhost` phải biểu diễn vhost thực (ở đây `/orders`) theo cách URI-encode đúng của endpoint; phần `queue` dùng regex đã encode ký tự backslash. Trong deployment pipeline, hãy dùng URL builder/HTTP client thay vì tự nối các chuỗi chứa reserved characters.
+Here `vhost` represents the real vhost (`/orders`) URI-encoded properly for the endpoint, and `queue` uses a URL-encoded backslash regex. In pipelines, use a URL builder/HTTP client instead of hand-concatenating strings with reserved characters.
 
-Một số metrics RabbitMQ ở detailed endpoint:
+Selected detailed RabbitMQ metrics:
 
-| Metric | Ý nghĩa | Cần quan tâm khi deploy |
+| Metric | Meaning | Watch During Deployment |
 | --- | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Message còn chờ giao | Backlog đột tăng sau rollout |
-| `rabbitmq_detailed_queue_messages_unacked` | Message đã giao nhưng chưa ACK | Listener/DB/transaction bị kẹt |
-| `rabbitmq_detailed_queue_messages_acked_total` | Tổng delivery được consumer ACK | Thông lượng xử lý cấp queue |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Số message redelivered | Consumer crash/retry/ACK thất lạc |
-| RabbitMQ disk free / alarm metrics | Node/resource pressure | Publisher có thể bị block |
-| RabbitMQ connections/channels/consumers | Phía client reconnect | Bất thường khi rollout |
+| `rabbitmq_detailed_queue_messages_ready` | Messages awaiting delivery | Sudden backlog growth post-rollout |
+| `rabbitmq_detailed_queue_messages_unacked` | Delivered yet unacked messages | Stuck listeners/DB/transactions |
+| `rabbitmq_detailed_queue_messages_acked_total` | Total consumer-acked deliveries | Queue-level processing throughput |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Redelivered message count | Consumer crashes/retries/lost ACKs |
+| RabbitMQ disk free / alarm metrics | Node/resource pressure | Blocked publishers |
+| RabbitMQ connections/channels/consumers | Client reconnect churn | Abnormal flaps during rollout |
 
-**Các metric names/labels phụ thuộc exporter version và family đang scrape**, phải xác minh từ `/metrics/detailed` thực tế trước khi tạo dashboard/alert. Cũng cần chú ý queue statistics từ broker không chứng minh DB đã commit.
+**Exact metric names/labels depend on exporter version and scraped families**; inspect live `/metrics/detailed` before writing dashboards/alerts. Broker queue statistics still do not prove DB commits.
 
-### 14.2. Application metrics sau commit
+### 14.2. Post-Commit Application Metrics
 
-Một dashboard deployment nên có:
+A deployment dashboard should track:
 
-| Tín hiệu | Điểm đo |
+| Signal | Measurement Point |
 | --- | --- |
-| `orders.outbox.pending`, tuổi outbox lâu nhất | Producer/Orders DB |
-| `orders.publisher.confirmed`, `publisher.returned` | RabbitTemplate/Java Client producer |
-| `inventory.processing.success` | Sau durable DB commit, eventId đã dedup |
+| `orders.outbox.pending`, oldest outbox age | Producer/Orders DB |
+| `orders.publisher.confirmed`, `publisher.returned` | `RabbitTemplate`/Java Client producer |
+| `inventory.processing.success` | After durable DB commit, deduped by `eventId` |
 | `inventory.processing.duplicate` | Idempotency service |
 | `inventory.processing.failure` | Consumer error handler |
-| `inventory.business.e2e` Timer/histogram | `committedAt - occurredAt` của event gốc |
+| `inventory.business.e2e` Timer/histogram | `committedAt - occurredAt` of original event |
 | DLQ/parking depth | RabbitMQ |
-| Synthetic probe pass/fail | Deployment verifier và audit record |
-| Last successful canary time | Nguồn trạng thái riêng, không metric label theo eventId |
+| Synthetic probe pass/fail | Deployment verifier and audit log |
+| Last successful canary timestamp | Separate status gauge, never labeled per `eventId` |
 
-**Đừng đưa từng `eventId`, `orderId`, `deploymentId` vào Prometheus labels.** Mỗi event làm một time series sẽ gây cardinality explosion. Đặt IDs trong structured logs/traces/DB audit, chỉ dùng labels có tập giá trị nhỏ: `service`, `event_type`, `outcome`, `environment`.
+**Never put individual `eventId`, `orderId`, or `deploymentId` values into Prometheus labels.** One time series per event triggers cardinality explosion. Keep IDs in structured logs/traces/DB audit tables; use only low-cardinality labels like `service`, `event_type`, `outcome`, and `environment`.
 
-### 14.3. PromQL mẫu: ACK và backlog
+### 14.3. Sample PromQL: ACKs and Backlog
 
 ~~~promql
 rabbitmq_detailed_queue_messages_ready{
@@ -1147,7 +1145,7 @@ rabbitmq_detailed_queue_messages_unacked{
 }
 ~~~
 
-ACK rate 5 phút:
+5-minute ACK rate:
 
 ~~~promql
 sum(
@@ -1159,7 +1157,7 @@ sum(
 )
 ~~~
 
-Redelivery rate 5 phút:
+5-minute redelivery rate:
 
 ~~~promql
 sum(
@@ -1171,54 +1169,54 @@ sum(
 )
 ~~~
 
-Với low-traffic canary, rate 5 phút có thể quá thưa để kết luận mỗi event đã được nhận: hãy dùng **event ID exact-match trong durable audit** cho pass/fail, còn Prometheus để phát hiện xu hướng/ảnh hưởng toàn hệ thống.
+For low-traffic canaries, 5-minute rates are too coarse to verify individual events: use **exact-match `eventId` checks in durable audit records** for pass/fail while Prometheus tracks system trends and blast radius.
 
-### 14.4. E2E latency và deadline
+### 14.4. E2E Latency and Deadlines
 
-Định nghĩa business SLO:
+Business SLO definition:
 
 \[
 L_{\mathrm{business}} = t_{\mathrm{destination\;DB\;commit}}
                        - t_{\mathrm{source\;event\;commit}}
 \]
 
-Trong canary dùng cùng process Java, `roundtripMs` đo khoảng publish → consume → ACK attempt theo local monotonic clock; **không** tính thời gian source DB outbox, transform, downstream DB commit của ứng dụng. Vì vậy không thay nó cho business E2E.
+In a single-process Java canary, `roundtripMs` measures publish → consume → ACK attempt on the local monotonic clock; it **excludes** source DB outbox delay, transforms, and downstream DB commits. Never substitute it for true business E2E latency.
 
-Khi đo E2E trên nhiều hosts, dùng timestamp UTC có đồng bộ NTP/chrony; khi đo duration trong cùng process, ưu tiên `System.nanoTime()`. Không trừ nanosecond monotonic clocks giữa hai máy.
+Across multiple hosts, use NTP/chrony-synchronized UTC timestamps; within one process, prefer `System.nanoTime()`. Never subtract monotonic nanosecond clocks across two machines.
 
-**SLO gồm cả message không hoàn tất:** histogram chỉ có successful samples có thể trông rất đẹp khi consumer chết hẳn (không có sample mới). Thêm **outstanding event age** hoặc một phép đối soát outbox IDs chưa có completion sau deadline.
+**SLOs must account for unfinished messages:** a histogram of completed samples looks falsely healthy when consumers die completely (zero new samples). Add **oldest outstanding event age** or reconciliation of outbox IDs missing completion past deadline.
 
-## 15. Tự động hóa deployment gates trong CI/CD
+## 15. Automating Deployment Gates in CI/CD
 
-Một quy trình kiểm chứng tốt tách bước **triển khai hạ tầng**, **đưa ứng dụng lên**, **thử transport canary**, **thử business synthetic**, **xác minh metrics**.
+A clean verification flow separates **infrastructure provisioning**, **app rollout**, **transport canary**, **business synthetic**, and **metrics verification**.
 
 ~~~mermaid
 flowchart TD
-    A["Preflight manifest + backup/rollback plan"] --> B["Apply topology/policies có kiểm soát"]
-    B --> C["Rollout broker/app theo chiến lược"]
+    A["Preflight manifest + backup/rollback plan"] --> B["Controlled topology/policy apply"]
+    B --> C["Staged broker/app rollout"]
     C --> D{"L1 broker readiness<br/>L2 topology/ACL"}
-    D -->|FAIL| STOP["NO-GO: giữ log, điều tra, rollback/roll-forward"]
+    D -->|FAIL| STOP["NO-GO: preserve logs, investigate, rollback/roll-forward"]
     D -->|PASS| E{"L3 canary publish/receive<br/>confirm + checksum"}
     E -->|FAIL| STOP
     E -->|PASS| F{"L4 business synthetic<br/>DB commit + dedup"}
     F -->|FAIL| STOP
-    F -->|PASS| G{"Metrics/SLO/alarms<br/>ổn định trong cửa sổ quan sát"}
+    F -->|PASS| G{"Metrics/SLO/alarms<br/>stable over observation window"}
     G -->|FAIL| STOP
-    G -->|PASS| GO["GO: mở traffic/canary rollout tiếp"]
+    G -->|PASS| GO["GO: open traffic / continue canary rollout"]
 ~~~
 
-### 15.1. Phân chia responsibility
+### 15.1. Splitting Responsibilities
 
-| Stage | Chủ sở hữu | Bằng chứng |
+| Stage | Owner | Evidence |
 | --- | --- | --- |
 | Provision topology | IaC/DBA/messaging platform | Apply result, definitions diff, queue types |
 | Broker readiness | Platform/SRE | Node/cluster health, alarms, quorum member health |
-| Canary transport | Deployment pipeline | EventId/hash/pass, bounded latency, queue name/vhost |
-| Business synthetic | Service owner | Durable DB result và ID reconciliation |
-| Monitoring gate | SRE + service owner | P95/P99, DLQ, resource headroom, error rate |
+| Canary transport | Deployment pipeline | `eventId`/hash/pass, bounded latency, queue name/vhost |
+| Business synthetic | Service owner | Durable DB result and ID reconciliation |
+| Monitoring gate | SRE + service owner | P95/P99, DLQ, resource headroom, error rates |
 | Promotion/rollback | Release manager | GO/NO-GO decision, timestamps, owner |
 
-### 15.2. Pseudocode một pipeline
+### 15.2. Pipeline Pseudocode
 
 ~~~yaml
 stages:
@@ -1251,297 +1249,297 @@ stages:
       on_failure_or_unknown: halt_and_investigate
 ~~~
 
-Đây là **workflow minh họa**, không phải một GitHub Actions/GitLab YAML có thể dán và tự chạy. Từng action phải map vào command/job của hạ tầng và đi kèm permission/timeout/log redaction/owner phù hợp.
+This is an **illustrative workflow**, not copy-pasteable GitHub Actions/GitLab YAML. Map every step to real jobs/commands with appropriate permissions, timeouts, log redaction, and owners.
 
-### 15.3. Kubernetes: không dùng E2E canary làm liveness mỗi 10 giây
+### 15.3. Kubernetes: Never Wire an E2E Canary as a 10-Second `livenessProbe`
 
-**Không chạy publish/consume mỗi lần `livenessProbe`**:
+**Never publish/consume inside `livenessProbe`**:
 
-- Có thể tạo nhiều canary messages khi cluster thay pods hoặc probe chạy song song.
-- Dễ gây restart loop khi DB downstream lỗi tạm, trong khi RabbitMQ node vẫn khỏe.
-- Test làm mutation nhưng chạy tần suất rất cao, làm nhiễu business SLO.
-- Probe không được thiết kế ownership/cleanup có thể cạnh tranh consumer và leak queue.
+- Floods canary messages during Pod scaling or concurrent probes.
+- Triggers restart loops whenever downstream DB blips while RabbitMQ is healthy.
+- Mutates state at high frequency, polluting business metrics/SLOs.
+- Without strict ownership/cleanup, probes contend with consumers and leak queues.
 
-Thiết kế hợp lý hơn:
+Better architecture:
 
-- **Liveness/readiness**: dùng RabbitMQ health check phù hợp hoặc app readiness để quyết định pod phục vụ traffic; timeout/failureThreshold đủ tránh flap.
-- **Post-deploy one-shot Job**: chạy canary L3 + L4 **một lần theo release**, có giới hạn số lần retry, deadline và artifact kết quả.
-- **Continuous synthetic monitoring**: một job riêng có lịch/quota/TTL rõ ràng, không gắn với kubelet liveness; cần owner và cảnh báo thực.
+- **Liveness/readiness:** lightweight RabbitMQ/app readiness checks governing Pod traffic with sensible timeouts/`failureThreshold` to prevent flapping.
+- **Post-deploy one-shot Job:** runs L3 + L4 canaries **once per release**, with bounded retries, deadlines, and archived results.
+- **Continuous synthetic monitoring:** a dedicated scheduled job with strict quotas/TTL separate from kubelet liveness, with clear owners and real alerts.
 
-Ví dụ tham khảo thao tác rollout (tên/namespace là placeholder):
+Example rollout commands (names/namespaces are placeholders):
 
 ~~~bash
-# Ở CI đã có kubeconfig/RBAC hợp lệ, dự án cần thay tên thật:
+# In CI with valid kubeconfig/RBAC, substitute real names:
 kubectl rollout status deployment/inventory -n messaging \
   --timeout=180s
 
-# Sau đó chạy deployment canary one-shot trong đúng network namespace,
-# không coi rollout status SUCCESS là đã test RabbitMQ round trip.
+# Then run the one-shot deployment canary inside the target network namespace;
+# never treat rollout status SUCCESS as proof RabbitMQ round trips work.
 ~~~
 
-**Không bắt pipeline trực tiếp dùng account `administrator`** chỉ để xem readiness; tách account để probe data plane, monitor API và topology provision.
+**Never run pipelines as `administrator`** just to check readiness; separate accounts for data-plane probing, API monitoring, and topology provisioning.
 
-### 15.4. Khi nhiều releases cùng deploy
+### 15.4. Concurrent Release Deployments
 
-Nếu hai pipelines cùng đọc một queue canary, một run có thể consume message của run khác rồi báo checksum mismatch hoặc mất message. Các phương án:
+If two pipeline runs consume the same canary queue simultaneously, one run steals the other's message and reports checksum mismatches or lost messages. Mitigations:
 
-1. **Serialize** deployments cùng environment bằng release lock, mỗi lần chạy độc quyền queue.
-2. Provision **một queue riêng mỗi release** và binding tách biệt theo namespace `deploy.probe.<release>`; cấp permissions hạn chế.
-3. Dùng correlation/event IDs trong metadata cùng audit logs để phát hiện việc cross-run.
-4. Không dùng một queue ephemeral tự sinh tên rồi giả định nó có durable backlog khi service offline.
-5. Đặt chính sách cleanup rõ ràng; không xóa queue đang chứa message chưa ACK hoặc đã được operator đưa vào trạng thái điều tra.
+1. **Serialize** deployments per environment using a release lock so each run gets exclusive queue ownership.
+2. Provision a **per-release queue** and binding under `deploy.probe.<release>` with scoped permissions.
+3. Include correlation/event IDs in metadata and audit logs to detect cross-run interference.
+4. Never use auto-named ephemeral queues assuming they preserve durable backlogs if a service goes offline.
+5. Enforce explicit cleanup rules—never delete queues containing unacked messages or held for operator investigation.
 
-**Một canary khó kiểm soát ownership có thể tạo lỗi giả** khiến rollback không cần thiết. Việc cô lập bài thử là một phần thiết kế reliability.
+**An un-isolated canary causes false failures** that trigger unnecessary rollbacks. Test isolation is part of reliability engineering.
 
-## 16. Rollback, roll-forward và xử lý kết quả UNKNOWN
+## 16. Rollback, Roll-Forward, and Handling `UNKNOWN` Outcomes
 
-### 16.1. Không phải lỗi nào cũng xử lý bằng rollback tức thì
+### 16.1. Not Every Failure Calls for an Immediate Rollback
 
-| Tình trạng | Quyết định gợi ý | Lý do |
+| Condition | Suggested Decision | Reason |
 | --- | --- | --- |
-| L1 readiness fail, pod mới chưa nhận traffic | Dừng rollout; khôi phục cấu hình/số node | Broker không đủ sức phục vụ |
-| L2 sai binding/routing sau topology migration | Tạm dừng producer mới; sửa topology có kiểm soát | Rollback app đơn thuần có thể chưa phục hồi binding |
-| L3 mandatory return | NO-GO, sửa binding/vhost/exchange | Confirm ACK không chứng minh vào queue |
-| L3 timeout, publish outcome không rõ | Đánh dấu UNKNOWN, đối soát eventId | Retry mù có thể tạo duplicate |
-| L4 DB commit/schema mismatch | Dừng rollout app mới; kiểm tra backward compatibility | Schema/event đã phát không tự biến mất |
-| Quorum degraded, canary transport vẫn pass | Chặn promotion theo HA gate | Đã giảm redundancy, có nguy cơ mất majority |
-| DLQ tăng sau deploy | Tạm dừng tăng traffic, điều tra payload/schema | Main queue giảm không đồng nghĩa dữ liệu đã xử lý |
-| E2E P95 tăng nhẹ nhưng còn trong budget | Theo dõi trong observation window | Một canary nhanh không thay dữ liệu xu hướng |
-| Critical alarm, publisher bị block | NO-GO; khôi phục resource headroom | Broker bảo vệ disk/memory khỏi cạn |
+| L1 readiness fails, new Pod taking zero traffic | Halt rollout; restore config/node count | Broker cannot safely serve traffic |
+| L2 wrong binding/routing after topology migration | Pause new producers; fix topology cleanly | App rollback alone may not restore old bindings |
+| L3 mandatory return | NO-GO; fix binding/vhost/exchange | Confirm ACK does not prove queue delivery |
+| L3 timeout, publish outcome unclear | Mark `UNKNOWN`; reconcile `eventId` | Blind retry risks duplicates |
+| L4 DB commit/schema mismatch | Halt new app rollout; verify backward compatibility | Already-emitted events will not vanish |
+| Quorum degraded while transport canary passes | Block promotion at HA gate | Redundancy dropped; risk of losing majority |
+| DLQ grows post-deploy | Pause traffic ramp; inspect payload/schema | Shrinking main queue does not mean data succeeded |
+| Slight E2E P95 bump still within budget | Watch over observation window | Single fast canary does not replace trend metrics |
+| Critical alarm, publishers blocked | NO-GO; restore resource headroom | Broker protecting disk/memory from exhaustion |
 
-**Không dùng “rollback” như một lệnh xóa queue hoặc purge backlog.** Dữ liệu message đã được publisher-confirmed có thể còn nằm ở queue cũ, retry/DLQ hoặc đã được consume; việc cài lại phiên bản application **không rollback được những thay đổi này**.
+**Never treat "rollback" as deleting queues or purging backlogs.** Publisher-confirmed messages may sit in old queues, retry/DLQ queues, or already be partially consumed; reinstalling an older app binary **does not undo queued state**.
 
-### 16.2. Những bước an toàn khi phải dừng rollout
+### 16.2. Safe Steps When Halting a Rollout
 
-1. **Đóng băng promotion**: không tiếp tục đưa phiên bản mới lên nhiều pods/nodes.
-2. **Giữ thông tin**: deployment ID, event IDs, producer confirms/returns, logs/traces, schema version, queue/DLQ depths, node alarms.
-3. **Xác định message đã được chấp nhận**: trạng thái outbox, broker confirms, destination business outcomes.
-4. **Chọn hành động dữ liệu**: sửa topology rồi replay; consumer phiên bản tương thích cũ; chuyển event vào parking có kiểm soát; hoặc rollback service binary nếu dữ liệu/schema cho phép.
-5. **Không ACK/drop để “làm sạch”**: nếu consumer chưa commit, message phải còn đường redelivery/parking phù hợp.
-6. **Đối soát và chạy lại canary** sau khi sửa; không bỏ qua các checks vì đã chạy trước thay đổi.
-7. **Ghi rõ partial success**: nếu consumer mới đã commit một phần events, không chạy lại side effects cho cùng eventId.
+1. **Freeze promotion:** stop rolling the new version to more Pods/nodes.
+2. **Preserve evidence:** deployment ID, event IDs, producer confirms/returns, logs/traces, schema versions, queue/DLQ depths, node alarms.
+3. **Determine accepted messages:** outbox state, broker confirms, destination business outcomes.
+4. **Choose data remediation:** fix topology then replay; route to backward-compatible consumer; park safely; or roll back app binary where data/schemas permit.
+5. **Never ACK/drop "to clean up":** if consumers never committed, keep messages on valid redelivery/parking paths.
+6. **Reconcile and re-run the canary** after fixing; never skip gates because earlier runs passed.
+7. **Track partial success:** if new consumers already committed some events, never re-run side effects for those same `eventId`s.
 
-### 16.3. Blue/green và rolling deployment không tự tạo fan-out
+### 16.3. Blue/Green and Rolling Deploys Do Not Fan Out Automatically
 
-Nếu hai phiên bản consumer cũ/mới **cùng subscribe một queue**, chúng là **competing consumers**. Không có gì bảo đảm mỗi event sẽ được cả hai phiên bản xử lý; dùng shared queue không phải shadow traffic.
+If old and new consumer versions **subscribe to the same queue**, they act as **competing consumers**. Neither receives every event; sharing one queue is not shadow traffic.
 
-Để thử new consumer mà không tác động old consumer:
+To test a new consumer safely alongside the old one:
 
-- Tạo **shadow queue** riêng bind cùng exchange (chỉ dành cho dữ liệu cho phép), xử lý vào shadow DB/sink không tạo side effects.
-- Hoặc replay một tập event IDs đã được khử PII trong staging.
-- Hoặc dùng dual-read/dual-write theo chiến lược migration được phê duyệt.
-- **Không** tạo hai consumers trên cùng queue rồi so sánh số event như thể mỗi bên đều nhận đủ.
+- Create a dedicated **shadow queue** bound to the same exchange (only for permitted data), writing to a shadow DB/sink with zero real side effects.
+- Or replay PII-scrubbed event IDs in staging.
+- Or follow an approved dual-read/dual-write migration strategy.
+- **Never** attach two consumers to one queue and compare counts expecting both saw everything.
 
-Khi promote green, phải xác nhận ordering/idempotency và có kế hoạch chuyển outstanding messages. Không đổi queue type hoặc schema break in-place chỉ vì deployment manifest được apply thành công.
+When promoting green, verify ordering/idempotency and drain/migrate outstanding messages. Never break queue types or schemas in place merely because the deployment manifest applied cleanly.
 
-## 17. Bảo mật và vận hành canary
+## 17. Canary Security and Operations
 
-### 17.1. Tài khoản tối thiểu
+### 17.1. Least-Privilege Accounts
 
-| Identity | Quyền nên có | Quyền không cần |
+| Identity | Required Permissions | Unnecessary Permissions |
 | --- | --- | --- |
-| `topology_provisioner` | Configure/write/read cần thiết trên `deploy.canary.*` theo migration | Cluster-wide administrator cho runtime |
-| `deployment_probe` | Write `deploy.canary.x`, read `deploy.canary.q` | Purge/delete queues nghiệp vụ |
-| `orders_publisher` | Write `orders.events.x` | Read toàn bộ queues |
-| `inventory_consumer` | Read `inventory.orders.q` | Configure tất cả exchanges |
-| `metrics_reader` | Monitoring API/Prometheus theo RBAC | AMQP publish/consume business data |
-| `business_probe` | Thao tác synthetic tenant cụ thể, xem audit test | Bypass mọi validation production |
+| `topology_provisioner` | Scoped configure/write/read on `deploy.canary.*` per migration | Cluster-wide runtime administrator |
+| `deployment_probe` | Write `deploy.canary.x`, read `deploy.canary.q` | Purging/deleting business queues |
+| `orders_publisher` | Write `orders.events.x` | Reading all queues |
+| `inventory_consumer` | Read `inventory.orders.q` | Configuring all exchanges |
+| `metrics_reader` | Monitoring API/Prometheus per RBAC | AMQP publish/consume of business data |
+| `business_probe` | Access synthetic tenant and read test audit | Bypassing production validation |
 
-Đặt ACL theo **vhost và resource regex**. Trong RabbitMQ, thứ tự khi cấp permission là `configure write read`. Ví dụ minh họa **chỉ chạy sau khi đã tạo user/vhost**:
+Scope ACLs by **vhost and resource regex**. In RabbitMQ, permission order is `configure write read`. Illustrative example **only after creating user/vhost**:
 
 ~~~bash
-# Trên broker lab với đúng vhost /deployment-lab:
+# On lab broker targeting vhost /deployment-lab:
 rabbitmqctl set_permissions -p /deployment-lab \
   deployment_probe '^$' '^deploy\.canary\.x$' '^deploy\.canary\.q$'
 ~~~
 
-Quyền publish vào exchange mặc định `amq.default` khác quyền publish vào exchange `deploy.canary.x`; không cấp write toàn vhost khi chỉ một exchange canary là đủ. Việc passive declaration có thể cần khả năng kiểm tra existence theo protocol/ACL, nên xác minh dưới **đúng probe identity**, không chỉ admin.
+Permission to publish to the default exchange `amq.default` differs from `deploy.canary.x`; never grant vhost-wide write when one canary exchange suffices. Passive declarations may check resource existence under protocol/ACL rules, so test under the **exact probe identity**, not just admin.
 
-### 17.2. Secrets và TLS
+### 17.2. Secrets and TLS
 
-- Dùng `amqps://` với CA/hostname verification trong mạng không tin cậy; không coi `--insecure` hoặc tắt peer verification là cách khắc phục production.
-- Cất URI/password trong secret manager, không ghi nguyên văn vào stdout, CI variables hiển thị, ticket, dashboard hoặc metrics labels.
-- Vhost path cần percent-encoding; vhost tên `/` là `/%2F` trong URI AMQP khi ghi tường minh.
-- Dùng tên connection ổn định như `deployment-canary` để tracing, **không** đưa thông tin nhạy cảm vào client-provided connection name.
-- Cách lưu SHA-256/eventId vào audit logs cũng cần giới hạn retention và quyền truy cập; đừng log toàn bộ payload chứa PII.
-- NetworkPolicy/firewall của canary phải tương đương với các app muốn kiểm tra. Một canary chạy trực tiếp trên broker node có thể pass trong khi pod ứng dụng không thể kết nối.
+- Use `amqps://` with CA/hostname verification across untrusted networks; never treat `--insecure` or disabling peer verification as a production fix.
+- Store URIs/passwords in a secret manager; never echo them to stdout, visible CI variables, tickets, dashboards, or metric labels.
+- Percent-encode vhost paths in explicit AMQP URIs (`/%2F` for vhost `/`).
+- Use stable client-provided connection names like `deployment-canary` for tracing, **never** putting sensitive data into connection names.
+- Even SHA-256/eventId audit logs need bounded retention and access control; never log full PII payloads.
+- Canary NetworkPolicies/firewalls must mirror the real apps under test. A canary running directly on a broker host can pass while application Pods remain firewalled off.
 
-### 17.3. Quotas, cleanup và concurrency
+### 17.3. Quotas, Cleanup, and Concurrency
 
-- Mỗi canary gửi **số lượng nhỏ, có giới hạn** (ví dụ một message mỗi lượt kiểm tra), không làm thử tải.
-- Không purge queue production hoặc delete bindings được ứng dụng sở hữu khi test fail.
-- Không đặt TTL rất ngắn khiến canary expire trước deadline dưới tải thực, tạo false negative không rõ nguyên nhân.
-- Không đặt TTL quá dài vô hạn mà không có runbook cleanup; thông điệp canary lỗi có thể tích lũy và chiếm disk.
-- Khi test fail, giữ evidence trong khoảng điều tra, rồi chỉ dọn đúng `deploy.canary.*` với ownership được chứng minh.
-- Tách canary queue/prefix cho mỗi environment hoặc serialize releases; tránh consumer cạnh tranh giữa pipelines.
+- Keep canary volume **tiny and bounded** (e.g., one message per verification run), never using it as a load test.
+- Never purge production queues or delete app-owned bindings when a test fails.
+- Never set overly short TTLs that expire canary messages under normal load before deadlines, causing mysterious false negatives.
+- Never leave infinite TTLs without cleanup; failed canary messages will accumulate on disk.
+- On failure, keep evidence for investigation, then clean up only pipeline-owned `deploy.canary.*` resources.
+- Isolate canary queues/prefixes per environment or serialize releases to avoid cross-pipeline consumer contention.
 
-## 18. Ma trận integration test sau triển khai
+## 18. Post-Deployment Integration Test Matrix
 
-| ID | Tình huống | Điều kiện PASS |
+| ID | Scenario | PASS Condition |
 | --- | --- | --- |
-| D01 | Broker start đúng release | `ping/status/check_running` trên node mục tiêu PASS |
-| D02 | No resource alarms | `check_local_alarms` và cluster metrics không có alarm cần chặn |
-| D03 | AMQP/AMQPS readiness | Health API đúng, canary connect từ network context thật |
-| D04 | Sai vhost | Passive declare/consumer FAIL có lý do, không báo false green |
-| D05 | Missing exchange | Passive exchange declare FAIL, không tạo exchange ngầm |
-| D06 | Missing binding | Mandatory return được phát hiện, ngay cả khi publish confirm ACK |
-| D07 | Producer thiếu write | `ACCESS_REFUSED`, gate NO-GO |
-| D08 | Consumer thiếu read | Consume bị từ chối, gate NO-GO |
-| D09 | Happy path canary | `eventId`/`correlationId`/SHA-256 khớp, client ACK sau validate |
-| D10 | Canary queue còn message cũ | Preflight FAIL, không consume nhầm |
-| D11 | Hai canary chạy đồng thời | Release lock/queue isolation tránh cross-run |
-| D12 | Schema version không tương thích | Deserialize/validation FAIL, ghi lại lỗi rõ ràng |
-| D13 | Business synthetic commit | DB có đúng một durable result theo eventId |
-| D14 | Business duplicate event | Re-delivery/replay không tạo effect lần hai |
-| D15 | DB rollback tạm thời | Không ACK trước commit, có retry/backoff phù hợp |
-| D16 | Poison event | DLX/parking nhận dữ liệu lỗi, không loop vô hạn |
-| D17 | Quorum replica degraded | HA gate phát hiện dù transport canary có thể PASS |
-| D18 | Publisher confirm timeout | Outcome UNKNOWN, không tự kết luận publish thất bại chắc chắn |
-| D19 | Disk alarm trong staging | Publisher blocked được ghi nhận, không coi health PASS là business PASS |
-| D20 | Chuyển schema qua rolling deploy | Old backlog và new producer events đều được consumer hỗ trợ |
-| D21 | Shovel/Federation tới broker thứ hai | Destination broker + DB outcome được kiểm chứng độc lập |
-| D22 | Thời gian E2E vượt deadline | Gate NO-GO theo SLO, có trace/eventId phục vụ điều tra |
-| D23 | Mất broker node trong staging | Quorum/failover/reconnect trong RTO, integrity giữ nguyên |
-| D24 | Sau rollback/roll-forward | Chạy lại L1–L4, không dựa vào kết quả cũ |
+| D01 | Broker starts on target release | `ping/status/check_running` pass on target nodes |
+| D02 | Zero resource alarms | `check_local_alarms` and cluster metrics show no blocking alarms |
+| D03 | AMQP/AMQPS readiness | Health API clean; canary connects from real client network context |
+| D04 | Wrong vhost | Passive declare/consumer FAILS clearly; zero false green |
+| D05 | Missing exchange | Passive exchange declare FAILS without silently creating it |
+| D06 | Missing binding | Mandatory return caught even when publish confirm ACKs |
+| D07 | Producer lacks write | `ACCESS_REFUSED`, gate NO-GO |
+| D08 | Consumer lacks read | Consume rejected, gate NO-GO |
+| D09 | Happy-path canary | `eventId`/`correlationId`/SHA-256 match; client ACKs after validation |
+| D10 | Stale message in canary queue | Preflight FAILS instead of consuming stale message |
+| D11 | Two concurrent canaries | Release lock/queue isolation prevents cross-run interference |
+| D12 | Incompatible schema version | Deserialization/validation FAILS with clear error |
+| D13 | Business synthetic commit | DB holds one durable result for `eventId` |
+| D14 | Duplicate business event | Redelivery/replay triggers zero duplicate business effects |
+| D15 | Transient DB rollback | No ACK before commit; bounded retry/backoff works |
+| D16 | Poison event | Routed to DLX/parking without infinite loop |
+| D17 | Degraded quorum replica | HA gate flags degradation even if transport canary passes |
+| D18 | Publisher confirm timeout | Outcome marked `UNKNOWN`, not assumed failed |
+| D19 | Disk alarm in staging | Publisher blocking observed; health check PASS not mistaken for business PASS |
+| D20 | Schema migration across rolling deploy | Consumer supports both old backlog and new producer events |
+| D21 | Shovel/Federation to second broker | Destination broker + DB outcome verified independently |
+| D22 | E2E duration exceeds deadline | Gate NO-GO per SLO with trace/`eventId` for debugging |
+| D23 | Broker node loss in staging | Quorum/failover/reconnect within RTO with data integrity intact |
+| D24 | After rollback/roll-forward | Full L1–L4 re-run rather than trusting stale results |
 
-**Không phải mỗi deploy đều chạy fault injection D17/D19/D23 trong production.** Chia thành hai cấp:
+**Do not execute fault injection D17/D19/D23 on every production deploy.** Split into two tiers:
 
-1. **Bắt buộc trong mỗi rollout:** health, topology, ACL, happy-path canary, business synthetic, metrics gate, audit (D01–D14 và các ca phù hợp).
-2. **Định kỳ trong staging/pre-release:** missing binding/permissions, DB fail/retry, DLX, node failover, disk alarm và backward-compatibility tests.
+1. **Mandatory every rollout:** health, topology, ACLs, happy-path canary, business synthetic, metrics gates, audit (D01–D14 and matching checks).
+2. **Scheduled in staging/pre-release:** missing bindings/permissions, DB failures/retries, DLX, node failover, disk alarms, and backward-compatibility tests.
 
-Mọi test phải ghi kết quả **PASS/FAIL/UNKNOWN** riêng, không gom tất cả vào một boolean mà không biết trường hợp nào chưa thực thi.
+Record every check explicitly as **`PASS`/`FAIL`/`UNKNOWN`** rather than collapsing into one opaque boolean hiding unexecuted checks.
 
-## 19. Runbook điều tra khi kiểm tra sau deploy thất bại
+## 19. Investigation Runbook When Post-Deploy Verification Fails
 
 ~~~mermaid
 flowchart TD
-    S["Deployment canary FAIL"] --> H{"Broker readiness/alarm OK?"}
-    H -->|Không| INFRA["Node/version/cluster/disk/memory"]
-    H -->|Có| T{"Vhost/exchange/queue/binding đúng?"}
-    T -->|Không| META["Provisioner/policy/queue-type mismatch"]
-    T -->|Có| P{"Publisher confirm ACK<br/>và no return?"}
-    P -->|Không| PUB["Write ACL, routing, connection,<br/>publisher blocked/timeout"]
-    P -->|Có| C{"Consumer nhận ID/checksum đúng?"}
-    C -->|Không| CON["Read ACL, competing consumer,<br/>binding, schema, connection"]
-    C -->|Có| DB{"Business DB commit đúng?"}
-    DB -->|Không| APP["DB rollback, serialization,<br/>retry, idempotency, DLQ"]
-    DB -->|Có| OBS["Metrics, HA, SLO, GO/NO-GO"]
+    S["Deployment canary FAILS"] --> H{"Broker readiness/alarms OK?"}
+    H -->|No| INFRA["Node/version/cluster/disk/memory"]
+    H -->|Yes| T{"Vhost/exchange/queue/binding right?"}
+    T -->|No| META["Provisioner/policy/queue-type mismatch"]
+    T -->|Yes| P{"Publisher confirm ACK<br/>and zero returns?"}
+    P -->|No| PUB["Write ACL, routing, connection,<br/>publisher blocked/timeout"]
+    P -->|Yes| C{"Consumer receives right ID/checksum?"}
+    C -->|No| CON["Read ACL, competing consumer,<br/>binding, schema, connection"]
+    C -->|Yes| DB{"Business DB commit right?"}
+    DB -->|No| APP["DB rollback, serialization,<br/>retry, idempotency, DLQ"]
+    DB -->|Yes| OBS["Metrics, HA, SLO, GO/NO-GO"]
 ~~~
 
-### Trình tự chẩn đoán thực tế
+### Practical Diagnostic Sequence
 
-1. **Đọc lỗi đầu tiên** của pipeline (network, 403/ACCESS_REFUSED, return, confirm timeout, consumer timeout, checksum mismatch, DB result missing).
-2. So sánh URI/vhost TLS và target DNS với manifest; một hostname chỉ đến cluster cũ là lỗi triển khai nghiêm trọng.
-3. Đọc rabbitmq-diagnostics health và alarms; không sửa nhầm binding khi publisher bị disk-blocked.
-4. Đối chiếu exchange, binding, routing key, queue type, DLX và users/permissions từ broker.
-5. Tìm `eventId` trong publisher audit, RabbitMQ delivery logs/metrics, destination consumer logs và DB audit.
-6. Phân loại trạng thái: **NOT_PUBLISHED**, **CONFIRMED**, **ROUTED**, **DELIVERED**, **COMMITTED**, **PARKED**, **UNKNOWN**.
-7. Nếu có confirm nhưng không có delivery, kiểm tra mandatory returns, cạnh tranh consumer, DLX/TTL, queue unavailable/overflow.
-8. Nếu có delivery nhưng không có commit, kiểm tra schema/transaction/retry; không ACK/purge để làm queue trống.
-9. Giữ traces/logs và trạng thái broker đã đọc trước khi sửa; sau đó áp dụng remediation theo change-control.
-10. **Chạy lại kiểm chứng L1–L4** và ghi quyết định GO/NO-GO sau sửa.
+1. **Read the first pipeline failure** (network, 403/`ACCESS_REFUSED`, return, confirm timeout, consumer timeout, checksum mismatch, missing DB row).
+2. Compare TLS URI/vhost and DNS target against manifests; pointing at an old cluster hostname is a critical deploy error.
+3. Check `rabbitmq-diagnostics` health and alarms; never blame bindings when publishers are disk-blocked.
+4. Read live exchanges, bindings, routing keys, queue types, DLX, and users/permissions from the broker.
+5. Trace `eventId` across publisher audit logs, RabbitMQ delivery metrics/logs, consumer logs, and DB audit tables.
+6. Classify state: **`NOT_PUBLISHED`**, **`CONFIRMED`**, **`ROUTED`**, **`DELIVERED`**, **`COMMITTED`**, **`PARKED`**, **`UNKNOWN`**.
+7. If confirmed yet undelivered, check mandatory returns, competing consumers, DLX/TTL, and unavailable/overflowing queues.
+8. If delivered yet uncommitted, check schema/transactions/retries; never ACK/purge just to empty queues.
+9. Preserve traces/logs and observed broker state before fixing; apply fixes under change control.
+10. **Re-run L1–L4 verification** and record the new GO/NO-GO decision afterward.
 
-### Bảng triệu chứng → nguyên nhân khả dĩ
+### Symptom → Likely Cause Table
 
-| Triệu chứng | Nguyên nhân ưu tiên | Kiểm tra |
+| Symptom | Primary Suspect | Check |
 | --- | --- | --- |
-| Health xanh nhưng canary không connect | NetworkPolicy, TLS, user/vhost, load balancer | URI từ pod/host thật, certificate validation |
-| `NOT_FOUND` khi passive declare | Thiếu exchange/queue hoặc sai vhost | Definitions đã apply? |
-| `PRECONDITION_FAILED` khi service startup | Exchange type/queue type/arguments khác | Compare manifest, không delete production queue |
-| `ACCESS_REFUSED` khi publish | Sai user hoặc write ACL trên exchange | Permissions theo vhost/resource |
-| Publisher confirm ACK nhưng consumer không nhận | Mandatory return/unroutable, binding sai hoặc consumer khác lấy | Return callback, bindings, competing consumers |
-| Canary body/hash sai | Serializer, khác event/run, body transform | ID, hashes, exclusive queue ownership |
-| Consumer xử lý nhưng DB không có row | DB rollback, async work chưa commit | Transaction boundary và durable query |
-| DB có hai business effects | Thiếu idempotency/unique constraint | Replay same eventId và transaction log |
-| Main queue giảm, DLQ tăng | Poison event hoặc schema break | DLX reason, parking queue, `x-death` |
-| Queue vẫn unacked tăng | Listener treo, DB latency, prefetch quá cao | Consumer processing P95, thread pool |
-| Quorum canary PASS nhưng node thiếu replica | Majority còn sống, redundancy degraded | `quorum_status`, node placement |
-| Tất cả pipeline checks hết giờ | Timeout quá thấp hoặc dependency thật bị nghẽn | Phân biệt waiting và failed; SLO gate rõ |
+| Health green yet canary fails to connect | NetworkPolicy, TLS, user/vhost, load balancer | URI from real Pod/host, certificate validation |
+| `NOT_FOUND` on passive declare | Missing exchange/queue or wrong vhost | Were definitions applied? |
+| `PRECONDITION_FAILED` on service startup | Different exchange type/queue type/arguments | Compare manifest; never delete production queue |
+| `ACCESS_REFUSED` on publish | Wrong user or missing write ACL on exchange | Vhost/resource permissions |
+| Confirm ACK received yet consumer gets nothing | Mandatory return/unroutable, bad binding, or stolen by another consumer | Return callback, bindings, competing consumers |
+| Canary body/hash mismatch | Serializer, stale event/run, body transform | IDs, hashes, exclusive queue ownership |
+| Consumer processes yet DB lacks row | DB rollback, uncommitted async work | Transaction boundary and durable query |
+| DB has two business effects | Missing idempotency/unique constraint | Replay same `eventId` and inspect transaction logs |
+| Main queue shrinks while DLQ grows | Poison event or breaking schema | DLX reason, parking queue, `x-death` |
+| Queue `unacked` keeps climbing | Hung listener, DB latency, oversized prefetch | Consumer processing P95, thread pool |
+| Quorum canary PASSES yet node lacks replica | Majority alive, redundancy degraded | `quorum_status`, node placement |
+| All pipeline checks time out | Timeout too tight or blocked dependency | Separate waiting vs. failed; clear SLO gates |
 
-## 20. Bài thực hành và câu hỏi tự đánh giá
+## 20. Hands-On Labs and Self-Check Questions
 
-### Lab A — L3 transport canary
+### Lab A — L3 Transport Canary
 
-1. Tạo vhost `/deployment-lab` trong RabbitMQ lab và một user provisioner giới hạn quyền.
-2. Chạy `CanaryTopologyProvisioner` tạo `deploy.canary.x`, `deploy.canary.q`, binding `deploy.canary`.
-3. Tạo user `deployment_probe` chỉ có write exchange/read queue; thêm URI vào secret storage.
-4. Chạy `DeploymentCanary`; ghi eventId, SHA-256, roundtripMs, exit code.
-5. Kiểm tra queue không còn canary sau khi channel đóng/đã xử lý và broker ổn định; đừng dùng `purge` để giả tạo kết quả.
-6. Xóa binding **chỉ trong lab** và chạy lại; xác nhận mandatory return làm test FAIL dù publish được confirm ACK.
+1. Create vhost `/deployment-lab` in lab RabbitMQ with a least-privilege provisioner user.
+2. Run `CanaryTopologyProvisioner` to create `deploy.canary.x`, `deploy.canary.q`, and binding `deploy.canary`.
+3. Create `deployment_probe` with only exchange write and queue read; store URI in secret storage.
+4. Run `DeploymentCanary`; record `eventId`, SHA-256, `roundtripMs`, and exit code.
+5. Verify the canary queue is empty after channel close and broker settle; never use `purge` to fake results.
+6. Delete the binding **in the lab only** and rerun; confirm the mandatory return causes FAIL despite publish confirm ACK.
 
-**Đạt:** phân biệt được broker confirm với destination consume, chỉ ACK sau byte verification, và giải thích được giới hạn không có consumer ACK-confirm.
+**Pass:** distinguish broker confirms from destination consumption, ACK only after byte verification, and explain the lack of consumer ACK-confirms.
 
-### Lab B — L4 business synthetic và idempotency
+### Lab B — L4 Business Synthetic and Idempotency
 
-1. Tạo schema synthetic `OrderCreatedEvent` và test tenant đã được cho phép, đảm bảo không có side effects thật.
-2. Chạy consumer có transaction/idempotency service và durable table `inventory_probe_results`.
-3. Publish eventId mới qua đúng `orders.events.x` / `order.created` với schema JSON hợp lệ.
-4. Chờ bằng polling có **timeout hữu hạn** cho DB row `APPLIED`, không dùng `Thread.sleep(3000)` rồi đoán.
-5. Gửi lại **cùng eventId** trong lab; chứng minh không có row/business effect thứ hai.
-6. Inject một DB rollback có kiểm soát; xác nhận consumer không ACK trước commit, event còn đường retry/parking.
+1. Set up synthetic `OrderCreatedEvent` schema and permitted test tenant ensuring zero real side effects.
+2. Run the consumer with the transaction/idempotency service and durable `inventory_probe_results` table.
+3. Publish a new `eventId` through `orders.events.x` / `order.created` with valid JSON schema.
+4. Poll with a **bounded timeout** for the `APPLIED` DB row—never guess with `Thread.sleep(3000)`.
+5. Republish the **same `eventId`** in the lab; prove zero second DB row/effect occurs.
+6. Inject a controlled DB rollback; verify the consumer does not ACK before commit and the event enters retry/parking.
 
-**Đạt:** chứng minh được commit ở đích, không chỉ listener invocation, và một business effect khi có duplicate.
+**Pass:** verify destination commit rather than listener invocation alone, and single business effect on duplicates.
 
-### Lab C — Quorum deployment gate
+### Lab C — Quorum Deployment Gate
 
-1. Tạo cluster staging ba nodes thật và quorum queue có ba members.
-2. Kiểm tra `cluster_status`, `quorum_status` và node/resource alarms.
-3. Gửi/nhận eventId, đối chiếu publisher confirms và DB commit.
-4. Dừng một node **chỉ staging**, quan sát degraded state và canary; ghi rõ transport có thể PASS dù HA gate không.
-5. Khôi phục node, xác nhận replica catch-up và chạy lại L1–L4.
+1. Stand up a real three-node staging cluster and three-member quorum queue.
+2. Check `cluster_status`, `quorum_status`, and node/resource alarms.
+3. Publish/consume an `eventId`, reconciling publisher confirms and DB commit.
+4. Stop one node **in staging only** and observe degraded state vs. canary; note transport can PASS while the HA gate fails.
+5. Restore the node, confirm replica catch-up, and rerun L1–L4.
 
-**Đạt:** không nhầm “còn phục vụ được” với “đủ redundancy như thiết kế”.
+**Pass:** never mistake "still serving" for "meeting designed redundancy."
 
-### Lab D — Rollout/schema compatibility
+### Lab D — Rollout / Schema Compatibility
 
-1. Chuẩn bị hai phiên bản producer/consumer cùng một hợp đồng event với thay đổi schema có chủ đích.
-2. Giữ một số events phiên bản cũ trong queue, deploy consumer mới và verify parse các events cũ.
-3. Deploy producer mới, publish synthetic events v2, kiểm tra consumer mới xử lý đúng.
-4. Mô phỏng rollback consumer nếu tương thích ngược được hỗ trợ; phát hiện khi v2 không còn được hiểu.
-5. Ghi quyết định GO/NO-GO, event IDs chưa có terminal outcome và remediation.
+1. Prepare two producer/consumer versions sharing an event contract with an intentional schema evolution.
+2. Leave old-version events in the queue, deploy the new consumer, and verify it parses old events.
+3. Deploy the new producer, publish synthetic v2 events, and verify the new consumer handles them.
+4. Simulate rolling back the consumer if backward compatibility is supported; observe failure when v2 is unreadable.
+5. Log GO/NO-GO decision, unresolved event IDs, and remediation.
 
-**Đạt:** diễn giải được tại sao rollback binary không rollback các events/schema đã được publish.
+**Pass:** explain why rolling back an app binary does not roll back already-published events/schemas.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `rabbitmq-diagnostics ping` thành công chưa chứng minh application delivery?
-2. Publisher confirm ACK có thể xuất hiện khi exchange không có binding không? Phải bật flag/callback gì để phát hiện?
-3. Đọc `messages_ready=0` có đủ kết luận business message đã commit không?
-4. Vì sao canary dùng riêng queue của chính nó thay vì `basicGet` trên queue production?
-5. Kiểm tra SHA-256 body giúp phát hiện những lỗi gì, và tại sao nó không phải chữ ký chống giả mạo?
-6. Trong Java example, vì sao publisher và consumer dùng **hai channels**?
-7. Khi consumer có DB commit thành công nhưng ACK thất lạc, điều gì có thể xảy ra?
-8. Phép đối soát nào mạnh hơn việc nhìn một dòng `Received` trong application log?
-9. Spring `AcknowledgeMode.AUTO` khác `autoAck=true` của AMQP ra sao?
-10. Khi deploy producer mới có schema thay đổi, nên triển khai producer hay consumer tương thích trước?
-11. Quorum queue còn majority nhưng một replica down có nên tự động đạt HA gate không?
-12. Tại sao Kubernetes liveness probe không nên publish một message mỗi vài giây?
-13. Hai deployment jobs cùng consume một canary queue có thể tạo lỗi gì?
-14. Khi publisher confirm timeout, tại sao không được kết luận message chắc chắn chưa đến broker?
-15. Nếu rollback app khi vẫn còn events v2 trong backlog, cần kiểm tra khả năng tương thích gì?
-16. DLQ tăng sau deployment nhưng main queue giảm; nên xem đây là success hay NO-GO?
+1. Why doesn't `rabbitmq-diagnostics ping` passing prove application message delivery works?
+2. Can a publisher confirm ACK fire when an exchange has zero bindings? Which flag and callback catch that?
+3. Is observing `messages_ready=0` enough to conclude business messages committed?
+4. Why does the canary use its own dedicated queue instead of `basicGet` on a production queue?
+5. What failures does a body SHA-256 check catch, and why isn't it a tamper-proof security signature?
+6. In the Java example, why do publisher and consumer use **two separate channels**?
+7. When a consumer commits to the DB yet its ACK is lost, what can happen next?
+8. What reconciliation proof is stronger than seeing `"Received"` in application logs?
+9. How does Spring `AcknowledgeMode.AUTO` differ from AMQP `autoAck=true`?
+10. When deploying a producer with a schema change, should the compatible consumer or new producer roll out first?
+11. If a quorum queue keeps majority yet one replica is down, should the HA gate auto-pass?
+12. Why shouldn't Kubernetes `livenessProbe` publish a test message every few seconds?
+13. What failure occurs if two deployment jobs consume the same canary queue simultaneously?
+14. When a publisher confirm times out, why can't you assume the message definitely missed the broker?
+15. If rolling back an app while v2 events remain in the backlog, what compatibility must be verified?
+16. If the DLQ grows post-deploy while the main queue shrinks, is that a success or NO-GO?
 
-**Tiêu chí hoàn thành bài:** bạn có thể dựng một canary transport độc lập có xác minh payload/hash và ACK, chạy thêm business synthetic qua transaction/idempotency path thật, đánh giá broker/HA/SLO gates, phân loại một kết quả UNKNOWN và ghi quyết định rollout có thể audit được.
+**Lesson completion criteria:** you can build an isolated transport canary verifying payload/hash and ACK, run a business synthetic through real transaction/idempotency code, evaluate broker/HA/SLO gates, classify `UNKNOWN` outcomes, and record auditable rollout decisions.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): các cấp health checks, node/cluster metrics, queue ready/unacked và application monitoring.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `/api/health/checks/ready-to-serve-clients`, các endpoints quản trị và các APIs deprecated.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): health check levels, node/cluster metrics, ready/unacked queues, and application monitoring.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `/api/health/checks/ready-to-serve-clients`, admin endpoints, and deprecated APIs.
 - [RabbitMQ — rabbitmq-diagnostics Manual](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): `ping`, `status`, `check_running`, `check_local_alarms`, `check_virtual_hosts`.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): queue/exchange/binding/permissions/list commands và `await_startup`.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publish, `mandatory`, unroutable message, confirms và unknown publish outcome.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/manual, publisher confirms, redelivery, và ranh giới bảo đảm.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): ConnectionFactory, Channel, passive declarations, return listeners, consumer ACK, recovery và concurrency.
-- [RabbitMQ — AMQP 0-9-1 URI Specification](https://www.rabbitmq.com/docs/uri-spec): TLS URI, credential percent-encoding và vhost.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts, permissions và least privilege.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): peer/hostname verification, CA và AMQPS.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, declaration equivalence và consumer behavior.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): membership, majority, dead lettering, leader/follower và availability.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): retry/DLQ routing và dead-letter metadata.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, expiry semantics và hậu quả vận hành.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics/detailed`, các queue delivery metrics và chi phí scrape.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, reconnect, at-least-once, duplicates và idempotency.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData` và returned messages.
-- [Spring AMQP — Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): acknowledgement modes, prefetch, error handling và transaction boundaries.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): list commands for queues/exchanges/bindings/permissions and `await_startup`.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publishing, `mandatory`, unroutable messages, confirms, and unknown publish outcomes.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual consumer ACK, publisher confirms, redelivery, and guarantee boundaries.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `ConnectionFactory`, `Channel`, passive declarations, return listeners, consumer ACKs, recovery, and concurrency.
+- [RabbitMQ — AMQP 0-9-1 URI Specification](https://www.rabbitmq.com/docs/uri-spec): TLS URIs, credential percent-encoding, and vhosts.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts, permissions, and least privilege.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): peer/hostname verification, CAs, and AMQPS.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, declaration equivalence, and consumer behavior.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): membership, majority, dead-lettering, leader/follower, and availability.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): retry/DLQ routing and dead-letter metadata.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, expiry semantics, and operational consequences.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics/detailed`, queue delivery metrics, and scrape costs.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, reconnects, at-least-once, duplicates, and idempotency.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, and returned messages.
+- [Spring AMQP — Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): acknowledgement modes, prefetch, error handling, and transaction boundaries.
 
-> **Ghi nhớ:** Kiểm tra sau triển khai phải đi đủ đường **broker ready → topology đúng → publish confirm + mandatory no-return → delivery/verify → consumer ACK → business DB commit và đối soát eventId**. Không được đồng nhất health check, publisher ACK hoặc queue rỗng với nghiệp vụ thành công. Canary riêng bảo vệ dữ liệu thật; business synthetic xác minh ứng dụng mới; mọi FAIL/UNKNOWN cần giữ bằng chứng trước khi rollback hoặc replay.
+> **Takeaway:** Post-deployment verification must walk the full path **broker ready → accurate topology → publish confirm + mandatory no-return → delivery/verify → consumer ACK → business DB commit and `eventId` reconciliation**. Never equate health checks, publisher ACKs, or empty queues with business success. Dedicated canaries protect live data; business synthetics verify new application code; every `FAIL`/`UNKNOWN` must preserve evidence before rolling back or replaying.

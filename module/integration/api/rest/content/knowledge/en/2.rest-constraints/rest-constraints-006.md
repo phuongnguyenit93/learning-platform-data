@@ -1,159 +1,159 @@
-# Định danh tài nguyên và thao tác qua biểu diễn
+# Resource Identification and Manipulation Through Representations
 
-## Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi client gọi `GET /orders/842`, client đang đọc một bản ghi cơ sở dữ liệu, gọi một phương thức Java hay lấy biểu diễn của một đơn hàng? Cách trả lời quyết định API có gắn chặt vào chi tiết triển khai hay có một hợp đồng tài nguyên rõ ràng.
+When a client calls `GET /orders/842`, is it reading a database record, invoking a Java method, or retrieving a representation of an order? The answer determines whether an API is tightly coupled to implementation details or provides a clear resource contract.
 
-Trong chương **Ràng buộc REST** của module **INTEGRATION_API_REST**, bài học này tập trung vào hai khía cạnh của uniform interface:
+In the **REST Constraints** chapter of the **INTEGRATION_API_REST** module, this lesson focuses on two aspects of the uniform interface:
 
-1. Định danh tài nguyên.
-2. Thao tác với tài nguyên thông qua biểu diễn.
+1. Identification of resources.
+2. Manipulation of resources through representations.
 
-Các ví dụ sử dụng HTTP và JSON, có liên hệ với Java/Spring. Mục tiêu là thiết kế URI, phương thức, mã trạng thái và hợp đồng dữ liệu nhất quán; đồng thời hiểu chỗ giao nhau với cache, idempotency, xác thực, phân quyền và kiểm thử API.
+The examples use HTTP and JSON, with ties to Java/Spring. The goal is to design consistent URIs, methods, status codes, and data contracts while understanding intersections with caching, idempotency, authentication, authorization, and API testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt resource, URI, representation và mô hình lưu trữ.
-- Thiết kế định danh cho tài nguyên đơn lẻ, tập hợp và tài nguyên con.
-- Giải thích vì sao cùng một tài nguyên có thể có nhiều biểu diễn.
-- Phân biệt dữ liệu đọc, dữ liệu ghi và các trường do server quản lý.
-- Chọn cách dùng POST, PUT, PATCH và DELETE theo ý nghĩa thao tác.
-- Thiết kế cập nhật có điều kiện và tránh ghi đè dữ liệu.
-- Nhận diện lỗi lộ mô hình cơ sở dữ liệu, ghi quá quyền và nhầm định danh với quyền truy cập.
+- Distinguish resource, URI, representation, and storage model.
+- Design identifiers for single resources, collections, and sub-resources.
+- Explain why the same resource can have multiple representations.
+- Distinguish readable data, writable data, and server-managed fields.
+- Choose how to use POST, PUT, PATCH, and DELETE based on operation semantics.
+- Design conditional updates and avoid overwriting data.
+- Spot mistakes such as exposing database models, overposting, and confusing identifiers with access permissions.
 
-## 1. Resource là khái niệm được công bố, không phải đối tượng Java
+## 1. A Resource Is a Published Concept, Not a Java Object
 
-**Resource**, hay tài nguyên, là khái niệm mà API cho phép định danh và tương tác. Đó có thể là một đơn hàng, một tập hợp đơn hàng, một địa chỉ giao hàng hoặc một tác vụ xuất báo cáo.
+A **resource** is a concept that an API allows identifying and interacting with. It may be an order, a collection of orders, a shipping address, or a report export job.
 
-Một resource không bắt buộc tương ứng với đúng một bảng, một entity hoặc một service class.
+A resource does not have to map one-to-one to a single table, entity, or service class.
 
-Ví dụ đơn hàng 842 có thể được tổng hợp từ:
+For example, order 842 might be aggregated from:
 
-- Bảng đơn hàng và bảng dòng hàng.
-- Thông tin thanh toán từ một dịch vụ khác.
-- Dữ liệu vận chuyển.
-- Quy tắc tính tổng tiền và quyền hiển thị của người gọi.
+- An orders table and a line-items table.
+- Payment details from another service.
+- Shipping data.
+- Total calculation rules and caller visibility rules.
 
-API vẫn có thể công bố một resource đơn hàng ổn định, ngay cả khi cách tổng hợp dữ liệu bên trong thay đổi.
+The API can still expose a stable order resource even when internal data aggregation changes.
 
 ```mermaid
 flowchart LR
     C["Client"] --> U["URI /orders/842"]
-    U --> A["Hợp đồng tài nguyên đơn hàng"]
-    A --> O["Dữ liệu đơn hàng"]
-    A --> P["Thông tin thanh toán"]
-    A --> S["Thông tin vận chuyển"]
-    A --> R["Representation trả cho client"]
+    U --> A["Order resource contract"]
+    A --> O["Order data"]
+    A --> P["Payment info"]
+    A --> S["Shipping info"]
+    A --> R["Representation returned to client"]
 ```
 
-Mục tiêu không phải che giấu mọi đặc điểm nghiệp vụ. Mục tiêu là cung cấp một mô hình bên ngoài có ý nghĩa, thay vì để client phụ thuộc vào cấu trúc bảng, tên lớp hoặc quan hệ ORM.
+The goal is not to hide every business characteristic. The goal is to provide a meaningful external model instead of coupling clients to table layouts, class names, or ORM relationships.
 
-### 1.1. Định danh vẫn giữ nguyên khi trạng thái thay đổi
+### 1.1. The Identifier Stays the Same When State Changes
 
-Đơn hàng 842 có thể đi qua các trạng thái:
+Order 842 may move through states:
 
 ```text
 PENDING_PAYMENT → CONFIRMED → SHIPPED
 ```
 
-URI `/orders/842` vẫn có thể định danh cùng đơn hàng trong suốt vòng đời đó. Nội dung trả về thay đổi theo thời gian, nhưng không vì thế mà mỗi trạng thái phải có một định danh đơn hàng mới.
+The URI `/orders/842` can continue identifying the same order throughout that lifecycle. The returned content changes over time, yet that does not mean each status needs a new order identifier.
 
-Ngược lại, một lần thanh toán cụ thể có thể là resource khác với đơn hàng và có định danh riêng. Cần quyết định ranh giới theo ý nghĩa nghiệp vụ, không theo việc hai đối tượng có liên hệ trong cơ sở dữ liệu.
+Conversely, a specific payment attempt can be a distinct resource from the order and carry its own identifier. Boundaries should be drawn by business meaning, not merely by whether two objects are related in a database.
 
-### 1.2. Resource có thể là một tập hợp hoặc kết quả nghiệp vụ
+### 1.2. A Resource Can Be a Collection or a Business Outcome
 
-Các URI sau đều có thể có ý nghĩa:
+All of the following URIs can be meaningful:
 
-| URI | Tài nguyên được định danh |
+| URI | Identified Resource |
 | --- | --- |
-| `/orders` | Tập hợp đơn hàng theo hợp đồng API |
-| `/orders/842` | Một đơn hàng |
-| `/orders/842/shipping-address` | Địa chỉ giao hàng của đơn 842 |
-| `/orders/842/payments` | Tập hợp các lần hoặc yêu cầu thanh toán của đơn |
-| `/report-jobs/job-73` | Một tác vụ xuất báo cáo |
-| `/orders?status=CONFIRMED&limit=20` | Một cách truy cập tập hợp có lọc và giới hạn |
+| `/orders` | Collection of orders per API contract |
+| `/orders/842` | A specific order |
+| `/orders/842/shipping-address` | Shipping address of order 842 |
+| `/orders/842/payments` | Collection of payments or payment attempts for the order |
+| `/report-jobs/job-73` | A report export job |
+| `/orders?status=CONFIRMED&limit=20` | A filtered and bounded view of a collection |
 
-Tập hợp không chỉ là “bảng được trả ra dưới dạng mảng”. Hợp đồng cần xác định phạm vi dữ liệu, thứ tự, phân trang và quyền của người gọi.
+A collection is not just "a database table returned as an array." The contract must define data scope, ordering, pagination, and caller permissions.
 
-## 2. URI định danh điều gì?
+## 2. What Does a URI Identify?
 
-Trong các ví dụ HTTP, URI thường xuất hiện dưới dạng URL, chẳng hạn:
+In HTTP examples, URIs typically appear as URLs, such as:
 
 ```text
 https://api.example.com/orders/842
 ```
 
-Có thể đọc URL này thành:
+This URL can be read as:
 
 - Scheme: `https`.
 - Authority: `api.example.com`.
 - Path: `/orders/842`.
 
-Trong request HTTP, đường dẫn và query thường nằm ở request target, còn máy chủ đích được thể hiện bằng cơ chế tương ứng của phiên bản HTTP. Chỉ riêng chuỗi `/orders/842` chưa chỉ ra máy chủ nào trên toàn bộ Internet.
+In an HTTP request, path and query usually appear in the request target, while the target host is conveyed by the mechanism corresponding to the HTTP version. The string `/orders/842` alone does not identify which host on the Internet to contact.
 
-### 2.1. Path và query đều thuộc URI
+### 2.1. Both Path and Query Belong to the URI
 
-Với:
+In:
 
 ```text
 /orders?status=CONFIRMED&limit=20
 ```
 
-query không phải dữ liệu “ở ngoài định danh”. Nó là một phần của URI, giúp xác định cách truy cập tập hợp theo hợp đồng.
+the query is not data "outside the identifier." It is part of the URI, specifying how to access the collection per contract.
 
-Không có quy tắc REST bắt buộc mọi tham số phải nằm trong path. Một cách tổ chức thường dễ hiểu là:
+There is no REST rule forcing every parameter into the path. A commonly clear organization is:
 
-- Path biểu đạt tài nguyên và quan hệ định danh chính.
-- Query biểu đạt lọc, sắp xếp, phân trang hoặc lựa chọn được công bố.
+- Path expresses primary resources and identifying relationships.
+- Query expresses filtering, sorting, pagination, or published options.
 
-Đây là hướng dẫn thiết kế, không phải công thức đúng cho mọi nghiệp vụ.
+This is a design guideline, not a universal formula for every domain.
 
-Fragment như `#section-2` không được gửi tới server như một phần request target HTTP. Không nên dùng nó để truyền một ID mà endpoint cần xử lý.
+Fragments such as `#section-2` are not sent to the server as part of the HTTP request target. Do not use them to pass an ID that an endpoint needs to process.
 
-### 2.2. Một tài nguyên có thể có nhiều URI
+### 2.2. One Resource Can Have Multiple URIs
 
-Một API có thể có `/me` và `/users/user-7` cùng dẫn tới hồ sơ của một người trong những ngữ cảnh phù hợp. Các alias hoặc đường dẫn chuyển tiếp cũng có thể tồn tại.
+An API may have `/me` and `/users/user-7` both leading to one person's profile in appropriate contexts. Aliases or forwarding paths can also exist.
 
-Không nên hiểu “định danh tài nguyên” thành “mọi tài nguyên trên toàn hệ thống chỉ được có đúng một URI”. Tuy vậy, khi có nhiều đường dẫn, API cần cách liên kết và quy ước rõ để tránh client tự đoán đường dẫn.
+"Identification of resources" should not be read as "every resource across the entire system may have only one URI." Still, when multiple paths exist, the API needs clear linking and conventions so clients do not guess paths.
 
-`/me` cũng cần được hiểu theo thông tin xác thực của request; nó không cho phép shared cache trả hồ sơ của người này cho người khác.
+`/me` must also be interpreted relative to the request's authentication credentials; it does not permit a shared cache to serve one user's profile to another.
 
-### 2.3. ID công khai không cần là khóa chính cơ sở dữ liệu
+### 2.3. Public IDs Do Not Have to Be Database Primary Keys
 
-API có thể dùng ID công khai khác với khóa lưu trữ nội bộ. Điều đó giúp giảm ràng buộc giữa hợp đồng và việc di chuyển, hợp nhất hoặc thay đổi cơ sở dữ liệu.
+An API can use public IDs separate from internal storage keys. That reduces coupling between the contract and database migrations, merges, or schema changes.
 
-Dùng khóa chính làm ID công khai không tự động sai. Điều cần cân nhắc là tính ổn định, khả năng thay đổi, phạm vi duy nhất và thông tin bị lộ.
+Using a primary key as a public ID is not automatically wrong. What matters is stability, mutability, uniqueness scope, and information leakage.
 
-Một số nguyên dễ đoán không tạo quyền truy cập. Một UUID khó đoán cũng không thay thế kiểm tra quyền. Server phải kiểm tra người gọi có được đọc hoặc sửa resource đích hay không.
+Predictable integers do not grant access rights. Unpredictable UUIDs do not replace authorization checks either. The server must verify whether the caller is allowed to read or modify the target resource.
 
-Nếu ID chỉ duy nhất trong một tenant, hợp đồng phải làm rõ tenant được xác định thế nào và kiểm tra quyền trong phạm vi đó.
+If an ID is only unique within a tenant, the contract must clarify how the tenant is determined and enforce permissions within that scope.
 
-### 2.4. Đừng để URI phản ánh quá nhiều chi tiết triển khai
+### 2.4. Do Not Let URIs Leak Excessive Implementation Details
 
-Những đường dẫn như:
+Paths like:
 
 ```text
 /mysql/order_header/842
 /java/com.example.OrderEntity/842
 ```
 
-dễ khiến hợp đồng bên ngoài phụ thuộc vào cấu trúc lưu trữ hoặc mã nguồn.
+easily couple the external contract to storage structure or source code.
 
-Tương tự, một cấu trúc lồng quá sâu có thể làm URI khó ổn định:
+Similarly, overly deep nesting can make URIs brittle:
 
 ```text
 /companies/c1/departments/d2/teams/t3/users/u4/orders/842
 ```
 
-Nếu đơn hàng có định danh độc lập, cần cân nhắc có thật sự phải mang mọi quan hệ tổ chức vào định danh hay không. Quan hệ dùng để lọc và quan hệ tạo nên danh tính của tài nguyên không nhất thiết giống nhau.
+If an order has an independent identifier, evaluate whether every organizational hierarchy level truly belongs in its identity. Relationships used for filtering and relationships defining a resource's identity do not have to be identical.
 
-Không nên đưa bí mật xác thực hoặc dữ liệu nhạy cảm vào URI chỉ để “định danh đầy đủ”, vì URL có thể xuất hiện trong lịch sử, log và các hệ thống trung gian.
+Do not place authentication secrets or sensitive data in URIs just to "fully identify" something, since URLs can appear in browser history, logs, and intermediaries.
 
-## 3. Representation là dữ liệu được trao đổi về resource
+## 3. A Representation Is Exchanged Data About a Resource
 
-**Representation**, hay biểu diễn, là thông tin được gửi để thể hiện trạng thái hoặc trạng thái mong muốn của một resource, theo định dạng và ngữ nghĩa đã thỏa thuận.
+A **representation** is information sent to convey the current or desired state of a resource in an agreed format and semantics.
 
-Ví dụ:
+For example:
 
 ```http
 GET /orders/842 HTTP/1.1
@@ -162,7 +162,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi có thể là:
+The response might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -185,22 +185,22 @@ Cache-Control: no-store
 }
 ```
 
-Các ví dụ HTTP trong bài lược bỏ một số header truyền tải.
+The HTTP examples in this lesson omit certain transport headers.
 
-Ở đây:
+Here:
 
-- Resource là đơn hàng 842.
-- URI là địa chỉ dùng để định danh và truy cập resource.
-- JSON là một representation của resource tại thời điểm xử lý.
-- `Content-Type` mô tả kiểu nội dung trả về.
-- `Cache-Control` góp phần quy định cách lưu và dùng lại phản hồi.
-- Liên kết giúp client biết URI của resource liên quan theo hợp đồng.
+- The resource is order 842.
+- The URI is the address used to identify and access the resource.
+- The JSON is a representation of the resource at processing time.
+- `Content-Type` describes the returned content type.
+- `Cache-Control` helps specify how the response may be stored and reused.
+- Links let the client discover URIs of related resources per contract.
 
-Client không nhận một con trỏ tới đối tượng Java trong server. Client cũng không mặc nhiên có quyền cập nhật mọi trường xuất hiện trong representation.
+The client does not receive a pointer to a Java object on the server. Nor does the client automatically gain permission to update every field appearing in the representation.
 
-### 3.1. Representation không cần là bản sao đầy đủ của dữ liệu nội bộ
+### 3.1. Representations Do Not Need to Mirror All Internal Data
 
-Dữ liệu nội bộ có thể chứa thông tin không được công bố:
+Internal data may include fields not meant to be exposed:
 
 ```text
 OrderEntity
@@ -213,43 +213,43 @@ OrderEntity
     total
 ```
 
-Representation trả ra có thể chỉ gồm `id`, `status`, `total` và liên kết được phép hiển thị. Đó là một ranh giới hợp đồng quan trọng.
+The returned representation might contain only `id`, `status`, `total`, and permitted links. That is an important contract boundary.
 
-Ngay cả giữa những người gọi được xác thực, dữ liệu có thể khác nhau theo quyền. Khách hàng và nhân viên vận hành không nhất thiết nhận cùng tập trường.
+Even among authenticated callers, exposed data may differ by permissions. Customers and operations staff do not necessarily receive the same set of fields.
 
-Việc tùy biến representation theo quyền cần được xem xét cùng cache để tránh dùng lại dữ liệu sai phạm vi.
+Tailoring representations by permissions must be designed together with caching so data is never reused out of scope.
 
-### 3.2. Dữ liệu cần có ý nghĩa, không chỉ đúng cú pháp JSON
+### 3.2. Data Needs Meaning, Not Just Valid JSON Syntax
 
-Một schema có thể khai báo `amount` là số, nhưng client vẫn chưa biết đó là đồng, xu hay đơn vị khác.
+A schema may declare `amount` as a number, yet the client still does not know whether that means dong, cents, or another unit.
 
-Hợp đồng cần làm rõ:
+The contract must clarify:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Questions to Answer |
 | --- | --- |
-| ID | Là chuỗi hay số? Có được client tự tạo không? Có ổn định không? |
-| Số tiền | Đơn vị là gì? Đồng tiền nào? Quy tắc làm tròn ra sao? |
-| Thời gian | Có múi giờ không? Định dạng nào? |
-| Trạng thái | Các giá trị có nghĩa gì? Ai được chuyển trạng thái? |
-| Trường thiếu | Là không được công bố, không có giá trị hay dùng mặc định? |
-| `null` | Có được phép không? Khác với thiếu trường như thế nào? |
-| Danh sách | Thứ tự có ý nghĩa không? Có phân trang không? |
+| ID | String or number? Can clients supply it? Is it stable? |
+| Monetary amount | What is the unit? Which currency? What rounding rules apply? |
+| Timestamp | Timezone included? Which format? |
+| Status | What do values mean? Who can trigger transitions? |
+| Missing field | Not disclosed, no value, or default applied? |
+| `null` | Allowed? How does it differ from omitting the field? |
+| Lists | Is ordering meaningful? Is it paginated? |
 
-Trong ví dụ tiền VND ở trên, `amount: 450000` được hiểu là 450.000 đồng theo hợp đồng minh họa. Không nên để mỗi client tự suy ra đơn vị.
+In the VND example above, `amount: 450000` is understood as 450,000 dong per the illustrative contract. Clients should not have to infer units on their own.
 
-JSON bảo đảm một cấu trúc cú pháp; nó không tự cung cấp đầy đủ ngữ nghĩa nghiệp vụ.
+JSON guarantees syntactic structure; it does not automatically supply full business semantics.
 
-### 3.3. Media type và schema có vai trò khác nhau
+### 3.3. Media Types and Schemas Play Different Roles
 
-`Content-Type: application/json` cho biết nội dung dùng JSON. Nó không tự nói rằng trường `status` cho phép những giá trị nào hoặc `amount` dùng đơn vị gì.
+`Content-Type: application/json` indicates the payload uses JSON. It does not specify which values `status` allows or which unit `amount` uses.
 
-Schema, mô tả nghiệp vụ, media type chuyên biệt hoặc các quy ước ứng dụng có thể bổ sung ý nghĩa. OpenAPI giúp công bố nhiều phần của hợp đồng request và response, nhưng triển khai vẫn phải tuân thủ hợp đồng đó.
+Schemas, business descriptions, specialized media types, or application conventions supply that meaning. OpenAPI helps publish much of the request/response contract, though implementations must still adhere to it.
 
-Một API không trở thành REST chỉ vì có schema hoặc OpenAPI hợp lệ. Định danh tài nguyên và thao tác qua biểu diễn là hai khía cạnh; thông điệp tự mô tả và hypermedia còn là các khía cạnh khác của uniform interface.
+An API does not become REST simply by having a valid schema or OpenAPI spec. Resource identification and manipulation through representations are two aspects; self-descriptive messages and hypermedia are other aspects of the uniform interface.
 
-## 4. Cùng một resource có thể có nhiều representation
+## 4. The Same Resource Can Have Multiple Representations
 
-Một sản phẩm có thể được biểu diễn bằng JSON cho ứng dụng hoặc HTML cho người dùng trình duyệt.
+A product can be represented in JSON for applications or HTML for browser users.
 
 ```http
 GET /products/book-1 HTTP/1.1
@@ -269,7 +269,7 @@ ETag: "book-1-json-r7"
 }
 ```
 
-Với cùng URI, client khác có thể yêu cầu:
+At the same URI, another client can request:
 
 ```http
 GET /products/book-1 HTTP/1.1
@@ -290,41 +290,41 @@ ETag: "book-1-html-r7"
 </html>
 ```
 
-Hai nội dung là hai representation của cùng sản phẩm. Trong ví dụ, chúng dùng strong ETag khác nhau để không coi hai nội dung khác nhau là cùng một representation theo phép so sánh mạnh.
+The two payloads are two representations of the same product. In the example, they use distinct strong ETags so two different payloads are not treated as the same representation under strong comparison.
 
-`Vary: Accept` giúp cache biết việc lựa chọn response phụ thuộc vào header `Accept`. Vẫn cần các chỉ dẫn và điều kiện cache phù hợp; chỉ thêm Vary không tự cho phép cache mọi dữ liệu.
+`Vary: Accept` tells caches that response selection depends on the `Accept` header. Proper cache directives and conditions are still needed; adding `Vary` alone does not authorize caching all data.
 
-API không bắt buộc phải hỗ trợ nhiều định dạng. Một API chỉ cung cấp JSON vẫn có thể thiết kế resource và representation đúng.
+An API is not required to support multiple formats. A JSON-only API can still model resources and representations cleanly.
 
-### 4.1. Accept và Content-Type không đồng nghĩa
+### 4.1. Accept and Content-Type Are Not Synonymous
 
-- `Accept` nói về kiểu response client chấp nhận.
-- `Content-Type` mô tả kiểu nội dung của thông điệp đang được gửi.
+- `Accept` states which response types the client accepts.
+- `Content-Type` describes the media type of the message currently being sent.
 
-Trong một POST có JSON body, request thường cần `Content-Type: application/json`. Nếu muốn nhận JSON, client có thể gửi thêm `Accept: application/json`.
+In a POST with a JSON body, the request typically needs `Content-Type: application/json`. If the client wants JSON back, it can also send `Accept: application/json`.
 
-Nếu server không hỗ trợ kiểu nội dung request, phản hồi phù hợp có thể là `415 Unsupported Media Type`. Nếu không thể cung cấp representation chấp nhận được theo cơ chế thương lượng của API, có thể trả `406 Not Acceptable`.
+If the server does not support the request's content type, an appropriate response may be `415 Unsupported Media Type`. If it cannot provide an acceptable representation under the API's negotiation rules, it may return `406 Not Acceptable`.
 
-Lựa chọn dùng query như `?format=json` cũng tạo một URI cụ thể và cần được thiết kế rõ. Không nên tuyên bố mọi API phải có một cách thương lượng duy nhất mới là REST.
+Choosing a query parameter like `?format=json` also produces a distinct URI and must be designed explicitly. One should not claim an API must use one single negotiation mechanism to count as REST.
 
-## 5. Thao tác qua representation có nghĩa gì?
+## 5. What Does Manipulation Through Representations Mean?
 
-Client tương tác với resource thông qua các thông điệp mô tả dữ liệu, trạng thái mong muốn hoặc ý định xử lý theo hợp đồng. Server tiếp nhận, xác thực, phân quyền và áp dụng quy tắc nghiệp vụ.
+Clients interact with resources via messages expressing data, desired state, or processing intent per contract. The server receives, authenticates, authorizes, and applies business rules.
 
-Đó không phải quyền sửa tùy ý vào cấu trúc lưu trữ.
+It is not a license to mutate internal storage structures arbitrarily.
 
-Một representation có thể cho biết:
+A representation can convey:
 
-- Trạng thái hiện tại của tài nguyên.
-- Dữ liệu cần gửi để tạo hoặc thay đổi tài nguyên.
-- Những liên kết và điều khiển để tương tác tiếp.
-- Metadata phục vụ lựa chọn, cache hoặc điều kiện thao tác.
+- The resource's current state.
+- Data required to create or change the resource.
+- Links and controls for further interactions.
+- Metadata for variant selection, caching, or operation preconditions.
 
-Không phải representation nào cũng cho phép ghi. Một tài nguyên chỉ đọc vẫn là resource hợp lệ. Cũng không có yêu cầu mọi lần ghi đều phải được thực hiện bằng cách GET trước rồi gửi lại nguyên JSON đã nhận; client phải làm theo hợp đồng và các điều kiện của thao tác.
+Not every representation permits writing. A read-only resource is still a valid resource. Nor is there a rule that every write must happen by first calling GET and sending back the exact JSON received; clients must follow the contract and operation conditions.
 
-### 5.1. Dữ liệu đọc và dữ liệu ghi có thể khác nhau
+### 5.1. Read Data and Write Data Can Differ
 
-Ví dụ biểu diễn đơn hàng trả ra:
+Example of an order representation returned on read:
 
 ```json
 {
@@ -338,7 +338,7 @@ Ví dụ biểu diễn đơn hàng trả ra:
 }
 ```
 
-Không có nghĩa client được gửi:
+That does not mean the client may send:
 
 ```json
 {
@@ -352,20 +352,20 @@ Không có nghĩa client được gửi:
 }
 ```
 
-và bắt server chấp nhận.
+and force the server to accept it.
 
-Trong hợp đồng này:
+In this contract:
 
-- ID và thời điểm tạo do server quản lý.
-- Tổng tiền được tính từ dữ liệu và quy tắc hợp lệ.
-- Trạng thái thanh toán được quyết định bởi quy trình thanh toán.
-- Client chỉ được gửi những trường được phép cho thao tác cụ thể.
+- ID and creation timestamp are server-managed.
+- Total amount is computed from valid data and rules.
+- Payment status is determined by the payment workflow.
+- The client may send only the fields permitted for a specific operation.
 
-Có thể tạo một yêu cầu thanh toán bằng POST tới resource thích hợp, còn server quyết định đơn hàng được chuyển trạng thái khi nào. Việc biểu diễn trạng thái không đồng nghĩa trao quyền tự đặt trạng thái.
+A payment request can be created via POST to the appropriate resource, while the server decides when the order transitions status. Exposing status in a representation does not grant authority to set that status directly.
 
-### 5.2. Không ánh xạ body trực tiếp vào mọi thuộc tính entity
+### 5.2. Do Not Blindly Bind Body Fields to Every Entity Property
 
-Nếu server tự động ghi tất cả trường JSON vào entity, người gọi có thể thử gửi thêm:
+If the server automatically binds all JSON fields onto an entity, a caller might try sending:
 
 ```json
 {
@@ -375,27 +375,27 @@ Nếu server tự động ghi tất cả trường JSON vào entity, người g�
 }
 ```
 
-Đây là nguy cơ ghi vào các thuộc tính ngoài quyền, thường được gọi là mass assignment hoặc overposting.
+This is the risk of writing to unauthorized attributes, commonly called mass assignment or overposting.
 
-Cần dùng mô hình đầu vào rõ ràng, ánh xạ có kiểm soát và kiểm tra quyền. Các trường không được hỗ trợ phải có hành vi nhất quán theo hợp đồng, chẳng hạn bị từ chối; không nên vô tình trở thành trường ghi được chỉ vì entity có thêm property.
+Use explicit input models, controlled mapping, and permission checks. Unsupported fields must have consistent behavior per contract, such as rejection; they should never accidentally become writable merely because an entity gains a new property.
 
-DTO riêng là một công cụ hữu ích, nhưng bản thân tên lớp DTO không bảo đảm an toàn nếu service vẫn sao chép dữ liệu không kiểm soát.
+Dedicated DTOs are a helpful tool, though class names alone do not guarantee safety if the service copies properties unchecked.
 
-## 6. Chọn phương thức theo ngữ nghĩa tương tác
+## 6. Choosing Methods by Interaction Semantics
 
-Thao tác qua representation không có nghĩa mọi thao tác đều dùng POST hoặc đều là cập nhật từng cột.
+Manipulation through representations does not mean every action uses POST or updates columns one by one.
 
-| Phương thức | Cách tương tác thường gặp | Điểm cần giữ đúng |
+| Method | Common Interaction Pattern | Key Semantics to Preserve |
 | --- | --- | --- |
-| GET | Lấy representation của resource đích | Không yêu cầu thay đổi nghiệp vụ; giữ ngữ nghĩa safe |
-| POST | Yêu cầu resource xử lý nội dung theo hợp đồng, thường để tạo resource con | Không mặc định idempotent; công bố kết quả và cách nhận diện resource được tạo |
-| PUT | Tạo hoặc thay thế trạng thái resource đích bằng representation theo hợp đồng | Thể hiện trạng thái thay thế, không mặc định là bản vá một vài trường |
-| PATCH | Áp dụng thay đổi được mô tả trong một tài liệu bản vá | Chọn media type và ngữ nghĩa bản vá rõ ràng |
-| DELETE | Yêu cầu bỏ mối liên hệ giữa URI đích và chức năng hiện tại của resource | Không đồng nghĩa xóa vật lý mọi dữ liệu liên quan |
+| GET | Retrieve representation of target resource | Requests no business state change; preserve safe semantics |
+| POST | Ask resource to process payload per contract, often creating a sub-resource | Not idempotent by default; document result and created resource identification |
+| PUT | Create or replace target resource state with representation per contract | Expresses state replacement, not partial patching of a few fields by default |
+| PATCH | Apply changes described in a patch document | Choose clear patch media type and semantics |
+| DELETE | Request removing association between target URI and resource's current functionality | Not synonymous with physically erasing all related records |
 
-### 6.1. POST không chỉ có nghĩa “INSERT”
+### 6.1. POST Does Not Only Mean "INSERT"
 
-Ví dụ:
+For example:
 
 ```text
 POST /orders
@@ -403,9 +403,9 @@ POST /orders/842/payments
 POST /report-jobs
 ```
 
-POST yêu cầu resource đích xử lý dữ liệu theo ngữ nghĩa được công bố. Kết quả có thể là tạo một đơn hàng, nhận một yêu cầu thanh toán hoặc bắt đầu công việc bất đồng bộ.
+POST asks the target resource to process the payload per published semantics. The outcome may be creating an order, accepting a payment request, or starting an asynchronous job.
 
-Nếu đã tạo resource mới, server có thể trả `201 Created` với `Location` chỉ ra URI:
+If a new resource was created, the server can return `201 Created` with `Location` pointing to its URI:
 
 ```http
 HTTP/1.1 201 Created
@@ -419,25 +419,25 @@ Cache-Control: no-store
 }
 ```
 
-Nếu chỉ chấp nhận công việc để xử lý sau, `202 Accepted` không được hiểu là công việc đã hoàn tất. API cần công bố cách theo dõi tiến độ hoặc kết quả.
+If work is only accepted for later processing, `202 Accepted` must not be interpreted as completion. The API must document how to track progress or results.
 
-POST không tự chống tạo trùng. Nếu hỗ trợ một khóa idempotency, server phải có cơ chế và hợp đồng xử lý khóa, nội dung yêu cầu, gọi đồng thời và thời hạn lưu dấu.
+POST does not prevent duplicates on its own. If supporting an idempotency key, the server must implement a mechanism and contract covering key scope, payload matching, concurrent calls, and retention duration.
 
-### 6.2. PUT mô tả trạng thái thay thế của resource đích
+### 6.2. PUT Describes Replacement State of the Target Resource
 
-Giả sử địa chỉ giao hàng là một resource riêng. Hợp đồng ghi yêu cầu bốn trường `recipient`, `street`, `city`, `countryCode`; chúng tạo thành toàn bộ phần trạng thái địa chỉ mà client được phép thay thế. Metadata như thời điểm cập nhật do server quản lý.
+Suppose shipping address is a separate resource. The contract requires four fields—`recipient`, `street`, `city`, `countryCode`—which form the entire shipping address state the client may replace. Metadata such as update timestamp is server-managed.
 
-Client gửi đủ bốn trường để thay thế địa chỉ. Không nên gửi riêng `city` rồi mặc định PUT có nghĩa “giữ lại mọi trường khác”, trừ khi đang mô tả một hợp đồng khác cần xem xét lại cách dùng phương thức.
+The client sends all four fields to replace the address. Do not send only `city` and assume PUT means "keep all other fields," unless you are describing a questionable contract that warrants reconsidering method choice.
 
-Với các trường tùy chọn, hợp đồng cần định nghĩa hệ quả của việc thiếu trường khi thay thế. Chẳng hạn, thiếu dòng địa chỉ bổ sung có thể có nghĩa địa chỉ mới không có dòng đó. Không nên để client đoán server sẽ giữ hay xóa.
+For optional fields, the contract must define the effect of omitting a field during replacement. For example, omitting a secondary address line may mean the new address has no secondary line. Clients should not have to guess whether the server preserves or clears it.
 
-PUT có thể tạo resource tại URI do client chỉ định nếu API hỗ trợ việc đó; API cũng có thể không cho phép tạo tại URI ấy. Phải công bố chính sách, quyền và các response tương ứng.
+PUT can create a resource at a client-specified URI if the API supports it; an API may also disallow creation at that URI. Policies, permissions, and responses must be documented.
 
-Tính idempotent của PUT nói về tác động dự định của những yêu cầu giống nhau. Nó không yêu cầu mọi lần gọi đều nhận cùng mã hoặc cùng body.
+PUT's idempotency concerns the intended effect of identical requests. It does not require every repeated call to return the exact same status code or body.
 
-### 6.3. PATCH phải có ngữ nghĩa bản vá
+### 6.3. PATCH Must Have Patch Semantics
 
-Một ví dụ dùng JSON Merge Patch:
+An example using JSON Merge Patch:
 
 ```http
 PATCH /orders/842/shipping-address HTTP/1.1
@@ -451,26 +451,26 @@ If-Match: "addr-842-r3"
 }
 ```
 
-Theo định dạng này, các thành viên không xuất hiện được giữ lại; `null` có ý nghĩa loại bỏ thành viên, và mảng được thay thế như một giá trị thay vì tự động ghép từng phần tử.
+Under this format, omitted members are retained; `null` removes a member; and arrays are replaced as a whole rather than merged element-by-element.
 
-Server vẫn cần kiểm tra kết quả bản vá có tạo ra địa chỉ hợp lệ hay không. Nếu `city` là bắt buộc, một bản vá loại bỏ nó không được tự động chấp nhận.
+The server must still check whether the patched result produces a valid address. If `city` is required, a patch removing it must not be blindly accepted.
 
-JSON Patch là một định dạng khác, thường dùng danh sách thao tác như `replace` hoặc `remove`. Không thể đổi `Content-Type` giữa hai định dạng rồi giữ nguyên cách diễn giải.
+JSON Patch is a different format, typically using a list of operations such as `replace` or `remove`. You cannot swap `Content-Type` between the two formats while keeping the same interpretation.
 
-PATCH không mặc định idempotent trong mọi trường hợp. Đặt một trường về giá trị cố định và tăng một bộ đếm là hai loại tác động khác nhau.
+PATCH is not automatically idempotent in all cases. Setting a field to a constant value and incrementing a counter are two different kinds of effects.
 
-### 6.4. GET và DELETE cũng cần đúng hợp đồng
+### 6.4. GET and DELETE Also Need Proper Contracts
 
-Không dùng:
+Do not use:
 
 ```text
 GET /orders/842/delete
 GET /orders/842/mark-paid
 ```
 
-để yêu cầu xóa hoặc chuyển trạng thái thanh toán. GET có ngữ nghĩa safe; công cụ tải trước hoặc kiểm tra liên kết có thể gọi URI mà không biết đang gây thay đổi.
+to request deletion or payment status transitions. GET has safe semantics; prefetchers or link checkers may call the URI unaware they are triggering mutations.
 
-DELETE cũng không phải yêu cầu client tự gửi một representation có `deleted: true` trong mọi API. Nếu hợp đồng là xóa một dòng giỏ hàng, có thể dùng:
+DELETE also does not mean the client sends a representation with `deleted: true` in every API. If the contract is removing a cart line item, you can use:
 
 ```http
 DELETE /carts/cart-7/items/item-2 HTTP/1.1
@@ -478,15 +478,15 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-Khi trả `204 No Content`, phản hồi không có body. Việc server giữ dữ liệu kiểm toán hoặc thực hiện dọn dẹp sau đó cần được xem theo hợp đồng và chính sách lưu trữ.
+When returning `204 No Content`, the response has no body. Whether the server retains audit records or performs deferred cleanup must follow the contract and retention policy.
 
-Một lần DELETE sau có thể trả 404 dù lần trước trả 204; khác response chưa đủ kết luận vi phạm tính idempotent.
+A subsequent DELETE may return 404 even if the first returned 204; differing responses do not violate idempotency.
 
-## 7. Luồng đầy đủ: đọc và thay thế địa chỉ giao hàng
+## 7. Complete Flow: Reading and Replacing a Shipping Address
 
-Ví dụ này áp dụng đồng thời định danh resource, representation, quyền ghi và kiểm soát phiên bản.
+This example applies resource identification, representation, write permissions, and version control together.
 
-### 7.1. Đọc representation hiện tại
+### 7.1. Reading Current Representation
 
 ```http
 GET /orders/842/shipping-address HTTP/1.1
@@ -510,11 +510,11 @@ ETag: "addr-842-r3"
 }
 ```
 
-`private` không cho shared cache lưu phản hồi. `no-cache` không có nghĩa cấm lưu; nó yêu cầu xác thực lại trước khi dùng phản hồi đã lưu để phục vụ yêu cầu khác. Đây là chính sách minh họa, không phải mặc định phù hợp cho mọi dữ liệu địa chỉ.
+`private` prevents shared caches from storing the response. `no-cache` does not forbid storage; it requires revalidation before reusing a stored copy for another request. This is an illustrative policy, not a default fit for all address data.
 
-ETag là validator của representation thuộc resource địa chỉ này. Nó không phải quyền chỉnh sửa và không được tự động dùng thay ETag của toàn bộ đơn hàng.
+The ETag is a validator for this address resource's representation. It is not an edit permission and must not be reused interchangeably as the ETag of the entire order.
 
-### 7.2. Gửi representation thay thế và điều kiện
+### 7.2. Sending Replacement Representation and Precondition
 
 ```http
 PUT /orders/842/shipping-address HTTP/1.1
@@ -532,23 +532,23 @@ If-Match: "addr-842-r3"
 }
 ```
 
-Client gửi toàn bộ bốn trường ghi được của địa chỉ. `updatedAt` là metadata chỉ đọc nên không phải giá trị mà client được đặt.
+The client sends all four writable fields of the address. `updatedAt` is read-only metadata, so the client cannot set it.
 
-Server phải:
+The server must:
 
-1. Xác minh người gọi.
-2. Kiểm tra quyền sửa địa chỉ của đơn hàng 842.
-3. Kiểm tra địa chỉ đầu vào theo hợp đồng.
-4. Kiểm tra điều kiện If-Match bằng ngữ nghĩa phù hợp.
-5. Kiểm tra trạng thái đơn hàng còn cho phép sửa.
-6. Phối hợp kiểm tra phiên bản và ghi dữ liệu một cách nguyên tử.
-7. Trả kết quả theo hợp đồng.
+1. Authenticate the caller.
+2. Check permission to edit shipping address on order 842.
+3. Validate input address fields per contract.
+4. Evaluate the `If-Match` condition with proper semantics.
+5. Verify order status still permits editing.
+6. Coordinate version checking and persistence atomically.
+7. Return result per contract.
 
-Không thể tách kiểm tra phiên bản và ghi thành hai bước không được bảo vệ rồi cho rằng If-Match đã ngăn mọi cập nhật xen kẽ.
+Version checking and writing cannot be split into two unprotected steps while assuming `If-Match` prevents interleaved updates.
 
-### 7.3. Trả representation sau cập nhật
+### 7.3. Returning Representation After Update
 
-Khi thành công, API có thể trả 200 cùng representation mới:
+On success, the API may return 200 with the new representation:
 
 ```http
 HTTP/1.1 200 OK
@@ -564,31 +564,31 @@ Cache-Control: no-store
 }
 ```
 
-Response ví dụ không gửi ETag mới: server đã bổ sung metadata khi lưu thay vì giữ nguyên nội dung representation PUT nhận được. Khi gửi validator trong phản hồi thành công của PUT, phải tuân thủ điều kiện HTTP dành cho trường hợp dữ liệu nhận được được lưu không qua biến đổi và validator phản ánh representation mới.
+The example response omits a new ETag: the server added metadata while saving instead of storing the exact representation received in PUT untouched. When returning a validator on a successful PUT response, follow HTTP requirements for cases where the received payload is stored without transformation and the validator reflects the new representation.
 
-Client có thể GET lại resource để nhận representation hiện tại và validator dùng cho lần cập nhật tiếp theo. Không nên tạo một ETag tùy ý trong PUT response rồi mặc định nó luôn hợp lệ.
+The client can GET the resource again to obtain the current representation and validator for the next update. Do not generate an arbitrary ETag in a PUT response and assume it is always valid.
 
-Một hợp đồng khác có thể dùng `204 No Content` cho cập nhật thành công nếu không cần trả body. Client phải biết hành vi mà API đã công bố.
+Another contract might use `204 No Content` for a successful update if no body is needed. Clients must know the behavior published by the API.
 
-### 7.4. Các lỗi có ý nghĩa khác nhau
+### 7.4. Errors Have Distinct Meanings
 
-| Tình huống | Cách phản hồi có thể dùng theo hợp đồng |
+| Scenario | Possible Contract Response |
 | --- | --- |
-| JSON không đọc được hoặc dữ liệu không hợp lệ | 400 Bad Request và lỗi có cấu trúc |
-| Chưa có thông tin xác thực hợp lệ | 401 với challenge thích hợp |
-| Không được phép thao tác | 403, hoặc 404 khi chính sách không công bố resource |
-| Resource không tồn tại | 404 Not Found |
-| Đơn hàng đã ở trạng thái không cho sửa địa chỉ | 409 Conflict |
-| If-Match không khớp representation hiện tại | 412 Precondition Failed |
-| Kiểu nội dung request không được hỗ trợ | 415 Unsupported Media Type |
+| Unreadable JSON or invalid input data | 400 Bad Request with structured error |
+| Missing valid authentication credentials | 401 with appropriate challenge |
+| Unauthorized operation | 403, or 404 if policy hides resource existence |
+| Resource does not exist | 404 Not Found |
+| Order is in a status disallowing address edits | 409 Conflict |
+| `If-Match` does not match current representation | 412 Precondition Failed |
+| Unsupported request content type | 415 Unsupported Media Type |
 
-Nếu client gửi lại cùng PUT với ETag cũ sau khi lần trước đã thành công, server có thể trả 412. Điều đó không làm PUT mất tính idempotent: tác động dự định không bị áp dụng thành một thay đổi cộng dồn mới; response không bắt buộc giống nhau.
+If the client resends the same PUT with the old ETag after the first succeeded, the server may return 412. That does not break PUT's idempotency: the intended effect is not re-applied as a cumulative change; responses do not have to be identical.
 
-Sau timeout hoặc xung đột, client cần đọc và đối chiếu trạng thái theo hợp đồng, không được coi mọi lỗi là dấu hiệu chắc chắn rằng server chưa cập nhật.
+After a timeout or conflict, the client must read and reconcile state per contract, never treating every error as proof that the server made no update.
 
-## 8. Ví dụ Java/Spring: tách mô hình ghi khỏi representation đọc
+## 8. Java/Spring Example: Separating Write Models from Read Representations
 
-Giả sử ứng dụng đã cấu hình xác thực cho từng request, chuyển đổi JSON và xử lý lỗi thống nhất. Controller có thể chỉ tiếp nhận hợp đồng HTTP rồi chuyển công việc tới service:
+Assume the application already configures per-request authentication, JSON serialization, and uniform error handling. The controller only handles the HTTP contract and delegates to the service:
 
 ```java
 import java.security.Principal;
@@ -659,27 +659,27 @@ public class ShippingAddressController {
 }
 ```
 
-Đây là đoạn minh họa trong ứng dụng Spring dùng Jakarta Validation, không phải dự án chạy độc lập. Cần có bean hiện thực service, validation provider và cấu hình liên quan.
+This is an illustrative snippet in a Spring application using Jakarta Validation, not a standalone runnable project. You need a bean implementing the service, a validation provider, and supporting configuration.
 
-Những ranh giới quan trọng:
+Important boundaries:
 
-- URI cung cấp định danh resource; body không được chọn một `orderId` khác.
-- Principal đến từ xác thực đã được thiết lập, không lấy danh tính từ input tùy ý.
-- DTO ghi chỉ có bốn trường cho phép thay thế.
-- DTO đọc có thêm thời điểm cập nhật do server quản lý.
-- `@NotBlank` chỉ kiểm tra một phần hợp đồng; service còn cần giới hạn độ dài, mã quốc gia hợp lệ và quy tắc nghiệp vụ.
-- Service phải kiểm tra quyền, đánh giá If-Match và cập nhật có kiểm soát đồng thời.
-- Không sao chép toàn bộ một entity nhận từ client vào kho dữ liệu.
+- The URI provides the resource identifier; the body cannot choose a different `orderId`.
+- Principal comes from established authentication, not identity taken from arbitrary input.
+- The write DTO contains only the four fields allowed for replacement.
+- The read DTO adds the server-managed update timestamp.
+- `@NotBlank` validates only part of the contract; the service also needs length limits, valid country codes, and business rules.
+- The service must enforce permissions, evaluate `If-Match`, and update with concurrency control.
+- Never copy an entire entity received from the client directly into persistence.
 
-Tham số `ifMatch` là chuỗi header đầu vào, không phải một phiên bản đã được xác minh. Service cần xử lý ngữ nghĩa header đúng, bao gồm những dạng được HTTP hỗ trợ; không nên chỉ xóa dấu nháy rồi so sánh chuỗi tùy ý.
+The `ifMatch` parameter is raw header input, not a verified version. The service must parse header semantics properly, including forms supported by HTTP, rather than merely stripping quotes and doing naive string equality.
 
-Cần ánh xạ các lỗi của service thành response HTTP theo hợp đồng. Annotation của controller không tự tạo ra kiểm soát đồng thời hoặc phân quyền trên resource.
+Service errors must map to HTTP responses per contract. Controller annotations do not automatically enforce concurrency control or resource-level authorization.
 
-## 9. Biểu diễn tổng hợp, liên kết và vòng đời tài nguyên
+## 9. Composite Representations, Links, and Resource Lifecycles
 
-### 9.1. Dữ liệu nhúng không làm các resource trở thành một
+### 9.1. Embedded Data Does Not Merge Resources Into One
 
-Representation đơn hàng có thể nhúng một phần địa chỉ để tiện hiển thị:
+An order representation might embed part of the address for display convenience:
 
 ```json
 {
@@ -696,90 +696,90 @@ Representation đơn hàng có thể nhúng một phần địa chỉ để ti�
 }
 ```
 
-Phần nhúng có thể là tóm tắt hoặc dữ liệu tại thời điểm tạo representation. Nó không tự quy định toàn bộ hợp đồng ghi của resource địa chỉ.
+The embedded snippet can be a summary or snapshot at representation-creation time. It does not dictate the full write contract of the address resource.
 
-Nếu địa chỉ thay đổi, representation của đơn hàng có thể cũng cần thay đổi theo. Cơ chế cache và validator phải phản ánh những phụ thuộc thực tế. Không nên dùng một ETag của resource này để cập nhật resource khác nếu hợp đồng không xác lập rõ ý nghĩa đó.
+If the address changes, the order's representation may also need to change. Caching and validators must reflect actual dependencies. Do not reuse an ETag from one resource to update another unless the contract explicitly defines that relationship.
 
-### 9.2. Liên kết hỗ trợ định danh và điều hướng
+### 9.2. Links Aid Identification and Navigation
 
-Client có thể dùng liên kết server cung cấp để tìm resource liên quan, thay vì tự ghép mọi đường dẫn. Tuy nhiên, cấu trúc `links` và quan hệ `shipping-address` trong ví dụ là quy ước của hợp đồng, không phải ý nghĩa được JSON tự động hiểu.
+Clients can follow server-provided links to find related resources instead of assembling every path manually. However, the `links` structure and `shipping-address` relation in the example are contract conventions, not meanings JSON understands automatically.
 
-Chỉ thêm liên kết chưa đủ chứng minh API đáp ứng toàn bộ hypermedia. Client cần hiểu quan hệ và các điều khiển được công bố, còn server vẫn kiểm tra quyền và trạng thái khi thao tác đến.
+Simply adding links is not enough to prove an API fulfills full hypermedia. Clients must understand relations and advertised controls, while the server still checks permissions and state when actions arrive.
 
-Một liên kết xuất hiện trong response không bảo đảm thao tác sẽ còn được phép vào thời điểm sau đó. Resource có thể đã đổi trạng thái hoặc quyền đã bị thu hồi.
+A link appearing in a response does not guarantee the operation will remain permitted later. The resource's state may have changed or permissions may have been revoked.
 
-### 9.3. Resource có vòng đời, không phải URI nào cũng tồn tại mãi
+### 9.3. Resources Have Lifecycles; Not Every URI Lives Forever
 
-Định danh ổn định không đồng nghĩa mọi resource luôn truy cập được. Một bản nháp có thể hết hạn, một dòng giỏ hàng có thể bị xóa hoặc một báo cáo có thể hết thời hạn lưu.
+Stable identification does not mean every resource remains accessible forever. A draft may expire, a cart item may be removed, or a report may pass its retention window.
 
-Hợp đồng cần xác định cách phản hồi khi resource không còn được cung cấp. Không nên tái sử dụng ID cho một đối tượng nghiệp vụ hoàn toàn khác rồi để client vô tình thao tác nhầm.
+The contract must define how the API responds when a resource is no longer available. Never reuse an ID for a completely different business entity and let clients accidentally act on the wrong thing.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Thiết kế hoặc giả định | Hệ quả | Hướng cải thiện |
+| Design or Assumption | Consequence | Improvement |
 | --- | --- | --- |
-| Trả trực tiếp mọi property của entity | Lộ dữ liệu nội bộ, khó giữ hợp đồng ổn định | Chọn representation và DTO công bố có chủ đích |
-| Mỗi endpoint là tên một hàm Java | Client phụ thuộc vào cấu trúc triển khai | Xác định resource và ngữ nghĩa tương tác |
-| Tin rằng body GET trả về cũng là body ghi hợp lệ | Client ghi vào trường chỉ đọc hoặc bỏ sót quy tắc | Mô tả schema request và response riêng khi cần |
-| PUT một trường và âm thầm giữ phần còn lại | Client khó hiểu ngữ nghĩa thay thế | Dùng PUT đầy đủ hoặc PATCH có định dạng rõ |
-| PATCH bằng JSON tùy ý không định nghĩa thiếu trường và null | Các client diễn giải khác nhau | Chọn ngữ nghĩa bản vá và công bố rõ |
-| Chỉ kiểm tra token hợp lệ | Người dùng có thể truy cập resource ngoài quyền | Phân quyền trên resource và các trường |
-| Tin ID khó đoán là đủ an toàn | Rò ID dẫn tới truy cập trái phép | Kiểm tra quyền ở từng thao tác |
-| Dùng GET để hủy, thanh toán hoặc xác nhận | Công cụ tự động có thể gây thay đổi nghiệp vụ | Giữ ngữ nghĩa safe của GET |
-| So sánh phiên bản rồi ghi không nguyên tử | Vẫn có thể mất cập nhật | Gắn điều kiện phiên bản với thao tác ghi |
-| Dùng chung validator cho những representation khác nhau không đúng ngữ nghĩa | Cache hoặc cập nhật có điều kiện bị sai | Sinh và sử dụng validator theo representation phù hợp |
-| Cho mọi request ghi sửa trực tiếp trường trạng thái | Bỏ qua quy trình nghiệp vụ | Thiết kế thao tác hợp lệ và kiểm tra chuyển trạng thái |
-| Trả 200 cho mọi lỗi | Client và thành phần trung gian khó xử lý | Dùng mã HTTP và cấu trúc lỗi đúng hợp đồng |
+| Returning all entity properties directly | Exposes internal data, hard to keep contract stable | Design public representations and DTOs deliberately |
+| Naming endpoints after Java methods | Clients depend on internal implementation structure | Identify resources and interaction semantics |
+| Believing a GET response body is always a valid write body | Clients send read-only fields or miss write rules | Specify request and response schemas separately when needed |
+| PUTting one field and silently keeping the rest | Clients misunderstand replacement semantics | Use full PUT or PATCH with an explicit format |
+| PATCHing with ad-hoc JSON without defining omitted fields and null | Different clients interpret changes differently | Pick patch semantics and publish them clearly |
+| Checking only token validity | Users may access resources beyond their permissions | Enforce authorization on resources and fields |
+| Believing hard-to-guess IDs are enough security | Leaked IDs enable unauthorized access | Enforce permissions on every operation |
+| Using GET to cancel, pay, or confirm | Automated tools may trigger business mutations | Keep GET safe |
+| Checking version then writing non-atomically | Lost updates remain possible | Tie version precondition atomically to the write |
+| Sharing one validator across semantically distinct representations | Incorrect caching or conditional updates | Generate and evaluate validators per representation |
+| Letting any write request directly set status field | Bypasses business workflows | Design valid operations and validate state transitions |
+| Returning 200 for all errors | Clients and intermediaries struggle to handle failures | Use proper HTTP status codes and contract error payloads |
 
-Không phải mọi URI chứa động từ đều tự động sai REST, và không phải mọi URI chỉ có danh từ đều đúng. Điều cần đánh giá là tài nguyên được mô hình hóa ra sao, phương thức có đúng ngữ nghĩa không và hợp đồng cho phép tác động nào.
+Not every URI containing a verb is automatically non-REST, and not every noun-only URI is automatically right. Evaluate how resources are modeled, whether methods match semantics, and what effects the contract permits.
 
-## 11. Kiểm thử những gì ở ranh giới API?
+## 11. What to Test at the API Boundary?
 
-Kiểm thử nên xác nhận hành vi mà client quan sát được, không chỉ việc một phương thức service đã được gọi.
+Tests should verify behavior observable by clients, not merely that a service method was invoked.
 
-Các tình huống có giá trị gồm:
+Valuable test cases include:
 
-- Đọc một resource bằng URI và nhận đúng representation theo hợp đồng.
-- Cùng URI với các kiểu Accept được hỗ trợ nhận đúng Content-Type và hành vi lựa chọn.
-- Request có kiểu nội dung không hỗ trợ nhận lỗi phù hợp.
-- PUT đầy đủ thay thế đúng phần trạng thái ghi được.
-- PUT thiếu trường bắt buộc không âm thầm trở thành cập nhật từng phần.
-- PATCH tuân theo ngữ nghĩa định dạng đã chọn, bao gồm thiếu trường và null.
-- Gửi trường chỉ đọc hoặc trường ngoài quyền không thay đổi dữ liệu được bảo vệ.
-- Người gọi không có quyền không đọc hoặc sửa được resource dù biết ID.
-- Hai cập nhật dựa trên cùng phiên bản không âm thầm ghi đè nhau.
-- GET không thực hiện thao tác thay đổi nghiệp vụ.
-- DELETE trả 204 thì không có nội dung phản hồi.
-- Thay đổi cách lưu trữ bên trong không làm thay đổi hợp đồng bên ngoài ngoài kế hoạch.
+- Reading a resource by URI returns the representation specified by contract.
+- Same URI with supported `Accept` types yields the expected `Content-Type` and selection behavior.
+- Requests with unsupported content types receive appropriate errors.
+- Full PUT replaces the intended writable state accurately.
+- PUT omitting required fields does not silently become a partial update.
+- PATCH follows the chosen format's semantics, including omitted fields and `null`.
+- Sending read-only or unauthorized fields does not alter protected data.
+- Unauthorized callers cannot read or modify resources even if they know the ID.
+- Two concurrent updates against the same version do not silently overwrite each other.
+- GET triggers no business-state mutations.
+- DELETE returning 204 sends no response body.
+- Changing internal storage layout does not cause unplanned external contract changes.
 
-Với hệ thống có cache, còn cần kiểm tra phạm vi dùng lại response, sự khác nhau giữa các representation và việc dữ liệu mới làm validator thay đổi đúng.
+For systems with caching, also verify response reuse scope, separation across representations, and that updated data updates validators properly.
 
-Các kiểm thử này bổ sung cho schema và OpenAPI. Một response đúng kiểu JSON nhưng sai đơn vị tiền, sai quyền hoặc sai ngữ nghĩa phương thức vẫn là lỗi API.
+These tests complement schema checks and OpenAPI specs. A response matching JSON types but having wrong currency units, broken permissions, or violated method semantics is still an API bug.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Câu hỏi
+### Questions
 
-1. Đơn hàng chuyển từ chờ thanh toán sang đã giao. Có bắt buộc đổi URI để phản ánh trạng thái mới không?
-2. JSON của đơn hàng chứa tổng tiền và trạng thái. Client có mặc nhiên được PUT lại các trường đó theo giá trị tùy ý không?
-3. Một resource có thể được đọc bằng JSON và HTML tại cùng URI không? Cache cần biết điều gì nếu việc chọn dựa vào Accept?
-4. `/orders?status=CONFIRMED` có định danh tài nguyên hay chỉ `/orders` mới có vai trò đó?
-5. Client muốn sửa riêng thành phố trong địa chỉ. Cần làm rõ điều gì khi chọn PUT hoặc PATCH?
-6. Hai người dùng gửi cập nhật cùng ETag. Vì sao chỉ kiểm tra header trong controller chưa đủ ngăn mất cập nhật?
-7. Có nên dùng ETag đọc từ `/orders/842` để cập nhật `/orders/842/shipping-address` mà không có quy ước nào thêm?
-8. Resource dùng UUID. Server có thể bỏ kiểm tra quyền không?
-9. Đổi từ một bảng sang ba bảng có bắt buộc đổi JSON công bố cho client không?
+1. An order transitions from awaiting payment to shipped. Is it mandatory to change its URI to reflect the new status?
+2. An order's JSON includes total amount and status. May the client automatically PUT arbitrary values for those fields?
+3. Can a resource be read as JSON and HTML at the same URI? What must caches know if selection depends on `Accept`?
+4. Does `/orders?status=CONFIRMED` identify a resource, or does only `/orders` serve that role?
+5. A client wants to edit only the city in an address. What needs clarifying when choosing PUT versus PATCH?
+6. Two users send updates with the same ETag. Why is checking the header in the controller alone insufficient to prevent lost updates?
+7. Should an ETag read from `/orders/842` be used to update `/orders/842/shipping-address` without additional conventions?
+8. A resource uses UUIDs. Can the server skip authorization checks?
+9. Does refactoring from one table to three tables force changing the JSON exposed to clients?
 
-### Gợi ý đối chiếu
+### Suggested Answers
 
-1. Không. Danh tính resource có thể ổn định trong khi trạng thái và representation thay đổi.
-2. Không. Hợp đồng phải phân biệt trường đọc, trường ghi và trạng thái do quy trình nghiệp vụ quản lý.
-3. Có. Khi lựa chọn phụ thuộc Accept, cần biểu đạt sự phụ thuộc phù hợp, thường qua Vary, cùng chính sách cache và validator đúng.
-4. Toàn bộ URI, bao gồm query, có vai trò định danh; hợp đồng xác định ý nghĩa của tập hợp có lọc.
-5. PUT thể hiện thay thế trạng thái theo hợp đồng, còn PATCH cần một tài liệu bản vá có ngữ nghĩa rõ. Không mặc định thiếu trường luôn có cùng ý nghĩa.
-6. Vì một cập nhật khác có thể xen giữa lúc kiểm tra và ghi. Điều kiện phiên bản phải được thực thi cùng thao tác ghi một cách nguyên tử.
-7. Không nên. Validator phải phù hợp với resource và representation được áp dụng; không tự suy ra các resource liên quan có cùng validator.
-8. Không. Khó đoán định danh không tạo ra quyền truy cập.
-9. Không. Representation là hợp đồng bên ngoài; cách lưu trữ có thể thay đổi mà vẫn giữ hợp đồng.
+1. No. Resource identity can remain stable while state and representations change.
+2. No. The contract must distinguish readable fields, writable fields, and workflow-controlled status.
+3. Yes. When selection depends on `Accept`, express that dependency appropriately—typically via `Vary`—along with proper cache policy and validators.
+4. The full URI, including query parameters, participates in identification; the contract defines the filtered collection's meaning.
+5. PUT expresses state replacement per contract, whereas PATCH needs a patch document with clear semantics. Do not assume omitted fields always carry the same meaning.
+6. Because another update can interleave between check and write. The version precondition must be enforced atomically with the write operation.
+7. No. Validators must match the target resource and representation; do not assume related resources share validators.
+8. No. Unpredictable identifiers do not grant access permissions.
+9. No. Representations form the external contract; internal storage can change while keeping the contract intact.
 
-Khi thiết kế một tương tác, hãy xác định điều gì có danh tính ổn định, client được biết và được thay đổi những gì, rồi mới chọn URI cùng phương thức. Representation cần truyền đủ ý nghĩa cho thao tác, còn server giữ trách nhiệm kiểm tra quyền, điều kiện và tính hợp lệ của trạng thái mới.
+When designing an interaction, first determine what has stable identity and what clients may observe and modify, then select URIs and methods accordingly. Representations must convey sufficient meaning for the operation, while the server retains responsibility for verifying permissions, preconditions, and validity of the new state.

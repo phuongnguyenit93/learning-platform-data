@@ -1,209 +1,209 @@
-# Thiết kế lệnh HEALTHCHECK theo khả năng phục vụ thực tế
+# Designing HEALTHCHECK commands around actual serving capability
 
-Một container có thể ở trạng thái `running` nhưng ứng dụng bên trong chưa mở cổng, vẫn đang nạp dữ liệu, chưa hoàn tất migration, bị kẹt khi gọi cơ sở dữ liệu hoặc chỉ trả HTTP `503 Service Unavailable`. Vì vậy, **tiến trình PID 1 còn sống không đồng nghĩa ứng dụng đã sẵn sàng phục vụ**.
+A container can be in the `running` state while the application inside has not opened its port yet, is still loading data, has not finished migrations, is blocked calling a database, or simply returns HTTP `503 Service Unavailable`. Thus, **an alive PID 1 process does not mean the application is ready to serve**.
 
-Docker hỗ trợ chỉ thị `HEALTHCHECK` trong Dockerfile và cấu hình `healthcheck` trong Compose để định kỳ thực thi một phép kiểm tra **từ ngữ cảnh của container**. Kết quả được Docker Engine chuyển thành trạng thái `starting`, `healthy` hoặc `unhealthy`. Một healthcheck hữu ích cần phản ánh khả năng cung cấp chức năng được kỳ vọng, không chỉ kiểm tra một process đang tồn tại hay một cổng TCP có mở.
+Docker supports the `HEALTHCHECK` instruction in Dockerfiles and `healthcheck` configuration in Compose to periodically execute a check **within the container's context**. Results are translated by Docker Engine into `starting`, `healthy`, or `unhealthy` states. A useful healthcheck must reflect the ability to deliver the expected functionality, not just verify that a process exists or a TCP port is open.
 
-Đây là một bài trong chương **Sức khỏe và khởi động** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`: kết hợp Docker Engine, image/container, mạng, volume, Dockerfile, BuildKit, Compose, quản lý tài nguyên và bảo mật chuỗi cung ứng để thiết kế hành vi khởi động có thể quan sát, triển khai ổn định và xử lý lỗi khi vận hành.
+This lesson is part of the **Healthchecks and startup** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module: combining Docker Engine, images/containers, networking, volumes, Dockerfiles, BuildKit, Compose, resource management, and supply-chain security to design observable startup behavior, reliable deployments, and operational troubleshooting.
 
-**Ý tưởng quan trọng nhất:** hãy định nghĩa trước “phục vụ được” nghĩa là gì đối với service này, rồi viết phép kiểm tra **nhỏ, nhanh, an toàn, có exit code đúng** để đo điều đó. Không phải mọi service đều có cùng định nghĩa healthy.
+**Most important idea:** define what "able to serve" means for this specific service first, then write a **small, fast, safe check with accurate exit codes** to measure it. Not every service shares the same definition of healthy.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `running`, `starting`, `healthy`, `unhealthy`, **liveness**, **readiness** và **startup**.
-- Viết đúng cú pháp `HEALTHCHECK CMD` theo exec form và `CMD-SHELL` theo shell form.
-- Chọn các tham số `--interval`, `--timeout`, `--retries` và `--start-period` phù hợp với thời gian khởi động thực tế.
-- Thiết kế endpoint `/healthz` và `/readyz` theo khả năng xử lý request của ứng dụng, không gây tải bất thường hoặc lộ bí mật.
-- Tạo Dockerfile có healthcheck **không phụ thuộc vào công cụ không tồn tại** trong image runtime.
-- Đọc `docker inspect .State.Health` và log lần kiểm tra gần nhất để chẩn đoán.
-- Dùng Compose `healthcheck` và `depends_on: condition: service_healthy` để điều phối phụ thuộc **lúc khởi động**, hiểu giới hạn sau khi startup.
-- Tránh nhầm healthcheck với cơ chế auto-restart, load balancing, data migration và bảo đảm chất lượng sản phẩm.
+- Distinguish `running`, `starting`, `healthy`, `unhealthy`, **liveness**, **readiness**, and **startup**.
+- Write correct `HEALTHCHECK CMD` syntax in exec form and `CMD-SHELL` in shell form.
+- Select `--interval`, `--timeout`, `--retries`, and `--start-period` parameters suited to actual startup times.
+- Design `/healthz` and `/readyz` endpoints around the application's request-handling capability without causing abnormal load or leaking secrets.
+- Create Dockerfiles with healthchecks **that do not rely on tools absent** from the runtime image.
+- Inspect `docker inspect .State.Health` and recent probe logs for diagnostics.
+- Use Compose `healthcheck` and `depends_on: condition: service_healthy` to coordinate dependencies **at startup**, understanding post-startup limits.
+- Avoid confusing healthchecks with auto-restart, load balancing, data migrations, or overall product quality guarantees.
 
-## 1. Tiến trình sống, khả năng phục vụ và trạng thái Docker khác nhau
+## 1. Process aliveness, serving capability, and Docker states differ
 
-Giả sử API cần tải cấu hình, kết nối cơ sở dữ liệu và chuẩn bị cache trước khi nhận request. Trong khoảng đó, tiến trình API vẫn đang chạy nhưng trả `503` cho các request nghiệp vụ.
+Suppose an API needs to load configuration, connect to a database, and warm caches before handling requests. During that window, the API process is running yet returns `503` for business requests.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Created
-    Created --> Running: Bắt đầu PID 1
+    Created --> Running: Start PID 1
     state Running {
-        [*] --> Starting: Có HEALTHCHECK
-        Starting --> Healthy: Probe thành công
-        Starting --> Unhealthy: Đủ lần lỗi theo quy tắc
-        Healthy --> Unhealthy: Các lần probe liên tiếp thất bại
-        Unhealthy --> Healthy: Probe thành công trở lại
+        [*] --> Starting: Has HEALTHCHECK
+        Starting --> Healthy: Probe succeeds
+        Starting --> Unhealthy: Enough failures per rules
+        Healthy --> Unhealthy: Consecutive probes fail
+        Unhealthy --> Healthy: Probe succeeds again
     }
-    Running --> Exited: PID 1 kết thúc
+    Running --> Exited: PID 1 terminates
 ~~~
 
-Sơ đồ giúp hình dung; trạng thái container `running`/`exited` và health status **là hai chiều quan sát riêng**. Khi container không định nghĩa healthcheck, thông tin `.State.Health` thường không có; điều đó không có nghĩa Docker đã xác nhận ứng dụng healthy.
+This diagram aids visualization; container `running`/`exited` state and health status **are two separate observation dimensions**. When a container defines no healthcheck, `.State.Health` is typically absent; that does not mean Docker has confirmed the application is healthy.
 
-| Khái niệm | Câu hỏi được trả lời | Điều **không** được bảo đảm |
+| Concept | Question answered | What is **not** guaranteed |
 | --- | --- | --- |
-| `running` | PID 1 trong container còn chạy? | Service đã nhận request hoặc xử lý đúng |
-| Liveness | Tiến trình/app có bị kẹt không thể tự hồi phục? | Đã đủ điều kiện nhận traffic mới |
-| Readiness | Instance **hiện tại** có thể nhận và xử lý lưu lượng phục vụ được không? | Sẽ luôn khỏe về sau |
-| Startup | Ứng dụng đã vượt giai đoạn khởi tạo có thể kéo dài chưa? | Dependency bên ngoài không bao giờ gặp lỗi |
-| Docker `healthy` | Lệnh HEALTHCHECK gần đây trả thành công theo quy tắc Engine | Mọi endpoint và mọi dependency đều hoạt động |
-| Docker `unhealthy` | Đủ lần kiểm tra thất bại theo bộ tham số hiện hành | PID 1 đã thoát hoặc Engine đã restart container |
+| `running` | Is PID 1 in the container still running? | Service is accepting or properly handling requests |
+| Liveness | Is the process/app stuck and unable to self-recover? | It is eligible to receive new traffic |
+| Readiness | Can the **current** instance accept and serve traffic properly? | It will remain healthy indefinitely |
+| Startup | Has the application cleared a potentially lengthy initialization phase? | External dependencies will never fail |
+| Docker `healthy` | Did the recent HEALTHCHECK command succeed per Engine rules? | Every endpoint and every dependency works |
+| Docker `unhealthy` | Did enough consecutive checks fail under current parameters? | PID 1 exited or Engine restarted the container |
 
-### 1.1. Liveness, readiness và startup không phải một phép kiểm tra
+### 1.1. Liveness, readiness, and startup are not a single check
 
-**Liveness** nên phát hiện tình trạng instance không còn có khả năng tự tiến triển, chẳng hạn event loop hoàn toàn kẹt hoặc không thể đáp ứng request đơn giản. Liveness thất bại trong hệ thống có cơ chế restart phù hợp **có thể** dẫn tới tái tạo tiến trình.
+**Liveness** should detect situations where an instance can no longer make progress on its own, such as a completely stuck event loop or inability to respond to a trivial request. Failing liveness in a system with an appropriate restart mechanism **may** lead to recreating the process.
 
-**Readiness** cho biết liệu instance có nên nhận request mới ngay lúc này. Khi database đang bảo trì, ứng dụng có thể vẫn sống, thực hiện cleanup và phục hồi kết nối; tạm **không ready** thường hữu ích hơn tự liên tục restart.
+**Readiness** indicates whether an instance should receive new requests right now. During database maintenance, the application may stay alive, perform cleanup, and recover connections; temporarily marking it **not ready** is usually better than continuously restarting it.
 
-**Startup** cung cấp khoảng ân hạn cho khởi tạo dài. Trong Docker Engine, `--start-period` hỗ trợ tránh cộng những thất bại sớm vào ngưỡng `unhealthy`. Docker chỉ có **một healthcheck container**, không có ba loại probe riêng như mô hình của một số hệ điều phối.
+**Startup** provides a grace period for long initializations. In Docker Engine, `--start-period` avoids counting early failures toward the `unhealthy` threshold. Docker provides **a single container healthcheck**, not three separate probe types like some orchestrators.
 
-Một endpoint healthcheck chỉ nên kiểm tra những điều gắn trực tiếp với **ý nghĩa mà bạn dùng health status cho**, ví dụ:
+A healthcheck endpoint should test only what ties directly to **the purpose for which you consume health status**, for example:
 
-- Nếu Compose chờ `service_healthy` rồi mới khởi động client, phép kiểm tra nên nghiêng về **readiness**.
-- Nếu hệ thống bên ngoài chỉ muốn báo tiến trình còn phản hồi, một phép kiểm tra nội bộ kiểu **liveness** có thể đủ, nhưng không dùng nó để kết luận instance đã ready.
-- Nếu bạn muốn kiểm tra dependency của một chức năng cụ thể, nên dùng **endpoint chuyên biệt** hoặc synthetic transaction có kiểm soát, thay vì nhồi toàn bộ hệ thống vào một healthcheck chu kỳ ngắn.
+- If Compose waits on `service_healthy` before starting a client, the check should lean toward **readiness**.
+- If an external system only wants a signal that the process still responds, a lightweight internal **liveness** check may suffice, though it should not be used to declare the instance ready.
+- If you want to verify a specific feature's dependencies, use a **dedicated endpoint** or a controlled synthetic transaction rather than cramming the entire system into a short-interval healthcheck.
 
-### 1.2. Running nhưng chưa ready: ví dụ thời gian khởi động
+### 1.2. Running but not yet ready: a startup timeline example
 
 ~~~text
-T+0s   Docker khởi động container, PID 1 còn sống
-T+2s   HTTP server mở cổng nhưng app chưa nạp xong dữ liệu
+T+0s   Docker starts container, PID 1 is alive
+T+2s   HTTP server opens port, app still loading data
 T+6s   /healthz -> 200; /readyz -> 503
-T+9s   Cache/connection pool sẵn sàng
+T+9s   Cache/connection pool ready
 T+10s  /readyz -> 200
-T+25s  Dependency thiết yếu không sẵn sàng: /readyz -> 503
-T+40s  Phục hồi thành công: /readyz -> 200
+T+25s  Essential dependency unavailable: /readyz -> 503
+T+40s  Recovery succeeds: /readyz -> 200
 ~~~
 
-Đây là **timeline minh họa**, không phải những mốc Docker bảo đảm. Một probe chỉ kiểm tra cổng TCP có thể báo thành công từ T+2s dù nghiệp vụ chưa dùng được. Khi thiết kế readiness, cần quan sát trạng thái mà API thực sự sử dụng để nhận request.
+This is an **illustrative timeline**, not timestamps guaranteed by Docker. A probe checking only a TCP port would report success from T+2s even though business functionality is unusable. When designing readiness, observe the state the API actually relies on to serve requests.
 
-## 2. HEALTHCHECK là một lệnh chạy trong container
+## 2. HEALTHCHECK is a command executed inside the container
 
-Dockerfile hỗ trợ dạng:
+Dockerfile supports the form:
 
 ~~~dockerfile
 HEALTHCHECK [OPTIONS] CMD command
 ~~~
 
-Mỗi lượt probe, Docker Engine thực thi lệnh theo cấu hình bên trong **container đang chạy**. Lệnh kiểm tra có thể gọi HTTP endpoint loopback, thực hiện kiểm tra IPC đơn giản hoặc kiểm tra trạng thái nội bộ qua một chương trình chuyên dụng.
+On each probe cycle, Docker Engine runs the configured command inside the **running container**. The check can call a loopback HTTP endpoint, perform a simple IPC check, or inspect internal status through a dedicated utility.
 
-Ví dụ phổ biến với image thực sự có `curl`:
+Common example when the image actually contains `curl`:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8080/readyz > /dev/null || exit 1
 ~~~
 
-Ví dụ này chỉ đúng khi:
+This example is valid only when:
 
-1. `curl` **tồn tại** trong runtime image.
-2. Server **thực sự lắng nghe** tại `127.0.0.1:8080` từ bên trong container.
-3. `/readyz` trả mã HTTP thành công khi instance có thể phục vụ.
-4. Shell và cú pháp chuyển hướng `> /dev/null` có mặt nếu dùng shell form.
+1. `curl` **exists** in the runtime image.
+2. The server **is actually listening** on `127.0.0.1:8080` from inside the container.
+3. `/readyz` returns a success HTTP code when the instance can serve.
+4. A shell and `> /dev/null` redirection syntax are present if using shell form.
 
-Nếu dùng `scratch`/distroless không có shell/curl, không thể copy nguyên dòng vào Dockerfile rồi kỳ vọng thành công. Nên dùng executable healthcheck có sẵn hoặc viết **chương trình probe nhẹ** phù hợp với runtime.
+With `scratch`/distroless images lacking a shell or `curl`, you cannot copy that line verbatim into a Dockerfile and expect it to work. Use an existing check executable or write a **lightweight probe program** matching the runtime.
 
-### 2.1. Exec form, shell form và CMD-SHELL của Compose
+### 2.1. Exec form, shell form, and Compose CMD-SHELL
 
-Hai dạng thường dùng:
+Two common forms:
 
 ~~~dockerfile
-# Exec form: chạy trực tiếp executable, không cần shell.
+# Exec form: runs executable directly, no shell needed.
 HEALTHCHECK CMD ["python", "/app/healthcheck.py"]
 ~~~
 
 ~~~dockerfile
-# Shell form Dockerfile: cần /bin/sh hoặc shell phù hợp trong image Linux.
+# Dockerfile shell form: requires /bin/sh or a compatible shell in the Linux image.
 HEALTHCHECK CMD curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1
 ~~~
 
-Còn trong **Docker Compose**, biểu diễn phép kiểm tra qua `test:` với `CMD-SHELL`:
+In **Docker Compose**, checks are written under `test:` with `CMD-SHELL`:
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
 ~~~
 
-| Lựa chọn | Thường phù hợp khi | Cạm bẫy |
+| Choice | Usually appropriate when | Pitfalls |
 | --- | --- | --- |
-| `CMD ["program", "arg"]` | Có sẵn executable kiểm tra; muốn hạn chế phụ thuộc shell | Không dùng được shell operators như `|`, `&&`, `>` |
-| Dockerfile `HEALTHCHECK CMD command` | Muốn kết hợp lệnh, redirect, kiểm tra exit code | Image phải có shell; quoting/pipe dễ làm sai kết quả |
-| Compose `test: ["CMD-SHELL", "..."]` | Cấu hình healthcheck dạng shell ở Compose | Khác cú pháp Dockerfile; cần shell phù hợp |
+| `CMD ["program", "arg"]` | A check executable exists; want to minimize shell reliance | Cannot use shell operators like `|`, `&&`, `>` |
+| Dockerfile `HEALTHCHECK CMD command` | Need command chaining, redirection, exit code checks | Image needs a shell; quoting/pipes easily skew results |
+| Compose `test: ["CMD-SHELL", "..."]` | Configuring shell-style healthchecks in Compose | Different syntax from Dockerfile; requires an appropriate shell |
 
-**Tránh pipeline che lỗi:** một câu lệnh như `curl URL | grep "ok"` có thể mang exit code của `grep` dù `curl` thất bại, tùy shell và cách xử lý lỗi. Nếu phải xử lý pipe, kiểm soát exit status rõ ràng, hoặc ưu tiên executable probe có logic xác nhận HTTP code/body.
+**Avoid pipelines that mask errors:** a command like `curl URL | grep "ok"` can inherit `grep`'s exit code even if `curl` fails, depending on the shell and error handling. If pipes are unavoidable, control exit status explicitly or prefer an executable probe that checks HTTP codes/bodies directly.
 
-### 2.2. Exit code có ý nghĩa gì?
+### 2.2. What do exit codes mean?
 
-| Exit code | Ý nghĩa HEALTHCHECK |
+| Exit code | HEALTHCHECK meaning |
 | --- | --- |
-| `0` | Probe thành công, container được coi healthy theo state machine |
-| `1` | Probe thất bại, Engine cộng vào logic failure/retries |
-| `2` | Giá trị được dành riêng; **không dùng** cho phép kiểm tra ứng dụng |
+| `0` | Probe succeeded, container considered healthy per state machine |
+| `1` | Probe failed, Engine counts toward failure/retries logic |
+| `2` | Reserved value; **do not use** in application checks |
 
-Nếu script in `OK` ra stdout nhưng thoát với code `1`, Docker vẫn coi lượt kiểm tra là **failed**. Ngược lại, nếu script in lỗi nhưng thoát `0` do shell trả exit code của lệnh cuối, Docker vẫn ghi nhận lượt probe thành công. Vì vậy **exit code là hợp đồng chính**, output chỉ hỗ trợ debug.
+If a script prints `OK` to stdout yet exits with code `1`, Docker still considers the check **failed**. Conversely, if it prints an error yet exits `0` because the shell returns the last command's exit code, Docker records a pass. Thus **exit code is the primary contract**; output only assists debugging.
 
-Một số lỗi thiết kế dễ gặp:
+Common design mistakes:
 
 ~~~sh
-# KHÔNG NÊN: chỉ in "unready", nhưng lệnh echo có thể kết thúc với exit 0.
+# AVOID: only prints "unready", while echo can exit 0.
 if ! curl -fsS http://127.0.0.1:8080/readyz; then
   echo "unready"
 fi
 ~~~
 
-Sửa theo hướng trả non-zero:
+Fix by returning non-zero:
 
 ~~~sh
 curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1
 ~~~
 
-Tuy nhiên, kiểm tra `curl -f` chủ yếu dựa trên HTTP status (đặc biệt lỗi 4xx/5xx); nó không kiểm tra nội dung nghiệp vụ hoặc mọi trường hợp redirect. Với readiness quan trọng, dùng endpoint đặc tả rõ mã trạng thái và một probe xác minh đủ tín hiệu cần thiết.
+However, `curl -f` evaluates mainly HTTP status codes (notably 4xx/5xx errors); it does not inspect business payload or every redirect case. For critical readiness, use an endpoint with well-defined status codes and a probe verifying the required signals.
 
-## 3. Chọn interval, timeout, retries và start-period
+## 3. Choosing interval, timeout, retries, and start-period
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 HEALTHCHECK --interval=10s --timeout=2s --start-period=30s --retries=3 \
   CMD ["python", "/app/healthcheck.py"]
 ~~~
 
-| Tùy chọn | Vai trò | Lưu ý thiết kế |
+| Option | Role | Design notes |
 | --- | --- | --- |
-| `--interval=10s` | Khoảng cách lập lịch giữa các lượt kiểm tra theo cơ chế Docker | Quá ngắn dễ làm tăng tải/log; quá dài phát hiện chậm |
-| `--timeout=2s` | Giới hạn thời gian tối đa cho **một lượt probe** | Nếu probe bị treo/hết hạn, được tính là lỗi |
-| `--retries=3` | Số lượt lỗi liên tiếp cần đạt để chuyển sang `unhealthy` | Không phải số lần Docker tự chạy lại lệnh trong cùng probe |
-| `--start-period=30s` | Khoảng ân hạn cho lỗi trong giai đoạn startup | Không giữ status `starting` mãi nếu probe đã thành công |
+| `--interval=10s` | Scheduling gap between checks per Docker's mechanism | Too short increases load/logs; too long delays detection |
+| `--timeout=2s` | Maximum time allowed for **a single probe run** | If the probe hangs or expires, it counts as a failure |
+| `--retries=3` | Consecutive failures required to transition to `unhealthy` | Not the number of times Docker retries within one probe |
+| `--start-period=30s` | Grace period for failures during startup | Does not keep status `starting` forever once a probe passes |
 
-**Nguyên tắc định thời gian:** probe phải **nhanh và rẻ hơn đáng kể** so với `timeout`, đồng thời đủ thời gian thực hiện trong điều kiện máy đang chịu tải hợp lệ. Nếu endpoint thường mất hơn 2 giây khi hệ thống khỏe, `timeout=2s` sẽ gây false negative.
+**Timing principle:** the probe must be **significantly faster and cheaper** than `timeout`, while leaving enough time to complete under legitimate machine load. If the endpoint routinely takes over 2 seconds when healthy, `timeout=2s` will cause false negatives.
 
-Các giá trị trên chỉ **minh họa**, không phải cấu hình chuẩn cho mọi service. API phản hồi trong vài mili giây và hệ thống batch phải xử lý artifact 10 GB có nhu cầu hoàn toàn khác nhau.
+The values above are **illustrative only**, not standard defaults for every service. An API responding in milliseconds and a batch system loading a 10 GB artifact have completely different needs.
 
-### 3.1. Hiểu chính xác start-period
+### 3.1. Understanding start-period accurately
 
-`--start-period` cho phép các lần **probe thất bại** trong thời gian startup không làm tăng bộ đếm lỗi theo cách thông thường. Nhưng **nếu probe đã thành công trong start-period**, Docker có thể coi container đã bắt đầu phục vụ; các lỗi kế tiếp sẽ được đếm ngay cả khi vẫn còn trong khoảng thời gian đó.
+`--start-period` prevents **failed probes** during startup from incrementing the failure counter as usual. However, **if a probe succeeds during the start-period**, Docker can treat the container as having started serving; subsequent failures are counted even if the remaining grace window has not elapsed.
 
-Ví dụ:
+Example:
 
 ~~~text
 T+0s   Start container -> status starting
-T+5s   Probe fails -> startup grace, chưa tăng ngưỡng unhealthy
-T+10s  Probe succeeds -> status healthy (startup được coi đã thành công)
-T+15s  Probe fails -> bắt đầu đếm lỗi liên tiếp
-T+20s  Probe fails -> tiếp tục đếm
-T+25s  Probe fails -> có thể chuyển unhealthy nếu retries=3
+T+5s   Probe fails -> startup grace, does not increment unhealthy threshold
+T+10s  Probe succeeds -> status healthy (startup considered successful)
+T+15s  Probe fails -> begins counting consecutive failures
+T+20s  Probe fails -> continues counting
+T+25s  Probe fails -> may transition to unhealthy if retries=3
 ~~~
 
-Lịch chính xác phụ thuộc `interval`, thời gian chạy probe, thời điểm container start và Engine, không nên coi sơ đồ là cron cố định từng giây.
+Exact scheduling depends on `interval`, probe runtime, container start time, and Engine internals; do not treat this diagram as a fixed per-second cron.
 
-**Sai lầm:** đặt `start-period=60s` rồi tin rằng container chắc chắn không thể `unhealthy` trước T+60s. Một probe thành công sớm có thể kết thúc logic ân hạn sớm hơn.
+**Common misconception:** setting `start-period=60s` and believing the container cannot become `unhealthy` before T+60s. An early passing probe can end the grace logic sooner.
 
-### 3.2. Thêm start-interval khi phiên bản hỗ trợ
+### 3.2. Adding start-interval when supported
 
-Một số phiên bản Dockerfile frontend/Engine mới hỗ trợ `--start-interval` để điều chỉnh nhịp kiểm tra **trong start-period**, tách khỏi `--interval` khi hoạt động bình thường. Đây là tùy chọn có yêu cầu phiên bản; nếu môi trường báo không hỗ trợ, kiểm tra Docker/BuildKit/Dockerfile frontend đang chạy thay vì thêm tùy tiện.
+Newer Dockerfile frontends/Engines support `--start-interval` to adjust the check cadence **during start-period**, separate from the steady-state `--interval`. This option has version requirements; if an environment rejects it, verify the running Docker/BuildKit/Dockerfile frontend rather than forcing it blindly.
 
-Ví dụ cho môi trường **đã xác minh hỗ trợ**:
+Example for environments **verified to support it**:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -211,92 +211,92 @@ HEALTHCHECK --interval=30s --start-period=40s --start-interval=5s \
   --timeout=3s --retries=3 CMD ["python", "/app/healthcheck.py"]
 ~~~
 
-Không bắt buộc dùng `--start-interval` để có healthcheck đúng. Nếu không cần xử lý khác biệt startup/steady state, bốn tham số cơ bản thường đủ.
+`--start-interval` is not mandatory for a proper healthcheck. If startup and steady state do not require different frequencies, the four core parameters are usually sufficient.
 
-### 3.3. Không suy diễn thời gian unhealthy bằng một phép nhân cứng
+### 3.3. Do not compute time-to-unhealthy with rigid multiplication
 
-“Ba retries nhân 10 giây luôn bằng chính xác 30 giây” là cách hiểu thiếu chính xác. Lịch probe chịu ảnh hưởng của thời gian thực thi mỗi lượt, khoảng startup, phiên bản và việc healthy thành công trước đó. Dùng `docker inspect .State.Health.Log`, `FailingStreak` và timestamp để đo thực tế.
+"Three retries times 10 seconds always equals exactly 30 seconds" is inaccurate. Probe timing is affected by each run's execution time, startup state, Engine version, and prior healthy passes. Use `docker inspect .State.Health.Log`, `FailingStreak`, and timestamps to measure actual behavior.
 
-### 3.4. Một healthcheck tệ cũng có thể gây sự cố
+### 3.4. A bad healthcheck can itself cause an outage
 
-Nếu healthcheck chạy SQL scan lớn mỗi 2 giây, dùng `curl` không timeout hoặc phải spawn JVM mới trong mỗi lần kiểm tra, phép kiểm tra có thể:
+If a healthcheck runs a large SQL scan every 2 seconds, invokes `curl` without a timeout, or spawns a new JVM on every check, the check can:
 
-- Làm tăng CPU/RAM/I/O và gây latency cho nghiệp vụ thật.
-- Gây cạn connection pool khi service đã quá tải.
-- Tạo nhiều log warning, khiến phát hiện sự cố khác khó hơn.
-- Đánh dấu healthy/unhealthy dao động do chính probe gây tải.
-- Gặp timeout giả khi container bị CPU throttling dù ứng dụng vẫn có thể phục vụ.
+- Spike CPU/RAM/I/O and add latency to real business traffic.
+- Exhaust connection pools when the service is already stressed.
+- Flood logs with warnings, obscuring other incidents.
+- Cause healthy/unhealthy flapping induced by the probe's own load.
+- Trigger false timeouts under CPU throttling even while the app can still serve.
 
-Thiết kế mặc định nên là **O(1) hoặc gần như hằng số**, không làm side effect nghiệp vụ, không thực hiện migration, không tạo record, không tải file lớn và không gọi hàng loạt dịch vụ ngoài mỗi vài giây.
+The default design should be **O(1) or near-constant time**, with no business side effects, no migrations, no record creation, no large file reads, and no fan-out to external services every few seconds.
 
-## 4. Thiết kế phép kiểm tra theo khả năng phục vụ thực tế
+## 4. Designing checks around real serving capability
 
-Một healthcheck đáng tin cậy phải trả lời đúng câu hỏi: **instance này có thể phục vụ loại request mà hệ thống cần giao cho nó ngay lúc này không?** Cần làm rõ:
+A reliable healthcheck must answer: **can this instance serve the type of requests the system intends to send it right now?** Clarify:
 
-1. Ai sẽ **dùng** health status — người vận hành, Compose startup gating, dashboard hay một bộ điều phối bên ngoài?
-2. Service thực sự cần **điều kiện tối thiểu nào** để phục vụ nghiệp vụ?
-3. Nếu điều kiện tạm thời không đạt, instance nên bị **rút traffic** hay thực sự cần **restart**?
-4. Mỗi lượt probe được phép tiêu thụ bao nhiêu CPU, I/O, connection và thời gian?
-5. Những thông tin gì được phép xuất hiện trong log/response mà không làm lộ dữ liệu?
+1. Who will **consume** health status—operators, Compose startup gating, dashboards, or an external orchestrator?
+2. What **minimum conditions** does the service genuinely need to perform its business function?
+3. If conditions temporarily fail, should the instance be **drained of traffic** or genuinely **restarted**?
+4. How much CPU, I/O, connections, and time is each probe allowed to consume?
+5. What information may appear in logs/responses without exposing sensitive data?
 
-### 4.1. Ví dụ định nghĩa healthy theo loại dịch vụ
+### 4.1. Healthy definitions by service type
 
-| Service | Kiểm tra quá nông | Kiểm tra phù hợp hơn | Điều cần tránh |
+| Service | Too shallow | More appropriate check | What to avoid |
 | --- | --- | --- | --- |
-| HTTP API | Chỉ `ps` tìm PID | HTTP `/readyz` xác nhận router, config và thành phần thiết yếu đã sẵn sàng | Gọi các nghiệp vụ ghi dữ liệu trong mỗi probe |
-| Reverse proxy | Process Nginx còn sống | Loopback request vào listener và route cục bộ đại diện | Phải gọi hàng chục upstream trên mỗi probe |
-| Database | Kiểm tra port TCP mở | Cơ chế readiness/auth được nhà cung cấp hỗ trợ, cân nhắc chế độ primary/replica | Tạo/xóa bảng hoặc query nặng |
-| Message broker | Chỉ có PID | API quản trị/health signal cho thấy node chấp nhận tác vụ phù hợp | Publish message thật vào queue production mỗi vài giây |
-| Worker queue | Có tiến trình worker | Worker main loop còn tiến triển, có kết nối queue thiết yếu và không stuck | Restart khi queue tạm trống hoặc khi một job chạy lâu hợp lệ |
-| Scheduled/batch job | Chưa thoát | Thường cần **exit code/job result**, không phải cứ HTTP healthcheck | Ép job ngắn thành daemon chỉ để có status healthy |
-| Static web server | Process tồn tại | HTTP GET vào tài nguyên nội bộ nhỏ, trả status mong đợi | Gọi CDN ngoài để đánh giá sức khỏe server cục bộ |
+| HTTP API | Only `ps` checking PID | HTTP `/readyz` verifying router, config, and essential components ready | Calling write operations on every probe |
+| Reverse proxy | Nginx process alive | Loopback request to listener and representative local route | Calling dozens of upstreams on every probe |
+| Database | Checking open TCP port | Vendor-supported readiness/auth check, accounting for primary/replica roles | Creating/dropping tables or heavy queries |
+| Message broker | PID exists only | Management API/health signal showing node accepts appropriate work | Publishing real messages to production queues every few seconds |
+| Worker queue | Worker process present | Worker main loop progressing, essential queue connected, not stuck | Restarting when queue is empty or during a valid long job |
+| Scheduled/batch job | Not yet exited | Usually **exit code/job result**, not forcing an HTTP healthcheck | Turning a short job into a daemon just to show healthy status |
+| Static web server | Process exists | HTTP GET on a small internal asset returning expected status | Calling external CDN to judge local server health |
 
-**Không có một phép kiểm tra phổ quát:** đọc được `/healthz` chưa chắc thực hiện được giao dịch khách hàng; query database thành công cũng chưa chứng minh mọi API endpoint hoạt động. Thiết kế dựa trên **hợp đồng vận hành** của từng service.
+**There is no universal check:** reading `/healthz` does not prove customer transactions work; querying the database does not prove every API endpoint works. Design around each service's **operational contract**.
 
-### 4.2. Liveness có thể nông; readiness cần đúng dependency
+### 4.2. Liveness can be shallow; readiness needs the right dependencies
 
-Một HTTP API có thể định nghĩa:
+An HTTP API might define:
 
 ~~~text
 GET /healthz
-  200 OK       event loop và HTTP handler còn phản hồi
+  200 OK       event loop and HTTP handler still respond
 
 GET /readyz
-  200 OK       khởi tạo xong, có thể nhận request
-  503          chưa hoàn tất startup hoặc dependency thiết yếu mất
+  200 OK       initialization done, ready to receive requests
+  503          startup incomplete or essential dependency lost
 ~~~
 
-Tuy nhiên, readiness **không nên** phụ thuộc mù quáng vào mọi dịch vụ bên ngoài. Nếu API có tính năng đọc cache cục bộ vẫn phục vụ được dù analytics service ngừng, đánh dấu toàn bộ API không ready vì analytics là làm quá mức và có thể gây cascade. Cần phân loại dependency:
+However, readiness **should not** blindly depend on every external service. If an API serving local cache still works when an analytics service goes down, marking the entire API unready because of analytics is overreacting and risks cascading failures. Classify dependencies:
 
-- **Thiết yếu:** không có nó, các request mà instance nhận sẽ thất bại; cân nhắc phản ánh vào readiness.
-- **Không thiết yếu:** có thể degraded nhưng vẫn có chức năng chính; nên báo qua metric riêng.
-- **Dùng chung toàn hệ thống:** nếu tất cả replicas đều đánh dấu không ready khi một dependency toàn cục lỗi, có thể rút **toàn bộ** traffic và làm tình hình tệ hơn. Thiết kế khả năng degraded, cache/fallback và chính sách LB phù hợp.
+- **Essential:** without it, requests sent to the instance will fail; consider reflecting it in readiness.
+- **Non-essential:** can degrade while core features keep working; report via separate metrics.
+- **Globally shared:** if all replicas mark themselves unready when a single global dependency glitches, you risk pulling **all** traffic and worsening the incident. Design graceful degradation, cache/fallbacks, and suitable LB policies.
 
-### 4.3. Đừng dùng probe có side effect
+### 4.3. Avoid probes with side effects
 
-Healthcheck **không phải test transaction tổng hợp đầy đủ**. Một phép GET vào `/readyz` thường phù hợp hơn gửi POST tạo đơn hàng, gửi mail hoặc thanh toán. Nếu cần kiểm tra end-to-end bằng một giao dịch giả, hãy chạy ở cơ chế monitoring riêng có sandbox/test account và cleanup được kiểm soát.
+Healthchecks are **not full synthetic business transaction tests**. A GET to `/readyz` is normally far better than a POST creating orders, sending emails, or charging payments. If you need end-to-end verification with synthetic transactions, run it in a separate monitoring pipeline using sandbox/test accounts and controlled cleanup.
 
-Tương tự, không đặt SQL migration, thao tác khóa bảng, chạy `npm install`, tải artifact, backup database hoặc thao tác xóa file vào `HEALTHCHECK`. Lệnh probe cần an toàn để chạy nhiều lần, có thể bị gọi đồng thời với những request nghiệp vụ và không phá trạng thái ứng dụng.
+Likewise, never put SQL migrations, table-locking operations, `npm install`, artifact downloads, database backups, or file deletions inside `HEALTHCHECK`. Probe commands must be safe to run repeatedly, concurrently with real traffic, and without mutating application state.
 
-### 4.4. Kiểm tra qua 127.0.0.1 có ưu điểm gì?
+### 4.4. Why check via `127.0.0.1`?
 
-Với một container HTTP service, gọi `http://127.0.0.1:PORT/readyz` từ lệnh HEALTHCHECK:
+For a containerized HTTP service, calling `http://127.0.0.1:PORT/readyz` from HEALTHCHECK:
 
-- Không cần publish host port, không cần dùng DNS tên service hoặc mạng bên ngoài.
-- Thử listener và handler **bên trong chính container**.
-- Có thể tách lỗi app không lắng nghe khỏi lỗi publish/NAT của host.
+- Needs no published host port, service DNS name, or external network.
+- Tests the listener and handler **inside the container itself**.
+- Separates "app not listening" from host port publishing/NAT issues.
 
-Nhưng đây **chỉ xác minh nội bộ**. Container có thể healthy qua `127.0.0.1` dù:
+Yet this **only verifies locally**. A container can report healthy via `127.0.0.1` even when:
 
-- Ứng dụng chỉ bind loopback nên **container khác không vào được** qua bridge.
-- `docker run -p`/Compose `ports` sai, firewall chặn client ngoài.
-- Reverse proxy route sai host/header/TLS, auth không hoạt động hoặc LB không thấy endpoint.
+- The app binds loopback only so **other containers cannot reach it** over bridge networks.
+- `docker run -p`/Compose `ports` are misconfigured or firewalls block external clients.
+- A reverse proxy misroutes hosts/headers/TLS, auth fails, or an LB misses the endpoint.
 
-Vì vậy healthcheck nội bộ cần được bổ sung bằng **smoke test từ client thật hoặc network phù hợp** trong CI/CD và monitoring, không dùng làm bằng chứng duy nhất của khả năng truy cập bên ngoài.
+Therefore, internal healthchecks must be paired with **smoke tests from real clients or the target network** in CI/CD and monitoring, never used as sole proof of external reachability.
 
-### 4.5. Không để health endpoint làm lộ trạng thái nội bộ
+### 4.5. Do not let health endpoints leak internal state
 
-Endpoint sức khỏe nên trả response ngắn, rõ mã trạng thái, ví dụ:
+Health endpoints should return short responses with clear status codes, such as:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -305,7 +305,7 @@ Content-Type: text/plain
 ready
 ~~~
 
-Khi chưa ready:
+When not ready:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -314,41 +314,41 @@ Content-Type: text/plain
 not ready
 ~~~
 
-Không trả database password, DSN có credential, access token, environment variables, internal topology, stack trace hoặc danh sách IP của hệ thống qua một endpoint có thể bị truy cập công khai. Đừng dùng secret trong URL probe, vì lệnh healthcheck và output có thể xuất hiện trong Docker image config/inspect hoặc log.
+Never return database passwords, DSNs containing credentials, access tokens, environment variables, internal topology, stack traces, or host IP lists on a potentially reachable endpoint. Never pass secrets in probe URLs, because healthcheck commands and outputs can appear in Docker image config/inspect or logs.
 
-Nếu health endpoint chỉ nên dùng nội bộ, có thể giới hạn listener, reverse proxy route hoặc quyền truy cập mạng; tránh lấy cớ “endpoint chỉ có health” để mở riêng một host port rộng ra Internet.
+If a health endpoint is strictly internal, restrict listeners, reverse proxy routes, or network access; do not use "it's just a health endpoint" as an excuse to expose an extra host port openly to the Internet.
 
-## 5. Điều gì xảy ra khi Docker đánh dấu unhealthy?
+## 5. What happens when Docker marks a container unhealthy?
 
-Một điểm thường bị hiểu sai: `HEALTHCHECK` **không tự restart container** khi status chuyển sang `unhealthy`.
+A common misconception: `HEALTHCHECK` **does not automatically restart a container** when its status changes to `unhealthy`.
 
 ~~~mermaid
 flowchart TD
-    A["PID 1 vẫn chạy"] --> B["Docker probe thất bại đủ retries"]
+    A["PID 1 still running"] --> B["Docker probe fails enough retries"]
     B --> C["Health status = unhealthy"]
-    C --> D["docker ps / inspect / events hiển thị trạng thái"]
-    C -.-> E["Không tự biến thành container exit"]
-    C -.-> F["Không tự kích hoạt restart policy do unhealthy"]
-    G["PID 1 tự thoát / bị kill"] --> H["Container exited"]
-    H --> I["Restart policy có thể được áp dụng theo cấu hình"]
+    C --> D["docker ps / inspect / events show status"]
+    C -.-> E["Does not turn into container exit"]
+    C -.-> F["Does not trigger restart policy for unhealthy"]
+    G["PID 1 exits / gets killed"] --> H["Container exited"]
+    H --> I["Restart policy may apply per configuration"]
 ~~~
 
-`--restart=always`, `--restart=unless-stopped` hay restart policy Compose thường hoạt động dựa trên **vòng đời container/process**, không phải đơn thuần vì `Health.Status=unhealthy`. Một bộ giám sát/điều phối ngoài có thể phản ứng với health status theo chính sách riêng, nhưng không được **ngầm giả định** Docker Engine đang thực hiện hành động đó.
+`--restart=always`, `--restart=unless-stopped`, or Compose restart policies act on **container/process lifecycle**, not merely `Health.Status=unhealthy`. External monitors or orchestrators may react to health status according to their own policies, but never **silently assume** Docker Engine performs that action.
 
-| Hiện tượng | Docker Engine thông thường | Hành động vận hành |
+| Observation | Standard Docker Engine | Operational action |
 | --- | --- | --- |
-| Container `running (healthy)` | PID 1 chạy và probe gần đây thành công | Tiếp tục quan sát chức năng |
-| Container `running (unhealthy)` | PID 1 vẫn chạy, probe thất bại theo ngưỡng | Đọc health log, app log, dependency/resource |
-| Container `exited` | PID 1 đã kết thúc | Điều tra exit code, signal, OOM và restart policy |
-| Service chờ phụ thuộc healthy trong Compose | Compose có thể chờ trước khi start service phụ thuộc | Không đồng nghĩa Compose liên tục rút traffic hay restart khi dependency unhealthy về sau |
+| Container `running (healthy)` | PID 1 running and recent probe passed | Continue functional monitoring |
+| Container `running (unhealthy)` | PID 1 still running, probes failed past threshold | Inspect health log, app logs, dependencies/resources |
+| Container `exited` | PID 1 terminated | Investigate exit code, signal, OOM, and restart policy |
+| Service waiting on healthy dependency in Compose | Compose waits before starting dependent service | Does not mean Compose drains traffic or restarts if dependency turns unhealthy later |
 
-Nếu thấy một container restart cùng lúc với unhealthy, phải kiểm tra **ai** thực sự restart: ứng dụng tự thoát, OOM kill, operator, hệ thống giám sát, daemon policy hoặc orchestration ngoài Docker.
+If a container restarts right when it turns unhealthy, check **who** actually triggered the restart: the app exiting on its own, OOM killer, an operator, a monitoring agent, daemon policy, or external orchestration.
 
-## 6. Lab tự chứa: HTTP API có startup và readiness thật
+## 6. Self-contained lab: HTTP API with real startup and readiness
 
-Lab dùng Python standard library để tránh cài thêm `curl` chỉ cho healthcheck. Endpoint `/readyz` sẽ trả `503` trong vài giây đầu khi ứng dụng đang khởi tạo và trả `200` khi sẵn sàng. Ta còn có một cờ thử nghiệm để **tạm chuyển về unready mà không kết thúc PID 1**, từ đó quan sát Docker health status.
+This lab uses the Python standard library to avoid installing `curl` just for healthchecks. `/readyz` returns `503` for the first few seconds during initialization and `200` once ready. We also include a test flag to **temporarily switch to unready without terminating PID 1**, letting us observe Docker health status changes.
 
-Tạo thư mục:
+Create directory:
 
 ~~~text
 healthcheck-lab/
@@ -358,9 +358,9 @@ healthcheck-lab/
 └── .dockerignore
 ~~~
 
-Không cần package manager hay mạng internet bên trong container để chạy probe. Docker vẫn có thể cần mạng để tải image `python:3.13-alpine` khi build lần đầu.
+No package manager or Internet access inside the container is needed to run probes. Docker may still need network access to pull `python:3.13-alpine` on the first build.
 
-### 6.1. Viết app.py: tách healthz và readyz
+### 6.1. Write `app.py`: separate healthz and readyz
 
 ~~~python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -404,16 +404,16 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-Trong mô phỏng:
+In this simulation:
 
-1. Tiến trình lắng nghe `0.0.0.0:8080` ngay sau khi khởi động.
-2. `/healthz` trả 200 khi HTTP handler vẫn chạy.
-3. `/readyz` trả 503 trong **khoảng 8 giây đầu** hoặc khi có file cờ `/tmp/health-lab-unready`.
-4. `/hello` mô phỏng request nghiệp vụ: chỉ trả 200 khi `is_ready()` đúng.
+1. The process listens on `0.0.0.0:8080` immediately upon start.
+2. `/healthz` returns 200 as long as the HTTP handler is running.
+3. `/readyz` returns 503 during **the first ~8 seconds** or whenever `/tmp/health-lab-unready` exists.
+4. `/hello` simulates a business request: returning 200 only when `is_ready()` is true.
 
-Đây là **điều kiện khởi động được mô phỏng bằng đồng hồ**, không phải mô hình production. Với ứng dụng thật, `is_ready()` phải đo trạng thái thực (khởi tạo, connection pool cần thiết, khả năng xử lý request), không đơn giản `sleep 8` rồi kết luận khỏe.
+This is a **timer-simulated startup condition**, not a production pattern. In a real application, `is_ready()` must inspect real state (initialization, essential connection pools, request-serving ability) rather than waiting 8 seconds and claiming health.
 
-### 6.2. Viết healthcheck.py: kiểm tra response và exit code
+### 6.2. Write `healthcheck.py`: validate response and exit code
 
 ~~~python
 import sys
@@ -431,7 +431,7 @@ def main() -> int:
             if response.status == 200 and content == b"ready\n":
                 return 0
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        # Chỉ ghi loại lỗi. Không ghi token, cấu hình hay dữ liệu nhạy cảm.
+        # Log only the error class. Do not log tokens, config, or sensitive data.
         print("readiness failed:", type(error).__name__, file=sys.stderr)
         return 1
 
@@ -443,17 +443,17 @@ if __name__ == "__main__":
     sys.exit(main())
 ~~~
 
-**Đọc kỹ:**
+**Read carefully:**
 
-- Dùng `urllib.request` thuộc Python stdlib, không phụ thuộc `curl`.
-- Timeout request nội bộ 1 giây **nhỏ hơn** timeout Engine 2 giây, để probe có cơ hội tự trả lỗi rõ ràng.
-- Kiểm tra cả HTTP status `200` và body đúng `ready\\n` theo hợp đồng lab.
-- Trả exit code `0` khi healthy, `1` nếu HTTP 503, TCP refused, timeout hoặc response không hợp lệ.
-- Không đưa credential vào URL. Output giới hạn vào **loại lỗi**, tránh tiết lộ thông tin nội bộ.
+- Uses `urllib.request` from Python stdlib, without needing `curl`.
+- Internal 1-second request timeout is **smaller than** the 2-second Engine timeout, giving the probe a chance to fail cleanly.
+- Checks both HTTP status `200` and exact body `ready\\n` per the lab contract.
+- Returns exit code `0` when healthy, `1` on HTTP 503, TCP refused, timeout, or unexpected response.
+- Contains no credentials in the URL. Output is restricted to the **error type**, avoiding internal information leakage.
 
-Trong `urllib.request.urlopen`, HTTP 503 thường tạo `HTTPError` (là một dạng `URLError`), và nhánh `except` trả code 1. Một số lỗi ngoại lệ khác trong chương trình thực tế cần được xử lý theo contract; nếu probe crash, Engine cũng sẽ ghi nhận failure, nhưng nên thiết kế lỗi có output ngắn và chẩn đoán được.
+In `urllib.request.urlopen`, HTTP 503 raises `HTTPError` (a subclass of `URLError`), which hits the `except` branch and returns `1`. Other exceptions in real programs should follow your contract; even if a probe crashes, Engine records a failure, though concise diagnosable output is best practice.
 
-### 6.3. Dockerfile: HEALTHCHECK dùng đúng runtime
+### 6.3. Dockerfile: HEALTHCHECK matching the runtime
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -462,23 +462,23 @@ FROM python:3.13-alpine
 WORKDIR /app
 COPY app.py healthcheck.py ./
 
-# Port container do HTTP server bind, không tự publish lên host.
+# Container port bound by the HTTP server; not auto-published to host.
 EXPOSE 8080
 
-# Không cần cài curl hay một shell mới để chạy probe.
+# No need to install curl or an extra shell to run the probe.
 HEALTHCHECK --interval=5s --timeout=2s --start-period=15s --retries=3 \
     CMD ["python", "/app/healthcheck.py"]
 
-# App và probe không cần root để bind port 8080 hay đọc cờ trong /tmp.
+# App and probe do not need root to bind port 8080 or read the flag in /tmp.
 USER 10001:10001
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Cả app và healthcheck dùng interpreter Python từ image runtime. `USER 10001:10001` là numeric UID/GID, không đòi hỏi tên người dùng trong `/etc/passwd` cho ví dụ này. Script Python và thư mục `/app` cần có quyền đọc từ user đó; với `COPY` của ví dụ, file thường được tạo với quyền đọc phù hợp.
+Both the app and healthcheck use the Python interpreter already in the runtime image. `USER 10001:10001` is a numeric UID/GID, requiring no username entry in `/etc/passwd` for this example. Both the Python scripts and `/app` need read permission for that user; with `COPY` in this example, files are created with appropriate read permissions.
 
-Lệnh `HEALTHCHECK` không được thực thi trong quá trình `docker build`; nó được lưu trong metadata image và được Engine thực thi khi **container chạy**. Vì thế một bản build Dockerfile thành công không chứng minh endpoint healthy.
+`HEALTHCHECK` does not execute during `docker build`; it is stored in image metadata and run by Engine when **the container runs**. Hence a successful Dockerfile build does not prove the endpoint is healthy.
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -493,11 +493,11 @@ build/
 *.log
 ~~~
 
-Không gửi secret, log hay file tạm vào build context. Trong dự án thực, các tệp cần cho build/test phải được giữ lại có chủ đích; `COPY` chọn lọc giúp giảm nguy cơ đưa nhầm nội dung vào image.
+Do not send secrets, logs, or temporary files into the build context. In real projects, files required for build/test must be kept intentionally; selective `COPY` reduces the chance of accidentally baking unwanted contents into the image.
 
-### 6.4. Build, chạy và xem trạng thái khởi động
+### 6.4. Build, run, and observe startup states
 
-Đứng trong thư mục `healthcheck-lab`:
+Inside `healthcheck-lab`:
 
 ~~~bash
 docker build -t health-lab:1 .
@@ -506,11 +506,11 @@ docker run -d --name health-lab -p 127.0.0.1:18098:8080 health-lab:1
 docker ps --filter name=health-lab
 ~~~
 
-Nếu cổng host `18098` đã được một dịch vụ khác dùng, chọn một cổng cao khác còn trống và thay nó nhất quán trong các lệnh truy cập. Image đã build chỉ chứa **container port 8080**; ánh xạ host port là cấu hình của lần chạy.
+If host port `18098` is used by another service, pick a free high port and update it consistently across access commands. The built image only defines **container port 8080**; host port mapping is a runtime setting.
 
-Ngay sau `docker run`, `docker ps` có thể hiển thị `(health: starting)`. Qua các lượt probe, khi `/readyz` trả 200, trạng thái chuyển thành `healthy`. Thời gian thực tế phụ thuộc tốc độ khởi động, lịch probe và hệ thống. Không kỳ vọng chính xác T+8s đã xuất hiện healthy, vì Engine chưa chắc đã chạy probe tại đúng thời điểm đó.
+Right after `docker run`, `docker ps` may show `(health: starting)`. Over subsequent probes, once `/readyz` returns 200, status transitions to `healthy`. Actual timing depends on startup speed, probe scheduling, and host load. Do not expect `healthy` at exactly T+8s, as Engine may not run a probe at that exact second.
 
-Từ host:
+From the host:
 
 ~~~bash
 curl -i --connect-timeout 2 --max-time 5 http://127.0.0.1:18098/healthz
@@ -518,11 +518,11 @@ curl -i --connect-timeout 2 --max-time 5 http://127.0.0.1:18098/readyz
 curl -i --connect-timeout 2 --max-time 5 http://127.0.0.1:18098/hello
 ~~~
 
-Nếu gọi ngay lúc startup, có thể thấy `/healthz` trả 200 còn `/readyz` và `/hello` trả 503. Sau khi khởi tạo mô phỏng hoàn tất, `/readyz` và `/hello` trả 200. Điều này chứng minh **cổng TCP mở và HTTP handler sống chưa đủ để kết luận app ready**.
+If called right during startup, `/healthz` returns 200 while `/readyz` and `/hello` return 503. Once simulated initialization finishes, `/readyz` and `/hello` return 200. This proves **an open TCP port and responsive HTTP handler are not enough to conclude the app is ready**.
 
-Trên Windows PowerShell 5.1, `curl` có thể là alias cho `Invoke-WebRequest`; dùng `curl.exe` để thực hiện cú pháp curl chuẩn. Các lệnh host chỉ áp dụng nếu Docker Engine/Backend publish loopback host theo môi trường đang điều khiển; với remote Docker context, `localhost` của laptop không phải localhost của remote host.
+On Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` for standard curl syntax. Host commands apply only if the Docker Engine/backend publishes loopback on the controlled host; with a remote Docker context, your laptop's `localhost` is not the remote host's localhost.
 
-### 6.5. Đọc Health.Status, FailingStreak và các lượt probe
+### 6.5. Reading Health.Status, FailingStreak, and probe entries
 
 ~~~bash
 docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' health-lab
@@ -530,7 +530,7 @@ docker inspect --format '{{json .State.Health}}' health-lab
 docker ps --filter name=health-lab --format "table {{.Names}}\t{{.Status}}"
 ~~~
 
-Khi có `HEALTHCHECK` và container đã được Engine thực thi probe, cấu trúc `.State.Health` thường chứa:
+When `HEALTHCHECK` is configured and Engine has run probes, `.State.Health` typically contains:
 
 ~~~json
 {
@@ -547,9 +547,9 @@ Khi có `HEALTHCHECK` và container đã được Engine thực thi probe, cấu
 }
 ~~~
 
-Đây là **minh họa cấu trúc**, không phải một kết quả thực tế đã chạy; timestamp, số lượng log entries và output phụ thuộc container. Docker giữ một số bản ghi kết quả healthcheck gần đây, không phải một hệ thống lưu trữ log lịch sử dài hạn. Không đưa dữ liệu bí mật ra `Output`.
+This is a **structural illustration**, not actual captured output; timestamps, entry count, and output depend on your container. Docker retains only a handful of recent healthcheck records, not a long-term log archive. Never write secret data to `Output`.
 
-Đọc riêng các trường thường dùng:
+Reading specific fields individually:
 
 ~~~bash
 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' health-lab
@@ -558,11 +558,11 @@ docker inspect --format '{{if .State.Health}}{{json .State.Health.Log}}{{end}}' 
 docker logs --tail 30 health-lab
 ~~~
 
-`docker logs` thường ghi stdout/stderr của **tiến trình ứng dụng chính** và các process có output gắn vào logging driver theo cách chạy, trong khi output của lệnh healthcheck được Engine lưu trong **Health.Log**. Vì thế `docker logs` và `docker inspect .State.Health.Log` cung cấp **hai loại bằng chứng bổ sung**, không thể thay thế nhau hoàn toàn.
+`docker logs` typically records stdout/stderr from **the main application process** and processes attached to the logging driver per runtime configuration, whereas healthcheck command output is stored by Engine in **Health.Log**. Therefore `docker logs` and `docker inspect .State.Health.Log` provide **two complementary sources of evidence**, neither fully replacing the other.
 
-### 6.6. Cố ý làm readiness thất bại nhưng giữ app running
+### 6.6. Intentionally failing readiness while keeping the app running
 
-Chỉ thực hiện với **container lab**:
+Perform only on the **lab container**:
 
 ~~~bash
 docker exec health-lab sh -c 'touch /tmp/health-lab-unready'
@@ -570,9 +570,9 @@ docker exec health-lab python /app/healthcheck.py
 docker inspect --format '{{json .State.Health}}' health-lab
 ~~~
 
-Lệnh `python /app/healthcheck.py` lúc này dự kiến trả exit code `1`. Đây là **lượt kiểm tra thủ công**, không làm Docker Engine tự thay đổi FailingStreak theo cách một lượt probe được Engine lập lịch. Để quan sát trạng thái chính thức chuyển từ `healthy` sang `unhealthy`, cần để Engine chạy các lượt probe định kỳ và đạt ngưỡng `--retries=3`.
+`python /app/healthcheck.py` is expected to exit with code `1` here. This is a **manual check** and does not make Docker Engine increment `FailingStreak` the way Engine-scheduled probes do. To observe the official transition from `healthy` to `unhealthy`, let Engine execute scheduled probes until `--retries=3` is reached.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~bash
 docker ps --filter name=health-lab
@@ -580,16 +580,16 @@ curl -i http://127.0.0.1:18098/healthz
 curl -i http://127.0.0.1:18098/readyz
 ~~~
 
-Điều mong đợi:
+Expected observations:
 
-- Container **vẫn Running** vì PID 1 không tự thoát.
-- `/healthz` có thể vẫn trả 200 — app main loop hoạt động.
-- `/readyz` trả 503, Engine dần ghi nhận các lượt probe lỗi và sau đủ ngưỡng có thể hiển thị `(unhealthy)`.
-- Docker Engine **không tự restart container chỉ vì unhealthy**.
+- Container **stays Running** because PID 1 does not exit.
+- `/healthz` continues returning 200—the main app loop is working.
+- `/readyz` returns 503, Engine records failing probes, and after the threshold it displays `(unhealthy)`.
+- Docker Engine **does not auto-restart the container just for being unhealthy**.
 
-Nếu bật chế độ auto-restart hoặc có hệ điều phối riêng, hãy xem log và event để biết container thực sự có bị restart do nguyên nhân khác hay không; không suy từ health status đơn lẻ.
+If auto-restart is enabled or an external orchestrator is running, inspect logs and events to verify whether something else triggered a restart; do not guess from health status alone.
 
-### 6.7. Phục hồi mà không recreate
+### 6.7. Recovering without recreating
 
 ~~~bash
 docker exec health-lab sh -c 'rm -f /tmp/health-lab-unready'
@@ -597,32 +597,32 @@ docker exec health-lab python /app/healthcheck.py
 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' health-lab
 ~~~
 
-Một probe thủ công trả `0` chứng minh endpoint đã ready trở lại tại thời điểm kiểm tra. Status do Engine quản lý có thể vẫn `unhealthy` cho tới khi **lượt probe theo lịch của Engine** thành công; sau đó container có thể chuyển sang `healthy` mà không cần restart.
+A manual probe returning `0` proves the endpoint is ready again at that moment. Engine-managed status may still show `unhealthy` until **Engine's next scheduled probe** succeeds; then the container returns to `healthy` without needing a restart.
 
-Đây là một tính chất quan trọng: transient dependency failure không nhất thiết cần khởi động lại process. Nên để ứng dụng có retry/backoff và khả năng phục hồi khi hợp lý.
+This is an important property: transient dependency failures do not necessarily require restarting the process. Applications should use retry/backoff and recover gracefully when appropriate.
 
-### 6.8. Dọn đúng đối tượng thực hành
+### 6.8. Clean up only the lab resources
 
 ~~~bash
 docker stop health-lab
 docker rm health-lab
 ~~~
 
-Lệnh trên không xóa image `health-lab:1`; nếu không còn cần, xóa **đúng tag image của lab** khi không có container tham chiếu:
+Those commands do not remove image `health-lab:1`; if no longer needed, delete **only the lab image tag** once no containers reference it:
 
 ~~~bash
 docker image rm health-lab:1
 ~~~
 
-Không chạy `docker system prune -a --volumes` để dọn một bài thực hành: nó có thể ảnh hưởng image, build cache và volumes của những dự án khác.
+Do not run `docker system prune -a --volumes` to clean up an exercise: it can affect images, build cache, and volumes belonging to other projects.
 
-## 7. Docker Compose healthcheck và depends_on
+## 7. Docker Compose healthcheck and depends_on
 
-Compose có thể khai báo healthcheck ở cấp service, ghi đè hoặc bổ sung hành vi từ image, đồng thời dùng `depends_on` để yêu cầu **phụ thuộc đạt healthy trong quá trình khởi động**.
+Compose lets you declare healthchecks at the service level, overriding or extending image behavior, and use `depends_on` to require that **dependencies reach healthy during startup**.
 
-### 7.1. Ví dụ Compose dùng lại Dockerfile của lab
+### 7.1. Compose example reusing the lab Dockerfile
 
-Tạo `compose.yaml` ngay trong thư mục `healthcheck-lab`:
+Create `compose.yaml` inside `healthcheck-lab`:
 
 ~~~yaml
 services:
@@ -646,14 +646,14 @@ services:
         condition: service_healthy
 ~~~
 
-Giải thích:
+Explanation:
 
-- Compose build service `api` từ Dockerfile có healthcheck; block `healthcheck:` trong Compose **ghi đè cấu hình healthcheck tương ứng** của service theo Compose.
-- `client` chờ API đạt `healthy` trước khi Compose khởi động service đó theo điều kiện `service_healthy`.
-- Từ `client`, URL `http://api:8080/hello` dùng tên service và **container port 8080** trên default network của Compose, không cần dùng host port `18098`.
-- `command` của client chỉ chạy một HTTP request rồi `sleep` để container có thể quan sát thêm; đó không phải ứng dụng production.
+- Compose builds service `api` from the Dockerfile containing a healthcheck; the `healthcheck:` block in Compose **overrides the corresponding healthcheck settings** for that service per Compose.
+- `client` waits for `api` to become `healthy` before Compose starts it under the `service_healthy` condition.
+- From `client`, URL `http://api:8080/hello` uses the service name and **container port 8080** on Compose's default network, without needing host port `18098`.
+- The client `command` runs a single HTTP request and then `sleep` so the container remains inspectable; it is not a production application.
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose -p health-lab-compose config
@@ -663,24 +663,24 @@ docker compose -p health-lab-compose logs --tail 50 api
 docker compose -p health-lab-compose logs --tail 50 client
 ~~~
 
-**Chú ý:** nếu bạn vừa làm Lab 6 và container `health-lab` vẫn đang publish port `18098`, Compose cũng sẽ cố publish cùng host port, dẫn tới **port conflict**. Hãy dừng/xóa container Lab 6 theo phần 6.8 trước khi chạy Compose, hoặc đổi host port của riêng Compose.
+**Note:** if you just completed Lab 6 and container `health-lab` is still publishing port `18098`, Compose will attempt to bind the same host port and hit a **port conflict**. Stop/remove the Lab 6 container per Section 6.8 before running Compose, or choose a separate host port for Compose.
 
-Khi API trở thành healthy, client có thể chạy và log ra `hello`. Nếu client bị lỗi sau khi bắt đầu, Compose không tự bảo đảm retry kết nối hoặc duy trì trạng thái ready của API trong tương lai. Đối với ứng dụng thật, client cần cơ chế retry/backoff, timeout, xử lý reconnect và kiểm tra dependency thích hợp.
+Once `api` becomes healthy, `client` runs and logs `hello`. If `client` fails after starting, Compose does not guarantee future connection retries or ongoing `api` readiness. Real applications require client retry/backoff, timeouts, reconnect handling, and proper dependency checks.
 
-### 7.2. depends_on: service_healthy không thay thế điều phối traffic lâu dài
+### 7.2. depends_on: service_healthy does not replace ongoing traffic management
 
-Điều kiện `service_healthy` chủ yếu giúp **điều phối startup theo quan hệ phụ thuộc**. Nó không có nghĩa rằng:
+`service_healthy` primarily **coordinates startup order by dependency relationship**. It does not mean:
 
-- Docker Compose sẽ liên tục kiểm tra rồi **tự dừng client** khi API về sau unhealthy.
-- Mọi request từ client sau khi start sẽ thành công.
-- Khi API unhealthy, Compose tự tạo container API mới.
-- Nếu một dependency toàn cục lỗi, các services khác chắc chắn sẽ được phục hồi bằng cách restart tất cả.
+- Docker Compose will continuously monitor and **stop `client`** if `api` later becomes unhealthy.
+- Every request from `client` after startup will succeed.
+- When `api` turns unhealthy, Compose automatically creates a new `api` container.
+- If a global dependency fails, restarting all dependent services will reliably recover them.
 
-Đối với hạ tầng cần load balancing, rolling updates, service routing và automated recovery, phải thiết kế các thành phần điều phối và giám sát tương ứng. Docker Compose là công cụ mô tả/khởi tạo ứng dụng, không tự cung cấp đầy đủ mọi chính sách readiness/liveness của các platform orchestration khác.
+For infrastructure requiring load balancing, rolling updates, service routing, and automated recovery, design the appropriate orchestration and monitoring components. Docker Compose is an application definition and startup tool; it does not provide the full readiness/liveness policies of full orchestration platforms.
 
-### 7.3. CMD-SHELL trong Compose và lỗi quoting
+### 7.3. CMD-SHELL in Compose and quoting pitfalls
 
-Compose hỗ trợ:
+Compose supports:
 
 ~~~yaml
 healthcheck:
@@ -690,60 +690,60 @@ healthcheck:
   retries: 3
 ~~~
 
-Khối trên là **biến thể thay thế** cho block `healthcheck:` của `api`, không thêm hai block `healthcheck` vào cùng service. Dùng `CMD-SHELL` khi bạn chủ động cần shell; với Python script đã có sẵn, `["CMD","python","/app/healthcheck.py"]` thường đơn giản, ít lỗi quoting hơn.
+This block is an **alternative** for `api`'s `healthcheck:` block—do not add two `healthcheck` blocks to the same service. Use `CMD-SHELL` when you explicitly need a shell; with a Python script already present, `["CMD","python","/app/healthcheck.py"]` is usually simpler and less prone to quoting mistakes.
 
-Ví dụ về healthcheck sai:
+Example of a flawed healthcheck:
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "curl -fsS http://localhost:8080/readyz | grep ready"]
 ~~~
 
-Ngoài việc `curl` và `grep` có thể không được cài, pipeline còn có thể trả exit code không phản ánh chính xác lỗi của curl. Chỉ nên dùng khi đã bảo đảm shell, tool availability và logic exit status rõ ràng.
+Besides the fact that `curl` and `grep` might not be installed, the pipeline can return an exit code that fails to reflect `curl` errors. Use pipelines only when shell availability, installed tools, and exit-status handling are verified.
 
-### 7.4. Override hoặc tắt healthcheck cần có lý do
+### 7.4. Overriding or disabling healthchecks requires justification
 
-Dockerfile có thể vô hiệu hóa healthcheck kế thừa từ base bằng:
+A Dockerfile can disable a base-image healthcheck via:
 
 ~~~dockerfile
 HEALTHCHECK NONE
 ~~~
 
-Compose có thể có cấu hình vô hiệu healthcheck theo khả năng phiên bản:
+Compose supports disabling healthchecks depending on version capability:
 
 ~~~yaml
 healthcheck:
   disable: true
 ~~~
 
-Docker CLI cũng hỗ trợ các tùy chọn để override/disable healthcheck khi chạy container, tùy phiên bản và cấu hình. Chỉ dùng để chẩn đoán tạm hoặc khi chính sách ứng dụng thật sự không phù hợp với probe kế thừa; **không tắt healthcheck để che lỗi startup/readiness production**.
+Docker CLI also supports options to override/disable healthchecks at container runtime depending on version and flags. Use these only for temporary diagnostics or when application policy genuinely conflicts with an inherited probe; **never turn off healthchecks to hide production startup/readiness failures**.
 
-### 7.5. Dọn Compose lab
+### 7.5. Clean up the Compose lab
 
 ~~~bash
 docker compose -p health-lab-compose down
 ~~~
 
-Không dùng `down -v` khi chỉ dọn network và container, nhất là nếu file Compose thật có named volumes dữ liệu bền. Lab này không định nghĩa volume dữ liệu nhưng nguyên tắc vẫn quan trọng trong vận hành.
+Do not pass `down -v` when only cleaning up networks and containers, especially if a real Compose file has persistent named data volumes. This lab defines no data volumes, yet the operational habit matters.
 
-## 8. Những mẫu healthcheck phổ biến và giới hạn của chúng
+## 8. Common healthcheck patterns and their limits
 
-### 8.1. HTTP API với curl
+### 8.1. HTTP API with curl
 
-Nếu runtime image **đã có curl**:
+If the runtime image **already includes curl**:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
   CMD curl -fsS --max-time 2 http://127.0.0.1:8080/readyz >/dev/null || exit 1
 ~~~
 
-Ở đây `--max-time 2` của curl ngắn hơn `--timeout=3s` của Docker; điều này giúp curl tự thoát với mã lỗi trước khi Engine phải chấm dứt lượt probe do timeout. Việc thêm `--max-time` không thay thế hoàn toàn timeout của Engine nếu chương trình gặp lỗi khác hoặc shell bị treo.
+Here curl's `--max-time 2` is shorter than Docker's `--timeout=3s`; this helps `curl` exit with an error code before Engine has to kill a timed-out probe. Adding `--max-time` does not completely replace Engine's timeout if another error occurs or the shell hangs.
 
-**Không thêm curl chỉ vì đã thấy mẫu này.** Với runtime image tối giản, có thể dùng binary check nội bộ, Python/Node interpreter đã sẵn có hoặc một endpoint được kiểm tra từ bên ngoài thay vì tăng kích thước, bề mặt tấn công và công việc vá gói runtime.
+**Do not add curl just because you saw this pattern.** For minimal runtime images, use an internal check binary, an already-present Python/Node interpreter, or external endpoint checks instead of increasing image size, attack surface, and runtime package patching overhead.
 
-### 8.2. PostgreSQL với pg_isready
+### 8.2. PostgreSQL with pg_isready
 
-Image PostgreSQL phù hợp có thể cung cấp `pg_isready`, một tiện ích kiểm tra **server có sẵn sàng chấp nhận connection** theo ngữ nghĩa PostgreSQL. Ví dụ Compose dành cho service database **đã được cấu hình**:
+Compatible PostgreSQL images provide `pg_isready`, a utility checking whether **the server is ready to accept connections** per PostgreSQL semantics. Compose example for a **configured** database service:
 
 ~~~yaml
 services:
@@ -761,15 +761,15 @@ services:
       start_period: 30s
 ~~~
 
-Đây là **đoạn minh họa cú pháp**, không phải cấu hình production: mật khẩu placeholder phải được **thay bằng cơ chế secret phù hợp**; không đưa mật khẩu thật vào file Compose version-controlled. Cú pháp `$${POSTGRES_USER}` trong Compose dùng để giữ ký hiệu `$` cho shell trong container tự mở rộng biến môi trường, thay vì Compose thay giá trị từ host trước.
+This is a **syntax illustration**, not a production config: placeholder passwords must be **replaced with a proper secret mechanism**; never commit real passwords into version-controlled Compose files. Compose's `$${POSTGRES_USER}` escaping preserves the `$` sign so the container shell expands the environment variable rather than Compose substituting from the host beforehand.
 
-`pg_isready` không phải kiểm thử giao dịch SQL của ứng dụng, không xác minh mọi role/schema/migration hay quyền đọc/ghi. Nếu ứng dụng yêu cầu một bước migration riêng để nhận request, readiness của ứng dụng vẫn phải phản ánh khả năng phục vụ thực tế.
+`pg_isready` is not an application SQL transaction test and does not verify roles, schemas, migrations, or read/write permissions. If the application requires a separate migration step before serving requests, application readiness must still reflect actual serving capability.
 
-Đối với database production, theo dõi thêm replication lag, disk pressure, backup, locking và khả năng truy vấn theo từng vai trò. Đừng bắt healthcheck ghi vào bảng khách hàng hoặc thực hiện truy vấn nặng.
+For production databases, monitor replication lag, disk pressure, backups, locking, and role-specific query ability as well. Never make healthchecks write to customer tables or run heavy queries.
 
-### 8.3. Node.js: dùng interpreter đang có thay vì thêm curl
+### 8.3. Node.js: use the existing interpreter instead of adding curl
 
-Nếu image đã chạy Node.js và ứng dụng có endpoint readiness, có thể tạo một chương trình probe bằng Node chuẩn. Ví dụ **một file riêng** `healthcheck.mjs`:
+If the image already runs Node.js and the app has a readiness endpoint, you can write a probe using standard Node. Example **separate file** `healthcheck.mjs`:
 
 ~~~javascript
 const controller = new AbortController();
@@ -787,26 +787,26 @@ try {
 }
 ~~~
 
-Khi Dockerfile đã copy file probe:
+Once copied into the Dockerfile:
 
 ~~~dockerfile
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
   CMD ["node", "/app/healthcheck.mjs"]
 ~~~
 
-Ví dụ giả định Node runtime hỗ trợ `fetch` và `AbortController` phù hợp; ứng dụng đã có `/readyz` tại container port `3000`. Không chạy nguyên mẫu trong một image thiếu Node hoặc không có endpoint này. Dùng file riêng có thể dễ kiểm thử hơn chuỗi `node -e` dài và nhiều lớp escaping.
+This assumes a Node runtime supporting `fetch` and `AbortController`, with the app exposing `/readyz` on container port `3000`. Do not copy blindly into an image lacking Node or that endpoint. Using a separate file is easier to test than long `node -e` strings with multiple layers of escaping.
 
-**Quan trọng:** nếu một ứng dụng Node đang bị CPU starvation, việc spawn thêm một process Node cho probe cũng tiêu thụ tài nguyên. Phải đo overhead thực tế trước khi chọn khoảng probe rất ngắn.
+**Important:** if a Node application is experiencing CPU starvation, spawning another Node process for each probe also consumes resources. Measure actual overhead before choosing very short probe intervals.
 
-### 8.4. Go static/scratch: có thể dùng một binary probe
+### 8.4. Go static/scratch: use a binary probe
 
-Image `scratch` không có `sh`, `curl` hoặc `wget`. Một ứng dụng Go có thể:
+A `scratch` image has no `sh`, `curl`, or `wget`. A Go application can:
 
-- Expose HTTP `/readyz`; dùng một **binary probe riêng** được build trong stage builder và `COPY --from` sang runtime.
-- Hoặc hỗ trợ subcommand `/server healthcheck` để cùng executable thực hiện request loopback ngắn, trả exit code `0`/`1`.
-- Hoặc để hệ thống điều phối/monitor kiểm tra endpoint từ ngoài container, nếu cơ chế đó phù hợp với môi trường và không cần Docker HEALTHCHECK nội bộ.
+- Expose HTTP `/readyz` and use a **separate probe binary** built in the builder stage and `COPY --from` into runtime.
+- Or support a `/server healthcheck` subcommand so the same binary performs a short loopback request and returns exit code `0`/`1`.
+- Or rely on an orchestrator/monitoring system probing the endpoint externally, if suited to the environment and internal Docker HEALTHCHECK is unnecessary.
 
-Ví dụ **chỉ mô tả command** của ứng dụng đã hỗ trợ subcommand:
+Example **illustrating only the command** for an application supporting that subcommand:
 
 ~~~dockerfile
 FROM scratch AS runtime
@@ -817,52 +817,52 @@ HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
 ENTRYPOINT ["/server"]
 ~~~
 
-Đoạn này **không phải Dockerfile độc lập**: stage `build` và logic subcommand `healthcheck` cần được cung cấp. Không giả định một binary web server bất kỳ sẽ hiểu lệnh `healthcheck`. Vì healthcheck spawn một process mới, subcommand phải biết kết nối tới PID 1, chứ không chỉ in `ok` vô điều kiện rồi trả 0.
+This snippet **is not a standalone Dockerfile**: the `build` stage and `healthcheck` subcommand logic must be implemented. Do not assume an arbitrary web binary understands `healthcheck`. Because healthcheck spawns a new process, the subcommand must actually connect to PID 1 rather than unconditionally printing `ok` and returning `0`.
 
-### 8.5. Đối với worker/batch: HTTP không phải lúc nào cũng hợp lý
+### 8.5. For workers/batches: HTTP is not always appropriate
 
-Một worker nhận jobs từ queue có thể không phục vụ HTTP. Có thể thiết kế heartbeat nội bộ hoặc file timestamp được cập nhật **bởi vòng xử lý thực tế**, rồi probe kiểm tra tính mới của heartbeat. Cần phân biệt:
+A worker pulling jobs from a queue may not serve HTTP. You can maintain an internal heartbeat or timestamp file updated **by the active processing loop**, then have the probe check heartbeat freshness. Distinguish:
 
-- Worker không có job: **có thể vẫn healthy**, vì queue trống là trạng thái bình thường.
-- Worker đang chạy job hợp lệ mất 20 phút: **không nhất thiết unhealthy** chỉ vì không cập nhật dấu hiệu hoàn thành job.
-- Worker event loop bị deadlock: heartbeat không còn tiến triển và có thể đáng báo unhealthy.
-- Queue tạm mất: worker còn sống, có khả năng retry; tùy hợp đồng readiness mà có thể chưa ready để xử lý công việc mới.
+- Worker idle with no jobs: **may still be healthy**, since an empty queue is normal.
+- Worker legitimately running a 20-minute job: **not necessarily unhealthy** simply for not updating a job-completion marker.
+- Worker event loop deadlocked: heartbeat stops advancing and should be flagged unhealthy.
+- Queue temporarily lost: worker is alive and able to retry; depending on your readiness contract, it may not be ready for new work.
 
-Heartbeat có thể cần đồng hồ monotonic, thời gian cập nhật phù hợp và quy trình xóa/reset khi process restart. **Đừng chỉ kiểm tra file tồn tại**: một heartbeat stale từ phiên process trước có thể khiến một worker chết logic vẫn bị báo healthy.
+Heartbeats may need monotonic clocks, sensible update intervals, and cleanup/reset on process restart. **Do not merely check if a file exists**: a stale heartbeat left over from a prior process can falsely report a logically dead worker as healthy.
 
-Nếu chương trình là một **job chạy xong rồi thoát**, dùng exit code, job status và logging của scheduler thường phù hợp hơn việc biến job thành daemon chỉ để dùng `HEALTHCHECK`.
+If the program is a **job that runs to completion and exits**, using exit codes, job status, and scheduler logging is usually better than turning a short job into a daemon just for `HEALTHCHECK`.
 
-## 9. Những sai lầm phổ biến
+## 9. Common mistakes
 
-| Sai lầm | Vì sao gây hại | Cách sửa |
+| Mistake | Why it is harmful | How to fix |
 | --- | --- | --- |
-| Dùng `pgrep` tìm PID mà không kiểm tra khả năng phục vụ | Process tồn tại nhưng không trả request | Kiểm tra API/worker heartbeat thực chất |
-| Kiểm tra cổng TCP nhưng app chưa ready | Socket mở trước khi init dependency xong | Dùng readiness endpoint phản ánh trạng thái cần thiết |
-| Probe một URL ngoài Internet mỗi 5 giây | Network ngoài lỗi làm tất cả replicas unhealthy | Kiểm tra local readiness; monitor third-party riêng |
-| Dùng `curl` trong `scratch` | Executable không tồn tại, mọi probe thất bại | Dùng executable có sẵn/probe binary riêng |
-| Dùng `CMD-SHELL` nhưng image thiếu shell | Docker không chạy được shell expression | Dùng exec form |
-| Health script in `failure` nhưng exit 0 | Engine ghi healthy sai | Đảm bảo return code đúng theo contract |
-| Endpoint báo 200 cho cả trường hợp không ready | False positive | Trả 503 hoặc code khác không thành công khi unready |
-| Health endpoint tạo dữ liệu hoặc query nặng | Probe gây side effect/overload | Thiết kế nhẹ, idempotent |
-| `--timeout` quá ngắn | Lỗi giả khi tài nguyên căng nhẹ | Đo độ trễ hợp lệ của probe, chọn headroom |
-| `--start-period` quá dài | Startup lỗi thật bị che lâu | Dựa trên khởi động thực tế, có upper bound |
-| `--retries=1` với dependency chập chờn | Flapping, cảnh báo liên tục | Hysteresis bằng retries/interval và ứng dụng retry |
-| Cho rằng `unhealthy` tự restart | Không có recovery như mong đợi | Thiết kế monitoring/recovery/orchestration riêng |
-| Cho rằng Compose `depends_on` giữ readiness mãi | Sau startup dependency vẫn có thể lỗi | Client tự retry, observability và traffic management |
-| Log token/cookie trong Health.Log | Secret bị lộ qua inspect/API | Không dùng secret trong command/URL/output |
-| Healthcheck chỉ gọi localhost dù app chỉ bind loopback | Container healthy nhưng bên ngoài không kết nối được | Smoke test từ network/client thật |
-| Thay đổi image mà không kiểm tra inherited healthcheck | Probe cũ gọi port/path sai | Inspect Config.Healthcheck và override có chủ đích |
-| Dùng readiness như liveness để restart trên dependency outage | Có thể làm toàn bộ fleet restart lặp lại | Tách mục tiêu probe và chính sách hành động |
+| Using `pgrep` for PID without checking serving capability | Process exists yet fails to handle requests | Verify real API/worker heartbeat |
+| Checking TCP port when app is not ready | Socket opens before dependency init finishes | Use a readiness endpoint reflecting required state |
+| Probing an external Internet URL every 5s | External network blips mark all replicas unhealthy | Check local readiness; monitor third parties separately |
+| Using `curl` in `scratch` | Executable missing, every probe fails | Use an existing executable or dedicated probe binary |
+| Using `CMD-SHELL` when image lacks a shell | Docker cannot run shell expressions | Switch to exec form |
+| Health script prints `failure` yet exits 0 | Engine falsely marks healthy | Enforce accurate return codes per contract |
+| Endpoint returns 200 even when not ready | False positive | Return 503 or another non-success status when unready |
+| Health endpoint creates data or runs heavy queries | Probe causes side effects/overload | Keep probes lightweight and idempotent |
+| `--timeout` too short | False negatives under mild resource pressure | Measure valid probe latency and add headroom |
+| `--start-period` too long | Real startup failures stay masked for long periods | Base on measured startup with an upper bound |
+| `--retries=1` with flaky dependencies | Flapping and noisy alerts | Add hysteresis via retries/interval and app retries |
+| Assuming `unhealthy` auto-restarts | No recovery happens as expected | Design dedicated monitoring/recovery/orchestration |
+| Assuming Compose `depends_on` maintains readiness forever | Dependencies can still fail after startup | Client-side retries, observability, and traffic management |
+| Logging tokens/cookies in Health.Log | Secrets exposed via inspect/API | Keep secrets out of commands/URLs/output |
+| Healthcheck calls localhost only while app binds loopback | Container healthy yet unreachable externally | Smoke-test from real networks/clients |
+| Changing image without checking inherited healthcheck | Old probe hits wrong port/path | Inspect Config.Healthcheck and override intentionally |
+| Using readiness as liveness to restart on dependency outage | Can trigger fleet-wide restart loops | Separate probe goals and action policies |
 
-### 9.1. Không thể chỉ nhìn docker ps để giải thích nguyên nhân
+### 9.1. You cannot explain root cause from `docker ps` alone
 
-Ví dụ:
+Example:
 
 ~~~text
 health-lab   Up 2 minutes (unhealthy)
 ~~~
 
-Thông tin này không chỉ ra **tại sao** probe lỗi. Các bước tiếp theo:
+This output does not tell you **why** the probe failed. Next steps:
 
 ~~~bash
 docker inspect --format '{{json .State.Health}}' health-lab
@@ -870,70 +870,70 @@ docker logs --timestamps --tail 100 health-lab
 docker inspect --format '{{json .Config.Healthcheck}}' health-lab
 ~~~
 
-Nếu `ExitCode=127` trong một số trường hợp, có thể executable/shell lệnh probe không tồn tại; nếu probe HTTP báo refused, xem listener và port; nếu HTTP 503, xem readiness state. Phải đọc **log và cấu hình cụ thể** thay vì đoán từ con số.
+`ExitCode=127` in many cases suggests the probe executable or shell is missing; if HTTP probes report refused, check listeners and ports; if HTTP 503, inspect readiness state. Always read **specific logs and configurations** rather than guessing from numbers.
 
-### 9.2. Flapping: healthy ↔ unhealthy liên tục
+### 9.2. Flapping: continuous `healthy ↔ unhealthy` oscillation
 
-Một service dao động giữa healthy và unhealthy có thể do:
+A service oscillating between healthy and unhealthy may be caused by:
 
-1. Probe quá nhạy: `timeout` ngắn hơn độ trễ bình thường.
-2. Dependency chập chờn nhưng ứng dụng vẫn phục vụ được nhiều chức năng.
-3. CPU throttling, memory pressure hoặc GC pause khiến probe trễ.
-4. Request healthcheck tranh chấp connection pool với tải nghiệp vụ.
-5. Một lần probe thành công sớm trong start-period, rồi những lần sau thất bại.
-6. Reverse proxy hoặc DNS/path probe trỏ tới endpoint không ổn định.
+1. Overly tight probe: `timeout` shorter than normal latency.
+2. Flaky dependency even while the app can still serve most features.
+3. CPU throttling, memory pressure, or GC pauses delaying the probe.
+4. Healthcheck requests competing for connection pools with business traffic.
+5. One probe passing early inside `start-period`, followed by failures.
+6. A reverse proxy or DNS/path probe hitting an unstable endpoint.
 
-Chẩn đoán bằng timestamp của `Health.Log`, response time và log ứng dụng; xem thêm `docker stats`, OOM, giới hạn CPU/RAM và telemetry. **Không sửa bằng cách đặt timeout vô hạn**; thay vào đó điều chỉnh phù hợp sau khi đã xác định loại lỗi và chi phí false positive/false negative.
+Diagnose via `Health.Log` timestamps, response times, and app logs; also check `docker stats`, OOMs, CPU/RAM limits, and telemetry. **Do not "fix" by setting an infinite timeout**; instead tune appropriately after identifying the error type and the cost of false positives/false negatives.
 
-## 10. Quy trình chẩn đoán khi healthcheck không đạt
+## 10. Diagnostic workflow when a healthcheck fails
 
 ~~~mermaid
 flowchart TD
     A["docker ps: unhealthy"] --> B["docker inspect: .Config.Healthcheck + .State.Health"]
-    B --> C{"Lệnh có thực thi được?"}
-    C -->|Không| D["Thiếu executable/shell, sai path/permission/quoting"]
-    C -->|Có| E{"Probe kết nối được tới ứng dụng?"}
-    E -->|Không| F["Sai port, bind address, chưa listen, process crash"]
-    E -->|Có| G{"Response đáp ứng contract?"}
-    G -->|Không| H["503/not ready, body sai, dependency, auth/TLS"]
-    G -->|Có| I["Xem timeout, latency, resource contention"]
-    D --> J["Sửa Dockerfile/probe"]
+    B --> C{"Can the command execute?"}
+    C -->|No| D["Missing executable/shell, wrong path/permissions/quoting"]
+    C -->|Yes| E{"Can probe connect to app?"}
+    E -->|No| F["Wrong port, bind address, not listening, process crash"]
+    E -->|Yes| G{"Does response match contract?"}
+    G -->|No| H["503/not ready, wrong body, dependency, auth/TLS"]
+    G -->|Yes| I["Check timeout, latency, resource contention"]
+    D --> J["Fix Dockerfile/probe"]
     F --> J
-    H --> K["Sửa điều kiện readiness hoặc lỗi ứng dụng"]
-    I --> L["Đo, điều chỉnh thời gian/ngưỡng"]
+    H --> K["Fix readiness condition or app bug"]
+    I --> L["Measure and tune timings/thresholds"]
 ~~~
 
-### 10.1. Kiểm tra lệnh probe có trong container hay không
+### 10.1. Verify the probe command exists inside the container
 
-Đọc `Config.Healthcheck` của image/container, rồi kiểm tra:
+Read `Config.Healthcheck` of the image/container, then check:
 
-- Exec form có sử dụng **đường dẫn và tên executable đúng** không?
-- Image runtime có interpreter như `python`/`node` không?
-- Shell form có `/bin/sh` hoặc shell tương ứng không?
-- Script có quyền đọc/execute và line endings phù hợp không?
-- `WORKDIR`/`USER` có làm đường dẫn hoặc quyền file thay đổi không?
-- Có **biến môi trường** nào bị expansion sai giữa Dockerfile và Compose không?
+- Does exec form use the **right path and executable name**?
+- Does the runtime image contain interpreters like `python` or `node`?
+- If shell form, is `/bin/sh` or an equivalent shell present?
+- Do scripts have read/execute permissions and compatible line endings?
+- Did `WORKDIR` or `USER` alter relative paths or file permissions?
+- Was an **environment variable** expanded incorrectly between Dockerfile and Compose?
 
-Một healthcheck thực thi không được thường lỗi từ **probe**, chưa chắc application bị lỗi. Nhưng không tắt healthcheck ngay; sửa script/command để quan sát đúng.
+A healthcheck that cannot execute usually indicates a **probe** mistake rather than a broken application. Still, do not disable the healthcheck outright; fix the script/command to restore proper visibility.
 
-### 10.2. Phân biệt lỗi mạng với lỗi readiness
+### 10.2. Separate network issues from readiness issues
 
-Nếu probe gọi `127.0.0.1:8080`:
+If the probe targets `127.0.0.1:8080`:
 
-| Kết quả | Lớp vấn đề cần xem |
+| Result | Issue layer to inspect |
 | --- | --- |
-| `Connection refused` | App chưa listen, sai port hoặc bind interface |
-| Timeout TCP connect | Network namespace/proxy/routing bất thường, tài nguyên |
-| HTTP `404` | Path `/readyz` chưa được triển khai hoặc reverse proxy route sai |
-| HTTP `503` | Endpoint hoạt động nhưng ứng dụng công bố **chưa ready** |
-| HTTP `200` nhưng body khác contract | Probe/app mismatch, contract thay đổi |
-| TLS certificate error | URL HTTPS/SNI/CA trust không phù hợp |
-| Program exit 0 dù HTTP fail | Exit status bug trong probe |
-| Probe bị kill do timeout | Command treo, latency cao hoặc tài nguyên thiếu |
+| `Connection refused` | App not listening, wrong port, or wrong bind interface |
+| TCP connect timeout | Abnormal network namespace/proxy/routing or resource exhaustion |
+| HTTP `404` | `/readyz` route unimplemented or reverse proxy misrouted |
+| HTTP `503` | Endpoint working and application explicitly reporting **not ready** |
+| HTTP `200` with unexpected body | Probe/app mismatch, changed contract |
+| TLS certificate error | Misconfigured HTTPS URL/SNI/CA trust |
+| Program exits 0 despite HTTP failure | Exit-status bug in probe |
+| Probe killed by timeout | Command hung, high latency, or resource starvation |
 
-Với **endpoint loopback**, không cần publish port ra host để healthcheck hoạt động. Nếu muốn test host networking, dùng phép thử **bổ sung** từ host/client. Đừng bỏ `127.0.0.1` trong command và thay bằng host public domain khi chưa có lý do, vì dễ thêm proxy/network dependency không cần thiết.
+With **loopback endpoints**, no host port publishing is required for the healthcheck to work. To test host networking, run **supplementary** checks from the host/client. Never replace `127.0.0.1` in the check command with a public host domain without good reason, as that introduces unnecessary proxy/network dependencies.
 
-### 10.3. Quan sát tài nguyên và giới hạn container
+### 10.3. Observe container resources and limits
 
 ~~~bash
 docker stats --no-stream
@@ -941,123 +941,123 @@ docker inspect --format '{{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCod
 docker inspect --format '{{json .State.Health.Log}}' health-lab
 ~~~
 
-Nếu container bị OOM killed và thoát, đó là lỗi vòng đời PID 1; nếu `running` nhưng probe timeout vì CPU contention, đó là lỗi thời gian/thực thi probe. Hai trường hợp đều có thể đi cùng resource pressure nhưng cách khắc phục khác nhau.
+If the container was OOM-killed and exited, that is a PID 1 lifecycle failure; if `running` yet probes time out due to CPU contention, that is a probe timing/execution issue. Both can accompany resource pressure, yet their fixes differ.
 
-Đo **thời gian thực tế** của endpoint và xem logs/metrics trước khi tăng memory/CPU hoặc nới deadline. Với database, kiểm tra disk I/O và connection saturation; với JVM/Node, xem GC/event loop; với Python, xem thread/process pool và các dependency đang chờ.
+Measure **actual endpoint latency** and review logs/metrics before blindly raising memory/CPU or loosening deadlines. For databases, check disk I/O and connection saturation; for JVM/Node, inspect GC/event loops; for Python, inspect thread/process pools and blocked dependencies.
 
-### 10.4. Kiểm tra lịch thay đổi cấu hình
+### 10.4. Review configuration change history
 
-Nếu sau một bản image mới cả fleet trở thành unhealthy, xem:
+If an entire fleet turns unhealthy after a new image release, check:
 
-- Dockerfile hoặc base image có thay đổi **HEALTHCHECK kế thừa** không?
-- Endpoint có đổi từ `/health` sang `/readyz` hoặc đổi port?
-- Runtime image đã bỏ `curl`/`sh` mà probe vẫn gọi?
-- Image đổi sang non-root khiến script không đọc được file/path?
-- Timeout/retries/start-period có giảm quá mạnh?
-- Healthcheck đang được Compose override bởi một cấu hình cũ?
-- Dependency migration chưa hoàn tất khiến startup vượt thời gian thiết kế?
+- Did the Dockerfile or base image alter an **inherited HEALTHCHECK**?
+- Did the endpoint change from `/health` to `/readyz`, or change ports?
+- Did the runtime image drop `curl`/`sh` while the probe still calls it?
+- Did switching to non-root prevent the script from reading a file/path?
+- Were timeout/retries/start-period tightened too aggressively?
+- Is Compose overriding the healthcheck with an outdated definition?
+- Did an unfinished dependency migration push startup beyond the configured window?
 
-Đây là lý do kiểm thử **image cuối** trước khi publish, không chỉ chạy unit tests ở builder stage.
+This is why you must test the **final image** before publishing, not just run unit tests in a builder stage.
 
-## 11. Kiểm thử và triển khai healthcheck qua CI/CD
+## 11. Testing and rolling out healthchecks in CI/CD
 
-Một phép kiểm tra chỉ hữu ích nếu **đã được thử nghiệm với tình huống thành công lẫn thất bại**. Ví dụ:
+A check is only trustworthy if it has been **tested under both passing and failing conditions**. Example:
 
 ~~~mermaid
 flowchart TD
     A["Build runtime image"] --> B["Run container"]
-    B --> C["Probe starting: chưa ready"]
-    C --> D["Probe healthy sau init"]
-    D --> E["Giả lập dependency/unready"]
-    E --> F["Probe unhealthy nhưng PID còn running"]
-    F --> G["Khôi phục dependency"]
-    G --> H["Probe healthy trở lại"]
-    H --> I["Smoke test từ client/network thật"]
+    B --> C["Probe starting: not ready yet"]
+    C --> D["Probe healthy after init"]
+    D --> E["Simulate dependency/unready"]
+    E --> F["Probe unhealthy while PID stays running"]
+    F --> G["Restore dependency"]
+    G --> H["Probe returns to healthy"]
+    H --> I["Smoke test from real client/network"]
 ~~~
 
-Đối với bài lab Python, các bước này có thể quan sát qua `/healthz`, `/readyz` và `/tmp/health-lab-unready`. Trong pipeline production, **không** tạo/xóa file cờ theo cách tùy tiện; thay bằng fixture/test environment kiểm soát được để giả lập backend unavailable hoặc read-only.
+In the Python lab, these steps can be observed via `/healthz`, `/readyz`, and `/tmp/health-lab-unready`. In production pipelines, **never** create/remove flag files ad hoc; use controlled test fixtures/environments to simulate unavailable backends or read-only modes.
 
-### 11.1. Kiểm tra ba kịch bản tối thiểu
+### 11.1. Verify three minimum scenarios
 
-| Kịch bản | Kỳ vọng | Vì sao quan trọng |
+| Scenario | Expected outcome | Why it matters |
 | --- | --- | --- |
-| Startup chưa hoàn tất | `starting`/HTTP 503, sau đó healthy | Tránh đưa traffic vào instance chưa ready |
-| Thành phần thiết yếu hỏng tạm thời | Unhealthy sau ngưỡng lỗi nhưng PID 1 có thể vẫn sống | Không nhầm dependency outage với process exit |
-| Dependency phục hồi | Healthy trở lại sau probe thành công | Chứng minh app có khả năng tự phục hồi |
+| Startup incomplete | `starting`/HTTP 503, then healthy | Avoids sending traffic to unready instances |
+| Essential component temporarily broken | Unhealthy after failure threshold while PID 1 can stay alive | Prevents confusing dependency outages with process exits |
+| Dependency recovers | Returns to healthy after passing probe | Proves the app can self-recover |
 
-Thêm các phép thử: cổng sai, URL sai, executable bị thiếu, CPU bị giới hạn, nhiều replicas và network segmentation. Kiểm tra rằng health endpoint không tiết lộ secrets qua response hoặc `Health.Log`.
+Add tests for wrong port, wrong URL, missing executable, CPU limits, multiple replicas, and network segmentation. Confirm the health endpoint exposes no secrets in responses or `Health.Log`.
 
-### 11.2. Tránh kiểm tra quá rộng gây cascading failures
+### 11.2. Avoid overly broad checks that cause cascading failures
 
-Giả sử 20 replicas cùng gọi database trong mỗi probe:
+Suppose 20 replicas all query a database on every probe:
 
 ~~~text
-Mỗi replica: 1 probe mỗi 2 giây
-20 replicas: 10 probes/giây, chưa kể business traffic
+Each replica: 1 probe every 2 seconds
+20 replicas: 10 probes/second, excluding business traffic
 ~~~
 
-Nếu các probe phải mở kết nối mới, thực hiện query nặng và timeout sau 5 giây, khi database chậm chúng có thể chiếm tài nguyên bổ sung. Một dependency chung có thể làm **tất cả replicas** unhealthy cùng lúc, khiến load balancer không còn endpoint ready.
+If probes open new connections, execute heavy queries, and time out after 5 seconds, they consume extra resources right when the database slows down. One shared dependency can turn **all replicas** unhealthy simultaneously, leaving the load balancer with zero ready endpoints.
 
-Thiết kế thay thế:
+Alternative designs:
 
-- Kiểm tra trạng thái connection pool **đã có**, không mở nhiều kết nối mới nếu không cần.
-- Cache kết quả dependency check trong một khoảng hợp lý, tách probe nhanh khỏi kiểm tra sâu định kỳ.
-- Cho phép degraded mode khi chức năng cốt lõi vẫn phục vụ được.
-- Đo chi phí probe theo fleet, đặc biệt khi scale nhiều replicas.
-- Thiết kế hành vi khi **không còn instance nào ready** để không tạo một vòng restart/cascade không kiểm soát.
+- Inspect **existing** connection pool state instead of opening new connections unnecessarily.
+- Cache dependency check results for a short TTL, separating fast probes from periodic deep checks.
+- Support degraded mode when core capabilities can still serve.
+- Measure fleet-wide probe cost, especially as replica counts scale.
+- Define behavior when **zero ready instances remain** to avoid uncontrolled restart/cascade loops.
 
-### 11.3. Readiness không phải điều kiện duy nhất để publish image
+### 11.3. Readiness is not the sole gate for publishing an image
 
-Một image báo healthy vẫn có thể:
+An image reporting healthy can still:
 
-- Mang dependency có lỗ hổng, secret bị bake vào layer hoặc cấu hình TLS yếu.
-- Thiếu quyền truy cập ở endpoint nghiệp vụ vì healthcheck không cần auth.
-- Gặp lỗi trên kiến trúc khác (`amd64` so với `arm64`) dù build multi-platform thành công.
-- Thất bại khi traffic đi qua reverse proxy/Compose network/firewall thay vì loopback.
-- Làm hỏng dữ liệu khi migration, dù `/readyz` báo 200.
+- Contain vulnerable dependencies, secrets baked into layers, or weak TLS settings.
+- Lack permissions on business endpoints because healthchecks require no auth.
+- Fail on another architecture (`amd64` vs `arm64`) despite succeeding in multi-platform builds.
+- Fail when traffic traverses a reverse proxy/Compose network/firewall instead of loopback.
+- Corrupt data during migrations even while `/readyz` returns 200.
 
-Vì vậy healthcheck kết hợp với unit/integration tests, security scanning, kiểm tra build artifact, thử TLS/authentication, đo tài nguyên và rollout/rollback theo chính sách. Đây là **tín hiệu vận hành**, không phải chứng nhận chất lượng hay bảo mật toàn diện.
+Therefore combine healthchecks with unit/integration tests, security scanning, build artifact verification, TLS/auth tests, resource profiling, and policy-driven rollout/rollback. It is an **operational signal**, not an all-encompassing quality or security certificate.
 
-### 11.4. Thay đổi healthcheck và khả năng tương thích
+### 11.4. Healthcheck modifications and compatibility
 
-Khi thay Dockerfile:
+When editing a Dockerfile:
 
-1. Xác nhận runtime vẫn có executable/shell cần cho probe.
-2. Xác nhận path/port của endpoint không đổi ngoài ý muốn.
-3. So sánh `Config.Healthcheck` của image cũ/mới qua `docker image inspect`.
-4. Chạy smoke test và giả lập unready trên **image cuối**, kể cả non-root runtime.
-5. Với Compose, chạy `docker compose config` để xem healthcheck và `depends_on` thực tế sau khi merge/interpolate.
-6. Giữ log/metrics đủ để biết một deploy chuyển healthy muộn hay health flapping.
-7. Chỉ mở traffic khi tiêu chí readiness và các phép kiểm tra bảo mật phù hợp đều đạt.
+1. Confirm the runtime still contains the executable/shell needed by the probe.
+2. Confirm endpoint path/port did not change unintentionally.
+3. Compare `Config.Healthcheck` between old and new images via `docker image inspect`.
+4. Run smoke tests and unready simulations on the **final image**, including under non-root runtime.
+5. With Compose, run `docker compose config` to inspect the merged/interpolated `healthcheck` and `depends_on`.
+6. Retain sufficient logs/metrics to detect delayed healthy transitions or health flapping.
+7. Open traffic only when both readiness criteria and appropriate security checks pass.
 
-Không tự đổi service port hoặc publish thêm cổng trên host chỉ để một healthcheck trong container gọi được localhost.
+Never change a service port or publish extra host ports merely so an in-container healthcheck can reach localhost.
 
-## 12. Câu hỏi thực hành và tiêu chí hoàn thành
+## 12. Practice questions and completion criteria
 
-### Bài A — Thiết kế endpoint có ý nghĩa
+### Exercise A — Design meaningful endpoints
 
-Một API xử lý đơn hàng phải nạp schema và kết nối cơ sở dữ liệu trước khi nhận request, nhưng vẫn có thể trả HTTP `200` ở `/healthz` trong suốt startup.
+An order-processing API must load schemas and connect to a database before accepting orders, yet can return HTTP `200` on `/healthz` throughout startup.
 
-1. Định nghĩa cụ thể khi nào `/readyz` trả 200, khi nào trả 503.
-2. Giải thích vì sao chỉ mở port `8080` chưa đủ chứng minh ứng dụng nhận đơn được.
-3. Với analytics service không thiết yếu, có nên làm `/readyz` thất bại khi analytics ngừng không? Nêu điều kiện.
-4. Mô tả cách tránh gọi truy vấn nặng mỗi 5 giây.
-5. Nêu hai loại thông tin nhạy cảm không được trả ra health endpoint.
+1. Define specifically when `/readyz` returns 200 and when it returns 503.
+2. Explain why having port `8080` open is not enough proof that the app can take orders.
+3. For a non-essential analytics service, should `/readyz` fail when analytics stops? State the conditions.
+4. Describe how to avoid running heavy queries every 5 seconds.
+5. Name two types of sensitive data that must never be returned from health endpoints.
 
-### Bài B — Thử HEALTHCHECK theo đúng exit code
+### Exercise B — Test HEALTHCHECK exit codes accurately
 
-1. Tạo ba file `app.py`, `healthcheck.py` và `Dockerfile` như phần 6.
-2. Build `health-lab:1` và chạy container publish vào `127.0.0.1:18098` trên host.
-3. Gọi `/healthz` và `/readyz` trong giai đoạn đầu; ghi nhận điểm khác nhau.
-4. Dùng `docker inspect` để đọc `Health.Status`, `FailingStreak` và các probe logs.
-5. Tạo file `/tmp/health-lab-unready`; xác nhận process vẫn chạy trong khi `/readyz` trả 503.
-6. Xóa file cờ; xác nhận instance có thể trở lại healthy mà không recreate container.
+1. Create `app.py`, `healthcheck.py`, and `Dockerfile` as in Section 6.
+2. Build `health-lab:1` and run a container publishing `127.0.0.1:18098` on the host.
+3. Call `/healthz` and `/readyz` right away; record the differences.
+4. Use `docker inspect` to read `Health.Status`, `FailingStreak`, and probe logs.
+5. Create `/tmp/health-lab-unready`; confirm the process stays running while `/readyz` returns 503.
+6. Remove the flag file; confirm the instance returns to healthy without recreating the container.
 
-**Câu hỏi:** việc tự chạy `docker exec health-lab python /app/healthcheck.py` có lập tức cập nhật FailingStreak của Docker Engine không? Vì sao?
+**Question:** Does manually running `docker exec health-lab python /app/healthcheck.py` immediately update Docker Engine's `FailingStreak`? Why or why not?
 
-### Bài C — Sửa một Dockerfile sai
+### Exercise C — Fix a broken Dockerfile
 
-Cho Dockerfile:
+Given Dockerfile:
 
 ~~~dockerfile
 FROM python:3.13-alpine
@@ -1066,62 +1066,62 @@ HEALTHCHECK --interval=1s --timeout=100ms --retries=1 CMD curl http://127.0.0.1:
 CMD ["python", "/app.py"]
 ~~~
 
-Hãy tìm ít nhất năm nguy cơ: image có chắc có `curl` không, endpoint `/` có đo readiness hay chỉ trả HTML, timeout 100ms quá ngắn không, interval 1s có gây tải không, và một lần lỗi có nên chuyển ngay unhealthy không? Đề xuất một cấu hình có probe script trả exit code rõ ràng và `start-period` hợp lý.
+Identify at least five risks: is `curl` guaranteed to exist in the image, does `/` measure readiness or just return HTML, is a 100ms timeout too short, does a 1s interval create unnecessary load, and should a single failure immediately mark it unhealthy? Propose a configuration with a probe script that returns clear exit codes and a reasonable `start-period`.
 
-### Bài D — Compose phụ thuộc service_healthy
+### Exercise D — Compose `service_healthy` dependency
 
-1. Chạy ví dụ Compose `api`/`client` của phần 7 sau khi dọn container standalone đang dùng host port.
-2. Quan sát thứ tự và log startup; xác nhận client gọi `http://api:8080/hello` bằng **service name** và container port.
-3. Giải thích tại sao `depends_on: condition: service_healthy` không buộc Compose tự restart client nếu API về sau unhealthy.
-4. Mô tả chiến lược retry/backoff cho client và cách tránh restart storm.
-5. Phân biệt logic chọn service ready với restart policy khi PID 1 thực sự exited.
+1. Run the `api`/`client` Compose example from Section 7 after cleaning up standalone containers occupying the host port.
+2. Observe startup order and logs; confirm `client` calls `http://api:8080/hello` using **service name** and container port.
+3. Explain why `depends_on: condition: service_healthy` does not force Compose to restart `client` if `api` later becomes unhealthy.
+4. Describe a client retry/backoff strategy and how to avoid restart storms.
+5. Contrast selecting ready services with restart policies triggered when PID 1 actually exits.
 
-### Bài E — Chẩn đoán ba sự cố
+### Exercise E — Diagnose three incidents
 
-| Tình huống | Phân tích cần trình bày |
+| Scenario | Analysis to present |
 | --- | --- |
-| Container `running (unhealthy)`, probe báo `curl: not found` | Vì sao lỗi nằm ở executable probe chứ chưa đủ kết luận app chết? |
-| `/healthz` trả 200 nhưng `/readyz` trả 503, database đang bảo trì | Có nên restart ngay PID 1? Liveness và readiness khác nhau thế nào? |
-| Container healthy ở localhost nhưng client trên bridge báo `Connection refused` | Có thể app chỉ bind `127.0.0.1` trong container? Cần thử từ đúng network nào? |
+| Container `running (unhealthy)`, probe reports `curl: not found` | Why the fault lies in the probe executable rather than proving the app is dead |
+| `/healthz` returns 200 yet `/readyz` returns 503 during DB maintenance | Should PID 1 be restarted immediately? How do liveness and readiness differ? |
+| Container healthy on localhost yet bridge client gets `Connection refused` | Could the app be binding `127.0.0.1` inside the container? Which network must be tested? |
 
-Với mỗi ca, nêu lệnh `docker inspect`/`docker logs` và một phép thử network/HTTP thích hợp. Tránh sửa bằng cách vô hiệu healthcheck hoặc mở rộng port ra Internet.
+For each case, list the `docker inspect`/`docker logs` commands and an appropriate network/HTTP test. Avoid fixing by disabling healthchecks or opening ports to the Internet.
 
-### Bài F — Bảo mật và khả năng mở rộng
+### Exercise F — Security and scalability
 
-Giả sử 100 replicas cùng kiểm tra database bằng query lớn sau mỗi 2 giây. Đề xuất cách:
+Suppose 100 replicas query the database with a large query every 2 seconds. Propose how to:
 
-- Giảm tải probe và chi phí kết nối.
-- Phân biệt dependency thiết yếu và không thiết yếu.
-- Tránh việc một outage toàn cục làm rút toàn bộ endpoints sẵn sàng.
-- Ngăn output healthcheck chứa token/DSN/password.
-- Đo ảnh hưởng CPU/RAM và kiểm tra readiness qua đúng đường truy cập ở môi trường triển khai.
+- Reduce probe load and connection overhead.
+- Separate essential from non-essential dependencies.
+- Prevent a global outage from draining every ready endpoint simultaneously.
+- Prevent healthcheck output from containing tokens/DSNs/passwords.
+- Measure CPU/RAM impact and test readiness across the actual deployment access path.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bạn đạt yêu cầu khi giải thích được `running` khác `healthy`, thiết kế một readiness endpoint phản ánh chức năng thực tế, viết `HEALTHCHECK` trả đúng exit code với tham số phù hợp, đọc được `Health.Log`, tái hiện và phục hồi trạng thái unhealthy, hiểu giới hạn của `depends_on`/restart policy và không biến healthcheck thành thao tác nặng hoặc nguồn lộ dữ liệu.
+You meet the objective when you can explain why `running` differs from `healthy`, design a readiness endpoint reflecting actual functionality, write a `HEALTHCHECK` with accurate exit codes and parameters, read `Health.Log`, reproduce and recover from `unhealthy`, understand the limits of `depends_on`/restart policies, and avoid turning healthchecks into heavy operations or data-leak vectors.
 
-## 13. Checklist review HEALTHCHECK trước khi phát hành
+## 13. Pre-release HEALTHCHECK review checklist
 
-| Câu hỏi | Câu trả lời cần có trước khi dùng |
+| Question | Required answer before use |
 | --- | --- |
-| Healthy nghĩa là gì? | Hợp đồng readiness/liveness rõ, gắn với mục đích sử dụng |
-| Probe chạy ở đâu? | Bên trong container hay monitor ngoài; đúng network/port |
-| Probe dùng executable nào? | Có thực sự tồn tại ở **runtime image** không? |
-| Probe có side effect? | Không gây tác vụ nghiệp vụ, thay đổi dữ liệu hoặc làm tăng tải lớn |
-| Exit code có đúng? | 0 thành công, 1 thất bại; không ngầm nuốt lỗi |
-| Timeout hợp lý? | Probe kết thúc nhanh cả khi thất bại, có giới hạn rõ |
-| Startup có ân hạn? | `start-period` phù hợp và hiểu success có thể kết thúc grace |
-| Retries có hysteresis? | Tránh flapping nhưng không che lỗi quá lâu |
-| Có leak secret không? | Không trong command, URL, HTTP body, stdout/stderr |
-| PID 1 thoát hay chỉ unhealthy? | Recovery/restart action được thiết kế riêng |
-| Compose dùng service_healthy? | Chỉ startup gating, client vẫn cần retry |
-| Có thử unhealthy → healthy? | Có phép test mô phỏng lỗi/khôi phục |
-| Có đo tải không? | CPU, memory, connection pool, log volume dưới tải |
-| Có test network thật không? | Có smoke test ngoài loopback khi cần publish |
+| What does healthy mean? | Clear readiness/liveness contract tied to usage |
+| Where does the probe run? | Inside container or external monitor; right network/port |
+| Which executable does the probe use? | Verified present in the **runtime image**? |
+| Does the probe have side effects? | No business actions, data mutations, or heavy load |
+| Are exit codes accurate? | 0 pass, 1 fail; no silently swallowed errors |
+| Is the timeout reasonable? | Probe finishes quickly even when failing, clear bounds |
+| Does startup have a grace window? | `start-period` tuned and early-pass behavior understood |
+| Do retries provide hysteresis? | Avoids flapping without masking failures too long |
+| Any secret leakage? | None in commands, URLs, HTTP bodies, or stdout/stderr |
+| PID 1 exit vs unhealthy? | Recovery/restart actions designed separately |
+| Using Compose `service_healthy`? | Startup gating only; clients still implement retries |
+| Tested unhealthy → healthy? | Simulated failure and recovery tests executed |
+| Measured load? | CPU, memory, connection pools, log volume under load |
+| Tested real network path? | Smoke tests outside loopback when published |
 
-**Kết luận:** HEALTHCHECK không phải “lệnh ping cho có”. Nó là một **hợp đồng vận hành có thể thực thi**: định nghĩa ứng dụng có thể phục vụ gì, kiểm tra vừa đủ với chi phí thấp, phản ánh bằng exit code và cung cấp bằng chứng khi không đạt. Khi kết hợp đúng với Dockerfile, BuildKit, Docker Engine, Compose, tài nguyên và quan sát hệ thống, healthcheck giúp giảm lỗi khởi động và hỗ trợ rollout — nhưng không thay thế thiết kế retry, bảo mật, backup hay quản lý vòng đời container.
+**Conclusion:** HEALTHCHECK is not a "token ping command." It is an **executable operational contract**: defining what the application can serve, checking just enough at low cost, signaling via exit codes, and providing diagnostic evidence on failure. Combined properly with Dockerfiles, BuildKit, Docker Engine, Compose, resource controls, and observability, healthchecks reduce startup errors and support rollouts—without replacing retry design, security, backups, or container lifecycle management.
 
-### Tài liệu tham khảo
+### References
 
 - [Dockerfile reference: HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck)
 - [Docker: Container healthchecks](https://docs.docker.com/engine/containers/run/#healthchecks)
@@ -1134,7 +1134,3 @@ Bạn đạt yêu cầu khi giải thích được `running` khác `healthy`, th
 - [Docker CLI: docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/)
 - [Docker: Building best practices](https://docs.docker.com/build/building/best-practices/)
 - [Docker: Build secrets](https://docs.docker.com/build/building/secrets/)
-
-
-
-

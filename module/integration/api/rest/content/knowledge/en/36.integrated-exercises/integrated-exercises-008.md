@@ -1,64 +1,64 @@
-# Bài thực hành tổng hợp: Mô hình hóa quy trình duyệt, hủy bằng tài nguyên nghiệp vụ
+# Integrated Exercise: Modeling Approval and Cancellation Workflows Using Business Resources
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một hệ thống mua sắm nội bộ cho phép nhân viên tạo **yêu cầu mua hàng**, gửi duyệt, người quản lý phê duyệt và người tạo hủy yêu cầu khi không còn nhu cầu. Mọi quyết định cần truy vết: ai thực hiện, lúc nào, trên phiên bản nào của yêu cầu và vì sao.
+An internal procurement system lets employees create **purchase requests**, submit them for approval, have managers approve them, and let creators cancel requests when no longer needed. Every decision must be auditable: who acted, when, on which version of the request, and why.
 
-Nhiệm vụ của bạn là thiết kế REST API theo **tài nguyên nghiệp vụ**, thay vì chỉ ghép các động từ vào URL. Đây là bài **Thực hành tổng hợp** trong mô-đun **INTEGRATION_API_REST**: kết nối cách xác định resource/URI, phương thức và status HTTP với **hợp đồng OpenAPI, xác thực/phân quyền, idempotency, xử lý lỗi, kiểm soát đồng thời và kiểm thử bằng Java/Spring**.
+Your task is to design a REST API around **business resources**, instead of merely appending verbs to URLs. This is an **Integrated Exercise** in module **INTEGRATION_API_REST**: connecting resource/URI identification, HTTP methods, and status codes with **OpenAPI contracts, authentication/authorization, idempotency, error handling, concurrency control, and testing in Java/Spring**.
 
-Sau bài này, bạn cần tự giải thích và hiện thực được:
+After this exercise, you should be able to explain and implement:
 
-1. **Tài nguyên nào tồn tại**: yêu cầu mua hàng, lần gửi duyệt, quyết định duyệt, yêu cầu hủy; dữ liệu nào là trạng thái hiện tại, dữ liệu nào là lịch sử bất biến.
-2. **Ai được phép tạo tài nguyên nào**, trên trạng thái nào, và hệ thống phải trả mã HTTP gì khi yêu cầu hợp lệ hoặc bị từ chối.
-3. **Cách chống xử lý trùng và tranh chấp** khi hai tác nhân cùng duyệt/hủy gần như đồng thời.
-4. **Cách viết hợp đồng API và bài kiểm thử** mà người tích hợp có thể thực hiện độc lập.
+1. **Which resources exist**: purchase request, submission, approval decision, cancellation request; which data represents current state vs. immutable history.
+2. **Who is allowed to create which resources**, in which states, and what HTTP status codes the system returns when requests succeed or are rejected.
+3. **How to prevent duplicate processing and races** when two actors approve and cancel nearly simultaneously.
+4. **How to author API contracts and tests** that integrators can execute independently.
 
-> Phạm vi bài tập: quy trình **một cấp duyệt**; sau khi được duyệt thì không thể hủy bằng quy trình này. Hệ thống thật có thể có nhiều cấp duyệt, thu hồi phê duyệt, bồi hoàn hoặc quy trình hủy sau duyệt; đó là các quy tắc mới cần thiết kế riêng.
+> Exercise scope: a **single-level approval** workflow; once approved, requests cannot be cancelled via this workflow. Real systems may have multi-level approvals, approval revocations, compensations, or post-approval cancellation flows; those are separate rules requiring separate design.
 
-## 2. Đề bài nghiệp vụ
+## 2. Business Specification
 
-Hệ thống có hai vai trò chính:
+The system has two primary roles:
 
-- **Requester**: nhân viên tạo và chỉnh sửa yêu cầu ở trạng thái nháp, gửi duyệt, hủy yêu cầu của mình trước khi được duyệt.
-- **Approver**: người có thẩm quyền duyệt yêu cầu đang chờ duyệt, không được tự duyệt yêu cầu do chính mình tạo.
+- **Requester**: employee who creates and edits draft requests, submits them for approval, and cancels their own requests before approval.
+- **Approver**: authorized user who approves pending requests; may not self-approve their own request.
 
-Mỗi yêu cầu mua hàng có mã `requestId`, mã tổ chức `tenantId`, `requesterId`, nội dung hàng hóa, số tiền, tiền tệ, trạng thái và số phiên bản `version`. Một quyết định duyệt hoặc yêu cầu hủy phải lưu người thực hiện, thời điểm và lý do/ghi chú. Không được xóa lịch sử khi trạng thái thay đổi.
+Each purchase request has `requestId`, organization `tenantId`, `requesterId`, item details, amount, currency, status, and `version`. An approval decision or cancellation request must record the actor, timestamp, and reason/comment. History must never be deleted when state changes.
 
-Các quy tắc phải thỏa mãn:
+Rules to satisfy:
 
-| Mã | Quy tắc |
+| Code | Rule |
 | --- | --- |
-| BR-01 | Người tạo có thể chỉnh sửa hoặc gửi duyệt khi yêu cầu còn `DRAFT`. |
-| BR-02 | Chỉ Approver được phép duyệt yêu cầu `PENDING_APPROVAL`; không được tự duyệt yêu cầu của mình. |
-| BR-03 | Requester được phép hủy `DRAFT` hoặc `PENDING_APPROVAL`, phải cung cấp lý do hủy. |
-| BR-04 | `APPROVED` và `CANCELLED` là trạng thái cuối trong phạm vi bài tập. |
-| BR-05 | Một yêu cầu chỉ có tối đa một lần gửi duyệt, một quyết định duyệt thành công **hoặc** một bản ghi hủy thành công trong quy trình một cấp này. |
-| BR-06 | Duyệt và hủy phải là hai thay đổi **loại trừ nhau**, kể cả khi được gọi đồng thời. |
-| BR-07 | Retry cùng một lệnh có `Idempotency-Key` hợp lệ không tạo thêm quyết định hay bản ghi hủy. |
-| BR-08 | Tài nguyên của tổ chức khác không được truy cập; người dùng phải xác thực và được kiểm tra quyền trên đối tượng cụ thể. |
+| BR-01 | The creator can edit or submit while the request is `DRAFT`. |
+| BR-02 | Only an Approver may approve a `PENDING_APPROVAL` request; cannot self-approve their own request. |
+| BR-03 | The Requester may cancel `DRAFT` or `PENDING_APPROVAL` requests and must provide a reason. |
+| BR-04 | `APPROVED` and `CANCELLED` are terminal states within this exercise's scope. |
+| BR-05 | A request has at most one submission, one successful approval decision, **or** one successful cancellation record in this single-stage flow. |
+| BR-06 | Approval and cancellation must be **mutually exclusive** changes, even when invoked concurrently. |
+| BR-07 | Retrying the same command with a valid `Idempotency-Key` must not create additional decisions or cancellations. |
+| BR-08 | Resources belonging to other organizations cannot be accessed; users must be authenticated and authorized on the specific object. |
 
-Hãy phân biệt hai điều: *trạng thái* của yêu cầu mua hàng cho biết nó hiện đang ở đâu; *sự kiện/tài nguyên nghiệp vụ* `ApprovalDecision` hoặc `Cancellation` cho biết quyết định nào làm trạng thái thay đổi. Chỉ lưu một trường `status` sẽ mất thông tin kiểm toán.
+Distinguish two concepts: the *status* of a purchase request shows where it currently stands; the *business event/resource* `ApprovalDecision` or `Cancellation` records which decision triggered the state change. Storing only a `status` field loses audit context.
 
-## 3. Tìm các tài nguyên trước khi thiết kế URL
+## 3. Identifying Resources Before Designing URLs
 
-Một phương án phù hợp là:
+A sound model is:
 
-| Tài nguyên | Thuộc tính chính | Vai trò |
+| Resource | Key attributes | Role |
 | --- | --- | --- |
-| `PurchaseRequest` | `id, tenantId, requesterId, items, amount, currency, status, version` | Aggregate chính, hiển thị trạng thái hiện tại. |
-| `Submission` | `id, requestId, submittedBy, submittedAt` | Bằng chứng yêu cầu đã được gửi duyệt. |
-| `ApprovalDecision` | `id, requestId, decision=APPROVE, decidedBy, comment, decidedAt` | Quyết định duyệt được lưu bất biến. |
-| `Cancellation` | `id, requestId, reason, cancelledBy, cancelledAt` | Bản ghi hủy có lý do và người thực hiện. |
+| `PurchaseRequest` | `id, tenantId, requesterId, items, amount, currency, status, version` | Main aggregate, showing current state. |
+| `Submission` | `id, requestId, submittedBy, submittedAt` | Proof that the request was submitted for approval. |
+| `ApprovalDecision` | `id, requestId, decision=APPROVE, decidedBy, comment, decidedAt` | Immutably persisted approval decision. |
+| `Cancellation` | `id, requestId, reason, cancelledBy, cancelledAt` | Cancellation record with reason and actor. |
 
-Ở đây `Submission`, `ApprovalDecision` và `Cancellation` là **tài nguyên con có danh tính**, không chỉ là tên gọi khác của phương thức `submit()`, `approve()`, `cancel()`. Mỗi `POST` tạo một bản ghi nghiệp vụ mới trong cùng transaction cập nhật aggregate.
+Here `Submission`, `ApprovalDecision`, and `Cancellation` are **child resources with identities**, not just alternative names for `submit()`, `approve()`, and `cancel()` methods. Each `POST` creates a new business record inside the same transaction that updates the aggregate.
 
-Sơ đồ quan hệ khái niệm:
+Conceptual entity-relationship diagram:
 
 ```mermaid
 erDiagram
-    PURCHASE_REQUEST ||--o| SUBMISSION : "có tối đa một"
-    PURCHASE_REQUEST ||--o| APPROVAL_DECISION : "có tối đa một"
-    PURCHASE_REQUEST ||--o| CANCELLATION : "có tối đa một"
+    PURCHASE_REQUEST ||--o| SUBMISSION : "at most one"
+    PURCHASE_REQUEST ||--o| APPROVAL_DECISION : "at most one"
+    PURCHASE_REQUEST ||--o| CANCELLATION : "at most one"
     PURCHASE_REQUEST {
       uuid id PK
       uuid tenant_id
@@ -80,63 +80,63 @@ erDiagram
     }
 ```
 
-**Câu hỏi thiết kế:** Vì sao không dùng `POST /requests/{id}/approve` và `POST /requests/{id}/cancel`?
+**Design question:** Why not use `POST /requests/{id}/approve` and `POST /requests/{id}/cancel`?
 
-Các endpoint dạng hành động vẫn có thể được sử dụng thực tế nếu hợp đồng nêu rõ, nhưng `POST` vào collection `/approval-decisions` hay `/cancellations` diễn đạt chính xác **tài nguyên mới được tạo**, giúp định danh kết quả qua `Location`, truy vấn lịch sử, theo dõi người quyết định và thể hiện một mô hình tài nguyên nhất quán. Không có một quy tắc REST bắt buộc mọi chuyển trạng thái phải thành subresource; hãy chọn cách phản ánh nghiệp vụ và nhất quán trong API.
+Action-style endpoints can work in practice if clearly documented, but `POST`ing to `/approval-decisions` or `/cancellations` collections explicitly models **the newly created resource**, identifies the outcome via `Location`, enables querying history, tracks who made the decision, and maintains a consistent resource model. No REST rule forces every state transition into a subresource; pick the approach that reflects the domain and stays consistent across the API.
 
-## 4. Vẽ state machine và ràng buộc chuyển trạng thái
+## 4. Drawing the State Machine and Transition Constraints
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT: Tạo yêu cầu
-    DRAFT --> PENDING_APPROVAL: Tạo Submission
-    DRAFT --> CANCELLED: Tạo Cancellation
-    PENDING_APPROVAL --> APPROVED: Tạo ApprovalDecision
-    PENDING_APPROVAL --> CANCELLED: Tạo Cancellation
+    [*] --> DRAFT: Create request
+    DRAFT --> PENDING_APPROVAL: Create Submission
+    DRAFT --> CANCELLED: Create Cancellation
+    PENDING_APPROVAL --> APPROVED: Create ApprovalDecision
+    PENDING_APPROVAL --> CANCELLED: Create Cancellation
     APPROVED --> [*]
     CANCELLED --> [*]
 ```
 
-| Trạng thái hiện tại | Lệnh | Điều kiện | Trạng thái kế | Kết quả nếu điều kiện sai |
+| Current state | Command | Preconditions | Next state | Result if preconditions fail |
 | --- | --- | --- | --- | --- |
-| `DRAFT` | Chỉnh sửa | Requester sở hữu, đúng version, dữ liệu hợp lệ. | `DRAFT`, version tăng. | 403 / 412 / 422 tùy nguyên nhân. |
-| `DRAFT` | Gửi duyệt | Requester, đúng version, ít nhất một item, tổng tiền hợp lệ. | `PENDING_APPROVAL`. | 403 / 412 / 422. |
-| `DRAFT` | Hủy | Requester, có lý do và đúng version. | `CANCELLED`. | 403 / 412 / 422. |
-| `PENDING_APPROVAL` | Duyệt | Approver hợp lệ, không tự duyệt, đúng version. | `APPROVED`. | 403 / 412 / 409. |
-| `PENDING_APPROVAL` | Hủy | Requester, có lý do, đúng version. | `CANCELLED`. | 403 / 412 / 409. |
-| `APPROVED` | Hủy trong workflow này | Không được phép theo BR-04. | Giữ nguyên. | 409. |
-| `CANCELLED` | Duyệt | Không được phép theo BR-04. | Giữ nguyên. | 409. |
+| `DRAFT` | Edit | Owning Requester, matching version, valid data. | `DRAFT`, version incremented. | 403 / 412 / 422 depending on cause. |
+| `DRAFT` | Submit | Requester, matching version, at least one item, valid total amount. | `PENDING_APPROVAL`. | 403 / 412 / 422. |
+| `DRAFT` | Cancel | Requester, reason provided, matching version. | `CANCELLED`. | 403 / 412 / 422. |
+| `PENDING_APPROVAL` | Approve | Valid Approver, not self-approving, matching version. | `APPROVED`. | 403 / 412 / 409. |
+| `PENDING_APPROVAL` | Cancel | Requester, reason provided, matching version. | `CANCELLED`. | 403 / 412 / 409. |
+| `APPROVED` | Cancel in this workflow | Disallowed per BR-04. | Unchanged. | 409. |
+| `CANCELLED` | Approve | Disallowed per BR-04. | Unchanged. | 409. |
 
-Phân biệt hai kiểu xung đột:
+Distinguish two conflict types:
 
-- **`412 Precondition Failed`**: request gửi `If-Match: "v2"` trong khi phiên bản hiện tại là `"v3"`. Client đang thao tác trên bản đã cũ.
-- **`409 Conflict`**: client đã có version mới nhất nhưng cố duyệt yêu cầu đã bị hủy hoặc hủy yêu cầu đã duyệt; chuyển trạng thái trái quy tắc nghiệp vụ.
+- **`412 Precondition Failed`**: request sends `If-Match: "v2"` while the current version is `"v3"`. The client is acting on a stale copy.
+- **`409 Conflict`**: the client holds the latest version yet tries to approve a cancelled request or cancel an approved request; the transition violates business rules.
 
-Nếu API yêu cầu `If-Match` mà client không gửi, có thể dùng **`428 Precondition Required`** để diễn đạt rõ hợp đồng (phải cấu hình xử lý lỗi tương ứng). **403 Forbidden** là thiếu quyền trên hành động/tài nguyên; không sử dụng 409 để che lỗi phân quyền.
+If the API requires `If-Match` and the client omits it, **`428 Precondition Required`** can express that contract clearly (with corresponding error handling configured). **`403 Forbidden`** indicates missing permissions on the action/resource; never use 409 to mask authorization failures.
 
-## 5. Thiết kế URI và HTTP method
+## 5. Designing URIs and HTTP Methods
 
-Giả sử prefix public là `/v1`:
+Assuming public prefix `/v1`:
 
-| Method và URI | Ý nghĩa | Kết quả thành công |
+| Method and URI | Meaning | Success result |
 | --- | --- | --- |
-| `POST /v1/purchase-requests` | Tạo yêu cầu mua hàng ở trạng thái `DRAFT`. | 201 + `Location` aggregate mới. |
-| `GET /v1/purchase-requests/{id}` | Đọc trạng thái và phiên bản. | 200 + body + `ETag`. |
-| `GET /v1/purchase-requests?status=PENDING_APPROVAL&limit=20&cursor=...` | Tìm danh sách yêu cầu được phép xem, phân trang theo cursor. | 200 + `items, nextCursor`. |
-| `PATCH /v1/purchase-requests/{id}` | Sửa các trường được cho phép khi còn `DRAFT`. | 200 + bản mới hoặc 204. |
-| `POST /v1/purchase-requests/{id}/submissions` | Tạo lần gửi duyệt và chuyển sang `PENDING_APPROVAL`. | 201 + `Location` Submission. |
-| `POST /v1/purchase-requests/{id}/approval-decisions` | Ghi quyết định duyệt, chuyển sang `APPROVED`. | 201 + `Location` ApprovalDecision. |
-| `POST /v1/purchase-requests/{id}/cancellations` | Tạo bản ghi hủy, chuyển sang `CANCELLED`. | 201 + `Location` Cancellation. |
-| `GET /v1/purchase-requests/{id}/approval-decisions/{decisionId}` | Đọc quyết định đã ghi. | 200 nếu có quyền. |
-| `GET /v1/purchase-requests/{id}/cancellations/{cancellationId}` | Đọc lý do hủy và người hủy. | 200 nếu có quyền. |
+| `POST /v1/purchase-requests` | Create a purchase request in `DRAFT` state. | 201 + `Location` of new aggregate. |
+| `GET /v1/purchase-requests/{id}` | Read status and version. | 200 + body + `ETag`. |
+| `GET /v1/purchase-requests?status=PENDING_APPROVAL&limit=20&cursor=...` | Query permitted requests, cursor-paginated. | 200 + `items, nextCursor`. |
+| `PATCH /v1/purchase-requests/{id}` | Edit allowed fields while `DRAFT`. | 200 + updated copy or 204. |
+| `POST /v1/purchase-requests/{id}/submissions` | Create submission and move to `PENDING_APPROVAL`. | 201 + `Location` of Submission. |
+| `POST /v1/purchase-requests/{id}/approval-decisions` | Record approval decision and move to `APPROVED`. | 201 + `Location` of ApprovalDecision. |
+| `POST /v1/purchase-requests/{id}/cancellations` | Create cancellation record and move to `CANCELLED`. | 201 + `Location` of Cancellation. |
+| `GET /v1/purchase-requests/{id}/approval-decisions/{decisionId}` | Read recorded decision. | 200 if authorized. |
+| `GET /v1/purchase-requests/{id}/cancellations/{cancellationId}` | Read cancellation reason and actor. | 200 if authorized. |
 
-Giả định tài nguyên con không có endpoint `DELETE` vì đây là bằng chứng kiểm toán. `DELETE /purchase-requests/{id}` không phù hợp để diễn tả hành động **hủy yêu cầu theo nghiệp vụ**: HTTP DELETE nhằm loại bỏ liên kết tài nguyên đích theo ngữ nghĩa HTTP, còn hủy vẫn cần giữ aggregate, lý do và lịch sử.
+Child resources do not expose `DELETE` endpoints because they serve as audit evidence. `DELETE /purchase-requests/{id}` is ill-suited for expressing **business cancellation**: HTTP DELETE removes the association of the target URI per HTTP semantics, whereas cancellation must preserve the aggregate, reason, and audit trail.
 
-Đối với API có yêu cầu bí mật dữ liệu, cân nhắc `Cache-Control: private, no-store` trên các phản hồi chứa dữ liệu nhạy cảm. `ETag` ở đây chủ yếu làm precondition để chống cập nhật đè; không phải lời hứa rằng hệ thống trung gian được phép cache nội dung.
+For APIs handling confidential data, consider `Cache-Control: private, no-store` on sensitive responses. `ETag` here serves primarily as a precondition to prevent overwriting concurrent updates, not as permission for intermediaries to cache payloads.
 
-## 6. Thiết kế hợp đồng request/response
+## 6. Designing Request/Response Contracts
 
-### 6.1. Tạo và đọc yêu cầu mua hàng
+### 6.1. Creating and Reading a Purchase Request
 
 ```http
 POST /v1/purchase-requests HTTP/1.1
@@ -152,7 +152,7 @@ Content-Type: application/json
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -171,9 +171,9 @@ Cache-Control: private, no-store
 }
 ```
 
-`totalAmount` nên được tính ở server từ dữ liệu đã xác thực; client không được tự quyết định tổng tiền hay `requesterId`. Xác định quy tắc làm tròn và kiểu biểu diễn tiền (ví dụ đơn vị nhỏ nhất dạng integer hoặc decimal), tránh dùng `double` cho nghiệp vụ tài chính.
+`totalAmount` should be calculated on the server from verified catalog/pricing data; clients must not determine total amounts or `requesterId`. Specify rounding rules and money types (e.g., integer minor units or fixed-scale decimals), avoiding `double` for financial values.
 
-### 6.2. Gửi duyệt
+### 6.2. Submitting for Approval
 
 ```http
 POST /v1/purchase-requests/req-1001/submissions HTTP/1.1
@@ -198,9 +198,9 @@ Content-Type: application/json
 }
 ```
 
-Trường `version: 2` trong response cho biết phiên bản mới của aggregate `PurchaseRequest`. Để nhận giá trị `ETag` dùng cho `If-Match` tiếp theo, client có thể `GET /v1/purchase-requests/req-1001` và đọc `ETag: "v2"` từ **representation của aggregate**. `ETag` trên phản hồi tạo `Submission` (nếu API phát hành) sẽ mô tả representation của `Submission`, không tự động là ETag của aggregate.
+`version: 2` in the response indicates the updated version of the `PurchaseRequest` aggregate. To get the `ETag` for subsequent `If-Match` calls, the client can `GET /v1/purchase-requests/req-1001` and read `ETag: "v2"` from the **aggregate's representation**. Any `ETag` emitted on creating a `Submission` describes the `Submission` resource itself, not automatically the aggregate's ETag.
 
-### 6.3. Duyệt thành công
+### 6.3. Successful Approval
 
 ```http
 POST /v1/purchase-requests/req-1001/approval-decisions HTTP/1.1
@@ -227,9 +227,9 @@ Content-Type: application/json
 }
 ```
 
-API lấy `decidedBy` từ danh tính đã xác thực, không tin trường này nếu client gửi trong JSON. Để lưu timestamp chính xác, server ghi `decidedAt` trong cùng transaction với thay đổi trạng thái.
+The API takes `decidedBy` from the authenticated identity, ignoring any value sent in JSON. To record accurate timestamps, the server writes `decidedAt` in the same transaction as the state transition.
 
-### 6.4. Hủy một yêu cầu khác khi đang chờ duyệt
+### 6.4. Cancelling Another Request While Pending Approval
 
 ```http
 POST /v1/purchase-requests/req-1002/cancellations HTTP/1.1
@@ -255,25 +255,25 @@ Content-Type: application/json
 }
 ```
 
-Các ID `req-1001`/`dec-81`/`can-63` và số version là dữ liệu mẫu. Dùng UUID/ULID hoặc ID do hệ thống quy định nhất quán trong triển khai thật.
+IDs like `req-1001`/`dec-81`/`can-63` and small version numbers are sample data. Use UUID/ULID or your organization's consistent ID scheme in real implementations.
 
-## 7. Chống retry trùng với Idempotency-Key
+## 7. Preventing Duplicate Retries with `Idempotency-Key`
 
-`POST` không mặc nhiên idempotent theo HTTP. Nếu client gửi duyệt, nhận timeout nhưng transaction thực tế đã commit, gửi lại một `POST` không được tạo thêm quyết định. Thiết kế idempotency có thể gồm:
+`POST` is not inherently idempotent in HTTP. If a client submits an approval, times out, yet the transaction actually committed, retrying `POST` must not create a second decision. An idempotency design can include:
 
-1. Yêu cầu header `Idempotency-Key` với các lệnh tạo Submission, ApprovalDecision, Cancellation.
-2. Lưu định danh key cùng phạm vi `tenant + authenticated actor + method + route/target resource` và **fingerprint** nội dung request; chọn thời gian lưu giữ theo chính sách API và ghi rõ trong tài liệu.
-3. Khi key mới, chạy kiểm tra nghiệp vụ trong transaction; tạo tài nguyên và lưu response/`Location` cho key đó một cách nguyên tử.
-4. Khi cùng key và **cùng payload**, sau khi xác thực/kiểm tra quyền, trả lại kết quả đã ghi (ví dụ cùng 201, cùng `Location`, `version`) dù request cũ đã chuyển trạng thái.
-5. Khi cùng key nhưng **payload khác**, báo lỗi 409 với type lỗi riêng, không coi hai lệnh là một.
+1. Require `Idempotency-Key` on commands creating Submission, ApprovalDecision, and Cancellation.
+2. Store the key scoped by `tenant + authenticated actor + method + route/target resource` along with a request **fingerprint**; choose a retention TTL per API policy and document it.
+3. For a new key, run business checks inside the transaction; create the resource and store its response/`Location` atomically for that key.
+4. For the same key and **same payload**, after authenticating/authorizing, return the stored result (e.g., same `201`, `Location`, `version`), even if the purchase request later changed state.
+5. For the same key with a **different payload**, return `409` with a dedicated error type; never treat two distinct commands as one.
 
-Việc chống retry phải **không chỉ** dựa vào key ở bộ nhớ một instance: nhiều replica cùng phục vụ cần kho lưu trữ chung và unique constraint hoặc giao dịch tương đương. Lưu key đủ lâu theo quy ước; sau khi hết hạn, quy tắc trạng thái và ràng buộc unique vẫn ngăn tạo quyết định trùng.
+Deduplication must **not** rely solely on in-memory keys in one instance: multiple replicas require a shared store with unique constraints or equivalent transactional coordination. Retain keys for the documented window; after expiry, state rules and unique constraints still prevent duplicate decisions.
 
-**Thứ tự xử lý cần có chủ đích:** xác thực → kiểm tra quyền → nhận diện replay hợp lệ theo key/fingerprint → nếu là lệnh mới thì kiểm tra `If-Match` và state machine → commit. Không yêu cầu client gửi version mới hơn khi chỉ retry **chính cùng một lệnh đã được xác nhận**; nhưng tuyệt đối không bỏ kiểm tra quyền hoặc dùng key của người khác để lấy response.
+**Evaluation order must be deliberate:** authenticate → authorize → check valid replay by key/fingerprint → if new command, check `If-Match` and state machine → commit. Do not require the client to supply a newer version when merely retrying **the exact same already-committed command**; never skip authorization or allow another user's key to replay their response.
 
-## 8. Xử lý approve và cancel đồng thời
+## 8. Handling Concurrent Approval and Cancellation
 
-Giả sử yêu cầu `req-1003` ở `PENDING_APPROVAL`, `version=7`. Approver gửi duyệt và Requester gửi hủy gần như cùng lúc, cả hai đều mang `If-Match: "v7"`.
+Suppose request `req-1003` is `PENDING_APPROVAL` at `version=7`. The Approver submits approval and the Requester submits cancellation nearly simultaneously, both carrying `If-Match: "v7"`.
 
 ```mermaid
 sequenceDiagram
@@ -283,32 +283,32 @@ sequenceDiagram
     participant DB as Database
     A->>S: POST approval-decisions; If-Match "v7"
     R->>S: POST cancellations; If-Match "v7"
-    S->>DB: Transaction duyệt: lock/đối chiếu version
+    S->>DB: Approval tx: lock/check version
     DB-->>S: PENDING_APPROVAL, v7
     S->>DB: Insert decision + update APPROVED, v8
     DB-->>S: Commit
-    S-->>A: 201 Created; version=8 trong body
-    S->>DB: Transaction hủy: lock/đối chiếu version
+    S-->>A: 201 Created; version=8 in body
+    S->>DB: Cancellation tx: lock/check version
     DB-->>S: APPROVED, v8
     S-->>R: 412 Precondition Failed
 ```
 
-Khi hủy thắng thì duyệt phải thất bại tương ứng; **chính sách thắng/thua phụ thuộc transaction thực sự commit trước**, không phụ thuộc thứ tự request tới gateway.
+When cancellation wins, approval must fail correspondingly; **which side wins depends on which transaction commits first**, not the arrival order at the gateway.
 
-Triển khai có thể chọn một trong hai cơ chế:
+Implementations may choose either mechanism:
 
-- **Optimistic locking**: cột `version`, câu lệnh update có điều kiện `WHERE id=? AND version=? AND status=?`; nếu không cập nhật được row thì đọc lại state, phân loại `412` hoặc `409`.
-- **Pessimistic row lock**: `SELECT ... FOR UPDATE` aggregate, kiểm tra version/trạng thái trong transaction, sau đó insert event và cập nhật status/version trước khi commit.
+- **Optimistic locking**: `version` column with conditional update `WHERE id=? AND version=? AND status=?`; if 0 rows match, re-read state and classify as `412` or `409`.
+- **Pessimistic row lock**: `SELECT ... FOR UPDATE` on the aggregate, verify version/status inside the transaction, then insert the event and update status/version before commit.
 
-Dù chọn cách nào, **tạo ApprovalDecision/Cancellation, cập nhật aggregate và ghi idempotency result phải ở cùng ranh giới transaction** hoặc một cơ chế atomic tương đương. Không cho tình trạng quyết định đã lưu nhưng trạng thái aggregate chưa cập nhật.
+Either way, **creating ApprovalDecision/Cancellation, updating the aggregate, and recording the idempotency result must share the same transaction boundary** (or equivalent atomic mechanism). Never allow a state where a decision is saved while the aggregate status stays un-updated.
 
-Ràng buộc database quan trọng là unique `approval_decisions(request_id)`, unique `cancellations(request_id)`, unique `submissions(request_id)` trong mô hình một cấp này. Chúng bổ trợ kiểm tra application chứ không thay thế state machine. Không dùng mỗi unique constraint để loại trừ *cả hai loại event khác nhau*; phải có cập nhật trạng thái nguyên tử hoặc khóa aggregate.
+Important database constraints are unique `approval_decisions(request_id)`, unique `cancellations(request_id)`, and unique `submissions(request_id)` in this single-stage model. These backstop application checks rather than replacing the state machine. Do not rely on separate unique constraints alone to make *two different event tables* mutually exclusive; atomic aggregate state updates or row locking are still required.
 
-## 9. Xử lý lỗi chuẩn hóa
+## 9. Standardized Error Handling
 
-Dùng `application/problem+json` theo RFC 9457 để client phân biệt lỗi dữ liệu, quyền và trạng thái.
+Use `application/problem+json` per RFC 9457 so clients can distinguish validation, permission, and state errors.
 
-Ví dụ client dùng version cũ:
+Example when a client uses a stale version:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -319,13 +319,13 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/stale-version",
   "title": "Precondition Failed",
   "status": 412,
-  "detail": "Yêu cầu đã thay đổi từ phiên bản v7 sang v8.",
+  "detail": "The request has changed from version v7 to v8.",
   "instance": "/v1/purchase-requests/req-1003",
   "requestId": "trace-abc"
 }
 ```
 
-Ví dụ client dùng version **mới nhất** nhưng thao tác sai quy tắc:
+Example when a client holds the **latest** version yet breaks state rules:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -335,32 +335,32 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/invalid-transition",
   "title": "Conflict",
   "status": 409,
-  "detail": "Không thể hủy yêu cầu đã được duyệt.",
+  "detail": "Cannot cancel a request that has already been approved.",
   "currentStatus": "APPROVED"
 }
 ```
 
-Bảng ánh xạ kết quả dự kiến:
+Expected status mapping table:
 
-| Trường hợp | Mã HTTP | Client cần làm |
+| Scenario | HTTP code | What the client should do |
 | --- | --- | --- |
-| Tạo yêu cầu/record thành công | **201 Created** | Ghi `Location` và ID tài nguyên. |
-| Đọc yêu cầu có quyền | **200 OK** | Hiển thị state và version; `ETag` nếu API cung cấp. |
-| Thiếu hoặc sai token | **401 Unauthorized** | Thực hiện lại xác thực theo `WWW-Authenticate` nếu phù hợp. |
-| Có token nhưng không đủ quyền / tự duyệt | **403 Forbidden** | Không retry nguyên lệnh; báo đúng lý do/quyền. |
-| Không tìm thấy tài nguyên | **404 Not Found** | Kiểm tra ID; có thể dùng 404 để không tiết lộ tài nguyên khác tenant theo chính sách. |
-| Không hỗ trợ phương thức | **405 Method Not Allowed** | Kiểm tra `Allow` và hợp đồng route. |
-| Chuyển trạng thái không hợp lệ | **409 Conflict** | Tải lại tài nguyên và hướng dẫn nghiệp vụ tiếp theo. |
-| `If-Match` không khớp | **412 Precondition Failed** | Tải lại representation/version trước khi ra quyết định mới. |
-| Thiếu `If-Match` bắt buộc | **428 Precondition Required** | Thêm precondition theo hợp đồng. |
-| Dữ liệu đúng cú pháp nhưng vi phạm validation nghiệp vụ | **422 Unprocessable Content** | Sửa dữ liệu, ví dụ lý do hủy trống. |
-| Vượt rate limit | **429 Too Many Requests** | Tuân thủ `Retry-After` nếu được gửi; retry có kiểm soát. |
+| Request/record created successfully | **201 Created** | Record `Location` and resource ID. |
+| Authorized read of request | **200 OK** | Display state and version; `ETag` if provided. |
+| Missing or invalid token | **401 Unauthorized** | Re-authenticate per `WWW-Authenticate` if appropriate. |
+| Valid token lacking permission / self-approval | **403 Forbidden** | Do not retry verbatim; display accurate reason/permission error. |
+| Resource not found | **404 Not Found** | Check ID; can use 404 to conceal cross-tenant resources per policy. |
+| Unsupported HTTP method | **405 Method Not Allowed** | Check `Allow` header and route contract. |
+| Invalid state transition | **409 Conflict** | Reload resource and guide user on next valid business action. |
+| `If-Match` mismatch | **412 Precondition Failed** | Reload representation/version before deciding again. |
+| Missing required `If-Match` | **428 Precondition Required** | Supply precondition per contract. |
+| Valid syntax failing business validation | **422 Unprocessable Content** | Fix input, e.g., empty cancellation reason. |
+| Rate limit exceeded | **429 Too Many Requests** | Respect `Retry-After` if provided; retry with control. |
 
-Duy trì `requestId`/trace ID để dò log; không trả stack trace, token, thông tin tenant hoặc lịch sử riêng tư trong `detail`. Khi chủ thể có `If-Match` đúng nhưng không có quyền, server vẫn phải chặn thao tác; không để thông tin precondition tạo đường vòng qua phân quyền.
+Include `requestId`/trace ID for log correlation; never expose stack traces, tokens, other tenants' info, or private history in `detail`. When a caller has a valid `If-Match` yet lacks permission, the server must still reject the action; never let precondition checks bypass authorization.
 
-## 10. Mẫu hiện thực bằng Spring Boot / Spring MVC
+## 10. Spring Boot / Spring MVC Implementation Pattern
 
-Đoạn mã sau minh họa contract phía HTTP. Nó **không phải ứng dụng hoàn chỉnh**: `WorkflowService` phải thực hiện kiểm tra quyền, idempotency và transaction ở tầng nghiệp vụ như phần trên.
+The code below illustrates the HTTP layer contract. It is **not a complete application**: `WorkflowService` must enforce authorization, idempotency, and transactions in the business layer as described above.
 
 ```java
 import java.net.URI;
@@ -413,17 +413,17 @@ class WorkflowController {
 }
 ```
 
-Lưu ý: ví dụ request/response ở trên dùng ID dễ đọc như `req-1001`, còn controller minh họa sử dụng `UUID`. Chọn **một** định dạng ID khi triển khai và phản ánh chính xác trong OpenAPI. Spring mặc định có thể trả **400** khi thiếu header bắt buộc; để trả **428** như hợp đồng đề xuất, cần cấu hình handler phân loại lỗi thiếu `If-Match` và chuyển nó thành Problem Details. Các lỗi domain như stale version, invalid transition và thiếu quyền cũng cần mapping rõ ràng.
+Note: the request/response examples above used readable IDs like `req-1001`, whereas the controller uses `UUID`. Choose **one** ID format in your real implementation and reflect it accurately in OpenAPI. Spring by default may return **400** when a required header is absent; to return **428** per this contract, configure an exception handler classifying missing `If-Match` and converting it to Problem Details. Domain errors like stale versions, invalid transitions, and missing permissions also need explicit mappings.
 
-### Pseudocode của transaction ở tầng service
+### Service-Layer Transaction Pseudocode
 
 ```text
 approve(requestId, actor, ifMatch, key, comment):
   authenticate(actor)
-  authorize(actor, "APPROVE", requestId)       // kiểm tra role, tenant, ownership
+  authorize(actor, "APPROVE", requestId)       // check role, tenant, ownership
 
   if idempotencyStore.hasCommittedResult(key, requestFingerprint):
-      return exactPreviouslyCommittedResponse() // cùng resource và Location
+      return exactPreviouslyCommittedResponse() // same resource and Location
 
   begin transaction
     request = repository.lockById(requestId)
@@ -444,23 +444,23 @@ approve(requestId, actor, ifMatch, key, comment):
     idempotencyStore.recordSuccessAtomically(key, fingerprint, response)
   commit
 
-  return 201 Created + Location(decision.id) + version trong response body
+  return 201 Created + Location(decision.id) + version in response body
 ```
 
-Đây là thuật toán khái niệm, không phải code chạy trực tiếp. Dữ liệu idempotency cần ràng buộc uniqueness và xử lý **hai lệnh cùng key đến đồng thời** (chẳng hạn insert key trong transaction trước khi xử lý, hoặc khóa theo key), không chỉ kiểm tra `hasCommittedResult`. Trong hệ phân tán, thông báo sau commit nên dùng transactional outbox hoặc cơ chế tương đương; không gửi sự kiện "đã duyệt" ra message broker trước khi transaction bền vững.
+This is a conceptual algorithm, not directly runnable code. Idempotency storage needs uniqueness constraints and handling for **two concurrent requests arriving with the same key** (e.g., inserting the key inside the transaction before processing, or locking by key), not merely checking `hasCommittedResult`. In distributed systems, post-commit notifications should use a transactional outbox or equivalent; never publish an "approved" event to a message broker before the transaction durably commits.
 
-## 11. Phần giao việc cho người học
+## 11. Learner Assignment
 
-Hãy thực hiện trên giấy, OpenAPI và dự án Java/Spring của bạn theo thứ tự:
+Work through the design on paper, in OpenAPI, and in your Java/Spring project in order:
 
-1. **Lập mô hình:** vẽ quan hệ `PurchaseRequest`, `Submission`, `ApprovalDecision`, `Cancellation`. Giải thích vì sao sau khi hủy vẫn giữ aggregate và bản ghi hủy.
-2. **Thiết kế hợp đồng:** định nghĩa JSON schema, method/URI, 201/`Location`, `ETag`/`If-Match`, `Idempotency-Key` và tối thiểu 5 trường hợp Problem Details.
-3. **Cài đặt state machine:** triển khai 4 trạng thái, 4 hành động (sửa nháp, gửi duyệt, duyệt, hủy) và các vai trò được phép.
-4. **Đảm bảo transaction:** thêm version/lock và ràng buộc unique; chứng minh approve và cancel không thể cùng thành công.
-5. **Kiểm thử hợp đồng:** viết API integration tests bằng MockMvc hoặc HTTP client tương đương, chạy bằng principal test khác nhau và dữ liệu tenant khác nhau.
-6. **Thảo luận vận hành:** ghi audit log an toàn, correlation ID, metric chuyển trạng thái lỗi và cách xử lý retry/timeouts.
+1. **Modeling:** diagram the relationships among `PurchaseRequest`, `Submission`, `ApprovalDecision`, and `Cancellation`. Explain why the aggregate and cancellation record are retained after cancellation.
+2. **Contract design:** define JSON schemas, methods/URIs, `201`/`Location`, `ETag`/`If-Match`, `Idempotency-Key`, and at least 5 Problem Details cases.
+3. **State machine implementation:** implement the 4 states, 4 actions (edit draft, submit, approve, cancel), and permitted roles.
+4. **Transactional guarantees:** add version/locking and unique constraints; prove approval and cancellation cannot both succeed.
+5. **Contract testing:** write API integration tests with MockMvc or an equivalent HTTP client, running across distinct test principals and tenant datasets.
+6. **Operational discussion:** document safe audit logging, correlation IDs, transition-failure metrics, and retry/timeout handling.
 
-### Khung OpenAPI tối thiểu để mở rộng
+### Minimal OpenAPI Skeleton to Extend
 
 ```yaml
 openapi: 3.0.3
@@ -470,7 +470,7 @@ info:
 paths:
   /v1/purchase-requests/{id}/approval-decisions:
     post:
-      summary: Tạo một quyết định duyệt
+      summary: Create an approval decision
       security:
         - bearerAuth: []
       parameters:
@@ -504,24 +504,24 @@ paths:
                   maxLength: 1000
       responses:
         '201':
-          description: Đã tạo quyết định duyệt
+          description: Approval decision created
           headers:
             Location:
-              description: URI của quyết định mới
+              description: URI of the new decision
               schema:
                 type: string
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không có quyền duyệt
+          description: Not authorized to approve
         '404':
-          description: Không tìm thấy yêu cầu được phép xem
+          description: Visible request not found
         '409':
-          description: Chuyển trạng thái không hợp lệ hoặc key trùng payload
+          description: Invalid state transition or payload-conflicting key
         '412':
-          description: Version đã thay đổi
+          description: Version has changed
         '428':
-          description: Thiếu If-Match bắt buộc
+          description: Missing required If-Match
 components:
   securitySchemes:
     bearerAuth:
@@ -530,63 +530,63 @@ components:
       bearerFormat: JWT
 ```
 
-Đây là **khung** để bổ sung `requestBody`/`response` schemas và mã lỗi đầy đủ, không phải đặc tả OpenAPI hoàn chỉnh cho cả hệ thống. Khi viết thật, tài liệu hóa chi tiết `application/problem+json` cùng quy tắc token, pagination, caching và thời gian sống của idempotency key. `bearerFormat: JWT` chỉ mô tả dạng token dự kiến; ứng dụng vẫn phải xác thực chữ ký, issuer, audience, expiry và thực hiện authorization theo chính sách.
+This is a **skeleton** for adding full `requestBody`/`response` schemas and errors, not a complete system OpenAPI specification. In a real spec, detail `application/problem+json`, token rules, pagination, caching, and idempotency key TTLs. `bearerFormat: JWT` only describes the expected token format; the app must still validate signatures, issuer, audience, expiry, and enforce policy-based authorization.
 
-## 12. Ma trận kiểm thử chấp nhận
+## 12. Acceptance Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| TC-01 | Requester tạo yêu cầu hợp lệ. | 201, `Location` mới, `DRAFT`, version = 1. |
-| TC-02 | Requester sửa khi `DRAFT` với `If-Match` đúng. | 200, dữ liệu thay đổi, version tăng. |
-| TC-03 | Gửi duyệt `DRAFT` và retry cùng key/payload. | Lần đầu 201; retry trả cùng kết quả đã ghi, chỉ một Submission. |
-| TC-04 | Approver khác requester duyệt `PENDING_APPROVAL`. | 201, một ApprovalDecision, trạng thái `APPROVED`. |
-| TC-05 | Requester tự duyệt yêu cầu của chính mình. | 403, không sinh Decision. |
-| TC-06 | Requester hủy `PENDING_APPROVAL`, có lý do. | 201, một Cancellation, `CANCELLED`. |
-| TC-07 | Requester hủy sau khi `APPROVED`, dùng version mới nhất. | 409, không sinh Cancellation. |
-| TC-08 | Approver duyệt sau khi `CANCELLED`, dùng version mới nhất. | 409, không sinh Decision. |
-| TC-09 | Duyệt với `If-Match` cũ. | 412, không cập nhật state. |
-| TC-10 | Thiếu `If-Match` khi tạo Decision. | 428 theo hợp đồng đã thiết kế. |
-| TC-11 | Hai client cùng duyệt/hủy ở version cũ. | Chỉ một lệnh thắng; lệnh còn lại 412 hoặc 409 theo precondition/state được đánh giá. |
-| TC-12 | Retry cùng key nhưng sửa payload. | 409 với loại lỗi `idempotency-key-reused`; không tạo bản ghi mới. |
-| TC-13 | Không có token / token không đủ quyền. | 401 / 403; không tiết lộ dữ liệu khác tenant. |
-| TC-14 | `GET` tài nguyên của tenant khác. | 404 hoặc 403 theo chính sách đã công bố, không lộ dữ liệu. |
-| TC-15 | Requester gửi hủy với reason rỗng. | 422, không đổi trạng thái. |
-| TC-16 | Đồng thời 20 request cùng key trên nhiều instance. | Một kết quả tạo thành công và các phản hồi replay/theo hợp đồng; chỉ một bản ghi nghiệp vụ. |
+| TC-01 | Requester creates a valid request. | 201, new `Location`, `DRAFT`, version = 1. |
+| TC-02 | Requester edits while `DRAFT` with valid `If-Match`. | 200, data updated, version incremented. |
+| TC-03 | Submit `DRAFT` and retry with same key/payload. | First call 201; retry returns same stored result, only one Submission. |
+| TC-04 | Approver (not requester) approves `PENDING_APPROVAL`. | 201, one ApprovalDecision, status `APPROVED`. |
+| TC-05 | Requester attempts to self-approve their own request. | 403, no Decision created. |
+| TC-06 | Requester cancels `PENDING_APPROVAL` with reason. | 201, one Cancellation, `CANCELLED`. |
+| TC-07 | Requester cancels after `APPROVED` using latest version. | 409, no Cancellation created. |
+| TC-08 | Approver approves after `CANCELLED` using latest version. | 409, no Decision created. |
+| TC-09 | Approve with stale `If-Match`. | 412, state unchanged. |
+| TC-10 | Omit `If-Match` when creating Decision. | 428 per designed contract. |
+| TC-11 | Two clients concurrently approve/cancel at same old version. | Only one command wins; the other gets 412 or 409 depending on whether precondition or state is checked. |
+| TC-12 | Retry with same key but altered payload. | 409 with error type `idempotency-key-reused`; no new record created. |
+| TC-13 | Missing token / token lacking permission. | 401 / 403; no cross-tenant data leaked. |
+| TC-14 | `GET` resource of another tenant. | 404 or 403 per published policy, no data leaked. |
+| TC-15 | Requester submits cancellation with empty reason. | 422, state unchanged. |
+| TC-16 | 20 concurrent requests with same key across multiple instances. | One creation succeeds and others replay/respond per contract; only one business record created. |
 
-Với TC-11, không chỉ assert status response: cần đọc lại aggregate, đếm decision/cancellation trong database và đối chiếu audit. TC-16 cần chạy kiểm thử tích hợp với kho idempotency dùng chung, không thể kết luận từ một unit test giả lập lưu key trong bộ nhớ.
+For TC-11, do not assert only the response status: reload the aggregate, count decisions/cancellations in the database, and verify the audit trail. TC-16 must run as an integration test against a shared idempotency store, not a unit test mocking keys in memory.
 
-## 13. Các lỗi thiết kế cần nhận diện
+## 13. Design Anti-Patterns to Catch
 
-**Dùng `PATCH /purchase-requests/{id} {"status":"APPROVED"}` cho mọi client.** Cách này để client tùy ý điều khiển state và bỏ qua quyền, điều kiện chuyển trạng thái, quyết định kiểm toán. Nếu cung cấp PATCH, chỉ cho sửa trường được phép theo status/actor; các chuyển trạng thái nghiệp vụ đi qua command/resource riêng có kiểm chứng.
+**Allowing `PATCH /purchase-requests/{id} {"status":"APPROVED"}` for all clients.** This lets clients arbitrarily drive state while bypassing roles, transition checks, and audit records. If exposing PATCH, restrict it to allowed fields per status/actor; route business state transitions through dedicated verified commands/resources.
 
-**Dùng `DELETE` như “hủy” rồi xóa sạch record.** Mất audit và dẫn đến khó giải thích 404 cho các hệ tích hợp đang tham chiếu đến yêu cầu cũ. Hủy ở bài tập là tạo Cancellation và cập nhật state.
+**Using `DELETE` as "cancel" and wiping the record.** Loses audit history and causes confusing 404s for integrating systems referencing the old request. Cancellation in this exercise creates a Cancellation record and updates state.
 
-**Chỉ kiểm tra status ở frontend.** Hai người có thể đồng thời bấm duyệt/hủy; kiểm tra UI không đảm bảo BR-06. Cần ràng buộc server và transaction.
+**Checking status only in the frontend.** Two users can click approve and cancel concurrently; UI checks cannot enforce BR-06. Server-side validation and transactions are required.
 
-**Dùng idempotency key nhưng bỏ fingerprint và uniqueness.** Cùng key cho hai payload khác nhau có thể trả nhầm kết quả, và hai replica vẫn tạo trùng. Kho key phải có scope và cơ chế đồng bộ.
+**Using an idempotency key without fingerprinting and uniqueness.** Reusing a key with different payloads can return the wrong result, and multiple replicas can still create duplicates. Key storage needs proper scoping and synchronization.
 
-**Tin trường actor/tenant do client gửi.** Xác định actor từ identity đã xác thực, tenant từ access context và kiểm tra quyền trên aggregate. Không chỉ dựa vào role chung để đọc/sửa mọi yêu cầu.
+**Trusting actor/tenant fields sent by the client.** Derive actor from the authenticated identity, tenant from access context, and check permissions per aggregate. Never rely solely on coarse roles to allow reading/editing arbitrary requests.
 
-**Trả tất cả lỗi bằng 400 hoặc 500.** Client không phân biệt payload sai, thiếu quyền, phiên bản cũ hay trạng thái không hợp lệ. Dùng HTTP status phù hợp và Problem Details nhất quán.
+**Returning 400 or 500 for every error.** Clients cannot distinguish bad payloads, missing permissions, stale versions, or invalid states. Use appropriate HTTP status codes and consistent Problem Details.
 
-## 14. Gợi ý tự đánh giá sản phẩm
+## 14. Self-Assessment Guide
 
-| Tiêu chí | Điểm tối đa | Đạt yêu cầu khi |
+| Criterion | Max points | Passing condition |
 | --- | ---: | --- |
-| Resource, URI, HTTP semantics | 20 | Tài nguyên có danh tính rõ ràng, method/status/Location hợp lý. |
-| State machine & quy tắc nghiệp vụ | 20 | Thể hiện đầy đủ chuyển trạng thái và trường hợp bị cấm. |
-| Security & audit | 15 | Có owner/tenant check, phân quyền duyệt, lưu actor/timestamp/lý do. |
-| Idempotency & concurrency | 20 | Không xử lý trùng, hai lệnh duyệt/hủy không cùng thắng. |
-| OpenAPI & error contract | 15 | Client hiểu request/response và phân biệt 409/412/428/401/403. |
-| Integration tests | 10 | Bao phủ happy path, concurrency, cross-tenant và retry. |
-| **Tổng** | **100** | **Có thể chứng minh bằng request/response và trạng thái lưu trong database.** |
+| Resources, URIs, HTTP semantics | 20 | Resources have clear identities; sensible methods/statuses/`Location`. |
+| State machine & business rules | 20 | Complete transition coverage and forbidden-case enforcement. |
+| Security & auditing | 15 | Owner/tenant checks, approval segregation, actor/timestamp/reason stored. |
+| Idempotency & concurrency | 20 | Zero duplicate processing; concurrent approve/cancel cannot both win. |
+| OpenAPI & error contract | 15 | Clients understand requests/responses and distinguish 409/412/428/401/403. |
+| Integration tests | 10 | Covers happy paths, concurrency, cross-tenant, and retries. |
+| **Total** | **100** | **Provable via HTTP exchanges and persisted database state.** |
 
-Một thiết kế tốt cho bài này phải trả lời được câu hỏi cốt lõi: **“Ai đã làm gì với yêu cầu mua hàng, trong điều kiện nào, và liệu lệnh đó đã từng được xử lý trước đó chưa?”**. Nếu chỉ nhìn vào status hiện tại mà không chứng minh được các điều trên, mô hình vẫn thiếu phần nghiệp vụ quan trọng.
+A strong design for this exercise answers the core question: **"Who did what to the purchase request, under what conditions, and had that command already been processed?"** If you only inspect the current `status` without proving those answers, the model is missing critical business integrity.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9110 — HTTP Semantics (Methods, Status Codes, Conditional Requests)](https://www.rfc-editor.org/rfc/rfc9110).
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457).
-- [RFC 6585 — HTTP 428 Precondition Required](https://www.rfc-editor.org/rfc/rfc6585#section-3) *(428 được quy định tại RFC 6585, mục 3)*.
+- [RFC 6585 — HTTP 428 Precondition Required](https://www.rfc-editor.org/rfc/rfc6585#section-3) *(428 is defined in RFC 6585, section 3)*.
 - [OpenAPI Specification 3.0.3](https://spec.openapis.org/oas/v3.0.3.html).
 - [Spring Framework — REST Controllers](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller.html).

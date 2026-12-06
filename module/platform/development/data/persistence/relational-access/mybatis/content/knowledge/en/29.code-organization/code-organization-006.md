@@ -1,34 +1,34 @@
-# Quản lý SQL phức tạp mà vẫn kiểm tra được kế hoạch thực thi
+# Organizing Complex SQL While Keeping Execution Plans Inspectable
 
-SQL phức tạp không nhất thiết là SQL khó bảo trì. Một truy vấn nhiều điều kiện, CTE và phép tổng hợp vẫn có thể dễ kiểm tra nếu được tổ chức theo các bước dữ liệu rõ ràng, có hợp đồng đầu vào/đầu ra và có cách lấy đúng SQL cùng kiểu tham số mà ứng dụng thực sự sử dụng.
+Complex SQL does not have to be unmaintainable SQL. A query with multiple conditions, CTEs, and aggregations can still be easy to inspect if it is organized into clear data steps, has explicit input/output contracts, and provides a way to obtain the exact SQL and parameter types the application actually executes.
 
-Trong MyBatis, thách thức là câu SQL nhìn thấy trong XML chưa chắc là câu SQL cuối: các thẻ động chọn nhánh khác nhau, `foreach` tạo số lượng placeholder khác nhau và plugin có thể tiếp tục biến đổi SQL. Muốn kiểm tra kế hoạch thực thi, phải nối được mã nguồn mapper với câu lệnh ở ranh giới JDBC/database.
+In MyBatis, the challenge is that the SQL visible in XML is not necessarily the final SQL: dynamic tags choose different branches, `foreach` produces varying numbers of placeholders, and plugins may further rewrite the SQL. To inspect an execution plan, you must connect mapper source code to the statement at the JDBC/database boundary.
 
-Bài này trình bày cách tổ chức truy vấn phức tạp, chuẩn bị tình huống phân tích plan và đọc kết quả mà vẫn giữ đúng ngữ nghĩa dữ liệu. Các ví dụ `EXPLAIN`, CTE và phân trang trong bài dùng PostgreSQL; database khác có công cụ, cú pháp và cách diễn giải riêng.
+This guide shows how to organize complex queries, prepare plan-analysis scenarios, and read results while preserving accurate data semantics. The `EXPLAIN`, CTE, and pagination examples use PostgreSQL; other databases have their own tools, syntax, and interpretation rules.
 
-## 1. Giữ ba hợp đồng riêng nhưng liên kết với nhau
+## 1. Keep three distinct contracts linked together
 
-| Hợp đồng | Nội dung |
+| Contract | Contents |
 |---|---|
-| Hợp đồng nghiệp vụ | Trả những hàng nào, mỗi hàng đại diện điều gì, phạm vi tenant/quyền nào? |
-| Hợp đồng MyBatis | Tham số có tên và kiểu gì, SQL động có nhánh nào, kết quả ánh xạ ra sao? |
-| Hợp đồng thực thi | Database nhận SQL/kiểu bind nào, xử lý bao nhiêu dữ liệu và dùng tài nguyên gì? |
+| Business contract | Which rows are returned, what each row represents, and what tenant/permission scope applies? |
+| MyBatis contract | What parameter names and types exist, which dynamic SQL branches exist, and how results map? |
+| Execution contract | Which SQL and bind types does the database receive, how much data does it process, and what resources does it use? |
 
-Ví dụ, báo cáo “tổng giá trị đơn đã thanh toán theo khách trong một khoảng thời gian” cần làm rõ:
+For example, a report of "total paid order value by customer within a time range" must clarify:
 
-- Khoảng thời gian áp dụng cho thời điểm tạo đơn hay thời điểm thanh toán?
-- Tổng là giá trị nào được lưu trên đơn, có phản ánh hoàn tiền không?
-- Một dòng báo cáo đại diện một khách hàng.
-- Chỉ tính đơn của tenant được phép.
-- Bộ lọc sản phẩm nghĩa là đơn có ít nhất một sản phẩm phù hợp hay chỉ cộng giá trị của các dòng sản phẩm phù hợp?
+- Does the time range apply to order creation time or payment time?
+- Which stored total on the order is summed, and does it reflect refunds?
+- One report row represents one customer.
+- Only orders belonging to the permitted tenant are included.
+- Does a product filter mean orders containing at least one matching product, or summing only the value of matching order lines?
 
-Nếu chưa trả lời được những câu đó, tối ưu plan có thể chỉ làm nhanh hơn một truy vấn đang sai nghĩa.
+Without answering these questions first, tuning a plan may simply make a semantically wrong query run faster.
 
-## 2. Đặt SQL ở nơi có thể đọc và chạy độc lập về mặt tư duy
+## 2. Place SQL where it can be read and reasoned about independently
 
-Với truy vấn dài, XML mapper thường giúp nhìn trọn SELECT, JOIN, điều kiện, nhóm và thứ tự. Không cần chia truy vấn thành nhiều chuỗi Java được nối ở nhiều lớp chỉ để tránh một file XML dài.
+For long queries, XML mappers typically let you view the entire SELECT, JOIN, predicates, grouping, and ordering together. There is no need to split a query into strings concatenated across multiple Java classes just to avoid a long XML file.
 
-Một đơn vị tổ chức có thể gồm:
+One organizational unit might include:
 
 ```text
 report/
@@ -39,29 +39,29 @@ report/
   CustomerOrderReportMapper.xml
 ```
 
-Nên tìm được từ mapper method tới statement ID, từ statement ID tới result map và từ result map tới DTO đầu ra mà không phải lần theo một chuỗi helper quá dài.
+You should be able to navigate from mapper method to statement ID, from statement ID to result map, and from result map to output DTO without chasing a long chain of helpers.
 
-Tên CTE và fragment nên mô tả tập dữ liệu hoặc giai đoạn xử lý, chẳng hạn `filtered_orders` và `customer_totals`. Tên `temp1`, `data2`, `commonSql` không giúp giải thích nghĩa hoặc vị trí phát sinh chi phí.
+CTE and fragment names should describe datasets or processing stages, such as `filtered_orders` and `customer_totals`. Names like `temp1`, `data2`, or `commonSql` do not help explain meaning or where cost arises.
 
-Không phải mỗi SELECT cần một file riêng. Ranh giới hợp lý là một nhóm use case hoặc báo cáo có hợp đồng và dữ liệu liên quan.
+Not every SELECT needs its own file. A reasonable boundary is a group of related use cases or reports sharing contracts and data.
 
-## 3. Ví dụ: báo cáo tổng theo khách hàng
+## 3. Example: customer total summary report
 
-Giả sử cần:
+Suppose we need:
 
 ```text
-Một dòng = một khách hàng.
-Chỉ lấy đơn trạng thái PAID thuộc tenant hiện tại.
-Lọc thời điểm tạo đơn theo khoảng [fromTime, toTime).
-Nếu có productIds, chỉ lấy các đơn có ít nhất một item thuộc tập đó.
-Cộng toàn bộ total_amount của những đơn đã chọn.
-Trả các khách có tổng đạt minTotalAmount.
-Sắp xếp tổng giảm dần, dùng customerId để phá hòa.
+One row = one customer.
+Include only PAID orders belonging to the current tenant.
+Filter order creation time in the range [fromTime, toTime).
+If productIds is provided, include only orders with at least one item in that set.
+Sum total_amount across the selected orders.
+Return customers whose total reaches minTotalAmount.
+Sort by total descending, using customerId as a tie-breaker.
 ```
 
-Ở đây `total_amount` là giá trị đơn theo mô hình dữ liệu ví dụ. Nó không tự tương đương doanh thu thực thu hay giá trị sau mọi điều chỉnh. Nếu nghiệp vụ cần một đại lượng khác, phải đổi nguồn và công thức tương ứng.
+Here `total_amount` is the order value in the example data model. It does not automatically equate to net collected revenue or post-adjustment value. If the business needs a different metric, change the source and formula accordingly.
 
-Một projection với Java 17 trở lên có thể là:
+A projection in Java 17 or newer can be:
 
 ```java
 public record CustomerOrderSummary(
@@ -74,11 +74,11 @@ public record CustomerOrderSummary(
 }
 ```
 
-Ví dụ giả định kiểu thời gian SQL và quy ước ứng dụng phù hợp với `LocalDateTime`. Quy tắc múi giờ cần được xác định riêng, không suy từ tên kiểu Java.
+The example assumes SQL timestamp types and application conventions align with `LocalDateTime`. Time-zone rules must be established separately rather than inferred from the Java type name.
 
-## 4. Chia truy vấn theo các tập dữ liệu có nghĩa
+## 4. Structure the query into meaningful datasets
 
-Ví dụ XML sau chia thành hai bước: chọn đơn phù hợp, sau đó tổng hợp theo khách:
+The following XML example splits the work into two steps: selecting matching orders, then aggregating by customer:
 
 ```xml
 <sql id="customerOrderSummarySql">
@@ -140,21 +140,21 @@ Ví dụ XML sau chia thành hai bước: chọn đơn phù hợp, sau đó tổ
 </select>
 ```
 
-Một số quyết định đáng chú ý:
+Notable decisions:
 
-- `EXISTS` dùng để lọc đơn theo sự tồn tại của item, nên không nhân hàng đơn trước khi cộng tiền.
-- Khoảng thời gian nửa mở dùng `>= fromTime` và `< toTime`; không cần áp hàm lấy ngày lên cột trong ví dụ này.
-- Tenant có trong điều kiện lọc và các khóa join liên quan.
-- Tổng hợp diễn ra trước khi join tên khách.
-- `LIMIT` áp dụng cho kết quả khách hàng sau tổng hợp, không giới hạn số đơn đầu vào.
+- `EXISTS` filters orders by item presence, so it does not multiply order rows before summing amounts.
+- The half-open time interval uses `>= fromTime` and `< toTime`; no date function needs to be applied to the column in this example.
+- Tenant appears in both the filter predicate and relevant join keys.
+- Aggregation happens before joining customer names.
+- `LIMIT` applies to the aggregated customer output, not to the input orders.
 
-Cần giả định và kiểm chứng tính duy nhất của khách theo `(tenant_id, id)`. Nếu join cuối không còn một-một, kết quả vẫn có thể bị nhân dòng.
+You must assume and verify customer uniqueness on `(tenant_id, id)`. If the final join is no longer one-to-one, results can still be multiplied.
 
-Trong ví dụ này, `productIds` null hoặc rỗng nghĩa là không lọc sản phẩm. Đó phải là quyết định API rõ ràng. Không áp dụng cùng quy tắc “rỗng thì bỏ điều kiện” cho một tập ID biểu diễn quyền truy cập nếu rỗng phải có nghĩa không được thấy dữ liệu nào.
+In this example, null or empty `productIds` means no product filtering. That must be an explicit API decision. Do not apply the same "empty means skip predicate" rule to an ID set representing access permissions if empty must mean seeing no data at all.
 
-## 5. Result map là một phần của hợp đồng truy vấn
+## 5. Result map is part of the query contract
 
-Có thể khai báo constructor mapping tường minh:
+An explicit constructor mapping can be declared:
 
 ```xml
 <resultMap id="customerOrderSummaryMap"
@@ -171,71 +171,71 @@ Có thể khai báo constructor mapping tường minh:
 </resultMap>
 ```
 
-SQL chạy nhanh nhưng mapping sai kiểu hoặc mất dữ liệu vẫn là một lỗi. Chẳng hạn count lớn cần kiểu đủ miền giá trị; tiền thập phân không nên bị chuyển sang kiểu dấu phẩy động ngoài chủ đích.
+Fast SQL that maps the wrong type or loses precision is still a bug. For instance, large counts require a wide-enough type; decimal currency should not be unintentionally converted to floating-point types.
 
-Đặt alias ổn định cho những biểu thức và cột trùng tên. Khi refactor SQL, kiểm tra lại cả số hàng, ý nghĩa giá trị và mapping, không chỉ xem truy vấn còn chạy được không.
+Use stable aliases for expressions and colliding column names. When refactoring SQL, recheck row counts, value semantics, and mapping—not just whether the query runs without error.
 
-## 6. Fragment giúp tái sử dụng nhưng không nên che cấu trúc
+## 6. Fragments enable reuse without hiding structure
 
-`<sql>` và `<include>` hữu ích để chia sẻ một đơn vị SQL có nghĩa, như danh sách cột ổn định hoặc một tập điều kiện dùng chung.
+`<sql>` and `<include>` are useful for sharing a meaningful unit of SQL, such as a stable column list or shared predicate set.
 
-Tuy nhiên, quá nhiều fragment nhỏ có thể làm câu SQL chỉ nhìn thấy sau khi ghép:
-
-```text
-SELECT nằm ở fragment A
-FROM nằm ở fragment B
-alias tạo ở fragment C
-điều kiện phụ thuộc alias đó nằm ở fragment D
-```
-
-Người đọc sẽ khó biết join nào làm tăng số hàng hoặc một điều kiện đang áp dụng trước hay sau tổng hợp.
-
-Một fragment nên có hợp đồng ngắn gọn:
-
-- Cần những alias nào tồn tại?
-- Dùng những tham số nào?
-- Nó chứa cả `WHERE`, hay chỉ một điều kiện bắt đầu bằng `AND`?
-- Có tạo placeholder hoặc alias mới không?
-- Có dùng được trong count hay chỉ trong query dữ liệu?
-
-Fragment dùng chung không phải lý do để ghép các truy vấn khác nghĩa vào một statement có hàng chục cờ. Khi hình dạng hoặc ngữ nghĩa khác rõ, một query riêng thường dễ kiểm tra hơn.
-
-## 7. CTE là công cụ diễn đạt, không phải cam kết tối ưu
-
-CTE giúp đặt tên cho các tập dữ liệu trung gian. Nhưng không thể kết luận “tách thành CTE sẽ nhanh hơn” hoặc “mọi CTE đều tạo bảng tạm”.
-
-Cách database inline, materialize hoặc tối ưu CTE phụ thuộc hệ quản trị, phiên bản, cấu trúc query và những tùy chọn liên quan. Phải đọc plan của môi trường đang dùng.
-
-Tương tự, đổi subquery thành JOIN hoặc JOIN thành EXISTS không tự bảo đảm cải thiện. Trước hết cần giữ đúng nghĩa, sau đó đo các trường hợp dữ liệu đại diện.
-
-Một truy vấn tổng hợp có `LIMIT 20` ở cuối vẫn có thể phải đọc và tổng hợp rất nhiều đơn để biết 20 khách lớn nhất. Đừng dùng kích thước kết quả nhỏ làm đại diện cho lượng công việc đầu vào.
-
-## 8. Phân biệt ba dạng SQL cần quan sát
+However, too many tiny fragments can make a SQL statement readable only after assembly:
 
 ```text
-SQL nguồn trong XML/annotation
-  -> SQL sau khi chọn nhánh động và tạo placeholder
-  -> SQL cuối cùng tại JDBC sau những biến đổi liên quan
+SELECT lives in fragment A
+FROM lives in fragment B
+aliases are defined in fragment C
+predicates using those aliases live in fragment D
 ```
 
-Ví dụ, một `foreach` ba phần tử tạo ba placeholder. Một plugin phân trang có thể thêm `LIMIT`, hoặc plugin tenant có thể thêm điều kiện sau khi MyBatis tạo `BoundSql` ban đầu.
+Readers will struggle to tell which join increases row counts or whether a condition applies before or after aggregation.
 
-Khi ghi nhận một tình huống chậm, nên biết:
+A fragment should have a concise contract:
 
-| Thông tin | Lý do |
+- Which aliases must exist?
+- Which parameters does it use?
+- Does it include `WHERE`, or only a predicate starting with `AND`?
+- Does it introduce new placeholders or aliases?
+- Can it be used in a count query or only in a data query?
+
+Shared fragments are not a reason to merge semantically different queries into one statement with dozens of flags. When shapes or semantics clearly diverge, separate queries are easier to inspect.
+
+## 7. CTEs are an expressive tool, not an optimization guarantee
+
+CTEs let you name intermediate datasets. However, you cannot conclude "splitting into CTEs makes it faster" or "every CTE materializes a temporary table."
+
+How a database inlines, materializes, or optimizes CTEs depends on the DBMS, version, query structure, and relevant options. You must read the plan in the target environment.
+
+Similarly, rewriting a subquery as a JOIN or a JOIN as EXISTS does not guarantee improvement. Preserve semantics first, then measure with representative data scenarios.
+
+An aggregation query with `LIMIT 20` at the end may still need to read and aggregate vast numbers of orders to find the top 20 customers. Do not use a small result size as a proxy for input work performed.
+
+## 8. Distinguish three forms of SQL to observe
+
+```text
+Source SQL in XML/annotations
+  -> SQL after dynamic branch selection and placeholder generation
+  -> Final SQL at JDBC after relevant transformations
+```
+
+For example, a three-element `foreach` creates three placeholders. A pagination plugin may append `LIMIT`, or a tenant plugin may inject predicates after MyBatis constructs the initial `BoundSql`.
+
+When recording a slow case, capture:
+
+| Information | Reason |
 |---|---|
-| Statement ID | Nối số đo với mapper và use case |
-| SQL cuối và nhánh động | Phân biệt các hình dạng truy vấn |
-| Số lượng và kiểu tham số | Ảnh hưởng binding, chọn plan và lỗi chuyển kiểu |
-| Giá trị đại diện hoặc đặc điểm phân bố | Tham số hiếm/phổ biến có thể cần plan khác |
-| Vendor/driver/cấu hình liên quan | Cùng SQL có thể được xử lý khác |
-| Số hàng trả và thời gian ở từng tầng | Tách database với truyền dữ liệu và mapping |
+| Statement ID | Connects metrics to mapper and use case |
+| Final SQL and dynamic branch | Distinguishes query shapes |
+| Parameter count and types | Affects binding, plan choice, and type-conversion errors |
+| Representative values or distribution traits | Rare vs. common values can require different plans |
+| Relevant vendor/driver/configuration | Identical SQL can be processed differently |
+| Returned rows and per-layer timing | Separates database work from data transfer and mapping |
 
-Không log toàn bộ dữ liệu nhạy cảm chỉ để tiện chẩn đoán. Có thể ghi statement ID, loại nhánh, kích thước danh sách, khoảng thời gian và mẫu tham số đã được kiểm soát trong môi trường phân tích.
+Do not log raw sensitive data merely for diagnostic convenience. You can log statement IDs, branch types, list sizes, time ranges, and controlled parameter samples in analysis environments.
 
-## 9. Dùng BoundSql để kiểm tra SQL động đã được dựng
+## 9. Use BoundSql to inspect constructed dynamic SQL
 
-Trong một kiểm thử hoặc công cụ chẩn đoán nội bộ, có thể lấy SQL sau bước tạo `BoundSql`:
+In a test or internal diagnostic utility, you can obtain the SQL after `BoundSql` construction:
 
 ```java
 Configuration configuration = sqlSessionFactory.getConfiguration();
@@ -243,7 +243,7 @@ MappedStatement statement = configuration.getMappedStatement(
     "example.report.CustomerOrderReportMapper.findCustomerOrderSummary"
 );
 
-// parameters phải khớp tên và kiểu mà mapper/XML mong đợi.
+// parameters must match the names and types expected by mapper/XML.
 BoundSql boundSql = statement.getBoundSql(parameters);
 
 String sql = boundSql.getSql();
@@ -260,57 +260,57 @@ for (ParameterMapping mapping : mappings) {
 }
 ```
 
-Đoạn này phục vụ quan sát SQL và metadata, không phải một triển khai tự bind mọi tham số.
+This snippet is for inspecting SQL and metadata, not a full implementation that binds every parameter automatically.
 
-Những điểm cần nhớ:
+Points to remember:
 
-- `parameters` phải phù hợp cách đặt tên bằng `@Param`, đối tượng criteria hoặc cấu trúc mapper thực tế.
-- `foreach` và `bind` có thể tạo additional parameters trong `BoundSql`; chúng không nhất thiết là field trực tiếp trên đối tượng tham số gốc.
-- Một tham số null cần kiểu/TypeHandler phù hợp; chỉ nhìn giá trị không đủ tái hiện binding.
-- `MappedStatement.getBoundSql(...)` không tự chứng minh đây là SQL cuối sau mọi plugin biến đổi.
+- `parameters` must match `@Param` naming, criteria objects, or the actual mapper structure.
+- `foreach` and `bind` can generate additional parameters inside `BoundSql`; these are not necessarily direct fields on the root parameter object.
+- A null parameter needs an appropriate type/`TypeHandler`; looking at values alone is insufficient to reproduce binding.
+- `MappedStatement.getBoundSql(...)` does not prove it is the final SQL after all modifying plugins run.
 
-Nếu ứng dụng có plugin thay SQL, cần quan sát ở giai đoạn sau những phép thay đổi đó, hoặc tại ranh giới JDBC phù hợp. Một hook nằm trước plugin biến đổi vẫn có thể ghi SQL chưa phải SQL thực thi.
+If the application uses SQL-rewriting plugins, observe at a stage after those transformations, or at the appropriate JDBC boundary. A hook placed before rewriting plugins will still log SQL that is not what executes.
 
-## 10. Không tái tạo câu SQL bằng thay dấu hỏi tùy tiện
+## 10. Do not reconstruct SQL by blindly replacing question marks
 
-Log MyBatis thường tách SQL có `?` và thông tin tham số. Nối chúng thành một chuỗi literal có thể làm mất:
+MyBatis logs often separate SQL containing `?` from parameter details. Merging them into a literal string can lose:
 
-- Kiểu JDBC và TypeHandler thực tế.
-- Cách biểu diễn `NULL`, thời gian, Unicode, JSON hoặc dữ liệu nhị phân.
-- Thứ tự và giá trị additional parameters.
-- Ngữ nghĩa của dấu `?` nằm trong literal hoặc toán tử SQL của vendor.
+- Actual JDBC types and `TypeHandler` behavior.
+- Representations of `NULL`, timestamps, Unicode, JSON, or binary data.
+- Ordering and values of additional parameters.
+- Meanings of `?` inside string literals or vendor-specific SQL operators.
 
-Một script thay lần lượt mọi dấu hỏi bằng chuỗi có dấu nháy không phải cơ chế tái hiện đáng tin cậy.
+A script replacing every `?` sequentially with quoted strings is not a reliable reproduction method.
 
-Để phân tích, ưu tiên giữ SQL có placeholder cùng cơ chế bind và kiểu tham số tương ứng, hoặc dùng công cụ database quan sát statement thực tế. Khi buộc phải tạo script literal cho một môi trường thử nghiệm, cần chuyển đổi theo kiểu một cách có kiểm soát và thừa nhận rằng plan của literal có thể khác prepared statement trong ứng dụng.
+For analysis, prefer keeping parameterized SQL with matching bind mechanisms and parameter types, or using database tools to inspect the actual executed statements. When you must generate a literal script for a test environment, perform typed conversion carefully and recognize that a literal query's plan may differ from the application's prepared statement.
 
-## 11. EXPLAIN ước lượng và EXPLAIN ANALYZE trả lời khác nhau
+## 11. Estimated EXPLAIN and EXPLAIN ANALYZE answer different questions
 
-Với PostgreSQL, có thể bắt đầu bằng:
+In PostgreSQL, you can start with:
 
 ```sql
 EXPLAIN (FORMAT TEXT)
 SELECT ...;
 ```
 
-Kết quả mô tả plan và các ước lượng của optimizer. Nó hữu ích để xem dự kiến scan, join, sort và số hàng, nhưng không chứng minh thời gian thực tế.
+The output describes the plan and optimizer estimates. It helps inspect expected scans, joins, sorts, and row counts, but does not prove actual execution time.
 
-Để có thông tin thực thi:
+To obtain actual execution data:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
 SELECT ...;
 ```
 
-`ANALYZE` thực sự chạy statement để thu số liệu. Nó có thể đọc nhiều dữ liệu, giữ khóa hoặc gọi hàm có side effect. Với câu lệnh ghi, nó có thể thực hiện tác động ghi; không dùng tiền tố này như một thao tác chỉ xem vô hại.
+`ANALYZE` actually runs the statement to gather metrics. It can read large amounts of data, acquire locks, or invoke functions with side effects. For write statements, it executes the write; never treat this prefix as a harmless read-only preview.
 
-Ngay cả một giao dịch được rollback cũng không phải bảo đảm mọi tác động ra bên ngoài đều được đảo ngược, chẳng hạn side effect từ một cơ chế ngoài transaction database. Chọn môi trường và dữ liệu thử nghiệm phù hợp với câu lệnh đang phân tích.
+Even a rolled-back transaction does not guarantee every external effect is undone, such as side effects outside database transactions. Choose a test environment and dataset suited to the statement under analysis.
 
-Không thêm `EXPLAIN ANALYZE` vào đường request sản xuất như một phần xử lý thường xuyên. Đây là công cụ phân tích có chủ đích, cần tách khỏi luồng phục vụ người dùng.
+Do not place `EXPLAIN ANALYZE` in production request paths as regular processing. It is a deliberate analysis tool that must stay separated from user-serving flows.
 
-## 12. Tạo mapper chẩn đoán trong môi trường kiểm thử
+## 12. Create a diagnostic mapper in test environments
 
-Với query không bị plugin biến đổi theo cách đặc biệt, có thể tái sử dụng fragment để tạo một đường chẩn đoán ở cấu hình kiểm thử:
+For queries not altered by plugins in special ways, you can reuse a fragment to create a diagnostic path in test configuration:
 
 ```xml
 <select id="explainCustomerOrderSummary"
@@ -321,31 +321,31 @@ Với query không bị plugin biến đổi theo cách đặc biệt, có thể
 </select>
 ```
 
-Phương thức mapper tương ứng trả `List<String>` để đọc các dòng plan. Nó cần nhận cùng cấu trúc tham số như query dữ liệu.
+The corresponding mapper method returns `List<String>` to read plan lines. It must accept the same parameter structure as the data query.
 
-Cách này có lợi là SQL động và TypeHandler vẫn đi qua cơ chế MyBatis. Tuy nhiên, có các giới hạn:
+This approach keeps dynamic SQL and `TypeHandler` processing flowing through MyBatis. However, it has limitations:
 
-- Statement ID khác có thể làm bộ lọc plugin áp dụng khác.
-- SQL bắt đầu bằng `EXPLAIN` có thể được plugin phân tích/biến đổi khác SQL gốc.
-- Đường prepared statement cho câu EXPLAIN có thể không tái hiện mọi quyết định plan cache của statement ứng dụng.
-- Local cache và các cơ chế đo khác cần được kiểm soát để mỗi lượt phân tích thật sự đi xuống database như mong muốn.
+- A different statement ID may cause plugin filters to match differently.
+- SQL starting with `EXPLAIN` may be parsed/rewritten differently by plugins than the original SQL.
+- The prepared-statement path for an EXPLAIN statement may not reproduce all plan-cache decisions of the application statement.
+- Local caches and other mechanisms must be controlled so each analysis run actually hits the database as intended.
 
-Vì vậy, đây là công cụ cho phạm vi đã xác định, không phải bằng chứng tự động rằng mọi ứng dụng có plugin đều đang được đo đúng. Nếu nghi ngờ plan thực tế của ứng dụng khác, dùng khả năng quan sát phía database hoặc instrumentation thích hợp ở JDBC để nối được SQL, bind và đường thực thi thật.
+Thus, this is a scoped tool, not automatic proof that every plugin-enabled application is measured accurately. When suspecting the real application plan differs, use database-side observability or suitable JDBC instrumentation to correlate actual SQL, binds, and execution paths.
 
-Không công khai mapper chẩn đoán thành API cho client tự gửi tham số hoặc SQL.
+Never expose a diagnostic mapper as an API allowing clients to pass arbitrary parameters or SQL.
 
-## 13. Đọc plan theo luồng số hàng
+## 13. Read plans by following row flow
 
-Bắt đầu bằng các câu hỏi:
+Start with these questions:
 
-1. Database đọc những bảng/index nào?
-2. Điều kiện nào được dùng để định vị dữ liệu, điều kiện nào chỉ lọc sau khi đọc?
-3. Số hàng ước lượng và thực tế lệch ở đâu?
-4. Join có nhân số hàng ngoài dự kiến không?
-5. Sort hoặc aggregate xử lý bao nhiêu hàng và có tràn ra dữ liệu tạm không?
-6. Có node bị thực hiện lặp rất nhiều lần không?
+1. Which tables and indexes does the database read?
+2. Which predicates locate data directly, and which only filter after reading?
+3. Where do estimated and actual row counts diverge?
+4. Do joins multiply rows unexpectedly?
+5. How many rows do sorts or aggregates process, and do they spill to temporary storage?
+6. Is a node executed repeatedly a huge number of times?
 
-Ví dụ một đoạn plan minh họa, đã rút gọn và không đại diện một phép đo cụ thể:
+Illustrative simplified plan snippet, not representing a specific measurement:
 
 ```text
 Nested Loop
@@ -357,34 +357,34 @@ Nested Loop
        loops: 40000
 ```
 
-Điểm đáng chú ý không chỉ là có `Index Scan`. Tập đầu ra của nhánh đơn lớn hơn ước lượng nhiều, khiến nhánh trong bị lặp nhiều lần. Cần kiểm tra phân bố dữ liệu, điều kiện lọc, thống kê và lựa chọn join.
+What matters is not just seeing `Index Scan`. The output of the orders branch is much larger than estimated, causing the inner branch to loop 40,000 times. You should investigate data distribution, filter selectivity, statistics, and join choice.
 
-Trong plan PostgreSQL, nhiều giá trị `actual rows` và thời gian được trình bày theo một lần lặp khi `loops` lớn hơn 1. Tích `rows × loops` có thể giúp ước lượng lượng công việc, nhưng cần chú ý làm tròn và thông tin worker khi có thực thi song song.
+In PostgreSQL plans, many `actual rows` and timing numbers are reported per iteration when `loops` is greater than 1. The product `rows × loops` helps estimate total work, keeping rounding and parallel-worker details in mind.
 
-Không cộng thời gian của mọi node để ra tổng: thời gian node cha thường bao gồm công việc các node con. Đọc cấu trúc cây và chỉ số của từng giai đoạn thay vì cộng toàn bộ số trên màn hình.
+Do not sum times across every node to get a total: a parent node's time typically includes the work of its child nodes. Read the tree structure and stage metrics rather than summing every number on screen.
 
-## 14. Index scan không luôn tốt, sequential scan không luôn xấu
+## 14. Index scans are not always good; sequential scans are not always bad
 
-Sequential scan có thể phù hợp khi bảng nhỏ hoặc query cần phần lớn bảng. Một index scan có thể kém hiệu quả nếu phải truy cập rất nhiều hàng rải rác.
+A sequential scan can be appropriate when a table is small or a query needs most of the table. An index scan can be inefficient if it has to fetch large numbers of scattered rows.
 
-Một số dấu hiệu cần xem cùng nhau:
+Signals to evaluate together:
 
-| Dấu hiệu | Câu hỏi tiếp theo |
+| Signal | Follow-up question |
 |---|---|
-| Rất nhiều hàng bị loại sau scan | Điều kiện có thể được dùng để định vị sớm hơn không? |
-| Ước lượng lệch lớn với thực tế | Thống kê, phân bố hoặc tương quan cột có được phản ánh đủ không? |
-| Nested loop lặp rất nhiều | Đầu vào có lớn hơn dự kiến, index nhánh trong có phù hợp không? |
-| Sort/aggregate dùng dữ liệu tạm lớn | Tập đầu vào, khóa nhóm hoặc ngân sách tài nguyên có phù hợp không? |
-| Nhiều lần đọc/buffer access | Query đang đọc bao nhiêu trang để tạo bao nhiêu kết quả? |
-| LIMIT nhỏ nhưng công việc lớn | Có phải tổng hợp/sort phải xử lý tập lớn trước LIMIT không? |
+| Many rows discarded after scan | Can predicates locate rows earlier? |
+| Large gap between estimated and actual rows | Are statistics, data skew, or column correlations adequately represented? |
+| Nested loop repeats heavily | Is the outer input larger than expected, or is the inner index poorly suited? |
+| Sort/aggregate uses large temporary data | Are input size, grouping keys, or memory budgets appropriate? |
+| High buffer/page reads | How many pages is the query reading per result row produced? |
+| Small LIMIT yet heavy work | Must aggregation or sorting process a large set before LIMIT applies? |
 
-Trong `BUFFERS`, shared hit nghĩa là trang có sẵn ở buffer liên quan, không có nghĩa truy cập đó miễn phí. Shared read cũng không tự chứng minh mọi byte đều được đọc từ thiết bị lưu trữ vật lý vì còn có các tầng cache của hệ điều hành.
+In `BUFFERS`, a shared hit means the page was present in the relevant buffer, not that accessing it is free. Shared reads also do not prove every byte came from physical disk, since OS cache layers also exist.
 
-Các chỉ số là bằng chứng để đặt câu hỏi tiếp theo, không phải quy tắc “nhìn một node là biết phải thêm index”.
+Metrics are evidence for asking the next question, not a rule saying "see one node and immediately add an index."
 
-## 15. Phân tích index theo mẫu lọc và join thực tế
+## 15. Analyze indexes from real filter and join patterns
 
-Với ví dụ báo cáo, những hướng cần đánh giá có thể gồm:
+In the report example, candidate areas to evaluate include:
 
 ```text
 purchase_order:
@@ -394,129 +394,129 @@ order_item:
   tenant_id, order_id, product_id
 
 customer:
-  khóa duy nhất phù hợp cho tenant_id, id
+  appropriate unique key for tenant_id, id
 ```
 
-Đây chỉ là các nhóm cột cần xem xét, không phải bộ index tối ưu mặc định.
+These are column groups to evaluate, not a universally optimal default index set.
 
-Nếu `productId` rất chọn lọc và database chọn bắt đầu từ items, một thứ tự index khác có thể phù hợp hơn. Nếu hầu hết đơn đều PAID, độ chọn lọc của status khác với một hệ thống chỉ có ít đơn PAID.
+If `productId` is highly selective and the database chooses to drive from items, a different index order may fit better. If almost all orders are PAID, the selectivity of `status` differs from a system where few orders are PAID.
 
-Cần tính cả chi phí index đối với thao tác ghi, dung lượng và cập nhật thống kê. Không thêm nhiều index chỉ để mọi tổ hợp filter đều có một index trông giống câu SQL.
+Factor in index cost on writes, storage footprint, and statistics updates. Do not add indexes just so every filter combination has one matching the SQL text.
 
-Cách viết điều kiện cũng quan trọng. Ví dụ áp hàm hoặc ép kiểu lên cột có thể làm một index thông thường không được dùng theo cách mong đợi. Nhưng đổi cách viết phải giữ đúng nghĩa ngày giờ, null và kiểu dữ liệu, không chỉ nhằm làm plan xuất hiện tên index.
+How conditions are written also matters. Applying a function or cast to a column can prevent a standard index from being used as expected. Yet rewriting conditions must preserve exact date/time, null, and data-type semantics—not merely aim to make an index name appear in the plan.
 
-## 16. Tham số khác nhau có thể cần kế hoạch khác nhau
+## 16. Different parameters may require different plans
 
-Một plan chạy tốt với tenant nhỏ chưa chứng minh tốt với tenant có hàng triệu đơn. Một khoảng ngày hẹp khác khoảng cả năm; một sản phẩm hiếm khác một sản phẩm có mặt ở hầu hết đơn.
+A plan that performs well for a small tenant does not prove it works for a tenant with millions of orders. A narrow date range behaves differently from a full year; a rare product behaves differently from one present in almost every order.
 
-Chuẩn bị bộ tình huống đại diện:
+Prepare a representative scenario suite:
 
-| Trục | Ví dụ tình huống |
+| Axis | Scenario examples |
 |---|---|
-| Tenant | Nhỏ, lớn, phân bố lệch |
-| Khoảng thời gian | Hẹp, rộng, không có dữ liệu |
-| Sản phẩm | Không lọc, một ID hiếm, ID phổ biến, danh sách dài trong giới hạn hỗ trợ |
-| Ngưỡng tổng | Nhiều nhóm đạt, rất ít nhóm đạt, không nhóm nào đạt |
-| Kích thước trang | Nhỏ và lớn trong hợp đồng API |
-| Trạng thái cache | Lượt đầu và các lượt nóng theo phương pháp đo |
+| Tenant | Small, large, skewed distribution |
+| Time range | Narrow, wide, no matching data |
+| Product | Unfiltered, rare single ID, popular ID, long list within supported limits |
+| Total threshold | Many groups qualify, very few qualify, none qualify |
+| Page size | Small and large within API contract |
+| Cache state | Cold run and warm runs per measurement method |
 
-Không cần thử mọi tổ hợp nếu không có ý nghĩa, nhưng phải bao phủ những trường hợp có thể làm đổi độ chọn lọc hoặc lượng công việc đáng kể.
+You do not need every meaningless combination, but you must cover cases capable of shifting selectivity or workload substantially.
 
-Với prepared statement, database và driver có thể dùng cơ chế chuẩn bị/plan cache khác sau một số lần thực thi. Trong PostgreSQL, lựa chọn plan cho statement đã chuẩn bị có thể liên quan tới plan theo giá trị cụ thể hoặc plan dùng chung, tùy hoàn cảnh và cấu hình.
+With prepared statements, databases and drivers may switch preparation or plan-caching strategies after repeated executions. In PostgreSQL, plan selection for prepared statements can involve custom value-specific plans or generic plans depending on conditions and configuration.
 
-Vì vậy, dán SQL đã thay literal vào một client khác chỉ là một phần bằng chứng. Khi độ trễ thay đổi sau nhiều lần gọi hoặc khác nhau theo connection, cần xem cả kiểu bind, đường prepare và hành vi plan thực tế của driver/database.
+Therefore, pasting literal-substituted SQL into an external client provides only partial evidence. When latency shifts after multiple calls or varies by connection, inspect bind types, preparation paths, and actual driver/database plan behavior.
 
-## 17. So sánh trước/sau refactor bằng cả kết quả và công việc
+## 17. Compare before/after refactoring on both results and work
 
-Một quy trình refactor SQL có thể đi theo thứ tự:
+A SQL refactoring workflow can proceed in order:
 
-1. Ghi rõ nghĩa của query và dữ liệu kiểm thử có thể phân biệt lỗi.
-2. Lưu các tình huống tham số đại diện cùng môi trường.
-3. Đo query hiện tại và đọc plan.
-4. Thay một nhóm yếu tố có chủ đích: cấu trúc query, index hoặc thiết kế truy cập dữ liệu.
-5. Đối chiếu kết quả, số hàng và các giá trị tổng hợp.
-6. Đo lại theo cùng phương pháp và giải thích thay đổi trong plan.
+1. Document the query's semantics and create test data able to catch errors.
+2. Save representative parameter scenarios along with environment details.
+3. Measure the current query and inspect its plan.
+4. Change one intentional factor at a time: query structure, index, or data-access design.
+5. Compare results, row counts, and aggregated values.
+6. Re-measure with the same methodology and explain the plan differences.
 
-Không chỉ kiểm tra số dòng bằng nhau. Hai query cùng trả 20 khách nhưng có thể chọn khách khác, tính sai tổng hoặc đổi cách xử lý khách không có dữ liệu.
+Do not merely check that row counts match. Two queries returning 20 customers may select different customers, miscompute totals, or handle customers without data differently.
 
-Các thay đổi dễ làm đổi nghĩa gồm:
+Changes prone to altering semantics include:
 
-- Chuyển điều kiện của bảng bên phải từ `ON` sang `WHERE` trong `LEFT JOIN`.
-- Đặt `LIMIT` trước khi tổng hợp thay vì sau.
-- Join items rồi cộng tiền parent mà không xử lý fan-out.
-- Dùng `DISTINCT` để che hàng bị nhân nhưng làm mất các giá trị hợp lệ.
-- Đổi khoảng thời gian nửa mở thành so sánh ngày có quy tắc biên khác.
-- Di chuyển điều kiện qua các tầng tổng hợp mà không chứng minh tương đương.
+- Moving a right-table predicate from `ON` to `WHERE` in a `LEFT JOIN`.
+- Applying `LIMIT` before aggregation instead of after.
+- Joining items and summing parent amounts without handling fan-out.
+- Using `DISTINCT` to hide multiplied rows while dropping valid duplicate values.
+- Changing a half-open time range into date comparisons with different boundary rules.
+- Shifting predicates across aggregation levels without proving equivalence.
 
-Plan không cần giữ y hệt sau refactor; mục tiêu là cùng kết quả theo hợp đồng và chi phí phù hợp hơn hoặc mã dễ bảo trì hơn trong giới hạn đã chấp nhận.
+Plans do not have to remain identical after refactoring; the goal is identical contract results with better cost or more maintainable code within accepted limits.
 
-## 18. Đo thời gian ở đúng ranh giới
+## 18. Measure timing at the right boundaries
 
-Có thể phân biệt:
+You can distinguish:
 
 ```text
-Thời gian service
-  -> đợi connection
-  -> xử lý MyBatis/plugin và bind
-  -> database xử lý
-  -> truyền dữ liệu
-  -> ánh xạ kết quả
-  -> ghép/đổi DTO
+Service time
+  -> waiting for connection
+  -> MyBatis/plugin processing and binding
+  -> database execution
+  -> data transfer
+  -> result mapping
+  -> DTO assembly/conversion
 ```
 
-Thời gian thực thi do `EXPLAIN ANALYZE` báo không bao gồm toàn bộ đường service, truyền mọi dữ liệu kết quả tới ứng dụng và mapping Java như query bình thường. Nếu database nhanh nhưng request chậm, cần điều tra những phần còn lại.
+Execution time reported by `EXPLAIN ANALYZE` does not include the full service path, transferring all result payloads to the application, or Java mapping as in normal queries. If the database is fast while requests are slow, investigate the remaining stages.
 
-Ngược lại, cache MyBatis có thể làm một lời gọi rất nhanh mà không có SQL mới gửi xuống database. Để phân tích plan, phải biết lượt đang xem có thật sự thực thi JDBC hay không.
+Conversely, MyBatis caching can make a call very fast without sending new SQL to the database. To analyze a plan, verify whether the observed run actually executed JDBC.
 
-Với cursor, đo tới lúc đọc hết hoặc tới mốc tiêu thụ được hợp đồng quy định, không chỉ tới lúc mapper trả về cursor. Với kết quả lớn, chi phí chuyển đổi và bộ nhớ có thể vượt chi phí của việc dựng query.
+For cursors, measure through full consumption or the contract's defined milestone, not just until the mapper returns the cursor. For large results, conversion and memory costs can exceed query construction time.
 
-## 19. Khi SQL vẫn quá nặng dù đã tổ chức rõ
+## 19. When SQL remains too heavy despite clean organization
 
-Một query rõ ràng và có index phù hợp vẫn có thể phải tổng hợp lượng dữ liệu lớn. Khi đó cần xét lại yêu cầu hoặc cách cung cấp dữ liệu:
+A clean, well-indexed query may still have to aggregate huge volumes of data. When that happens, revisit requirements or delivery strategies:
 
-- Giới hạn hợp lý khoảng thời gian và những tổ hợp filter được hỗ trợ.
-- Tách nhu cầu danh sách tức thời với báo cáo/xuất dữ liệu lớn.
-- Dùng truy vấn theo lô hoặc xử lý nền khi hợp đồng cho phép.
-- Cân nhắc dữ liệu tổng hợp sẵn hoặc mô hình đọc chuyên biệt nếu tần suất và độ trễ yêu cầu biện minh được chi phí duy trì.
+- Bound supported time ranges and filter combinations sensibly.
+- Separate real-time list needs from heavy reporting or exports.
+- Use batch queries or background processing when the contract allows.
+- Consider pre-aggregated data or dedicated read models if call frequency and latency targets justify maintenance costs.
 
-Mỗi lựa chọn thêm vấn đề nhất quán, cập nhật và vận hành riêng. Không dùng cache hoặc bảng tổng hợp chỉ để che một query sai join hoặc thiếu điều kiện quyền.
+Each option introduces its own consistency, freshness, and operational trade-offs. Never use caches or summary tables merely to mask a query with broken joins or missing authorization filters.
 
-Nếu kết quả được tổng hợp sẵn, API cần diễn đạt độ mới của dữ liệu phù hợp. Người sử dụng không nên được dẫn tới hiểu rằng một báo cáo theo lịch cập nhật luôn phản ánh giao dịch vừa commit.
+If results are pre-aggregated, the API must express data freshness accurately. Users should not be led to assume a scheduled summary report always reflects transactions committed moments ago.
 
-## 20. Lưu bằng chứng đủ để tái hiện
+## 20. Record enough evidence for reproduction
 
-Một bản ghi phân tích gọn nên có:
+A concise analysis record should include:
 
-| Mục | Nội dung |
+| Item | Content |
 |---|---|
-| Use case và statement ID | Câu hỏi nghiệp vụ và vị trí trong mapper |
-| Phiên bản/cấu hình | Database, driver, MyBatis và extension ảnh hưởng SQL |
-| SQL và binding | SQL cuối, kiểu tham số và dữ liệu đại diện đã được kiểm soát |
-| Dữ liệu | Quy mô, phân bố và các giả định khóa/join |
-| Plan | Ước lượng hay actual, tùy chọn thu thập và tình trạng cache |
-| Chỉ số | Thời gian, số hàng, buffer, dữ liệu tạm và toàn luồng khi liên quan |
-| Thay đổi | Query/index/cấu hình đã đổi và lý do |
-| Đối chiếu | Kết quả đúng, trường hợp đã thử và giới hạn còn lại |
+| Use case and statement ID | Business question and mapper location |
+| Versions/Configuration | Database, driver, MyBatis, and extensions affecting SQL |
+| SQL and bindings | Final SQL, parameter types, and controlled representative data |
+| Data characteristics | Scale, distribution, and key/join assumptions |
+| Plan | Estimated vs. actual, collection options, and cache state |
+| Metrics | Time, row counts, buffers, temp data, and end-to-end flow where relevant |
+| Changes | Query/index/config modifications and rationale |
+| Verification | Correctness checks, tested scenarios, and remaining limits |
 
-Không lưu thông tin đăng nhập hoặc dump toàn bộ tham số nhạy cảm vào tài liệu phân tích. Dữ liệu mô phỏng có phân bố phù hợp hoặc bộ dữ liệu đã được xử lý có thể giúp tái hiện mà không mang nguyên dữ liệu người dùng vào báo cáo.
+Do not store credentials or dump full sensitive parameters into analysis documents. Synthetic data matching real distributions or sanitized datasets can reproduce issues without copying user data into reports.
 
-## 21. Chẩn đoán các tình huống hay gặp
+## 21. Diagnosing common scenarios
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| SQL trong XML nhanh khi chạy tay nhưng ứng dụng chậm | SQL cuối, kiểu bind, plugin, prepared plan, connection wait và mapping |
-| Chỉ một tenant rất chậm | Phân bố dữ liệu, độ chọn lọc và sai lệch ước lượng |
-| Count nhanh nhưng query dữ liệu chậm | Join, sort, cột lớn, lượng dữ liệu truyền và mapping |
-| Query trả ít hàng nhưng đọc rất nhiều | Tổng hợp/sort trước LIMIT, filter muộn hoặc access path chưa phù hợp |
-| Refactor CTE làm chậm | Plan thực tế, materialization/inline và khả năng đẩy điều kiện |
-| Bật filter sản phẩm làm tổng sai | Join nhân hàng thay vì điều kiện EXISTS theo nghĩa cần dùng |
-| EXPLAIN trong test khác đường ứng dụng | Statement ID, plugin, binding hoặc cơ chế prepare khác |
-| Chỉ chậm sau nhiều lượt gọi | Plan cache, trạng thái connection, tài nguyên tích lũy hoặc thay đổi tải |
+| XML SQL is fast manually but slow in the app | Final SQL, bind types, plugins, prepared plans, connection wait, and mapping |
+| Only one tenant is very slow | Data skew, selectivity, and estimation errors |
+| Count is fast but data query is slow | Joins, sorting, large columns, payload transfer, and mapping |
+| Query returns few rows yet reads heavily | Aggregating/sorting before LIMIT, late filtering, or poor access path |
+| CTE refactor made it slower | Actual plan, materialization/inlining, and predicate pushdown |
+| Enabling product filter breaks totals | Row-multiplying join instead of intended EXISTS predicate |
+| EXPLAIN in tests differs from app path | Different statement ID, plugins, bindings, or prepare mechanism |
+| Slows down only after repeated calls | Plan cache, connection state, accumulated resources, or load shift |
 
-Bắt đầu từ một tình huống cụ thể có statement ID và bộ tham số tái hiện được. Khi đã nối được mapper, SQL cuối, plan và kết quả, việc đổi tổ chức mã hoặc tối ưu index mới có căn cứ rõ ràng.
+Start from a concrete case with a statement ID and reproducible parameter set. Once you connect the mapper, final SQL, execution plan, and output, reorganizing code or tuning indexes rests on solid evidence.
 
-## 22. Nguyên tắc áp dụng
+## 22. Guiding principles
 
-Tổ chức SQL theo những tập dữ liệu có nghĩa và giữ fragment đủ lớn để nhìn được cấu trúc. Đặt tên projection, alias và tham số rõ để nối hợp đồng Java với kết quả SQL.
+Organize SQL into meaningful datasets and keep fragments large enough for structure to remain visible. Name projections, aliases, and parameters clearly to link Java contracts with SQL outputs.
 
-Khi kiểm tra hiệu năng, dùng đúng nhánh động, kiểu bind và những biến đổi cuối của ứng dụng. Đọc plan bằng luồng số hàng, số lần lặp và tài nguyên, đồng thời đối chiếu ngữ nghĩa trước/sau mọi refactor. SQL phức tạp trở nên kiểm soát được khi có thể giải thích nó trả gì, database làm gì và bằng chứng nào hỗ trợ quyết định thay đổi.
+When checking performance, use the application's actual dynamic branches, bind types, and final transformations. Read plans via row flow, loop counts, and resource usage, and validate semantics before and after every refactor. Complex SQL stays manageable when you can explain what it returns, what the database does, and what evidence supports every change.

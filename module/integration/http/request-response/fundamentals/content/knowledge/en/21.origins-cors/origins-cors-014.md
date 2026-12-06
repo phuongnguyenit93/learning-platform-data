@@ -1,17 +1,17 @@
-# Vì sao yêu cầu từ Java hoặc curl có thể chạy khi trình duyệt báo lỗi CORS
+# Why Java or curl Requests Succeed While Browsers Report CORS Errors
 
-> **Chương: Nguồn gốc và CORS**  
-> **Trọng tâm:** Cùng một API có thể trả HTTP `200 OK` cho `curl` hoặc chương trình Java, nhưng `fetch()` trên một trang web lại báo lỗi CORS. Muốn giải thích hiện tượng này, cần tách việc **máy chủ xử lý HTTP** khỏi việc **trình duyệt cho phép JavaScript đọc phản hồi**.
+> **Chapter: Origins and CORS**  
+> **Focus:** The same API can return HTTP `200 OK` to `curl` or a Java program, yet `fetch()` on a web page reports a CORS error. To explain this phenomenon, separate **the server processing HTTP** from **the browser allowing JavaScript to read the response**.
 
-## 1. Tình huống: API trả JSON nhưng trang web không đọc được
+## 1. Scenario: API returns JSON, yet the web page cannot read it
 
-Giả sử trang web chạy ở `https://app.example.test`, còn API ở `https://api.example.test`. Người phát triển kiểm tra trực tiếp:
+Suppose a web page runs at `https://app.example.test` and an API runs at `https://api.example.test`. A developer tests directly:
 
 ```bash
 curl -i https://api.example.test/v1/products
 ```
 
-Máy chủ trả về:
+The server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -20,7 +20,7 @@ Content-Type: application/json
 {"products":[{"id":1,"name":"Keyboard"}]}
 ```
 
-Tương tự, ứng dụng Java gọi được API bằng `HttpClient`:
+Similarly, a Java application calls the API with `HttpClient`:
 
 ```java
 import java.net.URI;
@@ -45,7 +45,7 @@ public class ApiClient {
 }
 ```
 
-Nhưng đoạn mã chạy **trong trang web** lại thất bại:
+Yet code running **inside a web page** fails:
 
 ```javascript
 fetch("https://api.example.test/v1/products")
@@ -54,7 +54,7 @@ fetch("https://api.example.test/v1/products")
   .catch(console.error);
 ```
 
-Console có thể hiển thị thông báo tương tự:
+The console may show a message like:
 
 ```text
 Access to fetch at 'https://api.example.test/v1/products'
@@ -62,46 +62,46 @@ from origin 'https://app.example.test' has been blocked by CORS policy:
 No 'Access-Control-Allow-Origin' header is present...
 ```
 
-Không có mâu thuẫn: máy chủ **đã có thể xử lý và trả phản hồi HTTP**; trình duyệt **không cho mã JavaScript ở nguồn gốc khác đọc phản hồi ấy** vì máy chủ chưa cho phép qua CORS. Thông báo lỗi trong console là biểu hiện của chính sách bảo mật phía trình duyệt, không tự nó chứng minh máy chủ đã trả `4xx` hay API ngừng hoạt động.
+There is no contradiction: the server **was able to process and return an HTTP response**; the browser **prevented JavaScript on a different origin from reading that response** because the server had not granted permission via CORS. The console error message is an expression of browser-side security policy, and does not by itself prove the server returned `4xx` or that the API went down.
 
-## 2. Origin và chính sách cùng nguồn gốc
+## 2. Origin and the Same-Origin Policy
 
-Một **origin** (nguồn gốc) được xác định bởi bộ ba **scheme + hostname + port** của URL. Đường dẫn và query string không nằm trong bộ ba này.
+An **origin** is defined by the URL's **scheme + hostname + port** tuple. Path and query string are not part of this tuple.
 
-| Trang đang mở | URL được gọi | Cùng origin? | Lý do |
+| Currently open page | Target URL | Same origin? | Reason |
 |---|---|---|---|
-| `https://app.example.test` | `https://app.example.test/api` | Có | Cùng scheme, host, cổng mặc định `443` |
-| `https://app.example.test` | `https://api.example.test/data` | Không | Khác hostname |
-| `https://app.example.test` | `http://app.example.test/data` | Không | Khác scheme `https`/`http` |
-| `http://localhost:3000` | `http://localhost:8080/api` | Không | Khác cổng `3000`/`8080` |
-| `https://app.example.test/a` | `https://app.example.test/b?x=1` | Có | Chỉ khác path/query |
+| `https://app.example.test` | `https://app.example.test/api` | Yes | Same scheme, host, default port `443` |
+| `https://app.example.test` | `https://api.example.test/data` | No | Different hostname |
+| `https://app.example.test` | `http://app.example.test/data` | No | Different scheme `https`/`http` |
+| `http://localhost:3000` | `http://localhost:8080/api` | No | Different port `3000`/`8080` |
+| `https://app.example.test/a` | `https://app.example.test/b?x=1` | Yes | Only path/query differ |
 
-Trình duyệt áp dụng **Same-Origin Policy (SOP)** để hạn chế một tài liệu hoặc script ở origin A truy cập dữ liệu từ origin B. Nếu không có cơ chế kiểm soát, trang độc hại có thể lợi dụng phiên đăng nhập của người dùng để đọc dữ liệu nhạy cảm từ các trang khác.
+Browsers enforce the **Same-Origin Policy (SOP)** to restrict a document or script on origin A from accessing data from origin B. Without access controls, a malicious page could exploit a user's active login session to read sensitive data from other sites.
 
-**Cross-Origin Resource Sharing (CORS)** là cơ chế dùng các HTTP header để máy chủ thông báo cho trình duyệt **origin nào được phép đọc phản hồi qua những API trình duyệt như `fetch()` và `XMLHttpRequest`**. CORS không thay thế HTTP, cũng không phải cơ chế xác thực người dùng.
+**Cross-Origin Resource Sharing (CORS)** is a mechanism using HTTP headers for the server to inform the browser **which origins are permitted to read responses via browser APIs such as `fetch()` and `XMLHttpRequest`**. CORS does not replace HTTP, nor is it a user authentication mechanism.
 
-Điểm cốt lõi:
+Key points:
 
-- `curl` là HTTP client dòng lệnh; `HttpClient` của Java là HTTP client phía ứng dụng. Hai client này **không tự áp dụng CORS của trình duyệt**. Chúng có thể gửi yêu cầu và đọc phản hồi mà máy chủ cho phép trả về.
-- JavaScript chạy trên trang web bị ràng buộc bởi chính sách của **trình duyệt**. JavaScript gọi `fetch()` có thể nhận lỗi CORS dù yêu cầu đã đến server và server đã trả dữ liệu.
-- Máy chủ vẫn có thể từ chối bất kỳ client nào bằng xác thực, phân quyền, firewall, giới hạn tốc độ hoặc quy tắc nghiệp vụ. Không bị CORS chặn **không** đồng nghĩa được phép truy cập mọi tài nguyên.
+- `curl` is a command-line HTTP client; Java's `HttpClient` is an application-side HTTP client. Neither client **enforces browser CORS**. They can send requests and read whatever responses the server chooses to return.
+- JavaScript running on a web page is bound by **browser** policies. JavaScript calling `fetch()` can receive a CORS error even when the request reached the server and the server returned data.
+- The server can still reject any client through authentication, authorization, firewalls, rate limiting, or business rules. Not being blocked by CORS **does not** mean permission to access all resources.
 
 ```mermaid
 flowchart TD
-    A[JavaScript trên app.example.test] --> B[Trình duyệt gửi yêu cầu HTTP]
-    B --> C[API tại api.example.test]
-    C --> D[Phản hồi HTTP và các CORS header]
-    D --> E{Trình duyệt kiểm tra CORS}
-    E -->|Hợp lệ| F[JavaScript đọc status, header, body được phép]
-    E -->|Không hợp lệ| G[JavaScript bị chặn đọc phản hồi]
-    H[curl hoặc Java HttpClient] --> I[API trả phản hồi theo quy tắc HTTP và server]
+    A[JavaScript on app.example.test] --> B[Browser sends HTTP request]
+    B --> C[API at api.example.test]
+    C --> D[HTTP response and CORS headers]
+    D --> E{Browser checks CORS}
+    E -->|Valid| F[JavaScript reads allowed status, headers, body]
+    E -->|Invalid| G[JavaScript blocked from reading response]
+    H[curl or Java HttpClient] --> I[API returns response per HTTP and server rules]
 ```
 
-Một lưu ý quan trọng: CORS chủ yếu kiểm soát quyền **đọc kết quả từ JavaScript**. Nó không chặn mọi yêu cầu khác origin. Chẳng hạn, biểu mẫu HTML hoặc một số tài nguyên như ảnh có thể được trình duyệt gửi/tải theo cơ chế riêng, nhưng khả năng truy cập nội dung từ JavaScript vẫn bị giới hạn.
+One important note: CORS primarily controls permission to **read results from JavaScript**. It does not block all cross-origin requests. For example, HTML forms or certain resources like images can be submitted/loaded by the browser under their own rules, while access to content from JavaScript remains restricted.
 
-## 3. Phản hồi HTTP thành công vẫn có thể bị chặn đọc
+## 3. Successful HTTP responses can still be blocked from reading
 
-Với yêu cầu `GET` đơn giản ở phần đầu, trình duyệt thường gửi một request tương tự:
+For the plain `GET` request at the beginning, the browser typically sends a request like:
 
 ```http
 GET /v1/products HTTP/1.1
@@ -110,11 +110,11 @@ Origin: https://app.example.test
 Accept: */*
 ```
 
-`Origin` cho biết nguồn gốc của ngữ cảnh khởi tạo request. Trình duyệt tự quản lý header này; mã JavaScript thông thường không thể tự gán giá trị `Origin` bằng `fetch()`.
+`Origin` indicates the origin of the request-initiating context. The browser manages this header automatically; ordinary JavaScript cannot arbitrarily assign `Origin` via `fetch()`.
 
-Nếu API trả `200 OK` và JSON nhưng **không** có header CORS phù hợp, trình duyệt không cung cấp body cho mã JavaScript gọi `fetch()`. Với request thuộc loại không cần preflight, request **vẫn có thể đã được gửi đầy đủ tới server**, kể cả khi JavaScript nhận lỗi.
+If the API returns `200 OK` and JSON **without** an appropriate CORS header, the browser does not pass the body to the JavaScript calling `fetch()`. For requests that do not require preflight, the request **may still have been sent completely to the server**, even when JavaScript receives an error.
 
-Khi API muốn cho phép trang `https://app.example.test`, phản hồi có thể là:
+When the API wants to permit `https://app.example.test`, the response can be:
 
 ```http
 HTTP/1.1 200 OK
@@ -125,40 +125,40 @@ Vary: Origin
 {"products":[{"id":1,"name":"Keyboard"}]}
 ```
 
-Lúc này trình duyệt kiểm tra `Access-Control-Allow-Origin`, thấy origin phù hợp rồi cho `fetch()` đọc phản hồi (giả sử không vướng chính sách bảo mật khác). Header `Vary: Origin` cần thiết khi server thay đổi giá trị cho phép theo `Origin`, để cache trung gian không dùng nhầm phản hồi giữa các origin.
+At this point the browser inspects `Access-Control-Allow-Origin`, finds the origin matches, and lets `fetch()` read the response (assuming no other security policy intervenes). The `Vary: Origin` header is necessary when the server varies the allowed value by `Origin`, so intermediary caches do not serve the wrong response across origins.
 
-### Ba tầng kết quả cần phân biệt
+### Three outcome layers to distinguish
 
-| Tầng | Câu hỏi | Ví dụ kết quả |
+| Layer | Question | Example outcomes |
 |---|---|---|
-| Mạng và giao thức | Có kết nối, TLS và trao đổi HTTP được không? | Kết nối thành công; hoặc DNS/TLS/timeout lỗi |
-| Xử lý ở máy chủ | API quyết định status và body nào? | `200`, `401`, `403`, `500`; JSON hoặc HTML |
-| Quyền đọc trong trình duyệt | SOP/CORS có cho JavaScript thấy phản hồi không? | Đọc được `Response`; hoặc `fetch()` bị từ chối với lỗi CORS |
+| Network and protocol | Can connectivity, TLS, and HTTP exchange occur? | Connection succeeded; or DNS/TLS/timeout error |
+| Server processing | Which status and body did the API decide? | `200`, `401`, `403`, `500`; JSON or HTML |
+| Browser read permission | Does SOP/CORS let JavaScript see the response? | Readable `Response`; or `fetch()` rejected with a CORS error |
 
-Ví dụ, API trả `401 Unauthorized` nhưng quên CORS header trên nhánh lỗi. `curl` sẽ nhìn thấy `401`; trình duyệt có thể chỉ báo CORS và JavaScript không đọc được status/body chi tiết. Ngược lại, nếu CORS hợp lệ, `fetch()` **không tự reject vì HTTP `401`/`500`**: mã ứng dụng phải kiểm tra `response.ok` hoặc `response.status`.
+For example, the API returns `401 Unauthorized` yet omits CORS headers on the error branch. `curl` sees `401` clearly; the browser may report only CORS and JavaScript cannot read the detailed status/body. Conversely, if CORS is valid, `fetch()` **does not automatically reject on HTTP `401`/`500`**: application code must inspect `response.ok` or `response.status`.
 
 ```javascript
 async function loadProducts() {
   try {
     const response = await fetch("https://api.example.test/v1/products");
     if (!response.ok) {
-      throw new Error(`API trả HTTP ${response.status}`);
+      throw new Error(`API returned HTTP ${response.status}`);
     }
     return await response.json();
   } catch (error) {
-    // Có thể do mạng, CORS hoặc lỗi ứng dụng được ném ở trên.
+    // Could be network, CORS, or the application error thrown above.
     console.error(error);
   }
 }
 ```
 
-## 4. Vì sao có lúc trình duyệt gửi OPTIONS trước?
+## 4. Why does the browser sometimes send OPTIONS first?
 
-Không phải mọi cross-origin request đều có preflight. Trình duyệt quyết định có cần kiểm tra trước hay không dựa trên **method, header và một số điều kiện của request**. Thuật ngữ thường gặp là *simple request* (request đáp ứng các điều kiện CORS-safelisted), dù đặc tả định nghĩa bằng tập điều kiện cụ thể.
+Not every cross-origin request has a preflight. The browser decides whether a pre-check is needed based on **method, headers, and certain request conditions**. A common term is *simple request* (a request meeting CORS-safelisted conditions), though the specification defines it via a concrete set of rules.
 
-Một `GET` thông thường, không kèm header tự đặt ngoài danh sách an toàn, thường **không có preflight**. `HEAD` và `POST` cũng có thể không cần preflight nếu đáp ứng các điều kiện, chẳng hạn `POST` dùng `Content-Type: application/x-www-form-urlencoded`, `multipart/form-data` hoặc `text/plain` và không có header ngoài danh sách an toàn. `POST` dùng JSON (`Content-Type: application/json`), request có `Authorization`, hoặc dùng `PUT`, `PATCH`, `DELETE` thường **cần preflight**.
+An ordinary `GET` without custom headers outside the safelist usually **has no preflight**. `HEAD` and `POST` can also skip preflight if they meet the conditions, such as `POST` using `Content-Type: application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain` without non-safelisted headers. `POST` using JSON (`Content-Type: application/json`), requests with `Authorization`, or requests using `PUT`, `PATCH`, or `DELETE` typically **require preflight**.
 
-Ví dụ, trang web gửi:
+For example, the web page sends:
 
 ```javascript
 fetch("https://api.example.test/v1/orders", {
@@ -171,7 +171,7 @@ fetch("https://api.example.test/v1/orders", {
 });
 ```
 
-Trước khi gửi `POST` thật, trình duyệt có thể gửi:
+Before sending the real `POST`, the browser may send:
 
 ```http
 OPTIONS /v1/orders HTTP/1.1
@@ -181,7 +181,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Server trả một phản hồi preflight chấp thuận:
+The server returns an approving preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -192,41 +192,41 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-Khi kiểm tra preflight thành công, trình duyệt mới gửi `POST` thực tế. **Phản hồi của `POST` vẫn phải có `Access-Control-Allow-Origin` hợp lệ**; thành công ở bước `OPTIONS` không tự động cấp quyền đọc mọi phản hồi sau đó.
+Once the preflight check succeeds, the browser sends the actual `POST`. **The `POST` response must still contain a valid `Access-Control-Allow-Origin`**; succeeding at the `OPTIONS` step does not automatically grant permission to read subsequent responses.
 
 ```mermaid
 sequenceDiagram
     participant JS as JavaScript (app.example.test)
-    participant B as Trình duyệt
+    participant B as Browser
     participant API as API (api.example.test)
     JS->>B: fetch POST JSON + Authorization
     B->>API: OPTIONS + Origin + Access-Control-Request-*
     API-->>B: 204 + Access-Control-Allow-*
-    alt Preflight được chấp thuận
+    alt Preflight approved
         B->>API: POST + Origin + JSON
         API-->>B: HTTP response + CORS headers
-        B-->>JS: Response nếu CORS của response hợp lệ
-    else Preflight không được chấp thuận
-        B-->>JS: Lỗi CORS (không gửi POST thực tế)
+        B-->>JS: Response if response CORS is valid
+    else Preflight not approved
+        B-->>JS: CORS error (actual POST not sent)
     end
 ```
 
-Nếu server trả `404`, `403`, chuyển hướng không được hỗ trợ trong ngữ cảnh cụ thể, hoặc thiếu các header cần thiết khi xử lý `OPTIONS`, trình duyệt sẽ không gửi request thực tế theo luồng preflight thất bại. Đây là nguyên nhân phổ biến của tình huống **`curl -X POST` hoặc Java POST thành công, nhưng browser POST thất bại**: hai HTTP client kia không tự động thực hiện và đánh giá bước preflight như trình duyệt.
+If the server returns `404`, `403`, an unsupported redirect in that context, or omits required headers when handling `OPTIONS`, the browser will not send the actual request under the failed-preflight flow. This is a common cause of **`curl -X POST` or Java POST succeeding while browser POST fails**: those two HTTP clients do not automatically run and evaluate a preflight step like a browser.
 
-`Access-Control-Max-Age` cho trình duyệt cache kết quả preflight trong một khoảng thời gian, tùy giới hạn của trình duyệt. Vì thế không thấy `OPTIONS` ở mọi lần gọi không chứng minh preflight chưa từng xảy ra.
+`Access-Control-Max-Age` lets the browser cache the preflight result for a period of time, subject to browser limits. Hence not seeing `OPTIONS` on every call does not prove preflight never occurred.
 
-## 5. Dùng curl để kiểm tra CORS đúng cách
+## 5. Using curl to inspect CORS properly
 
-Lệnh `curl` mặc định không cần gửi `Origin` và không thực thi quyết định chặn đọc của trình duyệt. Ta có thể **chủ động gửi `Origin` để kiểm tra server trả header gì**, nhưng `curl` vẫn hiển thị phản hồi dù cấu hình CORS sai.
+The `curl` command does not send `Origin` by default and does not enforce browser read-blocking decisions. You can **intentionally send `Origin` to inspect which headers the server returns**, yet `curl` will still display the response even when CORS configuration is wrong.
 
-Kiểm tra phản hồi của yêu cầu thực tế:
+Checking the actual request response:
 
 ```bash
 curl -i 'https://api.example.test/v1/products' \
   -H 'Origin: https://app.example.test'
 ```
 
-Mô phỏng **nội dung HTTP của preflight** (không mô phỏng việc browser tự chặn):
+Simulating the **HTTP contents of a preflight** (not simulating browser blocking):
 
 ```bash
 curl -i -X OPTIONS 'https://api.example.test/v1/orders' \
@@ -235,25 +235,25 @@ curl -i -X OPTIONS 'https://api.example.test/v1/orders' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ```
 
-Khi đọc kết quả, đối chiếu:
+When reading the output, cross-check:
 
-| Header phản hồi | Vai trò |
+| Response header | Role |
 |---|---|
-| `Access-Control-Allow-Origin` | Cho phép origin cụ thể, hoặc `*` khi điều kiện áp dụng cho phép |
-| `Access-Control-Allow-Methods` | Các method được cho phép trong **kiểm tra preflight** |
-| `Access-Control-Allow-Headers` | Các request header được cho phép trong **kiểm tra preflight** |
-| `Access-Control-Allow-Credentials` | Cho phép browser cung cấp phản hồi cho request dùng chế độ credentials `include` khi các điều kiện CORS khác đáp ứng |
-| `Access-Control-Max-Age` | Gợi ý thời hạn cache kết quả preflight |
-| `Access-Control-Expose-Headers` | Cho phép JavaScript đọc thêm các **response header** không thuộc danh sách CORS-safelisted |
-| `Vary: Origin` | Giữ đúng biến thể phản hồi theo origin qua HTTP cache |
+| `Access-Control-Allow-Origin` | Allows a specific origin, or `*` when applicable conditions permit |
+| `Access-Control-Allow-Methods` | Methods permitted in **preflight checks** |
+| `Access-Control-Allow-Headers` | Request headers permitted in **preflight checks** |
+| `Access-Control-Allow-Credentials` | Allows the browser to expose the response for `credentials: "include"` requests when other CORS conditions hold |
+| `Access-Control-Max-Age` | Suggested duration to cache preflight results |
+| `Access-Control-Expose-Headers` | Lets JavaScript read additional **response headers** outside the CORS-safelisted list |
+| `Vary: Origin` | Preserves per-origin response variants across HTTP caches |
 
-Đừng nhầm `Access-Control-Allow-Headers` với `Access-Control-Expose-Headers`: cái đầu quyết định **request header nào có thể được gửi** sau preflight; cái sau quyết định **response header nào JavaScript có thể đọc**. Ví dụ, muốn JavaScript đọc header phản hồi `X-Request-Id`, server có thể thêm `Access-Control-Expose-Headers: X-Request-Id`.
+Do not confuse `Access-Control-Allow-Headers` with `Access-Control-Expose-Headers`: the former determines **which request headers can be sent** after preflight; the latter determines **which response headers JavaScript can read**. For example, if JavaScript needs to read the `X-Request-Id` response header, the server can add `Access-Control-Expose-Headers: X-Request-Id`.
 
-Kết quả `curl` là bằng chứng về **phản hồi HTTP của server** cho một bộ request header cụ thể, chưa phải bằng chứng cuối cùng rằng trình duyệt sẽ chấp thuận request. Muốn xác nhận từ đầu đến cuối, vẫn cần chạy `fetch()` trong một trang web có origin đúng và xem DevTools.
+`curl` output is evidence of **the server's HTTP response** for a specific set of request headers, not final proof that the browser will accept the request. To verify end-to-end, you still need to run `fetch()` on a web page with the right origin and inspect DevTools.
 
-## 6. Credentials: cookie và Authorization tạo thêm điều kiện
+## 6. Credentials: cookies and Authorization add extra requirements
 
-Trường hợp cần gửi cookie hoặc thông tin xác thực do trình duyệt quản lý, frontend có thể dùng:
+When needing to send cookies or browser-managed credentials, the frontend can use:
 
 ```javascript
 fetch("https://api.example.test/v1/account", {
@@ -261,7 +261,7 @@ fetch("https://api.example.test/v1/account", {
 });
 ```
 
-Với một cross-origin request ở chế độ `credentials: "include"`, để JavaScript đọc phản hồi, server cần gửi **origin cụ thể** và cho phép credentials:
+For a cross-origin request in `credentials: "include"` mode, for JavaScript to read the response, the server must send a **specific origin** and permit credentials:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -269,93 +269,93 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không thể dùng cặp sau để cấp quyền cho request ở chế độ `include`:
+You cannot use the following pair to grant access for a request in `include` mode:
 
 ```http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ```
 
-Wildcard `*` không hợp lệ trong trường hợp này. Nếu server có nhiều origin hợp lệ, nó nên kiểm tra origin trong **danh sách cho phép**, trả lại **đúng một origin phù hợp** và thêm `Vary: Origin`; tuyệt đối không phản chiếu vô điều kiện mọi giá trị `Origin` được gửi tới.
+Wildcard `*` is invalid in this case. If the server has multiple valid origins, it should validate the origin against an **allowlist**, return **the single matching origin**, and add `Vary: Origin`; never blindly reflect every incoming `Origin` value.
 
-Ngoài CORS, cookie còn tuân theo quy định cookie và chính sách quyền riêng tư của trình duyệt. `credentials: "include"` không bảo đảm cookie sẽ được gửi: còn phụ thuộc domain, path, `Secure`, `SameSite` và chính sách cookie bên thứ ba. Hai khái niệm **cross-origin** và **cross-site** cũng khác nhau; khác cổng đã là cross-origin, nhưng chưa chắc là cross-site.
+Beyond CORS, cookies also follow cookie rules and browser privacy policies. `credentials: "include"` does not guarantee cookies will be sent: it also depends on domain, path, `Secure`, `SameSite`, and third-party cookie policies. The concepts **cross-origin** and **cross-site** also differ; different ports are already cross-origin, yet not necessarily cross-site.
 
-Header `Authorization` do JavaScript gắn vào request thường khiến trình duyệt thực hiện preflight; server phải cho phép `authorization` trong `Access-Control-Allow-Headers` nếu muốn chấp thuận request đó. Header `Access-Control-Allow-Credentials` không phải là sự thay thế cho xác thực hoặc phân quyền ở server.
+An `Authorization` header attached by JavaScript to a request typically causes the browser to run a preflight; the server must allow `authorization` in `Access-Control-Allow-Headers` if it wants to accept that request. The `Access-Control-Allow-Credentials` header is not a substitute for server-side authentication or authorization.
 
-## 7. Bảng chẩn đoán nhanh: cùng API, ba loại client
+## 7. Quick diagnostic matrix: same API, three client types
 
-| Tình huống | `curl`/Java HTTP client | `fetch()` trên origin khác |
+| Scenario | `curl`/Java HTTP client | `fetch()` on another origin |
 |---|---|---|
-| `GET` trả `200` nhưng thiếu `Access-Control-Allow-Origin` | Đọc được `200` và body | Request thường đã được gửi, nhưng JavaScript không đọc được body |
-| `GET` trả `401` nhưng thiếu CORS header | Thấy rõ `401` | Có thể chỉ thấy lỗi CORS, không lấy được status `401` |
-| `POST` JSON, preflight `OPTIONS` bị từ chối | Gửi `POST` trực tiếp nếu tự lập trình như vậy | Không gửi `POST` thực tế sau preflight thất bại |
-| CORS hợp lệ, API trả `403` | Thấy `403` | Đọc được `Response.status === 403`; vẫn không được cấp quyền truy cập |
-| CORS hợp lệ, API trả `200` | Đọc phản hồi | Đọc phản hồi, nếu không vướng kiểm tra khác |
+| `GET` returns `200` but lacks `Access-Control-Allow-Origin` | Reads `200` and body | Request was likely sent, yet JavaScript cannot read the body |
+| `GET` returns `401` but lacks CORS headers | Clearly sees `401` | May see only a CORS error, unable to obtain status `401` |
+| `POST` JSON, preflight `OPTIONS` rejected | Sends `POST` directly if coded that way | Does not send actual `POST` after failed preflight |
+| Valid CORS, API returns `403` | Sees `403` | Reads `Response.status === 403`; still not granted access |
+| Valid CORS, API returns `200` | Reads response | Reads response, unless blocked by other checks |
 
-Một số cách xử lý sai thường gặp:
+Common flawed workarounds:
 
-- **Đặt `Access-Control-Allow-Origin` vào request từ frontend:** đây là **response header do server trả**; frontend tự thêm không cấp quyền cho nó và thường còn tạo preflight ngoài ý muốn.
-- **Dùng `fetch(..., { mode: "no-cors" })` để “sửa” lỗi:** cách này tạo phản hồi **opaque** trong các trường hợp áp dụng, khiến JavaScript không đọc được status, header hoặc body cần dùng. Nó không giải quyết nhu cầu gọi API để lấy JSON.
-- **Tắt bảo mật trình duyệt hoặc cài extension để bỏ CORS:** che giấu sai cấu hình và không giải quyết lỗi trong môi trường người dùng thực.
-- **Thấy API chạy bằng `curl` là kết luận server đã cấu hình CORS đúng:** `curl` không đánh giá chính sách này; phải kiểm tra request `Origin`, preflight và header trên phản hồi thực tế.
+- **Putting `Access-Control-Allow-Origin` on the request from the frontend:** this is a **response header returned by the server**; the frontend adding it grants no permission and often triggers an unintended preflight.
+- **Using `fetch(..., { mode: "no-cors" })` to "fix" the error:** this produces an **opaque** response where applicable, preventing JavaScript from reading the needed status, headers, or body. It does not solve calling an API to get JSON.
+- **Disabling browser security or installing an extension to bypass CORS:** hides misconfiguration and does not fix errors in real user environments.
+- **Concluding the server's CORS is right just because `curl` works:** `curl` does not evaluate this policy; you must inspect the request `Origin`, preflight, and headers on the actual response.
 
-## 8. Quy trình điều tra lỗi CORS trên dự án thực tế
+## 8. Workflow for investigating CORS errors in real projects
 
-1. **Xác định hai origin.** Ghi lại chính xác scheme, hostname, port của trang và API. Ví dụ `http://localhost:5173` gọi `http://localhost:8080` là cross-origin dù cùng máy.
-2. **Mở DevTools → Network và Console.** Xem request nào bị lỗi, URL có redirect không, status mạng/HTTP nào hiển thị, có `OPTIONS` trước request chính hay không.
-3. **Kiểm tra `Origin` ở request và `Access-Control-Allow-Origin` ở response.** Header phải phù hợp. Với credentials `include`, kiểm tra thêm `Access-Control-Allow-Credentials: true` và bảo đảm không trả `*`.
-4. **Nếu có preflight, kiểm tra riêng `OPTIONS`.** Đối chiếu `Access-Control-Request-Method` và `Access-Control-Request-Headers` với `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers`. Middleware xác thực, gateway, reverse proxy hoặc route xử lý OPTIONS có thể gây lỗi trước khi request thật được gửi.
-5. **Kiểm tra cả phản hồi của request thật và các nhánh lỗi.** CORS header có thể đúng ở `200` nhưng thiếu ở `401`, `403`, `500` hoặc response do proxy tạo. Cấu hình CORS cần áp dụng nhất quán cho những phản hồi mà frontend phải xử lý.
-6. **Đối chiếu bằng `curl` với bộ header phù hợp.** Kiểm tra header và status HTTP. Nếu cần, thử cả OPTIONS và method thực tế để khoanh vùng tầng server; sau đó xác nhận lại bằng browser.
-7. **Phân biệt CORS với lỗi khác.** DNS, TLS, mất kết nối, mixed content (trang HTTPS gọi tài nguyên HTTP bị chặn), Content Security Policy, redirect hoặc cookie bị chặn đều có thể khiến `fetch()` không thành công. Đọc thông báo Console và Network để xác định nguyên nhân thay vì gắn nhãn CORS cho mọi `TypeError: Failed to fetch`.
+1. **Identify both origins.** Note the exact scheme, hostname, and port of the page and API. For instance, `http://localhost:5173` calling `http://localhost:8080` is cross-origin despite being on the same machine.
+2. **Open DevTools → Network and Console.** See which request failed, whether the URL redirected, which network/HTTP status appears, and whether `OPTIONS` preceded the main request.
+3. **Check `Origin` on the request and `Access-Control-Allow-Origin` on the response.** The header must match. With `credentials: "include"`, also check `Access-Control-Allow-Credentials: true` and ensure `*` is not returned.
+4. **If preflight occurred, inspect `OPTIONS` separately.** Compare `Access-Control-Request-Method` and `Access-Control-Request-Headers` with `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers`. Authentication middleware, gateways, reverse proxies, or OPTIONS routing can fail before the real request is sent.
+5. **Check both the real request's response and error branches.** CORS headers might be right on `200` yet missing on `401`, `403`, `500`, or proxy-generated responses. CORS configuration must apply consistently to responses the frontend must handle.
+6. **Cross-check using `curl` with matching headers.** Inspect HTTP headers and status. If needed, test both `OPTIONS` and the actual method to isolate the server layer; then re-verify in the browser.
+7. **Distinguish CORS from other errors.** DNS, TLS, dropped connections, mixed content (an HTTPS page calling a blocked HTTP resource), Content Security Policy, redirects, or blocked cookies can all cause `fetch()` to fail. Read Console and Network messages to pinpoint the cause instead of labeling every `TypeError: Failed to fetch` as CORS.
 
-Ở phía server, nguyên tắc cấu hình là: nhận diện origin tin cậy, xử lý preflight khi cần, cấp đúng CORS header cho response thực tế và không mở rộng quyền tùy tiện. Một phép kiểm tra origin ở mức ý tưởng:
+On the server side, the configuration principle is: recognize trusted origins, handle preflight when needed, emit accurate CORS headers on actual responses, and never widen access arbitrarily. A conceptual origin check:
 
 ```text
 allowedOrigins = {"https://app.example.test", "https://admin.example.test"}
 
-if request.Origin thuộc allowedOrigins:
+if request.Origin in allowedOrigins:
     response.Access-Control-Allow-Origin = request.Origin
     response.Vary = "Origin"
 
-if request là CORS preflight:
-    kiểm tra method và request headers được đề nghị
-    nếu được phép: trả Access-Control-Allow-Methods/Headers phù hợp
+if request is CORS preflight:
+    check proposed method and request headers
+    if permitted: return appropriate Access-Control-Allow-Methods/Headers
 ```
 
-Đây là logic minh họa, không phải một đoạn mã cấu hình framework hoàn chỉnh. Trong ứng dụng Java/Spring hay hệ thống qua API gateway, cần đặt cấu hình ở tầng thực sự xử lý request và bảo đảm các filter bảo mật không chặn nhầm preflight hợp lệ.
+This is illustrative logic, not a complete framework configuration snippet. In Java/Spring applications or systems behind an API gateway, place configuration at the layer that actually handles requests and ensure security filters do not mistakenly block valid preflights.
 
-## 9. CORS không phải tường lửa hay cơ chế phân quyền
+## 9. CORS is not a firewall or authorization mechanism
 
-Một chương trình Java hay lệnh `curl` có thể tự thêm:
+A Java program or `curl` command can attach on its own:
 
 ```bash
 curl -i 'https://api.example.test/v1/products' \
   -H 'Origin: https://app.example.test'
 ```
 
-Giá trị `Origin` trong lệnh trên **không chứng minh** client thật sự chạy từ trang web ấy. Do đó không nên dùng CORS hoặc header `Origin` như bằng chứng danh tính để cấp dữ liệu nhạy cảm cho mọi người gọi API. Phía server vẫn cần xác thực và phân quyền độc lập.
+The `Origin` value in that command **does not prove** the client is actually running from that web page. Therefore, never use CORS or the `Origin` header as identity proof to hand out sensitive data to anyone calling the API. The server still needs independent authentication and authorization.
 
-CORS cũng **không tự ngăn CSRF** (Cross-Site Request Forgery). Một số request khác origin, ví dụ gửi form, có thể được gửi tới server dù JavaScript ở trang tấn công không được đọc phản hồi. Với thao tác làm thay đổi trạng thái, server vẫn cần biện pháp chống CSRF phù hợp như CSRF token, cookie `SameSite` thích hợp và kiểm tra nguồn gửi theo thiết kế ứng dụng.
+CORS also **does not automatically prevent CSRF** (Cross-Site Request Forgery). Certain cross-origin requests, such as form submissions, can be sent to the server even when JavaScript on the attacking page cannot read the response. For state-changing operations, the server still needs appropriate CSRF defenses such as CSRF tokens, proper `SameSite` cookies, and origin verification per application design.
 
-Nếu backend thực sự muốn hạn chế cả `curl`, Java client và mọi client khác, phải dùng cơ chế kiểm soát **tại server hoặc hạ tầng**, không thể dựa vào CORS. CORS giải quyết câu hỏi **“Trình duyệt có cho JavaScript ở origin A đọc phản hồi từ origin B không?”**, còn xác thực/phân quyền giải quyết câu hỏi **“Người gọi có được truy cập dữ liệu hoặc thực hiện hành động này không?”**.
+If a backend truly needs to restrict `curl`, Java clients, and all other clients, it must enforce controls **at the server or infrastructure layer**—it cannot rely on CORS. CORS answers the question **"Does the browser let JavaScript on origin A read the response from origin B?"**, whereas authentication/authorization answers **"Is the caller permitted to access this data or perform this action?"**.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Check your understanding
 
-**Tình huống A.** Một `GET` cross-origin trả `200 OK` và JSON, không có `Access-Control-Allow-Origin`; DevTools cho thấy request đã đến server. `curl` đọc được JSON. Vì sao `fetch()` thất bại?
+**Scenario A.** A cross-origin `GET` returns `200 OK` and JSON without `Access-Control-Allow-Origin`; DevTools shows the request reached the server. `curl` reads the JSON. Why does `fetch()` fail?
 
-**Đáp án:** Request GET có thể được gửi và server trả `200`, nhưng bước kiểm tra CORS trên **phản hồi** thất bại nên JavaScript không được đọc kết quả.
+**Answer:** The GET request could be sent and the server returned `200`, yet the CORS check on the **response** failed so JavaScript was not allowed to read the result.
 
-**Tình huống B.** Frontend `POST` JSON kèm `Authorization`; server xử lý POST tốt nhưng trả `404` cho `OPTIONS`. Vì sao không thấy POST trong log server khi gọi từ browser?
+**Scenario B.** Frontend sends JSON `POST` with `Authorization`; the server handles POST fine yet returns `404` for `OPTIONS`. Why is POST absent from server logs when called from the browser?
 
-**Đáp án:** Trình duyệt cần preflight. OPTIONS không được chấp thuận, nên trình duyệt không gửi POST thật. Java/curl có thể gửi trực tiếp POST và không bị kiểm tra preflight này.
+**Answer:** The browser requires preflight. `OPTIONS` was not approved, so the browser did not send the actual POST. Java/curl can send POST directly without running this preflight check.
 
-**Tình huống C.** API trả `Access-Control-Allow-Origin: *` và `Access-Control-Allow-Credentials: true`. Trang gọi bằng `fetch(url, { credentials: "include" })`. Có đọc được kết quả không?
+**Scenario C.** The API returns `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Credentials: true`. The page calls `fetch(url, { credentials: "include" })`. Can the result be read?
 
-**Đáp án:** Không theo CORS. Với credentials mode `include`, `Access-Control-Allow-Origin` phải là origin được phép cụ thể, không thể là `*`; server còn phải trả `Access-Control-Allow-Credentials: true` và trình duyệt vẫn áp dụng các chính sách cookie liên quan.
+**Answer:** Not under CORS. For credentials mode `include`, `Access-Control-Allow-Origin` must be a specific allowed origin, not `*`; the server must also return `Access-Control-Allow-Credentials: true`, and the browser still enforces relevant cookie policies.
 
-**Tình huống D.** API đã sửa CORS đúng, nhưng người dùng không có quyền nên server trả `403` với CORS header hợp lệ. Frontend sẽ nhận gì?
+**Scenario D.** The API fixed CORS properly, yet the user lacks permission so the server returns `403` with valid CORS headers. What does the frontend receive?
 
-**Đáp án:** `fetch()` nhận được đối tượng `Response` với `status = 403`; ứng dụng phải xử lý lỗi HTTP. CORS hợp lệ chỉ cho phép đọc thông tin phản hồi, không biến `403` thành `200`.
+**Answer:** `fetch()` receives a `Response` object with `status = 403`; the application must handle the HTTP error. Valid CORS only permits reading the response details, and does not turn `403` into `200`.
 
-**Ghi nhớ:** Khi `curl`/Java thành công nhưng browser báo CORS, hãy kiểm tra **origin → có/không preflight → header CORS của phản hồi thực tế → credentials → quy tắc xác thực**. Phân biệt rõ HTTP được xử lý thế nào với việc trình duyệt có cho JavaScript đọc phản hồi hay không.
+**Remember:** When `curl`/Java succeeds yet the browser reports CORS, trace **origin → whether preflight occurs → CORS headers of the actual response → credentials → authentication rules**. Clearly separate how HTTP is processed from whether the browser allows JavaScript to read the response.

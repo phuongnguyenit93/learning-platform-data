@@ -1,33 +1,33 @@
-# Hiểu workspace tách state nhưng không tự tách thông tin xác thực
+# Understanding That Workspaces Separate State Without Automatically Separating Credentials
 
-Tên workspace trong Terraform thường khiến người dùng liên tưởng đến một môi trường hoàn toàn độc lập. Thực tế, Terraform CLI workspace tạo một state riêng cho mỗi workspace trong cùng một cấu hình root module và backend. Các workspace vẫn dùng chung mã HCL, cấu hình provider và cách xác thực mà tiến trình Terraform đang sử dụng.
+The word "workspace" in Terraform often leads users to think of a completely independent environment. In reality, Terraform CLI workspaces create a separate state for each workspace within the same root module configuration and backend. The workspaces still share HCL code, provider configurations, and the authentication method used by the Terraform process.
 
-Điều này có nghĩa `dev` và `prod` có thể có state khác nhau nhưng vẫn dùng cùng credential của người chạy lệnh. Chọn workspace `prod` không tự cấp quyền production, không tự chuyển sang cloud account khác và không tạo ranh giới bảo mật. Muốn cô lập quyền truy cập, cần cấu hình identity, role, backend permissions và pipeline riêng phù hợp.
+This means `dev` and `prod` can have different states while still using the same credentials as the user running the command. Selecting the `prod` workspace does not grant production permissions, does not switch to a different cloud account, and does not establish a security boundary. To isolate access, you must configure separate identities, roles, backend permissions, and pipelines appropriately.
 
-Bài học này giúp phân biệt state isolation với credential isolation, sử dụng workspace đúng mục đích và chọn cách tổ chức môi trường an toàn.
+This lesson helps distinguish state isolation from credential isolation, use workspaces for their intended purpose, and choose a safe way to organize environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích workspace của Terraform CLI tạo ra state riêng như thế nào.
-- Phân biệt workspace với root module, backend, cloud account và môi trường triển khai.
-- Nhận biết những thành phần được chia sẻ giữa các workspace trong cùng root module.
-- Phân biệt credential truy cập backend với credential của provider.
-- Giải thích vì sao chọn workspace không tự thay đổi danh tính hoặc quyền truy cập cloud.
-- Tạo, liệt kê, chọn và xóa workspace bằng Terraform CLI.
-- Sử dụng `terraform.workspace` đúng phạm vi.
-- Cấp provider identity và backend access theo nguyên tắc quyền tối thiểu.
-- Chọn giữa workspace, thư mục root module riêng hoặc backend riêng cho từng môi trường.
-- Thiết kế CI để xác nhận workspace, identity và state trước khi plan/apply.
+- Explain how Terraform CLI workspaces create separate states.
+- Distinguish a workspace from a root module, backend, cloud account, and deployment environment.
+- Identify which components are shared across workspaces in the same root module.
+- Distinguish backend access credentials from provider credentials.
+- Explain why selecting a workspace does not automatically change cloud identity or permissions.
+- Create, list, select, and delete workspaces with the Terraform CLI.
+- Use `terraform.workspace` within an appropriate scope.
+- Provision provider identities and backend access following the principle of least privilege.
+- Choose between workspaces, separate root module directories, or separate backends for each environment.
+- Design CI to verify workspace, identity, and state before plan/apply.
 
-## 2. Workspace của Terraform CLI là gì?
+## 2. What Is a Terraform CLI Workspace?
 
-### 2.1. Một cấu hình, nhiều state
+### 2.1. One configuration, multiple states
 
-Từ cùng một root module, Terraform CLI có thể duy trì nhiều workspace. Mỗi workspace có state riêng, nên Terraform theo dõi một tập resource instance riêng cho workspace đó.
+From the same root module, the Terraform CLI can maintain multiple workspaces. Each workspace has its own state, so Terraform tracks a separate set of resource instances for that workspace.
 
-Ví dụ một cấu hình dùng workspace `dev`, `staging` và `prod`:
+Example of a configuration using `dev`, `staging`, and `prod` workspaces:
 
 ```text
 Root module: infrastructure/application
@@ -44,93 +44,93 @@ Workspaces:
   prod     -> state D
 ```
 
-Các workspace dùng cùng source configuration. Khi chọn workspace khác, Terraform đọc state tương ứng và tính plan cho cấu hình hiện tại với state đó.
+Workspaces use the same source configuration. When a different workspace is selected, Terraform reads the corresponding state and computes a plan for the current configuration against that state.
 
-Workspace không tạo bản sao riêng của thư mục `.tf`, không tạo một bản provider configuration riêng và cũng không tự sinh một bộ credentials riêng.
+A workspace does not create a separate copy of the `.tf` directory, does not create a separate provider configuration, and does not generate a separate set of credentials.
 
-### 2.2. State được tách, cấu hình được chia sẻ
+### 2.2. State is separated, configuration is shared
 
-| Thành phần | Giữa các CLI workspace trong cùng root module |
+| Component | Across CLI workspaces in the same root module |
 |---|---|
-| State binding và resource instance được theo dõi | Riêng theo workspace |
-| Các file `.tf` và module source | Dùng chung |
-| `required_providers` và provider version selection | Dùng chung trong root module |
-| Provider blocks và alias | Dùng chung |
-| Backend configuration | Dùng chung cấu hình backend; backend lưu state theo workspace |
-| Credentials từ environment/profile của tiến trình | Thường dùng chung nếu không chủ động thay đổi |
-| Input variables | Cùng khai báo; giá trị có thể khác nếu caller cấp khác |
-| Quyền truy cập cloud | Không tự tách theo workspace |
+| State bindings and tracked resource instances | Separate per workspace |
+| `.tf` files and module sources | Shared |
+| `required_providers` and provider version selection | Shared within the root module |
+| Provider blocks and aliases | Shared |
+| Backend configuration | Shared backend configuration; backend stores state per workspace |
+| Credentials from process environment/profile | Usually shared unless actively changed |
+| Input variables | Same declarations; values can differ if caller supplies different inputs |
+| Cloud access permissions | Not automatically separated by workspace |
 
-State riêng giúp Terraform không trộn binding giữa các workspace. Nhưng state separation không đồng nghĩa với security boundary.
+Separate state keeps Terraform from mixing bindings across workspaces. However, state separation is not synonymous with a security boundary.
 
-### 2.3. Workspace không phải một cloud account
+### 2.3. A workspace is not a cloud account
 
-Workspace `prod` chỉ là tên một state context. Nó không tự:
+The `prod` workspace is merely the name of a state context. It does not automatically:
 
-- Tạo AWS account, Azure subscription hoặc Google Cloud project.
-- Chuyển `AWS_PROFILE`, workload identity hoặc service principal.
-- Cấp IAM role hoặc quyền truy cập tài nguyên production.
-- Thay đổi provider alias hoặc region nếu cấu hình không làm điều đó.
-- Tách backend credentials hoặc quyền đọc/ghi state.
-- Ngăn một người có quyền truy cập backend và cloud thao tác lên workspace khác.
+- Create an AWS account, Azure subscription, or Google Cloud project.
+- Switch `AWS_PROFILE`, workload identity, or service principal.
+- Grant an IAM role or permission to access production resources.
+- Change a provider alias or region unless the configuration explicitly does so.
+- Separate backend credentials or state read/write permissions.
+- Prevent someone with backend and cloud access from operating on another workspace.
 
-Nếu một contributor có credential đủ quyền production, việc họ chọn workspace `dev` không làm credential đó yếu đi. Tương tự, chọn workspace `prod` không thể giúp một identity thiếu quyền production triển khai thành công.
+If a contributor holds credentials with production permissions, selecting the `dev` workspace does not weaken those credentials. Likewise, selecting the `prod` workspace cannot help an identity lacking production permissions deploy successfully.
 
-## 3. Các lớp xác thực cần phân biệt
+## 3. Authentication Layers to Distinguish
 
-Terraform thường cần xác thực với ít nhất hai hệ thống độc lập: backend lưu state và provider quản lý hạ tầng.
+Terraform typically needs to authenticate with at least two independent systems: the backend storing state and the providers managing infrastructure.
 
 ### 3.1. Backend credentials
 
-Backend là nơi Terraform lưu state và có thể cung cấp locking. Ví dụ backend có thể là object storage, dịch vụ Terraform từ xa hoặc một hệ thống lưu trữ khác.
+The backend is where Terraform stores state and may provide locking. For example, a backend can be object storage, a remote Terraform service, or another storage system.
 
-Backend credentials quyết định tiến trình Terraform có thể:
+Backend credentials determine whether the Terraform process can:
 
-- Đọc state cần thiết.
-- Ghi state sau apply hoặc thao tác state.
-- Tạo và giải phóng state lock nếu backend hỗ trợ.
-- Truy cập đúng bucket, container, workspace hoặc key.
+- Read the required state.
+- Write state after an apply or state operation.
+- Acquire and release state locks if the backend supports locking.
+- Access the right bucket, container, workspace, or key.
 
-Các credentials này được cấu hình qua cơ chế backend tương ứng, environment, workload identity hoặc cấu hình xác thực được backend hỗ trợ.
+These credentials are configured through the corresponding backend mechanism, environment, workload identity, or authentication method supported by the backend.
 
 ### 3.2. Provider credentials
 
-Provider credentials được dùng để gọi API của nền tảng, ví dụ AWS, Azure, Google Cloud hoặc dịch vụ SaaS.
+Provider credentials are used to call platform APIs, such as AWS, Azure, Google Cloud, or SaaS services.
 
-Provider credentials quyết định Terraform có thể:
+Provider credentials determine whether Terraform can:
 
-- Đọc resource và data source.
-- Tạo, cập nhật hoặc xóa tài nguyên.
-- Giả định role hoặc impersonate identity khác nếu provider được cấu hình và identity gốc có quyền.
-- Đọc thông tin account, project, subscription và region.
+- Read resources and data sources.
+- Create, update, or delete resources.
+- Assume a role or impersonate another identity if configured on the provider and permitted for the source identity.
+- Read account, project, subscription, and region information.
 
-Provider credentials thường đến từ environment variables, profile, workload identity, service principal, instance identity hoặc một cơ chế xác thực khác của provider.
+Provider credentials typically come from environment variables, profiles, workload identity, service principals, instance identity, or another authentication mechanism supported by the provider.
 
-### 3.3. Hai credential không tự đồng bộ
+### 3.3. The two credentials do not automatically sync
 
-Có thể backend và provider cùng dùng một nền tảng identity, nhưng đó là do cấu hình xác thực của chúng, không phải do workspace.
+A backend and a provider may use the same identity platform, but that is due to how their authentication is configured, not because of the workspace.
 
-Ví dụ, một tiến trình có thể dùng identity A để đọc state trong storage và identity B (hoặc role được assume từ A) để thay đổi tài nguyên cloud. Quyền đọc/ghi state và quyền quản lý resource cần được cấp riêng theo yêu cầu vận hành.
+For example, a process can use identity A to read state in storage and identity B (or a role assumed from A) to modify cloud resources. State read/write permissions and resource management permissions should be granted separately according to operational requirements.
 
-Không đưa secret trực tiếp vào backend block hoặc provider block trong file `.tf` được commit. Dùng cơ chế credential an toàn do backend, provider và CI hỗ trợ.
+Do not put secrets directly into the backend block or provider block in committed `.tf` files. Use secure credential mechanisms supported by the backend, provider, and CI.
 
-## 4. Ví dụ: workspace tách state nhưng dùng cùng provider identity
+## 4. Example: Workspaces Separate State While Using the Same Provider Identity
 
-Giả sử một root module triển khai ứng dụng ở nhiều workspace:
+Suppose a root module deploys an application across multiple workspaces:
 
 ```hcl
 variable "aws_region" {
-  description = "AWS region triển khai"
+  description = "Deployment AWS region"
   type        = string
 }
 
 variable "instance_type" {
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   type        = string
 }
 
 variable "ami_id" {
-  description = "AMI đã được kiểm thử cho ứng dụng"
+  description = "Tested AMI for the application"
   type        = string
 }
 
@@ -149,20 +149,20 @@ resource "aws_instance" "app" {
 }
 ```
 
-Ví dụ cần khai báo thêm input `ami_id` để hoàn chỉnh root module. Khi chọn workspace `dev` hoặc `prod`, giá trị `terraform.workspace` có thể làm tên/tag khác nhau, nhưng provider vẫn dùng credential mà tiến trình Terraform đã nạp.
+The example includes the `ami_id` input declaration to make the root module complete. When selecting the `dev` or `prod` workspace, `terraform.workspace` can produce different names/tags, yet the provider still uses whatever credentials the Terraform process has loaded.
 
-Giả sử người dùng chạy:
+Suppose a user runs:
 
 ```bash
 terraform workspace select prod
 terraform plan
 ```
 
-Terraform chọn state `prod` và dùng provider config của root module. Nếu environment đang cung cấp credential của tài khoản dev, Terraform vẫn xác thực bằng credential dev. Workspace name không tự chuyển account.
+Terraform selects the `prod` state and uses the root module's provider configuration. If the environment currently provides dev account credentials, Terraform still authenticates with dev credentials. The workspace name does not automatically switch accounts.
 
-### 4.1. Dùng workspace để thay đổi tên hoặc tham số
+### 4.1. Using a workspace to vary names or parameters
 
-Có thể dùng `terraform.workspace` trong biểu thức để đặt tên tài nguyên hoặc chọn một giá trị cấu hình không nhạy cảm:
+`terraform.workspace` can be used in expressions to name resources or choose non-sensitive configuration values:
 
 ```hcl
 locals {
@@ -185,31 +185,31 @@ resource "aws_instance" "app" {
 }
 ```
 
-Đây là cách thay đổi input cấu hình dựa trên tên workspace. Nó không thay credential, role hoặc quyền truy cập. Với thuộc tính ảnh hưởng chi phí hoặc availability, cần review default và plan của từng workspace.
+This is a way to vary configuration inputs based on the workspace name. It does not change credentials, roles, or access permissions. For attributes affecting cost or availability, review the default fallback and the plan for each workspace.
 
-### 4.2. Tránh dùng workspace name như cơ chế bảo mật
+### 4.2. Avoid using workspace names as a security mechanism
 
-Không nên viết chính sách bảo mật với giả định workspace `prod` chỉ có thể được truy cập bởi người có quyền production. Tên workspace là context do người dùng hoặc pipeline chọn; nó không phải cơ chế xác thực.
+Do not write security policies assuming the `prod` workspace can only be accessed by people with production permissions. A workspace name is a context chosen by a user or pipeline; it is not an authentication mechanism.
 
-Quyền truy cập cần được thực thi ở backend, cloud IAM, CI environment và hệ thống phê duyệt. Nếu các lớp đó cho phép identity truy cập production, Terraform workspace không thể tự ngăn identity đó.
+Access control must be enforced at the backend, cloud IAM, CI environments, and approval systems. If those layers allow an identity to access production, Terraform workspaces cannot stop that identity on their own.
 
-## 5. Tạo và quản lý workspace bằng CLI
+## 5. Creating and Managing Workspaces with the CLI
 
-### 5.1. Xem workspace hiện tại
+### 5.1. Viewing the current workspace
 
 ```bash
 terraform workspace show
 ```
 
-Lệnh hiển thị workspace hiện đang được chọn trong root module và backend đã khởi tạo. Trước khi chạy plan/apply, kiểm tra kết quả này thay vì giả định Terraform đang ở đúng môi trường.
+This command displays the currently selected workspace in the initialized root module and backend. Before running plan/apply, check this output rather than assuming Terraform is in the right environment.
 
-### 5.2. Liệt kê workspace
+### 5.2. Listing workspaces
 
 ```bash
 terraform workspace list
 ```
 
-Workspace đang chọn được đánh dấu bằng dấu `*`. Ví dụ:
+The currently selected workspace is marked with `*`. For example:
 
 ```text
   default
@@ -218,47 +218,47 @@ Workspace đang chọn được đánh dấu bằng dấu `*`. Ví dụ:
   prod
 ```
 
-Danh sách phụ thuộc backend và workspace context đang được sử dụng. Một workspace cùng tên trong backend hoặc root module khác không nhất thiết là cùng một state.
+The list depends on the backend and workspace context currently in use. A workspace with the same name in another backend or root module is not necessarily the same state.
 
-### 5.3. Tạo workspace
+### 5.3. Creating a workspace
 
 ```bash
 terraform workspace new dev
 ```
 
-Lệnh tạo workspace mới và chuyển sang workspace đó. Nếu tên đã tồn tại, lệnh báo lỗi; khi cần dùng workspace có sẵn, dùng `terraform workspace select`.
+This command creates a new workspace and switches to it. If the name already exists, the command returns an error; to use an existing workspace, use `terraform workspace select`.
 
-### 5.4. Chọn workspace có sẵn
+### 5.4. Selecting an existing workspace
 
 ```bash
 terraform workspace select prod
 ```
 
-Lệnh chuyển sang workspace đã tồn tại. Nó không tạo workspace mới và không thay đổi credentials.
+This command switches to an existing workspace. It does not create a new workspace and does not change credentials.
 
-### 5.5. Xóa workspace
+### 5.5. Deleting a workspace
 
 ```bash
 terraform workspace delete dev
 ```
 
-Terraform thường từ chối xóa workspace còn resource trong state. Tùy chọn `-force` có thể bỏ qua kiểm tra này và xóa workspace/state mà không destroy hạ tầng thật. Khi đó tài nguyên có thể vẫn tồn tại nhưng Terraform mất binding để quản lý chúng.
+Terraform normally refuses to delete a workspace that still has resources in its state. The `-force` option can bypass this check and delete the workspace/state without destroying real infrastructure. When that happens, resources may continue to exist while Terraform loses the bindings to manage them.
 
-Không dùng `workspace delete -force` như cách dọn môi trường. Nếu mục tiêu là xóa hạ tầng, review và apply destroy plan theo quy trình; nếu mục tiêu là chuyển ownership, thực hiện state migration có kiểm soát.
+Do not use `workspace delete -force` as a way to clean up an environment. If the goal is to delete infrastructure, review and apply a destroy plan following your process; if the goal is to transfer ownership, perform a controlled state migration.
 
-### 5.6. Workspace `default`
+### 5.6. The `default` workspace
 
-Mỗi root module bắt đầu với workspace `default`. Workspace này không thể bị xóa. Nếu nhóm dùng named workspace, cần quy định rõ `default` có được dùng để triển khai hay phải để trống.
+Every root module starts with the `default` workspace. This workspace cannot be deleted. If a team uses named workspaces, clearly define whether `default` is allowed for deployments or must remain empty.
 
-Trong CI, nên kiểm tra workspace hiện tại và dừng nếu không đúng giá trị mong muốn. Điều này giúp tránh việc một lệnh chạy trong `default` ngoài ý muốn.
+In CI, check the current workspace and halt if it does not match the intended value. This helps prevent commands from accidentally running in `default`.
 
-## 6. Cấp giá trị riêng cho từng workspace
+## 6. Providing Separate Values per Workspace
 
-Workspace tách state, nhưng các input variables vẫn được khai báo trong cùng một cấu hình. Giá trị thực tế có thể được cấp bằng variable files, environment variables hoặc CLI arguments.
+Workspaces separate state, but input variables are still declared in the same configuration. Actual values can be supplied via variable files, environment variables, or CLI arguments.
 
-### 6.1. Dùng variable files
+### 6.1. Using variable files
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 infrastructure/application/
@@ -278,45 +278,45 @@ ami_id        = "ami-0123456789abcdef0"
 instance_type = "t3.small"
 ```
 
-`prod.tfvars` có thể chứa giá trị cấu hình khác. Terraform CLI không tự chọn file theo tên workspace; pipeline hoặc người chạy cần truyền đúng `-var-file`.
+`prod.tfvars` can contain different configuration values. The Terraform CLI does not automatically pick a file based on the workspace name; the pipeline or operator must pass the right `-var-file`.
 
 ```bash
 terraform workspace select dev
 terraform plan -var-file=environments/dev.tfvars
 ```
 
-Với production, cần bảo đảm file được chọn khớp workspace, backend, cloud identity và môi trường triển khai. Một file tên `prod.tfvars` không tự xác thực rằng người chạy đang ở production.
+For production, ensure the selected file matches the workspace, backend, cloud identity, and deployment environment. A file named `prod.tfvars` does not verify that the operator is targeting production.
 
-### 6.2. Dùng biến môi trường TF_VAR_
+### 6.2. Using TF_VAR_ environment variables
 
-Terraform có thể nhận input variables từ environment variables có tiền tố `TF_VAR_`. Ví dụ:
+Terraform can accept input variables from environment variables prefixed with `TF_VAR_`. For example:
 
 ```bash
 export TF_VAR_aws_region="ap-southeast-1"
 export TF_VAR_instance_type="t3.small"
 ```
 
-Biến môi trường có thể được cấp bởi CI environment hoặc secret manager. Giá trị này là input cho cấu hình; nó không tự thay đổi danh tính cloud nếu không được provider config sử dụng cho mục đích đó.
+Environment variables can be supplied by the CI environment or a secret manager. These values are inputs to the configuration; they do not automatically change cloud identity unless used by the provider configuration for that purpose.
 
-Không in toàn bộ environment vào log CI vì có thể làm lộ token, password hoặc secret.
+Do not print the entire environment to CI logs, as doing so can expose tokens, passwords, or secrets.
 
-### 6.3. Kiểm soát thứ tự và nguồn input
+### 6.3. Controlling input precedence and sources
 
-Terraform có nhiều nguồn cấp biến, gồm default trong variable declaration, environment `TF_VAR_`, auto-loaded tfvars và CLI `-var`/`-var-file`. Khi nhiều nguồn cùng cấp một biến, thứ tự ưu tiên của Terraform quyết định giá trị cuối cùng.
+Terraform has multiple variable sources, including defaults in variable declarations, `TF_VAR_` environment variables, auto-loaded tfvars, and CLI `-var`/`-var-file` flags. When multiple sources set the same variable, Terraform's precedence rules determine the final value.
 
-Để plan có thể tái lập, CI cần chỉ rõ file biến và các input đặc biệt. Khi plan khác dự kiến, kiểm tra lệnh thực tế, working directory và các nguồn biến đã được nạp.
+For reproducible plans, CI should explicitly specify variable files and special inputs. When a plan differs from expectations, inspect the actual command, working directory, and loaded variable sources.
 
-### 6.4. Không đặt secret trong tfvars được commit
+### 6.4. Do not place secrets in committed tfvars
 
-File tfvars có thể chứa cấu hình không nhạy cảm, nhưng không nên commit password, API token, private key hoặc credential. Cung cấp secret từ secret manager, protected CI variables hoặc cơ chế xác thực không cần secret dài hạn.
+Tfvars files can hold non-sensitive configuration, but passwords, API tokens, private keys, or credentials should not be committed. Supply secrets from a secret manager, protected CI variables, or authentication mechanisms that do not require long-lived secrets.
 
-Đánh dấu variable `sensitive = true` giúp Terraform che giá trị trong nhiều đầu ra, nhưng không loại bỏ giá trị khỏi state hoặc plan file. Bảo vệ backend và artifact riêng.
+Marking a variable `sensitive = true` causes Terraform to redact the value in many outputs, but it does not remove the value from state or plan files. Protect the backend and artifacts separately.
 
-## 7. Provider credentials không được workspace tự tách
+## 7. Provider Credentials Are Not Separated Automatically by Workspaces
 
 ### 7.1. AWS example
 
-Provider AWS có thể nhận credentials từ environment, profile, workload identity hoặc assume role. Ví dụ dùng một role được truyền tường minh:
+The AWS provider can receive credentials from the environment, profiles, workload identity, or role assumption. Example using an explicitly passed role:
 
 ```hcl
 variable "aws_region" {
@@ -324,7 +324,7 @@ variable "aws_region" {
 }
 
 variable "deployment_role_arn" {
-  description = "Role mà provider sẽ assume"
+  description = "Role that the provider will assume"
   type        = string
 }
 
@@ -337,36 +337,36 @@ provider "aws" {
 }
 ```
 
-Role ARN là cấu hình provider; workspace không tự tạo role hoặc cấp quyền assume role. Identity gốc mà runner sử dụng vẫn phải được phép assume role đó.
+The role ARN is a provider configuration; a workspace does not automatically create the role or grant permission to assume it. The source identity used by the runner must still be authorized to assume that role.
 
-Pipeline có thể chọn `deployment_role_arn` theo environment sau khi kiểm tra workspace. Việc ánh xạ phải được thực hiện tường minh trong CI hoặc input configuration và phải có policy ngăn job dev sử dụng role production ngoài ý muốn.
+A pipeline can select `deployment_role_arn` by environment after verifying the workspace. This mapping must be explicit in CI or input configuration, and policies must prevent a dev job from unintentionally using a production role.
 
-### 7.2. Credential nguồn và role đích
+### 7.2. Source credentials and target role
 
-Khi provider assume role, cần phân biệt:
+When a provider assumes a role, distinguish:
 
-- Identity nguồn: credential mà tiến trình Terraform ban đầu sử dụng.
-- Role đích: role provider yêu cầu assume.
-- Trust policy: quyết định identity nguồn có được phép assume role hay không.
-- Permission policy: quyết định role đích được phép thao tác những tài nguyên nào.
+- Source identity: the credentials the Terraform process initially uses.
+- Target role: the role the provider requests to assume.
+- Trust policy: determines whether the source identity is allowed to assume the role.
+- Permission policy: determines which resources the target role is allowed to act upon.
 
-Chỉ thay đổi biến `deployment_role_arn` không tạo ra quyền. Nếu trust policy hoặc identity nguồn không cho phép, provider sẽ thất bại khi xác thực.
+Simply changing the `deployment_role_arn` variable does not create permissions. If the trust policy or source identity does not permit it, provider authentication will fail.
 
-### 7.3. Các cloud provider khác
+### 7.3. Other cloud providers
 
-Nguyên tắc tương tự áp dụng cho các nền tảng khác:
+The same principle applies to other platforms:
 
-- Azure provider sử dụng service principal, managed identity hoặc workload identity theo cấu hình.
-- Google provider sử dụng Application Default Credentials, service account impersonation hoặc workload identity federation.
-- Provider SaaS dùng token hoặc credential riêng theo cơ chế của dịch vụ.
+- The Azure provider uses a service principal, managed identity, or workload identity as configured.
+- The Google provider uses Application Default Credentials, service account impersonation, or workload identity federation.
+- SaaS providers use dedicated tokens or credentials according to each service's mechanism.
 
-Trong mọi trường hợp, chọn workspace không tự chuyển identity. Cần cấu hình identity trong môi trường chạy hoặc provider block và xác minh quyền ở hệ thống đích.
+In every case, selecting a workspace does not switch identity automatically. Configure the identity in the runtime environment or provider block and verify permissions on the target system.
 
-## 8. Backend credentials và state access
+## 8. Backend Credentials and State Access
 
-### 8.1. Backend có cấu hình riêng
+### 8.1. The backend has its own configuration
 
-Ví dụ một root module dùng S3 backend:
+Example of a root module using an S3 backend:
 
 ```hcl
 terraform {
@@ -379,94 +379,94 @@ terraform {
 }
 ```
 
-Backend này lưu các workspace state theo cơ chế key của S3 backend. Tên workspace giúp backend xác định state tương ứng, nhưng credential dùng để truy cập bucket vẫn đến từ cơ chế xác thực AWS của backend.
+This backend stores workspace states according to the S3 backend's key mechanism. The workspace name helps the backend locate the corresponding state, while the credentials used to access the bucket still come from the backend's AWS authentication mechanism.
 
-Provider block `aws` trong cấu hình không tự động cấu hình credential cho backend S3. Backend được khởi tạo trước khi provider thực hiện các thao tác quản lý resource và có thể dùng cùng hoặc khác identity tùy cách cấu hình.
+The `aws` provider block in the configuration does not automatically configure credentials for the S3 backend. The backend is initialized before providers perform resource operations and may use the same or a different identity depending on configuration.
 
-### 8.2. Backend access không phải provider access
+### 8.2. Backend access is not provider access
 
-Một identity có thể được cấp quyền đọc/ghi state nhưng không có quyền tạo resource cloud. Một identity khác có thể có quyền provider nhưng không được phép truy cập state backend.
+An identity may be granted permission to read/write state without having permission to create cloud resources. Another identity may have provider permissions without being allowed to access the backend state.
 
-Thiết kế quyền tối thiểu nên xem xét riêng:
+Least-privilege design should consider these separately:
 
-| Quyền | Phạm vi |
+| Permission | Scope |
 |---|---|
-| Backend read | Đọc state đúng root module/workspace |
-| Backend write | Ghi state khi apply hoặc state operation |
-| State lock | Tạo/giải phóng lock nếu backend hỗ trợ |
-| Provider read | Đọc resource/data source từ cloud API |
-| Provider write | Tạo/cập nhật/xóa resource theo plan được duyệt |
+| Backend read | Read state for the right root module/workspace |
+| Backend write | Write state during apply or state operations |
+| State lock | Acquire/release locks if supported by the backend |
+| Provider read | Read resources/data sources from cloud APIs |
+| Provider write | Create/update/delete resources according to the approved plan |
 
-Nếu backend chỉ cấp quyền ở mức bucket/container rộng, workspace name không tự giới hạn người dùng vào một state. Cần policy ở backend hoặc tách backend/storage boundary nếu yêu cầu cách ly mạnh hơn.
+If the backend only grants broad bucket/container-level permissions, the workspace name does not restrict a user to a single state. Backend policies or separate backend/storage boundaries are needed if stronger isolation is required.
 
-### 8.3. Workspace permissions phụ thuộc backend
+### 8.3. Workspace permissions depend on the backend
 
-Một số dịch vụ Terraform từ xa có thể cung cấp RBAC hoặc quyền theo workspace riêng. Đó là khả năng của dịch vụ/backend được cấu hình, không phải thuộc tính bảo mật tự động của tên CLI workspace.
+Some remote Terraform services can provide RBAC or per-workspace permissions. That is a capability of the configured service/backend, not an automatic security property of CLI workspace names.
 
-Khi dùng backend có workspace-level permissions, kiểm tra rõ ai được đọc, ghi, plan và apply từng workspace. Không suy ra quyền từ tên workspace hoặc từ việc state file có key khác nhau.
+When using a backend with workspace-level permissions, explicitly check who is allowed to read, write, plan, and apply each workspace. Do not infer permissions from workspace names or from state files having different keys.
 
-## 9. Workspace phù hợp với trường hợp nào?
+## 9. When Are Workspaces Appropriate?
 
-### 9.1. Trường hợp phù hợp
+### 9.1. Appropriate cases
 
-Workspace thường hữu ích khi:
+Workspaces are generally useful when:
 
-- Cùng một cấu hình triển khai nhiều bản sao tương tự nhau.
-- Các bản sao có cùng mô hình quyền truy cập và cùng nhóm vận hành.
-- Khác biệt chủ yếu là input values và state instance.
-- Cần tạo nhanh state riêng cho sandbox hoặc preview environment.
-- Người vận hành hiểu rõ workspace hiện tại trước khi plan/apply.
+- The same configuration deploys multiple similar replicas.
+- The replicas share the same access model and the same operations team.
+- Differences are primarily input values and state instances.
+- Separate states are needed quickly for sandboxes or preview environments.
+- Operators clearly verify the current workspace before plan/apply.
 
-Ví dụ: một nhóm tạo nhiều môi trường thử nghiệm cho các nhánh tính năng, cùng cấu trúc mạng và cùng phạm vi quyền hạn.
+For example: a team creates multiple test environments for feature branches with identical network structure and identical permission scope.
 
-### 9.2. Trường hợp nên tách root module hoặc backend
+### 9.2. When to separate root modules or backends
 
-Workspace thường không phải ranh giới phù hợp khi:
+Workspaces are generally not the right boundary when:
 
-- Production cần identity hoặc approval khác biệt rõ với dev.
-- Các môi trường do nhóm khác nhau quản lý.
-- Backend access phải được giới hạn theo môi trường.
-- Các môi trường có provider configuration, module graph hoặc vòng đời khác nhau đáng kể.
-- Cần tách quyền đọc state và quyền apply ở mức bảo mật.
-- Có yêu cầu compliance hoặc audit yêu cầu ranh giới quản trị độc lập.
+- Production requires markedly different identities or approvals from dev.
+- Environments are managed by different teams.
+- Backend access must be restricted per environment.
+- Environments have substantially different provider configurations, module graphs, or lifecycles.
+- State read permissions and apply permissions must be separated at a security level.
+- Compliance or audit requirements demand independent administrative boundaries.
 
-Trong trường hợp đó, cân nhắc root module riêng theo thư mục và backend/state boundary riêng, cùng pipeline/identity riêng. Việc tách cấu trúc làm tăng số lượng cấu hình cần duy trì nhưng giúp quyền và phạm vi thay đổi rõ hơn.
+In those cases, consider separate root modules by directory and separate backend/state boundaries, along with separate pipelines/identities. Separating structures increases the number of configurations to maintain, but makes permissions and change scope clearer.
 
-### 9.3. So sánh cách tổ chức
+### 9.3. Comparing organizational approaches
 
-| Tiêu chí | CLI workspaces | Root module riêng | Backend riêng |
+| Criterion | CLI workspaces | Separate root modules | Separate backends |
 |---|---|---|---|
-| Cấu hình HCL | Dùng chung | Có thể dùng module chung nhưng root config riêng | Có thể dùng chung hoặc riêng |
-| State | Riêng theo workspace | Thường riêng theo root/backend | Riêng theo backend boundary |
-| Provider configuration | Dùng chung trong root module | Có thể khác theo root module | Có thể khác |
-| Credential | Không tự tách | Có thể cấp riêng qua pipeline/provider | Có thể cấp riêng cho backend và provider |
-| Quyền truy cập | Không tự tạo boundary | Dễ gắn với pipeline và root module | Có thể tách quyền backend rõ hơn |
-| Phù hợp | Bản sao cùng mô hình vận hành | Môi trường có cấu hình/lifecycle khác nhau | Môi trường cần state access isolation |
+| HCL configuration | Shared | Can share modules with separate root configs | Can be shared or separate |
+| State | Separate per workspace | Usually separate per root/backend | Separate per backend boundary |
+| Provider configuration | Shared in root module | Can differ per root module | Can differ |
+| Credentials | Not separated automatically | Can be supplied separately via pipeline/provider | Can be supplied separately for backend and provider |
+| Access permissions | Does not create a boundary by itself | Easy to bind to pipeline and root module | Allows clearer separation of backend permissions |
+| Best suited for | Replicas with the same operational model | Environments with different configs/lifecycles | Environments requiring state access isolation |
 
-Các cách tổ chức có thể kết hợp. Ví dụ một root module dev dùng một backend, một root module prod dùng backend khác và mỗi root module vẫn có thể dùng workspace cho các bản sao tương tự trong phạm vi của nó.
+These approaches can be combined. For example, a dev root module uses one backend, a prod root module uses another backend, and each root module can still use workspaces for similar replicas within its own scope.
 
-## 10. Không nhầm CLI workspace với workspace trên dịch vụ Terraform từ xa
+## 10. Do Not Confuse CLI Workspaces with Remote Terraform Service Workspaces
 
-Terraform CLI workspace là state context được chọn bằng `terraform workspace` trong root module. Một dịch vụ như HCP Terraform cũng có khái niệm workspace, nhưng workspace trên dịch vụ có thể đại diện cho một đơn vị quản trị với variables, runs, permissions và policy riêng.
+A Terraform CLI workspace is a state context selected with `terraform workspace` inside a root module. A service such as HCP Terraform also has a workspace concept, but a workspace on that service can represent an administrative unit with its own variables, runs, permissions, and policies.
 
-Không suy luận rằng hai khái niệm có cùng tính năng chỉ vì cùng tên. Khi dùng remote execution hoặc remote backend, đọc mô hình workspace, quyền và cách ánh xạ state của dịch vụ đang sử dụng.
+Do not infer that the two concepts share the same capabilities just because they share a name. When using remote execution or a remote backend, read the workspace model, permissions, and state mapping of the specific service in use.
 
-Nếu dịch vụ cung cấp workspace-level RBAC, hãy cấu hình quyền đó trực tiếp và kiểm thử bằng identity thực tế. CLI workspace selection tự nó vẫn không cấp hoặc thu hồi quyền cloud.
+If the service provides workspace-level RBAC, configure those permissions directly and test them with actual identities. CLI workspace selection by itself still does not grant or revoke cloud permissions.
 
-## 11. Quy trình an toàn khi chạy plan/apply
+## 11. Safe Workflow When Running Plan/Apply
 
-### 11.1. Xác nhận bốn context
+### 11.1. Verify four contexts
 
-Trước khi plan hoặc apply, xác nhận tối thiểu:
+Before running plan or apply, verify at minimum:
 
-1. Root module: đang ở đúng thư mục cấu hình.
-2. Workspace: state context đang được chọn.
-3. Backend: state được đọc/ghi ở đúng nơi.
-4. Provider identity: cloud account/project/subscription, role và region đúng.
+1. Root module: you are in the right configuration directory.
+2. Workspace: the active state context selected.
+3. Backend: state is read/written in the right location.
+4. Provider identity: the cloud account/project/subscription, role, and region are correct.
 
-Không chỉ dựa vào tên workspace. In hoặc kiểm tra account identity bằng công cụ/provider phù hợp trước khi triển khai production.
+Do not rely solely on the workspace name. Print or check the account identity with an appropriate tool/provider before deploying to production.
 
-### 11.2. Ví dụ quy trình local
+### 11.2. Local workflow example
 
 ```bash
 terraform init
@@ -476,31 +476,31 @@ terraform workspace show
 terraform plan -var-file=environments/dev.tfvars
 ```
 
-Trước khi apply, review toàn bộ plan và xác nhận provider identity. Trong production, thực hiện qua pipeline có approval và audit trail.
+Before applying, review the full plan and verify the provider identity. In production, execute through a pipeline with approvals and an audit trail.
 
-### 11.3. Không để workspace cũ ảnh hưởng job mới
+### 11.3. Do not let an old workspace affect a new job
 
-Một shell hoặc runner có thể giữ context workspace từ lệnh trước. Biến môi trường `TF_WORKSPACE` cũng có thể ảnh hưởng workspace mà Terraform sử dụng trong automation.
+A shell or runner may retain a workspace context from a previous command. The `TF_WORKSPACE` environment variable can also affect which workspace Terraform uses in automation.
 
-CI nên thiết lập workspace rõ ràng cho từng job, kiểm tra bằng `terraform workspace show` và dừng nếu không khớp mục tiêu. Không dựa vào workspace được chọn tương tác từ phiên terminal trước.
+CI should explicitly set the workspace for each job, check it with `terraform workspace show`, and fail if it does not match the target. Do not rely on a workspace selected interactively in a previous terminal session.
 
-### 11.4. Guardrail cho production
+### 11.4. Guardrails for production
 
-Có thể thêm các kiểm tra trong pipeline:
+Additional checks can be added in the pipeline:
 
-- Chỉ workflow production được chạy với protected environment production.
-- Chỉ identity production được assume role production.
-- Kiểm tra workspace và backend trước plan.
-- Xác minh cloud account/project/subscription bằng lệnh identity của provider.
-- Yêu cầu approval trước apply.
-- Lưu plan artifact an toàn và apply đúng plan đã duyệt nếu quy trình sử dụng saved plan.
-- Ghi audit log cho người phê duyệt, commit, workspace, identity và kết quả apply.
+- Only the production workflow is allowed to run with the protected production environment.
+- Only the production identity is allowed to assume the production role.
+- Verify workspace and backend before plan.
+- Verify cloud account/project/subscription using the provider's identity command.
+- Require approval before apply.
+- Store the plan artifact securely and apply the exact approved plan if the workflow uses saved plans.
+- Record audit logs for approver, commit, workspace, identity, and apply result.
 
-Các guardrail cần được thực thi bởi CI, IAM và backend policy. Một điều kiện HCL dựa trên `terraform.workspace` có thể giúp cảnh báo cấu hình sai, nhưng không thay thế authorization ở hệ thống bên ngoài.
+Guardrails should be enforced by CI, IAM, and backend policies. An HCL condition based on `terraform.workspace` can help warn about misconfiguration, but it does not replace authorization in external systems.
 
-## 12. Ví dụ CI: workspace và identity được chọn tường minh
+## 12. CI Example: Explicit Workspace and Identity Selection
 
-Ví dụ sau minh họa ý tưởng pipeline cho môi trường dev. Workflow thực tế cần lấy credentials từ protected environment hoặc workload identity, không hardcode secret trong YAML:
+The following example illustrates a pipeline pattern for the dev environment. An actual workflow should obtain credentials from a protected environment or workload identity rather than hardcoding secrets in YAML:
 
 ```yaml
 jobs:
@@ -517,8 +517,8 @@ jobs:
 
       - name: Configure cloud identity
         run: |
-          # Cấu hình OIDC/workload identity theo nền tảng và tổ chức
-          echo "Identity được cấp qua protected environment"
+          # Configure OIDC/workload identity according to platform and organization
+          echo "Identity is provided via the protected environment"
 
       - name: Initialize backend
         run: terraform init
@@ -530,73 +530,73 @@ jobs:
 
       - name: Verify provider identity
         run: |
-          # Chạy lệnh identity tương ứng với cloud provider
-          echo "Kiểm tra account/project trước khi plan"
+          # Run the identity command for the cloud provider
+          echo "Verify account/project before plan"
 
       - name: Plan
         run: terraform plan -var-file=environments/dev.tfvars
 ```
 
-Các lệnh `echo` trong bước identity chỉ là chỗ giữ chỗ để mô tả. Pipeline thực tế phải gọi lệnh xác minh identity thật của nền tảng và làm job thất bại nếu account/project không đúng.
+The `echo` commands in the identity steps are only illustrative placeholders. An actual pipeline must invoke the platform's real identity verification command and fail the job if the account/project is incorrect.
 
-Workspace `dev` cần được tạo trước hoặc được provision theo một bước có kiểm soát; `terraform workspace select` chỉ chọn workspace đã tồn tại và không tự tạo workspace mới.
+The `dev` workspace must already be created or provisioned in a controlled step; `terraform workspace select` only selects an existing workspace and does not create one automatically.
 
-Với production, dùng protected environment, identity và approval riêng. Không chỉ thay `workspace select dev` thành `workspace select prod` mà giữ nguyên credential dev hoặc credential dùng chung toàn quyền.
+For production, use a separate protected environment, identity, and approval. Do not simply change `workspace select dev` to `workspace select prod` while keeping dev credentials or shared overly broad credentials.
 
-## 13. Các lỗi vận hành thường gặp
+## 13. Common Operational Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Nghĩ workspace prod tự chuyển sang account prod | Workspace chỉ chọn state | Cấp provider identity/role production tường minh |
-| Nghĩ state riêng đồng nghĩa quyền riêng | Backend credentials có thể đọc nhiều workspace | Thiết lập backend RBAC hoặc tách backend/storage boundary |
-| Dùng cùng credential toàn quyền cho dev và prod | Cùng identity có thể tác động cả hai môi trường | Dùng identity và protected pipeline riêng |
-| Chạy plan ở workspace cũ | Runner giữ workspace từ lần trước | Select và verify workspace trong từng job |
-| Không truyền đúng tfvars | Terraform dùng default hoặc input khác | Chỉ rõ `-var-file` và kiểm tra input |
-| Nhầm backend credential với provider credential | Một bước có quyền nhưng bước khác bị từ chối | Kiểm tra riêng quyền state và quyền cloud API |
-| Dùng `terraform.workspace` làm authorization | Tên workspace không phải security control | Enforce quyền bằng IAM, backend và CI |
-| Xóa workspace bằng `-force` | State bị xóa nhưng hạ tầng vẫn còn | Xác minh ownership và migration trước khi xóa |
-| Dùng workspace cho môi trường có quyền hoàn toàn khác | Cấu hình và provider context bị chia sẻ | Tách root module, backend và pipeline theo ranh giới bảo mật |
-| Cho rằng HCP Terraform workspace và CLI workspace giống nhau | Hai khái niệm có mô hình quản trị khác nhau | Đọc tài liệu và cấu hình RBAC của dịch vụ cụ thể |
+| Thinking the `prod` workspace switches to the prod account | Workspaces only select state | Supply production provider identity/role explicitly |
+| Thinking separate state means separate permissions | Backend credentials can read multiple workspaces | Configure backend RBAC or separate backend/storage boundaries |
+| Using the same full-access credentials for dev and prod | Same identity can modify both environments | Use separate identities and protected pipelines |
+| Running plan in an old workspace | Runner retains workspace from a previous run | Select and verify the workspace in every job |
+| Not passing the right tfvars | Terraform uses defaults or different inputs | Explicitly specify `-var-file` and verify inputs |
+| Confusing backend credentials with provider credentials | One step succeeds while the other is denied | Check state permissions and cloud API permissions separately |
+| Using `terraform.workspace` as authorization | Workspace name is not a security control | Enforce permissions via IAM, backend, and CI |
+| Deleting a workspace with `-force` | State is deleted while infrastructure remains | Verify ownership and migration before deleting |
+| Using workspaces for environments with completely different permissions | Configuration and provider context are shared | Separate root modules, backends, and pipelines along security boundaries |
+| Assuming HCP Terraform workspaces and CLI workspaces are identical | The two concepts have different governance models | Read documentation and configure RBAC for the specific service |
 
-## 14. Quy trình lựa chọn mô hình môi trường
+## 14. Process for Selecting an Environment Model
 
-1. Liệt kê môi trường cần triển khai và xác định ai chịu trách nhiệm từng môi trường.
-2. Xác định yêu cầu tách state, quyền đọc/ghi backend và quyền cloud API.
-3. So sánh provider configuration, module graph và lifecycle giữa các môi trường.
-4. Nếu các môi trường cùng cấu hình và cùng mô hình quyền, cân nhắc CLI workspaces.
-5. Nếu cần identity, approval hoặc backend access khác biệt, cân nhắc root module/backend/pipeline riêng.
-6. Cấp credential qua workload identity, role hoặc secret manager phù hợp.
-7. Kiểm tra quyền thực tế bằng identity của từng pipeline.
-8. Ghi rõ workspace, backend, account/project và cách chọn input trong README.
-9. Tạo plan thử nghiệm ở từng môi trường và xác nhận không có state hoặc identity nhầm.
-10. Đưa các bước xác nhận workspace/identity thành guardrail bắt buộc trong CI.
+1. List the environments to deploy and identify who owns each environment.
+2. Determine requirements for state separation, backend read/write permissions, and cloud API permissions.
+3. Compare provider configurations, module graphs, and lifecycles across environments.
+4. If environments share configuration and permission models, consider CLI workspaces.
+5. If distinct identities, approvals, or backend access are needed, consider separate root modules/backends/pipelines.
+6. Supply credentials through workload identity, roles, or an appropriate secret manager.
+7. Test actual permissions using each pipeline's identity.
+8. Document workspaces, backends, accounts/projects, and input selection in the README.
+9. Generate test plans in each environment and confirm no state or identity mix-ups.
+10. Make workspace/identity verification steps mandatory guardrails in CI.
 
-## 15. Checklist trước khi plan/apply
+## 15. Pre-Plan/Apply Checklist
 
-- [ ] Đúng root module và backend đã được khởi tạo.
-- [ ] `terraform workspace show` trả về workspace mong muốn.
-- [ ] Không có `TF_WORKSPACE` cũ hoặc context runner ngoài dự kiến.
-- [ ] Đúng variable file và các input của môi trường.
-- [ ] Backend identity có quyền tối thiểu để đọc/ghi đúng state và lock.
-- [ ] Provider identity/role là account/project/subscription dự kiến.
-- [ ] Identity nguồn được phép assume role đích theo trust policy.
-- [ ] Workspace không bị xem nhầm là ranh giới bảo mật.
-- [ ] Plan đã được review đầy đủ, gồm replacement và destroy.
-- [ ] Production có protected environment và approval trước apply.
-- [ ] Plan artifact, state và log được bảo vệ.
-- [ ] Quyền backend và provider đã được kiểm thử riêng.
+- [ ] Correct root module and backend have been initialized.
+- [ ] `terraform workspace show` returns the expected workspace.
+- [ ] No stale `TF_WORKSPACE` or unexpected runner context is present.
+- [ ] Correct variable file and environment inputs are used.
+- [ ] Backend identity has least-privilege permissions to read/write the right state and lock.
+- [ ] Provider identity/role matches the expected account/project/subscription.
+- [ ] Source identity is permitted to assume the target role per the trust policy.
+- [ ] Workspaces are not mistakenly treated as a security boundary.
+- [ ] Plan has been thoroughly reviewed, including replacements and destroys.
+- [ ] Production has a protected environment and approval before apply.
+- [ ] Plan artifacts, state, and logs are protected.
+- [ ] Backend and provider permissions have been tested separately.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Terraform CLI workspace tách thành phần nào và chia sẻ thành phần nào?
-2. Vì sao workspace `prod` không tự chuyển provider sang cloud account production?
-3. Backend credentials khác provider credentials ở mục đích nào?
-4. Một identity có thể đọc state nhưng không có quyền tạo resource không? Giải thích.
-5. `terraform.workspace` phù hợp để dùng cho những loại biểu thức nào?
-6. Khi nào CLI workspace phù hợp với nhiều môi trường?
-7. Khi nào nên dùng root module hoặc backend riêng thay vì workspace?
-8. Vì sao CI phải chọn và xác minh workspace trong từng job?
-9. Điều gì có thể xảy ra khi xóa workspace có state bằng `-force`?
-10. Cần kiểm tra những gì trước khi apply vào production?
+1. Which components do Terraform CLI workspaces separate, and which do they share?
+2. Why does the `prod` workspace not automatically switch the provider to the production cloud account?
+3. How do backend credentials differ from provider credentials in purpose?
+4. Can an identity read state without having permission to create resources? Explain.
+5. For what kinds of expressions is `terraform.workspace` appropriate?
+6. When are CLI workspaces suitable for multiple environments?
+7. When should separate root modules or backends be used instead of workspaces?
+8. Why must CI select and verify the workspace in every job?
+9. What can happen when deleting a workspace that has state using `-force`?
+10. What needs to be verified before applying to production?
 
-Người học sẵn sàng vận hành nhiều môi trường khi có thể giải thích rõ state context, backend access và provider identity, chọn đúng workspace hoặc ranh giới root module, đồng thời xác minh quyền thực tế trước mọi lần plan/apply.
+Learners are ready to operate multiple environments when they can clearly explain state context, backend access, and provider identity, select the right workspace or root module boundary, and verify actual permissions before every plan/apply.

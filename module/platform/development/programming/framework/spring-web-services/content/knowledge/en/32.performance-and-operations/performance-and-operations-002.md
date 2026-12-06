@@ -1,69 +1,69 @@
-# Kích thước payload, JAXB, DOM và mức sử dụng bộ nhớ
+# Payload Size, JAXB, DOM, and Memory Usage
 
-> **Chương:** Hiệu năng và vận hành  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP theo hướng contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB và xây dựng endpoint cùng SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích để tích hợp hệ thống doanh nghiệp ổn định.
+> **Chapter:** Performance and Operations  
+> **Module:** SPRING_WEB_SERVICES — contract-first SOAP service development with Spring Web Services, XSD/WSDL design, JAXB mapping, building endpoints and SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing for stable enterprise system integration.
 
-## 1. Vì sao kích thước XML trên mạng không phản ánh heap cần dùng?
+## 1. Why Network XML Size Does Not Reflect Heap Usage
 
-Một SOAP message có thể chỉ chiếm vài megabyte khi truyền qua HTTP nhưng tiêu thụ bộ nhớ lớn hơn đáng kể trong JVM. Khi nhận message, ứng dụng có thể đồng thời giữ byte buffer từ transport, ký tự XML sau decode, cấu trúc SOAP message, cây DOM, JAXB object graph, các chuỗi/collection trong business layer và bản sao được tạo khi chuyển đổi dữ liệu.
+A SOAP message may take only a few megabytes over HTTP yet consume significantly more memory inside the JVM. Upon receiving a message, the application may simultaneously hold transport byte buffers, decoded XML characters, SOAP message structures, a DOM tree, a JAXB object graph, strings/collections in the business layer, and copies created during data transformation.
 
-Vì vậy, câu hỏi vận hành không chỉ là “request có bao nhiêu KB?” mà còn là:
+Therefore, the operational question is not only "how many KB is the request?" but also:
 
-- HTTP body có bao nhiêu bytes sau và trước giải nén?
-- XML có bao nhiêu characters và bao nhiêu elements/attributes?
-- Có bao nhiêu binary bytes được nhúng Base64 hoặc gửi qua MIME attachment?
-- Parser/builders có tạo DOM tree hay đọc streaming?
-- JAXB tạo bao nhiêu Java objects và giữ chúng sống bao lâu?
-- Có bước nào copy toàn bộ payload hoặc serialize lại response không?
-- Bao nhiêu requests lớn có thể chạy đồng thời?
+- How many bytes is the HTTP body before and after decompression?
+- How many characters and how many elements/attributes does the XML have?
+- How many binary bytes are embedded as Base64 or sent via MIME attachments?
+- Do the parser/builders construct a DOM tree or read via streaming?
+- How many Java objects does JAXB allocate and how long are they kept alive?
+- Does any step copy the entire payload or re-serialize the response?
+- How many large requests can run concurrently?
 
-Trong SOAP enterprise, một payload lớn có thể làm tăng allocation rate, garbage collection, latency và nguy cơ OutOfMemoryError. Nếu nhiều request lớn cùng đến, vấn đề thường xuất hiện ở concurrency chứ không chỉ ở kích thước của một message.
+In enterprise SOAP, a single large payload can increase allocation rate, garbage collection, latency, and the risk of OutOfMemoryError. When multiple large requests arrive together, the issue often shows up under concurrency rather than from the size of a single message alone.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt wire size, compressed size, decoded XML size, binary size và heap footprint.
-2. Giải thích chi phí bộ nhớ của SOAP Envelope, Base64, DOM và JAXB object graph.
-3. Chọn DOM, SAX hoặc StAX theo cách xử lý dữ liệu.
-4. Nhận biết khi nào JAXB tạo object graph phù hợp và khi nào cần streaming.
-5. Giảm memory amplification bằng MTOM/attachments và xử lý dữ liệu theo luồng.
-6. Đặt giới hạn kích thước, độ sâu, số elements và concurrency an toàn.
-7. Đo heap, allocation, GC và latency bằng workload có thể tái lập.
-8. Tối ưu Spring-WS mà không làm suy yếu XSD validation, XML security hoặc contract.
+1. Distinguish wire size, compressed size, decoded XML size, binary size, and heap footprint.
+2. Explain the memory cost of the SOAP Envelope, Base64, DOM, and JAXB object graphs.
+3. Choose DOM, SAX, or StAX based on how data is processed.
+4. Recognize when JAXB object graphs are appropriate and when streaming is needed.
+5. Reduce memory amplification with MTOM/attachments and streaming processing.
+6. Set safe limits on size, depth, element count, and concurrency.
+7. Measure heap, allocations, GC, and latency using reproducible workloads.
+8. Optimize Spring-WS without weakening XSD validation, XML security, or the contract.
 
-**Nguyên tắc:** Đo memory theo toàn bộ pipeline và concurrency. Không lấy Content-Length làm đại diện cho heap usage.
+**Principle:** Measure memory across the full pipeline and concurrency level. Do not use Content-Length as a proxy for heap usage.
 
-## 2. Các loại kích thước cần phân biệt
+## 2. Size Metrics to Distinguish
 
-| Đại lượng | Ý nghĩa | Dùng để kiểm soát |
+| Quantity | Meaning | Used to Control |
 |---|---|---|
-| Wire bytes | Bytes truyền qua HTTP/TLS, có thể đã nén | Bandwidth, request limit ở ingress |
-| Compressed bytes | Kích thước body sau compression | Network quota, decompression ratio |
-| Decompressed bytes | Bytes sau gzip/deflate | Chống decompression bomb |
-| XML characters | Số ký tự XML sau decode | Parser input và text limits |
-| XML structural size | Elements, attributes, depth, namespaces | CPU/heap parser |
-| Attachment bytes | Binary parts trong MIME/MTOM | Disk/memory/stream limits |
-| Java heap footprint | Objects/buffers/string/arrays đang sống | GC và heap capacity |
-| Retained heap | Objects còn reachable sau xử lý | Leak và long-lived caches |
+| Wire bytes | Bytes transferred over HTTP/TLS, possibly compressed | Bandwidth, ingress request limits |
+| Compressed bytes | Body size after compression | Network quota, decompression ratio |
+| Decompressed bytes | Bytes after gzip/deflate | Decompression bomb protection |
+| XML characters | XML character count after decoding | Parser input and text limits |
+| XML structural size | Elements, attributes, depth, namespaces | Parser CPU/heap |
+| Attachment bytes | Binary parts in MIME/MTOM | Disk/memory/stream limits |
+| Java heap footprint | Live objects/buffers/strings/arrays | GC and heap capacity |
+| Retained heap | Objects still reachable after processing | Leaks and long-lived caches |
 
-Ví dụ, một HTTP body gzip 1 MB có thể giải nén thành XML 40 MB. XML lại có thể chứa Base64 binary; khi decode, binary tạo một byte array khác. JAXB mapping sau đó có thể giữ các String hoặc collection khác. Những số này mô tả các tầng khác nhau, không được cộng/trừ tùy tiện vì có thể có sharing/copy tùy implementation.
+For example, a 1 MB gzipped HTTP body can decompress into 40 MB of XML. That XML may contain Base64 binary; once decoded, the binary creates another byte array. JAXB mapping may then retain additional Strings or collections. These figures describe different layers and cannot be arbitrarily added or subtracted because sharing/copying varies by implementation.
 
-### 2.1. Ghi nhận metric đúng thời điểm
+### 2.1. Recording Metrics at the Right Point
 
-Đối với server, nên ghi:
-- Compressed và decompressed request bytes nếu ingress hỗ trợ đo.
-- Processing time theo phase.
-- Payload type/operation đã phân loại, không gắn toàn bộ XML vào metric labels.
-- Số attachments và bytes.
-- Kết quả validation/parse.
+On the server, record:
+- Compressed and decompressed request bytes if ingress supports measuring them.
+- Processing time by phase.
+- Categorized payload type/operation, without attaching full XML to metric labels.
+- Attachment count and bytes.
+- Validation/parse outcomes.
 - Concurrent in-flight requests.
 
-Heap usage đo ở JVM/process, không phải từ một request đơn lẻ. Muốn quy đổi request size thành memory cost cần benchmark/profile theo payload shape và concurrency thực tế.
+Heap usage is measured at the JVM/process level, not from an isolated single request. Converting request size into memory cost requires benchmarking/profiling against real payload shapes and concurrency.
 
-## 3. SOAP Envelope và cấu trúc XML tạo overhead
+## 3. SOAP Envelope and XML Structure Overhead
 
-SOAP message gồm Envelope, Header tùy chọn và Body. Business payload chỉ là một phần của document. Header có thể chứa WS-Security, WS-Addressing, correlation metadata hoặc custom headers; mỗi phần thêm elements, attributes, namespaces và có thể thêm cryptographic material.
+A SOAP message consists of an Envelope, an optional Header, and a Body. The business payload is only one part of the document. The Header may contain WS-Security, WS-Addressing, correlation metadata, or custom headers; each section adds elements, attributes, namespaces, and potentially cryptographic material.
 
 ~~~xml
 <soap:Envelope
@@ -81,33 +81,33 @@ SOAP message gồm Envelope, Header tùy chọn và Body. Business payload chỉ
 </soap:Envelope>
 ~~~
 
-Một payload nhỏ có thể tạo nhiều objects nếu có nhiều nested elements. Ngược lại, một text node rất lớn có thể tạo một String/char array lớn dù số elements ít. Vì vậy cần kiểm cả kích thước text và cấu trúc.
+A small payload can allocate many objects if it contains deeply nested elements. Conversely, a single very large text node can create one huge String/char array even with few elements. Thus, both text size and structure must be bounded.
 
-## 4. Base64 làm tăng kích thước dữ liệu
+## 4. Base64 Inflates Data Size
 
-Khi binary được nhúng trực tiếp vào XML bằng Base64, kích thước text tăng khoảng một phần ba so với binary gốc, chưa tính whitespace và XML markup. Công thức xấp xỉ:
+When binary data is embedded directly in XML using Base64, text size increases by roughly one-third over the original binary, before counting whitespace and XML markup. Approximate formula:
 
 [
 L_{base64}=4\times\lceil N/3\rceil
 ]
 
-Trong đó N là số binary bytes và L là số Base64 characters.
+Where N is the number of binary bytes and L is the number of Base64 characters.
 
-Ví dụ, một file 15 MiB khi Base64 hóa có khoảng 20 MiB ký tự trước khi tính Envelope/markup. Nếu XML parser tạo String/char representation và JAXB tạo byte[] sau decode, ứng dụng có thể đồng thời giữ nhiều representation của cùng dữ liệu.
+For instance, a 15 MiB file encoded in Base64 becomes roughly 20 MiB of characters before Envelope/markup. If the XML parser builds a String/char representation and JAXB allocates a decoded byte[], the application may hold multiple representations of the same data concurrently.
 
-### 4.1. Khi Base64 vẫn phù hợp
+### 4.1. When Base64 Remains Appropriate
 
-Base64 trong XML có thể chấp nhận được khi:
-- Binary nhỏ và có giới hạn rõ.
-- Payload cần đơn giản hóa cho consumer.
-- Interoperability với client không hỗ trợ MTOM là yêu cầu.
-- Không cần streaming attachment độc lập.
+Base64 inside XML is acceptable when:
+- Binary sizes are small and strictly bounded.
+- Payload simplicity for consumers matters.
+- Interoperability with clients that do not support MTOM is required.
+- Independent attachment streaming is unnecessary.
 
-Không chọn Base64 cho file lớn chỉ vì mapping JAXB tiện. Đo cả peak heap và concurrency trước khi quyết định.
+Do not choose Base64 for large files merely because JAXB mapping is convenient. Measure both peak heap and concurrency before deciding.
 
-## 5. MTOM và MIME attachments giảm XML expansion
+## 5. MTOM and MIME Attachments Reduce XML Expansion
 
-MTOM cho phép SOAP message tham chiếu binary data qua xop:Include và truyền bytes trong MIME attachment thay vì nhúng toàn bộ Base64 text trong XML. Đây có thể giảm XML text expansion và cho phép transport xử lý attachment riêng.
+MTOM lets a SOAP message reference binary data via xop:Include and transmit raw bytes in a MIME attachment instead of embedding all Base64 text inside the XML. This reduces XML text expansion and lets the transport handle attachments separately.
 
 ~~~xml
 <ord:Document>
@@ -120,38 +120,38 @@ MTOM cho phép SOAP message tham chiếu binary data qua xop:Include và truyề
 </ord:Document>
 ~~~
 
-MIME package chứa root SOAP part và attachment part có Content-ID tương ứng.
+The MIME package contains the root SOAP part and attachment parts with matching Content-IDs.
 
-### 5.1. MTOM không tự động bảo đảm streaming
+### 5.1. MTOM Does Not Automatically Guarantee Streaming
 
-MTOM giảm Base64 expansion nhưng implementation vẫn có thể buffer attachment trong memory hoặc spool ra disk. Cần kiểm tra:
-- SOAP message factory và attachment support đang dùng.
-- Marshaller mapping cho binary content.
-- HTTP sender/receiver buffering.
-- Attachment threshold và disk-spooling behavior nếu có.
-- Stream lifecycle và cleanup khi client/server ném exception.
-- Signature/encryption policy đối với attachment.
-- Consumer thật có hỗ trợ MTOM hay không.
+MTOM eliminates Base64 expansion, yet implementations may still buffer attachments in memory or spool them to disk. Verify:
+- The SOAP message factory and attachment support in use.
+- Marshaller mapping for binary content.
+- HTTP sender/receiver buffering behavior.
+- Attachment threshold and disk-spooling behavior if present.
+- Stream lifecycle and cleanup when client or server throws an exception.
+- Signature/encryption policy covering attachments.
+- Whether real consumers actually support MTOM.
 
-### 5.2. Kiểm tra tính toàn vẹn của attachment
+### 5.2. Verifying Attachment Integrity
 
-Không chỉ assert attachment tồn tại. Test bytes/length/checksum ở hai phía, Content-ID/reference, filename metadata và xử lý khi stream bị truncate. Với file nhạy cảm, đảm bảo authorization trước khi ghi ra disk hoặc chuyển tiếp đến downstream.
+Do not merely assert that an attachment exists. Test bytes/length/checksums on both ends, Content-ID/references, filename metadata, and handling when streams are truncated. For sensitive files, ensure authorization is checked before writing to disk or forwarding downstream.
 
-## 6. DOM: tiện lợi nhưng tốn bộ nhớ
+## 6. DOM: Convenient but Memory-Intensive
 
-DOM biểu diễn XML thành cây objects có thể truy cập ngẫu nhiên. Mỗi element, attribute, text node, namespace và quan hệ cha-con có object/metadata overhead. Một payload XML text liên tục có thể trở thành nhiều objects trong heap.
+DOM represents XML as a tree of objects with random access. Every element, attribute, text node, namespace, and parent-child relationship carries object and metadata overhead. A contiguous XML text payload can turn into numerous heap objects.
 
-DOM phù hợp khi:
-- Message nhỏ/vừa, cần truy cập nhiều vị trí theo thứ tự tùy ý.
-- Cần sửa nhiều node trước serialize.
-- API/framework bắt buộc Source/DOM representation.
-- Dữ liệu được giới hạn rõ và có heap budget.
+DOM is appropriate when:
+- Messages are small/medium and require random access across multiple positions.
+- Many nodes must be modified before serialization.
+- An API/framework requires a Source/DOM representation.
+- Data is tightly bounded and fits within the heap budget.
 
-DOM ít phù hợp cho payload rất lớn chỉ cần đọc tuần tự, nhất là khi nhiều request đồng thời. Tránh tạo thêm DOM document thứ hai sau khi message factory đã xây representation tương tự.
+DOM is poorly suited for very large payloads that only need sequential reading, especially under high concurrency. Avoid creating a second DOM document after the message factory has already built an equivalent representation.
 
-## 7. SAX: xử lý theo sự kiện
+## 7. SAX: Event-Driven Processing
 
-SAX parser phát các events như startElement, characters và endElement khi duyệt tài liệu. Ứng dụng có thể xử lý từng record, chỉ giữ state cần thiết và loại bỏ phần đã xử lý.
+A SAX parser emits events such as startElement, characters, and endElement while traversing the document. The application can process each record, keep only necessary state, and discard already-processed parts.
 
 ~~~java
 public final class OrderLineHandler
@@ -180,24 +180,24 @@ public final class OrderLineHandler
     @Override
     public void characters(char[] ch, int start, int length) {
         if (inLine) {
-            // Tích lũy hoặc xử lý text theo schema thực tế.
+            // Accumulate or process text according to the actual schema.
         }
     }
 }
 ~~~
 
-Đây là skeleton minh họa. Trong SAX, một text node có thể được chia thành nhiều callbacks; không giả định một lần characters() nhận toàn bộ nội dung. Handler cần state machine cho nested elements, namespaces, escaping và boundaries.
+This is an illustrative skeleton. In SAX, a single text node can be split across multiple callbacks; never assume one `characters()` call delivers the entire content. Handlers require a state machine for nested elements, namespaces, escaping, and boundaries.
 
-SAX phù hợp dữ liệu lớn xử lý tuần tự, nhưng khó truy cập ngẫu nhiên và code handler có thể phức tạp. Nếu cần JAXB-generated DTO đầy đủ, SAX thuần không tự chuyển message thành toàn bộ object graph.
+SAX suits large sequential data, but makes random access difficult and handler code can grow complex. If full JAXB-generated DTOs are needed, raw SAX alone will not materialize the whole object graph.
 
-## 8. StAX: pull parsing và kiểm soát luồng đọc
+## 8. StAX: Pull Parsing and Read-Flow Control
 
-StAX cung cấp pull API: ứng dụng chủ động đọc events từ XMLStreamReader. Nó hữu ích khi cần duyệt tuần tự nhưng muốn kiểm soát flow rõ hơn SAX.
+StAX provides a pull API: the application actively reads events from XMLStreamReader. It is useful when sequential traversal is needed while retaining clearer control flow than SAX.
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
 
-// Cấu hình chống external entities theo provider và policy.
+// Configure protection against external entities according to provider and policy.
 factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
 factory.setProperty(
         "javax.xml.stream.isSupportingExternalEntities", false);
@@ -212,7 +212,7 @@ try (InputStream input = requestBodyStream) {
 
             if (event == XMLStreamConstants.START_ELEMENT) {
                 String localName = reader.getLocalName();
-                // Xử lý element hiện tại, chỉ giữ state cần thiết.
+                // Process the current element, keeping only necessary state.
             }
         }
     } finally {
@@ -221,13 +221,13 @@ try (InputStream input = requestBodyStream) {
 }
 ~~~
 
-Đây là ví dụ JAXP/StAX minh họa. Phải kiểm tra property names, defaults và behavior trên XML provider cụ thể; không coi một property unsupported là đã được bảo vệ. Stream được đóng theo ownership contract của API, tránh đóng input stream do container quản lý nếu application không sở hữu nó.
+This is an illustrative JAXP/StAX example. Always verify property names, defaults, and behavior on your specific XML provider; do not assume an unsupported property means protection is active. Close streams according to the API's ownership contract, and avoid closing container-managed input streams if the application does not own them.
 
-StAX không tự biến Spring-WS endpoint thành streaming. Nếu một tầng trước đó đã buffer toàn HTTP body hoặc build DOM/SOAPMessage, lợi ích heap của parser pull có thể bị giới hạn.
+StAX does not automatically turn a Spring-WS endpoint into streaming. If an earlier layer already buffered the entire HTTP body or built a DOM/SOAPMessage, the heap benefits of a pull parser may be limited.
 
-## 9. JAXB: object graph thuận tiện và chi phí allocation
+## 9. JAXB: Convenient Object Graphs and Allocation Cost
 
-JAXB chuyển XML thành Java object graph. Điều này giúp business code làm việc với DTO có kiểu dữ liệu rõ thay vì tự duyệt XML, nhưng mỗi field/element có thể tạo object, String, collection hoặc wrapper.
+JAXB converts XML into a Java object graph. This lets business code work with strongly typed DTOs rather than manually traversing XML, but every field/element can allocate objects, Strings, collections, or wrappers.
 
 ~~~java
 SubmitOrderRequest request =
@@ -238,30 +238,30 @@ for (OrderLine line : request.getLines()) {
 }
 ~~~
 
-Nếu request chứa hàng trăm nghìn lines, JAXB có thể tạo collection và object cho toàn bộ lines trước khi business code bắt đầu xử lý. Ngay cả khi xử lý từng line trong vòng lặp, graph vẫn còn reachable từ request cho đến khi reference được thả.
+If the request contains hundreds of thousands of lines, JAXB can allocate the collection and objects for all lines before business code even begins processing. Even when iterating line by line, the graph remains reachable from `request` until the reference is released.
 
-### 9.1. JAXB phù hợp khi
+### 9.1. JAXB Is Suitable When
 
-- Payload có kích thước bounded.
-- Business logic cần toàn bộ request để validate transaction.
-- DTO rõ ràng tăng an toàn kiểu và maintainability.
-- Collection size được giới hạn.
-- Heap budget và concurrent load đã được đo.
+- Payloads have bounded size.
+- Business logic needs the whole request to validate the transaction.
+- Explicit DTOs improve type safety and maintainability.
+- Collection sizes are capped.
+- Heap budget and concurrent load have been measured.
 
-### 9.2. Khi nào cần cách tiếp cận khác?
+### 9.2. When Is Another Approach Needed?
 
-Xem streaming hoặc paging khi:
-- XML chứa rất nhiều repeating elements độc lập.
-- Business xử lý từng record không cần giữ toàn bộ request.
-- Peak memory tỷ lệ gần tuyến tính với số records và gây GC pressure.
-- Payload vượt giới hạn thực tế của consumer/partner.
-- Có thể thiết kế contract theo batch/chunk hoặc attachment stream.
+Consider streaming or paging when:
+- XML contains a vast number of independent repeating elements.
+- Business logic processes records individually without needing the whole request in memory.
+- Peak memory scales nearly linearly with record count and causes GC pressure.
+- Payloads exceed practical consumer/partner limits.
+- The contract can be designed around batches/chunks or attachment streams.
 
-Không chuyển sang SAX/StAX chỉ vì “streaming nhanh hơn”. Cần đo bottleneck; nhiều workload nhỏ/vừa sẽ đơn giản và đủ nhanh với JAXB.
+Do not switch to SAX/StAX simply because "streaming is faster". Measure the actual bottleneck first; many small/medium workloads are simpler and fast enough with JAXB.
 
-## 10. Streaming end-to-end: điểm nghẽn có thể nằm trước parser
+## 10. End-to-End Streaming: Bottlenecks Can Sit Upstream of the Parser
 
-Một pipeline có thể gồm:
+A pipeline may look like:
 
 ~~~text
 HTTP socket
@@ -275,74 +275,74 @@ HTTP socket
   → database/downstream
 ~~~
 
-Nếu HTTP layer đọc toàn body vào memory, message factory dựng DOM hoặc security interceptor cần toàn bộ signed parts, việc dùng StAX ở business layer không loại bỏ các buffers phía trước.
+If the HTTP layer reads the full body into memory, the message factory builds a DOM, or a security interceptor needs all signed parts, using StAX at the business layer will not eliminate upstream buffers.
 
-Hãy kiểm từng stage:
-1. Transport có stream hay buffer toàn body?
-2. MessageFactory có materialize DOM/attachments không?
-3. XSD validation cần đọc lại payload hay buffer?
-4. WS-Security phải canonicalize/signature-check những phần nào?
-5. JAXB tạo toàn DTO hay có một streaming binding path?
-6. Business layer giữ bao nhiêu records cùng lúc?
-7. Logging/tracing có copy payload thành String không?
+Check every stage:
+1. Does the transport stream or buffer the whole body?
+2. Does MessageFactory materialize DOM/attachments?
+3. Does XSD validation need to re-read or buffer the payload?
+4. Which parts must WS-Security canonicalize/verify signatures on?
+5. Does JAXB construct the entire DTO or use a streaming binding path?
+6. How many records does the business layer retain simultaneously?
+7. Does logging/tracing copy the payload into a String?
 
-Không tuyên bố hệ thống “streaming” chỉ vì một method nhận InputStream. Streaming là thuộc tính của toàn pipeline và vòng đời dữ liệu.
+Do not claim a system is "streaming" just because a method accepts an InputStream. Streaming is an end-to-end property of the entire pipeline and data lifecycle.
 
-## 11. Spring-WS message factory và OXM lựa chọn
+## 11. Spring-WS Message Factory and OXM Choices
 
-Spring-WS có các message factory và transport abstractions khác nhau. SAAJ thường làm việc với SOAPMessage representation; các implementation như Axiom có cách materialize/lazy/streaming khác nhau tùy version và cấu hình. Không mặc định chuyển message factory sẽ làm heap giảm một tỷ lệ nhất định.
+Spring-WS provides different message factory and transport abstractions. SAAJ typically works with a SOAPMessage representation; implementations such as Axiom have differing materialization/lazy/streaming behaviors depending on version and configuration. Do not assume switching message factories will cut heap usage by a fixed percentage.
 
-Khi chọn:
-- Kiểm compatibility với SOAP version, WS-Security, attachments và interceptors.
-- Đọc behavior của Spring-WS version và underlying implementation.
-- Test actual payload sizes và concurrency.
-- Kiểm memory khi validation/security enabled, không chỉ benchmark parser trần.
-- So sánh correctness và interoperability trước/sau.
+When choosing:
+- Verify compatibility with SOAP version, WS-Security, attachments, and interceptors.
+- Read the behavior of your Spring-WS version and underlying implementation.
+- Test with real payload sizes and concurrency.
+- Measure memory with validation/security enabled, not just a bare parser benchmark.
+- Compare correctness and interoperability before and after.
 
-Jaxb2Marshaller cũng có chi phí context/model initialization. Tái sử dụng configured marshaller/context khi thread-safety contract của version cho phép; không tạo JAXBContext/Jaxb2Marshaller mới cho mỗi request nếu startup/metadata setup đáng kể. Tránh cache không giới hạn các schema contexts theo user input.
+Jaxb2Marshaller also incurs context/model initialization cost. Reuse configured marshallers/contexts where your version's thread-safety contract allows; do not create a new JAXBContext/Jaxb2Marshaller per request when startup/metadata cost is significant. Avoid unbounded caches of schema contexts keyed by user input.
 
-## 12. Đo memory: heap, allocation, GC và retained objects
+## 12. Measuring Memory: Heap, Allocations, GC, and Retained Objects
 
-Không đo bằng một lần gọi System.gc() hay nhìn một ảnh heap usage trong Task Manager. Cần quan sát cả allocation rate, retained heap, GC pauses, CPU và throughput.
+Do not measure by calling System.gc() once or glancing at Task Manager heap usage. You must observe allocation rate, retained heap, GC pauses, CPU, and throughput together.
 
-### 12.1. Các nguồn evidence
+### 12.1. Sources of Evidence
 
-- Java Flight Recorder (JFR): allocation samples, object allocation, GC pauses, thread activity.
-- Java Mission Control hoặc profiler tương thích: heap/object analysis.
-- Heap dump: retained objects, dominator tree và reference paths.
-- GC logs: allocation pressure, young/old collections, pause time.
-- Micrometer/application metrics: request sizes, latency, in-flight count, error rate.
-- Load test tool: throughput và p95/p99 latency theo payload profile.
+- Java Flight Recorder (JFR): allocation samples, object allocations, GC pauses, thread activity.
+- Java Mission Control or a compatible profiler: heap/object analysis.
+- Heap dump: retained objects, dominator tree, and reference paths.
+- GC logs: allocation pressure, young/old collections, pause times.
+- Micrometer/application metrics: request sizes, latency, in-flight count, error rates.
+- Load test tool: throughput and p95/p99 latency by payload profile.
 
-### 12.2. Câu hỏi khi đọc heap dump
+### 12.2. Questions When Reading a Heap Dump
 
-- Có nhiều byte[]/char[] lớn đang sống không?
-- Có String chứa toàn bộ SOAP XML hoặc Base64 không?
-- DOM Node/Text objects chiếm tỷ lệ nào?
-- JAXB DTO collections giữ quá nhiều elements?
-- Attachment buffers/temporary buffers bị retain?
-- Request/response objects còn được giữ trong async queue hoặc logs?
-- Có cache theo message/user không giới hạn?
-- Một object lớn được reference bởi singleton, retry queue hay ThreadLocal?
+- Are many large byte[]/char[] arrays alive?
+- Are Strings holding entire SOAP XML or Base64 blocks?
+- What share is occupied by DOM Node/Text objects?
+- Are JAXB DTO collections holding too many elements?
+- Are attachment buffers/temporary buffers being retained?
+- Are request/response objects still held in async queues or logs?
+- Is there an unbounded cache keyed by message/user?
+- Is a large object referenced by a singleton, retry queue, or ThreadLocal?
 
-### 12.3. Instrumentation an toàn
+### 12.3. Safe Instrumentation
 
-Ghi số liệu tổng hợp theo operation/version; tránh đưa full SOAP body vào metric labels/logs. Không tạo tag chứa orderId, partner ID không giới hạn hoặc payload snippets vì gây high cardinality và lộ dữ liệu. Dùng correlation ID có kiểm soát cho trace, và redaction trước khi lưu captures.
+Record aggregate metrics by operation/version; avoid putting full SOAP bodies into metric labels or logs. Do not create tags with orderId, unbounded partner IDs, or payload snippets, as they cause high cardinality and data exposure. Use controlled correlation IDs for traces and redact captures before storing them.
 
-## 13. Benchmark công bằng và có thể tái lập
+## 13. Fair and Reproducible Benchmarks
 
-So DOM, JAXB, SAX hoặc StAX chỉ có ý nghĩa khi workload và môi trường giống nhau.
+Comparing DOM, JAXB, SAX, or StAX is meaningful only when workload and environment are identical.
 
-Cố định:
-- JDK/vendor/version và heap settings.
+Keep constant:
+- JDK/vendor/version and heap settings.
 - Spring-WS/JAXB/XML provider versions.
-- Schema, message factory và interceptors.
-- Payload fixtures: nhỏ, trung bình, lớn; shallow/deep; text-heavy; many-elements; binary.
-- Số concurrent requests và warm-up.
-- Validation/security bật hay tắt.
-- Response behavior và downstream latency.
+- Schema, message factory, and interceptors.
+- Payload fixtures: small, medium, large; shallow/deep; text-heavy; many-elements; binary.
+- Concurrent request count and warm-up.
+- Whether validation/security are enabled or disabled.
+- Response behavior and downstream latency.
 
-Đo:
+Measure:
 - Throughput (requests/second).
 - p50/p95/p99 latency.
 - Allocation bytes/request.
@@ -351,69 +351,69 @@ Cố định:
 - CPU utilization.
 - Error/rejection rate.
 
-Không so benchmark StAX parser trần với end-to-end JAXB+WS-Security pipeline rồi kết luận StAX làm ứng dụng nhanh hơn. So đúng cùng công việc/cùng checks. Dùng nhiều runs và report variance.
+Do not benchmark a raw StAX parser against an end-to-end JAXB+WS-Security pipeline and conclude StAX makes the application faster. Compare identical work and identical checks. Use multiple runs and report variance.
 
-## 14. Kiểm soát payload size và complexity ở ingress
+## 14. Controlling Payload Size and Complexity at Ingress
 
-Giới hạn ở HTTP ingress/container/gateway thường phải áp dụng trước khi parser tạo nhiều objects. Đặt các controls phù hợp:
+Limits at HTTP ingress/container/gateway generally need to apply before the parser allocates many objects. Put appropriate controls in place:
 - Maximum compressed request bytes.
 - Maximum decompressed bytes.
 - Maximum XML document bytes/chars.
 - Maximum element depth.
 - Maximum attributes per element.
-- Maximum text node size nếu provider hỗ trợ.
+- Maximum text node size if supported by the provider.
 - Maximum number of elements/records.
-- Maximum attachments và tổng attachment bytes.
-- Decompression ratio hoặc CPU budget nếu có compression.
-- Per-request timeout và concurrent in-flight limit.
+- Maximum attachments and total attachment bytes.
+- Decompression ratio or CPU budget when compression is used.
+- Per-request timeout and concurrent in-flight limit.
 
-Tên cấu hình cụ thể phụ thuộc servlet container, message factory, XML parser, proxy và Spring-WS version. Đừng chỉ thêm validation ở endpoint vì lúc đó phần lớn parse/allocation có thể đã xảy ra.
+Exact property names depend on the servlet container, message factory, XML parser, proxy, and Spring-WS version. Do not add checks only inside the endpoint, as most parsing/allocation may already have occurred by then.
 
-### 14.1. Reject sớm và rõ ràng
+### 14.1. Reject Early and Clearly
 
-Payload vượt limit cần bị từ chối với error mapping đã định nghĩa, không trả stack trace hoặc heap details. Log kích thước/phase/reason code, không log toàn message. Có giới hạn cho cả request và response generation; response lớn cũng có thể làm server heap cạn.
+Payloads exceeding limits must be rejected with a defined error mapping, without returning stack traces or heap details. Log size/phase/reason code rather than the full message. Apply limits to both requests and response generation; oversized responses can also exhaust server heap.
 
-### 14.2. Không nới limit chỉ để chữa lỗi tích hợp
+### 14.2. Do Not Loosen Limits Just to Patch Integration Issues
 
-Nếu đối tác gửi file quá lớn, cân nhắc MTOM, chunking theo nghiệp vụ, pagination, asynchronous document exchange hoặc object storage reference có authorization. Nới payload limit làm tăng exposure cho mọi requests cùng endpoint.
+If a partner sends files that are too large, consider MTOM, business-level chunking, pagination, asynchronous document exchange, or authorized object storage references. Relaxing payload limits increases exposure for every request hitting that endpoint.
 
-## 15. Concurrency nhân peak memory
+## 15. Concurrency Multiplies Peak Memory
 
-Một request 30 MB heap footprint có thể không đáng lo ở concurrency 1 nhưng trở thành áp lực lớn khi 40 requests cùng parse. Số request in-flight, buffering ở tầng transport, response overlap và GC pause tạo hiệu ứng cộng dồn.
+A 30 MB heap footprint per request may seem harmless at concurrency 1, but becomes heavy pressure when 40 requests parse simultaneously. In-flight requests, transport buffering, response overlap, and GC pauses compound one another.
 
-Ước tính sơ bộ:
+Rough estimate:
 
 [
-M_{inflight}approx C	imes M_{request,peak}
+M_{inflight} \approx C \times M_{request,peak}
 ]
 
-Trong đó C là số request đồng thời và M_request,peak đo từ profile. Đây chỉ là budget heuristic; không phải heap sizing formula chính xác vì allocations có lifetime khác nhau, buffers có thể được chia sẻ, và JVM cần headroom cho baseline/application/GC.
+Where C is concurrent requests and M_request,peak is measured via profiling. This is only a budgeting heuristic, not an exact heap sizing formula, because allocations have varying lifetimes, buffers may be shared, and the JVM needs headroom for baseline/application/GC.
 
-Điều chỉnh:
-- Giới hạn concurrency cho operations payload nặng.
-- Dùng bounded executor/queue, tránh queue vô hạn giữ toàn request.
-- Áp dụng admission control/load shedding.
-- Tách workload lớn khỏi endpoint latency-sensitive.
-- Giám sát heap occupancy và GC pauses.
-- Đảm bảo backpressure/queue limits ở downstream.
+Mitigations:
+- Cap concurrency for heavy-payload operations.
+- Use bounded executors/queues; avoid unbounded queues holding full requests.
+- Apply admission control/load shedding.
+- Isolate large workloads from latency-sensitive endpoints.
+- Monitor heap occupancy and GC pauses.
+- Enforce backpressure/queue limits downstream.
 
-Không tăng heap không giới hạn để che memory amplification; điều đó có thể kéo dài GC pauses và làm sự cố nghiêm trọng hơn.
+Do not increase heap size indefinitely to mask memory amplification; doing so can lengthen GC pauses and worsen incidents.
 
-## 16. Logging và tracing cũng có thể nhân đôi payload
+## 16. Logging and Tracing Can Also Duplicate Payloads
 
-Các logging interceptors đôi khi đọc/copy SOAP Body thành String để log. Nếu request lớn và nhiều concurrent calls, logging có thể giữ thêm byte[], char[] và String trong heap. Log cả Base64 attachment có thể phình dung lượng và lộ dữ liệu.
+Logging interceptors sometimes read/copy the SOAP Body into a String to log it. Under large requests and concurrent calls, logging can retain extra byte[], char[], and String objects on the heap. Logging Base64 attachments bloats storage and leaks data.
 
-Khuyến nghị:
-- Log operation, duration, status, message ID và payload byte counts.
-- Bật full payload logging chỉ trong sandbox có redaction/size cap/short retention.
-- Không log credentials, tokens, signatures, personal data hoặc file contents.
-- Đặt giới hạn cho log event; truncation phải được đánh dấu rõ.
-- Không dùng payload/XML làm metric labels.
-- Tracing nên propagation correlation metadata, không copy toàn Body.
+Recommendations:
+- Log operation, duration, status, message ID, and payload byte counts.
+- Enable full payload logging only in sandboxes with redaction/size caps/short retention.
+- Never log credentials, tokens, signatures, personal data, or file contents.
+- Bound log event sizes; truncation must be clearly marked.
+- Do not use payloads/XML as metric labels.
+- Tracing should propagate correlation metadata, not copy the whole Body.
 
-## 17. Cấu trúc xử lý large payload
+## 17. Structuring Large-Payload Processing
 
-Nếu business semantics cho phép xử lý từng record, tránh tạo list khổng lồ:
+If business semantics allow record-by-record processing, avoid constructing huge lists:
 
 ~~~java
 for (OrderLine line : request.getLines()) {
@@ -421,139 +421,139 @@ for (OrderLine line : request.getLines()) {
 }
 ~~~
 
-Đoạn trên vẫn không streaming nếu request JAXB đã chứa toàn bộ List. Để xử lý thật sự theo luồng, contract/transport/parser cần cung cấp record từng phần; business layer xử lý và release references theo batch.
+This snippet is still not streaming if the JAXB `request` already holds the entire List. For true streaming, the contract/transport/parser must deliver records incrementally; the business layer processes and releases references in batches.
 
-Thiết kế các lựa chọn:
-- Chia request thành batches có maximum records/bytes.
-- Dùng asynchronous job nhận metadata và attachment.
-- Chuyển file lớn qua MTOM hoặc object storage có token/access control ngắn hạn.
-- Dùng pagination cho response danh sách lớn.
-- Có checkpoint/idempotency khi xử lý từng batch.
-- Xác định partial failure semantics và retry boundaries.
+Design options:
+- Split requests into batches with maximum record/byte caps.
+- Use an asynchronous job that accepts metadata and attachments.
+- Transfer large files via MTOM or object storage with short-lived tokens/access control.
+- Paginate large list responses.
+- Maintain checkpoints/idempotency when processing batches.
+- Define partial failure semantics and retry boundaries.
 
-Không đổi contract sang streaming nếu client/server không thống nhất framing, ordering, fault và resume semantics.
+Do not switch a contract to streaming unless client and server agree on framing, ordering, faults, and resume semantics.
 
-## 18. Case study: tăng memory sau khi bật audit logging
+## 18. Case Study: Memory Spike After Enabling Audit Logging
 
-### 18.1. Hiện tượng
+### 18.1. Symptoms
 
-Một SOAP endpoint nhận chứng từ XML với binary scan được Base64. Trước đây throughput bình thường, sau khi bật request logging, p99 latency tăng, young GC chạy thường xuyên và heap dump có nhiều char[] lớn cùng String giữ SOAP Body.
+A SOAP endpoint receives XML documents containing Base64-encoded binary scans. Throughput was previously normal; after enabling request logging, p99 latency climbed, young GC ran frequently, and a heap dump showed many large char[] arrays and Strings retaining the SOAP Body.
 
-### 18.2. Phân tích
+### 18.2. Analysis
 
-- HTTP body được buffer khi nhận.
-- MessageFactory tạo SOAP message representation.
-- JAXB tạo DTO và byte[] sau Base64 decode.
-- Logging interceptor serialize/copy payload thành một String lớn.
-- Log appender async queue giữ String lâu hơn request.
-- Concurrent requests tạo nhiều representation cùng lúc.
+- The HTTP body was buffered on receipt.
+- MessageFactory created the SOAP message representation.
+- JAXB allocated DTOs and byte[] arrays from Base64 decoding.
+- The logging interceptor serialized/copied the payload into a large String.
+- The log appender's async queue retained that String longer than the request lifecycle.
+- Concurrent requests created many simultaneous copies.
 
-### 18.3. Cách khắc phục
+### 18.3. Remediation
 
-1. Dùng metrics về bytes và operation thay full-body logging.
-2. Đặt giới hạn log event và bỏ qua attachments.
-3. Dùng MTOM cho binary lớn nếu consumer support.
-4. Kiểm tra HTTP/message factory buffering.
-5. Giới hạn concurrent requests/file size.
-6. Profile lại với logging bật vì đó là production path thực.
-7. Giữ regression load test cho p95/p99, allocation/request và GC.
+1. Replace full-body logging with metrics for byte counts and operation.
+2. Cap log event size and skip attachments.
+3. Adopt MTOM for large binaries if consumers support it.
+4. Inspect HTTP/message factory buffering.
+5. Limit concurrent requests and file sizes.
+6. Re-profile with logging enabled since that is the real production path.
+7. Maintain regression load tests for p95/p99, allocations/request, and GC.
 
-### 18.4. Tiêu chí nghiệm thu
+### 18.4. Acceptance Criteria
 
-- Payload hợp lệ vẫn parse/validate đúng.
-- Rejected oversized request không tạo side effect.
-- Heap/allocation và p99 trở lại budget đã đặt ở cùng load profile.
-- Logging không giữ toàn SOAP Body hoặc attachment.
-- Attachment bytes/checksum không đổi.
-- Security/validation/interoperability tests vẫn pass.
+- Valid payloads still parse and validate accurately.
+- Rejected oversized requests produce no side effects.
+- Heap/allocations and p99 return within budget under the same load profile.
+- Logging does not retain the full SOAP Body or attachments.
+- Attachment bytes/checksums remain unchanged.
+- Security/validation/interoperability tests continue to pass.
 
-## 19. Bài tập tự luyện
+## 19. Self-Check Exercises
 
-**Bài 1 — Wire size:** HTTP body 2 MB có thể dùng hơn 2 MB heap?
+**Exercise 1 — Wire size:** Can a 2 MB HTTP body consume more than 2 MB of heap?
 
-**Đáp án:** Có. Decode, parser structures, DOM, JAXB objects, copies và business representations có thể làm heap footprint lớn hơn wire size.
+**Answer:** Yes. Decoding, parser structures, DOM, JAXB objects, copies, and business representations can make the heap footprint significantly larger than wire size.
 
-**Bài 2 — Compression:** Compressed body nhỏ chứng minh payload an toàn về memory?
+**Exercise 2 — Compression:** Does a small compressed body prove the payload is memory-safe?
 
-**Đáp án:** Không. Phải giới hạn decompressed bytes/ratio và XML structural complexity.
+**Answer:** No. You must bound decompressed bytes/ratios and XML structural complexity.
 
-**Bài 3 — Base64:** Binary 12 MiB nhúng Base64 tạo khoảng bao nhiêu characters?
+**Exercise 3 — Base64:** Roughly how many characters does a 12 MiB binary produce when Base64-encoded?
 
-**Đáp án:** Xấp xỉ 16 MiB Base64 characters, chưa tính XML markup/whitespace.
+**Answer:** Approximately 16 MiB of Base64 characters, excluding XML markup/whitespace.
 
-**Bài 4 — DOM:** Vì sao DOM tốn memory hơn đọc streaming?
+**Exercise 4 — DOM:** Why does DOM use more memory than streaming reads?
 
-**Đáp án:** DOM giữ node objects, attributes, text, namespace và parent/child relationships cho toàn document; streaming chỉ cần giữ state/buffer hiện tại nếu pipeline không buffer trước đó.
+**Answer:** DOM holds node objects, attributes, text, namespaces, and parent/child links for the entire document; streaming only retains current state/buffers if upstream layers do not buffer first.
 
-**Bài 5 — JAXB:** Vòng lặp xử lý từng item sau unmarshal có đảm bảo streaming?
+**Exercise 5 — JAXB:** Does iterating item by item after unmarshalling guarantee streaming?
 
-**Đáp án:** Không. JAXB có thể đã tạo toàn bộ object graph/list trước khi vòng lặp chạy.
+**Answer:** No. JAXB may have already constructed the entire object graph/list before the loop runs.
 
-**Bài 6 — StAX:** Dùng XMLStreamReader có đảm bảo Spring-WS không buffer message?
+**Exercise 6 — StAX:** Does using XMLStreamReader guarantee Spring-WS will not buffer the message?
 
-**Đáp án:** Không. MessageFactory, transport, validation và interceptors có thể đã buffer/materialize trước parser.
+**Answer:** No. MessageFactory, transport, validation, and interceptors may already buffer/materialize before the parser.
 
-**Bài 7 — MTOM:** Dùng MTOM chắc chắn không còn attachment buffering?
+**Exercise 7 — MTOM:** Does using MTOM eliminate all attachment buffering?
 
-**Đáp án:** Không. Phụ thuộc message factory, sender, marshaller và threshold/spooling configuration; phải profile.
+**Answer:** No. It depends on message factory, sender, marshaller, and threshold/spooling configuration; you must profile it.
 
-**Bài 8 — Concurrency:** Vì sao cùng payload size có thể gây OOM khi tải tăng?
+**Exercise 8 — Concurrency:** Why can the same payload size trigger OOM under higher load?
 
-**Đáp án:** Nhiều requests giữ đồng thời buffers/DOM/JAXB objects; peak memory tăng theo in-flight work và lifetime.
+**Answer:** Multiple requests hold buffers/DOM/JAXB objects concurrently; peak memory grows with in-flight work and object lifetimes.
 
-**Bài 9 — Logging:** Chỉ log SOAP body có thể làm heap tăng?
+**Exercise 9 — Logging:** Can simply logging the SOAP body raise heap usage?
 
-**Đáp án:** Có. String/char[] copies và async logging queues có thể retain payload lớn.
+**Answer:** Yes. String/char[] copies and async logging queues can retain large payloads.
 
-**Bài 10 — Benchmark:** So parser StAX trần với end-to-end JAXB+WS-Security có công bằng?
+**Exercise 10 — Benchmarking:** Is comparing a bare StAX parser against an end-to-end JAXB+WS-Security pipeline fair?
 
-**Đáp án:** Không. Cần cùng workload, validation/security, warmup, JDK, payload và concurrency.
+**Answer:** No. You need identical workload, validation/security, warm-up, JDK, payloads, and concurrency.
 
-**Bài 11 — Giới hạn:** Nên chỉ limit XML bytes ở endpoint method?
+**Exercise 11 — Limits:** Should XML byte limits only be enforced inside the endpoint method?
 
-**Đáp án:** Không. Parser/transport có thể đã cấp phát trước khi endpoint được gọi; đặt ingress/message limits sớm.
+**Answer:** No. Parsers/transports may already have allocated memory before the endpoint is invoked; enforce ingress/message limits early.
 
-**Bài 12 — Heap:** Có thể nới Xmx vô hạn để xử lý large SOAP payload?
+**Exercise 12 — Heap:** Can we keep raising Xmx indefinitely to handle large SOAP payloads?
 
-**Đáp án:** Không. Cần budget theo concurrency, bounded queues, payload limits và profiling; heap lớn không loại bỏ memory amplification.
+**Answer:** No. You need concurrency budgets, bounded queues, payload limits, and profiling; a larger heap does not eliminate memory amplification.
 
-## 20. Checklist hiệu năng và vận hành
+## 20. Performance and Operations Checklist
 
 ### Payload measurements
-- [ ] Phân biệt wire/compressed/decompressed/XML/attachment bytes.
-- [ ] Đo elements, depth, attributes và repeated-item count.
-- [ ] Có payload profiles nhỏ/vừa/lớn và worst-case hợp lệ.
-- [ ] Ước tính memory theo concurrent in-flight requests từ profiler.
+- [ ] Distinguish wire/compressed/decompressed/XML/attachment bytes.
+- [ ] Measure elements, depth, attributes, and repeated-item counts.
+- [ ] Maintain small/medium/large and valid worst-case payload profiles.
+- [ ] Estimate memory by concurrent in-flight requests from profiler data.
 
-### Parser và binding
-- [ ] Xác định MessageFactory thực tế và buffering behavior.
-- [ ] Xác định JAXB object graph/collection sizes.
-- [ ] DOM chỉ dùng khi cần random access và payload bounded.
-- [ ] SAX/StAX chỉ chọn khi pipeline thực sự streaming end-to-end.
-- [ ] Không tạo parser/marshaller/context mới không cần thiết mỗi request.
-- [ ] Kiểm tra thread-safety/lifecycle của validator và marshaller theo version.
+### Parser and binding
+- [ ] Identify actual MessageFactory and buffering behavior.
+- [ ] Quantify JAXB object graph/collection sizes.
+- [ ] Use DOM only when random access is required and payloads are bounded.
+- [ ] Choose SAX/StAX only when the pipeline truly streams end-to-end.
+- [ ] Avoid creating unnecessary new parsers/marshallers/contexts per request.
+- [ ] Verify thread-safety/lifecycle of validators and marshallers for your version.
 
 ### Binary/attachments
-- [ ] Đánh giá Base64 expansion.
-- [ ] Dùng MTOM khi binary lớn và consumers hỗ trợ.
-- [ ] Test attachment byte integrity/checksum.
-- [ ] Kiểm memory/disk spooling và cleanup khi exception.
-- [ ] Signature/encryption policy bao phủ attachments khi cần.
+- [ ] Evaluate Base64 expansion.
+- [ ] Use MTOM for large binaries when consumers support it.
+- [ ] Test attachment byte integrity/checksums.
+- [ ] Check memory/disk spooling and cleanup on exceptions.
+- [ ] Ensure signature/encryption policy covers attachments where required.
 
 ### Resource limits
-- [ ] Giới hạn compressed và decompressed HTTP body.
-- [ ] Giới hạn XML bytes/depth/elements/text và attachment bytes.
-- [ ] Có timeout, concurrency limit và bounded queues.
-- [ ] Reject oversized/decompression-heavy payload trước business processing.
-- [ ] Có load shedding/admission control cho workload lớn.
-- [ ] Không nới limits chỉ để bỏ qua contract design kém.
+- [ ] Limit compressed and decompressed HTTP bodies.
+- [ ] Limit XML bytes/depth/elements/text and attachment bytes.
+- [ ] Configure timeouts, concurrency limits, and bounded queues.
+- [ ] Reject oversized/decompression-heavy payloads before business processing.
+- [ ] Implement load shedding/admission control for heavy workloads.
+- [ ] Do not relax limits just to mask poor contract design.
 
-### Profiling và observability
-- [ ] JFR/GC logs/heap dump cho payload profiles.
-- [ ] Đo allocation/request, retained heap, throughput, p95/p99 và GC pauses.
-- [ ] Benchmark với cùng JDK/dependency/security/schema settings.
-- [ ] Logging không copy toàn SOAP Body/attachments trong production.
-- [ ] Metrics không dùng payload hoặc IDs vô hạn làm tags.
-- [ ] Có regression load test và memory budget trong CI/performance environment.
+### Profiling and observability
+- [ ] Collect JFR/GC logs/heap dumps across payload profiles.
+- [ ] Measure allocations/request, retained heap, throughput, p95/p99, and GC pauses.
+- [ ] Benchmark with identical JDK/dependency/security/schema settings.
+- [ ] Ensure logging does not copy full SOAP Bodies/attachments in production.
+- [ ] Ensure metrics do not use payloads or unbounded IDs as tags.
+- [ ] Maintain regression load tests and memory budgets in CI/performance environments.
 
-**Ghi nhớ:** Kích thước payload trên HTTP chỉ là một đầu vào của bài toán bộ nhớ. SOAP parsing có thể tạo DOM, JAXB tạo object graph, Base64 phình binary thành text, logging và concurrency tiếp tục giữ thêm buffers/copies. Hãy đo toàn pipeline, giới hạn payload và complexity ở ingress, dùng MTOM cho binary lớn khi phù hợp, và chỉ chuyển sang SAX/StAX khi các tầng transport/message factory/validation thực sự hỗ trợ streaming. Mọi tối ưu phải giữ nguyên XSD validation, XML security, WS-Security và contract semantics.
+**Key Takeaway:** HTTP payload size is only one input to the memory equation. SOAP parsing can build DOM trees, JAXB allocates object graphs, Base64 inflates binaries into text, and logging plus concurrency retain extra buffers/copies. Measure the full pipeline, bound payload size and complexity at ingress, use MTOM for large binaries where appropriate, and only move to SAX/StAX when transport/message factory/validation layers truly support streaming. Every optimization must preserve XSD validation, XML security, WS-Security, and contract semantics.

@@ -1,78 +1,78 @@
-# Điều phối người phụ trách nghiệp vụ, lãnh đạo và nhà cung cấp
+# Coordinating Business Owners, Leadership, and Vendors
 
-Một sự cố tại nền tảng đặt hàng khiến checkout timeout, trạng thái thanh toán cập nhật chậm và một số email xác nhận không đến đúng lúc. Đội kỹ thuật đang điều tra database và payment gateway. Business Owner muốn biết liệu có thể tiếp tục nhận đơn; lãnh đạo cần đánh giá tác động đến doanh thu, khách hàng và nghĩa vụ với đối tác; nhà cung cấp thanh toán báo đang điều tra một vùng; Customer Support cần hướng dẫn trả lời khách hàng. Mỗi bên đều có câu hỏi hợp lý, nhưng họ cần những loại thông tin và quyết định khác nhau.
+An outage on an ordering platform causes checkout timeouts, sluggish payment status updates, and delayed confirmation emails. Engineering is investigating the database and payment gateway. The Business Owner needs to know if orders can continue; leadership needs to assess impact on revenue, customers, and partner obligations; the payment vendor reports investigating one region; Customer Support needs guidance for answering users. Every group has legitimate questions, yet each needs different information and decisions.
 
-Nếu IC chỉ gửi một dòng “đang xử lý”, Business Owner không thể chọn workaround, lãnh đạo không thể phân bổ nguồn lực và nhà cung cấp không nhận đủ bằng chứng để escalation. Nếu gửi toàn bộ log kỹ thuật cho mọi người, thông tin nhạy cảm có thể bị lộ và người nhận vẫn không biết cần quyết định điều gì. Nếu từng service owner tự hứa ETA hoặc thông báo nguyên nhân riêng, tổ chức sẽ có nhiều phiên bản sự thật.
+If the IC sends one line saying "working on it," the Business Owner cannot pick a workaround, leadership cannot allocate resources, and the vendor lacks enough evidence to escalate. If you forward raw technical logs to everyone, sensitive data leaks while recipients still cannot tell what decision is required. If individual service owners promise separate ETAs or speculate on causes, the organization fragments into conflicting narratives.
 
-Trong major incident, **điều phối stakeholder là một phần của Incident Command**. Incident Commander (IC) giữ bức tranh sự cố, ưu tiên và nhịp phối hợp; Business Owner giải thích hậu quả và giới hạn nghiệp vụ; lãnh đạo quyết định nguồn lực hoặc trade-off ở cấp tổ chức; nhà cung cấp xử lý phần dependency thuộc họ; Communications Lead điều chỉnh thông điệp theo người nhận; Scribe giữ lịch sử và bằng chứng. Các vai trò phối hợp qua một nguồn thông tin chuẩn, với quyền quyết định và giới hạn chia sẻ rõ ràng.
+During a major incident, **stakeholder coordination is part of Incident Command**. The Incident Commander (IC) holds overall incident state, priorities, and rhythm; Business Owners explain operational consequences and process limits; executives make enterprise resource or trade-off calls; vendors handle their dependency; Communications Lead tailors messages by audience; Scribe tracks history and evidence. Roles coordinate through one canonical source of truth with explicit decision rights and sharing limits.
 
-Bài học thuộc chương **Sự cố nghiêm trọng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **điều phối người phụ trách nghiệp vụ, lãnh đạo và nhà cung cấp sao cho mỗi bên nhận đúng thông tin, tham gia đúng quyết định và không tạo thêm xung đột trong lúc ứng phó**.
+This lesson belongs to the **Major Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification; it also develops emergency communications, blameless postmortems, runbook improvement, and drills. This lesson focuses on **coordinating business owners, leadership, and vendors so each receives the right information, joins the right decisions, and adds clarity rather than friction during response**.
 
-> **Nguyên tắc:** Một incident có thể có nhiều stakeholder nhưng cần **một bức tranh trạng thái được đồng bộ**. Không có nghĩa mọi người cùng một quyền hoặc cùng một kênh. Hãy xác định ai chịu trách nhiệm cung cấp dữ kiện, ai có quyền chấp thuận, ai thực thi, ai cần được biết và thông tin nào không được chia sẻ. Mọi cập nhật cần có phạm vi, thời điểm, mức tin cậy, owner và bước tiếp theo.
+> **Principle:** An incident may involve many stakeholders, yet requires **one synchronized status picture**. That does not mean identical access or identical channels for everyone. Clarify who supplies facts, who holds approval authority, who executes, who stays informed, and what must stay restricted. Every update needs scope, timestamp, confidence level, owner, and next step.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập bản đồ stakeholder theo vai trò, mức ảnh hưởng, nhu cầu thông tin, quyền quyết định và thời điểm cần tham gia.
-2. Phân biệt Incident Commander, Technical Lead, Business/Journey Owner, Executive Sponsor, Crisis Management Team, Communications Lead, Scribe và Vendor Liaison.
-3. Xác định ranh giới giữa quyết định kỹ thuật, quyết định nghiệp vụ, quyết định điều hành và quyết định thuộc nhà cung cấp.
-4. Thiết kế cơ chế liên lạc để lãnh đạo và Business Owner nhận thông tin hữu ích mà không làm gián đoạn nhóm kỹ thuật.
-5. Trình bày tác động nghiệp vụ bằng hành trình, khách hàng, giao dịch, thời gian và mức độ chắc chắn thay vì chỉ đọc số liệu hạ tầng.
-6. Đưa ra yêu cầu quyết định có lựa chọn, trade-off, owner, deadline và hậu quả nếu trì hoãn.
-7. Phối hợp nhà cung cấp qua incident reference, evidence đã làm sạch, escalation path, quota/SLA và cập nhật có timestamp.
-8. Giải quyết khi Business Owner, lãnh đạo và kỹ thuật có ưu tiên khác nhau mà vẫn giữ safety gates và quyền phê duyệt.
-9. Quản lý thông tin nhạy cảm, cam kết thương mại, nghĩa vụ pháp lý và thông báo khách hàng theo đúng thẩm quyền.
-10. Bàn giao stakeholder actions, quyết định và cam kết đang mở qua các ca trực; đưa bài học vào runbook và diễn tập.
+1. Map stakeholders by role, impact level, information needs, decision rights, and engagement timing.
+2. Distinguish Incident Commander, Technical Lead, Business/Journey Owner, Executive Sponsor, Crisis Management Team, Communications Lead, Scribe, and Vendor Liaison.
+3. Draw boundaries between technical, business, executive, and vendor-owned decisions.
+4. Design communication flows giving leadership and Business Owners actionable updates without interrupting engineers.
+5. Express business impact via journeys, users, transactions, time windows, and certainty instead of raw infra counters.
+6. Frame decision requests with options, trade-offs, owners, deadlines, and cost of delay.
+7. Coordinate vendors using incident references, sanitized evidence, escalation paths, quotas/SLAs, and timestamped updates.
+8. Resolve diverging priorities across Business Owners, leadership, and engineering while preserving safety gates and approvals.
+9. Govern sensitive data, commercial promises, legal obligations, and customer notices under rightful authority.
+10. Hand over open stakeholder actions, decisions, and commitments across shifts, feeding lessons into runbooks and drills.
 
-## 2. Nhận diện các nhóm stakeholder trong major incident
+## 2. Identifying Stakeholder Groups in a Major Incident
 
-Stakeholder không chỉ là người được thêm vào war room. Họ có thể là người bị ảnh hưởng, người sở hữu quy trình, người có quyền quyết định, người cung cấp dependency, người hỗ trợ ứng phó hoặc người phải nhận thông tin theo nghĩa vụ.
+Stakeholders are not just people added to a war room. They include impacted parties, process owners, decision authorities, dependency suppliers, response enablers, and statutory/contractual recipients.
 
-### 2.1. Nhóm stakeholder và nhu cầu của họ
+### 2.1. Stakeholder Groups and Their Needs
 
-| Nhóm | Quan tâm chính | Câu hỏi thường gặp | Đóng góp cần thiết |
+| Group | Primary Focus | Typical Questions | Needed Contribution |
 | --- | --- | --- | --- |
-| **Business/Journey Owner** | Hành trình khách hàng, doanh thu, nghĩa vụ, giới hạn workaround | Khách hàng nào bị ảnh hưởng? Có thể tiếp tục nhận đơn không? | BIA, criticality, business rules, chấp nhận degraded mode |
-| **Executive Sponsor/Leadership** | Tác động toàn tổ chức, ưu tiên, nguồn lực, rủi ro chiến lược | Có cần quyết định cấp lãnh đạo? Cần hỗ trợ gì? | Quyết định nguồn lực, trade-off, escalation cấp cao |
-| **Crisis Management Team (CMT)** | Khủng hoảng đa bộ phận, pháp lý, uy tín, nhân sự, khách hàng | Tổ chức cần ứng phó ở cấp nào? | Strategic direction và nghĩa vụ tổ chức |
-| **Service/Technical Owners** | Tình trạng hệ thống, dependency, phương án khôi phục | Thao tác nào an toàn? Điều kiện gì chưa đạt? | Evidence, options, implementation, verification |
-| **Customer Support/Success** | Cách trả lời và xử lý từng trường hợp | Nói gì với khách hàng? Case nào cần escalation? | Ticket patterns, customer signals, approved scripts |
-| **Communications/PR** | Thông điệp nhất quán và thời điểm phát hành | Có thể công bố gì? Ai duyệt? | Soạn và điều phối thông tin theo audience |
-| **Legal/Privacy/Compliance** | Nghĩa vụ thông báo, dữ liệu, hợp đồng, quy định | Có trigger pháp lý hoặc giới hạn chia sẻ không? | Review theo thẩm quyền và thời hạn |
-| **Vendor/Cloud/Provider** | Phần dịch vụ họ vận hành và hỗ trợ | Có incident ID? Scope, timestamp, evidence nào? | Provider telemetry, escalation, mitigation và ETA nếu có căn cứ |
-| **Partners/Resellers/Integrators** | Ảnh hưởng tới chuỗi cung ứng hoặc tích hợp | API/contract nào bị ảnh hưởng? Cần workaround gì? | Dependency context, customer coordination |
-| **Employees/Operations** | Cách làm việc, quy trình tạm, an toàn và nhiệm vụ | Có thay đổi địa điểm/kênh/quy trình không? | Thực hiện BCP, xử lý yêu cầu, báo tín hiệu |
-| **Regulator/Insurer/Auditor** | Nghĩa vụ theo luật, hợp đồng hoặc policy | Sự kiện nào phải báo và trong thời hạn nào? | Tiếp nhận thông tin đúng quy trình, không thay Incident Command |
+| **Business/Journey Owner** | User journeys, revenue, obligations, workaround limits | Which customers are affected? Can we keep taking orders? | BIA, criticality, business rules, degraded-mode acceptance |
+| **Executive Sponsor/Leadership** | Enterprise impact, priorities, staffing, strategic risk | Is exec action needed? What help do teams need? | Resource reallocation, trade-offs, high-level escalation |
+| **Crisis Management Team (CMT)** | Cross-division crisis, legal, reputation, staff, customers | What response tier does the org need? | Strategic direction and corporate obligations |
+| **Service/Technical Owners** | System health, dependencies, recovery options | Which actions are safe? Which gates are unmet? | Evidence, options, execution, verification |
+| **Customer Support/Success** | Answering users and handling individual cases | What do we tell customers? Which cases escalate? | Ticket patterns, user signals, approved scripts |
+| **Communications/PR** | Consistent messaging and release timing | What is publishable? Who approves? | Audience-tailored drafting and release coordination |
+| **Legal/Privacy/Compliance** | Notification duties, data rules, contracts, regulations | Are legal triggers or sharing limits active? | Authorized review and deadlines |
+| **Vendor/Cloud/Provider** | Their hosted component and support tier | Incident ID? Scope, timestamps, evidence? | Provider telemetry, escalation, mitigation, grounded ETA |
+| **Partners/Resellers/Integrators** | Supply-chain or integration disruption | Which APIs/contracts are hit? What workaround applies? | Dependency context, customer alignment |
+| **Employees/Operations** | How to operate, temporary processes, safety, duties | Any site, channel, or workflow changes? | Execute BCP, handle intake, report signals |
+| **Regulator/Insurer/Auditor** | Statutory, contractual, or policy mandates | Which events require filing and by when? | Formal intake per governance, never replacing Command |
 
-Không phải mọi nhóm đều cần tham gia mọi sự cố. IC và Communications Lead nên **mời đúng vai trò theo impact, nghĩa vụ và quyết định cần chốt**, không mời toàn bộ danh sách liên hệ chỉ để “mọi người cùng biết”.
+Not every group joins every incident. IC and Communications Lead **invite roles by impact, obligations, and pending decisions**, rather than pasting the entire company directory "just for visibility."
 
-### 2.2. Phân biệt người bị ảnh hưởng, người cần biết và người có quyền
+### 2.2. Separating Affected Parties, Informed Stakeholders, and Decision Authorities
 
-Ba khái niệm thường bị trộn:
+Three frequently blurred concepts:
 
-- **Affected party:** người dùng, khách hàng, nhân viên hoặc đối tác chịu tác động.
-- **Informed stakeholder:** cần nhận cập nhật để thực hiện công việc hoặc chuẩn bị phương án.
-- **Decision authority:** có quyền phê duyệt/đưa ra quyết định thuộc phạm vi của họ.
+- **Affected party:** users, customers, staff, or partners experiencing disruption.
+- **Informed stakeholder:** needs updates to do their job or prepare contingencies.
+- **Decision authority:** holds formal power to approve or reject choices in their domain.
 
-Một lãnh đạo cấp cao có thể cần được thông tin nhưng không có quyền phê duyệt data restore. Một Data Owner có thể phê duyệt source of truth nhưng không phải người phát ngôn. Một nhà cung cấp có thể quyết định thao tác trong hệ thống của họ nhưng không có quyền chấp thuận thay đổi production của khách hàng.
+An executive needs updates yet lacks authority to approve a database restore. A Data Owner approves source of truth yet is not the public spokesperson. A vendor executes changes inside its own infra yet cannot approve changes in your production environment.
 
-### 2.3. Stakeholder map cần tối thiểu những trường nào?
+### 2.3. Minimum Fields in a Stakeholder Map
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Stakeholder/role | Vai trò hoặc nhóm, tránh phụ thuộc vào một cá nhân |
-| Primary/backup contact | Người chính và người thay thế |
-| Interest/impact | Điều gì ảnh hưởng đến họ và họ có thể ảnh hưởng ngược lại điều gì |
-| Decision rights | Quyết định nào họ được chốt |
-| Information need | Loại dữ kiện và mức chi tiết cần nhận |
-| Channel | Kênh liên lạc đã được phê duyệt |
-| Cadence/trigger | Nhịp định kỳ hoặc sự kiện cần báo ngay |
-| Liaison/owner | Ai trong incident chịu trách nhiệm liên hệ |
+| Stakeholder/role | Role or team name, avoiding single-person bottlenecks |
+| Primary/backup contact | Designated lead and alternate |
+| Interest/impact | What impacts them and what they impact in turn |
+| Decision rights | Which decisions they lock |
+| Information need | Fact types and granularity needed |
+| Channel | Approved communication channel |
+| Cadence/trigger | Scheduled rhythm or interrupt-now events |
+| Liaison/owner | Who inside the incident owns outreach |
 | Restrictions | NDA, privacy, security, contract, data residency |
-| Acknowledgement | Người nhận đã xác nhận, lúc nào, còn yêu cầu gì |
+| Acknowledgement | Recipient confirmed receipt, when, open asks |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 stakeholder_id: STK-BUSINESS-CHECKOUT
@@ -96,101 +96,101 @@ restrictions:
 state: ACK_PENDING
 ~~~
 
-Đây là ví dụ cấu trúc, không phải danh bạ thật hoặc cấp quyền. Dùng role-based contacts để khi đổi ca, người thay thế vẫn tiếp tục được.
+This is a structural example, not a live directory or permission grant. Use role-based entries so incoming shifts step in cleanly.
 
-## 3. Phân định vai trò: ai điều phối, ai quyết định, ai cung cấp thông tin?
+## 3. Defining Roles: Who Coordinates, Who Decides, Who Informs?
 
 ### 3.1. Incident Commander (IC)
 
-IC chịu trách nhiệm điều phối toàn incident trong phạm vi được giao:
+The IC coordinates the overall incident within scope:
 
-- Duy trì severity, impact, mục tiêu ứng phó và ưu tiên.
-- Bảo đảm Technical Lead, Business Owner, Verification, Comms, Scribe và các liaison có đầu mối.
-- Yêu cầu quyết định đúng người khi có trade-off, blocker hoặc rủi ro vượt quyền.
-- Giữ nhịp command update và escalation.
-- Xác nhận các quyết định đã có owner, scope, conditions và verification.
-- Điều phối handoff, de-escalation và closure.
+- Maintains severity, impact, response goals, and priorities.
+- Ensures Technical Lead, Business Owner, Verification, Comms, Scribe, and liaisons have focal points.
+- Requests decisions from rightful authorities on trade-offs, blockers, or out-of-scope risks.
+- Sustains command update and escalation cadence.
+- Verifies decisions specify owners, scope, conditions, and verification.
+- Coordinates handoffs, de-escalation, and closure.
 
-IC không cần tự trả lời câu hỏi chuyên môn về database, hợp đồng, bồi thường hay pháp lý. IC cần biết **ai có quyền trả lời và khi nào cần họ**.
+The IC need not answer domain questions on databases, contracts, refunds, or law. The IC must know **who holds authority to answer and when to engage them**.
 
 ### 3.2. Business/Journey Owner
 
-Business Owner chịu trách nhiệm giải thích hậu quả nghiệp vụ của sự cố và những phương án tổ chức có thể chấp nhận:
+The Business Owner explains business harm and acceptable operational alternatives:
 
-- Quy trình/journey nào bị gián đoạn, nhóm khách hàng nào quan trọng?
-- Mức dịch vụ tối thiểu và workaround nào được phép?
-- Deadline, cutoff, cam kết hoặc hậu quả theo thời gian?
-- Có thể tạm dừng nhận đơn, giới hạn payment methods, chuyển kênh hay xử lý thủ công không?
-- Dữ liệu nào phải được đối soát trước khi xác nhận hoàn tất?
-- Hệ quả của từng lựa chọn đối với khách hàng, vận hành và đối tác?
+- Which processes/journeys are down, and which customer segments are critical?
+- What minimum service level and workarounds are permitted?
+- Which cutoffs, delivery schedules, SLAs, or time sensitivities apply?
+- Can we pause intake, limit payment methods, shift channels, or switch to manual handling?
+- Which data must reconcile before declaring completion?
+- What downstream effects hit customers, ops, and partners for each option?
 
-Business Owner **không tự biến workaround thành thay đổi production** hoặc bỏ qua kiểm soát dữ liệu. Họ đưa ra yêu cầu nghiệp vụ, chấp nhận trade-off trong phạm vi thẩm quyền và phối hợp với Data/Security/Legal khi cần.
+The Business Owner **never converts a workaround directly into an unapproved production change** or waives data safety gates. They frame business needs, accept trade-offs within authority, and align with Data/Security/Legal where needed.
 
-### 3.3. Executive Sponsor và lãnh đạo
+### 3.3. Executive Sponsor and Leadership
 
-Lãnh đạo cần được gọi khi quyết định vượt quá thẩm quyền vận hành thường ngày, chẳng hạn:
+Engage leadership when decisions exceed everyday operational delegation, such as:
 
-- Phân bổ nhân lực hoặc chi phí khẩn cấp giữa các đơn vị.
-- Chấp nhận gián đoạn kéo dài hoặc giảm cấp dịch vụ có ảnh hưởng lớn.
-- Ưu tiên khách hàng/địa bàn/đối tác theo chiến lược và nghĩa vụ.
-- Kích hoạt crisis management hoặc BCP/DR theo quyền.
-- Quyết định thông điệp/đối ngoại ở cấp tổ chức theo quy trình.
-- Điều phối tranh chấp giữa các business units hoặc nhà cung cấp cấp cao.
+- Reallocating staff or emergency budget across divisions.
+- Accepting prolonged disruption or major degraded service.
+- Prioritizing customers, regions, or partners per strategy and contracts.
+- Invoking crisis management or BCP/DR per authority.
+- Approving enterprise-level external/public messaging.
+- Resolving cross-unit disputes or top-tier vendor escalations.
 
-Lãnh đạo **không cần chỉ đạo từng lệnh kỹ thuật**. Họ cần nhận được decision brief rõ ràng: tác động, lựa chọn, rủi ro, đề xuất, quyền cần chốt và thời điểm cần trả lời.
+Executives **do not direct individual technical commands**. They need crisp decision briefs: impact, options, risks, recommendation, authority needed, and deadline.
 
-### 3.4. Vendor Liaison và Service Owner
+### 3.4. Vendor Liaison and Service Owner
 
-Vendor Liaison là đầu mối trong tổ chức làm việc với nhà cung cấp. Người này:
+The Vendor Liaison is the internal contact managing external suppliers:
 
-- Mở hoặc theo dõi external support case.
-- Gửi symptom, scope, UTC window và evidence đã làm sạch.
-- Yêu cầu provider xác nhận receipt, incident reference, owner và next update.
-- Theo dõi escalation path, support tier, SLA và dependency.
-- Chuyển câu trả lời provider vào incident source of truth.
-- Phối hợp các cuộc gọi kỹ thuật mà không để vendor tự đưa lệnh cho team nội bộ.
+- Opens or tracks external support cases.
+- Supplies symptoms, scope, UTC windows, and sanitized evidence.
+- Secures vendor receipt confirmation, case ref, owner, and next update time.
+- Tracks escalation paths, support tiers, SLAs, and dependencies.
+- Relays vendor answers back into the incident source of truth.
+- Coordinates joint technical calls without letting vendors issue commands directly to internal teams.
 
-Service Owner vẫn chịu trách nhiệm dịch vụ nội bộ và quyết định trong quyền của mình. Vendor không thay Service Owner hoặc IC.
+The Service Owner retains ownership of internal systems and internal decisions. Vendors never replace Service Owners or the IC.
 
-### 3.5. Communications Lead và Scribe
+### 3.5. Communications Lead and Scribe
 
-- **Communications Lead:** chuyển trạng thái đã xác minh thành thông tin phù hợp với từng audience; theo dõi approval, lịch cập nhật, correction và consistency.
-- **Scribe:** ghi timeline, evidence, decision, action, unknown, stakeholder commitment, người duyệt và thời điểm.
+- **Communications Lead:** translates verified status into audience-ready messaging; manages approvals, cadence, corrections, and consistency.
+- **Scribe:** logs timeline, evidence, decisions, actions, unknowns, stakeholder commitments, approvers, and timestamps.
 
-Không để Communications Lead tự suy ra technical recovery từ một dashboard; không để Scribe thành cổng chặn cảnh báo khẩn. Cả hai hỗ trợ IC giữ một phiên bản trạng thái có thể truy nguyên.
+Never let Communications infer technical recovery from a dashboard; never let Scribe block urgent escalations. Both keep one traceable record of truth.
 
-## 4. Ma trận quyền quyết định và RACI tham khảo
+## 4. Decision Authority Matrix and Reference RACI
 
-RACI giúp làm rõ ai Responsible (thực hiện), Accountable (chịu trách nhiệm cuối), Consulted (được tham vấn), Informed (được thông tin). Trong incident, RACI không thay thế quyền chuyên môn hoặc policy phê duyệt.
+RACI clarifies Responsible (executes), Accountable (final owner), Consulted, and Informed. During incidents, RACI never overrides domain authorities or approval policies.
 
-| Quyết định/công việc | IC | Technical Lead/Service Owner | Business Owner | Executive/CMT | Vendor Liaison | Comms/Legal |
+| Decision / Task | IC | Technical Lead / Service Owner | Business Owner | Executive / CMT | Vendor Liaison | Comms / Legal |
 | --- | --- | --- | --- | --- | --- | --- |
-| Khai báo/điều phối major incident | A/R theo policy | C | C | I hoặc C | I | I |
-| Xác định kỹ thuật và mitigation | C/A về sequence | A/R | C | I | C | I |
-| Chấp nhận workaround nghiệp vụ | C | C | A/R theo quyền | C/A nếu vượt ngưỡng | I | C |
-| Phê duyệt data/security action | C về phối hợp | R/C | C | I/C | I | C theo policy |
-| Huy động nguồn lực cấp tổ chức | C/R đề xuất | C | C | A/R theo quyền | I | I |
-| Mở escalation với provider | A về coordination | C/R kỹ thuật | I/C | C nếu cấp cao | R | I |
-| Phát hành thông tin khách hàng | C cung cấp status | C xác minh kỹ thuật | C/A theo nội dung | A nếu policy yêu cầu | C nếu liên quan provider | R/A theo authority |
-| Chấp thuận cam kết thương mại/pháp lý | I/C | C | R/C | A theo delegation | C | R/C |
-| Xác nhận phục hồi nghiệp vụ | C | R technical evidence | A/R business validation | I | C | I |
-| Hạ incident/stand down | A theo policy | C | C/A với BCP | A nếu cấp tổ chức | I | C |
+| Declare/coordinate major incident | A/R per policy | C | C | I or C | I | I |
+| Technical assessment & mitigation | C/A on sequence | A/R | C | I | C | I |
+| Accept business workaround | C | C | A/R per authority | C/A if threshold exceeded | I | C |
+| Approve data/security action | C on coordination | R/C | C | I/C | I | C per policy |
+| Mobilize enterprise resources | C/R proposes | C | C | A/R per authority | I | I |
+| Escalate to provider | A on coordination | C/R technical | I/C | C if executive tier | R | I |
+| Publish customer messaging | C supplies status | C verifies tech | C/A on content | A if policy requires | C if vendor-related | R/A per authority |
+| Approve commercial/legal promises | I/C | C | R/C | A per delegation | C | R/C |
+| Confirm business recovery | C | R tech evidence | A/R business validation | I | C | I |
+| De-escalate/stand down | A per policy | C | C/A for BCP | A if enterprise tier | I | C |
 
-**A/R trong bảng chỉ là ví dụ**. Tổ chức phải thay bằng authority matrix thực. Một hành động có thể có hai loại approval: IC chốt trình tự ứng phó, Data Owner chấp thuận rủi ro dữ liệu, Business Owner chấp thuận degraded mode. Không gộp chúng thành một chữ “approved” không rõ nghĩa.
+**RACI cells are examples only**—substitute your organization's real authority matrix. One action can require layered approvals: IC locks incident sequence, Data Owner accepts data risk, Business Owner accepts degraded mode. Never mash these into one vague "approved."
 
-### 4.1. Ba lớp quyết định
+### 4.1. Three Decision Tiers
 
-1. **Operational decision:** thứ tự điều tra, phân công, nhịp báo cáo, triệu tập chuyên gia; IC/TL điều phối theo policy.
-2. **Domain decision:** dữ liệu, security, thay đổi service, business process, hợp đồng; owner/approver đúng chuyên môn chấp thuận.
-3. **Executive/crisis decision:** chi phí, ưu tiên chiến lược, nghĩa vụ, BCP/DR declaration, thông điệp cấp tổ chức; lãnh đạo/CMT theo quyền.
+1. **Operational decisions:** investigation order, tasking, reporting rhythm, paging SMEs—coordinated by IC/TL per policy.
+2. **Domain decisions:** data, security, service changes, business rules, contracts—approved by rightful domain owners.
+3. **Executive/crisis decisions:** budgets, strategic priorities, legal duties, BCP/DR declarations, enterprise statements—locked by leadership/CMT.
 
-Một yêu cầu vượt quyền cần được **escalate**, không tự chuyển thành quyết định chỉ vì người có chức danh cao nhất đang ở trong cuộc gọi.
+Out-of-authority asks must **escalate**, never auto-approve simply because the highest title on the call spoke up.
 
-## 5. Thiết kế cấu trúc liên lạc và đường báo cáo
+## 5. Designing Communication Structure and Reporting Lines
 
-### 5.1. Một command channel, các kênh chuyên trách
+### 5.1. One Command Channel, Specialized Channels
 
-Cấu trúc tham khảo:
+Reference structure:
 
 ~~~mermaid
 flowchart TD
@@ -211,101 +211,101 @@ flowchart TD
     VL -. "provider status / escalation" .-> IC
 ~~~
 
-Sơ đồ thể hiện luồng phối hợp, không yêu cầu mọi người cùng một phòng. Mỗi nhóm chuyên trách có thể làm việc trong channel riêng, nhưng kết quả ảnh hưởng quyết định phải được đưa về nguồn thông tin chuẩn.
+This illustrates coordination flows, not forcing everyone into one chat room. Specialized groups work in dedicated channels, returning decision-impacting facts to the canonical truth.
 
-### 5.2. Không biến IC thành tổng đài chuyển tiếp
+### 5.2. Do Not Turn the IC into a Switchboard
 
-Một thiết kế hiệu quả phân công:
+An effective layout delegates synthesis:
 
-- Technical Lead tổng hợp các workstreams kỹ thuật.
-- Business Liaison tổng hợp impact, workaround và quyết định nghiệp vụ.
-- Executive Liaison chuẩn bị brief và câu hỏi cần lãnh đạo chốt.
-- Vendor Liaison theo external case, SLA, provider updates và escalation.
-- Communications Lead quản lý thông điệp.
-- Scribe ghi nguồn, timestamp, decisions/actions/commitments.
+- Technical Lead consolidates technical workstreams.
+- Business Liaison consolidates impact, workarounds, and business choices.
+- Executive Liaison prepares briefs and executive asks.
+- Vendor Liaison tracks external cases, SLAs, provider updates, and escalations.
+- Communications Lead manages messaging.
+- Scribe logs sources, timestamps, decisions, actions, and commitments.
 
-IC nhận **bản tóm tắt đủ để quyết định**, không phải tất cả raw messages. Tuy vậy, tín hiệu khẩn về data integrity, security, blast radius hoặc hành động gây hại phải có đường escalation trực tiếp tới IC/authority thích hợp, không chờ qua nhiều tầng.
+The IC gets **decision-ready summaries**, not raw message firehoses. Still, urgent data integrity, security, blast radius, or harmful action signals must have direct fast escalation to the IC/authority without getting stuck in middle layers.
 
-### 5.3. Quy tắc cập nhật trong kênh
+### 5.3. Channel Hygiene Rules
 
-- Main incident channel: impact, decisions, actions, risks, blockers, next checkpoint.
-- Technical workstream: logs, traces, hypotheses và truy vấn chi tiết.
-- Business channel: customer impact, workaround, business deadlines, case handling.
-- Vendor channel/bridge: dữ kiện đã làm sạch, external incident ID, yêu cầu kỹ thuật.
-- Executive channel: decision brief, risk, resource request, strategic implications.
-- Customer/staff channels: nội dung đã duyệt, đúng scope, next update.
-- Restricted security/legal channel: dữ liệu chỉ người có quyền cần biết.
+- Main incident channel: impact, decisions, actions, risks, blockers, next checkpoints.
+- Technical workstreams: logs, traces, hypotheses, detailed queries.
+- Business channel: customer impact, workarounds, deadlines, case handling.
+- Vendor channel/bridge: sanitized facts, external incident IDs, technical asks.
+- Executive channel: decision briefs, risks, resource asks, strategic implications.
+- Customer/staff channels: approved copy, accurate scope, next update.
+- Restricted security/legal channel: strictly need-to-know privileged material.
 
-Mọi channel phải có **liaison/owner**. Nếu một quyết định được chốt trong cuộc gọi phụ, Scribe hoặc decision owner cập nhật main/source of truth ngay khi có thể.
+Every channel needs a **liaison/owner**. Any decision locked in a side call must be echoed back to main/source of truth by the Scribe or decision owner immediately.
 
-## 6. Phối hợp với Business Owner: biến tín hiệu kỹ thuật thành tác động nghiệp vụ
+## 6. Partnering with Business Owners: Turning Tech Signals into Business Impact
 
-### 6.1. Câu hỏi cần hỏi Business Owner
+### 6.1. Questions to Ask the Business Owner
 
-- Hành trình nào bị chặn: đăng nhập, đặt hàng, thanh toán, hoàn tiền, tra cứu, hỗ trợ?
-- Có bao nhiêu khách hàng/đơn vị/địa bàn bị ảnh hưởng theo nguồn đã biết?
-- Có nhóm khách hàng không có phương án thay thế?
-- Có cutoff, lịch giao hàng, settlement window hoặc cam kết hợp đồng?
-- Workaround nào đã được thử và được phép?
-- Nếu tiếp tục nhận yêu cầu, có nguy cơ tạo trùng/sai dữ liệu?
-- Khi nào phải dừng nhận đơn hoặc giới hạn một chức năng?
-- Ai chấp thuận rủi ro nghiệp vụ còn lại và cách thông báo?
+- Which journeys are blocked: login, ordering, payment, refunds, lookup, support?
+- How many customers, units, or regions are impacted per known sources?
+- Which cohorts lack any fallback?
+- Which cutoffs, shipping schedules, settlement windows, or contract SLAs apply?
+- Which workarounds have been tested and authorized?
+- Does continuing intake risk duplicate or corrupted records?
+- At what point must intake pause or features restrict?
+- Who accepts residual business risk and approves customer notices?
 
-Business Owner giúp giải thích **hậu quả của thời gian**. Ví dụ, một outage login 15 phút trong giờ thấp điểm có thể khác outage cùng thời lượng ngay trước cutoff thanh toán. Nhưng không dùng ước tính doanh thu để phủ nhận rủi ro data/security.
+Business Owners illuminate **time sensitivity**. A 15-minute login blip at off-peak differs vastly from 15 minutes right before a payment cutoff. Yet never use revenue estimates to override data or security risks.
 
-### 6.2. Business impact statement
+### 6.2. Business Impact Statement
 
-Một câu mô tả impact nên nêu:
+A strong impact statement specifies:
 
-- Journey/process bị ảnh hưởng.
+- Affected journey/process.
 - Scope: region, customer cohort, product, transaction window.
-- Số liệu có numerator/denominator hoặc nguồn tổng hợp.
-- Hậu quả thực tế và điều chưa biết.
-- Workaround hiện có và giới hạn.
-- Deadline/cutoff nếu được xác nhận.
-- Owner và thời điểm cập nhật tiếp.
+- Counts with numerator/denominator or aggregated source.
+- Practical consequences and remaining unknowns.
+- Current workarounds and limits.
+- Confirmed deadlines/cutoffs.
+- Owner and next update time.
 
-Ví dụ:
+Example:
 
-> “Trong 10:00–10:10 UTC, checkout tại prod/sg không hoàn tất 180/900 attempts theo business event đã lọc. Các attempt có thể thuộc cùng người dùng và chưa được đối chiếu với payment provider. Business Owner xác nhận chương trình bán hàng còn 40 phút; chưa có workaround thanh toán thay thế được duyệt. Payments Lead đang đối soát pending transactions; quyết định có giới hạn nhận đơn cần chốt trước 10:20 UTC.”
+> "From 10:00–10:10 UTC, checkout in prod/sg failed to complete 180/900 attempts per filtered business events. Attempts may include repeats by the same user and await payment provider reconciliation. Business Owner confirms the campaign ends in 40 minutes; no alternate payment workaround is approved yet. Payments Lead is reconciling pending transactions; decision on capping order intake is needed before 10:20 UTC."
 
-Câu này giúp lãnh đạo hiểu tình hình mà không nhầm attempts thành khách hàng duy nhất hoặc coi payment outcomes đã rõ.
+This gives leadership real clarity without conflating attempts with unique users or pretending payment outcomes are settled.
 
-### 6.3. Workaround phải có giới hạn và owner
+### 6.3. Workarounds Must Have Bounds and Owners
 
-Business Owner có thể đề xuất:
-- Tạm dừng một payment method.
-- Chuyển sang hotline hoặc kênh bán khác.
-- Tiếp nhận yêu cầu nhưng chưa xác nhận kết quả.
-- Chuyển xử lý sang địa điểm/nhóm dự phòng.
-- Ưu tiên một loại khách hàng hoặc transaction theo policy.
+Business Owners may propose:
+- Temporarily hiding a payment method.
+- Routing orders to a hotline or alternate channel.
+- Accepting intake without confirming final outcome.
+- Shifting processing to a backup site/team.
+- Prioritizing specific customer or transaction tiers per policy.
 
-Mỗi workaround phải có:
-- Phạm vi, thời hạn và ai được áp dụng.
-- Cách xác minh khách hàng/giao dịch.
-- Data handling, access, audit và deduplication.
-- Hướng dẫn hiển thị cho khách hàng.
-- Cách đối soát khi hệ thống trở lại.
-- Điều kiện dừng và người phê duyệt.
+Every workaround specifies:
+- Scope, expiry, and authorized operators.
+- User/transaction verification steps.
+- Data handling, access control, audit, and deduplication.
+- User-facing status copy.
+- Post-recovery reconciliation workflow.
+- Stop conditions and rightful approver.
 
-Không dùng biểu mẫu thủ công chứa payment credentials hoặc dữ liệu nhạy cảm ngoài hệ thống được phép. Không hứa một giao dịch đã thành công khi chỉ mới nhận yêu cầu.
+Never use manual forms storing payment credentials or sensitive PII outside approved systems. Never promise a transaction succeeded when only an intake request was captured.
 
-## 7. Làm việc với lãnh đạo: đưa ra quyết định thay vì chỉ báo cáo trạng thái
+## 7. Working with Leadership: Enable Decisions Instead of Mere Status Reports
 
-### 7.1. Khi nào cần executive escalation?
+### 7.1. When Is Executive Escalation Needed?
 
-Escalate khi:
-- Nguồn lực/capacity cần huy động vượt quyền của IC.
-- Nhiều business units tranh một nguồn lực hoặc thứ tự ưu tiên.
-- Tác động đến khách hàng/đối tác lớn hoặc có nghĩa vụ công bố.
-- Có nguy cơ vượt MTPD/RTO, cần kích hoạt BCP/DR/Crisis Management.
-- Có trade-off chiến lược như dừng bán hàng, chấp nhận degraded mode hoặc tạm ngưng một thị trường.
-- Chi phí khẩn cấp hoặc cam kết thương mại vượt delegation.
-- Cần điều phối provider executive escalation hoặc đối tác cấp cao.
+Escalate when:
+- Needed staffing/capacity exceeds IC authority.
+- Multiple business units compete for shared resources or priority.
+- High-profile customer/partner impact or public disclosure duties arise.
+- MTPD/RTO risk threatens, requiring BCP/DR/Crisis Management.
+- Strategic trade-offs arise—halting sales, accepting degraded service, pausing a market.
+- Emergency spending or commercial commitments exceed delegation.
+- Senior vendor or partner executive escalation is required.
 
-Không escalate chỉ để lãnh đạo “biết thêm” mọi log. Hãy nói rõ **cần quyết định gì, trước thời điểm nào và hậu quả nếu không có quyết định**.
+Never escalate just to keep executives "looped in" on raw logs. State **what decision is required, by when, and the cost of inaction**.
 
-### 7.2. Executive brief một trang
+### 7.2. One-Page Executive Brief
 
 ~~~text
 [EXECUTIVE INCIDENT BRIEF]
@@ -328,66 +328,65 @@ Next update at UTC:
 Incident owner / executive liaison:
 ~~~
 
-### 7.3. Ví dụ brief có yêu cầu quyết định
+### 7.3. Sample Decision-Ready Brief
 
-> **Tình hình 10:15 UTC:** Checkout tại prod/sg có tỷ lệ không hoàn tất tăng trong cửa sổ đã đo; số liệu chưa được quy đổi thành khách hàng duy nhất. Payment provider P đang điều tra latency, chưa xác nhận root cause. Một phần giao dịch pending đang được Payments đối soát.
+> **Situation at 10:15 UTC:** Checkout in prod/sg shows rising noncompletion in the measured window; unique customer counts and final payment states remain under verification. Payment provider P is investigating latency with no confirmed root cause. Pending transactions are under reconciliation by Payments.
 >
-> **Quyết định cần chốt trước 10:25 UTC:** Có tạm dừng nhận payment method P cho cohort C1 và chuyển một phần traffic sang Q sau khi Payments/Network xác nhận idempotency và capacity hay không?
+> **Decision required before 10:25 UTC:** Should we pause payment method P for cohort C1 and shift partial traffic to Q once Payments/Network verify idempotency and capacity?
 >
-> **Khuyến nghị:** Chuẩn bị phương án chuyển theo từng bước, chỉ thực hiện khi các điều kiện dữ liệu và capacity được xác nhận. Nếu chưa đạt, dùng thông báo/flow degraded đã được duyệt và tiếp tục kiểm tra.
+> **Recommendation:** Stage the shift stepwise, executing only once data and capacity preconditions pass. Until then, apply approved degraded messaging and continue verification.
 >
-> **Trade-off:** Có thể giảm checkout completion ngắn hạn, nhưng tránh chuyển toàn phần sang provider chưa được kiểm chứng.
+> **Trade-off:** May dip short-term checkout completion, avoiding unverified all-in failover risk.
 >
-> **Cần hỗ trợ:** Executive Sponsor xác nhận ưu tiên nguồn lực Network/Payments và Business Owner chấp thuận giới hạn nghiệp vụ trong scope được nêu.
+> **Support needed:** Executive Sponsor confirm Network/Payments resource priority for 30 minutes; Business Owner approve scoped intake limits.
 
-Một brief tốt không yêu cầu lãnh đạo chọn giữa hai khẩu hiệu. Nó trình bày các lựa chọn khả thi, điều kiện, người có quyền và thời hạn quyết định.
+A strong brief never forces executives to pick between empty slogans. It frames viable options, preconditions, rightful approvers, and decision deadlines.
 
-### 7.4. Nhịp cập nhật cho lãnh đạo
+### 7.4. Executive Update Cadence
 
-Nhịp cập nhật phụ thuộc tốc độ thay đổi và policy, ví dụ:
-- Khi khai báo major incident: gửi brief đầu tiên sau khi có scope và owner sơ bộ.
-- Sau mỗi command checkpoint hoặc khi có thay đổi material.
-- Ngay khi cần quyết định vượt quyền hoặc xuất hiện rủi ro chiến lược.
-- Khi BCP/DR được đề xuất, invoke, chuyển giai đoạn hoặc stand down.
-- Khi tác động được xác minh phục hồi hoặc xuất hiện hậu quả mới.
+Cadence scales with rate of change and policy:
+- Upon major-incident declaration: send initial brief once preliminary scope and owners exist.
+- After command checkpoints or material shifts.
+- Immediately when out-of-authority decisions or strategic risks emerge.
+- When BCP/DR is proposed, invoked, transitions phases, or stands down.
+- Upon verified recovery or newly uncovered consequences.
 
-Không gửi báo cáo dày chỉ để chứng minh đang hoạt động. Mỗi bản update cần cho biết **điều gì thay đổi, quyết định nào cần, ai chịu trách nhiệm tiếp theo**.
+Never pad updates just to prove teams are busy. Every brief states **what changed, what decisions are needed, and who owns the next step**.
 
+## 8. Coordinating External Vendors and Partners During Incidents
 
-## 8. Điều phối nhà cung cấp và đối tác trong incident
+Vendors span cloud platforms, payment gateways, DNS/CDN, identity providers, SaaS, telecoms, email/SMS relays, and data processors. A major incident often touches several simultaneously. If every internal team files separate tickets with conflicting details, vendors struggle to correlate symptoms while internal teams lose track of the latest truth.
 
-Nhà cung cấp có thể là cloud provider, payment gateway, DNS/CDN, identity provider, SaaS, telecom, email/SMS provider, data processor hoặc đơn vị vận hành một phần hạ tầng. Một major incident có thể phụ thuộc vào nhiều nhà cung cấp cùng lúc. Nếu mỗi team tự mở ticket và gửi dữ kiện khác nhau, provider khó ghép các triệu chứng; nội bộ lại không biết câu trả lời nào là mới nhất.
+### 8.1. Mapping Vendor Role in the Dependency Chain
 
-### 8.1. Xác định vai trò của nhà cung cấp trong dependency chain
+Before paging a provider, establish:
 
-Trước khi gọi provider, làm rõ:
+- Which exact service/vendor touches the impacted user journey?
+- Direct relationship or via reseller/integrator/sub-provider?
+- Exact scope: region, endpoint, tenant, account, product, API operation?
+- Where does vendor responsibility end and internal config/client logic begin?
+- Existing external incident ref, status page entry, or open support case?
+- Technical contact, account owner, escalation manager, and backups?
+- Contractual SLA/support tier requirements for channels and artifacts?
+- What data is legally/contractually shareable and via what channel?
 
-- Dịch vụ/provider cụ thể nào liên quan tới user journey bị ảnh hưởng?
-- Đây là direct dependency hay qua reseller/integrator/another provider?
-- Scope là region, endpoint, tenant, account, product hay API operation nào?
-- Provider chịu trách nhiệm phần nào; phần nào thuộc cấu hình hoặc client của tổ chức?
-- Có external incident reference, status page hoặc support case đang mở không?
-- Ai là technical contact, account owner, escalation manager và backup?
-- Hợp đồng/SLA/support tier có yêu cầu kênh hoặc thông tin nào?
-- Dữ liệu nào được phép chia sẻ và qua kênh nào?
+Never assume a vendor is at fault simply because requests time out calling their endpoint. Client DNS, network egress, credentials, quotas, retry loops, or downstream callbacks can all drive timeouts.
 
-Không giả định provider là nguyên nhân chỉ vì request timeout tại endpoint của họ. Client DNS, network egress, credentials, quota, retry policy hoặc downstream integration cũng có thể góp phần.
+### 8.2. One Vendor Liaison, One External Case Owner
 
-### 8.2. Một Vendor Liaison, một external case owner
+Vendor Liaison owns **the communication conduit** and brings provider facts into the incident. Technical Lead/Service Owner evaluates the technical meaning of vendor replies.
 
-Vendor Liaison chịu trách nhiệm theo dõi **đầu mối liên lạc** và đưa thông tin provider về incident. Technical Lead/Service Owner chịu trách nhiệm đánh giá ý nghĩa kỹ thuật của câu trả lời.
+Conventions:
+- One internal owner tracks external case ID, contacts, and follow-ups.
+- Service teams supply evidence via the liaison—never spawn duplicate tickets unless policy requires.
+- Providers may run their own IC; liaison records their contact role and shift handoffs.
+- Vendor statements carry source, timestamp, and confirmation level.
+- Any internal change suggested by a vendor still passes internal review and approvals.
+- Executive vendor escalations route through account/contract owners—never leave engineers negotiating contracts on a debug bridge.
 
-Quy ước:
-- Một internal owner quản lý external case ID, contact và follow-up.
-- Mỗi service team có thể cung cấp evidence cho liaison, nhưng không mở nhiều case trùng nếu policy không yêu cầu.
-- Provider có thể có incident commander riêng; liaison ghi nhận tên/role và thời điểm bàn giao.
-- Câu trả lời từ provider phải có source/time và mức độ xác nhận.
-- Mọi đề xuất thay đổi nội bộ từ provider cần được đánh giá qua quyền và quy trình của tổ chức.
-- Escalation cấp cao của provider đi qua account/contract owner; không để kỹ sư phải tự thương lượng điều khoản trong war room.
+### 8.3. Provider Evidence Package
 
-### 8.3. Gói thông tin gửi provider
-
-Một yêu cầu hỗ trợ kỹ thuật nên ngắn, có thể tái tạo và không lộ dữ liệu nhạy cảm:
+Keep technical requests concise, reproducible, and sanitized:
 
 ~~~text
 [PROVIDER INCIDENT REQUEST]
@@ -409,248 +408,248 @@ Next requested update time:
 Data-sharing restrictions:
 ~~~
 
-Gửi evidence theo đúng kênh hỗ trợ được duyệt. Không gửi raw Authorization headers, cookies, API keys, private keys, customer payloads hoặc danh sách giao dịch chứa PII nếu không có cơ sở, phê duyệt và kênh phù hợp.
+Transmit evidence strictly via authorized support channels. Never paste raw Authorization headers, cookies, API keys, private keys, customer payloads, or PII transaction lists absent proper justification, approval, and secure transport.
 
-### 8.4. Chất lượng evidence gửi provider
+### 8.4. Quality of Evidence Sent to Vendors
 
-| Thành phần | Ví dụ tốt | Ví dụ yếu |
+| Element | Strong Example | Weak Example |
 | --- | --- | --- |
-| Thời gian | UTC start/end, timezone và clock source | “Từ sáng nay” |
-| Phạm vi | prod/sg/account class/API operation | “Toàn hệ thống” khi chưa xác minh |
-| Lỗi | HTTP status/error class, latency percentile, rate và count | Một ảnh dashboard không có trục |
-| Mẫu | Count/denominator, sampling, cohort | “Rất nhiều request” |
-| Trace | Correlation/request IDs đã làm sạch | Raw headers/secret |
-| Thay đổi gần đây | Deployment/config version và thời điểm đã xác minh | “Chắc do release mới” |
-| Tác động | Journey/customer outcome và workaround | Chỉ liệt kê hostname |
-| Yêu cầu | “Xác nhận region incident, affected endpoint và next update” | “Fix ASAP” |
+| Time | UTC start/end, timezone, clock source | "Since this morning" |
+| Scope | prod/sg/account tier/API operation | "Whole system" unverified |
+| Errors | HTTP status/error class, latency percentiles, rate & count | Unlabeled dashboard screenshot |
+| Sample | Count/denominator, sampling, cohort | "Lots of requests" |
+| Traces | Sanitized correlation/request IDs | Raw headers/secrets |
+| Recent changes | Verified deploy/config versions and timestamps | "Probably a recent release" |
+| Impact | Journey/customer outcomes and workarounds | Bare hostnames |
+| Ask | "Confirm regional incident, affected endpoint, next update" | "Fix ASAP" |
 
-Provider có thể cần log chi tiết hơn; chia sẻ qua kênh bảo mật và theo điều khoản. Ghi lại **đã chia sẻ loại dữ liệu gì, với ai và lúc nào** nếu policy yêu cầu.
+When providers need deeper logs, use approved secure transfers and record **what data shared, with whom, and when** per policy.
 
-### 8.5. Quản lý external incident bridge
+### 8.5. Managing External Incident Bridges
 
-Nếu provider mở bridge riêng:
-- Chỉ cử người có thể cung cấp và tiếp nhận thông tin kỹ thuật cần thiết.
-- Vendor Liaison ghi external bridge reference, người tham gia, timestamp và next checkpoint.
-- Người dự bridge không phát chỉ thị production trực tiếp cho service team nội bộ nếu chưa qua quy trình.
-- Kết quả ảnh hưởng decision phải quay lại incident source of truth.
-- Nếu provider đề xuất workaround, Technical Lead/Service Owner đánh giá compatibility, blast radius và approvals.
-- Không ghi nhận “provider confirmed root cause” nếu họ chỉ đang điều tra hoặc xác nhận symptom.
+If a vendor opens a bridge:
+- Send only staff able to supply and interpret needed technical details.
+- Vendor Liaison logs external bridge ref, attendees, timestamps, and next checkpoints.
+- Bridge participants never issue direct production orders to internal teams bypassing internal command.
+- Decision-relevant findings return to the internal source of truth.
+- Vendor-suggested workarounds pass Technical Lead/Service Owner compatibility, blast-radius, and approval checks.
+- Never log "vendor confirmed root cause" while they only report investigating or confirming symptoms.
 
-### 8.6. SLA, status page và ETA
+### 8.6. SLAs, Status Pages, and ETAs
 
-SLA thường quy định nghĩa vụ hỗ trợ hoặc service credits; nó không đảm bảo thời điểm khôi phục. Status page có thể cập nhật trễ hoặc chỉ phản ánh một product/region. Cần phân biệt:
+SLAs define support response targets or service credits—they never guarantee recovery times. Status pages often lag reality or cover coarse product/region buckets. Distinguish:
 
-- **Provider statement:** điều họ đã xác nhận.
-- **Provider hypothesis:** giả thuyết đang điều tra.
-- **Provider mitigation:** thao tác đã thực hiện và scope.
-- **Provider ETA:** chỉ ghi nếu provider đưa ra, có timestamp và confidence; vẫn có thể thay đổi.
-- **Internal impact:** kết quả đo trên hệ thống và người dùng của tổ chức.
+- **Provider statement:** what they officially confirmed.
+- **Provider hypothesis:** active line of inquiry.
+- **Provider mitigation:** actions taken and their scope.
+- **Provider ETA:** record only if stated, with timestamp and caveats—subject to change.
+- **Internal impact:** what your own telemetry and users show.
 
-Không biến ETA của provider thành lời hứa với khách hàng. Không mặc định “SLA breach” là việc cần xử lý đầu tiên trong lúc có nguy cơ dữ liệu hoặc outage.
+Never turn a vendor ETA into a promise to your customers. Never let "SLA breach dispute" distract from active data risk or outage mitigation.
 
-### 8.7. Khi nhiều nhà cung cấp đổ trách nhiệm cho nhau
+### 8.7. When Multiple Vendors Point Fingers at Each Other
 
-Ví dụ Cloud Provider cho rằng network egress của khách hàng có lỗi; Network Carrier nói upstream cloud region có packet loss; SaaS provider chỉ thấy request timeout. Đừng để incident biến thành cuộc tranh luận trách nhiệm.
+Cloud Provider blames customer egress; Network Carrier sees upstream cloud packet loss; SaaS vendor just sees timeouts. Never let the incident stall into a blame match.
 
-Làm theo:
-1. Chốt một cửa sổ UTC và tập request/trace đại diện.
-2. So sánh cùng scope qua các điểm quan sát độc lập.
-3. Xác định boundary mỗi provider chịu trách nhiệm và bằng chứng cần từ từng bên.
-4. Yêu cầu mỗi provider trả lời câu hỏi cụ thể, có source và thời điểm.
-5. Technical Lead duy trì giả thuyết song song; không gộp thành root cause khi chưa đủ.
-6. IC tiếp tục giảm tác động theo phương án nội bộ an toàn, không chờ các provider thống nhất nguyên nhân.
-7. Ghi external dependency và quyết định chuyển hướng nếu provider chưa thể đáp ứng.
+Follow:
+1. Lock one UTC window and a shared set of sample requests/traces.
+2. Compare identical scope across independent vantage points.
+3. Map each vendor's responsibility boundary and exact evidence needed from each.
+4. Ask each vendor concrete, scoped questions with timestamps.
+5. Technical Lead keeps competing hypotheses active without merging them prematurely.
+6. IC continues safe internal mitigations without waiting for vendors to settle blame.
+7. Log external dependencies and execute contingency shifts if a vendor cannot recover in time.
 
-### 8.8. Escalation path của nhà cung cấp
+### 8.8. Vendor Escalation Tiers
 
-| Cấp | Khi nào sử dụng | Thông tin cần có |
+| Tier | When to Use | Required Context |
 | --- | --- | --- |
-| Standard support | Incident mới, cần xác nhận symptom | Case ID, scope, evidence |
-| Priority/critical support | Ảnh hưởng nghiêm trọng, cần response nhanh theo hợp đồng | Impact, severity, business journey, requested action |
-| Technical escalation | Cần chuyên gia sản phẩm/region/network/data | Trace, reproduction, architecture boundary |
-| Account/service executive | Cần phối hợp nguồn lực hoặc quyết định thương mại | Business impact, timeline, support history |
-| Contract/legal escalation | Nghĩa vụ, data handling, SLA hoặc notification | Hợp đồng, incident facts, authorized contact |
+| Standard support | Early triage, confirm symptoms | Case ID, scope, evidence |
+| Priority/critical support | Severe impact needing contractual fast response | Impact, severity, business journey, requested action |
+| Technical escalation | Need product/region/network/data specialists | Traces, repros, architecture boundary |
+| Account/service executive | Need resource alignment or commercial escalation | Business impact, timeline, support history |
+| Contract/legal escalation | Obligations, data handling, SLA, or statutory notices | Contract, incident facts, authorized contacts |
 
-Sử dụng đúng support entitlement và contract. Không đe dọa hoặc hứa service credits trong kênh kỹ thuật; chuyển vấn đề thương mại cho người có thẩm quyền.
+Follow support entitlements and contracts. Never threaten or promise service credits inside technical channels; route commercial disputes to rightful owners.
 
-## 9. Truyền thông theo audience: cùng sự thật, mức chi tiết khác nhau
+## 9. Audience-Tailored Comms: Same Truth, Different Granularity
 
-### 9.1. Khung cập nhật thống nhất
+### 9.1. Unified Update Skeleton
 
-Một status update có thể dùng sáu trường:
+Six core fields:
 
-1. **When:** mốc UTC và cửa sổ đo.
-2. **What changed:** sự kiện mới kể từ bản trước.
-3. **Impact:** journey, scope, khách hàng/đơn vị, số liệu và confidence.
-4. **Action:** mitigation đã thực hiện/đang chạy/được đề xuất.
-5. **Risk/unknown:** điều chưa biết hoặc có thể thay đổi quyết định.
-6. **Next:** owner, decision request và mốc cập nhật.
+1. **When:** UTC timestamp and measurement window.
+2. **What changed:** new events since prior update.
+3. **Impact:** journeys, scope, customers/units, numbers, confidence.
+4. **Action:** mitigations completed, active, or proposed.
+5. **Risk/unknown:** open questions or decision-changing hazards.
+6. **Next:** owner, decision asks, next update checkpoint.
 
-Không nhất thiết mọi audience nhận đủ sáu trường. Nhưng mọi thông điệp phải có thể truy về cùng một nguồn sự thật.
+Not every audience receives all six fields, yet every message must trace cleanly back to the same source of truth.
 
-### 9.2. Ma trận thông tin theo audience
+### 9.2. Information Matrix by Audience
 
-| Audience | Chi tiết phù hợp | Nhịp/trigger |
+| Audience | Appropriate Detail | Cadence / Trigger |
 | --- | --- | --- |
-| IC/Technical Leads | Evidence refs, technical scope, options, actions, risks | Command cadence và escalation ngay |
-| Business Owner | Journey impact, volume, workaround, cutoff, decision needed | Khi impact đổi và trước business decision |
-| Executive/CMT | Business risk, choices, resources, obligations, confidence | Checkpoint và quyết định cấp cao |
-| Vendor | Sanitized technical evidence, external scope, questions | Theo support tier và provider checkpoint |
-| Support/Customer Success | Approved script, affected journeys, case handling, workaround | Mỗi khi hướng dẫn hoặc scope thay đổi |
-| Employees | Việc cần làm, kênh, địa điểm, quyền và an toàn | Khi BCP/operational instruction thay đổi |
-| Customers | Chức năng bị ảnh hưởng, cách xử lý, status và next update | Theo communication policy |
-| Legal/Privacy/Regulator | Facts và records theo nghĩa vụ, đúng thẩm quyền | Theo trigger/thời hạn quy định |
+| IC/Technical Leads | Evidence refs, technical scope, options, actions, risks | Command cadence & immediate escalation |
+| Business Owner | Journey impact, volume, workarounds, cutoffs, needed decisions | On impact shift & before business decisions |
+| Executive/CMT | Business risk, options, resources, obligations, confidence | Checkpoints & senior decisions |
+| Vendors | Sanitized technical evidence, external scope, questions | Support tier & vendor checkpoints |
+| Support/Customer Success | Approved scripts, affected journeys, case rules, workarounds | Whenever guidance or scope shifts |
+| Employees | What to do, channels, sites, access, safety rules | Whenever BCP/ops guidance changes |
+| Customers | Affected functions, safe actions, status, next update | Per communication policy |
+| Legal/Privacy/Regulator | Mandatory facts and records under proper authority | Regulatory triggers/deadlines |
 
-### 9.3. Không dùng một bản kỹ thuật gửi cho tất cả
+### 9.3. Never Blast One Technical Update to Everyone
 
-- Lãnh đạo không cần raw stacktrace; họ cần lựa chọn và trade-off.
-- Business Owner không cần tất cả hypothesis; họ cần impact và giới hạn quy trình.
-- Provider không cần customer list; họ cần sanitized trace và scope.
-- Support không cần nội bộ tranh luận root cause; họ cần script được duyệt.
-- Khách hàng không cần tên service nội bộ; họ cần hành trình và trạng thái.
-- Security/Legal cần evidence phù hợp quyền; không đưa raw data vào channel rộng.
+- Executives do not need raw stacktraces; they need options and trade-offs.
+- Business Owners do not need every hypothesis; they need impact and process limits.
+- Vendors do not need customer lists; they need sanitized traces and scope.
+- Support does not need internal root-cause debates; they need approved scripts.
+- Customers do not need internal service names; they need journey status.
+- Security/Legal need permissioned evidence; never drop raw data into broad rooms.
 
-### 9.4. Ví dụ các bản cập nhật cùng một thời điểm
+### 9.4. Simultaneous Updates Across Five Audiences
 
-**Cho Technical Command:**
+**For Technical Command:**
 
-> “10:30 UTC — E21 cho thấy timeout tăng trên route P trong prod/sg; 320/400 traces có nhãn region, 80 trace thiếu nhãn. Provider case V-882 đã nhận scope và đang kiểm tra. Checkout success giảm theo business event; chưa xác nhận provider là root cause. Network Lead giữ P02 ở trạng thái chuẩn bị, chờ Payments idempotency và target quota. Next review 10:35 UTC.”
+> "10:30 UTC — E21 shows elevated timeouts on route P in prod/sg; 320/400 traces carry region labels, 80 unlabeled. Provider case V-882 confirmed scope and is checking. Checkout success dropped per business events; provider not confirmed as root cause. Network Lead staging P02 pending Payments idempotency and target quota. Next review 10:35 UTC."
 
-**Cho Business Owner:**
+**For Business Owner:**
 
-> “Trong 10:20–10:30 UTC, checkout tại prod/sg tiếp tục không hoàn tất ở một phần attempts được đo. Giao dịch pending đang được Payments đối soát; chưa có kết luận về duplicate. Workaround hiện tại là tạm ẩn payment method P cho cohort đã được phê duyệt; các phương thức khác tiếp tục được theo dõi. Cần Business Owner xác nhận giới hạn tiếp nhận đơn cho cohort C1 trước 10:35 UTC.”
+> "During 10:20–10:30 UTC, checkout in prod/sg continued failing on part of measured attempts. Pending transactions are under Payments reconciliation; duplicates unconfirmed. Current workaround hides payment method P for the approved cohort; other methods stay monitored. Need Business Owner confirmation on capping intake for cohort C1 before 10:35 UTC."
 
-**Cho Executive:**
+**For Executives:**
 
-> “Tác động hiện tại tập trung vào checkout tại sg; phạm vi người dùng duy nhất và kết quả thanh toán cuối cùng còn đang xác minh. Đội đang kiểm tra một tuyến provider thay thế có giới hạn, với điều kiện Payments/Network xác nhận dữ liệu và capacity. Cần lãnh đạo hỗ trợ duy trì ưu tiên nguồn lực Payments/Network trong 30 phút tiếp theo. Chưa có căn cứ đưa ra ETA phục hồi toàn phần.”
+> "Impact currently centers on checkout in sg; unique user counts and final payment states are still verifying. Teams are checking a limited backup provider route gated on Payments/Network data and capacity sign-off. Need leadership backing to keep Network/Payments prioritized for the next 30 minutes. No grounded full-recovery ETA yet."
 
-**Cho Provider:**
+**For Provider:**
 
-> “We observe elevated timeout rates for payment operation X in production region sg between 10:20–10:30 UTC. We have sanitized request references and aggregate counts for the affected endpoint. Please confirm whether there is a regional incident, affected service boundary, mitigation status and next update time. Internal case: INC-…; provider case: V-882.”
+> "We observe elevated timeout rates for payment operation X in production region sg between 10:20–10:30 UTC. We have sanitized request references and aggregate counts for the affected endpoint. Please confirm whether there is a regional incident, affected service boundary, mitigation status and next update time. Internal case: INC-…; provider case: V-882."
 
-**Cho Support:**
+**For Support:**
 
-> “Nếu khách hàng báo checkout đang xử lý, không hướng dẫn gửi lại thanh toán khi chưa xác minh trạng thái giao dịch. Tạo case reference theo quy trình, chuyển Payments Support để đối soát và dùng nội dung status đã duyệt. Không hứa hoàn tiền hoặc xác nhận giao dịch thành công khi chưa có kết quả.”
+> "When customers report processing checkouts, do not advise resubmitting payment before transaction state is verified. Log a case reference per runbook, route to Payments Support for reconciliation, and use approved status copy. Never promise refunds or confirm payment success without verified outcomes."
 
-Cả năm bản khác nhau về mức chi tiết nhưng **không mâu thuẫn về sự thật**.
+All five differ in granularity while **zero facts contradict**.
 
-### 9.5. Nhịp cập nhật và thông báo ngay
+### 9.5. Scheduled Updates vs. Immediate Interrupts
 
-Cập nhật định kỳ phục vụ nhịp làm việc; escalation khẩn không chờ cadence. Những trigger cần báo ngay gồm:
-- Data loss, duplicate payment hoặc transaction state không nhất quán.
-- Security/privacy exposure hoặc unauthorized access đáng tin.
-- Blast radius mở sang region/customer cohort khác.
-- Mitigation tạo regression hoặc target dependency mất khả dụng.
-- ETA/commitment đã thông báo không còn đúng.
-- Business cutoff hoặc MTPD sắp bị vượt.
-- Provider xác nhận incident có ảnh hưởng khác dự kiến.
-- Executive decision cần chốt trước một deadline có hậu quả thực.
+Routine cadence structures work; urgent escalations skip waiting:
+- Data loss, duplicate payments, or inconsistent transaction states.
+- Credible security/privacy exposure or unauthorized access.
+- Blast radius expanding to new regions/cohorts.
+- Mitigation regression or target dependency failure.
+- Announced ETA or commitment invalidated.
+- Business cutoff or MTPD nearing breach.
+- Vendor confirms unexpected incident scope.
+- Executive decision approaching hard deadline.
 
-### 9.6. Correction và thông điệp sai
+### 9.6. Corrections and Misstated Messages
 
-Nếu đã gửi sai status:
-1. Giữ bản gốc, timestamp, audience và người duyệt.
-2. Xác định chính xác câu nào sai và evidence mới.
-3. Communications Lead phối hợp IC, Business, Legal/Security tùy nội dung.
-4. Gửi correction qua audience/kênh phù hợp.
-5. Ghi rõ thay đổi, không âm thầm sửa rồi giả định mọi người đã đọc bản mới.
-6. Theo dõi các quyết định hoặc hành động mà người nhận đã thực hiện dựa trên thông tin cũ.
+If inaccurate status shipped:
+1. Preserve original text, timestamp, audience, and approver.
+2. Pinpoint exact error and new evidence.
+3. Communications Lead aligns with IC, Business, Legal/Security as needed.
+4. Send explicit correction across the affected channels/audiences.
+5. Highlight what changed—never stealth-edit assuming readers notice.
+6. Check whether recipients acted on the prior bad info.
 
-## 10. Quản lý cam kết, quyết định và yêu cầu từ stakeholder
+## 10. Managing Commitments, Decisions, and Stakeholder Requests
 
-### 10.1. Commitment register
+### 10.1. Commitment Register
 
-Một stakeholder có thể yêu cầu:
-- “Gửi ETA sau 15 phút.”
-- “Xác nhận các giao dịch đã an toàn.”
-- “Khôi phục chức năng trước cutoff.”
-- “Cung cấp danh sách khách hàng bị ảnh hưởng.”
-- “Chuyển traffic sang provider Q.”
-- “Báo cho đối tác cấp cao.”
+Stakeholders often request:
+- "Send ETA in 15 minutes."
+- "Confirm transactions are safe."
+- "Restore before cutoff."
+- "Provide impacted customer list."
+- "Shift traffic to provider Q."
+- "Notify key partner executives."
 
-Mỗi cam kết phải có **người chịu trách nhiệm, căn cứ, audience, deadline và trạng thái**. Không để lời hứa trong cuộc gọi trôi mất khi đổi ca.
+Every commitment carries **an accountable owner, basis, audience, deadline, and state** so spoken promises survive shift handovers.
 
-| Commitment ID | Yêu cầu/cam kết | Owner | Audience | Due UTC | Status/evidence |
+| Commitment ID | Ask / Commitment | Owner | Audience | Due UTC | State / Evidence |
 | --- | --- | --- | --- | --- | --- |
-| CMT-01 | Cập nhật checkout impact | Business Liaison | Business Owner | 10:35 | PENDING |
-| CMT-02 | Provider response về region P | Vendor Liaison | IC/TL | 10:40 | WAITING_EXTERNAL |
+| CMT-01 | Checkout impact update | Business Liaison | Business Owner | 10:35 | PENDING |
+| CMT-02 | Provider reply on region P | Vendor Liaison | IC/TL | 10:40 | WAITING_EXTERNAL |
 | CMT-03 | Reconciliation status | Payments Lead | IC/Business | 10:45 | IN_PROGRESS |
 | CMT-04 | Customer status update | Communications Lead | Customers | 10:50 | DRAFT_REVIEW |
 | CMT-05 | Resource allocation decision | Executive Liaison | IC/TL | 10:30 | DECISION_REQUIRED |
 
-Nếu chưa thể đáp ứng, owner phải cập nhật trước deadline, giải thích lý do và đề xuất thời điểm/đầu ra thay thế. **Không đổi due date âm thầm**.
+If a deadline cannot be met, the owner updates ahead of time, explains why, and proposes a new delivery time/output—**never quietly slip due dates**.
 
-### 10.2. Decision request khác với status update
+### 10.2. Decision Requests Differ from Status Updates
 
-Một request tốt có dạng:
+Strong request format:
 
-> “Cần Business Owner chấp thuận tạm ngừng payment method P cho cohort C1 trong 20 phút, hoặc chọn tiếp tục với cảnh báo và giới hạn nhận đơn. Phương án A giảm nguy cơ giao dịch chưa xác minh nhưng có thể giảm completion; phương án B giữ trải nghiệm nhưng chấp nhận rủi ro pending lớn hơn. Payments Owner chưa chấp thuận mở rộng traffic cho tới khi idempotency được kiểm tra. Cần quyết định trước 10:35 UTC vì business cutoff; IC điều phối, Business Owner chấp thuận workaround theo policy.”
+> "Need Business Owner decision to pause payment method P for cohort C1 for 20 minutes, or continue with warnings and intake caps. Option A cuts unverified transactions yet lowers completion; Option B preserves flow while accepting higher pending reconciliation. Payments Owner is holding traffic expansion pending idempotency checks. Need decision before 10:35 UTC due to business cutoff; IC coordinates, Business Owner approves workaround per policy."
 
-Không gửi “Xin ý kiến gấp” mà không nêu câu hỏi, lựa chọn, quyền, thời hạn và hậu quả nếu chờ.
+Never send "Need urgent input" lacking concrete questions, options, authorities, deadlines, and delay costs.
 
-### 10.3. Quản lý yêu cầu ngoài phạm vi
+### 10.3. Managing Out-of-Scope Requests
 
-Trong major incident, stakeholder có thể đưa nhiều yêu cầu không trực tiếp giúp giảm tác động, ví dụ truy vấn báo cáo lịch sử, phân tích chi phí dài hạn hoặc thay đổi roadmap. Ghi nhận vào backlog/parking lot, chỉ giữ trong active command nếu nó ảnh hưởng quyết định hiện tại, nghĩa vụ hoặc rủi ro. Điều này giúp nhóm kỹ thuật không bị kéo khỏi mục tiêu khôi phục.
+Stakeholders may ask for historical analytics, long-term cost studies, or roadmap edits mid-incident. Log them in a parking lot/backlog, keeping active command focused strictly on what affects immediate decisions, obligations, or risks.
 
-### 10.4. Khi stakeholder yêu cầu bỏ qua safety gate
+### 10.4. When Stakeholders Push to Bypass Safety Gates
 
-Business Owner có thể muốn tiếp tục thanh toán bất chấp ledger chưa đối soát; Executive có thể yêu cầu chuyển toàn bộ traffic ngay; Provider có thể đề nghị tắt một kiểm tra client-side. IC cần:
-- Ghi rõ rủi ro và quyền domain liên quan.
-- Đưa request tới Data/Security/Service Owner có thẩm quyền.
-- Đề xuất lựa chọn khác có phạm vi nhỏ hơn.
-- Escalate theo authority path nếu có bất đồng.
-- Không coi áp lực hoặc chức danh là phê duyệt thay cho policy.
+Business may want to keep charging despite an unreconciled ledger; an executive may demand instant 100% traffic failover; a vendor may suggest disabling client checks. The IC must:
+- Explicitly state the risk and rightful domain authority.
+- Route the request to Data/Security/Service Owners.
+- Offer narrower, safer options.
+- Escalate per authority path if deadlocked.
+- Never treat seniority or urgency as a policy waiver.
 
-## 11. Tình huống xuyên suốt: phối hợp Business, lãnh đạo và payment provider
+## 11. End-to-End Scenario: Aligning Business, Leadership, and Payment Provider
 
-Tình huống dưới đây **hoàn toàn giả định**, nhằm luyện cách điều phối nhiều stakeholder trong một major incident. Các mã, giờ và số liệu không phải dữ liệu thật hay SLA của nhà cung cấp.
+The scenario below is **purely hypothetical**, designed to practice multi-stakeholder coordination. IDs, times, and metrics are neither real data nor vendor SLAs.
 
-### 11.1. Bối cảnh và dữ kiện ban đầu
+### 11.1. Context and Initial Facts
 
-Ngày 01/12/2026, một nền tảng thương mại điện tử đang trong chiến dịch bán hàng. Checkout tại prod/sg timeout tăng, payment provider P có latency bất thường, order status cập nhật chậm và notification queue tồn. Một số giao dịch đang pending.
+On 2026-12-01, an e-commerce platform runs a campaign. Checkout in prod/sg sees rising timeouts, payment provider P lags, order statuses trail, and notification queues grow. Several transactions sit pending.
 
-| UTC | Observation | Evidence | Giới hạn |
+| UTC | Observation | Evidence | Limits |
 | --- | --- | --- | --- |
-| 10:00 | Checkout noncompletion tăng trong cohort C1 | E01 | Attempts chưa quy đổi thành unique users |
-| 10:03 | Payment route P timeout tăng | E02 | Trace sampled; chưa xác nhận provider root cause |
-| 10:05 | Order status lag tăng | E03 | Chưa biết dữ liệu sai hay chỉ đọc chậm |
-| 10:07 | Support nhận case “đã bị trừ tiền nhưng đơn pending” | E04 | Cần đối soát, chưa xác nhận duplicate |
-| 10:09 | IC khai báo major incident theo policy giả định | D01 | Command active |
-| 10:10 | Provider P mở case V-882, trạng thái investigating | E05 | Chưa có ETA |
-| 10:12 | Business Owner báo cutoff chiến dịch còn 45 phút | E06 | Deadline đã xác minh |
-| 10:14 | Executive yêu cầu phương án và nguồn lực | CMT-01 | Cần decision brief |
+| 10:00 | Checkout noncompletion climbs in cohort C1 | E01 | Attempts not deduplicated to unique users |
+| 10:03 | Payment route P timeouts rise | E02 | Sampled traces; provider root cause unconfirmed |
+| 10:05 | Order status lag rises | E03 | Unclear if corrupt data or read lag |
+| 10:07 | Support gets "charged yet order pending" cases | E04 | Needs reconciliation; duplicates unproven |
+| 10:09 | IC declares major incident per hypothetical policy | D01 | Command active |
+| 10:10 | Provider P opens case V-882, investigating | E05 | No ETA |
+| 10:12 | Business Owner notes campaign cutoff in 45m | E06 | Verified deadline |
+| 10:14 | Executive asks for options and staffing needs | CMT-01 | Needs decision brief |
 
-### 11.2. Thiết lập stakeholder roles
+### 11.2. Stakeholder Role Setup
 
-| Role | Owner giả định | Kênh | Trách nhiệm |
+| Role | Hypothetical Owner | Channel | Responsibility |
 | --- | --- | --- | --- |
-| IC | Duty Incident Commander | Main incident channel | Impact, priority, decisions |
-| Technical Lead | Checkout Technical Lead | Technical channel | Tổng hợp app/network/data dependencies |
-| Business Owner | Commerce Operations Lead | Business liaison | Cutoff, workaround, order acceptance |
-| Executive Sponsor | Duty Executive | Executive brief channel | Nguồn lực, trade-off vượt quyền |
+| IC | Duty Incident Commander | Main incident channel | Impact, priorities, decisions |
+| Technical Lead | Checkout Technical Lead | Technical channel | Synthesize app/network/data dependencies |
+| Business Owner | Commerce Operations Lead | Business liaison | Cutoffs, workarounds, intake limits |
+| Executive Sponsor | Duty Executive | Executive brief channel | Resources, out-of-authority trade-offs |
 | Vendor Liaison | Integration Manager | Provider case/bridge | V-882, evidence, escalation |
 | Payments/Data Owner | Payments Lead | Restricted data channel | Pending transaction reconciliation |
 | Communications Lead | Customer Communications | Approved status channels | Customer/staff updates |
-| Scribe | Incident Coordinator | Source of truth | Timeline, decision, commitments |
+| Scribe | Incident Coordinator | Source of truth | Timeline, decisions, commitments |
 
-### 11.3. Hai vấn đề cần quyết định riêng
+### 11.3. Two Separate Decisions Needed
 
-**Vấn đề A — Có tạm dừng payment method P không?**
+**Issue A — Pause payment method P?**
 
-Business Owner muốn giữ doanh thu trong cutoff; Payments Owner cảnh báo giao dịch pending chưa rõ; Network Lead đề xuất chuyển một phần traffic sang Q nhưng capacity chưa được xác nhận.
+Business Owner wants to protect campaign revenue before cutoff; Payments Owner flags unclear pending transactions; Network Lead proposes shifting partial load to Q though capacity is unverified.
 
 Decision request:
-- Option A: tạm ẩn P cho cohort C1, tiếp tục phương thức khác đã xác minh.
-- Option B: giữ P với giới hạn/monitoring theo policy trong khi đối soát.
-- Option C: chuyển một phần sang Q sau khi capacity/idempotency được xác nhận.
+- Option A: hide P for cohort C1 while keeping verified methods.
+- Option B: keep P under policy caps/monitoring while reconciling.
+- Option C: shift partial load to Q after capacity/idempotency pass.
 
-IC không tự chấp nhận rủi ro thanh toán; Business Owner chấp thuận phạm vi workaround trong quyền, Payments/Data Owner chấp thuận điều kiện giao dịch, Network Owner xác nhận route.
+IC never unilaterally accepts payment risk; Business Owner approves scoped workarounds within policy, Payments/Data Owner gates transaction safety, Network Owner certifies routing.
 
-**Vấn đề B — Có cần Executive Sponsor phân bổ thêm người không?**
+**Issue B — Does Executive Sponsor need to allocate extra engineers?**
 
-Payments và Network cùng cần chuyên gia; một SRE đang hỗ trợ shared DB. IC yêu cầu Executive Sponsor hỗ trợ một backup engineer có quyền phù hợp hoặc phê duyệt điều chuyển người từ nhóm khác. Đây là quyết định nguồn lực, không phải quyết định lệnh production.
+Payments and Network both need specialists while one SRE supports the shared DB. IC asks Executive Sponsor for backup engineers with proper permissions or temporary cross-team reassignment. That is a resource call, not a production command.
 
-### 11.4. Vendor Liaison gửi request
+### 11.4. Vendor Liaison Dispatches Request
 
 ~~~text
 [PROVIDER CASE UPDATE]
@@ -671,191 +670,191 @@ Liaison: Integration Manager
 Restrictions: No raw cardholder data or credentials shared
 ~~~
 
-Vendor Liaison cập nhật khi provider phản hồi: “đang điều tra elevated latency ở một region”. Đây là provider statement, chưa phải root cause hoặc ETA. TL tiếp tục kiểm tra client/network và IC giữ các phương án nội bộ.
+When provider replies "investigating elevated latency in one region," Liaison logs it as a provider statement—neither root cause nor ETA. TL continues checking client/network paths while IC preserves internal options.
 
-### 11.5. Executive brief và quyết định
+### 11.5. Executive Brief and Decisions
 
-> **10:20 UTC — Tác động:** Checkout tại prod/sg suy giảm ở cohort C1; một số giao dịch pending đang được Payments đối soát. Order status chậm nhưng chưa xác định có sai dữ liệu. Provider P đang điều tra latency, chưa xác nhận nguyên nhân hoặc thời điểm khôi phục.
+> **10:20 UTC — Impact:** Checkout in prod/sg is degraded in cohort C1; pending transactions are under Payments reconciliation. Order status lags with no confirmed data corruption. Provider P is investigating latency with no confirmed cause or ETA.
 >
-> **Quyết định cần hỗ trợ:** Phân bổ backup Network/Payments engineer trong 30 phút tiếp theo và xác nhận Business Owner có thể tạm giới hạn payment method P cho cohort C1.
+> **Support needed:** Assign backup Network/Payments engineers for 30 minutes and confirm whether Business Owner approves temporarily capping payment method P for cohort C1.
 >
-> **Khuyến nghị:** Giữ traffic P trong giới hạn hiện tại nếu không có tín hiệu dữ liệu nguy hiểm; chuẩn bị chuyển một phần sang Q chỉ sau khi Payments/Network xác nhận idempotency và capacity. Không mở rộng toàn phần.
+> **Recommendation:** Hold P within current caps absent harmful data signals; stage partial shift to Q contingent on Payments/Network verifying idempotency and capacity. Do not shift 100%.
 >
-> **Rủi ro nếu chờ:** Cutoff chiến dịch tiến gần, pending transactions tăng và thời gian đối soát kéo dài.
+> **Cost of waiting:** Campaign cutoff nears, pending transactions grow, extending reconciliation.
 >
-> **Next review:** 10:30 UTC hoặc sớm hơn khi có data integrity alert.
+> **Next review:** 10:30 UTC or immediately upon data integrity alert.
 
-Executive Sponsor xác nhận điều chuyển nhân lực; Business Owner chấp thuận workaround trong quyền; Payments Owner giữ safety gate; IC ghi D02 về thứ tự và nguồn lực. Mỗi quyết định có owner và mốc đánh giá riêng.
+Executive Sponsor approves staff backup; Business Owner approves scoped workaround; Payments Owner enforces the safety gate; IC logs D02 covering sequence and resources. Every decision keeps clear owners and review times.
 
-### 11.6. Provider và Business cập nhật khác nhau nhưng không mâu thuẫn
+### 11.6. Divergent Granularity Without Contradicting Facts
 
-- Provider: “đang điều tra elevated latency ở một region”.
-- Business: “checkout đang suy giảm trong cohort C1; payment method P có thể bị giới hạn theo quyết định đã duyệt”.
-- Executive: “đã phân bổ thêm người; phương án Q đang chuẩn bị, chưa chuyển toàn phần”.
-- Customer Support: “không hướng dẫn khách hàng retry giao dịch pending; chuyển case theo mã tham chiếu”.
-- Technical Command: E/D/A refs, route metrics, provider response và reconciliation.
+- Provider: "investigating elevated latency in one region."
+- Business: "checkout degraded in cohort C1; payment method P may be capped per approved ruling."
+- Executive: "extra engineers allocated; backup path Q prepping, not fully shifted."
+- Customer Support: "never advise retrying pending payments; log case refs for reconciliation."
+- Technical Command: E/D/A refs, route metrics, vendor updates, reconciliation.
 
-Tất cả đều nói cùng một điều: **có suy giảm, đang kiểm tra, có workaround giới hạn, chưa xác nhận root cause hoặc tất cả giao dịch**.
+All align on one truth: **degradation exists, checks run, bounded workarounds active, root cause and full transaction outcomes unconfirmed**.
 
-### 11.7. Sau khi dịch vụ phục hồi
+### 11.7. Post-Recovery Actions
 
-Giả sử 10:50 UTC, checkout success cải thiện ở cohort được kiểm tra, provider P giảm latency nhưng pending transactions còn một phần. IC không lập tức tuyên bố “đã khắc phục hoàn toàn”. Cần:
-- Verification Owner kiểm tra journey và traffic theo scope.
-- Payments Owner hoàn tất reconciliation hoặc giao pending items có owner.
-- Business Owner xác nhận cutoff/workaround có thể kết thúc.
-- Vendor Liaison yêu cầu provider post-incident summary theo hợp đồng.
-- Communications Lead cập nhật trạng thái đã xác minh và các việc còn lại.
-- Executive Sponsor được thông báo quyết định nguồn lực có thể giải phóng.
-- Scribe ghi decision/action/commitment và bàn giao postmortem.
+Suppose at 10:50 UTC checkout success improves in tested cohorts and provider P latency drops, yet partial pending transactions remain. IC does not instantly cry "fully fixed":
+- Verification Owner validates scoped journeys and traffic.
+- Payments Owner completes reconciliation or assigns owned pending items.
+- Business Owner confirms ending cutoffs/workarounds.
+- Vendor Liaison requests a contractual post-incident summary.
+- Communications Lead updates verified status and open items.
+- Executive Sponsor is notified that extra staff can stand down.
+- Scribe logs decisions/actions/commitments and hands off to postmortem.
 
-### 11.8. Kết luận case
+### 11.8. Case Takeaways
 
-- Stakeholder tham gia vì có **quyền hoặc thông tin cần thiết**, không phải vì chức danh.
-- Business Owner cung cấp hậu quả và giới hạn quy trình; Executive quyết định nguồn lực/trade-off cấp tổ chức.
-- Vendor Liaison là một đầu mối external, nhưng Technical/Service Owner vẫn đánh giá nội dung.
-- Provider statement không thay internal evidence.
-- Mọi thông điệp có thể khác mức chi tiết nhưng không được khác sự thật.
-- Commitments và decisions phải có owner, timestamp và trạng thái để bàn giao.
+- Stakeholders engage for **authority or needed info**, not org rank.
+- Business Owners supply process consequences and limits; executives decide enterprise resources/trade-offs.
+- Vendor Liaison manages the external conduit while internal Service/Tech Owners evaluate substance.
+- Provider statements never replace internal telemetry.
+- Updates vary in detail without contradicting facts.
+- Commitments and decisions carry owners, timestamps, and states across handovers.
 
-## 12. Bài tập thực hành và đáp án gợi ý
+## 12. Practice Exercises and Suggested Answers
 
-### 12.1. Bài tập A — ai cần tham gia, ai có quyền chốt?
+### 12.1. Exercise A — Who Joins, Who Locks Decisions?
 
-Một incident làm login, checkout và Support portal suy giảm. Business Owner muốn tiếp tục nhận đơn thủ công; Data Owner lo giao dịch trùng; Executive yêu cầu biết tác động và cần thêm người; nhà cung cấp Identity nói chưa có incident toàn vùng.
+An incident hits login, checkout, and Support portal. Business Owner wants manual order intake; Data Owner fears duplicates; Executive demands impact & asks if extra staff are needed; Identity vendor says no regional incident yet.
 
-**Yêu cầu:**
-1. Lập stakeholder map tối thiểu sáu vai trò.
-2. Phân biệt ai informed, consulted, accountable và ai có quyền domain.
-3. Nêu thông tin cần gửi từng nhóm.
-4. Xác định ai có thể approve workaround và ai có thể phê duyệt data action.
-5. Viết một decision request có deadline và cost of delay.
+**Tasks:**
+1. Map at least six stakeholder roles.
+2. Separate informed, consulted, accountable, and domain authorities.
+3. Specify what each audience receives.
+4. State who approves workarounds vs. data mutations.
+5. Write a decision request with deadline and cost of delay.
 
-**Đáp án gợi ý:** IC điều phối; Technical Lead tổng hợp service impact; Business Owner chấp thuận quy trình nhận đơn trong phạm vi; Data Owner đánh giá idempotency/ledger; Executive phân bổ nguồn lực; Vendor Liaison quản lý case Identity; Communications/Support chuyển hướng dẫn. Không để Business Owner tự duyệt data mutation hoặc provider tự ra lệnh cho hệ thống nội bộ.
+**Suggested Answer:** IC coordinates; TL synthesizes service impact; Business Owner approves scoped intake rules; Data Owner gates idempotency/ledger; Executive reallocates staff; Vendor Liaison manages Identity case; Comms/Support align scripts. Never let Business Owners approve data edits or vendors command internal systems.
 
-### 12.2. Bài tập B — provider không nhận root cause
+### 12.2. Exercise B — Vendor Denies Incident
 
-Provider nói “không có incident được công bố”, nhưng nội bộ thấy timeout ở route họ. Network team cho rằng provider đang né trách nhiệm; Account Manager muốn escalation lên lãnh đạo ngay.
+Vendor says "no declared incident," yet internal monitors show timeouts to their route. Network thinks vendor is dodging blame; Account Manager demands immediate executive escalation.
 
-**Yêu cầu:**
-- Soạn evidence package đủ để provider điều tra.
-- Nêu các kiểm tra nội bộ song song.
-- Viết escalation request không kết luận trách nhiệm.
-- Xác định khi nào cần account/executive escalation.
-- Chọn phương án giảm impact không phụ thuộc provider thừa nhận root cause.
+**Tasks:**
+- Assemble a diagnostic evidence package.
+- List parallel internal checks.
+- Draft a neutral escalation request free of blame.
+- State when account/exec escalation is warranted.
+- Pick impact-reducing steps independent of vendor admission.
 
-**Đáp án gợi ý:** Dùng UTC window, endpoint, count/denominator, trace refs đã làm sạch, region/account và expected behavior. Kiểm tra DNS, egress, credentials, quota, retry, route/config và downstream. Escalate theo support tier/contract; IC tiếp tục mitigation an toàn và không đợi tranh luận trách nhiệm.
+**Suggested Answer:** Supply UTC windows, endpoints, counts/denominators, sanitized trace refs, regions/accounts, and expected behavior. Check internal DNS, egress, credentials, quotas, retries, routes/configs, downstream. Escalate along contractual support tiers; IC continues safe internal mitigations without waiting on vendor blame debates.
 
-### 12.3. Bài tập C — Executive muốn ETA ngay
+### 12.3. Exercise C — Executive Demands Immediate ETA
 
-Lãnh đạo yêu cầu “cho tôi thời gian chính xác để báo khách hàng”. Technical Lead chỉ có hai giả thuyết và provider chưa có ETA. Business Owner cần quyết định trước cutoff.
+Leadership asks "give me an exact time to tell customers." Technical Lead holds two hypotheses and vendor gave no ETA. Business Owner must decide before cutoff.
 
-**Yêu cầu:**
-1. Viết executive brief phân biệt recovery ETA và next update time.
-2. Đưa ra decision options có trade-off.
-3. Xác định ai approve thông điệp khách hàng.
-4. Nêu cách cập nhật nếu ETA provider thay đổi.
-5. Tránh hứa chắc hoặc đổ lỗi provider.
+**Tasks:**
+1. Write an executive brief separating recovery ETA from next update time.
+2. Present decision options with trade-offs.
+3. Identify who approves customer messaging.
+4. State how updates adjust if a vendor ETA shifts.
+5. Avoid baseless promises or vendor blaming.
 
-**Đáp án gợi ý:** Không bịa ETA. Nêu “chưa có recovery ETA đáng tin; sẽ cập nhật lúc X UTC hoặc sớm hơn khi có evidence”. Trình bày options/workaround và deadline business. Communications/Business/Legal approvers theo policy duyệt thông điệp.
+**Suggested Answer:** Never invent ETAs. State "no reliable recovery ETA yet; next update at X UTC or earlier on new evidence." Present options/workarounds and business deadlines. Comms/Business/Legal approve copy per policy.
 
-### 12.4. Bài tập D — thông tin nhạy cảm và vendor bridge
+### 12.4. Exercise D — Sensitive Data and Vendor Bridges
 
-Provider yêu cầu raw payment request, trong đó có customer identifiers và token. Kỹ sư muốn gửi thẳng vào bridge để rút ngắn thời gian.
+Vendor asks for raw payment requests containing customer identifiers and tokens. An engineer wants to paste them into the bridge to save time.
 
-**Yêu cầu:**
-- Xác định rủi ro chia sẻ.
-- Đưa ra evidence package đã làm sạch.
-- Nêu ai quyết định dữ liệu nào được chia sẻ và qua kênh nào.
-- Xác định cách ghi nhận dữ liệu đã chia sẻ.
-- Viết phản hồi cho provider.
+**Tasks:**
+- Identify sharing risks.
+- Construct a sanitized evidence package.
+- State who decides what data moves over which channel.
+- Explain how disclosures get logged.
+- Write the reply to the vendor.
 
-**Đáp án gợi ý:** Không gửi raw token/credential/PII qua bridge rộng. Security/Privacy/Data Owner xác định scope và kênh được phép; dùng request IDs, aggregate, redacted fields hoặc secure transfer được phê duyệt. Ghi người nhận, loại dữ liệu, mục đích và timestamp theo policy.
+**Suggested Answer:** Never drop raw tokens/credentials/PII in wide bridges. Security/Privacy/Data Owners approve scope and approved channels; send request IDs, aggregates, redacted fields, or secure transfers. Log recipient, data types, purpose, and timestamp per policy.
 
-### 12.5. Bài tập E — cam kết bị bỏ lỡ khi đổi ca
+### 12.5. Exercise E — Dropped Commitments at Shift Change
 
-Vendor Liaison hứa provider sẽ cập nhật lúc 10:45 UTC; Business Owner chờ impact report; Comms có draft chờ duyệt. Ca trực sắp đổi.
+Vendor Liaison promised a provider update by 10:45 UTC; Business Owner awaits an impact report; Comms holds a draft awaiting approval. Shift ends soon.
 
-**Yêu cầu:**
-- Tạo commitment register và handoff.
-- Ai phải ACK từng việc?
-- Nếu provider chưa phản hồi lúc 10:45, ai cập nhật ai?
-- Khi nào phải escalation?
-- Làm sao tránh một người nhận hai lời hứa mâu thuẫn?
+**Tasks:**
+- Build a commitment register and handover.
+- Who must ACK each item?
+- If the vendor misses 10:45, who updates whom?
+- When to escalate?
+- How to prevent conflicting promises?
 
-**Đáp án gợi ý:** Vendor Liaison bàn giao external case, contact và next follow-up; Business Liaison bàn giao impact report/owner; Comms bàn giao draft và approvals. Incoming owners ACK và ghi thời điểm. Nếu provider trễ, Vendor Liaison cập nhật IC/TL và đề xuất escalation; Communications không tự phát hành ETA.
+**Suggested Answer:** Vendor Liaison hands off external case, contacts, and follow-up time; Business Liaison hands off report/owner; Comms hands off draft and approval gates. Incoming owners ACK with timestamps. If vendor stalls, Vendor Liaison informs IC/TL and escalates; Comms never invents ETAs.
 
-### 12.6. Tiêu chí tự đánh giá
+### 12.6. Self-Evaluation Criteria
 
-Một bài làm đạt khi:
-- Stakeholder được phân loại theo interest, impact, decision rights và information needs.
-- IC không bị biến thành tổng đài; có liaison cho business, executive, vendor và communications.
-- Business impact statement có scope, source, UTC, count/denominator và unknowns.
-- Executive brief có lựa chọn, trade-off, deadline, cost of delay và resource request.
-- Vendor request có evidence sạch, external case ID, support tier và next update.
-- Không nhầm provider statement với internal verified fact.
-- Cam kết có owner, due time, audience và trạng thái.
-- Thông tin nhạy cảm chỉ chia sẻ theo quyền và kênh.
-- Handoff không làm mất decision/commitment hoặc tạo lời hứa trùng.
-- Postmortem xem xét hệ thống liên lạc, quyền và quy trình, không đổ lỗi.
+Passing answers:
+- Classify stakeholders by interest, impact, decision rights, and info needs.
+- Keep IC out of switchboard overload via business, executive, vendor, and comms liaisons.
+- Include scope, sources, UTC, counts/denominators, and unknowns in impact statements.
+- Include options, trade-offs, deadlines, delay costs, and resource asks in executive briefs.
+- Send vendors clean evidence, case IDs, support tiers, and next checkpoints.
+- Never mistake vendor claims for verified internal facts.
+- Track commitments with owners, due times, audiences, and states.
+- Enforce authorized channels and permissions for sensitive data.
+- Hand off without dropping commitments or spawning conflicting promises.
+- Review comms, authority, and process blamelessly in postmortems.
 
-## 13. Những lỗi điều phối stakeholder thường gặp
+## 13. Common Stakeholder Coordination Pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Mời mọi lãnh đạo vào war room | Tăng nhiễu, làm gián đoạn kỹ thuật | Executive brief và liaison riêng |
-| Không có Business Owner | Mitigation kỹ thuật không phù hợp quy trình | Gọi owner của journey/process và xác định backup |
-| IC tự trả lời mọi câu hỏi nghiệp vụ/pháp lý | Vượt quyền, thông tin thiếu chính xác | Đưa câu hỏi tới domain authority |
-| Gửi cùng một bản raw log cho mọi người | Lộ dữ liệu, quá tải thông tin | Audience-specific summary và evidence refs |
-| Mỗi service team mở ticket provider riêng | Case trùng, provider nhận scope mâu thuẫn | Vendor Liaison quản external case |
-| Coi provider status page là sự thật duy nhất | Bỏ sót account/region-specific impact | So sánh internal telemetry và provider evidence |
-| Không ghi timestamp/timezone | Không đối chiếu được trace | UTC window, source và clock context |
-| Đưa customer PII/secret vào bridge | Rủi ro privacy/security | Sanitization, approved secure channel |
-| Hứa ETA từ cảm tính | Mất niềm tin và tạo cam kết sai | Tách recovery ETA với next update time |
-| Executive brief chỉ có “đang xử lý” | Không ra quyết định được | Nêu option, trade-off, owner, deadline |
-| Business Owner ra lệnh thay đổi production | Bỏ qua domain/technical approval | Business decision tách technical execution |
-| Provider đề xuất workaround được chạy ngay | Thay đổi không phù hợp hệ nội bộ | Service Owner/TL review, approvals |
-| Cam kết không có owner | Bị quên khi đổi ca | Commitment register và ACK |
-| Không báo khi provider ETA thay đổi | Stakeholder dùng thông tin cũ | Event-driven update và correction |
-| Hạ incident nhưng không báo Business/Support | Workaround tiếp tục sai hoặc case bị bỏ | Stand-down communication và handoff |
-| Tranh luận blame với provider | Mất thời gian, chậm giảm tác động | Evidence, boundary và mitigation song song |
-| Mọi request đều “urgent” | Mất tín hiệu escalation | Định nghĩa trigger và deadline thực |
-| Postmortem chỉ phê bình người liên lạc | Bỏ qua contact tree, authority, tooling | Blameless review và measurable actions |
+| Inviting all executives to the debug bridge | Noise, interrupted engineering | Executive briefs and dedicated liaison |
+| Missing Business Owner | Technical fixes clash with business workflows | Engage journey/process owner with backup |
+| IC answers business/legal questions alone | Oversteps authority, inaccurate claims | Route to domain authorities |
+| Sending raw logs to every audience | Data leaks, info overload | Audience-tailored summaries & evidence refs |
+| Each team opens separate vendor tickets | Duplicate cases, conflicting scope | Vendor Liaison owns external cases |
+| Treating vendor status page as sole truth | Misses account/region-specific impact | Compare internal telemetry & vendor updates |
+| Omitting timestamps/timezones | Impossible trace correlation | UTC windows, sources, clock context |
+| Dropping customer PII/secrets into bridges | Privacy/security breach | Sanitization and approved secure channels |
+| Guessing ETAs | Broken promises, lost trust | Separate recovery ETA from next update time |
+| Executive brief says only "working on it" | Blocks leadership decisions | Frame options, trade-offs, owners, deadlines |
+| Business Owner orders production changes | Bypasses technical/data approvals | Separate business choices from tech execution |
+| Running vendor-suggested fixes unvetted | Incompatible internal changes | Service Owner/TL review and approvals |
+| Unowned commitments | Dropped at shift change | Commitment register and ACK |
+| Silent when vendor ETA slips | Stakeholders act on stale info | Event-driven updates and corrections |
+| Standing down without telling Business/Support | Stale workarounds or dropped cases | Stand-down notices and handoffs |
+| Arguing blame with vendors | Wastes time, slows mitigation | Evidence, boundaries, parallel internal mitigation |
+| Labeling every ask "urgent" | Escalation fatigue | Concrete triggers and real deadlines |
+| Postmortem blames liaisons | Ignores missing contact trees/authority/tools | Blameless review and measurable actions |
 
-## 14. Postmortem và cải tiến stakeholder coordination
+## 14. Postmortems and Improving Stakeholder Coordination
 
-### 14.1. Câu hỏi hậu kiểm
+### 14.1. Postmortem Questions
 
-- Stakeholder map có đúng vai trò và backup không?
-- Business Owner có được gọi đủ sớm để đánh giá workaround/cutoff?
-- Lãnh đạo có nhận decision brief đúng lúc hay chỉ nhận log?
-- Có quyết định nào bị chậm vì không rõ authority?
-- Vendor Liaison có một external case owner và evidence đủ chất lượng?
-- Provider status/ETA có được ghi nguồn và timestamp?
-- Có thông tin nhạy cảm nào bị chia sẻ quá mức hoặc sai kênh?
-- Có cam kết nào không có owner hoặc bị bỏ lỡ khi handoff?
-- Support/customer messages có phản ánh đúng scope và trạng thái?
-- Khi các team có thông tin mâu thuẫn, ai phân giải và ghi nhận?
-- Có cơ chế correction khi thông điệp đã phát hành không còn đúng?
-- Các cuộc gọi/bridge có tạo ra action và decision records hay chỉ trao đổi miệng?
+- Did the stakeholder map list accurate roles and backups?
+- Was the Business Owner engaged early enough for workarounds/cutoffs?
+- Did leadership receive timely decision briefs rather than raw logs?
+- Did unclear authority stall any decision?
+- Did Vendor Liaison maintain one external case and clean evidence?
+- Were vendor updates/ETAs logged with sources and timestamps?
+- Was sensitive data over-shared or sent via wrong channels?
+- Were any commitments unowned or dropped at handover?
+- Did Support/customer copy match verified scope and status?
+- When teams conflicted, who reconciled and logged the truth?
+- Did correction workflows trigger cleanly when published info shifted?
+- Did bridges produce concrete decision/action logs instead of verbal-only chats?
 
-### 14.2. Action items có tiêu chí nghiệm thu
+### 14.2. Action Items with Acceptance Criteria
 
-| Khoảng trống | Cải tiến | Owner vai trò | Acceptance criteria |
+| Gap | Improvement | Owner Role | Acceptance Criteria |
 | --- | --- | --- | --- |
-| Không rõ Business Owner backup | Cập nhật role/contact matrix | Business Continuity Owner | Contact drill có người ACK |
-| Executive brief quá kỹ thuật | Mẫu decision brief theo audience | Incident Program + Comms | Tabletop chốt được quyết định bằng brief |
-| Vendor case trùng lặp | Vendor Liaison ownership và case log | Vendor Management | Drill có một external reference và follow-up owner |
-| Thiếu sanitized evidence template | Chuẩn hóa provider evidence package | Security + Integration | Review xác nhận không lộ secret/PII |
-| Cam kết bị mất khi đổi ca | Commitment register và ACK | Scribe/Incident Tool Owner | Handoff giữ đủ due time/status/owner |
-| Không có quyền phát ngôn rõ | Approval matrix và correction workflow | Comms/Legal/Business | Exercise không phát claim chưa duyệt |
-| Không có contact ngoài corporate email | Alternate contact/bridge plan | Operations/Continuity | Contact test khi email chính không dùng được |
-| Business impact thiếu denominator | Journey impact reporting | Observability + Business Owner | Báo cáo phân biệt attempts/users/transactions |
-| Provider escalation chậm | Support tier/contract path trong runbook | Vendor Manager | Exercise đạt đúng escalation contact |
-| Nhiều status mâu thuẫn | Một source of truth và liaison protocol | IC Program Owner | Tabletop có status thống nhất qua các audience |
+| Missing Business Owner backup | Update role/contact matrix | Business Continuity Owner | Contact drill confirms ACK |
+| Exec briefs too technical | Audience-tailored decision brief template | Incident Program + Comms | Tabletop drives decision from brief |
+| Duplicate vendor tickets | Vendor Liaison ownership & case log | Vendor Management | Drill holds single external ref & follow-up owner |
+| No sanitized evidence template | Standard vendor evidence package | Security + Integration | Audit confirms zero secrets/PII |
+| Commitments lost at rotation | Commitment register and ACK | Scribe/Incident Tool Owner | Handover preserves due times/status/owners |
+| Unclear public approval | Approval matrix & correction workflow | Comms/Legal/Business | Drill emits zero unapproved claims |
+| No out-of-band contacts beyond corporate email | Alternate contacts/bridge plan | Operations/Continuity | Contact drill passes without email |
+| Business impact lacked denominators | Journey impact reporting | Observability + Business Owner | Reports separate attempts/users/transactions |
+| Slow vendor escalation | Support tiers/contract paths in runbooks | Vendor Manager | Drill hits rightful escalation contact |
+| Conflicting statuses | Single source of truth & liaison protocol | IC Program Owner | Tabletop aligns status across audiences |
 
-## 15. Runbook mẫu và checklist điều phối stakeholder
+## 15. Sample Runbook and Stakeholder Coordination Checklists
 
-### 15.1. Runbook “Business, executive and vendor coordination”
+### 15.1. "Business, Executive, and Vendor Coordination" Runbook
 
 ~~~markdown
 # Major incident — stakeholder coordination
@@ -919,48 +918,45 @@ Một bài làm đạt khi:
 - Next review and postmortem actions:
 ~~~
 
-### 15.2. Checklist trước khi mở rộng stakeholder coordination
+### 15.2. Checklist Before Scaling Stakeholder Coordination
 
-- **Vai trò:** Đã có IC, Technical Lead, Business Owner, Scribe và các liaison cần thiết?
-- **Quyền:** Ai có quyền kỹ thuật, nghiệp vụ, executive, security, legal và provider?
-- **Backup:** Primary/backup contacts có hoạt động và có kênh thay thế?
-- **Scope:** Business impact có journey, region, cohort, time và confidence?
-- **Decision:** Câu hỏi cần lãnh đạo/Business Owner chốt đã nêu lựa chọn và deadline?
-- **Vendor:** Có external case owner, evidence sạch và support tier?
-- **Privacy:** Data/secret được chia sẻ theo đúng quyền?
-- **Comms:** Ai duyệt thông điệp theo từng audience?
-- **Commitment:** Mỗi lời hứa có owner, due time, audience và status?
-- **Source of truth:** Các kênh phụ có liaison cập nhật lại main?
-- **Cadence:** Nhịp cập nhật và trigger báo ngay đã rõ?
-- **Handoff:** Người nhận đã ACK, quyết định/commitment còn mở được bàn giao?
+- **Roles:** IC, Technical Lead, Business Owner, Scribe, and needed liaisons assigned?
+- **Authority:** Clear owners for technical, business, executive, security, legal, and vendor decisions?
+- **Backups:** Primary/backup contacts active with alternate paths?
+- **Scope:** Business impact specifies journeys, regions, cohorts, time windows, confidence?
+- **Decisions:** Leadership/Business asks frame options and deadlines?
+- **Vendors:** Single external case owner, clean evidence, support tier set?
+- **Privacy:** Data/secrets shared strictly within permissions?
+- **Comms:** Approved copy owners per audience?
+- **Commitments:** Owners, due times, audiences, and states logged?
+- **Source of truth:** Side channels have liaisons syncing back to main?
+- **Cadence:** Update rhythm and immediate interrupt triggers clear?
+- **Handover:** Incoming ACKs and open decisions/commitments transferred?
 
-### 15.3. Checklist trong incident
+### 15.3. In-Incident Checklist
 
-- Business impact và technical status được đối chiếu định kỳ.
-- Lãnh đạo nhận decision brief khi cần quyết định, không chỉ status.
-- Provider case có follow-up, source, timestamp và escalation owner.
-- Provider statements được phân biệt với internal facts.
-- Không gửi raw PII/secrets ngoài kênh được duyệt.
-- Workaround có Business Owner và technical/data approvals phù hợp.
-- Customer Support dùng script đã duyệt.
-- ETA và commitments được cập nhật khi thay đổi.
-- Mọi decision/action có ID, owner và timestamp.
-- Rủi ro khẩn được escalation ngay, không chờ cadence.
+- Cross-check business impact against technical status regularly.
+- Send decision briefs—not raw status dumps—when leadership input is needed.
+- Track vendor cases with follow-ups, sources, timestamps, and escalation owners.
+- Keep vendor statements distinct from verified internal facts.
+- Never transmit raw PII/secrets outside approved channels.
+- Confirm Business Owner and tech/data approvals on workarounds.
+- Keep Customer Support on approved scripts.
+- Refresh ETAs and commitments promptly when conditions shift.
+- Give every decision/action an ID, owner, and timestamp.
+- Escalate urgent risks immediately outside scheduled cadence.
 
-### 15.4. Checklist khi handoff/stand-down
+### 15.4. Handover / Stand-Down Checklist
 
-- Incoming IC/liaisons/business owner/vendor owner đã ACK?
-- Stakeholder map và contact backup còn đúng?
-- Các quyết định chờ lãnh đạo/approver có trạng thái và deadline?
-- External provider case và next update được bàn giao?
-- Workaround và customer cases có owner/điều kiện kết thúc?
-- Commitments đã hoàn tất hay chuyển người chịu trách nhiệm?
-- Customer/staff/executive messages đã cập nhật?
-- Provider summary, post-incident report hoặc commercial follow-up có owner?
-- Các risk/legal/privacy actions được bàn giao đúng kênh?
-- Postmortem có action items, owner và acceptance criteria?
+- Incoming IC/liaisons/business/vendor owners ACKed?
+- Stakeholder map and backups still accurate?
+- Pending executive/approver decisions carry states and deadlines?
+- External vendor cases and next updates handed over?
+- Workarounds and customer cases have owners/exit criteria?
+- Commitments closed or transferred?
+- Customer/staff/executive notices updated?
+- Vendor summaries, post-incident reports, or commercial follow-ups owned?
+- Risk/legal/privacy actions routed properly?
+- Postmortem captures action items, owners, and acceptance criteria?
 
-**Ghi nhớ:** Điều phối stakeholder tốt giúp Incident Command biến nhiều nhu cầu khác nhau thành một kế hoạch có thể thực hiện. Business Owner làm rõ hậu quả và giới hạn nghiệp vụ; lãnh đạo giải quyết nguồn lực và trade-off vượt quyền; nhà cung cấp chịu trách nhiệm phần dependency của họ; Technical Lead đánh giá giải pháp; IC giữ ưu tiên và nhịp quyết định; Communications Lead và Scribe bảo đảm thông tin nhất quán, có thể truy nguyên. Hãy giao đúng vai trò, gửi đúng mức chi tiết, yêu cầu quyết định bằng lựa chọn và deadline, quản lý mọi cam kết và giữ các safety gates. Khi ca trực đổi hoặc incident hạ cấp, stakeholder actions không được biến mất. Một nguồn thông tin chuẩn cùng các liaison rõ ràng giúp tổ chức phản ứng nhanh, minh bạch và không làm tăng rủi ro trong lúc xử lý sự cố.
-
-
-
+**Takeaway:** Sound stakeholder coordination turns diverse organizational needs into one executable response. Business Owners clarify impact and process bounds; leadership unlocks enterprise resources and out-of-scope trade-offs; vendors account for their dependencies; Technical Leads evaluate fixes; the IC holds priorities and decision cadence; and Comms plus Scribe preserve consistent, traceable truth. Assign exact roles, tailor granularity, ask for decisions using options and deadlines, track every commitment, and guard safety gates. When shifts turn over or incidents step down, stakeholder obligations must never disappear. One canonical source of truth backed by crisp liaisons keeps organizations fast, transparent, and safe under crisis.

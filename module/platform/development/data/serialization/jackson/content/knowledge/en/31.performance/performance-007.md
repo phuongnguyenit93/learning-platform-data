@@ -1,68 +1,68 @@
-# Kiểm soát bộ đệm và số lượng đối tượng sống đồng thời
+# Controlling Buffers and Concurrent Live Object Counts
 
-## 1. Vì sao bộ đệm và object lifetime ảnh hưởng hiệu năng?
+## 1. Why Do Buffers and Object Lifetimes Affect Performance?
 
-Khi Jackson đọc hoặc ghi JSON, Smile, CBOR hay một định dạng khác, nó phải quản lý nhiều loại dữ liệu tạm:
+When Jackson reads or writes JSON, Smile, CBOR, or another format, it has to manage multiple kinds of temporary data:
 
-- Buffer byte hoặc ký tự để đọc từ nguồn và ghi ra đích.
-- Buffer tích lũy nội dung string, tên field hoặc token.
-- Object Java được tạo từ payload.
-- Object trung gian trong quá trình chuyển đổi, validation hoặc mapping.
-- Buffer của ứng dụng, chẳng hạn byte array, ByteArrayOutputStream và queue.
+- Byte or character buffers for reading from sources and writing to sinks.
+- Buffers accumulating string contents, field names, or tokens.
+- Java objects constructed from the payload.
+- Intermediate objects created during conversion, validation, or mapping.
+- Application buffers such as byte arrays, `ByteArrayOutputStream`, and queues.
 
-Hiệu năng không chỉ phụ thuộc vào tốc độ parser. Một pipeline có thể parse nhanh nhưng vẫn tốn nhiều heap vì giữ cả payload byte[], JsonNode tree và object graph cùng lúc. Ngược lại, một pipeline có thể giảm allocation bằng cách tái sử dụng mapper, dùng streaming và giới hạn số record đang xử lý đồng thời.
+Performance does not depend solely on parser speed. A pipeline can parse quickly yet still consume substantial heap if it holds the payload `byte[]`, a `JsonNode` tree, and the object graph simultaneously. Conversely, a pipeline can reduce allocation by reusing mappers, streaming, and bounding the number of records processed concurrently.
 
-Hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-- **Buffer recycling:** tái sử dụng các vùng nhớ tạm mà parser/generator dùng để đọc và ghi dữ liệu.
-- **Object lifetime:** khoảng thời gian một object Java còn được tham chiếu và chưa thể được garbage collector thu hồi.
+- **Buffer recycling:** reusing temporary memory regions that parsers/generators use to read and write data.
+- **Object lifetime:** how long a Java object remains referenced and cannot yet be reclaimed by the garbage collector.
 
-Jackson có cơ chế tái sử dụng một số buffer nội bộ. Cơ chế đó không tự giải quyết việc ứng dụng giữ quá nhiều object nghiệp vụ, queue không giới hạn hoặc byte array lớn. Muốn kiểm soát memory, cần thiết kế cả mapper, parser/generator, luồng xử lý và concurrency.
+Jackson includes mechanisms to recycle certain internal buffers. Those mechanisms do not automatically solve an application holding too many business objects, unbounded queues, or huge byte arrays. Controlling memory requires designing the mapper, parser/generator lifecycle, processing flow, and concurrency together.
 
-## 2. Những loại buffer Jackson thường sử dụng
+## 2. Types of Buffers Jackson Commonly Uses
 
-Trong quá trình đọc và ghi, Jackson Core có thể dùng các buffer cho:
+During reads and writes, Jackson Core can use buffers for:
 
-| Nhóm buffer | Vai trò |
+| Buffer Group | Role |
 |---|---|
-| Input byte buffer | Đọc byte theo từng khối từ InputStream |
-| Output byte buffer | Gom byte trước khi ghi ra OutputStream |
-| Input character buffer | Hỗ trợ parser đọc từ Reader |
-| Output character buffer | Hỗ trợ generator ghi ra Writer |
-| Token/text buffer | Tích lũy nội dung string hoặc token có độ dài lớn |
-| Name-copy buffer | Hỗ trợ lưu hoặc xử lý tên property |
+| Input byte buffer | Reads bytes in chunks from `InputStream` |
+| Output byte buffer | Accumulates bytes before writing to `OutputStream` |
+| Input character buffer | Supports parsers reading from `Reader` |
+| Output character buffer | Supports generators writing to `Writer` |
+| Token/text buffer | Accumulates large string or token contents |
+| Name-copy buffer | Supports storing or processing property names |
 
-Tên lớp và cách tổ chức buffer nội bộ có thể thay đổi theo phiên bản Jackson Core. Điểm quan trọng ở góc nhìn ứng dụng là parser/generator thường không cần tạo một buffer mới cho từng byte hoặc từng ký tự; một số buffer có thể được tái sử dụng thông qua cơ chế recycler của factory.
+Class names and internal buffer organization may vary across Jackson Core versions. From the application perspective, the key point is that parsers/generators generally do not need to allocate a new buffer per byte or character; certain buffers can be reused through the factory's recycler mechanism.
 
-Buffer nội bộ giúp giảm số lần cấp phát và giảm áp lực garbage collection. Tuy nhiên, buffer vẫn chiếm bộ nhớ trong thời gian hoạt động hoặc khi được giữ lại để tái sử dụng.
+Internal buffers reduce allocation frequency and garbage collection pressure. However, buffers still occupy memory while active or when retained for reuse.
 
-## 3. Buffer recycling và vòng đời parser/generator
+## 3. Buffer Recycling and Parser/Generator Lifecycle
 
-Jackson Core quản lý các vùng nhớ tạm thông qua context và cơ chế buffer recycler. Khi parser hoặc generator kết thúc, các buffer được quản lý có thể được trả về cơ chế tái sử dụng thay vì để ứng dụng tự quản lý từng mảng byte/ký tự.
+Jackson Core manages temporary memory regions through contexts and a buffer recycler mechanism. When a parser or generator finishes, managed buffers can be returned to the reuse mechanism rather than forcing the application to manage byte/character arrays manually.
 
-Vì vậy, parser và generator cần được đóng đúng cách:
+Therefore, parsers and generators must be closed properly:
 
 ~~~java
 try (JsonParser parser = factory.createParser(inputStream)) {
-    // Đọc token và xử lý dữ liệu.
+    // Read tokens and process data.
 }
 
 try (JsonGenerator generator = factory.createGenerator(outputStream)) {
-    // Ghi token và dữ liệu.
+    // Write tokens and data.
 }
 ~~~
 
-Đóng parser/generator giúp giải phóng tài nguyên gắn với phiên làm việc và cho phép Jackson thực hiện quy trình release buffer. Tùy cấu hình, thao tác close cũng có thể đóng InputStream hoặc OutputStream bên dưới.
+Closing a parser/generator releases resources tied to that session and lets Jackson execute its buffer-release procedure. Depending on configuration, closing may also close the underlying `InputStream` or `OutputStream`.
 
-Không nên giữ parser hoặc generator trong field dùng chung, cache hoặc collection sau khi đã xử lý xong. Chúng đại diện cho một phiên đọc/ghi cụ thể, có trạng thái token, vị trí và buffer riêng.
+Do not retain a parser or generator in shared fields, caches, or collections after processing finishes. They represent a specific read/write session and hold their own token state, position, and buffers.
 
-Đóng parser không có nghĩa mọi byte của buffer lập tức biến mất khỏi heap. Buffer có thể được trả về pool để tái sử dụng; vòng đời tiếp theo phụ thuộc cơ chế recycler, phiên bản Jackson, cấu hình factory và garbage collector.
+Closing a parser does not mean every buffer byte immediately vanishes from the heap. Buffers may be returned to a pool for reuse; subsequent lifetime depends on the recycler mechanism, Jackson version, factory settings, and the garbage collector.
 
-## 4. Tái sử dụng ObjectMapper và JsonFactory
+## 4. Reusing ObjectMapper and JsonFactory
 
-ObjectMapper có cache serializer/deserializer và các cấu trúc cấu hình. Tạo mapper mới cho từng request làm mất lợi ích cache và có thể tạo thêm allocation không cần thiết.
+`ObjectMapper` holds serializer/deserializer caches and configuration structures. Creating a new mapper per request loses cache benefits and can create unnecessary allocations.
 
-Nên tạo mapper một lần sau khi hoàn tất cấu hình:
+Create the mapper once after completing configuration:
 
 ~~~java
 public final class JsonSupport {
@@ -74,7 +74,7 @@ public final class JsonSupport {
 }
 ~~~
 
-Hoặc quản lý mapper bằng dependency injection:
+Or manage the mapper via dependency injection:
 
 ~~~java
 @Configuration
@@ -87,9 +87,9 @@ public class JacksonConfiguration {
 }
 ~~~
 
-ObjectMapper có thể được chia sẻ giữa nhiều thread nếu cấu hình đã hoàn tất trước khi bắt đầu sử dụng đồng thời. Không nên thay đổi feature, module hoặc mix-in trên mapper đang phục vụ request.
+`ObjectMapper` can be shared across threads if configuration is finalized before concurrent use begins. Do not modify features, modules, or mix-ins on a mapper actively serving requests.
 
-ObjectReader và ObjectWriter là các đối tượng cấu hình bất biến, có thể được tạo trước và tái sử dụng:
+`ObjectReader` and `ObjectWriter` are immutable configuration objects that can be pre-created and reused:
 
 ~~~java
 private final ObjectReader eventReader =
@@ -99,29 +99,29 @@ private final ObjectWriter eventWriter =
         mapper.writerFor(Event.class);
 ~~~
 
-JsonFactory cũng được thiết kế để tái sử dụng khi tạo parser/generator cho nhiều luồng. Parser và generator được tạo ra từ factory có trạng thái riêng và không nên dùng đồng thời từ nhiều thread.
+`JsonFactory` is also designed to be reused when creating parsers/generators across multiple flows. Parsers and generators created from the factory carry their own state and should not be used concurrently by multiple threads.
 
-## 5. Không nhầm buffer nội bộ với object pool của ứng dụng
+## 5. Do Not Confuse Internal Buffers with Application Object Pools
 
-Jackson tái sử dụng buffer nội bộ không có nghĩa ứng dụng nên tự pool mọi POJO.
+Because Jackson recycles internal buffers does not mean an application should pool every POJO itself.
 
-Object pool cho domain object có thể tạo thêm vấn đề:
+Object pools for domain objects can introduce extra problems:
 
-- Object được giữ sống lâu hơn cần thiết.
-- Trạng thái cũ có thể bị sót nếu không reset mọi field.
-- Nhiều thread tranh chấp pool.
-- Việc reset object phức tạp hơn cấp phát object mới.
-- Pool có thể giữ các object lớn sau một đợt tải đột biến.
+- Objects stay alive longer than necessary.
+- Stale state can leak if every field is not reset.
+- Multiple threads contend on the pool.
+- Resetting an object can be more complex than allocating a new one.
+- Pools can retain large objects long after a traffic spike.
 
-JVM garbage collector được tối ưu cho nhiều object ngắn hạn. Với phần lớn DTO và object graph được Jackson tạo ra, hãy bắt đầu bằng cấp phát thông thường và để GC thu hồi khi không còn tham chiếu.
+The JVM garbage collector is tuned for many short-lived objects. For most DTOs and object graphs constructed by Jackson, start with normal allocation and let GC reclaim them once unreferenced.
 
-Chỉ xem xét object pooling khi profiling chứng minh allocation của một loại object cụ thể là bottleneck và lợi ích lớn hơn chi phí đồng bộ, reset và giữ bộ nhớ.
+Consider object pooling only when profiling proves allocation of a specific object type is a bottleneck and the benefit outweighs synchronization, reset, and memory-retention costs.
 
-## 6. Số lượng object sống đồng thời mới là giới hạn quan trọng
+## 6. Concurrent Live Object Count Is the Critical Limit
 
-Một object chỉ có thể được GC thu hồi khi không còn đường tham chiếu có thể truy cập từ GC roots. Nếu ứng dụng đưa mọi record vào một List rồi giữ List đến cuối batch, tất cả object trong danh sách vẫn sống dù đã xử lý xong.
+An object can only be collected by GC when no reachable reference path remains from GC roots. If an application adds every record to a `List` and holds that `List` until the end of a batch, every object in the list remains alive even after it has been processed.
 
-Ví dụ tích lũy toàn bộ dữ liệu:
+Example accumulating all data:
 
 ~~~java
 List<Event> events = mapper.readValue(
@@ -134,26 +134,26 @@ for (Event event : events) {
 }
 ~~~
 
-Đoạn mã này tạo cả danh sách và object graph cho toàn bộ payload. Với file lớn, heap cần đủ chỗ cho tất cả record cùng lúc.
+This code constructs both the list and the object graphs for the entire payload. For large files, the heap must accommodate all records simultaneously.
 
-Nếu xử lý từng record rồi bỏ tham chiếu:
+If processing record by record and dropping references:
 
 ~~~java
 while (parser.nextToken() != JsonToken.END_ARRAY) {
     Event event = mapper.readValue(parser, Event.class);
     process(event);
-    // Sau khi vòng lặp sang record kế tiếp và không còn tham chiếu,
-    // event có thể trở thành đối tượng đủ điều kiện để GC thu hồi.
+    // Once the loop advances to the next record and no reference remains,
+    // event becomes eligible for GC reclamation.
 }
 ~~~
 
-Ứng dụng không còn cần giữ mọi record trong một danh sách. GC vẫn quyết định thời điểm thu hồi; việc bỏ tham chiếu chỉ làm object đủ điều kiện được thu hồi.
+The application no longer needs to keep every record in a list. GC still decides when collection occurs; dropping references merely makes objects eligible for collection.
 
-Streaming không có nghĩa bộ nhớ bằng 0 hoặc parser không tạo object. Nó có nghĩa ứng dụng giới hạn lượng dữ liệu được giữ cùng lúc thay vì materialize toàn bộ tài liệu.
+Streaming does not mean zero memory or that the parser allocates no objects. It means the application bounds the amount of data kept alive simultaneously instead of materializing the whole document.
 
-## 7. Streaming một JSON array bằng JsonParser
+## 7. Streaming a JSON Array with JsonParser
 
-Đây là cách đọc một array lớn theo từng phần tử:
+Here is how to read a large array element by element:
 
 ~~~java
 JsonFactory factory = mapper.getFactory();
@@ -175,15 +175,15 @@ try (JsonParser parser = factory.createParser(inputStream)) {
 }
 ~~~
 
-Khi parser đang ở START_OBJECT hoặc token bắt đầu một value, mapper đọc trọn value thành một Event. Sau đó vòng lặp chuyển đến token kế tiếp. Mỗi lần chỉ cần giữ object graph của record hiện tại cùng các tài nguyên của bước xử lý.
+When the parser sits at `START_OBJECT` or the token beginning a value, the mapper reads the complete value into an `Event`. The loop then moves to the next token. Only the current record's object graph and processing-step resources need to stay live at once.
 
-Nếu process(event) đưa event vào queue bất đồng bộ, object vẫn sống cho đến khi consumer xử lý xong. Vì vậy, streaming parser cần đi kèm queue có giới hạn và backpressure; nếu producer đọc nhanh hơn consumer không giới hạn, heap vẫn tăng.
+If `process(event)` enqueues `event` into an asynchronous queue, the object stays alive until the consumer finishes with it. Therefore, a streaming parser needs bounded queues and backpressure; if the producer reads faster than an unbounded consumer queue drains, heap still grows.
 
-Đối với một JSON array có cú pháp sai ở giữa, parser có thể không thể tiếp tục an toàn. Streaming giúp giảm memory nhưng không tự tạo khả năng phục hồi sau mọi lỗi cú pháp.
+For a JSON array with a syntax error midway, the parser may be unable to continue safely. Streaming lowers memory usage, yet does not automatically provide recovery from every syntax error.
 
-## 8. Streaming khi ghi JSON array
+## 8. Streaming When Writing a JSON Array
 
-Không cần tạo một List chứa mọi object trước khi serialize. Có thể ghi từng object qua JsonGenerator:
+There is no need to build a `List` holding all objects before serializing. You can write each object via `JsonGenerator`:
 
 ~~~java
 try (JsonGenerator generator =
@@ -199,17 +199,17 @@ try (JsonGenerator generator =
 }
 ~~~
 
-Output được phát dần theo từng record. Bộ nhớ cần thiết phụ thuộc object hiện tại, buffer ghi và phần dữ liệu mà nguồn/đích giữ lại.
+Output is emitted incrementally per record. Required memory depends on the current object, write buffers, and whatever data the source/sink retains.
 
-Nếu eventSource là một collection khổng lồ đã được nạp vào heap từ trước, phần ghi streaming không xóa được memory của collection đó. Lợi ích đầy đủ xuất hiện khi nguồn dữ liệu cũng được đọc theo luồng hoặc theo page.
+If `eventSource` is a massive collection already loaded into the heap upfront, streaming writes cannot erase that collection's memory footprint. Full benefits appear when the data source is also read as a stream or paged.
 
-Nếu output cần tính toàn vẹn, hãy ghi vào file tạm hoặc một transaction/staging destination rồi chỉ công bố sau khi generator đóng thành công. Streaming không tự làm output đã ghi một phần trở thành một JSON document hợp lệ.
+If output requires integrity, write to a temporary file or staging/transaction destination and publish only after the generator closes cleanly. Streaming does not automatically make partially written output a valid JSON document.
 
-## 9. Tree Model và POJO có thể làm tăng memory peak
+## 9. Tree Model and POJOs Can Increase Peak Memory
 
-Tree Model hữu ích khi cần duyệt, sửa hoặc kiểm tra cấu trúc JSON động. Nhưng JsonNode tạo một object đại diện cho từng node và có thể giữ toàn bộ cây trong heap.
+The Tree Model is useful when traversing, editing, or checking dynamic JSON structures. Yet `JsonNode` allocates an object representing each node and can retain the whole tree on the heap.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonNode root = mapper.readTree(inputStream);
@@ -217,38 +217,38 @@ Event event = mapper.treeToValue(root, Event.class);
 process(event);
 ~~~
 
-Trong khoảng thời gian chuyển đổi, cả JsonNode tree và Event object graph đều có thể cùng tồn tại. Nếu root vẫn được giữ tham chiếu sau khi chuyển đổi, cả hai tiếp tục chiếm bộ nhớ.
+During conversion, both the `JsonNode` tree and the `Event` object graph can coexist. If `root` remains referenced after conversion, both continue occupying memory.
 
-Với payload có schema ổn định, đọc trực tiếp vào POJO thường tránh được cây trung gian:
+For payloads with a stable schema, reading directly into a POJO typically avoids the intermediate tree:
 
 ~~~java
 Event event = mapper.readValue(inputStream, Event.class);
 ~~~
 
-Với payload rất lớn gồm nhiều record, hãy đọc từng record bằng Streaming API thay vì tạo một JsonNode cho toàn bộ tài liệu.
+For very large multi-record payloads, read record by record using the Streaming API rather than building a `JsonNode` for the whole document.
 
-Tree Model vẫn phù hợp khi cần xử lý schema linh hoạt, sửa field chưa biết hoặc làm gateway. Khi dùng nó, cần giới hạn kích thước tài liệu và thời gian giữ root node.
+The Tree Model still fits when handling flexible schemas, editing unknown fields, or acting as a gateway. When using it, bound document size and how long the root node is retained.
 
-## 10. Tránh tạo byte[] và String trung gian không cần thiết
+## 10. Avoid Unnecessary Intermediate `byte[]` and `String` Allocations
 
-Các API tiện lợi như writeValueAsBytes() và writeValueAsString() tạo một kết quả hoàn chỉnh trong bộ nhớ. Với payload lớn, điều này có thể làm tăng memory peak.
+Convenience APIs like `writeValueAsBytes()` and `writeValueAsString()` build a complete result in memory. For large payloads, this can raise peak memory.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] bytes = mapper.writeValueAsBytes(largeObject);
 outputStream.write(bytes);
 ~~~
 
-Trong thời gian ghi, byte[] chứa toàn bộ payload vẫn phải sống. Nếu dùng ByteArrayOutputStream rồi gọi toByteArray(), thao tác sao chép còn có thể tạo thêm một mảng byte khác.
+During the write, the `byte[]` holding the whole payload remains alive. If using `ByteArrayOutputStream` and then calling `toByteArray()`, the copy operation can allocate another byte array.
 
-Nếu đích là stream, có thể ghi trực tiếp:
+If the destination is a stream, write directly:
 
 ~~~java
 mapper.writeValue(outputStream, largeObject);
 ~~~
 
-Tương tự, tránh:
+Likewise, avoid:
 
 ~~~java
 String json = mapper.writeValueAsString(largeObject);
@@ -256,9 +256,9 @@ byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 send(bytes);
 ~~~
 
-Cách này giữ String và byte[] cùng tồn tại trong quá trình chuyển đổi. Nếu transport nhận OutputStream, hãy serialize trực tiếp vào stream. Nếu API bắt buộc byte[], hãy tính dung lượng payload tối đa và giới hạn kích thước đầu vào.
+This keeps `String` and `byte[]` alive simultaneously during conversion. If the transport accepts an `OutputStream`, serialize directly into the stream. If the API mandates `byte[]`, estimate maximum payload size and enforce input limits.
 
-Ở chiều đọc, tránh đọc toàn bộ file thành byte[] hoặc String trước khi gọi mapper nếu nguồn có thể được truyền dưới dạng InputStream:
+On the read side, avoid reading an entire file into a `byte[]` or `String` before calling the mapper when the source can be passed as an `InputStream`:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -266,13 +266,13 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Đọc trực tiếp từ InputStream giúp tránh một bản sao toàn bộ payload do ứng dụng tạo ra. Object graph đích vẫn được materialize nếu dùng readValue cho một object lớn.
+Reading directly from `InputStream` avoids an application-allocated copy of the whole payload. The target object graph is still materialized if `readValue` reads a single huge object.
 
-## 11. Bộ đệm lớn và dữ liệu string/binary lớn
+## 11. Large Buffers and Large String/Binary Data
 
-Một field string rất lớn có thể cần buffer tích lũy trước khi trở thành Java String. Một field byte[] lớn cũng cần một vùng nhớ tương ứng với toàn bộ dữ liệu sau khi deserialize.
+A very large string field may require accumulation buffers before becoming a Java `String`. A large `byte[]` field also needs memory matching the decoded data.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Attachment {
@@ -281,23 +281,23 @@ public class Attachment {
 }
 ~~~
 
-Nếu content chứa file lớn được Base64 trong JSON, parser và Databind phải xử lý chuỗi encoded rồi tạo byte[] đích. Memory peak có thể bao gồm:
+If `content` holds a large file encoded as Base64 in JSON, the parser and Databind must process the encoded string and then allocate the target `byte[]`. Peak memory can include:
 
-- Buffer đọc.
-- Buffer tích lũy token/string.
-- Nội dung Base64 dạng String hoặc buffer trung gian tùy đường binding.
-- byte[] sau decode.
-- Các bản sao do ứng dụng tạo trong bước tiếp theo.
+- Read buffers.
+- Token/string accumulation buffers.
+- Base64 content as a `String` or intermediate buffer depending on the binding path.
+- The decoded `byte[]`.
+- Any copies created by the application in subsequent steps.
 
-Nếu file lớn, cân nhắc lưu file ở object storage và chỉ truyền metadata/URI trong JSON. Nếu giao thức yêu cầu Base64, xem xét API streaming decode ra OutputStream thay vì materialize toàn bộ byte[] khi phù hợp với parser và format đang dùng.
+For large files, consider storing the file in object storage and passing metadata/URI in JSON. If the protocol requires Base64, consider streaming-decode APIs into an `OutputStream` instead of materializing the full `byte[]` when supported by your parser and format.
 
-Đừng giữ nội dung attachment trong log, cache hoặc DTO lâu hơn cần thiết. Hãy đặt giới hạn kích thước cho cả field và toàn request.
+Do not retain attachment contents in logs, caches, or DTOs longer than needed. Enforce size limits on both fields and entire requests.
 
-## 12. Buffer recycling không thay thế giới hạn parser
+## 12. Buffer Recycling Does Not Replace Parser Limits
 
-Buffer recycler giảm allocation lặp lại nhưng không bảo vệ ứng dụng khỏi một payload quá lớn hoặc độc hại. Một chuỗi khổng lồ vẫn có thể buộc parser cấp phát vùng nhớ lớn; một array có hàng triệu phần tử vẫn tạo ra nhiều object.
+Buffer recyclers reduce repeated allocations, yet do not protect an application from oversized or malicious payloads. A gigantic string can still force the parser to allocate large buffers; an array with millions of elements still creates numerous objects.
 
-Jackson Core cung cấp StreamReadConstraints trong các phiên bản hỗ trợ để giới hạn một số đặc điểm của input:
+Jackson Core provides `StreamReadConstraints` in supported versions to cap certain input characteristics:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -313,28 +313,28 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Các giới hạn trên chỉ là ví dụ. Chọn giá trị theo schema và workload thực tế. API và default có thể thay đổi theo phiên bản Jackson Core; hãy xác nhận với phiên bản dependency mà dự án đang dùng.
+These limits are only examples. Pick values based on your schema and realistic workload. APIs and defaults can vary by Jackson Core version; verify against the exact dependency version your project uses.
 
-Ngoài parser constraints, nên giới hạn:
+In addition to parser constraints, bound:
 
-- Tổng kích thước HTTP request hoặc message.
-- Số record trong một batch.
-- Kích thước tối đa của một record.
-- Số phần tử trong collection theo nghiệp vụ.
-- Độ sâu object graph mà ứng dụng chấp nhận.
-- Thời gian parse và xử lý.
+- Total HTTP request or message size.
+- Number of records in a batch.
+- Maximum size of a single record.
+- Collection element counts per business rules.
+- Acceptable object graph depth.
+- Parse and processing timeouts.
 
-## 13. Số parser/generator đồng thời ảnh hưởng bộ nhớ
+## 13. Concurrent Parser/Generator Count Affects Memory
 
-Mỗi parser/generator đang hoạt động có thể giữ context và buffer riêng. Nếu ứng dụng xử lý 100 message song song, memory cần thiết không giống trường hợp chỉ có một parser.
+Each active parser/generator can retain its own context and buffers. If an application processes 100 messages in parallel, memory requirements differ from having a single parser.
 
-Một mô hình ước lượng:
+An estimation model:
 
 ~~~text
 Peak heap
-  ≈ số tác vụ đang chạy
+  ≈ active task count
       × (parser/generator buffers
-         + object graph đang xử lý
+         + active object graph
          + transformation objects
          + output buffers)
     + queue backlog
@@ -342,15 +342,15 @@ Peak heap
     + application state
 ~~~
 
-Đây là mô hình tư duy, không phải công thức đo chính xác. Kích thước thực tế thay đổi theo payload, buffer capacity, object layout, JVM và recycler.
+This is a mental model, not an exact measurement formula. Actual footprint varies by payload, buffer capacities, object layout, JVM, and recycler.
 
-Nếu tăng thread pool từ 8 lên 64 mà mỗi tác vụ giữ một record lớn, heap có thể tăng mạnh dù code không thay đổi. Concurrency là một phần của ngân sách memory.
+Raising a thread pool from 8 to 64 while each task holds a large record can sharply raise heap usage even without code changes. Concurrency is part of the memory budget.
 
-Hãy xác định giới hạn số tác vụ in-flight dựa trên memory budget, latency và tốc độ downstream. Không tăng concurrency chỉ để đạt số thread lớn hơn.
+Set in-flight task limits based on memory budget, latency, and downstream speed. Do not increase concurrency simply to achieve a larger thread count.
 
-## 14. Dùng bounded queue và backpressure
+## 14. Using Bounded Queues and Backpressure
 
-Một pipeline bất đồng bộ thường có producer đọc JSON và consumer xử lý record:
+An asynchronous pipeline often pairs a producer reading JSON with consumers processing records:
 
 ~~~text
 JSON source
@@ -368,23 +368,23 @@ Worker pool
 Output
 ~~~
 
-Nếu queue không giới hạn, producer có thể đọc nhanh hơn consumer và giữ hàng nghìn object trong heap.
+If the queue is unbounded, the producer can outpace consumers and keep thousands of objects alive on the heap.
 
-Ví dụ:
+Example:
 
 ~~~java
 BlockingQueue<Event> queue = new ArrayBlockingQueue<>(500);
 ~~~
 
-Khi queue đầy, producer phải chờ hoặc áp dụng chính sách backpressure. Queue có giới hạn làm cho tốc độ đọc tự điều chỉnh theo tốc độ xử lý.
+When the queue fills, the producer must wait or apply a backpressure policy. Bounded queues make read rate self-adjust to processing speed.
 
-Kích thước queue phải dựa trên memory của mỗi record, không chỉ số lượng. 500 record nhỏ có thể nhẹ; 500 record chứa nhiều byte[] lớn có thể vượt heap budget.
+Size queues based on per-record memory, not count alone. 500 small records may be light; 500 records carrying large `byte[]` fields can blow the heap budget.
 
-Nếu record có kích thước rất khác nhau, cân nhắc giới hạn theo tổng byte in-flight hoặc semaphore theo trọng lượng ước lượng, thay vì chỉ giới hạn số phần tử.
+If record sizes vary widely, consider bounding by total in-flight bytes or a weighted semaphore rather than element count alone.
 
-## 15. Xử lý theo batch mà không giữ toàn bộ dữ liệu
+## 15. Batch Processing Without Holding Entire Datasets
 
-Một số thao tác database hoặc network hiệu quả hơn khi gom nhiều record thành batch. Có thể dùng batch nhỏ và giải phóng tham chiếu sau mỗi lần gửi:
+Some database or network operations perform better when grouping multiple records into a batch. You can use small batches and clear references after each submission:
 
 ~~~java
 int batchSize = 200;
@@ -406,30 +406,30 @@ if (!batch.isEmpty()) {
 }
 ~~~
 
-clear() loại bỏ các tham chiếu từ danh sách để các Event có thể trở thành đối tượng đủ điều kiện GC nếu không còn nơi nào khác giữ chúng. Nó không ép GC chạy ngay.
+`clear()` removes references from the list so `Event` objects become eligible for GC if nothing else retains them. It does not force GC to run immediately.
 
-Batch size là một tradeoff:
+Batch size is a trade-off:
 
-- Batch quá nhỏ tăng overhead gọi database hoặc network.
-- Batch quá lớn tăng memory peak và latency chờ đủ batch.
-- Batch cần phù hợp với giới hạn transaction, retry và khả năng phục hồi.
+- Too small a batch increases database or network call overhead.
+- Too large a batch increases peak memory and latency waiting to fill the batch.
+- Batches must fit transaction, retry, and recovery constraints.
 
-Nếu persist() giữ lại danh sách hoặc copy record vào cache, clear() không làm object được thu hồi. Hãy kiểm tra các tham chiếu downstream.
+If `persist()` retains the list or copies records into a cache, `clear()` will not allow objects to be reclaimed. Inspect downstream references.
 
-## 16. Tránh giữ object ngoài ý muốn
+## 16. Avoiding Unintended Object Retention
 
-Một object đã xử lý xong vẫn sống nếu còn được tham chiếu bởi:
+A finished object remains alive if still referenced by:
 
-- Static collection hoặc singleton cache.
-- ThreadLocal.
-- Queue hoặc executor task chưa chạy.
-- Future/CompletableFuture chưa hoàn tất.
-- Listener hoặc callback giữ closure.
-- Log buffer hoặc tracing span giữ payload.
-- Collection batch chưa clear.
-- Exception hoặc diagnostic context giữ object lớn.
+- Static collections or singleton caches.
+- `ThreadLocal`.
+- Queues or pending executor tasks.
+- Incomplete `Future`/`CompletableFuture`.
+- Listeners or callbacks capturing closures.
+- Log buffers or tracing spans retaining payloads.
+- Un-cleared batch collections.
+- Exceptions or diagnostic contexts holding large objects.
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
 static final List<Event> DEBUG_EVENTS = new ArrayList<>();
@@ -440,37 +440,37 @@ void process(Event event) {
 }
 ~~~
 
-Danh sách static giữ mọi Event được thêm vào. Dù parser đã đóng và vòng lặp kết thúc, các object vẫn sống.
+The static list retains every `Event` added. Even after the parser closes and the loop ends, the objects stay alive.
 
-Không nên lưu toàn bộ DTO vào log/debug history. Hãy lưu metadata nhỏ như ID, trạng thái, timestamp và error code. Nếu cần lưu payload để điều tra, dùng kho riêng có giới hạn và retention.
+Do not store full DTOs in debug/log history. Store small metadata such as ID, status, timestamp, and error code. If payloads must be kept for investigation, use dedicated bounded storage with retention policies.
 
-## 17. ThreadLocal và bộ đệm tái sử dụng
+## 17. ThreadLocal and Recycled Buffers
 
-Một số cơ chế buffer recycling của Jackson Core qua các phiên bản có thể sử dụng ThreadLocal hoặc recycler pool để giữ buffer giữa các lần tạo parser/generator. Cấu hình và default cụ thể phụ thuộc phiên bản.
+Some Jackson Core buffer-recycling mechanisms across versions may use `ThreadLocal` or recycler pools to retain buffers between parser/generator creations. Exact implementation and defaults depend on the version.
 
-Điều này giảm chi phí cấp phát khi cùng thread liên tục xử lý message. Tuy nhiên, thread pool của ứng dụng thường giữ worker thread sống lâu; dữ liệu trong ThreadLocal cũng có thể tồn tại lâu theo vòng đời thread hoặc recycler.
+This lowers allocation cost when the same thread repeatedly processes messages. However, application thread pools typically keep worker threads alive for long periods; data in `ThreadLocal` can also persist as long as the thread or recycler lives.
 
-Các điểm cần cân nhắc:
+Points to consider:
 
-- Không tự thêm ThreadLocal byte[] hoặc char[] lớn nếu không có lý do đo được.
-- Không giữ parser/generator trong ThreadLocal.
-- Khi dùng executor dài hạn, theo dõi heap sau các đợt xử lý payload lớn.
-- Nếu ứng dụng chạy trong container hoặc nhiều classloader, kiểm tra vòng đời thread và classloader khi redeploy.
-- Đọc tài liệu đúng phiên bản Jackson Core trước khi thay đổi recycler pool hoặc buffer recycling feature.
+- Do not introduce large `ThreadLocal` `byte[]` or `char[]` buffers yourself without measured justification.
+- Never store parsers/generators in `ThreadLocal`.
+- With long-lived executors, monitor heap after bursts of large payloads.
+- If running in containers or multi-classloader setups, check thread and classloader lifecycles on redeploy.
+- Read documentation for your exact Jackson Core version before changing recycler pools or buffer-recycling features.
 
-Không nên tắt buffer recycling chỉ vì thấy buffer còn trong heap dump. Buffer có thể được giữ có chủ đích để tái sử dụng. Hãy phân biệt retained memory có giới hạn với memory tăng liên tục do leak.
+Do not disable buffer recycling simply because buffers appear in a heap dump. Buffers may be intentionally retained for reuse. Distinguish bounded retained memory from continuously growing memory caused by leaks.
 
-## 18. Giới hạn số tác vụ đồng thời
+## 18. Limiting Concurrent Tasks
 
-Có thể dùng fixed thread pool để đặt giới hạn worker:
+You can use a fixed thread pool to cap worker count:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(8);
 ~~~
 
-Nhưng fixed thread pool một mình chưa đủ nếu task queue nội bộ không giới hạn. Với lượng message lớn, queue của executor có thể giữ rất nhiều task và object.
+However, a fixed thread pool alone is insufficient if its internal task queue is unbounded. Under heavy message volume, the executor queue can retain huge numbers of tasks and objects.
 
-Có thể dùng ThreadPoolExecutor với queue có giới hạn:
+You can use `ThreadPoolExecutor` with a bounded queue:
 
 ~~~java
 ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -483,56 +483,56 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
 );
 ~~~
 
-CallerRunsPolicy làm thread gửi task thực hiện task khi queue đầy, tạo backpressure đơn giản. Trong hệ thống thực tế, cần chọn rejection policy phù hợp với nguồn dữ liệu, timeout và yêu cầu không mất message.
+`CallerRunsPolicy` makes the submitting thread execute the task when the queue is full, creating simple backpressure. In real systems, choose a rejection policy fitting the data source, timeouts, and zero-loss requirements.
 
-Nếu parser đọc record rồi submit task, producer phải quản lý trường hợp submit bị từ chối và không bỏ mất record. Có thể chờ slot, ghi backlog hoặc dừng intake tùy hợp đồng.
+If the parser reads records and submits tasks, the producer must handle submission rejection without silently dropping records. It can wait for a slot, write to a backlog, or pause intake depending on contract.
 
-## 19. Dùng JFR và profiler để tìm memory bottleneck
+## 19. Using JFR and Profilers to Find Memory Bottlenecks
 
-Không nên kết luận memory leak chỉ từ việc heap chưa giảm ngay sau một batch. GC có thể chưa chạy hoặc buffer recycler đang giữ vùng nhớ để tái sử dụng.
+Do not conclude a memory leak just because heap does not drop immediately after a batch. GC may simply not have run yet, or the buffer recycler may be holding memory for reuse.
 
-Các công cụ hữu ích:
+Useful tools:
 
-- Java Flight Recorder (JFR): quan sát allocation, GC, thread, lock và event theo thời gian.
-- Java Mission Control: phân tích recording JFR.
-- Heap dump: xem object nào đang giữ tham chiếu đến memory lớn.
-- Eclipse MAT: tìm dominator tree, retained size và đường tham chiếu.
-- async-profiler: đo allocation và CPU profile.
-- JMH: benchmark allocation/op và hiệu năng ở mức operation.
+- Java Flight Recorder (JFR): observe allocations, GC, threads, locks, and events over time.
+- Java Mission Control: analyze JFR recordings.
+- Heap dump: inspect which objects hold references to large memory regions.
+- Eclipse MAT: examine dominator trees, retained sizes, and reference paths.
+- async-profiler: measure allocation and CPU profiles.
+- JMH: benchmark allocation/op and operation-level performance.
 
-Khi điều tra:
+When investigating:
 
-1. Ghi baseline heap sau warmup.
-2. Chạy workload đại diện với concurrency cố định.
-3. Ghi heap sau khi pipeline đã drain queue.
-4. So sánh allocation rate và retained heap.
-5. Kiểm tra object nào giữ byte[], JsonNode, DTO hoặc buffer lớn.
-6. Lặp lại nhiều batch để xem memory có tăng không giới hạn hay ổn định ở một mức.
+1. Record baseline heap after warmup.
+2. Run a representative workload with fixed concurrency.
+3. Record heap after the pipeline drains queues.
+4. Compare allocation rate and retained heap.
+5. Inspect which objects retain `byte[]`, `JsonNode`, DTOs, or large buffers.
+6. Repeat across multiple batches to see whether memory grows unboundedly or stabilizes at a plateau.
 
-Một buffer được recycler giữ lại có thể là retained memory có chủ đích. Một List static tăng mãi theo số message thường là leak logic. Heap dump và đường tham chiếu giúp phân biệt hai trường hợp.
+A buffer retained by a recycler may be intentional retained memory. A static `List` growing indefinitely with message count is usually a logic leak. Heap dumps and reference paths distinguish the two cases.
 
-## 20. Benchmark buffer và object lifetime
+## 20. Benchmarking Buffers and Object Lifetimes
 
-Một benchmark nên thay đổi từng yếu tố:
+A benchmark should vary one factor at a time:
 
-| Thử nghiệm | Cấu hình | Điều cần quan sát |
+| Experiment | Configuration | What to Observe |
 |---|---|---|
-| Mapper lifecycle | Một mapper dùng chung so với mapper mới mỗi lần | Allocation, throughput, cache |
-| Input mode | byte[]/String so với InputStream | Bản sao payload và memory peak |
-| Materialization | readValue toàn List so với parser từng record | Retained heap |
-| Tree vs POJO | readTree rồi treeToValue so với readValue trực tiếp | Object trung gian và peak heap |
-| Concurrency | 1, 4, 8, 16, 32 tác vụ | Buffer và object in-flight |
-| Queue | Không giới hạn so với bounded queue | Backlog và memory ổn định |
-| Payload size | Nhỏ, trung bình, rất lớn | Buffer growth và constraints |
-| Buffer recycling | Default so với cấu hình được tài liệu hóa | Allocation và retained memory |
+| Mapper lifecycle | One shared mapper vs new mapper per call | Allocation, throughput, caching |
+| Input mode | `byte[]`/`String` vs `InputStream` | Payload copies and peak memory |
+| Materialization | `readValue` full `List` vs per-record parser | Retained heap |
+| Tree vs POJO | `readTree` then `treeToValue` vs direct `readValue` | Intermediate objects and peak heap |
+| Concurrency | 1, 4, 8, 16, 32 tasks | Buffers and in-flight objects |
+| Queue | Unbounded vs bounded queue | Backlog and memory stability |
+| Payload size | Small, medium, very large | Buffer growth and constraints |
+| Buffer recycling | Default vs documented configuration | Allocation and retained memory |
 
-Không thay đổi nhiều yếu tố cùng lúc. Nếu vừa đổi định dạng, mapper, thread pool và batch size, rất khó biết thay đổi nào tạo ra kết quả.
+Do not change multiple factors at once. Changing format, mapper, thread pool, and batch size simultaneously makes it hard to identify which change caused the result.
 
-Với benchmark micro, dùng JMH và đo allocation. Với memory peak và queue backlog, chạy load test dài hơn trong môi trường gần production.
+For microbenchmarks, use JMH and measure allocations. For peak memory and queue backlogs, run longer load tests in a production-like environment.
 
-## 21. Đọc và ghi stream với tài nguyên được quản lý
+## 21. Reading and Writing Streams with Managed Resources
 
-Ví dụ đọc một file lớn theo record:
+Example reading a large file record by record:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -549,7 +549,7 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-Ví dụ ghi kết quả ra stream:
+Example writing results to a stream:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(target);
@@ -564,13 +564,13 @@ try (OutputStream output = Files.newOutputStream(target);
 }
 ~~~
 
-Try-with-resources giúp đóng tài nguyên kể cả khi xử lý ném exception. Nếu stream do caller quản lý và không được phép đóng tại đây, cần cấu hình ownership/auto-close hoặc dùng wrapper phù hợp. Hãy quy định rõ ai chịu trách nhiệm đóng InputStream và OutputStream.
+Try-with-resources ensures resources close even when processing throws an exception. If the stream is managed by the caller and must not be closed here, configure ownership/auto-close or wrap appropriately. Clearly define who is responsible for closing `InputStream` and `OutputStream`.
 
-Không nên nuốt exception trong finally hoặc bỏ qua lỗi close nếu việc flush/close là điều kiện để output hoàn chỉnh.
+Do not swallow exceptions in `finally` or ignore close errors when flushing/closing is required for complete output.
 
-## 22. Cân nhắc khi dùng ObjectReader và MappingIterator
+## 22. Considerations When Using `ObjectReader` and `MappingIterator`
 
-ObjectReader có thể đọc nhiều value qua MappingIterator:
+`ObjectReader` can read multiple values via `MappingIterator`:
 
 ~~~java
 try (MappingIterator<Event> iterator =
@@ -583,83 +583,83 @@ try (MappingIterator<Event> iterator =
 }
 ~~~
 
-MappingIterator giúp đọc tuần tự và đóng parser/tài nguyên theo vòng đời của iterator. Hãy đóng iterator bằng try-with-resources khi nó quản lý parser hoặc stream.
+`MappingIterator` reads sequentially and closes the parser/resources with the iterator lifecycle. Close the iterator via try-with-resources whenever it manages a parser or stream.
 
-Không gọi readAll() nếu mục tiêu là giới hạn memory; phương thức đó thu thập các value vào một collection. Hãy xử lý từng value và chỉ giữ batch có giới hạn nếu downstream cần gom nhóm.
+Do not call `readAll()` if memory bounding is the goal; that method collects values into a collection. Process values one by one and retain only bounded batches if downstream needs grouping.
 
-Với JSON array, hãy kiểm tra cách reader được cấu hình và vị trí parser theo đúng API/phiên bản Jackson đang dùng. Khi cần kiểm soát token boundary rõ ràng nhất, vòng lặp JsonParser trực tiếp là cách dễ quan sát.
+For JSON arrays, verify how the reader is configured and parser positioning for your exact Jackson API/version. When the clearest token boundary control is required, a direct `JsonParser` loop is easy to inspect.
 
-## 23. Đặt ngân sách memory cho pipeline
+## 23. Setting a Memory Budget for the Pipeline
 
-Trước khi chọn concurrency, hãy ước lượng:
+Before choosing concurrency, estimate:
 
-- Heap tối đa được cấp cho service.
-- Số request hoặc record in-flight.
-- Kích thước object graph trung bình và p99.
-- Buffer parser/generator mỗi tác vụ.
-- Kích thước queue và batch.
-- Memory của cache, session và trạng thái nghiệp vụ.
-- Overhead của thread stack, direct buffer và native memory.
+- Maximum heap allocated to the service.
+- Number of in-flight requests or records.
+- Average and p99 object graph size.
+- Parser/generator buffers per task.
+- Queue and batch sizes.
+- Memory for caches, sessions, and business state.
+- Overhead for thread stacks, direct buffers, and native memory.
 
-Ví dụ, nếu một record sau deserialize chiếm khoảng 200 KB và pipeline cho phép 100 record cùng sống, riêng object graph đã có thể chiếm khoảng 20 MB, chưa tính buffer, transformation và queue overhead. Đây chỉ là phép ước lượng; cần đo bằng profiler vì kích thước object thực tế phụ thuộc JVM layout và dữ liệu.
+For example, if one deserialized record occupies roughly 200 KB and the pipeline permits 100 concurrent live records, the object graphs alone can take around 20 MB, excluding buffers, transformations, and queue overhead. This is only an estimate; measure with a profiler because actual object size depends on JVM layout and data.
 
-Đừng dùng toàn bộ heap cho object graph. Cần headroom cho GC, burst traffic, payload lớn và các thành phần khác của ứng dụng.
+Do not consume the entire heap with object graphs. Leave headroom for GC, traffic bursts, large payloads, and other application components.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-### Tạo ObjectMapper trong mỗi request
+### Creating `ObjectMapper` in Every Request
 
-Làm mất lợi ích cache và tạo thêm object cấu hình. Tạo mapper một lần sau khi cấu hình xong.
+Loses cache benefits and allocates extra configuration objects. Create the mapper once after configuring it.
 
-### Không đóng parser/generator
+### Failing to Close Parsers/Generators
 
-Buffer và resource có thể không được release đúng vòng đời. Dùng try-with-resources.
+Buffers and resources may not be released in their proper lifecycle. Use try-with-resources.
 
-### Đọc toàn bộ file vào byte[] rồi mới parse
+### Reading an Entire File into `byte[]` Before Parsing
 
-Tạo thêm một bản sao lớn trong heap. Dùng InputStream và Streaming API khi payload lớn.
+Creates an extra large copy on the heap. Use `InputStream` and the Streaming API for large payloads.
 
-### Dùng readTree cho tài liệu rất lớn
+### Using `readTree` for Very Large Documents
 
-Toàn bộ tree được giữ trong heap. Dùng streaming hoặc đọc từng record nếu schema cho phép.
+The entire tree stays on the heap. Use streaming or read record by record when the schema allows.
 
-### Tạo String rồi chuyển sang byte[]
+### Creating `String` Then Converting to `byte[]`
 
-String và byte[] có thể cùng sống trong lúc chuyển đổi. Ghi trực tiếp vào OutputStream khi có thể.
+`String` and `byte[]` may coexist during conversion. Write directly to an `OutputStream` when possible.
 
-### Queue hoặc executor không giới hạn
+### Unbounded Queues or Executors
 
-Producer có thể tạo object nhanh hơn consumer và giữ backlog không giới hạn. Dùng bounded queue và backpressure.
+Producers can generate objects faster than consumers and hold an unbounded backlog. Use bounded queues and backpressure.
 
-### Pool POJO quá sớm
+### Pooling POJOs Prematurely
 
-Pool có thể làm tăng retained memory và tạo lỗi trạng thái cũ. Hãy profile trước.
+Pooling can increase retained memory and introduce stale-state bugs. Profile first.
 
-### Nghĩ rằng close sẽ giải phóng ngay mọi buffer
+### Assuming Close Immediately Frees All Buffers
 
-Buffer có thể được trả về recycler để tái sử dụng. Quan sát retained heap và lifecycle trước khi kết luận leak.
+Buffers may be returned to a recycler for reuse. Inspect retained heap and lifecycle before concluding a leak.
 
-### Tăng concurrency mà không tính memory
+### Raising Concurrency Without Accounting for Memory
 
-Mỗi tác vụ có parser/context và object graph riêng. Đặt giới hạn theo memory budget và payload size.
+Each task owns its own parser/context and object graphs. Cap concurrency according to memory budget and payload size.
 
-## 25. Quy trình tối ưu thực tế
+## 25. Practical Optimization Workflow
 
-Khi pipeline Jackson tiêu thụ memory hoặc GC quá cao:
+When a Jackson pipeline consumes too much memory or GC:
 
-1. Đo heap, allocation rate, GC pause và số object in-flight.
-2. Xác nhận mapper/factory có được tái sử dụng không.
-3. Kiểm tra parser/generator có được đóng đúng cách không.
-4. Xác định có materialize toàn bộ payload bằng List hoặc JsonNode không.
-5. Loại bỏ byte[]/String trung gian nếu có thể ghi/đọc trực tiếp từ stream.
-6. Đặt giới hạn record size, string length, nesting và số phần tử.
-7. Giới hạn queue, batch và concurrency.
-8. Tìm các collection, cache, ThreadLocal hoặc task đang giữ object sau xử lý.
-9. Dùng JFR/heap dump để phân biệt allocation cao với retained-memory leak.
-10. Chỉ điều chỉnh recycler/buffer setting sau khi đo và đọc tài liệu đúng phiên bản Jackson Core.
+1. Measure heap, allocation rate, GC pauses, and in-flight object count.
+2. Verify mapper/factory reuse.
+3. Verify parsers/generators are closed properly.
+4. Check whether entire payloads are materialized via `List` or `JsonNode`.
+5. Eliminate intermediate `byte[]`/`String` copies if direct stream reads/writes are possible.
+6. Cap record size, string length, nesting, and element count.
+7. Bound queues, batches, and concurrency.
+8. Find collections, caches, `ThreadLocal`s, or tasks retaining objects after processing.
+9. Use JFR/heap dumps to distinguish high allocation from retained-memory leaks.
+10. Adjust recycler/buffer settings only after measuring and reading documentation for your exact Jackson Core version.
 
-Sau mỗi thay đổi, chạy lại cùng workload và so sánh memory peak, allocation, throughput, latency và GC. Không tối ưu chỉ dựa trên một con số heap sau khi chạy xong.
+After each change, re-run the same workload and compare peak memory, allocation, throughput, latency, and GC. Never optimize based on a single post-run heap number.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Jackson dùng buffer nội bộ và cơ chế recycler để giảm allocation lặp lại, nhưng ứng dụng vẫn phải đóng parser/generator, tái sử dụng ObjectMapper/JsonFactory và giới hạn số object còn sống. Đọc toàn bộ payload thành List hoặc JsonNode, chuyển qua byte[]/String trung gian, queue không giới hạn và concurrency quá cao đều có thể làm memory peak tăng mạnh. Streaming theo record, bounded queue, batch nhỏ, direct InputStream/OutputStream và việc giải phóng tham chiếu giúp giữ số object in-flight trong giới hạn. Buffer được tái sử dụng có thể vẫn nằm trong heap sau close; hãy dùng JFR và heap dump để phân biệt buffer retention có chủ đích với leak thật. Chỉ thay đổi recycler hoặc buffer configuration sau khi benchmark trên đúng phiên bản Jackson và workload production.
+Jackson uses internal buffers and recycler mechanisms to curb repeated allocations, yet the application still must close parsers/generators, reuse `ObjectMapper`/`JsonFactory`, and bound concurrent live objects. Reading full payloads into `List` or `JsonNode`, routing through intermediate `byte[]`/`String` copies, unbounded queues, and excessive concurrency can all drive peak memory up sharply. Per-record streaming, bounded queues, small batches, direct `InputStream`/`OutputStream` usage, and releasing references keep in-flight objects within limits. Recycled buffers may remain on the heap after close; use JFR and heap dumps to distinguish intentional buffer retention from genuine leaks. Change recycler or buffer settings only after benchmarking on your exact Jackson version and production workload.

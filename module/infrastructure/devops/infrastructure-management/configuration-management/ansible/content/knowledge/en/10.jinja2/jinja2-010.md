@@ -1,56 +1,56 @@
-# Quản lý kiểu dữ liệu gốc và tránh nội suy Jinja lồng trong biểu thức
+# Managing Native Data Types and Avoiding Nested Jinja Interpolation in Expressions
 
-## 1. Mục tiêu: dữ liệu đúng kiểu, biểu thức Jinja2 đúng một lớp
+## 1. Goal: Properly Typed Data, Single-Layer Jinja2 Expressions
 
-Ansible kết hợp inventory, biến YAML, playbook, roles, collections và Jinja2 để tạo cấu hình cho từng máy đích. Trong quy trình đó, một giá trị có thể bắt đầu là **số nguyên**, **boolean**, **danh sách** hoặc **dictionary**, rồi được đưa qua biểu thức Jinja2 trước khi đến module. Nếu viết sai kiểu dữ liệu, task có thể hoạt động khác dự kiến: chuỗi `"false"` được hiểu khác boolean `false`, một danh sách biến thành chuỗi hiển thị, hoặc bộ lọc số nguyên nhận giá trị không hợp lệ.
+Ansible combines inventory, YAML variables, playbooks, roles, collections, and Jinja2 to generate configurations for each target host. In that workflow, a value may start as an **integer**, **boolean**, **list**, or **dictionary**, then pass through a Jinja2 expression before reaching a module. If types are written carelessly, tasks behave unexpectedly: the string `"false"` is evaluated differently from boolean `false`, a list turns into a display string, or an integer filter receives invalid input.
 
-Một lỗi khác là **nội suy Jinja lồng trong biểu thức**: đặt `{{ ... }}` bên trong một biểu thức `{{ ... }}` khác, hoặc chèn dấu nội suy vào điều kiện `when` vốn đã là biểu thức. Cách viết này gây lỗi cú pháp, cảnh báo, kết quả khó đoán hoặc khiến người đọc tưởng Ansible cần hai lượt render.
+Another common mistake is **nested Jinja interpolation inside expressions**: placing `{{ ... }}` inside another `{{ ... }}` expression, or putting interpolation braces inside `when` conditionals that are already expressions. This causes syntax errors, warnings, unpredictable output, or misleads readers into thinking Ansible performs two rendering passes.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận biết giá trị gốc trong YAML và phân biệt nó với chuỗi văn bản sau khi dựng template.
-- Chọn đúng cú pháp cho **giá trị module**, **điều kiện `when`**, **vòng lặp `loop`** và **tệp template `.j2`**.
-- Truy cập dictionary, danh sách và `hostvars` bằng một biểu thức Jinja2, không lồng `{{ }}`.
-- Dùng `type_debug`, `assert` và các bộ lọc ép kiểu để kiểm soát input trước khi thực thi.
-- Nhận diện rủi ro khi sử dụng biến từ inventory, role, Vault và dữ liệu bên ngoài có kiểu không như mong đợi.
+- Recognize native types in YAML and distinguish them from rendered text strings.
+- Choose the right syntax for **module parameters**, **`when` conditionals**, **`loop` items**, and **`.j2` template files**.
+- Access dictionaries, lists, and `hostvars` in a single Jinja2 expression without nesting `{{ }}`.
+- Use `type_debug`, `assert`, and casting filters to validate inputs before execution.
+- Spot risks when variables from inventory, roles, Vault, and external feeds arrive with unexpected types.
 
-**Quy tắc xuyên suốt:** khai báo dữ liệu theo kiểu tự nhiên của YAML, biểu diễn một phép tính Jinja2 trong **một biểu thức**, và chỉ chuyển sang chuỗi khi đích thực sự cần văn bản.
+**Guiding rule:** declare data using native YAML types, write each Jinja2 calculation in **a single expression**, and convert to strings only when text is genuinely needed.
 
-## 2. Ba giai đoạn khác nhau: YAML → Jinja2 → module
+## 2. Three Distinct Stages: YAML → Jinja2 → Module
 
 ```mermaid
 flowchart LR
-    A["Nguồn dữ liệu: inventory, vars, role defaults, facts"]
+    A["Data sources: inventory, vars, role defaults, facts"]
     B["YAML parse: bool, int, list, dict, string"]
-    C["Ansible/Jinja2: tính toán theo host và task"]
-    D["Module nhận tham số và kiểm tra kiểu"]
-    E["Trạng thái máy đích / kết quả task"]
-    F["template .j2: xuất văn bản cho tệp cấu hình"]
+    C["Ansible/Jinja2: evaluate per host and task"]
+    D["Module receives parameters and checks types"]
+    E["Target host state / task result"]
+    F["template .j2: emit text for config file"]
     A --> B --> C
     C --> D --> E
     C --> F
 ```
 
-Các bước này liên quan nhưng không giống nhau:
+These steps are connected, yet distinct:
 
-1. **YAML parser** đọc `true` thành boolean, `8080` thành số, `[80, 443]` thành danh sách và `{host: web01}` thành mapping.
-2. **Ansible/Jinja2** giải quyết biến và thực hiện biểu thức trong ngữ cảnh của host/task; ví dụ chọn `ports[environment]` hoặc lọc `app_port | int`. Cách bảo toàn kiểu sau khi render có thể phụ thuộc phiên bản `ansible-core`, nơi dùng biểu thức và plugin/module.
-3. **Module** tiếp nhận tham số theo đặc tả riêng, có thể kiểm tra/chuyển đổi kiểu; còn module `ansible.builtin.template` tạo ra **tệp văn bản**, nên cuối cùng nội dung bên trong file là chuỗi ký tự.
+1. **YAML parser** reads `true` as boolean, `8080` as integer, `[80, 443]` as list, and `{host: web01}` as mapping.
+2. **Ansible/Jinja2** resolves variables and evaluates expressions in host/task context—e.g., picking `ports[environment]` or filtering `app_port | int`. Type preservation after rendering depends on `ansible-core` version, expression context, and plugin/module.
+3. **Module** accepts parameters per its own specification and may validate/coerce types; meanwhile `ansible.builtin.template` produces a **text file**, so file content is ultimately character text.
 
-Không thể suy ra kiểu cuối cùng **chỉ từ việc có dấu nháy** ở đoạn YAML chứa Jinja2. Chẳng hạn `port: "{{ requested_port | int }}"` phải có dấu nháy để YAML phân tích đúng ký tự `{{`, nhưng điều đó không đủ để kết luận module nhận một chuỗi hay một số trong mọi phiên bản/ngữ cảnh. Khi kiểu thực sự quan trọng, hãy kiểm tra bằng `type_debug` và xác minh interface của module đang dùng.
+You cannot infer the final type **solely from quotes** in YAML containing Jinja2. For instance, `port: "{{ requested_port | int }}"` must be quoted so YAML parses `{{` cleanly, yet quotes alone do not tell you whether the module sees a string or integer across all versions/contexts. Whenever type matters, inspect with `type_debug` and check the module's parameter spec.
 
-### 2.1. Bảng kiểu dữ liệu YAML
+### 2.1. YAML Data Type Reference
 
 ```yaml
 ---
 app_enabled: true             # boolean
 maintenance_enabled: false    # boolean
 app_port: 8080                # integer
-ratio: 0.75                   # số thực
-app_name: "catalog"           # chuỗi
-port_as_text: "8080"          # chuỗi, khác integer 8080
-disabled_as_text: "false"     # chuỗi, khác boolean false
-allowed_ports: [8080, 8081]  # danh sách số nguyên
+ratio: 0.75                   # float
+app_name: "catalog"           # string
+port_as_text: "8080"          # string, distinct from integer 8080
+disabled_as_text: "false"     # string, distinct from boolean false
+allowed_ports: [8080, 8081]  # list of integers
 endpoints:                   # dictionary/map
   staging:
     host: "web.internal"
@@ -61,42 +61,42 @@ endpoints:                   # dictionary/map
 optional_value: null         # null/None
 ```
 
-| Nhu cầu | Nên khai báo | Tránh nhầm với |
+| Need | Declare As | Avoid Confusing With |
 | --- | --- | --- |
-| Bật/tắt một tính năng | `app_enabled: false` | `app_enabled: "false"` là chuỗi |
-| Cổng mạng | `app_port: 8080` | `app_port: "8080"` là chuỗi |
-| Nhiều cổng | `allowed_ports: [8080, 8081]` | `"8080,8081"` là một chuỗi |
-| Cấu hình theo môi trường | `endpoints: {staging: {port: 8080}}` | Chuỗi chứa cú pháp dictionary |
-| Không có giá trị | `optional_value: null` | Chuỗi `"null"` |
+| Enable/disable a feature | `app_enabled: false` | `app_enabled: "false"` (string) |
+| Network port | `app_port: 8080` | `app_port: "8080"` (string) |
+| Multiple ports | `allowed_ports: [8080, 8081]` | `"8080,8081"` (single string) |
+| Per-environment config | `endpoints: {staging: {port: 8080}}` | String containing dict-like text |
+| No value | `optional_value: null` | String `"null"` |
 
-Đặc biệt, **YAML inventory và tệp biến YAML** giúp duy trì kiểu rõ ràng. Trong inventory **INI**, cách phân tích giá trị ở dòng host có thể khác cách phân tích giá trị trong mục `[group:vars]`; nên tránh giả định một chuỗi như `false` luôn chuyển thành boolean giống YAML. Đối với biến cấu hình phức tạp, ưu tiên `group_vars/*.yml` hoặc `host_vars/*.yml`.
+In particular, **YAML inventories and YAML var files** preserve types clearly. In **INI** inventories, value parsing on host lines can differ from `[group:vars]` sections; avoid assuming a text token like `false` always converts to a YAML-style boolean. For structured config variables, prefer `group_vars/*.yml` or `host_vars/*.yml`.
 
-### 2.2. Sự thật về chuỗi `"false"`
+### 2.2. The Truth About the String `"false"`
 
-Trong logic Jinja2 thông thường, một chuỗi không rỗng là giá trị **truthy** dù nội dung chữ của nó là `"false"`. Ansible có các cơ chế đánh giá điều kiện và ép kiểu riêng theo phiên bản, nhưng không nên dựa vào các chuyển đổi ngầm. Nếu ý định là boolean, hãy truyền boolean thật:
+In standard Jinja2 logic, any non-empty string is **truthy** even when its characters spell `"false"`. Ansible has version-specific conditional evaluation and coercion behaviors, yet you should never depend on implicit conversions. When you mean boolean, pass a real boolean:
 
 ```yaml
 vars:
   feature_enabled: false
 
 tasks:
-  - name: Chỉ chạy nếu tính năng được bật
+  - name: Run only if feature is enabled
     ansible.builtin.debug:
-      msg: "Tính năng đã bật"
+      msg: "Feature is enabled"
     when: feature_enabled
 ```
 
-Nếu input bắt buộc đến từ chuỗi, kiểm tra tập giá trị hợp lệ trước khi dùng `| bool`. Ép kiểu tùy tiện không thay thế việc kiểm soát input, vì các giá trị khác thường có thể gây cảnh báo, lỗi hoặc chuyển đổi ngoài ý muốn.
+If input must arrive as a string, validate against allowed values before applying `| bool`. Blind casting does not replace input validation, because unexpected strings can raise warnings, errors, or unwanted conversions.
 
-## 3. `{{ ... }}` dùng ở đâu và không dùng ở đâu?
+## 3. Where `{{ ... }}` Belongs—and Where It Does Not
 
-Hai dấu `{{` và `}}` là dấu **in một giá trị từ biểu thức** trong template Jinja2. Bên trong biểu thức, dùng trực tiếp tên biến, toán tử và filter. Một số trường trong playbook, đặc biệt các điều kiện, **đã được Ansible đánh giá như biểu thức Jinja2**, nên không cần và không nên thêm dấu `{{ }}`.
+The `{{` and `}}` delimiters **output an evaluated expression** inside a Jinja2 template. Inside an expression, use variable names, operators, and filters directly. Several playbook fields, especially conditionals, **are already evaluated by Ansible as Jinja2 expressions**, so `{{ }}` must not be added.
 
-### 3.1. Giá trị module: dùng một cặp nội suy
+### 3.1. Module Values: Use One Interpolation Pair per Expression
 
 ```yaml
 ---
-- name: Hiển thị endpoint đã chọn
+- name: Display selected endpoint
   hosts: localhost
   connection: local
   gather_facts: false
@@ -107,28 +107,28 @@ Hai dấu `{{` và `}}` là dấu **in một giá trị từ biểu thức** tro
         host: "127.0.0.1"
         port: 8080
   tasks:
-    - name: In địa chỉ đích
+    - name: Print target address
       ansible.builtin.debug:
         msg: "http://{{ endpoints[environment]['host'] }}:{{ endpoints[environment]['port'] }}/health"
 ```
 
-Ở đây có **hai biểu thức độc lập** đặt trong một chuỗi văn bản; bên trong mỗi biểu thức không có cặp `{{ }}` thứ hai. Kết quả của `msg` là chuỗi URL vì đích là thông báo hiển thị.
+Here **two independent expressions** sit inside one text string; neither expression embeds a nested `{{ }}`. `msg` evaluates to a URL string because the destination parameter is a display message.
 
-Khi giá trị YAML bắt đầu bằng `{{`, cần đặt nội dung trong dấu nháy để YAML không hiểu dấu ngoặc nhọn thành cấu trúc flow mapping:
+When a YAML value starts with `{{`, wrap it in quotes so YAML does not parse braces as a flow mapping:
 
 ```yaml
-# Đúng: YAML bao quanh một biểu thức bằng dấu nháy
+# Correct: YAML wraps the expression in quotes
 message: "{{ app_name }}"
 
-# Sai: YAML parser có thể báo lỗi trước cả khi Jinja2 chạy
+# Wrong: YAML parser may fail before Jinja2 even runs
 # message: {{ app_name }}
 ```
 
-### 3.2. `when`, `failed_when` và `changed_when`: viết biểu thức trực tiếp
+### 3.2. `when`, `failed_when`, and `changed_when`: Write Bare Expressions
 
 ```yaml
 ---
-- name: Minh họa điều kiện
+- name: Demonstrate conditionals
   hosts: localhost
   connection: local
   gather_facts: false
@@ -136,44 +136,44 @@ message: "{{ app_name }}"
     app_enabled: true
     app_port: 8080
   tasks:
-    - name: Chỉ chạy khi app được bật và cổng hợp lệ
+    - name: Run only when app is enabled and port is valid
       ansible.builtin.debug:
-        msg: "Điều kiện thỏa"
+        msg: "Condition satisfied"
       when:
         - app_enabled
         - app_port > 1024
 ```
 
-Trong `when`, `app_enabled` và `app_port > 1024` **đã là các biểu thức**. Viết `when: "{{ app_enabled }}"` hay `when: "{{ app_port }} > 1024"` là anti-pattern, có thể tạo cảnh báo về Jinja delimiters, sai đánh giá hoặc lỗi trong các phiên bản Ansible.
+In `when`, `app_enabled` and `app_port > 1024` **are already expressions**. Writing `when: "{{ app_enabled }}"` or `when: "{{ app_port }} > 1024"` is an anti-pattern that triggers Jinja delimiter warnings, wrong evaluations, or errors across Ansible versions.
 
-Tương tự, ở một task chạy lệnh kiểm tra:
+Likewise, in a validation command task:
 
 ```yaml
-- name: Kiểm tra cấu hình Nginx
+- name: Test Nginx configuration
   ansible.builtin.command: nginx -t
   register: nginx_validation
   changed_when: false
   failed_when: nginx_validation.rc != 0
 ```
 
-`changed_when: false` và `failed_when: nginx_validation.rc != 0` là điều kiện, **không** bọc thêm `{{ ... }}`. Đây là ví dụ minh họa cho máy có Nginx; không chạy nếu môi trường thử nghiệm chưa cài dịch vụ.
+`changed_when: false` and `failed_when: nginx_validation.rc != 0` are conditionals—**do not** wrap them in `{{ ... }}`. This snippet illustrates a host with Nginx installed; do not run it if the test environment lacks the service.
 
-### 3.3. `assert.that`: danh sách các điều kiện trực tiếp
+### 3.3. `assert.that`: A List of Direct Conditionals
 
 ```yaml
-- name: Kiểm tra đầu vào
+- name: Validate inputs
   ansible.builtin.assert:
     that:
       - app_enabled is boolean
       - app_port is integer
       - app_port >= 1
       - app_port <= 65535
-    fail_msg: "Biến app_enabled/app_port có kiểu hoặc miền giá trị không hợp lệ"
+    fail_msg: "app_enabled/app_port has an invalid type or range"
 ```
 
-Các phần tử của `that` được đánh giá giống biểu thức điều kiện; không cần `{{ }}`. Nếu đầu vào có thể không tồn tại, kiểm tra `is defined` trước khi truy cập các trường phía sau. Dùng `assert` giúp báo lỗi sớm hơn so với để một module tự chuyển đổi giá trị sai.
+Items in `that` are evaluated as conditional expressions without `{{ }}`. If an input might not exist, check `is defined` before reading nested fields. `assert` catches bad values earlier than letting a module coerce invalid inputs.
 
-### 3.4. `loop`: nhận danh sách thật
+### 3.4. `loop`: Expects a Real List
 
 ```yaml
 vars:
@@ -182,19 +182,19 @@ vars:
     - git
 
 tasks:
-  - name: Hiển thị từng gói
+  - name: Display each package
     ansible.builtin.debug:
-      msg: "Gói {{ item }}"
+      msg: "Package {{ item }}"
     loop: "{{ packages }}"
 ```
 
-`loop` cần một danh sách/iterable phù hợp. Mẫu `loop: "{{ packages }}"` là cách thường dùng để lấy biến danh sách cho tham số task; bên trong `{{ }}` chỉ có `packages`, không có một nội suy lồng thêm. Nếu biến chứa chuỗi `"curl,git"`, đó không phải danh sách hai phần tử mong muốn; nên sửa dữ liệu đầu vào, thay vì hi vọng Ansible tự hiểu chuỗi phân tách bằng dấu phẩy.
+`loop` expects a list/iterable. `loop: "{{ packages }}"` is the standard way to supply a list variable to the task keyword; inside `{{ }}` there is only `packages`, with no nested interpolation. If the variable holds `"curl,git"`, that is not a two-element list; fix the input data rather than hoping Ansible splits comma-separated strings automatically.
 
-## 4. Các anti-pattern nội suy Jinja lồng và cách sửa
+## 4. Nested Jinja Interpolation Anti-Patterns and Fixes
 
-### 4.1. Truy cập dictionary bằng khóa động
+### 4.1. Accessing a Dictionary by Dynamic Key
 
-Giả sử:
+Suppose:
 
 ```yaml
 vars:
@@ -204,62 +204,62 @@ vars:
     production: 8443
 ```
 
-**Sai ý tưởng: nội suy một lần để tạo khóa rồi nội suy thêm lần nữa.**
+**Wrong idea: interpolate once to build the key, then interpolate again.**
 
 ```jinja2
 {{ ports['{{ environment }}'] }}
 ```
 
-Ở đây dấu nháy làm `'{{ environment }}'` thành **chuỗi khóa theo nghĩa đen**; nó không nhất thiết được chạy như một template mới. Dictionary `ports` không có khóa với những ký tự này, vì vậy biểu thức sai.
+Here quotes make `'{{ environment }}'` a **literal key string**; it does not evaluate as an inner template. Dictionary `ports` has no key with those literal braces, so the lookup fails.
 
-**Đúng:**
+**Correct:**
 
 ```jinja2
 {{ ports[environment] }}
 ```
 
-`environment` đã là biến trong ngữ cảnh Jinja2, không cần nội suy để đưa vào phép truy cập mapping. Kết quả là `8080` với dữ liệu ví dụ.
+`environment` is already a variable inside Jinja2 scope—no extra interpolation is needed for mapping lookup. With the sample data, this returns `8080`.
 
-### 4.2. Truy cập host khác qua `hostvars`
+### 4.2. Accessing Another Host via `hostvars`
 
-Giả sử play đang cần IP của `web02`:
+Suppose a play needs the IP of `web02`:
 
 ```yaml
 vars:
   target_host: web02
 ```
 
-**Sai:**
+**Wrong:**
 
 ```jinja2
 {{ hostvars['{{ target_host }}']['ansible_host'] }}
 ```
 
-**Đúng:**
+**Correct:**
 
 ```jinja2
 {{ hostvars[target_host]['ansible_host'] }}
 ```
 
-Nếu host có thể thiếu `ansible_host`, có thể dùng fallback phù hợp:
+If the host might omit `ansible_host`, apply an appropriate fallback:
 
 ```jinja2
 {{ hostvars[target_host]['ansible_host'] | default(target_host) }}
 ```
 
-Ví dụ này yêu cầu `target_host` thực sự tồn tại trong inventory. `default` trên thuộc tính `ansible_host` không biến một hostname vắng mặt trong `hostvars` thành host hợp lệ.
+This assumes `target_host` actually exists in inventory. Adding `default` on `ansible_host` does not turn a hostname missing from `hostvars` into a valid host.
 
-### 4.3. Tạo tên biến động bằng chuỗi nội suy
+### 4.3. Constructing Dynamic Variable Names via Nested Strings
 
-Cách viết khó bảo trì:
+Hard-to-maintain pattern:
 
 ```jinja2
 {{ '{{ app_' ~ environment ~ '_port }}' }}
 ```
 
-Biểu thức này tạo ra **chuỗi trông giống template**, thay vì trực tiếp đọc biến cuối cùng. Đừng dựa vào việc render nhiều lần để biến chuỗi đó thành một giá trị.
+This produces a **string that looks like a template**, rather than reading the target variable directly. Do not rely on double-rendering to turn that string into a value.
 
-Thiết kế dễ đọc và kiểm soát kiểu hơn là một mapping:
+A cleaner, type-safe design uses a mapping:
 
 ```yaml
 vars:
@@ -269,31 +269,31 @@ vars:
     production: 8443
 ```
 
-Sau đó:
+Then:
 
 ```jinja2
 {{ app_ports[environment] }}
 ```
 
-Nếu thực sự phải tra cứu tên biến động do API bên ngoài quy định, có thể dùng `lookup('ansible.builtin.vars', variable_name)` với tên đã được kiểm tra. Tuy nhiên, mapping rõ ràng thường là lựa chọn tốt hơn vì dễ xác minh danh sách khóa hợp lệ và tránh xung đột tên biến.
+If an external API truly forces dynamic variable-name lookups, `lookup('ansible.builtin.vars', variable_name)` can be used with validated names. Even so, an explicit mapping is usually better because valid keys are easy to verify and name collisions are avoided.
 
-### 4.4. Đặt delimiters trong điều kiện
+### 4.4. Delimiters Inside Conditionals
 
-| Cách viết dễ sai | Cách viết đúng | Vì sao? |
+| Error-Prone Syntax | Correct Syntax | Why |
 | --- | --- | --- |
-| `when: "{{ app_enabled }}"` | `when: app_enabled` | `when` đã là biểu thức. |
-| `when: "{{ app_port | int }} > 1024"` | `when: (app_port \| int) > 1024` | Dùng phép so sánh trong một biểu thức; không tạo chuỗi rồi parse lại. |
-| `failed_when: "{{ result.rc }} != 0"` | `failed_when: result.rc != 0` | Điều kiện nhận trực tiếp dữ liệu `register`. |
-| `msg: "{{ ports['{{ environment }}'] }}"` | `msg: "{{ ports[environment] }}"` | Biến khóa được đánh giá bên trong biểu thức hiện tại. |
-| `loop: "{{ '{{ packages }}' }}"` | `loop: "{{ packages }}"` | `loop` cần giá trị danh sách, không phải chuỗi chứa Jinja. |
+| `when: "{{ app_enabled }}"` | `when: app_enabled` | `when` is already an expression. |
+| `when: "{{ app_port \| int }} > 1024"` | `when: (app_port \| int) > 1024` | Compare within one expression; do not render text and re-parse. |
+| `failed_when: "{{ result.rc }} != 0"` | `failed_when: result.rc != 0` | Conditional accesses `register` data directly. |
+| `msg: "{{ ports['{{ environment }}'] }}"` | `msg: "{{ ports[environment] }}"` | Key variable evaluates directly inside the existing expression. |
+| `loop: "{{ '{{ packages }}' }}"` | `loop: "{{ packages }}"` | `loop` needs a list value, not a string containing Jinja syntax. |
 
-Trong bảng, dấu `\|` được escape để Markdown không hiểu thành dấu phân chia cột. Biểu thức thực tế viết với `|`, chẳng hạn `when: (app_port | int) > 1024`.
+In the table, `\|` is escaped so Markdown does not split table columns. Real expressions use `|`, e.g., `when: (app_port | int) > 1024`.
 
-## 5. Giữ đúng kiểu khi xử lý dữ liệu biến động
+## 5. Preserving Native Types When Handling Dynamic Data
 
-### 5.1. Phân biệt một giá trị có kiểu và chuỗi để hiển thị
+### 5.1. Typed Values vs. Display Strings
 
-Giả sử:
+Suppose:
 
 ```yaml
 vars:
@@ -301,56 +301,56 @@ vars:
   allowed_ports: [8080, 8081]
 ```
 
-Ba cách dùng sau có mục đích khác nhau:
+These three uses serve different purposes:
 
 ```yaml
 tasks:
-  - name: Kiểm tra số cổng trong danh sách
+  - name: Check port number in list
     ansible.builtin.assert:
       that:
         - app_port in allowed_ports
 
-  - name: In thông báo là chuỗi văn bản
+  - name: Print display message as text string
     ansible.builtin.debug:
-      msg: "Cổng hiện tại: {{ app_port }}"
+      msg: "Current port: {{ app_port }}"
 
-  - name: Xem kiểu giá trị thật
+  - name: Inspect actual value types
     ansible.builtin.debug:
       msg: "app_port={{ app_port | type_debug }}, allowed_ports={{ allowed_ports | type_debug }}"
 ```
 
-`app_port in allowed_ports` là phép kiểm tra giữa **số nguyên và danh sách số nguyên**; còn `"Cổng hiện tại: {{ app_port }}"` là một chuỗi hiển thị. Kết quả của `type_debug` giúp phát hiện liệu một giá trị do inventory hoặc plugin trả về là `int`, `str`, `list` hay kiểu khác.
+`app_port in allowed_ports` tests **an integer against a list of integers**, whereas `"Current port: {{ app_port }}"` is a display string. `type_debug` helps catch whether a value returned by inventory or plugins is `int`, `str`, `list`, or another type.
 
-Với các biến được dựng hoàn toàn từ biểu thức, Ansible có hỗ trợ giữ kiểu gốc tùy phiên bản và đường xử lý. Đặc biệt, tệp tạo ra từ `ansible.builtin.template` luôn là **văn bản**; đừng nhầm nó với giá trị dictionary/list trong task.
+For variables built purely from single expressions, Ansible supports preserving native types depending on version and code path. Note that files written by `ansible.builtin.template` are always **text**; do not confuse file output with dictionary/list objects in tasks.
 
-### 5.2. Ép kiểu có chủ đích và kiểm tra dữ liệu
+### 5.2. Intentional Type Casting and Input Validation
 
-Các bộ lọc thường gặp:
+Common filters:
 
-| Bộ lọc | Công dụng | Lưu ý |
+| Filter | Purpose | Notes |
 | --- | --- | --- |
-| `| int` | Chuyển giá trị sang số nguyên | Input sai có thể bị chuyển thành giá trị mặc định (ví dụ 0), che mất lỗi; cần kiểm tra hợp lệ trước |
-| `| float` | Chuyển sang số thực | Không thay thế kiểm tra miền giá trị |
-| `| bool` | Chuẩn hóa các giá trị boolean được hỗ trợ | Không tùy tiện dùng cho mọi chuỗi từ người dùng; cần hiểu giá trị được chấp nhận |
-| `| string` | Chuyển giá trị sang chuỗi | Hữu ích khi module/tệp yêu cầu văn bản; mất phân biệt kiểu gốc |
-| `| default(...)` | Cấp giá trị nếu biến không xác định | Tham số thứ hai `true` còn coi giá trị falsey là thiếu |
-| `| type_debug` | Xem kiểu dữ liệu | Dùng để chẩn đoán, không thay thế validate input |
-| `| to_json` / `| to_nice_yaml` | Serialize mapping/list thành văn bản | Chỉ cần khi đầu ra là JSON/YAML text |
-| `| from_json` / `| from_yaml` | Parse văn bản có định dạng thành dữ liệu có cấu trúc | Chỉ dùng với nguồn đáng tin/đầu vào đã được kiểm tra; lỗi nếu cú pháp sai |
+| `\| int` | Casts value to integer | Bad input may silently fall back to a default (e.g., 0), hiding errors; validate first |
+| `\| float` | Casts to floating-point number | Does not replace range validation |
+| `\| bool` | Normalizes supported boolean values | Do not apply arbitrarily to user strings; know accepted inputs |
+| `\| string` | Converts value to string | Useful when module/file expects text; drops native type distinction |
+| `\| default(...)` | Supplies value if variable is undefined | Second parameter `true` also treats falsey values as missing |
+| `\| type_debug` | Inspects data type | Diagnostic tool; not a substitute for input validation |
+| `\| to_json` / `\| to_nice_yaml` | Serializes mapping/list to text | Needed only when output is JSON/YAML text |
+| `\| from_json` / `\| from_yaml` | Parses formatted text into structured data | Use only on trusted/validated input; errors on invalid syntax |
 
-Ví dụ: hai biểu thức dưới đây **khác nhau**:
+For example, these two expressions **behave differently**:
 
 ```jinja2
 {{ feature_enabled | default(true) }}
 {{ feature_enabled | default(true, true) }}
 ```
 
-Biểu thức thứ nhất chỉ dùng mặc định khi biến không được định nghĩa. Biểu thức thứ hai còn dùng mặc định khi giá trị là falsey (chẳng hạn `false`, `0`, chuỗi rỗng, list rỗng). Nếu `false` mang ý nghĩa “tắt tính năng”, chọn mặc định với đối số thứ hai `true` có thể **bật lại tính năng ngoài ý muốn**.
+The first applies the default only when the variable is undefined. The second also replaces falsey values (`false`, `0`, empty string, empty list). If `false` means "feature disabled", passing `true` as the second argument can **silently re-enable the feature**.
 
-Với cổng lấy từ một nguồn nhập dạng chuỗi, nên xác minh kiểu đầu vào và miền giá trị trước khi chuyển đổi:
+For a port arriving from a string input source, validate format and range before casting:
 
 ```yaml
-- name: Xác nhận cổng nhập theo chuỗi chữ số
+- name: Confirm port entered as digit string
   ansible.builtin.assert:
     that:
       - raw_port is defined
@@ -358,16 +358,16 @@ Với cổng lấy từ một nguồn nhập dạng chuỗi, nên xác minh ki�
       - (raw_port | int) >= 1
       - (raw_port | int) <= 65535
 
-- name: Dùng giá trị số cổng sau khi kiểm tra
+- name: Use integer port after validation
   ansible.builtin.debug:
-    msg: "Cổng hợp lệ: {{ raw_port | int }}"
+    msg: "Valid port: {{ raw_port | int }}"
 ```
 
-Nếu dữ liệu đầu vào vốn đã là integer, có thể xác minh trực tiếp bằng `raw_port is integer`. Khi một module yêu cầu kiểu số, cần tham khảo tài liệu module về kiểm tra/thay đổi kiểu của tham số; thông báo bằng `debug.msg` tự nó vẫn là chuỗi.
+If input is already an integer, validate directly with `raw_port is integer`. When a module expects a numeric argument, check the module documentation for parameter type handling; `debug.msg` itself always prints text.
 
-### 5.3. Dictionary và list nên được truyền theo cấu trúc
+### 5.3. Pass Dictionaries and Lists as Structured Values
 
-Giả sử danh sách gói:
+Given a package list:
 
 ```yaml
 vars:
@@ -376,26 +376,26 @@ vars:
     - git
 ```
 
-Module `ansible.builtin.apt` có thể nhận danh sách tên gói qua `name`:
+`ansible.builtin.apt` accepts a list of package names via `name`:
 
 ```yaml
-- name: Cài danh sách gói trên Debian/Ubuntu
+- name: Install package list on Debian/Ubuntu
   ansible.builtin.apt:
     name: "{{ packages }}"
     state: present
 ```
 
-Đây là một **biểu thức lấy danh sách** cho tham số của module hỗ trợ list. Không nên tự ghép thành chuỗi `"curl,git"` rồi hy vọng mọi module đều hiểu; kiểu tham số tùy module. Nếu đích là tệp cấu hình cần JSON, hãy serialize một lần, ví dụ `{{ app_config | to_nice_json }}` hoặc `{{ app_config | to_nice_yaml }}` trong tệp template, thay vì cố biến cấu trúc thành chuỗi sớm.
+This is a **single list-returning expression** passed to a list-capable module parameter. Do not manually join into `"curl,git"` expecting every module to split it; parameter types vary by module. If the target is a JSON config file, serialize once—e.g. `{{ app_config | to_nice_json }}` or `{{ app_config | to_nice_yaml }}` inside a template—rather than turning structures into strings prematurely.
 
-## 6. Bài thực hành tự chứa: nhìn thấy kiểu và tránh lồng Jinja
+## 6. Self-Contained Lab: Observing Types and Avoiding Nested Jinja
 
-Ví dụ sau chỉ dùng `localhost` và các module `assert`, `set_fact`, `debug`; không yêu cầu kết nối tới máy thật. Mục tiêu là cho thấy **truy cập dictionary bằng khóa động**, giá trị boolean gốc, kiểm tra kiểu và phân biệt chuỗi hiển thị.
+The following lab uses only `localhost` and `assert`, `set_fact`, and `debug`; no remote connections are needed. Its goal is to show **dynamic-key dictionary access**, native booleans, type validation, and display strings.
 
-**Tệp `native-types.yml`**:
+**File `native-types.yml`**:
 
 ```yaml
 ---
-- name: Thực hành native types và Jinja2 một lớp
+- name: Practice native types and single-layer Jinja2
   hosts: localhost
   connection: local
   gather_facts: false
@@ -414,7 +414,7 @@ Ví dụ sau chỉ dùng `localhost` và các module `assert`, `set_fact`, `debu
         port: 8443
 
   tasks:
-    - name: Kiểm tra dữ liệu YAML đúng kiểu trước khi dùng
+    - name: Verify YAML data types before use
       ansible.builtin.assert:
         that:
           - environment in endpoints
@@ -424,19 +424,19 @@ Ví dụ sau chỉ dùng `localhost` và các module `assert`, `set_fact`, `debu
           - endpoints[environment] is mapping
           - endpoints[environment]['port'] is integer
           - endpoints[environment]['port'] in allowed_ports
-        fail_msg: "Sai kiểu hoặc cấu hình của môi trường được chọn"
+        fail_msg: "Invalid type or configuration for selected environment"
 
-    - name: Chọn mapping của môi trường bằng một biểu thức
+    - name: Select environment mapping in a single expression
       ansible.builtin.set_fact:
         selected_endpoint: "{{ endpoints[environment] }}"
 
-    - name: Kiểm tra kết quả vẫn có cấu trúc mapping
+    - name: Confirm result still has mapping structure
       ansible.builtin.assert:
         that:
           - selected_endpoint is mapping
           - selected_endpoint['port'] is integer
 
-    - name: Hiển thị kiểu và giá trị
+    - name: Display types and values
       ansible.builtin.debug:
         msg:
           - "feature_enabled: {{ feature_enabled | type_debug }}"
@@ -445,42 +445,42 @@ Ví dụ sau chỉ dùng `localhost` và các module `assert`, `set_fact`, `debu
           - >-
             URL=http://{{ selected_endpoint['host'] }}:{{ selected_endpoint['port'] }}/health
 
-    - name: Chỉ chạy khi feature đã bật
+    - name: Run only when feature is enabled
       ansible.builtin.debug:
-        msg: "Tính năng đang bật"
+        msg: "Feature is enabled"
       when: feature_enabled
 
-    - name: Thông báo khi cổng đã được phép
+    - name: Notify when port is allowed
       ansible.builtin.debug:
-        msg: "Cổng {{ selected_endpoint['port'] }} nằm trong danh sách"
+        msg: "Port {{ selected_endpoint['port'] }} is in the allowed list"
       when: selected_endpoint['port'] in allowed_ports
 ```
 
-**Lệnh chạy** (khi đã cài Ansible phù hợp):
+**Commands to run** (with a compatible Ansible installation):
 
 ```bash
 ansible-playbook -i 'localhost,' native-types.yml --syntax-check
 ansible-playbook -i 'localhost,' native-types.yml
 ```
 
-Kết quả kỳ vọng: task kiểm tra đầu vào thành công; `selected_endpoint` là mapping của `staging`, với `host=127.0.0.1` và `port=8080`; task phụ thuộc `feature_enabled` bị skip vì boolean `false`; task cuối chạy vì `8080` có trong `allowed_ports`. `type_debug` giúp đối chiếu kiểu thực tế trên bản Ansible đang dùng.
+Expected behavior: input validation passes; `selected_endpoint` is the `staging` mapping (`host=127.0.0.1`, `port=8080`); the `feature_enabled` task is skipped because of boolean `false`; the final task runs because `8080` is in `allowed_ports`. `type_debug` lets you confirm actual runtime types on your Ansible version.
 
-**Thử thay đổi một biến mỗi lần** để xem khác biệt:
+**Change one variable at a time** to observe the effect:
 
-| Thay đổi trong `vars` | Kết quả mong đợi | Bài học |
+| Change in `vars` | Expected Outcome | Lesson |
 | --- | --- | --- |
-| `feature_enabled: true` | Task bật feature được chạy | Boolean là dữ liệu, không phải chữ `"true"` |
-| `feature_enabled: "false"` | `assert` kiểm tra boolean thất bại | Chuỗi `"false"` không phải boolean |
-| `environment: production` | Chọn mapping production/cổng `8443` | Khóa động không cần lồng `{{ }}` |
-| `environment: unknown` | `assert` đầu vào thất bại | Phải kiểm tra khóa trước khi truy cập mapping |
-| `allowed_ports: "8080,8443"` | `assert` kiểm tra sequence không hợp lệ | Một chuỗi không thay thế danh sách |
-| `port: "8080"` trong staging | `assert` kiểm tra integer thất bại | Tránh biến số thành chuỗi |
+| `feature_enabled: true` | Feature task runs | Booleans are native data, not the text `"true"` |
+| `feature_enabled: "false"` | Boolean `assert` fails | String `"false"` is not a boolean |
+| `environment: production` | Selects production mapping/port `8443` | Dynamic keys do not need nested `{{ }}` |
+| `environment: unknown` | Input `assert` fails | Validate key membership before mapping lookup |
+| `allowed_ports: "8080,8443"` | Sequence `assert` fails | A comma-separated string is not a list |
+| `port: "8080"` in staging | Integer `assert` fails | Avoid turning numbers into strings |
 
-Ví dụ này là mô hình kiểm chứng kiểu và biểu thức. Trong hệ thống thực, các biến còn có thể đến từ `group_vars`, `host_vars`, role defaults, `--extra-vars`, facts và secrets được giải mã bằng Vault; vì vậy cần quan sát **giá trị và kiểu sau khi các nguồn đã được hợp nhất**.
+This example models type and expression verification. In real systems, variables also come from `group_vars`, `host_vars`, role defaults, `--extra-vars`, facts, and Vault-decrypted secrets, so inspect **effective values and types after all sources merge**.
 
-## 7. Trong file `.j2`, xuất văn bản có chủ đích
+## 7. In `.j2` Files, Emit Text Deliberately
 
-Giả sử cần tạo cấu hình đơn giản cho một ứng dụng. File `templates/app.conf.j2` có thể là:
+Suppose you need a simple config file for an application. `templates/app.conf.j2` might look like:
 
 ```jinja2
 # Generated by Ansible
@@ -494,17 +494,17 @@ feature_mode=disabled
 allowed_ports={{ allowed_ports | join(',') }}
 ```
 
-Ở đây:
+Here:
 
-- `{{ ... }}` đặt **giá trị** vào tệp văn bản.
-- `{% if ... %}` là **khối điều khiển Jinja2**; điều kiện bên trong không dùng `{{ }}`.
-- `| join(',')` cố ý đổi danh sách thành văn bản có dấu phẩy vì định dạng cấu hình ví dụ yêu cầu như vậy.
-- File kết quả là văn bản; việc khai báo `selected_endpoint['port']` là integer trong Ansible không làm cho ký tự `8080` trong file trở thành một object integer.
+- `{{ ... }}` inserts **values** into the text file.
+- `{% if ... %}` is a **Jinja2 control block**; its condition does not use `{{ }}`.
+- `| join(',')` intentionally converts the list into comma-separated text because the sample config format requires it.
+- The rendered file is text; `selected_endpoint['port']` being an integer in Ansible does not make the characters `8080` inside the text file an integer object.
 
-Task dùng module:
+Task invoking the module:
 
 ```yaml
-- name: Sinh tệp cấu hình từ Jinja2
+- name: Generate configuration file from Jinja2
   ansible.builtin.template:
     src: templates/app.conf.j2
     dest: /etc/example-app/app.conf
@@ -513,11 +513,11 @@ Task dùng module:
     mode: "0644"
 ```
 
-Đây là ví dụ cho máy có ứng dụng phù hợp và quyền ghi thư mục đích. Cần cân nhắc `become: true` khi viết vào `/etc`. Nội dung template có thể được render riêng cho từng host theo biến `group_vars`/`host_vars` và role, nhưng module `template` vẫn sinh tệp dạng text.
+This example targets a host with the relevant application and write permissions for the destination directory. Consider `become: true` when writing under `/etc`. Templates can render uniquely per host from `group_vars`/`host_vars` and roles, while `template` always produces a text file.
 
-### 7.1. Nếu cần in ký tự Jinja2 nguyên văn
+### 7.1. When You Need to Output Literal Jinja2 Characters
 
-Đôi khi tệp đích lại là một template cho **một hệ thống khác**, chẳng hạn Helm. Khi cần giữ nguyên ký hiệu `{{ ... }}` để xử lý ở hệ thống sau, dùng khối `raw`:
+Sometimes the target file is itself a template for **another system**, such as Helm. To preserve `{{ ... }}` syntax for downstream processing, use a `raw` block:
 
 ```jinja2
 {% raw %}
@@ -525,66 +525,66 @@ imageTag: "{{ .Values.image.tag }}"
 {% endraw %}
 ```
 
-`{% raw %}` báo cho Jinja2 giữ nguyên nội dung bên trong, tránh cố giải mã cú pháp của một template engine khác. Đây là trường hợp xuất **ký tự literal**, khác với việc lồng `{{ }}` để tính biến Ansible.
+`{% raw %}` tells Jinja2 to pass the enclosed text through untouched instead of parsing another template engine's syntax. This emits **literal characters**, which is completely different from nesting `{{ }}` to evaluate Ansible variables.
 
-### 7.2. Bảo mật và tính ổn định của template
+### 7.2. Security and Template Stability
 
-Không nên đưa dữ liệu người dùng vào một chuỗi Jinja mới rồi **render lần thứ hai** để giải quyết biến động; việc đó gây khó kiểm soát và có thể làm lộ biến mà người dùng không nên truy cập. Với các giá trị cấu hình chịu kiểm soát từ nguồn bên ngoài, nên truyền chúng dưới dạng dữ liệu, kiểm tra whitelist/kiểu và serialize/escape theo định dạng đích. Khi tác vụ tạo file chứa mật khẩu, khóa hoặc token, áp dụng Ansible Vault/secret manager và giảm lộ dữ liệu qua output/`--diff` bằng `no_log: true` hoặc `diff: false` theo nhu cầu.
+Do not feed user-supplied input into a newly built Jinja string and **render it a second time** to resolve dynamic variables; that is hard to control and can expose variables users should not read. Pass external configuration inputs strictly as data, validate against allowlists/types, and serialize/escape for the target format. When tasks write files containing passwords, keys, or tokens, use Ansible Vault/secret managers and suppress exposure in output/`--diff` with `no_log: true` or `diff: false` as needed.
 
-## 8. Kiểm tra và chẩn đoán lỗi
+## 8. Verification and Troubleshooting
 
-### 8.1. Công cụ kiểm chứng
+### 8.1. Verification Tools
 
 ```bash
-# Kiểm tra cú pháp playbook và YAML ở mức Ansible
+# Check playbook and YAML syntax at the Ansible level
 ansible-playbook -i 'localhost,' native-types.yml --syntax-check
 
-# Chạy bài ví dụ với dữ liệu local để kiểm chứng giá trị thực tế
+# Run the example locally to verify actual runtime values
 ansible-playbook -i 'localhost,' native-types.yml
 
-# Playbook thật: xem host được chọn trước khi thay đổi
+# Real playbook: preview targeted hosts before making changes
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Mô phỏng thay đổi nếu các module hỗ trợ; kiểm soát output diff
+# Simulate changes if modules support check mode; control diff output
 ansible-playbook -i inventory.ini site.yml --limit web01 --check --diff
 ```
 
-`--syntax-check` phát hiện nhiều lỗi cú pháp/cấu trúc nhưng **không thể chứng minh** các biểu thức Jinja sẽ có đủ biến hoặc đúng kiểu khi chạy trên một host cụ thể. Bài ví dụ dùng `assert` và `type_debug` vì những kiểm tra này được thực hiện trong ngữ cảnh runtime. Trong môi trường vận hành, không in biến nhạy cảm bằng `debug` hoặc dùng `--diff` không kiểm soát.
+`--syntax-check` catches many syntax and structural bugs, yet **cannot prove** Jinja expressions will have every variable defined or properly typed on a specific host. This example uses `assert` and `type_debug` because those checks execute in runtime context. In production operations, never print sensitive variables with `debug` or run `--diff` without controls.
 
-### 8.2. Bảng lỗi thường gặp
+### 8.2. Common Errors Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Lỗi YAML gần `{{` | Biểu thức bắt đầu tại vị trí YAML yêu cầu chuỗi có nháy | Viết `value: "{{ variable }}"` |
-| Cảnh báo về Jinja delimiters trong `when` | Đưa `{{ }}` vào chỗ vốn đã là biểu thức | Viết `when: variable` hoặc `when: variable == expected` |
-| `Undefined variable` khi dùng `ports['{{ env }}']` | Đang tìm khóa literal chứa ký tự Jinja | Viết `ports[env]`; kiểm tra `env in ports` |
-| `expected list, got string` | Một danh sách đã bị khai báo thành chuỗi | Dùng YAML list và kiểm tra `type_debug` |
-| Tính năng vô tình bật | Giá trị `"false"` là chuỗi hoặc `default(..., true)` ghi đè false | Dùng boolean thật; xem lại fallback |
-| Task chạy sai cổng | `"8080"` so với `8080`, hoặc biến khác ưu tiên cao hơn | Kiểm tra `type_debug` và nguồn biến cuối cùng |
-| Chuyển `| int` ra `0` ngoài ý muốn | Input không hợp lệ bị ép kiểu với giá trị mặc định | `assert` kiểu, pattern và miền giá trị trước |
-| `hostvars[target_host]` không có dữ liệu | Host không trong inventory hoặc facts chưa gather | Kiểm tra host tồn tại, `--limit` và thời điểm dữ liệu sẵn có |
-| Tệp template có ký tự lạ hoặc thiếu dòng | Whitespace control Jinja2, cấu trúc `if`/`for` hoặc serialize sai | Render trong môi trường thử, xem diff và kiểm tra file kết quả |
-| Giá trị là list/dict trong task nhưng thành text ở file | `template` sinh văn bản; đã serialize để xuất cấu hình | Đây là chuyển đổi có chủ đích; đối chiếu định dạng file đích |
+| YAML error near `{{` | Expression starts where YAML requires a quoted string | Write `value: "{{ variable }}"` |
+| Warning about Jinja delimiters in `when` | Placed `{{ }}` where an expression is already expected | Write `when: variable` or `when: variable == expected` |
+| `Undefined variable` when using `ports['{{ env }}']` | Looking up a literal key containing Jinja braces | Write `ports[env]`; verify `env in ports` |
+| `expected list, got string` | A list was declared as a string | Use a YAML list and verify with `type_debug` |
+| Feature accidentally enabled | String `"false"` or `default(..., true)` overrode false | Use real booleans; review fallback settings |
+| Task uses wrong port | `"8080"` vs. `8080`, or higher-precedence variable override | Inspect `type_debug` and final variable source |
+| `\| int` yields unexpected `0` | Invalid input coerced using default value | `assert` type, pattern, and range beforehand |
+| `hostvars[target_host]` lacks data | Host missing from inventory or facts not gathered | Verify host presence, `--limit`, and data availability timing |
+| Rendered template has stray characters or missing lines | Jinja2 whitespace control, `if`/`for` structure, or wrong serialization | Render in test environment, inspect diff, validate output file |
+| Value is list/dict in task yet text in file | `template` outputs text; serialized for config format | Intentional conversion; verify against target file schema |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Câu 1.** Phân biệt kiểu của `feature_enabled: false` và `feature_enabled: "false"`. Vì sao dùng chuỗi `"false"` trong điều kiện là rủi ro?
+**Question 1.** Distinguish the types of `feature_enabled: false` and `feature_enabled: "false"`. Why is using `"false"` in conditionals risky?
 
-**Câu 2.** Với `environment: staging` và `ports: {staging: 8080}`, biểu thức nào đúng: `{{ ports['{{ environment }}'] }}` hay `{{ ports[environment] }}`? Giải thích.
+**Question 2.** With `environment: staging` and `ports: {staging: 8080}`, which expression is valid: `{{ ports['{{ environment }}'] }}` or `{{ ports[environment] }}`? Explain.
 
-**Câu 3.** Viết lại điều kiện sau để không lồng Jinja: `when: "{{ app_port | int }} > 1024"`.
+**Question 3.** Rewrite the following conditional without nested Jinja: `when: "{{ app_port | int }} > 1024"`.
 
-**Câu 4.** Khi `loop` cần các gói `curl` và `git`, tại sao `packages: [curl, git]` tốt hơn `packages: "curl,git"`?
+**Question 4.** When `loop` expects packages `curl` and `git`, why is `packages: [curl, git]` better than `packages: "curl,git"`?
 
-**Câu 5.** Một task cần áp dụng mặc định `true` nếu biến không được định nghĩa, nhưng phải giữ nguyên giá trị `false` được khai báo chủ ý. Nên dùng `default(true)` hay `default(true, true)`?
+**Question 5.** A task needs default `true` if a variable is undefined, yet must keep an explicit `false` unchanged. Should you use `default(true)` or `default(true, true)`?
 
-**Câu 6.** Khi nào `{{ selected_endpoint['port'] }}` mang ý nghĩa một phần văn bản? Khi nào ta phải kiểm tra kiểu số của `selected_endpoint['port']`?
+**Question 6.** When is `{{ selected_endpoint['port'] }}` treated as text? When must you verify the numeric type of `selected_endpoint['port']`?
 
-**Câu 7.** Bạn đang sinh file Helm cần giữ nguyên `{{ .Values.image.tag }}`. Nên làm thế nào để Jinja2 của Ansible không thử đánh giá nó?
+**Question 7.** You are generating a Helm file that must preserve `{{ .Values.image.tag }}`. How do you stop Ansible's Jinja2 from trying to evaluate it?
 
-**Gợi ý đáp án:** (1) `false` là boolean, `"false"` là chuỗi, có thể tạo điều kiện sai hoặc chuyển kiểu ngoài dự kiến. (2) `{{ ports[environment] }}` dùng biến trực tiếp làm khóa dictionary. (3) `when: (app_port | int) > 1024`. (4) `loop` nhận danh sách các phần tử, không phải chuỗi phân tách bằng dấu phẩy. (5) `default(true)` vì chỉ thay biến không định nghĩa. (6) Trong `debug.msg` hoặc file template, ký tự cổng là văn bản; trước khi tính toán/so sánh hoặc truyền cho module yêu cầu số, phải xác minh kiểu thích hợp. (7) Dùng `{% raw %}...{% endraw %}` để giữ nguyên cú pháp của hệ thống sau.
+**Reference Answers:** (1) `false` is a boolean, `"false"` is a string and can cause wrong conditional evaluation or unexpected casts. (2) `{{ ports[environment] }}` uses the variable directly as the dictionary key. (3) `when: (app_port | int) > 1024`. (4) `loop` expects a list of elements, not a comma-separated string. (5) `default(true)` because it replaces only undefined variables. (6) In `debug.msg` or a template file, port digits are text; before arithmetic/comparisons or passing to modules requiring integers, validate the numeric type. (7) Wrap with `{% raw %}...{% endraw %}` to preserve downstream syntax literally.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Templating (Jinja2)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating.html)
 - [Ansible — Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html)

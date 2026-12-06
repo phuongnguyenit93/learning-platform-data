@@ -1,47 +1,47 @@
-# Sử dụng patches và components theo khả năng phiên bản
+# Using Patches and Components According to Version Capabilities
 
-Patches giúp sửa một phần tài nguyên Kubernetes mà không sao chép toàn bộ manifest. Components đóng gói một khả năng tùy chọn gồm resource và các thay đổi liên quan để nhiều overlay cùng sử dụng. Cả hai được Kustomize xử lý khi build; Argo CD sử dụng kết quả đó làm desired manifests.
+Patches modify parts of Kubernetes resources without copying entire manifests. Components package an optional capability consisting of resources and related changes so multiple overlays can reuse them. Both are processed by Kustomize during build; Argo CD uses that output as desired manifests.
 
-Để áp dụng đúng, cần biết cú pháp mà binary Kustomize đang chạy hỗ trợ và khả năng tích hợp của phiên bản Argo CD. Việc một ví dụ chạy được trên máy cá nhân chưa xác nhận repo-server sẽ tạo cùng kết quả.
+To apply them correctly, you need to know the syntax supported by the running Kustomize binary and the integration capabilities of your Argo CD version. An example working on a personal laptop does not confirm `repo-server` will produce the same output.
 
-Bài này xây một Deployment, hai loại patch và component audit. Image, repository và namespace đều là dữ liệu minh họa; có thể kiểm tra build trước khi chuẩn bị workload thực tế.
+This lesson builds a Deployment, two patch types, and an `audit` component. Images, repositories, and namespaces are illustrative data; you can verify the build before preparing a real workload.
 
-## 1. Chọn patch hay component theo mục đích
+## 1. Choose Patch or Component by Purpose
 
-| Nhu cầu | Cách thể hiện phù hợp |
+| Need | Suitable Representation |
 | --- | --- |
-| Đổi một vài trường cho một môi trường | Patch trong overlay |
-| Đổi image hoặc số replica | Cân nhắc transformer `images` hoặc `replicas` |
-| Sửa dữ liệu theo cấu trúc resource chuẩn | Strategic merge patch |
-| Chỉ rõ một đường dẫn và thao tác trên tài liệu | JSON patch |
-| Bật một khả năng gồm resource mới và patch lên resource hiện có | Component |
-| Tạo một đích triển khai hoàn chỉnh | Overlay chọn base, components và thay đổi riêng |
+| Change a few fields for one environment | Patch in the overlay |
+| Change image or replica count | Consider `images` or `replicas` transformers |
+| Modify data following standard resource structure | Strategic merge patch |
+| Specify an exact path and operation on the document | JSON patch |
+| Enable a capability with new resources and patches to existing ones | Component |
+| Build a complete deployment target | Overlay selecting base, components, and specific changes |
 
-Patch là chỉ dẫn sửa tài nguyên. Component là đơn vị tổ chức để tái sử dụng một khả năng. Component có thể chứa patch nhưng không phải một loại patch mới.
+A patch is an instruction to modify a resource. A component is an organizational unit for reusing a capability. A component can contain patches, but it is not a new patch format.
 
-Ví dụ audit cần một ConfigMap và thay đổi Deployment để đọc ConfigMap đó. Gói hai phần vào component giúp overlay lựa chọn cùng nhau, thay vì mỗi overlay sao chép cả hai file rồi phải giữ chúng đồng bộ.
+For example, auditing requires a ConfigMap and updating the Deployment to read that ConfigMap. Packaging both into a component lets overlays opt into them together, instead of each overlay copying both files and having to keep them in sync.
 
-Không cần biến mọi patch một dòng thành component. Component có ích khi khả năng đó được chọn độc lập, có hợp đồng đầu vào rõ ràng và thực sự cần dùng ở nhiều nơi.
+You do not need to turn every single-line patch into a component. Components are useful when a capability is selected independently, has a clear input contract, and is genuinely needed in multiple places.
 
-## 2. Kiểm tra ba lớp khả năng phiên bản
+## 2. Verify Three Layers of Version Capabilities
 
 ~~~mermaid
 flowchart LR
-    A["Cú pháp trong repository"] --> B["Binary Kustomize trên repo-server"]
+    A["Syntax in repository"] --> B["Kustomize binary on repo-server"]
     B --> C["Desired manifests"]
-    D["Application CRD và tích hợp Argo CD"] --> B
-    C --> E["Kubernetes API và admission"]
+    D["Application CRD and Argo CD integration"] --> B
+    C --> E["Kubernetes API and admission"]
 ~~~
 
-Có ba câu hỏi độc lập:
+There are three independent questions:
 
-1. Binary Kustomize có hiểu trường và định dạng file trong repository không?
-2. Argo CD và Application CRD có hiểu các trường `spec.source.kustomize` bạn sử dụng không?
-3. Kubernetes có chấp nhận resource cuối cùng sau build không?
+1. Does the Kustomize binary understand the fields and file formats in the repository?
+2. Do Argo CD and the Application CRD understand the `spec.source.kustomize` fields you use?
+3. Does Kubernetes accept the final resources after build?
 
-Ví dụ component chính thức yêu cầu Kustomize từ `v3.7.0` trở lên. Trong khi đó, khả năng tham chiếu component trực tiếp qua `Application.spec.source.kustomize.components` được Argo CD thêm từ `v2.10.0`. Hai mốc nói về hai khả năng khác nhau. Xem [Kustomize component example](https://github.com/kubernetes-sigs/kustomize/blob/master/examples/components.md) và [Argo CD components](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#components).
+The official component example requires Kustomize `v3.7.0` or later. Meanwhile, referencing components directly via `Application.spec.source.kustomize.components` was added in Argo CD `v2.10.0`. These two milestones refer to two different capabilities. See [Kustomize component example](https://github.com/kubernetes-sigs/kustomize/blob/master/examples/components.md) and [Argo CD components](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#components).
 
-Các lệnh kiểm tra tham khảo:
+Reference check commands:
 
 ~~~powershell
 kustomize version
@@ -49,19 +49,19 @@ kubectl version --client
 argocd version
 ~~~
 
-Nếu có quyền đọc môi trường repo-server và cài đặt dùng tên chuẩn:
+If you have read access to the `repo-server` environment and your installation uses standard names:
 
 ~~~powershell
 kubectl -n argocd exec deployment/argocd-repo-server -c argocd-repo-server -- kustomize version
 ~~~
 
-Tên namespace, Deployment và container cần theo cài đặt thật. Nếu Application chọn một phiên bản Kustomize riêng, phải xác định đúng binary đã đăng ký cho phiên bản đó; chỉ xem binary mặc định trên PATH chưa đủ.
+Adjust the namespace, Deployment, and container names to match your actual installation. If an Application selects a custom Kustomize version, identify the exact binary registered for that version; checking only the default binary on `PATH` is not enough.
 
-`kubectl version --client` có thể cho biết phiên bản Kustomize nhúng trong kubectl. Nó không cho biết Kustomize đang chạy bên trong repo-server. Tham khảo [kubectl version](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_version/).
+`kubectl version --client` can show the Kustomize version embedded in `kubectl`. It does not show the Kustomize running inside `repo-server`. See [kubectl version](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_version/).
 
-## 3. Dùng trường patches thống nhất
+## 3. Use the Unified `patches` Field
 
-Dạng cấu hình dùng trong bài:
+Configuration form used in this lesson:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -84,15 +84,15 @@ patches:
       name: orders-api
 ~~~
 
-Mỗi phần tử là một object có `path` hoặc `patch`, có thể kèm `target`. Patch có thể đọc từ file hoặc viết inline. Danh sách `patches` được xử lý theo thứ tự khai báo. Target có thể chọn một hoặc nhiều resource, nên cần giới hạn đúng phạm vi. Xem [Kustomize patches](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patches/).
+Each item is an object with `path` or `patch`, optionally accompanied by `target`. Patches can be read from a file or written inline. The `patches` list is processed in declaration order. A `target` can match one or more resources, so scope it accurately. See [Kustomize patches](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patches/).
 
-Đừng nhầm một patch file với resource hoàn chỉnh. File chỉ chứa phần Deployment cần sửa nên được tham chiếu trong `patches`, không đưa vào `resources` như một Deployment thứ hai.
+Do not confuse a patch file with a complete resource. A file containing only the Deployment fields to modify belongs under `patches`, not under `resources` as a second Deployment.
 
-Trong ví dụ, target chỉ rõ group, version, kind và name. Với selector rộng hơn, một patch có thể chạm nhiều Deployment. Khi review cần đếm và xác định resource thực tế được sửa, không chỉ xem nội dung patch.
+In the example, `target` specifies group, version, kind, and name. With a broader selector, one patch can touch multiple Deployments. During review, count and identify the actual resources modified rather than reading only the patch content.
 
-## 4. Chuẩn bị base tự chứa
+## 4. Prepare a Self-Contained Base
 
-Cấu trúc bài thực hành:
+Lab directory structure:
 
 ~~~text
 apps/patch-demo/
@@ -158,11 +158,11 @@ spec:
               memory: 256Mi
 ~~~
 
-Base cố ý có một container `api` và một biến môi trường `LOG_LEVEL`. Hai điều kiện này là đầu vào mà JSON patch ở phần sau sẽ kiểm tra.
+The base intentionally has one `api` container and one `LOG_LEVEL` environment variable. These two preconditions are inputs that the JSON patch later checks.
 
-Các mức CPU, memory dùng để minh họa chỉnh sửa manifest, không phải thông số sizing cho mọi ứng dụng.
+CPU and memory values illustrate manifest editing, not sizing specifications for every application.
 
-## 5. Strategic merge patch sửa theo cấu trúc tài nguyên
+## 5. Strategic Merge Patch Modifies by Resource Structure
 
 `overlays/dev/patch-resources.yaml`:
 
@@ -182,9 +182,9 @@ spec:
               memory: 256Mi
 ~~~
 
-Patch chỉ đổi requests của container `api`. Trong Deployment chuẩn, Kustomize có thông tin merge để nhận diện container theo `name`. Những trường không bị thay đổi như image, env và limits vẫn cần xuất hiện trong kết quả build.
+The patch changes only the `requests` of container `api`. For standard Deployments, Kustomize has merge schema metadata to identify containers by `name`. Unchanged fields like `image`, `env`, and `limits` must still appear in the build output.
 
-Kết quả dự kiến cho resources:
+Expected output for resources:
 
 ~~~yaml
 resources:
@@ -196,13 +196,13 @@ resources:
     memory: 256Mi
 ~~~
 
-Điểm thuận tiện của dạng này là có thể đọc patch gần giống phần tài nguyên muốn sửa. Tuy vậy, danh sách không phải lúc nào cũng được merge như `containers` của Deployment. Hành vi phụ thuộc schema và patch strategy của loại trường.
+The convenience of this format is that the patch reads much like the portion of the resource being edited. However, lists do not always merge the way a Deployment's `containers` list does. Behavior depends on the schema and patch strategy of the field type.
 
-Với custom resource, không suy ra rằng một list có khóa `name` sẽ tự merge theo khóa đó. Kustomize có schema dựng sẵn cho các loại Kubernetes chuẩn; custom resource có thể cần OpenAPI bổ sung để cung cấp merge key và chiến lược. Xem [Kustomize OpenAPI](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/openapi/).
+For custom resources, do not assume a list with a `name` key automatically merges by that key. Kustomize includes built-in schemas for standard Kubernetes types; custom resources may require supplemental OpenAPI schemas to supply merge keys and strategies. See [Kustomize OpenAPI](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/openapi/).
 
-Nếu chưa có schema phù hợp, JSON patch có thể diễn đạt thao tác rõ hơn, nhưng vẫn cần kiểm soát vị trí và cấu trúc đầu vào.
+Without a suitable schema, a JSON patch can express operations more explicitly, though you must still control list positions and input structure.
 
-## 6. JSON patch mô tả thao tác theo đường dẫn
+## 6. JSON Patch Describes Operations by Path
 
 `overlays/dev/patch-log-level.yaml`:
 
@@ -218,26 +218,26 @@ Nếu chưa có schema phù hợp, JSON patch có thể diễn đạt thao tác 
   value: debug
 ~~~
 
-Patch dùng vị trí `0` để chọn container và biến môi trường đầu tiên. Hai thao tác `test` xác minh đúng tên trước khi thay giá trị. Nếu base đổi thứ tự hoặc đổi tên, build cần thất bại để người sửa kiểm tra lại ý định.
+The patch uses index `0` to select the first container and first environment variable. Two `test` operations verify the expected names before replacing the value. If the base changes ordering or renames them, the build is meant to fail so the author revisits the intent.
 
-Không dùng số thứ tự của list như thể đó là danh tính ổn định. Một sidecar được thêm vào đầu danh sách có thể làm đường dẫn `containers/0` trỏ sang đối tượng khác.
+Do not treat list indices as stable identities. Adding a sidecar at the start of the list can shift `containers/0` to point to a different object.
 
-Một số thao tác cần hiểu:
+Operations to understand:
 
-| Thao tác | Ý nghĩa cần lưu ý |
+| Operation | Semantics to Note |
 | --- | --- |
-| `test` | Kiểm tra giá trị hiện tại; không khớp là lỗi |
-| `replace` | Thay giá trị tại đường dẫn đang tồn tại |
-| `add` | Thêm trường hoặc phần tử theo ngữ nghĩa JSON patch |
-| `remove` | Loại bỏ đối tượng tại đường dẫn tồn tại |
+| `test` | Asserts the current value; mismatch causes an error |
+| `replace` | Replaces the value at an existing path |
+| `add` | Adds a field or element according to JSON patch semantics |
+| `remove` | Deletes the target at an existing path |
 
-`add` không tự tạo mọi object cha còn thiếu. Khi thêm vào cuối list bằng `/-`, list cha phải có cấu trúc phù hợp. Các thao tác được đánh giá tuần tự theo [RFC 6902 — JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902).
+`add` does not automatically create missing parent objects. When appending to the end of a list with `/-`, the parent list must already have an appropriate structure. Operations are evaluated sequentially per [RFC 6902 — JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902).
 
-Một patch JSON có thể được viết bằng YAML như ví dụ; tên “JSON patch” nói về mô hình thao tác, không buộc file phải có đuôi `.json`.
+A JSON patch can be written in YAML as shown; the name "JSON patch" refers to the operation model, not a requirement that the file carry a `.json` extension.
 
-## 7. Escape đúng khóa annotation và label
+## 7. Escape Annotation and Label Keys Properly
 
-Nếu muốn thêm annotation `platform.example.com/tier` vào object có map `metadata.annotations`, đoạn JSON patch có thể là:
+To add the annotation `platform.example.com/tier` to an object that already has a `metadata.annotations` map, the JSON patch snippet can be:
 
 ~~~yaml
 - op: add
@@ -245,15 +245,15 @@ Nếu muốn thêm annotation `platform.example.com/tier` vào object có map `m
   value: dev
 ~~~
 
-Trong JSON Pointer, `/` bên trong tên khóa được biểu diễn bằng `~1`, còn `~` được biểu diễn bằng `~0`. Nếu viết dấu gạch chéo của annotation trực tiếp như một phần đường dẫn, bạn đang mô tả thêm một cấp object. Xem [RFC 6901 — JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901).
+In JSON Pointer, `/` inside a key name is represented as `~1`, and `~` is represented as `~0`. Writing the annotation's slash literally in the path describes an extra nested object level. See [RFC 6901 — JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901).
 
-Base của bài đã có `metadata.annotations` nên map cha tồn tại. Nếu map cha chưa có, cần chọn cách tạo map hoặc patch phù hợp. Không thêm nguyên một map annotations mới rồi vô tình thay thế các annotation cần giữ.
+The lesson's base already defines `metadata.annotations`, so the parent map exists. If the parent map does not exist yet, choose an appropriate way to initialize it or use a suitable patch. Do not add a brand-new `annotations` map in a way that accidentally overwrites annotations you meant to keep.
 
-Ví dụ này là một patch bổ sung để thử riêng; nó chưa nằm trong danh sách `patches` mẫu. Muốn áp dụng, cần khai báo file hoặc nội dung inline trong Kustomization.
+This example is an extra patch to try separately; it is not included in the sample `patches` list. To apply it, declare the file or inline content in the Kustomization.
 
-## 8. Tạo component audit gồm resource và patch
+## 8. Create the `audit` Component with Resource and Patch
 
-Component biểu diễn một khả năng tùy chọn: cung cấp ConfigMap `orders-audit` và nối nó vào container `api`.
+The component represents an optional capability: providing ConfigMap `orders-audit` and wiring it into container `api`.
 
 `components/audit/kustomization.yaml`:
 
@@ -300,13 +300,13 @@ spec:
                 name: orders-audit
 ~~~
 
-Component giả định tài nguyên nhận có Deployment `orders-api` và container `api`. Đây là một phần hợp đồng của component. Nó không tự tạo Deployment gốc và không có mục đích trở thành một Application riêng trong bài.
+The component assumes receiving resources include Deployment `orders-api` and container `api`. That is part of the component's contract. It does not create the base Deployment itself and is not meant to be a standalone Application in this lesson.
 
-`kind: Component` cùng API `v1alpha1` là cú pháp Kustomize đọc ở bước build. Không cần cài một CRD tên Component vào cluster để sử dụng mẫu này. Đầu ra đưa cho Kubernetes là Deployment và ConfigMap đã được kết hợp.
+`kind: Component` with API `v1alpha1` is Kustomize syntax read during the build step. You do not need to install a CRD named Component into the cluster to use this pattern. The output handed to Kubernetes is the combined Deployment and ConfigMap.
 
-Bài sử dụng một ConfigMap có tên ổn định để dễ quan sát. Với workload thật, cách ứng dụng nhận thay đổi cấu hình và cơ chế rollout cần được thiết kế riêng; cập nhật ConfigMap không tự chứng minh process đã đọc lại cấu hình.
+The lesson uses a ConfigMap with a stable name for easy observation. With real workloads, how the application picks up configuration changes and rollout triggers must be designed separately; updating a ConfigMap does not by itself prove the process reloaded configuration.
 
-## 9. Overlay lựa chọn component và patch riêng
+## 9. Overlay Selects the Component and Overlay-Specific Patches
 
 `overlays/dev/kustomization.yaml`:
 
@@ -347,54 +347,54 @@ resources:
 namespace: patch-demo-minimal
 ~~~
 
-Hai overlay dùng cùng base nhưng minimal không chọn component audit. Điểm khác biệt cần thấy:
+Both overlays use the same base, while `minimal` does not include the `audit` component. Differences to verify:
 
-| Thuộc tính | minimal | dev |
+| Attribute | minimal | dev |
 | --- | --- | --- |
-| Resource đầu ra | Một Deployment | Deployment và ConfigMap audit |
-| LOG_LEVEL | `info` | `debug` |
+| Output resources | One Deployment | Deployment and audit ConfigMap |
+| `LOG_LEVEL` | `info` | `debug` |
 | CPU request | `100m` | `200m` |
-| Container envFrom | Chưa khai báo | Tham chiếu `orders-audit` |
+| Container `envFrom` | Undeclared | References `orders-audit` |
 | Namespace | `patch-demo-minimal` | `patch-demo-dev` |
 
-Đường dẫn `../../components/audit` tính từ thư mục overlay. Đường dẫn patch bên trong component lại tính theo thư mục component. Không dịch chuyển tất cả đường dẫn về gốc repository khi ghép cấu hình.
+The path `../../components/audit` is relative to the overlay directory. Patch paths inside the component are relative to the component directory. Do not rewrite all paths relative to the repository root when composing configurations.
 
-Component được chọn bằng `components`, không đặt vào `resources` như một base thường. Kustomize kết hợp khả năng đó trong build của overlay; không cần một lần apply component riêng.
+Components are selected via `components`, not placed in `resources` like an ordinary base. Kustomize combines the capability during the overlay's build; no separate component apply step is needed.
 
-## 10. Kiểm tra tổ hợp, không chỉ từng file
+## 10. Validate Combinations, Not Just Individual Files
 
-Từ gốc repository:
+From the repository root:
 
 ~~~powershell
 kustomize build ./apps/patch-demo/overlays/minimal
 kustomize build ./apps/patch-demo/overlays/dev
 ~~~
 
-Hoặc dùng Kustomize nhúng trong kubectl:
+Or using the Kustomize embedded in `kubectl`:
 
 ~~~powershell
 kubectl kustomize ./apps/patch-demo/overlays/minimal
 kubectl kustomize ./apps/patch-demo/overlays/dev
 ~~~
 
-Build chưa apply tài nguyên. Hãy kiểm tra:
+Building does not apply resources. Check:
 
-- Đúng số và danh tính resource.
-- Container `api` còn image, env và limits từ base.
-- Requests trong dev được thay, không làm mất limits.
-- LOG_LEVEL đổi thành debug chỉ ở dev.
-- ConfigMap audit và tham chiếu envFrom cùng xuất hiện.
-- Minimal không còn resource hoặc tham chiếu từ audit.
+- Expected resource count and identities.
+- Container `api` retains `image`, `env`, and `limits` from the base.
+- Requests in `dev` are updated without dropping `limits`.
+- `LOG_LEVEL` changes to `debug` only in `dev`.
+- The audit ConfigMap and `envFrom` reference appear together.
+- `minimal` contains neither resources nor references from `audit`.
 
-Không chỉ build component một mình để đánh giá. Component patch lên tài nguyên do base cung cấp nên phải kiểm tra trong tổ hợp sử dụng thực tế.
+Do not evaluate a component by building it in isolation alone. Components patch resources supplied by a base, so they must be tested in actual composed combinations.
 
-Nếu có nhiều component tùy chọn, lập ma trận những tổ hợp được tổ chức hỗ trợ. Một component chạy riêng với base không bảo đảm mọi tổ hợp component đều tương thích.
+If you have multiple optional components, build a matrix of combinations supported by your organization. One component working alongside the base does not guarantee all component combinations are compatible.
 
-Ví dụ hai component cùng đặt `serviceAccountName` về hai giá trị khác nhau là xung đột ý định. Việc một thứ tự build chọn được một giá trị không giải quyết câu hỏi nghiệp vụ về cấu hình đúng.
+For instance, two components both setting `serviceAccountName` to different values represent a conflict of intent. The fact that a build order happens to pick one value does not settle the business question of which configuration is right.
 
-## 11. Dùng patches và components trong Application
+## 11. Use Patches and Components in an Application
 
-Cách thuận tiện để giữ kết quả local và Argo CD dễ đối chiếu là khai báo patch, component trong repository, rồi trỏ Application vào overlay:
+A clean way to keep local outputs and Argo CD easy to compare is to declare patches and components in the repository and point the Application to the overlay:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -413,11 +413,11 @@ spec:
     namespace: patch-demo-dev
 ~~~
 
-Namespace đích cần được chuẩn bị hoặc có cơ chế tạo rõ ràng. Project phải cho phép nguồn, đích và các kind được component bổ sung. Một component thêm ConfigMap hay ClusterRole có thể thay đổi phạm vi quyền cần thiết so với base.
+The destination namespace must be provisioned or have an explicit creation mechanism. The Project must allow the source, destination, and any kinds introduced by components. A component adding a ConfigMap or ClusterRole can alter the required permission scope compared to the base.
 
-Argo CD còn hỗ trợ khai báo patch inline ở `source.kustomize.patches`. Nó phù hợp khi cấu hình được sinh từ ApplicationSet hoặc dữ liệu đích, nhưng phải tính thêm đầu vào này khi so sánh với local build.
+Argo CD also supports inline patches under `source.kustomize.patches`. This fits cases where configuration is generated from an ApplicationSet or target metadata, though you must account for that input when comparing against local builds.
 
-Ví dụ phần source bổ sung một annotation bằng strategic merge:
+Example source snippet adding an annotation via strategic merge:
 
 ~~~yaml
 kustomize:
@@ -436,13 +436,13 @@ kustomize:
             platform.example.com/validation-channel: lab
 ~~~
 
-Đây là đoạn bổ sung vào `spec.source`, không phải một manifest độc lập. Đọc [Argo CD Kustomize patches](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#patches) để kiểm tra hỗ trợ của phiên bản đang chạy.
+This is an addition inside `spec.source`, not a standalone manifest. Read [Argo CD Kustomize patches](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#patches) to check support in your running version.
 
-Tránh khai báo cùng thay đổi ở cả repository và Application chỉ để “chắc chắn nó được áp dụng”. Chọn nơi thể hiện ý định rõ ràng và kiểm tra đầu ra thực tế.
+Avoid declaring the same change in both the repository and the Application just to "make sure it applies." Choose one place that expresses intent clearly and inspect the actual output.
 
-## 12. Component trực tiếp trong Application và ignoreMissingComponents
+## 12. Components Directly in an Application and `ignoreMissingComponents`
 
-Trên phiên bản Argo CD hỗ trợ, có thể thêm component từ Application:
+On supported Argo CD versions, components can be added from the Application:
 
 ~~~yaml
 spec:
@@ -455,35 +455,35 @@ spec:
         - ../../components/audit
 ~~~
 
-Đường dẫn component tương đối với Kustomization ở `source.path`. Đoạn trên tạo biến thể minimal có thêm audit; nó khác kết quả local khi chỉ build thư mục minimal mà không đưa component bổ sung vào.
+Component paths are relative to the Kustomization at `source.path`. The snippet above creates a `minimal` variant with `audit` added; it differs from locally building the `minimal` directory without supplying the extra component.
 
-Chỉ dùng **một nơi lựa chọn audit** trong mỗi biến thể: repository overlay hoặc Application. Không giữ cả hai tham chiếu đến cùng component mà chưa xác minh tác động.
+Use only **one place to select `audit`** per variant: either the repository overlay or the Application. Do not keep references to the same component in both without verifying the effect.
 
-`ignoreMissingComponents` cho phép bỏ qua component không tồn tại hoặc thiếu Kustomization theo hành vi tích hợp được tài liệu mô tả. Nó dành cho thiết kế lựa chọn có chủ đích, không phải cách bỏ qua mọi lỗi component.
+`ignoreMissingComponents` lets you skip missing components or directories lacking a Kustomization per the documented integration behavior. It is meant for intentional optional designs, not as a blanket way to ignore component errors.
 
-Nếu audit là bắt buộc của một môi trường, việc bỏ qua thư mục gõ sai tên có thể tạo bộ manifests thiếu cấu hình yêu cầu. Khi đó nên để build thất bại và sửa tham chiếu. Tùy chọn bỏ qua component thiếu cũng không làm một component có patch sai tự trở thành hợp lệ.
+If auditing is mandatory for an environment, ignoring a misspelled directory name can produce manifests missing required configuration. In that case, let the build fail and fix the reference. Ignoring missing components also does not make a component containing an invalid patch valid.
 
-Kiểm tra cả CRD Application và phiên bản server. File repository sử dụng Component thành công không tự chứng minh trường `source.kustomize.components` có mặt trên hệ thống Argo CD cũ.
+Check both the Application CRD and server version. A repository file using `Component` successfully does not prove `source.kustomize.components` exists on an older Argo CD installation.
 
-## 13. Di chuyển cú pháp patch cũ có kiểm chứng
+## 13. Migrate Legacy Patch Syntax with Verification
 
-Các trường `patchesStrategicMerge` và `patchesJson6902` được đánh dấu deprecated từ Kustomize `v5.0.0`. Deprecated không đồng nghĩa mọi binary đã xóa hỗ trợ ngay. Tài liệu hướng dẫn chuyển sang `patches` và mô tả kế hoạch tương thích theo API Kustomization. Xem [patchesStrategicMerge](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patchesstrategicmerge/) và [patchesJson6902](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patchesjson6902/).
+`patchesStrategicMerge` and `patchesJson6902` were marked deprecated starting in Kustomize `v5.0.0`. Deprecated does not mean every binary removed support immediately. Documentation recommends moving to `patches` and outlines compatibility plans per Kustomization API. See [patchesStrategicMerge](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patchesstrategicmerge/) and [patchesJson6902](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patchesjson6902/).
 
-Ví dụ cũ:
+Legacy example:
 
 ~~~yaml
 patchesStrategicMerge:
   - patch-resources.yaml
 ~~~
 
-Dạng chuyển đổi:
+Migrated form:
 
 ~~~yaml
 patches:
   - path: patch-resources.yaml
 ~~~
 
-Với JSON patch, giữ target cùng nội dung thao tác khi chuyển:
+For JSON patches, preserve the target along with operation content when migrating:
 
 ~~~yaml
 patches:
@@ -495,24 +495,24 @@ patches:
       name: orders-api
 ~~~
 
-Không chỉ đổi tên trường rồi giữ nguyên mọi cấu trúc cũ. Một file cũ có `patches` là danh sách chuỗi cũng cần được đối chiếu với cú pháp binary mục tiêu hỗ trợ.
+Do not just rename the field and leave all legacy structure untouched. An older file with `patches` as a list of strings also needs to be checked against the syntax supported by the target binary.
 
-`kustomize edit fix` có thể hỗ trợ chuyển cấu hình. Lệnh này sửa file nguồn, nên thực hiện trong thay đổi có thể review và kiểm tra diff. Sau chuyển đổi, build mọi overlay bị ảnh hưởng bằng phiên bản dự kiến và so sánh manifests trước/sau.
+`kustomize edit fix` can assist in migrating configurations. Since this command edits source files, perform it in a reviewable change and inspect the diff. After migrating, build every affected overlay with the target version and compare before/after manifests.
 
-Nếu mục tiêu chỉ là đổi cú pháp, đầu ra tài nguyên cần giữ ý nghĩa triển khai. Đổi tên resource, namespace hoặc mất phần tử list là thay đổi cần giải thích riêng, không coi là hệ quả mặc định phải chấp nhận.
+If the goal is purely a syntax change, the output resources should preserve deployment semantics. Renamed resources, changed namespaces, or dropped list items are changes that require separate explanation rather than being accepted as default side effects.
 
-## 14. Quản lý phiên bản Kustomize trong Argo CD
+## 14. Manage Kustomize Versions in Argo CD
 
-Argo CD cho phép đăng ký thêm binary Kustomize và chọn theo Application. Đặt một chuỗi phiên bản trong Application không tự tải hay cài binary đó.
+Argo CD allows registering additional Kustomize binaries and selecting them per Application. Putting a version string in an Application does not automatically download or install that binary.
 
-Ví dụ cấu hình do đội vận hành chuẩn bị:
+Example configuration prepared by the operations team:
 
 ~~~yaml
 data:
   kustomize.path.v5.6.0: /custom-tools/kustomize_5_6_0
 ~~~
 
-Sau khi binary tương ứng có sẵn và đã được đăng ký trong `argocd-cm`, Application có thể chọn:
+Once the corresponding binary is available and registered in `argocd-cm`, an Application can select it:
 
 ~~~yaml
 spec:
@@ -521,45 +521,45 @@ spec:
       version: v5.6.0
 ~~~
 
-Phiên bản `v5.6.0` chỉ minh họa cách ánh xạ tên và đường dẫn, không phải khuyến nghị sử dụng một bản cụ thể. Chọn bản được đội vận hành kiểm chứng với các repository liên quan. Xem [Custom Kustomize versions](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
+Version `v5.6.0` only illustrates how names and paths map, not a recommendation for a specific release. Pick versions verified by the operations team against relevant repositories. See [Custom Kustomize versions](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#custom-kustomize-versions).
 
-Các build options chung hoặc theo phiên bản cũng ảnh hưởng kết quả. Không thay cấu hình chung như load restrictor chỉ để làm một overlay lỗi chạy qua khi chưa hiểu đường dẫn và phạm vi truy cập mong muốn.
+Global or per-version build options also affect output. Do not change shared options like the load restrictor just to get a failing overlay through before understanding the intended paths and access boundaries.
 
-Trong môi trường có nhiều repo-server replica, giữ binary và cấu hình nhất quán. Một lần local build trên bản mới không đủ để bỏ qua việc kiểm tra môi trường render thực tế.
+In environments with multiple `repo-server` replicas, keep binaries and configuration consistent. A single local build on a newer version is not enough reason to skip checking the actual rendering environment.
 
-## 15. Phân loại lỗi trước khi sửa
+## 15. Triage Errors Before Fixing
 
-| Biểu hiện | Lớp cần kiểm tra | Cách điều tra |
+| Symptom | Layer to Check | How to Investigate |
 | --- | --- | --- |
-| Unknown field hoặc không đọc được Kustomization | Cú pháp và binary Kustomize | Xác định phiên bản đang build, đối chiếu cấu trúc trường |
-| Application không nhận trường kustomize mới | Tích hợp Argo CD hoặc CRD | Kiểm tra server, CRD và tài liệu đúng phiên bản |
-| Không tìm thấy component | Đường dẫn và lựa chọn component | Tính lại path từ source/overlay, xác minh file Kustomization |
-| Không tìm thấy target duy nhất | Identity hoặc phạm vi patch | Kiểm tra group, kind, name, namespace và tài nguyên đã load |
-| JSON test thất bại | Giả định đầu vào đã đổi | Đọc base và tổ hợp trước patch, sửa ý định hoặc đường dẫn |
-| Replace báo thiếu đường dẫn | Trường không tồn tại tại thời điểm patch | Kiểm tra cấu trúc và ngữ nghĩa add/replace |
-| List bị mất phần tử | Merge strategy hoặc schema | Đối chiếu loại resource và OpenAPI, xem output từng phần |
-| Hai component tạo resource trùng | Thiết kế tổ hợp | Xác định một nơi cung cấp resource hoặc tách trách nhiệm |
-| Local đúng nhưng Argo CD khác | Revision, binary, options hoặc Application override | So sánh toàn bộ đầu vào render |
-| Build thành công nhưng sync bị từ chối | Kubernetes API, policy hoặc quyền | Xem manifests cuối và lỗi apply, không chỉ sửa patch |
+| Unknown field or unreadable Kustomization | Syntax and Kustomize binary | Determine the active build version and check field structure |
+| Application rejects new `kustomize` field | Argo CD integration or CRD | Inspect server, CRD, and matching-version docs |
+| Component not found | Path and component selection | Recalculate path from source/overlay; verify Kustomization file |
+| Unique target not found | Identity or patch scope | Check group, kind, name, namespace, and loaded resources |
+| JSON `test` fails | Input assumptions changed | Inspect base and pre-patch composition; fix intent or path |
+| `replace` reports missing path | Field does not exist at patch time | Check structure and `add`/`replace` semantics |
+| List items lost | Merge strategy or schema | Check resource type and OpenAPI; inspect partial outputs |
+| Two components create duplicate resources | Composition design | Designate one provider or split responsibilities |
+| Local succeeds, Argo CD differs | Revision, binary, options, or Application override | Compare all render inputs |
+| Build succeeds but sync rejected | Kubernetes API, policy, or permissions | Read final manifests and apply errors rather than only tweaking patches |
 
-Patch của Kustomize hoạt động trên manifests đầu vào khi build. Nó không phải lệnh patch trực tiếp lên live resource và không tự đọc những trường chỉ có sau khi cluster default hoặc admission mutate.
+Kustomize patches operate on input manifests at build time. They are not live resource patch commands and cannot read fields that only appear after cluster defaulting or admission mutation.
 
-Vì vậy, một đường dẫn tồn tại trên live Deployment chưa bảo đảm nó tồn tại trong tài liệu mà JSON patch đang xử lý. Đây là lý do cần nhìn đúng bước của quá trình.
+Thus, a path existing on a live Deployment does not guarantee it exists in the document the JSON patch is processing. This is why it is important to inspect the right stage of the pipeline.
 
-## 16. Bài thực hành và bằng chứng cần giữ
+## 16. Lab Exercise and Evidence to Keep
 
-Thực hiện trên repository và Application thử nghiệm:
+Run against a test repository and Application:
 
-1. Ghi nhận phiên bản Kustomize local và môi trường repo-server.
-2. Build minimal, lưu nhận xét về số resource và các trường từ base.
-3. Build dev, kiểm tra kết quả strategic merge và LOG_LEVEL debug.
-4. Xác nhận audit tạo đủ ConfigMap cùng tham chiếu envFrom.
-5. Đổi thứ tự container trong một nhánh thử nghiệm và quan sát JSON test chặn thay đổi sai.
-6. Khôi phục đầu vào, sau đó thử thêm annotation có dấu `/` bằng JSON Pointer đã escape.
-7. So sánh desired manifests Argo CD với đầu ra local tại cùng revision.
-8. Chỉ sync sau khi đã xác nhận phạm vi tài nguyên và cấu hình cần triển khai.
+1. Record the local Kustomize version and the `repo-server` environment version.
+2. Build `minimal`, noting the resource count and fields inherited from the base.
+3. Build `dev`, verifying the strategic merge output and `LOG_LEVEL=debug`.
+4. Confirm `audit` produces both the ConfigMap and the `envFrom` reference.
+5. Reorder containers on a test branch and observe the JSON `test` operation blocking the invalid edit.
+6. Restore the input, then try adding an annotation containing `/` using an escaped JSON Pointer.
+7. Compare Argo CD desired manifests with local output at the same revision.
+8. Sync only after confirming the resource scope and configuration to be deployed.
 
-Các lệnh quan sát Application:
+Application inspection commands:
 
 ~~~powershell
 argocd app get patch-demo-dev
@@ -567,9 +567,9 @@ argocd app manifests patch-demo-dev
 argocd app diff patch-demo-dev
 ~~~
 
-Nếu cần hard refresh, kiểm tra chính sách auto-sync trước vì việc phát hiện diff mới có thể dẫn đến sync theo chính sách hiện có. Ví dụ Application trong bài chưa bật auto-sync.
+If a hard refresh is needed, check the auto-sync policy first, as detecting a new diff can trigger a sync under active policies. The example Application in this lesson does not enable auto-sync.
 
-Bằng chứng hoàn thành:
+Completion evidence:
 
 ~~~text
 Argo CD server version:
@@ -585,4 +585,4 @@ Resource identities after build:
 Local/Argo CD comparison:
 ~~~
 
-Bạn hoàn thành bài khi giải thích được patch nào cần merge theo schema, patch nào phụ thuộc vị trí list, component cung cấp gì và phiên bản công cụ nào thực sự tạo ra manifests đã kiểm tra.
+You have completed this lesson when you can explain which patches rely on schema-aware merging, which depend on list positions, what a component provides, and which tool version actually produced the verified manifests.

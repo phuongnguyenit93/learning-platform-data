@@ -1,32 +1,32 @@
-# Thiết kế extension point có giao diện ổn định
+# Designing an Extension Point with a Stable Interface
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Mở rộng backend**, bạn có thể:
+After this lesson in the **Backend Extensions** chapter, you will be able to:
 
-1. Giải thích extension point giải quyết nhu cầu mở rộng backend plugin như thế nào.
-2. Phân biệt cấu hình tĩnh, extension point và service trong Backstage backend system.
-3. Thiết kế interface công khai nhỏ, rõ trách nhiệm và ít phụ thuộc implementation.
-4. Đặt extension point trong package node library để module tích hợp mà không phụ thuộc trực tiếp backend plugin.
-5. Đăng ký extension point trong plugin và triển khai backend module sử dụng nó.
-6. Chọn mô hình nhiều extension bổ sung hoặc một extension thay thế hành vi mặc định.
-7. Quản lý thứ tự khởi tạo, lỗi khởi động và khả năng tương thích của public API.
-8. Kiểm thử contract và lập kế hoạch nâng cấp extension point mà không gây breaking change ngoài dự kiến.
+1. Explain how an extension point addresses the need to extend a backend plugin.
+2. Distinguish static configuration, extension points, and services in the Backstage backend system.
+3. Design a small public interface with clear responsibilities and minimal implementation coupling.
+4. Place the extension point in a node library package so modules integrate without directly depending on the backend plugin.
+5. Register the extension point in a plugin and implement a backend module that consumes it.
+6. Choose between an append-only model for multiple extensions and a singleton model replacing default behavior.
+7. Manage initialization order, startup failures, and public API compatibility.
+8. Test the contract and plan extension point upgrades without unexpected breaking changes.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, backend plugin cung cấp chức năng nền cho Software Catalog, TechDocs, Scaffolder, tích hợp CI/CD và các công cụ DevOps. Một số tổ chức cần thay đổi cách plugin thực hiện một phần nghiệp vụ, ví dụ bổ sung nguồn release, chọn nhà cung cấp Kubernetes, thêm Catalog processor hoặc đăng ký Scaffolder action. Extension point cho phép plugin công bố một contract có kiểm soát để backend module tích hợp thêm hành vi. Chất lượng của contract quyết định khả năng mở rộng và mức độ ổn định của plugin qua nhiều phiên bản.
+In the **DEVOPS_BACKSTAGE** module, backend plugins provide foundational capabilities for Software Catalog, TechDocs, Scaffolder, CI/CD integrations, and DevOps tooling. Organizations often need to customize how a plugin performs part of its workflow—for example, adding a release source, selecting a Kubernetes cluster supplier, adding a Catalog processor, or registering a Scaffolder action. An extension point lets a plugin publish a controlled contract so backend modules can plug in additional behavior. The quality of that contract determines the plugin's extensibility and stability across releases.
 
-## 1. Extension point là gì?
+## 1. What Is an Extension Point?
 
-Extension point là một interface do backend plugin công bố để backend module có thể đăng ký hành vi mở rộng. Plugin quyết định những điểm nào có thể tùy chỉnh và những phương thức nào được phép gọi. Module cung cấp implementation theo contract đó.
+An extension point is an interface published by a backend plugin so backend modules can register extending behavior. The plugin decides which points are customizable and which methods may be invoked. Modules provide implementations matching that contract.
 
-Ví dụ:
+Examples:
 
-- Catalog backend công bố extension point để module đăng ký Entity Provider hoặc Processor.
-- Scaffolder backend công bố extension point để module đăng ký custom action.
-- Kubernetes backend có thể công bố extension point để module cung cấp Cluster Supplier.
-- Release backend nội bộ có thể công bố extension point để module thêm provider đọc release từ GitHub, GitLab hoặc hệ thống CI/CD riêng.
+- The Catalog backend exposes extension points for modules to register Entity Providers or Processors.
+- The Scaffolder backend exposes an extension point for modules to register custom actions.
+- The Kubernetes backend can expose an extension point for modules to supply a Cluster Supplier.
+- An internal Release backend can expose an extension point for modules to add providers reading releases from GitHub, GitLab, or a custom CI/CD system.
 
-Extension point có một reference object tương tự service reference, nhưng có khác biệt quan trọng: plugin sở hữu và đăng ký implementation của extension point; extension point không có factory service riêng. Chỉ module mở rộng đúng plugin mới có thể dùng extension point của plugin đó.
+An extension point has a reference object similar to a service reference, with an important difference: the plugin owns and registers the extension point's implementation; an extension point has no separate service factory. Only modules extending the right plugin can use that plugin's extension point.
 
 ```mermaid
 flowchart TB
@@ -51,22 +51,22 @@ flowchart TB
   SERVICE --> API
 ```
 
-Extension point không phải API để hai plugin gọi trực tiếp nhau. Nó là contract mở rộng giữa plugin mục tiêu và các module được cài cùng backend instance. Nếu hai plugin độc lập cần trao đổi dữ liệu, hãy dùng API/service contract phù hợp với kiến trúc backend, thay vì cố dùng extension point làm kênh giao tiếp liên plugin.
+An extension point is not an API for two plugins to call one another directly. It is an extension contract between a target plugin and modules installed in the same backend instance. If two independent plugins need to exchange data, use an API/service contract aligned with the backend architecture rather than forcing an extension point into an inter-plugin communication channel.
 
-## 2. Khi nào dùng cấu hình, service hoặc extension point?
+## 2. When to Use Configuration, Services, or Extension Points
 
-Không phải mọi tùy chỉnh đều cần extension point. Hãy chọn cơ chế đơn giản nhất đáp ứng nhu cầu.
+Not every customization calls for an extension point. Choose the simplest mechanism that satisfies the requirement.
 
-| Cơ chế | Dùng khi | Ví dụ |
+| Mechanism | Use when | Example |
 | --- | --- | --- |
-| Static configuration | Người vận hành chọn giá trị hoặc hành vi trong số các lựa chọn đã biết | Chọn provider github hay gitlab, đặt endpoint, timeout |
-| Service | Nhiều plugin cần dùng chung một khả năng runtime có implementation được inject | Logger, database, discovery, catalog client |
-| Extension point | Plugin cần cho phép module bổ sung implementation bằng code | Thêm nhiều Scaffolder action, Catalog processor, release provider |
-| Backend module | Đóng gói phần mở rộng có thể cài/gỡ độc lập | Module thêm GitHub release provider cho Release plugin |
+| Static configuration | Operators select values or behaviors among known built-in options | Choosing github vs. gitlab provider, setting endpoints, timeouts |
+| Service | Multiple plugins share a runtime capability with an injected implementation | Logger, database, discovery, catalog client |
+| Extension point | Plugin must allow modules to contribute implementations in code | Adding multiple Scaffolder actions, Catalog processors, release providers |
+| Backend module | Packaging an extension that can be installed/removed independently | Module adding a GitHub release provider to the Release plugin |
 
-Tài liệu Backstage khuyến nghị ưu tiên static configuration khi có thể. Cấu hình phù hợp khi plugin chỉ cần lựa chọn giữa những implementation đã được plugin hỗ trợ. Extension point phù hợp khi integrator cần cung cấp implementation tùy chỉnh bằng code mà plugin không thể biết trước.
+Backstage documentation recommends preferring static configuration whenever possible. Configuration fits when the plugin only needs to pick among implementations already built into the plugin. Extension points fit when integrators need to supply custom code implementations that the plugin cannot know ahead of time.
 
-Ví dụ, nếu Release plugin chỉ cần chọn một trong hai provider đã tích hợp sẵn, có thể cấu hình:
+For instance, if the Release plugin only needs to choose between two built-in providers, it can be configured via:
 
 ```yaml
 release:
@@ -76,29 +76,29 @@ release:
     timeout: 10s
 ```
 
-Nếu tổ chức muốn viết provider riêng cho hệ thống release nội bộ, extension point sẽ phù hợp hơn vì plugin cần nhận một object implementation từ module.
+If an organization wants to write its own provider for an internal release system, an extension point is more suitable because the plugin needs to receive an implementation object from a module.
 
-## 3. Những nguyên tắc thiết kế contract ổn định
+## 3. Principles for Designing a Stable Contract
 
-Extension point là public API. Khi module bên ngoài đã phụ thuộc vào interface, thay đổi method hoặc type có thể làm hỏng nhiều package cùng lúc. Hãy thiết kế contract với những nguyên tắc sau.
+An extension point is a public API. Once external modules depend on the interface, changing a method or type can break many packages at once. Design contracts using the following principles.
 
-### Một interface, một trách nhiệm rõ ràng
+### One interface, one clear responsibility
 
-Đặt tên theo khả năng mà plugin cho phép mở rộng, không theo class implementation nội bộ. Ví dụ **ReleaseProvidersExtensionPoint** diễn đạt đúng mục tiêu; **ReleaseBackendInternals** không nói rõ module được phép làm gì.
+Name it after the capability the plugin opens for extension, not after an internal implementation class. For example, **ReleaseProvidersExtensionPoint** clearly conveys intent; **ReleaseBackendInternals** fails to clarify what modules are allowed to do.
 
-Nên công bố nhiều extension point nhỏ khi các nhóm tùy chỉnh có vòng đời khác nhau, thay vì một interface lớn chứa nhiều method không liên quan. Ví dụ có thể tách:
+Expose multiple small extension points when customization groups have distinct lifecycles, rather than one large interface mixing unrelated methods. For example, you might split:
 
-- `release.providers`: đăng ký nguồn release.
-- `release.enrichers`: bổ sung metadata cho release.
-- `release.retention`: tùy chỉnh chính sách giữ lịch sử.
+- `release.providers`: registering release sources.
+- `release.enrichers`: enriching release metadata.
+- `release.retention`: customizing history retention policies.
 
-Không tạo extension point chỉ để bọc một method nội bộ mà không có nhu cầu mở rộng thực tế. Mỗi public contract đều tạo trách nhiệm tương thích lâu dài.
+Do not create an extension point merely to wrap an internal method without an actual extensibility need. Every public contract incurs long-term compatibility obligations.
 
-### Chỉ công bố kiểu dữ liệu cần thiết
+### Expose only the necessary data types
 
-Contract nên sử dụng interface và DTO ổn định. Tránh export Knex client, database table model, Express router, class nội bộ hoặc dependency container của plugin. Những chi tiết đó buộc module hiểu implementation và làm plugin khó thay đổi.
+Contracts should use stable interfaces and DTOs. Avoid exporting a Knex client, database table model, Express router, internal class, or the plugin's dependency container. Those details couple modules to implementation choices and make the plugin hard to evolve.
 
-Ví dụ contract phù hợp:
+Example of a suitable contract:
 
 ```ts
 export interface ReleaseSummary {
@@ -117,15 +117,15 @@ export interface ReleaseProvider {
 }
 ```
 
-`ReleaseSummary` là DTO mà plugin có thể duy trì qua nhiều implementation. `ReleaseProvider` mô tả đúng hành vi mà module cần cung cấp. Module không cần biết provider dùng REST, GraphQL, database hay SDK nào.
+`ReleaseSummary` is a DTO the plugin can maintain across many implementations. `ReleaseProvider` describes the exact behavior a module must supply. The module does not need to know whether the plugin uses REST, GraphQL, a database, or a specific SDK.
 
-Trong ví dụ này, `initialize` là hook tùy chọn để provider mở kết nối hoặc kiểm tra cấu hình lúc backend khởi động. Plugin phải gọi hook này nếu provider cần khởi tạo và chỉ phục vụ request sau khi bước đó hoàn tất; `getLatestRelease` được gọi khi có truy vấn. Nếu provider giữ tài nguyên, contract cũng cần quy định cách plugin đóng chúng khi shutdown.
+In this example, `initialize` is an optional hook for the provider to open connections or validate config at backend startup. The plugin must invoke this hook if the provider requires initialization and only serve requests after it completes; `getLatestRelease` is called during queries. If providers hold resources, the contract must also specify how the plugin closes them on shutdown.
 
-### Dùng options object khi contract có thể mở rộng
+### Use options objects when the contract may grow
 
-Nếu một method cần nhiều tham số, ưu tiên options object thay vì danh sách positional arguments:
+If a method needs multiple parameters, prefer an options object over a list of positional arguments:
 
-Đây là biến thể thay thế chữ ký method ở ví dụ trước; không khai báo hai interface trùng tên trong cùng một package.
+This is an alternative variant replacing the method signature in the previous example; do not declare two interfaces with the same name in the same package.
 
 ```ts
 export interface ReleaseQueryOptions {
@@ -143,39 +143,39 @@ export interface ReleaseProvider {
 }
 ```
 
-Options object giúp bổ sung thuộc tính tùy chọn về sau dễ hơn. Dù vậy, không nên thêm một trường mới rồi âm thầm thay đổi ý nghĩa của trường cũ. Ghi rõ default, nullability, đơn vị thời gian, thứ tự ưu tiên và cách xử lý giá trị không hợp lệ.
+Options objects make it easier to add optional properties later. Even so, never add a new field and silently alter the meaning of an existing one. Document defaults, nullability, time units, precedence rules, and handling of invalid values.
 
-### Quy định rõ hành vi khi lỗi
+### Define error behavior explicitly
 
-Contract cần mô tả:
+The contract should specify:
 
-- Method có thể trả `undefined` khi không tìm thấy dữ liệu hay phải ném lỗi.
-- Lỗi xác thực, lỗi mạng và lỗi dữ liệu được phân biệt như thế nào.
-- Provider có được gọi đồng thời không.
-- Plugin có timeout hoặc retry hay để provider tự xử lý.
-- Kết quả có được cache không và cache key dựa trên dữ liệu nào.
-- Nhiều request có thể gọi provider đồng thời hay không và implementation cần bảo đảm reentrant/concurrency-safe ở mức nào.
+- Whether a method returns `undefined` when data is missing or throws an error.
+- How authentication errors, network errors, and data errors are distinguished.
+- Whether providers can be invoked concurrently.
+- Whether the plugin enforces timeouts or retries, or delegates them to the provider.
+- Whether results are cached and what data forms the cache key.
+- Whether concurrent requests can call the provider simultaneously and what level of reentrancy/concurrency safety the implementation must guarantee.
 
-Không bắt module phụ thuộc vào message lỗi nội bộ hoặc tên class private. Dùng error type/code công khai nếu caller cần xử lý theo loại lỗi.
+Never force modules to depend on internal error message strings or private class names. Use public error types/codes if callers must branch on error categories.
 
-### Đặt giới hạn và ownership rõ ràng
+### Establish clear boundaries and ownership
 
-Contract nên nêu ai chịu trách nhiệm:
+The contract should state who is responsible for:
 
-- Validate ID và loại bỏ duplicate registration.
-- Đóng kết nối hoặc giải phóng tài nguyên của provider.
-- Timeout, retry và cancellation.
-- Logging và metric.
-- Quyền truy cập dữ liệu.
-- Thứ tự ưu tiên nếu có nhiều implementation.
+- Validating IDs and rejecting duplicate registrations.
+- Closing provider connections or releasing resources.
+- Timeouts, retries, and cancellation.
+- Logging and metrics.
+- Data access permissions.
+- Precedence ordering if multiple implementations exist.
 
-Nếu plugin quản lý vòng đời provider, module chỉ đăng ký implementation; plugin chịu trách nhiệm gọi và đóng provider theo contract đã công bố. Không để cả hai phía cùng giả định bên kia sẽ đóng tài nguyên.
+If the plugin manages the provider lifecycle, the module only registers the implementation; the plugin is responsible for invoking and closing the provider per the published contract. Never leave both sides assuming the other will close resources.
 
-## 4. Đặt extension point trong node library package
+## 4. Placing the Extension Point in a Node Library Package
 
-Plugin extension point nên được export từ node library package, ví dụ `@backstage/plugin-catalog-node`. Điều này cho phép module phụ thuộc vào contract mà không cần phụ thuộc trực tiếp backend plugin package. Cách tổ chức này giảm nguy cơ kéo trùng plugin package và giúp public API được phát triển độc lập với implementation.
+A plugin's extension point should be exported from a node library package, such as `@backstage/plugin-catalog-node`. This allows modules to depend on the contract without depending directly on the backend plugin package. This structure reduces the chance of pulling in duplicate plugin packages and lets the public API evolve separately from the implementation.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 plugins/
@@ -192,9 +192,9 @@ plugins/
         └── module.ts
 ```
 
-`release-node` chứa contract công khai. Backend plugin và module cùng import package node này. Module không cần import `release-backend` để lấy type hoặc extension point.
+`release-node` holds the public contract. Both the backend plugin and modules import this node package. Modules never need to import `release-backend` to access types or extension points.
 
-### Định nghĩa extension point
+### Defining the extension point
 
 File `release-node/src/extensionPoints.ts`:
 
@@ -231,7 +231,7 @@ export interface ReleaseProvider {
 }
 ```
 
-Export public API qua entry point:
+Export the public API via the entry point:
 
 ```ts
 export {
@@ -245,13 +245,13 @@ export type {
 } from './types';
 ```
 
-Tên extension point ID cần ổn định, duy nhất trong phạm vi plugin và phản ánh chức năng, ví dụ `release.providers`. Tránh đặt ID theo tên module đầu tiên vì nhiều module khác nhau có thể cùng sử dụng contract.
+The extension point ID must be stable, unique within the plugin scope, and reflect the capability—for example, `release.providers`. Avoid naming the ID after the first module since multiple different modules may share the contract.
 
-## 5. Đăng ký extension point trong backend plugin
+## 5. Registering the Extension Point in the Backend Plugin
 
-Plugin phải đăng ký implementation cho extension point trong callback `register` bằng `env.registerExtensionPoint`. Plugin thường lưu các implementation được module thêm vào một collection, sau đó sử dụng collection trong `init`.
+The plugin must register the extension point implementation inside the `register` callback using `env.registerExtensionPoint`. Plugins typically store module-contributed implementations in a collection and consume that collection during `init`.
 
-Ví dụ:
+Example:
 
 ```ts
 import {
@@ -293,7 +293,7 @@ export const releasePlugin = createBackendPlugin({
           logger,
         );
 
-        // Đăng ký releaseService với router hoặc service nội bộ của plugin.
+        // Register releaseService with the plugin's router or internal services.
       },
     });
   },
@@ -302,21 +302,21 @@ export const releasePlugin = createBackendPlugin({
 export default releasePlugin;
 ```
 
-Một số điểm quan trọng:
+Key points:
 
-1. Extension point được đăng ký trong `register`, trước khi plugin khởi tạo.
-2. `addProvider` validate duplicate ID ngay lúc module đăng ký.
-3. Plugin đọc danh sách provider trong `init`, sau khi module đã đăng ký xong.
-4. Plugin chỉ làm việc với interface `ReleaseProvider`, không cần biết class cụ thể của module.
-5. `ReleaseService` là implementation nội bộ; không export class này như một phần của extension contract nếu module không cần dùng.
+1. The extension point is registered in `register`, before plugin initialization.
+2. `addProvider` validates duplicate IDs immediately when a module registers.
+3. The plugin reads the provider list in `init`, after modules finish registering.
+4. The plugin interacts solely with the `ReleaseProvider` interface, unaware of specific module classes.
+5. `ReleaseService` is an internal implementation; do not export this class as part of the extension contract unless modules need to use it.
 
-Trong ví dụ này, plugin quản lý Map và chịu trách nhiệm sử dụng provider. Nếu provider cần khởi tạo bất đồng bộ, contract phải chỉ rõ bước khởi tạo và plugin cần đợi hoàn tất trước khi phục vụ request.
+In this example, the plugin manages the Map and takes responsibility for using providers. If providers require asynchronous initialization, the contract must define that step and the plugin must wait for completion before serving requests.
 
-## 6. Viết backend module sử dụng extension point
+## 6. Writing a Backend Module Using the Extension Point
 
-Module khai báo plugin đích bằng `pluginId`, có `moduleId` riêng và khai báo extension point trong dependency của `registerInit`.
+A module declares the target plugin via `pluginId`, defines its own `moduleId`, and declares the extension point in `registerInit` dependencies.
 
-Ví dụ module cung cấp release từ GitHub:
+Example module supplying releases from GitHub:
 
 ```ts
 import {
@@ -351,15 +351,15 @@ export default createBackendModule({
 });
 ```
 
-Module này:
+This module:
 
-- Chỉ mở rộng plugin `release`.
-- Import extension point và type từ node library package.
-- Tạo implementation `GitHubReleaseProvider`.
-- Đăng ký provider qua `release.addProvider`.
-- Không truy cập Map hoặc class nội bộ của Release plugin.
+- Extends only the `release` plugin.
+- Imports the extension point and types from the node library package.
+- Creates the `GitHubReleaseProvider` implementation.
+- Registers the provider via `release.addProvider`.
+- Never accesses the Release plugin's internal Map or classes.
 
-Trong backend app, cài plugin và module cạnh nhau:
+In the backend app, install the plugin and module side by side:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -372,13 +372,13 @@ backend.add(import('@internal/plugin-release-backend-module-github'));
 backend.start();
 ```
 
-Module phải được cài trong cùng backend instance với plugin mục tiêu. Một module chỉ mở rộng một plugin; module có thể dùng nhiều extension point do plugin đó công bố. Module không phải cơ chế để một package mở rộng tùy ý nhiều backend plugin khác nhau.
+The module must be installed in the same backend instance as the target plugin. A module extends only one plugin; a module may use multiple extension points published by that plugin. A module is not a mechanism for a single package to arbitrarily extend multiple distinct backend plugins.
 
-## 7. Thứ tự khởi tạo và giới hạn vòng đời
+## 7. Initialization Order and Lifecycle Limits
 
-Backend system khởi tạo tất cả module của một plugin trước khi gọi `init` của plugin đó. Các promise mà module trả về trong `init` phải hoàn tất trước khi plugin bắt đầu `init`. Vì vậy, plugin có thể đọc collection được module đăng ký khi bắt đầu `init`.
+The backend system initializes all modules of a plugin before calling `init` on that plugin. Promises returned by modules in `init` must resolve before the plugin begins `init`. Therefore, the plugin can read collections populated by modules as soon as its `init` starts.
 
-Thứ tự tổng quát:
+Overall sequence:
 
 ```mermaid
 sequenceDiagram
@@ -396,41 +396,41 @@ sequenceDiagram
   Plugin-->>Backend: init promise resolved
 ```
 
-Sau khi `init` của module đã hoàn tất, module không thể tiếp tục gọi extension point để thay đổi cấu hình khởi tạo. Đây là lý do `addProvider` thường dùng để đăng ký implementation trong startup phase, không phải để cập nhật provider động theo từng HTTP request.
+Once a module's `init` completes, the module cannot continue calling the extension point to alter startup configuration. This is why `addProvider` is meant for registering implementations during the startup phase, not for dynamically updating providers per HTTP request.
 
-Nếu cần thay đổi implementation khi backend đang chạy, hãy thiết kế runtime service/API riêng với semantics rõ ràng, concurrency control và lifecycle. Đừng giữ extension point như một registry tùy tiện cho phép thay đổi vô hạn sau startup.
+If implementations need to change while the backend is running, design a dedicated runtime service/API with clear semantics, concurrency control, and lifecycle management. Do not treat an extension point as an arbitrary registry open to unbounded post-startup mutation.
 
-### Phân biệt registration với runtime invocation
+### Distinguishing registration from runtime invocation
 
-Extension point thường nhận implementation trong giai đoạn khởi tạo. Plugin sau đó gọi method của provider khi có request:
+An extension point typically accepts implementations during initialization. The plugin then invokes provider methods on incoming requests:
 
-- Startup: module đăng ký provider.
-- Plugin init: plugin xác nhận danh sách provider và tạo service.
-- Runtime: service gọi `getLatestRelease(entityRef)`.
-- Shutdown: plugin giải phóng tài nguyên nếu contract có quy định provider cần cleanup.
+- Startup: module registers the provider.
+- Plugin init: plugin validates the provider list and constructs the service.
+- Runtime: service calls `getLatestRelease(entityRef)`.
+- Shutdown: plugin releases resources if the contract requires provider cleanup.
 
-Tách hai giai đoạn này giúp contract dễ kiểm thử và tránh module tự sửa cấu trúc plugin trong lúc request đang chạy.
+Separating these two phases makes the contract easier to test and prevents modules from mutating plugin structure while requests are in flight.
 
-## 8. Chọn mô hình nhiều module bổ sung hay một module thay thế
+## 8. Choosing Append-Only Multi-Module vs. Single-Override Models
 
-Backstage extension point thường phù hợp với hai mô hình.
+Backstage extension points generally fit two patterns.
 
-### Mô hình append-only: nhiều module có thể bổ sung
+### Append-only model: multiple modules can contribute
 
-Ví dụ Scaffolder cho phép nhiều module đăng ký action. Extension point có method `addAction(action)`. Plugin lưu actions trong Map và từ chối ID trùng.
+For example, Scaffolder allows multiple modules to register actions. The extension point provides `addAction(action)`. The plugin stores actions in a Map and rejects duplicate IDs.
 
-Ưu điểm:
+Benefits:
 
-- Có thể cài nhiều module độc lập.
-- Gỡ một module thì các implementation của module đó không còn được đăng ký ở lần khởi động tiếp theo.
-- Không cần API `removeAction` chỉ để dọn registry trong runtime.
-- Plugin có thể validate uniqueness ngay lúc startup.
+- Multiple independent modules can be installed.
+- Removing a module removes its implementations on the next startup.
+- No `removeAction` API is needed just to clean up the registry at runtime.
+- The plugin can validate uniqueness at startup.
 
-Đây là mô hình phù hợp cho provider, processor, action, validator hoặc handler có thể tồn tại song song.
+This pattern fits providers, processors, actions, validators, or handlers that can coexist.
 
-### Mô hình singleton: một module thay thế hành vi mặc định
+### Singleton model: one module replaces default behavior
 
-Nếu plugin chỉ nên có một task runner, scheduler hoặc policy implementation, dùng setter như `setTaskRunner`. Plugin từ chối nếu có nhiều module cùng đăng ký:
+If a plugin should only have one task runner, scheduler, or policy implementation, use a setter such as `setTaskRunner`. The plugin rejects registration if multiple modules attempt to configure it:
 
 ```ts
 export interface TaskRunnerExtensionPoint {
@@ -449,25 +449,25 @@ const implementation: TaskRunnerExtensionPoint = {
 };
 ```
 
-Mô hình này rõ ràng hơn việc âm thầm chọn implementation cuối cùng hoặc phụ thuộc thứ tự module. Nếu không có module nào cài, plugin có thể dùng implementation mặc định.
+This is clearer than silently picking the last implementation or depending on module registration order. If no module is installed, the plugin can fall back to a default implementation.
 
-### Chọn mô hình theo nghiệp vụ
+### Choosing a model by business requirement
 
-| Câu hỏi | Mô hình phù hợp |
+| Question | Suitable model |
 | --- | --- |
-| Có thể cài nhiều provider cùng lúc không? | Append-only |
-| Mỗi module bổ sung một handler có ID riêng? | Append-only |
-| Chỉ cho phép một implementation thay thế mặc định? | Singleton setter |
-| Có cần ưu tiên hoặc fallback giữa nhiều provider? | Append-only, kèm quy tắc priority rõ ràng |
-| Có cần remove/replace trong runtime? | Cần runtime management API riêng, không chỉ extension point startup |
+| Can multiple providers be installed simultaneously? | Append-only |
+| Does each module contribute a handler with a distinct ID? | Append-only |
+| Should only one implementation override the default? | Singleton setter |
+| Are priority or fallback rules needed across multiple providers? | Append-only, with explicit priority rules |
+| Is runtime removal/replacement needed? | Dedicated runtime management API, not just a startup extension point |
 
-## 9. Factory-based extension point và lỗi khởi động
+## 9. Factory-Based Extension Points and Startup Failures
 
-Ở cách đăng ký đơn giản, plugin cung cấp một implementation chung cho extension point. Trong một số tình huống, plugin muốn gắn lỗi startup với đúng module cung cấp implementation, thay vì chỉ báo plugin mục tiêu không khởi động được.
+In simple registration, the plugin provides one shared implementation of the extension point. In some scenarios, a plugin wants to attribute startup errors to the specific module supplying an implementation rather than failing the target plugin without attribution.
 
-Backstage hỗ trợ factory-based registration. Factory nhận `ExtensionPointFactoryContext` và tạo implementation riêng cho từng module. Context cung cấp `reportModuleStartupFailure` để plugin báo lỗi thuộc module cụ thể.
+Backstage supports factory-based registration. The factory receives `ExtensionPointFactoryContext` and creates a per-module implementation. The context provides `reportModuleStartupFailure` so the plugin can report failures scoped to a specific module.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```ts
 import type { ExtensionPointFactoryContext } from '@backstage/backend-plugin-api';
@@ -489,7 +489,7 @@ env.registerExtensionPoint({
 });
 ```
 
-Khi plugin khởi tạo provider:
+When the plugin initializes providers:
 
 ```ts
 for (const { provider, context } of providers) {
@@ -503,163 +503,163 @@ for (const { provider, context } of providers) {
 }
 ```
 
-Trong implementation thực tế, hãy giữ nguyên nguyên nhân gốc của lỗi khi wrap error, ví dụ dùng `ForwardedError` từ `@backstage/errors`. Factory-based registration hữu ích khi từng module cần được nhận diện riêng trong log/trạng thái startup. Nếu không cần phân biệt nguồn lỗi, cách đăng ký trực tiếp đơn giản hơn.
+In real implementations, preserve the root cause when wrapping errors, such as using `ForwardedError` from `@backstage/errors`. Factory-based registration is valuable when individual modules must be identifiable in startup logs/status. If attributing error origin is unnecessary, direct registration is simpler.
 
-Không bắt mọi extension point phải dùng factory. Chỉ dùng khi việc quy lỗi và cách cô lập startup failure mang lại giá trị vận hành cụ thể.
+Do not force every extension point to use a factory. Use it only when error attribution and isolated startup failure handling deliver concrete operational value.
 
-## 10. Quản lý phiên bản và thay đổi contract
+## 10. Versioning and Evolving the Contract
 
-Extension point là public API và phải có chiến lược versioning. Một khi module bên ngoài đã triển khai interface, thay đổi bắt buộc có thể làm build hoặc runtime của module bị lỗi.
+An extension point is a public API and requires a versioning strategy. Once external modules implement an interface, breaking changes can break builds or runtimes across those modules.
 
-### Những thay đổi thường có thể bổ sung an toàn
+### Changes that are typically safe additions
 
-Tùy cách contract được định nghĩa và cách caller sử dụng, các thay đổi sau thường ít rủi ro hơn:
+Depending on how the contract is defined and used by callers, the following changes are generally lower risk:
 
-- Thêm một extension point mới độc lập.
-- Thêm một trường optional vào options object, có default hợp lý.
-- Thêm một DTO response mới mà caller cũ không cần sử dụng.
-- Thêm method mới vào một interface phụ không bắt buộc với implementation cũ.
+- Adding a new, independent extension point.
+- Adding an optional field to an options object with sensible defaults.
+- Adding a new response DTO field that older callers do not need to consume.
+- Adding a new optional method to an interface not required on older implementations.
 
-Tuy nhiên, ngay cả thay đổi additive cũng cần kiểm tra TypeScript structural typing, runtime validation và cách caller destructure object. Không coi mọi thay đổi “thêm vào” đều tự động tương thích.
+Even so, additive changes must still be checked against TypeScript structural typing, runtime validation, and how callers destructure objects. Never assume every "additive" change is automatically compatible.
 
-### Những thay đổi có nguy cơ breaking
+### Changes that risk breaking compatibility
 
-- Đổi tên hoặc xóa method.
-- Thay đổi tham số bắt buộc hoặc kiểu trả về.
-- Thay đổi semantics của method mà không đổi tên.
-- Đổi ID extension point đã được module sử dụng.
-- Thêm method bắt buộc vào interface mà module bên ngoài phải implement.
-- Đổi thứ tự hoặc quy tắc lựa chọn provider.
-- Thay đổi vòng đời, thời điểm gọi hoặc trách nhiệm cleanup.
+- Renaming or deleting a method.
+- Changing required parameters or return types.
+- Changing method semantics without changing its name.
+- Changing an extension point ID already used by modules.
+- Adding a required method to an interface that external modules must implement.
+- Changing provider ordering or selection rules.
+- Changing lifecycle, invocation timing, or cleanup responsibilities.
 
-### Chiến lược khi cần thay đổi breaking
+### Strategy when a breaking change is necessary
 
-Backstage khuyến nghị deprecate extension point cũ và tạo extension point mới với tên/ID khác. Có thể dùng version suffix như `releaseProvidersV2ExtensionPoint`.
+Backstage recommends deprecating the old extension point and creating a new one with a distinct name/ID. You can use a version suffix like `releaseProvidersV2ExtensionPoint`.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Giữ extension point V1 và đánh dấu deprecated trong public API.
-2. Tạo V2 với contract mới, không thay đổi semantics của V1.
-3. Cho plugin hỗ trợ V1 và V2 trong một giai đoạn chuyển tiếp nếu có thể.
-4. Cập nhật module nội bộ và hướng dẫn module bên ngoài chuyển sang V2.
-5. Ghi migration guide, changelog và mốc dự kiến loại bỏ V1.
-6. Chỉ loại bỏ V1 trong release có breaking change theo chính sách versioning.
+1. Keep the V1 extension point and mark it deprecated in the public API.
+2. Create V2 with the new contract without altering V1 semantics.
+3. Have the plugin support both V1 and V2 during a transition period if feasible.
+4. Update internal modules and guide external modules toward V2.
+5. Publish a migration guide, changelog, and target removal timeline for V1.
+6. Remove V1 only in a breaking-change release per your versioning policy.
 
-Không sửa âm thầm interface V1 rồi kỳ vọng các module sẽ tự cập nhật.
+Never silently alter the V1 interface and expect modules to update themselves.
 
-## 11. Public API package và tài liệu contract
+## 11. Public API Packages and Contract Documentation
 
-Để extension point có thể được dùng an toàn bởi module độc lập, cần quản lý public exports như một API package.
+To allow independent modules to consume an extension point safely, manage public exports like an API package.
 
-Khuyến nghị:
+Recommendations:
 
-- Export extension point và type công khai từ node library package.
-- Dùng release stage public/alpha phù hợp với độ ổn định của API.
-- Không export implementation class, internal registry hoặc database model nếu module không cần.
-- Dùng API reports của Backstage để theo dõi thay đổi public API nếu package có cấu hình này.
-- Ghi rõ mục đích extension point, lifecycle, duplicate behavior, error behavior và ví dụ module.
-- Giữ dependency của node package nhẹ; không kéo toàn bộ backend plugin vào module.
-- Đồng bộ version package node library với plugin package theo release policy của workspace.
+- Export extension points and public types from the node library package.
+- Use public/alpha release stages appropriate to API maturity.
+- Do not export internal implementation classes, internal registries, or database models unless modules need them.
+- Use Backstage API reports to track public API changes if the package is configured for them.
+- Clearly document the extension point's purpose, lifecycle, duplicate handling, error behavior, and module examples.
+- Keep the node package's dependencies lightweight; do not pull the entire backend plugin into modules.
+- Align node library package versions with plugin packages per workspace release policies.
 
-Một module nên phụ thuộc vào node library package của plugin đích, ví dụ `@backstage/plugin-catalog-node`, thay vì import extension point từ `@backstage/plugin-catalog-backend`. Điều này tránh module có dependency trực tiếp vào implementation package và giảm nguy cơ cài trùng plugin.
+A module should depend on the target plugin's node library package, such as `@backstage/plugin-catalog-node`, rather than importing extension points from `@backstage/plugin-catalog-backend`. This keeps modules decoupled from the implementation package and lowers the risk of duplicate plugin installations.
 
-## 12. Kiểm thử extension point và module
+## 12. Testing Extension Points and Modules
 
-Contract cần được kiểm thử ở ba lớp:
+Contracts should be tested at three layers:
 
-| Lớp test | Mục tiêu |
+| Test layer | Goal |
 | --- | --- |
-| Type/API test | Module có thể import public contract và implement interface |
-| Plugin unit test | Plugin đăng ký extension point, validate duplicate và dùng implementation đúng |
-| Integration test | Backend cài plugin cùng module, startup đúng thứ tự và request dùng provider đã đăng ký |
+| Type/API test | Module can import the public contract and implement the interface |
+| Plugin unit test | Plugin registers the extension point, validates duplicates, and uses implementations properly |
+| Integration test | Backend installs plugin and module together, initializes in the right order, and requests use registered providers |
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-- Không cài module nào: plugin dùng default hoặc trả trạng thái “chưa cấu hình” theo thiết kế.
-- Cài một module: provider được gọi và kết quả đúng.
-- Cài nhiều module: tất cả provider được đăng ký hoặc singleton guard từ chối module thứ hai.
-- Hai module đăng ký trùng ID: startup thất bại với thông báo rõ.
-- Module init lỗi: lỗi được báo đúng module, đặc biệt khi dùng factory-based extension point.
-- Provider trả `undefined`, timeout hoặc lỗi upstream: plugin xử lý theo contract.
-- Module và plugin package lệch version: build/test phát hiện incompatibility.
-- Plugin shutdown: tài nguyên provider được giải phóng đúng nếu contract yêu cầu.
+- No modules installed: plugin uses defaults or reports an "unconfigured" state by design.
+- One module installed: provider is called and returns expected results.
+- Multiple modules installed: all providers register, or singleton guard rejects the second module.
+- Two modules register duplicate IDs: startup fails with a clear message.
+- Module init fails: failure is attributed to the right module, especially with factory-based extension points.
+- Provider returns `undefined`, times out, or hits upstream error: plugin handles it per contract.
+- Module and plugin packages have version skew: build/tests catch incompatibilities.
+- Plugin shutdown: provider resources are properly released if required by the contract.
 
-Backstage có backend test utilities trong `@backstage/backend-test-utils` để tạo backend test, mock services và kiểm thử HTTP endpoints. Có thể dùng chúng để cài plugin và module trong cùng backend test instance thay vì chỉ gọi method của provider trực tiếp.
+Backstage provides backend test utilities in `@backstage/backend-test-utils` to spin up test backends, mock services, and test HTTP endpoints. Use them to install plugins and modules together in a test backend instance rather than only calling provider methods directly.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Module báo không tìm thấy extension point | Sai pluginId, import nhầm node package hoặc plugin mục tiêu chưa được cài | Kiểm tra pluginId, package export và backend registration |
-| Module không được gọi | Module không được thêm vào backend hoặc không cùng backend instance | Kiểm tra backend.add và deployment topology |
-| Extension point không có implementation | Plugin chưa gọi env.registerExtensionPoint | Kiểm tra callback register của plugin |
-| Plugin init không thấy provider | Module chưa đăng ký xong hoặc init không await công việc cần thiết | Kiểm tra module init promise và thứ tự startup |
-| Duplicate provider ID | Hai module đăng ký cùng ID | Đổi ID hoặc định nghĩa rõ ownership |
-| Module import backend plugin trực tiếp | Package dependency sai tầng | Chuyển contract sang node library package |
-| TypeScript báo interface mismatch | Public contract thay đổi hoặc package version lệch | Kiểm tra API report, changelog và version |
-| Startup plugin thất bại dù một module lỗi | Lỗi module bị quy về plugin hoặc không dùng factory context | Cân nhắc factory-based extension point và report module startup failure |
-| Module tiếp tục gọi extension point sau startup | Nhầm registration API với runtime API | Chuyển phần thay đổi động sang service/API riêng |
-| Thêm method mới làm module cũ không build | Thay đổi interface bắt buộc là breaking | Dùng optional method hoặc tạo V2 contract |
+| Module reports extension point not found | Wrong pluginId, wrong node package import, or target plugin not installed | Check pluginId, package exports, and backend registration |
+| Module is never called | Module not added to backend or not in the same backend instance | Check backend.add and deployment topology |
+| Extension point has no implementation | Plugin forgot to call env.registerExtensionPoint | Inspect the plugin's register callback |
+| Plugin init does not see provider | Module did not finish registering or init did not await async work | Inspect module init promise and startup sequence |
+| Duplicate provider ID | Two modules register the same ID | Change ID or clarify ownership |
+| Module directly imports backend plugin | Wrong package dependency layer | Move the contract to the node library package |
+| TypeScript reports interface mismatch | Public contract changed or package version mismatch | Check API reports, changelog, and versions |
+| Plugin startup fails due to one bad module | Module error attributed to plugin or factory context unused | Consider factory-based extension point and module startup failure reporting |
+| Module keeps calling extension point post-startup | Confusing registration API with runtime API | Move dynamic updates to a dedicated service/API |
+| Adding a new method breaks older module builds | Adding a required interface method is breaking | Make the method optional or introduce a V2 contract |
 
-## 14. Checklist thiết kế extension point
+## 14. Extension Point Design Checklist
 
-- [ ] Đã xác nhận nhu cầu không thể giải quyết đơn giản bằng static configuration.
-- [ ] Extension point chỉ mở rộng một trách nhiệm rõ ràng.
-- [ ] Interface và DTO không lộ implementation nội bộ.
-- [ ] Extension point được export từ node library package.
-- [ ] ID có namespace theo plugin và ổn định.
-- [ ] Quy định rõ append-only hay singleton setter.
-- [ ] Có xử lý duplicate ID và xung đột registration.
-- [ ] Contract mô tả lifecycle, error, timeout, concurrency và cleanup.
-- [ ] Plugin đăng ký extension point trong register.
-- [ ] Module dùng đúng pluginId, moduleId và cùng backend instance.
-- [ ] Module import node library, không import trực tiếp backend plugin package.
-- [ ] Plugin đọc registry sau khi module init hoàn tất.
-- [ ] Có factory-based failure reporting nếu cần quy lỗi theo module.
-- [ ] Có API report/changelog và chiến lược deprecation/V2.
-- [ ] Có unit test, type test và integration test cho các trường hợp registration.
+- [ ] Confirmed the requirement cannot be solved simply via static configuration.
+- [ ] Extension point extends a single clear responsibility.
+- [ ] Interfaces and DTOs do not leak internal implementations.
+- [ ] Extension point is exported from a node library package.
+- [ ] ID is namespaced by plugin and stable.
+- [ ] Append-only vs. singleton setter semantics clearly defined.
+- [ ] Duplicate IDs and registration conflicts are handled.
+- [ ] Contract documents lifecycle, errors, timeouts, concurrency, and cleanup.
+- [ ] Plugin registers the extension point inside register.
+- [ ] Module uses matching pluginId, unique moduleId, and the same backend instance.
+- [ ] Module imports the node library, never the backend plugin package directly.
+- [ ] Plugin reads the registry only after module init completes.
+- [ ] Factory-based failure reporting is used if errors must be attributed per module.
+- [ ] API report/changelog and deprecation/V2 strategy are in place.
+- [ ] Unit, type, and integration tests cover registration scenarios.
 
-## 15. Bài thực hành
+## 15. Hands-on Practice
 
-**Bối cảnh:** nhóm Platform phát triển release-backend. Portal cần hỗ trợ nhiều hệ thống phát hành khác nhau: GitHub Releases, GitLab Releases và một hệ thống release nội bộ. Nhóm muốn cho phép cài module riêng theo từng provider mà không sửa code của Release plugin.
+**Context:** The Platform team develops release-backend. The portal must support multiple release systems: GitHub Releases, GitLab Releases, and an internal release system. The team wants per-provider modules to be installable without editing the Release plugin's code.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo package release-node chứa ReleaseSummary, ReleaseProvider và releaseProvidersExtensionPoint.
-2. Thiết kế interface provider với ID duy nhất và method lấy release theo entity reference.
-3. Tạo extension point theo mô hình append-only.
-4. Trong Release plugin, đăng ký extension point và lưu provider bằng Map.
-5. Validate duplicate provider ID và xây dựng ReleaseService từ danh sách provider sau module initialization.
-6. Tạo module GitHub và module GitLab, mỗi module import contract từ release-node.
-7. Cài plugin và hai module trong cùng backend instance.
-8. Kiểm thử trường hợp không có provider, một provider, nhiều provider và trùng ID.
-9. Mô phỏng provider lỗi khi khởi tạo; cân nhắc factory-based extension point để quy lỗi về đúng module.
-10. Viết tài liệu public API, quy tắc lifecycle, lỗi và chiến lược tạo V2 khi contract cần breaking change.
+1. Create the release-node package containing ReleaseSummary, ReleaseProvider, and releaseProvidersExtensionPoint.
+2. Design the provider interface with a unique ID and a method fetching releases by entity reference.
+3. Build the extension point using the append-only pattern.
+4. In the Release plugin, register the extension point and store providers in a Map.
+5. Validate duplicate provider IDs and construct ReleaseService from the provider list after module initialization.
+6. Create GitHub and GitLab modules, each importing the contract from release-node.
+7. Install the plugin and both modules in the same backend instance.
+8. Test zero providers, one provider, multiple providers, and duplicate IDs.
+9. Simulate a provider failing during initialization; consider a factory-based extension point to attribute the error to the specific module.
+10. Document the public API, lifecycle rules, error handling, and V2 strategy when breaking changes become necessary.
 
-**Tiêu chí hoàn thành:** module chỉ phụ thuộc node library; plugin sở hữu registry; provider được đăng ký trước plugin init; duplicate ID bị từ chối; runtime dùng interface công khai; lỗi provider được báo rõ; test xác nhận thứ tự khởi tạo và khả năng tương thích.
+**Completion criteria:** modules depend only on the node library; the plugin owns the registry; providers register before plugin init; duplicate IDs are rejected; runtime uses the public interface; provider failures are clearly attributed; tests confirm initialization order and compatibility.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Extension point khác service reference ở điểm nào?
-2. Vì sao extension point của plugin nên được export từ node library package?
-3. Khi nào nên dùng static configuration thay cho extension point?
-4. Vì sao nên có nhiều extension point nhỏ thay vì một interface lớn?
-5. env.registerExtensionPoint được gọi ở giai đoạn nào?
-6. Vì sao plugin có thể đọc danh sách extension trong init?
-7. Backend module phải được cài ở đâu so với plugin mục tiêu?
-8. Khi nào nên dùng append-only và khi nào dùng singleton setter?
-9. Factory-based extension point giải quyết vấn đề vận hành nào?
-10. Nếu cần breaking change, vì sao nên tạo extension point V2 thay vì sửa interface cũ?
+1. How does an extension point differ from a service reference?
+2. Why should a plugin's extension point be exported from a node library package?
+3. When should static configuration be used instead of an extension point?
+4. Why is having multiple small extension points better than one large interface?
+5. At what stage is env.registerExtensionPoint called?
+6. Why can a plugin read registered extensions inside init?
+7. Where must a backend module be installed relative to its target plugin?
+8. When should you use append-only versus a singleton setter?
+9. What operational problem do factory-based extension points solve?
+10. When a breaking change is needed, why create a V2 extension point instead of editing the old interface?
 
-**Gợi ý:** extension point là contract do plugin cung cấp và không có factory service như service reference; node package giúp module không phụ thuộc trực tiếp plugin implementation; cấu hình phù hợp với lựa chọn tĩnh; interface nhỏ dễ duy trì; đăng ký trong callback register; module init hoàn tất trước plugin init; module cùng backend instance và chỉ mở rộng một plugin; append-only cho nhiều implementation, singleton cho một implementation; factory context giúp quy lỗi về module; V2 giữ compatibility cho module cũ.
+**Hints:** an extension point is a plugin-provided contract without a service factory like a service reference; a node package prevents modules from directly depending on the plugin implementation; configuration fits static selections; small interfaces are easier to maintain; registration happens in the register callback; module init completes before plugin init; modules share the same backend instance and extend only one plugin; append-only supports multiple implementations, singleton enforces one; factory context attributes failures to the module; V2 preserves compatibility for existing modules.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/) — định nghĩa, đăng ký, factory-based extension points và nguyên tắc thiết kế contract.
-- [Backstage – Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/) — module initialization order, extension point dependency và package boundary.
-- [Backstage – Backend System](https://backstage.io/docs/backend-system/) — plugin, module, service và backend instance.
-- [Backstage – Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/) — cách tạo plugin/module và sử dụng extension point.
-- [Backstage – Migrating your Backend Plugin](https://backstage.io/docs/backend-system/building-plugins-and-modules/migrating/) — ví dụ mở rộng plugin bằng extension point và module.
-- [Backstage – Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/) — package semver, release stage, deprecation và breaking changes.
+- [Backstage – Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/) — definition, registration, factory-based extension points, and contract design principles.
+- [Backstage – Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/) — module initialization order, extension point dependencies, and package boundaries.
+- [Backstage – Backend System](https://backstage.io/docs/backend-system/) — plugins, modules, services, and backend instances.
+- [Backstage – Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/) — creating plugins/modules and using extension points.
+- [Backstage – Migrating your Backend Plugin](https://backstage.io/docs/backend-system/building-plugins-and-modules/migrating/) — examples of extending plugins with extension points and modules.
+- [Backstage – Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/) — package semver, release stages, deprecations, and breaking changes.
 
-Extension point là public API của plugin. Hãy đối chiếu tài liệu đúng release Backstage, công bố rõ release stage của API và kiểm thử module thực tế trước khi đưa contract vào production.
+Extension points are a plugin's public API. Always check documentation matching your Backstage release, clearly publish the API release stage, and test real modules before promoting contracts to production.

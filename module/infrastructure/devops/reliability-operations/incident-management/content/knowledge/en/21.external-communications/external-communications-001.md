@@ -1,384 +1,384 @@
-# Xác định nhóm người dùng và đối tác cần được thông báo
+# Identifying User Groups and Partners That Need to Be Notified
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **người thực sự bị ảnh hưởng**, **người có khả năng bị ảnh hưởng**, **người cần hành động** và **người có nghĩa vụ phải được thông báo** trong một sự cố dịch vụ.
-2. Phân đoạn người nhận theo **hành trình người dùng, sản phẩm, chức năng, khu vực, tenant, phiên bản, kênh tích hợp và mối quan hệ hợp đồng**; không dùng một tỷ lệ lỗi kỹ thuật để suy trực tiếp số khách hàng.
-3. Kết hợp dấu hiệu từ metrics, tracing, synthetic, dữ liệu nghiệp vụ, hỗ trợ khách hàng và đối tác để lập **bản đồ ảnh hưởng có bằng chứng, thời điểm và độ chắc chắn**.
-4. Chọn nhóm nhận thông báo **trực tiếp, qua status page, qua đầu mối doanh nghiệp/đối tác hoặc qua quy trình chuyên biệt**, đồng thời xác định chủ trì, người phê duyệt, kênh, lịch và khả năng gửi được.
-5. Xử lý các trường hợp **chưa biết chính xác nhóm bị ảnh hưởng**, dữ liệu liên hệ không đầy đủ, sự cố lan rộng, nhiều sản phẩm/đối tác phụ thuộc nhau, dữ liệu nhạy cảm và yêu cầu thông báo theo hợp đồng hoặc pháp luật.
-6. Ghi **audience decision log** để giải thích ai được chọn, ai chưa được chọn, bằng chứng nào, ai có quyền quyết định và khi nào cần đánh giá lại.
-7. Thực hành xây dựng **ma trận đối tượng – tác động – nghĩa vụ – hành động – kênh – owner – mốc cập nhật**, đo mức bao phủ và dùng kết quả để cải tiến runbook truyền thông bên ngoài.
+1. Distinguish between **actually affected users**, **potentially affected users**, **parties that need to take action**, and **parties obligated to be notified** during a service incident.
+2. Segment recipients by **user journey, product, feature, region, tenant, version, integration channel, and contractual relationship**; avoid using a technical error rate to directly infer customer counts.
+3. Combine signals from metrics, tracing, synthetic checks, business data, customer support, and partners to build an **impact map with evidence, timestamps, and certainty levels**.
+4. Select groups to receive notifications **directly, via a status page, through enterprise/partner points of contact, or through specialized processes**, while identifying the lead, approver, channel, schedule, and deliverability.
+5. Handle cases where the **affected group is not yet precisely known**, contact data is incomplete, the incident is spreading, multiple products/partners depend on each other, sensitive data is involved, or contractual/regulatory notification requirements apply.
+6. Record an **audience decision log** explaining who was selected, who was not yet selected, based on what evidence, who holds decision authority, and when to re-evaluate.
+7. Practice building an **audience – impact – obligation – action – channel – owner – update milestone matrix**, measuring coverage, and using results to improve external communications runbooks.
 
-Bài thuộc chương **Truyền thông bên ngoài** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**. Năng lực này bao gồm phát hiện và phân cấp sự cố, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung **xác định đúng người dùng và đối tác cần nhận thông tin**; việc viết nội dung, phê duyệt và phát hành được kết nối với quyết định chọn nhóm nhận chứ không thay thế quy trình công bố của tổ chức.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency. This competency covers incident detection and severity classification, Incident Command organization, investigation, mitigation, and recovery verification; while also developing emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **identifying the right users and partners who need information**; drafting content, approval, and publication connect to audience selection decisions rather than replacing organizational disclosure procedures.
 
-> **Nguyên tắc:** Gửi thông báo đúng nghĩa là **đúng đối tượng, đúng mức chắc chắn, đúng kênh và đúng quyền**. Không im lặng với nhóm chịu ảnh hưởng chỉ vì chưa biết root cause; cũng không lấy danh sách “tất cả khách hàng” làm mặc định khi tác động mới chỉ giới hạn ở một vùng hoặc một luồng. Nghĩa vụ hợp đồng, bảo mật và pháp lý luôn cần được kiểm tra theo quy trình thực tế.
+> **Principle:** Effective notification means **the right audience, the right certainty level, the right channel, and the right authority**. Do not stay silent toward an affected group just because root cause is unknown; nor default to "all customers" when impact is currently limited to one region or flow. Contractual, security, and legal obligations must always be checked against actual procedures.
 
-Các tên hệ thống, mốc thời gian, số liệu, ID và điều khoản trong tình huống bên dưới là **mô phỏng đào tạo**, không phải dữ kiện khách hàng thật hay ngưỡng thông báo bắt buộc áp dụng cho mọi doanh nghiệp.
+System names, timestamps, metrics, IDs, and clauses in the scenarios below are **training simulations**, not real customer data or mandatory notification thresholds applicable to every organization.
 
 ---
 
-## 1. Vì sao chọn người nhận là một quyết định Incident Command?
+## 1. Why Is Selecting Recipients an Incident Command Decision?
 
-Trong sự cố, đội kỹ thuật thường có đủ công cụ để biết một API đang lỗi nhưng **chưa chắc biết ai cần được thông báo**. Ví dụ Checkout APAC tăng timeout; API được sử dụng bởi ứng dụng web, ứng dụng di động, đối tác tích hợp và một số doanh nghiệp lớn. Một lỗi tại endpoint có thể có nhiều hậu quả:
+During an incident, engineering teams often have enough tooling to know an API is failing, but **not necessarily who needs to be notified**. For example, Checkout APAC experiences increased timeouts; the API is used by web applications, mobile apps, integration partners, and several large enterprise customers. A single endpoint failure can have multiple consequences:
 
-- Người mua trực tiếp thấy thanh toán không hoàn tất, không biết có nên thử lại.
-- Merchant hoặc tenant doanh nghiệp thấy đơn hàng bị kẹt và cần cập nhật đội vận hành của họ.
-- Đối tác API có cơ chế retry và có thể tạo giao dịch lặp nếu nhận hướng dẫn sai.
-- Đối tác thanh toán là **bên tham gia khắc phục**, không nhất thiết là khách hàng bị ảnh hưởng.
-- Account manager hoặc bộ phận hỗ trợ có nghĩa vụ cung cấp thông tin cho một nhóm khách hàng đã được xác định.
-- Nhóm Legal/Privacy có thể cần xem xét một **đường thông báo chuyên biệt** nếu phát sinh dữ liệu cá nhân hoặc nghĩa vụ hợp đồng.
+- Direct buyers see payment failing to complete and do not know whether to retry.
+- Merchants or enterprise tenants see orders stuck and need to update their operations teams.
+- API partners have retry mechanisms and could create duplicate transactions if given wrong instructions.
+- A payment partner is a **party involved in remediation**, not necessarily an affected customer.
+- Account managers or support teams may be obligated to provide updates to a defined customer group.
+- Legal/Privacy teams may need to assess a **specialized notification path** if personal data or contractual obligations arise.
 
-Một lời nhắn chung “Hệ thống gặp sự cố” có thể quá mơ hồ cho khách hàng cần quyết định, nhưng quá rộng với nhóm không bị ảnh hưởng. Việc xác định nhóm nhận vì vậy là **một workstream điều phối có owner và bằng chứng**, không chỉ bước cuối “điền To/CC” khi thông cáo đã viết xong.
+A generic message like "The system is experiencing an incident" can be too vague for customers who need to make decisions, yet overly broad for unaffected groups. Identifying recipients is therefore a **coordination workstream with an owner and evidence**, not merely a final step of filling in To/CC after an announcement is written.
 
-### 1.1. Ba sai lầm đối nghịch
+### 1.1. Three Opposing Mistakes
 
-| Sai lầm | Hậu quả | Phản ứng đúng hơn |
+| Mistake | Consequence | Better Response |
 | --- | --- | --- |
-| **Chỉ thông báo sau khi biết root cause hoàn chỉnh** | Người chịu ảnh hưởng không biết tình hình, tiếp tục hành động có thể rủi ro hoặc liên tục hỏi hỗ trợ | Xác minh impact đủ tin cậy, phát thông tin về tác động và mốc tiếp theo theo quyền; root cause có thể để sau. |
-| **Gửi hàng loạt cho mọi khách hàng vì đang SEV cao** | Gây nhiễu, làm mất niềm tin, lộ phạm vi chưa được xác minh, tăng tải hỗ trợ | Phân đoạn theo tác động/quan hệ/nghĩa vụ; chỉ dùng kênh rộng khi chính sách và mức ảnh hưởng phù hợp. |
-| **Chỉ gửi cho người mà công cụ monitoring gắn nhãn impacted** | Bỏ sót nhóm gián tiếp, đối tác API, khách hàng thiếu telemetry hoặc nghĩa vụ hợp đồng | Đối chiếu nhiều nguồn, đánh dấu khả năng bị ảnh hưởng và kiểm tra ma trận nghĩa vụ riêng. |
+| **Notifying only after complete root cause is known** | Affected users are left in the dark, continue risky actions, or flood support | Verify sufficiently reliable impact, issue authorized updates on impact and next milestones; root cause can follow later. |
+| **Mass-sending to all customers due to high SEV** | Causes noise, erodes trust, exposes unverified scope, increases support load | Segment by impact/relationship/obligation; use broad channels only when policy and impact warrant it. |
+| **Sending only to users flagged as impacted by monitoring tools** | Misses indirect groups, API partners, customers lacking telemetry, or contractual obligations | Cross-check multiple sources, flag potential impact, and check the obligation matrix separately. |
 
-Mức severity có thể kích hoạt **quy trình truyền thông** nhưng không tự động trả lời **danh sách người nhận**. Một tình huống tác động giới hạn vẫn có thể cần thông báo đối tác theo hợp đồng; một tình huống nghiêm trọng rộng có thể cần status page và thông báo trực tiếp cho nhóm phải hành động.
+Severity levels can trigger **communication workflows**, but do not automatically answer **who should be on the recipient list**. A limited-impact situation may still require partner notification under contract; a widespread severe situation may require a status page plus direct notifications for groups that must act.
 
-### 1.2. Phân biệt “bị ảnh hưởng” và “cần được thông báo”
+### 1.2. Distinguishing "Affected" from "Needs to Be Notified"
 
-Hai tập này có liên quan nhưng không đồng nhất:
+These two sets overlap, but are not identical:
 
-- **Bị ảnh hưởng trực tiếp:** hành trình của họ đang thất bại hoặc kết quả giao dịch không chắc chắn.
-- **Có khả năng bị ảnh hưởng:** giao dịch/tenant/region thuộc phạm vi nghi vấn nhưng chưa đủ dữ kiện kết luận.
-- **Cần hành động:** bên nhận phải tạm dừng retry, kiểm tra trạng thái, dùng workaround đã duyệt hoặc thông báo cho người dùng cuối của họ.
-- **Có quyền hoặc nghĩa vụ nhận tin:** bên có điều khoản liên lạc, SLA, quy trình thông báo hoặc vai trò điều phối dù tác động trực tiếp chưa được xác minh.
-- **Cần biết nội bộ:** IC, CS, Security, Legal, Sales/Account; đây không tự động là người nhận **bên ngoài**.
-- **Không thuộc phạm vi:** chưa có bằng chứng bị ảnh hưởng, nhưng cần phân biệt với **thiếu quan sát**.
+- **Directly affected:** their user journey is failing or transaction outcomes are uncertain.
+- **Potentially affected:** transactions/tenants/regions fall within the suspect scope without sufficient data to conclude.
+- **Action required:** recipients must pause retries, check status, use an approved workaround, or notify their own end users.
+- **Right or obligation to be informed:** parties with communication clauses, SLAs, notification procedures, or coordination roles even if direct impact is unverified.
+- **Internal need-to-know:** IC, CS, Security, Legal, Sales/Account; these are not automatically **external** recipients.
+- **Out of scope:** no evidence of impact, though this must be distinguished from **lack of observability**.
 
-Một đối tác cung cấp hạ tầng có thể nằm ở tập “cần phối hợp khắc phục”, còn một merchant tích hợp API nằm ở tập “cần biết để điều chỉnh nghiệp vụ”; hai loại thông điệp và kênh liên lạc khác nhau.
+An infrastructure provider may sit in the "needs coordination to remediate" group, whereas an API-integrated merchant sits in "needs to know to adjust business operations"; the two require different messages and channels.
 
-## 2. Lập bản đồ các nhóm người nhận bên ngoài
+## 2. Mapping External Recipient Groups
 
-Không có một danh sách nhóm khách hàng chung cho mọi sản phẩm. Bắt đầu từ **luồng nghiệp vụ và sơ đồ mối quan hệ dịch vụ**, sau đó gắn đúng đối tượng hợp lệ.
+There is no single universal customer group list for every product. Start from **business flows and service relationship diagrams**, then attach valid recipients.
 
-### 2.1. Taxonomy tham khảo
+### 2.1. Reference Taxonomy
 
-| Nhóm | Họ có thể trải nghiệm điều gì? | Đầu mối/kênh thường được xem xét |
+| Group | What might they experience? | Typical points of contact/channels considered |
 | --- | --- | --- |
-| **Người dùng cuối trực tiếp** | Không đăng nhập, không đặt hàng, thấy timeout hoặc trạng thái không chắc chắn | In-app banner, trang trạng thái, email/push có quyền, CS theo quy trình. |
-| **Quản trị viên tenant/doanh nghiệp** | Nhiều người dùng trong tổ chức bị gián đoạn, cần điều phối vận hành | Admin portal, liên hệ sự cố đã đăng ký, Customer Success/Account owner. |
-| **Merchant/đơn vị bán hàng** | Đơn hàng/chuyển tiền không hoàn tất, cần xử lý giao dịch tồn | Kênh B2B có phê duyệt, cổng merchant, contact theo hợp đồng. |
-| **Đối tác tích hợp API/SDK/webhook** | Nhận lỗi API, callback trễ, retry có thể gây side effect | Developer status, webhook thông báo sự cố, partner operations contact. |
-| **Đối tác xử lý thanh toán/vận chuyển/danh tính** | Có phụ thuộc hai chiều, cần phối hợp kiểm chứng và thay đổi an toàn | Bridge/ticket đối tác, kênh vận hành có ủy quyền. |
-| **Đại lý/reseller/distributor** | Cần chuyển tiếp thông tin cho khách hàng cuối theo ranh giới trách nhiệm | Đầu mối partner manager, portal, mẫu dành cho chuyển tiếp đã duyệt. |
-| **Khách hàng có nghĩa vụ hợp đồng riêng** | Cần thông báo hoặc bản cập nhật theo yêu cầu đã thỏa thuận | Danh bạ contact hợp đồng, CSM, kênh được ghi trong thỏa thuận. |
-| **Bên có nghĩa vụ thông báo pháp lý/quy định** | Có thể được thông tin theo trigger pháp lý cụ thể | Legal/Privacy/Security và quy trình chính thức, không dùng gửi đại trà. |
-| **Công chúng hoặc báo chí** | Có thể thấy tình trạng dịch vụ hoặc tác động lan rộng | Status page/PR được phê duyệt; không mặc định mọi incident cần họp báo. |
+| **Direct end users** | Unable to log in or place orders, seeing timeouts or uncertain states | In-app banner, status page, authorized email/push, CS per procedure. |
+| **Tenant/enterprise administrators** | Multiple users in the organization disrupted, needing operational coordination | Admin portal, registered incident contacts, Customer Success/Account owner. |
+| **Merchants/sellers** | Orders/transfers not completing, needing to handle pending transactions | Approved B2B channel, merchant portal, contractual contact. |
+| **API/SDK/webhook integration partners** | Receiving API errors, delayed callbacks; retries may cause side effects | Developer status, incident notification webhook, partner operations contact. |
+| **Payment/shipping/identity partners** | Bidirectional dependencies needing coordinated verification and safe changes | Partner bridge/ticket, authorized operational channel. |
+| **Resellers/distributors** | Need to relay information to end customers per responsibility boundaries | Partner manager contact, portal, approved forwarding templates. |
+| **Customers with specific contractual obligations** | Need notifications or updates per agreed requirements | Contractual contact directory, CSM, channels specified in agreements. |
+| **Regulatory/statutory notification parties** | May need to be informed under specific legal triggers | Legal/Privacy/Security and formal procedures; never mass-sent. |
+| **Public or press** | May see service status or widespread impact | Approved status page/PR; do not assume every incident warrants a press release. |
 
-Bảng này liệt kê **ứng viên** để đánh giá. Không tự ý gửi email cho tất cả các nhóm. Quyết định thực tế phải dựa trên tác động, hợp đồng, tính nhạy cảm, khả năng liên hệ và quyền phát tin.
+This table lists **candidates** for evaluation. Do not arbitrarily email every group. Actual decisions must rely on impact, contracts, sensitivity, contactability, and publishing authority.
 
-### 2.2. Người sử dụng dịch vụ không luôn là người mua hoặc người nhận thông báo
+### 2.2. The Service User Is Not Always the Buyer or Notification Recipient
 
-Trong B2B2C, công ty có thể bán nền tảng thanh toán cho một merchant; người mua hàng cuối là **end user** của merchant. Phải xác minh:
+In B2B2C, a company may sell a payment platform to a merchant; the final shoppers are the merchant's **end users**. You must verify:
 
-1. Ai có **quan hệ hợp đồng trực tiếp** với nhà vận hành?
-2. Ai có **quyền và trách nhiệm thông báo cho người dùng cuối** theo thỏa thuận?
-3. Việc công ty gửi trực tiếp cho end user có **được phép và có dữ liệu liên hệ hợp lệ** không?
-4. Merchant cần **thông tin nào để tự hỗ trợ khách của họ**?
-5. Có thông điệp **chung đủ an toàn** trên status page mà không làm lộ danh tính tenant không?
+1. Who holds the **direct contractual relationship** with the operator?
+2. Who holds the **right and responsibility to notify end users** under the agreement?
+3. Is direct outreach from the company to end users **permitted, and does valid contact data exist**?
+4. What **information does the merchant need to support their own customers**?
+5. Is there a **safe general message** for the status page without exposing tenant identities?
 
-Một lỗi kỹ thuật có thể ảnh hưởng khách cuối, nhưng việc nhà cung cấp nền tảng **tự gửi** cho mọi khách cuối có thể không phù hợp quan hệ dữ liệu, thương hiệu hoặc nghĩa vụ. Cần phối hợp đúng merchant/đối tác và người có quyền.
+A technical failure may affect end customers, yet having the platform provider **directly message** all end customers could violate data relationships, branding, or obligations. Coordinate properly with the merchant/partner and authorized personnel.
 
-### 2.3. Vendor và khách hàng là hai vai trò khác nhau
+### 2.3. Vendors and Customers Are Different Roles
 
-Nếu nhà cung cấp hạ tầng gây lỗi, nhóm Vendor Operations có thể cần mở ticket để yêu cầu khắc phục. Đó là **liên lạc điều phối phụ thuộc**; không được lấy nguyên văn tin cho khách hàng rồi gửi vendor, hoặc ngược lại. Vendor cần bằng chứng kỹ thuật được phép chia sẻ; người dùng cần thông tin tác động, biện pháp và mốc cập nhật.
+If an infrastructure provider causes a failure, Vendor Operations may need to open a ticket requesting remediation. That is **dependency coordination communication**; do not take customer messaging verbatim and send it to a vendor, or vice versa. Vendors need sharable technical evidence; users need impact, mitigations, and update milestones.
 
-## 3. Bắt đầu từ ảnh hưởng thực tế, không bắt đầu từ danh sách email
+## 3. Start from Actual Impact, Not from an Email List
 
-Trình tự khuyến nghị:
+Recommended sequence:
 
-1. Mô tả **hành trình bị ảnh hưởng** bằng ngôn ngữ người dùng: đăng nhập, tìm kiếm, tạo đơn, thanh toán, nhận callback.
-2. Khoanh **phạm vi kỹ thuật**: service, endpoint, region, route, phiên bản, loại client, dependency và khung thời gian.
-3. Ánh xạ hành trình/phạm vi đó sang **tập tenant, nhóm khách, đối tác hoặc sản phẩm** thông qua nguồn được cấp quyền.
-4. Kiểm tra **ngoại lệ và tác động gián tiếp**: retry, queue, vùng dự phòng, đồng bộ dữ liệu, khâu xử lý sau.
-5. Gán **mức chắc chắn và rủi ro bỏ sót** cho từng nhóm.
-6. Đối chiếu **nghĩa vụ thông báo** và trách nhiệm liên hệ, độc lập với quy mô lỗi.
-7. Chốt **ma trận người nhận** có owner, approver và thời điểm đánh giá lại.
+1. Describe the **affected user journey** in user terms: login, search, order creation, checkout, receiving callbacks.
+2. Bound the **technical scope**: service, endpoint, region, route, version, client type, dependency, and time window.
+3. Map that journey/scope to **tenants, customer groups, partners, or products** using authorized sources.
+4. Check **exceptions and indirect impacts**: retries, queues, failover regions, data sync, downstream processing.
+5. Assign **certainty levels and omission risk** to each group.
+6. Cross-check **notification obligations** and contact responsibilities, independent of error volume.
+7. Finalize the **recipient matrix** with owner, approver, and re-evaluation time.
 
-### 3.1. Tín hiệu nào giúp suy ra tập người bị ảnh hưởng?
+### 3.1. What Signals Help Infer the Affected Set?
 
-| Nguồn | Có thể xác định | Giới hạn/cảnh báo |
+| Source | What it can identify | Limitations/warnings |
 | --- | --- | --- |
-| **SLI/APM theo endpoint** | Request thất bại, latency, route, phiên bản, region | Request không phải người dùng duy nhất; sampling có thể làm sai mức độ. |
-| **Synthetic theo user journey** | Hành trình kiểm thử không hoàn tất tại điểm đo | Không chứng minh mọi user trong vùng đều lỗi hoặc đều khỏe. |
-| **Distributed traces/logs** | Luồng phụ thuộc và failure point cho một mẫu | Trace bị sampling; chứa định danh hoặc dữ liệu nhạy cảm cần phân quyền. |
-| **Business events / audit** | Đơn hàng, giao dịch, webhook được nhận/commit/thất bại | Event có thể trễ hoặc trùng, cần reconciliation và định nghĩa trạng thái. |
-| **Support tickets/CS** | Triệu chứng người dùng thấy, nhóm chưa có telemetry | Bias theo người gửi ticket, không dùng số ticket làm mẫu số toàn bộ. |
-| **Tenant/account registry** | Mối liên hệ service, region, plan, chủ sở hữu hợp đồng | Registry có thể stale; dữ liệu contact có quyền sử dụng riêng. |
-| **Partner integration inventory** | Đối tác sử dụng endpoint, webhook, callback mode nào | “Được đăng ký tích hợp” không chứng minh đã gửi giao dịch trong cửa sổ lỗi. |
-| **Change/deployment history** | Version, feature flag, route vừa thay đổi | Trùng thời điểm không tự chứng minh cùng nguyên nhân. |
-| **Vendor status/tickets** | Phạm vi thông báo từ phụ thuộc bên ngoài | Vendor có thể thiếu chi tiết hoặc cập nhật chậm; không phải ETA phục hồi của mình. |
+| **Endpoint SLI/APM** | Failed requests, latency, route, version, region | Requests are not unique users; sampling can skew severity. |
+| **User journey synthetics** | Test journeys failing to complete at measurement points | Does not prove every user in the region is failing or healthy. |
+| **Distributed traces/logs** | Dependency flows and failure points for a sample | Traces are sampled; may contain identifiers or sensitive data requiring access control. |
+| **Business events / audit** | Orders, transactions, webhooks received/committed/failed | Events can lag or duplicate; requires reconciliation and state definitions. |
+| **Support tickets/CS** | Symptoms users see, groups lacking telemetry | Biased toward ticket submitters; do not treat ticket count as total denominator. |
+| **Tenant/account registry** | Service, region, plan, and contract owner mappings | Registry can be stale; contact data carries specific usage permissions. |
+| **Partner integration inventory** | Which endpoints, webhooks, and callback modes partners use | "Registered integration" does not prove transactions were sent during the failure window. |
+| **Change/deployment history** | Recently changed versions, feature flags, or routes | Temporal correlation does not automatically prove shared causation. |
+| **Vendor status/tickets** | Scope reported by external dependencies | Vendors may lack detail or update slowly; not your own recovery ETA. |
 
-Không lấy một nguồn riêng để kết luận “không có ai bị ảnh hưởng” khi dữ liệu đang thiếu. Ghi `TELEMETRY GAP` và đánh giá nguồn thay thế.
+Do not rely on a single source to conclude "no one is affected" when data is missing. Log `TELEMETRY GAP` and evaluate alternative sources.
 
-### 3.2. Mẫu số phải đúng
+### 3.2. The Denominator Must Be Right
 
-Ví dụ “18% lỗi” có thể là:
+For example, "18% errors" could mean:
 
-- 18% **request Checkout API** trong một cửa sổ.
-- 18% **attempts thanh toán**, gồm nhiều lần retry của một người.
-- 18% **merchant tenants** có ít nhất một lỗi.
-- 18% **unique end users** có hành trình thất bại.
+- 18% of **Checkout API requests** in a window.
+- 18% of **payment attempts**, including multiple retries by one user.
+- 18% of **merchant tenants** with at least one error.
+- 18% of **unique end users** with a failed journey.
 
-Bốn mẫu số không tương đương. Nếu biết 18% request lỗi nhưng chưa tính được người dùng duy nhất, bản thông báo nội bộ phải ghi “18% request” và để **số người dùng affected = UNKNOWN**. Không chuyển đổi sang 18% khách hàng.
+These four denominators are not equivalent. If you know 18% of requests failed but have not calculated unique users, internal updates must state "18% of requests" and leave **affected users = UNKNOWN**. Do not translate it into 18% of customers.
 
-### 3.3. Một record phân đoạn có chứng cứ
+### 3.3. An Evidence-Backed Segment Record
 
 ```text
 [AUDIENCE IMPACT SEGMENT] INC-20260416-0042 | as_of 02:24Z
-Service/journey: Checkout API / hoàn tất thanh toán.
-Scope: APAC, mobile v5.x qua route A, 02:10–02:22Z.
-Evidence: Gateway 5xx cao theo route <metrics>; synthetic checkout lỗi;
-          audit cho thấy một phần request timeout vẫn có thể commit.
-CONFIRMED: Luồng checkout qua route A có lỗi trong cửa sổ được đo.
-ESTIMATED: Số merchant/tenant chịu ảnh hưởng cần đối chiếu registry.
-UNKNOWN: Unique end users, mức độ giao dịch không chắc chắn và backlog.
-Candidate audience: Merchant operations, tích hợp API qua route A,
-                    người dùng cuối trong ứng dụng theo phạm vi policy.
+Service/journey: Checkout API / payment completion.
+Scope: APAC, mobile v5.x via route A, 02:10–02:22Z.
+Evidence: Elevated Gateway 5xx on route <metrics>; synthetic checkout failing;
+          audit shows a portion of timed-out requests may still commit.
+CONFIRMED: Checkout flow via route A experienced errors in the measured window.
+ESTIMATED: Number of affected merchants/tenants requires registry cross-check.
+UNKNOWN: Unique end users, extent of uncertain transactions, and backlog.
+Candidate audience: Merchant operations, API integrations via route A,
+                    in-app end users within policy scope.
 Data owner: @impact-analyst (ACK); next review: 02:30Z.
-Caution: Không replay giao dịch dựa trên suy đoán rằng timeout = thất bại.
+Caution: Do not replay transactions based on the assumption that timeout = failure.
 ```
 
-Đây là **bản ảnh hưởng kỹ thuật/nghiệp vụ** để chọn người nhận, chưa phải quyết định phát hành tin bên ngoài.
+This is a **technical/business impact record** for recipient selection, not yet a decision to publish externally.
 
-## 4. Xây dựng ma trận phân đoạn có thể thực thi
+## 4. Building an Actionable Segmentation Matrix
 
-Một ma trận tốt không chỉ liệt kê nhãn “khách hàng lớn” và “khách hàng nhỏ”; nó kết nối **đối tượng cụ thể với tác động, nghĩa vụ và con đường liên hệ**.
+A good matrix does not merely list "large customers" and "small customers"; it connects **specific audiences with impact, obligations, and contact paths**.
 
-### 4.1. Sáu chiều nên kiểm tra
+### 4.1. Six Dimensions to Check
 
-1. **Hành trình/chức năng:** login, checkout, payout, export, notification, webhook.
-2. **Phạm vi phân phối:** vùng hạ tầng, quốc gia sử dụng, tenant, route, channel, version, tier.
-3. **Mức độ tiếp xúc:** trực tiếp thấy lỗi, gián tiếp có backlog, chỉ có khả năng liên quan, chưa thấy ảnh hưởng.
-4. **Quan hệ:** người dùng trực tiếp, B2B customer, merchant, integration partner, vendor, reseller.
-5. **Nghĩa vụ/khả năng hành động:** điều khoản thông báo, cần ngưng retry, đối soát giao dịch, kích hoạt fallback, truyền tin tiếp.
-6. **Đường liên hệ:** địa chỉ kỹ thuật, người quyết định nghiệp vụ, CS, portal, status page, webhook, kênh đặc thù.
+1. **Journey/feature:** login, checkout, payout, export, notification, webhook.
+2. **Distribution scope:** infrastructure region, country of use, tenant, route, channel, version, tier.
+3. **Exposure level:** directly seeing errors, indirectly holding backlog, potentially related, no impact observed.
+4. **Relationship:** direct user, B2B customer, merchant, integration partner, vendor, reseller.
+5. **Obligation/actionability:** notification clauses, needing to stop retries, transaction reconciliation, activating fallback, forwarding notices.
+6. **Contact path:** technical address, business decision-maker, CS, portal, status page, webhook, specialized channel.
 
-### 4.2. Ma trận giả lập cho Checkout APAC
+### 4.2. Simulated Matrix for Checkout APAC
 
-| Nhóm | Phạm vi và bằng chứng | Mức chắc chắn | Lý do cân nhắc gửi | Hình thức gợi ý |
+| Group | Scope and evidence | Certainty level | Reason to consider sending | Suggested format |
 | --- | --- | --- | --- | --- |
-| **Merchant A/B sử dụng API route A** | Có attempts lỗi trong cửa sổ, mapping tenant được xác minh | Confirmed trong phạm vi đo | Họ cần xử lý đơn hàng và tránh retry thiếu kiểm soát | Đầu mối merchant operations + thông báo trực tiếp được duyệt. |
-| **Merchant C dùng route B** | Không có lỗi cùng loại trong mẫu đang có, telemetry đầy đủ chưa được xác nhận | No observed impact, coverage to review | Theo dõi; có thể chịu ảnh hưởng gián tiếp qua callback chung | Có thể status page hoặc chưa gửi trực tiếp, theo policy và review tiếp. |
-| **Mobile end users APAC v5.x** | Synthetic thất bại; chưa có tập contact người dùng hợp lệ | Potentially affected | Có thể cần hướng dẫn an toàn trong ứng dụng | Banner/in-app hoặc trang trạng thái theo quyền; không tự trích PII. |
-| **Đối tác callback API P1** | Webhook trễ, backlog liên quan cùng incident | Confirmed delay | Hệ thống đối tác có retry và reconciliation riêng | Partner technical contact + developer status; nêu tránh thao tác rủi ro khi đã duyệt. |
-| **Nhà cung cấp thanh toán V** | Dependency đang được điều tra, chưa xác nhận lỗi của họ | Relationship/needs investigation | Cần tương trợ kiểm chứng, không quy lỗi | Ticket/bridge vendor với dữ liệu được phép chia sẻ. |
-| **Khách hàng enterprise hợp đồng E** | Tác động có thể ít nhưng có điều khoản thông báo riêng | Obligation check needed | Nghĩa vụ khách hàng có thể không phụ thuộc tỷ lệ lỗi lớn | CSM + contract owner/Legal xác minh trigger, contact và hạn. |
-| **Khách ngoài APAC** | Chưa thấy lỗi trong synthetic giới hạn, monitoring có khoảng trống | Unknown in gaps | Tránh tuyên bố “không ảnh hưởng” quá phạm vi | Tiếp tục đánh giá; dùng status rộng nếu policy và scope phù hợp. |
+| **Merchants A/B using API route A** | Failed attempts in window, tenant mapping verified | Confirmed within measured scope | Need to handle orders and avoid uncontrolled retries | Merchant operations contact + approved direct notification. |
+| **Merchant C using route B** | No similar errors in current sample, full telemetry unconfirmed | No observed impact, coverage to review | Monitor; may suffer indirect impact via shared callbacks | Status page possible or hold direct send, per policy and ongoing review. |
+| **APAC v5.x mobile end users** | Synthetic failing; no valid user contact list | Potentially affected | May need safe in-app guidance | Authorized in-app banner or status page; do not extract PII directly. |
+| **Callback API Partner P1** | Delayed webhooks, backlog linked to same incident | Confirmed delay | Partner system has its own retries and reconciliation | Partner technical contact + developer status; advise against risky actions once approved. |
+| **Payment provider V** | Dependency under investigation, fault unconfirmed | Relationship/needs investigation | Needs collaborative verification, without blaming | Vendor ticket/bridge with sharable data. |
+| **Enterprise contract customer E** | Impact may be small, but has dedicated notification clause | Obligation check needed | Customer obligation may not depend on high error rate | CSM + contract owner/Legal verify trigger, contact, and deadline. |
+| **Non-APAC customers** | No errors seen in limited synthetics, monitoring has gaps | Unknown in gaps | Avoid claiming "unaffected" beyond scope | Continue assessment; use broad status if policy and scope fit. |
 
-**Không đọc bảng thành lệnh gửi.** Từng hàng cần một quyết định **SEND / HOLD / MONITOR / ESCALATE** có bằng chứng, approval và mốc xem lại.
+**Do not read the table as a send command.** Each row needs a **SEND / HOLD / MONITOR / ESCALATE** decision with evidence, approval, and a review milestone.
 
-### 4.3. Phân biệt trạng thái đối tượng với quyết định gửi
+### 4.3. Separating Audience State from Send Decision
 
-Một nhóm có thể là **CONFIRMED IMPACTED** nhưng **PENDING CHANNEL APPROVAL**, hoặc **POTENTIALLY IMPACTED** và **SEND GENERAL ADVISORY** theo policy. Tách hai trục:
+A group can be **CONFIRMED IMPACTED** yet **PENDING CHANNEL APPROVAL**, or **POTENTIALLY IMPACTED** and **SEND GENERAL ADVISORY** per policy. Separate the two axes:
 
 - **Impact state:** CONFIRMED / LIKELY / POSSIBLE / NO OBSERVED IMPACT / UNKNOWN.
 - **Communication state:** CANDIDATE / PENDING_REVIEW / APPROVED / SENT / DELIVERY_FAILED / MONITOR / SUPERSEDED.
-- **Obligation state:** REQUIRED / POSSIBLY_REQUIRED / NOT_TRIGGERED / UNKNOWN — chỉ do người có thẩm quyền rà theo hợp đồng/pháp luật.
+- **Obligation state:** REQUIRED / POSSIBLY_REQUIRED / NOT_TRIGGERED / UNKNOWN — assessed only by authorized personnel per contract/law.
 
-Không dùng trạng thái `NO OBSERVED IMPACT` như khẳng định an toàn tuyệt đối khi telemetry thiếu.
+Do not use `NO OBSERVED IMPACT` as an absolute assertion of safety when telemetry is missing.
 
-## 5. Quy trình quyết định chọn nhóm nhận thông báo
+## 5. Decision Workflow for Selecting Notification Recipients
 
-Chọn đối tượng là **một quyết định có ràng buộc quyền**, không phải phần việc mặc định của người trực chạy production.
+Selecting recipients is an **authority-bound decision**, not default work for the engineer operating production.
 
-### 5.1. Quy trình tám bước
+### 5.1. Eight-Step Workflow
 
-**Bước 1 — Xác minh tác động:** IC/Impact Analyst nêu user journey, phạm vi, nguồn, thời gian và điều chưa biết.
+**Step 1 — Verify impact:** IC/Impact Analyst states user journey, scope, sources, timing, and unknowns.
 
-**Bước 2 — Xác định tập ứng viên:** dùng service map, registry, partner inventory, CS, account relationship và hợp đồng.
+**Step 2 — Identify candidate set:** use service maps, registries, partner inventory, CS, account relationships, and contracts.
 
-**Bước 3 — Phân loại mức tiếp xúc:** impacted / potentially impacted / not observed / unknown, kèm độ tin cậy và dữ liệu còn thiếu.
+**Step 3 — Classify exposure level:** impacted / potentially impacted / not observed / unknown, along with confidence and missing data.
 
-**Bước 4 — Kiểm tra nghĩa vụ và rủi ro:** ai phải được thông báo theo policy, hợp đồng, luật/quy định hiện hành, quyền dữ liệu, bảo mật; ai cần hành động ngay để tránh side effect?
+**Step 4 — Check obligations and risks:** who must be notified under policy, contracts, applicable laws/regulations, data rights, or security; who needs immediate action to prevent side effects?
 
-**Bước 5 — Chọn mục tiêu thông tin:** cảnh báo tác động, hướng dẫn an toàn, cập nhật status, yêu cầu đối tác phối hợp, hay thông báo phục hồi.
+**Step 5 — Choose communication objective:** impact alert, safe guidance, status update, partner coordination request, or recovery notice.
 
-**Bước 6 — Chọn kênh và người nhận thực tế:** contact có thẩm quyền, danh sách đã được quản lý, kênh dự phòng, phạm vi hiển thị.
+**Step 6 — Select channel and actual recipients:** authorized contacts, managed lists, backup channels, and visibility scope.
 
-**Bước 7 — Duyệt và phát hành:** Communication Lead/Legal/Privacy/Partner owner theo quy trình quyết định và ghi dấu vết, không để kỹ sư tự gửi công khai.
+**Step 7 — Approve and publish:** Communication Lead/Legal/Privacy/Partner owner per the decision workflow and audit trail; do not let engineers publish ad hoc.
 
-**Bước 8 — Kiểm chứng và đánh giá lại:** delivery, bounce/ack, phạm vi tác động mới, mốc cập nhật tiếp; thêm/bớt audience bằng một quyết định có lịch sử.
+**Step 8 — Verify and re-evaluate:** delivery, bounces/acks, new impact scope, next update milestone; add/remove audiences through a logged decision.
 
-### 5.2. Sơ đồ quyết định
+### 5.2. Decision Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Phát hiện incident, xác minh impact có nguồn"] --> B["Liệt kê nhóm liên quan: tenant, users, partner, vendor"]
-    B --> C["Phân loại confirmed / possible / unknown + data coverage"]
-    C --> D{"Có nghĩa vụ thông báo hoặc rủi ro an ninh/dữ liệu?"}
-    D -- "Có/chưa rõ" --> E["Legal/Privacy/contract owner đánh giá trigger và kênh"]
-    D -- "Không xác định" --> F["Đánh giá ảnh hưởng và nhu cầu hành động"]
+    A["Detect incident, verify sourced impact"] --> B["List related groups: tenants, users, partners, vendors"]
+    B --> C["Classify confirmed / possible / unknown + data coverage"]
+    C --> D{"Notification obligation or security/data risk?"}
+    D -- "Yes/unclear" --> E["Legal/Privacy/contract owner assesses trigger and channel"]
+    D -- "None identified" --> F["Assess impact and need for action"]
     E --> F
-    F --> G{"Người nhận cần hành động hoặc có tác động cần biết?"}
-    G -- "Có" --> H["Đề xuất tập nhận và thông điệp theo phạm vi"]
-    G -- "Chưa chắc" --> I["MONITOR + owner, evidence gap và review point"]
-    H --> J{"Contact, quyền dữ liệu, kênh và approver đã sẵn?"}
-    J -- "Chưa" --> K["ESCALATE / giải quyết kênh, giữ nội dung chưa gửi"]
-    J -- "Rồi" --> L["Duyệt nội dung + audience + lịch và phát hành"]
+    F --> G{"Recipients need action or need-to-know impact?"}
+    G -- "Yes" --> H["Propose recipient set and scoped message"]
+    G -- "Uncertain" --> I["MONITOR + owner, evidence gap, and review point"]
+    H --> J{"Contacts, data rights, channel, and approver ready?"}
+    J -- "No" --> K["ESCALATE / resolve channel, hold content unsent"]
+    J -- "Yes" --> L["Approve content + audience + schedule and publish"]
     K --> J
-    L --> M["Kiểm tra delivery, phản hồi và log"]
-    M --> N["Cập nhật impact/obligation và audience khi có bằng chứng mới"]
+    L --> M["Verify delivery, feedback, and logs"]
+    M --> N["Update impact/obligation and audience on new evidence"]
     I --> N
     N --> C
 ```
 
-Sơ đồ không định nghĩa trigger pháp lý hoặc thời hạn chung. Khi xuất hiện dấu hiệu dữ liệu cá nhân/an ninh hay điều khoản thông báo, **không tự quyết “đợi chắc chắn rồi mới hỏi Legal”**; kích hoạt đầu mối và hướng dẫn liên quan đúng lúc.
+This diagram does not define legal triggers or universal deadlines. When signs of personal data/security exposure or notification clauses appear, **do not decide on your own to "wait until certain before asking Legal"**; engage the appropriate contacts and guidance promptly.
 
-### 5.3. Bốn quyết định thường gặp
+### 5.3. Four Common Decisions
 
-| Quyết định | Khi nào hợp lý | Điều kiện cần ghi |
+| Decision | When appropriate | Required conditions to record |
 | --- | --- | --- |
-| **SEND TARGETED** | Nhóm có impact hoặc nghĩa vụ rõ và contact hợp lệ | Phạm vi danh sách, mục đích, nội dung được duyệt, chủ gửi. |
-| **SEND BROAD STATUS** | Ảnh hưởng rộng/chưa phân định hết nhưng cần cung cấp tình hình phù hợp policy | Kênh và mức công bố được duyệt, tránh nêu chi tiết không chắc chắn. |
-| **HOLD / MONITOR** | Chưa đủ cơ sở gửi trực tiếp, không có nghĩa vụ đã xác định, có phép kiểm tra tiếp | Lý do, nguồn hiện có, rủi ro bỏ sót, owner và mốc xét lại. |
-| **ESCALATE OBLIGATION / CHANNEL** | Nghĩa vụ không rõ, dữ liệu nhạy cảm hoặc contact/approval thiếu | Người có quyền, câu hỏi cần chốt, mốc và phương án giữ an toàn. |
+| **SEND TARGETED** | Group has clear impact or obligation and valid contacts | List scope, purpose, approved content, sender owner. |
+| **SEND BROAD STATUS** | Impact is broad/not yet fully bounded, but status visibility aligns with policy | Approved channel and disclosure level, avoiding uncertain details. |
+| **HOLD / MONITOR** | Insufficient basis for direct send, no identified obligation, continued checking permitted | Reason, available sources, omission risk, owner, and review milestone. |
+| **ESCALATE OBLIGATION / CHANNEL** | Unclear obligation, sensitive data, or missing contact/approval | Authorized person, question to resolve, milestone, and safety hold plan. |
 
-**HOLD không phải bỏ qua mãi mãi.** Nếu nhóm chuyển từ possible sang confirmed, hoặc xuất hiện yêu cầu thông báo có thẩm quyền, ma trận phải được đánh giá lại ngay.
+**HOLD does not mean ignore forever.** If a group moves from possible to confirmed, or an authoritative notification requirement emerges, re-evaluate the matrix immediately.
 
-## 6. Ai chịu trách nhiệm quyết định và gửi?
+## 6. Who Is Responsible for Deciding and Sending?
 
-Trong incident, nhiều người đóng góp dữ kiện nhưng **không ai tự động có quyền công bố** chỉ vì họ là kỹ sư chính. Trách nhiệm tham khảo:
+In an incident, many people contribute facts, yet **no one automatically has publishing authority** simply by being the lead engineer. Reference responsibilities:
 
-| Vai trò | Đóng góp | Ranh giới |
+| Role | Contribution | Boundary |
 | --- | --- | --- |
-| **Incident Commander** | Chốt mục tiêu điều phối, severity/state theo policy, yêu cầu workstream audience, ưu tiên và mốc cập nhật | Không mặc nhiên có quyền phát thông cáo hoặc bỏ kiểm tra nghĩa vụ pháp lý. |
-| **Impact Analyst / Service Owner** | Xác minh scope kỹ thuật/nghiệp vụ, phân đoạn tenant/endpoint/region, ghi độ chắc chắn | Không tự lấy contact thô hoặc công bố thông tin ngoài quyền. |
-| **Communications Lead** | Đề xuất ma trận người nhận, biên tập nội dung, điều phối duyệt, phát và cập nhật theo kênh | Không tự suy root cause hoặc phê duyệt thay Legal/Privacy khi cần. |
-| **Customer Success / Account Owner** | Xác nhận khách hàng doanh nghiệp, contact chính thức, nghĩa vụ phục vụ và ngữ cảnh tài khoản | Không tự hứa ETA, compensation hoặc giải pháp chưa được duyệt. |
-| **Partner Manager / Partner Operations** | Xác định đối tác tích hợp, kênh vận hành, hành động phối hợp và cách chuyển tiếp cho downstream | Không chia sẻ logs/secrets hoặc buộc đối tác retry thiếu an toàn. |
-| **Legal / Privacy / Security** | Đánh giá trigger, nghĩa vụ, quyền dữ liệu, kênh hạn chế và nội dung nhạy cảm | Cần dùng thẩm quyền thực tế; không suy từ bài học một mốc luật chung. |
-| **Data/Payments Owner** | Xác nhận trạng thái giao dịch, an toàn retry và phạm vi đối soát | Không mặc định client timeout là giao dịch thất bại. |
-| **Scribe / Timeline Keeper** | Giữ audience decision log, ai duyệt, danh sách phiên bản, mốc phát, phản hồi | Không biến dự thảo thành quyết định đã duyệt. |
-| **Status Page / Delivery Operator** | Cập nhật kênh được duyệt, kiểm tra hệ thống gửi và phản hồi delivery | Gửi thành công kỹ thuật không đồng nghĩa người nhận đã đọc. |
+| **Incident Commander** | Finalizes coordination goals, severity/state per policy, requests audience workstream, priorities, and update milestones | Does not automatically hold authority to publish statements or skip legal obligation checks. |
+| **Impact Analyst / Service Owner** | Verifies technical/business scope, segments tenants/endpoints/regions, records certainty | Does not pull raw contacts or disclose unauthorized information on their own. |
+| **Communications Lead** | Proposes recipient matrix, drafts content, coordinates approvals, sends and updates across channels | Does not infer root cause or approve on behalf of Legal/Privacy when required. |
+| **Customer Success / Account Owner** | Confirms enterprise customers, official contacts, service obligations, and account context | Does not promise unapproved ETAs, compensation, or fixes. |
+| **Partner Manager / Partner Operations** | Identifies integration partners, operational channels, coordinated actions, and downstream relay | Does not share logs/secrets or tell partners to retry unsafely. |
+| **Legal / Privacy / Security** | Evaluates triggers, obligations, data rights, restricted channels, and sensitive content | Must apply actual authority; do not extrapolate from one lesson as universal law. |
+| **Data/Payments Owner** | Confirms transaction states, retry safety, and reconciliation scope | Does not assume client timeout equals failed transaction. |
+| **Scribe / Timeline Keeper** | Maintains audience decision log, approvers, version list, dispatch times, feedback | Does not turn drafts into approved decisions. |
+| **Status Page / Delivery Operator** | Updates approved channels, checks sending systems and delivery feedback | Technical send success does not mean recipients read it. |
 
-Một người có thể kiêm vai nếu tổ chức cho phép, nhưng vẫn phải biết **ai chịu trách nhiệm phê duyệt audience, ai duyệt nội dung và ai thực sự phát**.
+One person may hold multiple roles if the organization permits, but it must remain clear **who approves the audience, who approves the content, and who actually sends**.
 
-### 6.1. Quyền chốt đối tượng khác quyền chốt nội dung
+### 6.1. Authority to Approve the Audience Differs from Authority to Approve the Content
 
-Có thể đã xác định đúng **tenant A/B cần biết**, nhưng nội dung “nguyên nhân do đối tác V” chưa được chứng minh. Khi đó:
+You may have correctly identified that **tenants A/B need to know**, while the statement "caused by partner V" remains unproven. In that case:
 
-- Impact Analyst xác nhận nhóm A/B dựa trên evidence.
-- Partner/Account owner xác nhận đầu mối hợp lệ.
-- Comms chuẩn bị thông điệp tác động, không nêu giả thuyết root cause.
-- Approver có thẩm quyền phê duyệt **cả danh sách người nhận và nội dung** theo quy trình.
-- Operator gửi đúng phiên bản được duyệt.
-- Scribe lưu dấu vết và lần cập nhật tiếp.
+- The Impact Analyst confirms group A/B based on evidence.
+- The Partner/Account owner confirms valid points of contact.
+- Comms prepares an impact message without stating root-cause hypotheses.
+- The authorized Approver signs off on **both the recipient list and the content** per procedure.
+- The Operator dispatches the exact approved version.
+- The Scribe logs the trail and next update milestone.
 
-Không có chuyện “audience đã duyệt” đồng nghĩa có thể gửi bất kỳ nội dung gì.
+"Audience approved" never means any arbitrary content can be sent.
 
-## 7. Xác định nghĩa vụ thông báo mà không bịa quy định
+## 7. Identifying Notification Obligations Without Inventing Rules
 
-**Nghĩa vụ thông báo** có thể phát sinh từ hợp đồng, chính sách hỗ trợ, điều khoản xử lý dữ liệu, cam kết vận hành, quy định theo lĩnh vực/khu vực hoặc sự kiện an ninh. Mỗi loại có **ngưỡng, đối tượng, thời điểm và người phê duyệt** khác nhau.
+**Notification obligations** may arise from contracts, support policies, data processing agreements, operational commitments, sector/regional regulations, or security events. Each type has different **thresholds, recipients, timing, and approvers**.
 
-### 7.1. Danh mục cần tra, không phải ngưỡng mặc định
+### 7.1. A Lookup List, Not Default Thresholds
 
-| Loại nguồn nghĩa vụ | Cần kiểm tra | Chủ trì xem xét thường gặp |
+| Obligation source type | What to check | Typical review lead |
 | --- | --- | --- |
-| **SLA/Support agreement** | Sự kiện nào được coi là gián đoạn cần thông báo; contact; kênh; khung cập nhật | Account/Customer Success + chủ hợp đồng. |
-| **Enterprise incident clause** | Dịch vụ và phạm vi khách hàng có trigger riêng không; có cần account-specific update? | Chủ hợp đồng/Legal/Comms. |
-| **Data processing agreement** | Loại sự kiện về dữ liệu nào kích hoạt thông báo và quy trình nào | Privacy/Legal/Data Protection. |
-| **Security incident playbook** | Dấu hiệu an ninh nào cần kênh riêng; thông tin nào được phép chia sẻ | Security + Legal/Privacy. |
-| **Partner integration agreement** | Khi API/webhook suy giảm, ai thông báo cho ai và ai gửi downstream | Partner Operations/Contract owner. |
-| **Regulatory/sector requirement** | Nghĩa vụ theo khu vực, loại dịch vụ, loại dữ liệu và sự kiện đã được xác định | Legal/Compliance và người có thẩm quyền. |
-| **Public status policy** | Khi nào phải/bắt buộc công bố rộng, mức chi tiết và owner | Comms/Incident Management. |
+| **SLA/Support agreement** | What events count as notifiable disruptions; contacts; channels; update cadence | Account/Customer Success + contract owner. |
+| **Enterprise incident clause** | Do specific customer services/scopes have separate triggers; is an account-specific update needed? | Contract owner/Legal/Comms. |
+| **Data processing agreement** | Which data events trigger notification and under what process | Privacy/Legal/Data Protection. |
+| **Security incident playbook** | Which security indicators require a separate channel; what information may be shared | Security + Legal/Privacy. |
+| **Partner integration agreement** | When APIs/webhooks degrade, who notifies whom and who sends downstream | Partner Operations/Contract owner. |
+| **Regulatory/sector requirement** | Obligations by region, service type, data type, and confirmed event | Legal/Compliance and authorized personnel. |
+| **Public status policy** | When broad publication is required/expected, level of detail, and owner | Comms/Incident Management. |
 
-Không tự suy “mọi SEV-1 phải gửi email trong X phút” hoặc “chưa xác nhận data breach thì không cần báo Security”. **Tra văn bản và người có thẩm quyền**; khi chưa rõ, ghi `OBLIGATION_REVIEW_PENDING` cùng người nhận và mốc xem lại.
+Do not invent rules like "every SEV-1 must email within X minutes" or "no need to inform Security until a data breach is confirmed." **Consult actual documents and authorized roles**; when unclear, record `OBLIGATION_REVIEW_PENDING` with an assignee and review milestone.
 
-### 7.2. Đường pháp lý/an ninh không thay thế bản tin dịch vụ thông thường
+### 7.2. Legal/Security Paths Do Not Replace Routine Service Notices
 
-Một sự cố khả dụng có thể cần gửi status cho người dùng, trong khi một sự kiện dữ liệu nhạy cảm được đánh giá riêng. **Cùng incident ID không bắt buộc tất cả thông tin dùng cùng kênh.**
+An availability incident may require sending status to users while a sensitive data event is evaluated separately. **Sharing the same incident ID does not force all information onto the same channel.**
 
-Ví dụ bên nhận thông báo về khả dụng có thể được biết “đang xác minh trạng thái thanh toán” trong khi chứng cứ truy cập trái phép còn được xử lý ở kênh hạn chế. Không công bố kết luận “dữ liệu bị lộ” từ một alert chưa được xác minh; cũng không che giấu thông tin bắt buộc khi người có thẩm quyền đã xác nhận cần thông báo.
+For instance, availability recipients might be told "payment status is being verified" while unauthorized-access evidence is handled in a restricted channel. Do not announce "data exposed" from an unverified alert; nor conceal mandatory notifications once authorized roles confirm notification is required.
 
-### 7.3. Quy tắc khi chưa chắc điều khoản có áp dụng
+### 7.3. Rule When Uncertain Whether a Clause Applies
 
 ```text
 [OBLIGATION REVIEW] INC-20260416-0042 | as_of 02:29Z
-Customer segment: Enterprise tenants ở APAC sử dụng Checkout API.
+Customer segment: Enterprise tenants in APAC using Checkout API.
 Possible source: Enterprise incident clause / partner service agreement.
-Known: Một số tenant có attempts thất bại; phạm vi và contact đang xác minh.
-Unknown: Điều khoản cụ thể nào kích hoạt thông báo bắt buộc cho từng tenant.
-ASK: Contract owner + Legal/Privacy xác nhận nhóm, trigger, người nhận,
-     kênh, thời điểm và mức thông tin được phép công bố.
-Owner: @enterprise-csm (ACK); next review 02:35Z theo cadence diễn tập.
-Safety: Không gửi dữ liệu tài khoản/transaction vào danh sách chung.
-Alternative: Status update theo kênh công khai đã được phê duyệt nếu phù hợp.
+Known: Some tenants have failed attempts; scope and contacts under verification.
+Unknown: Which specific clauses trigger mandatory notice per tenant.
+ASK: Contract owner + Legal/Privacy confirm group, trigger, recipients,
+     channel, timing, and permitted disclosure level.
+Owner: @enterprise-csm (ACK); next review 02:35Z per drill cadence.
+Safety: Do not send account/transaction data to a general list.
+Alternative: Status update on approved public channel if appropriate.
 Record: <incident> <audience-log>.
 ```
 
-Mốc 02:35Z ở đây là **mốc phối hợp trong diễn tập**, không phải hạn pháp lý. Nếu chính sách yêu cầu báo ngay hoặc sớm hơn, thực hiện theo chính sách.
+The 02:35Z milestone here is a **drill coordination checkpoint**, not a legal deadline. If policy requires immediate or earlier reporting, follow policy.
 
-## 8. Chọn kênh phù hợp với nhóm và mục tiêu
+## 8. Choosing Channels Fit for the Group and Objective
 
-**Kênh** không chỉ là “cách gửi nhanh nhất”. Kênh ảnh hưởng tới ai nhìn thấy, có xác thực, có lưu trữ, có yêu cầu ACK và có phù hợp quyền dữ liệu hay không.
+**Channel** does not merely mean "fastest way to send." Channel determines who sees it, whether authentication exists, whether it is archived, whether ACK is required, and whether data permissions are respected.
 
-### 8.1. Ma trận kênh tham khảo
+### 8.1. Reference Channel Matrix
 
-| Kênh | Phù hợp khi | Cảnh báo |
+| Channel | Fit when | Warnings |
 | --- | --- | --- |
-| **Public status page** | Tác động cần minh bạch rộng; người dùng có thể tự theo dõi; policy cho phép | Không tiết lộ tenant, chi tiết nhạy cảm hoặc hứa mọi vùng đều bị ảnh hưởng. |
-| **Segmented status page / subscription** | Có thể chọn service/region/component, người đăng ký theo dõi | Kiểm tra mapping segment, tránh lọc nhầm hoặc không bao phủ người ngoài subscription. |
-| **In-app banner / portal notice** | Người dùng đang ở luồng bị ảnh hưởng; cần hướng dẫn tại điểm thao tác | Đường ứng dụng có thể cũng đang lỗi; cần kênh dự phòng. |
-| **Email tới admin/enterprise contact** | Thông điệp đủ chi tiết cho chủ tài khoản, có audit và lịch | Contact phải cập nhật, quyền sử dụng rõ, tránh CC lộ danh tính. |
-| **Partner operations email/ticket/bridge** | Đối tác cần phối hợp kỹ thuật hoặc điều chỉnh hệ thống | Dùng đầu mối hợp lệ, không chuyển thông tin khách hàng khác. |
-| **Developer status/webhook** | Đối tác tích hợp cần biết API/webhook bị ảnh hưởng và cập nhật tự động | Idempotency/retention/retry của kênh thông báo; xác minh subscriber và bảo mật. |
-| **Customer Support/Account Manager** | Cần tương tác có ngữ cảnh hoặc liên hệ theo hợp đồng | Thông điệp chuẩn phải cập nhật theo SITREP; không tự phát nguyên nhân/ETA. |
-| **SMS/push/phone escalation** | Tình huống được policy cho là cần chú ý trực tiếp, người nhận có quyền và contact hợp lệ | Chi phí, timezone, consent/quyền, xác thực, PII và hạn chế tần suất. |
-| **Social media/PR** | Tác động công khai rộng hoặc cần giải thích theo chiến lược truyền thông được duyệt | Không thay thế thông báo hợp đồng hoặc kênh riêng; tránh công bố chưa xác minh. |
-| **Kênh pháp lý/an ninh chuyên biệt** | Trigger thuộc Legal/Privacy/Security, yêu cầu chứng cứ và đối tượng riêng | Quyền truy cập, xác thực người nhận, dấu vết và nội dung phải được kiểm soát. |
+| **Public status page** | Impact requires broad transparency; users can self-check; policy permits | Do not expose tenants, sensitive details, or imply every region is affected. |
+| **Segmented status page / subscription** | Selectable by service/region/component for subscribers | Verify segment mapping; avoid misfiltering or missing non-subscribers. |
+| **In-app banner / portal notice** | Users are inside the affected flow; guidance needed at point of action | App path itself may be failing; need a backup channel. |
+| **Email to admin/enterprise contact** | Detailed message for account owners with audit trail and schedule | Contacts must be current, usage rights clear; avoid exposing identities via To/CC. |
+| **Partner operations email/ticket/bridge** | Partner needs technical coordination or system adjustments | Use valid points of contact; do not forward other customers' info. |
+| **Developer status/webhook** | Integrators need affected API/webhook status and automated updates | Notification channel idempotency/retention/retry; verify subscribers and security. |
+| **Customer Support/Account Manager** | Context-rich interaction or contractual outreach needed | Standard messaging must stay synced with SITREP; do not invent cause/ETA. |
+| **SMS/push/phone escalation** | Policy deems direct attention necessary, authorized recipients, valid contacts | Cost, timezone, consent/rights, authentication, PII, and frequency limits. |
+| **Social media/PR** | Broad public impact or explanation needed per approved comms strategy | Does not replace contractual or private notices; avoid unverified claims. |
+| **Specialized legal/security channel** | Legal/Privacy/Security triggers requiring evidence and restricted recipients | Access rights, recipient verification, audit trail, and content must be controlled. |
 
-Một sự cố có thể cần **nhiều kênh bổ sung nhau**: status page cho khả dụng, email tới merchant bị ảnh hưởng, partner ticket để phối hợp kỹ thuật. Không dùng kênh rộng làm lý do bỏ liên hệ trực tiếp nếu hợp đồng yêu cầu.
+An incident may require **multiple complementary channels**: status page for availability, email to affected merchants, partner tickets for technical coordination. Do not use a broad channel as an excuse to skip direct outreach if a contract requires it.
 
-### 8.2. Kênh có thể hỏng cùng dịch vụ
+### 8.2. Channels Can Fail Along with the Service
 
-Nếu sự cố là hệ thống đăng nhập, in-app banner sau login có thể **không đến người cần thông báo nhất**. Nếu email delivery cũng phụ thuộc một service đang lỗi, cần đường dự phòng được phê duyệt.
+If the incident affects login, a post-login in-app banner **cannot reach the people who need notice most**. If email delivery depends on a failing service, an approved backup path is required.
 
-Trong audience plan, ghi **channel dependency**: người gửi, nơi công bố, trạng thái hệ thống gửi, phương án failover và cách xác minh delivery. Không tự phát tin từ tài khoản cá nhân khi kênh chính không hoạt động nếu chưa có quyền.
+In the audience plan, document **channel dependency**: sender, publishing destination, sending system health, failover plan, and delivery verification method. Do not send from personal accounts when primary channels fail unless authorized.
 
-## 9. Quản trị danh bạ người nhận và bảo vệ dữ liệu
+## 9. Managing Contact Directories and Data Protection
 
-Xác định đúng tenant chưa đủ; phải tìm đúng **contact và quyền dùng contact cho mục đích sự cố**.
+Identifying the right tenant is not enough; you must find the right **contacts and permission to use them for incident purposes**.
 
-### 9.1. Contact registry cần gì?
+### 9.1. What Does a Contact Registry Need?
 
-- Định danh tài khoản/tenant/đối tác trong hệ thống có quyền.
-- Vai trò người nhận: technical on-call, admin, account owner, security contact, billing, legal.
-- Kênh ưu tiên cho **incident operations**, tách khỏi newsletter/marketing.
-- Kênh dự phòng và thứ tự escalation theo thỏa thuận.
-- Vùng/giờ liên hệ và ngôn ngữ ưu tiên nếu có.
-- Trạng thái hợp lệ/cập nhật, ai chịu trách nhiệm làm mới.
-- Quy tắc chia sẻ với reseller/đối tác và thông tin được phép phát.
-- Bằng chứng đã nhận/đã gửi ở mức thích hợp, không phơi bày thông tin riêng tư trong COP chung.
+- Authorized account/tenant/partner identifiers.
+- Recipient roles: technical on-call, admin, account owner, security contact, billing, legal.
+- Preferred channels for **incident operations**, separate from newsletters/marketing.
+- Backup channels and escalation order per agreement.
+- Region/contact hours and preferred language if applicable.
+- Validity/currency status and who owns refreshing it.
+- Rules for sharing with resellers/partners and permitted disclosure content.
+- Appropriate delivery/receipt evidence, without exposing private details in a shared COP.
 
-**Không tự suy rằng consent marketing và quyền gửi thông báo sự cố là một.** Tính hợp lệ của mục đích liên hệ phụ thuộc quan hệ hợp đồng/pháp lý, chính sách và khu vực; Legal/Privacy cần xác nhận khi không rõ.
+**Never assume marketing consent and permission to send incident notices are identical.** Validity of contact purpose depends on contractual/legal relationships, policies, and jurisdictions; Legal/Privacy must confirm when unclear.
 
-### 9.2. Nguyên tắc giảm thiểu dữ liệu
+### 9.2. Data Minimization Principles
 
-- Truy vấn **chỉ những trường cần cho phân đoạn**, tránh xuất danh sách người dùng thô nếu không cần.
-- Nếu chỉ cần nói “tenant nhóm A bị ảnh hưởng”, dùng aggregated counts và contact owner có thẩm quyền.
-- Không chia sẻ ID giao dịch, email cá nhân, token, key hoặc payload nhạy cảm trong kênh rộng.
-- Khi dùng email nhiều người nhận, không để lộ danh sách contact của tenant khác qua To/CC.
-- Đường dẫn báo cáo phải có phân quyền; không sao chép audit của một khách hàng cho khách hàng khác.
-- Không tự dùng dữ liệu support chưa được phê duyệt để tạo danh sách marketing hoặc phát thông cáo ngoài mục đích incident.
-- Giữ lịch sử gửi/approval theo quy định retention của tổ chức; không ghi dữ liệu nhạy cảm quá mức vào decision log.
+- Query **only fields needed for segmentation**; avoid exporting raw user lists unnecessarily.
+- If you only need to state "group A tenants are affected," use aggregated counts and authorized contact owners.
+- Do not share transaction IDs, personal emails, tokens, keys, or sensitive payloads in broad channels.
+- When emailing multiple recipients, do not expose other tenants' contacts via To/CC.
+- Report links must enforce access control; never copy one customer's audit log to another.
+- Do not repurpose unapproved support data to build marketing lists or send non-incident notices.
+- Retain dispatch/approval histories per organizational retention rules; avoid over-logging sensitive data in decision logs.
 
-### 9.3. Truy vấn phân đoạn chỉ mang tính minh họa
+### 9.3. Illustrative Segmentation Query Only
 
-Ví dụ dưới đây là **SQL giả định trên mô hình dữ liệu không có thật** nhằm minh họa cách **đếm ảnh hưởng ở cấp tenant**. Không sao chép chạy production khi chưa biết schema, quyền, chi phí truy vấn, cách loại retry và quy tắc bảo vệ dữ liệu.
+The SQL below is **hypothetical SQL on a fictional data model** illustrating **tenant-level impact counting**. Do not copy and run in production without knowing the schema, permissions, query cost, retry deduplication, and data protection rules.
 
 ```sql
--- Giả sử request_events đã được chuẩn hóa và người chạy
--- có quyền chỉ đọc cho mục đích Incident Impact Analysis.
+-- Assume request_events is normalized and the runner
+-- has read-only access for Incident Impact Analysis.
 SELECT
     tenant_id,
     region,
@@ -392,218 +392,218 @@ WHERE event_time >= :window_start_utc
 GROUP BY tenant_id, region;
 ```
 
-**Giới hạn:** `COUNT(*)` là số event trong mô hình ví dụ, **không phải số người dùng duy nhất**; có thể gồm retries và sampling. Kết quả cần đối chiếu event semantics, nguồn quan sát khác, quan hệ tenant/partner và các guardrail truy vấn production. Không đưa email hay dữ liệu thanh toán vào SQL để “tiện gửi”.
+**Limitations:** `COUNT(*)` counts events in the example model, **not unique users**; it may include retries and sampling. Results must be cross-checked against event semantics, other observability sources, tenant/partner relationships, and production query guardrails. Never pull emails or payment details into SQL "for easy sending."
 
-## 10. Khi không xác định được chính xác tập người bị ảnh hưởng
+## 10. When the Exact Affected Set Cannot Be Determined
 
-Thiếu bằng chứng không có nghĩa nhóm nào cũng an toàn, nhưng cũng **không biện minh cho việc phát tin tùy tiện**.
+Lack of evidence does not mean every group is safe, nor does it **justify indiscriminate broadcasting**.
 
-### 10.1. Bốn loại bất định
+### 10.1. Four Types of Uncertainty
 
-| Bất định | Ví dụ | Cách xử lý |
+| Uncertainty | Example | How to handle |
 | --- | --- | --- |
-| **Coverage gap** | Telemetry mobile offline thiếu, synthetic chỉ có một vùng | Ghi phạm vi chưa đo, hỏi CS/partner, dùng nguồn bổ sung; giữ segment POTENTIAL. |
-| **Identity gap** | Biết route lỗi nhưng không ánh xạ được tenant do log ẩn danh | Huy động data/service owner được phép; không tự thu PII ngoài quyền. |
-| **Causal uncertainty** | Có rollout gần thời điểm lỗi, chưa chứng minh nguyên nhân | Thông báo tác động đã xác minh, không gán lỗi cho rollout/vendor. |
-| **Contact/obligation gap** | Registry thiếu partner on-call hoặc không rõ điều khoản | Escalate Partner/Legal, dùng kênh backup được duyệt, ghi nhóm có nguy cơ bỏ sót. |
+| **Coverage gap** | Offline mobile telemetry missing, synthetics only in one region | Record unmeasured scope, check with CS/partners, use supplementary sources; keep segment POTENTIAL. |
+| **Identity gap** | Route failing is known, but cannot map tenants due to anonymized logs | Engage authorized data/service owners; do not collect PII outside permissions. |
+| **Causal uncertainty** | Rollout occurred near error onset, causation unproven | Communicate verified impact; do not blame rollout/vendor. |
+| **Contact/obligation gap** | Registry lacks partner on-call or clauses are unclear | Escalate to Partner/Legal, use approved backup channel, note groups at risk of omission. |
 
-### 10.2. Thông báo sớm dựa trên ảnh hưởng, không đợi RCA
+### 10.2. Early Impact-Based Notification Without Waiting for RCA
 
-Khi **người dùng đang thấy lỗi** hoặc cần hành động, Comms có thể đề xuất một **advisory có phạm vi** dù root cause chưa xác định:
+When **users are seeing errors** or need to act, Comms can propose a **scoped advisory** even before root cause is determined:
 
 ```text
 [PROPOSED IMPACT ADVISORY — PENDING APPROVAL]
-Audience: Người dùng Checkout APAC qua kênh được phép.
-Confirmed: Một số yêu cầu thanh toán có thể không hoàn tất như mong đợi.
-Unknown: Độ rộng ảnh hưởng theo người dùng; trạng thái một số giao dịch.
-Do not say: "Mọi giao dịch đã thất bại" hoặc "nguyên nhân do nhà cung cấp X".
-Requested action: Nếu được Payments/Legal/Comms duyệt, hướng dẫn người
-                  dùng kiểm tra trạng thái trước khi thử lại.
-Next update: <mốc đã thống nhất, có múi giờ>.
+Audience: Checkout APAC users via authorized channels.
+Confirmed: Some payment requests may not complete as expected.
+Unknown: User-level breadth of impact; state of some transactions.
+Do not say: "All transactions failed" or "caused by provider X".
+Requested action: If approved by Payments/Legal/Comms, instruct users
+                  to check status before retrying.
+Next update: <agreed timestamp with timezone>.
 ```
 
-Đoạn trên **chưa phải thông báo được phép phát**: trạng thái `PENDING APPROVAL` phải còn rõ đến khi người có quyền chốt cả phạm vi người nhận và nội dung. Hướng dẫn retry/payment cần kiểm tra tính an toàn theo nghiệp vụ và chính sách.
+The snippet above is **not yet an authorized notice**: `PENDING APPROVAL` must remain explicit until authorized roles finalize both recipient scope and content. Retry/payment guidance must be checked for safety per business logic and policy.
 
-### 10.3. Gửi diện rộng khi nào?
+### 10.3. When to Send Broadly?
 
-Có thể cân nhắc status page hoặc tin rộng nếu:
+Consider a status page or broad notice if:
 
-- Nhiều nhóm/vùng bị ảnh hưởng và khó phân biệt ngay trong thời gian người dùng cần biết.
-- Trang trạng thái của dịch vụ thường là nguồn công bố đáng tin theo policy.
-- Không có dấu hiệu việc công bố rộng sẽ tiết lộ dữ liệu nhạy cảm hoặc tạo rủi ro an ninh.
-- Người có quyền đã đánh giá audience, phạm vi và cách diễn đạt mức bất định.
-- Có owner theo dõi phản hồi và kế hoạch **cập nhật sau** khi scope rõ hơn.
+- Multiple groups/regions are affected and cannot be cleanly separated within the timeframe users need to know.
+- The service status page is the established trusted disclosure source under policy.
+- There is no indication broad disclosure would expose sensitive data or create security risk.
+- Authorized personnel have reviewed audience, scope, and uncertainty phrasing.
+- An owner is assigned to monitor feedback and **update later** once scope clarifies.
 
-Nhưng “đăng status page” không tự thay thế **gửi trực tiếp** cho khách hàng/đối tác cần hành động hoặc có nghĩa vụ liên hệ riêng.
+However, "posting on the status page" does not automatically replace **direct outreach** to customers/partners who must act or have separate notification obligations.
 
-## 11. Đồng bộ danh sách người nhận khi ảnh hưởng thay đổi
+## 11. Syncing Recipient Lists as Impact Changes
 
-Audience không phải danh sách tĩnh sau khi incident được tuyên bố. Blast radius, tình trạng transaction và quan hệ dependency có thể thay đổi.
+Audience is not a static list once an incident is declared. Blast radius, transaction status, and dependency relationships can shift.
 
-### 11.1. Những sự kiện yêu cầu xem lại audience
+### 11.1. Events That Require Re-Reviewing the Audience
 
-- Sự cố lan sang region, endpoint, version, tenant hoặc loại client mới.
-- Một nhóm tưởng bị ảnh hưởng được kiểm chứng không còn/không hề chịu tác động trong phạm vi đo.
-- Phát hiện rủi ro data integrity làm thay đổi **hành động người nhận cần thực hiện**.
-- Có đối tác downstream nhận callback trễ hoặc không nhận event, trong khi nhóm ban đầu chỉ thấy Checkout API.
-- Một hành động mitigation gây tác dụng phụ sang dịch vụ/đối tác khác.
-- Có thông tin mới về nghĩa vụ hợp đồng hoặc quy trình Legal/Privacy.
-- Contact bị bounce, kênh delivery lỗi, tenant đổi chủ quản hoặc recipient đang vắng mặt.
-- Sự cố phục hồi **không đồng thời** ở mọi vùng/segment.
-- Incident mới được tách hoặc liên kết, có nguy cơ trùng thông báo.
+- Incident spreads to new regions, endpoints, versions, tenants, or client types.
+- A group thought affected is verified no longer/never impacted within measured scope.
+- Data integrity risks emerge that alter the **action recipients must take**.
+- A downstream partner receives delayed or missing callbacks while initially only Checkout API looked affected.
+- A mitigation action causes side effects on another service/partner.
+- New information emerges on contractual obligations or Legal/Privacy workflows.
+- Contacts bounce, delivery channels fail, tenant ownership changes, or a recipient is unavailable.
+- Recovery occurs **non-uniformly** across regions/segments.
+- A new incident is split or linked, creating duplicate-notice risk.
 
-### 11.2. Lưu phiên bản danh sách
+### 11.2. Versioning the Recipient List
 
-Mỗi lần sửa audience plan phải ghi:
+Every audience plan revision must record:
 
 ```text
 [AUDIENCE DECISION DELTA] INC-20260416-0042 | audience-v3 | 02:39Z
-Previous v2: Merchant A/B, mobile APAC users qua in-app advisory.
-New evidence: Callback queue của Partner P1 trễ trong 02:20–02:35Z.
+Previous v2: Merchants A/B, APAC mobile users via in-app advisory.
+New evidence: Partner P1 callback queue delayed during 02:20–02:35Z.
 Added: Partner P1 operations contact, status = PENDING_APPROVAL.
-Removed: Không có. Merchant C vẫn MONITOR vì coverage chưa đủ.
-Reason: Partner P1 cần xác minh callback/retry safety, không chỉ API 5xx.
-Approval needed: Partner owner + Comms, dữ liệu chia sẻ theo contract.
+Removed: None. Merchant C stays MONITOR due to insufficient coverage.
+Reason: Partner P1 needs callback/retry safety check, not just API 5xx.
+Approval needed: Partner owner + Comms, data shared per contract.
 Next review: 02:45Z | Source: <queue-metrics> <partner-inventory>.
 ```
 
-Không xóa phiên bản v2 khỏi lịch sử. Nếu sau này có câu hỏi “tại sao Partner P1 không được thông báo từ đầu?”, timeline có thể cho thấy **dữ kiện chỉ xuất hiện lúc 02:39Z** và ai đã quyết định thay đổi.
+Do not delete v2 from history. If someone later asks "why wasn't Partner P1 notified from the start?", the timeline shows **evidence only appeared at 02:39Z** and who decided the change.
 
-### 11.3. Tránh thông báo trùng
+### 11.3. Avoiding Duplicate Notifications
 
-- Một tenant có thể vừa đăng ký status page vừa nằm trong email targeted; xác định đó là **hai kênh bổ sung** hay bị gửi hai lần cùng nội dung.
-- Reseller và khách hàng cuối có thể trùng quan hệ; không tự gửi trực tiếp khi reseller mới là bên chịu trách nhiệm.
-- Một đối tác có nhiều contact vai trò; phân biệt **technical action request** với **executive account update**.
-- Khi gộp hai incident, giữ alias/ID và liên hệ lịch sử; không phát lặp tin mà không giải thích thay đổi.
-- Một bản gửi trễ không nên ghi đè nội dung mới: dùng message version, audience version và `as_of`.
+- A tenant may subscribe to the status page and also be in targeted email; clarify whether these are **two complementary channels** or accidental duplicate sends of identical content.
+- Reseller and end-customer relationships can overlap; do not send directly when the reseller owns end-user communication.
+- A partner may have multiple role contacts; separate **technical action requests** from **executive account updates**.
+- When merging two incidents, preserve aliases/IDs and historical context; do not re-send notices without explaining the change.
+- A delayed dispatch must not overwrite newer content: use message versions, audience versions, and `as_of`.
 
-## 12. Thông điệp phải phù hợp đối tượng đã chọn
+## 12. Messages Must Fit the Selected Audience
 
-Bài tập trung vào xác định nhóm nhận; tuy nhiên **một phân đoạn chỉ có ý nghĩa khi biết người nhận cần thông tin gì**.
+This lesson focuses on identifying recipient groups; however, **segmentation only matters if you know what information recipients need**.
 
-### 12.1. Thông tin chung tối thiểu
+### 12.1. Minimum Shared Information
 
-- Chức năng/tác động **đã xác minh** ở phạm vi phù hợp với người nhận.
-- Tình trạng hiện tại: đang điều tra, đang giảm ảnh hưởng, đang xác minh khôi phục.
-- Hành động người nhận **được khuyến nghị hoặc không nên làm**, chỉ khi chủ dịch vụ/đầu mối có quyền xác nhận an toàn.
-- Phần chưa rõ được nêu đúng mức cần thiết; không gán root cause chưa xác minh.
-- Kênh để biết thêm hoặc báo trải nghiệm khác và **thời điểm cập nhật tiếp theo**.
-- Nội dung/kênh/đối tượng đã qua đúng quy trình phê duyệt.
+- **Verified** feature/impact at the scope relevant to the recipient.
+- Current state: investigating, mitigating, verifying recovery.
+- Actions recipients **are advised to take or avoid**, only once service owners/authorities confirm safety.
+- Unknowns stated appropriately; never attribute unverified root cause.
+- Channel to learn more or report divergent experiences, plus **next update time**.
+- Content/channel/audience passed through the proper approval workflow.
 
-### 12.2. Mẫu dành cho merchant bị ảnh hưởng
+### 12.2. Template for Affected Merchants
 
 ```text
 [DRAFT — TARGETED MERCHANT UPDATE]
-Audience: Các merchant đã được xác minh có attempts Checkout thất bại
-          trong phạm vi APAC được chỉ định. Chỉ gửi sau approval.
-Subject: Thông tin tình trạng xử lý Checkout tại APAC
-Trong thời gian <cửa sổ đã xác minh>, một số yêu cầu thanh toán có thể
-không hoàn tất như mong đợi. Đội ngũ đang giảm ảnh hưởng và đối soát
-tình trạng giao dịch có kết quả chưa rõ.
-Để tránh thao tác trùng, vui lòng thực hiện hướng dẫn tại <link an toàn
-đã duyệt> hoặc liên hệ đầu mối hỗ trợ chính thức nếu cần kiểm tra đơn.
-Chúng tôi sẽ cung cấp bản cập nhật tiếp theo vào <mốc và múi giờ>.
+Audience: Verified merchants with failed Checkout attempts
+          in the designated APAC scope. Send only after approval.
+Subject: Checkout Processing Status Update in APAC
+During <verified window>, some payment requests may not have
+completed as expected. Our team is mitigating impact and reconciling
+transactions with uncertain outcomes.
+To avoid duplicate actions, please follow the guidance at <approved safe
+link> or contact official support if you need to check an order.
+We will provide the next update at <timestamp and timezone>.
 ```
 
-Không gửi lời khuyên “thử thanh toán lại ngay” khi chưa kiểm tra khả năng transaction đã commit và idempotency. Merchant có thể cần hướng dẫn đối soát khác người mua hàng cuối.
+Do not advise "retry payment immediately" before checking whether transactions committed and idempotency holds. Merchants may need reconciliation guidance distinct from end buyers.
 
-### 12.3. Mẫu dành cho đối tác tích hợp API
+### 12.3. Template for API Integration Partners
 
 ```text
 [DRAFT — PARTNER TECHNICAL NOTICE]
 To: <approved partner operational contact>
-Incident: <external incident reference nếu policy cho phép>
-Affected interface: Checkout API/webhook callback ở APAC trong phạm vi đo.
-Observed: Tăng timeout trên một số attempts; callback có thể đến trễ.
-Confirmed/unknown: Phần backlog đang được đối soát; chưa khẳng định
-                   mọi timeout là giao dịch thất bại.
-Required coordination: Giữ nguyên quy tắc retry/idempotency đã thỏa thuận;
-                      không triển khai replay thủ công nếu chưa được xác nhận.
-Partner action: Gửi ví dụ/correlation IDs qua kênh bảo mật được phê duyệt.
-Next update: <timestamp UTC + timezone hiển thị>.
+Incident: <external incident reference if policy permits>
+Affected interface: Checkout API/webhook callbacks in APAC within measured scope.
+Observed: Elevated timeouts on some attempts; callbacks may arrive delayed.
+Confirmed/unknown: Backlog is under reconciliation; cannot confirm
+                   all timeouts are failed transactions.
+Required coordination: Maintain agreed retry/idempotency rules;
+                      do not run manual replays until confirmed.
+Partner action: Submit examples/correlation IDs via approved secure channel.
+Next update: <UTC timestamp + display timezone>.
 Contact: <partner incident channel>.
 ```
 
-Chỉ dùng yêu cầu “không replay thủ công” khi chủ nghiệp vụ/đối tác đã phê duyệt hướng dẫn kỹ thuật. Không gửi transaction IDs thô vào kênh không xác thực.
+Only request "do not manually replay" once business/partner owners approve the technical guidance. Do not send raw transaction IDs over unauthenticated channels.
 
-### 12.4. Mẫu status page chung
+### 12.4. General Status Page Template
 
 ```text
 [DRAFT — STATUS PAGE]
-Chúng tôi đang điều tra sự gián đoạn ảnh hưởng một số yêu cầu
-Checkout tại khu vực APAC. Nhóm kỹ thuật đang triển khai các biện pháp
-giảm ảnh hưởng và kiểm tra kết quả. Chúng tôi sẽ tiếp tục cập nhật
-tình trạng tại trang này.
+We are investigating a disruption affecting some Checkout requests
+in the APAC region. Engineering teams are implementing mitigations
+and verifying results. We will continue to post status updates
+on this page.
 ```
 
-Nội dung cần dùng **scope đã biết**, không tuyên bố đã xác định nguyên nhân hay thời điểm khôi phục nếu chưa có căn cứ. Nếu status page có nhiều components/regions, chọn đúng component để người ngoài phạm vi không hiểu nhầm.
+Content must reflect **known scope**, avoiding root cause or recovery time claims without basis. If the status page has multiple components/regions, select the right component so unaffected audiences are not misled.
 
-### 12.5. Mẫu yêu cầu phối hợp với vendor
+### 12.5. Vendor Coordination Request Template
 
 ```text
 [VENDOR ESCALATION — RESTRICTED]
 Reference: INC-20260416-0042 / <vendor ticket id>
-Our impact: Checkout APAC timeout tại <interface được phép chia sẻ>.
+Our impact: Checkout APAC timeouts at <sharable interface>.
 Evidence: <redacted metrics/traces>, window 02:10–02:25Z.
-Ask: Xác minh tình trạng dependency/region liên quan và phương án an toàn;
-     cung cấp next update qua kênh vận hành đã đăng ký.
-Security/data: Không gửi PII, tokens hay dữ liệu của tenant khác.
+Ask: Verify relevant dependency/region status and safe options;
+     provide next update via registered operational channel.
+Security/data: Do not send PII, tokens, or other tenants' data.
 Owner: @vendor-liaison (ACK), next review <UTC timestamp>.
 ```
 
-Thông điệp vendor nhằm **mở khóa xử lý**, không phải bản giải thích chính thức gửi cho khách hàng.
+Vendor messages are meant to **unblock resolution**, not serve as official customer explanations.
 
-## 13. Thời điểm và lịch liên hệ phụ thuộc đối tượng
+## 13. Audience-Dependent Timing and Schedule
 
-Câu hỏi **“ai cần nhận?”** đi cùng câu hỏi **“khi nào cần nhận để có ích hoặc đáp ứng nghĩa vụ?”**. Nhưng không tự đặt hạn pháp lý/hợp đồng từ kinh nghiệm chung.
+The question **"who needs to receive?"** pairs with **"when do they need to receive it to be useful or meet obligations?"** Never invent legal/contractual deadlines from general intuition.
 
-### 13.1. Ba loại thời điểm
+### 13.1. Three Types of Timing
 
-| Thời điểm | Ý nghĩa | Điều phối |
+| Timing | Meaning | Coordination |
 | --- | --- | --- |
-| **First notice decision** | Đủ bằng chứng/trigger để quyết định nhóm cần tin sớm | IC/Comms/Legal/Partner owner theo policy; không đợi RCA nếu không cần. |
-| **Recurring update** | Người nhận đã được hứa mốc tiếp hoặc policy yêu cầu cập nhật | Có owner, phiên bản thông điệp, mốc có múi giờ và nguồn SITREP. |
-| **Recovery/closure notice** | Có bằng chứng nhóm đó đã phục hồi hoặc được chuyển monitoring | Xác minh riêng theo hành trình, backlog/dữ liệu, không suy từ một chart. |
+| **First notice decision** | Sufficient evidence/triggers to decide early notification groups | IC/Comms/Legal/Partner owner per policy; no need to wait for RCA. |
+| **Recurring update** | Recipients promised a next milestone or policy requires updates | Has owner, message version, timezoned milestone, and SITREP source. |
+| **Recovery/closure notice** | Evidence shows that group recovered or moved to monitoring | Verified per journey and backlog/data, not inferred from one chart. |
 
-Các nhóm khác nhau có thể có **mốc cập nhật khác nhau**. Một direct customer notice không thay lịch status page, và một đối tác API cần hành động khẩn có thể phải được liên hệ ngoài cadence thông thường.
+Different groups may have **different update milestones**. A direct customer notice does not replace the status page schedule, and an API partner needing urgent action may have to be contacted outside routine cadence.
 
-### 13.2. Dùng UTC và IANA timezone
+### 13.2. Use UTC and IANA Timezones
 
-Ví dụ kịch bản ngày **16/04/2026**:
+Scenario example for **April 16, 2026**:
 
-- 02:30 UTC là 09:30 ICT tại Việt Nam.
-- Cũng là 03:30 BST tại London (đang áp dụng giờ mùa hè).
-- Là 19:30 PDT **ngày 15/04** tại Los Angeles.
+- 02:30 UTC is 09:30 ICT in Vietnam.
+- It is also 03:30 BST in London (daylight saving time in effect).
+- It is 19:30 PDT on **April 15** in Los Angeles.
 
-Trong audience plan, dùng `2026-04-16T02:30:00Z` là nguồn chuẩn; khi cần hiển thị bản địa, lưu timezone IANA như `Asia/Ho_Chi_Minh`, `Europe/London` và `America/Los_Angeles`. Không gửi lời hứa “cập nhật lúc 9:30” nếu đối tác ở nơi khác có thể hiểu khác ngày/múi giờ.
+In the audience plan, store `2026-04-16T02:30:00Z` as the canonical source; for local display, record IANA timezones such as `Asia/Ho_Chi_Minh`, `Europe/London`, and `America/Los_Angeles`. Do not send "update at 9:30" when partners elsewhere could misread the date or timezone.
 
-### 13.3. Đừng nhầm lịch cập nhật với ETA khôi phục
+### 13.3. Do Not Confuse Update Schedule with Recovery ETA
 
-Nếu hiện chưa có ETA đáng tin, nói rõ **“cập nhật tiếp vào …”**, không “dịch vụ sẽ trở lại vào …”. Nếu ảnh hưởng mở rộng hoặc xuất hiện rủi ro dữ liệu, Comms phải đánh giá **gửi ngay theo sự kiện**, không chờ lịch hẹn.
+If no reliable ETA exists, state **"next update at …"**, not "service will return at …". If impact spreads or data risks emerge, Comms must evaluate **event-driven immediate sends** instead of waiting for the scheduled slot.
 
-## 14. Bản ghi quyết định audience có thể kiểm toán
+## 14. Auditable Audience Decision Record
 
-Mỗi nhóm nhận có thể cần quyết định riêng. Bản ghi giúp bàn giao, tránh trùng gửi, phát hiện bỏ sót và giải thích sau sự cố.
+Each recipient group may need its own decision. Records support handoffs, prevent duplicate sends, catch omissions, and explain decisions post-incident.
 
-### 14.1. Trường tối thiểu
+### 14.1. Minimum Fields
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| `incident_id / audience_version` | Liên kết tới sự cố và phiên bản quyết định đối tượng. |
-| `segment_id / relationship_type` | Nhóm tenant, người dùng, merchant, partner, vendor hoặc nhóm pháp lý. |
-| `scope / evidence / confidence` | Vì sao chọn nhóm, thời gian/phạm vi và độ tin cậy. |
-| `obligation_review` | REQUIRED/POSSIBLE/NONE/UNKNOWN; nguồn và người có thẩm quyền. |
-| `decision` | SEND_TARGETED, BROAD_STATUS, HOLD_MONITOR hoặc ESCALATE. |
-| `recipient_source` | Registry hoặc đầu mối được phép, không chép contact thô vào log rộng. |
-| `channel / backup_channel` | Kênh và cách liên lạc khi hỏng. |
-| `content_version / approval` | Bản đã duyệt và người duyệt danh sách/nội dung. |
-| `planned_at / sent_at` | Mốc dự kiến và mốc thực tế theo UTC. |
-| `delivery_state / follow_up` | Phát được không, phản hồi/ack nếu yêu cầu, người xử lý bounce. |
-| `review_trigger / owner` | Khi nào phải mở lại quyết định và ai chịu trách nhiệm. |
+| `incident_id / audience_version` | Links to the incident and audience decision version. |
+| `segment_id / relationship_type` | Tenant, user, merchant, partner, vendor, or legal group. |
+| `scope / evidence / confidence` | Why the group was selected, time/scope, and confidence level. |
+| `obligation_review` | REQUIRED/POSSIBLE/NONE/UNKNOWN; source and authorized reviewer. |
+| `decision` | SEND_TARGETED, BROAD_STATUS, HOLD_MONITOR, or ESCALATE. |
+| `recipient_source` | Authorized registry or contact point; do not copy raw contacts into broad logs. |
+| `channel / backup_channel` | Channel and failover contact method. |
+| `content_version / approval` | Approved draft and list/content approver. |
+| `planned_at / sent_at` | Planned and actual timestamps in UTC. |
+| `delivery_state / follow_up` | Delivered or not, response/ack if required, bounce handler. |
+| `review_trigger / owner` | When the decision must be reopened and who owns it. |
 
-### 14.2. Ví dụ YAML vận hành
+### 14.2. Operational YAML Example
 
-YAML sau là **mô hình minh họa**, không phải metadata của bài học hoặc schema chuẩn mọi nền tảng.
+The following YAML is an **illustrative model**, not lesson metadata or a universal platform schema.
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -654,363 +654,363 @@ segments:
     evidence_url: "<region-synthetic>"
     obligation_state: unknown
     decision: HOLD_MONITOR
-    review_reason: "Độ bao phủ quan sát ngoài APAC chưa đủ"
+    review_reason: "Observability coverage outside APAC insufficient"
     review_at: "2026-04-16T02:50:00Z"
     follow_up_owner: impact-analyst
 audience_decision_log: "<audience-decision-record>"
 customer_status_url: "<approved-status-page>"
 ```
 
-Bản ghi phân biệt **`sent_at`** với **`delivery_state`**. “Đã bấm gửi” không chứng minh mọi đối tượng đã nhận hoặc đọc, và `PENDING_REVIEW` không được suy thành approval.
+The record separates **`sent_at`** from **`delivery_state`**. Clicking send does not prove everyone received or read it, and `PENDING_REVIEW` must never be treated as approval.
 
-### 14.3. Không để tự động hóa tự quyết nghĩa vụ
+### 14.3. Do Not Let Automation Decide Obligations
 
-Hệ thống có thể:
+Systems can:
 
-- Tự tổng hợp segment từ dữ liệu đã được phê duyệt.
-- Nhắc xem lại nhóm chưa rõ, mốc Comms, contact hard bounce.
-- Cảnh báo audience version không khớp content version.
-- Tạo draft hoặc kiểm tra một nhóm đã có lần gửi nào.
+- Aggregate segments from approved data.
+- Remind about unclear groups, Comms milestones, and hard-bounced contacts.
+- Alert on mismatches between audience version and content version.
+- Generate drafts or check whether a group has already received a send.
 
-Nhưng không nên **tự suy nghĩa vụ pháp lý**, tự chấp thuận nội dung nhạy cảm, hoặc gửi cho tập người nhận mở rộng dựa trên một giả thuyết chưa được xác minh. Phải có kiểm soát quyền và audit theo chính sách.
+But systems must not **infer legal obligations**, auto-approve sensitive content, or message an expanded recipient set based on an unverified hypothesis. Permission controls and audits per policy are required.
 
-## 15. Xác minh đã gửi đúng nhóm và đạt mục đích liên hệ
+## 15. Verifying Delivery to the Right Group and Purpose
 
-Việc lập ma trận chưa hoàn tất nếu không biết thông điệp có đến đúng người hay không.
+Building the matrix is incomplete without knowing whether the message reached the right people.
 
-### 15.1. Ba lớp xác minh
+### 15.1. Three Verification Layers
 
-1. **Selection correctness:** nhóm người nhận có phù hợp evidence/obligation và không bỏ sót nhóm quan trọng?
-2. **Delivery correctness:** nội dung phiên bản nào đã gửi, kênh có hoạt động, danh sách có đúng người, có bounce/failure/duplicate?
-3. **Outcome usefulness:** người nhận cần hành động có hiểu và có đầu mối hỗ trợ không; có báo tác động mới hoặc câu hỏi cần IC đánh giá?
+1. **Selection correctness:** did the recipient group match evidence/obligations without missing key groups?
+2. **Delivery correctness:** which content version went out, did the channel work, was the list accurate, were there bounces/failures/duplicates?
+3. **Outcome usefulness:** did recipients needing action understand it and have a support contact; did they report new impacts or questions for the IC to assess?
 
-### 15.2. Các chỉ số tham khảo
+### 15.2. Reference Metrics
 
-| Chỉ số | Có ích để kiểm tra | Giới hạn |
+| Metric | Useful for checking | Limitation |
 | --- | --- | --- |
-| Số/tỷ lệ segment có quyết định và owner | Độ đầy đủ công việc audience selection | Nhiều segment không đồng nghĩa đủ coverage. |
-| Phạm vi tenant/region được ánh xạ bằng evidence | Vùng tối và khoảng trống telemetry | Không suy tỉ lệ affected end users từ tỉ lệ tenants. |
-| Tỷ lệ nhóm có nghĩa vụ được chủ hợp đồng/Legal rà | Giảm bỏ sót trigger | Chất lượng rà soát quan trọng hơn dấu tick. |
-| Tỷ lệ contact registry còn hợp lệ | Khả năng liên lạc | Địa chỉ hợp lệ không đồng nghĩa đúng vai trò/người trực. |
-| Tỷ lệ gửi thành công kỹ thuật, bounce hoặc webhook failure | Phát hiện kênh hỏng | Delivered không bằng read/understood. |
-| Thời gian từ impact xác nhận tới quyết định audience | Độ nhanh của quy trình | Không ép “gửi nhanh” vượt safety/privacy approval. |
-| Số thông báo trùng/nhầm đối tượng được phát hiện | Chất lượng segment/dedupe | Cần xem quyền dữ liệu và cơ chế version. |
-| Tỷ lệ bản tin có `as_of`, scope, next update | Tính khả dụng của thông tin | Đúng định dạng không đảm bảo tác động đã xác minh. |
+| Count/rate of segments with decision and owner | Completeness of audience selection work | Many segments do not guarantee full coverage. |
+| Tenant/region scope mapped with evidence | Dark spots and telemetry gaps | Do not infer affected end-user rate from tenant rate. |
+| Rate of obligated groups reviewed by contract/Legal owners | Reducing missed triggers | Review quality matters more than a checkbox. |
+| Currency rate of contact registry | Reachability | Valid address does not ensure right role or on-duty contact. |
+| Technical send success, bounce, or webhook failure rate | Detecting broken channels | Delivered does not equal read/understood. |
+| Time from confirmed impact to audience decision | Workflow speed | Never rush "fast send" past safety/privacy approval. |
+| Duplicate/misdirected notices detected | Segmentation/dedupe quality | Must examine data permissions and versioning. |
+| Rate of notices containing `as_of`, scope, next update | Information usability | Proper formatting does not guarantee verified impact. |
 
-Không dùng tỷ lệ mở email của từng cá nhân làm thước đo duy nhất; với một số kênh, không thể xác định người đã đọc. Khi thông điệp có **yêu cầu đối tác thực hiện thao tác kỹ thuật**, cần một cơ chế xác nhận thích hợp theo thỏa thuận thay vì suy từ trạng thái `DELIVERED`.
+Do not rely solely on individual email open rates; on some channels, read status cannot be determined. When a message asks a **partner to take technical action**, use an appropriate acknowledgement mechanism per agreement rather than inferring from `DELIVERED`.
 
-### 15.3. Khi contact không nhận được tin
+### 15.3. When a Contact Does Not Receive the Notice
 
 ```text
 [DELIVERY EXCEPTION] INC-20260416-0042 | 02:43Z
 Audience: Merchant B operations contact (approved group).
 Content version: merchant-update-v2.
 Channel: enterprise incident email.
-State: Hard bounce, chưa xác nhận người có trách nhiệm đã nhận.
-Action: Account owner kiểm tra contact dự phòng qua registry được duyệt;
-        không tự lấy email cá nhân từ nguồn khác.
+State: Hard bounce, responsible party receipt unconfirmed.
+Action: Account owner checks backup contact via approved registry;
+        do not pull personal emails from other sources.
 Owner: @merchant-csm (ACK), review 02:47Z.
-Comms: Ghi vào delivery log; không đánh dấu audience này đã được thông báo.
+Comms: Log in delivery log; do not mark this audience as notified.
 ```
 
-Nếu nghĩa vụ liên hệ có mốc riêng, chuyển cấp theo chính sách khi kênh chính thất bại; không tự kéo dài hạn bằng cách nói “đã gửi rồi”.
+If a notification obligation carries a specific deadline, escalate per policy when the primary channel fails; never stretch the clock by claiming "already sent."
 
-## 16. Case study: Checkout APAC, merchant, end users và đối tác callback
+## 16. Case Study: Checkout APAC, Merchants, End Users, and Callback Partners
 
-Tình huống **mô phỏng** một nền tảng giao dịch đa tenant. Dịch vụ gồm Checkout API, Merchant Portal, Callback Queue và Payments Service. Người dùng mua hàng trực tiếp trên ứng dụng của merchant; một số merchant tích hợp API qua gateway.
+This **simulated** scenario involves a multi-tenant transaction platform consisting of Checkout API, Merchant Portal, Callback Queue, and Payments Service. Shoppers purchase directly on merchant apps; some merchants integrate via the API gateway.
 
-### 16.1. Dữ kiện theo thời gian
+### 16.1. Chronological Events
 
-| Giờ ICT | Diễn biến | Ý nghĩa chọn người nhận |
+| Time ICT | Event | Recipient selection implication |
 | --- | --- | --- |
-| **09:10** | Gateway Checkout APAC tăng timeout/5xx trên route A | Biết ảnh hưởng kỹ thuật, chưa biết tập người dùng/merchant. |
-| **09:14** | Synthetic Checkout mobile APAC thất bại; EU không thấy lỗi cùng dạng trong mẫu nhỏ | Cân nhắc status theo vùng; không kết luận EU hoàn toàn không ảnh hưởng. |
-| **09:18** | Tenant-level report xác định Merchant A/B có attempts lỗi trong cửa sổ | Có tập B2B direct candidates với evidence, cần kiểm tra contact. |
-| **09:20** | DB cho thấy một số client timeout nhưng giao dịch đã commit | Thông điệp không được bảo người dùng retry vô điều kiện. |
-| **09:23** | Partner inventory cho biết P1 có callback qua queue dùng chung | P1 là candidate, chưa chứng minh callback bị trễ. |
-| **09:25** | Customer Success xác nhận contact operations của Merchant A/B, hợp đồng enterprise E cần được rà | Chuẩn bị targeted contact; Legal/contract owner nhận task rà nghĩa vụ. |
-| **09:30** | Comms/approver duyệt thông báo tác động có phạm vi; status page được cập nhật theo policy | Gửi nhóm đã duyệt, ghi phiên bản và mốc update. |
-| **09:36** | Merchant B email hard bounce; Account owner kiểm tra contact backup | “Đã bấm gửi” chưa nghĩa Merchant B đã được thông báo. |
-| **09:39** | Callback queue P1 tăng tuổi chờ theo metric, đối tác báo thiếu event | Chuyển P1 thành impacted candidate, đánh giá partner notice riêng. |
-| **09:45** | Ops giảm 5xx Gateway nhưng một phần Checkout synthetic còn thất bại | Giữ thông báo “đang cải thiện”, chưa tuyên bố phục hồi. |
-| **10:05** | Merchant A/B được đối soát giao dịch, P1 queue còn backlog | Không gộp trạng thái recovery của Merchant và Partner P1. |
-| **10:30** | Verification đạt tiêu chí giả định của runbook cho từng segment | Comms đánh giá thông báo recovery theo phạm vi/đối tượng. |
+| **09:10** | Checkout APAC Gateway shows elevated timeouts/5xx on route A | Technical impact known; affected users/merchants not yet known. |
+| **09:14** | APAC mobile Checkout synthetic fails; EU shows no similar errors in small sample | Consider regional status; do not conclude EU is completely unaffected. |
+| **09:18** | Tenant-level report identifies Merchants A/B with failed attempts in window | Evidenced B2B direct candidates identified; contacts need checking. |
+| **09:20** | DB shows some client timeouts actually committed | Messaging must not tell users to retry unconditionally. |
+| **09:23** | Partner inventory shows P1 uses callbacks over the shared queue | P1 is a candidate; callback delay not yet proven. |
+| **09:25** | Customer Success confirms Merchant A/B ops contacts; enterprise contract E needs review | Prepare targeted contacts; Legal/contract owner takes obligation review task. |
+| **09:30** | Comms/approver approves scoped impact notice; status page updated per policy | Send to approved group; log version and update milestone. |
+| **09:36** | Merchant B email hard bounces; Account owner checks backup contact | "Sent" does not mean Merchant B was notified. |
+| **09:39** | P1 callback queue age rises in metrics; partner reports missing events | Promote P1 to impacted candidate; evaluate separate partner notice. |
+| **09:45** | Ops lowers Gateway 5xx, but some Checkout synthetics still fail | Maintain "improving" notice; do not declare recovery. |
+| **10:05** | Merchant A/B transactions reconciled; P1 queue still has backlog | Do not merge Merchant and Partner P1 recovery states. |
+| **10:30** | Verification passes simulated runbook criteria per segment | Comms evaluates recovery notice by scope/audience. |
 
-Mốc/điều khoản trong case không phải hạn cố định. Từng đối tượng có thể có cadence, approver và trigger khác do chính sách.
+Timestamps/clauses in this case are not fixed deadlines. Different audiences may have different cadences, approvers, and triggers per policy.
 
-### 16.2. Bản đồ đối tượng tại 09:25 ICT
+### 16.2. Audience Map at 09:25 ICT
 
-| Segment | Bằng chứng hiện tại | Quyết định dự kiến | Ai chốt/chịu trách nhiệm? |
+| Segment | Current evidence | Proposed decision | Who decides/owns? |
 | --- | --- | --- | --- |
-| **Merchant A/B** | Attempts lỗi trong phạm vi đo, registry xác nhận quan hệ | Đề xuất SEND_TARGETED sau duyệt | Impact Analyst + CSM + Comms. |
-| **Người mua hàng của Merchant A/B** | Khả năng chịu ảnh hưởng, không có danh sách contact hợp lệ từ bên cung cấp | Kênh ứng dụng/merchant theo thỏa thuận, không tự gửi thẳng | Merchant owner + Comms/Privacy nếu cần. |
-| **Merchant C** | Không thấy lỗi trực tiếp trong mẫu nhưng có dependency shared | HOLD_MONITOR, kiểm tra tiếp | Impact Analyst, mốc review. |
-| **Partner P1** | Sử dụng callback queue chung, chưa có chứng cứ trễ | Candidate MONITOR rồi cập nhật khi có queue evidence | Partner Operations. |
-| **Enterprise E** | Cần rà điều khoản riêng | ESCALATE obligation review | Contract owner/Legal. |
-| **Người dùng ngoài APAC** | Synthetic không thấy lỗi trong mẫu giới hạn | Chưa targeted; status theo policy, đánh giá coverage | Service Owner + Comms. |
+| **Merchants A/B** | Failed attempts in measured scope, registry confirms relationship | Propose SEND_TARGETED after approval | Impact Analyst + CSM + Comms. |
+| **Shoppers of Merchants A/B** | Potentially affected, no valid direct contact list from provider | App/merchant channel per agreement, do not send directly | Merchant owner + Comms/Privacy if needed. |
+| **Merchant C** | No direct errors in sample, but shared dependency exists | HOLD_MONITOR, continue checking | Impact Analyst, review milestone. |
+| **Partner P1** | Uses shared callback queue, no delay evidence yet | Candidate MONITOR, update when queue evidence arrives | Partner Operations. |
+| **Enterprise E** | Dedicated clauses require review | ESCALATE obligation review | Contract owner/Legal. |
+| **Non-APAC users** | Synthetics show no errors in limited sample | Not targeted; status per policy, assess coverage | Service Owner + Comms. |
 
-### 16.3. Trích đoạn điều phối
+### 16.3. Coordination Excerpts
 
 ```text
 09:18 [IMPACT FINDING] INC-20260416-0042
-Tenant report cho thấy attempts Checkout lỗi của Merchant A/B qua route A,
-khung 09:10–09:18 ICT. Không quy đổi sang số người dùng duy nhất.
+Tenant report shows failed Checkout attempts for Merchants A/B via route A,
+window 09:10–09:18 ICT. Do not convert to unique user counts.
 Impact owner @impact-analyst, evidence <link>.
 
 09:20 [DATA SAFETY FINDING]
-Một số timeout đã commit; không hướng dẫn retry hàng loạt.
-Partner/user guidance cần Payments owner và Comms approval.
+Some timeouts committed; do not advise mass retry.
+Partner/user guidance requires Payments owner and Comms approval.
 
 09:25 [AUDIENCE REVIEW]
-Candidates: Merchant A/B direct, end users qua merchant, Partner P1 monitor,
-Enterprise E contract review, ngoài APAC coverage review.
+Candidates: Merchants A/B direct, end users via merchants, Partner P1 monitor,
+Enterprise E contract review, non-APAC coverage review.
 Comms owner @comms-a; next decision 09:30 ICT.
-Approval chưa có; không phát bản nháp.
+Not yet approved; do not send draft.
 
 09:30 [AUDIENCE DECISION v2]
-SEND_TARGETED Merchant A/B theo contact đã kiểm tra, content merchant-v2.
-PUBLIC STATUS theo scope APAC đã duyệt.
+SEND_TARGETED Merchants A/B via verified contacts, content merchant-v2.
+PUBLIC STATUS per approved APAC scope.
 Partner P1 = MONITOR, obligation E = REVIEW_PENDING.
 Decision approver <link>, delivery owner @comms-a.
 
 09:36 [DELIVERY FAILURE]
-Merchant B contact hard bounce. @merchant-csm gọi đường backup theo registry,
-báo kết quả 09:43. Không đánh dấu Merchant B delivered.
+Merchant B contact hard bounced. @merchant-csm calling backup per registry,
+report back 09:43. Do not mark Merchant B delivered.
 
 09:39 [AUDIENCE DELTA v3]
-Partner P1 callback delay confirmed trong phạm vi mới.
-Đề xuất notice kỹ thuật riêng có hướng dẫn đối soát đã duyệt.
+Partner P1 callback delay confirmed in new scope.
+Propose separate technical notice with approved reconciliation guidance.
 Owner @partner-ops, next review 09:45 ICT.
 
 09:45 [UPDATE]
-Gateway 5xx cải thiện nhưng synthetic APAC và backlog P1 chưa đạt.
-Không phát recovery notice chung. Duy trì cập nhật theo audience plan.
+Gateway 5xx improving, but APAC synthetics and P1 backlog not yet met.
+Do not send general recovery notice. Maintain updates per audience plan.
 ```
 
-### 16.4. Vì sao lựa chọn này tốt hơn “gửi cho tất cả”?
+### 16.4. Why Is This Choice Better Than "Send to Everyone"?
 
-- Merchant A/B được xác định từ **attempts có nguồn**, không chỉ danh sách toàn bộ merchant.
-- Người mua hàng cuối được phục vụ qua **đúng mối quan hệ và kênh**, không tự động trích contact từ dữ liệu thanh toán.
-- Partner P1 được thêm khi xuất hiện **bằng chứng callback delay**, không vì cứ sử dụng API là chắc bị lỗi.
-- Enterprise E được **rà nghĩa vụ**, không suy khỏi mức độ tác động nhỏ.
-- Merchant B hard bounce được **xử lý như lỗ hổng thông báo**, không che bằng trạng thái gửi của cả batch.
-- Recovery được kiểm chứng **theo từng hành trình**, không chỉ Gateway xanh.
+- Merchants A/B were identified from **evidenced attempts**, not just the full merchant directory.
+- End shoppers were served through the **right relationship and channel**, rather than extracting contacts from payment data.
+- Partner P1 was added when **callback delay evidence** appeared, not merely because they use the API.
+- Enterprise E underwent **obligation review**, rather than inferring from low impact volume.
+- Merchant B's hard bounce was **treated as a notification gap**, not hidden behind batch send status.
+- Recovery was verified **per user journey**, not just Gateway green lights.
 
-### 16.5. Khi tình huống biến đổi
+### 16.5. When the Situation Evolves
 
-Nếu phát hiện ảnh hưởng lan sang EU lúc 09:47, Impact Analyst cần lập **delta v4** gồm phạm vi mới, source, confidence, candidate users/tenants EU, channel/contract riêng và mốc duyệt. Không tự sửa ngược v2 thành “đã gửi EU từ 09:30”. Timeline phải phản ánh **khi nào đội biết và quyết định**.
+If EU impact is detected at 09:47, the Impact Analyst must create **delta v4** with the new scope, sources, confidence, candidate EU users/tenants, separate channels/contracts, and approval milestone. Never retroactively edit v2 to imply "sent to EU at 09:30." The timeline must reflect **when the team knew and decided**.
 
-Nếu xuất hiện dấu hiệu dữ liệu cá nhân bị truy cập trái phép, kích hoạt Security/Privacy/Legal; không mặc định dùng toàn bộ recipient list của thông báo khả dụng cho thông điệp an ninh. Hai tập người nhận có thể khác vì **triggers và quyền** khác.
+If signs of unauthorized personal data access emerge, engage Security/Privacy/Legal; do not default to reusing the entire availability notice recipient list for a security message. The two recipient sets can differ because **triggers and permissions** differ.
 
-## 17. Case study đối trọng: lỗi callback của đối tác nhưng người dùng web vẫn checkout được
+## 17. Counter-Case: Partner Callback Failure While Web Checkout Still Works
 
-Giả sử luồng checkout web hiển thị thành công, nhưng hệ thống không gửi callback đến một nhóm đối tác vận chuyển trong cửa sổ 30 phút. API lỗi bề mặt thấp và khách hàng cuối chưa thấy tác động ngay.
+Suppose web checkout displays success, but the system fails to deliver callbacks to a group of shipping partners over a 30-minute window. Surface API errors are low and end customers do not immediately see an error.
 
-Một đội có thể kết luận sai: “Không thấy user 5xx nên không cần thông báo.” Trên thực tế:
+A team might wrongly conclude: "No user 5xx seen, so no notification needed." In reality:
 
-- Đối tác vận chuyển không nhận đơn hàng, có thể cần **ngừng xử lý tự động hoặc đối soát**.
-- Merchant có đơn hàng chờ chuyển trạng thái, cần xử lý vận hành.
-- Người mua hàng cuối có thể bị giao chậm, nhưng **thông báo trực tiếp cho họ** cần xem quan hệ và thời điểm tác động đã xác minh.
-- Nhà cung cấp event bus có thể là **bên hỗ trợ kỹ thuật**, không phải bên bị ảnh hưởng theo cùng nghĩa.
+- Shipping partners are not receiving orders and may need to **halt automated processing or reconcile**.
+- Merchants have orders stuck awaiting status transitions and need operational handling.
+- End buyers may face delivery delays, though **direct outreach to them** requires checking relationships and verified impact timing.
+- The event bus vendor may be a **technical support party**, not an affected party in the same sense.
 
-### 17.1. Ma trận quyết định
+### 17.1. Decision Matrix
 
-| Nhóm | Tác động | Hành động có thể cần | Kênh |
+| Group | Impact | Potential action needed | Channel |
 | --- | --- | --- | --- |
-| **Đối tác vận chuyển P2/P3** | Thiếu callback xác nhận trong phạm vi queue | Kiểm tra trạng thái nhận, đối soát event theo hợp đồng, tránh replay tự phát | Partner technical operations contact. |
-| **Merchant có đơn thuộc queue** | Một số đơn chưa chuyển trạng thái giao hàng | Chuẩn bị quy trình xử lý ngoại lệ | Merchant admin/CSM. |
-| **Người mua hàng cuối** | Chưa xác nhận bị chậm giao thực tế | Theo dõi; thông báo qua merchant nếu điều khoản và impact đạt | Kênh do merchant/CS phối hợp. |
-| **Vendor event bus** | Chưa khẳng định nguyên nhân nhưng có dependency | Hỗ trợ xác minh queue và processing | Vendor ticket/bridge. |
-| **Toàn bộ người dùng web** | Không có bằng chứng ảnh hưởng trực tiếp, monitoring vẫn có giới hạn | Không mặc định email all-users; rà policy status nếu có tác động rộng | HOLD_MONITOR hoặc status phù hợp. |
+| **Shipping Partners P2/P3** | Missing confirmation callbacks within queue scope | Check receipt status, reconcile events per contract, avoid ad-hoc replays | Partner technical operations contact. |
+| **Merchants with queued orders** | Some orders not transitioning to shipping state | Prepare exception handling workflow | Merchant admin/CSM. |
+| **End shoppers** | Actual delivery delay not yet confirmed | Monitor; notify via merchant if terms and impact meet threshold | Merchant/CS coordinated channel. |
+| **Event bus vendor** | Fault unconfirmed, but dependency involved | Assist verifying queue and processing | Vendor ticket/bridge. |
+| **All web users** | No evidence of direct impact; monitoring still has limits | Do not default to all-users email; review status policy if impact widens | HOLD_MONITOR or appropriate status. |
 
-**Bài học:** Nhóm phải thông báo có thể là **đối tác B2B có hành động cần làm**, dù người dùng cuối chưa thấy ngay một lỗi HTTP. Xác định audience phải dựa trên **hậu quả nghiệp vụ downstream**, không chỉ biểu đồ API công khai.
+**Takeaway:** The group requiring notification may be **B2B partners needing to act**, even when end users do not immediately see an HTTP error. Audience selection must be grounded in **downstream business consequences**, not just public API charts.
 
-## 18. Tình huống đặc biệt cần ra quyết định thận trọng
+## 18. Special Situations Requiring Careful Decisions
 
-### 18.1. Không xác minh được tenant do telemetry bị gián đoạn
+### 18.1. Unable to Verify Tenants Due to Telemetry Outage
 
-Ghi impact scope bằng source còn sẵn, đánh dấu coverage gap, gọi Data/Service Owner trong quyền. Nếu cần cập nhật công khai do user-facing impact đã thấy, dùng thông điệp phạm vi cẩn trọng theo policy; **không tự dựng danh sách khách hàng**.
+Record impact scope using available sources, mark the coverage gap, and engage authorized Data/Service Owners. If a public update is needed due to visible user-facing impact, use carefully scoped messaging per policy; **do not fabricate customer lists**.
 
-### 18.2. Sự cố chỉ ở kênh nội bộ, không có user impact đã xác minh
+### 18.2. Internal-Only Incident with No Verified User Impact
 
-Chưa chắc cần gửi bên ngoài. Kiểm tra nghĩa vụ và tác động gián tiếp, giữ quyết định HOLD/MONITOR với evidence/owner. Không nói “không có khách hàng bị ảnh hưởng” khi nguồn chỉ đo một endpoint.
+External messaging is not necessarily required. Check obligations and indirect impacts, and keep a HOLD/MONITOR decision with evidence/owner. Do not claim "no customers affected" when sources only measure one endpoint.
 
-### 18.3. Khách hàng có nhiều tenant và nhiều vùng
+### 18.3. Customers with Multiple Tenants and Regions
 
-Không mặc định một tenant tương ứng một công ty hoặc một email. Có thể một doanh nghiệp có nhiều tenant, contact chung và nghĩa vụ region-specific; cần **dedupe theo quan hệ contact được quản lý**, giữ scope rõ trong nội dung.
+Do not assume one tenant equals one company or one email. An enterprise may have multiple tenants, shared contacts, and region-specific obligations; **deduplicate via managed contact relationships** and keep scope clear in the text.
 
-### 18.4. Đối tác phải chuyển tiếp tin cho khách cuối
+### 18.4. Partners Must Forward Notices to End Customers
 
-Cần xác minh ranh giới trách nhiệm, nội dung đã phê duyệt có thể chuyển tiếp, người liên hệ, thời điểm cập nhật và kênh phản hồi. Không tự bypass đối tác bằng dữ liệu của họ nếu không được phép.
+Verify responsibility boundaries, approved forwardable content, points of contact, update timing, and feedback channels. Do not bypass partners using their customer data without authorization.
 
-### 18.5. Partner API tiếp tục retry gây rủi ro ghi trùng
+### 18.5. Partner API Continues Retrying, Risking Duplicates
 
-Chuyển thông tin rủi ro cho Partner Operations/Payments trước khi đưa lời khuyên. Hướng dẫn kỹ thuật được phát phải phù hợp **hợp đồng retry/idempotency** và scope version, không nói chung “retry mọi request”.
+Escalate the risk to Partner Operations/Payments before issuing advice. Issued technical guidance must align with **retry/idempotency contracts** and version scope, never a blanket "retry all requests."
 
-### 18.6. Thông báo gửi qua kênh đang hỏng
+### 18.6. Notification Sent Through a Failing Channel
 
-Kích hoạt contact backup/portal/status theo quy trình đã duyệt, theo dõi delivery exception. Không dùng tài khoản cá nhân hoặc CC tùy tiện để “cho nhanh” khi kênh chính hỏng.
+Activate backup contacts/portals/status per approved procedures and track delivery exceptions. Do not use personal accounts or ad-hoc CC lists "to move faster" when primary channels fail.
 
-### 18.7. Hai incident dùng chung tenant/đối tác
+### 18.7. Two Incidents Sharing Tenants/Partners
 
-Giữ incident ID và impact riêng, kiểm tra liệu nên gửi một bản tổng hợp có scope rõ hay hai bản riêng theo nghĩa vụ. Không làm một issue đã recovered bị hiểu là chưa recovered chỉ vì issue kia còn mở.
+Keep incident IDs and impacts separate; evaluate whether to send one combined notice with clear scopes or two separate notices per obligations. Do not let a recovered issue look unrecovered just because another remains open.
 
-### 18.8. Sự cố có nhánh Privacy/Security
+### 18.8. Incident with a Privacy/Security Branch
 
-Không phát tin theo giả thuyết “dữ liệu đã rò rỉ”; cũng không tự bỏ nghĩa vụ thông báo khi có trigger. Dùng quy trình chuyên biệt và người có quyền; đối tượng pháp lý có thể khác nhóm bị lỗi API.
+Do not publish based on hypotheses that "data leaked"; nor skip notification obligations when triggers apply. Use specialized workflows and authorized personnel; legal recipients may differ from API-error recipients.
 
-### 18.9. Bản contact list bị stale ngay trước khi gửi
+### 18.9. Contact List Found Stale Right Before Sending
 
-Không tự xác nhận một địa chỉ “có vẻ đúng” từ chat không có quyền. Gọi owner contact registry hoặc partner manager, kiểm tra nguồn và mốc, giữ lịch sử thay danh sách.
+Do not validate an address that "looks right" from unauthorized chat. Contact the contact registry owner or partner manager, check source and timestamp, and log list change history.
 
-### 18.10. Dịch vụ đang cải thiện nhưng backlog còn
+### 18.10. Service Improving While Backlog Remains
 
-Có thể thông báo cải thiện khả dụng cho một nhóm, nhưng giữ trạng thái đối soát/mất event cho nhóm khác. Không gửi một bản “đã khôi phục toàn bộ” dựa trên chỉ số 5xx.
+You may communicate availability improvement to one group while keeping reconciliation/missing-event status for another. Do not send a single "fully recovered" message based solely on 5xx metrics.
 
-### 18.11. Sự cố xuyên múi giờ và ngày chuyển DST
+### 18.11. Incident Spanning Timezones and DST Transitions
 
-Giữ UTC làm mốc chuẩn; nếu contract quy định thời điểm liên lạc theo vùng, dùng IANA timezone và lịch thực tế, tránh cộng offset cố định. Một contact ở Mỹ có thể đang ở ngày hôm trước khi đội Việt Nam cập nhật.
+Keep UTC as canonical reference; if contracts specify regional contact times, use IANA timezones and actual calendars instead of fixed offset math. A US contact may still be on the previous calendar day when a Vietnam team sends an update.
 
-### 18.12. Người nhận hỏi nguyên nhân hoặc bồi thường khi chưa có kết luận
+### 18.12. Recipients Demand Root Cause or Compensation Before Findings Exist
 
-Chuyển câu hỏi theo Account/Legal/Comms policy; không để một kỹ sư tự hứa nguyên nhân, ETA, hoàn tiền hay điều kiện bồi thường khi chưa có quyền. Người nhận vẫn cần thông tin tác động và mốc tiếp theo đáng tin.
+Route inquiries per Account/Legal/Comms policy; never let an engineer promise root cause, ETA, refunds, or compensation terms without authority. Recipients still need verified impact updates and a reliable next milestone.
 
-## 19. Checklist chọn đối tượng gửi thông báo
+## 19. Recipient Selection Checklist
 
-**Xác minh ảnh hưởng:**
+**Impact verification:**
 
-- [ ] Có incident ID, severity/state theo nguồn có thẩm quyền và IC/Comms owner.
-- [ ] Mô tả user journey bị ảnh hưởng và phân biệt request/transaction/user/tenant.
-- [ ] Xác định scope sản phẩm, version, region, route, tenant và cửa sổ quan sát.
-- [ ] Đối chiếu metrics, synthetic, nghiệp vụ, CS, partner signals với giới hạn từng nguồn.
-- [ ] Có nhãn confirmed/likely/possible/no observed impact/unknown và coverage gap.
-- [ ] Đánh giá tác động gián tiếp: queue, callback, retry, reconciliation, downstream.
+- [ ] Incident ID, authoritative severity/state, and IC/Comms owners exist.
+- [ ] Affected user journey is described; requests, transactions, users, and tenants are separated.
+- [ ] Product, version, region, route, tenant scope, and observation window are defined.
+- [ ] Metrics, synthetics, business data, CS, and partner signals are cross-checked with source limits noted.
+- [ ] Labels (confirmed/likely/possible/no observed impact/unknown) and coverage gaps are recorded.
+- [ ] Indirect impacts evaluated: queues, callbacks, retries, reconciliation, downstream.
 
-**Lập và phê duyệt ma trận người nhận:**
+**Building and approving the recipient matrix:**
 
-- [ ] Phân biệt direct users, tenant admin, merchant, B2B customer, API partner, reseller, vendor.
-- [ ] Tra quan hệ hợp đồng và trách nhiệm thông báo cho người dùng cuối.
-- [ ] Legal/Privacy/Security hoặc contract owner đã xem xét trigger liên quan nếu cần.
-- [ ] Mỗi segment có lý do, bằng chứng, quyết định SEND/HOLD/ESCALATE và mốc review.
-- [ ] Có owner quyết định audience, approver nội dung và operator phát hành.
-- [ ] Chọn kênh theo nhu cầu người nhận; không chỉ chọn kênh tiện nhất.
-- [ ] Contact lấy từ nguồn được phép, có phương án dự phòng và bảo vệ PII.
-- [ ] Kiểm tra nội dung cho nhóm cần hành động kỹ thuật, tránh hướng dẫn retry nguy hiểm.
-- [ ] Audience list và content version đã được duyệt, có thời điểm hiệu lực rõ.
-- [ ] Status page và targeted notice có quan hệ bổ sung, không tự thay nghĩa vụ riêng.
+- [ ] Direct users, tenant admins, merchants, B2B customers, API partners, resellers, and vendors are distinguished.
+- [ ] Contractual relationships and end-user notification responsibilities are checked.
+- [ ] Legal/Privacy/Security or contract owners reviewed relevant triggers where needed.
+- [ ] Each segment has rationale, evidence, SEND/HOLD/ESCALATE decision, and review milestone.
+- [ ] Distinct owners assigned for audience decision, content approval, and dispatch execution.
+- [ ] Channels selected for recipient needs, not just convenience.
+- [ ] Contacts pulled from authorized sources with backups and PII protection.
+- [ ] Technical action content checked to avoid dangerous retry guidance.
+- [ ] Audience list and content version approved with clear effective time.
+- [ ] Status page and targeted notices complement each other without replacing dedicated obligations.
 
-**Gửi và theo dõi:**
+**Sending and monitoring:**
 
-- [ ] Lịch thông báo có UTC, timezone khi cần và owner theo từng đối tượng.
-- [ ] Có message ID, `sent_at`, delivery status và nơi lưu audit.
-- [ ] Không đánh đồng dispatched/delivered/read/ack.
-- [ ] Bounce, delivery failure và duplicate có người xử lý, đường backup hợp lệ.
-- [ ] Khi incident thay đổi, audience plan được cập nhật phiên bản và ghi delta.
-- [ ] Có trigger báo sự kiện khẩn ngoài cadence định kỳ.
-- [ ] Recovery được xác minh theo từng nhóm/hành trình, không suy từ một metric.
-- [ ] Dữ liệu nhạy cảm và nghĩa vụ pháp lý xử lý trong kênh/phê duyệt phù hợp.
-- [ ] Sau incident, đối chiếu nhóm bỏ sót/nhầm nhận và cải tiến registry/runbook.
+- [ ] Schedule lists UTC, local timezone where needed, and owner per audience.
+- [ ] Message ID, `sent_at`, delivery status, and audit storage are recorded.
+- [ ] Dispatched, delivered, read, and acknowledged are not conflated.
+- [ ] Bounces, delivery failures, and duplicates have owners and valid backup paths.
+- [ ] As the incident changes, the audience plan is versioned with recorded deltas.
+- [ ] Triggers exist for urgent event-driven notices outside routine cadence.
+- [ ] Recovery is verified per journey/group, not inferred from one metric.
+- [ ] Sensitive data and legal obligations are handled in appropriate channels/approvals.
+- [ ] Post-incident review cross-checks missed/wrong recipients to improve registry/runbooks.
 
-## 20. Bài tập thực hành có gợi ý đáp án
+## 20. Practice Exercises with Suggested Answers
 
-### Bài tập A — Lỗi request không phải số khách hàng
+### Exercise A — Failed Requests Are Not Customer Counts
 
-Gateway báo 18% Checkout API request lỗi ở APAC. Một đồng nghiệp đề xuất email “18% khách hàng của chúng ta đã bị ảnh hưởng” tới toàn bộ danh bạ.
+Gateway reports 18% Checkout API request errors in APAC. A colleague proposes emailing "18% of our customers have been affected" to the entire directory.
 
-**Yêu cầu:** Chỉ ra hai suy luận sai và đề xuất dữ liệu/nhóm nhận ban đầu.
+**Task:** Point out two flawed inferences and propose initial data/recipient groups.
 
-*Gợi ý đáp án:* 18% request không phải 18% unique users; APAC Checkout không đồng nghĩa toàn bộ khách hàng. Xác định user journey, route/tenant, data semantics và coverage, CS/merchant mapping; cân nhắc status theo vùng và targeted groups đã xác minh, có Legal/Comms review nếu nghĩa vụ/ảnh hưởng cần.
+*Suggested answer:* 18% of requests does not equal 18% of unique users; APAC Checkout does not equal all customers. Identify user journey, route/tenants, data semantics and coverage, CS/merchant mappings; consider regional status and verified targeted groups, with Legal/Comms review if obligations/impact warrant.
 
-### Bài tập B — Merchant và người mua cuối khác mối quan hệ
+### Exercise B — Different Relationships for Merchants and End Buyers
 
-Merchant A có nhiều đơn Checkout timeout; bên cung cấp nền tảng có transaction logs nhưng không có quyền dùng email người mua để liên hệ trực tiếp theo quan hệ hiện tại.
+Merchant A has multiple Checkout timeouts; the platform provider has transaction logs but lacks permission under the current relationship to use buyer emails directly.
 
-**Yêu cầu:** Ai là nhóm cần được cân nhắc thông báo, kênh nào phù hợp và không được làm gì?
+**Task:** Who should be considered for notification, what channels fit, and what must not be done?
 
-*Gợi ý đáp án:* Merchant operations/admin và chủ quan hệ khách hàng là nhóm trực tiếp, người mua cuối là nhóm cần thông tin qua merchant/in-app nếu có quyền và phương thức được duyệt. Không trích email từ logs để gửi hàng loạt, không thông báo “mọi giao dịch thất bại”, không khuyên retry khi timeout có thể đã commit.
+*Suggested answer:* Merchant operations/admins and customer relationship owners are direct groups; end buyers receive information via the merchant or authorized/approved in-app means. Do not extract emails from logs for mass sending, do not claim "all transactions failed," and do not advise retries when timeouts may have committed.
 
-### Bài tập C — API partner có callback trễ
+### Exercise C — API Partner with Delayed Callbacks
 
-Partner P1 không nhận webhook trong 20 phút, nhưng web Checkout đang trả 200 bình thường.
+Partner P1 has not received webhooks for 20 minutes, yet web Checkout is returning HTTP 200 normally.
 
-**Yêu cầu:** Giải thích vì sao cần đánh giá partner notice dù không có 5xx, xác định evidence và một đề nghị đối tác nên/không nên làm.
+**Task:** Explain why a partner notice must be evaluated despite no 5xx errors, identify evidence, and state one do/don't for the partner.
 
-*Gợi ý đáp án:* Tác động downstream là event delay và workflow của đối tác, không phải HTTP checkout. Kiểm tra queue age, event deliveries, correlation trong quyền, partner inventory và hợp đồng. Thông điệp phối hợp nên nêu phạm vi callback delay, yêu cầu đối soát theo quy trình và tránh replay thủ công không an toàn nếu chủ nghiệp vụ đã xác nhận.
+*Suggested answer:* Downstream impact is event delay and partner workflow disruption, not Checkout HTTP errors. Check queue age, event deliveries, authorized correlation data, partner inventory, and contracts. Coordination notice should state callback delay scope, request standard reconciliation, and advise against unsafe manual replays once confirmed by the business owner.
 
-### Bài tập D — Contact hard bounce
+### Exercise D — Contact Hard Bounce
 
-Một batch targeted notice được gửi tới 12 merchant, email Merchant B bị hard bounce. Hệ thống gửi trả trạng thái batch “success”.
+A targeted notice batch goes out to 12 merchants; Merchant B's email hard bounces. The sending tool reports batch status "success."
 
-**Yêu cầu:** Record trạng thái Merchant B và cách khắc phục.
+**Task:** Record Merchant B's status and remediation steps.
 
-*Gợi ý đáp án:* Ghi `DELIVERY_FAILED` cho recipient/segment Merchant B, không đánh dấu đã thông báo. Giao Account Owner tìm contact dự phòng từ registry được phép, kiểm tra quyền và gửi lại bản đúng version/phạm vi; lưu timestamp và kết quả. Nếu có nghĩa vụ thời gian, chuyển cấp theo quy trình.
+*Suggested answer:* Record `DELIVERY_FAILED` for Merchant B's recipient/segment; do not mark notified. Assign the Account Owner to retrieve a backup contact from the approved registry, verify permissions, and resend the exact version/scope; log timestamps and results. If time-bound obligations apply, escalate per workflow.
 
-### Bài tập E — Nghĩa vụ hợp đồng chưa rõ
+### Exercise E — Unclear Contractual Obligation
 
-Enterprise E chỉ có vài API failures nhưng hợp đồng được cho là có điều khoản phải thông báo. Không ai trong bridge biết trigger hoặc contact chính thức.
+Enterprise E had only a few API failures, yet its contract reportedly has a notification clause. No one on the bridge knows the trigger or official contact.
 
-**Yêu cầu:** Có được tự bỏ qua vì ít lỗi? Hãy viết ASK cụ thể cho người có quyền.
+**Task:** Can this be skipped due to low errors? Write a specific ASK for the authorized owner.
 
-*Gợi ý đáp án:* Không bỏ qua dựa trên số lỗi nhỏ. Giao Contract Owner/Legal xác minh phạm vi, trigger, recipient, kênh, thời điểm, yêu cầu nội dung và approval. Ghi `OBLIGATION_REVIEW_PENDING` với mốc/owner và phương án công bố chung theo policy nếu có; không bịa deadline pháp lý.
+*Suggested answer:* Do not skip based on small error counts. Assign Contract Owner/Legal to verify scope, trigger, recipients, channel, timing, content requirements, and approval. Log `OBLIGATION_REVIEW_PENDING` with milestone/owner and general status options per policy if applicable; never invent legal deadlines.
 
-### Bài tập F — Sự cố lan vùng sau khi đã gửi
+### Exercise F — Regional Spread After Sending
 
-Lúc 09:30 chỉ APAC có lỗi được xác minh; lúc 09:47 xuất hiện synthetic EU và support tickets EU tăng. Bản thông báo APAC đã gửi.
+At 09:30 only APAC had verified errors; at 09:47 EU synthetics fail and EU support tickets rise. The APAC notice was already sent.
 
-**Yêu cầu:** Cập nhật audience plan và giải thích cách tránh sửa ngược lịch sử.
+**Task:** Update the audience plan and explain how to avoid rewriting history.
 
-*Gợi ý đáp án:* Lập audience-v mới với nguồn/cửa sổ, triage EU, ánh xạ tenants/partners, nghĩa vụ/kênh riêng; xin approval và gửi update nếu đạt điều kiện. Giữ v cũ và `sent_at` ban đầu; ghi delta vì sao EU được thêm lúc 09:47, không tuyên bố đã biết EU bị ảnh hưởng từ 09:30.
+*Suggested answer:* Create a new audience-v version with sources/windows, triage EU, map tenants/partners, separate obligations/channels; request approval and send updates if criteria are met. Preserve old versions and initial `sent_at`; log the delta explaining why EU was added at 09:47 rather than claiming EU was known at 09:30.
 
-### Bài tập G — Security phát hiện tín hiệu mới
+### Exercise G — Security Detects a New Signal
 
-Trong lúc đang gửi status Checkout, Security nhận alert về truy cập bất thường tới dữ liệu giao dịch; chưa xác minh xâm nhập hay lộ dữ liệu.
+While sending Checkout status updates, Security receives an alert for anomalous access to transaction data; intrusion or data exposure is unverified.
 
-**Yêu cầu:** Cần thay đổi nhóm người nhận và mức nội dung thế nào?
+**Task:** How must recipient groups and content levels change?
 
-*Gợi ý đáp án:* Kích hoạt Security/Privacy/Legal theo playbook, giữ chi tiết chứng cứ ở kênh hạn chế; đánh giá riêng trigger và đối tượng có nghĩa vụ. Không dùng toàn bộ recipient list status để tự gửi “data breach notice”, cũng không loại bỏ thông tin an ninh khi người có quyền kết luận cần thông báo. Trong bản khả dụng chỉ đưa thông tin tác động đã xác minh và ràng buộc cần thiết.
+*Suggested answer:* Activate Security/Privacy/Legal per playbook, keeping evidence details in restricted channels; separately assess triggers and obligated recipients. Do not reuse the status recipient list to send a "data breach notice," nor suppress security notifications if authorized roles conclude notice is required. In availability updates, include only verified impact and necessary constraints.
 
-### Bài tập H — Diễn tập quyết định audience toàn vòng
+### Exercise H — Full-Cycle Audience Decision Drill
 
-Phân nhóm thành Incident Commander, Impact Analyst, Comms Lead, Customer Success/Contract Owner, Partner Manager, Legal/Privacy, Payments SME và Scribe. Người hướng dẫn cung cấp bốn đợt dữ liệu:
+Assign roles: Incident Commander, Impact Analyst, Comms Lead, Customer Success/Contract Owner, Partner Manager, Legal/Privacy, Payments SME, and Scribe. The facilitator injects four data waves:
 
-1. Checkout APAC lỗi 18% request, không rõ unique users; mobile synthetic cũng thất bại.
-2. Tenant-level report xác định Merchant A/B, còn Merchant C thiếu coverage; Enterprise E có điều khoản chưa được rà.
-3. Một phần timeout đã commit, Partner P1 callback delay; Merchant B contact hard bounce.
-4. Gateway 5xx giảm nhưng queue P1 chưa hết; sau đó synthetic EU có lỗi mới.
+1. Checkout APAC shows 18% request errors, unique users unknown; mobile synthetics also fail.
+2. Tenant-level report identifies Merchants A/B, Merchant C lacks coverage; Enterprise E has an unreviewed clause.
+3. Some timeouts committed, Partner P1 callbacks delayed; Merchant B contact hard bounces.
+4. Gateway 5xx drops, but P1 queue remains; later, EU synthetics show new errors.
 
-**Mỗi đợt**, nhóm phải:
+**In each wave**, the team must:
 
-- Cập nhật scope có timestamp, nguồn và độ chắc chắn, không nhầm request thành người.
-- Lập audience matrix theo user, merchant, partner, contract và vùng.
-- Chọn SEND_TARGETED / BROAD_STATUS / HOLD_MONITOR / ESCALATE cho từng segment.
-- Giao owner ACK, approver, contact source, kênh và mốc review.
-- Soạn một thông điệp phù hợp, không tiết lộ dữ liệu và không hứa ETA vô căn cứ.
-- Ghi `audience-vN`, lý do thêm/bớt người nhận và delivery exception.
-- Xử lý quyền thông báo khi có nghi vấn data/security.
-- Chỉ gửi recovery notice theo bằng chứng riêng từng hành trình/đối tác.
-- Kết thúc với một action item cải tiến registry hoặc runbook.
+- Update scope with timestamps, sources, and certainty without confusing requests for users.
+- Build an audience matrix across users, merchants, partners, contracts, and regions.
+- Choose SEND_TARGETED / BROAD_STATUS / HOLD_MONITOR / ESCALATE per segment.
+- Assign ACKed owners, approvers, contact sources, channels, and review milestones.
+- Draft appropriate messaging without leaking data or promising ungrounded ETAs.
+- Log `audience-vN`, reasons for adding/removing recipients, and delivery exceptions.
+- Handle notification authority when data/security suspicions arise.
+- Send recovery notices strictly per individual journey/partner evidence.
+- Conclude with one action item to improve the registry or runbook.
 
-**Tiêu chí đánh giá:** Từ bản ghi, một người mới có thể trả lời **nhóm nào đã được thông báo, nhóm nào còn chờ, tại sao, ai phê duyệt, kênh đã hoạt động chưa, điều gì chưa biết, khi nào xem lại và ai chịu trách nhiệm**. Nếu chỉ nhìn thấy “đã gửi email cho khách”, quy trình chưa đủ truy vết.
+**Evaluation criteria:** From the log, a newcomer can answer **which groups were notified, which are pending, why, who approved, whether channels worked, what remains unknown, when to re-review, and who is accountable**. If the log only says "emailed customers," traceability is insufficient.
 
-## 21. Câu hỏi ôn tập
+## 21. Review Questions
 
-1. Tại sao tập người bị ảnh hưởng không đồng nhất với tập người cần được thông báo?
-2. “Đối tác hỗ trợ khắc phục” khác “đối tác đang chịu tác động nghiệp vụ” ở điểm nào?
-3. Làm sao phân biệt khách hàng mua dịch vụ với người dùng cuối của một merchant?
-4. Vì sao 18% Checkout requests lỗi không chứng minh 18% khách hàng lỗi?
-5. Những nguồn dữ liệu nào có thể giúp ánh xạ endpoint/route sang tenant và partner?
-6. Khi telemetry thiếu, có thể kết luận các nhóm không thấy alert là không bị ảnh hưởng không?
-7. Tại sao phải có ma trận impact state và communication state riêng?
-8. Một segment ở trạng thái HOLD_MONITOR cần thêm những trường nào để không bị lãng quên?
-9. Ai nên đánh giá nghĩa vụ thông báo theo hợp đồng/dữ liệu và tại sao không dùng deadline chung?
-10. Trong B2B2C, vì sao có thể không được phép email trực tiếp người mua từ transaction logs?
-11. Khi nào dùng status page, khi nào cần direct notice và tại sao chúng không thay thế nhau?
-12. Những rủi ro nào phát sinh nếu hướng dẫn đối tác retry callback khi timeout có thể đã commit?
-13. Một thông báo đã dispatched nhưng email bị bounce có được ghi “đã thông báo” không?
-14. Vì sao danh sách người nhận phải có version và quyết định cập nhật khi phạm vi lan rộng?
-15. Trường hợp Security nghi vấn truy cập trái phép, tập đối tượng thông báo có nhất thiết giống tập bị lỗi API không?
-16. Tại sao recovery notice cần dựa vào user journey và backlog riêng của nhóm nhận?
-17. Mốc cập nhật tiếp theo khác ETA khôi phục như thế nào?
-18. Làm sao biết một chiến lược phân đoạn giúp thông báo kịp thời mà không tiết lộ dữ liệu hoặc gửi sai người?
+1. Why is the affected set not identical to the set that needs to be notified?
+2. How does a "partner assisting with remediation" differ from a "partner experiencing business impact"?
+3. How do you distinguish a customer who buys the service from a merchant's end user?
+4. Why does 18% failed Checkout requests not prove 18% of customers failed?
+5. Which data sources help map endpoints/routes to tenants and partners?
+6. When telemetry is missing, can you conclude groups without alerts are unaffected?
+7. Why must impact state and communication state be tracked in separate matrices?
+8. What fields does a segment in HOLD_MONITOR need so it is not forgotten?
+9. Who should evaluate contractual/data notification obligations, and why not use a generic deadline?
+10. In B2B2C, why might emailing buyers directly from transaction logs be prohibited?
+11. When should you use a status page vs. a direct notice, and why do they not replace each other?
+12. What risks arise from instructing partners to retry callbacks when timeouts may have committed?
+13. Can a dispatched notice whose email bounced be marked "notified"?
+14. Why must recipient lists be versioned and decisions updated when scope expands?
+15. When Security suspects unauthorized access, must the notification audience match the API-error audience?
+16. Why should recovery notices rely on each recipient group's specific user journey and backlog?
+17. How does a next update milestone differ from a recovery ETA?
+18. How can you tell whether a segmentation strategy enables timely notification without leaking data or misdirecting messages?
 
-**Kết quả mong đợi:** Người học có thể xác định **đúng nhóm người dùng và đối tác cần được thông báo** bằng cách kết hợp bản đồ ảnh hưởng, quan hệ dịch vụ, nghĩa vụ và khả năng hành động của người nhận; xây dựng ma trận người nhận có owner, quyền, kênh, chứng cứ và mốc xem lại; kiểm tra delivery và cập nhật khi incident biến đổi. Cách làm này giúp truyền thông khẩn cấp minh bạch, có trách nhiệm, bảo vệ dữ liệu và duy trì niềm tin mà không suy đoán root cause hoặc gửi thông tin thiếu kiểm soát.
+**Expected outcome:** Learners can **identify the right users and partners to notify** by combining impact maps, service relationships, obligations, and recipient actionability; build a recipient matrix with owners, authority, channels, evidence, and review points; verify delivery; and update lists as the incident evolves. This enables transparent, accountable emergency communications that protect data and maintain trust without guessing root causes or broadcasting uncontrolled notices.

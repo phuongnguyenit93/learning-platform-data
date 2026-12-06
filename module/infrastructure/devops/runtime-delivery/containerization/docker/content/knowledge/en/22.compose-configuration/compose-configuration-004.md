@@ -1,55 +1,55 @@
-# Tách cấu hình nền với cấu hình bổ sung theo môi trường
+# Separating Base Configuration From Environment-Specific Overrides
 
-Một dự án dùng Docker Compose thường có cùng một tập service ở máy lập trình viên, môi trường kiểm thử và production, nhưng **không nên có cùng mọi giá trị cấu hình**. Development cần bind mount mã nguồn, log chi tiết và publish cổng vào loopback để debug. Production thường dùng image đã phát hành theo digest, giới hạn tài nguyên rõ ràng, ít cổng được công bố và secrets được cấp qua kênh kiểm soát. Nếu sao chép toàn bộ file Compose cho mỗi môi trường, cấu hình có thể **trôi lệch**: một service được sửa ở development nhưng production vẫn dùng command, healthcheck hoặc network cũ.
+A Docker Compose project typically has the same set of services on a developer's laptop, in testing environments, and in production, yet **it should not share every configuration value**. Development needs source-code bind mounts, verbose logs, and ports published on loopback for debugging. Production typically uses digest-pinned released images, explicit resource limits, minimal exposed ports, and secrets provisioned through controlled channels. If you copy the entire Compose file for each environment, configurations can **drift**: a service gets updated in development while production still uses an old command, healthcheck, or network.
 
-Docker Compose cho phép xây một **cấu hình nền (base)** dùng chung và bổ sung **các file override theo môi trường**. Điểm khó không phải tạo thêm `compose.dev.yaml`, mà là hiểu **thứ tự nạp file, quy tắc merge, giá trị được thay thế hay nối thêm, cách xử lý đường dẫn, nội suy biến và cách chứng minh cấu hình cuối thực sự đúng**.
+Docker Compose allows building a shared **base configuration** and adding **environment-specific override files**. The hard part is not creating `compose.dev.yaml`, but understanding **file loading order, merge rules, whether values are replaced or appended, path handling, variable interpolation, and how to prove the final configuration is actually correct**.
 
-Bài học thuộc chương **Cấu hình Compose** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nội dung gắn với Docker Engine, image, container lifecycle, Dockerfile/BuildKit, Compose, network, volume, resource limits, healthcheck và bảo mật chuỗi cung ứng. Trọng tâm là **một mô hình cấu hình có thể kiểm tra được**, không phải chỉ đặt tên file theo `dev`, `test`, `prod`.
+This lesson belongs to the **Compose Configuration** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. The content connects to Docker Engine, images, container lifecycle, Dockerfile/BuildKit, Compose, networks, volumes, resource limits, healthchecks, and supply-chain security. The focus is on **a verifiable configuration model**, rather than merely naming files `dev`, `test`, and `prod`.
 
-## 1. Vì sao cần base và override?
+## 1. Why Are Base and Override Needed?
 
-Giả sử hệ thống có ba service:
+Suppose a system has three services:
 
-- `gateway` nhận request HTTP.
-- `api` xử lý nghiệp vụ.
-- `db` lưu dữ liệu.
+- `gateway` receives HTTP requests.
+- `api` handles business logic.
+- `db` stores data.
 
-Các môi trường có **cấu trúc chung** nhưng mục tiêu khác nhau:
+Environments share a **common structure** while having different goals:
 
-| Thành phần | Development | Staging | Production |
+| Component | Development | Staging | Production |
 | --- | --- | --- | --- |
-| Tên service và cổng nội bộ | Giữ nhất quán | Giữ nhất quán | Giữ nhất quán |
-| Nguồn image API | Có thể build từ Dockerfile | Image CI đã phát hành | Image được duyệt theo digest |
-| Mã nguồn | Có thể bind mount để hot reload | Không mount source developer | Không mount source developer |
-| Log | Debug có kiểm soát | Info | Info/warn, log tập trung |
-| Host published ports | Loopback để thử | Hạn chế theo mạng test | Chỉ ingress có chủ đích |
-| Secrets | Giá trị thử nghiệm | Secret staging | Secret production, quyền tối thiểu |
-| Volume | Dữ liệu phát triển | Dữ liệu thử nghiệm | Dữ liệu có backup/restore |
-| Memory/CPU | Nhẹ, phù hợp máy dev | Gần production | Theo kết quả sizing |
-| Healthcheck | Có, có thể điều chỉnh nhịp | Điều kiện phát hành | Dùng cho quan sát và điều phối |
+| Service names and internal ports | Kept consistent | Kept consistent | Kept consistent |
+| API image source | Can build from Dockerfile | CI-released image | Digest-approved image |
+| Source code | Can bind-mount for hot reload | Do not mount developer source | Do not mount developer source |
+| Logs | Controlled debug | Info | Info/warn, centralized logging |
+| Host published ports | Loopback for testing | Restricted to test network | Intentional ingress only |
+| Secrets | Test values | Staging secrets | Production secrets, least privilege |
+| Volumes | Development data | Test data | Data with backup/restore |
+| Memory/CPU | Lightweight, suitable for dev machine | Close to production | Based on sizing results |
+| Healthcheck | Present, cadence adjustable | Release gate | Used for observability and orchestration |
 
-**Base** nên mô tả những điều đúng ở mọi môi trường: định danh service, cổng bên trong container, kết nối nội bộ, điều kiện sức khỏe và một số defaults an toàn. **Override** chỉ nên mô tả phần thật sự khác biệt: image/tag, môi trường chạy, published port, mounts, limits, chính sách restart hoặc cấu hình kiểm thử.
+**Base** should describe what holds true in every environment: service identities, internal container ports, internal connectivity, health checks, and safe defaults. **Override** should describe only what truly differs: image/tag, runtime environment, published ports, mounts, limits, restart policy, or testing settings.
 
 ```mermaid
 flowchart TD
-    BASE["compose.yaml: cấu hình chung"] --> DEV["+ compose.dev.yaml"]
+    BASE["compose.yaml: shared configuration"] --> DEV["+ compose.dev.yaml"]
     BASE --> TEST["+ compose.test.yaml"]
     BASE --> PROD["+ compose.prod.yaml"]
-    DEV --> CD["Compose model cho development"]
-    TEST --> CT["Compose model cho test"]
-    PROD --> CP["Compose model cho production"]
+    DEV --> CD["Compose model for development"]
+    TEST --> CT["Compose model for test"]
+    PROD --> CP["Compose model for production"]
     CD --> ENGINE["Docker Engine"]
     CT --> ENGINE
     CP --> ENGINE
 ```
 
-Điểm quan trọng: mỗi lần chạy chọn **một tập file xác định**. Không mặc định kết hợp cả ba override cho dev, test và prod vào cùng một cấu hình.
+Key point: each invocation selects **a definite set of files**. Do not accidentally combine all three dev, test, and prod overrides into a single configuration.
 
-## 2. Mô hình cấu hình Compose: không phải ba file độc lập
+## 2. The Compose Configuration Model: Not Three Independent Files
 
-Một file Compose là một phần khai báo của **Compose application model**. Khi cung cấp nhiều file với `-f`, Compose phân tích và kết hợp chúng thành **một cấu hình cuối** trước khi tạo container.
+A Compose file is a declarative fragment of a **Compose application model**. When multiple files are supplied via `-f`, Compose parses and combines them into **one final configuration** before creating containers.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose \
@@ -58,9 +58,9 @@ docker compose \
   config
 ```
 
-Lệnh trên **chỉ đọc/resolve cấu hình** và in ra kết quả (với các lưu ý về nội suy biến/secrets ở những phần sau). Nó không tự khởi động container. Khi thay `config` bằng `up -d`, Compose dùng model đã hợp nhất để tạo/cập nhật dịch vụ.
+The command above **only reads/resolves the configuration** and prints the result (with caveats about variable interpolation/secrets covered in later sections). It does not start containers on its own. Replacing `config` with `up -d` makes Compose use the merged model to create/update services.
 
-### Cấu trúc khuyến nghị
+### Recommended Structure
 
 ```text
 my-project/
@@ -76,9 +76,9 @@ my-project/
     └── src/
 ```
 
-Không bắt buộc phải có đủ mọi file. Cần tránh lặp lại cấu hình chung chỉ để tạo cảm giác các môi trường được tách biệt. Nếu một trường chỉ xuất hiện ở development, đặt nó trong file development. Nếu một trường là ràng buộc an toàn **chung**, đặt trong base hoặc áp dụng thêm policy kiểm tra cấu hình cuối.
+Not every file is mandatory. Avoid duplicating shared configuration just to make environments feel separated. If a field appears only in development, put it in the development file. If a field is a **shared** safety constraint, put it in base or apply policy checks against the final configuration.
 
-### Những phần phù hợp để đặt trong base
+### Parts Suitable for Base
 
 ```yaml
 services:
@@ -98,19 +98,19 @@ networks:
   backend: {}
 ```
 
-Đây là mẫu minh họa: `example/api:1.0` và `/app/healthcheck` phải được thay bằng artifact thực. **Không nên coi một đường healthcheck giả định là có sẵn trong mọi image**. Với một service có Dockerfile, có thể đặt healthcheck trong image hoặc Compose theo chính sách, rồi kiểm tra giá trị cuối qua `docker compose config` và `docker inspect`.
+This is an illustrative template: `example/api:1.0` and `/app/healthcheck` must be replaced with real artifacts. **Do not assume a hypothetical healthcheck path exists in every image.** For a service with a Dockerfile, healthchecks can be defined in the image or Compose per policy, then verified in the final configuration via `docker compose config` and `docker inspect`.
 
-## 3. Cách chọn file: mặc định, `-f`, thứ tự và `COMPOSE_FILE`
+## 3. Selecting Files: Defaults, `-f`, Ordering, and `COMPOSE_FILE`
 
-Docker Compose hiện đại nhận diện file cấu hình mặc định như `compose.yaml`/`compose.yml` (và trong một số môi trường các tên legacy `docker-compose.yml`). Khi chạy không nêu `-f`, Compose có thể tự dùng file override mặc định như `compose.override.yaml` nếu hiện diện.
+Modern Docker Compose recognizes default configuration filenames such as `compose.yaml`/`compose.yml` (and in some environments legacy names `docker-compose.yml`). When run without `-f`, Compose may automatically load a default override file like `compose.override.yaml` if present.
 
 ```bash
 docker compose up -d
 ```
 
-Vì vậy **một file `compose.override.yaml` vô tình tồn tại** có thể làm kết quả trên máy một developer khác với CI hoặc production. Đừng chỉ đọc `compose.yaml` rồi khẳng định đó là cấu hình đang chạy.
+Therefore, **an unintended `compose.override.yaml` file** on a developer's machine can produce results different from CI or production. Do not read only `compose.yaml` and assert that it is the running configuration.
 
-### Chỉ định rõ tập file
+### Explicitly Specify the File Set
 
 Development:
 
@@ -130,7 +130,7 @@ docker compose \
   up -d
 ```
 
-Production (khi đã đáp ứng quy trình phát hành):
+Production (once release criteria are met):
 
 ```bash
 docker compose \
@@ -139,23 +139,23 @@ docker compose \
   up -d
 ```
 
-**Thứ tự có ý nghĩa:** file đầu tạo nền; file sau được dùng để bổ sung hoặc thay thế giá trị theo quy tắc merge. Đảo thứ tự có thể làm đổi environment variables, command, image, host ports hoặc service options.
+**Order matters:** the first file forms the foundation; later files add or replace values according to merge rules. Reversing the order can change environment variables, commands, images, host ports, or service options.
 
-### `-f` và `COMPOSE_FILE`
+### `-f` and `COMPOSE_FILE`
 
-Có thể khai báo danh sách file qua biến môi trường `COMPOSE_FILE` theo cú pháp/phân cách danh sách của nền tảng. Tuy nhiên khi viết CI hoặc runbook, nhiều nhóm ưu tiên `-f` tường minh để nhìn thấy ngay **đang áp dụng những file nào**.
+The file list can be declared via the `COMPOSE_FILE` environment variable using the platform's list separator syntax. However, when writing CI or runbooks, many teams prefer explicit `-f` flags so it is immediately obvious **which files are being applied**.
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml config
 ```
 
-Không nên đồng thời sử dụng các biến môi trường, aliases và cờ CLI chồng chéo mà không ghi rõ thứ tự ưu tiên. Nếu gặp kết quả bất ngờ, kiểm tra `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME`, các cờ `-f`, `-p`, `--project-directory`, Docker context và shell environment.
+Avoid simultaneously stacking overlapping environment variables, aliases, and CLI flags without documenting precedence. When encountering unexpected results, inspect `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME`, `-f`, `-p`, `--project-directory`, the Docker context, and the shell environment.
 
-## 4. Quy tắc merge cốt lõi: mapping, scalar và sequence
+## 4. Core Merge Rules: Mappings, Scalars, and Sequences
 
-Một sai lầm phổ biến là xem file override như hành vi **thay toàn bộ service**. Compose thường merge **theo cấu trúc**: các thuộc tính không bị ghi đè vẫn được giữ lại.
+A common mistake is treating an override file as **replacing the entire service**. Compose generally merges **structurally**: attributes not overridden are preserved.
 
-### 4.1. Scalar: giá trị phía sau thay giá trị phía trước
+### 4.1. Scalars: Later Value Replaces Earlier Value
 
 Base:
 
@@ -175,7 +175,7 @@ services:
     restart: unless-stopped
 ```
 
-Kết quả logic:
+Logical result:
 
 ```yaml
 services:
@@ -184,9 +184,9 @@ services:
     restart: unless-stopped
 ```
 
-Giá trị `image` và `restart` của override thay bản trước. Nếu override không nhắc đến `restart`, giá trị base được giữ.
+The override's `image` and `restart` values replace the earlier ones. If the override does not mention `restart`, the base value is kept.
 
-### 4.2. Mapping: merge theo khóa
+### 4.2. Mappings: Merge by Key
 
 Base:
 
@@ -209,7 +209,7 @@ services:
       LOG_LEVEL: debug
 ```
 
-Kết quả logic:
+Logical result:
 
 ```yaml
 services:
@@ -220,9 +220,9 @@ services:
       LOG_FORMAT: json
 ```
 
-`LOG_FORMAT` còn lại, bởi `environment` là tập khóa/giá trị được merge theo tên biến. Các trường như `labels` cũng có hành vi merge theo khóa tương ứng. Giá trị mới cho một khóa chỉ thay khóa đó, không xóa các khóa khác.
+`LOG_FORMAT` remains because `environment` is a key/value set merged by variable name. Fields such as `labels` follow corresponding key-based merge behavior. A new value for one key replaces only that key, without deleting other keys.
 
-### 4.3. Sequence: nhiều trường được bổ sung thay vì thay thế
+### 4.3. Sequences: Many Fields Append Rather Than Replace
 
 Base:
 
@@ -242,27 +242,27 @@ services:
       - "127.0.0.1:18092:8080"
 ```
 
-**Không được mặc định** override sẽ xóa cổng `18091`. Với quy tắc merge của Compose, hai port mappings khác nhau có thể cùng tồn tại trong cấu hình cuối. Điều đó có thể mở thêm đường ingress ngoài ý muốn.
+**Do not assume** the override removes port `18091`. Under Compose merge rules, two distinct port mappings can coexist in the final configuration, potentially opening unintended ingress paths.
 
-Một số sequence được hợp nhất với **khóa duy nhất** riêng, chứ không đơn giản nối mọi phần tử. Ví dụ trong Compose, `ports`, `volumes`, `secrets`, `configs` có quy tắc định danh phần tử; các bản ghi trùng định danh có thể được merge thay vì xuất hiện hai lần.
+Some sequences merge using their own **unique key**, rather than simply concatenating every element. For example, in Compose, `ports`, `volumes`, `secrets`, and `configs` have item identification rules; entries with matching identifiers can be merged instead of appearing twice.
 
-| Loại trường | Nguyên tắc cần nhớ | Hệ quả |
+| Field type | Rule to remember | Consequence |
 | --- | --- | --- |
-| `image`, `command` ở dạng giá trị đơn, `restart` | Giá trị file sau có thể thay giá trị file trước | Thứ tự file quan trọng |
-| `environment`, `labels` | Merge theo khóa | Khóa không bị ghi đè vẫn còn |
-| `ports` | Có unique-key semantics; entries khác biệt có thể cùng tồn tại | Dễ publish nhiều cổng |
-| `volumes` (service) | Unique key thường liên quan mount target | Cùng target cần kiểm tra bản ghi sau merge |
-| `secrets`, `configs` | Unique key theo target | Không coi là append vô điều kiện |
-| `command`, `entrypoint`, `healthcheck.test` | Các ngoại lệ đặc biệt, không phải nối mảng tùy tiện | Probe/command có thể bị thay toàn bộ |
-| `cap_add`, `dns`, những list khác | Nhiều trường có quy tắc sequence riêng | Xác minh bằng `config` thay vì dự đoán |
+| `image`, single-value `command`, `restart` | Later file value can replace earlier value | File order matters |
+| `environment`, `labels` | Merged by key | Non-overridden keys remain |
+| `ports` | Has unique-key semantics; distinct entries can coexist | Easy to publish multiple ports |
+| `volumes` (service) | Unique key usually relates to mount target | Check post-merge entry when targets match |
+| `secrets`, `configs` | Unique key by target | Do not treat as unconditional append |
+| `command`, `entrypoint`, `healthcheck.test` | Special exceptions, not arbitrary array concatenation | Probes/commands can be replaced wholesale |
+| `cap_add`, `dns`, other lists | Many fields have distinct sequence rules | Verify with `config` rather than guessing |
 
-**Không lấy YAML merge thuần túy làm thước đo duy nhất.** Docker Compose có **Compose model merge rules**, trong đó một số trường đã được chuẩn hóa về dạng có ý nghĩa riêng.
+**Do not use pure YAML merging as the sole yardstick.** Docker Compose applies **Compose model merge rules**, in which several fields are normalized into forms with specific semantics.
 
-## 5. Các trường đặc biệt: `command`, `entrypoint`, `healthcheck.test`
+## 5. Special Fields: `command`, `entrypoint`, `healthcheck.test`
 
-Với nhiều trường dạng list, người đọc dễ nghĩ Compose sẽ nối danh sách. Nhưng một số trường có **ngữ nghĩa override trực tiếp**.
+For many list-shaped fields, readers easily assume Compose will concatenate lists. Yet certain fields have **direct override semantics**.
 
-Ví dụ base:
+Base example:
 
 ```yaml
 services:
@@ -279,9 +279,9 @@ services:
     command: ["sh", "-c", "echo development; sleep 3600"]
 ```
 
-Kết quả service chạy command mới, không thực thi tuần tự cả hai commands. Tương tự, `entrypoint` có cơ chế thay thế được định nghĩa riêng. Đừng dùng kiểu “thêm một phần tử command” để mong nó chạy sau lệnh gốc.
+As a result, the service runs only the new command rather than executing both commands sequentially. Similarly, `entrypoint` has a dedicated replacement mechanism. Do not write "add one command element" expecting it to run after the original command.
 
-Ví dụ với healthcheck:
+Example with healthcheck:
 
 ```yaml
 services:
@@ -292,7 +292,7 @@ services:
       timeout: 3s
 ```
 
-File bổ sung:
+Additional file:
 
 ```yaml
 services:
@@ -301,17 +301,17 @@ services:
       test: ["CMD", "/app/healthcheck", "--mode", "ready"]
 ```
 
-`healthcheck.test` được thay theo quy tắc dành cho trường đặc biệt. Các tùy chọn khác như `interval` và `timeout` có thể vẫn kế thừa vì chúng nằm trong mapping `healthcheck`. Nếu muốn thay toàn bộ healthcheck, hãy kiểm tra kết quả sau merge hoặc dùng cơ chế override thích hợp của phiên bản Compose.
+`healthcheck.test` is replaced according to the special-field rule. Other options like `interval` and `timeout` can still be inherited because they sit in the `healthcheck` mapping. If you want to replace the entire healthcheck, inspect the post-merge result or use the override mechanism supported by your Compose version.
 
-**An toàn:** nếu image final không chứa `/app/healthcheck`, healthcheck sẽ luôn fail. Các ví dụ này minh họa semantics, không phải cấu hình có thể chạy với một image bất kỳ.
+**Safety:** if the final image lacks `/app/healthcheck`, the healthcheck will always fail. These examples illustrate semantics, not a runnable configuration for any arbitrary image.
 
-## 6. Xóa hoặc thay hoàn toàn giá trị: `!reset` và `!override`
+## 6. Removing or Completely Replacing Values: `!reset` and `!override`
 
-Khi chỉ thêm khóa mới, merge mặc định rất hữu ích. Nhưng khi cần **xóa một cấu hình nguy hiểm đã kế thừa**, phải có thao tác rõ ràng.
+When only adding new keys, default merging is convenient. But when you must **remove a dangerous inherited setting**, an explicit operation is required.
 
-### `!reset`: đưa trường về giá trị mặc định/rỗng
+### `!reset`: Resetting a Field to Default/Empty
 
-Ví dụ base có published port:
+Suppose base has a published port:
 
 ```yaml
 services:
@@ -321,7 +321,7 @@ services:
       - "0.0.0.0:8080:8080"
 ```
 
-Trong file override có hỗ trợ custom YAML tag:
+In an override file supporting custom YAML tags:
 
 ```yaml
 services:
@@ -329,11 +329,11 @@ services:
     ports: !reset []
 ```
 
-Mục tiêu là làm rỗng phần `ports` thay vì tiếp tục kế thừa public port. Với một trường mapping hoặc scalar, có thể dùng dạng thích hợp như `!reset null`, tùy trường và phiên bản Compose.
+The intent is to empty `ports` rather than continuing to inherit the public port. For a mapping or scalar field, an appropriate form like `!reset null` can be used, depending on the field and Compose version.
 
-### `!override`: thay toàn bộ, không merge
+### `!override`: Completely Replacing Without Merging
 
-Một cách khác:
+Another approach:
 
 ```yaml
 services:
@@ -342,13 +342,13 @@ services:
       - "127.0.0.1:18090:8080"
 ```
 
-Ở cấu hình hỗ trợ, trường `ports` sau merge chỉ còn danh sách override. Đây là cách diễn đạt “thay hoàn toàn” thay vì “thêm cổng”.
+In supported configurations, the `ports` field after merging contains only the override list. This expresses "replace entirely" instead of "add a port."
 
-**Tương thích phiên bản:** `!override` yêu cầu Docker Compose mới (được ghi nhận từ Compose 2.24.4 trở đi); `!reset` cũng phụ thuộc parser/Compose version. Không đưa các custom tags vào dự án dùng Compose cũ mà không kiểm tra `docker compose version` và `docker compose config`.
+**Version compatibility:** `!override` requires a recent Docker Compose version (documented from Compose 2.24.4 onward); `!reset` also depends on the parser/Compose version. Do not introduce custom tags into projects running older Compose versions without checking `docker compose version` and `docker compose config`.
 
-### Không xóa bằng cách chỉ đặt `ports: []`
+### Do Not Attempt Removal by Merely Setting `ports: []`
 
-Trong nhiều merge cases, một danh sách rỗng **không có nghĩa xóa các phần tử đã có trong base**. Ví dụ:
+In many merge cases, an empty list **does not delete elements already present in base**. For instance:
 
 ```yaml
 services:
@@ -356,15 +356,15 @@ services:
     ports: []
 ```
 
-không phải cách an toàn để khẳng định “không còn cổng publish”. Dùng cơ chế reset/override được hỗ trợ hoặc đặt base **không có published port**, rồi chỉ môi trường cần công bố mới bổ sung.
+is not a reliable way to assert "no published ports remain." Use a supported reset/override mechanism, or keep base **without published ports**, adding them only in environments that need exposure.
 
-**Khuyến nghị kiến trúc:** với cổng nhạy cảm, bind mounts và secrets, thiết kế base theo nguyên tắc **không cấp quyền quá rộng** để việc “xóa đi quyền thừa” trong production ít xảy ra nhất.
+**Architectural recommendation:** for sensitive ports, bind mounts, and secrets, design base on the principle of **least privilege** so "removing excess permissions" in production is rarely needed.
 
-## 7. Đường dẫn tương đối: tính theo file Compose cơ sở
+## 7. Relative Paths: Resolved Against the Base Compose File
 
-Nhiều file Compose không đồng nghĩa mỗi file tự lấy thư mục của nó làm gốc cho mọi relative paths.
+Using multiple Compose files does not mean each file uses its own directory as the root for all relative paths.
 
-Giả sử:
+Suppose:
 
 ```text
 repo/
@@ -386,7 +386,7 @@ services:
       context: ./api
 ```
 
-Override trong `env/compose.dev.yaml`:
+Override in `env/compose.dev.yaml`:
 
 ```yaml
 services:
@@ -395,7 +395,7 @@ services:
       - ./site:/app/site:ro
 ```
 
-Khi gọi:
+When invoking:
 
 ```bash
 docker compose \
@@ -404,31 +404,31 @@ docker compose \
   config
 ```
 
-Các relative paths trong **mô hình multi-file merge thông dụng** được giải quyết theo thư mục gốc của **file Compose đầu tiên được chỉ định** (`compose.yaml`), chứ không mặc định theo thư mục chứa từng override. Vì vậy `./site` trong override ở ví dụ này muốn trỏ tới `repo/site`, không phải `repo/env/site`.
+Relative paths in a **typical multi-file merge** are resolved against the directory of the **first Compose file specified** (`compose.yaml`), not against the directory containing each override. Thus `./site` in this override resolves to `repo/site`, not `repo/env/site`.
 
-### Vì sao quy tắc này có ích?
+### Why Is This Rule Useful?
 
-Mọi file override có một gốc path nhất quán, giúp cấu hình không thay đổi nguồn code/mount chỉ vì file bổ sung được cất trong `env/`.
+All override files share one consistent path root, preventing code/mount paths from breaking simply because additional files are stored inside `env/`.
 
-### Những tình huống phải kiểm tra kỹ
+### Situations Requiring Careful Verification
 
-- Dùng `--project-directory` có thể ảnh hưởng việc xác định thư mục cơ sở.
-- Dùng Compose file từ stdin (`-f -`) hoặc `include` có quy tắc đường dẫn/phạm vi khác; không mở rộng suy luận mù quáng.
-- File được chọn bằng đường dẫn tuyệt đối nhưng người chạy đứng ở cwd khác.
-- `build.context` thuộc **build-time**, còn `volumes` bind mount thuộc **runtime**.
-- Với Docker Engine ở xa, path nguồn bind mount phải được daemon truy cập; việc Compose resolve ra đường dẫn tuyệt đối trên máy chạy CLI **không tự truyền thư mục laptop lên remote host**.
+- Using `--project-directory` can affect how the base directory is determined.
+- Passing a Compose file from stdin (`-f -`) or using `include` has different path/scope rules; do not extrapolate blindly.
+- Selecting files by absolute path while the caller stands in a different working directory.
+- `build.context` is **build-time**, whereas `volumes` bind mounts are **runtime**.
+- With a remote Docker Engine, bind mount source paths must be accessible to the daemon; Compose resolving an absolute path on the CLI machine **does not automatically transfer a laptop folder to the remote host**.
 
-Kiểm chứng:
+Verify with:
 
 ```bash
 docker compose -f compose.yaml -f env/compose.dev.yaml config
 ```
 
-Xem các trường `build.context`, `volumes.source`, `env_file` và Docker context đang sử dụng. Không sửa quyền rộng hoặc tạo host path trong production chỉ để khiến một mount bị sai “chạy được”.
+Check `build.context`, `volumes.source`, `env_file`, and the active Docker context. Never loosen permissions or create host paths in production just to make a misconfigured mount "work."
 
-## 8. Nội suy biến và merge: hai bước có thể cho kết quả bất ngờ
+## 8. Variable Interpolation and Merging: Two Steps That Can Surprise You
 
-Compose hỗ trợ nội suy cú pháp như:
+Compose supports interpolation syntax such as:
 
 ```yaml
 services:
@@ -436,11 +436,11 @@ services:
     image: "registry.example.com/team/api:${APP_TAG:-dev}"
 ```
 
-Biến `APP_TAG` được lấy theo nguồn interpolation mà Compose hỗ trợ (shell environment, `.env`, `--env-file` và các quy tắc ưu tiên tương ứng).
+`APP_TAG` is pulled from interpolation sources supported by Compose (shell environment, `.env`, `--env-file`, and corresponding precedence rules).
 
-**Điểm dễ bỏ qua:** Compose thực hiện **interpolation trên từng file trước khi merge** trong mô hình nhiều file. Vì thế một giá trị không có biến trong một file có thể đã được thay bằng mặc định/rỗng trước khi nội dung của file sau được hợp nhất. Không giả định `environment:` của override sẽ cung cấp biến để nội suy `${APP_TAG}` trong phần `image:` của base.
+**Easy-to-miss detail:** Compose performs **interpolation on each file before merging** in multi-file models. Hence, an expression missing a variable in one file may already evaluate to a default or empty string before the later file's contents are merged. Do not assume an override's `environment:` will supply variables to interpolate `${APP_TAG}` inside base's `image:`.
 
-### Ví dụ lỗi dễ gặp
+### Common Pitfall Example
 
 Base:
 
@@ -450,7 +450,7 @@ services:
     image: "example/api:${APP_TAG:-dev}"
 ```
 
-Override:
+Dev override:
 
 ```yaml
 services:
@@ -459,21 +459,21 @@ services:
       APP_TAG: stable
 ```
 
-`APP_TAG: stable` trong `environment` là **biến runtime của container**. Nó không mặc nhiên trở thành biến **interpolation của Compose CLI** khi phân tích `image:`. Nếu shell/.env không cung cấp `APP_TAG`, `image` có thể vẫn thành `example/api:dev`.
+`APP_TAG: stable` inside `environment` is a **container runtime variable**. It does not automatically become a **Compose CLI interpolation variable** when parsing `image:`. If the shell/`.env` does not provide `APP_TAG`, `image` may still resolve to `example/api:dev`.
 
-### Ba lớp biến cần phân biệt
+### Three Variable Layers to Distinguish
 
-| Nguồn | Thời điểm | Công dụng |
+| Source | Timing | Purpose |
 | --- | --- | --- |
-| Shell environment hoặc `.env`/`--env-file` dành cho Compose CLI | Khi parse Compose | Nội suy `${VAR}` trong cấu hình |
-| `environment:` dưới service | Khi tạo container | Cấp biến cho tiến trình runtime |
-| `env_file:` dưới service | Khi tạo container | Nạp các runtime environment variables từ file |
-| `build.args:` | Khi build image | Truyền Dockerfile ARG, không tự thành runtime env |
-| Secrets của môi trường triển khai | Khi runtime/build tùy cơ chế | Dữ liệu nhạy cảm được bảo vệ theo phạm vi |
+| Shell environment or `.env`/`--env-file` for Compose CLI | When parsing Compose | Interpolate `${VAR}` in configuration |
+| `environment:` under service | When creating container | Supply variables to runtime process |
+| `env_file:` under service | When creating container | Load runtime environment variables from files |
+| `build.args:` | When building image | Pass Dockerfile `ARG`; does not automatically become runtime env |
+| Deployment environment secrets | Runtime/build depending on mechanism | Sensitive data protected by scope |
 
-Một file `.env` **không tự động** đồng nghĩa tất cả biến trong đó đều có mặt trong container. Muốn chuyển một giá trị tới tiến trình, phải khai báo `environment` hoặc `env_file` phù hợp.
+A `.env` file **does not automatically** put all its variables into containers. To pass a value to a process, declare the appropriate `environment` or `env_file`.
 
-### Cách kiểm tra
+### How to Inspect
 
 ```bash
 docker compose --env-file .env.dev \
@@ -481,15 +481,15 @@ docker compose --env-file .env.dev \
   config
 ```
 
-Lệnh trên minh họa cách chọn một file biến dành cho Compose CLI. Vị trí file của `--env-file` thường được giải quyết từ thư mục làm việc khi gọi lệnh; với `env_file` trong service lại cần xét path rules của Compose model. **Không đánh đồng hai cơ chế**.
+The command above illustrates selecting an environment file for the Compose CLI. The `--env-file` location is generally resolved from the command's working directory; service `env_file` follows Compose model path rules. **Do not equate the two mechanisms.**
 
-**Bảo mật:** output của `docker compose config` có thể chứa giá trị đã nội suy hoặc runtime environment, kể cả thông tin nhạy cảm. Không đăng toàn bộ output vào issue công khai hay CI log không được che dữ liệu.
+**Security:** `docker compose config` output can contain interpolated values or runtime environments, including sensitive information. Do not post raw output to public issues or unredacted CI logs.
 
-## 9. Khi nào dùng `profiles`, khi nào dùng override?
+## 9. When to Use `profiles` vs. When to Use Overrides?
 
-Compose `profiles` cho phép **bật hoặc tắt một nhóm service tùy chọn**, không phải một cơ chế thay đổi mọi thuộc tính của cùng service qua môi trường.
+Compose `profiles` allow **enabling or disabling optional groups of services**, rather than changing all attributes of the same service across environments.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -502,46 +502,46 @@ services:
       - debug
 ```
 
-Khi không bật profile, `debug-ui` thường không được khởi chạy tự động; với:
+Without enabling the profile, `debug-ui` is generally not started automatically; with:
 
 ```bash
 docker compose --profile debug up -d
 ```
 
-Compose cho phép service profile `debug` tham gia mô hình chạy theo quy tắc được hỗ trợ.
+Compose allows services in the `debug` profile to join the running model per supported rules.
 
-| Nhu cầu | Cơ chế thường phù hợp |
+| Need | Typically appropriate mechanism |
 | --- | --- |
-| Bật công cụ debug/monitoring tùy chọn | `profiles` |
-| Đổi log level của `api` ở dev và prod | File override hoặc biến môi trường |
-| Đổi host port, mount, resources của cùng service | File override |
-| Tạo cấu hình deployment chỉ dùng registry digest | File triển khai riêng hoặc override có kiểm chứng |
-| Phối hợp nhiều service cùng optional feature | `profiles`, có thể kết hợp overrides |
-| Chặn tuyệt đối một service production | Không chỉ dựa vào profile; có CI/policy kiểm tra model cuối |
+| Enable optional debug/monitoring tools | `profiles` |
+| Change log level of `api` between dev and prod | Override file or environment variable |
+| Change host ports, mounts, resources of the same service | Override file |
+| Create deployment config using only registry digests | Separate deploy file or verified override |
+| Coordinate multiple services for an optional feature | `profiles`, optionally combined with overrides |
+| Strictly forbid a service in production | Do not rely solely on profiles; enforce via CI/policy on the final model |
 
-**Cẩn thận:** `profiles` có quy tắc riêng với dependency graph, service được nhắm tới trực tiếp và cách khởi động service phụ thuộc. Đừng dùng profile như một security boundary. Một service có profile không phải bí mật hoặc bị cấm truy cập, chỉ là tùy chọn tham gia mô hình khởi động.
+**Caution:** `profiles` have specific rules regarding dependency graphs, directly targeted services, and starting dependent services. Do not treat profiles as a security boundary. A service with a profile is not secret or access-restricted; it is merely opted out of default startup.
 
-## 10. Lab thực hành: base + development + production
+## 10. Hands-On Lab: Base + Development + Production
 
-Lab dùng **Nginx có sẵn**, không cần biên dịch source, để người học tập trung quan sát cấu hình merge. Ta tạo:
+This lab uses **prebuilt Nginx**, requiring no source compilation, so you can focus on observing merged configurations. Create:
 
-- `compose.yaml`: service `web`, `probe`, network và healthcheck dùng chung.
-- `compose.dev.yaml`: thêm bind mount trang HTML, port loopback và log level dev.
-- `compose.prod.yaml`: thêm cấu hình mô phỏng production như giới hạn bộ nhớ, restart policy và một port loopback khác.
+- `compose.yaml`: shared `web`, `probe` services, network, and healthcheck.
+- `compose.dev.yaml`: adds an HTML page bind mount, loopback port, and dev log level.
+- `compose.prod.yaml`: adds production-like settings such as memory limit, restart policy, and a different loopback port.
 
-**Giới hạn của lab:** Nginx không đọc `APP_MODE` hoặc `LOG_LEVEL` theo cách được dùng ở đây; hai biến chỉ phục vụ quan sát **kết quả merge** qua inspect/`printenv`. File production chỉ minh họa cách tách cấu hình, **không phải một cấu hình production hoàn chỉnh** với TLS, registry digest, secrets hay ingress thực tế.
+**Lab limitations:** Nginx does not read `APP_MODE` or `LOG_LEVEL` as used here; those two variables serve only to observe **merge results** via inspect/`printenv`. The production file only illustrates separating configuration and **is not a complete production configuration** with TLS, registry digests, secrets, or real ingress.
 
-### Điều kiện trước khi chạy
+### Prerequisites
 
-- Docker Engine hoặc Docker Desktop ở chế độ Linux containers.
+- Docker Engine or Docker Desktop in Linux containers mode.
 - Docker Compose CLI plugin (`docker compose version`).
-- Quyền pull image `nginx:alpine` và `alpine:3.21`.
-- Thư mục mới riêng cho lab; không dùng project `compose-overlay-lab` nếu có workload cùng tên đang chạy.
-- Port `18095` và `18096` của Docker host chưa được sử dụng.
-- Câu lệnh tạo file ở phần sau dùng Bash/sh; trên Windows PowerShell phải dùng cú pháp tương ứng.
-- Không áp dụng `docker compose down -v` trong môi trường chứa volume/dữ liệu quan trọng.
+- Permission to pull `nginx:alpine` and `alpine:3.21`.
+- Dedicated new directory for the lab; do not use project `compose-overlay-lab` if another workload of that name is running.
+- Ports `18095` and `18096` on the Docker host are unused.
+- File creation commands below use Bash/sh; on Windows PowerShell use equivalent syntax.
+- Do not run `docker compose down -v` in environments holding important volumes/data.
 
-### 10.1. Cấu trúc file
+### 10.1. File Structure
 
 ```text
 compose-overlay-lab/
@@ -552,16 +552,16 @@ compose-overlay-lab/
     └── index.html
 ```
 
-Tạo thư mục và trang test:
+Create the directory and test page:
 
 ```bash
 mkdir -p dev-site
 printf 'Hello from development override\n' > dev-site/index.html
 ```
 
-Không tạo file `.env` chứa secrets cho bài lab. Các biến trong ví dụ chỉ là thông số không nhạy cảm.
+Do not create a `.env` file containing secrets for this lab. Variables in the examples are non-sensitive parameters only.
 
-### 10.2. File `compose.yaml` — cấu hình nền
+### 10.2. `compose.yaml` — Base Configuration
 
 ```yaml
 name: compose-overlay-lab
@@ -594,16 +594,16 @@ networks:
   frontend: {}
 ```
 
-Đặc điểm của base:
+Characteristics of base:
 
-- **Không có `ports`**: chưa công bố cổng Nginx lên Docker host.
-- **Không có bind mount**: chưa phụ thuộc thư mục development.
-- Hai service được attach cùng `frontend` network, nên `probe` có thể gọi `web:80` mà không cần port mapping.
-- `healthcheck` dùng `wget` có trong image Nginx Alpine thông dụng. Nếu image/tag thay đổi và công cụ không có mặt, phải điều chỉnh probe.
-- `APP_MODE=base` và `LOG_LEVEL=info` chỉ là values để quan sát merge; chúng **không đổi cấu hình Nginx trong lab**.
-- Network `frontend` thuộc project; project name được cố định bằng top-level `name` và có thể được override bằng `-p` khi cần.
+- **No `ports`**: Nginx ports are not yet published to the Docker host.
+- **No bind mount**: does not yet depend on a development folder.
+- Both services attach to the same `frontend` network, so `probe` can call `web:80` without port mapping.
+- `healthcheck` uses `wget` present in typical Nginx Alpine images. If the image/tag changes and the tool is absent, adjust the probe.
+- `APP_MODE=base` and `LOG_LEVEL=info` are solely values for observing merges; they **do not alter Nginx configuration in the lab**.
+- Network `frontend` belongs to the project; the project name is pinned via top-level `name` and can be overridden with `-p` when needed.
 
-### 10.3. File `compose.dev.yaml` — bổ sung cho development
+### 10.3. `compose.dev.yaml` — Development Additions
 
 ```yaml
 services:
@@ -622,15 +622,15 @@ services:
       com.example.stage: "dev"
 ```
 
-Điều đáng chú ý:
+Notable points:
 
-- Không cần lặp `image: nginx:alpine`, `healthcheck`, `networks` hay cấu hình của `probe`.
-- `APP_MODE` và `LOG_LEVEL` thay các giá trị ở base.
-- `com.example.training` từ base vẫn còn, đồng thời thêm label `com.example.stage`.
-- Bind mount thay góc nhìn ở `/usr/share/nginx/html`, nên Nginx sẽ phục vụ trang từ thư mục `dev-site/` trên host có hỗ trợ mount.
-- Published port chỉ bind `127.0.0.1` phía host nhằm giảm phạm vi public cho bài lab.
+- No need to repeat `image: nginx:alpine`, `healthcheck`, `networks`, or `probe` config.
+- `APP_MODE` and `LOG_LEVEL` replace the base values.
+- `com.example.training` from base remains, while label `com.example.stage` is added.
+- The bind mount overrides the view at `/usr/share/nginx/html`, so Nginx serves pages from `dev-site/` on hosts supporting mounts.
+- Published port binds only to host `127.0.0.1` to narrow public exposure for the lab.
 
-### 10.4. File `compose.prod.yaml` — mô phỏng ràng buộc production
+### 10.4. `compose.prod.yaml` — Simulating Production Constraints
 
 ```yaml
 services:
@@ -646,29 +646,29 @@ services:
     mem_limit: 256m
 ```
 
-File này **không có bind mount development**. Nó thay đổi một số runtime policies mà không copy toàn bộ cấu hình nền.
+This file **has no development bind mount**. It changes certain runtime policies without copying the entire base configuration.
 
-**Lưu ý:** ở đây port production vẫn là loopback để tránh vô tình mở dịch vụ ra mạng; hệ thống production thực phải đi qua ingress/reverse proxy/load balancer có TLS và firewall phù hợp. `mem_limit` cần được kiểm tra Engine thực và sizing theo workload, không chọn 256 MiB như một khuyến nghị chung.
+**Note:** here the production port remains loopback to avoid accidentally exposing a test service to the network; real production systems must go through ingress/reverse proxy/load balancer with proper TLS and firewall rules. `mem_limit` must be verified against the real Engine and sized per workload, rather than picking 256 MiB as a universal recommendation.
 
-Nếu chọn **cả** file dev và prod trong một lệnh, port bind mount của dev **không tự bị xóa** chỉ vì file prod không nhắc lại. Đó là lý do phải dùng đúng tổ hợp file.
+If you select **both** the dev and prod files in one command, the dev bind mount and port **are not automatically removed** simply because the prod file does not mention them. That is why the exact file combination must be used.
 
-## 11. Đọc cấu hình cuối trước khi chạy — bước quan trọng nhất
+## 11. Reading the Final Configuration Before Running — The Most Important Step
 
-### 11.1. Chỉ base
+### 11.1. Base Only
 
 ```bash
 docker compose -f compose.yaml config
 ```
 
-Điểm cần xác minh:
+Points to verify:
 
-- Service `web` có `image: nginx:alpine`.
-- Không có host port mapping trong `web.ports`.
-- Không có bind mount từ `dev-site`.
+- Service `web` has `image: nginx:alpine`.
+- No host port mapping in `web.ports`.
+- No bind mount from `dev-site`.
 - `APP_MODE=base`, `LOG_LEVEL=info`.
-- Có network `frontend` và service `probe`.
+- `frontend` network and `probe` service are present.
 
-### 11.2. Base cộng development
+### 11.2. Base Plus Development
 
 ```bash
 docker compose \
@@ -677,7 +677,7 @@ docker compose \
   config
 ```
 
-Dự kiến phần quan trọng của `web` tương đương:
+Expected key parts of `web` correspond to:
 
 ```yaml
 services:
@@ -698,9 +698,9 @@ services:
         read_only: true
 ```
 
-Đây là **trích đoạn minh họa về ý nghĩa**, không phải bản dump chuẩn cố định. `docker compose config` có thể bổ sung nhiều trường chuẩn hóa khác và định dạng cụ thể tùy phiên bản. `source` thực là đường dẫn được resolve trên môi trường người gọi, không phải literal `/ABSOLUTE/PATH/...`.
+This is a **semantic illustrative excerpt**, not a fixed canonical dump. `docker compose config` may include many additional normalized fields and version-specific formatting. The real `source` is the path resolved in the caller's environment, not literal `/ABSOLUTE/PATH/...`.
 
-### 11.3. Base cộng production
+### 11.3. Base Plus Production
 
 ```bash
 docker compose \
@@ -709,17 +709,17 @@ docker compose \
   config
 ```
 
-Điểm phải xác nhận:
+Points to confirm:
 
 - `APP_MODE=production`, `LOG_LEVEL=warning`.
-- Host port chỉ là `127.0.0.1:18096:80`.
-- **Không** có mount `./dev-site`.
-- Có `restart: unless-stopped` và `mem_limit`.
-- Các trường base `healthcheck`, `labels.com.example.training`, network vẫn có.
+- Host port is only `127.0.0.1:18096:80`.
+- **No** `./dev-site` mount.
+- `restart: unless-stopped` and `mem_limit` are present.
+- Base `healthcheck`, `labels.com.example.training`, and network remain.
 
-### 11.4. Tránh merge nhầm cả dev và prod
+### 11.4. Avoid Accidentally Merging Both Dev and Prod
 
-Lệnh sau **không phù hợp cho mục tiêu tách môi trường**:
+The command below **is unsuitable for separating environments**:
 
 ```bash
 docker compose \
@@ -729,24 +729,24 @@ docker compose \
   config
 ```
 
-Nó có thể cho kết quả chứa đồng thời:
+It can produce output containing simultaneously:
 
-- Cả hai host port mappings `18095` và `18096` nếu chúng là entries khác nhau.
-- Bind mount `dev-site` do file prod **không xóa**.
-- Environment của file prod vì scalar/mapping keys được override sau cùng.
+- Both host port mappings `18095` and `18096` since they are distinct entries.
+- The `dev-site` bind mount because the prod file **did not remove it**.
+- The prod file's environment values since scalar/mapping keys were overridden last.
 
-Một service với `APP_MODE=production` nhưng vẫn gắn thư mục development là một **ví dụ configuration drift nguy hiểm**. Dùng CI kiểm tra deny rules, không chỉ tìm string `"production"` trong output.
+A service with `APP_MODE=production` yet still mounting a development folder is a **dangerous example of configuration drift**. Use CI deny-rule checks rather than merely searching for the string `"production"` in the output.
 
-## 12. Chạy lab development và xác minh thực tế
+## 12. Running the Development Lab and Verifying in Practice
 
-Trong thư mục chứa các file đã tạo, xác minh Engine:
+In the directory containing the created files, verify the Engine:
 
 ```bash
 docker context show
 docker compose version
 ```
 
-Sau đó:
+Then:
 
 ```bash
 docker compose \
@@ -755,68 +755,68 @@ docker compose \
   up -d
 ```
 
-Kiểm tra:
+Check:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml ps
 docker compose -f compose.yaml -f compose.dev.yaml logs --tail=30 web
 ```
 
-Từ **Docker host** (hoặc Docker Desktop host-forwarding phù hợp):
+From the **Docker host** (or appropriate Docker Desktop host forwarding):
 
 ```bash
 curl --fail --show-error http://127.0.0.1:18095/
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 Hello from development override
 ```
 
-Nginx đang phục vụ `dev-site/index.html` nhờ bind mount. Đây là **runtime mount**, không phải thao tác build image.
+Nginx is serving `dev-site/index.html` thanks to the bind mount. This is a **runtime mount**, not an image build operation.
 
-### Kiểm chứng environment và DNS nội bộ
+### Verify Environment and Internal DNS
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml \
   exec web sh -c 'printf "APP_MODE=%s LOG_LEVEL=%s\n" "$APP_MODE" "$LOG_LEVEL"'
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 APP_MODE=development LOG_LEVEL=debug
 ```
 
-Từ service `probe`:
+From the `probe` service:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml \
   exec probe wget -qO- http://web:80/
 ```
 
-Vì `probe` và `web` cùng network, `probe` gọi tên service `web` và **cổng 80 bên trong container**; nó không cần host port 18095.
+Because `probe` and `web` share a network, `probe` calls the service name `web` and **internal container port 80**; it does not need host port 18095.
 
-Nếu Docker context là **daemon từ xa**, source của bind mount phải tồn tại theo cơ chế host daemon. Việc `docker compose config` hiển thị một absolute path trên laptop không tự đồng bộ thư mục đó sang remote host. Không thử sửa bằng cách cấp quyền host quá rộng.
+If the Docker context is a **remote daemon**, the bind mount source must exist per the daemon host's filesystem. Seeing an absolute path on your laptop in `docker compose config` does not sync that folder to the remote host. Never attempt to work around this by granting overly broad host permissions.
 
-### Xác minh mount từ Engine
+### Verify the Mount From the Engine
 
-Lấy tên/ID container thực:
+Get the actual container name/ID:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml ps -q web
 ```
 
-Sau đó:
+Then:
 
 ```bash
 docker container inspect --format '{{json .Mounts}}' CONTAINER_ID
 ```
 
-`CONTAINER_ID` là placeholder thay bằng output trước. Phần mount cần có `Type=bind`, `Destination=/usr/share/nginx/html`, `RW=false` và source path đúng.
+`CONTAINER_ID` is a placeholder to be replaced with the previous output. The mount entry should show `Type=bind`, `Destination=/usr/share/nginx/html`, `RW=false`, and the right source path.
 
-### Dọn project dev trước khi thử prod
+### Clean Up the Dev Project Before Testing Prod
 
 ```bash
 docker compose \
@@ -825,11 +825,11 @@ docker compose \
   down
 ```
 
-Lab không khai báo volumes dữ liệu. Dù vậy, tránh dùng `down -v` thành thói quen ở project khác, vì cờ đó có thể xóa volumes quan trọng.
+The lab declares no data volumes. Even so, avoid making `down -v` a habit in other projects, as that flag can delete important volumes.
 
-## 13. Chạy lab production mô phỏng và kiểm chứng
+## 13. Running the Simulated Production Lab and Verifying
 
-Sau khi đã `down` cấu hình development, chạy:
+After bringing `down` the development configuration, run:
 
 ```bash
 docker compose \
@@ -838,7 +838,7 @@ docker compose \
   up -d
 ```
 
-Kiểm tra:
+Check:
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml ps
@@ -846,21 +846,21 @@ docker compose -f compose.yaml -f compose.prod.yaml \
   exec web sh -c 'printf "APP_MODE=%s LOG_LEVEL=%s\n" "$APP_MODE" "$LOG_LEVEL"'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 APP_MODE=production LOG_LEVEL=warning
 ```
 
-Từ host:
+From the host:
 
 ```bash
 curl --fail --show-error http://127.0.0.1:18096/
 ```
 
-Dự kiến thấy trang HTML mặc định của Nginx từ image, **không phải** `Hello from development override`, vì file prod không gắn `dev-site`.
+Expect to see Nginx's default HTML page from the image, **not** `Hello from development override`, because the prod file does not attach `dev-site`.
 
-Nếu điều kiện môi trường đáp ứng, xem resource limit thực:
+If the environment supports it, inspect the actual resource limit:
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml ps -q web
@@ -872,9 +872,9 @@ docker container inspect --format \
   CONTAINER_ID
 ```
 
-Giá trị memory theo Docker được biểu diễn bằng **byte**; `256m` theo ngữ nghĩa thông dụng tương ứng 268435456 byte. Nếu không thấy limit thực được áp dụng, kiểm tra Engine, cgroups và Compose version thay vì khẳng định file YAML đã đủ.
+Memory values in Docker are expressed in **bytes**; `256m` in standard semantics corresponds to 268435456 bytes. If no actual limit appears enforced, check the Engine, cgroups, and Compose version rather than assuming YAML alone suffices.
 
-### Dọn sau thử nghiệm
+### Clean Up After Testing
 
 ```bash
 docker compose \
@@ -883,11 +883,11 @@ docker compose \
   down
 ```
 
-Chỉ dọn đúng project lab. Nếu đã đổi `name` hoặc `-p`, kiểm tra tên project trước khi `down` để tránh ảnh hưởng project khác.
+Clean up only the lab project. If you changed `name` or `-p`, verify the project name before running `down` to avoid affecting other projects.
 
-## 14. Vì sao không nên dùng override để “xóa” quyền không an toàn trong base?
+## 14. Why Shouldn't Overrides Be Used to "Remove" Unsafe Permissions From Base?
 
-Xét base không phù hợp:
+Consider an unsuitable base:
 
 ```yaml
 services:
@@ -899,9 +899,9 @@ services:
       - ./local-db-data:/var/lib/postgresql/data
 ```
 
-Đây là **ví dụ phản diện để phân tích**, không phải hướng dẫn chạy database production. Nó công bố cổng DB lên mọi IPv4 interfaces phù hợp và gắn host path có thể là dữ liệu development. Ngoài ra image database thực cần cấu hình authentication và phiên bản dữ liệu phù hợp.
+This is an **anti-pattern for analysis**, not a guide for running a production database. It publishes the DB port on all matching IPv4 interfaces and mounts a host path that may contain development data. Furthermore, real database images require proper authentication and data version configuration.
 
-Nếu file prod chỉ thêm:
+If the prod file merely adds:
 
 ```yaml
 services:
@@ -910,9 +910,9 @@ services:
       - "127.0.0.1:15433:5432"
 ```
 
-thì không được mặc định cổng public cũ đã bị xóa: các port entries khác định danh có thể **cùng tồn tại**. Bind mount cũ cũng vẫn còn nếu không được reset/override.
+do not assume the old public port was removed: port entries with distinct identifiers can **coexist**. The old bind mount also remains unless reset/overridden.
 
-### Thiết kế an toàn hơn
+### Safer Design
 
 Base:
 
@@ -928,13 +928,13 @@ networks:
     internal: true
 ```
 
-Dev override chỉ thêm cổng hoặc volume thử nghiệm khi thật sự cần. Prod override khai báo storage và secrets phù hợp production, không kéo theo mặc định cổng public từ base.
+The dev override adds test ports or volumes only when truly needed. The prod override declares production-appropriate storage and secrets, without inheriting public ports from base by default.
 
-**Nhưng ngay cả cách này cũng chưa phải cấu hình DB chạy hoàn chỉnh**: database cần credentials/secrets, volume, migration, resource limits, backups và policy theo môi trường. Mục tiêu của ví dụ là nguyên tắc **base an toàn theo mặc định**, tránh phải xóa các quyền đã cấp trong base.
+**Even this is not yet a complete runnable DB configuration:** a database needs credentials/secrets, volumes, migrations, resource limits, backups, and environment-specific policies. The point of the example is the **"secure-by-default base"** principle, avoiding the need to strip away privileges granted in base.
 
-## 15. Tách `build` ở development và `image` ở production
+## 15. Separating `build` in Development From `image` in Production
 
-Một hệ thống có thể dùng Dockerfile trong dev:
+A system might use a Dockerfile in dev:
 
 ```yaml
 # compose.dev.yaml
@@ -946,7 +946,7 @@ services:
     image: team/api:local-dev
 ```
 
-Và dùng image đã được CI phát hành trong production:
+And use a CI-released image in production:
 
 ```yaml
 # compose.prod.yaml
@@ -955,11 +955,11 @@ services:
     image: registry.example.com/team/api@sha256:<DIGEST_DA_KIEM_TRA>
 ```
 
-`<DIGEST_DA_KIEM_TRA>` là placeholder, không copy nguyên để chạy. Cần thay bằng digest thực từ registry sau kiểm thử.
+`<DIGEST_DA_KIEM_TRA>` (verified digest) is a placeholder; do not copy literally to run. Replace it with a real digest from your registry after testing.
 
-### Cạm bẫy: thêm `image` không tự xóa `build`
+### Pitfall: Adding `image` Does Not Automatically Remove `build`
 
-Nếu base đã có:
+If base already has:
 
 ```yaml
 services:
@@ -968,16 +968,16 @@ services:
       context: ./api
 ```
 
-và file production chỉ thêm `image`, trường `build` **có thể vẫn còn trong model merged**. Điều đó gây rủi ro:
+and the production file only adds `image`, the `build` field **can remain in the merged model**. That introduces risks:
 
-- `up --build` trong production có thể build từ source local ngoài ý muốn.
-- CI hoặc operator có thể chạy image khác digest đã được kiểm duyệt.
-- Build context có thể không tồn tại trên deployment host.
-- Hệ thống khó chứng minh artifact đã test chính là artifact đang chạy.
+- `up --build` in production could unexpectedly build from local source.
+- CI or an operator could run a different image than the approved digest.
+- The build context might not exist on the deployment host.
+- It becomes hard to prove the tested artifact is the exact artifact running.
 
-**Chiến lược tốt:** base không chứa `build` nếu môi trường triển khai không cần; đặt `build` chỉ trong dev override hoặc dùng hai cấu hình triển khai độc lập khi ranh giới build/deploy cần rất rõ.
+**Good strategy:** keep `build` out of base if deployment environments do not need it; put `build` only in the dev override or use two independent deployment configurations when the build/deploy boundary must be strict.
 
-Nếu tổ chức dùng custom tag hỗ trợ:
+If the organization uses supported custom tags:
 
 ```yaml
 services:
@@ -986,23 +986,23 @@ services:
     image: registry.example.com/team/api@sha256:<DIGEST_DA_KIEM_TRA>
 ```
 
-Về ý định, file sau xóa cấu hình build được kế thừa. Nhưng hãy kiểm tra version Compose và **kết quả model qua `config`**, không giả định mọi bản parser hỗ trợ `!reset`. Với production nghiêm ngặt, file cấu hình deployment riêng không có `build` giúp đơn giản hóa kiểm soát.
+By intent, the later file clears the inherited build configuration. However, check the Compose version and **model output via `config`**, rather than assuming every parser supports `!reset`. For strict production, a separate deployment configuration file without `build` simplifies control.
 
-## 16. Tách secrets, configs và biến môi trường cho từng môi trường
+## 16. Separating Secrets, Configs, and Environment Variables Per Environment
 
-Không nên đưa database password, signing keys, API tokens vào file Compose base hoặc override được commit công khai.
+Do not place database passwords, signing keys, or API tokens into publicly committed base or override Compose files.
 
-### Khác biệt giữa cấu hình không nhạy cảm và secret
+### Difference Between Non-Sensitive Configuration and Secrets
 
-| Loại dữ liệu | Ví dụ | Cách quản lý |
+| Data type | Examples | Management approach |
 | --- | --- | --- |
-| Cấu hình thường | Log level, feature flag thử nghiệm, cổng nội bộ | `environment`, Compose file hoặc config file |
-| Giá trị nội suy | Registry name, tag, project suffix | Shell/.env/`--env-file` theo policy |
-| Cấu hình file | Cấu hình proxy/app không nhạy cảm | Bind readonly, Compose `configs` khi phù hợp |
-| Secret | Password, token, private key | Secret manager/Compose secrets/CI secret mechanism thích hợp |
-| Dữ liệu ứng dụng | Database files, uploads | Named volume/managed storage có backup |
+| Ordinary configuration | Log level, test feature flags, internal ports | `environment`, Compose file, or config file |
+| Interpolation values | Registry name, tag, project suffix | Shell/`.env`/`--env-file` per policy |
+| Config files | Non-sensitive proxy/app configs | Read-only bind, Compose `configs` when appropriate |
+| Secrets | Passwords, tokens, private keys | Secret manager/Compose secrets/appropriate CI secret mechanism |
+| Application data | Database files, uploads | Named volume/managed storage with backups |
 
-Một cách mô tả secret runtime với Compose:
+A pattern for describing runtime secrets with Compose:
 
 ```yaml
 services:
@@ -1016,31 +1016,31 @@ secrets:
     file: ./secrets/app_token.txt
 ```
 
-Đây là **ví dụ về cấu trúc**, không phải image hoặc file có sẵn. Trên Compose local, secret từ file có thể được cung cấp cho container dưới dạng mount đọc hạn chế theo cơ chế Engine/Compose; không được suy luận bảo mật giống hệt secret store của Swarm hoặc cloud KMS. Cần xem quyền filesystem host, quyền trong container, secret rotation và bản sao lưu/log.
+This is a **structural example**, not a pre-existing image or file. On local Compose, file-based secrets can be provided to containers as restricted-read mounts per Engine/Compose mechanics; do not assume identical security properties to Swarm secret stores or cloud KMS. Review host filesystem permissions, container permissions, secret rotation, and backups/logs.
 
-### Không đưa secret vào output `config`
+### Do Not Expose Secrets in `config` Output
 
-Vì Compose có thể hiển thị các runtime values đã resolve, pipeline không nên in toàn bộ `docker compose config` ra log công khai nếu chứa credentials. Có thể lưu kết quả validation vào artifact có quyền hạn chế hoặc chạy kiểm tra mục tiêu với dữ liệu đã được redacted.
+Because Compose can display resolved runtime values, pipelines should not print full `docker compose config` output to public logs if credentials are present. Validation results can be stored in access-restricted artifacts, or targeted checks can be run with redacted data.
 
-Thực hành phù hợp:
+Good practices:
 
-1. Dùng giá trị **không nhạy cảm** ở file mẫu hoặc CI validation.
-2. Cấp secrets tại deployment bằng kênh được phê duyệt.
-3. Kiểm tra đường dẫn, permission và sự tồn tại của secret trên đúng Docker host.
-4. Không commit file secret thật hay dùng `build.args` để truyền token.
-5. Thay credentials khi có dấu hiệu lộ; tránh đưa giá trị secret vào error messages.
+1. Use **non-sensitive** values in sample files or CI validation.
+2. Provision secrets at deployment time via an approved channel.
+3. Verify secret paths, permissions, and existence on the exact Docker host.
+4. Never commit real secret files or use `build.args` to pass tokens.
+5. Rotate credentials at any sign of exposure; avoid putting secret values into error messages.
 
-## 17. Project name và môi trường: tránh ghi đè tài nguyên của nhau
+## 17. Project Names and Environments: Avoiding Resource Overwrites
 
-Docker Compose dùng **project name** để nhóm container, networks và nhiều tài nguyên đi kèm. Cùng thư mục/file cấu hình nhưng khác project name có thể tạo các bộ tài nguyên khác nhau.
+Docker Compose uses the **project name** to group containers, networks, and associated resources. The same folder/config files with different project names can create separate resource sets.
 
-Trong lab đã dùng:
+The lab used:
 
 ```yaml
 name: compose-overlay-lab
 ```
 
-Có thể override project name khi cần:
+You can override the project name when needed:
 
 ```bash
 docker compose -p overlay-dev \
@@ -1054,13 +1054,13 @@ docker compose -p overlay-stage \
   up -d
 ```
 
-Tên project khác nhau giúp tránh một số xung đột tên tài nguyên. Nhưng **không tự ngăn host port collision**, vì hai project cùng publish `127.0.0.1:18095` thì vẫn tranh cùng cổng host. External networks, explicit volume names và bind mounts tới cùng host path cũng có thể chia sẻ tài nguyên giữa các projects.
+Different project names avoid certain resource name collisions. However, they **do not prevent host port collisions**, because two projects both publishing `127.0.0.1:18095` still compete for the same host port. External networks, explicit volume names, and bind mounts to the same host path can also share resources across projects.
 
-### Cần ghi nhớ thứ tự ưu tiên của tên project
+### Remember Project Name Precedence
 
-Compose có các nguồn xác định project name như `-p`, `COMPOSE_PROJECT_NAME`, top-level `name` và tên thư mục dự án. Khi nhiều nguồn hiện diện, cờ CLI thường có mức ưu tiên cao. Đừng chỉ nhìn `name:` rồi khẳng định chắc chắn mọi container được tạo dưới cùng project.
+Compose determines the project name from sources such as `-p`, `COMPOSE_PROJECT_NAME`, top-level `name`, and the project directory name. When multiple sources exist, CLI flags usually take highest priority. Do not look only at `name:` and assume all containers were created under the same project.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker compose -p overlay-dev \
@@ -1068,15 +1068,15 @@ docker compose -p overlay-dev \
   config
 ```
 
-Với hệ thống dùng cùng host cho nhiều môi trường, đặt tên project, networks, volumes và host ports có chủ đích, tránh thao tác `down` trên nhầm môi trường. Quan trọng hơn, **production không nên chia sẻ Docker daemon/host với code dev không tin cậy** chỉ vì đã dùng project name khác.
+On systems sharing a host across multiple environments, name projects, networks, volumes, and host ports deliberately to avoid running `down` on the wrong environment. More importantly, **production should not share a Docker daemon/host with untrusted dev code** merely because different project names are used.
 
-## 18. Dùng `x-*`, anchors, `extends` và `include`: khi nào nên cân nhắc?
+## 18. `x-*`, Anchors, `extends`, and `include`: When to Consider Them?
 
-Khi có nhiều services giống nhau, file Compose có thể dài. Có các cơ chế giảm lặp khác với `-f`.
+When many services look similar, Compose files can grow long. There are ways to reduce duplication besides `-f`.
 
-### Extension fields `x-*` và YAML anchors
+### Extension Fields `x-*` and YAML Anchors
 
-Ví dụ trong **cùng một file YAML**:
+Example within **the same YAML file**:
 
 ```yaml
 x-common-env: &common-env
@@ -1097,36 +1097,36 @@ services:
       APP_ROLE: worker
 ```
 
-Anchors và YAML merge key hữu ích để tái sử dụng mapping trong **một YAML document**. **Không giả định một anchor định nghĩa trong `compose.yaml` có thể được tham chiếu trực tiếp bằng alias trong `compose.prod.yaml`**: mỗi file được parse riêng theo cơ chế YAML. Và merge key YAML `<<` không đồng nghĩa hoàn toàn với Compose multi-file merge.
+Anchors and YAML merge keys are useful for reusing mappings inside **a single YAML document**. **Do not assume an anchor defined in `compose.yaml` can be directly referenced by an alias in `compose.prod.yaml`**: each file is parsed independently by the YAML parser. And YAML's `<<` merge key is not identical to Compose multi-file merging.
 
 ### `extends`
 
-`extends` cho phép tái sử dụng cấu hình service theo quy tắc Compose. Nhưng cần xem quan hệ giữa service kế thừa, tài nguyên phụ thuộc và khả năng hợp nhất; một file được extends không tự tạo toàn bộ network/volume cần thiết theo cách người dùng tưởng.
+`extends` allows reusing service configurations according to Compose rules. Review relationships between the extended service, dependent resources, and mergeability; an extended file does not automatically create all needed networks/volumes the way users sometimes expect.
 
 ### `include`
 
-`include` trong Compose hiện đại cho phép đưa vào những mô hình Compose khác như thành phần ứng dụng, có quy tắc path/project riêng. **Không được đánh đồng `include` với một `-f` override thông thường**. Mức hỗ trợ phụ thuộc phiên bản Compose; khi dùng cần kiểm tra tài liệu và `config` trên phiên bản thực tế.
+`include` in modern Compose allows bringing in other Compose models as application components, with its own path/project rules. **Do not equate `include` with an ordinary `-f` override.** Support depends on the Compose version; when used, check documentation and `config` output on the real version.
 
-**Nguyên tắc lựa chọn:** với vài môi trường và cùng service graph, `-f base -f env` là điểm khởi đầu rõ ràng. Chỉ tăng mức trừu tượng bằng `x-*`, `extends`, `include` khi nó thực sự giảm trùng lặp mà không che giấu quyền, mounts, ports hoặc image sources.
+**Selection principle:** with a few environments and a shared service graph, `-f base -f env` is a clear starting point. Only add abstraction via `x-*`, `extends`, or `include` when it genuinely reduces duplication without obscuring permissions, mounts, ports, or image sources.
 
-## 19. Kiểm tra cấu hình cuối trong CI/CD
+## 19. Verifying Final Configuration in CI/CD
 
-Một pipeline ổn định nên kiểm tra **Compose model đã hợp nhất**, không chỉ lint YAML từng file.
+A reliable pipeline should validate the **merged Compose model**, rather than merely linting individual YAML files.
 
-### Quy trình gợi ý
+### Suggested Workflow
 
 ```mermaid
 flowchart TD
-    SRC["Commit Compose + Dockerfile"] --> VAL["Validate từng tổ hợp file"]
+    SRC["Commit Compose + Dockerfile"] --> VAL["Validate each file combination"]
     VAL --> MERGE["Inspect merged model"]
-    MERGE --> POLICY{"Policy đạt?"}
-    POLICY -->|Không| FAIL["Fail CI / sửa cấu hình"]
-    POLICY -->|Có| TEST["Build/pull + integration tests"]
-    TEST --> ART["Ghi image digest, logs, results"]
-    ART --> RELEASE["Phê duyệt và triển khai"]
+    MERGE --> POLICY{"Policy passes?"}
+    POLICY -->|No| FAIL["Fail CI / fix configuration"]
+    POLICY -->|Yes| TEST["Build/pull + integration tests"]
+    TEST --> ART["Record image digest, logs, results"]
+    ART --> RELEASE["Approve and deploy"]
 ```
 
-Ví dụ các phép kiểm có thể chạy trong CI với một project test không có secrets thật:
+Example checks to run in CI on a test project with no real secrets:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml config
@@ -1134,133 +1134,133 @@ docker compose -f compose.yaml -f compose.test.yaml config
 docker compose -f compose.yaml -f compose.prod.yaml config
 ```
 
-Chỉ chạy tổ hợp file **tồn tại trong repository**; `compose.test.yaml` trong ví dụ ở đây là tùy chọn, không thuộc lab bắt buộc. Để dùng trong CI, có thể thay `config` bằng bước kiểm tra machine-readable output khi phiên bản hỗ trợ và viết assertions trong ngôn ngữ/hệ thống CI của tổ chức.
+Run only file combinations that **actually exist in the repository**; `compose.test.yaml` in this example is optional, not part of the required lab. For CI use, replace `config` with a machine-readable output check where supported and write assertions in your organization's CI language/tooling.
 
-### Các điều kiện nên chặn phát hành
+### Conditions That Should Block Release
 
-- Production **không** có bind mount vào thư mục source developer.
-- Database/admin/debug services **không** có published ports rộng ngoài ý định.
-- Production `api` chỉ dùng image đã được phát hành từ registry hoặc build đã được phê duyệt; digest được ghi nhận.
-- Không có `privileged: true`, Docker socket mounts, host networking hoặc capability rộng nếu chưa có ngoại lệ được phê duyệt.
-- Không có literal passwords, tokens và private keys trong Compose/environment output.
-- Network, volume, healthcheck và resource limits đúng policy.
-- Không có `profiles` vô tình bật debug endpoints.
-- Compose version, image platforms và deployment Engine tương thích.
-- Biến cần thiết phải được nội suy đầy đủ và không rơi về giá trị mặc định nguy hiểm.
-- Có smoke/integration tests xác nhận runtime image/config phù hợp với model.
+- Production **must not** have bind mounts into developer source directories.
+- Database/admin/debug services **must not** have unintended broad published ports.
+- Production `api` uses only registry-released or approved built images; digests are recorded.
+- No `privileged: true`, Docker socket mounts, host networking, or broad capabilities without approved exceptions.
+- No literal passwords, tokens, or private keys in Compose/environment output.
+- Networks, volumes, healthchecks, and resource limits comply with policy.
+- No `profiles` accidentally enabling debug endpoints.
+- Compose version, image platforms, and deployment Engine are compatible.
+- Required variables are fully interpolated and cannot fall back to dangerous defaults.
+- Smoke/integration tests verify the runtime image/config match the model.
 
-### `config` là điều kiện cần, chưa phải bằng chứng đủ
+### `config` Is Necessary, Not Sufficient Proof
 
-`docker compose config` có thể cho model hợp lệ trong khi:
+`docker compose config` can produce a valid model even when:
 
-- Image không có trong registry hoặc quyền pull không đủ.
-- Dockerfile không build được, build context thiếu file.
-- Host port bị chiếm hoặc bind source path không tồn tại trên daemon host.
-- Healthcheck trong image thiếu lệnh được gọi.
-- Container chạy nhưng ứng dụng không xử lý request.
-- Memory limit không được kernel/cgroup hỗ trợ như kỳ vọng.
+- The image is missing from the registry or pull credentials are insufficient.
+- The Dockerfile fails to build or the build context is missing files.
+- Host ports are already in use or bind source paths do not exist on the daemon host.
+- The image lacks the binary invoked by the healthcheck.
+- The container starts, yet the application fails to handle requests.
+- Memory limits are not enforced as expected by the kernel/cgroups.
 
-Sau khi cấu hình tĩnh đạt, vẫn cần **test trên Docker Engine và nền tảng thực tế** và đọc `docker inspect` để xác nhận cấu hình đã được áp dụng.
+After static configuration passes, still **test against the real Docker Engine and platform** and read `docker inspect` to confirm settings were applied.
 
-## 20. Các lỗi thường gặp và cách điều tra
+## 20. Common Errors and How to Investigate
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và khắc phục |
+| Symptom | Possible cause | Check and remediation |
 | --- | --- | --- |
-| `up` trên laptop khác với CI | Tự động nạp `compose.override.yaml`, env vars hoặc phiên bản Compose khác | Dùng `-f` rõ ràng, ghi `docker compose version` |
-| Dev dùng log debug nhưng prod cũng debug | Chọn nhầm override hoặc biến nội suy bị ghi đè | `docker compose -f ... config`, kiểm tra `environment` |
-| Prod có cả cổng dev và prod | `ports` được merge, không tự thay danh sách | Base không publish; dùng reset/override khi cần |
-| Prod vẫn mount source từ laptop | File dev bị đưa vào tổ hợp prod hoặc mount chưa bị reset | Kiểm tra `.volumes` trong model cuối |
-| `ports: []` không xóa port base | Empty list không mặc định làm reset | Dùng `!reset` hoặc thiết kế lại base |
-| `!override` gây parse error | Compose quá cũ hoặc custom tag không được hỗ trợ | Kiểm tra Compose version, dùng file độc lập |
-| Prod override `image` nhưng vẫn còn `build` | Multi-file merge giữ mapping chưa bị reset | Tách `build` sang dev, hoặc reset được kiểm chứng |
-| `APP_TAG` trong service environment không đổi image tag | Runtime env khác Compose CLI interpolation | Cấp biến qua shell/.env/`--env-file` |
-| `.env` có biến nhưng process trong container không thấy | `.env` không tự cấp toàn bộ runtime vars | Dùng `environment` hoặc `env_file` rõ ràng |
-| Bind mount trong override ở thư mục `env/` sai nguồn | Relative path được xử lý theo base file | `config` rồi xác minh source trên daemon host |
-| Compose config đúng nhưng bind mount remote thất bại | Daemon không có đường dẫn của laptop | Provision source trên host daemon hoặc đổi storage |
-| Nginx trả trang mặc định thay vì file dev | Dev override không được chọn hoặc mount không đúng | `config`, inspect `.Mounts`, kiểm tra file source |
-| `labels` của base không mất khi override thêm label | Mapping merge theo key | Ghi đè/xóa key có chủ đích |
-| `command` override làm mất command gốc | Trường command được thay trực tiếp | Định nghĩa command hoàn chỉnh trong override |
-| Healthcheck vẫn dùng timeout base | Override chỉ thay `test`, không thay mọi field | Inspect merged `healthcheck` |
-| Port loopback không truy cập được từ laptop | Docker Engine ở remote server | Kiểm tra context, host firewall và routing |
-| Hai Compose projects vẫn xung đột | Cùng host port, external volume hoặc bind source | Kiểm tra tài nguyên chia sẻ ngoài project name |
-| Deploy image tag cũ | Pull policy/cache hoặc tag mutable | Kiểm tra digest và `docker compose pull` theo policy |
-| `docker compose restart` không áp dụng override mới | Restart không recreate container với model mới | `up -d`/recreate có kiểm soát, kiểm tra image ID |
-| DB mất dữ liệu sau recreate | File ở writable layer hoặc volume khác tên | Inspect mounts, backup và volume names |
-| `config` để lộ credentials trong CI logs | Đã nội suy hoặc resolve environment nhạy cảm | Không in secrets; che log và dùng secret manager |
-| `profiles` làm service debug chạy ngoài ý muốn | Profile được bật hoặc service được nhắm trực tiếp | Kiểm tra active profiles và model chạy |
-| Production job chạy nhầm project | `-p`/`COMPOSE_PROJECT_NAME`/top-level `name` khác | In project ID và chọn đúng target trước deploy |
-| Giá trị `mem_limit` có trong YAML nhưng không hiệu lực | Runtime/cgroup hoặc phiên bản không hỗ trợ | `docker inspect` và cgroup metrics |
-| `docker compose config` hợp lệ nhưng app unhealthy | Probe, app startup, dependency, CPU/RAM, mạng | Đọc logs, health status, thực thi test |
+| `up` on laptop differs from CI | Auto-loading `compose.override.yaml`, differing env vars or Compose versions | Use explicit `-f`, record `docker compose version` |
+| Dev uses debug logs, yet prod also logs debug | Wrong override selected or interpolation variable overridden | `docker compose -f ... config`, check `environment` |
+| Prod has both dev and prod ports | `ports` merged rather than replacing list | Keep base un-published; use reset/override if needed |
+| Prod still mounts source from laptop | Dev file included in prod command or mount not reset | Inspect `.volumes` in final model |
+| `ports: []` did not remove base port | Empty list does not reset by default | Use `!reset` or redesign base |
+| `!override` causes parse error | Compose too old or custom tag unsupported | Check Compose version, use standalone file |
+| Prod overrides `image`, yet `build` remains | Multi-file merge keeps non-reset mappings | Move `build` to dev, or use verified reset |
+| `APP_TAG` in service `environment` does not change image tag | Runtime env differs from Compose CLI interpolation | Provide variable via shell/`.env`/`--env-file` |
+| `.env` has variable, yet container process misses it | `.env` does not automatically supply all runtime vars | Use explicit `environment` or `env_file` |
+| Bind mount in override under `env/` uses wrong source | Relative paths resolve against base file | `config` then verify source on daemon host |
+| Compose config succeeds, yet remote bind mount fails | Daemon lacks laptop's local path | Provision source on daemon host or change storage |
+| Nginx returns default page instead of dev file | Dev override not selected or wrong mount | `config`, inspect `.Mounts`, verify source file |
+| Base `labels` remain when override adds labels | Mapping merges by key | Explicitly override/clear keys |
+| `command` override loses original command | `command` field is replaced directly | Define complete command in override |
+| Healthcheck still uses base timeout | Override replaced `test` only, not all fields | Inspect merged `healthcheck` |
+| Loopback port unreachable from laptop | Docker Engine is on a remote server | Check context, host firewall, and routing |
+| Two Compose projects still collide | Same host port, external volume, or bind source | Check resources shared outside project name |
+| Old image tag deployed | Pull policy/cache or mutable tag | Check digest and `docker compose pull` per policy |
+| `docker compose restart` ignores new override | Restart does not recreate container with new model | Controlled `up -d`/recreate, check image ID |
+| DB loses data after recreate | Files in writable layer or different volume name | Inspect mounts, backups, and volume names |
+| `config` leaks credentials into CI logs | Interpolated or resolved sensitive environment | Never print secrets; mask logs and use secret manager |
+| `profiles` runs debug service unexpectedly | Profile enabled or service targeted directly | Check active profiles and run model |
+| Production job targets wrong project | Different `-p`/`COMPOSE_PROJECT_NAME`/top-level `name` | Print project ID and select exact target before deploy |
+| `mem_limit` in YAML has no effect | Unsupported by runtime/cgroup or version | `docker inspect` and cgroup metrics |
+| `docker compose config` valid, yet app unhealthy | Probe, app startup, dependencies, CPU/RAM, network | Read logs, health status, execute tests |
 
-### Quy trình điều tra có thứ tự
+### Ordered Investigation Workflow
 
-1. **Ghi lại lệnh Compose chính xác:** thứ tự `-f`, `-p`, env file, profiles và CLI flags.
-2. **Kiểm tra context:** Engine local hay remote, Docker Desktop/VM hay Linux native.
-3. **In model cuối trong phạm vi an toàn:** `docker compose ... config`; không lộ secrets.
-4. **So sánh từng trường quan trọng:** image/build, ports, volumes, networks, labels, environment, health, resources.
-5. **Kiểm tra paths:** relative path dựa theo base file; bind path cần tồn tại ở daemon host.
-6. **Đọc trạng thái runtime:** `docker compose ... ps`, `logs`, `docker inspect` container thực.
-7. **Phân loại lỗi:** cấu hình merge, image source, container recreate, network, storage hay app.
-8. **Sửa một nguyên nhân tại một thời điểm:** chạy lại `config`, kiểm thử trên môi trường đích và lưu bằng chứng.
+1. **Record the exact Compose command:** `-f` order, `-p`, env files, profiles, and CLI flags.
+2. **Check the context:** local or remote Engine, Docker Desktop/VM or native Linux.
+3. **Print the final model safely:** `docker compose ... config`; do not expose secrets.
+4. **Compare key fields:** image/build, ports, volumes, networks, labels, environment, health, resources.
+5. **Check paths:** relative paths depend on base file; bind paths must exist on the daemon host.
+6. **Read runtime state:** `docker compose ... ps`, `logs`, `docker inspect` on the actual container.
+7. **Classify the fault:** merge configuration, image source, container recreation, network, storage, or application.
+8. **Fix one root cause at a time:** rerun `config`, test on the target environment, and keep evidence.
 
-Đừng dùng `docker system prune -a`, `docker compose down -v`, đổi `--privileged` hoặc tắt firewall như “cách sửa” chung cho lỗi Compose merge. Các thao tác đó có thể phá dữ liệu hoặc làm tăng bề mặt tấn công.
+Never run `docker system prune -a`, `docker compose down -v`, switch to `--privileged`, or disable firewalls as a generic "fix" for Compose merge issues. Those actions can destroy data or widen attack surfaces.
 
-## 21. Checklist thiết kế cấu hình đa môi trường
+## 21. Multi-Environment Configuration Design Checklist
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to verify |
 | --- | --- |
-| Những gì thực sự dùng chung? | Được đặt trong base mà không chứa khác biệt môi trường |
-| Mỗi môi trường có file bổ sung rõ ràng? | `compose.dev.yaml`, `compose.prod.yaml` hoặc quy ước tương đương |
-| Lệnh CI/deploy có `-f` tường minh? | Không phụ thuộc implicit override hoặc biến môi trường khó quan sát |
-| Thứ tự file đúng? | Base trước, override của môi trường sau |
-| Các scalar và mappings có được hiểu đúng? | Image/env/labels/command không bị đổi ngầm |
-| Các sequences có gây lộ quyền thừa? | Ports, volumes, networks, secrets và configs sau merge |
-| Có dùng custom reset/override tags? | Compose version hỗ trợ và `config` xác nhận |
-| Relative paths có đúng gốc? | Build context, bind mounts, env_file và `--project-directory` |
-| Đã phân biệt CLI interpolation và runtime env? | `${VAR}`, `.env`, `--env-file`, `environment`, `env_file` |
-| Có secrets trong model/log? | Secret manager, quyền truy cập, redaction |
-| Production có build local ngoài ý muốn? | Không có `build` hoặc build policy được duyệt |
-| Image được định danh đúng? | Registry, digest, manifest/platform và provenance |
-| Project name có tránh trùng lặp? | `-p`, top-level name, networks và volume names |
-| Published ports có đúng phạm vi? | Host IP, IPv4/IPv6, firewall và ingress |
-| Volumes có được bảo vệ? | Mount paths, backup/restore, không xóa bằng `down -v` |
-| Health/resources có thực thi? | Inspect Engine, cgroup/health status |
-| Có test negative cases? | Dev mounts/public debug endpoints không xuất hiện ở prod |
-| Có kiểm thử end-to-end? | Compose up, smoke test, integration và readiness |
-| Có rollback và release record? | Image digest, Compose model/version, artifacts |
-| Có runbook xử lý cấu hình trôi? | Exact command, env inputs, config output, runtime inspect |
+| What is truly shared? | Placed in base without containing environment differences |
+| Does each environment have a clear override file? | `compose.dev.yaml`, `compose.prod.yaml`, or equivalent convention |
+| Do CI/deploy commands use explicit `-f`? | Not relying on implicit overrides or obscure environment variables |
+| Is the file order right? | Base first, environment override later |
+| Are scalars and mappings understood properly? | Images/env/labels/commands are not silently altered |
+| Do sequences expose excess privileges? | Ports, volumes, networks, secrets, and configs after merging |
+| Are custom reset/override tags used? | Supported by Compose version and confirmed by `config` |
+| Do relative paths share the right root? | Build context, bind mounts, `env_file`, and `--project-directory` |
+| Are CLI interpolation and runtime env distinguished? | `${VAR}`, `.env`, `--env-file`, `environment`, `env_file` |
+| Are secrets present in models/logs? | Secret manager, access permissions, redaction |
+| Does production have unintended local builds? | No `build` or approved build policy |
+| Are images properly identified? | Registry, digest, manifest/platform, and provenance |
+| Do project names avoid collisions? | `-p`, top-level `name`, networks, and volume names |
+| Are published ports scoped properly? | Host IP, IPv4/IPv6, firewalls, and ingress |
+| Are volumes protected? | Mount paths, backup/restore, not wiped by `down -v` |
+| Are health/resources enforced? | Engine inspect, cgroup/health status |
+| Are negative cases tested? | Dev mounts/public debug endpoints absent from prod |
+| Is there end-to-end testing? | Compose up, smoke tests, integration, and readiness |
+| Are rollback and release records ready? | Image digest, Compose model/version, artifacts |
+| Is there a configuration-drift runbook? | Exact command, env inputs, config output, runtime inspect |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao một dự án nên dùng cấu hình nền và file bổ sung thay vì copy toàn bộ Compose file cho từng môi trường?
-2. Docker Compose xử lý những file `-f` theo thứ tự nào?
-3. Tại sao `docker compose config` là bước quan trọng trước khi chạy `up`?
-4. Khi base đặt `LOG_FORMAT: json` nhưng dev chỉ ghi đè `LOG_LEVEL`, biến `LOG_FORMAT` có còn không?
-5. Vì sao thêm `ports: ["127.0.0.1:18092:8080"]` có thể **không** xóa cổng `18091` từ base?
-6. Compose merge mapping và sequence khác nhau như thế nào?
-7. `command` và `healthcheck.test` có luôn nối danh sách khi override không?
-8. Khi muốn xóa toàn bộ `ports` kế thừa, vì sao `ports: []` có thể chưa đủ?
-9. `!reset` và `!override` giải quyết hai nhu cầu khác nhau thế nào?
-10. Tại sao phải kiểm tra phiên bản Compose trước khi dùng custom YAML tags?
-11. Với `-f compose.yaml -f env/compose.dev.yaml`, `./site` trong override thường được giải quyết theo thư mục nào?
-12. Vì sao Compose resolve bind path thành absolute path không bảo đảm remote daemon đọc được thư mục laptop?
-13. Nội suy `${APP_TAG}` diễn ra trước hay sau khi các Compose files được merge?
-14. `environment: {APP_TAG: stable}` của service có tự cung cấp `APP_TAG` cho `image: example/api:${APP_TAG}` không?
-15. Khác biệt giữa `.env`, `--env-file`, `env_file` và `environment`?
-16. `profiles` phù hợp với bật service tùy chọn hay thay toàn bộ cấu hình môi trường?
-17. Trong lab, vì sao file dev chỉ cần khai báo `environment`, `ports` và `volumes` cho `web`?
-18. Vì sao trong lab prod không hiển thị nội dung `dev-site/index.html` sau khi đã dừng project dev?
-19. Nếu chạy cả dev override lẫn prod override, điều gì có thể tồn tại ngoài ý muốn?
-20. Tại sao thêm một `image` trong prod override không tự xóa `build` từ base?
-21. Vì sao tách `build` sang dev override giúp xác minh artifact production?
-22. Có thể coi `docker compose config` thành công là runtime health test đạt không?
-23. Vì sao một project name khác không tự ngăn xung đột host published ports?
-24. Khi nào dùng `x-*` và YAML anchors? Chúng có chia sẻ alias xuyên file không?
-25. `include` có hoàn toàn giống `-f` merge không?
-26. Nếu CI log toàn bộ `docker compose config`, những rủi ro nào xuất hiện?
-27. Production nên chặn những loại bind mounts, network modes hoặc published ports nào?
-28. Nếu service vẫn dùng image cũ sau khi thay override, cần kiểm tra `restart`, `up`, pull và recreate thế nào?
-29. Những bằng chứng nào cần giữ để rollback một deployment Compose có nhiều file cấu hình?
-30. Vì sao cấu hình nền “an toàn mặc định” thường dễ duy trì hơn cấu hình nền rộng rồi cố reset trong production?
+1. Why should a project use a base configuration and override files rather than copying the full Compose file for each environment?
+2. In what order does Docker Compose process `-f` files?
+3. Why is `docker compose config` an important step before running `up`?
+4. When base sets `LOG_FORMAT: json` and dev only overrides `LOG_LEVEL`, does `LOG_FORMAT` remain?
+5. Why might adding `ports: ["127.0.0.1:18092:8080"]` **not** remove port `18091` from base?
+6. How does Compose merge mappings differently from sequences?
+7. Do `command` and `healthcheck.test` always concatenate lists when overridden?
+8. When wanting to remove all inherited `ports`, why might `ports: []` be insufficient?
+9. How do `!reset` and `!override` solve two different needs?
+10. Why must you check the Compose version before using custom YAML tags?
+11. With `-f compose.yaml -f env/compose.dev.yaml`, which directory is `./site` in the override usually resolved relative to?
+12. Why does Compose resolving a bind path to an absolute path not guarantee a remote daemon can read a laptop folder?
+13. Does `${APP_TAG}` interpolation happen before or after Compose files are merged?
+14. Does a service's `environment: {APP_TAG: stable}` automatically supply `APP_TAG` to `image: example/api:${APP_TAG}`?
+15. What are the differences between `.env`, `--env-file`, `env_file`, and `environment`?
+16. Are `profiles` suited for toggling optional services or replacing an entire environment configuration?
+17. In the lab, why did the dev file only need to declare `environment`, `ports`, and `volumes` for `web`?
+18. Why did the prod lab not display `dev-site/index.html` after stopping the dev project?
+19. If you pass both the dev override and the prod override, what might persist unexpectedly?
+20. Why does adding `image` in a prod override not automatically remove `build` from base?
+21. Why does moving `build` into the dev override help verify production artifacts?
+22. Can a successful `docker compose config` be considered a passing runtime health test?
+23. Why does a different project name not prevent host published port collisions?
+24. When are `x-*` and YAML anchors used? Can aliases be shared across files?
+25. Is `include` completely identical to `-f` merging?
+26. If CI logs the full `docker compose config`, what risks arise?
+27. What types of bind mounts, network modes, or published ports should production block?
+28. If a service still uses an old image after changing an override, how should you inspect `restart`, `up`, pull, and recreate?
+29. What evidence should be kept to roll back a Compose deployment with multiple config files?
+30. Why is a "secure-by-default" base easier to maintain than a permissive base that you try to reset in production?
 
-**Ghi nhớ:** Tách cấu hình Compose thành **base + override theo môi trường** chỉ có giá trị khi hiểu **merge rules**. File sau **ghi đè một số giá trị**, **hợp nhất các mappings** và **có thể nối thêm các sequences**; do đó một cổng hoặc bind mount không tự biến mất chỉ vì override không nhắc lại. Hãy chọn **đúng thứ tự `-f`**, xác minh **đường dẫn theo file cơ sở**, phân biệt **Compose interpolation với runtime environment**, và sử dụng `!reset`/`!override` chỉ trên phiên bản hỗ trợ. Giữ **base ít đặc quyền**, tách **build/dev mounts** khỏi production, kiểm tra model cuối bằng **`docker compose config`** và xác minh thực tế bằng **runtime inspect + smoke tests** trước khi phát hành.
+**Key takeaway:** Splitting Compose configuration into **base + environment-specific overrides** only pays off when you understand **merge rules**. Later files **replace certain values**, **merge mappings**, and **can append sequences**; hence a port or bind mount does not disappear simply because an override omits it. Choose the **right `-f` order**, verify **paths relative to the base file**, distinguish **Compose interpolation from runtime environment**, and use `!reset`/`!override` only on supported versions. Keep **base least-privileged**, separate **build/dev mounts** from production, inspect the final model with **`docker compose config`**, and verify in practice using **runtime inspect + smoke tests** before releasing.

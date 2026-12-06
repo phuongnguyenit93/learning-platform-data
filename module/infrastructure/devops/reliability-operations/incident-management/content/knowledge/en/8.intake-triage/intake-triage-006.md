@@ -1,73 +1,73 @@
-# Phân biệt nguyên nhân cục bộ với phụ thuộc dùng chung
+# Distinguishing Local Causes from Shared Dependencies
 
-Khi nhiều dịch vụ cùng timeout, đội trực thường đứng trước hai khả năng lớn: lỗi nằm trong một thành phần riêng của dịch vụ đang báo động, hay một **phụ thuộc dùng chung** đang gây tác động lan ra nhiều nơi? Một lỗi connection pool ở Checkout có thể chỉ ảnh hưởng Checkout; nhưng database dùng chung bị bão hòa có thể làm Checkout, Reporting và Billing cùng chậm. Một dịch vụ Auth có thể gặp lỗi cục bộ; nhưng nếu nhiều ứng dụng cùng mất khả năng lấy token từ một identity provider, dấu hiệu đó gợi ý một failure domain chung. Ngược lại, nhiều cảnh báo giống nhau không đủ chứng minh có một nguyên nhân chung.
+When multiple services time out together, the on-call team typically faces two broad possibilities: the fault sits inside a component belonging to the alerting service, or a **shared dependency** is propagating impact across many places. A connection pool bug in Checkout might affect only Checkout; a saturated shared database can slow down Checkout, Reporting, and Billing together. An Auth service might suffer a local fault; yet if multiple applications lose the ability to fetch tokens from one identity provider, that points toward a shared failure domain. Conversely, multiple similar alerts are not enough to prove a single shared cause.
 
-**Phân biệt nguyên nhân cục bộ với phụ thuộc dùng chung** là năng lực dựng và kiểm tra giả thuyết về nơi phát sinh lỗi, đường truyền tác động và phạm vi chịu ảnh hưởng. Người triage cần biết dịch vụ nào trực tiếp gặp lỗi, phụ thuộc nào nằm trên critical path, những service nào chỉ đang báo triệu chứng thứ cấp, và bằng chứng nào phân biệt một lỗi local với một failure domain shared. Mục tiêu là đưa đúng owner vào Incident Command, tìm điểm giảm thiểu có blast radius phù hợp và tránh thay đổi một thành phần dùng chung theo suy đoán.
+**Distinguishing local causes from shared dependencies** is the ability to form and test hypotheses about where faults originate, how impact propagates, and which scope is affected. The triage responder needs to know which service is directly failing, which dependencies lie on the critical path, which services are merely reporting secondary symptoms, and what evidence separates a local fault from a shared failure domain. The goal is to bring the right owners into Incident Command, pick a mitigation control point with the right blast radius, and avoid modifying a shared component on guesswork.
 
-Bài học thuộc chương **Tiếp nhận và đánh giá** của module `DEVOPS_INCIDENT_MANAGEMENT`. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nội dung này tập trung vào **phân định failure domain trong giai đoạn intake/triage**; đây là hoạt động cô lập giả thuyết và impact, không thay thế điều tra root cause chuyên sâu.
+This lesson belongs to the **Intake and Triage** chapter of module `DEVOPS_INCIDENT_MANAGEMENT`. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. This content focuses on **isolating failure domains during intake/triage**; it narrows hypotheses and impact rather than replacing deep root-cause investigation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt lỗi cục bộ ở service với lỗi tại dependency hoặc hạ tầng dùng chung.
-2. Vẽ request path, data path và control-plane dependency để tìm những điểm nhiều service cùng phụ thuộc.
-3. Nhận diện fan-out, shared bottleneck, cascading failure và triệu chứng thứ cấp.
-4. Dùng scope, timing, cohort, traces, metrics, logs, audit và dependency health để kiểm tra giả thuyết.
-5. Phân biệt shared dependency thực sự với shared symptom, shared change hoặc hai incident độc lập.
-6. Chọn kiểm tra cô lập an toàn, tránh tạo thêm tải hoặc phá mitigation của incident khác.
-7. Phối hợp service owner, platform owner, dependency owner và các Incident Commander liên quan.
-8. Ghi rõ facts, hypotheses, counter-evidence, unknowns, blast radius và next action trong incident record.
+1. Distinguish a local service fault from a fault in a shared dependency or shared infrastructure.
+2. Map request paths, data paths, and control-plane dependencies to find points shared by multiple services.
+3. Recognize fan-out, shared bottlenecks, cascading failures, and secondary symptoms.
+4. Use scope, timing, cohorts, traces, metrics, logs, audits, and dependency health to test hypotheses.
+5. Distinguish an actual shared dependency failure from shared symptoms, shared changes, or two independent incidents.
+6. Select safe fault-isolation checks that avoid adding load or breaking another incident's mitigation.
+7. Coordinate service owners, platform owners, dependency owners, and involved Incident Commanders.
+8. Document facts, hypotheses, counter-evidence, unknowns, blast radius, and next actions in the incident record.
 
-## 1. Hai lớp cần phân biệt: nơi thấy lỗi và nơi tạo ra lỗi
+## 1. Two Layers to Separate: Where Errors Appear vs. Where They Originate
 
-Một service phát alert không có nghĩa lỗi bắt đầu trong service đó. Hãy phân biệt:
+An alerting service is not automatically where the fault began. Separate:
 
-- **Symptom location:** nơi quan sát được triệu chứng, chẳng hạn API Checkout timeout hoặc worker Reporting backlog.
-- **Failure origin/domain:** thành phần, tài nguyên, cấu hình hoặc điều kiện có thể tạo ra lỗi.
-- **Impact location:** hành trình, service, tenant hoặc người dùng thực sự chịu hậu quả.
-- **Mitigation control point:** nơi có thể giảm thiểu an toàn, có thể nằm ở service bị ảnh hưởng hoặc ở dependency.
+- **Symptom location:** where the symptom is observed, such as Checkout API timeouts or Reporting worker backlog.
+- **Failure origin/domain:** the component, resource, configuration, or condition capable of producing the fault.
+- **Impact location:** the user journey, service, tenant, or users actually suffering the consequences.
+- **Mitigation control point:** where mitigation can be applied safely—either at the affected service or at the dependency.
 
-Ví dụ, Checkout ghi nhận timeout khi gọi Inventory. Triệu chứng nằm ở Checkout; failure origin có thể là Inventory, shared database của Inventory, network giữa hai vùng hoặc connection pool riêng của Checkout. Impact có thể lan tới người dùng Checkout nhưng không ảnh hưởng người dùng chỉ đọc Inventory cache. Mitigation có thể là bật fallback trong Checkout, giảm concurrency ở caller hoặc sửa capacity ở Inventory — mỗi lựa chọn có rủi ro khác nhau.
+For example, Checkout records timeouts calling Inventory. The symptom sits in Checkout; the failure origin could be Inventory, Inventory's shared database, the network between zones, or Checkout's own connection pool. Impact may reach Checkout users while sparing users who only read Inventory cache. Mitigation might be enabling fallback in Checkout, reducing caller concurrency, or scaling Inventory—each carrying different risks.
 
-### 1.1. Local và shared là khái niệm theo failure domain
+### 1.1. Local and Shared Are Failure-Domain Concepts
 
-**Local failure** thường giới hạn trong một service, instance, shard, worker pool, route hoặc cohort có ownership riêng. Ví dụ:
+**Local failure** is usually bounded to one service, instance, shard, worker pool, route, or cohort with its own ownership. Examples:
 
-- Một revision của Checkout có bug.
-- Một worker pool có thread leak.
-- Một tenant-specific configuration sai.
-- Một shard riêng có lock contention.
-- Một client version gửi request sai schema.
+- A bug in one Checkout revision.
+- A thread leak in one worker pool.
+- A misconfigured tenant-specific setting.
+- Lock contention on one dedicated shard.
+- One client version sending malformed schemas.
 
-**Shared dependency failure** xảy ra tại thành phần hoặc tài nguyên được nhiều service/consumer dùng chung. Ví dụ:
+**Shared dependency failure** occurs in a component or resource used by multiple services/consumers. Examples:
 
-- Shared database, cache, message broker hoặc DNS resolver.
-- Identity provider, KMS, secrets service hoặc certificate authority.
-- Network path, NAT gateway, load balancer, service mesh hoặc shared proxy.
-- Payment/email/SMS provider dùng bởi nhiều service.
-- Shared Kubernetes node pool, storage system hoặc control plane.
+- Shared database, cache, message broker, or DNS resolver.
+- Identity provider, KMS, secrets service, or certificate authority.
+- Network path, NAT gateway, load balancer, service mesh, or shared proxy.
+- Payment/email/SMS provider used by multiple services.
+- Shared Kubernetes node pool, storage system, or control plane.
 
-Ranh giới này phụ thuộc kiến trúc. Một database có thể shared với nhiều service nhưng chỉ một schema/tenant bị lỗi; một cluster riêng có thể shared với nhiều workload. Vì vậy cần nói rõ **shared với ai, ở lớp nào, trong phạm vi nào**.
+This boundary depends on architecture. One database may be shared across services yet fail on only one schema/tenant; a dedicated cluster may still be shared across multiple workloads. Always state **shared with whom, at which layer, and in what scope**.
 
-### 1.2. Không phải lựa chọn nhị phân
+### 1.2. Not a Binary Choice
 
-Một incident có thể có nhiều tầng:
+An incident can span multiple layers:
 
-1. Dependency dùng chung bắt đầu suy giảm.
-2. Một caller retry quá mức và làm tải tăng.
-3. Một service khác dùng timeout ngắn nên lỗi sớm.
-4. Queue backlog làm tác động kéo dài sau khi dependency phục hồi.
+1. A shared dependency begins degrading.
+2. One caller retries aggressively and amplifies load.
+3. Another service uses a short timeout and fails early.
+4. Queue backlog prolongs impact after the dependency recovers.
 
-Trong trường hợp này, dependency là yếu tố chung; retry policy ở một caller là yếu tố khuếch đại cục bộ; backlog là tác động thứ cấp. Ghi một nguyên nhân duy nhất quá sớm sẽ làm mất cơ chế lan truyền.
+Here, the dependency is the shared factor; one caller's retry policy is a local amplifier; backlog is a secondary impact. Locking onto a single cause too early loses sight of the propagation mechanism.
 
-## 2. Vẽ dependency graph theo đường đi thực tế
+## 2. Mapping Dependency Graphs Along Actual Paths
 
-Dependency graph cần thể hiện không chỉ tên service mà cả **hướng gọi, loại phụ thuộc, criticality, ownership và phạm vi dùng chung**.
+A dependency graph must show not only service names, but also **call direction, dependency type, criticality, ownership, and sharing scope**.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / Client"] --> G["Shared API Gateway"]
+    U["User / Client"] --> G["Shared API Gateway"]
     G --> C["Checkout"]
     G --> R["Reporting"]
     G --> B["Billing"]
@@ -83,609 +83,609 @@ flowchart TD
     B --> A
 ```
 
-Trong sơ đồ, Database, Broker, Identity Provider và Gateway có thể là shared dependencies. Nhưng mỗi dependency có thể chỉ nằm trên một số operation path. Nếu Reporting dùng cache và không gọi Database trong một luồng đọc, Database incident có thể không tác động luồng đó.
+In this diagram, Database, Broker, Identity Provider, and Gateway can be shared dependencies. However, each dependency may lie on only some operation paths. If Reporting uses a cache and skips the Database on a read path, a Database incident may not affect that flow.
 
-### 2.1. Ghi loại dependency
+### 2.1. Record Dependency Types
 
-| Loại | Ví dụ | Câu hỏi khi triage |
+| Type | Examples | Triage Questions |
 |---|---|---|
-| Synchronous request | HTTP/gRPC tới service khác | Caller có chờ response? Timeout/retry ra sao? |
-| Data store | Database, cache, object storage | Read/write path nào, shard nào, consistency ra sao? |
-| Messaging | Queue, stream, event bus | Accepted, delivered, processed, DLQ và retention? |
-| Identity/security | Auth, KMS, secret, certificate | Token/key/cert được cache bao lâu? |
-| Network/control | DNS, gateway, mesh, NAT, firewall | Shared path/region/route nào? |
-| External provider | Payment, email, SMS, SaaS | Provider status, quota, callback và contract? |
-| Runtime/platform | Node pool, scheduler, storage CSI | Workload nào cùng node/pool/zone? |
-| Configuration/control plane | Feature flag, config service | Desired state và effective state có giống nhau? |
+| Synchronous request | HTTP/gRPC to another service | Does caller wait for response? What are timeout/retry settings? |
+| Data store | Database, cache, object storage | Which read/write path, which shard, what consistency? |
+| Messaging | Queue, stream, event bus | Accepted, delivered, processed, DLQ, and retention? |
+| Identity/security | Auth, KMS, secrets, certificates | How long are tokens/keys/certs cached? |
+| Network/control | DNS, gateway, mesh, NAT, firewall | Which shared path/region/route? |
+| External provider | Payment, email, SMS, SaaS | Provider status, quota, callbacks, and contract? |
+| Runtime/platform | Node pool, scheduler, storage CSI | Which workloads share the node/pool/zone? |
+| Configuration/control plane | Feature flag, config service | Do desired state and effective state match? |
 
-### 2.2. Request path và data path có thể khác nhau
+### 2.2. Request Paths and Data Paths Can Differ
 
-Một API request có thể hoàn tất nhanh, nhưng event được gửi vào queue và xử lý sau. Khi broker lỗi, endpoint có thể vẫn trả 202 Accepted trong khi job không bao giờ hoàn tất. Ngược lại, một provider đã xử lý payment nhưng callback bị mất, khiến order status vẫn pending.
+An API request may finish quickly while an event is queued for later processing. When the broker fails, the endpoint might still return `202 Accepted` while jobs never finish. Conversely, a provider may process a payment while a lost callback leaves order status pending.
 
-Vì vậy, vẽ cả:
+Map all four:
 
 - **Request path:** client → gateway → service → synchronous dependency.
 - **Data path:** producer → broker → consumer → database/report.
 - **Control path:** config/flag/identity/secrets/control plane → runtime.
-- **Recovery path:** retry/replay/reconciliation/compensation và các owner chịu trách nhiệm.
+- **Recovery path:** retry/replay/reconciliation/compensation and accountable owners.
 
-Không kết luận service khỏe chỉ từ request path nếu business outcome phụ thuộc data path.
+Never conclude a service is healthy from the request path alone when business outcomes depend on the data path.
 
-## 3. Tìm các dependency thực sự dùng chung
+## 3. Finding Truly Shared Dependencies
 
-Một dependency chỉ có ý nghĩa trong triage khi có bằng chứng service/operation đang sử dụng nó trong khoảng liên quan.
+A dependency matters in triage only when evidence shows the service/operation actually uses it during the relevant window.
 
-Kiểm tra:
+Check:
 
-- Service inventory/catalog và owner.
-- Runtime config, endpoint, connection string và route (không sao chép secret).
-- Distributed trace/span và dependency metrics.
+- Service inventory/catalog and ownership.
+- Runtime configs, endpoints, connection strings, and routes (without copying secrets).
+- Distributed traces/spans and dependency metrics.
 - Network flow/service mesh telemetry.
-- Database connection, client identity, schema và shard.
-- Queue topic, consumer group, partition và offset.
-- DNS resolution, certificate chain và identity issuer.
-- Vendor account, region, endpoint và quota.
+- Database connections, client identities, schemas, and shards.
+- Queue topics, consumer groups, partitions, and offsets.
+- DNS resolution, certificate chains, and identity issuers.
+- Vendor accounts, regions, endpoints, and quotas.
 
-### 3.1. Shared dependency map
+### 3.1. Shared Dependency Map
 
-| Dependency | Consumers đã xác nhận | Loại sử dụng | Phạm vi dùng chung |
+| Dependency | Confirmed Consumers | Usage Type | Sharing Scope |
 |---|---|---|---|
-| db-core-a | Checkout, Billing, Reporting | Read/write | Region A, nhiều schema |
-| events-main | Billing, Reporting | Async events | Nhiều consumer group |
-| idp-prod | Checkout, Billing, Admin | Token/authorization | Multi-region endpoint |
-| DNS resolver pool | Nhiều service trong zone A | Name resolution | Zone A |
-| Payment provider | Checkout | Payment API/callback | Chỉ payment journey |
+| db-core-a | Checkout, Billing, Reporting | Read/write | Region A, multiple schemas |
+| events-main | Billing, Reporting | Async events | Multiple consumer groups |
+| idp-prod | Checkout, Billing, Admin | Tokens/authorization | Multi-region endpoint |
+| DNS resolver pool | Multiple services in zone A | Name resolution | Zone A |
+| Payment provider | Checkout | Payment API/callbacks | Payment journey only |
 
-Tên và dữ liệu trong bảng chỉ là ví dụ. Trong incident thực tế, không đoán consumers từ kiến trúc tài liệu cũ; xác minh runtime traffic và cấu hình hiện hành.
+Names and data in the table are examples. In real incidents, never guess consumers from stale architecture docs; verify runtime traffic and live configuration.
 
-### 3.2. Shared theo control plane, không nhất thiết theo data plane
+### 3.2. Shared in Control Plane vs. Data Plane
 
-Nhiều service có thể dùng cùng config service để đọc flag, nhưng sau khi config được tải, runtime xử lý độc lập. Config control plane lỗi có thể ngăn cập nhật mới mà không làm request hiện tại lỗi ngay. Tương tự, một identity control plane có thể lỗi trong khi access token còn hiệu lực nên existing sessions vẫn hoạt động.
+Multiple services may share a config service to read flags, yet once loaded, runtimes operate independently. A config control-plane outage may block new updates without breaking current requests immediately. Likewise, an identity control plane may fail while valid access tokens keep existing sessions working.
 
-Hãy xác định dependency nằm ở:
+Identify whether the dependency sits at:
 
 - Startup/initialization.
-- Mỗi request.
+- Every request.
 - Periodic refresh.
 - Token/certificate renewal.
 - Async background processing.
 - Administrative/control operations.
 
-Điều này giúp giải thích vì sao impact xuất hiện theo cohort hoặc có độ trễ.
+This helps explain why impact surfaces by cohort or with time lag.
 
-## 4. Dấu hiệu gợi ý lỗi cục bộ
+## 4. Indicators Pointing to a Local Fault
 
-Những dấu hiệu sau làm giả thuyết local đáng kiểm tra hơn:
+These indicators make a local hypothesis stronger to test:
 
-- Chỉ một service/revision/worker pool có symptom; consumers khác của dependency vẫn ổn.
-- Lỗi tập trung ở một tenant, client version, shard hoặc route cụ thể.
-- Dependency latency/health bình thường từ nhiều caller độc lập.
-- Request lỗi xảy ra trước khi gọi dependency hoặc ở local queue/thread/connection pool.
-- Một config/flag riêng của service thay đổi gần onset.
-- Instance khác cùng service hoạt động bình thường và khác biệt có thể giải thích bằng revision/config.
-- Rollback/disable một code path cục bộ làm symptom giảm trong cùng cohort, với các điều kiện khác tương đương.
+- Only one service/revision/worker pool shows symptoms; other consumers of the dependency are fine.
+- Errors cluster on one specific tenant, client version, shard, or route.
+- Dependency latency/health looks normal across multiple independent callers.
+- Errors happen before calling the dependency or in local queues/threads/connection pools.
+- A service-specific config/flag changed near onset.
+- Other instances of the same service operate normally and differences align with revision/config.
+- Rolling back or disabling a local code path reduces symptoms in the same cohort, all else equal.
 
-### 4.1. Ví dụ: một worker pool bị cạn thread
+### 4.1. Example: A Worker Pool Exhausting Threads
 
-Reporting worker pool A có queue age tăng và timeout; Checkout và Billing dùng cùng broker nhưng throughput bình thường. Trace cho thấy worker A không lấy được thread để xử lý message; broker vẫn nhận/deliver message bình thường.
+Reporting worker pool A shows rising queue age and timeouts; Checkout and Billing share the same broker yet have normal throughput. Traces show worker A failing to acquire threads to process messages; the broker receives and delivers messages normally.
 
-Giả thuyết local được hỗ trợ bởi:
+The local hypothesis is supported by:
 
-- Symptom tập trung worker pool A.
-- Broker metrics và consumer groups khác bình thường.
-- Process metrics cho thấy active threads gần giới hạn.
-- Revision/config của pool A khác pool B.
+- Symptoms isolated to worker pool A.
+- Broker metrics and other consumer groups healthy.
+- Process metrics showing active threads near limit.
+- Pool A's revision/config differing from pool B.
 
-Vẫn cần kiểm tra xem thread exhaustion có phải do một downstream shared dependency gây chờ lâu hay không. Local symptom không nhất thiết local origin.
+Still check whether thread exhaustion was caused by waiting on a slow downstream shared dependency. A local symptom does not guarantee a local origin.
 
-## 5. Dấu hiệu gợi ý shared dependency failure
+## 5. Indicators Pointing to a Shared Dependency Failure
 
-Những dấu hiệu sau làm giả thuyết shared đáng kiểm tra hơn:
+These indicators make a shared hypothesis stronger to test:
 
-- Nhiều consumer độc lập có symptom trong cùng khoảng hoặc theo một chuỗi độ trễ hợp lý.
-- Các consumer có cùng dependency endpoint, cluster, resolver, provider hoặc network path.
-- Dependency metrics cho thấy saturation, errors, failover, connection rejection hoặc latency tăng.
-- Trace từ nhiều service cùng kết thúc tại một dependency/span.
-- Các cohort không nhận cùng application change vẫn bị ảnh hưởng.
-- Một mitigation ở dependency làm nhiều consumer thay đổi symptom đồng thời.
-- Active incident khác đang điều phối chính dependency hoặc shared resource đó.
+- Multiple independent consumers exhibit symptoms in the same window or with plausible lag.
+- Consumers share the same dependency endpoint, cluster, resolver, provider, or network path.
+- Dependency metrics show saturation, errors, failovers, connection rejections, or elevated latency.
+- Traces from multiple services end at the same dependency/span.
+- Cohorts that did not receive the same application change are still affected.
+- A mitigation at the dependency changes symptoms across multiple consumers simultaneously.
+- Another active incident is already coordinating that exact dependency or shared resource.
 
-### 5.1. Ví dụ: database dùng chung bị bão hòa
+### 5.1. Example: Saturated Shared Database
 
-Checkout, Billing và Reporting cùng tăng query latency. Trên database:
+Checkout, Billing, and Reporting all experience rising query latency. On the database:
 
-- Connection utilization gần giới hạn.
-- Lock wait và queue time tăng.
-- CPU/storage latency tăng hoặc replica lag kéo dài.
-- Nhiều client identity có thời gian chờ tăng.
+- Connection utilization nears limits.
+- Lock waits and queue times rise.
+- CPU/storage latency rises or replica lag extends.
+- Multiple client identities see rising wait times.
 
-Các service có thể phát hiện symptom ở thời điểm khác nhau do timeout/retry policy khác nhau. Điều đó không bác bỏ shared failure. Cần đối chiếu database metrics, query class, connection pool và cohort.
+Services may detect symptoms at different times due to differing timeout/retry policies. That does not refute a shared failure. Cross-check database metrics, query classes, connection pools, and cohorts.
 
-### 5.2. Ví dụ: DNS resolver dùng chung
+### 5.2. Example: Shared DNS Resolver
 
-Nhiều service báo lỗi kết nối tới các host khác nhau. Ứng dụng ghi lỗi name resolution; network reachability tới IP đã biết vẫn tốt; một số zone dùng resolver pool khác không bị ảnh hưởng.
+Multiple services report connection failures to different hosts. Applications log name-resolution errors; network reachability to known IPs remains healthy; zones using a different resolver pool are unaffected.
 
-Các bằng chứng này gợi ý resolver/shared network path. Nhưng cần xác minh:
+This evidence points toward the resolver/shared network path. Still verify:
 
-- Hostname nào, resolver nào, TTL và cache behavior.
-- Lỗi NXDOMAIN, SERVFAIL, timeout hay stale answer.
-- Service nào thực sự dùng resolver pool đó.
-- Có thay đổi DNS record hoặc upstream authority không.
-- Có ứng dụng dùng static endpoint/cache nên không chịu tác động không.
+- Which hostnames, resolvers, TTLs, and cache behaviors are involved.
+- Whether errors are NXDOMAIN, SERVFAIL, timeouts, or stale answers.
+- Which services actually use that resolver pool.
+- Whether DNS records or upstream authorities changed.
+- Whether some apps use static endpoints/caches and thus escaped impact.
 
-## 6. Nhận diện cascading failure và symptom fan-out
+## 6. Recognizing Cascading Failures and Symptom Fan-Out
 
-Một dependency chậm có thể tạo chuỗi khuếch đại:
+A slow dependency can trigger an amplification chain:
 
-1. Dependency tăng latency.
-2. Caller giữ connection/thread lâu hơn.
-3. Caller timeout và retry.
-4. Retry làm tăng traffic tới dependency.
-5. Connection pool và queue của caller bị cạn.
-6. Downstream khác nhận ít capacity hoặc nhiều request trùng.
-7. Nhiều service cùng phát alert dù origin chỉ có một hoặc vài điểm.
+1. Dependency latency rises.
+2. Callers hold connections/threads longer.
+3. Callers time out and retry.
+4. Retries increase traffic hitting the dependency.
+5. Caller connection pools and queues exhaust.
+6. Other downstream paths lose capacity or receive duplicate requests.
+7. Multiple services fire alerts despite only one or a few origins.
 
 ```mermaid
 flowchart TD
-    D["Shared dependency latency tăng"] --> W["Caller chờ lâu / giữ connection"]
-    W --> T["Timeout"]
-    T --> R["Retry tăng"]
-    R --> S["Tải lên dependency tăng thêm"]
+    D["Shared dependency latency rises"] --> W["Callers wait longer / hold connections"]
+    W --> T["Timeouts"]
+    T --> R["Retries surge"]
+    R --> S["Load on dependency grows further"]
     S --> D
-    W --> P["Thread/connection pool cạn ở caller"]
+    W --> P["Thread/connection pools exhaust on callers"]
     P --> E["Caller service errors"]
-    E --> Q["Queue/backlog tăng"]
-    Q --> U["User journey chậm hoặc không hoàn tất"]
+    E --> Q["Queues/backlogs grow"]
+    Q --> U["User journeys slow or fail to complete"]
 ```
 
-Đây là một vòng phản hồi. Một service có thể là **amplifier** dù không phải origin. Triage cần tìm cả:
+This is a feedback loop. A service can act as an **amplifier** without being the origin. Triage must identify:
 
-- Failure origin có thể nằm ở đâu?
-- Component nào khuếch đại tải?
-- Nơi nào có thể containment nhanh nhất?
-- Những consumer nào đang bị ảnh hưởng trực tiếp/gián tiếp?
+- Where the failure origin likely sits.
+- Which components amplify load.
+- Where containment can happen fastest.
+- Which consumers are impacted directly vs. indirectly.
 
-### 6.1. Dấu hiệu fan-out
+### 6.1. Fan-Out Indicators
 
-- Nhiều service có cùng dependency span latency hoặc error.
-- Một service phát alert trước, các consumer khác xuất hiện sau độ trễ hợp lý.
-- Tác động theo đường dependency graph, không chỉ theo application release.
-- Retry/timeout/queue age tăng ở các tầng downstream.
-- Mitigation upstream làm giảm symptom ở nhiều consumer.
+- Multiple services share the same dependency span latency or errors.
+- One service alerts first, and other consumers follow after plausible lag.
+- Impact follows the dependency graph rather than just application releases.
+- Retries/timeouts/queue ages grow across downstream layers.
+- Upstream mitigation reduces symptoms across multiple consumers.
 
-### 6.2. Dấu hiệu có thể là nhiều lỗi cục bộ
+### 6.2. Indicators of Multiple Local Faults
 
-- Các service có onset khác nhau không giải thích được bằng dependency delay.
-- Failure path khác nhau và không dùng chung tài nguyên.
-- Mỗi service có change/config riêng trùng cohort.
-- Shared dependency health tốt và có request thành công từ các consumer độc lập.
-- Một mitigation ở service A không làm thay đổi service B.
+- Services have distinct onsets not explained by dependency lag.
+- Failure paths differ and share no resources.
+- Each service has its own cohort-matching change/config.
+- Shared dependency health is good with successful requests from independent consumers.
+- A mitigation on service A leaves service B unchanged.
 
-Một incident lớn vẫn có thể chứa nhiều lỗi đồng thời. Không ép tất cả symptom vào một giả thuyết shared.
+A major incident can still contain multiple concurrent faults. Never force every symptom into a single shared hypothesis.
 
-## 7. Phân biệt shared dependency với shared symptom hoặc shared change
+## 7. Distinguishing Shared Dependency from Shared Symptom or Shared Change
 
-Các khái niệm này thường bị nhập làm một:
+These concepts are frequently conflated:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Shared dependency | Nhiều service thật sự phụ thuộc cùng tài nguyên/path | Nhiều service gọi cùng database |
-| Shared symptom | Nhiều service thấy biểu hiện giống nhau | Nhiều API timeout |
-| Shared change | Nhiều service cùng nhận một thay đổi | Cùng network policy rollout |
-| Shared failure domain | Một vùng lỗi chung có thể ảnh hưởng các consumer | Zone, resolver pool, control plane |
-| Common cause | Một nguyên nhân đã có evidence giải thích nhiều symptom | Một route update làm mất kết nối tới database |
+| Shared dependency | Multiple services truly depend on the same resource/path | Multiple services query the same database |
+| Shared symptom | Multiple services exhibit similar manifestations | Multiple APIs time out |
+| Shared change | Multiple services receive the same change | Simultaneous network policy rollout |
+| Shared failure domain | One common fault zone capable of affecting consumers | Zone, resolver pool, control plane |
+| Common cause | One evidence-backed cause explaining multiple symptoms | A route update breaks database connectivity |
 
-Nhiều service timeout là shared symptom. Nếu chúng không cùng dependency, có thể chỉ là biểu hiện giống nhau. Một shared change cũng có thể không gây lỗi. Một shared dependency có thể khỏe trong khi lỗi local của từng caller tạo symptom tương tự.
+Multiple services timing out is a shared symptom. If they do not share a dependency, it may merely be a similar manifestation. A shared change can also be unrelated to the fault. A shared dependency can be healthy while local caller bugs produce similar symptoms.
 
-### 7.1. Dùng ma trận để kiểm tra
+### 7.1. Using a Comparison Matrix
 
-| Quan sát | Local hypothesis | Shared dependency hypothesis |
+| Observation | Local Hypothesis | Shared Dependency Hypothesis |
 |---|---|---|
-| Chỉ một revision lỗi | Hỗ trợ nếu dependency cùng điều kiện vẫn khỏe | Không loại trừ nếu revision mới dùng dependency theo cách khác |
-| Nhiều consumer lỗi | Có thể là nhiều local issues | Hỗ trợ shared nếu cùng dependency/path và timing phù hợp |
-| Dependency metrics đỏ | Có thể là secondary symptom | Hỗ trợ shared origin, cần xác minh |
-| Một cohort không dùng dependency vẫn lỗi | Hỗ trợ local/khác nguyên nhân | Phản đối dependency đó là nguyên nhân duy nhất |
-| Dependency recovery, caller vẫn lỗi | Caller có thể còn backlog/state cục bộ | Shared origin có thể đã hết nhưng downstream residual vẫn tồn tại |
-| Chỉ một tenant lỗi | Local config/cohort đáng kiểm tra | Shared service có thể có tenant-specific path/partition |
+| Only one revision fails | Supported if dependency is healthy under same conditions | Not excluded if new revision uses the dependency differently |
+| Multiple consumers fail | Could be multiple local issues | Supports shared if path and timing align |
+| Dependency metrics red | Could be secondary symptom | Supports shared origin; verify |
+| Cohort not using dependency still fails | Supports local/other cause | Contradicts that dependency being the sole cause |
+| Dependency recovers, caller still fails | Caller may retain local backlog/state | Shared origin may be gone while downstream residuals persist |
+| Only one tenant fails | Local config/cohort worth checking | Shared service may have tenant-specific path/partition |
 
-### 7.2. Không dùng “nhiều service cùng lỗi” làm kết luận cuối
+### 7.2. Never Conclude Solely from "Multiple Services Failing"
 
-Hãy ghi một câu chính xác:
+Write a precise statement:
 
-> “Checkout, Billing và Reporting cùng tăng latency. Cả ba có đường phụ thuộc tới DB cluster A; database connection wait cũng tăng. Đây là bằng chứng ủng hộ shared database path, nhưng cần kiểm tra liệu connection pool cục bộ hoặc một change chung ở client có đang khuếch đại tác động.”
+> "Checkout, Billing, and Reporting all saw latency rise. All three depend on DB cluster A; database connection wait also increased. Current evidence supports a shared database path, though we need to check whether local connection pools or a shared client change are amplifying impact."
 
-Câu này giúp IC hành động mà vẫn giữ giả thuyết mở.
+This lets the IC act while keeping hypotheses open.
 
-## 8. Dùng timing và cohort để cô lập failure domain
+## 8. Using Timing and Cohorts to Isolate the Failure Domain
 
-### 8.1. So sánh onset
+### 8.1. Comparing Onset
 
-Nếu các consumer cùng dependency có onset gần nhau hoặc theo độ trễ phù hợp, shared hypothesis mạnh hơn. Tuy nhiên, không yêu cầu mọi service phát alert cùng giây:
+If consumers of the same dependency have close onsets or consistent lag offsets, the shared hypothesis strengthens. Still, do not demand that every service alert in the same second:
 
-- Caller có timeout 1 giây sẽ báo trước caller timeout 10 giây.
-- Async consumer chỉ thể hiện impact khi backlog vượt ngưỡng.
-- Token/connection cache có thể trì hoãn symptom.
-- Batch consumer chỉ thấy lỗi ở lần chạy tiếp theo.
+- A caller with a 1-second timeout alerts before one with a 10-second timeout.
+- Async consumers surface impact only when backlog crosses thresholds.
+- Token/connection caches can delay symptoms.
+- Batch consumers see failures only on the next scheduled run.
 
-Ghi impact onset theo service/journey và so sánh với dependency event/effective time.
+Record impact onset by service/journey and compare against dependency event/effective times.
 
-### 8.2. So sánh cohort
+### 8.2. Comparing Cohorts
 
-Đặt cạnh nhau:
+Place side by side:
 
-- Service/revision dùng dependency và service không dùng.
-- Region/zone dùng endpoint A và endpoint B.
-- Tenant dùng shard/partition khác nhau.
-- Consumer dùng resolver/pool khác nhau.
-- Client có token/session còn hiệu lực và client cần refresh.
+- Services/revisions using the dependency vs. those that do not.
+- Regions/zones using endpoint A vs. endpoint B.
+- Tenants on different shards/partitions.
+- Consumers using different resolvers/pools.
+- Clients with valid tokens/sessions vs. those needing refresh.
 
-Nếu chỉ cohort cùng path bị ảnh hưởng, đó là bằng chứng hữu ích. Nhưng hãy kiểm tra mẫu đủ lớn và không có sampling bias.
+If only the cohort sharing the path is affected, that is useful evidence—yet verify sample size and absence of sampling bias.
 
-### 8.3. Scope matrix theo failure domain
+### 8.3. Failure-Domain Scope Matrix
 
-| Service/cohort | Dependency path | Symptom | Trạng thái |
+| Service/Cohort | Dependency Path | Symptom | Status |
 |---|---|---|---|
-| Checkout / region A | DB cluster A, pool checkout-1 | Query wait, timeout | Confirmed affected |
+| Checkout / region A | DB cluster A, pool checkout-1 | Query waits, timeouts | Confirmed affected |
 | Billing / region A | DB cluster A, pool billing-2 | Commit latency | Confirmed affected |
-| Reporting / region A | DB cluster A, async worker | Backlog, stale report | Confirmed degraded |
-| Search / region B | DB cluster B | Không thấy symptom trong cửa sổ đo | Checked unaffected |
-| Admin / cached session | Identity provider A, token chưa refresh | Chưa có lỗi login hiện tại | Unknown khi token refresh |
+| Reporting / region A | DB cluster A, async worker | Backlog, stale reports | Confirmed degraded |
+| Search / region B | DB cluster B | No symptom in measured window | Checked unaffected |
+| Admin / cached session | Identity provider A, token unrefreshed | No login errors yet | Unknown at token refresh |
 
-## 9. Đánh giá shared resource và saturation
+## 9. Assessing Shared Resources and Saturation
 
-Shared dependency có thể bị giới hạn bởi nhiều loại tài nguyên:
+Shared dependencies can be constrained by many resource types:
 
 - CPU, memory, disk IOPS/throughput.
-- Connection count, thread count, file descriptors.
+- Connection counts, thread counts, file descriptors.
 - Queue partitions, consumer slots, broker storage.
 - Network bandwidth, packet drops, NAT ports, conntrack.
-- DNS QPS, resolver capacity, cache hit.
-- API quota, provider rate limits, concurrency caps.
-- Lock contention, hot key, hot shard, leader bottleneck.
+- DNS QPS, resolver capacity, cache hit rates.
+- API quotas, provider rate limits, concurrency caps.
+- Lock contention, hot keys, hot shards, leader bottlenecks.
 
-### 9.1. Không chỉ nhìn utilization trung bình
+### 9.1. Do Not Look Only at Average Utilization
 
-Một cluster CPU 40% vẫn có thể có một shard/leader bão hòa. Một database có tổng connection còn thấp nhưng một pool/role chạm limit. Một queue depth tổng nhỏ có thể che một partition có oldest age rất cao.
+A cluster at 40% CPU can still have a saturated shard/leader. A database with low total connections can have one pool/role hitting its limit. Low total queue depth can hide one partition with extreme oldest age.
 
-Phân đoạn theo:
+Segment by:
 
 - Instance/node/zone/region.
 - Shard/partition/leader/replica.
 - Client identity/pool/consumer group.
 - Operation/query class.
 - Tenant/hot key.
-- Time window và peak.
+- Time window and peak.
 
-### 9.2. Kiểm tra queueing và saturation
+### 9.2. Check Queueing and Saturation
 
-Dấu hiệu quan trọng:
+Key indicators:
 
-- Wait time tăng trước khi execution time tăng.
-- Queue age tăng dù throughput không đổi.
-- Connection acquisition timeout.
-- Retry/attempt ratio tăng.
-- Consumer lag tăng trong một partition.
-- Lock wait/blocked sessions tăng.
-- Rejection/rate limit tăng ở provider.
+- Wait time rising before execution time rises.
+- Queue age rising while throughput stays flat.
+- Connection acquisition timeouts.
+- Rising retry/attempt ratios.
+- Consumer lag growing in a single partition.
+- Lock waits/blocked sessions rising.
+- Rejections/rate limits rising at the provider.
 
-Tách **service time** khỏi **queue/wait time**. Một dependency có execution latency bình thường nhưng request phải chờ connection slot vẫn gây timeout ở caller.
+Separate **service time** from **queue/wait time**. A dependency with normal execution latency can still cause caller timeouts if requests wait for connection slots.
 
-## 10. Vai trò của timeout, retry, circuit breaker và bulkhead
+## 10. Roles of Timeouts, Retries, Circuit Breakers, and Bulkheads
 
-Các cơ chế bảo vệ có thể vừa giảm tác động vừa tạo symptom khác nhau.
+Protective mechanisms can both reduce impact and create distinct symptoms.
 
-### 10.1. Timeout
+### 10.1. Timeouts
 
-- Timeout quá dài giữ resource và thread, làm caller cạn pool.
-- Timeout quá ngắn có thể tạo false failure khi dependency chậm nhẹ.
-- Caller timeout không có nghĩa dependency đã dừng xử lý.
-- Retry sau timeout có thể tạo duplicate side effect nếu thiếu idempotency.
+- Overly long timeouts tie up resources and threads, exhausting caller pools.
+- Overly short timeouts create false failures when dependencies slow slightly.
+- Caller timeout does not mean the dependency stopped executing.
+- Retrying after timeout can create duplicate side effects without idempotency.
 
-### 10.2. Retry
+### 10.2. Retries
 
-- Exponential backoff và jitter giảm đồng bộ retry.
-- Retry budget giới hạn khuếch đại.
-- Retry chỉ an toàn với operation idempotent hoặc có idempotency key.
-- Nhiều tầng retry có thể nhân số attempt.
-- Retry storm có thể khiến một sự cố local trở thành shared overload.
+- Exponential backoff and jitter reduce synchronized retries.
+- Retry budgets bound amplification.
+- Retries are safe only for idempotent operations or with idempotency keys.
+- Multi-layer retries multiply attempt counts.
+- Retry storms can turn a local fault into shared overload.
 
-### 10.3. Circuit breaker
+### 10.3. Circuit Breakers
 
-- OPEN giảm traffic tới dependency, có thể làm metric downstream xanh trong khi chức năng không dùng được.
-- HALF-OPEN probe cần kiểm soát số lượng.
-- Breaker state có thể khác nhau giữa instance/region.
-- Fallback phải có semantics rõ; stale data hoặc degraded result cần được ghi nhận.
+- OPEN cuts traffic to the dependency, which can make downstream metrics look green while functionality is broken.
+- HALF-OPEN probes must be rate-bounded.
+- Breaker states can differ across instances/regions.
+- Fallbacks require clear semantics; stale data or degraded results must be recorded.
 
-### 10.4. Bulkhead và isolation
+### 10.4. Bulkheads and Isolation
 
-Bulkhead tách pool/queue/resource theo dependency hoặc workload. Nếu một dependency chiếm hết pool riêng, các workload khác có thể vẫn hoạt động. Nếu tất cả dùng chung pool, lỗi một nhánh có thể lan rộng.
+Bulkheads isolate pools/queues/resources per dependency or workload. If one dependency exhausts its dedicated pool, other workloads can keep running. If everyone shares one pool, a fault in one branch can spill across all of them.
 
-Khi triage, hỏi:
+During triage, ask:
 
-- Pool/queue có tách theo dependency hoặc tenant không?
-- Có quota và concurrency limit không?
-- Có retry budget theo operation không?
-- Breaker có đang OPEN hoặc HALF-OPEN?
-- Fallback có trả kết quả đúng và an toàn không?
+- Are pools/queues isolated by dependency or tenant?
+- Are quotas and concurrency limits in place?
+- Are retry budgets scoped per operation?
+- Are breakers OPEN or HALF-OPEN?
+- Do fallbacks return accurate, safe results?
 
-## 11. Chọn kiểm tra cô lập (fault isolation) an toàn
+## 11. Selecting Safe Fault-Isolation Checks
 
-Mục tiêu của isolation test là tìm bằng chứng phân biệt local và shared mà **không tạo thêm tải hoặc mở rộng blast radius**.
+The goal of an isolation test is gathering evidence to separate local from shared **without adding load or widening blast radius**.
 
-### 11.1. Kiểm tra read-only trước
+### 11.1. Read-Only Checks First
 
-Ưu tiên:
+Prioritize:
 
-- Xem dependency health và metrics theo instance/region/client.
-- Đọc traces đã có, logs và audit.
-- So sánh một consumer khỏe và một consumer lỗi.
-- Kiểm tra route/config/flag effective state.
-- Xem queue lag, pool utilization, connection errors và provider status.
-- Kiểm tra active incident và mitigation owner.
+- Inspecting dependency health and metrics by instance/region/client.
+- Reading existing traces, logs, and audits.
+- Comparing a healthy consumer against a failing consumer.
+- Checking effective route/config/flag states.
+- Checking queue lag, pool utilization, connection errors, and provider status.
+- Checking active incidents and mitigation owners.
 
-Không bắt đầu bằng load test, replay hàng loạt, failover hoặc restart đồng loạt khi chưa có authority.
+Never start with load tests, mass replays, failovers, or fleet restarts without authority.
 
-### 11.2. So sánh cohort tự nhiên
+### 11.2. Natural Cohort Comparisons
 
-Nếu một canary/revision hoặc region chưa bị ảnh hưởng, dùng dữ liệu hiện có để so sánh:
+If a canary/revision or region is unaffected, compare using existing data:
 
-- Cùng operation, gần cùng time window.
-- Cùng tải hoặc điều chỉnh theo traffic volume.
-- Cùng dependency nhưng caller/revision khác.
-- Cùng caller nhưng dependency endpoint/region khác.
-- Cùng tenant nhưng flag/config khác.
+- Same operation, nearly the same time window.
+- Same load or normalized by traffic volume.
+- Same dependency with different callers/revisions.
+- Same caller with different dependency endpoints/regions.
+- Same tenant with different flags/configs.
 
-So sánh phải ghi rõ các yếu tố khác biệt. Một cohort khỏe có thể có traffic nhẹ hơn hoặc không dùng cùng code path.
+Comparisons must explicitly note differences. A healthy cohort might simply carry lighter traffic or take a different code path.
 
-### 11.3. Controlled probe
+### 11.3. Controlled Probes
 
-Chỉ thực hiện probe khi:
+Run probes only when:
 
-- Có IC/owner phê duyệt theo policy.
-- Probe có giới hạn request, timeout và target.
-- Không tạo side effect nghiệp vụ.
-- Có thể dừng ngay và có người theo dõi.
-- Không làm tăng tải lên dependency đang bão hòa.
-- Kết quả được phân biệt với traffic production thông thường.
+- Approved by the IC/owner per policy.
+- Bounded in request rate, timeout, and target.
+- Producing no business side effects.
+- Immediately stoppable with someone watching.
+- Not adding load to an already saturated dependency.
+- Results are distinguishable from normal production traffic.
 
-Ưu tiên synthetic/read-only endpoint hoặc health check được thiết kế cho mục đích này. Không gửi thử payment, create order, write data hoặc replay event nếu chưa có idempotency/approval.
+Prefer synthetic/read-only endpoints or health checks built for that purpose. Never send test payments, order creations, data writes, or event replays without idempotency and approval.
 
-### 11.4. Khi không nên thử cô lập
+### 11.4. When Not to Run Isolation Tests
 
-- Dependency đang ở tình trạng overload hoặc có nguy cơ data corruption.
-- Incident khác đang thực hiện mitigation trên cùng tài nguyên.
-- Probe có thể làm phát sinh transaction/side effect không đảo ngược.
-- Chưa rõ quyền truy cập, tenant boundary hoặc data classification.
-- Failover/rollback có thể gây split-brain, stale write hoặc mất consistency.
+- Dependency is overloaded or at risk of data corruption.
+- Another incident is actively mitigating on the same resource.
+- Probing could trigger irreversible transactions/side effects.
+- Access permissions, tenant boundaries, or data classification are unclear.
+- Failover/rollback could cause split-brain, stale writes, or consistency loss.
 
-Trong trường hợp này, dùng evidence sẵn có và yêu cầu owner/IC quyết định bước tiếp theo.
+In those cases, use existing evidence and ask the owner/IC to decide next steps.
 
-## 12. Đánh giá local failure theo từng lớp
+## 12. Evaluating Local Failures Layer by Layer
 
-Khi dependency shared có vẻ khỏe, kiểm tra các lớp riêng của service:
+When shared dependencies look healthy, inspect the service's own layers:
 
-### 12.1. Application/revision
+### 12.1. Application/Revision
 
-- Lỗi chỉ xuất hiện trên một revision hoặc code path?
-- Có exception, deadlock, memory leak hoặc thread starvation?
-- Có config/flag riêng?
-- Có request parsing/schema mismatch?
-- Có local cache hoặc state corruption?
+- Do errors appear only on one revision or code path?
+- Are there exceptions, deadlocks, memory leaks, or thread starvation?
+- Is there a dedicated config/flag?
+- Is there request parsing or schema mismatch?
+- Is there local cache or state corruption?
 
-### 12.2. Runtime/instance
+### 12.2. Runtime/Instance
 
-- Pod/node/worker nào bị ảnh hưởng?
-- Resource limit, CPU throttling, GC pause, file descriptor hoặc ephemeral storage?
-- Một instance có clock skew hoặc DNS cache khác?
-- Restart/eviction/OOM có liên quan?
+- Which pods/nodes/workers are affected?
+- Resource limits, CPU throttling, GC pauses, file descriptors, or ephemeral storage?
+- Does one instance have clock skew or a different DNS cache?
+- Are restarts/evictions/OOMs involved?
 
-### 12.3. Client/pool/queue
+### 12.3. Client/Pool/Queue
 
-- Connection pool riêng của service có chạm giới hạn?
-- Queue nội bộ có backlog?
-- Consumer group có partition assignment lệch?
-- Retry policy riêng có khuếch đại?
-- Local cache/session state có stale?
+- Is the service's own connection pool hitting limits?
+- Is an internal queue backlogged?
+- Does a consumer group have skewed partition assignment?
+- Is a local retry policy amplifying?
+- Is local cache/session state stale?
 
-### 12.4. Tenant/configuration
+### 12.4. Tenant/Configuration
 
-- Chỉ một tenant có quota, schema, flag hoặc data shape đặc biệt?
-- Một tenant tạo hot key/large payload?
-- Routing pin tenant vào shard/region cụ thể?
-- Có thay đổi entitlement hoặc policy riêng?
+- Does one tenant have special quotas, schemas, flags, or data shapes?
+- Is one tenant creating a hot key or large payload?
+- Does routing pin a tenant to a specific shard/region?
+- Were tenant-specific entitlements or policies changed?
 
-Một lỗi tenant-specific vẫn có thể phát sinh từ shared dependency có hot partition. Không dừng ở nhãn “local tenant issue” nếu shared resource đang bị ảnh hưởng.
+A tenant-specific failure can still stem from a shared dependency with a hot partition. Do not stop at "local tenant issue" if a shared resource is impacted.
 
-## 13. Đánh giá shared dependency theo từng lớp
+## 13. Evaluating Shared Dependencies Layer by Layer
 
-Khi nhiều service có cùng triệu chứng, kiểm tra dependency theo lớp:
+When multiple services share symptoms, inspect dependencies by layer:
 
-| Lớp | Ví dụ kiểm tra | Dấu hiệu |
+| Layer | Inspection Examples | Indicators |
 |---|---|---|
-| Endpoint/service | Health, error, latency, provider status | Nhiều caller cùng timeout |
-| Capacity | CPU, memory, IOPS, connection, quota | Saturation/rejection/queueing |
-| Network | DNS, route, packet loss, NAT, TLS | Handshake/connection failure theo zone |
-| Identity/security | Token issuer, KMS, certificate, policy | Token refresh/secret fetch fail |
-| Data | Shard, lock, replication, consistency | Một số write/read path sai hoặc chậm |
-| Messaging | Broker, partition, consumer lag, DLQ | Accepted nhưng chưa processed |
-| Control plane | Config/flag/orchestration | Runtime không nhận state mới |
-| Vendor | Provider region, quota, callback | External status và internal symptom trùng scope |
+| Endpoint/service | Health, errors, latency, provider status | Multiple callers timing out together |
+| Capacity | CPU, memory, IOPS, connections, quotas | Saturation/rejection/queueing |
+| Network | DNS, routes, packet loss, NAT, TLS | Handshake/connection failures by zone |
+| Identity/security | Token issuer, KMS, certificates, policies | Token refresh/secret fetch failures |
+| Data | Shards, locks, replication, consistency | Certain write/read paths wrong or slow |
+| Messaging | Brokers, partitions, consumer lag, DLQ | Accepted yet unprocessed |
+| Control plane | Config/flag/orchestration | Runtimes not receiving new state |
+| Vendor | Provider region, quota, callbacks | External status aligns with internal scope |
 
-### 13.1. Một dependency shared có thể có nhiều failure domains con
+### 13.1. A Shared Dependency Can Have Multiple Sub-Failure Domains
 
-Ví dụ database cluster chung nhưng:
+For example, a shared database cluster where:
 
-- Mỗi service dùng user/role và pool riêng.
-- Tenant được route tới shard khác nhau.
-- Read replica khác primary.
-- Region A và B có connection proxy riêng.
+- Each service uses its own user/role and pool.
+- Tenants route to different shards.
+- Read replicas differ from primary.
+- Regions A and B use separate connection proxies.
 
-Nếu chỉ một role bị revoke, nhiều service dùng role đó có thể lỗi trong khi các consumer khác vẫn khỏe. Phải xác định **shared dependency cụ thể đến endpoint, role, shard, route hoặc control plane nào**.
+If only one role is revoked, multiple services using that role may fail while other consumers stay healthy. Pinpoint the **exact endpoint, role, shard, route, or control plane** of the shared dependency.
 
-## 14. Phối hợp nhiều Incident Commander và owner
+## 14. Coordinating Multiple Incident Commanders and Owners
 
-Khi shared dependency incident và service-level incident cùng tồn tại, cần command structure rõ ràng.
+When a shared dependency incident and service-level incidents coexist, clear command structure is essential.
 
-### 14.1. Mô hình phối hợp
+### 14.1. Coordination Model
 
-- **Dependency IC:** điều phối incident tại shared dependency.
-- **Service IC:** điều phối impact và recovery của từng service nếu cần record/response riêng.
-- **Liaison:** trao đổi scope, mitigation, resource và decision giữa các IC.
-- **Technical Lead:** phân tích cơ chế kỹ thuật; không tự thay quyền quyết định của IC.
-- **Scribe:** duy trì timeline/decision/evidence và quan hệ giữa record.
+- **Dependency IC:** coordinates the incident on the shared dependency.
+- **Service IC:** coordinates each service's impact and recovery when separate records/responses are needed.
+- **Liaison:** exchanges scope, mitigations, resources, and decisions between ICs.
+- **Technical Lead:** analyzes technical mechanisms; does not override IC decision authority.
+- **Scribe:** maintains timelines/decisions/evidence and record relationships.
 
-Không phải tổ chức nào cũng cần nhiều IC. Với incident nhỏ, một IC có thể điều phối các workstream. Khi nhiều service có impact và owner độc lập, các incident record riêng cùng liaison có thể rõ ràng hơn. Làm theo policy hiện hành.
+Not every organization needs multiple ICs. For small incidents, one IC can coordinate workstreams. When multiple services have independent impacts and owners, separate records with a liaison can be clearer. Follow current policy.
 
-### 14.2. Thông tin cần đồng bộ
+### 14.2. Information to Synchronize
 
-| Nội dung | Dependency owner/IC | Service owner/IC |
+| Item | Dependency Owner/IC | Service Owner/IC |
 |---|---|---|
-| Onset/scope | Dependency health và resource | User/business journey |
-| Blast radius | Consumers, region, resource | Tenant/client/operation |
-| Mitigation | Capacity, failover, restore | Fallback, retry, load shed |
-| Side effects | Data/consistency ở dependency | Queue, pending, user state |
-| Recovery gate | Dependency SLI/health | End-to-end business outcome |
+| Onset/scope | Dependency health and resources | User/business journeys |
+| Blast radius | Consumers, regions, resources | Tenants/clients/operations |
+| Mitigation | Capacity, failover, restore | Fallback, retries, load shedding |
+| Side effects | Data/consistency at dependency | Queues, pending items, user state |
+| Recovery gate | Dependency SLI/health | End-to-end business outcomes |
 | Communication | Platform/dependency status | Customer/product status |
 
-### 14.3. Không tự thay đổi mitigation của dependency
+### 14.3. Do Not Alter Dependency Mitigations Unilaterally
 
-Nếu Platform IC đang giảm connection quota để bảo vệ database, service team không tự tăng quota vì thấy Checkout chậm. Cần:
+If the Platform IC reduced connection quotas to protect the database, service teams must not raise quotas unilaterally because Checkout is slow. Instead:
 
-1. Báo impact và evidence cho dependency IC.
-2. Nêu trade-off và giới hạn cụ thể.
-3. Đề xuất phương án có guardrail, ví dụ ưu tiên critical operations hoặc tách pool.
-4. Chờ authority quyết định theo incident command.
-5. Ghi ai phê duyệt, thay đổi nào, effective time và verification.
+1. Report impact and evidence to the dependency IC.
+2. State concrete trade-offs and limits.
+3. Propose guardrailed options, such as prioritizing critical operations or isolating pools.
+4. Wait for authority decisions through incident command.
+5. Record who approved, what changed, effective time, and verification.
 
-## 15. Chọn điểm giảm thiểu phù hợp với failure domain
+## 15. Choosing Mitigation Points Matching the Failure Domain
 
-Một mitigation có thể đặt tại origin, caller, network hoặc user journey. Chọn điểm dựa trên khả năng giảm hại và rủi ro.
+Mitigation can target the origin, caller, network, or user journey. Pick based on harm reduction and risk.
 
-| Điểm can thiệp | Ví dụ | Rủi ro cần cân nhắc |
+| Intervention Point | Examples | Risks to Weigh |
 |---|---|---|
-| Caller/local service | Giảm concurrency, retry budget, disable optional path | Có thể giảm throughput hoặc làm pending tăng |
-| Shared dependency | Scale, failover, quota/connection change | Tác động nhiều consumer, data consistency |
-| Network/routing | Traffic shift, route repair, DNS | Split traffic, TTL, asymmetric path |
-| Feature/UX | Fallback, disable feature, show degraded state | Sai semantics hoặc dữ liệu stale |
-| Async pipeline | Pause/reprioritize consumer, drain queue | TTL, ordering, duplicate, backlog |
-| Tenant isolation | Rate limit/quarantine một cohort | Customer impact và fairness |
+| Caller/local service | Lower concurrency, retry budget, disable optional path | May lower throughput or raise pending counts |
+| Shared dependency | Scale, failover, quota/connection change | Impacts many consumers, data consistency |
+| Network/routing | Traffic shift, route repair, DNS | Split traffic, TTL, asymmetric paths |
+| Feature/UX | Fallback, disable feature, show degraded state | Wrong semantics or stale data |
+| Async pipeline | Pause/reprioritize consumers, drain queues | TTL, ordering, duplicates, backlog |
+| Tenant isolation | Rate limit/quarantine a cohort | Customer impact and fairness |
 
-### 15.1. Nguyên tắc chọn mitigation
+### 15.1. Principles for Choosing Mitigation
 
-- Ưu tiên giảm hại cho critical user journeys.
-- Không làm mất data safety hoặc tạo duplicate side effect.
-- Giới hạn blast radius và có stop condition.
-- Phối hợp với owner của shared resource.
-- Giữ khả năng quan sát trước/sau.
-- Định nghĩa recovery criteria cho từng service.
-- Ghi tác động thứ cấp và residual risk.
+- Prioritize reducing harm on critical user journeys.
+- Preserve data safety and prevent duplicate side effects.
+- Limit blast radius and set stop conditions.
+- Coordinate with the shared resource owner.
+- Maintain before/after observability.
+- Define recovery criteria per service.
+- Document secondary impacts and residual risks.
 
-### 15.2. Ví dụ: shared database overload
+### 15.2. Example: Shared Database Overload
 
-Các phương án có thể gồm:
+Options may include:
 
-- Giảm retry và concurrency ở caller gây khuếch đại.
-- Tạm tắt query/feature phụ có fallback.
-- Giới hạn workload không trọng yếu.
-- Tách pool/priority class nếu thiết kế hỗ trợ.
-- Scale/restore database nếu capacity và consistency cho phép.
+- Reducing retries and concurrency in amplifying callers.
+- Temporarily disabling secondary queries/features with fallbacks.
+- Throttling non-critical workloads.
+- Separating pools/priority classes if supported by design.
+- Scaling/restoring the database if capacity and consistency allow.
 
-Không tự động tăng mọi limit hoặc chuyển writer. Một thay đổi có thể giảm latency cho Checkout nhưng gây overload hoặc consistency risk ở nơi khác.
+Never blindly raise all limits or switch writers. A change that lowers Checkout latency can trigger overload or consistency risks elsewhere.
 
-## 16. Ví dụ xuyên suốt: nhiều service cùng timeout
+## 16. End-to-End Example: Multiple Services Timing Out
 
-**Bối cảnh giả định:** Checkout, Billing và Reporting cùng báo latency tăng trong region A. Checkout timeout tới Database; Billing commit chậm; Reporting backlog tăng. Một incident Platform đã giảm connection quota để bảo vệ database sau khi storage latency tăng.
+**Hypothetical context:** Checkout, Billing, and Reporting report rising latency in region A. Checkout times out reaching the Database; Billing commits slowly; Reporting backlog grows. A Platform incident already lowered connection quotas to protect the database after storage latency rose.
 
-### 16.1. Giả thuyết ban đầu
+### 16.1. Initial Hypotheses
 
-| Giả thuyết | Bằng chứng cần tìm | Counter-evidence cần xem |
+| Hypothesis | Evidence to Seek | Counter-Evidence to Check |
 |---|---|---|
-| Shared DB/storage degradation | Storage latency, connection wait, lock/queue, nhiều client | Một số service không dùng cluster vẫn lỗi? |
-| Local Checkout pool exhaustion | Pool metrics, revision, thread wait | Billing/Reporting cũng có pool độc lập bị ảnh hưởng? |
-| Platform quota mitigation khuếch đại | Change audit, effective quota, timing | Symptom bắt đầu trước quota change? |
-| Shared network path lỗi | Packet loss, route, DNS, zone scope | DB metrics có cho thấy server-side saturation? |
-| Nhiều lỗi độc lập | Local change/revision khác nhau | Có common resource đủ giải thích cả ba không? |
+| Shared DB/storage degradation | Storage latency, connection wait, locks/queues, multiple clients | Are services not using this cluster also failing? |
+| Local Checkout pool exhaustion | Pool metrics, revision, thread waits | Are Billing/Reporting with separate pools also impacted? |
+| Platform quota mitigation amplifies | Change audit, effective quota, timing | Did symptoms precede the quota change? |
+| Shared network path fault | Packet loss, routes, DNS, zone scope | Do DB metrics show server-side saturation? |
+| Multiple independent faults | Different local changes/revisions | Is there a common resource explaining all three? |
 
-### 16.2. Trình tự kiểm tra
+### 16.2. Inspection Sequence
 
-1. Ghi impact theo từng service: journey, onset, scope, magnitude và business outcome.
-2. Xác minh cả ba service có thực sự kết nối tới cùng DB cluster/endpoint/route không.
-3. Kiểm tra database metrics theo client identity, connection wait, storage latency, locks và shard.
-4. Kiểm tra Platform incident: IC, mitigation, quota change và thời điểm có hiệu lực.
-5. So sánh service/region không dùng DB path đó nếu có cohort tự nhiên.
-6. Kiểm tra retry, pool utilization và queue age ở từng caller để tìm amplifier cục bộ.
-7. Chia sẻ evidence và đề xuất mitigation cho Platform IC cùng service IC.
-8. Đo recovery riêng ở database, từng service và business journey.
+1. Record impact per service: journey, onset, scope, magnitude, and business outcomes.
+2. Verify all three services actually connect to the same DB cluster/endpoint/route.
+3. Inspect database metrics by client identity, connection wait, storage latency, locks, and shards.
+4. Check the Platform incident: IC, mitigations, quota changes, and effective timestamps.
+5. Compare services/regions not using that DB path if natural cohorts exist.
+6. Check retries, pool utilization, and queue age on each caller to locate local amplifiers.
+7. Share evidence and mitigation proposals with both Platform IC and service ICs.
+8. Measure recovery separately at the database, each service, and each business journey.
 
-### 16.3. Kết luận tạm thời
+### 16.3. Provisional Conclusion
 
-> Ba service có symptom cùng thời gian và cùng dependency DB cluster A. Database connection wait và storage latency tăng; quota mitigation của Platform cũng có hiệu lực trong cửa sổ liên quan. Bằng chứng hiện tại ủng hộ shared database path, đồng thời Checkout retry ratio cao hơn các caller khác và có thể khuếch đại tải. Chưa đủ cơ sở kết luận quota change là nguyên nhân gốc. Platform IC và các service owner đang phối hợp kiểm tra.
+> Three services share symptoms over the same time window and depend on DB cluster A. Database connection waits and storage latency are elevated; Platform's quota mitigation also took effect within the relevant window. Current evidence supports a shared database path, while Checkout's retry ratio exceeds other callers and may be amplifying load. There is insufficient basis to conclude the quota change is root cause. Platform IC and service owners are coordinating checks.
 
-## 17. Ví dụ: nhiều dịch vụ cùng lỗi nhưng nguyên nhân cục bộ
+## 17. Example: Multiple Services Failing with Local Causes
 
-Checkout và Reporting cùng tăng HTTP 5xx lúc 11:00. Cả hai dùng shared gateway, nhưng:
+Checkout and Reporting see HTTP 5xx spike at 11:00. Both share a gateway, yet:
 
-- Gateway latency và upstream connection metrics bình thường.
-- Checkout v2 vừa đổi serialization; lỗi chỉ xảy ra với payload có field mới.
-- Reporting worker pool bị OOM sau khi một batch tạo report lớn.
-- Hai service không có shared downstream trong failure path.
+- Gateway latency and upstream connection metrics are normal.
+- Checkout v2 just changed serialization; errors happen only on payloads with a new field.
+- Reporting worker pool hit OOM after a large report batch.
+- The two services share no downstream component in their failure paths.
 
-Kết luận triage phù hợp:
+Appropriate triage conclusion:
 
-- Có **shared symptom** là 5xx và cùng detection window.
-- Chưa có evidence về shared gateway/dependency failure.
-- Có hai giả thuyết local độc lập với scope riêng.
-- Tiếp tục hai workstream/incident theo policy, không gộp chỉ vì alert giống nhau.
+- There is a **shared symptom** of 5xx in the same detection window.
+- No evidence of shared gateway/dependency failure.
+- Two independent local hypotheses with distinct scopes.
+- Keep two workstreams/incidents per policy; do not merge simply because alerts look similar.
 
-## 18. Ví dụ: một dependency có thể khỏe nhưng một caller vẫn lỗi
+## 18. Example: Healthy Dependency While One Caller Fails
 
-Payment provider có health tốt và các service khác thanh toán thành công. Checkout gặp timeout vì:
+The payment provider is healthy and other services process payments normally. Checkout times out because:
 
-- Connection pool của Checkout bị cạn.
-- Timeout cấu hình ở Checkout thấp hơn thời gian xử lý thực tế.
-- Retry không có jitter làm dồn request.
-- Một tenant tạo payload lớn làm worker giữ thread lâu.
+- Checkout's connection pool is exhausted.
+- Checkout's configured timeout is shorter than actual processing time.
+- Retries without jitter pile up requests.
+- One tenant sends huge payloads that tie up worker threads.
 
-Provider khỏe không tự động chứng minh lỗi local, nhưng kết hợp với provider-side success, trace và caller pool metrics sẽ làm giả thuyết local mạnh hơn. Kiểm tra cả khả năng một route/credential riêng của Checkout đang khác các caller khác.
+A healthy provider does not automatically prove a local fault, yet combining provider-side success with traces and caller pool metrics strengthens the local hypothesis. Also check whether Checkout uses a distinct route or credential from other callers.
 
-## 19. Ví dụ: shared identity dependency có tác động theo thời gian
+## 19. Example: Shared Identity Dependency with Time-Staggered Impact
 
-Identity provider gặp sự cố. Existing access token vẫn còn hiệu lực nên người dùng đã đăng nhập tiếp tục hoạt động; token refresh và new login thất bại. Một số service chỉ phát alert khi token gần hết hạn.
+The identity provider suffers an outage. Existing access tokens remain valid, so logged-in users keep working; token refreshes and new logins fail. Some services alert only as tokens near expiry.
 
-Đánh giá:
+Assessment:
 
 - Shared dependency: issuer/token endpoint.
-- Cohort: new login, refresh, existing session.
-- Timing: onset khác nhau theo token TTL.
-- Impact: một số journey bị chặn dần, không đồng thời.
-- Local factors: cache policy, refresh concurrency và clock skew của từng service.
-- Mitigation: token cache/fallback chỉ khi security policy cho phép; không kéo dài token tùy tiện.
+- Cohorts: new logins, refreshes, existing sessions.
+- Timing: onset varies by token TTL.
+- Impact: journeys block gradually, not all at once.
+- Local factors: each service's cache policy, refresh concurrency, and clock skew.
+- Mitigation: token caching/fallback only if security policy allows; never extend token lifetimes arbitrarily.
 
-Đây là ví dụ cho thấy shared origin có thể kết hợp với local configuration để tạo scope và thời điểm khác nhau.
+This shows how a shared origin can combine with local configurations to create staggered scopes and timing.
 
-## 20. Ví dụ: shared queue và tác động trễ
+## 20. Example: Shared Queue and Delayed Impact
 
-Billing và Reporting dùng cùng broker nhưng khác consumer group. Broker bắt đầu từ chối publish; Billing ghi nhận payment event pending, Reporting freshness giảm sau 15 phút. Một dashboard chỉ xem API response nên chưa báo lỗi.
+Billing and Reporting share a broker with different consumer groups. The broker begins rejecting publishes; Billing sees pending payment events, while Reporting freshness drops 15 minutes later. A dashboard watching only API responses shows no alerts.
 
-Kiểm tra:
+Check:
 
 - Producer accepted/publish errors.
-- Broker health, partition leader, disk và quota.
-- Consumer lag, oldest message age, DLQ và retention.
-- Event ordering, replay và idempotency.
-- Mỗi consumer có thể recover/replay an toàn không?
-- Các service có cần incident record và recovery gate riêng không?
+- Broker health, partition leaders, disk, and quotas.
+- Consumer lag, oldest message age, DLQ, and retention.
+- Event ordering, replay, and idempotency.
+- Can each consumer recover/replay safely?
+- Do the services need separate incident records and recovery gates?
 
-Broker recovery không đồng nghĩa mọi business event đã được xử lý. Cần xác minh processed/ledger outcome ở từng consumer.
+Broker recovery does not mean every business event has been processed. Verify processed/ledger outcomes at each consumer.
 
-## 21. Ví dụ truy vấn để kiểm tra shared dependency
+## 21. Example Queries for Checking Shared Dependencies
 
-Các truy vấn dưới đây là pseudocode/minh họa. Thay schema, metric, label, dependency name và trạng thái bằng dữ liệu thực đã được xác minh. Không chạy query chỉ dựa trên tên mẫu.
+The queries below are pseudocode/illustrative. Replace schemas, metrics, labels, dependency names, and statuses with verified real values. Never run queries based solely on example names.
 
-### 21.1. PromQL: latency/error theo service và dependency
+### 21.1. PromQL: Latency/Error by Service and Dependency
 
 ```promql
-# Ví dụ: request duration tại client span, phân đoạn theo service và dependency.
+# Example: client-span request duration segmented by service and dependency.
 histogram_quantile(
   0.95,
   sum by (le, service, dependency) (
@@ -697,12 +697,12 @@ histogram_quantile(
 )
 ```
 
-Metric minh họa cần có label dependency đúng nghĩa. Đối chiếu volume, errors, timeouts và connection wait; p95 đơn lẻ có thể không đại diện consumer ít traffic.
+This illustrative metric requires a meaningful `dependency` label. Cross-check volume, errors, timeouts, and connection waits; p95 alone may not represent low-traffic consumers.
 
-### 21.2. PromQL: so sánh nhiều caller tới một dependency
+### 21.2. PromQL: Comparing Multiple Callers to One Dependency
 
 ```promql
-# Ví dụ minh họa: error ratio theo caller service.
+# Illustrative example: error ratio by caller service.
 sum by (service) (
   rate(dependency_requests_total{
     environment="production",
@@ -719,9 +719,9 @@ sum by (service) (
 )
 ```
 
-Kiểm tra denominator và traffic volume theo caller. Một caller có tỷ lệ cao nhưng chỉ vài request cần được đọc cùng số lượng tuyệt đối và business impact.
+Check denominators and traffic volume per caller. A caller with a high ratio on only a few requests must be read alongside absolute counts and business impact.
 
-### 21.3. SQL: so sánh consumer theo dependency và time window
+### 21.3. SQL: Comparing Consumers by Dependency and Time Window
 
 ```sql
 -- Pseudocode: normalized dependency observations.
@@ -743,9 +743,9 @@ GROUP BY service_name, dependency_name, region, revision
 ORDER BY errors DESC;
 ```
 
-Nếu dữ liệu là sampled traces, COUNT(*) là số observation chứ không phải tổng logical calls. Ghi sampling và không dùng nó như mẫu số thật.
+If data comes from sampled traces, `COUNT(*)` reflects observations rather than total logical calls. Note sampling and do not treat it as a true denominator.
 
-### 21.4. SQL: tìm consumer của một shared resource
+### 21.4. SQL: Finding Consumers of a Shared Resource
 
 ```sql
 -- Pseudocode: runtime dependency inventory/connection telemetry.
@@ -765,11 +765,11 @@ WHERE dependency_endpoint = 'db-core-a'
 ORDER BY observed_at, service_name;
 ```
 
-Kết quả cần được đối chiếu với inventory và quyền truy cập; một service không xuất hiện trong sample chưa chắc không có dependency path.
+Cross-check results with inventories and access permissions; a service absent from a sample is not guaranteed to lack a dependency path.
 
-## 22. Mã giả tổng hợp bằng chứng local/shared
+## 22. Pseudocode for Aggregating Local/Shared Evidence
 
-Đoạn Python sau chỉ hỗ trợ cấu trúc hóa bằng chứng đã được con người xác minh. Điểm số không phải xác suất nhân quả và không được dùng để tự động quyết định SEV hoặc mitigation.
+The Python snippet below only structures human-verified evidence. Scores are not causal probabilities and must never automatically decide SEV or mitigations.
 
 ```python
 def classify_failure_domain(evidence):
@@ -826,19 +826,19 @@ example = {
 print(classify_failure_domain(example))
 ```
 
-### Giới hạn
+### Limitations
 
-- Inputs có thể sai hoặc không độc lập.
-- Một shared dependency có thể chỉ ảnh hưởng một consumer do route/cohort khác.
-- Một local bottleneck có thể gây symptom cho nhiều downstream.
-- Một incident có thể vừa shared origin vừa local amplifier.
-- Không có evidence không đồng nghĩa bằng chứng phủ định.
+- Inputs may be wrong or non-independent.
+- A shared dependency can impact only one consumer due to differing routes/cohorts.
+- A local bottleneck can create symptoms across multiple downstream consumers.
+- An incident can involve both a shared origin and a local amplifier.
+- Absence of evidence is not negative proof.
 
-Dùng kết quả để chọn câu hỏi tiếp theo; IC/Technical Lead vẫn phải xem evidence gốc.
+Use the result to pick the next question; the IC/Technical Lead must still examine raw evidence.
 
-## 23. Mẫu failure-domain assessment YAML
+## 23. Failure-Domain Assessment YAML Template
 
-Mẫu sau là khung ghi nhận minh họa, không phải schema production. Ánh xạ tên field, status và relationship sang incident system thực tế.
+The template below is an illustrative recording framework, not a production schema. Map field names, statuses, and relationships to your real incident system.
 
 ```yaml
 assessment:
@@ -953,126 +953,126 @@ audit:
   next_update: "Set by IC"
 ```
 
-Không điền trạng thái caused-by chỉ vì hai record có cùng thời điểm. Nếu giả thuyết còn mở, dùng relationship như possible-shared-dependency hoặc nhãn tương đương theo hệ thống.
+Never populate `caused-by` merely because two records share timestamps. While hypotheses remain open, use relationships like `possible-shared-dependency` or your system's equivalent label.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Service phát alert bị coi là origin | Điều tra dừng ở caller | Tách symptom location và failure domain |
-| Nhiều service cùng timeout = một dependency lỗi | Gộp các incident độc lập | Xác minh dependency path và evidence |
-| Dependency health xanh = dependency không liên quan | Health check không đo mọi operation/tenant | Kiểm tra endpoint, role, shard, quota và data path |
-| Một service khỏe = shared dependency khỏe | Service có thể dùng route/cache khác | So sánh consumer path và cohort |
-| Chỉ xem CPU trung bình | Bỏ sót hot shard, queue, pool hoặc lock | Phân đoạn tài nguyên và wait time |
-| Chỉ xem request path | Bỏ sót async/data side effects | Vẽ cả request, data và control path |
-| Timeout = dependency đã hủy operation | Có thể commit rồi response mất | Kiểm tra idempotency và ledger |
-| Retry được coi là giải pháp mặc định | Tạo retry storm/duplicate | Retry budget, backoff, jitter và idempotency |
-| Circuit breaker OPEN làm dashboard xanh | Chức năng vẫn không khả dụng | Đo business outcome và fallback |
-| Tự tăng shared quota | Làm hỏng mitigation hoặc overload | Phối hợp dependency IC/owner |
-| Tự failover/rollback để thử | Gây data split-brain hoặc blast radius lớn | Read-only evidence trước, authority và guardrails |
-| Không tính tác động trễ | Đóng service quá sớm | Theo dõi queue, callback, batch và token refresh |
-| Gộp local amplifier vào shared origin | Không sửa được cơ chế khuếch đại | Ghi cả origin, amplifier và secondary impact |
-| Không ghi counter-evidence | Giả thuyết trở thành kết luận | Ghi bằng chứng ủng hộ/phản đối |
-| Dùng trace sample làm tổng traffic | Scope sai | Ghi sampling và đối chiếu business SLI |
-| Không liên hệ IC đang điều phối dependency | Xung đột mitigation | Liaison và shared decision record |
-| Một dependency incident đóng thì mọi caller tự đóng | Downstream residual impact bị bỏ sót | Recovery gate riêng theo service/journey |
-| Gọi shared symptom là shared root cause | Postmortem sai | Giữ mức kết luận theo evidence |
+| Treating the alerting service as origin | Investigation stops at the caller | Separate symptom location from failure domain |
+| Multiple services timing out = one bad dependency | Merges independent incidents | Verify dependency paths and evidence |
+| Green dependency health = dependency unrelated | Health checks miss operations/tenants | Check endpoints, roles, shards, quotas, and data paths |
+| One healthy service = shared dependency healthy | That service may use a different route/cache | Compare consumer paths and cohorts |
+| Looking only at average CPU | Misses hot shards, queues, pools, or locks | Segment resources and wait times |
+| Checking only request paths | Misses async/data side effects | Map request, data, and control paths |
+| Timeout = dependency canceled operation | May have committed while response dropped | Check idempotency and ledgers |
+| Treating retries as default fix | Causes retry storms/duplicates | Use retry budgets, backoff, jitter, and idempotency |
+| Circuit breaker OPEN makes dashboard green | Feature remains unusable | Measure business outcomes and fallbacks |
+| Unilaterally raising shared quotas | Breaks mitigation or causes overload | Coordinate with dependency IC/owner |
+| Probing via failover/rollback | Risks split-brain or wide blast radius | Use read-only evidence first, authority, and guardrails |
+| Ignoring delayed impact | Closes service too early | Track queues, callbacks, batches, and token refreshes |
+| Collapsing local amplifier into shared origin | Fails to fix amplification mechanism | Record origin, amplifier, and secondary impact |
+| Omitting counter-evidence | Hypotheses become conclusions | Document supporting and contradicting evidence |
+| Using trace samples as total traffic | Wrong scope | Note sampling and cross-check business SLIs |
+| Not contacting the IC coordinating the dependency | Conflicting mitigations | Use liaison and shared decision records |
+| Closing all callers when dependency closes | Misses downstream residual impact | Maintain separate recovery gates per service/journey |
+| Calling shared symptoms a shared root cause | Wrong postmortem | Keep conclusions bounded to evidence |
 
-## 25. Bài tập tình huống
+## 25. Scenario Exercises
 
-**Tình huống A — Ba service cùng tăng latency.** Checkout, Billing và Reporting đều chậm; cả ba dùng DB cluster A, connection wait và storage latency tăng.
+**Scenario A — Three services see latency rise together.** Checkout, Billing, and Reporting all slow down; all three use DB cluster A, where connection waits and storage latency are elevated.
 
-*Gợi ý:* Shared DB path là giả thuyết mạnh. Kiểm tra shard/role/client identity, onset từng service và retry amplification ở mỗi caller.
+*Suggestion:* Shared DB path is a strong hypothesis. Check shard/role/client identity, onset per service, and retry amplification on each caller.
 
-**Tình huống B — Hai service cùng 5xx nhưng khác nguyên nhân.** Checkout có serialization bug; Reporting worker OOM. Gateway vẫn khỏe.
+**Scenario B — Two services share 5xx with different causes.** Checkout has a serialization bug; Reporting workers OOM. The gateway is healthy.
 
-*Gợi ý:* Shared symptom không đủ chứng minh shared dependency. Giữ hai workstream nếu evidence và recovery độc lập.
+*Suggestion:* Shared symptom does not prove a shared dependency. Maintain two workstreams if evidence and recovery are independent.
 
-**Tình huống C — Chỉ một tenant lỗi trên shared database.** Tenant X có hot partition và lock wait cao; tenant Y hoạt động.
+**Scenario C — Only one tenant fails on a shared database.** Tenant X hits a hot partition and high lock waits; tenant Y works normally.
 
-*Gợi ý:* Dependency vẫn có thể là shared cluster, nhưng failure domain cụ thể là shard/partition/tenant workload. Xác định phạm vi và không khái quát mọi tenant.
+*Suggestion:* The dependency is still a shared cluster, yet the specific failure domain is the shard/partition/tenant workload. Bound the scope rather than generalizing to all tenants.
 
-**Tình huống D — Identity provider lỗi nhưng session cũ hoạt động.** New login thất bại; existing session hoạt động tới khi token refresh.
+**Scenario D — Identity provider fails while old sessions work.** New logins fail; existing sessions work until token refresh.
 
-*Gợi ý:* Shared origin với impact theo token lifecycle và local cache policy. Theo dõi cohort/TTL và tuân thủ security policy.
+*Suggestion:* Shared origin with impact governed by token lifecycle and local cache policies. Track cohorts/TTLs and follow security policy.
 
-**Tình huống E — Broker publish lỗi, API vẫn trả 202.** Billing và Reporting không nhận event; queue lag tăng.
+**Scenario E — Broker publish fails while API returns 202.** Billing and Reporting stop receiving events; queue lag rises.
 
-*Gợi ý:* Kiểm tra data path, accepted/delivered/processed, DLQ và retention. HTTP 202 không chứng minh business processing hoàn tất.
+*Suggestion:* Check data path, accepted/delivered/processed, DLQ, and retention. HTTP 202 does not prove business processing completed.
 
-**Tình huống F — Provider khỏe nhưng Checkout timeout.** Billing dùng cùng provider vẫn thành công; Checkout pool cạn và retry tăng.
+**Scenario F — Provider healthy while Checkout times out.** Billing uses the same provider and succeeds; Checkout's pool is exhausted and retries spike.
 
-*Gợi ý:* Local caller pool/retry là giả thuyết ưu tiên; xác minh route/credential riêng và idempotency.
+*Suggestion:* Local caller pool/retry is the priority hypothesis; verify Checkout-specific routes/credentials and idempotency.
 
-**Tình huống G — DNS lỗi ở một zone.** Nhiều service trong zone A không resolve được hostname; zone B hoạt động.
+**Scenario G — DNS fails in one zone.** Multiple services in zone A cannot resolve hostnames; zone B works.
 
-*Gợi ý:* Kiểm tra resolver, DNS path, TTL, cache và endpoint. Scope theo zone và caller.
+*Suggestion:* Inspect resolvers, DNS paths, TTLs, caches, and endpoints. Scope by zone and caller.
 
-**Tình huống H — Platform IC giảm quota.** Database an toàn hơn nhưng Checkout và Reporting chậm.
+**Scenario H — Platform IC lowers quota.** The database stabilizes, yet Checkout and Reporting slow down.
 
-*Gợi ý:* Đây có thể là secondary impact có chủ đích. Liên hệ Platform IC, đánh giá trade-off, không tự tăng quota.
+*Suggestion:* This may be an intentional secondary impact. Contact Platform IC, evaluate trade-offs, and do not raise quotas unilaterally.
 
-**Tình huống I — Circuit breaker OPEN.** Error rate downstream giảm về 0 nhưng người dùng không thể hoàn tất checkout.
+**Scenario I — Circuit breaker OPEN.** Downstream error rate drops to 0, yet users cannot complete checkout.
 
-*Gợi ý:* Breaker đã ngăn request tới dependency nhưng không đồng nghĩa business journey phục hồi. Đo fallback và user outcome.
+*Suggestion:* The breaker stopped requests to the dependency, which does not mean the business journey recovered. Measure fallbacks and user outcomes.
 
-**Tình huống J — Worker queue chỉ lỗi sau 20 phút.** Database outage đã hết nhưng consumer pause làm queue age và TTL xấu.
+**Scenario J — Worker queue fails only after 20 minutes.** The database outage ended, yet paused consumers worsen queue age and TTL risk.
 
-*Gợi ý:* Dependency recovery và service recovery là hai mốc. Kiểm tra backlog, DLQ, replay safety và report freshness.
+*Suggestion:* Dependency recovery and service recovery are two separate milestones. Check backlog, DLQ, replay safety, and report freshness.
 
-**Tình huống K — Nhiều service cùng deploy một library.** Sau rollout, lỗi TLS tăng ở tất cả service nhận library mới.
+**Scenario K — Multiple services deploy the same library.** After rollout, TLS errors rise across every service receiving the new library.
 
-*Gợi ý:* Có thể là shared change hơn là shared runtime dependency. So sánh cohort revision, TLS handshake và service không nhận library.
+*Suggestion:* More likely a shared change than a shared runtime dependency. Compare revision cohorts, TLS handshakes, and services without the library.
 
-**Tình huống L — Chỉ một caller có lỗi, dependency metric bình thường.** Một service gọi API với payload lớn và timeout ngắn; caller khác dùng payload nhỏ.
+**Scenario L — Only one caller fails while dependency metrics look normal.** One service calls the API with large payloads and a short timeout; another caller sends small payloads.
 
-*Gợi ý:* Kiểm tra local timeout/payload/workload và endpoint-specific behavior. Dependency health tổng thể không loại trừ một path/operation cụ thể.
+*Suggestion:* Inspect local timeout/payload/workload and endpoint-specific behavior. Overall dependency health does not rule out a specific path/operation fault.
 
-**Tình huống M — Shared network nhưng chỉ một route lỗi.** Nhiều service cùng cluster, chỉ traffic qua NAT gateway A bị packet loss.
+**Scenario M — Shared network fails on only one route.** Multiple services share a cluster; only traffic over NAT gateway A sees packet loss.
 
-*Gợi ý:* Failure domain là shared network path theo route, không phải toàn cluster. Segment source/destination/zone và flow.
+*Suggestion:* The failure domain is the routed shared network path, not the whole cluster. Segment by source/destination/zone and flow.
 
-**Tình huống N — Shared dependency incident đã Monitoring.** Provider báo healthy nhưng callback consumer vẫn lag và order status pending.
+**Scenario N — Shared dependency incident is Monitoring.** Provider reports healthy, yet the callback consumer still lags and order statuses stay pending.
 
-*Gợi ý:* Xác minh data path và downstream recovery riêng. Monitoring ở provider không tự đóng incident của caller.
+*Suggestion:* Verify data paths and downstream recovery separately. Monitoring at the provider does not automatically close the caller's incident.
 
-## 26. Checklist phân biệt local failure và shared dependency
+## 26. Checklist for Distinguishing Local Failures from Shared Dependencies
 
-**Kiến trúc và phạm vi**
+**Architecture and Scope**
 
-- [ ] Đã xác định symptom location, impact location và failure domain giả định.
-- [ ] Đã vẽ request path, data path và control path cần thiết.
-- [ ] Đã xác minh dependency thực tế bằng runtime evidence/config, không chỉ dựa vào sơ đồ cũ.
-- [ ] Biết service/consumer nào dùng cùng endpoint, shard, queue, resolver, provider hoặc resource.
-- [ ] Đã phân đoạn region, tenant, revision, client, operation và time window.
+- [ ] Symptom location, impact location, and hypothesized failure domain are identified.
+- [ ] Request paths, data paths, and control paths are mapped as needed.
+- [ ] Actual dependencies are verified via runtime evidence/configs, not just old diagrams.
+- [ ] Which services/consumers share endpoints, shards, queues, resolvers, providers, or resources is known.
+- [ ] Segmented by region, tenant, revision, client, operation, and time window.
 
-**Bằng chứng local/shared**
+**Local/Shared Evidence**
 
-- [ ] So sánh nhiều consumer độc lập của dependency.
-- [ ] Kiểm tra dependency health, saturation, wait/queue time, errors và side effects.
-- [ ] Kiểm tra local revision, pool, thread, queue, config và tenant-specific behavior.
-- [ ] Tách shared dependency, shared symptom, shared change và shared failure domain.
-- [ ] Ghi timing/cohort overlap cùng evidence ủng hộ và counter-evidence.
-- [ ] Đánh giá cascading failure, retry amplification, breaker và bulkhead.
-- [ ] Phân biệt request path với async/data/control path.
+- [ ] Multiple independent consumers of the dependency are compared.
+- [ ] Dependency health, saturation, wait/queue times, errors, and side effects are checked.
+- [ ] Local revisions, pools, threads, queues, configs, and tenant-specific behaviors are checked.
+- [ ] Shared dependency, shared symptom, shared change, and shared failure domain are separated.
+- [ ] Timing/cohort overlap is recorded alongside supporting evidence and counter-evidence.
+- [ ] Cascading failures, retry amplification, breakers, and bulkheads are evaluated.
+- [ ] Request paths are separated from async/data/control paths.
 
-**Cô lập và an toàn**
+**Isolation and Safety**
 
-- [ ] Ưu tiên read-only checks và so sánh cohort tự nhiên.
-- [ ] Controlled probe có authority, giới hạn tải, stop condition và không tạo side effect.
-- [ ] Không tự restart/failover/replay/đổi quota khi chưa có authority.
-- [ ] Đánh giá idempotency, consistency, backlog, TTL và downstream impact.
+- [ ] Read-only checks and natural cohort comparisons are prioritized.
+- [ ] Controlled probes have authority, load limits, stop conditions, and no side effects.
+- [ ] No unilateral restarts/failovers/replays/quota changes without authority.
+- [ ] Idempotency, consistency, backlog, TTL, and downstream impacts are evaluated.
 
-**Điều phối**
+**Coordination**
 
-- [ ] Đã xác định dependency owner, service owner và IC đang điều phối.
-- [ ] Có liaison/record links nếu nhiều incident cùng phụ thuộc resource.
-- [ ] Mitigation có owner, guardrail và verification cho dependency lẫn từng service.
-- [ ] Unknowns có người phụ trách và next update.
-- [ ] Recovery được xác minh theo user/business outcome của từng service.
+- [ ] Dependency owner, service owner, and active ICs are identified.
+- [ ] Liaison/record links exist if multiple incidents share a resource.
+- [ ] Mitigations have owners, guardrails, and verification for both the dependency and each service.
+- [ ] Unknowns have assigned owners and next updates.
+- [ ] Recovery is verified by each service's user/business outcomes.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Nơi phát hiện lỗi không nhất thiết là nơi phát sinh lỗi; nhiều service cùng có triệu chứng cũng chưa đủ chứng minh chúng có chung nguyên nhân.** Hãy dựng dependency graph thực tế, xác định request/data/control path, so sánh consumer và cohort, kiểm tra saturation cùng các cơ chế timeout/retry/circuit breaker, rồi ghi bằng chứng ủng hộ và phản đối cho từng failure-domain hypothesis.
+**Where errors are detected is not necessarily where they originate; multiple services sharing symptoms does not prove they share a single cause.** Build the actual dependency graph, trace request/data/control paths, compare consumers and cohorts, inspect saturation alongside timeout/retry/circuit-breaker mechanics, and record supporting and contradicting evidence for each failure-domain hypothesis.
 
-Một incident có thể gồm shared origin, local amplifier và secondary impact. Điều phối qua đúng IC/owner, ưu tiên kiểm tra an toàn, không tự thay đổi shared mitigation và đo recovery riêng ở dependency lẫn từng user journey. Cách phân định này giúp đội giảm thiểu đúng điểm, bảo vệ các consumer khác và giữ được kết luận trung thực cho điều tra, postmortem và cải tiến runbook.
+An incident can combine a shared origin, local amplifiers, and secondary impacts. Coordinate through the right ICs/owners, prioritize safe checks, never alter shared mitigations unilaterally, and measure recovery separately at both the dependency and each user journey. This separation helps the team mitigate at the right control point, protect other consumers, and keep honest conclusions for investigations, postmortems, and runbook improvements.

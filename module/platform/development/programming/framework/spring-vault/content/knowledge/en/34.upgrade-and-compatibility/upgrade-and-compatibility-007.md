@@ -1,24 +1,24 @@
-# Nâng SDK xác thực cloud cùng API danh tính tương ứng
+# Upgrading Cloud Auth SDKs Together with Their Identity APIs
 
-> **Spring Vault — Nâng cấp và tương thích.** Đăng nhập HashiCorp Vault bằng danh tính cloud không chỉ là thay một dependency trong Java. Spring Vault dùng thông tin nhận dạng do **AWS, Azure hoặc Google Cloud** cung cấp để chứng minh workload là ai, gửi chứng cứ đó đến **auth method tương ứng trên Vault**, rồi nhận một **Vault client token** với policy và TTL riêng. Khi nâng SDK cloud hoặc nâng Spring Vault, phải kiểm tra đồng thời **kiểu credential, dịch vụ API danh tính, định dạng chứng cứ, role binding, tuyến mạng, vòng đời token và client HTTP**. Nếu một mắt xích đổi mà các mắt xích khác chưa tương thích, ứng dụng có thể biên dịch thành công nhưng đăng nhập thất bại khi deploy hoặc khi token cần đăng nhập lại.
+> **Spring Vault — Upgrade and Compatibility.** Logging into HashiCorp Vault with a cloud identity is more than bumping a single Java dependency. Spring Vault uses identity proof supplied by **AWS, Azure, or Google Cloud** to prove who the workload is, sends that proof to the **matching Vault auth method**, and receives a **Vault client token** carrying its own policies and TTL. When upgrading a cloud SDK or Spring Vault, you must simultaneously verify **credential types, identity API services, proof formats, role bindings, network routes, token lifecycles, and HTTP clients**. If one link changes while others fall out of sync, the app may compile cleanly yet fail to log in on deploy or when tokens need re-authentication.
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Goals and Scope
 
-Bài này dành cho ứng dụng Java dùng Spring Vault qua `VaultTemplate`/`VaultOperations`, xác thực theo workload để truy cập KV, Transit, PKI và những secrets engine khác với policy tối thiểu.
+This lesson is written for Java applications using Spring Vault via `VaultTemplate`/`VaultOperations`, authenticating workloads to access KV, Transit, PKI, and other secrets engines under least-privilege policies.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will be able to:
 
-1. Phân biệt **Cloud SDK**, **cloud identity API**, **Vault auth method** và **Vault token**; không coi chúng là một thành phần.
-2. Nhận diện thay đổi từ AWS SDK v1 sang v2 trong API credentials và signing cho **AWS-IAM auth**.
-3. Xác minh **Azure MSI** vẫn lấy identity token đúng resource/audience từ Instance Metadata Service (IMDS), kể cả khi hệ sinh thái Azure Java SDK đổi phiên bản.
-4. Tách **GCP-GCE** (metadata identity token) khỏi **GCP-IAM** (JWT ký qua IAM Credentials `projects.serviceAccounts.signJwt`), chuyển khỏi Spring Vault GCP IAM API đã deprecated.
-5. Đối chiếu phiên bản Spring Vault 3.x/4.x, đặc biệt thay đổi transport trong **Spring Vault 4.1** với `VaultClient`.
-6. Xây dựng kế hoạch nâng cấp dependency, tích hợp kiểm thử, canary và rollback **không thay đổi Vault role/policy ngoài kế hoạch**.
-7. Kiểm tra trường hợp thành công ban đầu nhưng thất bại khi **cloud credential hoặc Vault token hết hạn**.
+1. Distinguish **Cloud SDK**, **cloud identity API**, **Vault auth method**, and **Vault token**, rather than treating them as one unit.
+2. Identify AWS SDK v1-to-v2 changes in credential and signing APIs for **AWS-IAM auth**.
+3. Verify that **Azure MSI** still fetches an identity token with the right resource/audience from Instance Metadata Service (IMDS), even when the Azure Java SDK ecosystem changes versions.
+4. Separate **GCP-GCE** (metadata identity tokens) from **GCP-IAM** (JWTs signed via IAM Credentials `projects.serviceAccounts.signJwt`), migrating off deprecated Spring Vault GCP IAM APIs.
+5. Cross-check Spring Vault 3.x/4.x versions, especially transport changes in **Spring Vault 4.1** with `VaultClient`.
+6. Build a dependency upgrade, integration test, canary, and rollback plan **without unscheduled changes to Vault roles/policies**.
+7. Test scenarios that succeed initially yet fail when **cloud credentials or Vault tokens expire**.
 
-**Giới hạn:** không có một tập phiên bản "SDK mới nhất" áp dụng cho mọi dự án. Phải xác định phiên bản thực trong dependency graph và đối chiếu release notes/Javadoc của **bản triển khai cụ thể**. Ví dụ dùng các chuỗi tên role, account và domain giả định; không chứa cloud access key, JSON service-account private key hoặc Vault token thật.
+**Scope limits:** no single “latest SDK” version set fits every project. Determine exact versions from your dependency graph and consult release notes/Javadocs for the **exact deployment versions**. Examples use synthetic role, account, and domain names and never contain real cloud access keys, JSON service-account private keys, or Vault tokens.
 
-## 2. Bốn tầng xác thực phải khớp nhau
+## 2. Four Authentication Layers That Must Align
 
 ```mermaid
 sequenceDiagram
@@ -27,49 +27,49 @@ sequenceDiagram
     participant V as Vault auth method
     participant E as Vault KV / Transit / PKI
 
-    A->>S: Lấy cloud identity proof
+    A->>S: Fetch cloud identity proof
     Note over S: AWS signed STS request / Azure MSI token / GCP JWT
-    S-->>A: Chứng cứ danh tính ngắn hạn
-    A->>V: Login vào auth/<mount>/login với role + proof
-    V->>S: Xác minh chứng cứ theo API/khóa tin cậy của cloud
-    S-->>V: Danh tính cloud đã xác nhận
+    S-->>A: Short-lived identity proof
+    A->>V: Login to auth/<mount>/login with role + proof
+    V->>S: Verify proof against cloud API/trusted keys
+    S-->>V: Verified cloud identity
     V-->>A: Vault client token, TTL, policies
-    A->>E: VaultTemplate / VaultOperations dùng Vault token
-    E-->>A: Secrets hoặc kết quả thao tác
+    A->>E: VaultTemplate / VaultOperations using Vault token
+    E-->>A: Secrets or operation results
 ```
 
-Sơ đồ mang tính khái quát: với AWS-IAM, Java **ký một HTTP request STS GetCallerIdentity** rồi Vault thực thi request có chữ ký; với Azure, Java lấy MSI JWT từ metadata; với GCP-IAM, Java gọi IAM Credentials để ký JWT; với GCP-GCE, Java lấy JWT identity trực tiếp từ metadata. Mỗi nhánh có API và rủi ro riêng.
+This diagram is generalized: for AWS-IAM, Java **signs an STS `GetCallerIdentity` HTTP request** and Vault replays the signed request; for Azure, Java fetches an MSI JWT from metadata; for GCP-IAM, Java calls IAM Credentials to sign a JWT; for GCP-GCE, Java reads the identity JWT directly from metadata. Each path has its own APIs and risks.
 
-| Tầng | Ví dụ cụ thể | Điều cần kiểm tra khi nâng |
+| Layer | Concrete Examples | What to Check on Upgrade |
 |---|---|---|
 | **Cloud credentials source** | AWS role/task/instance credentials, Azure managed identity, GCP ADC/metadata | Credential provider chain, refresh, runtime permissions |
 | **Cloud identity API** | STS `GetCallerIdentity`; Azure IMDS; GCE identity endpoint; GCP IAM Credentials `signJwt` | Endpoint, region, audience, request/response schema, headers |
-| **Spring Vault auth implementation** | `AwsIamAuthentication`, `AzureMsiAuthentication`, `GcpComputeAuthentication`, `GcpIamCredentialsAuthentication` | Class, method, dependency type, HTTP client constructor |
-| **Vault auth backend và role** | `auth/aws/login`, `auth/azure/login`, `auth/gcp/login` | Binding theo ARN, resource ID, tenant, service account và policy |
+| **Spring Vault auth implementation** | `AwsIamAuthentication`, `AzureMsiAuthentication`, `GcpComputeAuthentication`, `GcpIamCredentialsAuthentication` | Class, methods, dependency types, HTTP client constructors |
+| **Vault auth backend and role** | `auth/aws/login`, `auth/azure/login`, `auth/gcp/login` | Binding by ARN, resource ID, tenant, service account, and policies |
 
-Nâng SDK có thể chỉ thay **lớp cloud credentials** nhưng cũng có thể đổi hành vi ký/chọn endpoint. Ngược lại, nâng Spring Vault có thể làm constructor thay đổi mà cloud identity API hoàn toàn không đổi.
+Upgrading an SDK may change only the **cloud credentials layer**, or it may alter signing/endpoint selection. Conversely, upgrading Spring Vault may change constructors even when the cloud identity API stays untouched.
 
-## 3. Kiểm kê hiện trạng trước khi thay dependency
+## 3. Baseline Inventory Before Changing Dependencies
 
-Trước khi nâng, tạo một **hồ sơ tương thích** từ build và cấu hình đã được phép xem bởi đội dự án. Không yêu cầu copy private key hay token lên ticket.
+Before upgrading, assemble a **compatibility profile** from authorized build and configuration sources. Never copy private keys or tokens onto tickets.
 
-| Nội dung cần lưu | Câu hỏi cần trả lời |
+| Item to Record | Question to Answer |
 |---|---|
-| Java/JDK và Spring Boot | Bản target hỗ trợ JDK nào? Có đổi major framework không? |
-| Spring Vault Core | Artifact và version đang được BOM quản lý hay bị pin trực tiếp? |
-| Spring Cloud Vault (nếu dùng) | Release train tương ứng với Spring Boot/Spring Vault nào? |
-| Cloud SDK | AWS v1/v2, Google Auth/IAM Credentials, Azure client hoặc IMDS adapter đang hiện diện? |
-| Runtime | EC2, ECS, Lambda, EKS/IRSA, Azure VM/VMSS, GCE/GKE hay CI? |
-| Cloud principal | IAM ARN, managed identity object/client ID, GCP service account email nào? |
-| Vault auth mount/role | `auth/aws`, `auth/azure`, `auth/gcp` có mount path nào? Role binding cụ thể? |
-| Vault policy | Sau login được quyền KV/Transit/PKI nào? Token TTL/renewable? |
-| Mạng, proxy và TLS | Workload tới IMDS/STS/IAM Credentials/Vault ra sao? Endpoint có private DNS không? |
-| Vòng đời credential | Có thay STS credentials/MSI JWT/GCP ADC khi hết hạn, và re-auth Vault token được không? |
+| Java/JDK and Spring Boot | Which JDK does the target support? Is there a major framework jump? |
+| Spring Vault Core | Is the artifact version managed by a BOM or pinned directly? |
+| Spring Cloud Vault (if used) | Which release train matches Spring Boot/Spring Vault? |
+| Cloud SDK | Which AWS v1/v2, Google Auth/IAM Credentials, Azure client, or IMDS adapters are present? |
+| Runtime | EC2, ECS, Lambda, EKS/IRSA, Azure VM/VMSS, GCE/GKE, or CI? |
+| Cloud principal | Which IAM ARN, managed identity object/client ID, or GCP service account email? |
+| Vault auth mount/role | What mount path do `auth/aws`, `auth/azure`, `auth/gcp` use? What is the exact role binding? |
+| Vault policy | Which KV/Transit/PKI permissions are granted post-login? Token TTL/renewability? |
+| Network, proxy, and TLS | How does the workload reach IMDS/STS/IAM Credentials/Vault? Private DNS? |
+| Credential lifecycle | Can STS credentials/MSI JWT/GCP ADC refresh on expiry, and can the Vault token re-auth? |
 
-Một lệnh Gradle **chỉ nên chạy theo quy trình của repository do Prime/CI quản lý**, không phải bằng chứng auth đã thành công:
+A Gradle command **should only run within CI/build processes managed by your team**, and is not proof that auth works:
 
 ```bash
-# Lệnh tham khảo để kiểm kê dependency trong dự án Gradle.
+# Reference commands for inventorying dependencies in a Gradle project.
 ./gradlew dependencyInsight \
   --dependency spring-vault-core \
   --configuration runtimeClasspath
@@ -83,23 +83,23 @@ Một lệnh Gradle **chỉ nên chạy theo quy trình của repository do Prim
   --configuration runtimeClasspath
 ```
 
-Khi nâng, lưu snapshot lockfile/BOM, JDK và dependency tree trong báo cáo triển khai. Không kết luận "đã nâng SDK" nếu runtime vẫn kéo một bản cũ qua transitive dependency hoặc đang chạy image chưa được build lại.
+During upgrades, save the lockfile/BOM snapshot, JDK version, and dependency tree in the deployment report. Never claim “SDK upgraded” if runtime still pulls an older transitive dependency or runs an un-rebuilt image.
 
-### 3.1. Đừng gộp quá nhiều thay đổi vào một PR
+### 3.1. Do Not Bundle Too Many Changes in One PR
 
-Các thay đổi có thể độc lập:
+Independent changes include:
 
-- Chuyển **AWS credential provider API** v1 → v2.
-- Chuyển **GCP IAM signing API** deprecated → IAM Credentials `signJwt`.
-- Nâng **Spring Vault** và cấu hình HTTP client.
-- Đổi **Vault auth method mount, role, principal binding hoặc token policy**.
-- Chuyển hạ tầng runtime (EC2 → EKS, Azure VM → AKS, GCE → GKE Workload Identity).
+- Migrating the **AWS credential provider API** from v1 → v2.
+- Migrating **GCP IAM signing API** from deprecated → IAM Credentials `signJwt`.
+- Upgrading **Spring Vault** and HTTP client configuration.
+- Changing **Vault auth mounts, roles, principal bindings, or token policies**.
+- Migrating runtime infrastructure (EC2 → EKS, Azure VM → AKS, GCE → GKE Workload Identity).
 
-Ưu tiên thay theo bước có kiểm chứng. Nếu bắt buộc cùng deploy, thiết kế từng cổng kiểm thử; không sửa role binding cùng lúc với library mà không có phương án phân biệt nguyên nhân.
+Prefer verifiable incremental steps. If changes must deploy together, design gated test checkpoints; avoid altering role bindings alongside library bumps without a way to isolate root causes.
 
-## 4. AWS-IAM: SDK credentials v2 và request ký gửi STS
+## 4. AWS-IAM: Credentials SDK v2 and Signed STS Requests
 
-**Cách AWS-IAM hoạt động:** Spring Vault tạo **HTTP request STS `GetCallerIdentity` được ký SigV4** từ AWS credentials của workload. Request (method, URL, body, headers) được gửi dưới dạng dữ liệu login đến Vault tại `auth/aws/login`. Vault gửi yêu cầu đã ký tới AWS STS để xác nhận principal. Đây **không phải** việc gửi thẳng AWS secret access key cho Vault.
+**How AWS-IAM works:** Spring Vault constructs a **SigV4-signed STS `GetCallerIdentity` HTTP request** using the workload's AWS credentials. The request (method, URL, body, headers) is sent as login data to Vault at `auth/aws/login`. Vault replays the signed request to AWS STS to verify the principal. This **does not** send the raw AWS secret access key to Vault.
 
 ```mermaid
 sequenceDiagram
@@ -108,8 +108,8 @@ sequenceDiagram
     participant V as Vault auth/aws
     participant S as AWS STS
     W->>P: Resolve credentials
-    P-->>W: Access key + secret + session token (trong bộ nhớ)
-    W->>W: Ký STS GetCallerIdentity theo SigV4
+    P-->>W: Access key + secret + session token (in memory)
+    W->>W: Sign STS GetCallerIdentity with SigV4
     W->>V: role + signed request details
     V->>S: Replay signed GetCallerIdentity
     S-->>V: Account / ARN / userId
@@ -117,20 +117,20 @@ sequenceDiagram
     V-->>W: Vault client token
 ```
 
-### 4.1. Chuyển AWS SDK v1 sang v2 là đổi type, không chỉ version
+### 4.1. Moving from AWS SDK v1 to v2 Changes Types, Not Just Versions
 
-| SDK v1 (đường code cũ) | SDK v2 (đường code mới) |
+| SDK v1 (legacy code) | SDK v2 (modern code) |
 |---|---|
 | `com.amazonaws.auth.AWSCredentialsProvider` | `software.amazon.awssdk.auth.credentials.AwsCredentialsProvider` |
 | `com.amazonaws.auth.DefaultAWSCredentialsProviderChain` | `software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider` |
 | `com.amazonaws.auth.BasicAWSCredentials` | `software.amazon.awssdk.auth.credentials.AwsBasicCredentials` |
-| Region dưới `com.amazonaws.regions.*` | `software.amazon.awssdk.regions.Region` / `AwsRegionProvider` |
-| Nhiều method getter kiểu `getCredentials()` | Provider trả `AwsCredentials` qua `resolveCredentials()` |
-| Credential lifecycle do SDK v1 xử lý | Provider v2 có hợp đồng refresh/cache riêng theo nguồn |
+| Regions under `com.amazonaws.regions.*` | `software.amazon.awssdk.regions.Region` / `AwsRegionProvider` |
+| Getter methods like `getCredentials()` | Provider returns `AwsCredentials` via `resolveCredentials()` |
+| Credential lifecycle handled by SDK v1 | v2 providers have distinct refresh/caching contracts per source |
 
-**Không trộn type v1 và v2** trong `AwsIamAuthenticationOptions` của Spring Vault hiện đại. Tài liệu Spring Cloud Vault hiện hành yêu cầu AWS SDK v2 module `software.amazon.awssdk:auth`; Spring Vault 4.1 typed API dùng các type `AwsCredentialsProvider` và `Region` của v2.
+**Do not mix v1 and v2 types** in modern Spring Vault `AwsIamAuthenticationOptions`. Current Spring Cloud Vault docs require the AWS SDK v2 module `software.amazon.awssdk:auth`; Spring Vault 4.1's typed API uses v2's `AwsCredentialsProvider` and `Region`.
 
-Một cấu hình dependencies minh họa (version do BOM/platform phù hợp quản lý):
+Illustrative dependency configuration (versions managed by an appropriate BOM/platform):
 
 ```kotlin
 dependencies {
@@ -140,9 +140,9 @@ dependencies {
 }
 ```
 
-Nếu dự án sử dụng Spring Cloud Vault, áp dụng Spring Cloud BOM phù hợp Spring Boot; không tự thêm hai phiên bản Spring Vault mâu thuẫn vào classpath. Với AWS SDK v2, dùng SDK BOM/constraint để các module `auth`, `regions` và module liên quan cùng dòng version được kiểm chứng. Không copy version cụ thể từ ví dụ này.
+If using Spring Cloud Vault, apply the Spring Cloud BOM matching Spring Boot; never put two conflicting Spring Vault versions on the classpath. For AWS SDK v2, use the SDK BOM/constraints so `auth`, `regions`, and sibling modules resolve to a tested aligned version. Do not copy hard-coded versions from examples.
 
-### 4.2. Ví dụ Spring Vault 4.1: AWS workload credentials
+### 4.2. Spring Vault 4.1 Example: AWS Workload Credentials
 
 ```java
 import org.springframework.vault.authentication.AwsIamAuthentication;
@@ -171,25 +171,25 @@ public final class AwsVaultAuthFactory {
 }
 ```
 
-**Ngữ cảnh code:** constructor nhận `VaultClient` là API của Spring Vault **4.1+**; các bản trước dùng constructor theo `RestOperations` hoặc `RestClient` tùy minor. Không copy constructor từ Javadoc 4.1 vào ứng dụng 3.x mà chưa đối chiếu version. `DefaultCredentialsProvider` dựa vào runtime chain để lấy IAM role/task credentials, không hard-code key tĩnh. Bean factory/auth nên được cấu hình dùng chung trong Spring context; không tạo provider và login trước **từng request nghiệp vụ**.
+**Code context:** the constructor accepting `VaultClient` is a Spring Vault **4.1+** API; earlier versions take `RestOperations` or `RestClient` depending on minor version. Do not copy a 4.1 Javadoc constructor into a 3.x app without checking versions. `DefaultCredentialsProvider` relies on the runtime chain to obtain IAM role/task credentials rather than hardcoding static keys. The factory/auth bean should be shared in the Spring context; never recreate providers and log in before **every business request**.
 
-Cần kiểm tra **region** thực tế của STS, endpoint nếu override, chữ ký SigV4 và header chống replay:
+Verify the actual STS **region**, endpoint overrides, SigV4 signatures, and anti-replay header:
 
-- Header **`X-Vault-AWS-IAM-Server-ID`** cần khớp cấu hình `iam_server_id_header_value` của Vault; giá trị này phải **được ký** trong request. Nó giúp ngăn replay giữa các Vault environments.
-- Nếu dùng STS regional endpoint, vùng ký, endpoint và cấu hình Vault phải tương thích. Region sai dễ tạo lỗi chữ ký hoặc xác minh.
-- Temporary session credentials thường có **AWS session token**; không được làm mất token này trong migration sang v2.
-- Trong EKS IRSA, ECS task role, Lambda hoặc EC2 instance role, nguồn credential chain khác nhau; không dựa trên máy developer để kết luận runtime workload đang mang principal đúng.
-- Kiểm tra role binding Vault: một IAM role ARN khác với ARN của một **assumed-role session** trong những biểu diễn STS. Mapping phải phù hợp cơ chế auth Vault và điều kiện bound principal.
+- The **`X-Vault-AWS-IAM-Server-ID`** header must match Vault's `iam_server_id_header_value` config and **must be signed** into the request. It prevents replay across Vault environments.
+- When using a regional STS endpoint, signing region, endpoint, and Vault configuration must align. A mismatched region causes signature or verification errors.
+- Temporary session credentials carry an **AWS session token**; never drop this token during migration to v2.
+- EKS IRSA, ECS task roles, Lambda, and EC2 instance roles each use different credential chains; never rely on a developer laptop to verify which principal a runtime workload presents.
+- Check Vault role bindings: an IAM role ARN differs from an **assumed-role session** ARN in some STS representations. Bindings must match Vault's auth rules and bound principal conditions.
 
-### 4.3. AWS-IAM khác AWS-EC2 auth
+### 4.3. AWS-IAM Differs from AWS-EC2 Auth
 
-**AWS-EC2 auth** dựa trên signed instance identity document/PKCS#7 và có nonce TOFU trong những cấu hình. **AWS-IAM auth** dựa trên STS signed request. Không tự chuyển AWS-EC2 sang AWS-IAM chỉ vì nâng AWS SDK. Đây là **thay đổi auth method**, phải thiết kế role/policy/identity riêng và kiểm thử đường migration.
+**AWS-EC2 auth** relies on signed instance identity documents/PKCS#7 and TOFU nonces in certain setups. **AWS-IAM auth** relies on STS signed requests. Never switch from AWS-EC2 to AWS-IAM solely because you upgraded the AWS SDK. That is an **auth method change** requiring dedicated role/policy/identity design and migration testing.
 
-## 5. Azure MSI: metadata endpoint và danh tính managed identity
+## 5. Azure MSI: Metadata Endpoints and Managed Identity
 
-**Azure MSI** trong Spring Vault thường gọi **Azure Instance Metadata Service (IMDS)** để lấy môi trường VM và OAuth2 access token gắn managed identity. Vault `auth/azure/login` kiểm tra JWT của Microsoft Entra ID và các thuộc tính ràng buộc role như tenant, subscription, resource group, VM/VMSS hoặc resource ID theo cấu hình.
+**Azure MSI** in Spring Vault typically calls **Azure Instance Metadata Service (IMDS)** to retrieve VM environment info and an OAuth2 access token bound to a managed identity. Vault's `auth/azure/login` validates the Microsoft Entra ID JWT alongside role constraints such as tenant, subscription, resource group, VM/VMSS, or resource ID.
 
-Đường gọi thuộc **identity API của nền tảng**, không nhất thiết phụ thuộc một Azure SDK cụ thể:
+This call path uses the **platform's identity API**, not necessarily a specific Azure SDK:
 
 ```text
 Java workload
@@ -197,26 +197,26 @@ Java workload
      http://169.254.169.254/metadata/instance
   -> Azure IMDS managed identity token
      http://169.254.169.254/metadata/identity/oauth2/token
-  -> Vault auth/azure/login (role + jwt + thông tin resource)
+  -> Vault auth/azure/login (role + jwt + resource metadata)
   -> Vault client token
 ```
 
-IMDS cần header phù hợp và `api-version` theo tài liệu Azure. Các thông số truy vấn **resource/audience** cho access token phải khớp cấu hình Vault/Entra; nếu dùng user-assigned identity trong VM, phải xác định đúng identity theo client ID hoặc selector được API hỗ trợ.
+IMDS requires specific headers and `api-version` per Azure docs. Query parameters for the access token's **resource/audience** must match Vault/Entra configuration; when using a user-assigned identity on a VM, select the exact identity via client ID or an API-supported selector.
 
-### 5.1. SDK mới không tự làm đúng `aud`/`tid`
+### 5.1. New SDKs Do Not Automatically Fix `aud`/`tid`
 
-| Giá trị cần bảo toàn | Vì sao quan trọng |
+| Value to Preserve | Why It Matters |
 |---|---|
-| `aud` (audience/resource) | Vault chỉ tin token có audience mà auth config chấp nhận |
-| `iss` và `tid` / tenant | Token phải do tenant/issuer kỳ vọng cấp |
-| Object/client ID của managed identity | Hệ thống có nhiều identity; cần chọn identity thuộc workload |
-| Subscription/resource group/VM name hoặc resource ID | Vault Azure role có thể bind theo thông tin Azure resource |
-| IMDS endpoint và api-version | API metadata/token có contract riêng, không thể ghép URL tùy tiện |
-| Metadata/proxy networking | IMDS link-local phải tới đúng metadata service, tránh route qua proxy lạ |
+| `aud` (audience/resource) | Vault only accepts tokens matching the configured auth audience |
+| `iss` and `tid` / tenant | Token must originate from the expected tenant/issuer |
+| Managed identity object/client ID | Hosts with multiple identities must select the workload's identity |
+| Subscription/resource group/VM name or resource ID | Vault Azure roles can bind to specific Azure resource attributes |
+| IMDS endpoint and `api-version` | Metadata/token APIs have strict contracts; URLs cannot be guessed |
+| Metadata/proxy networking | Link-local IMDS traffic must reach the metadata service directly, not an unrelated proxy |
 
-Nếu nâng Azure SDK đổi mặc định credential chain sang một identity khác, ứng dụng có thể nhận được **JWT hợp lệ nhưng sai principal/audience**. Đừng chữa bằng cách mở rộng mọi bound role của Vault.
+If an Azure SDK upgrade shifts the default credential chain to a different identity, the app may obtain a **valid JWT for the wrong principal or audience**. Never fix that by broadening Vault's bound roles everywhere.
 
-### 5.2. Java Spring Vault 4.1: cấu hình Azure MSI
+### 5.2. Spring Vault 4.1 Java: Azure MSI Configuration
 
 ```java
 import org.springframework.vault.authentication.AzureMsiAuthentication;
@@ -237,28 +237,28 @@ public final class AzureVaultAuthFactory {
 }
 ```
 
-Ví dụ giả định Spring Vault được phép lấy subscription ID, resource group, VM name và token từ IMDS trong môi trường được hỗ trợ. Nếu runtime khác VM/VMSS hoặc có nhiều managed identities, phải đọc tài liệu auth/plugin đúng deployment, đặt rõ identity/token source và kiểm tra trên **runtime thật**. Không tự giả định mọi AKS Workload Identity flow dùng chính class `AzureMsiAuthentication`; AKS WIF có thể cần phương thức JWT hoặc cấu hình riêng.
+This example assumes Spring Vault is permitted to fetch subscription ID, resource group, VM name, and tokens from IMDS in a supported environment. If running outside VM/VMSS or with multiple managed identities, read the deployment-appropriate auth/plugin docs, configure the explicit identity/token source, and test on the **real runtime**. Never assume every AKS Workload Identity flow uses `AzureMsiAuthentication`; AKS WIF may require JWT auth or distinct configuration.
 
-**Lưu ý:** khi chuyển từ một Azure credential library sang library khác, API lấy token có thể đổi tên kiểu/constructor nhưng **điều cần xác minh ở Vault vẫn là JWT claims, Azure role binding và TTL**. Không cho phép chạy fallback sang một tenant hoặc identity khác nếu login thất bại.
+**Note:** when switching Azure credential libraries, token-acquisition classes/constructors may change, yet **what Vault validates remains JWT claims, Azure role bindings, and TTL**. Never fall back to another tenant or identity if login fails.
 
-## 6. GCP-GCE và GCP-IAM: hai loại bằng chứng khác nhau
+## 6. GCP-GCE and GCP-IAM: Two Distinct Proof Mechanisms
 
-GCP auth của Vault có hai nhánh chính:
+Vault's GCP auth has two primary modes:
 
-| Nhánh Vault | Nguồn chứng cứ | Đường API danh tính | Tình huống |
+| Vault Mode | Proof Source | Identity API Path | Scenario |
 |---|---|---|---|
-| **GCE** | Identity token/JWT của instance/service account | Metadata service `/computeMetadata/v1/instance/service-accounts/default/identity` với `Metadata-Flavor: Google` | GCE/GKE có metadata identity phù hợp |
-| **IAM** | JWT ký thay mặt service account | IAM Credentials API `projects.serviceAccounts.signJwt` | Workload có quyền ký JWT bằng IAM Credentials |
+| **GCE** | Instance/service-account identity token/JWT | Metadata service `/computeMetadata/v1/instance/service-accounts/default/identity` with `Metadata-Flavor: Google` | GCE/GKE with suitable identity metadata |
+| **IAM** | JWT signed on behalf of a service account | IAM Credentials API `projects.serviceAccounts.signJwt` | Workloads authorized to sign JWTs via IAM Credentials |
 
-Cả hai cuối cùng thường gọi `POST /v1/auth/gcp/login` với `role` và `jwt`, nhưng **cách tạo JWT** và quyền cloud cần có khác nhau. GCE JWT không cần giả lập request `signJwt`; IAM JWT cần quyền tương ứng với API ký.
+Both typically call `POST /v1/auth/gcp/login` with `role` and `jwt`, yet **how the JWT is produced** and the required cloud permissions differ. GCE JWTs do not simulate `signJwt`; IAM JWTs require permissions on the signing API.
 
-### 6.1. GCP-GCE: audience và instance identity
+### 6.1. GCP-GCE: Audience and Instance Identity
 
-Ví dụ đọc JWT GCE identity từ runtime GCP phù hợp, chỉ dùng trong lab được phép:
+Example fetching a GCE identity JWT from a supported GCP runtime, for authorized lab use only:
 
 ```bash
-# Chạy trên GCE/GKE runtime có metadata service phù hợp.
-# Response là JWT nhạy cảm: KHÔNG in vào CI log hoặc ticket.
+# Run on a GCE/GKE runtime with an enabled metadata service.
+# The response is a sensitive JWT: DO NOT print it into CI logs or tickets.
 curl --silent --show-error \
   --header "Metadata-Flavor: Google" \
   --get \
@@ -267,17 +267,17 @@ curl --silent --show-error \
   "http://metadata/computeMetadata/v1/instance/service-accounts/default/identity"
 ```
 
-`audience` trong ví dụ phải khớp hợp đồng Vault GCP role/metadata token. Đây là điểm kiểm thử khi thay runtime image, proxy, Google auth library hoặc đường metadata; không lấy một JWT dành cho API khác rồi gửi vào Vault.
+The `audience` above must match the Vault GCP role and metadata token contract. Check this whenever changing runtime images, proxies, Google auth libraries, or metadata routes; never take a JWT minted for another API and send it to Vault.
 
-Spring Vault có `GcpComputeAuthentication` và `GcpComputeAuthenticationOptions` cho nhánh GCE. Không dùng nhánh GCE để thay thế IAM signing trên môi trường không có GCE metadata token phù hợp.
+Spring Vault provides `GcpComputeAuthentication` and `GcpComputeAuthenticationOptions` for GCE. Never use GCE mode to replace IAM signing in environments lacking a suitable GCE metadata token.
 
-### 6.2. GCP-IAM: chuyển từ API cũ sang IAM Credentials `signJwt`
+### 6.2. GCP-IAM: Moving from Legacy APIs to IAM Credentials `signJwt`
 
-Spring Vault đã **deprecated `GcpIamAuthentication` và `GcpIamAuthenticationOptions` từ 2.3.2**, khuyến nghị **`GcpIamCredentialsAuthentication`** và `GcpIamCredentialsAuthenticationOptions`. Implementation mới gọi IAM Credentials `projects.serviceAccounts.signJwt` để có JWT ký thay mặt service account.
+Spring Vault **deprecated `GcpIamAuthentication` and `GcpIamAuthenticationOptions` in 2.3.2**, recommending **`GcpIamCredentialsAuthentication`** and `GcpIamCredentialsAuthenticationOptions`. The newer implementation calls IAM Credentials `projects.serviceAccounts.signJwt` to obtain a JWT signed on behalf of the service account.
 
-Đây là ví dụ tiêu biểu cho việc **nâng SDK cùng API danh tính**: chỉ đổi tên class trong Java mà chưa bật đúng IAM Credentials API, chưa cấp quyền `iam.serviceAccounts.signJwt` hoặc chưa chọn đúng service account sẽ khiến login thất bại.
+This is a textbook case of **upgrading an SDK alongside its identity API**: renaming the Java class without enabling the IAM Credentials API, granting `iam.serviceAccounts.signJwt`, or targeting the right service account will break login.
 
-Dependency cần thiết theo Spring Vault reference:
+Required dependencies per Spring Vault reference docs:
 
 ```kotlin
 dependencies {
@@ -286,9 +286,9 @@ dependencies {
 }
 ```
 
-Quản lý phiên bản Google Cloud dependencies cùng BOM/constraints phù hợp; tránh kéo đồng thời một stack Google SDK cũ/không tương thích chỉ để giữ import đã deprecated.
+Manage Google Cloud dependency versions with an aligned BOM/constraints; avoid pulling in an incompatible legacy Google SDK stack just to keep deprecated imports compiling.
 
-Ví dụ typed API trên **Spring Vault 4.1+**:
+Typed API example on **Spring Vault 4.1+**:
 
 ```java
 import java.io.IOException;
@@ -319,37 +319,37 @@ public final class GcpVaultAuthFactory {
 }
 ```
 
-Lưu ý `serviceAccountId` là **service account mục tiêu được dùng để ký**; cần bảo đảm ADC đại diện **caller có quyền ký** trên service account này. Trên môi trường không lấy được account ID từ ADC, khai báo nó một cách tường minh giúp tránh suy luận sai principal. Không lưu file JSON có private key trong image để "chữa lỗi ADC": ưu tiên workload identity/federation và cấp quyền IAM tối thiểu.
+Note that `serviceAccountId` is the **target service account being signed for**; ensure ADC represents a **caller authorized to sign** for that service account. Where the account ID cannot be inferred from ADC, specifying it explicitly prevents principal mismatches. Never bake JSON private-key files into container images to “fix ADC errors”: prefer workload identity/federation with least-privilege IAM permissions.
 
-**Giới hạn reactive:** `GcpIamCredentialsAuthentication` dùng Google IAM Credentials Java API đồng bộ; Spring Vault docs nêu implementation này **không hỗ trợ `AuthenticationSteps` cần cho nhánh reactive**. Nếu hệ thống dùng `ReactiveVaultOperations`, không giả định thay class rồi reactive login tự chạy tương đương; phải có thiết kế auth riêng và kiểm thử không blocking event loop.
+**Reactive limitation:** `GcpIamCredentialsAuthentication` uses the synchronous Google IAM Credentials Java API; Spring Vault docs note that it **does not support `AuthenticationSteps` required for the reactive stack**. If your system uses `ReactiveVaultOperations`, do not swap the class assuming reactive login will work automatically; design a dedicated non-blocking auth flow and verify it never blocks the event loop.
 
-### 6.3. Vì sao không dùng token của cloud như Vault token?
+### 6.3. Why Never Use a Cloud Token as a Vault Token?
 
-GCE JWT hoặc JWT do `signJwt` tạo là **identity proof gửi vào Vault**. Sau khi Vault xác minh, Vault cấp **client token của chính Vault**. Chỉ client token này mới được `VaultTemplate` gắn vào yêu cầu KV/Transit/PKI. Không đưa GCP identity JWT trực tiếp làm `X-Vault-Token` cho secret API.
+A GCE JWT or a `signJwt`-signed JWT is an **identity proof sent to Vault**. Once Vault verifies it, Vault issues **its own Vault client token**. Only that Vault client token is attached by `VaultTemplate` to KV/Transit/PKI requests. Never pass a GCP identity JWT directly as `X-Vault-Token` to secrets APIs.
 
-## 7. Spring Vault và Spring Cloud Vault: hai lớp phiên bản độc lập
+## 7. Spring Vault and Spring Cloud Vault: Two Independent Version Layers
 
-- **Spring Vault Core**: cung cấp `AwsIamAuthentication`, `AzureMsiAuthentication`, `GcpComputeAuthentication`, `GcpIamCredentialsAuthentication`, `VaultTemplate` và các auth/session API.
-- **Spring Cloud Vault**: tự động cấu hình và import secret vào Spring Environment; cung cấp các properties như `spring.cloud.vault.authentication` và cấu hình riêng theo từng cloud provider.
-- **Spring Boot/Spring Framework**: quyết định khả năng chạy của phiên bản library và HTTP client.
-- **Cloud SDK**: AWS/Google/Azure modules cung cấp credentials, signing, HTTP transport hoặc client metadata tùy flow.
+- **Spring Vault Core**: provides `AwsIamAuthentication`, `AzureMsiAuthentication`, `GcpComputeAuthentication`, `GcpIamCredentialsAuthentication`, `VaultTemplate`, and auth/session APIs.
+- **Spring Cloud Vault**: auto-configures Vault and imports secrets into the Spring `Environment`, exposing properties such as `spring.cloud.vault.authentication` and per-cloud settings.
+- **Spring Boot/Spring Framework**: governs compatible library versions and HTTP clients.
+- **Cloud SDKs**: AWS/Google/Azure modules supplying credentials, signing, HTTP transport, or metadata depending on the flow.
 
-Spring Vault 4.1 đưa `VaultClient` (dựa trên `RestClient`) vào client API và deprecate nhiều constructor nhận `RestOperations`/`RestTemplateBuilder`. Vì vậy upgrade có thể đồng thời yêu cầu thay **SDK types** và **constructor Spring Vault**, dù Vault auth mount không đổi.
+Spring Vault 4.1 introduces `VaultClient` (backed by `RestClient`) into the client API and deprecates many constructors taking `RestOperations`/`RestTemplateBuilder`. Upgrading can therefore require updating both **SDK types** and **Spring Vault constructors**, even when the Vault auth mount stays unchanged.
 
-| Vị trí code | Dạng cần đối chiếu khi nâng |
+| Code Location | What to Check When Upgrading |
 |---|---|
 | AWS credentials type | v1 `AWSCredentialsProvider` → v2 `AwsCredentialsProvider` |
 | GCP IAM implementation | Deprecated `GcpIamAuthentication` → `GcpIamCredentialsAuthentication` |
-| HTTP auth constructor 3.x/4.0 | Có thể nhận `RestOperations` hoặc `RestClient` |
-| HTTP auth constructor Spring Vault 4.1+ | Ưu tiên constructor nhận `VaultClient` |
-| VaultTemplate low-level client | Tránh builder kiểu `RestTemplate` đã deprecated ở 4.1 |
-| API nghiệp vụ | Giữ `VaultOperations` làm abstraction để giảm lan truyền thay đổi |
+| Auth HTTP constructor 3.x/4.0 | May accept `RestOperations` or `RestClient` |
+| Auth HTTP constructor Spring Vault 4.1+ | Prefer constructor accepting `VaultClient` |
+| `VaultTemplate` low-level client | Avoid `RestTemplate`-style builders deprecated in 4.1 |
+| Business APIs | Keep `VaultOperations` as the abstraction to contain change blast radius |
 
-**Không** nên dùng một constructor Spring Vault 4.1 với dependency 3.x; càng không nên thay `VaultTemplate` thành `RestClient` trong toàn bộ business code chỉ vì low-level transport đổi.
+**Never** pair a Spring Vault 4.1 constructor with 3.x dependencies; nor should you replace `VaultTemplate` with `RestClient` throughout business code merely because low-level transport changed.
 
-### 7.1. Ví dụ Spring Cloud Vault declarative cho AWS-IAM
+### 7.1. Declarative Spring Cloud Vault Example for AWS-IAM
 
-Nếu module dùng Spring Cloud Vault config thay vì tự khai báo `ClientAuthentication`:
+If the module uses Spring Cloud Vault config instead of declaring `ClientAuthentication` manually:
 
 ```yaml
 spring:
@@ -363,61 +363,61 @@ spring:
         server-name: vault.internal.example
 ```
 
-Các property minh họa theo tài liệu Spring Cloud Vault hiện hành; cần đối chiếu major/minor tương ứng với Spring Boot đang dùng. Không đặt AWS access key/secret key hoặc Vault root token trong `application.yml`. Runtime IAM principal và Vault role/policy phải được provision trước.
+These properties follow current Spring Cloud Vault docs; check the exact major/minor release aligned with your Spring Boot version. Never put AWS access/secret keys or Vault root tokens into `application.yml`. Runtime IAM principals and Vault roles/policies must be provisioned ahead of time.
 
-## 8. Bảng kiểm cloud identity contract trước và sau migration
+## 8. Before-and-After Cloud Identity Contract Checklist
 
-Làm một bảng đối chiếu **trước → sau** từ chứng cứ quan sát được, không chỉ từ source code:
+Build a **before → after** comparison from observed evidence, not source code alone:
 
-| Kiểm tra | AWS-IAM | Azure MSI | GCP-GCE | GCP-IAM |
+| Check | AWS-IAM | Azure MSI | GCP-GCE | GCP-IAM |
 |---|---|---|---|---|
-| Identity principal | AWS account/role ARN, STS caller | Tenant, managed identity object/client ID | Project/instance/service account | Caller ADC + target SA cần ký |
+| Identity principal | AWS account/role ARN, STS caller | Tenant, managed identity object/client ID | Project/instance/service account | Caller ADC + target SA to sign |
 | Identity API | STS `GetCallerIdentity`, signed request | IMDS metadata + OAuth token | Metadata identity JWT | IAM Credentials `signJwt` |
-| Critical request data | Region, STS URI, signature, server ID header | Resource/audience, IMDS api-version, identity selector | Audience, metadata header, service account | JWT claims/audience, service account email, IAM signing permission |
+| Critical request data | Region, STS URI, signature, server ID header | Resource/audience, IMDS `api-version`, identity selector | Audience, metadata header, service account | JWT claims/audience, SA email, IAM signing permission |
 | Vault auth mount | `auth/aws` | `auth/azure` | `auth/gcp` | `auth/gcp` |
 | Vault role binding | Bound IAM ARN/account | Tenant/subscription/resource constraints | Project/zone/instance/SA bounds | Bound SA/project/role and JWT policy |
-| Token result | Vault client token + TTL/policy | Như vậy | Như vậy | Như vậy |
-| Rủi ro khi SDK đổi | Chọn credentials khác, mất session token, ký sai region | IMDS auth/audience/identity selector sai | Audience/metadata route sai | SignJwt API/permission/SA ID sai |
+| Token result | Vault client token + TTL/policy | Same | Same | Same |
+| SDK-change risk | Wrong credentials selected, lost session token, wrong signing region | Wrong IMDS auth/audience/identity selector | Wrong audience/metadata route | Wrong `signJwt` API/permission/SA ID |
 
-**Sự bất biến cần chứng minh:** sau upgrade, workload **vẫn là principal được duyệt**, login vào **đúng auth role/mount**, nhận **cùng phạm vi policy hoặc phạm vi hẹp hơn**, và sử dụng token trong đúng namespace của Vault. Một HTTP 200 không đủ nếu role bị cấu hình quá rộng.
+**Invariant to prove:** after the upgrade, the workload **remains the approved principal**, logs into **the right auth role/mount**, receives **the same or narrower policy scope**, and uses the token in the right Vault namespace. An HTTP 200 proves nothing if the role was overly broadened.
 
-## 9. Dependency management và thay đổi build có kiểm soát
+## 9. Dependency Management and Controlled Build Changes
 
-Một quy trình upgrade library là:
+A sound library upgrade workflow:
 
-1. Chọn target Spring Boot/Spring Framework, Spring Vault hoặc Spring Cloud Vault **được nhà phát hành hỗ trợ cùng nhau**.
-2. Thêm BOM/platform hoặc dependency constraints để khóa các module cloud SDK đồng bộ; không pin jar ngẫu nhiên ở runtime.
-3. Sửa **imports và API types** trong auth configuration trước, sau đó sửa constructor của Vault HTTP client nếu cần.
-4. Kiểm tra classpath không chứa hai dòng SDK xung đột hoặc implementation HTTP/Jackson không tương thích.
-5. Xây bản image với đúng runtime JDK và CA truststore/Proxy configuration của môi trường thật.
-6. Chạy test tự động, ký image, triển khai canary có thể rollback.
+1. Pick target Spring Boot/Spring Framework, Spring Vault, or Spring Cloud Vault versions **supported together by the maintainers**.
+2. Add BOMs/platforms or dependency constraints to keep cloud SDK modules aligned; never pin random JARs at runtime.
+3. Update **imports and API types** in auth configuration first, then update Vault HTTP client constructors if needed.
+4. Verify the classpath contains no conflicting SDK generations or incompatible HTTP/Jackson implementations.
+5. Build images with the target runtime JDK, CA truststores, and proxy configuration of the real environment.
+6. Run automated tests, sign images, and deploy via a rollback-ready canary.
 
-Ví dụ về sự khác nhau trong import:
+Example import shift:
 
 ```java
-// Cũ (AWS SDK v1):
+// Legacy (AWS SDK v1):
 // import com.amazonaws.auth.AWSCredentialsProvider;
 
-// Mới (AWS SDK v2):
+// Modern (AWS SDK v2):
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 ```
 
-Không xem việc build PASS là tương đương cloud API phù hợp. Trên máy developer, default provider có thể chọn local profile; trong Pod, nó có thể chọn web identity, container credentials hoặc instance metadata. Khi kiểm thử, **đọc chính principal đã được xác thực ở cloud/Vault audit**, không chỉ inspect class name của provider.
+Do not equate a passing build with cloud API equivalence. On a developer workstation, default providers may pick a local profile; inside a Pod, they pick web identity, container credentials, or instance metadata. When testing, **inspect the actual authenticated principal in cloud and Vault audit logs**, not merely the provider class name.
 
-### 9.1. Giữ client và session dùng chung
+### 9.1. Keep Clients and Sessions Shared
 
-Mọi ví dụ auth trong bài là **factory/configuration ở startup**, không được đặt trong controller trên mỗi request. Kết hợp với `LifecycleAwareSessionManager` để quản lý token renewal/re-authentication theo TTL. Nâng SDK phải kiểm chứng **re-login khi cần**, nhất là khi cloud credentials (AWS STS session, GCP ADC access token, Azure MSI token) thay đổi trong thời gian chạy.
+All auth examples here belong in **startup factory/configuration beans**, never inside per-request controllers. Pair them with `LifecycleAwareSessionManager` to handle token renewal and re-authentication per TTL. SDK upgrades must verify **re-login when needed**, especially as underlying cloud credentials (AWS STS sessions, GCP ADC access tokens, Azure MSI tokens) rotate at runtime.
 
-Token TTL của Vault **khác** thời hạn cloud JWT/temporary credentials. Đăng nhập lần đầu thành công không bảo đảm lần re-login sau vài giờ cũng thành công nếu SDK cache credential cũ hoặc token nguồn đã hết hạn.
+Vault token TTL **differs** from cloud JWT/temporary credential lifetimes. A successful initial login does not guarantee a re-login hours later will succeed if the SDK caches stale credentials or upstream tokens expire.
 
-## 10. Kiểm thử đơn vị trước, nhưng không dừng ở mock
+## 10. Start with Unit Tests, Do Not Stop at Mocks
 
-Unit test có thể kiểm tra cấu hình role/mount, phân nhánh auth strategy và cách mapping lỗi. Không thể dùng mock để chứng minh một request STS được ký đúng hoặc JWT được Azure/Google phát hành đúng.
+Unit tests can verify role/mount config, auth strategy branching, and error mapping. Mocks cannot prove that an STS request is signed properly or that Azure/Google issues an accepted JWT.
 
-### 10.1. Contract cho lớp chọn auth
+### 10.1. Contract for the Auth Selection Layer
 
-Một abstraction nhỏ ở phía ứng dụng giúp test quyết định **loại** auth, không cần mock nội bộ SDK:
+A small application-side abstraction lets tests verify auth **selection** without mocking SDK internals:
 
 ```java
 public enum CloudAuthKind {
@@ -440,9 +440,9 @@ public record CloudAuthSettings(
 }
 ```
 
-Hợp đồng có thể được mở rộng với AWS STS server ID, Azure audience hoặc GCP service account ID theo **type riêng**. Đừng dùng một `Map<String,Object>` và để mọi provider tùy ý đọc property của nhau; cách này dễ làm lẫn role hoặc mount.
+This contract can be extended with AWS STS server ID, Azure audience, or GCP service account ID using **typed fields**. Never throw everything into a shared `Map<String,Object>` where providers read each other's properties arbitrarily; that easily mixes up roles or mounts.
 
-Ví dụ unit test validate cấu hình:
+Configuration validation unit test example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -468,13 +468,13 @@ class CloudAuthSettingsTest {
 }
 ```
 
-Các test này chứng minh **validation của adapter cấu hình**, không chứng minh AWS/Azure/GCP đã ký và Vault đã chấp nhận identity.
+These tests prove **validation of the config adapter**; they do not prove AWS/Azure/GCP signed properly or that Vault accepted the identity.
 
-## 11. Integration tests: chứng minh identity thật, không dùng root token
+## 11. Integration Tests: Prove Real Identity, Never Use a Root Token
 
-Kiểm thử quan trọng nhất phải chạy trên **runtime tương đương production** với network và identity theo cloud đang dùng; dùng Vault test (hoặc namespace riêng) có role/policy thấp nhất cho workload.
+The most critical tests must run in a **production-like runtime** with real cloud networking and identity, talking to a test Vault (or isolated namespace) configured with the workload's least-privilege role/policy.
 
-Một bài smoke test JUnit 5 minh họa khả năng login và đọc **key test đã được cấp quyền** thông qua Spring context:
+A JUnit 5 smoke test illustrating login and reading an **authorized test key** through a Spring context:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -511,137 +511,136 @@ class CloudIdentityVaultIT {
 }
 ```
 
-Để test PASS thực sự có ý nghĩa, phải có **workload cloud identity và Vault role được kiểm soát**, không chạy bằng root token hoặc một token dev có quyền rộng. Test này chỉ chứng minh quyền đọc một path; cần kiểm thử âm riêng cho path không được phép, đồng thời đối chiếu thông tin principal, Vault auth mount, role, policy và TTL trong audit/telemetry.
+For a PASS to mean anything, the test must use a **controlled workload cloud identity and Vault role**, never a root token or overly broad dev token. This test proves read access to one path; pair it with negative tests on forbidden paths while verifying principal, Vault auth mount, role, policy, and TTL in audit/telemetry.
 
-### 11.1. Ma trận tương thích theo ba lớp
+### 11.1. Three-Layer Compatibility Matrix
 
-| Test | Mục đích | Assertion |
+| Test | Purpose | Assertion |
 |---|---|---|
-| AWS-01 | Default credentials chain trên runtime mới | IAM principal đúng role/account, không lấy nhầm developer profile |
-| AWS-02 | STS SigV4 + region + endpoint | Vault aws login PASS khi cấu hình signer đúng |
-| AWS-03 | Signed server ID header | Đúng server ID PASS; sai header/value FAIL |
-| AWS-04 | Temporary session token rotate | Sau refresh AWS credentials, Vault re-login vẫn PASS |
-| AZ-01 | MSI system/user-assigned identity | Chọn đúng client/object ID, tenant |
-| AZ-02 | IMDS api-version/resource/audience | JWT có aud/iss/tid đúng, Vault role chấp nhận |
-| AZ-03 | Metadata/proxy isolation | IMDS không đi qua proxy lạ; không gửi token ra ngoài |
-| GCE-01 | GCE identity JWT | Audience đúng, role gcp gce login PASS |
-| GCE-02 | Sai audience | Vault login bị từ chối; không fallback cloud principal |
-| GCP-01 | IAM Credentials signJwt | Caller được phép ký cho target SA; JWT hợp lệ |
-| GCP-02 | Thiếu `iam.serviceAccounts.signJwt` | Lỗi cloud 403, không coi là Vault KV policy failure |
-| GCP-03 | Deprecated API migration | Không dùng GcpIamAuthentication; mới dùng GcpIamCredentialsAuthentication |
-| VAULT-01 | Token sau login | Policies đúng path, TTL và renewable như hợp đồng |
-| VAULT-02 | Deny path ngoài scope | 403, không có secret bị lộ |
-| VAULT-03 | Re-login sau token expiration | Tạo proof cloud mới, không login storm |
-| BUILD-01 | Dependency tree | Không có API cloud v1 còn bị use trong code target |
-| BUILD-02 | Runtime image | Dùng đúng JDK, CA truststore, proxy/IMDS routing |
-| OPS-01 | Rolling deployment | Không tăng đột biến 401/403/5xx, login latency |
-| OPS-02 | Rollback | Có cách quay về image/config cũ mà không cần mở rộng policy |
+| AWS-01 | Default credentials chain on new runtime | IAM principal matches target role/account, not a developer profile |
+| AWS-02 | STS SigV4 + region + endpoint | Vault AWS login PASSES with properly configured signer |
+| AWS-03 | Signed server ID header | Valid server ID PASSES; wrong header/value FAILS |
+| AWS-04 | Temporary session token rotation | After AWS credential refresh, Vault re-login still PASSES |
+| AZ-01 | MSI system/user-assigned identity | Selects exact client/object ID and tenant |
+| AZ-02 | IMDS `api-version`/resource/audience | JWT has expected `aud`/`iss`/`tid`; Vault role accepts it |
+| AZ-03 | Metadata/proxy isolation | IMDS bypasses foreign proxies; tokens never leave expected boundary |
+| GCE-01 | GCE identity JWT | Valid audience; Vault `gcp` GCE role login PASSES |
+| GCE-02 | Wrong audience | Vault login rejected; no fallback to another cloud principal |
+| GCP-01 | IAM Credentials `signJwt` | Caller authorized to sign for target SA; valid JWT |
+| GCP-02 | Missing `iam.serviceAccounts.signJwt` | Cloud 403 error, never misclassified as Vault KV policy failure |
+| GCP-03 | Deprecated API migration | No `GcpIamAuthentication` usage; new code uses `GcpIamCredentialsAuthentication` |
+| VAULT-01 | Post-login token | Policies match paths, TTL, and renewability per contract |
+| VAULT-02 | Out-of-scope path denial | 403 returned, no secrets leaked |
+| VAULT-03 | Re-login after token expiry | Mints fresh cloud proof without triggering a login storm |
+| BUILD-01 | Dependency tree | No legacy v1 cloud APIs left in target code |
+| BUILD-02 | Runtime image | Uses target JDK, CA truststore, and proxy/IMDS routing |
+| OPS-01 | Rolling deployment | No spike in 401/403/5xx or login latency |
+| OPS-02 | Rollback | Can revert to prior image/config without loosening policies |
 
-Không nên kết luận thành công khi chỉ test được API cloud bằng tool CLI. CLI và Java SDK có thể chọn **khác credential provider chain** và cả hai lại có thể dùng identity không đúng workload production.
+Never declare success solely because cloud CLI tools work. CLI tools and the Java SDK can pick **different credential provider chains**, and either may use a different identity than the production workload.
 
-## 12. Vận hành hai giai đoạn và rollback
+## 12. Two-Phase Rollout and Rollback
 
-Một kế hoạch nâng cloud auth đáng tin cậy:
+A dependable cloud auth upgrade plan:
 
 ```mermaid
 flowchart TD
-    A["Ghi lại baseline: versions + principal + policies"] --> B["Nâng SDK và Java API trong nhánh riêng"]
+    A["Record baseline: versions + principal + policies"] --> B["Upgrade SDK and Java APIs in dedicated branch"]
     B --> C["Unit/compile + dependency validation"]
-    C --> D["Cloud identity sandbox integration test"]
-    D --> E{"Identity + policy giữ đúng?"}
-    E -->|"Không"| F["Dừng, sửa signer/API/binding"]
-    E -->|"Có"| G["Deploy canary ít Pod"]
-    G --> H["Đo login, renew, re-login và KV/Transit/PKI"]
-    H --> I{"Đạt ngưỡng an toàn?"}
-    I -->|"Không"| J["Rollback image + config về bản cũ"]
-    I -->|"Có"| K["Mở rộng rollout, giám sát post-deploy"]
+    C --> D["Cloud identity sandbox integration tests"]
+    D --> E{"Identity + policy preserved?"}
+    E -->|"No"| F["Stop and fix signer/API/binding"]
+    E -->|"Yes"| G["Deploy canary to a few Pods"]
+    G --> H["Measure login, renew, re-login, and KV/Transit/PKI"]
+    H --> I{"Within safety thresholds?"}
+    I -->|"No"| J["Roll back image + config to prior release"]
+    I -->|"Yes"| K["Expand rollout with post-deploy monitoring"]
 ```
 
-**Giai đoạn chuẩn bị:** pin BOM, giữ nguyên Vault role/policy nếu không có yêu cầu thay, thêm permission cloud tối thiểu như GCP IAM signing cho role thử nghiệm, xác nhận API endpoint/network/tenant. Tạo đường rollback image được ký sẵn.
+**Preparation phase:** pin BOMs, leave Vault roles/policies unchanged unless required, grant minimal cloud permissions such as GCP IAM signing for test roles, and verify API endpoints/network/tenants. Prepare a pre-signed rollback image.
 
-**Giai đoạn canary:** triển khai một số Pod để kiểm tra cold start login, login theo TTL boundary và policy KV/Transit/PKI. Đo lỗi auth theo nguyên nhân **cloud API** hay **Vault auth**, rồi rollout phần còn lại nếu PASS.
+**Canary phase:** deploy a few Pods to verify cold-start logins, TTL-boundary re-logins, and KV/Transit/PKI policies. Categorize auth errors by **cloud API** vs. **Vault auth**, then roll out the rest once green.
 
-Nếu rollback, đảm bảo bản cũ còn chạy với cấu hình Vault auth và cloud API hiện có. Nếu đội vận hành đồng thời thu hồi quyền cloud cũ, rollback image sẽ không hoạt động; phải có **kế hoạch compatibility window** đã được duyệt và ngày thu hồi rõ ràng.
+On rollback, ensure the older image still works with current Vault auth config and cloud APIs. If operations revoked old cloud permissions during rollout, rolling back the image will fail; maintain an approved **compatibility window** with a clear deprecation date.
 
-### 12.1. Không mở policy quá rộng để sửa 403
+### 12.1. Never Broaden Policies to Silence 403s
 
-Một lỗi phổ biến:
+A common mistake:
 
-- GCP IAM signing trả 403: caller thiếu permission `iam.serviceAccounts.signJwt` trên service account.
-- Vault `auth/gcp/login` trả 403: JWT không được Vault role chấp nhận.
-- Login thành công nhưng `secret/data/...` trả 403: Vault **secrets engine policy** thiếu quyền.
+- GCP IAM signing returns 403: caller lacks `iam.serviceAccounts.signJwt` on the service account.
+- Vault `auth/gcp/login` returns 403: JWT does not match the Vault role.
+- Login succeeds yet `secret/data/...` returns 403: Vault **secrets engine policy** lacks permission.
 
-Đây là ba lỗi khác tầng. Không mở `path "*" { capabilities = ["sudo", ...] }` hoặc cấp root token để che thiếu quyền cloud API.
+These are three distinct layers. Never open `path "*" { capabilities = ["sudo", ...] }` or issue root tokens to mask missing cloud API permissions.
 
-## 13. Runbook điều tra nhanh sau nâng cấp
+## 13. Post-Upgrade Quick Triage Runbook
 
-| Triệu chứng | Phân lớp nguyên nhân | Cách kiểm tra |
+| Symptom | Root-Cause Layer | How to Check |
 |---|---|---|
-| `NoClassDefFoundError` hoặc type mismatch AWS | SDK v1/v2 trên classpath, dependency exclusions/BOM | Đối chiếu `com.amazonaws.*` và `software.amazon.awssdk.*` |
-| AWS login bị signature mismatch | SigV4, region, STS URI, server ID header, session token | Kiểm tra signer config và request metadata an toàn |
-| AWS login đúng ở laptop, sai trên ECS/EKS | Credential chain chọn principal khác | Kiểm tra task/IRSA role và Vault bound ARN |
-| Azure IMDS trả lỗi | Không ở runtime hỗ trợ, metadata blocked, api-version/token resource sai | Kiểm tra network, headers, IMDS contract |
-| Azure JWT hợp lệ nhưng Vault 403 | Sai `aud`, `tid`, managed identity hoặc role/resource binding | Đối chiếu metadata/claims không tiết lộ token |
-| GCE JWT 403 | Sai audience hoặc service account/zone/project bindings | Kiểm tra GCE identity token source, Vault GCP role |
-| GCP IAM `signJwt` 403 | IAM Credentials API/permission, target service account sai | Kiểm tra `iam.serviceAccounts.signJwt` và ADC caller |
-| GCP IAM sau migration fail khi reactive | API signing đồng bộ, `AuthenticationSteps` không hỗ trợ | Đổi thiết kế auth, không block event loop |
-| Vault login 404 | Auth mount sai hoặc method không bật ở namespace đó | Kiểm tra `auth/aws`, `auth/azure`, `auth/gcp` path |
-| Vault login thành công, KV 403 | Workload token policy/mount hoặc namespace | Kiểm tra KV v2 `data/` route và policies |
-| Sau vài giờ lại fail | Cloud credential refresh, JWT expiration, Vault token TTL/re-auth | Test boundary, SessionManager lifecycle, audit |
-| Rollout nhiều Pod gây 429/503 | Auth/login storm hoặc API cloud rate limits | Rate limit, concurrency, jitter/backoff |
+| `NoClassDefFoundError` or AWS type mismatch | Both SDK v1/v2 on classpath, dependency exclusions/BOM | Inspect `com.amazonaws.*` vs. `software.amazon.awssdk.*` |
+| AWS login signature mismatch | SigV4, region, STS URI, server ID header, session token | Check signer config and safe request metadata |
+| AWS login works on laptop, fails on ECS/EKS | Credential chain resolved a different principal | Inspect task/IRSA role and Vault bound ARN |
+| Azure IMDS returns errors | Unsupported runtime, blocked metadata, wrong `api-version`/resource | Check networking, headers, and IMDS contract |
+| Valid Azure JWT yet Vault returns 403 | Wrong `aud`, `tid`, managed identity, or role/resource binding | Compare metadata/claims without exposing tokens |
+| GCE JWT returns 403 | Wrong audience or service account/zone/project bindings | Check GCE identity token source and Vault GCP role |
+| GCP IAM `signJwt` returns 403 | Missing IAM Credentials API/permission or wrong target SA | Check `iam.serviceAccounts.signJwt` and ADC caller |
+| GCP IAM fails in reactive mode after migration | Signing API is synchronous; `AuthenticationSteps` unsupported | Redesign auth flow; never block the event loop |
+| Vault login returns 404 | Wrong auth mount or method disabled in that namespace | Check `auth/aws`, `auth/azure`, `auth/gcp` paths |
+| Vault login succeeds, KV returns 403 | Workload token policy/mount or namespace mismatch | Check KV v2 `data/` route and policies |
+| Fails again after several hours | Cloud credential refresh, JWT expiration, Vault token TTL/re-auth | Test TTL boundaries, `SessionManager` lifecycle, audit logs |
+| Multi-Pod rollout causes 429/503 | Auth/login storm or cloud API rate limits | Apply rate limits, concurrency caps, jitter/backoff |
 
-**Log an toàn:** ghi loại auth, tên role đã cho phép, tên mount, exception category, HTTP status, correlation/request ID, latency và environment label. Không log AWS signed request body/Authorization header, Azure/GCP JWT, IAM credentials, Vault token hoặc plaintext secret.
+**Safe logging:** record auth type, approved role name, mount name, exception category, HTTP status, correlation/request ID, latency, and environment label. Never log AWS signed request bodies/`Authorization` headers, Azure/GCP JWTs, IAM credentials, Vault tokens, or plaintext secrets.
 
-## 14. Quan sát khả năng tương thích sau nâng cấp
+## 14. Post-Upgrade Compatibility Observability
 
-Một dashboard nên phân biệt:
+A dashboard should separate:
 
-- **Cloud proof acquisition:** lần lấy AWS credentials, Azure MSI token, GCE metadata JWT hoặc GCP IAM Credentials `signJwt`; duration, lỗi và retries.
-- **Vault auth login:** `auth/aws/login`, `auth/azure/login`, `auth/gcp/login`; count, success/error, p95, số token được cấp theo role.
-- **Vault token lifecycle:** renew/re-login failures và số lần re-authentication; TTL bucket nếu đo an toàn.
-- **Business Vault operations:** KV read, Transit encode/decrypt, PKI issue/renew; latency/error rate và policy 403.
-- **Deployment:** cold-start, readiness failures, Pod restarts, số instance và login burst khi autoscaling.
+- **Cloud proof acquisition:** fetching AWS credentials, Azure MSI tokens, GCE metadata JWTs, or GCP IAM Credentials `signJwt`; duration, errors, and retries.
+- **Vault auth login:** `auth/aws/login`, `auth/azure/login`, `auth/gcp/login`; counts, success/error rates, p95 latency, tokens issued per role.
+- **Vault token lifecycle:** renew/re-login failures and re-authentication counts; safe TTL buckets if tracked.
+- **Business Vault operations:** KV reads, Transit encrypt/decrypt, PKI issue/renew; latency/error rates and 403 policy denials.
+- **Deployment:** cold starts, readiness failures, Pod restarts, instance counts, and login bursts during autoscaling.
 
-Không tạo metric tags từ nguyên JWT, account session ID, token string hoặc secret path chứa PII. Với cloud identity nhiều service accounts, metric label nên ở mức role đã kiểm duyệt để tránh cardinality nổ và lộ thông tin.
+Never attach raw JWTs, account session IDs, token strings, or PII-bearing secret paths as metric tags. For environments with many service accounts, keep metric labels at an approved role granularity to avoid cardinality explosions and information leaks.
 
-**Không xem auth success rate 100% là đủ.** Cần thêm test **đúng principal + đúng policy + re-login thành công**, vì một SDK mới có thể lấy nhầm một identity rất mạnh có khả năng login nhưng không phù hợp thiết kế bảo mật.
+**Never treat a 100% auth success rate as sufficient.** Also verify **right principal + right policy + successful re-login**, because a new SDK could pick up an overly privileged identity that logs in cleanly yet violates security design.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-**Bối cảnh:** dịch vụ Java `orders-api` hiện dùng AWS-IAM Spring Vault, đồng thời tổ chức có workload Azure VM và GCP chạy một auth integration test suite chung. Đội dự án nâng Spring Vault lên 4.1 và nâng cloud SDK theo BOM mới.
+**Scenario:** the Java service `orders-api` currently uses Spring Vault AWS-IAM auth, while the organization also runs Azure VM and GCP workloads sharing a common auth integration suite. The team upgrades Spring Vault to 4.1 and bumps cloud SDKs via a new BOM.
 
-1. Một đoạn Java cũ import `com.amazonaws.auth.AWSCredentialsProvider`. Viết import mới dùng AWS SDK v2 và nêu lý do không chỉ nâng version Maven.
-2. Vai trò của chữ ký request `STS GetCallerIdentity` trong AWS-IAM là gì? Nếu mất AWS session token trong quá trình signing, lỗi nào có thể xuất hiện?
-3. Tại sao header `X-Vault-AWS-IAM-Server-ID` phải khớp cấu hình backend và nằm trong signed headers?
-4. Azure MSI nhận JWT có tenant đúng nhưng `aud` sai. Có nên tự mở rộng allowed audience của Vault production để deploy kịp không?
-5. Phân biệt GCP-GCE token identity từ metadata với GCP-IAM token ký bởi `signJwt`. Cái nào đòi IAM Credentials API?
-6. Sau khi chuyển từ `GcpIamAuthentication` sang `GcpIamCredentialsAuthentication`, lỗi cloud 403 xảy ra trước Vault login. Bạn phải kiểm tra permission nào?
-7. Một ứng dụng Spring Vault 3.x copy constructor nhận `VaultClient` từ tài liệu 4.1. Lỗi xảy ra ở tầng nào? Nên giải quyết thế nào?
-8. Canary login PASS, nhưng token Vault không renew và re-login sau TTL thất bại. Vì sao không thể coi migration là hoàn tất?
-9. Unit test mock `ClientAuthentication.login()` PASS có đủ chứng minh Cloud SDK và API danh tính tương thích không?
-10. Đưa ra ba metric giúp phát hiện IAM signing/API mismatch và phân biệt nó với KV 403.
-11. Workload nhận policy `root` sau migration dù đọc secret thành công. Điều đó có phải nâng cấp thành công không?
-12. Nếu rollback image cũ cần một cloud signing API đã bị tắt ngay trong rollout, kế hoạch thay thế nào cần được chuẩn bị?
+1. Legacy Java code imports `com.amazonaws.auth.AWSCredentialsProvider`. Write the AWS SDK v2 import and explain why bumping the Maven version alone is insufficient.
+2. What role does signing the `STS GetCallerIdentity` request play in AWS-IAM? What error can appear if the AWS session token is dropped during signing?
+3. Why must `X-Vault-AWS-IAM-Server-ID` match backend config and be included in signed headers?
+4. Azure MSI receives a JWT with the right tenant but the wrong `aud`. Should you broaden production Vault's allowed audience just to unblock the deploy?
+5. Distinguish a GCE metadata identity token from a GCP-IAM token signed via `signJwt`. Which one requires the IAM Credentials API?
+6. After moving from `GcpIamAuthentication` to `GcpIamCredentialsAuthentication`, a cloud 403 occurs before Vault login. Which permission must you check?
+7. A Spring Vault 3.x app copies a `VaultClient` constructor from 4.1 docs. Which layer fails, and how should it be resolved?
+8. Canary login PASSES, yet the Vault token fails to renew and re-login fails after TTL expiry. Why is the migration not complete?
+9. Do passing unit tests that mock `ClientAuthentication.login()` prove Cloud SDK and identity API compatibility?
+10. Name three metrics that detect IAM signing/API mismatches and distinguish them from KV 403s.
+11. A workload receives the `root` policy after migration even though secret reads succeed. Is the upgrade successful?
+12. If rolling back to an old image requires a cloud signing API that was disabled during rollout, what fallback plan should have been prepared?
 
-**Gợi ý:** (1) `AwsCredentialsProvider` thuộc `software.amazon.awssdk.auth.credentials`; type và provider chain khác; (2) chứng minh IAM principal; thiếu token có thể làm chữ ký không hợp lệ; (3) chống replay; (4) không, phải sửa resource/audience hoặc binding theo phê duyệt; (5) IAM dùng signJwt, GCE metadata JWT; (6) `iam.serviceAccounts.signJwt` trên target service account; (7) API compile, dùng Javadoc đúng version hoặc nâng đồng bộ; (8) TTL boundary là một phần contract; (9) không, phải integration test; (10) cloud proof errors, Vault login errors, KV operation errors; (11) không, vi phạm least privilege; (12) duy trì compatibility window/dual path có kiểm soát hoặc rollback cả config theo thứ tự.
+**Hints:** (1) `AwsCredentialsProvider` is in `software.amazon.awssdk.auth.credentials`; types and provider chains differ; (2) proves IAM principal; missing session tokens invalidate signatures; (3) anti-replay protection; (4) no—fix resource/audience or approved binding; (5) IAM uses `signJwt`, GCE uses metadata JWT; (6) `iam.serviceAccounts.signJwt` on the target service account; (7) API compilation—consult exact-version Javadoc or upgrade in sync; (8) TTL boundary handling is part of the contract; (9) no—integration tests are required; (10) cloud proof errors, Vault login errors, KV operation errors; (11) no—violates least privilege; (12) maintain a controlled compatibility window/dual path or roll back configs in order.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): AWS-IAM, Azure MSI, GCP-GCE, GCP-IAM; chi tiết chứng cứ danh tính và class Java.
-- [Spring Vault — `AwsIamAuthentication` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsIamAuthentication.html): signing STS và constructor `VaultClient` ở 4.1.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): AWS-IAM, Azure MSI, GCP-GCE, GCP-IAM; identity proof details and Java classes.
+- [Spring Vault — `AwsIamAuthentication` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsIamAuthentication.html): STS signing and the 4.1 `VaultClient` constructor.
 - [Spring Vault — `AwsIamAuthenticationOptions` Builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsIamAuthenticationOptions.AwsIamAuthenticationOptionsBuilder.html): `credentialsProvider`, `region`, `serverId`, `endpointUri`.
-- [Spring Vault — `AzureMsiAuthentication` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AzureMsiAuthentication.html): dùng Azure VM metadata/MSI token.
-- [Spring Vault — `GcpIamCredentialsAuthentication` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GcpIamCredentialsAuthentication.html): IAM Credentials `signJwt`, synchronous API, constructor 4.1.
-- [Spring Vault — GCP IAM Credentials options](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GcpIamCredentialsAuthenticationOptions.GcpIamCredentialsAuthenticationOptionsBuilder.html): `credentials`, `serviceAccountId`, `role`, `jwtValidity`.
-- [Spring Vault — Deprecated APIs](https://docs.spring.io/spring-vault/reference/api/java/deprecated-list.html): constructor/HTTP builder cũ; đối chiếu deprecation từ từng phiên bản.
-- [Spring Vault — `VaultClient`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html): API 4.1 dựa trên Spring `RestClient`.
-- [Spring Cloud Vault — Authentication methods](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): cấu hình properties, dependency yêu cầu của AWS SDK v2 và GCP IAM Credentials.
-- [HashiCorp Vault — AWS auth](https://developer.hashicorp.com/vault/docs/auth/aws) và [AWS auth API](https://developer.hashicorp.com/vault/api-docs/auth/aws): IAM identity, signed `GetCallerIdentity`, server ID header và role binding.
-- [HashiCorp Vault — Azure auth](https://developer.hashicorp.com/vault/docs/auth/azure) và [Azure auth API](https://developer.hashicorp.com/vault/api-docs/auth/azure): managed identity, JWT tenant/resource, VM/VMSS claims và role.
-- [HashiCorp Vault — GCP auth](https://developer.hashicorp.com/vault/docs/auth/gcp) và [GCP auth API](https://developer.hashicorp.com/vault/api-docs/auth/gcp): GCE metadata JWT và IAM signed JWT.
-- [Google IAM Credentials API — signJwt](https://cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/signJwt): request/permission để ký JWT bằng service account.
-- [AWS SDK for Java 2.x — Credentials chain](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/credentials-chain.html): thứ tự tìm credentials và token session của AWS runtime.
-- [Azure IMDS](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service): metadata/token endpoint và yêu cầu headers/parameters.
+- [Spring Vault — `AzureMsiAuthentication` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AzureMsiAuthentication.html): Azure VM metadata/MSI token usage.
+- [Spring Vault — `GcpIamCredentialsAuthentication` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GcpIamCredentialsAuthentication.html): IAM Credentials `signJwt`, synchronous API, 4.1 constructor.
+- [Spring Vault — GCP IAM Credentials Options](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GcpIamCredentialsAuthenticationOptions.GcpIamCredentialsAuthenticationOptionsBuilder.html): `credentials`, `serviceAccountId`, `role`, `jwtValidity`.
+- [Spring Vault — Deprecated APIs](https://docs.spring.io/spring-vault/reference/api/java/deprecated-list.html): legacy constructors/HTTP builders; check deprecations per release.
+- [Spring Vault — `VaultClient`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html): 4.1 API backed by Spring `RestClient`.
+- [Spring Cloud Vault — Authentication Methods](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): property configuration and AWS SDK v2 / GCP IAM Credentials dependency requirements.
+- [HashiCorp Vault — AWS Auth](https://developer.hashicorp.com/vault/docs/auth/aws) and [AWS Auth API](https://developer.hashicorp.com/vault/api-docs/auth/aws): IAM identity, signed `GetCallerIdentity`, server ID header, and role binding.
+- [HashiCorp Vault — Azure Auth](https://developer.hashicorp.com/vault/docs/auth/azure) and [Azure Auth API](https://developer.hashicorp.com/vault/api-docs/auth/azure): managed identity, JWT tenant/resource, VM/VMSS claims, and roles.
+- [HashiCorp Vault — GCP Auth](https://developer.hashicorp.com/vault/docs/auth/gcp) and [GCP Auth API](https://developer.hashicorp.com/vault/api-docs/auth/gcp): GCE metadata JWTs and IAM signed JWTs.
+- [Google IAM Credentials API — signJwt](https://cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/signJwt): request and permission requirements for signing JWTs with a service account.
+- [AWS SDK for Java 2.x — Credentials Chain](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/credentials-chain.html): credential lookup order and AWS runtime session tokens.
+- [Azure IMDS](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service): metadata/token endpoints and header/parameter requirements.
 
-> **Ghi nhớ:** nâng SDK cloud phải nâng **cả cách lấy và chứng minh danh tính phù hợp API cloud**. AWS-IAM cần SDK v2 credentials và signed STS request đúng region/server ID; Azure MSI cần IMDS JWT đúng identity/audience; GCP-GCE cần metadata identity JWT; GCP-IAM hiện dùng IAM Credentials `signJwt`. Hoàn tất nâng cấp khi **login, policy, token renewal/re-login và hoạt động nghiệp vụ** đều qua integration tests trên runtime được cấp quyền — không chỉ khi Java biên dịch thành công.
-
+> **Remember:** upgrading a cloud SDK requires upgrading **both credential acquisition and identity proof to match the cloud API**. AWS-IAM needs SDK v2 credentials and a signed STS request with matching region/server ID; Azure MSI needs an IMDS JWT with matching identity/audience; GCP-GCE needs a metadata identity JWT; GCP-IAM uses IAM Credentials `signJwt`. An upgrade is complete only when **login, policies, token renewal/re-login, and business operations** pass integration tests in an authorized runtime—not merely when Java compiles.

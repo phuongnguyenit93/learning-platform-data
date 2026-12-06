@@ -1,165 +1,165 @@
-# Đối soát dữ liệu và xác nhận tính toàn vẹn sau khôi phục
+# Data Reconciliation and Post-Recovery Integrity Verification
 
-Một database có thể khởi động thành công sau restore nhưng vẫn chưa sẵn sàng phục vụ: giao dịch đã ACK không có trong recovery point, dữ liệu giữa hai bảng không còn khớp, object storage thiếu file, event bị replay trùng, sequence lùi hoặc cache vẫn giữ trạng thái cũ. Các kiểm tra kỹ thuật như checksum, số dòng và trạng thái replication rất cần thiết, nhưng mỗi kiểm tra chỉ chứng minh một phần. Muốn tuyên bố dữ liệu đã phục hồi, đội cần xác định **nguồn chuẩn**, **điểm nhất quán**, **phạm vi đối soát**, **bất biến nghiệp vụ** và **mức độ bao phủ bằng chứng**.
+A database can boot cleanly after a restore and still be unready to serve: acknowledged transactions may be absent from the recovery point, tables may no longer align, object storage may lack files, events may replay twice, sequences may regress, or caches may retain stale state. Technical checks like checksums, row counts, and replication status are essential, yet each proves only a slice. Before declaring data recovered, the team must establish the **system of record**, **consistency point**, **reconciliation scope**, **business invariants**, and **evidence coverage**.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Nội dung hướng dẫn đội ứng cứu phối hợp sau khôi phục: phân loại dữ liệu tốt/sai/thiếu/chưa rõ, đối chiếu các nguồn dữ liệu, phát hiện mất/trùng/lệch phiên bản, xác minh quan hệ và side effects, thiết kế repair/replay có kiểm soát, điều phối Incident Command, truyền thông, xác nhận recovery gates, viết postmortem không đổ lỗi và cải tiến diễn tập.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides post-recovery coordination: classifying good/corrupted/missing/unknown data, cross-checking sources, catching losses/duplicates/version skew, verifying relationships and side effects, designing controlled repairs/replays, organizing Incident Command, communicating, confirming recovery gates, writing blameless postmortems, and improving drills.
 
-> **Nguyên tắc:** “Restore thành công” là một mốc hạ tầng; **“dữ liệu đúng, đủ và có thể tin cậy” là kết luận phải được chứng minh**. Một con số COUNT bằng nhau không chứng minh hai tập bản ghi giống nhau. Checksum giống nhau không chứng minh dữ liệu đúng nghiệp vụ nếu nguồn gốc đã sai. Lag bằng 0 không chứng minh không có event bị bỏ qua. Hãy đối soát nhiều lớp và ghi rõ phần nào đã xác minh, phần nào còn nghi ngờ.
+> **Principle:** "Restore succeeded" is an infrastructure milestone; **"data is accurate, complete, and trustworthy" is a conclusion that must be proven**. Matching `COUNT`s do not prove two record sets match. Matching checksums do not prove business accuracy if the source was already wrong. Zero lag does not prove no events were skipped. Reconcile across layers and explicitly state what is verified versus still uncertain.
 
-Các dữ liệu, số lượng, mốc thời gian, SQL và trạng thái trong bài là ví dụ đào tạo. Không có lệnh repair/restore/replay nào được ủy quyền sẵn. Mọi sửa dữ liệu, ghi bù, merge nhánh, phát lại giao dịch hoặc thay đổi nguồn chuẩn cần chủ dữ liệu và approver theo policy, có dry-run, audit, điều kiện tiền kiểm và kế hoạch kiểm chứng sau thao tác.
+Data, counts, timestamps, SQL, and states here are training examples. No repair, restore, or replay command is pre-authorized. Every data edit, compensating entry, branch merge, transaction replay, or system-of-record change requires data-owner and policy approvals, dry-runs, audits, preconditions, and post-action verification.
 
-## 1. Đối soát sau khôi phục trả lời những câu hỏi nào?
+## 1. What Questions Does Post-Recovery Reconciliation Answer?
 
-### 1.1. Sáu chiều cần chứng minh
+### 1.1. Six Dimensions to Prove
 
-| Chiều | Câu hỏi | Ví dụ bằng chứng |
+| Dimension | Question | Example Evidence |
 |---|---|---|
-| **Completeness — đầy đủ** | Có đủ entity, giao dịch, event và file thuộc phạm vi không? | Key-set comparison, transaction IDs, manifest, event sequence |
-| **Accuracy — chính xác** | Giá trị có đúng theo nguồn và quy tắc nghiệp vụ không? | Ledger, approved source, business invariants, version |
-| **Consistency — nhất quán** | Các bảng, dịch vụ và bản sao có thỏa quan hệ/cùng trạng thái không? | FK, aggregate checks, cross-system reconciliation |
-| **Durability — bền vững** | Các ghi đã được xác nhận có còn tồn tại sau recovery không? | Commit evidence, WAL/backup lineage, audit, transaction journal |
-| **Uniqueness — không trùng** | Một ý định nghiệp vụ có bị ghi hoặc thực hiện nhiều lần không? | Idempotency key, event ID, unique business reference |
-| **Freshness — đủ mới** | Dữ liệu đã đến đúng thời điểm/consumer theo hợp đồng chưa? | Source version, checkpoint, replay watermark, freshness SLO |
+| **Completeness** | Are all in-scope entities, transactions, events, and files present? | Key-set comparisons, transaction IDs, manifests, event sequences |
+| **Accuracy** | Do values match authoritative sources and business rules? | Ledgers, approved sources, business invariants, versions |
+| **Consistency** | Do tables, services, and copies satisfy relationships and align in state? | FKs, aggregate checks, cross-system reconciliation |
+| **Durability** | Do confirmed writes survive recovery? | Commit evidence, WAL/backup lineage, audits, transaction journals |
+| **Uniqueness** | Was a single business intent recorded or executed multiple times? | Idempotency keys, event IDs, unique business references |
+| **Freshness** | Did data reach consumers on time per contract? | Source versions, checkpoints, replay watermarks, freshness SLOs |
 
-Không một truy vấn đơn lẻ nào chứng minh được cả sáu chiều. Cần xác định các chiều bắt buộc cho từng hành trình, ví dụ thanh toán cần uniqueness, accuracy, durability; báo cáo cần completeness, freshness và cutoff.
+No single query proves all six dimensions. Define mandatory dimensions per journey—for example, payments require uniqueness, accuracy, and durability; reporting requires completeness, freshness, and cutoff alignment.
 
-### 1.2. Restore và reconciliation là hai giai đoạn
+### 1.2. Restore and Reconciliation Are Two Stages
 
 ```mermaid
 flowchart TD
     A["Restore backup / PITR / rebuild"] --> B["Technical validation"]
-    B --> C["Chốt source of truth và consistency point"]
-    C --> D["Đối soát key sets, versions và digests"]
-    D --> E["Đối soát business invariants và side effects"]
-    E --> F["Phân loại mismatch, missing, duplicate, unknown"]
-    F --> G["Repair/replay có phê duyệt"]
-    G --> H["Re-run validation và kiểm tra phần không bị ảnh hưởng"]
-    H --> I{"Recovery gates đạt?"}
-    I -->|"Chưa"| F
-    I -->|"Đạt"| J["Cutover / monitoring / handoff"]
+    B --> C["Lock system of record and consistency point"]
+    C --> D["Reconcile key sets, versions, and digests"]
+    D --> E["Reconcile business invariants and side effects"]
+    E --> F["Classify mismatch, missing, duplicate, unknown"]
+    F --> G["Approved repair / replay"]
+    G --> H["Re-run validation and verify unaffected scope"]
+    H --> I{"Recovery gates passed?"}
+    I -->|"No"| F
+    I -->|"Yes"| J["Cutover / monitoring / handoff"]
 ```
 
-Technical validation trả lời database có cấu trúc vận hành được không. Reconciliation trả lời dữ liệu có khớp những điều hệ thống và nghiệp vụ yêu cầu không. Hai giai đoạn có thể chạy song song một phần nhưng **không được bỏ qua cổng kiểm tra dữ liệu trước khi mở traffic nhạy cảm**.
+Technical validation answers whether the DB is structurally operational. Reconciliation answers whether data matches system and business expectations. Both may overlap partially, yet **never skip data verification gates before opening sensitive traffic**.
 
-## 2. Xác định source of truth trước khi so sánh
+## 2. Identifying the System of Record Before Comparing
 
-### 2.1. Không phải bản nào cũng là chuẩn
+### 2.1. Not Every Copy Is Authoritative
 
-Nguồn chuẩn có thể là database giao dịch sau restore đã được xác minh; sổ cái append-only hoặc hệ thống ledger độc lập; event log/outbox đã được xác nhận tính đầy đủ; hệ thống đối tác có transaction reference; bản snapshot known-good tại consistency point; quy trình nghiệp vụ được business/data owner chấp thuận.
+The system of record may be the verified post-restore transactional DB; an append-only or independent ledger; a completeness-verified event log/outbox; a partner system holding transaction references; a known-good snapshot at a consistency point; or a business workflow approved by data/business owners.
 
-Replica, cache, search index, warehouse và báo cáo thường là **consumer/projection**; chúng có thể trễ, biến đổi, lọc hoặc tổng hợp dữ liệu. Không dùng chúng làm nguồn chuẩn nếu hợp đồng dữ liệu không quy định như vậy.
+Replicas, caches, search indexes, warehouses, and reports are typically **consumers/projections**; they lag, transform, filter, or aggregate data. Never treat them as the system of record unless explicitly defined by the data contract.
 
-### 2.2. Ma trận nguồn chuẩn theo miền
+### 2.2. System-of-Record Matrix by Domain
 
-| Miền dữ liệu | Nguồn có thể làm chuẩn | Nguồn phụ cần đối chiếu |
+| Data Domain | Candidate Authoritative Source | Secondary Sources to Cross-Check |
 |---|---|---|
-| **Thanh toán/số dư** | Ledger hoặc payment transaction record được phê duyệt | PSP/acquirer, bank statement, order DB, outbox |
-| **Đơn hàng** | Order aggregate/transaction store theo lifecycle | Inventory, shipment, payment, customer notifications |
-| **Tồn kho** | Inventory ledger/reservation event | Warehouse, shipment, order, physical count |
-| **Tài liệu/tệp** | Object ID/version/hash trong storage contract | Metadata DB, upload audit, CDN/index |
-| **Danh tính/quyền** | Identity/authorization source đã chỉ định | Cache, token, audit, downstream policy engine |
-| **Phân tích/báo cáo** | Source transaction + cutoff/data contract | Warehouse, ETL, dashboard, materialized view |
+| **Payments / balances** | Approved ledger or payment transaction record | PSP/acquirer, bank statements, order DB, outboxes |
+| **Orders** | Order aggregate/transaction store per lifecycle | Inventory, shipments, payments, customer notifications |
+| **Inventory** | Inventory ledger / reservation events | Warehouses, shipments, orders, physical counts |
+| **Documents / files** | Object ID/version/hash in storage contract | Metadata DB, upload audits, CDN/indexes |
+| **Identity / permissions** | Designated identity/authorization store | Caches, tokens, audits, downstream policy engines |
+| **Analytics / reports** | Source transactions + cutoffs/data contracts | Warehouses, ETL, dashboards, materialized views |
 
-Một nguồn có thể chuẩn cho một trường nhưng không chuẩn cho toàn entity. Ví dụ payment provider xác nhận capture, nhưng ledger nội bộ vẫn chuẩn cho cách ghi nhận kế toán. **Source of truth phải được định nghĩa theo trường và sự kiện nghiệp vụ**, không chỉ theo tên hệ thống.
+One source may be authoritative for one field yet not the entire entity. For instance, a payment provider confirms capture while the internal ledger remains authoritative for accounting postings. **System of record must be defined per field and business event**, not just system name.
 
-### 2.3. Khi không có nguồn độc lập
+### 2.3. When No Independent Source Exists
 
-Nếu chỉ còn một bản restore và không có ledger/event/backup khác, có thể xác minh tính nhất quán nội bộ, schema, constraints và các bất biến đã biết. Nhưng phải nói rõ **không thể chứng minh đầy đủ dữ liệu so với trạng thái trước incident** nếu thiếu chứng cứ độc lập. Đừng nâng mức tin cậy chỉ vì không tìm thấy mismatch.
+If only one restored copy remains without external ledgers, events, or backups, you can still check internal consistency, schemas, constraints, and known invariants. However, explicitly state **completeness against pre-incident state cannot be fully proven** without independent evidence. Never inflate confidence simply because zero internal mismatches appeared.
 
-## 3. Chọn consistency point để so sánh công bằng
+## 3. Picking a Fair Consistency Point for Comparison
 
-### 3.1. Snapshot khác thời điểm tạo mismatch giả
+### 3.1. Time-Skewed Snapshots Produce False Mismatches
 
-Giả sử primary snapshot lúc 10:05 và replica snapshot lúc 10:00. Một order được commit 10:03 sẽ chỉ có ở primary. Kết quả “ONLY_ON_PRIMARY” không nhất thiết là mất dữ liệu trên replica; hai tập chưa được lấy tại cùng điểm nhất quán.
+Suppose primary snapshots at 10:05 and replica snapshots at 10:00. An order committed at 10:03 appears only on the primary. `ONLY_ON_PRIMARY` does not necessarily mean lost replica data; the two sets were not taken at the same consistency point.
 
-Trước khi so, ghi recovery point/time và transaction boundary; WAL/LSN/timeline hoặc log sequence; snapshot ID và consistency mode; event checkpoint/partition offsets; tenant/shard/partition scope; schema/data contract version; cutoff và timezone; writer đã freeze/quiesce/fence hay vẫn tiếp tục ghi.
+Before comparing, record recovery point/time and transaction boundaries; WAL/LSN/timeline or log sequences; snapshot IDs and consistency modes; event checkpoints/partition offsets; tenant/shard/partition scope; schema/data contract versions; cutoffs and timezones; and whether writers were frozen/quiesced/fenced or still writing.
 
-### 3.2. Các loại consistency point
+### 3.2. Types of Consistency Points
 
-| Loại | Dùng khi | Hạn chế |
+| Type | Use When | Limitations |
 |---|---|---|
-| **Transaction snapshot** | So bảng trong một DB dưới cùng snapshot semantics | Snapshot ở hai DB độc lập không tự đồng thời |
-| **LSN/WAL position** | Physical replication/PITR có lineage tương thích | Timeline fork làm LSN đơn lẻ không đủ |
-| **Transaction ID/commit marker** | Xác minh một tập giao dịch đã commit | Cần log/audit mapping và retention |
-| **Event offset/watermark** | Stream/CDC theo partition | Offset mỗi partition khác nhau; event có thể bị skip/transform |
-| **Business cutoff** | Báo cáo/sổ cái theo ngày/giờ chốt | Cần định nghĩa timezone, late-arriving events và correction |
-| **Snapshot set/version** | Object store, search index hoặc nhiều volume | Cần chứng minh snapshot atomic/consistent giữa các thành phần |
+| **Transaction snapshot** | Comparing tables in one DB under shared snapshot semantics | Snapshots across two independent DBs are not automatically simultaneous |
+| **LSN / WAL position** | Physical replication/PITR with compatible lineage | Timeline forks make lone LSNs insufficient |
+| **Transaction ID / commit marker** | Verifying a committed transaction set | Requires log/audit mapping and retention |
+| **Event offset / watermark** | Streams/CDC per partition | Offsets differ by partition; events may be skipped/transformed |
+| **Business cutoff** | End-of-day/hour ledgers and reports | Requires defining timezones, late arrivals, and corrections |
+| **Snapshot set / version** | Object stores, search indexes, or multi-volume sets | Must prove atomic/consistent snapshots across components |
 
-### 3.3. Khi dữ liệu vẫn đang được ghi
+### 3.3. When Writes Are Still Active
 
-Nếu không thể dừng toàn bộ write path, có thể dùng watermark/version fence hoặc snapshot consistent theo công cụ để chia dữ liệu thành: đã nằm trước recovery point; được commit sau recovery point nhưng đã được ghi nhận ở nguồn khác; đang in-flight hoặc trạng thái uncertain; phát sinh sau khi recovery target bắt đầu nhận traffic.
+If writes cannot halt completely, use watermarks, version fences, or tool-supported consistent snapshots to partition data into: predating recovery point; committed post-point yet captured elsewhere; in-flight or uncertain; and generated after the recovery target began serving.
 
-Không so hai bảng đang thay đổi tự do rồi gọi mọi khác biệt là corruption. Cần **cửa sổ đóng băng hoặc phương pháp chụp snapshot đã được kiểm chứng**.
+Never compare two freely mutating tables and call every delta corruption. Use a **freeze window or verified snapshotting method**.
 
-## 4. Phân loại kết quả đối soát
+## 4. Classifying Reconciliation Outcomes
 
-### 4.1. Bảy loại kết quả
+### 4.1. Seven Outcome Categories
 
-| Loại | Định nghĩa | Ví dụ |
+| Category | Definition | Example |
 |---|---|---|
-| **MATCH** | Cùng key, version, giá trị chuẩn hóa và semantics | Order 101 cùng version và amount |
-| **MISSING** | Entity kỳ vọng có nhưng vắng ở một phía tại cùng consistency point | Payment ledger entry có ở source nhưng thiếu ở restored DB |
-| **EXTRA** | Entity có ở một phía nhưng không thuộc tập kỳ vọng | Projection có event đã bị hủy theo policy |
-| **DUPLICATE** | Một business identity/event được ghi hoặc thực hiện nhiều lần ngoài contract | Payment capture trùng cùng idempotency intent |
-| **VALUE MISMATCH** | Cùng entity nhưng giá trị khác | Amount, owner hoặc trạng thái không khớp |
-| **VERSION/ORDER MISMATCH** | Phiên bản hoặc thứ tự event khác nhau | Consumer áp event cũ sau event mới |
-| **UNKNOWN/NOT COMPARABLE** | Không đủ bằng chứng hoặc khác contract/point | Snapshot lệch thời gian, hash schema khác |
+| **MATCH** | Matching keys, versions, normalized values, and semantics | Order 101 matches on version and amount |
+| **MISSING** | Expected entity absent on one side at the same consistency point | Payment ledger entry exists at source, missing in restored DB |
+| **EXTRA** | Entity present on one side yet outside expected set | Projection holds an event canceled per policy |
+| **DUPLICATE** | One business identity/event recorded or executed multiple times beyond contract | Double payment capture for one idempotency intent |
+| **VALUE MISMATCH** | Same entity with differing values | Amounts, owners, or states disagree |
+| **VERSION / ORDER MISMATCH** | Differing versions or event application order | Consumer applied older event after newer one |
+| **UNKNOWN / NOT COMPARABLE** | Insufficient evidence or mismatched contracts/points | Skewed snapshots, mismatched hash schemas |
 
-Không gộp UNKNOWN vào MATCH. Không xem EXTRA là có thể xóa ngay: bản ghi có thể được tạo hợp lệ sau recovery point và cần replay/merge.
+Never merge UNKNOWN into MATCH. Never treat EXTRA as safe to delete immediately: records may be valid post-recovery-point creations needing replay/merge.
 
-### 4.2. Ma trận quyết định ban đầu
+### 4.2. Initial Decision Matrix
 
-| Kết quả | Câu hỏi tiếp theo | Hành động an toàn ban đầu |
+| Result | Follow-Up Question | Safe Initial Action |
 |---|---|---|
-| MATCH | Có đủ coverage và invariants? | Ghi nhận phạm vi đã xác minh |
-| MISSING | Có commit ACK? Có event/ledger độc lập? | Giữ evidence, xác định nguồn tái dựng |
-| EXTRA | Có hợp lệ sau cutoff? Có side effect? | Không xóa tự động; phân loại transaction |
-| DUPLICATE | Duplicate ở DB, event hay external side effect? | Ngăn phát sinh thêm, xác định canonical identity |
-| VALUE MISMATCH | Quy tắc chuyển đổi/rounding/version nào áp dụng? | So field-level, không ghi đè toàn row |
-| VERSION MISMATCH | Có replay out-of-order hoặc stale writer? | Kiểm tra sequence, timeline, idempotency |
-| UNKNOWN | Thiếu nguồn, snapshot hay telemetry nào? | Giữ trạng thái unknown và gán owner thu thập |
+| MATCH | Are coverage and invariants sufficient? | Record verified scope |
+| MISSING | Was it ACKed? Do independent events/ledgers exist? | Preserve evidence; locate reconstruction source |
+| EXTRA | Valid post-cutoff? Any side effects? | Never auto-delete; classify transaction |
+| DUPLICATE | Duplicated in DB, events, or external side effects? | Stop further creation; identify canonical identity |
+| VALUE MISMATCH | Which conversion/rounding/version rules apply? | Compare field-by-field; never overwrite whole row |
+| VERSION MISMATCH | Out-of-order replay or stale writer? | Check sequences, timelines, idempotency |
+| UNKNOWN | Which source, snapshot, or telemetry is missing? | Hold unknown state and assign collection owner |
 
-### 4.3. Mức độ tin cậy và coverage
+### 4.3. Confidence Levels and Coverage
 
-Mỗi kết luận nên có phạm vi đã so (tenant, bảng, partition, thời gian, số entity); nguồn dữ liệu và consistency point; phương pháp so (key, version, digest, aggregate, business invariant); số mismatch, số unknown và tỷ lệ bao phủ; nguồn log có bị sampling hoặc thiếu đoạn không; người xác minh và thời điểm; điều kiện khiến kết luận có thể thay đổi.
+Every conclusion should state compared scope (tenants, tables, partitions, windows, entity counts); data sources and consistency points; comparison methods (keys, versions, digests, aggregates, business invariants); mismatch counts, unknown counts, and coverage ratios; whether logs were sampled or gapped; verifier and timestamp; and conditions that could invalidate the conclusion.
 
-“Đã đối soát 100%” chỉ dùng khi mẫu số, phạm vi và coverage được định nghĩa. Không lấy 100% số bản ghi được scan ở một bảng làm 100% toàn hệ thống.
+"100% reconciled" is valid only when denominator, scope, and coverage are defined. Never turn 100% of rows scanned in one table into 100% of the entire system.
 
-## 5. Đối soát theo nhiều lớp: từ key tới bất biến nghiệp vụ
+## 5. Multi-Layer Reconciliation: From Keys to Business Invariants
 
-### 5.1. Lớp 1 — Schema và data contract
+### 5.1. Layer 1 — Schema and Data Contracts
 
-Xác nhận hai phía cùng định nghĩa bảng/cột, kiểu và precision; null/default/enum semantics; timezone, đơn vị tiền, encoding; soft-delete/hard-delete và retention; tenant scope, partition/shard; mapping key và version; filter/transform của CDC; các trường được phép khác nhau theo thiết kế.
+Confirm both sides agree on table/column definitions, types and precision; null/default/enum semantics; timezones, currency units, encodings; soft/hard deletes and retention; tenant scope and partitions/shards; key and version mappings; CDC filters/transforms; and fields designed to differ legitimately.
 
-Nếu một bên lưu cents và bên kia lưu decimal units, hash raw bytes sẽ khác dù giá trị có thể tương đương; cần canonicalization đã được phê duyệt.
+If one store saves cents and another saves decimal units, raw byte hashes will diverge despite equivalent values—use approved canonicalization.
 
-### 5.2. Lớp 2 — Key-set completeness
+### 5.2. Layer 2 — Key-Set Completeness
 
-So tập khóa chính/business key để tìm có ở nguồn nhưng thiếu ở target; có ở target nhưng không có trong nguồn; duplicate key; null/invalid key; tenant/key mapping sai; entity orphan do thiếu parent.
+Compare primary/business key sets to spot records in source missing at target; records at target missing in source; duplicate keys; null/invalid keys; wrong tenant/key mappings; and orphaned children lacking parents.
 
-COUNT tổng không đủ. Hai tập có thể cùng 1.000.000 row nhưng một bên thiếu 500 ID và thừa 500 ID khác.
+Total `COUNT` is insufficient. Two sets can both hold 1,000,000 rows while one misses 500 IDs and carries 500 extras.
 
-### 5.3. Lớp 3 — Version và transaction ordering
+### 5.3. Layer 3 — Versions and Transaction Ordering
 
-So entity version hoặc optimistic-lock version; transaction/commit ID; event sequence và partition offset; update timestamp chỉ khi semantics/clock đáng tin; timeline/epoch của nhánh dữ liệu; idempotency key và deduplication record.
+Compare entity versions or optimistic-lock versions; transaction/commit IDs; event sequences and partition offsets; update timestamps only when semantics and clocks are trustworthy; branch timelines/epochs; and idempotency keys / deduplication records.
 
-Không dùng timestamp làm thứ tự tuyệt đối khi clock skew hoặc timestamp có độ phân giải thấp. Version tăng đơn điệu chỉ có ý nghĩa trong phạm vi key/aggregate mà nó bảo vệ.
+Never rely on timestamps as absolute ordering under clock skew or coarse precision. Monotonic versions apply only within the key/aggregate scope they protect.
 
-### 5.4. Lớp 4 — Giá trị và digest
+### 5.4. Layer 4 — Values and Digests
 
-So field-level hoặc digest trên dữ liệu đã chuẩn hóa. Quy tắc canonicalization phải xác định cột nào tham gia; thứ tự field; encoding/normalization; NULL và default; decimal scale/rounding; timezone/precision; JSON key order; soft-delete/version metadata; thuật toán hash và version của quy tắc.
+Compare field-level values or digests over normalized data. Canonicalization rules must specify included columns; field order; UTF-8 encoding/normalization; NULL markers; decimal scaling/rounding; timezone/precision; JSON key sorting; soft-delete/version metadata; and hash algorithm and rule version.
 
-Hash là công cụ phát hiện khác biệt, không phải bằng chứng tuyệt đối chống collision hoặc chứng minh dữ liệu gốc đúng.
+Hashes detect differences; they neither guarantee collision immunity nor prove the source itself is right.
 
-### 5.5. Lớp 5 — Business invariants
+### 5.5. Layer 5 — Business Invariants
 
-Ví dụ: tổng debit/credit theo ledger phải cân bằng theo quy tắc kế toán; tổng payment capture trừ refund phải khớp trạng thái thanh toán; order đã shipped phải có shipment reference hợp lệ; reservation không vượt tồn kho khả dụng theo chính sách; một idempotency key không tạo nhiều payment capture; tenant A không có record tham chiếu owner của tenant B; metadata file phải tham chiếu object/version tồn tại; event sequence không vi phạm thứ tự nhân quả.
+Examples: ledger debits/credits balance per accounting rules; total payment captures minus refunds align with payment status; shipped orders have valid shipment references; reservations do not exceed available stock per policy; one idempotency key never yields multiple payment captures; tenant A holds no records pointing to tenant B owners; file metadata points to existing objects/versions; and event sequences obey causal order.
 
-Bất biến phải được định nghĩa bởi **data/business owner**, không tự suy ra từ một query kỹ thuật.
+Invariants must be defined by **data/business owners**, never guessed from technical queries.
 
-## 6. Đối soát quan hệ giữa database và hệ thống phụ thuộc
+## 6. Reconciling Relationships Between Databases and Dependent Systems
 
-### 6.1. Cross-system consistency map
+### 6.1. Cross-System Consistency Map
 
 ```mermaid
 flowchart LR
@@ -173,33 +173,33 @@ flowchart LR
     ID["Identity / authorization"] --> O
 ```
 
-Database restore có thể tạo ra một trạng thái đúng nội bộ nhưng sai so với hệ thống ngoài. Ví dụ payment provider đã capture nhưng DB restore quay về trước trạng thái capture; hoặc metadata DB còn row nhưng object đã bị xóa.
+A DB restore can look internally consistent yet conflict with external systems. For instance, a payment provider captured funds while the DB reverted before capture; or metadata rows exist after objects were deleted.
 
-### 6.2. Các cặp đối soát quan trọng
+### 6.2. Critical Reconciliation Pairs
 
-| Cặp hệ thống | Khóa đối chiếu | Bất biến |
+| System Pair | Reconciliation Keys | Invariant |
 |---|---|---|
-| Order ↔ Payment | order ID, payment intent, provider reference | Không có capture/refund trùng; trạng thái khớp |
-| Order ↔ Inventory | order line, SKU, reservation ID | Reservation/shipment đúng với vòng đời order |
-| DB metadata ↔ Object store | object ID, version, hash, size | Mọi metadata active trỏ tới object đúng |
-| DB ↔ Outbox/CDC | transaction ID, event ID, sequence | Mỗi thay đổi cần phát có event tương ứng theo contract |
-| Queue ↔ Consumer sink | partition/offset, event ID, entity version | Không bỏ qua, trùng hoặc áp sai thứ tự |
-| Identity ↔ Cache/token | subject, policy version, revocation ID | Quyền đã thu hồi không tiếp tục được dùng |
-| Ledger ↔ Bank/provider | transaction reference, settlement batch | Số tiền và trạng thái settlement khớp |
+| Order ↔ Payment | order ID, payment intent, provider reference | No duplicate captures/refunds; matching states |
+| Order ↔ Inventory | order line, SKU, reservation ID | Reservations/shipments align with order lifecycle |
+| DB metadata ↔ Object store | object ID, version, hash, size | Every active metadata row points to the right object |
+| DB ↔ Outbox / CDC | transaction ID, event ID, sequence | Every publish-required change has its contract event |
+| Queue ↔ Consumer sink | partition/offset, event ID, entity version | No skipped, duplicated, or out-of-order applies |
+| Identity ↔ Cache / tokens | subject, policy version, revocation ID | Revoked permissions stay unusable |
+| Ledger ↔ Bank / provider | transaction reference, settlement batch | Amounts and settlement statuses align |
 
-### 6.3. Eventual consistency cần cutoff và watermark
+### 6.3. Eventual Consistency Needs Cutoffs and Watermarks
 
-Một consumer chậm 2 phút không nhất thiết là dữ liệu sai. Cần biết freshness objective; watermark đã xử lý; partition nào còn backlog; event lỗi/DLQ và cách retry; consumer có filter hoặc transform không; snapshot của sink có cùng cutoff với source không.
+A consumer lagging by 2 minutes is not automatically corrupted. Check freshness objectives; processed watermarks; lagging partitions; failed/DLQ events and retry behavior; consumer filters/transforms; and whether the sink snapshot matches the source cutoff.
 
-Không gọi mismatch nếu consumer còn trong cửa sổ eventual consistency hợp lệ. Nhưng nếu event đã bị skip hoặc quá hạn freshness SLO, phải ghi rõ vi phạm.
+Do not declare mismatch while consumers sit inside valid eventual-consistency windows. If events were skipped or breached freshness SLOs, record the violation explicitly.
 
-## 7. PostgreSQL: truy vấn đọc để phát hiện mismatch
+## 7. PostgreSQL: Read-Only Queries to Detect Mismatches
 
-Các ví dụ dưới đây dùng SQL đọc trong môi trường đối soát được cấp quyền. Tên bảng/cột là giả định. Query có thể tốn tài nguyên trên bảng lớn; cần scope theo tenant/partition, index phù hợp, giới hạn và chạy trên snapshot/replica đã được phê duyệt. Không chạy truy vấn scan nặng trên production đang quá tải.
+Examples use read-only SQL in authorized reconciliation environments with assumed table/column names. Queries can strain large tables—scope by tenant/partition, use indexes/limits, and run against approved snapshots/replicas. Never run heavy scans on overloaded production primaries.
 
-### 7.1. Tìm key có ở nguồn nhưng thiếu ở target
+### 7.1. Finding Keys Present in Source Yet Missing at Target
 
-Giả sử hai tập snapshot đã được đưa vào môi trường đối soát cô lập và cùng consistency point:
+Assuming two snapshots loaded into an isolated reconciliation environment at the same consistency point:
 
 ```sql
 SELECT s.entity_id
@@ -211,9 +211,9 @@ ORDER BY s.entity_id
 LIMIT 100;
 ```
 
-Đây chỉ là danh sách mẫu. Cần xác nhận uniqueness/non-null của key, scope tenant, filter, snapshot time và tổng số mismatch. Nếu target có record mới hợp lệ sau snapshot thì so sánh này chưa đủ điều kiện kết luận thiếu.
+This returns a sample list only. Verify key uniqueness/non-nullability, tenant scope, filters, snapshot times, and total mismatch count. If the target holds valid post-snapshot records, this check alone cannot prove loss.
 
-### 7.2. Tìm key có ở target nhưng không có ở nguồn
+### 7.2. Finding Keys Present at Target Yet Absent in Source
 
 ```sql
 SELECT r.entity_id
@@ -225,9 +225,9 @@ ORDER BY r.entity_id
 LIMIT 100;
 ```
 
-EXTRA có thể là event hợp lệ phát sinh sau recovery point, dữ liệu được tạo ở nhánh mới hoặc bản ghi trùng. Không xóa tự động.
+`EXTRA` records may be valid post-recovery-point events, writes on a newer branch, or duplicates. Never auto-delete.
 
-### 7.3. So version và digest
+### 7.3. Comparing Versions and Digests
 
 ```sql
 SELECT
@@ -245,9 +245,9 @@ ORDER BY s.entity_id
 LIMIT 100;
 ```
 
-Digest phải được tạo cùng thuật toán, version canonicalization và field scope. Nếu khác schema hoặc data contract, so digest raw có thể tạo false positive.
+Digests must share identical algorithms, canonicalization versions, and field scopes. Differing schemas or contracts create false positives under raw digest comparison.
 
-### 7.4. Kiểm tra duplicate theo business key
+### 7.4. Checking Duplicates by Business Key
 
 ```sql
 SELECT
@@ -261,9 +261,9 @@ ORDER BY record_count DESC
 LIMIT 100;
 ```
 
-Một duplicate key có thể là lỗi, nhưng cũng cần hiểu semantics: có hệ thống lưu nhiều attempt cho cùng intent, trong khi chỉ được có một successful capture. Phải đối chiếu bảng ledger/provider và business contract.
+Duplicate keys may be bugs, yet check semantics: systems can store multiple attempts per intent while allowing only one successful capture. Cross-check ledgers, providers, and business contracts.
 
-### 7.5. Kiểm tra quan hệ orphan
+### 7.5. Checking Orphaned Relationships
 
 ```sql
 SELECT
@@ -278,9 +278,9 @@ ORDER BY orphan_rows DESC
 LIMIT 100;
 ```
 
-Query chỉ có ý nghĩa nếu cùng tenant/scope và cùng consistency point, và quan hệ thực sự yêu cầu parent tồn tại. Soft-delete, archival hoặc partition scope có thể làm kết quả cần diễn giải khác.
+Valid only within matching tenant/scope and consistency points where the relationship strictly mandates a parent. Soft-deletes, archival, or partitioning can alter interpretation.
 
-### 7.6. Tóm tắt count và aggregate như tín hiệu sàng lọc
+### 7.6. Summarizing Counts and Aggregates as Screening Signals
 
 ```sql
 SELECT
@@ -294,106 +294,106 @@ GROUP BY tenant_id
 ORDER BY tenant_id;
 ```
 
-Aggregate giúp phát hiện bất thường nhanh, nhưng tổng giống nhau không chứng minh từng entity đúng. SUM có thể bỏ qua NULL; tiền cần đơn vị, currency, trạng thái và cutoff rõ ràng. Với bảng lớn, dùng partition/bucket và kế hoạch truy vấn được duyệt.
+Aggregates surface anomalies fast, yet matching totals never prove individual entities match. `SUM` skips NULLs; money needs explicit units, currencies, statuses, and cutoffs. Use partitions/buckets and approved query plans on large tables.
 
-## 8. Thiết kế digest và kiểm tra theo bucket
+## 8. Designing Bucketed Digest Checks
 
-### 8.1. Tại sao chia bucket?
+### 8.1. Why Bucket?
 
-Với hàng tỷ entity, so từng row hoặc xuất toàn bộ key có thể quá tốn kém và lộ dữ liệu. Chia theo tenant, partition, key range hoặc hash bucket giúp xác định vùng mismatch để điều tra sâu.
+Across billions of entities, row-by-row comparisons or exporting every key is costly and exposes data. Splitting by tenant, partition, key range, or hash bucket pinpoints mismatched regions for deep dives.
 
-Một quy trình: chọn khóa phân vùng ổn định và cùng quy tắc hai phía; chốt consistency point và schema/data contract; tính row count, key range, version watermark và digest theo bucket; so bucket summary; mở rộng key-level comparison trong phạm vi nhỏ; so field-level và business invariant cho mismatch; lưu thuật toán, version, timestamp và coverage.
+Workflow: select a stable partitioning key using identical rules on both sides; lock consistency points and schema/data contracts; compute row counts, key bounds, version watermarks, and bucket digests; compare bucket summaries; expand key-level checks inside small scopes; compare fields and business invariants for mismatches; and log algorithms, versions, timestamps, and coverage.
 
-### 8.2. Digest phải có canonicalization
+### 8.2. Digests Require Canonicalization
 
-Ví dụ quy tắc digest cho một order có thể gồm tenant_id, order_id, entity_version, currency, amount_minor_units, order_status và deleted_at. Trước khi hash, chuẩn hóa thứ tự field, encoding UTF-8, NULL marker, decimal representation, timezone và JSON serialization. Không hash các trường volatile như last_seen_at nếu data contract cho phép khác nhau.
+For example, an order digest includes `tenant_id`, `order_id`, `entity_version`, `currency`, `amount_minor_units`, `order_status`, and `deleted_at`. Before hashing, normalize field order, UTF-8 encoding, NULL markers, decimal formatting, timezones, and JSON serialization. Exclude volatile fields like `last_seen_at` if contracts permit divergence.
 
-### 8.3. Collision và false positive
+### 8.3. Collisions and False Positives
 
-Hash ngắn, serialization không ổn định hoặc field scope sai có thể che mismatch hoặc tạo mismatch giả. Dùng thuật toán phù hợp, quản lý version canonicalization, và coi digest là **bằng chứng sàng lọc**. Với record trọng yếu, so field-level/ledger/invariant thay vì chỉ dựa vào hash.
+Short hashes, unstable serialization, or wrong field scopes can mask discrepancies or create false mismatches. Pick sound algorithms, version canonicalization rules, and treat digests as **screening evidence**. For critical records, verify fields, ledgers, and invariants directly.
 
-## 9. Đối soát giao dịch đã ACK và trạng thái không chắc chắn
+## 9. Reconciling ACKed Transactions and Uncertain States
 
-### 9.1. Bốn nhóm giao dịch
+### 9.1. Four Transaction Groups
 
-| Nhóm | Mô tả | Xử lý |
+| Group | Description | Handling |
 |---|---|---|
-| **Confirmed committed** | Có bằng chứng commit/ledger/provider | Phải hiện diện hoặc có phương án phục hồi được duyệt |
-| **Confirmed failed before commit** | Có bằng chứng request bị từ chối/rollback | Không replay như giao dịch thành công |
-| **Uncertain** | Client timeout/reset, thiếu response hoặc audit không đầy đủ | Đối chiếu transaction/idempotency/provider trước retry |
-| **Reconstructed** | Tái tạo từ event/ledger/đối tác | Kiểm tra thứ tự, idempotency và side effects |
+| **Confirmed committed** | Evidence from commits/ledgers/providers | Must exist or follow approved recovery plan |
+| **Confirmed failed before commit** | Evidence request rejected/rolled back | Do not replay as successful |
+| **Uncertain** | Client timeout/reset, missing response, or incomplete audit | Reconcile transaction/idempotency/provider before retrying |
+| **Reconstructed** | Rebuilt from events/ledgers/partners | Check ordering, idempotency, and side effects |
 
-Client timeout không chứng minh transaction thất bại. Server trả 500 sau commit cũng không chứng minh transaction rollback. Cần **transaction reference và source evidence**.
+Client timeouts do not prove failure. Server 500s post-commit do not prove rollback. Always check **transaction references and source evidence**.
 
-### 9.2. Idempotency và deduplication
+### 9.2. Idempotency and Deduplication
 
-Idempotency key cần gắn với một ý định nghiệp vụ ổn định; scope key theo tenant/client/operation như contract quy định; lưu trạng thái và kết quả xử lý đủ lâu qua cửa sổ retry; consumer phải xử lý event trùng theo semantics; không tái sử dụng key cho hai ý định khác nhau; kiểm tra side effect ở payment/provider trước khi replay.
+Idempotency keys must bind to stable business intents; scope by tenant/client/operation per contract; retain states and outcomes past retry windows; handle duplicate events properly in consumers; never reuse keys across distinct intents; and inspect external provider side effects before replaying.
 
-Deduplication sai cũng có thể làm mất giao dịch hợp lệ nếu hai yêu cầu khác nhau dùng chung key. Chỉ merge theo key khi quy tắc business identity đã được định nghĩa.
+Bad deduplication can also drop valid transactions if distinct requests share a key. Merge by key only when business identity rules are clear.
 
-### 9.3. Reconciliation của external side effects
+### 9.3. Reconciling External Side Effects
 
-Database không thể tự rollback payment capture, email, shipment, object upload, webhook hoặc quyền đã cấp. Với mỗi loại, xác định ID giao dịch ở hệ ngoài; đối chiếu trạng thái hiện tại và lịch sử; xác định action nào đã xảy ra, action nào pending; chọn replay, reversal, compensation hoặc no-op; xin phê duyệt từ owner nghiệp vụ; ghi audit và đối chiếu lại sau thao tác.
+Databases cannot roll back payment captures, emails, shipments, file uploads, webhooks, or granted entitlements. For each type, locate external transaction IDs; compare current and historical states; identify which actions occurred vs. remain pending; choose replay, reversal, compensation, or no-op; secure business owner approval; and audit plus re-reconcile afterward.
 
-Không tạo một script “replay tất cả” cho mọi side effect.
+Never build one "replay everything" script for all side effects.
 
-## 10. Reconciliation sau restore khi có CDC, queue và replica
+## 10. Post-Restore Reconciliation with CDC, Queues, and Replicas
 
-### 10.1. Consumer checkpoint không chứng minh completeness
+### 10.1. Consumer Checkpoints Do Not Prove Completeness
 
-Một queue có thể hết backlog nhưng một event đã bị skip hoặc dead-letter. Một checkpoint tiến qua event không có nghĩa sink apply thành công. Cần kiểm tra event ID/sequence và source transaction; partition offsets, consumer checkpoint; DLQ/retry logs và schema errors; sink apply result và entity version; ordering và duplicate; snapshot initial load và watermark; freshness SLO và user-facing read path.
+A drained queue may still contain skipped or dead-lettered events. An advancing checkpoint does not guarantee sink application succeeded. Inspect event IDs/sequences and source transactions; partition offsets and consumer checkpoints; DLQs/retry logs and schema errors; sink apply results and entity versions; ordering and duplicates; initial load snapshots and watermarks; and freshness SLOs plus user read paths.
 
-### 10.2. So source, outbox và sink
+### 10.2. Comparing Source, Outbox, and Sink
 
-Nếu outbox trong database và event broker được dùng để phát sự kiện, đối chiếu giao dịch DB nào cần event; outbox row có tồn tại và trạng thái publish; event ID có trong broker hoặc archive; consumer có apply thành công; sink có đúng entity version; retry có tạo duplicate side effect không.
+When using DB outboxes and event brokers, verify which DB transactions required events; whether outbox rows exist and their publish state; whether event IDs sit in brokers/archives; whether consumers applied them cleanly; whether sinks hold the right entity versions; and whether retries caused duplicate side effects.
 
-Một sự kiện đã publish nhưng database restore về trước commit có thể gây tình huống sink có event mà source DB không có. Cần quyết định nguồn chuẩn và replay/compensation theo contract.
+Events published before the DB restored to an earlier point create sinks holding events absent from the source DB. Designate the system of record and replay/compensate per contract.
 
-### 10.3. Replica và read model
+### 10.3. Replicas and Read Models
 
-Đối với physical replica, xác minh timeline/LSN và replay point trước khi so snapshot. Với logical replication, xác minh publication/filter/schema mapping. Với search/cache/warehouse, có thể cần rebuild projection từ source chuẩn sau khi giữ được version/cutoff. **Lag bằng 0 không thay thế key-set và invariant reconciliation**.
+For physical replicas, verify timelines/LSNs and replay points before snapshot checks. For logical replication, check publications, filters, and schema mappings. For search/caches/warehouses, rebuild projections from the system of record with clear watermarks if needed. **Zero lag never replaces key-set and invariant reconciliation.**
 
-## 11. Chọn chiến lược repair: khôi phục đúng mà không phá phần lành
+## 11. Selecting Repair Strategies: Fixing Right Without Harming Clean Data
 
-### 11.1. Bốn hướng xử lý
+### 11.1. Four Approaches
 
-| Hướng | Khi phù hợp | Cổng an toàn |
+| Approach | Fits When | Safety Gates |
 |---|---|---|
-| **No-op / monitor** | Khác biệt giải thích được theo eventual consistency/data contract | Có consistency point và owner xác nhận |
-| **Replay/rebuild** | Có source event đầy đủ, thứ tự và idempotency | Dry-run, checkpoint, giới hạn batch, duplicate guard |
-| **Selective repair** | Biết chính xác key/field sai và nguồn chuẩn | Allowlist, version precondition, audit, dry-run diff |
-| **Restore lại** | Nguồn/target hiện tại không đáng tin hoặc corruption rộng | Recovery point mới, backup chain, RPO approval, isolation |
+| **No-op / monitor** | Differences explained by eventual consistency / data contracts | Clear consistency point and owner confirmation |
+| **Replay / rebuild** | Complete source events, ordering, and idempotency exist | Dry-runs, checkpoints, batch limits, duplicate guards |
+| **Selective repair** | Exact bad keys/fields and authoritative source known | Allowlists, version preconditions, audits, dry-run diffs |
+| **Re-restore** | Current source/target untrustworthy or pervasive corruption | New recovery point, backup chain, RPO approval, isolation |
 
-Không chọn repair theo số dòng mismatch đơn thuần. Một mismatch trong ledger có thể nghiêm trọng hơn hàng triệu row của một cache có thể rebuild.
+Never choose repair methods purely by mismatched row counts. One mismatch in a ledger outweighs millions of rebuildable cache rows.
 
-### 11.2. Quy trình selective repair
+### 11.2. Selective Repair Workflow
 
-1. Định nghĩa tập affected IDs, tenant, field và version.
-2. Xác định authoritative value và evidence source.
-3. Tạo allowlist bất biến có owner phê duyệt.
-4. Kiểm tra precondition: row hiện tại vẫn là version đã phân loại, không có update mới.
-5. Tạo dry-run diff: before/after, số dòng, side effects.
-6. Thử trên recovery clone/staging có dữ liệu phù hợp.
-7. Phê duyệt thực thi và giới hạn concurrency/batch.
-8. Lưu audit, actor, timestamp, request/transaction ID.
-9. Chạy lại key/version/invariant checks.
-10. Kiểm tra phần không nằm trong allowlist không bị thay đổi.
+1. Define affected IDs, tenants, fields, and versions.
+2. Identify authoritative values and evidence sources.
+3. Freeze an immutable owner-approved allowlist.
+4. Check preconditions: current rows still match classified versions without newer updates.
+5. Generate dry-run diffs: before/after, row counts, side effects.
+6. Test on a recovery clone/staging copy with matching data.
+7. Approve execution and cap concurrency/batches.
+8. Log audits, actors, timestamps, and request/transaction IDs.
+9. Re-run key/version/invariant checks.
+10. Verify records outside the allowlist stayed untouched.
 
-Nếu precondition không còn đúng, **dừng và phân loại lại**, không ép update.
+If preconditions fail, **halt and reclassify**—never force updates.
 
-### 11.3. Vì sao không dùng UPDATE hàng loạt theo một điều kiện rộng?
+### 11.3. Why Avoid Broad `UPDATE` Predicates?
 
-Một điều kiện như status = 'PENDING' có thể bắt cả các giao dịch hợp lệ mới phát sinh sau recovery. Một bảng đang nhận ghi có thể thay đổi giữa lúc scan và repair. Cần version guard, transaction boundary, scope tenant và phương pháp concurrency được chủ dữ liệu duyệt.
+Predicates like `status = 'PENDING'` can catch valid transactions created post-recovery. Live tables mutate between scans and updates. Enforce version guards, transaction boundaries, tenant scopes, and data-owner-approved concurrency controls.
 
-### 11.4. Khi nào rebuild projection an toàn hơn sửa từng row?
+### 11.4. When Is Rebuilding Projections Safer Than Row Fixes?
 
-Nếu source transaction/ledger đúng, search index hoặc materialized view có thể được rebuild từ source chuẩn với watermark rõ. Nhưng phải xét tải nguồn, event ordering, duplicate, side effects và thời gian stale. Rebuild projection **không được gửi lại thanh toán hoặc email** nếu consumer có side effect ngoài DB.
+When source transactions/ledgers are accurate, search indexes or materialized views can rebuild cleanly with clear watermarks. Weigh source load, event ordering, duplicates, side effects, and staleness windows. Rebuilding projections **must never resend payments or emails** if consumers trigger external side effects.
 
-## 12. PostgreSQL: quan sát integrity và constraints
+## 12. PostgreSQL: Read-Only Integrity and Constraint Checks
 
-Các truy vấn ví dụ dưới đây chỉ đọc catalog hoặc dữ liệu trong môi trường được cấp quyền. Phiên bản, quyền và schema thực tế có thể khác. Query trên bảng lớn cần scope, index và tài nguyên phù hợp; không scan production quá tải.
+Sample queries read catalogs or authorized snapshots only. Versions, roles, and schemas vary. Scope queries on large tables with indexes and resource caps—never scan overloaded production primaries.
 
-### 12.1. Kiểm tra constraint validation state
+### 12.1. Checking Constraint Validation State
 
 ```sql
 SELECT
@@ -405,9 +405,9 @@ WHERE conrelid = to_regclass(:qualified_table)
 ORDER BY conname;
 ```
 
-convalidated=false cần được DBA diễn giải theo loại constraint và cách thêm; không tự kết luận dữ liệu mới không được kiểm tra hoặc constraint không có tác dụng.
+DBAs must interpret `convalidated=false` by constraint type and creation method; never assume new writes go unchecked or that the constraint is inactive.
 
-### 12.2. Kiểm tra index validity
+### 12.2. Checking Index Validity
 
 ```sql
 SELECT
@@ -419,9 +419,9 @@ WHERE indrelid = to_regclass(:qualified_table)
 ORDER BY index_name;
 ```
 
-Index invalid có thể ảnh hưởng query plan và uniqueness enforcement theo trạng thái cụ thể. Không tự drop/rebuild khi chưa kiểm tra phụ thuộc và write impact.
+Invalid indexes affect query plans and uniqueness depending on state. Never drop/rebuild without checking dependencies and write impact.
 
-### 12.3. Kiểm tra duplicate theo khóa
+### 12.3. Checking Key Duplicates
 
 ```sql
 SELECT
@@ -435,9 +435,9 @@ ORDER BY duplicate_count DESC
 LIMIT 100;
 ```
 
-Truy vấn giả định business key phải unique theo data contract. Nếu bảng lưu lịch sử/version hoặc multiple attempts thì duplicate theo cột đó có thể hợp lệ.
+Assumes business keys must be unique per data contract. If tables store version histories or multi-attempts, duplicate column values may be expected.
 
-### 12.4. Kiểm tra orphan theo quan hệ
+### 12.4. Checking Relational Orphans
 
 ```sql
 SELECT
@@ -452,9 +452,9 @@ ORDER BY orphan_count DESC
 LIMIT 100;
 ```
 
-Cần xét soft-delete, archival, partition scope và tenant key. Quan hệ đúng có thể cần join cả tenant_id, không chỉ ID đơn lẻ.
+Account for soft-deletes, archival, partition scope, and tenant keys. Proper joins often require `tenant_id`, not IDs alone.
 
-### 12.5. Đếm theo bucket có scope
+### 12.5. Scoped Bucket Counts
 
 ```sql
 SELECT
@@ -469,88 +469,88 @@ GROUP BY tenant_id, date_trunc('day', created_at)
 ORDER BY tenant_id, day_bucket;
 ```
 
-Đây là tín hiệu sàng lọc; currency, status, timezone và cutoff cần đưa vào contract. Không so tổng tiền của các currency khác nhau hoặc bỏ qua refund/cancelled state.
+This is a screening signal; incorporate currencies, statuses, timezones, and cutoffs per contract. Never sum across differing currencies or ignore refunds/cancellations.
 
-## 13. Xác định phạm vi và mức tin cậy sau reconciliation
+## 13. Defining Scope and Confidence Post-Reconciliation
 
-### 13.1. Bản đồ coverage
+### 13.1. Coverage Map
 
-Ghi theo chiều tenant/customer segment; database/schema/table/partition; khoảng thời gian và recovery point; loại transaction/event; replica/region/consumer; object/file/version; business invariant; nguồn evidence và độ mới telemetry.
+Document by tenant/customer segment; database/schema/table/partition; time window and recovery point; transaction/event type; replica/region/consumer; object/file/version; business invariant; and evidence source plus telemetry freshness.
 
-Một báo cáo “đã scan 98%” cần nói rõ 98% của mẫu số nào và 2% chưa kiểm tra nằm ở đâu.
+Reporting "scanned 98%" must state 98% of what denominator and where the unchecked 2% lies.
 
-### 13.2. Confidence level
+### 13.2. Confidence Levels
 
-| Mức | Tiêu chí minh họa |
+| Level | Illustrative Criteria |
 |---|---|
-| **High** | Source of truth rõ, consistency point tương đương, key/version coverage đầy đủ, invariant độc lập đạt |
-| **Medium** | Phạm vi chính đã so, nhưng còn consumer hoặc dữ liệu phụ chưa đủ chứng cứ |
-| **Low** | Nguồn chuẩn chưa rõ, snapshot lệch, audit thiếu hoặc telemetry stale |
-| **Unknown** | Không có cơ sở đủ tin cậy để kết luận |
+| **High** | Clear system of record, matching consistency point, full key/version coverage, independent invariants pass |
+| **Medium** | Core scope checked, yet secondary consumers or datasets lack full evidence |
+| **Low** | Unclear system of record, skewed snapshots, missing audits, or stale telemetry |
+| **Unknown** | No reliable basis to conclude |
 
-Mức tin cậy áp dụng theo **phạm vi**, không nhất thiết toàn incident có một giá trị duy nhất. Có thể confidence high cho order DB nhưng low cho external payment settlement.
+Confidence applies **per scope**, not necessarily one rating for the whole incident. You can have high confidence for the order DB alongside low confidence for external payment settlements.
 
-### 13.3. Không che unknown bằng tỷ lệ trung bình
+### 13.3. Never Mask Unknowns with Averages
 
-Nếu 99,9% record khớp nhưng 0,1% còn lại là payment high-value, kết luận tổng thể không thể chỉ nói “99,9% OK”. Báo cáo cần phân tầng theo **mức trọng yếu và hậu quả**, ngoài số lượng.
+If 99.9% of records match while the remaining 0.1% are high-value payments, overall conclusions cannot simply say "99.9% OK." Stratify reports by **materiality and consequence**, alongside counts.
 
-## 14. Incident Command trong giai đoạn đối soát
+## 14. Incident Command During Reconciliation
 
-### 14.1. Phân vai
+### 14.1. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Severity, phạm vi, ưu tiên, nhịp cập nhật, quyết định chuyển recovery gates |
-| **Recovery/DBA Lead** | Recovery point, backup lineage, database state, snapshot và technical validation |
-| **Data Reconciliation Lead** | Source of truth, key/version/digest, mismatch classification, coverage |
-| **Business/Data Owner** | Invariants, nguồn nghiệp vụ, conflict resolution và chấp thuận sửa |
-| **Application/Integration Owner** | Idempotency, outbox/CDC, queue, cache, downstream side effects |
-| **Security/Privacy Owner** | Tenant isolation, access, sensitive data, audit và disclosure |
-| **Impact/Observability Lead** | SLI, sample coverage, telemetry freshness, user journey |
-| **Communications/Scribe** | Decision log, known/unknown, stakeholder update và handoff |
+| **Incident Commander (IC)** | Severity, scope, priorities, cadence, recovery gate transitions |
+| **Recovery / DBA Lead** | Recovery points, backup lineage, DB states, snapshots, technical validation |
+| **Data Reconciliation Lead** | System of record, keys/versions/digests, mismatch classification, coverage |
+| **Business / Data Owner** | Invariants, business sources, conflict rules, repair approvals |
+| **Application / Integration Owner** | Idempotency, outboxes/CDC, queues, caches, downstream side effects |
+| **Security / Privacy Owner** | Tenant isolation, access, sensitive data, audits, disclosures |
+| **Impact / Observability Lead** | SLIs, sample coverage, telemetry freshness, user journeys |
+| **Communications / Scribe** | Decision log, knowns/unknowns, stakeholder updates, handoffs |
 
-Đội nhỏ có thể kiêm nhiệm, nhưng người đề xuất repair, người phê duyệt và người xác minh nên được truy vết riêng cho dữ liệu trọng yếu.
+Small teams combine roles, yet proposers, approvers, and verifiers for repairs on critical data should remain traceably distinct.
 
-### 14.2. Quyết định trong bridge
+### 14.2. Bridge Decisions
 
-IC cần biết phạm vi nào đã xác minh và phạm vi nào chưa; mismatch có phải expected lag hay data correctness issue; có giao dịch đã ACK, payment hoặc side effect không; repair/replay có làm thay đổi nguồn chuẩn hoặc phát sinh duplicate; ai phê duyệt và ai có quyền thực hiện; tiêu chí dừng, rollback repair và kiểm tra sau thao tác; thông điệp hiện tại và mốc cập nhật tiếp.
+The IC needs visibility into verified vs. unverified scope; whether mismatches reflect expected lag or correctness defects; whether ACKed transactions, payments, or side effects are involved; whether repairs/replays alter sources or risk duplicates; who approves and who holds execution access; stop/rollback/post-check criteria; and current comms plus next review time.
 
-Không để các nhóm chạy nhiều script repair song song trên cùng dữ liệu mà không có một reconciliation owner.
+Never let teams run parallel repair scripts on the same dataset without a single reconciliation owner.
 
-## 15. Truyền thông khi chưa thể khẳng định dữ liệu đã đúng
+## 15. Communicating When Data Accuracy Is Not Yet Confirmed
 
-### 15.1. Cách nói dựa trên bằng chứng
+### 15.1. Evidence-Based Phrasing
 
-| Không nên nói | Nên nói |
+| Avoid Saying | Say Instead |
 |---|---|
-| “Restore xong nên dữ liệu an toàn” | “Database đã restore; đối soát key/version và giao dịch đã ACK đang tiếp tục” |
-| “COUNT hai bảng bằng nhau nên đủ” | “Số lượng khớp; đang kiểm tra tập key, giá trị và bất biến nghiệp vụ” |
-| “Không còn lag nên CDC đúng” | “Checkpoint đạt watermark; đang kiểm tra event bị skip, duplicate và sink state” |
-| “Không thấy mismatch nghĩa là không có lỗi” | “Trong phạm vi đã kiểm tra chưa thấy mismatch; phần chưa có coverage được liệt kê riêng” |
-| “Đã repair 100%” | “Tập ID đã được phê duyệt và sửa đã qua kiểm tra; phạm vi còn lại đang được theo dõi” |
-| “Payment provider khớp nên ledger đúng” | “Provider status đã đối chiếu; ledger và nghiệp vụ nội bộ đang được xác nhận theo contract” |
+| "Restore done so data is safe" | "Database restored; key/version and ACKed-transaction reconciliation continues" |
+| "Two tables have matching COUNTs so we're good" | "Counts match; checking key sets, values, and business invariants" |
+| "Zero lag so CDC is accurate" | "Checkpoints hit watermark; inspecting skipped events, duplicates, and sink state" |
+| "Saw no mismatches so zero errors" | "No mismatches in checked scope; uncovered portions listed separately" |
+| "100% repaired" | "Approved ID set repaired and verified; remaining scope under monitoring" |
+| "Payment provider matches so ledger is right" | "Provider status reconciled; internal ledger and business records confirming per contract" |
 
-### 15.2. Mẫu cập nhật nội bộ
+### 15.2. Internal Update Template
 
-> **15:10 ICT — INC-DATA-RECON-EXAMPLE — Đang xác minh sau restore**
+> **15:10 ICT — INC-DATA-RECON-EXAMPLE — Post-Restore Validation in Progress**
 >
-> **Đã xác nhận:** Recovery target đã qua technical validation. Snapshot source và target được chốt ở cùng consistency point tới 14:50 ICT. Key-set comparison của order trong các tenant ưu tiên đã hoàn tất.
+> **Confirmed:** Recovery target passed technical validation. Source and target snapshots locked at matching consistency point up to 14:50 ICT. Priority-tenant order key-set comparison complete.
 >
-> **Kết quả:** Có 12 order missing ở target, 3 entity version mismatch và 2 payment intent cần đối chiếu provider. Chưa có kết luận về toàn bộ dữ liệu ngoài phạm vi này.
+> **Findings:** 12 missing orders on target, 3 entity version mismatches, and 2 payment intents needing provider reconciliation. No conclusion yet on data outside this scope.
 >
-> **Hành động:** Data owner xác minh nguồn chuẩn và allowlist repair; application owner kiểm tra retry/idempotency; integration owner đối chiếu outbox/consumer; IC giữ cổng mở rộng traffic.
+> **Actions:** Data owner verifying authoritative values and repair allowlist; app owner checking retries/idempotency; integration owner reconciling outbox/consumers; IC holding traffic expansion gate.
 >
-> **Mức tin cậy:** Medium cho order set đã kiểm tra; Low cho settlement và object storage đang chờ bằng chứng.
+> **Confidence:** Medium for checked order set; Low for settlements and object storage awaiting evidence.
 >
-> **Cập nhật tiếp:** Sau selective repair dry-run, business invariant validation và kiểm tra phần không nằm trong allowlist.
+> **Next update:** Post selective-repair dry-run, business invariant checks, and out-of-allowlist audit.
 
-Thông báo khách hàng cần nêu rõ chức năng/dữ liệu nào còn đang xác minh, hướng dẫn đã được nghiệp vụ duyệt và thời điểm cập nhật tiếp. Không đưa dữ liệu cá nhân, transaction IDs hoặc mismatch details nhạy cảm ra kênh rộng.
+Customer notices must clarify which features/data remain under verification, business-approved user guidance, and next update time. Never post PII, raw transaction IDs, or sensitive mismatch details in broad channels.
 
-## 16. Hồ sơ reconciliation và runbook
+## 16. Reconciliation Records and Runbooks
 
-### 16.1. YAML incident record minh họa
+### 16.1. Illustrative Incident Record YAML
 
-Đây là mẫu học tập, không phải schema production:
+Learning template—not a production schema:
 
 ```yaml
 incident_id: INC-DATA-RECON-EXAMPLE
@@ -565,12 +565,12 @@ recovery:
   restore_technical_validation: pass
 
 scope:
-  tenants_in_scope: "Tenant nhóm ưu tiên"
+  tenants_in_scope: "Priority tenant group"
   tables_and_partitions: "Orders, order_lines, payments"
   time_window: "14:00-15:00 ICT"
-  total_expected_entities: "Được định nghĩa theo snapshot manifest"
-  compared_entities: "Đang đo"
-  coverage: "Chưa kết luận toàn hệ thống"
+  total_expected_entities: "Defined per snapshot manifest"
+  compared_entities: "Measuring"
+  coverage: "System-wide scope not yet concluded"
 
 reconciliation:
   method: key_set_version_digest_invariants
@@ -579,7 +579,7 @@ reconciliation:
   extra_count: unknown
   duplicate_count: unknown
   value_mismatch_count: 3
-  unknown_count: "Đang phân loại"
+  unknown_count: "Classifying"
   external_side_effects: under_review
   confidence_by_domain:
     orders: medium
@@ -610,9 +610,9 @@ recovery_gates:
   user_journeys_pass: pending
 ```
 
-Dùng unknown/pending khi thiếu bằng chứng, không thay bằng 0 hoặc false. Hồ sơ thật cần timestamp có timezone, evidence IDs, quyền truy cập, người phê duyệt và phạm vi chính xác.
+Use `unknown`/`pending` whenever evidence is absent rather than `0` or `false`. Real records need timezone-aware timestamps, evidence IDs, access controls, approvers, and exact scope.
 
-### 16.2. Mã giả đối soát và repair gate
+### 16.2. Reconciliation and Repair-Gate Pseudocode
 
 ```text
 scope = define_tenants_tables_partitions_and_time_window()
@@ -641,90 +641,90 @@ record_coverage_confidence_unknowns_and_residual_owners()
 open_traffic_only_after_required_recovery_gates_pass()
 ```
 
-Mã giả không chạy SQL/DML, không tự phê duyệt và không thay thế data repair runbook.
+This pseudocode runs no SQL/DML, grants no approvals, and never replaces data-repair runbooks.
 
-## 17. Cổng xác nhận tính toàn vẹn sau khôi phục
+## 17. Post-Recovery Integrity Verification Gates
 
-### 17.1. Recovery gates
+### 17.1. Recovery Gates
 
-| Cổng | Bằng chứng tối thiểu | Không đủ |
+| Gate | Minimum Evidence | Insufficient |
 |---|---|---|
-| **G1 — Source/point** | Source of truth, recovery point, snapshot consistency và scope rõ | Chỉ có một backup ID |
-| **G2 — Completeness** | Key-set/transaction/event coverage và missing/extra đã phân loại | COUNT bằng nhau |
-| **G3 — Accuracy** | Version, field/digest và canonicalization được kiểm tra | Hash không cùng quy tắc |
-| **G4 — Business invariants** | Ledger, balance, order, inventory, tenant và relationship rules đạt | Database process healthy |
-| **G5 — Uniqueness/ordering** | Duplicate, idempotency, sequence và event order được xác minh | Queue backlog bằng 0 |
-| **G6 — Cross-system** | Payment, object, outbox/CDC, search/cache/partner được đối soát theo contract | Một DB duy nhất khớp |
-| **G7 — Repair safety** | Allowlist, version guard, approval, audit, dry-run và post-check | Script chạy exit code 0 |
-| **G8 — User outcome** | Hành trình đọc/ghi đúng, freshness và quyền truy cập phù hợp | API trả 200 |
-| **G9 — Coverage/handoff** | Unknown/residual có owner, deadline, confidence và trigger | Phần chưa kiểm tra bị bỏ qua |
+| **G1 — Source / point** | Clear system of record, recovery point, snapshot consistency, and scope | Only a backup ID |
+| **G2 — Completeness** | Key-set/transaction/event coverage and missing/extra classified | Matching `COUNT`s |
+| **G3 — Accuracy** | Versions, fields/digests, and canonicalization checked | Hashes with mismatched rules |
+| **G4 — Business invariants** | Ledgers, balances, orders, inventory, tenants, and relationships pass | Healthy DB process |
+| **G5 — Uniqueness / ordering** | Duplicates, idempotency, sequences, and event ordering verified | Queue backlog at 0 |
+| **G6 — Cross-system** | Payments, objects, outboxes/CDC, search/caches/partners reconciled per contract | Single DB matching |
+| **G7 — Repair safety** | Allowlists, version guards, approvals, audits, dry-runs, post-checks | Script exited with code 0 |
+| **G8 — User outcomes** | Read/write journeys accurate, fresh, and properly authorized | API returns 200 |
+| **G9 — Coverage / handoff** | Unknowns/residuals have owners, deadlines, confidence levels, and triggers | Unchecked areas ignored |
 
-### 17.2. Hạ mức và đóng incident
+### 17.2. Downgrading and Closing Incidents
 
-- Giữ incident ở trạng thái điều tra/mitigation khi còn mismatch trọng yếu, uncertain commit hoặc source of truth chưa rõ.
-- Có thể chuyển monitoring khi các hành trình ưu tiên đã đúng và phần tồn dư có owner, trigger tái escalation và chấp thuận theo policy.
-- Chỉ tuyên bố resolved khi các recovery gates bắt buộc đạt hoặc residual risk được chấp thuận chính thức.
-- Giữ peak severity và lịch sử tác động theo policy.
-- Ghi rõ coverage và confidence theo miền, không chỉ một kết luận toàn cục.
+- Keep investigating/mitigating while material mismatches, uncertain commits, or unclear systems of record remain.
+- Transition to monitoring once priority journeys are right and residuals have owners, re-escalation triggers, and policy sign-off.
+- Mark resolved only when mandatory recovery gates pass or residual risks are formally accepted.
+- Retain peak severity and impact history per policy.
+- State coverage and confidence per domain rather than one blanket global claim.
 
-### 17.3. Trigger tái escalation
+### 17.3. Re-Escalation Triggers
 
-Mismatch mới xuất hiện khi consumer bắt kịp; duplicate payment/order hoặc side effect; business invariant sai sau repair; CDC/DLQ phát hiện event bị skip; object metadata/hash không khớp; writer cũ hoặc nhánh dữ liệu khác vẫn phát sinh update; version precondition fail trong repair; telemetry hoặc snapshot không còn so sánh được; phát hiện dữ liệu ngoài phạm vi ban đầu.
+New mismatches surface as consumers catch up; duplicate payments/orders or side effects; post-repair invariant failures; CDC/DLQ reveals skipped events; object metadata/hash mismatches; old writers or alternate branches keep updating; version preconditions fail during repair; telemetry or snapshots lose comparability; or data issues surface outside initial scope.
 
-## 18. Diễn tập và postmortem không đổ lỗi
+## 18. Drills and Blameless Postmortems
 
-### 18.1. Sáu bài tabletop
+### 18.1. Six Tabletop Drills
 
-**Bài tập A — COUNT bằng nhau nhưng key-set khác.** Hai snapshot cùng 1 triệu dòng; một bên thiếu 100 ID và thừa 100 ID khác. Nhóm phải phát hiện bằng key-set comparison và báo cáo coverage.
+**Exercise A — Matching COUNTs Yet Differing Key Sets.** Two snapshots both show 1 million rows; one lacks 100 IDs and carries 100 extras. Detect via key-set checks and report coverage.
 
-**Bài tập B — Snapshot lệch thời điểm.** Primary snapshot mới hơn replica 5 phút trong khi writes tiếp tục. Nhóm xác định consistency point và phân loại kết quả not comparable thay vì corruption.
+**Exercise B — Time-Skewed Snapshots.** Primary snapshots 5 minutes newer than replica while writes continue. Establish consistency points and classify `not comparable` rather than corruption.
 
-**Bài tập C — Restore DB đúng nhưng payment provider đã capture.** Nhóm đối chiếu intent/reference/ledger, xử lý uncertain commit và tránh capture trùng.
+**Exercise C — DB Restored Yet Payment Provider Captured.** Reconcile intents/references/ledgers, resolve uncertain commits, and prevent double captures.
 
-**Bài tập D — CDC checkpoint tiến nhưng sink thiếu event.** Nhóm kiểm tra DLQ, skip policy, event IDs và entity version; đề xuất replay idempotent.
+**Exercise D — CDC Checkpoint Advances While Sink Misses Events.** Inspect DLQs, skip policies, event IDs, and entity versions; design idempotent replays.
 
-**Bài tập E — Selective repair gặp cập nhật mới.** Allowlist được duyệt nhưng row version đã thay đổi sau dry-run. Nhóm phải dừng, không ghi đè và xin phân loại lại.
+**Exercise E — Selective Repair Meets Newer Update.** Allowlist approved, yet a row version changed post-dry-run. Halt, avoid overwriting, and reclassify.
 
-**Bài tập F — Digest mismatch do canonicalization.** Hai hệ thống khác JSON ordering/decimal/timezone. Nhóm chứng minh mismatch giả, chuẩn hóa contract và giữ evidence.
+**Exercise F — Digest Mismatch from Canonicalization.** Two systems differ on JSON key order, decimal scale, or timezones. Prove false positive, align contracts, and retain evidence.
 
-### 18.2. Câu hỏi postmortem
+### 18.2. Postmortem Questions
 
-- Recovery point có được chọn trước thời điểm dữ liệu sai và có nguồn chuẩn rõ không?
-- Có consistency point tương đương cho từng hệ thống/partition không?
-- Vì sao chỉ COUNT/hash tổng được dùng thay key/version/invariant?
-- Business invariants có owner và phiên bản contract không?
-- Có coverage cho transaction ACK, event/DLQ, payment/object và tenant isolation?
-- Digest/canonicalization có được version hóa và kiểm thử?
-- Repair có allowlist, dry-run, version precondition, idempotency và audit?
-- Có cơ chế phát hiện duplicate external side effects?
-- Người dùng có bị thông báo “đã phục hồi” trước khi validation hoàn tất?
-- Phần unknown/residual có owner, hạn và trigger tái escalation?
-- Runbook có thể chạy trong môi trường cô lập với dữ liệu đại diện không?
-- Công cụ reconciliation có bảo vệ PII và giới hạn tải production không?
+- Was the recovery point picked prior to corruption with a clear system of record?
+- Were equivalent consistency points defined per system and partition?
+- Why were `COUNT`s or raw hashes used instead of keys, versions, and invariants?
+- Did business invariants have owners and versioned contracts?
+- Was coverage tracked across ACKed transactions, events/DLQs, payments/objects, and tenant isolation?
+- Were digests/canonicalization rules versioned and tested?
+- Did repairs enforce allowlists, dry-runs, version preconditions, idempotency, and audits?
+- Were duplicate external side effects detectable?
+- Were users told "recovered" before validation finished?
+- Did unknown/residual items receive owners, deadlines, and re-escalation triggers?
+- Could runbooks run in isolation on representative data?
+- Did reconciliation tools protect PII and cap production load?
 
-Hành động cải tiến cần có **owner, deadline và tiêu chí nghiệm thu**: data contract registry, invariant catalog, reconciliation automation, event audit coverage, idempotency tests, backup/PITR drills, cross-system snapshots, repair tooling có dry-run/version guard, dashboard coverage/confidence và tabletop định kỳ. Tập trung sửa điều kiện hệ thống và quy trình, không quy lỗi cho cá nhân.
+Action items need **owners, deadlines, and acceptance criteria**: data contract registries, invariant catalogs, reconciliation automation, event audit coverage, idempotency tests, backup/PITR drills, cross-system snapshots, dry-run/version-guarded repair tooling, coverage/confidence dashboards, and periodic tabletops. Focus on fixing systems and processes, never blaming individuals.
 
-## 19. Checklist đối soát và xác nhận tính toàn vẹn
+## 19. Reconciliation and Integrity Verification Checklist
 
-- [ ] Xác định **source of truth** theo từng miền/trường/sự kiện, không mặc định replica hoặc backup mới nhất.
-- [ ] Chốt **recovery point, consistency point, snapshot, timeline/watermark và timezone**.
-- [ ] Định nghĩa phạm vi **tenant, bảng, partition, thời gian, event và object**.
-- [ ] Xác minh data contract: schema, units, NULL/default, timezone, delete và transforms.
-- [ ] So **key sets** để tìm missing/extra/duplicate, không chỉ so COUNT.
-- [ ] So **entity version, transaction ID, event sequence và idempotency key**.
-- [ ] Dùng digest có **canonicalization/version/field scope** giống nhau.
-- [ ] Kiểm tra business invariants, foreign relationships, ledger/balance và tenant isolation.
-- [ ] Đối soát cross-system: payment, inventory, object store, outbox/CDC, queue, cache, search và partner.
-- [ ] Phân biệt **MATCH, MISSING, EXTRA, DUPLICATE, VALUE MISMATCH, VERSION MISMATCH, UNKNOWN**.
-- [ ] Ghi **coverage, confidence và telemetry freshness** theo miền.
-- [ ] Không gọi unknown là match; không gọi phần chưa kiểm tra là verified good.
-- [ ] Transaction đã ACK/uncertain được đối soát trước retry/replay.
-- [ ] Repair có source chuẩn, allowlist, version precondition, dry-run, idempotency, approval và audit.
-- [ ] Re-run validation sau repair và xác minh phần không nằm trong allowlist không đổi.
-- [ ] CDC/replica đã kiểm tra DLQ, skipped events, ordering, sink apply và freshness SLO.
-- [ ] External side effects có owner xử lý reversal/compensation/replay.
-- [ ] Recovery gates có người xác nhận; user journey và correctness được kiểm tra end-to-end.
-- [ ] Truyền thông nêu phạm vi đã xác minh và phần chưa biết, không khẳng định quá chứng cứ.
-- [ ] Residual work có owner/hạn/trigger; postmortem và tabletop tạo hành động cải tiến.
+- [ ] Identified **system of record** per domain/field/event—never defaulted to replicas or newest backups.
+- [ ] Locked **recovery point, consistency point, snapshots, timelines/watermarks, and timezones**.
+- [ ] Defined scope across **tenants, tables, partitions, windows, events, and objects**.
+- [ ] Verified data contracts: schemas, units, NULL/defaults, timezones, deletes, and transforms.
+- [ ] Compared **key sets** for missing/extra/duplicates rather than `COUNT` alone.
+- [ ] Compared **entity versions, transaction IDs, event sequences, and idempotency keys**.
+- [ ] Used digests with matching **canonicalization, versions, and field scopes**.
+- [ ] Checked business invariants, foreign relationships, ledgers/balances, and tenant isolation.
+- [ ] Reconciled cross-system: payments, inventory, object stores, outboxes/CDC, queues, caches, search, and partners.
+- [ ] Distinguished **MATCH, MISSING, EXTRA, DUPLICATE, VALUE MISMATCH, VERSION MISMATCH, UNKNOWN**.
+- [ ] Recorded **coverage, confidence, and telemetry freshness** per domain.
+- [ ] Never labeled unknown as match or unchecked records as verified good.
+- [ ] Reconciled ACKed/uncertain transactions before retrying or replaying.
+- [ ] Repairs use good sources, allowlists, version preconditions, dry-runs, idempotency, approvals, and audits.
+- [ ] Re-ran validation post-repair and confirmed out-of-allowlist data stayed untouched.
+- [ ] Checked CDC/replicas for DLQs, skipped events, ordering, sink applies, and freshness SLOs.
+- [ ] Assigned owners for external side-effect reversals, compensations, or replays.
+- [ ] Recovery gates verified by owners; user journeys and correctness tested end-to-end.
+- [ ] Communications state verified scope and unknowns without overclaiming beyond evidence.
+- [ ] Residual work has owners/deadlines/triggers; postmortems and tabletops yield owned improvements.
 
-**Ghi nhớ:** Đối soát sau khôi phục không phải là một phép đếm hoặc một checksum. Hãy chốt **nguồn chuẩn và điểm nhất quán**, so key/version/digest, kiểm tra bất biến nghiệp vụ và các hệ thống phụ thuộc, phân loại mọi mismatch cùng mức tin cậy, rồi repair có giới hạn và kiểm tra lại. Chỉ khi **dữ liệu đúng, đủ, không trùng ngoài contract và hành trình người dùng được xác minh**, đội mới có cơ sở tuyên bố tính toàn vẹn đã phục hồi.
+**Remember:** Post-recovery reconciliation is never one count or one checksum. Lock the **system of record and consistency point**, compare keys/versions/digests, check business invariants and dependent systems, classify every mismatch with confidence levels, and perform bounded repairs followed by re-verification. Only when **data is accurate, complete, free of out-of-contract duplicates, and user journeys pass** can the team declare integrity restored.

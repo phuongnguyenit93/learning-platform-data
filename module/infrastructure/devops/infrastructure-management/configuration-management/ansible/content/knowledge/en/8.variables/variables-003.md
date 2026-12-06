@@ -1,21 +1,21 @@
-# Truy cập biến lồng nhau bằng dấu chấm hoặc khóa trong Ansible
+# Accessing Nested Variables by Dot or Key Notation in Ansible
 
-Trong Ansible, biến không chỉ là một giá trị đơn như `app_port: 8080`. Khi cấu hình hạ tầng nhiều máy, bạn thường cần lưu **cấu trúc dữ liệu lồng nhau**: một ứng dụng có nhiều cổng, một máy có nhiều địa chỉ, một dịch vụ có các endpoint, hoặc kết quả một module có nhiều trường. Các biến này được khai báo bằng YAML, lấy từ inventory, playbook, role, facts, kết quả `register` hay nguồn dữ liệu động; sau đó được truy cập bằng biểu thức **Jinja2**.
+In Ansible, a variable is not always a single scalar value like `app_port: 8080`. When configuring multi-machine infrastructure, you frequently need to store **nested data structures**: an application with multiple ports, a host with multiple addresses, a service with endpoints, or a module result with multiple fields. These variables are declared in YAML—sourced from inventory, playbooks, roles, facts, `register` results, or dynamic data sources—and accessed via **Jinja2** expressions.
 
-Hai cách phổ biến nhất là **dấu chấm** (*dot notation*) và **ngoặc vuông với khóa** (*bracket/key notation*):
+The two most common syntaxes are **dot notation** and **bracket/key notation**:
 
 ```jinja2
 {{ app_config.web.port }}
 {{ app_config['web']['port'] }}
 ```
 
-Với cấu trúc phù hợp, hai biểu thức trên trả cùng giá trị. Tuy nhiên, **chúng không hoàn toàn tương đương trong mọi trường hợp**. Sự khác nhau trở nên quan trọng khi khóa có dấu gạch ngang, dấu chấm, chứa ký tự đặc biệt, được xác định động hoặc trùng tên phương thức như `items`, `keys` và `get`.
+Given the right structure, both expressions return the same value. However, **they are not completely equivalent in all cases**. The difference becomes critical when a key contains hyphens, dots, or special characters, is determined dynamically, or collides with method names such as `items`, `keys`, and `get`.
 
-Bài học thuộc chương **Biến** trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ học cách đọc, viết và kiểm tra những biểu thức này trong playbook, template Jinja2, inventory, facts và biến theo từng host; đồng thời tránh lỗi thiếu khóa và truy cập nhầm dữ liệu khi vận hành nhiều máy.
+This lesson belongs to the **Variables** chapter in the Ansible infrastructure configuration automation track. You will learn how to read, write, and validate these expressions in playbooks, Jinja2 templates, inventories, facts, and host-specific variables, while avoiding missing-key errors and misaccessed data across multi-host operations.
 
-## 1. Cấu trúc dữ liệu lồng nhau: dictionary và list
+## 1. Nested Data Structures: Dictionaries and Lists
 
-Hãy bắt đầu với biến YAML sau, có thể đặt trong playbook hoặc file `group_vars/webservers.yml`:
+Let's start with the following YAML variable, which can be placed in a playbook or a `group_vars/webservers.yml` file:
 
 ```yaml
 app_config:
@@ -38,12 +38,12 @@ app_config:
     items: 2
 ```
 
-Cấu trúc này có hai loại thành phần chính:
+This structure has two main building blocks:
 
-- **Dictionary** (*mapping, map, hash*): tập khóa và giá trị, ví dụ `app_config`, `web`, `tls`, `metadata`. Bạn truy cập một giá trị theo tên khóa.
-- **List** (*sequence*): tập phần tử có thứ tự, ví dụ `releases`. Bạn truy cập phần tử theo vị trí, bắt đầu từ chỉ số **0**.
+- **Dictionary** (*mapping, map, hash*): a collection of keys and values, such as `app_config`, `web`, `tls`, and `metadata`. You access a value by key name.
+- **List** (*sequence*): an ordered collection of elements, such as `releases`. You access elements by position, starting at index **0**.
 
-Hình dung đường dẫn đến cổng ứng dụng:
+Visualizing the path to the application port:
 
 ```text
 app_config
@@ -55,61 +55,61 @@ app_config
           └── certificate_path = "/etc/catalog/tls.crt"
 ```
 
-Biểu thức `app_config.web.port` có nghĩa là: lấy biến `app_config`, lấy khóa `web` từ cấu trúc đó, rồi lấy khóa `port`. Biểu thức `app_config['web']['port']` thực hiện cùng chuỗi truy cập theo từng khóa.
+The expression `app_config.web.port` means: retrieve the `app_config` variable, retrieve key `web` from that structure, and then retrieve key `port`. The expression `app_config['web']['port']` performs the same key-by-key lookup chain.
 
-**Lưu ý về YAML:** `8080` thường được phân tích thành số nguyên, `false` thành boolean, còn `"8080"` và `"false"` là chuỗi. Cú pháp truy cập không tự sửa kiểu dữ liệu; khi cần hãy dùng filter phù hợp như `| int` hoặc `| bool`.
+**YAML note:** `8080` is normally parsed as an integer and `false` as a boolean, whereas `"8080"` and `"false"` are strings. Access syntax does not automatically fix data types; when needed, use appropriate filters such as `| int` or `| bool`.
 
-## 2. Dấu chấm và ngoặc vuông: hai cách đọc dữ liệu
+## 2. Dot Notation and Bracket Notation: Two Ways to Read Data
 
-Với những khóa đơn giản như `name`, `web` hoặc `port`, có thể dùng cả hai cách.
+For simple keys such as `name`, `web`, or `port`, either style works.
 
-| Mục đích | Dấu chấm | Ngoặc vuông |
+| Purpose | Dot Notation | Bracket Notation |
 | --- | --- | --- |
-| Tên ứng dụng | `app_config.name` | `app_config['name']` |
-| Cổng HTTP | `app_config.web.port` | `app_config['web']['port']` |
-| Trạng thái TLS | `app_config.web.tls.enabled` | `app_config['web']['tls']['enabled']` |
-| Đường dẫn chứng chỉ | `app_config.web.tls.certificate_path` | `app_config['web']['tls']['certificate_path']` |
+| Application name | `app_config.name` | `app_config['name']` |
+| HTTP port | `app_config.web.port` | `app_config['web']['port']` |
+| TLS status | `app_config.web.tls.enabled` | `app_config['web']['tls']['enabled']` |
+| Certificate path | `app_config.web.tls.certificate_path` | `app_config['web']['tls']['certificate_path']` |
 
-Trong một task `debug`:
+Inside a `debug` task:
 
 ```yaml
-- name: In thông tin kết nối
+- name: Print connection information
   ansible.builtin.debug:
     msg:
-      - "Ứng dụng: {{ app_config.name }}"
-      - "Cổng (dấu chấm): {{ app_config.web.port }}"
-      - "Cổng (khóa): {{ app_config['web']['port'] }}"
+      - "App: {{ app_config.name }}"
+      - "Port (dot): {{ app_config.web.port }}"
+      - "Port (key): {{ app_config['web']['port'] }}"
 ```
 
-Giả sử `app_config` có đúng nội dung đã khai báo, hai dòng cổng đều in ra `8080`.
+Assuming `app_config` contains the exact data declared above, both port lines print `8080`.
 
-Có thể **kết hợp hai cách** khi biểu thức dài:
+You can **mix the two styles** in long expressions:
 
 ```jinja2
 {{ app_config.web['tls'].certificate_path }}
 {{ app_config['web'].tls['enabled'] }}
 ```
 
-Điều này hợp lệ, nhưng trong một module hoặc role, nên chọn quy tắc nhất quán để dễ review. Một quy tắc đơn giản là **ưu tiên ngoặc vuông nếu giá trị chắc chắn là dictionary**, còn dấu chấm chỉ dùng cho các khóa đơn giản và không có nguy cơ trùng thuộc tính.
+This is valid, though within a module or role you should follow a consistent convention for easier code review. A simple rule of thumb is to **prefer bracket notation whenever the value is known to be a dictionary**, and reserve dot notation for simple keys with no risk of attribute collision.
 
-### Điểm khác nhau quan trọng: thứ tự tra cứu
+### Key Difference: Lookup Order
 
-Trong Jinja2, hai cú pháp có **thứ tự tra cứu khác nhau**:
+In Jinja2, the two syntaxes have **different lookup orders**:
 
-| Biểu thức | Tìm trước | Nếu không thấy, thử tiếp |
+| Expression | Checked First | If Not Found, Checked Next |
 | --- | --- | --- |
-| `obj.name` | Thuộc tính `name` của đối tượng | Phần tử có khóa `'name'` |
-| `obj['name']` | Phần tử có khóa `'name'` | Thuộc tính `name` của đối tượng |
+| `obj.name` | Attribute `name` on the object | Item with key `'name'` |
+| `obj['name']` | Item with key `'name'` | Attribute `name` on the object |
 
-Vì vậy, `foo.bar` và `foo['bar']` thường giống nhau khi `foo` là dictionary thông thường với khóa không trùng phương thức. Nhưng khi cùng tên tồn tại ở **thuộc tính đối tượng** và **khóa dữ liệu**, kết quả có thể khác.
+Thus, `foo.bar` and `foo['bar']` usually behave identically when `foo` is an ordinary dictionary whose key does not collide with a method. However, when the same name exists as both an **object attribute** and a **data key**, the result can differ.
 
-Đặc biệt, cú pháp ngoặc vuông **ưu tiên khóa**, nhưng không có nghĩa là luôn báo lỗi ngay nếu khóa thiếu; Jinja2 còn có bước thử thuộc tính. Nếu bạn cần kiểm tra một khóa có thực sự tồn tại, hãy dùng kiểm tra membership như `'port' in app_config['web']` hoặc phương thức `get` trên dictionary phù hợp.
+In particular, bracket notation **prioritizes keys**, though it does not always fail immediately if a key is missing—Jinja2 may still fall back to checking attributes. If you need to confirm that a key truly exists, use a membership check such as `'port' in app_config['web']` or the dictionary `get` method where appropriate.
 
-## 3. Bẫy: khóa trùng tên phương thức của dictionary
+## 3. Pitfall: Keys That Collide with Dictionary Methods
 
-Các dictionary Python thường có những phương thức như `items()`, `keys()`, `values()`, `get()`, `update()`. Nếu một dictionary dữ liệu có khóa `items`, dấu chấm có thể trả về **phương thức** của dictionary thay vì giá trị bạn đã khai báo.
+Python dictionaries provide methods such as `items()`, `keys()`, `values()`, `get()`, and `update()`. If a data dictionary has a key named `items`, dot notation may return the **method** of the dictionary rather than your declared value.
 
-Ví dụ:
+Example:
 
 ```yaml
 service_meta:
@@ -119,7 +119,7 @@ service_meta:
   update: weekly
 ```
 
-Truy cập đúng giá trị nghiệp vụ:
+Accessing the actual business values:
 
 ```jinja2
 {{ service_meta['items'] }}   {# 12 #}
@@ -127,7 +127,7 @@ Truy cập đúng giá trị nghiệp vụ:
 {{ service_meta['update'] }}  {# weekly #}
 ```
 
-Tránh:
+Avoid:
 
 ```jinja2
 {{ service_meta.items }}
@@ -135,23 +135,23 @@ Tránh:
 {{ service_meta.update }}
 ```
 
-Trong các biểu thức trên, Jinja2 có thể lấy phương thức cùng tên của dictionary trước khi tìm khóa dữ liệu; output có thể là biểu diễn của phương thức hoặc gây lỗi khi bạn tiếp tục xử lý nó. Đây là lỗi rất khó nhận ra khi YAML vẫn hợp lệ và Ansible không báo thiếu biến.
+In those expressions, Jinja2 can resolve the same-named dictionary method before looking up the data key; the output may be a method representation or fail when processed further. This is a subtle bug because the YAML remains valid and Ansible does not report a missing variable.
 
-**Quy tắc an toàn:** luôn dùng ngoặc vuông cho khóa như `items`, `keys`, `values`, `get`, `update`, `copy`, `clear` hoặc khóa bắt đầu và kết thúc bằng hai dấu gạch dưới (`__...__`). Những khóa có thể trùng thuộc tính/phương thức khác cũng áp dụng quy tắc tương tự.
+**Safety rule:** always use bracket notation for keys like `items`, `keys`, `values`, `get`, `update`, `copy`, `clear`, or keys starting and ending with double underscores (`__...__`). Apply the same rule to any key that may collide with other attributes or methods.
 
-Nếu thật sự muốn gọi phương thức dictionary thì phải diễn đạt rõ ý định:
+If you genuinely want to call a dictionary method, express the intent explicitly:
 
 ```jinja2
 {{ service_meta.get('items', 0) }}
 ```
 
-Ở đây `.get(...)` là **lời gọi phương thức** dùng để đọc khóa và cung cấp giá trị mặc định nếu khóa không có. Nó không tương đương với việc đọc khóa tên `get`. Cũng có thể viết theo cách Python/Jinja2 cung cấp `service_meta['items']` khi chắc chắn khóa tồn tại.
+Here, `.get(...)` is a **method call** used to read a key and supply a default if the key is absent. It is not equivalent to reading a key named `get`. You can also use `service_meta['items']` when you are certain the key exists.
 
-## 4. Các khóa đặc biệt bắt buộc nên dùng ngoặc vuông
+## 4. Special Keys That Require Bracket Notation
 
-Dấu chấm chỉ thuận tiện với khóa có dạng tên thuộc tính đơn giản. Trong thực tế, key lấy từ JSON, API, cloud tags hay cấu hình công cụ khác thường có dấu chấm, dấu hai chấm, dấu gạch ngang, dấu cách hoặc ký tự bắt đầu bằng chữ số.
+Dot notation is convenient only for keys shaped like simple attribute names. In practice, keys coming from JSON, APIs, cloud tags, or external tool configs often contain dots, colons, hyphens, spaces, or begin with digits.
 
-Ví dụ:
+Example:
 
 ```yaml
 resource:
@@ -163,7 +163,7 @@ resource:
     "2.1": release
 ```
 
-Truy cập chính xác:
+Correct access:
 
 ```jinja2
 {{ resource['labels']['app.kubernetes.io/name'] }}
@@ -173,24 +173,24 @@ Truy cập chính xác:
 {{ resource['labels']['2.1'] }}
 ```
 
-Các biểu thức kiểu `resource.labels.owner-team` không diễn tả một key tên `owner-team`; dấu gạch ngang có thể được hiểu như toán tử trừ hoặc khiến biểu thức không được phân tích như mong muốn. Tương tự, `resource.labels.app.kubernetes.io/name` không thể dùng thay key chuỗi `app.kubernetes.io/name`: mỗi dấu chấm sẽ làm Jinja2 hiểu thành một lần tra cứu tiếp theo.
+Expressions like `resource.labels.owner-team` do not denote a key named `owner-team`; the hyphen can be parsed as subtraction or fail to parse as intended. Similarly, `resource.labels.app.kubernetes.io/name` cannot access the string key `app.kubernetes.io/name`: each dot makes Jinja2 attempt another nested lookup.
 
-| Dạng khóa | Ví dụ | Cách truy cập khuyến nghị |
+| Key Form | Example | Recommended Access |
 | --- | --- | --- |
-| Khóa đơn giản | `port` | `cfg.port` hoặc `cfg['port']` |
-| Có dấu gạch ngang | `owner-team` | `cfg['owner-team']` |
-| Có dấu chấm | `app.name` | `cfg['app.name']` |
-| Có dấu hai chấm | `checksum:md5` | `cfg['checksum:md5']` |
-| Có dấu cách | `display name` | `cfg['display name']` |
-| Trùng tên phương thức | `items` | `cfg['items']` |
-| Có chuỗi số hoặc phiên bản | `2.1` | `cfg['2.1']` |
-| Khóa cần chọn khi chạy | Biến `selected_key` | `cfg[selected_key]` |
+| Simple key | `port` | `cfg.port` or `cfg['port']` |
+| Contains hyphen | `owner-team` | `cfg['owner-team']` |
+| Contains dot | `app.name` | `cfg['app.name']` |
+| Contains colon | `checksum:md5` | `cfg['checksum:md5']` |
+| Contains space | `display name` | `cfg['display name']` |
+| Collides with method name | `items` | `cfg['items']` |
+| Numeric string or version | `2.1` | `cfg['2.1']` |
+| Key chosen at runtime | Variable `selected_key` | `cfg[selected_key]` |
 
-Đặt tên YAML key trong dấu nháy sẽ giúp thể hiện rõ các ký tự đặc biệt là **một khóa chuỗi**. Đừng nhầm một chuỗi số `'0'` dùng làm khóa mapping với chỉ số `0` dùng để lấy phần tử thứ nhất trong list.
+Quoting YAML keys clarifies that special characters belong to **a single string key**. Do not confuse a string key `'0'` in a mapping with an integer index `0` used to retrieve the first element of a list.
 
-## 5. List trong dictionary: truy cập theo chỉ số rồi theo khóa
+## 5. Lists Inside Dictionaries: Index First, Then Key
 
-Quay lại cấu trúc `app_config.releases`:
+Returning to `app_config.releases`:
 
 ```yaml
 releases:
@@ -200,54 +200,54 @@ releases:
     artifact: catalog-1.5.0.tar.gz
 ```
 
-`releases` là list gồm hai dictionary. Vì chỉ số bắt đầu từ 0:
+`releases` is a list of two dictionaries. Because indices start at 0:
 
 ```jinja2
 {{ app_config['releases'][0]['version'] }}    {# "1.4.0" #}
 {{ app_config.releases[1].artifact }}         {# "catalog-1.5.0.tar.gz" #}
 ```
 
-Biểu thức thứ nhất thực hiện:
+The first expression performs:
 
-1. Lấy khóa `releases` từ `app_config`.
-2. Lấy phần tử tại vị trí `0` trong list.
-3. Lấy khóa `version` từ dictionary ở vị trí đó.
+1. Retrieve key `releases` from `app_config`.
+2. Retrieve the element at index `0` in the list.
+3. Retrieve key `version` from the dictionary at that position.
 
-Dùng `[0]` hoặc `[1]` khi bạn cần một phần tử xác định. Nếu cần xử lý **tất cả** phần tử, dùng `loop`:
+Use `[0]` or `[1]` when you need a specific element. If you need to process **all** elements, use `loop`:
 
 ```yaml
-- name: Hiển thị danh sách phiên bản có sẵn
+- name: Display list of available releases
   ansible.builtin.debug:
-    msg: "Phiên bản {{ item['version'] }} nằm trong {{ item['artifact'] }}"
+    msg: "Version {{ item['version'] }} is in {{ item['artifact'] }}"
   loop: "{{ app_config['releases'] }}"
 ```
 
-Mỗi `item` trong vòng lặp là một dictionary, vì vậy tiếp tục truy cập bằng `item['version']` và `item['artifact']`.
+Each `item` in the loop is a dictionary, so you continue accessing `item['version']` and `item['artifact']`.
 
-### Không nhầm truy cập list với truy cập dictionary
+### Do Not Confuse List Indexing with Dictionary Lookup
 
-- `releases[0]`: phần tử thứ nhất của list.
-- `mapping['0']`: giá trị của khóa chuỗi `'0'` trong dictionary.
-- `mapping[0]`: giá trị của **khóa số nguyên** `0` trong dictionary nếu tồn tại.
+- `releases[0]`: first element of a list.
+- `mapping['0']`: value of the string key `'0'` in a dictionary.
+- `mapping[0]`: value of the **integer key** `0` in a dictionary, if present.
 
-Việc YAML có khóa `"0"` hay khóa `0` sẽ ảnh hưởng đến kết quả truy cập. Với dữ liệu JSON/API, nên kiểm tra kiểu dữ liệu thực nhận trước khi viết biểu thức.
+Whether YAML defines key `"0"` or key `0` affects lookup results. For JSON/API data, verify the actual data types before writing expressions.
 
-### Chỉ số không tồn tại
+### Missing Index
 
-Khi truy cập `app_config['releases'][5]` mà list chỉ có hai phần tử, biểu thức không tìm được dữ liệu. Trong playbook, lỗi biến không xác định có thể làm task thất bại. Nếu phần tử là tùy chọn, nên kiểm tra số phần tử trước:
+Accessing `app_config['releases'][5]` when the list has only two items fails to find data. In a playbook, an undefined-element error can fail the task. If the element is optional, check the list length first:
 
 ```yaml
-- name: In bản phát hành thứ hai nếu tồn tại
+- name: Print second release if present
   ansible.builtin.debug:
     msg: "{{ app_config['releases'][1]['version'] }}"
   when: app_config['releases'] | length > 1
 ```
 
-Chọn phần tử theo vị trí chỉ hợp lý nếu thứ tự list có ý nghĩa đã được xác định. Với danh sách host hoặc kết quả lấy từ API, thứ tự có thể thay đổi; khi cần chọn theo thuộc tính, nên lọc theo giá trị rõ ràng thay vì mặc định phần tử đầu tiên luôn đúng.
+Selecting by position only makes sense when list ordering has a defined meaning. For host lists or API results, order can vary; when selecting by property, filter on explicit values rather than assuming the first element is always right.
 
-## 6. Khóa động: nội dung trong ngoặc vuông có thể là biến
+## 6. Dynamic Keys: Brackets Can Evaluate a Variable
 
-Khi tên khóa không cố định, ngoặc vuông cho phép dùng **biểu thức** làm khóa:
+When the key name is not fixed, brackets allow an **expression** as the key:
 
 ```yaml
 service_ports:
@@ -258,72 +258,72 @@ service_ports:
 selected_service: metrics
 ```
 
-Biểu thức:
+Expression:
 
 ```jinja2
 {{ service_ports[selected_service] }}
 ```
 
-Kết quả là `9090`, vì `selected_service` có giá trị `metrics`. Ngược lại:
+The result is `9090`, because `selected_service` holds `metrics`. By contrast:
 
 ```jinja2
 {{ service_ports['selected_service'] }}
 ```
 
-là truy cập khóa có tên **theo đúng chữ** `selected_service`, và sẽ thiếu nếu dictionary không có khóa đó.
+looks up the **literal** key named `selected_service`, and will be missing if the dictionary has no such key.
 
-| Biểu thức | Khóa được tìm |
+| Expression | Key Looked Up |
 | --- | --- |
-| `service_ports['web']` | Chuỗi cố định `web` |
-| `service_ports[selected_service]` | Giá trị chứa trong biến `selected_service` |
-| `service_ports.web` | Trường/khóa `web` theo cú pháp dấu chấm |
-| `service_ports.selected_service` | Trường/khóa có tên cố định `selected_service`; **không** thay bằng giá trị của biến |
+| `service_ports['web']` | Literal string `web` |
+| `service_ports[selected_service]` | Value stored in variable `selected_service` |
+| `service_ports.web` | Field/key `web` via dot notation |
+| `service_ports.selected_service` | Fixed field/key named `selected_service`; **not** substituted with the variable's value |
 
-Ví dụ sử dụng trong playbook:
+Example usage in a playbook:
 
 ```yaml
-- name: Chọn cổng theo loại dịch vụ
+- name: Select port by service type
   ansible.builtin.debug:
-    msg: "Cổng cho {{ selected_service }} là {{ service_ports[selected_service] }}"
+    msg: "Port for {{ selected_service }} is {{ service_ports[selected_service] }}"
   when: selected_service in service_ports
 ```
 
-Điều kiện `selected_service in service_ports` đảm bảo khóa được chọn tồn tại trong mapping. Đây là kiểu truy cập hữu ích khi một role dùng cùng logic cho nhiều dịch vụ, hoặc inventory cung cấp `selected_service` theo từng môi trường.
+The condition `selected_service in service_ports` ensures the selected key exists in the mapping. This lookup pattern is useful when a role applies the same logic to multiple services, or when inventory supplies `selected_service` per environment.
 
-**Cảnh báo:** không ghép tên biến Ansible một cách tùy tiện bằng chuỗi chỉ để truy cập cấu hình. Thay vì sinh các biến riêng `web_port`, `metrics_port`, `admin_port` rồi tìm cách tra cứu tên biến được ghép động, hãy gom chúng vào một dictionary `service_ports` và chọn khóa bằng `service_ports[selected_service]`.
+**Warning:** do not arbitrarily concatenate Ansible variable names as strings just to look up configuration. Instead of generating separate variables `web_port`, `metrics_port`, and `admin_port` and trying to look up dynamically constructed variable names, group them into a `service_ports` dictionary and select the key via `service_ports[selected_service]`.
 
-## 7. Dùng biến lồng nhau trong các vị trí khác nhau của Ansible
+## 7. Using Nested Variables Across Different Ansible Contexts
 
-Cú pháp Jinja2 áp dụng thống nhất về mặt truy cập dữ liệu, nhưng **cách đưa biểu thức vào YAML** tùy thuộc trường đang dùng.
+Jinja2 access syntax is consistent for reading data, but **how you embed the expression in YAML** depends on the field being used.
 
-### 7.1. Trường text hoặc tham số module: dùng `{{ ... }}`
+### 7.1. Text Fields or Module Parameters: Use `{{ ... }}`
 
 ```yaml
-- name: Thông báo cấu hình hiện tại
+- name: Report current configuration
   ansible.builtin.debug:
-    msg: "Ứng dụng {{ app_config['name'] }} nghe cổng {{ app_config['web']['port'] }}"
+    msg: "App {{ app_config['name'] }} listens on port {{ app_config['web']['port'] }}"
 
-- name: Tạo thư mục làm việc
+- name: Create working directory
   ansible.builtin.file:
     path: "{{ app_config['workdir'] }}"
     state: directory
     mode: '0755'
 ```
 
-Ví dụ thứ hai yêu cầu `app_config['workdir']` đã được khai báo. Nội dung trong `{{ ... }}` sẽ được Jinja2 đánh giá khi Ansible xử lý trường phù hợp.
+The second example assumes `app_config['workdir']` has been declared. Expressions inside `{{ ... }}` are evaluated by Jinja2 when Ansible processes the corresponding field.
 
-### 7.2. Điều kiện `when`: dùng biểu thức, không thêm `{{ ... }}`
+### 7.2. `when` Conditionals: Use Raw Expressions, No `{{ ... }}`
 
 ```yaml
-- name: Thực hiện khi TLS được bật
+- name: Run when TLS is enabled
   ansible.builtin.debug:
-    msg: "TLS đã được bật cho ứng dụng"
+    msg: "TLS is enabled for the application"
   when: app_config['web']['tls']['enabled'] | bool
 ```
 
-`when` là một conditional keyword của Ansible, giá trị của nó đã là biểu thức Jinja2. Không nên viết `when: "{{ app_config.web.tls.enabled }}"` vì nó tạo lớp template không cần thiết và có thể dẫn đến cảnh báo hoặc xử lý kiểu sai.
+`when` is an Ansible conditional keyword; its value is already a Jinja2 expression. Do not write `when: "{{ app_config.web.tls.enabled }}"`, as this adds an unnecessary templating layer and can trigger warnings or type handling issues.
 
-Tương tự, với `failed_when` hoặc `changed_when`, viết biểu thức trực tiếp. Khi điều kiện gồm nhiều nhánh, có thể dùng danh sách, trong đó các điều kiện được kết hợp theo logic AND:
+Similarly, for `failed_when` or `changed_when`, write expressions directly. When a condition has multiple clauses, you can use a list in which conditions are combined with logical AND:
 
 ```yaml
 when:
@@ -332,11 +332,11 @@ when:
   - app_config['web']['port'] is defined
 ```
 
-Điều kiện đầu tiên kiểm tra biến gốc, các điều kiện sau chỉ được đánh giá theo ngữ cảnh phù hợp của chuỗi logic. Trong hệ thống thực, nên kiểm tra cả **kiểu dữ liệu** nếu đầu vào đến từ API hoặc biến người dùng không kiểm soát.
+The first condition checks the root variable, and subsequent conditions are evaluated in that logical chain. In real systems, also check **data types** if inputs come from APIs or uncontrolled user variables.
 
-### 7.3. Trong file template `.j2`
+### 7.3. Inside `.j2` Template Files
 
-Đây là file `templates/app.env.j2` dùng để render cấu hình ứng dụng:
+Here is a `templates/app.env.j2` file used to render application configuration:
 
 ```jinja2
 APP_NAME={{ app_config['name'] }}
@@ -344,10 +344,10 @@ APP_PORT={{ app_config['web']['port'] }}
 TLS_ENABLED={{ app_config['web']['tls']['enabled'] | ternary('true', 'false') }}
 ```
 
-Task sử dụng template:
+Task using the template:
 
 ```yaml
-- name: Render biến môi trường ứng dụng
+- name: Render application environment variables
   ansible.builtin.template:
     src: templates/app.env.j2
     dest: /etc/catalog/app.env
@@ -356,14 +356,14 @@ Task sử dụng template:
     mode: '0644'
 ```
 
-Khi nội dung của các biến thay đổi, module `template` có thể phát hiện khác biệt và cập nhật file. Đây là cách đưa dữ liệu inventory/role vào một file cấu hình theo **trạng thái mong muốn**.
+When variable contents change, the `template` module detects the difference and updates the file. This is how inventory/role data is pushed into configuration files as **desired state**.
 
-Lưu ý rằng file ví dụ trên chỉ chứa dữ liệu không nhạy cảm. Với secret, phải quản lý file, quyền truy cập và log phù hợp; `mode: '0644'` không thích hợp cho file chứa mật khẩu.
+Note that the example file above contains only non-sensitive data. For secrets, manage file permissions, access control, and logs appropriately; `mode: '0644'` is not suitable for a file containing passwords.
 
-### 7.4. Trong `loop` với biến từng phần tử
+### 7.4. Inside `loop` with an Item Variable
 
 ```yaml
-- name: In artifact của từng bản phát hành
+- name: Print artifact for each release
   ansible.builtin.debug:
     msg: "{{ release['version'] }} -> {{ release['artifact'] }}"
   loop: "{{ app_config['releases'] }}"
@@ -371,15 +371,15 @@ Lưu ý rằng file ví dụ trên chỉ chứa dữ liệu không nhạy cảm.
     loop_var: release
 ```
 
-Đặt tên `release` qua `loop_control.loop_var` làm rõ phần tử đang xử lý, đặc biệt khi một role có nhiều vòng lặp lồng nhau hoặc include task.
+Naming the loop variable `release` via `loop_control.loop_var` clarifies the current item, especially when a role has nested loops or included task files.
 
-## 8. Ví dụ playbook tự chạy trên localhost
+## 8. Runnable Playbook Example on Localhost
 
-Ví dụ sau không cần máy SSH từ xa. Tạo file `nested-vars-demo.yml` trong thư mục thực hành bất kỳ:
+The following example needs no remote SSH host. Create `nested-vars-demo.yml` in any practice directory:
 
 ```yaml
 ---
-- name: Thực hành truy cập biến lồng nhau
+- name: Practice accessing nested variables
   hosts: localhost
   connection: local
   gather_facts: false
@@ -405,24 +405,24 @@ Ví dụ sau không cần máy SSH từ xa. Tạo file `nested-vars-demo.yml` tr
     selected_metadata_key: owner-team
 
   tasks:
-    - name: So sánh dấu chấm và khóa
+    - name: Compare dot and key notation
       ansible.builtin.debug:
         msg:
-          - "Theo dấu chấm: {{ app_config.web.port }}"
-          - "Theo khóa: {{ app_config['web']['port'] }}"
-          - "Phiên bản đầu: {{ app_config['releases'][0]['version'] }}"
-          - "Khóa đặc biệt: {{ app_config['metadata']['app.name'] }}"
-          - "Khóa động: {{ app_config['metadata'][selected_metadata_key] }}"
-          - "Khóa trùng method: {{ app_config['metadata']['items'] }}"
+          - "Dot notation: {{ app_config.web.port }}"
+          - "Key notation: {{ app_config['web']['port'] }}"
+          - "First release: {{ app_config['releases'][0]['version'] }}"
+          - "Special key: {{ app_config['metadata']['app.name'] }}"
+          - "Dynamic key: {{ app_config['metadata'][selected_metadata_key] }}"
+          - "Method-colliding key: {{ app_config['metadata']['items'] }}"
 
-    - name: Kiểm tra cổng và bản phát hành
+    - name: Validate port and releases
       ansible.builtin.assert:
         that:
           - app_config['web']['port'] | int == 8080
           - app_config['releases'] | length == 2
           - app_config['metadata']['items'] == 2
 
-    - name: Lặp qua các bản phát hành
+    - name: Loop over releases
       ansible.builtin.debug:
         msg: "Artifact {{ release['version'] }}: {{ release['artifact'] }}"
       loop: "{{ app_config['releases'] }}"
@@ -430,154 +430,154 @@ Ví dụ sau không cần máy SSH từ xa. Tạo file `nested-vars-demo.yml` tr
         loop_var: release
 ```
 
-Thực thi từ terminal đã cài Ansible:
+Run from a terminal with Ansible installed:
 
 ```bash
 ansible-playbook -i localhost, -c local nested-vars-demo.yml
 ```
 
-`localhost,` là inventory inline chứa một host; dấu phẩy ở cuối giúp Ansible nhận biết đối số là danh sách host inline. Playbook đã chỉ rõ `connection: local` nên không cần SSH đến máy khác.
+`localhost,` is an inline inventory containing one host; the trailing comma tells Ansible the argument is an inline host list. The playbook explicitly sets `connection: local`, so no SSH to another machine is needed.
 
-Dự kiến bạn sẽ thấy `8080` cho cả hai cú pháp truy cập, `1.4.0` cho phần tử đầu tiên, `catalog` cho khóa `app.name`, `sre` cho khóa động `owner-team` và `2` cho khóa `items`. Các task `debug` và `assert` trong ví dụ không thay đổi cấu hình hệ thống; kết quả phụ thuộc Ansible và môi trường cài đặt của bạn.
+You should expect to see `8080` for both access syntaxes, `1.4.0` for the first element, `catalog` for key `app.name`, `sre` for dynamic key `owner-team`, and `2` for key `items`. The `debug` and `assert` tasks in this example do not modify system configuration; exact formatting depends on your Ansible installation and environment.
 
-### Thử nghiệm lỗi có kiểm soát
+### Controlled Error Experiment
 
-Sau khi chạy thành công, thay một biểu thức trong task `debug` thành:
+After a successful run, replace one expression in the `debug` task with:
 
 ```jinja2
 {{ app_config.metadata.items }}
 ```
 
-So sánh kết quả với:
+Compare the output with:
 
 ```jinja2
 {{ app_config['metadata']['items'] }}
 ```
 
-Kết quả của cú pháp dấu chấm có thể là phương thức `items` thay vì số nguyên `2`. Sau khi quan sát, khôi phục cú pháp khóa. Không nên dùng phép so sánh này để kết luận mọi kiểu dữ liệu đều hoạt động giống dictionary Python; trước hết phải biết đối tượng đang được truy cập là gì.
+The dot-notation expression may evaluate to the `items` method instead of the integer `2`. Restore bracket notation after observing. Do not generalize from this comparison that every object behaves identically to a Python dictionary; always verify what object is being accessed first.
 
-## 9. Truy cập biến trong `hostvars`, `groups` và facts
+## 9. Accessing Variables in `hostvars`, `groups`, and Facts
 
-Khi vận hành nhiều máy bằng inventory tĩnh hoặc inventory động, bạn thường cần truy cập biến của host hiện tại hoặc host khác.
+When operating multiple hosts via static or dynamic inventory, you often need to read variables of the current host or another host.
 
-### 9.1. `hostvars` là mapping theo tên host
+### 9.1. `hostvars` Is a Mapping Keyed by Hostname
 
-Giả sử inventory có host `web01` với biến `app_config`:
+Suppose your inventory has host `web01` with variable `app_config`:
 
 ```jinja2
 {{ hostvars['web01']['app_config']['web']['port'] }}
 ```
 
-`hostvars` là mapping từ **tên host trong inventory** đến các biến của host đó. Cú pháp `hostvars['web01']` truy cập host theo đúng tên inventory. Nếu có một biến `target_host` mang giá trị `web01`, bạn có thể dùng:
+`hostvars` is a mapping from **inventory hostnames** to each host's variables. `hostvars['web01']` looks up the host by its exact inventory name. If a variable `target_host` holds `web01`, you can write:
 
 ```jinja2
 {{ hostvars[target_host]['app_config']['web']['port'] }}
 ```
 
-Với host hiện tại:
+For the current host:
 
 ```jinja2
 {{ hostvars[inventory_hostname]['app_config']['web']['port'] }}
 ```
 
-Ở đây `inventory_hostname` là biến đặc biệt do Ansible cung cấp, thể hiện tên host hiện tại theo inventory; nó không nhất thiết giống IP hoặc hostname của hệ điều hành.
+Here, `inventory_hostname` is a special variable provided by Ansible representing the current host's name in the inventory; it is not necessarily the same as its IP address or OS hostname.
 
-Để lấy tên host đầu tiên trong một group:
+To get the first hostname in a group:
 
 ```jinja2
 {{ groups['webservers'][0] }}
 ```
 
-Cách này chỉ phù hợp nếu group `webservers` tồn tại và có ít nhất một host. Muốn dùng tên host đó để lấy biến:
+This works only if group `webservers` exists and has at least one host. To use that hostname to retrieve a variable:
 
 ```jinja2
 {{ hostvars[groups['webservers'][0]]['app_config']['web']['port'] }}
 ```
 
-Đừng mặc nhiên chọn phần tử `[0]` cho các tác vụ nhạy cảm nếu thứ tự nhóm không có ý nghĩa nghiệp vụ. Với hạ tầng nhiều máy, cần chỉ định host bằng tiêu chí rõ ràng.
+Do not blindly pick element `[0]` for sensitive operations when group order carries no business meaning. In multi-host infrastructure, identify target hosts using explicit criteria.
 
-### 9.2. Facts là dữ liệu lồng nhau được thu thập
+### 9.2. Facts Are Collected Nested Data
 
-Khi playbook bật `gather_facts: true` hoặc gọi module `ansible.builtin.setup`, các facts thường được truy cập qua mapping `ansible_facts`:
+When a playbook enables `gather_facts: true` or calls `ansible.builtin.setup`, facts are commonly accessed through the `ansible_facts` mapping:
 
 ```jinja2
 {{ ansible_facts['os_family'] }}
 {{ ansible_facts['distribution'] }}
 ```
 
-Ví dụ dùng facts trong điều kiện:
+Example using facts in a conditional:
 
 ```yaml
-- name: Chỉ chạy trên họ Debian
+- name: Run only on Debian family
   ansible.builtin.debug:
-    msg: "Máy thuộc Debian family"
+    msg: "Host belongs to Debian family"
   when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Task này giả định facts đã được thu thập; nếu `gather_facts: false` và không có nguồn facts hợp lệ, biểu thức có thể không tồn tại. Dữ liệu facts chi tiết theo interface/network cũng có cấu trúc lồng nhau, nhưng tên khóa phụ thuộc hệ điều hành, kiểu kết nối và dữ liệu được trả về. Hãy kiểm tra facts thực tế trước khi viết đường dẫn truy cập sâu.
+This task assumes facts have been gathered; if `gather_facts: false` and no valid fact source exists, the expression may be undefined. Detailed interface/network facts are also nested, with key names depending on OS, connection type, and returned data. Inspect actual facts before writing deep access paths.
 
-### 9.3. Kết quả `register` có thể gồm dictionary và list
+### 9.3. `register` Results Can Contain Dictionaries and Lists
 
-Task nhận kết quả một module qua `register`:
+A task captures a module's result with `register`:
 
 ```yaml
-- name: Đọc thời gian hoạt động
+- name: Read system uptime
   ansible.builtin.command: uptime
   register: uptime_result
   changed_when: false
 
-- name: In stdout và mã trả về
+- name: Print stdout and return code
   ansible.builtin.debug:
     msg:
       - "stdout: {{ uptime_result['stdout'] }}"
       - "rc: {{ uptime_result['rc'] }}"
 ```
 
-`changed_when: false` ở đây hợp lý vì `uptime` chỉ đọc trạng thái. Với lệnh có tác dụng phụ, đặt `changed_when: false` một cách tùy tiện chỉ **che kết quả báo cáo**, không khiến lệnh idempotent.
+`changed_when: false` is appropriate here because `uptime` only reads state. On commands with side effects, setting `changed_when: false` arbitrarily only **hides change reporting**—it does not make the command idempotent.
 
-Khi task có `loop` và `register`, cấu trúc thường chứa list `results`, mỗi phần tử là dictionary kết quả tương ứng một vòng lặp. Bạn có thể dùng `registered_result['results'][0]['stdout']` nếu đã kiểm tra list có phần tử và mỗi phần tử có trường `stdout`. Kết quả task thất bại, bị skip hoặc module khác nhau có thể có các khóa khác; đừng giả định mọi phần tử đều có cùng trường.
+When a task has both `loop` and `register`, the result normally contains a `results` list where each item is the result dictionary for one iteration. You can use `registered_result['results'][0]['stdout']` after verifying the list is non-empty and each element contains `stdout`. Failed tasks, skipped tasks, or different modules may return different keys; do not assume every element shares the same fields.
 
-## 10. Khi khóa hoặc nhánh dữ liệu không tồn tại
+## 10. When a Key or Branch Does Not Exist
 
-Biểu thức đọc một đường dẫn không có trong dữ liệu có thể tạo giá trị **undefined**. Trong Ansible, việc dùng biến chưa định nghĩa thường dẫn đến lỗi template hoặc task. Đó có thể là điều tốt: lỗi cấu hình cần được phát hiện thay vì âm thầm dùng sai giá trị.
+Reading a path that does not exist in the data can produce an **undefined** value. In Ansible, using an undefined variable usually causes a template or task error. That can be desirable: configuration bugs should be caught rather than silently using wrong values.
 
-Ví dụ, nếu `app_config.web.tls` tồn tại nhưng thiếu `certificate_path`, biểu thức sau có thể gây lỗi:
+For example, if `app_config.web.tls` exists but lacks `certificate_path`, this expression can error:
 
 ```jinja2
 {{ app_config['web']['tls']['certificate_path'] }}
 ```
 
-Bạn có thể phân loại dữ liệu:
+You can classify data into three categories:
 
-- **Bắt buộc**: thiếu là lỗi, nên xác minh và thất bại sớm bằng `assert`.
-- **Tùy chọn**: thiếu có thể dùng giá trị mặc định, thông qua `default` hoặc `get` khi cấu trúc đầu vào thích hợp.
-- **Sai kiểu dữ liệu**: cần báo lỗi hoặc chuẩn hóa trước, không nên tự động biến mọi kiểu thành một kết quả giả định.
+- **Required**: missing data is an error; validate and fail fast with `assert`.
+- **Optional**: missing data can use a fallback via `default` or `get` when the input structure allows.
+- **Wrong data type**: raise an error or normalize beforehand rather than blindly coercing any type into an assumed value.
 
-### 10.1. Dùng filter `default` cho khóa tùy chọn
+### 10.1. Using the `default` Filter for Optional Keys
 
-Nếu `app_config['web']` chắc chắn tồn tại và là dictionary:
+If `app_config['web']` is guaranteed to exist and be a dictionary:
 
 ```jinja2
 {{ app_config['web']['port'] | default(8080) }}
 ```
 
-Nếu khóa `port` thiếu, filter `default` có thể trả giá trị `8080`. Mặc định, `default` xử lý **undefined**; nó không coi `0`, `false` hoặc chuỗi rỗng là thiếu trừ khi dùng tham số thứ hai `true`:
+If key `port` is missing, `default` returns `8080`. By default, `default` handles **undefined**; it does not treat `0`, `false`, or an empty string as missing unless you pass `true` as the second argument:
 
 ```jinja2
 {{ value | default('fallback') }}
 {{ value | default('fallback', true) }}
 ```
 
-Biểu thức thứ hai cũng thay các giá trị *falsy* như `false` hoặc `0`, vì vậy **không nên dùng nó một cách máy móc** cho các trường boolean hoặc số mà `false`/`0` có ý nghĩa.
+The second expression also replaces *falsy* values like `false` or `0`, so **do not apply it mechanically** to booleans or numbers where `false`/`0` is meaningful.
 
-**Giới hạn:** `default` ở khóa cuối không tự biến một cấu trúc sai kiểu thành dictionary hợp lệ. Nếu `app_config['web']` là `null`, chuỗi hoặc dữ liệu không theo schema, việc truy cập `['port']` vẫn có thể gặp vấn đề. Với nhánh không chắc chắn tồn tại, hãy kiểm tra parent trước.
+**Limitation:** `default` on the leaf key does not automatically turn a malformed parent structure into a valid dictionary. If `app_config['web']` is `null`, a string, or non-schema data, accessing `['port']` can still fail. For branches that might not exist, validate the parent first.
 
-### 10.2. Kiểm tra `is defined` theo từng tầng
+### 10.2. Checking `is defined` Layer by Layer
 
-Nếu cần đọc một giá trị nhưng có thể thiếu nhánh `web`:
+If you need to read a value when the `web` branch might be missing:
 
 ```yaml
-- name: Hiển thị cổng chỉ khi dữ liệu đầy đủ
+- name: Display port only when data is complete
   ansible.builtin.debug:
     msg: "Port: {{ app_config['web']['port'] }}"
   when:
@@ -586,126 +586,126 @@ Nếu cần đọc một giá trị nhưng có thể thiếu nhánh `web`:
     - app_config['web']['port'] is defined
 ```
 
-Ba điều kiện được kết hợp bằng logic AND, tránh dùng giá trị sâu khi cha chưa xác định. Khi đầu vào do người dùng hoặc API cung cấp, hãy bổ sung xác thực parent là mapping nếu cần.
+The three conditions are combined with logical AND, preventing deep access when a parent is undefined. When inputs come from users or APIs, add checks verifying the parent is a mapping if necessary.
 
-Nếu cổng là dữ liệu **bắt buộc**, một task `assert` làm rõ lỗi hơn việc task template thất bại ở đoạn rất sâu:
+If the port is **required** data, an `assert` task gives clearer errors than letting a template fail deep inside a task:
 
 ```yaml
-- name: Kiểm tra cấu hình ứng dụng bắt buộc
+- name: Validate required application configuration
   ansible.builtin.assert:
     that:
       - app_config is defined
       - app_config['web'] is defined
       - app_config['web']['port'] is defined
-    fail_msg: "Thiếu app_config.web.port trong biến đầu vào"
+    fail_msg: "Missing app_config.web.port in input variables"
 ```
 
-### 10.3. Dùng `get` để đặt mặc định trong dictionary
+### 10.3. Using `get` to Provide Defaults in Dictionaries
 
-Khi bạn đã **biết chắc** `app_config` và `app_config['web']` là dictionary:
+When you **know for certain** that `app_config` and `app_config['web']` are dictionaries:
 
 ```jinja2
 {{ app_config['web'].get('port', 8080) }}
 ```
 
-Hoặc, trong dữ liệu tùy chọn nhưng bảo đảm mọi nhánh nếu có đều là dictionary:
+Or, for optional data where every existing branch is guaranteed to be a dictionary:
 
 ```jinja2
 {{ (app_config | default({})).get('web', {}).get('port', 8080) }}
 ```
 
-Biểu thức thứ hai phù hợp khi `app_config` hoặc `web` **không có**, nhưng không bảo vệ trường hợp `web: null` hoặc `web: "chuỗi"`. Tách bạch lỗi sai schema với trường hợp thiếu dữ liệu là điều quan trọng để tránh tạo cấu hình vận hành sai mà không phát hiện.
+The second expression works when `app_config` or `web` is **absent**, but does not protect against `web: null` or `web: "string"`. Separating schema errors from missing optional data is important to prevent generating misconfigured systems silently.
 
-**Một chi tiết của Jinja2:** dùng `data['get']` là truy cập một khóa có tên `get` nếu khóa đó tồn tại; dùng `data.get('port')` là gọi phương thức. Hai biểu thức này có mục đích khác nhau.
+**A Jinja2 detail:** `data['get']` looks up a key named `get` if that key exists; `data.get('port')` calls the dictionary method. These two expressions serve different purposes.
 
-## 11. Gỡ lỗi biểu thức lồng nhau
+## 11. Debugging Nested Expressions
 
-Khi template hoặc playbook báo lỗi vì undefined, sai kiểu dữ liệu hoặc kết quả bất ngờ, hãy kiểm tra có hệ thống:
+When a template or playbook fails with undefined, type mismatch, or unexpected results, inspect systematically:
 
-1. **Kiểm tra nguồn biến**: biến được khai báo ở inventory, `group_vars`, `host_vars`, play vars, role vars hay extra vars? Nguồn có đúng môi trường đang chạy không?
-2. **Kiểm tra kiểu dữ liệu**: giá trị là dictionary, list, chuỗi, số hay `null`? Một giá trị trông như `8080` có thể là chuỗi khi đọc từ INI.
-3. **Đi từng tầng**: từ `app_config` đến `app_config['web']` rồi `app_config['web']['port']`, thay vì viết đường dẫn sâu ngay từ đầu.
-4. **Tìm va chạm tên**: `items`, `keys`, `values`, `get`, các khóa có dấu chấm hoặc gạch ngang phải được truy cập bằng ngoặc vuông.
-5. **Kiểm tra đúng host**: biến của `web01` có thể khác `web02` do `host_vars` hoặc inventory động.
-6. **Xác minh kết quả khi chạy**: dùng `debug`/`assert` trong môi trường thử nghiệm và chạy lại sau khi sửa.
+1. **Check the variable source**: is the variable declared in inventory, `group_vars`, `host_vars`, play vars, role vars, or extra vars? Does the source match the target environment?
+2. **Check the data type**: is the value a dictionary, list, string, number, or `null`? A value that looks like `8080` may be a string when read from INI.
+3. **Walk layer by layer**: check `app_config`, then `app_config['web']`, then `app_config['web']['port']`, rather than writing a deep path all at once.
+4. **Look for name collisions**: `items`, `keys`, `values`, `get`, and keys with dots or hyphens must be accessed using brackets.
+5. **Check the right host**: variables on `web01` may differ from `web02` due to `host_vars` or dynamic inventory.
+6. **Verify at runtime**: use `debug`/`assert` in a test environment and re-run after fixing.
 
-Ví dụ xem kiểu một nhánh:
+Example inspecting a branch's type:
 
 ```yaml
-- name: Kiểm tra kiểu dữ liệu nhánh web
+- name: Check data type of web branch
   ansible.builtin.debug:
     msg: "{{ app_config['web'] | type_debug }}"
 ```
 
-Trong một tình huống thực tế, `type_debug` có thể cho kết quả như `dict`, giúp bạn biết đường dẫn dữ liệu kỳ vọng là dictionary. Nếu nguồn là một API hoặc file JSON/YAML do nhiều nhóm quản lý, nên kiểm tra kiểu và schema một cách có chủ đích.
+In practice, `type_debug` might output `dict`, confirming the expected path is a dictionary. If the source is an API or a JSON/YAML file maintained by multiple teams, explicitly validate types and schema.
 
-Để xem biến không nhạy cảm theo cấu trúc:
+To inspect a non-sensitive variable structurally:
 
 ```yaml
-- name: Xem cấu hình web để chẩn đoán
+- name: Inspect web configuration for diagnostics
   ansible.builtin.debug:
     var: app_config['web']
 ```
 
-Với dữ liệu có mật khẩu, token hoặc private key, **không in cả dictionary ra log**. Dùng Ansible Vault hoặc secret manager để bảo vệ dữ liệu khi lưu; khi xử lý secret, cần thiết lập `no_log: true` ở task phù hợp, hạn chế quyền xem log và chỉ hiển thị các trường không nhạy cảm khi điều tra.
+For data containing passwords, tokens, or private keys, **never print the entire dictionary to logs**. Use Ansible Vault or a secret manager to protect stored data; when handling secrets, set `no_log: true` on appropriate tasks, restrict log viewing permissions, and display only non-sensitive fields during investigation.
 
-### Bảng tình huống lỗi thường gặp
+### Common Error Scenarios Table
 
-| Triệu chứng | Nguyên nhân điển hình | Cách sửa |
+| Symptom | Typical Cause | Fix |
 | --- | --- | --- |
-| `data.items` không trả số phần tử kỳ vọng | Key `items` trùng method dictionary | Dùng `data['items']` |
-| `labels.owner-team` thất bại hoặc cho kết quả lạ | Tên khóa chứa dấu gạch ngang | Dùng `labels['owner-team']` |
-| `labels.app.name` không trả tên tag | Key thật là chuỗi `app.name` | Dùng `labels['app.name']` |
-| `dict.selected_key` không lấy khóa động | Dấu chấm coi `selected_key` là tên cố định | Dùng `dict[selected_key]` |
-| `services[0]` không trả cấu hình | `services` là dictionary, hoặc list rỗng | Kiểm tra `type_debug` và `length` |
-| Trường sâu báo undefined | Thiếu biến gốc, nhánh cha hoặc khóa con | Dùng `is defined`, `assert`, `default` theo schema |
-| `when` hoạt động bất ngờ | Bao biểu thức Jinja2 trong `{{ }}` hoặc dùng chuỗi `"false"` | Viết trực tiếp biểu thức và dùng kiểu/filter phù hợp |
-| Truy cập `ansible_facts` thất bại | Chưa thu thập facts hoặc tên khóa không có | Kiểm tra `gather_facts` và dữ liệu trả về |
-| `hostvars['web01']` thiếu biến | Host không thuộc inventory, biến khác phạm vi hoặc nguồn chưa được nạp | Kiểm tra `ansible-inventory --host web01` |
-| Output `debug` lộ dữ liệu nhạy cảm | In toàn bộ cấu trúc chứa secrets | Chỉ in trường cần thiết, bảo vệ log, dùng `no_log` |
+| `data.items` does not return expected count | Key `items` collides with dictionary method | Use `data['items']` |
+| `labels.owner-team` fails or gives strange output | Key name contains a hyphen | Use `labels['owner-team']` |
+| `labels.app.name` does not return tag value | Actual key is the string `app.name` | Use `labels['app.name']` |
+| `dict.selected_key` fails to fetch dynamic key | Dot notation treats `selected_key` as a literal name | Use `dict[selected_key]` |
+| `services[0]` returns no config | `services` is a dictionary or an empty list | Check `type_debug` and `length` |
+| Deep field reports undefined | Missing root variable, parent branch, or child key | Use `is defined`, `assert`, or `default` per schema |
+| `when` behaves unexpectedly | Expression wrapped in `{{ }}` or uses string `"false"` | Write raw expression and use proper type/filters |
+| Accessing `ansible_facts` fails | Facts were not gathered or key is absent | Check `gather_facts` and returned data |
+| `hostvars['web01']` missing variable | Host not in inventory, different scope, or source not loaded | Check `ansible-inventory --host web01` |
+| `debug` output leaks sensitive data | Entire structure with secrets was printed | Print only needed fields, protect logs, use `no_log` |
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Hands-on Exercises and Self-Check Questions
 
-### Bài thực hành
+### Hands-on Exercises
 
-Tạo file `nested-vars-demo.yml` từ phần 8, chạy thành công rồi mở rộng:
+Create `nested-vars-demo.yml` from Section 8, run it successfully, and extend it:
 
-1. Thêm `app_config['web']['tls']['certificate_path']`; in đường dẫn bằng cả dấu chấm và ngoặc vuông.
-2. Thêm khóa `"build.version": "2026.12"` vào `app_config['metadata']`; đọc giá trị bằng cú pháp ngoặc vuông.
-3. Thêm khóa `keys: 4` và `values: 8` vào metadata; so sánh `app_config.metadata.keys` với `app_config['metadata']['keys']`.
-4. Đổi `selected_metadata_key` từ `owner-team` sang `app.name`; giữ nguyên biểu thức `app_config['metadata'][selected_metadata_key]` và xem kết quả.
-5. Bổ sung một phần tử thứ ba vào `releases`; cho task `loop` in toàn bộ ba phiên bản.
-6. Xóa tạm khóa `port` và dùng `default(8080)` hoặc `assert` để thấy hai chiến lược khác nhau khi thiếu dữ liệu.
-7. Tạo inventory có hai host lab với cấu hình `app_config` khác nhau, rồi kiểm tra `hostvars[inventory_hostname]['app_config']['web']['port']` trong playbook thích hợp.
+1. Add `app_config['web']['tls']['certificate_path']`; print the path using both dot notation and bracket notation.
+2. Add key `"build.version": "2026.12"` into `app_config['metadata']`; read the value using bracket notation.
+3. Add keys `keys: 4` and `values: 8` into metadata; compare `app_config.metadata.keys` with `app_config['metadata']['keys']`.
+4. Change `selected_metadata_key` from `owner-team` to `app.name`; keep the expression `app_config['metadata'][selected_metadata_key]` unchanged and observe the result.
+5. Add a third element to `releases`; make the `loop` task print all three versions.
+6. Temporarily remove the `port` key and use `default(8080)` or `assert` to observe the two different strategies for missing data.
+7. Create an inventory with two lab hosts having different `app_config` values, then inspect `hostvars[inventory_hostname]['app_config']['web']['port']` in an appropriate playbook.
 
-Với bài thực hành liên quan inventory hoặc facts, chỉ dùng những máy thử nghiệm được phép quản lý. Đừng đưa token hoặc mật khẩu thật vào `debug` hoặc commit lên repository.
+For exercises involving inventory or facts, use only test hosts you are authorized to manage. Never put real tokens or passwords into `debug` or commit them to a repository.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Hai biểu thức `app_config.web.port` và `app_config['web']['port']` có luôn bằng nhau không?**  
-Không. Với dictionary và khóa thông thường, kết quả thường bằng nhau. Khi tên khóa trùng thuộc tính/phương thức hoặc có ký tự đặc biệt, dấu chấm có thể cho kết quả khác; ngoặc vuông ưu tiên key.
+**1. Are `app_config.web.port` and `app_config['web']['port']` always identical?**  
+No. For dictionaries with ordinary keys, the result is usually the same. When a key collides with an attribute/method name or contains special characters, dot notation can yield a different result; bracket notation prioritizes keys.
 
-**2. Cú pháp nào đọc đúng khóa `owner-team`?**  
-`metadata['owner-team']`. Dấu gạch ngang không phù hợp để sử dụng như tên thuộc tính thông thường.
+**2. Which syntax correctly reads the key `owner-team`?**  
+`metadata['owner-team']`. Hyphens cannot be used in standard attribute-style access.
 
-**3. `metadata[selected_key]` khác `metadata['selected_key']` ra sao?**  
-Biểu thức thứ nhất dùng **giá trị của biến** `selected_key` làm key; biểu thức thứ hai dùng chuỗi cố định `selected_key`.
+**3. How does `metadata[selected_key]` differ from `metadata['selected_key']`?**  
+The first uses the **value of variable** `selected_key` as the key; the second looks up the literal string `selected_key`.
 
-**4. Vì sao `releases[0]['version']` cần `[0]`?**  
-Vì `releases` là một list; `0` là vị trí phần tử đầu tiên. Bên trong phần tử lại là dictionary có khóa `version`.
+**4. Why does `releases[0]['version']` require `[0]`?**  
+Because `releases` is a list; `0` is the index of the first element. Inside that element is a dictionary containing key `version`.
 
-**5. Khi nào nên dùng `default` và khi nào nên dùng `assert`?**  
-`default` phù hợp với giá trị tùy chọn có mặc định hợp lệ. `assert` phù hợp khi thiếu dữ liệu là lỗi cấu hình cần phát hiện sớm.
+**5. When should you use `default` versus `assert`?**  
+`default` is suited for optional values that have a valid fallback. `assert` is suited when missing data is a configuration error that should fail early.
 
-**6. Trong `when` có cần viết `{{ app_config.web.tls.enabled }}` không?**  
-Không. Dùng biểu thức trực tiếp, ví dụ `when: app_config['web']['tls']['enabled'] | bool`.
+**6. Should you write `{{ app_config.web.tls.enabled }}` inside `when`?**  
+No. Use a raw expression directly, such as `when: app_config['web']['tls']['enabled'] | bool`.
 
-**7. Biểu thức nào lấy biến `port` của một host `web01` đã có trong inventory?**  
-`hostvars['web01']['app_config']['web']['port']`, với điều kiện host `web01` và các nhánh biến tương ứng thực sự tồn tại.
+**7. Which expression retrieves the `port` variable of host `web01` from inventory?**  
+`hostvars['web01']['app_config']['web']['port']`, assuming host `web01` and those variable branches actually exist.
 
-Khi cấu hình hạ tầng bằng Ansible, hãy xem biến lồng nhau như một **hợp đồng dữ liệu**: biết rõ đâu là dictionary, đâu là list, khóa nào bắt buộc, khóa nào tùy chọn và kiểu giá trị mong đợi. Dấu chấm giúp biểu thức ngắn với khóa đơn giản; **ngoặc vuông là lựa chọn rõ ràng và an toàn hơn khi truy cập key**, nhất là với dữ liệu inventory, API, cloud metadata và cấu hình nhiều tầng. Sử dụng đúng cú pháp giúp playbook, roles và template Jinja2 dễ kiểm tra, chạy lại và duy trì nhất quán trên nhiều máy.
+When configuring infrastructure with Ansible, treat nested variables as a **data contract**: know clearly which parts are dictionaries, which are lists, which keys are required, which are optional, and what types are expected. Dot notation keeps expressions short for simple keys; **bracket notation is the clearer and safer choice for key access**, especially with inventory data, APIs, cloud metadata, and multi-layered configurations. Using the right syntax makes playbooks, roles, and Jinja2 templates easier to validate, re-run, and maintain consistently across hosts.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
 - [Ansible — Frequently Asked Questions: dot notation and array notation](https://docs.ansible.com/projects/ansible/latest/reference_appendices/faq.html)

@@ -1,111 +1,111 @@
-# Thiết kế tên sự kiện phản ánh ý định người dùng
+# Designing Event Names That Reflect User Intent
 
-Trong chương **Event và transition**, bài này tập trung vào cách đặt tên event để mô tả điều người dùng muốn thực hiện trong một hành trình Spring Web Flow. Với module **SPRING_WEB_FLOW**, flow được mô hình hóa bằng state, event, transition và subflow; vì vậy tên event là một phần của hợp đồng giữa giao diện và định nghĩa flow. Tên rõ ràng giúp đọc transition dễ hơn, kiểm thử đúng hành vi và thay đổi giao diện mà không làm mất ý nghĩa nghiệp vụ của luồng.
+In the **Events and Transitions** chapter, this lesson focuses on naming events to describe what the user wants to accomplish in a Spring Web Flow journey. In the **SPRING_WEB_FLOW** module, flows are modeled with states, events, transitions, and subflows; therefore, event names form part of the contract between the UI and the flow definition. Clear names make transitions easier to read, behaviors easier to test accurately, and UI changes possible without losing the workflow's business meaning.
 
-Một event trong Spring Web Flow là tín hiệu gửi đến flow execution hiện tại. Khi flow đang ở một state, engine tìm transition phù hợp với event đó rồi thực hiện hành động và chuyển state theo định nghĩa. Nếu event mang tên như một nút bấm hoặc một trang đích, người đọc khó biết ý định nghiệp vụ thực sự là gì.
+An event in Spring Web Flow is a signal sent to the current flow execution. When the flow is in a state, the engine searches for a transition matching that event, then runs actions and switches states per the definition. If an event is named after a button or a destination page, readers struggle to tell what the real business intent is.
 
-## Event biểu đạt điều gì?
+## What Does an Event Express?
 
-Hãy xét màn hình nhập địa chỉ giao hàng. Người dùng có thể lưu địa chỉ, sửa thông tin, hủy quy trình hoặc tiếp tục tới bước xem lại. Giao diện có thể hiển thị nút “Tiếp tục”, nhưng flow cần hiểu hành động cụ thể là lưu địa chỉ giao hàng trước khi đi tới màn hình xem lại.
+Consider a shipping address entry screen. The user may save the address, edit details, cancel the workflow, or continue to the review step. The UI might show a "Continue" button, yet the flow needs to understand the concrete action is saving the shipping address before moving to the review screen.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| State | Vị trí hiện tại trong hành trình | **shippingDetails** |
-| Event | Ý định hoặc tín hiệu được gửi tới flow | **saveShippingAddress** |
-| Transition | Quy tắc phản ứng với event tại state hiện tại | Khi nhận **saveShippingAddress**, chuyển tới **reviewOrder** |
-| Action | Công việc được thực hiện trong lúc xử lý transition hoặc state | Kiểm tra dữ liệu, tính phí vận chuyển, ghi nhận lựa chọn |
-| View | Giao diện hiển thị cho state | **checkout/shipping** |
+| State | Current position in the journey | **shippingDetails** |
+| Event | Intent or signal sent to the flow | **saveShippingAddress** |
+| Transition | Rule reacting to the event in the current state | Upon receiving **saveShippingAddress**, move to **reviewOrder** |
+| Action | Work performed while handling the transition or state | Validate data, calculate shipping fee, persist selection |
+| View | UI rendered for the state | **checkout/shipping** |
 
-Event và transition có quan hệ nhưng không phải cùng một thứ. Event là đầu vào; transition là quy tắc được flow khai báo để xử lý đầu vào đó. Cùng một event chỉ có ý nghĩa khi được xét trong ngữ cảnh state hiện tại và các quy tắc của flow.
+Events and transitions are related but not the same thing. An event is an input; a transition is the rule declared by the flow to process that input. An event only has meaning when evaluated in the context of the current state and flow rules.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng thao tác trên form"] --> B["Gửi event ID"]
-    B --> C["Flow execution hiện tại"]
-    C --> D{"State hiện tại"}
-    D --> E["Tìm transition có on khớp event"]
-    E --> F["Chạy action / kiểm tra điều kiện"]
-    F --> G["Chuyển state hoặc vào subflow"]
-    G --> H["Render view tiếp theo"]
+    A["User acts on form"] --> B["Send event ID"]
+    B --> C["Current flow execution"]
+    C --> D{"Current state"}
+    D --> E["Find transition with matching on"]
+    E --> F["Run action / check conditions"]
+    F --> G["Switch state or enter subflow"]
+    G --> H["Render next view"]
 ~~~
 
-Tên event nên trả lời câu hỏi: **Người dùng đang yêu cầu flow làm việc gì?** Nó không cần trả lời nút nằm ở đâu, người dùng đã nhấn chuột hay flow sẽ hiển thị trang nào sau đó.
+An event name should answer the question: **What is the user asking the flow to do?** It does not need to answer where the button sits on screen, whether the user clicked a mouse, or which page the flow will render afterward.
 
-## Vì sao tên event cần phản ánh ý định?
+## Why Should Event Names Reflect Intent?
 
-Tên event là một phần của giao diện giữa view và flow definition. Một view phát event; flow nhận đúng event ID và tìm transition có thuộc tính **on** tương ứng. Khi tên mang ý nghĩa nghiệp vụ, người đọc có thể hiểu hành vi từ định nghĩa flow mà không cần mở giao diện để đoán.
+Event names are part of the interface between views and the flow definition. A view fires an event; the flow receives that exact event ID and finds a transition with the matching **on** attribute. When names carry business meaning, readers can understand behavior from the flow definition without opening UI templates to guess.
 
-Ví dụ, **saveShippingAddress** nói rõ người dùng muốn lưu địa chỉ giao hàng. Nếu transition đưa flow tới màn hình xem lại, ý nghĩa vẫn đúng: việc chuyển màn hình là kết quả của hành động lưu, không phải bản chất của event.
+For example, **saveShippingAddress** makes it obvious that the user wants to save the shipping address. Even if the transition takes the flow to a review screen, the meaning remains accurate: switching screens is the result of saving, not the essence of the event itself.
 
-Tên event rõ ràng mang lại một số lợi ích:
+Clear event names deliver several benefits:
 
-- **Dễ đọc flow:** transition cho thấy hành động nghiệp vụ nào dẫn đến bước tiếp theo.
-- **Dễ bảo trì giao diện:** có thể đổi chữ trên nút, thay JSP bằng Thymeleaf hoặc thay bố cục mà vẫn giữ event ID.
-- **Dễ kiểm thử:** kịch bản kiểm thử có thể phát event theo ý định như **confirmOrder** hoặc **cancelCheckout**.
-- **Giảm nhầm lẫn:** các hành động có hậu quả khác nhau như lưu bản nháp, gửi hồ sơ và hủy hồ sơ không bị gom vào một event chung.
-- **Dễ trao đổi giữa các vai trò:** người viết flow, người làm giao diện và người kiểm thử có thể dùng chung một từ vựng nghiệp vụ.
+- **Readable flows:** transitions show which business action leads to the next step.
+- **Maintainable UIs:** you can change button text, swap JSP for Thymeleaf, or redesign layouts while keeping the event ID intact.
+- **Easier testing:** test scenarios can fire intent-based events like **confirmOrder** or **cancelCheckout**.
+- **Less confusion:** actions with different consequences—such as saving a draft, submitting an application, and cancelling an application—are not lumped under one generic event.
+- **Shared language across roles:** flow authors, UI developers, and QA engineers can speak the same domain vocabulary.
 
-Tên event không cần dài để mô tả toàn bộ quy trình. Nó cần đủ cụ thể để phân biệt các ý định có hành vi khác nhau.
+Event names do not need to be long enough to describe an entire process. They just need to be specific enough to distinguish intents with different behavior.
 
-## Quy tắc đặt tên thực dụng
+## Practical Naming Conventions
 
-Một quy ước phù hợp cho event do người dùng phát ra là **động từ + đối tượng nghiệp vụ + thông tin phân biệt khi cần**. Có thể dùng lower camel case để giữ định dạng nhất quán với ID thường gặp trong flow definition.
+A solid convention for user-emitted events is **verb + business object + distinguishing detail when needed**. Lower camelCase keeps formatting consistent with IDs commonly used in flow definitions.
 
-| Ý định | Event ID đề xuất | Vì sao rõ nghĩa |
+| Intent | Suggested Event ID | Why It Is Clear |
 |---|---|---|
-| Lưu địa chỉ giao hàng | **saveShippingAddress** | Nêu hành động và đối tượng được lưu |
-| Chỉnh sửa địa chỉ giao hàng | **editShippingAddress** | Phân biệt với lưu hoặc hủy |
-| Xác nhận đơn hàng | **confirmOrder** | Nêu rõ quyết định xác nhận |
-| Hủy quy trình đặt hàng | **cancelCheckout** | Cho biết phạm vi bị hủy |
-| Thử thanh toán lại | **retryPayment** | Nêu hành động thử lại và đối tượng |
-| Gửi hồ sơ đăng ký | **submitRegistration** | Phân biệt gửi chính thức với lưu bản nháp |
-| Lưu bản nháp | **saveDraft** | Nêu rõ dữ liệu chưa được gửi chính thức |
+| Save shipping address | **saveShippingAddress** | Names both the action and the target object being saved |
+| Edit shipping address | **editShippingAddress** | Distinguishes editing from saving or cancelling |
+| Confirm order | **confirmOrder** | Explicitly states the confirmation decision |
+| Cancel checkout workflow | **cancelCheckout** | Indicates the scope being cancelled |
+| Retry payment | **retryPayment** | States both the retry action and the object |
+| Submit registration | **submitRegistration** | Distinguishes formal submission from saving a draft |
+| Save draft | **saveDraft** | Clarifies that data is not yet formally submitted |
 
-Một số nguyên tắc giúp duy trì quy ước:
+Guidelines for maintaining this convention:
 
-1. **Bắt đầu bằng động từ.** Dùng **saveProfile**, **submitApplication**, **cancelBooking** để thể hiện hành động.
-2. **Gọi đúng đối tượng.** Nếu flow có nhiều loại địa chỉ, **saveAddress** có thể quá chung; **saveBillingAddress** và **saveShippingAddress** phân biệt được hai ý định.
-3. **Giữ một ý nghĩa ổn định.** Một event ID không nên có lúc nghĩa là lưu, lúc khác lại nghĩa là xác nhận.
-4. **Không gắn với chi tiết trình bày.** Tên event không nên phụ thuộc vị trí nút, tên trang, framework view hoặc thao tác chuột.
-5. **Dùng cùng kiểu chữ.** Chọn lower camel case và giữ nguyên chữ hoa/thường ở mọi nơi khai báo và phát event.
-6. **Chỉ thêm từ phân biệt khi có giá trị.** Tên quá dài khó đọc; tên quá ngắn lại khiến người bảo trì phải suy đoán.
+1. **Start with a verb.** Use **saveProfile**, **submitApplication**, and **cancelBooking** to express action.
+2. **Name the exact object.** If a flow handles multiple address types, **saveAddress** may be too broad; **saveBillingAddress** and **saveShippingAddress** distinguish the two intents.
+3. **Keep meanings stable.** One event ID should not mean save in one place and confirm in another.
+4. **Do not tie names to presentation details.** Event names must not depend on button position, page filename, view framework, or mouse clicks.
+5. **Use consistent casing.** Pick lower camelCase and keep exact capitalization everywhere the event is declared and fired.
+6. **Add qualifiers only when valuable.** Overly long names are hard to read; overly short names force maintainers to guess.
 
-Tên event là ID được đối chiếu theo giá trị chuỗi. Vì vậy **saveProfile** và **saveprofile** không nên được xem là hai cách viết có thể thay thế cho nhau. Hãy thống nhất cách viết trong flow definition, form và kiểm thử.
+Event names are IDs matched by exact string equality. Therefore **saveProfile** and **saveprofile** must not be treated as interchangeable variants. Standardize spelling across flow definitions, forms, and tests.
 
-## Tránh đặt tên theo nút bấm hoặc trang đích
+## Avoid Naming After Buttons or Destination Pages
 
-Một tên có thể hoạt động về mặt kỹ thuật nhưng vẫn gây khó hiểu về mặt thiết kế. Bảng sau minh họa cách chuyển từ tên mô tả giao diện sang tên thể hiện ý định:
+A name can work technically yet still create poor design clarity. The table below shows how to shift from UI-centric names to intent-based names:
 
-| Tên yếu hoặc mơ hồ | Tên thể hiện ý định | Vấn đề được giải quyết |
+| Weak or Ambiguous Name | Intent-Reflecting Name | Problem Solved |
 |---|---|---|
-| **clickNext** | **saveShippingAddress** | Không phụ thuộc thao tác chuột hay nút “Tiếp tục” |
-| **button2** | **confirmOrder** | Không phụ thuộc thứ tự phần tử trên trang |
-| **goToReview** | **saveShippingAddress** | Nêu hành động, không khóa event vào màn hình đích |
-| **submit** | **submitRegistration** | Phân biệt loại hồ sơ được gửi |
-| **success** | **confirmPayment** | Không nhầm kết quả hiển thị với ý định người dùng |
-| **back** | **editShippingAddress** | Nêu rõ người dùng muốn quay lại để sửa nội dung nào |
+| **clickNext** | **saveShippingAddress** | Decoupled from mouse clicks or a "Next" button |
+| **button2** | **confirmOrder** | Decoupled from element order on the page |
+| **goToReview** | **saveShippingAddress** | States the action without locking the event to a target screen |
+| **submit** | **submitRegistration** | Clarifies which type of record is being submitted |
+| **success** | **confirmPayment** | Avoids confusing display outcomes with user intent |
+| **back** | **editShippingAddress** | Clarifies what the user wants to return and edit |
 
-Không phải mọi từ như **next**, **back** hay **submit** đều sai trong mọi ứng dụng. Chúng chỉ phù hợp khi ý nghĩa thực sự đủ rõ trong phạm vi flow và không gây nhập nhằng với hành động khác. Khi có nhiều bước nghiệp vụ, tên cụ thể thường giúp giảm chi phí đọc hiểu.
+Words like **next**, **back**, or **submit** are not wrong in every application. They work fine when their meaning is unambiguous within the flow and causes no confusion with other actions. When workflows involve many business steps, more specific names typically lower cognitive overhead.
 
-Cũng nên phân biệt **nhãn giao diện** với **event ID**. Nhãn “Tiếp tục” có thể được dịch sang ngôn ngữ khác hoặc đổi thành “Xem lại đơn hàng”; event ID **saveShippingAddress** vẫn giữ nguyên vì ý định gửi tới flow không đổi. Không nên dùng chính câu chữ hiển thị trên nút làm event ID.
+Also separate **UI labels** from **event IDs**. A label like "Next" can be translated into another language or changed to "Review Order"; the event ID **saveShippingAddress** remains unchanged because the intent sent to the flow did not change. Never use the exact UI button text as the event ID.
 
-## Ví dụ: đặt tên event cho flow đặt hàng
+## Example: Naming Events for an Order Flow
 
-Giả sử flow đặt hàng có hai màn hình chính. Người dùng nhập địa chỉ giao hàng, sau đó xem lại đơn hàng. Tại màn hình xem lại, họ có thể quay lại chỉnh sửa địa chỉ, xác nhận đơn hoặc hủy quy trình.
+Suppose an order flow has two main screens. The user enters a shipping address, then reviews the order. On the review screen, they can go back to edit the address, confirm the order, or cancel the workflow.
 
-Ta bắt đầu bằng việc liệt kê ý định theo từng state:
+Start by listing intents per state:
 
-| State hiện tại | Ý định của người dùng | Event ID | Kết quả mong đợi |
+| Current State | User Intent | Event ID | Expected Result |
 |---|---|---|---|
-| **shippingDetails** | Lưu địa chỉ để xem lại đơn | **saveShippingAddress** | Chuyển tới **reviewOrder** |
-| **shippingDetails** | Hủy quy trình đặt hàng | **cancelCheckout** | Kết thúc với outcome hủy |
-| **reviewOrder** | Chỉnh sửa địa chỉ giao hàng | **editShippingAddress** | Quay lại **shippingDetails** |
-| **reviewOrder** | Xác nhận đơn hàng | **confirmOrder** | Đi tới bước xử lý đơn |
-| **reviewOrder** | Hủy quy trình đặt hàng | **cancelCheckout** | Kết thúc với outcome hủy |
+| **shippingDetails** | Save address to review the order | **saveShippingAddress** | Move to **reviewOrder** |
+| **shippingDetails** | Cancel the checkout workflow | **cancelCheckout** | End with cancelled outcome |
+| **reviewOrder** | Edit the shipping address | **editShippingAddress** | Return to **shippingDetails** |
+| **reviewOrder** | Confirm the order | **confirmOrder** | Advance to order processing |
+| **reviewOrder** | Cancel the checkout workflow | **cancelCheckout** | End with cancelled outcome |
 
-Việc lặp lại **cancelCheckout** ở hai state là hợp lý nếu nó luôn mang cùng một ý nghĩa: người dùng muốn hủy toàn bộ quy trình đặt hàng. Nếu một nút chỉ muốn quay lại màn hình trước để sửa dữ liệu, hãy dùng **editShippingAddress** thay vì dùng chung **cancelCheckout**.
+Reusing **cancelCheckout** across both states makes sense as long as it always means the same thing: the user wants to cancel the entire checkout workflow. If a button merely goes back to the previous screen to fix data, use **editShippingAddress** rather than overloading **cancelCheckout**.
 
-Flow definition có thể biểu diễn các transition chính như sau:
+The flow definition can express the primary transitions like this:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -133,97 +133,96 @@ Flow definition có thể biểu diễn các transition chính như sau:
 </flow>
 ~~~
 
-Định nghĩa trên cho thấy tên event gắn với ý định, còn thuộc tính **to** mô tả state đích. Nếu sau này màn hình xem lại được đổi tên hoặc được thay bằng một subflow, event **saveShippingAddress** vẫn có thể giữ nguyên miễn là ý nghĩa hành động không đổi.
+This definition shows event names tied to intent, while the **to** attribute describes the target state. If the review screen is later renamed or replaced by a subflow, the **saveShippingAddress** event can remain unchanged as long as the action's meaning stays the same.
 
-Trong view JSP, nút gửi event có thể được khai báo như sau:
+In the JSP view, the event buttons can be declared as follows:
 
 ~~~jsp
 <form:form modelAttribute="checkout"
            action="${flowExecutionUrl}"
            method="post">
-    <form:label path="street">Địa chỉ</form:label>
+    <form:label path="street">Address</form:label>
     <form:input path="street" />
 
     <button type="submit" name="_eventId_saveShippingAddress">
-        Tiếp tục
+        Next
     </button>
     <button type="submit" name="_eventId_cancelCheckout">
-        Hủy đặt hàng
+        Cancel Order
     </button>
 </form:form>
 ~~~
 
-Tên tham số **_eventId_saveShippingAddress** phát event ID **saveShippingAddress**, khớp chính xác với **on="saveShippingAddress"** trong flow definition. URL thực thi do Web Flow cung cấp giúp request tiếp theo tiếp tục đúng flow execution. Khi có nhiều nút gửi từ cùng một form, mỗi nút nên phát đúng event tương ứng với ý định của nó.
+The parameter name **_eventId_saveShippingAddress** fires the **saveShippingAddress** event ID, matching **on="saveShippingAddress"** in the flow definition. The execution URL supplied by Web Flow lets the next request resume the right flow execution. When multiple buttons submit from the same form, each button should fire the event matching its intent.
 
-## Phân biệt ý định, kết quả và tín hiệu kỹ thuật
+## Distinguishing Intents, Outcomes, and Technical Signals
 
-Không phải mọi tín hiệu đi vào flow đều là ý định trực tiếp của người dùng. Khi thiết kế tên, hãy xác định nguồn phát và ý nghĩa của tín hiệu:
+Not every signal entering a flow is a direct user intent. When naming events, identify both the source and the meaning of the signal:
 
-| Loại tín hiệu | Ví dụ | Cách hiểu |
+| Signal Type | Example | How to Interpret |
 |---|---|---|
-| Ý định người dùng | **confirmOrder**, **cancelCheckout** | Người dùng yêu cầu thực hiện một hành động |
-| Kết quả từ dịch vụ ngoài | **paymentAuthorized**, **paymentDeclined** | Một hệ thống khác trả về kết quả đã xảy ra |
-| Tín hiệu kỹ thuật | **timeout**, **connectionLost** | Hạ tầng hoặc cơ chế thực thi phát hiện một tình huống |
+| User intent | **confirmOrder**, **cancelCheckout** | User requests an action to be performed |
+| External service outcome | **paymentAuthorized**, **paymentDeclined** | Another system reports an outcome that occurred |
+| Technical signal | **timeout**, **connectionLost** | Infrastructure or execution runtime detects a condition |
 
-Với event do người dùng phát ra, tên dạng động từ chủ động thường diễn tả ý định tốt hơn. Với tín hiệu kết quả từ hệ thống ngoài, tên như **paymentAuthorized** có thể phù hợp vì nó mô tả sự kiện đã xảy ra. Không cần ép mọi loại tín hiệu theo một mẫu tên duy nhất; điều quan trọng là tên phản ánh đúng nguồn phát và ý nghĩa.
+For user-triggered events, active verb phrases usually express intent best. For outcome signals from external systems, names like **paymentAuthorized** fit well because they describe an event that occurred. Do not force every signal type into one rigid pattern; what matters is that the name accurately reflects the source and meaning.
 
-Đặc biệt, event ID của Spring Web Flow không tự động đồng nghĩa với một domain event được phát lên hệ thống. **confirmOrder** trong flow là tín hiệu yêu cầu flow xử lý xác nhận. Domain event như **OrderConfirmed** thường biểu đạt sự thật rằng đơn hàng đã được xác nhận thành công. Chỉ phát domain event sau khi nghiệp vụ thực sự hoàn tất theo quy tắc của ứng dụng.
+Specifically, a Spring Web Flow event ID is not automatically equivalent to a domain event published across the system. **confirmOrder** inside the flow is a signal asking the flow to process confirmation. A domain event such as **OrderConfirmed** typically represents the fact that an order was successfully confirmed. Publish domain events only after business processing truly completes per application rules.
 
-## Tên event và validation
+## Event Names and Validation
 
-Tên event thể hiện ý định, còn validation xác định dữ liệu có đáp ứng điều kiện để tiếp tục hay không. Không nên tạo các event như **validAddress**, **invalidAddress** chỉ để mô tả kết quả kiểm tra dữ liệu do form gửi lên.
+Event names express intent, whereas validation checks whether data satisfies conditions to proceed. Avoid inventing events like **validAddress** or **invalidAddress** solely to describe form validation outcomes.
 
-Ví dụ, người dùng phát **saveShippingAddress**. Flow tiếp nhận yêu cầu lưu; validation kiểm tra mã bưu chính, địa chỉ và các trường bắt buộc. Nếu dữ liệu chưa hợp lệ, giao diện hiển thị lỗi và flow giữ người dùng ở bước nhập để sửa. Khi hợp lệ, transition mới đưa hành trình tới bước xem lại theo cấu hình.
+For example, the user fires **saveShippingAddress**. The flow receives the save request; validation checks postal codes, street addresses, and required fields. If invalid, the UI shows errors and the flow keeps the user on the entry step to correct them. Only when valid does the transition carry the journey to the review step per configuration.
 
-Cách phân tách này giữ cho event ID ổn định khi quy tắc validation thay đổi. Việc thêm một trường bắt buộc không cần làm đổi ý định **saveShippingAddress** thành một event mới.
+This separation keeps event IDs stable as validation rules evolve. Adding a new required field does not require turning the **saveShippingAddress** intent into a new event.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Nhiều nút khác ý nghĩa cùng phát **submit** | Flow không phân biệt được lưu nháp và gửi chính thức | Đặt event riêng như **saveDraft** và **submitRegistration** |
-| Event ID không khớp thuộc tính **on** | Không có transition mong muốn được chọn | Đối chiếu chính xác chuỗi ở view và flow |
-| Tên event phụ thuộc chữ trên nút | Đổi ngôn ngữ hoặc nội dung giao diện có thể làm sai hợp đồng | Giữ event ID ổn định, dịch nhãn giao diện riêng |
-| Dùng tên trang đích làm event | Thay đổi bố cục flow làm tên event mất ý nghĩa | Đặt tên theo hành động người dùng |
-| Dùng một event cho cả quay lại và hủy | Hai hành động có hậu quả nghiệp vụ khác nhau bị nhập làm một | Phân biệt **editShippingAddress** và **cancelCheckout** |
-| Xem event ID như quyền truy cập | Request tự tạo có thể gửi event không phù hợp | Kiểm tra trạng thái và quyền ở flow/service trước khi thực hiện nghiệp vụ |
+| Multiple buttons with different meanings all fire **submit** | Flow cannot distinguish saving a draft from formal submission | Use distinct events like **saveDraft** and **submitRegistration** |
+| Event ID does not match **on** attribute | Desired transition is never picked | Match exact strings across views and flow |
+| Event name depends on button text | Changing language or UI copy breaks the contract | Keep event IDs stable; translate UI labels separately |
+| Naming events after destination pages | Restructuring flow layout renders event names meaningless | Name events after user actions |
+| Reusing one event for both Back and Cancel | Two actions with different business consequences merge into one | Distinguish **editShippingAddress** from **cancelCheckout** |
+| Treating event IDs as authorization | Crafted requests can send inappropriate events | Verify state and permissions in flow/services before executing business logic |
 
-Tên tốt không thay thế kiểm tra nghiệp vụ. Người dùng có thể tự gửi request với event ID bất kỳ; vì vậy các transition nhạy cảm như xác nhận thanh toán, hủy đơn hoặc phê duyệt phải được kiểm tra quyền và điều kiện ở phía máy chủ. Không được dựa vào việc nút có bị ẩn hay không để quyết định người dùng có được phép thực hiện hành động.
+Good names do not replace business validation. Users can manually craft requests with any event ID; therefore sensitive transitions—such as confirming payment, cancelling orders, or approving applications—must check permissions and preconditions on the server. Never rely on whether a button is hidden to decide whether a user is allowed to run an action.
 
-## Quy trình thiết kế và rà soát event ID
+## Workflow for Designing and Reviewing Event IDs
 
-Khi bắt đầu một flow mới hoặc cải thiện flow hiện tại, có thể dùng quy trình sau:
+When starting a new flow or refining an existing one, use this sequence:
 
-1. **Liệt kê state.** Ghi lại các màn hình hoặc bước xử lý mà flow có thể đang đứng.
-2. **Liệt kê ý định ở mỗi state.** Hỏi người dùng có thể yêu cầu điều gì tại bước này: lưu, sửa, xác nhận, hủy, thử lại hay gửi hồ sơ.
-3. **Đặt tên cho từng ý định.** Dùng động từ và đối tượng nghiệp vụ; tránh tên nút hoặc tên trang.
-4. **Kiểm tra sự khác biệt về hậu quả.** Nếu hai thao tác dẫn tới hành vi nghiệp vụ khác nhau, chúng cần event riêng.
-5. **Ánh xạ event vào transition.** Đảm bảo ID phát từ view khớp chính xác với giá trị **on** trong flow definition.
-6. **Rà soát nguồn phát.** Phân biệt event người dùng, kết quả từ dịch vụ ngoài và tín hiệu kỹ thuật.
-7. **Kiểm thử các nhánh.** Thử lưu, sửa, hủy, xác nhận, dữ liệu không hợp lệ và request có event không được hỗ trợ.
+1. **List states.** Note every screen or processing step the flow can occupy.
+2. **List intents in each state.** Ask what users can request at that step: save, edit, confirm, cancel, retry, or submit.
+3. **Name each intent.** Use verbs and domain objects; avoid button or page names.
+4. **Check for differing consequences.** If two actions lead to different business behaviors, give them separate events.
+5. **Map events to transitions.** Ensure IDs fired by views match **on** values in the flow definition verbatim.
+6. **Review signal sources.** Separate user intents, external service outcomes, and technical signals.
+7. **Test all branches.** Exercise save, edit, cancel, confirm, invalid data, and requests carrying unsupported events.
 
-Một bảng từ vựng event nhỏ được lưu cùng tài liệu thiết kế hoặc trong phần mô tả flow sẽ giúp nhóm duy trì quy ước khi thêm state và subflow. Bảng này nên ghi event ID, ý nghĩa, state có thể phát, nguồn phát và transition dự kiến.
+A concise event glossary kept alongside design docs or flow comments helps teams preserve conventions as new states and subflows are added. This table should record event ID, meaning, emitting states, event source, and expected transitions.
 
-## Kiểm thử hợp đồng giữa view và flow
+## Testing the Contract Between View and Flow
 
-Kiểm thử cần xác nhận cả hai đầu của hợp đồng event:
+Tests should verify both ends of the event contract:
 
-- View gửi đúng event ID khi người dùng chọn từng hành động.
-- Flow có transition phù hợp tại state hiện tại.
-- Event không bỏ qua validation hoặc kiểm tra quyền.
-- Hai ý định khác nhau như sửa địa chỉ và hủy đơn đi tới nhánh xử lý khác nhau.
-- Đổi nhãn hoặc ngôn ngữ giao diện không làm thay đổi event ID.
-- Event không hợp lệ hoặc không được hỗ trợ được xử lý theo cơ chế lỗi đã thiết kế.
+- The view emits the right event ID when the user picks each action.
+- The flow defines a matching transition in the current state.
+- Events do not bypass validation or permission checks.
+- Distinct intents like editing an address and cancelling an order take distinct branches.
+- Changing UI labels or languages does not alter event IDs.
+- Invalid or unsupported events are handled by the designed error mechanism.
 
-Ví dụ với flow đặt hàng, có thể kiểm tra rằng **saveShippingAddress** đưa người dùng tới màn hình xem lại khi dữ liệu hợp lệ; dữ liệu không hợp lệ hiển thị lỗi tại bước nhập; **editShippingAddress** quay lại bước địa chỉ; **cancelCheckout** kết thúc theo outcome hủy; và **confirmOrder** chỉ gọi dịch vụ đặt hàng sau khi các điều kiện nghiệp vụ được đáp ứng.
+For the order flow, for example, verify that **saveShippingAddress** brings the user to the review screen when data is valid; invalid data displays errors on the entry step; **editShippingAddress** returns to the address step; **cancelCheckout** ends with the cancelled outcome; and **confirmOrder** invokes the order service only after business preconditions pass.
 
-Khi lỗi xảy ra, hãy đối chiếu event ID thực tế trong request với thuộc tính **on** của state hiện tại. Nếu hai chuỗi không khớp, kiểm tra tên nút hoặc thành phần view phát event. Nếu chuỗi khớp nhưng hành vi sai, kiểm tra transition, action, điều kiện và trạng thái hiện tại. Cách lần theo này giúp xác định lỗi nằm ở hợp đồng giao diện-flow hay ở logic nghiệp vụ.
+When errors occur, compare the actual event ID in the request against the **on** attributes of the current state. If the strings differ, inspect button names or the view component firing the event. If the strings match yet behavior is wrong, inspect transitions, actions, conditions, and current state. Tracing this way pinpoints whether the defect lies in the view–flow contract or in business logic.
 
-## Ghi nhớ
+## Takeaways
 
-- Event ID do người dùng phát ra nên mô tả ý định như **saveShippingAddress**, **confirmOrder** hoặc **cancelCheckout**.
-- Transition là quy tắc xử lý event tại state hiện tại; event không phải tên state đích.
-- Giữ event ID ổn định, nhất quán về chữ hoa/thường và độc lập với nhãn giao diện.
-- Phân biệt ý định người dùng với kết quả từ hệ thống ngoài và tín hiệu kỹ thuật.
-- Validation, phân quyền và điều kiện nghiệp vụ vẫn phải được kiểm tra ở phía máy chủ; tên event chỉ làm rõ ý nghĩa của yêu cầu.
-
+- User-emitted event IDs should describe intent, such as **saveShippingAddress**, **confirmOrder**, or **cancelCheckout**.
+- A transition is the rule handling an event in the current state; an event is not a target state name.
+- Keep event IDs stable, consistent in casing, and independent of UI labels.
+- Distinguish user intents from external system outcomes and technical signals.
+- Validation, authorization, and business preconditions must still be checked on the server; event names simply clarify what the request means.

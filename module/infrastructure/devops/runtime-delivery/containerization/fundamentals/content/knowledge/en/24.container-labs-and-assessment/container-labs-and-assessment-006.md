@@ -1,38 +1,38 @@
-# Lab kết nối ứng dụng với cơ sở dữ liệu qua user-defined network
+# Lab Connecting an Application to a Database via a User-Defined Network
 
-Trong chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng**, bài lab này xây dựng một mạng bridge do người dùng định nghĩa, khởi chạy PostgreSQL và kết nối một ứng dụng container tới cơ sở dữ liệu bằng tên DNS nội bộ. Người học quan sát cách các container giao tiếp qua network namespace, địa chỉ IP và cổng của service, đồng thời xác minh rằng database không cần publish cổng ra host để ứng dụng trong cùng mạng truy cập được.
+In the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter, this lab builds a user-defined bridge network, runs PostgreSQL, and connects a containerized application to the database using an internal DNS name. Learners observe how containers communicate across network namespaces, IP addresses, and service ports, while verifying that the database does not need to publish ports to the host for an application on the same network to reach it.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Lab này kết nối kiến thức về network namespace, bridge, veth pair, DNS và port mapping với một tình huống triển khai thực tế gồm application tier và database tier.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lab connects knowledge of network namespaces, bridges, veth pairs, DNS, and port mapping to a practical deployment scenario featuring an application tier and a database tier.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau khi hoàn thành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Tạo và kiểm tra một user-defined bridge network.
-- Hiểu vai trò của network namespace, bridge và veth pair trong kết nối container.
-- Kết nối container bằng tên hoặc network alias thay vì ghi cứng địa chỉ IP.
-- Phân biệt cổng nội bộ của container với cổng được publish ra host.
-- Khởi chạy PostgreSQL có named volume và health check.
-- Build image ứng dụng và truyền cấu hình kết nối qua environment variables.
-- Kiểm tra DNS, TCP connectivity và truy vấn database từ ứng dụng.
-- Nhận diện các lỗi sai hostname, sai port, khác network, database chưa sẵn sàng và sai credential.
-- Thu thập log, inspect và network metadata để chẩn đoán.
-- Dọn môi trường lab mà vẫn kiểm soát dữ liệu trong volume.
+- Create and inspect a user-defined bridge network.
+- Understand the roles of network namespaces, bridges, and veth pairs in container connectivity.
+- Connect containers using names or network aliases instead of hardcoding IP addresses.
+- Distinguish internal container ports from ports published to the host.
+- Launch PostgreSQL with a named volume and a health check.
+- Build an application image and pass connection configuration via environment variables.
+- Test DNS resolution, TCP connectivity, and database queries from the application.
+- Identify errors caused by wrong hostnames, wrong ports, separate networks, unready databases, and wrong credentials.
+- Collect logs, `inspect` output, and network metadata for troubleshooting.
+- Clean up the lab environment while keeping control over data in volumes.
 
-## 1. Kiến trúc lab
+## 1. Lab Architecture
 
-Ta dựng hai container trên cùng một user-defined bridge network:
+We deploy two containers on the same user-defined bridge network:
 
-- **lab-db:** chạy PostgreSQL, lắng nghe cổng 5432 trong container.
-- **lab-app:** chạy HTTP API mẫu, lắng nghe cổng 8080 trong container.
-- **lab-net:** user-defined bridge network kết nối hai container.
-- **lab-db-data:** named volume lưu dữ liệu PostgreSQL.
+- **`lab-db`:** runs PostgreSQL, listening on port 5432 inside the container.
+- **`lab-app`:** runs a sample HTTP API, listening on port 8080 inside the container.
+- **`lab-net`:** user-defined bridge network connecting both containers.
+- **`lab-db-data`:** named volume storing PostgreSQL data.
 
-Ứng dụng kết nối database qua hostname **database** và cổng 5432. Hostname này được khai báo làm network alias của container database. Chỉ cổng HTTP của ứng dụng được publish ra loopback host để người học gọi thử. Cổng PostgreSQL không publish ra host.
+The application connects to the database via the hostname **`database`** on port 5432. This hostname is declared as a network alias on the database container. Only the application's HTTP port is published to the host loopback interface for learners to test. The PostgreSQL port is not published to the host.
 
 ~~~mermaid
 flowchart LR
-    U["Trình duyệt / curl trên host"] -->|"127.0.0.1:18080"| A
+    U["Browser / curl on host"] -->|"127.0.0.1:18080"| A
     subgraph H["Docker host"]
       subgraph N["User-defined bridge: lab-net"]
         A["lab-app<br/>HTTP :8080"]
@@ -43,44 +43,44 @@ flowchart LR
     end
 ~~~
 
-Luồng kết nối:
+Connection flow:
 
-1. Client trên host gọi 127.0.0.1:18080.
-2. Docker chuyển kết nối qua port publishing tới cổng 8080 của lab-app.
-3. Ứng dụng nhận request và mở kết nối PostgreSQL tới database:5432.
-4. DNS nội bộ của user-defined network phân giải database thành địa chỉ container database trên mạng đó.
-5. PostgreSQL xử lý truy vấn và trả kết quả cho ứng dụng.
-6. Ứng dụng trả JSON cho client.
+1. A client on the host calls `127.0.0.1:18080`.
+2. Docker forwards the connection via port publishing to port 8080 on `lab-app`.
+3. The application receives the request and opens a PostgreSQL connection to `database:5432`.
+4. The user-defined network's internal DNS resolves `database` to the database container's address on that network.
+5. PostgreSQL processes the query and returns the result to the application.
+6. The application returns JSON to the client.
 
-Địa chỉ IP của container có thể thay đổi khi container được tạo lại. Dùng tên service hoặc network alias giúp cấu hình ứng dụng ổn định hơn.
+Container IP addresses can change when containers are recreated. Using service names or network aliases makes application configuration more stable.
 
-## 2. Phân biệt các loại địa chỉ và cổng
+## 2. Distinguishing Address and Port Types
 
-| Giá trị | Được dùng ở đâu? | Ý nghĩa |
+| Value | Where Used? | Meaning |
 |---|---|---|
-| database | Từ lab-app tới PostgreSQL | DNS name/network alias của database |
-| 5432 | Giữa hai container | Cổng PostgreSQL bên trong network |
-| 8080 | Trong lab-app | Cổng HTTP ứng dụng lắng nghe |
-| 127.0.0.1:18080 | Từ host tới lab-app | Host address và host port được publish |
-| IP của lab-db | Bên trong lab-net | Địa chỉ động do Docker cấp cho endpoint |
+| `database` | From `lab-app` to PostgreSQL | DNS name / network alias of the database |
+| `5432` | Between the two containers | PostgreSQL port inside the network |
+| `8080` | Inside `lab-app` | HTTP port the application listens on |
+| `127.0.0.1:18080` | From host to `lab-app` | Published host address and host port |
+| IP of `lab-db` | Inside `lab-net` | Dynamic address assigned by Docker to the endpoint |
 
-Trong container lab-app, localhost chỉ trỏ tới chính network namespace của lab-app. Vì vậy, cấu hình DB_HOST=localhost sẽ khiến ứng dụng tìm PostgreSQL trong chính container ứng dụng và thường thất bại.
+Inside the `lab-app` container, `localhost` points solely to `lab-app`'s own network namespace. Therefore, setting `DB_HOST=localhost` causes the application to look for PostgreSQL inside the application container itself and typically fail.
 
-Ứng dụng phải dùng hostname database và cổng nội bộ 5432. Host port 18080 chỉ dành cho client bên ngoài gọi API. Không dùng 18080 làm cổng PostgreSQL.
+The application must use hostname `database` and internal port `5432`. Host port `18080` is only for external clients calling the API. Do not use `18080` as the PostgreSQL port.
 
-Chỉ thị EXPOSE trong Dockerfile là metadata mô tả cổng ứng dụng dự kiến sử dụng; nó không tự publish cổng ra host. Port publishing được thiết lập khi tạo container bằng tùy chọn -p hoặc cấu hình tương đương.
+The `EXPOSE` instruction in a Dockerfile is metadata describing the port an application expects to use; it does not automatically publish the port to the host. Port publishing is configured when creating the container using the `-p` flag or equivalent configuration.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-Cần có:
+Requirements:
 
-- Docker Engine hoặc Docker Desktop đang hoạt động.
-- Docker CLI và quyền truy cập daemon.
-- Terminal có thể chạy các lệnh Docker.
-- Python không bắt buộc cài trên host vì ứng dụng sẽ được build trong image.
-- Công cụ gọi HTTP như curl hoặc PowerShell Invoke-RestMethod.
+- Running Docker Engine or Docker Desktop.
+- Docker CLI and daemon access permissions.
+- A terminal capable of running Docker commands.
+- Python does not need to be installed on the host because the application will be built inside an image.
+- An HTTP client tool such as `curl` or PowerShell `Invoke-RestMethod`.
 
-Kiểm tra daemon và context:
+Check the daemon and context:
 
 ~~~bash
 docker version
@@ -88,9 +88,9 @@ docker context show
 docker info
 ~~~
 
-Nếu Docker CLI đang điều khiển remote context, các container và network sẽ được tạo trên daemon tương ứng, không nhất thiết nằm trên máy local. Xác nhận đúng host trước khi thực hiện lab.
+If the Docker CLI targets a remote context, containers and networks are created on that daemon rather than necessarily on the local machine. Confirm the right host before starting the lab.
 
-Tạo thư mục làm việc, ví dụ:
+Create a working directory, for example:
 
 ~~~text
 container-network-lab/
@@ -99,28 +99,28 @@ container-network-lab/
 └── app.py
 ~~~
 
-Các file bên dưới là nội dung mẫu để tạo trong thư mục này.
+The files below contain sample contents to create inside this directory.
 
-## 4. Tạo user-defined bridge network
+## 4. Creating the User-Defined Bridge Network
 
-Tạo mạng:
+Create the network:
 
 ~~~bash
 docker network create --driver bridge lab-net
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker network ls
 docker network inspect lab-net
 ~~~
 
-Một user-defined bridge network tạo miền kết nối riêng trên cùng Docker host. Các container được nối vào mạng có thể giao tiếp với nhau qua địa chỉ IP và DNS name do Docker quản lý.
+A user-defined bridge network creates an isolated connectivity domain on the same Docker host. Containers attached to the network can communicate using IP addresses and Docker-managed DNS names.
 
-So với default bridge network, user-defined bridge cung cấp khả năng phân giải tên container và network alias thuận tiện hơn. Ứng dụng không cần biết IP database đã được cấp là bao nhiêu.
+Compared to the default bridge network, a user-defined bridge provides more convenient resolution of container names and network aliases. The application does not need to know which IP address was assigned to the database.
 
-Có thể kiểm tra driver và subnet:
+You can inspect the driver and subnet:
 
 ~~~bash
 docker network inspect \
@@ -128,40 +128,40 @@ docker network inspect \
   lab-net
 ~~~
 
-Docker thường cấp một subnet riêng cho bridge network. Không nên giả định subnet cố định; hãy xem kết quả inspect trên host đang thực hành.
+Docker typically allocates a private subnet for a bridge network. Do not assume a fixed subnet; check the `inspect` output on the host where you are practicing.
 
-### Network namespace và bridge hoạt động thế nào?
+### How Do Network Namespaces and Bridges Work?
 
-Mỗi container có network namespace riêng, chứa interface, route table và thông tin mạng riêng. Khi Docker kết nối container vào bridge network, runtime thiết lập một đầu veth trong namespace của container và đầu còn lại ở phía host. Đầu phía host được nối vào Linux bridge tương ứng.
+Each container has its own network namespace containing its own interfaces, routing table, and network configuration. When Docker connects a container to a bridge network, the runtime sets up one end of a `veth` pair inside the container's namespace and the other end on the host side. The host-side end is attached to the corresponding Linux bridge.
 
-Với hai container trên cùng bridge:
+With two containers on the same bridge:
 
-- Mỗi container có interface và địa chỉ IP riêng.
-- Linux bridge chuyển frame giữa các endpoint trong cùng mạng.
-- Docker cung cấp DNS nội bộ để phân giải tên container hoặc alias.
-- Traffic tới cổng container có thể đi trực tiếp qua mạng bridge.
-- Port publishing tạo đường truy cập từ host hoặc mạng ngoài theo cấu hình.
+- Each container has its own interface and IP address.
+- The Linux bridge forwards frames between endpoints on the same network.
+- Docker provides internal DNS to resolve container names or aliases.
+- Traffic to container ports can flow directly across the bridge network.
+- Port publishing creates an access path from the host or external networks as configured.
 
-Không cần tạo veth pair hoặc cấu hình bridge bằng tay trong lab này; Docker quản lý các thành phần đó khi container được kết nối vào network.
+You do not need to create `veth` pairs or configure bridges manually in this lab; Docker manages those components when containers connect to networks.
 
-## 5. Tạo named volume cho PostgreSQL
+## 5. Creating a Named Volume for PostgreSQL
 
-Tạo volume:
+Create the volume:
 
 ~~~bash
 docker volume create lab-db-data
 docker volume inspect lab-db-data
 ~~~
 
-Volume tách dữ liệu database khỏi writable layer của container. Khi xóa và tạo lại container database, dữ liệu có thể tiếp tục tồn tại nếu volume được gắn lại và không bị xóa.
+Volumes separate database data from the container's writable layer. When the database container is removed and recreated, data can persist if the volume is reattached and not deleted.
 
-Trong lab này, volume được mount vào /var/lib/postgresql/data, là vị trí dữ liệu mặc định của image PostgreSQL được dùng trong ví dụ.
+In this lab, the volume is mounted at `/var/lib/postgresql/data`, which is the default data location for the PostgreSQL image used in the example.
 
-Không dùng volume này cho dữ liệu production. Mật khẩu minh họa và dữ liệu lab chỉ phục vụ thực hành.
+Do not use this volume for production data. The illustrative password and lab data are strictly for practice.
 
-## 6. Khởi chạy PostgreSQL trên lab-net
+## 6. Starting PostgreSQL on `lab-net`
 
-Chạy database:
+Run the database:
 
 ~~~bash
 docker run -d \
@@ -179,22 +179,22 @@ docker run -d \
   postgres:16-alpine
 ~~~
 
-Các tùy chọn chính:
+Key options:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| --name lab-db | Đặt tên container để inspect và xem log |
-| --network lab-net | Kết nối database vào user-defined network |
-| --network-alias database | Tạo DNS alias database trong network |
-| POSTGRES_DB | Tạo database ban đầu |
-| POSTGRES_USER | Tạo user ban đầu |
-| POSTGRES_PASSWORD | Đặt password cho user lab |
-| --mount | Lưu dữ liệu trong named volume |
-| --health-cmd | Kiểm tra PostgreSQL đã sẵn sàng nhận kết nối hay chưa |
+| `--name lab-db` | Names the container for `inspect` and log viewing |
+| `--network lab-net` | Connects the database to the user-defined network |
+| `--network-alias database` | Creates the DNS alias `database` on the network |
+| `POSTGRES_DB` | Creates the initial database |
+| `POSTGRES_USER` | Creates the initial user |
+| `POSTGRES_PASSWORD` | Sets the password for the lab user |
+| `--mount` | Stores data in the named volume |
+| `--health-cmd` | Checks whether PostgreSQL is ready to accept connections |
 
-Mật khẩu ở đây là giá trị minh họa. Trong môi trường thực tế, không ghi password trực tiếp vào shell history, file Compose được commit hoặc log pipeline. Dùng secret manager hoặc cơ chế secret injection phù hợp.
+The password here is an illustrative value. In real environments, do not put passwords directly in shell history, committed Compose files, or pipeline logs. Use a secret manager or appropriate secret injection mechanism.
 
-Kiểm tra container:
+Inspect the container:
 
 ~~~bash
 docker ps -a --filter name=lab-db
@@ -202,9 +202,9 @@ docker logs lab-db
 docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' lab-db
 ~~~
 
-Database có thể cần vài giây để khởi tạo lần đầu. Container ở trạng thái running không đồng nghĩa PostgreSQL đã sẵn sàng nhận truy vấn. Chờ health status chuyển sang healthy trước khi chạy ứng dụng.
+The database may need a few seconds for first-time initialization. A container being `running` does not guarantee PostgreSQL is ready to accept queries. Wait for health status to become `healthy` before running the application.
 
-Trên Bash, có thể chờ theo vòng lặp:
+In Bash, you can wait in a loop:
 
 ~~~bash
 for attempt in $(seq 1 30); do
@@ -219,7 +219,7 @@ done
 test "$(docker inspect --format '{{.State.Health.Status}}' lab-db)" = "healthy"
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $dbHealth = ""
@@ -236,22 +236,22 @@ if ($dbHealth -ne "healthy") {
 }
 ~~~
 
-Nếu hết thời gian chờ, xem docker logs lab-db, kiểm tra volume và thông tin cấu hình trước khi tiếp tục.
+If it times out, inspect `docker logs lab-db`, verify the volume, and check configuration details before proceeding.
 
-## 7. Tạo ứng dụng mẫu kết nối PostgreSQL
+## 7. Creating the Sample Application Connecting to PostgreSQL
 
-Ứng dụng mẫu là HTTP server nhỏ viết bằng Python. Nó cung cấp hai endpoint:
+The sample application is a small HTTP server written in Python. It exposes two endpoints:
 
-- /health: kiểm tra HTTP process đã phản hồi.
-- /db-check: mở kết nối PostgreSQL và chạy truy vấn đọc thông tin database/user.
+- `/health`: checks whether the HTTP process responds.
+- `/db-check`: opens a PostgreSQL connection and runs a query reading database/user info.
 
-Tạo file requirements.txt:
+Create `requirements.txt`:
 
 ~~~text
 psycopg[binary]==3.2.3
 ~~~
 
-Tạo file app.py:
+Create `app.py`:
 
 ~~~python
 import json
@@ -328,13 +328,13 @@ print("Application listening on 0.0.0.0:8080", flush=True)
 server.serve_forever()
 ~~~
 
-Ứng dụng bind vào 0.0.0.0 trong container để nhận kết nối qua interface mạng của container. Nếu chỉ bind vào 127.0.0.1, request từ host qua port publishing hoặc từ container khác có thể không tới được listener.
+The application binds to `0.0.0.0` inside the container to accept connections across the container's network interface. If it bound only to `127.0.0.1`, requests from the host via port publishing or from other containers would not reach the listener.
 
-Endpoint /health chỉ kiểm tra HTTP server. Endpoint /db-check mới kiểm tra kết nối database. Tách hai endpoint giúp phân biệt process còn phản hồi với dependency đã sẵn sàng.
+`/health` checks only the HTTP server. `/db-check` checks database connectivity. Separating the two endpoints helps distinguish a responsive process from dependency readiness.
 
-## 8. Build image ứng dụng
+## 8. Building the Application Image
 
-Tạo file Dockerfile:
+Create `Dockerfile`:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -356,13 +356,13 @@ EXPOSE 8080
 CMD ["python", "app.py"]
 ~~~
 
-Build image:
+Build the image:
 
 ~~~bash
 docker build -t lab-db-client:1.0 .
 ~~~
 
-Kiểm tra image:
+Inspect the image:
 
 ~~~bash
 docker image inspect \
@@ -370,13 +370,13 @@ docker image inspect \
   lab-db-client:1.0
 ~~~
 
-Image chạy ứng dụng bằng UID/GID 10001. Ứng dụng mẫu không cần ghi file trong thư mục làm việc, nên có thể chạy dưới user không đặc quyền.
+The image runs the application as UID/GID 10001. Because the sample application does not need to write files in its working directory, it can run as an unprivileged user.
 
-EXPOSE 8080 mô tả cổng ứng dụng sử dụng. Nó không tự tạo port mapping; port sẽ được publish ở bước chạy container.
+`EXPOSE 8080` describes the port used by the application. It does not create a port mapping; ports are published when running the container.
 
-## 9. Chạy ứng dụng trên cùng user-defined network
+## 9. Running the Application on the Same User-Defined Network
 
-Khởi chạy app:
+Start the app:
 
 ~~~bash
 docker run -d \
@@ -391,15 +391,15 @@ docker run -d \
   lab-db-client:1.0
 ~~~
 
-Điểm cần chú ý:
+Key details:
 
-- --network lab-net đặt app vào cùng network với database.
-- DB_HOST=database dùng network alias đã khai báo cho PostgreSQL.
-- DB_PORT=5432 là cổng PostgreSQL bên trong network.
-- --publish 127.0.0.1:18080:8080 chỉ mở HTTP app trên loopback host.
-- Database không cần -p 5432:5432 để app truy cập qua bridge network.
+- `--network lab-net` places the app on the same network as the database.
+- `DB_HOST=database` uses the network alias declared for PostgreSQL.
+- `DB_PORT=5432` is the internal PostgreSQL port within the network.
+- `--publish 127.0.0.1:18080:8080` exposes the app's HTTP port only on the host loopback.
+- The database does not need `-p 5432:5432` for the app to reach it over the bridge network.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker ps --filter name=lab-app
@@ -408,25 +408,25 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' lab-app
 docker inspect --format '{{json .NetworkSettings.Networks}}' lab-db
 ~~~
 
-Hai container cần xuất hiện trong network lab-net. Nếu một container không có network này, chúng không thể dùng DNS nội bộ của network đó để tìm nhau.
+Both containers must appear on `lab-net`. If one container is not attached to this network, they cannot use its internal DNS to discover each other.
 
-## 10. Kiểm tra DNS nội bộ
+## 10. Testing Internal DNS Resolution
 
-Từ container ứng dụng, phân giải alias database:
+From the application container, resolve the `database` alias:
 
 ~~~bash
 docker exec lab-app python -c "import socket; print(socket.gethostbyname('database'))"
 ~~~
 
-Lệnh sẽ in ra địa chỉ IP mà DNS nội bộ trả về cho tên database. IP là thông tin quan sát tại thời điểm hiện tại, không nên ghi cứng vào cấu hình ứng dụng.
+This prints the IP address returned by internal DNS for `database`. The IP is a point-in-time observation and should not be hardcoded into application configs.
 
-Có thể xem endpoint và alias của network:
+You can inspect network endpoints and aliases:
 
 ~~~bash
 docker network inspect lab-net
 ~~~
 
-Kiểm tra chi tiết bằng format:
+Inspect details with formatting:
 
 ~~~bash
 docker network inspect \
@@ -434,41 +434,41 @@ docker network inspect \
   lab-net
 ~~~
 
-Nếu cần kiểm tra DNS từ một container tạm thời:
+To test DNS from a temporary container:
 
 ~~~bash
 docker run --rm --network lab-net python:3.12-slim \
   python -c "import socket; print(socket.getaddrinfo('database', 5432))"
 ~~~
 
-Container tạm thời cũng phải được nối vào lab-net. Nếu chạy lệnh tương tự trên host mà không có DNS record tương ứng, kết quả sẽ khác vì DNS nội bộ này dành cho các endpoint trên network của Docker.
+The temporary container must also be attached to `lab-net`. Running a similar lookup on the host without a matching DNS record produces a different result because this internal DNS is scoped to endpoints on the Docker network.
 
-## 11. Kiểm tra TCP và PostgreSQL readiness
+## 11. Testing TCP and PostgreSQL Readiness
 
-Dùng công cụ pg_isready có sẵn trong image PostgreSQL để kiểm tra từ một container khác trên cùng network:
+Use the `pg_isready` utility included in the PostgreSQL image to check from another container on the same network:
 
 ~~~bash
 docker run --rm --network lab-net postgres:16-alpine \
   pg_isready -h database -p 5432 -U labuser -d labdb -t 3
 ~~~
 
-Kết quả xác nhận client trong network có thể tìm hostname và kết nối tới PostgreSQL listener. pg_isready kiểm tra trạng thái server nhận kết nối; nó không thay thế một truy vấn nghiệp vụ hoặc xác minh mọi quyền truy cập.
+The result confirms a client on the network can resolve the hostname and connect to the PostgreSQL listener. `pg_isready` checks whether the server accepts connections; it does not replace an application query or verify all permissions.
 
-Kiểm tra từ endpoint ứng dụng:
+Test from the application endpoints:
 
 ~~~bash
 curl --fail --show-error http://127.0.0.1:18080/health
 curl --fail --show-error http://127.0.0.1:18080/db-check
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:18080/health
 Invoke-RestMethod http://127.0.0.1:18080/db-check
 ~~~
 
-Kết quả mong đợi của /health:
+Expected response from `/health`:
 
 ~~~json
 {
@@ -476,7 +476,7 @@ Kết quả mong đợi của /health:
 }
 ~~~
 
-Kết quả mong đợi của /db-check có dạng:
+Expected response from `/db-check` looks like:
 
 ~~~json
 {
@@ -488,25 +488,25 @@ Kết quả mong đợi của /db-check có dạng:
 }
 ~~~
 
-Giá trị IP hoặc metadata server có thể khác giữa các lần chạy; ví dụ này chỉ xác nhận ứng dụng kết nối đúng database và user.
+IP addresses or server metadata can vary across runs; this example confirms the application connected to the right database and user.
 
-## 12. Quan sát đường đi của kết nối
+## 12. Observing the Connection Path
 
-Kiểm tra port publishing của ứng dụng:
+Check the application's port publishing:
 
 ~~~bash
 docker port lab-app
 ~~~
 
-Kết quả mong đợi thể hiện host port 18080 được ánh xạ tới container port 8080. Với database:
+Expected output shows host port `18080` mapped to container port `8080`. For the database:
 
 ~~~bash
 docker port lab-db
 ~~~
 
-Không có port mapping được khai báo cho PostgreSQL. Điều này không cản trở lab-app kết nối tới database:5432 vì hai container giao tiếp trực tiếp qua lab-net.
+No port mapping is declared for PostgreSQL. This does not prevent `lab-app` from connecting to `database:5432` because both containers communicate directly across `lab-net`.
 
-Có thể xem địa chỉ IP của hai container:
+You can view the IP addresses of both containers:
 
 ~~~bash
 docker inspect \
@@ -518,83 +518,83 @@ docker inspect \
   lab-db
 ~~~
 
-Địa chỉ này hữu ích khi chẩn đoán, nhưng ứng dụng vẫn nên dùng hostname. Khi container database được thay thế, Docker có thể cấp IP khác và cập nhật DNS nội bộ.
+These addresses help with diagnostics, though applications should continue using hostnames. When the database container is replaced, Docker may assign a different IP and update internal DNS.
 
-## 13. Thử nghiệm cô lập network
+## 13. Testing Network Isolation
 
-Tạo một network thứ hai:
+Create a second network:
 
 ~~~bash
 docker network create isolated-net
 ~~~
 
-Chạy một container PostgreSQL client trong network mới và thử phân giải tên database:
+Run a PostgreSQL client container on the new network and try resolving `database`:
 
 ~~~bash
 docker run --rm --network isolated-net postgres:16-alpine \
   pg_isready -h database -p 5432 -U labuser -d labdb -t 2
 ~~~
 
-Kết quả dự kiến là không thể phân giải hoặc kết nối tới database trong lab-net, vì container thử nghiệm không được nối vào mạng đó. Đây là cách quan sát ranh giới kết nối của user-defined network.
+The expected result is failure to resolve or connect to the database in `lab-net`, because the test container is not attached to that network. This demonstrates the connectivity boundary of a user-defined network.
 
-Xóa network thử nghiệm:
+Remove the test network:
 
 ~~~bash
 docker network rm isolated-net
 ~~~
 
-Nếu một container được nối vào cả hai network, nó có thể giao tiếp với endpoint thuộc cả hai miền mạng theo route và policy tương ứng. Vì vậy, việc gắn container vào network nào cần được thiết kế theo nguyên tắc chỉ cấp kết nối cần thiết.
+If a container is attached to both networks, it can communicate with endpoints in both network domains according to routing and policy. Therefore, network attachment must follow least-connectivity principles.
 
-## 14. Thử nghiệm lỗi có chủ đích
+## 14. Intentional Fault-Injection Exercises
 
-Các bài tập nhỏ dưới đây giúp nhận biết từng lớp lỗi. Sau mỗi thay đổi, khôi phục cấu hình đúng trước khi sang bước tiếp theo.
+The small exercises below help identify each error class. After each change, restore the working configuration before moving to the next step.
 
-### Bài tập A: Sai hostname
+### Exercise A: Wrong Hostname
 
-Tạo lại container app thử nghiệm với DB_HOST=wrong-database, sau đó gọi endpoint /db-check và quan sát lỗi phân giải tên. Ứng dụng mẫu trả HTTP 503 cùng loại exception, không trả chi tiết credential hoặc chuỗi kết nối.
+Recreate a test app container with `DB_HOST=wrong-database`, call `/db-check`, and observe the name resolution failure. The sample app returns HTTP 503 with the exception type, without exposing credentials or connection strings.
 
-Ví dụ chạy một container kiểm tra DNS trong network:
+Example running a DNS check container on the network:
 
 ~~~bash
 docker run --rm --network lab-net python:3.12-slim \
   python -c "import socket; print(socket.gethostbyname('wrong-database'))"
 ~~~
 
-Lệnh dự kiến thất bại vì alias này chưa được khai báo.
+This command is expected to fail because the alias is not declared.
 
-### Bài tập B: Sai port
+### Exercise B: Wrong Port
 
-Đặt DB_PORT=5433 trong cấu hình app. Gọi /db-check. Kết nối sẽ thất bại vì PostgreSQL đang lắng nghe cổng 5432 trong network.
+Set `DB_PORT=5433` in the app configuration and call `/db-check`. The connection will fail because PostgreSQL is listening on port `5432` inside the network.
 
-### Bài tập C: Database chưa sẵn sàng
+### Exercise C: Database Not Yet Ready
 
-Khởi chạy app ngay sau khi tạo database lần đầu, trước khi database health chuyển healthy. Quan sát /health có thể trả thành công trong khi /db-check tạm thời trả 503. Đây là lý do health của process và readiness của dependency cần được quan sát riêng.
+Start the app immediately after creating the database for the first time, before database health turns `healthy`. Observe `/health` returning success while `/db-check` temporarily returns 503. This shows why process health and dependency readiness must be observed separately.
 
-### Bài tập D: Khác network
+### Exercise D: Different Network
 
-Ngắt app khỏi network:
+Disconnect the app from the network:
 
 ~~~bash
 docker network disconnect lab-net lab-app
 ~~~
 
-Kiểm tra phân giải alias từ network namespace của app:
+Check alias resolution from inside the app's network namespace:
 
 ~~~bash
 docker exec lab-app python -c "import socket; print(socket.gethostbyname('database'))"
 ~~~
 
-Lệnh dự kiến thất bại vì app không còn endpoint trên lab-net để sử dụng DNS alias database. Kết nối lại:
+The command is expected to fail because the app no longer has an endpoint on `lab-net` to use the `database` DNS alias. Reconnect:
 
 ~~~bash
 docker network connect lab-net lab-app
 ~~~
 
-Sau đó gọi lại /db-check. Request mới sẽ tạo kết nối mới và có thể thành công khi network được khôi phục.
+Then call `/db-check` again. New requests open new connections and succeed once network connectivity is restored.
 
-## 15. Chẩn đoán khi ứng dụng không kết nối được database
+## 15. Diagnosing When the Application Cannot Connect to the Database
 
-Bắt đầu từ thông tin trạng thái:
+Start from status information:
 
 ~~~bash
 docker ps -a
@@ -605,50 +605,50 @@ docker inspect lab-db
 docker network inspect lab-net
 ~~~
 
-Bảng phân loại lỗi:
+Failure classification table:
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| could not translate host name | Sai hostname hoặc app không cùng network | Kiểm tra DB_HOST, alias và network inspect |
-| connection refused | PostgreSQL chưa listen, sai port hoặc container đã dừng | Kiểm tra health, logs và DB_PORT |
-| timeout expired | Route/network bị gián đoạn hoặc server không phản hồi | Kiểm tra membership, IP, firewall và trạng thái DB |
-| password authentication failed | Sai user/password hoặc volume đã khởi tạo với credential cũ | Kiểm tra biến môi trường và dữ liệu volume |
-| database does not exist | DB_NAME sai hoặc database chưa được tạo | Kiểm tra POSTGRES_DB và database hiện có |
-| App health pass nhưng DB check fail | HTTP process hoạt động nhưng dependency lỗi | Kiểm tra riêng /health và /db-check |
-| Host gọi app không được | Chưa publish port, bind sai interface hoặc app chưa listen | Kiểm tra docker port và log app |
-| DNS hoạt động nhưng truy vấn thất bại | TCP/auth/database/schema hoặc quyền SQL | Kiểm tra lỗi cụ thể ở tầng PostgreSQL |
+| `could not translate host name` | Wrong hostname or app not on the same network | Check `DB_HOST`, aliases, and `network inspect` |
+| `connection refused` | PostgreSQL not listening, wrong port, or container stopped | Check health, logs, and `DB_PORT` |
+| `timeout expired` | Route/network interrupted or server unresponsive | Check membership, IPs, firewall, and DB status |
+| `password authentication failed` | Wrong user/password or volume already initialized with old credentials | Check environment variables and volume state |
+| `database does not exist` | Wrong `DB_NAME` or database not yet created | Check `POSTGRES_DB` and existing databases |
+| App health passes but DB check fails | HTTP process is healthy but dependency has an error | Check `/health` and `/db-check` separately |
+| Host cannot reach app | Port not published, bound to wrong interface, or app not listening | Check `docker port` and app logs |
+| DNS works but query fails | TCP/auth/database/schema or SQL permission error | Inspect exact error at the PostgreSQL layer |
 
-### Một số nguyên nhân cần phân biệt
+### Causes to Distinguish Carefully
 
-**Hostname:** Dùng tên container hoặc network alias đúng trong cùng network. Không dùng tên service tùy ý nếu alias chưa được khai báo.
+**Hostname:** Use the exact container name or network alias within the same network. Do not use an arbitrary service name if no matching alias was declared.
 
-**Port:** Container-to-container dùng port mà tiến trình database lắng nghe, không dùng host port được publish cho client bên ngoài.
+**Port:** Container-to-container traffic uses the port the database process listens on, not the host port published for external clients.
 
-**Network membership:** Cả hai container phải cùng tham gia ít nhất một network có thể định tuyến giữa chúng.
+**Network membership:** Both containers must share at least one routable network between them.
 
-**Readiness:** PostgreSQL có thể cần thời gian khởi tạo. Dùng health check và retry có giới hạn.
+**Readiness:** PostgreSQL may take time to initialize. Use health checks and bounded retries.
 
-**Credential:** Biến POSTGRES_PASSWORD chỉ được dùng khi image khởi tạo data directory lần đầu. Nếu named volume đã chứa database được tạo trước đó, thay đổi environment variable không tự đổi password của user đã tồn tại. Cần thay credential bằng lệnh SQL phù hợp hoặc tạo volume lab mới sau khi xác nhận dữ liệu cũ có thể bỏ.
+**Credentials:** `POSTGRES_PASSWORD` is used only when the image initializes an empty data directory for the first time. If a named volume already contains an initialized database, changing environment variables will not change an existing user's password. Update credentials via appropriate SQL commands or use a fresh lab volume after confirming old data can be discarded.
 
-**DNS/IP:** IP container có thể thay đổi khi tạo lại. Dùng DNS alias thay vì lưu IP trong biến môi trường hoặc file cấu hình.
+**DNS/IP:** Container IPs can change on recreation. Use DNS aliases instead of storing IPs in environment variables or config files.
 
-## 16. Tái tạo database và kiểm tra persistence
+## 16. Recreating the Database and Testing Persistence
 
-Named volume giúp dữ liệu tồn tại sau khi container database bị xóa. Có thể kiểm tra trong lab:
+Named volumes preserve data after removing the database container. Verify in the lab:
 
-1. Gọi /db-check để xác nhận database đang hoạt động.
-2. Ghi nhận volume lab-db-data.
-3. Xóa container database sau khi đã xác định đây chỉ là môi trường lab.
-4. Tạo lại database container với cùng volume và cùng cấu hình khởi tạo tương thích.
-5. Kiểm tra lại dữ liệu và kết nối.
+1. Call `/db-check` to confirm the database is working.
+2. Note the `lab-db-data` volume.
+3. Remove the database container after confirming this is solely a lab environment.
+4. Recreate the database container with the same volume and compatible initialization configuration.
+5. Re-verify data and connectivity.
 
-Xóa container database:
+Remove the database container:
 
 ~~~bash
 docker rm -f lab-db
 ~~~
 
-Tạo lại container với cùng volume:
+Recreate the container with the same volume:
 
 ~~~bash
 docker run -d \
@@ -666,13 +666,13 @@ docker run -d \
   postgres:16-alpine
 ~~~
 
-Đợi health healthy rồi gọi lại /db-check. Nếu volume đã được khởi tạo, image PostgreSQL dùng dữ liệu hiện có thay vì tạo database mới từ các biến POSTGRES_* ban đầu. Vì vậy, thay đổi biến môi trường không phải cách đổi password/database của một data directory đã tồn tại.
+Wait for `healthy` status, then call `/db-check` again. Because the volume is already initialized, the PostgreSQL image uses the existing data instead of creating a new database from the initial `POSTGRES_*` variables. Therefore, changing environment variables is not a way to alter passwords or databases in an existing data directory.
 
-Trong hệ thống thật, phải backup database theo quy trình phù hợp trước khi thay container hoặc thay đổi storage. Lab này chỉ dùng dữ liệu thử nghiệm.
+In real systems, always back up databases per standard procedures before replacing containers or modifying storage. This lab uses test data only.
 
-## 17. Tùy chọn triển khai cùng topology bằng Docker Compose
+## 17. Optional: Deploying the Same Topology with Docker Compose
 
-Sau khi hiểu các lệnh riêng lẻ, có thể mô tả cùng topology bằng Compose. Ví dụ file compose.yaml:
+After understanding the individual CLI commands, you can declare the same topology in Compose. Example `compose.yaml`:
 
 ~~~yaml
 services:
@@ -681,7 +681,7 @@ services:
     environment:
       POSTGRES_DB: labdb
       POSTGRES_USER: labuser
-      POSTGRES_PASSWORD: lab-only-password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lab-only-password}
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
@@ -699,7 +699,7 @@ services:
       DB_PORT: "5432"
       DB_NAME: labdb
       DB_USER: labuser
-      DB_PASSWORD: lab-only-password
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-lab-only-password}
     ports:
       - "127.0.0.1:18080:8080"
     depends_on:
@@ -716,9 +716,9 @@ volumes:
   db-data:
 ~~~
 
-Trong Compose, service name database được dùng làm hostname nội bộ trên network chung. Compose tạo network cho project và gắn các service vào network đó.
+In Compose, the service name `database` acts as the internal hostname on the shared network. Compose creates the project network and attaches the services to it.
 
-Khởi chạy:
+Start:
 
 ~~~bash
 docker compose up -d --build
@@ -726,163 +726,162 @@ docker compose ps
 docker compose logs
 ~~~
 
-Kiểm tra endpoint:
+Test the endpoint:
 
 ~~~bash
 curl --fail http://127.0.0.1:18080/db-check
 ~~~
 
-Dừng container và network của project:
+Stop and remove the project containers and network:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh down mặc định giữ named volume. Nếu dùng docker compose down --volumes, dữ liệu trong volume của project sẽ bị xóa. Chỉ dùng tùy chọn đó khi chủ động reset dữ liệu lab và đã xác nhận không cần giữ.
+`down` preserves named volumes by default. Running `docker compose down --volumes` deletes the project's volumes. Use that flag only when intentionally resetting lab data and after confirming nothing needs to be kept.
 
-Compose là cách mô tả topology có thể tái tạo. Lab dùng Docker CLI ở các bước đầu để người học quan sát rõ network, alias, volume và port mapping được thiết lập như thế nào.
+Compose provides a reproducible way to describe topologies. The lab uses Docker CLI commands initially so learners can directly observe how networks, aliases, volumes, and port mappings are configured.
 
-## 18. Nguyên tắc bảo mật và vận hành
+## 18. Security and Operational Principles
 
-Khi kết nối application với database, cần giới hạn đường truy cập:
+When connecting an application to a database, restrict access paths:
 
-- Chỉ nối app và database vào network chung cần thiết.
-- Không publish cổng database ra host nếu không có yêu cầu vận hành rõ ràng.
-- Dùng credential riêng cho ứng dụng, cấp quyền tối thiểu trên database.
-- Không lưu password production trong image layer hoặc Dockerfile.
-- Truyền secret bằng secret manager hoặc cơ chế được nền tảng hỗ trợ.
-- Không dùng password lab trong môi trường thật.
-- Chạy app bằng user không đặc quyền.
-- Giới hạn quyền ghi và mount volume đúng thư mục dữ liệu.
-- Ghi log lỗi kết nối nhưng không in password hoặc connection string có secret.
-- Dùng health/readiness check có timeout và retry hợp lý.
-- Theo dõi dung lượng volume và có backup/restore plan cho dữ liệu quan trọng.
+- Attach the app and database only to the shared networks required.
+- Do not publish database ports to the host without an explicit operational requirement.
+- Use dedicated credentials for the application with least-privilege permissions on the database.
+- Never store production passwords in image layers or Dockerfiles.
+- Inject secrets using a secret manager or platform-supported secret mechanism.
+- Never use lab passwords in real environments.
+- Run the application as an unprivileged user.
+- Restrict write permissions and mount volumes only at required data directories.
+- Log connection errors without printing passwords or connection strings containing secrets.
+- Use health/readiness checks with sensible timeouts and retries.
+- Monitor volume capacity and maintain backup/restore plans for important data.
 
-User-defined network cung cấp miền kết nối và DNS nội bộ, nhưng không tự thay thế authentication, authorization hoặc mã hóa ứng dụng. Nếu threat model yêu cầu, cần thêm TLS giữa app và database, network policy ở nền tảng hỗ trợ, và kiểm soát quyền ở tầng database.
+User-defined networks establish connectivity domains and internal DNS, yet do not replace authentication, authorization, or application-level encryption. If your threat model requires it, add TLS between app and database, platform network policies, and database-level access controls.
 
-## 19. Dọn dẹp lab
+## 19. Cleaning Up the Lab
 
-Dừng và xóa hai container:
+Stop and remove both containers:
 
 ~~~bash
 docker rm -f lab-app lab-db
 ~~~
 
-Xóa user-defined network sau khi không còn endpoint kết nối:
+Remove the user-defined network once no endpoints remain attached:
 
 ~~~bash
 docker network rm lab-net
 ~~~
 
-Named volume được giữ độc lập sau khi xóa container. Kiểm tra:
+The named volume persists independently after removing containers. Check:
 
 ~~~bash
 docker volume inspect lab-db-data
 docker system df -v
 ~~~
 
-Nếu muốn reset hoàn toàn dữ liệu lab, chỉ xóa volume sau khi xác nhận không cần dữ liệu:
+To completely reset lab data, remove the volume only after confirming data is no longer needed:
 
 ~~~bash
 docker volume rm lab-db-data
 ~~~
 
-Không dùng docker system prune --volumes để dọn lab một cách tùy tiện vì lệnh tổng hợp có thể tác động tới volume không liên quan trên daemon. Xóa đúng tài nguyên có tên riêng giúp giảm nguy cơ ảnh hưởng project khác.
+Do not run `docker system prune --volumes` indiscriminately to clean up a lab because a broad command can affect unrelated volumes on the daemon. Removing explicitly named resources reduces the risk of impacting other projects.
 
-## 20. Kết quả cần nộp
+## 20. Deliverables to Submit
 
-Một bài thực hành hoàn chỉnh nên lưu lại:
+A complete lab submission should record:
 
-- Kết quả docker network inspect lab-net khi network còn tồn tại.
-- Trạng thái healthy của lab-db.
-- Image ID của lab-db-client:1.0.
-- Kết quả phân giải DNS database từ lab-app.
-- Kết quả pg_isready từ container client trong lab-net.
-- Response của /health và /db-check.
-- Kết quả thử nghiệm khi app bị ngắt khỏi network và sau khi kết nối lại.
-- Log nếu có lỗi, kèm nguyên nhân và cách khắc phục.
-- Kết quả cleanup, xác nhận volume được giữ hoặc xóa theo yêu cầu.
+- Output of `docker network inspect lab-net` while the network exists.
+- `healthy` status of `lab-db`.
+- Image ID of `lab-db-client:1.0`.
+- DNS resolution output for `database` from `lab-app`.
+- `pg_isready` output from a client container on `lab-net`.
+- Responses from `/health` and `/db-check`.
+- Test results when the app is disconnected from the network and after reconnecting.
+- Logs if any error occurred, with root cause and fix.
+- Cleanup results confirming whether the volume was preserved or deleted as requested.
 
-Không đưa password thật vào báo cáo. Có thể thay credential bằng ký hiệu đã che khi nộp kết quả.
+Do not include real passwords in reports. Replace credentials with masked placeholders when submitting results.
 
-## 21. Checklist đánh giá lab
+## 21. Lab Assessment Checklist
 
-- [ ] Tạo được user-defined bridge network tên lab-net.
-- [ ] Tạo named volume cho PostgreSQL.
-- [ ] Chạy PostgreSQL trong lab-net với alias database.
-- [ ] Không publish cổng 5432 ra host.
-- [ ] Xác nhận PostgreSQL healthy trước khi kiểm thử app.
-- [ ] Build image ứng dụng từ Dockerfile.
-- [ ] Chạy app trong cùng network với database.
-- [ ] Cấu hình DB_HOST bằng alias database.
-- [ ] Phân biệt DB_PORT 5432 với host port 18080.
-- [ ] Phân giải được DNS name từ container app.
-- [ ] Kết nối và chạy truy vấn tới PostgreSQL thành công.
-- [ ] Gọi được HTTP endpoint từ host qua loopback.
-- [ ] Quan sát được lỗi khi app không còn chung network.
-- [ ] Kết nối lại network và xác nhận phục hồi.
-- [ ] Dọn container/network đúng phạm vi.
-- [ ] Giữ hoặc xóa named volume theo quyết định có chủ đích.
+- [ ] Created user-defined bridge network named `lab-net`.
+- [ ] Created named volume for PostgreSQL.
+- [ ] Ran PostgreSQL on `lab-net` with alias `database`.
+- [ ] Did not publish port 5432 to the host.
+- [ ] Confirmed PostgreSQL `healthy` before testing the app.
+- [ ] Built application image from `Dockerfile`.
+- [ ] Ran the app on the same network as the database.
+- [ ] Configured `DB_HOST` with alias `database`.
+- [ ] Distinguished `DB_PORT` `5432` from host port `18080`.
+- [ ] Resolved the DNS name from the app container.
+- [ ] Successfully connected to and queried PostgreSQL.
+- [ ] Called the HTTP endpoint from the host via loopback.
+- [ ] Observed failure when the app left the shared network.
+- [ ] Reconnected the network and confirmed recovery.
+- [ ] Cleaned up containers/networks within scope.
+- [ ] Kept or deleted the named volume intentionally.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Dùng localhost làm hostname database
+### Using `localhost` as the Database Hostname
 
-Trong container ứng dụng, localhost trỏ về chính container app. Dùng network alias hoặc service name của database.
+Inside the application container, `localhost` points to the application container itself. Use the database's network alias or service name.
 
-### Dùng host port để kết nối giữa hai container
+### Using the Host Port for Container-to-Container Connections
 
-Container trong cùng user-defined network gọi cổng nội bộ của service. Host port chỉ dành cho kết nối đi qua host.
+Containers on the same user-defined network connect to the service's internal container port. Host ports are only for traffic arriving through the host.
 
-### Phải publish port database thì app mới truy cập được
+### Database Ports Must Be Published for the App to Connect
 
-Các container trên cùng network có thể giao tiếp trực tiếp qua cổng container. Publish chỉ cần khi client từ host hoặc mạng ngoài cần truy cập.
+Containers on the same network communicate directly via container ports. Publishing is needed only when clients from the host or external networks need access.
 
-### Container chạy nghĩa là database đã sẵn sàng
+### Container Running Means the Database Is Ready
 
-PostgreSQL có thể vẫn đang khởi tạo. Kiểm tra health hoặc readiness trước khi chạy truy vấn.
+PostgreSQL may still be initializing. Check health or readiness before running queries.
 
-### IP container luôn cố định
+### Container IPs Are Always Fixed
 
-IP có thể đổi khi container được tạo lại hoặc network thay đổi. Dùng DNS name/alias.
+IPs can change when containers are recreated or networks change. Use DNS names/aliases.
 
-### Tên container tự động phân giải trên mọi network
+### Container Names Automatically Resolve Across All Networks
 
-Tên và alias chỉ có ý nghĩa trong network mà endpoint tham gia. Container ở network khác không mặc nhiên phân giải được tên đó.
+Names and aliases apply only within networks to which an endpoint is attached. Containers on other networks do not automatically resolve those names.
 
-### EXPOSE tự mở cổng ra host
+### `EXPOSE` Automatically Opens Ports to the Host
 
-EXPOSE chỉ là metadata của image. Cần port publishing nếu muốn truy cập qua host.
+`EXPOSE` is solely image metadata. Port publishing is required to expose ports via the host.
 
-### Đổi POSTGRES_PASSWORD sẽ đổi password trong volume cũ
+### Changing `POSTGRES_PASSWORD` Changes the Password in an Existing Volume
 
-Các biến khởi tạo chỉ được áp dụng khi data directory chưa được khởi tạo. Dữ liệu đã có cần đổi credential bằng thao tác database phù hợp.
+Initialization variables apply only when the data directory is uninitialized. Existing data requires changing credentials through database operations.
 
-### Xóa container sẽ xóa named volume
+### Removing a Container Deletes Its Named Volume
 
-Named volume có vòng đời riêng và thường còn sau khi container bị xóa. Kiểm tra volume trước khi cleanup.
+Named volumes have independent lifecycles and typically persist after container removal. Check volumes before cleanup.
 
-### User-defined network thay thế bảo mật database
+### User-Defined Networks Replace Database Security
 
-Network giới hạn miền kết nối nhưng không thay thế xác thực, phân quyền, TLS hoặc secret management.
+Networks scope connectivity domains, yet do not replace authentication, authorization, TLS, or secret management.
 
-## Tự kiểm tra
+## Self-Check Questions
 
-1. User-defined bridge network khác default bridge ở điểm nào liên quan DNS?
-2. Network namespace cung cấp ranh giới gì cho mỗi container?
-3. Veth pair và Linux bridge tham gia vào đường kết nối như thế nào?
-4. Vì sao app dùng hostname database thay vì IP của container PostgreSQL?
-5. Trong lab, DB_HOST và DB_PORT phải nhận giá trị nào?
-6. Vì sao database không cần publish cổng 5432 ra host?
-7. Host port 18080 được ánh xạ tới cổng nào trong container app?
-8. EXPOSE trong Dockerfile có tự tạo port mapping không?
-9. Làm thế nào phân biệt HTTP process khỏe với database connection khỏe?
-10. Vì sao container ở network isolated-net không phân giải được alias thuộc lab-net?
-11. Nếu app phân giải được DNS nhưng nhận connection refused, cần kiểm tra những gì?
-12. Vì sao thay POSTGRES_PASSWORD không tự đổi password của database đã tồn tại trong volume?
-13. Khi xóa container database, named volume có bị xóa không?
-14. Hãy mô tả cách chẩn đoán khi app không kết nối được database sau khi container được tạo lại.
-15. Hãy mở rộng lab để thêm một worker container chỉ có quyền truy cập database và không publish port ra host.
+1. How does a user-defined bridge network differ from the default bridge regarding DNS?
+2. What boundary does a network namespace provide for each container?
+3. How do `veth` pairs and Linux bridges participate in the connection path?
+4. Why does the app use hostname `database` rather than the PostgreSQL container's IP?
+5. In this lab, what values must `DB_HOST` and `DB_PORT` receive?
+6. Why does the database not need port 5432 published to the host?
+7. Which container port on `lab-app` does host port 18080 map to?
+8. Does `EXPOSE` in a Dockerfile automatically create a port mapping?
+9. How do you distinguish a healthy HTTP process from a healthy database connection?
+10. Why can a container on `isolated-net` not resolve aliases belonging to `lab-net`?
+11. If the app resolves DNS yet receives `connection refused`, what should be checked?
+12. Why does changing `POSTGRES_PASSWORD` not automatically update the password of a database already present in a volume?
+13. When the database container is removed, is the named volume deleted?
+14. Describe how to diagnose why an app fails to connect to the database after container recreation.
+15. Extend the lab by adding a worker container that only accesses the database and publishes no ports to the host.
 
-Khi hoàn thành lab, người học có thể tự dựng một mạng container riêng, kết nối ứng dụng với database bằng DNS nội bộ, xác minh đường truyền ở từng lớp và xử lý lỗi mà không phụ thuộc vào địa chỉ IP cố định hoặc publish database ra host.
-
+Upon completing this lab, learners can build a private container network, connect applications to databases via internal DNS, verify connectivity at each layer, and troubleshoot errors without relying on static IP addresses or exposing databases to the host.

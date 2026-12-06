@@ -1,49 +1,49 @@
-# Thiết lập liên kết chỉnh sửa hoặc phản hồi về nguồn
+# Setting Up Edit or Feedback Links Back to the Source
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách TechDocs tạo liên kết đến repository và file Markdown nguồn.
-- Cấu hình repo_url và edit_uri trong mkdocs.yml.
-- Chọn đúng branch, thư mục tài liệu và đường dẫn file cho GitHub hoặc GitLab.
-- Thiết lập liên kết chỉnh sửa và liên kết phản hồi cho GitHub/GitLab tự host.
-- Phân biệt liên kết nguồn tài liệu TechDocs với liên kết chỉnh sửa metadata của Software Catalog.
-- Ẩn feedback link khi portal không muốn hiển thị chức năng này.
-- Kiểm tra liên kết từ trang TechDocs của portal DEVOPS_BACKSTAGE.
+- Explain how TechDocs creates links to the source repository and Markdown file.
+- Configure repo_url and edit_uri in mkdocs.yml.
+- Choose the right branch, documentation directory, and file path for GitHub or GitLab.
+- Set up edit links and feedback links for self-hosted GitHub/GitLab.
+- Distinguish TechDocs source documentation links from Software Catalog metadata edit links.
+- Hide the feedback link when the portal does not want to display this feature.
+- Verify links from the TechDocs page of the DEVOPS_BACKSTAGE portal.
 
-## 1. Vì sao TechDocs cần liên kết về nguồn?
+## 1. Why does TechDocs need links back to the source?
 
-TechDocs theo triết lý docs like code: tài liệu được viết bằng Markdown, lưu cùng repository của phần mềm và được build thành website để đọc trong Backstage. Khi đọc một trang tài liệu, lập trình viên thường cần hai hành động tiếp theo:
+TechDocs follows the docs-like-code philosophy: documentation is written in Markdown, stored alongside software repositories, and built into a website for reading inside Backstage. When reading a documentation page, developers typically need two follow-up actions:
 
-- Edit this page: mở đúng file Markdown trong repository để sửa nội dung, tạo commit hoặc pull request theo quy trình của nhà cung cấp Git.
-- Leave feedback: mở trang tạo issue của repository, điền sẵn tiêu đề và liên kết tới trang TechDocs đang xem để người đọc báo lỗi hoặc đề xuất cải tiến.
+- Edit this page: open the exact Markdown file in the repository to update content and create a commit or pull request per the Git provider's workflow.
+- Leave feedback: open the repository's issue creation page pre-filled with a title and link to the TechDocs page being viewed so readers can report errors or suggest improvements.
 
-Hai liên kết này rút ngắn đường đi từ lúc phát hiện tài liệu sai đến nơi có thể sửa hoặc báo cáo. Chúng cũng giúp tài liệu có một nguồn chuẩn được quản lý bằng Git, review và lịch sử thay đổi.
+These two links shorten the path from spotting inaccurate documentation to where it can be fixed or reported. They also keep documentation anchored to a canonical source managed by Git, reviews, and change history.
 
 ```mermaid
 flowchart TD
-    A[Người dùng đọc trang TechDocs] --> B{Cần làm gì?}
-    B -->|Sửa nội dung| C[Edit this page]
-    B -->|Báo lỗi / đề xuất| D[Leave feedback]
-    C --> E[Repository và file Markdown nguồn]
-    E --> F[Commit hoặc Pull Request]
-    D --> G[GitHub Issues hoặc GitLab Issues]
-    F --> H[CI build TechDocs]
-    G --> I[Nhóm owner tiếp nhận phản hồi]
-    H --> J[TechDocs cập nhật trong Backstage]
+    A[User reads TechDocs page] --> B{What action is needed?}
+    B -->|Edit content| C[Edit this page]
+    B -->|Report bug / suggest change| D[Leave feedback]
+    C --> E[Repository and source Markdown file]
+    E --> F[Commit or Pull Request]
+    D --> G[GitHub Issues or GitLab Issues]
+    F --> H[CI builds TechDocs]
+    G --> I[Owner team receives feedback]
+    H --> J[TechDocs updates in Backstage]
 ```
 
-TechDocs không tự lưu nội dung người dùng chỉnh sửa trong kho generated HTML. Nút chỉnh sửa phải dẫn tới file nguồn trong repository. Nút phản hồi dẫn tới issue tracker của nhà cung cấp Git được TechDocs nhận diện.
+TechDocs does not store user edits inside the generated HTML store. The edit button must lead to the source file in the repository. The feedback button leads to the issue tracker of a Git provider recognized by TechDocs.
 
-## 2. Hai cấu hình cốt lõi trong mkdocs.yml
+## 2. Two core settings in mkdocs.yml
 
-TechDocs dùng MkDocs để build tài liệu. Hai thuộc tính dự án của MkDocs xác định repository và đường dẫn chỉnh sửa:
+TechDocs uses MkDocs to build documentation. Two MkDocs project attributes define the repository and edit path:
 
-- repo_url: URL repository chứa source code và tài liệu.
-- edit_uri: đường dẫn từ repository URL đến thư mục docs, bao gồm branch và đường dẫn thư mục tài liệu.
+- repo_url: URL of the repository containing source code and documentation.
+- edit_uri: path from the repository URL to the docs folder, including branch and documentation directory path.
 
-Ví dụ cấu hình cho một repository GitHub:
+Example configuration for a GitHub repository:
 
 ```yaml
 site_name: Orders API
@@ -51,54 +51,54 @@ repo_url: https://github.com/acme/orders-api/
 edit_uri: edit/main/docs/
 ```
 
-Với cấu hình trên, file docs/getting-started.md sẽ có liên kết chỉnh sửa dạng:
+With this configuration, docs/getting-started.md will have an edit link like:
 
 ```text
 https://github.com/acme/orders-api/edit/main/docs/getting-started.md
 ```
 
-MkDocs ghép repo_url + edit_uri + đường dẫn file trong docs_dir. Vì vậy, cần kiểm tra chính xác branch, thư mục docs và tên file thực tế trong repository.
+MkDocs concatenates repo_url + edit_uri + file path inside docs_dir. Therefore, verify the exact branch, docs folder, and actual filenames in the repository.
 
 ### 2.1. repo_url
 
-repo_url là URL gốc của repository. MkDocs sử dụng nó để tạo liên kết tới source repository trong theme; TechDocs cũng dùng thông tin host để xác định nhà cung cấp Git cho feedback link.
+repo_url is the root URL of the repository. MkDocs uses it to create a link to the source repository in the theme; TechDocs also uses the host information to identify the Git provider for feedback links.
 
-Ví dụ:
+Example:
 
 ```yaml
 repo_url: https://github.com/acme/platform-service/
 ```
 
-Nên dùng URL repository chính thức, không dùng URL của trang TechDocs đã build, URL raw file hoặc URL của thư mục generated HTML.
+Use the canonical repository URL, not the URL of a built TechDocs page, a raw file URL, or a generated HTML folder URL.
 
 ### 2.2. edit_uri
 
-edit_uri xác định đường dẫn chỉnh sửa tương đối với repo_url. Giá trị này phải phù hợp với cấu trúc URL của nhà cung cấp Git:
+edit_uri specifies the edit path relative to repo_url. This value must match the URL structure of the Git provider:
 
-| Nhà cung cấp | Ví dụ edit_uri | URL chỉnh sửa file |
+| Provider | Example edit_uri | File edit URL |
 | --- | --- | --- |
 | GitHub | edit/main/docs/ | .../edit/main/docs/guide.md |
 | GitLab | -/edit/main/docs/ | .../-/edit/main/docs/guide.md |
 | Bitbucket | src/main/docs/ | .../src/main/docs/guide.md |
 
-TechDocs hỗ trợ chức năng edit/feedback tích hợp cho GitHub và GitLab. MkDocs có thể tạo repository/edit link cho nhiều host khác, nhưng không nên suy luận rằng feedback issue link của TechDocs sẽ hoạt động với mọi nhà cung cấp.
+TechDocs supports built-in edit/feedback functionality for GitHub and GitLab. MkDocs can generate repository/edit links for many other hosts, but do not assume TechDocs feedback issue links work with every provider.
 
-MkDocs tự suy ra một số giá trị edit_uri mặc định cho GitHub, GitLab và Bitbucket khi chỉ có repo_url. Tuy nhiên, nên khai báo rõ edit_uri trong repository để chỉ đúng branch đang dùng và thư mục docs thực tế, thay vì phụ thuộc mặc định như master hoặc default.
+MkDocs automatically infers default edit_uri values for GitHub, GitLab, and Bitbucket when only repo_url is set. However, explicitly declare edit_uri in the repository to point to the actual branch in use and real docs directory, rather than relying on defaults like master or default.
 
-### 2.3. edit_uri rỗng để tắt edit link
+### 2.3. Empty edit_uri to disable the edit link
 
-Nếu không muốn hiển thị liên kết chỉnh sửa, có thể đặt:
+If you do not want to display an edit link, set:
 
 ```yaml
 repo_url: https://github.com/acme/orders-api/
 edit_uri: ''
 ```
 
-MkDocs dùng chuỗi rỗng để tắt việc tự tạo edit URI. TechDocs FAQ yêu cầu có cả repo_url và edit_uri để bật các nút edit/feedback tích hợp. Vì vậy, nếu bỏ edit URI, hãy kiểm tra lại cả feedback link trên phiên bản TechDocs đang triển khai.
+MkDocs uses an empty string to disable automatic edit URI generation. The TechDocs FAQ requires both repo_url and edit_uri to enable integrated edit/feedback buttons. Thus, if you remove the edit URI, also recheck the feedback link on the deployed TechDocs version.
 
-## 3. Cấu hình cho GitHub
+## 3. Configuring for GitHub
 
-Giả sử repository có cấu trúc:
+Suppose the repository has the structure:
 
 ```text
 orders-api/
@@ -111,7 +111,7 @@ orders-api/
         └── deploy.md
 ```
 
-File mkdocs.yml:
+`mkdocs.yml` file:
 
 ```yaml
 site_name: Orders API
@@ -119,19 +119,19 @@ repo_url: https://github.com/acme/orders-api/
 edit_uri: edit/main/docs/
 ```
 
-Ví dụ đường dẫn được tạo:
+Example generated URLs:
 
-| File nguồn | URL edit |
+| Source file | Edit URL |
 | --- | --- |
 | docs/index.md | https://github.com/acme/orders-api/edit/main/docs/index.md |
 | docs/getting-started.md | https://github.com/acme/orders-api/edit/main/docs/getting-started.md |
 | docs/operations/deploy.md | https://github.com/acme/orders-api/edit/main/docs/operations/deploy.md |
 
-Với repository GitHub public, người đọc có thể xem source. Để sửa và commit, người dùng cần đăng nhập và có quyền phù hợp hoặc tạo fork/pull request theo chính sách của repository.
+With a public GitHub repository, readers can view source. To edit and commit, users need to sign in and have appropriate permissions or create a fork/pull request per repository policy.
 
-## 4. Cấu hình cho GitLab
+## 4. Configuring for GitLab
 
-GitLab sử dụng thành phần -/ trong URL edit. Ví dụ:
+GitLab uses the -/ segment in edit URLs. Example:
 
 ```yaml
 site_name: Orders API
@@ -139,49 +139,49 @@ repo_url: https://gitlab.com/acme/orders-api/
 edit_uri: '-/edit/main/docs/'
 ```
 
-Đường dẫn file docs/operations/deploy.md sẽ là:
+The path for docs/operations/deploy.md will be:
 
 ```text
 https://gitlab.com/acme/orders-api/-/edit/main/docs/operations/deploy.md
 ```
 
-Đối với GitLab, cần xác nhận instance bật issue tracker nếu muốn dùng feedback link. Quyền sửa file phụ thuộc quyền project và trạng thái đăng nhập của người dùng.
+For GitLab, confirm the instance has issue tracker enabled if you want to use feedback links. File edit permissions depend on project permissions and user login state.
 
-## 5. Feedback link được tạo như thế nào?
+## 5. How is the feedback link generated?
 
-TechDocs có thể hiển thị nút **Leave feedback** bên cạnh liên kết chỉnh sửa. Theo tài liệu chính thức, tính năng này được hỗ trợ cho tài liệu có source repository trên **GitHub hoặc GitLab**.
+TechDocs can display a **Leave feedback** button next to the edit link. According to official documentation, this feature is supported for documentation whose source repository is on **GitHub or GitLab**.
 
-Khi người dùng chọn feedback, TechDocs mở trang tạo issue của repository với tiêu đề và liên kết tới trang tài liệu đang xem được điền sẵn. Người dùng có thể bổ sung mô tả lỗi, bước tái hiện hoặc đề xuất rồi gửi issue.
+When a user selects feedback, TechDocs opens the repository's issue creation page pre-filled with a title and a link to the documentation page being viewed. Users can add an error description, reproduction steps, or suggestions and submit the issue.
 
-Không có thuộc tính MkDocs chuẩn riêng tên feedback_uri để đặt URL issue tùy ý. TechDocs nhận diện nhà cung cấp từ host trong repo_url và dùng edit_uri cùng ngữ cảnh trang nguồn để hỗ trợ các nút tích hợp.
+There is no separate standard MkDocs property named feedback_uri to set a custom issue URL. TechDocs detects the provider from the host in repo_url and uses edit_uri plus the source page context to support the integrated buttons.
 
-### 5.1. Điều kiện để feedback link xuất hiện
+### 5.1. Conditions for the feedback link to appear
 
-Kiểm tra lần lượt:
+Check in order:
 
-1. mkdocs.yml có repo_url trỏ tới repository nguồn.
-2. mkdocs.yml có edit_uri trỏ đúng branch và thư mục docs.
-3. Host được TechDocs nhận diện là GitHub hoặc GitLab.
-4. Nếu dùng host tự quản trị không có chữ github hoặc gitlab trong tên, cấu hình integrations trong app-config.yaml.
-5. Repository có issue tracker được bật và người dùng có quyền tạo issue.
+1. mkdocs.yml has repo_url pointing to the source repository.
+2. mkdocs.yml has edit_uri pointing to the right branch and docs directory.
+3. The host is recognized by TechDocs as GitHub or GitLab.
+4. If using a self-managed host without github or gitlab in its hostname, configure integrations in app-config.yaml.
+5. The repository has its issue tracker enabled and the user has permission to create issues.
 
-Feedback link là tiện ích điều hướng. Việc tạo issue vẫn chịu quyền truy cập và chính sách của GitHub/GitLab; Backstage không tự cấp quyền ghi vào repository.
+The feedback link is a navigation convenience. Creating issues remains subject to GitHub/GitLab access controls and policies; Backstage does not automatically grant write access to repositories.
 
-### 5.2. Không nhầm edit link với feedback link
+### 5.2. Do not confuse edit link with feedback link
 
-| Liên kết | Điểm đến | Mục đích |
+| Link | Destination | Purpose |
 | --- | --- | --- |
-| Repository link | Trang gốc repository | Xem source code và cấu trúc repository. |
-| Edit this page | File Markdown cụ thể ở branch cụ thể | Sửa nội dung tài liệu. |
-| Leave feedback | Form tạo issue của repository | Báo lỗi hoặc đề xuất thay đổi. |
+| Repository link | Repository root page | View source code and repository structure. |
+| Edit this page | Specific Markdown file on specific branch | Edit documentation content. |
+| Leave feedback | Repository's issue creation form | Report errors or propose changes. |
 
-Edit link cần trỏ đến đúng file Markdown. Feedback link cần mở issue tracker. Hai liên kết có liên quan nhưng không thay thế nhau.
+The edit link must point to the exact Markdown file. The feedback link must open the issue tracker. These two links are related but do not replace each other.
 
-## 6. GitHub Enterprise và GitLab tự host
+## 6. GitHub Enterprise and self-hosted GitLab
 
-TechDocs nhận diện GitHub/GitLab bằng hostname. Nếu hostname chứa chuỗi github hoặc gitlab, hệ thống có thể nhận diện nhà cung cấp trực tiếp. Với host tự host có tên miền tùy chỉnh, ví dụ code.acme.internal hoặc git.acme.internal, cần khai báo integration tương ứng trong app-config.yaml.
+TechDocs detects GitHub/GitLab by hostname. If the hostname contains the string github or gitlab, the system can recognize the provider directly. For self-hosted servers with custom domains, such as code.acme.internal or git.acme.internal, declare the corresponding integration in app-config.yaml.
 
-Ví dụ GitHub Enterprise và GitLab self-managed:
+Example for GitHub Enterprise and self-managed GitLab:
 
 ```yaml
 integrations:
@@ -191,9 +191,9 @@ integrations:
     - host: git.acme.internal
 ```
 
-Theo TechDocs FAQ, chỉ cần trường host trong integration entry để TechDocs nhận diện provider cho feedback link. Nếu Backstage đã có integration entry đầy đủ token, API base URL hoặc cấu hình SCM khác, hãy bổ sung host vào entry hiện có thay vì tạo cấu hình trùng lặp.
+According to the TechDocs FAQ, only the host field in the integration entry is needed for TechDocs to recognize the provider for feedback links. If Backstage already has a full integration entry with tokens, API base URL, or other SCM settings, add the host to the existing entry rather than creating a duplicate config.
 
-Ví dụ mkdocs.yml cho GitHub Enterprise:
+Example mkdocs.yml for GitHub Enterprise:
 
 ```yaml
 site_name: Orders API
@@ -201,7 +201,7 @@ repo_url: https://code.acme.internal/platform/orders-api/
 edit_uri: edit/main/docs/
 ```
 
-Ví dụ mkdocs.yml cho GitLab self-managed:
+Example mkdocs.yml for self-managed GitLab:
 
 ```yaml
 site_name: Orders API
@@ -209,13 +209,13 @@ repo_url: https://git.acme.internal/platform/orders-api/
 edit_uri: '-/edit/main/docs/'
 ```
 
-Integration host ở trên phục vụ nhận diện provider trong TechDocs. Nếu repository private và TechDocs backend cần tải source hoặc CI cần push generated docs, các bước đó còn cần credential và quyền truy cập phù hợp. Chỉ khai báo host không thay thế token hoặc cấu hình authentication cho các hoạt động Git.
+The integration host above handles provider recognition in TechDocs. If a repository is private and the TechDocs backend needs to download source or CI needs to push generated docs, those steps still require credentials and appropriate access permissions. Declaring the host alone does not replace tokens or authentication configuration for Git operations.
 
-## 7. Tài liệu nằm trong monorepo hoặc thư mục con
+## 7. Documentation in a monorepo or subdirectory
 
-Một số tổ chức lưu nhiều Component trong cùng một repository. Khi đó, đường dẫn docs có thể không nằm ở docs/ tại repository root.
+Some organizations store multiple Components in a single repository. In that case, the docs path may not sit at docs/ at the repository root.
 
-Ví dụ:
+Example:
 
 ```text
 platform/
@@ -234,7 +234,7 @@ platform/
 └── shared/
 ```
 
-Với Orders API, repository URL vẫn là root repository, còn edit URI cần chứa đường dẫn thư mục service:
+For Orders API, the repository URL remains the repository root, while the edit URI must include the service folder path:
 
 ```yaml
 site_name: Orders API
@@ -242,13 +242,13 @@ repo_url: https://github.com/acme/platform/
 edit_uri: edit/main/services/orders/docs/
 ```
 
-File services/orders/docs/operations.md sẽ được mở bằng URL:
+The file services/orders/docs/operations.md will be opened via URL:
 
 ```text
 https://github.com/acme/platform/edit/main/services/orders/docs/operations.md
 ```
 
-Trong trường hợp mkdocs.yml và catalog-info.yaml nằm ở thư mục con, cần bảo đảm TechDocs source annotation trỏ tới đúng vị trí cấu hình. Ví dụ:
+When mkdocs.yml and catalog-info.yaml reside in a subdirectory, ensure the TechDocs source annotation points to the exact configuration location. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -263,20 +263,20 @@ spec:
   owner: group:default/team-orders
 ```
 
-Nếu Catalog descriptor ở repository root nhưng TechDocs source ở thư mục con, dùng đường dẫn tương đối phù hợp, chẳng hạn dir:./services/orders. TechDocs How-To khuyến nghị dùng dir:. trong tình huống thông thường khi catalog-info.yaml, mkdocs.yml và thư mục docs cùng nằm trong một thư mục.
+If the Catalog descriptor is at the repository root while TechDocs source is in a subdirectory, use an appropriate relative path such as dir:./services/orders. The TechDocs How-To recommends dir:. in typical setups where catalog-info.yaml, mkdocs.yml, and the docs directory live in the same folder.
 
-Nếu TechDocs dùng external builder, annotation backstage.io/techdocs-ref vẫn cần có trong entity descriptor để Backstage biết entity đã bật TechDocs. Trong cấu hình đó, giá trị annotation không được dùng để build tài liệu; edit_uri vẫn lấy từ mkdocs.yml trong source repository để tạo đường dẫn về file Markdown.
+If TechDocs uses the external builder, the backstage.io/techdocs-ref annotation should still be present in the entity descriptor so Backstage knows the entity has TechDocs enabled. In that setup, the annotation value is not used to build documentation; edit_uri is still taken from mkdocs.yml in the source repository to generate links back to Markdown files.
 
-Không nhầm backstage.io/techdocs-ref với edit_uri:
+Do not confuse backstage.io/techdocs-ref with edit_uri:
 
-- backstage.io/techdocs-ref cho TechDocs biết nơi đọc tài liệu nguồn để build hoặc xác định TechDocs của entity.
-- edit_uri cho MkDocs biết cách tạo đường dẫn từ trang đã build về file Markdown nguồn.
+- backstage.io/techdocs-ref tells TechDocs where to read source documentation to build or identify the entity's TechDocs.
+- edit_uri tells MkDocs how to construct links from built pages back to source Markdown files.
 
-## 8. Phân biệt với backstage.io/edit-url của Software Catalog
+## 8. Distinguishing from Software Catalog's backstage.io/edit-url
 
-Backstage có annotation backstage.io/edit-url, nhưng annotation này phục vụ **Catalog entity metadata**, không phải liên kết chỉnh sửa từng trang TechDocs.
+Backstage has the backstage.io/edit-url annotation, but this annotation serves **Catalog entity metadata**, not edit links for individual TechDocs pages.
 
-Ví dụ Catalog descriptor được sinh từ file Jsonnet trong monorepo:
+Example of a Catalog descriptor generated from a Jsonnet file in a monorepo:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -292,19 +292,19 @@ spec:
   owner: group:default/team-orders
 ```
 
-Ý nghĩa:
+Meaning:
 
-- backstage.io/view-url trỏ tới metadata nguồn chính tắc để xem.
-- backstage.io/edit-url trỏ tới file nguồn dùng để quản lý metadata entity.
-- repo_url và edit_uri trong mkdocs.yml tạo liên kết repository và file tài liệu.
+- backstage.io/view-url points to the canonical source metadata for viewing.
+- backstage.io/edit-url points to the source file used to manage entity metadata.
+- repo_url and edit_uri in mkdocs.yml generate links to the repository and documentation files.
 
-Nếu Catalog metadata nằm trong Jsonnet, YAML template hoặc một repository riêng, backstage.io/edit-url có thể dẫn tới file đó. Nó không thay thế edit URI cho Markdown của TechDocs.
+If Catalog metadata lives in Jsonnet, a YAML template, or a separate repository, backstage.io/edit-url can point to that file. It does not replace the edit URI for TechDocs Markdown.
 
-## 9. Ẩn feedback link trong giao diện TechDocs
+## 9. Hiding the feedback link in the TechDocs UI
 
-Một số portal không muốn cung cấp nút feedback, ví dụ khi issue tracker chưa được mở cho người dùng hoặc tổ chức dùng quy trình phản hồi nội bộ khác.
+Some portals do not want to provide a feedback button, for instance when the issue tracker is not open to users or the organization uses a different internal feedback process.
 
-Với **New Frontend System**, có thể tắt feedback link bằng cấu hình extension trong app-config.yaml:
+With the **New Frontend System**, you can disable the feedback link via extension configuration in app-config.yaml:
 
 ```yaml
 app:
@@ -317,27 +317,27 @@ app:
           withoutFeedbackLink: true
 ```
 
-Hai extension tương ứng với:
+The two extensions correspond to:
 
-- page:techdocs/reader: trang đọc TechDocs độc lập.
-- entity-content:techdocs: tab TechDocs trong trang chi tiết entity của Catalog.
+- page:techdocs/reader: standalone TechDocs reader page.
+- entity-content:techdocs: TechDocs tab in the Catalog entity detail page.
 
-Đặt cấu hình cho cả hai vị trí nếu muốn hành vi nhất quán. Tùy chọn withoutFeedbackLink chỉ ẩn feedback link; không thay đổi repo_url, edit_uri hoặc quyền truy cập repository.
+Configure both locations for consistent behavior. The withoutFeedbackLink option only hides the feedback link; it does not alter repo_url, edit_uri, or repository access permissions.
 
-Tùy chọn này được bổ sung trong dòng plugin TechDocs 1.19.0. Nếu ứng dụng đang dùng phiên bản plugin cũ hoặc Old Frontend System, hãy kiểm tra API/config của đúng release trước khi áp dụng đoạn cấu hình New Frontend System.
+This option was introduced in the TechDocs 1.19.0 plugin line. If the application uses an older plugin version or the Old Frontend System, check the API/config for that specific release before applying the New Frontend System snippet.
 
-## 10. Quy trình thiết lập cho DEVOPS_BACKSTAGE
+## 10. Setup workflow for DEVOPS_BACKSTAGE
 
-Giả sử DEVOPS_BACKSTAGE có một Component tên orders-api, source được lưu trong GitHub repository acme/orders-api, branch chính là main và tài liệu ở thư mục docs.
+Suppose DEVOPS_BACKSTAGE has a Component named orders-api, whose source is stored in the GitHub repository acme/orders-api, main branch is main, and documentation is in the docs folder.
 
-### Bước 1. Kiểm tra repository nguồn
+### Step 1. Inspect the source repository
 
-- Xác định repository chứa catalog-info.yaml và mkdocs.yml.
-- Xác định branch chính xác mà người dùng được phép sửa.
-- Xác định thư mục MkDocs docs_dir và đường dẫn Markdown bên trong.
-- Xác nhận GitHub/GitLab Issues được bật nếu cần feedback.
+- Locate the repository containing catalog-info.yaml and mkdocs.yml.
+- Identify the exact branch users are allowed to edit.
+- Identify MkDocs's docs_dir and the Markdown paths inside.
+- Confirm GitHub/GitLab Issues are enabled if feedback is needed.
 
-### Bước 2. Cấu hình MkDocs
+### Step 2. Configure MkDocs
 
 ```yaml
 site_name: Orders API
@@ -345,9 +345,9 @@ repo_url: https://github.com/acme/orders-api/
 edit_uri: edit/main/docs/
 ```
 
-### Bước 3. Kiểm tra TechDocs source annotation
+### Step 3. Verify TechDocs source annotation
 
-Trong catalog-info.yaml:
+In catalog-info.yaml:
 
 ```yaml
 metadata:
@@ -355,134 +355,134 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-Nếu tài liệu ở thư mục con, thay dir:. bằng đường dẫn tương đối phù hợp.
+If documentation is in a subdirectory, replace dir:. with the appropriate relative path.
 
-### Bước 4. Kiểm tra cấu hình provider
+### Step 4. Verify provider configuration
 
-Với GitHub public hoặc GitHub host có tên miền nhận diện được, thường không cần integration bổ sung chỉ để nhận diện feedback. Với GitHub Enterprise/GitLab self-managed có hostname tùy chỉnh, thêm host vào integration tương ứng trong app-config.yaml.
+For public GitHub or recognizable GitHub hostnames, extra integration entries are usually unnecessary just for feedback detection. For self-managed GitHub Enterprise/GitLab with custom hostnames, add the host to the corresponding integration in app-config.yaml.
 
-### Bước 5. Build và kiểm tra
+### Step 5. Build and verify
 
-Từ thư mục chứa mkdocs.yml, chạy:
+From the directory containing mkdocs.yml, run:
 
 ```bash
 mkdocs build --strict
 ```
 
-Nếu dự án build TechDocs bằng CLI, có thể chạy quy trình build mà repository/CI đang sử dụng, ví dụ:
+If the project builds TechDocs with the CLI, run the build process used by the repository/CI, e.g.:
 
 ```bash
 techdocs-cli generate --no-docker
 ```
 
-Kiểm tra log build và HTML sinh ra. Sau khi TechDocs được publish và hiển thị trong Backstage:
+Check build logs and generated HTML. After TechDocs is published and displayed in Backstage:
 
-1. Mở trang TechDocs của Component.
-2. Chọn một trang nằm trong thư mục con để kiểm tra đường dẫn file.
-3. Chọn **Edit this page**, xác nhận branch, repository và file đúng.
-4. Chọn **Leave feedback**, xác nhận issue form mở đúng repository và có link tới trang đang xem.
-5. Thử bằng tài khoản có quyền và tài khoản chỉ đọc để xác nhận hành vi đăng nhập/quyền.
+1. Open the Component's TechDocs page.
+2. Select a page in a subdirectory to test file paths.
+3. Click **Edit this page** and verify the branch, repository, and file are correct.
+4. Click **Leave feedback** and verify the issue form opens in the right repository with a link to the current page.
+5. Test with both an authorized account and a read-only account to verify login/permission behavior.
 
-Lưu ý: mkdocs build --strict kiểm tra việc build và các cảnh báo MkDocs; nó không xác nhận rằng Git host nhận diện đúng feedback link trong giao diện Backstage. Cần kiểm tra thực tế trên TechDocs reader.
+Note: mkdocs build --strict checks the build and MkDocs warnings; it does not verify whether the Git host correctly recognizes feedback links in the Backstage UI. You must verify directly in the TechDocs reader.
 
 ## 11. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không có nút Edit this page | Thiếu repo_url/edit_uri hoặc edit_uri rỗng. | Khai báo URL repository và đường dẫn chỉnh sửa trong mkdocs.yml. |
-| Nút Edit mở nhầm branch | edit_uri dùng master/default trong khi repository dùng main hoặc branch khác. | Ghi rõ branch thực tế trong edit_uri. |
-| Nút Edit mở 404 | Sai repository URL, docs directory hoặc đường dẫn file. | Ghép thử repo_url + edit_uri + đường dẫn source file. |
-| Nút Edit mở file index thay vì trang đang xem | Cấu hình edit URI sai hoặc page path không khớp docs_dir. | Kiểm tra đường dẫn tài liệu và cấu hình MkDocs. |
-| Có Edit nhưng không có Leave feedback | Host không được nhận diện là GitHub/GitLab hoặc thiếu repo_url/edit_uri. | Kiểm tra host và cấu hình integrations cho server tự host. |
-| Feedback link mở nhầm host | Integration host hoặc repo_url trỏ sai Git server. | Đồng bộ hostname trong repo_url và integrations. |
-| Feedback link mở issue tracker không tồn tại | Repository chưa bật Issues hoặc project không cho tạo issue. | Bật issue tracker hoặc dùng quy trình phản hồi khác. |
-| Người dùng bấm Edit nhưng bị yêu cầu đăng nhập | Repository private hoặc người dùng chưa có quyền. | Đăng nhập Git host và yêu cầu quyền phù hợp; Backstage không cấp quyền repository. |
-| GitHub Enterprise không có feedback | Host tùy chỉnh chưa được khai báo trong integrations.github. | Thêm host chính xác vào integration GitHub. |
-| GitLab self-managed không có feedback | Host tùy chỉnh chưa được khai báo trong integrations.gitlab. | Thêm host chính xác vào integration GitLab. |
-| Edit link trỏ vào thư mục docs sai trong monorepo | edit_uri thiếu prefix thư mục Component trong repository. | Thêm path monorepo trước docs directory. |
-| Đã đổi mkdocs.yml nhưng TechDocs vẫn dùng link cũ | Site chưa được build/publish lại hoặc frontend đang đọc artifact cũ. | Chạy lại CI/build, publish site và kiểm tra cache. |
-| Catalog Edit link mở sai file | Dùng backstage.io/edit-url với URL của trang Markdown. | Chỉ dùng annotation đó cho file metadata; dùng repo_url/edit_uri cho TechDocs. |
-| Feedback link vẫn hiển thị dù muốn tắt | Chưa cấu hình cả reader page và entity content page hoặc plugin quá cũ. | Đặt withoutFeedbackLink cho hai extension và kiểm tra version. |
+| No Edit this page button | Missing repo_url/edit_uri or edit_uri is empty. | Declare repository URL and edit path in mkdocs.yml. |
+| Edit button opens wrong branch | edit_uri uses master/default while repository uses main or another branch. | Explicitly specify the actual branch in edit_uri. |
+| Edit button returns 404 | Wrong repository URL, docs directory, or file path. | Test concatenating repo_url + edit_uri + source file path. |
+| Edit button opens index file instead of current page | Wrong edit URI config or page path mismatches docs_dir. | Check documentation paths and MkDocs config. |
+| Edit appears but Leave feedback does not | Host not recognized as GitHub/GitLab or missing repo_url/edit_uri. | Check host and integrations config for self-hosted servers. |
+| Feedback link opens wrong host | Integration host or repo_url points to wrong Git server. | Align hostname in repo_url and integrations. |
+| Feedback link opens non-existent issue tracker | Repository has Issues disabled or project disallows issue creation. | Enable issue tracker or use a different feedback process. |
+| User clicks Edit but is prompted to log in | Repository is private or user lacks permission. | Log into Git host and request access; Backstage does not grant repo permissions. |
+| GitHub Enterprise lacks feedback | Custom host not declared under integrations.github. | Add exact host to GitHub integration. |
+| Self-managed GitLab lacks feedback | Custom host not declared under integrations.gitlab. | Add exact host to GitLab integration. |
+| Edit link points to wrong docs folder in monorepo | edit_uri missing Component folder prefix in repository. | Prepend monorepo path before docs directory. |
+| Changed mkdocs.yml yet TechDocs still uses old links | Site not rebuilt/republished or frontend reading stale artifact. | Re-run CI/build, publish site, and check cache. |
+| Catalog Edit link opens wrong file | Used backstage.io/edit-url with a Markdown page URL. | Only use that annotation for metadata files; use repo_url/edit_uri for TechDocs. |
+| Feedback link still shown despite wanting it off | Did not configure both reader page and entity content page, or plugin too old. | Set withoutFeedbackLink on both extensions and check version. |
 
-## 12. Bài thực hành: cấu hình Edit và Feedback cho Orders API
+## 12. Hands-on lab: configure Edit and Feedback for Orders API
 
-### Đề bài
+### Prompt
 
-DEVOPS_BACKSTAGE có Component orders-api. Tài liệu nguồn nằm trong GitHub repository acme/orders-api, branch main, thư mục docs. Người đọc cần sửa trang và gửi phản hồi ngay từ TechDocs.
+DEVOPS_BACKSTAGE has a Component orders-api. Source documentation resides in GitHub repository acme/orders-api, branch main, directory docs. Readers need to edit pages and submit feedback directly from TechDocs.
 
-### Bước 1. Cấu hình MkDocs
+### Step 1. Configure MkDocs
 
-Viết mkdocs.yml với repo_url và edit_uri trỏ đúng repository, branch và docs directory.
+Write mkdocs.yml with repo_url and edit_uri pointing to the right repository, branch, and docs directory.
 
-### Bước 2. Kiểm tra source annotation
+### Step 2. Verify source annotation
 
-Đảm bảo catalog-info.yaml có backstage.io/techdocs-ref: dir:. nếu cấu hình MkDocs nằm cùng thư mục descriptor.
+Ensure catalog-info.yaml has backstage.io/techdocs-ref: dir:. if MkDocs configuration resides in the same folder as the descriptor.
 
-### Bước 3. Build và publish
+### Step 3. Build and publish
 
-Chạy build theo quy trình local hoặc CI của dự án. Publish site để TechDocs backend phục vụ bản tài liệu mới.
+Run the build following the project's local or CI workflow. Publish the site so the TechDocs backend serves the new documentation version.
 
-### Bước 4. Kiểm thử edit link
+### Step 4. Test edit link
 
-Mở trang docs/operations/deploy.md trong TechDocs. Chọn Edit và xác nhận URL trỏ tới:
+Open docs/operations/deploy.md in TechDocs. Select Edit and confirm the URL points to:
 
 ```text
 https://github.com/acme/orders-api/edit/main/docs/operations/deploy.md
 ```
 
-### Bước 5. Kiểm thử feedback link
+### Step 5. Test feedback link
 
-Chọn Leave feedback. Xác nhận issue form mở trên repository acme/orders-api, có tiêu đề và liên kết tới trang tài liệu. Gửi thử một issue trong repository sandbox nếu có quyền.
+Select Leave feedback. Confirm the issue form opens on repository acme/orders-api, pre-populated with a title and link to the documentation page. Submit a test issue in a sandbox repository if permitted.
 
-### Bước 6. Mở rộng cho GitHub Enterprise
+### Step 6. Extend for GitHub Enterprise
 
-Đổi repository sang host code.acme.internal. Thêm host tương ứng vào integrations.github trong app-config.yaml rồi build/publish lại và kiểm tra feedback.
+Change the repository to host code.acme.internal. Add the corresponding host to integrations.github in app-config.yaml, then rebuild/republish and test feedback.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- [ ] repo_url trỏ đúng repository nguồn.
-- [ ] edit_uri trỏ đúng branch và docs directory.
-- [ ] TechDocs source annotation trỏ đúng nơi có mkdocs.yml.
-- [ ] Edit this page mở đúng Markdown file.
-- [ ] Leave feedback mở đúng issue tracker của GitHub/GitLab.
-- [ ] Host tự host được khai báo trong integrations.
-- [ ] Người dùng hiểu rằng link không cấp quyền sửa repository.
-- [ ] Catalog backstage.io/edit-url được phân biệt với edit link của TechDocs.
+- [ ] repo_url points to the right source repository.
+- [ ] edit_uri points to the right branch and docs directory.
+- [ ] TechDocs source annotation points to the location containing mkdocs.yml.
+- [ ] Edit this page opens the right Markdown file.
+- [ ] Leave feedback opens the right GitHub/GitLab issue tracker.
+- [ ] Self-hosted hosts are declared under integrations.
+- [ ] Users understand that links do not grant repository write permissions.
+- [ ] Catalog backstage.io/edit-url is distinguished from TechDocs edit links.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. repo_url có vai trò gì?**
+**1. What is the role of repo_url?**
 
-Nó xác định repository chứa source và giúp MkDocs/TechDocs nhận diện nhà cung cấp Git.
+It specifies the repository containing source and helps MkDocs/TechDocs identify the Git provider.
 
-**2. edit_uri được ghép như thế nào?**
+**2. How is edit_uri combined?**
 
-MkDocs ghép repo_url, edit_uri và đường dẫn file trong docs_dir để tạo URL mở file nguồn.
+MkDocs combines repo_url, edit_uri, and the file path inside docs_dir to build the URL opening the source file.
 
-**3. TechDocs feedback link hỗ trợ nhà cung cấp nào?**
+**3. Which providers does the TechDocs feedback link support?**
 
-Tích hợp sẵn cho GitHub và GitLab. Với host tự quản trị có hostname tùy chỉnh, cần khai báo host trong integrations.
+Built-in support for GitHub and GitLab. For self-managed hosts with custom hostnames, the host must be declared under integrations.
 
-**4. Có cần cấu hình feedback_uri riêng không?**
+**4. Is a separate feedback_uri setting needed?**
 
-Không có cấu hình MkDocs chuẩn feedback_uri. TechDocs dùng repo_url, edit_uri và nhận diện provider để tạo liên kết phản hồi.
+There is no standard MkDocs feedback_uri setting. TechDocs uses repo_url, edit_uri, and provider recognition to construct the feedback link.
 
-**5. backstage.io/edit-url có thay thế edit_uri không?**
+**5. Does backstage.io/edit-url replace edit_uri?**
 
-Không. backstage.io/edit-url thay đổi liên kết chỉnh sửa metadata trên trang Catalog; edit_uri tạo liên kết tới file tài liệu Markdown trong TechDocs.
+No. backstage.io/edit-url changes the metadata edit link on the Catalog page; edit_uri creates links to Markdown documentation files in TechDocs.
 
-**6. Vì sao Edit link có thể mở đúng file nhưng người dùng không sửa được?**
+**6. Why might an Edit link open the right file yet the user cannot edit it?**
 
-Liên kết chỉ điều hướng tới Git host. Người dùng vẫn cần đăng nhập và có quyền sửa repository hoặc tạo pull request theo chính sách của tổ chức.
+The link merely navigates to the Git host. Users still need to be signed in and have repository write permissions or create a pull request per organizational policy.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — TechDocs FAQ](https://backstage.io/docs/features/techdocs/faqs/): yêu cầu repo_url/edit_uri, hỗ trợ GitHub/GitLab và cấu hình integrations cho host tự quản trị.
-- [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/): cấu hình TechDocs reader và tùy chọn withoutFeedbackLink cho reader/entity page.
-- [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/): techdocs-ref, view-url và edit-url trên Catalog entities.
-- [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/): repo_url, edit_uri, edit_uri_template và cách ghép URL nguồn.
-- [Backstage — TechDocs Getting Started](https://backstage.io/docs/features/techdocs/getting-started/): cấu hình TechDocs và vai trò source annotation.
+- [Backstage — TechDocs FAQ](https://backstage.io/docs/features/techdocs/faqs/): repo_url/edit_uri requirements, GitHub/GitLab support, and integrations config for self-managed hosts.
+- [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/): configuring TechDocs reader and the withoutFeedbackLink option for reader/entity pages.
+- [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/): techdocs-ref, view-url, and edit-url on Catalog entities.
+- [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/): repo_url, edit_uri, edit_uri_template, and source URL concatenation.
+- [Backstage — TechDocs Getting Started](https://backstage.io/docs/features/techdocs/getting-started/): TechDocs configuration and role of source annotations.
 
-## Kết luận
+## Conclusion
 
-Liên kết chỉnh sửa và phản hồi giúp người đọc TechDocs quay về đúng nguồn tài liệu để đóng góp. Trong mkdocs.yml, repo_url xác định repository và edit_uri xác định branch cùng thư mục Markdown; TechDocs dùng các giá trị này để hiển thị Edit và tạo feedback link cho GitHub/GitLab. Với host tự quản trị, cần khai báo integration host để nhận diện provider. DEVOPS_BACKSTAGE cũng cần phân biệt các liên kết này với backstage.io/edit-url của Catalog, kiểm tra quyền ở Git host và xác minh URL thực tế sau mỗi lần build/publish.
+Edit and feedback links help TechDocs readers return to the exact documentation source to contribute. In mkdocs.yml, repo_url defines the repository and edit_uri defines the branch and Markdown folder; TechDocs uses these values to display Edit and build feedback links for GitHub/GitLab. For self-managed hosts, declare integration hosts for provider recognition. DEVOPS_BACKSTAGE must also distinguish these links from Catalog's backstage.io/edit-url, verify permissions on the Git host, and confirm actual URLs after every build/publish.

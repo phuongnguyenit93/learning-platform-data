@@ -1,46 +1,46 @@
-# Xử lý trường hợp nhiều DataSource cần cấu hình tường minh
+# Handling Multiple DataSources with Explicit Configuration
 
-Khi ứng dụng Spring Boot có nhiều nguồn dữ liệu, một bộ MyBatis mặc định không đủ để diễn tả mọi đường truy cập. Cần xác định rõ mỗi nhóm Mapper dùng `DataSource`, `SqlSessionFactory`, `SqlSessionTemplate` và transaction manager nào.
+When a Spring Boot application uses multiple data sources, a single default MyBatis setup cannot express every access path. You must explicitly define which `DataSource`, `SqlSessionFactory`, `SqlSessionTemplate`, and transaction manager each Mapper group uses.
 
-Mục tiêu là làm cho lựa chọn nguồn dữ liệu thể hiện ngay trong cấu hình, thay vì để tên bean hoặc một `@Primary` ngầm quyết định những truy vấn quan trọng. Việc liên kết đúng đặc biệt cần thiết khi nhiều statement phải cùng commit hoặc rollback trong một đơn vị nghiệp vụ.
+The goal is to make data source selection visible directly in configuration, rather than letting bean names or an implicit `@Primary` decide critical queries. Proper wiring is especially vital when multiple statements must commit or roll back together in one business unit of work.
 
-## 1. Vì sao cấu hình một nguồn dữ liệu không còn đủ?
+## 1. Why Single-DataSource Configuration Is No Longer Enough
 
-Trong trường hợp đơn giản, starter có thể xác định một `DataSource` phù hợp rồi tạo factory và template mặc định. Với hai nguồn không có ứng viên mặc định rõ ràng, cơ chế tự cấu hình không nên tự chọn ngẫu nhiên một nguồn.
+In the simple case, the starter can detect one eligible `DataSource` and create a default factory and template. With two sources and no clear default candidate, auto-configuration should not randomly pick one.
 
-Ngay cả khi đánh dấu một nguồn là `@Primary`, starter cũng không tự tạo đầy đủ một bộ MyBatis cho từng nguồn. Một bean factory do người dùng khai báo còn có thể khiến bước tạo factory mặc định rút lui theo điều kiện kiểu bean.
+Even when one source is marked `@Primary`, the starter still does not automatically create a complete MyBatis suite per source. A user-declared factory bean also causes default factory creation to back off under bean-type conditions.
 
 ```text
-Ứng dụng một nguồn
-    DataSource --> factory --> template --> các Mapper
+Single-source app
+    DataSource --> factory --> template --> Mappers
 
-Ứng dụng hai nguồn
-    salesDataSource  --> salesFactory  --> salesTemplate  --> Sales Mapper
-    reportDataSource --> reportFactory --> reportTemplate --> Report Mapper
+Two-source app
+    salesDataSource  --> salesFactory  --> salesTemplate  --> Sales Mappers
+    reportDataSource --> reportFactory --> reportTemplate --> Report Mappers
 ```
 
-Không nên coi việc thêm một URL thứ hai vào YAML là đã tạo xong bộ nguồn dữ liệu thứ hai. Cần có các bean và liên kết sử dụng tương ứng.
+Do not treat adding a second URL in YAML as having created the second data source stack. Corresponding beans and usage bindings are required.
 
-## 2. Lập bản đồ tài nguyên trước khi viết cấu hình
+## 2. Map Resources Before Writing Configuration
 
-Ví dụ ứng dụng có nguồn bán hàng và nguồn báo cáo:
+Example application with a sales source and a reporting source:
 
-| Thành phần | Bán hàng | Báo cáo |
+| Component | Sales | Reporting |
 |---|---|---|
 | `DataSource` | `salesDataSource` | `reportDataSource` |
 | `SqlSessionFactory` | `salesSqlSessionFactory` | `reportSqlSessionFactory` |
 | `SqlSessionTemplate` | `salesSqlSessionTemplate` | `reportSqlSessionTemplate` |
 | Transaction manager | `salesTransactionManager` | `reportTransactionManager` |
-| Package Mapper | `example.sales.mapper` | `example.report.mapper` |
+| Mapper package | `example.sales.mapper` | `example.report.mapper` |
 | Mapper XML | `mapper/sales/` | `mapper/report/` |
 
-Tên rõ ràng giúp việc kiểm tra cấu hình trở thành đối chiếu một bảng quan hệ. Package Mapper và thư mục XML cũng nên phân biệt để tránh nạp nhầm statement hoặc quét chồng interface.
+Clear naming turns configuration review into checking a relationship table. Mapper packages and XML directories should also be kept separate to avoid loading wrong statements or cross-scanning interfaces.
 
-Hai nguồn có thể khác máy chủ, khác schema hoặc thậm chí cùng cơ sở dữ liệu nhưng dùng hai pool. Dù URL giống nhau, hai pool độc lập vẫn không tự trở thành một tài nguyên giao dịch JDBC duy nhất.
+The two sources may reside on different hosts, different schemas, or even the same database with separate pools. Even with identical URLs, two independent pools do not automatically form a single JDBC transaction resource.
 
-## 3. Khai báo hai pool kết nối
+## 3. Declaring Two Connection Pools
 
-Ví dụ dùng HikariCP, đã có thư viện pool và JDBC driver PostgreSQL phù hợp trên classpath. Cấu hình được bind trực tiếp vào `HikariDataSource`, nên dùng thuộc tính `jdbc-url` của Hikari:
+Example using HikariCP, assuming the pool library and PostgreSQL JDBC driver are on the classpath. Configuration binds directly to `HikariDataSource`, hence using Hikari's `jdbc-url` property:
 
 ```yaml
 app:
@@ -59,7 +59,7 @@ app:
       maximum-pool-size: 5
 ```
 
-Các biến môi trường phải được cung cấp khi chạy. Tên thuộc tính trong ví dụ phản ánh cách bind trực tiếp vào Hikari; nếu dùng `DataSourceProperties` hoặc một lớp cấu hình khác, cần tuân theo hợp đồng thuộc tính của cách đó.
+Environment variables must be provided at runtime. Property names in the example reflect direct Hikari binding; if using `DataSourceProperties` or another config class, follow that approach's property contract.
 
 ```java
 package example.config;
@@ -86,11 +86,11 @@ public class DataSourceConfig {
 }
 ```
 
-Cấu hình này không chọn một nguồn là `@Primary`; các thành phần phía sau sẽ sử dụng qualifier tường minh. Nếu dự án có một nguồn mặc định thật sự, có thể đặt `@Primary` theo thiết kế nhưng vẫn nên liên kết từng nhóm MyBatis rõ ràng.
+This configuration does not mark either source `@Primary`; downstream components use explicit qualifiers. If the project genuinely has a default source, `@Primary` can be added by design, while still wiring each MyBatis group explicitly.
 
-Không trộn thêm một `spring.datasource` không rõ vai trò chỉ để làm ứng dụng khởi động. Trước hết xác định mỗi nguồn được tạo bởi cấu hình nào và ai sử dụng nó.
+Do not mix in an unclear `spring.datasource` block just to get the app to start. First determine which configuration creates each source and who consumes it.
 
-## 4. Tạo factory, template và transaction manager cho từng nguồn
+## 4. Creating Factory, Template, and Transaction Manager for Each Source
 
 ```java
 package example.config;
@@ -171,15 +171,15 @@ public class MyBatisConfig {
 }
 ```
 
-Mỗi manager nhận đúng nguồn dữ liệu mà factory tương ứng sử dụng. `SqlSessionFactoryBean` dùng cơ chế transaction tích hợp Spring theo mặc định; không thay sang chiến lược tự quản lý JDBC nếu mục tiêu là giao dịch Spring.
+Each manager receives the exact data source used by its corresponding factory. `SqlSessionFactoryBean` uses Spring-integrated transaction handling by default; do not switch to a standalone JDBC transaction strategy when Spring transactions are intended.
 
-`SpringBootVFS` hỗ trợ việc tìm lớp/tài nguyên trong môi trường đóng gói của Boot khi các tính năng cần VFS được sử dụng. Nó không thay thế đường dẫn Mapper XML hoặc cấu hình package.
+`SpringBootVFS` assists class/resource discovery in Boot's packaged environment when VFS-based features are used. It does not replace Mapper XML paths or package configuration.
 
-Hàm dùng chung ở đây chỉ giảm lặp phần cấu hình giống nhau. Mỗi lần gọi vẫn tạo một đối tượng `Configuration` và factory riêng, không chia sẻ một đối tượng cấu hình mutable cho hai nguồn.
+The shared helper method here only reduces repeated boilerplate. Each call still constructs a separate `Configuration` and factory, never sharing a mutable configuration object across two sources.
 
-Nếu hai nguồn cần alias, handler hoặc plugin khác nhau, mở rộng cấu hình từng factory theo nhu cầu. Không mặc định những bean mở rộng của starter sẽ tự được áp dụng vào các factory đã được tạo thủ công.
+If the two sources need different aliases, handlers, or plugins, extend each factory's setup as needed. Do not assume starter extension beans will automatically apply to manually constructed factories.
 
-## 5. Quét Mapper vào đúng template
+## 5. Scanning Mappers into the Right Template
 
 ```java
 package example.config;
@@ -203,15 +203,15 @@ public class MapperScanConfig {
 }
 ```
 
-Một interface ở `example.sales.mapper` được gắn với template bán hàng; interface báo cáo được gắn với template báo cáo. Những giá trị `...Ref` là tên bean Spring.
+An interface in `example.sales.mapper` binds to the sales template; a reporting interface binds to the reporting template. Those `...Ref` attributes are Spring bean names.
 
-Không giữ thêm một `@MapperScan("example")` ở lớp khởi động nếu nó quét chồng toàn bộ hai nhóm theo một cấu hình khác. Một interface nên có nơi đăng ký rõ ràng để tránh bị gắn nhầm template hoặc bị bỏ qua vì đã được đăng ký trước đó.
+Do not keep an extra `@MapperScan("example")` on the startup class if it overlaps both groups under another configuration. Each interface should have one clear registration owner to avoid binding to the wrong template or being skipped because it was already registered.
 
-Tên interface ở hai package cũng nên dễ phân biệt. Hai interface cùng tên đơn giản có thể tạo xung đột tên bean theo chiến lược đặt tên mặc định dù package khác nhau.
+Interface names across the two packages should also remain distinct. Two interfaces sharing the same simple name can collide on default bean names even in separate packages.
 
-## 6. Mapper và XML của từng nguồn
+## 6. Mappers and XML for Each Source
 
-Mapper bán hàng:
+Sales mapper:
 
 ```java
 package example.sales.mapper;
@@ -225,7 +225,7 @@ public interface SalesOrderMapper {
 }
 ```
 
-XML dưới `mapper/sales/`:
+XML under `mapper/sales/`:
 
 ```xml
 <mapper namespace="example.sales.mapper.SalesOrderMapper">
@@ -236,7 +236,7 @@ XML dưới `mapper/sales/`:
 </mapper>
 ```
 
-Mapper báo cáo:
+Reporting mapper:
 
 ```java
 package example.report.mapper;
@@ -250,7 +250,7 @@ public interface DailyReportMapper {
 }
 ```
 
-XML dưới `mapper/report/`:
+XML under `mapper/report/`:
 
 ```xml
 <mapper namespace="example.report.mapper.DailyReportMapper">
@@ -262,13 +262,13 @@ XML dưới `mapper/report/`:
 </mapper>
 ```
 
-Các đoạn XML là phần nội dung Mapper minh họa; tài nguyên XML thực tế cần khai báo đầy đủ theo định dạng MyBatis mà dự án sử dụng. Schema của mỗi nguồn cũng phải được chuẩn bị tương ứng.
+XML snippets are illustrative Mapper contents; actual XML resources must include full MyBatis declarations as used by the project. Each source's schema must also be prepared accordingly.
 
-Không để factory bán hàng nạp cả thư mục báo cáo chỉ vì muốn mọi statement đều tồn tại. Statement có thể được nạp thành công nhưng khi thực thi lại đi đến cơ sở dữ liệu không có bảng mong muốn hoặc có bảng cùng tên với dữ liệu khác.
+Do not let the sales factory load the reporting folder just so every statement exists everywhere. Statements might load cleanly yet hit a database lacking the expected table or holding a same-named table with different data.
 
-## 7. Chọn transaction manager ở service
+## 7. Selecting the Transaction Manager in Services
 
-Service ghi bán hàng:
+Sales write service:
 
 ```java
 @Service
@@ -282,16 +282,16 @@ public class SalesOrderService {
     @Transactional(transactionManager = "salesTransactionManager")
     public void create(String code, BigDecimal amount) {
         if (amount == null || amount.signum() < 0) {
-            throw new IllegalArgumentException("Tổng tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid total amount");
         }
         if (salesOrderMapper.insert(code, amount) != 1) {
-            throw new IllegalStateException("Không tạo được đơn hàng");
+            throw new IllegalStateException("Failed to create order");
         }
     }
 }
 ```
 
-Service báo cáo chọn manager của báo cáo nếu cần giao dịch đọc:
+Reporting service chooses the reporting manager if a read transaction is needed:
 
 ```java
 @Transactional(
@@ -303,99 +303,99 @@ public BigDecimal findDailyTotal(LocalDate day) {
 }
 ```
 
-Các phương thức cần được gọi qua cơ chế proxy giao dịch của Spring trong cấu hình thông thường. Annotation chọn manager không tự sửa được một Mapper đã được scan vào template khác.
+Methods must be invoked through Spring's transaction proxy in normal configurations. A transaction manager annotation cannot fix a Mapper scanned into the wrong template.
 
-`readOnly=true` mô tả ý định và có thể được hạ tầng tận dụng; nó không tự định tuyến Mapper sang nguồn báo cáo. Nguồn được chọn qua template/factory mà Mapper đang dùng hoặc một cơ chế routing được thiết kế riêng.
+`readOnly=true` expresses intent and may be leveraged by infrastructure; it does not route a Mapper to the reporting source automatically. The source is determined by the template/factory the Mapper uses or by a dedicated routing mechanism.
 
-## 8. Giới hạn giao dịch xuyên nguồn dữ liệu
+## 8. Cross-DataSource Transaction Limits
 
-Giả sử service có `@Transactional("salesTransactionManager")` nhưng gọi cả Mapper bán hàng và Mapper ghi báo cáo. Một transaction manager JDBC cục bộ của bán hàng không tự bảo đảm hai nguồn cùng commit hoặc cùng rollback.
+Suppose a service has `@Transactional("salesTransactionManager")` yet calls both a sales Mapper and a reporting write Mapper. A local JDBC transaction manager for sales does not automatically guarantee both sources commit or roll back together.
 
 ```text
-Giao dịch bán hàng
-    +-- ghi salesDataSource --> thuộc tài nguyên manager bán hàng
-    +-- ghi reportDataSource --> không tự trở thành cùng giao dịch JDBC đó
+Sales transaction
+    +-- write salesDataSource  --> managed by sales transaction manager
+    +-- write reportDataSource --> does not automatically join that JDBC transaction
 ```
 
-Đổi propagation hoặc thêm một manager thứ hai không tự biến hai kết nối thành một giao dịch phân tán nguyên tử.
+Changing propagation or adding a second manager does not turn two independent connections into an atomic distributed transaction.
 
-Nếu báo cáo được cập nhật từ bán hàng, những lựa chọn kiến trúc cần dựa trên yêu cầu nhất quán. Ví dụ có thể ghi sự kiện/outbox cùng giao dịch bán hàng rồi cập nhật nguồn báo cáo bằng một tiến trình có cơ chế chạy lại. Nếu thật sự cần giao dịch phân tán, hạ tầng và tài nguyên phải hỗ trợ cơ chế phù hợp.
+If reporting is updated from sales, architectural choices should reflect consistency requirements. For instance, you can write an outbox/event record in the same sales transaction and update the reporting source via a retryable process. If true distributed transactions are required, infrastructure and resources must support an appropriate mechanism.
 
-Điểm cần giữ rõ trong cấu hình MyBatis là phạm vi của từng giao dịch cục bộ. Đừng để một annotation ngắn che đi việc đơn vị nghiệp vụ đang tác động đến nhiều nguồn độc lập.
+What to keep clear in MyBatis configuration is the boundary of each local transaction. Never let a short annotation hide the fact that a business unit of work touches multiple independent sources.
 
-## 9. Vai trò và giới hạn của @Primary
+## 9. Role and Limits of @Primary
 
-`@Primary` giúp Spring chọn một bean ưu tiên khi có nhiều ứng viên cùng kiểu và lời inject không chỉ định rõ. Nó hữu ích khi dự án có một mặc định thật sự, nhưng không thay thế bảng liên kết tài nguyên.
+`@Primary` helps Spring pick a preferred bean when multiple candidates of the same type exist and an injection point does not specify one. It helps when the project genuinely has a default, though it does not replace the resource linkage table.
 
-Các điều `@Primary` không tự làm gồm:
+Things `@Primary` does not do automatically include:
 
-- Tạo factory/template cho từng nguồn dữ liệu còn lại.
-- Chuyển một Mapper sang nguồn dữ liệu khác theo tên phương thức.
-- Làm manager của A quản lý được kết nối độc lập của B.
-- Tự áp dụng mọi thuộc tính `mybatis.*` vào các factory thủ công.
+- Creating a factory/template for each remaining data source.
+- Switching a Mapper to another data source by method name.
+- Enabling A's manager to manage B's independent connections.
+- Applying all `mybatis.*` properties to manual factories automatically.
 
-Ngay cả khi chọn một nguồn mặc định, dùng qualifier ở các bean cấu hình nhiều nguồn giúp ý định vẫn rõ khi dự án thêm module hoặc thay đổi mặc định sau này.
+Even when choosing one default source, using qualifiers on multi-source configuration beans keeps intent clear when the project adds modules or changes defaults later.
 
-## 10. Cấu hình thủ công nhận thêm trách nhiệm gì?
+## 10. What Extra Responsibilities Come with Manual Configuration?
 
-Khi starter không còn tạo factory, những tiện ích ở đường tạo factory tự động không mặc nhiên được lặp lại cho mọi factory người dùng cung cấp.
+Once the starter no longer builds the factory, conveniences of automatic factory creation do not automatically repeat for every user-supplied factory.
 
-Cần xem xét theo từng nguồn:
+Review per source:
 
-| Nhóm cấu hình | Việc cần xác định |
+| Config area | What to determine |
 |---|---|
-| MyBatis settings | Tên cột, timeout, local cache scope và các giá trị mong muốn |
-| Mapper XML | Mẫu đường dẫn đúng và không nạp nhầm nhóm |
-| Alias/TypeHandler | Đăng ký vào registry của factory tương ứng |
-| Plugin | Plugin nào áp dụng và có bị đăng ký trùng không |
-| DatabaseIdProvider | Có cần chọn SQL theo hệ quản trị của nguồn đó không |
-| Customizer của starter | Có được mã thủ công áp dụng theo chủ đích hay không |
-| Migration/schema | Cơ sở dữ liệu nào được chuẩn bị bởi công cụ hoặc quy trình nào |
+| MyBatis settings | Column naming, timeouts, local cache scope, and desired values |
+| Mapper XML | Right path pattern without cross-loading groups |
+| Aliases/TypeHandlers | Registered into the matching factory's registry |
+| Plugins | Which plugins apply and whether any duplicate registration occurs |
+| DatabaseIdProvider | Whether SQL needs selection by that source's database vendor |
+| Starter customizers | Whether manual code intentionally invokes them |
+| Migrations/schema | Which database is prepared by which tool or process |
 
-Với migration hoặc script khởi tạo schema, nhiều nguồn cũng cần liên kết rõ. Không suy luận một công cụ đang khởi tạo nguồn mặc định sẽ tự chuẩn bị tất cả nguồn còn lại.
+For migrations or schema initialization scripts, multiple sources also need explicit wiring. Do not infer that a tool initializing the default source automatically prepares all remaining sources.
 
-## 11. Nguồn cố định và routing datasource là hai thiết kế khác nhau
+## 11. Fixed Sources vs. Routing DataSource Are Different Designs
 
-Bài này dùng hai bộ MyBatis cố định, Mapper bán hàng luôn đi đến nguồn bán hàng và Mapper báo cáo luôn đi đến nguồn báo cáo.
+This lesson uses two fixed MyBatis stacks: sales Mappers always target the sales source, and reporting Mappers always target the reporting source.
 
-Một routing datasource chọn nguồn phía sau tại runtime là thiết kế khác. Nó cần quản lý ngữ cảnh chọn tuyến và thời điểm kết nối được lấy. Trong một giao dịch, kết nối đã gắn với tài nguyên không tự chuyển nguồn chỉ vì ứng dụng đổi một biến ngữ cảnh.
+A routing datasource that selects a downstream source at runtime is a different design. It requires managing the routing context and the exact moment connections are acquired. Within a transaction, a connection already bound to the resource does not switch sources merely because the application flips a context variable.
 
-Không trộn hai mô hình mà chưa xác định rõ đơn vị giao dịch. Nếu đã chọn hai bộ cố định, bảng liên kết bean nên thể hiện được mọi Mapper đi đâu. Nếu chọn routing, cần kiểm chứng cả việc chọn tuyến trước khi giao dịch lấy kết nối.
+Do not mix the two models without clearly defining transaction units. If choosing two fixed stacks, the bean wiring table should show where every Mapper goes. If choosing routing, verify route selection happens before the transaction acquires a connection.
 
-## 12. Kiểm chứng không chỉ bằng việc ứng dụng khởi động
+## 12. Verify Beyond Just Application Startup
 
-Chuẩn bị dữ liệu phân biệt rõ ở hai nguồn, chẳng hạn một bản ghi chỉ tồn tại trong bán hàng và một tổng báo cáo chỉ tồn tại trong nguồn báo cáo. Sau đó kiểm tra qua Mapper thật.
+Prepare distinguishable data in both sources, such as a record existing only in sales and a report total existing only in reporting. Then test through real Mappers.
 
-| Phép thử | Mục đích |
+| Test | Purpose |
 |---|---|
-| Gọi một Mapper bán hàng và một Mapper báo cáo | Xác nhận hai đường đi đến đúng nguồn |
-| Tạo dữ liệu bán hàng thành công | Xác nhận đường commit của manager bán hàng |
-| Thực hiện hai thao tác bán hàng rồi tạo lỗi ở bước sau | Xác nhận rollback trong cùng nguồn bán hàng |
-| Kiểm tra tương tự cho nguồn có thao tác ghi khác | Xác nhận manager tương ứng quản lý đúng tài nguyên |
-| Đổi tên một template/factory trong cấu hình thử | Phát hiện các tham chiếu phụ thuộc tên bean cần cập nhật |
-| Chạy bản đóng gói thực tế | Xác nhận Mapper XML và các package được tìm thấy trên classpath triển khai |
+| Call a sales Mapper and a reporting Mapper | Confirm both paths reach their intended sources |
+| Create sales data successfully | Confirm commit path of the sales manager |
+| Run two sales operations and fail on the second | Confirm rollback within the sales source |
+| Repeat similar check for any other writable source | Confirm its manager controls the right resource |
+| Rename one template/factory in a test experiment | Catch bean-name references that must stay updated |
+| Run the packaged build | Confirm Mapper XMLs and packages resolve on the runtime classpath |
 
-Khi kiểm tra rollback, đọc lại sau khi giao dịch đã kết thúc bằng một giao dịch hoặc kết nối độc lập phù hợp. Test method tự bao mọi thứ trong một giao dịch lớn có thể che khuất lựa chọn manager của service.
+When checking rollback, read back after the transaction ends using an independent transaction or connection. A test method wrapping everything in one outer transaction can mask the service's manager choice.
 
-Không chỉ đếm bean `DataSource`. Hai bean tồn tại chưa chứng minh Mapper dùng đúng nguồn hoặc rollback điều khiển đúng kết nối.
+Do not merely count `DataSource` beans. Having two beans exist does not prove Mappers hit the right source or rollbacks control the right connection.
 
-## 13. Các lỗi thường gặp và cách truy vết
+## 13. Common Errors and How to Trace Them
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Spring không biết chọn DataSource/factory/template nào | Qualifier và các tham chiếu bean chưa rõ ràng |
-| Mapper truy vấn nhầm cơ sở dữ liệu | `@MapperScan`, template, factory và DataSource phía sau |
-| Không tìm thấy statement | Factory nạp sai thư mục XML, namespace hoặc statement ID không khớp |
-| Bảng không tồn tại dù đã có migration | Migration chạy ở nguồn khác hoặc Mapper đi nhầm nguồn |
-| Ghi rồi rollback nhưng dữ liệu vẫn còn | Manager không quản lý cùng tài nguyên, lời gọi không qua proxy hoặc lỗi bị nuốt |
-| Chỉ một factory nhận setting/handler | Cấu hình thủ công chưa áp dụng tùy biến cho factory còn lại |
-| Xung đột bean Mapper | Package scan chồng lấn hoặc tên interface trùng |
-| Cấu hình URL không được bind vào pool | Dùng sai hợp đồng thuộc tính của lớp DataSource được tạo |
+| Spring cannot decide which DataSource/factory/template to pick | Qualifiers and bean references are ambiguous |
+| Mapper queries the wrong database | `@MapperScan`, template, factory, and underlying DataSource |
+| Statement not found | Factory loaded wrong XML folder, or namespace/statement ID mismatch |
+| Table does not exist despite migrations | Migrations ran on another source or Mapper routed to wrong source |
+| Write then rollback leaves data behind | Manager does not manage the same resource, call bypassed proxy, or exception swallowed |
+| Only one factory gets settings/handlers | Manual configuration omitted customizations on the other factory |
+| Mapper bean conflict | Overlapping scan packages or duplicate interface names |
+| URL property fails to bind to pool | Wrong property contract for the instantiated DataSource class |
 
-Truy vết từ Mapper đi ngược lên: Mapper thuộc scan nào, scan dùng template nào, template dùng factory nào, factory dùng nguồn nào. Sau đó đối chiếu manager của service với nguồn vừa tìm được.
+Trace backward from the Mapper: which scan owns the Mapper, which template the scan uses, which factory the template uses, and which data source the factory uses. Then compare the service's transaction manager against that resolved data source.
 
-## 14. Nguyên tắc cấu hình dễ duy trì
+## 14. Maintainable Configuration Principles
 
-Mỗi nhóm nguồn dữ liệu nên có tên bean, package Mapper, vị trí XML và manager nhất quán. Dùng tham chiếu tường minh tại các điểm lựa chọn, giữ cấu hình registry riêng cho từng factory và kiểm chứng cả commit lẫn rollback bằng dữ liệu thật.
+Each data source group should have consistent bean names, Mapper packages, XML locations, and transaction managers. Use explicit references at selection points, keep registries configured per factory, and test both commits and rollbacks with real data.
 
-Khi mối liên kết được thể hiện rõ, MyBatis tiếp tục cung cấp khả năng chủ động viết SQL và ánh xạ đối tượng, còn Spring quản lý phiên cùng giao dịch cho đúng nguồn. Phần còn lại của thiết kế là quyết định các nguồn độc lập phối hợp với nhau theo yêu cầu nghiệp vụ nào.
+When relationships are explicit, MyBatis continues to provide full control over SQL and object mapping while Spring manages sessions and transactions for the right source. The remaining design work is deciding how independent sources coordinate under business requirements.

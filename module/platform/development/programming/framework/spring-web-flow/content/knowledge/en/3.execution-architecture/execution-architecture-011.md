@@ -1,18 +1,18 @@
-# Đường đi của một yêu cầu từ DispatcherServlet đến flow và view
+# Request Journey from DispatcherServlet to Flow and View
 
-Trong chương **Kiến trúc thực thi**, bài này lần theo một yêu cầu HTTP khi ứng dụng dùng Spring Web Flow. Trong module **SPRING_WEB_FLOW**, ta mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; form binding, validation cùng các scope giữ dữ liệu đúng vòng đời, còn Spring MVC tiếp nhận yêu cầu và kết nối flow với giao diện.
+In the **Execution Architecture** chapter, this lesson traces an HTTP request when an application uses Spring Web Flow. In the **SPRING_WEB_FLOW** module, we model multi-step web journeys using states, events, transitions, and subflows; form binding, validation, and scopes preserve data across the proper lifecycle, while Spring MVC receives requests and connects flows to the UI.
 
-Điểm cần nắm là Spring Web Flow chạy bên trong cơ chế dispatch của Spring MVC. **DispatcherServlet** vẫn là cửa vào của ứng dụng web. Hai thành phần **FlowHandlerMapping** và **FlowHandlerAdapter** giúp Spring MVC định tuyến một URL tới flow và chuyển yêu cầu đó cho bộ thực thi flow.
+The key point to grasp is that Spring Web Flow runs inside Spring MVC's dispatch mechanism. **DispatcherServlet** remains the entry point of the web application. Two components—**FlowHandlerMapping** and **FlowHandlerAdapter**—enable Spring MVC to route a URL to a flow and hand that request off to the flow executor.
 
-## Bức tranh tổng thể
+## The Big Picture
 
 ~~~mermaid
 flowchart TD
-    A["Trình duyệt gửi HTTP request"] --> B["Servlet container"]
+    A["Browser sends HTTP request"] --> B["Servlet container"]
     B --> C["DispatcherServlet"]
     C --> D{"HandlerMapping"}
-    D -->|"URL thuộc flow"| E["FlowHandlerMapping"]
-    D -->|"URL thuộc controller"| M["RequestMappingHandlerMapping"]
+    D -->|"URL belongs to flow"| E["FlowHandlerMapping"]
+    D -->|"URL belongs to controller"| M["RequestMappingHandlerMapping"]
     E --> F["FlowHandler"]
     F --> G["FlowHandlerAdapter"]
     G --> H["FlowExecutor"]
@@ -22,10 +22,10 @@ flowchart TD
     J --> L["FlowExecution"]
     K --> L
     L --> N["State / Event / Transition / Action"]
-    N --> O{"Kết quả xử lý"}
-    O -->|"Đang ở view-state"| P["MVC ViewFactory / ViewResolver"]
-    P --> Q["View render response"]
-    O -->|"Flow kết thúc"| R["Flow outcome / redirect"]
+    N --> O{"Processing result"}
+    O -->|"At view-state"| P["MVC ViewFactory / ViewResolver"]
+    P --> Q["View renders response"]
+    O -->|"Flow ended"| R["Flow outcome / redirect"]
     M --> S["Controller + HandlerAdapter"]
     S --> T["MVC View"]
     Q --> U["HTTP response"]
@@ -33,90 +33,90 @@ flowchart TD
     T --> U
 ~~~
 
-Sơ đồ cho thấy flow là một loại handler được tích hợp vào pipeline của Spring MVC. **DispatcherServlet** chọn handler dựa trên các **HandlerMapping**; nó không tự phân tích state hay transition. Khi handler là một flow, **FlowHandlerAdapter** gọi **FlowExecutor** để chạy đúng phiên thực thi.
+The diagram shows that a flow is a type of handler integrated into Spring MVC's pipeline. **DispatcherServlet** selects a handler based on **HandlerMapping**s; it does not parse states or transitions itself. When the handler is a flow, **FlowHandlerAdapter** calls **FlowExecutor** to run the appropriate execution session.
 
-## Các thành phần tham gia
+## Participating Components
 
-| Thành phần | Trách nhiệm trong đường đi của request |
+| Component | Responsibility in the Request Path |
 |---|---|
-| Servlet container | Nhận kết nối HTTP và chuyển request tới servlet được ánh xạ, thường là **DispatcherServlet**. |
-| **DispatcherServlet** | Điều phối request trong Spring MVC: tìm handler, chọn adapter và gửi response. |
-| **FlowHandlerMapping** | Nhận diện URL thuộc một flow đã đăng ký và cung cấp **FlowHandler** tương ứng. |
-| **FlowHandler** | Cầu nối ở mức web cho một flow; có thể tùy biến cách xác định flow ID, input và xử lý kết quả kết thúc. |
-| **FlowHandlerAdapter** | Adapter để **DispatcherServlet** gọi flow handler; chuyển request/response thành ngữ cảnh thực thi và gọi **FlowExecutor**. |
-| **FlowDefinitionRegistry** | Tra cứu định nghĩa flow theo flow ID, thường được nạp từ các file định nghĩa flow. |
-| **FlowExecutor** | Cổng thực thi dùng để khởi chạy một flow mới hoặc tiếp tục một flow đang tồn tại. |
-| **FlowExecutionRepository** | Lưu và tìm lại trạng thái thực thi giữa các request thông qua execution key. |
-| **FlowExecution** | Một lần chạy cụ thể của flow: state hiện tại, dữ liệu trong các scope và lịch sử chuyển trạng thái cần thiết. |
-| MVC view infrastructure | Tạo và render view khi flow dừng ở **view-state**, thông qua view factory và cơ chế phân giải view đã cấu hình. |
+| Servlet container | Accepts HTTP connections and forwards requests to the mapped servlet, usually **DispatcherServlet**. |
+| **DispatcherServlet** | Coordinates requests in Spring MVC: finds the handler, picks the adapter, and sends the response. |
+| **FlowHandlerMapping** | Recognizes URLs belonging to a registered flow and supplies the corresponding **FlowHandler**. |
+| **FlowHandler** | Web-level bridge for a flow; can customize how flow ID and inputs are determined and how end outcomes are handled. |
+| **FlowHandlerAdapter** | Adapter allowing **DispatcherServlet** to invoke flow handlers; converts request/response into an execution context and calls **FlowExecutor**. |
+| **FlowDefinitionRegistry** | Looks up flow definitions by flow ID, usually loaded from flow definition files. |
+| **FlowExecutor** | Execution gateway used to launch a new flow or resume an existing flow. |
+| **FlowExecutionRepository** | Saves and retrieves execution state across requests via the execution key. |
+| **FlowExecution** | One specific run of a flow: current state, data in scopes, and needed transition history. |
+| MVC view infrastructure | Creates and renders views when a flow pauses at a **view-state**, via the configured view factory and view resolution mechanism. |
 
-Cần phân biệt ba khái niệm dễ bị gộp làm một:
+Distinguish three concepts that are easily conflated:
 
-- **Flow definition** là bản thiết kế: các state, transition, action và subflow.
-- **Flow execution** là một hành trình cụ thể của một người dùng đang đi theo bản thiết kế đó.
-- **Flow ID** định danh bản thiết kế; **execution key** định danh lần thực thi cần tiếp tục.
+- **Flow definition** is the blueprint: states, transitions, actions, and subflows.
+- **Flow execution** is one user's concrete journey walking through that blueprint.
+- **Flow ID** identifies the blueprint; **execution key** identifies the execution run to resume.
 
-Một flow có thể được nhiều người dùng khởi chạy. Mỗi lần khởi chạy tạo một flow execution riêng, vì vậy dữ liệu của các hành trình không được dùng chung chỉ vì chúng cùng flow ID.
+One flow can be launched by many users. Each launch creates its own flow execution, so journey data is never shared merely because runs share the same flow ID.
 
-## Đường đi của request theo từng chặng
+## Step-by-Step Request Journey
 
-### 1. Servlet container chuyển request vào DispatcherServlet
+### 1. Servlet Container Forwards Request to DispatcherServlet
 
-Trình duyệt gửi request tới URL của ứng dụng, ví dụ **/checkout**. Servlet container dựa trên servlet mapping để chuyển request đến **DispatcherServlet**. Việc servlet được ánh xạ với **/**, **\*.do** hay một pattern khác phụ thuộc cấu hình ứng dụng; điều quan trọng là URL phải đi vào đúng **DispatcherServlet** đang chứa cấu hình Spring MVC và Web Flow.
+The browser sends a request to an application URL, such as **/checkout**. Based on servlet mappings, the servlet container forwards the request to **DispatcherServlet**. Whether the servlet is mapped to **/**, **\*.do**, or another pattern depends on application configuration; what matters is that the URL reaches the **DispatcherServlet** hosting the Spring MVC and Web Flow configuration.
 
-Tại thời điểm này request vẫn là request HTTP thông thường. Chưa có state nào của flow được chạy.
+At this point, the request is still an ordinary HTTP request. No flow state has run yet.
 
-### 2. DispatcherServlet tìm handler phù hợp
+### 2. DispatcherServlet Finds the Appropriate Handler
 
-**DispatcherServlet** hỏi các **HandlerMapping** theo thứ tự đã cấu hình. Với URL thuộc flow, **FlowHandlerMapping** đối chiếu đường dẫn với flow registry và trả về một **FlowHandler**. Với URL thuộc controller, một mapping như **RequestMappingHandlerMapping** có thể trả về controller method.
+**DispatcherServlet** queries **HandlerMapping**s in configured order. For a flow URL, **FlowHandlerMapping** matches the path against the flow registry and returns a **FlowHandler**. For a controller URL, a mapping such as **RequestMappingHandlerMapping** may return a controller method.
 
-Do đó, thứ tự của các handler mapping và quy ước URL cần được cấu hình rõ. Nếu URL của controller và URL của flow chồng lấn, mapping được xét trước có thể nhận request và làm request đi sai nhánh.
+Therefore, handler mapping order and URL conventions must be clearly configured. If a controller URL and a flow URL overlap, the mapping evaluated first may claim the request and send it down the wrong branch.
 
-### 3. FlowHandlerAdapter nhận handler và gọi FlowExecutor
+### 3. FlowHandlerAdapter Accepts the Handler and Calls FlowExecutor
 
-Sau khi có handler, **DispatcherServlet** tìm **HandlerAdapter** hỗ trợ handler đó. **FlowHandlerAdapter** hỗ trợ **FlowHandler**. Adapter tạo ngữ cảnh ngoài flow từ request/response, lấy các thông tin định tuyến cần thiết rồi gọi **FlowExecutor**.
+Once a handler is found, **DispatcherServlet** looks up a **HandlerAdapter** supporting that handler. **FlowHandlerAdapter** supports **FlowHandler**. The adapter constructs the external flow context from the request/response, extracts needed routing details, and calls **FlowExecutor**.
 
-**FlowHandler** là điểm mở rộng ở ranh giới HTTP. Trong trường hợp thông thường, handler mặc định có thể lấy flow ID từ URL. Khi ứng dụng cần quy tắc riêng, có thể cài đặt handler để điều chỉnh input lúc bắt đầu flow hoặc xử lý outcome khi flow kết thúc.
+**FlowHandler** is the extension point at the HTTP boundary. In typical cases, the default handler can derive the flow ID from the URL. When custom rules are required, you can implement a handler to customize inputs on flow launch or handle outcomes when the flow ends.
 
-### 4. FlowExecutor khởi chạy hoặc tiếp tục một flow
+### 4. FlowExecutor Launches or Resumes a Flow
 
-Đây là nhánh quan trọng nhất của vòng đời request:
+This is the most critical branch in the request lifecycle:
 
-| Loại request | Điều kiện thường gặp | Hành động |
+| Request Type | Typical Condition | Action |
 |---|---|---|
-| Khởi chạy | URL xác định flow ID nhưng chưa có execution key | **FlowExecutor** tra định nghĩa trong registry, tạo **FlowExecution** mới và đưa flow vào state bắt đầu. |
-| Tiếp tục | Request mang execution key do flow phát ra trước đó | **FlowExecutor** yêu cầu repository khôi phục execution tương ứng rồi xử lý event/input mới. |
+| Launch | URL identifies a flow ID with no execution key | **FlowExecutor** looks up the definition in the registry, creates a new **FlowExecution**, and puts the flow into its start state. |
+| Resume | Request carries an execution key previously issued by the flow | **FlowExecutor** asks the repository to restore the matching execution and then processes the new event/input. |
 
-Execution key thường được đưa vào URL tiếp tục flow, chẳng hạn thông qua URL do Web Flow cung cấp cho view. Không nên tự ghép key bằng tay: dùng URL thực thi được framework cung cấp để giữ đúng thông tin định tuyến và vòng đời.
+The execution key is usually embedded in the flow continuation URL, for example via the URL supplied to the view by Web Flow. Never construct keys manually: use the execution URL provided by the framework to preserve accurate routing and lifecycle metadata.
 
-**FlowExecutionRepository** giúp Web Flow tìm lại hành trình giữa nhiều request. Tùy cấu hình, repository có thể lưu snapshot trong bộ nhớ hoặc dùng cơ chế lưu trữ phù hợp với môi trường triển khai. Vì vậy, execution key không nên được xem như toàn bộ dữ liệu flow; nó là khóa để tìm lại execution theo cơ chế repository.
+**FlowExecutionRepository** lets Web Flow locate the journey across multiple requests. Depending on configuration, the repository can store snapshots in memory or use a storage mechanism tailored to the deployment environment. Thus, the execution key should not be treated as the entire flow data; it is the key used to look up the execution according to the repository mechanism.
 
-### 5. FlowExecution xử lý state, event và transition
+### 5. FlowExecution Processes States, Events, and Transitions
 
-Khi flow bắt đầu hoặc được tiếp tục, engine xác định state hiện tại và xử lý request trong ngữ cảnh đó. Một event khớp với transition có thể khiến flow:
+Once the flow starts or resumes, the engine identifies the current state and handles the request within that context. An event matching a transition can cause the flow to:
 
-- chạy action hoặc expression;
-- chuyển sang **view-state** khác;
-- đi vào một subflow và chờ kết quả trả về;
-- chuyển đến **end-state** để hoàn tất hành trình.
+- run an action or expression;
+- transition to another **view-state**;
+- enter a subflow and wait for its return result;
+- move to an **end-state** to finish the journey.
 
-Ví dụ, người dùng ở state nhập thông tin có thể gửi event **continue**. Transition tương ứng chạy validation và chỉ chuyển sang state xem lại khi dữ liệu hợp lệ. Nếu validation tạo lỗi, flow có thể giữ người dùng ở view hiện tại để sửa dữ liệu.
+For example, a user on an input state may send the **continue** event. The matching transition runs validation and moves to the review state only when the data is valid. If validation produces errors, the flow can keep the user on the current view to fix the data.
 
-### 6. View-state kết nối flow với giao diện
+### 6. View-state Connects the Flow to the UI
 
-Khi flow đi đến **view-state**, Web Flow chuẩn bị model từ dữ liệu được đưa vào scope phù hợp và yêu cầu cơ chế view của Spring MVC tạo giao diện. Tên view trong flow được phân giải qua cấu hình view factory / **ViewResolver**; view sau đó render HTML hoặc nội dung phản hồi tương ứng.
+When a flow enters a **view-state**, Web Flow prepares the model from data stored in the appropriate scopes and asks Spring MVC's view machinery to construct the UI. The view name in the flow is resolved via the configured view factory / **ViewResolver**; the view then renders HTML or the corresponding response content.
 
-View có thể là JSP, Thymeleaf hoặc công nghệ view khác nếu ứng dụng đã cấu hình adapter và resolver tương thích. View không quyết định transition của flow. Nó hiển thị dữ liệu và gửi event mà flow định nghĩa.
+The view can be JSP, Thymeleaf, or another view technology if the application configures compatible adapters and resolvers. The view does not decide flow transitions. It displays data and sends events defined by the flow.
 
-### 7. Response quay lại trình duyệt
+### 7. Response Returns to the Browser
 
-Nếu flow đang ở một **view-state**, response chứa giao diện và URL thực thi để request tiếp theo có thể tiếp tục đúng execution. Khi người dùng gửi form, trình duyệt gửi lại dữ liệu cùng event. Chu kỳ từ bước 2 đến bước 7 lặp lại cho đến khi flow kết thúc.
+If the flow is paused at a **view-state**, the response includes the UI and the execution URL so the next request can continue the right execution. When the user submits the form, the browser sends the data back along with the event. The cycle from step 2 to step 7 repeats until the flow ends.
 
-Nếu flow đi đến **end-state**, **FlowHandler** có thể xử lý outcome và điều hướng tới URL đích. Sau khi flow kết thúc, execution đó không còn là một hành trình đang chờ event tiếp theo.
+If the flow reaches an **end-state**, **FlowHandler** can process the outcome and redirect to a target URL. Once the flow ends, that execution is no longer a journey waiting for the next event.
 
-## Cấu hình kết nối Spring MVC và Spring Web Flow
+## Configuration Connecting Spring MVC and Spring Web Flow
 
-Trong cấu hình XML, registry đăng ký các flow definition; executor sử dụng registry; mapping và adapter đưa flow vào pipeline của **DispatcherServlet**. Ví dụ cấu hình khung:
+In XML configuration, the registry registers flow definitions; the executor uses the registry; the mapping and adapter plug flows into **DispatcherServlet**'s pipeline. Skeleton configuration example:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry" base-path="/WEB-INF/flows">
@@ -136,9 +136,9 @@ Trong cấu hình XML, registry đăng ký các flow definition; executor sử d
 </bean>
 ~~~
 
-Đây là phần kết nối cốt lõi; ứng dụng thực tế còn cần cấu hình view factory, view resolver, message source, validator và các dịch vụ mà flow gọi. Giá trị **order** cần được chọn theo các mapping khác trong ứng dụng để URL flow được nhận đúng. Tên namespace và schema phải khớp phiên bản Spring Web Flow mà dự án sử dụng.
+This is the core wiring; a real application also needs view factory, view resolver, message source, validator, and service configurations called by the flow. The **order** value must be chosen relative to other mappings in the application so flow URLs are matched properly. Namespace names and schemas must match the Spring Web Flow version used by the project.
 
-Một flow definition rút gọn minh họa cách state và event được xử lý:
+An abbreviated flow definition illustrating how states and events are processed:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -161,9 +161,9 @@ Một flow definition rút gọn minh họa cách state và event được xử 
 </flow>
 ~~~
 
-Trong ví dụ này, **checkout** là model của view nhập thông tin. Khi người dùng phát event **continue**, transition gọi validator. Khi dữ liệu hợp lệ, flow đi tới **review**; event **back** quay lại màn hình nhập, còn **confirm** kết thúc flow. Chi tiết validator và cách hiển thị lỗi cần được cấu hình theo ứng dụng.
+In this example, **checkout** is the model for the details input view. When the user fires the **continue** event, the transition invokes the validator. When the data is valid, the flow goes to **review**; the **back** event returns to the input screen, while **confirm** ends the flow. Validator details and error display must be configured per the application.
 
-Một form JSP có thể gửi event về URL thực thi hiện tại như sau:
+A JSP form can submit an event to the current execution URL like this:
 
 ~~~jsp
 <form:form modelAttribute="checkout"
@@ -171,57 +171,57 @@ Một form JSP có thể gửi event về URL thực thi hiện tại như sau:
            method="post">
     <form:label path="email">Email</form:label>
     <form:input path="email" />
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
+    <button type="submit" name="_eventId_continue">Continue</button>
 </form:form>
 ~~~
 
-Trong ví dụ JSP, thay **$FLOW_EXECUTION_URL** bằng biểu thức JSP/EL của ứng dụng để lấy URL thực thi hiện tại, thường là **\${flowExecutionUrl}**. URL này giữ thông tin cần thiết để tiếp tục đúng flow execution. Tên nút **_eventId_continue** phát event **continue**, khớp với transition **on="continue"** trong flow definition. Form binding ánh xạ dữ liệu gửi lên vào model; validation quyết định flow có thể đi tiếp hay cần render lại view với thông báo lỗi.
+In the JSP example, replace **$FLOW_EXECUTION_URL** with your application's JSP/EL expression for the current execution URL, usually **\${flowExecutionUrl}**. This URL carries the information needed to resume the right flow execution. The button name **_eventId_continue** fires the **continue** event, matching **on="continue"** in the flow definition. Form binding maps submitted data onto the model; validation determines whether the flow can advance or must re-render the view with error messages.
 
-## Dữ liệu sống ở đâu trong hành trình?
+## Where Does Data Live During the Journey?
 
-Việc chọn scope ảnh hưởng trực tiếp đến dữ liệu mà flow và view có thể đọc ở mỗi chặng:
+Scope selection directly affects what data flows and views can read at each stage:
 
-| Scope | Vòng đời khái quát | Ví dụ sử dụng |
+| Scope | High-Level Lifecycle | Usage Example |
 |---|---|---|
-| **requestScope** | Một request hiện tại | Giá trị tạm chỉ cần trong lúc xử lý request. |
-| **viewScope** | Một lần ở trong view-state | Dữ liệu phụ trợ riêng cho màn hình hiện tại. |
-| **flowScope** | Từ lúc flow bắt đầu đến khi flow kết thúc | Form dữ liệu checkout cần dùng ở nhiều state. |
-| **conversationScope** | Vòng đời conversation của flow gốc và các subflow | Dữ liệu cần chia sẻ giữa flow cha và subflow. |
+| **requestScope** | Current single request | Temporary values needed only while processing the request. |
+| **viewScope** | One stay inside a `view-state` | Auxiliary data specific to the current screen. |
+| **flowScope** | From flow start until flow completion | Checkout form data needed across multiple states. |
+| **conversationScope** | Conversation lifecycle of the root flow and subflows | Data shared between parent flow and subflows. |
 
-Không nên đồng nhất **conversationScope** với toàn bộ HTTP session. Scope mô tả vòng đời dữ liệu trong mô hình Web Flow; cách execution được lưu giữa các request phụ thuộc repository và cấu hình triển khai. Chỉ đưa dữ liệu cần thiết vào scope dài hạn, đặc biệt tránh giữ các đối tượng lớn hoặc dữ liệu nhạy cảm mà flow không cần dùng tiếp.
+Do not equate **conversationScope** with the entire HTTP session. Scopes describe data lifetimes in Web Flow's model; how executions are stored across requests depends on the repository and deployment configuration. Put only necessary data into longer-lived scopes, and especially avoid storing large objects or sensitive data that the flow no longer needs.
 
-## Theo dấu lỗi theo đúng chặng
+## Tracing Errors by Stage
 
-Khi một hành trình không chạy như mong đợi, hãy xác định lỗi xuất hiện ở lớp nào trước khi sửa flow:
+When a journey does not behave as expected, identify which layer produced the error before editing the flow:
 
-| Dấu hiệu | Chặng cần kiểm tra | Nguyên nhân thường gặp |
+| Symptom | Stage to Check | Common Causes |
 |---|---|---|
-| URL trả về 404 hoặc vào nhầm controller | Servlet mapping và **HandlerMapping** | **DispatcherServlet** không nhận URL, mapping order sai hoặc pattern flow không khớp. |
-| Không tìm thấy flow | **FlowHandlerMapping** và **FlowDefinitionRegistry** | Flow ID không khớp registry, file flow chưa được đăng ký hoặc base path sai. |
-| Không thể tiếp tục execution | **FlowHandlerAdapter**, execution key và repository | URL thực thi bị mất/sửa, key hết hiệu lực hoặc repository không tìm thấy execution. |
-| Event không chuyển state | Flow definition và request form | Tên event không khớp transition, transition không có ở state hiện tại hoặc form gửi sai URL. |
-| View không render | View factory và **ViewResolver** | View name không phân giải được, template/JSP thiếu hoặc cấu hình resolver không phù hợp. |
-| Dữ liệu mất giữa các màn hình | Model binding và scope | Đối tượng nằm trong scope quá ngắn, tên field không khớp hoặc dữ liệu chưa được lưu vào scope cần thiết. |
+| URL returns 404 or hits the wrong controller | Servlet mapping and **HandlerMapping** | **DispatcherServlet** does not receive the URL, wrong mapping order, or flow pattern mismatch. |
+| Flow not found | **FlowHandlerMapping** and **FlowDefinitionRegistry** | Flow ID does not match registry, flow file unregistered, or wrong base path. |
+| Cannot resume execution | **FlowHandlerAdapter**, execution key, and repository | Execution URL lost/altered, expired key, or repository cannot find execution. |
+| Event does not change state | Flow definition and request form | Event name mismatches transition, current state lacks transition, or form posts to wrong URL. |
+| View does not render | View factory and **ViewResolver** | View name cannot be resolved, missing template/JSP, or misconfigured resolver. |
+| Data lost between screens | Model binding and scopes | Object placed in too short a scope, mismatched field names, or data never saved to the needed scope. |
 
-Lỗi validation thường là kết quả nghiệp vụ có thể xử lý ngay trong flow: giữ người dùng ở view-state, đưa message vào message context và render lại màn hình. Lỗi cấu hình mapping, lỗi registry hay execution key cần được xử lý ở lớp tích hợp web hoặc repository; thêm transition vào flow sẽ không giải quyết được các lỗi đó.
+Validation errors are usually business outcomes handled right inside the flow: keep the user on the `view-state`, add messages to the message context, and re-render the screen. Mapping configuration errors, registry errors, or execution key errors must be fixed in the web integration or repository layer; adding transitions to the flow will not solve them.
 
-## Cách kiểm chứng đường đi
+## How to Verify the Path
 
-Có thể kiểm chứng một flow nhiều bước bằng một kịch bản nhỏ:
+You can verify a multi-step flow with a short scenario:
 
-1. Gửi request tới URL khởi chạy flow và xác nhận **FlowHandlerMapping** chọn đúng flow ID.
-2. Xác nhận **FlowExecutor** tạo execution và flow đi tới view-state đầu tiên.
-3. Kiểm tra response có form, dữ liệu model và URL thực thi hợp lệ.
-4. Gửi form với event hợp lệ; xác nhận request tiếp theo tiếp tục execution cũ và chuyển đúng state.
-5. Gửi dữ liệu không hợp lệ; xác nhận validation giữ flow ở view phù hợp và trả message cho giao diện.
-6. Hoàn tất hành trình; xác nhận end-state được xử lý và outcome dẫn tới trang đích mong muốn.
+1. Send a request to the flow launch URL and confirm **FlowHandlerMapping** selects the right flow ID.
+2. Confirm **FlowExecutor** creates an execution and the flow reaches the first `view-state`.
+3. Verify the response contains the form, model data, and a valid execution URL.
+4. Submit the form with a valid event; confirm the next request resumes the existing execution and moves to the expected state.
+5. Submit invalid data; confirm validation keeps the flow on the right view and returns messages to the UI.
+6. Complete the journey; confirm the `end-state` is processed and the outcome leads to the desired destination page.
 
-Trong kiểm thử tích hợp, nên kiểm tra cả hai nhánh: khởi chạy flow và tiếp tục flow bằng execution key. Chỉ kiểm tra việc tải được trang đầu tiên chưa chứng minh được repository, event, transition và kết quả kết thúc hoạt động đúng.
+In integration tests, test both branches: launching the flow and resuming the flow via the execution key. Testing only that the first page loads does not prove the repository, events, transitions, and end outcomes work properly.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- **DispatcherServlet** điều phối request; **FlowHandlerMapping** và **FlowHandlerAdapter** tích hợp flow vào cơ chế handler của Spring MVC.
-- **FlowDefinitionRegistry** tra bản thiết kế; **FlowExecutor** khởi chạy hoặc tiếp tục; **FlowExecutionRepository** tìm lại execution giữa các request.
-- Event từ form làm flow chuyển state theo transition đã khai báo. **view-state** kết nối model của flow với view được Spring MVC phân giải và render.
-- Execution key phải được giữ qua URL thực thi để request kế tiếp tiếp tục đúng hành trình. Scope phải được chọn theo vòng đời dữ liệu.
-- Khi điều tra sự cố, lần theo thứ tự từ servlet mapping, handler mapping, adapter, executor, state/transition đến view resolver.
+- **DispatcherServlet** coordinates requests; **FlowHandlerMapping** and **FlowHandlerAdapter** integrate flows into Spring MVC's handler mechanism.
+- **FlowDefinitionRegistry** looks up the blueprint; **FlowExecutor** launches or resumes; **FlowExecutionRepository** retrieves executions across requests.
+- Events from forms transition the flow according to declared transitions. **`view-state`** connects the flow's model to a view resolved and rendered by Spring MVC.
+- The execution key must be preserved via the execution URL so the next request continues the right journey. Scopes must be chosen to match data lifecycles.
+- When troubleshooting, trace in order from servlet mapping, handler mapping, adapter, executor, state/transition, down to the view resolver.

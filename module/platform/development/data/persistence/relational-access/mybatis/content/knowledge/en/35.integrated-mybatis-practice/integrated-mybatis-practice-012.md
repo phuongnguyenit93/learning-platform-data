@@ -1,95 +1,95 @@
-# Hoàn thiện kiểm thử tích hợp, phép đo và hướng dẫn chẩn đoán
+# Completing Integration Tests, Measurements, and Diagnostic Runbooks
 
-Một module MyBatis chưa hoàn tất chỉ vì mapper chạy được ở một lần gọi thủ công. Cần chứng minh tham số và ánh xạ đúng, giao dịch giữ được bất biến khi lỗi, hiệu năng được đo trên workload đại diện và người vận hành có cách điều tra khi hành vi thực tế khác dự kiến.
+A MyBatis module is not complete merely because a mapper works in a single manual call. You must prove that parameters and mappings are accurate, transactions preserve invariants under failure, performance is measured on a representative workload, and operators have concrete steps to investigate when runtime behavior diverges from expectations.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **MYBATIS**. Mục tiêu là đóng gói ba loại bằng chứng cho một dịch vụ Java/Spring Boot: kiểm thử tích hợp, báo cáo đo và hướng dẫn chẩn đoán. Bài dùng một nghiệp vụ đặt đơn/trừ tồn kho làm ví dụ xuyên suốt; có thể áp dụng cấu trúc tương tự cho module khác.
+This exercise belongs to the **Integrated Practice** chapter of the **MYBATIS** module. The goal is to package three artifacts for a Java/Spring Boot service: integration tests, a measurement report, and a diagnostic runbook. The exercise uses an order-placement/stock-deduction workflow as a running example; the same structure applies to other modules.
 
-## 1. Xác định hợp đồng trước khi viết thêm test
+## 1. Defining the Contract Before Writing More Tests
 
-Giả định dịch vụ cung cấp:
+Assume the service exposes:
 
 ```java
 OrderReceipt placeOrder(long trustedTenantId, PlaceOrderCommand command);
 ```
 
-Trong đó command chứa danh sách sản phẩm, số lượng và đơn giá đã được nghiệp vụ xác định. Nghiệp vụ:
+where `command` carries products, quantities, and unit prices determined by business logic. Workflow:
 
-1. Tạo header đơn hàng và lấy generated id.
-2. Trừ tồn kho theo điều kiện còn đủ hàng.
-3. Ghi các dòng hàng.
-4. Ghi dấu vết tồn kho.
-5. Hoàn tất tất cả trong một giao dịch cục bộ do Spring quản lý.
+1. Create the order header and obtain its generated id.
+2. Deduct stock conditionally on sufficient availability.
+3. Insert the order lines.
+4. Insert the stock-change audit records.
+5. Complete everything inside one Spring-managed local transaction.
 
-Bảng dữ liệu tương ứng:
+Corresponding tables:
 
-| Bảng | Trường chính dùng trong bài |
+| Table | Key fields used in this exercise |
 | --- | --- |
 | `inventory` | `tenant_id`, `product_id`, `available` |
 | `purchase_order` | `id`, `tenant_id`, `total`, `status` |
 | `order_line` | `tenant_id`, `order_id`, `line_no`, `product_id`, `quantity`, `unit_price` |
 | `inventory_change` | `tenant_id`, `order_id`, `product_id`, `delta` |
 
-Schema cần có khóa/constraint phù hợp: tồn kho không âm, số lượng dương, quan hệ tenant/order và danh tính dòng. Các migration của project là nguồn định nghĩa schema dùng cho kiểm thử.
+The schema must have appropriate keys and constraints: non-negative stock, positive quantities, tenant/order relationships, and line identity. Project migrations are the authoritative schema definition for testing.
 
-Hợp đồng lỗi: nếu một sản phẩm không đủ hàng, service ném `InsufficientStockException` là unchecked exception và toàn bộ giao dịch bị rollback. Mọi thao tác đều giới hạn tenant đáng tin cậy.
+Failure contract: if any product has insufficient stock, the service throws the unchecked `InsufficientStockException` and the entire transaction rolls back. Every operation is scoped to a trusted tenant.
 
-Nếu implementation có hợp đồng khác, phải viết rõ rồi kiểm tra theo hợp đồng đó; không sửa kỳ vọng test để che một hành vi chưa được quyết định.
+If the implementation follows a different contract, document it explicitly and test against that contract; never adjust test expectations just to mask undecided behavior.
 
-## 2. Ma trận bằng chứng
+## 2. Evidence Matrix
 
-| Nhóm | Điều cần chứng minh | Bằng chứng phù hợp |
+| Category | What to prove | Appropriate evidence |
 | --- | --- | --- |
-| Nạp cấu hình | Đúng mapper, resultMap, plugin, TypeHandler | Khởi tạo context và kiểm tra id trọng yếu |
-| Tham số | `@Param` và đường dẫn property nhất quán | Truy vấn với đầu vào đại diện |
-| Ánh xạ | Cột, kiểu, null và cấu trúc quan hệ đúng | Đối chiếu DTO với dữ liệu fixture |
-| Giao dịch | Nhiều SQL cùng commit/rollback | Đọc database từ phạm vi độc lập |
-| SQL động | Các tổ hợp nhánh tạo SQL và kết quả đúng | Ma trận nhánh + kiểm thử database |
-| Hiệu năng | Query count, dữ liệu và độ trễ trong ngân sách | Phép đo có manifest và workload |
-| Chẩn đoán | Lỗi được nối với thao tác và nguyên nhân | Log/trace mẫu đã xử lý dữ liệu |
-| Vận hành | Có thể biết instance đang chạy gì | Tóm tắt cấu hình runtime và smoke test |
+| Configuration loading | Right mappers, resultMaps, plugins, TypeHandlers | Context startup and inspection of key statement ids |
+| Parameters | Consistent `@Param` and property paths | Queries with representative inputs |
+| Mapping | Correct columns, types, nulls, and relation graph | DTO comparison against fixture data |
+| Transactions | Multiple SQL statements commit/roll back together | Database reads from an independent scope |
+| Dynamic SQL | Branch combinations yield valid SQL and results | Branch matrix + database tests |
+| Performance | Query count, payload, and latency within budget | Measurements with manifest and workload |
+| Diagnostics | Failures correlate to operations and root causes | Redacted sample logs/traces |
+| Operations | Able to verify what an instance is actually running | Runtime config summary and smoke test |
 
-Unit test vẫn có ích cho validation, chuẩn hóa hoặc thuật toán ghép DTO. Tuy nhiên, mock mapper không chứng minh XML parse được, SQL đúng dialect hoặc rollback thật có hiệu lực.
+Unit tests remain valuable for validation, normalization, and DTO assembly algorithms. However, mocked mappers cannot prove XML parses cleanly, SQL matches dialect, or real rollback takes effect.
 
-## 3. Môi trường tích hợp cần giống điều gì?
+## 3. What Must the Integration Environment Match?
 
-Dùng database cùng hệ quản trị, schema/migration và driver tương ứng đường chạy dự kiến. Một database nhúng có cú pháp hoặc semantics khác có thể không kiểm tra đúng identity, kiểu thời gian, khóa và update count.
+Use a database matching the target engine, schema/migrations, and JDBC driver. An embedded database with different syntax or semantics may fail to verify identities, timestamp types, locking, and update counts accurately.
 
-Có thể dùng container database hoặc môi trường thử được cấp riêng. Cách cấp phát cụ thể tùy project, nhưng cần ghi lại:
+You can use a containerized database or a dedicated test environment. Specific provisioning depends on the project, but record:
 
-- Phiên bản database và JDBC driver.
-- Phiên bản MyBatis/MyBatis-Spring và Java.
+- Database and JDBC driver versions.
+- MyBatis, MyBatis-Spring, and Java versions.
 - Migration version.
-- Datasource, transaction manager và executor type.
-- Tập mapper XML và TypeHandler/plugin liên quan.
-- Dataset/seed dùng cho test.
+- Datasource, transaction manager, and executor type.
+- Relevant Mapper XMLs, TypeHandlers, and plugins.
+- Test dataset/seed.
 
-Không để profile integration âm thầm trỏ vào database thật. Xác minh đối tượng datasource/factory hiệu lực và nhãn đích trước khi chạy các test ghi.
+Never let an integration profile silently point at a production database. Verify the effective datasource/factory and target label before running write tests.
 
-Dữ liệu test nên tổng hợp, cô lập theo lượt/test và có cách dọn. Các task nền, email, thanh toán hoặc webhook phải đi vào môi trường/sink phù hợp nếu chúng tồn tại trong ứng dụng.
+Test data should be synthetic, isolated per run/test, and cleanly removable. Background tasks, emails, payments, or webhooks must route to safe test sinks if present in the application.
 
-## 4. Kiểm thử giao dịch phải nhìn từ ngoài phạm vi ghi
+## 4. Transaction Tests Must Observe from Outside the Write Scope
 
-Một test có `@Transactional` ở ngoài có thể làm service tham gia giao dịch test và trì hoãn commit thật tới sau khi method trả về. Rollback cuối test còn có thể che sai lệch của ranh giới production.
+An outer `@Transactional` on a test can cause the service to join the test transaction and delay real commit until after the method returns. Rollback at the end of the test can also mask misaligned production boundaries.
 
-Đối với kiểm tra commit/rollback của service:
+For service commit/rollback verification:
 
 ```text
-chuẩn bị fixture trong phạm vi riêng
-  -> gọi bean service thật qua Spring
-  -> chờ lời gọi trả về hoặc ném lỗi
-  -> đọc lại bằng phạm vi độc lập
-  -> khẳng định bất biến
+seed fixture in a separate scope
+  -> invoke real Spring service bean
+  -> wait for call to return or throw
+  -> read back from an independent scope
+  -> assert invariants
 ```
 
-Không dùng object đang được mapper giữ, cache cục bộ hoặc một id khác null làm bằng chứng commit. Cần quan sát trạng thái database sau ranh giới mà service chịu trách nhiệm.
+Never treat an object held by the mapper, local cache, or a non-null id as proof of commit. Inspect database state outside the boundary owned by the service.
 
-Nếu test chủ động dùng `TransactionTemplate`, cần chỉ rõ phạm vi chuẩn bị, phạm vi nghiệp vụ và phạm vi xác minh, tránh để chúng vô tình là một giao dịch duy nhất.
+If tests intentionally use `TransactionTemplate`, clearly separate the setup scope, business scope, and verification scope so they do not accidentally collapse into a single transaction.
 
-## 5. Ví dụ test tích hợp thành công và rollback
+## 5. Example Integration Test for Success and Rollback
 
-Ví dụ dùng JUnit 5, AssertJ, Spring Boot Test và `JdbcTemplate`. Các kiểu `OrderService`, `PlaceOrderCommand`, `OrderItem`, `OrderReceipt`, `InsufficientStockException` là API nghiệp vụ đã triển khai theo hợp đồng ở đầu bài. Command có constructor nhận `List<OrderItem>`; item nhận product id, quantity, `BigDecimal` unit price.
+The example uses JUnit 5, AssertJ, Spring Boot Test, and `JdbcTemplate`. `OrderService`, `PlaceOrderCommand`, `OrderItem`, `OrderReceipt`, and `InsufficientStockException` are the business API implemented per the contract at the start. `PlaceOrderCommand` takes `List<OrderItem>`; each item takes product id, quantity, and `BigDecimal` unit price.
 
-Test không có annotation giao dịch bao ngoài:
+Test without an outer transaction annotation:
 
 ```java
 @SpringBootTest
@@ -199,213 +199,213 @@ class OrderServiceIntegrationTest {
 }
 ```
 
-Các import tương ứng gồm `AtomicLong`, `List`, `BigDecimal`, annotation JUnit/Spring, `JdbcTemplate` và static assertion AssertJ. Ví dụ giả định database test riêng cho một lượt chạy; bộ cấp tenant bằng `AtomicLong` chỉ cô lập trong cùng JVM, không phải cơ chế cấp định danh phân tán giữa nhiều job CI dùng chung database.
+Corresponding imports include `AtomicLong`, `List`, `BigDecimal`, JUnit/Spring annotations, `JdbcTemplate`, and AssertJ static assertions. The example assumes a dedicated test database per run; tenant allocation via `AtomicLong` only isolates within the same JVM, not across multiple CI jobs sharing one database.
 
-Service cần xử lý sản phẩm theo thứ tự xác định để ca lỗi thứ hai thực sự xảy ra sau một phần thao tác đầu. Nếu contract không bảo đảm thứ tự đó, thiết kế một điểm gây lỗi muộn có kiểm soát trong fixture/test để chứng minh rollback sau khi đã ghi.
+The service must process products in deterministic order so the second-product failure genuinely happens after partial initial writes. If the contract does not guarantee such ordering, construct a controlled late-failure point in the fixture/test to prove rollback after prior writes.
 
-Các assertion đếm là bước đầu. Bổ sung đối chiếu từng line, delta, total, status và order id để không bỏ sót dữ liệu ghi nhầm nhưng vẫn đúng số hàng.
+Count assertions are a starting point. Add assertions checking individual lines, deltas, total, status, and order id so miswritten data is not missed just because row counts match.
 
-## 6. Bổ sung test mapper và kiểu dữ liệu
+## 6. Adding Mapper and Data-Type Tests
 
-Ngoài nghiệp vụ trên, kiểm tra các hợp đồng MyBatis quan trọng:
+Beyond the business workflow above, verify key MyBatis contracts:
 
-### Tham số và resultMap
+### Parameters and resultMaps
 
-- Một bean, nhiều `@Param` và đường dẫn lồng nhau nếu mapper có dùng.
-- Tên cột có underscore được gán đúng property theo result map.
-- Null hợp lệ, giá trị 0 và chuỗi rỗng không bị nhầm ý nghĩa.
-- Enum/JSON/thời gian có TypeHandler được kiểm tra bằng giá trị đại diện.
-- Generated key khớp đúng bản ghi, không chỉ khác null.
+- Single bean, multiple `@Param`s, and nested paths if used by mappers.
+- Underscored column names map to the right properties per result map.
+- Valid nulls, 0 values, and empty strings preserve distinct meanings.
+- Enums/JSON/timestamps with TypeHandlers tested with representative values.
+- Generated keys match the exact record, not merely non-null.
 
-### SQL động
+### Dynamic SQL
 
-- Không có điều kiện tùy chọn, chỉ nhánh đầu, chỉ nhánh sau và tổ hợp nhánh.
-- Collection null/rỗng/một/nhiều phần tử theo hợp đồng.
-- UPDATE không có trường thay đổi nếu API hỗ trợ cập nhật từng phần.
-- Các nơi dùng include có alias, dấu phẩy và điểm nối đúng.
-- Thứ tự và phân trang không cắt collection khi JOIN.
+- No optional conditions, first branch only, later branch only, and branch combinations.
+- Null, empty, single-element, and multi-element collections per contract.
+- UPDATE with no changed fields if the API supports partial updates.
+- All `<include>` sites preserve aliases, commas, and joins.
+- Ordering and pagination do not truncate collections during JOINs.
 
-Có thể kiểm tra `BoundSql` để xem cấu trúc, nhưng nó chưa thực thi JDBC và chưa xác nhận dialect/schema/TypeHandler đầy đủ. Cần các ca tích hợp chọn lọc trên database tương ứng.
+You can inspect `BoundSql` to check structure, though that neither executes JDBC nor fully validates dialect/schema/TypeHandlers. Select integration cases must run against the target database.
 
-Không viết assertion phụ thuộc mọi khoảng trắng của SQL nếu điều cần bảo vệ là điều kiện, số placeholder hoặc kết quả. Test quá bám định dạng làm việc refactor khó hơn mà chưa tăng độ tin cậy.
+Do not write assertions brittle to every whitespace character in SQL when what matters is predicates, placeholder counts, or results. Format-coupled tests hinder refactoring without improving reliability.
 
-## 7. Test lỗi và tài nguyên theo cơ chế thực tế
+## 7. Testing Errors and Resources by Actual Mechanism
 
-| Cơ chế | Ca cần có |
+| Mechanism | Required cases |
 | --- | --- |
-| Giao dịch | Lỗi sau một số SQL thành công, checked/unchecked theo quy tắc rollback |
-| Batch | Lỗi giữa nhóm, flush khác commit, generated key sau flush |
-| Cursor | Đọc đủ, dừng sớm, consumer lỗi và đóng tài nguyên |
-| Lazy loading | Query phát sinh lúc nào, DTO ngoài service có còn truy vấn không |
-| Cache | Cache lạnh/ấm, invalidation và dữ liệu đọc sau ghi theo hợp đồng |
-| Nhiều datasource | Mapper dùng đúng factory và transaction manager |
-| Cạnh tranh | Cập nhật đồng thời, khóa, version hoặc điều kiện bảo vệ |
+| Transactions | Failure after several successful SQLs; checked/unchecked per rollback rules |
+| Batch | Mid-group failure, flush distinct from commit, generated keys after flush |
+| Cursor | Full iteration, early break, consumer exception, resource closing |
+| Lazy loading | When queries fire; whether DTOs outside the service trigger queries |
+| Cache | Cold/warm cache, invalidation, and read-after-write per contract |
+| Multiple datasources | Mappers bound to right factory and transaction manager |
+| Concurrency | Concurrent updates, locks, versions, or guard predicates |
 
-Không cố kiểm thử mọi tổ hợp framework nếu project không dùng chúng. Chọn các cơ chế thực sự tham gia use case và những rủi ro đã có bằng chứng hoặc tác động rõ.
+Do not try to test every framework combination if the project does not use them. Focus on mechanisms actually participating in the use case and risks with clear evidence or impact.
 
-Một lỗi commit mất phản hồi cần được phân biệt với rollback đã xác nhận. Nếu hệ thống có retry tác vụ ghi, kiểm thử khóa idempotency/đối soát thay vì chỉ kiểm tra “retry gọi lại method”.
+An indeterminate commit failure where the response is lost must be separated from a confirmed rollback. If the system retries write jobs, test idempotency keys and reconciliation rather than merely testing "retry calls the method again".
 
-## 8. Tạo manifest cho phép đo hiệu năng
+## 8. Creating a Performance Measurement Manifest
 
-Một báo cáo đo cần đủ dữ liệu để người khác chạy lại:
+A measurement report must record enough detail for someone else to reproduce it:
 
 ```text
-Build: định danh artifact bất biến
+Build: immutable artifact identifier
 Runtime: Java, MyBatis, driver, database
-Configuration: executor, pool, timeout, plugin liên quan
-Dataset: generator/version/seed, quy mô và phân bố
-Workload: use case, tỷ lệ đọc/ghi, concurrency/tốc độ
-Boundary: thời gian bắt đầu/kết thúc mỗi phép đo
-Warm-up/cache: cách chuẩn bị và trạng thái cần xét
-Samples: số mẫu, thời lượng, lỗi và dữ liệu thô đã tổng hợp
+Configuration: executor, pool, timeouts, relevant plugins
+Dataset: generator/version/seed, scale, and distribution
+Workload: use case, read/write ratio, concurrency/rate
+Boundary: start and end timestamps of each measurement
+Warm-up/cache: preparation steps and state to account for
+Samples: sample count, duration, errors, and aggregated raw metrics
 ```
 
-Dữ liệu tổng hợp phải giữ các đặc tính quan trọng như tenant lệch, tỷ lệ trạng thái, collection lớn và độ rộng hàng. Chỉ cùng số hàng chưa đủ để kế hoạch và ánh xạ có chi phí tương đương.
+Synthetic data must preserve key characteristics such as skewed tenants, status ratios, large collections, and row widths. Matching total row count alone is not enough for query plans and mapping costs to match.
 
-Không dùng dữ liệu thật chỉ để tiện có khối lượng. Nếu có nhu cầu dữ liệu nguồn thật, giảm thiểu/biến đổi theo mục đích và kiểm soát cả log, dump, trace, artifact đầu ra.
+Never use real user data simply for convenience in generating volume. If real source data is genuinely needed, minimize and transform it per policy, and govern logs, dumps, traces, and output artifacts as well.
 
-## 9. Đo đúng toàn bộ công việc
+## 9. Measuring the Full Scope of Work
 
-Các phép đo tối thiểu theo use case:
+Minimum measurements per use case:
 
-| Đối tượng | Cần đo |
+| Subject | What to measure |
 | --- | --- |
-| API/tác vụ | Độ trễ hoàn tất, throughput, tỷ lệ lỗi |
-| Mapper/JDBC | Số lần thực thi, thời gian, hình dạng SQL |
-| Pool | Chờ lấy connection, active/pending, thời gian giữ |
-| Kết quả | Hàng/cột, số đối tượng và kích thước phản hồi |
-| Java | Allocation/GC hoặc CPU profile khi cần giải thích |
-| Database | Kế hoạch, số hàng, I/O/lock/wait khi liên quan |
+| API/job | Completion latency, throughput, error rate |
+| Mapper/JDBC | Execution count, duration, SQL shape |
+| Pool | Connection wait time, active/pending, hold time |
+| Results | Row/column counts, object count, response size |
+| Java | Allocation/GC or CPU profiles when explanation is needed |
+| Database | Execution plans, rows processed, I/O/lock/wait when relevant |
 
-Phải hiểu ranh giới:
+Understand measurement boundaries:
 
-- Timer mapper có thể chứa cả chờ pool, execute và mapping.
-- JDBC execute chưa chắc đã fetch hết dữ liệu.
-- Cursor cần đo quá trình tiêu thụ, không chỉ lúc trả cursor.
-- Batch cần tính flush và commit, không chỉ vòng enqueue.
-- Lazy loading có thể chạy lúc serialize sau service.
-- Cache hit không tương ứng một SQL thực thi ở database.
+- A mapper timer may include pool wait, execution, and result mapping.
+- JDBC execute may not have fetched all rows yet.
+- Cursors must be measured across consumption, not just cursor creation.
+- Batches must include flush and commit, not only the enqueue loop.
+- Lazy loading may run during post-service serialization.
+- Cache hits do not correspond to SQL executed on the database.
 
-Không cộng timer cha với các timer con hoặc cộng các percentile để suy ra percentile toàn yêu cầu. Giữ trace đại diện để giải thích đường thực thi và metric tổng hợp để xem xu hướng.
+Never sum parent timers with child timers or sum percentiles to derive whole-request percentiles. Keep representative traces to explain execution paths and aggregated metrics to track trends.
 
-## 10. Đặt tiêu chí hiệu năng trước khi xem kết quả
+## 10. Setting Performance Criteria Before Reading Results
 
-Tiêu chí cần gắn workload, chẳng hạn:
-
-```text
-Với dataset và mức tải đã định nghĩa:
-- query count không tăng tuyến tính theo phần tử của trang nếu thiết kế yêu cầu gom;
-- độ trễ và tỷ lệ lỗi nằm trong mục tiêu use case;
-- không có xu hướng pool pending tăng kéo dài;
-- bộ nhớ nằm trong ngân sách và không tăng do giữ kết quả qua các lượt;
-- kết quả dữ liệu vẫn đúng.
-```
-
-Ngưỡng số cụ thể do project chọn từ yêu cầu và năng lực hệ thống, không lấy một con số chung làm chuẩn cho mọi MyBatis mapper.
-
-So sánh trước/sau trên cùng dữ liệu, đầu vào, tải, log và ranh giới giao dịch. Đổi executor, SQL, commit size và driver cùng lúc sẽ khó kết luận nguyên nhân cải thiện.
-
-Nếu kết quả chỉ đo một máy, một dataset hoặc một mức tải, nêu giới hạn đó. Không biến một benchmark local thành cam kết production mà chưa có bước kiểm chứng phù hợp.
-
-## 11. Mẫu báo cáo ngắn nhưng có bằng chứng
-
-Một báo cáo có thể theo cấu trúc:
+Criteria should tie to the workload, for example:
 
 ```text
-Vấn đề:
-  Use case nào, tác động và điều kiện xuất hiện.
-
-Hợp đồng:
-  Kết quả cần giữ, phạm vi tenant, giao dịch và phân trang.
-
-Phương pháp:
-  Manifest, workload, điểm đo và các giới hạn.
-
-Kết quả:
-  Số mẫu, p50/p95, throughput, lỗi, query count, dữ liệu/bộ nhớ đã đo.
-
-Giải thích:
-  Trace/kế hoạch/profile hỗ trợ kết luận nào.
-
-Quyết định:
-  Thay đổi được chọn, trade-off và phạm vi áp dụng.
+Given the defined dataset and load level:
+- query count does not grow linearly with page elements when grouping is required;
+- latency and error rate remain within use-case targets;
+- no sustained upward trend in pending pool waiters;
+- memory stays within budget without growing across iterations due to retained results;
+- data correctness remains intact.
 ```
 
-Không điền số giả để bảng có vẻ hoàn chỉnh. Nếu chưa đo byte truyền hoặc retained heap, nêu chưa đo và không rút kết luận dựa trên đại lượng đó.
+Specific numeric thresholds are chosen by the project from requirements and capacity, never taken as universal constants for every MyBatis mapper.
 
-Bảng kết quả nên phân biệt dữ liệu quan sát và giả thuyết giải thích. Ví dụ “JDBC execution count giảm” là quan sát; “mạng là nút thắt chính” cần thêm bằng chứng thời gian/đường truyền.
+Compare before/after on identical data, inputs, load, logging, and transaction boundaries. Changing executor, SQL, commit size, and driver simultaneously makes it hard to isolate what caused an improvement.
 
-## 12. Viết hướng dẫn chẩn đoán theo triệu chứng
+If measurements were taken on a single machine, dataset, or load level, state those limits explicitly. Never turn a local benchmark into a production guarantee without proper validation.
 
-Runbook nên dẫn tới hành động kiểm tra cụ thể:
+## 11. Short, Evidence-Backed Report Template
 
-| Triệu chứng | Bằng chứng cần lấy | Kiểm tra đầu tiên |
+A report can follow this structure:
+
+```text
+Problem:
+  Which use case, impact, and triggering conditions.
+
+Contract:
+  Required outputs, tenant scope, transactions, and pagination.
+
+Method:
+  Manifest, workload, measurement points, and limitations.
+
+Results:
+  Sample count, p50/p95, throughput, errors, query count, measured data/memory.
+
+Explanation:
+  Which traces/plans/profiles support each conclusion.
+
+Decision:
+  Chosen change, trade-offs, and scope of applicability.
+```
+
+Never fill fabricated numbers just to make tables look complete. If bytes transferred or retained heap were not measured, state "not measured" and draw no conclusions from those quantities.
+
+Result tables should distinguish observed facts from explanatory hypotheses. For instance, "JDBC execution count dropped" is an observation; "network was the primary bottleneck" requires additional timing/network evidence.
+
+## 12. Writing Symptom-Driven Diagnostic Runbooks
+
+Runbooks should lead to concrete verification actions:
+
+| Symptom | Evidence to collect | Check first |
 | --- | --- | --- |
-| Không tìm thấy statement | Id đầy đủ, factory, tài nguyên artifact | Namespace/id, mapperLocations, scan |
-| Getter/parameter không tồn tại | Property, class thực tế, chữ ký method | `@Param`, đường dẫn bean và nhánh SQL |
-| Không ánh xạ được giá trị | Cột/property/type/cause | ResultMap, setter/constructor, TypeHandler |
-| SQL chỉ lỗi với vài đầu vào | SQL cuối, trạng thái nhánh | WHERE/SET/IN, include, alias, dialect |
-| Query lặp theo số phần tử | Count theo trace và kích thước trang | Nested select, vòng lặp mapper, lazy loading |
-| Chờ connection | Pool wait, active/pending, thời gian giữ | Giao dịch dài, server capacity, rò rỉ |
-| Lỗi ở flush/commit | Phase, batch group, JDBC cause | Count/next exception, kết quả giao dịch |
-| Khác giữa replica | Build và tóm tắt runtime | Nguồn cấu hình, artifact, datasource binding |
+| Statement not found | Full id, factory, packaged resources | Namespace/id, mapperLocations, scan |
+| Missing getter/parameter | Property, runtime class, method signature | `@Param`, bean paths, and SQL branches |
+| Value fails to map | Column/property/type/cause | ResultMap, setter/constructor, TypeHandler |
+| SQL fails only for some inputs | Final SQL, branch state | WHERE/SET/IN, includes, aliases, dialect |
+| Queries repeat per element | Count per trace and page size | Nested select, mapper loops, lazy loading |
+| Waiting for connections | Pool wait, active/pending, hold time | Long transactions, server capacity, leaks |
+| Error at flush/commit | Phase, batch group, JDBC cause | Counts/next exception, transaction outcome |
+| Inconsistency across replicas | Build and runtime summary | Config source, artifact, datasource binding |
 
-Mỗi mục nên nói rõ ai/cơ chế nào có thể lấy bằng chứng, nơi xem và điều gì chưa thể kết luận. Không chỉ ghi “xem log” hoặc “restart thử”.
+Each entry should state who or which tool can gather the evidence, where to look, and what cannot yet be concluded. Never write just "check logs" or "try restarting".
 
-Restart có thể làm mất trạng thái cần điều tra hoặc giảm triệu chứng tạm thời mà không giải thích nguyên nhân. Nếu có bước khôi phục theo quy trình hệ thống, cần giữ bằng chứng tối thiểu trước và xác minh sau.
+Restarting can destroy state needed for investigation or mask symptoms temporarily without explaining the root cause. If operational recovery procedures apply, capture minimum evidence first and verify afterward.
 
-## 13. Đọc chuỗi nguyên nhân trong runbook
+## 13. Reading Exception Chains in the Runbook
 
-Một ngoại lệ có thể đi qua Spring, MyBatis và JDBC. Hướng dẫn cần nhắc:
+An exception may traverse Spring, MyBatis, and JDBC. The runbook should remind operators to:
 
-- Đọc wrapper ngoài để biết nghiệp vụ/statement.
-- Theo `getCause()` để tìm cơ chế thất bại.
-- Kiểm tra `SQLException.getNextException()` khi có JDBC/batch.
-- Xem suppressed exception để biết lỗi đóng/rollback nhưng không mặc định đó là lỗi chính.
-- Lấy SQLState/vendor code khi có, không chỉ tên exception ngoài cùng.
+- Read the outer wrapper for business context and statement id.
+- Follow `getCause()` to locate the failing mechanism.
+- Check `SQLException.getNextException()` for JDBC/batch errors.
+- Inspect suppressed exceptions to spot close/rollback errors without assuming they are the primary cause.
+- Capture SQLState/vendor codes when available, not just the outermost exception class name.
 
-Thông báo lỗi có thể chứa dữ liệu thật. Runbook phải hướng dẫn thu bản ghi có phạm vi phù hợp, giữ trace id và mã lỗi mà không sao chép payload tùy tiện.
+Error messages can contain real data. The runbook must direct operators to collect appropriately scoped records, keeping trace ids and error codes without copying arbitrary payloads.
 
-Khi bọc ngoại lệ trong ứng dụng, giữ `cause`. Khi logging, không chỉ ghi `getMessage()` rồi làm mất stack trace và quan hệ nguyên nhân cần thiết.
+When wrapping exceptions in application code, preserve `cause`. When logging, never log only `getMessage()` and discard stack traces and causal chains.
 
-## 14. Xác minh sau triển khai
+## 14. Post-Deployment Verification
 
-Bộ bàn giao nên có smoke test nhỏ:
+Handover packages should include a small smoke check:
 
-1. Xác nhận build/artifact của các instance mục tiêu.
-2. Kiểm tra factory, datasource, template và transaction manager trọng yếu.
-3. Xác nhận các statement/result map/handler/plugin cần thiết.
-4. Xác minh database/schema/migration tương thích.
-5. Chạy truy vấn canary đại diện cho tham số và mapping.
-6. Theo dõi độ trễ, lỗi, pool và truy vấn trong cửa sổ sau deploy.
+1. Verify the build/artifact on target instances.
+2. Check key factories, datasources, templates, and transaction managers.
+3. Verify required statements, result maps, handlers, and plugins.
+4. Confirm database/schema/migration compatibility.
+5. Run a canary query representative of parameters and mapping.
+6. Monitor latency, errors, pool metrics, and queries during the post-deploy window.
 
-`SELECT 1` chỉ chứng minh một đường thực thi đơn giản. Nó chưa xác nhận XML nghiệp vụ, quyền bảng hay TypeHandler.
+`SELECT 1` only proves one trivial execution path. It does not verify business XML, table permissions, or TypeHandlers.
 
-Không thử ghi trên dữ liệu thật rồi coi rollback là bảo đảm mọi tác dụng phụ đều biến mất. Nếu cần canary ghi, nó phải là quy trình riêng với dữ liệu, quyền, phạm vi và đối soát đã thiết kế.
+Never run test writes against production data assuming rollback guarantees zero side effects. If a write canary is needed, it must be a dedicated procedure with designed test data, permissions, scope, and reconciliation.
 
-## 15. Bộ đầu ra để người khác tiếp tục được
+## 15. Deliverable Bundle for Handoff
 
-Hoàn thiện các nội dung trong cấu trúc dự án hiện có:
+Complete these deliverables within the existing project layout:
 
-- Test tích hợp và fixture/generator có thể chạy lại.
-- Manifest môi trường/dữ liệu/phép đo.
-- Báo cáo kết quả có số liệu thật và giới hạn.
-- Runbook theo triệu chứng, kèm ví dụ log/trace đã xử lý dữ liệu.
-- Danh mục cấu hình runtime và smoke test sau deploy.
+- Repeatable integration tests and fixtures/generators.
+- Environment, data, and measurement manifest.
+- Results report with real measurements and stated limits.
+- Symptom-driven runbook with redacted sample logs/traces.
+- Runtime configuration inventory and post-deploy smoke checks.
 
-Không cần tạo nhiều tài liệu rời nếu repository đã có vị trí chuẩn. Mục tiêu là người khác tìm được, tái hiện được và hiểu phạm vi bằng chứng.
+There is no need to scatter loose documents if the repository already has standard locations. The goal is for someone else to locate, reproduce, and understand the scope of evidence.
 
-Bảo đảm artifact kiểm thử, dump và log không giữ dữ liệu ngoài chính sách. Dọn tài nguyên/tác vụ thử cũng là một phần của việc hoàn tất.
+Ensure test artifacts, dumps, and logs retain no out-of-policy data. Cleaning up test resources and tasks is part of finishing the work.
 
-## 16. Checklist hoàn thành module thực hành
+## 16. Practice Module Completion Checklist
 
-1. Test đi qua mapper và database thật của môi trường thử, không chỉ mock.
-2. Hợp đồng tham số, result map, kiểu dữ liệu và SQL động có ca đại diện.
-3. Commit/rollback được xác minh ngoài phạm vi ghi và cả đường lỗi muộn.
-4. Các cơ chế thực sự dùng như batch/cursor/cache có kiểm thử vòng đời phù hợp.
-5. Phép đo ghi rõ workload, cache/warm-up, ranh giới và số mẫu.
-6. Kết luận hiệu năng nối được số query, dữ liệu và thời gian toàn yêu cầu.
-7. Runbook dẫn từ triệu chứng tới bằng chứng và bước kiểm tra cụ thể.
-8. Sau deploy có cách xác minh cấu hình hiệu lực và hành vi canary.
+1. Tests execute through real mappers and a test database, not only mocks.
+2. Parameter contracts, result maps, data types, and dynamic SQL have representative cases.
+3. Commit/rollback are verified outside the write scope, including late-failure paths.
+4. Actively used mechanisms like batch/cursor/cache have lifecycle tests.
+5. Measurements document workload, cache/warm-up, boundaries, and sample counts.
+6. Performance conclusions connect query counts, data volume, and end-to-end latency.
+7. Runbooks map symptoms to concrete evidence and inspection steps.
+8. Post-deploy checks verify active configuration and canary behavior.
 
-Một phần truy cập dữ liệu MyBatis hoàn thiện không chỉ chứa SQL đúng. Nó còn có bằng chứng về tính đúng, số đo giải thích được và hướng dẫn đủ cụ thể để điều tra khi môi trường, dữ liệu hoặc tải thay đổi.
+A well-engineered MyBatis data-access layer contains more than valid SQL. It carries proof of correctness, explainable measurements, and concrete diagnostic guidance when environments, data, or load change.

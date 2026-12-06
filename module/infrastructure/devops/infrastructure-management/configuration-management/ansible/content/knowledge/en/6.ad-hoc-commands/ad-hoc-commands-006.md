@@ -1,33 +1,33 @@
-# Sử dụng nâng quyền và giới hạn số kết nối đồng thời
+# Using Privilege Escalation and Limiting Concurrent Connections
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Lệnh **Ansible ad hoc** cho phép thực hiện nhanh một module trên một hoặc nhiều máy mà chưa cần viết playbook. Khi kiểm tra dịch vụ, sửa cấu hình hoặc cài gói trên nhiều Linux server, hai quyết định rất quan trọng là **quyền thực thi** và **mức độ song song**. Ansible cung cấp cơ chế nâng quyền `become` (thường qua `sudo`) và tùy chọn `--forks`/`-f` để điều khiển số worker chạy đồng thời.
+**Ansible ad hoc** commands allow running a single module quickly across one or more machines without writing a playbook. When checking services, editing configurations, or installing packages across many Linux servers, two critical decisions are **execution privileges** and **parallelism**. Ansible provides privilege escalation via `become` (commonly through `sudo`) and `--forks`/`-f` to control how many workers run concurrently.
 
-Trong module tự động hóa cấu hình hạ tầng bằng Ansible, mục tiêu là thực hiện thay đổi có kiểm soát: xác định đúng máy từ inventory, kết nối bằng tài khoản phù hợp, chỉ nâng quyền khi tác vụ cần và giới hạn tải lên máy đích, bastion cùng hạ tầng kết nối.
+In this Ansible infrastructure configuration automation module, the goal is controlled change execution: identifying the right machines from the inventory, connecting with an appropriate account, escalating privileges only when a task requires it, and bounding load on target hosts, bastions, and network infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tài khoản SSH, người dùng sau khi nâng quyền và các tùy chọn `-u`, `-b`, `--become-user`, `-K`.
-- Chạy lệnh kiểm tra quyền theo cách an toàn trước khi dùng module thay đổi trạng thái.
-- Giới hạn số worker đồng thời bằng `-f` và phân biệt với `--limit`.
-- Cấu hình `ansible_become` theo host/group, xác minh giá trị và chẩn đoán lỗi `sudo`.
-- Chọn mức song song hợp lý khi vận hành nhiều máy, kết hợp kiểm tra `--check` và `--diff` nơi module hỗ trợ.
+- Distinguish the SSH login user, the escalated execution user, and the `-u`, `-b`, `--become-user`, and `-K` options.
+- Run privilege-verification commands safely before executing state-changing modules.
+- Limit concurrent workers with `-f` and distinguish it from `--limit`.
+- Configure `ansible_become` per host/group, inspect effective values, and troubleshoot `sudo` errors.
+- Choose sensible parallelism when operating across multiple machines, combining `--check` and `--diff` where supported by the module.
 
-## 1. Bối cảnh: cùng một lệnh, nhưng quyền và tải khác nhau
+## 1. Context: Same Command, Different Privileges and Load
 
-Giả sử nhóm DevOps có 12 máy Linux web, quản lý qua SSH bằng tài khoản `deploy`. Người dùng này được đăng nhập nhưng một số thao tác như cài gói hoặc quản lý service yêu cầu quyền quản trị. Nếu chạy lệnh thay đổi đồng thời trên toàn bộ nhóm bằng quyền root và mức song song lớn, sai sót trong inventory hoặc cấu hình có thể ảnh hưởng nhiều máy cùng lúc.
+Suppose a DevOps team has 12 Linux web servers managed over SSH with the `deploy` account. This user can log in, yet operations like installing packages or managing services require administrative privileges. Running a state-changing command simultaneously across the entire group as root with high concurrency means an inventory or config mistake can impact many servers at once.
 
-Luồng xử lý một lệnh ad hoc:
+Execution flow of an ad hoc command:
 
 ```text
 Control node: ansible -i inventory.ini web ...
        |
-       | Chọn host theo pattern và --limit
+       | Select hosts via pattern and --limit
        v
-  Danh sách máy thực tế
+  Target host list
        |
-       | Chia công việc theo số worker: --forks / -f
+       | Distribute work across workers: --forks / -f
        +-----------------+------------------+
        |                 |                  |
      worker 1          worker 2          ... worker N
@@ -36,26 +36,26 @@ Control node: ansible -i inventory.ini web ...
        v                 v
      web01              web02           ...
        |                 |
-       | become (sudo)    | become (sudo) nếu bật
+       | become (sudo)    | become (sudo) if enabled
        v                 v
-     module chạy với quyền được phép trên từng máy
+     module runs with permitted privileges on each host
 ```
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-| Quyết định | Cơ chế Ansible | Trả lời câu hỏi |
+| Decision | Ansible Mechanism | Question Answered |
 | --- | --- | --- |
-| **Máy nào?** | Host pattern, inventory và `--limit`/`-l` | Có những máy nào được chọn? |
-| **Quyền nào?** | SSH user, `become`, `become_user` và chính sách sudoers | Module chạy dưới danh tính nào? |
-| **Bao nhiêu cùng lúc?** | `--forks`/`-f` | Ansible có tối đa bao nhiêu worker đang thực hiện công việc cùng thời điểm? |
+| **Which machines?** | Host pattern, inventory, and `--limit`/`-l` | Which hosts are targeted? |
+| **Which privileges?** | SSH user, `become`, `become_user`, and sudoers policy | Under what identity does the module execute? |
+| **How many at once?** | `--forks`/`-f` | At most how many workers execute work concurrently in Ansible? |
 
-`--forks` kiểm soát **worker song song**, không phải hạn mức cố định của tổng số TCP socket: một worker có thể tạo/tái sử dụng kết nối tùy plugin và tác vụ. Nó cũng không giới hạn các phiên Ansible khác đang chạy độc lập.
+`--forks` controls **parallel workers**, not a hard cap on total TCP sockets: a single worker can open or reuse connections depending on plugins and tasks. Nor does it limit separate Ansible runs executing independently.
 
-## 2. Chuẩn bị inventory và kiểm tra phạm vi
+## 2. Preparing Inventory and Verifying Scope
 
-Ví dụ này dùng máy Linux trong mạng thử nghiệm có Ansible control node kết nối SSH được. Dải địa chỉ `192.0.2.0/24` chỉ để minh họa trong tài liệu: khi thực hành phải thay bằng địa chỉ của máy được phép quản lý.
+These examples use Linux machines in a test network reachable over SSH from an Ansible control node. The `192.0.2.0/24` range is solely for documentation illustration: when practicing, replace it with addresses of machines you are authorized to manage.
 
-Tệp `inventory.ini`:
+`inventory.ini`:
 
 ```ini
 [web]
@@ -67,9 +67,9 @@ web03 ansible_host=192.0.2.13 ansible_user=deploy
 db01 ansible_host=192.0.2.21 ansible_user=deploy
 ```
 
-Tài khoản `deploy` cần được cấu hình xác thực SSH và được cấp quyền thích hợp trên máy đích. Chưa cần cấp quyền root chỉ để thử kết nối.
+The `deploy` account needs SSH authentication configured and appropriate permissions on the target machines. Root privileges are not needed merely to test connectivity.
 
-Kiểm tra danh sách host **trước khi thực thi module**:
+Verify the host list **before executing any module**:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -77,152 +77,152 @@ ansible -i inventory.ini web --list-hosts
 ansible -i inventory.ini web -l web01 --list-hosts
 ```
 
-Lệnh cuối hiển thị host nằm trong giao của nhóm `web` và giới hạn `web01`. Nếu không đúng các máy dự kiến, hãy sửa nguồn inventory hoặc cách chọn host trước khi chạy lệnh thay đổi.
+The last command displays hosts in the intersection of the `web` group and the `web01` limit. If the output does not match your expected machines, fix the inventory source or host selection before running state-changing commands.
 
-Kiểm tra kết nối và khả năng thực thi module Python qua SSH:
+Check connectivity and Python module execution capability over SSH:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.ping -f 2
 ```
 
-`ansible.builtin.ping` là phép thử kết nối Ansible và Python trên máy đích, không phải ICMP ping. Lệnh này không cần `become` nếu user `deploy` đã đủ quyền thực thi kiểm tra.
+`ansible.builtin.ping` tests Ansible connectivity and Python execution on target machines, not ICMP ping. This command does not require `become` if `deploy` already has sufficient permissions to run the check.
 
-## 3. Nâng quyền với `become`
+## 3. Privilege Escalation with `become`
 
-Thông thường Ansible đăng nhập máy Linux bằng user ở inventory (hoặc `-u`) rồi thực thi module bằng user đó. Với tác vụ cần quyền quản trị, `become` yêu cầu plugin nâng quyền, phổ biến nhất là `sudo`, thực hiện tác vụ dưới danh tính khác.
+By default, Ansible logs into a Linux machine as the inventory user (or `-u`) and executes modules as that user. For tasks requiring administrative privileges, `become` invokes an escalation plugin—most commonly `sudo`—to run the task under another identity.
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Flag | Meaning | Example |
 | --- | --- | --- |
-| `-u USER` / `--user USER` | User dùng để **kết nối** tới máy đích | `-u deploy` |
-| `-b` / `--become` | **Bật** cơ chế nâng/chuyển quyền cho tác vụ | `-b` |
-| `--become-user USER` | Danh tính đích sau khi chuyển quyền; thường là `root` | `--become-user root` |
-| `--become-method METHOD` | Chọn phương thức chuyển quyền; Linux thường dùng `sudo` | `--become-method sudo` |
-| `-K` / `--ask-become-pass` | Hỏi mật khẩu dùng cho phương thức `become` nếu cần | `-K` |
-| `-k` / `--ask-pass` | Hỏi **mật khẩu kết nối SSH**, khác mật khẩu `sudo` | `-k` |
+| `-u USER` / `--user USER` | User used to **connect** to the target machine | `-u deploy` |
+| `-b` / `--become` | **Enable** privilege/identity escalation for the task | `-b` |
+| `--become-user USER` | Target identity after escalation; commonly `root` | `--become-user root` |
+| `--become-method METHOD` | Escalation method; Linux commonly uses `sudo` | `--become-method sudo` |
+| `-K` / `--ask-become-pass` | Prompt for the `become` password if required | `-K` |
+| `-k` / `--ask-pass` | Prompt for the **SSH connection password**, distinct from `sudo` | `-k` |
 
-**Quan trọng:** `--become-user root` chỉ xác định user đích; bản thân tùy chọn đó **không bật** chuyển quyền. Phải có `-b`, hoặc cấu hình `ansible_become=true` tương đương. Tài khoản kết nối cũng phải được máy đích cho phép chuyển quyền; Ansible không tự cấp quyền quản trị.
+**Important:** `--become-user root` only specifies the target user; that flag alone **does not enable** privilege escalation. You must also pass `-b`, or set the equivalent `ansible_become=true`. The connection account must also be permitted to escalate on the target machine; Ansible does not grant administrative rights on its own.
 
-### So sánh lệnh thường và lệnh có `become`
+### Comparing Regular Commands and Commands with `become`
 
-Thử trên **một máy được phép**, bằng thao tác chỉ đọc:
+Test on **a single authorized machine** using a read-only operation:
 
 ```bash
-# Module chạy dưới user kết nối (deploy)
+# Module runs as the connection user (deploy)
 ansible -i inventory.ini web -l web01 -m ansible.builtin.command -a "id -un"
 
-# Yêu cầu chuyển sang root; -K hỏi mật khẩu sudo nếu cần
+# Request escalation to root; -K prompts for sudo password if needed
 ansible -i inventory.ini web -l web01 -m ansible.builtin.command -a "id -un" -b --become-user root -K
 ```
 
-Nếu được sudo cho phép, lệnh thứ hai trả `root` từ máy đích. Nếu tài khoản được cấu hình sudo không cần mật khẩu theo chính sách, có thể bỏ `-K`; nếu cần mật khẩu, Ansible sẽ hỏi ở terminal tương tác. `-K` không giúp vượt qua quy tắc từ chối trong sudoers.
+If sudo permits it, the second command returns `root` from the target machine. If the account is configured for passwordless sudo by policy, `-K` can be omitted; if a password is required, Ansible prompts interactively in the terminal. `-K` cannot bypass a denial rule in `sudoers`.
 
-Một ví dụ rõ ràng hơn khi cần phân biệt người đăng nhập và người thực thi:
+A clearer example distinguishing login user from execution user:
 
 ```bash
 ansible -i inventory.ini web -l web01 -u deploy -m ansible.builtin.command -a "id -u" -b --become-method sudo --become-user root -K
 ```
 
-Trên máy Linux thông thường, kết quả `id -u` bằng `0` nghĩa là tác vụ đã thực thi với UID của root. Lệnh `id` chỉ đọc nhưng module `ansible.builtin.command` vẫn có thể hiển thị trạng thái `CHANGED` theo cơ chế báo cáo của module; **đừng suy từ CHANGED rằng user hoặc hệ thống đã thực sự bị sửa**.
+On a standard Linux machine, `id -u` returning `0` means the task executed with root's UID. `id` is read-only, yet `ansible.builtin.command` may still report `CHANGED` per module reporting behavior; **do not infer from CHANGED that users or system state were modified**.
 
-### Phân biệt mật khẩu SSH và mật khẩu nâng quyền
+### Distinguishing SSH Passwords and Privilege Escalation Passwords
 
-Có ba tình huống điển hình:
+Three typical scenarios:
 
-- Dùng SSH key và tài khoản có sudo không cần mật khẩu theo chính sách: thường chỉ cần `-b`.
-- Dùng SSH key nhưng sudo cần mật khẩu: sử dụng `-b -K` và nhập mật khẩu vào lời nhắc khi chạy tương tác.
-- Dùng mật khẩu SSH và sudo cũng cần mật khẩu: có thể dùng `-k -b -K`; đây là **hai loại lời nhắc khác nhau**.
+- SSH key authentication and passwordless sudo per policy: usually only `-b` is needed.
+- SSH key authentication but sudo requires a password: use `-b -K` and enter the password at the interactive prompt.
+- SSH password authentication and sudo also requires a password: use `-k -b -K`; these are **two separate prompts**.
 
-`-K` thường hỏi một mật khẩu trở thành giá trị dùng chung cho lượt chạy. Khi các host có mật khẩu `become` khác nhau, một lời nhắc không đủ giải quyết mọi máy; trong môi trường được quản lý có thể thiết kế thông tin xác thực theo host/nhóm bằng cơ chế bí mật được cấp quyền, chẳng hạn Ansible Vault hoặc secret manager. **Không đặt mật khẩu sudo ở dạng rõ trong inventory, dòng lệnh hoặc mã nguồn.**
+`-K` typically asks for a single password reused across the run. When hosts have different `become` passwords, one interactive prompt cannot satisfy every host; in managed environments, per-host or per-group credentials can be supplied using an approved secret mechanism such as Ansible Vault or a secret manager. **Never store sudo passwords in plaintext in inventories, CLI commands, or source code.**
 
-## 4. Nâng quyền khi dùng module thay đổi trạng thái
+## 4. Privilege Escalation with State-Changing Modules
 
-Nâng quyền chỉ nên bật cho nhiệm vụ thực sự cần nó. Ví dụ, cài gói trên các máy Debian/Ubuntu:
+Privilege escalation should only be enabled for tasks that genuinely require it. For example, installing a package on Debian/Ubuntu hosts:
 
 ```bash
-# Xem trước trên 1 máy thử nghiệm
+# Preview on 1 test machine
 ansible -i inventory.ini web -l web01 -m ansible.builtin.apt -a "name=jq state=present" -b -K --check --diff -f 1
 ```
 
-`--check` yêu cầu module mô phỏng tác động nếu có hỗ trợ check mode; `--diff` hiển thị chênh lệch khi module hỗ trợ. Module `ansible.builtin.apt` dành cho hệ Debian, Ubuntu và các hệ sử dụng APT; với hệ khác, chọn module quản lý gói tương ứng hoặc `ansible.builtin.package` khi thích hợp. Việc chạy ở chế độ kiểm tra không đồng nghĩa tất cả phần mềm đều mô phỏng đầy đủ.
+`--check` asks the module to simulate changes if check mode is supported; `--diff` shows differences where supported. `ansible.builtin.apt` applies to Debian, Ubuntu, and APT-based systems; on other OSes, choose the matching package module or `ansible.builtin.package` when appropriate. Running in check mode does not mean every piece of software can be simulated completely.
 
-Sau khi xác nhận đúng host, quyền và dự kiến thay đổi, lệnh triển khai trên phạm vi thử nghiệm:
+After confirming the right host, privileges, and expected changes, deploy to the test scope:
 
 ```bash
 ansible -i inventory.ini web -l web01 -m ansible.builtin.apt -a "name=jq state=present" -b -K -f 1
 ```
 
-Khi muốn mở rộng, hãy kiểm tra kết quả trên máy thử rồi tăng phạm vi tới nhóm `web` và chọn mức forks phù hợp. Dùng module có thuộc tính idempotent như `apt` với `state=present` giúp lặp lại lệnh mà không cài lại gói khi trạng thái đã đáp ứng; nó không loại bỏ nhu cầu kiểm tra inventory và phiên bản package.
+When ready to expand, review the test machine's outcome first, then widen scope to the `web` group and pick an appropriate fork count. Using an idempotent module like `apt` with `state=present` lets you repeat commands without reinstalling already-present packages; it does not eliminate the need to verify inventory and package versions.
 
-### Vì sao không dùng `shell` cho mọi thao tác?
+### Why Not Use `shell` for Everything?
 
-Ví dụ này cũng có thể biểu diễn thành `ansible.builtin.shell -a "apt-get install ..."`, nhưng lệnh shell khó bảo đảm idempotence, khó kiểm tra thay đổi và dễ phát sinh vấn đề quoting. Với các thay đổi cấu hình, ưu tiên module chuyên dụng như `apt`, `package`, `service`, `file`; dùng `command` hoặc `shell` khi yêu cầu thực sự cần và đã quản lý lỗi/tác dụng phụ.
+This example could also be written as `ansible.builtin.shell -a "apt-get install ..."`, but shell commands are harder to keep idempotent, harder to preview, and prone to quoting bugs. For configuration changes, prefer dedicated modules like `apt`, `package`, `service`, and `file`; use `command` or `shell` only when genuinely required and with errors/side effects controlled.
 
-Tránh chạy lệnh thô có tác dụng xóa dữ liệu trên toàn nhóm chỉ vì có thể truyền chuỗi qua `-a`. Một lệnh ad hoc phát tới nhiều máy không có sẵn cơ chế phê duyệt, chạy từng lô hay xử lý rollback như quy trình triển khai đầy đủ do nhóm thiết kế.
+Avoid running destructive raw commands across an entire group just because `-a` accepts arbitrary strings. An ad hoc command broadcast across many hosts lacks built-in approvals, batching, or rollback controls found in full team-designed deployment workflows.
 
-## 5. Giới hạn số worker đồng thời bằng `-f` / `--forks`
+## 5. Limiting Concurrent Workers with `-f` / `--forks`
 
-Mỗi lượt chạy Ansible dùng các worker để thực hiện công việc cho nhiều host. Tham số `-f N` hoặc `--forks N` giới hạn số worker hoạt động song song cho lượt chạy đó. Giá trị mặc định trong cấu hình Ansible thông thường là **5**, nhưng có thể được chỉnh trong `ansible.cfg`, biến môi trường hoặc khi chạy CLI.
+Every Ansible run uses worker processes to execute work across hosts. `-f N` or `--forks N` caps the number of workers active concurrently for that run. The default in standard Ansible configuration is typically **5**, though it can be overridden in `ansible.cfg`, environment variables, or CLI flags.
 
-Ví dụ kiểm tra 3 host:
+Example checking 3 hosts:
 
 ```bash
-# Chỉ có tối đa 1 worker: thực hiện tuần tự ở mức worker
+# At most 1 worker: sequential execution at the worker level
 ansible -i inventory.ini web -m ansible.builtin.ping -f 1
 
-# Có thể có tối đa 2 worker xử lý host cùng lúc
+# Up to 2 workers processing hosts simultaneously
 ansible -i inventory.ini web -m ansible.builtin.ping -f 2
 
-# Có thể có tối đa 10 worker, nhưng số host của nhóm web chỉ là 3
+# Up to 10 workers allowed, though the web group only has 3 hosts
 ansible -i inventory.ini web -m ansible.builtin.ping --forks 10
 ```
 
-Giả sử 12 máy web đều được chọn:
+Suppose all 12 web servers are targeted:
 
-| Giá trị `-f` | Mức song song tối đa của worker | Điều cần lưu ý |
+| `-f` Value | Max Parallel Workers | Notes |
 | --- | --- | --- |
-| `-f 1` | 1 | Dễ quan sát từng kết quả, nhưng tổng thời gian có thể dài hơn |
-| `-f 2` | 2 | Thích hợp để bắt đầu kiểm tra trong nhóm nhỏ |
-| `-f 5` | 5 | Mức mặc định thường gặp, chưa chắc phù hợp mọi hạ tầng |
-| `-f 20` | 20 | Với 12 host, không thể có hơn 12 host đang được xử lý; vẫn cần kiểm soát các kết nối/phần mềm khác |
+| `-f 1` | 1 | Easy to read results one by one, though total runtime may be longer |
+| `-f 2` | 2 | Good starting point for testing within a small group |
+| `-f 5` | 5 | Common default, not necessarily optimal for every infrastructure |
+| `-f 20` | 20 | With 12 hosts, no more than 12 hosts run at once; still check downstream connection/software limits |
 
-Bảng chỉ mô tả **khả năng song song**, không cam kết thời gian hoặc thứ tự thực thi cố định. Số host thực sự chạy đồng thời còn phụ thuộc vào trạng thái, plugin kết nối, thời gian chờ SSH, mức độ tái sử dụng kết nối và hành vi module. `-f 1` không thiết lập khóa toàn hệ thống: một người hoặc pipeline khác vẫn có thể đồng thời điều khiển cùng host.
+This table describes **worker concurrency capability**, not fixed timing or execution order guarantees. Actual concurrent execution also depends on host state, connection plugins, SSH timeouts, connection reuse, and module behavior. `-f 1` does not create a global lock: another operator or pipeline can still target the same hosts concurrently.
 
-**Forks không phải host limit.** Nếu chọn `web` gồm 12 máy rồi chạy `-f 2`, Ansible vẫn có thể lần lượt xử lý **cả 12 máy**. Để chọn ít máy hơn, cần `-l` hoặc host pattern cụ thể:
+**Forks are not a host limit.** If you target a 12-host `web` group with `-f 2`, Ansible will still process **all 12 machines** in turn. To target fewer machines, use `-l` or a narrower host pattern:
 
 ```bash
-# Nhắm đúng 2 máy; mỗi lần xử lý tối đa 1 worker
+# Target exactly 2 machines; at most 1 worker at a time
 ansible -i inventory.ini web -l 'web01,web02' -m ansible.builtin.ping -f 1
 
-# Vẫn nhắm tất cả host trong web, nhưng tối đa 2 worker
+# Still targets every host in web, with at most 2 workers
 ansible -i inventory.ini web -m ansible.builtin.ping -f 2
 ```
 
-Khi test trước production, hãy dùng **cả hai**: `--limit` bảo vệ phạm vi tác động, `-f` bảo vệ khả năng chịu tải.
+When testing before production, use **both**: `--limit` protects blast radius, and `-f` protects capacity.
 
-### Thời điểm nào nên giảm forks?
+### When Should You Lower Forks?
 
-| Tình huống | Hướng xử lý |
+| Scenario | Approach |
 | --- | --- |
-| Nhiều host dùng chung bastion hoặc VPN | Bắt đầu với `-f 1` hay `-f 2`, theo dõi kết nối và tăng sau khi xác nhận |
-| Đích có CPU/RAM/IO yếu | Giới hạn số task tương tác đồng thời, quan sát tải |
-| API hoặc hệ thống quản trị có rate limit | Kiểm tra giới hạn của API/plugin và giảm concurrency; có thể cần thiết kế throttling khác |
-| Cài đặt gói hoặc restart dịch vụ trên cụm | Chỉ chọn nhóm nhỏ, đánh giá tác động; nếu cần rolling update có kiểm soát, viết playbook với `serial` |
-| Chỉ cần đọc trạng thái trên vài máy lab | Có thể chọn forks lớn hơn nếu hạ tầng và chính sách cho phép |
+| Multiple hosts share a bastion or VPN | Start with `-f 1` or `-f 2`, monitor connections, and scale up after verification |
+| Targets have low CPU/RAM/I/O | Cap concurrent interactive tasks and observe load |
+| API or management plane has rate limits | Check API/plugin limits and reduce concurrency; consider additional throttling |
+| Installing packages or restarting cluster services | Target a small subset and assess impact; for controlled rolling updates, write a playbook with `serial` |
+| Simply reading status on a few lab VMs | Higher forks may be used if infrastructure and policy allow |
 
-Khi vận hành nhiều máy thật, hãy đo thực tế thay vì mặc định tăng `-f` sẽ luôn nhanh hơn. Lưu lượng SSH đồng thời có thể chạm chính sách giới hạn của bastion, DNS, firewall, SSH server hoặc hệ thống xác thực.
+When operating many real machines, measure performance rather than assuming higher `-f` is always faster. Concurrent SSH traffic can hit limits on bastions, DNS, firewalls, SSH daemons, or authentication backends.
 
-## 6. Kết hợp `become`, forks và giới hạn host
+## 6. Combining `become`, Forks, and Host Limits
 
-Ví dụ thực hành theo ba lớp an toàn:
+Three-layer safety workflow example:
 
-**Bước 1: xác nhận tập host, chưa chạy tác vụ**
+**Step 1: Confirm target hosts without running tasks**
 
 ```bash
 ansible -i inventory.ini web --list-hosts
 ansible -i inventory.ini web -l web01 --list-hosts
 ```
 
-**Bước 2: kiểm tra kết nối và quyền trên một máy**
+**Step 2: Verify connectivity and privileges on one machine**
 
 ```bash
 ansible -i inventory.ini web -l web01 -m ansible.builtin.ping -f 1
@@ -230,25 +230,25 @@ ansible -i inventory.ini web -l web01 -m ansible.builtin.ping -f 1
 ansible -i inventory.ini web -l web01 -m ansible.builtin.command -a "id -un" -b -K -f 1
 ```
 
-**Bước 3: mở rộng kiểm tra quyền trong nhóm, giữ concurrency thấp**
+**Step 3: Expand privilege checks across the group with low concurrency**
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.command -a "id -un" -b -K -f 2
 ```
 
-Nếu nhóm `web` có user kết nối, phiên bản Python, sudoers hoặc chính sách host key không đồng nhất, kết quả có thể khác nhau từng máy. Hãy xác định host thất bại và nguyên nhân trước khi chạy module thay đổi.
+If the `web` group has inconsistent connection users, Python versions, sudoers rules, or host key policies, results may differ per machine. Identify failing hosts and root causes before running mutating modules.
 
-Lệnh thực tế sau khi phê duyệt thao tác và phạm vi:
+Actual command after operation and scope are approved:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.apt -a "name=jq state=present" -b -K -f 2
 ```
 
-Lệnh này chỉ phù hợp khi **mọi host nhóm web đều sử dụng APT**, đã được cấp quyền sửa gói và việc cài `jq` được phép trên toàn nhóm. Trong môi trường production, dùng playbook có kiểm soát nếu quy trình yêu cầu chạy từng lô, kiểm tra health, xử lý lỗi hoặc rollback.
+This command is only appropriate when **every host in the `web` group uses APT**, has package-management privileges granted, and installing `jq` is approved across the group. In production, use a controlled playbook if procedures require batching, health checks, error handling, or rollback.
 
-## 7. Cấu hình nâng quyền trong inventory và playbook
+## 7. Configuring Privilege Escalation in Inventory and Playbooks
 
-Nếu một nhóm máy luôn cần thực thi một lớp tác vụ quản trị, có thể khai báo thông tin chuyển quyền tại group vars:
+If a group of hosts consistently requires administrative privileges for a class of tasks, escalation settings can be declared in group vars:
 
 ```ini
 [web]
@@ -261,96 +261,96 @@ ansible_become_method=sudo
 ansible_become_user=root
 ```
 
-Khi đó, các lệnh tới nhóm `web` sẽ sử dụng cấu hình `become` của inventory, ngay cả khi không ghi `-b` trên CLI. Cách này phù hợp với nhóm host chuyên biệt nhưng cần thận trọng: **cả tác vụ không cần nâng quyền cũng có thể được chạy với quyền cao**. Nên cân nhắc đặt become trong play/task cụ thể thay vì mặc định toàn nhóm.
+Commands targeting the `web` group will then apply the inventory's `become` settings even without `-b` on the CLI. This works for specialized host groups, but be cautious: **even tasks that do not need elevated privileges may run with root privileges**. Consider setting `become` per play or task instead of globally on an entire group.
 
-Biến phổ biến:
+Common variables:
 
-| Biến inventory / play | Mục đích |
+| Inventory / Play Variable | Purpose |
 | --- | --- |
-| `ansible_user` | User kết nối tới máy |
-| `ansible_become` | Bật/tắt privilege escalation |
-| `ansible_become_user` | User được chuyển sang |
-| `ansible_become_method` | Phương thức như `sudo`, `su`, `runas` tùy nền tảng |
-| `ansible_become_password` | Mật khẩu dùng cho become nếu cần; phải bảo vệ bằng cơ chế bí mật |
+| `ansible_user` | User connecting to the machine |
+| `ansible_become` | Enable/disable privilege escalation |
+| `ansible_become_user` | Target user to switch to |
+| `ansible_become_method` | Method such as `sudo`, `su`, or `runas` depending on platform |
+| `ansible_become_password` | Password for `become` if required; must be protected by a secret mechanism |
 
-**Độ ưu tiên:** Các biến Ansible như `ansible_become` trong inventory có thể ghi đè các lựa chọn keyword/CLI. Vì vậy, khi thấy `--become-user` hoặc `-b` không cho kết quả dự kiến, hãy xem nguồn biến thực tế thay vì chỉ đọc câu lệnh. Không sử dụng biến mật khẩu ở dạng rõ trong tệp kiểm soát phiên bản.
+**Precedence:** Ansible variables such as `ansible_become` in the inventory can override keyword/CLI defaults. Therefore, if `--become-user` or `-b` does not behave as expected, inspect effective variable sources rather than reading only the command line. Never place plaintext password variables in version-controlled files.
 
-Kiểm tra thông tin host đã được hợp nhất:
+Inspect merged host variables:
 
 ```bash
 ansible-inventory -i inventory.ini --host web01
 ```
 
-Với playbook, cấu hình trở nên rõ ràng theo từng tác vụ:
+In a playbook, escalation becomes explicit per task:
 
 ```yaml
 ---
-- name: Kiểm tra và quản lý gói trên webservers
+- name: Inspect and manage packages on webservers
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra danh tính đăng nhập
+    - name: Check login identity
       ansible.builtin.command: id -un
       register: login_name
       changed_when: false
 
-    - name: Cài jq bằng quyền quản trị
+    - name: Install jq with admin privileges
       ansible.builtin.apt:
         name: jq
         state: present
       become: true
 ```
 
-Đối với các thay đổi cần chạy theo lô, playbook hỗ trợ `serial` theo số lượng/phần trăm host và `throttle` giới hạn đồng thời một task. Đây là những cơ chế khác với `-f` của Ansible CLI ad hoc. **Lệnh ad hoc không có keyword `serial` như playbook**; nếu cần đảm bảo số host bị tác động theo từng đợt và kiểm tra sức khỏe giữa các đợt, nên thiết kế playbook.
+For batched rollouts, playbooks support `serial` (by host count or percentage) and `throttle` (to cap concurrency on a single task). These mechanisms differ from `-f` in the ad hoc CLI. **Ad hoc commands have no `serial` keyword like playbooks**; if you need guaranteed batch-by-batch execution with health checks between waves, design a playbook.
 
-## 8. Xử lý sự cố khi nâng quyền hoặc chạy nhiều host
+## 8. Troubleshooting Privilege Escalation and Multi-Host Runs
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Diagnostic Steps |
 | --- | --- | --- |
-| `Missing sudo password` | Máy đích yêu cầu mật khẩu sudo nhưng chưa cung cấp | Thử tương tác `-b -K`, hoặc cấu hình secret an toàn cho môi trường tự động |
-| `sudo: a password is required` | Tài khoản không có sudo không mật khẩu hoặc policy yêu cầu nhập mật khẩu | Xác nhận quyền sudo với quản trị viên, cung cấp mật khẩu theo cơ chế được phê duyệt |
-| `deploy is not in the sudoers file` | User SSH không được phép sudo | Yêu cầu cấu hình sudoers phù hợp; `-K` không cấp quyền |
-| Kết quả `id -un` vẫn là `deploy` | `become` chưa bật hoặc biến khác ghi đè cấu hình | Kiểm tra `-b`, `ansible_become`, `--become-user` và hostvars |
-| Có SSH nhưng `become` thất bại | Policy sudo, user đích hoặc phương thức nâng quyền sai | Thử ad hoc không become; sau đó bật become cho một host với `-vvv` |
-| Khi tăng `-f` xuất hiện timeout hoặc `UNREACHABLE` | Bastion, SSH daemon, mạng hoặc API bị quá tải/giới hạn | Giảm forks, kiểm tra đường mạng, log và chính sách đồng thời trên host/bastion |
-| Một vài host hoàn tất trước, kết quả hiển thị không theo thứ tự | Thời gian đáp ứng khác nhau khi nhiều worker chạy song song | Đánh giá kết quả theo tên host và trạng thái, không dựa vào thứ tự dòng |
-| Chạy `-f 2` nhưng vẫn thay đổi mọi máy | `-f` không giới hạn tập host | Dùng `-l`/host pattern đúng và `--list-hosts` trước khi chạy |
-| `--check` không dự báo thay đổi chính xác | Module không hỗ trợ đầy đủ check mode hoặc có bước phụ thuộc môi trường | Đọc tài liệu module, thử trong staging và đánh giá tác động thực |
-| Dùng `--become-method su` nhưng lỗi tương tác | Method này có yêu cầu xác thực và chính sách riêng | Kiểm tra become plugin, phương thức và quyền của user đích |
+| `Missing sudo password` | Target requires a sudo password that was not supplied | Test interactively with `-b -K`, or configure secure secrets for automation |
+| `sudo: a password is required` | Account lacks passwordless sudo or policy requires a password | Confirm sudo privileges with admins; supply password via an approved method |
+| `deploy is not in the sudoers file` | SSH user is not authorized for sudo | Request proper sudoers entry; `-K` does not grant rights |
+| `id -un` still returns `deploy` | `become` is disabled or overridden by another variable | Check `-b`, `ansible_become`, `--become-user`, and hostvars |
+| SSH works, but `become` fails | Wrong sudo policy, target user, or escalation method | Test ad hoc without `become`; then enable `become` on one host with `-vvv` |
+| Timeouts or `UNREACHABLE` when increasing `-f` | Bastion, SSH daemon, network, or API overloaded/rate-limited | Lower forks; check network path, logs, and concurrency policies on hosts/bastion |
+| Some hosts finish first; output is out of order | Response times vary across parallel workers | Evaluate output by hostname and status, not line order |
+| Ran `-f 2` yet all machines changed | `-f` does not limit the target host set | Use `-l`/accurate host pattern and `--list-hosts` before running |
+| `--check` does not predict changes accurately | Module lacks full check mode support or depends on runtime environment | Read module docs, test in staging, and evaluate real impact |
+| `--become-method su` fails interactively | Method has distinct auth requirements and policies | Verify become plugin, method, and target user permissions |
 
-Chuỗi xử lý khi nhiều host thất bại:
+Troubleshooting sequence when multiple hosts fail:
 
 ```bash
-# 1. Xác nhận đúng host
+# 1. Confirm exact hosts
 ansible -i inventory.ini web --list-hosts
 
-# 2. Thử kết nối không nâng quyền trên đúng 1 host
+# 2. Test unprivileged connection on exactly 1 host
 ansible -i inventory.ini web -l web01 -m ansible.builtin.ping -f 1
 
-# 3. Thử chuyển quyền bằng tác vụ chỉ đọc
+# 3. Test privilege escalation with a read-only task
 ansible -i inventory.ini web -l web01 -m ansible.builtin.command -a "id -u" -b -K -f 1 -vvv
 ```
 
-Chỉ chia sẻ log `-vvv` trong phạm vi được phép vì có thể lộ hostname, user, đường dẫn và tham số môi trường. Nếu kết nối SSH đã thất bại, tăng quyền sudo không sửa được lỗi mạng; xử lý đúng tầng lỗi trước.
+Share `-vvv` logs only within authorized channels, as they can expose hostnames, usernames, paths, and environment parameters. If SSH connectivity itself fails, adding sudo flags will not fix network errors; resolve the lower layer first.
 
-## 9. Thực hành: chọn quyền và concurrency phù hợp
+## 9. Practice: Choosing Appropriate Privileges and Concurrency
 
-Giả sử nhóm `web` có 12 máy: 2 máy thử nghiệm và 10 máy phục vụ hệ thống. Bạn được giao kiểm tra khả năng sudo và sau đó cài một gói được phê duyệt.
+Suppose the `web` group has 12 machines: 2 staging hosts and 10 live servers. You are tasked with verifying sudo capability and then installing an approved package.
 
-1. Tạo inventory minh họa tối thiểu cho ba host như phần 2; dùng IP và user thật của môi trường lab được cấp quyền.
-2. Chạy `ansible -i inventory.ini web --list-hosts` rồi dùng `-l web01` để giữ phạm vi thử nghiệm chỉ một host.
-3. Chạy `ansible.builtin.command -a "id -un"` không `-b`; ghi lại user. Chạy lại với `-b -K -f 1`; giải thích sự khác biệt giữa user SSH và user thực thi.
-4. Chạy `ansible.builtin.ping` trên nhóm `web` với `-f 1` và `-f 2`. Quan sát số host được xử lý và phân biệt giới hạn forks với giới hạn host.
-5. Với nhóm máy dùng APT và có quyền, chạy ví dụ `apt` bằng `--check --diff -l web01 -f 1 -b -K`. Chỉ thực thi thật khi quyền, mục tiêu và kết quả dự kiến đều được phê duyệt.
-6. Giải thích vì sao không dùng `-f 20` chỉ để mong nhanh hơn khi mọi máy cùng đi qua một bastion; đề xuất quy trình rolling update bằng playbook nếu cần thay đổi dịch vụ.
+1. Create a minimal sample inventory for three hosts as in Section 2, using real IPs and users from an authorized lab environment.
+2. Run `ansible -i inventory.ini web --list-hosts`, then use `-l web01` to keep test scope to a single host.
+3. Run `ansible.builtin.command -a "id -un"` without `-b`; record the user. Re-run with `-b -K -f 1`; explain the difference between the SSH user and the execution user.
+4. Run `ansible.builtin.ping` on the `web` group with `-f 1` and `-f 2`. Observe how hosts are processed and distinguish fork limits from host limits.
+5. On an authorized APT-based group, run the `apt` example with `--check --diff -l web01 -f 1 -b -K`. Execute for real only once privileges, targets, and previewed results are approved.
+6. Explain why you should not use `-f 20` just hoping for speed when all machines connect through a single bastion; propose a rolling-update playbook workflow if service changes are needed.
 
-**Tiêu chí hoàn thành:** bạn giải thích chính xác `-u` khác `-b`, `-k` khác `-K`, `-l` khác `-f`; chứng minh lệnh kiểm tra nâng quyền được thực thi dưới user mong muốn, và lựa chọn được giới hạn song song phù hợp với hạ tầng.
+**Completion criteria:** You accurately explain how `-u` differs from `-b`, `-k` differs from `-K`, and `-l` differs from `-f`; demonstrate that the privilege-check command executes under the desired user; and select concurrency limits suited to the infrastructure.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Ad hoc commands](https://docs.ansible.com/ansible/latest/command_guide/intro_adhoc.html): cách dùng lệnh `ansible` và module ad hoc.
-- [Ansible — Ansible CLI](https://docs.ansible.com/ansible/latest/cli/ansible.html): `--become`, `--become-user`, `--ask-become-pass`, `--forks`, `--limit`.
-- [Ansible — Understanding privilege escalation: become](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_privilege_escalation.html): cơ chế nâng quyền và biến cấu hình.
-- [Ansible — Controlling playbook execution: strategies](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `forks`, `serial` và `throttle`.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn và cách kiểm tra thay đổi trước khi chạy.
+- [Ansible — Ad hoc commands](https://docs.ansible.com/ansible/latest/command_guide/intro_adhoc.html): using the `ansible` command and ad hoc modules.
+- [Ansible — Ansible CLI](https://docs.ansible.com/ansible/latest/cli/ansible.html): `--become`, `--become-user`, `--ask-become-pass`, `--forks`, and `--limit`.
+- [Ansible — Understanding privilege escalation: become](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_privilege_escalation.html): privilege escalation mechanics and configuration variables.
+- [Ansible — Controlling playbook execution: strategies](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `forks`, `serial`, and `throttle`.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html): limitations and how to preview changes before running.

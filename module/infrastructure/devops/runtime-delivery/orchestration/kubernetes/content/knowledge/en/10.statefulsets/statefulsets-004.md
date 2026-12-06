@@ -1,10 +1,10 @@
-# Chính sách quản lý Pod và thứ tự tạo hoặc kết thúc
+# Pod Management Policies and Creation or Termination Ordering
 
-## 1. Vì sao thứ tự Pod quan trọng với StatefulSet?
+## 1. Why Does Pod Ordering Matter for StatefulSets?
 
-Một ứng dụng không lưu trạng thái thường chỉ cần đủ số replica đang **Ready**: nếu Pod bị thay thế, client truy cập qua Service và không cần phân biệt replica nào đang chạy. Một số workload có trạng thái lại có yêu cầu khác: thành viên phải có tên cố định, node đầu tiên cần khởi tạo trước, replica mới cần chờ thành viên cũ sẵn sàng, hoặc các thành viên phải dừng theo thứ tự để tránh ảnh hưởng dữ liệu.
+A stateless application usually only needs enough **Ready** replicas: if a Pod is replaced, clients access the application via a Service and do not need to distinguish which replica is running. Some stateful workloads have different requirements: members must have fixed names, the first node must initialize first, new replicas must wait for older members to be ready, or members must stop in a specific order to avoid impacting data.
 
-**StatefulSet** quản lý một tập Pod có **định danh ổn định theo số thứ tự (ordinal)**. Ví dụ với StatefulSet tên `ledger` và ba replica theo cấu hình mặc định:
+**StatefulSet** manages a set of Pods with **stable ordinal-based identities**. For example, with a StatefulSet named `ledger` and three replicas under the default configuration:
 
 ```text
 ledger-0
@@ -12,136 +12,136 @@ ledger-1
 ledger-2
 ```
 
-Khi thay thế Pod `ledger-1`, controller tạo lại Pod có **cùng tên và ordinal**; đối tượng mới có UID khác và có thể nhận IP khác. Nếu khai báo `volumeClaimTemplates`, Pod ordinal đó còn được gắn với PVC riêng theo quy tắc đặt tên của StatefulSet.
+When Pod `ledger-1` is replaced, the controller recreates a Pod with the **same name and ordinal**; the new object receives a different UID and may receive a different IP. If `volumeClaimTemplates` is configured, that ordinal Pod is also bound to its own PVC according to StatefulSet naming rules.
 
-Chính sách **`spec.podManagementPolicy`** quyết định cách controller **tạo và xóa các Pod khi tạo hoặc scale StatefulSet**. Hai giá trị chính là **`OrderedReady`** (mặc định) và **`Parallel`**. Chúng có tác động rất khác đến tốc độ khởi tạo, thứ tự dừng và khả năng một Pod chưa Ready khiến quá trình mở rộng bị chặn.
+The **`spec.podManagementPolicy`** setting controls how the controller **creates and deletes Pods when creating or scaling a StatefulSet**. The two primary values are **`OrderedReady`** (default) and **`Parallel`**. They have very different impacts on startup speed, termination order, and whether an unready Pod blocks scaling progress.
 
-Bài thuộc chương **StatefulSet** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nó kết nối các khái niệm Pod, Service, readiness, networking, lưu trữ, scheduling và vận hành theo **trạng thái mong muốn**: khai báo `replicas` và chính sách, quan sát controller hội tụ, xác định vì sao Pod chờ tạo hoặc chờ kết thúc, sau đó điều chỉnh an toàn.
+This lesson belongs to the **StatefulSet** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It connects Pod, Service, readiness, networking, storage, scheduling, and **desired-state** operational concepts: declaring `replicas` and policies, observing controller convergence, identifying why a Pod is waiting to be created or terminated, and then adjusting safely.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `OrderedReady` và `Parallel` khi **tạo, scale up, scale down** Pod.
-2. Giải thích quan hệ giữa ordinal, readiness, DNS headless Service và PVC riêng theo Pod.
-3. Phân biệt **`podManagementPolicy`** với **`updateStrategy`** khi cập nhật image hoặc Pod template.
-4. Chẩn đoán tình huống StatefulSet bị chặn do Pod trước đó chưa Running/Ready hoặc chưa kết thúc.
-5. Thực hành hai StatefulSet riêng trên cluster lab, so sánh thứ tự tạo/dừng và dọn tài nguyên an toàn.
+1. Distinguish `OrderedReady` and `Parallel` during Pod **creation, scale-up, and scale-down**.
+2. Explain the relationship between ordinals, readiness, headless Service DNS, and per-Pod PVCs.
+3. Distinguish **`podManagementPolicy`** from **`updateStrategy`** when updating images or Pod templates.
+4. Diagnose situations where a StatefulSet is blocked because a previous Pod is not yet Running/Ready or has not finished terminating.
+5. Practice with two separate StatefulSets on a lab cluster, compare creation/termination ordering, and clean up resources safely.
 
-## 2. Các thành phần của StatefulSet cần hiểu trước
+## 2. StatefulSet Components to Understand First
 
-Một StatefulSet có các thuộc tính quan trọng:
+A StatefulSet has several key properties:
 
-| Thành phần | Vai trò | Tác động lên thứ tự Pod |
+| Component | Role | Impact on Pod ordering |
 | --- | --- | --- |
-| `metadata.name` | Tên StatefulSet, ví dụ `ledger` | Pod có tên `ledger-0`, `ledger-1`... theo ordinal |
-| `spec.replicas` | Số Pod mong muốn | Tạo thêm hoặc kết thúc các Pod khi scale |
-| `spec.selector` và `spec.template.metadata.labels` | Chọn đúng Pod do StatefulSet quản lý | Phải nhất quán để controller quản lý đúng workload |
-| `spec.serviceName` | Tên Service quản trị mạng cho StatefulSet, thường là headless Service | Đóng góp vào tên DNS ổn định cho từng Pod |
-| `spec.podManagementPolicy` | `OrderedReady` hoặc `Parallel` | Quy định thứ tự và điều kiện chờ khi tạo/xóa/scale |
-| `spec.updateStrategy` | `RollingUpdate` hoặc `OnDelete` | Quy định cách cập nhật Pod template; **khác** `podManagementPolicy` |
-| `spec.volumeClaimTemplates` | Mẫu PVC riêng cho mỗi ordinal | Giúp Pod thay thế dùng lại PVC phù hợp, tùy chính sách lưu trữ |
-| `spec.minReadySeconds` | Thời gian Pod cần duy trì Ready trước khi được coi Available | Có thể ảnh hưởng việc chờ tiến triển của StatefulSet |
+| `metadata.name` | StatefulSet name, e.g., `ledger` | Pods are named `ledger-0`, `ledger-1`, ... by ordinal |
+| `spec.replicas` | Desired number of Pods | Creates additional Pods or terminates Pods during scaling |
+| `spec.selector` and `spec.template.metadata.labels` | Matches Pods managed by the StatefulSet | Must be consistent so the controller manages the right workload |
+| `spec.serviceName` | Name of the governing network Service for the StatefulSet, usually a headless Service | Contributes to stable per-Pod DNS names |
+| `spec.podManagementPolicy` | `OrderedReady` or `Parallel` | Defines ordering and wait conditions during creation/deletion/scaling |
+| `spec.updateStrategy` | `RollingUpdate` or `OnDelete` | Defines how Pod template updates occur; **distinct from** `podManagementPolicy` |
+| `spec.volumeClaimTemplates` | Per-ordinal PVC templates | Allows replacement Pods to reuse the appropriate PVC, subject to storage policy |
+| `spec.minReadySeconds` | Duration a Pod must remain Ready before being considered Available | Can affect StatefulSet progression wait times |
 
-Mặc định các ordinal bắt đầu từ `0`. Một số phiên bản Kubernetes hỗ trợ cấu hình ordinal bắt đầu khác qua `spec.ordinals.start`; trong bài và lab này dùng mặc định để quan sát rõ thứ tự `0 → 1 → 2`.
+By default, ordinals start at `0`. Some Kubernetes versions support configuring a different starting ordinal via `spec.ordinals.start`; this lesson and lab use the default so the `0 → 1 → 2` sequence is clearly observable.
 
-**Điểm dễ nhầm:** tên Pod và quan hệ PVC có thể ổn định qua lần tái tạo, nhưng **IP của Pod không được bảo đảm giữ nguyên**. Client nên dùng tên DNS phù hợp, Service hoặc giao thức khám phá thành viên thay vì lưu cứng Pod IP.
+**Common pitfall:** Pod names and PVC associations can remain stable across recreations, but **Pod IPs are not guaranteed to stay the same**. Clients should use appropriate DNS names, Services, or member discovery protocols rather than hard-coding Pod IPs.
 
-### 2.1. StatefulSet không thay thế chức năng của ứng dụng
+### 2.1. StatefulSet Does Not Replace Application Logic
 
-StatefulSet giúp quản lý vòng đời và danh tính, nhưng **không tự bảo đảm** tính nhất quán dữ liệu, bầu leader, quorum, chống split-brain, chuyển primary hay backup. Ví dụ một database cần thứ tự bootstrap/stop riêng vẫn phải có logic an toàn trong database hoặc operator; chỉ khai báo `OrderedReady` là chưa đủ để hệ thống chịu lỗi an toàn.
+StatefulSet helps manage lifecycle and identity, yet **does not automatically guarantee** data consistency, leader election, quorum, split-brain prevention, primary promotion, or backups. For example, a database requiring a specific bootstrap/stop sequence still needs safety logic inside the database or an operator; simply setting `OrderedReady` is not enough to make a system fault-tolerant.
 
-## 3. `OrderedReady`: tạo tuần tự, dừng theo thứ tự ngược
+## 3. `OrderedReady`: Sequential Creation, Reverse-Order Termination
 
-`OrderedReady` là giá trị **mặc định** nếu bạn không khai báo `podManagementPolicy`.
+`OrderedReady` is the **default** value if you omit `podManagementPolicy`.
 
-Khi StatefulSet mới có `replicas: 3`:
+When a new StatefulSet has `replicas: 3`:
 
-1. Controller tạo `ledger-0`.
-2. Chờ `ledger-0` ở trạng thái **Running và Ready** (và đáp ứng điều kiện sẵn sàng liên quan, như `minReadySeconds` nếu khai báo).
-3. Mới tạo `ledger-1`; tiếp tục chờ nó Running/Ready.
-4. Sau đó mới tạo `ledger-2`.
+1. The controller creates `ledger-0`.
+2. It waits for `ledger-0` to become **Running and Ready** (and satisfy related readiness conditions, such as `minReadySeconds` if configured).
+3. Only then does it create `ledger-1`, and again waits for it to be Running/Ready.
+4. Afterward, it creates `ledger-2`.
 
-Khi **scale từ 3 xuống 1**, controller kết thúc Pod theo **thứ tự ordinal giảm dần**: `ledger-2` rồi `ledger-1`. Pod `ledger-0` được giữ lại. Controller đợi Pod có ordinal lớn hơn kết thúc trước khi tiến tới Pod ordinal nhỏ hơn trong thứ tự dừng.
+When **scaling down from 3 to 1**, the controller terminates Pods in **descending ordinal order**: `ledger-2`, then `ledger-1`. Pod `ledger-0` is kept. The controller waits for the higher-ordinal Pod to terminate completely before moving to the lower-ordinal Pod during shutdown.
 
 ```mermaid
 flowchart TD
-    A["StatefulSet replicas=3, OrderedReady"] --> B["Tạo ledger-0"]
+    A["StatefulSet replicas=3, OrderedReady"] --> B["Create ledger-0"]
     B --> C{"ledger-0 Running & Ready?"}
-    C -->|Chưa| C
-    C -->|Có| D["Tạo ledger-1"]
+    C -->|No| C
+    C -->|Yes| D["Create ledger-1"]
     D --> E{"ledger-1 Running & Ready?"}
-    E -->|Chưa| E
-    E -->|Có| F["Tạo ledger-2"]
-    F --> G["3 replica đã được tạo"]
-    G --> H["Scale xuống 1"]
-    H --> I["Kết thúc ledger-2"]
-    I --> J["Đợi ledger-2 kết thúc"]
-    J --> K["Kết thúc ledger-1"]
-    K --> L["Giữ ledger-0"]
+    E -->|No| E
+    E -->|Yes| F["Create ledger-2"]
+    F --> G["All 3 replicas created"]
+    G --> H["Scale down to 1"]
+    H --> I["Terminate ledger-2"]
+    I --> J["Wait for ledger-2 termination"]
+    J --> K["Terminate ledger-1"]
+    K --> L["Keep ledger-0"]
 ```
 
-### Vì sao phải chờ Ready?
+### Why Wait for Ready?
 
-Điều này phù hợp với hệ thống cần các thành viên nền tảng khởi động trước, ví dụ node đầu tiên tạo cấu hình ban đầu rồi node thứ hai tham gia. Khi một Pod thấp hơn chưa Ready, controller có thể **chưa tạo Pod ordinal tiếp theo**. Đó là cơ chế đúng theo chính sách, không nhất thiết là lỗi scheduler hoặc thiếu tài nguyên.
+This fits systems where foundational members must start first, such as the first node generating initial configuration before the second node joins. When a lower ordinal Pod is not Ready, the controller **will not create the next ordinal Pod**. That is expected policy behavior, not necessarily a scheduler error or resource shortage.
 
-Nhưng **readiness phải phản ánh đúng bước khởi tạo**. Nếu `ledger-0` chỉ Ready sau khi `ledger-1` đã kết nối và `ledger-1` chưa được tạo vì controller đợi `ledger-0`, bạn đã tạo **vòng chờ (deadlock)**. Với hệ thống cần nhiều thành viên xuất hiện trước khi đạt quorum, `Parallel` có thể phù hợp hơn, kết hợp logic bootstrap thực sự của ứng dụng.
+However, **readiness must accurately reflect initialization steps**. If `ledger-0` only becomes Ready after `ledger-1` connects, while `ledger-1` has not been created because the controller is waiting on `ledger-0`, you have created a **wait cycle (deadlock)**. For systems requiring multiple members to appear simultaneously to form quorum, `Parallel` may fit better alongside proper application bootstrap logic.
 
-### Điều gì không được bảo đảm tuyệt đối?
+### What Is Not Strictly Guaranteed?
 
-Thứ tự do controller điều phối không đồng nghĩa bảo đảm hệ thống dữ liệu chỉ có một tiến trình chạy ở mọi thời điểm. Pod trên node mất liên lạc hoặc bị ép xóa khỏi API có thể vẫn còn tiến trình và giữ volume/kết nối bên ngoài. Nếu cần bảo đảm một writer duy nhất, phải dùng cơ chế fencing/lease/khóa ở tầng ứng dụng và lưu trữ; **không dùng force delete chỉ để bỏ qua cơ chế chờ**.
+Controller-orchestrated ordering does not guarantee that only a single process is running at any given moment in a data system. A Pod on an unreachable node or force-deleted from the API may still have its process running and holding volumes or external connections. If a single writer must be strictly enforced, use fencing/leasing/locking mechanisms at the application and storage layers; **never use force delete just to bypass wait conditions**.
 
-## 4. `Parallel`: tạo và dừng Pod mà không chờ nhau Ready
+## 4. `Parallel`: Creating and Terminating Pods Without Waiting for Readiness
 
-Khi đặt:
+When configured:
 
 ```yaml
 spec:
   podManagementPolicy: Parallel
 ```
 
-StatefulSet controller có thể **tạo nhiều Pod đồng thời** để đạt `replicas` mong muốn, không phải chờ Pod ordinal nhỏ hơn đạt Running/Ready. Khi scale down, nó cũng có thể **khởi động việc kết thúc nhiều Pod cùng lúc** thay vì đợi hoàn tất từng Pod theo trật tự ngược như `OrderedReady`.
+the StatefulSet controller can **create multiple Pods simultaneously** to reach desired `replicas`, without waiting for lower-ordinal Pods to become Running/Ready. On scale-down, it can also **initiate termination of multiple Pods concurrently** instead of waiting for each Pod to finish one-by-one in reverse order as with `OrderedReady`.
 
 ```mermaid
 flowchart TD
-    A["StatefulSet replicas=3, Parallel"] --> B["Tạo ledger-0"]
-    A --> C["Tạo ledger-1"]
-    A --> D["Tạo ledger-2"]
-    B --> E["Mỗi Pod khởi động và Ready độc lập"]
+    A["StatefulSet replicas=3, Parallel"] --> B["Create ledger-0"]
+    A --> C["Create ledger-1"]
+    A --> D["Create ledger-2"]
+    B --> E["Each Pod starts and becomes Ready independently"]
     C --> E
     D --> E
-    E --> F["Scale xuống 1"]
-    F --> G["Yêu cầu kết thúc ledger-2"]
-    F --> H["Yêu cầu kết thúc ledger-1"]
-    G --> I["Giữ ledger-0"]
+    E --> F["Scale down to 1"]
+    F --> G["Request termination of ledger-2"]
+    F --> H["Request termination of ledger-1"]
+    G --> I["Keep ledger-0"]
     H --> I
 ```
 
-**Parallel không loại bỏ ordinal hoặc danh tính ổn định.** Pod vẫn mang tên `ledger-0`, `ledger-1`, `ledger-2` và vẫn có thể dùng PVC riêng qua `volumeClaimTemplates`. Chỉ **trình tự điều phối vòng đời** thay đổi.
+**`Parallel` does not remove ordinals or stable identity.** Pods still carry names `ledger-0`, `ledger-1`, `ledger-2` and can still use dedicated PVCs via `volumeClaimTemplates`. Only the **lifecycle orchestration order** changes.
 
-Nó cũng không có nghĩa mọi Pod sẽ đạt Running cùng lúc: scheduler vẫn phải chọn node, kubelet kéo image, mạng CNI cấp Pod IP, PVC được provision/attach và probe đánh giá readiness. Nếu thiếu CPU, quota hoặc volume phù hợp, các Pod có thể khởi tạo chậm hoặc `Pending` dù controller đã tạo chúng.
+It also does not mean every Pod will reach Running at the exact same moment: the scheduler still assigns nodes, kubelet pulls images, CNI allocates Pod IPs, PVCs are provisioned/attached, and probes evaluate readiness. If CPU, quotas, or suitable volumes are constrained, Pods may start slowly or stay `Pending` even though the controller created them.
 
-### Ma trận quyết định nhanh
+### Quick Decision Matrix
 
-| Câu hỏi | `OrderedReady` | `Parallel` |
+| Question | `OrderedReady` | `Parallel` |
 | --- | --- | --- |
-| Khi tạo mới 3 Pod | Tạo `0`, chờ Ready; sau đó `1`, rồi `2` | Yêu cầu tạo `0`, `1`, `2` mà không chờ readiness của nhau |
-| Khi scale up | Tăng ordinal theo thứ tự với điều kiện chờ | Các Pod cần thêm có thể được tạo đồng thời |
-| Khi scale down | Kết thúc ordinal lớn trước, chờ rồi mới giảm tiếp | Có thể yêu cầu kết thúc nhiều ordinal cần giảm cùng lúc |
-| Pod `0` chưa Ready khi tạo lần đầu | Có thể chặn tạo `1`, `2` | Không chặn tạo `1`, `2` chỉ vì `0` chưa Ready |
-| Thứ tự phù hợp để bootstrap | Phù hợp khi thành viên sau phụ thuộc thành viên trước | Phù hợp khi các thành viên phải cùng xuất hiện để lập quorum |
-| Tốc độ khởi tạo | Có thể chậm do đợi tuần tự | Thường nhanh hơn nếu cluster đủ tài nguyên |
-| Định danh Pod/PVC | Ổn định theo ordinal | Vẫn ổn định theo ordinal |
-| Cập nhật image bằng RollingUpdate | Có trình tự **updateStrategy** riêng | **Không trở thành cập nhật song song** chỉ vì đặt Parallel |
+| When creating 3 Pods | Creates `0`, waits for Ready; then `1`, then `2` | Requests creation of `0`, `1`, `2` without waiting on each other's readiness |
+| On scale-up | Increments ordinals sequentially with wait conditions | Additional Pods can be created concurrently |
+| On scale-down | Terminates highest ordinal first, waits, then continues reducing | Can request termination of multiple downscaled ordinals concurrently |
+| Pod `0` not Ready on initial creation | Can block creation of `1`, `2` | Does not block creation of `1`, `2` just because `0` is unready |
+| Best bootstrap fit | When later members depend on earlier members | When all members must appear together to establish quorum |
+| Startup speed | Can be slower due to sequential waits | Usually faster if the cluster has sufficient resources |
+| Pod/PVC identity | Stable by ordinal | Remains stable by ordinal |
+| Image updates via RollingUpdate | Has its own **`updateStrategy`** sequence | **Does not become parallel updates** simply by setting `Parallel` |
 
-Đừng chỉ chọn `Parallel` để tăng tốc nếu ứng dụng đòi dừng thành viên theo trật tự. Ngược lại, đừng dùng `OrderedReady` khi readiness của thành viên đầu tiên phụ thuộc các thành viên chưa được tạo.
+Do not pick `Parallel` merely for speed if the application requires members to stop sequentially. Conversely, do not use `OrderedReady` if the first member's readiness depends on members that have not yet been created.
 
-## 5. Phân biệt `podManagementPolicy` và `updateStrategy`
+## 5. Distinguishing `podManagementPolicy` from `updateStrategy`
 
-Đây là phần quan trọng nhất để tránh thiết kế sai:
+This is the most critical distinction to avoid misdesign:
 
-- **`podManagementPolicy`** điều khiển cách StatefulSet **tạo/loại bỏ Pod khi tạo hoặc scale**.
-- **`updateStrategy`** điều khiển cách StatefulSet **cập nhật Pod khi Pod template thay đổi**, chẳng hạn đổi image hoặc cấu hình container.
+- **`podManagementPolicy`** controls how StatefulSet **creates/removes Pods during initial creation or scaling**.
+- **`updateStrategy`** controls how StatefulSet **updates Pods when the Pod template changes**, such as updating an image or container configuration.
 
-StatefulSet thường dùng `updateStrategy.type: RollingUpdate` nếu không chỉ rõ loại khác. Với RollingUpdate thông thường, controller cập nhật Pod theo **ordinal giảm dần** (ví dụ `2 → 1 → 0`) và đợi Pod mới Running/Ready theo điều kiện sẵn sàng trước khi cập nhật Pod ordinal thấp hơn. Quy tắc này **vẫn áp dụng khi `podManagementPolicy: Parallel`**.
+StatefulSet defaults to `updateStrategy.type: RollingUpdate` unless specified otherwise. Under standard `RollingUpdate`, the controller updates Pods in **descending ordinal order** (e.g., `2 → 1 → 0`) and waits for the new Pod to become Running/Ready according to readiness conditions before updating lower ordinals. This rule **still applies when `podManagementPolicy: Parallel`**.
 
 ```yaml
 apiVersion: apps/v1
@@ -154,37 +154,37 @@ spec:
   podManagementPolicy: Parallel
   updateStrategy:
     type: RollingUpdate
-  # selector và template được lược bỏ trong ví dụ này
+  # selector and template omitted in this example
 ```
 
-Đoạn YAML trên chỉ minh họa **hai trường chiến lược**, không phải manifest hoàn chỉnh. Kết luận đúng là: **scale có thể song song; rollout image vẫn tuân theo thứ tự update của StatefulSet**.
+The YAML above illustrates only **two strategy fields**, not a complete manifest. The right takeaway is: **scaling can be parallel; image rollouts still follow StatefulSet's update order**.
 
-### 5.1. Hai kiểu `updateStrategy`
+### 5.1. Two Types of `updateStrategy`
 
-| Kiểu | Khi sửa `spec.template` | Tình huống sử dụng |
+| Type | When `spec.template` changes | Use case |
 | --- | --- | --- |
-| `RollingUpdate` | Controller tự động thay lần lượt Pod theo chính sách rollout StatefulSet | Khi muốn controller quản lý tiến độ cập nhật |
-| `OnDelete` | Controller **không** tự xóa Pod cũ để cập nhật; Pod chỉ nhận template mới sau khi người vận hành xóa Pod tương ứng | Khi cần kiểm soát thủ công thứ tự và thời điểm cập nhật |
+| `RollingUpdate` | Controller automatically replaces Pods one by one per StatefulSet rollout rules | When you want the controller to manage update progression |
+| `OnDelete` | Controller **does not** automatically delete old Pods to update; a Pod only picks up the new template after an operator deletes it | When manual control over update order and timing is needed |
 
-Với RollingUpdate, trường `spec.updateStrategy.rollingUpdate.partition` cho phép **chỉ cập nhật những Pod có ordinal từ partition trở lên**. Ví dụ `replicas: 3`, `partition: 2` thì chỉ `ledger-2` nằm trong phần cần cập nhật; `ledger-0` và `ledger-1` còn chạy revision cũ. Partition có thể dùng để kiểm thử một thành viên trước khi mở rộng đợt rollout. Trong môi trường thật, phải xác minh phụ thuộc dữ liệu/giao thức giữa các phiên bản.
+With `RollingUpdate`, `spec.updateStrategy.rollingUpdate.partition` allows **updating only Pods with ordinals greater than or equal to the partition**. For instance, with `replicas: 3` and `partition: 2`, only `ledger-2` is eligible for update; `ledger-0` and `ledger-1` remain on the old revision. Partitions can be used to test one member before expanding the rollout. In real environments, verify data/protocol dependencies across versions.
 
-### 5.2. Lưu ý khi một Pod mới không Ready trong RollingUpdate
+### 5.2. Note on a New Pod Not Becoming Ready During `RollingUpdate`
 
-Nếu Pod mới của ordinal lớn nhất bị lỗi image hoặc readiness, StatefulSet RollingUpdate có thể **dừng tiến độ cập nhật ở ordinal đó**; sửa `spec.template` về cấu hình cũ không phải lúc nào cũng khiến controller tự vượt qua Pod lỗi. Trong trường hợp rollback bị chặn, có thể cần xử lý hoặc xóa **đúng Pod đã cập nhật lỗi** theo runbook và để controller tái tạo từ template đã sửa; phải kiểm tra dữ liệu/PVC và quyền trước.
+If the new Pod at the highest ordinal fails image pull or readiness, StatefulSet `RollingUpdate` can **halt update progress at that ordinal**; reverting `spec.template` back to the old config does not always make the controller automatically recover past the broken Pod. When rollback is blocked, you may need to remediate or delete **that specific broken Pod** per runbook so the controller recreates it from the fixed template; inspect data/PVCs and permissions first.
 
-Không nhầm tình huống đó với việc `podManagementPolicy: Parallel`: đổi thành Parallel không phải giải pháp sửa một RollingUpdate bị kẹt.
+Do not confuse this situation with `podManagementPolicy: Parallel`: switching to `Parallel` is not a fix for a stuck `RollingUpdate`.
 
-### 5.3. Có thể sửa `podManagementPolicy` của StatefulSet đã tạo không?
+### 5.3. Can You Modify `podManagementPolicy` on an Existing StatefulSet?
 
-Thông thường **`spec.podManagementPolicy` là trường không được cập nhật tại chỗ** sau khi StatefulSet đã được tạo. Vì vậy, bài lab bên dưới dùng **hai StatefulSet có tên riêng** để so sánh `OrderedReady` và `Parallel`. Không hướng dẫn `kubectl patch` đổi chính sách trên một StatefulSet đang chạy rồi kỳ vọng nó được chấp nhận.
+Normally **`spec.podManagementPolicy` cannot be updated in place** after a StatefulSet has been created. For this reason, the lab below uses **two separately named StatefulSets** to compare `OrderedReady` and `Parallel`. Do not attempt `kubectl patch` to change this policy on a running StatefulSet expecting it to be accepted.
 
-Nếu cần đổi chính sách trên hệ thống thật, phải thiết kế quy trình chuyển đổi controller thích hợp, đánh giá các Pod/PVC giữ lại, identity, dữ liệu và thời gian gián đoạn. Không xóa StatefulSet production chỉ để thử thay trường này.
+If you need to change the policy on a real system, design a proper controller migration procedure evaluating retained Pods/PVCs, identities, data, and downtime. Never delete a production StatefulSet just to test changing this field.
 
-## 6. Thứ tự Pod liên hệ thế nào với DNS và lưu trữ?
+## 6. How Does Pod Ordering Relate to DNS and Storage?
 
-### 6.1. Tên Pod và headless Service
+### 6.1. Pod Names and Headless Services
 
-StatefulSet thường được ghép với **headless Service** (`clusterIP: None`) và trỏ tới Service qua `spec.serviceName`. Với StatefulSet `ledger`, Service `ledger-headless`, namespace `data` và cluster domain `cluster.local` thường gặp, tên DNS từng Pod có dạng:
+StatefulSets are typically paired with a **headless Service** (`clusterIP: None`) referenced via `spec.serviceName`. With StatefulSet `ledger`, Service `ledger-headless`, namespace `data`, and common cluster domain `cluster.local`, per-Pod DNS names take the form:
 
 ```text
 ledger-0.ledger-headless.data.svc.cluster.local
@@ -192,13 +192,13 @@ ledger-1.ledger-headless.data.svc.cluster.local
 ledger-2.ledger-headless.data.svc.cluster.local
 ```
 
-`cluster.local` chỉ là ví dụ: cluster có thể dùng DNS domain khác. Headless Service trả địa chỉ cho từng endpoint theo trạng thái/điều kiện EndpointSlice; khi Pod chưa Ready, bản ghi DNS có thể chưa được công bố theo hành vi mặc định. Nếu một hệ thống **cần khám phá thành viên trước khi Ready** để bootstrap, có thể đánh giá `publishNotReadyAddresses: true` trên headless Service. Nhưng tùy chọn này làm địa chỉ Pod chưa sẵn sàng được công bố và có thể khiến client gửi traffic quá sớm; phải phân biệt traffic khám phá thành viên với traffic phục vụ người dùng.
+`cluster.local` is only an example: a cluster may use a different DNS domain. The headless Service returns endpoint addresses based on EndpointSlice state/conditions; when a Pod is not Ready, its DNS record may not be published under default behavior. If a system **needs member discovery before Ready** to bootstrap, consider evaluating `publishNotReadyAddresses: true` on the headless Service. However, this option publishes addresses of unready Pods and can cause clients to send traffic prematurely; separate peer-discovery traffic from user-serving traffic.
 
-**Pod có tên ổn định không đồng nghĩa DNS luôn phân giải tức thì hoặc Pod IP cố định**. DNS caching, negative caching và readiness có thể ảnh hưởng thời điểm bản ghi xuất hiện.
+**Stable Pod names do not mean DNS always resolves instantaneously or that Pod IPs are fixed.** DNS caching, negative caching, and readiness can all affect when records appear.
 
-### 6.2. PVC riêng theo ordinal
+### 6.2. Per-Ordinal PVCs
 
-Một StatefulSet có thể khai báo `volumeClaimTemplates` để controller tạo PVC riêng cho từng Pod:
+A StatefulSet can declare `volumeClaimTemplates` so the controller creates a separate PVC for each Pod:
 
 ```yaml
 volumeClaimTemplates:
@@ -211,27 +211,27 @@ volumeClaimTemplates:
           storage: 1Gi
 ```
 
-Nếu template có tên `data`, StatefulSet `ledger` thường tạo các PVC tên `data-ledger-0`, `data-ledger-1`...; Pod cùng ordinal sẽ gắn lại PVC phù hợp khi được tạo lại. **Đây là đoạn cấu hình bổ sung**, không nằm trong lab để tránh phụ thuộc StorageClass và phí ổ đĩa.
+If the template is named `data`, StatefulSet `ledger` normally creates PVCs named `data-ledger-0`, `data-ledger-1`, etc.; a Pod of the same ordinal reattaches its matching PVC when recreated. **This is an additional configuration snippet**, omitted from the lab below to avoid StorageClass dependencies and disk charges.
 
-Theo chính sách mặc định, PVC tạo từ `volumeClaimTemplates` **được giữ lại** khi scale down hoặc xóa StatefulSet; các phiên bản Kubernetes có thể hỗ trợ `persistentVolumeClaimRetentionPolicy` để điều chỉnh việc giữ/xóa PVC khi scale hay xóa controller. Không giả định rằng xóa Pod hoặc giảm `replicas` sẽ xóa dữ liệu. Hãy kiểm tra PVC, PV, reclaim policy, snapshot/backup và quyền lưu trữ trước mọi thao tác dọn.
+Under default policy, PVCs created from `volumeClaimTemplates` **are retained** when scaling down or deleting the StatefulSet; Kubernetes versions may also support `persistentVolumeClaimRetentionPolicy` to control PVC retention/deletion on scale-down or controller deletion. Never assume deleting a Pod or reducing `replicas` wipes data. Inspect PVCs, PVs, reclaim policies, snapshots/backups, and storage permissions before any cleanup.
 
-### 6.3. Readiness không chứng minh dữ liệu đã an toàn
+### 6.3. Readiness Does Not Prove Data Is Safe
 
-Một database có thể phản hồi probe HTTP nhưng chưa đồng bộ log hoặc đang mất quorum. Thứ tự Pod và readiness chỉ có ích khi **ứng dụng phát tín hiệu sức khỏe đúng ngữ nghĩa**. Với workload có dữ liệu, cần thêm kiểm tra replication, leader, quá trình chuyển vai trò, phục hồi volume và thao tác dừng theo hướng dẫn của hệ thống đó.
+A database may respond to an HTTP probe while still out of sync on logs or lacking quorum. Pod ordering and readiness only help when **the application emits semantically accurate health signals**. For stateful workloads, supplement this with checks for replication, leader state, role transitions, volume recovery, and shutdown procedures per the software's documentation.
 
-## 7. Lab: so sánh OrderedReady và Parallel trên một cluster
+## 7. Lab: Comparing `OrderedReady` and `Parallel` on One Cluster
 
-Lab dùng **hai StatefulSet độc lập**, mỗi bộ có ba Pod BusyBox và một headless Service. Container cố ý mất khoảng 10 giây mới tạo marker `/tmp/ready`; readiness probe kiểm tra marker này. Quan sát sẽ cho thấy:
+The lab uses **two independent StatefulSets**, each with three BusyBox Pods and a headless Service. Each container intentionally waits about 10 seconds before creating the marker `/tmp/ready`; the readiness probe checks for this marker. Observations will show:
 
-- `ordered-demo-0` cần Ready rồi mới đến `ordered-demo-1`, sau đó `ordered-demo-2`.
-- `parallel-demo-0`, `parallel-demo-1`, `parallel-demo-2` có thể được tạo gần như cùng lúc, nhưng mỗi Pod vẫn cần thời gian trở thành Ready.
-- Khi giảm replica, OrderedReady tiến hành theo ordinal giảm dần; Parallel có thể gửi yêu cầu kết thúc đồng thời cho nhiều Pod.
+- `ordered-demo-0` must become Ready before `ordered-demo-1`, followed by `ordered-demo-2`.
+- `parallel-demo-0`, `parallel-demo-1`, and `parallel-demo-2` can be created nearly simultaneously, though each Pod still takes time to become Ready.
+- When reducing replicas, `OrderedReady` proceeds in descending ordinal order; `Parallel` can initiate termination for multiple Pods concurrently.
 
-Đây là lab **không chứa dữ liệu thật, không có PVC, không mở cổng ứng dụng**. Port trong headless Service chỉ minh họa cấu trúc Service và danh tính DNS; bài học tập trung vào **vòng đời Pod và readiness**, không kiểm thử HTTP.
+This lab has **no real data, no PVCs, and opens no application port**. The port in the headless Service merely illustrates Service structure and DNS identity; the lesson focuses on **Pod lifecycle and readiness**, not HTTP testing.
 
-### 7.1. Xác minh cluster lab
+### 7.1. Verify the Lab Cluster
 
-Sử dụng kind, minikube hoặc cụm thử nghiệm được phép thao tác. Bạn cần `kubectl` và quyền tạo Namespace, Service, StatefulSet, Pod và đọc log/exec trong namespace. **`LAB_CONTEXT` là placeholder phải thay bằng context thực tế** sau khi kiểm tra:
+Use kind, minikube, or an authorized test cluster. You need `kubectl` and permissions to create a Namespace, Services, StatefulSets, Pods, and read logs/exec in that namespace. **`LAB_CONTEXT` is a placeholder you must replace with your actual context** after checking:
 
 ```bash
 kubectl config get-contexts
@@ -240,11 +240,11 @@ kubectl --context LAB_CONTEXT cluster-info
 kubectl --context LAB_CONTEXT get namespace stateful-lab
 ```
 
-Lệnh cuối kiểm tra tên namespace đã có chưa; nếu namespace tồn tại với tài nguyên của người khác, chọn tên lab riêng và thay đồng nhất các tên trong manifest/lệnh. Không xóa namespace có sẵn để lấy chỗ.
+The final command checks whether the namespace already exists; if it exists with someone else's resources, choose your own lab name and update all names consistently in the manifests and commands. Never delete an existing namespace to make room.
 
-### 7.2. Khai báo hai StatefulSet
+### 7.2. Declare the Two StatefulSets
 
-Lưu nội dung dưới đây vào `stateful-order-demo.yaml`:
+Save the contents below to `stateful-order-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -365,13 +365,13 @@ spec:
               memory: 64Mi
 ```
 
-Manifest này dùng **cùng image, tài nguyên và readiness** cho cả hai StatefulSet; khác biệt cần quan sát nằm ở `podManagementPolicy`. Container ngủ 10 giây trước khi tạo marker, nên Pod sẽ ở Running nhưng chưa Ready trong giai đoạn đầu. Sau đó marker xuất hiện và probe có thể trả thành công.
+This manifest uses the **exact same image, resources, and readiness settings** for both StatefulSets; the difference to observe lies in `podManagementPolicy`. The container sleeps 10 seconds before creating the marker, so Pods stay Running yet NotReady initially. Once the marker appears, the probe succeeds.
 
-Trong triển khai thật, readiness phải gắn với khả năng phục vụ dữ liệu/truy vấn, không phải marker giả định. Image `busybox:1.36` trong lab có thể dùng để học; hệ thống yêu cầu tái lập nghiêm ngặt nên ghim image digest đã kiểm chứng.
+In real deployments, readiness must reflect actual data/query serving capability, not a synthetic marker file. `busybox:1.36` works for learning labs; systems requiring strict reproducibility should pin a verified image digest.
 
-### 7.3. Áp dụng và quan sát thứ tự tạo
+### 7.3. Apply and Observe Creation Order
 
-Mở terminal thứ nhất để xem các Pod đã/đang được tạo:
+Open a first terminal to watch Pods being created:
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f stateful-order-demo.yaml
@@ -379,7 +379,7 @@ kubectl --context LAB_CONTEXT -n stateful-lab get pods -o wide
 kubectl --context LAB_CONTEXT -n stateful-lab get pods --watch
 ```
 
-Giữ terminal `--watch` và mở terminal khác để xem riêng từng StatefulSet:
+Keep `--watch` running and open another terminal to inspect each StatefulSet individually:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab get statefulsets
@@ -387,11 +387,11 @@ kubectl --context LAB_CONTEXT -n stateful-lab get pods -l app=ordered-demo -o wi
 kubectl --context LAB_CONTEXT -n stateful-lab get pods -l app=parallel-demo -o wide
 ```
 
-**Kết quả dự kiến:** bên OrderedReady, thứ tự tạo sẽ đi từ `ordered-demo-0` rồi mới xuất hiện `ordered-demo-1`, cuối cùng `ordered-demo-2` sau mỗi lần Ready. Bên Parallel, cả ba tên Pod có thể xuất hiện sớm gần nhau trong API, nhưng các Pod có thể chuyển từ Pending sang Running/Ready ở thời điểm khác nhau.
+**Expected result:** for `OrderedReady`, creation proceeds from `ordered-demo-0`, then `ordered-demo-1` appears, and finally `ordered-demo-2` after each becomes Ready. For `Parallel`, all three Pod names appear quickly together in the API, though individual Pods may transition from Pending to Running/Ready at different moments.
 
-Không dùng thời gian trong `kubectl get pods` như thước đo tuyệt đối: kết quả phụ thuộc tốc độ image pull, node và thời điểm bạn mở phiên `--watch`. Nếu muốn quan sát rõ hơn, xóa **namespace lab do mình tạo** và chạy lại khi chắc chắn không có tài nguyên cần giữ.
+Do not treat timestamps in `kubectl get pods` as absolute benchmarks: results depend on image pull speed, nodes, and when you started `--watch`. To observe more clearly, delete **the lab namespace you created** and rerun when certain no needed resources exist.
 
-Sau khi quan sát, xác nhận hai StatefulSet đã đủ 3 replica Ready:
+After observing, verify both StatefulSets reach 3 Ready replicas:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab rollout status statefulset/ordered-demo --timeout=180s
@@ -401,9 +401,9 @@ kubectl --context LAB_CONTEXT -n stateful-lab logs pod/ordered-demo-0 -c worker 
 kubectl --context LAB_CONTEXT -n stateful-lab logs pod/parallel-demo-2 -c worker --tail=20
 ```
 
-`rollout status` cho biết trạng thái tiến triển của controller; kiểm tra thêm `get pods` để quan sát readiness cụ thể. Nếu lệnh hết thời gian, đọc `describe pod`, Events và log trước khi kết luận về chính sách.
+`rollout status` reports controller progression; also run `get pods` to check specific readiness. If the command times out, check `describe pod`, Events, and logs before drawing conclusions about the policy.
 
-### 7.4. Kiểm tra định danh và DNS
+### 7.4. Verify Identity and DNS
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab get pod ordered-demo-0 -o jsonpath='{.metadata.name}{" IP="}{.status.podIP}{"\n"}'
@@ -412,17 +412,17 @@ kubectl --context LAB_CONTEXT -n stateful-lab get service ordered-headless
 kubectl --context LAB_CONTEXT -n stateful-lab get endpointslices -l kubernetes.io/service-name=ordered-headless
 ```
 
-Thử DNS từ một container BusyBox đang chạy:
+Test DNS from a running BusyBox container:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab exec pod/parallel-demo-0 -c worker -- nslookup ordered-demo-0.ordered-headless
 ```
 
-Kỳ vọng: tên đầu cuối theo StatefulSet/headless Service được phân giải thành địa chỉ Pod phù hợp trong cluster khi Pod đích đã Ready và DNS hoạt động. Trường hợp tên chưa phân giải, kiểm tra Service/selector, EndpointSlice, CoreDNS và caching trước khi kết luận lỗi policy. Chúng ta **không thực hiện HTTP đến cổng 8080**, vì container BusyBox trong lab không mở listener cổng này.
+Expected: the endpoint name matching the StatefulSet/headless Service resolves to the appropriate Pod IP in the cluster once the target Pod is Ready and DNS is working. If the name fails to resolve, check Service/selector, EndpointSlice, CoreDNS, and caching before blaming policy behavior. We **do not attempt HTTP against port 8080**, because the BusyBox containers in this lab do not run a listener on that port.
 
-### 7.5. Thử chặn scale up bằng readiness của Pod trước đó
+### 7.5. Test Blocking Scale-Up via Previous Pod Readiness
 
-Khi cả ba Pod OrderedReady đã Ready, chủ động làm **`ordered-demo-2`** không Ready bằng cách xóa marker trong **namespace lab**:
+When all three `OrderedReady` Pods are Ready, intentionally make **`ordered-demo-2`** unready by removing its marker inside the **lab namespace**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab exec pod/ordered-demo-2 -c worker -- rm /tmp/ready
@@ -431,9 +431,9 @@ kubectl --context LAB_CONTEXT -n stateful-lab scale statefulset/ordered-demo --r
 kubectl --context LAB_CONTEXT -n stateful-lab get pods -l app=ordered-demo --watch
 ```
 
-Sau khi readiness probe chạy, `ordered-demo-2` chuyển thành **NotReady**. Vì Pod đứng trước ordinal cần tạo chưa Ready, OrderedReady có thể giữ `ordered-demo-3` chưa được tạo. Dừng `--watch` bằng `Ctrl+C` khi đã quan sát đủ.
+Once the readiness probe runs, `ordered-demo-2` transitions to **NotReady**. Because the ordinal preceding the new Pod is not Ready, `OrderedReady` holds off creating `ordered-demo-3`. Stop `--watch` with `Ctrl+C` once observed.
 
-Khôi phục marker để tiếp tục:
+Restore the marker to continue:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab exec pod/ordered-demo-2 -c worker -- touch /tmp/ready
@@ -442,11 +442,11 @@ kubectl --context LAB_CONTEXT -n stateful-lab wait --for=condition=Ready pod/ord
 kubectl --context LAB_CONTEXT -n stateful-lab get pods -l app=ordered-demo -o wide
 ```
 
-Kỳ vọng: sau khi `ordered-demo-2` Ready, controller có thể tạo `ordered-demo-3` và đợi Pod này Ready. Đây là ví dụ **điều kiện chờ của policy**, không phải lời khuyên thao tác sửa marker trên ứng dụng production.
+Expected: after `ordered-demo-2` becomes Ready, the controller creates `ordered-demo-3` and waits for it to become Ready. This illustrates **policy wait conditions**, not a recommendation to manipulate marker files in production applications.
 
-### 7.6. Scale down và quan sát thứ tự kết thúc
+### 7.6. Scale Down and Observe Termination Order
 
-Trước khi scale, có thể mở hai terminal `--watch` riêng cho hai selector. Sau đó trong terminal khác chạy:
+Before scaling, you can open two separate `--watch` terminals for the two selectors. Then in another terminal run:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab scale statefulset/ordered-demo --replicas=1
@@ -454,13 +454,13 @@ kubectl --context LAB_CONTEXT -n stateful-lab scale statefulset/parallel-demo --
 kubectl --context LAB_CONTEXT -n stateful-lab get pods -o wide
 ```
 
-Với OrderedReady, kỳ vọng thứ tự giảm là `ordered-demo-3`, rồi `ordered-demo-2`, rồi `ordered-demo-1`. Với Parallel, controller có thể bắt đầu kết thúc `parallel-demo-2` và `parallel-demo-1` gần như đồng thời. Vì tiến trình BusyBox dừng rất nhanh, các sự kiện có thể trôi qua trước khi bạn nhìn thấy; lặp lại lab hoặc đọc Events nếu muốn quan sát kỹ.
+With `OrderedReady`, the expected removal sequence is `ordered-demo-3`, then `ordered-demo-2`, then `ordered-demo-1`. With `Parallel`, the controller can begin terminating `parallel-demo-2` and `parallel-demo-1` nearly simultaneously. Because BusyBox exits quickly, events may pass rapidly before you see them; repeat the lab or read Events if you want closer inspection.
 
-**Cả hai vẫn giữ `*-0` khi `replicas: 1`.** Scale down không đổi tên Pod còn lại hoặc sinh ordinal ngẫu nhiên.
+**Both still retain `*-0` at `replicas: 1`.** Scaling down does not rename remaining Pods or generate random ordinals.
 
-### 7.7. Dọn sạch namespace lab
+### 7.7. Clean Up the Lab Namespace
 
-Chỉ xóa namespace khi xác nhận **`stateful-lab` là namespace do bạn tạo và không chứa resource ngoài bài học**:
+Delete the namespace only after confirming **`stateful-lab` was created by you and contains no resources outside this lesson**:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace stateful-lab
@@ -469,25 +469,25 @@ kubectl --context LAB_CONTEXT delete namespace stateful-lab --wait=false
 kubectl --context LAB_CONTEXT wait --for=delete namespace/stateful-lab --timeout=120s
 ```
 
-Nếu đã dùng một namespace có tài nguyên khác, chỉ xóa các đối tượng do lab tạo theo đúng tên, không xóa cả namespace. Lab này **không tạo PVC**, nên không phát sinh ổ đĩa từ `volumeClaimTemplates`. Với StatefulSet thật có PVC, phải đối chiếu PV, StorageClass, policy giữ/xóa dữ liệu và tài nguyên cloud sau cleanup.
+If you used a namespace shared with other resources, delete only the lab-created objects by exact name rather than the entire namespace. This lab **creates no PVCs**, so no disks were provisioned from `volumeClaimTemplates`. With real StatefulSets that use PVCs, check PVs, StorageClass, data retention/deletion policies, and cloud resources after cleanup.
 
-## 8. Các tình huống chẩn đoán khi thứ tự Pod không như mong đợi
+## 8. Diagnosing Unexpected Pod Ordering
 
-| Hiện tượng | Nguyên nhân có thể | Lệnh kiểm tra / hướng xử lý |
+| Symptom | Possible cause | Verification commands / remediation |
 | --- | --- | --- |
-| Chỉ thấy Pod `-0`, không thấy `-1` | `OrderedReady` đang chờ `-0` Running/Ready | `describe pod -0`, Events, readiness, startup, volume, image |
-| Pod `-0` Running nhưng không tạo ordinal tiếp | Container chưa Ready, readiness gate hoặc `minReadySeconds` chưa đủ | `get pod -o yaml`, `describe`, ứng dụng health endpoint |
-| Dùng Parallel nhưng các Pod Ready không đồng thời | Scheduler, image pull, PVC attach, CNI hoặc tài nguyên node khác nhau | `get pods -o wide`, `describe pod`, Events |
-| Scale down OrderedReady dường như bị treo | Pod ordinal cao còn Terminating, finalizer, volume unmount hoặc node không phản hồi | `get pods`, `describe pod`, kubelet/CSI logs theo quyền |
-| Pod vẫn có tên cũ nhưng IP khác | Pod được tạo lại, identity tên giữ theo ordinal nhưng IP cấp mới | Dùng DNS headless Service; kiểm tra EndpointSlice |
-| DNS của Pod chưa phân giải khi Pod chưa Ready | Endpoint/DNS mặc định phụ thuộc readiness, negative caching | Kiểm tra `publishNotReadyAddresses`, Service/selector, EndpointSlice, DNS |
-| PVC bị Pending khi scale up | StorageClass, quota, topology, provisioner, access mode | `describe pvc`, `get storageclass`, Pod Events và CSI controller |
-| Rollout image vẫn cập nhật từng Pod dù `Parallel` | `podManagementPolicy` không điều khiển RollingUpdate | Kiểm tra `spec.updateStrategy` và revision |
-| Không sửa được `podManagementPolicy` | Trường này bị giới hạn cập nhật trên StatefulSet hiện hữu | Lập kế hoạch chuyển đổi controller; không patch cưỡng ép |
-| Pod mới trong RollingUpdate không Ready | Image lỗi, readiness, cấu hình hoặc phụ thuộc chưa đáp ứng | Xem rollout status/conditions, Pod log, Events; sửa template và khôi phục an toàn |
-| Pod ordinal cũ vẫn chạy trên node bị cách ly | Node mất liên lạc hoặc xóa ép làm API/object và tiến trình lệch nhau | Không force delete tùy tiện; xác minh fencing và tình trạng volume/dữ liệu |
+| Only Pod `-0` appears, not `-1` | `OrderedReady` waiting on `-0` Running/Ready | `describe pod -0`, Events, readiness, startup, volumes, image |
+| Pod `-0` Running yet next ordinal not created | Container not Ready, readiness gate, or `minReadySeconds` not elapsed | `get pod -o yaml`, `describe`, application health endpoint |
+| Using `Parallel` yet Pods do not become Ready simultaneously | Scheduler, image pull, PVC attach, CNI, or node resource differences | `get pods -o wide`, `describe pod`, Events |
+| `OrderedReady` scale-down appears stuck | High-ordinal Pod still `Terminating`, finalizers, volume unmount, or unresponsive node | `get pods`, `describe pod`, kubelet/CSI logs per permissions |
+| Pod keeps old name but has different IP | Pod recreated; name/ordinal kept, new IP assigned | Use headless Service DNS; check EndpointSlices |
+| Pod DNS fails to resolve while Pod is not Ready | Default endpoint/DNS depends on readiness, negative caching | Check `publishNotReadyAddresses`, Service/selector, EndpointSlices, DNS |
+| PVC stuck `Pending` during scale-up | StorageClass, quota, topology, provisioner, access mode | `describe pvc`, `get storageclass`, Pod Events, CSI controller |
+| Image rollout still updates Pods one by one despite `Parallel` | `podManagementPolicy` does not govern `RollingUpdate` | Check `spec.updateStrategy` and revisions |
+| Unable to edit `podManagementPolicy` | Field cannot be updated in place on existing StatefulSets | Plan a controller transition; do not force patch |
+| New Pod in `RollingUpdate` is NotReady | Bad image, readiness, configuration, or unmet dependency | Inspect rollout status/conditions, Pod logs, Events; fix template and recover safely |
+| Old ordinal Pod still running on an isolated node | Unreachable node or forced delete desynchronized API objects and processes | Do not force-delete casually; verify fencing and volume/data state |
 
-Một chuỗi lệnh quan sát nền tảng:
+A baseline observation command set:
 
 ```bash
 kubectl config get-contexts
@@ -498,7 +498,7 @@ kubectl --context LAB_CONTEXT -n stateful-lab get events --sort-by=.metadata.cre
 kubectl --context LAB_CONTEXT -n stateful-lab get endpointslices
 ```
 
-Khi cần điều tra một Pod:
+When investigating a specific Pod:
 
 ```bash
 kubectl --context LAB_CONTEXT -n stateful-lab describe pod ordered-demo-0
@@ -506,48 +506,48 @@ kubectl --context LAB_CONTEXT -n stateful-lab logs pod/ordered-demo-0 -c worker 
 kubectl --context LAB_CONTEXT -n stateful-lab get pod ordered-demo-0 -o yaml
 ```
 
-Các quyền đọc cần tương ứng với `get/list` cho StatefulSet, Pod, Service, EndpointSlice và `get pods/log`; `kubectl exec` đòi quyền truy cập `pods/exec` phù hợp. Nếu bị `Forbidden`, xác minh context, namespace và RoleBinding. Không cấp `cluster-admin` chỉ để khắc phục lỗi readiness trong một bài lab.
+Read permissions correspond to `get/list` on StatefulSet, Pod, Service, EndpointSlice, and `get pods/log`; `kubectl exec` requires `pods/exec`. If you receive `Forbidden`, check context, namespace, and RoleBindings. Never grant `cluster-admin` just to debug a readiness failure in a lab.
 
-## 9. Thiết kế thứ tự khởi động và tắt an toàn cho ứng dụng có trạng thái
+## 9. Designing Safe Startup and Shutdown Order for Stateful Apps
 
-### 9.1. Tránh vòng chờ readiness khi bootstrap
+### 9.1. Avoid Readiness Deadlocks During Bootstrap
 
-Giả sử ứng dụng yêu cầu **ba thành viên được tạo trước**, sau đó chúng mới có thể đồng thuận/quorum và chuyển Ready. Nếu dùng OrderedReady, `member-0` không Ready thì `member-1`, `member-2` chưa tồn tại; quorum không thể đạt được.
+Suppose an application requires **three members to be created first**, after which they achieve consensus/quorum and turn Ready. Under `OrderedReady`, if `member-0` is not Ready, `member-1` and `member-2` never exist; quorum can never form.
 
-Cách tiếp cận có thể là **Parallel** để tạo ba Pod, đi kèm một quy trình bootstrap được thiết kế cho quorum. Trong một số hệ thống, ta còn cần phân biệt **Pod đã được tạo**, **Pod đã được DNS công bố**, **tiến trình đã nghe cổng peer** và **dịch vụ đã sẵn sàng nhận traffic người dùng**. Sử dụng readiness cho giao thức bootstrap cần cẩn trọng; `publishNotReadyAddresses` có thể hỗ trợ khám phá peer sớm nhưng phải ngăn client nghiệp vụ đi vào Pod chưa sẵn sàng.
+One approach is **`Parallel`** to create all three Pods alongside a bootstrap procedure built for quorum. In some systems, you also need to distinguish **Pod created**, **Pod published in DNS**, **process listening on peer port**, and **service ready for user traffic**. Using readiness for bootstrap protocols requires care; `publishNotReadyAddresses` can aid early peer discovery, but business traffic must be prevented from hitting unready Pods.
 
-### 9.2. Dừng theo thứ tự là một tín hiệu, không thay thế shutdown ứng dụng
+### 9.2. Ordered Shutdown Is a Signal, Not a Substitute for Application Shutdown
 
-OrderedReady có thể giúp Pod ordinal lớn dừng trước Pod ordinal nhỏ, nhưng mỗi tiến trình vẫn cần xử lý `SIGTERM`, `preStop`, `terminationGracePeriodSeconds` và việc rút khỏi luồng traffic. Với hệ thống có primary/secondary, thứ tự Pod không tự động thực hiện chuyển vai trò leader, flush WAL hay bảo đảm dữ liệu đã được nhân bản đủ.
+`OrderedReady` helps higher-ordinal Pods stop before lower-ordinal Pods, yet each process must still handle `SIGTERM`, `preStop`, `terminationGracePeriodSeconds`, and draining from traffic paths. For primary/secondary systems, Pod ordering does not automatically perform leadership transfer, WAL flushing, or verify sufficient data replication.
 
-Không dùng `--force --grace-period=0` để phá cơ chế chờ khi có ổ đĩa độc quyền hoặc giao thức cần một writer. Nếu node không phản hồi, đối chiếu tình trạng máy và volume trước khi cho Pod thay thế nhận quyền ghi.
+Never use `--force --grace-period=0` to break wait loops when exclusive disks or single-writer protocols are involved. If a node is unresponsive, verify machine and volume state before allowing a replacement Pod to accept writes.
 
-### 9.3. Luôn tính đến scheduling và storage
+### 9.3. Always Account for Scheduling and Storage
 
-StatefulSet vẫn phụ thuộc scheduler, requests/limits, taint/toleration, topology spread, node affinity, StorageClass, volume binding, CNI và RBAC. Parallel có thể gửi yêu cầu tạo nhiều Pod cùng lúc nhưng không làm cluster có thêm CPU, RAM, PV hay network route.
+StatefulSet still relies on the scheduler, resource requests/limits, taints/tolerations, topology spread, node affinity, StorageClass, volume binding, CNI, and RBAC. `Parallel` can request creating multiple Pods at once, yet does not conjure extra CPU, RAM, PVs, or network routes.
 
-Với trạng thái mong muốn trong GitOps/Helm, hãy cập nhật `replicas`, Pod template và các tham số điều phối từ nguồn cấu hình chính thức; những thay đổi thủ công bằng `kubectl scale` có thể bị controller khác ghi đè. Kiểm tra cả HPA hoặc công cụ autoscaling khác nếu có để biết ai đang ghi số replica.
+When managing desired state via GitOps/Helm, update `replicas`, Pod templates, and orchestration parameters in the authoritative config source; manual edits via `kubectl scale` can be overwritten by another controller. Also check HPA or other autoscalers to see who owns the replica count.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. **StatefulSet `db` có 3 replica và `OrderedReady`; `db-0` chưa Ready. `db-1` có được tạo ngay không?** Theo cơ chế OrderedReady thông thường, chưa; controller chờ Pod ordinal trước Running/Ready.
-2. **Đổi sang `Parallel` có làm mất tên `db-0`, `db-1` không?** Không. Định danh theo ordinal vẫn giữ; chỉ thay thứ tự tạo/loại bỏ Pod.
-3. **Scale OrderedReady từ 4 xuống 1, thứ tự dừng mong đợi?** `db-3`, rồi `db-2`, rồi `db-1`; giữ `db-0`.
-4. **Parallel có nghĩa ba Pod sẽ Ready đúng cùng một giây?** Không. Scheduler, image, volume, network và ứng dụng có thời gian khởi động khác nhau.
-5. **StatefulSet có `podManagementPolicy: Parallel` và `updateStrategy: RollingUpdate`. Cập nhật image có tự thay cả ba Pod cùng lúc không?** Không. RollingUpdate của StatefulSet vẫn điều khiển thứ tự cập nhật, thường từ ordinal cao xuống thấp.
-6. **Khi nào `OrderedReady` có thể tạo deadlock?** Khi Pod đầu tiên chỉ Ready sau khi các ordinal chưa được tạo đã xuất hiện, chẳng hạn chờ quorum ba thành viên.
-7. **Pod `db-1` bị thay thế, tên và IP có luôn giữ nguyên không?** Tên/ordinal giữ ổn định; UID thay đổi và IP có thể đổi.
-8. **Scale down một StatefulSet có `volumeClaimTemplates` có luôn xóa PVC không?** Không. Chính sách mặc định thường giữ PVC; phải xem chính sách retention và tài nguyên lưu trữ thực tế.
-9. **Có thể đổi `podManagementPolicy` từ OrderedReady sang Parallel bằng patch sau khi tạo StatefulSet không?** Thông thường không được, vì trường này không thể cập nhật tại chỗ; cần quy trình chuyển đổi được lập kế hoạch.
-10. **Pod ordinal cao `Terminating` lâu, có nên force delete để scale down nhanh?** Không mặc định. Cần xác minh kubelet/node, finalizer, volume và rủi ro nhiều writer trước.
+1. **StatefulSet `db` has 3 replicas and `OrderedReady`; `db-0` is not Ready. Will `db-1` be created immediately?** Under standard `OrderedReady` mechanics, no; the controller waits for the preceding ordinal Pod to be Running/Ready.
+2. **Does switching to `Parallel` remove the names `db-0`, `db-1`?** No. Ordinal identity remains; only Pod creation/removal ordering changes.
+3. **Scaling `OrderedReady` from 4 down to 1: what is the expected termination order?** `db-3`, then `db-2`, then `db-1`; keeping `db-0`.
+4. **Does `Parallel` mean three Pods will become Ready in the exact same second?** No. Scheduling, image pulls, volumes, networking, and application startup times differ.
+5. **A StatefulSet has `podManagementPolicy: Parallel` and `updateStrategy: RollingUpdate`. Does updating the image replace all three Pods simultaneously?** No. StatefulSet's `RollingUpdate` still controls update order, typically from highest ordinal to lowest.
+6. **When can `OrderedReady` cause a deadlock?** When the first Pod only becomes Ready after not-yet-created ordinals appear, such as waiting for a three-member quorum.
+7. **Pod `db-1` is replaced. Do its name and IP always stay the same?** Name/ordinal stay stable; UID changes and IP can change.
+8. **Does scaling down a StatefulSet with `volumeClaimTemplates` always delete PVCs?** No. The default policy generally retains PVCs; check actual retention policies and storage resources.
+9. **Can `podManagementPolicy` be changed from `OrderedReady` to `Parallel` via patch after creating the StatefulSet?** Generally no, as the field cannot be updated in place; a planned transition procedure is required.
+10. **A high-ordinal Pod stays `Terminating` for a long time. Should you force-delete it to speed up scale-down?** Not by default. Verify kubelet/node status, finalizers, volumes, and multi-writer risks first.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **`OrderedReady`** tạo Pod theo ordinal tăng dần và chờ Running/Ready; khi scale down, kết thúc theo ordinal giảm dần.
-- **`Parallel`** không chờ Pod trước Ready khi tạo và có thể gửi yêu cầu dừng nhiều Pod cùng lúc, nhưng vẫn giữ **danh tính ordinal/PVC**.
-- **`podManagementPolicy` và `updateStrategy` là hai cơ chế khác nhau.** Chọn Parallel không làm RollingUpdate của StatefulSet tự trở thành cập nhật song song.
-- **Tên Pod ổn định không có nghĩa IP cố định.** Headless Service và DNS giúp các thành viên tìm nhau, nhưng readiness/DNS caching có thể ảnh hưởng thời điểm truy cập.
-- **Sự an toàn của dữ liệu do ứng dụng và storage đảm bảo.** Thứ tự tạo/dừng không thay thế quorum, replication, fencing, backup hay graceful shutdown.
-- **Quan sát trạng thái thực tế trước khi can thiệp:** StatefulSet spec, Pod Ready, Events, log, EndpointSlice, PVC/PV và khả năng của node.
+- **`OrderedReady`** creates Pods in ascending ordinal order and waits for Running/Ready; on scale-down, it terminates in descending ordinal order.
+- **`Parallel`** does not wait for previous Pods to be Ready on creation and can request termination of multiple Pods concurrently, while preserving **ordinal/PVC identity**.
+- **`podManagementPolicy` and `updateStrategy` are two separate mechanisms.** Choosing `Parallel` does not turn StatefulSet `RollingUpdate` into parallel updates.
+- **Stable Pod names do not mean fixed IPs.** Headless Services and DNS help members locate one another, though readiness and DNS caching affect reachability timing.
+- **Data safety is ensured by the application and storage.** Creation/termination ordering does not replace quorum, replication, fencing, backups, or graceful shutdown.
+- **Observe actual state before intervening:** StatefulSet spec, Pod Ready status, Events, logs, EndpointSlices, PVC/PV, and node capacity.
 
-Lựa chọn chính sách quản lý Pod phải dựa trên **điều kiện phụ thuộc giữa các thành viên khi khởi động và kết thúc**. Nếu thành viên sau phải chờ thành viên trước sẵn sàng, `OrderedReady` diễn đạt đúng yêu cầu. Nếu tất cả thành viên phải tồn tại trước khi bất kỳ ai Ready, `Parallel` thường là điểm khởi đầu hợp lý hơn, cùng với cơ chế đảm bảo tính nhất quán và khôi phục của chính ứng dụng.
+Choosing a Pod management policy should be based on **startup and shutdown dependencies among members**. If later members must wait for earlier members to be ready, `OrderedReady` accurately expresses that requirement. If all members must exist before any can become Ready, `Parallel` is usually a more reasonable starting point, paired with the application's own consistency and recovery mechanisms.

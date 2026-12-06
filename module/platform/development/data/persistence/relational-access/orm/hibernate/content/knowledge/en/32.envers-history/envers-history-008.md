@@ -1,33 +1,33 @@
-# Revision entity tùy chỉnh cho người thao tác hoặc ngữ cảnh yêu cầu
+# Custom Revision Entity for Actor or Request Context
 
-Khi bật Hibernate Envers bằng `@Audited`, ứng dụng có thể lưu lịch sử những lần thêm, sửa hoặc xóa entity. Mặc định, Envers tạo dữ liệu revision để trả lời các câu hỏi:
+When Hibernate Envers is enabled via `@Audited`, the application can store history of entity additions, modifications, or deletions. By default, Envers creates revision data answering questions such as:
 
-- Entity này có trạng thái gì ở revision số 25?
-- Những lần thay đổi của một đơn hàng xảy ra ở revision nào?
-- Một revision xuất hiện vào khoảng thời gian nào?
-- Đó là thao tác thêm (`ADD`), sửa (`MOD`) hay xóa (`DEL`)?
+- What state did this entity have at revision 25?
+- At which revisions did changes to an order occur?
+- Around what time did a revision appear?
+- Was it an add (`ADD`), modify (`MOD`), or delete (`DEL`) operation?
 
-Trong ứng dụng thực tế, những câu hỏi đó thường chưa đủ. Nhóm vận hành còn muốn biết:
+In real-world applications, those questions are often not enough. Operations teams also want to know:
 
-- **Ai** là người gây ra thay đổi?
-- Thao tác xuất phát từ **HTTP API, admin console, job hay integration service**?
-- Thay đổi diễn ra trong **request/correlation ID** nào?
-- Thuộc **tenant** nào trong hệ thống đa khách hàng?
-- Có **lý do nghiệp vụ** hoặc mã tác vụ nào cần truy vết không?
+- **Who** caused the change?
+- Did the operation come from **HTTP API, admin console, job, or integration service**?
+- Which **request/correlation ID** did the change happen under?
+- Which **tenant** does it belong to in a multi-tenant system?
+- Is there a **business reason** or task code to trace?
 
-**Revision entity tùy chỉnh** cho phép thêm các metadata trên vào bản ghi revision dùng chung của Envers. Thay vì chỉ có số revision và timestamp, mỗi revision có thể chứa mã định danh người thao tác cùng ngữ cảnh đáng tin cậy ở thời điểm Envers ghi nhận thay đổi.
+A **custom revision entity** lets you add the above metadata onto Envers's shared revision record. Instead of just revision number and timestamp, each revision can store the actor identifier along with trusted context at the time Envers records the change.
 
-Tuy nhiên, revision **không đồng nghĩa HTTP request** và cũng **không đồng nghĩa một entity change đơn lẻ**. Một transaction có thể sửa nhiều audited entities và chúng thường cùng tham chiếu một revision; một HTTP request có thể tạo nhiều transactions/revisions hoặc không tạo revision nào. Hiểu đúng đơn vị dữ liệu này là điều kiện để thiết kế audit log không gây hiểu nhầm.
+However, a revision is **not synonymous with an HTTP request** and **not synonymous with a single entity change**. One transaction can modify multiple audited entities that all share one revision; one HTTP request can create multiple transactions/revisions or none at all. Understanding this unit of data accurately is essential to designing a non-misleading audit log.
 
-Bài học hướng dẫn cách dùng `@RevisionEntity`, `DefaultRevisionEntity`, `RevisionListener`, cách lấy user/request context trong Spring Boot, cách truy vấn metadata bằng `AuditReader`, quản lý schema/migration và kiểm thử độ đúng của audit trail.
+This lesson explains how to use `@RevisionEntity`, `DefaultRevisionEntity`, `RevisionListener`, how to capture user/request context in Spring Boot, how to query metadata with `AuditReader`, how to manage schema/migrations, and how to test audit trail accuracy.
 
 ---
 
-## 1. Revision trong Envers gồm những gì?
+## 1. What Does a Revision in Envers Consist Of?
 
-Envers là module audit của Hibernate ORM, cung cấp cơ chế ghi lịch sử cho các entity được đánh dấu `@Audited`. Thường cần dependency `hibernate-envers` **cùng phiên bản tương thích** với `hibernate-core`.
+Envers is Hibernate ORM's auditing module, providing history tracking for entities annotated with `@Audited`. It typically requires the `hibernate-envers` dependency at a **compatible version** matching `hibernate-core`.
 
-Ví dụ Gradle khi dùng dependency management:
+Gradle example using dependency management:
 
 ```kotlin
 dependencies {
@@ -35,9 +35,9 @@ dependencies {
 }
 ```
 
-Nếu build không dùng BOM hoặc dependency management, phải chọn phiên bản khớp Hibernate ORM và Jakarta Persistence stack. Không lắp tùy ý Envers 7.x với Hibernate Core 6.x.
+If the build lacks a BOM or dependency management, select a version matching Hibernate ORM and the Jakarta Persistence stack. Do not arbitrarily combine Envers 7.x with Hibernate Core 6.x.
 
-Một entity:
+An entity:
 
 ```java
 import jakarta.persistence.*;
@@ -69,9 +69,9 @@ public class PurchaseOrder {
 }
 ```
 
-Envers có thể duy trì bảng lịch sử như `purchase_orders_AUD`, với dữ liệu entity theo revision, ngoài bảng nghiệp vụ `purchase_orders`.
+Envers can maintain a history table such as `purchase_orders_AUD` with entity data by revision, alongside the business table `purchase_orders`.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```mermaid
 erDiagram
@@ -97,35 +97,35 @@ erDiagram
     }
 ```
 
-Tên bảng audit, tên cột và kiểu SQL thực tế phụ thuộc naming configuration, Envers strategy, Hibernate version và Dialect. `REVINFO`, `REV`, `REVTSTMP` là các tên thường gặp với mapping revision mặc định.
+Actual audit table names, column names, and SQL types depend on naming configuration, Envers strategy, Hibernate version, and Dialect. `REVINFO`, `REV`, and `REVTSTMP` are common defaults with standard revision mapping.
 
-### 1.1. Hai lớp dữ liệu khác nhau
+### 1.1. Two Distinct Data Layers
 
-| Dữ liệu | Ví dụ | Câu hỏi |
+| Data | Example | Question |
 |---|---|---|
-| Audited entity snapshot | `purchase_orders_AUD` | Đơn hàng có giá trị gì ở revision N? |
-| Revision metadata | `REVINFO` hoặc custom table | Revision N xảy ra khi nào, bởi ai, trong ngữ cảnh gì? |
-| Revision type | `REVTYPE` trong audit row | Entity được thêm, sửa hay xóa tại N? |
-| Current business table | `purchase_orders` | Trạng thái đang có bây giờ là gì? |
+| Audited entity snapshot | `purchase_orders_AUD` | What values did the order have at revision N? |
+| Revision metadata | `REVINFO` or custom table | When did revision N occur, by whom, in what context? |
+| Revision type | `REVTYPE` in audit row | Was the entity added, modified, or deleted at N? |
+| Current business table | `purchase_orders` | What is the current active state right now? |
 
-**Metadata người thao tác nên nằm ở revision entity khi nó áp dụng cho cả transaction**, tránh lặp lại user/request data ở mọi audit row.
+**Actor metadata should live on the revision entity when it applies to the whole transaction**, avoiding duplicating user/request data across every audit row.
 
-### 1.2. Revision number không phải entity version
+### 1.2. Revision Number Is Not Entity Version
 
-Entity có thể có:
+An entity may have:
 
 ```java
 @Version
 private long version;
 ```
 
-`@Version` dùng cho optimistic locking và có semantics riêng của entity. **Envers revision number** biểu diễn một mốc audit (thường trên phạm vi những thay đổi được audit trong một persistence unit/schema) và có thể được chia sẻ giữa nhiều entity snapshots.
+`@Version` serves optimistic locking and has entity-specific semantics. **Envers revision number** represents an audit milestone (usually scoped across audited changes in a persistence unit/schema) and can be shared across multiple entity snapshots.
 
-Không dùng revision number thay thế `@Version` để phòng lost update. Ngược lại, version tăng không nhất thiết có cùng giá trị với số revision Envers.
+Do not substitute revision numbers for `@Version` to prevent lost updates. Conversely, version increments do not necessarily equal Envers revision numbers.
 
-## 2. Một transaction có thể tạo một revision cho nhiều entity
+## 2. One Transaction Can Create One Revision for Multiple Entities
 
-Giả sử trong một transaction:
+Suppose inside one transaction:
 
 ```java
 @Transactional
@@ -143,7 +143,7 @@ public void confirmOrder(Long orderId) {
 }
 ```
 
-Nếu `PurchaseOrder`, `Payment` và `AuditNote` đều được audit và có thay đổi thực sự, Envers thường dùng **cùng một revision** cho các audit rows được tạo trong transaction đó.
+If `PurchaseOrder`, `Payment`, and `AuditNote` are all audited and actually changed, Envers typically uses **the same revision** for audit rows created in that transaction.
 
 ```text
 Revision #150
@@ -157,24 +157,24 @@ Revision #150
        +-- audit_notes_AUD     (id=11, REV=150, ADD)
 ```
 
-Lợi ích là metadata được lưu một lần và mọi audited rows trong transaction có thể join qua `REV` để biết cùng người thao tác/ngữ cảnh.
+The benefit is storing metadata once so all audited rows in the transaction can join via `REV` to identify the same actor/context.
 
-### 2.1. Những trường hợp không có revision
+### 2.1. Cases Where No Revision Is Created
 
-Envers không tự tạo một revision cho mọi HTTP request. Ví dụ:
+Envers does not create a revision for every HTTP request. For example:
 
-- Request chỉ đọc entity.
-- Transaction không thay đổi audited state.
-- Chỉ thay đổi entity không đánh dấu `@Audited`.
-- Một thao tác có thay đổi Java nhưng dirty checking cho thấy persistent state thực tế không đổi.
-- Giao dịch rollback trước khi commit.
-- Bulk SQL/HQL đi ngoài cơ chế event/listener mà Envers dựa vào.
+- Requests that only read entities.
+- Transactions that do not modify audited state.
+- Changes only to entities not marked `@Audited`.
+- Operations modifying Java fields where dirty checking finds persistent state unchanged.
+- Transactions rolling back before commit.
+- Bulk SQL/HQL bypassing the event/listener mechanisms Envers relies on.
 
-Không nên phát biểu “một request = một REVINFO row”. Nếu cần nhật ký **mọi HTTP request hoặc mọi business command**, hãy dùng request audit/application event log riêng, kết hợp Envers nơi cần lưu state history.
+Do not state "one request = one REVINFO row". If you need a log of **every HTTP request or every business command**, use a dedicated request audit/application event log alongside Envers where state history is needed.
 
-### 2.2. Một request có thể có nhiều revisions
+### 2.2. One Request Can Have Multiple Revisions
 
-Một HTTP request có thể gọi hai service transactions riêng, ví dụ qua `REQUIRES_NEW` hoặc nhiều bước nghiệp vụ:
+One HTTP request can invoke two separate service transactions, such as via `REQUIRES_NEW` or multiple business steps:
 
 ```text
 Request req-5ab9
@@ -182,35 +182,35 @@ Request req-5ab9
   Transaction B -> Revision 151
 ```
 
-Cả hai revision có thể lưu cùng `requestId` nhưng có số revision khác nhau. Nhờ đó có thể truy vết các transaction cùng xuất phát từ một request, nhưng **requestId không phải khóa chính của revision entity**.
+Both revisions can store the same `requestId` yet have different revision numbers. This lets you trace transactions originating from one request, while **`requestId` is not the primary key of the revision entity**.
 
-### 2.3. Timestamp và thứ tự sự kiện
+### 2.3. Timestamps and Event Ordering
 
-Revision entity mặc định có timestamp. Nó là một chỉ dấu thời gian của revision, không tự chứng minh thứ tự tuyệt đối của các sự kiện ở mọi database node và mọi clock. Với concurrency, transaction lifetime và độ chính xác timestamp, không nên dùng timestamp một mình để thay thế revision identity/order.
+The default revision entity has a timestamp. It is a time marker for the revision, not proof of absolute event order across all database nodes and clocks. Given concurrency, transaction lifetimes, and timestamp precision, do not use timestamp alone in place of revision identity/order.
 
-Nếu cần truy vết order có ý nghĩa nghiệp vụ hoặc external event ordering, phải định nghĩa mô hình riêng và xem xét transaction commit sequence.
+If business-meaningful ordering or external event ordering is needed, define a dedicated model and consider transaction commit sequences.
 
-## 3. Mặc định Envers lưu revision metadata thế nào?
+## 3. How Does Envers Store Revision Metadata by Default?
 
-Một revision entity cơ bản chứa:
+A basic revision entity contains:
 
-- **Revision number**: định danh revision, được đánh dấu `@RevisionNumber`.
-- **Revision timestamp**: thời gian Envers tạo revision, được đánh dấu `@RevisionTimestamp`.
+- **Revision number**: revision identifier, annotated with `@RevisionNumber`.
+- **Revision timestamp**: time Envers created the revision, annotated with `@RevisionTimestamp`.
 
-Khi không cấu hình custom revision entity, Envers dùng mapping revision entity mặc định. Thông thường có bảng `REVINFO` với các cột `REV` và `REVTSTMP`.
+When no custom revision entity is configured, Envers uses the default revision entity mapping. Typically this is table `REVINFO` with columns `REV` and `REVTSTMP`.
 
-Muốn thêm `actorId` hoặc `requestId`, cần khai một **revision entity tùy chỉnh**, được đánh dấu `@RevisionEntity`.
+To add `actorId` or `requestId`, declare a **custom revision entity**, annotated with `@RevisionEntity`.
 
-Hai hướng thực hiện:
+Two approaches:
 
-1. **Kế thừa `DefaultRevisionEntity`**: đơn giản, tái sử dụng mapping revision number/timestamp mặc định.
-2. **Tự khai đầy đủ revision entity**: chủ động ID strategy, column types, names và các metadata khác bằng `@RevisionNumber`/`@RevisionTimestamp`.
+1. **Extend `DefaultRevisionEntity`**: simple, reuses default revision number/timestamp mapping.
+2. **Declare a full revision entity from scratch**: fully control ID strategy, column types, names, and additional metadata using `@RevisionNumber`/`@RevisionTimestamp`.
 
-Với hầu hết ứng dụng chỉ cần thêm actor/request fields, **kế thừa `DefaultRevisionEntity`** là cách bắt đầu hợp lý.
+For most applications needing only actor/request fields, **extending `DefaultRevisionEntity`** is a reasonable starting point.
 
-## 4. Tạo custom revision entity bằng DefaultRevisionEntity
+## 4. Creating a Custom Revision Entity via DefaultRevisionEntity
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.audit;
@@ -287,13 +287,13 @@ public class ApplicationRevisionEntity
 }
 ```
 
-`DefaultRevisionEntity` cung cấp mapping của revision identifier và revision timestamp, cùng getter tương ứng. Trong ví dụ này không cần khai lại `@Id`, `@RevisionNumber` và `@RevisionTimestamp`.
+`DefaultRevisionEntity` provides the mapping and getters for revision identifier and revision timestamp. In this example you do not redeclare `@Id`, `@RevisionNumber`, or `@RevisionTimestamp`.
 
-### 4.1. Tại sao chọn actorId thay cho username?
+### 4.1. Why Choose actorId Instead of Username?
 
-Một username có thể được đổi. Email, họ tên hoặc số điện thoại còn là dữ liệu cá nhân và có thể không phù hợp để lưu lâu dài trong audit.
+A username can change. Email, full name, or phone number are also personal data and may be unsuitable to retain long-term in audits.
 
-Một `actorId` **ổn định, không mang bí mật và ít thay đổi** thường phù hợp hơn:
+A **stable, secret-free, immutable `actorId`** is usually better:
 
 ```text
 actor_id = "usr-01JF..."
@@ -301,43 +301,43 @@ actor_id = "svc-payment-sync"
 actor_id = "system"
 ```
 
-Hệ thống phân quyền có thể tra cứu thông tin hiển thị hiện tại từ actor ID. Nếu account bị xóa hoặc anonymize theo chính sách dữ liệu, audit cần phương án hiển thị tương ứng.
+Authorization systems can look up current display info from the actor ID. If an account is deleted or anonymized under data policies, auditing needs a corresponding display strategy.
 
-### 4.2. Nên lưu những context fields nào?
+### 4.2. Which Context Fields Should Be Stored?
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `actorId` | Xác định người hoặc service gây thay đổi | ID ổn định, do hệ thống tin cậy cấp |
-| `tenantId` | Phân vùng dữ liệu đa tenant | Không lấy mù quáng từ header không xác thực |
-| `requestId` | Liên kết với request/trace | Có thể xuất hiện ở nhiều revisions |
-| `actionSource` | HTTP, JOB, MESSAGE, SYSTEM, CLI | Dùng controlled vocabulary |
-| `reasonCode` | Mã lý do nghiệp vụ đã chuẩn hóa | Tránh chứa thông tin nhạy cảm/free-text không kiểm soát |
+| `actorId` | Identifies person or service causing the change | Stable ID issued by trusted system |
+| `tenantId` | Multi-tenant data isolation | Never take blindly from unauthenticated headers |
+| `requestId` | Correlates with request/trace | May appear across multiple revisions |
+| `actionSource` | HTTP, JOB, MESSAGE, SYSTEM, CLI | Use a controlled vocabulary |
+| `reasonCode` | Standardized business reason code | Avoid uncontrolled free-text or sensitive info |
 
-Không cần mặc định lưu toàn bộ URL, headers, raw IP, access token, user agent, body request hoặc exception stack trace vào revision entity. Đó có thể là thông tin nhạy cảm, dung lượng lớn và có yêu cầu retention khác audit state.
+Avoid by default storing full URLs, headers, raw IPs, access tokens, user agents, request bodies, or exception stack traces in the revision entity. Those can carry sensitive info, large payloads, and different retention needs from audit state.
 
-### 4.3. Nullable fields và migrations
+### 4.3. Nullable Fields and Migrations
 
-Các `@Column` trong ví dụ chưa đặt `nullable=false` để dễ giải thích chuyện dữ liệu lịch sử không có metadata mới.
+The `@Column` annotations in the example omit `nullable=false` to make it easy to explain legacy history lacking the new metadata.
 
-Với schema mới, có thể yêu cầu `actor_id NOT NULL` nếu mọi transaction audited đều được gán actor fallback rõ ràng. Với schema đã có hàng nghìn revisions, không thể chỉ thêm cột NOT NULL rồi không backfill. Cần migration theo giai đoạn.
+For a brand-new schema, you can require `actor_id NOT NULL` if every audited transaction is guaranteed an explicit fallback actor. For a schema with thousands of existing revisions, you cannot simply add a NOT NULL column without backfilling. Migrate in phases.
 
-### 4.4. Một revision entity trên một audit configuration
+### 4.4. One Revision Entity per Audit Configuration
 
-Envers cần một revision entity mapping thống nhất cho persistence unit/audit setup tương ứng. Không nên tạo nhiều class khác nhau cùng gắn `@RevisionEntity` và mong Envers tự chọn theo controller, tenant hoặc entity type.
+Envers expects a single consistent revision entity mapping for the persistence unit/audit setup. Do not create multiple distinct classes annotated `@RevisionEntity` expecting Envers to switch dynamically by controller, tenant, or entity type.
 
-Nếu cần metadata phân biệt từng loại thao tác, dùng fields như `actionSource`/`reasonCode` hoặc một bảng application audit riêng. Envers revision entity là metadata **cấp revision**, không phải cấp mỗi request handler.
+If metadata distinguishing specific operation types is needed, use fields like `actionSource`/`reasonCode` or a separate application audit table. An Envers revision entity is **revision-level** metadata, not per-request-handler metadata.
 
-## 5. RevisionListener nhận nhiệm vụ gì?
+## 5. What Is RevisionListener Responsible For?
 
-`RevisionListener` của Envers có một callback:
+Envers's `RevisionListener` has one callback:
 
 ```java
 void newRevision(Object revisionEntity);
 ```
 
-Envers gọi callback khi tạo revision entity mới. Listener có cơ hội gán custom metadata **trước khi revision được ghi**.
+Envers invokes this callback when creating a new revision entity. The listener gets a chance to set custom metadata **before the revision is persisted**.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 package com.example.audit;
@@ -358,25 +358,25 @@ public class ApplicationRevisionListener
 }
 ```
 
-Tất cả các revision phát sinh từ application sẽ có actor/source mặc định như trong ví dụ. Nhưng thực tế cần lấy **actor của transaction hiện tại**.
+Every revision generated by the application will get default actor/source as shown. In practice, however, you need **the actor of the current transaction**.
 
-### 5.1. Listener không phải callback của từng entity
+### 5.1. The Listener Is Not a Per-Entity Callback
 
-`RevisionListener.newRevision(...)` được gọi khi Envers tạo một revision, không phải mỗi lần một entity field thay đổi.
+`RevisionListener.newRevision(...)` runs when Envers creates a revision, not each time an entity field changes.
 
-Do đó trong callback thông thường **không có `PurchaseOrder.id` hoặc danh sách tất cả changed entities** như một tham số mặc định. Muốn biết entity nào thay đổi, cần dùng cơ chế query Envers hoặc entity tracking extension phù hợp, không cố lấy entity ID bằng cách suy diễn từ request.
+Thus inside a standard callback **there is no `PurchaseOrder.id` or list of all changed entities** as a default parameter. To know which entities changed, use Envers query mechanisms or an appropriate entity tracking extension rather than trying to infer entity IDs from the request.
 
-### 5.2. Listener có thể được gọi muộn
+### 5.2. The Listener May Be Invoked Late
 
-Envers thường làm việc cùng transaction/flush processing. Callback không nhất thiết chạy chính xác tại thời điểm service gọi `entityManager.persist()` hoặc setter.
+Envers typically operates during transaction/flush processing. The callback does not necessarily execute at the exact moment the service calls `entityManager.persist()` or a setter.
 
-Nếu người thao tác được lưu trong ngữ cảnh chỉ có mặt ở một đoạn code rất ngắn nhưng đã bị xóa trước flush/commit, listener có thể đọc sai hoặc không có thông tin.
+If the actor is stored in a context present only during a very brief code block and cleared before flush/commit, the listener may read stale or missing info.
 
-**Phạm vi sống của actor context phải bao trùm thời điểm Envers tạo revision**, không chỉ thời điểm gọi method domain.
+**The lifetime of actor context must span the moment Envers creates the revision**, not merely when domain methods are called.
 
-## 6. Cách lấy người thao tác: Spring Security và context nghiệp vụ
+## 6. How to Capture Actor: Spring Security and Business Context
 
-Trong một ứng dụng web Spring Security, principal thường có thể truy xuất từ `SecurityContextHolder` trong request thread:
+In a Spring Security web app, the principal is typically accessible from `SecurityContextHolder` on the request thread:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -386,16 +386,16 @@ Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 ```
 
-Sau đó cần phân biệt:
+Then distinguish:
 
-- Người dùng đã đăng nhập.
+- Authenticated human user.
 - Anonymous authentication.
 - Service account.
-- Batch job không có web SecurityContext.
-- Internal command do hệ thống sinh.
-- Thread khác không được propagate SecurityContext.
+- Batch job lacking web SecurityContext.
+- System-generated internal command.
+- Another thread without SecurityContext propagated.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 String actorId = "system";
@@ -407,25 +407,25 @@ if (authentication != null &&
 }
 ```
 
-Đây là demo cơ bản. `authentication.getName()` có thể là username/email, **không mặc nhiên là stable internal ID**. Với production, lấy định danh ổn định từ custom principal/claim đã được xác thực và ánh xạ đúng tenant.
+This is a basic demo. `authentication.getName()` may be a username/email, **not automatically a stable internal ID**. In production, extract a stable identifier from an authenticated custom principal/claim and map the tenant accurately.
 
-### 6.1. Không đặt toàn bộ logic bảo mật trực tiếp vào RevisionListener
+### 6.1. Do Not Put All Security Logic Directly Inside RevisionListener
 
-Nếu listener tự gọi nhiều Spring beans, SecurityContext, request object và external services để suy ra actor, nó trở nên khó kiểm thử và phụ thuộc HTTP context.
+If the listener itself calls multiple Spring beans, SecurityContext, request objects, and external services to deduce the actor, it becomes hard to test and tightly coupled to HTTP context.
 
-Một thiết kế rõ ràng hơn:
+A cleaner design:
 
-1. Ở ranh giới application, nhận biết actor/tenant/request theo nguồn tin cậy.
-2. Chuẩn hóa metadata thành một object nhỏ.
-3. Đảm bảo metadata hiện diện trong suốt transaction/flush.
-4. RevisionListener chỉ đọc metadata đã chuẩn hóa và gán vào revision entity.
-5. Nếu thiếu metadata, áp chính sách fallback/throw exception đã định.
+1. At the application boundary, identify actor/tenant/request from trusted sources.
+2. Normalize metadata into a small object.
+3. Ensure metadata stays present throughout the transaction/flush.
+4. RevisionListener simply reads the normalized metadata and assigns it to the revision entity.
+5. If metadata is missing, apply the defined fallback/exception policy.
 
-Cách tiếp cận này xử lý được cả HTTP, async, scheduled jobs và message consumers theo những nguồn context riêng.
+This approach handles HTTP, async, scheduled jobs, and message consumers via their respective context sources.
 
-## 7. Định nghĩa RevisionContext nhỏ, rõ trách nhiệm
+## 7. Defining a Small, Focused `RevisionContext`
 
-Có thể dùng một Java record:
+You can use a Java record:
 
 ```java
 package com.example.audit;
@@ -439,7 +439,7 @@ public record RevisionContext(
 ) {}
 ```
 
-Ví dụ values:
+Example values:
 
 ```java
 new RevisionContext(
@@ -451,47 +451,47 @@ new RevisionContext(
 );
 ```
 
-Đây là **metadata đã được xác thực/chuẩn hóa**, không phải bản sao nguyên văn request headers.
+This is **authenticated/normalized metadata**, not verbatim request headers.
 
-### 7.1. Actor có thể là người hoặc hệ thống
+### 7.1. Actors Can Be Human or System
 
-Một người dùng web:
+A web user:
 
 ```text
 actorId      = usr-481
 actionSource = HTTP
 ```
 
-Một scheduled job:
+A scheduled job:
 
 ```text
 actorId      = svc-expiration-job
 actionSource = JOB
 ```
 
-Một message consumer:
+A message consumer:
 
 ```text
 actorId      = svc-payment-handler
 actionSource = MESSAGE
-requestId    = correlation ID từ messaging
+requestId    = correlation ID from messaging
 ```
 
-Không cố gán mọi thay đổi cho người dùng có tên “admin” khi chúng thực sự do một background process tự động thực hiện. Audit cần phản ánh **nguồn tác động thật**.
+Do not label everything as a user named "admin" when an automated background process actually performed it. Audits must reflect **the true source of action**.
 
-### 7.2. Vì sao reasonCode nên là mã?
+### 7.2. Why Should `reasonCode` Be a Code?
 
-Mã `ORDER_CONFIRMATION` hoặc `ADMIN_CORRECTION` ổn định và có thể truy vấn. Free-text reason có thể chứa PII, bí mật hoặc payload rất dài, khó kiểm soát.
+Codes like `ORDER_CONFIRMATION` or `ADMIN_CORRECTION` are stable and queryable. Free-text reasons can contain PII, secrets, or oversized payloads that are hard to govern.
 
-Nếu cần lưu lời giải thích dài, thiết kế bảng business event/change request riêng có retention và authorization phù hợp; revision metadata giữ mã tham chiếu hoặc correlation ID.
+If long explanations must be stored, design a separate business event/change request table with appropriate retention and authorization; revision metadata holds reference codes or correlation IDs.
 
-## 8. Truyền context đến listener qua ThreadLocal có kiểm soát
+## 8. Passing Context to the Listener via Controlled ThreadLocal
 
-Một lựa chọn đơn giản trong Spring MVC đồng bộ là ThreadLocal. Listener của Envers chạy trong transaction/flush của cùng thread, nên có thể đọc context mà không phụ thuộc dependency injection của listener.
+A simple option in synchronous Spring MVC is ThreadLocal. Envers's listener runs within the transaction/flush on the same thread, so it can read context without depending on listener dependency injection.
 
-**Lưu ý:** ThreadLocal chỉ phù hợp khi logic được kiểm soát trên cùng thread. Nó **không tự truyền qua `@Async`, thread pools, reactive pipelines hay message handlers**.
+**Note:** ThreadLocal only works when logic is controlled on the same thread. It **does not automatically propagate across `@Async`, thread pools, reactive pipelines, or message handlers**.
 
-Ví dụ holder có hỗ trợ nested scope:
+Holder example supporting nested scopes:
 
 ```java
 package com.example.audit;
@@ -528,19 +528,19 @@ public final class RevisionContextHolder {
 }
 ```
 
-### 8.1. Vì sao phải remove trong finally/close?
+### 8.1. Why Must You Remove in `finally`/`close`?
 
-Servlet container dùng lại threads. Nếu một request để lại ThreadLocal:
+Servlet containers reuse threads. If a request leaves a ThreadLocal behind:
 
 ```text
 Request A: actor usr-1
 Thread reused
-Request B: actor usr-2 nhưng holder vẫn usr-1
+Request B: actor usr-2 yet holder still holds usr-1
 ```
 
-thì một revision của request B có thể bị ghi nhầm người thao tác. Đó là lỗi audit nghiêm trọng.
+a revision from request B can be misattributed to the wrong actor. That is a severe audit bug.
 
-`try-with-resources` giúp cleanup tự động ngay cả khi service ném exception:
+`try-with-resources` cleans up automatically even if the service throws an exception:
 
 ```java
 try (RevisionContextHolder.Scope ignored =
@@ -548,14 +548,14 @@ try (RevisionContextHolder.Scope ignored =
 
     commandService.confirmOrder(orderId);
 
-} // Tự restore/remove context.
+} // Automatically restores/removes context.
 ```
 
-Không để context dưới dạng một static mutable field duy nhất dùng chung mọi threads. Cũng không quên xử lý nested calls để không xóa nhầm context của outer scope.
+Never store context in a single static mutable field shared across all threads. Also handle nested calls so inner scopes do not wipe out outer scopes.
 
-### 8.2. Không cần Spring Bean injection trong listener
+### 8.2. No Spring Bean Injection Needed in the Listener
 
-Với holder trên, listener có thể chỉ dùng Java API và logic gán metadata:
+With the holder above, the listener only needs standard Java APIs and metadata assignment logic:
 
 ```java
 package com.example.audit;
@@ -588,13 +588,13 @@ public class ApplicationRevisionListener
 }
 ```
 
-Cách này không dựa vào việc Hibernate có tạo RevisionListener bằng Spring constructor injection hay không. Nó cũng không gọi DB/network từ callback.
+This does not depend on whether Hibernate instantiates `RevisionListener` via Spring constructor injection. It also avoids DB/network calls from the callback.
 
-### 8.3. Fallback không nên che lỗi trách nhiệm
+### 8.3. Fallbacks Should Not Mask Accountability Gaps
 
-Trong ví dụ, thiếu context được gán `system`. Đây có thể là policy phù hợp cho các ứng dụng có jobs cũ, nhưng **không nên tự động gán system cho mọi command nhạy cảm** nếu yêu cầu pháp lý phải biết chính xác human actor.
+In the example, missing context defaults to `system`. That may fit applications with legacy jobs, yet **you should not automatically assign system to sensitive commands** when legal rules require identifying the exact human actor.
 
-Một policy nghiêm ngặt hơn:
+A stricter policy:
 
 ```java
 if (context == null) {
@@ -604,11 +604,11 @@ if (context == null) {
 }
 ```
 
-Việc throw từ listener có thể làm transaction ghi dữ liệu thất bại/rollback, nên phải áp dụng có chủ đích, bảo đảm mọi entry point (HTTP, job, message) cung cấp context trước.
+Throwing from the listener causes the write transaction to fail/roll back, so apply it intentionally and ensure every entry point (HTTP, job, message) provides context first.
 
-## 9. Bao scope cho Spring service transaction đúng thời điểm
+## 9. Wrapping the Spring Service Transaction Scope at the Right Time
 
-Giả sử controller gọi một Spring bean service có `@Transactional`:
+Suppose a controller calls a `@Transactional` Spring bean service:
 
 ```java
 @RestController
@@ -641,7 +641,7 @@ public class OrderCommandController {
 }
 ```
 
-`AuthenticatedAuditContextFactory` là một **application component giả định** có trách nhiệm lấy actor ID/tenant ID từ nguồn đã xác thực, tạo request/correlation ID và reasonCode đáng tin cậy.
+`AuthenticatedAuditContextFactory` is a **hypothetical application component** responsible for obtaining actor ID/tenant ID from authenticated sources and supplying reliable request/correlation IDs and reasonCodes.
 
 Service:
 
@@ -665,13 +665,13 @@ public class OrderCommandService {
 }
 ```
 
-### 9.1. Vì sao scope bao bên ngoài lời gọi service?
+### 9.1. Why Wrap the Scope Outside the Service Call?
 
-Spring `@Transactional` chạy qua proxy: khi `commandService.confirmOrder(id)` được gọi từ controller, transaction advice có thể mở transaction trước khi method chạy và commit/flush trước khi proxy trả control.
+Spring `@Transactional` runs through a proxy: when `commandService.confirmOrder(id)` is called from the controller, transaction advice opens the transaction before the method runs and flushes/commits before the proxy returns control.
 
-Vì scope `RevisionContextHolder.open(context)` vẫn còn đang mở trong lúc service proxy hoàn tất transaction, RevisionListener có thể đọc metadata ngay cả khi revision chỉ được tạo trong flush/commit.
+Because `RevisionContextHolder.open(context)` stays open while the service proxy completes the transaction, `RevisionListener` can read metadata even when the revision is only created during flush/commit.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -682,34 +682,34 @@ sequenceDiagram
     participant DB as Database
     C->>CTX: open(actor, tenant, request)
     C->>TX: confirmOrder()
-    TX->>TX: Bắt đầu transaction
-    TX->>E: Thay đổi audited entity
+    TX->>TX: Begin transaction
+    TX->>E: Modify audited entity
     TX->>E: flush/commit
     E->>CTX: current()
     CTX-->>E: Trusted context
     E->>DB: INSERT REVINFO + entity_AUD
-    TX-->>C: Transaction hoàn thành
+    TX-->>C: Transaction completes
     C->>CTX: close()/remove()
 ```
 
-### 9.2. Khi nào cách này chưa đủ?
+### 9.2. When Is This Pattern Insufficient?
 
-Nếu transaction commit **sau** khi scope đã đóng, listener có thể không thấy context. Ví dụ:
+If the transaction commits **after** the scope has already closed, the listener will not see the context. For example:
 
-- Code mở scope bên trong method nhưng `@Transactional` proxy commit sau method return.
-- Work được gửi tới `@Async` và hoàn thành ở thread khác.
-- Một transaction chạy bất đồng bộ sau response.
-- Một resource/transaction boundary khác không cùng thread.
+- Code opens the scope inside the method while the `@Transactional` proxy commits after the method returns.
+- Work is handed off to `@Async` and finishes on another thread.
+- A transaction executes asynchronously after the response.
+- Another resource/transaction boundary runs on a different thread.
 
-Hãy đặt scope ở một tầng **bao ngoài transaction boundary thật**, hoặc dùng cơ chế context propagation/transaction synchronization phù hợp thiết kế hệ thống.
+Place the scope at a layer **wrapping the real transaction boundary**, or use context propagation/transaction synchronization suited to your architecture.
 
-### 9.3. Không dùng ThreadLocal thay transaction manager
+### 9.3. Do Not Use ThreadLocal in Place of a Transaction Manager
 
-RevisionContextHolder chỉ chuyển metadata. Nó không bắt đầu hoặc commit transaction, không định nghĩa tenant routing/DB connection và không bảo vệ dữ liệu khỏi concurrency. Các trách nhiệm đó vẫn thuộc Spring transaction manager, Hibernate Session và application business logic.
+`RevisionContextHolder` only carries metadata. It does not start or commit transactions, does not configure tenant routing/DB connections, and does not protect data from concurrency. Those responsibilities remain with the Spring transaction manager, Hibernate Session, and application business logic.
 
-## 10. Dùng servlet filter để tạo request context
+## 10. Using a Servlet Filter to Establish Request Context
 
-Với nhiều controllers, có thể dùng một `OncePerRequestFilter` để chuẩn hóa context cho request đồng bộ:
+Across many controllers, a `OncePerRequestFilter` can standardize context for synchronous requests:
 
 ```java
 public class AuditRevisionContextFilter
@@ -740,87 +740,87 @@ public class AuditRevisionContextFilter
 }
 ```
 
-Cần imports từ Spring Web và `jakarta.servlet` tương ứng với Spring Boot 3+/Jakarta stack. Đăng ký filter với vị trí phù hợp **sau khi security principal và tenant đã được xác thực** nếu `contextFactory` cần thông tin đó.
+This needs Spring Web and `jakarta.servlet` imports matching Spring Boot 3+/Jakarta stacks. Register the filter at a position **after the security principal and tenant have been authenticated** if `contextFactory` relies on them.
 
-### 10.1. Filter ordering và SecurityContext
+### 10.1. Filter Ordering and SecurityContext
 
-Nếu filter chạy trước Spring Security authentication, nó có thể chỉ thấy anonymous principal. Khi đó dù request được xác thực sau, actor trong revision vẫn sai.
+If the filter runs before Spring Security authentication, it may see only an anonymous principal. Then even if the request authenticates afterward, the actor in the revision will be wrong.
 
-Không chỉ thêm `@Component` rồi mặc định filter được sắp đúng vị trí. Cần xét Spring Security filter chain, servlet filter order và cách lấy SecurityContext tại thời điểm context được tạo.
+Do not just add `@Component` and assume the filter lands in the right position. Check the Spring Security filter chain, servlet filter order, and how SecurityContext is populated when creating context.
 
-### 10.2. Request ID từ đâu?
+### 10.2. Where Does Request ID Come From?
 
-Ưu tiên correlation ID/trace ID do gateway hoặc application tạo và có validation rõ. Nếu lấy từ HTTP header:
+Prefer gateway- or application-generated correlation/trace IDs with clear validation. If reading from an HTTP header:
 
-- Giới hạn length và charset.
-- Phân biệt external correlation ID với trusted server-generated trace ID.
-- Không cho header tùy ý ghi đè identity/tenant.
-- Không dùng request ID như bằng chứng danh tính.
+- Restrict length and charset.
+- Distinguish external correlation IDs from trusted server-generated trace IDs.
+- Never allow arbitrary headers to override identity/tenant.
+- Never treat request ID as proof of identity.
 
-Trong một implementation đơn giản, có thể tạo server-side UUID:
+In a simple implementation, you can generate a server-side UUID:
 
 ```java
 String requestId = UUID.randomUUID().toString();
 ```
 
-Nhưng trong hệ thống có tracing phân tán, nên dùng context trace đã được chuẩn hóa để liên kết logs/audits.
+In systems with distributed tracing, use the standardized trace context to link logs and audits.
 
-### 10.3. Async servlet dispatch
+### 10.3. Async Servlet Dispatch
 
-`OncePerRequestFilter` và Spring MVC async có quy tắc dispatch riêng. Một ThreadLocal đặt ở filter của request thread **không đương nhiên xuất hiện trong worker thread**. Nếu audited transaction chạy sau khi đã chuyển thread, phải tạo/propagate context mới tại nơi transaction thực thi.
+`OncePerRequestFilter` and Spring MVC async have their own dispatch rules. A ThreadLocal set in the request thread's filter **does not automatically appear in worker threads**. If the audited transaction executes after switching threads, create/propagate fresh context where the transaction executes.
 
-Không dựa vào request scope của servlet để xử lý mọi batch/async workload.
+Do not rely on servlet request scope to cover batch/async workloads.
 
-## 11. RevisionListener có được Spring inject dependency không?
+## 11. Does Spring Inject Dependencies into RevisionListener?
 
-Một số phiên bản/cấu hình Hibernate hỗ trợ các cơ chế bean container hoặc CDI cho những thành phần mở rộng; Spring integration có nhiều đường khởi tạo beans. Tuy nhiên **không nên giả định** rằng class khai trong `@RevisionEntity(SomeListener.class)` luôn được Spring constructor-inject như một `@Service`.
+Some Hibernate versions/configurations support bean containers or CDI for extension components; Spring integration has various bean instantiation paths. However, **do not assume** a class declared in `@RevisionEntity(SomeListener.class)` will always be constructor-injected by Spring like an `@Service`.
 
-Các lựa chọn:
+Options:
 
-- Dùng context holder như ví dụ để listener không phụ thuộc Spring injection.
-- Tích hợp Hibernate BeanContainer/Spring hoặc CDI theo tài liệu đúng version.
-- Cấu hình một provider/wrapper chịu trách nhiệm cung cấp audit context rõ ràng.
-- Với custom event infrastructure, truyền metadata theo transaction boundary do application kiểm soát.
+- Use a context holder as in the example so the listener has no Spring injection dependency.
+- Integrate Hibernate BeanContainer/Spring or CDI per your exact version's documentation.
+- Configure an explicit provider/wrapper supplying audit context.
+- With custom event infrastructure, pass metadata at an application-controlled transaction boundary.
 
-Tránh cách lấy `ApplicationContext` bằng một static global service locator rồi gọi nhiều services từ RevisionListener. Điều này làm listener khó test, dễ tạo dependency cycle và tăng rủi ro thực thi ngoài transaction.
+Avoid fetching `ApplicationContext` via a static global service locator and calling many services from RevisionListener. That makes listeners hard to test, creates dependency cycles, and risks executing outside transactions.
 
-**Listener nên nhẹ:** đọc metadata đã chuẩn hóa, validate, gán fields. Không gọi HTTP API hoặc query database chỉ để xác định username.
+**Listeners should be lightweight:** read normalized metadata, validate, set fields. Do not make HTTP calls or database queries just to look up a username.
 
-## 12. Spring Security actor ID: xác thực, không chỉ hiển thị
+## 12. Spring Security Actor ID: Authenticated, Not Just Displayable
 
-Trong Spring Security, có thể có:
+In Spring Security, you might have:
 
-- Principal với `getName()` là username/email.
-- JWT principal với subject (`sub`).
-- Custom `UserDetails` chứa internal account ID.
+- Principal whose `getName()` is username/email.
+- JWT principal with subject (`sub`).
+- Custom `UserDetails` carrying an internal account ID.
 - Machine-to-machine credentials.
 - Anonymous authentication.
-- Impersonation/delegation flow.
+- Impersonation/delegation flows.
 
-Một actor model tốt có thể tách:
+A good actor model can separate:
 
 ```text
-actorId       = "usr-782"      // Ai thực hiện thực tế
-onBehalfOfId  = "usr-102"      // Nếu được ủy quyền/thay mặt
+actorId       = "usr-782"      // Who actually performed the action
+onBehalfOfId  = "usr-102"      // If delegated/impersonated
 actionSource  = "ADMIN_PANEL"
 requestId     = "req-91ab"
 ```
 
-Nếu hệ thống có impersonation, chỉ lưu “người được giả lập” sẽ làm mất dấu người thực thi. Cần xác định audit semantics và chính sách phân quyền riêng.
+If the system supports impersonation, storing only the "impersonated user" erases the real operator. Define explicit audit semantics and authorization policies.
 
-### 12.1. Không tin tenantId từ request header đơn thuần
+### 12.1. Do Not Blindly Trust `tenantId` from Request Headers
 
-Ví dụ một request gửi:
+Suppose a request sends:
 
 ```text
 X-Tenant-Id: competitor-tenant
 ```
 
-Không lấy giá trị này làm trusted `tenantId` nếu chưa xác thực người gọi có quyền trong tenant đó. Revision metadata sai tenant làm giảm giá trị audit và có thể dẫn đến sai lọc dữ liệu khi truy vấn lịch sử.
+Never adopt this value as trusted `tenantId` without verifying the caller has rights in that tenant. Wrong tenant metadata degrades audit integrity and can corrupt filtering when querying history.
 
-### 12.2. Authenticated identity và business owner khác nhau
+### 12.2. Authenticated Identity and Business Owner Differ
 
-Một admin thay đổi order của customer A:
+An admin modifies an order belonging to customer A:
 
 ```text
 actorId   = admin-7
@@ -828,13 +828,13 @@ tenantId  = tenant-A
 entityId  = order-42
 ```
 
-Người thao tác là admin-7; chủ thể của entity có thể là customer A. Hai định danh trả lời hai câu hỏi khác nhau, không nên thay actor bằng `order.customer.id`.
+The actor is `admin-7`; the owner of the entity may be customer A. These two identifiers answer different questions; do not replace actor with `order.customer.id`.
 
-## 13. Scheduled job, message consumer và hệ thống tự động
+## 13. Scheduled Jobs, Message Consumers, and Automated Systems
 
-OSIV/HTTP request context không tồn tại trong scheduled jobs. Nếu chỉ có servlet filter set RevisionContext, những thay đổi do job có thể được gán actor fallback `system` không rõ nguồn.
+OSIV/HTTP request context does not exist in scheduled jobs. If only a servlet filter sets `RevisionContext`, job-driven changes may fall back to an ambiguous `system` actor.
 
-Hãy tạo context rõ ở job entry point:
+Establish explicit context at job entry points:
 
 ```java
 @Scheduled(cron = "0 0 2 * * *")
@@ -855,30 +855,30 @@ public void expireOldOrders() {
 }
 ```
 
-Nếu `orderCommandService.expireOldOrders()` là method của bean Spring khác và có `@Transactional`, transaction proxy commit khi lời gọi method trở về, lúc context vẫn còn mở.
+If `orderCommandService.expireOldOrders()` is a method on another Spring bean with `@Transactional`, the transaction proxy commits when the method returns, while the context is still open.
 
-### 13.1. Message handler
+### 13.1. Message Handlers
 
-Một message từ payment service có thể chứa correlation ID và business event ID. Consumer nên:
+A message from a payment service may carry a correlation ID and business event ID. The consumer should:
 
-1. Xác minh nguồn và schema message.
-2. Xác định service actor từ identity đã được tin cậy.
-3. Tạo `RevisionContext` cho transaction hiện tại.
-4. Gọi command service transactional.
+1. Verify message origin and schema.
+2. Derive the service actor from a trusted identity.
+3. Create `RevisionContext` for the current transaction.
+4. Invoke the transactional command service.
 5. Close/restore context.
-6. Xử lý retry/idempotency rõ ràng.
+6. Handle retries/idempotency explicitly.
 
-Không lấy username từ một field bất kỳ trong message rồi coi nó là người đã được xác thực nếu producer chưa có trust contract.
+Do not take a username from an arbitrary message field and treat it as an authenticated human unless the producer has an established trust contract.
 
-### 13.2. Một job chia nhiều transactions
+### 13.2. One Job Split Across Multiple Transactions
 
-Nếu job chạy 100 chunks, mỗi chunk commit một transaction, có thể tạo 100 revisions (hoặc ít hơn nếu không có audited change), cùng `actionSource=JOB` và một `jobRunId`/correlation ID.
+If a job runs 100 chunks, each chunk committing a transaction, it can produce 100 revisions (or fewer if there are no audited changes), sharing `actionSource=JOB` and a `jobRunId`/correlation ID.
 
-Điều này là hợp lý. Không ép tất cả chunks vào một transaction khổng lồ chỉ để có một revision number, vì nó làm tăng lock/resource/rollback cost.
+This is reasonable. Do not force all chunks into one giant transaction just to get a single revision number, because that increases lock/resource/rollback costs.
 
-## 14. @Async và ThreadLocal propagation
+## 14. `@Async` and ThreadLocal Propagation
 
-Ví dụ **không an toàn** nếu kỳ vọng ThreadLocal tự truyền:
+**Unsafe** example if expecting ThreadLocal to propagate automatically:
 
 ```java
 try (var ignored = RevisionContextHolder.open(context)) {
@@ -886,16 +886,16 @@ try (var ignored = RevisionContextHolder.open(context)) {
 }
 ```
 
-Nếu `updateOrderAsync` thực thi trong thread pool, ThreadLocal ở request thread thường không xuất hiện ở worker thread. RevisionListener trong worker có thể chỉ thấy `null`.
+If `updateOrderAsync` runs in a thread pool, the request thread's ThreadLocal is typically absent on the worker thread. RevisionListener on the worker may see only `null`.
 
-Các phương án:
+Approaches:
 
-- Truyền `RevisionContext` dưới dạng tham số explicit tới async job và mở scope **bên trong worker** trước transaction.
-- Dùng TaskDecorator/context propagation được cấu hình và kiểm thử.
-- Lưu actor/correlation metadata trong event/message payload đáng tin cậy.
-- Không chuyển managed JPA entities/proxies qua async boundary; truyền IDs/DTOs.
+- Pass `RevisionContext` explicitly as a parameter to the async job and open the scope **inside the worker** before the transaction.
+- Use a configured and tested `TaskDecorator`/context propagation.
+- Persist actor/correlation metadata inside trusted event/message payloads.
+- Do not pass managed JPA entities/proxies across async boundaries; pass IDs/DTOs.
 
-Ví dụ về mặt ý tưởng:
+Conceptual example:
 
 ```java
 public void submitAsync(
@@ -911,19 +911,19 @@ public void submitAsync(
 }
 ```
 
-Cần bảo đảm `orderCommandService` là Spring proxy bean phù hợp và phương thức transactional được gọi qua proxy. Không tạo transaction ở caller rồi mong nó đi qua thread pool.
+Ensure `orderCommandService` is a proper Spring proxy bean and the transactional method is invoked through the proxy. Never start a transaction in the caller expecting it to span into a thread pool.
 
-### 14.1. Reactor/WebFlux không dùng ThreadLocal đơn giản
+### 14.1. Reactor/WebFlux Does Not Use Simple ThreadLocal
 
-Trong reactive execution, một logical request có thể chuyển threads nhiều lần. ThreadLocal không đủ làm nguồn ngữ cảnh đáng tin cậy. Nếu ứng dụng dùng Hibernate Reactive hoặc R2DBC, cơ chế audit/transactions khác với JPA Envers thông thường; không sao chép nguyên thiết kế ThreadLocal này sang reactive pipeline.
+In reactive execution, one logical request can switch threads many times. ThreadLocal is unreliable as a context carrier. If the app uses Hibernate Reactive or R2DBC, audit/transaction mechanics differ from standard JPA Envers; do not copy this ThreadLocal design directly into reactive pipelines.
 
-### 14.2. Dọn sạch context sau mỗi task
+### 14.2. Clean Up Context After Every Task
 
-Thread pools dùng lại threads; quên `remove()` có thể khiến một task mới thừa hưởng actor/tenant của task trước. Dùng try-finally/AutoCloseable tại **chính worker thread**.
+Thread pools reuse threads; forgetting `remove()` can make a new task inherit the previous task's actor/tenant. Use try-finally/`AutoCloseable` on **the worker thread itself**.
 
-## 15. Có nên tự khai đầy đủ revision entity?
+## 15. Should You Declare a Full Custom Revision Entity from Scratch?
 
-Nếu cần kiểm soát revision ID và timestamp mapping mà `DefaultRevisionEntity` không đáp ứng, có thể tự khai:
+If you need control over revision ID and timestamp mappings beyond `DefaultRevisionEntity`, declare it explicitly:
 
 ```java
 @Entity
@@ -952,38 +952,38 @@ public class ApplicationRevisionEntity {
     @Column(name = "actor_id", length = 96)
     private String actorId;
 
-    // Getters/setters và các metadata fields khác.
+    // Getters/setters and other metadata fields.
 }
 ```
 
-Ví dụ này là **phương án thay thế** cho việc kế thừa DefaultRevisionEntity, không phải dùng đồng thời cả hai class trong cùng persistence unit. Imports cho annotations `@RevisionNumber`, `@RevisionTimestamp` và `@RevisionEntity` thuộc `org.hibernate.envers`.
+This example is an **alternative** to extending `DefaultRevisionEntity`, not for using both classes simultaneously in the same persistence unit. Annotations `@RevisionNumber`, `@RevisionTimestamp`, and `@RevisionEntity` are in `org.hibernate.envers`.
 
-### 15.1. Yêu cầu cốt lõi
+### 15.1. Core Requirements
 
-Một custom revision entity đầy đủ cần:
+A full custom revision entity must:
 
-- Là JPA entity được Hibernate quản lý.
-- Có một property revision number đánh dấu `@RevisionNumber`, với kiểu số nguyên thích hợp theo Envers API.
-- Có property timestamp đánh dấu `@RevisionTimestamp` theo kiểu được release hỗ trợ.
-- Có `@RevisionEntity` khai báo revision listener nếu dùng.
-- Có ID generation/naming tương thích với database schema.
-- Không trùng với revision entity khác trong cùng audit setup.
+- Be a Hibernate-managed JPA entity.
+- Have a revision number property marked `@RevisionNumber`, with an integer numeric type supported by Envers APIs.
+- Have a timestamp property marked `@RevisionTimestamp` of a release-supported type.
+- Have `@RevisionEntity` declaring the revision listener if used.
+- Have ID generation/naming compatible with the database schema.
+- Not conflict with another revision entity in the same audit setup.
 
-Không dùng một chuỗi UUID tùy ý làm `@RevisionNumber` rồi giả định mọi API Envers hoạt động như với số revision nguyên; revision identifiers cần kiểu và semantics do Envers hỗ trợ.
+Do not use an arbitrary UUID string as `@RevisionNumber` and assume all Envers APIs work as with integer revision numbers; revision identifiers must use Envers-supported types and semantics.
 
-### 15.2. Khi nào nên kế thừa mặc định?
+### 15.2. When to Extend Default?
 
-Nếu chỉ cần `actorId`/`tenantId`/`requestId`, cách kế thừa ít boilerplate hơn và tránh phải tái tạo mappings chuẩn. Chỉ dùng full custom mapping khi đã có lý do về tên cột, generator, physical schema hoặc legacy migrations.
+If you only need `actorId`/`tenantId`/`requestId`, extending reduces boilerplate and avoids recreating standard mappings. Only use a full custom mapping when column names, generators, physical schema, or legacy migrations demand it.
 
-### 15.3. Revision timestamp là metadata do Envers quản lý
+### 15.3. Revision Timestamp Is Envers-Managed Metadata
 
-Tránh tự set thời gian bằng application request timestamp rồi ghi đè `@RevisionTimestamp`. Thời điểm request bắt đầu và thời điểm revision được tạo có thể khác nhau. Nếu muốn lưu **business event timestamp** hoặc **request received timestamp**, thêm field riêng có tên rõ ràng, đồng thời giữ revision timestamp của Envers để API lịch sử làm việc nhất quán.
+Avoid setting the time to an application request timestamp and overwriting `@RevisionTimestamp`. When the request started and when the revision was created can differ. If you want to record **business event timestamp** or **request received timestamp**, add a separate clearly named field while keeping Envers's revision timestamp intact so history APIs work consistently.
 
-## 16. Schema revision entity và audit tables
+## 16. Schema of the Revision Entity and Audit Tables
 
-Mặc định, các audit rows tham chiếu revision number qua cột `REV`. Khi custom revision entity có các fields mới, physical revision table cần có các cột tương ứng.
+By default, audit rows reference the revision number via column `REV`. When a custom revision entity adds fields, the physical revision table needs matching columns.
 
-Mô hình:
+Model:
 
 ```mermaid
 erDiagram
@@ -1013,29 +1013,29 @@ erDiagram
     }
 ```
 
-### 16.1. Không cần copy actor vào mọi _AUD table
+### 16.1. No Need to Copy Actor into Every `_AUD` Table
 
-Khi metadata là cấp revision, cột `actor_id` nằm ở revision table. Để biết ai thay đổi Order#42, query join `purchase_orders_AUD.REV = REVINFO.REV`.
+When metadata is revision-scoped, `actor_id` lives in the revision table. To know who changed Order#42, query joining `purchase_orders_AUD.REV = REVINFO.REV`.
 
-Đưa actor vào mọi audit row có thể làm duplicate data và tăng chi phí migration. Tuy nhiên, nếu một transaction thực sự cần metadata khác nhau cho các entity changes riêng lẻ, revision-level field **không biểu diễn được sự khác biệt đó**; cần thiết kế audit event bảng riêng hoặc cơ chế mở rộng tracking chi tiết.
+Putting actor into every audit row duplicates data and increases migration cost. However, if a single transaction truly needs different metadata for individual entity changes, a revision-level field **cannot express that distinction**; design a separate audit event table or detailed tracking extension.
 
-### 16.2. Existing REVINFO table: giữ lịch sử và FK
+### 16.2. Existing `REVINFO` Table: Preserve History and FKs
 
-Nếu ứng dụng đã chạy Envers nhiều năm với `REVINFO` và hàng triệu audit rows, việc đổi `@Table(name="audit_revisions")` mà không migration có thể làm Hibernate tìm sai bảng.
+If the application has run Envers for years with `REVINFO` and millions of audit rows, changing `@Table(name="audit_revisions")` without migration can make Hibernate look up the wrong table.
 
-Lựa chọn an toàn thường là:
+The safe approach is usually:
 
-1. Giữ tên `REVINFO` ở revision entity mới.
-2. Thêm custom columns bằng migration.
-3. Backfill/nullability phù hợp cho revisions cũ.
-4. Không thay revision IDs hoặc foreign keys đang tồn tại.
-5. Validate mapping và đọc lại lịch sử trước/sau deploy.
+1. Keep the name `REVINFO` on the new revision entity.
+2. Add custom columns via migration.
+3. Set appropriate backfill/nullability for older revisions.
+4. Keep existing revision IDs and foreign keys intact.
+5. Validate mappings and re-read history before/after deployment.
 
-Muốn đổi tên revision table phải xét mọi audit tables có FK/reference tới revision table, dữ liệu lịch sử và cấu hình Envers liên quan.
+Renaming the revision table requires accounting for all audit tables having FKs/references to it, existing history, and related Envers configuration.
 
-## 17. Migration thêm metadata vào REVINFO
+## 17. Migration Adding Metadata to `REVINFO`
 
-Giả sử bảng `REVINFO` đã tồn tại với `REV` và `REVTSTMP`. Một migration PostgreSQL-oriented minh họa:
+Suppose `REVINFO` already exists with `REV` and `REVTSTMP`. An illustrative PostgreSQL-oriented migration:
 
 ```sql
 ALTER TABLE REVINFO
@@ -1046,59 +1046,59 @@ ALTER TABLE REVINFO
     ADD COLUMN reason_code VARCHAR(64);
 ```
 
-Nếu đã có revisions lịch sử, giá trị mới có thể `NULL` vì ở thời điểm đó ứng dụng chưa lưu metadata.
+If historical revisions already exist, new values can be `NULL` because the application did not record that metadata back then.
 
-### 17.1. Có nên backfill actor = legacy?
+### 17.1. Should You Backfill `actor = legacy`?
 
-Không nên bịa một tên user cụ thể cho những revisions không có dữ liệu. Có thể đặt mã như `legacy-unknown` hoặc giữ NULL và ghi rõ ý nghĩa “không có dữ liệu attribution”. Thời điểm migration không thể suy ra ai đã gây thay đổi trong quá khứ nếu hệ thống không ghi log đó.
+Do not fabricate a specific username for revisions lacking data. You can set a sentinel code like `legacy-unknown` or leave `NULL` and document the meaning "no attribution data". Migration time cannot deduce who caused historical changes if the system never logged it.
 
-### 17.2. Siết NOT NULL theo giai đoạn
+### 17.2. Tightening `NOT NULL` in Phases
 
-Nếu yêu cầu mọi revision **mới** có actor:
+If every **new** revision must have an actor:
 
-1. Bổ sung các cột nullable.
-2. Deploy listener có fallback hoặc strict policy.
-3. Kiểm tra không còn revisions mới thiếu actor.
-4. Chọn xử lý legacy rows (giữ null hay set sentinel).
-5. Chỉ sau khi dữ liệu hợp lệ mới thêm constraint NOT NULL nếu thật sự cần.
+1. Add nullable columns.
+2. Deploy the listener with fallback or strict policy.
+3. Verify no new revisions lack an actor.
+4. Decide how to handle legacy rows (keep null or set sentinel).
+5. Only after data is valid, add a NOT NULL constraint if genuinely needed.
 
-Một số DBMS/versions có cách thêm constraints online khác nhau; với bảng lớn, cần migration giảm lock và kiểm thử downtime.
+Different DBMSs/versions handle online constraint addition differently; on large tables, write low-lock migrations and test downtime.
 
-### 17.3. Index cho metadata queries
+### 17.3. Indexes for Metadata Queries
 
-Nếu thường xuyên tìm revisions theo actor và thời điểm:
+If frequently finding revisions by actor and time:
 
 ```sql
--- PostgreSQL-oriented, tên chỉ minh họa
+-- PostgreSQL-oriented, illustrative name
 CREATE INDEX ix_revinfo_actor_rev
 ON REVINFO (actor_id, REV);
 ```
 
-Hoặc theo request:
+Or by request:
 
 ```sql
 CREATE INDEX ix_revinfo_request
 ON REVINFO (request_id);
 ```
 
-Không thêm index cho mọi metadata column. Đo query patterns, index selectivity và write overhead. Nếu tenantId là filter bắt buộc:
+Do not add an index to every metadata column. Measure query patterns, index selectivity, and write overhead. If `tenantId` is a mandatory filter:
 
 ```sql
 CREATE INDEX ix_revinfo_tenant_rev
 ON REVINFO (tenant_id, REV);
 ```
 
-Index ở revision table **không thay thế indexes trên từng audit table**. Một query theo actor nhưng lọc entity ID có thể cần cả `purchase_orders_AUD(id, REV)` và revision metadata indexes, tùy execution plan.
+An index on the revision table **does not replace indexes on each audit table**. A query filtering by actor and entity ID may need both `purchase_orders_AUD(id, REV)` and revision metadata indexes, depending on the execution plan.
 
-### 17.4. Không để Hibernate ddl-auto=update tự suy migration production
+### 17.4. Do Not Let Hibernate `ddl-auto=update` Infer Production Migrations
 
-Với schema đang vận hành, dùng Flyway/Liquibase hoặc migration được review. `hibernate.hbm2ddl.auto=update` không phải engine đáng tin cậy cho backfill, đổi tên cột, online index creation hoặc schema rollout nhiều phiên bản application.
+For live schemas, use Flyway/Liquibase or reviewed migrations. `hibernate.hbm2ddl.auto=update` is not a reliable engine for backfills, column renames, online index creation, or multi-version schema rollouts.
 
-Trong production có thể dùng `validate`/`none` theo policy, rồi kiểm thử Envers trên DBMS đích.
+In production, use `validate`/`none` per policy, and test Envers against the target DBMS.
 
-## 18. Khi nào Envers thực sự tạo audit rows?
+## 18. When Does Envers Actually Create Audit Rows?
 
-Khi entity `@Audited` được quản lý bởi Hibernate qua lifecycle thông thường:
+When an `@Audited` entity is managed by Hibernate through the normal lifecycle:
 
 ```java
 @Transactional
@@ -1106,11 +1106,11 @@ public void changeStatus(Long id) {
     PurchaseOrder order =
         entityManager.find(PurchaseOrder.class, id);
 
-    order.confirm(); // Dirty checking tại flush.
+    order.confirm(); // Dirty checking at flush.
 }
 ```
 
-Hibernate flush tạo entity UPDATE nếu state đổi và Envers có thể ghi audit row tương ứng.
+Hibernate flush generates an entity UPDATE if state changed, and Envers writes the corresponding audit row.
 
 ### 18.1. INSERT
 
@@ -1118,11 +1118,11 @@ Hibernate flush tạo entity UPDATE nếu state đổi và Envers có thể ghi 
 entityManager.persist(new PurchaseOrder(...));
 ```
 
-Envers có thể tạo audit row loại `RevisionType.ADD`.
+Envers can create an audit row of type `RevisionType.ADD`.
 
 ### 18.2. UPDATE
 
-Một managed entity thay đổi persistent state có thể tạo `RevisionType.MOD`. Nếu setter được gọi nhưng giá trị không đổi, có thể không có SQL UPDATE hay audit revision tương ứng, tùy dirty checking/mapping.
+A managed entity modifying persistent state can create `RevisionType.MOD`. If a setter is called without changing the value, there may be no SQL UPDATE or audit revision, depending on dirty checking/mapping.
 
 ### 18.3. DELETE
 
@@ -1130,9 +1130,9 @@ Một managed entity thay đổi persistent state có thể tạo `RevisionType.
 entityManager.remove(order);
 ```
 
-Envers có thể tạo audit row `RevisionType.DEL`. Dữ liệu đầy đủ còn được giữ trong delete audit row hay không phụ thuộc cấu hình như `store_data_at_delete` và audit strategy.
+Envers can create an audit row `RevisionType.DEL`. Whether full data is kept in the delete audit row depends on settings such as `store_data_at_delete` and audit strategy.
 
-### 18.4. Bulk HQL/Criteria UPDATE hoặc DELETE
+### 18.4. Bulk HQL/Criteria UPDATE or DELETE
 
 ```java
 entityManager.createQuery(
@@ -1147,19 +1147,19 @@ entityManager.createQuery(
 .executeUpdate();
 ```
 
-**Không mặc định được Envers ghi lịch sử từng entity**. Bulk DML thường bỏ qua lifecycle/dirty checking trên managed entity instances và có thể bypass các events mà Envers dùng để tạo audit entries.
+**Not automatically recorded per-entity by Envers**. Bulk DML normally skips lifecycle/dirty checking on managed entity instances and bypasses events Envers uses to create audit entries.
 
-Tương tự, native SQL, stored procedures, database triggers, ETL jobs hoặc external writers không tự đi qua Envers.
+Likewise, native SQL, stored procedures, database triggers, ETL jobs, or external writers do not automatically pass through Envers.
 
-Nếu thao tác bulk vẫn phải có lịch sử, cần thiết kế audit khác: dùng entity-by-entity lifecycle (và đo hiệu năng), application events, database triggers hoặc một audit pipeline đủ tin cậy.
+If bulk operations still require history, design another audit path: entity-by-entity lifecycle (measuring performance), application events, database triggers, or a trustworthy audit pipeline.
 
-### 18.5. Transaction rollback
+### 18.5. Transaction Rollback
 
-Nếu transaction bị rollback, những audit rows được ghi trong cùng transaction thường rollback theo; không coi chúng là log cho mọi **nỗ lực thất bại**. Nếu cần nhật ký login thất bại, lệnh bị từ chối hoặc request bị rollback, dùng security/application event logs với transaction/retention strategy phù hợp.
+If a transaction rolls back, audit rows written in the same transaction normally roll back too; do not treat them as a log of **failed attempts**. If you need logs of failed logins, rejected commands, or rolled-back requests, use security/application event logs with appropriate transaction/retention strategies.
 
-## 19. @NotAudited và phạm vi audit
+## 19. `@NotAudited` and Audit Scope
 
-Có thể chọn thuộc tính không lưu trong history:
+You can exclude properties from history:
 
 ```java
 @Audited
@@ -1176,22 +1176,22 @@ public class Customer {
 }
 ```
 
-`@NotAudited` yêu cầu Envers không audit một property theo mapping tương ứng. Nó không ngăn ứng dụng log field đó ở nơi khác và không tự mã hóa dữ liệu còn lưu.
+`@NotAudited` tells Envers not to audit a property per mapping. It does not stop the application from logging that field elsewhere and does not encrypt stored data.
 
-Quan trọng với custom revision metadata:
+Important with custom revision metadata:
 
-- Chỉ những entity được audit mới có audit rows.
-- RevisionListener lưu metadata cho revision được tạo.
-- Thêm actorId vào revision entity **không tự biến mọi database write thành audited event**.
-- Một transaction chỉ sửa các non-audited fields có thể không tạo audit row/revision theo semantics và cấu hình cụ thể.
+- Only audited entities get audit rows.
+- RevisionListener saves metadata for created revisions.
+- Adding `actorId` to the revision entity **does not turn every database write into an audited event**.
+- A transaction modifying only non-audited fields may not create an audit row/revision depending on semantics and configuration.
 
-### 19.1. Audit metadata không thay business event
+### 19.1. Audit Metadata Does Not Replace Business Events
 
-Envers trả lời “state nào đổi trong transaction”. Một business event như `ORDER_APPROVED_BY_MANAGER` có thể có ý nghĩa domain sâu hơn. Nếu cần lý do, approval chain và chữ ký, đừng chỉ dựa vào `RevisionType.MOD`; lưu business event được định nghĩa riêng, có thể link tới revision/request ID.
+Envers answers "which state changed in the transaction". A business event like `ORDER_APPROVED_BY_MANAGER` can carry deeper domain meaning. If reason, approval chain, and signatures are needed, do not rely solely on `RevisionType.MOD`; save a dedicated business event, optionally linked to revision/request IDs.
 
-## 20. Truy vấn lịch sử cùng custom revision entity
+## 20. Querying History with a Custom Revision Entity
 
-Envers cung cấp `AuditReader`:
+Envers provides `AuditReader`:
 
 ```java
 import org.hibernate.envers.AuditReader;
@@ -1201,18 +1201,18 @@ AuditReader reader =
     AuditReaderFactory.get(entityManager);
 ```
 
-`entityManager` phải được cung cấp trong một ngữ cảnh phù hợp cho database access, thường là query service read-only transaction.
+`entityManager` must be obtained in an appropriate context for database access, typically a read-only transactional query service.
 
-### 20.1. Lấy danh sách revision numbers của một entity
+### 20.1. Getting the List of Revision Numbers of an Entity
 
 ```java
 List<Number> revisionNumbers =
     reader.getRevisions(PurchaseOrder.class, orderId);
 ```
 
-Danh sách cho biết những revision có lịch sử của order đó, không trả trực tiếp actor metadata.
+The list indicates revisions having history for that order, without returning actor metadata directly.
 
-### 20.2. Đọc custom revision metadata
+### 20.2. Reading Custom Revision Metadata
 
 ```java
 for (Number revisionNumber : revisionNumbers) {
@@ -1230,9 +1230,9 @@ for (Number revisionNumber : revisionNumbers) {
 }
 ```
 
-Phương thức `findRevision` lấy revision entity theo number. Nếu chỉ dùng để hiển thị một trang lịch sử lớn, vòng lặp nhiều lookups có thể gây SQL bổ sung. Cân nhắc Envers audit query trả snapshot và revision metadata cùng lúc.
+`findRevision` fetches the revision entity by number. If displaying a large history page, looping over many lookups causes extra SQL. Consider an Envers audit query returning snapshots and revision metadata together.
 
-### 20.3. Đọc entity ở một revision cụ thể
+### 20.3. Reading an Entity at a Specific Revision
 
 ```java
 PurchaseOrder oldOrder =
@@ -1243,9 +1243,9 @@ PurchaseOrder oldOrder =
     );
 ```
 
-Kết quả biểu diễn trạng thái entity ở revision thích hợp theo Envers semantics. Nó không phải entity hiện tại đang được Hibernate dirty-check để cập nhật. Đừng dùng audit snapshot rồi `merge` như một “rollback” không kiểm soát; nghiệp vụ phục hồi phải tạo command/update mới.
+The result represents entity state at the appropriate revision per Envers semantics. It is not a current entity dirty-checked by Hibernate for updates. Do not take an audit snapshot and call `merge` as an uncontrolled "rollback"; restoration must be a new command/update.
 
-### 20.4. Lấy snapshot, revision metadata và RevisionType
+### 20.4. Fetching Snapshot, Revision Metadata, and RevisionType
 
 ```java
 List<Object[]> rows = reader.createQuery()
@@ -1279,19 +1279,19 @@ import org.hibernate.envers.RevisionType;
 import org.hibernate.envers.query.AuditEntity;
 ```
 
-Với `forRevisionsOfEntity(Entity.class, false, true)`, bộ kết quả thường chứa:
+With `forRevisionsOfEntity(Entity.class, false, true)`, each result typically contains:
 
 1. Audited entity snapshot.
 2. Revision entity.
 3. `RevisionType`.
 
-Tham số thứ hai `selectEntitiesOnly=false` yêu cầu metadata trong tuple; tham số thứ ba `selectDeletedEntities=true` cho phép đưa delete revisions vào kết quả theo API. Các result shapes và limitations cần đối chiếu đúng Hibernate Envers release.
+The second parameter `selectEntitiesOnly=false` requests metadata in the tuple; the third parameter `selectDeletedEntities=true` includes delete revisions in results per API. Check exact result shapes and limitations for your Hibernate Envers release.
 
-## 21. Truy vấn revisions theo actorId hoặc requestId
+## 21. Querying Revisions by `actorId` or `requestId`
 
-Một yêu cầu phổ biến: “Cho xem tất cả lần thay đổi Order#42 do usr-481 thực hiện.”
+A common requirement: "Show all edits to Order#42 made by usr-481."
 
-Với Envers AuditQuery:
+With Envers AuditQuery:
 
 ```java
 List<Object[]> rows = reader.createQuery()
@@ -1308,9 +1308,9 @@ List<Object[]> rows = reader.createQuery()
     .getResultList();
 ```
 
-`AuditEntity.revisionProperty("actorId")` trỏ đến property trên custom revision entity, không phải property của PurchaseOrder.
+`AuditEntity.revisionProperty("actorId")` points to the property on the custom revision entity, not a property of PurchaseOrder.
 
-### 21.1. Tìm theo request ID
+### 21.1. Searching by Request ID
 
 ```java
 List<Object[]> rows = reader.createQuery()
@@ -1326,53 +1326,53 @@ List<Object[]> rows = reader.createQuery()
     .getResultList();
 ```
 
-Nhưng một request có thể tạo nhiều revisions và thay đổi nhiều entity types. Query trên chỉ tìm lịch sử của **PurchaseOrder**, không tự trả các hàng thuộc Payment, Customer hay mọi entity types khác.
+Yet one request can create multiple revisions and modify multiple entity types. The query above searches only **PurchaseOrder** history, not automatically returning rows belonging to Payment, Customer, or other entity types.
 
-Muốn “mọi entity bị thay đổi bởi request” cần một tracking/index strategy riêng hoặc nhiều audit queries.
+To get "all entities modified by a request", use a separate tracking/indexing strategy or multiple audit queries.
 
-### 21.2. Phân trang và sorting lịch sử
+### 21.2. Paginating and Sorting History
 
-Các bảng `_AUD` có thể tăng rất lớn. Khi hiển thị lịch sử:
+`_AUD` tables can grow very large. When displaying history:
 
-- Giới hạn số records/page.
-- Sort theo revision number/timestamp rõ ràng.
-- Lọc theo entity ID, tenant, actor hoặc time range khi phù hợp.
-- Kiểm soát permission đọc lịch sử.
-- Tránh đọc hàng triệu snapshots rồi phân trang trong Java.
-- Đo SQL plan và indexes theo DBMS thật.
+- Limit records/page.
+- Sort explicitly by revision number/timestamp.
+- Filter by entity ID, tenant, actor, or time range where appropriate.
+- Enforce history read permissions.
+- Avoid reading millions of snapshots and paginating in Java.
+- Measure SQL plans and indexes on the real DBMS.
 
-### 21.3. Authorization trên audit data
+### 21.3. Authorization on Audit Data
 
-Audit record có thể chứa values đã bị xóa/ẩn khỏi bảng chính. Một user có quyền xem Product hiện tại không nhất thiết có quyền xem **lịch sử price, token, email hoặc internal notes**.
+Audit records can hold values deleted/hidden from the main table. A user allowed to view the current Product is not necessarily allowed to view **price history, tokens, emails, or internal notes**.
 
-Không công khai `AuditReader` kết quả thẳng ra REST như một entity bình thường. Dùng service authorization/tenant filter và DTO history response rõ.
+Never expose raw `AuditReader` results straight over REST like a normal entity. Use service authorization/tenant filters and explicit history DTOs.
 
-## 22. Truy vấn actor ở cấp revision so với cấp entity
+## 22. Querying Actor at Revision Level vs. Entity Level
 
-Một revision có thể chứa thay đổi của nhiều entity types. Nếu muốn báo cáo “usr-481 đã làm gì trong tuần”, chỉ lọc revision table theo actor sẽ cho biết các revision numbers, nhưng chưa nói cụ thể tất cả entity rows ở những bảng `_AUD` nào đã thay đổi.
+One revision can contain changes across multiple entity types. To report "what did usr-481 do this week?", filtering the revision table by actor yields revision numbers, without listing which entity rows across which `_AUD` tables changed.
 
-Các lựa chọn:
+Options:
 
-1. Query từng audited entity type theo revision property.
-2. Dùng cơ chế **modified entity names tracking** của Envers nếu phù hợp.
-3. Duy trì bảng application-level audit event index với entity type/ID/action.
-4. Dùng outbox/event sourcing khi yêu cầu truy vấn và lưu lịch sử nghiệp vụ phức tạp hơn.
+1. Query each audited entity type by revision property.
+2. Use Envers's **modified entity names tracking** if appropriate.
+3. Maintain an application-level audit event index table with entity type/ID/action.
+4. Use outbox/event sourcing when reporting and business history needs are more complex.
 
-Không xây một query “join REVINFO với mọi audit table” không có giới hạn chỉ vì cần timeline người dùng; số bảng/rows và cardinality có thể rất lớn.
+Do not build an unbounded "join REVINFO with every audit table" query just to render a user timeline; table counts and cardinalities can be huge.
 
-### 22.1. Tracking entity names có giới hạn
+### 22.1. Limitations of Tracking Entity Names
 
-Envers có những cơ chế như `EntityTrackingRevisionListener`, `@ModifiedEntityNames` hoặc các revision entity hỗ trợ tracking tùy release. Chúng có thể ghi nhận **loại entity** bị thay đổi trong revision.
+Envers has mechanisms such as `EntityTrackingRevisionListener`, `@ModifiedEntityNames`, or tracking-capable revision entities depending on release. They can record **entity types** modified in a revision.
 
-Nhưng loại entity không tự đồng nghĩa mọi entity ID, old/new field-level delta hoặc business reason. Nếu UI cần chi tiết “actor sửa field price từ A sang B”, cần query snapshots, modified flags hoặc audit log domain-specific.
+However, entity type does not automatically mean every entity ID, old/new field-level delta, or business reason. If the UI needs "actor changed price from A to B", query snapshots, modified flags, or a domain-specific audit log.
 
-### 22.2. @ModifiedEntityNames và metadata người thao tác
+### 22.2. `@ModifiedEntityNames` and Actor Metadata
 
-Nếu sử dụng entity-name tracking, có thể kết hợp thông tin actor/request trên cùng revision entity, nhưng phải chọn đúng base class và mapping theo Hibernate version. Không thêm collection field cùng tên tùy ý vào `DefaultRevisionEntity` rồi mong Envers tự đổ entity names.
+When using entity-name tracking, you can combine actor/request info on the same revision entity, provided you choose the right base class and mapping for your Hibernate version. Do not add an arbitrary collection field with the same name to `DefaultRevisionEntity` expecting Envers to populate entity names automatically.
 
-## 23. Modified flags và câu hỏi “field nào thay đổi?”
+## 23. Modified Flags and the Question "Which Field Changed?"
 
-Envers có khả năng ghi modified flags cho những audited properties:
+Envers can record modified flags for audited properties:
 
 ```java
 @Audited(withModifiedFlag = true)
@@ -1386,73 +1386,73 @@ public class Product {
 }
 ```
 
-Theo Envers configuration, bảng audit có thể chứa các cột cho biết property nào thay đổi ở một revision.
+Per Envers configuration, the audit table can contain columns indicating which property changed in a revision.
 
-Điều này phục vụ câu hỏi khác với custom revision entity:
+This answers a different question from custom revision entities:
 
-- `actorId`: ai gây ra revision?
-- `requestId`: thay đổi liên quan request nào?
+- `actorId`: who caused the revision?
+- `requestId`: which request did the change relate to?
 - `RevisionType`: ADD/MOD/DEL?
-- Modified flags: trong entity snapshot, property nào bị thay đổi?
+- Modified flags: within the entity snapshot, which property changed?
 
-Cả ba có thể dùng cùng nhau để xây timeline, nhưng phải có thiết kế schema/index/query phù hợp.
+All three can work together to build a timeline, provided schema/indexes/queries are properly designed.
 
-### 23.1. Modified flag không phải JSON Patch
+### 23.1. Modified Flags Are Not JSON Patch
 
-Một flag chỉ cho biết property bị đánh dấu thay đổi; nó không nhất thiết là một payload old/new value hoàn chỉnh. Muốn hiển thị before/after, có thể cần lấy snapshot ở revision trước và revision hiện tại, xử lý deleted rows và association state theo Envers semantics.
+A flag only says a property was marked changed; it is not necessarily a complete old/new value payload. To show before/after, fetch snapshots at the preceding and current revisions, handling deleted rows and association states per Envers semantics.
 
-### 23.2. Có thể audit association changes khác scalar changes
+### 23.2. Association Changes May Audit Differently from Scalar Changes
 
-Collection membership, association to-one và embeddables có mapping/audit behavior riêng. Không kết luận mọi thay đổi quan hệ đều có flag hoặc snapshot chính xác theo cùng một cách. Kiểm thử trên mapping thực tế.
+Collection membership, to-one associations, and embeddables have their own mapping/audit behaviors. Do not conclude all relationship changes produce flags or snapshots identically. Test on actual mappings.
 
-## 24. Multi-tenancy: tenantId trong revision có nghĩa gì?
+## 24. Multi-Tenancy: What Does `tenantId` on a Revision Mean?
 
-Trong shared-schema multi-tenancy, cùng một bảng nghiệp vụ có thể chứa `tenant_id`; revision table cũng có thể được dùng chung. Lưu tenantId ở custom revision giúp audit querying và phân vùng metadata.
+In shared-schema multi-tenancy, one business table may contain `tenant_id`; the revision table may also be shared. Storing `tenantId` on custom revisions aids audit querying and metadata partitioning.
 
-Tuy nhiên:
+However:
 
-- `tenantId` phải được xác thực từ tenant context của service.
-- Không cho user tự chọn tenant người khác qua HTTP header.
-- Một transaction thay đổi data của hai tenants khác nhau có thể khiến **một revision-level tenantId** không thể diễn đạt chính xác toàn bộ changes.
-- Với schema/database-per-tenant, revision table có thể nằm trong schema/database riêng và revision numbering scope khác; kiểm tra physical deployment.
-- Tenant filter trên entity hiện tại không tự bảo đảm mọi Envers audit query đã được cô lập đúng theo security policy.
+- `tenantId` must be verified from the service's tenant context.
+- Never allow users to pick another tenant via HTTP headers.
+- A transaction touching data of two different tenants makes **a single revision-level tenantId** unable to represent all changes accurately.
+- With schema/database-per-tenant, revision tables live in separate schemas/databases with separate revision numbering scopes; check physical deployment.
+- Tenant filters on current entities do not automatically guarantee every Envers audit query is properly isolated per security policy.
 
-### 24.1. Một transaction một tenant
+### 24.1. One Transaction, One Tenant
 
-Một invariant hữu ích là **mỗi transaction nghiệp vụ chỉ thao tác dữ liệu của một tenant**. Khi đó revision-level tenantId có ý nghĩa rõ và ít mâu thuẫn.
+A useful invariant is **each business transaction operates on data of a single tenant**. Then revision-level `tenantId` has clear meaning and minimal ambiguity.
 
-Nếu operation được thiết kế để chạy cross-tenant, có thể:
+If an operation is designed to run cross-tenant, you can:
 
-- Tách transactions theo tenant.
-- Dùng actor/source ở revision, còn tenant per audited entity/history row.
-- Tạo application audit events cho mỗi tenant-bound change.
+- Split transactions per tenant.
+- Keep actor/source on the revision, and tenant per audited entity/history row.
+- Create application audit events for each tenant-bound change.
 
-Không nhồi một chuỗi tenantId đại diện vào revision duy nhất rồi coi các audited rows cùng tenant trong khi transaction đã sửa dữ liệu nhiều tenants.
+Do not stuff one representative `tenantId` into a single revision and treat all audited rows as belonging to that tenant when the transaction modified multiple tenants' data.
 
-## 25. Revision timestamp, request time và event time
+## 25. Revision Timestamp, Request Time, and Event Time
 
-Ba thời gian có thể khác nhau:
+Three timestamps can differ:
 
-| Thời gian | Ví dụ | Nguồn |
+| Time | Example | Source |
 |---|---|---|
 | HTTP request received | T0 | Gateway/Web layer |
 | Business event occurred | T1 | Application domain |
 | Revision timestamp | T2 | Envers revision creation |
 | Database commit | T3 | Transaction/DB |
 
-Không phải mọi API có thể truy xuất chính xác T3 chỉ từ `@RevisionTimestamp`.
+Not every API can retrieve exact T3 solely from `@RevisionTimestamp`.
 
-Nếu audit cần lưu request start time hoặc event time, thêm field riêng `requestStartedAt`/`eventOccurredAt` với data type và timezone policy rõ ràng. Đừng gán nhầm revision timestamp là thời điểm client bấm nút hoặc thời điểm row đã commit.
+If the audit must store request start time or event time, add dedicated fields `requestStartedAt`/`eventOccurredAt` with clear data types and timezone policies. Do not mistake revision timestamp for when the client clicked or when the row committed.
 
-### 25.1. Timestamp trong DefaultRevisionEntity
+### 25.1. Timestamp in DefaultRevisionEntity
 
-`DefaultRevisionEntity` cung cấp timestamp thông thường có độ chính xác milliseconds. Với các hệ thống phân tán, clock skew và độ chính xác timestamp có thể làm hai revisions cùng timestamp; revision numbers vẫn là định danh audit phù hợp hơn để join entity histories.
+`DefaultRevisionEntity` typically provides millisecond-precision timestamps. In distributed systems, clock skew and timestamp resolution can give two revisions identical timestamps; revision numbers remain the proper audit identifier for joining entity histories.
 
-Nếu yêu cầu thứ tự pháp lý/đối soát theo commit order chính xác tuyệt đối, cần thiết kế thêm cơ chế chứng minh thứ tự hoặc lưu sự kiện trong DB theo hợp đồng rõ, không chỉ so sánh Java wall-clock timestamps.
+If legal/reconciliation requirements demand strict commit-order proof, design additional ordering mechanisms or store events in the DB under explicit contracts rather than merely comparing Java wall-clock timestamps.
 
-## 26. Audit không thay authorization và chống giả mạo
+## 26. Auditing Does Not Replace Authorization or Anti-Tampering
 
-Nếu client gửi:
+If a client sends:
 
 ```json
 {
@@ -1461,61 +1461,61 @@ Nếu client gửi:
 }
 ```
 
-không được đưa nguyên `actorId=admin` vào revision entity mà không xác thực. Client có thể giả danh user khác.
+never place raw `actorId=admin` into the revision entity without authentication. A client could impersonate another user.
 
-Audit metadata nên lấy từ:
+Audit metadata should come from:
 
-- Authenticated principal hoặc machine identity.
+- Authenticated principal or machine identity.
 - Server-side tenant resolution.
 - Trusted tracing/correlation infrastructure.
-- Business operation do service xác định.
-- Đã validate/allowlist source và reason code.
+- Business operation determined by the service.
+- Validated/allowlisted source and reason codes.
 
-### 26.1. Giới hạn độ dài và nội dung
+### 26.1. Limit Lengths and Contents
 
-Revision metadata có thể được tạo cho hàng triệu giao dịch. Hãy:
+Revision metadata can be generated for millions of transactions. Be sure to:
 
-- Giới hạn `actorId`, `requestId`, `reasonCode` theo chiều dài cột.
-- Tránh raw JWT/access token, passwords và secrets.
-- Tránh lưu full HTTP body.
-- Sanitize/truncate hoặc reject invalid correlation IDs.
-- Thiết kế index/retention theo yêu cầu.
-- Xem xét encryption at rest và quyền đọc audit tables.
+- Bound `actorId`, `requestId`, `reasonCode` to column lengths.
+- Avoid raw JWT/access tokens, passwords, and secrets.
+- Avoid storing full HTTP bodies.
+- Sanitize/truncate or reject invalid correlation IDs.
+- Design indexes/retention per requirements.
+- Consider encryption at rest and audit table read permissions.
 
-### 26.2. Audit trail có thể bị sửa bởi DBA
+### 26.2. Audit Trails Can Be Modified by DBAs
 
-Envers tạo bảng lịch sử trong database, nhưng **không mặc nhiên là hệ thống bất biến chống sửa đổi bởi tài khoản có quyền DB cao**.
+Envers creates history tables in the database, which **is not inherently an immutable system immune to alteration by privileged DB accounts**.
 
-Nếu cần audit có mức chứng cứ pháp lý cao, cân nhắc:
+If high legal-evidence assurance is required, consider:
 
-- Quyền database append-only ở mức phù hợp.
-- Tách vai trò application và DB admin.
+- Append-only database privileges at appropriate layers.
+- Separating application and DB admin roles.
 - Centralized immutable logging/WORM storage.
 - Digital signatures/hashes/tamper evidence.
-- Retention/legal hold và giám sát truy cập.
-- CDC/outbox pipeline độc lập.
+- Retention/legal hold and access monitoring.
+- Independent CDC/outbox pipelines.
 
-Không mô tả Envers là tamper-proof chỉ vì dữ liệu nằm trong `_AUD` tables.
+Do not describe Envers as tamper-proof merely because data sits in `_AUD` tables.
 
-## 27. Privacy, retention và dữ liệu đã bị xóa
+## 27. Privacy, Retention, and Deleted Data
 
-Audit data có thể chứa lịch sử email, tên, địa chỉ, số tiền, trạng thái và actor identity. Khi user yêu cầu xóa/anonymize dữ liệu hoặc theo chính sách pháp luật, cần xác định cách lưu giữ lịch sử.
+Audit data can hold history of emails, names, addresses, amounts, statuses, and actor identities. When users request erasure/anonymization or under statutory policies, determine how history is retained.
 
-Một số thực hành:
+Good practices:
 
-- Lưu actor ID opaque thay vì email/họ tên nếu mục đích chỉ cần truy vết.
-- Không lưu dữ liệu nhạy cảm trong `reasonCode`.
-- Định nghĩa retention theo loại dữ liệu/tenant.
-- Hạn chế ai được query audit histories.
-- Thiết kế quy trình anonymization phù hợp với nghĩa vụ lưu giữ.
-- Mã hóa hoặc tách dữ liệu nhạy cảm khi cần.
-- Không để logs vô tình in toàn bộ revision entity.
+- Store opaque actor IDs instead of emails/full names when only traceability is needed.
+- Never store sensitive data in `reasonCode`.
+- Define retention per data category/tenant.
+- Restrict who can query audit histories.
+- Design anonymization workflows compatible with retention obligations.
+- Encrypt or isolate sensitive data when needed.
+- Prevent logs from accidentally printing entire revision entities.
 
-Một revision entity được dùng chung có thể liên kết hàng triệu audit rows. Xóa revision row tùy tiện có thể phá foreign keys/lịch sử. Quy trình retention phải hiểu quan hệ giữa revision table và audited tables.
+A shared revision entity can link to millions of audit rows. Arbitrarily deleting revision rows can break foreign keys/history. Retention processes must account for relationships between revision tables and audited tables.
 
-## 28. Persistence context, flushing và thời điểm lấy context
+## 28. Persistence Context, Flushing, and When Context Is Read
 
-Envers tích hợp vào Hibernate entity lifecycle, được kích hoạt qua change detection/events và flush. Những thao tác như:
+Envers integrates into Hibernate's entity lifecycle, triggered via change detection/events and flush. Operations like:
 
 ```java
 entityManager.persist(order);
@@ -1523,44 +1523,44 @@ order.setStatus(OrderStatus.CONFIRMED);
 entityManager.flush();
 ```
 
-có thể dẫn tới audit work được lập và revision được tạo trong quá trình flush hoặc transaction completion theo cơ chế Envers.
+can schedule audit work and create the revision during flush or transaction completion per Envers mechanics.
 
-### 28.1. Đặt context trước khi audited changes được flush
+### 28.1. Set Context Before Audited Changes Flush
 
-Nếu code:
+If code does:
 
 ```java
 entityManager.persist(order);
 
 try (var ignored =
          RevisionContextHolder.open(context)) {
-    // Làm việc gì đó không flush.
+    // Do something that does not flush.
 }
 
-entityManager.flush(); // Scope đã đóng.
+entityManager.flush(); // Scope already closed.
 ```
 
-listener có thể không có metadata đúng lúc revision được tạo.
+the listener may lack metadata when the revision is created.
 
-Cách hợp lý là đặt scope bao ngoài **toàn bộ transactional invocation**, hoặc một transaction-aware context mechanism bảo đảm tồn tại khi Envers cần nó.
+The sound approach is wrapping **the entire transactional invocation**, or using a transaction-aware context mechanism ensuring presence whenever Envers needs it.
 
-### 28.2. Flush nhiều lần trong cùng transaction
+### 28.2. Flushing Multiple Times in One Transaction
 
-Không suy rằng gọi `flush()` ba lần luôn tạo ba revisions. Envers thường quản lý revision theo **transaction**, không per-flush. Chi tiết cần kiểm tra khi có nhiều Envers sessions, forced revisions hoặc custom transaction boundaries.
+Do not assume calling `flush()` three times always creates three revisions. Envers generally manages revisions per **transaction**, not per flush. Check details if using multiple Envers sessions, forced revisions, or custom transaction boundaries.
 
-### 28.3. readOnly transaction
+### 28.3. `readOnly` Transactions
 
-Một transaction read-only không thay đổi audited state thì thường không tạo revision. Nếu application vẫn có side-effect writes do cấu hình/logic sai, cần đánh giá lại; không dùng Envers revision để đếm mọi read-only request.
+A read-only transaction making no audited state changes does not normally create a revision. If the application still incurs side-effect writes due to misconfiguration/buggy logic, investigate; do not use Envers revisions to count read-only requests.
 
-### 28.4. Exception trong listener
+### 28.4. Exceptions in the Listener
 
-Nếu listener ném exception khi không có context và transaction đang flush, business transaction có thể thất bại. Đây có thể là điều mong muốn cho audit bắt buộc, nhưng phải có error handling và test rollback rõ. Không giấu exception bằng catch-and-ignore rồi tạo revision thiếu actor.
+If the listener throws an exception when context is missing during flush, the business transaction can fail. This may be desirable for mandatory auditing, provided proper error handling and rollback tests are in place. Never swallow exceptions with catch-and-ignore and create revisions missing an actor.
 
-## 29. Integration test: kiểm chứng actor được lưu
+## 29. Integration Test: Verifying Actor Persistence
 
-Test nên dùng database giống production và ít nhất **hai transaction phases**: một phase ghi commit, một phase đọc lịch sử trong transaction mới.
+Tests should use a production-like database and at least **two transaction phases**: one committing writes, one reading history in a new transaction.
 
-Ví dụ skeleton Spring:
+Spring skeleton example:
 
 ```java
 @SpringBootTest
@@ -1587,7 +1587,7 @@ class OrderAuditIT {
             commandService.confirmOrder(42L);
         }
 
-        // Đọc audit sau commit trong một transaction riêng.
+        // Read audit after commit in a separate transaction.
         AuditReader reader =
             AuditReaderFactory.get(entityManager);
 
@@ -1608,21 +1608,21 @@ class OrderAuditIT {
 }
 ```
 
-Đây là skeleton: dữ liệu Order#42 phải được chuẩn bị, audit enabled, `EntityManager` phải usable trong phase đọc, và test transaction boundaries cần được thiết kế rõ. Không đặt outer `@Transactional` lên test rồi tưởng đã commit business changes khi thực tế test còn rollback ở cuối.
+This is a skeleton: Order#42 data must be seeded, auditing enabled, `EntityManager` usable in the read phase, and test transaction boundaries properly structured. Never place an outer `@Transactional` on the test assuming business changes committed when the test actually rolls back at the end.
 
-### 29.1. Kiểm chứng cùng revision cho nhiều audited entities
+### 29.1. Verifying Shared Revision for Multiple Audited Entities
 
-Trong một transaction, thay đổi Order và Payment rồi commit. Dùng Envers đọc revision numbers của mỗi entity, kiểm tra cùng revision khi chúng thuộc một audited transaction theo semantics mặc định.
+In one transaction, modify Order and Payment and commit. Use Envers to read each entity's revision numbers and verify they share the same revision when belonging to one audited transaction under default semantics.
 
-Cũng kiểm tra hai transactions riêng tạo revisions riêng, dù cùng requestId.
+Also test that two separate transactions create separate revisions, even with the same `requestId`.
 
-### 29.2. Kiểm chứng không có revision cho no-op
+### 29.2. Verifying No Revision on No-Op
 
-Chạy command không đổi persistent state và đo revision count trước/sau. Khi mapping/callbacks có thể gây thay đổi ngầm, cần giải thích kết quả theo dirty checking.
+Run a command that does not alter persistent state and compare revision counts before/after. If mappings/callbacks trigger subtle changes, explain results via dirty checking.
 
-### 29.3. Kiểm chứng ThreadLocal cleanup
+### 29.3. Verifying ThreadLocal Cleanup
 
-Chạy tuần tự hai tasks trên cùng worker thread hoặc simulated requests:
+Run two tasks sequentially on the same worker thread or simulated requests:
 
 ```java
 try (var ignored =
@@ -1636,21 +1636,21 @@ try (var ignored =
 assertNull(RevisionContextHolder.current());
 ```
 
-Test này quan trọng vì thread reuse có thể làm audit attribution bị nhiễm giữa requests.
+This test is critical because thread reuse can contaminate audit attribution across requests.
 
-### 29.4. Kiểm chứng thiếu context
+### 29.4. Verifying Missing Context
 
-Nếu policy là fail-closed, gọi audited command không có context và kỳ vọng transaction rollback. Nếu policy là system fallback, kiểm tra revision mới có `actorId=system` và `actionSource=SYSTEM`, không lưu actor của request trước.
+If policy is fail-closed, invoke an audited command without context and expect transaction rollback. If policy is system fallback, verify the new revision has `actorId=system` and `actionSource=SYSTEM`, without retaining the previous request's actor.
 
-### 29.5. Kiểm chứng multi-tenant isolation
+### 29.5. Verifying Multi-Tenant Isolation
 
-Tạo history cho hai tenants. Query audit dưới quyền tenant A không được lộ snapshot hoặc actor/request metadata của tenant B, bất kể query ORM bình thường có tenant filter. Test trực tiếp Envers query service và HTTP endpoint.
+Create history for two tenants. Querying audit under tenant A must never leak snapshots or actor/request metadata of tenant B, regardless of whether normal ORM queries have tenant filters. Test both the Envers query service and the HTTP endpoint.
 
-## 30. Integration test: các giới hạn của Envers
+## 30. Integration Test: Envers Limitations
 
 ### 30.1. Bulk UPDATE
 
-Thử cập nhật hàng loạt:
+Try a bulk update:
 
 ```java
 entityManager.createQuery(
@@ -1665,23 +1665,23 @@ entityManager.createQuery(
 .executeUpdate();
 ```
 
-Sau commit, kiểm tra audit rows thực sự được tạo. Thường bulk update bypass entity events nên không tạo lịch sử per entity. Đây phải là một test cảnh báo cho code paths dựa vào bulk DML khi audit là bắt buộc.
+After commit, check which audit rows were actually created. Typically bulk updates bypass entity events and produce no per-entity history. This should serve as a warning test for code paths relying on bulk DML when auditing is mandatory.
 
-### 30.2. Native SQL/external writer
+### 30.2. Native SQL/External Writers
 
-Thay đổi dữ liệu từ một JDBC connection khác hoặc migration script. Envers không tự biết sự kiện đó. Nếu yêu cầu history đầy đủ qua mọi writers, cần database audit trigger/CDC hoặc hệ thống event log khác.
+Modify data from another JDBC connection or migration script. Envers does not automatically know about the event. If full history across all writers is required, database audit triggers/CDC or another event log system are needed.
 
 ### 30.3. Rollback
 
-Trong transaction, sửa audited entity rồi ném exception gây rollback. Xác nhận không có committed revision/audit state của thay đổi đó. Nếu nghiệp vụ cần log cả attempts bị rollback, tạo security/command audit riêng với transaction scope khác.
+Inside a transaction, modify an audited entity and throw an exception causing rollback. Confirm no committed revision/audit state exists for that change. If the business needs to log rolled-back attempts too, create a separate security/command audit with its own transaction scope.
 
-### 30.4. Envers và entity deletion
+### 30.4. Envers and Entity Deletion
 
-Test `RevisionType.DEL`, cách diễn giải snapshot ở thời điểm xóa và việc truy vấn revision range sau delete. Không giả định deleted row luôn chứa toàn bộ field values; behavior liên quan Envers audit strategy/settings.
+Test `RevisionType.DEL`, how snapshots at deletion time are interpreted, and querying revision ranges after delete. Do not assume deleted rows always contain all field values; behavior depends on Envers audit strategy/settings.
 
-## 31. Testing SQL và index thực tế
+## 31. Testing Real SQL and Indexes
 
-Một timeline endpoint theo `orderId` có thể cần:
+A timeline endpoint by `orderId` may need:
 
 ```sql
 SELECT *
@@ -1691,9 +1691,9 @@ WHERE a.id = ?
 ORDER BY a.REV DESC;
 ```
 
-Một index theo `(id, REV)` ở audit table có thể rất quan trọng, tùy PK/index đã được Envers/schema tool tạo ra. Revision table thường có PK `REV` để join.
+An index on `(id, REV)` in the audit table can be crucial, depending on PK/indexes already created by Envers/schema tools. The revision table typically has PK `REV` for joins.
 
-Nếu tìm theo actor:
+If searching by actor:
 
 ```sql
 SELECT a.*, r.actor_id
@@ -1703,127 +1703,127 @@ WHERE r.actor_id = ?
 ORDER BY a.REV DESC;
 ```
 
-cân nhắc index `REVINFO(actor_id, REV)`. Nhưng một index có lợi hay không phụ thuộc selectivity, row counts, join order và DB optimizer.
+consider an index `REVINFO(actor_id, REV)`. Yet whether an index helps depends on selectivity, row counts, join order, and the DB optimizer.
 
-### 31.1. Không đo query bằng một fixture nhỏ
+### 31.1. Do Not Benchmark Queries with Tiny Fixtures
 
-Một test có 2 revisions không cho biết hiệu năng khi hệ thống có 50 triệu audit rows. Dùng production-like data size/EXPLAIN khi audit screens cần truy vấn thường xuyên.
+A test with 2 revisions says nothing about performance when the system holds 50 million audit rows. Use production-like data sizes/EXPLAIN if audit screens are queried often.
 
-### 31.2. Metadata fields tăng kích thước audit storage
+### 31.2. Metadata Fields Increase Audit Storage
 
-Mỗi revision record lớn thêm vài cột. Với nhiều entity changes/transaction, việc để metadata trong một revision row thường tiết kiệm hơn copy vào mọi audit row. Nhưng một hệ thống ghi nhiều transactions nhỏ vẫn có thể tạo rất nhiều revision rows; cần retention/index/partition strategy.
+Each revision record adds several columns. With many entity changes per transaction, storing metadata in one revision row is usually far more economical than copying it into every audit row. Still, a system executing many small transactions creates many revision rows; plan retention/indexes/partitioning.
 
-### 31.3. Custom audit tables và database permissions
+### 31.3. Custom Audit Tables and Database Permissions
 
-Revision table và `_AUD` tables có thể chứa dữ liệu nhạy cảm. Runtime application cần quyền ghi/đọc theo chức năng; reporting users thường chỉ nên có quyền đọc hạn chế. Không để một user API tự viết hoặc sửa `REVINFO.actor_id` trong transaction tách biệt mà không authorization.
+Revision tables and `_AUD` tables can contain sensitive data. Runtime applications need read/write permissions per function; reporting users should normally get restricted read-only access. Never allow a user API to write or edit `REVINFO.actor_id` in a separate transaction without authorization.
 
-## 32. Envers revision entity và audit event bảng riêng
+## 32. Envers Revision Entity vs. Separate Audit Event Table
 
-Một số nhu cầu vượt quá revision-level metadata:
+Some needs go beyond revision-level metadata:
 
-| Nhu cầu | Envers custom revision entity | Application audit/event log |
+| Need | Envers Custom Revision Entity | Application Audit/Event Log |
 |---|---|---|
-| Ai đã thay đổi audited entity trong transaction? | Phù hợp | Cũng có thể |
-| Snapshot entity ở revision N | Envers phù hợp | Cần tự mô hình hóa |
-| Request/correlation ID cho revision | Phù hợp | Phù hợp |
-| Lý do chung của một transaction | Phù hợp | Phù hợp |
-| Một transaction có 5 entities, mỗi entity actor khác nhau | Không phù hợp revision-level | Phù hợp nếu model per-event |
-| Log lệnh bị từ chối/rollback | Không mặc định | Phù hợp với transaction scope riêng |
-| Audit bulk SQL/external writers | Không tự động | Cần tích hợp/DB-level capture |
-| Tamper-evident immutable ledger | Không mặc định | Thiết kế riêng |
-| Truy vấn timeline mọi loại entity nhanh | Cần extension/index/queries | Có thể thiết kế chuyên biệt |
-| Business event có payload riêng | Hạn chế | Phù hợp |
+| Who modified audited entities in a transaction? | Suitable | Also possible |
+| Entity snapshot at revision N | Envers fits well | Must model manually |
+| Request/correlation ID for revision | Suitable | Suitable |
+| Shared reason for a transaction | Suitable | Suitable |
+| One transaction with 5 entities, different actor per entity | Unsuitable at revision level | Suitable if modeled per event |
+| Log rejected/rolled-back commands | Not by default | Suitable with separate transaction scope |
+| Audit bulk SQL/external writers | Not automatic | Needs integration/DB-level capture |
+| Tamper-evident immutable ledger | Not by default | Custom-designed |
+| Fast cross-entity timeline queries | Needs extensions/indexes/queries | Can be purpose-built |
+| Business events with custom payloads | Limited | Suitable |
 
-Nhiều hệ thống kết hợp cả hai: Envers lưu **state history**; outbox/audit events lưu **business action semantics**, correlation và các hành động không được thực hiện qua entity lifecycle.
+Many systems combine both: Envers stores **state history**; outbox/audit events store **business action semantics**, correlation, and actions not executed through entity lifecycles.
 
-### 32.1. Tránh nhầm revision với request log
+### 32.1. Avoid Confusing Revisions with Request Logs
 
-Nếu người dùng nhấn nút “Confirm” nhưng validation thất bại, không có entity update và không có Envers revision; một HTTP request log vẫn có thể ghi request thất bại. Hai hệ thống trả lời những câu hỏi khác nhau.
+If a user clicks "Confirm" yet validation fails, there is no entity update and no Envers revision; an HTTP request log can still record the failed request. The two systems answer different questions.
 
-### 32.2. Tránh nhầm revision với changelog pháp lý
+### 32.2. Avoid Confusing Revisions with Legal Changelogs
 
-Envers audit có thể là một phần của compliance pipeline nhưng không tự đáp ứng mọi yêu cầu bất biến, chữ ký số, retention, legal hold hay cross-service causal ordering.
+Envers auditing can form part of a compliance pipeline, yet does not on its own meet all requirements for immutability, digital signatures, retention, legal hold, or cross-service causal ordering.
 
-## 33. Các lỗi phổ biến khi tùy chỉnh revision entity
+## 33. Common Mistakes When Customizing the Revision Entity
 
-### 33.1. “Thêm actorId vào @Audited entity là đủ”
+### 33.1. "Adding actorId to the `@Audited` Entity Is Enough"
 
-Nếu actorId chỉ dùng để biết **ai thay đổi transaction**, đặt vào business entity có thể làm thay đổi schema nghiệp vụ và yêu cầu update giá trị trên mọi entity. Custom revision entity diễn đạt đúng revision-level attribution hơn.
+If `actorId` only tells **who changed the transaction**, putting it on the business entity alters business schemas and forces updating it on every entity. A custom revision entity expresses revision-level attribution cleanly.
 
-### 33.2. “RevisionListener chạy khi gọi setter”
+### 33.2. "`RevisionListener` Runs When Calling Setters"
 
-Không nên giả định. Callback gắn với lúc Envers tạo revision, thường liên quan flush/transaction; cần bảo đảm context còn hiệu lực.
+Do not assume that. The callback runs when Envers creates the revision, usually tied to flush/transaction; ensure context stays alive until then.
 
-### 33.3. “Một HTTP request chắc chắn tạo một revision”
+### 33.3. "One HTTP Request Definitely Creates One Revision"
 
-Sai. Một request có thể chỉ đọc, không có audited change hoặc có nhiều transactions/revisions.
+False. A request may be read-only, make no audited changes, or span multiple transactions/revisions.
 
-### 33.4. “Một entity update luôn tạo một revision mới”
+### 33.4. "One Entity Update Always Creates a New Revision"
 
-Không nhất thiết. Nhiều changes trong cùng transaction thường chia sẻ revision; no-op changes có thể không tạo audit row.
+Not necessarily. Multiple changes in the same transaction usually share a revision; no-op changes may produce no audit row.
 
-### 33.5. “Revision entity chứa actor cho từng entity change”
+### 33.5. "Revision Entity Holds Per-Entity-Change Actors"
 
-Actor trong revision entity áp dụng cho cả revision. Nếu transaction có hai người thao tác/thay mặt khác nhau, cần business event metadata chi tiết hoặc thiết kế lại transaction boundaries.
+Actor on the revision entity applies to the entire revision. If a transaction involves two distinct operators/delegators, you need detailed business event metadata or redesigned transaction boundaries.
 
-### 33.6. “ThreadLocal tự truyền qua @Async”
+### 33.6. "ThreadLocal Propagates Automatically Across `@Async`"
 
-Sai. Worker thread cần context propagation hoặc explicit context setup riêng, kèm cleanup.
+False. Worker threads need explicit context propagation or setup, plus cleanup.
 
-### 33.7. “Không remove ThreadLocal thì JVM sẽ dọn”
+### 33.7. "If ThreadLocal Is Not Removed, the JVM Cleans It Up"
 
-Thread pool threads có thể sống lâu và tái sử dụng; context cũ có thể làm sai user/tenant attribution. Luôn restore/remove.
+Thread pool threads live long and get reused; leftover context misattributes users/tenants. Always restore/remove.
 
-### 33.8. “Authentication.getName() luôn là user ID ổn định”
+### 33.8. "`Authentication.getName()` Is Always a Stable User ID"
 
-Không. Nó có thể là email/username hoặc representation khác. Dùng internal stable ID từ principal đã xác thực.
+No. It can be an email/username or another representation. Use an internal stable ID from the authenticated principal.
 
-### 33.9. “Lấy tenantId từ bất kỳ header nào là đủ”
+### 33.9. "Reading `tenantId` from Any Header Is Enough"
 
-Không. Phải xác minh tenant ownership/quyền truy cập trước khi lưu.
+No. Verify tenant ownership/access rights before saving.
 
-### 33.10. “Envers tự audit bulk HQL update”
+### 33.10. "Envers Automatically Audits Bulk HQL Updates"
 
-Thường sai. Bulk DML bypass entity lifecycle và Envers hooks; phải kiểm chứng và thiết kế cơ chế audit khác nếu cần.
+Generally false. Bulk DML bypasses entity lifecycle and Envers hooks; verify and design another audit mechanism if needed.
 
-### 33.11. “Đổi bảng REVINFO không ảnh hưởng audit cũ”
+### 33.11. "Renaming `REVINFO` Does Not Affect Old Audits"
 
-Sai nếu audit tables đang tham chiếu revision IDs ở bảng cũ. Cần migration giữ dữ liệu/FK và kiểm tra mọi mappings.
+False if existing audit tables reference revision IDs in the old table. Migrate keeping data/FKs and check all mappings.
 
-### 33.12. “Thêm @Column(nullable=false) tự backfill revisions cũ”
+### 33.12. "Adding `@Column(nullable=false)` Backfills Old Revisions"
 
-Không. Cần migration dữ liệu trước khi thêm constraint.
+No. Run data migration before adding constraints.
 
-### 33.13. “Revision metadata là bất biến không thể sửa”
+### 33.13. "Revision Metadata Is Immutable and Cannot Be Edited"
 
-Không mặc nhiên. DB accounts có quyền UPDATE/DELETE có thể sửa; Envers không tự cung cấp tamper-evident ledger.
+Not by default. DB accounts with UPDATE/DELETE privileges can edit it; Envers does not provide a tamper-evident ledger automatically.
 
-### 33.14. “RevisionTimestamp là thời điểm commit tuyệt đối”
+### 33.14. "`RevisionTimestamp` Is the Exact Commit Time"
 
-Không nhất thiết. Nó là timestamp do Envers ghi nhận cho revision; transaction commit timing, clock precision và DB isolation là những vấn đề riêng.
+Not necessarily. It is the timestamp Envers recorded for the revision; transaction commit timing, clock precision, and DB isolation are separate concerns.
 
-### 33.15. “Có @RevisionEntity là mọi entity đã được audit”
+### 33.15. "Having `@RevisionEntity` Means Every Entity Is Audited"
 
-Không. Các entity vẫn cần `@Audited`/mapping audit thích hợp; không-audited changes thường không tạo lịch sử Envers tương ứng.
+No. Entities still need `@Audited`/appropriate audit mappings; non-audited changes do not create Envers history.
 
-## 34. Hướng dẫn quyết định schema metadata
+## 34. Guidelines for Deciding Metadata Schema
 
-Trước khi thêm một field vào revision entity, hỏi:
+Before adding a field to the revision entity, ask:
 
-1. Field đó có **áp dụng chung cho tất cả audited changes trong transaction** không?
-2. Giá trị có đến từ nguồn đáng tin cậy không?
-3. Có cần lưu lâu dài không hay chỉ cần trong application logs?
-4. Có PII/secrets không?
-5. Có muốn query/filter revisions theo field này không?
-6. Giá trị sẽ có thế nào với scheduled jobs/anonymous/system writes?
-7. Nullability/backfill cho revisions cũ ra sao?
-8. Có xảy ra cross-tenant transaction không?
-9. Có cần kết nối với trace ID/business event ID không?
-10. Có khả năng thay đổi format, rename user, xóa account không?
+1. Does this field **apply uniformly to all audited changes in the transaction**?
+2. Does the value come from a trusted source?
+3. Does it need long-term DB retention or only application logs?
+4. Does it contain PII/secrets?
+5. Do we want to query/filter revisions by this field?
+6. What value will it hold for scheduled jobs/anonymous/system writes?
+7. What are nullability/backfill rules for legacy revisions?
+8. Do cross-tenant transactions ever happen?
+9. Does it need linking to trace ID/business event ID?
+10. Could formats change, users be renamed, or accounts deleted?
 
-Nếu metadata là per-action/per-entity và không áp dụng chung cho revision, có thể nó thuộc **application audit event**, không phải revision entity.
+If metadata is per-action/per-entity and does not apply uniformly to the revision, it probably belongs to an **application audit event**, not the revision entity.
 
-### 34.1. Một schema hợp lý cho nhiều ứng dụng
+### 34.1. A Reasonable Schema for Many Applications
 
 ```text
 REVINFO:
@@ -1836,43 +1836,43 @@ REVINFO:
   reason_code     controlled business reason
 ```
 
-Hệ thống có compliance yêu cầu cao có thể thêm actor type, delegation ID, business command ID hoặc immutable trace reference. Nhưng tránh biến một bảng revision chung thành nơi chứa mọi HTTP header và payload không giới hạn.
+Systems with strict compliance needs may add actor type, delegation ID, business command ID, or immutable trace references. Avoid turning a shared revision table into an unbounded dump for all HTTP headers and payloads.
 
-## 35. Quy trình triển khai theo từng bước
+## 35. Step-by-Step Implementation Process
 
 ```mermaid
 flowchart TD
-    A["Có audited entity cần biết actor/context"] --> B["Xác định metadata cấp transaction"]
-    B --> C["Thiết kế trusted RevisionContext"]
-    C --> D["Tạo custom @RevisionEntity"]
-    D --> E["RevisionListener đọc context và gán fields"]
-    E --> F["Bọc scope bên ngoài transaction proxy"]
-    F --> G["Migration REVINFO + indexes"]
+    A["Audited entity needs actor/context"] --> B["Identify transaction-level metadata"]
+    B --> C["Design trusted RevisionContext"]
+    C --> D["Create custom @RevisionEntity"]
+    D --> E["RevisionListener reads context and sets fields"]
+    E --> F["Wrap scope outside transaction proxy"]
+    F --> G["Migrate REVINFO + indexes"]
     G --> H["Integration tests: audit, rollback, async, tenant"]
-    H --> I{"Kết quả đúng và không thiếu attribution?"}
-    I -- "Không" --> J["Sửa context scope/transaction/mapping"]
+    H --> I{"Results accurate and no missing attribution?"}
+    I -- "No" --> J["Fix context scope/transaction/mapping"]
     J --> H
-    I -- "Có" --> K["Triển khai và giám sát"]
+    I -- "Yes" --> K["Deploy and monitor"]
 ```
 
-Các bước thực tế:
+Practical steps:
 
-1. **Chọn model metadata:** actorId, tenantId, requestId, actionSource và reasonCode.
-2. **Giới hạn nguồn dữ liệu:** authenticated principal và trusted tenant resolver, không trust trực tiếp client-supplied actor.
-3. **Thêm revision entity:** kế thừa `DefaultRevisionEntity` nếu chỉ cần custom fields.
-4. **Viết listener nhẹ:** gán dữ liệu từ RevisionContext.
-5. **Đảm bảo context tồn tại đến flush/commit:** scope bao ngoài method service transactional.
-6. **Bổ sung entry points:** HTTP filter/controller, job, message consumer, async worker.
-7. **Tạo migration:** thêm columns vào existing REVINFO thay vì thay tên bảng tùy tiện.
-8. **Kiểm thử lifecycle:** ADD/MOD/DEL, nhiều entities một transaction, nhiều transactions một request, rollback/no-op.
-9. **Kiểm thử giới hạn:** bulk DML, external SQL và cross-tenant operations.
-10. **Xây audit query service:** AuditReader và revisionProperty, DTO với authorization.
-11. **Đo performance:** indexes, rows/page, query plan và storage growth.
-12. **Giám sát attribution:** tỷ lệ revisions actor=system/unknown bất thường có thể cho thấy một entry point chưa gắn context.
+1. **Choose metadata model:** `actorId`, `tenantId`, `requestId`, `actionSource`, and `reasonCode`.
+2. **Restrict data sources:** authenticated principal and trusted tenant resolver, never directly trusting client-supplied actor strings.
+3. **Add revision entity:** extend `DefaultRevisionEntity` if only custom fields are needed.
+4. **Write a lightweight listener:** assign fields from `RevisionContext`.
+5. **Ensure context lives until flush/commit:** wrap scope outside the transactional service invocation.
+6. **Cover all entry points:** HTTP filter/controller, jobs, message consumers, async workers.
+7. **Create migration:** add columns to existing `REVINFO` instead of renaming the table casually.
+8. **Test lifecycle:** ADD/MOD/DEL, multiple entities in one transaction, multiple transactions in one request, rollback/no-op.
+9. **Test boundaries:** bulk DML, external SQL, and cross-tenant operations.
+10. **Build audit query service:** `AuditReader` and `revisionProperty`, DTOs with authorization.
+11. **Measure performance:** indexes, rows/page, query plans, and storage growth.
+12. **Monitor attribution:** abnormal spikes in `actor=system/unknown` revisions may indicate an entry point forgot to attach context.
 
-## 36. Ví dụ kết hợp: theo dõi việc xác nhận đơn hàng
+## 36. Combined Example: Tracking Order Confirmation
 
-Một command HTTP:
+An HTTP command:
 
 ```text
 POST /api/orders/42/confirm
@@ -1883,7 +1883,7 @@ Request trace: req-7f3c
 Business reason: ORDER_CONFIRMATION
 ```
 
-Controller tạo trusted context và gọi service:
+Controller builds trusted context and calls service:
 
 ```java
 RevisionContext ctx = new RevisionContext(
@@ -1899,7 +1899,7 @@ try (var ignored = RevisionContextHolder.open(ctx)) {
 }
 ```
 
-Service transaction cập nhật `PurchaseOrder` và có thể tạo `Payment`. Envers ghi:
+Service transaction updates `PurchaseOrder` and may create `Payment`. Envers writes:
 
 ```text
 REVINFO
@@ -1923,52 +1923,52 @@ payments_AUD
   REVTYPE = ADD
 ```
 
-Các giá trị revision/time/IDs chỉ minh họa, không phải output cố định. Ở một transaction khác, cùng requestId có thể nhận REV khác.
+Revision/time/ID values are illustrative only, not fixed outputs. In another transaction, the same `requestId` can receive a different `REV`.
 
-Khi nhân viên điều tra lịch sử Order#42:
+When an investigator inspects Order#42's history:
 
-1. Service kiểm tra quyền xem audit của tenant-22.
-2. `AuditReader` tìm revisions của Order#42.
-3. Service lấy `ApplicationRevisionEntity` và RevisionType.
-4. Trả DTO gồm timestamp, actorId, reasonCode, requestId và summary thay đổi.
-5. UI có thể mở trace/log theo requestId nếu chính sách retention còn cho phép.
+1. Service checks permission to view tenant-22 audits.
+2. `AuditReader` retrieves revisions of Order#42.
+3. Service extracts `ApplicationRevisionEntity` and `RevisionType`.
+4. Returns a DTO with timestamp, `actorId`, `reasonCode`, `requestId`, and change summary.
+5. UI can link to trace/logs by `requestId` if retention policy still allows.
 
-Audit record trả lời **ai/ở đâu/lúc nào** ở cấp revision; snapshots cho biết **đã thay đổi state gì**. Đó là sự kết hợp mà revision entity tùy chỉnh đem lại.
+The audit record answers **who/where/when** at the revision level; snapshots tell **what state changed**. That is the combination custom revision entities deliver.
 
-## 37. Kết luận
+## 37. Conclusion
 
-**Custom revision entity của Hibernate Envers** là cách có cấu trúc để gắn người thao tác và request/business context vào lịch sử thay đổi entity. Thành phần trung tâm gồm:
+**Hibernate Envers's custom revision entity** is a structured way to attach actor and request/business context onto entity change history. Core components include:
 
-- `@Audited` trên các entity cần lịch sử.
-- `@RevisionEntity` trên một custom revision entity.
-- `DefaultRevisionEntity` hoặc custom `@RevisionNumber`/`@RevisionTimestamp` mapping.
-- `RevisionListener.newRevision(...)` để điền metadata khi Envers tạo revision.
-- `AuditReader`/`AuditEntity.revisionProperty(...)` để tìm và hiển thị lịch sử.
+- `@Audited` on entities requiring history.
+- `@RevisionEntity` on a custom revision entity.
+- `DefaultRevisionEntity` or custom `@RevisionNumber`/`@RevisionTimestamp` mappings.
+- `RevisionListener.newRevision(...)` to populate metadata when Envers creates a revision.
+- `AuditReader`/`AuditEntity.revisionProperty(...)` to search and display history.
 
-Những nguyên tắc quan trọng nhất:
+Most important principles:
 
-1. **Revision là metadata cấp transaction/audited revision**, không phải một HTTP request, không phải một row change riêng biệt.
-2. **Lưu stable actor ID và context đáng tin cậy**, không lấy actor/tenant trực tiếp từ untrusted request fields.
-3. **Context phải tồn tại lúc flush/commit**; với Spring proxy transaction, đặt scope ở ngoài transactional service invocation và cleanup bằng try-finally.
-4. **ThreadLocal không tự đi qua async/thread pools**; scheduled jobs và message handlers phải tạo context riêng.
-5. **Không nhầm Envers với application/security event log**: bulk DML, native/external SQL và failed attempts không được tự audit đầy đủ.
-6. **Giữ tính tương thích schema**: thêm fields bằng migration có backfill/nullability policy; không xóa hoặc đổi revision table đang có lịch sử một cách tùy tiện.
-7. **Bảo vệ audit data**: kiểm tra authorization/tenant, retention, PII và không tuyên bố Envers mặc nhiên tamper-proof.
-8. **Kiểm thử thực tế**: một transaction nhiều entities, nhiều transactions một request, rollback, no-op, async context, external writes và concurrency.
+1. **A revision is transaction/audited-revision metadata**, not an HTTP request and not an individual row change.
+2. **Store stable actor IDs and trusted context**, never taking actor/tenant directly from untrusted request fields.
+3. **Context must survive through flush/commit**; with Spring proxy transactions, wrap the scope outside the transactional service call and clean up via try-finally.
+4. **ThreadLocal does not propagate across async/thread pools**; scheduled jobs and message handlers must establish their own context.
+5. **Do not confuse Envers with an application/security event log**: bulk DML, native/external SQL, and failed attempts are not automatically fully audited.
+6. **Maintain schema compatibility**: add fields via migrations with backfill/nullability policies; do not drop or rename revision tables holding existing history carelessly.
+7. **Protect audit data**: enforce authorization/tenant scoping, retention, PII rules, and never claim Envers is tamper-proof by default.
+8. **Test realistically**: one transaction with multiple entities, multiple transactions in one request, rollback, no-op, async context, external writes, and concurrency.
 
-Khi triển khai đúng, revision entity tùy chỉnh giúp liên kết các snapshots của Envers với user/request trace để điều tra thay đổi nhanh hơn, trong khi vẫn giữ ranh giới rõ giữa **lịch sử trạng thái do ORM ghi lại** và **nhật ký sự kiện nghiệp vụ hoặc bảo mật**.
+When properly implemented, custom revision entities link Envers snapshots with user/request traces for faster change investigation, while preserving clear boundaries between **ORM-recorded state history** and **business or security event logs**.
 
-### Tài liệu tham khảo
+### References
 
-- [Hibernate ORM Envers User Guide — Audit and Revision entities](https://docs.hibernate.org/orm/6.6/userguide/html_single/#envers) — `@Audited`, revision entity, listener, audit strategies và queries.
-- [Hibernate Envers Reference Documentation](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers) — mô hình audit, revision metadata và cấu hình.
-- [Hibernate ORM Javadocs — DefaultRevisionEntity](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/DefaultRevisionEntity.html) — revision number/timestamp mapping có sẵn.
-- [Hibernate ORM Javadocs — RevisionEntity](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/RevisionEntity.html) — khai báo custom revision entity và listener.
-- [Hibernate ORM Javadocs — RevisionListener](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/RevisionListener.html) — callback `newRevision(Object)`.
-- [Hibernate ORM Javadocs — AuditReader](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/AuditReader.html) — tìm revisions, snapshots và custom revision metadata.
-- [Hibernate ORM Javadocs — AuditEntity](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/query/AuditEntity.html) — query theo revision number/property và entity identity.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — `@Transactional`, proxy interception và transaction boundaries.
-- [Spring Security — Authentication and SecurityContextHolder](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html) — principal, thread-local security context và authentication semantics.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycle, persistence context, flush và transactions.
+- [Hibernate ORM Envers User Guide — Audit and Revision entities](https://docs.hibernate.org/orm/6.6/userguide/html_single/#envers) — `@Audited`, revision entities, listeners, audit strategies, and queries.
+- [Hibernate Envers Reference Documentation](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers) — audit model, revision metadata, and configuration.
+- [Hibernate ORM Javadocs — DefaultRevisionEntity](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/DefaultRevisionEntity.html) — built-in revision number/timestamp mapping.
+- [Hibernate ORM Javadocs — RevisionEntity](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/RevisionEntity.html) — declaring custom revision entities and listeners.
+- [Hibernate ORM Javadocs — RevisionListener](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/RevisionListener.html) — `newRevision(Object)` callback.
+- [Hibernate ORM Javadocs — AuditReader](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/AuditReader.html) — finding revisions, snapshots, and custom revision metadata.
+- [Hibernate ORM Javadocs — AuditEntity](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/envers/query/AuditEntity.html) — querying by revision number/property and entity identity.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — `@Transactional`, proxy interception, and transaction boundaries.
+- [Spring Security — Authentication and SecurityContextHolder](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html) — principal, thread-local security context, and authentication semantics.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycle, persistence context, flush, and transactions.
 
-Khi áp dụng vào codebase cụ thể, hãy đối chiếu **Hibernate Envers/Core cùng phiên bản**, Spring transaction infrastructure, schema hiện có, DBMS và cách ứng dụng xử lý request/async. Revision metadata chỉ có giá trị khi nguồn context đúng, scope đúng và mỗi thay đổi thuộc phạm vi audit được xác định rõ.
+When applying to a specific codebase, check the **exact matching Hibernate Envers/Core versions**, Spring transaction infrastructure, existing schema, DBMS, and how the application handles requests/async execution. Revision metadata is only valuable when context sources are trustworthy, scopes are right, and every change within audit scope is clearly accounted for.

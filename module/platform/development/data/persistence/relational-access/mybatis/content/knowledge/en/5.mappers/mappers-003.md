@@ -1,42 +1,42 @@
-# Liên kết statement id với tên phương thức
+# Linking Statement IDs with Method Names
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Mapper** của module **MYBATIS**, một phương thức Java cần liên kết được với đúng câu lệnh SQL đã đăng ký. Quy tắc định danh là phần nối giữa hai phía: interface diễn đạt API truy cập dữ liệu, còn mapped statement mô tả SQL và cách xử lý tham số, kết quả.
+In the **Mapper** chapter of the **MYBATIS** module, a Java method must link to the right registered SQL statement. The naming rule is the bridge between both sides: the interface expresses the data access API, while the mapped statement describes the SQL and how parameters and results are handled.
 
-Ví dụ, lời gọi `mapper.findById(10L)` không khiến MyBatis tự suy ra câu SELECT từ tên phương thức. MyBatis tìm một statement theo quy tắc định danh, rồi thực thi SQL được khai báo cho statement đó.
+For example, calling `mapper.findById(10L)` does not cause MyBatis to infer a SELECT statement from the method name. MyBatis looks up a statement by the naming rule, then executes the SQL declared for that statement.
 
-Hiểu quy tắc này giúp bạn giữ quyền chủ động viết SQL mà vẫn tổ chức Mapper nhất quán. Nó cũng giúp phân biệt lỗi liên kết với lỗi resultMap, SQL động, TypeHandler, giao dịch, cache hoặc batch trong các phần khác của module.
+Understanding this rule helps you maintain control over writing SQL while keeping Mappers organized consistently. It also helps separate linking errors from `resultMap`, dynamic SQL, TypeHandler, transaction, cache, or batch errors in other parts of the module.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tính statement ID đầy đủ từ một Mapper interface và tên phương thức.
-- Viết XML khớp với interface mà không nhầm namespace, tên file và ID.
-- Giải thích vì sao overload không tạo ra các SQL riêng theo chữ ký Java.
-- Phân biệt statement ID với ID của resultMap hoặc SQL fragment.
-- Kiểm tra liên kết và cập nhật đúng khi refactor Mapper.
+- Derive the full statement ID from a Mapper interface and method name.
+- Write XML matching the interface without confusing namespace, filename, and ID.
+- Explain why overloading does not create separate SQL statements per Java signature.
+- Distinguish a statement ID from a resultMap ID or SQL fragment ID.
+- Verify links and update them properly when refactoring Mappers.
 
-## 2. Statement ID gồm hai phần
+## 2. A Statement ID Consists of Two Parts
 
-Với phương thức truy cập dữ liệu được khai báo trực tiếp trên Mapper interface, quy tắc thông thường là:
+For data access methods declared directly on a Mapper interface, the standard rule is:
 
 ```text
-statement ID đầy đủ = namespace + "." + tên phương thức
+full statement ID = namespace + "." + method name
 ```
 
-Khi sử dụng Mapper interface, namespace tương ứng với tên đầy đủ của interface, gồm cả package.
+When using a Mapper interface, the namespace corresponds to the fully qualified name of the interface, including the package.
 
-Ví dụ:
+Example:
 
 ```text
 Package:        example.persistence
 Interface:      UserMapper
-Phương thức:    findById
+Method:         findById
 Namespace:      example.persistence.UserMapper
 Statement ID:   example.persistence.UserMapper.findById
 ```
 
-XML tương ứng cần có:
+The corresponding XML must contain:
 
 ```xml
 <mapper namespace="example.persistence.UserMapper">
@@ -48,36 +48,36 @@ XML tương ứng cần có:
 </mapper>
 ```
 
-Đoạn XML nhỏ này minh họa liên kết với một phương thức trả tên người dùng dạng chuỗi. Ví dụ đầy đủ ở phần sau sẽ dùng đối tượng `UserRow` và một mapping riêng.
+This small XML snippet illustrates linking to a method returning a user's display name as a string. The complete example in a later section will use a `UserRow` object and a dedicated mapping.
 
-Hai điểm phải đồng bộ:
+Two things must stay synchronized:
 
-1. `namespace` khớp tên đầy đủ của Mapper interface.
-2. `id` của phần tử câu lệnh khớp tên phương thức.
+1. `namespace` matches the fully qualified name of the Mapper interface.
+2. `id` of the statement element matches the method name.
 
-Các tên này phải khớp chính xác; không dựa vào cách tìm thuộc tính không phân biệt hoa thường để suy ra rằng statement ID cũng được đối chiếu theo cách đó.
+These names must match exactly; do not extrapolate from case-insensitive property lookup that statement IDs are matched case-insensitively as well.
 
-## 3. Những tên giống nhau nhưng có vai trò khác nhau
+## 3. Similar Names with Different Roles
 
-| Tên | Vai trò | Có trực tiếp tạo liên kết phương thức không? |
+| Name | Role | Directly Forms Method Link? |
 | --- | --- | --- |
-| Tên interface `UserMapper` cùng package | Xác định namespace của Mapper | Có |
-| Tên phương thức `findById` | Xác định phần tên lệnh trong quy tắc thông thường | Có |
-| Tên file `UserMapper.xml` | Tài nguyên chứa khai báo SQL | Không trực tiếp; có thể ảnh hưởng cách tìm tài nguyên |
-| Tên bảng `app_user` | Đối tượng database được SQL truy cập | Không |
-| ID `userRowMap` | Định danh một resultMap | Không phải statement để gọi từ phương thức thông thường |
-| ID `userColumns` | Định danh SQL fragment dùng bởi include | Không phải statement thực thi độc lập |
-| Tên tham số `id` trong `@Param` | Tên để lấy giá trị cho placeholder SQL | Không đổi statement ID |
+| Interface name `UserMapper` with package | Defines the Mapper's namespace | Yes |
+| Method name `findById` | Defines the command name part under the standard rule | Yes |
+| Filename `UserMapper.xml` | Resource containing SQL declarations | Not directly; can affect resource discovery |
+| Table name `app_user` | Database object accessed by SQL | No |
+| ID `userRowMap` | Identifies a resultMap | Not a statement to call from a normal method |
+| ID `userColumns` | Identifies an SQL fragment used by include | Not a standalone executable statement |
+| Parameter name `id` in `@Param` | Name used to fetch values for SQL placeholders | Does not change statement ID |
 
-Tên file thường được đặt trùng với interface để dễ tổ chức. Tuy nhiên, nếu một tài nguyên XML được nạp tường minh từ đường dẫn khác, nội dung namespace vẫn là yếu tố định danh liên kết, không phải tên file.
+Filenames are usually matched to the interface for easier organization. However, if an XML resource is loaded explicitly from a different path, the namespace content—not the filename—defines the binding.
 
-Ngược lại, tên file và vị trí sai có thể làm XML không được nạp theo quy ước tự tìm. Khi đó namespace viết đúng trong file chưa được nạp vẫn không giúp statement xuất hiện trong cấu hình.
+Conversely, a wrong filename or location can prevent the XML from being loaded by auto-discovery conventions. In that case, a correctly written namespace inside an unloaded file still will not put the statement into the configuration.
 
-## 4. Ví dụ đầy đủ: một interface, ba statement
+## 4. Complete Example: One Interface, Three Statements
 
-Giả sử bảng `app_user` có các cột `id`, `display_name`, `status`. Cột `id` là khóa chính.
+Suppose the `app_user` table has columns `id`, `display_name`, and `status`. Column `id` is the primary key.
 
-### 4.1. Đối tượng kết quả
+### 4.1. Result Object
 
 ```java
 package example.persistence;
@@ -113,7 +113,7 @@ public class UserRow {
 }
 ```
 
-### 4.2. Mapper interface
+### 4.2. Mapper Interface
 
 ```java
 package example.persistence;
@@ -172,137 +172,137 @@ public interface UserMapper {
 </mapper>
 ```
 
-Các statement được liên kết:
+Linked statements:
 
-| Phương thức Java | Statement ID đầy đủ | Loại lệnh |
+| Java Method | Full Statement ID | Command Type |
 | --- | --- | --- |
 | `findById` | `example.persistence.UserMapper.findById` | SELECT |
 | `findByStatus` | `example.persistence.UserMapper.findByStatus` | SELECT |
 | `updateDisplayName` | `example.persistence.UserMapper.updateDisplayName` | UPDATE |
 
-`userRowMap` và `userColumns` cũng được đặt trong phạm vi namespace, nhưng thuộc các nhóm cấu hình khác. Không cần thêm phương thức `userRowMap()` hoặc `userColumns()` vào interface chỉ vì XML chứa các ID đó.
+`userRowMap` and `userColumns` are also scoped within the namespace, but they belong to different configuration groups. You do not add `userRowMap()` or `userColumns()` methods to the interface just because the XML contains those IDs.
 
-Ví dụ chưa bao gồm DataSource, schema, JDBC driver và bước xây dựng factory. Các điều kiện này cùng với việc nạp Mapper phải sẵn sàng trước khi gọi các phương thức.
+The example omits the DataSource, schema, JDBC driver, and factory construction step. These prerequisites along with Mapper loading must be ready before calling the methods.
 
-## 5. Từ lời gọi Java đến statement đã đăng ký
+## 5. From Java Call to Registered Statement
 
-Với lời gọi:
+With the call:
 
 ```java
 UserRow user = mapper.findById(10L);
 ```
 
-có thể theo dõi các bước:
+you can trace the steps:
 
 ```text
-1. Mapper proxy nhận phương thức findById.
-2. MyBatis xác định namespace/interface và tên phương thức.
-3. Tìm mapped statement có ID đầy đủ tương ứng.
-4. Phân giải đối số 10L theo tên tham số đã khai báo.
-5. Thực thi SELECT và ánh xạ kết quả bằng userRowMap.
-6. Trả UserRow hoặc null theo dữ liệu và hợp đồng phương thức.
+1. Mapper proxy receives the findById method.
+2. MyBatis identifies the namespace/interface and method name.
+3. Looks up the mapped statement with the corresponding full ID.
+4. Resolves argument 10L according to the declared parameter name.
+5. Executes SELECT and maps the result using userRowMap.
+6. Returns UserRow or null according to data and method contract.
 ```
 
-Nếu không tìm được statement ở bước 3, MyBatis chưa thể thực thi SQL của phương thức đó. Thay đổi setter của `UserRow` hoặc viết lại điều kiện WHERE không giải quyết lỗi thiếu định danh.
+If the statement cannot be found at step 3, MyBatis cannot execute SQL for that method yet. Changing setters on `UserRow` or rewriting the WHERE clause will not solve a missing-identifier error.
 
-Nếu tìm được statement nhưng `#{id}` không có tham số tương ứng, lỗi nằm ở bước phân giải đầu vào. Đó là vấn đề khác với namespace hoặc statement ID.
+If the statement is found but `#{id}` has no matching parameter, the error lies in input resolution. That is a different issue from namespace or statement ID.
 
-Nếu đã bind tham số rồi database báo không có bảng, lỗi đã đi xuống tầng SQL/schema. Phân biệt các giai đoạn giúp tránh sửa cấu hình không liên quan.
+If parameters bind and then the database reports a missing table, the error has reached the SQL/schema layer. Separating these stages helps avoid changing unrelated configuration.
 
-## 6. Liên kết theo tên, không suy diễn SQL từ tên
+## 6. Linking by Name, Not Inferring SQL from Name
 
-Các tên `findById`, `selectById`, `loadUser` đều có thể dùng nếu XML khai báo ID khớp tương ứng. MyBatis lõi không yêu cầu mọi SELECT phải bắt đầu bằng một tiền tố cụ thể.
+Names like `findById`, `selectById`, and `loadUser` can all work if XML declares matching IDs. Core MyBatis does not require every SELECT to start with a specific prefix.
 
-Ví dụ:
+For example:
 
 ```java
 UserRow loadUser(@Param("id") Long id);
 ```
 
-thì SQL cần liên kết dưới ID `loadUser` trong namespace tương ứng, không tiếp tục dùng `findById` chỉ vì câu lệnh vẫn tìm theo ID.
+requires the SQL to be registered under ID `loadUser` in the corresponding namespace, rather than keeping `findById` just because the query still looks up by ID.
 
-Loại thao tác đến từ mapped statement, chẳng hạn `<select>` hoặc `<update>`, không đến từ tiền tố phương thức. Tên `findSomething` liên kết với UPDATE sẽ gây hiểu nhầm dù việc phân giải có thể tìm được statement.
+The operation type comes from the mapped statement, such as `<select>` or `<update>`, not from the method prefix. A method named `findSomething` linked to an UPDATE causes confusion even if resolution finds the statement.
 
-Một quy ước dễ đọc là:
+A readable convention is:
 
-- Phương thức đọc mô tả đối tượng hoặc tiêu chí tìm.
-- Phương thức ghi mô tả thay đổi cụ thể.
-- Mỗi tên có một mục đích SQL rõ ràng.
-- Không dùng cùng tên để che nhiều thao tác khác bản chất.
+- Read methods describe the target entity or search criteria.
+- Write methods describe the specific change.
+- Each name has one clear SQL purpose.
+- Do not reuse the same name to conceal fundamentally different operations.
 
-## 7. Overload không tạo SQL khác nhau theo chữ ký Java
+## 7. Overloading Does Not Create Different SQL per Java Signature
 
-Java cho phép:
+Java permits:
 
 ```java
 UserRow find(Long id);
 UserRow find(String email);
 ```
 
-Nhưng statement ID thông thường cho cả hai đều kết thúc bằng `.find`. Danh sách kiểu tham số không được tự nối vào ID thành `.find(Long)` hoặc `.find(String)`.
+However, the standard statement ID for both ends with `.find`. Parameter type lists are not automatically appended to the ID as `.find(Long)` or `.find(String)`.
 
-Hệ quả có thể là:
+Possible consequences include:
 
-- Hai phương thức cùng hướng đến một statement dù mục đích khác nhau.
-- Annotation SQL trên các overload tạo xung đột định danh khi đăng ký.
-- Tham số của một overload không phù hợp với SQL đang được dùng chung.
+- Two methods target the same statement despite different intents.
+- SQL annotations on overloaded methods cause identifier conflicts at registration.
+- One overload's parameters do not fit the shared SQL.
 
-Nên đổi thành:
+Instead, rename them to:
 
 ```java
 UserRow findById(@Param("id") Long id);
 UserRow findByEmail(@Param("email") String email);
 ```
 
-và khai báo hai statement `findById`, `findByEmail` riêng.
+and declare two separate statements `findById` and `findByEmail`.
 
-Ngay cả khi chỉ có một SQL có vẻ dùng được cho hai overload, thiết kế như vậy vẫn khiến việc đọc cấu hình và refactor khó dự đoán hơn. Một tên phương thức cho một mục đích truy cập dữ liệu sẽ rõ ràng hơn.
+Even when a single SQL statement appears to serve two overloads, such a design makes reading configuration and refactoring harder to predict. One method name per data access purpose is clearer.
 
-## 8. @Param và kiểu trả về là các hợp đồng đi kèm
+## 8. @Param and Return Type Are Accompanying Contracts
 
-### 8.1. Đổi @Param không đổi statement ID
+### 8.1. Changing @Param Does Not Change the Statement ID
 
 ```java
 UserRow findById(@Param("userId") Long id);
 ```
 
-Statement vẫn là:
+The statement remains:
 
 ```text
 example.persistence.UserMapper.findById
 ```
 
-Nhưng placeholder cần dùng tên đã đặt:
+However, the placeholder must use the declared name:
 
 ```xml
 WHERE id = #{userId}
 ```
 
-Nếu SQL vẫn dùng `#{id}`, việc tìm statement có thể thành công rồi mới thất bại ở tham số.
+If the SQL still uses `#{id}`, statement lookup may succeed and then fail on the parameter.
 
-Không nên giải quyết lỗi này bằng cách đổi `<select id="findById">` thành `id="userId"`. Một bên định danh thao tác, bên còn lại định danh giá trị đầu vào.
+Do not fix this error by changing `<select id="findById">` to `id="userId"`. One identifies the operation, while the other identifies the input value.
 
-### 8.2. Kiểu trả về không tạo ID mới
+### 8.2. Return Type Does Not Create a New ID
 
-Đổi từ:
+Changing from:
 
 ```java
 UserRow findById(@Param("id") Long id);
 ```
 
-sang một kiểu trả về khác không tự đổi statement ID. Tuy nhiên, kiểu trả về ảnh hưởng cách MyBatis nhận và chuyển kết quả.
+to another return type does not change the statement ID. However, the return type affects how MyBatis receives and converts results.
 
-Ví dụ, phương thức trả một `UserRow` không có nghĩa MyBatis tự lấy dòng đầu khi SQL trả nhiều người dùng. Đường xử lý một kết quả có thể ném lỗi nếu có nhiều kết quả.
+For example, a method returning a single `UserRow` does not mean MyBatis automatically picks the first row when SQL returns multiple users. The single-result handler can throw an exception if multiple results are returned.
 
-Tương tự, một lệnh UPDATE khai báo trả `int` thường biểu diễn số dòng bị ảnh hưởng trong chế độ ghi thông thường. Đổi kiểu trả về thành `UserRow` không khiến MyBatis tự SELECT lại người dùng sau cập nhật.
+Similarly, an UPDATE statement declared to return `int` typically represents the affected row count in normal write mode. Changing the return type to `UserRow` does not make MyBatis automatically SELECT the user again after updating.
 
-Đối với batch, cách nhận kết quả ghi còn có quy tắc riêng; không dùng sự tồn tại của statement ID làm bằng chứng rằng giá trị trả ngay đã là số dòng được database xác nhận.
+For batching, write result handling also follows its own rules; do not treat the existence of a statement ID as proof that an immediate return value is a database-confirmed row count.
 
-## 9. Nạp XML và đăng ký Mapper
+## 9. Loading XML and Registering Mappers
 
-Một statement chỉ có thể được tìm thấy nếu cấu hình chứa khai báo của nó. Namespace đúng trong một file chưa được nạp không tạo ra liên kết.
+A statement can only be found if the configuration contains its declaration. A correct namespace inside an unloaded file creates no link.
 
-Một lựa chọn là nạp tài nguyên XML qua phần mappers của cấu hình:
+One option is loading XML resources via the mappers section of the configuration:
 
 ```xml
 <mappers>
@@ -310,7 +310,7 @@ Một lựa chọn là nạp tài nguyên XML qua phần mappers của cấu hì
 </mappers>
 ```
 
-Một lựa chọn khác là đăng ký interface theo lớp:
+Another option is registering the interface by class:
 
 ```xml
 <mappers>
@@ -318,34 +318,34 @@ Một lựa chọn khác là đăng ký interface theo lớp:
 </mappers>
 ```
 
-Khi đăng ký interface, MyBatis có cơ chế tìm XML đồng vị trí theo quy ước package và tên Mapper. Nếu XML nằm ngoài quy ước đó, cần cơ chế nạp tài nguyên phù hợp.
+When registering an interface, MyBatis has a mechanism to look for co-located XML by package and Mapper name convention. If the XML sits outside that convention, an appropriate resource-loading mechanism is needed.
 
-Việc đọc XML có namespace trỏ đến một Mapper interface có thể đồng thời dẫn đến đăng ký interface đó theo cơ chế của MyBatis. Vì vậy, hai điều kiện “interface được biết” và “statement được nạp” có thể được đáp ứng trong cùng một đường cấu hình; không cần đăng ký trùng mọi thứ một cách máy móc.
+Reading an XML whose namespace points to a Mapper interface can simultaneously register that interface under MyBatis's mechanism. Therefore, both conditions—"interface is known" and "statements are loaded"—can be satisfied via the same configuration path; there is no need to mechanically double-register everything.
 
-Với Spring Boot/MyBatis-Spring, việc quét interface và việc nạp các tài nguyên XML phải phù hợp với factory đang được dùng. Có thể inject được Mapper bean nhưng một XML bị thiếu khỏi tài nguyên vẫn làm một phương thức không tìm được statement.
+With Spring Boot/MyBatis-Spring, interface scanning and XML resource loading must align with the factory in use. A Mapper bean might be injectable while a missing XML resource still prevents a method from finding its statement.
 
-### 9.1. Đường dẫn tài nguyên không phải đường dẫn source code
+### 9.1. Resource Paths Are Not Source Code Paths
 
-Ví dụ cấu trúc thường gặp:
+Example standard layout:
 
 ```text
 src/main/java/example/persistence/UserMapper.java
 src/main/resources/example/persistence/UserMapper.xml
 ```
 
-Đường dẫn resource khi nạp là:
+The resource path when loading is:
 
 ```text
 example/persistence/UserMapper.xml
 ```
 
-Không phải `src/main/resources/example/persistence/UserMapper.xml` trong classpath ứng dụng đã đóng gói.
+Not `src/main/resources/example/persistence/UserMapper.xml` in the packaged application classpath.
 
-Tên file và thư mục cần được đóng gói đúng, nhất là khi môi trường triển khai phân biệt hoa thường. Việc một IDE tìm được tài nguyên không thay thế kiểm tra ứng dụng đã đóng gói.
+Filenames and directories must be packaged accurately, especially when deployment environments are case-sensitive. An IDE finding a resource does not replace testing the packaged application.
 
-## 10. Annotation SQL vẫn có statement ID
+## 10. SQL Annotations Still Have Statement IDs
 
-Một interface dùng annotation:
+An interface using annotations:
 
 ```java
 package example.persistence;
@@ -359,21 +359,21 @@ public interface UserCountMapper {
 }
 ```
 
-vẫn tạo liên kết theo ID:
+still links by ID:
 
 ```text
 example.persistence.UserCountMapper.countByStatus
 ```
 
-Khác biệt là nguồn khai báo SQL nằm trong annotation thay vì XML. Proxy vẫn cần statement đã được đăng ký để thực hiện thao tác.
+The difference is that the SQL declaration source lies in the annotation instead of XML. The proxy still needs the registered statement to execute the operation.
 
-Không nên khai báo thêm SQL trong XML cho cùng một statement ID rồi giả định một nguồn sẽ luôn ghi đè nguồn kia. Định nghĩa trùng có thể gây lỗi khi xây dựng cấu hình.
+Do not declare additional SQL in XML for the same statement ID assuming one source will always override the other. Duplicate definitions can cause errors when building the configuration.
 
-Với SQL provider, tên phương thức provider dùng để cung cấp SQL không thay thế tên phương thức Mapper trong quy tắc statement ID. Mã nghiệp vụ gọi Mapper, không gọi statement bằng một tên tùy ý lấy từ provider.
+With SQL providers, the provider method name that supplies the SQL does not replace the Mapper method name in the statement ID rule. Business code calls the Mapper, not the statement by an arbitrary name taken from the provider.
 
-## 11. Kế thừa và phương thức default
+## 11. Inheritance and Default Methods
 
-### 11.1. Phương thức kế thừa có đường phân giải riêng
+### 11.1. Inherited Methods Have Their Own Resolution Path
 
 ```java
 public interface BaseUserMapper {
@@ -384,86 +384,86 @@ public interface UserMapper extends BaseUserMapper {
 }
 ```
 
-Khi lấy proxy cho `UserMapper`, MyBatis có thể tìm statement theo namespace Mapper cụ thể trước, rồi xem các interface cha phù hợp với phương thức kế thừa theo cơ chế phân giải.
+When obtaining a proxy for `UserMapper`, MyBatis can check for statements under the concrete Mapper namespace first and then inspect parent interfaces matching the inherited method according to its resolution mechanism.
 
-Vì vậy, công thức namespace cộng tên phương thức là điểm bắt đầu tốt cho phương thức khai báo trực tiếp, nhưng không nên biến nó thành giả định rằng mọi trường hợp kế thừa đều chỉ dùng đúng interface khai báo gốc hoặc chỉ dùng đúng interface con.
+Hence, the formula namespace plus method name is a good starting point for directly declared methods, but it should not become an assumption that all inheritance cases always use only the original declaring interface or only the child interface.
 
-Với một bộ Mapper kế thừa, cần quy định rõ statement dùng chung nằm ở namespace nào và statement riêng từng Mapper nằm ở đâu. Một kiểm thử qua đúng Mapper con giúp xác nhận kết quả thực tế.
+For an inherited Mapper hierarchy, establish clearly which namespace holds shared statements and where Mapper-specific statements reside. Testing via the actual child Mapper confirms real behavior.
 
-Generic như `BaseMapper<T>` không tự khiến MyBatis biết tên bảng cho mọi kiểu `T`. Nếu muốn tự sinh CRUD cần một cơ chế bổ sung; đó không phải khả năng phát sinh chỉ từ quy tắc statement ID.
+Generics like `BaseMapper<T>` do not automatically let MyBatis know the table name for every type `T`. Generating CRUD automatically requires an additional mechanism; it is not an inherent capability of statement ID rules.
 
-### 11.2. Không phải mọi phương thức đều cần statement
+### 11.2. Not Every Method Needs a Statement
 
-Phương thức `default` có thân Java có thể làm công việc tiện ích:
+A `default` method with a Java body can perform convenience logic:
 
 ```java
 default UserRow requireById(Long id) {
     UserRow user = findById(id);
     if (user == null) {
-        throw new IllegalArgumentException("Không tìm thấy người dùng");
+        throw new IllegalArgumentException("User not found");
     }
     return user;
 }
 ```
 
-Đoạn này đặt trong interface đã có `findById`. MyBatis có cơ chế gọi thân phương thức default; lời gọi `findById` bên trong vẫn cần statement tương ứng.
+This snippet resides in an interface that already has `findById`. MyBatis has a mechanism to invoke default method bodies; the `findById` call inside still requires its corresponding statement.
 
-Không thêm một SELECT tên `requireById` chỉ vì interface xuất hiện phương thức default đó. Các phương thức thuộc `Object` cũng không nên được xem như các thao tác SQL cần tạo statement.
+Do not add a SELECT named `requireById` just because that default method appears on the interface. Methods from `Object` should likewise not be treated as SQL operations requiring statements.
 
-## 12. Refactor Mapper phải cập nhật những gì?
+## 12. What Must Be Updated When Refactoring a Mapper?
 
-### 12.1. Đổi tên phương thức
+### 12.1. Renaming a Method
 
-Trước:
+Before:
 
 ```text
 Java: findByStatus
 XML:  <select id="findByStatus">
 ```
 
-Sau khi đổi thành `findActiveByStatus`, phải đồng bộ:
+After renaming to `findActiveByStatus`, synchronize both:
 
 ```text
 Java: findActiveByStatus
 XML:  <select id="findActiveByStatus">
 ```
 
-Các lời gọi statement bằng chuỗi đầy đủ, nếu có, cũng cần đổi. Công cụ refactor Java không phải lúc nào cũng cập nhật các chuỗi cấu hình hoặc XML tùy cách tổ chức dự án.
+Any invocations using full statement ID strings, if present, must also be updated. Java refactoring tools do not always update configuration strings or XML depending on project setup.
 
-### 12.2. Đổi package hoặc tên interface
+### 12.2. Changing Package or Interface Name
 
-Đổi `example.persistence.UserMapper` thành `example.account.AccountUserMapper` kéo theo namespace tương ứng. Cũng cần xem:
+Changing `example.persistence.UserMapper` to `example.account.AccountUserMapper` requires updating the corresponding namespace. Also check:
 
-- Đường dẫn XML nếu dựa vào quy ước đồng vị trí.
-- Khai báo Mapper trong cấu hình hoặc phạm vi quét của Spring.
-- Các tham chiếu statement, resultMap hoặc fragment liên namespace.
-- Kiểm thử hoặc mã trực tiếp dùng statement ID đầy đủ.
+- XML path if relying on co-location conventions.
+- Mapper declarations in configuration or Spring scan scope.
+- Cross-namespace statement, resultMap, or fragment references.
+- Tests or code directly using full statement IDs.
 
-### 12.3. Đổi tên tham số
+### 12.3. Renaming a Parameter
 
-Đổi `@Param("displayName")` thành `@Param("name")` không đổi ID thao tác, nhưng phải đổi placeholder và các biểu thức SQL động dùng tên đó.
+Changing `@Param("displayName")` to `@Param("name")` does not change the operation ID, but placeholders and dynamic SQL expressions referencing that name must be updated.
 
-### 12.4. Đổi hình dạng kết quả
+### 12.4. Changing Result Shape
 
-Nếu statement vẫn cùng tên nhưng SQL đổi cột trả về, cần kiểm tra resultMap, DTO, TypeHandler và kiểu trả về. Liên kết tên có thể vẫn đúng trong khi hợp đồng dữ liệu đã sai.
+If a statement keeps the same name while SQL changes returned columns, check resultMaps, DTOs, TypeHandlers, and return types. Name linking may stay intact while the data contract is broken.
 
-Điều cần kiểm chứng sau refactor gồm cả **định danh** và **hành vi**, không chỉ việc Java biên dịch được.
+Verification after refactoring includes both **identifiers** and **behavior**, not just whether Java compiles.
 
-## 13. Kiểm tra statement trong Configuration
+## 13. Checking Statements in Configuration
 
-Có thể xác nhận một ID mong đợi đã xuất hiện trong cấu hình:
+You can verify that an expected ID is present in the configuration:
 
 ```java
 String statementId = "example.persistence.UserMapper.findById";
 
 if (!factory.getConfiguration().hasStatement(statementId)) {
-    throw new IllegalStateException("Thiếu statement: " + statementId);
+    throw new IllegalStateException("Missing statement: " + statementId);
 }
 ```
 
-Ví dụ giả định `factory` đã được xây dựng và tài nguyên Mapper đã được nạp. Bước tra cứu cấu hình cũng có thể làm lộ những khai báo còn chưa hoàn tất trong quá trình phân giải.
+The example assumes `factory` has already been built and Mapper resources have been loaded. Checking configuration lookup can also expose unresolved declarations during resolution.
 
-Có thể kiểm tra thêm loại lệnh khi cần:
+You can check the command type as well when needed:
 
 ```java
 import org.apache.ibatis.mapping.SqlCommandType;
@@ -473,23 +473,23 @@ SqlCommandType commandType = factory.getConfiguration()
     .getSqlCommandType();
 
 if (commandType != SqlCommandType.SELECT) {
-    throw new IllegalStateException("Statement không phải SELECT");
+    throw new IllegalStateException("Statement is not SELECT");
 }
 ```
 
-Các kiểm tra này xác nhận sự tồn tại và loại lệnh; chúng chưa chứng minh:
+These checks confirm existence and command type; they do not prove that:
 
-- Placeholder tìm được đúng giá trị.
-- SQL hợp lệ trên hệ quản trị mục tiêu.
-- ResultMap ánh xạ đúng dữ liệu.
-- Giao dịch được commit/rollback theo nghiệp vụ.
-- Truy vấn có hiệu năng phù hợp.
+- Placeholders resolve to the right values.
+- SQL is valid on the target database.
+- ResultMap maps data accurately.
+- Transactions commit/roll back per business rules.
+- The query performs adequately.
 
-Do đó, cần kết hợp với việc gọi Mapper trong kiểm thử tích hợp có dữ liệu xác định trước. Mock interface không thể chứng minh XML đã được nạp hoặc namespace đã khớp.
+Therefore, combine them with calling the Mapper in integration tests using predefined fixture data. Mocking the interface cannot prove XML was loaded or namespaces match.
 
-### 13.1. Khi gọi SqlSession trực tiếp bằng chuỗi
+### 13.1. Calling SqlSession Directly by String
 
-Mapper interface không phải con đường duy nhất để gọi statement:
+Mapper interfaces are not the only way to invoke statements:
 
 ```java
 UserRow user = session.selectOne(
@@ -498,58 +498,58 @@ UserRow user = session.selectOne(
 );
 ```
 
-Đoạn mã dùng đúng ID đầy đủ đã đăng ký. Khi trực tiếp dùng chuỗi, nên luôn dùng tên đầy đủ để tránh phụ thuộc một tên ngắn có thể trùng giữa các namespace.
+This code uses the exact registered full ID. When using strings directly, always use the full name to avoid depending on a short name that may collide across namespaces.
 
-Hai Mapper khác nhau có thể cùng có phương thức `findById` vì namespace phân biệt chúng. Một tên rút gọn chỉ có `findById` không thể hiện rõ hợp đồng đó và có thể trở nên mơ hồ.
+Two different Mappers can both have a `findById` method because namespaces distinguish them. A shortened name containing only `findById` fails to express that contract and can become ambiguous.
 
-## 14. Chẩn đoán lỗi liên kết theo thứ tự
+## 14. Diagnosing Linking Errors in Order
 
-| Biểu hiện | Điều cần kiểm tra trước |
+| Symptom | What to Check First |
 | --- | --- |
-| Không lấy được Mapper từ registry | Interface đã được đăng ký trong factory này chưa |
-| `Invalid bound statement (not found)` | ID đầy đủ, namespace, tên phương thức và tài nguyên SQL đã nạp |
-| Lỗi định nghĩa statement trùng | XML/annotation trùng nguồn, tài nguyên trùng hoặc overload |
-| `Parameter '...' not found` | Tên @Param và biểu thức tham số/SQL động |
-| Không thấy bảng hoặc cột | Database/schema và nội dung SQL, sau khi đã qua liên kết |
-| Có kết quả nhưng thuộc tính sai | ResultMap, tên cột và TypeHandler |
-| Một Mapper hoạt động ở factory này nhưng không ở factory khác | Cấu hình Mapper và tài nguyên của từng factory |
+| Cannot obtain Mapper from registry | Is the interface registered in this factory? |
+| `Invalid bound statement (not found)` | Full ID, namespace, method name, and loaded SQL resources |
+| Duplicate statement definition error | Duplicate XML/annotation sources, duplicate resources, or overloads |
+| `Parameter '...' not found` | `@Param` names and parameter/dynamic SQL expressions |
+| Table or column not found | Database/schema and SQL content, after linking has succeeded |
+| Result returned with wrong properties | ResultMap, column names, and TypeHandlers |
+| Mapper works in one factory but not another | Mapper configuration and resources for each factory |
 
-Ví dụ thông báo chỉ ra:
+For example, if an error message points to:
 
 ```text
 example.persistence.UserMapper.findByStatus
 ```
 
-hãy kiểm tra tuần tự:
+check in sequence:
 
-1. Interface đang dùng có đúng package và tên không?
-2. XML có namespace chính xác không?
-3. Có statement `id="findByStatus"` không?
-4. Tài nguyên đó có thực sự được nạp vào factory hiện tại không?
-5. Có đổi tên phương thức nhưng quên cập nhật XML không?
-6. Nếu có kế thừa, statement nằm ở namespace nào?
-7. Nếu có nhiều DataSource/factory, Mapper có được gắn đúng cấu hình không?
+1. Does the interface in use have the right package and name?
+2. Does the XML have the exact namespace?
+3. Is there a statement with `id="findByStatus"`?
+4. Was that resource actually loaded into the current factory?
+5. Was the method renamed without updating the XML?
+6. If inheritance is involved, which namespace holds the statement?
+7. If multiple DataSources/factories exist, is the Mapper attached to the right configuration?
 
-Không cần thay transaction manager hoặc bật cache để khắc phục một ID không được tìm thấy. Những thành phần đó có vai trò khác trong pipeline truy cập dữ liệu.
+There is no need to swap transaction managers or enable caching to fix a statement-not-found error. Those components play different roles in the data access pipeline.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Interface `com.acme.orders.OrderMapper` có phương thức `findRecent`; statement ID thông thường là gì?
-2. Tên file XML có trực tiếp thay thế namespace không?
-3. Đổi `@Param("id")` thành `@Param("orderId")` có đổi statement ID không?
-4. Vì sao hai overload `find(Long)` và `find(String)` không tạo hai statement độc lập theo chữ ký?
-5. Có cần phương thức Java cho từng `<resultMap>` và `<sql>` không?
-6. Nếu `hasStatement` trả true, có thể kết luận SQL và ánh xạ đều đúng chưa?
-7. Khi chuyển Mapper sang package mới, chỉ sửa các import Java đã đủ chưa?
+1. Interface `com.acme.orders.OrderMapper` has method `findRecent`; what is the standard statement ID?
+2. Does the XML filename directly substitute for the namespace?
+3. Does changing `@Param("id")` to `@Param("orderId")` change the statement ID?
+4. Why do two overloads `find(Long)` and `find(String)` not create two independent statements by signature?
+5. Are Java methods needed for each `<resultMap>` and `<sql>` element?
+6. If `hasStatement` returns true, can you conclude that SQL and mappings are both correct?
+7. When moving a Mapper to a new package, is updating Java imports enough?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
 1. `com.acme.orders.OrderMapper.findRecent`.
-2. Không. Namespace nằm trong nội dung XML; tên và vị trí file ảnh hưởng cách nạp tài nguyên.
-3. Không đổi ID, nhưng phải đồng bộ placeholder và biểu thức dùng tên tham số.
-4. Quy tắc ID dựa trên namespace và tên phương thức, không tự thêm danh sách kiểu đối số.
-5. Không. Chúng là cấu hình hỗ trợ, không phải statement thực thi tương ứng với phương thức SQL thông thường.
-6. Chưa. Cần kiểm tra tham số, SQL, kết quả và giao dịch bằng hành vi thực tế phù hợp.
-7. Chưa. Phải kiểm tra namespace, tài nguyên XML, đăng ký/quét Mapper và các tham chiếu định danh liên quan.
+2. No. The namespace is inside the XML content; filename and path affect resource loading.
+3. It does not change the ID, but placeholders and expressions using the parameter name must be synchronized.
+4. The ID rule is based on namespace and method name, without automatically appending argument type lists.
+5. No. They are supporting configuration elements, not executable statements matching regular SQL methods.
+6. Not yet. Parameters, SQL, results, and transactions must be tested with appropriate real behavior.
+7. Not yet. You must check the namespace, XML resource, Mapper registration/scanning, and related identifier references.
 
-Một liên kết dễ duy trì có interface, namespace và statement ID khớp nhau, cùng một nguồn SQL rõ ràng cho mỗi thao tác. Khi những tên này được quản lý như một hợp đồng, việc viết SQL chủ động và ánh xạ dữ liệu bằng MyBatis sẽ dễ đọc, dễ refactor và dễ chẩn đoán hơn.
+A maintainable link has matching interface, namespace, and statement IDs, along with a single clear SQL source per operation. When these names are managed as a contract, writing proactive SQL and mapping data with MyBatis becomes easier to read, refactor, and diagnose.

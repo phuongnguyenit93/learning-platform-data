@@ -1,129 +1,129 @@
-# Tùy chỉnh chủ đề, điều hướng và khả năng truy cập
+# Customizing Themes, Navigation, and Accessibility
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Plugin frontend** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **Frontend Plugins** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Giải thích cách Backstage hỗ trợ hai hệ giao diện MUI và Backstage UI (BUI), cùng ảnh hưởng của chúng tới việc tùy chỉnh theme.
-2. Xây dựng theme theo nhận diện thương hiệu bằng CSS design tokens hoặc MUI theme.
-3. Đăng ký light/dark theme và cho phép người dùng chọn theme phù hợp.
-4. Tùy chỉnh logo, icon, tiêu đề trang và navigation theo frontend system mới hoặc legacy.
-5. Thiết kế cấu trúc điều hướng dễ hiểu, nhất quán và hoạt động tốt trên màn hình nhỏ.
-6. Áp dụng nguyên tắc accessibility theo WCAG 2.2 cho màu sắc, focus, bàn phím, nhãn, cấu trúc và tương tác.
-7. Dùng BUI và React Aria để xây dựng component có hỗ trợ keyboard, focus management và screen reader.
-8. Kiểm thử theme, navigation và accessibility bằng công cụ tự động cùng kiểm tra thủ công.
-9. Triển khai thay đổi giao diện theo từng bước, có phản hồi người dùng và khả năng rollback.
+1. Explain how Backstage supports both MUI and Backstage UI (BUI) systems and how they impact theme customization.
+2. Build brand-aligned themes using CSS design tokens or MUI themes.
+3. Register light/dark themes and let users switch between them.
+4. Customize logos, icons, page titles, and navigation in the new or legacy frontend system.
+5. Design navigation structures that are intuitive, consistent, and work well on small viewports.
+6. Apply WCAG 2.2 accessibility principles for color, focus, keyboard, labels, structure, and interaction.
+7. Use BUI and React Aria to build components supporting keyboard navigation, focus management, and screen readers.
+8. Test themes, navigation, and accessibility using automated tools and manual verification.
+9. Roll out UI changes incrementally with user feedback and rollback capability.
 
-## 1. Vì sao theme, navigation và accessibility cần được thiết kế cùng nhau?
+## 1. Why Must Theme, Navigation, and Accessibility Be Designed Together?
 
-Backstage là developer portal được sử dụng hàng ngày để khám phá service, đọc TechDocs, tạo repository, xem pipeline và theo dõi chất lượng phần mềm. Giao diện cần giúp developer nhận ra nơi cần đến, hiểu trạng thái hiện tại và thao tác mà không phải ghi nhớ quá nhiều đường dẫn.
+Backstage is a daily-use developer portal for discovering services, reading TechDocs, scaffolding repositories, inspecting pipelines, and tracking software quality. The interface should help developers find where to go, understand current states, and act without memorizing complex URLs.
 
-Ba phần của trải nghiệm có quan hệ trực tiếp:
+These three aspects of the experience are directly connected:
 
-- **Theme** tạo hệ thống màu sắc, typography, spacing, trạng thái và nhận diện thương hiệu nhất quán.
-- **Navigation** tổ chức các page và chức năng theo công việc mà developer cần thực hiện.
-- **Accessibility** bảo đảm người dùng có thể nhận biết và thao tác giao diện bằng nhiều cách khác nhau, gồm bàn phím, screen reader, zoom và các thiết lập hiển thị cá nhân.
+- **Theme** establishes consistent colors, typography, spacing, states, and brand identity.
+- **Navigation** organizes pages and features around the tasks developers need to accomplish.
+- **Accessibility** ensures users can perceive and operate the interface through multiple modalities, including keyboards, screen readers, zoom, and personal display preferences.
 
-Ví dụ, một sidebar dùng màu thương hiệu có thể trông đẹp nhưng vẫn khó dùng nếu trạng thái active chỉ được biểu diễn bằng một sắc xanh nhạt. Một menu nhiều cấp có thể chứa đủ mọi plugin nhưng làm người dùng khó tìm Catalog hoặc Scaffolder. Một theme dark có thể giảm độ chói nhưng làm chữ phụ và focus ring gần như biến mất.
+For example, a branded sidebar may look polished yet remain hard to use if the active state relies solely on a faint blue tint. A deep multi-level menu may include every plugin yet make Catalog or Scaffolder hard to locate. A dark theme may reduce glare while rendering secondary text and focus rings nearly invisible.
 
-Với DEVOPS_BACKSTAGE, hãy xây dựng một giao diện nhận diện được thương hiệu, nhưng giữ nguyên các tín hiệu điều hướng, trạng thái và tương tác mà developer cần để hoàn thành công việc.
+For DEVOPS_BACKSTAGE, build a brand-recognizable UI while preserving the navigation cues, state indicators, and interaction affordances developers rely on to get work done.
 
-## 2. Hiểu hai hệ giao diện của Backstage
+## 2. Understanding Backstage's Two UI Systems
 
-Backstage hiện hỗ trợ hai hệ giao diện cùng tồn tại:
+Backstage currently supports two UI systems side by side:
 
-| Hệ giao diện | Nền tảng | Cách tùy chỉnh | Phạm vi thường gặp |
+| UI system | Foundation | Customization approach | Typical scope |
 | --- | --- | --- | --- |
-| MUI (legacy) | Material UI và UnifiedThemeProvider | JavaScript theme object, palette, typography, spacing, shape và component overrides | Nhiều plugin hiện có và ứng dụng legacy |
-| Backstage UI (BUI) | React, CSS và design tokens | CSS variables, cascade layers, data attributes và BUI components | Các thành phần mới và plugin đang phát triển theo BUI |
+| MUI (legacy) | Material UI and `UnifiedThemeProvider` | JavaScript theme objects, palette, typography, spacing, shape, and component overrides | Many existing plugins and legacy apps |
+| Backstage UI (BUI) | React, CSS, and design tokens | CSS variables, cascade layers, data attributes, and BUI components | Newer components and plugins built with BUI |
 
-Không phải mọi plugin đều đã chuyển sang BUI. Một Backstage app có thể có trang dùng MUI và trang dùng BUI trong cùng một thời điểm. Vì vậy, thay đổi theme cần xác định component đang dùng hệ nào.
+Not all plugins have migrated to BUI. A Backstage app can have MUI-based pages and BUI-based pages running simultaneously. Therefore, theme updates require knowing which system a component uses.
 
-### 2.1. Cách nhận biết component
+### 2.1. Identifying a Component's UI System
 
-Khi cần tùy chỉnh một component:
+When customizing a component:
 
-1. Kiểm tra package và tài liệu của component.
-2. Xem class name trong DOM hoặc source.
-3. Nếu class có prefix bui-, ưu tiên BUI tokens và BUI theme.
-4. Nếu component dùng MUI theme, kiểm tra UnifiedThemeProvider, palette và theme overrides.
-5. Nếu plugin có theme API riêng, làm theo tài liệu của plugin.
+1. Inspect the component's package and documentation.
+2. Check class names in the DOM or source code.
+3. If classes start with `bui-`, prefer BUI tokens and BUI theming.
+4. If the component uses MUI theming, inspect `UnifiedThemeProvider`, palette, and theme overrides.
+5. If the plugin provides its own theme API, follow that plugin's documentation.
 
-Không nên dùng một CSS selector toàn cục để ghi đè tất cả component. Cách đó dễ làm hỏng trạng thái hover, disabled, focus và giao diện của plugin không liên quan.
+Do not use a global CSS selector to override every component indiscriminately. That easily breaks hover, disabled, and focus states as well as unrelated plugins.
 
-### 2.2. Chọn cách tùy chỉnh ít xâm lấn nhất
+### 2.2. Choosing the Least Invasive Customization
 
-Ưu tiên theo thứ tự:
+Follow this priority order:
 
-1. Dùng theme tokens và cấu hình có sẵn.
-2. Dùng extension config nếu app đã cung cấp setting.
-3. Tạo theme hoặc icon extension.
-4. Override extension khi cấu hình hiện có chưa đáp ứng yêu cầu.
-5. Chỉ viết component/navigation hoàn toàn riêng khi thật sự cần.
+1. Use built-in theme tokens and configurations.
+2. Use extension config if the app exposes settings.
+3. Create theme or icon extensions.
+4. Override extensions when existing config does not meet requirements.
+5. Write completely custom components/navigation only when genuinely necessary.
 
-Cách này giúp app giữ được khả năng nâng cấp và tương thích với plugin ecosystem.
+This approach keeps the app upgradable and compatible with the plugin ecosystem.
 
-## 3. Thiết kế design system cho DEVOPS_BACKSTAGE
+## 3. Designing a Design System for DEVOPS_BACKSTAGE
 
-Trước khi viết CSS, hãy xác định một bộ quy tắc giao diện chung. Design system không chỉ là màu chủ đạo; nó còn quy định typography, khoảng cách, đường viền, trạng thái, icon và cách phân cấp bề mặt.
+Before writing CSS, define a shared set of UI guidelines. A design system is more than a primary color; it also governs typography, spacing, borders, states, icons, and surface hierarchy.
 
-### 3.1. Xác định token theo vai trò
+### 3.1. Defining Tokens by Role
 
-| Nhóm token | Mục đích | Ví dụ |
+| Token group | Purpose | Examples |
 | --- | --- | --- |
-| Brand | Nhận diện thương hiệu và hành động chính | Primary color, logo |
-| Background | Phân biệt nền ứng dụng, card và dialog | App background, neutral surfaces |
-| Foreground | Màu chữ và icon | Primary text, secondary text |
-| Status | Trạng thái thành công, cảnh báo, lỗi và thông tin | Success, warning, danger, info |
-| Border | Phân tách bề mặt và control | Subtle border, strong border |
-| Typography | Font, kích thước, weight và line height | Body, heading, monospace |
-| Spacing | Khoảng cách giữa control và section | Small, medium, large |
-| Shape | Bo góc, đường viền và elevation | Radius, shadow |
+| Brand | Brand identity and primary actions | Primary color, logo |
+| Background | Distinguish app canvas, cards, and dialogs | App background, neutral surfaces |
+| Foreground | Text and icon colors | Primary text, secondary text |
+| Status | Success, warning, error, and info states | Success, warning, danger, info |
+| Border | Separate surfaces and controls | Subtle border, strong border |
+| Typography | Font family, size, weight, and line height | Body, heading, monospace |
+| Spacing | Gaps between controls and sections | Small, medium, large |
+| Shape | Corner radius, borders, and elevation | Radius, shadow |
 
-Tên token nên mô tả vai trò thay vì gắn với một màu cụ thể. Ví dụ primary-action dễ bảo trì hơn blue-button, vì màu thương hiệu có thể thay đổi nhưng vai trò của nút vẫn giữ nguyên.
+Token names should describe roles rather than hard-coded colors. For instance, `primary-action` is easier to maintain than `blue-button` because brand hues may change while the button's role stays the same.
 
-### 3.2. Xây dựng palette có light và dark mode
+### 3.2. Building Palettes with Light and Dark Modes
 
-Theme cần có cặp màu tương ứng cho:
+A theme needs paired colors for:
 
-- App background và surface.
+- App background and surfaces.
 - Primary/secondary text.
-- Border và divider.
-- Primary action và text trên primary action.
-- Hover, pressed và disabled.
-- Success, warning, danger và info.
-- Focus ring.
+- Borders and dividers.
+- Primary action and text on primary action.
+- Hover, pressed, and disabled states.
+- Success, warning, danger, and info states.
+- Focus rings.
 
-Không chỉ kiểm tra màu nền và chữ ở trạng thái bình thường. Hãy kiểm tra card, menu, popover, dialog, input, tab, badge, bảng và trạng thái lỗi ở cả light và dark mode.
+Do not check contrast only on normal backgrounds and body text. Inspect cards, menus, popovers, dialogs, inputs, tabs, badges, tables, and error states in both light and dark modes.
 
-### 3.3. Typography cho nội dung kỹ thuật
+### 3.3. Typography for Technical Content
 
-Developer portal thường hiển thị tên Component, entity reference, code, log, YAML, URL và dữ liệu dạng bảng. Nên phân biệt:
+Developer portals frequently display Component names, entity references, code, logs, YAML, URLs, and tabular data. Distinguish:
 
-- Font sans-serif cho nội dung và heading.
-- Font monospace cho code, identifier và log.
-- Heading có phân cấp rõ.
-- Body text đủ lớn và line-height dễ đọc.
-- Nội dung dài không bị ép thành một dòng.
-- Tên entity và đường dẫn dài có cách wrap hoặc truncate hợp lý.
+- Sans-serif fonts for prose and headings.
+- Monospace fonts for code, identifiers, and logs.
+- Clear heading hierarchy.
+- Readable body font size and line height.
+- Long content not forced onto a single line.
+- Sensible wrapping or truncation for long entity names and paths.
 
-Không dùng font display trang trí cho nội dung kỹ thuật dài. Nếu font thương hiệu không hỗ trợ đầy đủ ký tự tiếng Việt hoặc các ký tự code, hãy có fallback font phù hợp.
+Do not use decorative display fonts for lengthy technical text. If a brand font lacks full Vietnamese diacritics or code characters, specify appropriate fallback fonts.
 
-## 4. Tùy chỉnh theme cho Backstage UI (BUI)
+## 4. Customizing Themes for Backstage UI (BUI)
 
-BUI dùng CSS variables và design tokens. Các component có class prefix bui-, còn thuộc tính component thường được thể hiện qua data-* attributes.
+BUI uses CSS variables and design tokens. Components carry the `bui-` class prefix, and component props are commonly reflected via `data-*` attributes.
 
-BUI được cài mặc định trong các Backstage app mới. Styles mặc định được nạp ở root của ứng dụng; nếu app chưa có package hoặc stylesheet tương ứng, hãy làm theo hướng dẫn cài đặt của phiên bản Backstage đang sử dụng.
+BUI is installed by default in newer Backstage apps. Default styles are imported at the application root; if your app lacks the package or stylesheet, follow the setup guide for your Backstage version.
 
-### 4.1. Tạo file theme CSS
+### 4.1. Creating the Theme CSS File
 
-Tạo file:
+Create:
 
 ~~~text
 packages/app/src/styles.css
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~css
 @layer theme {
@@ -157,25 +157,25 @@ Ví dụ:
 }
 ~~~
 
-Các giá trị màu chỉ là ví dụ. Hãy kiểm tra contrast trước khi dùng thực tế. Đặc biệt, không lấy nguyên một palette light rồi đảo màu cơ học để tạo dark theme; trạng thái surface, border, disabled và text secondary cần được cân chỉnh riêng.
+These color values are illustrative. Verify contrast ratios before production use. In particular, do not mechanically invert a light palette to create a dark theme; surface elevation, borders, disabled states, and secondary text must be tuned individually.
 
-### 4.2. Import theme stylesheet
+### 4.2. Importing the Theme Stylesheet
 
-Import stylesheet vào app root, ví dụ trong packages/app/src/App.tsx:
+Import the stylesheet in the app root, e.g. in `packages/app/src/App.tsx`:
 
 ~~~tsx
 import './styles.css';
 ~~~
 
-Nếu ứng dụng có file CSS root khác, có thể import stylesheet theme từ đó. Đảm bảo nó được nạp trong app và không bị một stylesheet khác ghi đè ngoài ý muốn.
+If the app has another root CSS file, import the theme stylesheet there. Ensure it loads in the app without being unintentionally overridden by another stylesheet.
 
-BUI tổ chức CSS theo cascade layers: tokens, base, components, theme, utilities. Layer theme dành cho brand overrides của ứng dụng. Đặt CSS tùy chỉnh trong @layer theme giúp ghi đè component styles nhưng vẫn cho utility props như padding/margin hoạt động.
+BUI organizes CSS into cascade layers: `tokens`, `base`, `components`, `theme`, `utilities`. The `theme` layer is dedicated to app brand overrides. Placing custom CSS inside `@layer theme` overrides component styles while allowing utility props like padding and margin to work.
 
-CSS đặt ngoài mọi layer có thể thắng toàn bộ layer của BUI, kể cả utilities. Tránh thêm override toàn cục ngoài layer nếu không có lý do rõ ràng.
+Unlayered CSS overrides all BUI layers, including utilities. Avoid adding unlayered global overrides unless there is an explicit reason.
 
-### 4.3. Tùy chỉnh component theo class và token
+### 4.3. Customizing Components via Classes and Tokens
 
-Có thể thay đổi style của một component cụ thể:
+You can adjust styles for a specific component:
 
 ~~~css
 @layer theme {
@@ -190,26 +190,26 @@ Có thể thay đổi style của một component cụ thể:
 }
 ~~~
 
-Hãy kiểm tra class name được component công bố trong tài liệu BUI. Class name và CSS variable có thể thay đổi theo phiên bản; không dựa vào selector nội bộ không được tài liệu hóa nếu có token phù hợp.
+Check the class names documented by each BUI component. Class names and CSS variables may evolve across versions; avoid relying on undocumented internal selectors when tokens suffice.
 
-### 4.4. Dùng surface tokens thay vì tô màu thủ công
+### 4.4. Using Surface Tokens Instead of Manual Coloring
 
-BUI có neutral background scale từ app background tới các surface nâng cao. Ví dụ:
+BUI provides a neutral background scale from app background to elevated surfaces. For example:
 
-- Neutral 0 dùng cho app background.
-- Neutral 1 dùng cho card, dialog và panel.
-- Neutral 2 dùng cho nội dung nằm trên surface đã nâng.
-- Các cấp tiếp theo tạo độ sâu thị giác khi component lồng nhau.
+- Neutral 0 for the app background.
+- Neutral 1 for cards, dialogs, and panels.
+- Neutral 2 for content placed atop elevated surfaces.
+- Higher levels create visual depth when components nest.
 
-Các trạng thái hover, pressed và disabled cũng có token tương ứng. Khi dùng BUI components như Box, Flex, Grid, Card, Button và Text, ưu tiên props và token của component để màu nền, border và trạng thái tương thích với theme.
+Hover, pressed, and disabled states also have dedicated tokens. When using BUI components such as `Box`, `Flex`, `Grid`, `Card`, `Button`, and `Text`, prefer component props and tokens so backgrounds, borders, and states adapt cleanly to the active theme.
 
-## 5. Tùy chỉnh MUI theme cho plugin legacy
+## 5. Customizing MUI Themes for Legacy Plugins
 
-Các plugin MUI cũ dùng theme object được cung cấp qua UnifiedThemeProvider. Có thể kế thừa palette mặc định để giữ các cấu hình Backstage cần thiết, sau đó điều chỉnh palette, typography và component style.
+Older MUI plugins use theme objects supplied via `UnifiedThemeProvider`. You can inherit default palettes to preserve Backstage defaults, then customize palettes, typography, and component styles.
 
-### 5.1. Tạo light và dark theme
+### 5.1. Creating Light and Dark Themes
 
-Ví dụ packages/app/src/theme/themes.ts:
+Example `packages/app/src/theme/themes.ts`:
 
 ~~~ts
 import {
@@ -251,15 +251,15 @@ export const darkTheme = createUnifiedTheme({
 });
 ~~~
 
-createBaseThemeOptions giúp giữ các giá trị mặc định cần thiết cho Backstage. createUnifiedTheme tạo theme có cấu trúc tương thích với hệ thống theme của Backstage.
+`createBaseThemeOptions` retains essential Backstage defaults. `createUnifiedTheme` builds a theme compatible with Backstage's theme system.
 
-Nếu thay typography, palette hoặc component overrides, hãy kiểm tra các plugin MUI đang sử dụng cùng theme đó. Không phải mọi component đều lấy màu từ cùng một token hoặc cùng một palette slot.
+When changing typography, palettes, or component overrides, inspect all MUI plugins sharing that theme. Not every component reads from the same token or palette slot.
 
-### 5.2. Đăng ký theme trong frontend system mới
+### 5.2. Registering Themes in the New Frontend System
 
-Trong frontend system mới, custom theme được đăng ký bằng ThemeBlueprint và đóng gói trong frontend module.
+In the new frontend system, custom themes are registered with `ThemeBlueprint` and packaged inside a frontend module.
 
-Ví dụ theme MUI:
+MUI theme example:
 
 ~~~tsx
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -291,9 +291,9 @@ export const appThemeModule = createFrontendModule({
 });
 ~~~
 
-Sau đó thêm module vào features của createApp hoặc cài theo cơ chế feature discovery của ứng dụng.
+Then add the module to `features` in `createApp` or install via the app's feature discovery mechanism.
 
-Theme extension được thêm bên cạnh các theme mặc định. Nếu muốn thay thế hoàn toàn light/dark theme mặc định, có thể disable extension mặc định trong app-config.yaml:
+Theme extensions are added alongside default themes. To replace the default light/dark themes completely, disable the built-in extensions in `app-config.yaml`:
 
 ~~~yaml
 app:
@@ -302,11 +302,11 @@ app:
     - theme:app/dark: false
 ~~~
 
-Chỉ disable theme mặc định sau khi theme thay thế đã được cài và kiểm tra. Nếu không, người dùng có thể mất lựa chọn theme hoặc app hiển thị không đúng mode.
+Only disable default themes after replacement themes are installed and verified. Otherwise, users may lose theme options or the app may render in an unintended mode.
 
-### 5.3. Đăng ký theme trong ứng dụng legacy
+### 5.3. Registering Themes in Legacy Apps
 
-Với ứng dụng dùng frontend system cũ, truyền theme vào createApp:
+For apps using the old frontend system, pass themes to `createApp`:
 
 ~~~tsx
 const app = createApp({
@@ -337,37 +337,37 @@ const app = createApp({
 });
 ~~~
 
-Nếu truyền danh sách custom themes thay cho default list, hãy bảo đảm có cả light và dark mode nếu người dùng cần chuyển đổi. Mỗi theme cần id duy nhất, title, variant và Provider phù hợp.
+When providing a custom `themes` array instead of defaults, include both light and dark modes if users need to switch. Each theme needs a unique `id`, `title`, `variant`, and `Provider`.
 
-### 5.4. Duy trì MUI và BUI song song
+### 5.4. Maintaining MUI and BUI Side by Side
 
-Một app có thể dùng MUI theme cho plugin cũ và CSS tokens cho BUI. Vì hai hệ có nền tảng khác nhau, không phải MUI palette token nào cũng có ánh xạ một-một sang BUI token.
+An app can use an MUI theme for older plugins alongside CSS tokens for BUI. Because the two systems have different architectures, not every MUI palette token maps one-to-one to a BUI token.
 
-Có thể dùng BUI Theme Converter làm điểm khởi đầu để tạo CSS variables từ MUI theme hiện có. Kết quả là ánh xạ best-effort, cần xem lại các surface, neutral layers và trạng thái hover/pressed trước khi dùng.
+You can use the BUI Theme Converter as a starting point to generate CSS variables from an existing MUI theme. The output is a best-effort mapping; review surfaces, neutral layers, and hover/pressed states before shipping.
 
-## 6. Tùy chỉnh điều hướng trong frontend system mới
+## 6. Customizing Navigation in the New Frontend System
 
-Frontend system mới tự khám phá page extensions và tạo navigation item dựa trên metadata của page. Plugin cung cấp page có thể tự xuất hiện trên sidebar; thường không cần thêm SidebarItem thủ công cho từng plugin.
+The new frontend system automatically discovers page extensions and creates navigation items from page metadata. Plugins providing pages can appear on the sidebar automatically without manually adding a `SidebarItem` per plugin.
 
-### 6.1. Đặt title, icon và path ở page extension
+### 6.1. Setting title, icon, and path on Page Extensions
 
-Một page extension có thể khai báo title/icon làm metadata mặc định cho navigation. Cấu hình page có thể thay đổi path hoặc metadata theo khả năng mà plugin công bố.
+A page extension can declare `title`/`icon` as default navigation metadata. Page configuration can change paths or metadata according to what the plugin exposes.
 
-Trước khi viết sidebar mới, hãy kiểm tra:
+Before writing a custom sidebar, verify:
 
-- Plugin đã khai báo page chưa?
-- Page có title và icon rõ chưa?
-- Có cần đổi path hay chỉ đổi nhãn hiển thị?
-- Navigation item có bị ẩn do config không?
-- Page có cần xuất hiện trong nhóm điều hướng riêng không?
+- Has the plugin declared a page?
+- Does the page have a clear `title` and `icon`?
+- Do you need to change the path or just the display label?
+- Is the navigation item hidden by configuration?
+- Does the page belong in a dedicated navigation group?
 
-Ưu tiên cấu hình page thay vì tạo lại navigation item trùng với page extension.
+Prefer configuring the page rather than duplicating navigation items for page extensions.
 
-### 6.2. Tùy chỉnh toàn bộ sidebar bằng NavContentBlueprint
+### 6.2. Customizing the Entire Sidebar with NavContentBlueprint
 
-Khi cần nhóm, sắp xếp hoặc thay đổi cách hiển thị navigation, có thể override built-in app/nav extension bằng NavContentBlueprint.
+When you need to group, reorder, or change how navigation renders, override the built-in `app/nav` extension using `NavContentBlueprint`.
 
-Ví dụ:
+Example:
 
 ~~~tsx
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -411,44 +411,44 @@ export const appNavigationModule = createFrontendModule({
 });
 ~~~
 
-navItems cung cấp:
+`navItems` provides:
 
-- take(id): lấy một navigation item cụ thể và loại nó khỏi danh sách còn lại.
-- rest(): lấy các item chưa được lấy.
-- withComponent(...): chuyển metadata item thành component mà sidebar có thể render.
+- `take(id)`: extracts a specific navigation item and removes it from the remaining list.
+- `rest()`: retrieves all items not yet taken.
+- `withComponent(...)`: transforms item metadata into a renderable sidebar component.
 
-Ví dụ lấy Home, Catalog và Scaffolder ra vị trí riêng; phần còn lại được sắp xếp theo title. ID page phải khớp extension ID thực tế của app. Không đoán ID của plugin tùy chỉnh.
+This example places Home, Catalog, and Scaffolder in dedicated positions while sorting the remaining items by title. Page IDs must match the actual extension IDs in the app. Do not guess IDs of custom plugins.
 
-NavContentBlueprint thay thế toàn bộ navbar. Khi override, app chịu trách nhiệm render lại các thành phần cần thiết như logo, nhóm menu, divider, khu vực cuộn và item còn lại. Hãy giữ các hành vi tương tác, responsive và accessibility của sidebar.
+`NavContentBlueprint` replaces the entire navbar. When overriding it, the app is responsible for rendering all needed elements such as logos, menu groups, dividers, scrollable regions, and remaining items. Preserve interactive behavior, responsiveness, and sidebar accessibility.
 
-### 6.3. Ẩn một item khác với disable page
+### 6.3. Hiding an Item vs. Disabling a Page
 
-Có hai nhu cầu khác nhau:
+These are two distinct requirements:
 
-- Ẩn item khỏi sidebar nhưng vẫn để page có thể truy cập bằng URL hoặc link khác.
-- Disable page extension để page không còn được cài trong app.
+- Hiding an item from the sidebar while keeping the page accessible via URL or other links.
+- Disabling the page extension so the page is no longer installed in the app.
 
-Khi dùng custom sidebar, có thể gọi nav.take('page:...') nhưng không render kết quả trước khi gọi nav.rest(). Item được lấy sẽ không xuất hiện trong phần còn lại. Nếu muốn disable page, dùng extension config tương ứng, ví dụ page:<plugin-id>: false.
+In a custom sidebar, you can call `nav.take('page:...')` without rendering its return value before calling `nav.rest()`. The taken item will not appear in the remaining list. To disable the page completely, use the corresponding extension config, e.g., `page:<plugin-id>: false`.
 
-Không dùng ẩn navigation để kiểm soát quyền truy cập. Nếu page chứa dữ liệu cần bảo vệ, phải dùng permission và authorization ở backend/API.
+Never use hidden navigation to enforce access control. If a page contains protected data, enforce permissions and authorization in the backend/API.
 
-### 6.4. Tùy chỉnh nhóm navigation
+### 6.4. Customizing Navigation Groups
 
-Có thể tổ chức sidebar theo công việc, ví dụ:
+You can organize the sidebar around developer workflows, for example:
 
-| Nhóm | Nội dung |
+| Group | Contents |
 | --- | --- |
 | Discover | Home, Catalog, API Docs, Search |
-| Build | Scaffolder, CI/CD, repository |
+| Build | Scaffolder, CI/CD, repositories |
 | Operate | Kubernetes, deployments, observability |
 | Govern | Security, cost, ownership, policies |
 | Documentation | TechDocs |
 
-Không nhất thiết phải tạo đủ mọi nhóm. Chỉ thêm nhóm có nhiều chức năng liên quan và được người dùng sử dụng thường xuyên. Menu quá dài hoặc quá sâu làm tăng thời gian tìm kiếm.
+You do not need to create every group. Only add groups that contain several related capabilities used frequently. Overly long or deep menus increase search time.
 
-### 6.5. Tùy chỉnh icon và tab của Catalog
+### 6.5. Customizing Catalog Icons and Tabs
 
-Page và navigation item nên có title/icon nhất quán. Với entity page, frontend system mới hỗ trợ group và icon cho tab. Có thể bật icon và cấu hình group trong app-config:
+Pages and navigation items should have consistent titles and icons. For entity pages, the new frontend system supports tab groups and icons. You can enable icons and configure groups in `app-config`:
 
 ~~~yaml
 app:
@@ -468,13 +468,13 @@ app:
                 icon: description
 ~~~
 
-Icon ID phải có trong IconsApi hoặc icon bundle đã cài. Nếu dùng một chuỗi icon không được đăng ký, app có thể hiển thị fallback icon.
+Icon IDs must exist in `IconsApi` or the installed icon bundle. Using an unregistered icon string may result in a fallback icon.
 
-## 7. Tùy chỉnh sidebar trong frontend system legacy
+## 7. Customizing the Sidebar in the Legacy Frontend System
 
-Ứng dụng legacy thường định nghĩa sidebar trong packages/app/src/components/Root/Root.tsx. Có thể sử dụng Sidebar, SidebarItem, SidebarGroup, SidebarSubmenu và các component liên quan từ @backstage/core-components.
+Legacy apps typically define the sidebar in `packages/app/src/components/Root/Root.tsx`. You can use `Sidebar`, `SidebarItem`, `SidebarGroup`, `SidebarSubmenu`, and related components from `@backstage/core-components`.
 
-Ví dụ submenu Catalog:
+Catalog submenu example:
 
 ~~~tsx
 import {
@@ -509,15 +509,15 @@ import {
 </Sidebar>
 ~~~
 
-Đây là ví dụ rút gọn. Ứng dụng thực tế có thể cần SidebarPage, SidebarScrollWrapper, SidebarGroup, SidebarDivider, logo và các phần mặc định khác. Khi thay đổi Root sidebar, giữ lại các route và chức năng đang được plugin sử dụng.
+This is an abbreviated example. Production apps may also require `SidebarPage`, `SidebarScrollWrapper`, `SidebarGroup`, `SidebarDivider`, logos, and default items. When modifying the Root sidebar, preserve routes and features actively used by plugins.
 
-Không áp dụng ví dụ legacy này vào app dùng frontend system mới. Với frontend system mới, hãy dùng page metadata, extension config hoặc NavContentBlueprint.
+Do not apply this legacy example to apps running the new frontend system. In the new frontend system, use page metadata, extension config, or `NavContentBlueprint`.
 
-## 8. Quy tắc thiết kế navigation dễ dùng
+## 8. Rules for Designing Usable Navigation
 
-### 8.1. Dùng nhãn mô tả công việc
+### 8.1. Use Task-Oriented Labels
 
-Nhãn nên nói rõ người dùng sẽ làm gì hoặc xem gì:
+Labels should clearly describe what users will do or view:
 
 - Catalog.
 - Create Component.
@@ -526,162 +526,162 @@ Nhãn nên nói rõ người dùng sẽ làm gì hoặc xem gì:
 - Deployments.
 - Security.
 
-Tránh nhãn nội bộ hoặc tên nhóm mà developer mới không hiểu. Nếu plugin có tên sản phẩm riêng, có thể đặt tên menu theo mục đích sử dụng thay vì chỉ dùng tên thương hiệu.
+Avoid internal jargon or team names that new developers will not recognize. If a plugin has a proprietary tool name, consider naming the menu item after its purpose rather than just the product brand.
 
-### 8.2. Giữ số cấp điều hướng hợp lý
+### 8.2. Keep Navigation Depth Reasonable
 
-Nên có một cấp menu chính và một cấp submenu nếu có thể. Nếu menu cần quá nhiều tầng, hãy xem xét page tổng hợp hoặc nhóm chức năng.
+Stick to one primary menu level and one submenu level where possible. If a menu needs too many tiers, consider overview pages or functional groupings.
 
-Ví dụ, Catalog có thể dùng tab/group để chuyển giữa Overview, API, Docs và Dependencies thay vì tạo một mục sidebar riêng cho mọi loại entity.
+For example, Catalog can use tabs/groups to switch between Overview, APIs, Docs, and Dependencies instead of creating a separate top-level sidebar entry for every entity type.
 
-### 8.3. Giữ trạng thái hiện tại rõ ràng
+### 8.3. Keep Current Location Clear
 
-Người dùng cần biết:
+Users need to know:
 
-- Page hiện tại là gì.
-- Tab hiện tại là tab nào.
-- Submenu nào đang mở.
-- Link nào đã được chọn.
-- Họ đang ở entity nào hoặc namespace nào.
+- Which page they are on.
+- Which tab is active.
+- Which submenu is open.
+- Which link is selected.
+- Which entity or namespace they are viewing.
 
-Không chỉ dùng màu để biểu diễn trạng thái active. Có thể kết hợp background, border, icon, text weight và trạng thái ngữ nghĩa mà component hỗ trợ.
+Do not rely solely on color to indicate the active state. Combine background, borders, icons, font weight, and semantic states supported by components.
 
-### 8.4. Tránh navigation item trùng lặp
+### 8.4. Avoid Duplicate Navigation Items
 
-Khi custom sidebar, các page plugin đã tự đăng ký navigation item. Nếu tự thêm một link riêng tới cùng page mà không lấy item khỏi nav.rest(), người dùng có thể thấy hai mục trùng nhau.
+When customizing the sidebar, plugin pages already register navigation items automatically. If you manually add another link to the same page without removing the item from `nav.rest()`, users will see duplicates.
 
-Dùng nav.take(id) để đưa item vào vị trí riêng hoặc loại item khỏi phần còn lại trước khi render danh sách.
+Use `nav.take(id)` to place an item in a custom slot or exclude it from the remaining items before rendering the list.
 
-### 8.5. Hỗ trợ mobile và màn hình nhỏ
+### 8.5. Support Mobile and Narrow Viewports
 
-Kiểm tra sidebar khi viewport hẹp:
+Inspect the sidebar at narrow viewports:
 
-- Menu có thể mở/đóng dễ dàng.
-- Nội dung chính không bị che.
-- Focus không biến mất sau khi đóng menu.
-- Submenu không bị cắt ngoài viewport.
-- Có thể thao tác bằng bàn phím và touch.
-- Các control không quá nhỏ hoặc đặt quá sát nhau.
-- Page content reflow mà không yêu cầu cuộn ngang không cần thiết.
+- Menu opens and closes cleanly.
+- Main content is not obscured.
+- Focus is not lost after closing the menu.
+- Submenus do not clip outside the viewport.
+- Controls work with both keyboard and touch.
+- Controls are neither too small nor packed too tightly.
+- Page content reflows without requiring unnecessary horizontal scrolling.
 
-Không chỉ kiểm thử trên màn hình desktop vì nhiều developer dùng laptop màn hình nhỏ hoặc cửa sổ browser chia đôi.
+Do not test only on large desktop monitors, since many developers use small laptop screens or split browser windows.
 
-## 9. Accessibility cho frontend plugin
+## 9. Accessibility for Frontend Plugins
 
-Accessibility là yêu cầu của toàn bộ trải nghiệm, không chỉ là một tùy chọn theme. WCAG 2.2 là chuẩn tham chiếu phù hợp khi thiết kế và kiểm thử Backstage.
+Accessibility is a requirement for the whole experience, not an optional theme tweak. WCAG 2.2 is the appropriate reference standard when designing and testing Backstage.
 
-### 9.1. Không dùng màu sắc làm tín hiệu duy nhất
+### 9.1. Do Not Use Color as the Only Signal
 
-Ví dụ, nếu một finding là Critical, không chỉ tô đỏ. Hãy bổ sung:
+For example, if a finding is Critical, do not merely color it red. Add:
 
-- Nhãn "Critical".
-- Icon hoặc biểu tượng có ý nghĩa.
-- Văn bản mô tả trạng thái.
-- Link hoặc action xử lý phù hợp.
+- A "Critical" text label.
+- A meaningful icon or symbol.
+- Descriptive status text.
+- Appropriate remediation links or actions.
 
-Tương tự, trạng thái active trong sidebar nên có thêm tín hiệu ngoài màu nền.
+Similarly, active states in the sidebar should carry indicators beyond background color alone.
 
-### 9.2. Contrast của chữ
+### 9.2. Text Contrast
 
-Theo WCAG 2.2 mức AA:
+Under WCAG 2.2 Level AA:
 
-- Chữ thông thường cần contrast ít nhất 4.5:1 với nền.
-- Chữ lớn cần ít nhất 3:1.
-- Logo và một số trường hợp ngoại lệ có quy định riêng.
+- Normal text requires at least a 4.5:1 contrast ratio against its background.
+- Large text requires at least 3:1.
+- Logos and specific exceptions have separate rules.
 
-Đo contrast cho cả light và dark theme. Không chỉ kiểm tra primary text; cần kiểm tra secondary text, disabled state, placeholder, badge, tooltip, link, tab và text trên nút.
+Measure contrast for both light and dark themes. Check not just primary text, but also secondary text, disabled states, placeholders, badges, tooltips, links, tabs, and button text.
 
-### 9.3. Contrast của control và đồ họa
+### 9.3. Contrast of Controls and Graphics
 
-Thông tin thị giác cần thiết để nhận biết control, trạng thái hoặc đồ họa có ý nghĩa cần contrast ít nhất 3:1 với màu liền kề theo WCAG 2.2 SC 1.4.11.
+Visual information required to identify UI controls, states, or meaningful graphics requires at least a 3:1 contrast ratio against adjacent colors per WCAG 2.2 SC 1.4.11.
 
-Hãy kiểm tra:
+Check:
 
-- Viền input và trạng thái focus.
-- Icon điều khiển.
-- Checkbox/radio.
-- Tab indicator.
-- Biểu tượng trạng thái.
-- Đường biểu đồ và thành phần đồ họa cần để hiểu dữ liệu.
+- Input borders and focus indicators.
+- Control icons.
+- Checkboxes/radios.
+- Tab indicators.
+- Status icons.
+- Chart lines and graphical elements essential to understanding data.
 
-### 9.4. Keyboard accessibility
+### 9.4. Keyboard Accessibility
 
-Mọi chức năng cần có thể thao tác bằng bàn phím:
+Every feature must be operable via keyboard:
 
-- Tab và Shift+Tab di chuyển qua control.
-- Enter hoặc Space kích hoạt button/link theo semantics.
-- Arrow keys hoạt động đúng với menu, tab, listbox hoặc widget có pattern tương ứng.
-- Escape đóng popover/dialog/menu khi phù hợp.
-- Focus có thể rời khỏi component, không bị keyboard trap.
+- `Tab` and `Shift+Tab` move through controls.
+- `Enter` or `Space` activates buttons/links per semantics.
+- Arrow keys work properly for menus, tabs, listboxes, or widgets following those patterns.
+- `Escape` closes popovers/dialogs/menus where appropriate.
+- Focus can leave every component without keyboard traps.
 
-Không biến một div có onClick thành button mà thiếu role, tabIndex và keyboard handling. Hãy dùng button, a hoặc component BUI/React Aria phù hợp.
+Never turn a `<div>` with `onClick` into a button without `role`, `tabIndex`, and keyboard handling. Use `<button>`, `<a>`, or suitable BUI/React Aria components.
 
-### 9.5. Focus visible và focus order
+### 9.5. Focus Visible and Focus Order
 
-Khi điều hướng bằng bàn phím, người dùng cần thấy focus đang ở đâu. Không xóa outline hoặc focus ring chỉ để giao diện trông gọn hơn.
+When navigating by keyboard, users must see where focus currently sits. Never remove outlines or focus rings just to make the UI look cleaner.
 
-Kiểm tra:
+Verify:
 
-- Focus ring có đủ contrast với cả nền sáng và tối.
-- Focus order theo đúng thứ tự nội dung và thao tác.
-- Focus không bị header, sidebar hoặc dialog che hoàn toàn.
-- Sau khi đóng dialog/menu, focus quay về control đã mở nó.
-- Sau navigation, focus và heading giúp người dùng nhận biết trang mới.
+- Focus rings have sufficient contrast on both light and dark backgrounds.
+- Focus order follows content and interaction sequence.
+- Focus is never completely obscured by headers, sidebars, or dialogs.
+- After closing a dialog/menu, focus returns to the trigger control.
+- After navigation, focus and headings help users recognize the new page.
 
-### 9.6. Accessible name và semantics
+### 9.6. Accessible Names and Semantics
 
-Control phải có tên có thể xác định bằng công nghệ hỗ trợ:
+Controls must have names determinable by assistive technologies:
 
-- Input có label rõ.
-- Icon-only button có accessible name.
-- Link có nội dung mô tả đích đến.
-- Menu trigger thể hiện expanded/collapsed state.
-- Table có header và quan hệ hàng/cột.
-- Landmark navigation có label khi trang có nhiều vùng điều hướng.
-- Heading phản ánh cấu trúc nội dung.
+- Inputs have explicit labels.
+- Icon-only buttons have accessible names.
+- Links describe their destinations.
+- Menu triggers expose expanded/collapsed state.
+- Tables have headers and proper row/column associations.
+- Navigation landmarks have labels when a page contains multiple navigation regions.
+- Headings reflect content hierarchy.
 
-Nếu custom component tạo menu hoặc disclosure, cần quản lý aria-expanded, aria-controls, role và keyboard behavior đúng với pattern được dùng. Không thêm ARIA tùy tiện khi native HTML đã có semantics phù hợp.
+If custom components implement menus or disclosures, manage `aria-expanded`, `aria-controls`, `role`, and keyboard behaviors matching the pattern. Avoid adding redundant ARIA attributes when native HTML already provides the right semantics.
 
-### 9.7. Screen reader
+### 9.7. Screen Readers
 
-Kiểm tra nội dung mà screen reader đọc được:
+Verify what screen readers announce:
 
-- Tên page và heading chính.
-- Tên menu, submenu và item đang active.
-- Label của button, input và icon.
-- Thông báo lỗi và trạng thái loading.
-- Kết quả cập nhật sau thao tác.
-- Bảng và dữ liệu có cấu trúc.
-- Trạng thái dialog/popover.
+- Page titles and main headings.
+- Menu, submenu, and active item names.
+- Button, input, and icon labels.
+- Error notifications and loading states.
+- Updated outcomes after actions.
+- Structured tables and data.
+- Dialog/popover states.
 
-Không dùng icon không có accessible name cho một thao tác quan trọng. Nội dung trang phải có thứ tự đọc hợp lý kể cả khi CSS thay đổi layout.
+Never use an unlabeled icon for an important action. Page reading order must remain logical even when CSS alters visual layout.
 
-### 9.8. Text resize, zoom và reflow
+### 9.8. Text Resize, Zoom, and Reflow
 
-Kiểm thử ở mức zoom 200% và viewport hẹp. Người dùng không nên mất nội dung hoặc chức năng chỉ vì tăng kích thước chữ. Nội dung thông thường cần reflow ở chiều rộng tương đương 320 CSS pixels mà không buộc cuộn ngang toàn trang, trừ các nội dung cần layout hai chiều như bảng dữ liệu đặc thù.
+Test at 200% zoom and narrow viewports. Users must not lose content or functionality when enlarging text. Standard content should reflow at a width equivalent to 320 CSS pixels without forcing page-wide horizontal scrolling, except for inherently two-dimensional content like complex data tables.
 
-Với bảng rộng, cung cấp vùng cuộn riêng hoặc cách trình bày thay thế. Không làm cả app bị tràn ngang vì một cột tên Component quá dài.
+For wide tables, provide localized horizontal scroll containers or alternative views. Never let a single long Component name force the entire app to overflow horizontally.
 
-### 9.9. Motion và animation
+### 9.9. Motion and Animation
 
-Animation có thể giúp người dùng hiểu chuyển trạng thái, nhưng cần tránh chuyển động không cần thiết. Tôn trọng prefers-reduced-motion và không dùng hiệu ứng nhấp nháy hoặc chuyển động liên tục để truyền thông tin quan trọng.
+Animation can clarify state transitions, but unnecessary motion should be avoided. Respect `prefers-reduced-motion` and never rely on flashing effects or continuous animation to convey critical information.
 
-## 10. Dùng Backstage UI và React Aria cho component tương tác
+## 10. Using Backstage UI and React Aria for Interactive Components
 
-BUI được thiết kế để tạo trải nghiệm nhất quán và accessible. Các component như Button, Link, Menu, Dialog, Select, Tabs, Table và Form controls có semantics và hành vi tương tác đã được xây dựng sẵn.
+BUI is designed to deliver consistent, accessible experiences. Components like `Button`, `Link`, `Menu`, `Dialog`, `Select`, `Tabs`, `Table`, and Form controls include built-in semantics and interaction behaviors.
 
-Khi tạo component riêng:
+When building custom components:
 
-1. Ưu tiên dùng BUI component.
-2. Dùng React Aria/React Aria Components nếu cần custom interaction.
-3. Giữ design tokens của BUI cho màu, typography, spacing và focus.
-4. Bổ sung label và accessible name.
-5. Kiểm thử keyboard và screen reader.
-6. Không tự xây menu, combobox hoặc dialog từ các div nếu component có sẵn đáp ứng yêu cầu.
+1. Prefer BUI components first.
+2. Use React Aria / React Aria Components when custom interactions are needed.
+3. Retain BUI design tokens for color, typography, spacing, and focus.
+4. Provide explicit labels and accessible names.
+5. Test with keyboard and screen readers.
+6. Do not hand-roll menus, comboboxes, or dialogs from `<div>`s when ready-made components meet requirements.
 
-BUI sử dụng React Aria cho các control tương tác, hỗ trợ keyboard navigation, focus management và ARIA attributes. Điều đó giúp giảm công việc tự triển khai accessibility, nhưng không bảo đảm toàn bộ page đạt WCAG nếu label, nội dung, contrast hoặc cấu trúc vẫn sai.
+BUI uses React Aria for interactive controls, supplying keyboard navigation, focus management, and ARIA attributes. While this reduces manual accessibility boilerplate, it does not guarantee full-page WCAG compliance if labels, copy, contrast, or page structure are flawed.
 
-### 10.1. Ví dụ nút có nhãn
+### 10.1. Example Labeled Button
 
 ~~~tsx
 import { Button } from '@backstage/ui';
@@ -689,15 +689,15 @@ import { Button } from '@backstage/ui';
 export function CreateComponentButton() {
   return (
     <Button variant="primary">
-      Tạo Component
+      Create Component
     </Button>
   );
 }
 ~~~
 
-Nhãn mô tả hành động trực tiếp. Nếu chỉ hiển thị icon, cần accessible name thông qua API phù hợp của component.
+The label directly describes the action. If rendering an icon-only button, provide an accessible name through the component's supported API.
 
-### 10.2. Ví dụ menu có label
+### 10.2. Example Labeled Menu
 
 ~~~tsx
 import {
@@ -721,11 +721,11 @@ export function DeveloperMenu() {
 }
 ~~~
 
-Ví dụ minh họa cấu trúc menu BUI. Kiểm tra API props và component export của phiên bản @backstage/ui đang cài trước khi áp dụng.
+This example illustrates BUI menu structure. Check prop APIs and exports for your installed `@backstage/ui` version before applying.
 
-## 11. Thiết kế theme và navigation cho DEVOPS_BACKSTAGE
+## 11. Designing Themes and Navigation for DEVOPS_BACKSTAGE
 
-Có thể bắt đầu từ cấu trúc điều hướng theo công việc developer:
+You can start from a developer task-oriented navigation structure:
 
 ~~~text
 DEVOPS_BACKSTAGE
@@ -750,229 +750,229 @@ DEVOPS_BACKSTAGE
     TechDocs
 ~~~
 
-Đây là mô hình gợi ý. Không phải mọi mục đều cần plugin riêng hoặc phải xuất hiện ở top-level. Hãy giữ các mục người dùng thực sự sử dụng và tận dụng page/subpage của plugin để giảm độ dài sidebar.
+This is an illustrative model. Not every item needs a separate plugin or top-level entry. Keep items users genuinely use and leverage plugin pages/subpages to avoid bloating the sidebar.
 
-### 11.1. Theme tokens cho nhận diện portal
+### 11.1. Theme Tokens for Portal Branding
 
-Chọn một màu primary cho action chính, một neutral scale cho bề mặt và một bộ status colors nhất quán. Bảo đảm text, icon và focus ring có contrast trong cả light/dark mode.
+Pick one primary color for main actions, a neutral scale for surfaces, and a consistent set of status colors. Ensure text, icons, and focus rings meet contrast requirements in both light and dark modes.
 
-### 11.2. Page title và icon
+### 11.2. Page Titles and Icons
 
-Dùng title theo ngôn ngữ mà developer hiểu. Icon cần nhất quán, có ý nghĩa và không thay thế hoàn toàn text label. Với các page do plugin tạo, đặt title/icon trong page extension config nếu được hỗ trợ.
+Write titles in terms developers understand. Icons should be consistent, meaningful, and never fully replace text labels. For plugin-provided pages, set title/icon via page extension config where supported.
 
-### 11.3. Entity page groups
+### 11.3. Entity Page Groups
 
-Catalog entity page có thể chia nhóm theo mục đích:
+Catalog entity pages can be grouped by purpose:
 
-- Overview: thông tin, owner và metadata.
-- Quality: code quality và security.
-- Delivery: pipeline và deployment.
-- Documentation: TechDocs và API contracts.
-- Operations: monitoring, incidents và runbooks.
+- Overview: summary, owner, and metadata.
+- Quality: code quality and security.
+- Delivery: pipelines and deployments.
+- Documentation: TechDocs and API contracts.
+- Operations: monitoring, incidents, and runbooks.
 
-Chỉ tạo group khi có đủ tab liên quan. Một group chỉ có một tab có thể khiến giao diện phức tạp hơn mức cần thiết.
+Only create a group when there are enough related tabs. A group containing only a single tab adds unnecessary complexity.
 
-## 12. Kiểm thử theme và navigation
+## 12. Testing Themes and Navigation
 
-### 12.1. Theme visual checks
+### 12.1. Theme Visual Checks
 
-Kiểm tra từng theme ở các trạng thái:
+Verify each theme across states:
 
-| Thành phần | Light | Dark | Trạng thái cần kiểm tra |
+| Component | Light | Dark | States to verify |
 | --- | --- | --- | --- |
-| App background | Có | Có | Nền và vùng cuộn |
-| Card/dialog | Có | Có | Surface và border |
-| Primary button | Có | Có | Hover, pressed, disabled |
-| Text | Có | Có | Primary, secondary, muted |
-| Form control | Có | Có | Focus, error, disabled |
-| Tab/menu | Có | Có | Active, hover, focus |
-| Badge/status | Có | Có | Success, warning, danger, info |
-| Code/log | Có | Có | Monospace và syntax highlight |
+| App background | Yes | Yes | Background and scrollable regions |
+| Card/dialog | Yes | Yes | Surface and border |
+| Primary button | Yes | Yes | Hover, pressed, disabled |
+| Text | Yes | Yes | Primary, secondary, muted |
+| Form control | Yes | Yes | Focus, error, disabled |
+| Tab/menu | Yes | Yes | Active, hover, focus |
+| Badge/status | Yes | Yes | Success, warning, danger, info |
+| Code/log | Yes | Yes | Monospace font and syntax highlighting |
 
-Kiểm tra thêm logo và icon trên nền sáng/tối. Logo đơn sắc có thể cần phiên bản riêng cho từng mode.
+Also verify logos and icons against light and dark backgrounds. Monochrome logos may need separate variants per mode.
 
-### 12.2. Navigation checks
+### 12.2. Navigation Checks
 
-- Mọi page quan trọng có đường dẫn từ navigation hoặc một page liên quan.
-- Không có item trùng.
-- Active state phản ánh đúng route.
-- Submenu mở/đóng được bằng keyboard.
-- Link giữ đúng route khi app chạy dưới deployment base path.
-- Page title và breadcrumb phản ánh đúng ngữ cảnh.
-- Sidebar không che nội dung ở viewport nhỏ.
-- Người dùng có thể quay lại từ page con.
-- Page bị ẩn khỏi menu vẫn có policy truy cập phù hợp.
+- Every major page is reachable from navigation or a related page.
+- No duplicate items exist.
+- Active states accurately reflect the active route.
+- Submenus open and close via keyboard.
+- Links preserve valid routes when the app runs under a deployment base path.
+- Page titles and breadcrumbs reflect context accurately.
+- Sidebar does not cover content on small viewports.
+- Users can navigate back from sub-pages.
+- Pages hidden from menus still enforce proper access policies.
 
-### 12.3. Accessibility checks
+### 12.3. Accessibility Checks
 
-- Kiểm tra contrast bằng công cụ đo màu.
-- Dùng keyboard-only để thao tác toàn bộ flow.
-- Kiểm tra focus ring và focus order.
-- Dùng screen reader như NVDA hoặc VoiceOver.
-- Kiểm tra accessible name của icon button.
-- Kiểm tra heading, landmarks, table headers và form labels.
-- Zoom 200% và viewport 320 CSS pixels.
-- Kiểm tra reduced motion.
-- Dùng axe-core, Lighthouse hoặc công cụ tương đương để tìm lỗi tự động.
+- Measure contrast with a color contrast checker.
+- Perform full flows using keyboard only.
+- Inspect focus rings and focus order.
+- Test with a screen reader such as NVDA or VoiceOver.
+- Verify accessible names of icon buttons.
+- Verify headings, landmarks, table headers, and form labels.
+- Test at 200% zoom and 320 CSS pixels viewport width.
+- Verify reduced motion support.
+- Run `axe-core`, Lighthouse, or equivalent automated scanners.
 
-Công cụ tự động có thể phát hiện nhiều lỗi phổ biến nhưng không thay thế kiểm tra thủ công. Ví dụ, công cụ có thể xác nhận button có accessible name nhưng không đánh giá nhãn đó có dễ hiểu hay không.
+Automated tools catch many common issues but do not replace manual verification. For instance, an automated tool can confirm a button has an accessible name, but cannot judge whether that label makes sense to a human.
 
-## 13. Quy trình triển khai thay đổi giao diện
+## 13. Rollout Workflow for UI Changes
 
-Một quy trình có kiểm soát cho DEVOPS_BACKSTAGE:
+A controlled workflow for DEVOPS_BACKSTAGE:
 
-1. Thu thập phản hồi từ developer, Platform Engineering và nhóm hỗ trợ.
-2. Kiểm kê các plugin đang dùng MUI và BUI.
-3. Xây design tokens cho light/dark và typography.
-4. Tạo theme thử nghiệm trong môi trường development.
-5. Kiểm tra các plugin có component override riêng.
-6. Tổ chức navigation theo workflow và page usage.
-7. Tùy chỉnh sidebar bằng extension hoặc legacy Root component phù hợp.
-8. Kiểm tra WCAG 2.2 AA cho các luồng chính.
-9. Chạy visual regression, keyboard, screen reader và responsive checks.
-10. Thử với một nhóm developer trong staging.
-11. Thu thập phản hồi và điều chỉnh.
-12. Triển khai production, theo dõi lỗi UI và phản hồi.
-13. Giữ lại theme/navigation cũ hoặc commit rollback cho đến khi ổn định.
+1. Gather feedback from developers, Platform Engineering, and support teams.
+2. Inventory which plugins use MUI vs. BUI.
+3. Define design tokens for light/dark modes and typography.
+4. Build experimental themes in development.
+5. Inspect plugins that carry custom component overrides.
+6. Organize navigation around workflows and page usage.
+7. Customize the sidebar via the appropriate extension or legacy Root component.
+8. Verify WCAG 2.2 AA compliance across key flows.
+9. Run visual regression, keyboard, screen reader, and responsive checks.
+10. Pilot with a small developer group in staging.
+11. Collect feedback and refine.
+12. Deploy to production while monitoring UI errors and user feedback.
+13. Keep the old theme/navigation or a rollback commit ready until stable.
 
-Không nên thay toàn bộ palette, sidebar và page layout trong cùng một thay đổi lớn nếu không có baseline để so sánh. Tách các thay đổi giúp xác định nguyên nhân khi một plugin hoặc flow bị ảnh hưởng.
+Avoid changing the entire palette, sidebar, and page layouts in one massive change without a baseline for comparison. Splitting changes helps pinpoint root causes if a plugin or workflow breaks.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| BUI component không nhận theme | Stylesheet chưa import hoặc token selector sai | Kiểm tra CSS import, data-theme-mode và layer theme |
-| MUI plugin không đổi màu | Component dùng MUI theme hoặc override riêng | Kiểm tra UnifiedThemeProvider và palette |
-| Light theme hoạt động nhưng dark theme sai | Chỉ định nghĩa token light hoặc màu hardcode | Bổ sung dark variables và kiểm tra contrast |
-| CSS override không có tác dụng | CSS nằm sai cascade layer hoặc selector không đúng | Dùng @layer theme và class/token được công bố |
-| Utility props bị ghi đè | CSS custom nằm ngoài mọi layer | Đặt brand overrides trong theme layer |
-| Theme mới không xuất hiện trong Settings | Theme extension chưa được cài hoặc app module chưa được load | Kiểm tra ThemeBlueprint và frontend module |
-| Theme mặc định biến mất | Custom theme list thay thế defaults hoặc extension mặc định bị disable | Đăng ký lại light/dark theme cần thiết |
-| Sidebar không có page mới | Plugin chưa có page extension hoặc nav bị override | Kiểm tra page metadata và NavContentBlueprint |
-| Navigation item bị trùng | Custom item được thêm cùng item auto-discovered | Dùng nav.take trước nav.rest |
-| Item ẩn nhưng page vẫn truy cập được | Chỉ ẩn item khỏi sidebar | Kiểm tra route và authorization riêng |
-| Icon không hiển thị | Icon ID chưa được đăng ký trong IconsApi | Kiểm tra icon bundle hoặc dùng icon đã có |
-| Link điều hướng sai khi deploy subpath | Dùng URL hardcode hoặc bỏ qua router integration | Dùng route/link component phù hợp với app |
-| Sidebar legacy mất plugin item | Root.tsx đã thay sidebar nhưng thiếu item/route | Khôi phục các SidebarItem cần thiết |
-| Focus ring biến mất | CSS override đã xóa outline hoặc focus styles | Khôi phục focus-visible style và kiểm thử keyboard |
-| Text khó đọc ở dark mode | Secondary text hoặc placeholder contrast thấp | Đo contrast và điều chỉnh token |
-| Menu không dùng được bằng keyboard | Custom interaction thiếu focus/keyboard behavior | Dùng BUI/React Aria hoặc triển khai đúng pattern |
-| Screen reader đọc menu không rõ | Thiếu label, role, state hoặc heading | Bổ sung semantics và accessible name |
-| Page tràn ngang ở zoom cao | Width cố định hoặc bảng không có vùng cuộn riêng | Dùng responsive layout và kiểm tra reflow |
-| Icon-only button không được nhận diện | Thiếu accessible name | Thêm label/aria-label theo component API |
+| BUI components ignore theme | Stylesheet not imported or wrong token selector | Check CSS import, `data-theme-mode`, and `@layer theme` |
+| MUI plugin colors do not change | Component uses MUI theme or custom overrides | Check `UnifiedThemeProvider` and palette |
+| Light theme works but dark theme breaks | Only light tokens defined or hard-coded colors | Add dark variables and check contrast |
+| CSS overrides have no effect | CSS placed in wrong cascade layer or wrong selector | Use `@layer theme` and documented classes/tokens |
+| Utility props get overridden | Custom CSS sits outside all layers | Place brand overrides inside `@layer theme` |
+| New theme missing from Settings | Theme extension not installed or app module not loaded | Check `ThemeBlueprint` and frontend module |
+| Default themes disappeared | Custom theme list replaced defaults or default extensions disabled | Re-register needed light/dark themes |
+| Sidebar missing new page | Plugin lacks page extension or nav overridden | Check page metadata and `NavContentBlueprint` |
+| Duplicate navigation items | Custom item added alongside auto-discovered item | Call `nav.take` before `nav.rest` |
+| Hidden item still reachable by URL | Only hid item from sidebar | Check route and authorization separately |
+| Icon not displaying | Icon ID not registered in `IconsApi` | Check icon bundle or use a registered icon |
+| Links break under subpath deploy | Hard-coded URLs or bypassed router integration | Use app-compatible route/link components |
+| Legacy sidebar drops plugin items | `Root.tsx` replaced sidebar without keeping items/routes | Restore needed `SidebarItem`s |
+| Focus ring disappeared | CSS override removed outline or focus styles | Restore `focus-visible` styles and test with keyboard |
+| Text hard to read in dark mode | Low contrast on secondary text or placeholders | Measure contrast and adjust tokens |
+| Menu unusable via keyboard | Custom interaction lacks focus/keyboard handling | Use BUI/React Aria or implement proper pattern |
+| Screen reader reads menu poorly | Missing labels, roles, states, or headings | Add semantics and accessible names |
+| Page overflows horizontally at high zoom | Fixed widths or tables lack scroll containers | Use responsive layouts and check reflow |
+| Icon-only button lacks identity | Missing accessible name | Add label/`aria-label` per component API |
 
-### 14.1. BUI theme không áp dụng
+### 14.1. BUI Theme Not Applying
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. @backstage/ui đã được cài nếu app yêu cầu chưa?
-2. Global BUI stylesheet đã được import ở root chưa?
-3. File styles.css có được import vào app không?
-4. Selector có đúng [data-theme-mode='light'] hoặc [data-theme-mode='dark'] không?
-5. CSS override có nằm trong @layer theme không?
-6. Có CSS ngoài layer hoặc selector specificity cao hơn đang ghi đè không?
+1. Is `@backstage/ui` installed if required by the app?
+2. Is the global BUI stylesheet imported at root?
+3. Is `styles.css` imported into the app?
+4. Do selectors match `[data-theme-mode='light']` or `[data-theme-mode='dark']`?
+5. Are CSS overrides inside `@layer theme`?
+6. Is unlayered CSS or higher-specificity selectors overriding them?
 
-### 14.2. Theme MUI và BUI không đồng bộ
+### 14.2. MUI and BUI Themes Out of Sync
 
-Hai hệ dùng token khác nhau. Kiểm tra component thực tế đang dùng MUI hay BUI, rồi cập nhật đúng hệ theme. BUI Theme Converter có thể giúp tạo mapping ban đầu, nhưng phải review kết quả và điều chỉnh riêng các neutral surfaces, hover và pressed states.
+Both systems use different tokens. Inspect whether a given component uses MUI or BUI, then update the corresponding theme system. BUI Theme Converter can generate an initial mapping, but always review results and tune neutral surfaces, hover, and pressed states separately.
 
-### 14.3. Navigation bị mất hoặc trùng
+### 14.3. Missing or Duplicate Navigation
 
-Trong frontend system mới, kiểm tra page extension và nav item auto-discovery. Nếu override toàn bộ navbar, xác minh component có render navItems.rest() và không lấy một item hai lần. Trong legacy system, kiểm tra Root.tsx và các SidebarItem.
+In the new frontend system, inspect page extensions and nav item auto-discovery. When overriding the entire navbar, verify the component renders `navItems.rest()` and does not take the same item twice. In the legacy system, inspect `Root.tsx` and `SidebarItem`s.
 
-### 14.4. Accessibility regression sau khi đổi theme
+### 14.4. Accessibility Regressions After Theme Changes
 
-Theme có thể làm giảm contrast hoặc xóa focus ring dù component không đổi. Sau mỗi lần đổi màu, chạy lại contrast test, keyboard test và screen reader test. Kiểm tra cả trạng thái hover, focus, active, disabled và error.
+Theme updates can reduce contrast or remove focus rings even when components are unchanged. After every color change, re-run contrast, keyboard, and screen reader checks across hover, focus, active, disabled, and error states.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Xác định app đang dùng frontend system mới, legacy hay hybrid.
-- [ ] Kiểm kê component/plugin dùng MUI và BUI.
-- [ ] Xây design tokens theo vai trò, không hardcode màu theo component.
-- [ ] Có light và dark theme phù hợp nếu hỗ trợ chuyển mode.
-- [ ] BUI CSS được import tại app root.
-- [ ] Brand overrides nằm trong @layer theme.
-- [ ] MUI plugin dùng theme qua UnifiedThemeProvider phù hợp.
-- [ ] Custom theme được đăng ký bằng cơ chế phù hợp với frontend system.
-- [ ] Default theme chỉ bị disable sau khi theme thay thế hoạt động.
-- [ ] Page title, icon và navigation labels rõ ràng.
-- [ ] Không có navigation item trùng lặp.
-- [ ] Custom sidebar giữ lại page/plugin item cần thiết.
-- [ ] Ẩn navigation không được dùng thay cho authorization.
-- [ ] Navigation hoạt động trên màn hình nhỏ và bằng keyboard.
-- [ ] Text contrast đạt WCAG 2.2 AA.
-- [ ] Non-text controls/indicators có contrast phù hợp.
-- [ ] Focus indicator luôn nhìn thấy.
-- [ ] Không có keyboard trap.
-- [ ] Control có accessible name và label.
-- [ ] Trạng thái không chỉ được phân biệt bằng màu.
-- [ ] Text resize, zoom và reflow được kiểm tra.
-- [ ] Reduced motion được tôn trọng.
-- [ ] Kiểm tra screen reader trên các luồng chính.
-- [ ] Chạy automated accessibility scan và xử lý kết quả.
-- [ ] Có staging review và kế hoạch rollback.
+- [ ] Identified whether the app uses the new frontend system, legacy, or hybrid mode.
+- [ ] Inventoried components/plugins using MUI vs. BUI.
+- [ ] Defined design tokens by role without hard-coding colors per component.
+- [ ] Provided matching light and dark themes if mode switching is supported.
+- [ ] BUI CSS imported at app root.
+- [ ] Brand overrides placed inside `@layer theme`.
+- [ ] MUI plugins receive themes via appropriate `UnifiedThemeProvider`.
+- [ ] Custom themes registered via the mechanism matching the frontend system.
+- [ ] Default themes disabled only after replacement themes are verified.
+- [ ] Page titles, icons, and navigation labels are clear.
+- [ ] No duplicate navigation items exist.
+- [ ] Custom sidebars preserve necessary page/plugin items.
+- [ ] Hiding navigation is never used in place of authorization.
+- [ ] Navigation works on small screens and via keyboard.
+- [ ] Text contrast meets WCAG 2.2 AA.
+- [ ] Non-text controls/indicators meet contrast requirements.
+- [ ] Focus indicators remain clearly visible.
+- [ ] No keyboard traps exist.
+- [ ] Controls have accessible names and labels.
+- [ ] States are not communicated by color alone.
+- [ ] Text resize, zoom, and reflow have been verified.
+- [ ] Reduced motion is respected.
+- [ ] Screen reader testing performed on key flows.
+- [ ] Automated accessibility scans run and findings resolved.
+- [ ] Staging review and rollback plan are in place.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-DEVOPS_BACKSTAGE đang dùng giao diện mặc định. Nhóm Platform muốn áp dụng nhận diện thương hiệu, nhóm lại navigation và cải thiện accessibility.
+DEVOPS_BACKSTAGE is currently using the default UI. The Platform team wants to apply brand identity, group navigation, and improve accessibility.
 
-Hãy thực hiện trên một branch thử nghiệm:
+Carry out the following on an experimental branch:
 
-1. Xác định frontend system và plugin nào dùng MUI/BUI.
-2. Tạo light/dark palette cho DEVOPS_BACKSTAGE.
-3. Tạo styles.css với BUI CSS variables và @layer theme.
-4. Tạo MUI theme dựa trên createUnifiedTheme cho plugin legacy.
-5. Đăng ký theme bằng ThemeBlueprint nếu app dùng frontend system mới.
-6. Kiểm tra lựa chọn theme xuất hiện trong Settings.
-7. Đề xuất navigation theo nhóm Discover, Build, Operate và Govern.
-8. Nếu app dùng frontend system mới, tạo NavContentBlueprint và dùng navItems.take/rest.
-9. Nếu app legacy, cập nhật sidebar trong Root.tsx theo cấu trúc phù hợp.
-10. Kiểm tra menu không có item trùng và page vẫn hoạt động.
-11. Đo contrast cho text, status badge, tab, button và focus ring.
-12. Kiểm tra keyboard-only, screen reader, zoom 200% và viewport hẹp.
-13. Chạy axe-core/Lighthouse và xử lý các lỗi phát hiện được.
-14. Mời một nhóm developer dùng thử và ghi nhận phản hồi.
+1. Identify the active frontend system and which plugins use MUI/BUI.
+2. Create a light/dark palette for DEVOPS_BACKSTAGE.
+3. Create `styles.css` with BUI CSS variables and `@layer theme`.
+4. Create an MUI theme based on `createUnifiedTheme` for legacy plugins.
+5. Register the theme using `ThemeBlueprint` if the app uses the new frontend system.
+6. Verify the theme choice appears in Settings.
+7. Propose navigation organized under Discover, Build, Operate, and Govern.
+8. If using the new frontend system, create a `NavContentBlueprint` using `navItems.take`/`rest`.
+9. If using a legacy app, update the sidebar in `Root.tsx` accordingly.
+10. Verify the menu has no duplicate items and pages still work.
+11. Measure contrast for text, status badges, tabs, buttons, and focus rings.
+12. Test keyboard-only operation, screen readers, 200% zoom, and narrow viewports.
+13. Run `axe-core`/Lighthouse and fix reported issues.
+14. Invite a small group of developers to pilot and gather feedback.
 
-**Gợi ý đối chiếu:**
+**Reference Hints:**
 
-- BUI dùng CSS variables; MUI plugin dùng UnifiedThemeProvider.
-- Theme extension của frontend system mới được tạo bằng ThemeBlueprint.
-- Navigation item có thể được tự động tạo từ page extensions.
-- NavContentBlueprint thay thế toàn bộ navbar; dùng navItems.take/rest để tránh item trùng.
-- Sidebar legacy được định nghĩa trong Root.tsx.
-- WCAG 2.2 AA yêu cầu contrast chữ thông thường 4.5:1, chữ lớn 3:1, non-text contrast 3:1, keyboard operation và focus visible.
-- Mục tiêu pointer target size tối thiểu là 24 x 24 CSS pixels theo SC 2.5.8, trừ các ngoại lệ được quy định.
-- BUI/React Aria hỗ trợ accessibility nhưng vẫn cần kiểm tra toàn page.
+- BUI uses CSS variables; MUI plugins use `UnifiedThemeProvider`.
+- New frontend system theme extensions are created with `ThemeBlueprint`.
+- Navigation items can be automatically generated from page extensions.
+- `NavContentBlueprint` replaces the entire navbar; use `navItems.take`/`rest` to prevent duplicates.
+- Legacy sidebars are defined in `Root.tsx`.
+- WCAG 2.2 AA requires 4.5:1 contrast for normal text, 3:1 for large text, 3:1 for non-text contrast, full keyboard operability, and visible focus.
+- Minimum pointer target size is 24 x 24 CSS pixels per SC 2.5.8, subject to defined exceptions.
+- BUI/React Aria assists with accessibility, but full-page verification is still required.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Theme, navigation và accessibility là một phần của trải nghiệm developer portal.
-- Backstage hiện hỗ trợ MUI và Backstage UI; cần xác định đúng hệ trước khi override.
-- BUI dùng CSS tokens, data-theme-mode và cascade layer theme.
-- MUI dùng createUnifiedTheme và UnifiedThemeProvider.
-- Frontend system mới dùng ThemeBlueprint để cài custom theme.
-- Page extensions có thể tự tạo navigation items; chỉ override toàn bộ navbar khi thật sự cần.
-- NavContentBlueprint thay thế navbar và cung cấp navItems.take/rest.
-- Legacy sidebar thường được tùy chỉnh trong Root.tsx.
-- Navigation ẩn không đồng nghĩa page đã được bảo vệ.
-- BUI và React Aria cung cấp các nền tảng accessibility, nhưng label, semantics, contrast và nội dung vẫn cần được thiết kế đúng.
-- WCAG 2.2 AA là chuẩn tham chiếu cho contrast, keyboard, focus, reflow và target size.
-- Kiểm thử cả light/dark, keyboard, screen reader, zoom và responsive trước production.
+- Theme, navigation, and accessibility form integral parts of the developer portal experience.
+- Backstage currently supports both MUI and Backstage UI; identify the right system before overriding.
+- BUI uses CSS tokens, `data-theme-mode`, and `@layer theme`.
+- MUI uses `createUnifiedTheme` and `UnifiedThemeProvider`.
+- The new frontend system uses `ThemeBlueprint` to install custom themes.
+- Page extensions can automatically create navigation items; only override the entire navbar when truly necessary.
+- `NavContentBlueprint` replaces the navbar and supplies `navItems.take`/`rest`.
+- Legacy sidebars are usually customized in `Root.tsx`.
+- Hiding navigation does not protect the underlying page.
+- BUI and React Aria provide accessibility foundations, yet labels, semantics, contrast, and copy still require careful design.
+- WCAG 2.2 AA is the reference standard for contrast, keyboard, focus, reflow, and target sizes.
+- Test light/dark modes, keyboards, screen readers, zoom, and responsiveness before production rollout.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Customizing Your App's UI](https://backstage.io/docs/conf/user-interface/) — kiến trúc MUI/BUI, CSS tokens, custom theme, BUI Theme Converter và MUI theme.
-2. [Backstage — Customize your App's theme](https://backstage.io/docs/golden-path/create-app/custom-theme/) — tạo MUI theme và đăng ký ThemeBlueprint cho frontend system mới.
-3. [Backstage — Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/) — Page, Theme, NavContent và các extension blueprint.
-4. [Backstage — App Built-in Extensions](https://backstage.io/docs/frontend-system/building-apps/built-in-extensions/) — app/nav, app/layout và extension mặc định.
-5. [Backstage — Configuring Extensions](https://backstage.io/docs/frontend-system/building-apps/configuring-extensions/) — bật, tắt và cấu hình app extensions.
-6. [Backstage — Customizing Your Sidebar](https://backstage.io/docs/conf/user-interface/sidebar/) — Sidebar, SidebarSubmenu và Root.tsx trong frontend system legacy.
-7. [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/) — migration từ sidebar legacy sang NavContentBlueprint và cách cài frontend module.
-8. [Backstage UI — Installation and Styling](https://ui.backstage.io/get-started/installation) — global styles, CSS cascade layers, theme layer và BUIProvider.
-9. [Backstage UI — Components](https://ui.backstage.io/) — component library và hướng dẫn accessibility dựa trên React Aria.
-10. [W3C — Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/) — tiêu chí accessibility cấp A, AA và AAA.
-11. [W3C — Contrast Minimum](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum) — contrast ratio cho text.
-12. [W3C — Non-text Contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast) — contrast của control và đồ họa.
-13. [W3C — Keyboard Accessible](https://www.w3.org/WAI/WCAG22/Understanding/keyboard) — khả năng thao tác bằng bàn phím.
-14. [W3C — Focus Visible](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible) — focus indicator cho keyboard users.
-15. [W3C — Target Size Minimum](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum) — kích thước target tối thiểu trong WCAG 2.2.
+1. [Backstage — Customizing Your App's UI](https://backstage.io/docs/conf/user-interface/) — MUI/BUI architecture, CSS tokens, custom themes, BUI Theme Converter, and MUI themes.
+2. [Backstage — Customize your App's theme](https://backstage.io/docs/golden-path/create-app/custom-theme/) — creating MUI themes and registering `ThemeBlueprint` for the new frontend system.
+3. [Backstage — Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/) — `Page`, `Theme`, `NavContent`, and extension blueprints.
+4. [Backstage — App Built-in Extensions](https://backstage.io/docs/frontend-system/building-apps/built-in-extensions/) — `app/nav`, `app/layout`, and built-in extensions.
+5. [Backstage — Configuring Extensions](https://backstage.io/docs/frontend-system/building-apps/configuring-extensions/) — enabling, disabling, and configuring app extensions.
+6. [Backstage — Customizing Your Sidebar](https://backstage.io/docs/conf/user-interface/sidebar/) — `Sidebar`, `SidebarSubmenu`, and `Root.tsx` in the legacy frontend system.
+7. [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/) — migrating from legacy sidebars to `NavContentBlueprint` and installing frontend modules.
+8. [Backstage UI — Installation and Styling](https://ui.backstage.io/get-started/installation) — global styles, CSS cascade layers, theme layer, and `BUIProvider`.
+9. [Backstage UI — Components](https://ui.backstage.io/) — component library and React Aria-based accessibility guides.
+10. [W3C — Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/) — Level A, AA, and AAA accessibility criteria.
+11. [W3C — Contrast Minimum](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum) — text contrast ratios.
+12. [W3C — Non-text Contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast) — control and graphic contrast.
+13. [W3C — Keyboard Accessible](https://www.w3.org/WAI/WCAG22/Understanding/keyboard) — keyboard operability.
+14. [W3C — Focus Visible](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible) — focus indicators for keyboard users.
+15. [W3C — Target Size Minimum](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum) — minimum target sizes in WCAG 2.2.

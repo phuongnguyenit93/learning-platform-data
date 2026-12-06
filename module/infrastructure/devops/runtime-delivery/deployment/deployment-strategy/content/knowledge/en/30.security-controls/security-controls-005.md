@@ -1,30 +1,30 @@
-# Kiểm soát dữ liệu cá nhân trong shadow traffic và công cụ phân tích
+# Controlling Personal Data in Shadow Traffic and Analytics Tools
 
-**Chương: Bảo mật và kiểm soát**
+**Chapter: Security and Controls**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Khi so sánh và thực hành Recreate, Rolling Update, Blue-Green hoặc Canary trên Kubernetes/cloud, nhóm có thể sao chép một phần request production sang phiên bản Candidate để kiểm tra hành vi mà không chuyển response của Candidate cho người dùng. Cách làm này thường gọi là shadow traffic hoặc traffic mirroring. Các công cụ log, tracing, metrics và analytics cũng thu thập dữ liệu từ cùng request đó.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module. When comparing and practicing Recreate, Rolling Update, Blue-Green, or Canary on Kubernetes/cloud, teams may duplicate a portion of production requests to a Candidate version to observe behavior without returning the Candidate's response to users. This technique is commonly called shadow traffic or traffic mirroring. Logging, tracing, metrics, and analytics tools also collect data from those same requests.
 
-Request production có thể chứa tên, số điện thoại, email, địa chỉ, định danh tài khoản, nội dung trao đổi, token, cookie, dữ liệu thanh toán hoặc thông tin sức khỏe. Nếu sao chép nguyên payload sang Candidate, log collector, tracing backend hoặc analytics platform, dữ liệu cá nhân sẽ xuất hiện thêm ở nhiều hệ thống, nhiều bản sao và nhiều nhóm người có quyền truy cập. Một lần mirror có thể làm tăng đáng kể phạm vi xử lý dữ liệu dù người dùng không nhìn thấy response từ Candidate.
+Production requests may contain names, phone numbers, email addresses, physical addresses, account identifiers, message contents, tokens, cookies, payment details, or health information. Copying raw payloads to a Candidate, log collector, tracing backend, or analytics platform replicates personal data across additional systems, extra copies, and broader access groups. A single mirror can dramatically expand the data processing footprint even though users never see the Candidate's response.
 
-Mục tiêu của bài là thiết kế shadow traffic và analytics theo nguyên tắc bảo vệ dữ liệu ngay từ đầu: xác định mục đích, chỉ lấy trường cần thiết, biến đổi dữ liệu trước khi nhân bản, cô lập Candidate, chặn side effect, giới hạn người truy cập, đặt retention rõ ràng và kiểm chứng bằng policy gate. **Shadow traffic không phải lý do để sao chép toàn bộ dữ liệu production.** Chỉ dữ liệu đã được phê duyệt và giảm thiểu mới được đưa vào luồng kiểm thử.
+This lesson aims to design shadow traffic and analytics with data protection built in from the start: define purpose, retain only needed fields, transform data before duplication, isolate the Candidate, block side effects, restrict access, set explicit retention, and verify with policy gates. **Shadow traffic is not a justification to duplicate all production data.** Only approved, minimized data should enter the testing flow.
 
-## 1. Shadow traffic và analytics xử lý dữ liệu ở đâu?
+## 1. Where Do Shadow Traffic and Analytics Process Data?
 
-Shadow traffic tạo một bản sao request để Candidate xử lý song song với Stable. Thông thường Stable vẫn tạo response gửi người dùng; response của Candidate bị bỏ đi. Cách triển khai có thể nằm ở gateway, reverse proxy, service mesh, application middleware hoặc nền tảng traffic replay.
+Shadow traffic creates a duplicate request for the Candidate to process in parallel with Stable. Normally Stable still sends the response to the user; the Candidate's response is discarded. Implementation may live in a gateway, reverse proxy, service mesh, application middleware, or traffic replay platform.
 
-Analytics có thể nhận dữ liệu từ:
+Analytics may ingest data from:
 
-- Access log ở gateway, load balancer và application.
-- Application log và error report.
-- Distributed trace, span attribute và baggage.
-- Metrics label và event analytics.
-- Profiling, crash dump và diagnostic bundle.
-- Request/response capture hoặc session replay.
-- Data warehouse, lakehouse, APM và observability SaaS.
+- Access logs at gateways, load balancers, and applications.
+- Application logs and error reports.
+- Distributed traces, span attributes, and baggage.
+- Metric labels and analytics events.
+- Profiling, crash dumps, and diagnostic bundles.
+- Request/response captures or session replays.
+- Data warehouses, lakehouses, APMs, and observability SaaS platforms.
 
-Dữ liệu có thể được nhân bản nhiều lần: gateway mirror sang Candidate, Candidate ghi log, tracing SDK export span, collector gửi trace đến backend, analytics pipeline lưu event và dashboard tạo bản extract. Vì vậy, cần lập bản đồ toàn bộ data flow thay vì chỉ kiểm tra payload tại gateway.
+Data can be duplicated multiple times: the gateway mirrors to the Candidate, the Candidate writes logs, the tracing SDK exports spans, the collector forwards traces to a backend, the analytics pipeline stores events, and dashboards materialize extracts. Therefore, map the entire data flow rather than inspecting payloads only at the gateway.
 
-## 2. Data flow và trust boundary
+## 2. Data Flow and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -44,75 +44,75 @@ flowchart LR
     O -.-> V
 ~~~
 
-Các trust boundary cần được xác định:
+Trust boundaries to identify:
 
-1. **Client → gateway:** dữ liệu người dùng và credential đi vào hệ thống.
-2. **Gateway → mirror path:** bản sao request có thể rời khỏi luồng xử lý chính.
-3. **Candidate → dependencies:** Candidate có thể truy cập database, queue, payment hoặc dịch vụ bên ngoài.
-4. **Application → telemetry collector:** log/trace/metric có thể chứa dữ liệu nhạy cảm.
-5. **Collector → analytics backend:** dữ liệu có thể được lưu, export hoặc chia sẻ với nhà cung cấp.
-6. **Analytics → người dùng dashboard:** quyền truy cập có thể rộng hơn quyền truy cập production.
+1. **Client → gateway:** user data and credentials enter the system.
+2. **Gateway → mirror path:** duplicated requests may leave the primary processing flow.
+3. **Candidate → dependencies:** the Candidate could access databases, queues, payments, or external services.
+4. **Application → telemetry collector:** logs/traces/metrics may contain sensitive data.
+5. **Collector → analytics backend:** data may be persisted, exported, or shared with vendors.
+6. **Analytics → dashboard users:** dashboard access may be broader than production access.
 
-Đặt privacy filter càng gần nguồn dữ liệu càng tốt, trước điểm nhân bản hoặc export. Redaction ở dashboard sau khi dữ liệu đã được lưu không ngăn dữ liệu gốc xuất hiện trong collector, index, archive hoặc backup.
+Place privacy filters as close to the data source as possible, prior to duplication or export. Redacting at the dashboard after data is already stored does not keep raw data out of collectors, indexes, archives, or backups.
 
-## 3. Lập inventory dữ liệu cá nhân và phân loại
+## 3. Inventorying and Classifying Personal Data
 
-Trước khi bật mirror hoặc analytics mới, liệt kê các trường có thể xuất hiện trong request, response, log và trace.
+Before enabling a new mirror or analytics stream, catalog fields that may appear in requests, responses, logs, and traces.
 
-| Nhóm dữ liệu | Ví dụ | Xử lý mặc định |
+| Data Category | Examples | Default Handling |
 |---|---|---|
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số giấy tờ | Loại bỏ hoặc token hóa nếu thực sự cần liên kết |
-| Định danh trực tuyến | User ID, device ID, IP, cookie, session ID | Giảm độ chính xác, token hóa hoặc bỏ |
-| Dữ liệu vị trí | Địa chỉ, tọa độ, vị trí chính xác | Chỉ giữ vùng/khu vực cần thiết |
-| Nội dung người dùng | Chat, ghi chú, file, nội dung tìm kiếm | Không mirror mặc định; dùng fixture/synthetic data |
-| Dữ liệu tài chính | Tài khoản, thẻ, giao dịch, số dư | Loại bỏ hoặc dùng dữ liệu sandbox |
-| Dữ liệu đặc biệt nhạy cảm | Sức khỏe, sinh trắc học, thông tin riêng tư khác | Không đưa vào shadow/analytics trừ khi có phê duyệt và biện pháp chuyên biệt |
-| Credential/secret | Password, bearer token, API key, cookie auth | Luôn loại bỏ; không token hóa để dùng lại |
-| Dữ liệu vận hành | Route, release, region, latency, status code | Có thể giữ nếu không chứa định danh cá nhân |
+| Direct identifiers | Full name, email, phone number, national ID | Remove or tokenize if linkage is truly required |
+| Online identifiers | User ID, device ID, IP, cookie, session ID | Reduce precision, tokenize, or drop |
+| Location data | Street address, coordinates, exact location | Keep only region/area if needed |
+| User-generated content | Chat messages, notes, files, search queries | Do not mirror by default; use fixtures/synthetic data |
+| Financial data | Accounts, cards, transactions, balances | Strip or use sandbox data |
+| Special/sensitive data | Health, biometrics, other sensitive personal info | Exclude from shadow/analytics unless specifically approved with dedicated controls |
+| Credentials/secrets | Passwords, bearer tokens, API keys, auth cookies | Always strip; never tokenize for reuse |
+| Operational data | Route, release, region, latency, status code | Retain if free of personal identifiers |
 
-Không chỉ nhìn tên field. Một trường `metadata`, `context`, `payload`, `debug` hoặc `attributes` có thể chứa nội dung tự do, email, số điện thoại hoặc token. Phải kiểm tra schema, nested object, header, query string, multipart upload và error message.
+Do not look only at field names. Fields named `metadata`, `context`, `payload`, `debug`, or `attributes` can contain free text, emails, phone numbers, or tokens. Inspect schemas, nested objects, headers, query strings, multipart uploads, and error messages.
 
-## 4. Xác định mục đích và phạm vi sử dụng
+## 4. Defining Purpose and Scope of Use
 
-Mỗi shadow experiment cần có mục đích cụ thể, ví dụ:
+Every shadow experiment requires a clear objective, such as:
 
-- So sánh response time và error rate giữa Stable và Candidate.
-- Phát hiện khác biệt schema/serialization.
-- Kiểm tra tương thích API và dependency.
-- Đánh giá query plan hoặc cache behavior.
-- Kiểm tra logic trên một tập dữ liệu giả lập đại diện.
+- Comparing response times and error rates between Stable and Candidate.
+- Detecting schema/serialization differences.
+- Checking API and dependency compatibility.
+- Evaluating query plans or cache behavior.
+- Testing logic against a representative synthetic dataset.
 
-Không dùng dữ liệu mirror để tạo mục đích mới như quảng cáo, profiling người dùng, đánh giá nhân viên hoặc phân tích hành vi ngoài phạm vi đã phê duyệt.
+Do not repurpose mirrored data for new uses such as advertising, user profiling, employee evaluation, or behavioral analytics outside the approved scope.
 
-Trước khi bật, ghi lại:
+Before enabling, record:
 
-- Owner của experiment và service.
-- Mục đích, thời gian bắt đầu/kết thúc.
-- Các trường dữ liệu cần thiết và lý do.
-- Nguồn dữ liệu và nhóm người dùng bị ảnh hưởng.
-- Candidate, analytics destination và region lưu trữ.
-- Người/role được phép truy cập.
-- Retention, deletion và incident contact.
-- Privacy/security approval theo policy của tổ chức.
+- Experiment and service owners.
+- Purpose and start/end dates.
+- Required data fields and justification.
+- Data sources and affected user groups.
+- Candidate, analytics destinations, and storage regions.
+- Authorized individuals/roles.
+- Retention, deletion, and incident contacts.
+- Privacy/security approvals per organizational policy.
 
-Nếu mục đích có thể đạt được bằng synthetic data, aggregate metric hoặc schema-only test, hãy chọn phương án ít dữ liệu cá nhân hơn.
+If the goal can be achieved using synthetic data, aggregate metrics, or schema-only tests, choose the option involving less personal data.
 
-## 5. Data minimization trước khi mirror
+## 5. Data Minimization Before Mirroring
 
-Chỉ mirror request sau khi áp dụng allowlist field. Không copy toàn bộ header, cookie, query string và body rồi hy vọng analytics tool sẽ tự che.
+Mirror requests only after applying a field allowlist. Never copy all headers, cookies, query strings, and bodies hoping an analytics tool will mask them later.
 
-Các trường thường cần loại bỏ hoặc biến đổi:
+Fields typically removed or transformed:
 
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`.
-- API key, access token, refresh token, session secret.
+- API keys, access tokens, refresh tokens, session secrets.
 - Email, phone, full name, postal address.
-- Query parameter chứa token hoặc thông tin cá nhân.
-- Request body tự do, file upload và attachment.
-- User agent hoặc IP nếu không cần cho mục đích.
-- Trace baggage có định danh.
-- Internal debug fields chứa raw object.
+- Query parameters containing tokens or personal info.
+- Free-form request bodies, file uploads, and attachments.
+- User-Agent or IP when unnecessary for the objective.
+- Trace baggage carrying identifiers.
+- Internal debug fields holding raw objects.
 
-Ví dụ policy cho một request catalog:
+Example policy for a catalog request:
 
 ~~~json
 {
@@ -144,30 +144,30 @@ Ví dụ policy cho một request catalog:
 }
 ~~~
 
-Đây là policy minh họa, không phải schema chuẩn của Envoy, Kubernetes hay một service mesh cụ thể. Cần chuyển thành policy/config được nền tảng triển khai hỗ trợ và kiểm thử bằng request có dữ liệu giả. Các header được allowlist như `x-request-class` vẫn phải được validate theo enum/giá trị cho phép; không chấp nhận nội dung tự do từ client. Với body, chỉ giữ field trong schema đã duyệt, xử lý đệ quy nested object và mặc định drop field lạ thay vì pass-through.
+This is an illustrative policy, not a standard schema for Envoy, Kubernetes, or a specific service mesh. Translate it into policies/configurations supported by your deployment platform and test with fake-data request fixtures. Allowlisted headers like `x-request-class` must still be validated against allowed enums/values; never accept arbitrary client text. For bodies, keep only schema-approved fields, traverse nested objects recursively, and drop unknown fields by default rather than passing them through.
 
-Nếu Candidate cần một field để thực hiện logic, cân nhắc token hóa hoặc tạo giá trị synthetic có cùng kiểu/độ dài/phân phối phù hợp. Không giữ field chỉ vì “có thể hữu ích về sau”.
+If the Candidate needs a field to execute logic, consider tokenizing it or generating synthetic values matching type/length/distribution. Never retain a field merely because it "might be useful later."
 
-## 6. Redaction, masking, tokenization và anonymization
+## 6. Redaction, Masking, Tokenization, and Anonymization
 
-Các kỹ thuật này không tương đương nhau:
+These techniques are not interchangeable:
 
-| Kỹ thuật | Cách hoạt động | Giới hạn |
+| Technique | How It Works | Limitations |
 |---|---|---|
-| Redaction | Xóa field hoặc thay bằng marker cố định | Mất dữ liệu field đó; cần xử lý cả nested field |
-| Masking | Che một phần giá trị, ví dụ chỉ giữ vài ký tự | Phần còn lại vẫn có thể nhận diện hoặc liên kết |
-| Tokenization | Thay giá trị bằng token thay thế; mapping có thể nằm trong vault | Có thể tái liên kết nếu giữ mapping hoặc token ổn định |
-| Pseudonymization | Thay định danh bằng mã giả, giữ khả năng liên kết có kiểm soát | Vẫn có thể là dữ liệu cá nhân nếu có thể tái nhận diện |
-| Anonymization | Biến đổi để không thể nhận diện lại bằng phương tiện hợp lý | Khó bảo đảm, nhất là khi kết hợp nhiều dataset |
-| Aggregation | Chỉ xuất số liệu tổng hợp theo nhóm | Nhóm quá nhỏ hoặc chiều phân tích quá chi tiết vẫn có thể lộ |
+| Redaction | Removes the field or replaces it with a fixed marker | Loses field data; must also cover nested fields |
+| Masking | Hides part of the value, e.g., keeping a few characters | Remaining characters may still identify or link individuals |
+| Tokenization | Substitutes a placeholder token; mapping may live in a vault | Re-identifiable if mapping or stable tokens are retained |
+| Pseudonymization | Replaces identifiers with pseudonyms while retaining controlled linkability | Remains personal data if re-identification is possible |
+| Anonymization | Transforms data so individuals cannot be re-identified by reasonable means | Difficult to guarantee, especially across joined datasets |
+| Aggregation | Outputs only group-level summary statistics | Small groups or overly granular dimensions can still leak identity |
 
-Ví dụ che email bằng `a***@example.test` không đồng nghĩa dữ liệu đã ẩn danh. Hash SHA-256 của email hoặc số điện thoại cũng không đủ an toàn nếu không có secret key vì không gian giá trị có thể dò bằng dictionary.
+For example, masking an email as `a***@example.test` does not make the data anonymous. A plain SHA-256 hash of an email or phone number without a secret key is also unsafe because the input space can be reversed by dictionary lookup.
 
-Chọn kỹ thuật theo mục đích. Nếu chỉ cần latency theo route, không cần user token. Nếu cần so sánh nhiều request thuộc cùng một test subject, dùng synthetic subject ID hoặc token ngẫu nhiên theo experiment, có thời hạn và phạm vi rõ ràng.
+Choose the technique to fit the goal. If only per-route latency is needed, no user token is required. If multiple requests from the same test subject must be correlated, use a synthetic subject ID or an experiment-scoped random token with explicit expiry and scope.
 
-## 7. Token hóa và pseudonymization có kiểm soát
+## 7. Controlled Tokenization and Pseudonymization
 
-Nếu cần liên kết một chuỗi request của cùng một subject trong experiment, dùng token được tạo bởi dịch vụ có kiểm soát hoặc HMAC với key quản lý riêng. Không dùng plain hash của email/phone.
+If a sequence of requests for the same subject must be linked within an experiment, use tokens issued by a controlled service or HMAC with a dedicated managed key. Never use unsalted plain hashes of emails or phone numbers.
 
 Pseudocode:
 
@@ -184,101 +184,101 @@ def experiment_token(normalized_value: str, key: bytes) -> str:
     return digest[:24]
 ~~~
 
-Ví dụ chỉ minh họa kỹ thuật. Key phải được lấy từ KMS/secret manager ở runtime, không hardcode trong source, image hoặc notebook. Cần cân nhắc:
+This illustrates the technique only. The key must come from a KMS/secret manager at runtime—never hardcoded in source, images, or notebooks. Considerations:
 
-- Token ổn định có thể liên kết hoạt động qua nhiều lần truy cập.
-- Dùng key riêng theo experiment hoặc purpose để hạn chế liên kết chéo.
-- Không dùng token làm authentication credential.
-- Giới hạn người có thể truy cập mapping/re-identification vault.
-- Có expiration và quy trình xóa token/mapping.
-- Tránh dùng giá trị đầu vào có entropy thấp nếu thiết kế token không có key.
-- Không đưa raw value vào exception, debug hoặc audit message.
+- Stable tokens allow linking activity across multiple accesses.
+- Use separate keys per experiment or purpose to prevent cross-linking.
+- Never use tokens as authentication credentials.
+- Restrict access to mapping/re-identification vaults.
+- Enforce expirations and deletion workflows for tokens and mappings.
+- Avoid low-entropy inputs if tokens are designed without secret keys.
+- Never include raw values in exceptions, debug logs, or audit messages.
 
-Nếu không cần liên kết, dùng random token mới cho mỗi record/request. Nếu cần giữ quan hệ giữa các record, dùng synthetic mapping được tạo riêng cho dataset test.
+If linkage is unnecessary, generate a fresh random token per record/request. If relational links across records are needed, use synthetic mappings generated specifically for test datasets.
 
-## 8. Synthetic data và dữ liệu đại diện
+## 8. Synthetic Data and Representative Datasets
 
-Synthetic data thường là lựa chọn ưu tiên cho kiểm thử Candidate. Dữ liệu cần giữ cấu trúc và đặc tính cần thiết mà không sao chép record thật.
+Synthetic data is generally the preferred choice for Candidate testing. Data should preserve necessary structure and characteristics without copying real records.
 
-Có thể tạo:
+You can generate:
 
-- Customer ID giả.
-- Email thuộc domain dành riêng cho test.
-- Số điện thoại giả theo dải test được cấp.
-- Địa chỉ giả hoặc khu vực tổng quát.
-- Sản phẩm, đơn hàng và trạng thái nghiệp vụ mẫu.
-- Payload có độ dài và encoding tương tự production.
-- Phân phối giá trị và quan hệ dữ liệu gần với workload thực.
+- Fake customer IDs.
+- Emails under reserved test domains.
+- Fake phone numbers from allocated test ranges.
+- Fake addresses or coarse regions.
+- Sample products, orders, and business states.
+- Payloads with production-like lengths and encodings.
+- Value distributions and data relationships resembling live workloads.
 
-Synthetic data phải tránh vô tình tạo ra thông tin trùng với người thật hoặc gửi thông báo ra ngoài. Dùng mail sink, payment sandbox và endpoint mock. Không dùng số thẻ hoặc credential giả theo dạng có thể được hệ thống thật chấp nhận.
+Synthetic data must avoid colliding with real people or sending external notifications. Use mail sinks, payment sandboxes, and mock endpoints. Never generate fake card numbers or credentials in formats accepted by live systems.
 
-Nếu cần đánh giá hiệu năng với phân phối production, có thể dùng dữ liệu tổng hợp từ thống kê đã được kiểm soát: tỷ lệ field null, độ dài chuỗi, phân phối kích thước payload, tần suất route và tỷ lệ trạng thái. Tránh công bố nhóm có số lượng quá nhỏ hoặc phân phối quá chi tiết có thể tiết lộ cá nhân.
+When performance evaluation requires production-like distributions, synthesize data from controlled summary statistics: null rates, string lengths, payload size distributions, route frequencies, and status ratios. Avoid publishing tiny cohorts or overly detailed distributions that could single out individuals.
 
-## 9. Kiểm soát request replay và side effect
+## 9. Controlling Request Replay and Side Effects
 
-Candidate shadow thường không được phép tạo side effect giống Stable. Nếu mirror một request POST, Candidate có thể lặp lại thao tác thanh toán, tạo đơn hàng, gửi email, phát webhook hoặc ghi database.
+Shadow Candidates normally must not produce the same side effects as Stable. Mirroring a `POST` request could cause the Candidate to duplicate payments, create orders, send emails, fire webhooks, or write to databases.
 
-Các biện pháp:
+Safeguards:
 
-- Chạy Candidate với database read-only hoặc database clone/sandbox.
-- Tắt outbound write tới payment, email, SMS, webhook và hệ thống đối tác.
-- Chặn producer publish vào production queue/topic.
-- Dùng sink/mock cho external API.
-- Chuyển job scheduler và cron sang disabled.
-- Cấu hình dry-run cho thao tác mutation nếu ứng dụng hỗ trợ.
-- Tạo idempotency namespace riêng cho experiment.
-- Dùng network egress allowlist để Candidate chỉ truy cập dependency được duyệt.
-- Kiểm tra cả side effect gián tiếp như trigger, CDC, event hook và stored procedure.
+- Run the Candidate against a read-only database or a clone/sandbox database.
+- Disable outbound writes to payment, email, SMS, webhook, and partner systems.
+- Block producers from publishing to production queues/topics.
+- Point external APIs to sinks/mocks.
+- Disable job schedulers and cron tasks.
+- Enable dry-run mode for mutating operations if supported by the app.
+- Assign a dedicated idempotency namespace for the experiment.
+- Use network egress allowlists so the Candidate reaches only approved dependencies.
+- Check indirect side effects such as triggers, CDC, event hooks, and stored procedures.
 
-Không dựa vào HTTP method để quyết định request có an toàn hay không. Một GET có thể kích hoạt tracking hoặc thay đổi trạng thái trong ứng dụng thiết kế sai; một POST có thể là thao tác truy vấn. Phải đánh giá semantics của endpoint và dependency.
+Do not rely on HTTP method to decide whether a request is safe. A poorly designed `GET` can trigger tracking or mutate state; a `POST` can be a query operation. Evaluate endpoint semantics and dependencies directly.
 
-Nếu cần kiểm tra write path, gửi request synthetic vào sandbox có reset/cleanup. Không replay raw production write vào database production.
+When write paths must be tested, send synthetic requests into a resettable sandbox. Never replay raw production writes into a production database.
 
-## 10. Response của Candidate cũng có thể chứa dữ liệu cá nhân
+## 10. Candidate Responses Can Also Contain Personal Data
 
-Dù response Candidate không gửi cho người dùng, nó vẫn có thể chứa dữ liệu cá nhân hoặc bí mật:
+Even though Candidate responses are not returned to users, they can still carry personal or confidential data:
 
-- Response body chứa profile, địa chỉ hoặc lịch sử giao dịch.
-- Error message có SQL, path hoặc request fragment.
-- Debug header chứa internal identifier.
-- Trace/span ghi response preview.
-- Diff tool lưu cả Stable response và Candidate response.
+- Response bodies containing profiles, addresses, or transaction histories.
+- Error messages exposing SQL, paths, or request fragments.
+- Debug headers holding internal identifiers.
+- Traces/spans recording response previews.
+- Diff tools storing both Stable and Candidate responses.
 
-Mặc định không capture response body. Nếu cần so sánh:
+Disable response body capture by default. If comparison is required:
 
-1. Chỉ bật ở endpoint và experiment đã phê duyệt.
-2. Redact cả hai response trước khi lưu.
-3. Chỉ so sánh field cần thiết hoặc checksum sau chuẩn hóa.
-4. Không lưu body raw trong diff artifact.
-5. Giới hạn sample và retention.
-6. Kiểm tra tool so sánh có tự upload dữ liệu sang SaaS hay không.
+1. Enable only on approved endpoints and experiments.
+2. Redact both responses prior to storage.
+3. Compare only needed fields or checksums after normalization.
+4. Never save raw bodies in diff artifacts.
+5. Limit sampling and retention.
+6. Verify whether diff tools upload data to external SaaS services.
 
-Có thể so sánh status code, response size, schema validity, latency và normalized field diff mà không lưu toàn bộ nội dung.
+You can compare status codes, response sizes, schema validity, latencies, and normalized field diffs without retaining full bodies.
 
-## 11. Bảo vệ log ứng dụng và access log
+## 11. Protecting Application Logs and Access Logs
 
-Logging nên theo allowlist. Không log toàn bộ request object, environment hoặc payload chỉ để debug shadow experiment.
+Logging should follow an allowlist. Never dump entire request objects, environments, or payloads just to debug a shadow experiment.
 
-Các trường thường có thể giữ:
+Fields commonly safe to keep:
 
-- Timestamp đã giảm độ chính xác nếu không cần mili/microsecond.
-- Service, release, route template và region.
-- HTTP status, latency và retry count.
+- Coarsened timestamps when sub-millisecond precision is unneeded.
+- Service, release, route template, and region.
+- HTTP status, latency, and retry count.
 - Random request/correlation ID.
-- Experiment ID và traffic cohort tổng quát.
-- Error category đã chuẩn hóa.
+- Experiment ID and coarse traffic cohort.
+- Standardized error category.
 
-Các trường cần loại bỏ hoặc redact:
+Fields to strip or redact:
 
-- Authorization, Cookie và session token.
-- Query string nhạy cảm.
-- Request/response body.
-- Email, phone, name và address.
-- Database connection string.
-- Raw exception chứa request payload.
-- Raw IP nếu không có mục đích và policy cho phép.
+- `Authorization`, `Cookie`, and session tokens.
+- Sensitive query strings.
+- Request/response bodies.
+- Email, phone, name, and physical address.
+- Database connection strings.
+- Raw exceptions containing request payloads.
+- Raw IPs unless justified by purpose and permitted by policy.
 
-Ví dụ log đã giảm thiểu:
+Example minimized log:
 
 ~~~json
 {
@@ -295,321 +295,321 @@ Ví dụ log đã giảm thiểu:
 }
 ~~~
 
-Token trong ví dụ là dữ liệu giả. Nếu không cần liên kết subject, bỏ luôn `subject_token`. Log an toàn nhất là log không thu thập field nhạy cảm ngay từ đầu.
+The token in this example is placeholder data. If subject linkage is unnecessary, omit `subject_token` entirely. The safest log is one that never collects sensitive fields in the first place.
 
-## 12. Bảo vệ distributed traces, baggage và span attributes
+## 12. Protecting Distributed Traces, Baggage, and Span Attributes
 
-Tracing có thể tự động thu thập HTTP header, URL, query, exception và database statement. Kiểm tra instrumentation mặc định của SDK, agent và collector; không giả định chỉ application logger mới có thể lộ dữ liệu.
+Tracing can automatically capture HTTP headers, URLs, queries, exceptions, and database statements. Inspect default instrumentation across SDKs, agents, and collectors; never assume only application loggers can leak data.
 
-Quy tắc:
+Rules:
 
-- Không đưa Authorization/Cookie vào span attribute.
-- Không đưa email, phone, raw user ID hoặc token vào baggage.
-- Không dùng full URL có query string làm span name.
-- Dùng route template thay cho URL thực tế.
-- Không ghi request/response body mặc định.
-- Redact header ở SDK hoặc collector trước khi export.
-- Tắt auto-capture field không cần.
-- Giới hạn quyền truy cập trace và retention.
-- Không dùng PII làm metric label hoặc trace index.
+- Never put `Authorization`/`Cookie` into span attributes.
+- Never put emails, phones, raw user IDs, or tokens into baggage.
+- Never use full URLs with query strings as span names.
+- Use route templates instead of actual URLs.
+- Do not record request/response bodies by default.
+- Redact headers in SDKs or collectors prior to export.
+- Disable auto-capture for unnecessary fields.
+- Restrict trace access permissions and retention.
+- Never use PII as metric labels or trace indexes.
 
-Baggage có thể được truyền xuyên nhiều service và nhân bản theo mỗi hop. Một field đưa vào baggage ở gateway có thể xuất hiện trong trace của hàng chục service. Chỉ truyền correlation metadata đã được phê duyệt.
+Baggage propagates across multiple services and duplicates at every hop. A field injected into baggage at the gateway can end up in traces across dozens of services. Propagate only approved correlation metadata.
 
-## 13. Thiết kế metrics không nhận diện cá nhân
+## 13. Designing Non-Identifying Metrics
 
-Metrics nên đo hành vi hệ thống, không theo dõi từng người dùng.
+Metrics should measure system behavior rather than track individual users.
 
-Nên dùng:
+Use:
 
-- Request count theo route template, status class và release.
-- Latency histogram theo service/route.
-- Error rate và retry rate theo version.
-- Resource usage theo workload.
-- Queue lag và processing duration.
-- Shadow sample count và mirror success/failure.
-- Candidate/Stable comparison theo cohort tổng quát.
+- Request counts by route template, status class, and release.
+- Latency histograms by service/route.
+- Error rates and retry rates by version.
+- Resource usage by workload.
+- Queue lag and processing duration.
+- Shadow sample counts and mirror success/failure rates.
+- Candidate/Stable comparisons across broad cohorts.
 
-Tránh:
+Avoid:
 
-- Email, phone, raw user ID hoặc session ID làm label.
-- Full URL hoặc query string.
-- Token hoặc cookie.
-- Label có cardinality rất cao.
-- Kết hợp nhiều dimension nhỏ đến mức một người có thể bị suy ra.
+- Emails, phone numbers, raw user IDs, or session IDs as labels.
+- Full URLs or query strings.
+- Tokens or cookies.
+- Ultra-high-cardinality labels.
+- Combining enough small dimensions to single out an individual.
 
-Nếu cần phân tích cohort, đặt ngưỡng kích thước nhóm tối thiểu và gộp nhóm hiếm. Không tạo dashboard lọc đến một cá nhân nếu mục đích không yêu cầu và chưa được phê duyệt.
+When analyzing cohorts, enforce minimum group size thresholds and aggregate rare buckets. Never build dashboards that filter down to an individual unless explicitly required and approved.
 
-## 14. Kiểm soát analytics platform và data pipeline
+## 14. Controlling Analytics Platforms and Data Pipelines
 
-Analytics backend có thể sao chép dữ liệu sang raw landing zone, staging table, warehouse, search index, dashboard cache, export và backup.
+Analytics backends may copy data across raw landing zones, staging tables, warehouses, search indexes, dashboard caches, exports, and backups.
 
-Kiểm soát từng bước:
+Control every stage:
 
-- Chỉ nhận schema đã được duyệt.
-- Validate và redact ở ingestion edge.
-- Phân vùng dữ liệu theo purpose/experiment.
-- Tách raw restricted data khỏi sanitized analytics.
-- Dùng RBAC/ABAC và row/column-level access khi phù hợp.
-- Mã hóa khi truyền và khi lưu.
-- Tắt public sharing và export mặc định.
-- Audit query, download, API token và sharing action.
-- Giới hạn connector/plugin có thể đọc dataset.
-- Kiểm tra cache, extract, notebook và local download.
-- Đặt retention riêng cho raw, sanitized và aggregate dataset.
+- Accept only approved schemas.
+- Validate and redact at the ingestion edge.
+- Partition datasets by purpose/experiment.
+- Separate restricted raw data from sanitized analytics.
+- Enforce RBAC/ABAC and row/column-level access where appropriate.
+- Encrypt in transit and at rest.
+- Disable public sharing and exports by default.
+- Audit queries, downloads, API tokens, and sharing actions.
+- Restrict connectors/plugins permitted to read datasets.
+- Inspect caches, extracts, notebooks, and local downloads.
+- Define distinct retention policies for raw, sanitized, and aggregate datasets.
 
-Không xem dashboard là nơi dữ liệu đã được bảo vệ. Raw event có thể vẫn nằm trong ingestion bucket hoặc warehouse table mà dashboard đọc từ đó.
+Do not assume a dashboard is where data becomes safe. Raw events may still reside in ingestion buckets or warehouse tables backing the dashboard.
 
-## 15. Retention, deletion và data residency
+## 15. Retention, Deletion, and Data Residency
 
-Mỗi experiment cần thời hạn lưu rõ ràng. Không giữ raw shadow payload “để sau này phân tích” nếu không có mục đích và thời hạn được phê duyệt.
+Every experiment needs an explicit retention limit. Do not retain raw shadow payloads "for future analysis" without an approved purpose and duration.
 
-Retention plan nên nêu:
+A retention plan should state:
 
-- Raw request/response có được lưu không; mặc định nên tắt.
-- Sanitized event giữ bao lâu.
-- Trace và log retention.
-- Aggregate metrics retention.
+- Whether raw requests/responses are stored (off by default).
+- How long sanitized events are kept.
+- Trace and log retention.
+- Aggregate metric retention.
 - Backup/archive retention.
-- Deletion propagation tới index, cache, export và downstream copy.
-- Người chịu trách nhiệm xác nhận deletion.
+- Deletion propagation to indexes, caches, exports, and downstream copies.
+- Who is accountable for confirming deletion.
 
-Nếu analytics SaaS hoặc cloud region nằm ngoài vùng dữ liệu được phép, cần kiểm tra policy về data residency, transfer và subprocessor trước khi gửi dữ liệu. Không suy luận rằng dữ liệu đã token hóa chắc chắn được miễn mọi yêu cầu bảo vệ dữ liệu.
+If an analytics SaaS or cloud region sits outside permitted data jurisdictions, verify data residency, cross-border transfer, and subprocessor policies before sending data. Never assume tokenized data is automatically exempt from all data-protection obligations.
 
-Khi có yêu cầu xóa hoặc incident, cần truy vết dataset theo experiment ID, time range và token scope; xóa hoặc hạn chế truy cập các bản sao theo quy trình được duyệt. Backup immutable có thể không xóa từng record ngay được; phải có retention/expiry và biện pháp ngăn restore làm dữ liệu đã xóa quay lại production.
+Upon a deletion request or incident, locate datasets by experiment ID, time range, and token scope; delete or restrict copies per approved procedure. Immutable backups may not support immediate per-record deletion; define backup expiry and safeguards ensuring restores do not reintroduce deleted data into production.
 
-## 16. Identity, access control và separation of duties
+## 16. Identity, Access Control, and Separation of Duties
 
-Candidate không nên dùng cùng quyền production với Stable chỉ vì chạy cùng code.
+The Candidate should not share Stable's production permissions merely because it runs similar code.
 
-Thiết kế quyền:
+Access design:
 
-- Service account riêng cho Candidate.
-- Database role read-only hoặc sandbox database.
-- Không cấp quyền đọc toàn bộ customer table nếu chỉ cần catalog data.
-- Không cấp quyền publish production queue.
-- Không cấp quyền gọi payment/email/webhook thật.
-- Analytics reader chỉ truy cập dataset sanitized.
-- Raw restricted data chỉ có role chuyên biệt và phê duyệt.
-- Tách người tạo experiment khỏi người cấp quyền truy cập raw data.
-- Dùng short-lived identity và audit mọi truy cập.
+- Dedicated service account for the Candidate.
+- Read-only database role or sandbox database.
+- Do not grant full customer table reads if only catalog data is needed.
+- Do not grant publish rights to production queues.
+- Do not grant permissions to call live payment/email/webhook services.
+- Analytics readers access sanitized datasets only.
+- Restricted raw data requires specialized roles and approvals.
+- Separate experiment creators from approvers of raw data access.
+- Use short-lived identities and audit all accesses.
 
-Khi kết thúc experiment, thu hồi token, service account, temporary role và access grant. Không để Candidate deployment tồn tại lâu với quyền thử nghiệm chưa được rà soát.
+When an experiment ends, revoke tokens, service accounts, temporary roles, and access grants. Never leave a Candidate deployment running indefinitely with unreviewed test permissions.
 
-## 17. Encryption và quản lý key
+## 17. Encryption and Key Management
 
-Mã hóa là lớp bảo vệ bổ sung; nó không thay thế minimization và access control.
+Encryption is an added defense layer; it does not replace minimization and access control.
 
-Yêu cầu:
+Requirements:
 
-- TLS cho traffic mirror và telemetry export.
-- Encryption at rest cho queue, object storage, log, trace và warehouse.
-- Key riêng theo môi trường hoặc data class khi phù hợp.
-- Key access qua KMS/secret manager và identity có scope nhỏ.
-- Rotation và audit key usage.
-- Không ghi encryption key hoặc tokenization key vào manifest/log.
-- Không dùng chung key dev/staging/production nếu policy yêu cầu phân tách.
-- Có kế hoạch backup/recovery key phù hợp retention.
+- TLS for mirrored traffic and telemetry exports.
+- Encryption at rest for queues, object storage, logs, traces, and warehouses.
+- Dedicated keys per environment or data class where appropriate.
+- Key access via KMS/secret manager with tightly scoped identities.
+- Key rotation and key usage audits.
+- Never write encryption or tokenization keys into manifests or logs.
+- Never share keys across dev/staging/production when policy mandates separation.
+- Key backup/recovery plans aligned with retention.
 
-Nếu Candidate và analytics dùng chung một key có quyền rộng, compromise Candidate có thể mở rộng ảnh hưởng sang dữ liệu analytics. Phân tách key giúp giới hạn blast radius.
+If Candidate and analytics share a single broadly scoped key, compromising the Candidate widens exposure into analytics data. Separating keys limits the blast radius.
 
-## 18. DLP, schema validation và policy gate
+## 18. DLP, Schema Validation, and Policy Gates
 
-DLP/secret scanning nên kiểm tra dữ liệu trước khi mirror và trước khi export sang analytics. Pattern scanner không thể phát hiện mọi dữ liệu cá nhân, vì vậy phải kết hợp schema allowlist, field classifier và kiểm thử.
+DLP/secret scanning should inspect data before mirroring and before exporting to analytics. Pattern scanners cannot catch all personal data, so combine them with schema allowlists, field classifiers, and testing.
 
-Các gate tham khảo:
+Reference gates:
 
-| Gate | Kiểm tra | Điều kiện PASS |
+| Gate | Check | PASS Condition |
 |---|---|---|
-| Source schema | Field allowlist/denylist | Không có field cấm |
-| Header filter | Auth/cookie/secret | Không được copy |
-| Body transform | PII và nested object | Chỉ giữ field đã duyệt |
-| Candidate isolation | DB, queue, egress | Không có side effect production |
-| Response capture | Body capture | Tắt hoặc đã redact/phê duyệt |
-| Telemetry | Log/trace/metric schema | Không có PII/secret cấm |
-| Analytics destination | Region, access, retention | Khớp policy |
-| DLP scan | Payload và artifact mẫu | Không có finding chưa xử lý |
-| Access review | User/role/token | Đúng owner và scope |
-| Deletion | TTL và downstream copies | Có bằng chứng cleanup |
+| Source schema | Field allowlist/denylist | No prohibited fields |
+| Header filter | Auth/cookie/secrets | Not copied |
+| Body transform | PII and nested objects | Only approved fields retained |
+| Candidate isolation | DB, queue, egress | No production side effects |
+| Response capture | Body capture | Disabled or redacted/approved |
+| Telemetry | Log/trace/metric schemas | No prohibited PII/secrets |
+| Analytics destination | Region, access, retention | Matches policy |
+| DLP scan | Sample payloads and artifacts | No unresolved findings |
+| Access review | Users/roles/tokens | Valid owner and scope |
+| Deletion | TTL and downstream copies | Verified cleanup evidence |
 
-Nếu gate trả về UNKNOWN, STALE hoặc INCONCLUSIVE, không coi đó là PASS. Tạm dừng mirror/export và điều tra nguồn dữ liệu hoặc policy engine.
+If any gate returns `UNKNOWN`, `STALE`, or `INCONCLUSIVE`, never treat it as `PASS`. Pause mirroring/export and investigate the data source or policy engine.
 
-## 19. Quan sát privacy signal trong thời gian experiment
+## 19. Observing Privacy Signals During an Experiment
 
-Theo dõi cả hiệu năng và chỉ số bảo vệ dữ liệu:
+Monitor both performance and data-protection indicators:
 
-- Số request được mirror và tỷ lệ bị policy filter.
-- Số field bị drop/tokenize theo schema.
-- DLP finding theo severity và source.
-- Số event bị reject vì schema không hợp lệ.
-- Candidate egress attempt bị chặn.
-- Truy cập raw dataset và export event.
-- Retention/deletion job success.
-- Telemetry source freshness và coverage.
-- Thay đổi schema ngoài allowlist.
-- Experiment hết hạn nhưng còn resource/access.
+- Mirrored request volume and policy-filtered ratio.
+- Counts of fields dropped/tokenized per schema.
+- DLP findings by severity and source.
+- Events rejected for invalid schemas.
+- Blocked Candidate egress attempts.
+- Raw dataset accesses and export events.
+- Retention/deletion job success rates.
+- Telemetry source freshness and coverage.
+- Out-of-allowlist schema changes.
+- Expired experiments still holding active resources/access.
 
-Không đưa giá trị PII vào label của privacy metric. Có thể đếm theo loại field hoặc rule ID, không ghi nội dung bị phát hiện.
+Never place PII values into privacy metric labels. Count by field type or rule ID without logging the detected value itself.
 
-## 20. Xử lý khi phát hiện dữ liệu cá nhân bị lộ
+## 20. Responding When Personal Data Exposure Is Detected
 
-Khi phát hiện raw PII trong shadow payload, log, trace hoặc analytics:
+When raw PII is discovered in shadow payloads, logs, traces, or analytics:
 
-1. Tạm dừng mirror hoặc ingestion liên quan để ngăn phát tán thêm.
-2. Xác định dataset, field, experiment, thời gian và destination bị ảnh hưởng.
-3. Hạn chế quyền truy cập và export theo incident procedure.
-4. Bảo toàn audit evidence cần thiết, tránh phát tán thêm bản sao.
-5. Xác định dữ liệu đã vào index, cache, backup, notebook hoặc downstream export nào.
-6. Thực hiện xóa/ẩn/rotate token theo policy và yêu cầu của incident owner.
-7. Nếu credential bị lộ, revoke/rotate credential; redaction không thay thế revoke.
-8. Đánh giá scope, người có thể truy cập và khả năng sử dụng dữ liệu.
-9. Thông báo privacy/security/legal owner theo quy trình nội bộ.
-10. Khắc phục filter/policy, thêm regression test và chỉ bật lại sau approval.
+1. Pause the affected mirror or ingestion pipeline to stop further propagation.
+2. Identify impacted datasets, fields, experiments, timeframes, and destinations.
+3. Restrict access and exports per incident procedure.
+4. Preserve necessary audit evidence without creating extra copies of leaked data.
+5. Identify every index, cache, backup, notebook, or downstream export reached.
+6. Execute deletion/masking/token rotation per policy and incident owner guidance.
+7. If credentials leaked, revoke/rotate them; redaction does not replace revocation.
+8. Assess scope, potential viewers, and data exposure risk.
+9. Notify privacy/security/legal owners per internal procedures.
+10. Fix filters/policies, add regression tests, and re-enable only after approval.
 
-Không xóa log audit phục vụ điều tra. Phân biệt bản dữ liệu bị lộ cần hạn chế/xóa với audit metadata cần giữ theo retention policy. Ghi nhận quyết định và người phê duyệt.
+Never delete investigative audit logs. Distinguish leaked data copies requiring restriction/deletion from audit metadata preserved under retention policy. Record decisions and approvers.
 
-## 21. Runbook bật shadow traffic an toàn
+## 21. Runbook for Safely Enabling Shadow Traffic
 
-**Bước 1 – Phê duyệt experiment**
+**Step 1 – Approve the Experiment**
 
-- Ghi mục đích, owner, service, Candidate và thời hạn.
-- Liệt kê field cần dùng và data class.
-- Chọn synthetic data nếu đáp ứng mục đích.
-- Xác nhận privacy/security review và destination.
+- Document purpose, owner, service, Candidate, and duration.
+- List required fields and data classifications.
+- Prefer synthetic data if it meets the goal.
+- Confirm privacy/security review and destination.
 
-**Bước 2 – Chuẩn bị filter**
+**Step 2 – Prepare Filters**
 
-- Cấu hình allowlist header/body.
-- Loại bỏ Authorization, Cookie, token và PII không cần.
-- Token hóa field chỉ khi cần liên kết.
-- Tắt response body capture mặc định.
-- Kiểm thử bằng fixture chứa dữ liệu giả.
+- Configure header/body allowlists.
+- Strip `Authorization`, `Cookie`, tokens, and unneeded PII.
+- Tokenize fields only when linkage is required.
+- Disable response body capture by default.
+- Test using fixtures with fake data.
 
-**Bước 3 – Cô lập Candidate**
+**Step 3 – Isolate the Candidate**
 
-- Dùng service account riêng.
-- Database read-only hoặc sandbox.
-- Chặn production queue publish và external side effect.
-- Dùng egress allowlist, mock và sink.
-- Tắt scheduler/worker nếu chưa được thiết kế cho shadow.
+- Assign a dedicated service account.
+- Use a read-only or sandbox database.
+- Block production queue publishing and external side effects.
+- Configure egress allowlists, mocks, and sinks.
+- Disable schedulers/workers not designed for shadow execution.
 
-**Bước 4 – Kiểm soát analytics**
+**Step 4 – Control Analytics**
 
-- Chọn dataset/region đã duyệt.
-- Kiểm tra RBAC, encryption và retention.
-- Bật schema validation và DLP.
-- Kiểm tra log/trace/metric auto-capture.
-- Tắt public share và export không cần thiết.
+- Select approved datasets/regions.
+- Verify RBAC, encryption, and retention.
+- Enable schema validation and DLP.
+- Audit log/trace/metric auto-capture settings.
+- Disable public sharing and unnecessary exports.
 
-**Bước 5 – Chạy canary shadow**
+**Step 5 – Run Shadow Canary**
 
-- Bắt đầu với sample nhỏ.
-- Xác minh số request mirror và filter count.
-- Kiểm tra Candidate không tạo write/side effect production.
-- Kiểm tra analytics chỉ nhận field đã duyệt.
-- Theo dõi resource, latency và privacy signals.
+- Start with a small sample.
+- Verify mirrored request and filter counts.
+- Verify Candidate produces zero production writes/side effects.
+- Verify analytics receives only approved fields.
+- Monitor resource usage, latency, and privacy signals.
 
-**Bước 6 – Mở rộng hoặc dừng**
+**Step 6 – Expand or Stop**
 
-- Chỉ tăng sample khi tất cả privacy/security gate PASS.
-- Dừng ngay khi phát hiện PII/secret ngoài allowlist hoặc egress bất thường.
-- Nếu telemetry stale, giữ ở trạng thái hold.
-- Ghi quyết định và người chịu trách nhiệm.
+- Increase sampling only while all privacy/security gates PASS.
+- Stop immediately if out-of-allowlist PII/secrets or anomalous egress appear.
+- Hold if telemetry becomes stale.
+- Document decisions and accountable owners.
 
-**Bước 7 – Kết thúc experiment**
+**Step 7 – Conclude the Experiment**
 
-- Tắt mirror và xác minh không còn request mới.
-- Thu hồi identity/token tạm.
-- Xóa dataset/raw sample theo retention plan.
-- Xác minh downstream index, cache, export và backup handling.
-- Lưu aggregate result và audit evidence đã được duyệt.
+- Turn off mirroring and verify zero residual requests.
+- Revoke temporary identities/tokens.
+- Delete datasets/raw samples per retention plan.
+- Verify downstream index, cache, export, and backup handling.
+- Retain approved aggregate results and audit evidence.
 
-## 22. Bài thực hành: xây dựng shadow pipeline không chứa PII
+## 22. Hands-On Exercise: Building a PII-Free Shadow Pipeline
 
-Thực hiện trong lab/staging với request fixture giả, Candidate cô lập và analytics sandbox.
+Execute in lab/staging using fake request fixtures, an isolated Candidate, and an analytics sandbox.
 
-**Bước 1 – Tạo fixture**
+**Step 1 – Create Fixtures**
 
-- Tạo request mẫu có email, phone, user ID, cookie và Authorization giả.
-- Tạo payload có nested object và free-text field.
-- Đánh dấu field được phép và bị cấm.
+- Build sample requests with fake emails, phone numbers, user IDs, cookies, and `Authorization` headers.
+- Include nested objects and free-text fields in the payload.
+- Mark allowed and prohibited fields.
 
-**Bước 2 – Thiết kế filter**
+**Step 2 – Design Filters**
 
-- Xây dựng allowlist cho header và body.
-- Redact hoặc token hóa field cần thiết.
-- Kiểm tra query string, multipart và exception path.
-- Xác nhận không có raw credential trong output.
+- Implement header and body allowlists.
+- Redact or tokenize required fields.
+- Test query strings, multipart uploads, and exception paths.
+- Verify zero raw credentials appear in output.
 
-**Bước 3 – Chạy shadow request**
+**Step 3 – Send Shadow Requests**
 
-- Gửi fixture qua Stable.
-- Mirror bản đã lọc sang Candidate.
-- Xác minh Stable response không bị ảnh hưởng.
-- Xác minh Candidate response bị discard.
-- Xác minh Candidate không ghi production DB/queue hoặc gọi external side effect.
+- Send fixtures through Stable.
+- Mirror the filtered copy to Candidate.
+- Verify Stable responses are unaffected.
+- Verify Candidate responses are discarded.
+- Verify Candidate neither writes to production DB/queues nor triggers external side effects.
 
-**Bước 4 – Kiểm tra analytics**
+**Step 4 – Inspect Analytics**
 
-- Thu log/trace/metric từ cả hai version.
-- Kiểm tra span attributes, baggage, URL và labels.
-- Chạy DLP/schema scan trên dữ liệu export.
-- Xác nhận chỉ có route/release/latency/status và token giả đã duyệt.
+- Collect logs/traces/metrics from both versions.
+- Inspect span attributes, baggage, URLs, and labels.
+- Run DLP/schema scans on exported data.
+- Confirm only route/release/latency/status and approved fake tokens appear.
 
-**Bước 5 – Thử policy failure**
+**Step 5 – Test Policy Failures**
 
-- Cố ý thêm field PII ngoài allowlist.
-- Xác minh request bị drop/reject hoặc field bị redact trước mirror.
-- Làm telemetry source stale và xác minh gate không PASS.
-- Tạo egress attempt tới endpoint không được phép và xác minh bị chặn.
+- Intentionally inject an out-of-allowlist PII field.
+- Verify the request is dropped/rejected or the field is redacted prior to mirroring.
+- Make a telemetry source stale and confirm the gate does not PASS.
+- Trigger an egress attempt to an unauthorized endpoint and verify it is blocked.
 
-**Bước 6 – Retention và deletion**
+**Step 6 – Retention and Deletion**
 
-- Ghi thời điểm ingest và TTL.
-- Chạy deletion workflow trong sandbox.
-- Kiểm tra raw event, index, cache và export đã được xử lý.
-- Xác nhận audit metadata cần giữ vẫn còn theo policy.
+- Record ingestion timestamps and TTLs.
+- Run the deletion workflow in the sandbox.
+- Verify raw events, indexes, caches, and exports are cleaned up.
+- Confirm required audit metadata remains per policy.
 
-**Bước 7 – Đối chiếu**
+**Step 7 – Reconcile**
 
-- So sánh số request Stable, mirrored, filtered và Candidate processed.
-- Xác minh không có side effect hoặc dữ liệu thật.
-- Ghi DLP result, access audit và privacy gate.
-- Đưa ra kết luận PASS/FAIL/INCONCLUSIVE.
+- Compare Stable, mirrored, filtered, and Candidate-processed counts.
+- Confirm zero side effects or real data exposure.
+- Record DLP findings, access audits, and privacy gate results.
+- Issue a `PASS`/`FAIL`/`INCONCLUSIVE` determination.
 
-### Phiếu ghi nhận
+### Recording Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Details to Record |
 |---|---|
-| Experiment | ID, owner, mục đích, thời hạn |
-| Data inventory | Field, classification và lý do cần |
-| Filter | Header/body allowlist, redaction/tokenization |
-| Shadow | Sample rate, mirrored count, Candidate result |
-| Side effects | DB, queue, payment, email, webhook và egress |
-| Telemetry | Log, trace, baggage, metric labels |
+| Experiment | ID, owner, purpose, duration |
+| Data inventory | Fields, classification, and justification |
+| Filters | Header/body allowlists, redaction/tokenization |
+| Shadow | Sample rate, mirrored count, Candidate results |
+| Side effects | DB, queue, payment, email, webhook, and egress |
+| Telemetry | Logs, traces, baggage, metric labels |
 | Analytics | Destination, region, RBAC, encryption |
-| DLP | Rule, finding, severity và disposition |
-| Retention | TTL, deletion scope và downstream copies |
-| Access | Role, export, audit và approval |
-| Result | PASS / FAIL / INCONCLUSIVE và action item |
+| DLP | Rules, findings, severity, and disposition |
+| Retention | TTL, deletion scope, and downstream copies |
+| Access | Roles, exports, audit, and approvals |
+| Result | `PASS` / `FAIL` / `INCONCLUSIVE` and action items |
 
-## 23. Tiêu chí hoàn thành
+## 23. Completion Criteria
 
-Một shadow traffic/analytics pipeline đạt yêu cầu khi nhóm vận hành chứng minh được:
+A shadow traffic/analytics pipeline meets requirements when the operations team demonstrates:
 
-- Mục đích, owner, scope, thời hạn và destination của experiment đã được xác định.
-- Data flow và trust boundary từ gateway đến Candidate và analytics đã được lập bản đồ.
-- Field được phân loại; dữ liệu cá nhân chỉ được dùng khi có nhu cầu và phê duyệt phù hợp.
-- Request được allowlist/minimize trước khi nhân bản.
-- Authorization, cookie, token, secret và PII không cần thiết bị loại bỏ.
-- Redaction, masking, tokenization, pseudonymization và anonymization được phân biệt đúng.
-- Synthetic data được ưu tiên khi có thể.
-- Candidate được cô lập bằng identity, database, queue và network policy phù hợp.
-- Side effect production bị chặn; response Candidate không được gửi cho người dùng.
-- Log, trace, baggage, metric và analytics event không thu thập field ngoài policy.
-- Analytics destination có access control, encryption, residency và retention rõ ràng.
-- DLP/schema gate có thể chặn hoặc hold dữ liệu không hợp lệ.
-- Telemetry UNKNOWN/STALE không được coi là PASS.
-- Có quy trình incident, deletion và audit evidence.
-- Experiment kết thúc sẽ tắt mirror, thu hồi quyền và xử lý downstream copies.
+- Experiment purpose, owner, scope, duration, and destinations are defined.
+- Data flows and trust boundaries from gateway to Candidate and analytics are mapped.
+- Fields are classified; personal data is used only when justified and properly approved.
+- Requests are allowlisted/minimized before duplication.
+- `Authorization`, cookies, tokens, secrets, and unneeded PII are stripped.
+- Redaction, masking, tokenization, pseudonymization, and anonymization are applied accurately.
+- Synthetic data is prioritized whenever feasible.
+- The Candidate is isolated using appropriate identity, database, queue, and network policies.
+- Production side effects are blocked; Candidate responses are never sent to users.
+- Logs, traces, baggage, metrics, and analytics events do not capture out-of-policy fields.
+- Analytics destinations enforce clear access controls, encryption, residency, and retention.
+- DLP/schema gates can block or hold non-compliant data.
+- `UNKNOWN`/`STALE` telemetry is never treated as `PASS`.
+- Incident, deletion, and audit-evidence procedures exist.
+- Ending an experiment disables mirroring, revokes permissions, and handles downstream copies.
 
-Shadow traffic hữu ích để quan sát Candidate bằng workload gần thực tế, nhưng mỗi bản sao request tạo thêm một nơi có thể xử lý dữ liệu cá nhân. Khi nhóm giảm thiểu dữ liệu trước mirror, cô lập Candidate, loại side effect và chỉ export telemetry đã được duyệt, có thể kiểm tra release behavior mà không mở rộng không cần thiết phạm vi dữ liệu. Privacy control phải được kiểm chứng xuyên suốt gateway, application, collector và analytics backend, không chỉ ở dashboard cuối cùng.
+Shadow traffic is valuable for observing a Candidate under near-realistic workloads, yet every request copy creates another place where personal data can be processed. By minimizing data before mirroring, isolating the Candidate, eliminating side effects, and exporting only approved telemetry, teams can validate release behavior without unnecessarily expanding data scope. Privacy controls must be verified end-to-end across gateways, applications, collectors, and analytics backends—not solely on the final dashboard.

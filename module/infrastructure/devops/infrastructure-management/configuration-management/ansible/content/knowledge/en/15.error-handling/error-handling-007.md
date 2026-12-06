@@ -1,43 +1,43 @@
-# Quản lý mã trả về, stdout và stderr khi gọi lệnh
+# Managing Return Codes, stdout, and stderr When Running Commands
 
-## 1. Vì sao cần quản lý kết quả lệnh có chủ đích?
+## 1. Why manage command results intentionally?
 
-Trong playbook Ansible, đôi khi module chuyên dụng chưa đáp ứng thao tác cần làm, hoặc nhóm vận hành phải gọi một chương trình dòng lệnh do ứng dụng cung cấp. Khi đó, `ansible.builtin.command` hoặc `ansible.builtin.shell` thực thi chương trình trên máy đích và trả lại một đối tượng kết quả. Đối tượng này giúp Ansible biết lệnh chạy thành công hay thất bại, đã in nội dung gì và có cần đánh dấu task là thay đổi trạng thái hay không.
+In Ansible playbooks, sometimes no dedicated module covers the required operation, or operators must invoke an application-provided CLI tool. In these cases, `ansible.builtin.command` or `ansible.builtin.shell` executes the program on the target machine and returns a result object. This object tells Ansible whether the command succeeded or failed, what it printed, and whether the task should be marked as having changed state.
 
-Ba trường thường được dùng:
+Three commonly used fields:
 
-- **`rc` (return code):** mã thoát của tiến trình. Quy ước phổ biến là `0` thành công, giá trị khác `0` biểu thị lỗi theo hợp đồng của chương trình.
-- **`stdout`:** dữ liệu chương trình ghi ra luồng standard output.
-- **`stderr`:** dữ liệu chương trình ghi ra luồng standard error, thường dùng cho chẩn đoán, cảnh báo hoặc lỗi.
+- **`rc` (return code):** the process exit code. The common convention is `0` for success and non-zero for errors according to the program's contract.
+- **`stdout`:** data written by the program to standard output.
+- **`stderr`:** data written by the program to standard error, usually used for diagnostics, warnings, or errors.
 
-Không thể kết luận chỉ từ việc `stderr` có nội dung rằng lệnh thất bại; một chương trình có thể ghi warning ra stderr nhưng trả `rc=0`. Tương tự, stdout có dòng “OK” không đủ chứng minh thao tác thành công nếu `rc` khác 0 hoặc chương trình có quy ước kết quả riêng.
+You cannot conclude a command failed solely because `stderr` has content; a program may write warnings to stderr while returning `rc=0`. Likewise, `"OK"` in stdout does not prove success if `rc` is non-zero or the program follows its own result convention.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Thu thập và đọc `rc`, `stdout`, `stderr` bằng `register`.
-2. Phân biệt lỗi của tiến trình với quy tắc đánh giá task bằng `failed_when`.
-3. Điều khiển trạng thái `changed` bằng `changed_when` để tránh handler chạy sai.
-4. Chọn `command` hoặc `shell`, xử lý pipeline và mã thoát đúng.
-5. Xây dựng retry, timeout, kiểm tra output và log an toàn mà không làm lộ dữ liệu nhạy cảm.
+1. Capture and read `rc`, `stdout`, and `stderr` using `register`.
+2. Distinguish process errors from task evaluation rules using `failed_when`.
+3. Control the `changed` status using `changed_when` to prevent misfiring handlers.
+4. Choose between `command` and `shell`, and handle pipelines and exit codes accurately.
+5. Build retries, timeouts, output validation, and safe logging without exposing sensitive data.
 
-## 2. Vòng đời một lệnh trong Ansible
+## 2. Lifecycle of a command in Ansible
 
 ```mermaid
 flowchart TD
-    A["Task gọi command hoặc shell"]
-    B["Tiến trình chạy trên managed node"]
-    C["Ansible nhận rc, stdout, stderr"]
-    D["register lưu kết quả theo host"]
-    E["failed_when đánh giá task"]
-    F["changed_when đánh giá changed"]
-    G["Task tiếp tục hoặc host bị đánh dấu failed"]
-    H["notify handler nếu task báo changed"]
+    A["Task calls command or shell"]
+    B["Process runs on managed node"]
+    C["Ansible receives rc, stdout, stderr"]
+    D["register stores result per host"]
+    E["failed_when evaluates task"]
+    F["changed_when evaluates changed"]
+    G["Task continues or host marked failed"]
+    H["Notify handler if task reports changed"]
     A --> B --> C --> D --> E --> F
     F --> G
     F --> H
 ```
 
-Kết quả thường có dạng object tương tự:
+The result object typically resembles:
 
 ```yaml
 {
@@ -49,23 +49,23 @@ Kết quả thường có dạng object tương tự:
 }
 ```
 
-Đây là **minh họa cấu trúc**, không phải output cố định của mọi phiên bản/module. Các field bổ sung như `start`, `end`, `delta`, `stdout_lines`, `stderr_lines` hoặc `invocation` có thể xuất hiện tùy module. Hãy dùng tài liệu module và output thực tế thay vì giả định mọi chương trình trả cùng định dạng.
+This is a **structural illustration**, not fixed output across all versions/modules. Additional fields such as `start`, `end`, `delta`, `stdout_lines`, `stderr_lines`, or `invocation` may appear depending on the module. Rely on module documentation and actual output instead of assuming every program returns the exact same format.
 
-### 2.1. `rc` phản ánh hợp đồng của chương trình
+### 2.1. `rc` reflects the program's contract
 
-Quy ước mã thoát phổ biến:
+Common exit code conventions:
 
-| Giá trị | Cách hiểu thường gặp | Lưu ý |
+| Value | Common interpretation | Notes |
 | --- | --- | --- |
-| `0` | Thành công | Chương trình hoàn thành theo hợp đồng của nó; chưa chắc hệ thống đã đạt trạng thái nghiệp vụ mong muốn |
-| `1` | Lỗi tổng quát hoặc kết quả “không đúng” | Ý nghĩa tùy chương trình; một số công cụ dùng `1` để biểu thị “không tìm thấy” |
-| Giá trị khác `0` | Thường được xem là thất bại | Đọc exit-code contract của lệnh, không tự gán ý nghĩa chung cho từng số |
+| `0` | Success | Program completed per its contract; does not guarantee the system reached the desired business state |
+| `1` | General error or "false/not found" result | Meaning varies by tool; some tools use `1` to indicate "not found" |
+| Non-`0` | Usually treated as failure | Read the command's exit-code contract rather than assigning universal meaning to numbers |
 
-Ansible thường đánh dấu task `command`/`shell` là failed khi `rc` khác `0`. Nếu chương trình có quy ước riêng, chẳng hạn `1` nghĩa là “không có bản cập nhật”, cần viết điều kiện đánh giá dựa trên tài liệu chính thức của chương trình.
+Ansible normally marks `command`/`shell` tasks as failed when `rc` is non-zero. If a program uses a custom convention—such as `1` meaning "no updates available"—write evaluation conditions grounded in the program's official documentation.
 
-### 2.2. `stdout` và `stderr` là hai luồng riêng
+### 2.2. `stdout` and `stderr` are two separate streams
 
-Giả sử lệnh kiểm tra in kết quả ra stdout và warning ra stderr:
+Suppose a check command writes its result to stdout and a warning to stderr:
 
 ```text
 stdout: service-ready
@@ -73,26 +73,26 @@ stderr: warning: optional plugin is not installed
 rc:    0
 ```
 
-Task có thể thành công dù stderr không rỗng. Nếu cần kiểm tra một thông điệp cụ thể, hãy kiểm tra đúng luồng và nội dung đã được chuẩn hóa:
+The task can succeed even when stderr is non-empty. If you need to verify a specific message, inspect the right stream and standardized content:
 
 ```yaml
-- name: Kiểm tra dịch vụ đã sẵn sàng
+- name: Verify service is ready
   ansible.builtin.command: /usr/local/bin/check-service
   register: service_check
   changed_when: false
   failed_when: service_check.rc != 0 or 'service-ready' not in service_check.stdout
 ```
 
-Task này chỉ đọc trạng thái nên đặt `changed_when: false`. Điều kiện `failed_when` xác nhận cả mã thoát và nội dung cần có. Nếu chương trình có thể trả nhiều ngôn ngữ hoặc định dạng output thay đổi theo phiên bản, hãy ưu tiên output có cấu trúc (JSON/API) thay vì so khớp chuỗi tự do.
+This task only reads status, so it sets `changed_when: false`. The `failed_when` condition checks both the exit code and required content. If the program may localize messages or change output formats across versions, prefer structured output (JSON/API) over free-text matching.
 
-## 3. Chọn `command` hay `shell`?
+## 3. Choosing `command` or `shell`?
 
-### 3.1. Ưu tiên `command` khi không cần shell
+### 3.1. Prefer `command` when shell features are unnecessary
 
-`ansible.builtin.command` chạy chương trình trực tiếp, không thông qua shell. Dùng nó cho thao tác có executable và đối số rõ ràng:
+`ansible.builtin.command` runs the program directly without invoking a shell. Use it for operations with a clear executable and arguments:
 
 ```yaml
-- name: Đọc phiên bản ứng dụng
+- name: Read application version
   ansible.builtin.command:
     argv:
       - /usr/local/bin/example-app
@@ -101,40 +101,40 @@ Task này chỉ đọc trạng thái nên đặt `changed_when: false`. Điều 
   changed_when: false
 ```
 
-Dùng `argv` giúp tách executable và từng đối số, hạn chế lỗi quoting và shell injection. Nếu dùng dạng chuỗi `cmd`, module xử lý theo quy tắc tách đối số riêng; nó không mở rộng biến môi trường, pipe, redirect hay wildcard như một shell đầy đủ.
+Using `argv` separates the executable from each argument, reducing quoting bugs and shell injection risks. With the string `cmd` form, the module applies its own argument splitting; it does not expand environment variables, pipes, redirects, or wildcards like a full shell.
 
-Các trường hợp không cần shell:
+Cases not requiring a shell:
 
-- Chạy executable với tham số đã biết.
-- Đọc phiên bản, trạng thái hoặc danh sách.
-- Gọi script trực tiếp khi interpreter/shebang và đường dẫn đã rõ.
-- Muốn giảm bề mặt lỗi do quoting hoặc ký tự đặc biệt.
+- Running an executable with known parameters.
+- Reading versions, statuses, or lists.
+- Invoking a script directly when interpreter/shebang and path are clear.
+- Minimizing errors from quoting or special characters.
 
-### 3.2. Dùng `shell` khi thực sự cần tính năng shell
+### 3.2. Use `shell` only when shell features are truly needed
 
-`ansible.builtin.shell` chạy lệnh qua shell trên managed node (mặc định thường là `/bin/sh`). Dùng khi cần pipe, redirect, biến shell, compound command hoặc cú pháp shell:
+`ansible.builtin.shell` executes commands through a shell on the managed node (defaulting typically to `/bin/sh`). Use it when pipes, redirects, shell variables, compound commands, or shell syntax are required:
 
 ```yaml
-- name: Tìm số dòng lỗi trong log
+- name: Count error lines in log
   ansible.builtin.shell: "grep -i 'error' /var/log/example-app/app.log | wc -l"
   register: error_count
   changed_when: false
 ```
 
-Vì có shell, cần quan tâm quoting và dữ liệu không tin cậy. Không nối trực tiếp input do người dùng/API cung cấp vào một chuỗi lệnh. Nếu có thể, truyền đối số bằng `command.argv`; nếu buộc phải shell, validate/allowlist dữ liệu và quote theo đúng shell đang sử dụng.
+Because a shell is involved, pay attention to quoting and untrusted data. Never concatenate user- or API-supplied input directly into a command string. Whenever possible, pass arguments via `command.argv`; if shell is unavoidable, validate/allowlist inputs and quote appropriately for the target shell.
 
-### 3.3. Pipeline có thể che mã lỗi của lệnh đầu
+### 3.3. Pipelines can hide earlier command errors
 
-Với nhiều shell kiểu POSIX, mã thoát của pipeline mặc định thường là mã của **lệnh cuối cùng**. Ví dụ:
+In many POSIX-style shells, a pipeline's exit code defaults to the exit code of the **last command**. For example:
 
 ```bash
 grep "critical" /path/that/does/not/exist | wc -l
 ```
 
-`grep` có thể thất bại nhưng `wc` vẫn chạy và trả `rc=0`, khiến Ansible tưởng cả pipeline thành công. Khi dùng Bash, có thể bật `pipefail`:
+`grep` may fail while `wc` still runs and returns `rc=0`, leading Ansible to think the entire pipeline succeeded. When using Bash, enable `pipefail`:
 
 ```yaml
-- name: Tìm lỗi mà vẫn giữ mã lỗi từ pipeline
+- name: Search for errors while preserving pipeline exit codes
   ansible.builtin.shell: |
     set -o pipefail
     grep -i 'critical' /var/log/example-app/app.log | wc -l
@@ -144,19 +144,19 @@ grep "critical" /path/that/does/not/exist | wc -l
   changed_when: false
 ```
 
-`set -o pipefail` làm pipeline trả mã lỗi khác 0 nếu một lệnh trong pipeline thất bại (theo quy tắc Bash). Chỉ dùng khi `/bin/bash` có trên host và phù hợp với script; `/bin/sh` không nhất thiết hỗ trợ `pipefail`. Nếu `grep` trả `1` đơn giản vì không tìm thấy chuỗi, chương trình có thể coi đó là kết quả hợp lệ; khi ấy cần viết `failed_when` thể hiện rõ hợp đồng mong muốn.
+`set -o pipefail` makes the pipeline return a non-zero exit code if any command in the pipeline fails (per Bash rules). Use this only when `/bin/bash` exists on the host and fits the script; `/bin/sh` does not necessarily support `pipefail`. If `grep` returns `1` simply because no match was found, the program may consider that valid; in that case, write `failed_when` to reflect the desired contract.
 
-## 4. Lưu kết quả bằng `register`
+## 4. Saving results with `register`
 
-### 4.1. Đọc các field cơ bản
+### 4.1. Reading basic fields
 
 ```yaml
 ---
-- name: Thu thập thông tin bằng chương trình CLI
+- name: Collect information via CLI tool
   hosts: app
   gather_facts: false
   tasks:
-    - name: Lấy phiên bản ứng dụng
+    - name: Get application version
       ansible.builtin.command:
         argv:
           - /usr/local/bin/example-app
@@ -164,21 +164,21 @@ grep "critical" /path/that/does/not/exist | wc -l
       register: version_result
       changed_when: false
 
-    - name: Hiển thị kết quả đã kiểm tra
+    - name: Display verified result
       ansible.builtin.debug:
         msg:
           - "rc={{ version_result.rc }}"
           - "version={{ version_result.stdout | trim }}"
 ```
 
-`register` lưu kết quả trong biến gắn với **host hiện tại**. Khi chạy trên nhiều host, `version_result` của mỗi host có giá trị riêng. Trong play sau cùng lần chạy, có thể truy cập qua `hostvars` nếu host đã thực hiện task tạo biến và biến còn trong ngữ cảnh.
+`register` stores the result in a variable scoped to the **current host**. Across multiple hosts, each host gets its own `version_result`. In later plays of the same run, you can access it via `hostvars` if that host ran the task and the variable remains in context.
 
-### 4.2. Trường dạng dòng
+### 4.2. Line-oriented fields
 
-Ngoài chuỗi `stdout` và `stderr`, kết quả có thể cung cấp `stdout_lines` và `stderr_lines` để xử lý theo từng dòng:
+Besides `stdout` and `stderr` strings, results can provide `stdout_lines` and `stderr_lines` for line-by-line processing:
 
 ```yaml
-- name: Đọc danh sách feature đã bật
+- name: Read list of enabled features
   ansible.builtin.command:
     argv:
       - /usr/local/bin/example-app
@@ -187,37 +187,37 @@ Ngoài chuỗi `stdout` và `stderr`, kết quả có thể cung cấp `stdout_l
   register: feature_result
   changed_when: false
 
-- name: Kiểm tra feature payments có trong danh sách
+- name: Verify payments feature is listed
   ansible.builtin.assert:
     that:
       - "'payments' in feature_result.stdout_lines"
 ```
 
-`stdout_lines` thường tiện hơn khi kiểm tra từng mục. Tuy nhiên, nó chỉ chia văn bản thành các dòng; không biến output tùy ý thành cấu trúc dữ liệu đáng tin cậy. Nếu chương trình hỗ trợ JSON, ưu tiên yêu cầu JSON rồi parse và kiểm tra schema.
+`stdout_lines` is convenient for checking individual items. However, it merely splits text by lines; it does not turn arbitrary output into a reliable data structure. If the program supports JSON, prefer requesting JSON, parsing it, and validating its schema.
 
-### 4.3. `register` sau task skip hoặc failed
+### 4.3. `register` after skipped or failed tasks
 
-Một biến `register` không phải lúc nào cũng chứa các field mà task phía sau mong đợi. Nếu task bị skip do `when`, kết quả có thể mang trạng thái `skipped`; nếu command thất bại và play chưa dừng vì cấu hình đặc biệt, kết quả có thể chứa `failed`, `rc` và output lỗi. Trước khi đọc `stdout`, hãy kiểm tra biến và trạng thái:
+A `register` variable does not always hold the fields subsequent tasks expect. If the task was skipped due to `when`, the result may have a `skipped` status; if the command failed and the play did not halt due to special settings, the result may hold `failed`, `rc`, and error output. Before reading `stdout`, check that the variable and state are valid:
 
 ```yaml
-- name: Chỉ dùng kết quả khi task thực sự chạy
+- name: Use result only when task actually ran
   ansible.builtin.debug:
-    msg: "{{ check_result.stdout | default('chưa có output') }}"
+    msg: "{{ check_result.stdout | default('no output yet') }}"
   when:
     - check_result is defined
     - not (check_result.skipped | default(false))
 ```
 
-Không dùng `ignore_errors` chỉ để tránh play dừng mà không có kế hoạch xử lý trạng thái. Nếu tiếp tục sau lỗi là chủ đích, phải phân loại kết quả và xử lý lỗi rõ ràng ở task sau.
+Do not use `ignore_errors` merely to prevent a play from stopping without a plan to handle the state. If continuing after failure is intentional, classify the result and handle errors explicitly in subsequent tasks.
 
-## 5. Điều khiển thành công bằng `failed_when`
+## 5. Controlling success with `failed_when`
 
-### 5.1. Mã thoát khác 0 nhưng là kết quả nghiệp vụ hợp lệ
+### 5.1. Non-zero exit codes that represent valid business results
 
-Một số lệnh sử dụng mã thoát để biểu thị trạng thái thay vì lỗi. Chẳng hạn `grep` trả `0` khi tìm thấy, `1` khi không tìm thấy, và thường dùng mã khác cho lỗi thực thi. Nếu câu hỏi là “dòng cấu hình đã tồn tại chưa?”, `rc=1` có thể là kết quả hợp lệ:
+Some commands use exit codes to represent status rather than errors. For instance, `grep` returns `0` when found, `1` when not found, and typically another code for execution errors. If the question is "does the configuration line already exist?", `rc=1` can be a valid outcome:
 
 ```yaml
-- name: Kiểm tra khóa feature có trong file hay chưa
+- name: Check whether feature key exists in file
   ansible.builtin.command:
     argv:
       - grep
@@ -230,64 +230,64 @@ Một số lệnh sử dụng mã thoát để biểu thị trạng thái thay v
   failed_when: feature_line.rc not in [0, 1]
 ```
 
-Task được coi là failed nếu `rc` không thuộc `0` hoặc `1`. Sau đó có thể diễn giải:
+The task is treated as failed if `rc` is neither `0` nor `1`. You can then interpret it:
 
 ```yaml
-- name: Báo trạng thái feature
+- name: Report feature status
   ansible.builtin.debug:
-    msg: "{{ 'đã bật' if feature_line.rc == 0 else 'chưa bật' }}"
+    msg: "{{ 'enabled' if feature_line.rc == 0 else 'not enabled' }}"
 ```
 
-Ví dụ giả định file tồn tại, quyền đọc phù hợp, và grep chạy trên máy Linux. Nếu file không tồn tại, `grep` thường trả mã lỗi khác `1` (thường là `2`), nên task sẽ failed theo điều kiện. Cách phân loại này phải dựa trên exit-code contract của chương trình.
+This example assumes the file exists, read permissions are sufficient, and `grep` runs on a Linux machine. If the file does not exist, `grep` typically returns an error code other than `1` (usually `2`), causing the task to fail as defined. This classification must rely on the program's exit-code contract.
 
-### 5.2. Dùng danh sách điều kiện hay một biểu thức
+### 5.2. Using a condition list vs a single expression
 
-Các ví dụ sau khác nhau:
+The following two examples behave differently:
 
 ```yaml
-# Danh sách: các điều kiện thường được kết hợp theo AND
+# List: conditions are normally combined with AND
 failed_when:
   - result.rc != 0
   - "'fatal' in result.stderr"
 
-# Một biểu thức: chủ động dùng OR
+# Single expression: explicitly uses OR
 failed_when: result.rc != 0 or 'fatal' in result.stderr
 ```
 
-Ở dạng danh sách, Ansible yêu cầu **mọi điều kiện** trong danh sách đúng thì task mới bị đánh dấu failed (AND). Nếu muốn thất bại khi *một trong hai* điều kiện xuất hiện, viết một biểu thức có `or` như ví dụ thứ hai. Đây là lỗi cấu hình thường gặp: chuyển biểu thức `A or B` thành danh sách hai dòng có thể thay đổi logic thành `A and B`.
+With a list, Ansible requires **all conditions** in the list to be true to mark the task failed (AND). If you want failure when *either* condition is met, write a single expression with `or` as in the second example. This is a common misconfiguration: splitting an `A or B` expression into a two-line list silently changes its logic to `A and B`.
 
-### 5.3. Không bỏ qua lỗi thật
+### 5.3. Do not ignore real errors
 
-Ví dụ không nên viết:
+Avoid writing:
 
 ```yaml
-- name: Chạy migration
+- name: Run migration
   ansible.builtin.command: /usr/local/bin/app-migrate
   failed_when: false
 ```
 
-Task luôn được coi là không failed theo điều kiện tự đặt, kể cả khi migration trả mã lỗi. Nếu cần chấp nhận một mã cụ thể, hãy cho phép đúng trường hợp đó:
+The task will always be treated as non-failed by your custom condition, even if the migration returned an error code. If you need to accept one specific code, permit only that case:
 
 ```yaml
-- name: Chạy kiểm tra migration
+- name: Run migration check
   ansible.builtin.command: /usr/local/bin/app-migrate --check
   register: migration_check
   changed_when: false
   failed_when: migration_check.rc not in [0, 3]
 ```
 
-Trong ví dụ, `3` chỉ được cho phép nếu tài liệu chương trình định nghĩa rõ là “cần migration” hoặc trạng thái hợp lệ. Không tự chọn một mã bất kỳ để bỏ qua lỗi; nên ghi comment hoặc tài liệu hóa ý nghĩa mã đặc biệt.
+In this example, `3` is permitted only if the program documentation explicitly defines it as "migration needed" or a valid state. Never pick an arbitrary code to ignore errors; document the meaning of special codes via comments or docs.
 
-## 6. Điều khiển changed bằng `changed_when`
+## 6. Controlling changed with `changed_when`
 
-### 6.1. Vì sao command read-only cần `changed_when: false`?
+### 6.1. Why do read-only commands need `changed_when: false`?
 
-Ansible thường không thể biết một lệnh tùy ý có làm thay đổi hệ thống hay không. Module `command`/`shell` có thể báo `changed` theo mặc định khi được thực thi (ngoại lệ liên quan `creates`/`removes`), ngay cả khi lệnh chỉ đọc trạng thái. Điều đó ảnh hưởng recap và đặc biệt quan trọng nếu task có `notify` handler.
+Ansible generally cannot know whether an arbitrary command modified the system. `command`/`shell` modules typically report `changed` by default when executed (aside from `creates`/`removes` exceptions), even if the command only reads state. This skews the recap and is especially critical if the task notifies handlers.
 
-Ví dụ kiểm tra trạng thái:
+Example checking status:
 
 ```yaml
-- name: Đọc trạng thái dịch vụ
+- name: Read service status
   ansible.builtin.command:
     argv:
       - systemctl
@@ -298,14 +298,14 @@ Ví dụ kiểm tra trạng thái:
   failed_when: service_state.rc != 0
 ```
 
-Task này chỉ đọc trạng thái; không reload/restart dịch vụ. Đặt `changed_when: false` ngăn task báo thay đổi giả và không kích hoạt handler do trạng thái “changed”.
+This task only reads status; it does not reload or restart the service. Setting `changed_when: false` prevents false changed reports and stops accidental handler notifications.
 
-### 6.2. Đánh dấu changed theo kết quả nghiệp vụ
+### 6.2. Marking changed based on business outcome
 
-Nếu lệnh thật sự thay đổi trạng thái nhưng chương trình không có module Ansible riêng, hãy định nghĩa điều kiện dựa trên output đã kiểm chứng:
+If a command genuinely modifies state and no dedicated Ansible module exists, define a condition grounded in verified output:
 
 ```yaml
-- name: Đồng bộ cấu hình từ công cụ ứng dụng
+- name: Sync configuration via application tool
   ansible.builtin.command:
     argv:
       - /usr/local/bin/example-app
@@ -316,30 +316,30 @@ Nếu lệnh thật sự thay đổi trạng thái nhưng chương trình không
   notify: Restart example app
 ```
 
-Ví dụ giả định CLI trả chính xác thông điệp `configuration updated` khi thực hiện thay đổi và không trả thông điệp này khi đã đồng bộ. Hợp đồng output cần ổn định; nếu phiên bản khác dùng ngôn ngữ/format khác, điều kiện phải cập nhật. Nếu chương trình không cung cấp output đáng tin để xác định thay đổi, không nên tự suy đoán; hãy dùng module chuyên dụng hoặc kiểm tra trạng thái trước/sau.
+This example assumes the CLI returns the exact message `configuration updated` when applying changes and omits it when already in sync. The output contract must be stable; if newer versions change wording or format, update the condition. If the tool provides no reliable output to indicate changes, do not guess; use a dedicated module or check state before and after.
 
-### 6.3. `creates` và `removes`
+### 6.3. `creates` and `removes`
 
-`command` có thể bỏ qua lệnh khi một đường dẫn đã tồn tại hoặc không tồn tại:
+`command` can skip execution when a path exists or does not exist:
 
 ```yaml
-- name: Chỉ chạy script cài đặt nếu marker chưa tồn tại
+- name: Run installer script only if marker does not exist yet
   ansible.builtin.command:
     argv:
       - /usr/local/bin/install-example
     creates: /var/lib/example-app/installed.marker
 ```
 
-`creates` khiến Ansible bỏ qua lệnh nếu file đã tồn tại; `removes` làm điều ngược lại, chỉ chạy khi file được chỉ định tồn tại. Cách này hữu ích cho lệnh cài đặt một lần, nhưng chỉ là **điều kiện file**, không phải kiểm tra đầy đủ trạng thái ứng dụng. File marker có thể tồn tại dù cài đặt bị hỏng hoặc đã đổi phiên bản. Với quản lý package/service, hãy ưu tiên module idempotent như `package`, `service` hoặc module của ứng dụng.
+`creates` causes Ansible to skip the command if the file exists; `removes` does the opposite, running only when the specified file exists. This helps for one-time setup commands, yet it is purely a **file check**, not full application state verification. A marker file might exist even if installation broke or versions changed. For package/service management, prefer idempotent modules like `package`, `service`, or application-specific modules.
 
-## 7. Retry, until, delay và timeout
+## 7. Retry, until, delay, and timeout
 
-### 7.1. Chờ một dịch vụ sẵn sàng
+### 7.1. Waiting for a service to become ready
 
-Một lệnh kiểm tra có thể chưa thành công ngay sau khi service restart. Dùng `retries`, `delay` và `until` để thử lại:
+A check command might not succeed immediately after a service restart. Use `retries`, `delay`, and `until` to retry:
 
 ```yaml
-- name: Chờ ứng dụng phản hồi health check
+- name: Wait for application health check response
   ansible.builtin.command:
     argv:
       - /usr/local/bin/check-example-app
@@ -352,16 +352,16 @@ Một lệnh kiểm tra có thể chưa thành công ngay sau khi service restar
   until: readiness.rc == 0 and 'ready' in readiness.stdout
 ```
 
-Ansible chạy lại task cho tới khi điều kiện `until` đúng hoặc hết số lần thử. `retries: 10` với `delay: 3` có nghĩa có tối đa số lần thử theo cấu hình và khoảng nghỉ giữa các lần; thời gian thực tế còn phụ thuộc thời lượng mỗi lệnh, kết nối và cách Ansible áp dụng lần thử. Hãy chọn tổng thời gian chờ phù hợp với SLA khởi động của ứng dụng.
+Ansible retries the task until the `until` condition evaluates to true or attempts are exhausted. `retries: 10` with `delay: 3` configures maximum retry attempts and the wait interval between them; actual duration also depends on command runtime, connection overhead, and how Ansible counts attempts. Choose a total wait budget aligned with the application's startup SLA.
 
-`until` là điều kiện dừng retry; `failed_when` là quy tắc đánh dấu task failed. Nếu điều kiện until cuối cùng không bao giờ đúng, task sẽ thất bại sau khi hết retries. Không đặt retry cho thao tác không an toàn hoặc không idempotent như charge payment, tạo user không kiểm soát hoặc migration không hỗ trợ chạy lại.
+`until` is the retry stop condition; `failed_when` is the rule marking a task failed. If `until` never becomes true, the task fails once retries are exhausted. Never configure retries on unsafe or non-idempotent operations such as charging payments, creating users uncontrollably, or non-repeatable migrations.
 
-### 7.2. Timeout cho tiến trình
+### 7.2. Process timeouts
 
-Có thể giới hạn thời gian chạy của lệnh bằng tham số `timeout` của module command/shell ở các phiên bản hỗ trợ. Ví dụ:
+You can bound command runtime using the `timeout` parameter on `command`/`shell` in supported versions. Example:
 
 ```yaml
-- name: Giới hạn thời gian kiểm tra endpoint nội bộ
+- name: Limit local endpoint check duration
   ansible.builtin.command:
     argv:
       - /usr/local/bin/check-example-app
@@ -370,16 +370,16 @@ Có thể giới hạn thời gian chạy của lệnh bằng tham số `timeout
   changed_when: false
 ```
 
-Kiểm tra tài liệu module của phiên bản đang sử dụng để xác nhận tham số có sẵn và cách nó xử lý tiến trình con. Timeout ở module không thay thế timeout của connection, API client hoặc chính ứng dụng.
+Check module documentation for your installed version to confirm parameter availability and child-process handling. Module-level timeout does not replace connection timeouts, API client timeouts, or application timeouts.
 
-## 8. Chọn cấu trúc dữ liệu và xử lý output đáng tin
+## 8. Choosing structured data and reliable output handling
 
-### 8.1. Ưu tiên output có cấu trúc
+### 8.1. Prefer structured output
 
-Nếu CLI hỗ trợ JSON:
+If the CLI supports JSON:
 
 ```yaml
-- name: Lấy trạng thái dạng JSON
+- name: Fetch status in JSON format
   ansible.builtin.command:
     argv:
       - /usr/local/bin/example-app
@@ -390,61 +390,61 @@ Nếu CLI hỗ trợ JSON:
   changed_when: false
   failed_when: status_result.rc != 0
 
-- name: Parse JSON và xác minh cấu trúc
+- name: Parse JSON and verify structure
   ansible.builtin.set_fact:
     app_status: "{{ status_result.stdout | from_json }}"
 
-- name: Kiểm tra trạng thái ứng dụng
+- name: Check application status
   ansible.builtin.assert:
     that:
       - app_status.state is defined
       - app_status.state == 'ready'
 ```
 
-`from_json` parse chuỗi thành cấu trúc dữ liệu. Nếu stdout không phải JSON hợp lệ, việc parse sẽ lỗi; do đó chỉ dùng khi chương trình đảm bảo định dạng. Với dữ liệu không tin cậy, cần kiểm tra schema, kiểu, kích thước và giá trị hợp lệ trước khi sử dụng làm đầu vào thay đổi hạ tầng.
+`from_json` parses a string into a data structure. If stdout is not valid JSON, parsing fails; use this only when the program guarantees the format. For untrusted data, validate schema, types, sizes, and allowed values before feeding it into infrastructure-modifying tasks.
 
-### 8.2. Không parse output bằng cách cắt chuỗi thiếu kiểm soát
+### 8.2. Do not parse output via brittle text slicing
 
-Tránh phụ thuộc vào vị trí cột/field của output dành cho con người, ví dụ `awk '{print $3}'` trên một lệnh có format thay đổi theo locale hoặc version. Ưu tiên:
+Avoid depending on column/field positions in human-oriented output, such as `awk '{print $3}'` on a command whose formatting changes with locale or version. Prefer:
 
-- CLI/API có `--json` hoặc định dạng máy đọc được.
-- Module Ansible chuyên dụng trả mapping/list có schema rõ.
-- Validate kết quả với `assert`, kiểm tra key, type và miền giá trị.
-- Nếu chỉ có text, dùng regex hẹp theo hợp đồng đã xác nhận và kiểm tra trường hợp thiếu/trùng.
+- CLIs/APIs offering `--json` or machine-readable output.
+- Dedicated Ansible modules returning mappings/lists with clear schemas.
+- Validating results with `assert` for keys, types, and value ranges.
+- If only plain text is available, use narrow regexes matching a documented contract and handle missing/duplicate matches.
 
-### 8.3. Chuẩn hóa dòng và khoảng trắng
+### 8.3. Normalizing lines and whitespace
 
-`stdout` là chuỗi; khi so sánh giá trị một dòng, thường dùng `trim`:
+`stdout` is a string; when comparing single-line values, `trim` is commonly used:
 
 ```yaml
-- name: Đọc mode của ứng dụng
+- name: Read application mode
   ansible.builtin.command: /usr/local/bin/example-app --mode
   register: mode_result
   changed_when: false
 
-- name: Kiểm tra mode
+- name: Check mode
   ansible.builtin.assert:
     that:
       - mode_result.stdout | trim == 'production'
 ```
 
-Chỉ dùng `trim` khi khoảng trắng đầu/cuối không có ý nghĩa trong hợp đồng output. Với output nhiều dòng hoặc định dạng có khoảng trắng quan trọng, giữ nguyên và xử lý theo cấu trúc phù hợp.
+Use `trim` only when leading/trailing whitespace carries no meaning in the output contract. For multi-line output or formats where whitespace is significant, preserve it and process using appropriate structure.
 
-## 9. Bảo mật stdout, stderr và log
+## 9. Securing stdout, stderr, and logs
 
-stdout/stderr có thể chứa đường dẫn nội bộ, username, token, câu lệnh đầy đủ hoặc dữ liệu do người dùng cung cấp. Không nên đưa toàn bộ object `register` vào debug hoặc ticket mà chưa kiểm tra:
+`stdout`/`stderr` may expose internal paths, usernames, tokens, full command lines, or user-supplied data. Do not pass entire `register` objects to `debug` or tickets without inspection:
 
 ```yaml
-# Tránh trên môi trường thật nếu lệnh có thể trả secrets:
-- name: Không debug toàn bộ kết quả
+# Avoid in real environments if the command might return secrets:
+- name: Do not debug entire result
   ansible.builtin.debug:
     var: command_result
 ```
 
-Với task xử lý bí mật, dùng `no_log: true`:
+For tasks handling secrets, use `no_log: true`:
 
 ```yaml
-- name: Đăng nhập CLI bằng credential được cấp an toàn
+- name: Authenticate CLI using securely provided credential
   ansible.builtin.command:
     argv:
       - /usr/local/bin/example-app
@@ -457,28 +457,28 @@ Với task xử lý bí mật, dùng `no_log: true`:
   failed_when: auth_result.rc != 0
 ```
 
-Ví dụ minh họa cách che output task, nhưng truyền token qua đối số dòng lệnh vẫn có thể làm token xuất hiện trong process list hoặc audit của hệ điều hành. Ưu tiên cơ chế credential file có permission hạn chế, file descriptor, environment/credential provider được hỗ trợ, hoặc module/API chuyên dụng không lộ secret trong argv. `no_log` giảm việc Ansible hiển thị dữ liệu; nó **không mã hóa dữ liệu tại nguồn, không xóa secrets khỏi process list và không bảo vệ mọi hệ thống log bên ngoài**.
+This example demonstrates masking task output, yet passing tokens via command-line arguments can still expose them in OS process lists or audit logs. Prefer restricted-permission credential files, file descriptors, supported environment/credential providers, or dedicated modules/APIs that do not leak secrets in `argv`. `no_log` reduces what Ansible prints; it **does not encrypt data at the source, remove secrets from process lists, or protect all external logging systems**.
 
-Nếu cần chẩn đoán task có `no_log`, không nên tắt che log trên production chỉ để xem output. Dùng môi trường lab với dữ liệu giả, hoặc chỉnh lệnh để trả về thông tin đã lọc không chứa bí mật.
+If you must troubleshoot a task with `no_log`, never disable log masking in production just to inspect output. Use a lab environment with dummy data, or update the command to emit sanitized output free of secrets.
 
-## 10. Playbook thực hành: phân loại thành công, chưa có và lỗi thật
+## 10. Practice playbook: classifying enabled, disabled, and actual errors
 
-Ví dụ giả định chương trình `/usr/local/bin/example-app` cung cấp lệnh `feature-status` với hợp đồng:
+Assume a hypothetical program `/usr/local/bin/example-app` provides a `feature-status` subcommand with the contract:
 
-- `rc=0`: feature đã bật.
-- `rc=1`: feature chưa bật.
-- `rc≥2`: lỗi thực thi hoặc lỗi hệ thống.
+- `rc=0`: feature is enabled.
+- `rc=1`: feature is not enabled.
+- `rc≥2`: execution or system error.
 
-Đây là **hợp đồng giả định để học cách xử lý**, không phải quy ước chung của Ansible hay của mọi CLI.
+This is a **hypothetical contract for learning error handling**, not a universal convention of Ansible or all CLIs.
 
 ```yaml
 ---
-- name: Kiểm tra feature và báo cáo kết quả
+- name: Check feature and report status
   hosts: app
   gather_facts: false
   become: false
   tasks:
-    - name: Đọc trạng thái feature payments
+    - name: Read payments feature status
       ansible.builtin.command:
         argv:
           - /usr/local/bin/example-app
@@ -488,7 +488,7 @@ Ví dụ giả định chương trình `/usr/local/bin/example-app` cung cấp l
       changed_when: false
       failed_when: feature_status.rc not in [0, 1]
 
-    - name: Hiển thị kết quả theo host
+    - name: Display result per host
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
@@ -498,7 +498,7 @@ Ví dụ giả định chương trình `/usr/local/bin/example-app` cung cấp l
             else 'payments not enabled'
           }}
 
-    - name: Kích hoạt feature nếu chưa bật
+    - name: Enable feature if not yet enabled
       ansible.builtin.command:
         argv:
           - /usr/local/bin/example-app
@@ -509,7 +509,7 @@ Ví dụ giả định chương trình `/usr/local/bin/example-app` cung cấp l
       changed_when: enable_result.rc == 0
       failed_when: enable_result.rc != 0
 
-    - name: Xác minh lại feature sau khi kích hoạt
+    - name: Re-verify feature after enabling
       ansible.builtin.command:
         argv:
           - /usr/local/bin/example-app
@@ -520,47 +520,47 @@ Ví dụ giả định chương trình `/usr/local/bin/example-app` cung cấp l
       failed_when: verify_status.rc != 0
 ```
 
-Trình tự: task đầu phân loại ba trường hợp; nếu feature chưa bật (`rc=1`), task thứ hai mới chạy. Task cuối đọc trạng thái lại và chỉ thành công khi chương trình trả `rc=0`. Trong ví dụ này `changed_when` của lệnh kích hoạt dựa trên thành công, nhưng chỉ đúng nếu chương trình bảo đảm lệnh đó thay đổi trạng thái khi được gọi. Nếu lệnh trả `rc=0` cả khi feature vốn đã bật, cần xác định trạng thái trước/sau hoặc dùng module chuyên dụng để báo changed chính xác.
+Sequence: the first task classifies three cases; if the feature is disabled (`rc=1`), the enabling task runs. The final task re-checks status and succeeds only when the program returns `rc=0`. In this example, `changed_when` on the enable command relies on success, which is accurate only if the program guarantees state changed when called. If the command returns `rc=0` even when the feature was already enabled, inspect before/after state or use a dedicated module to report `changed` accurately.
 
-Trong triển khai thật, việc task thứ hai chỉ chạy khi trạng thái ban đầu là `1`; nếu có tiến trình khác thay đổi feature giữa lúc kiểm tra và kích hoạt, CLI phải tự xử lý cạnh tranh an toàn. Nếu không, hãy dùng API có cơ chế compare-and-set hoặc transaction.
+In real deployments, the enabling task runs only if initial state was `1`; if another process alters the feature between checking and enabling, the CLI must handle concurrency safely. Otherwise, use an API with compare-and-set or transactional guarantees.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common issues and resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Task failed dù chương trình in “not found” | Chương trình dùng `rc=1` cho trạng thái không tìm thấy | Đọc hợp đồng exit code, viết `failed_when` cho phép đúng mã đó |
-| Task thành công nhưng thao tác không đúng | Chỉ kiểm tra `rc=0` mà không kiểm tra nội dung/kết quả nghiệp vụ | Kiểm tra stdout có cấu trúc hoặc truy vấn trạng thái sau thao tác |
-| Có stderr nhưng task vẫn thành công | Chương trình ghi warning ra stderr và trả `rc=0` | Phân loại theo rc và nội dung được tài liệu hóa, không coi stderr khác rỗng là lỗi tự động |
-| Pipeline báo thành công dù lệnh đầu lỗi | Shell trả mã thoát của lệnh cuối | Dùng Bash `set -o pipefail` hoặc tránh pipeline |
-| Handler chạy sau lệnh chỉ đọc | `command`/`shell` báo changed mặc định | Đặt `changed_when: false` |
-| Handler không chạy dù thao tác có đổi | `changed_when` sai hoặc task không gửi `notify` | Xác định điều kiện changed theo hợp đồng output, kiểm tra tên handler |
-| Task sau lỗi vì `stdout` undefined | Task trước bị skip hoặc biến register chưa được tạo | Kiểm tra `is defined` và trạng thái skipped/failed |
-| Lệnh chạy chậm vô hạn | Không giới hạn runtime hoặc lệnh chờ tài nguyên | Dùng timeout phù hợp, kiểm tra timeout của connection/ứng dụng |
-| Retry tạo dữ liệu trùng | Thao tác không idempotent nhưng bị thực thi nhiều lần | Thiết kế idempotency key, kiểm tra trạng thái trước hoặc dùng module phù hợp |
-| Log làm lộ token | Debug/register hoặc command output hiển thị dữ liệu nhạy cảm | `no_log: true`, lọc output, bảo vệ log và không truyền secret qua argv nếu có lựa chọn tốt hơn |
-| Output thay đổi sau nâng cấp CLI | Điều kiện grep/regex phụ thuộc format người đọc | Dùng JSON/API và test contract theo phiên bản |
+| Task failed even though program printed "not found" | Program uses `rc=1` for not-found status | Read exit-code contract and allow that code in `failed_when` |
+| Task succeeded yet operation was wrong | Only checked `rc=0` without verifying business output | Check structured stdout or query post-action state |
+| stderr present yet task succeeded | Program wrote warnings to stderr and returned `rc=0` | Classify by rc and documented output; do not treat non-empty stderr as automatic error |
+| Pipeline reports success though earlier command failed | Shell returns exit code of last command | Use Bash `set -o pipefail` or avoid pipelines |
+| Handler ran after read-only command | `command`/`shell` reports changed by default | Set `changed_when: false` |
+| Handler skipped despite operation making changes | Wrong `changed_when` or task missing `notify` | Define changed condition per output contract and check handler name |
+| Later task failed with `stdout` undefined | Earlier task skipped or register variable missing | Check `is defined` and skipped/failed status |
+| Command hangs indefinitely | No runtime bound or waiting on resource | Set appropriate timeout and check connection/app timeouts |
+| Retry created duplicate data | Non-idempotent operation executed repeatedly | Design idempotency keys, pre-check state, or use proper module |
+| Logs leaked token | Debug/register or command output exposed sensitive data | Use `no_log: true`, sanitize output, protect logs, avoid secrets in argv |
+| Output broke after CLI upgrade | grep/regex depended on human-readable format | Use JSON/API and test contracts per version |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Câu 1.** Một lệnh trả `rc=0`, `stdout="ready"` và `stderr="warning: cache unavailable"`. Có thể kết luận task failed không? Cần thêm thông tin nào?
+**Question 1.** A command returns `rc=0`, `stdout="ready"`, and `stderr="warning: cache unavailable"`. Can you conclude the task failed? What additional info is needed?
 
-**Câu 2.** Vì sao `command` phù hợp hơn `shell` khi chạy `/usr/bin/example --name app01` với tham số đã tách rõ?
+**Question 2.** Why is `command` better than `shell` when running `/usr/bin/example --name app01` with clearly separated parameters?
 
-**Câu 3.** Với pipeline `grep error app.log | wc -l`, vì sao `rc=0` chưa chứng minh grep thành công? Viết cách dùng Bash `pipefail`.
+**Question 3.** In the pipeline `grep error app.log | wc -l`, why does `rc=0` not prove `grep` succeeded? Write how to use Bash `pipefail`.
 
-**Câu 4.** Một task chỉ đọc trạng thái service nhưng recap cho thấy `changed`. Cần dùng điều kiện nào và vì sao?
+**Question 4.** A task only reads service status, yet the recap shows `changed`. Which condition is needed and why?
 
-**Câu 5.** `failed_when` là một danh sách gồm `result.rc != 0` và `'fatal' in result.stderr`. Điều kiện logic có ý nghĩa gì? Muốn failed nếu một trong hai điều kiện đúng thì viết thế nào?
+**Question 5.** `failed_when` is a list containing `result.rc != 0` and `'fatal' in result.stderr`. What does this logical condition mean? How should it be written if either condition should trigger failure?
 
-**Câu 6.** Chương trình dùng `rc=1` để chỉ trạng thái “feature chưa bật”, còn `rc=2` là lỗi. Hãy viết `failed_when` để chỉ mã `0` và `1` được chấp nhận.
+**Question 6.** A program uses `rc=1` to mean "feature not enabled" and `rc=2` for errors. Write `failed_when` so only codes `0` and `1` are accepted.
 
-**Câu 7.** Vì sao `no_log: true` không làm cho việc truyền token qua command-line arguments trở nên an toàn tuyệt đối?
+**Question 7.** Why doesn't `no_log: true` make passing tokens via command-line arguments completely safe?
 
-**Câu 8.** Một lệnh tạo tài nguyên bị đặt `retries: 5` nhưng không có cơ chế idempotency. Điều gì có thể xảy ra khi request đầu đã thành công ở phía server nhưng kết nối trả kết quả lỗi?
+**Question 8.** A resource-creation command has `retries: 5` without idempotency mechanisms. What can happen if the first request succeeds on the server yet the connection drops before returning?
 
-**Gợi ý đáp án:** (1) Không đủ căn cứ; rc=0 thường là thành công, stderr có thể là warning; kiểm tra hợp đồng ứng dụng và trạng thái nghiệp vụ. (2) command chạy trực tiếp, không cần shell nên giảm rủi ro quoting/injection. (3) Lệnh wc có thể trả 0 dù grep lỗi; dùng `ansible.builtin.shell` với `executable: /bin/bash` và `set -o pipefail`. (4) `changed_when: false` vì task chỉ đọc, tránh recap changed giả và notify handler ngoài ý muốn. (5) Danh sách kết hợp AND; dùng một biểu thức `result.rc != 0 or 'fatal' in result.stderr` nếu muốn OR. (6) `failed_when: result.rc not in [0, 1]`. (7) Token vẫn có thể xuất hiện trong process list/audit hoặc log hệ điều hành; no_log chỉ che output Ansible ở phạm vi task. (8) Retry có thể tạo tài nguyên trùng; cần idempotency key hoặc kiểm tra trạng thái trước/sau.
+**Suggested answers:** (1) Insufficient grounds; `rc=0` usually means success, `stderr` may be a warning; check the application contract and business state. (2) `command` executes directly without a shell, reducing quoting/injection risks. (3) `wc` can return 0 even if `grep` fails; use `ansible.builtin.shell` with `executable: /bin/bash` and `set -o pipefail`. (4) `changed_when: false` because the task is read-only, avoiding false changed recaps and unintended handler notifications. (5) A list combines with AND; use a single expression `result.rc != 0 or 'fatal' in result.stderr` for OR. (6) `failed_when: result.rc not in [0, 1]`. (7) Tokens can still appear in process lists/audits or OS logs; `no_log` only masks Ansible task output. (8) Retries can create duplicate resources; use an idempotency key or before/after state checks.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — ansible.builtin.command module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html)
 - [Ansible — ansible.builtin.shell module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/shell_module.html)

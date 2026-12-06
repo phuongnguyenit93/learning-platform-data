@@ -1,23 +1,23 @@
-# Chọn, đổi tên và loại bỏ thuộc tính theo hợp đồng
+# Selecting, Renaming, and Dropping Attributes by Contract
 
-> **Chương:** Biến đổi dữ liệu  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Data Transformation  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while managing state, time windows, backpressure, errors, and verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chọn thuộc tính (projection/select)**, **đổi tên (rename/alias)** và **loại bỏ (drop)** trong pipeline xử lý dữ liệu.
-2. Xác định tập trường đầu ra từ **hợp đồng dữ liệu**, gồm khóa định danh, kiểu, đơn vị, ngữ nghĩa, nullability, thời gian, phiên bản và yêu cầu của consumer.
-3. Phân biệt **đổi tên đơn thuần** với **chuyển đổi ngữ nghĩa/kiểu/đơn vị**; tránh đặt tên mới khiến dữ liệu được hiểu sai.
-4. Áp dụng quy tắc xử lý khi trường **bị thiếu, null, không hợp lệ, trùng tên hoặc thay đổi theo schema version**.
-5. Dùng Java 17 và Stream API thực hiện projection theo allowlist, rename có kiểm tra, và drop trường không thuộc hợp đồng.
-6. Giải thích ảnh hưởng của projection tới **join, group-by, cửa sổ thời gian, deduplication, khả năng phát lại, lineage, quyền riêng tư và hiệu năng** trong batch/streaming.
-7. Kiểm thử việc chuyển schema bằng bất biến, trường hợp bất thường và đối soát trước/sau biến đổi.
+1. Distinguish **selecting attributes (projection/select)**, **renaming (rename/alias)**, and **dropping (drop)** in a data pipeline.
+2. Determine output fields from a **data contract**, covering identifier keys, types, units, semantics, nullability, timestamps, versions, and consumer requirements.
+3. Distinguish **pure renaming** from **semantic/type/unit conversion**; avoid choosing new names that cause data to be misinterpreted.
+4. Apply rules for handling **missing, null, invalid, colliding, or version-evolving fields**.
+5. Use Java 17 and the Stream API to perform allowlist-based projection, validated renaming, and dropping of non-contract fields.
+6. Explain how projection affects **joins, group-bys, time windows, deduplication, replayability, lineage, privacy, and performance** in batch and streaming.
+7. Test schema transformations using invariants, edge cases, and before/after reconciliation.
 
-## 2. Bài toán: một sự kiện nguồn có nhiều trường hơn nhu cầu xử lý
+## 2. Problem Statement: A Source Event Has More Fields Than Needed
 
-Giả sử hệ thống thu tiền phát sự kiện thanh toán thành công dưới dạng JSON:
+Suppose a payment system emits a successful capture event in JSON:
 
 ~~~json
 {
@@ -33,7 +33,7 @@ Giả sử hệ thống thu tiền phát sự kiện thanh toán thành công d�
 }
 ~~~
 
-Yêu cầu của pipeline: **tổng hợp số tiền đã thu theo tài khoản và phút phát sinh giao dịch**, đồng thời có thể nhận diện sự kiện được gửi lại. Tầng xử lý kế tiếp cần một cấu trúc ổn định:
+Pipeline requirement: **aggregate captured amounts by account and transaction minute**, while remaining able to recognize replayed events. The downstream stage expects a stable structure:
 
 ~~~json
 {
@@ -46,40 +46,40 @@ Yêu cầu của pipeline: **tổng hợp số tiền đã thu theo tài khoản
 }
 ~~~
 
-Các trường nguồn không cần ở cấu trúc kết quả:
+Source fields omitted from the target structure:
 
-- `retry_attempt` thuộc metadata vận chuyển, có thể được ingestion thống kê trước khi tạo dữ liệu chuẩn.
-- `debug_token` thuộc thông tin nội bộ, phải được kiểm soát quyền truy cập ở nguồn và **không được chuyển tới dữ liệu phân tích**.
-- `event_type` đã được kiểm tra bằng bộ lọc chỉ chấp nhận `PAYMENT_CAPTURED`. Loại khỏi cấu trúc đích chỉ hợp lệ khi hợp đồng của đích **bảo đảm mọi bản ghi đều mang cùng loại sự kiện**.
+- `retry_attempt` is transport metadata; ingestion may record metrics on it before producing canonical data.
+- `debug_token` is internal data that must have access control at the source and **must never cross into analytics outputs**.
+- `event_type` was already checked by a filter accepting only `PAYMENT_CAPTURED`. Dropping it from the target structure is valid only when the target contract **guarantees all records share that same event type**.
 
-Ngược lại, không được loại `event_id` nếu tầng sau phải chống trùng khi replay; không được loại `occurred_at` nếu cần nhóm theo **event time**. Không thể suy ra trường nào “thừa” chỉ từ việc một truy vấn hiện tại chưa dùng đến nó.
+Conversely, never drop `event_id` if downstream needs it for replay deduplication, and never drop `occurred_at` if grouping by **event time**. Never label a field "redundant" merely because one current query does not read it.
 
-**Chú ý ngữ nghĩa:** `captured_amount_vnd` là “số tiền đã thu”, không đồng nghĩa với giá trị đơn đặt, số tiền đã đối soát, tiền sau hoàn hay doanh thu kế toán. Đổi tên thành `amountVnd` chỉ chấp nhận được vì **hợp đồng đầu ra quy định đó là số tiền đã thu** và tiền tệ luôn là VND. Nếu có đa tiền tệ, phải bổ sung quy tắc chuyển đổi hoặc giữ đơn vị nguồn; không thể chỉ đổi tên là đã chuyển đổi tiền tệ.
+**Semantic caution:** `captured_amount_vnd` means "captured amount," not order value, settled amount, post-refund amount, or accounting revenue. Renaming it to `amountVnd` is acceptable only because **the output contract defines it as the captured amount** and currency is always VND. With multiple currencies, add conversion rules or retain source units; renaming alone never converts currencies.
 
-## 3. Ba phép biến đổi cơ bản
+## 3. Three Fundamental Operations
 
-### 3.1. Chọn trường (projection)
+### 3.1. Selecting Fields (Projection)
 
-Projection lấy một tập thuộc tính từ bản ghi đầu vào để tạo cấu trúc mong muốn:
+Projection picks a subset of attributes from the input record to build the desired structure:
 
 ~~~text
-Nguồn:  {event_id, event_type, account_ref, occurred_at,
+Source: {event_id, event_type, account_ref, occurred_at,
          captured_amount_vnd, currency, schema_version,
          retry_attempt, debug_token}
 
-Chọn:   {event_id, account_ref, occurred_at,
+Select: {event_id, account_ref, occurred_at,
          captured_amount_vnd, currency, schema_version}
 ~~~
 
-Trong đại số quan hệ, có thể ký hiệu projection là \(\pi_{\text{các cột được chọn}}(R)\). Trong Java, phép này thường tương ứng với việc xây **record/DTO mới**, hoặc `Map` mới chỉ chứa các khóa được hợp đồng cho phép.
+In relational algebra, projection is written \(\pi_{\text{selected columns}}(R)\). In Java, it typically corresponds to constructing a **new record/DTO** or a new `Map` containing only contract-approved keys.
 
-**Allowlist (danh sách trường cho phép)** thường an toàn hơn “lấy tất cả rồi bỏ một số trường”: nếu producer tự thêm `private_note` vào nguồn, trường mới **không tự xuất hiện** trong output. Ngược lại, việc dựa vào `SELECT *` có thể vô tình thay đổi schema đầu ra hoặc rò rỉ dữ liệu.
+**An allowlist (list of permitted fields)** is generally safer than "take everything and remove a few fields": if a producer adds `private_note`, the new field **will not leak automatically** into the output. Relying on `SELECT *` can inadvertently change output schemas or leak sensitive data.
 
-Projection là phép biến đổi **theo hàng** khi mỗi bản ghi nguồn tạo một bản ghi đích và không có bộ lọc/nhân hàng đi kèm. Nó không tự làm giảm số bản ghi, không loại trùng và không làm sạch các giá trị sai.
+Projection is a **per-row** transformation when each source record produces one target record with no accompanying filter or row explosion. It does not reduce record counts, deduplicate, or clean invalid values.
 
-### 3.2. Đổi tên (rename)
+### 3.2. Renaming (Rename)
 
-Đổi tên thay **tên thuộc tính**, không tự thay đổi kiểu, giá trị hoặc ý nghĩa:
+Renaming changes **attribute names**, not types, values, or meaning:
 
 ~~~text
 event_id             -> eventId
@@ -90,93 +90,93 @@ schema_version       -> schemaVersion
 currency             -> currency
 ~~~
 
-Đổi `occurred_at` thành `eventTime` hợp lệ khi hợp đồng nguồn xác nhận trường đó thực sự là **thời điểm nghiệp vụ phát sinh giao dịch**. Nếu nó là giờ consumer nhận thông điệp, đổi tên không làm nó trở thành event time.
+Renaming `occurred_at` to `eventTime` is valid when the source contract confirms that field truly represents the **business occurrence timestamp**. If it is actually the consumer receive time, renaming it does not turn it into event time.
 
-Một phép đổi tên phải tránh **va chạm (collision)**: nếu nguồn đã có `accountId` và đồng thời có `account_ref`, cả hai cùng được ánh xạ thành `accountId` thì phải xác định version/ưu tiên/xung đột theo hợp đồng. Không được âm thầm giữ giá trị sau cùng theo thứ tự duyệt map.
+Renaming must avoid **collisions**: if a source carries both `accountId` and `account_ref` and both map to `accountId`, the contract must specify version rules, precedence, or conflict handling. Never silently keep whichever value happens to iterate last in a map.
 
-### 3.3. Loại bỏ (drop)
+### 3.3. Dropping (Drop)
 
-Drop bỏ các thuộc tính khỏi bản ghi **ở ranh giới đầu ra đã định**:
+Dropping removes attributes from the record **at a defined output boundary**:
 
 ~~~text
-retry_attempt -> không thuộc schema xử lý nghiệp vụ
-debug_token   -> không được phép đi qua ranh giới phân tích
-event_type    -> dùng để lọc rồi có thể bỏ khi output chỉ chứa PAYMENT_CAPTURED
+retry_attempt -> outside the business processing schema
+debug_token   -> forbidden from crossing the analytics boundary
+event_type    -> used for filtering, then droppable when output contains only PAYMENT_CAPTURED
 ~~~
 
-Một trường bị drop khỏi DTO của pipeline **không nhất thiết bị xóa khỏi hệ thống nguồn hay vùng raw**. Dữ liệu thô có thể được lưu theo chính sách truy vết, bảo mật và thời gian lưu riêng. Nếu yêu cầu là xóa dữ liệu nhạy cảm khỏi mọi nơi lưu, chỉ gọi `remove` trên một object ở downstream là **không đáp ứng yêu cầu đó**.
+Dropping a field from a pipeline DTO **does not erase it from source systems or raw storage**. Raw data may be retained under separate lineage, security, and retention policies. If a requirement mandates purging sensitive fields everywhere, calling `remove` on a downstream object **does not satisfy that requirement**.
 
-### 3.4. Bảng so sánh
+### 3.4. Comparison Table
 
-| Phép biến đổi | Thay đổi tên trường | Thay đổi số trường | Thay đổi giá trị | Rủi ro chính |
+| Transformation | Changes Field Names | Changes Field Count | Changes Values | Primary Risk |
 | --- | --- | --- | --- | --- |
-| Projection / select | Có thể giữ nguyên | Thường giảm | Không nhất thiết | Bỏ thiếu khóa hoặc metadata cần cho bước sau |
-| Rename / alias | Có | Thường không | Không, nếu chỉ rename | Đặt tên sai nghĩa hoặc đụng tên |
-| Drop | Không đổi tên trường còn lại | Giảm | Không đổi các trường còn lại | Mất dữ liệu cần cho dedup, join, window, audit |
-| Cast / normalize | Có thể | Không nhất thiết | Có thể | Tràn số, sai múi giờ, mất precision |
-| Derive / compute | Tạo hoặc thay trường | Có thể tăng | Có | Sai công thức, lẫn đơn vị, null không rõ |
-| Filter | Không nhất thiết | Không nhất thiết | Loại **bản ghi**, không phải cột | Bỏ nhầm sự kiện hợp lệ |
-| Flatten / explode | Có thể | Thường tăng cột/hàng | Có thể lặp giá trị cha | Nhân bản hàng và tổng khi join/group-by |
+| Projection / select | Can keep unchanged | Usually decreases | Not necessarily | Dropping keys or metadata needed downstream |
+| Rename / alias | Yes | Usually unchanged | No, if purely renaming | Misleading name or name collision |
+| Drop | Keeps remaining names | Decreases | Keeps remaining values | Losing data needed for dedup, joins, windows, audits |
+| Cast / normalize | Optional | Not necessarily | May change | Overflow, wrong time zone, precision loss |
+| Derive / compute | Adds or replaces fields | May increase | Yes | Wrong formula, mixed units, unclear nulls |
+| Filter | Not necessarily | Not necessarily | Drops **records**, not columns | Dropping valid events by mistake |
+| Flatten / explode | Optional | Often shifts columns/rows | Repeats parent values | Multiplying rows and sums in joins/group-bys |
 
-Trong code, các thao tác có thể được ghép trong một hàm chuyển đổi, nhưng khi **thiết kế và kiểm thử** phải phân biệt trách nhiệm của từng phép.
+In code, these steps may be combined inside a single transformation function, but during **design and testing**, keep each operation's responsibility distinct.
 
-## 4. Xây dựng hợp đồng trường đầu vào và đầu ra
+## 4. Building Input and Output Field Contracts
 
-Một bản hợp đồng tốt cho biết **vì sao trường cần có, ai cấp giá trị và cách xử lý nếu nó bất thường**, chứ không chỉ liệt kê tên trường.
+A solid contract documents **why a field is needed, who supplies it, and how anomalies are handled**, rather than merely listing field names.
 
-### 4.1. Bảng ánh xạ minh họa
+### 4.1. Illustrative Field Mapping Table
 
-| Trường nguồn | Trường đích | Kiểu đích | Bắt buộc | Quy tắc |
+| Source Field | Target Field | Target Type | Required | Rule |
 | --- | --- | --- | --- | --- |
-| `event_id` | `eventId` | String | Có | Không rỗng; ID ổn định qua retry |
-| `account_ref` | `accountId` | String | Có | Giữ nguyên danh tính tài khoản theo nguồn |
-| `occurred_at` | `eventTime` | Instant | Có | Parse thời điểm có offset thành UTC instant |
-| `captured_amount_vnd` | `amountVnd` | Long | Có | VND; không âm, kiểm tra miền số |
-| `currency` | `currency` | String | Có | Chỉ chấp nhận `VND` trong ví dụ |
-| `schema_version` | `schemaVersion` | Integer | Có | Hiện hỗ trợ version 1 |
-| `event_type` | — | String | Có cho bước lọc | Chỉ nhận `PAYMENT_CAPTURED` |
-| `retry_attempt` | — | Integer | Không | Đo telemetry nếu cần rồi drop |
-| `debug_token` | — | String | Không | Không chuyển qua vùng kết quả; kiểm soát log/raw |
+| `event_id` | `eventId` | String | Yes | Non-empty; stable ID across retries |
+| `account_ref` | `accountId` | String | Yes | Preserves account identity from source |
+| `occurred_at` | `eventTime` | Instant | Yes | Parse offset timestamp into UTC instant |
+| `captured_amount_vnd` | `amountVnd` | Long | Yes | VND; non-negative, range-checked |
+| `currency` | `currency` | String | Yes | Accepts only `VND` in this example |
+| `schema_version` | `schemaVersion` | Integer | Yes | Currently supports version 1 |
+| `event_type` | — | String | Yes for filtering | Accepts only `PAYMENT_CAPTURED` |
+| `retry_attempt` | — | Integer | No | Record telemetry if needed, then drop |
+| `debug_token` | — | String | No | Exclude from output; protect logs/raw storage |
 
-Ví dụ dùng **giá trị khoản thu không âm**: trường `amountVnd=0` có thể hợp lệ nếu chính sách cho phép khoản thu 0; hệ thống thực tế phải quyết định rõ `> 0` hay `>= 0`. Khoản hoàn tiền, chargeback và đảo bút toán cần loại sự kiện/công thức riêng; đừng tự mặc định chúng là khoản thu âm.
+This example uses **non-negative captured amounts**: `amountVnd=0` may be valid if zero-amount captures are allowed; production systems must state clearly whether the rule is `> 0` or `>= 0`. Refunds, chargebacks, and reversals need dedicated event types or formulas rather than silently treating them as negative captures.
 
-### 4.2. Thuộc tính của hợp đồng không thể bỏ qua
+### 4.2. Non-Negotiable Contract Properties
 
-- **Grain:** mỗi output record là **một sự kiện thu tiền hợp lệ**, không phải một khách hàng hay một cửa sổ phút.
-- **Định danh:** `eventId` dùng nhận diện lần sự kiện; nếu có cập nhật giao dịch theo revision, cần thêm `paymentId`/`revision` hoặc khóa/version tương ứng trước khi tính tổng.
-- **Thời gian:** `eventTime` khác `ingestedAt` và `processedAt`; việc đổi tên phải giữ đúng nguồn thời gian.
-- **Đơn vị:** `amountVnd` thuộc số nguyên VND; không ghép với số tiền tính bằng cent của tiền khác.
-- **Nullability:** trường required không được null/missing/trống; trường optional cần quy tắc default rõ ràng.
-- **Version:** phép map tên, parse kiểu và quy tắc lọc phụ thuộc `schemaVersion`.
-- **Phạm vi quyền:** trường nhạy cảm chỉ tới được những consumer đã được cho phép.
-- **Truy vết:** có thể cần giữ `sourceSystem`, `sourceOffset`, `contractVersion` trong metadata riêng, dù không nằm trong payload nghiệp vụ.
+- **Grain:** each output record is **one valid payment capture event**, not a customer or a one-minute window.
+- **Identity:** `eventId` identifies the event occurrence; if transaction revisions exist, include `paymentId`/`revision` or a version key before summing.
+- **Time:** `eventTime` differs from `ingestedAt` and `processedAt`; renaming must preserve the true time source.
+- **Units:** `amountVnd` is integer VND; never mix it with cents from another currency.
+- **Nullability:** required fields must not be null/missing/blank; optional fields need explicit default rules.
+- **Versioning:** field mappings, type parsing, and filter rules depend on `schemaVersion`.
+- **Access scope:** sensitive fields reach only authorized consumers.
+- **Lineage:** you may need `sourceSystem`, `sourceOffset`, and `contractVersion` in separate metadata even if omitted from the business payload.
 
-Nếu downstream thực hiện join theo `orderId`, hợp đồng trung gian phải giữ `orderId` tới sau phép join. Nếu downstream chống trùng theo `eventId`, drop quá sớm sẽ làm việc replay có thể cộng tiền hai lần.
+If downstream joins on `orderId`, intermediate contracts must retain `orderId` until after the join. If downstream deduplicates on `eventId`, dropping it too early causes replays to double-count money.
 
-### 4.3. Thứ tự phép biến đổi theo hợp đồng
+### 4.3. Contract-Driven Transformation Order
 
-Một pipeline đơn giản:
+A simple pipeline:
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn dữ liệu thô"] --> D["Decode và nhận diện schema"]
-    D --> C["Kiểm tra loại sự kiện và version"]
-    C --> V["Validate kiểu, null và ngữ nghĩa"]
-    V --> P["Chọn + rename + drop theo allowlist"]
-    P --> A["Dedup / join / tổng hợp"]
-    A --> O["Sink có kiểm soát version"]
-    D --> E["Quarantine lỗi parse"]
+    S["Raw data source"] --> D["Decode and detect schema"]
+    D --> C["Check event type and version"]
+    C --> V["Validate types, nulls, and semantics"]
+    V --> P["Select + rename + drop via allowlist"]
+    P --> A["Dedup / join / aggregate"]
+    A --> O["Version-controlled sink"]
+    D --> E["Quarantine parse errors"]
     V --> E
-    C --> X["Bỏ qua loại ngoài phạm vi, có thống kê"]
+    C --> X["Skip out-of-scope types with metrics"]
 ~~~
 
-Thứ tự cụ thể có thể đổi để tối ưu, nhưng **không được làm mất trường trước khi thao tác cần đến nó**. Ví dụ, đo số lần retry cần đọc `retry_attempt` trước khi drop; kiểm tra event type phải xảy ra trước khi bỏ `event_type`. Khi nguồn chứa thông tin nhạy cảm, giới hạn log và quyền truy cập phải bắt đầu **ngay từ ingestion**, không đợi đến projection.
+Exact step order can be tuned for performance, but **never drop a field before every step that needs it has run**. For example, counting retry attempts must read `retry_attempt` before dropping it; checking event type must precede dropping `event_type`. When inputs carry sensitive fields, log restrictions and access control start **at ingestion**, not at projection.
 
-## 5. Triển khai phép chọn, đổi tên và loại bỏ
+## 5. Implementing Select, Rename, and Drop
 
-### 5.1. SQL: chọn trường rõ ràng thay vì `SELECT *`
+### 5.1. SQL: Explicit Column Selection Instead of `SELECT *`
 
-Giả sử bảng nguồn đã có cột đúng kiểu:
+Assuming the source table already has properly typed columns:
 
 ~~~sql
 SELECT
@@ -192,13 +192,13 @@ WHERE event_type = 'PAYMENT_CAPTURED'
   AND currency = 'VND';
 ~~~
 
-Đây là ví dụ **projection và alias**, không phải một phép chuẩn hóa hoàn chỉnh. Nếu `occurred_at` đang là string, cần parse/convert thành timestamp theo khả năng DB, và kiểm tra lỗi chuyển kiểu. Tên alias có thể bị DB tự đổi chữ hoa/chữ thường nếu không dùng ký hiệu trích dẫn theo dialect; cần kiểm tra schema đầu ra thực tế.
+This is a **projection and aliasing** example, not full normalization. If `occurred_at` is stored as text, parse/cast it to a timestamp using DB capabilities and handle conversion errors. Unquoted aliases may be folded to uppercase or lowercase by the database dialect; verify actual output column names.
 
-Cột `retry_attempt` và `debug_token` không xuất hiện vì **không được chọn**. Đừng coi `SELECT *` là schema hợp lệ cho một hợp đồng ổn định: producer thêm cột sẽ làm downstream nhận thêm trường ngoài dự kiến.
+Columns `retry_attempt` and `debug_token` do not appear because **they are not selected**. Never treat `SELECT *` as a stable contract: when a producer adds a column, downstream receives unexpected fields.
 
-### 5.2. Java 17: record đầu ra với allowlist rõ ràng
+### 5.2. Java 17: Output Record with an Explicit Allowlist
 
-Ví dụ Java 17 dưới đây dùng `Map<String, Object>` mô phỏng bản ghi nguồn đã được decoder chuyển thành object. Ta chọn đúng các trường cần giữ, đổi tên bằng cách xây record typed, kiểm tra version, loại giao dịch không thuộc phạm vi, và tính tổng để đối soát kết quả.
+The Java 17 example below uses `Map<String, Object>` to represent a raw record decoded by a source adapter. It selects required fields, renames them into a typed record, checks version, filters out-of-scope events, and sums totals for reconciliation.
 
 ~~~java
 import java.time.Instant;
@@ -210,7 +210,7 @@ import java.util.stream.Collectors;
 
 public class ContractProjectionExample {
 
-    // Output schema: chỉ gồm các trường đã được hợp đồng cho phép.
+    // Output schema: contains only contract-approved fields.
     record CanonicalPayment(
         String eventId,
         String accountId,
@@ -280,8 +280,8 @@ public class ContractProjectionExample {
             );
         }
 
-        // Đây là phép projection / rename có validation:
-        // không gán retry_attempt hoặc debug_token vào output.
+        // Validated projection / rename:
+        // do not copy retry_attempt or debug_token into the output.
         return new CanonicalPayment(
             eventId, accountId, eventTime,
             amountVnd, currency, schemaVersion
@@ -320,8 +320,8 @@ public class ContractProjectionExample {
             )
         );
 
-        // Demo trên danh sách nhỏ; ở production có thể đẩy
-        // từng record ra sink thay cho collect toàn bộ vào List.
+        // Demo on a small list; production can push each record
+        // to a sink instead of collecting all records into a List.
         List<CanonicalPayment> canonical = input.stream()
             .filter(ContractProjectionExample::isCaptured)
             .map(ContractProjectionExample::project)
@@ -342,7 +342,7 @@ public class ContractProjectionExample {
 }
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 CanonicalPayment[eventId=EVT-101, accountId=A01, eventTime=2026-11-29T10:00:05Z, amountVnd=150000, currency=VND, schemaVersion=1]
@@ -350,23 +350,23 @@ CanonicalPayment[eventId=EVT-102, accountId=A01, eventTime=2026-11-29T10:00:40Z,
 Total by account: {A01=220000}
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `filter` giữ những sự kiện thuộc tập nghiệp vụ cần xử lý. Nếu gặp `event_type` thiếu/sai kiểu thì hàm `requiredText` báo lỗi; việc cho phép bỏ qua loại sự kiện khác được quy định riêng ở mức hợp đồng.
-- `project` thực hiện cả validation, chọn và đổi tên. Kết quả là **typed record** có sáu thuộc tính; trường khác của nguồn không thể lọt vào bằng cách tự thêm key.
-- `eventId` được giữ để tầng sau có thể loại trùng theo ID sự kiện; phép projection trong ví dụ **chưa thực hiện dedup**.
-- `eventTime` là `Instant` sau parse; không biến `processingTime` thành `eventTime`.
-- `Math.addExact` phát hiện tràn số `long` khi tổng hợp trong ví dụ nhỏ; hệ thống thực tế có thể dùng kiểu số chính xác hơn hoặc cơ chế xử lý overflow.
-- `Collectors.toMap` tạo một map theo tài khoản để minh họa bước sau; nó giữ trạng thái trong heap. Khi có số khóa lớn, cần partition/spill hoặc state store thay vì cho rằng Stream API tự động dùng ít bộ nhớ.
-- Các field có dạng `Long` và `Integer` trong `Map` được **adapter nguồn giả định** cung cấp đúng kiểu. Một JSON parser khác có thể trả `BigDecimal` hoặc `Integer` cho số JSON; adapter phải chuyển đổi **chính xác, có kiểm tra miền giá trị**, thay vì gọi `Number.longValue()` làm mất phần thập phân.
-- Trong thực tế, lỗi validation thường đi vào vùng cách ly với mã lỗi, nguồn và thời gian; không nên in cả payload có `debug_token` vào log.
+- `filter` keeps events belonging to the business scope. Missing or mistyped `event_type` throws via `requiredText`; skipping other event types is governed at the contract level.
+- `project` performs validation, selection, and renaming together. Its output is a **typed record** with six attributes; arbitrary producer fields cannot slip through.
+- `eventId` is kept so downstream can deduplicate by event ID; projection in this example **does not yet perform deduplication**.
+- `eventTime` is a parsed `Instant`; `processingTime` is never substituted as `eventTime`.
+- `Math.addExact` detects `long` overflow during summation in this small example; production code may use wider numeric types or overflow handling.
+- `Collectors.toMap` builds an account map to illustrate the next stage; it holds state on the heap. With large key counts, use partitioning/spilling or a state store rather than assuming the Stream API is automatically low-memory.
+- `Long` and `Integer` fields in the `Map` are **assumed supplied with those exact types by the source adapter**. Another JSON parser might return `BigDecimal` or `Integer` for JSON numbers; adapters must convert **accurately with range checks** rather than calling `Number.longValue()` and silently truncating decimals.
+- In production, validation failures go to quarantine with error codes, source, and timestamp; never print payloads containing `debug_token` to logs.
 
-### 5.3. Khi dữ liệu lớn hơn bộ nhớ
+### 5.3. When Data Exceeds Memory
 
-`input.stream().map(...).toList()` trong ví dụ trên tạo **danh sách lưu toàn bộ output**, phù hợp để dạy và kiểm chứng một tập nhỏ. Nếu dữ liệu hàng triệu/hàng tỷ bản ghi, có thể áp dụng projection từng record và ghi ngay:
+`input.stream().map(...).toList()` above creates a **list holding all outputs**, which works for teaching and small test sets. Over millions or billions of records, project one record at a time and write immediately:
 
 ~~~java
-// Mã giả mô tả ranh giới I/O, không phải một chương trình hoàn chỉnh:
+// Pseudocode illustrating I/O boundaries, not a complete program:
 while (source.hasNext()) {
     Map<String, Object> raw = source.next();
     if (ContractProjectionExample.isCaptured(raw)) {
@@ -377,47 +377,47 @@ while (source.hasNext()) {
 }
 ~~~
 
-Một phương thức `sink.write` thực tế cần được thiết kế với **buffer có giới hạn, batch size, backpressure, retry và idempotency**. Việc xử lý mỗi record riêng lẻ tiết kiệm bộ nhớ cho phép projection, nhưng **join, group-by, sort hoặc distinct về sau** có thể giữ nhiều trạng thái. Không được suy ra pipeline hoàn chỉnh có bộ nhớ \(O(1)\) chỉ từ bước projection.
+A real `sink.write` needs **bounded buffers, batch sizing, backpressure, retries, and idempotency**. Per-record projection keeps projection memory small, yet **downstream joins, group-bys, sorts, or distincts** may still hold substantial state. Never claim the whole pipeline uses \(O(1)\) memory based solely on the projection step.
 
-### 5.4. Không nhầm rename với chuyển đổi giá trị
+### 5.4. Do Not Confuse Renaming with Value Conversion
 
-Ví dụ khác về định dạng và đơn vị:
+Another format and unit example:
 
 ~~~text
-Nguồn:  amount_cents = 12345
-Sai:    chỉ rename amount_cents -> amountVnd
-Đúng:   xác định currency, tỷ giá, thời điểm áp dụng,
-        quy tắc làm tròn và nguồn tỷ giá trước khi quy đổi.
+Source:  amount_cents = 12345
+Wrong:   simply rename amount_cents -> amountVnd
+Right:   define currency, exchange rate, effective time,
+         rounding rule, and rate source before converting.
 ~~~
 
-Đổi `timestamp_text` thành `eventTime` cũng chưa đủ nếu người tiêu dùng cần `Instant`: phải parse, kiểm tra offset, xử lý dữ liệu sai định dạng và định nghĩa trường hợp không có timezone.
+Renaming `timestamp_text` to `eventTime` is not enough if consumers expect an `Instant`: you must parse it, validate the offset, handle malformed inputs, and define handling for missing time zones.
 
-Trong SQL, `AS` đổi tên cột; nó **không tự cast**. Trong Java, gán giá trị vào trường mới chỉ là rename nếu **không đổi kiểu/ngữ nghĩa**; parse `Instant` trong ví dụ là một bước normalize bổ sung có hợp đồng rõ ràng.
+In SQL, `AS` renames a column; it **does not cast**. In Java, assigning a value to a new field is a pure rename only if **neither type nor semantics changes**; parsing `Instant` in the example is an explicit normalization step governed by contract.
 
-## 6. Xử lý trường thiếu, null, kiểu sai và va chạm
+## 6. Handling Missing Fields, Nulls, Type Mismatches, and Collisions
 
-### 6.1. Tình huống dữ liệu đầu vào
+### 6.1. Input Data Scenarios
 
-| Tình huống | Ví dụ | Xử lý đề xuất theo hợp đồng minh họa |
+| Scenario | Example | Recommended Handling in Example Contract |
 | --- | --- | --- |
-| Trường bắt buộc bị thiếu | Không có `event_id` | Quarantine/reject, không tự sinh ID thay thế |
-| Trường bắt buộc là null | `"account_ref": null` | Reject hoặc chính sách riêng đã phê duyệt |
-| Chuỗi rỗng | `"account_ref": ""` | Reject vì không xác định tài khoản |
-| Trường optional bị thiếu | Không có `retry_attempt` | Không ảnh hưởng schema canonical |
-| Sai kiểu số | `"captured_amount_vnd": "150000"` | Parser chuyển kiểu có kiểm soát nếu hợp đồng cho phép, hoặc reject |
-| Số thập phân | `150000.7` trong trường VND integer | Reject, không tự cắt phần lẻ |
-| Sai múi giờ | `"occurred_at": "2026-11-29 10:00:05"` không offset | Reject hoặc áp dụng timezone đã được quy định |
-| Schema version chưa hỗ trợ | `schema_version = 3` | Đưa qua nhánh hỗ trợ version mới hoặc quarantine |
-| Đổi tên gây trùng | Có cả `account_ref` và `accountId` cùng map vào một tên | Kiểm tra xung đột, không ghi đè im lặng |
-| Trường nguồn mới không biết | `private_note` mới xuất hiện | Allowlist không xuất ra, ghi nhận contract drift nếu cần |
-| Giá trị trái ngữ nghĩa | `currency=USD` nhưng trường tên `captured_amount_vnd` | Reject hoặc dùng nhánh chuyển đổi đã phê duyệt |
-| Trường bắt buộc bị drop | Bỏ `event_id` trước dedup | Hợp đồng downstream không còn đáp ứng, test phải thất bại |
+| Required field missing | No `event_id` | Quarantine/reject; never synthesize a replacement ID |
+| Required field is null | `"account_ref": null` | Reject or apply an explicitly approved policy |
+| Empty string | `"account_ref": ""` | Reject since account cannot be identified |
+| Optional field missing | No `retry_attempt` | No impact on canonical schema |
+| Wrong numeric type | `"captured_amount_vnd": "150000"` | Controlled parser conversion if contract permits, or reject |
+| Fractional number | `150000.7` in integer VND field | Reject; never silently truncate decimals |
+| Missing time zone | `"occurred_at": "2026-11-29 10:00:05"` without offset | Reject or apply explicitly specified time zone |
+| Unsupported schema version | `schema_version = 3` | Route to new-version branch or quarantine |
+| Alias rename collision | Both `account_ref` and `accountId` map to one name | Check for conflict; never silently overwrite |
+| Unknown new source field | `private_note` newly appears | Allowlist excludes it; log contract drift if monitored |
+| Semantically mismatched value | `currency=USD` in a field named `captured_amount_vnd` | Reject or route to approved conversion branch |
+| Required field dropped | Drop `event_id` before dedup | Downstream contract fails; tests must catch it |
 
-Chú ý **missing khác null**. Với `Map` thông thường, `get(key) == null` có thể là do thiếu key hoặc key ánh xạ sang null; nếu nghiệp vụ cần phân biệt, kiểm tra thêm `containsKey`. Với JSON, ba trạng thái **không có trường**, **có trường bằng null** và **có trường rỗng** cần được phân tích riêng.
+Note that **missing differs from null**. With a plain `Map`, `get(key) == null` may mean either key absent or mapped to `null`; if business logic differentiates them, check `containsKey`. With JSON, distinguish **absent field**, **explicit `null`**, and **empty string**.
 
-### 6.2. Đổi tên tạo hai tên đích giống nhau
+### 6.2. Renaming Producing Two Identical Target Names
 
-Giả sử schema nguồn mới chứa:
+Suppose a new source schema carries:
 
 ~~~json
 {
@@ -426,32 +426,32 @@ Giả sử schema nguồn mới chứa:
 }
 ~~~
 
-Nếu hệ thống có hai alias đều đổi thành `accountId`, việc đặt `put("accountId", ...)` hai lần sẽ giữ một giá trị tùy thứ tự xử lý. Kết quả có thể sai mà không báo lỗi.
+If the system maps both aliases to `accountId`, calling `put("accountId", ...)` twice retains whichever runs last. Results can silently corrupt without raising errors.
 
-Quy tắc chặt chẽ:
+Strict rules:
 
-1. Xác định **schema version** trước khi chọn đường ánh xạ.
-2. Kiểm tra các trường alias cũ/mới có cùng ý nghĩa hay không.
-3. Nếu hai trường cùng tồn tại, **so sánh hoặc áp dụng thứ tự ưu tiên đã công bố**; khi giá trị mâu thuẫn thì cách ly.
-4. Đảm bảo mỗi tên đích có **một nguồn quyết định hoặc một biểu thức chuyển đổi rõ ràng**.
-5. Dùng contract test với cả đầu vào “cũ”, “mới”, “cả hai” và “không có trường nào”.
+1. Determine **schema version** before selecting the mapping path.
+2. Check whether old and new alias fields share the exact same semantics.
+3. When both appear simultaneously, **compare them or apply a published precedence order**; quarantine conflicting values.
+4. Ensure each target field has **one authoritative source or one explicit derivation expression**.
+5. Run contract tests covering "old only," "new only," "both," and "neither."
 
-Nếu producer hỗ trợ giai đoạn chuyển đổi có cả tên cũ và tên mới, có thể chấp nhận khi **hai giá trị bằng nhau**, sau đó dừng hỗ trợ tên cũ theo kế hoạch đã thống nhất.
+When a producer supports a transition window emitting both old and new names, you may accept records where **both values agree**, then deprecate the old name on an agreed schedule.
 
-## 7. Schema evolution: đừng dựa vào tên trường cố định mãi mãi
+## 7. Schema Evolution: Never Rely on Field Names Staying Fixed Forever
 
-Giả sử ở version 1 nguồn dùng `account_ref`, nhưng version 2 đổi thành `account_id`. Hợp đồng canonical vẫn muốn `accountId`.
+Suppose version 1 sends `account_ref`, while version 2 renames it to `account_id`. The canonical contract still requires `accountId`.
 
-| Version nguồn | Tên nguồn | Tên canonical | Quy tắc |
+| Source Version | Source Name | Canonical Name | Rule |
 | --- | --- | --- | --- |
-| 1 | `account_ref` | `accountId` | Đọc và validate theo v1 |
-| 2 | `account_id` | `accountId` | Đọc và validate theo v2 |
-| Không xác định | ? | — | Cách ly, không đoán |
+| 1 | `account_ref` | `accountId` | Read and validate under v1 |
+| 2 | `account_id` | `accountId` | Read and validate under v2 |
+| Unknown | ? | — | Quarantine; never guess |
 
-Một cách tổ chức code dễ bảo trì:
+A maintainable code structure:
 
 ~~~java
-// Mã giả: các hàm readV1/readV2 phải triển khai mapping riêng.
+// Pseudocode: readV1/readV2 must implement separate mappings.
 int version = requireSchemaVersion(raw);
 CanonicalPayment payment = switch (version) {
     case 1 -> readV1(raw);
@@ -460,33 +460,33 @@ CanonicalPayment payment = switch (version) {
 };
 ~~~
 
-Đoạn này minh họa **cấu trúc rẽ nhánh theo version**; các hàm và exception trong mã giả chưa được định nghĩa.
+This illustrates **version-based branching**; the helper methods and exception above are placeholders.
 
-Trong API thực, nên có **schema registry hoặc contract version** để phân biệt thay đổi tương thích và phá vỡ tương thích. Thêm trường optional thường có thể được consumer cũ bỏ qua; xóa trường required hoặc đổi đơn vị/trạng thái có thể buộc đổi contract và backfill.
+In real APIs, use a **schema registry or contract versioning** to separate compatible changes from breaking ones. Adding an optional field can usually be ignored by older consumers; removing a required field or changing units/statuses may require contract bumps and backfills.
 
-### 7.1. Bốn nhóm thay đổi cần đánh giá
+### 7.1. Four Categories of Changes to Evaluate
 
-- **Bổ sung trường:** allowlist giữ output ổn định; nhưng vẫn phải xem trường mới có thay đổi ngữ nghĩa của trường cũ hay không.
-- **Đổi tên trường:** cần migration alias, mapping version và kiểm tra collision.
-- **Đổi kiểu:** `int` sang `long` có thể an toàn trong miền phù hợp; `long` sang `double` có nguy cơ mất độ chính xác đối với tiền.
-- **Đổi nghĩa dù giữ nguyên tên:** `amountVnd` trước là số tiền đã thu, sau là số tiền sau hoàn; đây là **thay đổi hợp đồng nghiệp vụ**, không thể chỉ xử lý bằng schema validation.
+- **Adding a field:** an allowlist keeps outputs stable, yet check whether the new field alters the semantics of existing fields.
+- **Renaming a field:** requires alias migration, versioned mappings, and collision checks.
+- **Changing type:** `int` to `long` can be safe within range; `long` to `double` risks precision loss for money.
+- **Changing meaning while keeping the name:** `amountVnd` shifting from captured amount to net-of-refund amount is a **breaking business-contract change**, which schema validation alone cannot catch.
 
-### 7.2. Loại trường khỏi hợp đồng phải có kế hoạch
+### 7.2. Deprecating a Contract Field Requires Planning
 
-Trước khi drop một trường từ canonical output đang được nhiều consumer sử dụng, phải kiểm tra **dependency graph**: join, dedup, security, audit, dashboard, backfill, học máy và các bản lưu downstream. Nếu cần ngừng cung cấp một trường, thông thường nên:
+Before dropping a field from a canonical output consumed by multiple downstream systems, inspect the **dependency graph**: joins, dedup, security, audits, dashboards, backfills, ML features, and downstream stores. To retire a field safely:
 
-1. Công bố trường sẽ ngừng và version/mốc chuyển đổi.
-2. Cập nhật các consumer để dùng trường thay thế hoặc thiết kế lại.
-3. Kiểm thử chuyển đổi đồng thời/compatibility theo chính sách.
-4. Chỉ sau khi không còn phụ thuộc mới bỏ khỏi schema đầu ra.
+1. Announce the deprecation, target version, and migration timeline.
+2. Update consumers to use replacement fields or adjust their logic.
+3. Test compatibility during dual-support transitions per policy.
+4. Drop the field from the output schema only once zero dependencies remain.
 
-Đây là lý do **drop ở một bước trung gian** và **xóa khỏi hợp đồng công khai** là hai quyết định khác nhau.
+That is why **dropping a field inside an intermediate step** and **removing it from a public contract** are two distinct decisions.
 
-## 8. Dữ liệu lồng nhau và danh sách: projection phải tôn trọng grain
+## 8. Nested Data and Lists: Projection Must Respect Grain
 
-### 8.1. Chọn trường trong object lồng nhau
+### 8.1. Selecting Fields Inside Nested Objects
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -503,7 +503,7 @@ Ví dụ:
 }
 ~~~
 
-Nếu hợp đồng output chỉ cần `orderId` và `customer.id`, có thể tạo:
+If the output contract requires only `orderId` and `customer.id`, produce:
 
 ~~~json
 {
@@ -512,172 +512,172 @@ Nếu hợp đồng output chỉ cần `orderId` và `customer.id`, có thể t�
 }
 ~~~
 
-Đây là **projection trên đường dẫn trường lồng nhau** và rename `customer.id → customerId`; `name` và `phone` không được mang sang output. Cần quyết định khi `customer`, `customer.id` bị null/thiếu, hoặc khi có cả `customerId` top-level và `customer.id` khác nhau.
+This is **nested-path projection** plus renaming `customer.id → customerId`; `name` and `phone` are excluded from the output. Decide explicitly how to handle null/missing `customer` or `customer.id`, or conflicts if both top-level `customerId` and `customer.id` appear with different values.
 
-### 8.2. Chọn trường trong mảng có thể làm tăng số bản ghi
+### 8.2. Selecting Fields Inside Arrays Can Multiply Record Counts
 
-Nếu cần phân tích `sku` của từng item:
+If you need per-item `sku` analysis:
 
 ~~~text
-Input:  1 đơn, items=[P1, P2]
-Output: 2 dòng item
+Input:  1 order, items=[P1, P2]
+Output: 2 item rows
     {orderId: O100, lineNo: 1, sku: P1}
     {orderId: O100, lineNo: 2, sku: P2}
 ~~~
 
-Đây là **explode/flatMap**, không chỉ projection. Phải giữ khóa cha `orderId` và khóa dòng `lineNo` để biết grain đầu ra. Nếu đếm hàng sau explode như đếm đơn, hoặc join với mảng khác khiến dữ liệu nhân theo tích Descartes, báo cáo có thể sai.
+This involves **explode/flatMap**, not projection alone. Retain parent key `orderId` and line key `lineNo` to preserve output grain. Counting post-explode rows as orders, or exploding multiple arrays in a Cartesian product, corrupts reports.
 
-**Bài học về loại bỏ trường:** có thể bỏ `customer.phone` khỏi payload phân tích để giảm dữ liệu nhạy cảm, nhưng nếu bỏ `lineNo` khi SKU có thể lặp lại trong cùng đơn, sẽ mất danh tính dòng để xử lý cập nhật/xóa chính xác.
+**Lesson on dropping fields:** dropping `customer.phone` from analytics payloads reduces sensitive data exposure, whereas dropping `lineNo` when SKUs can repeat within an order destroys line identity needed for accurate updates and deletes.
 
-## 9. Tác động tới batch, streaming và pipeline phân tán
+## 9. Impact on Batch, Streaming, and Distributed Pipelines
 
-Bản thân projection/rename/drop là các phép biến đổi **không cần trạng thái lâu dài** khi xử lý từng bản ghi độc lập. Tuy nhiên, kết quả của chúng quyết định tính đúng đắn của các phép xử lý **có trạng thái** ở downstream.
+Projection/rename/drop are **stateless per-record transformations** when evaluated independently. However, their outputs determine the correctness of **stateful** downstream operations.
 
 ### 9.1. Batch
 
-Batch có thể đọc snapshot/tệp theo phạm vi xác định, áp dụng mapping theo contract version, sau đó join, group-by và ghi kết quả. Bản ghi có thể được đọc lại trong backfill, nên phép projection phải:
+Batch jobs read a bounded snapshot/file, apply contract-versioned mapping, then join, group, and write outputs. Because records may be re-read during backfills, projection must be:
 
-- **Xác định và có thể tái hiện:** cùng input và contract version cho cùng canonical record.
-- **Không mất khóa phục vụ đối soát:** giữ ID nguồn, phiên bản hoặc manifest/run ID phù hợp.
-- **Xử lý lỗi nhất quán:** lỗi schema không làm record biến thành giá trị mặc định khác giữa các lần chạy.
-- **Áp dụng version phù hợp theo thời điểm dữ liệu:** backfill lịch sử có thể cần mapping v1 dù hiện tại producer đã ở v2.
+- **Deterministic and reproducible:** same input and contract version yield the same canonical record.
+- **Preserving reconciliation keys:** retain source IDs, versions, or manifest/run IDs as needed.
+- **Consistent on errors:** schema failures must never turn into differing default values across runs.
+- **Version-appropriate over time:** historical backfills may require v1 mapping even if producers are now on v2.
 
-### 9.2. Micro-batch và streaming
+### 9.2. Micro-Batch and Streaming
 
-Streaming nhận dữ liệu liên tục, có thể gửi lặp, đến muộn hoặc không theo thứ tự. Projection phải giữ đủ thông tin để các tầng sau làm việc:
+Streaming receives continuous events that may arrive duplicated, late, or out of order. Projection must preserve the fields downstream relies on:
 
-| Thuộc tính giữ lại | Vì sao có ích trong streaming |
+| Retained Attribute | Why It Matters in Streaming |
 | --- | --- |
-| `eventId` | Phát hiện delivery lặp, hỗ trợ idempotency |
-| `accountId` | Partition/group theo tài khoản |
-| `eventTime` | Gán sự kiện vào cửa sổ event time |
-| `amountVnd` và `currency` | Tổng hợp đúng đơn vị |
-| `schemaVersion` hoặc contract metadata | Chọn mapping và điều tra khi producer đổi schema |
-| Business revision (nếu có) | Phân biệt gửi lại với bản cập nhật hợp pháp |
+| `eventId` | Detects duplicate deliveries; supports idempotency |
+| `accountId` | Partitions/groups by account |
+| `eventTime` | Assigns events to event-time windows |
+| `amountVnd` and `currency` | Aggregates with accurate units |
+| `schemaVersion` or contract metadata | Selects mapping and aids debugging on schema changes |
+| Business revision (if applicable) | Distinguishes redeliveries from legitimate updates |
 
-Nếu drop `eventTime` và chỉ giữ giờ xử lý, cửa sổ doanh thu theo **thời điểm giao dịch** có thể bị lệch khi sự kiện đến muộn. Watermark và late-event policy không sửa được lỗi mất trường thời gian gốc.
+Dropping `eventTime` and keeping processing time shifts transaction-time revenue windows whenever events arrive late. Watermarks and late-event policies cannot fix a dropped original timestamp.
 
-Nếu drop `eventId` trước dedup, một sự kiện được phát lại sau lỗi sink/checkpoint có thể bị cộng hai lần. Tuy vậy **giữ `eventId` chưa tự bảo đảm exactly-once**: vẫn cần cơ chế loại trùng, checkpoint/state và ghi đích phù hợp.
+Dropping `eventId` before deduplication lets events replayed after a sink/checkpoint failure be double-counted. Note that **keeping `eventId` alone does not guarantee exactly-once**: you still need deduplication logic, checkpointed state, and idempotent/transactional sinks.
 
-Projection thường đặt sớm để giảm payload truyền qua mạng; nhưng nếu filter cần `event_type` hoặc join cần `orderId`, phải thực hiện các bước đó trước khi bỏ trường hoặc giữ trường qua ranh giới cần thiết.
+Projection is often placed early to shrink payload sizes over the network; however, if filters need `event_type` or joins need `orderId`, run those steps first or carry the fields across the required boundary.
 
-### 9.3. Phân tán và tối ưu I/O
+### 9.3. Distributed Processing and I/O Optimization
 
-Trong kho dữ liệu cột (columnar storage), **projection pushdown** cho phép reader chỉ đọc các cột cần thiết. Với predicate/filter pushdown, engine còn có thể bỏ qua phần dữ liệu không thỏa điều kiện mà không đọc tất cả record.
+In columnar storage, **projection pushdown** lets readers load only requested columns. Combined with predicate/filter pushdown, engines can skip non-matching data blocks without reading full records.
 
-Điều đó có thể giảm I/O và bộ nhớ **khi định dạng tệp, connector và execution engine thực sự hỗ trợ**. Chẳng hạn, nếu nguồn chỉ là file JSON theo dòng, parser vẫn có thể phải đọc toàn bộ dòng để xác định cấu trúc và trường; không được khẳng định mọi kiểu projection đều tiết kiệm băng thông giống nhau.
+This saves I/O and memory **when the file format, connector, and execution engine actually support it**. If the source is newline-delimited JSON, parsers typically still read whole lines to locate structure and fields; never claim all projections save equal bandwidth.
 
-Trong hệ thống phân tán, **đổi tên/drop sớm** có thể giảm kích thước bản ghi khi shuffle, nhưng vẫn cần đánh giá:
+In distributed pipelines, **early rename/drop** shrinks record sizes across shuffles, yet still verify:
 
-- Có giữ **khóa partition, join và event time** không?
-- Có làm đổi ngữ nghĩa của phép hash/partition hay gây skew không?
-- Các worker đang dùng cùng contract version và schema mapping không?
-- Dữ liệu đã bị rút bớt có đủ cho retry, replay, audit và correction không?
-- Một sink có hỗ trợ upsert/transaction/version hay chỉ append?
+- Are **partition, join, and event-time keys** preserved?
+- Does it alter hash/partition semantics or introduce skew?
+- Are all workers running the exact same contract version and schema mapping?
+- Does the reduced record retain enough data for retries, replays, audits, and corrections?
+- Does the sink support upserts/transactions/versioning or only appends?
 
-Nếu downstream phải tổng hợp theo tài khoản và phút, trạng thái vẫn tăng theo **số khóa/cửa sổ còn mở**; projection giảm số byte mỗi bản ghi nhưng không thay bản chất độ phức tạp của `groupingBy` hoặc window state.
+If downstream aggregates by account and minute, state still grows with **the number of open keys/windows**; projection reduces bytes per record without changing the asymptotic complexity of `groupingBy` or window state.
 
-### 9.4. Quan sát và xử lý lỗi
+### 9.4. Observability and Error Handling
 
-Một pipeline có thể có các chỉ số sau:
+Useful pipeline metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `inputRecords` | Số record nhận từ nguồn |
-| `filteredEventType` | Số record ngoài loại sự kiện được yêu cầu |
-| `invalidSchema` | Số record sai version hoặc schema |
-| `missingRequiredField` | Số record không có field bắt buộc |
-| `invalidTypeOrUnit` | Số record không cast/validate được |
-| `projectionSucceeded` | Số canonical record tạo thành công |
-| `contractDrift` | Số lần phát hiện trường/kiểu bất ngờ |
-| `duplicateEventId` | Số lần downstream phát hiện event được gửi lại |
-| `publishedRecords` | Số record đã được sink xác nhận ghi |
-| `outputLag` | Độ trễ dữ liệu tới đầu ra |
+| `inputRecords` | Records received from source |
+| `filteredEventType` | Records outside the requested event type |
+| `invalidSchema` | Records failing version or schema checks |
+| `missingRequiredField` | Records lacking a required field |
+| `invalidTypeOrUnit` | Records failing type casting or unit checks |
+| `projectionSucceeded` | Canonical records successfully produced |
+| `contractDrift` | Unexpected fields or types detected |
+| `duplicateEventId` | Replayed events caught downstream |
+| `publishedRecords` | Records confirmed written by sink |
+| `outputLag` | End-to-end latency to output |
 
-Không in payload chứa thông tin nhạy cảm vào log để giải thích lỗi. Có thể lưu **mã lỗi, field name, source offset, schema version, trace ID** và một bản lỗi cách ly có bảo vệ quyền truy cập theo chính sách.
+Never dump sensitive payloads into logs to explain errors. Log **error code, field name, source offset, schema version, trace ID**, and route quarantined records under policy-enforced access controls.
 
-## 10. Kiểm thử hợp đồng và bất biến
+## 10. Testing Contracts and Invariants
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Ca kiểm thử | Input | Kỳ vọng |
+| Test Case | Input | Expectation |
 | --- | --- | --- |
-| Happy path | Sự kiện `PAYMENT_CAPTURED` đúng v1 | Canonical record đủ sáu trường, đúng kiểu và giá trị |
-| Field không nằm trong allowlist | Có thêm `debug_token` | Trường không xuất hiện ở output |
-| Field producer tự bổ sung | Có thêm `private_note` | Output schema không tự đổi |
-| Thiếu ID | Không có `event_id` | Báo lỗi theo contract; không tự tạo ID |
-| Thiếu thời gian | Không có `occurred_at` | Báo lỗi; không dùng processing time thay thế |
-| Thời gian sai | `occurred_at="29/11/2026"` | Báo lỗi hoặc parser version chuyên biệt |
-| Sai kiểu tiền | `captured_amount_vnd="150000"` | Chuyển có kiểm tra nếu được phép, hoặc reject |
-| Sai đơn vị | `currency="USD"` | Không gán mù thành `amountVnd` |
-| Trường mới và cũ cùng tồn tại | `account_ref=A01` và `account_id=A99` | Conflict theo quy tắc version |
-| Version chưa hỗ trợ | `schema_version=3` | Không đoán field mapping |
-| Bản gửi lặp | Hai record có cùng `event_id` | Projection cho cùng record; dedup downstream xử lý |
-| Input đến muộn | `eventTime=10:00`, nhận 10:02 | Vẫn giữ `eventTime=10:00` |
-| Bản ghi khác loại sự kiện | `event_type=PAYMENT_FAILED` | Lọc theo hợp đồng và thống kê |
-| Producer bỏ trường debug | Không có `retry_attempt` | Không ảnh hưởng canonical schema |
-| Đầu vào rất lớn | Hàng triệu record | Dùng sink/streaming; không bắt buộc `toList()` toàn bộ |
+| Happy path | Valid v1 `PAYMENT_CAPTURED` event | Canonical record with all six fields, right types and values |
+| Non-allowlisted field | Extra `debug_token` present | Field omitted from output |
+| Producer adds field | Extra `private_note` present | Output schema stays unchanged |
+| Missing ID | Absent `event_id` | Error per contract; no synthetic ID generated |
+| Missing timestamp | Absent `occurred_at` | Error; never substitute processing time |
+| Invalid timestamp | `occurred_at="29/11/2026"` | Error or version-specific parser |
+| Wrong amount type | `captured_amount_vnd="150000"` | Controlled conversion if permitted, or reject |
+| Wrong unit/currency | `currency="USD"` | Never blindly assign into `amountVnd` |
+| Old and new fields both present | `account_ref=A01` and `account_id=A99` | Conflict handled per version rule |
+| Unsupported version | `schema_version=3` | Never guess field mapping |
+| Duplicate delivery | Two records with same `event_id` | Projection emits identical records; downstream dedup handles |
+| Late input | `eventTime=10:00`, received at 10:02 | Retains `eventTime=10:00` |
+| Other event type | `event_type=PAYMENT_FAILED` | Filtered per contract and counted |
+| Producer omits debug field | No `retry_attempt` | Canonical schema unaffected |
+| Very large input | Millions of records | Stream to sink; do not force full `toList()` |
 
-### 10.2. Các bất biến phải giữ
+### 10.2. Invariants to Preserve
 
-**Bất biến 1 — Schema đầu ra ổn định.** Với contract v1, mỗi bản ghi đầu ra có **đúng sáu thuộc tính** nêu trong bảng ánh xạ; không phát tán thêm trường khi upstream thêm cột.
+**Invariant 1 — Stable output schema.** Under contract v1, every output record has **exactly the six attributes** listed in the mapping table; adding columns upstream never leaks extra fields downstream.
 
-**Bất biến 2 — Bảo toàn định danh và giá trị.** Với record hợp lệ, phép rename/projection không làm thay đổi `eventId`, `accountId` và `amountVnd` về mặt nghiệp vụ. Parse `Instant` bảo toàn thời điểm tuyệt đối tương ứng với chuỗi gốc có offset.
+**Invariant 2 — Value and identity preservation.** For valid records, rename/projection leaves `eventId`, `accountId`, and `amountVnd` unchanged in business meaning. Parsing `Instant` preserves the exact absolute instant of the offset string.
 
-**Bất biến 3 — Không đổi số bản ghi do projection.** Nếu có \(N\) bản ghi hợp lệ sau bước lọc và không có bước explode/dedup trong projection, số record canonical là \(N\). Nếu khác, phải giải thích bằng bước nghiệp vụ khác hoặc lỗi xử lý.
+**Invariant 3 — No record-count change from projection.** Given \(N\) valid records after filtering and no explode/dedup inside projection, there are \(N\) canonical records. Any difference must be explained by another business step or processing errors.
 
-**Bất biến 4 — Không thất lạc thuộc tính mà downstream yêu cầu.** Những bước join/dedup/window cần khóa, version và thời gian phải nhận đủ trường tới khi hoàn thành trách nhiệm của mình.
+**Invariant 4 — No loss of attributes required downstream.** Join, dedup, and window stages must receive required keys, versions, and timestamps until their work completes.
 
-**Bất biến 5 — Không rò rỉ trường bị cấm.** Dữ liệu đầu ra, log và sink không chứa `debug_token` hoặc trường ngoài danh sách quyền được duyệt. Việc kiểm tra này phải bao gồm **payload lỗi/trace**, không chỉ happy path.
+**Invariant 5 — No leakage of forbidden fields.** Outputs, logs, and sinks contain neither `debug_token` nor unauthorized fields. Check **error/trace payloads** as well, not only the happy path.
 
-**Bất biến 6 — Replay có cùng kết quả.** Cùng bản ghi, cùng contract version và cùng quy tắc chuyển đổi cho cùng canonical record. Việc downstream ghi đúng một lần còn cần thêm cơ chế idempotency/checkpoint.
+**Invariant 6 — Replays yield identical results.** Same record, same contract version, and same rules produce the exact same canonical record. Single-effect sink writes additionally require idempotency/checkpointing.
 
-### 10.3. Đối soát bằng tập dữ liệu mẫu
+### 10.3. Sample Dataset Reconciliation
 
-Đối với hai record hợp lệ `EVT-101` và `EVT-102`:
+For the two valid records `EVT-101` and `EVT-102`:
 
 ~~~text
-Sau chọn/đổi tên/drop:
-  Số event đầu vào hợp lệ: 2
-  Số canonical event:       2
-  Danh sách eventId:        [EVT-101, EVT-102]
-  Tổng theo A01:           150000 + 70000 = 220000 VND
-  Cả hai eventTime thuộc:  [10:00:00, 10:01:00) UTC
-  debug_token có ở output? Không
+After select/rename/drop:
+  Valid input events:      2
+  Canonical events:        2
+  eventId list:            [EVT-101, EVT-102]
+  Total for A01:           150000 + 70000 = 220000 VND
+  Both eventTimes within:  [10:00:00, 10:01:00) UTC
+  debug_token in output?   No
 ~~~
 
-Các điều kiện cuối cùng trước khi nghiệm thu nên bao gồm: đối chiếu trường theo hợp đồng, số record trước/sau lọc, khóa/currency/thời gian, thống kê record lỗi và kiểm tra không có trường cấm. Với dữ liệu tài chính, kết quả tổng hợp còn phải được đối soát với nguồn có thẩm quyền trên cùng phạm vi/snapshot.
+Final sign-off checks should compare fields against the contract, verify pre/post-filter counts, check keys/currencies/timestamps, tally rejected records, and confirm zero forbidden fields. For financial data, reconcile totals against an authoritative source over the same scope/snapshot.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Projection hay filter?** Một bản ghi có 12 field. Yêu cầu chỉ giữ 6 field. Một yêu cầu khác chỉ lấy những sự kiện `PAYMENT_CAPTURED`. Hai yêu cầu tương ứng với phép gì?
+**Exercise 1 — Projection or filter?** A record has 12 fields. One requirement keeps 6 fields; another keeps only `PAYMENT_CAPTURED` events. Which operation does each represent?
 
-**Đáp án:** Chọn 6 thuộc tính là **projection/select**; chỉ lấy một loại sự kiện là **filter bản ghi**. Có thể áp dụng cả hai, nhưng chúng tác động lên hai chiều khác nhau của dữ liệu.
+**Answer:** Choosing 6 attributes is **projection/select**; keeping only one event type is **record filtering**. Both can run together, but they act along different axes of the dataset.
 
-**Bài 2 — Rename có đủ không?** Nguồn có `amount_cents=12345` và `currency=USD`. Hợp đồng cần `amountVnd`. Có thể dùng alias `amount_cents AS amountVnd` không?
+**Exercise 2 — Is renaming enough?** A source supplies `amount_cents=12345` and `currency=USD`. The contract needs `amountVnd`. Can you simply alias `amount_cents AS amountVnd`?
 
-**Đáp án:** Không. Cần quy đổi đơn vị theo tỷ giá, thời điểm quy đổi và quy tắc làm tròn đã được phê duyệt; chỉ đổi tên sẽ làm sai ngữ nghĩa.
+**Answer:** No. You need unit conversion using an approved exchange rate, effective time, and rounding rule; renaming alone corrupts the semantics.
 
-**Bài 3 — Drop làm mất khả năng chống trùng.** Consumer dùng `eventId` để dedup nhưng tầng biến đổi bỏ trường này vì dashboard không hiển thị ID. Điều gì có thể xảy ra?
+**Exercise 3 — Dropping breaks deduplication.** A consumer uses `eventId` to deduplicate, but the transformation layer drops it because dashboards do not display IDs. What goes wrong?
 
-**Đáp án:** Consumer không còn khóa nhận diện sự kiện được gửi lại. Khi replay, giao dịch có thể bị cộng lặp. Nên giữ ID ở schema trung gian hoặc truyền ID bằng metadata tới khi dedup xong.
+**Answer:** The consumer loses the key needed to recognize replayed events, so replays can double-count transactions. Keep the ID in intermediate schemas or pass it as metadata until deduplication completes.
 
-**Bài 4 — Đổi version.** Producer chuyển `account_ref` sang `account_id` ở v2. Nếu một sự kiện có cả hai trường nhưng giá trị khác nhau, nên chọn trường nào?
+**Exercise 4 — Version change.** The producer migrates `account_ref` to `account_id` in v2. If an event contains both fields with conflicting values, which one should win?
 
-**Đáp án:** Phải dựa trên version và chính sách xung đột đã được định nghĩa; có thể cần quarantine. Không nên chọn theo thứ tự duyệt map hoặc tên nào đọc được đầu tiên.
+**Answer:** Follow the defined version and conflict policy, which may require quarantining the record. Never pick based on map iteration order or whichever field is read first.
 
-**Bài 5 — Nested data.** Một order chứa ba item. Ta chọn `orderId` và `items[].sku` rồi explode. Số dòng đầu ra là bao nhiêu? Có phải đây chỉ là projection?
+**Exercise 5 — Nested data.** An order contains three items. We select `orderId` and `items[].sku`, then explode. How many output rows are produced? Is this purely projection?
 
-**Đáp án:** Thường là ba dòng item. Ngoài chọn trường, còn có phép **explode** làm đổi grain và tăng số record. Cần giữ khóa item nếu muốn xử lý cập nhật/loại trùng.
+**Answer:** Usually three item rows. Beyond selecting fields, **explode** changes the grain and multiplies row counts. Retain item keys if updates or deduplication are needed.
 
-**Bài 6 — Bộ nhớ.** Bước đọc dùng `Files.lines`, nhưng projection kết thúc bằng `toList()` trên 100 triệu record. Có chắc dùng ít heap không?
+**Exercise 6 — Memory.** The reader uses `Files.lines`, yet the projection ends with `toList()` over 100 million records. Is heap usage guaranteed small?
 
-**Đáp án:** Không. `toList()` tích lũy mọi record. Có thể xử lý từng record và ghi xuống sink có buffer giới hạn; các phép group/join/sort khác vẫn cần trạng thái phù hợp.
+**Answer:** No. `toList()` buffers every record. Process per record and write to a bounded-buffer sink; downstream group/join/sort steps still require appropriate state sizing.
 
-**Bài 7 — Chính sách dữ liệu.** Producer thêm một trường nhạy cảm mới `private_note` nhưng consumer dùng `SELECT *`. Vấn đề gì có thể xảy ra và cách khắc phục?
+**Exercise 7 — Data policy.** A producer adds a sensitive `private_note` field, while the consumer uses `SELECT *`. What goes wrong and how do you fix it?
 
-**Đáp án:** Trường mới có thể bị truyền tới hệ thống không có quyền nhận và làm thay đổi schema đầu ra. Dùng **allowlist**, quản lý contract version, kiểm tra schema drift và bảo vệ cả log/error payload.
+**Answer:** The new field can reach unauthorized systems and mutate the output schema. Switch to an **allowlist**, manage contract versions, monitor schema drift, and scrub logs/error payloads too.
 
 ---
 
-**Ghi nhớ:** Chọn, đổi tên và loại bỏ thuộc tính là thao tác nền tảng của DATA_PROCESSING, nhưng tính đúng đắn đến từ **hợp đồng dữ liệu**. Mỗi field cần có **nghĩa, kiểu, đơn vị, nguồn có thẩm quyền, vòng đời và người tiêu dùng** rõ ràng. Projection an toàn giúp đầu ra ổn định và giảm dữ liệu không cần thiết; rename phải giữ đúng nghĩa; drop chỉ được thực hiện khi không làm mất khả năng **join, dedup, xử lý thời gian, khôi phục và đối soát**.
+**Key takeaway:** Selecting, renaming, and dropping attributes are foundational operations in DATA_PROCESSING, yet correctness comes from the **data contract**. Every field needs clear **meaning, type, unit, authoritative source, lifecycle, and consumers**. Safe projection stabilizes outputs and trims unnecessary data; renaming must preserve semantics; dropping is safe only when it never compromises **joins, deduplication, event-time processing, recovery, or reconciliation**.

@@ -1,43 +1,40 @@
-# Phân biệt rollout history, rollback ứng dụng và quay lui dữ liệu
+# Distinguishing Rollout History, Application Rollback, and Data Recovery
 
-**Chương: Triển khai Kubernetes**
+**Chapter: Kubernetes Deployment**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, giúp người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+This lesson belongs to service `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, helping learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud.
 
-Khi một bản phát hành gặp lỗi, ba câu hỏi thường bị gộp thành một: đã triển khai phiên bản nào, có thể đưa ứng dụng về phiên bản trước không, và dữ liệu đã thay đổi có thể quay lui an toàn không? Kubernetes lưu lịch sử rollout của workload, nhưng lịch sử đó không phải bản sao toàn bộ hệ thống. Lệnh undo có thể khôi phục Pod template cũ; nó không tự hoàn tác database migration, transaction, event đã phát, file đã ghi, Secret Manager version hoặc side effect ở dịch vụ bên ngoài.
+When a release fails, three questions are often conflated into one: which version was deployed, can the application be reverted to the previous version, and can modified data be rolled back safely? Kubernetes stores workload rollout history, yet that history is not a snapshot of the entire system. An undo command can restore an old Pod template; it does not automatically undo database migrations, transactions, emitted events, written files, Secret Manager versions, or side effects in external services.
 
-Cần phân biệt ba phạm vi:
+Three scopes must be distinguished:
 
-- **Rollout history:** ghi nhận các revision của workload và thay đổi Pod template.
-- **Application rollback:** khôi phục code/config/routing về một release đã biết.
-- **Data rollback/recovery:** đưa dữ liệu về trạng thái nhất quán hoặc sửa sai lệch dữ liệu bằng migration ngược, restore, point-in-time recovery, compensation hoặc roll-forward.
+- **Rollout history:** records workload revisions and Pod template changes.
+- **Application rollback:** restores code/config/routing to a known release.
+- **Data rollback/recovery:** brings data back to a consistent state or repairs data divergence via reverse migration, restore, point-in-time recovery, compensation, or roll-forward.
 
-Một ứng dụng chỉ có thể rollback an toàn khi phiên bản cũ tương thích với schema và dữ liệu hiện tại. Nếu dữ liệu đã bị biến đổi theo cách code cũ không hiểu, lựa chọn phù hợp có thể là roll-forward hoặc phục hồi dữ liệu có kiểm soát.
+An application can only be rolled back safely when the old version is compatible with the current schema and data. If data has already been transformed in a way old code cannot understand, the appropriate option may be rolling forward or performing controlled data recovery.
 
-## 1. Ba loại lịch sử không phải một
+## 1. Three Types of History Are Not One
 
-Trong một hệ thống Kubernetes thường có nhiều nơi lưu lịch sử:
+In a Kubernetes system, history typically lives in multiple places:
 
-| Lịch sử | Ghi nhận | Không tự bảo đảm |
+| History | Records | Does not guarantee |
 |---|---|---|
-| Kubernetes Deployment rollout history | Revision và Pod template được lưu qua ReplicaSet | Git commit, toàn bộ config ngoài Pod template, database state |
-| Helm release history | Các revision của release chart/values và trạng thái release | Hoàn tác dữ liệu database hoặc side effect ngoài Helm |
-| Git/GitOps history | Commit, manifest mong muốn và thay đổi được review | Trạng thái thực tế đã hội tụ trong cluster |
-| Database migration history | Migration đã áp dụng theo migration tool | Có thể chạy migration ngược mà không mất dữ liệu |
-| Artifact registry | Image/package và digest | Runtime config, secret hoặc dữ liệu đang chạy |
+| Kubernetes Deployment rollout history | Revisions and Pod templates stored via ReplicaSets | Git commits, all external configs outside the Pod template, database state |
+| Helm release history | Chart/values release revisions and release status | Undoing database data or side effects outside Helm |
+| Git/GitOps history | Commits, desired manifests, and reviewed changes | Actual converged state inside the cluster |
+| Database migration history | Migrations applied per migration tool | Ability to run down-migrations without losing data |
+| Artifact registry | Images/packages and digests | Runtime config, secrets, or live data |
 
-Một release có thể có Helm revision 12, Deployment revision 8, Git commit abc123 và database migration 47. Các số revision này thuộc những hệ thống khác nhau, không có quan hệ một-một.
+A release might correspond to Helm revision 12, Deployment revision 8, Git commit `abc123`, and database migration 47. These revision numbers belong to different systems and have no one-to-one mapping.
 
-Khi điều tra incident, hãy ghi lại release ID, Git commit, image digest, Deployment revision, Helm revision, config revision và database schema version riêng biệt.
+When investigating an incident, record the release ID, Git commit, image digest, Deployment revision, Helm revision, config revision, and database schema version separately.
 
+## 2. When Is a Kubernetes Deployment Revision Created?
 
+The Deployment controller creates a new revision when the Pod template changes. The Pod template resides in `spec.template` of the Deployment, including image, command, environment references, volumes, Pod labels/annotations, probes, resource requests/limits, and other Pod attributes.
 
-
-## 2. Kubernetes Deployment revision được tạo khi nào?
-
-Deployment controller tạo revision mới khi Pod template thay đổi. Pod template nằm trong spec.template của Deployment, bao gồm image, command, environment reference, volume, labels/annotations của Pod, probe, resource requests/limits và các thuộc tính Pod khác.
-
-Ví dụ thay image:
+Example image change:
 
 ~~~yaml
 spec:
@@ -48,22 +45,22 @@ spec:
           image: registry.example.com/catalog-api:4.8.2
 ~~~
 
-Khi Pod template thay đổi, Deployment controller tạo ReplicaSet mới và tăng revision. Việc thay đổi các trường ở cấp Deployment nhưng không làm thay đổi Pod template thường không tạo revision mới.
+When the Pod template changes, the Deployment controller creates a new ReplicaSet and increments the revision. Changing Deployment-level fields without altering the Pod template generally does not create a new revision.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Một revision tương ứng với một phiên bản Pod template được Deployment controller quản lý.
-- ReplicaSet là đối tượng lưu Pod template của revision đó.
-- Deployment history không phải audit log đầy đủ cho mọi thao tác trong cluster.
-- Revision có thể bị xóa theo revisionHistoryLimit.
-- Revision không lưu database snapshot hoặc toàn bộ nội dung Secret/ConfigMap được tham chiếu bên ngoài.
-- Một image tag có thể bị ghi đè ở registry; giữ cùng tag không bảo đảm cùng image bytes.
+- One revision corresponds to one Pod template version managed by the Deployment controller.
+- A ReplicaSet is the object storing that revision's Pod template.
+- Deployment history is not a complete audit log of every cluster operation.
+- Revisions can be deleted according to `revisionHistoryLimit`.
+- Revisions do not store database snapshots or full contents of externally referenced Secrets/ConfigMaps.
+- An image tag can be overwritten in a registry; keeping the same tag does not guarantee the same image bytes.
 
-Để tái tạo release, nên dùng image digest bất biến và version hóa config/secret reference. Không chỉ dựa vào tag như latest hoặc một tag có thể bị push lại.
+For reproducible releases, use immutable image digests and versioned config/secret references. Do not rely solely on mutable tags like `latest` or re-pushed tags.
 
-## 3. Xem rollout history và chi tiết revision
+## 3. Viewing Rollout History and Revision Details
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~bash
 kubectl rollout history deployment/catalog-api -n production
@@ -72,19 +69,20 @@ kubectl get rs -n production -l app=catalog-api
 kubectl describe deployment/catalog-api -n production
 ~~~
 
-Lệnh history cho biết các revision mà Kubernetes còn lưu và có thể hiển thị change-cause nếu metadata đó được ghi nhận. Chi tiết revision giúp xem Pod template tại thời điểm revision được tạo.
+`history` shows revisions still retained by Kubernetes and can display `change-cause` if that metadata was recorded. Revision details show the Pod template at the time the revision was created.
 
-Có thể ghi change-cause để hỗ trợ điều tra:
+You can record `change-cause` to aid investigation:
 
 ~~~bash
-kubectl annotate deployment/catalog-api -n production   kubernetes.io/change-cause="release 4.8.2; commit abc123; incident CHG-1042"
+kubectl annotate deployment/catalog-api -n production \
+  kubernetes.io/change-cause="release 4.8.2; commit abc123; incident CHG-1042"
 ~~~
 
-Ghi annotation trước khi thay đổi Pod template để change-cause được gắn với revision mới; sau rollout, kiểm tra lại nội dung trong rollout history. Cần thiết lập quy ước ghi release ID, commit và ticket trong pipeline. Annotation chỉ là metadata mô tả do quy trình triển khai ghi vào; nó không chứng minh nội dung thay đổi đã được review hay triển khai thành công.
+Apply the annotation before changing the Pod template so `change-cause` attaches to the new revision; after rollout, verify the text in `rollout history`. Establish conventions in pipelines to record release ID, commit, and ticket. Annotations are descriptive metadata written by the deployment process; they do not prove the change was reviewed or deployed successfully.
 
-### 3.1. Revision history có giới hạn
+### 3.1. Revision History Is Bounded
 
-Deployment có thuộc tính revisionHistoryLimit để giới hạn số ReplicaSet cũ được giữ lại sau rollout. Mặc định thường giữ 10 revision; có thể đặt thấp hơn hoặc cao hơn tùy tài nguyên và chính sách lưu lịch sử.
+Deployment provides `revisionHistoryLimit` to cap how many old ReplicaSets are retained after rollouts. The default is typically 10 revisions; it can be set lower or higher depending on resources and retention policy.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -112,29 +110,29 @@ spec:
           image: registry.example.com/catalog-api@sha256:0123456789abcdef
 ~~~
 
-Nếu revision cũ đã bị garbage collection, kubectl rollout undo không thể khôi phục revision đó từ Deployment history. Cần giữ artifact và manifest trong registry/Git/Helm hoặc release store có chính sách retention riêng.
+If an old revision has been garbage-collected, `kubectl rollout undo` cannot restore it from Deployment history. Keep artifacts and manifests in registries/Git/Helm or a release store with its own retention policy.
 
-Đặt revisionHistoryLimit bằng 0 có thể khiến các ReplicaSet cũ được dọn sau khi rollout hoàn tất; khi đó không còn lịch sử ReplicaSet để undo. Không giảm giới hạn chỉ để tiết kiệm một lượng nhỏ tài nguyên mà chưa đánh giá nhu cầu điều tra và rollback.
+Setting `revisionHistoryLimit` to 0 may cause old ReplicaSets to be cleaned up after rollout completes, removing all ReplicaSet history for undo. Do not lower the limit just to save trivial resources without evaluating investigation and rollback needs.
 
-## 4. Ghi release metadata để truy vết được
+## 4. Recording Release Metadata for Traceability
 
-Một rollout history hữu ích nên liên kết revision với các định danh bất biến:
+A useful rollout history should link revisions to immutable identifiers:
 
-- Release ID và service name.
+- Release ID and service name.
 - Git commit SHA.
-- Image digest, không chỉ tag.
-- Chart version và Helm revision nếu dùng Helm.
+- Image digest, not just tag.
+- Chart version and Helm revision if using Helm.
 - ConfigMap/Secret reference version.
 - Feature flag/routing policy revision.
 - Database schema/migration version.
-- Người hoặc pipeline khởi tạo release.
-- Thời điểm bắt đầu/kết thúc và incident/change ID.
+- Person or pipeline initiating the release.
+- Start/end timestamps and incident/change ID.
 
-Không ghi giá trị Secret vào annotation, change-cause, event hoặc label. Chỉ ghi secret reference/version nếu cần truy vết.
+Never write Secret values into annotations, `change-cause`, events, or labels. Only record secret references/versions when traceability is needed.
 
-## 5. Application rollback bằng kubectl rollout undo
+## 5. Application Rollback with `kubectl rollout undo`
 
-Với Deployment, có thể xem lịch sử rồi quay về revision trước:
+For a Deployment, inspect history and revert to a previous revision:
 
 ~~~bash
 kubectl rollout history deployment/catalog-api -n production
@@ -142,59 +140,59 @@ kubectl rollout undo deployment/catalog-api -n production
 kubectl rollout status deployment/catalog-api -n production
 ~~~
 
-Hoặc chỉ định revision:
+Or target a specific revision:
 
 ~~~bash
 kubectl rollout undo deployment/catalog-api -n production --to-revision=7
 ~~~
 
-Lệnh undo cập nhật Pod template của Deployment về template được lưu trong revision được chọn. Deployment controller sau đó thực hiện một rollout mới theo strategy hiện tại.
+`undo` updates the Deployment's Pod template to the template stored in the chosen revision. The Deployment controller then performs a new rollout following the current strategy.
 
-Điểm quan trọng: rollback tạo một revision mới cho trạng thái Pod template được khôi phục. Số revision không quay ngược về số cũ; history tiếp tục tiến lên. Ví dụ revision 9 bị lỗi, undo về template của revision 7 có thể tạo revision 10 chứa template của revision 7.
+Important point: rollback creates a new revision for the restored Pod template state. Revision numbers do not decrement backward; history moves forward. For example, if revision 9 fails, undoing to revision 7's template can create revision 10 containing revision 7's template.
 
-Lệnh undo không khôi phục:
+`undo` does not restore:
 
-- Database schema hoặc dữ liệu.
-- ConfigMap/Secret object đã bị sửa tại chỗ.
-- Helm values hoặc Git desired state.
-- Feature flag và routing rule ở hệ thống ngoài.
-- Message đã ack/commit hoặc event đã phát.
-- File/object đã ghi vào storage.
-- Side effect ở payment provider, email hoặc webhook.
-- PVC data hoặc volume snapshot.
+- Database schemas or data.
+- ConfigMap/Secret objects modified in place.
+- Helm values or Git desired state.
+- Feature flags and routing rules in external systems.
+- Already acked/committed messages or emitted events.
+- Files/objects written to storage.
+- Side effects at payment providers, email services, or webhooks.
+- PVC data or volume snapshots.
 
-Sau khi undo, phải xác minh image digest, Pod template, traffic, health và business behavior.
+After running `undo`, verify image digest, Pod template, traffic, health, and business behavior.
 
-## 6. Khi nào dùng rollout undo và khi nào dùng apply lại manifest?
+## 6. When to Use `rollout undo` vs. Re-applying Manifests
 
-kubectl rollout undo tiện cho rollback trực tiếp trong Kubernetes khi Deployment revision đúng đã được lưu và không có controller khác ghi đè desired state.
+`kubectl rollout undo` is convenient for direct rollback inside Kubernetes when the right Deployment revision is retained and no other controller overwrites desired state.
 
-Dùng manifest/Git revert khi:
+Use manifest/Git revert when:
 
-- Hệ thống dùng GitOps và Git là nguồn desired state.
-- Cần review/audit thay đổi trước khi apply.
-- Cần khôi phục đồng thời nhiều resource.
-- Cần đưa cả ConfigMap/Service/Ingress/HPA hoặc policy về một revision đã biết.
-- Cần tái tạo môi trường từ artifact đã lưu.
+- The system uses GitOps and Git is the source of desired state.
+- Changes must be reviewed/audited before applying.
+- Multiple resources must be restored together.
+- ConfigMap/Service/Ingress/HPA or policies must all return to a known revision.
+- The environment must be reproduced from stored artifacts.
 
-Không để GitOps controller và thao tác kubectl thủ công tranh quyền điều khiển. Nếu sửa cluster bằng kubectl rollout undo nhưng Git vẫn khai báo Candidate, Argo CD/Flux hoặc controller tương tự có thể áp dụng lại Candidate. Với GitOps, revert commit hoặc cập nhật desired state theo quy trình được duyệt; sau đó theo dõi reconciliation.
+Do not let a GitOps controller and manual `kubectl` operations fight for control. If you patch the cluster with `kubectl rollout undo` while Git still declares the Candidate, Argo CD/Flux or a similar controller may re-apply the Candidate. Under GitOps, revert the commit or update desired state via the approved process, then monitor reconciliation.
 
-## 7. ConfigMap và Secret có thể làm rollback không đầy đủ
+## 7. ConfigMaps and Secrets Can Make Rollback Incomplete
 
-Deployment revision lưu Pod template, không phải snapshot của mọi object mà Pod tham chiếu.
+A Deployment revision stores the Pod template, not a snapshot of every object referenced by the Pod.
 
-Ví dụ Pod template tham chiếu ConfigMap tên cố định catalog-config. Nếu nội dung ConfigMap được sửa tại chỗ nhưng Pod template không đổi, Deployment có thể không tạo revision mới. Với volume mount, kubelet có thể cập nhật nội dung projected volume theo cơ chế của Kubernetes; với environment variable, process đang chạy không tự nhận giá trị mới. Một rollback Deployment vẫn có thể tham chiếu cùng ConfigMap đã bị sửa.
+For example, the Pod template references a fixed ConfigMap named `catalog-config`. If the ConfigMap contents are modified in place without changing the Pod template, the Deployment may not create a new revision. With volume mounts, kubelet may update projected volume contents per Kubernetes behavior; with environment variables, running processes do not automatically pick up new values. A Deployment rollback might still reference that already-modified ConfigMap.
 
-Cách kiểm soát:
+Controls:
 
-- Dùng tên ConfigMap/Secret có version hoặc content hash.
-- Gắn checksum annotation vào Pod template để thay đổi config tạo revision mới.
-- Quản lý config trong Git/secret manager có version.
-- Không ghi plaintext Secret vào annotation hoặc checksum input có thể làm lộ giá trị.
-- Giữ bản config cũ trong retention window.
-- Kiểm tra cách application reload config.
+- Use versioned or content-hashed ConfigMap/Secret names.
+- Attach a checksum annotation to the Pod template so config changes create a new revision.
+- Manage configs in versioned Git/secret managers.
+- Never write plaintext Secrets into annotations or checksum inputs that could leak values.
+- Retain old config versions throughout the rollback window.
+- Verify how the application reloads configuration.
 
-Ví dụ checksum annotation cho ConfigMap không nhạy cảm:
+Example checksum annotation for non-sensitive ConfigMaps:
 
 ~~~yaml
 spec:
@@ -204,11 +202,11 @@ spec:
         checksum/config: "sha256:config-content-hash"
 ~~~
 
-Nếu nội dung config đổi, pipeline cập nhật checksum trong Pod template để kích hoạt rollout. Với Secret, chỉ dùng hash/reference được thiết kế an toàn; tránh tạo hash dễ bị dò từ secret entropy thấp.
+When config content changes, the pipeline updates the checksum in the Pod template to trigger a rollout. For Secrets, use only safely designed hashes/references; avoid creating easily brute-forced hashes from low-entropy secrets.
 
-## 8. Rollout history khác với Helm release history
+## 8. Rollout History Differs from Helm Release History
 
-Helm có lịch sử release riêng:
+Helm maintains its own release history:
 
 ~~~bash
 helm history catalog-api -n production
@@ -216,142 +214,141 @@ helm status catalog-api -n production
 helm rollback catalog-api 12 -n production
 ~~~
 
-Helm rollback áp dụng lại manifest của một Helm revision theo cơ chế Helm. Nó không tự hoàn tác dữ liệu database, external API hoặc side effect của hook. Kubernetes Deployment sau đó có thể tạo revision mới dựa trên Pod template được áp dụng.
+`helm rollback` re-applies the manifests of a Helm revision using Helm's mechanism. It does not automatically undo database data, external APIs, or hook side effects. The Kubernetes Deployment may then create a new revision based on the applied Pod template.
 
-Một lần Helm rollback có thể cập nhật nhiều resource, nhưng cần kiểm tra hook, CRD, resource được quản lý ngoài release và các thay đổi thủ công. Helm history và Deployment history phải được ghi lại riêng trong incident timeline.
+A single Helm rollback can update multiple resources, so inspect hooks, CRDs, externally managed resources, and manual drifts. Both Helm history and Deployment history must be recorded separately in the incident timeline.
 
-Không đưa Secret plaintext vào Helm values hoặc --set. Nếu Helm release lưu secret reference, chỉ reference/version được phép xuất hiện trong history và log.
+Never pass plaintext Secrets into Helm values or `--set`. If a Helm release stores a secret reference, only the reference/version may appear in history and logs.
 
-## 9. Rollback ứng dụng không phải rollback database
+## 9. Application Rollback Is Not Database Rollback
 
-Ứng dụng và database có vòng đời khác nhau:
+Applications and databases have different lifecycles:
 
-- Code thường có thể thay bằng image trước.
-- Schema có thể đã được mở rộng, thu hẹp hoặc đổi kiểu.
-- Dữ liệu có thể đã được ghi theo semantics mới.
-- Event có thể đã phát đến consumer khác.
-- Một transaction bên ngoài có thể đã hoàn tất không thể đảo ngược.
-- Backup có thể không bao gồm side effect ở hệ thống khác.
+- Code can usually be swapped back to a prior image.
+- Schemas may have been expanded, contracted, or altered in type.
+- Data may have been written under new semantics.
+- Events may have already been emitted to other consumers.
+- External transactions may have completed irreversibly.
+- Backups may exclude side effects in other systems.
 
-Ví dụ release mới thêm cột order_status_v2, backfill dữ liệu và bắt đầu chỉ ghi vào cột mới. Nếu code cũ chỉ đọc order_status cũ, rollback image có thể phục vụ dữ liệu stale hoặc sai. Nếu migration đã xóa cột cũ, code cũ có thể crash.
+For instance, a new release adds column `order_status_v2`, backfills data, and begins writing only to the new column. If old code only reads the old `order_status`, rolling back the image may serve stale or wrong data. If a migration dropped the old column, old code may crash.
 
-Trước khi rollback ứng dụng, phải xác định schema/data compatibility của target release.
+Before rolling back the application, determine schema/data compatibility for the target release.
 
-## 10. Thiết kế migration theo Expand-Contract
+## 10. Designing Migrations with Expand-Contract
 
-Expand-Contract giảm nhu cầu rollback database bằng cách giữ tương thích giữa code cũ và mới trong thời gian rollout.
+Expand-Contract reduces the need for database rollback by preserving compatibility between old and new code during the rollout window.
 
 ~~~mermaid
 flowchart TD
-    A["Schema cũ + App v1"] --> B["Expand: thêm schema mới tương thích"]
-    B --> C["Deploy App v2 hỗ trợ schema cũ và mới"]
-    C --> D["Backfill và xác minh dữ liệu"]
-    D --> E["Chuyển read/write sang schema mới"]
-    E --> F["Loại bỏ App v1 và hết rollback window"]
-    F --> G["Contract: xóa schema cũ trong release riêng"]
+    A["Old schema + App v1"] --> B["Expand: add compatible new schema"]
+    B --> C["Deploy App v2 supporting old and new schema"]
+    C --> D["Backfill and verify data"]
+    D --> E["Switch read/write to new schema"]
+    E --> F["Retire App v1 and pass rollback window"]
+    F --> G["Contract: drop old schema in separate release"]
 ~~~
 
-Quy trình:
+Process:
 
-1. **Expand:** thêm bảng/cột/index mới theo cách code cũ vẫn hoạt động.
-2. **Compatible application:** triển khai code có thể đọc/ghi theo cách tương thích cả hai schema.
-3. **Backfill:** chuyển dữ liệu theo batch có checkpoint, giới hạn tải và có thể resume.
-4. **Switch:** chuyển read path hoặc write path sang cấu trúc mới; xác minh invariant.
-5. **Retire old code:** bảo đảm không còn Pod, worker hoặc consumer nào cần schema cũ.
-6. **Contract:** chỉ xóa cột/bảng cũ sau rollback window và sau khi đã xác nhận không còn reader/writer cũ.
+1. **Expand:** add new tables/columns/indexes so old code still works.
+2. **Compatible application:** deploy code able to read/write compatibly with both schemas.
+3. **Backfill:** migrate data in checkpointed, throttled, resumable batches.
+4. **Switch:** move read paths or write paths to the new structure; verify invariants.
+5. **Retire old code:** ensure no Pods, workers, or consumers still require the old schema.
+6. **Contract:** drop old columns/tables only after the rollback window ends and no old readers/writers remain.
 
-Không gộp expand và contract vào một deployment nếu còn cần khả năng rollback về code cũ. Migration destructive nên là bước riêng, có review và recovery plan.
+Do not combine expand and contract into a single deployment if you still need the ability to roll back to old code. Destructive migrations should be separate steps with dedicated review and recovery plans.
 
-## 11. Migration ngược có thực sự reversible không?
+## 11. Are Down-Migrations Truly Reversible?
 
-Một migration có file down hoặc script reverse không có nghĩa là dữ liệu có thể quay lại nguyên trạng.
+Having a down-migration file or reverse script does not mean data can return to its exact prior state.
 
-| Thay đổi | Khả năng đảo ngược |
+| Change | Reversibility |
 |---|---|
-| Thêm nullable column chưa dùng | Thường có thể drop nếu chưa có dữ liệu cần giữ |
-| Thêm index | Có thể drop index nếu không còn phụ thuộc |
-| Rename column | Có thể rename ngược nếu chưa có writer mới gây lệch semantics |
-| Chuyển dữ liệu từ cột A sang B | Có thể cần dual-write hoặc mapping để đảo ngược |
-| Drop column chứa dữ liệu | Không thể khôi phục chỉ bằng migration down |
-| Hash/encrypt/normalize dữ liệu có mất thông tin | Có thể không thể đảo ngược nếu không lưu bản gốc |
-| Gộp nhiều record hoặc xóa duplicate | Có thể mất thông tin cần thiết để tách lại |
-| Thay đổi trạng thái nghiệp vụ | Cần compensation theo nghiệp vụ, không chỉ SQL update |
+| Adding an unused nullable column | Usually droppable if no needed data exists |
+| Adding an index | Index can be dropped if nothing depends on it |
+| Renaming a column | Can rename back if no new writers skewed semantics |
+| Moving data from column A to B | May require dual-write or mapping to reverse |
+| Dropping a column containing data | Cannot be restored via down-migration alone |
+| Lossy hashing/encryption/normalization | Cannot be reversed unless originals were preserved |
+| Merging records or deduplicating | May lose information needed to split records back |
+| Business state transitions | Requires business compensation, not just SQL updates |
 
-Trước khi chạy migration down, hỏi:
+Before running a down-migration, ask:
 
-- Dữ liệu mới có được ghi vào schema mới chưa?
-- Có writer version mới đang hoạt động không?
-- Có event hoặc consumer phụ thuộc schema mới không?
-- Reverse mapping có mất thông tin không?
-- Có backup/checkpoint đủ mới không?
-- Migration có lock table hoặc downtime không?
-- Rollback có gây duplicate/lost update không?
+- Has new data been written to the new schema?
+- Are any new-version writers still active?
+- Do events or consumers depend on the new schema?
+- Is the reverse mapping lossy?
+- Is there a sufficiently recent backup/checkpoint?
+- Will the migration lock tables or cause downtime?
+- Could rollback cause duplicates or lost updates?
 
-Nếu câu trả lời chưa rõ, không chạy migration down trong incident chỉ vì file tồn tại.
+If answers are unclear, do not run a down-migration during an incident merely because the script exists.
 
+## 12. Three Data Recovery Options
 
-## 12. Ba lựa chọn phục hồi dữ liệu
+### 12.1. Down-Migration or Reverse Migration
 
-### 12.1. Migration down hoặc reverse migration
+Suitable when the change is genuinely reversible and no new data exists that cannot map back to the old schema.
 
-Phù hợp khi thay đổi thực sự có thể đảo ngược và chưa có dữ liệu mới không thể map về schema cũ.
+Test on a clone/staging first; check lock duration, transaction size, constraints, and post-reverse data. Down-migrations must have preconditions; if data has moved beyond safe reversal, stop and switch approaches.
 
-Cần chạy trên bản sao/staging trước, kiểm tra thời gian lock, transaction size, constraint và dữ liệu sau reverse. Migration down phải có precondition; nếu dữ liệu đã vượt khả năng reverse thì dừng và chuyển sang phương án khác.
+### 12.2. Backup Restore or Point-in-Time Recovery
 
-### 12.2. Backup restore hoặc Point-in-Time Recovery
+Backup restore/PITR fits when data is widely corrupted or deleted and the database must return to a timestamp before the incident.
 
-Restore từ backup/PITR phù hợp khi dữ liệu bị hỏng hoặc bị xóa trên phạm vi lớn và cần đưa database về thời điểm trước sự cố.
+Know:
 
-Cần biết:
-
-- RPO: lượng dữ liệu tối đa có thể mất theo mục tiêu phục hồi.
-- RTO: thời gian mục tiêu để dịch vụ hoạt động lại.
-- Backup consistency và thời điểm snapshot.
+- RPO: maximum acceptable data loss per recovery objectives.
+- RTO: target time to restore service operation.
+- Backup consistency and snapshot timestamps.
 - WAL/binlog/transaction log retention.
-- Encryption key và quyền truy cập backup.
-- Cách kiểm tra restore trước khi cutover.
-- Cách reconcile transaction hợp lệ phát sinh sau restore point.
+- Encryption keys and backup access permissions.
+- How to validate a restore prior to cutover.
+- How to reconcile valid transactions that occurred after the restore point.
 
-PITR về thời điểm trước sự cố sẽ loại bỏ các thay đổi sau thời điểm đó khỏi bản database được phục hồi. Điều này có thể làm mất giao dịch hợp lệ đã xảy ra sau restore point. Cần restore vào môi trường cô lập, kiểm tra dữ liệu và lập kế hoạch replay/reconcile trước khi chuyển traffic.
+PITR to a pre-incident timestamp discards changes after that point in the restored database. This can lose valid transactions committed after the restore point. Restore into an isolated environment, inspect data, and plan replay/reconciliation before switching traffic.
 
-### 12.3. Roll-forward hoặc compensating action
+### 12.3. Roll-Forward or Compensating Actions
 
-Roll-forward thường phù hợp khi schema đã thay đổi hoặc dữ liệu mới không thể đảo ngược an toàn. Phát hành migration/code sửa lỗi để đưa dữ liệu về invariant đúng mà không xóa các transaction hợp lệ.
+Roll-forward is often appropriate when schemas have changed or new data cannot be safely reversed. Release a code/migration fix that restores correct data invariants without erasing valid transactions.
 
-Compensation dùng khi side effect đã xảy ra ở hệ thống bên ngoài: hoàn tiền, hủy booking, phát event bù, điều chỉnh ledger hoặc gửi thông báo đính chính. Compensation là hành động nghiệp vụ mới có audit trail; không giả vờ rằng transaction trước chưa từng xảy ra.
+Compensation applies when side effects already occurred externally: refunds, booking cancellations, compensating events, ledger adjustments, or corrective notifications. Compensation is a new business action with an audit trail; never pretend a prior transaction never happened.
 
-## 13. Backup không phải là rollback tức thời
+## 13. Backups Are Not Instant Rollbacks
 
-Backup giúp phục hồi dữ liệu nhưng có thể cần thời gian restore dài, ảnh hưởng RTO. Snapshot không luôn nhất quán nếu database hoặc storage chưa được quiesce/flush theo yêu cầu.
+Backups enable data recovery, yet restores can take a long time, impacting RTO. Snapshots are not always consistent if databases or storage were not quiesced/flushed as required.
 
-Trước khi phụ thuộc vào backup, cần kiểm tra:
+Before relying on backups, verify:
 
-- Backup thành công và có thể đọc.
-- Restore test đã chạy gần đây.
-- PITR log đủ liên tục.
-- Encryption key có sẵn và có người được quyền dùng.
-- RPO/RTO được đo thực tế.
-- Database, object storage và message/event store có consistency plan.
-- Restore không ghi đè dữ liệu hợp lệ mới hơn ngoài dự kiến.
+- Backups succeeded and are readable.
+- Restore tests ran recently.
+- PITR logs are continuous.
+- Encryption keys are available and authorized personnel can use them.
+- RPO/RTO are actually measured.
+- Databases, object stores, and message/event stores have a consistency plan.
+- Restore will not unexpectedly overwrite newer valid data.
 
-Không kết luận “có backup” là đủ. Bằng chứng là restore test và khả năng đạt RPO/RTO.
+Never conclude "we have backups" is sufficient. Proof lies in restore tests and demonstrated RPO/RTO compliance.
 
-## 14. Phối hợp rollback với Rolling Update, Blue-Green và Canary
+## 14. Coordinating Rollback with Rolling Update, Blue-Green, and Canary
 
-| Chiến lược | Khôi phục ứng dụng | Rủi ro dữ liệu cần kiểm tra |
+| Strategy | Application recovery | Data risks to verify |
 |---|---|---|
-| Recreate | Tạo lại workload từ image/config cũ; có thể có downtime | Request/job đang xử lý, transaction dang dở và session mất |
-| Rolling Update | Roll về Pod template cũ hoặc apply manifest cũ | Code cũ phải tương thích với schema và dữ liệu đã ghi bởi Candidate |
-| Blue-Green | Chuyển route về Blue nếu Blue còn khả dụng | Green có thể đã ghi dữ liệu/schema/event mà Blue không hiểu |
-| Canary | Đưa Candidate weight về 0 hoặc về mức an toàn, rồi phục hồi stable | Candidate đã xử lý một phần transaction; cần kiểm tra ownership, duplicate và side effect |
+| Recreate | Recreate workload from old image/config; may incur downtime | In-flight requests/jobs, incomplete transactions, lost sessions |
+| Rolling Update | Roll back to old Pod template or apply old manifest | Old code must be compatible with schema and data written by Candidate |
+| Blue-Green | Switch routes back to Blue if Blue remains available | Green may have written data/schemas/events that Blue cannot parse |
+| Canary | Set Candidate weight to 0 or safe level, then restore stable | Candidate processed partial traffic; check ownership, duplicates, and side effects |
 
-Traffic rollback không đồng nghĩa data rollback. Khi Candidate đã nhận production traffic, nó có thể đã ghi dữ liệu hoặc phát event trước khi bị rút. Cần đánh giá mọi write trong cửa sổ Candidate exposure.
+Traffic rollback is not data rollback. Once a Candidate has served production traffic, it may have written data or emitted events before being pulled. Evaluate all writes during the Candidate exposure window.
 
-Với background worker, cần dừng nhận job mới, xử lý job in-flight và kiểm tra offset/ack/lease. Không chỉ đưa HTTP route về stable rồi cho rằng toàn bộ release đã rollback.
+For background workers, stop accepting new jobs, finish or handle in-flight jobs, and inspect offsets/acks/leases. Do not merely flip HTTP routes back to stable and assume the whole release is rolled back.
 
-## 15. Ví dụ triển khai an toàn với image và config revision
+## 15. Example Safe Deployment with Immutable Image and Config Revisions
 
-Dùng image digest bất biến và config reference version hóa:
+Use immutable image digests and versioned config references:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -380,44 +377,44 @@ spec:
                 name: catalog-api-config-184
 ~~~
 
-Ví dụ dùng digest rút gọn để minh họa; manifest thực tế phải có digest đầy đủ. ConfigMap version hóa giúp rollback Pod template tham chiếu đúng config revision. Nếu có Secret, chỉ tham chiếu object/version phù hợp và không ghi secret value vào annotation.
+This example uses a shortened digest for illustration; production manifests must use full digests. Versioned ConfigMaps ensure a Pod template rollback references the matching config revision. For Secrets, reference only appropriate objects/versions and never place secret values in annotations.
 
-Khi phát hành revision mới, lưu manifest đã render, image digest, config revision và schema version trong release record. Đó là dữ liệu cần để tái tạo release, không phải chỉ số Deployment revision.
+When releasing a new revision, archive the rendered manifest, image digest, config revision, and schema version in the release record. Those—not merely a Deployment revision number—are what enable reproducible releases.
 
-## 16. Trình tự quyết định rollback ứng dụng và dữ liệu
+## 16. Application and Data Rollback Decision Sequence
 
-Một decision flow có thể dùng:
+A decision flow you can follow:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện release lỗi"] --> B["Dừng mở rộng traffic"]
-    B --> C["Xác định target app/config revision"]
-    C --> D["Kiểm tra schema và data compatibility"]
-    D --> E{"Code cũ tương thích dữ liệu hiện tại?"}
-    E -->|Có| F["Rollback app/routing"]
-    E -->|Không| G{"Có thể reverse migration an toàn?"}
-    G -->|Có, đã kiểm chứng| H["Reverse migration có kiểm soát"]
-    G -->|Không| I{"Có thể roll-forward/compensate?"}
-    I -->|Có| J["Triển khai fix hoặc compensation"]
-    I -->|Không| K["Restore/PITR trong môi trường cô lập và reconcile"]
-    F --> L["Verify traffic, business và data invariants"]
+    A["Faulty release detected"] --> B["Halt traffic expansion"]
+    B --> C["Identify target app/config revision"]
+    C --> D["Check schema and data compatibility"]
+    D --> E{"Old code compatible with current data?"}
+    E -->|Yes| F["Roll back app/routing"]
+    E -->|No| G{"Safe reverse migration possible?"}
+    G -->|Yes, verified| H["Controlled reverse migration"]
+    G -->|No| I{"Roll-forward/compensation possible?"}
+    I -->|Yes| J["Deploy fix or compensation"]
+    I -->|No| K["Restore/PITR in isolated environment and reconcile"]
+    F --> L["Verify traffic, business, and data invariants"]
     H --> L
     J --> L
     K --> L
-    L --> M["Recovery window và sign-off"]
+    L --> M["Recovery window and sign-off"]
 ~~~
 
-Trước hết dừng tăng exposure. Sau đó xác định target code/config và kiểm tra dữ liệu đã bị tác động đến đâu. Chỉ rollback app ngay khi target cũ tương thích; nếu không, chọn reverse migration, roll-forward/compensation hoặc restore/PITR theo bằng chứng.
+First halt increasing exposure. Next identify target code/config and assess how far data has been affected. Only roll back the app immediately when the old target is compatible; otherwise choose reverse migration, roll-forward/compensation, or restore/PITR based on evidence.
 
-## 17. Runbook: xem lịch sử và rollback Deployment
+## 17. Runbook: Inspecting History and Rolling Back a Deployment
 
-**Bước 1 – Thu thập release identity**
+**Step 1 – Gather release identity**
 
-- Ghi incident/change ID, release ID, Git commit và image digest.
-- Ghi Deployment revision, Helm revision và config revision.
-- Ghi schema/migration version và thời điểm Candidate bắt đầu nhận traffic.
+- Record incident/change ID, release ID, Git commit, and image digest.
+- Record Deployment revision, Helm revision, and config revision.
+- Record schema/migration version and timestamp when Candidate began receiving traffic.
 
-**Bước 2 – Kiểm tra rollout history**
+**Step 2 – Inspect rollout history**
 
 ~~~bash
 kubectl rollout history deployment/catalog-api -n production
@@ -425,156 +422,151 @@ kubectl rollout history deployment/catalog-api -n production --revision=7
 kubectl get rs -n production -l app=catalog-api -o wide
 ~~~
 
-- Xác minh revision mục tiêu còn tồn tại.
-- Kiểm tra image digest, command, env references, volume và probe.
-- Xác minh revision không trỏ tới mutable tag hoặc config object đã bị sửa.
+- Verify the target revision still exists.
+- Inspect image digest, command, env references, volumes, and probes.
+- Confirm the revision does not point to a mutable tag or an in-place modified config object.
 
-**Bước 3 – Kiểm tra data compatibility**
+**Step 3 – Verify data compatibility**
 
-- Xác định migration đã chạy.
-- Kiểm tra cột/bảng/index đã thêm, đổi hoặc xóa.
-- Xác định Candidate đã ghi loại dữ liệu nào.
-- Kiểm tra consumer, event và external side effect.
-- Chọn rollback, roll-forward, reverse migration hoặc restore.
+- Identify executed migrations.
+- Check added, altered, or dropped columns/tables/indexes.
+- Identify what data the Candidate wrote.
+- Check consumers, events, and external side effects.
+- Choose rollback, roll-forward, reverse migration, or restore.
 
-**Bước 4 – Cập nhật nguồn desired state**
+**Step 4 – Update the source of desired state**
 
-- Với GitOps, revert/update commit theo review policy.
-- Với Helm, chọn revision phù hợp và xem manifest trước.
-- Với triển khai trực tiếp, xác nhận revision và target image/config.
-- Tránh để controller khác ghi đè quyết định.
+- With GitOps, revert/update commits per review policy.
+- With Helm, choose the proper revision and preview rendered manifests first.
+- With direct deploys, confirm revision and target image/config.
+- Prevent another controller from overwriting the decision.
 
-**Bước 5 – Thực hiện application rollback khi tương thích**
+**Step 5 – Execute application rollback when compatible**
 
 ~~~bash
 kubectl rollout undo deployment/catalog-api -n production --to-revision=7
 kubectl rollout status deployment/catalog-api -n production
 ~~~
 
-- Theo dõi Pod mới, readiness và events.
-- Xác minh revision mới được tạo từ Pod template mục tiêu.
-- Kiểm tra route và traffic thực tế.
+- Watch new Pods, readiness, and events.
+- Verify a new revision was created from the target Pod template.
+- Check routes and live traffic.
 
-**Bước 6 – Phục hồi dữ liệu nếu cần**
+**Step 6 – Recover data if needed**
 
-- Chạy reverse migration chỉ khi đã chứng minh an toàn.
-- Hoặc roll-forward/compensation.
-- Hoặc restore PITR vào môi trường cô lập rồi reconcile.
-- Ghi rõ RPO, RTO và data loss window.
+- Run reverse migration only when proven safe.
+- Or roll forward / compensate.
+- Or restore PITR into an isolated environment and reconcile.
+- Document RPO, RTO, and data loss window.
 
-**Bước 7 – Xác minh và đóng incident**
+**Step 7 – Verify and close the incident**
 
-- Chạy synthetic transaction.
-- Kiểm tra SLI/SLO và business invariant.
-- Kiểm tra queue, event, duplicate và missing record.
-- Xác nhận mọi region đã hội tụ.
-- Lưu recovery report và sign-off.
+- Run synthetic transactions.
+- Check SLIs/SLOs and business invariants.
+- Check queues, events, duplicates, and missing records.
+- Confirm all regions have converged.
+- Save the recovery report and sign-off.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Nghĩ rollout undo hoàn tác database | Code cũ gặp schema/data mới hoặc sai nghiệp vụ | Kiểm tra migration compatibility riêng |
-| Coi Deployment revision là release record đầy đủ | Thiếu Git, image digest, config và schema identity | Lưu release manifest/metadata bất biến |
-| Dùng mutable image tag | Rollback về cùng tag nhưng image bytes đã đổi | Pin image digest |
-| Sửa ConfigMap tại chỗ | Revision cũ vẫn tham chiếu nội dung config mới | Version hóa config và checksum Pod template |
-| Đặt revisionHistoryLimit quá thấp | Không còn ReplicaSet để undo | Giữ lịch sử phù hợp và lưu artifact độc lập |
-| Manual undo trong GitOps | Controller đưa Candidate trở lại | Cập nhật Git desired state |
-| Chạy migration down tự động | Mất dữ liệu hoặc làm hỏng dữ liệu mới | Đánh giá reversibility và precondition |
-| Restore backup trực tiếp lên production | Ghi đè giao dịch hợp lệ sau restore point | Restore cô lập và reconcile trước cutover |
-| Chỉ chuyển Canary weight về 0 | Worker/connection cũ vẫn tạo side effect | Kiểm tra traffic, ownership và in-flight work |
-| Đóng incident khi Pod Ready | Business flow hoặc data integrity chưa phục hồi | Recovery gates và recovery window |
+| Thinking `rollout undo` reverts the database | Old code hits incompatible schema/data or breaks business rules | Check migration compatibility separately |
+| Treating Deployment revision as a complete release record | Missing Git, image digest, config, and schema identity | Archive immutable release manifests/metadata |
+| Using mutable image tags | Rolling back to the same tag resolves to different image bytes | Pin image digests |
+| Modifying ConfigMaps in place | Old revisions still reference new config contents | Version configs and checksum Pod templates |
+| Setting `revisionHistoryLimit` too low | No ReplicaSet left to undo | Retain adequate history and store artifacts independently |
+| Manual `undo` under GitOps | Controller pushes Candidate right back | Update Git desired state |
+| Running down-migrations blindly | Data loss or corruption of new writes | Evaluate reversibility and preconditions |
+| Restoring backups directly onto production | Overwrites valid transactions after the restore point | Restore in isolation and reconcile before cutover |
+| Only dropping Canary weight to 0 | Old workers/connections still cause side effects | Check traffic, ownership, and in-flight work |
+| Closing incident once Pods are Ready | Business flows or data integrity have not recovered | Enforce recovery gates and recovery window |
 
-## 19. Bài thực hành: rollback code nhưng giữ dữ liệu đúng
+## 19. Lab: Rolling Back Code While Keeping Data Valid
 
-Thực hiện trong lab/staging với database test, hai image version và dữ liệu giả lập. Không chạy migration destructive trên production.
+Execute in lab/staging with a test database, two image versions, and synthetic data. Never run destructive migrations on production.
 
-**Bước 1 – Tạo baseline**
+**Step 1 – Create baseline**
 
-- Deploy app v1 với schema v1.
-- Tạo một số record test.
-- Ghi Deployment revision, image digest và schema version.
-- Chạy synthetic transaction và lưu kết quả.
+- Deploy app v1 with schema v1.
+- Create sample test records.
+- Record Deployment revision, image digest, and schema version.
+- Run synthetic transactions and save results.
 
-**Bước 2 – Thực hiện expand migration**
+**Step 2 – Execute expand migration**
 
-- Thêm cột mới nullable hoặc bảng mới.
-- Giữ schema cũ để v1 vẫn hoạt động.
-- Kiểm tra query và constraint.
-- Xác nhận migration không làm gián đoạn request hiện tại.
+- Add a new nullable column or new table.
+- Keep the old schema intact so v1 continues working.
+- Verify queries and constraints.
+- Confirm the migration does not disrupt live requests.
 
-**Bước 3 – Deploy app v2**
+**Step 3 – Deploy app v2**
 
 - Deploy image digest v2.
-- Cho app v2 đọc/ghi theo logic tương thích.
-- Ghi Deployment revision mới và config revision.
-- Tạo thêm record bằng v2.
+- Have app v2 read/write using compatibility logic.
+- Record the new Deployment revision and config revision.
+- Create additional records via v2.
 
-**Bước 4 – Mô phỏng release lỗi**
+**Step 4 – Simulate a faulty release**
 
-- Kích hoạt lỗi ứng dụng có kiểm soát.
-- Dừng mở rộng traffic.
-- Xác định record nào đã được v2 tạo/cập nhật.
-- Xác minh v1 có thể đọc dữ liệu hiện tại.
+- Trigger a controlled application fault.
+- Halt traffic expansion.
+- Identify which records v2 created/updated.
+- Verify v1 can read current data.
 
-**Bước 5 – Rollback ứng dụng**
+**Step 5 – Roll back the application**
 
-- Xem rollout history.
-- Rollback về Pod template v1.
-- Xác minh Deployment tạo revision mới.
-- Chạy synthetic transaction bằng v1.
-- Kiểm tra dữ liệu do v2 ghi vẫn đọc được và không mất.
+- Inspect rollout history.
+- Roll back to the v1 Pod template.
+- Verify the Deployment creates a new revision.
+- Run synthetic transactions using v1.
+- Verify records written by v2 remain readable and intact.
 
-**Bước 6 – Thử data recovery trong database test riêng**
+**Step 6 – Practice data recovery in a separate test database**
 
-- Tạo một thay đổi có thể reverse và kiểm tra precondition.
-- Tạo một thay đổi không thể reverse, không cố chạy migration down.
-- Mô phỏng restore PITR trên bản sao và tính lượng transaction sau restore point cần reconcile.
-- Ghi quyết định roll-forward/compensation.
+- Make a reversible change and check preconditions.
+- Make a non-reversible change; do not attempt a down-migration.
+- Simulate a PITR restore on a clone and quantify post-restore transactions needing reconciliation.
+- Record a roll-forward/compensation decision.
 
-**Bước 7 – Xác minh hoàn tất**
+**Step 7 – Verify completion**
 
-- Kiểm tra image digest/config/schema version.
-- Kiểm tra data invariant và duplicate.
-- Kiểm tra queue/event side effect.
-- Ghi recovery report, RPO/RTO và data loss window giả lập.
+- Check image digest/config/schema version.
+- Check data invariants and duplicates.
+- Check queue/event side effects.
+- Record recovery report, RPO/RTO, and simulated data loss window.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
 | Release identity | Release ID, Git commit, image digest |
-| Kubernetes history | Deployment revision, ReplicaSet và change-cause |
+| Kubernetes history | Deployment revision, ReplicaSet, and `change-cause` |
 | Config | ConfigMap/Secret reference version |
-| Helm/GitOps | Helm revision và Git desired-state commit |
+| Helm/GitOps | Helm revision and Git desired-state commit |
 | Schema | Current migration/schema version |
-| Compatibility | Code cũ có đọc/ghi dữ liệu hiện tại được không |
-| Application rollback | Target revision và rollout result |
-| Data recovery | Down migration / roll-forward / PITR / compensation |
-| RPO/RTO | Mục tiêu và kết quả đo |
-| Data integrity | Missing, duplicate và business invariants |
-| Kết luận | Pass / Fail / Inconclusive và rủi ro còn lại |
+| Compatibility | Can old code read/write current data? |
+| Application rollback | Target revision and rollout result |
+| Data recovery | Down-migration / roll-forward / PITR / compensation |
+| RPO/RTO | Targets and measured results |
+| Data integrity | Missing records, duplicates, and business invariants |
+| Conclusion | Pass / Fail / Inconclusive and remaining risks |
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion Criteria
 
-Nhóm vận hành phân biệt đúng rollout history, application rollback và data rollback khi chứng minh được:
+Operations teams properly distinguish rollout history, application rollback, and data rollback when they can demonstrate:
 
-- Deployment revision gắn với Pod template và ReplicaSet, không bị nhầm với Git/Helm/database revision.
-- Rollout history còn đủ revision cần thiết và image digest có thể tái tạo.
-- Lệnh rollout undo được hiểu là khôi phục Pod template, tạo rollout revision mới.
-- ConfigMap/Secret reference và GitOps desired state được kiểm soát khi rollback.
-- Release identity liên kết code, image, config, schema và routing.
-- Schema/data compatibility của target release được kiểm tra trước application rollback.
-- Expand-Contract được dùng để giữ tương thích trong rollback window.
-- Migration down chỉ chạy khi thực sự reversible và đã kiểm chứng.
-- Backup/PITR có restore test, RPO/RTO và kế hoạch reconcile transaction sau restore point.
-- Roll-forward/compensation được chọn khi đảo ngược dữ liệu không an toàn.
-- Side effect, event, queue, worker và external system được kiểm tra.
-- Recovery được xác minh bằng business transaction, data invariants và recovery window.
+- Deployment revisions tie to Pod templates and ReplicaSets, not to be confused with Git/Helm/database revisions.
+- Rollout history retains sufficient revisions and image digests are reproducible.
+- `rollout undo` is understood as restoring a Pod template by creating a new rollout revision.
+- ConfigMap/Secret references and GitOps desired state are controlled during rollback.
+- Release identity links code, image, config, schema, and routing.
+- Target release schema/data compatibility is verified before application rollback.
+- Expand-Contract maintains compatibility within the rollback window.
+- Down-migrations run only when genuinely reversible and verified.
+- Backups/PITR have restore tests, RPO/RTO metrics, and plans to reconcile post-restore-point transactions.
+- Roll-forward/compensation is chosen when reversing data is unsafe.
+- Side effects, events, queues, workers, and external systems are inspected.
+- Recovery is verified via business transactions, data invariants, and a recovery window.
 
-Kubernetes rollout history trả lời workload đã dùng Pod template nào; application rollback đưa code/config/routing về một trạng thái đã biết; data recovery xử lý những thay đổi đã xảy ra trong database và hệ thống bên ngoài. Ba việc này cần được điều phối cùng nhau nhưng phải có bằng chứng riêng. Thiết kế migration tương thích và giữ release metadata bất biến giúp rollback ứng dụng nhanh hơn, còn kế hoạch backup, PITR, roll-forward và compensation bảo vệ dữ liệu khi code cũ không thể quay lại an toàn.
-
-
-
-
-
+Kubernetes rollout history answers which Pod template a workload used; application rollback returns code/config/routing to a known state; data recovery handles changes already persisted in databases and external systems. All three must be coordinated together, each with its own verification evidence. Compatible migrations and immutable release metadata accelerate application rollback, while backup, PITR, roll-forward, and compensation plans protect data when old code cannot safely return.

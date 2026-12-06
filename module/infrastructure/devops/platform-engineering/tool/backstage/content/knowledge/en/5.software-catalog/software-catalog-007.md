@@ -1,35 +1,35 @@
-# Đọc entity, trạng thái xử lý và liên kết nguồn
+# Reading Entities, Processing Status, and Source Links
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Software Catalog** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson in the **Software Catalog** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Đọc entity Backstage theo các phần apiVersion, kind, metadata, spec, relations và status.
-2. Xác định entity duy nhất bằng bộ ba kind, namespace và name; tra cứu qua Catalog UI hoặc REST API.
-3. Giải thích entity đi qua ingestion, processing và stitching như thế nào, cũng như vì sao dữ liệu trong Catalog có thể cập nhật trễ.
-4. Phân biệt trạng thái xử lý Catalog, trạng thái orphan, trạng thái runtime và trạng thái build/deployment.
-5. Lần theo liên kết từ entity đến location quản lý metadata, repository mã nguồn, TechDocs và công cụ DevOps.
-6. Điều tra entity không xuất hiện, metadata cũ, relation bị thiếu hoặc nguồn YAML không đọc được.
+1. Read a Backstage entity across its apiVersion, kind, metadata, spec, relations, and status sections.
+2. Uniquely identify an entity using the kind, namespace, and name triple; look it up via the Catalog UI or REST API.
+3. Explain how entities move through ingestion, processing, and stitching, as well as why Catalog data can update with a delay.
+4. Distinguish Catalog processing status, orphan status, runtime status, and build/deployment status.
+5. Follow links from an entity to its managing location, source code repository, TechDocs, and DevOps tools.
+6. Troubleshoot missing entities, stale metadata, missing relations, or unreadable YAML sources.
 
-## 1. Entity là gì và đọc từ đâu?
+## 1. What Is an Entity and Where Is It Read From?
 
-**Software Catalog** là danh mục các thực thể mô tả phần mềm và hệ sinh thái kỹ thuật của tổ chức. Một entity có thể đại diện cho dịch vụ, website, thư viện, API, hệ thống, tài nguyên hạ tầng, nhóm hoặc người dùng. Entity giúp lập trình viên tìm phần mềm, biết ai chịu trách nhiệm, hiểu quan hệ phụ thuộc và mở đúng công cụ liên quan.
+The **Software Catalog** is a directory of entities describing an organization's software and technical ecosystem. An entity can represent a service, website, library, API, system, infrastructure resource, group, or user. Entities help developers locate software, know who is responsible, understand dependencies, and open the right related tools.
 
-Backstage thường lưu định nghĩa entity dưới dạng YAML trong repository, gần với mã nguồn mà entity mô tả. Tệp thường được đặt tên là catalog-info.yaml, nhưng tên file và vị trí không bắt buộc phải theo một quy ước duy nhất. Tệp YAML được đăng ký hoặc phát hiện qua Catalog; Catalog đọc, xử lý, kết nối quan hệ và cung cấp entity đã hoàn thiện qua API.
+Backstage typically stores entity definitions as YAML inside repositories, close to the source code the entity describes. The file is commonly named catalog-info.yaml, though neither filename nor path is forced into a single convention. The YAML file is registered or discovered by the Catalog; the Catalog reads, processes, stitches relations, and serves the finalized entity via its API.
 
-Hãy phân biệt ba thứ:
+Distinguish three things:
 
-- **Entity descriptor:** dữ liệu YAML/JSON mô tả một thực thể.
-- **Entity trong Catalog:** kết quả đã được Catalog tiếp nhận, xử lý và stitching.
-- **Entity page:** giao diện Backstage hiển thị dữ liệu entity, quan hệ, cảnh báo và các plugin card.
+- **Entity descriptor:** the YAML/JSON data describing an entity.
+- **Entity in the Catalog:** the result after ingestion, processing, and stitching by the Catalog.
+- **Entity page:** the Backstage UI displaying entity data, relations, warnings, and plugin cards.
 
-Ba thứ có liên hệ nhưng không đồng nhất. Một file YAML hợp lệ về cú pháp chưa chắc đã xuất hiện thành entity trong Catalog. Một entity hiển thị trong UI cũng không chứng minh rằng mọi annotation hoặc relation đang phản ánh đúng trạng thái mới nhất ở nguồn.
+These three are related but not identical. A syntactically valid YAML file is not guaranteed to appear as an entity in the Catalog. Likewise, an entity displayed in the UI does not prove every annotation or relation reflects the latest state at the source.
 
-## 2. Đọc cấu trúc entity
+## 2. Reading Entity Structure
 
-Một entity tiêu chuẩn có cấu trúc bao ngoài gồm apiVersion, kind, metadata và spec. Catalog còn có thể bổ sung relations, status và một số dữ liệu đã tính toán trong quá trình xử lý.
+A standard entity has an outer structure consisting of apiVersion, kind, metadata, and spec. The Catalog can also add relations, status, and computed data during processing.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -38,7 +38,7 @@ metadata:
   namespace: default
   name: payment-api
   title: Payment API
-  description: API xử lý thanh toán
+  description: Payment processing API
   tags:
     - java
     - spring-boot
@@ -64,49 +64,49 @@ spec:
     - resource:default/payments-db
 ~~~
 
-Ví dụ minh họa một Component; Group payments, System commerce, API payment-api và Resource payments-db cần tồn tại hoặc được đăng ký phù hợp trong Catalog để các tham chiếu có thể được điều hướng đến entity tương ứng.
+This example illustrates a Component; Group payments, System commerce, API payment-api, and Resource payments-db must exist or be appropriately registered in the Catalog so those references can navigate to the corresponding entities.
 
-### 2.1. apiVersion và kind
+### 2.1. apiVersion and kind
 
-- apiVersion cho biết phiên bản mô hình descriptor. Các entity built-in thường dùng backstage.io/v1alpha1.
-- kind xác định loại thực thể, ví dụ Component, API, System, Domain, Resource, Group, User hoặc Location.
-- kind không phải spec.type. Component là loại entity, còn spec.type: service mô tả phân loại Component theo quy ước của tổ chức.
+- apiVersion indicates the descriptor model version. Built-in entities typically use backstage.io/v1alpha1.
+- kind specifies the entity type, such as Component, API, System, Domain, Resource, Group, User, or Location.
+- kind is not spec.type. Component is the entity kind, whereas spec.type: service describes the Component's classification per organizational convention.
 
-Catalog mặc định cho phép một số kind phổ biến từ các location, thường gồm Component, API và Location. Nếu muốn ingest thêm kind khác, cần cấu hình catalog.rules hoặc rule trên location. Khi khai báo catalog.rules, danh sách đó thay thế giá trị mặc định; phải giữ lại những kind mặc định mà tổ chức vẫn muốn chấp nhận.
+By default, the Catalog allows certain common kinds from locations, typically Component, API, and Location. To ingest additional kinds, configure catalog.rules or rules on the location. When declaring catalog.rules, that list overrides the defaults; be sure to retain any default kinds the organization still wants to accept.
 
-### 2.2. metadata: danh tính, mô tả và liên kết
+### 2.2. metadata: Identity, Description, and Links
 
-| Trường | Ý nghĩa | Cách sử dụng |
+| Field | Meaning | Usage |
 | --- | --- | --- |
-| metadata.name | Tên định danh entity trong namespace | Dùng để tạo entity reference |
-| metadata.namespace | Phạm vi tên | Nếu không khai báo, thường dùng namespace default |
-| metadata.title | Tên hiển thị thân thiện | Có thể khác name |
-| metadata.description | Mô tả ngắn | Giúp người dùng hiểu entity |
-| metadata.tags | Danh sách tag | Phân loại và lọc |
-| metadata.labels | Key/value metadata | Phân loại theo quy ước tổ chức |
-| metadata.annotations | Key/value tích hợp với công cụ | Cung cấp thông tin cho plugin hoặc Catalog |
-| metadata.links | Liên kết bổ sung | Dashboard, runbook, API docs hoặc hệ thống ngoài |
+| metadata.name | Entity's identifying name in the namespace | Used to construct the entity reference |
+| metadata.namespace | Naming scope | Defaults to `default` if omitted |
+| metadata.title | Friendly display name | Can differ from name |
+| metadata.description | Short description | Helps users understand the entity |
+| metadata.tags | List of tags | Categorization and filtering |
+| metadata.labels | Key/value metadata | Classification per organizational conventions |
+| metadata.annotations | Key/value tool integrations | Supplies info to plugins or the Catalog |
+| metadata.links | Additional links | Dashboards, runbooks, API docs, or external systems |
 
-name nên ổn định và phù hợp quy tắc định danh. title có thể được đổi để hiển thị dễ đọc mà không phải đổi entity reference. Tránh dùng description để nhồi dữ liệu vận hành thay đổi liên tục.
+name should be stable and follow naming rules. title can be changed for readability without altering the entity reference. Avoid stuffing rapidly changing operational data into description.
 
-labels thường phù hợp cho phân loại và lọc. annotations phù hợp cho dữ liệu có semantics theo integration, ví dụ slug repository, source location hoặc tham chiếu TechDocs. Annotation không tự tạo plugin và cũng không tự xác minh rằng hệ thống ngoài đang hoạt động.
+labels usually fit categorization and filtering. annotations fit integration-specific semantics such as repository slugs, source locations, or TechDocs references. Annotations do not create plugins on their own and do not verify that external systems are up.
 
-### 2.3. spec: ngữ nghĩa theo kind
+### 2.3. spec: Kind-Specific Semantics
 
-spec thay đổi theo kind. Với Component, các trường thường gặp gồm:
+spec varies by kind. For Component, common fields include:
 
-- type: loại Component như service, website, library.
-- lifecycle: giai đoạn vòng đời như experimental, production, deprecated.
-- owner: entity chịu trách nhiệm chính.
-- system: System mà Component thuộc về.
-- providesApis, consumesApis: API mà Component cung cấp hoặc sử dụng.
-- dependsOn: entity mà Component cần để hoạt động.
+- type: Component type such as service, website, or library.
+- lifecycle: lifecycle stage such as experimental, production, or deprecated.
+- owner: primary responsible entity.
+- system: System the Component belongs to.
+- providesApis, consumesApis: APIs provided or consumed by the Component.
+- dependsOn: entities the Component needs to operate.
 
-Với API, spec có thể mô tả loại API, định dạng định nghĩa hoặc giao thức. Với Group/User, spec mô tả thông tin tổ chức và quan hệ thành viên. Không áp dụng một schema spec chung cho mọi kind.
+For API, spec can describe API type, definition format, or protocol. For Group/User, spec describes organizational info and membership relations. Do not apply a single spec schema across all kinds.
 
-### 2.4. relations: quan hệ đã được Catalog tạo ra
+### 2.4. relations: Catalog-Generated Relationships
 
-relations thường xuất hiện trong entity trả về từ Catalog API. Các relation được sinh từ thông tin trong spec hoặc bởi processor. Ví dụ:
+relations typically appear in entities returned by the Catalog API. Relations are generated from information in spec or by processors. Example:
 
 ~~~yaml
 relations:
@@ -120,11 +120,11 @@ relations:
     targetRef: resource:default/payments-db
 ~~~
 
-Trong API hiện hành, đích relation được biểu diễn bằng targetRef, là một entity reference đầy đủ. Các consumer tích hợp nên đọc relation.targetRef; không dựa vào cấu trúc relation.target cũ đã bị loại bỏ.
+In current APIs, the relation target is represented by targetRef, a full entity reference. Integration consumers should read relation.targetRef; do not rely on the deprecated legacy relation.target structure.
 
-### 2.5. status: thông tin trạng thái gắn với entity
+### 2.5. status: Status Information Attached to the Entity
 
-status có thể chứa các status item do Catalog hoặc extension tạo ra. Một loại được Backstage sử dụng là backstage.io/catalog-processing, thể hiện khía cạnh lỗi trong quá trình ingest/processing, ví dụ không đọc được repository hoặc YAML sai cú pháp.
+status can contain status items generated by the Catalog or extensions. One type used by Backstage is backstage.io/catalog-processing, which surfaces errors during ingestion/processing, such as an unreadable repository or invalid YAML syntax.
 
 ~~~yaml
 status:
@@ -137,19 +137,19 @@ status:
         message: File not found
 ~~~
 
-Đây là ví dụ minh họa một status item có thể xuất hiện trong entity được Catalog trả về; không nên thêm thủ công status này vào catalog-info.yaml như thể đó là metadata do team sở hữu.
+This illustrates a status item that may appear in an entity returned by the Catalog; do not manually add this status to catalog-info.yaml as if it were team-owned metadata.
 
-Tài liệu Backstage hiện mô tả status model là phần đang phát triển và cảnh báo rằng cấu trúc có thể thay đổi. Khi viết integration riêng, hãy kiểm tra tài liệu và schema đúng phiên bản đang cài; không nên phụ thuộc cứng vào status item nội bộ nếu chưa có hợp đồng ổn định. Trên entity page, lỗi processing được hiển thị bằng component `EntityProcessingErrorsPanel` nếu trang đã đặt component này trong layout.
+Backstage documentation currently describes the status model as evolving and warns that its structure may change. When building custom integrations, verify the docs and schema for your installed version; avoid hard dependencies on internal status items without a stable contract. On the entity page, processing errors are displayed by the `EntityProcessingErrorsPanel` component if included in the page layout.
 
-## 3. Entity reference: xác định đúng một entity
+## 3. Entity Reference: Identifying Exactly One Entity
 
-Một entity được định danh duy nhất bằng ba thành phần:
+An entity is uniquely identified by three parts:
 
 \[
 \text{EntityRef} = \text{kind}:\text{namespace}/\text{name}
 \]
 
-Ví dụ:
+Examples:
 
 ~~~text
 component:default/payment-api
@@ -158,101 +158,101 @@ system:default/commerce
 resource:default/payments-db
 ~~~
 
-Dạng chuỗi đầy đủ thường có cấu trúc [kind:][namespace/]name. Trong descriptor, một số ngữ cảnh cho phép rút gọn kind hoặc namespace vì Catalog có thể suy ra mặc định. Tuy nhiên, khi truyền entity reference giữa API, plugin và hệ thống bên ngoài, nên dùng đầy đủ cả ba phần.
+The full string format typically follows `[kind:][namespace/]name`. In descriptors, some contexts allow omitting kind or namespace because the Catalog can infer defaults. However, when passing entity references between APIs, plugins, and external systems, always use all three parts.
 
-Ví dụ payment-api có thể được suy ra trong ngữ cảnh một field cụ thể, nhưng component:default/payment-api rõ ràng hơn khi lưu vào API contract hoặc log. Entity refs nên được chuẩn hóa chữ thường theo quy tắc Backstage; phía nhận cần xử lý không phân biệt hoa thường để tránh sai khác từ hệ thống gửi.
+For example, payment-api may be inferred in a specific field's context, but component:default/payment-api is unambiguous when persisted in API contracts or logs. Entity refs should be normalized to lowercase per Backstage rules; receivers should handle them case-insensitively to avoid mismatches from senders.
 
-**Lỗi thường gặp:** hai entity cùng metadata.name nhưng khác kind hoặc namespace không phải cùng một entity. Khi điều tra 404 hoặc relation trỏ nhầm, hãy xác minh đủ ba phần thay vì chỉ nhìn tên hiển thị.
+**Common mistake:** two entities sharing the same metadata.name but differing in kind or namespace are not the same entity. When investigating 404s or misdirected relations, verify all three parts instead of looking only at the display name.
 
-## 4. Catalog xử lý entity qua những giai đoạn nào?
+## 4. What Stages Does the Catalog Use to Process Entities?
 
-Entity không đi thẳng từ YAML vào trang UI. Catalog backend xử lý qua ba giai đoạn chính:
+Entities do not go straight from YAML to the UI page. The Catalog backend processes them in three main stages:
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn dữ liệu<br/>Git / app-config / provider"] --> I["Ingestion<br/>Entity Providers"]
+    S["Data sources<br/>Git / app-config / provider"] --> I["Ingestion<br/>Entity Providers"]
     I --> P["Processing<br/>Policies + Processors"]
-    P --> T["Stitching<br/>Ghép entity, errors, relations"]
+    P --> T["Stitching<br/>Combine entity, errors, relations"]
     T --> API["Final Entity<br/>Catalog REST API"]
     API --> UI["Catalog UI / Plugins"]
-    P -. "Entity con, relation, errors" .-> T
+    P -. "Child entities, relations, errors" .-> T
 ~~~
 
-### 4.1. Ingestion — tiếp nhận dữ liệu
+### 4.1. Ingestion — Receiving Data
 
-Entity Provider lấy dữ liệu từ nguồn có thẩm quyền, chuyển thành entity và thông báo cho Catalog về các entity được thêm, cập nhật hoặc xóa. Nguồn phổ biến là các YAML file trong Git, static locations từ app-config và các hệ thống tổ chức hoặc SCM được tích hợp.
+Entity Providers pull data from authoritative sources, transform them into entities, and notify the Catalog of added, updated, or deleted entities. Common sources are YAML files in Git, static locations in app-config, and integrated organizational or SCM systems.
 
-Ở giai đoạn này, Catalog thực hiện kiểm tra thô để bảo đảm entity có cấu trúc tối thiểu, ví dụ có kind và metadata.name. Những quy tắc validation chi tiết hơn được áp dụng ở processing.
+At this stage, the Catalog performs basic checks to ensure entities have a minimal structure, such as having kind and metadata.name. More detailed validation rules are applied during processing.
 
-Có thể gặp hai kiểu nguồn:
+Two source patterns are common:
 
-- **Location được đăng ký:** một URL/file hoặc Location entity trỏ tới descriptor.
-- **Entity Provider:** integration chủ động phát entity từ hệ thống ngoài như SCM, LDAP hoặc CMDB.
+- **Registered Location:** a URL/file or Location entity pointing to descriptors.
+- **Entity Provider:** an integration actively emitting entities from external systems such as SCM, LDAP, or CMDB.
 
-Provider có danh tính riêng và quản lý tập entity do nó phát ra. Khi provider thông báo xóa entity, Catalog có thể xóa entity cùng dữ liệu phụ thuộc được tạo từ nó. Vì vậy phải hiểu quyền sở hữu nguồn trước khi thay đổi hoặc xóa registration.
+Each provider has its own identity and manages the set of entities it emits. When a provider signals entity deletion, the Catalog can delete that entity along with dependent data generated from it. Therefore, understand source ownership before modifying or deleting registrations.
 
-### 4.2. Processing — kiểm tra và biến đổi
+### 4.2. Processing — Validation and Transformation
 
-Catalog lấy từng unprocessed entity đến hạn, chạy qua các policy và processor. Processor có thể:
+The Catalog picks up each unprocessed entity that is due and runs it through policies and processors. Processors can:
 
-- Kiểm tra cấu trúc và schema.
-- Chuẩn hóa hoặc bổ sung dữ liệu.
-- Tạo relation từ các field trong spec.
-- Phát sinh entity liên quan.
-- Phát hiện và ghi nhận lỗi xử lý.
+- Validate structure and schema.
+- Normalize or enrich data.
+- Generate relations from fields in spec.
+- Emit related entities.
+- Detect and record processing errors.
 
-Nếu processor phát sinh lỗi, entity mới không thay thế phiên bản hợp lệ cũ trong final catalog khi có thể giữ lại phiên bản đó. Vì thế, một entity vẫn xuất hiện trong Catalog không đồng nghĩa lần đồng bộ gần nhất đã thành công.
+If a processor emits an error, the new entity does not replace the previous valid version in the final catalog when that prior version can be preserved. Thus, an entity still appearing in the Catalog does not mean the most recent sync succeeded.
 
-### 4.3. Stitching — ghép thành entity cuối cùng
+### 4.3. Stitching — Assembling the Final Entity
 
-Stitching kết hợp dữ liệu entity đã xử lý, errors và các relation đến/từ entity khác để tạo đối tượng cuối cùng mà Catalog API trả về. Search/filter index của Catalog cũng được cập nhật theo entity đã stitch.
+Stitching combines processed entity data, errors, and incoming/outgoing relations with other entities to build the final object returned by the Catalog API. The Catalog's search/filter index is also updated from the stitched entity.
 
-Entity chỉ hiển thị qua Catalog API sau khi hoàn tất bước này. Entity đang pending hoặc failed có thể chưa xuất hiện trong danh sách Catalog thông thường.
+An entity only becomes visible via the Catalog API after completing this step. Pending or failed entities may not appear in standard Catalog listings yet.
 
-### 4.4. Tính nhất quán cuối cùng
+### 4.4. Eventual Consistency
 
-Catalog liên tục phản ánh nguồn dữ liệu bên ngoài. Thay đổi YAML, Git provider, Group hoặc processor có thể cần một khoảng thời gian để đi qua ingestion, processing và stitching.
+The Catalog continuously reflects external data sources. Changes to YAML, Git providers, Groups, or processors can take some time to pass through ingestion, processing, and stitching.
 
-Khi người dùng vừa sửa file nhưng UI chưa đổi, hãy phân biệt:
+When a user just edited a file but the UI has not changed, distinguish between:
 
-- Thay đổi chưa được provider phát hiện.
-- Entity đang chờ processing.
-- Processing gặp lỗi, nên phiên bản hợp lệ cũ vẫn được hiển thị.
-- Processing hoàn tất nhưng entity được stitch hoặc query index chưa phản ánh như mong đợi.
-- UI/plugin đang cache dữ liệu hoặc hiển thị một nguồn khác.
+- The change has not been detected by the provider yet.
+- The entity is queued for processing.
+- Processing hit an error, so the old valid version remains displayed.
+- Processing finished, but the stitched entity or query index has not reflected it as expected yet.
+- The UI/plugin is caching data or displaying a different source.
 
-Không nên mặc định đây là lỗi frontend.
+Do not assume by default that this is a frontend bug.
 
-## 5. Đọc trạng thái xử lý và tìm entity bị lỗi
+## 5. Reading Processing Status and Finding Errored Entities
 
-### 5.1. Processing error trên entity đã tồn tại
+### 5.1. Processing Errors on Existing Entities
 
-Khi Catalog không thể đọc nguồn mới hoặc xử lý phiên bản mới, entity cũ có thể vẫn còn trong final catalog. Status item backstage.io/catalog-processing có thể giải thích lỗi. Ví dụ:
+When the Catalog cannot read a new source or process a new version, the old entity may remain in the final catalog. The `backstage.io/catalog-processing` status item can explain the error. Examples:
 
-| Status | Ý nghĩa cần điều tra | Hành động đầu tiên |
+| Status | Meaning to Investigate | First Action |
 | --- | --- | --- |
-| error với NotFoundError | Nguồn hoặc file không còn truy cập được | Kiểm tra URL, branch, path và quyền đọc |
-| error với lỗi parse YAML | Descriptor sai cú pháp hoặc cấu trúc | Kiểm tra YAML, indent, kiểu dữ liệu |
-| error với lỗi validation | Entity không tuân theo policy/schema | Đối chiếu kind, apiVersion và các field bắt buộc |
-| error từ processor | Logic enrichment hoặc relation generation thất bại | Xem log backend và tên processor |
-| Không có status processing error | Chưa thấy lỗi processing được biểu diễn trên entity | Tiếp tục kiểm tra source, location và provider |
+| error with NotFoundError | Source or file is no longer reachable | Check URL, branch, path, and read permissions |
+| error with YAML parse error | Descriptor has syntax or structural error | Check YAML, indentation, and data types |
+| error with validation error | Entity violates policy/schema | Cross-check kind, apiVersion, and required fields |
+| error from processor | Enrichment or relation generation logic failed | Check backend logs and processor name |
+| No processing error status | No processing error surfaced on the entity yet | Continue checking source, location, and provider |
 
-Không suy diễn rằng không có status lỗi nghĩa là mọi hệ thống DevOps đều khỏe. Status Catalog không phải deployment health, CI status hay uptime.
+Do not infer that the absence of an error status means all DevOps systems are healthy. Catalog status is not deployment health, CI status, or uptime.
 
-### 5.2. Entity chưa xuất hiện trong Catalog
+### 5.2. Entity Not Yet Appearing in the Catalog
 
-Nếu entity hoàn toàn không có trong /catalog, cần tìm ở khu vực unprocessed. Plugin **Catalog Unprocessed Entities** hỗ trợ phân biệt:
+If an entity is completely missing from `/catalog`, look in the unprocessed area. The **Catalog Unprocessed Entities** plugin helps distinguish:
 
-- **Failed:** entity có lỗi validation hoặc parsing khiến processing không hoàn tất.
-- **Pending:** entity đã được phát hiện hoặc xếp hàng nhưng chưa xử lý xong.
+- **Failed:** entity has validation or parsing errors preventing processing from completing.
+- **Pending:** entity was discovered or queued but has not finished processing.
 
-Plugin có thể hiển thị raw entity dưới dạng JSON để operator xem dữ liệu đầu vào. Tùy phiên bản và cấu trúc app, cần cài frontend package @backstage/plugin-catalog-unprocessed-entities và backend module @backstage/plugin-catalog-backend-module-unprocessed; trang standalone có thể bị tắt mặc định, hoặc tab có thể xuất hiện trong DevTools nếu plugin tương ứng đã được cài.
+The plugin can display the raw entity as JSON so operators can inspect the input data. Depending on version and app setup, you need the frontend package `@backstage/plugin-catalog-unprocessed-entities` and backend module `@backstage/plugin-catalog-backend-module-unprocessed`; the standalone page may be disabled by default, or the tab may appear inside DevTools if the corresponding plugin is installed.
 
-Việc bật plugin chẩn đoán không tự sửa YAML hay quyền truy cập. Nó giúp nhìn rõ entity đang bị kẹt ở đâu để xử lý đúng nguồn.
+Enabling diagnostic plugins does not automatically fix YAML or permissions. It helps pinpoint where the entity is stuck so you can fix the right source.
 
-### 5.3. Entity orphan
+### 5.3. Orphan Entities
 
-Một entity orphan là entity không còn được giữ sống bởi registered location hoặc config location. Catalog có thể tự thêm annotation:
+An orphan entity is an entity no longer kept alive by any registered location or config location. The Catalog can automatically add the annotation:
 
 ~~~yaml
 metadata:
@@ -260,50 +260,50 @@ metadata:
     backstage.io/orphan: 'true'
 ~~~
 
-Annotation này do Catalog quản lý; không thêm thủ công vào descriptor. Orphan có thể xảy ra khi Location cha ngừng tham chiếu đến file con, file metadata bị chuyển chỗ mà registration không được cập nhật, hoặc discovery processor không còn tìm thấy entity.
+This annotation is managed by the Catalog; never add it manually to a descriptor. Orphaning happens when a parent Location stops referencing a child file, a metadata file is moved without updating registration, or a discovery processor no longer finds the entity.
 
-Orphan **không đồng nghĩa với processing error**:
+Orphan **does not mean processing error**:
 
-- Processing error: nguồn không đọc được hoặc dữ liệu mới không xử lý được.
-- Orphan: entity không còn được một location/nguồn đăng ký giữ hoạt động.
-- Missing entity: entity không có trong final catalog, có thể do chưa ingest, pending, failed, bị xóa hoặc không được phép ingest.
+- Processing error: the source cannot be read or new data failed processing.
+- Orphan: the entity is no longer kept active by a registered location/source.
+- Missing entity: the entity is absent from the final catalog, possibly because it has not been ingested, is pending, failed, was deleted, or is disallowed.
 
-Theo cấu hình mặc định, Catalog có chiến lược tự dọn orphan; có thể thay bằng catalog.orphanStrategy: keep nếu tổ chức muốn giữ entity orphan để operator xử lý. Trước khi xóa, hãy xác định nguyên nhân và nguồn sở hữu.
+By default, the Catalog has a cleanup strategy for orphans; this can be changed to `catalog.orphanStrategy: keep` if the organization wants to retain orphan entities for operator handling. Before deleting, determine the root cause and owning source.
 
-## 6. Liên kết nguồn: entity đến từ đâu?
+## 6. Source Links: Where Did the Entity Come From?
 
-Một entity page thường có nhiều loại liên kết. Không phải link nào cũng có cùng ý nghĩa.
+An entity page often displays several kinds of links. Not all links carry the same meaning.
 
-| Loại liên kết | Annotation hoặc trường | Ý nghĩa |
+| Link Type | Annotation or Field | Meaning |
 | --- | --- | --- |
-| Nơi quản lý entity trong Catalog | backstage.io/managed-by-location | Location mà Catalog dùng để lấy entity |
-| Nơi đăng ký gốc | backstage.io/managed-by-origin-location | Location ban đầu dẫn tới entity; có thể khác location quản lý hiện tại |
-| Mã nguồn của entity | backstage.io/source-location | Location tham chiếu repository hoặc thư mục source |
-| Xem descriptor | backstage.io/view-url | URL canonical để xem file metadata |
-| Sửa descriptor | backstage.io/edit-url | URL mở file metadata ở chế độ chỉnh sửa |
-| Nguồn tài liệu | backstage.io/techdocs-ref | Vị trí source TechDocs |
-| Repository GitHub | github.com/project-slug | Slug repository để plugin GitHub nhận diện |
+| Where the Catalog manages the entity | backstage.io/managed-by-location | Location the Catalog uses to fetch the entity |
+| Original registration location | backstage.io/managed-by-origin-location | Initial location leading to the entity; may differ from current managing location |
+| Entity source code | backstage.io/source-location | Location referencing the source repository or directory |
+| View descriptor | backstage.io/view-url | Canonical URL to view the metadata file |
+| Edit descriptor | backstage.io/edit-url | URL opening the metadata file in edit mode |
+| Documentation source | backstage.io/techdocs-ref | TechDocs source location |
+| GitHub repository | github.com/project-slug | Repository slug recognized by the GitHub plugin |
 
-### 6.1. managed-by-location và managed-by-origin-location
+### 6.1. managed-by-location and managed-by-origin-location
 
-Hai annotation này do Catalog tự thêm khi ingest entity và thường không nên viết thủ công.
+These two annotations are added automatically by the Catalog during ingestion and should generally not be written manually.
 
-- backstage.io/managed-by-location chỉ location mà entity hiện được quản lý/tìm thấy.
-- backstage.io/managed-by-origin-location chỉ location mà việc đăng ký ban đầu dẫn tới entity.
+- `backstage.io/managed-by-location` points to the location where the entity is currently managed/found.
+- `backstage.io/managed-by-origin-location` points to the location where initial registration led to the entity.
 
-Trong trường hợp đơn giản, hai giá trị giống nhau. Nếu location gốc tham chiếu tới một Location khác hoặc một location trung gian, chúng có thể khác nhau.
+In simple cases, both values are identical. If the root location points to another Location or an intermediate location, they can differ.
 
-Giá trị có dạng `type:target`, ví dụ `url:https://github.com/acme/payment-api/blob/main/catalog-info.yaml`. Không nên tách chuỗi một cách ngây thơ tại mọi dấu `:` vì target có thể chứa dấu hai chấm.
+The value has the form `type:target`, e.g. `url:https://github.com/acme/payment-api/blob/main/catalog-info.yaml`. Do not naively split the string on every `:` because the target itself can contain colons.
 
-Một location có thể là nguồn của nhiều entity; do đó không nên giả định mỗi annotation location tương ứng một file duy nhất.
+A single location can be the source for multiple entities; therefore, do not assume every location annotation maps to one unique file.
 
-### 6.2. source-location, view-url và edit-url
+### 6.2. source-location, view-url, and edit-url
 
-Nếu metadata được quản lý tập trung trong một repository riêng, còn mã nguồn nằm ở repository của từng dịch vụ, backstage.io/source-location giúp liên kết đến nơi chứa source code.
+If metadata is managed centrally in a separate repository while source code resides in each service's repository, `backstage.io/source-location` links to where the source code lives.
 
-Nếu entity được sinh từ Jsonnet, Helm, template hoặc một file trung tâm thay vì chính catalog-info.yaml trong repo dịch vụ, backstage.io/view-url và backstage.io/edit-url có thể tùy chỉnh liên kết xem/sửa metadata.
+If an entity is generated from Jsonnet, Helm, templates, or a central file rather than a `catalog-info.yaml` inside the service repo, `backstage.io/view-url` and `backstage.io/edit-url` can customize the metadata view/edit links.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -314,11 +314,11 @@ metadata:
     github.com/project-slug: acme/payment-api
 ~~~
 
-source-location là location reference. Nếu URL trỏ đến thư mục, nên kết thúc bằng dấu / để xử lý đường dẫn tương đối ổn định.
+`source-location` is a location reference. If the URL points to a directory, end it with a `/` so relative path resolution behaves reliably.
 
-### 6.3. Liên kết TechDocs
+### 6.3. TechDocs Link
 
-backstage.io/techdocs-ref cho biết vị trí source tài liệu để TechDocs đọc và tạo trang docs. Cách phổ biến là dir:., tức thư mục tương đối với vị trí catalog-info.yaml có file mkdocs.yml.
+`backstage.io/techdocs-ref` indicates the documentation source location for TechDocs to read and build docs pages. A common value is `dir:.`, meaning the directory relative to `catalog-info.yaml` containing `mkdocs.yml`.
 
 ~~~yaml
 metadata:
@@ -326,11 +326,11 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Nếu tài liệu được lưu ở một repository hoặc entity khác, có thể cần dùng backstage.io/techdocs-entity và backstage.io/techdocs-entity-path theo mô hình được hỗ trợ. Không nhầm techdocs-ref với source code link: một dịch vụ có thể có source code ở repo A và docs ở repo B.
+If documentation lives in another repository or entity, `backstage.io/techdocs-entity` and `backstage.io/techdocs-entity-path` may be needed depending on the supported model. Do not confuse `techdocs-ref` with a source code link: a service can have source code in repo A and docs in repo B.
 
-### 6.4. Link trong metadata.links
+### 6.4. Links in metadata.links
 
-Khi chỉ cần một URL tới dashboard, runbook hoặc hệ thống ngoài, metadata.links thường dễ đọc hơn tự tạo annotation mới:
+When you simply need a URL to a dashboard, runbook, or external system, `metadata.links` is usually easier to read than inventing new annotations:
 
 ~~~yaml
 metadata:
@@ -344,32 +344,32 @@ metadata:
       type: runbook
 ~~~
 
-Link này là metadata hiển thị; nó không kiểm tra quyền hoặc tính sẵn sàng của URL. Nếu dashboard nhạy cảm, hệ thống dashboard vẫn phải áp dụng authentication/authorization riêng.
+These links are display metadata; they do not verify permissions or URL availability. If a dashboard is sensitive, the dashboard system itself must enforce its own authentication/authorization.
 
-## 7. Đọc relations để hiểu hệ sinh thái phần mềm
+## 7. Reading Relations to Understand the Software Ecosystem
 
-Catalog xây dựng đồ thị từ entity và relation. Mỗi relation có:
+The Catalog builds a graph of entities and relations. Each relation has:
 
-- **Source:** entity đang chứa relation.
-- **Type:** ý nghĩa quan hệ.
-- **Target:** entity được tham chiếu, biểu diễn bằng targetRef.
+- **Source:** the entity holding the relation.
+- **Type:** the meaning of the relationship.
+- **Target:** the referenced entity, represented by `targetRef`.
 
-Các relation thường có cặp chiều ngược lại. Ví dụ Component ownedBy Group, còn Group có thể có ownerOf Component. Relation có hướng; không nên giả định một relation luôn được lưu thành hai dòng đối xứng độc lập ở descriptor.
+Relations typically come in inverse pairs. For example, a Component is `ownedBy` a Group, while the Group can have `ownerOf` pointing to the Component. Relations are directed; do not assume a relation is always written as two independent symmetric lines in descriptors.
 
-### 7.1. Các relation phổ biến
+### 7.1. Common Relations
 
-| Relation | Relation ngược | Ý nghĩa |
+| Relation | Inverse Relation | Meaning |
 | --- | --- | --- |
-| ownedBy | ownerOf | Entity thuộc trách nhiệm của User/Group |
-| partOf | hasPart | Entity là một phần của System/Domain hoặc cấu trúc khác |
-| providesApi | apiProvidedBy | Component cung cấp API |
-| consumesApi | apiConsumedBy | Component sử dụng API |
-| dependsOn | dependencyOf | Entity phụ thuộc vào entity khác |
-| memberOf | hasMember | User hoặc Group là thành viên của Group |
+| ownedBy | ownerOf | Entity is the responsibility of a User/Group |
+| partOf | hasPart | Entity is part of a System/Domain or other structure |
+| providesApi | apiProvidedBy | Component provides an API |
+| consumesApi | apiConsumedBy | Component consumes an API |
+| dependsOn | dependencyOf | Entity depends on another entity |
+| memberOf | hasMember | User or Group is a member of a Group |
 
-Các relation built-in thường được sinh từ field trong spec. Ví dụ spec.owner có thể tạo ownedBy; spec.dependsOn tạo dependsOn; spec.providesApis tạo providesApi.
+Built-in relations are typically generated from fields in `spec`. For instance, `spec.owner` generates `ownedBy`; `spec.dependsOn` generates `dependsOn`; `spec.providesApis` generates `providesApi`.
 
-### 7.2. Ví dụ đồ thị dịch vụ thanh toán
+### 7.2. Payment Service Graph Example
 
 ~~~mermaid
 flowchart TD
@@ -380,98 +380,98 @@ flowchart TD
     SVC -->|"dependsOn"| AUTH["Component: identity-service"]
 ~~~
 
-Từ Component payment-api, lập trình viên có thể lần theo owner, API được cung cấp, database phụ thuộc và dịch vụ xác thực. Khi chọn entity liên quan trên trang Catalog, họ có thể tiếp tục điều hướng qua đồ thị.
+From Component `payment-api`, a developer can trace its owner, provided API, dependent database, and authentication service. Selecting a related entity on the Catalog page lets them continue navigating through the graph.
 
-### 7.3. Relation có thể dangling
+### 7.3. Relations Can Be Dangling
 
-Một relation có thể tham chiếu tới entity chưa tồn tại trong Catalog. Ví dụ Component khai báo spec.owner: group:default/payments nhưng Group payments chưa được ingest. Relation vẫn có thể được phát ra; việc target chưa tồn tại không nhất thiết làm entity nguồn biến mất.
+A relation can reference an entity that does not yet exist in the Catalog. For instance, a Component declares `spec.owner: group:default/payments` before Group `payments` has been ingested. The relation can still be emitted; a missing target does not necessarily cause the source entity to disappear.
 
-Khi điều tra relation không mở được trang đích:
+When investigating a relation whose target page cannot be opened:
 
-1. Đọc targetRef đầy đủ.
-2. Tra cứu entity đích bằng kind, namespace, name.
-3. Kiểm tra Group/User/Component đích có được ingest hay không.
-4. Kiểm tra namespace và cách viết entity reference.
-5. Kiểm tra processor hoặc model tạo relation.
-6. Xác định đây là dangling reference tạm thời hay lỗi metadata thực sự.
+1. Read the full `targetRef`.
+2. Look up the target entity by kind, namespace, and name.
+3. Check whether the target Group/User/Component has been ingested.
+4. Check namespace and entity reference formatting.
+5. Check the processor or model generating the relation.
+6. Determine whether this is a temporary dangling reference or an actual metadata error.
 
-Không nên gọi Catalog API từ bên trong processor chỉ để kiểm tra mọi target có tồn tại hay không. Catalog là hệ thống eventually consistent; việc hard-fail relation chỉ vì entity đích chưa kịp xuất hiện có thể tạo race condition và làm processing chậm. Có thể kiểm tra chất lượng relation bằng tác vụ kiểm toán riêng, plugin cảnh báo hoặc quy trình governance.
+Do not call the Catalog API from inside a processor solely to verify every target exists. The Catalog is eventually consistent; hard-failing relations just because a target entity has not appeared yet can cause race conditions and slow down processing. Relation quality can be audited via separate audit jobs, warning plugins, or governance workflows.
 
-### 7.4. Ownership không phải quyền runtime
+### 7.4. Ownership Is Not Runtime Permission
 
-ownedBy thể hiện ai chịu trách nhiệm duy trì entity và là đầu mối liên hệ khi có sự cố. Nó chủ yếu phục vụ con người hiểu quyền sở hữu trong Catalog. Không dùng relation này làm quyết định authorization runtime cho Kubernetes, cloud hoặc CI/CD.
+`ownedBy` expresses who is responsible for maintaining an entity and serves as the point of contact during incidents. It primarily helps humans understand ownership within the Catalog. Never use this relation to make runtime authorization decisions for Kubernetes, cloud, or CI/CD.
 
-Nếu cần team chỉ được deploy vào namespace nhất định, hãy cấu hình RBAC/IAM/policy ở hệ thống thực thi. Catalog có thể cung cấp ngữ cảnh owner cho trải nghiệm, nhưng không thay thế enforcement.
+If a team should only deploy to a specific namespace, configure RBAC/IAM/policies in the execution system. The Catalog can supply owner context for user experiences, but it does not replace enforcement.
 
-## 8. Đọc entity bằng Catalog REST API
+## 8. Reading Entities via the Catalog REST API
 
-Catalog backend cung cấp JSON REST API. Trong nhiều triển khai, base URL là backend.baseUrl cộng /api/catalog; URL cụ thể có thể khác nếu reverse proxy hoặc deployment cấu hình prefix riêng.
+The Catalog backend exposes a JSON REST API. In many deployments, the base URL is `backend.baseUrl` plus `/api/catalog`; the exact URL may differ if a reverse proxy or deployment configures a custom prefix.
 
-Một số endpoint hữu ích:
+Useful endpoints:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 | --- | --- |
-| GET /entities/by-query | Tìm entity theo filter, text, field, sort và cursor |
-| GET /entities/by-name/{kind}/{namespace}/{name} | Đọc một entity theo entity reference |
-| POST /entities/by-refs | Đọc một nhóm entity theo danh sách refs |
-| GET /locations/by-entity/{kind}/{namespace}/{name} | Tìm location liên quan đến entity |
-| POST /refresh | Yêu cầu refresh một entity theo entityRef |
-| POST /validate-entity | Kiểm tra descriptor có lỗi schema qua API |
+| GET /entities/by-query | Search entities by filter, text, fields, sort, and cursor |
+| GET /entities/by-name/{kind}/{namespace}/{name} | Read one entity by entity reference |
+| POST /entities/by-refs | Read a batch of entities by a list of refs |
+| GET /locations/by-entity/{kind}/{namespace}/{name} | Find locations associated with an entity |
+| POST /refresh | Request refreshing an entity by entityRef |
+| POST /validate-entity | Validate a descriptor for schema errors via API |
 
-Một số endpoint có thể yêu cầu header Authorization: Bearer với Backstage token tùy policy và cấu hình instance.
+Some endpoints may require an `Authorization: Bearer` header with a Backstage token depending on instance policy and configuration.
 
-### 8.1. Đọc một entity
+### 8.1. Reading a Single Entity
 
-Ví dụ lấy Component payment-api:
+Example fetching Component `payment-api`:
 
 ~~~bash
 curl -sS \
   "http://localhost:7007/api/catalog/entities/by-name/component/default/payment-api"
 ~~~
 
-Kết quả là entity JSON cuối cùng sau processing và stitching, không phải bản raw YAML ban đầu. Có thể thấy relations, annotation do Catalog thêm hoặc status nếu có lỗi processing.
+The result is the final JSON entity after processing and stitching, not the initial raw YAML. You may see `relations`, Catalog-added annotations, or `status` if processing errors occurred.
 
-### 8.2. Tìm nhiều entity
+### 8.2. Searching Multiple Entities
 
-Ví dụ tìm các Component có type service:
+Example finding Components with type `service`:
 
 ~~~bash
 curl -sS \
   "http://localhost:7007/api/catalog/entities/by-query?filter=kind=component,spec.type=service&limit=20"
 ~~~
 
-Response có items, totalItems và pageInfo. Nếu có pageInfo.nextCursor, dùng cursor để lấy trang kế tiếp. Endpoint by-query hỗ trợ filter, fields, orderField, full-text search và cursor pagination; không nên dùng endpoint /entities cũ cho truy vấn mới khi đã có by-query.
+The response contains `items`, `totalItems`, and `pageInfo`. If `pageInfo.nextCursor` is present, use the cursor to fetch the next page. The `by-query` endpoint supports filtering, field selection, `orderField`, full-text search, and cursor pagination; avoid the legacy `/entities` endpoint for new queries when `by-query` is available.
 
-Có thể lọc theo relation, ví dụ tất cả Component do Group payments sở hữu:
+You can filter by relation, such as all Components owned by Group `payments`:
 
 ~~~text
 /api/catalog/entities/by-query?filter=kind=component,relations.ownedBy=group:default/payments
 ~~~
 
-Hoặc tìm entity orphan:
+Or find orphan entities:
 
 ~~~text
 /api/catalog/entities/by-query?filter=metadata.annotations.backstage.io/orphan=true
 ~~~
 
-Khi gọi bằng URL thực, cần encode các ký tự đặc biệt nếu client hoặc proxy yêu cầu. Các điều kiện trong một filter set được kết hợp AND; nhiều filter set được kết hợp OR.
+When making actual URL requests, encode special characters if required by the client or proxy. Conditions within a single filter set are combined with AND; multiple filter sets are combined with OR.
 
-### 8.3. Tìm location của entity
+### 8.3. Finding an Entity's Location
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -sS \
   "http://localhost:7007/api/catalog/locations/by-entity/component/default/payment-api"
 ~~~
 
-Endpoint trả location liên quan đến entity, thường gồm id, target và type. Đây là manh mối để tìm nguồn mà Catalog đăng ký. Nếu không tìm thấy location, hãy xem entity được tạo bởi provider hay bởi một luồng khác, và xem các annotation managed-by có sẵn hay không.
+The endpoint returns locations associated with the entity, typically including `id`, `target`, and `type`. This is a clue to locate the source registered with the Catalog. If no location is found, check whether the entity was created by a provider or another flow, and inspect any `managed-by` annotations present.
 
-### 8.4. Refresh không có nghĩa là sửa dữ liệu nguồn
+### 8.4. Refresh Does Not Fix Source Data
 
-Endpoint POST /refresh yêu cầu Catalog xử lý lại entity theo entityRef. Nó không tự sửa YAML, không cấp quyền truy cập Git và không tạo relation còn thiếu nếu dữ liệu nguồn không khai báo quan hệ tương ứng.
+The `POST /refresh` endpoint requests the Catalog to re-process an entity by `entityRef`. It does not fix YAML, grant Git access permissions, or create missing relations if the source data does not declare those relations.
 
-Ví dụ body:
+Example body:
 
 ~~~json
 {
@@ -479,66 +479,66 @@ Ví dụ body:
 }
 ~~~
 
-Sau khi refresh, vẫn cần chờ processing và stitching hoàn tất rồi đọc lại entity. Nếu nguyên nhân là repository không truy cập được, refresh liên tục sẽ không giải quyết được vấn đề gốc.
+After refreshing, still wait for processing and stitching to finish before reading the entity again. If the root cause is an unreachable repository, repeated refreshes will not solve the underlying problem.
 
-## 9. Phân biệt các trạng thái thường bị nhầm
+## 9. Distinguishing Commonly Confused Statuses
 
-| Khái niệm | Được biểu diễn ở đâu | Câu hỏi nó trả lời |
+| Concept | Where It Is Represented | Question It Answers |
 | --- | --- | --- |
-| Catalog processing status | status.items, processing error | Catalog đọc và xử lý metadata có thành công không? |
-| Pending/failed unprocessed entity | Unprocessed Entities plugin/backend module | Entity chưa xuất hiện trong final catalog vì đang chờ hay lỗi? |
-| Orphan | backstage.io/orphan: 'true' | Entity còn được location/nguồn đăng ký giữ sống không? |
-| Build status | CI plugin hoặc CI provider | Pipeline/build gần nhất thành công hay thất bại? |
-| Deployment/runtime health | CD, Kubernetes, monitoring plugin | Workload đang chạy và khỏe không? |
-| Ownership | spec.owner và relation ownedBy | Đội nào chịu trách nhiệm với entity? |
+| Catalog processing status | `status.items`, processing error | Did the Catalog succeed in reading and processing the metadata? |
+| Pending/failed unprocessed entity | Unprocessed Entities plugin/backend module | Is the entity missing from the final catalog because it is pending or failed? |
+| Orphan | `backstage.io/orphan: 'true'` | Is the entity still kept alive by a registered location/source? |
+| Build status | CI plugin or CI provider | Did the latest pipeline/build succeed or fail? |
+| Deployment/runtime health | CD, Kubernetes, monitoring plugins | Is the workload running and healthy? |
+| Ownership | `spec.owner` and `ownedBy` relation | Which team is responsible for the entity? |
 
-Một Component có thể đồng thời:
+A Component can simultaneously:
 
-- Có status processing error vì lần đọc repository mới nhất thất bại.
-- Vẫn hiển thị metadata của phiên bản trước đó.
-- Có ownedBy trỏ đến Group payments.
-- Có CI card báo build gần nhất thành công từ một pipeline cũ.
-- Có dashboard runtime báo workload đang lỗi.
+- Have a processing error status because the latest repository read failed.
+- Still show metadata from the previous version.
+- Have `ownedBy` pointing to Group `payments`.
+- Have a CI card reporting the latest build succeeded from an older pipeline.
+- Have a runtime dashboard reporting the workload is unhealthy.
 
-Các dữ liệu này không mâu thuẫn nếu chúng có nguồn và thời điểm cập nhật khác nhau. Entity page cần làm rõ nguồn dữ liệu và thời điểm cập nhật khi plugin hiển thị trạng thái động.
+These signals do not contradict each other when they come from different sources and update timestamps. The entity page should make data sources and update timestamps clear when plugins render dynamic status.
 
-## 10. Quy trình điều tra thực tế
+## 10. Practical Investigation Workflow
 
-Giả sử lập trình viên báo: “payment-api vẫn hiển thị trong Catalog, nhưng owner và link repository đã cũ; trang còn báo lỗi processing.”
+Suppose a developer reports: "payment-api still shows up in the Catalog, but the owner and repository link are outdated; the page also reports a processing error."
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. **Xác định entity:** dùng component:default/payment-api, kiểm tra đúng kind/namespace/name.
-2. **Đọc entity JSON:** lấy entity qua /entities/by-name/..., xem metadata, spec, relations, status.
-3. **Kiểm tra lỗi processing:** đọc status.items và message; nếu cần, xem log backend hoặc event liên quan.
-4. **Lần theo location:** xem managed-by-location, managed-by-origin-location và endpoint /locations/by-entity/....
-5. **Kiểm tra nguồn:** mở repository/branch/file, xác nhận quyền đọc, đường dẫn, nội dung YAML và commit mới nhất.
-6. **Kiểm tra entity owner:** xác minh spec.owner trỏ đúng Group/User reference và entity đích có tồn tại.
-7. **Kiểm tra orphan:** nếu có annotation orphan, xác định location cha hoặc provider nào đã ngừng giữ entity.
-8. **Sửa ở nguồn có thẩm quyền:** cập nhật metadata trong Git hoặc integration provider, không sửa trực tiếp bản JSON trả về từ API.
-9. **Đợi xử lý hoặc yêu cầu refresh:** sau đó đọc lại entity và xác nhận status/relation/link đã cập nhật.
-10. **Kiểm tra plugin nguồn:** repository link, TechDocs, CI/CD hoặc dashboard có hoạt động và quyền truy cập phù hợp không.
+1. **Identify the entity:** use `component:default/payment-api` and verify kind/namespace/name.
+2. **Read the entity JSON:** fetch the entity via `/entities/by-name/...` and inspect metadata, spec, relations, and status.
+3. **Check processing errors:** read `status.items` and messages; if needed, check backend logs or related events.
+4. **Trace the location:** check `managed-by-location`, `managed-by-origin-location`, and the `/locations/by-entity/...` endpoint.
+5. **Check the source:** open the repository/branch/file, verify read permissions, path, YAML content, and latest commit.
+6. **Check the owner entity:** verify `spec.owner` points to the right Group/User reference and that the target entity exists.
+7. **Check orphan state:** if the orphan annotation is present, identify which parent location or provider stopped keeping the entity alive.
+8. **Fix at the authoritative source:** update metadata in Git or the integration provider, never by directly editing the JSON returned from the API.
+9. **Wait for processing or request a refresh:** then re-read the entity and confirm status/relations/links updated.
+10. **Check source plugins:** verify repository links, TechDocs, CI/CD, or dashboards work with appropriate access permissions.
 
-Không xóa entity đang được nguồn hoạt động quản lý chỉ để ép UI cập nhật. Entity có thể được provider/location đưa trở lại ngay sau đó. Khi muốn loại bỏ entity, phải gỡ hoặc cập nhật đúng location/provider sở hữu nó; thao tác xóa trực tiếp chỉ phù hợp trong những trường hợp như entity orphan theo quy trình quản trị.
+Do not delete an entity managed by an active source just to force a UI refresh. The entity can be re-emitted immediately by the provider/location. To remove an entity, unregister or update the owning location/provider; direct deletion is only appropriate in cases like orphan entities under governance workflows.
 
-## 11. Checklist đọc một entity trước khi hỗ trợ đội phát triển
+## 11. Checklist for Reading an Entity Before Assisting Development Teams
 
-- [ ] Xác định đầy đủ kind:namespace/name.
-- [ ] Kiểm tra apiVersion, kind, metadata.name, metadata.namespace.
-- [ ] Đọc title, description, tags, labels, annotations, links.
-- [ ] Kiểm tra spec.owner, spec.system, spec.type, spec.lifecycle và các dependency phù hợp với kind.
-- [ ] Đọc relations theo type và targetRef.
-- [ ] Xem status.items để nhận diện lỗi Catalog processing nếu có.
-- [ ] Kiểm tra annotation backstage.io/orphan.
-- [ ] Xác định managed-by-location và managed-by-origin-location.
-- [ ] Mở đúng source location, metadata view/edit link và TechDocs source.
-- [ ] Đối chiếu trạng thái CI/CD/runtime ở hệ thống nguồn tương ứng.
-- [ ] Nếu entity không xuất hiện, kiểm tra Unprocessed Entities để phân biệt pending và failed.
-- [ ] Ghi lại nguồn sự thật, commit hoặc thời điểm cập nhật khi báo lỗi.
+- [ ] Identify full `kind:namespace/name`.
+- [ ] Check `apiVersion`, `kind`, `metadata.name`, `metadata.namespace`.
+- [ ] Read `title`, `description`, `tags`, `labels`, `annotations`, `links`.
+- [ ] Check `spec.owner`, `spec.system`, `spec.type`, `spec.lifecycle`, and dependencies appropriate for the kind.
+- [ ] Read `relations` by `type` and `targetRef`.
+- [ ] Inspect `status.items` to identify Catalog processing errors if any.
+- [ ] Check the `backstage.io/orphan` annotation.
+- [ ] Identify `managed-by-location` and `managed-by-origin-location`.
+- [ ] Open the right source location, metadata view/edit links, and TechDocs source.
+- [ ] Cross-check CI/CD/runtime status in the corresponding source systems.
+- [ ] If the entity does not appear, inspect Unprocessed Entities to distinguish pending from failed.
+- [ ] Record the source of truth, commit, or update timestamp when reporting errors.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một entity trả về từ Catalog API có dữ liệu sau:
+An entity returned from the Catalog API contains the following data:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -565,44 +565,44 @@ status:
       message: 'NotFoundError: File not found'
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-1. Entity được định danh bằng entity reference nào?
-2. Hai annotation managed-by-location và managed-by-origin-location nói gì về nguồn?
-3. backstage.io/orphan: 'true' có nghĩa là entity đã bị xóa khỏi Catalog chưa?
-4. status.items đang báo vấn đề thuộc loại nào?
-5. Vì sao entity vẫn xuất hiện dù có lỗi processing?
-6. Cần kiểm tra gì để tìm nguyên nhân owner hoặc database dependency không điều hướng được?
-7. Nếu muốn sửa metadata, nên sửa ở đâu?
+1. Which entity reference identifies this entity?
+2. What do `managed-by-location` and `managed-by-origin-location` say about the source?
+3. Does `backstage.io/orphan: 'true'` mean the entity has already been deleted from the Catalog?
+4. What type of issue is `status.items` reporting?
+5. Why does the entity still appear despite having a processing error?
+6. What should be checked to find out why the owner or database dependency cannot be navigated to?
+7. If you want to fix metadata, where should you make the change?
 
-**Gợi ý đối chiếu:**
+**Reference notes:**
 
-- Entity ref là component:default/order-api.
-- Hai location có thể khác nhau vì location gốc tham chiếu đến location khác.
-- Orphan marker là cảnh báo Catalog tự thêm khi entity không còn được giữ bởi location; entity vẫn có thể tồn tại trong một khoảng thời gian theo orphan strategy.
-- Status processing báo lỗi nguồn/file không tìm thấy; Catalog có thể giữ bản entity hợp lệ cũ.
-- Tra cứu group:default/commerce và resource:default/orders-db, xác minh nguồn và relation target.
-- Sửa location hoặc file nguồn có thẩm quyền, sau đó để Catalog ingest/process/stitch lại.
+- The entity ref is `component:default/order-api`.
+- The two locations may differ because the origin location references another location.
+- The orphan marker is a warning added by the Catalog when an entity is no longer kept alive by a location; the entity may still persist for a period depending on the orphan strategy.
+- Processing status reports a source/file not found error; the Catalog may retain the previous valid entity version.
+- Look up `group:default/commerce` and `resource:default/orders-db`, verifying the sources and relation targets.
+- Fix the location or authoritative source file, then let the Catalog re-ingest, process, and stitch.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Entity là bản mô tả có cấu trúc; entity reference được tạo từ kind, namespace và name.
-- Catalog API trả entity cuối cùng sau ingestion, processing và stitching, không phải raw YAML.
-- status.items phản ánh một số lỗi xử lý Catalog; không phải trạng thái runtime của ứng dụng.
-- Entity cũ có thể vẫn xuất hiện khi lần ingest mới gặp lỗi; luôn kiểm tra status và nguồn.
-- backstage.io/orphan được Catalog quản lý và báo entity không còn được location giữ sống.
-- managed-by-location, managed-by-origin-location, source-location, view-url, edit-url và techdocs-ref phục vụ những mục đích liên kết khác nhau.
-- Relation là cạnh có hướng trong đồ thị entity; dùng targetRef đầy đủ và không xem ownedBy như RBAC.
-- Sửa dữ liệu ở nguồn có thẩm quyền, rồi kiểm tra lại Catalog API sau khi xử lý hoàn tất.
+- An entity is a structured description; its entity reference is formed from kind, namespace, and name.
+- The Catalog API returns the final entity after ingestion, processing, and stitching, not raw YAML.
+- `status.items` reflects certain Catalog processing errors; it is not the application's runtime health.
+- An older entity may remain visible when a new ingestion fails; always inspect status and source.
+- `backstage.io/orphan` is managed by the Catalog and warns that the entity is no longer kept alive by a location.
+- `managed-by-location`, `managed-by-origin-location`, `source-location`, `view-url`, `edit-url`, and `techdocs-ref` serve distinct linking purposes.
+- Relations are directed edges in the entity graph; use full `targetRef` values and do not treat `ownedBy` as RBAC.
+- Edit data at the authoritative source, then re-verify via the Catalog API after processing completes.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching, errors và orphaning.
-2. [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/) — cấu trúc entity và ý nghĩa các trường.
-3. [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/) — entity reference theo kind, namespace và name.
-4. [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — managed-by, source location, TechDocs và các liên kết nguồn.
-5. [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/) — ownership, API và dependency relations.
-6. [Backstage — Well-known Statuses](https://backstage.io/docs/next/features/software-catalog/well-known-statuses/) — status item và backstage.io/catalog-processing; lưu ý trạng thái tài liệu đang phát triển.
-7. [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — truy vấn entity, location, relations và refresh API.
-8. [Backstage — Unprocessed Entities](https://backstage.io/docs/next/features/software-catalog/unprocessed-entities/) — xem entity pending, failed và raw data.
-9. [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/) — tổng quan Catalog và các cách đưa entity vào hệ thống.
+1. [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching, errors, and orphaning.
+2. [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/) — entity structure and field meanings.
+3. [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/) — entity references by kind, namespace, and name.
+4. [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — managed-by, source location, TechDocs, and source links.
+5. [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/) — ownership, API, and dependency relations.
+6. [Backstage — Well-known Statuses](https://backstage.io/docs/next/features/software-catalog/well-known-statuses/) — status items and `backstage.io/catalog-processing`; note that the documentation is evolving.
+7. [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — querying entities, locations, relations, and the refresh API.
+8. [Backstage — Unprocessed Entities](https://backstage.io/docs/next/features/software-catalog/unprocessed-entities/) — inspecting pending, failed, and raw entity data.
+9. [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/) — Catalog overview and ways to ingest entities.

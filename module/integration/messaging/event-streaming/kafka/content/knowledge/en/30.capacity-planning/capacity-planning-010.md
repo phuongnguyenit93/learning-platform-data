@@ -1,218 +1,218 @@
-# Đánh giá tổng chi phí và tiêu chí mở rộng cụm
+# Evaluating Total Cost of Ownership and Cluster Scaling Criteria
 
-Hoạch định năng lực Kafka không dừng ở việc chọn số broker hoặc số partition. Một cluster phải đáp ứng throughput ở giờ cao điểm, lưu đủ dữ liệu trong retention, duy trì replication khi có lỗi, phục vụ các consumer group, đồng thời có ngân sách cho network, backup, quan sát và vận hành. Nếu chỉ tính chi phí máy chủ mà bỏ qua các phần này, dự toán ban đầu thường thấp hơn đáng kể so với tổng chi phí thực tế.
+Kafka capacity planning does not stop at picking broker counts or partition counts. A cluster must absorb peak throughput, retain data for the required retention window, maintain replication during failures, serve all consumer groups, and include budgets for networking, backups, observability, and operations. Sizing only server compute while overlooking these areas typically leaves initial estimates well below actual total cost.
 
-Capacity planning cần trả lời ba câu hỏi:
+Capacity planning must answer three questions:
 
-1. Workload hiện tại và dự báo tăng trưởng cần bao nhiêu tài nguyên?
-2. Chi phí toàn vòng đời của phương án triển khai là bao nhiêu?
-3. Ngưỡng đo lường nào cho biết cần scale up, scale out, tái phân phối partition hoặc tối ưu workload?
+1. How many resources do the current workload and projected growth require?
+2. What is the full lifecycle cost of the deployment option?
+3. Which measurable thresholds signal when to scale up, scale out, rebalance partitions, or optimize workloads?
 
-Bài học này xây dựng cách tính từ workload đến storage, broker, network và chi phí vận hành; sau đó chuyển các phép tính thành tiêu chí mở rộng có thể theo dõi.
+This lesson builds calculations from workload inputs to storage, brokers, network, and operational costs, then translates those calculations into trackable scaling criteria.
 
-## 1. Phạm vi của một capacity plan
+## 1. Scope of a Capacity Plan
 
-Một capacity plan nên bao phủ toàn bộ hệ thống event streaming:
+A capacity plan should cover the entire event streaming platform:
 
-| Lớp | Thành phần cần tính |
+| Layer | Components to include |
 |---|---|
-| Kafka cluster | Broker, CPU, RAM, disk, network, partition, replica |
-| Data lifecycle | Retention, compaction, tiered storage nếu sử dụng, backup và disaster recovery |
-| Client | Producer, consumer group, Kafka Streams, Kafka Connect |
-| Hạ tầng | VM/instance, volume, load balancer, DNS, rack/AZ, network transfer |
-| Vận hành | Monitoring, logging, alerting, security, upgrade, on-call và diễn tập phục hồi |
-| Môi trường | Production, staging, development, performance test và DR |
+| Kafka cluster | Brokers, CPU, RAM, disk, network, partitions, replicas |
+| Data lifecycle | Retention, compaction, tiered storage if used, backup, and disaster recovery |
+| Clients | Producers, consumer groups, Kafka Streams, Kafka Connect |
+| Infrastructure | VMs/instances, volumes, load balancers, DNS, racks/AZs, network transfer |
+| Operations | Monitoring, logging, alerting, security, upgrades, on-call, and recovery drills |
+| Environments | Production, staging, development, performance testing, and DR |
 
-Chi phí cần được đánh giá theo cùng một đơn vị thời gian, thường là tháng hoặc năm. Không so sánh giá broker theo tháng với chi phí network theo GB hoặc chi phí nhân sự theo năm mà không quy đổi.
+Costs must be evaluated over a consistent time unit, typically monthly or annual. Never compare monthly broker pricing directly with per-GB network charges or annual staffing costs without normalizing units.
 
-### Phân biệt capacity và cost
+### Distinguishing Capacity, Cost, and Efficiency
 
-- **Capacity** là khả năng phục vụ workload trong các giới hạn throughput, latency, storage, availability và recovery.
-- **Cost** là nguồn lực tài chính để mua, thuê, vận hành và duy trì capacity đó.
-- **Efficiency** là lượng workload/SLO đạt được trên mỗi đơn vị chi phí.
+- **Capacity** is the ability to serve workloads within throughput, latency, storage, availability, and recovery bounds.
+- **Cost** is the financial spend to purchase, rent, operate, and maintain that capacity.
+- **Efficiency** is the workload/SLO delivered per unit of cost.
 
-Cluster rẻ nhất chưa chắc có tổng chi phí thấp nhất. Nếu cluster thiếu headroom, mỗi lần peak hoặc broker failure có thể gây lag, incident và công việc vận hành bổ sung. Ngược lại, provision quá dư gây lãng phí compute, disk và network trong thời gian dài.
+The cheapest cluster rarely has the lowest total cost. When a cluster lacks headroom, every peak or broker failure triggers lag, incidents, and extra operational toil. Conversely, heavy over-provisioning wastes compute, disk, and network over long periods.
 
-## 2. Thu thập workload trước khi tính tài nguyên
+## 2. Gathering Workload Inputs Before Sizing Resources
 
-Không bắt đầu bằng số broker mong muốn. Trước tiên, mô tả workload theo dữ liệu đo được hoặc giả định đã được xác nhận:
+Do not start with a desired broker count. First characterize the workload from measured data or validated assumptions:
 
-| Đầu vào | Cần ghi nhận |
+| Input | What to record |
 |---|---|
-| Event rate | Average, peak, burst và thời lượng peak (records/s) |
-| Event size | Kích thước trung bình, p95/p99 và phân bố kích thước |
-| Ingress | Byte/s producer gửi vào cluster |
-| Consumer groups | Số group độc lập, throughput và số lần đọc dữ liệu |
-| Retention | Thời gian giữ dữ liệu theo topic |
-| Cleanup policy | delete, compact hoặc compact,delete |
-| Replication | Replication factor và min.insync.replicas |
-| Availability | Số broker/AZ có thể mất mà vẫn đáp ứng SLO |
-| Processing | Kafka Streams state, Connect tasks, retry và DLQ |
-| Growth | Tăng trưởng dữ liệu và traffic theo tháng/quý/năm |
-| Latency | p95/p99 produce, consume và end-to-end |
+| Event rate | Average, peak, burst, and peak duration (records/s) |
+| Event size | Average, p95/p99, and size distribution |
+| Ingress | Bytes/s sent by producers into the cluster |
+| Consumer groups | Independent group counts, throughput, and read passes |
+| Retention | Data retention duration per topic |
+| Cleanup policy | `delete`, `compact`, or `compact,delete` |
+| Replication | Replication factor and `min.insync.replicas` |
+| Availability | Number of brokers/AZs that can fail while still meeting SLOs |
+| Processing | Kafka Streams state, Connect tasks, retries, and DLQs |
+| Growth | Monthly/quarterly/annual data and traffic growth |
+| Latency | p95/p99 produce, consume, and end-to-end latency |
 
-Phân loại topic theo workload. Topic sự kiện giao dịch có thể cần retention dài và RF cao; topic telemetry có thể có record rate lớn nhưng retention ngắn; compacted topic thường giữ trạng thái mới nhất theo key nên không thể tính dung lượng chỉ từ tổng event rate nhân retention như topic delete-only.
+Classify topics by workload. Transactional event topics may require long retention and high RF; telemetry topics may have high record rates with short retention; compacted topics keep the latest state per key and cannot be sized simply from event rate times retention like delete-only topics.
 
-### Dùng peak có thời lượng, không chỉ peak tức thời
+### Use Sustained Peaks with Duration, Not Instantaneous Spikes Alone
 
-Một đợt peak 2 phút và một đợt peak kéo dài 6 giờ có ảnh hưởng khác nhau:
+A 2-minute peak and a 6-hour peak have different effects:
 
-- Peak ngắn có thể được hấp thụ bằng producer buffer, broker headroom và consumer catch-up.
-- Peak dài làm tăng disk growth, network utilization và consumer lag nếu downstream không theo kịp.
-- Burst lặp lại thường xuyên có thể cần capacity thường trực hoặc cơ chế admission control.
+- Short peaks can be absorbed by producer buffers, broker headroom, and consumer catch-up.
+- Long peaks drive disk growth, network utilization, and consumer lag if downstream systems fall behind.
+- Recurring bursts may require permanent baseline capacity or admission control.
 
-Ghi cả peak rate lẫn thời lượng và tần suất. Nếu chỉ lấy trung bình ngày, dự toán có thể bỏ sót giờ cao điểm; nếu lấy peak tức thời làm tải liên tục, dự toán có thể quá dư.
+Record peak rate alongside duration and frequency. Using only daily averages misses peak hours; treating instantaneous spikes as continuous load over-provisions storage.
 
-## 3. Tính ingress và dữ liệu lưu trữ
+## 3. Calculating Ingress and Stored Volume
 
-Gọi:
+Let:
 
-- R: số record mỗi giây.
-- S: kích thước trung bình của record trước compression, byte.
-- C: tỷ lệ kích thước sau compression so với trước compression; ví dụ 0,45 nghĩa là còn 45%.
-- T: retention tính bằng giây.
+- R: records per second.
+- S: average uncompressed record size, bytes.
+- C: compressed-to-uncompressed size ratio; e.g., 0.45 means 45% remaining.
+- T: retention in seconds.
 - RF: replication factor.
-- F: hệ số dự phòng cho index, segment, metadata, compaction và dao động workload.
-- U: tỷ lệ dung lượng disk tối đa dự kiến sử dụng, ví dụ 0,70.
+- F: reserve factor for indexes, segments, metadata, compaction, and workload variance.
+- U: target maximum disk utilization ratio, e.g., 0.70.
 
-Ingress trước compression:
+Uncompressed ingress:
 
 \[
 B_{raw} = R \times S
 \]
 
-Ingress sau compression ước tính:
+Estimated compressed ingress:
 
 \[
 B_{compressed} = R \times S \times C
 \]
 
-Dung lượng một bản sao dữ liệu theo retention:
+Single-copy retained volume:
 
 \[
 D_{leader} = B_{compressed} \times T
 \]
 
-Dung lượng vật lý ước tính cho các replica:
+Estimated physical volume across replicas:
 
 \[
 D_{physical} = D_{leader} \times RF \times F
 \]
 
-Dung lượng disk cần provision:
+Provisioned disk capacity required:
 
 \[
 D_{provisioned} = \frac{D_{physical}}{U}
 \]
 
-Đây là mô hình sizing sơ bộ cho topic có cleanup policy delete. Thực tế cần cộng internal topics, state/changelog, DLQ, segment/index overhead, dữ liệu tạm khi reassignment và compaction. Không dùng công thức này nguyên xi cho compacted topic hoặc tiered storage.
+This is a preliminary sizing model for topics using delete cleanup policy. In practice, add internal topics, state/changelogs, DLQs, segment/index overhead, and temporary space for reassignment and compaction. Do not apply this formula unchanged to compacted topics or tiered storage.
 
-### Ví dụ tính storage
+### Storage Calculation Example
 
-Giả sử một topic có:
+Suppose a topic has:
 
-- 50.000 record/s ở peak kéo dài.
-- Record trung bình 2 KiB (2.048 byte).
-- Compression ratio đo được là 0,45.
-- Retention 7 ngày.
+- 50,000 records/s sustained peak.
+- Average record size 2 KiB (2,048 bytes).
+- Measured compression ratio 0.45.
+- 7-day retention.
 - Replication factor 3.
-- Hệ số dự phòng F=1,2.
-- Mục tiêu disk utilization U=0,70.
+- Reserve factor F=1.2.
+- Target disk utilization U=0.70.
 
-Để tạo phép tính bảo thủ, ví dụ giả định peak 50.000 record/s được duy trì liên tục trong toàn bộ 7 ngày retention. Nếu peak chỉ kéo dài vài giờ, hãy dùng biểu đồ ingress theo thời gian hoặc average có trọng số cho từng khoảng thay vì nhân peak rate với toàn bộ retention.
+For a conservative example, assume the 50,000 records/s peak holds continuously across all 7 days of retention. If peaks last only a few hours, use a time-series ingress profile or time-weighted average instead of multiplying peak rate across the entire retention window.
 
-Ingress trước compression:
-
-\[
-50.000 \times 2.048 = 102.400.000\ byte/s
-\]
-
-Tương đương khoảng 102,4 MB/s theo đơn vị thập phân.
-
-Ingress sau compression:
+Uncompressed ingress:
 
 \[
-102,4 \times 0,45 = 46,08\ MB/s
+50,000 \times 2,048 = 102,400,000\ bytes/s
 \]
 
-Dung lượng một bản sao trong 7 ngày:
+Equivalent to about 102.4 MB/s in decimal units.
+
+Compressed ingress:
 
 \[
-46,08 \times 86.400 \times 7 \approx 27,87\ TB
+102.4 \times 0.45 = 46.08\ MB/s
 \]
 
-Nhân replication factor và hệ số dự phòng:
+Single-replica storage over 7 days:
 
 \[
-27,87 \times 3 \times 1,2 \approx 100,33\ TB
+46.08 \times 86,400 \times 7 \approx 27.87\ TB
 \]
 
-Chia cho mức utilization mục tiêu 70%:
+Multiply by replication factor and reserve factor:
 
 \[
-D_{provisioned} = 100,33 / 0,70 \approx 143,33\ TB
+27.87 \times 3 \times 1.2 \approx 100.33\ TB
 \]
 
-Như vậy, riêng topic này cần khoảng 143 TB dung lượng disk provision theo giả định trên. Nếu phân bố đều trên 6 broker, trung bình gần 23,9 TB disk provision cho mỗi broker. Đây mới là sizing storage; chưa chứng minh 6 broker đủ CPU, network hoặc throughput.
+Divide by 70% target utilization:
 
-### Cẩn thận với compression ratio
+\[
+D_{provisioned} = 100.33 / 0.70 \approx 143.33\ TB
+\]
 
-Compression ratio phụ thuộc loại dữ liệu, codec, batch size và cách producer gom record. JSON lặp field có thể nén tốt; payload đã nén hoặc mã hóa có thể gần như không giảm thêm. Dùng kết quả benchmark trên dữ liệu đại diện thay vì lấy tỷ lệ quảng cáo của codec.
+Thus, this topic alone needs roughly 143 TB of provisioned disk under those assumptions. Evenly spread across 6 brokers, that averages nearly 23.9 TB provisioned per broker. This covers storage sizing only; it does not prove 6 brokers have sufficient CPU, network, or throughput.
 
-Kafka nén theo batch. Nếu producer gửi các batch quá nhỏ, compression ratio có thể kém hơn benchmark với batch lớn. Tăng compression cũng tiêu tốn CPU; cần đo cả network/disk tiết kiệm được và CPU tăng thêm.
+### Watch Compression Ratios Carefully
 
-## 4. Retention, compaction và dữ liệu không thể tính bằng một công thức
+Compression ratios depend on data type, codec, batch size, and producer batching behavior. Repetitive JSON fields compress well; already-compressed or encrypted payloads barely shrink further. Use benchmark results from representative data rather than advertised codec ratios.
 
-### Topic dùng cleanup.policy=delete
+Kafka compresses by batch. If producers send tiny batches, compression ratios can degrade compared to large-batch benchmarks. Higher compression also consumes CPU; measure both network/disk savings and added CPU cost.
 
-Với topic delete-only, dữ liệu được giữ theo retention time/size và xóa theo segment. Dung lượng gần đúng có thể tính từ ingress sau compression nhân retention. Tuy nhiên, segment hiện tại, thời điểm cleanup và cấu hình retention tạo ra độ lệch so với phép tính liên tục.
+## 4. Retention, Compaction, and Workloads Outside a Single Formula
 
-### Topic dùng cleanup.policy=compact
+### Topics Using `cleanup.policy=delete`
 
-Compaction giữ giá trị mới nhất theo key và có thể giữ tombstone trong khoảng delete retention. Dung lượng phụ thuộc:
+With delete-only topics, data is kept by retention time/size and removed per segment. Approximate size equals compressed ingress times retention. However, active segments, deletion cadence, and retention settings create variance from a continuous formula.
 
-- Số key duy nhất.
-- Kích thước value mới nhất của mỗi key.
-- Tần suất cập nhật key.
-- Tombstone và delete retention.
-- Tốc độ log cleaner và lượng dữ liệu chờ compact.
+### Topics Using `cleanup.policy=compact`
 
-Không lấy toàn bộ event rate nhân retention để ước lượng compacted topic như thể mọi phiên bản đều được giữ. Ngược lại, cũng không giả định compaction xóa dữ liệu ngay khi có update; các segment cũ chỉ được dọn khi cleaner xử lý.
+Compaction keeps the latest value per key and preserves tombstones for the delete retention window. Storage depends on:
 
-### Topic dùng compact,delete
+- Number of unique keys.
+- Latest value size per key.
+- Key update frequency.
+- Tombstones and delete retention.
+- Log cleaner speed and backlog awaiting compaction.
 
-Topic có thể kết hợp giữ trạng thái mới nhất theo key với giới hạn retention. Hãy mô hình riêng cả số key, update rate, tombstone retention và retention theo thời gian/dung lượng. Xác nhận semantics có phù hợp với consumer cần khôi phục state hay không.
+Do not multiply full event rate by retention to size compacted topics as if every historical version stays forever. Conversely, do not assume compaction frees space immediately on every update; older segments are only cleaned when the cleaner runs.
 
-### Internal topics và state store
+### Topics Using `compact,delete`
 
-Capacity plan cần cộng:
+Topics can combine retaining latest state per key with retention caps. Model key counts, update rates, tombstone retention, and time/size retention separately. Verify whether semantics align with consumers needing state recovery.
+
+### Internal Topics and State Stores
+
+Capacity plans must include:
 
 - Kafka Streams changelog topics.
 - Repartition topics.
-- Kafka Connect config, offset, status topics.
-- Retry topics và DLQ.
+- Kafka Connect config, offset, and status topics.
+- Retry topics and DLQs.
 - Transaction state/metadata overhead.
-- Topic schema history hoặc topic nội bộ riêng của connector plugin.
+- Schema history topics or connector-specific internal topics.
 
-Với Kafka Streams, local state store trên từng instance cũng cần disk riêng; changelog topic trên broker có replication factor và retention/compaction riêng. Không tính changelog là thay thế cho local disk hoặc cộng hai dung lượng vào cùng một filesystem.
+In Kafka Streams, local state stores on each instance also need local disk; broker-side changelog topics have their own replication factor and retention/compaction settings. Do not treat changelogs as substitutes for local disks or merge both capacities onto one filesystem.
 
-## 5. Tính số broker từ storage, throughput và fault tolerance
+## 5. Sizing Broker Count from Storage, Throughput, and Fault Tolerance
 
-Số broker tối thiểu cần xét nhiều ràng buộc:
+Minimum broker count must satisfy multiple constraints:
 
 \[
 N_{brokers} \geq \max(N_{storage}, N_{throughput}, N_{failure})
 \]
 
-Trong đó:
+Where:
 
-- N_storage: số broker cần để chứa replica trong giới hạn disk utilization.
-- N_throughput: số broker cần để chịu tải network/CPU/disk đã benchmark.
-- N_failure: số broker cần để cluster còn đáp ứng SLO khi mất broker/AZ theo mục tiêu availability.
+- N_storage: brokers needed to hold replicas within disk utilization limits.
+- N_throughput: brokers needed to handle benchmarked network/CPU/disk load.
+- N_failure: brokers needed to keep meeting SLOs during broker/AZ failures per availability targets.
 
-### Ước lượng theo storage
+### Sizing by Storage
 
-Nếu tổng dung lượng provision cần là D_provisioned, disk provision khả dụng mỗi broker là D_broker:
+If total provisioned capacity needed is D_provisioned and usable provisioned disk per broker is D_broker:
 
 \[
 N_{storage} =
@@ -221,36 +221,36 @@ N_{storage} =
 \right\rceil
 \]
 
-Ví dụ cần 143,3 TB và mỗi broker có 24 TB disk provision:
+For example, needing 143.3 TB with 24 TB provisioned disk per broker:
 
 \[
-N_{storage} = \lceil 143,3 / 24 \rceil = 6
+N_{storage} = \lceil 143.3 / 24 \rceil = 6
 \]
 
-Sáu broker là mức tối thiểu theo phép chia dung lượng. Nếu cần chịu lỗi một broker mà vẫn giữ utilization dưới ngưỡng, phải tính lại với dung lượng của broker còn lại sau failure:
+Six brokers is the minimum by capacity division. To survive one broker failure while keeping utilization below threshold, recalculate using surviving broker capacity:
 
 \[
 D_{available,N-1} = (N-1)\times D_{broker}
 \]
 
-Với mục tiêu vẫn chứa đủ dung lượng đã tính sau khi mất một broker, số broker cần ít nhất:
+To still hold full calculated capacity after losing one broker, minimum brokers required are at least:
 
 \[
 N_{storage,N-1} =
 \left\lceil \frac{D_{provisioned}}{D_{broker}} \right\rceil + 1
 \]
 
-Trong ví dụ 143,3 TB và 24 TB/broker, cần 7 broker nếu muốn sau khi mất một broker vẫn còn 6 broker với tổng 144 TB provision. Sáu broker ban đầu chỉ đáp ứng storage khi tất cả broker đều khỏe. Đây vẫn là phép chia dung lượng tổng; cần kiểm tra replica placement, AZ/rack, disk headroom và lượng dữ liệu phải rebuild sau failure.
+In the 143.3 TB and 24 TB/broker example, 7 brokers are needed so losing one leaves 6 brokers totaling 144 TB provisioned. The initial 6 brokers only satisfy storage when every broker is healthy. This remains aggregate division; check replica placement, AZs/racks, disk headroom, and post-failure rebuild volume.
 
-### Ước lượng theo throughput
+### Sizing by Throughput
 
-Benchmark một broker trong điều kiện production-like để xác định throughput bền vững ở latency SLO. Gọi:
+Benchmark one broker under production-like conditions to find sustainable throughput at latency SLOs. Let:
 
-- B_cluster: tổng byte/s cần broker phục vụ, tính cả write, fetch và replication traffic theo mô hình đo.
-- B_broker: throughput bền vững của một broker ở cấu hình tương đương.
-- H: headroom cho peak, skew và recovery.
+- B_cluster: total bytes/s brokers must serve, covering writes, fetches, and replication per the measurement model.
+- B_broker: sustainable throughput of one broker under matching configuration.
+- H: headroom for peaks, skew, and recovery.
 
-Ước lượng:
+Estimate:
 
 \[
 N_{throughput} =
@@ -259,99 +259,99 @@ N_{throughput} =
 \right\rceil
 \]
 
-Không cộng trùng traffic. Ví dụ nếu benchmark B_broker đã bao gồm replication và consumer fetch với đúng replication factor, không nhân replication lần nữa trong B_cluster. Ghi rõ throughput đo là ingress, egress, tổng NIC hay disk throughput để phép tính có ý nghĩa.
+Avoid double-counting traffic. If the benchmarked B_broker already includes replication and consumer fetches at the target replication factor, do not multiply replication into B_cluster a second time. State clearly whether throughput measures ingress, egress, total NIC, or disk throughput.
 
-### Kiểm tra fault tolerance
+### Checking Fault Tolerance
 
-Nếu cần chịu mất một broker, cluster còn đủ broker và replica để:
+If the cluster must survive losing one broker, enough brokers and replicas must remain to:
 
-- Duy trì leader cho mọi partition.
-- Đạt min.insync.replicas của topic quan trọng.
-- Phục vụ producer/consumer ở mức SLO đã chọn.
-- Đồng bộ lại replica sau khi broker quay lại hoặc được thay thế.
+- Maintain leaders for all partitions.
+- Satisfy `min.insync.replicas` for critical topics.
+- Serve producers/consumers within chosen SLOs.
+- Re-synchronize replicas when the broker returns or is replaced.
 
-Replication factor 3 không tự bảo đảm chịu mọi lỗi. Nếu ba replica của partition cùng nằm trong một AZ hoặc cùng một failure domain, mất AZ có thể làm partition offline. Dùng rack awareness và phân bố replica qua các failure domain theo thiết kế.
+Replication factor 3 does not automatically tolerate all faults. If all three replicas of a partition sit in one AZ or failure domain, an AZ outage can take partitions offline. Use rack awareness and distribute replicas across designed failure domains.
 
-## 6. Network capacity và chi phí truyền dữ liệu
+## 6. Network Capacity and Data Transfer Costs
 
-Network thường bị đánh giá thấp vì chỉ nhìn producer ingress. Một cluster còn phải truyền:
+Network demand is often underestimated when looking only at producer ingress. A cluster also transmits:
 
-- Producer đến partition leader.
-- Leader đến follower để replication.
-- Broker đến các consumer group.
-- Broker đến Kafka Streams/Connect client.
-- Cross-AZ traffic nếu leader, follower, consumer hoặc storage ở các zone khác nhau.
-- Reassignment, recovery và restore traffic.
+- Producers to partition leaders.
+- Leaders to followers for replication.
+- Brokers to consumer groups.
+- Brokers to Kafka Streams/Connect clients.
+- Cross-AZ traffic when leaders, followers, consumers, or storage span zones.
+- Reassignment, recovery, and restore traffic.
 
-Một mô hình tổng quát:
+General model:
 
 \[
 B_{network} =
 B_{produce} + B_{replication} + B_{consume} + B_{recovery}
 \]
 
-Đây là tổng traffic theo hướng cần tính cho NIC/đường truyền; phải tránh đếm trùng cùng một byte ingress/egress khi đo theo một interface hoặc toàn cluster.
+This represents total directional traffic to budget for NICs/links; avoid double-counting the same byte as both ingress and egress when sizing a single interface or cluster aggregate.
 
-Với RF=3, mỗi record được ghi vào leader và được follower fetch để duy trì hai replica còn lại. Vì vậy replication tạo thêm traffic nội bộ đáng kể. Khi nhiều consumer group độc lập đọc cùng topic, dữ liệu có thể được fetch nhiều lần; số group tăng có thể làm broker egress tăng dù ingress không đổi.
+With RF=3, every record written to a leader is fetched by followers to maintain two additional replicas, generating substantial internal replication traffic. When multiple independent consumer groups read the same topic, data is fetched multiple times; adding groups increases broker egress even while ingress stays flat.
 
-### Cross-AZ transfer
+### Cross-AZ Transfers
 
-Nếu replica nằm ở AZ khác leader, replication traffic có thể phát sinh chi phí liên vùng theo pricing của cloud. Consumer đọc từ broker ở AZ khác cũng có thể tạo cross-AZ transfer. Chi phí phụ thuộc topology mạng, routing, rack-aware replica assignment, follower fetching và nhà cung cấp cloud.
+When replicas sit in a different AZ from the leader, replication traffic can incur cloud inter-zone transfer fees. Consumers reading from brokers in another AZ can also trigger cross-AZ transfer charges. Costs depend on network topology, routing, rack-aware assignment, follower fetching, and cloud provider billing.
 
-Để giảm chi phí:
+To reduce transfer costs:
 
-- Đặt producer/consumer gần broker hoặc trong cùng region khi phù hợp.
-- Bật rack awareness và thiết kế replica distribution theo AZ.
-- Đánh giá follower fetching nếu workload và phiên bản hỗ trợ.
-- Tránh consumer group dư thừa đọc toàn bộ topic nếu không cần.
-- Dùng compression và batching để giảm byte truyền.
-- Theo dõi network egress/cross-zone theo topic, broker và consumer group.
+- Place producers/consumers near brokers or in the same region where appropriate.
+- Enable rack awareness and design AZ replica distribution deliberately.
+- Evaluate follower fetching if supported by your Kafka version and workload.
+- Eliminate redundant consumer groups reading full topics unnecessarily.
+- Use compression and batching to reduce transmitted bytes.
+- Track network egress/cross-zone bytes by topic, broker, and consumer group.
 
-Không hy sinh durability hoặc availability chỉ để giảm cross-AZ traffic. Phân bố replica trong cùng một AZ có thể rẻ hơn nhưng làm tăng blast radius khi AZ lỗi.
+Never sacrifice durability or availability solely to cut cross-AZ traffic. Placing all replicas in one AZ may be cheaper, at the cost of losing availability or data during an AZ failure.
 
-## 7. CPU, RAM và disk I/O
+## 7. CPU, RAM, and Disk I/O
 
 ### CPU
 
-CPU broker tiêu thụ cho:
+Broker CPU is spent on:
 
 - Network request handling.
-- TLS/SASL authentication và encryption.
+- TLS/SASL authentication and encryption.
 - Compression/decompression.
-- Replication và request scheduling.
-- Log cleaning, compaction và index maintenance.
+- Replication and request scheduling.
+- Log cleaning, compaction, and index maintenance.
 
-CPU client tiêu thụ cho serialization, compression, deserialization, validation và xử lý nghiệp vụ. Kafka Streams/Connect cần thêm CPU cho processor task, connector task và chuyển đổi dữ liệu.
+Client CPU is spent on serialization, compression, deserialization, validation, and business logic. Kafka Streams/Connect require extra CPU for processor tasks, connector tasks, and data transformations.
 
 ### RAM
 
-RAM được dùng cho:
+RAM is allocated to:
 
-- JVM heap và object/request buffers.
-- Page cache của hệ điều hành.
+- JVM heap and object/request buffers.
+- OS page cache.
 - Network buffers.
-- Producer accumulator và consumer fetch buffers.
-- Kafka Streams cache và RocksDB block cache.
-- Kafka Connect converter, SMT và connector buffers.
+- Producer accumulators and consumer fetch buffers.
+- Kafka Streams caches and RocksDB block caches.
+- Kafka Connect converters, SMTs, and connector buffers.
 
-Không cấp gần hết RAM vật lý cho JVM heap. Kafka broker dựa nhiều vào page cache của hệ điều hành để phục vụ log segment. JVM heap quá lớn có thể làm giảm page cache và tăng thời gian GC.
+Never allocate nearly all physical RAM to JVM heap. Kafka brokers rely heavily on OS page cache to serve log segments. Oversized JVM heaps starve page cache and lengthen GC pauses.
 
 ### Disk I/O
 
-Disk phải chịu:
+Disks must handle:
 
-- Append log của leader.
-- Fetch/replication của follower.
-- Consumer read.
-- Index/segment rolling và retention cleanup.
+- Leader log appends.
+- Follower fetch/replication writes.
+- Consumer reads.
+- Index/segment rolling and retention cleanup.
 - Log compaction.
-- Reassignment và recovery.
+- Reassignment and recovery.
 
-SSD/NVMe có thể cải thiện IOPS/latency nhưng chi phí cao hơn. HDD dung lượng lớn có thể phù hợp workload throughput tuần tự, nhưng cần benchmark random read, compaction và latency p99. Không chọn storage chỉ dựa trên MB/s tuần tự được công bố.
+SSD/NVMe storage boosts IOPS/latency at higher cost. Large HDDs may handle sequential throughput workloads, yet require benchmarking for random reads, compaction, and p99 latency. Do not choose storage based solely on advertised sequential MB/s.
 
-## 8. Tính tổng chi phí sở hữu (TCO)
+## 8. Calculating Total Cost of Ownership (TCO)
 
-TCO của Kafka nên tính cả hạ tầng và vận hành:
+Kafka TCO should cover both infrastructure and operations:
 
 \[
 TCO =
@@ -359,280 +359,280 @@ C_{compute} + C_{disk} + C_{network} + C_{managed}
 + C_{observability} + C_{backup/DR} + C_{operations}
 \]
 
-Trong đó:
+Where:
 
-| Khoản mục | Thành phần chi phí |
+| Line item | Cost components |
 |---|---|
-| Compute | Broker VM/instance, controller, Connect worker, Streams application |
-| Disk | Data volume, IOPS/throughput tier, snapshot và dung lượng dự phòng |
+| Compute | Broker VMs/instances, controllers, Connect workers, Streams apps |
+| Disk | Data volumes, IOPS/throughput tiers, snapshots, and reserve space |
 | Network | Ingress/egress, cross-AZ, cross-region, NAT, private connectivity |
-| Managed service | Phí dịch vụ Kafka managed nếu dùng, storage/throughput tier và support plan |
-| Observability | Metrics, logs, traces, retention của telemetry và alerting |
-| Backup/DR | Backup, object storage, replication liên vùng, cluster dự phòng và diễn tập |
-| Operations | Nhân sự on-call, upgrade, patch, capacity review, security và incident response |
-| Non-production | Dev, staging, performance test, integration test và môi trường thử nâng cấp |
+| Managed service | Managed Kafka service fees, storage/throughput tiers, and support plans |
+| Observability | Metrics, logs, traces, telemetry retention, and alerting |
+| Backup/DR | Backups, object storage, cross-region replication, standby clusters, and drills |
+| Operations | On-call staffing, upgrades, patching, capacity reviews, security, and incident response |
+| Non-production | Dev, staging, performance test, integration test, and upgrade test environments |
 
-Apache Kafka mã nguồn mở không có nghĩa chi phí vận hành bằng 0. Với self-managed, chi phí phần mềm có thể thấp nhưng tổ chức chịu trách nhiệm provisioning, patching, monitoring, scaling, backup, security và incident response. Với managed Kafka, một phần công việc chuyển sang nhà cung cấp nhưng vẫn cần tính phí dịch vụ, network, storage, client, DR và giới hạn tính năng.
+Open-source Apache Kafka does not mean zero operational cost. Self-managed deployments reduce software licensing yet place provisioning, patching, monitoring, scaling, backups, security, and incident response on your team. Managed Kafka shifts some operational work to a provider, while still requiring budgets for service fees, networking, storage, clients, DR, and platform limits.
 
-### Bảng dự toán theo tháng
+### Monthly Cost Worksheet
 
-Tạo bảng theo từng môi trường và từng loại tài nguyên:
+Build a table per environment and resource type:
 
-| Hạng mục | Số lượng | Đơn giá/tháng | Thành tiền/tháng |
-|---|---:|---:|---:|
-| Broker compute | N broker | Giá/instance | N × giá |
-| Controller/metadata nodes | N controller | Giá/instance | N × giá |
-| Broker data disk | TB provision | Giá/TB | TB × giá |
-| IOPS/throughput add-on | Theo volume | Giá tier | Theo báo giá |
-| Cross-AZ/network egress | GB/tháng | Giá/GB | GB × giá |
-| Connect/Streams compute | Instance/task capacity | Giá/instance | Theo cấu hình |
-| Metrics/log retention | GB/tháng | Giá/GB | Theo ingest và retention |
-| Backup/DR | Storage + transfer | Giá tương ứng | Theo chính sách |
-| Operations | Giờ/người-tháng | Cost nội bộ | Theo phân bổ |
+| Item | Quantity | Unit price/month | Monthly total |
+|---|---|---:|---:|
+| Broker compute | N brokers | Price/instance | N × price |
+| Controller/metadata nodes | N controllers | Price/instance | N × price |
+| Broker data disk | TB provisioned | Price/TB | TB × price |
+| IOPS/throughput add-on | Per volume | Tier price | Per quote |
+| Cross-AZ/network egress | GB/month | Price/GB | GB × price |
+| Connect/Streams compute | Instance/task capacity | Price/instance | Per config |
+| Metrics/log retention | GB/month | Price/GB | Per ingest and retention |
+| Backup/DR | Storage + transfer | Corresponding price | Per policy |
+| Operations | Person-hours/month | Internal rate | Per allocation |
 
-Tổng chi phí tháng:
+Total monthly cost:
 
 \[
 C_{monthly} = \sum_i Quantity_i \times UnitCost_i
 \]
 
-Chi phí năm:
+Annual cost:
 
 \[
 C_{annual} = 12 \times C_{monthly} + C_{one\_time}
 \]
 
-C_one_time có thể gồm migration, setup, load test, đào tạo, xây dựng automation và chuyển đổi dữ liệu. Không đưa các khoản one-time vào monthly run rate rồi nhân 12 nếu muốn so sánh TCO chính xác.
+`C_one_time` covers migrations, setup, load testing, training, automation build-out, and data cutovers. Exclude one-time expenses from monthly run-rate before multiplying by 12 for accurate TCO comparisons.
 
-### Đo hiệu quả chi phí
+### Measuring Cost Efficiency
 
-TCO tuyệt đối giúp lập ngân sách, nhưng để so sánh các phương án có quy mô khác nhau nên tính thêm đơn giá workload:
+Absolute TCO sets budgets, while unit workload metrics compare options of differing scale:
 
 \[
 CostPerMillionEvents =
-\frac{C_{monthly}}{Events_{monthly}/1.000.000}
+\frac{C_{monthly}}{Events_{monthly}/1,000,000}
 \]
 
-Hoặc:
+Or:
 
 \[
 CostPerGBMonth =
 \frac{C_{monthly}}{AverageStoredGB}
 \]
 
-Chỉ so sánh hai chỉ số này khi retention, replication, SLO, availability và phạm vi chi phí được tính giống nhau. Một cluster có cost/GB-month thấp hơn nhưng không đáp ứng RPO/RTO không phải phương án tương đương.
+Only compare these unit metrics when retention, replication, SLOs, availability, and cost scope match. A cluster with lower cost/GB-month that misses RPO/RTO is not an equivalent option.
 
-### Self-managed và managed Kafka
+### Self-Managed vs. Managed Kafka
 
-| Tiêu chí | Self-managed | Managed Kafka |
+| Criterion | Self-managed | Managed Kafka |
 |---|---|---|
-| Compute/storage | Tự chọn và quản lý | Theo tier/instance/throughput của nhà cung cấp |
-| Patching/upgrade | Đội vận hành chịu trách nhiệm | Nhà cung cấp hỗ trợ hoặc quản lý một phần |
-| Scaling | Tự lập kế hoạch và reassignment | Có thể có cơ chế scale, vẫn cần đánh giá giới hạn |
-| Network | Tự chịu chi phí cloud/network | Có thể tính riêng egress, cross-zone hoặc private link |
-| Observability | Tự triển khai hoặc mua dịch vụ | Có dashboard tích hợp, có thể tính phí telemetry |
-| Recovery | Tự thiết kế và diễn tập | SLA/DR phụ thuộc gói dịch vụ và cấu hình |
-| Flexibility | Kiểm soát sâu cấu hình | Có giới hạn theo dịch vụ |
-| Operations | Nhiều trách nhiệm nội bộ | Giảm một phần việc quản trị cluster |
+| Compute/storage | Self-selected and managed | Provider tiers, instances, or throughput units |
+| Patching/upgrades | Operations team responsible | Provider assists or manages partially |
+| Scaling | Self-planned with reassignments | May offer scaling tools; still verify limits |
+| Network | Direct cloud/network charges | Egress, cross-zone, or private link may bill separately |
+| Observability | Self-deployed or third-party | Built-in dashboards; telemetry may bill extra |
+| Recovery | Self-designed and rehearsed | SLA/DR depends on service tier and configuration |
+| Flexibility | Deep configuration control | Constrained by managed service guardrails |
+| Operations | Heavy internal ownership | Offloads part of cluster administration |
 
-So sánh bằng cùng workload, SLO, retention, RF/availability và DR target. Không so giá một cụm managed nhỏ với self-managed cluster có thêm DR, monitoring và nhân sự trực vận hành.
+Compare using identical workloads, SLOs, retention, RF/availability, and DR targets. Do not compare a small managed cluster's list price against a self-managed cluster bundled with DR, monitoring, and on-call engineering.
 
-## 9. Chi phí của headroom và khả năng chịu lỗi
+## 9. Cost of Headroom and Fault Tolerance
 
-Headroom là capacity chưa dùng hết để hấp thụ peak, tăng trưởng và sự cố. Headroom quá thấp làm cluster dễ chạm ngưỡng; headroom quá cao làm chi phí idle tăng.
+Headroom is unconsumed capacity reserved to absorb peaks, growth, and incidents. Too little headroom pushes the cluster onto thresholds; too much inflates idle spend.
 
-Một số headroom cần tính riêng:
+Budget distinct headroom for:
 
-- Disk headroom để retention không lấp đầy volume và compaction có chỗ tạo file tạm.
-- Network headroom để replication, recovery và consumer fetch không bão hòa NIC.
-- CPU headroom để chịu compression, TLS, log cleaner và request burst.
-- Broker headroom để một broker mất mà các broker còn lại không vượt SLO.
-- Consumer headroom để xử lý peak hoặc downstream phục hồi sau outage.
+- Disk headroom so retention never fills volumes and compaction has temporary workspace.
+- Network headroom so replication, recovery, and consumer fetches never saturate NICs.
+- CPU headroom for compression, TLS, log cleaners, and request bursts.
+- Broker headroom so surviving brokers meet SLOs when one broker fails.
+- Consumer headroom for peaks or catching up after downstream outages.
 
-Không dùng một tỷ lệ headroom cho tất cả tài nguyên. Disk utilization 70% có thể là mục tiêu dự phòng hợp lý trong một môi trường, trong khi CPU hoặc network cần ngưỡng khác dựa trên benchmark và burst profile.
+Do not apply one headroom percentage to all resources. 70% disk utilization may be a sensible target in one environment, while CPU or network requires different thresholds grounded in benchmarks and burst profiles.
 
-### N+1 capacity
+### N+1 Capacity
 
-Nếu yêu cầu cluster tiếp tục phục vụ sau khi mất một broker, sizing phải chứng minh N-1 broker còn lại chịu được workload cần thiết. Nếu chỉ đủ tải khi tất cả N broker đều khỏe, hệ thống không có headroom cho failure.
+If the cluster must keep serving after losing one broker, sizing must prove the remaining N-1 brokers sustain required load. If capacity only suffices when all N brokers are healthy, the system has no failure headroom.
 
-Một kiểm tra đơn giản:
+A quick check:
 
 \[
 LoadPerBroker_{N-1} =
 \frac{ClusterLoad}{N-1}
 \]
 
-Đây là trung bình lý tưởng. Thực tế phải xét leader/replica assignment, rack, key skew và broker bị mất đang giữ partition nào. Cần kiểm thử failure thực tế trong môi trường tương đương production.
+This is an ideal average. Actual checks must account for leader/replica assignments, racks, key skew, and which partitions the failed broker hosted. Test real failures in a production-equivalent environment.
 
-## 10. Tiêu chí mở rộng cụm
+## 10. Cluster Scaling Criteria
 
-Không scale chỉ vì một metric vượt ngưỡng trong vài giây. Dùng ngưỡng cảnh báo, ngưỡng hành động và thời gian duy trì để tránh phản ứng quá mức với burst ngắn.
+Do not scale solely because one metric spikes for a few seconds. Use early warning thresholds, action thresholds, and sustained durations to avoid overreacting to brief bursts.
 
-| Tín hiệu | Cảnh báo sớm | Cần đánh giá scale khi |
+| Signal | Early warning | Evaluate scaling when |
 |---|---|---|
-| Disk utilization | Tăng đều, còn ít headroom | Dự báo chạm ngưỡng trước lần capacity review tiếp theo hoặc compaction/recovery không còn chỗ |
-| Broker CPU | Cao kéo dài | Request queue/latency tăng và CPU là bottleneck đã xác nhận |
-| Network | NIC bão hòa theo chu kỳ | Produce/fetch/replication latency tăng do network |
-| Request latency | p95/p99 xấu dần | Vượt SLO liên tục dù client/batch đã tối ưu |
-| Under-replicated partitions | Tăng bất thường | Replica không catch up và durability margin suy giảm |
-| Consumer lag | Tăng liên tục | Consumer throughput thấp hơn ingress trong khoảng thời gian dài |
-| Partition skew | Một vài partition nóng | Hot partition làm lag/latency vượt SLO trong khi phần còn lại rảnh |
-| Recovery time | Restore/reassignment kéo dài | RTO mục tiêu không đạt hoặc recovery cạnh tranh tải production |
-| Growth forecast | Tốc độ tăng vượt dự báo | Dự báo capacity hết trước lead time mua/provision |
+| Disk utilization | Rising steadily, shrinking headroom | Projected to hit limit before next capacity review, or compaction/recovery lacks space |
+| Broker CPU | Sustained elevation | Request queues/latency climb and CPU is confirmed bottleneck |
+| Network | Periodic NIC saturation | Produce/fetch/replication latency rises due to network |
+| Request latency | Degrading p95/p99 | Breaching SLO consistently despite tuned clients/batches |
+| Under-replicated partitions | Unusual spikes | Replicas fail to catch up and durability margin erodes |
+| Consumer lag | Continuous growth | Consumer throughput trails ingress for extended periods |
+| Partition skew | A few hot partitions | Hot partitions breach lag/latency SLOs while others sit idle |
+| Recovery time | Prolonged restores/reassignments | Target RTO missed or recovery contends with production load |
+| Growth forecast | Growth outpaces projection | Capacity exhaustion projected sooner than procurement/provisioning lead time |
 
-### Dự báo thời điểm hết dung lượng
+### Forecasting Time to Disk Limit
 
-Nếu disk usage hiện tại là D_now, tốc độ tăng trung bình là G byte/ngày và giới hạn vận hành là D_limit:
+If current disk usage is D_now, average daily growth is G bytes/day, and the operational cap is D_limit:
 
 \[
 DaysToLimit =
 \frac{D_{limit} - D_{now}}{G}
 \]
 
-Ví dụ disk đang dùng 18 TB, giới hạn vận hành là 24 TB, tăng 0,2 TB/ngày:
+For example, currently using 18 TB with an operational cap of 24 TB and growing 0.2 TB/day:
 
 \[
-DaysToLimit = (24-18)/0,2 = 30\ ngày
+DaysToLimit = (24-18)/0.2 = 30\ days
 \]
 
-Nếu lead time mua/provision disk là 21 ngày, không nên đợi đến ngày thứ 29 mới bắt đầu mở rộng. Cần trigger theo forecast và buffer cho peak, maintenance, reassignment.
+If disk procurement/provisioning lead time is 21 days, do not wait until day 29 to scale. Trigger scaling from forecasts with buffers for peaks, maintenance, and reassignments.
 
-### Định nghĩa ngưỡng có thể hành động
+### Defining Actionable Thresholds
 
-Một alert tốt phải trả lời:
+A good alert answers:
 
-- Metric nào vượt ngưỡng?
-- Scope là cluster, broker, topic, partition hay consumer group?
-- Vượt trong bao lâu?
-- SLO hoặc durability nào bị đe dọa?
-- Người trực cần kiểm tra gì trước khi scale?
-- Scale theo chiều nào và có tác động ordering/reassignment không?
+- Which metric crossed threshold?
+- Is scope cluster, broker, topic, partition, or consumer group?
+- For how long has it breached?
+- Which SLO or durability guarantee is threatened?
+- What must the on-call engineer check before scaling?
+- Which dimension should scale, and are there ordering/reassignment side effects?
 
-Alert “CPU > 80%” đơn lẻ không đủ để quyết định thêm broker. Cần đối chiếu request latency, queue, disk, network và throughput để xác định bottleneck.
+A standalone "CPU > 80%" alert is insufficient to add brokers. Correlate request latency, queues, disk, network, and throughput to pinpoint the true bottleneck.
 
-## 11. Chọn scale up hay scale out
+## 11. Choosing Scale Up vs. Scale Out
 
-### Scale up
+### Scale Up
 
-Tăng CPU, RAM, disk IOPS hoặc network của broker hiện tại.
+Increase CPU, RAM, disk IOPS, or network on existing brokers.
 
-Phù hợp khi:
+Best when:
 
-- Broker đang thiếu CPU nhưng partition distribution tương đối tốt.
-- Disk throughput/IOPS là bottleneck và có thể nâng volume.
-- Network interface hoặc instance bandwidth quá thấp.
-- Muốn tăng capacity mà không tăng số broker/replica assignment.
+- Brokers lack CPU while partition distribution is reasonably balanced.
+- Disk throughput/IOPS is the bottleneck and volumes can be upgraded.
+- Network interfaces or instance bandwidth caps are too low.
+- Capacity is needed without increasing broker count or reassigning replicas.
 
-Giới hạn:
+Limitations:
 
-- Có thể phải restart broker.
-- Một broker lớn hơn vẫn là một failure domain.
-- Không giải quyết hot key đơn lẻ nếu partition leader vẫn là bottleneck.
-- Chi phí instance lớn có thể tăng phi tuyến.
+- May require broker restarts.
+- A larger broker remains a single failure domain.
+- Does not solve a single hot key if one partition leader remains the bottleneck.
+- Larger instance tiers can scale nonlinearly in price.
 
-### Scale out
+### Scale Out
 
-Thêm broker để tăng tổng compute, disk và network capacity.
+Add brokers to expand total compute, disk, and network capacity.
 
-Phù hợp khi:
+Best when:
 
-- Nhiều broker đồng thời chạm giới hạn.
-- Storage cần mở rộng vượt dung lượng hợp lý của một broker.
-- Cần phân phối replica/leader trên nhiều failure domain.
-- Có đủ partition để tận dụng broker mới.
+- Multiple brokers hit resource limits concurrently.
+- Storage needs outgrow reasonable single-broker disk sizes.
+- Replicas/leaders must spread across more failure domains.
+- Enough partitions exist to utilize new brokers.
 
-Lưu ý: thêm broker không tự động di chuyển mọi partition replica hiện có sang broker mới. Cần partition reassignment hoặc công cụ cân bằng tương ứng; quá trình di chuyển tạo thêm network và disk I/O.
+Note: adding brokers does not automatically move existing partition replicas onto the new brokers. Run partition reassignments or balancing tools; moving data adds network and disk I/O.
 
-### Tăng partition
+### Increasing Partitions
 
-Tăng partition giúp tạo thêm đơn vị song song cho consumer group và một số workload. Tuy nhiên, tăng partition count không tự phân phối lại record cũ. Với keyed record, partition mapping mới có thể khác mapping cũ và ảnh hưởng ordering theo key.
+Adding partitions creates more parallel units for consumer groups and certain workloads. However, increasing partition count does not redistribute historical records. For keyed records, new partition mappings can diverge from old mappings and break per-key ordering.
 
-Trước khi tăng partition:
+Before increasing partitions:
 
-- Xác nhận consumer/task thực sự thiếu parallelism.
-- Kiểm tra key skew và ordering requirement.
-- Đánh giá số replica, file segment, metadata và recovery.
-- Lập kế hoạch migration nếu cần giữ ordering theo entity.
+- Confirm consumers/tasks actually lack parallelism.
+- Inspect key skew and ordering requirements.
+- Evaluate added replicas, segments, metadata, and recovery overhead.
+- Plan a migration if entity-level ordering must be preserved.
 
-Không dùng tăng partition như biện pháp thay thế cho thêm broker khi bottleneck thực tế là disk hoặc network của broker hiện tại.
+Do not add partitions as a substitute for adding brokers when the real bottleneck is disk or network on existing brokers.
 
-## 12. Dự báo tăng trưởng và lead time
+## 12. Growth Forecasting and Lead Time
 
-Capacity plan phải nhìn xa hơn thời điểm hiện tại. Ghi lại:
+Capacity plans must look beyond today. Track:
 
-- Tăng trưởng event rate theo business forecast.
-- Tăng trưởng record size do schema/payload mới.
-- Số consumer group mới dự kiến.
-- Retention mới do compliance hoặc nghiệp vụ.
-- Thay đổi RF, min ISR hoặc DR topology.
-- Số connector/Streams application và state store mới.
-- Lead time đặt instance, volume, IP, quota và phê duyệt cloud.
+- Event rate growth from business forecasts.
+- Record size growth from evolving schemas/payloads.
+- Projected new consumer groups.
+- New retention rules from compliance or product requirements.
+- Changes to RF, min ISR, or DR topologies.
+- New connectors, Streams apps, and state stores.
+- Lead times for provisioning instances, volumes, IPs, cloud quotas, and approvals.
 
-Nếu data volume tăng 8% mỗi tháng, không nên cộng 8% dung lượng tuyến tính cho cả năm. Tăng trưởng lũy kế:
+If data volume grows 8% monthly, do not add 8% linearly for the year. Compound growth:
 
 \[
 D_n = D_0 \times (1+g)^n
 \]
 
-Trong đó g là tỷ lệ tăng mỗi kỳ và n là số kỳ. Với tăng trưởng 8%/tháng trong 12 tháng:
+Where g is per-period growth rate and n is periods. At 8%/month over 12 months:
 
 \[
-(1,08)^{12} \approx 2,52
+(1.08)^{12} \approx 2.52
 \]
 
-Dung lượng có thể tăng khoảng 2,5 lần nếu tốc độ tăng duy trì. Đây là lý do cần forecast và review định kỳ thay vì chờ disk gần đầy.
+Volume grows roughly 2.5x if sustained. That is why regular forecasting and reviews beat waiting until disks approach full.
 
-## 13. Tối ưu chi phí mà không làm suy giảm SLO
+## 13. Optimizing Costs Without Degrading SLOs
 
-Các đòn bẩy nên xem xét:
+Levers to evaluate:
 
-1. **Compression và batching**: giảm network/disk bytes; đo CPU và latency đi kèm.
-2. **Retention đúng nhu cầu**: không giữ mọi topic lâu như nhau.
-3. **Cleanup policy đúng semantics**: delete cho event history, compact cho latest state, hoặc kết hợp khi phù hợp.
-4. **Giảm consumer group dư thừa**: mỗi group độc lập có thể tạo thêm broker egress.
-5. **Tối ưu payload**: bỏ field không cần, schema gọn, tránh payload lặp.
-6. **Tách workload**: topic/cluster riêng cho workload có SLO hoặc retention rất khác nhau nếu có lợi.
-7. **Tận dụng tiered storage**: nếu phiên bản Kafka/dịch vụ hỗ trợ và workload phù hợp, cân nhắc chuyển segment cũ sang object storage.
-8. **Giảm cross-AZ transfer**: bố trí client/replica hợp lý nhưng vẫn giữ failure-domain requirement.
-9. **Tắt môi trường không cần thiết**: giảm số broker/dev cluster chạy ngoài giờ nếu quy trình cho phép.
-10. **Tự động hóa reassignment và capacity review**: giảm công sức vận hành lặp lại.
+1. **Compression and batching**: cut network/disk bytes; monitor accompanying CPU and latency.
+2. **Right-sized retention**: avoid applying identical long retention to all topics.
+3. **Semantics-aligned cleanup policy**: `delete` for event history, `compact` for latest state, or hybrid where appropriate.
+4. **Eliminate redundant consumer groups**: each independent group adds broker egress.
+5. **Optimize payloads**: drop unused fields, use compact schemas, avoid redundant payloads.
+6. **Isolate workloads**: separate topics/clusters for workloads with vastly different SLOs or retention when cost-effective.
+7. **Leverage tiered storage**: where supported by Kafka version/service and workload, offload older segments to object storage.
+8. **Minimize cross-AZ transfers**: colocate clients/replicas reasonably while preserving failure-domain requirements.
+9. **Shut down idle environments**: scale down dev/test clusters outside working hours where policy allows.
+10. **Automate reassignments and capacity reviews**: reduce repetitive operational effort.
 
-Tiered storage không có nghĩa mọi dữ liệu đều miễn phí trên object storage. Cần tính phí object storage, request, retrieval, cache/local tier, network và giới hạn tính năng. Với Kafka managed, khả năng tiering và giá phụ thuộc dịch vụ cụ thể.
+Tiered storage does not make object storage free. Account for object storage, API requests, retrieval fees, local cache tiers, network traffic, and feature constraints. On managed Kafka, tiering capabilities and pricing depend on the specific offering.
 
-Không giảm RF, retention hoặc min ISR chỉ để đạt mục tiêu chi phí khi chưa đánh giá durability, compliance và RPO/RTO.
+Never reduce RF, retention, or min ISR solely to hit cost targets without evaluating durability, compliance, and RPO/RTO.
 
-## 14. Kịch bản lập capacity plan mẫu
+## 14. Sample Capacity Plan Scenario
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Peak 50.000 event/s, trung bình 20.000 event/s.
-- Record trung bình 2 KiB.
-- Compression ratio đo được 0,45.
-- Retention 7 ngày cho topic chính.
-- RF=3, min.insync.replicas=2.
-- 4 consumer group đọc topic chính.
-- Yêu cầu chịu mất một broker và duy trì produce/consume trong SLO.
+- Peak 50,000 events/s, average 20,000 events/s.
+- Average record size 2 KiB.
+- Measured compression ratio 0.45.
+- 7-day retention on the primary topic.
+- RF=3, `min.insync.replicas=2`.
+- 4 consumer groups reading the primary topic.
+- Requirement to tolerate losing one broker while maintaining produce/consume within SLO.
 
-Quy trình:
+Workflow:
 
-1. Tính ingress trung bình và peak trước/sau compression.
-2. Tính dung lượng một replica theo retention 7 ngày.
-3. Nhân RF và hệ số dự phòng; chia utilization target để ra disk provision.
-4. Cộng internal topics, retry/DLQ, Streams changelog và Connect topics.
-5. Benchmark throughput broker với RF=3, acks=all, compression và consumer pattern tương ứng.
-6. Tính broker count theo storage và throughput; kiểm tra N-1 capacity.
-7. Chọn partition count từ throughput/partition benchmark, consumer parallelism và ordering requirement.
-8. Phân bố replica qua AZ/rack theo failure-domain policy.
-9. Tính network ingress, replication, consumer egress và cross-AZ transfer.
-10. Dự toán compute, disk, network, observability, DR và operations theo tháng/năm.
-11. Đặt alert cho disk forecast, p99 latency, under-replicated partitions, lag và broker saturation.
-12. Chạy performance test và failure drill trước khi chốt cấu hình.
+1. Calculate average and peak ingress before and after compression.
+2. Calculate single-replica capacity for 7-day retention.
+3. Multiply by RF and reserve factor; divide by target utilization for provisioned disk.
+4. Add internal topics, retry/DLQ, Streams changelogs, and Connect topics.
+5. Benchmark broker throughput with RF=3, `acks=all`, compression, and matching consumer patterns.
+6. Size broker count for storage and throughput; verify N-1 capacity.
+7. Pick partition count from per-partition throughput benchmarks, consumer parallelism, and ordering requirements.
+8. Spread replicas across AZs/racks per failure-domain policy.
+9. Calculate network ingress, replication, consumer egress, and cross-AZ transfers.
+10. Estimate monthly/annual compute, disk, network, observability, DR, and operations costs.
+11. Set alerts for disk forecast, p99 latency, under-replicated partitions, lag, and broker saturation.
+12. Run performance tests and failure drills before locking in configuration.
 
-Kết quả capacity plan phải ghi rõ giả định. Nếu compression ratio, retention hoặc consumer group count thay đổi, cần tính lại storage/network/cost thay vì chỉ thêm broker theo cảm tính.
+Document all assumptions explicitly in the capacity plan. Whenever compression ratio, retention, or consumer group counts change, recalculate storage/network/cost rather than adding brokers by guesswork.
 
-## 15. Mẫu bảng capacity review
+## 15. Capacity Review Table Template
 
-| Nhóm | Baseline | Hiện tại | Forecast 3 tháng | Ngưỡng hành động | Owner |
+| Category | Baseline | Current | 3-month forecast | Action threshold | Owner |
 |---|---:|---:|---:|---|---|
 | Peak ingress (MB/s) |  |  |  |  |  |
 | Average ingress (MB/s) |  |  |  |  |  |
@@ -646,39 +646,39 @@ Kết quả capacity plan phải ghi rõ giả định. Nếu compression ratio,
 | Cross-AZ transfer (GB) |  |  |  |  |  |
 | Monthly TCO |  |  |  |  |  |
 
-Review hàng tháng hoặc theo chu kỳ release lớn. Với workload biến động mạnh, dùng dashboard theo ngày/tuần và cập nhật forecast khi có campaign, mùa cao điểm hoặc thay đổi schema.
+Review monthly or alongside major releases. For volatile workloads, inspect daily/weekly dashboards and update forecasts ahead of campaigns, peak seasons, or schema changes.
 
-## 16. Những lỗi hoạch định thường gặp
+## 16. Common Planning Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ tính dung lượng một replica | Thiếu disk do bỏ RF | Nhân replication factor và tính cả headroom |
-| Dùng record size trước compression nhưng quên compression ratio | Dự toán storage/network sai | Đo ratio bằng payload thực tế |
-| Lấy average thay peak kéo dài | Cluster quá tải khi burst | Mô hình hóa peak rate và thời lượng |
-| Bỏ qua consumer groups | Thiếu network egress và broker fetch capacity | Tính số group và read throughput |
-| Bỏ qua cross-AZ transfer | TCO cloud thấp giả tạo | Tính replication/fetch liên vùng |
-| Chỉ tính broker, quên Connect/Streams | Thiếu compute và state disk | Cộng client workloads và internal topics |
-| Không tính N-1 | Cluster không đạt SLO khi broker lỗi | Benchmark và capacity test khi mất broker |
-| Thêm broker nhưng không reassignment | Broker mới rảnh, broker cũ vẫn nóng | Lập kế hoạch di chuyển replica |
-| Tăng partition không xét key | Ordering theo entity bị ảnh hưởng | Migration/partition strategy có kiểm soát |
-| Dùng một ngưỡng CPU để scale | Scale sai bottleneck | Kết hợp latency, queue, disk, network và lag |
-| Không tính lead time | Mở rộng quá muộn | Dùng DaysToLimit và forecast |
+| Sizing only one replica | Disk exhaustion from omitting RF | Multiply by RF and include headroom |
+| Using uncompressed record size without compression ratio | Wrong storage/network estimates | Measure compression ratio with real payloads |
+| Using averages instead of sustained peaks | Cluster overloads during bursts | Model peak rates and durations |
+| Omitting consumer groups | Insufficient network egress and fetch capacity | Count groups and read throughput |
+| Ignoring cross-AZ transfers | Artificially low cloud TCO | Include inter-zone replication and fetches |
+| Sizing brokers while forgetting Connect/Streams | Shortfall in compute and state disks | Include client workloads and internal topics |
+| Omitting N-1 checks | Cluster breaches SLO during broker loss | Benchmark and capacity-test single-broker failure |
+| Adding brokers without reassignment | New brokers stay idle, old brokers stay hot | Plan replica rebalancing |
+| Increasing partitions without checking keys | Entity ordering disrupted | Controlled migration and partition strategy |
+| Scaling on a single CPU threshold | Scales the wrong bottleneck | Correlate latency, queues, disk, network, and lag |
+| Ignoring lead times | Scaling finishes too late | Use `DaysToLimit` and forecasts |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Questions
 
-1. Tại sao capacity plan cần tính cả producer ingress và consumer egress?
-2. Replication factor ảnh hưởng storage và network như thế nào?
-3. Vì sao compacted topic không thể sizing chỉ bằng ingress × retention?
-4. Phân biệt dung lượng replica logic, dung lượng physical và dung lượng disk provision.
-5. Vì sao cần tính N-1 capacity?
-6. Cross-AZ traffic phát sinh ở những luồng nào?
-7. TCO của self-managed Kafka khác managed Kafka ở các nhóm chi phí nào?
-8. Khi nào scale up phù hợp hơn scale out?
-9. Vì sao thêm broker không tự động cân bằng partition hiện tại?
-10. Dùng DaysToLimit và lead time như thế nào để đặt ngưỡng mở rộng?
+1. Why must a capacity plan cover both producer ingress and consumer egress?
+2. How does replication factor impact storage and networking?
+3. Why cannot compacted topics be sized solely by `ingress × retention`?
+4. Distinguish logical replica size, physical size, and provisioned disk capacity.
+5. Why is N-1 capacity calculation necessary?
+6. Which traffic flows generate cross-AZ charges?
+7. In which cost categories does self-managed Kafka differ from managed Kafka?
+8. When is scaling up preferable to scaling out?
+9. Why does adding brokers not automatically rebalance existing partitions?
+10. How do `DaysToLimit` and lead time inform scaling triggers?
 
-## Kết luận
+## Conclusion
 
-Đánh giá tổng chi phí và tiêu chí mở rộng cụm Kafka phải xuất phát từ workload thực tế: event rate, record size, compression, retention, consumer groups, replication và yêu cầu chịu lỗi. Từ đó tính storage, broker throughput, network, CPU/RAM, rồi cộng chi phí compute, disk, transfer, observability, DR và operations thành TCO theo tháng/năm.
+Evaluating Kafka TCO and cluster scaling criteria must start from real workload data: event rates, record sizes, compression, retention, consumer groups, replication, and fault-tolerance requirements. From those inputs, calculate storage, broker throughput, network, and CPU/RAM, then sum compute, disk, transfer, observability, DR, and operational costs into monthly and annual TCO.
 
-Scale khi số liệu cho thấy một giới hạn sẽ ảnh hưởng SLO trước lần review/provision tiếp theo. Dùng forecast disk growth, p99 latency, consumer lag, broker saturation, ISR và recovery time để quyết định scale up, scale out, reassignment hoặc tối ưu workload. Một capacity plan tốt phải ghi rõ giả định, headroom, failure scenario, lead time và kết quả benchmark để có thể cập nhật khi traffic hoặc kiến trúc thay đổi.
+Scale when metrics indicate a constraint will breach SLOs before the next review/provisioning cycle. Use disk growth forecasts, p99 latency, consumer lag, broker saturation, ISR, and recovery times to decide whether to scale up, scale out, reassign partitions, or optimize workloads. A solid capacity plan documents assumptions, headroom, failure scenarios, lead times, and benchmark results so it can be updated whenever traffic or architecture evolves.

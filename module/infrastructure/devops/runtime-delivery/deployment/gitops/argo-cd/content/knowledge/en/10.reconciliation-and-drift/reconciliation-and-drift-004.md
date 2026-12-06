@@ -1,74 +1,74 @@
-# Nhận diện biến đổi do API server, admission webhook hoặc controller khác
+# Identifying Mutations from the API Server, Admission Webhooks, or Other Controllers
 
-Tài nguyên Kubernetes live thường có nhiều field hơn manifest đã render từ Git. Một phần do API server đặt mặc định hoặc chuẩn hóa, một phần do admission thay đổi khi nhận request, phần khác do controller tiếp tục đối soát sau khi tài nguyên đã được lưu. Muốn xử lý drift đúng, cần xác định biến đổi xảy ra ở đâu và ai sở hữu field, thay vì liên tục sync lại hoặc bỏ qua toàn bộ diff.
+Live Kubernetes resources often contain more fields than manifests rendered from Git. Some come from API server defaults or normalization, some are mutated during admission when receiving the request, and others are reconciled by controllers after the resource is stored. To handle drift properly, you must determine where the mutation occurred and who owns the field, rather than repeatedly re-syncing or ignoring the entire diff.
 
-Bài học thuộc chương **Đối chiếu và sai lệch** của module **DEVOPS_ARGO_CD**, tập trung vào cách thu thập bằng chứng, phân biệt các lớp biến đổi và lựa chọn cách phối hợp với Argo CD. Mục tiêu là giải thích được một field khác nhau từ desired manifest tới trạng thái live.
+This lesson belongs to the **Reconciliation and Drift** chapter of the **DEVOPS_ARGO_CD** module, focusing on how to gather evidence, distinguish layers of mutation, and choose how to coordinate with Argo CD. The goal is to explain why a field differs between desired manifests and live state.
 
-## 1. Ba lớp biến đổi cần phân biệt
+## 1. Three Mutation Layers to Distinguish
 
-| Lớp | Thời điểm điển hình | Ví dụ | Bằng chứng nên tìm |
+| Layer | Typical Timing | Examples | Evidence to Look For |
 |---|---|---|---|
-| API server và schema | Khi xử lý request, chuyển đổi hoặc trả dữ liệu | Default, chuẩn hóa giá trị, loại bỏ field không thuộc schema | Schema, tài liệu API, phản hồi server và dry-run |
-| Admission mutating webhook | Trong đường xử lý request trước khi lưu | Thêm label, security context hoặc sidecar | Webhook rules/selectors, audit annotation và patch admission |
-| Controller khác | Sau khi quan sát tài nguyên đã tồn tại | HPA đổi replicas, operator cập nhật status/tài nguyên con | Managed fields, trạng thái controller, event, log và audit |
+| API server and schema | When processing requests, converting, or returning data | Defaults, value normalization, dropping unknown fields | Schema, API docs, server responses, and dry-run |
+| Admission mutating webhook | In the request path prior to persistence | Adding labels, security context, or sidecars | Webhook rules/selectors, audit annotations, and admission patches |
+| Other controllers | After observing an existing resource | HPA changing replicas, operators updating status/child resources | Managed fields, controller status, events, logs, and audit |
 
-Đây là phân loại để điều tra. Một hệ thống có thể kết hợp cả ba: webhook thêm một container, API server bổ sung default cho container đó, rồi controller tiếp tục cập nhật trạng thái workload.
+This is an investigative taxonomy. One system can combine all three: a webhook adds a container, the API server adds defaults to that container, and a controller subsequently updates workload status.
 
-Argo CD có thể báo `OutOfSync` ngay sau một sync thành công khi live bị thay đổi hoặc field desired không được lưu như dự kiến. Điều này không tự chứng minh có người thao tác thủ công. [Diff Customization của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Argo CD can report `OutOfSync` right after a successful sync when live is mutated or desired fields are not stored as expected. This does not by itself prove manual user intervention. [Argo CD Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-## 2. Theo dõi đường đi của một manifest
+## 2. Tracing the Path of a Manifest
 
 ```mermaid
 sequenceDiagram
-    participant G as Git và công cụ render
+    participant G as Git and render tool
     participant A as Argo CD
     participant K as Kubernetes API server
     participant W as Admission webhook
-    participant C as Controller khác
+    participant C as Other controller
     G->>A: Desired manifest
-    A->>K: Request tạo hoặc cập nhật
-    K->>W: Admission khi request thuộc phạm vi
-    W-->>K: Cho phép và có thể kèm thay đổi
-    K-->>A: Kết quả xử lý request
-    K-->>C: Tài nguyên đã được quan sát
-    C->>K: Cập nhật theo vòng điều khiển riêng
-    A->>K: Quan sát live để đối chiếu
+    A->>K: Create or update request
+    K->>W: Admission when request is in scope
+    W-->>K: Allow, possibly with mutations
+    K-->>A: Request processing result
+    K-->>C: Resource observed
+    C->>K: Update via its own control loop
+    A->>K: Observe live for reconciliation
 ```
 
-Sơ đồ là mô hình logic, không mô tả mọi bước nội bộ hoặc thứ tự defaulting chi tiết của từng API. Điểm quan trọng là có hai thời điểm khác nhau:
+The diagram is a logical model and does not depict every internal step or detailed defaulting order of each API. The key point is that there are two distinct timings:
 
-- Thay đổi đã có ngay trong kết quả request được server xử lý.
-- Thay đổi xuất hiện qua một request cập nhật tiếp theo sau đó.
+- Changes already present in the response of the server-processed request.
+- Changes appearing via a subsequent update request afterward.
 
-Quan sát thời điểm giúp đặt giả thuyết, nhưng cần bằng chứng bổ sung để kết luận thành phần cụ thể.
+Observing timing helps form hypotheses, but additional evidence is required to pinpoint a specific component.
 
-## 3. Biến đổi do API server: defaulting, chuẩn hóa và schema
+## 3. API Server Mutations: Defaulting, Normalization, and Schema
 
-### Defaulting và dữ liệu do hệ thống cấp
+### Defaulting and System-Allocated Data
 
-Một manifest có thể bỏ qua field có giá trị mặc định. Live object có thể chứa thêm giá trị sau khi API xử lý. Ví dụ Deployment có chiến lược mặc định, còn Service có thể nhận địa chỉ do hệ thống cấp.
+A manifest may omit fields that have default values. The live object may contain additional values after API processing. For example, a Deployment receives a default strategy, and a Service may receive system-allocated addresses.
 
-Không phải mọi field live được thêm vào đều cần được sao chép về Git. UID, resourceVersion và dữ liệu vận hành không có cùng vai trò với cấu hình người dùng muốn quản lý. Tương tự, một địa chỉ do hệ thống cấp cần được đánh giá theo hợp đồng của API thay vì ghi cứng chỉ để hai đầu ra YAML trông giống nhau.
+Not every live field added needs to be copied back to Git. UIDs, `resourceVersion`, and operational data do not play the same role as user-managed configuration. Similarly, a system-allocated address should be evaluated against the API contract rather than hard-coded solely to make two YAML outputs look identical.
 
-Argo CD không so YAML theo từng byte; nó có cơ chế diff và chuẩn hóa. Tuy nhiên, không nên suy ra mọi khác biệt biểu diễn đều được xử lý tự động trong mọi loại tài nguyên hoặc phiên bản.
+Argo CD does not compare YAML byte-for-byte; it has diffing and normalization engines. However, do not assume every representation difference is handled automatically across all resource types or versions.
 
-### Chuẩn hóa giá trị
+### Value Normalization
 
-Cùng một đại lượng có thể có cách biểu diễn khác, chẳng hạn CPU `1000m` và `1`. Với những cấu trúc Kubernetes nằm trong Custom Resource, thông tin schema hoặc cách chuẩn hóa có thể ảnh hưởng việc so sánh.
+The same quantity can be represented differently, such as CPU `1000m` versus `1`. For Kubernetes structures inside Custom Resources, schema information or normalization behavior can affect comparison.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Khác cách biểu diễn cùng một đại lượng
-    với
-Khác giá trị cấu hình hoặc khác đơn vị có ý nghĩa
+Different representation of the same quantity
+    versus
+Different configuration value or meaningful unit difference
 ```
 
-Đọc kiểu dữ liệu và schema trước khi kết luận. Không sắp xếp tùy tiện mọi list hoặc chuyển mọi scalar thành string để làm diff biến mất; thứ tự command args và kiểu số/boolean có thể ảnh hưởng hành vi thực tế.
+Check data types and schemas before concluding. Do not arbitrarily sort every list or convert every scalar to a string just to make diffs disappear; command arg order and numeric/boolean types can affect runtime behavior.
 
-### Field bị loại khỏi dữ liệu được lưu
+### Fields Dropped from Stored Data
 
-Giả sử Git tạo một Custom Resource có:
+Suppose Git creates a Custom Resource containing:
 
 ```yaml
 spec:
@@ -76,61 +76,61 @@ spec:
   debugMode: true
 ```
 
-Nếu schema CRD không khai báo `debugMode` và không cho phép giữ unknown field ở nhánh đó, field có thể bị pruning; tùy đường xử lý và chế độ validation, request cũng có thể bị từ chối trước khi lưu. Với CRD có structural schema, field không được khai báo mặc định chịu cơ chế pruning trừ những vùng được cho phép giữ lại. [CRD field pruning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-pruning).
+If the CRD schema does not declare `debugMode` and does not allow preserving unknown fields on that branch, the field may be pruned; depending on the code path and validation mode, the request might also be rejected before storage. For CRDs with structural schemas, undeclared fields are subject to pruning by default except in explicitly preserved subtrees. [CRD field pruning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-pruning).
 
-Dấu hiệu là desired có field, nhưng đọc lại live không có field đó. Sync lại cùng manifest không tự mở rộng schema. Hướng xử lý là sửa đúng tên field, chọn API/chart tương thích hoặc nâng cấp CRD theo kế hoạch; không lấy `ignoreDifferences` làm cách che một cấu hình chưa từng được hệ thống lưu.
+The symptom is that desired contains the field, yet reading live back shows the field absent. Re-syncing the same manifest will not expand the schema. The fix is to correct the field name, use a compatible API/chart, or upgrade the CRD as planned; do not use `ignoreDifferences` to hide configuration that was never stored.
 
-## 4. Admission webhook: thay đổi trong request
+## 4. Admission Webhooks: Mutation During Request Handling
 
-Admission tham gia xử lý yêu cầu API sau các bước xác thực và phân quyền liên quan, trước khi dữ liệu được ghi nhận. Cần phân biệt:
+Admission participates in API request processing after relevant authentication and authorization steps, before data is persisted. Distinguish:
 
-- **Mutating admission** có thể thay đổi object.
-- **Validating admission** kiểm tra và có thể từ chối, không dùng để sửa object.
+- **Mutating admission** can modify the object.
+- **Validating admission** inspects and can reject, not modify the object.
 
-Một lỗi bị validating webhook từ chối là lỗi apply/validation; nó không phải bằng chứng webhook đã âm thầm đổi field live. [Admission Control in Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/).
+A rejection from a validating webhook is an apply/validation error; it is not evidence that a webhook silently changed a live field. [Admission Control in Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/).
 
-Ví dụ một mutating webhook của tổ chức có thể:
+For example, an organization's mutating webhook may:
 
-- Thêm label phân loại bắt buộc.
-- Thêm cấu hình bảo mật mặc định.
-- Bổ sung sidecar vào Pod.
-- Chuyển image reference theo quy tắc registry được tổ chức sử dụng.
+- Add mandatory classification labels.
+- Add default security configuration.
+- Inject a sidecar into a Pod.
+- Rewrite image references according to the organization's registry policy.
 
-Một webhook chỉ được gọi khi request khớp cấu hình của nó. Khi điều tra, xem resource, API group/version, operation, namespace selector, object selector và những điều kiện matching mà phiên bản đang dùng hỗ trợ. Không kết luận webhook là nguyên nhân chỉ vì nó tồn tại trong cluster. [Dynamic Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/).
+A webhook is invoked only when a request matches its configuration. During investigation, inspect resource, API group/version, operation, namespace selector, object selector, and matching conditions supported by the cluster version. Do not blame a webhook merely because it exists in the cluster. [Dynamic Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/).
 
-### Webhook sửa Pod không đồng nghĩa sửa Deployment template
+### Webhook Mutating a Pod Does Not Mean Mutating Deployment Template
 
-Giả sử desired Deployment có một container `api`, còn Pod live có thêm `mesh-proxy`.
+Suppose the desired Deployment has one container `api`, while the live Pod also has `mesh-proxy`.
 
 ```text
 Deployment.spec.template: api
-                  ↓ Deployment/ReplicaSet tạo Pod
-Admission của Pod: thêm mesh-proxy
+                  ↓ Deployment/ReplicaSet creates Pod
+Pod admission: adds mesh-proxy
                   ↓
-Pod live: api + mesh-proxy
+Live Pod: api + mesh-proxy
 ```
 
-Nếu webhook chỉ áp dụng lên `Pod`, Deployment template có thể vẫn khớp Git. Không tạo một ngoại lệ diff trên `Deployment.spec.template.spec.containers` chỉ dựa vào việc Pod con có thêm container.
+If the webhook applies only to `Pod`, the Deployment template may still match Git. Do not add a diff exception on `Deployment.spec.template.spec.containers` solely because child Pods have an extra container.
 
-Ngược lại, nếu webhook trực tiếp sửa field của Deployment hoặc template của nó, cần xem diff của chính Deployment. Đối tượng bị thay đổi và đường dẫn field phải được xác định chính xác.
+Conversely, if a webhook directly mutates Deployment fields or its template, inspect the Deployment's own diff. The mutated object and exact field path must be identified accurately.
 
-## 5. Controller khác: thay đổi sau khi tài nguyên tồn tại
+## 5. Other Controllers: Changes After the Resource Exists
 
-Controller quan sát trạng thái rồi thực hiện hành động để đưa phần hệ thống nó quản lý về mục tiêu riêng. Nó có thể tạo tài nguyên con, sửa spec hoặc cập nhật status. [Kubernetes Controllers](https://kubernetes.io/docs/concepts/architecture/controller/).
+Controllers observe state and act to drive their managed portion of the system toward their goal. They can create child resources, modify specs, or update status. [Kubernetes Controllers](https://kubernetes.io/docs/concepts/architecture/controller/).
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Controller hoặc cơ chế | Biến đổi có thể quan sát | Câu hỏi về quyền sở hữu |
+| Controller or Mechanism | Observable Mutation | Ownership Question |
 |---|---|---|
-| HPA | Điều chỉnh replica của workload | Git có còn đặt replica cố định không? |
-| Deployment controller | Tạo ReplicaSet và Pod, cập nhật trạng thái | Đây là tài nguyên con hợp lệ hay một đối tượng Git khác đang quản lý? |
-| Certificate controller | Cập nhật dữ liệu/chứng chỉ hoặc tài nguyên liên quan | Secret đầu ra có được Argo CD cùng quản lý trực tiếp không? |
-| Operator ứng dụng | Tạo Service/Secret/Deployment từ Custom Resource | Git nên khai báo CR hay còn khai báo cả đầu ra sinh ra? |
-| Controller cấu hình | Thêm annotation hoặc chuẩn hóa danh sách | Field có phải phần hợp đồng được controller sở hữu không? |
+| HPA | Adjusts workload replicas | Does Git still hard-code replicas? |
+| Deployment controller | Creates ReplicaSets and Pods, updates status | Are these valid child resources or managed by another Git object? |
+| Certificate controller | Updates certificate data or related resources | Is the output Secret also managed directly by Argo CD? |
+| Application operator | Creates Service/Secret/Deployment from Custom Resource | Should Git declare the CR or also the generated outputs? |
+| Configuration controller | Adds annotations or normalizes lists | Is the field part of a controller-owned contract? |
 
-Status được controller cập nhật thường là hoạt động vận hành bình thường và được sử dụng để đánh giá health. Không mặc định mọi status update là drift cần ghi về Git.
+Status updated by controllers is normally routine operational activity and is used to evaluate health. Do not assume every status update is drift needing to be recorded in Git.
 
-### Ví dụ HPA và replica cố định
+### Example: HPA and Fixed Replicas
 
 Desired:
 
@@ -139,20 +139,20 @@ spec:
   replicas: 3
 ```
 
-Live sau khi autoscaler xử lý:
+Live after autoscaler action:
 
 ```yaml
 spec:
   replicas: 6
 ```
 
-Nếu HPA được thiết kế để sở hữu việc scale nhưng Git vẫn cố đặt `3`, đây là xung đột ý định quản lý. Bật self-heal có thể làm hai vòng điều khiển ghi lại field theo mục tiêu khác nhau.
+If HPA is designed to own scaling while Git still insists on `3`, this is conflicting management intent. Enabling self-heal can cause the two control loops to overwrite the field toward opposing targets.
 
-Cần xem cả manifest workload, cấu hình HPA, phương thức apply và quy trình chuyển quyền sở hữu. Chỉ nhìn một thời điểm replica là `6` chưa đủ chứng minh HPA đã sửa; đối chiếu bằng chứng của autoscaler.
+Inspect the workload manifest, HPA configuration, apply method, and ownership transition process. Observing `replicas` at `6` at a single instant is not enough to prove HPA made the change; corroborate with autoscaler evidence.
 
-## 6. Thu thập desired và live đúng đối tượng
+## 6. Collecting Desired and Live for the Right Object
 
-Bắt đầu bằng các thao tác đọc trong môi trường bạn có quyền:
+Start with read operations in an environment where you have access:
 
 ```bash
 argocd app get payments-staging --refresh
@@ -161,23 +161,23 @@ argocd app diff payments-staging
 kubectl get deployment payments -n payments-staging -o yaml --show-managed-fields
 ```
 
-Cần ghi lại:
+Record:
 
-1. Application và source revision đang được đối chiếu.
-2. Group, kind, namespace và name của tài nguyên khác biệt.
-3. Field path, desired value và live value.
-4. Thời điểm quan sát cùng operation sync gần nhất.
-5. Controller/webhook có khả năng tác động tới field đó.
+1. The Application and source revision being reconciled.
+2. Group, kind, namespace, and name of the differing resource.
+3. Field path, desired value, and live value.
+4. Observation timestamp along with the most recent sync operation.
+5. Controllers/webhooks capable of affecting that field.
 
-Nếu có nhiều Deployment trong đầu ra render, chọn đúng đối tượng. Không so một Deployment mong muốn với một Pod hoặc ReplicaSet live rồi kết luận chúng phải giống nhau.
+If render output contains multiple Deployments, select the right object. Do not compare a desired Deployment against a live Pod or ReplicaSet and conclude they should look identical.
 
-Metadata như UID, resourceVersion hoặc thời điểm cập nhật hỗ trợ nối các quan sát về cùng một object và thứ tự tương đối; chúng không tự xác định tác nhân đã ghi field.
+Metadata like UID, `resourceVersion`, or timestamps help correlate observations of the same object and relative ordering; they do not by themselves identify the actor that wrote a field.
 
-## 7. Đọc managedFields và hiểu giới hạn của nó
+## 7. Reading managedFields and Understanding Its Limits
 
-Kubernetes lưu thông tin quản lý field trong `metadata.managedFields`. `kubectl get` thường ẩn phần này trong đầu ra YAML/JSON nếu không bật `--show-managed-fields`. [Server-Side Apply và managedFields](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Kubernetes stores field management information in `metadata.managedFields`. `kubectl get` typically hides this section in YAML/JSON output unless `--show-managed-fields` is enabled. [Server-Side Apply and managedFields](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Ví dụ rút gọn để minh họa cách đọc:
+Abbreviated example showing how to read it:
 
 ```yaml
 metadata:
@@ -190,24 +190,24 @@ metadata:
           f:replicas: {}
 ```
 
-Ý nghĩa: một workflow có tên manager như trên được ghi nhận quản lý field `spec.replicas` trong record này. Tên manager thực tế, các field và thời gian phụ thuộc thao tác của hệ thống.
+Meaning: a workflow with the manager name above is recorded as managing `spec.replicas` in this entry. Actual manager names, fields, and timestamps depend on system operations.
 
-Các điểm cần giữ đúng:
+Points to keep accurate:
 
-- `manager` mô tả workflow/client quản lý field, không phải danh tính xác thực đầy đủ.
-- `operation` phân biệt những dạng ghi nhận như `Apply` và `Update`.
-- `fieldsV1` cho biết phạm vi field được ghi nhận, không phải một bản diff lịch sử cho mọi lần thay đổi.
-- Một field có thể có lịch sử hoặc quyền sở hữu phức tạp qua nhiều thao tác.
+- `manager` describes the workflow/client managing fields, not a full authenticated identity.
+- `operation` distinguishes entry types such as `Apply` and `Update`.
+- `fieldsV1` indicates the recorded field scope, not a historical diff of every change.
+- A field can have complex history or ownership across multiple operations.
 
-Đặc biệt, admission mutation không nhất thiết có một managed-fields manager mang tên chính webhook. Nó xảy ra trong đường request của client; chỉ nhìn tên manager của client không đủ loại trừ tác động webhook.
+In particular, admission mutations do not necessarily produce a managed-fields manager named after the webhook itself. They happen inside the client's request path; looking only at the client manager name is insufficient to rule out webhook effects.
 
-Dùng managedFields để xây dựng giả thuyết và hiểu quyền sở hữu, sau đó đối chiếu audit, log và cấu hình. Không coi nó là nhật ký audit đầy đủ hoặc bằng chứng duy nhất để quy trách nhiệm một người.
+Use `managedFields` to build hypotheses and understand ownership, then cross-check audit, logs, and configuration. Do not treat it as a complete audit log or sole proof to attribute action to a person.
 
-## 8. Kiểm tra admission bằng server-side dry-run
+## 8. Checking Admission with Server-Side Dry-Run
 
-Server-side dry-run gửi request qua xử lý API nhưng không lưu object. Nó hữu ích để quan sát các giá trị mà API/admission tạo ra trước khi có các vòng điều khiển bất đồng bộ tác động lên một object mới. [Kubernetes API dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run).
+Server-side dry-run sends a request through API processing without persisting the object. It helps observe values produced by the API/admission before asynchronous control loops act on a new object. [Kubernetes API dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run).
 
-Ví dụ Pod probe chỉ dùng cho việc đánh giá trong namespace lab đã tồn tại:
+Example Pod probe solely for evaluation in an existing lab namespace:
 
 ```yaml
 apiVersion: v1
@@ -223,27 +223,27 @@ spec:
       image: registry.example.com/lab/probe:1.0.0
 ```
 
-Image là dữ liệu minh họa; với dry-run, mục tiêu là xử lý request, không chạy container. Đảm bảo namespace và các điều kiện admission cần kiểm tra tương ứng với tình huống lab.
+The image is illustrative data; with dry-run, the goal is request processing, not running containers. Ensure the namespace and admission conditions to test match the lab scenario.
 
 ```bash
 kubectl create --dry-run=client -f probe-pod.yaml -o yaml
 kubectl create --dry-run=server -f probe-pod.yaml -o yaml
 ```
 
-So sánh hai đầu ra để đặt câu hỏi: field nào chỉ xuất hiện sau khi request qua server? Khác biệt có thể do defaulting, schema hoặc admission, nên vẫn cần bước xác định tác nhân.
+Compare the two outputs to ask: which fields appear only after the request goes through the server? Differences may stem from defaulting, schema, or admission, so identifying the specific actor is still required.
 
-Giới hạn cần biết:
+Limitations to know:
 
-- Probe `CREATE` không tái hiện toàn bộ hành vi `UPDATE` hoặc `PATCH` trên object đang tồn tại.
-- Tên, namespace, label, service account và người gửi request có thể ảnh hưởng matching của admission.
-- Dry-run không chạy quá trình reconcile về sau của controller cho một tài nguyên mới không được lưu.
-- Webhook phải hỗ trợ dry-run đúng quy định về side effects; request có thể bị từ chối nếu điều kiện đó không đáp ứng.
+- A `CREATE` probe does not reproduce all `UPDATE` or `PATCH` behavior on an existing object.
+- Name, namespace, labels, service account, and requester can affect admission matching.
+- Dry-run does not execute subsequent controller reconciliation for an unpersisted new resource.
+- Webhooks must properly support dry-run with respect to side effects; requests may be rejected if that condition is not met.
 
-Một kết quả probe không có sidecar không chứng minh không có webhook injection trong mọi tình huống. Nó chỉ phản ánh request đã thử và các điều kiện của request đó.
+A probe result showing no sidecar does not prove webhook injection never happens in any scenario. It reflects only the tested request and its conditions.
 
-## 9. Tìm bằng chứng từ cấu hình webhook và audit
+## 9. Gathering Evidence from Webhook Config and Audit
 
-Nếu được cấp quyền đọc cấu hình admission:
+If granted read access to admission configurations:
 
 ```bash
 kubectl get mutatingwebhookconfigurations
@@ -252,28 +252,28 @@ kubectl get mutatingwebhookconfiguration WEBHOOK_CONFIG_NAME -o yaml
 kubectl get namespace payments-staging --show-labels
 ```
 
-Thay `WEBHOOK_CONFIG_NAME` bằng cấu hình cần điều tra. Kiểm tra rule có khớp loại tài nguyên và operation không, selector có khớp namespace/object không và webhook backend nào được gọi.
+Replace `WEBHOOK_CONFIG_NAME` with the configuration under investigation. Check whether rules match the resource type and operation, whether selectors match the namespace/object, and which webhook backend is called.
 
-### Audit annotation của mutating webhook
+### Mutating Webhook Audit Annotations
 
-Khi audit được cấu hình với mức thích hợp, Kubernetes ghi annotation cho các lần gọi mutating webhook. Record có thể cho biết webhook nào được gọi và nó có mutate request hay không; ở mức audit phù hợp còn có patch đã áp dụng.
+When auditing is configured at an appropriate level, Kubernetes records annotations for mutating webhook invocations. Records can indicate which webhook was called and whether it mutated the request; at suitable audit levels, the applied patch is also recorded.
 
-Ví dụ rút gọn của **audit record**, không phải metadata của Deployment live:
+Abbreviated example of an **audit record**, not live Deployment metadata:
 
 ```yaml
 annotations:
   mutation.webhook.admission.k8s.io/round_0_index_0: '{"configuration":"team-defaults","webhook":"defaults.platform.example.com","mutated":true}'
 ```
 
-Các annotation dạng `mutation.webhook.admission.k8s.io/...` hỗ trợ nhận diện việc mutate; dạng `patch.webhook.admission.k8s.io/...` có thể ghi patch theo audit level. Cần nối record với đúng request, tài nguyên, thời điểm và operation. [Mutating webhook auditing annotations](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#mutating-webhook-auditing-annotations).
+Annotations like `mutation.webhook.admission.k8s.io/...` help identify mutations; `patch.webhook.admission.k8s.io/...` can record patches depending on audit level. Correlate the record with the exact request, resource, timestamp, and operation. [Mutating webhook auditing annotations](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#mutating-webhook-auditing-annotations).
 
-Không tìm thấy annotation trong `kubectl get deployment -o yaml` là điều có thể dự kiến: đây là thông tin trong hệ thống audit, không phải annotation bắt buộc được ghi lên object ứng dụng.
+Not finding these annotations in `kubectl get deployment -o yaml` is expected: this is information in the audit system, not annotations required to be written onto the application object.
 
-Audit là nguồn bằng chứng mạnh hơn phỏng đoán từ tên label, nhưng mức ghi nhận, thời gian lưu và quyền truy cập phụ thuộc cấu hình cluster. Nếu thiếu dữ liệu, ghi rõ phần nào đã chứng minh và phần nào mới là giả thuyết.
+Audit provides stronger evidence than guessing from label names, though logging level, retention, and access depend on cluster configuration. If data is missing, state clearly what has been proven and what remains a hypothesis.
 
-## 10. Nhận diện cập nhật từ controller theo thời gian
+## 10. Identifying Controller Updates Over Time
 
-Với giả thuyết HPA, thu thập thêm:
+For an HPA hypothesis, collect additionally:
 
 ```bash
 kubectl get hpa -n payments-staging
@@ -282,39 +282,39 @@ kubectl get deployment payments -n payments-staging --watch
 kubectl get events -n payments-staging --sort-by=.metadata.creationTimestamp
 ```
 
-Tên HPA cần khớp tài nguyên thật; không phải ứng dụng nào cũng có HPA cùng tên Deployment.
+The HPA name must match the real resource; not every application has an HPA named identically to its Deployment.
 
-Đối chiếu thời điểm thay đổi replica với trạng thái, quyết định scale và thông tin controller. Với operator khác, dùng trạng thái Custom Resource, log reconcile và tài nguyên mà operator quản lý theo cùng cách.
+Correlate replica change timestamps with autoscaler status, scaling decisions, and controller details. For other operators, use Custom Resource status, reconcile logs, and operator-managed resources in the same manner.
 
-Events không ghi lại mọi lần cập nhật API và có thời gian lưu giới hạn. Không có event tương ứng không đủ để loại trừ controller. Tương tự, đọc một snapshot sau sync chưa cho biết giá trị đã bị đổi trong admission hay qua một request tiếp theo.
+Events do not record every API update and have limited retention. The absence of a corresponding event is insufficient to rule out a controller. Similarly, reading a single post-sync snapshot does not tell you whether the value changed during admission or via a subsequent request.
 
-Một chuỗi bằng chứng có thể là:
+An evidence chain might look like:
 
 ```text
 Desired replicas = 3
-    → sync gửi cấu hình
-    → live được quan sát là 3
-    → autoscaler ghi quyết định scale
-    → request cập nhật replica
-    → live được quan sát là 6
+    → sync sends configuration
+    → live observed at 3
+    → autoscaler records scale decision
+    → request updates replicas
+    → live observed at 6
 ```
 
-Khi có audit/log hỗ trợ chuỗi này, kết luận controller thay đổi replica có cơ sở hơn việc chỉ thấy manager name quen thuộc trong object.
+When audit/logs support this sequence, concluding that the controller modified replicas has far firmer footing than merely seeing a familiar manager name in the object.
 
-## 11. Chọn cách xử lý theo chủ sở hữu field
+## 11. Choosing Remediation Based on Field Ownership
 
-| Kết luận đã kiểm chứng | Hướng xử lý nên đánh giá |
+| Verified Conclusion | Recommended Approach to Evaluate |
 |---|---|
-| Git ghi field sai hoặc không thuộc schema | Sửa manifest/template hoặc phiên bản API/CRD tương thích |
-| Khác biểu diễn của kiểu dữ liệu hợp lệ | Dùng schema/chuẩn hóa phù hợp, kiểm tra khả năng của bản Argo CD |
-| Một giá trị tĩnh của platform cần có trên mọi workload | Thống nhất hợp đồng Git và admission, tránh hai ý định trái nhau |
-| Field động được controller sở hữu hợp lệ | Thiết kế rõ quyền sở hữu và ngoại lệ diff hẹp nếu cần |
-| Argo CD và operator cùng quản lý một tài nguyên đầu ra | Xem lại ranh giới: quản lý CR đầu vào hay tài nguyên sinh ra |
-| Webhook/controller thay đổi ngoài hợp đồng | Sửa rule, selector hoặc logic ở thành phần sở hữu qua quy trình nền tảng |
+| Git writes an invalid or out-of-schema field | Fix the manifest/template or compatible API/CRD version |
+| Representation difference of a valid data type | Use appropriate schema/normalization; check Argo CD version capabilities |
+| A static platform value required on all workloads | Align Git and admission contracts to avoid conflicting intents |
+| Dynamic field legitimately owned by a controller | Design clear ownership and a narrow diff exception if needed |
+| Argo CD and operator both manage an output resource | Review boundary: manage input CR or generated resources |
+| Webhook/controller mutates outside contract | Fix rules, selectors, or logic in the owning component via platform process |
 
-### Hạn chế ngoại lệ diff theo phạm vi thực sự cần thiết
+### Restrict Diff Exceptions to Actually Necessary Scope
 
-Ví dụ khi đã xác nhận controller hợp lệ sở hữu replica của đúng Deployment:
+Example once a legitimate controller is confirmed to own replicas of the specific Deployment:
 
 ```yaml
 spec:
@@ -327,21 +327,21 @@ spec:
         - /spec/replicas
 ```
 
-Đây chỉ là cấu hình so sánh. Cần đánh giá thêm manifest desired, phương thức apply và sync options để biết Argo CD có còn ghi field trong lần sync hay không.
+This is comparison configuration only. Also evaluate the desired manifest, apply method, and sync options to know whether Argo CD will still overwrite the field during sync.
 
-Argo CD cũng có cơ chế bỏ qua field theo manager trong managedFields, nhưng phạm vi manager có thể rộng hơn một field bạn đang điều tra. Không chọn cách này chỉ vì tên manager trông giống controller mong muốn. [Các cách tùy chỉnh diff](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Argo CD also supports ignoring fields by manager in `managedFields`, though a manager's scope may be broader than the single field you are investigating. Do not pick this option just because a manager name looks like the expected controller. [Diff Customization options](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-### Phối hợp với operator
+### Coordinating with Operators
 
-Nếu operator sinh Secret từ Custom Resource, thường nên xác định rõ Git quản lý tài nguyên khai báo đầu vào nào và operator quản lý đầu ra nào. Đưa cả Secret được sinh ra vào desired state của một Application khác có thể tạo hai chủ sở hữu mâu thuẫn.
+If an operator generates a Secret from a Custom Resource, it is usually best to define clearly which declarative input resources Git manages and which outputs the operator manages. Including the generated Secret in another Application's desired state can create two conflicting owners.
 
-Đây là quyết định kiến trúc quản lý, không chỉ một thay đổi `ignoreDifferences`.
+This is a management architecture decision, not merely an `ignoreDifferences` tweak.
 
-## 12. Cân nhắc Server-Side Diff đúng mục tiêu
+## 12. Considering Server-Side Diff Purposefully
 
-Argo CD có chiến lược Server-Side Diff để tận dụng xử lý từ phía Kubernetes khi tính trạng thái dự đoán. Việc có tính cả thay đổi của mutating webhook là lựa chọn riêng cần kiểm tra theo phiên bản và cấu hình.
+Argo CD provides a Server-Side Diff strategy to leverage Kubernetes-side processing when computing predicted state. Whether to include mutating webhook changes is a separate option to verify per version and configuration.
 
-Ví dụ annotation trên Application trong môi trường đã đánh giá hỗ trợ:
+Example annotation on an Application in an environment verified to support it:
 
 ```yaml
 metadata:
@@ -349,36 +349,36 @@ metadata:
     argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
 ```
 
-Không suy ra chỉ bật Server-Side Apply đã bao gồm mọi biến đổi webhook trong mọi phép diff. Tài liệu Argo CD mô tả riêng `IncludeMutationWebhook` và yêu cầu Server-Side Diff để tùy chọn đó có hiệu lực. [Diff Strategies và Mutation Webhooks](https://argo-cd.readthedocs.io/en/stable/user-guide/diff-strategies/#mutation-webhooks).
+Do not assume that enabling Server-Side Apply alone includes all webhook mutations in every diff. Argo CD documentation describes `IncludeMutationWebhook` separately and requires Server-Side Diff for that option to take effect. [Diff Strategies and Mutation Webhooks](https://argo-cd.readthedocs.io/en/stable/user-guide/diff-strategies/#mutation-webhooks).
 
-Đây là cách cải thiện phép dự đoán khi hợp đồng mutation đã được hiểu; nó không tự xác định ai nên sở hữu một field và không thay thế điều tra xung đột controller. Webhook vẫn cần có hành vi dry-run phù hợp và khả năng đáp ứng khi tham gia đường xử lý API.
+This improves prediction when the mutation contract is understood; it does not determine who should own a field and does not replace investigating controller conflicts. Webhooks must still support dry-run properly and remain responsive on the API path.
 
-## 13. Các lỗi suy luận cần tránh
+## 13. Reasoning Mistakes to Avoid
 
-| Suy luận vội | Vấn đề |
+| Hasty Inference | Problem |
 |---|---|
-| Live có field mới nên chắc chắn webhook thêm | Có thể là default, allocation hoặc controller khác |
-| Manager là Argo CD nên webhook không liên quan | Mutation có thể xảy ra trong request của Argo CD |
-| Pod có sidecar nên Deployment template phải có diff | Webhook có thể chỉ mutate Pod con |
-| Không có event nên không ai sửa | Events không phải nhật ký đầy đủ mọi request |
-| Sync lại nhiều lần sẽ giải quyết | Hai vòng điều khiển có thể tiếp tục áp mục tiêu trái nhau |
-| Unknown field biến mất thì cứ ignore | Cấu hình có thể chưa từng được lưu hoặc sử dụng |
-| Field là status nên luôn không cần quan tâm | Status có thể ảnh hưởng health và báo sự cố quan trọng |
-| Tắt webhook toàn cluster để thử nhanh | Phạm vi thử không tương xứng; cần probe và điều kiện lab phù hợp |
-| Bỏ qua cả spec sẽ giảm nhiễu | Đồng thời làm mất tín hiệu drift cấu hình quan trọng |
+| Live has a new field so a webhook definitely added it | Could be defaults, system allocation, or another controller |
+| Manager is Argo CD so webhooks are not involved | Mutation can happen inside Argo CD's request |
+| Pod has a sidecar so Deployment template must have a diff | Webhook may mutate only child Pods |
+| No events exist so nobody modified it | Events are not a complete log of all requests |
+| Syncing repeatedly will fix it | Two control loops may keep applying opposing goals |
+| Unknown field disappeared so just ignore it | Configuration may never have been stored or used |
+| Field is status so it never matters | Status can affect health and signal critical failures |
+| Disable webhook cluster-wide for a quick test | Disproportionate blast radius; use probes and proper lab conditions |
+| Ignoring the entire spec reduces noise | Simultaneously hides critical configuration drift signals |
 
-## 14. Bài thực hành điều tra một biến đổi
+## 14. Lab: Investigating a Mutation
 
-Chuẩn bị namespace lab và một Application thử nghiệm có cấu hình đơn giản. Thực hiện theo bằng chứng sẵn có của cluster:
+Prepare a lab namespace and a test Application with a simple configuration. Work with the evidence available in your cluster:
 
-1. Lưu lại desired manifest và live object của cùng một tài nguyên.
-2. Chọn một field khác biệt; ghi rõ đường dẫn, kiểu dữ liệu và giá trị hai phía.
-3. Đọc schema/tài liệu API để kiểm tra default, normalization hoặc pruning.
-4. Dùng probe server-side dry-run phù hợp để xem field có xuất hiện trong xử lý request không.
-5. Kiểm tra webhook rules/selectors và audit nếu được cấp quyền.
-6. Đọc managedFields, trạng thái controller, event và log để tìm cập nhật về sau.
-7. Kết luận mức độ chắc chắn và đề xuất chủ sở hữu field trước khi sửa cấu hình diff.
+1. Save the desired manifest and the live object of the same resource.
+2. Pick one differing field; record its path, data type, and both values.
+3. Read API schemas/documentation to check defaults, normalization, or pruning.
+4. Use an appropriate server-side dry-run probe to see whether the field appears during request processing.
+5. Check webhook rules/selectors and audit if permitted.
+6. Read `managedFields`, controller status, events, and logs to look for subsequent updates.
+7. Conclude confidence level and propose the field owner before modifying diff configuration.
 
-Nếu cluster không có webhook phù hợp với probe, kết quả hợp lệ là chưa quan sát được mutation webhook trong request đã thử. Không cần cài một webhook vào cluster chung chỉ để tạo ra kết quả mong đợi của bài học.
+If the cluster has no webhook matching the probe, a valid outcome is that no webhook mutation was observed in the tested request. Do not install a webhook into a shared cluster just to manufacture the lesson's example outcome.
 
-Báo cáo cuối nên trả lời được: **tài nguyên nào đổi, field nào đổi, đổi ở giai đoạn nào, bằng chứng chỉ tới thành phần nào và hệ thống nào nên sở hữu field đó**. Từ đó mới quyết định sửa Git, sửa chính sách nền tảng, chuyển quyền quản lý hay tạo ngoại lệ so sánh hẹp cho Argo CD.
+The final report should answer: **which resource changed, which field changed, at which stage it changed, which component the evidence points to, and which system should own the field**. Only then decide whether to fix Git, update platform policy, transfer ownership, or create a narrow comparison exception in Argo CD.

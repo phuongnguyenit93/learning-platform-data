@@ -1,44 +1,44 @@
-# Vai trò của AppProject trong tổ chức và giới hạn Application
+# The Role of AppProject in Organizing and Restricting Applications
 
-Khi Argo CD phục vụ nhiều đội, một Application hợp lệ về YAML chưa chắc được phép lấy nguồn bất kỳ, triển khai vào bất kỳ cluster hoặc tạo mọi loại tài nguyên. Cần một nơi biểu đạt phạm vi mà nhóm ứng dụng được hoạt động.
+When Argo CD serves multiple teams, a YAML-valid Application is not necessarily permitted to pull from any source, deploy to any cluster, or create every type of resource. There needs to be a place to express the scope within which a group of applications is allowed to operate.
 
-**AppProject là đơn vị nhóm logic và đặt chính sách cho Application trong Argo CD.** Nó giúp tổ chức trách nhiệm theo đội hoặc môi trường, đồng thời giới hạn nguồn triển khai, đích triển khai, loại resource và quyền thao tác trên các ứng dụng thuộc project.
+**An AppProject is the logical grouping and policy-defining unit for Applications in Argo CD.** It helps organize responsibilities by team or environment while restricting deployment sources, deployment destinations, resource types, and operation permissions on the applications belonging to the project.
 
-Bài thuộc chương **AppProject** của module **DEVOPS_ARGO_CD**. Mục tiêu là hiểu vai trò của project trong GitOps, thiết kế phạm vi có thể review và thực hành một Application được phép hoạt động trong phạm vi nhỏ.
+This lesson belongs to the **AppProject** chapter of the **DEVOPS_ARGO_CD** module. The goal is to understand the role of projects in GitOps, design reviewable scopes, and practice with an Application allowed to operate within a narrow scope.
 
-## 1. Vì sao cần một lớp chính sách chung?
+## 1. Why is a shared policy layer needed?
 
-Giả sử một instance Argo CD phục vụ ba nhóm:
+Suppose one Argo CD instance serves three teams:
 
-| Nhóm | Nhu cầu thông thường | Phạm vi không nên tự có |
+| Team | Typical need | Scope it should not have by default |
 |---|---|---|
-| Catalog | Triển khai API và cấu hình ở môi trường staging | Thay CRD hoặc cấu hình control plane |
-| Billing | Phát hành ứng dụng ở namespace riêng | Triển khai vào namespace của Catalog |
-| Platform | Cung cấp API/controller dùng chung | Mọi đội sản phẩm cùng sửa lại tài nguyên nền tảng |
+| Catalog | Deploy APIs and configs in staging | Modify CRDs or control plane configuration |
+| Billing | Release applications in its own namespace | Deploy into Catalog's namespace |
+| Platform | Provide shared APIs/controllers | Have every product team modify platform resources |
 
-Chỉ đặt tên Application theo đội chưa tạo ra những giới hạn này. Một label `team=catalog` cũng chưa tự quyết định repository hoặc destination nào được phép.
+Merely naming Applications after a team does not create these boundaries. A label like `team=catalog` does not decide which repositories or destinations are permitted either.
 
-AppProject biến một phần thỏa thuận tổ chức thành cấu hình được Argo CD kiểm tra. Khi review Application, người vận hành có thể đối chiếu với phạm vi project thay vì đọc từng ứng dụng như một ngoại lệ hoàn toàn riêng.
+AppProject turns part of the organizational agreement into configuration enforced by Argo CD. When reviewing an Application, operators can check it against the project scope instead of reading each application as a completely separate exception.
 
-### Tổ chức và kiểm soát đi cùng nhau
+### Organization and control go together
 
-Một project hữu ích thường trả lời được:
+A useful project typically answers:
 
 ```text
-Nhóm ứng dụng này thuộc trách nhiệm của ai?
-Nguồn nào được tin cậy để triển khai?
-Những cluster/namespace nào là nơi được phép triển khai?
-Những loại resource nào thuộc trách nhiệm của nhóm?
-Ai được xem, đồng bộ hoặc thay đổi ứng dụng qua Argo CD?
+Who is responsible for this group of applications?
+Which sources are trusted for deployment?
+Which clusters/namespaces are permitted deployment targets?
+Which resource types belong to the team's responsibility?
+Who can view, sync, or modify applications through Argo CD?
 ```
 
-Nếu project chỉ có tên đẹp nhưng mọi nguồn, mọi đích và mọi quyền đều là wildcard, giá trị tổ chức vẫn có thể còn nhưng khả năng giới hạn thực tế rất rộng.
+If a project merely has a nice name while every source, destination, and permission is a wildcard, it may still provide organizational grouping, but its practical restriction capability is very broad.
 
-## 2. Quan hệ giữa AppProject và Application
+## 2. Relationship between AppProject and Application
 
-Mỗi Application thuộc một project. Application chọn project bằng `spec.project`; nếu không chỉ rõ, nó dùng `default`. Đây là quan hệ được tài liệu Projects mô tả. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Every Application belongs to a project. An Application selects its project via `spec.project`; if not specified, it uses `default`. This relationship is described in the Projects documentation. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -57,58 +57,58 @@ spec:
     namespace: catalog-staging
 ```
 
-Đọc ví dụ theo ba đối tượng khác nhau:
+Read the example across three different objects:
 
-| Giá trị | Ý nghĩa trong ví dụ |
+| Value | Meaning in the example |
 |---|---|
-| metadata.namespace: argocd | Namespace chứa Application CR |
-| spec.project: catalog-staging | AppProject áp dụng chính sách |
-| destination.namespace: catalog-staging | Namespace đích cho workload theo khai báo |
+| metadata.namespace: argocd | Namespace containing the Application CR |
+| spec.project: catalog-staging | AppProject applying the policy |
+| destination.namespace: catalog-staging | Target namespace for workloads as declared |
 
-Tên project và namespace đích có thể giống nhau do quy ước. Chúng vẫn là hai khái niệm khác nhau.
+The project name and target namespace may be identical by convention. They remain two distinct concepts.
 
-### Một project có thể chứa nhiều Application
+### A project can contain multiple Applications
 
 ```mermaid
 flowchart LR
     P[AppProject catalog-staging] --> A[Application catalog-api-staging]
     P --> B[Application catalog-worker-staging]
     P --> C[Application catalog-ui-staging]
-    A --> N[Phạm vi namespace/cluster được phép]
+    A --> N[Permitted namespace/cluster scope]
     B --> N
     C --> N
 ```
 
-Project không phải một nguồn manifest bổ sung được ghép tự động vào từng ứng dụng. Application vẫn khai báo source, destination và sync policy của mình; những lựa chọn đó phải nằm trong chính sách project.
+A project is not an additional manifest source automatically merged into each application. Each Application still declares its own source, destination, and sync policy; those choices must fall within the project's policy.
 
-### Project không sở hữu workload theo nghĩa ownerReference
+### A project does not own workloads in the ownerReference sense
 
-Không dùng tên AppProject để suy ra ownerReference Kubernetes của Deployment, Pod hoặc ConfigMap. Resource tracking, controller Kubernetes và lifecycle khi xóa Application là những cơ chế cần đọc riêng.
+Do not use the AppProject name to infer the Kubernetes `ownerReference` of a Deployment, Pod, or ConfigMap. Resource tracking, Kubernetes controllers, and lifecycle behavior when deleting an Application are separate mechanisms to read about individually.
 
-Việc gán Application vào một project giúp chọn chính sách; nó không thay quan hệ controller của resource và không là bản sao lưu tài nguyên.
+Assigning an Application to a project selects policies; it does not replace resource controller relationships and is not a resource backup.
 
-## 3. Bốn nhóm câu hỏi khi đọc project
+## 3. Four groups of questions when reading a project
 
-| Nhóm chính sách | Câu hỏi thực tế | Field liên quan thường gặp |
+| Policy group | Practical question | Common related fields |
 |---|---|---|
-| Nguồn | App được lấy manifest/chart từ nguồn nào? | sourceRepos |
-| Đích | App được triển khai vào cluster/namespace nào? | destinations |
-| Tài nguyên | Loại object nào được phép hoặc bị chặn? | Các resource whitelist/blacklist |
-| Người và automation | Ai được làm gì với app qua Argo CD? | roles và chính sách RBAC liên quan |
+| Sources | Which sources can the app fetch manifests/charts from? | sourceRepos |
+| Destinations | Which clusters/namespaces can the app deploy to? | destinations |
+| Resources | Which object types are allowed or blocked? | Resource whitelist/blacklist fields |
+| People and automation | Who can do what with the app via Argo CD? | roles and related RBAC policies |
 
-Ngoài ra project có thể mang các chính sách như sync window, orphan monitoring hoặc cấu hình liên quan khác. Hãy hiểu chúng như những quyết định bổ sung; một project không cần bật mọi tính năng để có ích.
+In addition, a project can carry policies such as sync windows, orphaned resource monitoring, or other related configurations. Treat them as supplementary decisions; a project does not need to enable every feature to be useful.
 
-Cấu trúc API định nghĩa AppProject như một nhóm ứng dụng với các kiểm soát về nơi triển khai, nội dung triển khai và quyền truy cập/thao tác. [AppProject API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/app_project_types.go).
+The API structure defines AppProject as a group of applications with controls over where to deploy, what to deploy, and access/operation permissions. [AppProject API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/app_project_types.go).
 
-### Chọn phạm vi dựa trên trách nhiệm chung
+### Choose scope based on shared responsibility
 
-Những Application cùng project nên có những giới hạn và trách nhiệm tương đối nhất quán. Nếu cùng một đội nhưng staging và production có nguồn được tin cậy, đích và người duyệt khác nhau, tách project theo môi trường có thể làm chính sách dễ hiểu hơn.
+Applications in the same project should have relatively consistent restrictions and responsibilities. If staging and production for the same team have different trusted sources, destinations, and approvers, splitting projects by environment can make policies easier to understand.
 
-Nếu mỗi Application bị đặt vào một project riêng mà policy giống hệt nhau, chi phí bảo trì có thể tăng mà chưa thêm được ranh giới hữu ích. Dùng nhu cầu quyền và vận hành để quyết định, thay vì chỉ sao chép cấu trúc thư mục Git.
+If every Application is placed in its own project with identical policies, maintenance overhead may increase without adding useful boundaries. Use permission and operational needs to decide, rather than merely mirroring the Git directory structure.
 
-## 4. Giới hạn nguồn: được phép dùng repo chưa có nghĩa đã có credential
+## 4. Source restrictions: being allowed to use a repo does not mean having credentials
 
-Ví dụ một phần project:
+Example project snippet:
 
 ```yaml
 spec:
@@ -116,28 +116,28 @@ spec:
     - https://git.example.com/commerce/catalog-config.git
 ```
 
-Nó biểu đạt repository được phép cho Application thuộc project. Nó không tự tạo repository, cấp quyền đọc Git hoặc đăng ký credential của private repository.
+This expresses which repository is permitted for Applications belonging to the project. It does not create the repository, grant Git read permissions, or register credentials for a private repository.
 
-Tách hai câu hỏi khi gặp lỗi nguồn:
+Separate two questions when encountering a source error:
 
 ```text
-Project có cho phép dùng nguồn này không?
-Argo CD có kết nối và đọc được nguồn đó không?
+Does the project allow using this source?
+Can Argo CD connect to and read that source?
 ```
 
-Một repository có credential hợp lệ vẫn có thể nằm ngoài chính sách project. Ngược lại, nguồn đã nằm trong allow-list vẫn có thể lỗi xác thực, certificate, URL hoặc revision.
+A repository with valid credentials can still fall outside the project's policy. Conversely, a source already in the allow-list can still fail authentication, certificate, URL, or revision checks.
 
-### Source policy không thay quy trình review nội dung
+### Source policy does not replace content review processes
 
-Một repository được tin cậy có thể chứa nhiều path và nhiều thay đổi qua thời gian. `sourceRepos` không phải một cơ chế CODEOWNERS cho từng thư mục hoặc một chính sách duyệt pull request theo nhánh.
+A trusted repository can contain many paths and many changes over time. `sourceRepos` is not a per-directory CODEOWNERS mechanism or a branch pull-request approval policy.
 
-Khi nhóm ứng dụng dùng Helm/Kustomize, cần review cả dependency hoặc remote base. Tài liệu bảo mật nêu rằng repository allow-list giới hạn repository ban đầu; công cụ dựng manifest có thể tham chiếu những repository bổ sung. [Git & Helm repository security](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#remote-bases-and-helm-chart-dependencies).
+When an application group uses Helm/Kustomize, dependencies or remote bases must also be reviewed. The security documentation notes that the repository allow-list restricts the initial repository; manifest generation tools may reference additional repositories. [Git & Helm repository security](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#remote-bases-and-helm-chart-dependencies).
 
-Vì vậy, nhóm có quyền sửa nguồn được tin cậy cũng có khả năng thay đổi nội dung sẽ được render. Chính sách project và quy trình Git cần được thiết kế cùng nhau.
+Therefore, a team with write access to a trusted source can also change what gets rendered. Project policies and Git workflows need to be designed together.
 
-## 5. Giới hạn đích: cluster và namespace cần được đọc cùng nhau
+## 5. Destination restrictions: cluster and namespace must be read together
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -146,84 +146,84 @@ spec:
       namespace: catalog-staging
 ```
 
-Mục tiêu là cho phép phạm vi tương ứng trong ví dụ. URL in-cluster nói về cluster nơi bản cài Argo CD chạy; với một cluster đích khác, dùng định danh đã đăng ký và được xác minh trong môi trường thực tế.
+The intent is to permit the corresponding scope in the example. The in-cluster URL refers to the cluster where this Argo CD installation runs; for a different target cluster, use the identifier registered and verified in the actual environment.
 
-Không suy rằng tên namespace `catalog-staging` giống nhau trên hai cluster thì hai đích đó tương đương. Khi review, ghi cả cluster và namespace.
+Do not assume that because the namespace name `catalog-staging` is the same across two clusters, those two destinations are equivalent. When reviewing, record both the cluster and the namespace.
 
-### Destination policy không tự cung cấp môi trường
+### Destination policy does not provision the environment
 
-Cho phép một destination không tự:
+Permitting a destination does not automatically:
 
-- Đăng ký cluster hoặc tạo credential truy cập cluster.
-- Tạo namespace đích.
-- Cấp quyền Kubernetes cho identity mà Argo CD sử dụng.
-- Cài CRD/operator mà ứng dụng cần.
+- Register the cluster or create cluster access credentials.
+- Create the target namespace.
+- Grant Kubernetes permissions to the identity Argo CD uses.
+- Install CRDs/operators required by the application.
 
-Những bước đó thuộc quy trình cung cấp nền tảng hoặc một nguồn quản lý phù hợp. Nếu cần tạo namespace qua Application, phải đánh giá cả cơ chế tạo và quyền cho resource cấp cluster tương ứng.
+Those steps belong to platform provisioning workflows or an appropriate management source. If a namespace must be created via an Application, both the creation mechanism and permissions for the corresponding cluster-scoped resource must be evaluated.
 
-### Namespace của manifest cũng cần được kiểm tra
+### Manifest namespaces must also be checked
 
-`destination.namespace` không phải lệnh viết lại mọi namespace đã được khai báo rõ trong manifest. Đừng nhìn một field Application rồi bỏ qua YAML đã render.
+`destination.namespace` is not a command to rewrite every namespace explicitly declared in manifests. Do not look at one Application field and ignore the rendered YAML.
 
-Controller hiện hành kiểm tra group/kind và namespace của resource khi đánh giá quyền sync. Manifest nhắm một namespace khác phải được đánh giá theo destination policy tương ứng. [Sync permission validation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
+The current controller checks the group/kind and namespace of resources when evaluating sync permissions. Manifests targeting a different namespace must be evaluated against the corresponding destination policy. [Sync permission validation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
 
-### Khi môi trường có project-scoped cluster
+### When the environment uses project-scoped clusters
 
-Phạm vi hiệu lực có thể cần đọc thêm cấu hình cluster được gắn với project. Tài liệu hiện hành mô tả các destination được bổ sung ngầm khi đánh giá project-scoped cluster; trường namespaces trên cấu hình cluster cũng có liên quan.
+Determining the effective scope may require reading cluster configurations attached to the project as well. The current documentation describes destinations implicitly added when evaluating project-scoped clusters; the `namespaces` field on the cluster configuration is also relevant.
 
-Vì vậy, với môi trường dùng tính năng đó, không kết luận toàn bộ phạm vi chỉ từ một ảnh chụp `spec.destinations`. Xác minh hành vi đúng phiên bản và các nguồn cấu hình liên quan. [Project scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
+Therefore, in environments using that feature, do not conclude the full scope from a single snapshot of `spec.destinations`. Verify the behavior for the exact version and all related configuration sources. [Project scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
 
-## 6. Giới hạn loại resource và trách nhiệm nền tảng
+## 6. Restricting resource types and platform responsibility
 
-Ứng dụng có thể chỉ cần Deployment, Service và ConfigMap. Nó không nhất thiết cần tự thay CRD, ClusterRole hoặc Namespace.
+An application might only need Deployment, Service, and ConfigMap. It does not necessarily need to modify CRDs, ClusterRoles, or Namespaces itself.
 
-Phân biệt hai nhóm:
+Distinguish two groups:
 
-| Nhóm resource | Ví dụ | Câu hỏi review |
+| Resource group | Examples | Review question |
 |---|---|---|
-| Namespaced | Deployment, Service, ConfigMap, Secret | Nhóm có trách nhiệm quản lý loại object này không? |
-| Cluster-scoped | CRD, ClusterRole, Namespace | Nguồn nào được quyết định cấu hình chung của cluster? |
+| Namespaced | Deployment, Service, ConfigMap, Secret | Is the team responsible for managing this object type? |
+| Cluster-scoped | CRD, ClusterRole, Namespace | Which source decides cluster-wide configuration? |
 
-Namespace là resource cấp cluster dù nó chứa nhiều resource namespaced. Không xếp Namespace vào nhóm namespaced chỉ vì tên của nó là tên nơi triển khai.
+Namespace is a cluster-scoped resource even though it contains many namespaced resources. Do not classify Namespace as namespaced merely because its name is the deployment target's name.
 
-Kubernetes dùng namespace để tạo phạm vi cho những resource có hỗ trợ namespace; một số loại object không nằm trong phạm vi đó. [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+Kubernetes uses namespaces to scope resources that support namespacing; some object types do not sit within that scope. [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-### Chọn danh sách cho phép đủ dùng
+### Choose a sufficient allow-list
 
-Ví dụ project ứng dụng có thể cho phép những loại cần thiết và không cho phép resource cấp cluster. Nếu Helm chart mới sinh thêm ServiceAccount hoặc Job, review lý do cần loại đó và cập nhật policy có phạm vi.
+For example, an application project can permit only the needed types and disallow cluster-scoped resources. If a new Helm chart generates an additional ServiceAccount or Job, review why that type is needed and update the policy with an appropriate scope.
 
-Không sửa thành `group: "*", kind: "*"` ngay khi gặp lỗi đầu tiên. Lỗi loại resource đôi khi cho thấy một chart đang kéo theo trách nhiệm platform ngoài mong muốn.
+Do not change it to `group: "*", kind: "*"` immediately upon hitting the first error. A resource type error sometimes indicates that a chart is pulling in unintended platform responsibilities.
 
-Tên các field và ví dụ khai báo có trong [Project Specification Reference](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/). Khi kết hợp allow/deny hoặc dùng các trường mới hơn, kiểm tra đúng schema và quy tắc của phiên bản thật.
+Field names and declaration examples are in the [Project Specification Reference](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/). When combining allow/deny rules or using newer fields, verify the exact schema and rules of the actual version.
 
-### Cho phép kind không thay chính sách field
+### Allowing a kind does not replace field policies
 
-Cho phép Deployment không tự giới hạn mọi thuộc tính của container, volume hoặc service account mà Deployment có thể sử dụng. Những yêu cầu về nội dung Pod, networking hoặc quyền runtime cần các chính sách Kubernetes phù hợp.
+Allowing Deployment does not restrict every container, volume, or service account property that a Deployment can use. Requirements around Pod content, networking, or runtime permissions require appropriate Kubernetes policies.
 
-Project là lớp giới hạn ở Argo CD. Nó không thay admission policy, quota, NetworkPolicy hoặc mô hình cô lập workload của nền tảng.
+A project is an Argo CD-level restriction layer. It does not replace admission policies, quotas, NetworkPolicies, or the platform's workload isolation model.
 
-## 7. Quyền của người dùng và quyền của controller là hai lớp
+## 7. User permissions and controller permissions are two layers
 
-Giả sử một kỹ sư được phép sync app trong project Catalog. Để operation thành công, cần phân biệt:
+Suppose an engineer is permitted to sync an app in the Catalog project. For the operation to succeed, distinguish:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Argo CD RBAC | Danh tính người/automation có được yêu cầu thao tác này không? |
-| AppProject policy | Application và resource có nằm trong phạm vi được project cho phép không? |
-| Kubernetes authorization | Identity thực hiện thao tác API có quyền với tài nguyên đích không? |
-| Kubernetes admission và API | Nội dung resource có được chấp nhận không? |
+| Argo CD RBAC | Is the user/automation identity allowed to request this operation? |
+| AppProject policy | Are the Application and resources within the scope permitted by the project? |
+| Kubernetes authorization | Does the identity executing the API call have permissions on the target resource? |
+| Kubernetes admission and API | Is the resource content accepted? |
 
-Có quyền bấm Sync không bảo đảm API sẽ cho phép tạo Deployment. Có credential cluster rộng cũng không tự cho một người dùng quyền sửa project qua Argo CD.
+Having permission to click Sync does not guarantee the API will allow creating a Deployment. Having broad cluster credentials does not automatically grant a user permission to modify a project through Argo CD either.
 
-### Ví dụ role chỉ xem và đồng bộ
+### Example of a view-and-sync-only role
 
-Đoạn bổ sung vào một project đã có source/destination/resource policy:
+Snippet added to a project that already has source/destination/resource policies:
 
 ```yaml
 spec:
   roles:
     - name: deployer
-      description: Xem và đồng bộ ứng dụng staging của Catalog
+      description: View and sync Catalog staging applications
       policies:
         - p, proj:catalog-staging:deployer, applications, get, catalog-staging/*, allow
         - p, proj:catalog-staging:deployer, applications, sync, catalog-staging/*, allow
@@ -231,42 +231,42 @@ spec:
         - org:catalog-engineers
 ```
 
-Đây là ví dụ về phạm vi thao tác, không tự cấu hình SSO hay tự tạo group. Giá trị groups phải khớp claims và cấu hình danh tính thật.
+This is an example of operation scope; it does not configure SSO or create groups by itself. The `groups` values must match actual claims and identity configuration.
 
-Đọc tổng quyền hiệu lực, bao gồm policy mặc định và các role/global policy khác. Một role project nhỏ không tự thu hẹp quyền rộng mà người dùng đã có từ nơi khác. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+Read the total effective permissions, including the default policy and other role/global policies. A narrow project role does not automatically narrow broad permissions that a user already holds from elsewhere. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-### Ai được sửa chính ranh giới?
+### Who can modify the boundary itself?
 
-Người được sync Application không nhất thiết phải được sửa AppProject. Nếu nhóm có thể tự mở destination sang production hoặc thêm mọi resource kind mà không review, ranh giới vừa thiết kế có thể bị thay đổi ngay tại nguồn.
+Someone allowed to sync an Application should not necessarily be allowed to modify the AppProject. If a team can open destinations to production or add any resource kind without review, the newly designed boundaries can be altered right at the source.
 
-Xác định owner cho nguồn AppProject, quy trình review thay đổi quyền và quyền truy cập trực tiếp Kubernetes vào control plane. Không chỉ review quyền của nút bấm trong UI.
+Identify the owner of the AppProject source, the review process for permission changes, and direct Kubernetes access to the control plane. Do not review only UI button permissions.
 
-## 8. default project và phạm vi control plane
+## 8. The default project and control plane scope
 
-`default` thuận tiện khi thử nghiệm ban đầu nhưng cấu hình ban đầu của nó rộng. Khi tổ chức nhiều đội, hãy kiểm kê ứng dụng đang dùng nó rồi chuyển sang những project có phạm vi phù hợp; không thu hẹp hàng loạt mà chưa biết tác động.
+`default` is convenient for initial experimentation, but its initial configuration is broad. When organizing multiple teams, inventory the applications using it and migrate them to appropriately scoped projects; do not narrow it en masse without knowing the impact.
 
-Những câu hỏi kiểm kê có ích:
+Helpful inventory questions:
 
 ```text
-Application nào đang ở default, kể cả do không khai báo spec.project?
-Chúng lấy nguồn nào và đang hướng tới cluster/namespace nào?
-Loại resource thực tế được render là gì?
-Những tài khoản hoặc automation nào đang thao tác?
+Which Applications are in default, including those without spec.project declared?
+Which sources do they pull from and which clusters/namespaces do they target?
+What resource types are actually rendered?
+Which accounts or automations are operating on them?
 ```
 
-### Đích là namespace Argo CD mang quyền lực lớn
+### Targeting the Argo CD namespace carries high privilege
 
-Namespace control plane chứa những đối tượng có thể tác động cấu hình và quyền của hệ thống phân phối. Tài liệu declarative setup lưu ý rằng project được triển khai vào namespace Argo CD có quyền ở mức quản trị; nguồn và quyền truy cập phải được kiểm soát tương ứng. [Declarative Setup — Projects](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects).
+The control plane namespace contains objects that can affect the configuration and permissions of the delivery system. The declarative setup documentation notes that projects able to deploy into the Argo CD namespace have administrative-level privileges; sources and access permissions must be controlled accordingly. [Declarative Setup — Projects](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects).
 
-Bởi vậy một project ứng dụng thông thường không nên được mở vào `argocd` chỉ để vượt qua lỗi cấu hình hoặc cho chart cài một thứ chưa được phân loại trách nhiệm.
+Therefore, a regular application project should not be opened to `argocd` just to bypass a configuration error or let a chart install something whose responsibility has not yet been classified.
 
-Nếu platform quản lý Argo CD bằng GitOps, dành một nguồn/project quản trị có ownership rõ ràng. Đừng trộn đường tự quản trị đó vào project phát hành sản phẩm chỉ vì cùng dùng một instance.
+If the platform manages Argo CD with GitOps, dedicate an administrative source/project with clear ownership. Do not mix that self-management path into product release projects just because they share an instance.
 
-## 9. Namespace chứa Application không phải destination namespace
+## 9. The Application's namespace is not the destination namespace
 
-Trong cách dùng phổ biến của ví dụ, Application CR và AppProject nằm ở namespace control plane `argocd`; workload hướng tới namespace ứng dụng.
+In the common pattern shown in the examples, the Application CR and AppProject reside in the `argocd` control plane namespace; workloads target application namespaces.
 
-Argo CD còn có tính năng Application ở các namespace khác. Khi dùng tính năng này, phải đọc cả phạm vi namespace được bật cho hệ thống và `sourceNamespaces` của project.
+Argo CD also has a feature for Applications in other namespaces. When using this feature, both the namespace scope enabled system-wide and the project's `sourceNamespaces` must be checked.
 
 ```yaml
 spec:
@@ -274,33 +274,33 @@ spec:
     - catalog-apps
 ```
 
-Đoạn trên nói về nơi được đặt Application CR trong cấu hình tính năng tương ứng. Nó không cho workload tự triển khai vào `catalog-apps`, cũng không là tên khác của `sourceRepos`.
+The snippet above specifies where Application CRs may be placed under that feature's configuration. It does not let workloads deploy into `catalog-apps`, nor is it an alias for `sourceRepos`.
 
-Tài liệu cũng mô tả xử lý tương thích cho Application trong namespace control plane; không dùng `sourceNamespaces` như ranh giới duy nhất để tự phục vụ từ chính namespace quản trị. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
+The documentation also describes compatibility handling for Applications in the control plane namespace; do not rely on `sourceNamespaces` as the sole boundary for self-service from the management namespace itself. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
 
-### Đọc ba trục một cách độc lập
+### Read the three axes independently
 
 ```text
-sourceRepos        → nguồn nội dung ứng dụng
-sourceNamespaces   → nơi chứa Application CR theo tính năng tương ứng
-destinations       → nơi workload được phép triển khai
+sourceRepos        → source of application content
+sourceNamespaces   → where Application CRs reside under the corresponding feature
+destinations       → where workloads are permitted to deploy
 ```
 
-Tên có chữ source không có nghĩa hai field kiểm soát cùng một tài sản.
+Having the word "source" in the name does not mean the two fields control the same asset.
 
-## 10. Lab: một project nhỏ cho một ConfigMap
+## 10. Lab: a small project for a ConfigMap
 
-Lab dùng namespace đích `appproject-lab` đã được chuẩn bị. Không thay project production hoặc policy default để thực hành.
+The lab uses a pre-provisioned target namespace `appproject-lab`. Do not modify production projects or the `default` policy to practice.
 
-Giả định:
+Assumptions:
 
-- Argo CD nằm ở namespace `argocd`, cùng cluster với namespace lab.
-- Repository lab có thể được đọc bởi Argo CD.
-- Người thực hành được cấp quyền tạo project/Application lab qua quy trình phù hợp.
-- Không có global project hoặc project-scoped cluster bổ sung phạm vi ngoài dự kiến cho project lab.
-- Application không bật automated sync; những kiểm tra từ chối được thực hiện có kiểm soát.
+- Argo CD runs in the `argocd` namespace on the same cluster as the lab namespace.
+- The lab repository is readable by Argo CD.
+- The practitioner has permissions to create the lab project/Application through an appropriate workflow.
+- No global project or project-scoped cluster adds unexpected scope to the lab project.
+- The Application does not enable automated sync; denial checks are performed in a controlled manner.
 
-### 10.1. Khai báo project có phạm vi hẹp
+### 10.1. Declare a narrowly scoped project
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -309,7 +309,7 @@ metadata:
   name: appproject-lab
   namespace: argocd
 spec:
-  description: Thực hành giới hạn Application vào một nguồn và một namespace
+  description: Practice restricting an Application to one source and one namespace
   sourceRepos:
     - https://git.example.com/training/argo-labs.git
   destinations:
@@ -321,22 +321,22 @@ spec:
       kind: ConfigMap
 ```
 
-Thay repository bằng địa chỉ thật. Cấu hình này chỉ phục vụ bài thực hành ConfigMap; namespace đích được cấp trước để không cần tạo Namespace qua Application.
+Replace the repository with a real address. This configuration serves only the ConfigMap lab; the target namespace is pre-provisioned so no Namespace needs to be created by the Application.
 
-Đưa AppProject vào nguồn quản lý phù hợp rồi áp dụng theo quy trình lab. Đọc lại:
+Place the AppProject into the appropriate management source and apply it following the lab workflow. Read it back:
 
 ```bash
 argocd proj get appproject-lab
 kubectl get appproject appproject-lab -n argocd -o yaml
 ```
 
-CLI cung cấp lệnh đọc thông tin project. [argocd proj get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_get/).
+The CLI provides a command to inspect project details. [argocd proj get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_get/).
 
-Đối chiếu repo URL, server, namespace và danh sách loại resource với nguồn vừa review. Chỉ nhìn tên project trong UI chưa đủ xác nhận chính sách.
+Verify the repo URL, server, namespace, and resource type list against the reviewed source. Simply seeing the project name in the UI is not enough to confirm the policy.
 
-### 10.2. Khai báo một nguồn hợp lệ
+### 10.2. Declare a valid source
 
-Trong path `labs/appproject-basics` của repository lab:
+In the `labs/appproject-basics` path of the lab repository:
 
 ```yaml
 apiVersion: v1
@@ -348,7 +348,7 @@ data:
   message: deployed-with-project-boundaries
 ```
 
-Commit/push nguồn. Khai báo Application:
+Commit/push the source. Declare the Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -367,7 +367,7 @@ spec:
     namespace: appproject-lab
 ```
 
-Thay URL nhất quán với project. Tạo Application theo quy trình đã cấp quyền, đọc desired/diff rồi đồng bộ:
+Replace the URL consistently with the project. Create the Application through the authorized workflow, read desired/diff, then sync:
 
 ```bash
 argocd app get appproject-demo --refresh
@@ -376,34 +376,34 @@ argocd app sync appproject-demo
 kubectl get configmap appproject-demo -n appproject-lab -o yaml
 ```
 
-Ghi kết quả operation và sự tồn tại của ConfigMap. Có resource thật đúng namespace là bằng chứng khác với việc Application CR đã được tạo thành công.
+Record the operation result and the existence of the ConfigMap. Having the actual resource in the right namespace is different evidence from simply having the Application CR created successfully.
 
-### 10.3. Kiểm tra nguồn nằm ngoài policy
+### 10.3. Test a source outside the policy
 
-Trên Application lab, chuẩn bị một thay đổi được review: đổi repoURL sang một URL lab khác không nằm trong sourceRepos. Chỉ đổi một yếu tố, giữ project và các field khác để dễ phân tích.
+On the lab Application, prepare a reviewed change: change `repoURL` to another lab URL not listed in `sourceRepos`. Change only one factor, keeping the project and other fields intact for easy analysis.
 
-Không mở thêm nguồn vào project ngay khi thấy lỗi. Làm mới và đọc Application/conditions:
+Do not add the source to the project immediately upon seeing the error. Refresh and read the Application/conditions:
 
 ```bash
 argocd app get appproject-demo --refresh
 kubectl get application appproject-demo -n argocd -o yaml
 ```
 
-Kỳ vọng cần xác minh là Argo CD không cho Application dùng nguồn ngoài phạm vi project. Lưu message thực tế; phân biệt nó với lỗi kết nối hay xác thực của repository.
+The expectation to verify is that Argo CD does not allow the Application to use a source outside the project scope. Save the actual message; distinguish it from a repository connectivity or authentication error.
 
-Sau khi ghi nhận, phục hồi repoURL hợp lệ ở đúng nguồn sở hữu Application. Xác nhận lỗi chính sách đã được xử lý trước khi chuyển sang tình huống tiếp theo.
+After recording it, restore the valid `repoURL` in the proper Application source. Confirm the policy error is cleared before moving to the next scenario.
 
-### 10.4. Kiểm tra namespace đích ngoài policy
+### 10.4. Test a destination namespace outside the policy
 
-Đổi riêng `spec.destination.namespace` của Application lab thành một namespace lab khác không được project cho phép. Không dùng namespace production hoặc control plane làm mục tiêu thử.
+Change only `spec.destination.namespace` of the lab Application to another lab namespace not permitted by the project. Do not use a production or control plane namespace as a test target.
 
-Làm mới, đọc condition/message rồi phục hồi cấu hình hợp lệ. Không cố sync để tạo resource ngoài phạm vi đã được cho phép trong bài.
+Refresh, read the condition/message, then restore the valid configuration. Do not attempt to sync to create resources outside the permitted scope in this exercise.
 
-ConfigMap nguồn vẫn khai báo namespace ban đầu. Chi tiết này nhắc rằng destination của Application và namespace trong manifest đều phải được review. Nếu muốn thực hành riêng kiểm tra namespace của manifest, tạo một kịch bản lab độc lập, đổi đúng field đó và giữ các yếu tố khác cố định.
+The source ConfigMap still declares the original namespace. This detail reminds us that both the Application destination and the namespace inside manifests must be reviewed. If you want to practice checking the manifest namespace separately, create an independent lab scenario, change only that field, and keep other factors fixed.
 
-### 10.5. Kiểm tra một loại resource ngoài allow-list
+### 10.5. Test a resource type outside the allow-list
 
-Phục hồi Application về source/destination hợp lệ. Trong nguồn lab, thêm một Service thử nghiệm hợp lệ về cấu trúc:
+Restore the Application to the valid source/destination. In the lab source, add a structurally valid test Service:
 
 ```yaml
 apiVersion: v1
@@ -419,105 +419,105 @@ spec:
       targetPort: 8080
 ```
 
-Project lab chỉ cho phép ConfigMap. Review manifest render và yêu cầu sync trong phạm vi lab để quan sát kiểm tra loại resource. Ghi resource result/message và xác minh Service thử nghiệm không được tạo qua operation bị chặn này.
+The lab project only permits ConfigMap. Review the rendered manifests and request a sync within the lab scope to observe the resource type check. Record the resource result/message and verify that the test Service was not created by this blocked operation.
 
-Đây không phải bài kiểm chứng networking; selector không cần có workload phục vụ. Mục tiêu là phân biệt một Service hợp lệ về schema với một Service được project cho phép.
+This is not a networking test; the selector does not need a backing workload. The goal is to distinguish a schema-valid Service from a Service permitted by the project.
 
-Loại Service thử khỏi nguồn, commit/push và phục hồi trạng thái bài về ConfigMap ban đầu. Không mở wildcard để làm kịch bản từ chối chuyển thành thành công.
+Remove the test Service from the source, commit/push, and restore the exercise state to the original ConfigMap. Do not open a wildcard to turn a denial scenario into a success.
 
-### 10.6. Hồ sơ kết quả lab
+### 10.6. Lab result record
 
-| Tình huống | Bằng chứng cần ghi |
+| Scenario | Evidence to record |
 |---|---|
-| Repo, destination và ConfigMap được phép | Project live, Application, operation và ConfigMap thật |
-| Repo ngoài policy | Condition/message chỉ rõ vấn đề nguồn phù hợp |
-| Destination ngoài policy | Condition/message và không có operation triển khai ngoài ý định |
-| Service ngoài allow-list | Resource result và API xác nhận Service không được tạo |
-| Khôi phục cấu hình hợp lệ | Nguồn đã phục hồi, Application được đối soát và ConfigMap đúng nội dung |
+| Permitted repo, destination, and ConfigMap | Live project, Application, operation, and actual ConfigMap |
+| Repo outside policy | Condition/message clearly indicating the corresponding source issue |
+| Destination outside policy | Condition/message and no unintended deployment operation |
+| Service outside allow-list | Resource result and API confirmation that the Service was not created |
+| Restore valid configuration | Restored source, reconciled Application, and ConfigMap with expected content |
 
-Nếu kết quả khác dự kiến, giữ log/message và kiểm tra version, policy hiệu lực, global project, project-scoped cluster hoặc nguồn đang ghi lại cấu hình. Không lặp operation bằng credential rộng hơn chỉ để bỏ qua nguyên nhân.
+If the result differs from expectations, keep the logs/messages and check the version, effective policy, global project, project-scoped clusters, or whatever source is overwriting the configuration. Do not repeat the operation with broader credentials just to bypass the root cause.
 
-Kết thúc thực hành, chỉ thu hồi những object lab do bài tạo theo quy trình lifecycle tương ứng. Namespace đã được cấp trước không tự trở thành tài sản được phép xóa cùng một ConfigMap.
+Upon completing the lab, clean up only the lab objects created by the exercise following the appropriate lifecycle workflow. A pre-provisioned namespace does not automatically become an asset you are allowed to delete alongside a ConfigMap.
 
-## 11. Tổ chức project theo đội, môi trường và nền tảng
+## 11. Organizing projects by team, environment, and platform
 
-Không có một sơ đồ project duy nhất cho mọi tổ chức. Có thể dùng các câu hỏi sau để chọn ranh giới:
+There is no single project layout for every organization. The following questions can guide boundary selection:
 
-| Câu hỏi thiết kế | Hệ quả thường cần cân nhắc |
+| Design question | Consequences to consider |
 |---|---|
-| Hai nhóm có nguồn đáng tin cậy khác nhau? | Tách source policy và owner review |
-| Staging và production có người thao tác khác nhau? | Tách project/role hoặc phạm vi chính sách tương ứng |
-| Một nhóm quản lý cả tài nguyên cluster và app? | Làm rõ đường platform và đường sản phẩm |
-| Nhiều app có cùng phạm vi quyền? | Dùng project chung để tránh lặp policy vô ích |
-| Một app là ngoại lệ đáng kể? | Xác định policy riêng hoặc quy trình ngoại lệ có chủ đích |
+| Do two teams have different trusted sources? | Separate source policies and review owners |
+| Do staging and production have different operators? | Separate projects/roles or corresponding policy scopes |
+| Does one team manage both cluster resources and apps? | Clarify the platform path and the product path |
+| Do multiple apps share the same permission scope? | Use a shared project to avoid pointless policy duplication |
+| Is one app a significant exception? | Define a dedicated policy or an intentional exception workflow |
 
-Ví dụ một cách chia:
+Example of one way to split:
 
 ```text
-platform-core       → CRD/operator và hạ tầng được platform quản lý
-catalog-staging     → ứng dụng Catalog ở staging
-catalog-production  → ứng dụng Catalog ở production
-billing-staging     → ứng dụng Billing ở staging
-billing-production  → ứng dụng Billing ở production
+platform-core       → CRDs/operators and platform-managed infrastructure
+catalog-staging     → Catalog applications in staging
+catalog-production  → Catalog applications in production
+billing-staging     → Billing applications in staging
+billing-production  → Billing applications in production
 ```
 
-Tên chỉ là quy ước. Tính giới hạn nằm trong source, destination, resource policy và quyền hiệu lực thật.
+Names are just conventions. Actual restriction lies in source, destination, resource policies, and true effective permissions.
 
-### Project khác nhau vẫn có thể tranh cùng resource
+### Different projects can still contend for the same resource
 
-Nếu hai project đều cho phép cùng destination và hai Application render cùng danh tính object, việc khác project không tự phân chia quyền sở hữu object đó.
+If two projects both permit the same destination and two Applications render the same object identity, being in different projects does not automatically partition ownership of that object.
 
-Cần xác định một nguồn quản lý cho tài nguyên dùng chung và consumer của nó. AppProject giúp tổ chức phạm vi, còn resource tracking, thiết kế ownership và các kiểm tra xung đột giải quyết những vấn đề liên quan khác.
+A single management source must be established for shared resources and their consumers. AppProject helps organize scope, while resource tracking, ownership design, and conflict checks address those related problems.
 
-### Dùng hồ sơ trách nhiệm đơn giản
+### Use a simple responsibility profile
 
-Với mỗi project, ghi tối thiểu đội chịu trách nhiệm, nguồn quản lý chính sách, phạm vi nguồn/đích, loại resource cần thiết và quy trình thay đổi phạm vi.
+For each project, record at minimum the responsible team, policy management source, source/destination scope, required resource types, and the process for changing scope.
 
-Hồ sơ này giúp người mới hiểu vì sao project bị giới hạn như vậy. Nó cũng giúp phân biệt một lỗi cấu hình với một yêu cầu mở quyền mới cần được review.
+This profile helps newcomers understand why the project is restricted that way. It also helps distinguish a configuration error from a new permission expansion request that needs review.
 
-## 12. Thay đổi project là thay đổi quyền hiệu lực
+## 12. Changing a project changes effective permissions
 
-Một chỉnh sửa `destinations` hoặc allow-list có thể tác động nhiều Application cùng lúc. Trước khi thu hẹp, kiểm kê các app đang dựa vào phạm vi sắp bỏ. Trước khi mở rộng, xác định chính xác nhu cầu và nguồn được hưởng quyền mới.
+An edit to `destinations` or an allow-list can affect many Applications at once. Before narrowing, inventory the apps relying on the scope about to be removed. Before expanding, identify the exact need and which sources will receive the new permissions.
 
-Trình tự có thể review:
+A reviewable sequence:
 
-1. Nêu Application hoặc nhóm app cần thay đổi hành vi nào.
-2. Đọc project live và nguồn chính sách thật.
-3. Kiểm kê source, destination và resource render liên quan.
-4. Tạo thay đổi nhỏ, ghi tác động tới cả app hiện có.
-5. Thử với phạm vi lab/staging phù hợp và đọc message thực tế.
-6. Áp dụng qua nguồn, đối chiếu lại policy hiệu lực và kết quả operation.
+1. State which Application or group of apps needs a behavior change.
+2. Inspect the live project and the actual policy source.
+3. Inventory the relevant sources, destinations, and rendered resources.
+4. Make a small change, noting its impact on existing apps as well.
+5. Test in an appropriate lab/staging scope and read the actual messages.
+6. Apply via the source, then re-verify effective policies and operation results.
 
-### Đổi spec.project không phải di chuyển workload
+### Changing spec.project is not migrating workloads
 
-Chuyển Application từ project A sang B là thay đổi chính sách áp dụng cho Application. Nó không tự chuyển Deployment sang namespace mới hoặc sao chép dữ liệu sang cluster khác.
+Moving an Application from project A to B changes the policy applied to that Application. It does not automatically move a Deployment to a new namespace or copy data to another cluster.
 
-Project mới cần cho phép những nguồn, đích và loại resource cần thiết. Khi có role, project-scoped repository/cluster hoặc automation liên quan, kiểm tra chúng theo project mới. Nếu muốn đổi cả nơi triển khai, lập kế hoạch migration resource/dữ liệu riêng.
+The new project must allow the required sources, destinations, and resource types. When roles, project-scoped repositories/clusters, or automation are involved, check them against the new project. If you also want to change where workloads deploy, plan the resource/data migration separately.
 
-### Thu hẹp không tự hoàn tác những gì đã triển khai
+### Narrowing does not automatically undo what has already been deployed
 
-Policy mới có thể khiến bước đối soát/operation tiếp theo bị từ chối hoặc cần xử lý khác biệt. Không coi việc xóa một destination khỏi project là phương án dọn toàn bộ tài nguyên đã triển khai ở đó.
+A new policy may cause subsequent reconciliation/operations to be rejected or handled differently. Do not treat removing a destination from a project as a plan to clean up all resources deployed there.
 
-Thu hồi quyền và thu hồi tài sản là hai quyết định cần phối hợp nhưng phải được kiểm chứng riêng. Đọc tình trạng live và khả năng quản lý còn lại trước khi kết luận lifecycle đã hoàn tất.
+Revoking permissions and reclaiming assets are two decisions that must be coordinated but verified separately. Inspect the live state and remaining management capability before concluding a lifecycle change is complete.
 
-## 13. Điều tra lỗi theo đúng lớp
+## 13. Investigate errors at the right layer
 
-| Quan sát | Câu hỏi điều tra đầu tiên |
+| Observation | First investigation question |
 |---|---|
-| App tham chiếu project không tồn tại | spec.project có đúng tên, đúng bản cài và project đã được tạo chưa? |
-| Repo không được phép | URL nguồn có khớp policy hiệu lực không? |
-| Repo được phép nhưng fetch lỗi | Credential, certificate, URL và revision có hợp lệ không? |
-| Destination không được phép | Cluster/namespace có đúng phạm vi, có cấu hình project-scoped/global liên quan không? |
-| Resource kind bị chặn | Manifest render sinh thêm loại nào, thuộc trách nhiệm của ai? |
-| Sync bị từ chối cho người dùng | Kiểm tra Argo CD RBAC và tổng quyền hiệu lực |
-| Controller nhận Forbidden từ API | Kiểm tra identity và quyền Kubernetes thực hiện operation |
-| Namespace đích chưa có | Quy trình cấp namespace hoặc cơ chế tạo namespace đã được chuẩn bị chưa? |
-| Sửa project rồi quay về cũ | Nguồn GitOps/Helm/operator nào đang sở hữu chính sách? |
-| App ở namespace khác không được xử lý | Kiểm tra tính năng Application ở namespace khác và sourceNamespaces |
+| App references a non-existent project | Is `spec.project` spelled right, on the right instance, and has the project been created? |
+| Repo not permitted | Does the source URL match the effective policy? |
+| Repo permitted but fetch fails | Are credentials, certificates, URL, and revision valid? |
+| Destination not permitted | Are cluster/namespace within scope, and are project-scoped/global configs involved? |
+| Resource kind blocked | What additional kinds do rendered manifests produce, and who owns them? |
+| Sync denied for user | Check Argo CD RBAC and total effective permissions |
+| Controller receives Forbidden from API | Check the Kubernetes identity and permissions executing the operation |
+| Target namespace does not exist | Has the namespace provisioning process or creation mechanism been prepared? |
+| Project edited then reverted | Which GitOps/Helm/operator source owns the policy? |
+| App in another namespace not processed | Check the Applications-in-any-namespace feature and `sourceNamespaces` |
 
-Bắt đầu từ message cụ thể của Application/operation. Không chuyển mọi lỗi thành “project thiếu quyền” rồi mở toàn bộ source, destination và resource kind.
+Start from the specific message on the Application/operation. Do not turn every error into "project lacks permissions" and open up all sources, destinations, and resource kinds.
 
-Khi cần đọc cấu hình, dùng những lệnh có mục tiêu:
+When reading configurations, use targeted commands:
 
 ```bash
 argocd proj get catalog-staging
@@ -526,10 +526,10 @@ kubectl get appproject catalog-staging -n argocd -o yaml
 kubectl get application catalog-api-staging -n argocd -o yaml
 ```
 
-Đối chiếu cùng instance, đúng cluster control plane và đúng thời điểm. Một file Git chưa được áp dụng không phản ánh chắc chắn chính sách controller đang dùng.
+Compare against the same instance, the right control plane cluster, and the same point in time. An unapplied Git file does not necessarily reflect the policy the controller is currently using.
 
-## 14. Kết quả cần đạt
+## 14. Expected outcomes
 
-Bạn cần giải thích được Application thuộc project nào, project đó cho phép nguồn/đích/loại tài nguyên nào và ai được yêu cầu những thao tác liên quan qua Argo CD.
+You should be able to explain which project an Application belongs to, which sources/destinations/resource types that project allows, and who can request related operations through Argo CD.
 
-Một AppProject rõ ràng nối thỏa thuận tổ chức với giới hạn có thể quan sát trong hệ thống. Khi được quản lý bằng nguồn khai báo, có owner và được kiểm chứng bằng cả trường hợp cho phép lẫn từ chối, nó giúp nhiều đội dùng chung Argo CD mà vẫn giữ phạm vi triển khai dễ hiểu và dễ review.
+A clear AppProject connects organizational agreements with observable boundaries in the system. When managed declaratively from a source, with clear ownership and verified through both allowed and denied cases, it enables multiple teams to share Argo CD while keeping deployment scopes understandable and reviewable.

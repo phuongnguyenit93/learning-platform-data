@@ -1,8 +1,8 @@
-# Lỗi adapter: chữ ký phương thức và kiểu tham số không được hỗ trợ
+# Adapter Errors: Unsupported Method Signatures and Parameter Types
 
-## 1. Nhận diện lỗi adapter
+## 1. Recognizing Adapter Errors
 
-Một SOAP request có thể đúng HTTP, có Envelope hợp lệ và payload đúng QName nhưng vẫn không gọi được endpoint. Một nguyên nhân thường gặp là method trong class `@Endpoint` có chữ ký mà Spring-WS không biết cách cung cấp tham số hoặc xử lý giá trị trả về.
+A SOAP request may have valid HTTP, a valid Envelope, and a payload with the right QName, yet still fail to invoke the endpoint. A common cause is a method in an `@Endpoint` class whose signature Spring-WS does not know how to populate arguments for or how to handle its return value.
 
 ~~~java
 @Endpoint
@@ -19,13 +19,13 @@ public class ShipmentEndpoint {
 }
 ~~~
 
-Java reflection chỉ cho biết method nhận các kiểu nào; nó không tự suy ra nguồn dữ liệu cho từng tham số. Framework cần biết request lấy từ SOAP Body, partnerCode lấy từ SOAP Header hay nguồn khác, và resolver nào chuyển message context thành đúng kiểu.
+Java reflection only tells the framework which types the method accepts; it cannot automatically infer the data source for each parameter. The framework needs to know whether `request` comes from the SOAP Body, whether `partnerCode` comes from a SOAP Header or another source, and which resolver converts the message context into the right type.
 
-Bài thuộc chương **Quan sát và chẩn đoán** của **SPRING_WEB_SERVICES**. Module học SOAP contract-first với XSD/WSDL, JAXB, endpoint, client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích.
+This lesson belongs to the **Observability and Diagnostics** chapter of **SPRING_WEB_SERVICES**. The module covers contract-first SOAP with XSD/WSDL, JAXB, endpoints, clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing.
 
-Sau bài này, bạn có thể phân biệt EndpointMapping/EndpointAdapter/resolvers/return handlers, đọc stack trace, viết signature được hỗ trợ, phân biệt resolver với JAXB errors, mở rộng resolver có kiểm soát và kiểm thử qua Spring-WS context.
+After this lesson, you will be able to distinguish `EndpointMapping`/`EndpointAdapter`/resolvers/return handlers, read stack traces, write supported signatures, separate resolver errors from JAXB errors, extend resolvers safely, and test through the Spring-WS context.
 
-## 2. Endpoint invocation gồm nhiều bước
+## 2. Endpoint Invocation Involves Multiple Steps
 
 ~~~mermaid
 flowchart TD
@@ -41,20 +41,20 @@ flowchart TD
     J --> K[SOAP response or Fault]
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| EndpointMapping | Tìm endpoint cho message |
-| EndpointAdapter | Gọi loại endpoint đã tìm được |
-| DefaultMethodEndpointAdapter | Gọi annotated method endpoint |
-| MethodArgumentResolver | Tạo giá trị cho từng tham số |
-| MethodReturnValueHandler | Xử lý giá trị trả về |
-| Marshaller/Unmarshaller | Chuyển object và XML |
+| EndpointMapping | Finds an endpoint for the message |
+| EndpointAdapter | Invokes the discovered endpoint type |
+| DefaultMethodEndpointAdapter | Invokes annotated method endpoints |
+| MethodArgumentResolver | Produces a value for each parameter |
+| MethodReturnValueHandler | Processes the return value |
+| Marshaller/Unmarshaller | Converts between objects and XML |
 
-Mapping thường xảy ra trước khi method được chọn. Resolver lỗi khi framework không thể tạo argument. JAXB lỗi thường xảy ra sau khi resolver đã chọn cách đọc payload nhưng quá trình chuyển đổi XML thất bại.
+Mapping happens before the method is invoked. A resolver fails when the framework cannot produce an argument. A JAXB error usually happens after the resolver selected how to read the payload, but XML conversion fails.
 
-## 3. EndpointMapping không phải EndpointAdapter
+## 3. EndpointMapping Is Not EndpointAdapter
 
-`@PayloadRoot` ánh xạ payload root QName sang method:
+`@PayloadRoot` maps a payload root QName to a method:
 
 ~~~java
 @PayloadRoot(
@@ -67,13 +67,13 @@ public GetShipmentStatusResponse getStatus(
 }
 ~~~
 
-Sai namespace/local name có thể khiến Spring-WS không tìm được endpoint method: đây là mapping issue. Nếu QName match nhưng adapter không resolve được tham số hoặc return value, đây là invocation/signature issue.
+A wrong namespace/local name prevents Spring-WS from finding the endpoint method: this is a mapping issue. If the QName matches yet the adapter cannot resolve a parameter or return value, this is an invocation/signature issue.
 
-Không sửa @PayloadRoot để chữa lỗi kiểu tham số; cũng không thay JAXB class khi nguyên nhân thật là thiếu resolver.
+Do not alter `@PayloadRoot` to fix parameter type errors; likewise, do not change JAXB classes when the true root cause is a missing resolver.
 
-## 4. DefaultMethodEndpointAdapter hoạt động thế nào?
+## 4. How Does DefaultMethodEndpointAdapter Work?
 
-`DefaultMethodEndpointAdapter` là adapter mặc định dành cho annotated method endpoints. Nó dùng `MethodArgumentResolver` để tạo argument và `MethodReturnValueHandler` để xử lý kết quả.
+`DefaultMethodEndpointAdapter` is the default adapter for annotated method endpoints. It uses `MethodArgumentResolver` to produce arguments and `MethodReturnValueHandler` to handle results.
 
 ~~~text
 MethodEndpoint
@@ -83,13 +83,13 @@ MethodEndpoint
     return value -> handler supports? -> write response
 ~~~
 
-Nếu không resolver nào hỗ trợ một parameter, framework không thể cung cấp argument. Nếu không handler nào hỗ trợ return value, response không thể được xử lý như mong muốn.
+If no resolver supports a parameter, the framework cannot supply the argument. If no handler supports the return value, the response cannot be written as expected.
 
-Đừng nhầm adapter với MessageDispatcherServlet, PayloadRootAnnotationMethodEndpointMapping, Jaxb2Marshaller hoặc WebServiceTemplate.
+Do not confuse the adapter with `MessageDispatcherServlet`, `PayloadRootAnnotationMethodEndpointMapping`, `Jaxb2Marshaller`, or `WebServiceTemplate`.
 
-## 5. Chữ ký endpoint tối giản
+## 5. Minimal Endpoint Signature
 
-Với contract-first JAXB, dạng dễ kiểm soát là một payload request và một response object:
+With contract-first JAXB, the most controllable signature takes one payload request and returns one response object:
 
 ~~~java
 @Endpoint
@@ -113,13 +113,13 @@ public class ShipmentEndpoint {
 }
 ~~~
 
-Request/response thường là JAXB types generate từ XSD hoặc class có JAXB annotations. Service, view và mapper là types do ứng dụng định nghĩa. Chữ ký làm rõ nguồn và đích serialization: payload được bind vào request object, method trả object được serialize thành response payload.
+The request/response are typically JAXB types generated from XSD or classes with JAXB annotations. Service, view, and mapper are application-defined types. The signature makes serialization source and target clear: the payload binds into the request object, and the returned object is serialized into the response payload.
 
-## 6. Các nguồn tham số phổ biến
+## 6. Common Parameter Sources
 
 ### 6.1. SOAP Body
 
-`@RequestPayload` đánh dấu tham số được bind từ payload trong SOAP Body. Kiểu cần resolver tương ứng, ví dụ JAXB object, XML `Source` hoặc DOM theo cấu hình.
+`@RequestPayload` marks a parameter bound from the payload inside the SOAP Body. The type requires a matching resolver, such as a JAXB object, XML `Source`, or DOM depending on configuration.
 
 ~~~java
 @ResponsePayload
@@ -131,11 +131,11 @@ public CreateShipmentResponse create(
 }
 ~~~
 
-`Source` trong Java 17 thuộc `javax.xml.transform.Source`; nó không phải toàn bộ SOAP Envelope. Đối chiếu resolver list của Spring-WS/JAXB version.
+In Java 17, `Source` belongs to `javax.xml.transform.Source`; it is not the entire SOAP Envelope. Verify the resolver list for your Spring-WS/JAXB version.
 
 ### 6.2. SOAP Header
 
-Không thêm tham số `String partnerCode` rồi kỳ vọng framework tự đọc header. Nếu cần SOAP header, dùng `SoapHeader` hoặc header element qua resolver phù hợp:
+Do not add a `String partnerCode` parameter expecting the framework to read a header automatically. When a SOAP header is needed, use `SoapHeader` or a header element via an appropriate resolver:
 
 ~~~java
 import org.springframework.ws.soap.SoapHeader;
@@ -150,7 +150,7 @@ public GetShipmentStatusResponse getStatus(
 }
 ~~~
 
-Chữ ký cụ thể phải được kiểm với SOAP version và resolver thực tế. Header không tự động đáng tin: tenant, partner, role hoặc user ID phải được xác thực/ủy quyền theo security policy.
+Verify exact signatures against your SOAP version and runtime resolvers. Headers are not automatically trustworthy: tenant, partner, role, or user ID must be authenticated/authorized according to security policy.
 
 ### 6.3. MessageContext
 
@@ -162,15 +162,15 @@ import org.springframework.ws.context.MessageContext;
 public void inspect(
         @RequestPayload InspectRequest request,
         MessageContext messageContext) {
-    // Truy cập request/response message qua API.
+    // Access request/response messages via API.
 }
 ~~~
 
-MessageContext cho phép endpoint làm việc với context của message. Chỉ nhận raw message khi thực sự cần SOAP-specific facilities; không đẩy transport internals vào business service.
+`MessageContext` lets the endpoint work directly with the message context. Accept the raw message only when SOAP-specific facilities are truly required; never push transport internals into business services.
 
 ### 6.4. XPath
 
-`@XPathParam` bind giá trị từ XPath expression:
+`@XPathParam` binds values from an XPath expression:
 
 ~~~java
 @PayloadRoot(namespace = "urn:example:shipment:v1",
@@ -183,36 +183,36 @@ public FindShipmentResponse find(
 }
 ~~~
 
-Prefix trong XPath phải được map đến URI namespace đúng theo cấu hình. Prefix trong XPath không tự lấy từ prefix bất kỳ trong XML instance. Kiểm expression và namespace context trước khi kết luận resolver lỗi kiểu.
+Prefixes in XPath must be mapped to the right namespace URI per configuration. XPath prefixes are not automatically picked up from arbitrary prefixes in the XML instance. Check the expression and namespace context before concluding a resolver type error.
 
-## 7. Những kiểu tham số thường gây lỗi
+## 7. Parameter Types That Commonly Cause Errors
 
-| Chữ ký | Vấn đề | Cách sửa |
+| Signature | Problem | Fix |
 | --- | --- | --- |
-| String không annotation | Không rõ nguồn payload/header | Dùng JAXB + @RequestPayload hoặc resolver |
-| Custom DTO không binding | Không unmarshal được payload | Generate JAXB type/cấu hình marshalling |
-| HttpServletRequest | Không phải SOAP endpoint argument mặc định | Đưa HTTP logic ra filter/transport |
-| Map<String,Object> | Không có resolver tương ứng | Dùng DTO/custom resolver |
-| Object làm request | Không rõ payload representation | Dùng concrete JAXB/XML type |
-| InputStream cho Body | Không có binding tùy ý mặc định | Dùng Source/DOM/attachment API |
-| byte[] cho MTOM | Không tự động là attachment resolver | Cấu hình attachment mapping |
-| ResponseEntity | Spring MVC type, không phải SOAP return handler mặc định | Trả SOAP DTO/XML |
-| CompletableFuture | Không mặc định là SOAP async response | Thiết kế async transport riêng |
-| Domain DTO chưa marshal được | JAXB không hỗ trợ object graph | Map sang SOAP response DTO |
+| Unannotated `String` | Unclear payload/header source | Use JAXB + `@RequestPayload` or a resolver |
+| Custom DTO without binding | Cannot unmarshal payload | Generate JAXB types/configure marshalling |
+| `HttpServletRequest` | Not a default SOAP endpoint argument | Move HTTP logic to filters/transport |
+| `Map<String,Object>` | No matching resolver | Use a DTO/custom resolver |
+| `Object` as request | Ambiguous payload representation | Use a concrete JAXB/XML type |
+| `InputStream` for Body | No arbitrary default binding | Use `Source`/DOM/attachment API |
+| `byte[]` for MTOM | Not automatically an attachment resolver | Configure attachment mapping |
+| `ResponseEntity` | Spring MVC type, not a default SOAP return handler | Return a SOAP DTO/XML |
+| `CompletableFuture` | Not a default SOAP async response | Design an explicit async transport |
+| Unmarshallable domain DTO | JAXB cannot handle the object graph | Map to a SOAP response DTO |
 
-Các kiểu này không bị cấm tuyệt đối: ứng dụng có thể thêm resolver/handler. Điều quan trọng là runtime phải thực sự hỗ trợ chúng.
+These types are not strictly forbidden: an application can add custom resolvers/handlers. What matters is that the runtime actually supports them.
 
-## 8. Resolver failure khác JAXB unmarshalling
+## 8. Resolver Failure vs. JAXB Unmarshalling
 
-**Không có resolver hỗ trợ parameter:** adapter không biết cách tạo argument; thường liên quan type, annotation hoặc registration. Method có thể chưa được gọi.
+**No resolver supports the parameter:** the adapter does not know how to construct the argument; usually related to type, annotation, or registration. The method may not even be invoked.
 
-**Resolver đã chạy nhưng unmarshalling lỗi:** JAXB/marshaller không map được XML vào type. Nguyên nhân có thể là root QName, JAXB annotations, JAXBElement, context path, schema/type mismatch hoặc XML invalid.
+**A resolver ran yet unmarshalling failed:** JAXB/marshaller could not map the XML to the type. Causes include root QName, JAXB annotations, `JAXBElement`, context path, schema/type mismatches, or invalid XML.
 
-`UnmarshalException` không giống “no suitable argument resolver”. Đừng đổi parameter type nếu nguyên nhân là JAXB context không biết root element.
+`UnmarshalException` is not the same as "no suitable argument resolver". Do not change the parameter type when the root cause is that the JAXB context does not recognize the root element.
 
-## 9. Return value cũng là một nửa chữ ký
+## 9. The Return Value Is Also Half of the Signature
 
-Method có thể resolve hết tham số nhưng thất bại khi xử lý return value.
+A method may resolve all parameters yet fail when handling its return value.
 
 ~~~java
 @ResponsePayload
@@ -224,7 +224,7 @@ public ShipmentStatusView getStatus(
 }
 ~~~
 
-`ShipmentStatusView` có thể là domain projection không được JAXB marshaller hỗ trợ. Map sang generated response type:
+`ShipmentStatusView` may be a domain projection unsupported by the JAXB marshaller. Map it to the generated response type:
 
 ~~~java
 @ResponsePayload
@@ -238,27 +238,27 @@ public GetShipmentStatusResponse getStatus(
 }
 ~~~
 
-Phân biệt không có return handler với marshalling thất bại sau khi handler chọn marshaller. `void` chỉ phù hợp flow one-way/message-context được thiết kế rõ; không mặc định mọi void là response hợp lệ.
+Distinguish having no return handler from marshalling failing after the handler selects a marshaller. `void` is only appropriate for explicitly designed one-way/message-context flows; never assume every `void` produces a valid response.
 
-## 10. Annotation phải khớp contract
+## 10. Annotations Must Match the Contract
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| @Endpoint | Đánh dấu endpoint component |
-| @PayloadRoot | Map payload QName |
-| @RequestPayload | Payload-bound argument |
-| @ResponsePayload | Response payload return |
-| @SoapAction | Map theo SOAPAction khi hỗ trợ |
-| @XPathParam | Bind giá trị XPath |
-| @Namespace | Khai báo namespace context theo usage |
+| `@Endpoint` | Marks an endpoint component |
+| `@PayloadRoot` | Maps payload QName |
+| `@RequestPayload` | Payload-bound argument |
+| `@ResponsePayload` | Response payload return |
+| `@SoapAction` | Maps by SOAPAction when supported |
+| `@XPathParam` | Binds an XPath value |
+| `@Namespace` | Declares namespace context per usage |
 
-Dùng annotations từ `org.springframework.ws.server.endpoint.annotation` và kiểm imports theo version. Thiếu namespace URI hoặc annotation không được resolver hỗ trợ đều có thể tạo lỗi.
+Use annotations from `org.springframework.ws.server.endpoint.annotation` and verify imports for your version. Missing namespace URIs or annotations unsupported by resolvers can both cause errors.
 
-## 11. Khi nào cần custom MethodArgumentResolver?
+## 11. When Is a Custom `MethodArgumentResolver` Needed?
 
-Cần resolver riêng khi endpoint muốn nhận abstraction không được resolver mặc định hỗ trợ và giá trị đó có nguồn rõ trong message/request context.
+A dedicated resolver is needed when an endpoint wants to receive an abstraction not supported by default resolvers and that value has a clear source in the message/request context.
 
-Ví dụ annotation:
+Annotation example:
 
 ~~~java
 @Target(ElementType.PARAMETER)
@@ -272,7 +272,7 @@ public record VerifiedPartnerContext(
 }
 ~~~
 
-Resolver phải match annotation và type cụ thể:
+The resolver must match a specific annotation and type:
 
 ~~~java
 public final class PartnerContextArgumentResolver
@@ -294,13 +294,13 @@ public final class PartnerContextArgumentResolver
 }
 ~~~
 
-Đây là skeleton; imports, interface signatures và provider cần khớp Spring-WS version. Context phải đến từ authentication đã xác minh, không parse raw partnerId/role trong SOAP Body rồi tin là identity.
+This is a skeleton; imports, interface signatures, and provider must match your Spring-WS version. Context must come from verified authentication—never parse a raw `partnerId`/role out of the SOAP Body and trust it as identity.
 
-Resolver phải fail closed: hỗ trợ đúng annotation/type, không tạo giá trị giả khi context thiếu, ném exception phù hợp, không log dữ liệu nhạy cảm và có tests cho context hiện tại/request lifecycle. Không viết resolver nhận mọi Object hoặc String vì dễ bắt nhầm parameter.
+A resolver must fail closed: match the exact annotation/type, never fabricate a dummy value when context is missing, throw an appropriate exception, never log sensitive data, and have tests covering current context/request lifecycle. Never write a resolver accepting any `Object` or `String`, as it can easily hijack unrelated parameters.
 
-## 12. Đăng ký resolver và giữ default behavior
+## 12. Registering Resolvers While Preserving Default Behavior
 
-Spring-WS configuration có hook thêm argument resolvers. Ví dụ theo API version cung cấp `WsConfigurerAdapter`:
+Spring-WS configuration provides a hook to add argument resolvers. For example, in API versions providing `WsConfigurerAdapter`:
 
 ~~~java
 @Configuration
@@ -320,56 +320,56 @@ public class SoapConfiguration extends WsConfigurerAdapter {
 }
 ~~~
 
-Kiểm Javadoc trước khi dùng class adapter; configuration API có thể thay đổi/deprecate. Các version có `WsConfigurationSupport` cung cấp hook `addArgumentResolvers(List)`.
+Check the Javadoc before extending an adapter class; configuration APIs can change or be deprecated. Versions with `WsConfigurationSupport` provide an `addArgumentResolvers(List)` hook.
 
-Không tự tạo `DefaultMethodEndpointAdapter` thứ hai nếu framework đã đăng ký adapter mặc định, trừ khi kiểm soát rõ bean override và toàn bộ default resolvers. Adapter thay thế thiếu JAXB/header resolvers có thể làm hỏng endpoint khác.
+Do not manually declare a second `DefaultMethodEndpointAdapter` if the framework already registers the default adapter, unless you explicitly manage bean overriding and all default resolvers. A replacement adapter missing JAXB/header resolvers will break other endpoints.
 
-## 13. Version differences và custom return handler
+## 13. Version Differences and Custom Return Handlers
 
-`DefaultMethodEndpointAdapter` có lists `setMethodArgumentResolvers(...)` và `setMethodReturnValueHandlers(...)`. Hook cấu hình qua `WsConfigurationSupport` cho phép thêm resolver/handler. Một số legacy custom-resolver accessors bị deprecated trong version mới.
+`DefaultMethodEndpointAdapter` exposes `setMethodArgumentResolvers(...)` and `setMethodReturnValueHandlers(...)`. Configuration hooks via `WsConfigurationSupport` allow adding resolvers/handlers. Some legacy custom-resolver accessors are deprecated in newer versions.
 
-Không copy blog sample Spring-WS 2.x sang project 4.x/5.x mà không kiểm compile/Javadoc. Đối chiếu dependency, Java baseline, class cấu hình và resolver runtime.
+Do not copy Spring-WS 2.x blog snippets into a 4.x/5.x project without verifying compilation/Javadoc. Cross-check dependencies, Java baseline, configuration classes, and runtime resolvers.
 
-Nếu cần custom `MethodReturnValueHandler`, match type/annotation cụ thể, chuyển object thành response theo contract, kiểm null/empty, tránh ghi response hai lần và test SOAP versions. Thường map wrapper sang JAXB response ở endpoint dễ duy trì hơn. Không tạo handler bắt mọi return type rồi serialize toString().
+If a custom `MethodReturnValueHandler` is needed, match a specific type/annotation, convert the object into a contract-compliant response, check for null/empty, avoid writing the response twice, and test across SOAP versions. Usually mapping a wrapper to a JAXB response inside the endpoint is easier to maintain. Never create a handler that catches every return type and serializes `toString()`.
 
-## 14. Chẩn đoán theo stack trace và runtime context
+## 14. Diagnosing from Stack Traces and Runtime Context
 
-| Dấu hiệu | Giai đoạn | Điều cần kiểm |
+| Clue | Stage | What to Check |
 | --- | --- | --- |
 | No endpoint found | Mapping | QName, namespace, SOAPAction |
 | No adapter for endpoint | Adapter selection | Endpoint type, adapter beans |
 | Unsupported parameter/cannot resolve | Argument resolution | Type, annotation, resolver list |
 | JAXB UnmarshalException | Payload conversion | JAXB context, root QName, XSD |
 | MarshallingException | Return serialization | Return type, marshaller |
-| SOAP Fault từ interceptor | Security/validation | WSS4J/XSD/interceptor |
-| Method invocation target exception | Java method đã chạy | Root cause business method |
+| SOAP Fault from interceptor | Security/validation | WSS4J/XSD/interceptor |
+| Method invocation target exception | Java method executed | Business method root cause |
 
-Tên exception có thể đổi theo version/wrapping layer. Đọc root cause và stack position, không suy đoán từ message tổng quát.
+Exception names may vary by version/wrapping layer. Read the root cause and stack frame position rather than guessing from generic messages.
 
-Kiểm application context: adapter có tồn tại không, configuration `@EnableWs` đã load chưa, resolver có trong list không, profile condition có bỏ bean không, thứ tự resolver có bắt nhầm parameter không và marshaller có nằm trong chain không.
+Inspect the application context: does the adapter bean exist, was `@EnableWs` configuration loaded, is the resolver in the list, did a profile condition exclude a bean, did resolver ordering capture the wrong parameter, and is the marshaller wired into the chain?
 
-Log endpoint/method, parameter index/type, selected resolver class và correlation ID; không log raw SOAP body, UsernameToken, Authorization, private key hoặc PII.
+Log endpoint/method, parameter index/type, selected resolver class, and correlation ID; never log raw SOAP bodies, UsernameToken, Authorization, private keys, or PII.
 
-## 15. Quy trình debug từng tham số
+## 15. Parameter-by-Parameter Debugging Workflow
 
-1. Ghi index, Java type và annotations từng parameter.
-2. Xác định nguồn mong muốn: Body, Header, XPath, context hay verified actor.
-3. Chọn resolver hỗ trợ type/annotation.
-4. Kiểm resolver có trong runtime adapter.
-5. Nếu payload, kiểm XSD/JAXB context/root QName.
-6. Nếu header, kiểm QName/namespace và SOAP version.
-7. Nếu XPath, kiểm namespace map/expression.
-8. Nếu custom type, unit test supports/resolve.
-9. Kiểm return handler sau khi arguments resolve.
-10. Gửi fixture qua integration endpoint và assert response/Fault.
+1. Record the index, Java type, and annotations of each parameter.
+2. Identify the intended source: Body, Header, XPath, context, or verified actor.
+3. Choose the resolver supporting that type/annotation.
+4. Verify that the resolver is present in the runtime adapter.
+5. For payload, check XSD/JAXB context/root QName.
+6. For header, check QName/namespace and SOAP version.
+7. For XPath, check namespace map/expression.
+8. For custom types, unit test `supports`/`resolve`.
+9. Check the return handler once arguments resolve.
+10. Send a fixture through the integration endpoint and assert response/Fault.
 
-Thay một tham số mỗi lần giúp xác định nguyên nhân. Đừng thêm Object/Map/String tạm để xem có chạy không.
+Changing one parameter at a time isolates the root cause. Do not temporarily switch to `Object`/`Map`/`String` just to see if it runs.
 
-## 16. Unit và integration tests
+## 16. Unit and Integration Tests
 
-Test `supportsParameter` cho custom resolver cả positive lẫn negative case: đúng annotation/type được hỗ trợ; unannotated String bị từ chối. Test `resolveArgument` trả verified context, thiếu context thì fail closed và không reuse context giữa messages.
+Test `supportsParameter` on custom resolvers for both positive and negative cases: matching annotation/type is supported; unannotated `String` is rejected. Test that `resolveArgument` returns the verified context, fails closed when context is missing, and does not reuse context across messages.
 
-Integration test phải dùng application context thật có `@EnableWs`, endpoint và `MockWebServiceClient`:
+Integration tests must use a real application context with `@EnableWs`, the endpoint, and `MockWebServiceClient`:
 
 ~~~java
 @SpringBootTest
@@ -394,112 +394,112 @@ class ShipmentEndpointAdapterTest {
 }
 ~~~
 
-Imports, test dependencies và fixture resources cần khai báo trong project. Test này kiểm dispatch/adapter trong context; muốn kiểm HTTP headers, TLS hoặc WS-Security transport thật cần integration qua HTTP/TLS server.
+Imports, test dependencies, and fixture resources must be declared in the project. This test verifies dispatch/adapter inside the context; testing real HTTP headers, TLS, or transport-level WS-Security requires integration through an HTTP/TLS server.
 
-Test marshaller riêng: marshal response, kiểm root QName, validate XSD, unmarshal lại và so business fields. Sau đó test endpoint để xác minh return handler được chọn.
+Test the marshaller separately: marshal the response, verify root QName, validate against XSD, unmarshal back, and compare business fields. Then test the endpoint to confirm the return handler is selected.
 
-## 17. Các lỗi cấu hình thường gặp
+## 17. Common Configuration Mistakes
 
-- Thay toàn resolver list bằng list chỉ có custom resolver.
-- Tạo adapter mới thiếu default JAXB/Source/header resolvers.
-- Custom resolver nhận mọi String/Object.
-- Không bật @EnableWs hoặc configuration sai profile.
-- Marshaller được cấu hình ở bean khác nhưng adapter không dùng.
-- Annotation/type không khớp resolver.
-- Dùng API deprecated/đổi version.
-- Nhiều adapter khiến thứ tự lựa chọn khác dự tính.
+- Replacing the entire resolver list with a list containing only the custom resolver.
+- Creating a new adapter that lacks default JAXB/Source/header resolvers.
+- Writing a custom resolver that accepts any `String`/`Object`.
+- Forgetting `@EnableWs` or misconfiguring profiles.
+- Configuring a marshaller on another bean that the adapter does not use.
+- Mismatch between annotation/type and resolver.
+- Using deprecated/version-shifted APIs.
+- Multiple adapters causing unexpected selection order.
 
-Ưu tiên thêm resolver qua default configuration hook thay vì thay cả adapter. Nếu phải tự tạo adapter, khôi phục default behavior theo version và integration test.
+Prefer adding resolvers via the default configuration hook rather than replacing the whole adapter. If you must instantiate an adapter manually, restore version-appropriate default behavior and cover it with integration tests.
 
-Đổi signature đơn giản hơn khi business string có thể là field JAXB request, context lấy từ trusted security context, return type là domain view map sang JAXB response, hoặc servlet details không thuộc SOAP contract. Chỉ viết resolver khi type có ý nghĩa ở boundary và được tái sử dụng.
+Simplify the signature whenever a business string can be a JAXB request field, context can come from a trusted security context, the return type is a domain view mapped to a JAXB response, or servlet details do not belong in the SOAP contract. Write a custom resolver only when the type is meaningful at the boundary and reused.
 
-## 18. Anti-pattern và quy trình triển khai
+## 18. Anti-Patterns and Implementation Workflow
 
-Anti-pattern:
-- Tham số không annotation/không resolver: không rõ nguồn.
-- String làm payload object: thiếu binding.
-- HttpServletRequest trong endpoint: trộn transport với SOAP.
-- Trả domain entity: lộ persistence model và có thể không marshal được.
-- Tạo adapter mới tùy tiện: mất default resolvers.
-- Resolver hỗ trợ mọi Object: nhận nhầm parameter.
-- Tin tenant/role từ SOAP Header: header chưa chứng minh identity.
-- Chữa JAXB error bằng đổi adapter: sai boundary.
-- Chỉ unit test supportsParameter: chưa chứng minh registration.
-- Copy sample cũ: API có thể đổi.
-- Nuốt resolver exception: che lỗi.
+Anti-patterns:
+- Unannotated/unresolved parameters: unclear source.
+- Using `String` as a payload object: missing binding.
+- `HttpServletRequest` in an endpoint: mixing transport with SOAP.
+- Returning domain entities: leaks persistence models and may not marshal.
+- Arbitrarily creating a new adapter: loses default resolvers.
+- A resolver supporting any `Object`: captures wrong parameters.
+- Trusting tenant/role from a SOAP Header: headers alone do not prove identity.
+- Fixing JAXB errors by changing the adapter: wrong boundary.
+- Only unit testing `supportsParameter`: does not prove registration.
+- Copying old samples: APIs may have changed.
+- Swallowing resolver exceptions: hides errors.
 
-Quy trình:
-1. Xác định request QName và method được mapping.
-2. Đọc signature, parameter annotations và return type.
-3. Phân loại mapping, adapter selection, argument resolution, JAXB, return handling hoặc business error.
-4. Kiểm Spring-WS version và runtime DefaultMethodEndpointAdapter.
-5. Xác định resolver/handler cho từng parameter/return.
-6. Dùng JAXB DTO ở contract boundary.
-7. Bind Header/XPath/context bằng cơ chế rõ ràng.
-8. Thêm custom resolver qua hook đúng version nếu cần.
-9. Giữ default resolver/handler lists.
-10. Unit test support/resolve/return.
-11. Integration test qua MessageDispatcher/adapter.
-12. Kiểm WSDL/XSD, SOAP 1.1/1.2, Fault và WS-Security.
-13. Bật diagnostics có giới hạn, không log credentials/PII.
-14. Chạy regression suite sau thay đổi.
+Workflow:
+1. Identify the request QName and mapped method.
+2. Inspect the signature, parameter annotations, and return type.
+3. Classify as mapping, adapter selection, argument resolution, JAXB, return handling, or business error.
+4. Check the Spring-WS version and runtime `DefaultMethodEndpointAdapter`.
+5. Identify the resolver/handler for each parameter/return value.
+6. Use JAXB DTOs at the contract boundary.
+7. Bind Header/XPath/context through explicit mechanisms.
+8. Add custom resolvers via the version-appropriate hook if needed.
+9. Preserve default resolver/handler lists.
+10. Unit test `supports`/`resolve`/return handling.
+11. Integration test through `MessageDispatcher`/adapter.
+12. Check WSDL/XSD, SOAP 1.1/1.2, Faults, and WS-Security.
+13. Enable bounded diagnostics without logging credentials/PII.
+14. Run the regression suite after changes.
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-1. **Signature không hợp lệ:** thêm String partnerCode không annotation, quan sát lỗi và sửa bằng resolver rõ ràng.
-2. **JAXB root mismatch:** sai @XmlRootElement/namespace, phân biệt unmarshalling với unsupported parameter.
-3. **Return type không marshal:** trả ShipmentStatusView, sau đó map sang JAXB response và validate XSD.
-4. **Custom resolver:** tạo @PartnerContext, test annotation/type, verified context và fail closed.
-5. **Registration:** thêm resolver qua WsConfigurer hook và chứng minh default JAXB resolver vẫn chạy.
-6. **XPath:** cấu hình prefix sai rồi sửa namespace context.
-7. **SOAP Header:** test missing, duplicate, wrong QName và tenant value không đáng tin.
-8. **Version compatibility:** chạy signature/resolver tests trên các Spring-WS versions được hỗ trợ.
-9. **Fault behavior:** thiếu security context thì map Fault an toàn.
-10. **Regression corpus:** gửi SOAP fixtures hợp lệ/không hợp lệ qua adapter trong CI.
+1. **Invalid signature:** add an unannotated `String partnerCode`, observe the failure, and fix it with an explicit resolver.
+2. **JAXB root mismatch:** misconfigure `@XmlRootElement`/namespace, distinguishing unmarshalling errors from unsupported parameters.
+3. **Unmarshallable return type:** return `ShipmentStatusView`, then map to a JAXB response and validate against XSD.
+4. **Custom resolver:** create `@PartnerContext`, test annotation/type matching, verified context, and fail-closed behavior.
+5. **Registration:** add the resolver via the `WsConfigurer` hook and prove the default JAXB resolver still runs.
+6. **XPath:** configure a wrong prefix, then fix the namespace context.
+7. **SOAP Header:** test missing, duplicate, wrong QName, and untrusted tenant values.
+8. **Version compatibility:** run signature/resolver tests across supported Spring-WS versions.
+9. **Fault behavior:** map missing security context safely to a Fault.
+10. **Regression corpus:** send valid/invalid SOAP fixtures through the adapter in CI.
 
-## 20. Checklist trước production
+## 20. Pre-Production Checklist
 
-- [ ] @PayloadRoot QName đúng namespace URI/local name.
-- [ ] Phân biệt EndpointMapping và EndpointAdapter.
-- [ ] DefaultMethodEndpointAdapter tồn tại/cấu hình đúng.
-- [ ] Mọi parameter có nguồn dữ liệu và resolver rõ.
-- [ ] Payload dùng type/annotation được hỗ trợ.
-- [ ] Header dùng SOAP header resolver đúng version.
-- [ ] XPath có namespace context chính xác.
-- [ ] Không thêm String/Object/Map/servlet request/stream tùy tiện.
-- [ ] Custom types có resolver đăng ký.
-- [ ] Resolver match annotation + exact type.
-- [ ] Return type được handler/marshaller hỗ trợ.
-- [ ] Domain result map sang SOAP DTO theo contract.
-- [ ] JAXB UnmarshalException phân biệt resolver failure.
-- [ ] MarshallingException phân biệt unsupported return handler.
-- [ ] Không vô tình thay default resolver/handler lists.
-- [ ] Configuration API khớp version, không dựa accessor deprecated.
-- [ ] Security context đến từ verified identity, không raw SOAP Header.
-- [ ] Unit tests support/resolve và integration tests adapter có.
-- [ ] Fixtures validate bằng đúng WSDL/XSD.
-- [ ] SOAP 1.1/1.2 và Fault mapping được kiểm.
-- [ ] Logs không chứa credentials, PII hay SOAP body nhạy cảm.
+- [ ] `@PayloadRoot` QName has the right namespace URI/local name.
+- [ ] `EndpointMapping` and `EndpointAdapter` are clearly distinguished.
+- [ ] `DefaultMethodEndpointAdapter` is present and configured properly.
+- [ ] Every parameter has a clear data source and resolver.
+- [ ] Payloads use supported types/annotations.
+- [ ] Headers use a version-compatible SOAP header resolver.
+- [ ] XPath has an accurate namespace context.
+- [ ] No arbitrary `String`/`Object`/`Map`/servlet request/stream parameters added.
+- [ ] Custom types have registered resolvers.
+- [ ] Resolvers match annotation + exact type.
+- [ ] Return types are supported by a handler/marshaller.
+- [ ] Domain results map to contract-compliant SOAP DTOs.
+- [ ] JAXB `UnmarshalException` is distinguished from resolver failures.
+- [ ] `MarshallingException` is distinguished from unsupported return handlers.
+- [ ] Default resolver/handler lists were not accidentally replaced.
+- [ ] Configuration API matches the version without relying on deprecated accessors.
+- [ ] Security context comes from verified identity, never raw SOAP Headers.
+- [ ] Unit tests for `supports`/`resolve` and adapter integration tests exist.
+- [ ] Fixtures validate against the right WSDL/XSD.
+- [ ] SOAP 1.1/1.2 and Fault mappings are verified.
+- [ ] Logs contain no credentials, PII, or sensitive SOAP bodies.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/reference/): annotated endpoints, method signatures, payload/header binding và XPath.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/reference/): annotated endpoints, method signatures, payload/header binding, and XPath.
 - [DefaultMethodEndpointAdapter — Spring-WS 4.1.2 Javadoc](https://www.springframework.org/spring-ws/docs/4.1.2/api/org/springframework/ws/server/endpoint/adapter/DefaultMethodEndpointAdapter.html): resolver/return handler lists.
-- [MethodArgumentResolver — Spring-WS API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/endpoint/adapter/method/MethodArgumentResolver.html): strategy resolve endpoint parameters.
-- [WsConfigurationSupport — Spring-WS 4.0.x Javadoc](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/WsConfigurationSupport.html): addArgumentResolvers/default adapter configuration.
-- [Spring-WS endpoint adapter package](https://docs.spring.io/spring-ws/docs/4.0.9/api/org/springframework/ws/server/endpoint/adapter/package-summary.html): adapter classes và legacy adapters.
-- [Spring Web Services — Testing](https://docs.spring.io/spring-ws/reference/testing.html): MockWebServiceClient/MockWebServiceServer.
-- [Jakarta XML Binding — Specification](https://jakarta.ee/specifications/xml-binding/): binding và XML/Java mapping; đối chiếu javax/jakarta namespace.
+- [MethodArgumentResolver — Spring-WS API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/endpoint/adapter/method/MethodArgumentResolver.html): strategy for resolving endpoint parameters.
+- [WsConfigurationSupport — Spring-WS 4.0.x Javadoc](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/WsConfigurationSupport.html): `addArgumentResolvers`/default adapter configuration.
+- [Spring-WS endpoint adapter package](https://docs.spring.io/spring-ws/docs/4.0.9/api/org/springframework/ws/server/endpoint/adapter/package-summary.html): adapter classes and legacy adapters.
+- [Spring Web Services — Testing](https://docs.spring.io/spring-ws/reference/testing.html): `MockWebServiceClient`/`MockWebServiceServer`.
+- [Jakarta XML Binding — Specification](https://jakarta.ee/specifications/xml-binding/): binding and XML/Java mapping; verify `javax`/`jakarta` namespaces.
 - [W3C — XML Schema](https://www.w3.org/TR/xmlschema11-1/): element/type/cardinality/nillable.
-- [W3C — Namespaces in XML](https://www.w3.org/TR/xml-names/): namespace URI và expanded QName.
-- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): security headers, tokens và integrity.
+- [W3C — Namespaces in XML](https://www.w3.org/TR/xml-names/): namespace URI and expanded QName.
+- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): security headers, tokens, and integrity.
 
-Ví dụ là patterns/khung code; custom resolver imports/configuration hooks cần đối chiếu đúng Spring-WS/JDK/JAXB versions. Không phải mọi parameter/return type đều bị cấm tuyệt đối: ứng dụng có thể bổ sung resolver/handler, nhưng runtime phải đăng ký chúng.
+Examples are patterns/code skeletons; custom resolver imports/configuration hooks must be verified against your exact Spring-WS/JDK/JAXB versions. Not every parameter/return type is strictly forbidden: applications can register additional resolvers/handlers, provided the runtime registers them properly.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Lỗi adapter về chữ ký method xảy ra khi Spring-WS không thể cung cấp argument hoặc xử lý return value bằng resolver/handler đã đăng ký.** EndpointMapping chọn method theo QName/SOAPAction; DefaultMethodEndpointAdapter gọi method; MethodArgumentResolver bind parameter; MethodReturnValueHandler chuyển kết quả thành SOAP response. Xác định đúng boundary tránh sửa nhầm WSDL, JAXB hoặc routing.
+**Adapter errors regarding method signatures occur when Spring-WS cannot supply an argument or process a return value using registered resolvers/handlers.** `EndpointMapping` selects the method by QName/SOAPAction; `DefaultMethodEndpointAdapter` invokes the method; `MethodArgumentResolver` binds parameters; `MethodReturnValueHandler` converts the result into a SOAP response. Identifying the right boundary prevents misguided edits to WSDL, JAXB, or routing.
 
-Với contract-first **SPRING_WEB_SERVICES**, ưu tiên signature rõ: JAXB request qua @RequestPayload, SOAP Header/XPath/message context qua resolver tương ứng, response DTO được marshal theo XSD. Khi cần kiểu riêng, thêm custom resolver/handler có matching annotation/type chính xác qua configuration hook của Spring-WS version đang dùng; giữ default resolvers và viết integration tests. Không coi Java type là được hỗ trợ chỉ vì compile.
+For contract-first **SPRING_WEB_SERVICES**, prefer explicit signatures: JAXB requests via `@RequestPayload`, SOAP Header/XPath/message context via matching resolvers, and response DTOs marshalled per XSD. When custom types are needed, add custom resolvers/handlers with exact annotation/type matching via the configuration hook of your Spring-WS version; retain default resolvers and write integration tests. Never assume a Java type is supported merely because it compiles.
 
-Đọc stack trace để phân biệt resolver failure, JAXB unmarshal/marshal failure và exception từ business method; kiểm signature, runtime resolver list, return handler và application context. Khi mỗi tham số có nguồn rõ và mỗi return value có handler, adapter error sẽ dễ tái hiện, chẩn đoán và sửa có kiểm soát.
+Read stack traces to distinguish resolver failures, JAXB unmarshal/marshal failures, and business method exceptions; inspect the signature, runtime resolver list, return handlers, and application context. When every parameter has a clear source and every return value has a handler, adapter errors become easy to reproduce, diagnose, and fix cleanly.

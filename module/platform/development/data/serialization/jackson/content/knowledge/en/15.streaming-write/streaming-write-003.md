@@ -1,22 +1,22 @@
-# Ghi giá trị null và kiểu dữ liệu cơ bản tường minh
+# Writing Null Values and Primitive Types Explicitly
 
-## 1. Ghi JSON theo luồng với JsonGenerator
+## 1. Streaming JSON Output with JsonGenerator
 
-Jackson Streaming API cho phép chương trình phát JSON từng token theo đúng thứ tự. Thành phần dùng để ghi là **JsonGenerator**, thuộc Jackson Core. Thay vì tạo trước một object graph hoặc một cây JsonNode, ta gọi các phương thức có kiểu rõ ràng để ghi tên field, giá trị và dấu kết thúc cấu trúc.
+Jackson Streaming API allows a program to emit JSON token by token in the exact order required. The component used for writing is **JsonGenerator**, which belongs to Jackson Core. Instead of building an object graph or a JsonNode tree beforehand, we invoke explicitly typed methods to write field names, values, and structure end markers.
 
-Các nhóm phương thức thường dùng:
+Common method groups:
 
-- **writeStartObject()** và **writeEndObject()** để mở và đóng object.
-- **writeStartArray()** và **writeEndArray()** để mở và đóng array.
-- **writeFieldName(...)** để ghi tên field trong object.
-- **writeString(...)**, **writeNumber(...)**, **writeBoolean(...)** và **writeNull()** để ghi giá trị JSON cơ bản.
-- Các phương thức tiện ích như **writeStringField(...)**, **writeNumberField(...)**, **writeBooleanField(...)** và **writeNullField(...)** để ghi cả tên field lẫn giá trị trong một lời gọi.
+- **writeStartObject()** and **writeEndObject()** to open and close an object.
+- **writeStartArray()** and **writeEndArray()** to open and close an array.
+- **writeFieldName(...)** to write a field name inside an object.
+- **writeString(...)**, **writeNumber(...)**, **writeBoolean(...)**, and **writeNull()** to write basic JSON values.
+- Convenience methods such as **writeStringField(...)**, **writeNumberField(...)**, **writeBooleanField(...)**, and **writeNullField(...)** to write both the field name and value in a single call.
 
-JSON có sáu nhóm giá trị: object, array, string, number, boolean và null. Java có nhiều kiểu số riêng, nhưng khi ghi JSON chúng được mã hóa theo cú pháp number của JSON; kiểu Java cụ thể quyết định overload được gọi và độ chính xác của giá trị.
+JSON has six value categories: object, array, string, number, boolean, and null. Java has many distinct numeric types, yet when written to JSON they are encoded using JSON's number syntax; the specific Java type determines which overload is called and the precision of the value.
 
-## 2. Tạo JsonGenerator và ghi object đầu tiên
+## 2. Creating a JsonGenerator and Writing the First Object
 
-Có thể tạo generator trực tiếp từ JsonFactory, hoặc lấy factory từ ObjectMapper. Ví dụ sau ghi vào StringWriter để nhận lại JSON dưới dạng chuỗi:
+You can create a generator directly from JsonFactory, or obtain the factory from ObjectMapper. The following example writes to a StringWriter to retrieve the JSON as a string:
 
     import com.fasterxml.jackson.core.JsonGenerator;
     import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,25 +40,25 @@ Có thể tạo generator trực tiếp từ JsonFactory, hoặc lấy factory t
         }
     }
 
-JSON được ghi có dạng:
+The written JSON looks like:
 
     {"name":"Lan","age":28,"active":true}
 
-writeStartObject() bắt đầu một object. Các lời gọi write...Field ghi lần lượt tên và giá trị. writeEndObject() kết thúc object. Generator quản lý dấu ngoặc, dấu phẩy, dấu nháy và escape chuỗi; chương trình không phải tự nối những ký tự đó.
+writeStartObject() starts an object. The write...Field calls sequentially write names and values. writeEndObject() finishes the object. The generator manages brackets, commas, quotes, and string escaping; the program does not have to concatenate those characters manually.
 
-Khi dùng try-with-resources, generator được đóng sau khi hoàn tất. Việc đóng generator hoàn tất đầu ra và giải phóng tài nguyên liên quan. Trong ví dụ, StringWriter giữ nội dung đã ghi để chương trình đọc sau đó.
+When using try-with-resources, the generator is closed upon completion. Closing the generator finalizes the output and releases associated resources. In the example, StringWriter retains the written content for the program to read afterward.
 
-## 3. Ghi JSON null tường minh
+## 3. Writing JSON Null Explicitly
 
-JSON null là một giá trị hợp lệ, khác với property không xuất hiện. Trong Streaming API, phương thức ghi giá trị null là:
+JSON null is a valid value, distinct from an absent property. In the Streaming API, the method to write a null value is:
 
     generator.writeNull();
 
-Nếu đang ghi một object và muốn tạo property có giá trị null, dùng phương thức tiện ích:
+If writing an object and wanting to emit a property with a null value, use the convenience method:
 
     generator.writeNullField("middleName");
 
-Ví dụ:
+Example:
 
     StringWriter output = new StringWriter();
 
@@ -69,34 +69,34 @@ Ví dụ:
         generator.writeEndObject();
     }
 
-Kết quả:
+Result:
 
     {"name":"Lan","middleName":null}
 
-Property middleName có mặt trong object, và giá trị của nó là JSON null. Đây là cách thể hiện rõ ràng khi hợp đồng dữ liệu yêu cầu gửi trường với giá trị null.
+The middleName property is present in the object, and its value is JSON null. This clearly expresses the intent when the data contract requires sending a field with a null value.
 
-### Phân biệt null với không ghi property
+### Distinguishing Null from Omitting a Property
 
-Nếu muốn property không xuất hiện, đơn giản là không gọi phương thức ghi field đó:
+If you want the property not to appear, simply do not call any write method for that field:
 
     generator.writeStartObject();
     generator.writeStringField("name", "Lan");
-    // Không gọi writeNullField hoặc writeStringField cho middleName.
+    // Do not call writeNullField or writeStringField for middleName.
     generator.writeEndObject();
 
-Kết quả chỉ có name. So sánh:
+The result contains only name. Comparison:
 
-| Ý định | Cách ghi | Kết quả |
+| Intent | How to write | Result |
 |---|---|---|
-| Gửi giá trị null | writeNullField("middleName") | {"middleName":null} |
-| Bỏ qua property | Không ghi tên field hoặc giá trị | {} nếu object không có field khác |
-| Gửi chuỗi rỗng | writeStringField("middleName", "") | {"middleName":""} |
+| Send a null value | writeNullField("middleName") | {"middleName":null} |
+| Omit the property | Write neither field name nor value | {} if the object has no other fields |
+| Send an empty string | writeStringField("middleName", "") | {"middleName":""} |
 
-Ba kết quả này mang ý nghĩa khác nhau. Trong API cập nhật một phần, thiếu property thường có thể mang nghĩa “không thay đổi”; null có thể mang nghĩa “xóa giá trị”; chuỗi rỗng là một giá trị string có độ dài bằng không. Quy tắc nghiệp vụ phải được định nghĩa trong hợp đồng API.
+These three outcomes carry different meanings. In partial-update APIs, a missing property often means "no change"; null can mean "clear value"; an empty string is a string value of length zero. Business rules must be defined in the API contract.
 
-### Null trong array
+### Null in Arrays
 
-Trong array, mỗi phần tử chiếm một vị trí. Nếu một phần tử có giá trị null, ghi token null tại vị trí đó:
+In an array, each element occupies a position. If an element has a null value, write a null token at that position:
 
     generator.writeStartArray();
     generator.writeString("admin");
@@ -104,36 +104,36 @@ Trong array, mỗi phần tử chiếm một vị trí. Nếu một phần tử 
     generator.writeString("editor");
     generator.writeEndArray();
 
-Kết quả:
+Result:
 
     ["admin",null,"editor"]
 
-Nếu bỏ qua phần tử thay vì ghi null, array sẽ ngắn hơn và các index phía sau thay đổi. Vì vậy, trong array, “không có phần tử” và “một phần tử null” là hai cấu trúc khác nhau.
+If the element is omitted instead of writing null, the array becomes shorter and subsequent indices shift. Therefore, inside an array, "no element" and "a null element" are two different structures.
 
-## 4. Ghi string tường minh
+## 4. Writing Strings Explicitly
 
-Để ghi giá trị JSON string, dùng writeString(...):
+To write a JSON string value, use writeString(...):
 
     generator.writeString("Hello Jackson");
 
-Trong object, có thể ghi tên và giá trị bằng writeStringField(...):
+Inside an object, you can write both name and value using writeStringField(...):
 
     generator.writeStringField("message", "Hello Jackson");
 
-Generator tự escape các ký tự cần thiết trong chuỗi. Ví dụ, dấu nháy kép, dấu gạch chéo ngược và ký tự xuống dòng phải được mã hóa hợp lệ trong JSON:
+The generator automatically escapes required characters within the string. For example, double quotes, backslashes, and newline characters must be validly encoded in JSON:
 
     generator.writeStringField("message", "He said: \"Hello\"\nWelcome!");
 
-Không cần tự thay dấu nháy hoặc tự nối chuỗi JSON. Hãy truyền giá trị Java bình thường để generator xử lý escaping.
+Do not manually replace quotes or build JSON strings via concatenation. Pass the normal Java string and let the generator handle escaping.
 
-### String null và string rỗng
+### Null Strings and Empty Strings
 
-String Java có thể là null hoặc chuỗi rỗng:
+A Java String can be null or an empty string:
 
-- Nếu muốn ghi JSON null, gọi writeNull() hoặc writeNullField(...).
-- Nếu muốn ghi string rỗng, gọi writeString("") hoặc writeStringField(name, "").
+- To write JSON null, call writeNull() or writeNullField(...).
+- To write an empty string, call writeString("") or writeStringField(name, "").
 
-Với giá trị tham chiếu có thể null, nên kiểm tra trước để ý định được thể hiện rõ:
+For nullable reference values, check beforehand so the intent is explicit:
 
     String nickname = null;
 
@@ -143,11 +143,11 @@ Với giá trị tham chiếu có thể null, nên kiểm tra trước để ý 
         generator.writeStringField("nickname", nickname);
     }
 
-Nếu property không bắt buộc và null có nghĩa là không gửi, có thể bỏ qua cả hai lời gọi trong nhánh null. Không nên để hành vi đó xảy ra ngẫu nhiên; hãy chọn giữa null và omitted theo hợp đồng dữ liệu.
+If the property is optional and null means do not send it, you can skip both calls in the null branch. Do not let this behavior happen accidentally; choose between null and omitted according to the data contract.
 
-## 5. Ghi số nguyên và số thực
+## 5. Writing Integers and Floating-Point Numbers
 
-JsonGenerator cung cấp overload writeNumber(...) cho các kiểu số Java thường dùng, bao gồm int, long, float, double, BigInteger và BigDecimal. Trong object, phương thức tiện ích writeNumberField(...) ghi luôn tên field.
+JsonGenerator provides writeNumber(...) overloads for common Java numeric types, including int, long, float, double, BigInteger, and BigDecimal. Inside an object, the convenience method writeNumberField(...) writes the field name as well.
 
     generator.writeStartObject();
     generator.writeNumberField("count", 12);
@@ -155,15 +155,15 @@ JsonGenerator cung cấp overload writeNumber(...) cho các kiểu số Java th�
     generator.writeNumberField("ratio", 0.75);
     generator.writeEndObject();
 
-Kết quả:
+Result:
 
     {"count":12,"totalBytes":9876543210,"ratio":0.75}
 
-Các kiểu byte và short có thể được mở rộng sang overload số nguyên phù hợp. Jackson ghi token JSON number; JSON không có các kiểu int, long, float hay double riêng như Java.
+byte and short types can be widened to an appropriate integer overload. Jackson writes a JSON number token; JSON does not have separate int, long, float, or double types like Java.
 
-### BigInteger và BigDecimal
+### BigInteger and BigDecimal
 
-Khi cần ghi số nguyên rất lớn, dùng BigInteger. Khi cần giữ giá trị thập phân chính xác theo biểu diễn decimal, chẳng hạn số tiền, dùng BigDecimal:
+When writing very large integers, use BigInteger. When preserving exact decimal values in decimal representation, such as monetary amounts, use BigDecimal:
 
     import java.math.BigDecimal;
     import java.math.BigInteger;
@@ -179,34 +179,34 @@ Khi cần ghi số nguyên rất lớn, dùng BigInteger. Khi cần giữ giá t
     );
     generator.writeEndObject();
 
-BigDecimal giúp tránh sai số nhị phân vốn có khi dùng double cho các phép tính thập phân cần chính xác. Nên tạo BigDecimal từ chuỗi có định dạng thập phân mong muốn, ví dụ new BigDecimal("125000.50"), thay vì tạo từ một giá trị double đã có thể mang sai số biểu diễn.
+BigDecimal avoids the binary representation errors inherent when using double for exact decimal calculations. Construct BigDecimal from a string with the desired decimal representation, such as new BigDecimal("125000.50"), rather than from a double value that may already carry representation error.
 
-JSON number không quy định một kiểu decimal chính xác ở mọi ngôn ngữ. Dù Jackson có thể ghi chính xác giá trị BigDecimal, consumer JavaScript hoặc hệ thống khác có thể chuyển number sang kiểu dấu phẩy động và làm tròn. Với hợp đồng tài chính liên nền tảng, đôi khi nên biểu diễn số tiền bằng string theo quy ước rõ ràng, hoặc yêu cầu consumer dùng kiểu decimal chính xác.
+JSON number does not mandate an exact decimal type across all languages. Even though Jackson can write the exact BigDecimal value, a JavaScript consumer or another system may convert numbers to floating point and round them. For cross-platform financial contracts, sometimes it is preferable to represent monetary amounts as strings with a clear convention, or require consumers to use an exact decimal type.
 
-### Float và double
+### Float and Double
 
-float và double là kiểu dấu phẩy động nhị phân. Chúng phù hợp cho nhiều phép đo và tính toán khoa học, nhưng không biểu diễn chính xác mọi số thập phân. Khi ghi các giá trị này, Jackson ghi dạng number theo giá trị mà kiểu Java lưu giữ.
+float and double are binary floating-point types. They work well for many measurements and scientific calculations, but cannot represent every decimal fraction exactly. When writing these values, Jackson writes a JSON number matching the value held by the Java type.
 
-JSON number không cho phép NaN, Infinity hoặc -Infinity theo cú pháp chuẩn. Nếu ứng dụng có thể tạo các giá trị không hữu hạn, cần quy định rõ cách xử lý, chẳng hạn từ chối, chuyển thành null hoặc biểu diễn bằng chuỗi. Không nên giả định chúng là number JSON hợp lệ.
+Standard JSON number syntax does not permit NaN, Infinity, or -Infinity. If the application can produce non-finite values, define how to handle them explicitly—for instance, rejecting them, converting to null, or representing them as strings. Do not assume they are valid JSON numbers.
 
-## 6. Ghi boolean tường minh
+## 6. Writing Booleans Explicitly
 
-Boolean trong JSON chỉ có hai giá trị true và false. Dùng writeBoolean(...) cho một giá trị hoặc writeBooleanField(...) cho property:
+Booleans in JSON have only two values: true and false. Use writeBoolean(...) for a standalone value or writeBooleanField(...) for a property:
 
     generator.writeStartObject();
     generator.writeBooleanField("enabled", true);
     generator.writeBooleanField("archived", false);
     generator.writeEndObject();
 
-Kết quả:
+Result:
 
     {"enabled":true,"archived":false}
 
-Không đặt dấu nháy quanh boolean nếu API yêu cầu kiểu boolean. "true" là JSON string, còn true là JSON boolean. Hai kiểu này không tương đương.
+Do not put quotes around a boolean if the API requires a boolean type. "true" is a JSON string, whereas true is a JSON boolean. The two types are not equivalent.
 
-### Boolean wrapper có thể null
+### Nullable Boolean Wrapper
 
-Java boolean luôn là true hoặc false. Boolean là kiểu tham chiếu nên có thể là true, false hoặc null. Khi ghi Boolean, cần kiểm tra null trước khi auto-unbox:
+A Java primitive boolean is always true or false. Boolean is a reference type, so it can be true, false, or null. When writing a Boolean, check for null before auto-unboxing:
 
     Boolean verified = null;
 
@@ -216,33 +216,33 @@ Java boolean luôn là true hoặc false. Boolean là kiểu tham chiếu nên c
         generator.writeBooleanField("verified", verified);
     }
 
-Nếu truyền một Boolean null vào nơi cần primitive boolean, Java có thể phát sinh NullPointerException do auto-unboxing. Kiểm tra rõ null giúp tránh lỗi và thể hiện đúng ý nghĩa JSON mong muốn.
+If a null Boolean is passed where a primitive boolean is expected, Java can throw a NullPointerException due to auto-unboxing. Checking explicitly for null prevents the error and expresses the intended JSON semantics.
 
-## 7. Ghi từng kiểu trong object bằng phương thức tiện ích
+## 7. Writing Each Type in an Object Using Convenience Methods
 
-Jackson cung cấp các phương thức dạng writeXxxField(name, value) để ghi một cặp field-value trong object:
+Jackson provides writeXxxField(name, value) methods to write a field-value pair inside an object:
 
-| Phương thức | JSON value được ghi |
+| Method | JSON value written |
 |---|---|
 | writeStringField(name, value) | String |
 | writeNumberField(name, value) | Number |
 | writeBooleanField(name, value) | Boolean |
 | writeNullField(name) | Null |
-| writeObjectField(name, value) | Giá trị được serialize qua codec gắn với generator |
-| writeBinaryField(name, data) | Byte array được mã hóa theo dạng binary mà generator hỗ trợ; với JSON văn bản thường là Base64 string |
+| writeObjectField(name, value) | Value serialized via the codec attached to the generator |
+| writeBinaryField(name, data) | Byte array encoded in the binary format supported by the generator; for text JSON, typically a Base64 string |
 
-Nếu cần kiểm soát rõ kiểu JSON, ưu tiên các phương thức typed như writeStringField, writeNumberField, writeBooleanField và writeNullField. writeObjectField chuyển quyền serialize giá trị cho codec/ObjectMapper; nó tiện khi muốn ghi một object Java phức tạp, nhưng không phải lựa chọn rõ ràng nhất khi bài toán yêu cầu phát từng kiểu primitive một cách tường minh.
+When explicit control over the JSON type is required, prefer typed methods such as writeStringField, writeNumberField, writeBooleanField, and writeNullField. writeObjectField delegates value serialization to the codec/ObjectMapper; it is convenient for writing a complex Java object, though not the clearest option when the task calls for emitting individual primitive types explicitly.
 
-## 8. Ghi array chứa các kiểu dữ liệu cơ bản
+## 8. Writing Arrays Containing Primitive Types
 
-Trong array, gọi phương thức ghi giá trị trực tiếp vì phần tử không có tên field:
+Inside an array, invoke value-writing methods directly because elements have no field names:
 
     generator.writeStartArray();
     generator.writeString("reader");
     generator.writeString("editor");
     generator.writeEndArray();
 
-Với các kiểu khác:
+With other types:
 
     generator.writeStartArray();
     generator.writeNumber(10);
@@ -251,15 +251,15 @@ Với các kiểu khác:
     generator.writeNull();
     generator.writeEndArray();
 
-Kết quả:
+Result:
 
     [10,20,true,null]
 
-Trong object, writeNumberField("age", 28) tương đương về ý nghĩa với việc gọi writeFieldName("age") rồi writeNumber(28). Trong array, không có field name nên chỉ gọi writeNumber(28).
+Inside an object, writeNumberField("age", 28) is semantically equivalent to calling writeFieldName("age") followed by writeNumber(28). Inside an array, there is no field name, so only writeNumber(28) is called.
 
-## 9. Ghi cấu trúc lồng nhau và giá trị cơ bản
+## 9. Writing Nested Structures and Primitive Values
 
-Ví dụ hoàn chỉnh sau kết hợp object, array, string, number, boolean và null:
+The following complete example combines objects, arrays, strings, numbers, booleans, and null:
 
     import com.fasterxml.jackson.core.JsonGenerator;
     import com.fasterxml.jackson.databind.ObjectMapper;
@@ -322,7 +322,7 @@ Ví dụ hoàn chỉnh sau kết hợp object, array, string, number, boolean v�
         }
     }
 
-Phần output có dạng:
+The output looks like:
 
     {
       "username" : "lan",
@@ -337,27 +337,27 @@ Phần output có dạng:
       "roles" : [ "reader", "editor" ]
     }
 
-Ở đây, từng kiểu dữ liệu được ghi bằng phương thức tương ứng. middleName và verified được ghi thành null vì biến Java đang null. loginCount được kiểm tra trước khi auto-unbox thành số nguyên. balance dùng BigDecimal để giữ giá trị thập phân theo biểu diễn decimal.
+Here, each data type is written with its corresponding method. middleName and verified are written as null because the Java variables are null. loginCount is checked before auto-unboxing to an integer. balance uses BigDecimal to preserve the decimal value in decimal form.
 
-## 10. Ghi byte array và ký tự
+## 10. Writing Byte Arrays and Characters
 
-JSON không có kiểu byte array hoặc kiểu ký tự đơn riêng. Khi cần ghi dữ liệu nhị phân vào JSON văn bản, Jackson thường mã hóa byte array thành Base64 string:
+JSON does not have a dedicated byte array type or single-character type. When binary data must be written into text JSON, Jackson typically encodes byte arrays as Base64 strings:
 
     byte[] payload = new byte[] { 1, 2, 3, 4 };
     generator.writeBinaryField("payload", payload);
 
-Consumer cần giải mã Base64 để khôi phục byte array. Nếu hợp đồng yêu cầu một dạng mã hóa khác, hãy chọn encoder và quy ước rõ ràng.
+The consumer must decode Base64 to restore the byte array. If the contract requires another encoding, choose an explicit encoder and convention.
 
-Với Java char, JSON không có scalar kiểu character. Thường ghi nó thành string một ký tự:
+For Java char, JSON has no character scalar type. It is usually written as a one-character string:
 
     char grade = 'A';
     generator.writeStringField("grade", String.valueOf(grade));
 
-Không nên ghi mã số Unicode của ký tự bằng writeNumber trừ khi hợp đồng API thực sự định nghĩa trường đó là số code point. "A" và 65 là hai kiểu JSON và hai ý nghĩa khác nhau.
+Do not write the character's Unicode numeric code with writeNumber unless the API contract genuinely defines that field as a numeric code point. "A" and 65 are two different JSON types and two different meanings.
 
-## 11. Tự ghi field name và value theo từng bước
+## 11. Writing Field Name and Value Step by Step
 
-Các phương thức tiện ích dạng writeXxxField kết hợp ghi tên và giá trị. Nếu cần quyết định kiểu giá trị ở runtime, có thể ghi tên field trước rồi ghi token tương ứng:
+Convenience methods like writeXxxField combine writing the name and value. If the value type must be determined at runtime, write the field name first and then write the corresponding token:
 
     generator.writeStartObject();
 
@@ -380,21 +380,21 @@ Các phương thức tiện ích dạng writeXxxField kết hợp ghi tên và g
 
     generator.writeEndObject();
 
-Sau writeFieldName, generator đang chờ một giá trị. Phải ghi đúng một token giá trị trước khi chuyển sang field tiếp theo hoặc kết thúc object. Ví dụ dùng pattern matching cho instanceof của Java hiện đại; với Java cũ hơn, có thể dùng kiểm tra kiểu và ép kiểu tường minh.
+After writeFieldName, the generator expects a value. Exactly one value token must be written before moving to the next field or ending the object. The example uses modern Java instanceof pattern matching; on older Java versions, use explicit type checks and casts.
 
-Nếu dữ liệu có thể là object hoặc array, cần thêm các nhánh xử lý tương ứng hoặc dùng writeObject(...) khi muốn giao việc serialize object phức tạp cho codec. Không nên âm thầm gọi toString() cho kiểu không hỗ trợ, vì kết quả có thể là JSON string thay vì cấu trúc JSON mà consumer mong đợi.
+If the data can be an object or array, add corresponding handling branches or use writeObject(...) when delegating serialization of complex objects to a codec. Do not silently call toString() on unsupported types, because the result may be a JSON string rather than the JSON structure expected by the consumer.
 
-## 12. Giữ cấu trúc token hợp lệ
+## 12. Maintaining Valid Token Structure
 
-Generator theo dõi ngữ cảnh hiện tại để bảo đảm các token được ghi đúng vị trí. Một số quy tắc cơ bản:
+The generator tracks the current context to ensure tokens are written in valid positions. Basic rules:
 
-- Sau writeStartObject(), các giá trị trong object phải đi theo cặp tên field và value.
-- Sau writeStartArray(), có thể ghi trực tiếp nhiều giá trị liên tiếp.
-- Mỗi object phải có writeEndObject() tương ứng; mỗi array phải có writeEndArray() tương ứng.
-- writeNull() ghi một giá trị; trong object cần có field name trước đó.
-- Không ghi field name bên trong array vì phần tử array không có tên.
+- After writeStartObject(), values inside the object must appear as field name and value pairs.
+- After writeStartArray(), multiple values may be written consecutively.
+- Every object must have a matching writeEndObject(); every array must have a matching writeEndArray().
+- writeNull() writes a value; inside an object it must be preceded by a field name.
+- Do not write field names inside an array because array elements are unnamed.
 
-Trình tự cho một object có array con:
+Sequence for an object with a child array:
 
     writeStartObject
       writeStringField("name", ...)
@@ -404,13 +404,13 @@ Trình tự cho một object có array con:
       writeEndArray
     writeEndObject
 
-Các phương thức tiện ích như writeArrayFieldStart và writeObjectFieldStart ghi tên field rồi mở cấu trúc con. Sau khi mở, chương trình vẫn phải đóng cấu trúc con trước khi tiếp tục ghi các field cùng cấp.
+Convenience methods like writeArrayFieldStart and writeObjectFieldStart write the field name and open the child structure. Once opened, the program must still close the child structure before continuing to write sibling fields.
 
-Không nên dựa vào hành vi tự đóng cấu trúc khi generator được đóng để thay thế việc viết đầy đủ writeEndObject hoặc writeEndArray. Hãy đóng từng cấu trúc một cách tường minh để JSON có hình dạng như mong muốn và lỗi vị trí token dễ được phát hiện.
+Do not rely on auto-closing behavior when the generator closes as a substitute for explicitly writing writeEndObject or writeEndArray. Close every structure explicitly so the JSON has the expected shape and token-position bugs are easier to catch.
 
-## 13. Ghi JSON ra OutputStream hoặc file
+## 13. Writing JSON to an OutputStream or File
 
-Khi dữ liệu cần gửi qua mạng hoặc ghi file, không cần tạo StringWriter. Có thể tạo generator trực tiếp trên OutputStream:
+When data needs to be sent over the network or written to a file, there is no need to create a StringWriter. You can create a generator directly on an OutputStream:
 
     import com.fasterxml.jackson.core.JsonEncoding;
     import com.fasterxml.jackson.core.JsonFactory;
@@ -433,74 +433,74 @@ Khi dữ liệu cần gửi qua mạng hoặc ghi file, không cần tạo Strin
         generator.writeEndObject();
     }
 
-Ghi trực tiếp ra stream tránh phải giữ thêm một chuỗi JSON lớn trong bộ nhớ. JsonEncoding.UTF8 làm rõ encoding của nội dung JSON được tạo. Nếu output stream do framework hoặc thành phần khác quản lý, hãy thống nhất quyền sở hữu và chính sách đóng stream; không đóng một stream mà caller còn cần sử dụng.
+Writing directly to a stream avoids holding an additional large JSON string in memory. JsonEncoding.UTF8 makes the encoding of the generated JSON explicit. If the output stream is managed by a framework or another component, agree on ownership and closing policy; do not close a stream that the caller still needs to use.
 
-## 14. Khi nào dùng writeObject thay vì phương thức typed?
+## 14. When to Use writeObject Instead of Typed Methods?
 
-writeObject(value) yêu cầu generator có ObjectCodec phù hợp để serialize giá trị Java. Khi generator được tạo từ ObjectMapper.getFactory(), mapper thường cung cấp codec đó. Phương thức này thuận tiện để ghi một POJO, collection hoặc kiểu phức tạp:
+writeObject(value) requires the generator to have a suitable ObjectCodec to serialize Java values. When a generator is created from ObjectMapper.getFactory(), the mapper typically supplies that codec. This method is convenient for writing a POJO, collection, or complex type:
 
     generator.writeFieldName("customer");
     generator.writeObject(customer);
 
-Tuy nhiên, khi ghi các giá trị cơ bản và muốn thể hiện rõ token JSON, các phương thức typed có ưu điểm:
+However, when writing primitive values and wanting to make the JSON tokens explicit, typed methods have advantages:
 
-- Nhìn mã nguồn biết ngay giá trị được ghi là string, number, boolean hay null.
-- Không phụ thuộc vào serializer cho một kiểu object tổng quát.
-- Dễ kiểm soát trường hợp wrapper null và cách xử lý property bị bỏ qua.
-- Phù hợp với mục tiêu xử lý token trực tiếp của Streaming API.
+- Reading the source code immediately shows whether the written value is a string, number, boolean, or null.
+- It does not depend on a serializer for a general object type.
+- It makes handling nullable wrappers and omitted properties easy to control.
+- It aligns with the Streaming API's goal of direct token processing.
 
-Hai cách có thể kết hợp: dùng generator để điều khiển cấu trúc lớn và writeObject cho một nhánh POJO đã có serializer phù hợp.
+The two approaches can be combined: use the generator to control the high-level structure and writeObject for a POJO subtree that already has a suitable serializer.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-### Ghi null thành chuỗi "null"
+### Writing null as the string "null"
 
-writeString("null") tạo JSON string, có dấu nháy. writeNull() mới tạo token JSON null. Hai kết quả không tương đương:
+writeString("null") produces a JSON string with quotes. writeNull() produces a JSON null token. The two results are not equivalent:
 
     "null"
 
-so với:
+versus:
 
     null
 
-### Bỏ qua null ngoài ý muốn
+### Unintentionally skipping null
 
-Nếu biến Java là wrapper null, kiểm tra trước khi auto-unbox hoặc gọi overload primitive. Quyết định rõ ghi null hay bỏ qua property.
+If a Java variable is a nullable wrapper, check it before auto-unboxing or calling a primitive overload. Decide clearly whether to write null or omit the property.
 
-### Ghi sai kiểu JSON
+### Writing the wrong JSON type
 
-writeStringField("active", "true") tạo string; writeBooleanField("active", true) tạo boolean. Tương tự, writeStringField("age", "28") khác writeNumberField("age", 28).
+writeStringField("active", "true") produces a string; writeBooleanField("active", true) produces a boolean. Similarly, writeStringField("age", "28") differs from writeNumberField("age", 28).
 
-### Tự ghép dấu ngoặc và dấu phẩy
+### Manually concatenating brackets and commas
 
-Không nối chuỗi JSON thủ công. Hãy dùng các phương thức cấu trúc và value của generator để tránh lỗi cú pháp và lỗi escape.
+Do not concatenate JSON strings manually. Use the generator's structural and value methods to avoid syntax and escaping errors.
 
-### Quên đóng cấu trúc
+### Forgetting to close structures
 
-Mỗi object/array đã mở phải được đóng đúng cấp. Nếu cấu trúc lồng nhau, đóng node con trước node cha.
+Every opened object/array must be closed at the right level. With nested structures, close child nodes before parent nodes.
 
-### Dùng double cho giá trị tiền tệ cần chính xác
+### Using double for monetary values requiring precision
 
-double có thể có sai số nhị phân. Dùng BigDecimal cho decimal chính xác trong Java và thống nhất cách consumer xử lý JSON number.
+double can suffer from binary rounding errors. Use BigDecimal for exact decimals in Java and align on how consumers handle JSON numbers.
 
-### Ghi số không hữu hạn như number JSON
+### Writing non-finite numbers as JSON numbers
 
-NaN và vô cực không thuộc cú pháp JSON chuẩn. Hãy xử lý theo hợp đồng trước khi ghi.
+NaN and infinity are not part of standard JSON syntax. Handle them according to the contract before writing.
 
-## 16. Tổng hợp các phương thức ghi cơ bản
+## 16. Summary of Basic Write Methods
 
-| Loại dữ liệu | Ghi một giá trị | Ghi field trong object |
+| Data type | Write a standalone value | Write a field in an object |
 |---|---|---|
 | String | writeString(value) | writeStringField(name, value) |
-| Integer/Long và kiểu số nguyên phù hợp | writeNumber(value) | writeNumberField(name, value) |
+| Integer/Long and appropriate integer types | writeNumber(value) | writeNumberField(name, value) |
 | Float/Double | writeNumber(value) | writeNumberField(name, value) |
 | BigInteger/BigDecimal | writeNumber(value) | writeNumberField(name, value) |
 | Boolean | writeBoolean(value) | writeBooleanField(name, value) |
 | Null | writeNull() | writeNullField(name) |
 | Binary | writeBinary(data) | writeBinaryField(name, data) |
 
-Đối với array, dùng phương thức ghi giá trị đơn vì array không có tên field. Đối với object, dùng phương thức ...Field để ghi cặp tên-value hoặc ghi writeFieldName rồi một token giá trị riêng.
+For arrays, use single-value write methods because arrays have no field names. For objects, use ...Field methods to write name-value pairs or write writeFieldName followed by a separate value token.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Khi ghi JSON theo luồng, JsonGenerator cho phép chọn rõ kiểu token cần phát. Dùng writeNull() hoặc writeNullField() để ghi JSON null; dùng writeString, writeNumber và writeBoolean cùng các biến thể ...Field để ghi string, number và boolean đúng kiểu. Phải phân biệt null với property bị lược bỏ, string rỗng và phần tử null trong array. Với wrapper có thể null, kiểm tra trước khi auto-unbox; với số thập phân cần chính xác, cân nhắc BigDecimal; với dữ liệu lớn, ghi trực tiếp ra stream. Khi kết hợp các token theo đúng cấu trúc object/array và đóng từng cấu trúc tường minh, generator tạo JSON hợp lệ mà không cần thao tác chuỗi thủ công.
+When streaming JSON output, JsonGenerator lets you explicitly choose the token type to emit. Use writeNull() or writeNullField() to write JSON null; use writeString, writeNumber, and writeBoolean along with their ...Field variants to write strings, numbers, and booleans with the proper types. Distinguish null from an omitted property, an empty string, and a null array element. For nullable wrappers, check before auto-unboxing; for decimals requiring precision, consider BigDecimal; for large datasets, write directly to a stream. By combining tokens according to valid object/array structure and closing every structure explicitly, the generator produces valid JSON without manual string manipulation.

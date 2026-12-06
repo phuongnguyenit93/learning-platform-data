@@ -1,27 +1,27 @@
-# Đo độ trễ theo từng lớp: transport, XML, bảo mật và nghiệp vụ
+# Measuring Latency by Layer: Transport, XML, Security, and Business Logic
 
-Một lời gọi SOAP mất 1,8 giây không cho biết phải sửa ở đâu. Thời gian có thể nằm trong hàng đợi kết nối HTTP, DNS/TLS, serialize XML, parse và validate XSD, marshal/unmarshal JAXB, xác minh chữ ký WS-Security, chờ database hoặc xử lý nghiệp vụ. Nếu chỉ đo tổng thời gian `WebServiceTemplate.marshalSendAndReceive`, đội vận hành biết request chậm nhưng chưa biết lớp nào gây chậm và lớp nào chỉ chờ lớp khác.
+A 1.8-second SOAP call does not tell you where to fix it. That time could be spent in the HTTP connection queue, DNS/TLS, XML serialization, XSD parsing and validation, JAXB marshalling/unmarshalling, WS-Security signature verification, waiting on a database, or business processing. If you only measure the total duration of `WebServiceTemplate.marshalSendAndReceive`, the operations team knows the request is slow, but does not know which layer is causing the slowdown and which layer is merely waiting on another.
 
-Giải pháp là **đo theo từng lớp và gắn các phép đo vào cùng một trace**. Bắt đầu bằng latency tổng từ góc nhìn caller; tiếp tục tách thời gian ở client transport, server transport, XML processing, security và business; sau đó đối chiếu với queue, connection pool, CPU, GC và lỗi. Phép đo cần dùng đồng hồ monotonic cho duration, histogram cho phân phối, tag có cardinality kiểm soát và trace context để nối các span qua nhiều dịch vụ.
+The solution is to **measure layer by layer and correlate those measurements into the same trace**. Start with total latency from the caller's perspective; then break down time across client transport, server transport, XML processing, security, and business logic; and finally cross-reference with queues, connection pools, CPU, GC, and errors. Measurements should use a monotonic clock for durations, histograms for distributions, tags with controlled cardinality, and trace context to link spans across multiple services.
 
-Bài này thuộc chương **Hiệu năng và vận hành** của module **SPRING_WEB_SERVICES**. Module học phát triển SOAP contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tích hợp doanh nghiệp. Bài tập trung cách đo và chẩn đoán độ trễ xuyên suốt các lớp transport, XML, security và nghiệp vụ để có bằng chứng khi tối ưu.
+This lesson belongs to the **Performance and Operations** chapter of the **SPRING_WEB_SERVICES** module. The module covers contract-first SOAP development with Spring Web Services, XSD/WSDL design, JAXB mapping, endpoints, and SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise integration testing. This lesson focuses on how to measure and diagnose latency across the transport, XML, security, and business layers so that optimizations are backed by evidence.
 
-## 1. Xác định chính xác độ trễ đang đo
+## 1. Defining the Exact Latency Being Measured
 
-Trước khi tạo metric, phải định nghĩa điểm bắt đầu và kết thúc:
+Before creating metrics, you must define the start and end points:
 
-| Góc nhìn | Bắt đầu | Kết thúc | Ý nghĩa |
+| Perspective | Start | End | Meaning |
 | --- | --- | --- | --- |
-| **Caller end-to-end** | Trước khi gọi SOAP client | Client nhận response hoặc exception | Thời gian caller thực sự chờ |
-| **Client transport** | Bắt đầu gửi qua message sender | Nhận đủ response từ transport | Kết nối, ghi request, chờ server, đọc response |
-| **Server processing** | Server nhận message sau transport | Server hoàn tất tạo response | Phần server nhìn thấy trong request lifecycle |
-| **Endpoint/business** | Trước endpoint handler/domain call | Sau khi business result sẵn sàng | Thời gian xử lý nghiệp vụ |
-| **XML** | Bắt đầu parse/unmarshal/validate | Hoàn tất từng bước | Chi phí biểu diễn và kiểm tra XML |
-| **Security** | Bắt đầu security processing | Hoàn tất verify/decrypt/sign/encrypt | Chi phí mật mã và policy |
+| **Caller end-to-end** | Before invoking the SOAP client | Client receives response or exception | Time the caller actually waits |
+| **Client transport** | Start sending via message sender | Full response received from transport | Connection, writing request, waiting for server, reading response |
+| **Server processing** | Server receives message after transport | Server finishes building response | Server-visible portion of the request lifecycle |
+| **Endpoint/business** | Before endpoint handler/domain call | After business result is ready | Business processing time |
+| **XML** | Start parse/unmarshal/validate | Completion of each step | Cost of XML representation and validation |
+| **Security** | Start security processing | Completion of verify/decrypt/sign/encrypt | Cost of cryptography and policy enforcement |
 
-Các con số trên có thể **lồng nhau**. Ví dụ client round-trip bao gồm thời gian chờ server; server processing lại chứa XML, security và business. Không cộng tất cả span duration với nhau như các khoảng độc lập. Khi xây breakdown, chỉ cộng các đoạn **exclusive** không chồng lấn, hoặc trình bày span cha/con riêng.
+These figures can be **nested**. For example, client round-trip includes time waiting for the server; server processing in turn contains XML, security, and business logic. Do not sum all span durations together as independent intervals. When building a breakdown, only sum non-overlapping **exclusive** segments, or present parent and child spans separately.
 
-### 1.1. Timeline một request SOAP
+### 1.1. Timeline of a SOAP Request
 
 ~~~mermaid
 flowchart LR
@@ -40,35 +40,35 @@ flowchart LR
     M --> N["Caller completes"]
 ~~~
 
-Sơ đồ cho thấy các bước khái niệm; thứ tự thực tế phụ thuộc transport, interceptor chain, validation và security configuration. Có hệ thống validate trước hoặc sau một số bước; MTOM, streaming và custom interceptors cũng thay đổi đường đi. Hãy đo trên pipeline thật và ghi rõ ranh giới span.
+The diagram shows the conceptual steps; actual order depends on transport, interceptor chain, validation, and security configuration. Some systems validate before or after certain steps; MTOM, streaming, and custom interceptors also change the execution path. Always measure on the real pipeline and document span boundaries clearly.
 
-### 1.2. Latency, throughput và saturation là ba góc nhìn khác nhau
+### 1.2. Latency, Throughput, and Saturation Are Three Distinct Views
 
-- **Latency**: một request mất bao lâu.
-- **Throughput**: số request hoàn tất trong một đơn vị thời gian.
-- **Saturation**: tài nguyên gần hết khả năng phục vụ, ví dụ worker threads, pool connections, CPU hoặc queue capacity.
+- **Latency**: how long a single request takes.
+- **Throughput**: number of requests completed per unit of time.
+- **Saturation**: a resource nearing its serving capacity, such as worker threads, pool connections, CPU, or queue capacity.
 
-Throughput có thể tăng trong khi p99 xấu đi vì hệ thống bắt đầu xếp hàng. Ngược lại, p50 thấp không chứng minh hệ thống khỏe nếu một nhóm request hiếm nhưng quan trọng bị chậm. Luôn xem latency cùng traffic, error rate và resource saturation.
+Throughput can increase while p99 degrades because the system begins to queue requests. Conversely, a low p50 does not prove the system is healthy if a rare but critical subset of requests is slow. Always inspect latency alongside traffic, error rate, and resource saturation.
 
-## 2. Chọn công cụ đo và mô hình telemetry
+## 2. Choosing Measurement Tools and Telemetry Models
 
-Trong Java, dùng `System.nanoTime()` cho khoảng thời gian trong cùng process. Không dùng `System.currentTimeMillis()` để tính duration vì clock wall-time có thể bị chỉnh bởi NTP hoặc hệ điều hành. Lưu timestamp lịch để đối chiếu log; dùng monotonic clock để tính elapsed time.
+In Java, use `System.nanoTime()` for intervals within the same process. Do not use `System.currentTimeMillis()` to compute durations because wall-clock time can be adjusted by NTP or the operating system. Record calendar timestamps to correlate logs; use a monotonic clock to calculate elapsed time.
 
-### 2.1. Ba loại telemetry bổ sung cho nhau
+### 2.1. Three Complementary Types of Telemetry
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Type | Question Answered | Examples |
 | --- | --- | --- |
-| **Metric** | Lớp nào đang chậm theo thời gian? | Timer p50/p95/p99, error count, pool active |
-| **Trace/span** | Request cụ thể đã đi qua đâu và chờ ở đâu? | client span → server span → DB span |
-| **Log/event** | Điều gì xảy ra trong lần gọi này? | SOAP Fault code, timeout class, partner code |
+| **Metric** | Which layer is slowing down over time? | Timer p50/p95/p99, error count, pool active |
+| **Trace/span** | Where did a specific request go and where did it wait? | client span → server span → DB span |
+| **Log/event** | What happened during this specific call? | SOAP Fault code, timeout class, partner code |
 
-Metric giúp thấy xu hướng và SLO; trace tìm đường đi của một request; log giải thích chi tiết sự kiện. Đặt cùng trace ID/correlation ID nhưng tránh ghi raw SOAP XML, credential, token, chữ ký hoặc dữ liệu khách hàng vào telemetry.
+Metrics reveal trends and SLOs; traces locate the path of a specific request; logs explain event details. Attach the same trace ID/correlation ID across them, but avoid logging raw SOAP XML, credentials, tokens, signatures, or customer data into telemetry.
 
-### 2.2. Micrometer Timer cho duration
+### 2.2. Micrometer Timer for Duration
 
-Micrometer `Timer` được thiết kế để đo thời lượng ngắn và tần suất event; nó ghi count và total time, đồng thời có thể xuất max, percentiles hoặc histogram tùy registry/configuration. Timer hỗ trợ đo bằng `record(Duration)`, `record(Runnable)` và các overload callable. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+Micrometer `Timer` is designed to measure short-duration latencies and event frequencies; it records count and total time, and can also export max, percentiles, or histograms depending on registry/configuration. Timer supports recording via `record(Duration)`, `record(Runnable)`, and callable overloads. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 
-Ví dụ ghi thời gian client round-trip:
+Example recording client round-trip time:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -95,11 +95,11 @@ public final class TimedOrderClient {
 }
 ~~~
 
-Đây là phép đo caller round-trip: nó bao gồm marshal, transport, thời gian server xử lý và unmarshal trong phạm vi delegate. Nó không phải metric riêng của HTTP socket hay server. Ghi duration cả khi Callable ném exception; phân loại error bằng metric riêng hoặc tag có tập giá trị hữu hạn, không đưa exception message vào tag.
+This is a caller round-trip measurement: it includes marshalling, transport, server processing time, and unmarshalling within the delegate scope. It is not a metric for the HTTP socket or the server alone. Record duration even when the Callable throws an exception; classify errors with a separate metric or a tag with a bounded set of values, and do not put exception messages into tags.
 
-### 2.3. Timer.Sample khi cần gắn outcome lúc kết thúc
+### 2.3. Timer.Sample When Outcome Must Be Attached at Completion
 
-`Timer.Sample` cho phép bắt đầu ở đầu flow và chọn Timer lúc dừng, ví dụ chọn outcome success/fault/error ở cuối. Mẫu:
+`Timer.Sample` lets you start at the beginning of a flow and choose the Timer at stop time, for example choosing a success/fault/error outcome at the end. Pattern:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -121,79 +121,79 @@ try {
 }
 ~~~
 
-Không gắn message Fault hoặc tên exception đầy đủ vào tag; những giá trị đó tạo cardinality không giới hạn và có thể chứa dữ liệu nhạy cảm. Chọn `outcome` từ một enum nhỏ đã chuẩn hóa. Phần exception cụ thể cần thiết cho chẩn đoán có thể ghi log đã lọc hoặc span event.
+Do not attach Fault messages or full exception names to tags; those values create unbounded cardinality and may contain sensitive data. Choose `outcome` from a small normalized enum. Specific exception details needed for diagnostics can be placed in filtered logs or span events.
 
-## 3. Phân rã transport latency
+## 3. Decomposing Transport Latency
 
-Transport latency có thể gồm nhiều pha:
+Transport latency can consist of multiple phases:
 
-1. Chờ connection từ pool.
-2. DNS lookup và mở TCP connection khi cần connection mới.
-3. TLS handshake, certificate validation và hostname verification.
-4. Ghi request bytes và chờ response bytes.
-5. Đọc response body; có thể bao gồm server processing và network transit.
-6. Đóng hoặc trả connection về pool.
+1. Waiting for a connection from the pool.
+2. DNS lookup and opening a TCP connection when a new connection is needed.
+3. TLS handshake, certificate validation, and hostname verification.
+4. Writing request bytes and waiting for response bytes.
+5. Reading the response body; this may include server processing and network transit.
+6. Closing or returning the connection to the pool.
 
-Một connection persistent được reuse không trả chi phí DNS/TCP/TLS ở mỗi call. Vì thế đừng mặc định mỗi request đều có handshake. Cần phân biệt **pool wait**, **new connection**, **TLS handshake** và **time to first byte/response read**.
+A reused persistent connection does not pay DNS/TCP/TLS costs on every call. Therefore, do not assume every request incurs a handshake. Distinguish between **pool wait**, **new connection**, **TLS handshake**, and **time to first byte/response read**.
 
-### 3.1. Những phép đo hữu ích ở client
+### 3.1. Useful Client-Side Measurements
 
-| Measurement | Diễn giải khi tăng |
+| Measurement | Interpretation When Increasing |
 | --- | --- |
-| Pool pending/acquire wait | Pool cạn, connection bị giữ lâu hoặc giới hạn quá thấp |
-| New connection rate | Reuse kém, keep-alive bị đóng hoặc endpoint thay đổi |
-| DNS/TCP connect | DNS hoặc mạng có vấn đề |
-| TLS handshake duration/failure | Certificate chain, cipher negotiation, remote load hoặc full handshake |
-| Request write duration | Payload lớn, socket backpressure hoặc network congestion |
-| Time to first byte | Server chậm, queue hoặc network path |
-| Response read duration | Response lớn, server stream chậm hoặc downstream link |
-| Client timeout count | Timeout budget quá ngắn hoặc có saturation |
+| Pool pending/acquire wait | Pool exhausted, connections held too long, or limit too low |
+| New connection rate | Poor reuse, keep-alive being closed, or endpoint changes |
+| DNS/TCP connect | DNS or network issues |
+| TLS handshake duration/failure | Certificate chain, cipher negotiation, remote load, or full handshake |
+| Request write duration | Large payload, socket backpressure, or network congestion |
+| Time to first byte | Slow server, queueing, or network path |
+| Response read duration | Large response, slow server streaming, or downstream link |
+| Client timeout count | Timeout budget too short or saturation present |
 
-Không phải mọi `WebServiceMessageSender` đều expose đầy đủ các pha này. Hãy chọn HTTP client/connection manager có metric hoặc event instrumentation phù hợp; khi cần, instrument ở transport implementation thay vì suy ra các pha từ tổng `marshalSendAndReceive`.
+Not every `WebServiceMessageSender` exposes all of these phases. Choose an HTTP client/connection manager with appropriate metrics or event instrumentation; when needed, instrument at the transport implementation rather than inferring phases from total `marshalSendAndReceive`.
 
-### 3.2. Connection pool và keep-alive
+### 3.2. Connection Pool and Keep-Alive
 
-Theo dõi tối thiểu:
+Monitor at minimum:
 
-- Tổng connections, leased/active, available/idle và pending acquisition.
-- Max connections toàn pool và per route/host.
-- Connection TTL/idle eviction, reuse rate và connection churn.
-- Timeout lấy connection, connect timeout và response/read timeout.
+- Total connections, leased/active, available/idle, and pending acquisition.
+- Max connections across the whole pool and per route/host.
+- Connection TTL/idle eviction, reuse rate, and connection churn.
+- Connection acquire timeout, connect timeout, and response/read timeout.
 
-Pool nhỏ tạo queue wait ngay cả khi server còn rảnh. Pool quá lớn có thể tạo áp lực lên partner, file descriptors, TLS contexts và server concurrency. Tune theo tải, số host, thời gian giữ connection và quota đối tác; không tăng max pool chỉ để làm biến mất queue mà không xem saturation phía server.
+A small pool causes queue waits even when the server is idle. An overly large pool can put pressure on partners, file descriptors, TLS contexts, and server concurrency. Tune based on load, host count, connection hold time, and partner quotas; do not raise max pool size just to hide queueing without checking server-side saturation.
 
-### 3.3. Tách timeout theo pha và deadline tổng
+### 3.3. Separating Per-Phase Timeouts and Total Deadline
 
-Các timeout phải có nghĩa riêng:
+Timeouts must have distinct meanings:
 
-| Timeout | Giới hạn |
+| Timeout | Limit |
 | --- | --- |
-| Connection request/acquire | Chờ connection trong pool |
-| Connect | Mở TCP socket |
-| TLS handshake | Hoàn tất thương lượng TLS (nếu client expose riêng) |
-| Response/read | Chờ dữ liệu phản hồi |
-| Application deadline | Toàn bộ call gồm marshal, queue, transport, xử lý và parse |
+| Connection request/acquire | Waiting for a connection in the pool |
+| Connect | Opening the TCP socket |
+| TLS handshake | Completing TLS negotiation (if exposed separately by the client) |
+| Response/read | Waiting for response data |
+| Application deadline | Entire call including marshal, queue, transport, processing, and parse |
 
-Một request có thể chờ pool 500 ms, connect 1 s, response 2 s rồi vượt deadline caller. Thiết lập budget phân cấp để các tầng bên trong dừng trước hoặc tại deadline tổng, có phần dự phòng cho serialize/cleanup. Không đặt mọi timeout cùng một số tùy tiện; xác định rõ timeout nào được tính vào budget nào.
+A single request might wait 500 ms in the pool, 1 s to connect, 2 s for the response, and exceed the caller deadline. Establish hierarchical budgets so inner layers stop before or at the overall deadline, leaving headroom for serialization/cleanup. Do not set every timeout to the same arbitrary number; specify clearly which timeout counts toward which budget.
 
-### 3.4. Đo server ingress/egress
+### 3.4. Measuring Server Ingress/Egress
 
-Server-side timing bắt đầu khi container/transport đã nhận message và kết thúc khi message được serialize/ghi ra. Nó không bao gồm toàn bộ thời gian mạng từ caller. So sánh:
+Server-side timing begins when the container/transport receives the message and ends when the message is serialized/written out. It does not include the full network time from the caller. Compare:
 
 - Client round-trip span.
 - Server request-processing span.
-- Server response-write/transport metrics nếu có.
-- Gateway/proxy duration nếu request đi qua nhiều hop.
+- Server response-write/transport metrics if available.
+- Gateway/proxy duration if the request traverses multiple hops.
 
-Khoảng chênh giữa client và server có thể là network transit, proxy queue, pool wait ở caller hoặc thời gian trước/sau vùng instrumentation. Không gán phần chênh cho “network” nếu chưa loại các pha khác.
+The gap between client and server can be network transit, proxy queue, caller pool wait, or time before/after the instrumented region. Do not attribute the gap to "network" until other phases have been ruled out.
 
-## 4. Phân rã chi phí XML và JAXB/OXM
+## 4. Decomposing XML and JAXB/OXM Overhead
 
-Một SOAP Body có thể tiêu tốn CPU và allocation ở các bước parse XML, tạo object tree, kiểm XSD, unmarshal JAXB, xử lý payload, marshal response và serialize bytes. Payload càng lớn hoặc có nested collection sâu thì chi phí CPU/memory càng rõ.
+A SOAP Body can consume CPU and allocations across XML parsing, object tree creation, XSD validation, JAXB unmarshalling, payload processing, response marshalling, and byte serialization. The larger the payload or deeper the nested collections, the more pronounced the CPU/memory cost becomes.
 
-### 4.1. Những pha XML nên đo riêng
+### 4.1. XML Phases to Measure Separately
 
-| Pha | Đơn vị đo gợi ý | Chỉ báo liên quan |
+| Phase | Suggested Unit | Related Indicators |
 | --- | --- | --- |
 | SOAP envelope parse | ms/message | XML bytes, element count |
 | XSD validation | ms/message | Schema complexity, validation failures |
@@ -202,36 +202,36 @@ Một SOAP Body có thể tiêu tốn CPU và allocation ở các bước parse 
 | JAXB/OXM marshal | ms/message | Response object size/collection count |
 | XML serialization | ms/message | Output bytes, compression |
 
-Không instrument từng node XML hoặc từng field nếu overhead lớn. Chọn ranh giới đủ để xác định bước gây chi phí và đo trên workload đại diện.
+Do not instrument individual XML nodes or fields if the overhead is high. Choose boundaries sufficient to pinpoint the costly step and measure under a representative workload.
 
-### 4.2. Kích thước payload và thời gian không luôn tuyến tính
+### 4.2. Payload Size and Time Are Not Always Linear
 
-XML payload gấp đôi không nhất thiết làm latency gấp đôi. Schema validation có thể chịu ảnh hưởng cấu trúc; JAXB tạo nhiều object hơn số byte; XPath/XSLT có thể duyệt cây nhiều lần; GC có thể tăng theo allocation. Theo dõi đồng thời:
+Doubling the XML payload does not necessarily double latency. Schema validation can be affected by structure; JAXB allocates more objects than raw byte counts suggest; XPath/XSLT may traverse the tree multiple times; GC can spike with allocation rate. Monitor simultaneously:
 
-- Bytes request/response (bucket hóa nếu cần).
-- Số item/record trong collection.
-- Độ sâu và số element nếu ứng dụng có thể đo rẻ.
-- Thời gian parse/validate/marshal.
-- Allocation rate, GC pause và heap occupancy.
+- Request/response bytes (bucketed if needed).
+- Number of items/records in collections.
+- Depth and element count if the application can measure them cheaply.
+- Parse/validate/marshal duration.
+- Allocation rate, GC pauses, and heap occupancy.
 
-Tránh tag exact payload size hoặc ID từng request. Dùng histogram/bucket size hoặc log theo sampling.
+Avoid tagging exact payload sizes or per-request IDs. Use histograms/size buckets or sampled logging.
 
-### 4.3. Giảm chi phí bằng cách tối ưu có bằng chứng
+### 4.3. Reducing Cost Through Evidence-Based Optimization
 
-- Dùng schema/JAXB context đã khởi tạo và tái sử dụng đúng thread-safety contract; tránh compile schema/context cho mỗi request.
-- Tránh unmarshal cùng payload nhiều lần trong các interceptor.
-- Không serialize rồi parse lại XML nếu có thể truyền payload/object đã có.
-- Dùng streaming/ StAX khi payload lớn và processing model cho phép; xác minh attachment/MTOM handling.
-- Giữ XSLT stylesheet và compiled template được quản lý theo lifecycle phù hợp; đo processor và memory thực tế.
-- Chỉ tắt XSD validation ở runtime khi đã có quyết định hợp đồng/risk rõ ràng; validation có thể là ranh giới correctness/security, không chỉ overhead.
+- Use pre-initialized schemas/JAXB contexts and reuse them according to their thread-safety contract; avoid compiling schemas/contexts per request.
+- Avoid unmarshalling the same payload multiple times across interceptors.
+- Do not serialize and re-parse XML when you can pass an already-available payload/object.
+- Use streaming/StAX when payloads are large and the processing model permits; verify attachment/MTOM handling.
+- Keep XSLT stylesheets and compiled templates managed under an appropriate lifecycle; measure actual processor and memory usage.
+- Only disable XSD validation at runtime when there is an explicit contract/risk decision; validation may be a correctness/security boundary, not mere overhead.
 
-## 5. Đo WS-Security và chi phí chứng chỉ
+## 5. Measuring WS-Security and Certificate Overhead
 
-WS-Security có thể thực hiện UsernameToken validation, timestamp checks, signature verification, decryption, signing và encryption. Những bước này thường tốn CPU hơn khi message lớn, có nhiều signed references, certificate chain phức tạp hoặc khóa bất đối xứng nặng.
+WS-Security may perform UsernameToken validation, timestamp checks, signature verification, decryption, signing, and encryption. These steps are typically more CPU-intensive when messages are large, contain many signed references, use complex certificate chains, or rely on heavy asymmetric keys.
 
-### 5.1. Tách inbound và outbound security
+### 5.1. Separating Inbound and Outbound Security
 
-| Pha | Thành phần | Metric gợi ý |
+| Phase | Component | Suggested Metrics |
 | --- | --- | --- |
 | Inbound credential processing | UsernameToken/callback/password validation | Duration, reject count |
 | Timestamp/replay checks | Clock skew, replay cache/store | Duration, expired/replay count |
@@ -240,27 +240,27 @@ WS-Security có thể thực hiện UsernameToken validation, timestamp checks, 
 | Outbound signing | Canonicalization, digest, private-key sign | Duration, sign failure |
 | Outbound encryption | Key wrapping, content encryption | Duration, encrypt failure |
 
-Đừng gộp mọi lỗi vào một metric `security.failed` nếu cần phân biệt certificate/trust, signature, timestamp và decryption. Tuy vậy, tag chỉ nên dùng error category hữu hạn; chi tiết certificate subject/serial nên log có kiểm soát, không biến thành tag metric.
+Do not lump every failure into a single `security.failed` metric if you need to distinguish certificate/trust, signature, timestamp, and decryption issues. Still, tags should only use a bounded error category; certificate subject/serial details belong in controlled logs, not metric tags.
 
-### 5.2. Certificate/key lookup và cache
+### 5.2. Certificate/Key Lookup and Caching
 
-Độ trễ có thể nằm ở:
+Latency may reside in:
 
-- Đọc keystore hoặc parse certificate chain.
-- Trust path construction và revocation checks (nếu bật).
-- Lookup key alias/partner identity.
-- Truy cập remote HSM/KMS hoặc signing service.
-- Key rotation/cache miss.
+- Reading keystores or parsing certificate chains.
+- Trust path construction and revocation checks (if enabled).
+- Looking up key aliases/partner identities.
+- Accessing a remote HSM/KMS or signing service.
+- Key rotation/cache misses.
 
-Đo cold start riêng với steady state. Không cache quyết định trust/revocation quá thời hạn policy chỉ để giảm latency. Theo dõi thời gian key operation và lỗi HSM/KMS tách khỏi CPU cryptography trong JVM.
+Measure cold start separately from steady state. Do not cache trust/revocation decisions beyond policy limits merely to reduce latency. Track key operation duration and HSM/KMS errors separately from JVM cryptographic CPU time.
 
-### 5.3. Bảo mật và hiệu năng phải cùng tồn tại
+### 5.3. Security and Performance Must Coexist
 
-Không bỏ signature verification, timestamp, replay defense, encryption hay certificate validation chỉ vì chúng làm chậm p99. Trước tiên đo từng pha, giảm lookup lặp, tối ưu cache theo policy, chọn key/provider phù hợp và giới hạn message complexity. Mọi thay đổi security policy phải được kiểm thử interoperability và threat model.
+Do not drop signature verification, timestamps, replay defenses, encryption, or certificate validation just because they slow down p99. First measure each phase, eliminate repeated lookups, optimize caching within policy, choose appropriate keys/providers, and bound message complexity. Every security policy change must be tested for interoperability and against the threat model.
 
-## 6. Đo endpoint và nghiệp vụ
+## 6. Measuring Endpoint and Business Logic
 
-Business time thường bao gồm nhiều đoạn: validate dữ liệu nghiệp vụ, authorize resource, đọc/ghi database, gọi service khác, publish event và áp dụng transaction. Đo một timer quanh endpoint chỉ biết tổng thời gian của handler; để tìm nguyên nhân, thêm child spans/timers ở các dependency quan trọng.
+Business time typically comprises several segments: validating business data, authorizing resources, reading/writing databases, calling other services, publishing events, and committing transactions. Wrapping a single timer around the endpoint only tells you total handler duration; to find the root cause, add child spans/timers around key dependencies.
 
 ~~~mermaid
 flowchart TD
@@ -273,33 +273,33 @@ flowchart TD
     G --> H["Build response"]
 ~~~
 
-Các span con có thể chồng lấn nếu service gọi song song. Thời gian wall-clock của application service không bằng tổng thời gian các dependency khi chúng chạy đồng thời. Trace thể hiện quan hệ cha/con và song song; breakdown exclusive time mới trả lời đoạn nào chiếm phần còn lại.
+Child spans may overlap if the service makes parallel calls. The wall-clock time of the application service does not equal the sum of dependency durations when they execute concurrently. Traces show parent/child and parallel relationships; exclusive time breakdowns reveal which segment accounts for the remainder.
 
-### 6.1. Những timer hữu ích ở tầng nghiệp vụ
+### 6.1. Useful Business-Layer Timers
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `soap.server.endpoint` | Tổng thời gian từ endpoint invocation đến khi handler trả kết quả |
-| `soap.business.validation` | Kiểm tra rule nghiệp vụ |
-| `soap.business.authorization` | Kiểm tra quyền |
-| `soap.business.database` | Đo repository/query hoặc transaction segment |
-| `soap.business.downstream` | Đo call dịch vụ phụ thuộc |
-| `soap.business.transaction` | Thời gian commit/rollback nếu đo được đúng ranh giới |
+| `soap.server.endpoint` | Total time from endpoint invocation until the handler returns |
+| `soap.business.validation` | Business rule validation |
+| `soap.business.authorization` | Permission/authorization checks |
+| `soap.business.database` | Repository/query or transaction segment timing |
+| `soap.business.downstream` | Dependent service call timing |
+| `soap.business.transaction` | Commit/rollback duration if measurable at the right boundary |
 
-Không tạo timer riêng cho từng order/customer/partner ID. Dùng tags hữu hạn như operation, outcome, error category và dependency name đã chuẩn hóa.
+Do not create a separate timer per order/customer/partner ID. Use bounded tags such as normalized operation, outcome, error category, and dependency name.
 
-### 6.2. Tách queue wait khỏi execution time
+### 6.2. Separating Queue Wait from Execution Time
 
-Khi xử lý async hoặc qua JMS, tổng thời gian business completion có thể gồm:
+When processing asynchronously or over JMS, total business completion time can include:
 
-- Thời gian message nằm trong queue.
-- Thời gian chờ consumer/worker.
-- Thời gian xử lý endpoint/business.
-- Thời gian gửi reply và client nhận reply.
+- Time the message spent sitting in the queue.
+- Time waiting for a consumer/worker.
+- Endpoint/business processing time.
+- Time to send the reply and for the client to receive it.
 
-Gắn enqueue timestamp hoặc messaging trace context vào message để tính queue age; ghi execution timer riêng khi consumer bắt đầu. Với request-response qua JMS, đo cả send-to-reply round-trip ở caller và consumer processing. Không gán toàn bộ queue delay cho endpoint code.
+Attach an enqueue timestamp or messaging trace context to the message to compute queue age; record a separate execution timer when the consumer starts. For request-response over JMS, measure both caller send-to-reply round-trip and consumer processing. Do not attribute the entire queue delay to endpoint code.
 
-### 6.3. Ví dụ đo một dependency
+### 6.3. Example: Timing a Dependency
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -325,15 +325,15 @@ public final class TimedOrderRepository {
 }
 ~~~
 
-Đây là wrapper minh họa; nếu repository trả `Optional<Order>`, `CompletableFuture` hoặc publisher, chọn overload/wrapper đo đúng thời điểm completion. Không dừng timer ngay khi chỉ tạo ra future/publisher, vì khi đó công việc thực tế chưa hoàn thành.
+This is an illustrative wrapper; if the repository returns `Optional<Order>`, `CompletableFuture`, or a reactive publisher, choose an overload/wrapper that measures up to actual completion. Do not stop the timer as soon as a future/publisher is constructed, since actual work has not finished yet.
 
-## 7. Nối metrics với distributed tracing
+## 7. Connecting Metrics with Distributed Tracing
 
-Metrics chỉ cho phân phối aggregate; trace cho phép chọn một request cụ thể và nhìn các pha của nó. Với SOAP qua HTTP, có thể propagate W3C Trace Context bằng `traceparent` và `tracestate` khi cả hai bên hỗ trợ và trust policy cho phép. W3C Trace Context định nghĩa header và format để các hệ thống chia sẻ context tracing qua HTTP. [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+Metrics only provide aggregate distributions; traces let you inspect a specific request and see its phases. For SOAP over HTTP, you can propagate W3C Trace Context using `traceparent` and `tracestate` when both sides support it and trust policy allows it. W3C Trace Context defines the headers and format for sharing tracing context across systems over HTTP. [W3C Trace Context](https://www.w3.org/TR/trace-context/)
 
-SOAP có thể chạy trên HTTP, JMS hoặc transport khác. `traceparent` là HTTP header; không tự giả định nó sẽ xuất hiện trong SOAP Header hoặc JMS message. Với transport không phải HTTP, dùng propagator tương ứng của tracing framework hoặc một SOAP header correlation được contract hóa; xác định ranh giới tin cậy và validate incoming context.
+SOAP can run over HTTP, JMS, or other transports. `traceparent` is an HTTP header; do not assume it will appear inside SOAP Headers or JMS messages automatically. For non-HTTP transports, use the tracing framework's corresponding propagator or a contracted correlation SOAP header; define trust boundaries and validate incoming context.
 
-### 7.1. Mô hình span đề xuất
+### 7.1. Recommended Span Model
 
 ~~~text
 soap.client get-order                 [client span]
@@ -353,34 +353,34 @@ soap.client get-order                 [client span]
   └─ soap.client.unmarshal
 ~~~
 
-Tên span trên là convention nội bộ gợi ý, không phải tên chuẩn bắt buộc của OpenTelemetry. Không tạo span cho mọi field hoặc từng XML node; chọn spans có thể hành động được và tránh tạo quá nhiều span trong loop lớn.
+The span names above are a suggested internal convention, not mandatory OpenTelemetry standard names. Do not create spans for every field or XML node; choose actionable spans and avoid spawning excessive spans inside large loops.
 
-### 7.2. Propagation, sampling và privacy
+### 7.2. Propagation, Sampling, and Privacy
 
-- Tạo một trace ID cho logical request; mỗi hop tạo span ID riêng.
-- Không tự lấy customer ID/order ID/username làm trace ID.
-- Không coi trace context từ Internet/partner là đáng tin tuyệt đối; có thể restart trace ở trust boundary theo policy.
-- Sampling phải giữ đủ lỗi và request chậm để điều tra, nhưng kiểm soát volume.
-- Không đặt PII, token, credential hoặc dữ liệu business nhạy cảm vào \`tracestate\`, baggage hay span attributes.
-- Không log toàn bộ SOAP Body/WS-Security header để “tăng khả năng trace”; dùng identifiers đã lọc và payload hash khi thực sự cần.
+- Generate one trace ID per logical request; each hop creates its own span ID.
+- Do not use customer ID/order ID/username as the trace ID.
+- Do not treat trace context from the Internet/partners as implicitly trustworthy; restart the trace at the trust boundary according to policy.
+- Sampling must retain enough errors and slow requests for investigation while controlling volume.
+- Do not place PII, tokens, credentials, or sensitive business data into \`tracestate\`, baggage, or span attributes.
+- Do not log entire SOAP Body/WS-Security headers to "improve traceability"; use filtered identifiers and payload hashes when genuinely needed.
 
-W3C nêu rõ trace context không được dùng để mang thông tin cá nhân; các trường trace phục vụ correlation. [W3C Trace Context — Privacy Considerations](https://www.w3.org/TR/trace-context/#privacy-considerations)
+W3C explicitly states that trace context must not be used to carry personal information; trace fields are for correlation. [W3C Trace Context — Privacy Considerations](https://www.w3.org/TR/trace-context/#privacy-considerations)
 
-## 8. Histogram, percentiles và SLO
+## 8. Histograms, Percentiles, and SLOs
 
-Một mean 120 ms có thể che p99 3 giây. Với dịch vụ SOAP phục vụ đối tác, theo dõi latency distribution theo operation và outcome:
+A 120 ms mean can hide a 3-second p99. For partner-facing SOAP services, track latency distributions by operation and outcome:
 
-- **p50**: trải nghiệm thường gặp.
-- **p95**: phần đuôi ảnh hưởng đáng kể người dùng.
-- **p99**: tail latency; quan trọng với timeout và batch orchestration.
-- **Max**: hữu ích như tín hiệu, nhưng nhạy với outlier và thời gian cửa sổ.
-- **SLO buckets**: tỷ lệ request hoàn tất trong các ngưỡng cụ thể.
+- **p50**: typical experience.
+- **p95**: tail affecting a meaningful share of users.
+- **p99**: tail latency; critical for timeouts and batch orchestration.
+- **Max**: useful as a signal, though sensitive to outliers and window length.
+- **SLO buckets**: proportion of requests completing within specific thresholds.
 
-Micrometer Timer có thể phát histogram/percentile tùy backend. Histograms cho phép backend tổng hợp bucket; client-side percentiles thường được tính riêng ở từng instance và không nhất thiết gộp chính xác được giữa replicas. Chọn cách xuất theo khả năng backend và nhu cầu aggregation. [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+Micrometer Timers can emit histograms/percentiles depending on the backend. Histograms allow the backend to aggregate buckets; client-side percentiles are usually computed per instance and cannot necessarily be aggregated accurately across replicas. Choose the export mode based on backend capabilities and aggregation needs. [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 
-### 8.1. Cấu hình histogram và SLO trong Spring Boot
+### 8.1. Configuring Histograms and SLOs in Spring Boot
 
-Ví dụ cấu hình cho timer `soap.client.roundtrip`:
+Example configuration for the `soap.client.roundtrip` timer:
 
 ~~~yaml
 management:
@@ -392,63 +392,63 @@ management:
         soap.client.roundtrip: 100ms,250ms,500ms,1s,2s
 ~~~
 
-Đây là cấu hình minh họa; xác nhận prefix/property format đúng với Spring Boot version của ứng dụng và backend registry. Spring Boot hỗ trợ cấu hình per-meter histogram/percentile/SLO và endpoint metrics để xem meter đã đăng ký. [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
+This is an illustrative configuration; verify the exact prefix/property format for your application's Spring Boot version and backend registry. Spring Boot supports per-meter histogram/percentile/SLO configuration and a metrics endpoint to inspect registered meters. [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 
-### 8.2. Cardinality có thể trở thành sự cố vận hành
+### 8.2. Cardinality Can Become an Operational Incident
 
-Không đưa các giá trị sau vào tag metric:
+Do not put the following values into metric tags:
 
 - Request ID, trace ID, order ID, customer ID.
-- Raw endpoint URL chứa path/query biến đổi.
-- SOAP Fault message hoặc exception message.
-- Certificate serial/subject nếu mỗi partner/cert rotation tạo giá trị mới không kiểm soát.
-- Payload QName từ dữ liệu chưa được allowlist.
+- Raw endpoint URLs containing variable paths/queries.
+- SOAP Fault messages or exception messages.
+- Certificate serial/subject if each partner/cert rotation generates unbounded new values.
+- Payload QNames from unallowlisted input data.
 
-Ưu tiên `operation=get-order`, `transport=http`, `outcome=soap_fault`, `error_category=signature`. Partner tag chỉ nên dùng nếu số partner bounded và được quản lý. Dùng trace/log để tìm request cá biệt.
+Prefer `operation=get-order`, `transport=http`, `outcome=soap_fault`, `error_category=signature`. A partner tag should only be used if partner count is bounded and managed. Use traces/logs to locate individual requests.
 
-### 8.3. Định nghĩa latency SLO đúng population
+### 8.3. Defining a Latency SLO with the Right Population
 
-Ví dụ: “99% request `GetOrder` hợp lệ hoàn tất dưới 800 ms trong cửa sổ 30 ngày.” Cần làm rõ:
+For example: "99% of valid `GetOrder` requests complete under 800 ms over a 30-day window." You must clarify:
 
-- Đo caller end-to-end hay server processing?
-- Có tính timeout, retry và SOAP Fault không?
-- Exclude health checks/batch polling hay không?
-- Tách theo operation hay gộp mọi operation?
-- Request được tính tại lần thử hay logical operation sau retry?
+- Is it measuring caller end-to-end or server processing?
+- Are timeouts, retries, and SOAP Faults included?
+- Are health checks/batch polling excluded?
+- Is it split per operation or aggregated across all operations?
+- Are requests counted per attempt or per logical operation after retries?
 
-Đừng loại mọi request lỗi khỏi latency denominator nếu lỗi/timeout chính là trải nghiệm caller. Có thể có SLI riêng cho successful latency và availability, nhưng phải công bố quy tắc đếm rõ.
+Do not exclude all failed requests from the latency denominator if errors/timeouts are part of the caller's experience. You may define separate SLIs for successful latency and availability, but the counting rules must be explicitly published.
 
-## 9. Đọc dấu hiệu để tìm bottleneck
+## 9. Reading Signals to Locate Bottlenecks
 
-| Quan sát | Nguyên nhân khả dĩ | Kiểm tra tiếp |
+| Observation | Possible Cause | Check Next |
 | --- | --- | --- |
-| Client p99 tăng, server processing ổn định | Pool wait, proxy/network, client marshal/unmarshal | Pool metrics, client spans, gateway duration |
-| Server p99 tăng, endpoint/business timer tăng | DB, downstream hoặc lock contention | Child spans, query latency, thread dump |
-| XML timer tăng cùng payload bytes | Parse/validation/JAXB/XSLT | Payload size buckets, allocation, schema |
-| Security timer tăng, CPU cao | Signature/canonicalization/encryption | WSS4J phases, key provider, message complexity |
-| Security latency tăng nhưng CPU thấp | Remote HSM/KMS, trust lookup, revocation/OCSP | Dependency span, cache hit/miss |
-| Pool pending tăng và server rảnh | Pool sizing/connection leak/slow read | Leased count, response close, timeout |
-| p50 ổn nhưng p99 xấu | Tail dependencies, queueing, GC pause, noisy neighbor | Histograms, trace exemplars, GC/thread metrics |
-| Throughput không tăng dù CPU thấp | Blocking I/O, bounded pool, semaphore, downstream quota | Thread dump, pending queue, pool metrics |
-| Timeout nhiều nhưng timer server thấp | Caller deadline/pool/connect/network hoặc server work bị cắt ở điểm khác | Timeout phase, cancellation, matching trace |
-| SOAP Fault tăng cùng security time | Cert/token/signature rejection hoặc partner drift | Fault categories, cert expiration, algorithm |
+| Client p99 rises, server processing stable | Pool wait, proxy/network, client marshal/unmarshal | Pool metrics, client spans, gateway duration |
+| Server p99 rises, endpoint/business timer rises | DB, downstream, or lock contention | Child spans, query latency, thread dump |
+| XML timer rises with payload bytes | Parse/validation/JAXB/XSLT | Payload size buckets, allocations, schema |
+| Security timer rises, high CPU | Signature/canonicalization/encryption | WSS4J phases, key provider, message complexity |
+| Security latency rises but CPU is low | Remote HSM/KMS, trust lookup, revocation/OCSP | Dependency span, cache hit/miss |
+| Pool pending rises while server is idle | Pool sizing/connection leak/slow read | Leased count, response close, timeout |
+| p50 stable but p99 degrades | Tail dependencies, queueing, GC pauses, noisy neighbor | Histograms, trace exemplars, GC/thread metrics |
+| Throughput stalls despite low CPU | Blocking I/O, bounded pool, semaphore, downstream quota | Thread dump, pending queue, pool metrics |
+| Many timeouts while server timer is low | Caller deadline/pool/connect/network or server work aborted elsewhere | Timeout phase, cancellation, matching trace |
+| SOAP Faults rise alongside security time | Cert/token/signature rejection or partner drift | Fault categories, cert expiration, algorithm |
 
-Một correlation không phải bằng chứng nguyên nhân. Ví dụ security latency và CPU cùng tăng có thể do payload lớn hơn, không phải thuật toán crypto chậm đi; hãy kiểm size và cấu hình đồng thời.
+Correlation is not proof of causation. For example, security latency and CPU rising together might be caused by larger payloads rather than slower crypto algorithms; inspect payload size and configuration simultaneously.
 
-## 10. Load test và benchmark có thể so sánh
+## 10. Comparable Load Testing and Benchmarking
 
-Đo trong môi trường rảnh một lần không đủ để dự đoán production. Cần workload phản ánh phân phối request thật:
+Measuring once in an idle environment is not enough to predict production behavior. You need a workload reflecting real request distributions:
 
-1. Chọn operations, kích thước XML, SOAP version, số headers/attachments và tỷ lệ Fault hợp lý.
-2. Dùng test certificates/security policy tương đương production; không bỏ security để benchmark nếu production bật nó.
-3. Chạy warm-up để JIT, class loading, schema/JAXB initialization và connection pool ổn định.
-4. Tăng concurrency theo từng bậc; ghi throughput, p50/p95/p99, errors, pool pending, CPU, heap/GC và dependency latency.
-5. Giữ đủ thời gian steady-state để histogram có mẫu; chạy soak test để tìm leak/cache expiry/certificate refresh.
-6. Lặp lại với cùng version/configuration/dataset và ghi environment.
+1. Choose realistic operations, XML sizes, SOAP version, header/attachment counts, and Fault ratios.
+2. Use test certificates/security policies equivalent to production; do not disable security when benchmarking if production enables it.
+3. Run a warm-up so JIT, class loading, schema/JAXB initialization, and connection pools stabilize.
+4. Ramp concurrency in steps; record throughput, p50/p95/p99, errors, pool pending, CPU, heap/GC, and dependency latency.
+5. Maintain steady state long enough for histograms to gather sufficient samples; run soak tests to uncover leaks/cache expiry/certificate refresh issues.
+6. Repeat with the same version/configuration/dataset and document the environment.
 
-### 10.1. Ma trận workload
+### 10.1. Workload Matrix
 
-| Workload | Mục tiêu |
+| Workload | Objective |
 | --- | --- |
 | Small payload, warm connection | Baseline overhead |
 | Large payload/nested XML | Parse, validate, allocation |
@@ -457,37 +457,37 @@ Một correlation không phải bằng chứng nguyên nhân. Ví dụ security 
 | Slow downstream database | Business wait propagation |
 | High concurrency | Pool saturation/queueing |
 | Error/Fault burst | Exception/resolver/logging overhead |
-| Long-running soak | Memory leak, connection leak, stale cert/cache |
+| Long-running soak | Memory leaks, connection leaks, stale cert/cache |
 
-### 10.2. Open-loop và closed-loop load
+### 10.2. Open-Loop vs. Closed-Loop Load
 
-Closed-loop load generator gửi request mới sau khi request trước hoàn tất; khi server chậm, generator tự giảm tốc và có thể che hiện tượng queueing. Open-loop tạo arrival rate độc lập với completion; phù hợp tìm điểm saturation nhưng dễ tạo backlog lớn. Báo rõ mô hình và giới hạn queue để không nhầm kết quả.
+A closed-loop load generator sends a new request only after the previous one completes; when the server slows down, the generator throttles itself and can mask queueing. An open-loop generator produces an arrival rate independent of completion; it is suited for finding saturation points, though it can quickly build a large backlog. Report the model and queue limits clearly so results are not misinterpreted.
 
-### 10.3. Tránh coordinated omission
+### 10.3. Avoiding Coordinated Omission
 
-Nếu load generator không ghi nhận thời gian mà request đáng lẽ đã được gửi trong khi nó đang chờ response, percentile có thể đánh giá thấp tail latency. Chọn tool/configuration có cách xử lý coordinated omission phù hợp. Micrometer mô tả pause detection/compensation cho một số histogram implementations; đó không thay thế thiết kế load generator và test workload đúng. [Micrometer Timers — Pause Detection](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+If a load generator fails to account for the time when requests should have been sent while it was waiting on responses, percentiles can underestimate tail latency. Choose tools/configurations that handle coordinated omission appropriately. Micrometer describes pause detection/compensation for some histogram implementations; that does not replace proper load generator and workload design. [Micrometer Timers — Pause Detection](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 
-## 11. Quy trình điều tra một SOAP operation chậm
+## 11. Workflow for Investigating a Slow SOAP Operation
 
-Ví dụ `GetOrder` tăng từ p95 400 ms lên 1,6 giây:
+Suppose `GetOrder` p95 jumps from 400 ms to 1.6 seconds:
 
-**Bước 1 — Xác nhận population và thay đổi.** Xem latency theo operation, partner/transport bounded, outcome và version release; phân biệt một operation bị ảnh hưởng với toàn dịch vụ.
+**Step 1 — Confirm population and recent changes.** Slice latency by operation, bounded partner/transport, outcome, and release version; distinguish a single affected operation from the entire service.
 
-**Bước 2 — So client/server spans.** Nếu caller tăng nhưng server không tăng, tìm connection pool, DNS/TLS, proxy, response read hoặc client unmarshal. Nếu server span tăng, tiếp tục.
+**Step 2 — Compare client/server spans.** If caller latency rose while server did not, inspect connection pool, DNS/TLS, proxy, response read, or client unmarshalling. If server span increased, continue.
 
-**Bước 3 — So lớp XML và security.** Kiểm tra request/response bytes, parse/validation/marshal và WS-Security verification/signature. Quan sát CPU/allocation và lỗi cùng pha.
+**Step 3 — Compare XML and security layers.** Inspect request/response bytes, parse/validation/marshal, and WS-Security verification/signing. Observe CPU/allocations and errors in the same phase.
 
-**Bước 4 — Xem business dependencies.** Mở child spans cho database, remote API, lock và transaction. Kiểm pool pending/query plan/connection wait thay vì chỉ nhìn total database timer.
+**Step 4 — Inspect business dependencies.** Open child spans for database, remote APIs, locks, and transactions. Check pool pending/query plans/connection waits rather than looking only at total database timer.
 
-**Bước 5 — Kiểm saturation và queue.** Thread pool active/queued, HTTP pool pending, JMS age, CPU throttling, GC pause, heap và file descriptors.
+**Step 5 — Check saturation and queues.** Thread pool active/queued, HTTP pool pending, JMS age, CPU throttling, GC pauses, heap, and file descriptors.
 
-**Bước 6 — Tạo giả thuyết và thử có kiểm soát.** Chỉ thay một yếu tố, chạy workload có thể tái hiện, so p95/p99/throughput/errors và kiểm correctness/security.
+**Step 6 — Form a hypothesis and test in a controlled manner.** Change only one variable, run a reproducible workload, compare p95/p99/throughput/errors, and verify correctness/security.
 
-**Bước 7 — Xác nhận sau triển khai.** So cùng SLI trước/sau, kiểm error budget, rollback threshold và theo dõi ít nhất một chu kỳ tải đại diện.
+**Step 7 — Verify after deployment.** Compare the same SLIs before/after, check error budget, rollback thresholds, and monitor for at least one representative load cycle.
 
-## 12. Ví dụ cấu trúc metric và trace
+## 12. Example Metric and Trace Structure
 
-Tên metric gợi ý:
+Suggested metric names:
 
 ~~~text
 soap.client.roundtrip
@@ -508,80 +508,80 @@ soap.business.downstream
 soap.server.faults
 ~~~
 
-Không nhất thiết mọi lớp đều có thể đo riêng từ Spring-WS interceptor mặc định. Một số pha nằm sâu trong HTTP client, XML provider hoặc WSS4J; instrument qua extension point phù hợp, wrapper, Observation instrumentation hoặc exporter của thư viện. Nếu chỉ có total timer, ghi tên đúng là total; không đặt nhãn “transport” hoặc “XML” cho thời gian bao gồm cả server.
+Not every layer can necessarily be measured individually from a default Spring-WS interceptor. Some phases sit deep inside the HTTP client, XML provider, or WSS4J; instrument via the appropriate extension point, wrapper, Observation instrumentation, or library exporter. If you only have a total timer, name it accurately as total; do not label duration that includes server time as "transport" or "XML".
 
-Tags gợi ý: `operation`, `soap_version`, `transport`, `outcome`, `error_category`, `client_name` (bounded). Attributes của trace có thể chi tiết hơn metric tags, nhưng cũng phải giới hạn dữ liệu nhạy cảm và kích thước.
+Suggested tags: `operation`, `soap_version`, `transport`, `outcome`, `error_category`, `client_name` (bounded). Trace attributes can be more detailed than metric tags, but must still limit sensitive data and size.
 
-## 13. Vận hành dashboards và cảnh báo
+## 13. Operating Dashboards and Alerts
 
-Dashboard theo operation nên hiển thị cùng hàng:
+Per-operation dashboards should display in the same row:
 
-- Request rate, error/Fault rate và timeout rate.
-- p50/p95/p99 latency của caller và server.
-- SLO compliance và error budget burn.
-- Active/pending HTTP connections và pool acquire wait.
-- XML bytes/validation failures và security verify/sign latency.
+- Request rate, error/Fault rate, and timeout rate.
+- Caller and server p50/p95/p99 latency.
+- SLO compliance and error budget burn.
+- Active/pending HTTP connections and pool acquire wait.
+- XML bytes/validation failures and security verify/sign latency.
 - Endpoint/business/database/downstream spans.
-- CPU throttling, GC pause, heap, worker threads/queue.
+- CPU throttling, GC pauses, heap, worker threads/queues.
 
-Alert nên phản ánh triệu chứng caller hoặc saturation kéo dài, không cảnh báo chỉ vì một request chạm max. Ví dụ: p99 vượt SLO trong vài cửa sổ liên tiếp, pool pending tăng kèm latency, hoặc Fault rate/security rejection vượt baseline. Đặt threshold theo SLO, traffic và error budget của dịch vụ.
+Alerts should reflect sustained caller symptoms or saturation, not fire just because a single request hit a max value. Examples: p99 breaching SLO over consecutive windows, pool pending rising alongside latency, or Fault rate/security rejections exceeding baseline. Set thresholds according to the service's SLO, traffic, and error budget.
 
-## 14. Các lỗi đo lường thường gặp
+## 14. Common Measurement Pitfalls
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Dùng currentTimeMillis cho duration | Clock adjustment làm số đo méo | nanoTime hoặc Timer |
-| Cộng span cha và con | Đếm một thời gian nhiều lần | Exclusive time hoặc xem hierarchy |
-| Đo chỉ p50 | Bỏ qua tail latency | p50 + p95/p99 + histogram |
-| Gắn request ID vào metric tag | Cardinality bùng nổ | Trace ID trong tracing/log, không metric |
-| Đo timer chỉ khi success | Che chậm/error path | Record mọi outcome |
-| Timeout cắt request trước khi server ghi xong | Caller/server số liệu khác nhau | Correlate timeout và server spans |
-| Dùng mock server để benchmark TLS | Không đo TLS/real transport | Load test HTTP/TLS thật |
-| Benchmark không warm-up | Đo class loading/JIT/cold cache | Warm-up và cold-start test riêng |
-| Giảm security để tăng throughput | So sánh không đúng production | Giữ policy tương đương |
-| Log full SOAP message | Rò PII/secret, tăng I/O | Structured metadata đã lọc |
-| Mỗi partner/URL tùy ý thành tag | Cardinality tăng theo dữ liệu | Allowlist bounded tags |
-| Chỉ xem server CPU | Bỏ lỡ queue/remote dependency | Trace và pool/queue metrics |
+| Using currentTimeMillis for duration | Clock adjustments distort measurements | nanoTime or Timer |
+| Summing parent and child spans | Double-counting the same time | Exclusive time or hierarchical view |
+| Measuring only p50 | Misses tail latency | p50 + p95/p99 + histograms |
+| Putting request ID in metric tags | Cardinality explosion | Trace ID in tracing/logs, not metrics |
+| Recording timer only on success | Hides slow/error paths | Record every outcome |
+| Timeout aborts request before server finishes writing | Caller/server numbers diverge | Correlate timeouts with server spans |
+| Benchmarking TLS with a mock server | Fails to measure TLS/real transport | Load test real HTTP/TLS |
+| Benchmarking without warm-up | Measures class loading/JIT/cold cache | Separate warm-up and cold-start tests |
+| Reducing security to boost throughput | Invalid comparison to production | Keep equivalent policy |
+| Logging full SOAP messages | Leaks PII/secrets, increases I/O | Filtered structured metadata |
+| Turning every arbitrary partner/URL into a tag | Data-driven cardinality growth | Allowlisted bounded tags |
+| Looking only at server CPU | Misses queues/remote dependencies | Traces and pool/queue metrics |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-1. Bọc một `WebServiceTemplate` call bằng Micrometer Timer; ghi count, total time và p95 histogram.
-2. Đo riêng marshal/unmarshal JAXB bằng wrapper quanh marshaller/unmarshaller đã cấu hình.
-3. Thêm timer quanh endpoint/business handler; so với caller round-trip và giải thích các khoảng chênh.
-4. Bật XSD validation và đo chi phí khi schema đơn giản/phức tạp, payload nhỏ/lớn.
-5. Đo WS-Security verify/sign với nhiều cỡ payload và test certificate.
-6. Theo dõi pool active/pending/acquire wait; cố tình tạo pool saturation trong lab.
-7. Tạo trace cha/con cho SOAP client → SOAP server → database; không cộng span lồng nhau.
-8. Cấu hình histogram/SLO bucket cho một operation và dựng dashboard p95/p99.
-9. Chạy closed-loop và open-loop load test; so latency tail và backlog.
-10. Mô phỏng downstream chậm, xác định phần latency nằm ở queue, dependency hay endpoint.
-11. Tạo Fault burst và xác định chi phí logging/exception mapping.
-12. Viết runbook điều tra p99 tăng gồm client/server spans, transport, XML, security, business và saturation.
+1. Wrap a `WebServiceTemplate` call with a Micrometer Timer; record count, total time, and p95 histogram.
+2. Measure JAXB marshalling/unmarshalling separately using a wrapper around the configured marshaller/unmarshaller.
+3. Add a timer around the endpoint/business handler; compare against caller round-trip and explain the differences.
+4. Enable XSD validation and measure cost across simple/complex schemas and small/large payloads.
+5. Measure WS-Security verify/sign across multiple payload sizes and test certificates.
+6. Monitor pool active/pending/acquire wait; deliberately induce pool saturation in a lab.
+7. Build parent/child traces for SOAP client → SOAP server → database; do not sum nested spans.
+8. Configure histogram/SLO buckets for an operation and build a p95/p99 dashboard.
+9. Run closed-loop and open-loop load tests; compare tail latency and backlog.
+10. Simulate a slow downstream service and determine whether latency sits in the queue, dependency, or endpoint.
+11. Generate a Fault burst and determine logging/exception mapping overhead.
+12. Write an investigation runbook for rising p99 covering client/server spans, transport, XML, security, business logic, and saturation.
 
-## 16. Checklist triển khai đo lường
+## 16. Instrumentation Implementation Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criteria |
 | --- | --- |
-| **Boundary** | Định nghĩa caller, transport, server, XML, security và business timing |
-| **Clock** | Duration dùng monotonic clock |
-| **Metrics** | Timer/histogram theo operation/outcome bounded |
-| **Tracing** | Trace context qua transport được hỗ trợ và trust policy rõ |
-| **XML** | Parse, validation, JAXB, XSLT/serialization được đo khi có thể |
-| **Security** | Verify/decrypt/sign/encrypt và key lookup có ranh giới đo |
-| **Business** | DB, downstream, transaction và queue wait tách biệt |
-| **Percentiles** | Có p50/p95/p99/histogram và SLO rõ population |
-| **Cardinality** | Không tag request ID, payload, fault message hoặc PII |
-| **Pool/queue** | Có active, pending, wait, age, timeout và saturation metrics |
-| **Load test** | Có warm-up, workload đại diện, concurrency và soak |
-| **Privacy** | Không xuất raw SOAP/XML, security token hoặc certificate secret |
-| **Runbook** | Có quy trình điều tra từ caller span đến dependency |
+| **Boundary** | Caller, transport, server, XML, security, and business timing defined |
+| **Clock** | Durations use a monotonic clock |
+| **Metrics** | Bounded timers/histograms by operation/outcome |
+| **Tracing** | Trace context propagation supported across transport with clear trust policy |
+| **XML** | Parse, validation, JAXB, XSLT/serialization measured where possible |
+| **Security** | Verify/decrypt/sign/encrypt and key lookup have clear measurement boundaries |
+| **Business** | DB, downstream, transaction, and queue wait separated |
+| **Percentiles** | p50/p95/p99/histograms and SLO with clear population |
+| **Cardinality** | No request ID, payload, fault message, or PII in tags |
+| **Pool/queue** | Active, pending, wait, age, timeout, and saturation metrics present |
+| **Load test** | Warm-up, representative workload, concurrency, and soak included |
+| **Privacy** | No raw SOAP/XML, security tokens, or certificate secrets exported |
+| **Runbook** | Investigation procedure from caller span down to dependencies documented |
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring-WS Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): client/server architecture, \`WebServiceTemplate\`, message senders, endpoint interceptor và transport configuration.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timer count/total time, histogram, percentiles, SLO và pause detection.
-- [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metrics endpoint và tích hợp Micrometer Observation.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): chuẩn hóa \`traceparent\` và \`tracestate\` để propagate distributed trace context qua HTTP.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): mô hình Observation liên kết metrics và tracing instrumentation.
+- [Spring-WS Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): client/server architecture, \`WebServiceTemplate\`, message senders, endpoint interceptors, and transport configuration.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timer count/total time, histograms, percentiles, SLOs, and pause detection.
+- [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metrics endpoint and Micrometer Observation integration.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): standardized \`traceparent\` and \`tracestate\` for propagating distributed trace context over HTTP.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation model linking metrics and tracing instrumentation.
 
-**Kết luận:** Đo độ trễ SOAP hiệu quả bắt đầu bằng một latency tổng đúng ranh giới caller, sau đó phân rã theo transport, XML/JAXB, WS-Security và nghiệp vụ. Micrometer Timer/histogram cho xu hướng và tail latency; tracing cho request cụ thể; pool/queue/CPU/GC metrics giúp phân biệt chờ tài nguyên với thời gian thực thi. Phải tránh cộng duration của span lồng nhau, giới hạn cardinality, bảo vệ dữ liệu SOAP nhạy cảm và benchmark với cùng security policy/workload production. Khi từng phép đo có boundary rõ, đội vận hành có thể chỉ ra lớp gây p95/p99 tăng và kiểm chứng cải thiện bằng dữ liệu thay vì phỏng đoán.
+**Conclusion:** Effective SOAP latency measurement starts with a total latency figure bounded accurately at the caller, then decomposes across transport, XML/JAXB, WS-Security, and business logic. Micrometer Timers/histograms reveal trends and tail latency; tracing follows individual requests; pool/queue/CPU/GC metrics distinguish resource waiting from actual execution time. Avoid summing nested span durations, bound cardinality, protect sensitive SOAP data, and benchmark with production-equivalent security policies and workloads. When each measurement has clear boundaries, operations teams can pinpoint the layer causing p95/p99 spikes and verify improvements with data instead of guesswork.

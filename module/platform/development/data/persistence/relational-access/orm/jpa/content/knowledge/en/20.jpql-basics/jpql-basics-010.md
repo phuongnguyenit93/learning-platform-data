@@ -1,13 +1,13 @@
-# Đọc danh sách, một kết quả và xử lý không có hoặc có nhiều kết quả
+# Reading Lists, Single Results, and Handling Missing or Multiple Results
 
-Trong JPA, cùng một câu truy vấn JPQL có thể trả về **không có bản ghi**, **đúng một kết quả** hoặc **nhiều kết quả**. Chọn sai phương thức lấy dữ liệu thường dẫn tới lỗi khó hiểu: màn hình danh sách ném exception khi bảng trống, màn hình chi tiết lấy nhầm một entity trong số nhiều entity, hoặc service giả định dữ liệu duy nhất nhưng database lại tồn tại hai hàng trùng khóa nghiệp vụ.
+In JPA, the same JPQL query can return **no records**, **exactly one result**, or **multiple results**. Choosing the wrong retrieval method often leads to confusing errors: a list screen throws an exception when the table is empty, a detail screen accidentally picks one entity out of many, or a service assumes unique data while two rows with duplicate business keys exist in the database.
 
-Hai phương thức cơ bản nhất trên `Query` và `TypedQuery<T>` là:
+The two most fundamental methods on `Query` and `TypedQuery<T>` are:
 
-- `getResultList()`: đọc **danh sách** kết quả, có thể rỗng.
-- `getSingleResult()`: yêu cầu **đúng một kết quả**; nếu không có hoặc có nhiều kết quả, JPA ném những exception cụ thể.
+- `getResultList()`: reads a **list** of results, which may be empty.
+- `getSingleResult()`: requires **exactly one result**; if there are none or multiple results, JPA throws specific exceptions.
 
-Ví dụ:
+Example:
 
 ```java
 List<Product> products = em.createQuery(
@@ -22,15 +22,15 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-Đoạn đầu phù hợp khi bài toán trả **0..N** sản phẩm. Đoạn sau chỉ phù hợp khi nghiệp vụ yêu cầu **đúng một** sản phẩm với SKU đó và ứng dụng biết cách xử lý trường hợp không tìm thấy hoặc dữ liệu không duy nhất.
+The first snippet fits when the use case returns **0..N** products. The second snippet is only suitable when the business logic requires **exactly one** product with that SKU and the application knows how to handle missing or non-unique data.
 
-**Điểm cốt lõi:** phương thức lấy kết quả phải phản ánh **cardinality của nghiệp vụ**, không phải thói quen gọi API. Một kết quả không nhất thiết là một hàng SQL; một dòng dữ liệu không nhất thiết là một Java entity; `LIMIT 1` không biến dữ liệu trùng thành dữ liệu duy nhất.
+**Key takeaway:** the retrieval method must reflect **business cardinality**, not API calling habits. One result is not necessarily one SQL row; one data row is not necessarily one Java entity; `LIMIT 1` does not turn duplicate data into unique data.
 
-## 1. JPQL là truy vấn trên entity và thuộc tính Java
+## 1. JPQL Queries Operate on Entities and Java Attributes
 
-JPQL (*Jakarta Persistence Query Language*) mô tả truy vấn dựa trên **entity name**, thuộc tính persistent và quan hệ JPA, không dựa trực tiếp vào tên bảng/cột vật lý như SQL.
+JPQL (*Jakarta Persistence Query Language*) describes queries based on **entity names**, persistent attributes, and JPA relationships, not directly on physical table/column names like SQL.
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE products (
@@ -48,7 +48,7 @@ CREATE TABLE categories (
 );
 ```
 
-Entity có thể được khai báo:
+The entity can be declared as:
 
 ```java
 package example.domain;
@@ -139,33 +139,33 @@ public class Category {
 }
 ```
 
-Với những entity trên, JPQL dùng:
+With these entities, JPQL uses:
 
 ```sql
 select p from Product p where p.sku = :sku
 ```
 
-Không dùng:
+Do not use:
 
 ```sql
--- Đây là SQL theo bảng/cột, không phải JPQL.
+-- This is table/column SQL, not JPQL.
 SELECT * FROM products WHERE sku = ?;
 ```
 
-Tên `Product` trong JPQL là entity name (mặc định là tên class nếu không khai báo `@Entity(name = "...")`), `p` là alias, `p.sku` là persistent attribute, còn `:sku` là **named parameter**.
+The name `Product` in JPQL is the entity name (defaulting to the class name if `@Entity(name = "...")` is not declared), `p` is the alias, `p.sku` is the persistent attribute, and `:sku` is a **named parameter**.
 
-Nếu một entity được khai báo `@Entity(name = "CatalogItem")`, câu JPQL phải dùng `CatalogItem` thay vì tự suy ra theo tên bảng `products`. Mapping và JPQL luôn cần được đối chiếu theo tên entity và thuộc tính Java.
+If an entity is declared with `@Entity(name = "CatalogItem")`, the JPQL query must use `CatalogItem` instead of inferring it from the table name `products`. Mapping and JPQL must always match entity names and Java attributes.
 
-## 2. Hai loại Query: `Query` và `TypedQuery<T>`
+## 2. Two Query Types: `Query` and `TypedQuery<T>`
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 Query query = em.createQuery(
     "select p from Product p where p.active = true");
 ```
 
-và:
+and:
 
 ```java
 TypedQuery<Product> query = em.createQuery(
@@ -173,14 +173,14 @@ TypedQuery<Product> query = em.createQuery(
     Product.class);
 ```
 
-**Nên ưu tiên `TypedQuery<T>`** khi biết kiểu kết quả:
+**Prefer `TypedQuery<T>`** when the result type is known:
 
-- `getResultList()` trả về `List<Product>` thay vì kết quả thô cần ép kiểu.
-- `getSingleResult()` trả về `Product`.
-- IDE và Java compiler hỗ trợ kiểm tra kiểu ở nơi nhận kết quả.
-- Code đọc dễ biết đang chọn entity, scalar hay DTO projection.
+- `getResultList()` returns `List<Product>` instead of raw results requiring casts.
+- `getSingleResult()` returns `Product`.
+- The IDE and Java compiler provide type checking at the call site receiving the result.
+- Code is easier to read, showing clearly whether an entity, scalar, or DTO projection is selected.
 
-Ví dụ scalar:
+Scalar example:
 
 ```java
 TypedQuery<Long> query = em.createQuery(
@@ -189,7 +189,7 @@ TypedQuery<Long> query = em.createQuery(
 Long count = query.getSingleResult();
 ```
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 TypedQuery<ProductRow> query = em.createQuery(
@@ -198,7 +198,7 @@ TypedQuery<ProductRow> query = em.createQuery(
     ProductRow.class);
 ```
 
-Với:
+With:
 
 ```java
 package example.api;
@@ -206,25 +206,25 @@ package example.api;
 public record ProductRow(Long id, String sku, String name) {}
 ```
 
-Tên kiểu trong `select new ...` phải là tên class đầy đủ mà provider có thể tìm thấy, và constructor phải phù hợp kiểu/ thứ tự các biểu thức. Một `ProductRow` được trả về là DTO, **không phải managed entity**.
+The type name in `select new ...` must be the fully qualified class name visible to the provider, and the constructor must match the types and order of the expressions. A returned `ProductRow` is a DTO, **not a managed entity**.
 
-### 2.1. Bảng lựa chọn API theo kết quả mong đợi
+### 2.1. API Selection Table by Expected Result
 
-| Nhu cầu | Kiểu truy vấn | API đọc | Khi không có dữ liệu |
+| Requirement | Query Type | Read API | When No Data Exists |
 |---|---|---|---|
-| Danh sách sản phẩm | `TypedQuery<Product>` | `getResultList()` | `List` rỗng |
-| Một SKU bắt buộc có đúng một sản phẩm | `TypedQuery<Product>` | `getSingleResult()` | `NoResultException` |
-| Một SKU có thể chưa tồn tại | `TypedQuery<Product>` | `getResultList()` giới hạn 2 hoặc `getSingleResultOrNull()` khi được hỗ trợ | Rỗng hoặc `null` |
-| Số lượng sản phẩm | `TypedQuery<Long>` | `getSingleResult()` với `COUNT` | Số `0L` |
-| Giá cao nhất | `TypedQuery<BigDecimal>` | `getSingleResult()` với `MAX` | Thường một scalar `null` |
-| Kiểm tra có ít nhất một sản phẩm không | `TypedQuery<Long>` | `getResultList()` giới hạn 1 | Danh sách rỗng |
-| Các nhóm thống kê theo category | `TypedQuery<...>` | `getResultList()` | Danh sách rỗng |
+| List of products | `TypedQuery<Product>` | `getResultList()` | Empty `List` |
+| A SKU required to have exactly one product | `TypedQuery<Product>` | `getSingleResult()` | `NoResultException` |
+| A SKU that may not exist yet | `TypedQuery<Product>` | `getResultList()` limited to 2 or `getSingleResultOrNull()` when supported | Empty or `null` |
+| Product count | `TypedQuery<Long>` | `getSingleResult()` with `COUNT` | `0L` |
+| Highest price | `TypedQuery<BigDecimal>` | `getSingleResult()` with `MAX` | Usually a `null` scalar |
+| Check if at least one product exists | `TypedQuery<Long>` | `getResultList()` limited to 1 | Empty list |
+| Statistics groups by category | `TypedQuery<...>` | `getResultList()` | Empty list |
 
-Lưu ý: `getSingleResultOrNull()` thuộc API Jakarta Persistence mới hơn (Jakarta Persistence 3.2). Nếu ứng dụng đang dùng JPA/Jakarta Persistence phiên bản cũ, phải dùng cách khác; không gọi một method mà interface ở dependency hiện tại chưa khai báo.
+Note: `getSingleResultOrNull()` belongs to a newer Jakarta Persistence API (Jakarta Persistence 3.2). If the application uses an older JPA/Jakarta Persistence version, another approach must be used; do not call a method not yet declared on the interface in the current dependency.
 
-## 3. `getResultList()`: phương thức mặc định cho kết quả 0..N
+## 3. `getResultList()`: The Default Method for 0..N Results
 
-Khi người dùng truy cập trang danh sách, bộ lọc, tìm kiếm hay lịch sử, số lượng kết quả thường không cố định.
+When users visit list pages, filters, search, or history screens, the number of results is usually not fixed.
 
 ```java
 List<Product> products = em.createQuery(
@@ -235,47 +235,47 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Nếu không có product nào thỏa điều kiện, `getResultList()` trả về **danh sách rỗng**.
+If no product matches the condition, `getResultList()` returns an **empty list**.
 
 ```java
 if (products.isEmpty()) {
-    // Hiển thị trạng thái "Không tìm thấy sản phẩm".
+    // Display the "No products found" state.
 }
 ```
 
-Không cần bắt `NoResultException` cho trường hợp danh sách rỗng:
+There is no need to catch `NoResultException` for an empty list:
 
 ```java
 try {
     List<Product> products = query.getResultList();
 } catch (NoResultException ex) {
-    // Đây không phải cách xử lý danh sách không có kết quả.
+    // This is not the way to handle a list with no results.
 }
 ```
 
-`NoResultException` là quy tắc của API yêu cầu một kết quả, không phải signal mà `getResultList()` phát ra cho kết quả rỗng.
+`NoResultException` is a rule of single-result APIs, not a signal emitted by `getResultList()` for empty results.
 
-### 3.1. `getResultList()` trả những kiểu nào?
+### 3.1. What Types Can `getResultList()` Return?
 
-Nó trả về nhiều phần tử **cùng kiểu với select expression**:
+It returns multiple elements **of the same type as the select expression**:
 
 ```java
-// Một danh sách entity.
+// A list of entities.
 List<Product> entities = em.createQuery(
     "select p from Product p", Product.class
 ).getResultList();
 
-// Một danh sách tên.
+// A list of names.
 List<String> names = em.createQuery(
     "select p.name from Product p", String.class
 ).getResultList();
 
-// Một danh sách số ID.
+// A list of IDs.
 List<Long> ids = em.createQuery(
     "select p.id from Product p", Long.class
 ).getResultList();
 
-// Một danh sách DTO.
+// A list of DTOs.
 List<ProductRow> rows = em.createQuery(
     "select new example.api.ProductRow(p.id, p.sku, p.name) " +
     "from Product p",
@@ -283,15 +283,15 @@ List<ProductRow> rows = em.createQuery(
 ).getResultList();
 ```
 
-**Entity và DTO có semantics khác nhau:**
+**Entities and DTOs have different semantics:**
 
-- Entity do query trả về được quản lý bởi persistence context phù hợp, trừ các tình huống lifecycle/context cụ thể.
-- DTO projection chỉ là object giá trị từ constructor, không có dirty checking tự động như entity.
-- Scalar như `String`, `Long` hoặc `BigDecimal` không phải entity.
+- Entities returned by a query are managed by the appropriate persistence context, except in specific lifecycle/context scenarios.
+- A DTO projection is simply a value object from a constructor, without automatic entity dirty checking.
+- Scalars such as `String`, `Long`, or `BigDecimal` are not entities.
 
-### 3.2. Chọn nhiều expression
+### 3.2. Selecting Multiple Expressions
 
-Nếu cần nhiều cột mà không dùng DTO:
+If multiple columns are needed without using a DTO:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -308,11 +308,11 @@ for (Object[] row : rows) {
 }
 ```
 
-Kiểu `Object[]` dễ nhầm chỉ số và ép kiểu sai, đặc biệt khi truy vấn dài. Với API dài hạn, constructor DTO thường dễ bảo trì hơn.
+Using `Object[]` makes it easy to mix up indices and cast incorrectly, especially when queries grow long. For long-lived APIs, constructor DTOs are usually easier to maintain.
 
-### 3.3. Không được cho rằng kết quả luôn có thứ tự
+### 3.3. Never Assume Results Are Always Ordered
 
-Không có `ORDER BY`, database không cam kết một thứ tự ổn định:
+Without `ORDER BY`, the database does not guarantee a stable order:
 
 ```java
 List<Product> products = em.createQuery(
@@ -321,7 +321,7 @@ List<Product> products = em.createQuery(
 ).getResultList();
 ```
 
-Việc hôm nay product có ID nhỏ xuất hiện trước không phải hợp đồng của JPQL. Nếu thứ tự quan trọng:
+The fact that a product with a smaller ID appears first today is not a JPQL contract. If order matters:
 
 ```java
 List<Product> products = em.createQuery(
@@ -331,11 +331,11 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Thêm `p.id` làm tie-breaker giúp kết quả xác định khi nhiều product trùng `name`.
+Adding `p.id` as a tie-breaker keeps results deterministic when multiple products share the same `name`.
 
-## 4. `getSingleResult()`: yêu cầu đúng một kết quả
+## 4. `getSingleResult()`: Requiring Exactly One Result
 
-Với nghiệp vụ tìm sản phẩm theo `sku` duy nhất:
+For a use case looking up a product by unique `sku`:
 
 ```java
 Product product = em.createQuery(
@@ -346,29 +346,29 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-Phương thức này có ba kết cục quan trọng:
+This method has three important outcomes:
 
-| Số kết quả JPQL | Hành vi `getSingleResult()` |
+| Number of JPQL Results | `getSingleResult()` Behavior |
 |---|---|
-| **0** | Ném `NoResultException` |
-| **1** | Trả về một kết quả thuộc kiểu query |
-| **Nhiều hơn 1** | Ném `NonUniqueResultException` |
+| **0** | Throws `NoResultException` |
+| **1** | Returns the single result of the query type |
+| **More than 1** | Throws `NonUniqueResultException` |
 
-**Không nên viết**:
+**Do not write**:
 
 ```java
 Product product = query.getSingleResult();
 if (product == null) {
-    // Không phải nhánh xử lý chuẩn của trường hợp "không có row"
-    // đối với getSingleResult().
+    // Not the standard handling branch for the "no row" case
+    // with getSingleResult().
 }
 ```
 
-Khi không có kết quả, `getSingleResult()` ném `NoResultException`; code không chạy tiếp tới phép kiểm tra `product == null`.
+When there are no results, `getSingleResult()` throws `NoResultException`; execution does not proceed to the `product == null` check.
 
-### 4.1. Phân biệt không có row với một scalar `null`
+### 4.1. Distinguishing No Rows from a `null` Scalar
 
-Một ngoại lệ quan trọng là **câu query aggregate** có thể trả **một row mà giá trị scalar là `null`**. Ví dụ `MAX` trên một tập rỗng có thể cho một kết quả scalar null.
+An important exception is an **aggregate query** that can return **one row whose scalar value is `null`**. For instance, `MAX` over an empty set can produce a null scalar result.
 
 ```java
 BigDecimal max = em.createQuery(
@@ -376,21 +376,21 @@ BigDecimal max = em.createQuery(
         BigDecimal.class)
     .getSingleResult();
 
-// max có thể null khi không có product.
+// max may be null when there are no products.
 ```
 
-Ở đây không phải “query không trả row” theo cùng semantics như query chọn entity. SQL aggregate không có `GROUP BY` thường trả một row đại diện kết quả phép tổng hợp. Ta phải phân biệt **giá trị null của một kết quả** với **không có kết quả**.
+Here, this is not "the query returned no row" in the same semantic sense as an entity-selecting query. An aggregate SQL query without `GROUP BY` typically returns one row representing the aggregation result. You must distinguish a **null value of a single result** from **having no result**.
 
-Để xử lý chính xác, hãy xét query shape:
+To handle this accurately, examine the query shape:
 
-- `select p from Product p where ...`: không có entity thì `getSingleResult()` ném `NoResultException`.
-- `select count(p) from Product p`: thường trả một `Long`, kể cả khi số lượng là 0.
-- `select max(p.unitPrice) from Product p`: trả một scalar, có thể null nếu không có giá phù hợp.
-- `select p.category.id, count(p) ... group by ...`: có thể 0, 1 hoặc nhiều **nhóm**, tùy dữ liệu.
+- `select p from Product p where ...`: if there is no entity, `getSingleResult()` throws `NoResultException`.
+- `select count(p) from Product p`: typically returns one `Long`, even when the count is 0.
+- `select max(p.unitPrice) from Product p`: returns one scalar, which can be null if no matching prices exist.
+- `select p.category.id, count(p) ... group by ...`: can return 0, 1, or multiple **groups**, depending on the data.
 
-### 4.2. `getSingleResult()` không kiểm tra uniqueness ở database thay constraint
+### 4.2. `getSingleResult()` Does Not Enforce Database Uniqueness Instead of a Constraint
 
-Giả sử query:
+Consider the query:
 
 ```java
 Product product = em.createQuery(
@@ -400,24 +400,24 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu business rule yêu cầu mỗi SKU chỉ có một product, database phải có ràng buộc:
+If a business rule requires each SKU to have only one product, the database must have a constraint:
 
 ```sql
 ALTER TABLE products
 ADD CONSTRAINT uq_products_sku UNIQUE (sku);
 ```
 
-`getSingleResult()` chỉ nhận biết query trả nhiều hơn một kết quả **ở thời điểm truy vấn**. Nó không ngăn được hai transaction đồng thời INSERT cùng SKU nếu database không có unique constraint. Query cardinality là hợp đồng API, còn uniqueness constraint bảo vệ dữ liệu ở tất cả đường ghi.
+`getSingleResult()` only detects whether a query returns more than one result **at query time**. It cannot prevent two concurrent transactions from inserting the same SKU if the database lacks a unique constraint. Query cardinality is an API contract, whereas a uniqueness constraint protects data across all write paths.
 
-## 5. `NoResultException`: trường hợp không tìm thấy
+## 5. `NoResultException`: The Not-Found Case
 
-`NoResultException` thuộc package `jakarta.persistence`:
+`NoResultException` belongs to package `jakarta.persistence`:
 
 ```java
 import jakarta.persistence.NoResultException;
 ```
 
-Ví dụ xử lý:
+Handling example:
 
 ```java
 public Product requireBySku(EntityManager em, String sku) {
@@ -434,7 +434,7 @@ public Product requireBySku(EntityManager em, String sku) {
 }
 ```
 
-`ProductNotFoundException` là exception nghiệp vụ do dự án tự định nghĩa. Ví dụ:
+`ProductNotFoundException` is a business exception defined by the project. For example:
 
 ```java
 public class ProductNotFoundException extends RuntimeException {
@@ -444,43 +444,43 @@ public class ProductNotFoundException extends RuntimeException {
 }
 ```
 
-Cách chuyển `NoResultException` thành lỗi nghiệp vụ giúp service phân biệt “đối tượng bắt buộc không tồn tại” với lỗi kỹ thuật khác.
+Translating `NoResultException` into a business error helps the service distinguish "required object does not exist" from other technical failures.
 
-### 5.1. Không tìm thấy có luôn là lỗi không?
+### 5.1. Is "Not Found" Always an Error?
 
-Không. Nó tùy use case:
+No. It depends on the use case:
 
-- Màn hình chi tiết `GET /products/{id}`: có thể trả HTTP 404 nếu ID không tồn tại.
-- Hàm `requireBySku`: thiếu product là vi phạm tiền điều kiện nghiệp vụ.
-- Chức năng kiểm tra SKU đã tồn tại trước khi tạo: không tìm thấy là kết quả **bình thường**.
-- Tính năng gợi ý sản phẩm: tìm thấy rỗng là kết quả bình thường.
+- Detail endpoint `GET /products/{id}`: can return HTTP 404 if the ID does not exist.
+- Method `requireBySku`: a missing product violates a business precondition.
+- Checking whether a SKU already exists before creating: not finding one is a **normal** outcome.
+- Product recommendation feature: finding an empty result is normal.
 
-Vì vậy, có hai API service khác nhau:
+Therefore, provide two distinct service APIs:
 
 ```java
-Product requireBySku(String sku);     // Phải tồn tại, nếu không thì lỗi.
-Optional<Product> findBySku(String sku); // Có thể không tồn tại.
+Product requireBySku(String sku);        // Must exist; otherwise throw an error.
+Optional<Product> findBySku(String sku); // May not exist.
 ```
 
-Hai hàm có thể dùng chung JPQL, nhưng **trả những hợp đồng nghiệp vụ khác nhau**.
+Both methods can share the same JPQL, yet **return different business contracts**.
 
-### 5.2. `NoResultException` có đánh dấu transaction rollback-only không?
+### 5.2. Does `NoResultException` Mark the Transaction Rollback-Only?
 
-Theo JPA, `NoResultException` do `getSingleResult()` ném ra **không tự đánh dấu transaction hiện tại rollback-only**. Điều này cho phép ứng dụng xử lý “không tìm thấy” như một nhánh điều khiển bình thường.
+According to JPA, a `NoResultException` thrown by `getSingleResult()` **does not automatically mark the current transaction rollback-only**. This allows the application to treat "not found" as a normal control-flow branch.
 
-Tuy nhiên, không được suy ra rằng **mọi exception của query** đều an toàn tương tự. SQL error, lock failure, timeout và các `PersistenceException` khác có thể ảnh hưởng trạng thái transaction theo loại exception/provider.
+However, do not conclude that **every query exception** is similarly safe. SQL errors, lock failures, timeouts, and other `PersistenceException`s may affect transaction state depending on the exception type and provider.
 
-Trong Spring, nếu ứng dụng bắt một exception và **ném tiếp một runtime exception nghiệp vụ ra khỏi phương thức `@Transactional`**, transaction manager có thể quyết định rollback theo cấu hình Spring. Đây là chính sách của transaction framework ở tầng cao hơn, không mâu thuẫn với việc JPA `NoResultException` nguyên thủy không tự đánh dấu rollback.
+In Spring, if the application catches an exception and **rethrows a business runtime exception out of a `@Transactional` method**, the transaction manager may decide to roll back according to Spring's configuration. That is a higher-level transaction framework policy and does not contradict the fact that raw JPA `NoResultException` does not itself mark rollback-only.
 
-## 6. `NonUniqueResultException`: có nhiều kết quả khi chỉ chấp nhận một
+## 6. `NonUniqueResultException`: Multiple Results When Only One Is Accepted
 
-`NonUniqueResultException` cũng thuộc `jakarta.persistence`:
+`NonUniqueResultException` also belongs to `jakarta.persistence`:
 
 ```java
 import jakarta.persistence.NonUniqueResultException;
 ```
 
-Ví dụ một query:
+Consider a query:
 
 ```java
 Product product = em.createQuery(
@@ -491,11 +491,11 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-Không có gì bảo đảm tên product là duy nhất. Nếu hai product cùng tên “Mouse”, query trả nhiều kết quả và `getSingleResult()` ném `NonUniqueResultException`.
+Nothing guarantees product names are unique. If two products share the name "Mouse", the query returns multiple results and `getSingleResult()` throws `NonUniqueResultException`.
 
-### 6.1. Không xử lý bằng cách lấy phần tử đầu tiên một cách tùy tiện
+### 6.1. Do Not Fix It by Arbitrarily Taking the First Element
 
-Một cách sửa nguy hiểm:
+A dangerous fix:
 
 ```java
 Product product = em.createQuery(
@@ -506,13 +506,13 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-`setMaxResults(1)` chỉ yêu cầu query **trả tối đa một kết quả**. Nó không chứng minh dữ liệu thực sự duy nhất. Nếu có 500 hàng thỏa điều kiện, query vẫn trả một hàng và không còn cách phát hiện dữ liệu trùng từ kết quả ấy.
+`setMaxResults(1)` only asks the query to **return at most one result**. It does not prove the data is actually unique. If 500 rows match the condition, the query still returns one row and you lose any way to detect duplicates from that result.
 
-Ngoài ra, nếu thiếu `ORDER BY`, “một hàng đầu tiên” không có ý nghĩa xác định.
+Moreover, without `ORDER BY`, "the first row" has no deterministic meaning.
 
-**Nếu nghiệp vụ yêu cầu duy nhất:** đặt unique constraint đúng phạm vi và chủ động phát hiện dữ liệu vi phạm. **Nếu nghiệp vụ chỉ cần một bản ghi đại diện:** hãy nói rõ tiêu chí chọn, ví dụ mới nhất hoặc rẻ nhất, rồi dùng `ORDER BY` và giới hạn một kết quả.
+**If the business requires uniqueness:** place a unique constraint at the right scope and actively detect violating data. **If the business only needs one representative record:** state the selection criterion explicitly—such as newest or cheapest—then use `ORDER BY` and limit to one result.
 
-### 6.2. Nếu nhiều kết quả là lỗi dữ liệu
+### 6.2. When Multiple Results Indicate a Data Error
 
 ```java
 public Product requireUniqueBySku(EntityManager em, String sku) {
@@ -532,38 +532,38 @@ public Product requireUniqueBySku(EntityManager em, String sku) {
 }
 ```
 
-`NonUniqueResultException` là tín hiệu mạnh rằng giả định **chỉ một kết quả** không đúng. Có thể nguyên nhân là thiếu ràng buộc, query thiếu điều kiện phân biệt tenant, join tạo nhiều dòng hoặc business rule thực tế cho phép nhiều entity.
+`NonUniqueResultException` is a strong signal that the **single-result** assumption is wrong. Causes may include a missing constraint, a query missing a tenant filter condition, a join multiplying rows, or a business rule that genuinely allows multiple entities.
 
-**Không được tự chọn ngẫu nhiên một entity** khi dữ liệu trùng có thể gây tính tiền sai, cấp quyền nhầm hay gắn đơn hàng sai owner.
+**Never randomly pick one entity** when duplicate data could cause misbilling, wrong permission grants, or attaching an order to the wrong owner.
 
-### 6.3. `NonUniqueResultException` và transaction
+### 6.3. `NonUniqueResultException` and Transactions
 
-Tương tự `NoResultException`, `NonUniqueResultException` do `getSingleResult()` ném ra **không tự đánh dấu transaction JPA rollback-only**. Nhưng nếu ứng dụng chuyển nó thành một runtime exception và ném ra qua transaction interceptor, framework có thể rollback theo policy.
+Like `NoResultException`, `NonUniqueResultException` thrown by `getSingleResult()` **does not automatically mark a JPA transaction rollback-only**. However, if the application wraps it into a runtime exception and throws it across a transaction interceptor, the framework may roll back according to policy.
 
-Trong các hệ thống nghiệp vụ, trường hợp không duy nhất thường được xem là lỗi dữ liệu cần điều tra; tiếp tục thao tác ghi sau khi phát hiện duplicate cần được cân nhắc, không phải tự động hợp lệ chỉ vì JPA không đánh dấu rollback.
+In business systems, non-uniqueness is usually treated as a data error requiring investigation; continuing write operations after detecting duplicates must be carefully evaluated rather than assumed valid just because JPA did not mark rollback-only.
 
-## 7. Luồng xử lý 0, 1 và nhiều kết quả
+## 7. Flow for Handling 0, 1, and Multiple Results
 
 ```mermaid
 flowchart TD
-    Q["Thực thi JPQL tìm Product theo SKU"]
-    C{"Cardinality yêu cầu?"}
+    Q["Execute JPQL to find Product by SKU"]
+    C{"Required cardinality?"}
     L["0..N: getResultList()"]
-    O["0..1: Optional / getSingleResultOrNull / giới hạn 2"]
-    E["Đúng 1: getSingleResult()"]
-    Z["0 kết quả: List rỗng"]
-    N["N kết quả: List các phần tử"]
-    B{"0, 1 hay nhiều?"}
+    O["0..1: Optional / getSingleResultOrNull / limit 2"]
+    E["Exactly 1: getSingleResult()"]
+    Z["0 results: empty List"]
+    N["N results: List of elements"]
+    B{"0, 1, or many?"}
     BN["0: Optional.empty"]
     BO["1: Optional.of"]
-    BM["Nhiều: lỗi dữ liệu hoặc logic"]
+    BM["Many: data or logic error"]
     X["NoResultException"]
-    Y["Trả đúng một kết quả"]
+    Y["Return single result"]
     W["NonUniqueResultException"]
     Q --> C
-    C -->|"Danh sách"| L
-    C -->|"Có thể không có, nhưng không được nhiều"| O
-    C -->|"Bắt buộc một"| E
+    C -->|"List"| L
+    C -->|"May be absent, but not multiple"| O
+    C -->|"Mandatory one"| E
     L --> Z
     L --> N
     O --> B
@@ -575,26 +575,26 @@ flowchart TD
     E --> W
 ```
 
-Lưu đồ nhấn mạnh việc **chọn phương thức dựa trên yêu cầu**, không phải nhận exception rồi “sửa” bằng cách bỏ đi dữ liệu.
+The flowchart emphasizes **choosing the method based on requirements**, not catching an exception and "fixing" it by discarding data.
 
-Một bảng quyết định:
+A decision table:
 
-| Cardinality của miền nghiệp vụ | Chữ ký phương thức phù hợp | Cách biểu diễn |
+| Domain Cardinality | Appropriate Method Signature | Representation |
 |---|---|---|
-| 0..N | `List<Product> findActive()` | Danh sách rỗng hoặc có phần tử |
-| 1..N | `List<Product> requireAtLeastOne()` | Danh sách; ứng dụng tự kiểm tra `isEmpty()` |
-| 0..1 | `Optional<Product> findBySku()` | `empty` hoặc một entity |
-| Chính xác 1 | `Product requireBySku()` | Entity hoặc lỗi có ý nghĩa |
-| 1 đầu tiên theo tiêu chí xác định | `Optional<Product> findNewestBy...()` | `ORDER BY` + `setMaxResults(1)`; không đòi dữ liệu duy nhất |
-| Một giá trị thống kê | `long countProducts()` | Aggregate `COUNT` |
+| 0..N | `List<Product> findActive()` | Empty list or populated list |
+| 1..N | `List<Product> requireAtLeastOne()` | List; application explicitly checks `isEmpty()` |
+| 0..1 | `Optional<Product> findBySku()` | `empty` or one entity |
+| Exactly 1 | `Product requireBySku()` | Entity or meaningful error |
+| First 1 by deterministic criterion | `Optional<Product> findNewestBy...()` | `ORDER BY` + `setMaxResults(1)`; does not require data uniqueness |
+| One aggregate statistic | `long countProducts()` | `COUNT` aggregate |
 
-## 8. Xây repository trả `Optional<T>` mà không che giấu dữ liệu trùng
+## 8. Building a Repository Returning `Optional<T>` Without Hiding Duplicates
 
-Java `Optional<T>` rất phù hợp khi hàm được phép trả **0 hoặc 1** entity. Nhưng JPA API cũ không trực tiếp trả Optional từ `getSingleResult()`.
+Java `Optional<T>` fits very well when a method is allowed to return **0 or 1** entity. However, older JPA APIs do not return `Optional` directly from `getSingleResult()`.
 
-Có nhiều cách thực hiện. Mỗi cách có đánh đổi riêng.
+There are several approaches. Each has trade-offs.
 
-### 8.1. Cách A: bắt riêng `NoResultException`
+### 8.1. Approach A: Catch `NoResultException` Specifically
 
 ```java
 public Optional<Product> findBySku(EntityManager em, String sku) {
@@ -612,17 +612,17 @@ public Optional<Product> findBySku(EntityManager em, String sku) {
 }
 ```
 
-**Ưu điểm:**
+**Pros:**
 
-- Ngắn gọn.
-- Giữ nguyên semantics yêu cầu tối đa một: nếu có nhiều kết quả, `NonUniqueResultException` vẫn được ném ra.
-- Phù hợp khi mong đợi một kết quả duy nhất.
+- Concise.
+- Preserves at-most-one semantics: if multiple results exist, `NonUniqueResultException` is still thrown.
+- Fits well when a unique result is expected.
 
-**Nhược điểm:** dùng exception cho nhánh “không tìm thấy”, vốn có thể xảy ra thường xuyên như một kết quả bình thường. Với nhiều tầng service, điều này có thể làm logging hoặc profiling khó đọc nếu ứng dụng lạm dụng việc ghi mọi exception đã bắt.
+**Cons:** uses an exception for the "not found" branch, which can happen frequently as a normal outcome. Across multiple service layers, this can clutter logging or profiling if the application over-logs every caught exception.
 
-### 8.2. Cách B: `getSingleResultOrNull()` khi API hỗ trợ
+### 8.2. Approach B: `getSingleResultOrNull()` When Supported by the API
 
-Trong Jakarta Persistence 3.2, `Query`/`TypedQuery` có `getSingleResultOrNull()`:
+In Jakarta Persistence 3.2, `Query`/`TypedQuery` provides `getSingleResultOrNull()`:
 
 ```java
 public Optional<Product> findBySku(EntityManager em, String sku) {
@@ -638,17 +638,17 @@ public Optional<Product> findBySku(EntityManager em, String sku) {
 
 **Semantics:**
 
-- Không có kết quả: trả `null`.
-- Đúng một kết quả: trả kết quả.
-- Nhiều kết quả: vẫn ném `NonUniqueResultException`.
+- No result: returns `null`.
+- Exactly one result: returns the result.
+- Multiple results: still throws `NonUniqueResultException`.
 
-Đây không phải phương thức có sẵn trong mọi phiên bản JPA cũ. Khi chạy ứng dụng trên Jakarta Persistence 3.0/3.1 hoặc `javax.persistence` 2.x, hãy xác nhận dependency và provider trước khi sử dụng. Không nhầm với helper của Hibernate/Spring có thể mang tên tương tự nhưng API khác.
+This method is not available in all older JPA versions. When running on Jakarta Persistence 3.0/3.1 or `javax.persistence` 2.x, verify the dependency and provider before using it. Do not confuse it with Hibernate/Spring helpers that may have a similar name but a different API.
 
-**Lưu ý về scalar:** nếu chính kết quả query là `null` (ví dụ `MAX` trên tập rỗng), `getSingleResultOrNull()` không cho caller phân biệt một row scalar null với không có row chỉ bằng return value. Khi cần phân biệt, thiết kế query/result wrapper rõ hơn.
+**Note on scalars:** if the query result itself is `null` (for example `MAX` over an empty set), `getSingleResultOrNull()` does not let the caller distinguish a null scalar row from no row by return value alone. When that distinction is needed, design the query or result wrapper more explicitly.
 
-### 8.3. Cách C: `getResultList()` với giới hạn 2
+### 8.3. Approach C: `getResultList()` with Limit 2
 
-Muốn xử lý 0..1 mà không dựa vào exception “not found”, đồng thời **phát hiện trường hợp nhiều kết quả**, có thể lấy tối đa **hai**:
+To handle 0..1 without relying on a "not found" exception while still **detecting multiple results**, fetch at most **two**:
 
 ```java
 public Optional<Product> findUniqueBySku(
@@ -672,30 +672,30 @@ public Optional<Product> findUniqueBySku(
 }
 ```
 
-**Tại sao là 2 mà không phải 1?** Vì cần phân biệt ba trường hợp: 0, 1 và **ít nhất 2**. Không cần tải hàng nghìn kết quả để biết đã có nhiều hơn một.
+**Why 2 instead of 1?** Because you need to distinguish three cases: 0, 1, and **at least 2**. There is no need to load thousands of rows just to know there are more than one.
 
-Điều kiện:
+Conditions:
 
-- Query phải thật sự chọn các entity/giá trị phản ánh cardinality cần kiểm tra.
-- Với những query có join nhiều-nhiều/một-nhiều, cần hiểu `DISTINCT`, multiplicity và semantics của result projection trước khi đếm.
-- Nếu cần tính duy nhất bền vững, database unique constraint vẫn là nguồn bảo vệ cuối cùng.
+- The query must genuinely select entities/values reflecting the cardinality being checked.
+- For queries with many-to-many or one-to-many joins, understand `DISTINCT`, multiplicity, and result projection semantics before counting.
+- If durable uniqueness is required, a database unique constraint remains the ultimate safeguard.
 
-### 8.4. Cách nào nên chọn?
+### 8.4. Which Approach Should You Choose?
 
-| Cách | 0 kết quả | Nhiều kết quả | Phù hợp |
+| Approach | 0 Results | Multiple Results | Best Fit |
 |---|---|---|---|
-| `getSingleResult()` + catch `NoResultException` | Bắt exception | Ném `NonUniqueResultException` | JPA cũ, code ngắn, giữ lỗi duplicate |
-| `getSingleResultOrNull()` | `null` | Ném `NonUniqueResultException` | Jakarta Persistence hỗ trợ method |
-| `getResultList()` + `setMaxResults(2)` | List rỗng | Tự kiểm tra size=2 | API 0..1 với nhánh rõ, giới hạn dữ liệu |
-| `getResultList()` + `setMaxResults(1)` | List rỗng | **Không phát hiện duplicate** | Chỉ muốn một bản ghi đại diện, không yêu cầu uniqueness |
+| `getSingleResult()` + catch `NoResultException` | Catch exception | Throws `NonUniqueResultException` | Older JPA, concise code, preserves duplicate errors |
+| `getSingleResultOrNull()` | `null` | Throws `NonUniqueResultException` | Jakarta Persistence versions supporting the method |
+| `getResultList()` + `setMaxResults(2)` | Empty list | Explicitly checks `size=2` | 0..1 API with explicit branching and bounded data |
+| `getResultList()` + `setMaxResults(1)` | Empty list | **Does not detect duplicates** | Only wants one representative record, no uniqueness requirement |
 
-Tùy convention của team, có thể chọn một trong các cách đầu và dùng nhất quán trong repository.
+Depending on team convention, choose one of the first approaches and apply it consistently across repositories.
 
-## 9. Khi nào `setMaxResults(1)` là hợp lý?
+## 9. When Is `setMaxResults(1)` Reasonable?
 
-Trong nhiều nghiệp vụ, “lấy một phần tử” **không** có nghĩa “chỉ có một phần tử tồn tại”.
+In many business cases, "retrieve one element" does **not** mean "only one element exists."
 
-Ví dụ: cần sản phẩm mới nhất thuộc một category:
+Example: finding the newest product in a category:
 
 ```java
 List<Product> newest = em.createQuery(
@@ -710,28 +710,28 @@ List<Product> newest = em.createQuery(
 Optional<Product> result = newest.stream().findFirst();
 ```
 
-Ở đây:
+Here:
 
-- Có thể có nhiều product trong category.
-- Ta **cố ý** chọn một theo thứ tự `id desc`.
-- Nếu không có, Optional rỗng.
-- Không cần exception `NonUniqueResultException`, vì nhiều product là dữ liệu hợp lệ.
+- A category may have many products.
+- We **intentionally** pick one according to `id desc`.
+- If none exist, the Optional is empty.
+- No `NonUniqueResultException` is needed, because multiple products are valid data.
 
-**Phân biệt lời hứa:**
+**Distinguish the contract:**
 
 ```text
 findUniqueBySku(sku)
-  -> Domain nói SKU phải duy nhất.
-  -> Nhiều kết quả là lỗi.
+  -> Domain says SKU must be unique.
+  -> Multiple results indicate an error.
 
 findNewestInCategory(categoryId)
-  -> Domain cho phép nhiều product.
-  -> Chọn đúng một theo ORDER BY.
+  -> Domain allows multiple products.
+  -> Select one deterministically via ORDER BY.
 ```
 
-Nếu “mới nhất” thực sự dựa vào thời gian tạo, entity nên có thuộc tính `createdAt`, và query nên dùng `order by p.createdAt desc, p.id desc`. `id desc` chỉ là tiêu chí minh họa, không phải bằng chứng rằng ID lớn luôn được tạo gần đây hơn trong mọi generator/import.
+If "newest" actually depends on creation time, the entity should have a `createdAt` attribute and the query should use `order by p.createdAt desc, p.id desc`. Using `id desc` is only an illustrative criterion, not proof that larger IDs were always created more recently across all generators or imports.
 
-### 9.1. Đừng dùng “first result” không có ORDER BY
+### 9.1. Do Not Use "First Result" Without `ORDER BY`
 
 ```java
 Product p = em.createQuery(
@@ -742,15 +742,15 @@ Product p = em.createQuery(
     .getSingleResult();
 ```
 
-Khi có nhiều kết quả hợp lệ, dòng đầu tiên có thể thay đổi theo query plan, index, cập nhật dữ liệu và provider. Nếu thứ tự có ý nghĩa, hãy luôn khai báo.
+When multiple valid results exist, which row comes first can change with query plans, indexes, data updates, and providers. If order has meaning, always declare it.
 
-### 9.2. Vì sao không dùng `getSingleResult()` trên query giới hạn 1 rồi coi dữ liệu unique?
+### 9.2. Why Not Use `getSingleResult()` on a Limit-1 Query and Treat Data as Unique?
 
-`getSingleResult()` chỉ nhìn thấy result set **sau khi giới hạn**, nên không thể biết ban đầu có bao nhiêu hàng khác cũng khớp. Nếu nghi ngờ trùng, hãy bỏ giới hạn, dùng cách `setMaxResults(2)` hoặc unique constraint.
+`getSingleResult()` only sees the result set **after the limit is applied**, so it cannot know how many other rows originally matched. If duplicates are a concern, remove the limit, use the `setMaxResults(2)` pattern, or enforce a unique constraint.
 
-## 10. `getResultList()` trên tập dữ liệu lớn: phân trang ngay từ query
+## 10. `getResultList()` on Large Datasets: Paginate at the Query Level
 
-`getResultList()` trả các phần tử kết quả mà query lấy về. Nếu bảng có 10 triệu product, gọi:
+`getResultList()` returns the result elements fetched by the query. If a table has 10 million products, calling:
 
 ```java
 List<Product> all = em.createQuery(
@@ -759,9 +759,9 @@ List<Product> all = em.createQuery(
 ).getResultList();
 ```
 
-có thể gây tốn RAM, thời gian SQL, network, tạo nhiều managed entity và làm persistence context quá lớn. Không nên dùng một list khổng lồ chỉ để hiển thị 20 dòng.
+can consume excessive RAM, SQL time, and network bandwidth, instantiate huge numbers of managed entities, and bloat the persistence context. Never load a massive list just to display 20 rows.
 
-### 10.1. Phân trang theo offset
+### 10.1. Offset Pagination
 
 ```java
 public List<Product> findPage(
@@ -786,18 +786,18 @@ public List<Product> findPage(
 }
 ```
 
-JPA cung cấp `setFirstResult(int)` và `setMaxResults(int)`. Provider sẽ chuyển chúng thành cú pháp phân trang thích hợp với database.
+JPA provides `setFirstResult(int)` and `setMaxResults(int)`. The provider translates them into the appropriate pagination syntax for the database.
 
-Lưu ý:
+Notes:
 
-- `page` trong ví dụ bắt đầu từ 0.
-- `setFirstResult` dùng offset; trang rất sâu có thể tốn nhiều chi phí database.
-- `ORDER BY` cần ổn định; thêm ID làm tie-breaker.
-- Không phân trang parent bằng `JOIN FETCH` collection lớn một cách tùy tiện vì các SQL JOIN có thể nhân row và khiến provider phải phân trang trong bộ nhớ.
+- `page` in this example is 0-based.
+- `setFirstResult` uses an offset; very deep pages can incur high database cost.
+- `ORDER BY` must be stable; add an ID as a tie-breaker.
+- Do not arbitrarily paginate a parent using `JOIN FETCH` on a large collection, because SQL joins can multiply rows and force the provider to paginate in memory.
 
-### 10.2. Phân trang bằng cursor/keyset
+### 10.2. Cursor/Keyset Pagination
 
-Nếu cần đi qua hàng triệu product theo ID:
+When scanning through millions of products by ID:
 
 ```java
 List<Product> nextPage = em.createQuery(
@@ -810,19 +810,19 @@ List<Product> nextPage = em.createQuery(
     .getResultList();
 ```
 
-Cách này tránh bỏ qua một offset lớn khi có index phù hợp. Nhưng nó không tạo snapshot bất biến: bản ghi được chèn/xóa/thay điều kiện lọc trong khi duyệt vẫn ảnh hưởng các trang tiếp theo.
+This avoids skipping a large offset when an appropriate index exists. However, it does not create an immutable snapshot: records inserted, deleted, or modified with respect to filter criteria during traversal still affect subsequent pages.
 
-### 10.3. `getResultStream()` không tự đảm bảo streaming RAM thấp
+### 10.3. `getResultStream()` Does Not Automatically Guarantee Low-Memory Streaming
 
-JPA cũng có `getResultStream()` trên `Query` trong các phiên bản hỗ trợ. Tuy nhiên, theo provider, stream có thể dựa trên list đã được lấy về hoặc được tối ưu bằng cursor. Kể cả khi JDBC dùng cursor, managed entities vẫn có thể tích tụ trong persistence context.
+JPA also offers `getResultStream()` on `Query` in supported versions. However, depending on the provider, the stream may be backed by a fully fetched list or optimized with a cursor. Even when JDBC uses a cursor, managed entities can still accumulate in the persistence context.
 
-Để xử lý tập lớn theo cách có thể kiểm soát, hãy cân nhắc paging, DTO projection, transaction ngắn và `flush/clear` có chủ đích. Không đánh đồng API Java `Stream` với bảo đảm database đọc dần bộ nhớ cố định.
+To process large datasets controllably, consider paging, DTO projections, short transactions, and deliberate `flush/clear` calls. Do not equate the Java `Stream` API with a guarantee of constant-memory database streaming.
 
-## 11. Truy vấn `COUNT`: không có row khác số đếm bằng 0
+## 11. `COUNT` Queries: No Rows Differs from a Count of Zero
 
-Một câu hỏi kinh điển: “Nếu không có sản phẩm, `getSingleResult()` với `COUNT` có ném `NoResultException` không?”
+A classic question: "If there are no products, does `getSingleResult()` with `COUNT` throw `NoResultException`?"
 
-Với JPQL aggregate không có `GROUP BY`:
+For a JPQL aggregate without `GROUP BY`:
 
 ```java
 Long count = em.createQuery(
@@ -832,9 +832,9 @@ Long count = em.createQuery(
     .getSingleResult();
 ```
 
-Khi không có product active, `count` nhận **`0L`**. Đó là **một kết quả aggregate**, không phải “không có kết quả”.
+When there are no active products, `count` receives **`0L`**. That is **one aggregate result**, not "no result."
 
-### 11.1. `COUNT` trả `Long`
+### 11.1. `COUNT` Returns `Long`
 
 ```java
 Long total = em.createQuery(
@@ -843,18 +843,18 @@ Long total = em.createQuery(
 ).getSingleResult();
 ```
 
-Đừng ép mặc định về `Integer`:
+Do not cast directly to `Integer` by default:
 
 ```java
-// Không đúng kiểu kết quả chuẩn của COUNT:
+// Incorrect standard return type for COUNT:
 // Integer total = (Integer) query.getSingleResult();
 ```
 
-Khi application API cần `int`, chỉ chuyển đổi có kiểm tra phạm vi. Với dữ liệu lớn, `long` thường phù hợp hơn.
+When an application API requires `int`, convert only with range checks. For large datasets, `long` is usually more appropriate.
 
-### 11.2. `SUM`, `AVG`, `MIN`, `MAX` có thể cho scalar null
+### 11.2. `SUM`, `AVG`, `MIN`, `MAX` Can Return a Null Scalar
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal highestPrice = em.createQuery(
@@ -864,13 +864,13 @@ BigDecimal highestPrice = em.createQuery(
     .getSingleResult();
 
 if (highestPrice == null) {
-    // Không có giá phù hợp để lấy MAX.
+    // No matching prices to compute MAX.
 }
 ```
 
-Đối với một tập rỗng, các aggregate ngoài `COUNT` thường trả `null` khi không có giá trị để tổng hợp. Kiểu kết quả của `AVG` thường là `Double` cho numeric expressions theo quy tắc JPA; cần kiểm tra đúng kiểu của từng phép tính thay vì coi tất cả là `BigDecimal`.
+For an empty set, aggregates other than `COUNT` typically return `null` when there are no values to aggregate. The result type of `AVG` is usually `Double` for numeric expressions under JPA rules; verify the exact type for each operation rather than assuming all are `BigDecimal`.
 
-### 11.3. `GROUP BY` thay đổi cardinality
+### 11.3. `GROUP BY` Changes Cardinality
 
 ```java
 List<Object[]> summary = em.createQuery(
@@ -882,9 +882,9 @@ List<Object[]> summary = em.createQuery(
     .getResultList();
 ```
 
-Kết quả có **một row cho mỗi nhóm**, nên số row có thể là 0, 1 hoặc N. Nếu không có product active, danh sách nhóm rỗng.
+The result has **one row per group**, so the row count can be 0, 1, or N. If there are no active products, the group list is empty.
 
-Không nên:
+Avoid:
 
 ```java
 Object[] onlyCategory = em.createQuery(
@@ -894,9 +894,9 @@ Object[] onlyCategory = em.createQuery(
     .getSingleResult();
 ```
 
-trừ khi điều kiện nghiệp vụ bảo đảm query chỉ có đúng một nhóm. Nếu không, `NonUniqueResultException` là kết quả hợp lý.
+unless business conditions guarantee the query has exactly one group. Otherwise, `NonUniqueResultException` is the expected outcome.
 
-### 11.4. `HAVING` cũng có thể loại hết các nhóm
+### 11.4. `HAVING` Can Also Filter Out All Groups
 
 ```java
 List<Object[]> categories = em.createQuery(
@@ -909,13 +909,13 @@ List<Object[]> categories = em.createQuery(
     .getResultList();
 ```
 
-Nếu không nhóm nào có ít nhất 10 product, danh sách rỗng. Đừng sử dụng `getSingleResult()` cho truy vấn grouped thống kê khi miền nghiệp vụ cho phép nhiều category.
+If no group has at least 10 products, the list is empty. Do not use `getSingleResult()` for grouped summary queries when the domain allows multiple categories.
 
-## 12. Kiểm tra tồn tại mà không tải entity
+## 12. Checking Existence Without Loading Entities
 
-Để hỏi “Có sản phẩm nào mang SKU X không?”, không cần tải toàn bộ entity hoặc gọi `COUNT` mọi lúc.
+To ask "Does any product have SKU X?", you do not always need to load the entire entity or call `COUNT`.
 
-### 12.1. Truy vấn ID giới hạn một phần tử
+### 12.1. Querying ID Limited to One Element
 
 ```java
 public boolean existsBySku(EntityManager em, String sku) {
@@ -930,16 +930,16 @@ public boolean existsBySku(EntityManager em, String sku) {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Query chỉ chọn ID.
-- `setMaxResults(1)` giúp trả tối đa một ID.
-- Nếu không có kết quả, list rỗng và trả `false`.
-- Nếu có ít nhất một kết quả, trả `true`.
+- The query selects only the ID.
+- `setMaxResults(1)` returns at most one ID.
+- If there are no results, the list is empty and returns `false`.
+- If at least one result exists, it returns `true`.
 
-Ở đây **không cần phát hiện duplicate**, vì câu hỏi chỉ là “có ít nhất một không”. Dù vậy, nếu SKU phải unique, database vẫn cần constraint.
+Here, **duplicate detection is unnecessary**, because the question is simply "does at least one exist?". Even so, if SKU must be unique, the database still needs a constraint.
 
-### 12.2. Dùng `COUNT` khi thực sự cần số lượng
+### 12.2. Using `COUNT` When You Actually Need the Count
 
 ```java
 boolean exists = em.createQuery(
@@ -950,11 +950,11 @@ boolean exists = em.createQuery(
     .getSingleResult() > 0;
 ```
 
-Cách này rõ ràng và portable, nhưng tùy dữ liệu/index, database có thể phải tính toàn bộ số row khớp điều kiện. Với câu hỏi tồn tại đơn giản, query giới hạn một kết quả có thể hiệu quả hơn.
+This is clear and portable, though depending on data and indexes, the database may have to count all matching rows. For simple existence checks, a query limited to one result can be more efficient.
 
-### 12.3. `EXISTS` trong subquery
+### 12.3. `EXISTS` in a Subquery
 
-JPQL hỗ trợ `EXISTS` trong biểu thức điều kiện, đặc biệt hữu ích với quan hệ:
+JPQL supports `EXISTS` in conditional expressions, which is especially useful with relationships:
 
 ```java
 List<Category> categories = em.createQuery(
@@ -967,33 +967,33 @@ List<Category> categories = em.createQuery(
     .getResultList();
 ```
 
-Đây là danh sách những category có ít nhất một active product. `EXISTS` là điều kiện của JPQL query; nó không buộc ứng dụng phải tải toàn bộ `Product` để kiểm tra.
+This retrieves categories that have at least one active product. `EXISTS` is a JPQL query predicate; it does not force the application to load all `Product` entities to check.
 
-## 13. Truy vấn ID: khi nào dùng `EntityManager.find`?
+## 13. Querying by ID: When to Use `EntityManager.find`
 
-Nếu bạn đã biết **primary key** của entity:
+If you already know the entity's **primary key**:
 
 ```java
 Product product = em.find(Product.class, productId);
 ```
 
-`find` có semantics khác `getSingleResult()`:
+`find` has different semantics from `getSingleResult()`:
 
-- Nếu ID có entity: trả entity managed phù hợp với context.
-- Nếu không tìm thấy: **trả `null`**.
-- Không có khái niệm “nhiều entity có cùng primary key” trong một bảng đúng ràng buộc PK.
-- Có thể tận dụng identity map của persistence context và cache tùy provider.
+- If an entity exists for the ID: returns the managed entity in the context.
+- If not found: **returns `null`**.
+- There is no concept of "multiple entities with the same primary key" in a table with a proper PK constraint.
+- Can leverage the persistence context's identity map and provider caching.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tác vụ | Cách gọi | Không tìm thấy | Nhiều kết quả |
+| Task | Call Pattern | Not Found | Multiple Results |
 |---|---|---|---|
-| Tìm theo primary key | `em.find(Product.class, id)` | `null` | Không áp dụng theo PK hợp lệ |
-| Tìm theo SKU unique | JPQL + `getSingleResult()` | `NoResultException` | `NonUniqueResultException` |
-| Tìm theo tên, có thể trùng | JPQL + `getResultList()` | List rỗng | List nhiều phần tử |
-| Chọn mới nhất trong category | JPQL `ORDER BY` + `setMaxResults(1)` | List rỗng | Chỉ trả một theo tiêu chí |
+| Lookup by primary key | `em.find(Product.class, id)` | `null` | Not applicable with a valid PK |
+| Lookup by unique SKU | JPQL + `getSingleResult()` | `NoResultException` | `NonUniqueResultException` |
+| Lookup by name, possibly duplicate | JPQL + `getResultList()` | Empty list | List with multiple elements |
+| Pick newest in category | JPQL `ORDER BY` + `setMaxResults(1)` | Empty list | Returns only one by criterion |
 
-Với primary key, dùng `find` thường ngắn gọn và đúng ý hơn việc viết:
+For a primary key lookup, `find` is usually cleaner and expresses intent better than writing:
 
 ```java
 em.createQuery(
@@ -1001,11 +1001,11 @@ em.createQuery(
 ).setParameter("id", id).getSingleResult();
 ```
 
-Tuy nhiên, nếu cần thêm điều kiện **tenantId**, quyền truy cập, trạng thái `active` hoặc soft delete trong query, một JPQL query có điều kiện có thể cần thiết thay vì `find` thuần PK.
+However, if you need extra filters such as **tenantId**, access permissions, `active` status, or soft-delete conditions in the query, a conditional JPQL query may be required instead of a pure PK `find`.
 
-## 14. Phân biệt “một hàng SQL” và “một kết quả JPQL”
+## 14. Distinguishing "One SQL Row" from "One JPQL Result"
 
-Một JPQL query có join có thể tạo nhiều **SQL rows** cho cùng một entity root:
+A JPQL query with a join can produce multiple **SQL rows** for the same root entity:
 
 ```java
 @Entity
@@ -1028,9 +1028,9 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Nếu một order có ba lines thỏa điều kiện, SQL join có thể chứa ba row tương ứng với cùng order. Kết quả Java và cách provider xử lý duplicate entity references phụ thuộc kiểu truy vấn và semantics `DISTINCT`.
+If an order has three lines matching the condition, the SQL join may contain three rows corresponding to that same order. The Java result and how the provider handles duplicate entity references depend on the query type and `DISTINCT` semantics.
 
-Nếu nghiệp vụ yêu cầu mỗi order xuất hiện một lần:
+If the business requires each order to appear once:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1042,16 +1042,16 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-`DISTINCT` ở JPQL dùng để loại kết quả trùng theo semantics của biểu thức được chọn. SQL do provider sinh có thể khác nhau giữa providers; điều quan trọng là cardinality của **kết quả JPQL**, không phải nhìn một SQL join rồi đoán mọi duplicate trong Java.
+`DISTINCT` in JPQL deduplicates results according to the semantics of the selected expression. The SQL generated by providers may vary; what matters is the cardinality of the **JPQL result**, not looking at one SQL join and guessing every duplicate in Java.
 
-### 14.1. Vì sao `getSingleResult()` trên join cần thận trọng?
+### 14.1. Why Does `getSingleResult()` on a Join Require Caution?
 
-Nếu query chọn entity root và join với collection, quan hệ một-nhiều có thể làm xuất hiện nhiều SQL rows. Ngược lại, nếu query chọn từng child hoặc nhiều scalar, một owner có nhiều child nghĩa là **nhiều kết quả thật**.
+If a query selects the root entity and joins a collection, a one-to-many relationship can produce multiple SQL rows. Conversely, if a query selects individual children or multiple scalars, one owner having multiple children means **genuinely multiple results**.
 
-Ví dụ:
+Example:
 
 ```java
-// Có thể trả nhiều OrderLine, dù tất cả cùng thuộc một order.
+// Can return multiple OrderLines, even though all belong to one order.
 OrderLine line = em.createQuery(
         "select l from OrderLine l where l.order.id = :orderId",
         OrderLine.class)
@@ -1059,21 +1059,21 @@ OrderLine line = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu một order có nhiều lines, `getSingleResult()` là sai đối với nghiệp vụ “đọc tất cả lines”. Không phải lỗi database trùng; mà là code yêu cầu cardinality sai.
+If an order has multiple lines, `getSingleResult()` is wrong for the "read all lines" use case. That is not a database duplicate bug; the code requested the wrong cardinality.
 
-### 14.2. `DISTINCT` không phải thuốc chữa cho thiếu unique constraint
+### 14.2. `DISTINCT` Is Not a Cure for a Missing Unique Constraint
 
 ```java
 select distinct p from Product p where p.sku = :sku
 ```
 
-Nếu có hai entity `Product` khác ID nhưng cùng SKU, `DISTINCT` **không gộp** chúng thành một entity, vì chúng là hai kết quả entity khác nhau. Muốn bảo đảm SKU unique, phải áp dụng unique constraint.
+If two `Product` entities have different IDs but share the same SKU, `DISTINCT` **does not merge** them into one entity, because they are two distinct entity results. To guarantee SKU uniqueness, a unique constraint must be enforced.
 
-## 15. Kết quả rỗng và `LEFT JOIN`
+## 15. Empty Results and `LEFT JOIN`
 
-Một nguyên nhân khó hiểu của “không có kết quả” là query dùng `INNER JOIN` trong khi quan hệ phía bên kia là optional.
+A confusing cause of "no results" is using `INNER JOIN` when the relationship on the other side is optional.
 
-Ví dụ product có thể chưa được gắn category:
+For example, a product might not have a category assigned yet:
 
 ```java
 List<Product> products = em.createQuery(
@@ -1083,9 +1083,9 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-`JOIN` mặc định là inner join; những product không có category sẽ không có row tương ứng trong kết quả.
+`JOIN` defaults to an inner join; products without a category will have no corresponding row in the result.
 
-Muốn giữ tất cả active product, kể cả khi chưa có category:
+To keep all active products, even when they have no category:
 
 ```java
 List<Product> products = em.createQuery(
@@ -1096,19 +1096,19 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Nhưng nếu đặt điều kiện:
+However, if you add a condition:
 
 ```java
 where c.name = :name
 ```
 
-thì product với `c == null` thường bị loại bởi điều kiện WHERE, làm nhiều trường hợp về mặt kết quả giống inner join. Nếu cần giữ phía optional, phải thiết kế điều kiện cho phép null rõ ràng hoặc dùng cú pháp join condition phù hợp.
+then products with `c == null` are usually filtered out by the `WHERE` clause, making the outcome effectively behave like an inner join in many cases. If you need to preserve the optional side, design explicit null-handling conditions or use an appropriate join condition syntax.
 
-**Bài học:** khi query trả 0 bản ghi ngoài mong đợi, không chỉ nhìn `getResultList/getSingleResult`; hãy đọc lại các JOIN và WHERE clauses.
+**Lesson:** when a query unexpectedly returns 0 records, do not just inspect `getResultList/getSingleResult`; re-read all `JOIN` and `WHERE` clauses.
 
-## 16. Dùng tham số đúng cách
+## 16. Using Parameters Properly
 
-### 16.1. Named parameter
+### 16.1. Named Parameters
 
 ```java
 List<Product> products = em.createQuery(
@@ -1120,21 +1120,21 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Ưu điểm:
+Advantages:
 
-- Tách dữ liệu khỏi JPQL syntax.
-- Tránh tạo query bằng nối chuỗi input.
-- Khi có nhiều tham số, tên có ý nghĩa dễ đọc hơn vị trí.
+- Separates data from JPQL syntax.
+- Avoids building queries by concatenating user input.
+- With many parameters, meaningful names are easier to read than positions.
 
-Không nên:
+Avoid:
 
 ```java
 String jpql = "select p from Product p where p.sku = '" + sku + "'";
 ```
 
-Nối input trực tiếp vào JPQL có thể gây injection và lỗi escape ký tự.
+Concatenating input directly into JPQL can cause injection vulnerabilities and character escaping bugs.
 
-### 16.2. Positional parameter
+### 16.2. Positional Parameters
 
 ```java
 Product product = em.createQuery(
@@ -1144,11 +1144,11 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-JPQL positional parameters dùng chỉ số bắt đầu từ **1**. Với câu query phức tạp, named parameters thường dễ bảo trì hơn.
+JPQL positional parameters are **1-indexed**. For complex queries, named parameters are usually easier to maintain.
 
-### 16.3. Tham số null không giống `IS NULL`
+### 16.3. A Null Parameter Is Not the Same as `IS NULL`
 
-Nếu muốn tìm product không có category:
+To find products without a category:
 
 ```java
 List<Product> noCategory = em.createQuery(
@@ -1157,54 +1157,54 @@ List<Product> noCategory = em.createQuery(
     .getResultList();
 ```
 
-Không nên dựa vào:
+Do not rely on:
 
 ```java
 where p.category = :category
 ```
 
-với `category == null` để thay cho `IS NULL`; theo ba-valued logic của SQL/JPQL, so sánh bằng `NULL` không mang semantics như so sánh giá trị thông thường.
+with `category == null` as a substitute for `IS NULL`; under SQL/JPQL three-valued logic, equality comparison with `NULL` does not behave like ordinary value comparison.
 
-### 16.4. `LIKE` và cách xử lý pattern
+### 16.4. `LIKE` and Pattern Handling
 
 ```java
 where lower(p.name) like :pattern
 ```
 
-Nếu cần tìm chuỗi nhập nguyên văn, phải xử lý các ký tự wildcard `%` và `_` theo yêu cầu nghiệp vụ. Named parameter ngăn injection vào cú pháp query nhưng **không tự escape ý nghĩa wildcard của LIKE**. Việc sử dụng `ESCAPE` cần được thiết kế phù hợp với JPQL và database/provider.
+If you need literal matching on user-entered strings, handle wildcard characters `%` and `_` according to business requirements. Named parameters prevent query syntax injection but **do not automatically escape LIKE wildcards**. Using `ESCAPE` must be designed appropriately for JPQL and your database/provider.
 
-## 17. Sự khác biệt giữa lỗi kết quả và lỗi thực thi query
+## 17. Difference Between Result Errors and Query Execution Errors
 
-Không phải mọi lỗi khi gọi `getResultList()` hoặc `getSingleResult()` đều liên quan cardinality.
+Not every error thrown when calling `getResultList()` or `getSingleResult()` relates to cardinality.
 
-Một số loại exception:
+Some exception types:
 
-| Exception | Tình huống điển hình | Phản ứng phù hợp |
+| Exception | Typical Situation | Appropriate Response |
 |---|---|---|
-| `NoResultException` | `getSingleResult()` không tìm thấy | Quyết định “không tồn tại” có hợp lệ không |
-| `NonUniqueResultException` | `getSingleResult()` có nhiều kết quả | Kiểm tra business cardinality, điều kiện WHERE/unique constraint |
-| `IllegalArgumentException` | Gán sai tham số/tên hoặc kiểu không phù hợp | Sửa cách dùng query API |
-| `QueryTimeoutException` | Query timeout loại chỉ rollback statement theo hợp đồng exception | Xử lý timeout, đo hiệu năng, retry nếu phù hợp |
-| `LockTimeoutException` | Không lấy được lock trong thời gian cho phép theo semantics exception | Thử lại/đổi concurrency strategy |
-| `PessimisticLockException` | Lỗi khóa yêu cầu rollback transaction | Rollback theo policy |
-| `PersistenceException` | Lỗi persistence/SQL/provider khác | Xác định transaction state, rollback và chẩn đoán |
-| `TransactionRequiredException` | Một số thao tác yêu cầu transaction nhưng không có | Sửa transaction boundary |
+| `NoResultException` | `getSingleResult()` finds nothing | Decide whether "not found" is valid |
+| `NonUniqueResultException` | `getSingleResult()` gets multiple results | Check business cardinality, `WHERE` clauses, and unique constraints |
+| `IllegalArgumentException` | Wrong parameter name/type or invalid usage | Fix query API usage |
+| `QueryTimeoutException` | Query timeout that only rolls back the statement per exception contract | Handle timeout, measure performance, retry if appropriate |
+| `LockTimeoutException` | Failed to acquire lock within timeout per exception semantics | Retry or adjust concurrency strategy |
+| `PessimisticLockException` | Locking failure requiring transaction rollback | Roll back per policy |
+| `PersistenceException` | Other persistence/SQL/provider errors | Check transaction state, roll back, and diagnose |
+| `TransactionRequiredException` | Operation requires an active transaction but none exists | Fix transaction boundary |
 
-Chi tiết rollback state phụ thuộc exception cụ thể, transaction manager và provider. Không nên bắt mọi `PersistenceException` rồi trả danh sách rỗng:
+Exact rollback state details depend on the specific exception, transaction manager, and provider. Never catch every `PersistenceException` and return an empty list:
 
 ```java
 try {
     return query.getResultList();
 } catch (PersistenceException ex) {
-    return List.of(); // Nguy hiểm: che giấu DB failure thành "không có dữ liệu".
+    return List.of(); // Dangerous: masks a DB failure as "no data".
 }
 ```
 
-Một truy vấn thất bại vì connection lỗi **khác hoàn toàn** với truy vấn thành công và trả 0 kết quả. API nên giữ được khác biệt đó để ứng dụng không ra quyết định sai.
+A query failing due to a connection error is **completely different** from a query succeeding with 0 results. Your API must preserve that distinction so the application does not make wrong decisions.
 
-## 18. Service trả kết quả như thế nào?
+## 18. How Should a Service Return Results?
 
-Một repository có thể cung cấp ba nhóm method:
+A repository can provide three groups of methods:
 
 ```java
 public interface ProductReader {
@@ -1216,13 +1216,13 @@ public interface ProductReader {
 }
 ```
 
-Các method biểu diễn:
+These methods express:
 
 - `findActive`: 0..N results.
-- `findBySku`: 0..1 result; thiếu là trạng thái bình thường.
-- `requireBySku`: phải có đúng một result; thiếu thì lỗi, duplicate thì lỗi dữ liệu.
+- `findBySku`: 0..1 result; absence is a normal state.
+- `requireBySku`: must have exactly one result; absence is an error, duplicates indicate a data error.
 
-### 18.1. Một implementation có thể dùng lại query semantics
+### 18.1. An Implementation Reusing Query Semantics
 
 ```java
 public class JpaProductReader {
@@ -1258,17 +1258,17 @@ public class JpaProductReader {
 }
 ```
 
-Đây là ví dụ về **hợp đồng dữ liệu**, không bao gồm quản lý transaction hoặc lifecycle của `EntityManager`. Trong ứng dụng Jakarta EE/Spring, service/container thường sở hữu transaction. Nếu repository giữ `EntityManager`, phải đảm bảo phạm vi của instance phù hợp và không dùng application-managed EntityManager như singleton đa luồng.
+This example illustrates **data contracts**, excluding transaction management or `EntityManager` lifecycle. In Jakarta EE/Spring applications, the service or container typically owns transactions. If a repository holds an `EntityManager`, ensure its instance scope is appropriate and never share an application-managed `EntityManager` as a multi-threaded singleton.
 
-### 18.2. Có nên trả managed entity ra REST API?
+### 18.2. Should Managed Entities Be Returned Directly from a REST API?
 
-Đối với API đọc, trả một entity managed trực tiếp có thể khiến serializer truy cập các association lazy, gây N+1 query, vòng tham chiếu hoặc lỗi khi context đã đóng. DTO projection phù hợp hơn cho danh sách, còn endpoint chi tiết nên định nghĩa rõ dữ liệu nào cần trả.
+For read APIs, returning a managed entity directly can cause serializers to traverse lazy associations, triggering N+1 queries, circular references, or errors after the context closes. DTO projections are better suited for lists, while detail endpoints should define explicitly which data to return.
 
-Với command cập nhật, service có thể tải managed entity bằng `find`/JPQL, kiểm tra permission/tenant và sửa state trong transaction. Không đưa mọi entity trong object graph ra ngoài phạm vi transaction rồi giả định chúng mãi được quản lý.
+For update commands, a service can load a managed entity using `find`/JPQL, verify permissions/tenant ownership, and mutate state inside a transaction. Never expose an entire entity graph beyond the transaction boundary while assuming it remains managed.
 
-## 19. Trường hợp multi-tenant: một kết quả trong phạm vi nào?
+## 19. Multi-Tenant Cases: One Result Within What Scope?
 
-Trong ứng dụng nhiều tenant, có thể có nhiều product cùng `sku` nhưng thuộc tenant khác nhau:
+In a multi-tenant application, multiple products can have the same `sku` across different tenants:
 
 ```text
 tenant_id | sku    | product_id
@@ -1277,15 +1277,15 @@ T1        | KB-100 | 10
 T2        | KB-100 | 20
 ```
 
-Truy vấn:
+The query:
 
 ```java
 select p from Product p where p.sku = :sku
 ```
 
-có thể trả **hai kết quả hợp lệ**, dù mỗi tenant chỉ có một SKU đó.
+can return **two valid results**, even though each tenant has only one product with that SKU.
 
-Nếu entity có thuộc tính `tenantId`, cần:
+If the entity has a `tenantId` attribute, you need:
 
 ```java
 Product product = em.createQuery(
@@ -1298,19 +1298,19 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-Trong schema, có thể cần:
+In the schema, you may need:
 
 ```sql
 UNIQUE (tenant_id, sku)
 ```
 
-thay cho unique toàn cục trên SKU. Đó là lý do `NonUniqueResultException` không tự chứng minh “dữ liệu hỏng”: đôi khi **query đang thiếu phạm vi nghiệp vụ**.
+instead of a global unique constraint on SKU. That is why `NonUniqueResultException` does not automatically prove "corrupt data": sometimes **the query is missing business scope**.
 
-Ngoài ra, không chỉ tin vào tenant ID nhận trực tiếp từ client; phải lấy/kiểm tra nó theo authentication/authorization context. Cardinality và data isolation đều cần được thiết kế ở tầng domain/security.
+Furthermore, do not blindly trust a tenant ID supplied directly by the client; obtain or verify it from the authentication/authorization context. Both cardinality and data isolation must be designed at the domain and security layers.
 
-## 20. Soft delete: query thiếu điều kiện có thể thấy nhiều kết quả
+## 20. Soft Delete: Queries Missing Conditions Can See Multiple Results
 
-Một hệ thống có chính sách soft delete:
+Consider a system with a soft-delete policy:
 
 ```text
 products:
@@ -1318,30 +1318,30 @@ id=10, sku=KB-100, deleted_at=2026-01-01
 id=25, sku=KB-100, deleted_at=NULL
 ```
 
-Nếu business chỉ cho phép một product **đang hoạt động** cho mỗi SKU, query:
+If business rules allow only one **active** product per SKU, the query:
 
 ```java
 select p from Product p where p.sku = :sku
 ```
 
-có thể có hai kết quả dù trong UI chỉ một product được xem là hiện hành.
+can yield two results even though the UI considers only one product current.
 
-Query có thể cần:
+The query may need:
 
 ```java
 select p from Product p
 where p.sku = :sku and p.deletedAt is null
 ```
 
-Đoạn trên giả định entity có thuộc tính `deletedAt`. Nếu dùng provider-level filter hoặc `@SQLRestriction` kiểu Hibernate, query semantics còn phụ thuộc cấu hình filter.
+This snippet assumes the entity has a `deletedAt` attribute. If you use provider-level filters or Hibernate-style `@SQLRestriction`, query semantics also depend on filter configuration.
 
-Tại database, uniqueness cho “chỉ một row chưa soft-delete cùng SKU” có thể dùng unique partial index hoặc một cấu trúc tương đương tùy RDBMS. Không mặc định rằng unique constraint trên `(sku, deleted_at)` có cùng semantics khi `deleted_at` là NULL trong mọi database.
+At the database level, uniqueness for "only one non-soft-deleted row per SKU" can use a unique partial index or an equivalent construct depending on the RDBMS. Do not assume a unique constraint on `(sku, deleted_at)` has the same semantics when `deleted_at` is `NULL` across all databases.
 
-**Bài học:** “đúng một kết quả” là quy tắc **trong phạm vi điều kiện truy vấn**. Phải làm rõ active/deleted/tenant/version và các biến thể dữ liệu.
+**Lesson:** "exactly one result" is a rule **within the query's filter scope**. Make active/deleted/tenant/version conditions and data variants explicit.
 
-## 21. Spring Data JPA: `List`, `Optional` và lỗi không duy nhất
+## 21. Spring Data JPA: `List`, `Optional`, and Non-Unique Errors
 
-Nếu ứng dụng dùng Spring Data JPA, repository có thể khai báo:
+When using Spring Data JPA, a repository may declare:
 
 ```java
 public interface ProductRepository
@@ -1357,97 +1357,97 @@ public interface ProductRepository
 }
 ```
 
-Các kiểu trả về truyền tải tương tự:
+The return types convey similar meanings:
 
 - `List<Product>`: 0..N.
-- `Optional<Product>`: 0..1, không có thì `Optional.empty()`.
-- `boolean`: kiểm tra tồn tại.
-- `long`: số lượng.
+- `Optional<Product>`: 0..1, returning `Optional.empty()` when absent.
+- `boolean`: existence check.
+- `long`: count.
 
-Nếu method trả một entity/Optional nhưng query có nhiều kết quả, Spring Data/JPA có thể ném hoặc chuyển đổi thành exception liên quan **incorrect result size**, không phải tự lấy một row ngẫu nhiên. Tên exception cụ thể có thể chịu ảnh hưởng cơ chế exception translation của Spring.
+If a method returns a single entity or `Optional` while the query yields multiple results, Spring Data/JPA may throw or translate an exception related to **incorrect result size**, rather than silently picking an arbitrary row. The exact exception type may depend on Spring's exception translation mechanism.
 
-Để tìm “bản ghi đầu tiên theo tiêu chí”:
+To fetch "the first record by criterion":
 
 ```java
 Optional<Product> findFirstByActiveTrueOrderByIdDesc();
 ```
 
-Đây là **limiting query** có thứ tự, không phải phát biểu rằng toàn hệ thống chỉ có một active product.
+This is an ordered **limiting query**, not a claim that only one active product exists in the entire system.
 
-### 21.1. `Page` và `Slice`
+### 21.1. `Page` and `Slice`
 
-Một repository có thể dùng:
+A repository may use:
 
 ```java
 Page<Product> findByActiveTrue(Pageable pageable);
 ```
 
-hoặc:
+or:
 
 ```java
 Slice<Product> findByActiveTrue(Pageable pageable);
 ```
 
-`Page` cung cấp thông tin tổng số phần tử/trang và có thể cần một count query. `Slice` tập trung vào kết quả trang hiện tại và việc còn trang tiếp theo hay không, thường giúp tránh phép tính tổng khi UI chỉ dùng “Load more”.
+`Page` provides total element/page counts and may require a count query. `Slice` focuses on the current page's results and whether a next page exists, often avoiding a total-count query when the UI only uses "Load more."
 
-Đó là API riêng Spring Data, không phải tên phương thức `EntityManager`. Khi học JPQL cơ bản, cần hiểu nền tảng `getResultList` và giới hạn query trước rồi mới áp dụng repository abstractions.
+These are Spring Data-specific APIs, not `EntityManager` method names. When learning JPQL basics, understand `getResultList` and query limits first before applying repository abstractions.
 
-## 22. Concurrency: truy vấn một kết quả không khóa được cả miền dữ liệu
+## 22. Concurrency: A Single-Result Query Does Not Lock the Entire Domain
 
-Giả sử hai transaction cùng tạo một SKU chưa tồn tại:
+Suppose two transactions simultaneously create a SKU that does not exist yet:
 
 ```text
-T1: findBySku("KB-100") -> không có
-T2: findBySku("KB-100") -> không có
+T1: findBySku("KB-100") -> none
+T2: findBySku("KB-100") -> none
 T1: INSERT Product(sku="KB-100")
 T2: INSERT Product(sku="KB-100")
 ```
 
-Nếu database không có unique constraint, cả hai có thể thành công. Việc T1 và T2 đã dùng `getSingleResult()` hoặc `getResultList()` không tạo ra exclusivity cho SKU.
+If the database has no unique constraint, both can succeed. Calling `getSingleResult()` or `getResultList()` in T1 and T2 does not create exclusivity for the SKU.
 
-Để bảo vệ dữ liệu:
+To protect data:
 
-1. Khai báo `UNIQUE(sku)` hoặc `UNIQUE(tenant_id, sku)` đúng phạm vi.
-2. Thực hiện INSERT trong transaction.
-3. Xử lý unique constraint violation hợp lệ khi có race.
-4. Tùy nghiệp vụ, có thể dùng chiến lược retry/upsert/locking phù hợp với DB.
+1. Declare `UNIQUE(sku)` or `UNIQUE(tenant_id, sku)` at the appropriate scope.
+2. Perform the `INSERT` inside a transaction.
+3. Handle unique constraint violations properly when a race occurs.
+4. Depending on the business case, use appropriate retry, upsert, or locking strategies supported by the DB.
 
-Một “check then insert” chỉ dựa trên SELECT không có bảo đảm atomicity chống duplicate.
+A "check then insert" relying solely on `SELECT` has no atomicity guarantee against duplicates.
 
-### 22.1. Query thay đổi giữa hai lần gọi
+### 22.1. Query Results Changing Between Two Calls
 
 ```java
 Optional<Product> before = findBySku(sku);
-// Một transaction khác INSERT/DELETE/UPDATE.
+// Another transaction executes INSERT/DELETE/UPDATE.
 Optional<Product> after = findBySku(sku);
 ```
 
-Hai lần query có thể có kết quả khác nhau tùy isolation, transaction snapshot, caches và trạng thái dữ liệu. Trong một persistence context, `find` còn có thể trả managed entity đã có từ identity map thay vì đọc lại row mới nhất.
+Two queries can produce different results depending on isolation level, transaction snapshots, caches, and data state. Within one persistence context, `find` may also return an already-managed entity from the identity map instead of re-reading the latest row.
 
-Không dùng phép kiểm tra một kết quả làm thay thế optimistic locking `@Version` hoặc database constraints.
+Never use a single-result check as a substitute for `@Version` optimistic locking or database constraints.
 
-## 23. Read-only query và transaction
+## 23. Read-Only Queries and Transactions
 
-JPQL `SELECT` thường được phép chạy ngoài transaction ghi trong nhiều cấu hình JPA, nhưng **trạng thái managed/detached của entity kết quả** phụ thuộc persistence context scope.
+JPQL `SELECT` statements are often permitted outside write transactions in many JPA configurations, but **whether returned entities are managed or detached** depends on the persistence context scope.
 
-- Với resource-local application-managed `EntityManager` đang mở, entity lấy qua `getResultList/getSingleResult` có thể tiếp tục managed trong context đó.
-- Với container-managed transaction-scoped EntityManager không có JTA transaction, provider có thể dùng context tạm thời và entity kết quả bị detached sau lời gọi.
-- Với extended persistence context, managed state có thể tồn tại qua nhiều interaction.
+- With an open resource-local application-managed `EntityManager`, entities retrieved via `getResultList`/`getSingleResult` can remain managed in that context.
+- With a container-managed transaction-scoped `EntityManager` without a JTA transaction, the provider may use a temporary context and returned entities become detached after the call.
+- With an extended persistence context, managed state can span multiple interactions.
 
-**Không đồng nhất “query đã trả một entity” với “entity đang trong transaction và chắc chắn cập nhật được”.**
+**Do not equate "the query returned an entity" with "the entity is inside a transaction and guaranteed to be updatable."**
 
-Ví dụ:
+Example:
 
 ```java
 Product product = query.getSingleResult();
 boolean managed = em.contains(product);
 ```
 
-`em.contains(product)` kiểm tra instance thuộc context hiện tại, không kiểm tra transaction có active hay không. Khi muốn cập nhật, service nên có transaction ghi rõ ràng và managed state phù hợp.
+`em.contains(product)` checks whether the instance belongs to the current context, not whether a transaction is active. When updates are needed, the service should establish an explicit write transaction and appropriate managed state.
 
-### 23.1. Flush trước query
+### 23.1. Flushing Before a Query
 
-Với `FlushModeType.AUTO` trong transaction, provider đảm bảo query semantics phù hợp với pending changes có thể ảnh hưởng kết quả. Nó có thể flush trước SELECT hoặc dùng cơ chế khác tương ứng.
+With `FlushModeType.AUTO` inside a transaction, the provider ensures query semantics reflect pending changes that could affect the result. It may flush before `SELECT` or use another equivalent mechanism.
 
 ```java
 em.getTransaction().begin();
@@ -1462,25 +1462,25 @@ List<Product> cheap = em.createQuery(
     .getResultList();
 ```
 
-Trong `AUTO`, provider cần xử lý để query phù hợp với các thay đổi có ảnh hưởng trong transaction. Với `FlushModeType.COMMIT`, ảnh hưởng của pending changes lên query trước commit không được xác định theo JPA.
+In `AUTO` mode, the provider handles pending changes in the transaction that affect the query. With `FlushModeType.COMMIT`, the effect of pending changes on a query before commit is undefined under JPA.
 
-### 23.2. Đếm row trong query không phải lúc nào cũng thấy bản ghi mới nhất toàn hệ thống
+### 23.2. Row Counts in a Query May Not Reflect the Latest Global State
 
-`COUNT` và `EXISTS` tuân theo transaction isolation, snapshot, locking và visibility của database. Một query trong transaction dùng snapshot cũ có thể không thấy các row vừa commit ở transaction khác, dù query dùng `getSingleResult()` thành công. Đúng một kết quả aggregate không đồng nghĩa dữ liệu toàn cục tức thời.
+`COUNT` and `EXISTS` obey database transaction isolation, snapshots, locking, and visibility rules. A query inside a transaction using an older snapshot may not see rows just committed by another transaction, even if `getSingleResult()` succeeds. Getting one aggregate result does not mean you are seeing an instantaneous global state.
 
-## 24. Xử lý exception tại API boundary
+## 24. Exception Handling at the API Boundary
 
-Một endpoint REST có thể muốn trả:
+A REST endpoint might want to return:
 
-| Tình huống | Hành vi nghiệp vụ/API |
+| Situation | Business / API Behavior |
 |---|---|
-| Không tìm thấy product theo ID | Trả HTTP 404 |
-| SKU không tồn tại khi người dùng đang tìm kiếm | Trả kết quả tìm kiếm rỗng hoặc `Optional.empty()` |
-| Có hai product cùng SKU dù schema yêu cầu unique | Lỗi dữ liệu phía server, cần cảnh báo vận hành |
-| SQL connection lỗi | HTTP 5xx hoặc lỗi hạ tầng có giám sát |
-| User không có quyền truy cập product | Trả 403/404 theo chính sách bảo mật, không tiết lộ dữ liệu ngoài phạm vi |
+| Product not found by ID | Return HTTP 404 |
+| SKU does not exist during user search | Return empty search results or `Optional.empty()` |
+| Two products share a SKU despite schema requiring uniqueness | Server-side data error; trigger operational alert |
+| SQL connection failure | HTTP 5xx or monitored infrastructure error |
+| User lacks permission to access product | Return 403/404 per security policy without leaking out-of-scope data |
 
-Ví dụ service:
+Service example:
 
 ```java
 public ProductDetails getDetails(Long id) {
@@ -1499,7 +1499,7 @@ public ProductDetails getDetails(Long id) {
 }
 ```
 
-`ProductDetails` là DTO ứng dụng, có thể là:
+`ProductDetails` is an application DTO, which could be:
 
 ```java
 public record ProductDetails(
@@ -1510,13 +1510,13 @@ public record ProductDetails(
 ) {}
 ```
 
-Ví dụ không bao gồm controller/JAX-RS/Spring MVC exception mapper; việc chuyển ngoại lệ nghiệp vụ thành mã HTTP nên được thực hiện ở API boundary có chủ đích.
+This example omits the controller or JAX-RS/Spring MVC exception mapper; translating business exceptions into HTTP status codes should be done intentionally at the API boundary.
 
-Đừng biến `NonUniqueResultException` thành 404. Việc có quá nhiều kết quả khác hẳn việc không có kết quả, và thường cần log/điều tra ràng buộc hoặc điều kiện query.
+Do not turn `NonUniqueResultException` into a 404. Having too many results is completely different from having none, and usually requires logging and investigating constraints or query predicates.
 
-## 25. Một số truy vấn JPQL thực hành
+## 25. Practical JPQL Query Examples
 
-### 25.1. Danh sách sản phẩm active theo giá tăng dần
+### 25.1. Active Products Ordered by Ascending Price
 
 ```java
 List<Product> products = em.createQuery(
@@ -1527,9 +1527,9 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-**Cardinality:** 0..N. Dùng `getResultList()`.
+**Cardinality:** 0..N. Use `getResultList()`.
 
-### 25.2. Một sản phẩm theo SKU duy nhất
+### 25.2. One Product by Unique SKU
 
 ```java
 Product product = em.createQuery(
@@ -1540,9 +1540,9 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-**Cardinality:** chính xác 1 theo giả định có unique constraint. Cần xử lý `NoResultException`/`NonUniqueResultException` theo hợp đồng service.
+**Cardinality:** exactly 1 assuming a unique constraint. Handle `NoResultException`/`NonUniqueResultException` per the service contract.
 
-### 25.3. Sản phẩm đầu tiên có giá thấp nhất
+### 25.3. First Product with the Lowest Price
 
 ```java
 List<Product> cheapest = em.createQuery(
@@ -1554,9 +1554,9 @@ List<Product> cheapest = em.createQuery(
     .getResultList();
 ```
 
-**Cardinality:** 0..1 trong response, nhưng database có thể có nhiều product active. `ORDER BY` xác định chọn sản phẩm nào.
+**Cardinality:** 0..1 in the response, although the database may have many active products. `ORDER BY` deterministically selects which product is picked.
 
-### 25.4. Đếm sản phẩm trong category
+### 25.4. Counting Products in a Category
 
 ```java
 long count = em.createQuery(
@@ -1567,9 +1567,9 @@ long count = em.createQuery(
     .getSingleResult();
 ```
 
-**Cardinality:** một scalar `Long`; số 0 hợp lệ.
+**Cardinality:** one `Long` scalar; `0` is valid.
 
-### 25.5. Sản phẩm có mức giá tối đa trong category
+### 25.5. Maximum Price of Products in a Category
 
 ```java
 BigDecimal maxPrice = em.createQuery(
@@ -1580,9 +1580,9 @@ BigDecimal maxPrice = em.createQuery(
     .getSingleResult();
 ```
 
-**Cardinality:** một aggregate scalar có thể null nếu tập rỗng.
+**Cardinality:** one aggregate scalar, which may be null if the set is empty.
 
-### 25.6. Category có ít nhất 5 sản phẩm
+### 25.6. Categories with at Least 5 Products
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -1595,9 +1595,9 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ```
 
-**Cardinality:** 0..N nhóm. Không dùng `getSingleResult()` trừ khi một điều kiện khác bảo đảm chỉ một nhóm.
+**Cardinality:** 0..N groups. Do not use `getSingleResult()` unless another predicate guarantees a single group.
 
-### 25.7. Tìm product theo một phần tên
+### 25.7. Searching Products by Partial Name
 
 ```java
 List<Product> matches = em.createQuery(
@@ -1610,9 +1610,9 @@ List<Product> matches = em.createQuery(
     .getResultList();
 ```
 
-**Cardinality:** nhiều kết quả hợp lệ; dùng list + giới hạn hợp lý.
+**Cardinality:** multiple valid results; use a list plus an appropriate limit.
 
-### 25.8. Một bản ghi được chọn bằng subquery
+### 25.8. Selecting a Record Using a Subquery
 
 ```java
 List<Product> expensive = em.createQuery(
@@ -1625,32 +1625,32 @@ List<Product> expensive = em.createQuery(
     .getResultList();
 ```
 
-**Quan trọng:** nếu nhiều product cùng đạt giá tối đa, query trả **nhiều product**. Subquery `MAX` chỉ chọn **một giá trị giá**, không bảo đảm chỉ một entity có giá đó. `getSingleResult()` có thể ném `NonUniqueResultException` trong trường hợp đồng giá.
+**Important:** if multiple products share the maximum price, the query returns **multiple products**. The `MAX` subquery only selects **one price value**; it does not guarantee only one entity has that price. Calling `getSingleResult()` can throw `NonUniqueResultException` when there is a tie.
 
-Nếu nghiệp vụ cần một sản phẩm đắt nhất theo quy tắc tie-breaker, dùng `ORDER BY p.unitPrice DESC, p.id ASC` + `setMaxResults(1)`.
+If the business wants a single most expensive product with a tie-breaker rule, use `ORDER BY p.unitPrice DESC, p.id ASC` + `setMaxResults(1)`.
 
-## 26. Các lỗi rất dễ gặp
+## 26. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| `NoResultException` khi tìm SKU | Query không trả entity nào | Quyết định Optional hay lỗi not found |
-| `NonUniqueResultException` khi tìm theo tên | Tên không phải unique key | Trả list hoặc định nghĩa thứ tự/chọn một |
-| `getResultList()` trả list rỗng | Không có row khớp hoặc JOIN/WHERE loại dữ liệu | Kiểm tra điều kiện và UI trạng thái rỗng |
-| Code `if (entity == null)` không chạy | `getSingleResult()` đã ném `NoResultException` | Bắt riêng exception hoặc dùng API nullable/list |
-| `COUNT` trả 0 nhưng code kỳ vọng NoResult | Nhầm aggregate với query entity | `COUNT` trả một số `Long` |
-| `MAX` trả null nhưng code báo lỗi | Không có giá trị để tính max | Xử lý nullable aggregate |
-| Query grouped ném `NonUniqueResultException` | Có nhiều group | Dùng `getResultList()` |
-| Dùng `setMaxResults(1)` và bỏ qua trùng SKU | Giới hạn response che giấu duplicates | Unique constraint; hoặc lấy tối đa 2 để phát hiện |
-| Trang danh sách có thứ tự thay đổi | Thiếu `ORDER BY` ổn định | Sort có tie-breaker |
-| List quá lớn làm tốn heap | Không phân trang hoặc chọn cả entity khi chỉ cần DTO | Paging/DTO projection |
-| JPQL “không tìm thấy” dù SQL trực tiếp có row | Dùng tên entity/attribute sai, JOIN, soft delete, tenant filter | Đọc mapping và query predicates |
-| Không thấy result của entity vừa sửa | Flush mode/transaction/context semantics | Hiểu AUTO/COMMIT và context |
-| Query dùng `p.id = :id` nhưng trả khác `find` | Query có filter/join hoặc context/cache khác | So sánh chính xác tiêu chí và scope |
-| App coi lỗi database là list rỗng | Bắt quá rộng `PersistenceException` | Phân biệt query success rỗng và lỗi hạ tầng |
-| Duplicate giữa hai request tạo product | Chỉ check bằng SELECT, thiếu constraint | Ràng buộc unique DB và xử lý race |
-| Constructor projection lỗi runtime | Sai tên DTO/constructor/kiểu argument | Khớp `select new ...` với DTO |
+| `NoResultException` when looking up SKU | Query returned no entities | Decide between Optional or a not-found error |
+| `NonUniqueResultException` when looking up by name | Name is not a unique key | Return a list or define an order and pick one |
+| `getResultList()` returns an empty list | No matching rows or `JOIN`/`WHERE` filters data out | Inspect predicates and handle empty UI state |
+| `if (entity == null)` branch never executes | `getSingleResult()` already threw `NoResultException` | Catch the specific exception or use nullable/list API |
+| `COUNT` returns 0 but code expects `NoResult` | Confusing aggregates with entity queries | `COUNT` returns a `Long` number |
+| `MAX` returns null and code breaks | No values exist to compute max | Handle nullable aggregates |
+| Grouped query throws `NonUniqueResultException` | Multiple groups exist | Use `getResultList()` |
+| Using `setMaxResults(1)` and ignoring duplicate SKUs | Response limit hides duplicates | Add unique constraint, or fetch up to 2 to detect duplicates |
+| List page order shifts inconsistently | Missing stable `ORDER BY` | Sort with a tie-breaker |
+| Huge list exhausts heap memory | No pagination or selecting full entities instead of DTOs | Add paging / DTO projections |
+| JPQL "finds nothing" even though raw SQL has rows | Wrong entity/attribute name, `JOIN`, soft delete, tenant filter | Review mappings and query predicates |
+| Just-modified entity not reflected in results | Flush mode / transaction / context semantics | Understand `AUTO`/`COMMIT` and context scope |
+| Query with `p.id = :id` behaves differently from `find` | Query has extra filters/joins or different context/cache behavior | Compare exact criteria and scope |
+| App treats database errors as an empty list | Catching `PersistenceException` too broadly | Distinguish empty query success from infrastructure failure |
+| Duplicates created between two product-creation requests | Check-via-SELECT only, missing constraint | Add DB unique constraint and handle race conditions |
+| Constructor projection fails at runtime | Wrong DTO class name, constructor, or argument types | Align `select new ...` with DTO constructor |
 
-### 26.1. Sai: danh sách mà dùng `getSingleResult()`
+### 26.1. Wrong: Calling `getSingleResult()` for a List Query
 
 ```java
 Product product = em.createQuery(
@@ -1659,9 +1659,9 @@ Product product = em.createQuery(
 ).getSingleResult();
 ```
 
-Nếu có nhiều active products, exception là điều bình thường. Sửa thành `getResultList()`.
+If multiple active products exist, an exception is expected. Change this to `getResultList()`.
 
-### 26.2. Sai: dữ liệu không tìm thấy được biểu diễn bằng exception chung
+### 26.2. Wrong: Treating Any Generic Exception as "Not Found"
 
 ```java
 try {
@@ -1671,17 +1671,17 @@ try {
 }
 ```
 
-Cách này che giấu `NonUniqueResultException`, query timeout, database outage và nhiều lỗi khác. Chỉ xử lý những exception **được mong đợi bởi nghiệp vụ**, ví dụ `NoResultException` khi thực sự cho phép không tìm thấy.
+This hides `NonUniqueResultException`, query timeouts, database outages, and many other failures. Only handle exceptions **expected by the business logic**, such as `NoResultException` when "not found" is genuinely permitted.
 
-### 26.3. Sai: lấy `getResultList().get(0)` mà không kiểm tra
+### 26.3. Wrong: Calling `getResultList().get(0)` Without Checking
 
 ```java
 Product product = query.getResultList().get(0);
 ```
 
-Khi list rỗng, Java ném `IndexOutOfBoundsException`. Nếu cần Optional, kiểm tra `isEmpty()` trước; nếu cần đúng một, dùng API và logic kiểm soát cardinality rõ ràng.
+When the list is empty, Java throws `IndexOutOfBoundsException`. If you need an `Optional`, check `isEmpty()` first; if you need exactly one, use clear cardinality-checking APIs and logic.
 
-### 26.4. Sai: `setMaxResults(1)` nhưng gọi “unique”
+### 26.4. Wrong: Using `setMaxResults(1)` and Calling It "Unique"
 
 ```java
 List<Product> result = em.createQuery(
@@ -1692,9 +1692,9 @@ List<Product> result = em.createQuery(
     .getResultList();
 ```
 
-Đây chỉ là “lấy nhiều nhất một”. Nếu domain đòi SKU unique, cần unique constraint hoặc ít nhất phát hiện nhiều kết quả trong repository.
+This only means "fetch at most one." If the domain requires a unique SKU, add a unique constraint or at least detect multiple results in the repository.
 
-### 26.5. Sai: dùng `getSingleResult()` cho tất cả aggregate
+### 26.5. Wrong: Using `getSingleResult()` for All Aggregate Queries
 
 ```java
 Object[] group = em.createQuery(
@@ -1704,13 +1704,13 @@ Object[] group = em.createQuery(
 ).getSingleResult();
 ```
 
-Aggregation có `GROUP BY` có thể trả nhiều nhóm. Hãy chọn `getResultList()` hoặc bổ sung điều kiện giới hạn nhóm nếu nghiệp vụ thật sự yêu cầu.
+Aggregations with `GROUP BY` can return multiple groups. Choose `getResultList()` or add a filter restricting to one group if the business genuinely requires it.
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercises
 
-### Bài tập 1 — Danh sách rỗng
+### Exercise 1 — Empty List
 
-Viết JPQL lấy các product active có giá tối đa 100:
+Write a JPQL query to retrieve active products priced at most 100:
 
 ```java
 select p from Product p
@@ -1718,20 +1718,20 @@ where p.active = true and p.unitPrice <= :maxPrice
 order by p.unitPrice, p.id
 ```
 
-**Yêu cầu:** dùng `getResultList()`, xử lý khi rỗng, trả DTO phù hợp cho UI và không ném `NoResultException` chỉ vì không có hàng khớp.
+**Requirements:** use `getResultList()`, handle empty results cleanly, return a suitable DTO for the UI, and do not throw `NoResultException` merely because no rows matched.
 
-### Bài tập 2 — Tìm SKU theo hợp đồng 0..1
+### Exercise 2 — Looking Up SKU with a 0..1 Contract
 
-Xây `Optional<Product> findBySku(String sku)` bằng hai cách:
+Implement `Optional<Product> findBySku(String sku)` in two ways:
 
-1. `getSingleResult()`, bắt riêng `NoResultException`.
+1. `getSingleResult()`, catching `NoResultException` specifically.
 2. `getResultList()` + `setMaxResults(2)`.
 
-**Yêu cầu:** không âm thầm bỏ qua duplicate; so sánh các kết quả 0, 1 và 2 sản phẩm.
+**Requirements:** do not silently ignore duplicates; compare the outcomes for 0, 1, and 2 products.
 
-### Bài tập 3 — Lỗi do `getSingleResult()`
+### Exercise 3 — Failure Caused by `getSingleResult()`
 
-Cho dữ liệu:
+Given data:
 
 ```text
 id   name       sku
@@ -1740,30 +1740,30 @@ id   name       sku
 12   Keyboard   K-12
 ```
 
-Chạy:
+Execute:
 
 ```java
 select p from Product p where p.name = 'Mouse'
 ```
 
-**Câu hỏi:** khi gọi `getSingleResult()` xảy ra gì? Nếu người dùng cần **tất cả** sản phẩm tên Mouse, phương thức nào đúng? Nếu chỉ cần sản phẩm có ID nhỏ nhất, viết query và giới hạn như thế nào?
+**Questions:** what happens when calling `getSingleResult()`? If the user needs **all** products named Mouse, which method is correct? If only the product with the smallest ID is needed, how should the query and limit be written?
 
-**Gợi ý:** nhiều kết quả là hợp lệ theo tên, nên dùng `getResultList()`. Nếu muốn chọn một theo ID, dùng `order by p.id asc` và `setMaxResults(1)`.
+**Hint:** multiple results are valid by name, so use `getResultList()`. To pick one by ID, use `order by p.id asc` and `setMaxResults(1)`.
 
-### Bài tập 4 — `COUNT` và `MAX` trên bảng trống
+### Exercise 4 — `COUNT` and `MAX` on an Empty Table
 
-Viết hai query:
+Write two queries:
 
 ```java
 select count(p) from Product p
 select max(p.unitPrice) from Product p
 ```
 
-**Yêu cầu:** dự đoán kết quả khi bảng `products` không có row. Giải thích vì sao `COUNT` cho 0, còn `MAX` có thể null, thay vì hai query đều ném `NoResultException`.
+**Requirements:** predict the results when the `products` table has no rows. Explain why `COUNT` returns 0 and `MAX` can return null instead of both throwing `NoResultException`.
 
-### Bài tập 5 — Group by nhiều nhóm
+### Exercise 5 — `GROUP BY` with Multiple Groups
 
-Viết query đếm sản phẩm trong từng category:
+Write a query counting products in each category:
 
 ```java
 select p.category.id, count(p)
@@ -1771,133 +1771,133 @@ from Product p
 group by p.category.id
 ```
 
-**Yêu cầu:** dùng `getResultList()`, biểu diễn từng nhóm bằng DTO, và xử lý danh sách nhóm rỗng. Giải thích vì sao `getSingleResult()` không phù hợp nếu có nhiều category.
+**Requirements:** use `getResultList()`, represent each group with a DTO, and handle an empty list of groups. Explain why `getSingleResult()` is inappropriate if multiple categories exist.
 
-### Bài tập 6 — Multi-tenant SKU
+### Exercise 6 — Multi-Tenant SKU
 
-Một database cho phép cùng SKU ở hai tenant. Thêm `tenantId` vào entity và unique constraint `(tenant_id, sku)`.
+A database allows the same SKU across two tenants. Add `tenantId` to the entity and a unique constraint on `(tenant_id, sku)`.
 
-**Yêu cầu:** viết query trả tối đa một product **trong tenant hiện tại**; xử lý 0..1, giới hạn phạm vi authorization và chứng minh vì sao thiếu `tenantId` có thể ném `NonUniqueResultException` dù dữ liệu hợp lệ.
+**Requirements:** write a query returning at most one product **in the current tenant**; handle 0..1, restrict authorization scope, and demonstrate why omitting `tenantId` can throw `NonUniqueResultException` even with valid data.
 
-### Bài tập 7 — Trang danh sách
+### Exercise 7 — Paginated Listing
 
-Viết repository method nhận `page` và `pageSize`, lấy các product active theo `unitPrice ASC, id ASC`.
+Write a repository method taking `page` and `pageSize` to fetch active products ordered by `unitPrice ASC, id ASC`.
 
-**Yêu cầu:** kiểm tra tham số, dùng `setFirstResult`/`setMaxResults`, trả list rỗng khi trang vượt phạm vi và không tải toàn bộ products rồi `subList` trong Java.
+**Requirements:** validate parameters, use `setFirstResult`/`setMaxResults`, return an empty list when the page is out of range, and never load all products and call `subList` in Java.
 
-### Bài tập 8 — Tồn tại và uniqueness
+### Exercise 8 — Existence and Uniqueness
 
-Viết `existsBySku(sku)` lấy tối đa một ID. Sau đó giải thích vì sao method này trả `true` cả khi có hai product cùng SKU, và vì sao cần database unique constraint dù trước INSERT đã gọi `existsBySku`.
+Write `existsBySku(sku)` fetching at most one ID. Then explain why this method still returns `true` when two products share the same SKU, and why a database unique constraint is needed even when `existsBySku` is called before `INSERT`.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. `getResultList()` trả gì khi không có kết quả?**
+**1. What does `getResultList()` return when there are no results?**
 
-Một danh sách rỗng; không ném `NoResultException` chỉ vì không có row.
+An empty list; it does not throw `NoResultException` just because there are no rows.
 
-**2. `getSingleResult()` ném exception nào khi không có kết quả?**
+**2. Which exception does `getSingleResult()` throw when there are no results?**
 
 `NoResultException`.
 
-**3. `getSingleResult()` ném exception nào khi có nhiều kết quả?**
+**3. Which exception does `getSingleResult()` throw when there are multiple results?**
 
 `NonUniqueResultException`.
 
-**4. Có nên dùng `if (result == null)` sau `getSingleResult()` để xử lý không tìm thấy entity không?**
+**4. Should you use `if (result == null)` after `getSingleResult()` to handle a missing entity?**
 
-Không. Với entity query trả 0 kết quả, method đã ném `NoResultException`. Scalar aggregate null là tình huống khác.
+No. For an entity query returning 0 results, the method has already thrown `NoResultException`. A null scalar aggregate is a different situation.
 
-**5. Tại sao `COUNT` thường trả 0 thay vì `NoResultException`?**
+**5. Why does `COUNT` usually return 0 instead of throwing `NoResultException`?**
 
-Vì aggregate `COUNT` không có `GROUP BY` trả một kết quả đếm, kể cả khi tập dữ liệu rỗng.
+Because an aggregate `COUNT` without `GROUP BY` returns a single count result, even when the dataset is empty.
 
-**6. `MAX` trên tập rỗng có thể trả gì?**
+**6. What can `MAX` return on an empty set?**
 
-Một scalar `null`, không nhất thiết là “không có kết quả” theo semantics của `getSingleResult()`.
+A scalar `null`, which is not necessarily "no result" under `getSingleResult()` semantics.
 
-**7. Khi có `GROUP BY`, có thể dùng `getSingleResult()` không?**
+**7. When using `GROUP BY`, can you use `getSingleResult()`?**
 
-Chỉ nếu điều kiện truy vấn thật sự bảo đảm có đúng một nhóm. Thông thường số nhóm là 0..N, nên dùng `getResultList()`.
+Only if the query predicates genuinely guarantee exactly one group. Normally the number of groups is 0..N, so use `getResultList()`.
 
-**8. `setMaxResults(1)` có đảm bảo dữ liệu duy nhất không?**
+**8. Does `setMaxResults(1)` guarantee unique data?**
 
-Không. Nó chỉ giới hạn kết quả trả về và có thể che giấu các bản ghi trùng.
+No. It only caps the returned results and can hide duplicate records.
 
-**9. Tại sao `setMaxResults(2)` hữu ích khi tìm 0..1?**
+**9. Why is `setMaxResults(2)` useful when querying for 0..1?**
 
-Vì đủ để phân biệt 0, 1 và **ít nhất hai** kết quả mà không cần tải toàn bộ.
+Because it is enough to distinguish 0, 1, and **at least two** results without loading everything.
 
-**10. Có gì khác nhau giữa `findBySku` và `findNewestByCategory`?**
+**10. What is the difference between `findBySku` and `findNewestByCategory`?**
 
-`findBySku` có thể đòi uniqueness theo domain; `findNewestByCategory` chủ động chọn một theo thứ tự trong tập có thể nhiều phần tử.
+`findBySku` may enforce domain uniqueness; `findNewestByCategory` intentionally picks one ordered item from a potentially multi-element set.
 
-**11. `em.find(Product.class, id)` làm gì nếu không có ID?**
+**11. What does `em.find(Product.class, id)` do if the ID does not exist?**
 
-Trả `null`, không ném `NoResultException` trong trường hợp tìm không thấy thông thường.
+Returns `null`; it does not throw `NoResultException` in normal not-found lookups.
 
-**12. `TypedQuery<Product>` có lợi gì so với raw `Query`?**
+**12. What advantage does `TypedQuery<Product>` have over raw `Query`?**
 
-Giúp thể hiện và kiểm tra kiểu kết quả tại compile time, giảm ép kiểu không cần thiết.
+It expresses and checks the result type at compile time, reducing unnecessary casts.
 
-**13. Kết quả `getResultList()` có thứ tự mặc định không?**
+**13. Do `getResultList()` results have a default order?**
 
-Không có bảo đảm thứ tự ổn định nếu không khai báo `ORDER BY`.
+There is no guarantee of stable ordering unless `ORDER BY` is declared.
 
-**14. `DISTINCT` có thay thế unique constraint trên SKU không?**
+**14. Does `DISTINCT` replace a unique constraint on SKU?**
 
-Không. Hai entity có ID khác nhau nhưng cùng SKU vẫn là hai entity khác nhau.
+No. Two entities with different IDs and the same SKU remain two distinct entities.
 
-**15. Tại sao dùng `getSingleResult()` trên một query join collection có thể nguy hiểm?**
+**15. Why can using `getSingleResult()` on a collection join query be dangerous?**
 
-Vì query có thể trả nhiều kết quả thực sự; cần hiểu select expression, multiplicity của join và `DISTINCT`.
+Because the query may actually return multiple results; you must understand the select expression, join multiplicity, and `DISTINCT`.
 
-**16. `NoResultException` có tự đánh dấu transaction JPA rollback-only không?**
+**16. Does `NoResultException` automatically mark a JPA transaction rollback-only?**
 
-Không theo semantics của exception này; tuy nhiên framework transaction có thể rollback nếu exception được ném tiếp ra ngoài theo policy.
+No, according to the semantics of this exception; however, a transaction framework may roll back if an exception propagates outward under its policy.
 
-**17. `getSingleResultOrNull()` có sẵn trong mọi JPA phiên bản không?**
+**17. Is `getSingleResultOrNull()` available in every JPA version?**
 
-Không. Nó thuộc Jakarta Persistence mới hơn; kiểm tra dependency/version trước khi sử dụng.
+No. It belongs to newer Jakarta Persistence; verify your dependency and version before using it.
 
-**18. Vì sao không bắt mọi `PersistenceException` rồi trả list rỗng?**
+**18. Why shouldn't you catch every `PersistenceException` and return an empty list?**
 
-Vì lỗi kết nối, timeout hoặc SQL hỏng không phải là một truy vấn hợp lệ trả không có dữ liệu.
+Because connection errors, timeouts, or broken SQL are not valid queries returning no data.
 
-**19. Nếu nhiều user cùng tạo SKU, một câu SELECT kiểm tra tồn tại có đủ ngăn duplicate không?**
+**19. If multiple users create a SKU concurrently, is an existence `SELECT` enough to prevent duplicates?**
 
-Không. Cần unique constraint database và xử lý tình huống ghi đồng thời.
+No. You need a database unique constraint and concurrent-write handling.
 
-**20. Nếu chỉ cần biết có dữ liệu không, tại sao query tối đa một ID thường phù hợp hơn tải entity?**
+**20. When you only need to know whether data exists, why is querying at most one ID usually better than loading the entity?**
 
-Vì nó giảm dữ liệu trả về, không cần dựng managed entity và không cần đếm toàn bộ tập dữ liệu.
+Because it reduces returned data, avoids instantiating managed entities, and avoids counting the entire dataset.
 
-## 29. Checklist ra quyết định trước khi chọn API
+## 29. Pre-API Decision Checklist
 
-Trước khi viết `getResultList()` hoặc `getSingleResult()`, hãy xác định:
+Before writing `getResultList()` or `getSingleResult()`, determine:
 
-1. **Domain cho phép bao nhiêu kết quả?** 0..N, 0..1 hay chính xác 1?
-2. **Nếu không có kết quả là bình thường hay lỗi?** List/Optional hay exception nghiệp vụ?
-3. **Nếu có nhiều kết quả là bình thường hay lỗi?** Trả list, chọn một theo thứ tự, hay báo vi phạm uniqueness?
-4. **Database có ràng buộc uniqueness đúng phạm vi không?** SKU toàn cục, SKU theo tenant hay SKU active?
-5. **Query chọn entity, scalar hay DTO?** Kiểu của `TypedQuery` phải khớp.
-6. **Query có `JOIN`, `DISTINCT`, `GROUP BY` hay aggregate không?** Chúng thay đổi cardinality.
-7. **Có `ORDER BY` xác định không?** Cần khi phân trang hoặc chọn “first”.
-8. **Cần giới hạn lượng dữ liệu không?** `setMaxResults`, paging hoặc projection.
-9. **Có phân biệt được lỗi thực thi với kết quả rỗng không?** Không bắt exception quá rộng.
-10. **Transaction/context và dữ liệu đồng thời được xử lý thế nào?** Query không thay thế constraints/locking.
+1. **How many results does the domain allow?** 0..N, 0..1, or exactly 1?
+2. **Is having no results normal or an error?** List/Optional or a business exception?
+3. **Are multiple results normal or an error?** Return a list, pick one in order, or report a uniqueness violation?
+4. **Does the database have a uniqueness constraint at the right scope?** Global SKU, per-tenant SKU, or active SKU?
+5. **Does the query select an entity, scalar, or DTO?** The `TypedQuery` type must match.
+6. **Does the query use `JOIN`, `DISTINCT`, `GROUP BY`, or aggregates?** These change cardinality.
+7. **Is there a deterministic `ORDER BY`?** Required when paginating or picking "first."
+8. **Should the data volume be bounded?** `setMaxResults`, paging, or projections.
+9. **Are execution failures distinguished from empty results?** Do not catch exceptions too broadly.
+10. **How are transactions, context, and concurrency handled?** Queries do not replace constraints or locking.
 
-Đây là các câu hỏi về **hợp đồng truy vấn và dữ liệu**, không phải chỉ là lựa chọn cú pháp.
+These are questions about **query and data contracts**, not merely syntax choices.
 
-## 30. Tổng kết
+## 30. Summary
 
-JPQL cung cấp những cách đọc kết quả đơn giản nhưng rất khác nhau về ý nghĩa:
+JPQL offers simple ways to read results that carry very different meanings:
 
-- **`getResultList()`** là lựa chọn phù hợp cho truy vấn có **0 đến nhiều** kết quả. Khi rỗng, nhận list rỗng và xử lý như dữ liệu bình thường.
-- **`getSingleResult()`** biểu diễn yêu cầu **đúng một kết quả**. Nó ném `NoResultException` khi không có kết quả và `NonUniqueResultException` khi có nhiều kết quả.
-- **`getSingleResultOrNull()`**, khi phiên bản Jakarta Persistence hỗ trợ, cho phép trả `null` khi không có kết quả nhưng vẫn báo lỗi nếu có nhiều kết quả. Với API cũ, có thể dùng catch `NoResultException` hoặc lấy tối đa hai kết quả.
-- **`setMaxResults(1)` không chứng minh uniqueness**; nó chỉ giới hạn một kết quả. Muốn phát hiện duplicate mà vẫn giới hạn dữ liệu, dùng `setMaxResults(2)` hoặc dựa vào API single-result.
-- **`COUNT`/`MAX` và `GROUP BY` có cardinality riêng:** `COUNT` trên tập rỗng cho 0; các aggregate khác có thể cho scalar null; `GROUP BY` có thể tạo 0..N nhóm.
-- **Hợp đồng nghiệp vụ và database constraints** mới quyết định điều gì là “duy nhất”. `getSingleResult()` không thay thế `UNIQUE`, và việc kiểm tra tồn tại không loại bỏ race condition khi ghi đồng thời.
-- **Phân trang, DTO projection và ORDER BY** cần được thiết kế ngay từ đầu khi dữ liệu lớn hoặc UI yêu cầu thứ tự ổn định.
+- **`getResultList()`** is the right choice for queries with **0 to many** results. When empty, you get an empty list and handle it as normal data.
+- **`getSingleResult()`** expresses the requirement for **exactly one result**. It throws `NoResultException` when none exist and `NonUniqueResultException` when multiple exist.
+- **`getSingleResultOrNull()`**, when supported by the Jakarta Persistence version, returns `null` when no results exist while still throwing an error on multiple results. In older APIs, catch `NoResultException` or fetch at most two results.
+- **`setMaxResults(1)` does not prove uniqueness**; it only caps output to one result. To detect duplicates while bounding data, use `setMaxResults(2)` or rely on single-result APIs.
+- **`COUNT`/`MAX` and `GROUP BY` have their own cardinality:** `COUNT` on an empty set returns 0; other aggregates can return a null scalar; `GROUP BY` can produce 0..N groups.
+- **Business contracts and database constraints** define what is "unique." `getSingleResult()` does not replace `UNIQUE`, and existence checks do not eliminate race conditions during concurrent writes.
+- **Pagination, DTO projections, and `ORDER BY`** should be designed from the start when data is large or the UI requires stable ordering.
 
-**Nguyên tắc cuối cùng:** đừng hỏi “phương thức nào lấy được dữ liệu?” trước khi hỏi “có bao nhiêu kết quả là hợp lệ và nếu cardinality khác kỳ vọng thì ứng dụng phải làm gì?”. Khi trả lời rõ câu hỏi đó, việc lựa chọn `getResultList()`, `getSingleResult()` hay một API Optional trở nên chính xác, dễ kiểm thử và ít lỗi hơn.
+**Final principle:** do not ask "which method gets the data?" before asking "how many results are valid, and what should the application do if cardinality differs from expectations?". Answering that question clearly makes choosing `getResultList()`, `getSingleResult()`, or an `Optional` API accurate, testable, and less error-prone.

@@ -1,41 +1,41 @@
-# RestTemplate trong hệ thống hiện có và lộ trình nâng cấp phù hợp phiên bản
+# RestTemplate in Existing Systems and a Version-Appropriate Upgrade Path
 
-## 1. Vì sao không nên thay RestTemplate bằng tìm-kiếm-thay-thế?
+## 1. Why shouldn't RestTemplate be replaced via find-and-replace?
 
-Nhiều hệ thống Java vẫn dùng **RestTemplate** để gọi API sản phẩm, thanh toán, vận chuyển hoặc đối tác. Những lời gọi **getForObject**, **exchange**, **postForEntity** có thể đã vận hành ổn định nhiều năm. Nhưng Spring đã giới thiệu **RestClient** cho HTTP đồng bộ hiện đại, trong khi **WebClient** giải quyết nhu cầu reactive/non-blocking và streaming.
+Many Java systems still use **RestTemplate** to call product, payment, shipping, or partner APIs. Calls like **getForObject**, **exchange**, and **postForEntity** may have run reliably for years. Yet Spring introduced **RestClient** for modern synchronous HTTP, while **WebClient** addresses reactive/non-blocking and streaming needs.
 
-Nâng cấp client không chỉ là đổi tên method. Một lần chuyển đổi có thể thay **HTTP transport**, cách encode URI, JSON converters, error handler, cookie, redirect, timeout, connection pool, proxy và OAuth2 headers. Với thanh toán hoặc hệ thống nhiều tenant, một khác biệt nhỏ có thể gửi request trùng hoặc làm lộ credential.
+Upgrading a client is more than renaming methods. A switch can alter the **HTTP transport**, URI encoding behavior, JSON converters, error handlers, cookies, redirects, timeouts, connection pools, proxies, and OAuth2 headers. For payments or multi-tenant systems, a minor discrepancy can trigger duplicate requests or leak credentials.
 
-Bài thuộc chương **Client Java** của module **INTEGRATION_API_REST**: học giao tiếp REST theo resource/URI, method/status HTTP, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử Java/Spring. Trọng tâm là **duy trì RestTemplate an toàn và di trú từng phần**, không thay cả hệ thống thiếu bằng chứng.
+This lesson belongs to the **Java Clients** chapter of the **INTEGRATION_API_REST** module: learning REST communication by resource/URI, HTTP methods/statuses, caching, idempotency, OpenAPI, authentication/authorization, error handling, and Java/Spring testing. The focus is **maintaining RestTemplate safely and migrating incrementally**, rather than swapping the entire system without evidence.
 
-Mục tiêu:
+Objectives:
 
-1. Chọn chiến lược theo **Java, Spring Framework, Spring Boot version** đang triển khai.
-2. Hiểu RestTemplate với **ClientHttpRequestFactory**, interceptors, converters, error handler.
-3. Kiểm kê HTTP contract, timeout, TLS, status và retry trước khi di trú.
-4. Dùng **RestClient.create(restTemplate)** khi nền tảng cho phép để giữ cấu hình ban đầu.
-5. So request/response **wire-level**, test 4xx/5xx, auth và hậu quả của retry.
-6. Lên lộ trình rollout/rollback theo rủi ro nghiệp vụ.
+1. Choose a strategy based on your deployed **Java, Spring Framework, and Spring Boot versions**.
+2. Understand RestTemplate with **ClientHttpRequestFactory**, interceptors, converters, and error handlers.
+3. Inventory the HTTP contract, timeouts, TLS, statuses, and retries before migrating.
+4. Use **RestClient.create(restTemplate)** when supported by the platform to preserve initial configuration.
+5. Compare **wire-level** requests/responses, test 4xx/5xx, auth, and retry consequences.
+6. Plan rollout/rollback according to business risk.
 
-## 2. Ma trận phiên bản và quyết định
+## 2. Version and decision matrix
 
-| Nền tảng | Client đồng bộ khả dụng | Khuyến nghị |
+| Platform | Available synchronous client | Recommendation |
 | --- | --- | --- |
-| **Spring Framework 5.3 / Boot 2.7** | RestTemplate; **chưa có RestClient** | Ổn định client cũ; lên kế hoạch nâng Spring/Java trước |
-| **Spring Framework 6.0 / Boot 3.0–3.1** | RestTemplate; **chưa có RestClient** | Rà Java 17, Jakarta, cấu hình transport; không copy RestClient 6.1 vào nhánh này |
-| **Spring Framework 6.1 / Boot 3.2** | RestTemplate và **RestClient** | Có thể di trú từng downstream bằng RestClient |
-| **Spring Framework 6.2 / Boot 3.x tương thích** | RestTemplate và RestClient | Ưu tiên RestClient cho code đồng bộ mới, tiếp tục migrate legacy |
-| **Spring Framework 7.0 / Boot 4.x tương thích** | RestClient; RestTemplate còn tồn tại nhưng **deprecated** | Chuẩn bị thay RestTemplate trước khi bị loại bỏ ở bản tương lai |
+| **Spring Framework 5.3 / Boot 2.7** | RestTemplate; **no RestClient yet** | Stabilize the legacy client; plan Spring/Java upgrade first |
+| **Spring Framework 6.0 / Boot 3.0–3.1** | RestTemplate; **no RestClient yet** | Audit Java 17, Jakarta, transport config; do not copy 6.1 RestClient snippets into this branch |
+| **Spring Framework 6.1 / Boot 3.2** | RestTemplate and **RestClient** | Can migrate downstream integrations incrementally with RestClient |
+| **Spring Framework 6.2 / Boot 3.x compatible** | RestTemplate and RestClient | Prefer RestClient for new synchronous code, continue migrating legacy |
+| **Spring Framework 7.0 / Boot 4.x compatible** | RestClient; RestTemplate still exists but is **deprecated** | Prepare to replace RestTemplate before removal in future releases |
 
-- **RestClient xuất hiện ở Spring Framework 6.1**, không tồn tại như một class trong dòng Framework 5.3/6.0. Không tự ép jar Spring 6.1 vào một Boot 2.7 để dùng API mới.
-- **Spring 6.0 cần Java 17** và chuyển nhiều API từ **javax** sang **jakarta**. Nâng nền tảng là một nhiệm vụ riêng; không nhét thay HTTP client vào cùng change lớn nếu chưa có test.
-- Tài liệu Spring 7.0 đánh dấu **RestTemplate deprecated**, nhưng deprecated **không có nghĩa lập tức không chạy**. Lịch loại bỏ cần theo thông báo và documentation phiên bản thực tế, không đoán một mốc chắc chắn.
-- Spring Boot 3 và 4 có thể thay package của builder và auto-configuration. Chỉ dùng ví dụ tương ứng **BOM đang chạy**.
-- RestTemplate và RestClient dùng chung nhiều hạ tầng nhưng khi tự tạo client mặc định, **transport có thể khác**, dẫn đến khác biệt TLS, redirect, PATCH, timeout hoặc connection reuse.
+- **RestClient arrived in Spring Framework 6.1** and does not exist as a class in the 5.3/6.0 lines. Do not force Spring 6.1 jars into Boot 2.7 to use the new API.
+- **Spring 6.0 requires Java 17** and moves many APIs from **javax** to **jakarta**. Upgrading the platform is a separate task; do not bundle an HTTP client swap into that major change without tests.
+- Spring 7.0 documentation marks **RestTemplate deprecated**, though deprecated **does not mean immediately non-functional**. Removal timelines must be checked against official release notes and documentation for your actual version, never guessed.
+- Spring Boot 3 and 4 may change builder packages and auto-configuration. Only follow examples matching your **active BOM**.
+- RestTemplate and RestClient share much of the same infrastructure, yet when creating default clients, **transports can differ**, altering TLS, redirects, PATCH, timeouts, or connection reuse.
 
-**WebClient** đã có từ Spring 5, phù hợp reactive pipeline, streaming, SSE hoặc nhiều I/O không chặn. Nếu ứng dụng chủ yếu là Spring MVC/JDBC blocking, thay RestTemplate bằng WebClient rồi gọi **block()** ở mọi nơi không tự tạo lợi ích reactive. **RestClient cũng là blocking client**; lợi ích chính là fluent API và hướng phát triển.
+**WebClient** has existed since Spring 5 and fits reactive pipelines, streaming, SSE, or high-concurrency non-blocking I/O. If an application is mostly blocking Spring MVC/JDBC, replacing RestTemplate with WebClient and calling **block()** everywhere yields no reactive benefit. **RestClient is also a blocking client**; its main advantages are a fluent API and forward support.
 
-## 3. Cấu tạo RestTemplate và API quen thuộc
+## 3. Anatomy of RestTemplate and familiar APIs
 
 ~~~mermaid
 flowchart LR
@@ -48,27 +48,27 @@ flowchart LR
     G --> H[DTO / ResponseEntity]
 ~~~
 
-- **ClientHttpRequestFactory** chọn transport, ảnh hưởng connection pool, proxy, TLS, PATCH, redirect.
-- **ClientHttpRequestInterceptor** thêm metadata, tracing, Authorization; thứ tự interceptor có thể quan trọng.
-- **HttpMessageConverter** đọc/ghi JSON, XML hoặc binary theo media type và thư viện cấu hình.
-- **ResponseErrorHandler** quyết định 4xx/5xx được xem là lỗi và chuyển thành exception như thế nào.
+- **ClientHttpRequestFactory** selects the transport, affecting connection pooling, proxies, TLS, PATCH, and redirects.
+- **ClientHttpRequestInterceptor** adds metadata, tracing, and Authorization; interceptor ordering can matter.
+- **HttpMessageConverter** reads/writes JSON, XML, or binary per media type and configured libraries.
+- **ResponseErrorHandler** decides how 4xx/5xx are treated as errors and converted into exceptions.
 
-| RestTemplate API | Ý nghĩa |
+| RestTemplate API | Meaning |
 | --- | --- |
-| **getForObject** | GET, trả body; khó thấy status/header |
-| **getForEntity** | GET, trả ResponseEntity gồm status, headers, body |
-| **postForObject** | POST, lấy body |
-| **postForEntity** | POST, có thể đọc Location và status |
-| **postForLocation** | POST, trả URI từ header Location |
-| **put / delete** | PUT/DELETE, thông thường không trả ResponseEntity |
-| **exchange** | Thực hiện request tổng quát, hỗ trợ RequestEntity và generic type |
-| **execute** | API callback mức thấp để tùy chỉnh request/response, cần quản lý stream |
+| **getForObject** | GET, returns body; obscures status/headers |
+| **getForEntity** | GET, returns ResponseEntity with status, headers, body |
+| **postForObject** | POST, retrieves body |
+| **postForEntity** | POST, allows reading Location and status |
+| **postForLocation** | POST, returns URI from the Location header |
+| **put / delete** | PUT/DELETE, normally do not return ResponseEntity |
+| **exchange** | General request execution, supports RequestEntity and generic types |
+| **execute** | Low-level callback API for customizing request/response; requires managing streams |
 
-**DefaultResponseErrorHandler** thường biến status 4xx/5xx thành exceptions trong họ **RestClientResponseException** (chẳng hạn HttpClientErrorException.NotFound). Code getForObject rồi kiểm tra null **không đồng nghĩa xử lý được 404**. Nếu dự án đã cài custom ResponseErrorHandler, trước khi migrate phải ghi nhận chính xác cách handler đó xử lý 404/409/429/5xx.
+**DefaultResponseErrorHandler** normally converts 4xx/5xx statuses into exceptions in the **RestClientResponseException** hierarchy (e.g., HttpClientErrorException.NotFound). Calling `getForObject` and checking for null **does not handle 404**. If a project uses a custom ResponseErrorHandler, document exactly how it handles 404/409/429/5xx before migrating.
 
-## 4. HTTP contract cụ thể: giữ nguyên trước và sau migration
+## 4. Concrete HTTP contract: keep identical before and after migration
 
-Giả sử Catalog API có:
+Suppose the Catalog API defines:
 
 ~~~http
 GET /api/v1/products/prod-42 HTTP/1.1
@@ -87,7 +87,7 @@ Cache-Control: private, max-age=30
 {"id":"prod-42","name":"Sách về REST","priceVnd":180000}
 ~~~
 
-Không tìm thấy:
+Not found:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -101,14 +101,14 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Một DTO Java 17+:
+A Java 17+ DTO:
 
 ~~~java
 public record ProductDto(
         String id, String name, long priceVnd) {}
 ~~~
 
-### Legacy client với exchange
+### Legacy client with exchange
 
 ~~~java
 public final class LegacyCatalogClient {
@@ -144,17 +144,17 @@ public final class LegacyCatalogClient {
 }
 ~~~
 
-**baseUrl** đến từ cấu hình tin cậy, ví dụ https://catalog.example.internal. **id** phải là một resource ID hợp lệ và được truyền như URI template variable; không cho caller cung cấp URL bất kỳ. **token** đến từ cơ chế auth đáng tin và có audience/scope đúng Catalog API. Với codebase Java 8/11, DTO có thể là POJO; record chỉ là ví dụ, không yêu cầu thay DTO khi sửa RestTemplate.
+**baseUrl** comes from trusted configuration, e.g., `https://catalog.example.internal`. **id** must be a valid resource ID passed as a URI template variable; never let callers pass arbitrary URLs. **token** comes from a trusted auth mechanism with the right audience/scope for Catalog API. On Java 8/11 codebases, DTOs can be POJOs; records are just illustrative and do not require rewriting DTOs when updating RestTemplate.
 
-**Chưa đủ để migrate:** phải biết 404 có bị default handler ném exception không, API có chấp nhận **304 không body** không, interceptor có gắn tenant/correlation ID không, có dùng **custom ObjectMapper** không và TLS/mTLS đang ở request factory nào. Cần so cả status, header, body và exception mapping.
+**Not yet ready to migrate:** you must know whether 404 triggers an exception via the default handler, whether the API accepts bodyless **304**, whether interceptors attach tenant/correlation IDs, whether a **custom ObjectMapper** is used, and which request factory handles TLS/mTLS. Compare statuses, headers, bodies, and exception mappings.
 
-## 5. Giữ RestTemplate an toàn trong giai đoạn chưa nâng nền tảng
+## 5. Keeping RestTemplate safe before a platform upgrade
 
-Không có RestClient trong Spring 5.3 hay 6.0 **không phải lý do** để giữ một RestTemplate được cấu hình tùy tiện. Bước đầu tiên có thể là khóa timeout, security, connection reuse và test mà chưa đổi public API client.
+Lacking RestClient in Spring 5.3 or 6.0 **is no reason** to keep an arbitrarily configured RestTemplate. A first step can lock down timeouts, security, connection reuse, and tests without changing the client's public API.
 
-### Cấu hình transport tường minh
+### Explicit transport configuration
 
-Mẫu Framework dùng **SimpleClientHttpRequestFactory**, không phụ thuộc API RestTemplateBuilder theo phiên bản Boot:
+Framework example using **SimpleClientHttpRequestFactory**, independent of Boot-version RestTemplateBuilder APIs:
 
 ~~~java
 @Configuration
@@ -168,39 +168,39 @@ public class LegacyHttpConfiguration {
         factory.setReadTimeout(5_000);
 
         RestTemplate rest = new RestTemplate(factory);
-        // Cài interceptor / error handler đã kiểm chứng,
-        // không tự bỏ cấu hình cũ khi thay bean.
+        // Register verified interceptors / error handlers;
+        // do not drop existing configuration when replacing the bean.
         return rest;
     }
 }
 ~~~
 
-**SimpleClientHttpRequestFactory dùng HttpURLConnection** và có hạn chế như hỗ trợ PATCH tùy transport. Nếu hệ thống cần mTLS, connection pooling, proxy phức tạp hoặc PATCH, hãy chọn request factory phù hợp (ví dụ Apache HttpComponents) và **đúng phiên bản thư viện tương thích Spring**; HttpComponents 4 của cấu hình cũ không được mặc định thay bằng phiên bản 5 mà không test.
+**SimpleClientHttpRequestFactory uses HttpURLConnection** and has limitations such as transport-dependent PATCH support. If the system needs mTLS, connection pooling, complex proxies, or PATCH, pick an appropriate request factory (such as Apache HttpComponents) at a **library version compatible with Spring**; legacy HttpComponents 4 configurations must not be blindly swapped to version 5 without testing.
 
-Ở Spring Boot, **RestTemplateBuilder** hỗ trợ cấu hình thống nhất nhưng các method/package có thể khác giữa Boot 2/3/4. Không thay bean được tùy biến bằng **new RestTemplate()** rồi mất auto-customizers, converter hoặc SSL settings.
+In Spring Boot, **RestTemplateBuilder** helps standardize configuration, though its methods/packages vary across Boot 2/3/4. Never replace a customized bean with **new RestTemplate()**, losing auto-customizers, converters, or SSL settings.
 
-**RestTemplate có thể dùng chung sau khi cấu hình xong; không mutate interceptors/message converters/request factory trong lúc nhiều thread đang gọi.** Cấu hình từng downstream thành bean tách biệt khi auth, proxy và timeout khác nhau.
+**RestTemplate is thread-safe for sharing once configured; never mutate interceptors, message converters, or the request factory while multiple threads are calling.** Configure separate beans per downstream when auth, proxy, or timeouts differ.
 
-### Timeout và connection pool
+### Timeouts and connection pooling
 
-- **Connect timeout** bảo vệ bước thiết lập kết nối.
-- **Read/response timeout** bảo vệ khi đã kết nối nhưng downstream phản hồi chậm.
-- **Pool-acquire timeout** ngăn chờ socket quá lâu nếu connection pool đầy.
-- **Overall deadline** bao trùm mọi attempt/retry và workflow; connect timeout **không thay thế** nó.
+- **Connect timeout** protects establishing the connection.
+- **Read/response timeout** protects when connected yet downstream responds slowly.
+- **Pool-acquire timeout** prevents waiting too long for a socket when the connection pool is full.
+- **Overall deadline** covers all attempts/retries and the workflow; connect timeout **does not replace** it.
 
-Một transport khác có thể thay hành vi **redirect, PATCH, DNS, TLS handshake, cookie và keep-alive**, ngay cả khi Java API call giống hệt. Chạy test timeout, redirect, mTLS, proxy và concurrency trên chính transport sẽ dùng ở production.
+Changing transports can alter **redirects, PATCH, DNS, TLS handshakes, cookies, and keep-alive**, even when the Java API call looks identical. Run timeout, redirect, mTLS, proxy, and concurrency tests on the exact transport used in production.
 
-## 6. Lộ trình hai bước với RestClient.create(restTemplate)
+## 6. Two-step path with RestClient.create(restTemplate)
 
-Khi đã dùng **Spring Framework 6.1+**, Spring cung cấp cầu nối:
+Once on **Spring Framework 6.1+**, Spring provides a bridge:
 
 ~~~java
 RestClient migrated = RestClient.create(existingRestTemplate);
 ~~~
 
-Cách này khởi tạo RestClient từ **cấu hình của một RestTemplate hiện có**, giúp **giảm thay đổi cùng lúc**: các lớp request factory, interceptors, message converters và URI setup có thể được tái sử dụng theo cơ chế của Spring. Không cần viết lại mọi interceptor trước khi đổi câu lệnh gọi.
+This initializes RestClient from an **existing RestTemplate's configuration**, helping **limit simultaneous changes**: request factory, interceptors, message converters, and URI setup can be reused per Spring's mechanics. You do not need to rewrite every interceptor before switching call sites.
 
-Cấu hình bean minh họa:
+Illustrative bean configuration:
 
 ~~~java
 @Configuration
@@ -208,7 +208,7 @@ public class CatalogClientConfiguration {
 
     @Bean
     RestTemplate legacyCatalogRestTemplate() {
-        // Trong hệ thống thật, đây là bean legacy đã kiểm chứng.
+        // In a real system, this is the verified legacy bean.
         return new RestTemplate();
     }
 
@@ -221,9 +221,9 @@ public class CatalogClientConfiguration {
 }
 ~~~
 
-**Đoạn trên chỉ mô tả cách bọc**: phần tạo RestTemplate phải giữ request factory, token interceptors, SSL, timeout, converters và monitoring thực tế của dự án. Không áp một RestTemplate trắng thay bean cũ đang có mTLS.
+**The snippet above only shows the wrapping mechanics**: the RestTemplate creation must keep the project's actual request factory, token interceptors, SSL, timeouts, converters, and monitoring. Never replace an old mTLS-configured bean with a blank RestTemplate.
 
-### Bước A: đổi từng lời gọi, giữ hạ tầng
+### Step A: switch call sites incrementally while keeping infrastructure
 
 ~~~java
 public final class ModernCatalogClient {
@@ -257,13 +257,13 @@ public final class ModernCatalogClient {
 }
 ~~~
 
-**ProductNotFoundException** là exception của ứng dụng cần định nghĩa. **onStatus** ở RestClient dùng handler với request và response; chỉ dùng predicate/exception tương ứng phiên bản Framework. Đặc biệt, **chính sách của ResponseErrorHandler custom ở RestTemplate không nên được giả định là hoàn toàn tương đương với status handlers của RestClient**: hãy xác nhận bằng test 404, 409, 429, 500 và cả response body lỗi.
+**ProductNotFoundException** is an application-defined exception. **onStatus** in RestClient takes handlers with request and response; use predicates/exceptions matching your Framework version. In particular, **a custom ResponseErrorHandler in RestTemplate must not be assumed strictly equivalent to RestClient status handlers**: verify with tests for 404, 409, 429, 500, and error response bodies.
 
-Sau mỗi endpoint được thay, kiểm tra **request method, URI encoding, query, headers, byte payload, status, exception và latency**. Không đồng thời thay API client, mTLS, JSON format và retry policy trên một luồng nghiệp vụ khó rollback.
+After migrating each endpoint, verify **request method, URI encoding, queries, headers, byte payloads, statuses, exceptions, and latency**. Never change the client API, mTLS, JSON format, and retry policy simultaneously on a critical flow that is hard to roll back.
 
-### Bước B: chuyển hẳn cấu hình sang RestClient.Builder
+### Step B: move configuration cleanly to RestClient.Builder
 
-Khi các lời gọi đã dùng RestClient và contract test ổn định, tạo **RestClient.Builder** độc lập với RestTemplate. Lúc đó mới chuyển từng interceptor, request factory, observation và converters vào cấu hình mới; giữ transport giống legacy trước, sau đó thử nâng riêng.
+Once call sites use RestClient and contract tests are stable, build a **RestClient.Builder** independent of RestTemplate. Then migrate each interceptor, request factory, observation, and converter into the new configuration—keeping the legacy transport first before evaluating transport upgrades separately.
 
 ~~~java
 @Bean
@@ -279,31 +279,31 @@ RestClient catalogClient(
 }
 ~~~
 
-Ví dụ này **chưa thêm lại** authentication/tracing interceptors, nên chỉ là skeleton. Production phải mang đủ bảo mật, timeout, TLS/proxy và observability, không build xong rồi sử dụng ngay nếu thiếu chính sách đó. **Tránh gắn token user cố định trong defaultHeader trên singleton client**; cấp token đúng từng request.
+This example **omits re-adding** authentication/tracing interceptors, so it is only a skeleton. Production must carry full security, timeouts, TLS/proxy, and observability—never deploy straight from a skeleton missing those policies. **Avoid setting a fixed user token in defaultHeader on a singleton client**; provide the right token per request.
 
-### Vì sao phải giữ transport?
+### Why keep the transport?
 
-Spring documentation lưu ý khi dùng client mặc định mà không có thư viện khác: **RestTemplate** có thể dùng **SimpleClientHttpRequestFactory / HttpURLConnection**, trong khi **RestClient** chọn **JdkClientHttpRequestFactory / java.net.http.HttpClient**. Sự thay đổi HTTP library có thể làm khác redirect, PATCH, timeout hoặc wire behavior. Migration qua RestClient.create(existing) giúp tách thay đổi **API sử dụng** khỏi thay đổi **HTTP transport**, rồi mới quyết định transport có cần nâng không.
+Spring documentation notes that when using default clients without extra libraries, **RestTemplate** may pick **SimpleClientHttpRequestFactory / HttpURLConnection**, whereas **RestClient** picks **JdkClientHttpRequestFactory / java.net.http.HttpClient**. Changing HTTP libraries can alter redirects, PATCH, timeouts, or wire behavior. Migrating via `RestClient.create(existing)` separates **API usage changes** from **HTTP transport changes**, letting you decide separately whether the transport needs upgrading.
 
-## 7. Bảng đổi API method có kiểm soát
+## 7. Controlled API method mapping table
 
-| RestTemplate | RestClient 6.1+ | Điều phải kiểm chứng |
+| RestTemplate | RestClient 6.1+ | What must be verified |
 | --- | --- | --- |
-| **getForObject(url, Type.class)** | **get().uri(url).retrieve().body(Type.class)** | 200/body rỗng, 404 exception |
+| **getForObject(url, Type.class)** | **get().uri(url).retrieve().body(Type.class)** | 200/empty body, 404 exception |
 | **getForEntity** | **get().uri(...).retrieve().toEntity(Type.class)** | HTTP headers, ETag, Content-Type |
-| **postForObject** | **post().uri(...).body(dto).retrieve().body(Type.class)** | Content-Type, 201/202, side effect |
-| **postForEntity** | **post().uri(...).body(dto).retrieve().toEntity(Type.class)** | Location và status |
-| **postForLocation** | **post().uri(...).body(dto).retrieve().toBodilessEntity().getHeaders().getLocation()** | Header Location có thật |
-| **put** | **put().uri(...).body(dto).retrieve().toBodilessEntity()** | Nếu 200 có body, contract riêng |
-| **delete** | **delete().uri(...).retrieve().toBodilessEntity()** | 204, 404 và idempotency |
-| **exchange(RequestEntity, ...)** | **method(...).uri(...).headers(...).body(...).retrieve().toEntity(...)** hoặc **exchange(...)** | Không mất method/headers/generic type |
-| **ParameterizedTypeReference** | **retrieve().body(new ParameterizedTypeReference<...>() {})** | Kiểu generic không bị xóa |
+| **postForObject** | **post().uri(...).body(dto).retrieve().body(Type.class)** | Content-Type, 201/202, side effects |
+| **postForEntity** | **post().uri(...).body(dto).retrieve().toEntity(Type.class)** | Location and status |
+| **postForLocation** | **post().uri(...).body(dto).retrieve().toBodilessEntity().getHeaders().getLocation()** | Location header actually present |
+| **put** | **put().uri(...).body(dto).retrieve().toBodilessEntity()** | Separate contract if 200 has body |
+| **delete** | **delete().uri(...).retrieve().toBodilessEntity()** | 204, 404, and idempotency |
+| **exchange(RequestEntity, ...)** | **method(...).uri(...).headers(...).body(...).retrieve().toEntity(...)** or **exchange(...)** | No loss of method/headers/generic type |
+| **ParameterizedTypeReference** | **retrieve().body(new ParameterizedTypeReference<...>() {})** | Generic type not erased |
 
-Mọi row trong bảng là **mapping ý tưởng**, không phải thao tác thay thế AST tự động. **getForObject** cũ có thể nhận URI template variables, interceptor bổ sung header, request factory custom và error handler khác; RestClient phải giữ hợp đồng đó.
+Every row in the table is a **conceptual mapping**, not a blind AST search-and-replace. Legacy **getForObject** calls may take URI template variables, interceptors injecting headers, custom request factories, and distinct error handlers; RestClient must preserve that contract.
 
-Nếu dùng **RestClient.exchange((request, response) -> ...)** ở mức thấp, hãy nhớ **status handlers của retrieve không được tự chạy trong exchange**; code callback phải chủ động kiểm tra status, content type, response body và đóng tài nguyên theo contract. Nếu chỉ cần body/status/headers thường, **retrieve** đơn giản và an toàn hơn.
+When using low-level **RestClient.exchange((request, response) -> ...)**, remember **retrieve status handlers do not run automatically inside exchange**; the callback must explicitly check status, content type, response body, and close resources per contract. When only standard body/status/headers are needed, **retrieve** is simpler and safer.
 
-Khi lấy collection kiểu generic:
+When fetching a generic collection:
 
 ~~~java
 List<ProductDto> products = rest.get()
@@ -312,11 +312,11 @@ List<ProductDto> products = rest.get()
     .body(new ParameterizedTypeReference<List<ProductDto>>() {});
 ~~~
 
-Không dùng **List.class** nếu client cần giữ type ProductDto chính xác; Jackson có thể deserialize danh sách phần tử thành Map thay vì DTO.
+Never pass **List.class** if the client needs exact `ProductDto` elements; Jackson can deserialize list elements into Maps instead of DTOs.
 
-## 8. Xử lý status, error body và các phản hồi không có body
+## 8. Handling statuses, error bodies, and bodyless responses
 
-Không thể coi một phép đổi client là tương đương nếu cách phân loại lỗi đã khác. Giả sử API trả lỗi dưới dạng **application/problem+json**:
+A client swap cannot be called equivalent if error classification diverges. Suppose the API returns an error as **application/problem+json**:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -331,9 +331,9 @@ Cache-Control: no-store
 }
 ~~~
 
-**RestTemplate.getForObject** với error handler mặc định thường ném exception trước khi map body sang DTO thành công. **RestClient.retrieve** cũng thường biến 4xx/5xx thành exception, nhưng cần kiểm tra chính sách custom, body lỗi và headers, không dựa vào tên method.
+**RestTemplate.getForObject** with the default error handler normally throws an exception before mapping the body to a success DTO. **RestClient.retrieve** likewise turns 4xx/5xx into exceptions, yet custom policies, error bodies, and headers must still be verified rather than assumed from method names.
 
-Một adapter nên chuyển lỗi downstream về **lỗi domain ổn định**:
+An adapter should translate downstream failures into **stable domain errors**:
 
 ~~~java
 public ProductDto load(String id) {
@@ -354,55 +354,55 @@ public ProductDto load(String id) {
 }
 ~~~
 
-**Không trả message raw của ex cho client bên ngoài**; body lỗi có thể chứa PII, access tokens hoặc nội dung không đáng tin. Chính sách ví dụ cũng còn cần phân biệt **400/401/403/409/429/5xx** chi tiết hơn theo contract, chứ không nên mặc định mọi non-404 là “unavailable”.
+**Never return raw `ex` messages to external clients**; error bodies may contain PII, access tokens, or untrusted content. Production policies also need finer handling for **400/401/403/409/429/5xx** per contract rather than turning every non-404 into "unavailable".
 
-Một bảng hành vi cần đối chiếu:
+A behavioral checklist to verify:
 
-| HTTP downstream | Ứng xử client cần giữ |
+| Downstream HTTP | Client behavior to preserve |
 | --- | --- |
-| **200 OK** | Đọc đúng DTO và Content-Type |
-| **201 Created** | Kiểm tra Location và representation nếu API cam kết |
-| **202 Accepted** | Chỉ công việc được nhận; tra operation status |
-| **204 No Content** | **Không parse JSON**; trả void hoặc response rỗng |
-| **304 Not Modified** | **Không body**; dùng cache local đúng validator/variant |
-| **400/422** | Mapping validation/semantic errors, không retry mù |
-| **401/403** | Phân biệt thiếu auth và thiếu quyền; không tự tăng quyền |
-| **404** | Not found hoặc che resource, theo hợp đồng upstream |
-| **409/412** | Business conflict so với HTTP precondition |
-| **429/503** | Có thể retry có giới hạn với Retry-After hợp lệ |
-| **Timeout/reset** | Không có status đáng tin; kết quả POST có thể chưa rõ |
+| **200 OK** | Read exact DTO and Content-Type |
+| **201 Created** | Check Location and representation if API promises one |
+| **202 Accepted** | Only indicates work accepted; poll operation status |
+| **204 No Content** | **Do not parse JSON**; return void or empty response |
+| **304 Not Modified** | **No body**; use local cache matching validator/variant |
+| **400/422** | Map validation/semantic errors, no blind retry |
+| **401/403** | Separate missing auth from insufficient permissions; never escalate privileges |
+| **404** | Not found or hidden resource, per upstream contract |
+| **409/412** | Business conflict vs. HTTP precondition |
+| **429/503** | May retry with bounds given valid Retry-After |
+| **Timeout/reset** | No reliable status; POST outcome may be uncertain |
 
-Nếu client gửi **If-None-Match**, phải đọc **ETag/Cache-Control/Vary** của 304, không chỉ dựa vào body null. Caching ở consumer là một quyết định riêng; không dùng ETag của downstream làm ETag của API tổng hợp mà chưa xác định representation/quyền.
+If the client sends **If-None-Match**, inspect **ETag/Cache-Control/Vary** on 304 rather than checking only for a null body. Consumer-side caching is an explicit decision; never pass downstream ETags as the composite API's ETag without verifying representation and permissions.
 
-### Lỗi khi dùng exchange mức thấp
+### Errors when using low-level exchange
 
-Đối với **RestClient.exchange(...)**, callback chịu trách nhiệm kiểm tra mã lỗi và deserialize; **default status handlers của retrieve không được áp vào exchange**. Với các luồng đặc biệt như tải file lớn, streaming hoặc 304, có thể dùng exchange chủ động, nhưng phải đóng response và xử lý body đúng cách.
+With **RestClient.exchange(...)**, the callback is responsible for checking error codes and deserializing; **retrieve's default status handlers are not applied to exchange**. For special flows like large file downloads, streaming, or 304, exchange gives explicit control, provided the response is closed and bodies are bounded properly.
 
-Một migration đáng tin phải có **bảng status mapping được ký duyệt** và test từng dòng, không đơn giản xem compile xanh là thành công.
+A reliable migration requires a **signed-off status mapping table** tested row by row, not merely a green compile.
 
-## 9. Timeout, connection pool và retry là hợp đồng vận hành
+## 9. Timeouts, connection pools, and retries are operational contracts
 
-Thay RestTemplate bằng RestClient không tự thêm **connect/read timeout, bulkhead, circuit breaker** hay idempotency. Mỗi thành phần có mục đích khác:
+Replacing RestTemplate with RestClient does not automatically add **connect/read timeouts, bulkheads, circuit breakers**, or idempotency. Each has a distinct role:
 
-- **Connect timeout:** giới hạn thiết lập connection.
-- **Read/response timeout:** giới hạn chờ dữ liệu sau khi đã kết nối.
-- **Pool acquire timeout:** giới hạn chờ socket rảnh; đặc biệt quan trọng với Apache/Jetty client.
-- **Overall deadline:** ngân sách cho toàn lời gọi và retry, không chỉ một attempt.
-- **Concurrency limit:** bảo vệ upstream và downstream khỏi quá nhiều cuộc gọi chờ.
+- **Connect timeout:** bounds connection setup.
+- **Read/response timeout:** bounds waiting for data after connecting.
+- **Pool acquire timeout:** bounds waiting for an idle socket; especially vital for Apache/Jetty clients.
+- **Overall deadline:** budget for the entire call and retries, not a single attempt.
+- **Concurrency limit:** protects upstream and downstream from too many waiting calls.
 
-RestTemplate và RestClient đều có thể dùng **cùng một ClientHttpRequestFactory** để giảm thay đổi transport. Khi đổi factory từ Simple sang JDK/Apache, cần đo riêng connection reuse, TLS, proxy và timeout. **Tự tạo một client/request factory cho mỗi call** có thể làm mất connection reuse và gây cạn socket.
+RestTemplate and RestClient can share **the same ClientHttpRequestFactory** to minimize transport changes. When switching factories from Simple to JDK/Apache, measure connection reuse, TLS, proxies, and timeouts separately. **Creating a client/request factory per call** destroys connection reuse and exhausts sockets.
 
-### Retry phải xét HTTP semantics
+### Retries must obey HTTP semantics
 
-| Thao tác | Có nên retry tự động? |
+| Operation | Should auto-retry? |
 | --- | --- |
-| **GET** | Thường có thể retry lỗi tạm thời nếu giới hạn attempts/deadline |
-| **PUT/DELETE** | Có ngữ nghĩa idempotent, nhưng vẫn cần kiểm tra side effects và hợp đồng |
-| **POST tạo đơn/thanh toán** | Chỉ khi có **Idempotency-Key**/business key và cơ chế xử lý trùng được công bố |
-| **401/403/400** | Không retry vô điều kiện |
-| **429/503** | Có thể dùng backoff/jitter, tôn trọng Retry-After trong giới hạn |
+| **GET** | Usually retryable on transient errors within bounded attempts/deadline |
+| **PUT/DELETE** | HTTP-idempotent, yet check side effects and contract |
+| **POST creating orders/payments** | Only with an **Idempotency-Key**/business key and published deduplication |
+| **401/403/400** | Do not retry unconditionally |
+| **429/503** | May use backoff/jitter, respecting Retry-After within bounds |
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/v1/payment-intents HTTP/1.1
@@ -413,15 +413,15 @@ Idempotency-Key: ord-501-charge-v1
 {"orderId":"ord-501","amountMinor":180000,"currency":"VND"}
 ~~~
 
-Nếu network reset **sau khi payment server commit**, consumer có thể không thấy 201. Retry **cùng key và cùng payload** trong cửa sổ phía server hỗ trợ, hoặc GET trạng thái/đối soát theo business reference; không tạo key mới cho mỗi attempt. Retry chồng tại SDK, service và gateway có thể nhân tải theo cấp số; cấu hình tại một điểm rõ ràng, có **backoff + jitter** và **tổng deadline**.
+If a network reset happens **after the payment server commits**, the consumer may miss the 201. Retry with the **same key and same payload** within the server's supported window, or GET status/reconcile by business reference; never generate a new key per attempt. Stacked retries across SDK, service, and gateway multiply load exponentially; configure retries at one clear layer with **backoff + jitter** and an **overall deadline**.
 
-**Retry-After** có thể là delta-seconds hoặc HTTP-date, cần parse đúng. Chỉ retry nếu thời gian còn lại đủ; cancellation của request gốc cần dừng những attempt không còn cần thiết. Đối với operation có kết quả không rõ, **không suy luận timeout = chắc chắn rollback**.
+**Retry-After** may be delta-seconds or an HTTP-date; parse accurately. Retry only if remaining time suffices; canceling the root request should stop unneeded attempts. For operations with unclear outcomes, **never infer timeout = guaranteed rollback**.
 
-## 10. Bảo mật trong giai đoạn hai client cùng tồn tại
+## 10. Security while both clients coexist
 
-### Authentication và tenant isolation
+### Authentication and tenant isolation
 
-Một client bean dùng chung **không được giữ access token người dùng trong mutable field**. Token cần gắn cho **đúng request**; nếu có OAuth2 client credentials, xác nhận **audience/scope** của downstream. Không forward raw user token sang dịch vụ không cùng audience.
+A shared client bean **must never hold a user access token in a mutable field**. Attach tokens to the **right request**; with OAuth2 client credentials, verify downstream **audience/scope**. Never forward raw user tokens to services with a different audience.
 
 ~~~java
 HttpHeaders headers = new HttpHeaders();
@@ -429,26 +429,26 @@ headers.setBearerAuth(tokenForThisRequest);
 headers.setAccept(List.of(MediaType.APPLICATION_JSON));
 ~~~
 
-Khi migrate, kiểm tra interceptor từng gửi **Authorization, X-Tenant-Id, X-Request-Id** và quy tắc sinh/kiểm tra chúng. Không tin X-Tenant-Id do client tự khai nếu downstream dựa vào đó để phân quyền; tenant thực phải lấy từ principal/context đáng tin.
+During migration, audit interceptors that send **Authorization, X-Tenant-Id, X-Request-Id** and their generation/validation rules. Never trust client-supplied `X-Tenant-Id` if downstream relies on it for authorization; derive the real tenant from a trusted principal/context.
 
-### TLS, endpoint và redirect
+### TLS, endpoints, and redirects
 
-- Base URL phải từ **config tin cậy**, không cho request người dùng chuyển full URL tùy ý.
-- Chỉ cho phép HTTPS trừ giao thức nội bộ có thiết kế bảo mật riêng; xác minh certificate, hostname và mTLS.
-- Khi endpoint cho phép redirect, không tự động gửi Authorization sang origin khác. Test redirect từ host nội bộ sang host không có trong allowlist.
-- Phòng **SSRF** khi endpoint có thể được cấu hình động: kiểm soát DNS, host/port, private/loopback/link-local/metadata IP, redirect, IPv4/IPv6 và egress policy.
-- Không nhét token, secret hoặc PII vào URI, query string hoặc log.
-- Giới hạn request/response size và JSON nesting; đừng log body lỗi thô khi downstream lỗi.
+- Base URLs must come from **trusted configuration**, never letting user requests supply arbitrary full URLs.
+- Require HTTPS unless an internal protocol has dedicated security controls; verify certificates, hostnames, and mTLS.
+- When endpoints return redirects, never auto-forward Authorization to another origin. Test redirects from an internal host to an unlisted host.
+- Guard against **SSRF** when endpoints are dynamically configured: control DNS, host/port, private/loopback/link-local/metadata IPs, redirects, IPv4/IPv6, and egress policies.
+- Never place tokens, secrets, or PII in URIs, query strings, or logs.
+- Cap request/response sizes and JSON nesting; never log raw error bodies when downstream fails.
 
-### Interceptors và quan sát
+### Interceptors and observability
 
-Các **ClientHttpRequestInterceptor** cho tracing và auth có thể được dùng lại ở RestClient, nhưng phải kiểm tra **thứ tự, khả năng chạy đồng thời, ghi log header và replay request body**. Logging interceptor ghi raw Authorization hoặc response body có PII là một lỗ hổng dù request vẫn trả 200.
+**ClientHttpRequestInterceptors** for tracing and auth can be reused on RestClient, after verifying **ordering, concurrency safety, header logging, and request body replay**. A logging interceptor that prints raw Authorization or PII response bodies is a vulnerability even on 200 responses.
 
-Trên migration nên duy trì **latency p95/p99, error rate 4xx/5xx, timeout, connection pool wait, retry attempts, correlation ID**. Đừng dùng raw URL chứa ID riêng tư hoặc exception detail làm metric label có cardinality vô hạn.
+During migration, monitor **p95/p99 latency, 4xx/5xx error rates, timeouts, connection pool waits, retry attempts, and correlation IDs**. Never put raw URLs containing private IDs or exception details into unbounded-cardinality metric labels.
 
-## 11. HTTP Interface hay WebClient?
+## 11. HTTP Interface or WebClient?
 
-Trong Spring 6.1+, **@HttpExchange** có thể chạy qua proxy **HttpServiceProxyFactory + RestClientAdapter**; nó giảm code HTTP mapping nhưng **không tự thiết lập TLS, token, timeout hoặc xử lý lỗi**.
+In Spring 6.1+, **@HttpExchange** can run via **HttpServiceProxyFactory + RestClientAdapter**; it cuts HTTP mapping boilerplate yet **does not set up TLS, tokens, timeouts, or error handling**.
 
 ~~~java
 @HttpExchange("/api/v1/products")
@@ -458,13 +458,13 @@ interface CatalogApi {
 }
 ~~~
 
-**WebClient** phù hợp khi cần reactive/non-blocking hoặc SSE/NDJSON. Spring MVC thuần blocking không cần đổi cả stack. Java 21 virtual threads giảm chi phí thread chờ I/O nhưng **không tăng capacity downstream**.
+**WebClient** fits when reactive/non-blocking or SSE/NDJSON is needed. Pure blocking Spring MVC need not switch stacks. Java 21 virtual threads lower the cost of threads waiting on I/O, yet **do not raise downstream capacity**.
 
-## 12. Kiểm thử hợp đồng trước và sau migration
+## 12. Testing contracts before and after migration
 
-Dùng **cùng test matrix** cho RestTemplate và RestClient. **MockRestServiceServer** kiểm tra request/response ở tầng Spring; WireMock hoặc MockWebServer giúp kiểm tra transport, timeout, redirect và kết nối thật.
+Apply the **same test matrix** to RestTemplate and RestClient. **MockRestServiceServer** checks requests/responses at the Spring layer; WireMock or MockWebServer tests transport, timeouts, redirects, and real sockets.
 
-Ví dụ kiểm chứng RestClient được bọc từ RestTemplate:
+Example verifying a RestClient wrapped from RestTemplate:
 
 ~~~java
 @Test
@@ -494,66 +494,59 @@ void migratedClientPreservesGetContract() {
 }
 ~~~
 
-Chỉ dùng ví dụ này ở **Spring 6.1+**, với imports Spring Test/JUnit. Production test cần bean legacy có **interceptors, request factory, Jackson và SSL** thực tế; test này chưa chứng minh behavior của transport vì server giả lập thay thế HTTP I/O.
+Use this snippet only on **Spring 6.1+**, with Spring Test/JUnit imports. Production tests must use the legacy bean with its actual **interceptors, request factory, Jackson, and SSL**; this test does not verify transport behavior because the mock server replaces HTTP I/O.
 
-| Trường hợp | Bất biến |
+| Case | Invariant |
 | --- | --- |
-| 200/201/202/204/304 | Body, Location, ETag, status đúng |
-| 400/404/409/429/503 | Error mapping và Problem Details không đổi ngoài chủ đích |
-| URI encoding/headers | Method, path/query, Accept, Content-Type đúng |
-| Timeout, proxy, mTLS | Hành vi được đo trên HTTP transport thực |
-| POST retry | Giữ Idempotency-Key và payload, không tạo trùng |
-| Hai tenant đồng thời | Token không bị dùng chéo hoặc log lộ |
-| Redirect sang host lạ | Không forward Authorization |
-| Nhiều kết nối | Giới hạn pool, queue, p95/p99 không suy giảm vượt ngưỡng |
+| 200/201/202/204/304 | Accurate body, Location, ETag, status |
+| 400/404/409/429/503 | Error mapping and Problem Details unchanged unintentionally |
+| URI encoding/headers | Accurate method, path/query, Accept, Content-Type |
+| Timeouts, proxy, mTLS | Behavior measured on real HTTP transport |
+| POST retry | Preserves Idempotency-Key and payload, no duplicates |
+| Two concurrent tenants | Tokens never cross or leak in logs |
+| Redirect to foreign host | Authorization never forwarded |
+| High concurrency | Pool limits, queues, p95/p99 stay within thresholds |
 
-**Không shadow POST thanh toán để so sánh hai client**: đó là hai giao dịch có thể tạo tác dụng phụ. Shadow GET chỉ khi API an toàn và đủ quyền truy cập.
+**Never shadow payment POSTs to compare two clients**: those are two transactions capable of side effects. Shadow GETs only when the API is safe and authorized.
 
-## 13. Rollout và rollback theo từng chặng
+## 13. Phased rollout and rollback
 
-1. **Baseline:** ghi nhận phiên bản, transport, headers/status, latency, timeout, error rate; thêm tests cho RestTemplate.
-2. **Nâng nền tảng riêng:** giải quyết Java 17/Jakarta/BOM nếu đang ở Boot 2.x hoặc Framework 6.0.
-3. **Bridge:** tạo RestClient từ RestTemplate hiện có; chuyển từng integration, giữ request factory và auth.
-4. **Canary:** dùng feature flag cho traffic ít rủi ro, so HTTP contract và metrics trước–sau.
-5. **Tách cấu hình:** chuyển sang RestClient.Builder, rồi mới thử đổi transport/pool nếu có lý do.
-6. **Thu hồi legacy:** xóa đường RestTemplate sau khi qua test, tải và security checks.
+1. **Baseline:** document versions, transport, headers/statuses, latency, timeouts, and error rates; add RestTemplate tests.
+2. **Separate platform upgrade:** resolve Java 17/Jakarta/BOM if currently on Boot 2.x or Framework 6.0.
+3. **Bridge:** create RestClient from the existing RestTemplate; migrate integrations one by one, preserving request factory and auth.
+4. **Canary:** use a feature flag on low-risk traffic, comparing HTTP contracts and metrics before vs. after.
+5. **Decouple config:** move to RestClient.Builder, then evaluate transport/pool changes separately if warranted.
+6. **Retire legacy:** remove the RestTemplate path after passing tests, load, and security checks.
 
-**Rollback** bằng feature flag/client adapter phải giữ các request POST đã commit và key chống trùng; rollback code không đảo ngược giao dịch kinh doanh. Đặt ngưỡng dừng rollout cho 5xx, timeout, p99 và lỗi auth tăng.
+**Rollback** via feature flag/client adapter must account for already-committed POST requests and idempotency keys; rolling back code does not reverse business transactions. Set rollout stop thresholds on spikes in 5xx, timeouts, p99, and auth errors.
 
-## 14. Bài tập: nâng cấp Catalog và Payment
+## 14. Exercise: upgrading Catalog and Payment
 
-Dự án đang ở **Boot 2.7/RestTemplate**; mục tiêu là **Boot 3.2+ / RestClient**.
+The project is on **Boot 2.7/RestTemplate**; the target is **Boot 3.2+ / RestClient**.
 
-1. Viết bảng Java/Spring/Boot version, Jakarta changes và transport tương thích.
-2. Kiểm kê interceptors, error handlers, JSON converters, proxy, mTLS, timeout.
-3. Chuyển **Catalog GET** sang RestClient, chứng minh giữ 200/404, ETag và URI encoding.
-4. Chuyển **Payment POST** có Idempotency-Key, xử lý 201/202/409/429/timeout và đối soát kết quả chưa rõ.
-5. Viết ít nhất **8 tests**: auth hai tenant, redirect, 404, 409, 429, timeout, POST retry, Location.
-6. Đề xuất canary/feature flag và cách đo latency, pool, error rate, rollback an toàn.
+1. Write a compatibility table of Java/Spring/Boot versions, Jakarta changes, and transports.
+2. Inventory interceptors, error handlers, JSON converters, proxies, mTLS, and timeouts.
+3. Migrate **Catalog GET** to RestClient, proving 200/404, ETag, and URI encoding are preserved.
+4. Migrate **Payment POST** with Idempotency-Key, handling 201/202/409/429/timeouts and reconciling unclear outcomes.
+5. Write at least **8 tests**: two-tenant auth, redirects, 404, 409, 429, timeout, POST retry, and Location.
+6. Propose a canary/feature flag plan and metrics for latency, pool, error rate, and safe rollback.
 
-**Sản phẩm:** bảng phiên bản, hai client, HTTP transcript, test matrix và kế hoạch migration có tiêu chí chấp nhận.
+**Deliverables:** version table, both clients, HTTP transcripts, test matrix, and migration plan with acceptance criteria.
 
-## 15. Checklist và kết luận
+## 15. Checklist and conclusion
 
-- Không dùng **RestClient** trên Spring chưa có API này.
-- Giữ nguyên **HTTP method, URI, headers, body/status/error semantics**.
-- Giữ hoặc kiểm chứng lại **TLS/mTLS, proxy, pool, timeout, interceptors**.
-- Token đúng **audience/tenant theo request**, không SSRF/redirect lộ secret.
-- Retry POST chỉ có **idempotency và khả năng đối soát**.
-- Có test old/new cùng hợp đồng, cộng test transport thực.
-- Rollout có **canary, quan sát và rollback** không phát sinh side effects mới.
+- Never use **RestClient** on Spring versions that do not include this API.
+- Preserve **HTTP method, URI, headers, and body/status/error semantics**.
+- Preserve or re-verify **TLS/mTLS, proxy, pool, timeouts, and interceptors**.
+- Scope tokens by **audience/tenant per request**, avoiding SSRF/redirect secret leaks.
+- Retry POSTs only with **idempotency and reconciliation capability**.
+- Test old/new side-by-side against the same contract, plus real transport tests.
+- Roll out with **canary, observability, and rollback** without introducing new side effects.
 
-**Kết luận:** RestTemplate vẫn có thể được duy trì an toàn trên phiên bản cũ. Với **Spring Framework 6.1+**, hướng dài hạn cho HTTP đồng bộ là **RestClient**, di trú tăng dần bằng **RestClient.create(restTemplate)** rồi cấu hình mới. **WebClient** chỉ cần khi yêu cầu reactive/streaming phù hợp. Thước đo thành công là **tính đúng đắn HTTP, bảo mật, độ trễ và dữ liệu**, không phải số lời gọi được đổi tên.
+**Conclusion:** RestTemplate can still be maintained safely on older versions. On **Spring Framework 6.1+**, the long-term path for synchronous HTTP is **RestClient**, migrated incrementally via **RestClient.create(restTemplate)** and then dedicated configuration. **WebClient** is only needed when reactive/streaming requirements justify it. The measure of success is **HTTP correctness, security, latency, and data integrity**, not how many calls were renamed.
 
-### Tài liệu chính thức
+### Official documentation
 
 - Spring 6.2 REST Clients: https://docs.spring.io/spring-framework/reference/6.2/integration/rest-clients.html
-- Spring REST Clients và migration: https://docs.spring.io/spring-framework/reference/integration/rest-clients.html
+- Spring REST Clients and migration: https://docs.spring.io/spring-framework/reference/integration/rest-clients.html
 - Spring Engineering, 30/09/2025: https://spring.io/blog/2025/09/30/the-state-of-http-clients-in-spring/
-
-
-
-
-
-
-

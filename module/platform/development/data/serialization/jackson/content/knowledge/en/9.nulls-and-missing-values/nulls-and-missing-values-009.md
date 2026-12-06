@@ -1,14 +1,14 @@
-# Biểu diễn thuộc tính tùy chọn và vai trò của module hỗ trợ Optional
+# Representing Optional Properties and the Role of the Optional Support Module
 
-Trong Java, một thuộc tính có thể không có giá trị. Khi biểu diễn dữ liệu đó bằng JSON, cần quyết định rõ trường hợp nào là **property không xuất hiện**, trường hợp nào là **property có giá trị null**, và trường hợp nào là **property có một giá trị cụ thể**.
+In Java, a property may have no value. When representing that data in JSON, you must clearly decide which case is **property absent**, which case is **property with a null value**, and which case is **property with a concrete value**.
 
-`java.util.Optional<T>` cung cấp một cách biểu diễn có hoặc không có giá trị trong Java. Tuy nhiên, JSON không có kiểu Optional riêng. Để Jackson ánh xạ `Optional` thành giá trị JSON một cách tự nhiên, ứng dụng Jackson 2.x thường cần module `jackson-datatype-jdk8` với `Jdk8Module`.
+`java.util.Optional<T>` provides a way to represent the presence or absence of a value in Java. However, JSON does not have a dedicated `Optional` type. For Jackson to map `Optional` to JSON values naturally, Jackson 2.x applications typically need the `jackson-datatype-jdk8` module with `Jdk8Module`.
 
-Bài học này giải thích cách biểu diễn thuộc tính tùy chọn trong DTO, cách đăng ký module, hành vi serialize/deserialize, cách phân biệt absent và null, và khi nào cần một mô hình dữ liệu khác thay vì chỉ dùng Optional.
+This lesson explains how to represent optional properties in DTOs, how to register the module, serialization/deserialization behavior, how to distinguish absent from `null`, and when a different data model is needed instead of relying solely on `Optional`.
 
-## 1. Thuộc tính tùy chọn trong Java và JSON
+## 1. Optional Properties in Java and JSON
 
-Một thuộc tính tùy chọn là thuộc tính mà dữ liệu có thể không cung cấp hoặc không có giá trị. Ví dụ hồ sơ người dùng có nickname tùy chọn:
+An optional property is one for which the data may not be provided or may have no value. For example, a user profile has an optional nickname:
 
 ```json
 {
@@ -18,7 +18,7 @@ Một thuộc tính tùy chọn là thuộc tính mà dữ liệu có thể khô
 }
 ```
 
-Một hồ sơ khác không có nickname:
+Another profile without a nickname:
 
 ```json
 {
@@ -27,7 +27,7 @@ Một hồ sơ khác không có nickname:
 }
 ```
 
-Và một payload có nickname được gửi rõ ràng với giá trị null:
+And a payload where `nickname` is explicitly sent with a `null` value:
 
 ```json
 {
@@ -37,23 +37,23 @@ Và một payload có nickname được gửi rõ ràng với giá trị null:
 }
 ```
 
-Ba hình dạng trên cần được phân biệt:
+The three shapes above must be distinguished:
 
-| Trạng thái JSON | Ý nghĩa thường gặp |
+| JSON state | Common meaning |
 | --- | --- |
-| Property có giá trị, ví dụ `"nickname": "Annie"` | Người gửi cung cấp giá trị |
-| Property không xuất hiện | Người gửi không cung cấp property |
-| Property xuất hiện với `null` | Người gửi có gửi property và giá trị của nó là null |
+| Property with a value, e.g., `"nickname": "Annie"` | The sender provided a value |
+| Property absent | The sender did not provide the property |
+| Property present with `null` | The sender sent the property and its value is `null` |
 
-JSON không có literal `undefined`. Việc property không xuất hiện được thể hiện bằng cách bỏ hẳn tên property khỏi object.
+JSON has no `undefined` literal. An absent property is represented by omitting the property name from the object entirely.
 
-Ý nghĩa nghiệp vụ của missing và null phụ thuộc hợp đồng API. Với một API cập nhật hồ sơ, missing có thể nghĩa là giữ nguyên nickname hiện tại, còn null có thể nghĩa là xóa nickname. Với API tạo mới, cả hai có thể được xem là không cung cấp nickname. Jackson chỉ thực hiện parsing và mapping; ứng dụng phải định nghĩa ý nghĩa của từng trạng thái.
+The business meaning of missing and `null` depends on the API contract. For a profile update API, missing might mean keeping the current nickname, whereas `null` might mean clearing the nickname. For a creation API, both might be treated as not providing a nickname. Jackson only performs parsing and mapping; the application must define the meaning of each state.
 
-## 2. Optional trong Java
+## 2. Optional in Java
 
-`Optional<T>` là một container có thể chứa một giá trị không-null hoặc biểu diễn trạng thái không có giá trị.
+`Optional<T>` is a container that can hold a non-null value or represent the state of having no value.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<String> nickname = Optional.of("Annie");
@@ -61,20 +61,20 @@ Optional<String> nickname = Optional.of("Annie");
 Optional<String> missingNickname = Optional.empty();
 ```
 
-Các cách tạo Optional thường gặp:
+Common ways to create and use `Optional`:
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `Optional.of(value)` | Tạo Optional có giá trị; ném NullPointerException nếu value là null |
-| `Optional.ofNullable(value)` | Tạo Optional có giá trị nếu khác null, ngược lại là empty |
-| `Optional.empty()` | Tạo Optional không có giá trị |
-| `optional.isPresent()` | Kiểm tra có giá trị |
-| `optional.isEmpty()` | Kiểm tra không có giá trị (Java 11+) |
-| `optional.orElse(defaultValue)` | Lấy giá trị hoặc giá trị mặc định |
-| `optional.orElseGet(supplier)` | Lấy giá trị hoặc tính giá trị mặc định khi cần |
-| `optional.orElseThrow()` | Lấy giá trị hoặc ném exception |
+| `Optional.of(value)` | Creates an `Optional` with a value; throws `NullPointerException` if `value` is `null` |
+| `Optional.ofNullable(value)` | Creates an `Optional` with a value if non-null, otherwise empty |
+| `Optional.empty()` | Creates an `Optional` with no value |
+| `optional.isPresent()` | Checks whether a value is present |
+| `optional.isEmpty()` | Checks whether no value is present (Java 11+) |
+| `optional.orElse(defaultValue)` | Gets the value or a default value |
+| `optional.orElseGet(supplier)` | Gets the value or computes a default value when needed |
+| `optional.orElseThrow()` | Gets the value or throws an exception |
 
-Ví dụ dùng trong DTO:
+Example usage in a DTO:
 
 ```java
 public record UserResponse(
@@ -84,7 +84,7 @@ public record UserResponse(
 ) {}
 ```
 
-Khi có nickname:
+When `nickname` is present:
 
 ```java
 UserResponse user = new UserResponse(
@@ -94,7 +94,7 @@ UserResponse user = new UserResponse(
 );
 ```
 
-Khi không có nickname:
+When `nickname` is absent:
 
 ```java
 UserResponse user = new UserResponse(
@@ -104,53 +104,53 @@ UserResponse user = new UserResponse(
 );
 ```
 
-Optional không thể chứa một Java null bên trong. `Optional.ofNullable(null)` trả về `Optional.empty()`. Do đó, chỉ riêng Optional không thể biểu diễn đồng thời ba trạng thái độc lập: không cung cấp property, cung cấp null và cung cấp giá trị.
+`Optional` cannot hold a Java `null` inside. `Optional.ofNullable(null)` returns `Optional.empty()`. Therefore, `Optional` alone cannot simultaneously represent three independent states: property not provided, `null` provided, and value provided.
 
-### 2.1. Optional không thay thế validation
+### 2.1. Optional does not replace validation
 
-Optional biểu diễn sự hiện diện của một giá trị, không xác nhận giá trị đó hợp lệ.
+`Optional` represents the presence of a value, not whether that value is valid.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<String> email = Optional.of("not-an-email");
 ```
 
-Optional này có giá trị, nhưng chuỗi đó vẫn có thể không phải email hợp lệ. Ứng dụng vẫn cần validation về định dạng, độ dài, quyền sở hữu hoặc quy tắc nghiệp vụ.
+This `Optional` has a value, yet the string may still not be a valid email. The application still needs validation for format, length, ownership, or business rules.
 
-Tương tự, `Optional.empty()` không có nghĩa dữ liệu được phép thiếu trong mọi tình huống. Nếu trường là bắt buộc, validation hoặc constructor/domain rule phải từ chối trạng thái rỗng.
+Similarly, `Optional.empty()` does not mean data is allowed to be missing in every situation. If a field is required, validation or constructor/domain rules must reject the empty state.
 
-### 2.2. Optional có phù hợp làm field DTO không?
+### 2.2. Is Optional suitable as a DTO field?
 
-Theo thiết kế Java, Optional thường được dùng làm kiểu trả về khi một method có thể không tìm thấy kết quả. Dùng Optional làm field, tham số hoặc thành phần DTO là một lựa chọn thiết kế cần cân nhắc.
+By Java design, `Optional` is typically used as a return type when a method may not find a result. Using `Optional` as a field, parameter, or DTO component is a design choice that requires careful consideration.
 
-Có thể dùng Optional trong DTO khi:
+`Optional` can be used in a DTO when:
 
-- Hợp đồng JSON có một thuộc tính thực sự tùy chọn.
-- Đội ngũ muốn thể hiện rõ trạng thái có/không có giá trị ở tầng Java.
-- Jackson module và các framework liên quan được cấu hình, kiểm thử phù hợp.
+- The JSON contract has a genuinely optional property.
+- The team wants to explicitly express presence/absence in the Java layer.
+- Jackson modules and related frameworks are appropriately configured and tested.
 
-Cần cân nhắc kiểu field thông thường nullable khi:
+Consider ordinary nullable field types when:
 
-- Dự án dùng bean validation, persistence hoặc framework không xử lý Optional field như mong đợi.
-- Cần phân biệt missing, explicit null và giá trị cụ thể.
-- DTO cần mô tả patch/update với ngữ nghĩa ba trạng thái.
+- The project uses Bean Validation, persistence, or frameworks that do not handle `Optional` fields as expected.
+- You need to distinguish missing, explicit `null`, and a concrete value.
+- The DTO needs to describe patch/update operations with three-state semantics.
 
-Không nên dùng Optional chỉ để tránh mọi Java null. Hãy chọn kiểu dựa trên hợp đồng dữ liệu và cách các lớp trong ứng dụng xử lý nó.
+Do not use `Optional` solely to avoid every Java `null`. Choose the type based on the data contract and how the layers of the application process it.
 
-## 3. Module hỗ trợ Optional của Jackson
+## 3. Jackson's Optional Support Module
 
-Jackson core/databind không tự định nghĩa JSON token cho Optional. Với Jackson 2.x, module dành cho các kiểu dữ liệu Java 8 là:
+Jackson core/databind does not natively define JSON tokens for `Optional`. For Jackson 2.x, the module for Java 8 data types is:
 
 - Artifact: `jackson-datatype-jdk8`
 - Module class: `com.fasterxml.jackson.datatype.jdk8.Jdk8Module`
-- Kiểu được hỗ trợ gồm `Optional<T>` và các biến thể primitive như `OptionalInt`, `OptionalLong`, `OptionalDouble`.
+- Supported types include `Optional<T>` and primitive variants such as `OptionalInt`, `OptionalLong`, `OptionalDouble`.
 
-Module đăng ký serializer/deserializer để Jackson chuyển đổi Optional thành giá trị JSON bên trong thay vì coi Optional như một JavaBean thông thường.
+The module registers serializers/deserializers so Jackson converts `Optional` into the underlying JSON value instead of treating `Optional` like an ordinary JavaBean.
 
-### 3.1. Khai báo dependency Gradle
+### 3.1. Declaring the Gradle dependency
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -158,11 +158,11 @@ dependencies {
 }
 ```
 
-Nếu dự án không dùng BOM hoặc dependency platform để quản lý Jackson, cần khai báo version tương thích với các artifact Jackson còn lại. Không nên để `jackson-databind`, `jackson-core`, `jackson-annotations` và module JDK 8 lệch phiên bản tùy tiện.
+If the project does not use a BOM or dependency platform to manage Jackson, declare a version compatible with the remaining Jackson artifacts. Do not let `jackson-databind`, `jackson-core`, `jackson-annotations`, and the JDK 8 module drift to mismatched versions arbitrarily.
 
-### 3.2. Khai báo dependency Maven
+### 3.2. Declaring the Maven dependency
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -171,18 +171,18 @@ Với Maven:
 </dependency>
 ```
 
-Nếu dự án dùng Spring Boot parent/BOM hoặc Jackson BOM, hãy để dependency management quản lý version. Nếu không, khai báo version rõ ràng và giữ các artifact Jackson trong cùng một release line phù hợp.
+If the project uses a Spring Boot parent/BOM or Jackson BOM, let dependency management manage the version. Otherwise, declare the version explicitly and keep Jackson artifacts on the same matching release line.
 
-### 3.3. Đăng ký Jdk8Module trong ứng dụng Java độc lập
+### 3.3. Registering Jdk8Module in a standalone Java application
 
-Có thể đăng ký trực tiếp:
+You can register it directly:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
     .registerModule(new Jdk8Module());
 ```
 
-Hoặc dùng JsonMapper builder:
+Or use the `JsonMapper` builder:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -190,22 +190,22 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Sau khi cấu hình xong, hãy tái sử dụng mapper. Không thay đổi cấu hình module trong lúc các luồng đang dùng mapper.
+Once configured, reuse the mapper. Do not mutate module configuration while threads are using the mapper.
 
-Một lựa chọn khác là:
+Another option is:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
     .findAndRegisterModules();
 ```
 
-`findAndRegisterModules()` tìm các module có thể phát hiện qua cơ chế service loader trên classpath. Cách này thuận tiện khi ứng dụng có nhiều module, nhưng việc đăng ký tường minh giúp cấu hình dễ đọc và dễ dự đoán hơn trong ví dụ hoặc ứng dụng nhỏ.
+`findAndRegisterModules()` discovers modules available via the service loader mechanism on the classpath. This is convenient when the application has many modules, though explicit registration makes configuration easier to read and predict in examples or small applications.
 
-### 3.4. Sử dụng với Spring Boot
+### 3.4. Using with Spring Boot
 
-Trong ứng dụng Spring Boot, module Jackson có mặt trên classpath thường được tích hợp vào mapper do framework cấu hình. Tuy nhiên, cần kiểm tra phiên bản Spring Boot và cách dự án tùy chỉnh `ObjectMapper`.
+In a Spring Boot application, Jackson modules present on the classpath are normally integrated into the framework-configured mapper. However, verify your Spring Boot version and how the project customizes `ObjectMapper`.
 
-Ưu tiên inject mapper do Spring quản lý:
+Prefer injecting the Spring-managed mapper:
 
 ```java
 @Service
@@ -219,15 +219,15 @@ public class UserJsonService {
 }
 ```
 
-Không nên tạo `new ObjectMapper()` riêng trong service rồi kỳ vọng mapper đó có cùng module, naming strategy, inclusion rule và customizer với mapper HTTP của Spring Boot.
+Do not instantiate a separate `new ObjectMapper()` inside a service and expect it to share the same modules, naming strategies, inclusion rules, and customizers as Spring Boot's HTTP mapper.
 
-Nếu dự án có custom mapper hoặc builder riêng, hãy bảo đảm `Jdk8Module` được đăng ký trên đúng mapper dùng cho request/response. Viết integration test qua Spring context để xác nhận hành vi thực tế.
+If the project has a custom mapper or builder, ensure `Jdk8Module` is registered on the exact mapper used for requests/responses. Write an integration test through the Spring context to confirm actual behavior.
 
-## 4. Serialize Optional thành JSON
+## 4. Serializing Optional to JSON
 
-Sau khi đăng ký `Jdk8Module`, Optional được biểu diễn bằng giá trị chứa bên trong.
+Once `Jdk8Module` is registered, `Optional` is represented by the value it contains.
 
-### 4.1. Optional có giá trị
+### 4.1. Present Optional
 
 ```java
 public record UserResponse(
@@ -245,7 +245,7 @@ UserResponse user = new UserResponse(
 String json = mapper.writeValueAsString(user);
 ```
 
-JSON có dạng:
+The JSON looks like:
 
 ```json
 {
@@ -255,7 +255,7 @@ JSON có dạng:
 }
 ```
 
-Jackson ghi giá trị bên trong Optional. Nó không tạo object kiểu:
+Jackson writes the value inside the `Optional`. It does not produce an object like:
 
 ```json
 {
@@ -266,11 +266,11 @@ Jackson ghi giá trị bên trong Optional. Nó không tạo object kiểu:
 }
 ```
 
-Optional là chi tiết biểu diễn trong Java; JSON vẫn giữ kiểu string của hợp đồng.
+`Optional` is a Java representation detail; JSON preserves the contract's `string` type.
 
 ### 4.2. Optional.empty()
 
-Khi Optional không có giá trị:
+When `Optional` has no value:
 
 ```java
 UserResponse user = new UserResponse(
@@ -282,7 +282,7 @@ UserResponse user = new UserResponse(
 String json = mapper.writeValueAsString(user);
 ```
 
-Theo cấu hình mặc định, Optional.empty thường được serialize thành JSON null:
+Under default settings, `Optional.empty` is normally serialized as JSON `null`:
 
 ```json
 {
@@ -292,11 +292,11 @@ Theo cấu hình mặc định, Optional.empty thường được serialize thà
 }
 ```
 
-Nếu hợp đồng yêu cầu bỏ hẳn property không có giá trị, cần cấu hình inclusion. Việc Optional.empty được ghi thành null hay bị loại khỏi object là hai hành vi khác nhau.
+If the contract requires omitting properties with no value altogether, configure inclusion. Whether `Optional.empty` is written as `null` or excluded from the object are two different behaviors.
 
-### 4.3. Bỏ qua Optional.empty bằng NON_ABSENT
+### 4.3. Omitting Optional.empty with NON_ABSENT
 
-Dùng `JsonInclude.Include.NON_ABSENT` để loại các giá trị absent, bao gồm Optional.empty:
+Use `JsonInclude.Include.NON_ABSENT` to omit absent values, including `Optional.empty`:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_ABSENT)
@@ -307,7 +307,7 @@ public record UserResponse(
 ) {}
 ```
 
-Với `Optional.empty()`, JSON có thể được ghi như sau:
+With `Optional.empty()`, JSON can be written as:
 
 ```json
 {
@@ -316,7 +316,7 @@ Với `Optional.empty()`, JSON có thể được ghi như sau:
 }
 ```
 
-Có thể áp dụng ở cấp property:
+It can be applied at the property level:
 
 ```java
 public record UserResponse(
@@ -327,7 +327,7 @@ public record UserResponse(
 ) {}
 ```
 
-Hoặc cấu hình inclusion ở cấp mapper nếu chính sách đó áp dụng cho nhiều DTO:
+Or configure inclusion at the mapper level if that policy applies to many DTOs:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -342,28 +342,28 @@ mapper.setDefaultPropertyInclusion(
 );
 ```
 
-Hãy cân nhắc phạm vi cấu hình. Inclusion toàn cục ảnh hưởng đến nhiều kiểu property khác, nên annotation ở property/DTO có thể phù hợp hơn khi hợp đồng chỉ yêu cầu bỏ qua một số Optional.
+Consider the scope of configuration. Global inclusion affects many other property types, so property/DTO-level annotations may be more suitable when the contract only requires omitting certain `Optional` fields.
 
-### 4.4. NON_NULL khác NON_ABSENT như thế nào?
+### 4.4. How does NON_NULL differ from NON_ABSENT?
 
-| Inclusion | Hành vi với Optional.empty | Hành vi với Java null |
+| Inclusion | Behavior with Optional.empty | Behavior with Java null |
 | --- | --- | --- |
-| `ALWAYS` | Ghi property; serializer Optional thường ghi JSON null | Ghi null |
-| `NON_NULL` | Optional object không phải Java null nên thường vẫn được xét để ghi; kết quả thường là JSON null | Bỏ property |
-| `NON_ABSENT` | Bỏ property Optional.empty | Bỏ property null |
-| `NON_EMPTY` | Có thể bỏ giá trị được xem là empty theo serializer | Bỏ property null |
+| `ALWAYS` | Emits property; `Optional` serializer typically writes JSON `null` | Writes `null` |
+| `NON_NULL` | The `Optional` object is not Java `null` so it is usually still evaluated for writing; result is usually JSON `null` | Omits property |
+| `NON_ABSENT` | Omits `Optional.empty` property | Omits `null` property |
+| `NON_EMPTY` | Can omit values considered empty by the serializer | Omits `null` property |
 
-Với mục tiêu cụ thể là không xuất Optional.empty, `NON_ABSENT` diễn đạt đúng ý định hơn `NON_NULL`.
+For the specific goal of not emitting `Optional.empty`, `NON_ABSENT` expresses the intent more accurately than `NON_NULL`.
 
-Không nên dựa vào việc Optional là object non-null để suy ra JSON sẽ luôn có string. Serializer của module xử lý Optional.empty như giá trị absent và có thể ghi null hoặc loại bỏ tùy inclusion.
+Do not rely on `Optional` being a non-null object to infer that JSON will always contain a string. The module's serializer treats `Optional.empty` as an absent value and can write `null` or omit it depending on inclusion.
 
-## 5. Deserialize JSON thành Optional
+## 5. Deserializing JSON into Optional
 
-Khi có `Jdk8Module`, Jackson có thể đọc giá trị JSON bên trong thành kiểu Optional tương ứng.
+With `Jdk8Module`, Jackson can read the inner JSON value into the corresponding `Optional` type.
 
-### 5.1. JSON có giá trị
+### 5.1. JSON with a value
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -381,9 +381,9 @@ UserResponse user = mapper.readValue(json, UserResponse.class);
 String nickname = user.nickname().orElse("No nickname");
 ```
 
-Property string được ánh xạ thành `Optional.of("Annie")`.
+The string property is mapped to `Optional.of("Annie")`.
 
-### 5.2. JSON có explicit null
+### 5.2. JSON with explicit null
 
 Payload:
 
@@ -395,17 +395,17 @@ Payload:
 }
 ```
 
-Với Jdk8Module, giá trị null của property Optional thông thường được biểu diễn thành Optional.empty, theo null handling của module và mapper.
+With `Jdk8Module`, a `null` value for an `Optional` property is typically represented as `Optional.empty`, according to the module and mapper's null handling.
 
 ```java
 if (user.nickname().isEmpty()) {
-    // Không có nickname khả dụng.
+    // No nickname available.
 }
 ```
 
-Điều này có nghĩa Optional thông thường không giữ được thông tin rằng property đã xuất hiện rõ ràng với null hay không xuất hiện. Nếu nghiệp vụ cần phân biệt hai trạng thái đó, phải giữ thông tin presence ở một lớp khác.
+This means ordinary `Optional` does not retain whether the property appeared explicitly with `null` or did not appear at all. If business logic needs to distinguish those two states, presence information must be kept at another layer.
 
-### 5.3. JSON không có property
+### 5.3. JSON missing the property
 
 Payload:
 
@@ -416,11 +416,11 @@ Payload:
 }
 ```
 
-Với JavaBean mutable, khi property không xuất hiện, Jackson thường không gọi setter tương ứng. Giá trị cuối cùng vì thế có thể là giá trị khởi tạo của field, hoặc null nếu không khởi tạo.
+With a mutable JavaBean, when a property does not appear, Jackson normally does not invoke the corresponding setter. The final value can therefore be the field's initializer, or `null` if uninitialized.
 
-Với constructor-based DTO hoặc record, giá trị property bị thiếu được xử lý theo cơ chế creator parameter và cấu hình absent/null của Jackson. Không nên giả định mọi kiểu DTO đều tự nhận Optional.empty khi field vắng mặt. Hãy khởi tạo mặc định hoặc kiểm thử đúng kiểu DTO và phiên bản Jackson đang sử dụng.
+With constructor-based DTOs or records, missing property values are handled by Jackson's creator parameter mechanism and absent/null configuration. Do not assume every DTO type automatically receives `Optional.empty` when a field is absent. Initialize a default explicitly or test with your exact DTO type and Jackson version.
 
-Ví dụ JavaBean có giá trị mặc định rõ ràng:
+Example of a JavaBean with an explicit default:
 
 ```java
 public class UserRequest {
@@ -436,13 +436,13 @@ public class UserRequest {
 }
 ```
 
-Nếu field không xuất hiện và setter không được gọi, field vẫn giữ `Optional.empty()` đã khởi tạo.
+If the field is absent and the setter is not called, the field retains the initialized `Optional.empty()`.
 
-### 5.4. Bật cấu hình đọc absent như null
+### 5.4. Enabling reading absent as null
 
-`Jdk8Module` có tùy chọn liên quan đến cách xử lý absent value khi deserialize, tùy phiên bản module. Một số phiên bản cung cấp cấu hình `configureReadAbsentAsNull` để yêu cầu absent value được xử lý như null thay vì giá trị absent mặc định.
+`Jdk8Module` has an option related to how absent values are handled during deserialization, depending on the module version. Some versions provide `configureReadAbsentAsNull` to request that absent values be handled as `null` rather than the default absent value.
 
-Ví dụ với API module hỗ trợ tùy chọn này:
+Example with a module API supporting this option:
 
 ```java
 Jdk8Module module = new Jdk8Module()
@@ -452,49 +452,49 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Hãy xem Javadoc đúng phiên bản Jackson đang dùng trước khi bật tùy chọn này, vì nó ảnh hưởng tới ý nghĩa của property bị thiếu. Với DTO patch, thay đổi absent thành null có thể làm mất khả năng phân biệt “không gửi field” và “gửi null”.
+Check the Javadoc for the exact Jackson version you are using before enabling this option, as it affects the meaning of missing properties. For patch DTOs, turning absent into `null` can destroy the ability to distinguish "field not sent" from "sent `null`".
 
-## 6. Optional và ba trạng thái của thuộc tính
+## 6. Optional and the Three States of a Property
 
-Đây là phần quan trọng khi thiết kế API cập nhật.
+This is critical when designing update APIs.
 
-Giả sử một endpoint cập nhật nickname:
+Suppose an endpoint updates `nickname`:
 
-- Client gửi `{"nickname":"Annie"}`: đặt nickname thành Annie.
-- Client gửi `{"nickname":null}`: xóa nickname.
-- Client bỏ hẳn property nickname: giữ nguyên nickname hiện tại.
+- Client sends `{"nickname":"Annie"}`: set `nickname` to `Annie`.
+- Client sends `{"nickname":null}`: clear `nickname`.
+- Client omits the `nickname` property altogether: keep the current `nickname`.
 
-Một `Optional<String>` thông thường chỉ biểu diễn hai trạng thái:
+A plain `Optional<String>` only represents two states:
 
-- Có giá trị: `Optional.of("Annie")`.
-- Không có giá trị: `Optional.empty()`.
+- Has value: `Optional.of("Annie")`.
+- Has no value: `Optional.empty()`.
 
-Nó không giữ riêng thông tin presence của JSON property. Explicit null và missing có thể cùng trở thành Optional.empty tùy cách deserialize. Vì vậy, không nên dùng Optional đơn lẻ khi logic patch cần ba trạng thái.
+It does not separately store JSON property presence. Explicit `null` and missing can both become `Optional.empty` depending on deserialization. Therefore, do not use `Optional` alone when patch logic requires three states.
 
-### 6.1. Kiểm tra presence bằng JsonNode
+### 6.1. Checking presence with JsonNode
 
-Có thể đọc request thành tree trước:
+You can read the request into a tree first:
 
 ```java
 JsonNode root = mapper.readTree(json);
 
 if (!root.has("nickname")) {
-    // Không gửi nickname: giữ nguyên.
+    // nickname not sent: keep unchanged.
 } else if (root.get("nickname").isNull()) {
-    // Gửi null: xóa nickname.
+    // null sent: clear nickname.
 } else {
     String nickname = root.get("nickname").asText();
-    // Gán nickname mới.
+    // Assign new nickname.
 }
 ```
 
-`has("nickname")` kiểm tra property có xuất hiện hay không. Nếu property tồn tại với JSON null, `has` vẫn trả true; kiểm tra tiếp `isNull()` để phân biệt.
+`has("nickname")` checks whether the property appears. If the property exists with JSON `null`, `has` still returns `true`; check `isNull()` next to distinguish.
 
-Có thể đóng gói thành helper để tránh lặp logic trong nhiều endpoint.
+This can be encapsulated into a helper to avoid repeating logic across endpoints.
 
-### 6.2. Dùng kiểu biểu diễn ba trạng thái
+### 6.2. Using a three-state representation type
 
-Với API patch phức tạp, có thể tạo một kiểu riêng biểu diễn:
+For complex patch APIs, you can create a dedicated type representing:
 
 ```java
 public sealed interface FieldUpdate<T> {
@@ -507,34 +507,34 @@ public sealed interface FieldUpdate<T> {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Trạng thái | Hành động |
+| State | Action |
 | --- | --- |
-| `Unspecified` | Giữ giá trị hiện tại |
-| `Clear` | Xóa giá trị |
-| `SetValue(value)` | Đặt giá trị mới |
+| `Unspecified` | Keep current value |
+| `Clear` | Clear value |
+| `SetValue(value)` | Set new value |
 
-Jackson không tự biết quy ước của kiểu custom này nếu chưa có deserializer hoặc lớp chuyển đổi phù hợp. Có thể viết custom deserializer, dùng JsonNode để chuyển đổi ở service boundary, hoặc sử dụng một thư viện wrapper nullable có module Jackson tương ứng.
+Jackson does not automatically know the convention of this custom type without an appropriate deserializer or conversion layer. You can write a custom deserializer, use `JsonNode` to convert at the service boundary, or use a nullable wrapper library with a corresponding Jackson module.
 
-Điểm quan trọng là mô hình Java phải giữ được thông tin presence nếu nghiệp vụ cần nó.
+The key point is that the Java model must preserve presence information if business logic requires it.
 
-### 6.3. So sánh Optional, nullable và JsonNode
+### 6.3. Comparing Optional, nullable, and JsonNode
 
-| Mô hình | Có giá trị | Null rõ ràng | Missing rõ ràng |
+| Model | Has value | Explicit null | Explicit missing |
 | --- | --- | --- | --- |
-| Kiểu Java nullable như String | Có | Có thể là Java null | Không tự phân biệt sau mapping thông thường |
-| Optional<T> | Có | Thường được gộp vào empty khi deserialize | Không tự phân biệt với empty/null |
-| JsonNode | Có node giá trị | Có NullNode | Có thể nhận diện MissingNode/không có property |
-| Kiểu FieldUpdate<T> tùy chỉnh | Có | Có thể biểu diễn Clear riêng | Có thể biểu diễn Unspecified riêng |
+| Nullable Java type such as `String` | Yes | Can be Java `null` | Not automatically distinguished after normal mapping |
+| `Optional<T>` | Yes | Usually merged into empty during deserialization | Not automatically distinguished from empty/null |
+| `JsonNode` | Has value node | Has `NullNode` | Can identify `MissingNode`/absent property |
+| Custom `FieldUpdate<T>` type | Yes | Can represent `Clear` separately | Can represent `Unspecified` separately |
 
-Chọn mô hình theo ngữ nghĩa API. Optional phù hợp khi chỉ cần có/không có giá trị. JsonNode hoặc wrapper ba trạng thái phù hợp khi presence là thông tin nghiệp vụ.
+Choose a model matching the API semantics. `Optional` fits when you only need value presence/absence. `JsonNode` or a three-state wrapper fits when presence is business information.
 
-## 7. Optional lồng với generic và collection
+## 7. Nesting Optional with Generics and Collections
 
-Optional có thể xuất hiện bên trong kiểu generic phức tạp. Jdk8Module cung cấp serializer/deserializer cho Optional; Jackson Databind tiếp tục xử lý các kiểu lồng bên trong theo kiểu được khai báo.
+`Optional` can appear inside complex generic types. `Jdk8Module` provides serializers/deserializers for `Optional`; Jackson Databind continues processing the inner nested types according to their declared types.
 
-### 7.1. Optional chứa object
+### 7.1. Optional containing an object
 
 ```java
 public record UserSummary(
@@ -547,7 +547,7 @@ public record SearchResult(
 ) {}
 ```
 
-JSON khi có object:
+JSON when the object is present:
 
 ```json
 {
@@ -558,9 +558,9 @@ JSON khi có object:
 }
 ```
 
-Jackson đọc object thành `UserSummary` rồi bọc vào Optional.
+Jackson reads the object into `UserSummary` and wraps it in `Optional`.
 
-### 7.2. Optional chứa List
+### 7.2. Optional containing a List
 
 ```java
 public record SearchResult(
@@ -568,7 +568,7 @@ public record SearchResult(
 ) {}
 ```
 
-Giá trị có dữ liệu:
+Value with data:
 
 ```json
 {
@@ -579,33 +579,33 @@ Giá trị có dữ liệu:
 }
 ```
 
-`Optional<List<UserSummary>>` phân biệt một danh sách có mặt với một Optional không có danh sách. Tuy nhiên, khi danh sách rỗng, đó vẫn là một giá trị có mặt: `Optional.of(List.of())`. Nó khác `Optional.empty()`.
+`Optional<List<UserSummary>>` distinguishes a present list from an `Optional` with no list. However, when the list is empty, it is still a present value: `Optional.of(List.of())`. It differs from `Optional.empty()`.
 
-| Giá trị Java | Ý nghĩa |
+| Java value | Meaning |
 | --- | --- |
-| `Optional.empty()` | Không có danh sách |
-| `Optional.of(List.of())` | Có danh sách, nhưng danh sách rỗng |
-| `Optional.of(List.of(user))` | Có danh sách với phần tử |
+| `Optional.empty()` | No list |
+| `Optional.of(List.of())` | List present, but list is empty |
+| `Optional.of(List.of(user))` | List present with elements |
 
-### 7.3. List chứa Optional
+### 7.3. List containing Optional
 
-Cũng có thể khai báo:
+You can also declare:
 
 ```java
 List<Optional<String>> aliases;
 ```
 
-Kiểu này biểu diễn mỗi vị trí có thể có hoặc không có giá trị. Nhưng JSON array có thể chứa null trực tiếp, và cách mô hình này thường làm code phức tạp hơn. Hãy chỉ dùng khi mỗi phần tử thực sự có ngữ nghĩa presence riêng.
+This type expresses that each position may or may not have a value. However, JSON arrays can hold `null` directly, and modeling this way often complicates code. Use it only when each element genuinely has its own presence semantics.
 
-### 7.4. Optional primitive
+### 7.4. Primitive Optionals
 
-Module JDK 8 hỗ trợ các kiểu:
+The JDK 8 module supports the types:
 
 - `OptionalInt`
 - `OptionalLong`
 - `OptionalDouble`
 
-Ví dụ:
+Example:
 
 ```java
 public record Metrics(
@@ -615,15 +615,15 @@ public record Metrics(
 ) {}
 ```
 
-Các kiểu này tránh boxing thành `Optional<Integer>`, `Optional<Long>` hoặc `Optional<Double>` trong Java API. Khi dùng với Jackson, vẫn cần đăng ký `Jdk8Module` và kiểm tra hình dạng JSON trong test.
+These types avoid boxing to `Optional<Integer>`, `Optional<Long>`, or `Optional<Double>` in Java APIs. When using with Jackson, you still must register `Jdk8Module` and verify the JSON shape in tests.
 
-Không dùng OptionalDouble cho dữ liệu tài chính cần chính xác thập phân; hãy dùng Optional<BigDecimal> nếu cần giữ precision.
+Do not use `OptionalDouble` for financial data requiring decimal accuracy; use `Optional<BigDecimal>` if precision must be preserved.
 
-## 8. Kiểm soát inclusion cho Optional
+## 8. Controlling Inclusion for Optional
 
-Inclusion rule quyết định property nào được ghi ra JSON. Với Optional, cần hiểu khác biệt giữa Optional.empty, Java null và Optional có giá trị.
+Inclusion rules determine which properties are written to JSON. With `Optional`, you must understand the difference among `Optional.empty`, Java `null`, and a present `Optional`.
 
-### 8.1. Inclusion theo property
+### 8.1. Property-level inclusion
 
 ```java
 public record UserResponse(
@@ -633,27 +633,27 @@ public record UserResponse(
 ) {}
 ```
 
-Khi nickname là Optional.empty, property bị loại khỏi JSON. Khi nickname có giá trị, property được ghi. Khi component Java là null thay vì một Optional, NON_ABSENT cũng loại giá trị đó.
+When `nickname` is `Optional.empty`, the property is omitted from JSON. When `nickname` has a value, the property is written. When the Java component is `null` rather than an `Optional`, `NON_ABSENT` also omits that value.
 
-### 8.2. Inclusion cho nội dung bên trong
+### 8.2. Inclusion for inner content
 
-`JsonInclude` còn có thuộc tính `content` để điều khiển inclusion của nội dung container/map. Với Optional, hành vi cụ thể phụ thuộc serializer/module và phiên bản. Nếu cần kiểm soát một quy tắc phức tạp, hãy kiểm thử JSON output thay vì suy luận chỉ từ tên inclusion.
+`JsonInclude` also has the `content` attribute to control inclusion of container/map content. With `Optional`, specific behavior depends on the serializer/module and version. If you need to control a complex rule, test the JSON output rather than inferring solely from inclusion names.
 
-### 8.3. Tránh tạo Optional null
+### 8.3. Avoiding null Optional references
 
-Một field khai báo kiểu Optional nhưng bản thân field lại là Java null sẽ làm mất mục tiêu biểu diễn rõ ràng của Optional:
+A field declared as `Optional` whose reference itself is Java `null` defeats the goal of expressing presence clearly with `Optional`:
 
 ```java
-Optional<String> nickname = null; // Không nên
+Optional<String> nickname = null; // Avoid
 ```
 
-Hãy giữ invariant rằng Optional reference luôn là một object Optional, có thể empty hoặc chứa giá trị:
+Maintain the invariant that an `Optional` reference is always an `Optional` object, either empty or holding a value:
 
 ```java
 Optional<String> nickname = Optional.empty();
 ```
 
-Với constructor/record, bảo đảm nơi tạo object không truyền Java null vào component Optional nếu hợp đồng yêu cầu Optional.empty. Có thể kiểm tra trong compact constructor:
+With constructors/records, ensure callers do not pass Java `null` into an `Optional` component if the contract requires `Optional.empty`. You can check in a compact constructor:
 
 ```java
 public record UserResponse(
@@ -666,36 +666,36 @@ public record UserResponse(
 }
 ```
 
-Nếu muốn chuẩn hóa Java null thành empty, có thể dùng `Optional.ofNullable` ở ranh giới tạo DTO, nhưng không nên âm thầm thay đổi dữ liệu nếu null mang ý nghĩa riêng.
+If you want to normalize Java `null` to empty, you can use `Optional.ofNullable` at the DTO creation boundary, but do not silently alter data if `null` carries a distinct meaning.
 
-## 9. Lỗi thường gặp khi dùng Optional với Jackson
+## 9. Common Errors When Using Optional with Jackson
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Jackson serialize Optional như object hoặc báo lỗi | Chưa đăng ký Jdk8Module hoặc mapper đang dùng thiếu module | Thêm jackson-datatype-jdk8 và đăng ký module trên đúng mapper |
-| Optional.empty xuất hiện thành null dù muốn bỏ field | Inclusion đang là ALWAYS hoặc rule không phù hợp | Dùng NON_ABSENT ở property/type |
-| Dùng NON_NULL nhưng Optional.empty vẫn được ghi | Optional.empty là object Optional không phải Java null | Dùng NON_ABSENT |
-| Field không xuất hiện nhưng component Optional không như mong đợi | Creator/record/mutable bean xử lý absent khác nhau | Kiểm tra constructor, giá trị khởi tạo và module version |
-| Không phân biệt explicit null với missing | Optional gộp các trạng thái không có giá trị | Dùng JsonNode hoặc wrapper ba trạng thái |
-| Spring Boot endpoint không giống test mapper | Hai mapper có module/configuration khác nhau | Test bằng mapper bean và HTTP converter thực tế |
-| Optional có giá trị nhưng JSON sai kiểu | Kiểu generic hoặc DTO bên trong không phù hợp | Kiểm tra type signature và JSON payload |
-| Optional field Java bị null | Code khởi tạo/truyền null thay vì Optional.empty | Chuẩn hóa invariant ở constructor/factory |
+| Jackson serializes `Optional` as an object or throws an error | `Jdk8Module` not registered or the mapper in use lacks the module | Add `jackson-datatype-jdk8` and register the module on the right mapper |
+| `Optional.empty` appears as `null` even though field should be omitted | Inclusion is `ALWAYS` or unsuitable rule | Use `NON_ABSENT` on the property/type |
+| Used `NON_NULL` yet `Optional.empty` is still written | `Optional.empty` is an `Optional` object, not Java `null` | Use `NON_ABSENT` |
+| Field absent yet `Optional` component differs from expectations | Creator/record/mutable bean handles absent differently | Check constructors, initializers, and module version |
+| Cannot distinguish explicit `null` from missing | `Optional` merges non-value states | Use `JsonNode` or a three-state wrapper |
+| Spring Boot endpoint differs from test mapper | Two mappers have different modules/configurations | Test using the actual mapper bean and HTTP converter |
+| `Optional` has a value yet JSON has the wrong type | Generic type or inner DTO mismatch | Check type signature and JSON payload |
+| Java `Optional` field is `null` | Code initialized/passed `null` instead of `Optional.empty` | Enforce invariant in constructor/factory |
 
-Khi debug, hãy kiểm tra theo thứ tự:
+When debugging, check in order:
 
-1. Mapper thực tế đã đăng ký `Jdk8Module` chưa?
-2. Runtime classpath có đúng artifact/version không?
-3. Property đang serialize hay deserialize?
-4. JSON gửi giá trị, null hay không gửi property?
-5. Inclusion rule có phải `NON_ABSENT` không?
-6. DTO là mutable bean, constructor-based class hay record?
-7. Nghiệp vụ có cần phân biệt missing với explicit null không?
+1. Has the actual mapper registered `Jdk8Module`?
+2. Does the runtime classpath have the right artifact/version?
+3. Is the property being serialized or deserialized?
+4. Does the JSON send a value, `null`, or omit the property?
+5. Is the inclusion rule `NON_ABSENT`?
+6. Is the DTO a mutable bean, constructor-based class, or record?
+7. Does business logic need to distinguish missing from explicit `null`?
 
-## 10. Kiểm thử Optional với Jackson
+## 10. Testing Optional with Jackson
 
-Một test nên xác nhận module đã unwrap Optional và round-trip đúng.
+A test should confirm that the module unwraps `Optional` and round-trips properly.
 
-### 10.1. Test Optional có giá trị
+### 10.1. Testing present Optional
 
 ```java
 class OptionalMappingTest {
@@ -718,7 +718,7 @@ class OptionalMappingTest {
 }
 ```
 
-### 10.2. Test Optional.empty mặc định
+### 10.2. Testing default Optional.empty
 
 ```java
 @Test
@@ -737,9 +737,9 @@ void serializesEmptyOptionalAsJsonNullByDefault() throws Exception {
 }
 ```
 
-Test này minh họa hành vi mặc định khi không áp dụng NON_ABSENT. Nếu DTO có inclusion annotation, kết quả cần được kiểm tra theo annotation đó.
+This test illustrates default behavior when `NON_ABSENT` is not applied. If the DTO has an inclusion annotation, the result must be verified against that annotation.
 
-### 10.3. Test NON_ABSENT
+### 10.3. Testing NON_ABSENT
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_ABSENT)
@@ -762,7 +762,7 @@ void omitsEmptyOptionalWithNonAbsent() throws Exception {
 }
 ```
 
-### 10.4. Test deserialize giá trị và null
+### 10.4. Testing deserializing values and null
 
 ```java
 @Test
@@ -790,11 +790,11 @@ void readsExplicitNullAsEmptyOptional() throws Exception {
 }
 ```
 
-Hãy bổ sung test riêng cho property bị thiếu trên đúng loại DTO mà ứng dụng dùng. Với record, JavaBean có initializer và constructor thông thường, hành vi absent có thể khác nhau; test cần phản ánh cấu hình thực tế chứ không dựa trên giả định chung.
+Add separate tests for missing properties on the exact DTO kind used by the application. Between records, JavaBeans with initializers, and ordinary constructors, absent behavior can differ; tests should reflect actual configuration rather than general assumptions.
 
-## 11. Thiết kế API cập nhật với Optional
+## 11. Designing Update APIs with Optional
 
-Với endpoint tạo mới, một Optional có thể phù hợp để biểu diễn field không bắt buộc:
+For a creation endpoint, an `Optional` can fit to represent an optional field:
 
 ```java
 public record CreateProfileRequest(
@@ -803,50 +803,50 @@ public record CreateProfileRequest(
 ) {}
 ```
 
-Tuy nhiên, với endpoint patch, cần xác định rõ missing và null có hành vi khác nhau không.
+However, for a patch endpoint, clearly determine whether missing and `null` have different behaviors.
 
-Một bảng hợp đồng ví dụ:
+An example contract table:
 
-| Request JSON | Hành động |
+| Request JSON | Action |
 | --- | --- |
-| `{}` | Không thay đổi nickname |
-| `{"nickname": null}` | Xóa nickname |
-| `{"nickname": "Annie"}` | Đặt nickname thành Annie |
+| `{}` | Do not change nickname |
+| `{"nickname": null}` | Clear nickname |
+| `{"nickname": "Annie"}` | Set nickname to `Annie` |
 
-Nếu chỉ deserialize vào Optional, hai trường hợp đầu có thể cùng trở thành empty. Vì vậy, hãy đọc JsonNode hoặc dùng wrapper có trạng thái presence rõ ràng trước khi cập nhật entity.
+If you only deserialize into `Optional`, the first two cases can both become empty. Therefore, read `JsonNode` or use a wrapper with explicit presence state before updating the entity.
 
-Đừng để service suy luận ý nghĩa patch từ một Optional.empty duy nhất nếu API cần ba trạng thái. Điều đó dễ dẫn đến việc vô tình xóa dữ liệu hoặc không áp dụng thay đổi mà client đã yêu cầu.
+Do not let the service infer patch intent from a single `Optional.empty` if the API needs three states. That easily leads to accidentally deleting data or failing to apply changes the client requested.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Practice Exercise
 
-Xây dựng một API hồ sơ người dùng với field nickname tùy chọn:
+Build a user profile API with an optional `nickname` field:
 
-1. Khai báo dependency `jackson-datatype-jdk8` theo build tool của dự án.
-2. Đăng ký `Jdk8Module` trong mapper Java độc lập.
-3. Tạo record `UserResponse` có component `Optional<String> nickname`.
-4. Serialize Optional.of("Annie") và quan sát JSON string.
-5. Serialize Optional.empty và quan sát JSON null mặc định.
-6. Thêm `@JsonInclude(NON_ABSENT)` và xác nhận property bị bỏ khỏi output.
-7. Deserialize JSON có nickname string và kiểm tra Optional.of.
-8. Deserialize JSON có nickname null và kiểm tra Optional.empty.
-9. Thử payload không có nickname với record và JavaBean có initializer; ghi nhận hành vi trên phiên bản Jackson thực tế.
-10. Viết test Spring Boot dùng mapper bean thật để xác nhận module được đăng ký.
-11. Thiết kế PATCH payload cần phân biệt missing, null và giá trị cụ thể; dùng JsonNode hoặc wrapper ba trạng thái.
-12. Kiểm tra validation để bảo đảm field bắt buộc không bị xem là hợp lệ chỉ vì được bọc trong Optional.
+1. Declare the `jackson-datatype-jdk8` dependency per your project's build tool.
+2. Register `Jdk8Module` in a standalone Java mapper.
+3. Create a `UserResponse` record with an `Optional<String> nickname` component.
+4. Serialize `Optional.of("Annie")` and observe the JSON string.
+5. Serialize `Optional.empty` and observe the default JSON `null`.
+6. Add `@JsonInclude(NON_ABSENT)` and confirm the property is omitted from output.
+7. Deserialize JSON with a string `nickname` and verify `Optional.of`.
+8. Deserialize JSON with a `null` `nickname` and verify `Optional.empty`.
+9. Test a payload without `nickname` on a record and a JavaBean with an initializer; record the behavior on your actual Jackson version.
+10. Write a Spring Boot test using the real mapper bean to confirm the module is registered.
+11. Design a `PATCH` payload that must distinguish missing, `null`, and a concrete value; use `JsonNode` or a three-state wrapper.
+12. Check validation to ensure a required field is not treated as valid merely because it is wrapped in `Optional`.
 
-Bài thực hành hoàn thành khi có thể giải thích Optional được biểu diễn thành JSON ra sao, module nào chịu trách nhiệm mapping, inclusion ảnh hưởng output thế nào và khi nào Optional không đủ để giữ ý nghĩa của payload.
+The exercise is complete when you can explain how `Optional` is represented in JSON, which module handles the mapping, how inclusion affects output, and when `Optional` is insufficient to preserve payload semantics.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Key Principles to Remember
 
-- Optional biểu diễn có hoặc không có một giá trị trong Java; JSON không có kiểu Optional riêng.
-- Jackson 2.x dùng artifact `jackson-datatype-jdk8` và `Jdk8Module` để hỗ trợ Optional.
-- Đăng ký module trên đúng ObjectMapper mà ứng dụng thực sự dùng.
-- Optional có giá trị thường được serialize thành giá trị bên trong; Optional.empty mặc định thường thành JSON null.
-- Dùng `JsonInclude.Include.NON_ABSENT` khi muốn bỏ qua Optional.empty trong output.
-- `NON_NULL` và `NON_ABSENT` có ý nghĩa khác nhau; Optional.empty không phải Java null.
-- JSON property missing khác explicit null, nhưng Optional thông thường không giữ riêng hai trạng thái này sau mapping.
-- Với PATCH cần ba trạng thái, dùng JsonNode hoặc wrapper presence-aware.
-- Kiểm tra absent property riêng cho record, constructor-based DTO và JavaBean có initializer.
-- Optional không thay thế validation và không nên được dùng để che giấu quy tắc null/missing chưa được định nghĩa.
+- `Optional` represents presence or absence of a value in Java; JSON has no dedicated `Optional` type.
+- Jackson 2.x uses the `jackson-datatype-jdk8` artifact and `Jdk8Module` to support `Optional`.
+- Register the module on the exact `ObjectMapper` the application actually uses.
+- A valued `Optional` is usually serialized as its inner value; `Optional.empty` defaults to JSON `null`.
+- Use `JsonInclude.Include.NON_ABSENT` when you want to omit `Optional.empty` from output.
+- `NON_NULL` and `NON_ABSENT` have different meanings; `Optional.empty` is not Java `null`.
+- Missing JSON properties differ from explicit `null`, yet plain `Optional` does not preserve these two states separately after mapping.
+- For `PATCH` requiring three states, use `JsonNode` or a presence-aware wrapper.
+- Test absent properties separately for records, constructor-based DTOs, and JavaBeans with initializers.
+- `Optional` does not replace validation and should not be used to hide undefined null/missing rules.
 
-Khi biểu diễn thuộc tính tùy chọn, hãy xác định rõ hợp đồng cần có/không có giá trị hay cần phân biệt missing với null. Sau đó cấu hình Jdk8Module, inclusion rule và kiểu DTO phù hợp, rồi xác nhận hành vi bằng test trên mapper thực tế.
+When representing optional properties, first clarify whether the contract needs presence/absence of a value or needs to distinguish missing from `null`. Then configure `Jdk8Module`, inclusion rules, and an appropriate DTO type, and confirm the behavior with tests on the actual mapper.

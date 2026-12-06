@@ -1,12 +1,12 @@
-# Version trong path, header hoặc media type và các đánh đổi
+# Versioning in Path, Header, or Media Type and Trade-Offs
 
-> **Module:** INTEGRATION_API_REST — thiết kế REST API theo resource, URI, HTTP method/status và hợp đồng dữ liệu; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring.  
-> **Chương:** Tiến hóa API.  
-> **Trọng tâm:** Chọn chiến lược phiên bản qua **đường dẫn (path)**, **HTTP header** hoặc **media type**, đánh giá tác động lên client, cache, gateway, hợp đồng OpenAPI và vận hành quá trình chuyển đổi.
+> **Module:** `INTEGRATION_API_REST` — REST API design by resources, URIs, HTTP methods/status codes, and data contracts; practicing pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring.  
+> **Chapter:** API Evolution.  
+> **Focus:** Choosing a versioning strategy via **path**, **HTTP header**, or **media type**, evaluating impacts on clients, caches, gateways, OpenAPI contracts, and migration operations.
 
-## 1. Bài toán: thay đổi hợp đồng mà không làm hỏng client
+## 1. The Problem: Changing a Contract Without Breaking Clients
 
-API quản lý đơn hàng v1 đang được hai ứng dụng di động và ba đối tác sử dụng:
+An Orders API v1 is currently used by two mobile apps and three partners:
 
 ```http
 GET /api/v1/orders/ord-501 HTTP/1.1
@@ -22,7 +22,7 @@ Content-Type: application/json
 {"id":"ord-501","totalAmount":125000,"status":"PAID"}
 ```
 
-Ở v2, nghiệp vụ yêu cầu mô tả rõ tiền tệ và thay cấu trúc trường `totalAmount`:
+In v2, business requirements call for explicit currency and restructuring `totalAmount`:
 
 ```json
 {
@@ -35,9 +35,9 @@ Content-Type: application/json
 }
 ```
 
-Đây là **breaking change** cho client đang đọc `totalAmount` ở cấp root. Việc v1 và v2 cùng trả JSON không làm chúng tương thích.
+This is a **breaking change** for clients reading `totalAmount` at the root level. The fact that v1 and v2 both return JSON does not make them compatible.
 
-Nhóm có ba lựa chọn điển hình:
+The team has three typical options:
 
 ```text
 Path:       GET /api/v1/orders/ord-501
@@ -52,57 +52,57 @@ Media type: GET /api/orders/ord-501
             Accept: application/vnd.example.order.v2+json
 ```
 
-**Mục tiêu không phải chọn một cách “đúng tuyệt đối”**. Mục tiêu là giữ API có thể tiến hóa, để client biết chính xác hợp đồng nó đang sử dụng, hệ thống quan sát được mức sử dụng phiên bản và nhóm triển khai có thể chuyển đổi an toàn.
+**The goal is not picking one "universally right" approach.** The goal is keeping the API evolvable so clients know the exact contract they use, operations can observe version usage, and engineering teams can transition safely.
 
-Sau bài, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt **phiên bản API nghiệp vụ** với **phiên bản OpenAPI document** và phiên bản ứng dụng.
-2. Đánh giá path, header và media type dựa trên HTTP, caching, gateway, tooling và DX.
-3. Thiết kế quy tắc version mặc định, version không hỗ trợ và xung đột tín hiệu.
-4. Triển khai ba cách trong Java/Spring mà không bỏ qua bảo mật và content negotiation.
-5. Tổ chức migration v1 → v2, deprecation, contract tests và theo dõi thực tế.
+1. Distinguish **business API version** from **OpenAPI document version** and application build version.
+2. Evaluate path, header, and media type strategies across HTTP, caching, gateways, tooling, and DX.
+3. Design rules for default versions, unsupported versions, and conflicting signals.
+4. Implement all three approaches in Java/Spring without bypassing security or content negotiation.
+5. Organize a v1 → v2 migration, deprecation, contract tests, and live tracking.
 
-## 2. Khi nào cần phiên bản mới?
+## 2. When Is a New Version Needed?
 
-Không phải mọi thay đổi đều cần thêm `v2`. Phiên bản hóa thường cần thiết khi **hợp đồng quan sát được bởi consumer** thay đổi không tương thích và không thể xử lý bằng cách mở rộng an toàn.
+Not every change needs `v2`. Versioning is typically required when **consumer-observable contracts** change incompatibly and cannot be handled via safe extension.
 
-| Thay đổi | Đánh giá ban đầu | Vì sao |
+| Change | Initial assessment | Why |
 |---|---|---|
-| Thêm trường **tùy chọn** vào response | Thường tương thích, **nếu** client bỏ qua trường lạ | Client sinh SDK/validator quá chặt có thể vẫn lỗi |
-| Thêm trường **bắt buộc** vào request | Breaking | Client cũ không gửi được |
-| Đổi `totalAmount` số thành object | Breaking | Kiểu/đường dẫn dữ liệu đổi |
-| Xóa response field đang có người dùng | Breaking | Client cũ không còn dữ liệu kỳ vọng |
-| Đổi mã `201` thành `200` hoặc bỏ `Location` | Có thể breaking | Client và retry logic phụ thuộc status/header |
-| Mở rộng enum response | Cần kiểm tra | Client dùng exhaustive switch có thể lỗi |
-| Siết validation độ dài/quy tắc ngày | Có thể breaking | Request từng hợp lệ giờ bị từ chối |
-| Chỉnh mô tả OpenAPI, thêm ví dụ | Thường không breaking | Không đổi wire contract |
-| Tối ưu database mà response không đổi | Không cần version mới | Thay đổi nội bộ |
-| Thay auth scope, URL tài nguyên hoặc semantics phân trang | Có thể breaking | Hợp đồng giao thức/quyền đã đổi |
+| Add **optional** field to response | Usually compatible, **if** clients ignore unknown fields | Strict generated SDKs/validators may still fail |
+| Add **required** field to request | Breaking | Old clients cannot send it |
+| Change numeric `totalAmount` to object | Breaking | Data type/path changed |
+| Remove response field with active users | Breaking | Old clients lose expected data |
+| Change `201` to `200` or drop `Location` | Potentially breaking | Clients and retry logic rely on status/headers |
+| Extend response enum | Needs verification | Clients using exhaustive switches may fail |
+| Tighten length/date validation rules | Potentially breaking | Previously valid requests now rejected |
+| Refine OpenAPI descriptions, add examples | Usually non-breaking | Wire contract unchanged |
+| Optimize database with unchanged response | No new version needed | Internal change |
+| Change auth scopes, resource URLs, or pagination semantics | Potentially breaking | Protocol/permission contract changed |
 
-Cần đánh giá **hợp đồng thực tế**, không chỉ JSON Schema. Đổi một trường từ `null` sang không xuất hiện, thay thứ tự sắp xếp mặc định, bỏ hỗ trợ idempotency key hoặc thay `409` bằng `202` đều có thể ảnh hưởng client dù URL giữ nguyên.
+Assess the **actual contract**, not only JSON Schema. Switching a field from `null` to omitted, changing default sort order, dropping idempotency key support, or replacing `409` with `202` can all affect clients even if the URL stays identical.
 
-**Phân biệt ba “version”:**
+**Distinguish three "versions":**
 
-- `openapi: 3.1.2` xác định **phiên bản ngôn ngữ đặc tả OpenAPI**.
-- `info.version: 2.0.0` trong OpenAPI mô tả **phiên bản API/artifact theo quản lý sản phẩm**.
-- `/v2`, `API-Version: 2` hoặc vendor media type v2 xác định **hợp đồng runtime mà consumer yêu cầu**.
+- `openapi: 3.1.2` specifies the **OpenAPI specification dialect version**.
+- `info.version: 2.0.0` in OpenAPI describes the **product-managed API/artifact version**.
+- `/v2`, `API-Version: 2`, or a v2 vendor media type identifies the **runtime contract requested by the consumer**.
 
-Ba giá trị có thể khác nhau. Nâng tài liệu từ OAS 3.0 lên OAS 3.1 không tự đồng nghĩa phát hành v2 của REST API.
+All three values may differ. Upgrading a document from OAS 3.0 to OAS 3.1 does not automatically release a v2 REST API.
 
-### 2.1. Phiên bản cho cái gì?
+### 2.1. Versioning What?
 
-Trước khi chọn nơi đặt version, xác định phạm vi:
+Before choosing where to place the version, define the scope:
 
-- **Toàn bộ API:** `/api/v2/...` cho nhóm endpoints có chung vòng đời.
-- **Một nhóm resource:** chỉ hợp đồng Orders có version riêng, Catalog vẫn độc lập.
-- **Một representation:** cùng đơn hàng nhưng biểu diễn JSON v1 và v2 khác nhau, phù hợp media type negotiation.
-- **Một capability/feature:** thử nghiệm có feature flag hoặc capability negotiation, không nhất thiết tạo major version.
+- **Whole API:** `/api/v2/...` for endpoints sharing a single lifecycle.
+- **A resource group:** only the Orders contract gets a separate version while Catalog remains independent.
+- **A representation:** the same order has distinct v1 and v2 JSON shapes, suited to media type negotiation.
+- **A capability/feature:** experiments using feature flags or capability negotiation without necessarily creating a major version.
 
-Nếu nhiều nhóm resource tiến hóa với nhịp khác nhau, một version toàn cục có thể buộc tạo `v2` cho endpoint không đổi. Nếu phiên bản riêng từng endpoint, client và docs có thể trở nên khó theo dõi. Chọn **đơn vị versioning** phản ánh ranh giới hợp đồng mà người dùng tích hợp thật sự quản lý.
+If resource groups evolve at different paces, a global version can force creating `v2` for unchanged endpoints. Versioning every endpoint independently can make docs and client usage hard to track. Pick a **versioning unit** matching the contract boundaries integrators actually manage.
 
-## 3. Version trong path: dễ thấy và dễ route
+## 3. Version in Path: Visible and Easy to Route
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/v1/orders/ord-501 HTTP/1.1
@@ -114,28 +114,28 @@ GET /api/v2/orders/ord-501 HTTP/1.1
 Accept: application/json
 ```
 
-Version nằm trong URI, vì vậy client, log, gateway và HTTP cache đều dễ nhìn thấy mà không cần đọc custom header.
+The version lives in the URI, making it immediately visible to clients, logs, gateways, and HTTP caches without inspecting custom headers.
 
-### 3.1. Ưu điểm và đánh đổi
+### 3.1. Pros and Trade-Offs
 
-**Ưu điểm:**
+**Pros:**
 
-- Rõ với developer và khi dùng curl/browser; dễ copy link, ghi tài liệu, phân luồng route theo `/v1` hoặc `/v2`.
-- Cache mặc định phân biệt hai target URI; có thể cấu hình chính sách cache/ratelimit riêng theo route.
-- API gateway và reverse proxy thường dễ định tuyến theo path.
-- Client generator thường tạo base URL riêng cho từng API version mà không cần interceptor gắn header.
-- Đối tác biết chính xác đang tích hợp version nào từ URL.
+- Clear to developers and in curl/browsers; easy to copy links, document, and route traffic by `/v1` or `/v2`.
+- Caches inherently distinguish the two target URIs; per-route cache/rate-limit policies are straightforward.
+- API gateways and reverse proxies typically route cleanly by path.
+- Client generators normally emit separate base URLs per API version without header-injecting interceptors.
+- Partners know immediately from the URL which version they are integrating with.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- URL thay đổi khi version đổi; các link `self`, `Location` và liên kết HATEOAS phải trỏ đúng version được yêu cầu.
-- Đổi major version có thể tạo nhiều route và docs cần bảo trì; không có nghĩa phải copy toàn bộ business logic.
-- Một consumer dùng hai version trong cùng workflow phải quản lý nhiều base URI.
-- Một số nhóm cho rằng version không phải danh tính resource nên không thích version trong URI; đó là lựa chọn thiết kế, không phải lỗi giao thức.
+- URLs change when versions change; `self` links, `Location`, and HATEOAS links must point to the requested version.
+- Major version bumps can create multiple routes and docs to maintain; though business logic need not be duplicated.
+- Consumers mixing two versions in one workflow must manage multiple base URIs.
+- Some teams view versions as not being part of resource identity and dislike URI versions; this is a design preference, not a protocol violation.
 
-Nếu phát triển một API công khai nhiều SDK và hệ thống trung gian, **path versioning thường là phương án dễ vận hành**. Không nên vì vậy tạo `/v3` cho mọi thay đổi nhỏ: số version càng nhiều, chi phí duy trì bảo mật và contract tests càng lớn.
+For public APIs with many SDKs and intermediaries, **path versioning is often the easiest to operate**. Avoid creating `/v3` for minor changes: each active version multiplies security and contract-testing overhead.
 
-### 3.2. HTTP và HATEOAS phải nhất quán
+### 3.2. HTTP and HATEOAS Must Stay Consistent
 
 ```http
 HTTP/1.1 201 Created
@@ -143,13 +143,13 @@ Location: /api/v2/orders/ord-501
 Content-Type: application/json
 ```
 
-Nếu POST vào `/api/v2/orders` mà `Location` trỏ đến `/api/v1/orders/ord-501` không chủ đích, client có thể nhận response kiểu cũ ở request tiếp. Với HAL, `_links.self.href` của v2 nên dẫn đến biểu diễn v2 hoặc chỉ rõ cơ chế chọn phiên bản tiếp theo.
+If POSTing to `/api/v2/orders` unintentionally returns `Location: /api/v1/orders/ord-501`, the client could receive the old response shape on the next GET. In HAL, `_links.self.href` in v2 should point to the v2 representation or clarify how the next version is selected.
 
-**Đừng tự hiểu phiên bản trong path là phiên bản database.** Hai API version có thể đọc cùng một mô hình dữ liệu và cùng order ID, thông qua các presenter/DTO khác nhau.
+**Do not equate path versions with database versions.** Two API versions can read from the same data model and order ID through distinct presenters/DTOs.
 
-## 4. Version trong HTTP header: URI ổn định, cần xử lý xuyên tầng
+## 4. Version in HTTP Header: Stable URI, Cross-Layer Handling Needed
 
-API có URI không đổi:
+The API keeps an unchanged URI:
 
 ```http
 GET /api/orders/ord-501 HTTP/1.1
@@ -170,42 +170,42 @@ Cache-Control: private, no-cache
 {"id":"ord-501","total":{"amount":125000,"currency":"VND"}}
 ```
 
-`API-Version` là **header tùy biến theo hợp đồng sản phẩm**, không phải một HTTP header chuẩn có semantics versioning được mọi gateway hiểu mặc định. Có hệ thống dùng ngày phiên bản như `API-Version: 2026-11-01`, có hệ thống dùng major `2`. Chọn một kiểu, tài liệu hóa và duy trì nhất quán.
+`API-Version` is a **custom contract header**, not a standard HTTP header with universal gateway versioning semantics. Some systems use release dates such as `API-Version: 2026-11-01`, others use major numbers like `2`. Choose one style, document it, and stay consistent.
 
-### 4.1. Vì sao nhóm có thể chọn header?
+### 4.1. Why Teams Choose Headers
 
-- Không cần đổi link/URI khi đổi representation.
-- Version được thể hiện ở tầng metadata của request.
-- SDK có thể tự gắn header theo cấu hình.
-- Phù hợp khi client gọi một tập endpoint cố định, do nhóm quản lý tập trung.
+- No need to change links/URIs when changing representations.
+- Versioning sits cleanly in the request metadata layer.
+- SDKs can attach the header automatically from configuration.
+- Works well when clients call a fixed set of endpoints managed centrally.
 
-Tuy nhiên, developer dùng trình duyệt/URL trực tiếp khó biết version. Header có thể bị quên trong retry, redirect, download hoặc lúc đi qua gateway; log/monitoring có thể không lưu nó. Custom header cũng làm preflight CORS phát sinh khi browser gọi cross-origin.
+However, developers hitting URLs directly in a browser cannot easily tell the version. Headers may be dropped during retries, redirects, downloads, or across gateways; logs and monitoring might omit them. Custom headers also trigger CORS preflight requests in cross-origin browser calls.
 
-### 4.2. Cache key và `Vary` là rủi ro chính
+### 4.2. Cache Keys and `Vary` Are the Primary Risk
 
-Hai request cùng URI nhưng trả body khác nhau theo `API-Version` **không được dùng nhầm cùng cache entry**. Cần xử lý version ở cache key, và với HTTP caches có thể dùng:
+Two requests to the same URI returning different bodies per `API-Version` **must never share a cache entry**. Include the version in cache keys, and for HTTP caches emit:
 
 ```http
 Vary: API-Version
 ```
 
-`Vary` báo cho cache rằng giá trị header request ảnh hưởng lựa chọn representation. Nhưng phải **kiểm tra cấu hình CDN/proxy thực tế**: có nền tảng yêu cầu khai báo header được forward và đưa vào cache key riêng. Chỉ phát `Vary` mà edge bỏ qua header vẫn có thể xảy ra cache poisoning hoặc dữ liệu sai version.
+`Vary` informs caches that this request header affects representation selection. Yet you must **verify actual CDN/proxy behavior**: some platforms require explicitly configuring headers to forward and include in cache keys. Emitting `Vary` while the edge strips or ignores the header can still cause cache poisoning or wrong-version responses.
 
-Khi response phụ thuộc người dùng/tenant, **định phiên bản không thay bảo vệ cache riêng tư**. Dùng `Cache-Control: private` hoặc `no-store` theo mức nhạy cảm; không bật shared caching với API cá nhân chỉ vì đã có `Vary: API-Version`.
+When responses depend on user/tenant, **versioning does not replace private cache protection**. Use `Cache-Control: private` or `no-store` depending on sensitivity; never enable shared caching on personal APIs merely because `Vary: API-Version` is present.
 
-### 4.3. Cần quy tắc rõ khi không gửi header
+### 4.3. Explicit Policy When the Header Is Omitted
 
-Quyết định một trong các chính sách:
+Decide on one policy:
 
-1. **Bắt buộc header**: thiếu hoặc không hỗ trợ thì trả lỗi 400 theo hợp đồng, không ngầm đổi version.
-2. **Version mặc định có thời hạn**: dùng v1 cho client cũ khi thiếu header, nhưng ghi metric và kế hoạch kết thúc fallback.
-3. **Chọn version theo client registration**: backend có cấu hình hợp đồng cho từng client, cần đồng bộ với token/registry và tài liệu.
+1. **Require the header:** missing or unsupported returns `400` per contract, never silently switching versions.
+2. **Time-bound default version:** default to v1 for legacy clients omitting the header, while logging metrics and planning to end the fallback.
+3. **Client-registration-based version:** backend stores the pinned contract per registered client, kept synchronized with tokens/registries and documentation.
 
-Không chọn “mặc định luôn latest” nếu latest có thể thay đổi không báo trước. Khi server tự chuyển mặc định v1 sang v2, các client không gửi header có thể hỏng dù chưa cập nhật.
+Never pick "always default to latest" if latest can shift unannounced. When the server silently flips the default from v1 to v2, un-updated clients omitting the header will break.
 
-## 5. Version trong media type: tận dụng content negotiation
+## 5. Version in Media Type: Leveraging Content Negotiation
 
-Client chọn **biểu diễn** qua `Accept`, URI resource giữ nguyên:
+Clients select **representations** via `Accept` while the resource URI stays constant:
 
 ```http
 GET /api/orders/ord-501 HTTP/1.1
@@ -221,19 +221,19 @@ Vary: Accept
 {"id":"ord-501","total":{"amount":125000,"currency":"VND"}}
 ```
 
-`application/vnd.example.order.v2+json` là **vendor media type theo convention ví dụ**, không phải một media type tiêu chuẩn có semantics version chung. Hậu tố `+json` cho biết cú pháp JSON. Một hệ thống khác có thể dùng media type parameter để biểu diễn phiên bản; cần công bố và giữ ổn định.
+`application/vnd.example.order.v2+json` is an **example vendor media type convention**, not a standardized media type with global versioning semantics. The `+json` suffix denotes JSON syntax. Other systems use media type parameters to express versions; publish the format and keep it stable.
 
-### 5.1. Ưu điểm và đánh đổi
+### 5.1. Pros and Trade-Offs
 
-Media type versioning thể hiện đúng ý tưởng **một resource có nhiều representation**, không đổi URI. Tuy nhiên, client phải gửi `Accept` chuẩn và kiểm tra `Content-Type` thực trả; SDK/gateway/generator có thể hỗ trợ nhiều media types trên một operation không đồng đều. Cách này thích hợp khi toolchain có **content negotiation thực sự**, không phải chỉ đọc body JSON.
+Media type versioning faithfully expresses **one resource with multiple representations** without changing URIs. However, clients must send accurate `Accept` headers and inspect the returned `Content-Type`; SDKs, gateways, and generators vary widely in support for multiple media types on one operation. This works best when the toolchain genuinely supports **content negotiation**, rather than simply reading JSON bodies.
 
-### 5.2. `Accept` khác `Content-Type`
+### 5.2. `Accept` vs. `Content-Type`
 
-- `Accept` (request): client muốn **nhận response** loại nào.
-- `Content-Type` (request): body client **đang gửi** thuộc kiểu nào.
-- `Content-Type` (response): kiểu **body được trả**.
+- `Accept` (request): which representation the client wants **in the response**.
+- `Content-Type` (request): the format of the body the client **is sending**.
+- `Content-Type` (response): the format of the **returned body**.
 
-Ví dụ PATCH:
+PATCH example:
 
 ```http
 PATCH /api/orders/ord-501 HTTP/1.1
@@ -241,46 +241,46 @@ Authorization: Bearer <token>
 Accept: application/vnd.example.order.v2+json
 Content-Type: application/vnd.example.order-update.v2+json
 
-{"deliveryNote":"Giao giờ hành chính"}
+{"deliveryNote":"Deliver during business hours"}
 ```
 
-`Accept` không tự làm request body v1 thành v2. Công bố schema cho **cả request và response**, nhất là khi media type khác nhau.
+`Accept` does not automatically convert a v1 request body into v2. Document schemas for **both request and response**, especially when their media types differ.
 
-### 5.3. Lỗi và cache
+### 5.3. Errors and Caching
 
-| Tình huống | Chính sách có thể chọn |
+| Situation | Possible policy |
 |---|---|
-| GET đòi media type không hỗ trợ | `406 Not Acceptable` nếu dùng strict negotiation |
-| POST/PATCH gửi kiểu body không hỗ trợ | `415 Unsupported Media Type` |
-| Thiếu Accept hoặc `*/*` | Default version **được công bố**, không tùy tiện chọn latest |
-| Có nhiều Accept với `q` | Chọn representation theo HTTP negotiation và policy |
-| Response lỗi dùng Problem Details | Tài liệu hóa cách client nhận `application/problem+json` |
+| GET requests unsupported media type | `406 Not Acceptable` if strict negotiation is used |
+| POST/PATCH sends unsupported body type | `415 Unsupported Media Type` |
+| Missing Accept or `*/*` | **Published** default version, never arbitrary latest |
+| Multiple Accept entries with `q` weights | Select representation per HTTP negotiation and policy |
+| Error responses use Problem Details | Document how clients receive `application/problem+json` |
 
-Vì **URI giống nhau nhưng body khác theo Accept**, cache cần phân biệt `Accept`, thường qua `Vary: Accept` và cấu hình CDN phù hợp. Header Accept rất đa dạng có thể tạo nhiều variants, cần tối ưu cache key. Cũng như header versioning, `Vary` không thay `private/no-store` cho dữ liệu tenant.
+Because **the same URI yields different bodies by `Accept`**, caches must key on `Accept`, typically using `Vary: Accept` and appropriate CDN configuration. Diverse `Accept` strings can explode cache variants, requiring cache-key normalization. As with header versioning, `Vary` does not replace `private/no-store` for tenant data.
 
-Link HATEOAS có thể giữ một URI `self`, nhưng client phải **tiếp tục gửi Accept phù hợp** khi follow link. Nếu bỏ header, client có thể nhận representation mặc định khác. `406` là lựa chọn strict của API, không khẳng định mọi server HTTP bắt buộc phải trả mã đó trong tất cả trường hợp negotiation.
+HATEOAS links can retain a single `self` URI, but clients must **continue sending the matching `Accept` header** when following links. Omitting the header could return a different default representation. `406` is a strict API policy choice, not a claim that every HTTP server must return it in all negotiation scenarios.
 
-## 6. So sánh nhanh ba chiến lược
+## 6. Quick Comparison of the Three Strategies
 
-| Tiêu chí | Path `/v2` | Header `API-Version: 2` | Media type `Accept: ...v2+json` |
+| Criterion | Path `/v2` | Header `API-Version: 2` | Media type `Accept: ...v2+json` |
 |---|---|---|---|
-| Dễ thấy ở URL/curl | Cao | Cần thêm header | Cần Accept |
-| URI thay đổi | Có | Không | Không |
-| Gateway/CDN routing | Thường đơn giản | Cần header forwarding/cache key | Cần content negotiation/`Vary` |
-| Cache phân biệt version | Theo URI | Theo `API-Version` | Theo `Accept` |
-| SDK/OpenAPI | Thường dễ tách artifact | Cần interceptor/parameter | Cần test nhiều media types |
-| Link HATEOAS | Link chứa version | Client giữ header | Client giữ Accept |
-| Version default | Path tường minh | Phải định nghĩa | Phải định nghĩa cho `*/*` |
+| Visibility in URL/curl | High | Requires extra header | Requires Accept |
+| URI changes | Yes | No | No |
+| Gateway/CDN routing | Usually simple | Needs header forwarding/cache key | Needs content negotiation/`Vary` |
+| Cache version separation | By URI | By `API-Version` | By `Accept` |
+| SDK/OpenAPI | Often easy to split artifacts | Needs interceptors/parameters | Must test multiple media types |
+| HATEOAS links | Links embed version | Client preserves header | Client preserves Accept |
+| Default version | Explicit in path | Must be defined | Must be defined for `*/*` |
 
-**Gợi ý:** API công khai nhiều đối tác/gateway cũ thường chọn **path**; API nội bộ với SDK chung có thể chọn **header**; API cần nhiều representation và tool hỗ trợ tốt thì **media type** có ưu thế. Nếu chiến lược đã ổn định, cải thiện contract tests/migration thường hữu ích hơn đổi convention.
+**Recommendation:** public APIs with many partners and legacy gateways usually favor **path**; internal microservices sharing an SDK and header-capable gateway may prefer **header**; APIs focused on multiple representations with strong tooling benefit from **media type**. If an existing strategy works reliably, improving contract tests and migrations yields more value than changing conventions.
 
-**Đừng bắt client gửi cả ba tín hiệu** trừ khi có migration cần thiết. Nếu cho phép kết hợp, quy định một nguồn chân lý và từ chối tín hiệu mâu thuẫn thay vì tự chọn version bất ngờ.
+**Do not require clients to send all three signals** unless needed for a migration. If multiple signals are accepted, define one source of truth and reject conflicting signals instead of guessing a version silently.
 
-## 7. Java/Spring: ba cách ánh xạ version
+## 7. Java/Spring: Three Ways to Map Versions
 
-Các ví dụ **độc lập**, không lắp cả ba lên các route chồng nhau. DTO `OrderV1`, `OrderV2` và service `OrderQueryService` là kiểu do dự án định nghĩa; business service luôn kiểm tra tenant/quyền.
+The examples are **independent**—do not mount all three on overlapping routes. `OrderV1`, `OrderV2`, and `OrderQueryService` are project-defined types; the business service always enforces tenant/permission checks.
 
-### 7.1. Path: hai adapter, một service
+### 7.1. Path: Two Adapters, One Service
 
 ```java
 @RestController
@@ -301,9 +301,9 @@ class OrderPathController {
 }
 ```
 
-Tách DTO/representation, **không nhân đôi authorization và domain rules**. `Location` và link HATEOAS của response phải giữ đúng version.
+Separate DTOs/representations, **never duplicate authorization or domain rules**. Response `Location` and HATEOAS links must stay aligned with the requested version.
 
-### 7.2. Header: validate version trước khi chọn DTO
+### 7.2. Header: Validate Version Before Selecting DTO
 
 ```java
 @RestController
@@ -334,9 +334,9 @@ class OrderHeaderController {
 }
 ```
 
-Exception handler phải ánh xạ missing/unknown version thành `400` và Problem Details theo policy, không để 500. `no-store` là lựa chọn cho dữ liệu private trong ví dụ.
+An exception handler must map missing/unknown versions to `400` and Problem Details per policy rather than returning `500`. `no-store` reflects the private-data policy in this example.
 
-### 7.3. Media type: Spring content negotiation
+### 7.3. Media Type: Spring Content Negotiation
 
 ```java
 @RestController
@@ -359,13 +359,13 @@ class OrderMediaController {
 }
 ```
 
-`produces` hướng Spring chọn handler theo `Accept`; **kiểm thử** `*/*`, thiếu Accept, `q` và kiểu không hỗ trợ. Với nhiều mapping cùng phù hợp, cần policy chọn default hoặc 406, tránh kết quả phụ thuộc thứ tự. Thêm `Vary: Accept` cho response versioned có thể cache, và `consumes` khi request body cũng được version hóa. Các kiểu Spring/annotation/import được lược bớt để tập trung vào hợp đồng.
+`produces` directs Spring to pick the handler by `Accept`; **test** `*/*`, missing `Accept`, `q`-values, and unsupported types. When multiple mappings match, define a default or `406` policy rather than relying on declaration order. Add `Vary: Accept` for cacheable versioned responses, and `consumes` when request bodies are also versioned. Imports and supporting Spring annotations are omitted to focus on the contract.
 
-## 8. OpenAPI: mô tả version sao cho generator hiểu?
+## 8. OpenAPI: Describing Versions So Generators Understand
 
-### 8.1. Path versioning
+### 8.1. Path Versioning
 
-Có thể xuất bản **một file OpenAPI riêng cho v1 và v2** hoặc mô tả cả hai paths trong một document, tùy quy mô và chiến lược SDK. Ví dụ:
+You may publish **separate OpenAPI files for v1 and v2** or describe both paths in one document, depending on scale and SDK strategy. Example:
 
 ```yaml
 openapi: 3.1.2
@@ -383,7 +383,7 @@ paths:
           schema: {type: string}
       responses:
         "200":
-          description: Biểu diễn đơn hàng v2
+          description: v2 order representation
           content:
             application/json:
               schema:
@@ -403,33 +403,33 @@ components:
             currency: {type: string, enum: [VND]}
 ```
 
-Một API v1 có thể giữ artifact riêng và chính sách retirement. `openapi: 3.1.2` ở trên **không** nói URL có version 3.1; nó chỉ xác định dialect đặc tả.
+The v1 API can retain a separate artifact and retirement policy. Above, `openapi: 3.1.2` does **not** mean the URL is version 3.1; it only identifies the specification dialect.
 
-### 8.2. Header versioning
+### 8.2. Header Versioning
 
-Công bố header parameter trên các operations chịu version, hoặc tái sử dụng qua `components.parameters`:
+Declare the header parameter on versioned operations, or reuse it via `components.parameters`:
 
 ```yaml
 parameters:
   - name: API-Version
     in: header
     required: true
-    description: "1 hoặc 2; thiếu/sai bị từ chối"
+    description: "1 or 2; missing/invalid rejected"
     schema:
       type: string
       enum: ["1", "2"]
 ```
 
-Nếu cùng path/method trả hai kiểu response theo header, OpenAPI thường chỉ có **một Operation Object** ở vị trí đó. Có thể dùng `oneOf`/mô tả hoặc xuất artifact versioned riêng cho SDK. Nhưng nhiều generator **không tự suy ra** mối quan hệ “header 1 → schema v1, header 2 → schema v2” từ `oneOf`; cần canary và tests.
+If one path/method returns two response shapes depending on a header, OpenAPI only permits **one Operation Object** at that path/method. You can use `oneOf`/descriptions or publish separate versioned artifacts for SDKs. However, many generators **do not infer** "header 1 → schema v1, header 2 → schema v2" from `oneOf`; verify with canaries and tests.
 
-### 8.3. Media type versioning
+### 8.3. Media Type Versioning
 
-OpenAPI có thể mô tả nhiều response media types trong cùng status:
+OpenAPI supports describing multiple response media types under the same status code:
 
 ```yaml
 responses:
   "200":
-    description: Tài nguyên đơn hàng
+    description: Order resource
     content:
       application/vnd.example.order.v1+json:
         schema: {$ref: "#/components/schemas/OrderV1"}
@@ -437,22 +437,22 @@ responses:
         schema: {$ref: "#/components/schemas/OrderV2"}
 ```
 
-Tương tự, `requestBody.content` mô tả các kiểu payload được nhận. Client generator có thể chỉ tạo một operation với lựa chọn content type, không sinh hai hàm riêng; **thử trên tool thực tế** trước khi cam kết SDK sẽ chuyển phiên bản tự động.
+Similarly, `requestBody.content` describes accepted payload media types. Client generators may emit a single operation taking a content-type selector rather than two separate methods; **test with your actual tooling** before promising automatic SDK version switching.
 
-Trong mọi chiến lược, tài liệu phải nêu response lỗi, media type Problem Details, status, security requirements, cache headers và deprecation policy phù hợp.
+Across all strategies, specifications must document error responses, Problem Details media types, status codes, security requirements, cache headers, and deprecation policies.
 
-## 9. Bảo mật và tính đúng qua nhiều version
+## 9. Security and Correctness Across Versions
 
-Phiên bản chỉ **chọn hợp đồng**, không cấp quyền. Một lỗi nghiêm trọng là v2 có kiểm tra tenant nhưng v1 vẫn gọi `repository.findById(id)` và để lộ đơn của tenant khác (**IDOR**).
+Versioning only **selects a contract**; it never grants permissions. A severe bug occurs when v2 checks tenant ownership while v1 still calls `repository.findById(id)`, exposing another tenant's orders (**IDOR**).
 
-Giữ những quy tắc này trên **mọi version**:
+Enforce these rules across **every version**:
 
-- **AuthN/AuthZ:** xác minh JWT/credentials và quyền theo resource, tenant, operation; không tin một version header để nới quyền.
-- **Business invariants:** validation an toàn, chống gian lận và idempotency phải nhất quán; không fork logic khác nhau chỉ vì DTO thay đổi.
-- **Dữ liệu nhạy cảm:** không giữ endpoint v1 lộ PII đã bị cấm ở v2; kiểm tra security regression cả version cũ.
-- **Quotas:** không cho gọi v1 + v2 để nhân đôi hạn mức nếu chính sách tính theo tenant.
-- **Cache:** phân biệt version và người dùng; `Vary` không thay `private/no-store`.
-- **Browser và logs:** header version có thể kích hoạt CORS preflight, API dùng cookie vẫn cần CSRF; log version/client ID đã kiểm soát, không log token hay body nhạy cảm.
+- **AuthN/AuthZ:** verify JWT/credentials and permissions by resource, tenant, and operation; never trust a version header to relax permissions.
+- **Business invariants:** safety validation, fraud checks, and idempotency must remain consistent; do not fork domain logic just because DTOs differ.
+- **Sensitive data:** do not keep v1 endpoints exposing PII already forbidden in v2; run security regression tests on legacy versions too.
+- **Quotas:** prevent callers from alternating v1 and v2 to double rate limits when quotas apply per tenant.
+- **Caching:** isolate by both version and user; `Vary` does not replace `private/no-store`.
+- **Browsers and logs:** header versioning can trigger CORS preflights, cookie-based APIs still need CSRF protection; log sanitized versions/client IDs, never tokens or sensitive bodies.
 
 ```mermaid
 flowchart LR
@@ -462,20 +462,20 @@ flowchart LR
     S --> D["Versioned DTO mapping"]
 ```
 
-Version nên nằm ở **biên HTTP/representation** khi có thể; chia sẻ nghiệp vụ để sửa lỗi bảo mật một lần cho cả v1 và v2.
+Versioning should live at the **HTTP/representation boundary** whenever possible; share business logic so security fixes apply once to both v1 and v2.
 
-## 10. Vòng đời phiên bản: introduce → migrate → deprecate → sunset
+## 10. Version Lifecycle: Introduce → Migrate → Deprecate → Sunset
 
-Phát hành v2 chưa hoàn tất quá trình tiến hóa. Cần **vòng đời v1** có người chịu trách nhiệm, số liệu và kế hoạch rút lui:
+Releasing v2 does not finish evolution. You need a **v1 lifecycle** with an owner, metrics, and an exit plan:
 
-1. **Inventory:** xác định client/tenant/đối tác đang dùng v1, cả batch jobs chạy theo tháng.
-2. **Contract diff:** ghi rõ thay đổi schema, status, errors, auth, idempotency và hướng dẫn sửa client.
-3. **Parallel rollout:** chạy v1/v2 trên shared domain service, công bố SDK/OpenAPI versioned, kiểm thử client cũ.
-4. **Adoption monitoring:** đo requests, lỗi và số client/đối tác theo version, không chỉ traffic tổng.
-5. **Deprecation notice:** công bố mốc chuyển đổi, chính sách hỗ trợ và kênh liên hệ.
-6. **Sunset:** chỉ tắt route khi đã xác nhận consumer và có kế hoạch xử lý sự cố/rollback.
+1. **Inventory:** identify clients/tenants/partners on v1, including monthly batch jobs.
+2. **Contract diff:** document schema, status, error, auth, and idempotency changes, plus client fix instructions.
+3. **Parallel rollout:** run v1/v2 over the shared domain service, publish versioned SDKs/OpenAPI, test legacy clients.
+4. **Adoption monitoring:** measure requests, errors, and distinct clients/partners by version, not just aggregate traffic.
+5. **Deprecation notice:** announce transition milestones, support policy, and contact channels.
+6. **Sunset:** turn off routes only after consumer sign-off and with an incident/rollback plan ready.
 
-**Deprecation** là cảnh báo phiên bản không còn được khuyến khích; **Sunset** là thời điểm dự kiến ngừng cung cấp. HTTP có metadata tiêu chuẩn tương ứng (RFC 9745 cho Deprecation, RFC 8594 cho Sunset).
+**Deprecation** warns that a version is no longer recommended; **Sunset** states when availability is expected to end. HTTP defines standard metadata for both (RFC 9745 for Deprecation, RFC 8594 for Sunset).
 
 ```http
 HTTP/1.1 200 OK
@@ -484,28 +484,28 @@ Sunset: Thu, 01 Apr 2027 00:00:00 GMT
 Link: <https://developer.example.com/migration/orders-v2>; rel="deprecation"
 ```
 
-Header không tự gỡ endpoint; cần vận hành rollout và thông báo hợp đồng. Theo dõi `api_version`, `client_id` đã bảo vệ, 4xx/5xx, p95 latency, tỷ lệ request thiếu/sai version và cache mismatches. **Không kết luận đã hết client chỉ vì v1 không có request trong một ngày**: có tác vụ định kỳ và ứng dụng offline.
+Headers do not automatically turn off endpoints; rollout operations and contract communications remain essential. Track `api_version`, sanitized `client_id`, 4xx/5xx, p95 latency, missing/invalid version rates, and cache mismatches. **Never conclude all clients are gone just because v1 sees zero requests in a single day**: periodic jobs and offline apps still exist.
 
-## 11. Kiểm thử hợp đồng và migration
+## 11. Contract and Migration Testing
 
-Một bài test đúng phải chứng minh cả **wire contract** lẫn **bảo mật/khả năng nâng cấp**:
+A thorough test suite must verify both the **wire contract** and **security/upgradability**:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| VER-01 | v1 giữ schema/status/header cũ, v2 trả schema mới đúng |
-| VER-02 | Path v1/v2 có `Location`/`self`/next links đúng version |
-| VER-03 | Header thiếu/không hỗ trợ/xung đột được từ chối theo hợp đồng |
-| VER-04 | Accept v1/v2 → body, Content-Type và `Vary` đúng |
-| VER-05 | Unsupported Accept → 406 theo strict policy; unsupported body type → 415 |
-| VER-06 | CDN không trộn response v1/v2 hay các tenant |
-| VER-07 | Cả v1/v2 giữ AuthN/AuthZ, IDOR protection và quota |
-| VER-08 | OpenAPI/Java/TypeScript SDK parse, compile và gọi API thật |
-| VER-09 | Deprecated/Sunset metadata và báo cáo adoption được kiểm tra |
-| VER-10 | Retry cùng ý định xuyên phiên bản không nhân đôi effect theo policy |
+| VER-01 | v1 preserves legacy schema/status/headers; v2 returns proper new schema |
+| VER-02 | Path v1/v2 emit version-accurate `Location`/`self`/next links |
+| VER-03 | Missing/unsupported/conflicting headers rejected per contract |
+| VER-04 | Accept v1/v2 → matching body, Content-Type, and `Vary` |
+| VER-05 | Unsupported Accept → 406 under strict policy; unsupported body type → 415 |
+| VER-06 | CDN never mixes v1/v2 or cross-tenant responses |
+| VER-07 | Both v1/v2 enforce AuthN/AuthZ, IDOR protection, and quotas |
+| VER-08 | OpenAPI and Java/TypeScript SDKs parse, compile, and call live API |
+| VER-09 | Deprecation/Sunset metadata and adoption reporting verified |
+| VER-10 | Cross-version retries of the same intent do not duplicate side effects per policy |
 
-**Idempotency xuyên version** cần quyết định riêng: nếu scope key chứa `/v1` hay `/v2`, cùng một ý định POST chuyển version có thể tạo **hai đơn**. Có thể dùng stable business operation ID hoặc mapping idempotency trên shared service, nhưng fingerprint request v1/v2 có thể khác cấu trúc; cần test đúng semantics.
+**Cross-version idempotency** requires an explicit design choice: if key scoping includes `/v1` or `/v2`, retrying the same POST intent across versions could create **two orders**. You can share a stable business operation ID or idempotency mapping on the shared service, though v1/v2 request fingerprints may differ structurally; test the intended semantics carefully.
 
-### 11.1. MockMvc cho path versions
+### 11.1. MockMvc for Path Versions
 
 ```java
 @SpringBootTest
@@ -531,36 +531,36 @@ class OrderVersionContractTest {
 }
 ```
 
-Đây là test **minh họa, chưa chạy**, cần fixture, Spring Security context và imports. Với header/media type versioning, test cả `API-Version`, `Accept`, `Vary`, lỗi `406` và cache qua proxy thật.
+These are **illustrative, unexecuted** tests requiring fixtures, Spring Security context, and imports. For header and media type versioning, also test `API-Version`, `Accept`, `Vary`, `406` errors, and caching through a real proxy.
 
-### 11.2. Migration test theo hành trình
+### 11.2. Journey-Based Migration Tests
 
-Tạo đơn ở v1 rồi đọc v2: cùng business resource nhưng đúng representation mỗi bên; giữ client v1 chạy sau release v2; thử user thiếu quyền ở **cả hai phiên bản**. Không dùng redirect 301/302 tùy tiện từ POST/PATCH v1 sang v2: redirect có thể đổi method/body/auth và hai payload có semantics khác. Migration cần adapter tương thích hoặc sửa client.
+Create an order on v1 and read it on v2: same business resource, distinct representations; keep v1 clients running after v2 release; test unauthorized users on **both versions**. Never blindly return 301/302 redirects from v1 POST/PATCH to v2: redirects can alter methods, bodies, or auth, and the two payloads differ semantically. Migration requires compatible adapters or client updates.
 
-## 12. Các phản mẫu thường gặp
+## 12. Common Anti-Patterns
 
-- **Mặc định latest:** request thiếu version hôm qua nhận v1, hôm nay ngầm nhận v2 → breaking change. Giữ default có chính sách và thông báo.
-- **Header nhưng cache chỉ dùng URI:** v1/v2 bị trộn. Test `Vary`, cache key và policy dữ liệu private.
-- **Chỉ đổi số version:** tạo chi phí SDK/docs mà không có nhu cầu hợp đồng; cân nhắc thay đổi tương thích.
-- **Fork domain logic:** một version thiếu authz/idempotency; dùng shared service và adapter.
-- **Vendor media type nhưng response luôn JSON chung:** trả `Content-Type` đúng hợp đồng khi negotiation.
-- **Sunset chưa kiểm kê client:** batch job hiếm chạy bị bỏ sót; giám sát theo đủ chu kỳ nghiệp vụ.
+- **Defaulting to latest:** a versionless request got v1 yesterday and silently gets v2 today → breaking change. Maintain a documented, announced default.
+- **Header versioning with URI-only cache keys:** v1/v2 responses get mixed. Test `Vary`, cache keys, and private-data policies.
+- **Bumping version numbers unnecessarily:** creates SDK/docs overhead with no contract need; consider compatible changes instead.
+- **Forked domain logic:** one version misses authz or idempotency; use a shared service and adapters.
+- **Vendor media types returning plain `application/json`:** return the negotiated `Content-Type` per contract.
+- **Sunsetting without client inventory:** infrequent batch jobs get missed; monitor over full business cycles.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài A — Lựa chọn theo bối cảnh
+### Exercise A — Choose by Context
 
-Hãy chọn **path, header hoặc media type** và giải thích dựa trên cache, gateway, SDK, link và migration:
+Choose **path, header, or media type** and justify based on cache, gateway, SDKs, links, and migration:
 
-1. Public API có hàng trăm đối tác và OpenAPI generator đời cũ.
-2. Microservice nội bộ có SDK chung, thống nhất convention header, gateway hỗ trợ header routing.
-3. API nội dung có hai biểu diễn JSON khác nhau của cùng resource, client và gateway hỗ trợ content negotiation đầy đủ.
+1. A public API with hundreds of partners and older OpenAPI generators.
+2. Internal microservices sharing an SDK, standardized header conventions, and a gateway supporting header routing.
+3. A content API serving two different JSON representations of the same resource where clients and gateways fully support content negotiation.
 
-Không có đáp án duy nhất; tiêu chí quan trọng là **các ràng buộc cụ thể và test chứng minh**.
+No single answer is mandatory; what matters are **explicit constraints and verifying tests**.
 
-### Bài B — Sửa một chiến lược có cache bug
+### Exercise B — Fix a Strategy with a Caching Bug
 
-Server trả:
+Server returns:
 
 ```http
 GET /api/orders/ord-501
@@ -575,33 +575,33 @@ Content-Type: application/json
 {"id":"ord-501","total":{"amount":125000,"currency":"VND"}}
 ```
 
-Hãy chỉ ra thiếu gì về `Vary`/cache key và tại sao `public` có thể nguy hiểm khi response theo tenant. Đề xuất response/cache policy đúng cho dữ liệu private, sau đó viết test chứng minh không dùng nhầm version/tenant.
+Identify what is missing regarding `Vary`/cache keys and why `public` is dangerous for tenant-scoped responses. Propose the right response/cache policy for private data, then write tests proving neither versions nor tenants mix.
 
-### Bài C — Viết Spring và OpenAPI
+### Exercise C — Write Spring and OpenAPI
 
-Thiết kế hai API versions cho `GET /orders/{id}`: v1 có `totalAmount`, v2 có `total {amount, currency}`. Viết controller dùng shared service, OpenAPI mô tả response, MockMvc tests cho hai dạng, test không đủ quyền và test `Location` khi tạo đơn ở từng version.
+Design two API versions for `GET /orders/{id}`: v1 has `totalAmount`, v2 has `total {amount, currency}`. Write a controller delegating to a shared service, OpenAPI describing responses, MockMvc tests for both shapes, unauthorized tests, and `Location` tests when creating orders in each version.
 
-### Bài D — Kế hoạch chuyển đổi
+### Exercise D — Transition Plan
 
-Một đối tác đang dùng v1, 40% traffic chưa chuyển và thời hạn sunset dự kiến sau sáu tháng. Hãy lập kế hoạch: thống kê client, SDK, tài liệu migration, thông báo, tracking 4xx/5xx, diễn tập ngừng hỗ trợ, xử lý job theo tháng, rollback. Giải thích vì sao “v1 không có request trong 24 giờ” chưa đủ để retire.
+A partner uses v1, 40% of traffic has not migrated yet, and sunset is planned in six months. Draft a plan covering: client inventory, SDKs, migration guide, notices, 4xx/5xx tracking, retirement rehearsal, monthly jobs, and rollback. Explain why "zero v1 requests for 24 hours" is insufficient to retire.
 
-## 14. Checklist ra quyết định
+## 14. Decision Checklist
 
-- [ ] Đã xác định **breaking change cụ thể** và phạm vi version (toàn API, nhóm resource hay representation).
-- [ ] Không nhầm version API nghiệp vụ với `openapi` và `info.version`.
-- [ ] Chọn một chiến lược chính; nếu chấp nhận nhiều tín hiệu, quy tắc xung đột được công bố.
-- [ ] Path: route, `Location` và HATEOAS links trỏ đúng version.
-- [ ] Header: thiếu/sai version có phản hồi rõ; gateway forward header; `Vary` và cache key đúng.
-- [ ] Media type: `Accept`/`Content-Type`, default, 406/415 và `Vary: Accept` đã test.
-- [ ] Không có default latest âm thầm; các phiên bản cũ có thời hạn và hướng dẫn migration.
-- [ ] Bảo mật auth/tenant, validation và rate limit đúng trên **mọi** version.
-- [ ] Shared service/domain logic, versioned DTO mapping, không fork invariant nghiệp vụ.
-- [ ] OpenAPI, generated SDK, gateway, CDN và contract tests có bằng chứng tương thích.
-- [ ] Retry/idempotency xuyên version và client cũ đã được đánh giá.
-- [ ] Có metadata deprecation/sunset, đo adoption và kế hoạch retirement/rollback.
+- [ ] Identified the **specific breaking change** and version scope (whole API, resource group, or representation).
+- [ ] Avoided confusing business API version with `openapi` and `info.version`.
+- [ ] Selected one primary strategy; if multiple signals are accepted, conflict rules are published.
+- [ ] Path: routes, `Location`, and HATEOAS links target the right version.
+- [ ] Header: missing/invalid versions get clear errors; gateway forwards headers; `Vary` and cache keys are correct.
+- [ ] Media type: `Accept`/`Content-Type`, defaults, 406/415, and `Vary: Accept` are tested.
+- [ ] No silent default-to-latest; old versions have retirement dates and migration guides.
+- [ ] Auth/tenant security, validation, and rate limits apply across **all** versions.
+- [ ] Shared service/domain logic with versioned DTO mappings; no forked business invariants.
+- [ ] OpenAPI, generated SDKs, gateways, CDNs, and contract tests provide compatibility evidence.
+- [ ] Cross-version retry/idempotency and old clients have been evaluated.
+- [ ] Deprecation/sunset metadata, adoption metrics, and retirement/rollback plans are in place.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Path versioning** đơn giản và dễ quan sát/route/cache, đổi lại thay URI và phải duy trì link theo version. **Header versioning** giữ URI ổn định nhưng cần quy định custom header, forwarding và cache key/`Vary`. **Media type versioning** diễn đạt rõ sự khác biệt representation qua `Accept`/`Content-Type`, song phụ thuộc khả năng content negotiation của SDK và gateway.
+**Path versioning** is straightforward to inspect, route, and cache, at the cost of changing URIs and maintaining versioned links. **Header versioning** keeps URIs stable but demands custom header rules, forwarding, and proper `Vary`/cache keys. **Media type versioning** cleanly models differing representations via `Accept`/`Content-Type`, though it depends on SDK and gateway content-negotiation support.
 
-Lựa chọn đúng là lựa chọn mà **consumer hiểu, hạ tầng phân biệt được và đội vận hành có thể thử nghiệm**. Dù đặt version ở đâu, bảo mật theo tenant, HTTP status, hợp đồng lỗi, idempotency, OpenAPI và contract tests vẫn phải nhất quán. Tiến hóa API thành công khi **v2 ra đời mà v1 chưa bị hỏng**, và v1 chỉ được sunset sau một kế hoạch chuyển đổi có bằng chứng.
+The right choice is one that **consumers understand, infrastructure distinguishes reliably, and operations can test**. Regardless of where the version lives, tenant security, HTTP status codes, error contracts, idempotency, OpenAPI, and contract tests must remain consistent. Successful API evolution means **v2 launches without breaking v1**, and v1 is sunset only after an evidence-backed migration plan.

@@ -1,14 +1,14 @@
-# Sinh khóa bằng `TABLE` và cấu hình `@TableGenerator`
+# Key Generation with `TABLE` and Configuring `@TableGenerator`
 
-Trong ứng dụng Java sử dụng JPA để truy cập cơ sở dữ liệu quan hệ, mỗi entity thường có một **khóa chính (primary key)** giúp phân biệt nó với những entity khác cùng kiểu. Ta có thể tự gán khóa khi tạo đối tượng, nhưng nhiều hệ thống muốn JPA tự cung cấp khóa số tăng dần để mã nghiệp vụ không phải tự tìm ID chưa sử dụng.
+In Java applications using JPA to access a relational database, each entity typically has a **primary key** that distinguishes it from other entities of the same type. We can assign keys manually upon object creation, but many systems want JPA to automatically supply incrementing numeric keys so business code does not have to hunt for unused IDs.
 
-JPA hỗ trợ nhiều chiến lược sinh khóa qua `@GeneratedValue`. Bài học này tập trung vào **`GenerationType.TABLE`**: thay vì dựa trực tiếp vào cột tự tăng hoặc đối tượng sequence đặc thù của cơ sở dữ liệu, JPA provider dùng **một bảng lưu trạng thái cấp phát khóa**. Annotation **`@TableGenerator`** mô tả bảng đó và cách lấy các nhóm giá trị ID.
+JPA supports multiple key generation strategies via `@GeneratedValue`. This lesson focuses on **`GenerationType.TABLE`**: instead of relying directly on auto-increment columns or database-specific sequence objects, the JPA provider uses **a table to store key allocation state**. The **`@TableGenerator`** annotation describes that table and how blocks of ID values are retrieved.
 
-Đây là cơ chế đặc biệt hữu ích để hiểu ranh giới giữa **định danh entity**, **hạ tầng cấp phát giá trị** và **transaction**. Nó tương đối linh hoạt giữa các hệ quản trị quan hệ, nhưng cũng đặt ra các chi phí về khóa hàng, cạnh tranh truy cập và quản lý bảng generator. Lựa chọn `TABLE` nên dựa trên yêu cầu vận hành, không chỉ dựa vào việc annotation dễ viết.
+This mechanism is especially useful for understanding the boundaries between **entity identity**, **value-allocation infrastructure**, and **transactions**. It is relatively portable across relational DBMSs, yet it also introduces costs around row locking, access contention, and generator table management. Choosing `TABLE` should be driven by operational requirements, not merely because the annotation is easy to write.
 
-## 1. Phân biệt khóa chính của entity và bảng cấp phát khóa
+## 1. Distinguishing the Entity Primary Key from the Key Allocation Table
 
-Giả sử có entity `Invoice`:
+Suppose we have an `Invoice` entity:
 
 ```java
 @Entity
@@ -20,9 +20,9 @@ public class Invoice {
 }
 ```
 
-Field `id` là **định danh của từng hóa đơn**. Khi một hóa đơn được lưu vào bảng `invoices`, giá trị này phải đáp ứng ràng buộc khóa chính của bảng. Nếu hai hóa đơn có cùng `id`, cơ sở dữ liệu phải từ chối tạo bản ghi trùng khóa.
+The `id` field is the **identifier of each invoice**. When an invoice is saved into the `invoices` table, this value must satisfy the table's primary key constraint. If two invoices share the same `id`, the database must reject creating a duplicate-key record.
 
-Với `GenerationType.TABLE`, JPA dùng **một bảng phụ** để nhớ trạng thái của bộ cấp phát:
+With `GenerationType.TABLE`, JPA uses **an auxiliary table** to track the state of the allocator:
 
 ```text
 app_id_generators
@@ -42,64 +42,64 @@ invoices
 +-------+-------------------+
 ```
 
-Các dòng `invoice_ids`, `payment_ids` trong bảng generator **không phải hóa đơn hay khoản thanh toán**; chúng là các dòng điều phối việc cấp phát số. Một dòng có thể đại diện cho một dãy ID dùng cho một entity hoặc một nhóm entity theo thiết kế.
+The rows `invoice_ids` and `payment_ids` in the generator table **are not invoices or payments**; they are coordination rows managing number allocation. One row can represent an ID sequence dedicated to a single entity or a group of entities by design.
 
-Sơ đồ logic:
+Logical diagram:
 
 ```mermaid
 flowchart LR
     A["Application: em.persist(invoice)"]
     B["JPA provider"]
-    C[("app_id_generators\ntrạng thái cấp phát")]
-    D[("invoices\nid là khóa chính")]
+    C[("app_id_generators\nallocation state")]
+    D[("invoices\nid is primary key")]
     A --> B
-    B <-->|"đọc/khóa/cập nhật vùng số"| C
-    B -->|"gán ID và INSERT"| D
+    B <-->|"read/lock/update range"| C
+    B -->|"assign ID and INSERT"| D
 ```
 
-**Cốt lõi:** `@Id` xác định *field nào là khóa chính*, còn `@GeneratedValue` và `@TableGenerator` xác định *provider lấy giá trị khóa ở đâu và theo quy tắc nào*.
+**Core idea:** `@Id` specifies *which field is the primary key*, whereas `@GeneratedValue` and `@TableGenerator` specify *where the provider gets key values and under what rules*.
 
-## 2. `GenerationType.TABLE` hoạt động như thế nào?
+## 2. How Does `GenerationType.TABLE` Work?
 
-Khi phải cấp một ID mới, provider có thể thực hiện quy trình khái quát:
+When a new ID must be issued, the provider generally follows this outline:
 
-1. Xác định generator ứng với entity hoặc trường `@Id` đang được lưu.
-2. Tìm dòng đại diện cho generator trong bảng cấp phát (ví dụ `generator_key = 'invoice_ids'`).
-3. Dùng cơ chế đồng bộ an toàn với nhiều transaction, thường dựa vào khóa hàng hoặc cập nhật có điều kiện, để **dành riêng một giá trị hoặc một vùng giá trị** cho tiến trình hiện tại.
-4. Cập nhật trạng thái cấp phát trong bảng generator.
-5. Gán ID cho entity mới và gửi `INSERT` vào bảng dữ liệu nghiệp vụ theo chiến lược flush của provider.
+1. Identify the generator associated with the entity or `@Id` field being saved.
+2. Locate the row representing that generator in the allocation table (e.g., `generator_key = 'invoice_ids'`).
+3. Use a concurrency-safe synchronization mechanism across multiple transactions, typically based on row locking or conditional updates, to **reserve a value or range of values** for the current process.
+4. Update the allocation state in the generator table.
+5. Assign the ID to the new entity and issue `INSERT` into the business data table per the provider's flush strategy.
 
-Đặc tả JPA định nghĩa **hành vi và cấu hình generator**, nhưng không áp đặt chính xác SQL phải phát ra, thứ tự từng statement hoặc thuật toán lưu giá trị trong cột bộ đếm. Provider có thể dùng thuật toán cấp phát khác nhau.
+The JPA specification defines **generator behavior and configuration**, without dictating the exact SQL emitted, statement ordering, or counter-value encoding stored in the column. Providers may use different allocation algorithms.
 
-### Minh họa hai yêu cầu tạo entity
+### Illustrating Two Entity Creation Requests
 
-Giả sử provider dùng cách dự trữ một giá trị mỗi lần:
+Suppose a provider reserves one value at a time:
 
 ```text
-Node A                         Bảng app_id_generators
+Node A                         app_id_generators table
   |                                     |
-  |-- yêu cầu ID cho Invoice ---------->|
-  |   khóa/cập nhật dòng invoice_ids    |
-  |<-------------- ID mới -------------|
-  |-- INSERT invoices(id, ...) --------> bảng invoices
+  |-- request ID for Invoice ---------->|
+  |   lock/update invoice_ids row       |
+  |<-------------- new ID --------------|
+  |-- INSERT invoices(id, ...) --------> invoices table
 ```
 
-Trong hệ thống nhiều node, Node B cũng phải đi qua cơ chế cấp phát an toàn trên cùng bảng, tránh việc hai node cùng nhận một ID. Đó là một lý do bảng generator cần một **khóa duy nhất** trên cột xác định generator.
+In a multi-node system, Node B must also pass through the concurrency-safe allocation mechanism on the same table so two nodes never receive the same ID. That is one reason the generator table needs a **unique key** on the generator identifier column.
 
-Khi dùng `allocationSize` lớn hơn 1, provider có thể dự trữ *một nhóm ID* trong một lần truy cập bảng, rồi cấp phát từ nhóm đó cho nhiều lần `persist` sau. Cách này giảm số lần chạm bảng generator nhưng có thể tạo khoảng trống trong dãy khóa nếu nhóm số chưa sử dụng hết.
+When `allocationSize` is greater than 1, the provider can reserve *a block of IDs* in a single table visit, then allocate from that block across multiple subsequent `persist` calls. This reduces generator table hits but can introduce gaps in the key sequence if the reserved block is not fully consumed.
 
-> **Không nên tự suy ra ý nghĩa số đang nằm trong `generator_val`.** Tùy provider và cơ chế tối ưu, nó có thể là giá trị biên của vùng cấp phát, giá trị kế tiếp hoặc một dạng trạng thái hi/lo. Muốn đọc hoặc sửa dữ liệu generator thủ công, phải dựa vào quy tắc của provider và cấu hình cụ thể.
+> **Never assume the meaning of the number currently stored in `generator_val`.** Depending on the provider and optimizer, it may represent a block upper bound, the next value, or a hi/lo state. To inspect or manually adjust generator data, follow the rules of your exact provider and configuration.
 
-## 3. Khai báo tối thiểu với `@GeneratedValue` và `@TableGenerator`
+## 3. Minimal Declaration with `@GeneratedValue` and `@TableGenerator`
 
-Annotation JPA cần dùng:
+Required JPA annotations:
 
-- `jakarta.persistence.Id`: khai báo khóa chính của entity.
-- `jakarta.persistence.GeneratedValue`: yêu cầu JPA tự sinh giá trị cho khóa.
-- `jakarta.persistence.GenerationType.TABLE`: chọn cơ chế sinh khóa từ bảng generator.
-- `jakarta.persistence.TableGenerator`: cấu hình tên generator, bảng và dòng dùng để cấp phát ID.
+- `jakarta.persistence.Id`: declares the entity's primary key.
+- `jakarta.persistence.GeneratedValue`: tells JPA to auto-generate the key value.
+- `jakarta.persistence.GenerationType.TABLE`: selects the generator-table key strategy.
+- `jakarta.persistence.TableGenerator`: configures the generator name, table, and row used for ID allocation.
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 package example.domain;
@@ -140,7 +140,7 @@ public class Invoice {
     private long version;
 
     protected Invoice() {
-        // Constructor JPA.
+        // JPA constructor.
     }
 
     public Invoice(String reference) {
@@ -160,16 +160,16 @@ public class Invoice {
 }
 ```
 
-Ở đây có hai tên khác nhau:
+Here there are two distinct names:
 
-- `invoiceIdGenerator` là **tên logic của generator trong metadata JPA**. Giá trị này được tham chiếu ở `@GeneratedValue(generator = "...")`.
-- `invoice_ids` là **khóa phân biệt một dòng hoặc phân đoạn** trong bảng `app_id_generators`, được định nghĩa bởi `pkColumnValue`.
+- `invoiceIdGenerator` is the **logical generator name in JPA metadata**. This value is referenced in `@GeneratedValue(generator = "...")`.
+- `invoice_ids` is the **key identifying a row or segment** inside `app_id_generators`, defined by `pkColumnValue`.
 
-Tên `invoiceIdGenerator` **không phải** tên bảng và cũng không phải giá trị ID. `TABLE` trong `GenerationType.TABLE` **không phải** annotation `@Table(name = "invoices")`; chúng có nhiệm vụ khác nhau.
+`invoiceIdGenerator` is **neither** a table name nor an ID value. `TABLE` in `GenerationType.TABLE` is **not** the `@Table(name = "invoices")` annotation; they serve different roles.
 
-### Vì sao có cả `@GeneratedValue` và `@TableGenerator`?
+### Why Have Both `@GeneratedValue` and `@TableGenerator`?
 
-`@GeneratedValue` nói với provider rằng khóa sẽ được tạo theo chiến lược bảng và chỉ ra generator cần dùng. `@TableGenerator` định nghĩa **cách cấu hình generator được gọi tên đó**. Nếu chỉ khai báo:
+`@GeneratedValue` tells the provider the key will be generated using the table strategy and points to which generator to use. `@TableGenerator` defines **how that named generator is configured**. If you only write:
 
 ```java
 @Id
@@ -177,28 +177,28 @@ Tên `invoiceIdGenerator` **không phải** tên bảng và cũng không phải 
 private Long id;
 ```
 
-Provider có thể sử dụng generator mặc định và những quy ước tên bảng/cột của nó. Khai báo này hợp lệ ở những môi trường hỗ trợ, nhưng khó kiểm soát cấu trúc schema, tên segment và khả năng phối hợp nhiều ứng dụng hơn so với khi cấu hình rõ ràng.
+the provider may use a default generator and its default table/column naming conventions. That is valid in supporting environments, though it offers less control over schema structure, segment names, and multi-application coordination than explicit configuration.
 
-Ngược lại, đặt `@TableGenerator` mà không kết nối nó với `@GeneratedValue` trên trường khóa chính phù hợp **không tự có nghĩa** entity sẽ sử dụng cấu hình đó.
+Conversely, placing `@TableGenerator` without connecting it to `@GeneratedValue` on a primary key field **does not automatically make** the entity use that configuration.
 
-## 4. Hiểu từng thuộc tính của `@TableGenerator`
+## 4. Understanding Each Attribute of `@TableGenerator`
 
-| Thuộc tính | Ý nghĩa | Giá trị trong ví dụ |
+| Attribute | Meaning | Value in Example |
 |---|---|---|
-| `name` | Tên logic của generator để `@GeneratedValue(generator=...)` tham chiếu | `invoiceIdGenerator` |
-| `table` | Tên bảng lưu trạng thái cấp phát | `app_id_generators` |
-| `pkColumnName` | Tên cột xác định dòng/segment generator | `generator_key` |
-| `valueColumnName` | Tên cột lưu giá trị điều khiển cấp phát | `generator_val` |
-| `pkColumnValue` | Giá trị cột khóa của dòng generator được dùng | `invoice_ids` |
-| `initialValue` | Giá trị khởi đầu theo metadata JPA cho generator | `1000` |
-| `allocationSize` | Số lượng giá trị có thể được dự trữ trong một lần cấp phát vùng | `25` |
-| `catalog` | Tên catalog của bảng generator, nếu cần | Không chỉ rõ |
-| `schema` | Tên schema của bảng generator, nếu cần | Không chỉ rõ |
-| `uniqueConstraints`, `indexes` | Metadata ràng buộc/index khi công cụ schema generation sử dụng | Không chỉ rõ |
+| `name` | Logical generator name referenced by `@GeneratedValue(generator=...)` | `invoiceIdGenerator` |
+| `table` | Table name storing allocation state | `app_id_generators` |
+| `pkColumnName` | Column name identifying generator rows/segments | `generator_key` |
+| `valueColumnName` | Column name storing allocation control value | `generator_val` |
+| `pkColumnValue` | Key column value of the generator row used | `invoice_ids` |
+| `initialValue` | Initial value in JPA metadata for the generator | `1000` |
+| `allocationSize` | Number of values that may be reserved per range allocation | `25` |
+| `catalog` | Catalog name of the generator table, if needed | Unspecified |
+| `schema` | Schema name of the generator table, if needed | Unspecified |
+| `uniqueConstraints`, `indexes` | Constraint/index metadata used by schema generation tools | Unspecified |
 
-Các giá trị mặc định đáng nhớ của `@TableGenerator` theo JPA là **`initialValue = 0`** và **`allocationSize = 50`**. Các tên bảng/cột mặc định và cách provider triển khai generator có thể phụ thuộc cấu hình; nên chỉ rõ những tên quan trọng nếu cần đồng bộ schema bằng migration.
+Important JPA defaults for `@TableGenerator` to remember are **`initialValue = 0`** and **`allocationSize = 50`**. Default table/column names and generator implementation mechanics may depend on configuration; specify key names explicitly when synchronizing schemas via migrations.
 
-### 4.1. `name`: tên logic, không phải tên sequence CSDL
+### 4.1. `name`: Logical Name, Not Database Sequence Name
 
 ```java
 @TableGenerator(name = "invoiceIdGenerator", /* ... */)
@@ -208,9 +208,9 @@ Các giá trị mặc định đáng nhớ của `@TableGenerator` theo JPA là 
 )
 ```
 
-JPA dùng tên logic để nối `@GeneratedValue` với định nghĩa `@TableGenerator`. Tên generator được định nghĩa trong không gian tên áp dụng cho persistence unit, nên khi sử dụng nhiều entity cần tránh khai báo trùng tên với cấu hình khác nhau. Cùng một generator được cố ý chia sẻ phải có định nghĩa nhất quán.
+JPA uses the logical name to connect `@GeneratedValue` to the `@TableGenerator` definition. Generator names live in a namespace scoped to the persistence unit, so across multiple entities avoid reusing the same name with conflicting definitions. An intentionally shared generator must have a consistent definition.
 
-### 4.2. `table`: bảng riêng phục vụ cấp phát ID
+### 4.2. `table`: Dedicated Table for ID Allocation
 
 ```java
 @TableGenerator(
@@ -220,56 +220,56 @@ JPA dùng tên logic để nối `@GeneratedValue` với định nghĩa `@TableG
 )
 ```
 
-Bảng này là tài nguyên kỹ thuật để generator hoạt động. Nó có thể được nhiều entity chia sẻ, miễn cách phân biệt segment và quy tắc cấp phát được cấu hình chính xác.
+This table is a technical resource enabling the generator to operate. It can be shared across multiple entities, provided segment differentiation and allocation rules are configured accurately.
 
-Không bắt buộc tạo entity Java tương ứng với bảng `app_id_generators`. Thông thường, provider truy cập bảng trực tiếp qua JDBC/SQL nội bộ trong lúc cấp phát ID.
+It is not mandatory to create a Java entity corresponding to `app_id_generators`. Typically, the provider accesses the table directly via internal JDBC/SQL during ID allocation.
 
-### 4.3. `pkColumnName` và `pkColumnValue`: chọn dòng cấp phát
+### 4.3. `pkColumnName` and `pkColumnValue`: Selecting the Allocation Row
 
 ```java
 pkColumnName = "generator_key",
 pkColumnValue = "invoice_ids"
 ```
 
-Trong bảng generator, `generator_key` thường là một khóa hoặc thành phần khóa duy nhất; giá trị `invoice_ids` xác định dòng dành cho hóa đơn.
+In the generator table, `generator_key` is typically a unique key or key component; `invoice_ids` identifies the row dedicated to invoices.
 
-Điều này **không phải** khóa chính của entity `Invoice`. Khóa chính của hóa đơn vẫn là cột `invoices.id`; còn khóa `generator_key` xác định các bộ đếm kỹ thuật.
+This is **not** the primary key of the `Invoice` entity. An invoice's primary key remains `invoices.id`, whereas `generator_key` identifies technical counters.
 
-### 4.4. `valueColumnName`: trạng thái cấp phát
+### 4.4. `valueColumnName`: Allocation State
 
 ```java
 valueColumnName = "generator_val"
 ```
 
-Đây là cột số dùng để ghi trạng thái generator. Không nên đặt trigger hoặc script tự ý cập nhật cột này nếu chưa biết provider diễn giải nó ra sao.
+This is a numeric column used to record generator state. Never attach triggers or scripts that arbitrarily update this column without knowing how the provider interprets it.
 
-### 4.5. `initialValue`: giá trị khởi tạo
+### 4.5. `initialValue`: Initial Value
 
 ```java
 initialValue = 1000
 ```
 
-Thuộc tính này khai báo điểm khởi đầu được yêu cầu khi generator được khởi tạo. **Không nên hiểu là thay annotation sẽ luôn làm bộ đếm có sẵn trong database quay về 1000.**
+This attribute declares the desired starting point when the generator is initialized. **Do not assume changing the annotation will reset an existing database counter back to 1000.**
 
-Nếu bảng generator đã có dữ liệu từ lần chạy trước, nhiều provider sẽ tiếp tục dựa trên giá trị đã lưu. Nếu schema được tạo mới hoặc generator row chưa tồn tại, cách provider khởi tạo row và cụ thể ID đầu tiên có thể khác nhau theo thuật toán.
+If the generator table already holds data from previous runs, many providers continue from the stored value. When a schema is freshly created or the generator row does not yet exist, how the provider initializes the row and what exact first ID appears can vary by algorithm.
 
-Trong ví dụ production, mọi thay đổi `initialValue` phải được đối chiếu với dữ liệu đã tồn tại và cơ chế đồng bộ schema, tránh va chạm với khóa chính đã lưu.
+In production setups, any `initialValue` change must be checked against existing data and schema synchronization mechanisms to avoid colliding with already-stored primary keys.
 
-### 4.6. `allocationSize`: kích thước vùng dự trữ
+### 4.6. `allocationSize`: Reserved Block Size
 
 ```java
 allocationSize = 25
 ```
 
-Ý nghĩa: provider có thể lấy trước một **nhóm 25 giá trị** trong một chu kỳ cấp phát thay vì đến bảng generator cho từng ID. Nó giúp giảm truy vấn và cạnh tranh khóa, nhất là khi có nhiều lệnh `persist` liên tiếp.
+Meaning: the provider can pre-fetch a **batch of 25 values** in one allocation cycle instead of hitting the generator table for every single ID. This reduces queries and lock contention, especially when performing consecutive `persist` calls.
 
-Đổi lại, nếu ứng dụng dừng sau khi mới dùng một phần vùng đã cấp, những ID chưa sử dụng có thể không được cấp lại. Dãy khóa chính có **lỗ hổng**, và đó là điều bình thường đối với surrogate key.
+In return, if the application stops after consuming only part of an allocated block, unused IDs may not be reissued. The primary key sequence will have **gaps**, which is normal for surrogate keys.
 
-Không nên dùng `allocationSize` để “đảm bảo cứ 25 ID là database tăng đúng 25” ở mọi provider. Thuật toán nội bộ và ý nghĩa giá trị cột bộ đếm có thể khác nhau. Hãy lấy semantics của annotation làm cơ sở, rồi kiểm tra cấu hình provider khi cần dự đoán SQL/hiệu năng.
+Do not rely on `allocationSize` to "guarantee the database increments by exactly 25 every 25 IDs" across all providers. Internal algorithms and counter column meanings vary. Take the annotation's semantics as your baseline, then inspect provider settings when predicting SQL or performance.
 
-## 5. Cấu trúc bảng generator ở cơ sở dữ liệu
+## 5. Generator Table Structure in the Database
 
-Một lược đồ có thể dùng chung cho nhiều generator:
+A schema shared across multiple generators:
 
 ```sql
 CREATE TABLE app_id_generators (
@@ -278,14 +278,14 @@ CREATE TABLE app_id_generators (
 );
 ```
 
-Trong lược đồ này:
+In this schema:
 
-- `generator_key` là định danh segment, ví dụ `invoice_ids` hoặc `payment_ids`.
-- `generator_val` là trường số được provider dùng để lưu trạng thái cấp phát.
-- Ràng buộc `PRIMARY KEY` trên `generator_key` ngăn việc tồn tại hai dòng bộ đếm cho cùng segment.
-- Loại `BIGINT` phải tương thích với phép toán tăng và phạm vi giá trị mà provider dùng.
+- `generator_key` is the segment identifier, e.g., `invoice_ids` or `payment_ids`.
+- `generator_val` is the numeric field used by the provider to store allocation state.
+- The `PRIMARY KEY` constraint on `generator_key` prevents two counter rows from existing for the same segment.
+- `BIGINT` must be compatible with increment operations and value ranges used by the provider.
 
-Một bảng dữ liệu nghiệp vụ tương ứng:
+A corresponding business data table:
 
 ```sql
 CREATE TABLE invoices (
@@ -295,32 +295,32 @@ CREATE TABLE invoices (
 );
 ```
 
-Ở `TABLE` strategy, cột `invoices.id` có thể là một **cột số bình thường**, không cần định nghĩa database identity/auto-increment. Provider gửi giá trị ID đã được cấp khi `INSERT`. Cách viết DDL cụ thể có thể thay đổi giữa PostgreSQL, MySQL, Oracle, SQL Server và các hệ khác.
+With the `TABLE` strategy, `invoices.id` can be an **ordinary numeric column**, without needing database identity or auto-increment definitions. The provider supplies the allocated ID value upon `INSERT`. Exact DDL syntax can vary among PostgreSQL, MySQL, Oracle, SQL Server, and other systems.
 
-### Ai tạo bảng và dòng generator?
+### Who Creates the Generator Table and Rows?
 
-Có hai cách tổ chức phổ biến:
+Two common organizational patterns exist:
 
-1. **Provider/schema generation**: ứng dụng cấu hình JPA để sinh schema trong môi trường thử nghiệm. Provider có thể tạo bảng generator và khởi tạo dữ liệu cần thiết theo cơ chế riêng.
-2. **Database migration**: hệ thống dùng Flyway, Liquibase hoặc script SQL được kiểm soát để tạo bảng và chuẩn bị những dòng generator cần thiết.
+1. **Provider/schema generation**: the application configures JPA to generate the schema in test environments. The provider can create the generator table and initialize necessary data using its own mechanism.
+2. **Database migrations**: the system uses Flyway, Liquibase, or controlled SQL scripts to create the table and prepare required generator rows.
 
-Trong production, migration được quản lý rõ ràng thường an toàn hơn việc để ORM tự thay đổi schema. Tuy nhiên, **không có một câu lệnh `INSERT` khởi tạo `generator_val` đúng cho mọi provider và mọi chiến lược tối ưu**.
+In production, explicitly managed migrations are generally safer than letting the ORM alter schemas automatically. However, **there is no single `INSERT` statement initializing `generator_val` that is right for every provider and optimizer strategy**.
 
-Chẳng hạn, không nên mặc định:
+For example, do not blindly write:
 
 ```sql
--- Chỉ minh họa nguy cơ; KHÔNG sao chép làm seed chung cho mọi provider.
+-- Illustrates risk only; DO NOT copy as a universal seed for all providers.
 INSERT INTO app_id_generators(generator_key, generator_val)
 VALUES ('invoice_ids', 1000);
 ```
 
-Nếu một provider hiểu `generator_val` là *giá trị đã cấp phát đến*, provider khác hiểu là *giá trị giới hạn của vùng*, hoặc hai cấu hình dùng optimizer khác nhau, việc seed cùng một số có thể dẫn đến ID bắt đầu khác nhau. Hãy lấy migration và seed tương thích với provider/phiên bản đang dùng.
+If one provider interprets `generator_val` as *last allocated value*, another interprets it as *block boundary*, or two setups use different optimizers, seeding the same number can yield different starting IDs. Use migrations and seed values compatible with your active provider/version.
 
-## 6. Hai entity chia sẻ cùng bảng cấp phát nhưng có dãy riêng
+## 6. Two Entities Sharing One Allocation Table with Separate Sequences
 
-Một ưu điểm của `@TableGenerator` là có thể dùng **một bảng để chứa nhiều bộ đếm** mà không cần mỗi entity sở hữu một bảng generator.
+One advantage of `@TableGenerator` is using **a single table to hold multiple counters** without giving each entity its own generator table.
 
-Ví dụ, hóa đơn:
+For example, invoices:
 
 ```java
 @Id
@@ -339,7 +339,7 @@ Ví dụ, hóa đơn:
 private Long id;
 ```
 
-Khoản thanh toán:
+Payments:
 
 ```java
 @Id
@@ -358,26 +358,26 @@ Khoản thanh toán:
 private Long id;
 ```
 
-Khi provider thực hiện cấp phát, có thể tồn tại hai dòng:
+When the provider performs allocation, two rows can exist:
 
-| `generator_key` | Vai trò |
+| `generator_key` | Role |
 |---|---|
-| `invoice_ids` | Dãy ID dành cho `Invoice` |
-| `payment_ids` | Dãy ID dành cho `Payment` |
+| `invoice_ids` | ID sequence dedicated to `Invoice` |
+| `payment_ids` | ID sequence dedicated to `Payment` |
 
-Hai dòng có thể được khóa/cập nhật riêng, giảm tranh chấp so với việc mọi entity chia sẻ một segment. Tuy nhiên, hiệu năng thực tế còn phụ thuộc truy cập bảng, index, connection pool và cách provider giữ transaction.
+The two rows can be locked and updated independently, reducing contention compared to all entities sharing one segment. Still, actual performance depends on table access, indexes, connection pooling, and how the provider manages transactions.
 
-### Dùng chung một generator thật sự
+### Truly Sharing One Generator
 
-Nếu nhiều entity được cấu hình dùng cùng `pkColumnValue` và cùng định nghĩa generator, chúng có thể lấy số từ một dãy chung. Điều này hữu ích khi yêu cầu **ID không trùng trên toàn một nhóm entity**, nhưng thường không cần thiết nếu mỗi bảng đã có khóa chính độc lập.
+If multiple entities are configured with the same `pkColumnValue` and generator definition, they can draw numbers from one shared sequence. This is useful when requiring **non-overlapping IDs across a group of entities**, though usually unnecessary when each table has its own independent primary key.
 
-Cần lưu ý: khóa chính `Invoice.id = 1` và `Payment.id = 1` **không phải là xung đột database** nếu chúng thuộc hai bảng khác nhau. Chỉ cần dãy chung khi mô hình hoặc API có yêu cầu cụ thể như global identifier dạng số.
+Note: `Invoice.id = 1` and `Payment.id = 1` **are not a database conflict** when they belong to two separate tables. A shared sequence is only needed when the model or API explicitly requires something like a global numeric identifier.
 
-## 7. Ví dụ chạy nghiệp vụ với `EntityManager`
+## 7. Business Execution Example with `EntityManager`
 
-Giả sử `Invoice` được khai báo như phần trước và persistence unit đã cấu hình provider, datasource, bảng `invoices` và `app_id_generators`.
+Suppose `Invoice` is declared as above and the persistence unit is configured with the provider, datasource, `invoices` table, and `app_id_generators` table.
 
-Ví dụ Java SE với transaction resource-local:
+Java SE example with resource-local transaction:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -397,7 +397,7 @@ public class CreateInvoiceDemo {
                 Invoice invoice = new Invoice("INV-2026-0091");
                 em.persist(invoice);
 
-                // Flush để buộc các thay đổi cần thiết được đồng bộ.
+                // Flush to force required changes to synchronize.
                 em.flush();
 
                 System.out.println("Generated invoice ID: " + invoice.getId());
@@ -418,21 +418,21 @@ public class CreateInvoiceDemo {
 }
 ```
 
-Khi `em.persist(invoice)` được gọi, entity mới chuyển thành managed. Provider xác định rằng `Invoice.id` được sinh bởi `TABLE` generator, nhận giá trị ID thích hợp rồi dùng giá trị đó trong câu `INSERT` khi cần. `flush()` giúp bảo đảm những thay đổi đang chờ được đồng bộ trong transaction trước khi in giá trị ra màn hình; nó **không thay thế commit**.
+When `em.persist(invoice)` is called, the new entity becomes managed. The provider sees that `Invoice.id` is generated by a `TABLE` generator, acquires an appropriate ID value, and uses it in the `INSERT` statement when needed. `flush()` ensures pending changes synchronize within the transaction before printing to the screen; it **does not replace commit**.
 
-Trong nhiều provider, ID kiểu `TABLE` được cấp ngay khi `persist` để có thể tạo bản ghi sau đó, nhưng thời điểm chính xác SQL cấp phát và `INSERT` xuất hiện không nên xem là bảo đảm cố định cho mọi môi trường.
+In many providers, `TABLE` IDs are allocated right at `persist` so the record can be prepared subsequently, yet the exact timing of allocation SQL and `INSERT` should not be treated as fixed across all environments.
 
-**Kết quả minh họa:**
+**Illustrative output:**
 
 ```text
 Generated invoice ID: 1000
 ```
 
-Con số `1000` chỉ để minh họa mong muốn khởi tạo. ID đầu tiên thực tế phụ thuộc dữ liệu generator đã tồn tại, `initialValue` và thuật toán của provider; không dùng một giá trị cụ thể làm kỳ vọng tuyệt đối nếu chưa xác lập database state.
+The number `1000` only illustrates the desired initialization. The actual first ID depends on pre-existing generator data, `initialValue`, and the provider's algorithm; never assert a specific hardcoded value without establishing database state.
 
-### Trong môi trường container-managed
+### In Container-Managed Environments
 
-Nếu service chạy với Jakarta EE/Spring, có thể dùng `@PersistenceContext` để nhận `EntityManager`, còn transaction do container/framework quản lý:
+When services run in Jakarta EE or Spring, `@PersistenceContext` can inject `EntityManager`, with transactions managed by the container/framework:
 
 ```java
 @Stateless
@@ -449,142 +449,142 @@ public class InvoiceService {
 }
 ```
 
-Ví dụ giả định `billingPU` là JTA persistence unit và EJB container quản lý transaction theo mặc định. Đừng tự gọi `em.getTransaction().begin()` hay `em.close()` trên container-managed entity manager. Annotation `@TableGenerator` vẫn được provider sử dụng bình thường bên dưới tầng transaction.
+The example assumes `billingPU` is a JTA persistence unit and the EJB container manages transactions by default. Never call `em.getTransaction().begin()` or `em.close()` on a container-managed entity manager. The `@TableGenerator` annotation still operates normally underneath the transaction layer.
 
-## 8. `allocationSize`, tối ưu hiệu năng và các khoảng trống ID
+## 8. `allocationSize`, Performance Optimization, and ID Gaps
 
-### 8.1. Vì sao mỗi lần lấy một ID có thể chậm?
+### 8.1. Why Can Fetching One ID at a Time Be Slow?
 
-Giả sử cần tạo 10.000 invoice. Nếu mỗi ID mới đều đòi hỏi một lần truy cập/cập nhật bảng generator:
+Suppose 10,000 invoices must be created. If every new ID required a visit/update to the generator table:
 
 ```text
-10.000 lần persist
+10,000 persist calls
         |
         v
-10.000 lần cấp phát giá trị
+10,000 value allocations
         |
         v
-Nhiều thao tác đọc/khóa/cập nhật app_id_generators
+Many read/lock/update operations on app_id_generators
 ```
 
-Bảng generator có thể trở thành **điểm tranh chấp nóng** vì nhiều transaction cùng muốn thay đổi một dòng. Dù các bảng `invoices` và `payments` có index tốt, thao tác cấp phát vẫn có thể bị chậm do phải đợi khóa hàng generator.
+The generator table can become a **hot contention point** because many transactions try to modify the same row simultaneously. Even if `invoices` and `payments` have good indexes, allocation can slow down waiting on the generator row lock.
 
-Đó là chi phí của việc mô phỏng sequence bằng bảng dữ liệu thông thường. Cơ sở dữ liệu có sequence native thường được tối ưu chuyên biệt cho nhiệm vụ cấp số.
+That is the cost of emulating a sequence using an ordinary data table. Databases with native sequences are typically specialized and optimized for number issuance.
 
-### 8.2. Dự trữ vùng giá trị
+### 8.2. Reserving Value Ranges
 
-Với `allocationSize = 25`, provider có thể dự trữ đủ số cho nhiều entity khi cập nhật generator một lần:
+With `allocationSize = 25`, the provider can reserve enough numbers for many entities with one generator update:
 
 ```text
 Node A:
-    yêu cầu vùng cấp phát
-    nhận vùng đủ cấp cho nhiều ID
-    persist invoice #1  -> dùng một ID trong vùng
-    persist invoice #2  -> dùng ID tiếp theo
+    requests an allocation range
+    receives range sufficient for many IDs
+    persist invoice #1  -> uses one ID from range
+    persist invoice #2  -> uses next ID
     ...
-    khi hết vùng -> yêu cầu vùng mới
+    when range exhausted -> requests new range
 ```
 
-Ý tưởng là **giảm số lần truy cập bảng cấp phát**, chứ không biến `TABLE` thành một giải pháp đảm bảo liên tục tuyệt đối. Những lần tạo entity có thể được xen kẽ giữa nhiều node, mỗi node giữ các vùng đã được cấp riêng.
+The idea is **reducing trips to the allocation table**, not turning `TABLE` into a strictly contiguous solution. Entity creations can interleave across multiple nodes, each holding its own reserved range.
 
-Ví dụ minh họa việc chèn xen kẽ:
+Example illustrating interleaved inserts:
 
 ```text
-Node A giữ một vùng ID: 1000 .. 1024
-Node B giữ một vùng ID: 1025 .. 1049
+Node A holds an ID range: 1000 .. 1024
+Node B holds an ID range: 1025 .. 1049
 
-Thứ tự commit:
-    Node B commit invoice 1025
-    Node A commit invoice 1000
-    Node B commit invoice 1026
-    Node A rollback invoice 1001
+Commit order:
+    Node B commits invoice 1025
+    Node A commits invoice 1000
+    Node B commits invoice 1026
+    Node A rolls back invoice 1001
 ```
 
-Đây **không phải** dự đoán chính xác về SQL/counter của một provider. Nó chỉ cho thấy ba tính chất của cấp phát vùng: ID có thể xuất hiện không theo thứ tự commit, transaction rollback có thể làm mất số đã cấp, và trạng thái giữ số của node khác nhau.
+This is **not** an exact prediction of a provider's SQL or counter values. It simply shows three properties of range allocation: IDs can appear out of commit order, transaction rollbacks can discard issued numbers, and nodes hold distinct state.
 
-### 8.3. Các nguyên nhân sinh lỗ hổng ID
+### 8.3. Causes of ID Gaps
 
-Ngay cả khi bảng dữ liệu không có bản ghi bị xóa, dãy ID vẫn có thể có lỗ hổng do:
+Even when no rows are deleted from the data table, ID sequences can still have gaps due to:
 
-- Transaction tạo entity rollback sau khi ID đã được cấp.
-- Ứng dụng dừng/crash khi một vùng số còn chưa dùng hết.
-- Nhiều node đã dự trữ những vùng khác nhau.
-- Khóa được cấp rồi đối tượng không được lưu cuối cùng.
-- Dữ liệu được xóa sau khi đã lưu.
-- Quá trình import/migration hoặc cấu hình generator thay đổi.
+- Entity creation transactions rolling back after an ID was allocated.
+- Application shutdown/crash before exhausting a reserved range.
+- Multiple nodes reserving different ranges.
+- Key allocation where the object ultimately is not saved.
+- Data deletion after saving.
+- Imports/migrations or generator configuration changes.
 
-**ID dùng để định danh, không phải để đếm số nghiệp vụ đã xử lý.** Không nên yêu cầu `GenerationType.TABLE` tạo một chuỗi không có lỗ hổng. Số hóa đơn pháp lý cần liền mạch, nếu nghiệp vụ hoặc quy định đòi hỏi, nên có một cơ chế đánh số tài liệu riêng với transaction và quy tắc kiểm soát phù hợp; không đồng nhất nó với surrogate primary key của JPA.
+**IDs exist to identify records, not to count processed business items.** Never require `GenerationType.TABLE` to produce a gapless sequence. Legal invoice numbers that must remain contiguous—if required by business or regulatory rules—should have a separate document numbering mechanism with appropriate transactions and controls; never equate them with JPA surrogate primary keys.
 
-### 8.4. Chọn kích thước vùng bao nhiêu?
+### 8.4. What Range Size Should You Choose?
 
-| Cấu hình | Ưu điểm có thể có | Đánh đổi |
+| Configuration | Potential Advantage | Trade-off |
 |---|---|---|
-| `allocationSize = 1` | Ít vùng dự trữ chưa dùng; dễ quan sát theo từng cấp phát | Truy cập/cạnh tranh generator table nhiều hơn |
-| `allocationSize = 20` hoặc `50` | Giảm số lần chạm bảng generator | Có thể bỏ phí phần còn lại của vùng khi node dừng |
-| `allocationSize` lớn hơn nhiều | Phù hợp hơn với khối lượng tạo entity cao trong một số hệ thống | Dễ có vùng ID bị bỏ trống lớn; cần quản trị cấu hình đồng nhất |
+| `allocationSize = 1` | Few unused reserved slots; easy to trace per allocation | More frequent generator table access and contention |
+| `allocationSize = 20` or `50` | Reduces hits on the generator table | Remaining block values lost on node restart |
+| Much larger `allocationSize` | Better suited to high entity-creation volume in some systems | Larger potential ID gaps; requires uniform configuration management |
 
-Không có một con số đúng cho mọi hệ thống. Chọn theo lưu lượng tạo entity, số node, khả năng contention, yêu cầu dự trữ ID và thuật toán của provider. Với surrogate key, lỗ hổng thường được chấp nhận nên hiệu năng và tính an toàn khi cấp phát quan trọng hơn vẻ ngoài liên tục của dãy số.
+No single number fits every system. Choose based on entity creation rate, node count, contention likelihood, ID reservation needs, and provider algorithm. For surrogate keys, gaps are generally acceptable, making allocation safety and performance far more important than consecutive numbering.
 
-## 9. Transaction, khóa hàng và ứng dụng nhiều node
+## 9. Transactions, Row Locking, and Multi-Node Applications
 
-### 9.1. Vì sao truy cập bảng generator phải đồng bộ?
+### 9.1. Why Must Generator Table Access Be Synchronized?
 
-Giả sử hai instance ứng dụng đều đọc `generator_val = 500` rồi cùng quyết định cấp ID 501. Nếu không có cơ chế bảo vệ, cả hai có thể sử dụng cùng số và một transaction sẽ gặp lỗi trùng primary key.
+Suppose two application instances both read `generator_val = 500` and decide to issue ID 501. Without protection, both could use the same number and one transaction would fail with a duplicate primary key error.
 
-Provider phải tổ chức việc cấp phát theo cơ chế an toàn trước cạnh tranh, dựa trên khả năng locking/update của database. Một cách **minh họa** cho việc dành vùng là:
+The provider must perform allocation safely under contention, relying on database locking or atomic updates. One **illustrative** way to reserve a range is:
 
 ```sql
--- Pseudocode định hướng cơ chế; không phải SQL cố định của JPA provider.
+-- Conceptual pseudocode; not fixed SQL for every JPA provider.
 BEGIN;
 SELECT generator_val
 FROM app_id_generators
 WHERE generator_key = 'invoice_ids'
 FOR UPDATE;
 
--- Tính trạng thái mới theo thuật toán provider và allocationSize.
+-- Compute new state per provider algorithm and allocationSize.
 UPDATE app_id_generators
 SET generator_val = :new_generator_state
 WHERE generator_key = 'invoice_ids';
 COMMIT;
 ```
 
-Một số provider/cơ sở dữ liệu có thể dùng SQL khác, phiên bản row, cơ chế retry hoặc transaction/connection riêng cho việc dự trữ vùng. `SELECT ... FOR UPDATE` cũng không có cùng cú pháp trên mọi hệ quản trị.
+Some providers/databases may use different SQL, row versioning, retry loops, or a separate transaction/connection for reserving blocks. `SELECT ... FOR UPDATE` also varies in syntax across DBMSs.
 
-### 9.2. Reservation transaction và business transaction có thể khác nhau
+### 9.2. Reservation Transactions and Business Transactions May Differ
 
-Nếu một node đã dành vùng ID rồi transaction tạo invoice bị rollback, vùng số có thể **vẫn được xem là đã cấp** để bảo đảm không bị cấp trùng cho transaction khác. Một số triển khai tổ chức việc dự trữ trong transaction/connection riêng với transaction nghiệp vụ.
+If a node reserves an ID block and the invoice creation transaction rolls back, the number block may **still remain marked as allocated** to prevent issuing duplicates to other transactions. Some implementations execute range reservations in a separate transaction/connection from the business transaction.
 
-Do đó:
+Therefore:
 
-- Không suy luận rằng rollback `em.persist` sẽ trả ID về bộ đếm.
-- Không dùng số mới cấp để suy đoán invoice chắc chắn đã commit.
-- Không dựa vào bảng generator để xác định số bản ghi đã lưu thành công.
+- Do not assume rolling back `em.persist` returns the ID to the counter.
+- Do not use a newly issued number to conclude the invoice definitely committed.
+- Do not query the generator table to count how many records were successfully saved.
 
-### 9.3. Yêu cầu khi chạy nhiều instance
+### 9.3. Requirements When Running Multiple Instances
 
-Trong môi trường nhiều node hoặc nhiều ứng dụng dùng chung database:
+In multi-node environments or multiple applications sharing a database:
 
-1. Mọi node phải truy cập **cùng nguồn trạng thái cấp phát** nếu cùng sử dụng một dãy ID.
-2. Tên `pkColumnValue` của cùng một dãy phải nhất quán.
-3. `allocationSize` và thuật toán/optimizer phải tương thích; dùng các thiết lập khác nhau trên cùng dãy có thể gây cấp phát chồng lấn trong một số cách cấu hình.
-4. Bảng generator cần ràng buộc unique/primary key và quyền cập nhật phù hợp.
-5. Không cho script ngoài ORM ghi tùy ý vào cột trạng thái.
-6. Thay đổi schema hoặc provider phải được triển khai có điều phối, nhất là khi còn node cũ đang chạy.
+1. Every node must access **the same allocation state source** when sharing an ID sequence.
+2. `pkColumnValue` names for the same sequence must match consistently.
+3. `allocationSize` and optimizer algorithms must be compatible; mismatched settings on the same sequence can cause overlapping allocations in certain setups.
+4. The generator table requires unique/primary key constraints and appropriate update privileges.
+5. Never allow scripts outside the ORM to arbitrarily edit the state column.
+6. Schema or provider changes must be rolled out in a coordinated manner, especially while older nodes are still running.
 
-Sự nhất quán quan trọng hơn việc mọi thành phần tự dùng một chiến lược “nhìn có vẻ tăng dần”. Nếu một ứng dụng dùng `TABLE` và ứng dụng khác chèn ID thủ công vào cùng bảng nghiệp vụ, phải có quy tắc tránh va chạm và đồng bộ bộ cấp phát.
+Consistency matters more than having every component run a strategy that merely "looks ascending". If one application uses `TABLE` while another inserts IDs manually into the same business table, collision-avoidance rules and allocator synchronization must be established.
 
-## 10. So sánh `TABLE` với `SEQUENCE`, `IDENTITY` và `AUTO`
+## 10. Comparing `TABLE` with `SEQUENCE`, `IDENTITY`, and `AUTO`
 
-JPA định nghĩa nhiều `GenerationType` nhằm hỗ trợ cách tạo khóa khác nhau:
+JPA defines multiple `GenerationType` options to support different key creation methods:
 
-| Chiến lược | Nguồn sinh khóa | Điểm mạnh | Hạn chế cần lưu ý |
+| Strategy | Key Source | Strengths | Limitations to Note |
 |---|---|---|---|
-| **`TABLE`** | Bảng generator do provider điều phối | Có thể triển khai trên hệ CSDL quan hệ hỗ trợ bảng và locking thích hợp; dễ tổ chức nhiều dãy trong một bảng | Thêm thao tác cập nhật bảng, cạnh tranh khóa, chi phí contention |
-| **`SEQUENCE`** | Đối tượng sequence của database | Thường phù hợp với lưu lượng cấp khóa cao; có thể dùng allocation/caching | Cần database hỗ trợ sequence và cấu hình tương ứng |
-| **`IDENTITY`** | Cột identity/auto-increment trong bảng entity | Cấu hình đơn giản khi DB hỗ trợ | ID thường gắn với lúc thực hiện `INSERT`; batching có thể bị hạn chế tùy provider |
-| **`AUTO`** | Provider chọn chiến lược phù hợp theo môi trường | Ít chỉ định khi chưa cần kiểm soát | Kết quả triển khai có thể khác nhau giữa provider/DB |
+| **`TABLE`** | Provider-coordinated generator table | Works on relational DBMSs supporting tables and suitable locking; easy to organize multiple sequences in one table | Extra table updates, lock contention, concurrency overhead |
+| **`SEQUENCE`** | Database sequence object | Usually fits high-throughput key generation; supports allocation/caching | Requires database sequence support and matching config |
+| **`IDENTITY`** | Identity/auto-increment column in the entity table | Simple setup when DB supports it | ID usually tied to `INSERT` execution; batching may be limited depending on provider |
+| **`AUTO`** | Provider chooses strategy based on environment | Minimal specification when fine control is not needed | Runtime behavior can vary across providers/DBs |
 
-Các ví dụ cú pháp:
+Syntax examples:
 
 ```java
 // TABLE
@@ -606,35 +606,35 @@ Các ví dụ cú pháp:
 @GeneratedValue(strategy = GenerationType.AUTO)
 ```
 
-Không thể đổi một dòng annotation từ `TABLE` sang `IDENTITY` mà bỏ qua schema. Với `TABLE`, provider thường **cấp ID trước khi chèn** và gửi giá trị đó đến cột `id`; với `IDENTITY`, database cấp ID dựa trên định nghĩa identity của chính bảng entity.
+You cannot change one annotation line from `TABLE` to `IDENTITY` while ignoring the schema. With `TABLE`, the provider typically **allocates the ID before inserting** and sends that value into the `id` column; with `IDENTITY`, the database generates the ID via the entity table's own identity definition.
 
-### Khi nào nên chọn `TABLE`?
+### When Should You Choose `TABLE`?
 
-`TABLE` có thể phù hợp khi:
+`TABLE` can be suitable when:
 
-- Cần chiến lược dùng được trên nhiều database nhưng không muốn phụ thuộc native sequence.
-- Hệ quản trị CSDL không cung cấp sequence theo cách tương thích với provider dự kiến.
-- Dự án cũ đã dùng TABLE generator và cần giữ ổn định cơ chế ID.
-- Lưu lượng tạo entity ở mức vừa phải, có thể quản lý contention hoặc dùng cấp phát vùng.
-- Có yêu cầu lưu trạng thái nhiều generator trong một bảng được quản trị rõ.
+- A strategy usable across multiple databases is needed without depending on native sequences.
+- The DBMS does not provide sequences compatible with the intended provider.
+- Legacy projects already use TABLE generators and need ID continuity.
+- Entity creation throughput is moderate, where contention is manageable or range allocation helps.
+- There is a requirement to manage multiple generator states within one governed table.
 
-### Khi nào nên cân nhắc chiến lược khác?
+### When Should You Consider Another Strategy?
 
-- Database hỗ trợ native sequence tốt và ứng dụng tạo nhiều entity liên tục: `SEQUENCE` thường có hiệu năng và cơ chế concurrency thuận lợi hơn.
-- Hệ thống dùng cột auto-increment/identity và ưu tiên cấu hình đơn giản: `IDENTITY` có thể phù hợp.
-- Khóa định danh không cần dạng số tuần tự: có thể cân nhắc UUID theo khả năng của phiên bản JPA và kiến trúc hệ thống.
+- The database has strong native sequence support and the app creates entities continuously: `SEQUENCE` usually offers superior performance and concurrency.
+- The system uses auto-increment/identity columns and values simple setup: `IDENTITY` may fit well.
+- Identifiers do not need sequential numbering: consider UUIDs depending on JPA version and system architecture.
 
-Khuyến nghị chọn chiến lược dựa trên **database cụ thể, provider, batch insert, số node, throughput** và yêu cầu vận hành. Không xem tính “portable” của `TABLE` là bằng chứng nó luôn có hiệu năng tốt nhất.
+Choose strategies based on **your specific database, provider, batch insert needs, node count, throughput**, and operational requirements. Do not treat `TABLE`'s "portability" as proof that it always delivers the best performance.
 
-## 11. Tên generator, phạm vi cấu hình và tính rõ ràng của mã nguồn
+## 11. Generator Names, Configuration Scope, and Code Clarity
 
-`@TableGenerator` thường được đặt trên:
+`@TableGenerator` is typically placed on:
 
-- Field khóa chính.
-- Getter thuộc tính khóa chính nếu dùng property access.
-- Lớp entity (định nghĩa generator có thể được tham chiếu từ trường khóa chính).
+- The primary key field.
+- The primary key property getter if using property access.
+- The entity class (so the generator definition can be referenced from the primary key field).
 
-Ví dụ khai báo ở cấp lớp:
+Class-level example:
 
 ```java
 @Entity
@@ -659,11 +659,11 @@ public class Receipt {
 }
 ```
 
-Tên `receiptGenerator` chỉ là một tên trong metadata JPA; có thể dùng tên gợi rõ phạm vi để tránh nhầm với `invoiceIdGenerator`.
+`receiptGenerator` is just a name in JPA metadata; choose scope-descriptive names to avoid confusion with `invoiceIdGenerator`.
 
-### Dùng field access hoặc property access
+### Using Field Access or Property Access
 
-Với field access:
+With field access:
 
 ```java
 @Id
@@ -671,7 +671,7 @@ Với field access:
 private Long id;
 ```
 
-Với property access, metadata thường nằm trên getter tương ứng:
+With property access, metadata normally lives on the corresponding getter:
 
 ```java
 private Long id;
@@ -687,11 +687,11 @@ protected void setId(Long id) {
 }
 ```
 
-Nên nhất quán access strategy của entity; đừng đặt `@Id` ở getter và đặt `@GeneratedValue` ở field khác rồi giả định provider sẽ luôn kết hợp như mong muốn.
+Keep the entity's access strategy consistent; do not put `@Id` on a getter and `@GeneratedValue` on a field assuming the provider will always combine them as intended.
 
-### Khi nào cần `schema` hoặc `catalog`?
+### When Are `schema` or `catalog` Needed?
 
-Nếu database tổ chức bảng generator trong một schema cụ thể:
+If the database organizes generator tables inside a specific schema:
 
 ```java
 @TableGenerator(
@@ -705,21 +705,21 @@ Nếu database tổ chức bảng generator trong một schema cụ thể:
 )
 ```
 
-Provider có thể dùng tên bảng được định danh theo schema `app_meta`. Cần bảo đảm schema tồn tại và database user có quyền truy cập. Việc đặt `schema` trên generator không đồng nghĩa tự động đặt cùng schema cho entity: `@Table` của entity có cấu hình schema riêng.
+The provider can qualify the table name under schema `app_meta`. Ensure the schema exists and the database user has access permissions. Setting `schema` on the generator does not automatically apply the same schema to the entity: the entity's `@Table` has its own `schema` attribute.
 
-## 12. Dữ liệu đã tồn tại, import và đồng bộ bộ cấp phát
+## 12. Existing Data, Imports, and Synchronizing the Allocator
 
-Một tình huống thực tế: bảng `invoices` đã có ID từ 1 đến 8000 do import, nhưng bộ cấp phát mới được cấu hình `initialValue = 1000`. Nếu provider cấp số nằm trong khoảng đã dùng, lệnh `INSERT` sẽ vi phạm khóa chính.
+A real-world situation: the `invoices` table already has IDs 1 through 8000 from an import, yet a newly configured allocator uses `initialValue = 1000`. If the provider issues numbers inside the already-used range, `INSERT` statements will violate the primary key.
 
-### Cách tư duy khi khởi tạo/migration
+### How to Think Through Initialization and Migration
 
-1. Xác định các bảng entity đang dùng generator nào và những segment nào.
-2. Tìm giá trị khóa lớn nhất đang tồn tại trong từng bảng nghiệp vụ.
-3. Xác định **cách provider diễn giải trạng thái trong bảng generator** (next value, upper bound, optimizer, allocationSize).
-4. Dùng migration/seed tương thích với provider để bảo đảm những ID được cấp tiếp theo **không trùng khóa đã tồn tại**.
-5. Khi triển khai nhiều node, điều phối để node cũ không còn giữ vùng ID gây xung đột với cấu hình mới.
+1. Identify which entity tables use which generators and segments.
+2. Find the largest existing key value in each business table.
+3. Determine **how the provider interprets state in the generator table** (next value, upper bound, optimizer, `allocationSize`).
+4. Use migrations/seeds compatible with the provider to guarantee newly issued IDs **never collide with existing keys**.
+5. In multi-node deployments, coordinate rollouts so old nodes no longer hold ID ranges that conflict with new configurations.
 
-Truy vấn hỗ trợ kiểm tra dữ liệu:
+Diagnostic queries:
 
 ```sql
 SELECT MAX(id) AS max_invoice_id FROM invoices;
@@ -729,52 +729,52 @@ FROM app_id_generators
 WHERE generator_key = 'invoice_ids';
 ```
 
-**Không tự lấy `MAX(id) + 1` rồi ghi trực tiếp vào `generator_val`** mà chưa hiểu thuật toán của provider. Với pooled/hi-lo allocation, giá trị trạng thái không nhất thiết bằng ID kế tiếp. Việc cập nhật sai có thể làm cấp trùng hoặc nhảy số rất xa.
+**Do not simply take `MAX(id) + 1` and write it directly to `generator_val`** without understanding the provider's algorithm. With pooled or hi/lo allocation, the state value does not necessarily equal the next ID. Updating it incorrectly can cause duplicate allocations or huge jumps.
 
-### Khi đổi `allocationSize`
+### Changing `allocationSize`
 
-Giả sử bản cũ sử dụng `allocationSize = 1`, bản mới đổi thành `50`. Việc đổi cấu hình có thể thay cách biểu diễn giá trị trong generator table. Một số provider có cơ chế tương thích hoặc migration riêng; một số có thể yêu cầu đồng bộ metadata và dữ liệu.
+Suppose an older release used `allocationSize = 1`, and a new release switches to `50`. Changing the setting can alter how values in the generator table are interpreted. Some providers have compatibility mechanisms or specific migration steps; others may require synchronizing metadata and data.
 
-Đặc biệt khi **rolling deployment**, hai phiên bản ứng dụng đồng thời hoạt động với các cấu hình/optimizer khác nhau có thể gây rủi ro. Cần xác lập kế hoạch nâng cấp và kiểm chứng cơ chế cấp phát theo provider.
+Especially during **rolling deployments**, two application versions running simultaneously with different configurations/optimizers can pose collision risks. Establish an upgrade plan and verify allocation behavior for your provider.
 
-### Khôi phục database từ backup
+### Restoring a Database from Backup
 
-Nếu bảng dữ liệu nghiệp vụ được phục hồi ở một thời điểm nhưng bảng generator lại được phục hồi từ thời điểm khác, bộ cấp phát có thể lùi so với những bản ghi còn tồn tại. Backup/restore cần coi generator table là thành phần của trạng thái dữ liệu hệ thống, không phải bảng kỹ thuật có thể bỏ qua tùy ý.
+If business tables are restored to one point in time while the generator table is restored from another, the allocator may lag behind surviving records. Backups and restores must treat the generator table as part of core system data state, not a disposable technical table.
 
-## 13. Xử lý lỗi thường gặp
+## 13. Common Error Handling
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Investigate |
 |---|---|---|
-| Không tìm thấy bảng generator | Chưa chạy migration hoặc tên `table`/`schema` không đúng | Kiểm tra DDL, schema mặc định, quyền đọc metadata |
-| Không tìm thấy cột khóa hoặc cột giá trị | `pkColumnName`/`valueColumnName` không khớp schema | Đối chiếu annotation với tên cột thực tế |
-| Generator row không tồn tại | Chưa seed hoặc provider không tạo segment như kỳ vọng | Xem cách provider khởi tạo segment và migration |
-| Lỗi duplicate key trên bảng entity | Bộ cấp phát cấp vào vùng ID đã tồn tại; cấu hình nhiều node không đồng nhất | Xem `MAX(id)`, row generator, optimizer và import |
-| Lỗi trùng khóa trong generator table | Hai tiến trình cùng khởi tạo segment hoặc schema thiếu ràng buộc phù hợp | Kiểm tra uniqueness, migration đồng thời và provider |
-| Transaction bị treo/chậm khi insert | Nhiều node tranh chấp khóa của generator row | Quan sát DB lock wait, throughput và `allocationSize` |
-| ID nhảy nhiều hoặc thiếu số | Cấp phát vùng, rollback, restart, node song song | Xác định đây có phải yêu cầu nghiệp vụ thật sự không |
-| Đổi `initialValue` mà ID không reset | Dòng trạng thái đã tồn tại; provider tiếp tục từ trạng thái lưu | Kiểm tra dữ liệu generator và semantics khởi tạo |
-| App không có quyền ghi bảng generator | DB user thiếu `INSERT`/`UPDATE`/`SELECT` hoặc schema permission | Cấp quyền tối thiểu cần thiết qua DBA |
-| `@GeneratedValue(generator="...")` không tìm thấy định nghĩa | Sai tên logic hoặc phạm vi metadata | Đối chiếu `name` và tham chiếu generator |
-| Khác ID giữa môi trường dev/prod | Dữ liệu generator, schema hoặc phiên bản provider khác nhau | So sánh cấu hình và trạng thái DB từng môi trường |
+| Generator table not found | Migration not run or wrong `table`/`schema` name | Check DDL, default schema, and metadata permissions |
+| Key column or value column not found | `pkColumnName`/`valueColumnName` mismatches schema | Compare annotations against actual column names |
+| Generator row does not exist | Missing seed or provider did not initialize segment as expected | Check how provider initializes segments and migrations |
+| Duplicate key error on entity table | Allocator issued IDs into existing range; inconsistent multi-node config | Check `MAX(id)`, generator row, optimizer, and imports |
+| Duplicate key error in generator table | Two processes initialized the segment simultaneously or schema lacks constraints | Check uniqueness, concurrent migrations, and provider behavior |
+| Transactions hang/slow down on insert | Multiple nodes contending on generator row lock | Monitor DB lock waits, throughput, and `allocationSize` |
+| IDs jump widely or skip numbers | Block allocation, rollbacks, restarts, parallel nodes | Verify whether continuity is a genuine business requirement |
+| Changed `initialValue` but IDs did not reset | State row already exists; provider continues from saved state | Check generator data and initialization semantics |
+| App lacks write rights on generator table | DB user missing `INSERT`/`UPDATE`/`SELECT` or schema permissions | Grant least-privilege access via DBA |
+| `@GeneratedValue(generator="...")` definition not found | Wrong logical name or metadata scope | Match `name` and generator reference |
+| Different IDs between dev and prod | Different generator data, schemas, or provider versions | Compare configs and DB state across environments |
 
-### 13.1. Không đặt giá trị ID thủ công khi generator chịu trách nhiệm
+### 13.1. Do Not Assign IDs Manually When a Generator Is Responsible
 
 ```java
 Invoice invoice = new Invoice("INV-2026-0002");
 em.persist(invoice);
 ```
 
-Đây là cách thông thường khi field `id` được provider sinh giá trị. Không nên đưa thêm setter công khai `setId` rồi gán số tùy ý, vì có thể xung đột với cơ chế sinh khóa hoặc khiến provider hiểu trạng thái entity khác đi.
+This is standard usage when the `id` field is provider-generated. Do not add a public `setId` setter and assign numbers arbitrarily, as this can conflict with key generation or cause the provider to misinterpret entity state.
 
-### 13.2. Không dùng ID như số thứ tự giao dịch có ý nghĩa pháp lý
+### 13.2. Do Not Use IDs as Legally Binding Transaction Sequence Numbers
 
-`GenerationType.TABLE` được dùng để cấp **khóa duy nhất**. Nó không cam kết số liên tục, không đảo thứ tự commit và không bảo đảm “hóa đơn được tạo trước có ID nhỏ hơn hóa đơn được duyệt sau”. Nếu cần `invoiceNumber` có quy tắc đặc biệt, hãy thiết kế riêng trường ấy và cơ chế điều phối phù hợp.
+`GenerationType.TABLE` exists to provide **unique keys**. It makes no promise of gapless numbering, commit ordering, or guaranteeing "an invoice created earlier gets a smaller ID than one approved later". If `invoiceNumber` requires strict rules, design that field and its coordination mechanism separately.
 
-### 13.3. Không nhầm `@TableGenerator` với `@SequenceGenerator`
+### 13.3. Do Not Confuse `@TableGenerator` with `@SequenceGenerator`
 
-`@SequenceGenerator` định nghĩa generator dựa vào **database sequence**; `@TableGenerator` dựa vào **bảng generator**. Hai annotation có những thuộc tính tương tự như `name`, `initialValue` và `allocationSize`, nhưng nguồn cấp phát và chi phí vận hành khác nhau.
+`@SequenceGenerator` defines a generator backed by a **database sequence**; `@TableGenerator` uses a **generator table**. Both share similar attributes like `name`, `initialValue`, and `allocationSize`, yet their allocation sources and operational costs differ.
 
-Ví dụ không nhất quán:
+Inconsistent example:
 
 ```java
 @SequenceGenerator(name = "mySeq", sequenceName = "invoice_seq")
@@ -785,11 +785,11 @@ Ví dụ không nhất quán:
 private Long id;
 ```
 
-Đây là sự pha trộn hai loại generator khác nhau và không phải mẫu cấu hình portable. Nếu dùng `TABLE`, kết nối với định nghĩa `@TableGenerator`; nếu dùng `SEQUENCE`, dùng `@SequenceGenerator`.
+This mixes two different generator types and is not a portable configuration pattern. If using `TABLE`, link to a `@TableGenerator` definition; if using `SEQUENCE`, use `@SequenceGenerator`.
 
-## 14. Bài toán thực hành: cấp ID cho hóa đơn và phiếu thu
+## 14. Practice Problem: Issuing IDs for Invoices and Receipts
 
-Một hệ thống kế toán có hai bảng nghiệp vụ:
+An accounting system has two business tables:
 
 ```text
 invoices(
@@ -803,86 +803,86 @@ receipts(
 )
 ```
 
-Yêu cầu: hai loại entity có khóa chính tự sinh; không cần chung một dãy số; database đích cần hỗ trợ `TABLE` generator qua provider đã chọn.
+Requirements: both entity types need auto-generated primary keys; they do not need to share one numbering sequence; the target database needs to support the `TABLE` generator via the chosen provider.
 
-Thiết kế:
+Design:
 
-1. Tạo bảng kỹ thuật `app_id_generators(generator_key, generator_val)` với unique/primary key trên `generator_key`.
-2. Khai báo generator `invoiceIdGenerator` dùng `pkColumnValue = "invoice_ids"`.
-3. Khai báo generator `receiptGenerator` dùng `pkColumnValue = "receipt_ids"`.
-4. Tùy lưu lượng, bắt đầu với `allocationSize` có chủ đích và thống nhất cấu hình trên mọi node.
-5. Tạo bảng nghiệp vụ với khóa `BIGINT` nhận giá trị do JPA cấp, không cấu hình thêm một cơ chế database identity cạnh tranh trên cùng cột.
-6. Chuẩn bị dữ liệu generator qua migration phù hợp với provider; nếu đã có dữ liệu nghiệp vụ, xem xét ID lớn nhất trước khi seed.
-7. Khi lưu entity trong transaction, gọi `em.persist` và để provider cấp khóa.
+1. Create technical table `app_id_generators(generator_key, generator_val)` with a unique/primary key on `generator_key`.
+2. Declare generator `invoiceIdGenerator` using `pkColumnValue = "invoice_ids"`.
+3. Declare generator `receiptGenerator` using `pkColumnValue = "receipt_ids"`.
+4. Depending on traffic, choose an intentional `allocationSize` and keep configuration uniform across all nodes.
+5. Create business tables with `BIGINT` keys accepting JPA-supplied values, without configuring a competing database identity mechanism on the same columns.
+6. Prepare generator data via provider-compatible migrations; if business data already exists, inspect the maximum ID before seeding.
+7. When saving entities in a transaction, call `em.persist` and let the provider assign keys.
 
-Hai bộ đếm:
+Two counters:
 
 ```text
 app_id_generators
-  invoice_ids  -> cấp ID cho invoices.id
-  receipt_ids  -> cấp ID cho receipts.id
+  invoice_ids  -> allocates IDs for invoices.id
+  receipt_ids  -> allocates IDs for receipts.id
 ```
 
-Trường `reference` hay `receipt_number` vẫn là **business identifier** riêng. Chúng có thể mang quy tắc định dạng, duy nhất theo năm hoặc theo chi nhánh, khác với surrogate primary key. Bảng generator không tự giải quyết những quy tắc định danh nghiệp vụ đó.
+The `reference` and `receipt_number` fields remain separate **business identifiers**. They may carry formatting rules or per-year/per-branch uniqueness, distinct from the surrogate primary key. The generator table does not automatically solve those business identification rules.
 
-### Mở rộng: nhiều tenant
+### Extension: Multi-Tenancy
 
-Nếu hệ thống nhiều tenant dùng chung một database, cần quyết định dãy khóa là **toàn cục** hay **riêng từng tenant**. Ví dụ, có thể tạo segment riêng theo tenant, nhưng khi đó số segment tăng theo số tenant và cần thiết kế thao tác khởi tạo/permission/cleanup tương ứng. Không tự suy ra từ `TABLE` rằng ID sẽ duy nhất giữa các tenant nếu họ đang dùng cơ sở dữ liệu hoặc generator table khác nhau.
+If a multi-tenant system shares one database, decide whether key sequences are **global** or **per-tenant**. For example, separate segments could be created per tenant, though segment counts grow with tenant count and require corresponding initialization, permissions, and cleanup operations. Never deduce from `TABLE` that IDs are unique across tenants if they use separate databases or generator tables.
 
-Nếu entity dùng khóa chính tổng hợp `(tenant_id, id)`, yêu cầu uniqueness cũng khác so với dùng một ID toàn cục. Cần thiết kế identity và schema trước khi chọn cách chia segment.
+If an entity uses a composite primary key `(tenant_id, id)`, uniqueness requirements also differ from a global ID. Design identity and schema before deciding how to partition segments.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. `GenerationType.TABLE` sinh ID từ đâu?**
+**1. Where does `GenerationType.TABLE` obtain IDs from?**
 
-Từ một bảng dữ liệu kỹ thuật mà provider sử dụng để quản lý trạng thái cấp phát. Nó không phải là bảng entity và không nhất thiết là đối tượng sequence native của database.
+From a technical data table used by the provider to manage allocation state. It is not an entity table and not necessarily a native database sequence object.
 
-**2. `name` của `@TableGenerator` có giống `pkColumnValue` không?**
+**2. Is `@TableGenerator`'s `name` the same as `pkColumnValue`?**
 
-Không. `name` là tên logic để JPA tìm generator; `pkColumnValue` chọn một dòng/segment trong generator table.
+No. `name` is the logical name JPA uses to locate the generator; `pkColumnValue` selects a row/segment inside the generator table.
 
-**3. `pkColumnName` là khóa chính của `Invoice`?**
+**3. Is `pkColumnName` the primary key of `Invoice`?**
 
-Không. `pkColumnName` xác định cột dùng để nhận diện segment trong bảng generator. Khóa chính `Invoice.id` được đánh dấu bằng `@Id` và lưu trong bảng `invoices`.
+No. `pkColumnName` identifies the segment-identifier column inside the generator table. `Invoice.id` is marked with `@Id` and stored in the `invoices` table.
 
-**4. Nếu không khai báo `allocationSize` thì mặc định bao nhiêu?**
+**4. If `allocationSize` is omitted, what is the default?**
 
-Giá trị mặc định của `@TableGenerator` là **50**.
+The default value of `@TableGenerator` is **50**.
 
-**5. `initialValue` có làm reset generator đang sử dụng không?**
+**5. Does `initialValue` reset a generator already in use?**
 
-Không nên giả định. Nó là metadata điểm khởi đầu; khi bảng generator đã chứa trạng thái được cấp phát, provider thường tiếp tục dựa trên trạng thái đó. Muốn thay đổi dãy ID cần quy trình migration tương thích với provider.
+Do not assume so. It is initial-point metadata; when the generator table already contains allocated state, the provider typically continues from that state. Changing ID sequences requires migrations compatible with the provider.
 
-**6. Vì sao `TABLE` có thể chậm khi nhiều node?**
+**6. Why can `TABLE` become slow across multiple nodes?**
 
-Các node có thể phải tranh chấp quyền cập nhật cùng một dòng generator. Dự trữ vùng qua `allocationSize` có thể giảm tần suất truy cập, nhưng không xóa hoàn toàn contention.
+Nodes may contend for update locks on the same generator row. Reserving blocks via `allocationSize` reduces access frequency, though it does not eliminate contention entirely.
 
-**7. Tại sao ID có thể bị nhảy sau rollback hoặc restart?**
+**7. Why can IDs skip numbers after rollbacks or restarts?**
 
-Vì generator có thể đã dành số hoặc vùng số trước khi dữ liệu nghiệp vụ commit. Những giá trị chưa dùng không nhất thiết được tái cấp.
+Because the generator may have reserved numbers or blocks before business data committed. Unused values are not necessarily reissued.
 
-**8. Có cần tạo entity Java `IdGenerator` ánh xạ vào bảng generator không?**
+**8. Do you need to create an `IdGenerator` Java entity mapped to the generator table?**
 
-Không. Provider có thể đọc/cập nhật bảng generator nội bộ; ứng dụng thường chỉ cần annotation và schema tương thích.
+No. The provider reads/updates the generator table internally; the application typically only needs annotations and a compatible schema.
 
-**9. Hai entity có thể dùng cùng bảng generator không?**
+**9. Can two entities share the same generator table?**
 
-Có. Mỗi entity có thể sử dụng một `pkColumnValue` riêng trên cùng bảng. Nếu thật sự cần dãy chung, phải cấu hình chia sẻ generator/segment có chủ đích.
+Yes. Each entity can use its own `pkColumnValue` in the same table. If a single shared sequence is truly needed, intentionally configure shared generator/segment settings.
 
-**10. Có thể seed `generator_val = MAX(invoices.id) + 1` không?**
+**10. Can you seed `generator_val = MAX(invoices.id) + 1`?**
 
-Không nên dùng công thức đó làm thao tác tổng quát. Cách provider lưu trạng thái có thể dùng vùng cấp phát, high/low hoặc optimizer khác. Seed phải theo quy tắc của provider và trạng thái dữ liệu hiện tại.
+Do not use that formula as a general practice. How the provider stores state may rely on range allocation, hi/lo, or other optimizers. Seeding must follow the provider's rules and current data state.
 
-**11. `TABLE` có đảm bảo số tăng theo thứ tự commit?**
+**11. Does `TABLE` guarantee numbers increase in commit order?**
 
-Không. Cấp phát số và commit transaction là hai quá trình khác nhau; nhiều node và rollback có thể khiến thứ tự ID khác thứ tự commit.
+No. Number allocation and transaction commit are two separate processes; multiple nodes and rollbacks can make ID order differ from commit order.
 
-**12. Khi nào `SEQUENCE` thường phù hợp hơn?**
+**12. When is `SEQUENCE` usually a better fit?**
 
-Khi database hỗ trợ sequence native tốt và hệ thống có nhu cầu cấp ID với lưu lượng cao; so sánh cụ thể còn phụ thuộc provider và database.
+When the database strongly supports native sequences and the system has high-throughput ID generation demands; exact comparisons still depend on provider and database.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Chiến lược **`GenerationType.TABLE`** cho phép JPA provider sinh khóa bằng một bảng chứa trạng thái cấp phát. **`@TableGenerator`** mô tả bảng đó thông qua `table`, `pkColumnName`, `valueColumnName` và `pkColumnValue`, trong khi `@GeneratedValue` liên kết generator với trường `@Id` của entity. Hai thông số cần hiểu kỹ là **`initialValue`** (điểm khởi đầu theo metadata) và **`allocationSize`** (kích thước vùng giá trị có thể dự trữ).
+The **`GenerationType.TABLE`** strategy allows a JPA provider to generate keys using a table holding allocation state. **`@TableGenerator`** describes that table via `table`, `pkColumnName`, `valueColumnName`, and `pkColumnValue`, while `@GeneratedValue` links the generator to the entity's `@Id` field. Two parameters to understand thoroughly are **`initialValue`** (metadata starting point) and **`allocationSize`** (size of the value block that can be reserved).
 
-Trong hệ thống chạy thật, tính đúng đắn của `TABLE` phụ thuộc vào cách provider đồng bộ việc cấp phát, dữ liệu của bảng generator và cấu hình của mọi node dùng chung dãy ID. Khóa chính được sinh **cần duy nhất**, nhưng không được cam kết **liên tục**, **không có lỗ hổng** hoặc **phản ánh thứ tự commit**. Hiểu ranh giới này giúp lựa chọn phù hợp giữa `TABLE`, `SEQUENCE`, `IDENTITY` và những chiến lược khác, đồng thời tránh các lỗi cấp trùng khóa khi import dữ liệu, nâng cấp cấu hình hoặc mở rộng số lượng instance.
+In real running systems, the correctness of `TABLE` depends on how the provider synchronizes allocation, the generator table's data, and uniform configuration across all nodes sharing an ID sequence. Generated primary keys **must be unique**, yet carry no guarantee of being **contiguous**, **gapless**, or **reflecting commit order**. Understanding these boundaries helps you choose properly among `TABLE`, `SEQUENCE`, `IDENTITY`, and other strategies, avoiding duplicate key bugs during data imports, configuration upgrades, or horizontal scaling.

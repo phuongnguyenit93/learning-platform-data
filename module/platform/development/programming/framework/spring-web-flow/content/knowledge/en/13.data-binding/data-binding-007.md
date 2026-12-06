@@ -1,45 +1,45 @@
-# Ánh xạ output từ biểu thức hoặc dữ liệu trong scope
+# Mapping outputs from expressions or scoped data
 
-## 1. Output mapping giúp flow trả đúng dữ liệu cần thiết
+## 1. Output mapping lets a flow return the exact data needed
 
-Trong **Spring Web Flow**, một flow không chỉ điều khiển state và transition. Flow còn gọi service, tạo dữ liệu trung gian, lưu dữ liệu vào scope và trả kết quả cho nơi gọi khi kết thúc. Khi một flow được gọi như một đơn vị nghiệp vụ, nơi gọi thường cần biết **kết quả nào đã xảy ra** và **dữ liệu nào được tạo ra**.
+In **Spring Web Flow**, a flow does more than manage states and transitions. It also invokes services, builds intermediate data, stores data in scopes, and returns results to the caller upon completion. When a flow is invoked as a business unit, the caller generally needs to know **which outcome occurred** and **what data was produced**.
 
-Ví dụ quy trình đặt phòng:
+For example, in a hotel booking workflow:
 
-- **Xác nhận thành công:** flow trả mã đặt phòng và số xác nhận.
-- **Người dùng hủy:** flow trả outcome hủy và không cần mã đặt phòng.
-- **Tạo khách lưu trú:** một subflow trả đối tượng khách mới để flow cha thêm vào danh sách.
+- **Confirmation succeeds:** the flow returns the booking ID and confirmation number.
+- **User cancels:** the flow returns a cancel outcome and needs no booking ID.
+- **Add guest:** a subflow returns the newly created guest object so the parent flow can add it to the list.
 
-Spring Web Flow có ba cơ chế ánh xạ liên quan nhưng phục vụ những điểm khác nhau:
+Spring Web Flow has three related mapping mechanisms that serve distinct roles:
 
-1. **result của evaluate:** lưu giá trị trả về của một biểu thức vào biến hoặc thuộc tính trong scope.
-2. **output trong end-state:** công bố một thuộc tính output thuộc kết quả cuối của flow; giá trị có thể lấy từ biến cùng tên trong flowScope hoặc từ một biểu thức được chỉ định.
-3. **currentEvent.attributes ở flow cha:** đọc các output do subflow trả về trong transition xử lý outcome của subflow.
+1. **`result` on `evaluate`:** stores an expression's return value into a scoped variable or property.
+2. **`output` inside `end-state`:** exposes an output attribute as part of the flow's final outcome; its value can come from a same-named variable in `flowScope` or from a specified expression.
+3. **`currentEvent.attributes` in the parent flow:** reads outputs returned by a subflow inside the transition handling the subflow's outcome.
 
-Ba cơ chế này thường xuất hiện liên tiếp: service trả kết quả, action lưu kết quả vào scope, end-state xuất một phần dữ liệu, rồi parent hoặc caller nhận dữ liệu theo hợp đồng output.
+These three mechanisms often appear in sequence: a service returns a result, an action saves it into a scope, an `end-state` exports part of that data, and the parent or caller receives the data per the output contract.
 
 ```mermaid
 flowchart TD
-    A["Service / biểu thức EL trả giá trị"] --> B["evaluate result=..."]
-    B --> C["Lưu vào flowScope hoặc scope phù hợp"]
-    C --> D["Flow đi tới end-state"]
+    A["Service / EL expression returns a value"] --> B["evaluate result=..."]
+    B --> C["Store in flowScope or appropriate scope"]
+    C --> D["Flow reaches end-state"]
     D --> E["output name=... value=..."]
     E --> F["FlowOutcome: outcome ID + output attributes"]
-    F --> G["Caller hoặc flow cha đọc kết quả"]
+    F --> G["Caller or parent flow reads result"]
 ```
 
-## 2. Phân biệt result, output và outcome
+## 2. Distinguishing `result`, `output`, and `outcome`
 
-| Thành phần | Nơi khai báo | Vai trò | Ví dụ |
+| Element | Where declared | Role | Example |
 | --- | --- | --- | --- |
-| expression | evaluate | Tính toán hoặc gọi method | bookingService.confirm(booking) |
-| result | evaluate | Nơi nhận giá trị trả về của expression | flowScope.confirmation |
-| name | output | Tên thuộc tính công khai trong output map | bookingId |
-| value | output | Biểu thức cung cấp giá trị cho output | flowScope.booking.id |
-| End-state ID | end-state | Tên outcome khi flow kết thúc | bookingConfirmed |
-| currentEvent.attributes | Transition của parent | Đọc output của subflow theo outcome vừa nhận | currentEvent.attributes.guest |
+| `expression` | `evaluate` | Computes a value or calls a method | `bookingService.confirm(booking)` |
+| `result` | `evaluate` | Destination receiving the expression's return value | `flowScope.confirmation` |
+| `name` | `output` | Public attribute name in the output map | `bookingId` |
+| `value` | `output` | Expression providing the output value | `flowScope.booking.id` |
+| End-state ID | `end-state` | Outcome name when the flow finishes | `bookingConfirmed` |
+| `currentEvent.attributes` | Parent transition | Reads subflow outputs for the received outcome | `currentEvent.attributes.guest` |
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="confirmBooking">
@@ -53,34 +53,34 @@ Ví dụ:
 </end-state>
 ```
 
-Trong đoạn này, bookingService.confirm(...) là biểu thức được thực thi; giá trị trả về được lưu vào flowScope.confirmation; khi flow đi tới bookingConfirmed, output bookingId lấy từ thuộc tính bookingId của đối tượng confirmation. bookingConfirmed là outcome ID, còn bookingId là một output attribute nằm trong outcome đó.
+In this snippet, `bookingService.confirm(...)` is the executed expression; its return value is saved into `flowScope.confirmation`; when the flow enters `bookingConfirmed`, the `bookingId` output reads the `bookingId` property of `confirmation`. `bookingConfirmed` is the outcome ID, whereas `bookingId` is an output attribute inside that outcome.
 
-**Outcome và output không thay thế nhau.** Outcome trả lời “flow kết thúc theo nhánh nào”; output trả lời “nhánh đó trả thêm dữ liệu gì”.
+**Outcome and output do not replace one another.** Outcome answers "which branch did the flow finish on"; output answers "what extra data did that branch return".
 
-## 3. Ánh xạ kết quả của evaluate vào scope
+## 3. Mapping `evaluate` results into a scope
 
-### 3.1. expression là nguồn, result là đích
+### 3.1. `expression` is the source, `result` is the target
 
-Phần tử evaluate đánh giá một biểu thức EL tại thời điểm action được chạy. Biểu thức có thể gọi Spring bean, gọi method trên đối tượng trong flow hoặc đọc một giá trị. Nếu flow cần giữ giá trị trả về, dùng thuộc tính result.
+The `evaluate` element evaluates an EL expression when the action runs. The expression can invoke a Spring bean, call a method on an object in the flow, or read a value. If the flow needs to retain the return value, use the `result` attribute.
 
 ```xml
 <evaluate expression="catalogService.findProducts(flowScope.criteria)"
           result="flowScope.products"/>
 ```
 
-Ở ví dụ trên, catalogService.findProducts(...) là nguồn dữ liệu; flowScope.products là đích nhận kết quả; products có thể được dùng trong các state tiếp theo của cùng flow execution.
+In the example above, `catalogService.findProducts(...)` is the data source; `flowScope.products` is the target receiving the result; `products` can then be used in later states of the same flow execution.
 
-Nếu chỉ gọi method để tạo side effect và không cần lưu giá trị trả về, có thể bỏ result:
+If you only invoke a method for its side effect and do not need to save the return value, you can omit `result`:
 
 ```xml
 <evaluate expression="auditService.recordSearch(flowScope.criteria)"/>
 ```
 
-Trong trường hợp này, giá trị trả về không được gán vào một biến flow. Chỉ dùng cách đó khi method được gọi vì side effect và không cần kết quả cho bước tiếp theo.
+In this case, the return value is not assigned to any flow variable. Use this form only when the method is called for its side effect and no result is needed in subsequent steps.
 
-### 3.2. Biến mới phải chỉ rõ scope
+### 3.2. New variables must specify their scope
 
-Khi tạo một biến mới trong flow data model, hãy chỉ rõ scope ở thuộc tính result:
+When creating a new variable in the flow data model, specify the scope explicitly in the `result` attribute:
 
 ```xml
 <evaluate expression="bookingService.createBooking(flowScope.hotelId)"
@@ -90,43 +90,43 @@ Khi tạo một biến mới trong flow data model, hãy chỉ rõ scope ở thu
           result="flowScope.priceQuote"/>
 ```
 
-Các biến booking và priceQuote được tạo trong flow scope. Cách viết có scope giúp người đọc biết dữ liệu tồn tại bao lâu và tránh vô tình tạo biến ở phạm vi không phù hợp.
+The `booking` and `priceQuote` variables are created in flow scope. Explicitly writing the scope tells readers how long the data lives and prevents accidentally creating variables in the wrong scope.
 
-Các scope thường dùng:
+Commonly used scopes:
 
-| Scope | Vòng đời | Khi phù hợp để nhận kết quả |
+| Scope | Lifecycle | When appropriate for storing results |
 | --- | --- | --- |
-| flowScope | Từ lúc flow session bắt đầu đến khi kết thúc | Dữ liệu cần qua nhiều request/state, ví dụ booking, hồ sơ, kết quả nghiệp vụ |
-| viewScope | Khi flow vào một view-state đến khi rời state đó | Dữ liệu chỉ phục vụ màn hình hiện tại |
-| requestScope | Trong một lần xử lý flow request | Giá trị trung gian chỉ dùng trong request đang xử lý |
-| flashScope | Được giữ đến lần render view kế tiếp rồi được dọn | Thông báo ngắn hạn hoặc dữ liệu chuyển tiếp tới view |
-| conversationScope | Từ lúc top-level flow bắt đầu đến khi top-level flow kết thúc; dùng chung với subflow | Dữ liệu cần chia sẻ giữa flow cha và các subflow |
+| `flowScope` | From flow session start to end | Data needed across requests/states, e.g., booking, dossier, business results |
+| `viewScope` | From entering a `view-state` until leaving it | Data serving only the current screen |
+| `requestScope` | Within a single flow request | Intermediate values used only during the active request |
+| `flashScope` | Kept until the next view render, then cleared | Short-lived notices or data passed to the next view |
+| `conversationScope` | From top-level flow start to end; shared with subflows | Data that must be shared between parent flow and subflows |
 
-Với kết quả cần xuất ở end-state, flowScope thường là lựa chọn dễ hiểu nhất vì dữ liệu còn tồn tại khi flow đi qua các state khác nhau. Không lưu đối tượng chỉ dùng trong một màn hình vào flowScope nếu viewScope đủ đáp ứng.
+For results that must be exported in an `end-state`, `flowScope` is usually the clearest choice because the data survives as the flow moves across different states. Do not store single-screen objects in `flowScope` when `viewScope` suffices.
 
-### 3.3. Ghi vào thuộc tính của biến đã tồn tại
+### 3.3. Writing to a property of an existing variable
 
-Không phải lần nào cũng tạo biến mới. Nếu cần cập nhật một thuộc tính của đối tượng đã có, có thể nhắm thẳng vào thuộc tính đó:
+You do not always create a new variable. If you need to update a property on an existing object, target that property directly:
 
 ```xml
 <evaluate expression="requestParameters.sortBy"
           result="searchCriteria.sortBy"/>
 ```
 
-Ở đây searchCriteria đã tồn tại trong flow scope; kết quả được gán vào thuộc tính sortBy. Vì đang cập nhật một biến đã tồn tại, biểu thức đích có thể tham chiếu trực tiếp searchCriteria.sortBy. Khi tạo một biến mới, hãy ghi rõ scope như flowScope.newValue.
+Here `searchCriteria` already exists in flow scope; the result is assigned to its `sortBy` property. Because you are updating an existing variable, the target expression can reference `searchCriteria.sortBy` directly. When creating a new variable, specify the scope explicitly such as `flowScope.newValue`.
 
-Một cách khác là dùng set khi thao tác đơn giản:
+Another option is `<set>` for simple assignments:
 
 ```xml
 <set name="flowScope.searchCriteria.sortBy"
      value="requestParameters.sortBy"/>
 ```
 
-Hãy dùng biểu thức gán phù hợp với mục đích. result không phải tên event, cũng không phải tên output được trả cho caller; nó là đích ghi giá trị của expression.
+Choose the assignment expression that matches your intent. `result` is neither an event name nor an output name returned to the caller; it is the target where the expression's value is written.
 
-### 3.4. Chuyển đổi kiểu của kết quả evaluate
+### 3.4. Converting the type of an `evaluate` result
 
-Nếu giá trị trả về cần chuyển sang kiểu khác, có thể dùng result-type:
+If the return value needs conversion to another type, you can use `result-type`:
 
 ```xml
 <evaluate expression="bookingService.findHotels(flowScope.criteria)"
@@ -134,15 +134,15 @@ Nếu giá trị trả về cần chuyển sang kiểu khác, có thể dùng re
           result-type="dataModel"/>
 ```
 
-Ví dụ dataModel chuyển kết quả sang kiểu model dữ liệu phù hợp cho việc hiển thị danh sách trong view. Đây là chuyển đổi giá trị trước khi lưu vào đích result.
+For example, `dataModel` converts the result into a data model type suitable for rendering a list in a view. This converts the value before writing it to the `result` target.
 
-Không dùng result-type như một cách ép kiểu tùy tiện để che lỗi hợp đồng. Nếu service trả sai kiểu hoặc thiếu dữ liệu, hãy sửa hợp đồng service hoặc cấu hình conversion service; nếu không thể chuyển đổi, lỗi cần được xử lý rõ ràng.
+Do not use `result-type` as an arbitrary cast to hide contract mismatches. If a service returns the wrong type or incomplete data, fix the service contract or conversion service configuration; if conversion cannot succeed, errors should be handled cleanly.
 
-## 4. output mặc định lấy dữ liệu từ flowScope
+## 4. `output` defaults to reading from `flowScope`
 
-### 4.1. Cách viết ngắn khi tên biến trùng tên output
+### 4.1. Shorthand when variable name matches output name
 
-Output attribute được khai báo bên trong end-state:
+Output attributes are declared inside `end-state`:
 
 ```xml
 <end-state id="bookingConfirmed">
@@ -150,9 +150,9 @@ Output attribute được khai báo bên trong end-state:
 </end-state>
 ```
 
-Nếu không có value, Web Flow lấy giá trị từ flowScope theo đúng tên thuộc tính output. Với khai báo trên, giá trị của biến flowScope.bookingId được đưa vào output map dưới khóa bookingId.
+When `value` is omitted, Web Flow looks up the value from `flowScope` using the exact output attribute name. With the declaration above, the value of `flowScope.bookingId` is placed into the output map under the key `bookingId`.
 
-Ví dụ:
+Example:
 
 ```xml
 <evaluate expression="bookingService.confirm(flowScope.booking)"
@@ -163,11 +163,11 @@ Ví dụ:
 </end-state>
 ```
 
-Đây là cách ngắn và dễ đọc khi tên biến nội bộ cũng chính là tên thuộc tính cần trả ra.
+This is short and readable when the internal variable name is identical to the attribute name to return.
 
-### 4.2. Chỉ rõ nguồn bằng thuộc tính value
+### 4.2. Specifying the source with the `value` attribute
 
-Trong thực tế, tên biến nội bộ thường khác tên output công khai. Dùng value để chỉ rõ biểu thức nguồn:
+In practice, internal variable names often differ from public output names. Use `value` to specify the source expression:
 
 ```xml
 <end-state id="bookingConfirmed">
@@ -177,28 +177,28 @@ Trong thực tế, tên biến nội bộ thường khác tên output công khai
 </end-state>
 ```
 
-Ở đây flow giữ đối tượng booking, nhưng caller chỉ nhận hai thuộc tính cần thiết:
+Here the flow keeps the `booking` object, while the caller receives only the two required attributes:
 
-- bookingId lấy từ flowScope.booking.id.
-- confirmationNumber lấy từ flowScope.booking.confirmationNumber.
+- `bookingId` read from `flowScope.booking.id`.
+- `confirmationNumber` read from `flowScope.booking.confirmationNumber`.
 
-Tên output và đường dẫn nguồn không cần giống nhau. Đây là cách giữ cấu trúc nội bộ của flow độc lập với hợp đồng mà caller sử dụng.
+The output name and source path do not have to match. This keeps the flow's internal structure decoupled from the contract consumed by callers.
 
-### 4.3. Dùng biểu thức chuẩn, không bọc dấu phân cách tùy tiện
+### 4.3. Use standard expressions without arbitrary delimiters
 
-Các thuộc tính expression như value của output nhận biểu thức EL chuẩn:
+Expression attributes such as `value` on `output` accept standard EL expressions:
 
 ```xml
 <output name="bookingId" value="flowScope.booking.id"/>
 ```
 
-Không cần bọc biểu thức trên trong cú pháp template. Trong flow definition, biểu thức chuẩn được đánh giá trực tiếp. Cú pháp template expression có dấu phân cách chỉ dành cho thuộc tính cần ghép văn bản tĩnh với biểu thức, không phải cách bọc mặc định cho mọi EL expression.
+You do not need to wrap this expression in template syntax. Inside flow definitions, standard expressions are evaluated directly. Delimited template expression syntax is only for attributes that combine static text with expressions, not a default wrapper for all EL expressions.
 
-### 4.4. Output chỉ được trả từ end-state đã khai báo
+### 4.4. Outputs are returned only from the declared `end-state`
 
-Không phải toàn bộ flowScope tự động được xuất ra. Chỉ những output được khai báo trong end-state đang kết thúc mới thuộc output map của outcome đó.
+Not everything in `flowScope` is exported automatically. Only outputs declared in the `end-state` being entered belong to that outcome's output map.
 
-Ví dụ:
+Example:
 
 ```xml
 <end-state id="bookingConfirmed">
@@ -208,11 +208,11 @@ Ví dụ:
 <end-state id="bookingCancelled"/>
 ```
 
-Khi kết thúc ở bookingConfirmed, caller nhận bookingId. Khi kết thúc ở bookingCancelled, flow không khai báo output tương ứng. Caller cần xử lý theo outcome thay vì giả định mọi nhánh đều có cùng dữ liệu.
+When ending at `bookingConfirmed`, the caller receives `bookingId`. When ending at `bookingCancelled`, the flow declares no corresponding output. Callers should branch on the outcome rather than assuming every branch carries the same data.
 
-## 5. Ví dụ hoàn chỉnh: flow đặt phòng trả output cho caller
+## 5. Complete example: hotel booking flow returning outputs to caller
 
-Giả sử flow hotelBooking nhận hotelId, tạo booking, cho người dùng nhập thông tin và xác nhận. Khi thành công, flow trả mã booking và số xác nhận. Khi hủy, flow trả outcome hủy mà không xuất dữ liệu đặt phòng.
+Suppose the `hotelBooking` flow receives `hotelId`, creates a booking, lets the user enter details and confirm. On success, the flow returns the booking ID and confirmation number. On cancellation, it returns the cancel outcome without exporting booking data.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -263,21 +263,21 @@ Giả sử flow hotelBooking nhận hotelId, tạo booking, cho người dùng n
 </flow>
 ```
 
-Các thành phần bookingService, Booking và Confirmation là thành phần do ứng dụng cung cấp. Flow thể hiện hợp đồng dữ liệu:
+Components such as `bookingService`, `Booking`, and `Confirmation` are supplied by the application. The flow expresses the data contract:
 
-1. hotelId là input của flow và được lưu trong flow scope theo tên input.
-2. createBooking(...) trả đối tượng booking; result lưu vào flowScope.booking.
-3. Khi người dùng xác nhận, confirm(...) trả kết quả; result lưu vào flowScope.confirmation.
-4. End-state bookingConfirmed xuất hai trường từ đối tượng confirmation.
-5. End-state bookingCancelled chỉ trả outcome hủy, không công bố booking ID.
+1. `hotelId` is a flow input and is stored in flow scope under the input name.
+2. `createBooking(...)` returns a booking object; `result` stores it in `flowScope.booking`.
+3. When the user confirms, `confirm(...)` returns a confirmation result; `result` stores it in `flowScope.confirmation`.
+4. The `bookingConfirmed` end-state exports two fields from the `confirmation` object.
+5. The `bookingCancelled` end-state returns only the cancel outcome and exposes no booking ID.
 
-Trong ứng dụng thật, service phải kiểm tra giá, tình trạng phòng và quyền truy cập ở phía server. Không tin dữ liệu form để quyết định booking đã xác nhận. Việc commit transaction và gửi thông báo cũng cần tuân theo transaction boundary của service.
+In a real application, the service must verify pricing, room availability, and access permissions server-side. Never trust form data to decide whether a booking is confirmed. Transaction commits and notifications must also honor the service's transaction boundaries.
 
-## 6. Mapping output từ subflow về flow cha
+## 6. Mapping outputs from a subflow back to the parent flow
 
-### 6.1. End-state của subflow định nghĩa output
+### 6.1. The subflow's `end-state` defines the outputs
 
-Giả sử flow createGuest tạo một khách mới. Khi tạo thành công, flow con kết thúc ở end-state guestCreated và trả đối tượng guest:
+Suppose the `createGuest` flow creates a new guest. On success, the child flow ends at `guestCreated` and returns the guest object:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -305,17 +305,17 @@ Giả sử flow createGuest tạo một khách mới. Khi tạo thành công, fl
 </flow>
 ```
 
-Khi flow con kết thúc:
+When the child flow ends:
 
-- Outcome ID là guestCreated.
-- Output map có guest và guestId.
-- Nếu người dùng hủy, outcome ID là creationCancelled và không có các output trên.
+- The outcome ID is `guestCreated`.
+- The output map contains `guest` and `guestId`.
+- If the user cancels, the outcome ID is `creationCancelled` and those outputs are absent.
 
-Output có thể là object hoặc scalar. Nếu parent chỉ cần mã ID, trả guestId sẽ giảm sự phụ thuộc vào cấu trúc entity. Nếu parent cần thao tác với đối tượng mới ngay sau khi subflow trả về, có thể trả một DTO GuestSummary thay cho entity persistence.
+Outputs can be objects or scalars. If the parent only needs an ID, returning `guestId` reduces coupling to entity structures. If the parent needs to manipulate the newly created record right after the subflow returns, you can return a `GuestSummary` DTO instead of a persistence entity.
 
-### 6.2. Flow cha đọc output qua currentEvent.attributes
+### 6.2. The parent flow reads outputs via `currentEvent.attributes`
 
-Flow cha gọi subflow bằng subflow-state:
+The parent flow calls the subflow using `subflow-state`:
 
 ```xml
 <subflow-state id="addGuest" subflow="createGuest">
@@ -330,15 +330,15 @@ Flow cha gọi subflow bằng subflow-state:
 </subflow-state>
 ```
 
-Khi flow con trả outcome guestCreated, parent nhận event có ID guestCreated. Các output của outcome được truy cập qua currentEvent.attributes:
+When the child flow returns the `guestCreated` outcome, the parent receives an event with ID `guestCreated`. Outputs of that outcome are accessed through `currentEvent.attributes`:
 
-- currentEvent.id là outcome ID của subflow.
-- currentEvent.attributes.guest là output guest.
-- currentEvent.attributes.guestId là output guestId.
+- `currentEvent.id` is the subflow's outcome ID.
+- `currentEvent.attributes.guest` is the `guest` output.
+- `currentEvent.attributes.guestId` is the `guestId` output.
 
-Output chỉ có ý nghĩa trong transition xử lý outcome tương ứng. Không đọc currentEvent.attributes.guest ở một state bất kỳ sau đó nếu parent chưa lưu giá trị vào scope của chính nó.
+Outputs are valid only inside the transition handling that outcome. Do not read `currentEvent.attributes.guest` in an arbitrary later state if the parent did not save it into its own scope.
 
-Nếu parent cần giữ output cho các request sau, hãy ánh xạ vào scope của parent:
+If the parent needs to retain the output across subsequent requests, map it into the parent's scope:
 
 ```xml
 <transition on="guestCreated" to="reviewBooking">
@@ -348,22 +348,22 @@ Nếu parent cần giữ output cho các request sau, hãy ánh xạ vào scope 
 </transition>
 ```
 
-Ở đây newGuest được lưu trong flow scope cha trước khi sử dụng ở những state tiếp theo.
+Here `newGuest` is saved into the parent's flow scope before being used in later states.
 
-### 6.3. Output mapping khác với chia sẻ conversationScope
+### 6.3. Output mapping vs. sharing `conversationScope`
 
-| Cách trao đổi | Ý nghĩa | Khi phù hợp |
+| Exchange method | Meaning | When appropriate |
 | --- | --- | --- |
-| Subflow output | Trả dữ liệu rõ ràng theo outcome | Flow cha chỉ cần một số kết quả từ flow con |
-| currentEvent.attributes | Đọc output ngay trong transition của parent | Xử lý kết quả ngay sau khi subflow kết thúc |
-| conversationScope | Dữ liệu dùng chung trong top-level flow và các subflow | Nhiều flow thực sự cần cùng truy cập một dữ liệu trong suốt conversation |
-| Service/database | Dữ liệu nghiệp vụ bền vững ngoài flow | Kết quả phải tồn tại sau khi flow kết thúc hoặc được nhiều request khác sử dụng |
+| Subflow output | Returns explicit data per outcome | Parent flow only needs specific results from the child flow |
+| `currentEvent.attributes` | Reads outputs immediately inside parent transition | Processing results right when the subflow ends |
+| `conversationScope` | Data shared across top-level flow and subflows | Multiple flows genuinely need shared access throughout the conversation |
+| Service/database | Durable business data outside the flow | Results must outlive the flow or be used by other requests |
 
-Output mapping làm hợp đồng giữa hai flow rõ ràng: flow con công bố trường nào, parent nhận trường đó. Không nên dùng conversation scope chỉ để tránh khai báo output; cách đó làm flow cha phụ thuộc ngầm vào biến nội bộ của flow con.
+Output mapping makes the contract between two flows explicit: the child declares what it exports, and the parent receives those fields. Avoid using `conversationScope` solely to skip declaring outputs; that makes the parent implicitly depend on the child flow's internal variables.
 
-## 7. Root flow trả output cho nơi gọi
+## 7. Root flow returning outputs to callers
 
-Khi root flow kết thúc, kết quả có thể được hiểu như một FlowOutcome:
+When a root flow completes, the result can be modeled as a `FlowOutcome`:
 
 ```java
 public interface FlowOutcome {
@@ -372,12 +372,12 @@ public interface FlowOutcome {
 }
 ```
 
-Hai phần của kết quả:
+Two parts of the result:
 
-- getName() trả outcome ID, tương ứng end-state mà flow đã đi vào.
-- getOutputAttributes() trả map các thuộc tính output được khai báo trong end-state đó.
+- `getName()` returns the outcome ID, matching the `end-state` the flow entered.
+- `getOutputAttributes()` returns the map of output attributes declared in that `end-state`.
 
-Ví dụ một caller nhận:
+Example caller handling:
 
 ```java
 String outcomeName = outcome.getName();
@@ -390,15 +390,15 @@ if ("bookingConfirmed".equals(outcomeName)) {
 }
 ```
 
-Đây là minh họa cách đọc hợp đồng FlowOutcome; cách lấy outcome cụ thể phụ thuộc điểm tích hợp đang gọi flow (FlowExecutor, subflow hoặc Spring MVC handler). Với subflow, parent thường xử lý trực tiếp event và currentEvent.attributes như mục trước.
+This illustrates reading the `FlowOutcome` contract; how you obtain the outcome depends on the integration point invoking the flow (`FlowExecutor`, subflow, or Spring MVC handler). For subflows, the parent typically handles the event and `currentEvent.attributes` directly as shown earlier.
 
-Nếu root flow được tích hợp với Spring MVC, ứng dụng có thể dùng FlowHandler hoặc cơ chế điều hướng của end-state để chọn response. Chỉ những output đã khai báo mới được trả theo outcome; không giả định MVC tự đưa toàn bộ flowScope vào model hoặc flash scope.
+When a root flow is integrated with Spring MVC, the application can use `FlowHandler` or end-state navigation to choose the response. Only declared outputs are returned with the outcome; never assume MVC automatically copies all of `flowScope` into the model or flash scope.
 
-## 8. Chọn nguồn output và scope phù hợp
+## 8. Choosing the right output source and scope
 
-### 8.1. Ưu tiên flowScope cho kết quả cuối
+### 8.1. Prefer `flowScope` for final results
 
-Kết quả được tạo ở một action và cần dùng ở end-state nên thường được lưu vào flowScope:
+Results produced by an action that must be exported in an `end-state` should typically be stored in `flowScope`:
 
 ```xml
 <evaluate expression="paymentService.authorize(flowScope.order)"
@@ -410,13 +410,13 @@ Kết quả được tạo ở một action và cần dùng ở end-state nên t
 </end-state>
 ```
 
-flowScope tồn tại trong vòng đời flow session, nên dữ liệu còn khi flow chuyển qua các state và request khác. Với mặc định repository, đối tượng trong flow scope có thể cần serializable để execution snapshot được lưu/khôi phục.
+`flowScope` lives for the flow session, so data remains available as the flow traverses multiple states and requests. Under default repository configurations, objects in flow scope may need to be serializable so execution snapshots can be saved/restored.
 
-### 8.2. Không xuất trực tiếp dữ liệu chỉ thuộc view hoặc request nếu không cần
+### 8.2. Avoid exporting view-only or request-only data directly unless needed
 
-viewScope chỉ tồn tại trong một view-state; requestScope chỉ tồn tại trong lần xử lý request; flashScope được dọn sau khi view render. Các scope này hữu ích cho UI hoặc dữ liệu tạm nhưng thường không phù hợp để làm nơi giữ kết quả nghiệp vụ cần trả ở cuối flow.
+`viewScope` exists only within a single `view-state`; `requestScope` exists only for a single request; `flashScope` is cleared after the next view render. These scopes are useful for UI or transient state, but usually unsuitable for holding business results needed at flow completion.
 
-Nếu một giá trị bắt đầu ở viewScope nhưng cần dùng ở end-state sau khi rời view-state, hãy chuyển nó vào flowScope trước khi rời state:
+If a value starts in `viewScope` yet must be exported at an `end-state` after leaving that `view-state`, promote it into `flowScope` before exiting the state:
 
 ```xml
 <view-state id="review" view="booking/review">
@@ -427,169 +427,169 @@ Nếu một giá trị bắt đầu ở viewScope nhưng cần dùng ở end-sta
 </view-state>
 ```
 
-Sau đó end-state đọc flowScope.selectedOption. Điều này làm rõ rằng dữ liệu đã được nâng từ phạm vi một view sang phạm vi flow.
+Then the `end-state` reads `flowScope.selectedOption`. This makes it clear that the data was promoted from view scope to flow scope.
 
-### 8.3. Tránh giữ entity hoặc tài nguyên không phù hợp trong output
+### 8.3. Avoid keeping inappropriate entities or resources in outputs
 
-Output map có thể chứa object reference, không phải bản sao sâu tự động của đối tượng. Vì vậy:
+The output map may hold object references rather than automatic deep copies. Therefore:
 
-- Không trả EntityManager, Hibernate Session, JDBC connection, stream hoặc request/response object.
-- Cẩn trọng khi trả entity có lazy association; caller có thể truy cập sau khi persistence context đã đóng.
-- Ưu tiên DTO nhỏ, ID hoặc scalar value mà caller thực sự cần.
-- Không trả token, mật khẩu, dữ liệu bí mật hoặc toàn bộ form model nếu caller không cần.
-- Nếu object output có thể được serialize cùng execution hoặc lưu qua session, bảo đảm kiểu dữ liệu phù hợp với cấu hình persistence của ứng dụng.
+- Never return an `EntityManager`, Hibernate `Session`, JDBC connection, stream, or request/response object.
+- Be cautious when returning entities with lazy associations; callers may touch them after the persistence context closes.
+- Prefer small DTOs, IDs, or scalar values that callers actually need.
+- Never return tokens, passwords, secrets, or entire form models if callers do not need them.
+- If output objects may be serialized with the execution or stored in session, ensure their types fit the application's persistence configuration.
 
-## 9. EL và scope lookup khi ánh xạ dữ liệu
+## 9. EL and scope lookup when mapping data
 
-Trong biểu thức EL, khi **ghi một biến mới** vào scope, phải chỉ rõ scope:
+In EL expressions, when **writing a new variable** into a scope, specify the scope explicitly:
 
 ```xml
 <evaluate expression="bookingService.createBooking(flowScope.hotelId)"
           result="flowScope.booking"/>
 ```
 
-Khi **đọc biến đã tồn tại**, việc ghi prefix scope có thể không bắt buộc vì Web Flow có thuật toán tìm biến qua các scope. Tuy nhiên, nếu nhiều scope có cùng tên, hoặc biểu thức là hợp đồng output quan trọng, nên viết rõ:
+When **reading an existing variable**, writing the scope prefix may be optional because Web Flow searches across scopes. However, if multiple scopes share the same name or the expression is part of an important output contract, write it explicitly:
 
 ```xml
 <output name="bookingId" value="flowScope.booking.id"/>
 ```
 
-Thứ tự tìm kiếm mặc định khi đọc tên biến không có scope là:
+Default lookup order when reading an unscoped variable name:
 
-1. requestScope
-2. flashScope
-3. viewScope
-4. flowScope
-5. conversationScope
+1. `requestScope`
+2. `flashScope`
+3. `viewScope`
+4. `flowScope`
+5. `conversationScope`
 
-Nếu không tìm thấy biến, EL ném lỗi đánh giá. Vì thế không nên dựa vào scope lookup ngầm cho các output quan trọng: hai biến trùng tên ở request và flow scope có thể khiến biểu thức đọc nhầm dữ liệu.
+If no variable is found, EL throws an evaluation error. Therefore, avoid relying on implicit scope lookup for critical outputs: two variables with the same name in request scope and flow scope can cause an expression to read the wrong value.
 
-Biểu thức trong thuộc tính expression, result và value phải tuân thủ cú pháp EL mà flow builder đang cấu hình. Spring EL là mặc định trong các cấu hình hiện đại; nếu ứng dụng dùng Unified EL hoặc expression parser tùy chỉnh, hãy kiểm tra conversion service và cú pháp tương ứng.
+Expressions in `expression`, `result`, and `value` must follow the EL syntax configured on the flow builder. Spring EL is the default in modern setups; if your application uses Unified EL or a custom expression parser, check the corresponding conversion service and syntax.
 
-## 10. Giá trị null, thiếu output và chuyển đổi kiểu
+## 10. Null values, missing outputs, and type conversion
 
-Khi thiết kế hợp đồng output, hãy xác định rõ trường nào bắt buộc và trường nào tùy chọn:
+When designing an output contract, clarify which fields are guaranteed and which are optional:
 
-| Tình huống | Cách thiết kế |
+| Scenario | Design guideline |
 | --- | --- |
-| Output luôn phải có sau khi thành công | Chỉ đi vào end-state sau khi service tạo giá trị; kiểm tra invariant trước khi kết thúc |
-| Output có thể không có ở một outcome | Không khai báo ở end-state không cần nó; caller phân nhánh theo outcome |
-| Biểu thức nguồn có thể trả null | Caller kiểm tra null; không giả định object luôn tồn tại |
-| Cần kiểu dữ liệu cụ thể cho evaluate result | Dùng result-type hoặc cấu hình conversion service |
-| Output là entity lớn hoặc lazy | Trả DTO/ID/scalar thay vì entity graph |
-| Cùng dữ liệu được dùng ở nhiều flow | Xác định rõ output contract hoặc dùng service/database; không dựa vào tên biến ngầm |
+| Output must always exist after success | Enter `end-state` only after the service produces the value; assert invariants before finishing |
+| Output may be absent on an outcome | Omit it from end-states that do not need it; callers branch on outcome |
+| Source expression may return null | Callers check for null; never assume the object is always non-null |
+| Need a specific type for `evaluate` result | Use `result-type` or configure the conversion service |
+| Output would be a large or lazy entity | Return a DTO/ID/scalar instead of an entity graph |
+| Same data needed across multiple flows | Define explicit output contracts or use a service/database; avoid implicit variable names |
 
-Không nên dùng một output result chung cho cả thành công, từ chối và hủy nếu ý nghĩa dữ liệu khác nhau. Hãy đặt output trong end-state phù hợp để caller không phải suy đoán từ một map mơ hồ.
+Avoid using a single generic `result` output across success, rejection, and cancellation if the data semantics differ. Put outputs inside the right `end-state` so callers never have to guess from an ambiguous map.
 
-## 11. Lỗi thường gặp khi ánh xạ output
+## 11. Common errors when mapping outputs
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| evaluate chạy nhưng biến không có giá trị | Thiếu result hoặc ghi vào scope không phù hợp | Khai báo result="flowScope.name" hoặc scope đúng |
-| result ghi đè nhầm biến cùng tên | Dùng scope lookup ngầm khi nhiều scope có biến trùng tên | Chỉ rõ scope ở đích và nguồn |
-| Caller không thấy output | End-state chưa khai báo output | Thêm output vào đúng end-state |
-| Output luôn null | value trỏ sai property hoặc action chưa tạo dữ liệu | Kiểm tra expression và thứ tự state/action |
-| Output lấy nhầm object cùng tên | Dùng output name không có biến cùng tên mong muốn trong flowScope | Chỉ rõ value="flowScope.object.property" |
-| Parent không đọc được output subflow | Sai outcome ID hoặc sai tên output trong currentEvent.attributes | Đối chiếu end-state ID và output name của flow con |
-| Output biến mất sau khi rời view | Lưu dữ liệu cần xuất ở viewScope rồi state kết thúc | Chuyển dữ liệu vào flowScope trước khi rời view |
-| ClassCastException ở caller | Caller giả định kiểu khác với giá trị service trả | Thống nhất kiểu DTO/scalar và kiểm thử conversion |
-| Caller nhận entity nhưng truy cập lazy bị lỗi | Persistence context không còn mở | Trả DTO hoặc ID, nạp dữ liệu cần thiết trước khi kết thúc |
-| Output chứa quá nhiều dữ liệu | Xuất cả model hoặc entity graph | Chỉ công bố các trường caller thực sự cần |
+| `evaluate` runs but variable stays empty | Missing `result` or wrote to wrong scope | Declare `result="flowScope.name"` or the intended scope |
+| `result` overwrites wrong same-named variable | Implicit scope lookup when multiple scopes share a name | Specify scopes explicitly on both source and target |
+| Caller does not see output | `end-state` omits `<output>` | Add `<output>` to the appropriate `end-state` |
+| Output is always null | `value` points to wrong property or action never ran | Check expression and state/action ordering |
+| Output reads wrong same-named object | Output name relies on default `flowScope` lookup hitting another variable | Specify `value="flowScope.object.property"` explicitly |
+| Parent cannot read subflow output | Wrong outcome ID or wrong output name in `currentEvent.attributes` | Match child's `end-state` ID and output `name` |
+| Output disappears after leaving view | Data to export stored in `viewScope` before state exited | Promote data to `flowScope` before leaving the view |
+| `ClassCastException` in caller | Caller assumes a different type than the service returned | Standardize DTO/scalar types and test conversion |
+| Caller receives entity and hits lazy loading failure | Persistence context is closed | Return a DTO or ID, loading needed data before ending |
+| Output contains excessive data | Exporting an entire model or entity graph | Export only the fields callers truly need |
 
-Khi gỡ lỗi, lần theo đường đi:
+When debugging, trace the path step by step:
 
-1. Expression có chạy không?
-2. Giá trị trả về có đúng kiểu và khác null không?
-3. result ghi vào scope nào?
-4. End-state nào thực sự được đi vào?
-5. output có khai báo trong end-state đó không?
-6. value trỏ đúng nguồn hay đang dùng mặc định cùng tên trong flowScope?
-7. Caller đọc đúng outcome ID và output key chưa?
+1. Did the expression run?
+2. Is the return value non-null and of the expected type?
+3. Which scope did `result` write to?
+4. Which `end-state` was actually entered?
+5. Is `<output>` declared in that `end-state`?
+6. Does `value` point to the right source or fall back to a same-named variable in `flowScope`?
+7. Did the caller check the right outcome ID and output key?
 
-## 12. Kiểm thử output mapping
+## 12. Testing output mapping
 
-Nên kiểm thử cả **outcome ID** lẫn **output attributes**. Chỉ xác nhận flow kết thúc chưa đủ để chứng minh mapping đúng.
+Test both the **outcome ID** and **output attributes**. Simply checking that a flow ended is not enough to prove mapping works.
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Action tạo booking thành công | flowScope.booking nhận đúng object từ service |
-| Action tính confirmation | flowScope.confirmation có booking ID và confirmation number |
-| Root flow kết thúc thành công | Outcome là bookingConfirmed, output có đúng hai key |
-| Root flow bị hủy | Outcome là bookingCancelled, không yêu cầu booking output |
-| Output mặc định | output name bookingId lấy giá trị từ flowScope.bookingId |
-| Output expression | output value flowScope.booking.id lấy đúng property |
-| Subflow tạo guest | Child trả outcome guestCreated cùng output guest |
-| Parent xử lý subflow | currentEvent.attributes.guest được thêm vào booking |
-| Subflow bị hủy | Parent nhận creationCancelled và không thêm guest |
-| Kiểu dữ liệu | Caller nhận đúng kiểu ID/DTO và không phải cast sai |
-| Output tùy chọn | Caller xử lý null hoặc không có key theo hợp đồng đã chọn |
+| Action creates booking | `flowScope.booking` holds the expected object from the service |
+| Action computes confirmation | `flowScope.confirmation` has booking ID and confirmation number |
+| Root flow completes successfully | Outcome is `bookingConfirmed`, output has exact two keys |
+| Root flow cancelled | Outcome is `bookingCancelled`, no booking outputs expected |
+| Default output | `output name="bookingId"` reads from `flowScope.bookingId` |
+| Expression output | `output value="flowScope.booking.id"` reads the right property |
+| Subflow creates guest | Child returns `guestCreated` outcome with `guest` output |
+| Parent handles subflow | `currentEvent.attributes.guest` is added to booking |
+| Subflow cancelled | Parent receives `creationCancelled` and does not add a guest |
+| Data types | Caller receives expected ID/DTO types with no cast errors |
+| Optional outputs | Caller handles null or missing keys per contract |
 
-### Kiểm thử flow XML
+### Testing XML flows
 
-AbstractXmlFlowExecutionTests cho phép chạy flow definition, gửi event và kiểm tra state/outcome mà không cần trình duyệt. Một test nên:
+`AbstractXmlFlowExecutionTests` lets you run flow definitions, send events, and assert states/outcomes without a browser. A test should:
 
-1. Khởi tạo flow với input cần thiết.
-2. Stub service trả về đối tượng có ID và dữ liệu xác định.
-3. Gửi event để đi qua action-state.
-4. Kiểm tra flow đi vào end-state mong đợi.
-5. Kiểm tra output map của flow result hoặc kiểm tra transition parent nhận đúng currentEvent.attributes.
+1. Start the flow with required inputs.
+2. Stub services to return objects with deterministic IDs and data.
+3. Send events to traverse action-states.
+4. Assert the flow enters the expected `end-state`.
+5. Assert the flow result's output map, or assert the parent transition receives the right `currentEvent.attributes`.
 
-Với subflow, có thể test parent flow bằng một child flow fixture trả output đã biết. Cách này xác minh cả hai phía của hợp đồng: tên end-state, output name và nơi parent đọc dữ liệu.
+For subflows, you can test a parent flow using a child flow fixture that returns known outputs. This verifies both sides of the contract: end-state name, output name, and where the parent reads the data.
 
-Không chỉ test nhánh thành công. Hãy thêm test cho cancel/reject, output null, lỗi service, output thiếu và trường hợp child trả outcome không có transition tương ứng ở parent.
+Do not test only the happy path. Add tests for cancel/reject, null outputs, service failures, missing outputs, and cases where a child returns an outcome with no matching parent transition.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Xây dựng hai flow:
+Build two flows:
 
-**Flow createOrder:**
+**Flow `createOrder`:**
 
-- Nhận customerId làm input.
-- Tạo OrderDraft trong flowScope.order.
-- Khi xác nhận, gọi orderService.submit(...) và lưu kết quả vào flowScope.submission.
-- End-state orderSubmitted trả orderId và trackingCode bằng biểu thức value.
-- End-state orderCancelled không trả output.
+- Accepts `customerId` as input.
+- Creates an `OrderDraft` in `flowScope.order`.
+- On confirm, invokes `orderService.submit(...)` and saves the result to `flowScope.submission`.
+- End-state `orderSubmitted` returns `orderId` and `trackingCode` via `value` expressions.
+- End-state `orderCancelled` returns no outputs.
 
-**Flow con addOrderItem:**
+**Subflow `addOrderItem`:**
 
-- Nhận order làm input.
-- Tạo một item mới.
-- End-state itemAdded trả output item.
-- End-state itemCancelled không trả item.
+- Accepts `order` as input.
+- Creates a new item.
+- End-state `itemAdded` returns output `item`.
+- End-state `itemCancelled` returns no `item`.
 
-**Flow cha createOrder:**
+**Parent flow `createOrder`:**
 
-- Gọi addOrderItem bằng subflow-state.
-- Khi nhận outcome itemAdded, đọc currentEvent.attributes.item và thêm item vào flowScope.order.
-- Khi nhận itemCancelled, quay lại màn hình review mà không thay đổi danh sách item.
+- Calls `addOrderItem` via a `subflow-state`.
+- On `itemAdded`, reads `currentEvent.attributes.item` and adds the item to `flowScope.order`.
+- On `itemCancelled`, returns to the review screen without modifying the item list.
 
-Yêu cầu kiểm thử:
+Testing requirements:
 
-1. Kết quả orderService.submit được lưu đúng vào flowScope.submission.
-2. orderSubmitted xuất đúng orderId và trackingCode.
-3. orderCancelled không trả dữ liệu đặt hàng.
-4. Subflow output được parent đọc qua đúng key.
-5. Parent lưu output vào scope của nó nếu cần dùng ở request tiếp theo.
-6. Không xuất entity graph hoặc dữ liệu nhạy cảm không cần thiết.
+1. The result of `orderService.submit` is stored properly in `flowScope.submission`.
+2. `orderSubmitted` exports the expected `orderId` and `trackingCode`.
+3. `orderCancelled` returns no order placement data.
+4. Subflow output is read by the parent under the exact key.
+5. The parent saves the output into its own scope if needed on subsequent requests.
+6. No entity graphs or unnecessary sensitive data are exported.
 
-**Tiêu chí đạt:** giải thích được khác biệt giữa result và output, biết khi nào dùng output mặc định theo tên biến trong flowScope, khi nào chỉ rõ value, và đọc đúng output subflow qua currentEvent.attributes.
+**Completion criteria:** be able to explain the difference between `result` and `output`, know when to use default output lookup by variable name in `flowScope` versus an explicit `value`, and read subflow outputs cleanly via `currentEvent.attributes`.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- result của evaluate là **đích ghi** giá trị trả về của biểu thức; biến mới nên chỉ rõ scope.
-- output nằm trong end-state và định nghĩa các thuộc tính được trả theo outcome đó.
-- Nếu output không có value, Web Flow lấy giá trị từ flowScope theo cùng tên name.
-- value cho phép ánh xạ từ một biểu thức hoặc property khác sang tên output công khai.
-- End-state ID là outcome; output name là key trong output map. Hai khái niệm này độc lập.
-- Subflow trả output trong outcome; flow cha đọc dữ liệu qua currentEvent.attributes trong transition tương ứng.
-- Dữ liệu cần dùng xuyên nhiều state nên thường ở flowScope; dữ liệu chỉ dùng trong view/request nên ở scope ngắn hơn.
-- Ưu tiên output nhỏ, rõ ràng, có kiểu ổn định; tránh trả entity lazy, tài nguyên runtime hoặc dữ liệu bí mật.
-- Kiểm thử cả outcome, output key, giá trị, kiểu dữ liệu và nhánh không có output.
+- `result` on `evaluate` is the **target** where an expression's return value is written; new variables should specify their scope explicitly.
+- `output` lives inside `end-state` and defines the attributes returned for that outcome.
+- If `output` has no `value`, Web Flow reads from `flowScope` under the same `name`.
+- `value` lets you map another expression or property onto a public output name.
+- End-state ID is the outcome; output `name` is a key in the output map. These two concepts are independent.
+- A subflow returns outputs on its outcome; the parent flow reads data via `currentEvent.attributes` in the matching transition.
+- Data needed across multiple states generally belongs in `flowScope`; data needed only within a view or request belongs in shorter-lived scopes.
+- Prefer small, clear outputs with stable types; avoid returning lazy entities, runtime resources, or secrets.
+- Test outcomes, output keys, values, data types, and branches without outputs.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0 Reference Guide – Actions](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#actions): evaluate, gán kết quả và result-type.
-- [Spring Web Flow 3.0 Reference Guide – Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#flow-input-output): flow input, output, mặc định lấy từ flow scope và thuộc tính value.
-- [Spring Web Flow 3.0 Reference Guide – Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#calling-sub-flows): subflow outcome và currentEvent.attributes.
-- [Spring Web Flow 3.0 Reference Guide – Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#variable-scopes): vòng đời flow, view, request, flash và conversation scope.
-- [Spring Web Flow 3.0 Reference Guide – Expression Language](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#expression-language): biểu thức chuẩn, biến đặc biệt và thuật toán tìm kiếm scope.
+- [Spring Web Flow 3.0 Reference Guide – Actions](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#actions): `evaluate`, assigning results, and `result-type`.
+- [Spring Web Flow 3.0 Reference Guide – Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#flow-input-output): flow inputs, outputs, defaulting from flow scope, and the `value` attribute.
+- [Spring Web Flow 3.0 Reference Guide – Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#calling-sub-flows): subflow outcomes and `currentEvent.attributes`.
+- [Spring Web Flow 3.0 Reference Guide – Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#variable-scopes): lifecycles of flow, view, request, flash, and conversation scopes.
+- [Spring Web Flow 3.0 Reference Guide – Expression Language](https://docs.spring.io/spring-webflow/docs/3.0.0-SNAPSHOT/reference/#expression-language): standard expressions, special variables, and scope search order.

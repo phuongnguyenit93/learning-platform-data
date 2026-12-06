@@ -1,30 +1,30 @@
-# Phân biệt cập nhật, xóa và hết hạn khi đồng bộ sang hệ thống khác
+# Distinguishing Updates, Deletes, and Expirations When Syncing to Other Systems
 
-Giả sử nền tảng học tập lưu tiến độ của người dùng trong MongoDB, dùng Redis để cache tiến độ, Cassandra để lưu sự kiện hoạt động, Neo4j để xây đồ thị kỹ năng và một chỉ mục tìm kiếm để hiển thị nội dung. Người học vừa đổi tên khóa học, rồi yêu cầu xóa một lịch sử học tập. Cùng lúc, một khóa cache Redis tự hết hạn sau 10 phút và một document MongoDB bị TTL monitor dọn sau thời hạn lưu trữ. Nếu tất cả đều được biến thành một sự kiện `DELETE` chung, có thể xảy ra ba lỗi nghiêm trọng:
+Suppose a learning platform stores user progress in MongoDB, uses Redis to cache progress, Cassandra to store activity events, Neo4j to build a skill graph, and a search index to display content. A learner just renamed a course and then requested deleting a learning history record. Simultaneously, a Redis cache key expires naturally after 10 minutes, and a MongoDB document is cleaned up by the TTL monitor after its retention period. If all of these are turned into a single generic `DELETE` event, three severe failures can happen:
 
-- Redis cache hết hạn nhưng consumer hiểu là **xóa tiến độ nghiệp vụ**, khiến bản ghi nguồn bị xóa ngoài ý định.
-- Tài liệu đã bị **xóa có chủ đích** lại xuất hiện vì một sự kiện `UPDATE` cũ được phát lại sau `DELETE`.
-- MongoDB/DynamoDB/Cassandra xóa vật lý do TTL mà hệ đích **không nhận được sự kiện**, để lại dữ liệu nhạy cảm hoặc chỉ mục tìm kiếm không còn hợp lệ.
+- Redis cache expires yet a consumer interprets it as **deleting business progress**, unintentionally deleting the source record.
+- An intentionally **deleted document** reappears because an older `UPDATE` event replays after `DELETE`.
+- MongoDB/DynamoDB/Cassandra physically deletes via TTL while destination systems **never receive an event**, leaving behind sensitive data or invalid search index entries.
 
-Vấn đề không chỉ là nhận diện lệnh database. Một hệ đa kho phải phân biệt **ý định nghiệp vụ**, **thay đổi logic**, **thay đổi vật lý**, **thời điểm hiệu lực**, **cách quan sát sự kiện** và **mức bảo đảm giao nhận**. Khi đồng bộ, “không tìm thấy bản ghi” không đủ để kết luận nó đã bị người dùng xóa; “có `expiresAt` trong quá khứ” cũng không chứng minh engine đã phát một sự kiện xóa đáng tin cậy.
+The issue is not merely identifying a database command. A multi-store system must distinguish **business intent**, **logical changes**, **physical changes**, **effective times**, **how events are observed**, and **delivery guarantees**. During synchronization, "record not found" is not enough to conclude the user deleted it; "`expiresAt` in the past" also does not prove the engine emitted a reliable deletion event.
 
-Bài thuộc chương **Thay đổi và đồng bộ**, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát cách ứng dụng Java truy cập các kho document, key–value, wide-column và graph, với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá driver, đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài sử dụng thêm DynamoDB và Kafka/Debezium để minh họa các bẫy TTL và CDC. Mục tiêu là thiết kế **hợp đồng đồng bộ có thể kiểm toán**, không giả mọi sản phẩm có cùng API hay cùng semantics.
+This lesson belongs to the **Change and Data Synchronization** chapter, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. The module examines how Java applications access document, key–value, wide-column, and graph stores using MongoDB, Redis, Cassandra, and Neo4j, while evaluating drivers, reads/writes, indexes, consistency, transactions, scaling, and error handling. This lesson additionally uses DynamoDB and Kafka/Debezium to illustrate TTL and CDC pitfalls. The goal is designing **auditable synchronization contracts**, without assuming every product shares the same APIs or semantics.
 
-> **Quy tắc:** `UPDATE`, `DELETE` và `EXPIRE` phải có **ngữ nghĩa riêng trong domain event**. Thao tác dọn dữ liệu vật lý và cache eviction không tự được coi là quyết định xóa nghiệp vụ. Consumer chỉ áp thay đổi khi xác minh được **đúng đối tượng, đúng tenant, đúng phiên bản và đúng chính sách**.
+> **Rule:** `UPDATE`, `DELETE`, and `EXPIRE` must have **distinct semantics in domain events**. Physical cleanup operations and cache evictions are never automatically treated as business deletion decisions. Consumers apply changes only after verifying the **right entity, right tenant, right version, and right policy**.
 
-## 1. Mục tiêu học tập và tình huống xuyên suốt
+## 1. Learning Objectives and Running Scenario
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khác nhau giữa **cập nhật**, **xóa có chủ đích**, **xóa mềm**, **TTL hết hạn**, **eviction** và **compaction**.
-2. Thiết kế domain event `UPSERTED`/`DELETED`/`EXPIRED` với `aggregateId`, `version`, `operationId`, thời gian và nguyên nhân.
-3. Dùng **tombstone/version gate** để tránh sự kiện đến trễ hồi sinh dữ liệu đã xóa.
-4. Phân biệt **CDC** phát sinh từ log thay đổi với **transactional outbox** ghi rõ ý định nghiệp vụ.
-5. Hiểu quan sát thực tế ở MongoDB Change Streams, Redis keyspace notifications, Cassandra TTL, Neo4j và DynamoDB TTL/Streams.
-6. Triển khai Java publisher/consumer có **checkpoint, idempotency, retry, DLQ, reconciliation** và quyền tenant.
-7. Kiểm thử đồng bộ khi sự kiện lặp, đảo thứ tự, TTL dọn trễ, mất stream hoặc thay đổi schema.
+1. Explain the differences between **updates**, **intentional deletes**, **soft deletes**, **TTL expirations**, **evictions**, and **compaction**.
+2. Design `UPSERTED`/`DELETED`/`EXPIRED` domain events with `aggregateId`, `version`, `operationId`, timestamps, and causes.
+3. Use **tombstone/version gates** to keep late-arriving events from resurrecting deleted data.
+4. Distinguish **CDC** produced from change logs from a **transactional outbox** explicitly recording business intent.
+5. Understand practical observation behavior across MongoDB Change Streams, Redis keyspace notifications, Cassandra TTL, Neo4j, and DynamoDB TTL/Streams.
+6. Implement Java publishers/consumers with **checkpoints, idempotency, retries, DLQs, reconciliation**, and tenant permissions.
+7. Test synchronization under duplicate events, reordering, delayed TTL cleanup, lost streams, and schema changes.
 
-**Dữ liệu xuyên suốt:** `LearningProgress` có khóa `tenantId=t1, userId=u42, lessonId=l03`, `state=COMPLETED`, `version=7`. Nguồn chuẩn ở MongoDB; Redis lưu bản sao có TTL 10 phút, Neo4j lưu cạnh `(User)-[:COMPLETED]->(Lesson)`, Cassandra lưu event history. Một sự kiện mới `v8` sửa trạng thái; `v9` xóa progress; sau đó retry cũ `v8` đến lại.
+**Running dataset:** `LearningProgress` keyed by `tenantId=t1, userId=u42, lessonId=l03`, `state=COMPLETED`, `version=7`. Authoritative source is MongoDB; Redis stores a cached copy with a 10-minute TTL, Neo4j stores `(User)-[:COMPLETED]->(Lesson)`, and Cassandra stores event history. Event `v8` modifies state; `v9` deletes progress; later an old retry of `v8` arrives again.
 
 ```mermaid
 flowchart LR
@@ -38,33 +38,33 @@ flowchart LR
     O -. "checkpoint + reconcile" .-> B
 ```
 
-Sơ đồ cho thấy **một nguồn chuẩn** và nhiều projections; không ám chỉ một transaction chung giữa bốn kho.
+The diagram shows **one authoritative source** and multiple projections; it does not imply a shared transaction across the four stores.
 
-## 2. Bản đồ thuật ngữ: sáu hiện tượng không tương đương
+## 2. Terminology Map: Six Non-Equivalent Phenomena
 
-| Hiện tượng | Ai quyết định? | Tín hiệu có thể quan sát | Tác động đúng ở hệ đích |
+| Phenomenon | Who Decides? | Observable Signal | Proper Effect at Destination |
 | --- | --- | --- | --- |
-| **UPDATE** | Lệnh nghiệp vụ hoặc một thay đổi dữ liệu | CDC update/replace, outbox `UPDATED` | Cập nhật đúng field/version và invalidation cần thiết |
-| **DELETE có chủ đích** | Người dùng hoặc nghiệp vụ có quyền | Domain event `DELETED`; CDC delete nếu nguồn đã xóa | Ẩn/xóa projection, giữ bằng chứng chống hồi sinh |
-| **SOFT DELETE** | Nghiệp vụ đặt `deletedAt/status` | Thường là **update** ở mức CDC | Consumer phải diễn giải trạng thái logic thành xóa khỏi kết quả đọc |
-| **EXPIRATION** | Chính sách `expiresAt`/TTL | Có thể là event nghiệp vụ có chủ đích hoặc dọn vật lý chậm | Chỉ xóa domain projection nếu hợp đồng nói expiration có nghĩa đó |
-| **EVICTION** | Engine cache dọn do áp lực bộ nhớ/chính sách | Redis evicted event nếu được cấu hình và quan sát | Thường cache miss/refresh, **không xóa nguồn chuẩn** |
-| **COMPACTION/garbage collection** | Engine lưu trữ dọn dấu vết/vùng dữ liệu | Không nhất thiết có CDC event cho mỗi cleanup | Không coi là command mới; đảm bảo tombstone/replay semantics |
+| **UPDATE** | Business command or data modification | CDC update/replace, outbox `UPDATED` | Update the right fields/version and perform needed invalidation |
+| **Intentional DELETE** | Authorized user or business rule | Domain event `DELETED`; CDC delete if source removed it | Hide/delete projection, preserve anti-resurrection proof |
+| **SOFT DELETE** | Business sets `deletedAt/status` | Usually an **update** at the CDC level | Consumer must interpret logical state as removed from read results |
+| **EXPIRATION** | `expiresAt`/TTL policy | Can be an intentional business event or delayed physical cleanup | Remove domain projection only if contract states expiration means that |
+| **EVICTION** | Cache engine removes due to memory pressure/policy | Redis `evicted` event if configured and observed | Normal cache miss/refresh; **never deletes the authoritative source** |
+| **COMPACTION/garbage collection** | Storage engine cleans traces/regions | Not necessarily a CDC event per cleanup | Never treat as a new command; preserve tombstone/replay semantics |
 
-**Bẫy lớn:** một thao tác `SET deletedAt=...` ở MongoDB là `update` theo CDC, nhưng là `delete` theo **domain**. Ngược lại, Redis `expired` có thể là xóa **cache vật lý** nhưng **không** có ý nghĩa người học đã xóa tiến độ.
+**Major trap:** `SET deletedAt=...` in MongoDB is an `update` in CDC, yet a `delete` in the **domain**. Conversely, Redis `expired` may be a **physical cache deletion**, yet **does not** mean the learner deleted their progress.
 
-### 2.1. Xóa logic và xóa vật lý
+### 2.1. Logical Deletion vs. Physical Deletion
 
-- **Logical deletion:** đối tượng được đánh dấu không còn hợp lệ/không được trả cho người dùng; có thể giữ tombstone, audit và version.
-- **Physical deletion:** bản ghi/bytes bị engine dọn khỏi một vị trí lưu trữ; có thể có delay, replica, snapshots, backup và retention riêng.
-- **Privacy erasure:** yêu cầu bảo vệ dữ liệu có thể đòi xóa khỏi nhiều projections, logs và vòng đời backup theo chính sách; “ẩn khỏi API” chưa chứng minh bytes đã được dọn ở mọi nơi.
-- **Expire:** có thể chỉ là thay đổi điều kiện hợp lệ tại thời điểm T, sau đó tiến trình nền mới dọn bytes vào lúc T+Δ.
+- **Logical deletion:** the entity is marked invalid/excluded from user results; tombstones, audits, and versions can be kept.
+- **Physical deletion:** records/bytes are removed by the engine from a storage location; can involve delays, replicas, snapshots, backups, and separate retention.
+- **Privacy erasure:** data protection rules may require removal across multiple projections, logs, and backup lifecycles per policy; "hidden from API" does not prove bytes were purged everywhere.
+- **Expire:** may simply mark a validity cutoff at time T, with a background process reclaiming bytes later at T+Δ.
 
-**Một hệ thống có thể đã xóa logic nhưng chưa xóa vật lý; hoặc đã mất bản ghi cache vật lý trong khi business record vẫn hợp lệ.**
+**A system can be logically deleted yet not physically deleted; or lose a physical cache record while the business record remains valid.**
 
-## 3. Hai trục cần tách: domain intent và storage observation
+## 3. Two Axes to Separate: Domain Intent and Storage Observation
 
-Cùng một delete physical có thể sinh ra từ:
+The exact same physical delete can arise from:
 
 ```text
 A. User requests deletion    -> DELETE requested by user
@@ -74,11 +74,11 @@ D. Cache evicts LRU key      -> Redis drops cached item
 E. Schema migration          -> replace collection/table/read model
 ```
 
-Một CDC record chỉ có `operationType=delete` (ví dụ MongoDB Change Stream) **không đủ** để chứng minh nguyên nhân A hay B trong mọi cấu hình. Tương tự, một event `REMOVE` trong DynamoDB Streams phải được giải thích theo `userIdentity`/source details khi đủ thông tin và theo vùng/phiên bản; nó không tự là “user requested delete”.
+A CDC record showing only `operationType=delete` (e.g., MongoDB Change Stream) **is insufficient** to prove cause A versus B in every setup. Similarly, a `REMOVE` event in DynamoDB Streams must be interpreted via `userIdentity`/source details when available and per region/version; it does not automatically mean "user requested delete".
 
-### 3.1. Phân loại từ ứng dụng trước khi từ database
+### 3.1. Classify from the Application Before the Database
 
-Thiết kế đúng ưu tiên **domain event có chủ đích**:
+Good design prioritizes **intentional domain events**:
 
 ```json
 {
@@ -93,7 +93,7 @@ Thiết kế đúng ưu tiên **domain event có chủ đích**:
 }
 ```
 
-So với một sự kiện hạ tầng:
+Compared to an infrastructure event:
 
 ```json
 {
@@ -103,15 +103,15 @@ So với một sự kiện hạ tầng:
 }
 ```
 
-Sự kiện thứ hai chỉ cho biết cache key không còn ở thời điểm engine thực sự loại nó (nếu event được nhận), **không** cho phép consumer xóa MongoDB progress hay Cassandra audit.
+The second event only indicates the cache key was gone when the engine evicted it (if the event was received at all); it **never** authorizes deleting MongoDB progress or Cassandra audits.
 
-### 3.2. Khi nào `EXPIRED` là sự kiện nghiệp vụ?
+### 3.2. When Is `EXPIRED` a Business Event?
 
-Ví dụ: quyền truy cập khóa học có `validUntil`. Khi hết hạn, business rule quy định `ACCESS_EXPIRED`; đây có thể là domain event cần cập nhật graph/search/notification. Nhưng để đảm bảo hành vi tại deadline, **authorization query phải kiểm tra `validUntil`** ngay cả khi event hết hạn chưa được phát. Một expiry scheduler có thể phát event có version khi đã đối chiếu state; không nên trông chờ TTL cleanup vật lý xảy ra đúng giây để chặn quyền truy cập.
+For example, course access has `validUntil`. Upon expiration, business rules define `ACCESS_EXPIRED`; this can be a domain event updating graph/search/notifications. Yet to enforce behavior at the deadline, **authorization queries must check `validUntil`** even if the expiry event has not been emitted yet. An expiry scheduler can emit a versioned event after verifying state; never rely on physical TTL cleanup firing at the exact second to block access.
 
-## 4. State machine: cập nhật, xóa, hết hạn không phải một cờ Boolean
+## 4. State Machine: Updates, Deletes, and Expirations Are Not One Boolean Flag
 
-Giả sử một tiến độ có các trạng thái:
+Suppose a progress record has these states:
 
 ```mermaid
 stateDiagram-v2
@@ -119,22 +119,22 @@ stateDiagram-v2
     ACTIVE --> ACTIVE: UPDATE v2...
     ACTIVE --> DELETED: DELETE vN
     ACTIVE --> EXPIRED: DOMAIN_EXPIRE vN
-    DELETED --> ACTIVE: RESTORE vN+1 (nếu chính sách cho phép)
-    EXPIRED --> ACTIVE: RENEW vN+1 (nếu chính sách cho phép)
+    DELETED --> ACTIVE: RESTORE vN+1 (if policy allows)
+    EXPIRED --> ACTIVE: RENEW vN+1 (if policy allows)
     DELETED --> [*]: purge physical later
     EXPIRED --> [*]: purge physical later
 ```
 
-**`DELETED` và `EXPIRED` có thể cùng khiến đối tượng không hiển thị**, nhưng khác lý do, khả năng khôi phục, trách nhiệm kiểm toán và retention:
+**`DELETED` and `EXPIRED` can both hide an entity from display**, yet they differ in cause, recoverability, audit obligations, and retention:
 
-- User delete thường có `deletedBy`, `reason`, mốc yêu cầu và chính sách quyền riêng tư.
-- Domain expire thường có `expiresAt`, lý do policy, khả năng gia hạn.
-- Cache TTL không làm đổi state domain.
-- Restore/Renew **không được** đơn thuần replay một `UPDATE` cũ; cần command mới, quyền phù hợp và **version cao hơn**.
+- User deletes typically carry `deletedBy`, `reason`, request timestamp, and privacy policies.
+- Domain expirations typically carry `expiresAt`, policy reason, and renewal paths.
+- Cache TTL never alters domain state.
+- Restore/Renew **must not** merely replay an old `UPDATE`; they require a new command, proper permissions, and a **higher version**.
 
-### 4.1. Không xem `null` như một loại xóa phổ quát
+### 4.1. Never Treat `null` as a Universal Delete
 
-Các payload sau không giống nhau:
+These payloads are not equivalent:
 
 ```json
 {"operation":"PATCH","set":{"displayName":"An"}}
@@ -148,27 +148,27 @@ Các payload sau không giống nhau:
 {"operation":"DELETE","aggregateId":"t1/u42/l03"}
 ```
 
-Một `PATCH` bỏ qua `avatarUrl` không có nghĩa xóa ảnh. `unset` một field không đồng nghĩa xóa cả document. Một event `REPLACE`/snapshot có thể chủ động thay toàn entity; khi đó field không có trong snapshot có thể phải xóa khỏi projection nếu hợp đồng là **full replacement**. Nếu không định nghĩa rõ patch vs replace, consumers sẽ giữ field cũ hoặc xóa nhầm field còn hợp lệ.
+A `PATCH` omitting `avatarUrl` does not mean deleting the avatar. `unset`ting one field does not mean deleting the whole document. A `REPLACE`/snapshot event intentionally replaces the whole entity; fields absent from the snapshot may need to be removed from projections if the contract is **full replacement**. Without explicitly distinguishing patch vs. replace, consumers will retain stale fields or accidentally wipe valid ones.
 
-## 5. Event envelope đủ thông tin để cập nhật và chống hồi sinh
+## 5. Event Envelopes Informative Enough to Update and Prevent Resurrection
 
-Một hợp đồng sự kiện nên có:
+An event contract should carry:
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventId` / `operationId` | Định danh giao nhận/idempotency của thao tác |
-| `tenantId` + `aggregateType` + `aggregateId` | Định danh đối tượng, phạm vi quyền và key ordering |
-| `aggregateVersion` | Thứ tự logic do nguồn chuẩn cấp cho một aggregate |
+| `eventId` / `operationId` | Delivery/idempotency identifier of the operation |
+| `tenantId` + `aggregateType` + `aggregateId` | Entity identity, permission scope, and ordering key |
+| `aggregateVersion` | Authoritative logical order assigned per aggregate |
 | `eventType` | `UPSERTED`, `PATCHED`, `DELETED`, `DOMAIN_EXPIRED`, `RESTORED`... |
-| `reason` | User request, retention policy, access policy, maintenance nếu phù hợp |
-| `occurredAt` | Khi lệnh nghiệp vụ được commit/hiệu lực theo domain |
-| `effectiveAt` | Khi trạng thái bắt đầu có hiệu lực, có thể khác thời điểm ghi |
-| `expiresAt` | Thời điểm hết hiệu lực theo chính sách, **không tự là thời điểm dọn vật lý** |
-| `schemaVersion` | Định dạng event và hướng nâng cấp consumer |
-| `payload` hoặc `patch` | Dữ liệu projection được phép nhận |
-| `sourceCheckpoint` / `traceId` | Đối soát, quan sát và khôi phục (không dùng làm domain version) |
+| `reason` | User request, retention policy, access policy, maintenance where applicable |
+| `occurredAt` | When the business command committed/took domain effect |
+| `effectiveAt` | When the state becomes logically effective; may differ from write time |
+| `expiresAt` | Logical policy expiration time; **not automatically physical purge time** |
+| `schemaVersion` | Event format and consumer upgrade path |
+| `payload` or `patch` | Projection data permitted to be consumed |
+| `sourceCheckpoint` / `traceId` | Reconciliation, observability, and recovery (never as domain version) |
 
-Ví dụ hai sự kiện cùng aggregate:
+Two events for the same aggregate:
 
 ```json
 {
@@ -201,92 +201,93 @@ Ví dụ hai sự kiện cùng aggregate:
 }
 ```
 
-Nếu consumer nhận `v9 DELETE` trước `v8 UPDATE`, nó phải giữ watermark/tombstone version 9 để **không áp v8**, dù bản ghi đích đã bị xóa vật lý.
+If a consumer receives `v9 DELETE` before `v8 UPDATE`, it must retain a version-9 watermark/tombstone so it **does not apply v8**, even if the target record was physically deleted.
 
-### 5.1. Domain version khác thời gian hệ thống
+### 5.1. Domain Version Differs from System Time
 
-Dùng timestamp `occurredAt` một mình để so thứ tự có rủi ro: clock skew, sự kiện đến muộn, retry từ node khác, độ phân giải thời gian và source update đồng thời. **Aggregate version tăng đơn điệu theo key** là cách đáng tin hơn khi được quản lý dưới điều kiện ghi/CAS hoặc transaction tại nguồn.
+Using `occurredAt` timestamps alone for ordering risks clock skew, late arrivals, retries from other nodes, coarse clock precision, and concurrent source updates. A **monotonically increasing per-key aggregate version** is far more reliable when enforced under conditional writes/CAS or transactions at the source.
 
-Nếu có nhiều nguồn đồng thời viết cùng aggregate mà không thể cấp version chung, cần mô hình xử lý xung đột khác: single writer, vector clock/CRDT thích hợp, CAS theo nguồn chuẩn hoặc explicit conflict resolution. Không gắn `version` là một số ngẫu nhiên rồi giả nó bảo đảm thứ tự.
+If multiple concurrent sources write the same aggregate without a shared version allocator, use a different conflict-resolution model: single writer, appropriate vector clocks/CRDTs, CAS at the authoritative source, or explicit conflict resolution. Never assign `version` as a random number and pretend it preserves order.
 
-### 5.2. `expiresAt` không được dùng thay tombstone version
+### 5.2. `expiresAt` Must Never Replace Tombstone Versions
 
-Một cache entry có `expiresAt=08:00`, tới 08:05 Redis dọn key. Nếu consumer mất cả payload **và version 9 của sự kiện xóa**, một event v8 replay có thể `SET` lại key và hồi sinh dữ liệu. Vì vậy **version/tombstone gate phải sống đủ lâu và đủ bền** qua cửa sổ replay; không đặt toàn bộ bằng chứng xóa ở cùng key TTL ngắn rồi giả đã an toàn.
+A cache entry has `expiresAt=08:00`, and at 08:05 Redis removes the key. If the consumer loses both the payload **and version 9 of the delete event**, replaying v8 can `SET` the key again and resurrect data. Therefore, the **version/tombstone gate must live long and durably enough** across the replay window; never place all deletion proof inside the same short-TTL key and assume it is safe.
 
-## 6. Ma trận hành vi khi đồng bộ giữa các kho
+## 6. Behavior Matrix When Syncing Across Datastores
 
-| Source event / thay đổi | MongoDB nguồn chuẩn | Redis cache | Cassandra history/read model | Neo4j graph | Search/index |
+| Source Event / Change | MongoDB Authoritative Source | Redis Cache | Cassandra History/Read Model | Neo4j Graph | Search/Index |
 | --- | --- | --- | --- | --- | --- |
-| **UPDATE v8** | Commit state v8 | Invalidate/replace cache nếu version cho phép | Append event v8 hoặc update projection theo version | Sửa node/property/cạnh theo domain | Update document/index v8 |
-| **DELETE v9** | Mark deleted hoặc delete theo chính sách; giữ version gate | Delete/invalidate cache, không để v8 tái tạo | Ghi deletion event/tombstone cho projection | Remove/soft-delete node/cạnh đúng scope | Remove/mark inaccessible ngay theo quyền |
-| **DOMAIN_EXPIRE v10** | Mark expired, update entitlement/status | Invalidate cache | Append domain expiration event | Remove access relation nếu quy tắc yêu cầu | Ẩn tài liệu hết hạn |
-| **Redis TTL expiry** | **Không thay đổi** | Cache miss là bình thường | **Không thay đổi** | **Không thay đổi** | **Không thay đổi** |
-| **Redis eviction vì memory** | **Không thay đổi** | Cache miss và refill có quyền | **Không thay đổi** | **Không thay đổi** | **Không thay đổi** |
-| **TTL cleanup ở source** | Physical delete theo engine, không đúng giờ tuyệt đối | Cần authoritative delete event nếu phải xóa | Chỉ xóa nếu có hợp đồng rõ/đối soát | Tương tự | Tương tự |
+| **UPDATE v8** | Commit state v8 | Invalidate/replace cache if version permits | Append event v8 or update projection by version | Update node/properties/edges per domain | Update document/index v8 |
+| **DELETE v9** | Mark deleted or delete per policy; keep version gate | Delete/invalidate cache; block v8 recreation | Record deletion event/tombstone for projection | Remove/soft-delete scoped nodes/edges | Remove/mark inaccessible immediately per permissions |
+| **DOMAIN_EXPIRE v10** | Mark expired, update entitlement/status | Invalidate cache | Append domain expiration event | Remove access relation if rules require | Hide expired documents |
+| **Redis TTL expiry** | **No change** | Cache miss is normal | **No change** | **No change** | **No change** |
+| **Redis eviction due to memory** | **No change** | Cache miss and authorized refill | **No change** | **No change** | **No change** |
+| **Source TTL cleanup** | Physical delete per engine; not second-exact | Needs authoritative delete event if deletion required | Delete only with explicit contract/reconciliation | Same | Same |
 
-**Nguyên tắc tương thích:** nguồn chuẩn tạo **sự kiện ý định**; các kho đích có thể áp dụng bằng xóa vật lý, tombstone logic, invalidation cache hoặc update quan hệ. Không bắt mọi kho giữ cùng một cách biểu diễn deletion.
+**Compatibility principle:** the authoritative source produces **intent events**; destinations can apply them as physical deletes, logical tombstones, cache invalidations, or relationship updates. Never force every datastore to represent deletion the exact same way.
 
-### 6.1. Không xóa dữ liệu audit chỉ vì một cache đã hết hạn
+### 6.1. Never Delete Audit Data Just Because a Cache Expired
 
-Cassandra event history có thể giữ dấu vết nghiệp vụ theo retention/audit policy. Một cache Redis hết TTL không phải tín hiệu xóa Cassandra rows. Với yêu cầu xóa dữ liệu cá nhân, phải có **erasure workflow** được ủy quyền với scope/retention rõ, không dựa vào cache expiration.
+Cassandra event history may retain business records under retention/audit policies. A Redis cache hitting TTL is no signal to delete Cassandra rows. Privacy-driven personal data erasure requires an authorized **erasure workflow** with clear scope/retention, not cache expirations.
 
-### 6.2. TTL là chính sách ở từng tầng
+### 6.2. TTL Is a Per-Layer Policy
 
-`expiresAt` trong một cache key có thể 10 phút; MongoDB có retention 90 ngày; Cassandra events giữ 1 năm; Neo4j graph có retention theo quan hệ. Mỗi TTL phục vụ một mục tiêu khác nhau. Hết TTL của Redis không nên được sao chép sang TTL Cassandra hoặc delete MongoDB, trừ khi domain policy xác định rõ.
+`expiresAt` on a cache key may be 10 minutes; MongoDB retention 90 days; Cassandra events 1 year; Neo4j graph relationships their own lifecycle. Each TTL serves a different purpose. A Redis TTL expiry must never copy straight over to Cassandra TTL or MongoDB deletion unless explicitly defined by domain policy.
 
-## 7. Bẫy thời gian: xảy ra lúc nào và được quan sát lúc nào?
+## 7. Timing Traps: When Did It Occur vs. When Was It Observed?
 
-Định nghĩa bốn timestamp:
+Define four timestamps:
 
-- `occurredAt`: thời điểm thay đổi nghiệp vụ được chấp nhận/commit.
-- `effectiveAt`: thời điểm thay đổi có hiệu lực logic; có thể trong tương lai.
-- `expiresAt`: thời điểm hết hạn logic theo chính sách.
-- `observedAt`: thời điểm một consumer/CDC/TTL monitor nhìn thấy sự thay đổi.
+- `occurredAt`: when the business change was accepted/committed.
+- `effectiveAt`: when the state becomes logically active; can be in the future.
+- `expiresAt`: logical expiration cutoff per policy.
+- `observedAt`: when a consumer/CDC/TTL monitor saw the change.
 
 ```text
-08:00:00  access validUntil đã qua -> domain không còn hợp lệ
-08:00:05  Java API vẫn phải từ chối truy cập theo validUntil
-08:02:00  expiry scheduler mới phát ACCESS_EXPIRED v12
-08:12:00  storage TTL worker mới xóa physical record
-08:13:00  CDC consumer mới nhận log deletion
+08:00:00  access validUntil passes -> domain no longer valid
+08:00:05  Java API must still deny access based on validUntil
+08:02:00  expiry scheduler emits ACCESS_EXPIRED v12
+08:12:00  storage TTL worker physically deletes record
+08:13:00  CDC consumer receives deletion log
 ```
 
-Không đồng bộ bằng cách giả `observedAt == expiresAt`. Với tài nguyên phải hết quyền lúc 08:00, **check quyền tại read/access path** theo dữ liệu có thẩm quyền, kể cả khi expiration event hoặc physical cleanup trễ.
+Never synchronize by assuming `observedAt == expiresAt`. For resources that must lose access at 08:00, **check permissions on the read/access path** against authoritative data even if the expiration event or physical cleanup lags.
 
-### 7.1. Dùng UTC cho thời điểm tuyệt đối
+### 7.1. Use UTC for Absolute Instants
 
-`expiresAt` nên là instant có timezone rõ (ISO 8601 UTC hoặc epoch theo contract). Java ưu tiên `Instant`, `OffsetDateTime` để tránh so ngày địa phương sai. Với chính sách “hết hạn cuối ngày tại Asia/Ho_Chi_Minh”, chuyển **ngày lịch địa phương → instant UTC** trước khi lưu. Không lấy một chuỗi `"2026-11-29 23:59"` không múi giờ rồi để từng consumer diễn giải khác nhau.
+`expiresAt` should be an instant with an unambiguous timezone (ISO 8601 UTC or epoch per contract). In Java, prefer `Instant` and `OffsetDateTime` to avoid local date comparison bugs. For policies like "expires end of day in Asia/Ho_Chi_Minh", convert **local calendar date → UTC instant** before storing. Never store a timezone-less string like `"2026-11-29 23:59"` and let each consumer interpret it differently.
 
-### 7.2. Grace period và late processing
+### 7.2. Grace Periods and Late Processing
 
-Đối với domain expiration, có thể có grace period/gia hạn. Sự kiện `EXPIRED` chỉ nên được phát khi điều kiện tại thời điểm phát vẫn đúng và **đúng version**. Nếu người dùng gia hạn quyền ở v11, một job quét lịch hết hạn cũ v10 không được phát expiry v12 dựa trên state stale mà không kiểm tra điều kiện. Dùng CAS/transaction và idempotent scheduler.
-## 8. CDC khác transactional outbox ở điều gì?
+Domain expiration may include grace periods/renewals. `EXPIRED` should only be emitted when the condition still holds at emission time and **matches the version**. If a user renews access at v11, a job scanning stale v10 expiry candidates must not emit `v12 EXPIRED` based on stale state without rechecking conditions. Use CAS/transactions and idempotent schedulers.
 
-**Change Data Capture (CDC)** ghi nhận những thay đổi đã xảy ra trong database qua change log/stream (hoặc kỹ thuật khác tùy sản phẩm). **Transactional outbox** ghi một domain event trong **cùng transaction** với thay đổi nghiệp vụ, sau đó một publisher chuyển outbox đến broker/kho đích.
+## 8. How Does CDC Differ from Transactional Outbox?
 
-| Tiêu chí | CDC thuần theo database | Transactional outbox |
+**Change Data Capture (CDC)** captures changes that occurred in a database via change logs/streams (or product-specific techniques). **Transactional outbox** writes a domain event inside the **same transaction** as the business mutation, and a publisher relays the outbox to brokers/targets.
+
+| Criterion | Pure Database CDC | Transactional Outbox |
 | --- | --- | --- |
-| Nguồn event | Log/thông báo thay đổi dữ liệu | Bản ghi event do ứng dụng tạo |
-| Biết lý do “user delete” hay “TTL cleanup”? | Không chắc, thường chỉ thấy operation type/metadata | Có thể ghi rõ `reason` và command intent |
-| Gắn `aggregateVersion`/`operationId` | Chỉ nếu có cột/field hoặc enriched metadata | Chủ động đưa vào schema event |
-| Đồng bộ state và event | Theo thay đổi nguồn đã commit | Có thể cùng transaction nguồn nếu hỗ trợ |
-| Cần connector/publisher? | Có: change stream/log reader | Có: outbox poller hoặc CDC trên outbox |
-| Giao nhận trùng lặp | Có thể xảy ra khi replay/restart | Có thể xảy ra khi publish rồi mất ACK |
-| Bảo đảm exactly once đa kho? | **Không mặc định** | **Không mặc định** |
+| Event source | Data change logs/notifications | Application-created event record |
+| Knows "user delete" vs. "TTL cleanup"? | Uncertain; usually sees only operation type/metadata | Explicitly records `reason` and command intent |
+| Carries `aggregateVersion`/`operationId` | Only if columns/fields exist or metadata enriched | Proactively included in event schema |
+| State and event sync | Follows committed source changes | Shares source transaction when supported |
+| Needs connector/publisher? | Yes: change stream/log reader | Yes: outbox poller or CDC on outbox |
+| Duplicate delivery | Possible on replay/restart | Possible if publish succeeds then ACK is lost |
+| Multi-store exactly-once? | **Not by default** | **Not by default** |
 
-Một chiến lược rất phổ biến là **outbox + CDC trên collection/table outbox**. Khi đó database transaction đảm bảo state và outbox cùng được commit, còn CDC làm nhiệm vụ chuyển các domain events đã định nghĩa rõ ra broker. Điều này giảm nguy cơ quên publish sự kiện sau commit nhưng **không** tự tạo atomic commit giữa nguồn, Kafka, Redis, Cassandra và Neo4j.
+A very common strategy is **outbox + CDC on the outbox collection/table**. Here the database transaction guarantees state and outbox commit together, while CDC forwards well-defined domain events to the broker. This closes the forgotten-publish gap after commit, yet **does not** automatically make commits atomic across source, Kafka, Redis, Cassandra, and Neo4j.
 
-### 8.1. Vì sao dual write trực tiếp dễ mất đồng bộ?
+### 8.1. Why Direct Dual-Write Easily Goes Out of Sync
 
 ```java
-// Pseudocode sai về bảo đảm atomicity:
-mongo.updateProgress(command); // Commit nguồn thành công
-kafka.publish("PROGRESS_DELETED", event); // Có thể timeout
+// Incorrect pseudocode regarding atomicity guarantees:
+mongo.updateProgress(command); // Source commit succeeds
+kafka.publish("PROGRESS_DELETED", event); // May time out
 ```
 
-Khi ứng dụng crash ở giữa hai lệnh, nguồn đã thay đổi nhưng broker không có sự kiện. Đảo thứ tự cũng sai: publish trước rồi MongoDB update thất bại khiến các projections áp sự kiện không đúng nguồn. Cần **outbox trong cùng transaction nguồn**, hoặc mô hình CDC được xác minh có thể tái dựng đúng ý định.
+If the app crashes between the two calls, the source changed while the broker has no event. Reversing the order is also broken: publishing first and then failing the MongoDB update makes projections apply an event false to the source. Use an **outbox inside the same source transaction**, or a CDC model verified to reconstruct exact intent.
 
-### 8.2. Sequence outbox + CDC + projector
+### 8.2. Outbox + CDC + Projector Sequence
 
 ```mermaid
 sequenceDiagram
@@ -298,30 +299,30 @@ sequenceDiagram
     participant PROJ as Redis/Neo4j/Cassandra consumer
     API->>DB: Transaction: update progress v9
     API->>OUT: Transaction: insert PROGRESS_DELETED v9
-    Note over DB,OUT: Commit trong cùng MongoDB transaction
+    Note over DB,OUT: Commit inside same MongoDB transaction
     CDC->>OUT: Read committed outbox entries
     CDC->>BUS: Publish domain event
     BUS-->>CDC: Ack
-    Note over CDC,BUS: Publisher crash có thể làm event giao lại
+    Note over CDC,BUS: Publisher crash may cause redelivery
     BUS->>PROJ: At-least-once delivery
     PROJ->>PROJ: Check version/eventId, apply idempotently
-    PROJ-->>BUS: Ack sau khi áp hoặc handoff bền vững
+    PROJ-->>BUS: Ack after apply or durable handoff
 ```
 
-**Điều kiện thực tế:** MongoDB multi-document transactions yêu cầu cấu hình triển khai hỗ trợ (replica set hoặc sharded cluster phù hợp). Khi dùng transactions, cần hiểu session, write concern, giới hạn thời gian, retry và outcome commit không rõ nếu mất kết nối. Không tạo external side effects trong transaction callback có thể bị driver retry.
+**Practical requirement:** MongoDB multi-document transactions require a supporting deployment topology (appropriate replica set or sharded cluster). When using transactions, understand sessions, write concerns, time limits, retries, and unknown commit outcomes on disconnects. Never trigger external side effects inside a transaction callback that the driver may retry.
 
-## 9. Initial snapshot + change stream: tránh mất thay đổi ở ranh giới
+## 9. Initial Snapshot + Change Stream: Avoiding Lost Changes at the Boundary
 
-Khi dựng một projection mới từ 0, cần:
+When building a new projection from scratch, you must:
 
-1. Lấy **snapshot ban đầu** ở thời điểm/checkpoint đã xác định.
-2. Thu nhận **mọi thay đổi phát sinh trong khi snapshot đang quét**.
-3. Áp snapshot/change events theo một quy tắc thứ tự/version nhất quán.
-4. Duy trì checkpoint durable và cơ chế rebuild/reconcile.
+1. Capture an **initial snapshot** at an identified point/checkpoint.
+2. Capture **all changes occurring while the snapshot scans**.
+3. Apply snapshot/change events under one consistent ordering/version rule.
+4. Maintain durable checkpoints and rebuild/reconcile mechanisms.
 
-**Bẫy:** “scan hết MongoDB rồi mới subscribe change stream” có thể bỏ mất bản ghi được tạo rồi xóa trong khoảng giữa hai bước. “subscribe trước rồi scan” cũng phải quản lý buffer/ordering: scan có thể đọc bản mới trong khi stream đã có event phiên bản cũ, nên không thể áp theo thứ tự arrival tùy ý.
+**Trap:** "scan all of MongoDB first, then subscribe to the change stream" can drop records created and deleted in between. "Subscribe first, then scan" must still manage buffering/ordering: the scan may read newer versions while the stream still holds older ones, so arrival order cannot be applied blindly.
 
-### 9.1. Quy trình có ranh giới kiểm chứng
+### 9.1. Verifiable Boundary Procedure
 
 ```text
 T0: establish source stream position / high-water mark
@@ -333,66 +334,66 @@ T5: switch to continuous CDC consumption
 T6: retain checkpoint and monitor lag
 ```
 
-Cơ chế chính xác lấy checkpoint và snapshot consistent phụ thuộc MongoDB/DynamoDB/Cassandra/connector; không lấy thời gian trên máy Java làm resume token của database. **Version gate** giúp chống snapshot cũ ghi đè event mới, nhưng không tự giải quyết event deletion đã xảy ra trước khi bắt đầu capture nếu snapshot không nhất quán và thiếu tombstone.
+The exact mechanism for obtaining checkpoints and consistent snapshots depends on MongoDB/DynamoDB/Cassandra/connectors; never take the Java machine's clock as a database resume token. **Version gates** block old snapshots from overwriting newer events, yet do not resolve deletions that occurred before capture started if the snapshot was inconsistent and lacks tombstones.
 
-### 9.2. Phải hiểu khoảng giữ log
+### 9.2. Understand Log Retention Windows
 
-CDC stream có **retention hữu hạn**. Nếu consumer dừng lâu hơn cửa sổ lưu log, cursor/resume token cũ có thể không dùng được. Khi đó cần:
+CDC streams have **finite retention**. If a consumer stops longer than the log window, old cursors/resume tokens can expire. When that happens:
 
-- Dừng áp dữ liệu dựa trên assumption đã xem đủ events.
-- Tái snapshot hoặc dùng cơ chế resync được thiết kế.
-- Giữ trạng thái “projection stale/incomplete”, không tuyên bố đã đồng bộ.
-- Đối soát những đối tượng đã xóa, không chỉ upsert những đối tượng hiện còn.
-- Tách rollout của projector mới ra khỏi đường online cho đến khi bắt kịp lag.
+- Stop applying data under the assumption all events were seen.
+- Re-snapshot or run the designed resync mechanism.
+- Keep status as "projection stale/incomplete"; never claim synchronized.
+- Reconcile deleted entities, not only upserting surviving ones.
+- Keep the new projector off the online read path until caught up.
 
-**Một backfill chỉ ghi các đối tượng còn tồn tại sẽ không xóa các document đã mất khỏi projection.** Muốn rebuild đúng, cần mark-and-sweep trong phạm vi tenant/partition, tombstone ledger hoặc rebuild một index/version mới rồi cutover an toàn.
+**A backfill writing only existing entities will not remove deleted documents from the projection.** Proper rebuilds require mark-and-sweep within tenant/partition scope, tombstone ledgers, or rebuilding a new index/version with safe cutover.
 
-## 10. MongoDB Change Streams: operation type không mô tả trọn nguyên nhân
+## 10. MongoDB Change Streams: Operation Type Alone Does Not Describe Full Cause
 
-MongoDB Change Streams trên deployment hỗ trợ có thể phát các thay đổi như `insert`, `update`, `replace` và `delete`. Một event có `_id` dạng **resume token**, `documentKey`, `ns`, `clusterTime`; dữ liệu bổ sung tùy `operationType` và tùy options/cấu hình.
+MongoDB Change Streams on supported deployments emit changes such as `insert`, `update`, `replace`, and `delete`. Each event carries an `_id` **resume token**, `documentKey`, `ns`, `clusterTime`; additional fields depend on `operationType` and options/configuration.
 
-| `operationType` | Phản ánh | Consumer phải làm rõ |
+| `operationType` | Reflects | What Consumer Must Clarify |
 | --- | --- | --- |
-| `insert` | Tài liệu mới được tạo | Upsert/insert projection với source version |
-| `update` | Một số field thay đổi | Dùng `updateDescription.updatedFields` và `removedFields` hoặc lấy snapshot theo hợp đồng |
-| `replace` | Một document bị thay thế | Xử lý như **full replacement**, chú ý field bị bỏ khỏi snapshot |
-| `delete` | Document bị xóa vật lý | Xóa/ẩn projection; nguyên nhân user/TTL/maintenance không tự biết |
-| invalidate/DDL-related | Stream có thể bị invalidate khi drop/rename hoặc DDL | Resume/rebuild theo cơ chế phù hợp, không giả là item delete bình thường |
+| `insert` | New document created | Upsert/insert projection with source version |
+| `update` | Certain fields modified | Use `updateDescription.updatedFields` and `removedFields` or fetch snapshot per contract |
+| `replace` | Document replaced | Treat as **full replacement**; watch for fields omitted from snapshot |
+| `delete` | Document physically deleted | Delete/hide projection; user/TTL/maintenance cause not known automatically |
+| invalidate/DDL-related | Stream invalidated on drop/rename or DDL | Resume/rebuild appropriately; never treat as normal item delete |
 
-### 10.1. Update patch khác replace snapshot
+### 10.1. Update Patch vs. Replace Snapshot
 
-Giả sử MongoDB document:
+Suppose a MongoDB document is:
 
 ```json
 {
   "_id": "t1/u42/l03",
   "state": "COMPLETED",
-  "note": "Đã học",
+  "note": "Completed",
   "version": 7
 }
 ```
 
-Khi chạy `$unset: {note: ""}`, một change event `update` có thể báo `removedFields=["note"]`. Nếu consumer chỉ đọc `updatedFields` và bỏ qua `removedFields`, Redis/Search projection vẫn giữ note cũ. Với `replace`, những field không nằm trong document mới cần xử lý theo **full-snapshot semantics**; không dùng blind merge khiến field đã bỏ vẫn còn.
+When running `$unset: {note: ""}`, an `update` change event can report `removedFields=["note"]`. If a consumer reads only `updatedFields` and ignores `removedFields`, Redis/Search projections retain the stale note. For `replace`, fields absent in the new document must follow **full-snapshot semantics**; never blind-merge so removed fields linger.
 
-### 10.2. `fullDocument=updateLookup` không phải before/after tại cùng một thời điểm
+### 10.2. `fullDocument=updateLookup` Is Not a Same-Instant Before/After Image
 
-Với `FullDocument.UPDATE_LOOKUP`, MongoDB có thể **lookup bản document mới nhất** sau update lúc phục vụ change stream, không nhất thiết đúng snapshot chính xác của riêng thay đổi đó nếu có các update khác diễn ra ngay sau. Document có thể không còn tồn tại khi lookup. Nếu cần pre/post images với ràng buộc chặt hơn, phải đánh giá tính năng **change stream pre/post images**, cấu hình collection và retention của phiên bản MongoDB tương ứng.
+With `FullDocument.UPDATE_LOOKUP`, MongoDB **looks up the latest document** after the update when serving the change stream—not necessarily the exact snapshot of that single change if subsequent updates happened immediately after. The document may also no longer exist at lookup time. If stricter before/after images are needed, evaluate MongoDB **change stream pre/post images**, collection config, and retention for your server version.
 
-**Đừng phân loại business event bằng cách suy từ fullDocument hiện tại** mà không có version/operation ID. Nếu nguồn có chuỗi v8→v9 nhanh, fullDocument của event v8 có thể mang state v9; consumer mù có thể publish nhầm `UPDATED v8` với payload v9.
+**Never classify business events by inferring from current `fullDocument`** without a version/operation ID. Under rapid v8→v9 updates, v8's lookup `fullDocument` may carry v9 state; a naive consumer can mispublish `UPDATED v8` with v9's payload.
 
-### 10.3. MongoDB TTL monitor xóa document bất đồng bộ
+### 10.3. MongoDB TTL Monitor Deletes Documents Asynchronously
 
-TTL index dọn documents khi chúng đã vượt ngưỡng thời gian **theo chu kỳ xử lý nền**, không đúng hẹn tuyệt đối tại `expiresAt`. Thao tác xóa bởi TTL có thể xuất hiện như `delete` trong Change Streams, nhưng change event delete **không phải một domain event `EXPIRED` có lý do đã chuẩn hóa** cho mọi deployment.
+TTL indexes purge expired documents on a **background sweep schedule**, not precisely at `expiresAt`. TTL deletions can appear as `delete` in Change Streams, yet a delete change event **is not a standardized `EXPIRED` domain event** across deployments.
 
-Nếu cần thông báo `ACCESS_EXPIRED` chính xác, nên **scheduler nghiệp vụ** cập nhật trạng thái cùng outbox dưới CAS trước khi cleanup TTL, hoặc lưu event ở một nguồn durable riêng. Không dựa vào việc đọc lại document *sau khi TTL đã xóa* để lấy `version`/`reason`: lúc đó nó có thể không còn.
+If accurate `ACCESS_EXPIRED` notifications are needed, use a **business scheduler** updating state + outbox under CAS prior to TTL cleanup, or store events in a separate durable source. Never rely on re-reading the document *after TTL deleted it* to obtain `version`/`reason`: it may already be gone.
 
-### 10.4. Resume token và commit điểm đọc
+### 10.4. Resume Tokens and Read Checkpoints
 
-`ChangeStreamDocument.getResumeToken()` là token do MongoDB phát, không phải một số offset có thể tự cộng. Consumer phải lưu token theo cơ chế có thể khôi phục và chỉ advance **sau khi** event/projection đã được áp hoặc handoff bền vững.
+`ChangeStreamDocument.getResumeToken()` is a MongoDB-issued token, not an offset integer you can increment. Consumers must store tokens durably for recovery and advance **only after** the event/projection has applied or been durably handed off.
 
-Nếu publish tới Kafka thành công nhưng crash trước khi lưu token, event sẽ được đọc lại — **at-least-once**. Nếu lưu token trước publish rồi crash, event có thể bị mất. Giải pháp là at-least-once + idempotent consumer hoặc outbox checkpoint transaction phù hợp, **không** lưu token mù trước side effect.
+If publishing to Kafka succeeds and the process crashes before saving the token, the event will be re-read—**at-least-once**. Saving the token before publishing and crashing can lose the event. The solution is at-least-once + idempotent consumers or suitable outbox checkpoint transactions—**never** blindly saving tokens ahead of side effects.
 
-### 10.5. Java Sync Driver: consume change events có checkpoint
+### 10.5. Java Sync Driver: Consuming Change Events with Checkpoints
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -418,8 +419,8 @@ static void pumpChanges(
         while (cursor.hasNext()) {
             ChangeStreamDocument<Document> change = cursor.next();
 
-            // submit phải hoàn tất hoặc lưu bền vững công việc
-            // trước khi checkpoint token.
+            // submit must complete or durably persist work
+            // before checkpointing the token.
             handoff.submit(change);
             handoff.checkpoint(change.getResumeToken());
         }
@@ -427,13 +428,13 @@ static void pumpChanges(
 }
 ```
 
-**Đây là skeleton có chủ đích**, chưa gồm reconnect, resume token lúc restart, backpressure, shutdown, retry, xử lý invalidate, network errors, auth và retention. Khi restart, dùng checkpoint đã lưu với `resumeAfter`/cơ chế tương ứng sau khi kiểm tra loại event/token. Với `invalidate`, khả năng dùng `startAfter` phụ thuộc API/version; không lấy token bất kỳ áp mù cho mọi trạng thái collection.
+**This is intentionally a skeleton**, omitting reconnects, startup resume tokens, backpressure, shutdown, retries, invalidate handling, network errors, auth, and retention. On restart, resume from the saved checkpoint with `resumeAfter`/appropriate mechanism after checking event/token kind. On `invalidate`, `startAfter` support depends on API/version; never apply an arbitrary token blindly across all collection states.
 
-Điểm cần kiểm thử là thứ tự: **handoff durable → checkpoint**. Hai bước không nằm chung transaction với broker, nên crash có thể tạo duplicate; consumer phải idempotent.
+The testable requirement is the ordering: **durable handoff → checkpoint**. Those two steps do not share a transaction with the broker, so crashes can create duplicates; consumers must be idempotent.
 
-## 11. Java MongoDB: transactional outbox ghi cùng business update
+## 11. Java MongoDB: Transactional Outbox Written with Business Updates
 
-Một command xóa logic an toàn phải cập nhật aggregate version và thêm outbox event trong **cùng transaction MongoDB**, trên deployment hỗ trợ transactions. Đoạn mã minh họa Java Sync Driver, không phải controller đầy đủ:
+A safe logical-delete command must update the aggregate version and insert an outbox event in **the same MongoDB transaction** on a transaction-capable deployment. Snippet illustrates the Java Sync Driver, not a complete controller:
 
 ```java
 import com.mongodb.client.ClientSession;
@@ -472,8 +473,8 @@ final class ProgressDeletionService {
         long nextVersion = Math.addExact(expectedVersion, 1L);
         Instant now = Instant.now();
 
-        // Event ID và nội dung intent được tạo TRƯỚC callback
-        // vì driver có thể retry transaction callback.
+        // Event ID and intent content are constructed BEFORE the callback
+        // because the driver may retry the transaction callback.
         Document event = new Document("_id", stableEventId)
             .append("eventType", "PROGRESS_DELETED")
             .append("reason", "USER_REQUEST")
@@ -508,58 +509,58 @@ final class ProgressDeletionService {
                 return null;
             });
         }
-        // Bây giờ mới trả ACK business command theo transaction
-        // result/commit semantics mà driver xác nhận.
+        // Only now acknowledge the business command per transaction
+        // result/commit semantics confirmed by the driver.
     }
 }
 ```
 
-**Giải thích thận trọng:**
+**Careful notes:**
 
-1. `authorizedTenant` phải đến từ xác thực; `userId`/`lessonId` phải được kiểm tra quyền và mã hóa theo schema canonical, tránh collision/tenant mismatch.
-2. `expectedVersion` được cấp từ state đã kiểm tra; CAS giúp ngăn một request xóa cũ ghi đè state mới.
-3. `stableEventId` phải ổn định nếu caller thử lại cùng business intent. `_id` unique của outbox hỗ trợ phát hiện duplicate; cần đối soát khi retry có outcome chưa rõ, không đổi event ID rồi tạo delete mới.
-4. MongoDB transaction callback có thể được retry theo nhãn lỗi/driver semantics; không gửi email, ACK Kafka hoặc publish Redis **trong callback**.
-5. Transaction có thể trả lỗi/unknown commit outcome; không mặc định rollback chắc chắn chỉ vì client không nhận ACK. Đọc lại state/outbox theo event ID/version để đối soát.
-6. Ví dụ giữ **soft delete/tombstone** và version tại nguồn, không xóa vật lý ngay. Dọn vật lý phải có policy riêng sao cho projector/replay không hồi sinh.
-7. Nếu deployment không hỗ trợ MongoDB transactions, phải dùng một mẫu write model khác có tính nguyên tử phù hợp (ví dụ embed event intent cùng document nguồn) và cơ chế publish/reconcile riêng; **không** giả hai `updateOne/insertOne` độc lập là atomic.
+1. `authorizedTenant` must come from authentication; `userId`/`lessonId` must be authorized and encoded under a canonical schema avoiding collisions/tenant mismatches.
+2. `expectedVersion` comes from inspected state; CAS prevents an old delete request from overwriting newer state.
+3. `stableEventId` must remain constant if the caller retries the same business intent. Outbox unique `_id` catches duplicates; reconcile on unknown retry outcomes instead of rotating event IDs and creating new deletes.
+4. MongoDB transaction callbacks can retry per error labels/driver semantics; never send emails, ACK Kafka, or publish Redis **inside the callback**.
+5. Transactions can return errors/unknown commit outcomes; never assume rollback just because the client missed the ACK. Re-read state/outbox by event ID/version to reconcile.
+6. The example keeps a **soft delete/tombstone** and version at the source rather than immediately purging physically. Physical purging requires its own policy so projectors/replays never resurrect data.
+7. If your deployment does not support MongoDB multi-document transactions, use another write model with appropriate atomicity (e.g., embedding event intent inside the source document) and dedicated publish/reconcile mechanics; **never** pretend two independent `updateOne`/`insertOne` calls are atomic.
 
-### 11.1. Sửa nội dung là cùng ý tưởng, nhưng phải định nghĩa patch
+### 11.1. Content Updates Follow the Same Idea, Yet Must Define Patches
 
-Một update v8 có thể thực hiện `Updates.set("state",...)`, `Updates.unset("note")` và ghi event `PROGRESS_UPDATED` trong cùng transaction. Event cần chỉ rõ **patch set/unset** hoặc **full new snapshot**, `aggregateVersion` và phạm vi dữ liệu. Consumer không được coi mọi property không có trong patch là property cần xóa.
+A v8 update may run `Updates.set("state",...)`, `Updates.unset("note")` and write `PROGRESS_UPDATED` in the same transaction. The event must specify **patch set/unset** or a **full new snapshot**, `aggregateVersion`, and data scope. Consumers must never treat every property omitted from a patch as needing deletion.
 
-### 11.2. Xóa vật lý sau soft delete
+### 11.2. Physical Deletion After Soft Delete
 
-Một cleanup job có thể dọn document đã bị xóa logic sau khi retention/audit/replay horizon phù hợp. Nếu xóa luôn dấu `version=9`, nguồn khác phát lại `v8` có thể tạo mới vào projection chưa có version gate. Cần giữ tombstone/operation ledger ở nơi durable đủ lâu hoặc bảo đảm toàn bộ lộ trình replay đã vượt qua v9 trước khi dọn và không còn restore/old event có thể xuất hiện.
+A cleanup job can purge logically deleted documents after appropriate retention/audit/replay horizons. If it also wipes `version=9`, another source replaying `v8` can recreate the record in a projection lacking a version gate. Keep tombstones/operation ledgers durably long enough, or verify all replay paths have moved past v9 before purging and no restores/old events can reappear.
 
-## 12. Domain expiration: scheduler có điều kiện, không bắt TTL dọn vật lý làm bộ phát sự kiện
+## 12. Domain Expiration: Conditional Schedulers, Never Physical TTL Cleanup as Event Emitter
 
-Giả sử quyền truy cập có `expiresAt`. Một worker có thể quét những quyền còn `ACTIVE` và `expiresAt <= now`. Nhưng **không** được gửi event trước rồi mới kiểm tra state: người dùng có thể vừa gia hạn quyền.
+Suppose access rights carry `expiresAt`. A worker can scan entries that are still `ACTIVE` with `expiresAt <= now`. However, it must **never** emit the event first and check state afterward: the user may have just renewed.
 
-Cách đúng:
+Proper flow:
 
-1. Chọn candidate đang có `expiresAt` quá hạn.
-2. Dùng atomic condition/CAS kiểm tra **version hiện tại**, `ACTIVE`, `expiresAt` và quyền liên quan.
-3. Chuyển thành `EXPIRED`, tăng version, ghi `ACCESS_EXPIRED` vào outbox **trong cùng transaction/aggregate atomic boundary**.
-4. Consumer nhận event và cập nhật Redis/Neo4j/search theo version.
-5. Physical TTL cleanup (nếu có) chạy **sau** và không được là kênh sự kiện duy nhất.
-6. Tại đường đọc/quyền, check `expiresAt <= now` ngay cả trước khi scheduler bắt kịp.
+1. Select candidates whose `expiresAt` has passed.
+2. Use an atomic condition/CAS checking **current version**, `ACTIVE`, `expiresAt`, and relevant rights.
+3. Transition to `EXPIRED`, bump version, and write `ACCESS_EXPIRED` to the outbox **inside the same transaction/aggregate atomic boundary**.
+4. Consumers receive the event and update Redis/Neo4j/search by version.
+5. Physical TTL cleanup (if any) runs **later** and must never be the sole event channel.
+6. On the read/authorization path, check `expiresAt <= now` even before the scheduler catches up.
 
 ```mermaid
 flowchart TD
-  A["Candidate expiresAt <= now"] --> C{"CAS: vẫn ACTIVE, đúng version/expiry?"}
-  C -->|Sai| S["Skip: đã renew/update/delete"]
-  C -->|Đúng| T["Transaction: EXPIRED vN + outbox event"]
+  A["Candidate expiresAt <= now"] --> C{"CAS: still ACTIVE, matching version/expiry?"}
+  C -->|False| S["Skip: already renewed/updated/deleted"]
+  C -->|True| T["Transaction: EXPIRED vN + outbox event"]
   T --> B["Publish durable change event"]
   B --> P["Projection versioned update/invalidate"]
-  P --> D["Physical cleanup theo retention"]
+  P --> D["Physical cleanup per retention"]
 ```
 
-**Race quan trọng:** Nếu job lấy candidate `expiresAt=08:00`, nhưng command gia hạn v11 đổi thành `expiresAt=12:00`, CAS trên version/expiry cũ phải thất bại. Không “tạo EXPIRED v12” dựa trên một snapshot 08:00 đã lỗi thời.
+**Critical race:** If the job picks a candidate with `expiresAt=08:00`, while a v11 renewal command updates `expiresAt=12:00`, CAS against the old version/expiry must fail. Never "emit EXPIRED v12" based on a stale 08:00 snapshot.
 
-## 13. Java event consumer: đích cần dùng stable key và version
+## 13. Java Event Consumers: Targets Must Use Stable Keys and Versions
 
-Một consumer không nên biến every stream event thành `delete by key` vô điều kiện. Mô hình Java:
+A consumer must not convert every stream event into an unconditional `delete by key`. Java model:
 
 ```java
 import java.time.Instant;
@@ -594,9 +595,9 @@ record ProjectorResult(
 ) {}
 ```
 
-**Không** đưa `CACHE_KEY_EXPIRED` vào enum domain này rồi xử lý như `DELETED`. TTL/eviction là sự kiện hạ tầng; muốn dùng cho observability thì có pipeline riêng.
+**Never** add `CACHE_KEY_EXPIRED` into this domain enum and process it like `DELETED`. TTL/eviction are infrastructure events; if needed for observability, route them through a separate pipeline.
 
-### 13.1. Projector algorithm theo phiên bản
+### 13.1. Version-Aware Projector Algorithm
 
 ```text
 for each ChangeEnvelope event in durable stream:
@@ -620,81 +621,82 @@ for each ChangeEnvelope event in durable stream:
         preserve enough tombstone/version to reject older updates
 ```
 
-**Đây là mô hình logic**, không phải lời hứa atomic giữa Redis, MongoDB, Cassandra, Neo4j và Kafka. Muốn bảo đảm không có crash window giữa dữ liệu projection và version gate, cần dùng primitive **atomic ở chính kho đích** (MongoDB transaction/update có condition, Redis Lua/Function cùng hash slot, Cassandra LWT khi phù hợp, Neo4j transaction có CAS, v.v.), hoặc reconciliation/durable inbox.
+**This is a logical model**, not an atomicity promise across Redis, MongoDB, Cassandra, Neo4j, and Kafka. To eliminate crash windows between projection data and version gates, use **atomic primitives in the target store itself** (MongoDB transactions/conditional updates, Redis Lua/Functions on the same hash slot, Cassandra LWT where appropriate, Neo4j transactions with CAS, etc.), or reconciliation/durable inboxes.
 
-### 13.2. Tại sao “compare timestamp” không đủ?
+### 13.2. Why "Comparing Timestamps" Is Insufficient
 
-Một event v8 mang `occurredAt=08:01` nhưng được giao sau v9 DELETE mang `occurredAt=08:02`. Dùng `lastArrivalAt` có thể coi v8 mới hơn vì nó đến lúc 09:00. Điều kiện đúng là **source aggregate version 8 < 9**, nên v8 phải bị bỏ qua. `occurredAt` dùng audit/freshness, **không làm khóa ordering thay version**.
-## 14. Redis: `EXPIRE`, `DEL`, eviction và keyspace notifications là bốn chuyện
+An event v8 has `occurredAt=08:01` yet arrives after `v9 DELETE` with `occurredAt=08:02`. Using `lastArrivalAt` might treat v8 as newer because it arrived at 09:00. The true condition is **source aggregate version 8 < 9**, so v8 must be ignored. Use `occurredAt` for audit/freshness, **not as the ordering key replacing version**.
 
-Redis thường đóng vai trò **cache/read model**, không phải nguồn quyết định liệu người học đã xóa tiến độ. Các lệnh và thông báo phổ biến:
+## 14. Redis: `EXPIRE`, `DEL`, Eviction, and Keyspace Notifications Are Four Different Things
 
-| Tình huống | Ý nghĩa trong Redis | Diễn giải cho hệ đồng bộ |
+Redis commonly serves as a **cache/read model**, not the authority deciding whether a learner deleted their progress. Common commands and notifications:
+
+| Situation | Meaning in Redis | Interpretation for Sync |
 | --- | --- | --- |
-| `SET key value EX 600` | Ghi giá trị và đặt TTL 600 giây | Dữ liệu cache hết hạn sau một khoảng; **không** là domain delete |
-| `EXPIRE key 600` | Đặt/thay TTL trên một key hiện có | Tương lai cache key có thể bị dọn, chưa phải delete |
-| `DEL key` | Xóa key có chủ đích ở Redis | Có thể là invalidation cache, chưa phải xóa nguồn chuẩn |
-| `UNLINK key` | Gỡ key khỏi keyspace, giải phóng bộ nhớ bất đồng bộ | Semantics cache invalidation, không đồng nghĩa domain delete |
-| `expired` keyevent | Server đã loại key vì TTL expiry | Sự kiện hạ tầng best-effort; không đúng giây bảo đảm |
-| `evicted` keyevent | Server loại key do chính sách bộ nhớ | Cache pressure, không phải `EXPIRED` và càng không phải user delete |
-| `SET` không có `KEEPTTL`/expiry options | Thường loại TTL cũ và ghi key mới | Có thể vô tình biến cache 10 phút thành không hết hạn |
+| `SET key value EX 600` | Writes value and sets 600s TTL | Cache data expires after interval; **not** a domain delete |
+| `EXPIRE key 600` | Sets/updates TTL on existing key | Cache key may be purged later; not a delete yet |
+| `DEL key` | Intentionally deletes key in Redis | May be cache invalidation; not authoritative deletion |
+| `UNLINK key` | Unlinks key from keyspace, frees memory asynchronously | Cache invalidation semantics; not domain delete |
+| `expired` keyevent | Server removed key on TTL expiry | Best-effort infra event; no second-exact guarantee |
+| `evicted` keyevent | Server removed key under memory policy | Cache pressure; neither `EXPIRED` nor user delete |
+| `SET` without `KEEPTTL`/expiry options | Usually drops old TTL and writes new key | Can accidentally turn a 10-minute cache into non-expiring |
 
-### 14.1. Redis không xóa chính xác ngay khi đồng hồ chạm TTL
+### 14.1. Redis Does Not Delete at the Exact Instant the Clock Touches TTL
 
-Redis có cơ chế **passive expiration** (khi truy cập key) và **active expiration** nền. Nếu key đạt mốc TTL nhưng chưa bị kiểm tra/dọn, event `expired` chưa chắc đã được phát. Một cache getter sẽ coi key hết hạn là không còn sử dụng được theo logic Redis, nhưng thời gian **keyevent notification** có thể muộn hơn `expiresAt`.
+Redis uses **passive expiration** (on key access) and background **active expiration**. When a key reaches TTL without yet being checked/swept, the `expired` event may not have fired yet. Cache readers consider the expired key unusable per Redis logic, yet the **keyevent notification** time can trail `expiresAt`.
 
-Khi dùng Redis làm cache, đây thường là hành vi chấp nhận được: **cache miss → đọc nguồn chuẩn → refill**. Khi dùng event `expired` để kích hoạt quy trình nghiệp vụ có deadline hoặc đếm chính xác từng record, đây là thiết kế thiếu bảo đảm.
+When using Redis as a cache, this is normally acceptable: **cache miss → read authoritative source → refill**. Using `expired` events to trigger business workflows with strict deadlines or exact record counts lacks adequate guarantees.
 
-### 14.2. Keyspace notifications: hữu ích để quan sát, không phải hàng đợi bền vững
+### 14.2. Keyspace Notifications: Useful for Observation, Not a Durable Queue
 
-Redis có thể cấu hình notifications, ví dụ chọn keyevent channel và loại expired:
+Redis can configure notifications—for example, choosing the keyevent channel and expired events:
 
 ```text
 CONFIG SET notify-keyspace-events Ex
 
-# Subscription ví dụ:
+# Example subscription:
 SUBSCRIBE __keyevent@0__:expired
 ```
 
-Cấu hình ví dụ chỉ để hiểu Redis: `E` cho keyevent notifications, `x` cho expired events. Cấu hình production có thể do quản trị kiểm soát hoặc không cho phép thay trực tiếp; không chạy `CONFIG SET` tùy tiện trên cụm production.
+This config example is purely for understanding Redis: `E` for keyevent notifications, `x` for expired events. Production configs may be admin-managed or locked down; never run `CONFIG SET` casually on production clusters.
 
-**Các giới hạn quan trọng:**
+**Important limitations:**
 
-1. Notifications sử dụng semantics **Pub/Sub**, không phải log bền vững có offset/replay tích hợp.
-2. Subscriber ngắt kết nối có thể **bỏ lỡ** event.
-3. Event phát khi Redis **thực sự loại key**, không bảo đảm phát đúng thời gian hết hạn logic.
-4. Nếu cache key bị xóa thủ công thì event loại khác; evicted do memory cũng là loại khác.
-5. Cluster cần hiểu phạm vi node và cách subscribe phù hợp; không giả tất cả notifications đến một server chung.
-6. Không đưa mật khẩu, khóa user nhạy cảm và raw payload vào event channel/log theo cách vượt chính sách dữ liệu.
+1. Notifications use **Pub/Sub** semantics, not a durable log with built-in offsets/replay.
+2. Disconnected subscribers can **miss** events.
+3. Events fire when Redis **actually removes the key**, not guaranteed at exact logical expiration time.
+4. Manual deletes emit different events; memory evictions emit a different type too.
+5. Clusters require understanding node scope and subscription topology; never assume all notifications arrive at one central server.
+6. Never expose passwords, sensitive user keys, or raw payloads on event channels/logs violating data policy.
 
-**Kết luận:** `expired` notification có thể giúp metric, cache-cleanup phụ hoặc best-effort workflow; **không nên là nguồn duy nhất của một sự kiện xóa nghiệp vụ bắt buộc giao nhận**.
+**Conclusion:** `expired` notifications can assist metrics, auxiliary cache cleanup, or best-effort workflows; **they should never be the sole source of a mandatory business deletion event**.
 
-### 14.3. `SET` có thể vô tình xóa TTL trước đó
+### 14.3. `SET` Can Accidentally Wipe Out a Previous TTL
 
 ```text
 SET progress:t1:u42:l03 "{...}" EX 600
-TTL progress:t1:u42:l03         -> khoảng 600
+TTL progress:t1:u42:l03         -> ~600
 
-SET progress:t1:u42:l03 "{...}"  # không có EX/PX/KEEPTTL
-TTL progress:t1:u42:l03         -> -1 (không TTL)
+SET progress:t1:u42:l03 "{...}"  # without EX/PX/KEEPTTL
+TTL progress:t1:u42:l03         -> -1 (no TTL)
 ```
 
-Tình huống này khiến cache giữ dữ liệu lâu hơn dự kiến. Với update cache, hãy định nghĩa TTL mới có được làm tươi không; một số cache muốn **sliding expiration**, một số muốn **absolute expiration** theo source `expiresAt`. `KEEPTTL` bảo toàn TTL đang có trong Redis khi phù hợp, nhưng không tự thay domain expire logic.
+This makes cached data linger longer than intended. On cache updates, define whether TTL resets; some caches want **sliding expiration**, others **absolute expiration** matching source `expiresAt`. `KEEPTTL` preserves an existing Redis TTL where appropriate, yet does not replace domain expiration logic.
 
-## 15. Java/Redis Lua: version gate tách khỏi key dữ liệu có TTL
+## 15. Java/Redis Lua: Version Gate Separated from TTL-Bound Data Keys
 
-Nếu consumer nhận `UPDATE v8`, `DELETE v9` rồi lại nhận `UPDATE v8`, chỉ `DEL cache-key` không đủ để ngăn v8 tái ghi. Cần giữ **version gate** độc lập với giá trị cache. Redis Lua/Functions có thể thực hiện compare-and-update atomically **trên các key cùng một Redis node/hash slot**.
+If a consumer receives `UPDATE v8`, `DELETE v9`, and then `UPDATE v8` again, `DEL cache-key` alone cannot stop v8 from re-writing. You must keep a **version gate** separate from the cached value. Redis Lua/Functions can perform compare-and-update atomically **across keys on the same Redis node/hash slot**.
 
-Ví dụ Lua áp dụng cho một aggregate, với:
+Example Lua for one aggregate, using:
 
-- `KEYS[1]`: metadata chứa version (không TTL ngắn).
-- `KEYS[2]`: cache payload có TTL.
-- `KEYS[3]`: metadata operation ID (không TTL ngắn).
+- `KEYS[1]`: version metadata (without a short TTL).
+- `KEYS[2]`: cached payload with TTL.
+- `KEYS[3]`: operation ID metadata (without a short TTL).
 - `ARGV[1]`: incoming version.
 - `ARGV[2]`: `UPSERT`/`DELETE`/`EXPIRE`.
 - `ARGV[3]`: operation ID.
-- `ARGV[4]`: payload string khi UPSERT.
-- `ARGV[5]`: TTL milliseconds dương khi UPSERT.
+- `ARGV[4]`: payload string for UPSERT.
+- `ARGV[5]`: positive TTL milliseconds for UPSERT.
 
 ```lua
 local oldVersion = tonumber(redis.call('GET', KEYS[1]) or '-1')
@@ -739,26 +741,26 @@ redis.call('SET', KEYS[3], operationId)
 return 1
 ```
 
-**Quy ước return:** `1` đã áp version mới, `0` replay cùng version/op ID, `-1` event cũ bị bỏ qua; lỗi version conflict phải điều tra. Tại production cần thêm validation `aggregateId/tenant`, một dấu payload hash/intent để phát hiện cùng op ID khác payload, authorization và timeouts.
+**Return convention:** `1` applied new version, `0` replay with same version/op ID, `-1` stale event ignored; version conflict errors require investigation. Production needs added validation on `aggregateId`/tenant, a payload hash/intent check to catch same op ID with different payloads, authorization, and timeouts.
 
-### 15.1. Vấn đề khó: metadata không TTL sẽ tăng kích thước
+### 15.1. Hard Problem: Non-TTL Metadata Grows Without Bound
 
-Nếu metadata version/operation ID được giữ mãi cho mọi key từng xuất hiện, Redis có thể phình rất lớn. Nhưng nếu version gate **hết hạn cùng payload**, consumer có thể hồi sinh một state đã xóa do replay cũ.
+Keeping version/operation ID metadata forever for every key ever seen can bloat Redis. Yet if the version gate **expires with the payload**, the consumer can resurrect deleted state on an old replay.
 
-Các cách thiết kế:
+Design options:
 
-- Giữ tombstone/version **bền vững ở nguồn chuẩn hoặc inbox ledger**, Redis chỉ là cache. Trước khi refill theo cache miss, đọc lại nguồn chuẩn và xác minh version/lifecycle.
-- Đặt metadata TTL dài hơn **max retry/replay horizon** và đảm bảo mọi nguồn cũ không thể quay lại sau khi metadata được dọn; nếu không có giới hạn replay hữu hạn, cách này không đủ.
-- Tách Redis cache khỏi durable state projector: sau restart/bulk replay, reconstruct qua nguồn chuẩn đã có tombstones.
-- Đối với data bắt buộc không hồi sinh, áp version CAS ở kho durable chứ không đặt bảo đảm duy nhất trong một cache có eviction.
+- Keep tombstones/versions **durably in the authoritative source or inbox ledger**, treating Redis purely as a cache. Before refilling on a cache miss, read the authoritative source and verify version/lifecycle.
+- Set metadata TTL longer than the **max retry/replay horizon** and ensure old sources cannot return after cleanup; without a bounded replay horizon, this is insufficient.
+- Separate the Redis cache from durable state projectors: after restarts/bulk replays, reconstruct via the authoritative source holding tombstones.
+- For data that must never resurrect, enforce version CAS in a durable store rather than relying solely on an eviction-prone cache.
 
-**Cache miss refill đặc biệt:** nếu metadata đang ở version 8 và payload đã hết TTL, một event `UPSERT v8` replay sẽ bị Lua trả `0` mà không ghi lại payload. Đây có thể là **chủ ý** để tránh duplicate event. Đường **rehydrate cache từ nguồn chuẩn** phải là thao tác khác: đọc state ACTIVE/version hiện tại, kiểm tra quyền và dùng primitive atomic không ghi lùi khi metadata đã lên v9 DELETE. Không coi “replay sự kiện cũ” là cache refill đáng tin.
+**Special cache-miss refill nuance:** if metadata is at version 8 while the payload's TTL expired, replaying `UPSERT v8` makes Lua return `0` without re-writing the payload. This may be **intentional** to avoid duplicate events. The **cache-rehydration path from the authoritative source** must be a separate operation: read current `ACTIVE` state/version, check permissions, and apply an atomic primitive that will not regress if metadata already hit `v9 DELETE`. Never treat "replaying an old event" as reliable cache refilling.
 
-**Giới hạn số nguyên trong Lua:** `tonumber` thường dùng biểu diễn số double, không thể biểu diễn chính xác mọi `long` 64-bit nếu version quá lớn. Bản demo giả định version nằm trong miền số nguyên an toàn; ở production dùng representation/compare được kiểm chứng (ví dụ decimal fixed-width, hoặc giao cho durable store hỗ trợ integer 64-bit và CAS), không âm thầm làm tròn version rồi coi chúng bằng nhau.
+**Integer limit in Lua:** `tonumber` normally uses double representation and cannot represent every 64-bit `long` accurately when versions grow very large. This demo assumes versions fit in the safe integer range; in production, use a verified representation/comparison (e.g., fixed-width decimal, or delegate to a durable store supporting 64-bit integers and CAS) rather than silently rounding versions into equality.
 
-### 15.2. Redis Cluster: key script phải nằm cùng hash slot
+### 15.2. Redis Cluster: Script Keys Must Share the Same Hash Slot
 
-Với Redis Cluster, Lua atomic trên nhiều keys đòi các keys được định tuyến theo quy tắc cluster, thường cần cùng **hash slot**. Ví dụ:
+In Redis Cluster, multi-key atomic Lua requires routing keys per cluster rules, usually the same **hash slot**. Example:
 
 ```text
 progress:{t1:u42:l03}:version
@@ -766,14 +768,14 @@ progress:{t1:u42:l03}:payload
 progress:{t1:u42:l03}:operation
 ```
 
-Phần trong `{...}` làm Redis Cluster hash tags có cùng slot. Không giả Lua script đa khóa sẽ atomically cập nhật các keys trải trên nhiều slots/nodes. Nếu tách metadata durable ra MongoDB và payload ở Redis, **không có atomic transaction cross-store**; phải dùng reconciliation/version checks tại read path.
+The `{...}` substring serves as a Redis Cluster hash tag placing all three in the same slot. Never assume a multi-key Lua script updates keys atomically across multiple slots/nodes. Splitting durable metadata to MongoDB while keeping payload in Redis gives **no cross-store atomic transaction**; use reconciliation/version checks on the read path.
 
-## 16. Cassandra: TTL tạo tombstone, không tự phát domain expiry event
+## 16. Cassandra: TTL Creates Tombstones, Not Automatic Domain Expiry Events
 
-Apache Cassandra có `USING TTL` cho cell/lần ghi. Khi TTL qua, giá trị không còn được xem là live theo semantics của read path và dữ liệu được quản lý bằng tombstone/compaction theo quy tắc storage engine. Đây là **cơ chế vòng đời lưu trữ**, không phải một API đăng ký sự kiện `DOMAIN_EXPIRED` bền vững cho từng row.
+Apache Cassandra supports `USING TTL` per cell/write. Once TTL elapses, values are no longer live under read-path semantics and data is managed via tombstones/compaction per storage engine rules. This is a **storage lifecycle mechanism**, not a durable per-row `DOMAIN_EXPIRED` event subscription API.
 
 ```cql
--- Ví dụ CQL, giả định schema có partition key tenant_id, event_id.
+-- Example CQL, assuming schema has partition key tenant_id, event_id.
 INSERT INTO learning_activity (
     tenant_id, event_id, lesson_id, state
 ) VALUES (
@@ -784,9 +786,9 @@ INSERT INTO learning_activity (
 ) USING TTL 86400;
 ```
 
-Sau 24 giờ kể từ thời điểm ghi phù hợp, cell được ghi với TTL này hết hiệu lực. Thời điểm dọn bytes khỏi SSTables phụ thuộc compaction, gc_grace_seconds và tình trạng replica/repair theo phiên bản/cấu hình. **Không** dùng lúc SSTable được compact làm event-time nghiệp vụ.
+24 hours after the applicable write time, cells written with this TTL expire. When bytes are reclaimed from SSTables depends on compaction, `gc_grace_seconds`, and replica/repair status per version/config. **Never** use SSTable compaction time as a business event time.
 
-### 16.1. Explicit DELETE khác TTL expiry
+### 16.1. Explicit `DELETE` Differs from TTL Expiry
 
 ```cql
 DELETE FROM learning_activity
@@ -794,36 +796,36 @@ WHERE tenant_id = 't1'
   AND event_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Lệnh `DELETE` là một mutation có chủ đích ở Cassandra, thường tạo tombstone. TTL expiry cũng có thể dẫn tới tombstone tại storage, nhưng một consumer ngoài hệ thống **không** mặc nhiên nhận hai loại event rõ ràng từ Cassandra. Muốn cập nhật Neo4j/Redis khi quyền hết hạn, hãy dùng **event nghiệp vụ/outbox/CDC product-specific** có hợp đồng rõ, không dựa vào compaction.
+`DELETE` is an intentional mutation in Cassandra, typically creating tombstones. TTL expiry can also lead to tombstones in storage, yet external consumers do **not** automatically receive two distinct event streams from Cassandra. To update Neo4j/Redis when access expires, use an explicit **business event/outbox/product-specific CDC** with a clear contract, not compaction.
 
-### 16.2. Tombstone compaction và nguy cơ hồi sinh dữ liệu
+### 16.2. Tombstone Compaction and Data Resurrection Risk
 
-Cassandra tombstones cần tồn tại đủ lâu để các replica từng vắng mặt còn có cơ hội biết dữ liệu đã bị xóa. Nếu một replica cũ quay lại sau khi tombstone đã bị dọn mà chưa repair thích hợp, có rủi ro **zombie data** do dữ liệu cũ còn sống ở replica. Các quy tắc `gc_grace_seconds`, repair cadence, tombstone purge và đặc điểm bản phân phối phải được cấu hình có chủ đích.
+Cassandra tombstones must live long enough for absent replicas to learn data was deleted. If an old replica rejoins after tombstones were purged without timely repair, **zombie data** can reappear from older data on that replica. `gc_grace_seconds`, repair cadence, tombstone purging, and distribution specifics must be configured deliberately.
 
-**Phân biệt:** Cassandra zombie là vấn đề replication/compaction **bên trong storage**; “hồi sinh projection do UPDATE v8 đến sau DELETE v9” là vấn đề **ordering/idempotency giữa các hệ**. Cả hai cần tombstone, nhưng giải pháp và vòng đời khác nhau.
+**Distinction:** Cassandra zombies are an **internal storage** replication/compaction problem; "projection resurrection from `UPDATE v8` arriving after `DELETE v9`" is a **cross-system ordering/idempotency** problem. Both need tombstones, yet their solutions and lifecycles differ.
 
-### 16.3. Không dùng write timestamp như business version nếu chưa hiểu semantics
+### 16.3. Do Not Use Write Timestamps as Business Versions Without Understanding Semantics
 
-Cassandra có cell timestamps và last-write-wins; việc tự đặt timestamp/TTL không tự biến event sequence theo aggregate version. Nếu một delete mutation có timestamp thấp hơn một write cũ hoặc có xung đột clock, kết quả có thể sai kỳ vọng. Cần định nghĩa nguồn version/order và cách materialize vào read model; một CDC feed của bản phân phối Cassandra cụ thể cũng cần được đánh giá khả năng theo dõi TTL/expiration events.
+Cassandra has cell timestamps and last-write-wins; setting timestamps/TTLs manually does not turn them into per-aggregate event sequences. If a delete mutation carries a lower timestamp than an older write or clocks conflict, results can surprise you. Define the source of versions/order and how read models materialize; a distribution-specific Cassandra CDC feed must also be evaluated for how it tracks TTL/expiration events.
 
-## 17. Neo4j: xóa node/cạnh khác với hết hạn quyền truy cập
+## 17. Neo4j: Deleting Nodes/Edges Differs from Access Expiration
 
-Neo4j lưu node và relationship. Một sự kiện `PROGRESS_DELETED` có thể yêu cầu:
+Neo4j stores nodes and relationships. A `PROGRESS_DELETED` event might require:
 
-- Xóa hoặc ẩn cạnh `(User)-[:COMPLETED]->(Lesson)`.
-- Đánh dấu node progress không còn hiệu lực.
-- Giữ audit/tombstone sync version để chặn một event cũ tạo lại cạnh.
-- Không tự xóa `User`, `Lesson` hoặc toàn bộ graph xung quanh.
+- Deleting or hiding the `(User)-[:COMPLETED]->(Lesson)` edge.
+- Marking a progress node inactive.
+- Keeping an audit/tombstone sync version to stop an older event from recreating the edge.
+- Not accidentally deleting `User`, `Lesson`, or the surrounding graph.
 
-### 17.1. `DELETE` và `DETACH DELETE` không hoán đổi
+### 17.1. `DELETE` and `DETACH DELETE` Are Not Interchangeable
 
-- `DELETE r` xóa một relationship cụ thể.
-- `DELETE n` với node còn relationships có thể bị từ chối nếu chưa xóa các cạnh liên quan.
-- `DETACH DELETE n` xóa node cùng mọi relationship kề nó — **nguy hiểm** nếu một sự kiện xóa progress chỉ muốn xóa một cạnh.
-- `SET n.deletedAt=...` là soft delete property update, không phải physical delete node.
-- Neo4j không nên được giả có **TTL xóa node nghiệp vụ tự động chuẩn chung** giống một cache; muốn expiry cần job/domain model cụ thể.
+- `DELETE r` deletes one specific relationship.
+- `DELETE n` on a node that still has relationships fails unless related edges are removed first.
+- `DETACH DELETE n` deletes the node and all incident relationships—**dangerous** if a progress-delete event meant removing only one edge.
+- `SET n.deletedAt=...` is a soft-delete property update, not a physical node deletion.
+- Neo4j should not be assumed to have a **standard automatic business-node TTL purge** like a cache; expiry needs explicit jobs/domain models.
 
-### 17.2. Cypher xóa đúng cạnh, echo operation ID
+### 17.2. Cypher Deleting the Right Edge and Echoing Operation ID
 
 ```cypher
 UNWIND $events AS event
@@ -838,17 +840,17 @@ RETURN
   size(matchingRelationships) AS removedCount;
 ```
 
-**Điều kiện:** indexes/constraints phải đảm bảo khóa User/Lesson có ngữ nghĩa đúng. Nếu có nhiều cạnh cùng loại hợp lệ (ví dụ cùng user đã học lại một lesson nhiều lần), lệnh này sẽ xóa **tất cả cạnh khớp**; muốn xóa một session cụ thể, relationship phải có session/event ID trong pattern. `removedCount=0` có thể nghĩa cạnh vốn không tồn tại, không nhất thiết là lỗi.
+**Preconditions:** indexes/constraints enforce proper User/Lesson key semantics. If multiple valid edges of the same type exist (e.g., user completed a lesson across multiple sessions), this deletes **all matching edges**; to delete a single session, include the session/event ID in the pattern. `removedCount=0` can simply mean the edge was already absent, not necessarily an error.
 
-**Cảnh báo về thứ tự:** sau khi lệnh xóa cạnh ở v9 hoàn tất, một `MERGE` từ UPDATE v8 đến muộn có thể tạo lại cạnh nếu không kiểm tra tombstone/version. Vì node/cạnh đã xóa vật lý không còn giữ version, phải có **SyncState** theo aggregate hoặc inbox/ledger bền vững giữ `lastAppliedVersion` và cập nhật atomically với mutation graph trong cùng transaction. Không dựa vào việc `MERGE` là idempotent để chống event **khác version**.
+**Ordering warning:** after deleting the edge at v9, a `MERGE` from a late `UPDATE v8` can recreate the edge unless tombstones/versions are checked. Because physically deleted nodes/edges no longer hold a version, maintain a per-aggregate **`SyncState`** or durable inbox/ledger holding `lastAppliedVersion` updated atomically with the graph mutation in the same transaction. Never rely on `MERGE` being idempotent to block events of **different versions**.
 
-### 17.3. Domain expiration phải diễn giải theo quan hệ
+### 17.3. Domain Expiration Must Be Interpreted per Relationship
 
-Một quyền truy cập `ACCESS_EXPIRED` có thể yêu cầu xóa `[:CAN_ACCESS]` nhưng **không** xóa `[:COMPLETED]` vì lịch sử học tập vẫn đúng. Một `PROGRESS_DELETED` có thể cần gỡ progress relation nhưng giữ graph khuyến nghị kỹ năng; từng loại quan hệ có policy riêng. Không chạy một câu `DETACH DELETE user` khi chỉ nhận sự kiện hết hạn khóa học.
+An `ACCESS_EXPIRED` event may require removing `[:CAN_ACCESS]` while **keeping** `[:COMPLETED]` because learning history remains valid. `PROGRESS_DELETED` may need to remove progress edges while preserving skill recommendation graphs; each relationship type needs its own policy. Never run `DETACH DELETE user` upon receiving a course-expiration event.
 
-## 18. DynamoDB: TTL và Streams `REMOVE` không là đồng hồ nghiệp vụ
+## 18. DynamoDB: TTL and Streams `REMOVE` Are Not a Business Clock
 
-DynamoDB TTL sử dụng một attribute kiểu **Number** chứa Unix epoch **seconds** để đánh dấu thời điểm item đủ điều kiện bị service xóa. TTL deletion là **bất đồng bộ**, có thể diễn ra sau mốc TTL một khoảng thời gian đáng kể (AWS mô tả dọn trong vài ngày trong nhiều trường hợp). Trong khoảng chờ, item hết hạn **có thể còn được Query/Scan/GetItem trả về** nếu ứng dụng không tự lọc theo expiry logic.
+DynamoDB TTL uses a **Number** attribute storing Unix epoch **seconds** marking when an item becomes eligible for deletion by the service. TTL deletion is **asynchronous**, and can happen substantially after the TTL timestamp (AWS documents cleanup occurring within days in many cases). In the meantime, expired items **can still be returned by Query/Scan/GetItem** unless the application filters by expiry logic itself.
 
 ```json
 {
@@ -859,35 +861,36 @@ DynamoDB TTL sử dụng một attribute kiểu **Number** chứa Unix epoch **s
 }
 ```
 
-Ví dụ chỉ minh họa dạng attribute; khi cấu hình DynamoDB TTL phải chọn đúng tên attribute và dùng epoch seconds, không nhầm milliseconds.
+Example illustrates attribute shape only; when configuring DynamoDB TTL, select the exact attribute name and use epoch seconds, never milliseconds.
 
-### 18.1. DynamoDB Streams: phân biệt domain và service deletion
+### 18.1. DynamoDB Streams: Distinguishing Domain vs. Service Deletion
 
-DynamoDB Streams ghi events như `INSERT`, `MODIFY`, `REMOVE` theo cấu hình stream view; có thể kèm OldImage/NewImage tùy `StreamViewType`. Khi **TTL service xóa item** tại vùng nơi deletion xảy ra, stream record có thể mang thông tin `userIdentity` chỉ ra service principal. Nhưng:
+DynamoDB Streams records `INSERT`, `MODIFY`, and `REMOVE` events per stream view config, optionally including OldImage/NewImage depending on `StreamViewType`. When the **TTL service deletes an item** in the region where deletion occurred, the stream record may include `userIdentity` identifying the service principal. However:
 
-- Không phải mọi `REMOVE` đều do TTL; một application delete cũng tạo `REMOVE`.
-- Thông tin nhận diện TTL service deletion có quy tắc riêng; với **global tables/replicated TTL deletes**, tại các vùng replica khác không nên giả có cùng `userIdentity` metadata.
-- `REMOVE` do TTL xảy ra **khi service thực sự xóa**, không đúng thời điểm `expiresAt`.
-- Stream giữ dữ liệu một thời gian hữu hạn (DynamoDB Streams thường **24 giờ**); projector dừng lâu có thể mất khả năng replay liên tục và cần resync.
-- Không dựa vào một TTL `REMOVE` ở replica để kích hoạt nghiệp vụ cần chính xác tại thời điểm hết quyền.
+- Not every `REMOVE` is caused by TTL; application deletes also emit `REMOVE`.
+- Identifying TTL service deletions follows specific rules; with **global tables/replicated TTL deletes**, replica regions must not assume identical `userIdentity` metadata.
+- TTL `REMOVE` fires **when the service actually deletes**, not at `expiresAt`.
+- Streams retain data for a finite window (DynamoDB Streams is typically **24 hours**); projectors stopped longer can lose continuous replay and require resync.
+- Never rely on a replica's TTL `REMOVE` to trigger business logic requiring accuracy at exact expiration time.
 
-### 18.2. Mô hình đúng cho quyền hết hạn
+### 18.2. Proper Model for Expiring Access
 
-Nếu quyền không còn hợp lệ từ `expiresAt=08:00`, Java API phải **kiểm tra expiresAt** khi đọc/ủy quyền. Một scheduler/outbox có thể phát `ACCESS_EXPIRED` theo version để cập nhật Neo4j/search và gửi thông báo. TTL trong DynamoDB dùng để dọn dữ liệu vật lý **sau khi** các trách nhiệm domain đã được ghi rõ, không là hệ thống thông báo bắt buộc duy nhất.
+If access ends at `expiresAt=08:00`, the Java API must **check `expiresAt`** on reads/authorization. A scheduler/outbox can emit versioned `ACCESS_EXPIRED` events to update Neo4j/search and send notifications. DynamoDB TTL handles physical cleanup **after** domain responsibilities are accounted for—never as the sole mandatory notification system.
 
-### 18.3. `MODIFY` trên item có expired TTL nhưng chưa bị xóa
+### 18.3. `MODIFY` on an Item Past TTL Yet Not Deleted
 
-Item đã đủ điều kiện TTL có thể vẫn tồn tại và được cập nhật trong khoảng chờ dọn. Nếu application gia hạn TTL đúng lúc, item có thể không bị xóa bởi TTL worker tùy timing/cơ chế; nhưng yêu cầu business gia hạn phải có CAS/version và event `RENEWED`. Không dùng may rủi về thời gian background cleanup làm cách giải quyết cạnh tranh giữa gia hạn và hết hạn.
-## 19. Kafka/Debezium: delete event khác Kafka compaction tombstone
+An item eligible for TTL can still exist and be updated before cleanup runs. If the application extends TTL in time, the TTL worker may skip deleting it depending on timing/mechanics; however, business renewals require CAS/versions and a `RENEWED` event. Never rely on lucky background-cleanup timing to resolve races between renewals and expirations.
 
-Khi dùng Kafka Connect/Debezium để mang CDC ra topic, có thể gặp hai kiểu bản ghi khiến người mới tưởng là một:
+## 19. Kafka/Debezium: Delete Events Differ from Kafka Compaction Tombstones
 
-1. **Change event mô tả xóa**: payload có metadata cho biết thao tác `delete`, key của bản ghi, phần `before`/`after` nếu connector và cấu hình hỗ trợ.
-2. **Kafka tombstone record**: một record có **key** nhưng **value bằng null**, phục vụ ngữ nghĩa **log compaction** để những bản ghi cũ cho cùng key có thể được dọn khỏi compacted topic.
+When using Kafka Connect/Debezium to stream CDC into topics, two record shapes are commonly confused:
 
-Với Debezium relational CDC envelope, các mã `op` thường gồm `c` (create), `u` (update), `d` (delete), `r` (snapshot read) theo connector và kiểu sự kiện. Một delete CDC có thể được theo sau bởi record tombstone null nếu tính năng tombstones được bật. **Không** tự suy “null value” là một domain `USER_REQUEST_DELETE` có `aggregateVersion` được cung cấp đầy đủ.
+1. **Change event describing deletion**: payload with metadata indicating a `delete` op, record key, and `before`/`after` if supported by connector and config.
+2. **Kafka tombstone record**: a record with a **key** and **null value**, used by **log compaction** so older records for that key can be purged from a compacted topic.
 
-### 19.1. Ví dụ dễ nhầm
+In Debezium relational CDC envelopes, `op` codes typically include `c` (create), `u` (update), `d` (delete), and `r` (snapshot read) depending on connector and event shape. A delete CDC event may be followed by a null tombstone record if tombstone emission is enabled. **Never** infer that a "null value" equals a domain `USER_REQUEST_DELETE` carrying an `aggregateVersion`.
+
+### 19.1. Easily Confused Example
 
 ```text
 key=tenant-t1/progress-u42-l03
@@ -897,38 +900,38 @@ key=tenant-t1/progress-u42-l03
 value={op:"d", before:{version:8,...}, after:null}
 
 key=tenant-t1/progress-u42-l03
-value=null  # Kafka compaction tombstone, không phải JSON
+value=null  # Kafka compaction tombstone, not JSON
 ```
 
-Một consumer phải biết đây là **Debezium CDC topic** hay **domain outbox topic**. Nếu có domain event `PROGRESS_DELETED v9` trong outbox, consumer nên xử lý **event có version và lý do** rồi sử dụng Kafka tombstone chỉ theo chính sách compacted state topic của nó.
+Consumers must know whether they are reading a **Debezium CDC topic** or a **domain outbox topic**. When an outbox carries domain event `PROGRESS_DELETED v9`, consumers should process the **versioned, reason-bearing event** and treat Kafka tombstones strictly per compacted state-topic policies.
 
-### 19.2. Không trộn tombstone của Kafka với tombstone của Cassandra
+### 19.2. Do Not Mix Up Kafka Tombstones and Cassandra Tombstones
 
-| Loại tombstone | Được lưu ở đâu? | Mục đích |
+| Tombstone Type | Where Stored? | Purpose |
 | --- | --- | --- |
-| Business tombstone | Domain source/ledger/projection | Giữ lifecycle state và last version để chống hồi sinh |
-| Kafka tombstone | Compacted topic record có null value | Chỉ thị dọn old values theo cùng Kafka key |
-| Cassandra tombstone | Storage engine mutation/TTL expiration | Làm giá trị không còn live và phối hợp replica/compaction |
-| MongoDB soft delete | Document có `deletedAt/status` | Đánh dấu logic, giữ metadata |
-| DynamoDB TTL cleanup | Background physical remove | Dọn item đã đủ điều kiện, không là business version |
+| Business tombstone | Domain source/ledger/projection | Preserves lifecycle state and last version to prevent resurrection |
+| Kafka tombstone | Compacted topic record with null value | Signals cleanup of older values sharing the Kafka key |
+| Cassandra tombstone | Storage engine mutation/TTL expiration | Marks values non-live and coordinates replica/compaction |
+| MongoDB soft delete | Document with `deletedAt/status` | Logical marker retaining metadata |
+| DynamoDB TTL cleanup | Background physical removal | Purges eligible items; not a business version |
 
-**Tombstone retention horizons cũng khác nhau.** Kafka `delete.retention.ms` ảnh hưởng cơ hội consumer quan sát delete markers trong các pha log compaction; Cassandra có `gc_grace_seconds`/repair; business ledger cần giữ đủ lâu trước mọi replay từ broker, backup hoặc batch import. Không thể chọn một TTL 24 giờ và mặc định nó bảo vệ tất cả các cơ chế.
+**Tombstone retention horizons also differ.** Kafka `delete.retention.ms` affects how long consumers can observe delete markers during log compaction; Cassandra has `gc_grace_seconds`/repair; business ledgers must outlive all replays from brokers, backups, or batch imports. Never pick one 24-hour TTL and assume it covers all layers.
 
-### 19.3. Partition key bảo vệ thứ tự trong phạm vi nào?
+### 19.3. Within What Scope Does a Partition Key Protect Ordering?
 
-Khi publish, dùng **aggregate key** làm Kafka message key để cùng aggregate thường được đưa tới **cùng partition**, giúp duy trì thứ tự trong topic/partition theo producer và broker semantics. Tuy nhiên:
+When publishing, using the **aggregate key** as the Kafka message key generally routes events for the same aggregate to **the same partition**, preserving order within the topic/partition per producer and broker semantics. However:
 
-- Các topics khác nhau không tự có tổng thứ tự.
-- Concurrent producers có thể tranh thứ tự; version phải được quản lý tại source.
-- Consumer rebalances, retries và DLQ có thể tạo đường đến đích khác thứ tự ban đầu.
-- Một batch worker xử lý nhiều messages song song có thể hoàn tất version 9 trước version 8.
-- Sau replay từ snapshot hoặc topic khác, thứ tự global không được suy từ arrival time.
+- Different topics have no cross-topic total order.
+- Concurrent producers can contend on order; versions must be managed at the source.
+- Consumer rebalances, retries, and DLQs can deliver to the destination out of original order.
+- A batch worker processing messages in parallel can complete version 9 before version 8.
+- After replaying from snapshots or another topic, global order cannot be inferred from arrival time.
 
-**Version gate ở consumer vẫn cần thiết** ngay cả khi source đã dùng Kafka key đúng.
+**Consumer-side version gates remain essential** even when the source sets Kafka keys properly.
 
-## 20. Versioned projector: UPSERT, DELETE và EXPIRED phải cùng CAS
+## 20. Versioned Projectors: `UPSERT`, `DELETE`, and `EXPIRED` Must Share CAS
 
-Một projector tốt giữ **state của aggregate và version cuối** trong một ranh giới nguyên tử. Đối với một MongoDB projection, có thể lưu:
+A good projector keeps **aggregate state and last version** within one atomic boundary. In a MongoDB projection, you might store:
 
 ```json
 {
@@ -942,9 +945,9 @@ Một projector tốt giữ **state của aggregate và version cuối** trong m
 }
 ```
 
-Một sự kiện `PROGRESS_UPDATED v8` đến sau phải bị từ chối vì `8 < 9`. Một restore hợp lệ phải được phát từ nguồn với **version 10 hoặc lớn hơn** theo chính sách và chuyển `DELETED → ACTIVE`; chỉ replay update v8 không phải restore.
+A late `PROGRESS_UPDATED v8` must be rejected because `8 < 9`. A valid restore must be emitted from the source at **version 10 or higher** per policy, transitioning `DELETED → ACTIVE`; merely replaying update v8 is not a restore.
 
-### 20.1. Java Sync Driver: conditional upsert giữ version
+### 20.1. Java Sync Driver: Conditional Upsert Preserving Version
 
 ```java
 import com.mongodb.MongoWriteException;
@@ -970,7 +973,7 @@ static ApplyStatus applyToMongoProjection(
         MongoCollection<Document> projection,
         ChangeEnvelope event) {
 
-    // Hợp đồng: aggregateId đã là canonical key "t1/u42/l03".
+    // Contract: aggregateId is already canonical key "t1/u42/l03".
     String key = event.aggregateId();
     if (!key.startsWith(event.tenantId() + "/")) {
         throw new IllegalArgumentException("Tenant/key mismatch");
@@ -989,7 +992,7 @@ static ApplyStatus applyToMongoProjection(
         case UPSERTED, PATCHED, RESTORED -> "ACTIVE";
     };
 
-    // Demo chỉ cập nhật metadata, không xây patch/full snapshot.
+    // Demo updates metadata only, not building patch/full snapshots.
     Bson change = Updates.combine(
         Updates.set("tenantId", event.tenantId()),
         Updates.set("lastVersion", event.version()),
@@ -1011,15 +1014,15 @@ static ApplyStatus applyToMongoProjection(
             return ApplyStatus.APPLIED;
         }
     } catch (MongoWriteException error) {
-        // Một event cũ với filter không match có thể khiến
-        // upsert(true) thử insert cùng _id -> duplicate key.
+        // An old event failing the filter can cause
+        // upsert(true) to attempt inserting same _id -> duplicate key.
         if (error.getCode() != 11000) {
-            // Không tự coi mọi exception là conflict chắc chắn.
+            // Do not blindly assume every exception is a definite conflict.
             return ApplyStatus.NEEDS_RECONCILIATION;
         }
     }
 
-    // Đọc lại để phân biệt stale, replay và conflict.
+    // Read back to distinguish stale, replay, and conflict.
     Document stored = projection.find(Filters.eq("_id", key)).first();
     if (stored == null) return ApplyStatus.NEEDS_RECONCILIATION;
 
@@ -1033,104 +1036,104 @@ static ApplyStatus applyToMongoProjection(
 }
 ```
 
-**Mục tiêu của ví dụ** là minh họa `lastVersion`/`lastEventId` và tránh upsert cũ tạo lại dữ liệu. Đây **không phải implementation hoàn chỉnh**:
+**Goal of this example:** illustrate `lastVersion`/`lastEventId` and prevent stale upserts from recreating data. It is **not a complete production implementation**:
 
-- `aggregateId` đã chứa tenant theo hợp đồng event; không nối tenant thêm lần nữa. Trong production dùng **canonical compound key** có validation chặt chẽ, không coi `startsWith` ở ví dụ là phép kiểm quyền đầy đủ.
-- `PATCHED` ở đây đang xử lý như snapshot payload, **chưa đúng nếu event chứa patch set/unset**. Phải áp riêng `PATCHED` bằng các thay đổi có khai báo hoặc lấy full snapshot tại source; không dùng nguyên hàm này cho patch production.
-- Với `DELETED`/`DOMAIN_EXPIRED`, `Updates.unset("payload")` loại dữ liệu khỏi projection document nhưng giữ tombstone/version. Việc xóa dữ liệu ở index/caches còn phải được thực hiện tại những projector tương ứng.
-- `getLong` chỉ hợp lệ nếu field lưu dạng `Long`; với dữ liệu cũ/kiểu `Integer`, mapping phải hỗ trợ chuẩn hóa schema.
-- Một lỗi duplicate key có thể đến từ unique constraint **khác** chứ không chỉ `_id`; phải phân loại theo index/constraint và đọc lại state an toàn.
-- `NEEDS_RECONCILIATION` không xác nhận operation thất bại; cần retry policy theo loại lỗi, read concern và durable inbox/checkpoint.
-- Kể cả khi `APPLIED` đã được trả, **ACK message** chỉ sau khi write concern/các yêu cầu durability được đáp ứng; nếu mất response, đối soát theo version/event ID.
+- `aggregateId` already embeds the tenant per the event contract; do not prepend tenant twice. In production, use a strictly validated **canonical compound key**, never treating `startsWith` as complete authorization.
+- `PATCHED` here writes as a snapshot payload, which is **wrong if the event holds set/unset patches**. Handle `PATCHED` separately with explicit field updates or fetch full snapshots from the source; never use this method directly for production patches.
+- On `DELETED`/`DOMAIN_EXPIRED`, `Updates.unset("payload")` clears content from the projection document while keeping the tombstone/version. Removing data from indexes/caches still needs execution in their respective projectors.
+- `getLong` assumes the field is stored as `Long`; legacy `Integer` values need normalized schema mapping.
+- A duplicate-key error can stem from a **different** unique constraint rather than `_id`; inspect index/constraint errors and read state safely.
+- `NEEDS_RECONCILIATION` does not confirm the operation failed; configure error-specific retry policies, read concerns, and durable inboxes/checkpoints.
+- Even when `APPLIED` returns, **ACK messages** only after meeting write concern/durability requirements; on lost responses, reconcile by version/event ID.
 
-### 20.2. Một điểm dễ sai trong Java: full update khác patch
+### 20.2. Common Java Bug: Full Update Differs from Patch
 
-Để triển khai đúng, có thể dùng event kind rõ:
+To implement properly, distinguish explicit event kinds:
 
 ```text
 UPSERTED/RESTORED:
-    payload là full allowed snapshot -> thay payload của projection.
+    payload is full allowed snapshot -> replace projection payload.
 
 PATCHED:
-    payload chứa set/unset -> áp từng field tương ứng;
-    không xóa những field ngoài patch.
+    payload contains set/unset -> apply each field accordingly;
+    do not delete fields outside the patch.
 
 DELETED/DOMAIN_EXPIRED:
-    remove hoặc ẩn payload theo quyền,
-    giữ tombstone và lastVersion.
+    remove or hide payload per permissions,
+    retain tombstone and lastVersion.
 ```
 
-**Không** map một `PATCH` sang `REPLACE` rồi làm mất field chưa nhắc tới. Và không áp `DOMAIN_EXPIRED` như `USER_DELETED` nếu audit/restore/retention khác nhau.
+**Never** map a `PATCH` to `REPLACE` and lose unmentioned fields. And never apply `DOMAIN_EXPIRED` identically to `USER_DELETED` if audit/restore/retention rules differ.
 
-## 21. Chống hồi sinh: tombstone phải sống lâu hơn nguồn thay đổi cũ
+## 21. Preventing Resurrection: Tombstones Must Outlive Stale Change Sources
 
-Tình huống kinh điển:
+Classic scenario:
 
 ```text
-T0: Update v8 -> projector có ACTIVE v8
-T1: Delete v9 -> projector xóa dữ liệu, giữ tombstone v9
-T2: Worker restart, replay Update v8
-T3: Nếu tombstone v9 còn -> ignore stale v8
-T4: Nếu tombstone đã bị TTL dọn -> projector rỗng
-T5: Blind upsert của v8 -> ACTIVE v8 bị hồi sinh
+T0: Update v8 -> projector has ACTIVE v8
+T1: Delete v9 -> projector removes data, keeps tombstone v9
+T2: Worker restarts, replays Update v8
+T3: If tombstone v9 remains -> ignores stale v8
+T4: If tombstone expired via TTL -> projector is empty
+T5: Blind upsert of v8 -> ACTIVE v8 is resurrected
 ```
 
-**Tombstone cũng là dữ liệu trạng thái**, không phải “rác” cần dọn ngay khi payload bị xóa. Thời gian giữ phải xét:
+**A tombstone is state data**, not "garbage" to purge the instant payload disappears. Retention must consider:
 
-- Max replay retention của Kafka/queue.
-- Snapshot/backfill lịch sử có thể chạy lại trong bao lâu.
-- Durability/backup restore, disaster recovery và reindex.
-- Số consumer/workers có thể offline dài ngày.
-- Thời gian xử lý DLQ và thao tác phục hồi thủ công.
-- Thứ tự source versions và cơ chế cấp generation/epoch khi dữ liệu được tạo lại.
+- Max replay retention of Kafka/queues.
+- How far back historical snapshots/backfills can re-run.
+- Durability/backup restores, disaster recovery, and reindexes.
+- How long consumers/workers can remain offline.
+- DLQ handling time and manual recovery operations.
+- Ordering of source versions and generation/epoch assignment on recreation.
 
-### 21.1. Nếu không thể giữ tombstone vô hạn?
+### 21.1. What If Tombstones Cannot Be Kept Forever?
 
-Có thể dùng:
+Options:
 
-1. **Source-of-truth version gate:** mọi yêu cầu rehydrate/rebuild phải lấy phiên bản hiện hành từ nguồn.
-2. **Generation/epoch:** mỗi lần tạo mới hợp lệ sau deletion có một generation cao hơn, tránh trộn event của vòng đời cũ.
-3. **Rebuild new namespace:** dựng projection mới từ snapshot + CDC có ranh giới rồi cutover, không tiếp tục replay old events vô hạn vào index cũ.
-4. **Durable delete ledger:** lưu `aggregateId + deletedVersion` ở nơi có retention phù hợp (có thể compact theo key/version), với kế hoạch GC chỉ khi đã chứng minh safety.
-5. **Bounded replay horizon:** nếu kiến trúc có giới hạn thật sự và có thể kiểm toán, tombstone TTL phải **vượt** các giới hạn đó cộng safety margin.
+1. **Source-of-truth version gate:** any rehydrate/rebuild request must check current version from the authoritative source.
+2. **Generation/epoch:** each valid recreation after deletion gets a higher generation, separating events from prior lifetimes.
+3. **Rebuild new namespace:** build a fresh projection from bounded snapshot + CDC and cut over, rather than replaying ancient events into an old index forever.
+4. **Durable delete ledger:** store `aggregateId + deletedVersion` in appropriately retained storage (compactable by key/version), with GC only once safety is proven.
+5. **Bounded replay horizon:** if the architecture enforces a hard, auditable limit, tombstone TTL must **exceed** that limit plus safety margin.
 
-Không dùng “đặt Redis TTL của tombstone 24h” như một phép chứng minh an toàn khi hệ có backup restore hoặc DLQ có thể được replay một tháng sau.
+Never use "set a 24h Redis TTL on tombstones" as proof of safety when backups or DLQs might replay a month later.
 
-### 21.2. “Recreate” hợp lệ không được nhầm với resurrection
+### 21.2. Valid "Recreate" Must Not Be Confused with Resurrection
 
-Người dùng có thể xóa progress v9 rồi tạo một progress mới v10, với `eventType=PROGRESS_RESTORED/CREATED` theo chính sách. Nó được phép vì **source** cấp version/generation mới. Không bỏ qua mọi event sau delete; chỉ bỏ qua những event cũ hoặc không có quyền restore.
+A user may delete progress v9 and create new progress v10 with `eventType=PROGRESS_RESTORED/CREATED` per policy. That is valid because the **source** issued a new version/generation. Never discard every event after a delete; reject only older events or unauthorized restores.
 
-## 22. Reconciliation: sửa các lỗi mà stream không thể bù bằng retry đơn lẻ
+## 22. Reconciliation: Fixing Errors Streams Cannot Heal via Single Retries
 
-Retry có thể bị giới hạn bởi retention CDC, lỗi schema hay thao tác xóa không có domain event. Vì vậy cần **đối soát định kỳ**:
+Retries can hit CDC retention limits, schema errors, or deletions lacking domain events. Thus **periodic reconciliation** is required:
 
-1. Chọn phạm vi tenant/partition/time window có budget.
-2. Lấy watermark/checkpoint của source và projector.
-3. So source versions, state, tombstones và content hashes (nếu phù hợp).
-4. Với source đang ACTIVE mà projection thiếu/cũ, upsert theo version.
-5. Với projection có record **không còn hợp lệ** ở source, xác minh deletion/expiry/version rồi remove/tombstone.
-6. Với `UNKNOWN_OUTCOME`, đối chiếu operation ID/aggregate version trước khi retry.
-7. Chỉ tăng checkpoint đã đối soát khi state được ghi bền vững.
-8. Ghi conflict/DLQ nếu không thể suy đúng nguồn.
+1. Select a bounded tenant/partition/time-window scope.
+2. Capture source and projector watermarks/checkpoints.
+3. Compare source versions, states, tombstones, and content hashes (where applicable).
+4. When source is `ACTIVE` and projection is missing/stale, upsert by version.
+5. When projection has a record **no longer valid** at source, verify deletion/expiry/version and remove/tombstone.
+6. For `UNKNOWN_OUTCOME`, check operation ID/aggregate version before retrying.
+7. Advance reconciled checkpoints only after durable state writes.
+8. Log conflicts/DLQ items if source truth cannot be inferred cleanly.
 
-### 22.1. Anti-entropy không chỉ là “upsert toàn bộ bản ghi còn sống”
+### 22.1. Anti-Entropy Is Not Just "Upserting All Living Records"
 
-Giả sử MongoDB nguồn có 9.000 active documents, Search index vẫn có 9.100 documents vì 100 documents đã bị xóa khi CDC subscriber offline. Chạy backfill 9.000 active documents **không tự xóa 100 orphan documents**.
+Suppose MongoDB source has 9,000 active documents while Search still holds 9,100 because 100 were deleted while the CDC subscriber was offline. Backfilling the 9,000 active documents **will not delete the 100 orphan documents**.
 
-Cần một trong các chiến lược:
+You need one of these strategies:
 
-- Dựng **index generation mới** từ snapshot xác định, replay CDC, rồi atomic cutover.
-- Dùng **mark-and-sweep** theo snapshot generation cho phạm vi đã đóng băng; chỉ xóa những index documents không được đánh dấu mà không có update mới hơn.
-- Giữ **delete log/tombstone ledger** và chạy replay các delete còn thiếu.
-- Đối soát hai chiều bằng IDs/versions khi có cách enumerate key của projection.
+- Build a **new index generation** from a defined snapshot, replay CDC, then atomically cut over.
+- Use **mark-and-sweep** tied to a frozen-scope snapshot generation; delete unmarked index documents only if they have no newer updates.
+- Maintain a **delete log/tombstone ledger** and replay missing deletes.
+- Two-way reconciliation by IDs/versions when projection keys can be enumerated.
 
-**Thận trọng:** mark-and-sweep trên dataset đang biến đổi có thể xóa một document mới được tạo sau snapshot nếu không kiểm tra high-water mark/generation và version. Đối soát phải có watermark rõ, không dùng “không thấy trong một lần scan” như bằng chứng delete tuyệt đối.
+**Caution:** mark-and-sweep over a mutating dataset can delete a document created after the snapshot if you skip high-water-mark/generation and version checks. Reconciliation needs explicit watermarks—never treat "absent in one scan" as absolute proof of deletion.
 
-### 22.2. Checkpoint là bằng chứng tới đâu, không là thứ tự business
+### 22.2. Checkpoints Show How Far You Read, Not Business Order
 
-Một checkpoint CDC cho biết consumer đã xử lý/handoff đến vị trí nào trong source log. Nó **không** thay cho `aggregateVersion` khi sự kiện của một key đi qua các partition/worker khác nhau; cũng không tự chứng minh Redis, Neo4j, Cassandra đều có cùng trạng thái nếu mỗi projector giữ checkpoint riêng.
+A CDC checkpoint tells how far the consumer processed/handed off in the source log. It does **not** replace `aggregateVersion` when a key's events cross different partitions/workers, nor prove Redis, Neo4j, and Cassandra share identical state when each projector maintains its own checkpoint.
 
-Nên theo dõi:
+Track:
 
 ```text
 sourceVersion / sourceLogPosition
@@ -1142,38 +1145,39 @@ searchProjectorAppliedCheckpoint
 lastReconciliationAt
 ```
 
-Mỗi checkpoint có **scope, partition, retention và transaction semantics** riêng; không so số offset của Kafka partition 0 trực tiếp với MongoDB clusterTime hoặc DynamoDB sequence number để suy hệ nào “mới hơn” nếu chưa có mapping.
-## 23. Race conditions: UPDATE, DELETE, EXPIRE, RENEW có thể đổi thứ tự
+Each checkpoint has its own **scope, partitions, retention, and transaction semantics**; never compare Kafka partition-0 offsets directly against MongoDB `clusterTime` or DynamoDB sequence numbers to decide which system is "newer" without an explicit mapping.
 
-Một hệ chạy nhiều consumer instances hoặc retry workers không thể chỉ tin rằng event đến theo thời gian nguồn. Với mỗi `aggregateId`, hãy đánh giá các thứ tự sau:
+## 23. Race Conditions: `UPDATE`, `DELETE`, `EXPIRE`, `RENEW` Can Reorder
 
-| Thứ tự sự kiện nhận | Source intent thật | Kết quả projector đúng |
+A system running multiple consumer instances or retry workers cannot assume events arrive in source time order. For every `aggregateId`, verify these arrival orders:
+
+| Received Event Order | True Source Intent | Right Projector Outcome |
 | --- | --- | --- |
-| `UPDATE v8 → DELETE v9` | V9 xóa sau v8 | State cuối DELETED v9 |
-| `DELETE v9 → UPDATE v8` | V8 đến muộn | Giữ DELETED v9; không hồi sinh |
-| `EXPIRED v9 → RENEWED v10` | Gia hạn hợp lệ sau expiry | ACTIVE v10 nếu source cho phép |
-| `RENEWED v10 → EXPIRED v9` | Expiry v9 đến muộn | Giữ ACTIVE v10 |
-| `DELETE v9 → RESTORED v10` | Restore có thẩm quyền | ACTIVE v10, generation đúng |
-| `DELETE v9 → UPDATE v10` | Đáng ngờ nếu UPDATE không phải restore | Xác thực state machine/domain intent, có thể CONFLICT |
-| `UPDATE v8 → UPDATE v8` | Duplicate delivery | Ignore khi cùng eventId/payload hash |
-| `UPDATE v8a → UPDATE v8b` | Hai sự kiện khác nhau cùng version | Conflict, không chọn event đến sau |
-| `CACHE EXPIRED` | Chỉ key cache hết TTL | Không thay domain version/source |
-| `TTL REMOVE` đến sau `RENEWED` | Cleanup có thể lẫn với lifecycle mới | Không dùng TTL REMOVE cũ làm domain delete mới |
+| `UPDATE v8 → DELETE v9` | v9 deleted after v8 | Final state `DELETED v9` |
+| `DELETE v9 → UPDATE v8` | v8 arrived late | Keep `DELETED v9`; no resurrection |
+| `EXPIRED v9 → RENEWED v10` | Valid renewal after expiry | `ACTIVE v10` if source allows |
+| `RENEWED v10 → EXPIRED v9` | Late v9 expiry | Keep `ACTIVE v10` |
+| `DELETE v9 → RESTORED v10` | Authoritative restore | `ACTIVE v10`, right generation |
+| `DELETE v9 → UPDATE v10` | Suspicious if UPDATE is not restore | Validate state machine/domain intent; possibly `CONFLICT` |
+| `UPDATE v8 → UPDATE v8` | Duplicate delivery | Ignore if same `eventId`/payload hash |
+| `UPDATE v8a → UPDATE v8b` | Two different events at same version | Conflict; never pick latecomer |
+| `CACHE EXPIRED` | Only cache key hit TTL | Never changes domain version/source |
+| `TTL REMOVE` arriving after `RENEWED` | Cleanup overlaps new lifecycle | Never apply old TTL `REMOVE` as new domain delete |
 
-### 23.1. Thứ tự source version là cần nhưng chưa đủ
+### 23.1. Source Version Order Is Necessary, Not Sufficient
 
-Nếu event v10 là `PATCHED` nhưng payload chỉ chứa một field, consumer vẫn cần biết có được patch trên `DELETED v9` hay không. Nếu domain quy định **không được sửa bản ghi đã xóa nếu chưa restore**, version cao hơn không tự khiến lệnh `PATCHED` hợp lệ.
+If event v10 is `PATCHED` carrying only one field, the consumer still must know whether patching over `DELETED v9` is permitted. If domain rules forbid **modifying a deleted record without restoring first**, a higher version alone does not make `PATCHED` valid.
 
-Do đó projector cần **hai hàng rào**:
+Hence projectors need **two fences**:
 
-1. **Version gate:** event phải mới hơn event đã áp hoặc là duplicate có thể xác minh.
-2. **Transition gate:** chuyển `DELETED → ACTIVE` chỉ với event type/điều kiện được phép, ví dụ `RESTORED` cùng generation/version hợp lệ.
+1. **Version gate:** incoming event must be newer than applied state or a verifiable duplicate.
+2. **Transition gate:** transitioning `DELETED → ACTIVE` is allowed only via permitted event types/conditions, such as `RESTORED` with valid generation/version.
 
-Nếu không định nghĩa state machine, “last higher version wins” có thể làm tài liệu đã xóa sống lại khi một worker tạo nhầm `UPDATED v10` mà không được quyền restore.
+Without a state machine, "highest version wins" can resurrect deleted documents if a worker mistakenly emits `UPDATED v10` without restore authority.
 
-### 23.2. Java pure function quyết định sự kiện có thể áp dụng
+### 23.2. Pure Java Function Deciding Event Applicability
 
-Tách logic đánh giá khỏi driver để unit-test được:
+Decouple decision logic from drivers for unit testing:
 
 ```java
 enum Decision {
@@ -1222,9 +1226,9 @@ static Decision evaluateChange(
 }
 ```
 
-Đây là pure function **minh họa**, không phải phép kiểm quyền hoàn chỉnh. Nó thiếu `payloadHash` để xác minh duplicate cùng event ID, generation khi tạo lại, transition rule chi tiết cho `RESTORED`/`RENEWED`, và khả năng source cho phép một `UPSERTED` có mục đích khởi tạo lại. Production phải pin state machine theo domain và sử dụng CAS atomic trong storage; một hàm pure Java không thay transaction khi nhiều consumers ghi cùng projection.
+This is an **illustrative** pure function, not a complete authorization check. It omits `payloadHash` checks on duplicate event IDs, generations on recreation, fine-grained `RESTORED`/`RENEWED` rules, and domains permitting intentional re-initializing `UPSERTED`. Production must pin the state machine to domain rules and enforce atomic CAS in storage; a pure Java function does not replace transactions when multiple consumers write to the same projection.
 
-### 23.3. JUnit 5 kiểm chứng hai race cơ bản
+### 23.3. JUnit 5 Verifying Two Core Races
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1284,25 +1288,25 @@ class ChangeOrderingTest {
 }
 ```
 
-Các test chạy với types đã định nghĩa ở ``13` và ``23.2` trong cùng module test; chúng chỉ chứng minh transition logic. Cần integration tests cho MongoDB transaction, Redis Lua, Kafka ordering, các tình huống concurrent CAS và TTL thực.
+These tests compile against the types defined in `13` and `23.2` in the same test module; they verify transition logic only. Integration tests are needed for MongoDB transactions, Redis Lua, Kafka ordering, concurrent CAS races, and real TTL behavior.
 
-## 24. Bảo mật, quyền riêng tư và xóa dữ liệu có kiểm chứng
+## 24. Security, Privacy, and Verifiable Data Erasure
 
-Khi người dùng yêu cầu xóa lịch sử học tập, không chỉ có dữ liệu chính trong MongoDB. Thông tin có thể xuất hiện ở:
+When a user requests deleting learning history, data does not reside solely in MongoDB. Copies may exist in:
 
-- Redis cache và các phiên bản keys cũ.
+- Redis caches and older versioned keys.
 - Cassandra event/activity history.
 - Neo4j nodes/relationships.
-- Search index, vector embeddings và source snippets.
-- Outbox topic, Kafka event log và DLQ.
-- Logs/tracing/metrics có payload hoặc user ID.
-- Backup, replicas, exports, offline analytics.
+- Search indexes, vector embeddings, and source snippets.
+- Outbox topics, Kafka event logs, and DLQs.
+- Logs/tracing/metrics carrying payloads or user IDs.
+- Backups, replicas, exports, and offline analytics.
 
-**Xóa khỏi API không tự bằng xóa vật lý trên mọi lớp.** Cần phân biệt policy nghiệp vụ, nghĩa vụ pháp lý, thời hạn lưu trữ hợp lệ và cách giải quyết yêu cầu xóa dữ liệu. Nếu hệ buộc giữ audit record, phải quy định rõ nội dung tối thiểu và cơ sở giữ, thay vì giữ nguyên payload nhạy cảm vì “tombstone cần version”.
+**Removing from an API does not equal physical deletion across every layer.** Separate business policy, legal obligations, legitimate retention durations, and how data erasure requests are fulfilled. If audit records must remain, explicitly regulate minimal retained fields and legal basis instead of storing raw sensitive payloads because "tombstones need versions".
 
-### 24.1. Minimize tombstone: giữ version mà không giữ PII thừa
+### 24.1. Minimize Tombstones: Retain Version Without Excess PII
 
-Một tombstone tối thiểu có thể chứa:
+A minimal tombstone might contain:
 
 ```json
 {
@@ -1315,100 +1319,101 @@ Một tombstone tối thiểu có thể chứa:
 }
 ```
 
-Không cần giữ `displayName`, raw text, email, địa chỉ IP hoặc toàn bộ document chỉ để từ chối v8. Tuy nhiên `aggregateId`/event ID có thể vẫn là dữ liệu cá nhân nếu liên kết được về người học; cần chính sách retention, mã hóa và kiểm soát truy cập.
+There is no need to keep `displayName`, raw text, email, IP addresses, or full documents merely to reject v8. Even `aggregateId`/event IDs may count as personal data if linkable back to a learner; enforce retention, encryption, and access control policies.
 
-### 24.2. Authorization là đường nóng, không chờ CDC
+### 24.2. Authorization Is a Hot Path—Do Not Wait for CDC
 
-Khi user bị thu hồi quyền truy cập lúc 08:00, vector search/Neo4j read model trễ 2 phút có thể vẫn chứa dữ liệu. Dịch vụ phải kiểm tra **quyền hiện hành** tại một nguồn đáng tin, hoặc có cơ chế revocation đồng bộ đủ mạnh cho hợp đồng. Không được trả nội dung private chỉ vì Search index có `published=true` nhưng nguồn đã đánh dấu `DELETED`.
+When a user's access is revoked at 08:00, a vector search/Neo4j read model lagging by 2 minutes may still contain the data. Services must check **current permissions** at a trusted source, or maintain synchronous revocation strong enough for the contract. Never return private content merely because Search still has `published=true` while the source marked `DELETED`.
 
-**Không** gửi nội dung private vào model reranker/LLM rồi mới lọc ở UI; dữ liệu đã vượt qua một boundary trước khi người dùng thấy response.
+**Never** feed private content into a reranker/LLM and filter afterward in the UI; the data already crossed a trust boundary before the user saw the response.
 
-### 24.3. Xóa đúng scope, không xóa đồ thị lân cận
+### 24.3. Delete in the Exact Scope—Do Not Delete Neighboring Graph Data
 
-Một lệnh `PROGRESS_DELETED` cho `tenant=t1,user=u42,lesson=l03` không phải yêu cầu xóa node `Lesson l03` mà những user khác vẫn tham chiếu. Một graph delete/Redis wildcard purge thiếu tenant filter có thể gây mất dữ liệu chéo tenant. Domain events phải mang full stable identity và consumer phải áp guardrails/key constraints; không dùng `delete all where lessonId=l03` khi đây là progress của một user.
+A `PROGRESS_DELETED` command for `tenant=t1,user=u42,lesson=l03` is not a request to delete node `Lesson l03` referenced by other users. A graph delete or Redis wildcard purge lacking tenant filters can cause cross-tenant data loss. Domain events must carry complete stable identities and consumers must enforce guardrails/key constraints; never run `delete all where lessonId=l03` for a single user's progress.
 
-### 24.4. TTL không là cam kết tuân thủ về thời gian dọn bytes
+### 24.4. TTL Is Not a Compliance SLA for Byte-Purge Timing
 
-Một TTL đặt 30 ngày không bảo đảm mọi replica/backup/log đã xóa dữ liệu đúng thời điểm hết 30 ngày. Muốn chứng minh xóa dữ liệu theo yêu cầu, cần retention/backup lifecycle, job status, durable erasure workflow và audit bằng chứng đến mức sản phẩm hỗ trợ. Không dựa vào keyspace expired Pub/Sub hoặc DynamoDB TTL Streams như biên bản pháp lý duy nhất.
+Setting a 30-day TTL does not guarantee every replica/backup/log purged bytes at the exact 30-day mark. To prove data erasure upon request, combine retention/backup lifecycles, job status, durable erasure workflows, and audit evidence up to product capabilities. Never rely on keyspace `expired` Pub/Sub or DynamoDB TTL Streams as the sole legal audit record.
 
-## 25. Failure taxonomy: không biến mất kết quả thành một sự kiện delete
+## 25. Failure Taxonomy: Never Turn Missing Results into a Delete Event
 
-| Trường hợp | Ý nghĩa | Hành động |
+| Case | Meaning | Action |
 | --- | --- | --- |
-| `UPDATE v8` đầy đủ | State mới có version lớn | Áp đúng patch/snapshot theo schema |
-| `DELETE v9` explicit | Domain quyết định xóa | Ẩn/remove projection và giữ tombstone |
-| `EXPIRED v9` domain | Hết hiệu lực theo policy | Cập nhật quyền/projection theo version |
-| Redis key missing | Cache miss/TTL/eviction/DEL hoặc key chưa từng có | Đọc nguồn chuẩn; không xóa domain |
-| Cassandra `SELECT` trả empty | Row không live/không tồn tại/CL data | Không suy người dùng đã yêu cầu xóa |
-| MongoDB `fullDocument=null` | Snapshot lookup không sẵn/đã xóa | Không tự bịa event payload; dùng operation metadata/nguồn |
-| Mongo CDC `delete` | Có physical deletion | Không tự suy cause USER_REQUEST |
-| DynamoDB Streams `REMOVE` | Item bị remove | Phân loại nguồn và metadata theo region/version |
-| Kafka key + null value | Log compaction tombstone | Xử lý theo contract của topic, không tự thêm reason |
-| Consumer timeout sau target write | Outcome không chắc | Đối soát eventId/version, replay idempotent |
-| Event schema không hỗ trợ | Không giải mã an toàn | Quarantine/DLQ; không skip rồi checkpoint im lặng |
-| Stream retention đã mất | Không còn đủ log để replay liên tục | Rebuild/resync, không tuyên bố caught up |
-| Domain `EXPIRED` sau `RENEWED` | Event cũ hoặc race | CAS/version gate và state-machine check |
-| Unpublish chưa tới index | Projection stale, rủi ro lộ dữ liệu | Kiểm quyền nguồn tin cậy, ưu tiên revoke |
-| Outbox publish rồi mất ACK | Có thể duplicate delivery | Stable eventId, idempotent projector |
-| Snapshot và CDC overlap | Có thể thấy version cũ/mới chồng nhau | Version gate, snapshot boundary, checkpoint |
+| Complete `UPDATE v8` | Newer state with higher version | Apply patch/snapshot per schema |
+| Explicit `DELETE v9` | Domain decided to delete | Hide/remove projection and keep tombstone |
+| Domain `EXPIRED v9` | Expired by policy | Update access/projection by version |
+| Redis key missing | Cache miss/TTL/eviction/`DEL` or never existed | Read authoritative source; never domain delete |
+| Cassandra `SELECT` empty | Row not live/absent/CL mismatch | Never infer user requested delete |
+| MongoDB `fullDocument=null` | Lookup snapshot unavailable/already deleted | Never invent payload; use op metadata/source |
+| Mongo CDC `delete` | Physical deletion occurred | Never assume `reason=USER_REQUEST` |
+| DynamoDB Streams `REMOVE` | Item removed | Classify origin and metadata per region/version |
+| Kafka key + null value | Log compaction tombstone | Handle per topic contract; never invent reasons |
+| Consumer timeout after target write | Outcome uncertain | Reconcile `eventId`/version; idempotent replay |
+| Unsupported event schema | Cannot decode safely | Quarantine/DLQ; never silently skip & checkpoint |
+| Stream retention lost | Insufficient log for continuous replay | Rebuild/resync; never claim caught up |
+| Domain `EXPIRED` after `RENEWED` | Stale event or race | CAS/version gate and state-machine check |
+| Unpublish lagging behind index | Projection stale, leak risk | Check trusted source auth; prioritize revocation |
+| Outbox published, ACK lost | Possible duplicate delivery | Stable `eventId`, idempotent projector |
+| Snapshot and CDC overlap | Older/newer versions interleave | Version gate, snapshot boundary, checkpoint |
 
-### 25.1. Unknown outcome không phải event `DELETE`
+### 25.1. Unknown Outcome Is Not a `DELETE` Event
 
-Nếu Java gọi `DEL` Redis hoặc `deleteOne` MongoDB rồi mất kết nối, **không** được kết luận:
+If Java calls Redis `DEL` or MongoDB `deleteOne` and loses connection, you **cannot** conclude:
 
-- Lệnh chắc chắn chưa chạy; hoặc
-- Lệnh chắc chắn chạy; hoặc
-- Hệ thống nghiệp vụ có sự kiện delete mới.
+- The command definitely did not run; or
+- The command definitely ran; or
+- The business domain now has a new delete event.
 
-Trạng thái đúng là **không có bằng chứng hoàn tất** cho attempt đó. Đối soát theo `operationId`, source version, unique key, write concern và phương thức truy cập an toàn trước retry. Với `DELETE` idempotent về mặt key, vẫn phải xét object có bị tạo lại ở version mới giữa hai attempts hay không.
+The true state is **no completion evidence** for that attempt. Reconcile by `operationId`, source version, unique key, write concern, and safe reads before retrying. Even though `DELETE` is key-idempotent, verify whether the object was recreated at a newer version between attempts.
 
-### 25.2. Throttling và retry amplification
+### 25.2. Throttling and Retry Amplification
 
-Nếu source phát 10.000 updates/giây và projector bị chậm, việc retry tất cả events với backoff cố định có thể tăng backlog và làm lỗi nặng hơn. Áp:
+If the source emits 10,000 updates/second and the projector slows down, retrying everything on a fixed backoff swells the backlog and worsens errors. Apply:
 
-1. Backpressure, giới hạn in-flight và batch size.
-2. Exponential backoff + jitter cho lỗi transient.
-3. Deadlines và max attempts; bàn giao retry bền vững.
-4. Poison events vào DLQ với trace đầy đủ để xử lý.
-5. Không retry lỗi schema/authorization y nguyên vô hạn.
-6. Không ACK offset vượt qua event chưa được áp hoặc handoff durable.
-7. Có bulkhead cho các projector theo store để lỗi Redis không làm sập ingestion nguồn.
-8. Có reconciliation khi replay horizon đã hết hoặc side effect unknown.
+1. Backpressure, bounded in-flight counts, and batch sizes.
+2. Exponential backoff + jitter for transient errors.
+3. Deadlines and max attempts; hand off durable retries.
+4. Poison events to DLQ with full traces for handling.
+5. Never retry schema/authorization errors verbatim forever.
+6. Never ACK offsets past unapplied or un-handed-off events.
+7. Bulkhead projectors per store so Redis errors do not halt source ingestion.
+8. Reconcile when replay horizons expire or side effects are unknown.
 
-### 25.3. “Exactly once” chỉ có ý nghĩa khi chỉ rõ biên giao dịch
+### 25.3. "Exactly Once" Only Means Something When the Transaction Boundary Is Stated
 
-Kafka connector/stream processor có thể có giao dịch hoặc exactly-once semantics **trong phạm vi của chính nó**, nhưng điều đó không tự tạo atomic commit ở MongoDB, Redis, Cassandra và Neo4j. Trong đa số kiến trúc, thực tế triển khai là **at-least-once delivery + stable event ID + idempotent target write + checkpoint**; những thao tác không idempotent (counter increments, notifications) cần outbox/inbox hoặc condition để tránh side effects trùng.
-## 26. Observability: biết projection đang cập nhật, xóa trễ hay bỏ lỡ expiration
+A Kafka connector/stream processor can have transactions or exactly-once semantics **within its own scope**, which does not create atomic commits across MongoDB, Redis, Cassandra, and Neo4j. Most real architectures run **at-least-once delivery + stable event ID + idempotent target writes + checkpoints**; non-idempotent operations (counter increments, notifications) need outbox/inbox or conditions to avoid duplicated side effects.
 
-Một hệ có 99% events xử lý thành công vẫn có thể sai nếu **1% events bị mất là các sự kiện xóa**, vì dữ liệu không còn quyền truy cập có thể vẫn xuất hiện trong hệ đích. Cần theo dõi chất lượng đồng bộ theo **loại thay đổi**.
+## 26. Observability: Knowing Whether Projections Are Updating, Lagging Deletes, or Missing Expirations
 
-| Chỉ số | Trả lời câu hỏi nào? |
+A system succeeding on 99% of events is still broken if **the lost 1% are delete events**, leaving revoked data exposed in targets. Track sync quality by **change type**.
+
+| Metric | What Question Does It Answer? |
 | --- | --- |
-| `sourceEventsByType`: UPDATED/DELETED/EXPIRED | Sự kiện nào đang đi qua pipeline? |
-| `outboxPendingCount/Age` | Có business intent đã commit nhưng chưa publish? |
-| `cdcLagSeconds` theo connector/partition | CDC cách nguồn bao lâu? |
-| `projectorLagSeconds` theo target | Redis/Cassandra/Neo4j/Search chậm bao lâu? |
-| `lastAppliedVersionGap` theo cohort | Projection có tụt version không? |
-| `deletePropagationLatency` | Từ source delete đến khi không còn xuất hiện ở target |
-| `expireEventLagSeconds` | Domain expiration event trễ so với effectiveAt bao lâu? |
-| `physicalTtlCleanupLag` nếu quan sát được | Engine dọn bytes trễ ra sao, không là SLA quyền |
-| `staleEventRejectedCount` | Version gate có đang chặn event cũ? |
-| `resurrectionPreventionCount` | Bao nhiêu replay cũ bị tombstone chặn? |
-| `sameVersionConflictCount` | Có hai intents khác nhau cùng version? |
-| `unknownOutcomeCount` | Ghi đích/publish thiếu bằng chứng bao nhiêu? |
-| `retryAttempts/BackoffMillis` | Có retry amplification không? |
-| `deadLetterCount/Age` | Có events bị giữ lâu không? |
-| `checkpointAge/StreamRetentionRemaining` | Có nguy cơ mất khả năng resume? |
-| `redisExpired/EvictedCount` | Cache đang hết TTL hay áp lực bộ nhớ? |
-| `tombstoneRetentionCoverage` | Tombstone có giữ đủ lâu so với replay? |
-| `reconciliationMismatchRate` | Các projection đang lệch với source? |
-| `orphanDocumentCount` | Có records ở target không còn hợp lệ ở nguồn? |
-| `schemaDecodeErrorCount` | Consumer gặp format mới chưa hỗ trợ? |
-| `unauthorizedResultBlockedCount` | Read path đã chặn projection cũ có thể lộ? |
+| `sourceEventsByType`: UPDATED/DELETED/EXPIRED | Which events are flowing through the pipeline? |
+| `outboxPendingCount/Age` | Are committed business intents waiting unpublished? |
+| `cdcLagSeconds` per connector/partition | How far is CDC behind source? |
+| `projectorLagSeconds` per target | How far behind are Redis/Cassandra/Neo4j/Search? |
+| `lastAppliedVersionGap` by cohort | Are projections falling behind in versions? |
+| `deletePropagationLatency` | Source delete until absent from target |
+| `expireEventLagSeconds` | How late are domain expiration events past `effectiveAt`? |
+| `physicalTtlCleanupLag` where observable | How engine byte cleanup lags; not an access SLA |
+| `staleEventRejectedCount` | Is the version gate blocking stale events? |
+| `resurrectionPreventionCount` | How many stale replays were blocked by tombstones? |
+| `sameVersionConflictCount` | Are two different intents sharing a version? |
+| `unknownOutcomeCount` | How many target writes/publishes lack proof? |
+| `retryAttempts/BackoffMillis` | Is retry amplification happening? |
+| `deadLetterCount/Age` | Are events stuck in DLQ long? |
+| `checkpointAge/StreamRetentionRemaining` | Risk of losing resume capability? |
+| `redisExpired/EvictedCount` | Is cache hitting TTL or memory pressure? |
+| `tombstoneRetentionCoverage` | Do tombstones outlast replay horizons? |
+| `reconciliationMismatchRate` | Are projections drifting from source? |
+| `orphanDocumentCount` | Are invalid records lingering in targets? |
+| `schemaDecodeErrorCount` | Is consumer hitting unsupported formats? |
+| `unauthorizedResultBlockedCount` | Did the read path block stale leaks? |
 
-**Không** gắn `userId`, `aggregateId`, `documentId`, raw `eventId` hoặc `tenantId` high-cardinality vào metric labels. Phân nhóm theo store, event type, error category, connector partition và cohort kích thước cho phép; log chi tiết có correlation ID, quyền đọc hạn chế và chính sách retention.
+**Never** attach high-cardinality `userId`, `aggregateId`, `documentId`, raw `eventId`, or `tenantId` to metric labels. Group by store, event type, error category, connector partition, and acceptable cohort buckets; detailed logs carry correlation IDs under restricted read permissions and retention policies.
 
-### 26.1. Một trace có thể kiểm toán
+### 26.1. An Auditable Trace
 
 ```json
 {
@@ -1425,11 +1430,11 @@ Một hệ có 99% events xử lý thành công vẫn có thể sai nếu **1% e
 }
 ```
 
-Các giá trị thời gian chỉ để minh họa. Một trace chỉ có thể nói **target Neo4j** đã xử lý theo xác nhận hiện có, không kết luận Cassandra/Redis/Search hoặc backups đã hoàn tất nếu chưa có checkpoint/bằng chứng riêng.
+Timestamps are illustrative. One trace proves only that **target Neo4j** processed per current confirmation; it does not conclude Cassandra/Redis/Search or backups finished without their own checkpoints/evidence.
 
-### 26.2. SLO phải tách business expire và physical cleanup
+### 26.2. SLOs Must Separate Business Expiration from Physical Cleanup
 
-Ví dụ chính sách sản phẩm:
+Example product policies:
 
 ```text
 Auth read path:
@@ -1437,7 +1442,7 @@ Auth read path:
 
 Domain expiration:
   scheduler/outbox publishing target < 60s after expiry
-  (SLO minh họa, có giám sát).
+  (illustrative, monitored SLO).
 
 Deletion:
   public results blocked immediately by source authorization.
@@ -1449,52 +1454,52 @@ Cache:
   cache miss is normal, not a sync failure.
 ```
 
-Nếu thiếu ngân sách đảm bảo kết quả đúng, trả lỗi/quyền từ chối hoặc fallback nguồn tin cậy, không tự tuyên bố event delay bằng 0 chỉ vì TTL được đặt.
+If guarantees are insufficient, return errors/deny access or fall back to trusted sources; never claim zero event delay merely because TTL was set.
 
-## 27. Kiểm thử trạng thái, độ trễ và mất sự kiện
+## 27. Testing State, Latency, and Event Loss
 
-| Kịch bản | Setup | Kết quả bắt buộc |
+| Scenario | Setup | Required Outcome |
 | --- | --- | --- |
-| Update đơn lẻ | `UPDATE v8` | Projection ACTIVE v8, đúng payload |
-| Delete sau update | `UPDATE v8 → DELETE v9` | DELETED v9, payload ẩn |
-| Update đến muộn | `DELETE v9 → UPDATE v8` | Vẫn DELETED v9, không hồi sinh |
-| Duplicate delete | `DELETE v9` gửi 3 lần | Idempotent, một intent |
-| Same version conflict | v9 eventId A vs v9 eventId B | CONFLICT, không chọn tùy arrival |
-| Restore hợp lệ | `DELETE v9 → RESTORED v10` | ACTIVE v10 nếu domain cho phép |
-| Update không phải restore | `DELETE v9 → PATCH v10` | Từ chối transition hoặc xử lý theo policy rõ |
-| Patch bỏ field | `$unset note` ở MongoDB | Redis/Search không giữ `note` cũ |
-| Replace bỏ field | Full snapshot v8 không có `note` | Projection không giữ `note` |
-| Mongo change fullDocument | v8 rồi v9 update rất nhanh | Không nhầm fullDocument v9 là snapshot v8 |
-| Mongo TTL delete | TTL monitor xóa trễ | Không suy cause là USER_REQUEST |
-| Redis TTL timeout | Cache entry hết TTL | MongoDB/domain vẫn còn ACTIVE |
-| Redis eviction | `maxmemory` đẩy key ra | Không phát domain DELETE |
-| Redis notification subscriber offline | Pub/Sub không nhận event expired | Hệ thống không mất business delete |
-| Redis `SET` quên TTL | Update cache làm TTL về -1 | Test phát hiện và sửa ttl options |
-| Lua gate same version | UPSERT v8 lặp cùng eventId | Duplicate no-op, không tạo side effect mới |
-| Lua gate stale | DELETE v9 rồi UPSERT v8 | Payload không được hồi sinh |
-| Lua metadata GC quá sớm | Version gate mất khi replay v8 | Test phát hiện khả năng resurrection |
-| Cache refill sau TTL | Payload missing, source ACTIVE v8 | Rehydrate từ nguồn hiện hành, không dùng v8 replay mù |
-| Cassandra TTL hết | Cell không còn live | Không phát domain expiry giả |
-| Cassandra replica offline | Tombstone purge/repair sai | Test vận hành nhận diện zombie risk |
-| Neo4j delete relationship | Event progress DELETE | Chỉ đúng cạnh/aggregate bị xóa |
-| Neo4j old MERGE | DELETE v9 sau đó UPDATE v8 | SyncState ngăn tạo lại cạnh |
-| DynamoDB TTL dọn trễ | Item expired chưa bị remove | Java auth check expiresAt chặn truy cập |
-| DynamoDB global table | TTL remove replicated | Không giả mọi region đều có service userIdentity |
-| Kafka CDC delete + tombstone | `op=d` rồi key/null | Phân biệt domain/delete record và compaction tombstone |
-| Snapshot/CDC overlap | Update trong lúc backfill | Không ghi lùi/không mất deletion |
-| CDC retention exceeded | Consumer offline quá log retention | Rebuild/resync, không tự resume thành công |
-| Outbox publish duplicate | Publish ACK mất rồi retry | Consumer dedupe theo eventId/version |
-| Update source rồi crash trước publish | Có outbox cùng transaction | Poller/CDC lấy được event sau restart |
-| Projection ACK mất | Write đích đã commit | Reconcile trước replay tạo side effect lặp |
-| Expiry vs renewal race | Scheduler giữ snapshot cũ, user gia hạn | CAS chặn expiry sai |
-| Index orphan sau delete | Source đã xóa, search còn document | Reconciliation loại orphan |
-| GDPR/privacy request | Source và mọi projections | Erasure workflow theo policy, không chỉ cache DEL |
-| Tenant isolation | T1/T2 có cùng userId/lessonId | Không xóa chéo tenant |
-| Schema version unknown | Event schema v3, consumer chỉ hiểu v1/v2 | Quarantine, không skip im lặng |
+| Single update | `UPDATE v8` | Projection `ACTIVE v8`, exact payload |
+| Delete after update | `UPDATE v8 → DELETE v9` | `DELETED v9`, payload hidden |
+| Late update | `DELETE v9 → UPDATE v8` | Stays `DELETED v9`, no resurrection |
+| Duplicate delete | `DELETE v9` sent 3 times | Idempotent, single intent |
+| Same-version conflict | v9 `eventId` A vs. v9 `eventId` B | `CONFLICT`, never pick by arrival order |
+| Valid restore | `DELETE v9 → RESTORED v10` | `ACTIVE v10` if domain permits |
+| Non-restore update | `DELETE v9 → PATCH v10` | Reject transition or handle per explicit policy |
+| Patch removes field | `$unset note` in MongoDB | Redis/Search drop old `note` |
+| Replace omits field | Full snapshot v8 lacks `note` | Projection does not retain `note` |
+| Mongo change `fullDocument` | Rapid v8 then v9 update | Never mistake v9 `fullDocument` for v8 snapshot |
+| Mongo TTL delete | TTL monitor deletes late | Never infer `reason=USER_REQUEST` |
+| Redis TTL timeout | Cache entry hits TTL | MongoDB/domain stays `ACTIVE` |
+| Redis eviction | `maxmemory` evicts key | Never emits domain `DELETE` |
+| Redis notification subscriber offline | Pub/Sub misses expired event | System does not lose business deletes |
+| Redis `SET` forgets TTL | Cache update turns TTL to `-1` | Test catches and fixes TTL options |
+| Lua gate same version | Repeated `UPSERT v8` same `eventId` | Duplicate no-op; zero new side effects |
+| Lua gate stale | `DELETE v9` then `UPSERT v8` | Payload not resurrected |
+| Lua metadata GC too early | Version gate vanishes before v8 replay | Test exposes resurrection risk |
+| Cache refill after TTL | Payload missing, source `ACTIVE v8` | Rehydrate from current source, not blind v8 replay |
+| Cassandra TTL expires | Cell no longer live | No fake domain expiry emitted |
+| Cassandra offline replica | Wrong tombstone purge/repair | Operational test catches zombie risk |
+| Neo4j relationship delete | Progress `DELETE` event | Only targeted edge/aggregate deleted |
+| Neo4j stale `MERGE` | `DELETE v9` then `UPDATE v8` | `SyncState` prevents edge recreation |
+| DynamoDB delayed TTL cleanup | Expired item not yet removed | Java auth `expiresAt` check blocks access |
+| DynamoDB global table | Replicated TTL remove | Never assume every region carries service `userIdentity` |
+| Kafka CDC delete + tombstone | `op=d` then key/null | Distinguish domain/delete record from compaction tombstone |
+| Snapshot/CDC overlap | Update during backfill | No regression/no missed deletions |
+| CDC retention exceeded | Consumer offline past log retention | Rebuild/resync; never report fake resume success |
+| Outbox publish duplicate | Publish ACK lost then retry | Consumer dedups by `eventId`/version |
+| Source update then crash before publish | Outbox in same transaction | Poller/CDC recovers event after restart |
+| Projection ACK lost | Target write committed | Reconcile before replay duplicates side effects |
+| Expiry vs. renewal race | Scheduler holds old snapshot, user renews | CAS blocks wrong expiry |
+| Index orphan after delete | Source deleted, search keeps document | Reconciliation removes orphan |
+| GDPR/privacy request | Source and all projections | Policy erasure workflow, not just cache `DEL` |
+| Tenant isolation | T1/T2 share `userId`/`lessonId` | Zero cross-tenant deletions |
+| Unknown schema version | Event schema v3, consumer knows v1/v2 | Quarantine; never silently skip |
 
-### 27.1. Unit test về loại thay đổi
+### 27.1. Unit Tests on Change Kind
 
-Với pure function `evaluateChange` ở ``23.2`, kiểm thử ít nhất:
+For the pure function `evaluateChange` in `23.2`, test at least:
 
 ```text
 current        incoming            expected
@@ -1504,13 +1509,13 @@ DELETED v9     UPSERTED v8         STALE
 DELETED v9     DELETED v9 same ID  DUPLICATE
 DELETED v9     DELETED v9 other ID CONFLICT
 DELETED v9     PATCHED v10         ILLEGAL_TRANSITION
-DELETED v9     RESTORED v10        APPLY (nếu có quyền)
+DELETED v9     RESTORED v10        APPLY (if authorized)
 EXPIRED v11    UPSERTED v10        STALE
 ```
 
-Test unit chỉ kiểm tra decision policy. Phải kết hợp integration test **concurrent CAS**, nguồn stream, retries, retention và connector config để chứng minh không có race khi hai workers cùng ghi.
+Unit tests cover decision policy only. Combine with integration tests of **concurrent CAS**, change streams, retries, retention, and connector configs to prove zero races when two workers write concurrently.
 
-### 27.2. Fault injection: crash ở từng ranh giới
+### 27.2. Fault Injection: Crash at Every Boundary
 
 ```mermaid
 flowchart TD
@@ -1521,21 +1526,21 @@ flowchart TD
   E --> F["6. Projector ACK/checkpoint"]
 ```
 
-Thử crash **sau mỗi bước** rồi restart:
+Simulate crashes **after each step** and restart:
 
-- Sau (1) trước (2): outbox vẫn tồn tại, event phải được publish.
-- Sau (3) trước ghi publish-checkpoint: event có thể được publish lại, consumer không apply side effect lặp.
-- Sau (5) trước (6): consumer sẽ đọc lại event, version/eventId giúp dedupe.
-- Nếu xóa source physical giữa (1) và (2), outbox vẫn phải đủ payload/version để xóa projection đúng.
-- Nếu projector offline quá stream retention, phải chuyển sang resync thay vì giả đã replay hết.
+- After (1) before (2): outbox still exists; event must publish.
+- After (3) before saving publish-checkpoint: event may republish; consumer must not duplicate side effects.
+- After (5) before (6): consumer re-reads event; version/`eventId` deduplicates.
+- If source physically deleted between (1) and (2), outbox must still carry enough payload/version to delete projections accurately.
+- If projector stays offline past stream retention, switch to resync instead of pretending full replay.
 
-### 27.3. Kiểm thử reconciliation phải có record “mồ côi”
+### 27.3. Reconciliation Tests Must Include "Orphan" Records
 
 ```text
 Source:
   A: ACTIVE v8
   B: DELETED v9
-  C: không còn live, tombstone v10
+  C: no longer live, tombstone v10
 
 Search index:
   A: ACTIVE v7
@@ -1550,161 +1555,149 @@ Expected after safe reconcile:
   D removed only after authoritative absence proof
 ```
 
-Nếu reconciler chỉ upsert A, nó không giải quyết B/C/D. Nếu nó chỉ thấy “không còn B/C ở source snapshot” rồi xóa không cần version, một restore hợp lệ mới có thể bị xóa nhầm. Cần snapshot boundary, watermark và các kiểm tra không ghi lùi.
+If the reconciler only upserts A, it leaves B/C/D broken. If it blindly deletes anything absent from a source snapshot without version checks, a fresh restore can be wrongly erased. Use snapshot boundaries, watermarks, and non-regressing checks.
 
-## 28. Bài tập tình huống: đồng bộ 10.000 tiến độ người học
+## 28. Case Study Exercise: Syncing 10,000 Learner Progress Records
 
-Hệ thống có:
+The system has:
 
-- MongoDB là nguồn chuẩn, lưu `LearningProgress` có `version` và `lifecycleState`.
-- Transactional outbox + CDC đưa sự kiện vào Kafka.
-- Redis cache state với TTL 10 phút.
-- Cassandra giữ lịch sử hoạt động với TTL khác.
-- Neo4j có cạnh `COMPLETED` và `CAN_ACCESS`.
-- Search engine chứa metadata tài liệu và trạng thái hiển thị.
-- Một job expiration định kỳ xử lý quyền truy cập hết hiệu lực.
+- MongoDB as authoritative source, storing `LearningProgress` with `version` and `lifecycleState`.
+- Transactional outbox + CDC pushing events into Kafka.
+- Redis state cache with 10-minute TTL.
+- Cassandra storing activity history with a different TTL.
+- Neo4j holding `COMPLETED` and `CAN_ACCESS` edges.
+- Search engine holding document metadata and display status.
+- Periodic expiration job handling expired access entitlements.
 
-Một ngày, người dùng `u42` có chuỗi:
+One day, user `u42` undergoes this sequence:
 
 ```text
 08:00   Progress UPDATE v8
 08:01   Progress DELETE v9
-08:02   Redis cache key hết TTL
-08:03   Kafka replays UPDATE v8 do consumer restart
-08:04   Expiry scheduler quét candidate cũ
-08:05   User RENEW ACCESS v11 theo lệnh hợp lệ
-08:06   Domain EXPIRE v10 từ job cũ đến consumer
-08:07   MongoDB TTL cleanup dọn document khác
-08:08   Neo4j projector mới online sau khi offline dài
+08:02   Redis cache key hits TTL
+08:03   Kafka replays UPDATE v8 due to consumer restart
+08:04   Expiry scheduler scans stale candidate
+08:05   User RENEW ACCESS v11 via valid command
+08:06   Domain EXPIRE v10 from old job reaches consumer
+08:07   MongoDB TTL cleanup purges another document
+08:08   New Neo4j projector comes online after long downtime
 ```
 
-### 28.1. Câu hỏi thực hành
+### 28.1. Practice Questions
 
-1. Phân biệt UPDATE, explicit DELETE và TTL expiry bằng ba ví dụ trên.
-2. Vì sao Redis expired notification không được dùng để phát `PROGRESS_DELETED`?
-3. Xác định domain state đúng sau khi v9 DELETE và v8 replay.
-4. Khi có v11 RENEW, một event v10 EXPIRED đến muộn phải xử lý thế nào?
-5. Nếu domain không cho phép UPDATE sau DELETE mà chưa RESTORE, v10 PATCH nên có kết quả gì?
-6. Chỉ ra các field tối thiểu của `ChangeEnvelope` để tránh ghép nhầm tenant/key/version.
-7. Phân biệt `eventId` với `aggregateVersion` và `resumeToken`.
-8. Nếu một change stream `update` chỉ có `removedFields=["note"]`, consumer cần làm gì?
-9. Vì sao `fullDocument=updateLookup` không chắc là snapshot riêng của từng event?
-10. Vì sao một MongoDB `delete` change event không chắc do user yêu cầu?
-11. Thiết kế transaction ghi soft delete + outbox event ở MongoDB.
-12. Nếu nguồn MongoDB chỉ có một instance không hỗ trợ transaction, cần xem xét phương án nào?
-13. Khi consumer lưu resume token trước publish rồi crash, lỗi gì xảy ra?
-14. Khi publisher publish thành công nhưng mất ACK, làm sao tránh apply trùng?
-15. Vì sao snapshot xong rồi mới subscribe có thể mất sự kiện?
-16. Một backfill chỉ chép active records có xóa hết search orphans không? Vì sao?
-17. Khi Redis `SET` quên `EX 600`, `TTL` có thể trở thành bao nhiêu?
-18. Phân biệt `expired` và `evicted` trong Redis.
-19. Vì sao keyspace notifications không thay Kafka/outbox durable?
-20. Làm sao Redis Lua ngăn `UPSERT v8` hồi sinh sau `DELETE v9`?
-21. Nếu Redis version key cùng TTL với payload, rủi ro gì xảy ra?
-22. Làm sao refill cache sau TTL khi cùng source version không được replay?
-23. Cassandra `USING TTL` có sinh domain `EXPIRED` event cho từng row mặc định không?
-24. Giải thích Cassandra tombstone/compaction so với business tombstone.
-25. Neo4j `DETACH DELETE User` có phù hợp để xóa một progress relation không?
-26. Nếu Neo4j đã xóa cạnh, làm sao ngăn event cũ `MERGE` tạo lại?
-27. DynamoDB TTL attribute dùng epoch seconds hay milliseconds?
-28. DynamoDB TTL có xóa item đúng giây `expiresAt` và chặn mọi read trước khi cleanup không?
-29. Tại sao `REMOVE` ở một global table replica không phải bằng chứng đủ để xác định TTL service deletion?
-30. Phân biệt Debezium `op=d` với Kafka tombstone `value=null`.
-31. Kafka partition key theo aggregate giúp gì, còn vấn đề ordering nào vẫn cần version gate?
-32. Thiết kế `lastVersion` + `eventId` cho projector và giải thích stale/duplicate/conflict.
-33. Một user delete yêu cầu xóa cá nhân: liệt kê các kho/projections/logs/backup cần xem xét.
-34. Nếu consumer offline hơn thời gian giữ stream, giải pháp recovery nào phù hợp?
-35. Với `Search index` còn orphan sau deletion, đề xuất một thuật toán reconciliation an toàn.
-36. Đề xuất 5 chỉ số quan sát cho deletion propagation và expiry.
-37. Viết tối thiểu 8 integration tests bao phủ out-of-order, missed notifications, TTL lag, reboot và tenant isolation.
-38. Nếu event `DOMAIN_EXPIRED` đến chậm nhưng `expiresAt` đã qua, Java auth API phải quyết định gì?
-39. Khi nào có thể dọn tombstone version v9 khỏi durable ledger?
-40. Giải thích vì sao **physical cleanup** và **business authorization** phải được giám sát bằng hai SLO khác nhau.
+1. Distinguish UPDATE, explicit DELETE, and TTL expiry using three examples above.
+2. Why must Redis `expired` notifications never emit `PROGRESS_DELETED`?
+3. Determine the exact domain state after `v9 DELETE` and `v8` replay.
+4. Given `v11 RENEW`, how must a late-arriving `v10 EXPIRED` event be handled?
+5. If domain rules forbid UPDATE after DELETE without RESTORE, what outcome should `v10 PATCH` yield?
+6. List the minimum fields of `ChangeEnvelope` to prevent cross-wiring tenants/keys/versions.
+7. Distinguish `eventId` from `aggregateVersion` and `resumeToken`.
+8. If a change stream `update` contains only `removedFields=["note"]`, what must the consumer do?
+9. Why is `fullDocument=updateLookup` not guaranteed to be each event's individual snapshot?
+10. Why is a MongoDB `delete` change event not guaranteed to be user-requested?
+11. Design a transaction writing a soft delete + outbox event in MongoDB.
+12. If the MongoDB source is a single instance not supporting multi-doc transactions, what options must be considered?
+13. When a consumer saves the resume token before publishing and crashes, what bug occurs?
+14. When a publisher publishes successfully yet loses the ACK, how do you avoid duplicate application?
+15. Why can scanning a snapshot first and subscribing afterward lose events?
+16. Does a backfill copying active records remove all search orphans? Why?
+17. When Redis `SET` forgets `EX 600`, what can `TTL` become?
+18. Distinguish `expired` and `evicted` in Redis.
+19. Why don't keyspace notifications replace durable Kafka/outboxes?
+20. How does Redis Lua stop `UPSERT v8` from resurrecting after `DELETE v9`?
+21. If the Redis version key shares the payload's TTL, what risk arises?
+22. How do you refill cache after TTL expiry when the same source version is not replayed?
+23. Does Cassandra `USING TTL` emit per-row domain `EXPIRED` events by default?
+24. Explain Cassandra tombstones/compaction versus business tombstones.
+25. Is Neo4j `DETACH DELETE User` appropriate for deleting one progress relationship?
+26. Once Neo4j deletes an edge, how do you keep an old `MERGE` event from recreating it?
+27. Do DynamoDB TTL attributes use epoch seconds or milliseconds?
+28. Does DynamoDB TTL remove items at the exact second of `expiresAt` and block reads before cleanup?
+29. Why is `REMOVE` in a global table replica insufficient proof of TTL service deletion?
+30. Distinguish Debezium `op=d` from Kafka tombstones `value=null`.
+31. What does a per-aggregate Kafka partition key achieve, and which ordering problems still require a version gate?
+32. Design `lastVersion` + `eventId` for a projector and explain stale/duplicate/conflict.
+33. A user requests personal data deletion: list the stores/projections/logs/backups to inspect.
+34. If a consumer is offline longer than stream retention, what recovery fits?
+35. For a Search index holding orphans after deletion, propose a safe reconciliation algorithm.
+36. Propose 5 observability metrics for deletion propagation and expiration.
+37. Write at least 8 integration tests covering out-of-order, missed notifications, TTL lag, reboots, and tenant isolation.
+38. If `DOMAIN_EXPIRED` arrives late while `expiresAt` has already passed, what must the Java auth API decide?
+39. When may tombstone version v9 be purged from the durable ledger?
+40. Explain why **physical cleanup** and **business authorization** must be monitored with two separate SLOs.
 
-### 28.2. Gợi ý đáp án và hướng thực hành
+### 28.2. Suggested Answers and Practice Guidance
 
-- **UPDATE v8 → DELETE v9 → UPDATE v8:** kết quả cuối DELETED v9. Version gate bỏ qua v8 lặp; cache TTL không làm đổi domain version.
-- **RENEW v11 → EXPIRE v10:** với cùng aggregate version ordering, v10 stale; quyền hiện hành do nguồn chuẩn quyết định. Expiry scheduler phải CAS để không phát một domain event trái state.
-- **MongoDB:** update state/version và ghi outbox cùng transaction; CDC chuyển outbox event có reason. Không dùng raw delete event để suy USER_REQUEST.
-- **Redis:** TTL không có durable subscription guarantee. Dùng cache invalidation/reload từ nguồn chuẩn; nếu cần guard mạnh, giữ metadata lastVersion đủ bền và atomically apply với payload.
-- **Cassandra:** TTL và DELETE biểu hiện thành storage tombstone, không mặc định là message `DOMAIN_EXPIRED` cho các hệ khác. Repair/compaction liên quan giữ bản xóa trong replica.
-- **Neo4j:** xóa đúng quan hệ, giữ sync-state version; đừng DETACH DELETE node user chỉ vì progress delete.
-- **DynamoDB:** TTL dọn bất đồng bộ, epoch seconds Number; read path phải kiểm `expiresAt`; stream REMOVE không phải một domain event có reason bảo đảm ở mọi region.
-- **Kafka/Debezium:** `op=d` mô tả DB delete, null tombstone dùng compaction. Event lý do nghiệp vụ nằm trong outbox domain schema.
-- **Reconciliation:** rebuild generation hoặc so two-way IDs/versions với checkpoint, không chỉ copy live records rồi tuyên bố deletes đã lan.
-- **Quyền riêng tư:** chặn read theo quyền hiện hành, có workflow erasure/retention riêng cho từng store, queue, backup, logs.
-- **Kiểm thử:** cùng key qua v8/v9/v10/v11, duplicate event, source delete + crash, stream retention expired, multi-tenant isolation, expired notification loss, index orphan.
-## 29. Checklist triển khai và kết luận
+- **UPDATE v8 → DELETE v9 → UPDATE v8:** final state is `DELETED v9`. Version gate ignores replayed v8; cache TTL does not change domain version.
+- **RENEW v11 → EXPIRE v10:** under shared aggregate version ordering, v10 is stale; current access is decided by the authoritative source. Expiry schedulers must CAS so they never emit a domain event contradicting current state.
+- **MongoDB:** update state/version and write outbox in the same transaction; CDC forwards outbox events carrying reasons. Never infer `USER_REQUEST` from raw delete events.
+- **Redis:** TTL lacks durable subscription guarantees. Use cache invalidation/authoritative reload; when strong guards are needed, store durable `lastVersion` metadata and apply atomically with payloads.
+- **Cassandra:** TTL and `DELETE` manifest as storage tombstones, not default `DOMAIN_EXPIRED` messages to other systems. Proper repair/compaction keeps deletions across replicas.
+- **Neo4j:** delete the exact relationship and persist sync-state versions; never `DETACH DELETE` user nodes just for a progress delete.
+- **DynamoDB:** TTL cleans asynchronously using Number epoch seconds; read paths must check `expiresAt`; stream `REMOVE` is not a guaranteed reason-bearing domain event across all regions.
+- **Kafka/Debezium:** `op=d` describes a DB delete, null tombstones serve compaction. Business reason events live in the outbox domain schema.
+- **Reconciliation:** rebuild generations or run two-way ID/version comparisons with checkpoints rather than copying live records and assuming deletes propagated.
+- **Privacy:** block reads per current permissions, and run dedicated erasure/retention workflows across every store, queue, backup, and log.
+- **Testing:** same key across v8/v9/v10/v11, duplicate events, source delete + crash, stream retention expiry, multi-tenant isolation, lost expiration notifications, and index orphans.
 
-Trước khi phát hành một pipeline đồng bộ nhiều kho, cần kiểm chứng từng mục:
+## 29. Implementation Checklist and Conclusion
 
-1. **Nguồn chuẩn:** kho nào có quyền quyết định state, delete, restore và domain expiration?
-2. **Phân loại:** đã tách UPDATE, PATCH, REPLACE, SOFT DELETE, HARD DELETE, DOMAIN EXPIRE, CACHE TTL và EVICTION?
-3. **Event intent:** có reason/actor/aggregate ID rõ, không suy nguyên nhân nghiệp vụ chỉ từ physical change?
-4. **Khóa:** tenant, aggregateId, source generation và operation ID được encode ổn định?
-5. **Version:** version tăng đơn điệu trong một aggregate và được cập nhật dưới CAS/transaction?
-6. **Payload semantics:** patch `set/unset` khác full replacement, không giữ lại field đã được xóa?
-7. **Lifecycle:** restore/renew phải có event và transition hợp lệ, không cho update cũ hồi sinh?
-8. **Tombstone:** payload đã xóa nhưng lastVersion/delete marker còn đủ lâu?
-9. **Outbox:** thay đổi nguồn và event intent có được commit atomically theo khả năng của source?
-10. **CDC:** biết operation type, resume token/checkpoint, event retention và trường hợp invalidate?
-11. **Snapshot:** initial load có ranh giới CDC, replay catch-up và source version gate?
-12. **Checkpoint:** chỉ advance sau apply hoặc durable handoff, chấp nhận duplicate replay an toàn?
-13. **MongoDB:** `update`/`replace`/`delete` và `updateDescription`/`fullDocument` có được hiểu đúng?
-14. **MongoDB TTL:** TTL monitor không phải job phát domain expiry đúng giờ?
-15. **Redis:** `EXPIRE`/`expired`/`evicted` không bị đổi thành business delete?
-16. **Redis Pub/Sub:** không dựa vào keyspace notifications làm nguồn event bắt buộc bền vững?
-17. **Redis version:** cache TTL không tự dọn hết chứng cứ chặn stale replays?
-18. **Cassandra:** TTL/tombstones/compaction/repair không bị nhầm với CDC domain event?
-19. **Neo4j:** xóa đúng node/relationship; không dùng `DETACH DELETE` ngoài phạm vi?
-20. **DynamoDB:** TTL epoch seconds Number, asynchronous remove, Streams retention/region identity được hiểu đúng?
-21. **Kafka/Debezium:** CDC delete khác null-valued Kafka tombstone và khác business tombstone?
-22. **Filter quyền:** read path kiểm trạng thái/quyền hiện hành khi projection chưa bắt kịp?
-23. **Lateness:** UPDATE v8 sau DELETE v9 không thể làm sống lại, RENEW v11 chặn EXPIRE v10 cũ?
-24. **Idempotency:** eventId/payload hash/version và stored outcome được xác minh khi retry?
-25. **Failure:** timeout/unknown outcome không bị coi là delete chắc chắn hay failed chắc chắn?
-26. **DLQ:** poison event, schema mismatch và version conflict được giữ để điều tra?
-27. **Reconcile:** có thể phát hiện và loại orphan documents, không chỉ upsert live source?
-28. **Retention:** có tính replay horizon, backups và thời gian consumer offline trước khi dọn tombstone?
-29. **Privacy:** xóa/ẩn tại mọi kho có scope đúng, logs/queues/backups có vòng đời riêng?
-30. **Metrics:** có delete propagation lag, domain expiry delay, stale reject, conflicts, CDC backlog và orphan count?
-31. **Kiểm thử:** có tests cho duplicate, đảo thứ tự, stream retention expired, cache notification loss, cross-tenant, version CAS?
-32. **Vận hành:** khi một projector offline lâu, có runbook rebuild/cutover/rollback và checkpoint kiểm toán?
-33. **Phiên bản:** driver, MongoDB, Redis, Cassandra, Neo4j, DynamoDB, Kafka/Debezium được pin theo môi trường thực tế?
-34. **SLO:** tách “quyền hết hiệu lực đúng lúc”, “sự kiện đã lan tới projection” và “bytes đã được xóa vật lý”?
+Before releasing a multi-store sync pipeline, verify every item:
 
-**Kết luận:** Khi đồng bộ thay đổi từ Java sang nhiều kho dữ liệu, **cập nhật**, **xóa** và **hết hạn** không đồng nghĩa nhau. Một UPDATE có thể là patch hoặc replace; DELETE có thể là domain event có chủ đích hoặc chỉ một physical delete; EXPIRE có thể là thời điểm kết thúc hiệu lực logic trong khi TTL cleanup thực tế đến muộn. Redis cache eviction, Cassandra tombstone, MongoDB Change Stream delete, DynamoDB Streams REMOVE và Kafka compaction tombstone là **những tín hiệu ở các tầng khác nhau**, không thể hoán đổi.
+1. **Authoritative source:** which store owns authority over state, deletes, restores, and domain expirations?
+2. **Classification:** separated `UPDATE`, `PATCH`, `REPLACE`, `SOFT DELETE`, `HARD DELETE`, `DOMAIN EXPIRE`, `CACHE TTL`, and `EVICTION`?
+3. **Event intent:** explicit reason/actor/aggregate ID rather than guessing business cause from physical changes?
+4. **Keys:** tenant, `aggregateId`, source generation, and operation ID encoded deterministically?
+5. **Version:** monotonically increasing within each aggregate and updated under CAS/transactions?
+6. **Payload semantics:** `set/unset` patches distinct from full replacements without retaining deleted fields?
+7. **Lifecycle:** restores/renewals require valid events and transitions, never letting old updates resurrect?
+8. **Tombstones:** payloads deleted while `lastVersion`/delete markers survive long enough?
+9. **Outbox:** source changes and event intents committed atomically per source capabilities?
+10. **CDC:** understand operation types, resume tokens/checkpoints, retention, and `invalidate` cases?
+11. **Snapshot:** initial loads have CDC boundaries, catch-up replays, and source version gates?
+12. **Checkpoints:** advance only after apply or durable handoff, safely accepting duplicate replays?
+13. **MongoDB:** `update`/`replace`/`delete` and `updateDescription`/`fullDocument` properly understood?
+14. **MongoDB TTL:** TTL monitor is not treated as an exact-time domain expiry emitter?
+15. **Redis:** `EXPIRE`/`expired`/`evicted` never converted into business deletes?
+16. **Redis Pub/Sub:** never rely on keyspace notifications as a durable mandatory event source?
+17. **Redis versions:** cache TTL does not clear proof blocking stale replays?
+18. **Cassandra:** TTL/tombstones/compaction/repair never confused with CDC domain events?
+19. **Neo4j:** delete only targeted nodes/relationships; never run `DETACH DELETE` out of scope?
+20. **DynamoDB:** Number epoch-second TTL, async removal, and Streams retention/region identity understood?
+21. **Kafka/Debezium:** CDC deletes distinguished from null-valued Kafka tombstones and business tombstones?
+22. **Permission filters:** read paths verify current state/rights while projections lag?
+23. **Lateness:** `UPDATE v8` after `DELETE v9` cannot resurrect; `RENEW v11` blocks stale `EXPIRE v10`?
+24. **Idempotency:** `eventId`/payload hash/version and stored outcomes verified on retry?
+25. **Failures:** timeouts/unknown outcomes never treated as definite deletes or definite failures?
+26. **DLQ:** poison events, schema mismatches, and version conflicts retained for investigation?
+27. **Reconcile:** able to detect and purge orphan documents, not merely upserting live source?
+28. **Retention:** replay horizon, backups, and offline consumer durations accounted for before purging tombstones?
+29. **Privacy:** deletes/hides scoped properly across every store, with logs/queues/backups obeying lifecycles?
+30. **Metrics:** delete propagation lag, domain expiry delay, stale rejections, conflicts, CDC backlogs, and orphan counts tracked?
+31. **Tests:** tests cover duplicates, reordering, stream retention expiry, cache notification loss, cross-tenant, and version CAS?
+32. **Operations:** when a projector is offline long, rebuild/cutover/rollback runbooks and auditable checkpoints exist?
+33. **Versions:** drivers, MongoDB, Redis, Cassandra, Neo4j, DynamoDB, and Kafka/Debezium pinned to real environment?
+34. **SLOs:** separate "access expires on time", "event reaches projections", and "bytes physically purged"?
 
-Một kiến trúc đáng tin cậy đặt **domain event với reason và version** ở nguồn chuẩn, truyền qua outbox/CDC có checkpoint, rồi áp vào projections bằng **version gate + state-machine validation + idempotency**. Tombstone và reconciliation bảo vệ các trường hợp retry, mất stream và xóa “mồ côi” ở hệ đích. Đường đọc/quyền phải tôn trọng expiry và revocation theo nguồn có thẩm quyền, không chờ background TTL dọn vật lý. Trong hệ kết hợp MongoDB, Redis, Cassandra, Neo4j và những kho chuyên dụng khác, **một thao tác ghi được xác nhận ở một kho không đồng nghĩa toàn bộ các hệ đã đồng bộ xong**.
+**Conclusion:** When syncing Java changes across multiple datastores, **updates**, **deletes**, and **expirations** are not synonymous. An `UPDATE` can be a patch or replacement; `DELETE` can be an intentional domain event or mere physical deletion; `EXPIRE` can mark logical end-of-validity while physical TTL cleanup arrives late. Redis cache evictions, Cassandra tombstones, MongoDB Change Stream deletes, DynamoDB Streams `REMOVE`, and Kafka compaction tombstones are **signals at different layers**, not interchangeable.
 
-### Tài liệu tham khảo định hướng
+A reliable architecture writes **domain events with reasons and versions** at the authoritative source, transports them through checkpointed outboxes/CDC, and applies them to projections using **version gates + state-machine validation + idempotency**. Tombstones and reconciliation guard retries, lost streams, and destination "orphans". Read/authorization paths enforce expirations and revocations against authoritative truth rather than waiting for background physical TTL sweeps. Across MongoDB, Redis, Cassandra, Neo4j, and specialized datastores, **a write acknowledged in one store never implies every system is synchronized**.
+
+### Reference Documentation
 
 - MongoDB Manual — Change Streams: https://www.mongodb.com/docs/manual/changeStreams/
-- MongoDB Manual — TTL indexes và quy trình background deletion: https://www.mongodb.com/docs/manual/core/index-ttl/
+- MongoDB Manual — TTL indexes and background deletion process: https://www.mongodb.com/docs/manual/core/index-ttl/
 - MongoDB Manual — Change Stream pre- and post-images: https://www.mongodb.com/docs/manual/changeStreams/#change-streams-with-document-pre--and-post-images
 - MongoDB Java Sync Driver — Change Streams/transactions: https://www.mongodb.com/docs/drivers/java/sync/current/
-- Redis — EXPIRE command và semantics: https://redis.io/docs/latest/commands/expire/
-- Redis — Keyspace notifications, expired và evicted events: https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/
+- Redis — EXPIRE command and semantics: https://redis.io/docs/latest/commands/expire/
+- Redis — Keyspace notifications, expired and evicted events: https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/
 - Redis — SET/KEEPTTL options: https://redis.io/docs/latest/commands/set/
-- Apache Cassandra — CQL TTL, delete/tombstone/repair documentation theo phiên bản: https://cassandra.apache.org/doc/latest/
-- Neo4j — Cypher DELETE và DETACH DELETE: https://neo4j.com/docs/cypher-manual/current/clauses/delete/
-- Neo4j — Java Driver transactions và retries: https://neo4j.com/docs/java-manual/current/
+- Apache Cassandra — CQL TTL, delete/tombstone/repair documentation by version: https://cassandra.apache.org/doc/latest/
+- Neo4j — Cypher DELETE and DETACH DELETE: https://neo4j.com/docs/cypher-manual/current/clauses/delete/
+- Neo4j — Java Driver transactions and retries: https://neo4j.com/docs/java-manual/current/
 - DynamoDB Developer Guide — Time to Live (TTL): https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html
 - DynamoDB Developer Guide — TTL and DynamoDB Streams: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/time-to-live-ttl-streams.html
 - DynamoDB Developer Guide — Streams retention and stream view types: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html
 - Debezium Documentation — Change events, deletion, tombstones, outbox pattern: https://debezium.io/documentation/
 - Apache Kafka Documentation — Topic log compaction and tombstones: https://kafka.apache.org/documentation/
 - AWS Prescriptive Guidance — Transactional outbox pattern: https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html
-
-
-
-
-
-
-
-
-
-
-
-
-

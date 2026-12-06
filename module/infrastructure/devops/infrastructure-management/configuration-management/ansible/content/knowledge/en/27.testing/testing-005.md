@@ -1,76 +1,76 @@
-# Chạy lại playbook để kiểm chứng tính lặp lại không đổi
+# Re-Running Playbooks to Verify Idempotency
 
-Một playbook Ansible có thể chạy thành công lần đầu nhưng vẫn gây gián đoạn khi được chạy lại. Ví dụ, nếu tác vụ khởi động lại dịch vụ ở mọi lượt thực thi, hệ thống có thể mất kết nối ngắn dù file cấu hình không thay đổi. Nếu một lệnh thêm cùng một dòng vào file mỗi lần chạy, nội dung sẽ ngày càng sai lệch. Do đó, **“playbook chạy thành công” chưa đủ để kết luận quá trình tự động hóa cấu hình đáng tin cậy**.
+An Ansible playbook can succeed on its first run yet still cause disruption when executed again. For instance, if a task restarts a service on every run, the system may suffer brief disconnects even though the configuration file did not change. If a command appends the same line to a file on every run, the file drifts further out of shape. Thus, **"the playbook ran successfully" is not enough to conclude configuration automation is reliable**.
 
-Trong chương **Kiểm thử** của module quản lý cấu hình hạ tầng bằng Ansible, bài này hướng dẫn **chạy lại cùng playbook trên cùng trạng thái mong muốn để kiểm chứng tính lặp lại không đổi (idempotence)**. Kỹ thuật này đặc biệt quan trọng khi quản lý inventory, kết nối nhiều máy, playbook, module, role, biến Jinja2, collections và Ansible Vault. Một playbook có tính lặp lại tốt cho phép đội vận hành sử dụng chung cùng logic cho các lần triển khai, rà soát drift và sửa lỗi mà hạn chế thay đổi không cần thiết.
+In the **Testing** chapter of the Ansible infrastructure configuration management module, this lesson guides you through **re-running the same playbook against the same desired state to verify idempotency**. This property is crucial when managing inventories, multi-host connections, playbooks, modules, roles, Jinja2 variables, collections, and Ansible Vault. A well-behaved idempotent playbook lets operations teams reuse the exact same logic for deployments, drift checks, and remediation without unnecessary changes.
 
-Kết thúc bài, bạn sẽ có thể chạy một thử nghiệm hai lượt, đọc `PLAY RECAP`, giải thích chỉ số `changed`, tìm tác vụ gây thay đổi lặp lại, chỉnh `command`/`shell` hoặc template để tránh thay đổi giả, và đưa kiểm chứng idempotence vào quy trình triển khai an toàn.
+By the end of this lesson, you will be able to run a two-pass test, interpret `PLAY RECAP`, explain `changed` counts, pinpoint tasks causing repeated changes, fix `command`/`shell` or templates causing false changes, and integrate idempotency verification into safe deployment workflows.
 
-## 1. Idempotence nghĩa là gì trong Ansible?
+## 1. What Does Idempotency Mean in Ansible?
 
-Trong quản lý cấu hình, **idempotence** diễn tả tính chất: khi trạng thái đích đã đạt yêu cầu, áp dụng lại cùng thao tác với cùng đầu vào sẽ không cần tạo thêm thay đổi lên trạng thái đó.
+In configuration management, **idempotency** describes the property that once the target state meets requirements, re-applying the same operation with identical inputs produces no additional changes to that state.
 
-Nếu ký hiệu `F(S, C)` là phép áp dụng cấu hình mong muốn `C` lên trạng thái hệ thống `S` thì trực giác của tính idempotent là:
+If `F(S, C)` denotes applying desired configuration `C` to system state `S`, the intuition behind idempotency is:
 
 \[
 F(F(S,C),C) = F(S,C)
 \]
 
-Ý nghĩa thực tế:
+Practical meaning:
 
-- **Lượt chạy đầu tiên:** Ansible có thể phải tạo thư mục, đặt file, cài package và bật service để đạt trạng thái mong muốn.
-- **Lượt chạy thứ hai:** nếu không có ai sửa máy hoặc đổi biến, role/collection, package, template và nguồn dữ liệu, các tác vụ khai báo trạng thái thường báo **`ok`** thay vì **`changed`**.
-- **Lượt chạy sau khi có drift:** nếu ai đó sửa file trái với khai báo, Ansible có thể cần báo **`changed`** và phục hồi file. Điều đó **không tự động có nghĩa playbook không idempotent**: đầu vào về trạng thái thực tế đã thay đổi.
+- **First run:** Ansible may need to create directories, write files, install packages, and start services to reach the desired state.
+- **Second run:** if no one modified the machine or changed variables, roles/collections, packages, templates, or external data sources, state-declarative tasks generally report **`ok`** instead of **`changed`**.
+- **Run after drift:** if someone alters a file away from its declaration, Ansible may legitimately report **`changed`** and restore the file. That **does not automatically mean the playbook lacks idempotency**: the actual system state input changed.
 
-Trong Ansible, kết quả `changed: true` là **tín hiệu do module hoặc logic tác vụ báo cáo**. Nó có ích nhưng không phải bằng chứng tuyệt đối rằng tất cả thay đổi đều có tác dụng thực tế. Ví dụ, một task `shell` có thể mặc định báo `changed` dù chỉ đọc dữ liệu. Ngược lại, khai báo `changed_when: false` có thể khiến tác vụ ghi file không được ghi nhận là thay đổi.
+In Ansible, `changed: true` is a **signal reported by the module or task logic**. It is useful, though not absolute proof that every effect occurred. For example, a `shell` task may report `changed` by default even when only reading data. Conversely, setting `changed_when: false` can hide a file write from being reported as a change.
 
-### Idempotence khác với những thuộc tính nào?
+### How Idempotency Differs from Other Properties
 
-| Thuộc tính | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Thành công (success)** | Task có chạy xong không? | `failed=0` trong recap |
-| **Đúng trạng thái (correctness)** | File và service có đúng yêu cầu không? | Nội dung file khớp template và dịch vụ hoạt động |
-| **Lặp lại không đổi (idempotence)** | Chạy lại khi đầu vào và trạng thái không đổi có tạo thay đổi thừa không? | Lượt hai `changed=0` |
-| **Hội tụ (convergence)** | Sau khi phát hiện drift, tác vụ có đưa hệ thống về đích không? | File bị sửa tay được khôi phục |
-| **An toàn vận hành** | Thay đổi có gây gián đoạn hoặc lộ bí mật không? | Restart chỉ khi cần, không in token ra log |
+| Property | Question | Example |
+|---|---|---|
+| **Success** | Did tasks finish without failing? | `failed=0` in recap |
+| **Correctness** | Do files and services meet requirements? | File content matches template and service works |
+| **Idempotency** | Does re-running with unchanged inputs/state avoid redundant changes? | Second pass shows `changed=0` |
+| **Convergence** | After drift is detected, does the task bring the system back to target? | Manually edited file is restored |
+| **Operational safety** | Do changes avoid disruptions or secret leaks? | Restart only when needed; never print tokens in logs |
 
-Một playbook có `failed=0` nhưng `changed=5` ở mọi lần chạy cần được điều tra. Ngược lại, playbook luôn báo `changed=0` vì cố tình đặt `changed_when: false` cũng chưa chứng minh trạng thái đích là đúng.
+A playbook showing `failed=0` yet `changed=5` on every run requires investigation. Conversely, a playbook always reporting `changed=0` because someone forced `changed_when: false` does not prove target state is correct.
 
-## 2. Quy trình thử nghiệm chuẩn: chạy hai lượt trên cùng trạng thái
+## 2. Standard Test Procedure: Two Passes on the Same State
 
-Để kiểm chứng tính lặp lại không đổi, cần giữ **cùng playbook, cùng inventory, cùng host, cùng biến, cùng phiên bản role/collection và cùng dữ liệu ngoài** trong hai lượt liên tiếp.
+To verify idempotency, keep **the same playbook, inventory, hosts, variables, role/collection versions, and external data** across two consecutive runs.
 
 ```mermaid
 flowchart TD
-    A["Chuẩn bị host thử nghiệm và đầu vào cố định"] --> B["Chạy playbook lượt 1"]
-    B --> C{"Lượt 1 thành công?"}
-    C -- "Không" --> X["Sửa lỗi và chạy lại quy trình"]
-    C -- "Có" --> D["Kiểm tra trạng thái mong muốn"]
-    D --> E["Chạy lại cùng playbook lượt 2"]
-    E --> F{"failed=0 và changed=0?"}
-    F -- "Có" --> G["Đạt tín hiệu idempotence"]
-    F -- "Không" --> H["Tìm task thay đổi hoặc thất bại"]
-    H --> I["Sửa nguyên nhân và thử lại"]
+    A["Prepare test host and fixed inputs"] --> B["Run playbook pass 1"]
+    B --> C{"Pass 1 succeeded?"}
+    C -- "No" --> X["Fix errors and restart procedure"]
+    C -- "Yes" --> D["Verify desired state"]
+    D --> E["Re-run same playbook pass 2"]
+    E --> F{"failed=0 and changed=0?"}
+    F -- "Yes" --> G["Idempotency signal achieved"]
+    F -- "No" --> H["Find task changing or failing"]
+    H --> I["Fix root cause and re-test"]
     I --> B
 ```
 
-Quy trình cụ thể:
+Step-by-step workflow:
 
-1. **Kiểm tra host đích:** xác nhận inventory và phạm vi bằng `--list-hosts`; chỉ dùng host có quyền thử nghiệm.
-2. **Kiểm tra cú pháp:** chạy `--syntax-check`, kiểm tra biến và dependency đã được cung cấp.
-3. **Chạy thật lượt một:** đưa hệ thống về trạng thái mong muốn và xác nhận tác vụ không thất bại.
-4. **Xác minh trạng thái:** đọc file, trạng thái service hoặc health endpoint; không chỉ nhìn chỉ số `changed`.
-5. **Chạy thật lượt hai:** dùng **đúng bộ đầu vào của lượt một**, không cố ý thay đổi host giữa hai lần.
-6. **Đọc recap và tác vụ chi tiết:** kỳ vọng `failed=0` và `changed=0` ở lượt hai trong bài thử ổn định.
-7. **Điều tra nếu còn thay đổi:** tìm chính xác task báo `changed`, kiểm tra dữ liệu biến động và cách module quyết định trạng thái.
+1. **Check target hosts:** confirm inventory and scope with `--list-hosts`; use only authorized test hosts.
+2. **Check syntax:** run `--syntax-check` and confirm variables and dependencies are supplied.
+3. **Run pass 1 for real:** bring the system to desired state and verify no tasks failed.
+4. **Verify state:** inspect files, service state, or health endpoints; do not rely solely on `changed` counts.
+5. **Run pass 2 for real:** use the **exact same inputs as pass 1**, without manually modifying hosts in between.
+6. **Read recap and task details:** expect `failed=0` and `changed=0` on pass 2 for a stable test.
+7. **Investigate remaining changes:** locate the exact task reporting `changed`, inspect dynamic data, and check how the module evaluates state.
 
-**Điều kiện quan trọng:** `--check` chỉ là chế độ dự đoán thay đổi, không thay thế được **lượt chạy thật thứ hai**. Các task không hỗ trợ check mode hoặc những tác động từ handler/ứng dụng có thể khiến dự đoán khác thực tế.
+**Important rule:** `--check` is only a change-prediction mode and cannot replace the **second actual run**. Tasks lacking check-mode support or handler/application effects can make predictions differ from reality.
 
-## 3. Bài lab độc lập: tạo cấu hình cục bộ rồi chạy lại
+## 3. Standalone Lab: Creating Local Config and Re-Running
 
-Ví dụ sau chạy trên **localhost** và chỉ tạo file trong thư mục `sandbox` bên cạnh playbook. Không cài package, không sửa `/etc`, không chạm vào cloud API và không restart service.
+The following example runs on **localhost** and writes only inside a `sandbox` directory next to the playbook. It installs no packages, touches neither `/etc` nor cloud APIs, and restarts no services.
 
-Tạo cấu trúc:
+Create the layout:
 
 ```text
 idempotence-lab/
@@ -83,7 +83,7 @@ idempotence-lab/
 
 ```yaml
 ---
-- name: Thử nghiệm chạy lại không đổi trên localhost
+- name: Test idempotent re-runs on localhost
   hosts: localhost
   gather_facts: false
   connection: local
@@ -94,27 +94,27 @@ idempotence-lab/
     demo_log_level: info
 
   tasks:
-    - name: Bảo đảm thư mục thử nghiệm tồn tại
+    - name: Ensure sandbox directory exists
       ansible.builtin.file:
         path: "{{ demo_dir }}"
         state: directory
         mode: "0755"
 
-    - name: Render file cấu hình từ template
+    - name: Render configuration file from template
       ansible.builtin.template:
         src: templates/demo.conf.j2
         dest: "{{ demo_dir }}/demo.conf"
         mode: "0644"
 
-    - name: Đặt thông tin triển khai cố định
+    - name: Write static release metadata
       ansible.builtin.copy:
         dest: "{{ demo_dir }}/release.txt"
         content: "release=1.0.0\n"
         mode: "0644"
 
-    - name: Hiển thị đường dẫn được quản lý
+    - name: Display managed path
       ansible.builtin.debug:
-        msg: "Thư mục cấu hình: {{ demo_dir }}"
+        msg: "Config directory: {{ demo_dir }}"
 ```
 
 **`templates/demo.conf.j2`**
@@ -124,7 +124,7 @@ port = {{ demo_port }}
 log_level = {{ demo_log_level }}
 ```
 
-Từ thư mục `idempotence-lab/`, chạy:
+From `idempotence-lab/`, run:
 
 ```bash
 ansible-playbook -i localhost, -c local site.yml --syntax-check
@@ -132,86 +132,86 @@ ansible-playbook -i localhost, -c local site.yml --diff
 ansible-playbook -i localhost, -c local site.yml --diff
 ```
 
-`connection: local` được định nghĩa ngay trong play; tùy chọn `-c local` trong lệnh nhấn mạnh rằng không có máy từ xa. Dấu phẩy ở `localhost,` khiến Ansible hiểu đây là danh sách inventory host nội tuyến, không phải tên file inventory.
+`connection: local` is defined directly in the play; `-c local` on the CLI reinforces that no remote host is targeted. The trailing comma in `localhost,` tells Ansible to parse it as an inline host list rather than an inventory filename.
 
-### 3.1. Kỳ vọng sau lượt đầu
+### 3.1. Expectations After Pass 1
 
-Nếu `sandbox` chưa tồn tại:
+If `sandbox` does not exist yet:
 
-- Task `file` tạo thư mục nên báo `changed`.
-- Task `template` tạo `demo.conf` nên báo `changed`.
-- Task `copy` tạo `release.txt` nên báo `changed`.
-- Task `debug` chỉ hiển thị thông tin và thường báo `ok`.
+- The `file` task creates the directory and reports `changed`.
+- The `template` task creates `demo.conf` and reports `changed`.
+- The `copy` task creates `release.txt` and reports `changed`.
+- The `debug` task only displays a message and normally reports `ok`.
 
-Đoạn recap **minh họa**:
+**Illustrative** recap:
 
 ```text
 PLAY RECAP ****************************************************************
 localhost : ok=4 changed=3 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
 ```
 
-Nếu thư mục hoặc file đã tồn tại với đúng nội dung từ trước, lượt đầu có thể có số `changed` nhỏ hơn. **Không có yêu cầu lượt đầu bắt buộc phải thay đổi**; điều cần kiểm chứng là trạng thái đã đúng trước khi đánh giá lượt tiếp theo.
+If the directory or files already existed with matching content, pass 1 may show a lower `changed` count. **There is no requirement that pass 1 must report changes**; what matters is confirming the state is right before evaluating pass 2.
 
-### 3.2. Kỳ vọng sau lượt hai
+### 3.2. Expectations After Pass 2
 
-Trong điều kiện không ai sửa `sandbox` và các biến không đổi:
+Assuming no one edited `sandbox` and variables remain unchanged:
 
 ```text
 PLAY RECAP ****************************************************************
 localhost : ok=4 changed=0 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
 ```
 
-Không có handler hay task nào cần thay đổi vì:
+No handler or task needs to make changes because:
 
-- Thư mục đã tồn tại với mode đúng.
-- File template có cùng nội dung và quyền.
-- File release có cùng chuỗi và quyền.
-- Task debug không thay đổi hệ thống.
+- The directory already exists with the right mode.
+- The templated file has matching content and permissions.
+- The release file has matching text and permissions.
+- The debug task does not modify the system.
 
-Giá trị `ok=4` và `changed=0` chỉ là kết quả dự kiến cho ví dụ này khi các điều kiện thỏa mãn; output thực tế có thể khác nếu host hoặc tham số khác đi.
+`ok=4` and `changed=0` are expected outcomes for this example when conditions hold; actual output may vary if hosts or parameters differ.
 
-### 3.3. Kiểm tra việc phục hồi sau drift
+### 3.3. Testing Drift Recovery
 
-Sau hai lượt chạy thành công, bạn có thể **cố ý sửa file của bài lab** rồi chạy lại:
+After two successful passes, you can **intentionally edit the lab file** and re-run:
 
 ```bash
-# Thực hiện từ thư mục lab trên Linux/WSL
+# Run from the lab directory on Linux/WSL
 printf 'port = 9999\nlog_level = debug\n' > sandbox/demo.conf
 ansible-playbook -i localhost, -c local site.yml --diff
 ansible-playbook -i localhost, -c local site.yml --diff
 ```
 
-Lượt ngay sau khi sửa tay sẽ báo `changed` ở task `template` vì Ansible khôi phục file theo nội dung khai báo. Lượt tiếp theo sẽ trở về `changed=0`. Điều này kiểm chứng cả **khả năng hội tụ** khi có drift và **tính lặp lại không đổi** khi đã hội tụ.
+The run immediately following the manual edit reports `changed` on the `template` task because Ansible restores the file to its declared content. The subsequent run returns to `changed=0`. This verifies both **convergence** under drift and **idempotency** once converged.
 
-Lệnh sửa tay chỉ dành cho `sandbox/demo.conf` trong bài lab; không thực hiện tương tự trên file production chỉ để thử drift.
+Manual editing applies strictly to `sandbox/demo.conf` in this lab; never perform similar edits on production files just to test drift.
 
-## 4. Đọc `PLAY RECAP` đúng cách
+## 4. Reading `PLAY RECAP` Correctly
 
-Ở cuối lượt chạy, Ansible hiển thị recap theo từng host. Những trường thường gặp:
+At the end of a run, Ansible prints a per-host recap. Common fields:
 
-| Trường | Ý nghĩa | Cách diễn giải trong thử nghiệm |
-| --- | --- | --- |
-| `ok` | Số task thành công hoặc được tính là hoàn thành | Bao gồm những task báo changed |
-| `changed` | Số task báo đã thay đổi | Kỳ vọng bằng 0 ở lượt hai ổn định |
-| `unreachable` | Không kết nối được host | Phải xử lý trước khi đánh giá idempotence |
-| `failed` | Task thất bại không được xử lý thành công | Kỳ vọng bằng 0 |
-| `skipped` | Task bị bỏ qua do điều kiện/check mode | Không đồng nghĩa tác vụ đã được kiểm tra đầy đủ |
-| `rescued` | Task lỗi nhưng được xử lý trong `rescue` | Cần xem vì sao có lỗi |
-| `ignored` | Lỗi bị bỏ qua theo chính sách | Không nên xem đó là bằng chứng playbook ổn |
+| Field | Meaning | How to interpret in testing |
+|---|---|---|
+| `ok` | Tasks that succeeded or completed without failure | Includes tasks that reported `changed` |
+| `changed` | Tasks that reported making a change | Expected to be 0 on a stable second pass |
+| `unreachable` | Host could not be reached | Must be resolved before evaluating idempotency |
+| `failed` | Unhandled task failures | Expected to be 0 |
+| `skipped` | Tasks skipped due to conditionals/check mode | Does not mean the task was fully verified |
+| `rescued` | Tasks that failed but were handled by `rescue` | Investigate why the failure occurred |
+| `ignored` | Failures ignored by policy | Should not be treated as proof the playbook is healthy |
 
-Hai điểm quan trọng:
+Two key points:
 
-1. **`changed=0` theo từng host** có ý nghĩa hơn tổng số thay đổi của cả batch. Nếu một host vẫn báo `changed=1`, vẫn phải điều tra dù phần lớn host đã ổn.
-2. **Không chỉ nhìn recap.** Một task `command` có `changed_when: false` vẫn có thể viết lại file hoặc gọi API ngoài; recap không thể tự chứng minh tác động bên ngoài không xảy ra.
+1. **Per-host `changed=0`** matters more than aggregate batch totals. If even one host reports `changed=1`, investigate even when most hosts look stable.
+2. **Do not look only at the recap.** A `command` task with `changed_when: false` can still rewrite files or call external APIs; the recap alone cannot prove external side effects did not occur.
 
-Nếu có nhiều play, cần đọc phạm vi host và từng play/task liên quan. Callback hiển thị và cấu hình pipeline có thể thay đổi cách trình bày output; đừng thiết kế kiểm thử chỉ dựa vào việc tìm một chuỗi trong log mà không kiểm soát phiên bản và định dạng.
+With multiple plays, inspect host scope and every relevant play/task. Display callbacks and pipeline settings can alter output formatting; avoid building tests that grep for raw log strings without controlling versions and output format.
 
-## 5. Vì sao các module khai báo trạng thái thường lặp lại tốt?
+## 5. Why State-Declarative Modules Repeat Well
 
-Nhiều module Ansible biểu diễn một **trạng thái mong muốn** thay vì một câu lệnh không có điều kiện:
+Many Ansible modules declare a **desired state** rather than issuing unconditional commands:
 
 ```yaml
-- name: Bảo đảm thư mục cấu hình tồn tại
+- name: Ensure configuration directory exists
   ansible.builtin.file:
     path: /etc/demo-app
     state: directory
@@ -219,50 +219,50 @@ Nhiều module Ansible biểu diễn một **trạng thái mong muốn** thay v�
     group: root
     mode: "0755"
 
-- name: Bảo đảm package được cài đặt
+- name: Ensure package is installed
   ansible.builtin.package:
     name: nginx
     state: present
 
-- name: Bảo đảm dịch vụ đang chạy
+- name: Ensure service is running
   ansible.builtin.service:
     name: nginx
     enabled: true
     state: started
 ```
 
-Giả sử máy Linux có package manager, service name hợp lệ, tài khoản có quyền và cấu hình cho phép, thì:
+Assuming a Linux host with a working package manager, valid service name, sufficient privileges, and compatible configuration:
 
-- `file` chỉ cần thay đổi khi thư mục hoặc thuộc tính của nó khác mục tiêu.
-- `package: state=present` chỉ cần cài nếu package chưa tồn tại; nó không tự yêu cầu nâng cấp package khi đã có.
-- `service: state=started` yêu cầu khởi động nếu đang dừng, không restart mỗi lần đã chạy.
+- `file` changes only when the directory or its attributes differ from the target.
+- `package: state=present` installs only if absent; it does not trigger upgrades once installed.
+- `service: state=started` starts the service only if stopped, avoiding restarts when already running.
 
-Đoạn này là ví dụ mô tả module, **không phải playbook tự chứa để chạy trên localhost**: nó thay đổi `/etc`, cài package và quản lý dịch vụ thật. Chỉ chạy trên máy lab phù hợp, có quyền và đã xác nhận tên service.
+This snippet illustrates module behavior and is **not a self-contained localhost playbook**: it touches `/etc`, installs packages, and manages a real service. Run it only on an authorized lab machine with proper permissions and verified service names.
 
-### `present` khác `latest`
+### `present` vs. `latest`
 
-`state: latest` có thể gây thay đổi ở lượt sau nếu repository công bố phiên bản mới hoặc metadata package thay đổi. Đây có thể là **ý định cập nhật hợp lệ**, nhưng không còn là thí nghiệm hai lượt với cùng trạng thái mong muốn nếu nguồn dependency biến động.
+`state: latest` can report changes on later runs if a repository publishes a newer package or metadata updates. While that may be a **valid update intent**, it ceases to be a constant-state two-pass experiment when dependency sources shift.
 
-Với môi trường yêu cầu tái lập chính xác, hãy xác định chính sách phiên bản package, role và collection, cùng nguồn artifact được chốt; kiểm thử idempotence trên **cùng đầu vào phiên bản**.
+Where exact reproducibility is required, define version policies for packages, roles, and collections along with pinned artifact sources, and test idempotency under **consistent versioned inputs**.
 
-## 6. Handler: restart khi cần, không restart ở mọi lượt
+## 6. Handlers: Restart Only When Needed, Not on Every Run
 
-Một nguyên nhân khiến playbook “luôn thay đổi” là đặt `state: restarted` trực tiếp trong task chạy mỗi lần:
+A frequent cause of "always changing" playbooks is placing `state: restarted` directly inside an unconditional task:
 
 ```yaml
-- name: Restart ứng dụng ở mọi lần chạy
+- name: Restart application on every run
   ansible.builtin.service:
     name: demo-app
     state: restarted
 ```
 
-Module sẽ yêu cầu restart khi task được thực thi, ngay cả khi không có file nào đổi. Cách phù hợp với cấu hình ứng dụng là **để task template thông báo handler khi nội dung thay đổi**.
+The module requests a restart whenever the task executes, even if no files changed. The proper pattern for application configuration is to **let the template task notify a handler when content changes**.
 
 **`roles/demo_app/tasks/main.yml`**
 
 ```yaml
 ---
-- name: Render cấu hình ứng dụng
+- name: Render application configuration
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
@@ -271,7 +271,7 @@ Module sẽ yêu cầu restart khi task được thực thi, ngay cả khi khôn
     mode: "0644"
   notify: Restart demo app
 
-- name: Bảo đảm dịch vụ chạy
+- name: Ensure service is running
   ansible.builtin.service:
     name: demo-app
     enabled: true
@@ -288,34 +288,34 @@ Module sẽ yêu cầu restart khi task được thực thi, ngay cả khi khôn
     state: restarted
 ```
 
-Thử nghiệm với host lab có ứng dụng tương ứng:
+Testing on a lab host with the matching application:
 
-| Tình huống | Task template | Handler |
-| --- | --- | --- |
-| Lượt đầu, file chưa có | `changed` | Được notify và chạy ở điểm xử lý |
-| Lượt hai, file không đổi | `ok` | Không được notify |
-| File bị sửa tay khác template | `changed` | Được notify để ứng dụng nhận cấu hình mới |
-| Biến template đổi có chủ đích | `changed` | Được notify vì đầu vào thực sự khác |
+| Scenario | Template task | Handler |
+|---|---|---|
+| Pass 1, file absent | `changed` | Notified and runs at flush point |
+| Pass 2, file unchanged | `ok` | Not notified |
+| File manually modified away from template | `changed` | Notified so app picks up restored config |
+| Template variable intentionally updated | `changed` | Notified because input genuinely changed |
 
-**Handler không chạy ngay khi `notify` xuất hiện**; Ansible xử lý tại các mốc flush. Một handler có thể nhận nhiều notification nhưng thường chỉ chạy một lần cho mỗi host trong cùng đợt flush. Nếu health check cần chạy sau restart, đặt nó ở `post_tasks` hoặc dùng `ansible.builtin.meta: flush_handlers` tại mốc được kiểm soát.
+**Handlers do not run immediately where `notify` appears**; Ansible runs them at flush points. A handler can receive multiple notifications yet typically runs once per host per flush cycle. If a health check must run after restart, place it in `post_tasks` or use `ansible.builtin.meta: flush_handlers` at a controlled point.
 
-Lưu ý: đổi file nhưng ứng dụng tự đọc lại nội dung có thể **không cần restart**. Chỉ thêm notify cho file thật sự yêu cầu reload/restart theo tài liệu ứng dụng.
+Note: updating a file that the application reloads automatically may **not require a restart**. Add `notify` only for files that genuinely require a reload or restart per application documentation.
 
-## 7. Các lệnh `command` và `shell` gây thay đổi giả
+## 7. `command` and `shell` Tasks Causing False Changes
 
-`ansible.builtin.command` và `ansible.builtin.shell` thực thi hành động, nên Ansible không luôn biết câu lệnh có thực sự sửa hệ thống hay không. Theo mặc định, một lệnh thành công thường bị đánh dấu `changed`.
+`ansible.builtin.command` and `ansible.builtin.shell` execute arbitrary actions, so Ansible cannot always tell whether a command modified the system. By default, a successful command is marked `changed`.
 
-Ví dụ dễ gây hiểu nhầm:
+Misleading example:
 
 ```yaml
-- name: In thông tin kernel
+- name: Print kernel release
   ansible.builtin.command: uname -r
 ```
 
-Lệnh chỉ đọc nhưng task có thể báo `changed` ở mọi lần. Nên dùng module facts phù hợp khi có thể; nếu cần lệnh chỉ đọc, mô tả kết quả đúng:
+This command is read-only yet reports `changed` on every run. Prefer fact modules where available; if a read-only command is required, report its outcome accurately:
 
 ```yaml
-- name: Chỉ đọc phiên bản kernel
+- name: Read kernel version only
   ansible.builtin.command:
     argv:
       - uname
@@ -324,14 +324,14 @@ Lệnh chỉ đọc nhưng task có thể báo `changed` ở mọi lần. Nên d
   changed_when: false
 ```
 
-**`changed_when: false` chỉ sửa cách báo cáo.** Nó không tự biến một lệnh ghi file thành hành động idempotent. Nếu câu lệnh tạo tài nguyên, phải kiểm tra điều kiện thực tế hoặc thay bằng module khai báo.
+**`changed_when: false` changes only how status is reported.** It does not make a file-writing command idempotent. If the command creates resources, guard it with real state checks or replace it with a declarative module.
 
-### Dùng `creates` để tránh tạo lại file
+### Using `creates` to Avoid Re-Running Creation
 
-Ví dụ trên Linux lab:
+Example on a Linux lab:
 
 ```yaml
-- name: Tạo marker một lần
+- name: Create one-time marker
   ansible.builtin.command:
     argv:
       - /usr/bin/touch
@@ -339,23 +339,23 @@ Ví dụ trên Linux lab:
     creates: "{{ demo_dir }}/setup.complete"
 ```
 
-Nếu file `setup.complete` đã tồn tại, Ansible không chạy lại lệnh. Với yêu cầu phức tạp, chỉ kiểm tra marker có thể chưa đủ; marker tồn tại không chứng minh mọi bước setup đã đúng. Nếu có module chuyên dụng quản lý tài nguyên, ưu tiên module đó.
+If `setup.complete` already exists, Ansible skips running the command. For complex setups, checking a marker alone may not suffice: the marker's existence does not prove every setup step succeeded. Prefer dedicated state-managing modules whenever available.
 
-`removes` có thể dùng cho lệnh chỉ nên chạy khi một đường dẫn còn tồn tại; lựa chọn phụ thuộc hành động cần thực hiện.
+`removes` can guard commands that should run only while a path still exists; pick the option matching the desired action.
 
-### Không lặp một lệnh append không có điều kiện
+### Never Repeat an Unconditional Append
 
-Đoạn sau làm file dài thêm mỗi lần:
+The snippet below grows the file on every run:
 
 ```yaml
-- name: Sai - nối dòng cấu hình mỗi lần
+- name: Incorrect - append config line on every run
   ansible.builtin.shell: "echo 'max_clients=50' >> /etc/demo-app.conf"
 ```
 
-Thay bằng module có hiểu biết về trạng thái file:
+Replace it with a file-state-aware module:
 
 ```yaml
-- name: Bảo đảm có đúng dòng cấu hình
+- name: Ensure exact configuration line is present
   ansible.builtin.lineinfile:
     path: /etc/demo-app.conf
     regexp: '^max_clients='
@@ -364,22 +364,22 @@ Thay bằng module có hiểu biết về trạng thái file:
     mode: "0644"
 ```
 
-Nếu cấu hình là một file do Ansible quản lý hoàn toàn, `template` thường rõ ràng hơn việc sửa từng dòng. Với file có cấu trúc phức tạp (JSON, XML), chọn module hoặc template phù hợp để tránh tạo nội dung không hợp lệ.
+If Ansible manages the entire configuration file, `template` is usually clearer than line-by-line edits. For structured formats (JSON, XML), use appropriate modules or templates to avoid corrupting syntax.
 
-## 8. Biến động trong template khiến file đổi ở mọi lần
+## 8. Volatile Template Data Causing Changes on Every Run
 
-Jinja2 là công cụ hữu ích để tạo nội dung từ inventory, role defaults và biến theo môi trường. Tuy nhiên, nếu đưa **thời điểm hiện tại hoặc giá trị ngẫu nhiên** vào file được quản lý, mỗi lần render có thể tạo byte khác nhau.
+Jinja2 is great for generating configs from inventories, role defaults, and environment vars. However, inserting **current timestamps or random values** into a managed file can produce different bytes on every render.
 
-Ví dụ không ổn định:
+Unstable example:
 
 ```jinja2
 service_name = demo-api
 generated_at = {{ now().isoformat() }}
 ```
 
-Lượt hai vẫn có thể báo `changed` vì `generated_at` khác lượt đầu, dù yêu cầu cấu hình ứng dụng không đổi.
+Pass 2 will still report `changed` because `generated_at` differs from pass 1, even though application requirements did not change.
 
-Nếu cần trường phiên bản để truy vết, truyền **giá trị ổn định** từ pipeline:
+If you need a traceable version field, pass a **stable value** from the pipeline:
 
 ```yaml
 # group_vars/api.yml
@@ -391,32 +391,32 @@ service_name = demo-api
 release_version = {{ demo_release_version }}
 ```
 
-Khi `demo_release_version` không đổi, file cũng không cần thay đổi. Khi phiên bản tăng thật, thay đổi được báo là hợp lệ.
+When `demo_release_version` stays constant, the file requires no changes. When the version genuinely bumps, the change is legitimately reported.
 
-Những nguồn dữ liệu dễ làm template biến động khác gồm:
+Other sources of template volatility include:
 
-- `ansible_date_time` hoặc thời gian thực được chèn vào nội dung.
-- `lookup('pipe', 'date ...')`, giá trị ngẫu nhiên hoặc UUID tạo mới ở mỗi lượt.
-- Danh sách đọc từ API không có thứ tự ổn định rồi render theo thứ tự trả về.
-- Đầu ra một lệnh đọc file chứa metadata tạm thời.
-- Biến secret tự xoay vòng, kết quả service discovery hoặc giá trị mặc định không được chốt.
+- `ansible_date_time` or live timestamps embedded in content.
+- `lookup('pipe', 'date ...')`, random values, or freshly generated UUIDs on every pass.
+- Unordered lists fetched from APIs and rendered in raw return order.
+- Command output reading files with transient metadata.
+- Auto-rotating secret variables, dynamic service discovery outputs, or unpinned defaults.
 
-**Giải pháp:** tách **metadata quan sát** khỏi **nội dung cấu hình mong muốn**; nếu trình tự danh sách không quan trọng về ngữ nghĩa, hãy cân nhắc `sort` trước khi render. Với dữ liệu thật sự thay đổi mỗi lượt (ví dụ token rotation theo chính sách), phải chấp nhận rằng lượt hai không còn cùng bộ đầu vào của phép thử.
+**Solution:** separate **observability metadata** from **desired configuration content**; where list order carries no semantic meaning, consider `sort` before rendering. For data that genuinely changes every run (such as policy-driven token rotation), recognize that pass 2 no longer shares identical inputs.
 
-## 9. Phân biệt `--check --diff` với chạy lại thật
+## 9. Distinguishing `--check --diff` from Real Re-Runs
 
-Các lệnh có tác dụng khác nhau:
+Different options serve different goals:
 
-| Lệnh | Mục tiêu | Giới hạn |
-| --- | --- | --- |
-| `--syntax-check` | Phát hiện lỗi cấu trúc và phân tích playbook | Không chứng minh ứng dụng chạy đúng |
-| `--list-hosts` | Xác nhận phạm vi host | Không kiểm tra cấu hình hiện tại |
-| `--check` | Dự đoán task nào sẽ thay đổi trong check mode | Module không hỗ trợ có thể bỏ qua hoặc dự đoán khác |
-| `--diff` | Hiển thị khác biệt ở task hỗ trợ | Có thể lộ bí mật |
-| **Chạy thật lần 1** | Đưa host về trạng thái mong muốn | Có thể thay đổi hệ thống |
-| **Chạy thật lần 2** | Kiểm tra không cần thay đổi thêm | Chỉ có ý nghĩa khi đầu vào/trạng thái được giữ ổn định |
+| Option | Goal | Limitation |
+|---|---|---|
+| `--syntax-check` | Catch structural and playbook parsing errors | Does not prove application behavior |
+| `--list-hosts` | Confirm host target scope | Does not inspect current config |
+| `--check` | Predict which tasks would change in check mode | Unsupported modules may skip or predict inaccurately |
+| `--diff` | Show content diffs on supported tasks | Can expose secrets |
+| **Real run 1** | Converge hosts to desired state | Modifies the system |
+| **Real run 2** | Verify no further changes are needed | Meaningful only when inputs/state remain constant |
 
-Ví dụ với inventory staging đã được cấu hình:
+Example against a configured staging inventory:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml site.yml --list-hosts
@@ -426,19 +426,19 @@ ansible-playbook -i inventories/staging/hosts.yml site.yml --limit staging-01
 ansible-playbook -i inventories/staging/hosts.yml site.yml --limit staging-01
 ```
 
-Hai lệnh cuối là **thực thi thật**, dùng để kiểm chứng idempotence trên host staging được cấp quyền. Một số tác vụ có `check_mode: false` có thể chạy thật ngay cả khi playbook gọi `--check`; phải kiểm tra nội dung playbook trước khi xem chế độ kiểm tra là “không thay đổi”.
+The last two commands are **real executions**, verifying idempotency on an authorized staging host. Tasks specifying `check_mode: false` can still run for real even under `--check`; inspect playbook contents before assuming a check-mode run is completely read-only.
 
-**Lưu ý bảo mật:** `--diff` đối với file chứa token hoặc password có thể in ra thông tin nhạy cảm. Dùng Ansible Vault/secret manager, `no_log: true` ở tác vụ cần thiết, và bảo vệ output CI. Vault bảo vệ bí mật lúc lưu trữ, không tự ngăn mọi cách làm lộ secret khi task thực thi.
+**Security note:** `--diff` on files containing tokens or passwords can print sensitive data. Use Ansible Vault/secret managers, `no_log: true` where appropriate, and secure CI output. Vault protects secrets at rest, not automatically across every task output during execution.
 
-## 10. Tự xác minh trạng thái mà không sửa tài nguyên
+## 10. Verifying State Without Modifying Resources
 
-Đánh giá `changed=0` là một tín hiệu. Để kiểm tra file thật đúng nội dung, có thể dùng những task **chỉ đọc** như `stat`, `slurp` và `assert`.
+Checking `changed=0` is one signal. To verify actual file contents, use **read-only** tasks like `stat`, `slurp`, and `assert`.
 
-Ví dụ `verify.yml` sử dụng lại cấu hình từ bài lab mục 3:
+Example `verify.yml` reusing configuration from the Section 3 lab:
 
 ```yaml
 ---
-- name: Kiểm chứng file lab sau khi playbook đã hội tụ
+- name: Verify lab file after playbook convergence
   hosts: localhost
   connection: local
   gather_facts: false
@@ -449,65 +449,65 @@ Ví dụ `verify.yml` sử dụng lại cấu hình từ bài lab mục 3:
     demo_log_level: info
 
   tasks:
-    - name: Thu thập thông tin file cấu hình
+    - name: Gather config file metadata
       ansible.builtin.stat:
         path: "{{ demo_dir }}/demo.conf"
         checksum_algorithm: sha1
       register: demo_conf_stat
 
-    - name: Kiểm tra file tồn tại với mode đúng
+    - name: Verify file exists with right mode
       ansible.builtin.assert:
         that:
           - demo_conf_stat.stat.exists
           - demo_conf_stat.stat.isreg
           - demo_conf_stat.stat.mode == '0644'
 
-    - name: Đọc nội dung file
+    - name: Read file content
       ansible.builtin.slurp:
         src: "{{ demo_dir }}/demo.conf"
       register: demo_conf_raw
 
-    - name: So sánh với template dự kiến
+    - name: Compare against expected template
       ansible.builtin.assert:
         that:
           - (demo_conf_raw.content | b64decode) == lookup('ansible.builtin.template', 'templates/demo.conf.j2')
-        fail_msg: "Nội dung file khác template với cùng bộ biến"
+        fail_msg: "File content differs from template with identical variables"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i localhost, -c local verify.yml
 ```
 
-Đây là kiểm tra **trạng thái file** và thường không thay đổi host. Nó chứng minh file đọc được khớp nội dung template theo bộ biến cung cấp trong bài lab. Nó **không tự đo được** hành vi một task khác chạy `command`, một dịch vụ ngoài hệ thống hay thay đổi cloud API.
+This checks **file state** and normally makes no host changes. It proves the file on disk matches the template rendered with the lab variables. It **does not automatically measure** side effects of `command` tasks, external services, or cloud API mutations.
 
-Ở môi trường có file nhạy cảm, không in trực tiếp `slurp.content`, kết quả `b64decode` hoặc secret trong log. Với file text lớn hoặc binary, có thể so sánh checksum được tính nhất quán thay vì đọc toàn bộ vào output.
+For sensitive files, never print `slurp.content`, `b64decode` results, or secrets into logs. For large text or binary files, compare consistently computed checksums instead of reading full contents into output.
 
-## 11. Kiểm chứng tính lặp lại trong roles, collections và nhiều host
+## 11. Verifying Idempotency Across Roles, Collections, and Multiple Hosts
 
-Ở dự án thật, playbook có thể gọi nhiều role từ collection, nạp biến qua inventory và vận hành hàng chục host. Một số quy tắc giúp phép thử có ý nghĩa:
+In production repositories, playbooks invoke collection roles, load inventory variables, and target dozens of hosts. Follow these rules for meaningful tests:
 
-### 11.1. Cố định bộ đầu vào
+### 11.1. Freeze the Input Set
 
-Trong hai lượt, giữ nguyên:
+Across both passes, keep constant:
 
-- Commit playbook, role và template.
-- Phiên bản collection từ `requirements.yml`.
-- Inventory và nhóm host được chọn.
-- Biến Jinja2, `group_vars`, `host_vars`, extra vars và Vault secrets.
-- Phiên bản package/image hoặc chính sách repository đang được dùng nếu chúng ảnh hưởng kết quả.
-- Điều kiện bên ngoài đủ ổn định, ví dụ API trả về danh sách có thứ tự hoặc dữ liệu đã chuẩn hóa.
+- Playbook, role, and template commits.
+- Collection versions from `requirements.yml`.
+- Inventory and selected host groups.
+- Jinja2 variables, `group_vars`, `host_vars`, extra vars, and Vault secrets.
+- Package/image versions or repository policies if they affect outcomes.
+- External conditions sufficiently stable—for example, APIs returning deterministically ordered or normalized data.
 
-Đừng đánh giá task báo `changed` là lỗi idempotence khi CI tự động cấp token mới giữa hai lượt hoặc host vừa nhận một thay đổi hợp lệ từ người quản trị.
+Do not classify a task reporting `changed` as an idempotency bug if CI issued a fresh token between runs or an administrator applied a legitimate change on the host.
 
-### 11.2. Xem kết quả theo từng host
+### 11.2. Inspect Per-Host Outcomes
 
-Ví dụ play:
+Example play:
 
 ```yaml
 ---
-- name: Áp cấu hình API theo từng đợt
+- name: Apply API configuration in batches
   hosts: api
   become: true
   serial: 1
@@ -516,7 +516,7 @@ Ví dụ play:
     - role: api_base
 
   post_tasks:
-    - name: Kiểm tra endpoint sau cấu hình
+    - name: Verify endpoint after configuration
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ api_listen_port }}/health"
         status_code: 200
@@ -526,132 +526,132 @@ Ví dụ play:
       until: health_result.status == 200
 ```
 
-Trong hệ thống thật, role phải cài và quản lý một ứng dụng có endpoint `/health` tương ứng. `serial: 1` giới hạn batch; host có thay đổi cần được kiểm chứng trước khi mở rộng. **Bài kiểm chứng idempotence phải được thực hiện với cùng tập host ở hai lượt**, không so sánh lượt một trên staging-01 với lượt hai trên staging-02.
+In a real system, the role must install and manage an application exposing `/health`. `serial: 1` restricts batch size; any host with changes should be verified before continuing. **Idempotency verification must target the exact same host set across both passes**—never compare pass 1 on `staging-01` against pass 2 on `staging-02`.
 
-Tác vụ `uri` là phép kiểm tra readiness. Nếu health trả về 200, nó thường báo `ok`; tuy nhiên sức khỏe ứng dụng và khả năng lặp lại không đổi là hai tiêu chí riêng.
+The `uri` task checks readiness. When health returns 200, it typically reports `ok`; however, application health and idempotency are separate criteria.
 
-### 11.3. Vai trò của Molecule và CI
+### 11.3. Role of Molecule and CI
 
-Một pipeline chất lượng có thể có các nhóm kiểm tra:
+A quality pipeline can include these test stages:
 
-1. Lint cú pháp YAML và quy tắc Ansible.
-2. Kiểm thử role trên một máy/VM/container test phù hợp với hệ điều hành mục tiêu.
-3. Chạy converge để đưa máy về trạng thái mong muốn.
-4. Chạy lại converge trên cùng trạng thái và kiểm tra có thay đổi ngoài mong đợi hay không.
-5. Chạy verify để xác nhận file, service và health.
-6. Kiểm tra các nhánh điều kiện theo inventory và phiên bản Ansible/collection được hỗ trợ.
+1. YAML syntax and Ansible rule linting.
+2. Testing roles on a test host/VM/container matching the target OS.
+3. Running converge to reach the desired state.
+4. Re-running converge on the same state and checking for unexpected changes.
+5. Running verify to assert files, services, and health.
+6. Testing conditional branches across supported inventories and Ansible/collection versions.
 
-Các công cụ như **Molecule** có thể hỗ trợ vòng đời converge/verify/idempotence tùy phiên bản và driver. Hãy đối chiếu cú pháp thực tế của toolchain đang dùng; bản chất phép thử vẫn là **chạy lại trên cùng trạng thái đã hội tụ và đánh giá thay đổi**.
+Tools like **Molecule** support converge/verify/idempotence lifecycles depending on version and driver. Check the exact syntax of your toolchain; the core test remains **re-running against an already converged state and evaluating changes**.
 
-Khi tự động hóa, nên sử dụng dữ liệu kết quả có cấu trúc/callback được chuẩn hóa để phát hiện task changed theo host, thay vì chỉ tìm chuỗi `changed=0` trong một file log mà không kiểm tra định dạng. Cấu hình CI phải báo thất bại nếu có task changed ngoài danh sách ngoại lệ đã được giải thích.
+When automating, use structured output/callbacks to detect changed tasks per host instead of grepping raw log files for `changed=0` without format guarantees. Configure CI to fail if any task changes outside a documented exception list.
 
-## 12. Khi nào `changed=0` không phải tiêu chí tuyệt đối?
+## 12. When Is `changed=0` Not an Absolute Criterion?
 
-Với phần lớn cấu hình khai báo ổn định, `changed=0` ở lượt hai là mục tiêu hợp lý. Một số loại công việc có ngữ nghĩa khác:
+For most stable declarative configuration, `changed=0` on pass 2 is the right target. Some workloads have different semantics:
 
-| Loại tác vụ | Vì sao có thể changed mỗi lượt? | Hướng kiểm tra |
-| --- | --- | --- |
-| Rotation token/chứng chỉ theo chính sách | Đầu vào bí mật thay đổi thật | Cố định input trong bài thử hoặc tách kiểm thử rotation |
-| Audit ghi sự kiện bên ngoài | Mỗi lần chạy chủ động thêm bản ghi | Không dùng changed làm đại diện trạng thái host; kiểm tra nghiệp vụ |
-| Deployment tạo build ID mới | Pipeline cấp giá trị mới ở mỗi lượt | Pin version/build ID khi thử idempotence |
-| Task dùng `command` không có điều kiện | Module không biết trạng thái thực | Dùng module trạng thái hoặc `creates`/`removes`/điều kiện |
-| Task gửi lệnh reload vô điều kiện | Ý định task là yêu cầu hành động mỗi lượt | Chuyển reload/restart sang handler |
-| Kiểm tra dùng script nhưng luôn báo changed | Báo cáo changed chưa chính xác | Dùng `changed_when: false` **chỉ nếu thực sự không sửa trạng thái** |
-| Công cụ ngoài tự cập nhật metadata | Trạng thái hệ thống bị thay đổi ngoài Ansible | Kiểm tra drift và xác định nguồn sự thật |
+| Task type | Why it may report `changed` every pass | How to test |
+|---|---|---|
+| Policy-driven token/certificate rotation | Secret input genuinely changes | Pin inputs during idempotency test or test rotation separately |
+| External audit event logging | Each run intentionally writes a new record | Do not use `changed` as host state proxy; verify business behavior |
+| Deployments generating new build IDs | Pipeline supplies a new value each run | Pin version/build ID when testing idempotency |
+| Unconditional `command` tasks | Module lacks state awareness | Use state modules, `creates`/`removes`, or guards |
+| Unconditional reload commands | Task explicitly requests action every pass | Move reloads/restarts into handlers |
+| Read-only script reporting `changed` | Inaccurate change reporting | Set `changed_when: false` **only if truly non-mutating** |
+| External tool rewriting metadata | System state modified outside Ansible | Investigate drift and establish a single source of truth |
 
-Nếu một task thật sự phải làm điều gì đó ở mọi lần (ví dụ kiểm tra kết nối hoặc ghi nhật ký audit), có thể thiết kế/đánh giá task đó riêng, không nên chỉ ép tất cả `changed` về 0 để báo cáo đẹp.
+If a task legitimately acts on every run (e.g., connectivity probing or audit logging), design and evaluate it separately rather than forcing every `changed` to zero just for clean reports.
 
-### Drift được sửa trong lượt chạy không phải lỗi
+### Drift Remediated During a Run Is Not a Bug
 
-Giả sử sau lượt đầu, hệ thống giám sát hoặc một người quản trị sửa file do Ansible quản lý. Lượt sau `template` báo `changed` và sửa lại file đúng. Kết quả đó thể hiện **Ansible đang hội tụ về mục tiêu**. Hãy chạy tiếp một lượt với đầu vào ổn định để xem có còn thay đổi thừa hay không.
+Suppose after pass 1, a monitoring script or administrator alters a file managed by Ansible. On the next run, `template` reports `changed` and restores the file. That shows **Ansible converging back to the target**. Run one more pass with stable inputs to confirm no redundant changes remain.
 
-Từ góc nhìn vận hành, cần giải quyết **nguồn gây drift** nếu tác vụ của nhiều hệ thống liên tục ghi đè cùng một tài nguyên.
+Operationally, resolve the **source of drift** if multiple tools keep overwriting the same resource.
 
-## 13. Tìm nguyên nhân khi lượt hai vẫn báo `changed`
+## 13. Finding Root Causes When Pass 2 Still Reports `changed`
 
-Cách điều tra theo thứ tự:
+Investigate in order:
 
-1. **Xác định task và host:** ghi nhận tên task, tên host và module gây `changed`, không chỉ nhìn tổng recap.
-2. **Kiểm tra dữ liệu đầu vào:** inventory, extra vars, Vault, ngày giờ, package version, service discovery có khác không?
-3. **Kiểm tra task thật sự làm gì:** thay file, sửa mode/owner, chạy lệnh, gọi API hay restart service?
-4. **Xem `--diff` khi an toàn:** so sánh nội dung file hoặc thuộc tính; không xuất diff chứa secret.
-5. **Đọc tài liệu module:** hiểu chế độ check, behavior của `changed` và mức hỗ trợ idempotence.
-6. **Sửa nguyên nhân:** chuyển sang module trạng thái, thêm hợp đồng biến ổn định, sửa template, hoặc đặt handler phù hợp.
-7. **Chạy lại hai lượt:** sau khi sửa và hội tụ, xác nhận kết quả ổn định trở lại.
+1. **Identify task and host:** record the exact task name, host, and module reporting `changed`, not just the recap total.
+2. **Check input data:** did inventory, extra vars, Vault, timestamps, package versions, or service discovery outputs change?
+3. **Inspect what the task actually did:** write a file, adjust mode/owner, run a command, call an API, or restart a service?
+4. **Review `--diff` when safe:** compare file contents or attributes; never print diffs containing secrets.
+5. **Read module documentation:** verify check-mode behavior, `changed` semantics, and idempotency support.
+6. **Fix the root cause:** switch to state modules, stabilize input contracts, fix templates, or place restarts in handlers.
+7. **Re-run two passes:** after fixing and converging, verify stability returns.
 
-Bảng chẩn đoán nhanh:
+Quick diagnostic table:
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
-| --- | --- | --- |
-| Template báo changed mọi lần | Có timestamp/UUID hoặc thứ tự dữ liệu không ổn định | Loại dữ liệu biến động, dùng version ổn định, sắp xếp khi phù hợp |
-| File luôn đổi mode/owner | Tác vụ khác hoặc hệ thống khác sửa thuộc tính | Xác định nguồn sự thật, chỉnh quyền nhất quán |
-| Task `command` luôn changed | Không có phát hiện trạng thái | Dùng module tương ứng, `creates` hoặc `changed_when` đúng thực tế |
-| Task `shell` nối thêm dòng mỗi lần | Không kiểm tra nội dung hiện có | Dùng `lineinfile` hoặc `template` |
-| Service restart mọi lần | Dùng `state: restarted` vô điều kiện | Đưa vào handler, notify khi cấu hình cần áp dụng |
-| Package nâng cấp ở lượt sau | Dùng `latest` và repository xuất bản bản mới | Pin/đánh giá phiên bản, giữ cùng nguồn package |
-| Một vài host changed nhưng đa số ok | Drift riêng host hoặc biến host/group khác | Điều tra theo host và mức ưu tiên biến |
-| Chỉ có `check mode` khác chạy thật | Module dự đoán thay đổi hoặc skip | Kiểm thử thật trên môi trường được phép |
-| Recap 0 changed nhưng file sai | Task không quản lý tài nguyên đó hoặc báo changed sai | Dùng verify/readiness và kiểm tra hợp đồng cấu hình |
-| Tác vụ ổn nhưng API fail sau triển khai | Thiếu health check hoặc dependency chưa sẵn sàng | Kiểm tra service, kết nối và endpoint nghiệp vụ |
+| Symptom | Common cause | Remediation |
+|---|---|---|
+| Template reports `changed` every run | Contains timestamp/UUID or unstable ordering | Remove volatile data, use stable versions, sort where appropriate |
+| File always changes mode/owner | Another task or system tool modifies attributes | Establish single source of truth and align permissions |
+| `command` task always `changed` | Lacks state detection | Use proper module, `creates`, or accurate `changed_when` |
+| `shell` task appends line every run | Does not check existing file content | Use `lineinfile` or `template` |
+| Service restarts every run | Unconditional `state: restarted` | Move to handler, notify only when config changes |
+| Package upgrades on pass 2 | Using `latest` and repo published a newer build | Pin/evaluate versions and keep package sources constant |
+| Few hosts `changed`, most `ok` | Per-host drift or differing host/group vars | Inspect per-host state and variable precedence |
+| Only check mode differs from real run | Module predicts changes or skips | Test for real in an authorized environment |
+| Recap `changed=0` yet file is wrong | Task does not manage that resource or suppresses `changed` | Add verification/readiness checks and validate config contract |
+| Tasks pass yet API fails post-deploy | Missing health checks or unready dependencies | Verify services, connectivity, and business endpoints |
 
-## 14. Những sai lầm khi viết test idempotence
+## 14. Mistakes When Writing Idempotency Tests
 
-### 14.1. Dùng lượt chạy thứ hai trên môi trường khác
+### 14.1. Running Pass 2 on a Different Environment
 
-Nếu lượt đầu là development nhưng lượt sau là production, khác biệt output là bình thường. Phép thử chỉ hợp lệ khi **cùng host và cùng cấu hình mong muốn**.
+If pass 1 ran on development and pass 2 on production, output differences are normal. The test is valid only across **identical hosts and identical desired configurations**.
 
-### 14.2. Dùng `--check` thay cho lượt thứ hai
+### 14.2. Using `--check` Instead of Pass 2
 
-Check mode mô phỏng và có thể bỏ qua tác vụ hoặc không dự đoán chính xác thay đổi của command, cloud API và những tài nguyên chưa tồn tại. Cần **hai lần chạy thực tế trên môi trường kiểm thử** nếu muốn xác minh hành vi thật.
+Check mode only simulates and can skip tasks or mispredict commands, cloud APIs, and not-yet-created resources. Run **two real executions on a test environment** to verify true behavior.
 
-### 14.3. Đặt `changed_when: false` lên mọi task
+### 14.3. Putting `changed_when: false` on Every Task
 
-Làm vậy chỉ che đi tín hiệu, không ngăn tác dụng phụ. Nếu lệnh luôn restart dịch vụ, việc báo `ok` không làm dịch vụ ít restart hơn.
+This merely hides the signal without preventing side effects. If a command restarts a service on every run, reporting `ok` does not stop the restarts.
 
-### 14.4. Không kiểm tra trạng thái cuối
+### 14.4. Skipping Final State Verification
 
-Một script có thể chỉ báo `ok` nhưng không tạo file hoặc dịch vụ bị chết. Idempotence cần được kiểm tra song song với **correctness**: file đúng nội dung/quyền, service chạy và endpoint đạt health.
+A script may report `ok` while leaving files uncreated or services dead. Check idempotency alongside **correctness**: right file content/permissions, running services, and passing health checks.
 
-### 14.5. Dùng chung host production cho bài thử không kiểm soát
+### 14.5. Sharing Production Hosts for Uncontrolled Tests
 
-Hai lượt chạy thật có thể tạo thay đổi hoặc gián đoạn ở lượt đầu. Dùng môi trường lab/staging, hạn chế inventory/host, xem `--check --diff` và phối hợp thời điểm triển khai theo chính sách của tổ chức.
+Running two real passes can cause mutations or outages on the first pass. Use lab/staging environments, scope inventory/hosts tightly, preview with `--check --diff`, and coordinate execution windows per organizational policy.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-**Bài 1 — Hai lượt cơ bản.** Tạo `site.yml` và template từ mục 3. Chạy playbook hai lượt trên localhost, ghi recap ở từng lượt. Giải thích vì sao lượt một có thể `changed>0` nhưng lượt hai nên `changed=0`.
+**Exercise 1 — Basic two-pass test.** Create `site.yml` and the template from Section 3. Run the playbook twice on localhost and record the recap each time. Explain why pass 1 may show `changed>0` while pass 2 should show `changed=0`.
 
-**Bài 2 — Sửa drift.** Chỉnh `sandbox/demo.conf` sang giá trị khác trong bài lab. Chạy lại playbook, xác định task phục hồi file và chứng minh lượt kế tiếp không đổi.
+**Exercise 2 — Fixing drift.** Edit `sandbox/demo.conf` in the lab to a different value. Re-run the playbook, identify the task restoring the file, and prove the subsequent pass makes no changes.
 
-**Bài 3 — Tìm thay đổi giả.** Thêm task `command: uname -r`. Quan sát recap lượt hai, sau đó khai báo `changed_when: false` cho task thực sự chỉ đọc. Giải thích vì sao cách này chỉ phù hợp khi lệnh không sửa trạng thái.
+**Exercise 3 — Finding false changes.** Add a task `command: uname -r`. Observe pass 2's recap, then add `changed_when: false` for this genuinely read-only task. Explain why this approach fits only non-mutating commands.
 
-**Bài 4 — Chuyển shell sang module trạng thái.** Tạo một file thử bằng cách append cùng dòng hai lượt. Thay bằng `lineinfile` hoặc `copy/template` rồi kiểm tra file không còn bị thêm dòng mỗi lần.
+**Exercise 4 — Replacing shell with state modules.** Create a test file by appending the same line across two runs. Replace it with `lineinfile` or `copy/template` and confirm lines stop duplicating.
 
-**Bài 5 — Template có thời gian.** Thêm `generated_at = {{ now().isoformat() }}` vào template lab và chạy hai lần. Thay bằng `demo_release_version` cố định, chạy lại và so sánh recap.
+**Exercise 5 — Timestamps in templates.** Add `generated_at = {{ now().isoformat() }}` to the lab template and run twice. Replace it with a fixed `demo_release_version`, re-run, and compare recaps.
 
-**Bài 6 — Handler và service.** Trên VM lab có một service được phép quản lý, đặt restart vào handler được notify từ template. Chạy hai lượt, xác định điều kiện khiến handler chạy hoặc không chạy.
+**Exercise 6 — Handlers and services.** On a lab VM with an authorized service, move restart into a handler notified by a template. Run two passes and identify what causes the handler to run or skip.
 
-**Bài 7 — Thử nghiệm trên nhiều host.** Dùng một nhóm VM staging được phép, giữ inventory và vars cố định, chạy playbook với `--limit` hoặc `serial` phù hợp. So sánh `changed` theo từng host; điều tra nếu chỉ một máy có drift.
+**Exercise 7 — Multi-host testing.** Using an authorized staging VM group with fixed inventory and vars, run the playbook with appropriate `--limit` or `serial`. Compare per-host `changed` counts; investigate if only one machine exhibits drift.
 
-**Bài 8 — Kiểm chứng kết quả.** Dùng `stat`, `slurp` và `assert` để kiểm tra mode, checksum hoặc nội dung của file sau khi hội tụ. Giải thích vì sao số `changed=0` không đủ chứng minh tính đúng đắn.
+**Exercise 8 — Verifying final state.** Use `stat`, `slurp`, and `assert` to verify mode, checksum, or content after convergence. Explain why `changed=0` alone does not prove correctness.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Một playbook `failed=0` ở mọi lần chạy có nhất thiết idempotent không?
-2. Vì sao lượt đầu có thể `changed>0` nhưng lượt hai kỳ vọng `changed=0`?
-3. Khi file bị sửa tay giữa hai lượt, `changed=1` ở lượt sau nói lên điều gì?
-4. `state: started` khác `state: restarted` như thế nào trong phép thử?
-5. `changed_when: false` có thể che giấu tác dụng phụ của lệnh ra sao?
-6. Vì sao timestamp trong Jinja2 có thể khiến template đổi mỗi lần?
-7. Khi nào `creates` phù hợp với `command`, và giới hạn của marker file là gì?
-8. `--check --diff` giúp chuẩn bị điều gì nhưng chưa chứng minh được điều gì?
-9. Vì sao cần giữ nguyên inventory, biến, version package/collection và nguồn dữ liệu khi so sánh hai lượt?
-10. Ngoài recap, nên kiểm tra gì để khẳng định một dịch vụ thực sự đúng trạng thái?
+1. Is a playbook with `failed=0` on every run necessarily idempotent?
+2. Why might pass 1 show `changed>0` while pass 2 is expected to show `changed=0`?
+3. When a file is manually edited between two runs, what does `changed=1` on pass 2 indicate?
+4. How do `state: started` and `state: restarted` differ in idempotency testing?
+5. How can `changed_when: false` mask a command's side effects?
+6. Why can a timestamp in Jinja2 make a template change on every pass?
+7. When is `creates` appropriate with `command`, and what are marker-file limitations?
+8. What does `--check --diff` help prepare, and what does it fail to prove?
+9. Why must inventory, variables, package/collection versions, and data sources stay constant when comparing two passes?
+10. Beyond the recap, what should you check to confirm a service actually reached the right state?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Idempotence** là khả năng áp dụng lại cùng cấu hình trên trạng thái đã hội tụ mà **không tạo thay đổi thừa**.
-- **Hai lần chạy thật trên cùng host và cùng đầu vào**, kèm kiểm tra trạng thái sau lượt đầu, là phép thử cốt lõi.
-- **`changed=0` ở lượt hai** là tín hiệu tốt nhưng phải đi cùng `failed=0` và xác minh file, service, health thực tế.
-- **Module khai báo trạng thái, biến ổn định và handlers** thường giúp playbook lặp lại an toàn hơn so với shell/command không điều kiện.
-- **Drift được khôi phục là thay đổi có lý do**; kiểm tra thêm một lượt sau khi đã hội tụ để phân biệt với thay đổi lặp thừa.
-- **Inventory, Vault, check mode, diff, CI và thử nghiệm trên staging** giúp đưa tính idempotent vào quy trình quản lý nhiều máy nhất quán.
+- **Idempotency** is the ability to re-apply the same configuration to a converged state **without producing redundant changes**.
+- **Two real runs on the same hosts and inputs**, paired with post-pass-1 state verification, form the core test.
+- **`changed=0` on pass 2** is a good signal, but must be paired with `failed=0` and actual file, service, and health verification.
+- **State-declarative modules, stable variables, and handlers** generally keep playbooks safely repeatable compared to unguarded shell/command tasks.
+- **Remediated drift is an expected change**; run one more pass after convergence to distinguish it from redundant repeated changes.
+- **Inventories, Vault, check mode, diffs, CI, and staging runs** help embed idempotency into consistent multi-host management workflows.

@@ -1,10 +1,10 @@
-# Bài toán mất cập nhật (lost update) khi nhiều client cùng sửa tài nguyên
+# The Lost Update Problem When Multiple Clients Edit a Resource Concurrently
 
-> **Phạm vi:** Bài học thuộc module **INTEGRATION_API_REST**, chương **Điều kiện và đồng thời**. Người học tìm hiểu cách nhiều client đọc và sửa cùng một REST resource, vì sao xảy ra **lost update**, cách dùng conditional requests (`ETag`, `If-Match`), mã HTTP phù hợp và cơ chế cập nhật có kiểm soát bằng Java/Spring hoặc công nghệ tương đương. Bài liên hệ với URI, resource representation, PATCH/PUT, OpenAPI, bảo mật, idempotency, cache và kiểm thử API.
+> **Scope:** Lesson in the **INTEGRATION_API_REST** module, **Conditionals and Concurrency** chapter. Learners explore how multiple clients read and modify the same REST resource, why **lost updates** occur, how to use conditional requests (`ETag`, `If-Match`), appropriate HTTP status codes, and controlled update mechanisms using Java/Spring or equivalent technology. The lesson connects to URIs, resource representations, PATCH/PUT, OpenAPI, security, idempotency, caching, and API testing.
 
-## 1. Tình huống mở đầu: hai người sửa cùng một bản nháp
+## 1. Opening Scenario: Two People Editing the Same Draft
 
-Một nhân viên chăm sóc khách hàng (client A) và chủ đơn (client B) cùng truy cập bản nháp đơn hàng `ord_916`. Resource công khai tại `GET /v1/order-drafts/ord_916` có dữ liệu:
+A customer support agent (client A) and the order owner (client B) concurrently access order draft `ord_916`. The resource exposed at `GET /v1/order-drafts/ord_916` contains the following data:
 
 ~~~json
 {
@@ -15,7 +15,7 @@ Một nhân viên chăm sóc khách hàng (client A) và chủ đơn (client B) 
 }
 ~~~
 
-Tại thời điểm đầu, cả hai người đều đọc phiên bản hiện tại. Client A đổi `shippingAddress`. Client B dựa trên bản dữ liệu cũ, đổi `deliveryNote` nhưng gửi lại **toàn bộ object**. Nếu server chỉ ghi đè dữ liệu cuối cùng mà không kiểm tra phiên bản, thao tác của B có thể phục hồi địa chỉ cũ, làm mất thay đổi của A.
+Initially, both read the current version. Client A changes `shippingAddress`. Client B, based on the stale data, changes `deliveryNote` but sends back the **entire object**. If the server simply overwrites with the last received data without checking the version, B's operation can restore the old address, losing A's change.
 
 ~~~mermaid
 sequenceDiagram
@@ -23,120 +23,120 @@ sequenceDiagram
     participant S as REST API / DB
     participant B as Client B
     A->>S: GET /order-drafts/ord_916
-    S-->>A: 200: address=12, note=giờ hành chính
+    S-->>A: 200: address=12, note=business hours
     B->>S: GET /order-drafts/ord_916
-    S-->>B: 200: address=12, note=giờ hành chính
-    A->>S: PUT address=58, note=giờ hành chính
-    S-->>A: 200: cập nhật thành công
-    B->>S: PUT address=12, note=để trước cửa
-    S-->>B: 200: cập nhật thành công
-    Note over S: Giá trị address=58 của A đã bị ghi đè thành 12
+    S-->>B: 200: address=12, note=business hours
+    A->>S: PUT address=58, note=business hours
+    S-->>A: 200: update succeeded
+    B->>S: PUT address=12, note=leave at door
+    S-->>B: 200: update succeeded
+    Note over S: A's address=58 value was overwritten with 12
 ~~~
 
-**Lost update** là tình huống một cập nhật có ý nghĩa đã thành công trước đó bị một cập nhật khác dựa trên trạng thái lỗi thời ghi đè, mà hệ thống không phát hiện hoặc không xử lý xung đột phù hợp.
+A **lost update** is a situation in which a meaningful update that previously succeeded is overwritten by another update based on stale state, without the system detecting or properly handling the conflict.
 
-Trước khi đi vào kỹ thuật, hãy phân biệt:
+Before diving into technical details, let us distinguish:
 
-- Hai người sửa cùng một tài nguyên **không nhất thiết** gây lost update. Nếu thay đổi được áp dụng nguyên tử và không xung đột, hệ thống có thể giữ cả hai.
-- Lost update **không phải** chỉ là “một request nhận lỗi HTTP”. Nguy hiểm nhất là cả hai client đều được báo thành công, nhưng một thay đổi đã biến mất.
-- `Last write wins` là một chính sách có thể chọn **nếu sản phẩm chấp nhận mất thay đổi trước**, chứ không nên là tác dụng phụ không được tài liệu hóa của persistence.
+- Two people editing the same resource **does not necessarily** cause a lost update. If changes are applied atomically and do not conflict, the system can preserve both.
+- A lost update is **not** simply "a request receiving an HTTP error." The most dangerous case is when both clients receive a success response, yet one change has vanished.
+- `Last write wins` is a policy that may be chosen **if the product accepts losing prior changes**, rather than being an undocumented side effect of persistence.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả timeline của lost update trong REST, kể cả khi các request HTTP riêng lẻ đều hợp lệ.
-2. Phân biệt optimistic concurrency control, pessimistic locking, last-write-wins và idempotency.
-3. Đọc và gửi strong `ETag` cùng `If-Match` để cập nhật có điều kiện.
-4. Chọn đúng `412 Precondition Failed`, `428 Precondition Required`, `409 Conflict`, `404`, `403` và các status thành công.
-5. Bảo đảm precondition được kiểm tra **cùng với việc ghi** bằng version/CAS hoặc optimistic locking của database.
-6. Thiết kế trải nghiệm client khi phát hiện dữ liệu đã đổi, tránh retry ghi đè vô thức.
-7. Triển khai ví dụ Java/Spring, mô tả OpenAPI và kiểm thử hai request cạnh tranh một cách xác định.
+1. Describe the timeline of a lost update in REST, even when individual HTTP requests are all valid.
+2. Distinguish between optimistic concurrency control, pessimistic locking, last-write-wins, and idempotency.
+3. Read and send a strong `ETag` with `If-Match` for conditional updates.
+4. Choose the right status codes among `412 Precondition Failed`, `428 Precondition Required`, `409 Conflict`, `404`, `403`, and success statuses.
+5. Ensure preconditions are checked **atomically with the write** using a database version/CAS or optimistic locking.
+6. Design the client experience when data changes are detected, avoiding blind overwriting retries.
+7. Implement a Java/Spring example, write an OpenAPI specification, and deterministically test two competing requests.
 
-## 2. Vì sao REST API dễ gặp lost update?
+## 2. Why Are REST APIs Prone to Lost Updates?
 
-HTTP cho phép nhiều client gửi request đồng thời. Một resource có URI riêng không đồng nghĩa server tự bảo vệ sự kiện **“đọc ở phiên bản cũ rồi ghi ở phiên bản mới”**.
+HTTP allows multiple clients to send requests concurrently. Giving a resource its own URI does not mean the server automatically guards against **"reading at an old version and writing at a new version."**
 
-Một đường đi phổ biến:
+A common execution path:
 
 ~~~text
-T0: DB có draft {address=A0, note=N0, version=7}
-T1: Client A GET và nhớ representation version 7
-T2: Client B GET và nhớ representation version 7
-T3: Client A PUT {address=A1, note=N0}; DB trở thành version 8
-T4: Client B PUT {address=A0, note=N1}; DB trở thành version 9
-T5: Client A tưởng thay đổi A1 còn được giữ; thực tế address=A0
+T0: DB has draft {address=A0, note=N0, version=7}
+T1: Client A GETs and remembers representation version 7
+T2: Client B GETs and remembers representation version 7
+T3: Client A PUTs {address=A1, note=N0}; DB becomes version 8
+T4: Client B PUTs {address=A0, note=N1}; DB becomes version 9
+T5: Client A thinks change A1 is still kept; in reality address=A0
 ~~~
 
-Lưu ý: transaction của một lần PUT **có thể hoàn toàn ACID** nhưng vẫn không giải quyết lỗi này. Mỗi request độc lập đều commit hợp lệ; vấn đề là thao tác thứ hai được xây dựng từ dữ liệu đọc **trước** thay đổi thứ nhất, nhưng hệ thống không kiểm tra phiên bản ban đầu của client.
+Note: a single PUT's transaction **can be completely ACID** and still fail to prevent this bug. Each independent request commits validly; the issue is that the second operation was constructed from data read **before** the first change, and the system did not check the client's initial version.
 
-### 2.1. Phạm vi của một HTTP request khác phạm vi phiên chỉnh sửa
+### 2.1. The Scope of an HTTP Request Differs from an Editing Session
 
-Client có thể mở form trong vài phút; nhiều client khác vẫn chỉnh dữ liệu. Giữ transaction DB mở từ lúc GET cho đến khi người dùng bấm Save là phương án tốn kết nối, khóa và dễ timeout. Mô hình phổ biến hơn là:
+A client may keep a form open for several minutes while other clients continue editing data. Keeping a DB transaction open from the GET until the user clicks Save consumes connections, holds locks, and easily times out. A more common model is:
 
-1. GET tài nguyên, nhận **validator** đại diện cho phiên bản đã đọc.
-2. Người dùng chỉnh sửa ở client, không giữ khóa DB suốt phiên.
-3. Client gửi thay đổi **kèm điều kiện phiên bản**.
-4. Server chỉ ghi khi trạng thái hiện tại còn thỏa điều kiện; nếu không, **từ chối cập nhật lỗi thời**.
+1. GET the resource, receiving a **validator** representing the version that was read.
+2. The user edits on the client without holding DB locks across the session.
+3. The client sends changes **accompanied by a version precondition**.
+4. The server writes only if the current state still satisfies the precondition; otherwise, it **rejects the stale update**.
 
-Đây là **optimistic concurrency control (OCC)** ở giao diện HTTP, có thể thực thi bằng optimistic locking/version của database.
+This is **optimistic concurrency control (OCC)** at the HTTP interface, which can be enforced using database optimistic locking/versioning.
 
-### 2.2. PUT, PATCH và POST có tự chống lost update không?
+### 2.2. Do PUT, PATCH, and POST Automatically Prevent Lost Updates?
 
-| Method | Ý nghĩa chính | Khả năng lost update nếu không có điều kiện |
+| Method | Primary Semantics | Likelihood of Lost Update Without Preconditions |
 |---|---|---|
-| `PUT` | Thay thế trạng thái resource đích theo representation được định nghĩa | **Cao** khi client gửi dữ liệu đầy đủ từ một bản cũ |
-| `PATCH` | Áp dụng một thay đổi theo patch document cụ thể | **Vẫn có** khi cùng field bị sửa hoặc patch phụ thuộc dữ liệu cũ |
-| `POST` | Xử lý request theo ngữ nghĩa tài nguyên đích | Có thể có nếu command đổi dữ liệu cạnh tranh mà không kiểm tra trạng thái |
-| `DELETE` | Yêu cầu xóa resource đích | Có thể xóa resource đã đổi kể từ lần client đọc |
-| `GET` | Đọc tài nguyên; không chủ ý thay đổi trạng thái nghiệp vụ | Không tạo lost update, nhưng là nguồn representation có thể lỗi thời |
+| `PUT` | Replaces the target resource state according to the defined representation | **High** when the client sends full data from a stale read |
+| `PATCH` | Applies a change according to a specific patch document | **Still possible** when the same field is edited or the patch depends on old data |
+| `POST` | Processes the request according to target resource semantics | Possible if a command mutates competing data without checking state |
+| `DELETE` | Requests deletion of the target resource | May delete a resource that changed since the client read it |
+| `GET` | Reads the resource; not intended to mutate business state | Does not cause lost updates, but is the source of potentially stale representations |
 
-PUT có tính **idempotent theo ngữ nghĩa HTTP** khi cùng request được áp dụng lặp lại, nhưng **idempotent không có nghĩa an toàn trước cạnh tranh**. Cùng một PUT gửi hai lần có thể đưa resource về cùng một trạng thái mong muốn, còn một PUT của client khác ở giữa vẫn có thể bị ghi đè.
+PUT is **idempotent according to HTTP semantics** when the same request is applied repeatedly, but **idempotency does not mean safety against concurrency**. Sending the same PUT twice may bring the resource to the same desired state, while another client's PUT in between can still be overwritten.
 
-### 2.3. Lost update khác các vấn đề đồng thời khác
+### 2.3. How Lost Updates Differ from Other Concurrency Issues
 
-| Vấn đề | Ví dụ | Điểm phân biệt |
+| Issue | Example | Distinguishing Point |
 |---|---|---|
-| **Lost update** | Hai người sửa một bản nháp; thay đổi của người trước biến mất | Ghi đè thay đổi được xây từ bản đọc cũ |
-| **Dirty read** | Đọc dữ liệu từ transaction chưa commit | Vấn đề isolation của transaction DB |
-| **Non-repeatable read** | Cùng transaction đọc một row hai lần ra giá trị khác | Thay đổi giữa các lần đọc |
-| **Write skew** | Hai transaction cập nhật hai row khác nhau và cùng phá invariant liên row | Không nhất thiết cùng sửa một row |
-| **Duplicate side effect** | Client retry tạo hai đơn hoặc thu tiền hai lần | Vấn đề lặp tác động/idempotency, có thể xảy ra dù không lost update |
-| **Stale read** | Client nhìn thấy bản cũ từ cache/replica | Dữ liệu cũ có thể dẫn tới lost update nếu server không kiểm điều kiện |
+| **Lost update** | Two people edit a draft; the earlier person's change disappears | Overwriting a change constructed from a stale read |
+| **Dirty read** | Reading data from an uncommitted transaction | A DB transaction isolation issue |
+| **Non-repeatable read** | The same transaction reads a row twice and gets different values | Changes between reads |
+| **Write skew** | Two transactions update two different rows and jointly violate a cross-row invariant | Does not necessarily modify the same row |
+| **Duplicate side effect** | Client retry creates two orders or charges twice | A repeated effect/idempotency issue, which can occur even without a lost update |
+| **Stale read** | Client sees an old copy from a cache/replica | Stale data can lead to a lost update if the server does not check preconditions |
 
-Không dùng một biện pháp để tuyên bố giải quyết mọi vấn đề trên. `If-Match` rất thích hợp chống ghi đè từ representation lỗi thời; bất biến liên nhiều tài nguyên còn cần transaction, isolation, constraint hoặc phối hợp nghiệp vụ riêng.
+Do not rely on a single measure and claim it solves all the problems above. `If-Match` is well suited to prevent overwriting from a stale representation; cross-resource invariants still require transactions, isolation, constraints, or dedicated business coordination.
 
-## 3. Bốn chiến lược kiểm soát cập nhật
+## 3. Four Update Control Strategies
 
 ### 3.1. Last-write-wins (LWW)
 
-Server cứ ghi request mới nhất theo thứ tự xử lý, không biết client dựa vào phiên bản nào.
+The server simply writes the latest request in processing order, unaware of which version the client relied upon.
 
-**Ưu điểm:** đơn giản, ít lỗi conflict mà client phải xử lý.
+**Pros:** simple, few conflict errors for the client to handle.
 
-**Nhược điểm:** mất thay đổi trong im lặng; khó điều tra; nếu thứ tự request phụ thuộc mạng/queue/replica, “mới nhất” không đồng nghĩa “đúng nhất”. Chỉ nên dùng khi nghiệp vụ chấp nhận mất cập nhật và thiết kế UI nói rõ.
+**Cons:** silent loss of changes; hard to investigate; if request order depends on network/queue/replica, "latest" does not mean "most correct." Only use when the business accepts losing updates and the UI design states this clearly.
 
-### 3.2. Optimistic concurrency với version / ETag
+### 3.2. Optimistic Concurrency with Version / ETag
 
-Mỗi representation có validator. Client gửi lại validator khi thay đổi. Nếu resource đã đổi, server không ghi và trả **`412 Precondition Failed`** cho `If-Match` không thỏa. Client có thể tải bản mới, so sánh và quyết định.
+Each representation has a validator. The client sends the validator back when making changes. If the resource has changed, the server does not write and returns **`412 Precondition Failed`** for an unsatisfied `If-Match`. The client can fetch the new version, compare, and decide.
 
-**Phù hợp:** API CRUD và tài nguyên được chỉnh không quá thường xuyên, form người dùng, mobile client hoạt động nhiều phiên, đa instance API.
+**Well suited for:** CRUD APIs and resources edited infrequently, user forms, multi-session mobile clients, multi-instance APIs.
 
-**Đánh đổi:** client phải giữ validator và xử lý conflict; DB/backend phải hỗ trợ thao tác so sánh và ghi nguyên tử. Không chỉ so sánh ETag trong controller rồi save tùy ý.
+**Trade-offs:** the client must retain the validator and handle conflicts; the DB/backend must support atomic compare-and-write operations. Never just compare the ETag in a controller and then save unconditionally.
 
-### 3.3. Pessimistic locking
+### 3.3. Pessimistic Locking
 
-Server khóa row hoặc tài nguyên trong một transaction ngắn để thao tác không chồng nhau. Cách này phù hợp phần xử lý DB có tính tranh chấp cao, nhưng **không nên giữ DB lock suốt thời gian người dùng chỉnh form**. Khóa đúng phạm vi có thể kết hợp với version check khi ghi.
+The server locks a row or resource within a short transaction so operations do not overlap. This fits high-contention DB processing sections, but **you should never hold a DB lock while a user edits a form**. Properly scoped locks can be combined with version checks at write time.
 
-### 3.4. Gộp thay đổi có ngữ nghĩa (merge/commutative operations)
+### 3.4. Semantic Merging (Merge / Commutative Operations)
 
-Nếu hai thay đổi **thực sự độc lập**, hệ thống có thể áp dụng cả hai theo quy tắc rõ ràng. Ví dụ một PATCH chỉ cập nhật `deliveryNote` và một PATCH khác chỉ cập nhật `shippingAddress`, với update từng cột nguyên tử. Tuy nhiên, hai request sửa **cùng một field** vẫn xung đột; ngay cả field khác nhau cũng có thể phá invariant liên quan (địa chỉ và phí vận chuyển).
+If two changes are **truly independent**, the system can apply both according to clear rules. For example, one PATCH updates only `deliveryNote` and another PATCH updates only `shippingAddress`, with atomic per-column updates. However, two requests modifying the **same field** still conflict; even different fields can violate related invariants (such as address and shipping fee).
 
-Không tự khẳng định mọi PATCH đều “tránh lost update”. Việc chọn merge hay từ chối cần dựa trên **ngữ nghĩa domain**, không chỉ khác tên property.
+Do not assume every PATCH automatically "avoids lost updates." Choosing to merge or reject must be based on **domain semantics**, not merely different property names.
 
-## 4. HTTP validator: `ETag` là dấu hiệu phiên bản của representation
+## 4. HTTP Validator: `ETag` as a Version Marker of a Representation
 
-`ETag` (entity tag) là một validator do server phát hành để client nhận diện một representation cụ thể. Nó là một giá trị **opaque** đối với client: không parse ra version, không tính toán thêm và không suy ra định danh tài nguyên từ nó.
+An `ETag` (entity tag) is a validator issued by the server so clients can identify a specific representation. It is an **opaque** value to the client: do not parse a version out of it, perform calculations on it, or infer a resource identifier from it.
 
 ~~~http
 GET /v1/order-drafts/ord_916 HTTP/1.1
@@ -159,49 +159,49 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Client phải lưu chính xác chuỗi validator có dấu nháy như `"draft-916-v7"` để gửi lại trong `If-Match`. Giá trị `draft-916-v7` chỉ mang tính ví dụ; thực tế server có thể dùng hash, token phiên bản hoặc giá trị khác. **Không buộc client biết cơ chế tạo ETag.**
+The client must store the exact validator string including quotes, such as `"draft-916-v7"`, to send back in `If-Match`. The value `draft-916-v7` is only illustrative; in practice the server may use a hash, version token, or other value. **Do not require the client to know how the ETag is generated.**
 
-### 4.1. Strong ETag và weak ETag
+### 4.1. Strong ETag vs. Weak ETag
 
-| Validator | Cú pháp | Ý nghĩa và cách dùng |
+| Validator | Syntax | Meaning and Usage |
 |---|---|---|
-| **Strong ETag** | `ETag: "draft-916-v7"` | Đại diện cho một validator mạnh, dùng được để so khớp bằng `If-Match` |
-| **Weak ETag** | `ETag: W/"draft-916-v7"` | Cho biết tính tương đương yếu theo ngữ nghĩa ứng dụng, không đáp ứng so khớp mạnh của `If-Match` |
+| **Strong ETag** | `ETag: "draft-916-v7"` | Represents a strong validator, usable for matching with `If-Match` |
+| **Weak ETag** | `ETag: W/"draft-916-v7"` | Indicates weak equivalence per application semantics; does not satisfy `If-Match` strong matching |
 
-HTTP định nghĩa `If-Match` dùng **strong comparison**. Vì vậy:
+HTTP defines `If-Match` to use **strong comparison**. Therefore:
 
 ~~~http
 If-Match: "draft-916-v7"
 ~~~
 
-có thể khớp current strong ETag cùng giá trị, còn:
+can match a current strong ETag with the same value, whereas:
 
 ~~~http
 If-Match: W/"draft-916-v7"
 ~~~
 
-**không được** coi là khớp mạnh với strong ETag tương tự. Một API hỗ trợ optimistic locking thông qua `If-Match` nên phát strong validator cho representation có thể sửa.
+**must not** be considered a strong match with the corresponding strong ETag. An API supporting optimistic locking via `If-Match` should issue strong validators for editable representations.
 
-### 4.2. Khi nào version database đủ để tạo strong ETag?
+### 4.2. When Is a Database Version Sufficient to Build a Strong ETag?
 
-Sử dụng `@Version` trong JPA là một cách tốt để kiểm soát ghi cạnh tranh, nhưng **một version cột không mặc nhiên là strong ETag hợp lệ trong mọi thiết kế**. Hãy xem:
+Using `@Version` in JPA is a good way to control concurrent writes, but **a version column is not automatically a valid strong ETag in every design**. Consider:
 
-- Response có chỉ chứa field của một entity được cập nhật version khi mọi field đó đổi không?
-- Có projection từ bảng/đối tác khác, dữ liệu phụ thuộc locale, định dạng hoặc quyền caller không?
-- Nội dung JSON có thể thay đổi mà version entity **không đổi** không?
-- Các representation khác nhau (ngôn ngữ, encoding, media type) có cùng ETag dù khác dữ liệu không?
+- Does the response contain only fields of a single entity whose version is updated whenever any of those fields change?
+- Are there projections from other tables/partners, or data dependent on locale, formatting, or caller permissions?
+- Can the JSON content change while the entity version **does not change**?
+- Do different representations (language, encoding, media type) share the same ETag despite having different data?
 
-Để phát một **strong validator** đúng nghĩa, server phải đảm bảo validator thay đổi khi representation cần so sánh mạnh thay đổi. Có thể dùng hash của representation thực tế hoặc một token phiên bản phản ánh **tất cả phụ thuộc** của representation. Nếu chưa thể bảo đảm, không gắn nhãn strong chỉ vì có số version; cân nhắc điều chỉnh representation hoặc chiến lược validator.
+To issue a true **strong validator**, the server must ensure the validator changes whenever the representation requiring strong comparison changes. You can use a hash of the actual representation or a version token that reflects **all dependencies** of the representation. If this cannot be guaranteed, do not label it strong merely because a version number exists; consider adjusting the representation or validator strategy.
 
-**Ví dụ code ở các mục sau** giả định một JSON representation đơn nhất của draft, mọi thay đổi liên quan đến representation đều làm tăng version trong cùng transaction và ETag được xây ổn định từ version. Nếu response còn kết hợp dữ liệu ngoài, phải sửa cách tạo validator/thiết kế resource.
+**The code examples in the following sections** assume a single JSON representation of the draft, where every change affecting the representation increments the version in the same transaction and the ETag is stably constructed from the version. If the response also combines external data, the validator generation or resource design must be adjusted.
 
-### 4.3. ETag không phải token phân quyền
+### 4.3. ETag Is Not an Authorization Token
 
-ETag có thể xuất hiện ở cache, log hoặc request. Nó không nên chứa secret, dữ liệu cá nhân hay thông tin nội bộ có thể gây hại khi lộ. Client có ETag hợp lệ **không có nghĩa** có quyền sửa resource: server vẫn phải xác thực và kiểm tra tenant/owner, trạng thái nghiệp vụ và quyền cập nhật.
+An ETag may appear in caches, logs, or requests. It should not contain secrets, personal data, or internal information that could cause harm if exposed. A client possessing a valid ETag **does not mean** it has permission to modify the resource: the server must still authenticate and check tenant/owner, business state, and update permissions.
 
-## 5. `If-Match`: gửi thay đổi chỉ nếu resource còn khớp
+## 5. `If-Match`: Sending Changes Only If the Resource Still Matches
 
-Sau khi GET với ETag `"draft-916-v7"`, client A gửi:
+After GETting with ETag `"draft-916-v7"`, client A sends:
 
 ~~~http
 PATCH /v1/order-drafts/ord_916 HTTP/1.1
@@ -213,7 +213,7 @@ If-Match: "draft-916-v7"
 {"shippingAddress":"58 Lê Lợi"}
 ~~~
 
-Server xác minh validator còn khớp với representation hiện hành. Nếu khớp và update thành công:
+The server verifies that the validator still matches the current representation. If it matches and the update succeeds:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -221,9 +221,9 @@ ETag: "draft-916-v8"
 Cache-Control: no-store
 ~~~
 
-Ở đây `204` hợp lệ vì PATCH đã xử lý thành công và response không có body; ETag mới cho client biết validator của representation sau cập nhật, **theo giả định server phát đúng validator**. Server cũng có thể trả `200 OK` cùng representation mới và ETag.
+Here `204` is valid because the PATCH was processed successfully and the response has no body; the new ETag tells the client the validator of the post-update representation, **assuming the server issues validators properly**. The server can also return `200 OK` with the new representation and ETag.
 
-Client B đang giữ `"draft-916-v7"`, gửi:
+Client B, still holding `"draft-916-v7"`, sends:
 
 ~~~http
 PATCH /v1/order-drafts/ord_916 HTTP/1.1
@@ -235,7 +235,7 @@ If-Match: "draft-916-v7"
 {"deliveryNote":"Để trước cửa"}
 ~~~
 
-Current ETag đã là `"draft-916-v8"` nên điều kiện sai:
+The current ETag is now `"draft-916-v8"`, so the condition fails:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -247,13 +247,13 @@ Cache-Control: no-store
   "title": "Resource has changed",
   "status": 412,
   "code": "STALE_EDIT",
-  "detail": "Bản nháp đã thay đổi. Hãy tải phiên bản mới trước khi lưu."
+  "detail": "The draft has changed. Please load the new version before saving."
 }
 ~~~
 
-**Kết quả đúng:** yêu cầu của B **không ghi đè** address mới của A. Client B có thể GET lại draft, hiển thị khác biệt hoặc áp dụng lại thay đổi của mình lên bản mới nếu người dùng xác nhận.
+**Correct outcome:** B's request **does not overwrite** A's new address. Client B can GET the draft again, display the diff, or reapply its own change onto the new version if the user confirms.
 
-### 5.1. Timeline chống lost update
+### 5.1. Timeline for Preventing Lost Updates
 
 ~~~mermaid
 sequenceDiagram
@@ -274,30 +274,30 @@ sequenceDiagram
     DB-->>S: affected rows = 0
     S-->>B: 412 Precondition Failed
     B->>S: GET /drafts/ord_916
-    S-->>B: 200 + ETag "v8" + dữ liệu mới
+    S-->>B: 200 + ETag "v8" + new data
 ~~~
 
-Trong sơ đồ `"v7"`/`"v8"` chỉ là nhãn rút gọn. Điểm bảo đảm không nằm ở sơ đồ client, mà ở **UPDATE có điều kiện nguyên tử hoặc optimistic locking tương đương**.
+In the diagram, `"v7"`/`"v8"` are just shorthand labels. The guarantee does not lie in the client flow diagram, but in the **atomic conditional UPDATE or equivalent optimistic locking**.
 
-### 5.2. Điều kiện `If-Match` được kiểm tra ra sao?
+### 5.2. How Is the `If-Match` Condition Evaluated?
 
-Nếu request có `If-Match`, server đánh giá validator so với **representation được chọn cho tài nguyên đích** theo ngữ nghĩa HTTP; với entity tags, dùng strong comparison. Điều kiện là đúng khi ít nhất một strong tag trong danh sách khớp current tag; wildcard `*` có nghĩa có representation hiện tại của resource, **không phải** “phiên bản tôi vừa đọc vẫn còn”.
+If a request includes `If-Match`, the server evaluates the validator against the **selected representation of the target resource** per HTTP semantics; for entity tags, strong comparison is used. The condition is true when at least one strong tag in the list matches the current tag; the wildcard `*` means a current representation of the resource exists, **not** "the version I just read is still current."
 
 ~~~http
 If-Match: "v7", "v8"
 If-Match: *
 ~~~
 
-Đây là cú pháp HTTP hợp lệ trong các trường hợp thích hợp, nhưng một API dành cho chỉnh sửa không mất dữ liệu có thể **quy định chỉ nhận một strong ETag cụ thể** trong giao diện lưu form. `If-Match: *` không đủ để ngăn lost update, vì nó chỉ đòi resource hiện tồn tại. Nếu giới hạn cú pháp như vậy, hãy tài liệu hóa và trả lỗi request phù hợp cho giá trị không được hỗ trợ; không diễn giải `*` thành phiên bản mới nhất.
+These are valid HTTP syntax in appropriate cases, but an API intended for lossless editing may **mandate accepting only a specific strong ETag** in its form-saving interface. `If-Match: *` is insufficient to prevent lost updates because it only requires the resource to currently exist. If you restrict syntax this way, document it and return an appropriate request error for unsupported values; never interpret `*` as the latest version.
 
-### 5.3. Phân biệt `If-Match` và `If-None-Match`
+### 5.3. Distinguishing `If-Match` and `If-None-Match`
 
-| Header | Mục đích thường gặp | Loại so khớp cho ETag |
+| Header | Common Purpose | Matching Mode for ETag |
 |---|---|---|
-| `If-Match` | Chỉ thay đổi nếu validator hiện tại khớp; tránh lost update | **Strong comparison** |
-| `If-None-Match` | Conditional GET để không tải lại body khi cache còn hợp lệ; `*` có thể dùng tạo resource chỉ nếu chưa tồn tại | **Weak comparison** |
+| `If-Match` | Modify only if the current validator matches; prevent lost updates | **Strong comparison** |
+| `If-None-Match` | Conditional GET to avoid re-downloading body when cache is still valid; `*` can be used to create a resource only if absent | **Weak comparison** |
 
-Ví dụ conditional GET:
+Conditional GET example:
 
 ~~~http
 GET /v1/order-drafts/ord_916 HTTP/1.1
@@ -306,7 +306,7 @@ If-None-Match: "draft-916-v8"
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu representation phù hợp chưa đổi và các điều kiện khác đúng, server có thể trả:
+If the matching representation has not changed and other conditions hold, the server can return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -314,41 +314,41 @@ ETag: "draft-916-v8"
 Cache-Control: private, max-age=10
 ~~~
 
-`304` nói về xác thực cache cho request GET/HEAD, **không phải kết quả khi `If-Match` thất bại trên PATCH**. Với thay đổi không qua precondition, `If-None-Match: *` có thể bảo vệ một PUT mang nghĩa create-if-absent, nhưng logic đó khác với “tôi đang sửa version nào”.
+`304` pertains to cache validation for GET/HEAD requests, **not the outcome when `If-Match` fails on a PATCH**. For un-preconditioned changes, `If-None-Match: *` can guard a PUT with create-if-absent semantics, but that logic differs from "which version am I editing."
 
-### 5.4. `Last-Modified` và `If-Unmodified-Since`
+### 5.4. `Last-Modified` and `If-Unmodified-Since`
 
-Một lựa chọn khác là dùng:
+Another option is to use:
 
 ~~~http
 Last-Modified: Wed, 18 Nov 2026 09:00:00 GMT
 ~~~
 
-Client gửi `If-Unmodified-Since` để chỉ sửa nếu resource chưa đổi kể từ thời điểm cho trước. Cách này dễ gặp vấn đề về **độ phân giải thời gian**, đồng hồ và nhiều cập nhật trong cùng một giây; nên ưu tiên strong ETag/If-Match cho form dễ tranh chấp. Theo thứ tự đánh giá điều kiện HTTP, nếu `If-Match` có mặt thì `If-Unmodified-Since` bị bỏ qua cho mục đích đánh giá precondition tương ứng; không nên tự kết hợp tùy tiện rồi đổi nghĩa chuẩn.
+The client sends `If-Unmodified-Since` to modify only if the resource has not changed since the given timestamp. This approach suffers from **time resolution** issues, clock skew, and multiple updates within the same second; strong ETag/If-Match should be preferred for contended forms. Per HTTP condition evaluation precedence, if `If-Match` is present then `If-Unmodified-Since` is ignored for that precondition evaluation; do not combine them arbitrarily and alter standard semantics.
 
-## 6. Mã trạng thái HTTP: lỗi nào tương ứng tình huống nào?
+## 6. HTTP Status Codes: Which Error Matches Which Scenario?
 
-| Tình huống | Status thường phù hợp | Ghi chú |
+| Scenario | Typically Appropriate Status | Notes |
 |---|---|---|
-| GET hiện tại thành công | `200 OK` + representation, ETag | Client lưu validator |
-| GET conditional khớp cache | `304 Not Modified` | Chỉ áp dụng đúng điều kiện GET/HEAD |
-| Tạo resource thành công | `201 Created` + Location | Nếu tạo tài nguyên mới theo hợp đồng |
-| PATCH/PUT thành công và có body | `200 OK` | Có thể trả ETag/representation mới |
-| PATCH/PUT thành công không body | `204 No Content` | Không gửi body trong 204 |
-| `If-Match` đã gửi nhưng không khớp | **`412 Precondition Failed`** | Phải không ghi đè khi điều kiện sai; có ngoại lệ chuẩn cho yêu cầu đã thực hiện trước đó như ghi chú bên dưới |
-| API yêu cầu conditional write, request không gửi precondition | **`428 Precondition Required`** | Chính sách API bắt buộc kiểm tra phiên bản |
-| Không thể cập nhật do **trạng thái nghiệp vụ** | `409 Conflict` | Ví dụ draft đã xác nhận, không được đổi địa chỉ dù validator mới |
-| Request body/cú pháp không hợp lệ | `400 Bad Request` hoặc `422 Unprocessable Content` theo quy ước | Phân biệt với xung đột phiên bản |
-| Không được xác thực hoặc không có quyền | `401` / `403` | Precondition không thay thế authorization |
-| Không tìm thấy hoặc không công bố resource | `404 Not Found` | Có thể che sự tồn tại theo chính sách |
-| Quá nhiều request | `429 Too Many Requests` | Client backoff; không coi 429 là version conflict |
-| Backend tạm thời không đáp ứng | `503 Service Unavailable` | Không tự retry ghi vô điều kiện |
+| Current GET succeeds | `200 OK` + representation, ETag | Client stores validator |
+| Conditional GET hits cache | `304 Not Modified` | Only applies under valid GET/HEAD conditions |
+| Resource creation succeeds | `201 Created` + Location | When creating a new resource per contract |
+| PATCH/PUT succeeds with body | `200 OK` | May return new ETag/representation |
+| PATCH/PUT succeeds without body | `204 No Content` | Do not send a body in 204 |
+| `If-Match` sent but does not match | **`412 Precondition Failed`** | Must not overwrite when condition is false; standard exception exists for previously completed requests as noted below |
+| API requires conditional write, request omits precondition | **`428 Precondition Required`** | API policy mandates version checking |
+| Cannot update due to **business state** | `409 Conflict` | E.g., draft already confirmed, address cannot be changed even with fresh validator |
+| Invalid request body/syntax | `400 Bad Request` or `422 Unprocessable Content` per convention | Distinct from version conflict |
+| Unauthenticated or unauthorized | `401` / `403` | Precondition does not replace authorization |
+| Resource not found or not disclosed | `404 Not Found` | May hide existence per policy |
+| Too many requests | `429 Too Many Requests` | Client backs off; do not treat 429 as a version conflict |
+| Backend temporarily unavailable | `503 Service Unavailable` | Do not blindly retry unconditional writes |
 
-**Lưu ý chính xác:** HTTP cho phép ngoại lệ khi điều kiện `If-Match` hiện không đúng nhưng server xác định request thay đổi trạng thái **đã thành công trước đó** (ví dụ request trùng sau khi response bị mất) và trả status thành công theo các ràng buộc của giao thức. Đừng biến ngoại lệ này thành lối tắt “nếu không khớp cứ ghi lại”. Hợp đồng bài học chọn cách đơn giản: một stale edit mới nhận `412`; retry một request cũ phải được thiết kế riêng bằng idempotency/dedupe nếu cần.
+**Precise note:** HTTP permits an exception when an `If-Match` condition is currently false but the server determines the state-changing request **already succeeded previously** (e.g., a duplicate request after a lost response) and returns a success status within protocol constraints. Do not turn this exception into a shortcut to "just write anyway if it doesn't match." This lesson's contract chooses the straightforward rule: a new stale edit receives `412`; retrying an old request must be designed separately with idempotency/deduplication if needed.
 
-### 6.1. Khi nào `428 Precondition Required`?
+### 6.1. When to Return `428 Precondition Required`?
 
-Nếu endpoint bảo vệ việc chỉnh sửa bằng phiên bản, request không có `If-Match`:
+If an endpoint protects edits by version, a request without `If-Match`:
 
 ~~~http
 PATCH /v1/order-drafts/ord_916 HTTP/1.1
@@ -359,7 +359,7 @@ Authorization: Bearer <access-token>
 {"deliveryNote":"Để trước cửa"}
 ~~~
 
-Phản hồi:
+Response:
 
 ~~~http
 HTTP/1.1 428 Precondition Required
@@ -371,15 +371,15 @@ Cache-Control: no-store
   "title": "Precondition required",
   "status": 428,
   "code": "IF_MATCH_REQUIRED",
-  "detail": "Hãy GET tài nguyên và gửi strong ETag bằng If-Match."
+  "detail": "Please GET the resource and send the strong ETag using If-Match."
 }
 ~~~
 
-`428` cho biết **server yêu cầu request có điều kiện**. `412` cho biết **điều kiện đã gửi không thỏa**. Không tráo đổi hai status để client có thể hiển thị đúng cách sửa.
+`428` indicates that **the server requires the request to be conditional**. `412` indicates that **the supplied precondition was not met**. Never swap the two statuses so the client can display the right remediation.
 
-### 6.2. Khi nào `409 Conflict`?
+### 6.2. When to Return `409 Conflict`?
 
-Ngay cả khi client gửi current ETag, nghiệp vụ vẫn có thể chặn chỉnh sửa. Ví dụ bản nháp đã được xác nhận thành đơn:
+Even when the client sends the current ETag, business rules may block the edit. For example, the draft has already been confirmed as an order:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -390,32 +390,32 @@ Content-Type: application/problem+json
   "title": "Draft is no longer editable",
   "status": 409,
   "code": "DRAFT_NOT_EDITABLE",
-  "detail": "Đơn đã được xác nhận nên không thể đổi địa chỉ theo thao tác này."
+  "detail": "The order has already been confirmed so the address cannot be changed via this operation."
 }
 ~~~
 
-Nếu `If-Match` đã không khớp ngay từ đầu, kết quả HTTP về precondition thông thường là `412` theo thứ tự đánh giá điều kiện; sau khi điều kiện khớp, server vẫn phải đánh giá luật nghiệp vụ có thể dẫn tới `409`. Đừng lộ trạng thái hoặc thông tin của resource ngoài quyền chỉ để giải thích conflict.
+If `If-Match` already mismatches from the start, the standard HTTP precondition outcome is `412` per evaluation order; once the precondition matches, the server still must evaluate business rules that may yield `409`. Do not leak unauthorized resource state or details merely to explain a conflict.
 
-## 7. Bảo đảm quan trọng: kiểm tra phiên bản phải nguyên tử với việc ghi
+## 7. Critical Guarantee: Version Check Must Be Atomic with the Write
 
-Một controller làm như sau **vẫn sai** nếu không có cơ chế đồng bộ:
+A controller written like this **is still wrong** without a synchronization mechanism:
 
 ~~~java
-// PHẢN MẪU: kiểm tra rồi ghi rời rạc, có cửa sổ race.
+// ANTI-PATTERN: separate check and write, leaving a race window.
 OrderDraft draft = repository.findById(id).orElseThrow();
 if (!ifMatch.equals(makeEtag(draft.getVersion()))) {
     throw new StaleEditException();
 }
-// Client khác có thể ghi giữa dòng kiểm tra và dòng save.
+// Another client can write between the check line and the save line.
 draft.setDeliveryNote(request.note());
 repository.save(draft);
 ~~~
 
-Hai request đồng thời có thể cùng đọc version 7, cùng vượt qua câu `if`, rồi ghi đè nhau. **Check-then-act** không nguyên tử là lỗi TOCTOU (time-of-check to time-of-use).
+Two concurrent requests can both read version 7, both pass the `if` check, and then overwrite each other. Non-atomic **check-then-act** is a TOCTOU (time-of-check to time-of-use) bug.
 
-### 7.1. Cập nhật có điều kiện kiểu compare-and-swap
+### 7.1. Compare-and-Swap Conditional Update
 
-Một cách minh họa bằng SQL:
+An illustration using SQL:
 
 ~~~sql
 UPDATE order_drafts
@@ -428,16 +428,16 @@ WHERE public_id = :public_id
   AND status = 'DRAFT';
 ~~~
 
-Server kiểm tra số row cập nhật:
+The server checks the updated row count:
 
-- **1 row:** precondition/version và điều kiện nghiệp vụ trong `WHERE` thỏa; transaction cập nhật thành công.
-- **0 row:** có thể resource đã thay đổi, bị xóa, ngoài phạm vi quyền hoặc không còn `DRAFT`. Server cần chính sách phân loại lỗi phù hợp mà **không làm lộ dữ liệu ngoài quyền**; không tự kết luận mọi trường hợp đều là stale update.
+- **1 row:** precondition/version and business conditions in `WHERE` held; the transaction updated successfully.
+- **0 rows:** the resource may have changed, been deleted, be outside permission scope, or no longer be `DRAFT`. The server needs an error classification policy that **does not leak unauthorized data**; do not automatically assume every case is a stale update.
 
-Điểm mấu chốt: DB thực hiện việc so sánh version và cập nhật trong **một thao tác nguyên tử**. Tùy DB/transaction, cần bảo đảm việc đọc kết quả sau ghi, commit, trigger, outbox và các thay đổi phụ cũng được tổ chức nhất quán.
+Key point: the DB performs the version comparison and update in **one atomic operation**. Depending on the DB/transaction, ensure post-write reads, commit, triggers, outbox, and secondary mutations are organized consistently as well.
 
-### 7.2. Optimistic locking của JPA
+### 7.2. JPA Optimistic Locking
 
-JPA có thể dùng:
+JPA can use:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -459,34 +459,34 @@ public class OrderDraftEntity {
     @Version
     private long version;
 
-    // Getter/setter và mapping được lược bỏ cho ngắn gọn.
+    // Getters/setters and mappings omitted for brevity.
 }
 ~~~
 
-Trong transaction, JPA dùng version để phát hiện việc row đã đổi giữa lúc đọc và flush/commit. Một trong hai thao tác cạnh tranh có thể nhận `OptimisticLockException` (hoặc exception tương ứng đã được Spring dịch sang loại khác). Server ánh xạ **version conflict của conditional write** sang `412`, không trả stack trace hoặc lỗi `500` cho client.
+Within a transaction, JPA uses the version to detect if the row changed between read and flush/commit. One of two competing operations may receive `OptimisticLockException` (or the corresponding Spring-translated exception). The server maps a **conditional write version conflict** to `412`, rather than returning a stack trace or `500` error to the client.
 
-**Điều kiện:** các thành phần ghi khác cũng phải tôn trọng version discipline; một câu native SQL update bỏ qua version hoặc một batch job cập nhật cột nằm trong representation mà không tăng version có thể phá bảo đảm. Đừng tin rằng chỉ thêm `@Version` vào entity là tự động bảo vệ mọi đường ghi khác của hệ thống.
+**Condition:** other write components must also respect version discipline; a native SQL update bypassing version or a batch job updating a column included in the representation without incrementing version can break the guarantee. Do not assume merely adding `@Version` to an entity automatically protects all other write paths in the system.
 
-### 7.3. Phân biệt validator công khai và khóa DB
+### 7.3. Distinguishing the Public Validator from the DB Lock
 
-Client chỉ biết strong ETag như `"draft-916-v7"`. Server có thể ánh xạ nó đến version 7 hoặc kiểm tra với fingerprint representation, nhưng client không cần và không nên biết cách làm này. Trong backend:
+The client only knows the strong ETag such as `"draft-916-v7"`. The server can map it to version 7 or verify it against a representation fingerprint, but the client neither needs nor ought to know this implementation detail. On the backend:
 
 ~~~text
 HTTP If-Match (opaque ETag)
-       -> nhận diện validator mạnh
-       -> kiểm tra representation phiên bản client đã đọc
-       -> optimistic lock/CAS trên dữ liệu thực
-       -> commit + tạo ETag mới
-       -> trả 200/204 hoặc 412 nếu xung đột
+       -> identify strong validator
+       -> check representation version client read
+       -> optimistic lock/CAS on actual data
+       -> commit + generate new ETag
+       -> return 200/204 or 412 on conflict
 ~~~
 
-Nếu có nhiều nguồn dữ liệu cùng tạo nên representation, việc kiểm tra một row DB là chưa đủ: hãy thiết kế ranh giới phiên bản đúng với resource công khai hoặc chọn resource/representation nhỏ hơn có thể khóa/validate một cách nhất quán.
+If multiple data sources contribute to building a representation, checking a single DB row is insufficient: design the version boundary to match the exposed resource or choose smaller resources/representations that can be consistently locked/validated.
 
-## 8. PATCH và PUT: chọn mức thay đổi theo nghiệp vụ
+## 8. PATCH and PUT: Choosing the Granularity of Change by Business Semantics
 
-### 8.1. PUT thay thế representation có thể vô tình phục hồi field cũ
+### 8.1. PUT Replacing a Representation Can Accidentally Restore Stale Fields
 
-Một PUT thay thế đầy đủ thường mang theo các field client đã đọc trước khi chỉnh:
+A full-replacement PUT typically carries fields the client read before editing:
 
 ~~~http
 PUT /v1/order-drafts/ord_916 HTTP/1.1
@@ -499,11 +499,11 @@ If-Match: "draft-916-v7"
 }
 ~~~
 
-Nếu version 8 đã chứa địa chỉ `58 Lê Lợi`, server phải từ chối `412` thay vì phục hồi `12 Nguyễn Trãi`. Ngoài ra, API phải xác định những field nào thuộc **trạng thái có thể thay thế bằng PUT**; không cho client gán trạng thái thanh toán, owner hoặc thời gian tạo chỉ vì chúng có trong JSON GET.
+If version 8 already contains address `58 Lê Lợi`, the server must reject with `412` rather than restoring `12 Nguyễn Trãi`. Furthermore, the API must define which fields belong to the **PUT-replaceable state**; do not let clients assign payment status, owner, or creation timestamp just because those appear in the GET JSON.
 
-### 8.2. PATCH giảm payload nhưng không tự giải quyết cạnh tranh
+### 8.2. PATCH Reduces Payload Size but Does Not Automatically Solve Concurrency
 
-Ví dụ JSON Merge Patch:
+JSON Merge Patch example:
 
 ~~~http
 PATCH /v1/order-drafts/ord_916 HTTP/1.1
@@ -513,24 +513,24 @@ If-Match: "draft-916-v7"
 {"deliveryNote":"Để trước cửa"}
 ~~~
 
-Chỉ `deliveryNote` được yêu cầu đổi. Nếu client A sửa `shippingAddress`, một patch tối thiểu theo field có thể giữ cả hai thay đổi **nếu domain cho phép và backend xử lý nguyên tử**. Nhưng:
+Only `deliveryNote` is requested to change. If client A edits `shippingAddress`, a minimal per-field patch could preserve both changes **if the domain allows it and the backend processes it atomically**. However:
 
-- Hai client sửa chính `deliveryNote` vẫn có thể ghi đè.
-- Địa chỉ và ghi chú giao hàng có thể có invariant liên quan; áp dụng riêng từng field không luôn an toàn.
-- JSON Merge Patch có quy tắc `null` mang ý nghĩa xóa trường trong object; mảng thường bị thay thế, không merge theo từng phần tử.
-- JSON Patch (`application/json-patch+json`) có dạng operation list khác và có thể sử dụng `test` để thể hiện precondition ở payload. Điều đó không mặc nhiên thay thế chiến lược conditional request/version của cả resource.
+- Two clients editing `deliveryNote` itself can still overwrite each other.
+- Address and delivery note may have coupled invariants; applying each field independently is not always safe.
+- JSON Merge Patch defines `null` as removing a field from an object; arrays are typically replaced wholesale, not merged element-by-element.
+- JSON Patch (`application/json-patch+json`) uses a different operation-list format and can use `test` to express payload-level preconditions. That does not automatically replace resource-wide conditional request/versioning strategies.
 
-Đối với bài toán chỉnh form, dùng `If-Match` dù là PUT hay PATCH giúp server chặn các thay đổi dựa trên representation đã cũ. Nếu muốn tự động gộp field khác nhau, hãy xây quy tắc merge có chủ đích và chứng minh invariant nghiệp vụ vẫn đúng.
+For form-editing problems, using `If-Match` whether with PUT or PATCH lets the server block changes built on stale representations. If you want to automatically merge different fields, build explicit merge rules and prove business invariants remain valid.
 
-### 8.3. Một số thao tác nên là command riêng
+### 8.3. Some Operations Should Be Dedicated Commands
 
-Ví dụ “xác nhận thanh toán” hoặc “hủy đơn đã tạo” không phải chỉ cập nhật `status` thông qua PATCH. Các lệnh nghiệp vụ có xác thực và bất biến riêng, có thể có idempotency và xử lý bất đồng bộ. Trong trường hợp đó vẫn cần giải quyết tranh chấp tài nguyên, nhưng không nên để client tự set mọi state.
+For example, "confirm payment" or "cancel placed order" is not merely updating `status` via PATCH. Business commands have their own validation and invariants, and may involve idempotency and asynchronous processing. In such cases resource contention still must be resolved, yet clients should not be allowed to set arbitrary states directly.
 
-## 9. Java/Spring: kiến trúc mẫu bảo vệ thao tác sửa
+## 9. Java/Spring: Reference Architecture Protecting Edit Operations
 
-Ví dụ tập trung vào một resource draft có **một representation JSON được hỗ trợ**, có trường người dùng được phép sửa là `shippingAddress` và `deliveryNote`. Để dễ thấy ngữ nghĩa replace, endpoint dùng `PUT` với **DTO chỉnh sửa đầy đủ**, không dùng trực tiếp JPA entity. Các class được minh họa từng phần; để chạy như một ứng dụng thật phải cấu hình Spring MVC, Validation, Security, database, repository, transaction và exception handler.
+The example focuses on a draft resource with **one supported JSON representation**, where user-editable fields are `shippingAddress` and `deliveryNote`. To make replacement semantics clear, the endpoint uses `PUT` with a **full edit DTO**, not directly a JPA entity. Classes are illustrated in parts; to run as a real application you must configure Spring MVC, Validation, Security, database, repository, transactions, and exception handlers.
 
-### 9.1. Định nghĩa DTO riêng với persistence
+### 9.1. Defining DTOs Separate from Persistence
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -548,19 +548,19 @@ public record DraftResponse(
     String status
 ) {}
 
-// DTO trả về từ application service kèm validator.
-// ETag là opaque ở HTTP layer; không cần public field "version".
+// DTO returned from application service along with validator.
+// ETag is opaque at the HTTP layer; no need to expose a "version" field publicly.
 public record VersionedDraft(
     DraftResponse response,
     String strongEtag
 ) {}
 ~~~
 
-Các field `id`, `status`, `ownerId`, `tenantId`, `version` và `internalNote` **không** nằm trong request DTO. Client không được điều khiển chúng bằng thao tác PUT. Nếu API chọn PUT thay thế toàn resource với representation khác, hợp đồng phải công bố đầy đủ trường nào client có quyền thay đổi và giá trị nào server kiểm soát.
+Fields `id`, `status`, `ownerId`, `tenantId`, `version`, and `internalNote` are **not** in the request DTO. The client cannot control them via PUT. If an API chooses PUT replacing the entire resource with a different representation, the contract must clearly publish which fields the client may modify and which values are server-controlled.
 
-Với DTO này, `deliveryNote == null` được định nghĩa là không có ghi chú trong **replacement request**; không phải “giữ nguyên” như một số người nhầm khi dùng PATCH. Khi cần thay đổi một field độc lập, có thể thiết kế PATCH rõ media type, nhưng vẫn áp dụng precondition.
+With this DTO, `deliveryNote == null` is defined as having no note in a **replacement request**; not "keep unchanged" as some mistakenly assume when using PATCH. When independent field changes are needed, design PATCH with an explicit media type while still enforcing preconditions.
 
-### 9.2. HTTP controller: GET phát ETag, PUT yêu cầu If-Match
+### 9.2. HTTP Controller: GET Issues ETag, PUT Requires If-Match
 
 ~~~java
 import java.security.Principal;
@@ -616,13 +616,13 @@ public class OrderDraftController {
 }
 ~~~
 
-Controller trả `200` + representation mới sau PUT, trong khi ví dụ PATCH mục 5 dùng `204` không body. Cả hai là lựa chọn hợp lệ tùy hợp đồng; ETag mới phải khớp representation mà response thực sự công bố.
+The controller returns `200` + the new representation after PUT, whereas the PATCH example in Section 5 uses `204` without a body. Both are valid options depending on the contract; the new ETag must match the representation actually returned by the response.
 
-`Principal` chỉ đáng tin sau khi Spring Security đã xác thực yêu cầu và bind danh tính đúng. Nếu principal vắng mặt, cần trả `401` hoặc ứng xử tương ứng; đừng chỉ dựa vào tên parameter. Không dùng ID do người dùng gửi như bằng chứng quyền sở hữu.
+`Principal` is only trustworthy after Spring Security has authenticated the request and bound the identity properly. If principal is absent, return `401` or handle accordingly; do not rely solely on parameter naming. Never use a client-submitted ID as proof of ownership.
 
-### 9.3. Application service kiểm tra version và commit
+### 9.3. Application Service Checking Version and Committing
 
-Đoạn code sau mô tả **hai lớp bảo vệ**: so ETag trước khi áp dụng thay đổi và optimistic lock của JPA khi flush/commit. Việc thực hiện các bước phải nằm trong transaction phù hợp.
+The following snippet illustrates **two layers of protection**: comparing ETag before applying changes and JPA optimistic locking at flush/commit. Executing these steps must occur inside an appropriate transaction.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -648,14 +648,14 @@ public class OrderDraftService {
             String publicId,
             String ifMatch,
             ReplaceDraftRequest request) {
-        // Lookup đã scope theo user/tenant; method thật phải áp
-        // đúng policy và tránh tiết lộ resource ngoài quyền.
+        // Lookup is already scoped by user/tenant; real method must enforce
+        // proper policy and avoid leaking unauthorized resources.
         OrderDraftEntity entity = repository
             .findVisibleForWrite(authenticatedUser, publicId)
             .orElseThrow(ResourceNotFoundException::new);
 
-        // Điều kiện HTTP được so với strong validator hiện hành.
-        // Một API đầy đủ nên parse If-Match theo HTTP grammar.
+        // HTTP precondition is compared against the current strong validator.
+        // A full API should parse If-Match according to HTTP grammar.
         String currentTag = mapper.strongEtag(entity);
         if (!isSingleSupportedStrongTag(ifMatch)) {
             throw new InvalidPreconditionSyntaxException();
@@ -670,8 +670,8 @@ public class OrderDraftService {
         entity.setShippingAddress(request.shippingAddress());
         entity.setDeliveryNote(request.deliveryNote());
 
-        // @Version giúp phát hiện một transaction khác đã ghi
-        // cùng entity kể từ khi row được đọc.
+        // @Version detects whether another transaction has written
+        // the same entity since the row was read.
         entityManager.flush();
 
         return new VersionedDraft(
@@ -680,8 +680,8 @@ public class OrderDraftService {
     }
 
     private static boolean isSingleSupportedStrongTag(String tag) {
-        // Contract minh họa chỉ hỗ trợ một strong tag cụ thể.
-        // Không chấp nhận wildcard, weak tag hoặc danh sách nhiều tag.
+        // Illustrative contract supports only a single specific strong tag.
+        // Rejects wildcards, weak tags, or multi-tag lists.
         return tag != null
             && tag.matches("\"draft-[A-Za-z0-9_-]+-v[0-9]+\"");
     }
@@ -699,11 +699,11 @@ public class OrderDraftService {
 }
 ~~~
 
-Trong mẫu này, `OrderDraftRepository`, `DraftMapper` và các exception là interface/class ứng dụng cần hiện thực. Giả định entity ở mục 7 có getter/setter cần thiết và `@Version`. Nếu dùng `jakarta.transaction.Transactional` cho read, có thể thay bằng `org.springframework.transaction.annotation.Transactional(readOnly = true)` để tối ưu khi dự án dùng Spring transaction management.
+In this pattern, `OrderDraftRepository`, `DraftMapper`, and the exceptions are application interfaces/classes to be implemented. The entity from Section 7 is assumed to have the necessary getters/setters and `@Version`. If using `jakarta.transaction.Transactional` for reads, you may substitute `org.springframework.transaction.annotation.Transactional(readOnly = true)` for optimization when the project uses Spring transaction management.
 
-**Cẩn thận về tính nguyên tử:** `currentTag.equals(ifMatch)` chỉ phát hiện client đã cũ **tại thời điểm service đọc row**. Hai transaction có thể đọc cùng phiên bản và đều vượt qua câu so sánh. Lúc `flush()` hoặc commit, `@Version` phải làm **một transaction thất bại**; nếu mọi đường ghi đều tuân thủ version discipline, không có “hai PUT cùng thắng”. Nếu bỏ `@Version` hoặc cập nhật qua native SQL không điều kiện, chỉ kiểm tra ETag ở application layer sẽ không đủ.
+**Be careful about atomicity:** `currentTag.equals(ifMatch)` only detects that the client is stale **at the time the service reads the row**. Two transactions can read the same version and both pass the comparison. At `flush()` or commit, `@Version` must cause **one transaction to fail**; if all write paths follow version discipline, "two PUTs both winning" cannot occur. If `@Version` is omitted or updates are done via unconditional native SQL, checking the ETag only in the application layer is insufficient.
 
-### 9.4. Một mapper ETag minh họa
+### 9.4. An Illustrative ETag Mapper
 
 ~~~java
 public final class DraftMapper {
@@ -716,19 +716,19 @@ public final class DraftMapper {
     }
 
     public String strongEtag(OrderDraftEntity e) {
-        // Chỉ phù hợp theo GIẢ ĐỊNH: mọi thay đổi representation
-        // JSON đều tăng version, không có biến thể nội dung khác.
+        // Valid only under the ASSUMPTION: every JSON representation change
+        // increments version, with no other content variants.
         return "\"draft-" + e.getPublicId()
             + "-v" + e.getVersion() + "\"";
     }
 }
 ~~~
 
-Tag ở snippet có thêm public ID (ví dụ `"draft-ord_916-v7"`), còn các chuỗi như `"draft-916-v7"` ở ví dụ HTTP là nhãn minh họa độc lập. Trong một API thật, hãy chọn **một cách sinh ETag nhất quán** giữa GET, PUT và PATCH. Không dùng string concatenation với ID tùy ý trong production; giới hạn/encode giá trị hoặc dùng HMAC/hash phù hợp để bảo đảm cú pháp entity-tag hợp lệ và tránh đưa dữ liệu nhạy cảm vào header.
+The tag in the snippet includes the public ID (e.g., `"draft-ord_916-v7"`), whereas strings like `"draft-916-v7"` in the HTTP examples are standalone illustrative labels. In a real API, choose **one consistent ETag generation scheme** across GET, PUT, and PATCH. Do not use raw string concatenation with arbitrary IDs in production; restrict/encode values or use an appropriate HMAC/hash to ensure valid entity-tag syntax and avoid placing sensitive data in headers.
 
-Đừng copy snippet rồi khẳng định strong ETag cho response kết hợp từ service khác. Khi có các phần representation không theo `@Version`, cần một validator phản ánh toàn bộ response hoặc một mô hình resource khác, như đã phân tích ở mục 4.2.
+Do not copy this snippet and claim a strong ETag for a response composed from other services. When parts of the representation do not track `@Version`, you need a validator reflecting the entire response or a different resource model, as analyzed in Section 4.2.
 
-### 9.5. Ánh xạ exception sang 412, 428 và 409
+### 9.5. Mapping Exceptions to 412, 428, and 409
 
 ~~~java
 import java.net.URI;
@@ -783,19 +783,19 @@ public class DraftProblemHandler {
 }
 ~~~
 
-Đoạn trên chỉ minh họa. Khi dùng Hibernate/JPA, optimistic conflict có thể hiện thành exception Jakarta hoặc biến thể khác; phải kiểm tra thực tế translation ở tầng Spring/repository. Chỉ biến **optimistic conflict của endpoint conditional write** thành `412`; đừng bắt mọi `ObjectOptimisticLockingFailureException` trong mọi use case rồi tuyên bố tất cả đều là điều kiện HTTP sai. Một ứng dụng có thể định nghĩa exception chuyên biệt và ánh xạ tại boundary rõ ràng.
+The snippet above is illustrative only. When using Hibernate/JPA, an optimistic conflict may surface as a Jakarta exception or another variant; verify actual translation at the Spring/repository layer. Only convert **optimistic conflicts of a conditional write endpoint** to `412`; do not catch every `ObjectOptimisticLockingFailureException` across all use cases and declare them all failed HTTP preconditions. An application can define a dedicated exception and map it at a clear boundary.
 
-Nếu mapper trả entity sau `flush()` nhưng transaction commit hoặc hành vi phụ thuộc ngoại hệ thống vẫn có thể lỗi, không được gửi status thành công trước khi ranh giới commit tương ứng hoàn tất. Với `@Transactional` trên service, proxy thường hoàn tất transaction trước khi controller xây response, nhưng cần test các failure mode thực tế của ứng dụng.
+If the mapper returns the entity after `flush()` while transaction commit or an external dependency action can still fail, do not send a success status before the corresponding commit boundary completes. With `@Transactional` on the service, the proxy normally finishes the transaction before the controller builds the response, but actual failure modes of the application must be tested.
 
-### 9.6. Xác thực, tenant scope và lỗi không lộ thông tin
+### 9.6. Authentication, Tenant Scope, and Non-Leaking Errors
 
-Các phương thức `findVisibleForRead`/`findVisibleForWrite` phải áp dụng policy người dùng và tenant. Không cho một client truy cập ID của tenant khác rồi suy ra từ `412` rằng resource đang ở phiên bản nào. Thứ tự auth, kiểm tra quyền và conditional write cần thiết kế để không tiết lộ nội dung resource ngoài quyền.
+`findVisibleForRead`/`findVisibleForWrite` must enforce user and tenant policies. Do not let a client access another tenant's ID and infer from `412` what version the resource is at. The order of auth, authorization checks, and conditional write must be designed not to disclose unauthorized resource content.
 
-Nếu user không có quyền, có thể dùng `403` hoặc `404` theo chính sách che sự tồn tại. Không trả current ETag và representation cho người chưa đủ quyền chỉ để giúp họ giải quyết xung đột. Khi nhận `If-Match` mạnh, server vẫn phải kiểm tra **trạng thái nghiệp vụ** (`DRAFT` hay không) và validation đầu vào.
+If a user lacks permission, `403` or `404` may be used per existence-hiding policy. Do not return the current ETag and representation to an unauthorized caller merely to help them resolve a conflict. When receiving a strong `If-Match`, the server must still validate **business state** (`DRAFT` or not) and input validation.
 
-## 10. Đường đi khác: dùng một câu UPDATE nguyên tử
+## 10. Alternative Path: Using a Single Atomic UPDATE Statement
 
-Với một số endpoint rất đơn giản, không nhất thiết phải load toàn bộ entity và flush qua ORM. Có thể dùng SQL condition:
+For very simple endpoints, it is not always necessary to load the whole entity and flush via an ORM. A conditional SQL update can be used:
 
 ~~~sql
 UPDATE order_drafts
@@ -810,140 +810,140 @@ WHERE public_id = :id
   AND version = :expected_version;
 ~~~
 
-Lấy số hàng ảnh hưởng và xử lý:
+Check the affected row count and handle accordingly:
 
 ~~~text
 affectedRows = executeConditionalUpdate(...)
 if affectedRows == 1:
     COMMIT
-    return 200/204 + validator mới được xác định đúng
+    return 200/204 + accurately determined new validator
 else:
-    kiểm tra resource/quyền/trạng thái theo chính sách
-    trả 404/403/409/412 thích hợp, không ghi đè
+    check resource/permission/state per policy
+    return appropriate 404/403/409/412 without overwriting
 ~~~
 
-**Không tạo ETag mới bằng cách giả định version luôn đúng nếu commit chưa thành công.** Với database có `RETURNING`, có thể lấy version mới từ câu UPDATE; cách khác là đọc lại đúng transaction hoặc query sau commit theo quy tắc consistency phù hợp.
+**Do not fabricate a new ETag by assuming the version is always right if the commit has not succeeded.** With databases supporting `RETURNING`, the new version can be obtained from the UPDATE statement; another option is re-reading within the same transaction or querying post-commit under appropriate consistency rules.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **Expected version** được xác định từ strong ETag của client.
-- **Actual version** hiện tại chỉ nên được tiết lộ nếu caller được phép.
-- **Business predicate** có thể chặn cập nhật dù version khớp.
-- **Lỗi hạ tầng** khi query/commit phải là lỗi HTTP phù hợp, không đánh đồng với `412`.
+- **Expected version** is derived from the client's strong ETag.
+- **Actual current version** should only be disclosed if the caller is authorized.
+- **Business predicate** can block an update even when the version matches.
+- **Infrastructure errors** during query/commit must map to appropriate HTTP errors, never conflated with `412`.
 
-Nếu một request vừa tạo row và vừa cập nhật nhiều bảng/ghi outbox, thao tác compare-and-swap phải nằm trong giao dịch bảo đảm mọi thay đổi nghiệp vụ liên quan commit cùng nhau. HTTP precondition không tự thay thế giao dịch đó.
+If a request creates a row and updates multiple tables/writes to an outbox, the compare-and-swap operation must lie inside a transaction ensuring all related business changes commit together. HTTP preconditions do not replace that transaction.
 
-## 11. Hành vi client khi nhận 412: đừng tự động ghi lại
+## 11. Client Behavior Upon Receiving 412: Do Not Auto-Overwrite
 
-Client B nhận `412` không nên ngay lập tức GET latest ETag rồi gửi lại **cùng payload cũ**. Như vậy đã **vô hiệu hóa** bảo vệ mất cập nhật: client chỉ xin validator mới để ghi đè dữ liệu vừa thay đổi của người khác.
+Client B receiving `412` should not immediately GET the latest ETag and re-send **the same old payload**. Doing so **nullifies** lost-update protection: the client merely fetches a fresh validator to overwrite someone else's just-committed data.
 
-### 11.1. Flow xử lý có ý thức
+### 11.1. Conscious Handling Flow
 
 ~~~mermaid
 flowchart TD
-    A["GET resource + ETag"] --> B["Người dùng chỉnh form"]
+    A["GET resource + ETag"] --> B["User edits form"]
     B --> C["PUT/PATCH + If-Match"]
     C --> D{"HTTP status?"}
-    D -- "200/204" --> E["Lưu thành công; giữ ETag mới"]
-    D -- "412" --> F["GET representation mới nhất"]
-    F --> G["So sánh bản gốc, thay đổi local, bản mới"]
-    G --> H{"Có thể gộp an toàn?"}
-    H -- "Không" --> I["Hiển thị xung đột; người dùng quyết định"]
-    H -- "Có, theo domain rule" --> J["Tạo payload mới từ bản mới"]
+    D -- "200/204" --> E["Save succeeded; keep new ETag"]
+    D -- "412" --> F["GET latest representation"]
+    F --> G["Compare base, local changes, remote"]
+    G --> H{"Can merge safely?"}
+    H -- "No" --> I["Display conflict; user decides"]
+    H -- "Yes, per domain rules" --> J["Build new payload from latest version"]
     I --> J
-    J --> K["Gửi lại với ETag mới sau xác nhận"]
+    J --> K["Resubmit with new ETag after confirmation"]
     K --> D
-    D -- "428" --> L["Đọc ETag và gửi request có điều kiện"]
-    D -- "409" --> M["Giải thích state conflict; không ép ghi"]
-    D -- "401/403/404" --> N["Xử lý quyền/tài nguyên"]
-    D -- "429/503" --> O["Backoff theo hợp đồng"]
+    D -- "428" --> L["Read ETag and send conditional request"]
+    D -- "409" --> M["Explain state conflict; do not force write"]
+    D -- "401/403/404" --> N["Handle auth/resource error"]
+    D -- "429/503" --> O["Backoff per contract"]
 ~~~
 
-Flow này không đề nghị client tự động retry vô hạn. Khi request có side effect ngoài việc cập nhật row, cần cân nhắc idempotency, timeout và điều kiện retry riêng.
+This flow does not advise the client to automatically retry indefinitely. When a request has side effects beyond updating a row, separate idempotency, timeout, and retry conditions must be considered.
 
-### 11.2. So sánh ba phiên bản khi giải quyết xung đột
+### 11.2. Comparing Three Versions During Conflict Resolution
 
-Một UI có thể giữ:
+A UI can retain:
 
-- **Base:** representation mà người dùng bắt đầu chỉnh (version 7).
-- **Local:** dữ liệu người dùng thay đổi dựa trên base.
-- **Remote:** representation mới nhất trên server (version 8).
+- **Base:** the representation the user started editing (version 7).
+- **Local:** the data the user changed relative to base.
+- **Remote:** the latest representation on the server (version 8).
 
-Ví dụ:
+Example:
 
-| Field | Base v7 | Local của B | Remote v8 của A | Gợi ý |
+| Field | Base v7 | B's Local | A's Remote v8 | Suggestion |
 |---|---|---|---|---|
-| `shippingAddress` | 12 Nguyễn Trãi | 12 Nguyễn Trãi | 58 Lê Lợi | Giữ remote, vì B không sửa field này |
-| `deliveryNote` | Giao giờ hành chính | Để trước cửa | Giao giờ hành chính | Có thể giữ local nếu domain cho phép |
+| `shippingAddress` | 12 Nguyễn Trãi | 12 Nguyễn Trãi | 58 Lê Lợi | Keep remote, since B did not edit this field |
+| `deliveryNote` | Giao giờ hành chính | Để trước cửa | Giao giờ hành chính | Can keep local if domain allows |
 
-Nếu domain coi hai trường độc lập, có thể gộp thành địa chỉ mới + ghi chú mới rồi gửi request với version 8. Nhưng nếu cả hai người cùng thay `shippingAddress`, hoặc ghi chú phụ thuộc địa chỉ, client cần quyết định rõ; không tự động coi update B “mới hơn” là đúng.
+If the domain considers the two fields independent, they can be merged into the new address + new note and submitted with version 8. However, if both edited `shippingAddress`, or delivery note depends on the address, the client needs an explicit decision; never automatically treat B's update as "newer" and therefore right.
 
-### 11.3. Chỉnh sửa offline
+### 11.3. Offline Editing
 
-Ứng dụng mobile có thể giữ bản nháp khi mất mạng. Một giờ sau, validator cũ không còn khớp. `If-Match` vẫn có giá trị: nó **phát hiện** xung đột, không bảo đảm tự giải quyết. Thiết kế offline cần lưu base ETag/representation, thời điểm chỉnh, các local changes và chính sách gộp. Với hệ thống cộng tác tài liệu thời gian thực, có thể cần mô hình chuyên biệt như operation transformation hoặc CRDT, không kỳ vọng một ETag giải quyết toàn bộ merge.
+A mobile app might hold a draft while offline. An hour later, the old validator no longer matches. `If-Match` remains valuable: it **detects** the conflict, though it does not guarantee automatic resolution. Offline design should store the base ETag/representation, edit timestamp, local changes, and merge policy. For real-time collaborative document systems, specialized models such as operational transformation or CRDTs may be needed; do not expect a single ETag to solve all merging.
 
-## 12. Idempotency khác concurrency control
+## 12. Idempotency Differs from Concurrency Control
 
-Hai khái niệm thường bị trộn:
+Two concepts are frequently conflated:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question Answered | Example |
 |---|---|---|
-| **`If-Match` / OCC** | “Tôi đang sửa đúng phiên bản mình đã đọc chứ?” | Không cho client B ghi đè thay đổi A |
-| **`Idempotency-Key`** | “Tôi đã gửi chính yêu cầu này rồi; retry có tạo tác động thứ hai không?” | Client mất response POST tạo đơn nhưng retry không tạo đơn thứ hai |
-| **Business constraint** | “Dù request không bị trùng và version đúng, thao tác có hợp lệ không?” | Đơn đã giao thì không được hủy trực tiếp |
+| **`If-Match` / OCC** | "Am I editing the exact version I read?" | Prevent client B from overwriting A's change |
+| **`Idempotency-Key`** | "I already sent this exact request; will a retry cause a second effect?" | Client loses POST order-creation response, yet retry does not create a second order |
+| **Business constraint** | "Even with no duplicate request and a valid version, is the action legal?" | A shipped order cannot be cancelled directly |
 
-### 12.1. Khi response PUT/PATCH bị mất
+### 12.1. When a PUT/PATCH Response Is Lost
 
-Client gửi `PUT` kèm `If-Match: "v7"`, server đã commit version 8 nhưng response bị mất. Client retry **y nguyên request** với `"v7"` có thể nhận `412` vì precondition giờ không khớp. Điều này **không nhất thiết có nghĩa lần đầu thất bại**.
+A client sends `PUT` with `If-Match: "v7"`, the server commits version 8, but the response is lost. When the client retries the **exact same request** with `"v7"`, it may receive `412` because the precondition no longer matches. This **does not necessarily mean the first attempt failed**.
 
-Cách xử lý:
+How to handle:
 
-1. Client GET latest và so sánh resource có phản ánh ý định đã gửi không; chú ý có thể có tác động từ client khác sau đó.
-2. Nếu endpoint có cơ chế idempotency được thiết kế cho thay đổi có tác động, dùng khóa request và dữ liệu đối soát thích hợp.
-3. Không tự bỏ `If-Match` khi retry chỉ để “đảm bảo lần này thành công”.
-4. Không khẳng định status của hai lần gọi sẽ giống hệt nhau: idempotent theo HTTP không yêu cầu response giống nhau.
+1. The client GETs the latest state and checks whether the resource reflects the intended change; note that another client may have acted afterward.
+2. If the endpoint has an idempotency mechanism designed for side-effecting changes, use an appropriate request key and reconciliation data.
+3. Do not drop `If-Match` on retry just to "make sure it succeeds this time."
+4. Do not assume two invocations will return identical status codes: HTTP idempotency does not require identical responses.
 
-### 12.2. Khi POST command chạy cạnh tranh
+### 12.2. When POST Commands Run Concurrently
 
-Hai client cùng yêu cầu `POST /orders/{id}/confirmations` có thể đều gửi đúng ETag cũ. Nếu nghiệp vụ chỉ cho xác nhận một lần, backend vẫn cần transaction, unique constraint, domain state và/hoặc idempotency. Không thay các biện pháp nghiệp vụ bằng việc “có ETag rồi” vì quy trình có thể chạm nhiều tài nguyên và dịch vụ.
+Two clients concurrently calling `POST /orders/{id}/confirmations` could both send the same old ETag. If the business allows confirming only once, the backend still needs transactions, unique constraints, domain state, and/or idempotency. Do not replace business safeguards with "we already have an ETag," because a workflow may touch multiple resources and services.
 
-## 13. Cache, conditional GET và tính nhất quán
+## 13. Caching, Conditional GET, and Consistency
 
-### 13.1. Cached representation vẫn có thể là phiên bản cũ
+### 13.1. Cached Representations Can Still Be Stale
 
-Client có thể nhận representation từ cache với ETag `v7` trong khi origin đã có `v8`. Điều này không tự gây mất dữ liệu nếu server **luôn kiểm tra `If-Match` trên origin/cơ chế bảo đảm đúng** trước khi ghi. Response `412` báo client refresh và gộp.
+A client may receive a representation from cache with ETag `v7` while the origin already holds `v8`. This does not cause data loss if the server **always verifies `If-Match` at the origin/authoritative store** before writing. A `412` response instructs the client to refresh and merge.
 
-Một proxy không được tự quyết định rằng một PUT/PATCH có điều kiện thành công chỉ vì có bản cache v7. Với API có cache phân quyền hoặc nhiều bản sao đọc, hãy đảm bảo conditional write kiểm soát được **current committed state**, không chỉ so với bản replica trễ.
+A proxy must not decide on its own that a conditional PUT/PATCH succeeds merely because it holds a v7 cached entry. For APIs with authorized caches or read replicas, ensure conditional writes validate against **current committed state**, not a lagging replica.
 
-### 13.2. ETag dùng cho đọc và ghi có liên quan nhưng mục tiêu khác
+### 13.2. Using ETag for Reads and Writes Are Related but Have Different Goals
 
-| Tình huống | Header request | Response thường gặp | Mục tiêu |
+| Scenario | Request Header | Typical Response | Goal |
 |---|---|---|---|
-| GET lần đầu | Không có điều kiện | `200` + ETag | Lấy representation và validator |
-| GET kiểm tra cache | `If-None-Match` | `304` hoặc `200` | Giảm tải nội dung khi representation chưa đổi |
-| PUT/PATCH chỉnh sửa | `If-Match` | `200/204` hoặc `412` | Ngăn ghi từ phiên bản lỗi thời |
-| PUT tạo nếu chưa tồn tại | `If-None-Match: *` | `201` hoặc `412` | Tránh ghi đè resource đã có |
+| Initial GET | Unconditional | `200` + ETag | Obtain representation and validator |
+| Cache-validating GET | `If-None-Match` | `304` or `200` | Reduce payload transfer when representation is unchanged |
+| PUT/PATCH edit | `If-Match` | `200/204` or `412` | Prevent writing from a stale version |
+| PUT create-if-absent | `If-None-Match: *` | `201` or `412` | Avoid overwriting an existing resource |
 
-Một resource có thể chọn `Cache-Control: no-store` vì chứa dữ liệu nhạy cảm nhưng **vẫn phát `ETag` phục vụ conditional write**. ETag không bắt buộc response phải được cache. Nếu API sử dụng `private, max-age=...`, phải xét yêu cầu quyền riêng tư, khả năng stale và cập nhật affordance phù hợp.
+A resource can choose `Cache-Control: no-store` because it contains sensitive data while **still issuing `ETag` to support conditional writes**. Using ETag does not force a response to be cached. If an API uses `private, max-age=...`, privacy requirements, staleness tolerance, and appropriate refresh affordances must be considered.
 
-### 13.3. ETag và representation variants
+### 13.3. ETag and Representation Variants
 
-Nếu cùng URI có JSON và XML, hoặc JSON theo các ngôn ngữ/quyền khác nhau, những representation có nội dung khác có thể cần validator khác. Đừng dùng một strong ETag cho mọi biến thể chỉ vì cùng row version nếu chúng không đáp ứng điều kiện so khớp mạnh.
+If the same URI serves JSON and XML, or JSON varying by language/permissions, representations with different content may require different validators. Do not share one strong ETag across all variants merely because they share a row version if they do not satisfy strong matching requirements.
 
-Trong thiết kế bảo vệ PUT/PATCH, chọn **một representation cập nhật rõ ràng** và một quy tắc validator ổn định để client biết ETag nào gửi lại. Nếu không thể đối chiếu điều kiện với resource logic một cách chính xác, xem xét resource con riêng, version cho aggregate hoặc precondition ở command-specific contract.
+When designing protection for PUT/PATCH, pick **a clear updatable representation** and a stable validator rule so clients know which ETag to return. If conditions cannot be accurately reconciled with resource logic, consider separate sub-resources, an aggregate version, or preconditions in a command-specific contract.
 
-## 14. OpenAPI: phải công bố precondition như một phần hợp đồng
+## 14. OpenAPI: Preconditions Must Be Published as Part of the Contract
 
-Một API chỉ viết “PUT cập nhật draft” mà không ghi yêu cầu `If-Match` khiến client không biết tại sao nhận `428`. OpenAPI cần mô tả:
+An API documenting only "PUT updates draft" without mentioning the `If-Match` requirement leaves clients confused when they receive `428`. OpenAPI should describe:
 
-- Resource URI và request schema.
-- Header `If-Match` bắt buộc, cách lấy strong ETag từ GET.
-- Response `200`/`204` kèm ETag mới.
-- `412` khi current validator không khớp, `428` khi thiếu điều kiện.
-- `409` khi xung đột domain, `401/403/404` khi không được phép/không có.
-- Problem Details và quy tắc retry/refresh.
+- Resource URI and request schema.
+- Required `If-Match` header and how to retrieve the strong ETag from GET.
+- `200`/`204` responses accompanied by the new ETag.
+- `412` when the current validator mismatches, `428` when the precondition is missing.
+- `409` on domain conflict, `401/403/404` when unauthorized/missing.
+- Problem Details and retry/refresh rules.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Abbreviated OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -958,29 +958,29 @@ paths:
         required: true
         schema: {type: string}
     get:
-      summary: Đọc draft và strong ETag hiện tại
+      summary: Read draft and current strong ETag
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Draft được phép đọc
+          description: Authorized draft
           headers:
             ETag:
               required: true
-              description: Strong validator của representation draft
+              description: Strong validator of the draft representation
               schema: {type: string}
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Draft'
         '304':
-          description: Representation chưa đổi khi GET có If-None-Match
+          description: Representation unchanged on GET with If-None-Match
         '401':
-          description: Cần xác thực
+          description: Authentication required
         '404':
-          description: Không tìm thấy hoặc không công bố draft
+          description: Draft not found or not disclosed
     put:
-      summary: Thay thế phần có thể chỉnh của draft có điều kiện
+      summary: Conditionally replace editable fields of draft
       security:
         - bearerAuth: []
       parameters:
@@ -988,9 +988,9 @@ paths:
           in: header
           required: true
           description: |
-            Strong ETag lấy từ GET draft.
-            Contract này yêu cầu một validator mạnh cụ thể,
-            không nhận wildcard hoặc danh sách nhiều ETag.
+            Strong ETag retrieved from GET draft.
+            This contract requires a specific strong validator,
+            rejecting wildcards or multi-ETag lists.
           schema: {type: string}
           example: '"draft-ord_916-v7"'
       requestBody:
@@ -1001,7 +1001,7 @@ paths:
               $ref: '#/components/schemas/ReplaceDraftRequest'
       responses:
         '200':
-          description: Draft đã cập nhật, trả representation và ETag mới
+          description: Draft updated, returns new representation and ETag
           headers:
             ETag:
               required: true
@@ -1011,27 +1011,27 @@ paths:
               schema:
                 $ref: '#/components/schemas/Draft'
         '400':
-          description: Request hoặc cú pháp điều kiện không được hỗ trợ
+          description: Invalid request or unsupported precondition syntax
         '401':
-          description: Cần xác thực
+          description: Authentication required
         '403':
-          description: Không có quyền
+          description: Forbidden
         '404':
-          description: Không tìm thấy hoặc không công bố draft
+          description: Draft not found or not disclosed
         '409':
-          description: Domain state không cho phép cập nhật
+          description: Domain state does not allow update
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '412':
-          description: Validator lỗi thời hoặc không khớp
+          description: Stale or mismatched validator
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '428':
-          description: Thiếu precondition theo chính sách API
+          description: Missing precondition per API policy
           content:
             application/problem+json:
               schema:
@@ -1076,13 +1076,13 @@ components:
         code: {type: string}
 ~~~
 
-**Lưu ý:** OpenAPI `required: true` chỉ mô tả yêu cầu header cho client/tooling, không tự ép server trả `428`. Runtime phải kiểm tra, và contract tests phải xác nhận. `additionalProperties: false` trong schema cũng không tự khiến Jackson từ chối field lạ nếu runtime chưa cấu hình tương ứng.
+**Note:** OpenAPI `required: true` only documents the header requirement for clients/tooling; it does not automatically force the server to return `428`. The runtime must enforce it, and contract tests must verify it. Similarly, `additionalProperties: false` in the schema does not make Jackson reject unknown fields unless the runtime is configured accordingly.
 
-OpenAPI cho phép mô tả nhiều mã thành công như `200` hoặc `204`, nhưng nên chọn **một hành vi chính** cho từng endpoint để client đỡ nhầm. Ví dụ ở đây chọn `200` + body + ETag khi PUT thành công; response PATCH ở mục 5 minh họa tùy chọn `204`.
+OpenAPI allows describing multiple success codes such as `200` or `204`, but you should pick **one primary behavior** per endpoint to avoid confusing clients. For instance, here `200` + body + ETag is chosen when PUT succeeds; the PATCH response in Section 5 illustrates the `204` option.
 
-## 15. Kiểm thử: phải tái hiện race condition, không chỉ gửi request nối tiếp
+## 15. Testing: Must Reproduce Race Conditions, Not Just Sequential Requests
 
-Nếu chỉ test:
+If you only test:
 
 ~~~text
 GET version 7
@@ -1090,36 +1090,36 @@ PUT If-Match version 7 => 200
 PUT If-Match version 7 => 412
 ~~~
 
-ta mới kiểm tra việc server phát hiện **stale request theo thứ tự**. Chưa chứng minh hai request thực sự đồng thời không cùng thắng tại khe hở giữa check và save. Cần cả hai loại test.
+you have only verified that the server detects a **sequentially stale request**. You have not proved that two truly concurrent requests cannot both win in the gap between check and save. Both kinds of tests are required.
 
-### 15.1. Ma trận kiểm thử hợp đồng
+### 15.1. Contract Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| GET draft thuộc quyền | `200` và strong ETag, schema đúng |
-| GET với If-None-Match khớp | `304` khi điều kiện hợp lệ, không có body |
-| PUT đúng strong ETag | `200` + body mới, strong ETag thay đổi |
-| PATCH đúng strong ETag | `200/204` theo contract, không mất field ngoài phạm vi |
-| PUT không có `If-Match` | `428`, DB không đổi |
-| PUT với stale `If-Match` | `412`, DB không đổi |
-| PUT với weak ETag | Không được coi là strong match; lỗi theo contract |
-| PUT với `If-Match: *` | Không được bypass yêu cầu version cụ thể của API |
-| PUT với nhiều ETag khi API chỉ cho phép một | Từ chối theo contract; không âm thầm chọn tag đầu |
-| PUT với ETag sai resource | Không cho phép ghi, không lộ resource ngoài quyền |
-| GET sau PATCH thành công | Trả representation và ETag mới nhất |
-| Hai PUT cạnh tranh cùng ETag | Đúng một thay đổi thắng, yêu cầu còn lại bị chặn |
-| Request đúng ETag nhưng draft đã xác nhận | `409` nếu domain không cho sửa và precondition đã thỏa |
-| User khác tenant biết ID/ETag | `403` hoặc `404`, không ghi hoặc đọc dữ liệu |
-| Token bị thu hồi sau GET | Không được PUT bằng ETag cũ nếu quyền không còn |
-| Client retry sau mất response | Không tự tạo tác động trùng; quy tắc retry được công bố |
-| Update native SQL bỏ version | Test phát hiện validator không đổi hoặc lost update |
-| Hai service instance khác nhau | OCC vẫn hoạt động nhờ DB, không dựa vào lock trong memory |
-| Cache/replica trả ETag cũ | Conditional write tại origin/nguồn đúng vẫn chặn stale edit |
-| Field không cho sửa trong JSON | Không có mass assignment, thông báo validation đúng |
+| Authorized GET draft | `200` and strong ETag, valid schema |
+| GET with matching If-None-Match | `304` when condition valid, no body |
+| PUT with valid strong ETag | `200` + new body, strong ETag changes |
+| PATCH with valid strong ETag | `200/204` per contract, out-of-scope fields preserved |
+| PUT without `If-Match` | `428`, DB unchanged |
+| PUT with stale `If-Match` | `412`, DB unchanged |
+| PUT with weak ETag | Must not count as strong match; error per contract |
+| PUT with `If-Match: *` | Must not bypass the API's specific-version requirement |
+| PUT with multiple ETags when API allows only one | Rejected per contract; do not silently pick the first tag |
+| PUT with ETag from wrong resource | Write disallowed, unauthorized resource not leaked |
+| GET after successful PATCH | Returns latest representation and ETag |
+| Two competing PUTs with same ETag | Exactly one change wins, the other is blocked |
+| Request with valid ETag on confirmed draft | `409` if domain forbids editing and precondition passed |
+| Cross-tenant user knowing ID/ETag | `403` or `404`, no data read or written |
+| Token revoked after GET | Must not allow PUT with old ETag once permission is gone |
+| Client retry after lost response | Does not automatically create duplicate effects; retry rules documented |
+| Native SQL update omitting version | Test detects unchanged validator or lost update |
+| Two different service instances | OCC still works via DB, not relying on in-memory locks |
+| Stale ETag returned by cache/replica | Conditional write at authoritative origin still blocks stale edit |
+| Uneditable field in JSON | No mass assignment, proper validation message |
 
-### 15.2. Test định kỳ với curl
+### 15.2. Periodic Testing with curl
 
-Lấy representation và ETag:
+Retrieve representation and ETag:
 
 ~~~bash
 curl -i "https://api.example.test/v1/order-drafts/ord_916" \
@@ -1127,7 +1127,7 @@ curl -i "https://api.example.test/v1/order-drafts/ord_916" \
   -H "Accept: application/json"
 ~~~
 
-Gửi thay đổi có điều kiện (thay đúng ETag đã nhận từ server):
+Send conditional change (substituting the exact ETag received from the server):
 
 ~~~bash
 curl -i -X PUT "https://api.example.test/v1/order-drafts/ord_916" \
@@ -1137,7 +1137,7 @@ curl -i -X PUT "https://api.example.test/v1/order-drafts/ord_916" \
   -d '{"shippingAddress":"58 Lê Lợi","deliveryNote":"Giao giờ hành chính"}'
 ~~~
 
-Gửi lại ETag cũ với nội dung khác để thấy `412`:
+Resend the old ETag with different content to observe `412`:
 
 ~~~bash
 curl -i -X PUT "https://api.example.test/v1/order-drafts/ord_916" \
@@ -1147,13 +1147,13 @@ curl -i -X PUT "https://api.example.test/v1/order-drafts/ord_916" \
   -d '{"shippingAddress":"12 Nguyễn Trãi","deliveryNote":"Để trước cửa"}'
 ~~~
 
-Các URL, token và ETag là **giá trị minh họa**, không phải endpoint thực. Nếu test chạy trên Windows PowerShell, cách quote/escape shell có thể khác ví dụ bash. Với một resource vừa được chỉnh bởi người khác trong lúc test, kết quả cũng phải được đánh giá theo phiên bản thực tế.
+URLs, tokens, and ETags are **illustrative values**, not live endpoints. If running tests in Windows PowerShell, shell quoting/escaping rules may differ from bash examples. For a resource edited by someone else during testing, evaluate results against the actual version.
 
-### 15.3. MockMvc minh họa điều kiện HTTP
+### 15.3. MockMvc Illustrating HTTP Preconditions
 
 ~~~java
-// Assertions minh họa; cần @WebMvcTest, mock service, principal,
-// exception handler và dữ liệu test đúng. Không phải class độc lập.
+// Illustrative assertions; requires @WebMvcTest, mocked service, principal,
+// exception handler, and valid test data. Not a standalone class.
 
 mockMvc.perform(get("/v1/order-drafts/ord_916"))
     .andExpect(status().isOk())
@@ -1175,24 +1175,24 @@ mockMvc.perform(put("/v1/order-drafts/ord_916")
     .andExpect(status().isPreconditionFailed());
 ~~~
 
-Mock service phải được cấu hình trả exception phù hợp cho stale request. Kiểm tra controller không tự chứng minh DB CAS hoạt động; cần integration test qua persistence thực. Test phải xác nhận **DB không đổi** khi `412`, không chỉ nhìn status.
+The mock service must be configured to throw the appropriate exception for stale requests. Controller tests alone do not prove DB CAS works; integration tests against real persistence are required. Tests must assert that **the DB did not change** on `412`, not merely inspect the status code.
 
-### 15.4. Test cạnh tranh với hàng rào đồng bộ
+### 15.4. Concurrency Test with a Synchronization Barrier
 
-Ý tưởng integration test:
+Integration test design:
 
 ~~~text
-1. Chuẩn bị DB: draft ord_916 version 7, address=A0, note=N0.
-2. Cả client A và B GET cùng strong ETag version 7.
-3. Tạo hai luồng A/B; dùng barrier cho chúng gửi PUT cùng lúc.
-4. A muốn {address=A1, note=N0}; B muốn {address=A0, note=N1}.
-5. Thu cả hai response và trạng thái DB cuối.
-6. Kỳ vọng đúng một request thành công (200), một request nhận 412.
-7. DB phải phản ánh đúng toàn bộ payload của request thắng.
-8. Không được xuất hiện trạng thái pha trộn sai hoặc mất version increment.
+1. Prepare DB: draft ord_916 version 7, address=A0, note=N0.
+2. Both client A and B GET the same strong ETag version 7.
+3. Create two threads A/B; use a barrier so they send PUT concurrently.
+4. A wants {address=A1, note=N0}; B wants {address=A0, note=N1}.
+5. Collect both responses and final DB state.
+6. Expect exactly one request succeeds (200), one receives 412.
+7. DB must reflect the exact full payload of the winning request.
+8. No invalid mixed state or lost version increment may occur.
 ~~~
 
-Một mẫu Java concurrency test tối giản (phần `sendPut` và fixture phải được hiện thực trong test tích hợp thật):
+A minimal Java concurrency test pattern (`sendPut` and fixtures must be implemented in a real integration test):
 
 ~~~java
 import java.util.Set;
@@ -1229,40 +1229,40 @@ try {
 }
 ~~~
 
-Đoạn code minh họa logic đồng bộ test, không chạy độc lập: `sendPut`, `sharedEtag`, database fixture và imports/test class phải được tạo. **Một lần chạy đồng thời chưa bảo đảm hai transaction đọc cùng version trước khi ghi**; để tái hiện lỗi check-then-act, integration test nên có hook/barrier ở chính tầng service/repository sau khi đọc version nhưng trước khi ghi (trong môi trường test có kiểm soát), hoặc chạy stress test nhiều lần trên hạ tầng có khả năng concurrency thật.
+This snippet illustrates test synchronization logic and does not run standalone: `sendPut`, `sharedEtag`, database fixtures, and imports/test class must be provided. **A single concurrent run does not guarantee both transactions read the same version before writing**; to reproduce check-then-act bugs deterministically, integration tests should place a hook/barrier at the service/repository layer right after reading the version and before writing (in a controlled test environment), or run repeated stress tests on real concurrent infrastructure.
 
-Đồng thời cần test “hai sửa không chồng field” theo chính sách merge đã chọn. Với endpoint PUT replacement + `If-Match` trong bài, vẫn chỉ một request trên shared ETag được phép thắng; nếu muốn merge thành công cả hai, đó phải là hành vi mới được thiết kế và kiểm thử.
+Also test "two edits on non-overlapping fields" according to the chosen merge policy. With the replacement PUT + `If-Match` endpoint in this lesson, only one request on the shared ETag is allowed to win; if you want both to merge successfully, that must be explicitly designed and tested behavior.
 
-### 15.5. Tiêm lỗi và test trên nhiều instance
+### 15.5. Fault Injection and Multi-Instance Testing
 
-- API A và API B cùng dùng một DB: cùng nhận `If-Match` version 7, không được cùng trả thành công sau hai bản ghi cạnh tranh.
-- Transaction A đọc version 7, transaction B commit version 8 trước khi A flush: A phải thất bại bằng optimistic conflict và không commit.
-- Native/batch update từ hệ khác thay dữ liệu công khai: ETag/version phải đổi hoặc nguồn cập nhật phải bị chặn để không phá OCC.
-- Connection mất sau commit: client phải có cách phát hiện kết quả thực, không tự bỏ precondition để retry.
-- Replica đọc chậm: client có thể nhận validator cũ, nhưng origin không được ghi dựa trên validator stale đó.
-- Resource bị xóa/thu hồi quyền giữa GET và PUT: không được ghi, lỗi theo policy và không lộ dữ liệu ngoài quyền.
-- Validation và domain checks phải chạy trong transaction/quy tắc cạnh tranh hợp lý, không chỉ ở UI.
+- API A and API B sharing one DB: both receive `If-Match` version 7; they must never both return success after two competing writes.
+- Transaction A reads version 7, transaction B commits version 8 before A flushes: A must fail with an optimistic conflict and not commit.
+- Native/batch update from another system alters exposed data: ETag/version must change or the update source must be blocked from breaking OCC.
+- Connection lost after commit: the client must have a way to discover the real outcome rather than dropping the precondition to retry.
+- Lagging read replica: a client might receive an old validator, yet the origin must not write based on that stale validator.
+- Resource deleted/permission revoked between GET and PUT: write must fail, error per policy without leaking unauthorized data.
+- Validation and domain checks must run inside the transaction/concurrency rules, not only in the UI.
 
-## 16. Bài tập tổng hợp: hai người chỉnh thông tin giao hàng
+## 16. Capstone Exercise: Two People Editing Delivery Information
 
-**Bối cảnh:** API có resource `/v1/order-drafts/{id}` gồm địa chỉ nhận, ghi chú giao hàng, lựa chọn khung giờ, trạng thái và phiên bản nội bộ. Khách hàng và nhân viên hỗ trợ có thể cùng mở form. Địa chỉ nhận quyết định vùng giao và phí vận chuyển; một số trạng thái không cho sửa.
+**Context:** An API exposes `/v1/order-drafts/{id}` with shipping address, delivery note, delivery time slot, status, and internal version. Both the customer and a support agent may open the form simultaneously. The shipping address determines delivery zone and shipping fee; certain states forbid editing.
 
-### 16.1. Yêu cầu
+### 16.1. Requirements
 
-1. **Vẽ timeline lost update** khi khách đổi địa chỉ, support đổi ghi chú nhưng gửi PUT toàn bộ dữ liệu từ bản cũ.
-2. **Thiết kế GET response** có strong ETag và JSON không lộ trường nội bộ. Trình bày tại sao `@Version` của JPA chỉ là một thành phần của validator.
-3. **Viết PUT hoặc PATCH contract** với `If-Match`, request DTO allowlist và response `200`/`204` phù hợp.
-4. **Định nghĩa cách xử lý** khi thiếu `If-Match` (`428`), ETag stale (`412`), draft đã xác nhận (`409`), user ngoài tenant (`403/404`) và request sai (`400/422`).
-5. **Thiết kế cơ chế ghi nguyên tử** dùng `@Version` hoặc câu `UPDATE ... WHERE version = expected`; chứng minh không có race giữa kiểm tra và ghi.
-6. **Đánh giá merge:** Nếu địa chỉ và ghi chú thay đổi độc lập thì có gộp được không? Nếu khung giờ giao phụ thuộc địa chỉ thì phải xử lý ra sao?
-7. **Thiết kế UI xử lý 412** dùng base/local/remote, có lựa chọn refresh/merge, không tự động ghi đè.
-8. **Viết OpenAPI** nêu `ETag` trong GET, `If-Match` bắt buộc trên write, Problem Details, mã lỗi và security scheme.
-9. **Viết ít nhất 12 test** gồm request tuần tự, thực sự cạnh tranh, ngoài quyền, lỗi domain, lost response, ETag weak, wildcard, cache stale và native SQL.
-10. **Đề xuất observability:** metric conflict rate, latency, retry, tỉ lệ lưu thành công sau khi gộp và cảnh báo khi xuất hiện hai request cạnh tranh cùng thành công.
+1. **Draw the lost update timeline** when the customer changes the address and support changes the note, both sending full-data PUTs from the old version.
+2. **Design the GET response** with a strong ETag and JSON not exposing internal fields. Explain why JPA `@Version` is only one component of the validator.
+3. **Write a PUT or PATCH contract** with `If-Match`, a request DTO allowlist, and appropriate `200`/`204` responses.
+4. **Define handling** for missing `If-Match` (`428`), stale ETag (`412`), confirmed draft (`409`), cross-tenant user (`403/404`), and invalid requests (`400/422`).
+5. **Design an atomic write mechanism** using `@Version` or `UPDATE ... WHERE version = expected`; prove there is no race between check and write.
+6. **Evaluate merging:** If address and note change independently, can they be merged? If the delivery slot depends on the address, how should that be handled?
+7. **Design the UI handling for 412** using base/local/remote, with refresh/merge choices and no automatic overwrite.
+8. **Write an OpenAPI spec** defining `ETag` in GET, required `If-Match` on writes, Problem Details, error codes, and security scheme.
+9. **Write at least 12 tests** covering sequential requests, true concurrency, unauthorized access, domain errors, lost response, weak ETag, wildcard, stale cache, and native SQL.
+10. **Propose observability:** metrics for conflict rate, latency, retries, post-merge save success rate, and alerts when two competing requests both succeed.
 
-### 16.2. Ví dụ đầu ra cần trình bày
+### 16.2. Expected Sample Output
 
-**GET ban đầu:**
+**Initial GET:**
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1278,7 +1278,7 @@ Content-Type: application/json
 }
 ~~~
 
-**Client A đổi địa chỉ, gửi điều kiện đúng:**
+**Client A changes address, sending valid condition:**
 
 ~~~http
 PUT /v1/order-drafts/ord_916 HTTP/1.1
@@ -1292,7 +1292,7 @@ If-Match: "draft-ord_916-v7"
 }
 ~~~
 
-**Server lưu thành version 8 và phản hồi:**
+**Server saves version 8 and responds:**
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1308,7 +1308,7 @@ Content-Type: application/json
 }
 ~~~
 
-**Client B dùng ETag version 7 phải bị từ chối:**
+**Client B using ETag version 7 must be rejected:**
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -1322,73 +1322,73 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Sau `412`, client B tải bản mới, xác định địa chỉ A đã thay và ghi chú B muốn đổi; không gửi PUT chứa địa chỉ cũ mà không xin người dùng xác nhận. Nếu đổi địa chỉ làm khung giờ sáng không còn hợp lệ, server phải tái kiểm tra bất biến khi nhận payload gộp — **merge không đồng nghĩa tự động hợp lệ**.
+After `412`, client B loads the new version, identifies that A changed the address and B wants to change the note; B does not send a PUT containing the old address without user confirmation. If changing the address renders the morning slot invalid, the server must re-check the invariant upon receiving the merged payload — **merging does not automatically mean valid**.
 
-### 16.3. Gợi ý thang chấm
+### 16.3. Suggested Grading Rubric
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Giải thích lost update và timeline chính xác | 15 |
-| ETag/If-Match/HTTP status hợp lý | 20 |
-| Atomic write và version discipline ở DB | 20 |
-| DTO, validation, phân quyền, bất biến nghiệp vụ | 15 |
-| UI xử lý 412, merge và retry/idempotency | 10 |
-| OpenAPI và test cạnh tranh có khả năng phát hiện lỗi | 15 |
-| Observability và lưu ý vận hành | 5 |
-| **Tổng** | **100** |
+| Accurate explanation of lost update and timeline | 15 |
+| Appropriate ETag/If-Match/HTTP status codes | 20 |
+| Atomic write and version discipline in DB | 20 |
+| DTO, validation, authorization, business invariants | 15 |
+| UI handling of 412, merging, and retry/idempotency | 10 |
+| OpenAPI and concurrency tests capable of catching bugs | 15 |
+| Observability and operational notes | 5 |
+| **Total** | **100** |
 
-## 17. Phản mẫu thường gặp
+## 17. Common Anti-Patterns
 
-| Phản mẫu | Hệ quả | Thiết kế thay thế |
+| Anti-Pattern | Consequence | Alternative Design |
 |---|---|---|
-| Client PUT toàn bộ object từ form cũ, không có precondition | Ghi đè thay đổi người khác | GET ETag, PUT/PATCH với If-Match |
-| Controller so ETag rồi repository save không khóa/version | Hai request cùng qua check trước khi ghi | CAS hoặc JPA optimistic lock tới commit |
-| Dùng weak ETag cho `If-Match` | Không thỏa strong comparison | Phát strong validator đúng nghĩa |
-| Coi `If-Match: *` là version bất biến | Chỉ kiểm tra resource tồn tại | Yêu cầu strong ETag cụ thể cho chỉnh sửa |
-| Dùng DB timestamp có độ phân giải giây làm version tuyệt đối | Có thể bỏ sót cập nhật liên tiếp | Validator/version monotonic hoặc fingerprint phù hợp |
-| Phát ETag từ một row trong khi JSON còn lấy từ bảng khác | Representation đổi nhưng validator giữ nguyên | Validator phản ánh toàn bộ representation |
-| Catch mọi optimistic exception thành 500 | Client không biết refresh và giải quyết conflict | Ánh xạ đúng 412 ở conditional write |
-| Dùng 409 cho mọi If-Match stale | Không phân biệt HTTP precondition và domain conflict | 412 cho điều kiện, 409 cho bất biến nghiệp vụ |
-| Chỉ khóa trong memory của một API instance | Không bảo vệ cạnh tranh giữa các instance | DB CAS/transaction dùng chung |
-| Native SQL thay field nhưng không tăng version | ETag stale trông như còn hợp lệ | Đồng bộ mọi đường ghi với version discipline |
-| Client thấy 412 rồi tự lấy ETag mới và ghi lại payload cũ | Bỏ qua cơ chế chống lost update | Refresh, so sánh, gộp có ý thức |
-| Client đổi field không cho phép vì DTO trùng JPA entity | Mass assignment, cập nhật trái quyền | DTO chỉ chứa trường được sửa và kiểm tra domain |
-| ETag coi như quyền sửa | Lộ dữ liệu, BOLA/IDOR | Authn/authz theo resource và tenant |
-| Chỉ có test tuần tự, không test race | Không bắt được TOCTOU khi hai request cùng check | Test barrier, load/stress và kiểm tra DB |
-| Cache/replica quyết định precondition khi ghi | Ghi đè dựa trên dữ liệu không mới nhất | Conditional write trên nguồn có consistency đúng |
+| Client PUTs the whole object from an old form without precondition | Overwrites others' changes | GET ETag, PUT/PATCH with If-Match |
+| Controller compares ETag then repository saves without lock/version | Two requests both pass check before writing | CAS or JPA optimistic lock up to commit |
+| Using weak ETag for `If-Match` | Does not satisfy strong comparison | Issue true strong validators |
+| Treating `If-Match: *` as an immutable version | Only checks resource existence | Require specific strong ETag for edits |
+| Using second-resolution DB timestamp as absolute version | Can miss back-to-back updates | Monotonic version/validator or appropriate fingerprint |
+| Issuing ETag from one row while JSON pulls from other tables | Representation changes while validator stays unchanged | Validator reflects the entire representation |
+| Catching every optimistic exception as 500 | Client cannot tell to refresh and resolve conflict | Map accurately to 412 on conditional writes |
+| Using 409 for all stale If-Match cases | Conflates HTTP precondition with domain conflict | 412 for preconditions, 409 for business invariants |
+| Locking only in memory of one API instance | Fails to protect contention across instances | Shared DB CAS/transactions |
+| Native SQL updates fields without incrementing version | Stale ETag appears still valid | Align all write paths with version discipline |
+| Client sees 412, fetches new ETag, and writes back old payload | Bypasses lost-update protection | Refresh, compare, merge consciously |
+| Client modifies disallowed fields because DTO matches JPA entity | Mass assignment, unauthorized updates | DTO with editable fields only and domain checks |
+| Treating ETag as write permission | Data leak, BOLA/IDOR | Resource- and tenant-scoped authn/authz |
+| Only sequential tests, no race tests | Misses TOCTOU when two requests check together | Barrier tests, load/stress, and DB verification |
+| Cache/replica decides write precondition | Overwrites based on stale data | Conditional write at authoritative source with proper consistency |
 
-## 18. Checklist trước khi công bố endpoint chỉnh sửa
+## 18. Checklist Before Publishing an Edit Endpoint
 
-### HTTP contract và representation
+### HTTP Contract and Representation
 
-- [ ] Có URI resource ổn định, phương thức và request DTO phù hợp.
-- [ ] GET trả representation hiện hành với strong ETag đúng nghĩa nếu API dùng If-Match.
-- [ ] PUT/PATCH công bố rõ trường được sửa và semantics của null/field vắng mặt.
-- [ ] Write yêu cầu `If-Match` theo hợp đồng; thiếu trả 428, stale trả 412.
-- [ ] `409` dành cho xung đột domain sau khi điều kiện HTTP phù hợp.
-- [ ] Response thành công trả ETag mới đúng representation hoặc chỉ dẫn GET lại.
+- [ ] Stable resource URI, appropriate HTTP method, and request DTO.
+- [ ] GET returns current representation with a true strong ETag if the API uses If-Match.
+- [ ] PUT/PATCH clearly publishes editable fields and semantics of null/absent fields.
+- [ ] Writes require `If-Match` per contract; missing returns 428, stale returns 412.
+- [ ] `409` is reserved for domain conflicts after HTTP preconditions succeed.
+- [ ] Success response returns the new ETag matching the representation or directs clients to GET again.
 
-### Tính nguyên tử và bảo mật
+### Atomicity and Security
 
-- [ ] ETag/version check gắn với update nguyên tử, không chỉ if-check ở controller.
-- [ ] JPA `@Version` hoặc CAS hoạt động trên mọi đường ghi có liên quan.
-- [ ] Transaction/commit, khóa và outbox khi cần không làm lộ partial result.
-- [ ] Tenant/owner được xác minh từ identity đáng tin, không lấy từ JSON.
-- [ ] Kiểm tra authorization và business invariants tại thời điểm write.
-- [ ] ETag không chứa secret; không lộ current version/resource ngoài quyền.
+- [ ] ETag/version check is tied to an atomic update, not just an if-check in a controller.
+- [ ] JPA `@Version` or CAS operates across all relevant write paths.
+- [ ] Transactions/commits, locks, and outbox when needed do not expose partial results.
+- [ ] Tenant/owner is verified from trusted identity, not taken from JSON.
+- [ ] Authorization and business invariants are checked at write time.
+- [ ] ETag contains no secrets; current version/resource is never leaked to unauthorized callers.
 
-### Client, test và vận hành
+### Client, Testing, and Operations
 
-- [ ] Client lưu base representation + ETag, có UX cho 412 và merge an toàn.
-- [ ] Không tự bỏ If-Match để retry; xử lý response bị mất có đối soát.
-- [ ] OpenAPI định nghĩa ETag, If-Match, 412, 428, 409 và Problem Details.
-- [ ] Có test thiếu/stale/weak ETag, wildcard, auth và validation.
-- [ ] Có test hai request thực sự cạnh tranh, multi-instance và native/batch write.
-- [ ] Có metric conflict rate, retry, optimistic lock failure và tình trạng stale.
-- [ ] Cache/replica không bypass conditional write ở nguồn dữ liệu đúng.
+- [ ] Client retains base representation + ETag, with UX for 412 and safe merging.
+- [ ] Do not drop If-Match to retry; handle lost responses with reconciliation.
+- [ ] OpenAPI defines ETag, If-Match, 412, 428, 409, and Problem Details.
+- [ ] Tests cover missing/stale/weak ETag, wildcards, auth, and validation.
+- [ ] Tests cover two truly competing requests, multi-instance setups, and native/batch writes.
+- [ ] Metrics track conflict rate, retries, optimistic lock failures, and staleness.
+- [ ] Cache/replicas do not bypass conditional writes at the authoritative data store.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Lost update không phải lỗi của riêng PUT, PATCH hay JPA**; đó là việc nhiều client cập nhật dựa trên các phiên bản khác nhau nhưng server không nhận biết hoặc không xử lý xung đột. Giải pháp thực tế thường là **optimistic concurrency**: server phát strong `ETag` khi GET, client gửi `If-Match` khi ghi, và backend thực hiện **so sánh phiên bản gắn nguyên tử với cập nhật**.
+**Lost updates are not a bug unique to PUT, PATCH, or JPA**; they occur when multiple clients update based on different versions and the server fails to detect or handle the conflict. The practical solution is usually **optimistic concurrency**: the server issues a strong `ETag` on GET, the client sends `If-Match` on writes, and the backend executes **a version check atomically bound to the update**.
 
-Khi precondition không đúng, server trả `412 Precondition Failed` và **không ghi đè**. Khi API bắt buộc precondition nhưng client không gửi, dùng `428 Precondition Required`; khi trạng thái nghiệp vụ không cho phép hành động dù version phù hợp, dùng `409 Conflict`. Đặt các quy tắc này trong OpenAPI, kết hợp xác thực, phân quyền, validation, xử lý retry và kiểm thử đồng thời thật để API bảo toàn thay đổi giữa nhiều người dùng.
+When a precondition fails, the server returns `412 Precondition Failed` and **does not overwrite**. When the API mandates a precondition and the client omits it, use `428 Precondition Required`; when business state forbids the action despite a matching version, use `409 Conflict`. Document these rules in OpenAPI, combine them with authentication, authorization, validation, retry handling, and real concurrency testing so the API preserves edits across multiple users.

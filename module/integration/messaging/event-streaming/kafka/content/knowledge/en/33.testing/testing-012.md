@@ -1,41 +1,41 @@
-# Kiểm thử ACL, TLS và cấu hình sai
+# Testing ACLs, TLS, and Misconfigurations
 
-Bảo mật Kafka cần được kiểm thử theo từng lớp thay vì chỉ xác nhận rằng client kết nối được broker. Một kết nối thành công mới chứng minh một phần của đường truyền; nó chưa chứng minh danh tính được xác thực đúng, quyền truy cập được giới hạn đúng, hay cấu hình sai sẽ bị phát hiện an toàn.
+Kafka security must be tested layer by layer rather than simply confirming a client can connect to a broker. A successful connection proves only part of the transport path; it does not prove identities are authenticated properly, permissions are scoped properly, or misconfigurations will be caught safely.
 
-Trong bài này, **TLS** bảo vệ đường truyền và xác minh peer; **SASL** xác thực danh tính client; **ACL** quyết định principal được phép thực hiện thao tác nào trên topic, consumer group, transactional ID hoặc cluster. Với KRaft, authorizer phải được cấu hình trên broker/controller theo topology triển khai. Các bài test cần có cả trường hợp được phép và bị từ chối.
+In this lesson, **TLS** protects transport and verifies peers; **SASL** authenticates client identities; **ACLs** decide which operations a principal may perform on topics, consumer groups, transactional IDs, or the cluster. With KRaft, the authorizer must be configured on brokers/controllers according to the deployment topology. Tests must include both allowed and denied cases.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Testing Objectives and Scope
 
-Một bộ kiểm thử tốt cần chứng minh các thuộc tính sau:
+A solid security test suite should prove the following properties:
 
-1. Client hợp lệ kết nối đúng listener, xác minh đúng chứng thư và hostname.
-2. Client không tin CA, certificate hết hạn hoặc hostname không khớp bị từ chối.
-3. Client có credentials đúng được xác thực; credentials sai hoặc thiếu bị từ chối.
-4. Principal hợp lệ chỉ thực hiện được đúng các thao tác ACL đã cấp.
-5. Principal không có ACL không đọc/ghi được tài nguyên ngoài phạm vi.
-6. Consumer group, transactional ID và cluster-level permissions không bị bỏ sót.
-7. Cấu hình listener, SASL, TLS, authorizer hoặc ACL sai tạo lỗi có thể chẩn đoán và không làm lộ bí mật.
-8. Sau khi sửa cấu hình, dịch vụ hoạt động lại mà không nới quyền quá mức.
+1. Valid clients connect to the right listener and verify certificates and hostnames properly.
+2. Clients untrusting the CA, presenting expired certificates, or failing hostname checks are rejected.
+3. Clients with valid credentials authenticate; missing or wrong credentials are rejected.
+4. Valid principals perform only the ACL operations granted to them.
+5. Principals lacking ACLs cannot read/write out-of-scope resources.
+6. Consumer group, transactional ID, and cluster-level permissions are not overlooked.
+7. Listener, SASL, TLS, authorizer, or ACL misconfigurations fail diagnostically without leaking secrets.
+8. After fixing a misconfiguration, services recover without over-permissive grants.
 
-Không dùng một bài test duy nhất để kết luận toàn bộ security đã đúng. Hãy kiểm thử từng lớp và ghi lại principal, listener, resource, operation, expected result và evidence.
+Never rely on a single test to conclude all security is correct. Test each layer and record the principal, listener, resource, operation, expected outcome, and evidence.
 
-## 2. Phân biệt TLS, SASL và ACL
+## 2. Distinguishing TLS, SASL, and ACLs
 
-| Lớp | Câu hỏi được trả lời | Ví dụ lỗi |
+| Layer | Question Answered | Example Failures |
 |---|---|---|
-| Network/listener | Client có tới đúng endpoint và protocol không? | DNS, firewall, port, advertised listener sai |
-| TLS | Hai đầu có thiết lập kênh mã hóa và tin chứng thư của nhau không? | CA không tin cậy, certificate hết hạn, SAN không khớp |
-| SASL | Client là principal nào? | Username/password sai, mechanism không khớp |
-| ACL authorization | Principal đó được làm gì trên resource nào? | TopicAuthorizationException, GroupAuthorizationException |
-| Application contract | Ứng dụng có xử lý lỗi đúng không? | Retry vô hạn, log lộ credentials, fallback sai |
+| Network/listener | Does the client reach the right endpoint and protocol? | Wrong DNS, firewall, port, or advertised listener |
+| TLS | Do both sides establish an encrypted channel and trust each other's certificates? | Untrusted CA, expired certificate, SAN mismatch |
+| SASL | Which principal is the client? | Wrong username/password, mismatched mechanism |
+| ACL authorization | What is that principal allowed to do on which resource? | `TopicAuthorizationException`, `GroupAuthorizationException` |
+| Application contract | Does the app handle errors properly? | Infinite retries, secrets logged, unsafe fallbacks |
 
-**TLS không tự cấp quyền Kafka.** Client có thể hoàn tất TLS nhưng vẫn bị ACL từ chối. **SASL authentication không thay ACL.** Xác thực thành công chỉ tạo principal; authorizer vẫn phải quyết định quyền. **ACL không sửa được lỗi TLS/SASL.** Nếu handshake hoặc authentication thất bại thì request chưa đi tới bước authorization thông thường.
+**TLS alone does not grant Kafka permissions.** A client can complete TLS yet still be rejected by ACLs. **SASL authentication does not replace ACLs.** Successful authentication only establishes a principal; the authorizer still decides permissions. **ACLs cannot fix TLS/SASL errors.** If the handshake or authentication fails, requests never reach normal authorization.
 
-Kafka có thể dùng SSL một mình, SASL_PLAINTEXT, SASL_SSL hoặc listener khác nhau cho client, inter-broker và controller. Môi trường production thường ưu tiên TLS; nếu dùng SASL thì thường chọn SASL_SSL để credentials không truyền trên kênh plaintext.
+Kafka can use SSL alone, `SASL_PLAINTEXT`, `SASL_SSL`, or separate listeners for clients, inter-broker traffic, and controllers. Production environments typically prefer TLS; when SASL is used, `SASL_SSL` is usually chosen so credentials never travel in plaintext.
 
-## 3. Mô hình kiểm thử KRaft và StandardAuthorizer
+## 3. KRaft and StandardAuthorizer Testing Model
 
-Trong KRaft, Kafka có thể dùng StandardAuthorizer:
+In KRaft, Kafka can use `StandardAuthorizer`:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
@@ -43,37 +43,37 @@ allow.everyone.if.no.acl.found=false
 super.users=User:cluster-admin
 ~~~
 
-`allow.everyone.if.no.acl.found=false` thể hiện chính sách deny-by-default khi resource chưa có ACL phù hợp. Cần xác nhận giá trị hiệu lực theo phiên bản và cấu hình thực tế. `super.users` là quyền đặc biệt, không dùng cho tài khoản ứng dụng; principal được khai báo ở đây có thể vượt qua các ACL thông thường.
+`allow.everyone.if.no.acl.found=false` enforces a deny-by-default policy when a resource has no matching ACL. Verify the effective value against your Kafka version and actual configuration. `super.users` is a privileged setting never meant for application accounts; principals listed here bypass normal ACLs.
 
-Các điểm phải kiểm tra theo topology:
+Points to check per topology:
 
-- Broker và controller đều có cấu hình authorizer tương thích với phiên bản Kafka đang chạy.
-- Listener controller và inter-broker có security protocol, principal và quyền cần thiết để các node trao đổi.
-- Client listener không vô tình dùng cấu hình nội bộ hoặc mở quyền rộng hơn.
-- Principal sau SASL hoặc TLS mapping đúng như ACL mong đợi.
-- Các thay đổi ACL được ghi nhận và nhìn thấy nhất quán trên các node.
+- Both brokers and controllers have compatible authorizer configurations for the running Kafka version.
+- Controller and inter-broker listeners have the security protocols, principals, and permissions required for nodes to communicate.
+- Client listeners do not accidentally inherit internal configs or open broader permissions.
+- Principals derived from SASL or TLS map cleanly to expected ACL principals.
+- ACL updates propagate and become visible consistently across nodes.
 
-Không sao chép cấu hình KRaft của một topology khác rồi áp dụng trực tiếp. Listener, controller quorum, `process.roles`, `controller.listener.names` và `inter.broker.listener.name` phụ thuộc cách triển khai cụ thể.
+Never copy a KRaft configuration verbatim from a different topology and apply it blindly. Listeners, controller quorum, `process.roles`, `controller.listener.names`, and `inter.broker.listener.name` depend on your specific deployment.
 
-## 4. Kiểm thử TLS
+## 4. Testing TLS
 
-### 4.1. Những điều cần xác minh
+### 4.1. What to Verify
 
-TLS test không chỉ là kiểm tra port mở. Tối thiểu phải xác minh:
+TLS testing is more than checking an open port. At minimum verify:
 
-- Broker trình certificate chain mà client tin cậy.
-- Certificate còn hạn và có Extended Key Usage phù hợp với vai trò.
-- Subject Alternative Name (SAN) chứa hostname mà client sử dụng.
-- Client bật hostname verification.
-- Phiên bản TLS và cipher suite nằm trong policy được chấp nhận.
-- Nếu dùng mutual TLS (mTLS), broker yêu cầu và xác minh certificate client.
-- Certificate rotation không làm gián đoạn bất ngờ hoặc khiến client tin CA không mong muốn.
+- The broker presents a certificate chain trusted by the client.
+- Certificates are unexpired and carry appropriate Extended Key Usage for their role.
+- Subject Alternative Names (SANs) include the hostname the client uses.
+- Clients enable hostname verification.
+- TLS versions and cipher suites comply with accepted policy.
+- If using mutual TLS (mTLS), the broker requests and validates client certificates.
+- Certificate rotation causes no unexpected disruption or unintended CA trust.
 
-Hostname verification đặc biệt quan trọng khi client kết nối tới địa chỉ lấy từ `advertised.listeners`. Client có thể bootstrap tới broker đầu tiên thành công nhưng sau đó nhận metadata trỏ tới hostname khác; nếu certificate không có SAN cho hostname đó, request tiếp theo sẽ thất bại.
+Hostname verification is especially critical when clients connect to addresses returned in `advertised.listeners`. A client may bootstrap to the first broker and then receive metadata pointing to another hostname; if the certificate lacks a SAN for that hostname, subsequent requests fail.
 
-### 4.2. Broker listener dùng SSL
+### 4.2. Broker Listener Using SSL
 
-Ví dụ listener client SSL độc lập:
+Example standalone SSL client listener:
 
 ~~~properties
 listeners=CLIENT://:9093,CONTROLLER://:9094
@@ -90,13 +90,13 @@ listener.name.client.ssl.client.auth=required
 ssl.enabled.protocols=TLSv1.2,TLSv1.3
 ~~~
 
-Đây là cấu hình minh họa, không phải file server hoàn chỉnh. Tên prefix listener được chuẩn hóa thành chữ thường trong property `listener.name.client...`. Với mTLS, `client.auth=required` yêu cầu client certificate; nếu chỉ muốn TLS server-side thì không bật yêu cầu này. Cấu hình SSL của controller/inter-broker listener cần được thiết kế riêng theo topology, không giả định chúng dùng cùng truststore hoặc keystore.
+This is an illustrative snippet, not a complete server config file. Listener name prefixes are lowercased in `listener.name.client...` properties. With mTLS, `client.auth=required` enforces client certificates; for server-side-only TLS, leave it disabled. Controller/inter-broker SSL configurations must be designed per topology rather than assuming shared truststores or keystores.
 
-Nếu dùng SASL_SSL, protocol map của listener tương ứng là `SASL_SSL` và cần cấu hình SASL mechanism/JAAS cho listener đó. Không trộn cấu hình SSL thuần với SASL_SSL mà không đồng bộ cả client lẫn broker.
+If using `SASL_SSL`, map the listener protocol to `SASL_SSL` and configure SASL mechanisms/JAAS for that listener. Do not mix plain SSL and `SASL_SSL` settings without aligning both clients and brokers.
 
-### 4.3. Client truststore và hostname verification
+### 4.3. Client Truststore and Hostname Verification
 
-Ví dụ client properties khi dùng SSL thuần:
+Example client properties using plain SSL:
 
 ~~~properties
 security.protocol=SSL
@@ -106,9 +106,9 @@ ssl.truststore.type=JKS
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-`ssl.endpoint.identification.algorithm=https` bật kiểm tra hostname theo chuẩn HTTPS. Không đặt giá trị rỗng để né lỗi SAN trong production; phải sửa certificate hoặc hostname. Truststore nên chỉ chứa CA cần thiết, không tùy tiện import mọi certificate vào truststore dùng chung.
+`ssl.endpoint.identification.algorithm=https` enables HTTPS-style hostname verification. Never set it to an empty string in production to bypass SAN errors; fix the certificate or hostname. Truststores should contain only necessary CAs—avoid importing arbitrary certificates into a shared truststore.
 
-Nếu dùng mTLS, bổ sung client keystore:
+For mTLS, add the client keystore:
 
 ~~~properties
 ssl.keystore.location=/etc/app/client-keystore.p12
@@ -117,11 +117,11 @@ ssl.keystore.type=PKCS12
 ssl.key.password=${KAFKA_KEY_PASSWORD}
 ~~~
 
-Không đưa password thật vào repository, image, command history hoặc log. Dùng secret manager hay cơ chế inject secret phù hợp môi trường triển khai.
+Never commit real passwords to repositories, images, shell history, or logs. Use a secret manager or deployment-appropriate secret injection.
 
-### 4.4. Kiểm tra handshake bằng OpenSSL
+### 4.4. Verifying Handshakes with OpenSSL
 
-Kiểm tra server certificate chain và hostname:
+Check the server certificate chain and hostname:
 
 ~~~bash
 openssl s_client \
@@ -132,7 +132,7 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Với mTLS, cung cấp client certificate và private key:
+For mTLS, supply the client certificate and private key:
 
 ~~~bash
 openssl s_client \
@@ -145,30 +145,30 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-OpenSSL xác minh TLS handshake, không chứng minh SASL hoặc Kafka ACL hoạt động. Cần dùng Kafka client CLI để kiểm tra các lớp tiếp theo. Nếu dùng TLS version/cipher policy riêng, có thể thêm tùy chọn phù hợp cho OpenSSL để kiểm tra đúng policy.
+OpenSSL verifies the TLS handshake; it does not prove SASL or Kafka ACLs work. Use Kafka client CLI tools to test subsequent layers. If enforcing specific TLS versions or cipher policies, pass matching flags to OpenSSL to verify exact policy compliance.
 
-### 4.5. Negative tests cho TLS
+### 4.5. Negative Tests for TLS
 
-| Test | Thay đổi có chủ đích | Kết quả mong đợi |
+| Test | Intentional Change | Expected Result |
 |---|---|---|
-| CA không tin cậy | Dùng truststore thiếu CA ký broker cert | TLS handshake thất bại |
-| Certificate hết hạn | Dùng cert hết hạn trong lab | Client từ chối cert |
-| SAN không khớp | Kết nối bằng hostname không có trong SAN | Hostname verification thất bại |
-| Không gửi client cert | Broker yêu cầu mTLS | Handshake bị từ chối |
-| Client cert không tin cậy | Client cert do CA khác ký | Broker từ chối client |
-| Client cert hết hạn | Dùng cert hết hạn | Broker từ chối client |
-| Protocol không tương thích | Ép client dùng TLS version bị cấm | Handshake thất bại |
-| Sai port/listener | Kết nối nhầm listener hoặc plaintext port | Protocol/handshake error |
+| Untrusted CA | Use truststore lacking broker cert's signing CA | TLS handshake fails |
+| Expired certificate | Use expired cert in lab | Client rejects cert |
+| SAN mismatch | Connect via hostname absent from SAN | Hostname verification fails |
+| Missing client cert | Broker requires mTLS | Handshake rejected |
+| Untrusted client cert | Client cert signed by different CA | Broker rejects client |
+| Expired client cert | Use expired cert | Broker rejects client |
+| Incompatible protocol | Force client to use forbidden TLS version | Handshake fails |
+| Wrong port/listener | Connect to wrong listener or plaintext port | Protocol/handshake error |
 
-Negative test phải chạy trong môi trường test riêng. Không thay certificate hoặc TLS policy trên broker production chỉ để chứng minh một test case.
+Negative tests must run in an isolated test environment. Never alter certificates or TLS policies on production brokers just to prove a test case.
 
-## 5. Kiểm thử SASL authentication
+## 5. Testing SASL Authentication
 
-### 5.1. SASL/SCRAM là gì?
+### 5.1. What Is SASL/SCRAM?
 
-SASL xác thực principal. Với SCRAM, broker lưu verifier/credential material và client chứng minh biết secret mà không gửi password dạng plaintext như SASL/PLAIN. Cấu hình cơ chế, credential provisioning và listener phải khớp nhau.
+SASL authenticates principals. With SCRAM, the broker stores verifiers/credential material and the client proves knowledge of the secret without sending plaintext passwords like `SASL/PLAIN`. Mechanisms, credential provisioning, and listeners must match.
 
-Ví dụ cấu hình client SASL_SSL với SCRAM-SHA-512:
+Example `SASL_SSL` client config with `SCRAM-SHA-512`:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -179,42 +179,42 @@ ssl.truststore.password=${KAFKA_TRUSTSTORE_PASSWORD}
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-Đoạn JAAS trên là minh họa. Trong triển khai thực tế, thay placeholder bằng secret được inject an toàn; không ghi password vào file cấu hình được commit.
+The JAAS snippet is illustrative. In real deployments, inject secrets securely rather than committing passwords in config files.
 
-Broker listener phải bật đúng SASL mechanism. Với SCRAM, credential cho user phải được provision trong Kafka metadata/config theo quy trình quản trị phù hợp với phiên bản Kafka. Không giả định chỉ tạo ACL là đủ để tạo SASL user.
+The broker listener must enable the matching SASL mechanism. For SCRAM, user credentials must be provisioned in Kafka metadata/config per your Kafka version's admin procedure. Never assume creating an ACL creates a SASL user.
 
-### 5.2. Negative tests cho SASL
+### 5.2. Negative Tests for SASL
 
-- Username không tồn tại.
-- Password sai.
-- Không gửi SASL credentials.
-- Client dùng SCRAM-SHA-256 trong khi listener chỉ cho SCRAM-SHA-512.
-- Client gửi PLAIN nhưng broker không bật PLAIN.
-- Client kết nối nhầm listener không hỗ trợ SASL.
-- Secret bị rotate ở broker nhưng client vẫn dùng secret cũ.
-- Credential hết hiệu lực hoặc bị thu hồi theo chính sách nội bộ.
+- Nonexistent username.
+- Wrong password.
+- Missing SASL credentials.
+- Client uses `SCRAM-SHA-256` while listener allows only `SCRAM-SHA-512`.
+- Client sends `PLAIN` while broker does not enable `PLAIN`.
+- Client connects to a listener that does not support SASL.
+- Secret rotated on broker while client still uses old secret.
+- Credential expired or revoked per internal policy.
 
-Kết quả mong đợi là authentication bị từ chối trước authorization. Không chấp nhận việc ứng dụng tự động fallback sang PLAINTEXT hoặc principal dùng chung khi SASL thất bại.
+Expected outcome is authentication rejection before authorization. Never accept an application silently falling back to `PLAINTEXT` or a shared principal when SASL fails.
 
-### 5.3. Phân biệt lỗi authentication và authorization
+### 5.3. Distinguishing Authentication from Authorization Errors
 
-| Dấu hiệu | Lớp thường gây lỗi | Hướng điều tra |
+| Symptom | Usual Failing Layer | Where to Investigate |
 |---|---|---|
-| SaslAuthenticationException | SASL authentication | Username, password, mechanism, JAAS và listener |
-| SSLHandshakeException | TLS | CA, SAN, expiry, client cert và protocol |
-| TopicAuthorizationException | ACL topic | Principal, topic pattern và operation |
-| GroupAuthorizationException | ACL consumer group | Principal, group ID và Read permission |
-| ClusterAuthorizationException | ACL cluster | Cluster resource và operation |
-| TransactionalIdAuthorizationException | ACL transactional ID | Transactional ID pattern và Write permission |
-| TimeoutException hoặc disconnect | Có thể là network/listener/TLS/auth | Đối chiếu client exception với broker log; không kết luận chỉ từ timeout |
+| `SaslAuthenticationException` | SASL authentication | Username, password, mechanism, JAAS, and listener |
+| `SSLHandshakeException` | TLS | CA, SAN, expiry, client cert, and protocol |
+| `TopicAuthorizationException` | Topic ACL | Principal, topic pattern, and operation |
+| `GroupAuthorizationException` | Consumer group ACL | Principal, group ID, and Read permission |
+| `ClusterAuthorizationException` | Cluster ACL | Cluster resource and operation |
+| `TransactionalIdAuthorizationException` | Transactional ID ACL | Transactional ID pattern and Write permission |
+| `TimeoutException` or disconnect | May be network/listener/TLS/auth | Correlate client exceptions with broker logs; never diagnose from timeout alone |
 
-Tên exception có thể được bọc trong KafkaException, ExecutionException hoặc callback của framework. Ghi nhận root cause, broker log và request context thay vì chỉ assert một chuỗi thông báo.
+Exception names may be wrapped inside `KafkaException`, `ExecutionException`, or framework callbacks. Capture root causes, broker logs, and request context instead of brittle full-string message assertions.
 
-## 6. Kiểm thử ACL authorization
+## 6. Testing ACL Authorization
 
-### 6.1. Tạo ACL theo nguyên tắc least privilege
+### 6.1. Creating Least-Privilege ACLs
 
-Giả sử principal User:orders-app chỉ cần produce vào topic orders:
+Suppose principal `User:orders-app` only needs to produce to topic `orders`:
 
 ~~~bash
 kafka-acls.sh \
@@ -227,7 +227,7 @@ kafka-acls.sh \
   --topic orders
 ~~~
 
-Consumer có group ID orders-reader-v1 cần quyền đọc topic và consumer group:
+A consumer with group ID `orders-reader-v1` needs permission to read both the topic and the consumer group:
 
 ~~~bash
 kafka-acls.sh \
@@ -248,13 +248,13 @@ kafka-acls.sh \
   --group orders-reader-v1
 ~~~
 
-Các quyền Describe tường minh trong ví dụ giúp policy dễ đọc; Kafka có quan hệ implication giữa một số operation, do đó ACL tối thiểu chính xác có thể khác theo thao tác và phiên bản. Xác minh bằng test thực tế, không cấp All chỉ để làm cho lệnh chạy được.
+Explicit `Describe` grants in the example keep policies readable; Kafka has operation implication rules, so exact minimal ACLs can vary by operation and version. Verify via real tests rather than granting `All` just to make a command pass.
 
-Tài khoản quản trị dùng trong --command-config cần quyền quản trị ACL trên resource liên quan hoặc là superuser theo policy. Không dùng tài khoản admin để chạy test positive/negative của ứng dụng vì nó sẽ che khuất lỗi phân quyền.
+The admin account used in `--command-config` needs ACL management rights on the relevant resources or superuser status per policy. Never use admin credentials to run positive/negative application tests because that masks authorization bugs.
 
-### 6.2. ACL cho transactional producer
+### 6.2. ACLs for Transactional Producers
 
-Producer dùng transaction cần quyền trên transactional ID tương ứng. Ví dụ cấp quyền cho prefix orders-tx-:
+Transactional producers require permissions on matching transactional IDs. Example granting access for prefix `orders-tx-`:
 
 ~~~bash
 kafka-acls.sh \
@@ -267,30 +267,30 @@ kafka-acls.sh \
   --resource-pattern-type prefixed
 ~~~
 
-Nếu producer bật idempotence, kiểm tra yêu cầu cluster-level IdempotentWrite của phiên bản Kafka đang dùng. Không cấp quyền transactional ID hoặc cluster rộng hơn nhu cầu chỉ để bỏ lỗi. Test cả initTransactions, beginTransaction, send, commit và abort trong môi trường test.
+If the producer enables idempotence, check cluster-level `IdempotentWrite` requirements for your Kafka version. Never grant broader transactional ID or cluster permissions than needed just to silence errors. Test `initTransactions`, `beginTransaction`, `send`, `commit`, and `abort` in your test environment.
 
-### 6.3. ACL cho các thao tác quản trị
+### 6.3. ACLs for Administrative Operations
 
-Một số thao tác không chỉ phụ thuộc ACL topic:
+Several operations depend on more than topic ACLs:
 
-| Hành động | Resource/operation cần xem xét |
+| Action | Resource/Operation to Check |
 |---|---|
-| Produce | Topic: Write; Describe có thể cần tùy API |
-| Consume | Topic: Read; Group: Read |
-| Commit offset | Group: Read |
-| Tạo topic | Cluster: Create hoặc quyền Create trên resource theo policy/phiên bản |
-| Xóa topic | Topic: Delete |
-| Thay đổi topic config | Topic: AlterConfigs |
-| Đọc topic config | Topic: DescribeConfigs |
-| Transactional producer | Transactional ID: Write; kiểm tra IdempotentWrite nếu dùng idempotence |
-| Quản lý ACL | Cluster: Alter hoặc quyền quản trị tương ứng |
-| Describe cluster | Cluster: Describe |
+| Produce | Topic: `Write`; `Describe` may be required depending on API |
+| Consume | Topic: `Read`; Group: `Read` |
+| Commit offsets | Group: `Read` |
+| Create topic | Cluster: `Create` or resource `Create` per policy/version |
+| Delete topic | Topic: `Delete` |
+| Alter topic configs | Topic: `AlterConfigs` |
+| Describe topic configs | Topic: `DescribeConfigs` |
+| Transactional producer | Transactional ID: `Write`; check `IdempotentWrite` if using idempotence |
+| Manage ACLs | Cluster: `Alter` or corresponding admin permission |
+| Describe cluster | Cluster: `Describe` |
 
-Đây là bản đồ định hướng, không phải danh sách thay thế authorization matrix của từng API. Một lệnh CLI có thể gọi nhiều API và cần nhiều quyền hơn dự kiến. Hãy kiểm tra broker authorization log để biết resource và operation thực sự bị từ chối.
+This is a directional guide, not a substitute for each API's authorization matrix. A single CLI command may invoke multiple APIs and need more permissions than expected. Check broker authorization logs to see the exact resource and operation denied.
 
-### 6.4. Literal, prefixed và wildcard
+### 6.4. Literal, Prefixed, and Wildcard Patterns
 
-Kafka ACL có resource pattern literal và prefixed. Ví dụ cấp Read cho topic có prefix orders-:
+Kafka ACLs support literal and prefixed resource patterns. Example granting `Read` on topics prefixed with `orders-`:
 
 ~~~bash
 kafka-acls.sh \
@@ -303,47 +303,47 @@ kafka-acls.sh \
   --resource-pattern-type prefixed
 ~~~
 
-Cần test các tên nằm trong và ngoài prefix, ví dụ orders-created, orders-dead-letter và payments. Không dùng wildcard * nếu chỉ cần một tập topic. Kiểm tra ACL list để xác nhận pattern được lưu như dự định.
+Test names both inside and outside the prefix—for example `orders-created`, `orders-dead-letter`, and `payments`. Never use wildcard `*` when only a subset of topics is needed. List ACLs afterward to verify the pattern was saved as intended.
 
-### 6.5. Deny ACL và default deny
+### 6.5. Deny ACLs and Default Deny
 
-Nếu một principal khớp cả allow và deny ACL, deny có ưu tiên trong quyết định authorization thông thường. Superuser có thể được xử lý đặc biệt. Khi test deny, đảm bảo principal không nằm trong super.users, không dùng admin credential và không có ACL wildcard khác vô tình cho phép thao tác.
+When a principal matches both allow and deny ACLs, deny takes precedence in standard authorization decisions. Superusers may be handled specially. When testing deny ACLs, verify the principal is not in `super.users`, admin credentials are not used, and no wildcard ACL accidentally permits the action.
 
-Với deny-by-default, principal không có ACL phù hợp phải bị từ chối. Đây là test quan trọng cho topic mới được tạo: không để topic chưa có ACL trở thành public do cấu hình allow.everyone.if.no.acl.found không đúng.
+With deny-by-default, principals lacking matching ACLs must be rejected. This is a key check for newly created topics: never let un-ACL'd topics become public due to a wrong `allow.everyone.if.no.acl.found` setting.
 
-## 7. Bộ test ACL positive và negative
+## 7. Positive and Negative ACL Test Suite
 
-Giả sử có ba principal:
+Suppose three principals exist:
 
-- User:orders-producer: chỉ ghi topic orders.
-- User:orders-consumer: chỉ đọc topic orders với group orders-reader-v1.
-- User:payments-app: chỉ có quyền trên topic payments.
+- `User:orders-producer`: writes only to topic `orders`.
+- `User:orders-consumer`: reads only topic `orders` with group `orders-reader-v1`.
+- `User:payments-app`: accesses only topic `payments`.
 
-| ID | Principal | Thao tác | Resource | Kết quả mong đợi |
+| ID | Principal | Action | Resource | Expected Result |
 |---|---|---|---|---|
-| ACL-01 | orders-producer | Produce | orders | Allow |
-| ACL-02 | orders-producer | Consume | orders | Deny |
-| ACL-03 | orders-producer | Produce | payments | Deny |
-| ACL-04 | orders-consumer | Consume | orders, đúng group | Allow |
-| ACL-05 | orders-consumer | Consume | orders, group khác | Deny |
-| ACL-06 | orders-consumer | Consume | payments | Deny |
-| ACL-07 | payments-app | Produce | payments | Allow |
-| ACL-08 | payments-app | Produce | orders | Deny |
-| ACL-09 | principal không có ACL | List/consume topic được bảo vệ | Topic bất kỳ | Deny |
-| ACL-10 | orders-producer | Tạo topic mới | Cluster/topic | Deny nếu không được cấp Create |
-| ACL-11 | orders-tx-app | Transaction commit | Đúng transactional ID | Allow |
-| ACL-12 | orders-tx-app | Transaction dùng ID khác | Transactional ID khác | Deny |
-| ACL-13 | orders-reader | Consume | Topic có prefix được phép | Allow |
-| ACL-14 | orders-reader | Consume | Topic ngoài prefix | Deny |
-| ACL-15 | user thường | Alter ACL | Cluster | Deny |
+| ACL-01 | `orders-producer` | Produce | `orders` | Allow |
+| ACL-02 | `orders-producer` | Consume | `orders` | Deny |
+| ACL-03 | `orders-producer` | Produce | `payments` | Deny |
+| ACL-04 | `orders-consumer` | Consume | `orders`, right group | Allow |
+| ACL-05 | `orders-consumer` | Consume | `orders`, different group | Deny |
+| ACL-06 | `orders-consumer` | Consume | `payments` | Deny |
+| ACL-07 | `payments-app` | Produce | `payments` | Allow |
+| ACL-08 | `payments-app` | Produce | `orders` | Deny |
+| ACL-09 | Principal with no ACLs | List/consume protected topic | Any topic | Deny |
+| ACL-10 | `orders-producer` | Create new topic | Cluster/topic | Deny unless `Create` granted |
+| ACL-11 | `orders-tx-app` | Transaction commit | Matching transactional ID | Allow |
+| ACL-12 | `orders-tx-app` | Transaction with other ID | Different transactional ID | Deny |
+| ACL-13 | `orders-reader` | Consume | Topic matching allowed prefix | Allow |
+| ACL-14 | `orders-reader` | Consume | Topic outside prefix | Deny |
+| ACL-15 | Regular user | Alter ACLs | Cluster | Deny |
 
-Với mỗi case, lưu lại principal thực tế, topic/group/transactional ID, operation, exit code hoặc exception, broker log và ACL snapshot trước/sau test.
+For each case, record the actual principal, topic/group/transactional ID, operation, exit code or exception, broker log, and before/after ACL snapshots.
 
-## 8. Chạy test bằng Kafka CLI
+## 8. Running Tests with Kafka CLI
 
-Tạo file producer.properties cho principal producer và consumer.properties cho principal consumer. Cả hai phải dùng listener bảo mật, truststore và SASL settings đúng principal. Dùng admin.properties riêng cho lệnh quản trị ACL.
+Create `producer.properties` for the producer principal and `consumer.properties` for the consumer principal. Both must configure the secure listener, truststore, and SASL settings for the exact principal. Keep a separate `admin.properties` for ACL commands.
 
-Produce một record:
+Produce a record:
 
 ~~~bash
 kafka-console-producer.sh \
@@ -352,7 +352,7 @@ kafka-console-producer.sh \
   --topic orders
 ~~~
 
-Consume với group đã được cấp quyền:
+Consume with the authorized group:
 
 ~~~bash
 kafka-console-consumer.sh \
@@ -363,7 +363,7 @@ kafka-console-consumer.sh \
   --from-beginning
 ~~~
 
-Thử truy cập topic ngoài quyền trong môi trường test:
+Attempt to access an unauthorized topic in the test environment:
 
 ~~~bash
 kafka-console-producer.sh \
@@ -372,9 +372,9 @@ kafka-console-producer.sh \
   --topic payments
 ~~~
 
-Lệnh cuối phải thất bại do authorization. Không đánh giá kết quả chỉ bằng việc CLI in lỗi: xác nhận broker log ghi đúng principal và resource. Consumer với --from-beginning chỉ đọc dữ liệu còn retention; không xem việc thiếu record cũ là lỗi ACL nếu dữ liệu đã hết hạn.
+The last command must fail with an authorization error. Do not judge purely by CLI console errors: verify the broker log records the exact principal and resource. Consumers with `--from-beginning` read only data still within retention; do not mistake expired records for an ACL error.
 
-Xem ACL hiện có:
+List existing ACLs:
 
 ~~~bash
 kafka-acls.sh \
@@ -383,45 +383,45 @@ kafka-acls.sh \
   --list
 ~~~
 
-Để tránh xóa ACL nhầm, lưu snapshot ACL trước test và chỉ xóa đúng principal/resource vừa tạo. Không chạy lệnh xóa ACL rộng trên môi trường dùng chung.
+To avoid deleting the wrong ACLs, snapshot ACLs before testing and delete only the principals/resources created for the test. Never run broad ACL deletions on shared environments.
 
-## 9. Kiểm thử cấu hình sai có kiểm soát
+## 9. Controlled Misconfiguration Testing
 
-Cấu hình sai thường gây lỗi khó phân biệt: sai listener hoặc advertised address có thể biểu hiện như timeout; sai truststore gây handshake failure; sai SASL mechanism gây authentication failure; sai ACL gây authorization failure. Hãy thay đổi một biến mỗi lần để giữ quan hệ nguyên nhân-kết quả.
+Misconfigurations often produce confusing symptoms: wrong listeners or advertised addresses can look like timeouts; wrong truststores cause handshake failures; wrong SASL mechanisms cause authentication failures; wrong ACLs cause authorization failures. Change one variable at a time to preserve cause-and-effect clarity.
 
-### 9.1. Ma trận fault injection
+### 9.1. Fault-Injection Matrix
 
-| ID | Cấu hình cố ý sai | Triệu chứng mong đợi | Lớp lỗi |
+| ID | Intentional Misconfiguration | Expected Symptom | Failing Layer |
 |---|---|---|---|
-| CFG-01 | Client dùng nhầm port PLAINTEXT thay SSL | Protocol/handshake error | Listener |
-| CFG-02 | advertised.listeners trả hostname không resolve được | Bootstrap được nhưng request sau thất bại/timeout | Metadata/network |
-| CFG-03 | Advertised hostname không có trong SAN | Hostname verification error | TLS |
-| CFG-04 | Client truststore thiếu CA | SSL handshake failure | TLS trust |
-| CFG-05 | Broker yêu cầu mTLS nhưng client không có cert | Handshake bị từ chối | TLS client auth |
-| CFG-06 | SASL mechanism client không khớp broker | Authentication failure | SASL |
-| CFG-07 | Username/password sai | SASL authentication failure | SASL |
-| CFG-08 | Principal đúng nhưng thiếu ACL Write | Produce bị authorization deny | ACL |
-| CFG-09 | Consumer có Topic Read nhưng thiếu Group Read | Consumer group operation bị deny | ACL |
-| CFG-10 | Topic filter hoặc ACL pattern sai | Chỉ một tập topic được truy cập | ACL/resource naming |
-| CFG-11 | Listener protocol map không khớp listener | Broker không khởi động hoặc client handshake lỗi | Broker config |
-| CFG-12 | Authorizer class sai/không tương thích | Broker không khởi động hoặc authorization không hoạt động | Authorizer |
-| CFG-13 | Controller/inter-broker listener security không khớp | Node không join hoặc cluster mất quorum | Internal listener |
+| CFG-01 | Client hits PLAINTEXT port instead of SSL | Protocol/handshake error | Listener |
+| CFG-02 | `advertised.listeners` returns unresolvable hostname | Bootstrap works yet subsequent requests fail/timeout | Metadata/network |
+| CFG-03 | Advertised hostname missing from SAN | Hostname verification error | TLS |
+| CFG-04 | Client truststore missing CA | SSL handshake failure | TLS trust |
+| CFG-05 | Broker requires mTLS yet client lacks cert | Handshake rejected | TLS client auth |
+| CFG-06 | Client SASL mechanism mismatches broker | Authentication failure | SASL |
+| CFG-07 | Wrong username/password | SASL authentication failure | SASL |
+| CFG-08 | Right principal yet missing ACL `Write` | Produce authorization denied | ACL |
+| CFG-09 | Consumer has Topic `Read` yet lacks Group `Read` | Consumer group operation denied | ACL |
+| CFG-10 | Wrong topic filter or ACL pattern | Only a subset of topics accessible | ACL/resource naming |
+| CFG-11 | Listener protocol map mismatches listener | Broker fails to start or client handshake errors | Broker config |
+| CFG-12 | Wrong or incompatible authorizer class | Broker fails to start or authorization inactive | Authorizer |
+| CFG-13 | Controller/inter-broker listener security mismatch | Nodes fail to join or cluster loses quorum | Internal listener |
 
-### 9.2. Nguyên tắc fault injection
+### 9.2. Fault-Injection Principles
 
-1. Chọn cluster lab cô lập và lưu bản cấu hình đang hoạt động.
-2. Ghi baseline: broker health, controller quorum, listener endpoints, client success và ACL snapshot.
-3. Chọn một lỗi nhỏ, tác động lên một broker/client hoặc một principal test.
-4. Dự đoán trước log và exception mong đợi.
-5. Thực hiện thay đổi, quan sát client, broker log và metrics.
-6. Khôi phục cấu hình ngay sau test; xác minh node/cluster health trở lại baseline.
-7. Ghi lại thời gian phát hiện, thời gian phục hồi và false positive.
+1. Pick an isolated lab cluster and back up the working configuration.
+2. Record baseline: broker health, controller quorum, listener endpoints, client success, and ACL snapshot.
+3. Choose one small fault affecting a single broker/client or test principal.
+4. Predict expected logs and exceptions beforehand.
+5. Apply the change, observe client behavior, broker logs, and metrics.
+6. Restore configuration immediately afterward; verify node/cluster health returns to baseline.
+7. Record detection time, recovery time, and false positives.
 
-Không cố ý làm sai controller quorum, inter-broker security hoặc toàn bộ listener trên cluster production. Fault injection ở lớp control plane có thể làm mất quorum và ảnh hưởng toàn cluster.
+Never intentionally break controller quorum, inter-broker security, or all listeners on a production cluster. Control-plane fault injection can break quorum and impact the entire cluster.
 
-### 9.3. Kiểm tra listener và metadata
+### 9.3. Checking Listeners and Metadata
 
-Dùng công cụ Kafka để kiểm tra endpoint và API:
+Use Kafka tooling to inspect endpoints and APIs:
 
 ~~~bash
 kafka-broker-api-versions.sh \
@@ -429,23 +429,23 @@ kafka-broker-api-versions.sh \
   --command-config client.properties
 ~~~
 
-Lệnh này kiểm tra kết nối và khả năng trao đổi API với broker, không thay thế kiểm thử produce/consume/ACL. Khi client bootstrap thành công nhưng produce/consume timeout, kiểm tra metadata response và tất cả hostname/port trong advertised.listeners, không chỉ bootstrap server.
+This checks connectivity and API exchange with the broker; it does not replace produce/consume/ACL tests. When clients bootstrap successfully yet produce/consume calls time out, inspect metadata responses and all hostnames/ports in `advertised.listeners`, not just the bootstrap server.
 
-Các property cần rà soát cùng nhau:
+Properties to review together:
 
-- listeners: địa chỉ và listener broker bind.
-- advertised.listeners: địa chỉ broker công bố cho client.
-- listener.security.protocol.map: ánh xạ tên listener sang protocol.
-- inter.broker.listener.name: listener dùng cho broker-to-broker traffic.
-- controller.listener.names: listener controller trong KRaft.
-- sasl.enabled.mechanisms và cấu hình JAAS theo listener.
-- SSL keystore, truststore, client-auth policy và certificate SAN.
+- `listeners`: addresses and listeners the broker binds to.
+- `advertised.listeners`: addresses the broker advertises to clients.
+- `listener.security.protocol.map`: maps listener names to protocols.
+- `inter.broker.listener.name`: listener used for broker-to-broker traffic.
+- `controller.listener.names`: controller listeners in KRaft.
+- `sasl.enabled.mechanisms` and per-listener JAAS settings.
+- SSL keystore, truststore, client-auth policy, and certificate SANs.
 
-Không công khai controller listener cho client ứng dụng. Không đưa listener nội bộ vào advertised.listeners cho client ngoài mạng broker.
+Never expose controller listeners to application clients. Never place internal-only listeners into `advertised.listeners` for external clients.
 
-### 9.4. Kiểm tra cấu hình hiệu lực
+### 9.4. Inspecting Effective Configuration
 
-Với quyền quản trị phù hợp, dùng kafka-configs.sh --describe để xem dynamic config của broker/topic/user theo phiên bản và loại entity:
+With proper admin privileges, use `kafka-configs.sh --describe` to view dynamic configs per broker/topic/user according to version and entity type:
 
 ~~~bash
 kafka-configs.sh \
@@ -456,13 +456,13 @@ kafka-configs.sh \
   --describe
 ~~~
 
-Lưu ý: lệnh này không nhất thiết hiển thị mọi static property trong file cấu hình broker. Đối chiếu file triển khai, startup logs, dynamic config và tài liệu đúng phiên bản. Không paste output có secret vào ticket/chat; redact password, JAAS và private key.
+Note: this command does not necessarily display every static property from broker config files. Cross-check deployment manifests, startup logs, dynamic configs, and version-specific docs. Never paste output containing secrets into tickets/chats; redact passwords, JAAS configs, and private keys.
 
-## 10. Kiểm thử bằng Spring Kafka
+## 10. Testing with Spring Kafka
 
-### 10.1. Cấu hình Spring Boot client
+### 10.1. Spring Boot Client Configuration
 
-Ví dụ cấu hình ứng dụng producer/consumer dùng SASL_SSL và SCRAM:
+Example producer/consumer app config using `SASL_SSL` and SCRAM:
 
 ~~~yaml
 spring:
@@ -479,13 +479,13 @@ spring:
       trust-store-type: JKS
 ~~~
 
-Tên property và khả năng bind phụ thuộc Spring Boot version. Với mTLS, cấu hình thêm client key store và key password theo reference của phiên bản Spring Boot đang dùng. Không đưa password literal vào application.yml được commit.
+Property names and binding support depend on Spring Boot version. For mTLS, configure client keystore and key password per your Spring Boot version reference. Never put literal passwords into committed `application.yml`.
 
-Tách profile rõ ràng: test profile dùng broker test và test credentials; production profile lấy secret từ secret manager. Không để test vô tình kết nối cluster production.
+Separate profiles clearly: test profiles use test brokers and test credentials; production profiles fetch secrets from a secret manager. Never let tests accidentally connect to a production cluster.
 
-### 10.2. Kiểm tra authorization trong integration test
+### 10.2. Testing Authorization in Integration Tests
 
-Ví dụ JUnit 5 kiểm tra producer không có quyền ghi vào topic bị khóa. Test phải chạy bằng credential thực sự thiếu quyền, không phải admin:
+JUnit 5 example verifying a producer without write access is rejected on a locked topic. The test must run with genuinely unprivileged credentials, not admin credentials:
 
 ~~~java
 @SpringBootTest
@@ -504,167 +504,165 @@ class KafkaAclIntegrationTest {
 }
 ~~~
 
-Đoạn test giả định JUnit 5, AssertJ và Spring Kafka đã có trong project. Nếu exception được bọc khác theo version/client, kiểm tra cause chain và broker log; không làm assertion quá mong manh bằng cách so khớp toàn bộ message.
+This snippet assumes JUnit 5, AssertJ, and Spring Kafka are present in the project. If exceptions are wrapped differently by your client version, inspect the cause chain and broker logs; avoid brittle assertions matching entire exception strings.
 
-Test tương ứng cho consumer cần xác minh cả quyền Read trên topic và Read trên group. Một consumer không thể subscribe thành công chỉ vì có quyền topic nếu group authorization bị thiếu.
+Corresponding consumer tests must verify both topic `Read` and group `Read` permissions. A consumer cannot subscribe successfully with topic permissions alone if group authorization is missing.
 
-### 10.3. Test TLS/SASL ở cấp ứng dụng
+### 10.3. Application-Level TLS/SASL Tests
 
-Nên tách test theo mục tiêu:
+Split tests by objective:
 
-- Test cấu hình đúng: producer gửi, consumer nhận record qua listener bảo mật.
-- Test sai credentials: client không authenticate và không được fallback.
-- Test truststore sai: client không hoàn tất TLS handshake.
-- Test hostname sai: endpoint verification từ chối certificate.
-- Test ACL sai: TLS/SASL vẫn thành công nhưng thao tác topic/group bị deny.
+- Valid config test: producer sends and consumer receives records over the secured listener.
+- Wrong credentials test: client fails authentication with no fallback.
+- Wrong truststore test: client fails the TLS handshake.
+- Wrong hostname test: endpoint verification rejects the certificate.
+- Wrong ACL test: TLS/SASL succeed yet topic/group operations are denied.
 
-Không cần cố bắt đúng một exception duy nhất cho mọi TLS provider hoặc client version. Assert rằng request thất bại ở đúng lớp, đồng thời xác minh evidence ở log/metric.
+You do not need to assert one identical exception class across all TLS providers or client versions. Assert that requests fail at the right layer while verifying log/metric evidence.
 
-### 10.4. Chạy integration test trong pipeline
+### 10.4. Running Integration Tests in Pipelines
 
-Pipeline có thể dùng Kafka test cluster riêng, container hoặc ephemeral environment. Nếu cần kiểm tra ACL/TLS thật, môi trường test phải bật đúng listener, authorizer và credentials; broker mặc định không bảo mật sẽ không kiểm tra được các negative cases.
+Pipelines can use a dedicated Kafka test cluster, containers, or ephemeral environments. To test real ACLs/TLS, the test environment must enable matching listeners, authorizers, and credentials; a default unsecured broker cannot verify negative security cases.
 
-Gợi ý các stage:
+Suggested stages:
 
-1. Static validation: parse YAML/properties, phát hiện secret literal, kiểm tra required properties.
-2. Broker startup: node khởi động, controller quorum và listener health.
-3. TLS handshake: CA đúng/sai, SAN đúng/sai, mTLS nếu bật.
-4. SASL authentication: credential đúng/sai, mechanism đúng/sai.
-5. ACL authorization: allow/deny trên topic, group, transaction ID.
-6. Application integration: Spring producer/consumer, retry và exception handling.
-7. Cleanup: xóa test topic, test ACL, user/credential và secret tạm.
+1. Static validation: parse YAML/properties, detect literal secrets, verify required properties.
+2. Broker startup: node startup, controller quorum, and listener health.
+3. TLS handshake: valid/invalid CA, valid/invalid SAN, mTLS if enabled.
+4. SASL authentication: valid/invalid credentials, valid/invalid mechanisms.
+5. ACL authorization: allow/deny across topics, groups, and transactional IDs.
+6. Application integration: Spring producer/consumer, retries, and exception handling.
+7. Cleanup: delete test topics, test ACLs, temporary users/credentials, and secrets.
 
-Không chạy test negative đồng thời trên cùng một principal/resource nếu các test có thể thay ACL hoặc rotate credential; điều đó tạo race và làm kết quả không xác định.
+Never run negative tests concurrently on the same principal/resource if tests mutate ACLs or rotate credentials; doing so introduces race conditions and nondeterministic results.
 
-## 11. Log, metric và bằng chứng kiểm thử
+## 11. Logs, Metrics, and Test Evidence
 
-Một test case nên lưu evidence đủ để truy vết nhưng không chứa secret:
+A test case should archive enough evidence for traceability without exposing secrets:
 
-- Timestamp, environment và Kafka version.
-- Broker/listener/hostname đã kết nối.
-- Principal sau authentication hoặc principal mapping.
-- Resource type, resource name, pattern type và operation.
-- Kết quả expected/actual, exception class và root cause.
-- Broker authorization log hoặc authentication log tương ứng.
-- ACL snapshot và config diff đã redact.
-- Thời gian phát hiện và thời gian khôi phục.
+- Timestamp, environment, and Kafka version.
+- Connected broker/listener/hostname.
+- Authenticated principal or principal mapping.
+- Resource type, resource name, pattern type, and operation.
+- Expected vs. actual result, exception class, and root cause.
+- Matching broker authorization or authentication logs.
+- Redacted ACL snapshot and config diff.
+- Detection time and recovery time.
 
-Các tín hiệu cần theo dõi:
+Signals to watch:
 
-| Nhóm | Tín hiệu |
+| Category | Signals |
 |---|---|
-| TLS | Handshake failure, certificate expiry, protocol/cipher mismatch |
-| SASL | Authentication failure theo listener/mechanism |
-| ACL | Authorization denied theo principal/resource/operation |
-| Broker | Listener startup error, connection count, request error rate |
+| TLS | Handshake failures, certificate expiry, protocol/cipher mismatches |
+| SASL | Authentication failures by listener/mechanism |
+| ACL | Authorization denials by principal/resource/operation |
+| Broker | Listener startup errors, connection counts, request error rates |
 | KRaft | Controller quorum health, metadata propagation |
-| Application | Produce/consume failure, retry count, startup failure |
-| Secrets | Certificate expiry, rotation age, failed secret retrieval |
+| Application | Produce/consume failures, retry counts, startup failures |
+| Secrets | Certificate expiry, rotation age, failed secret fetches |
 
-Tên metric và logger thay đổi theo Kafka version và hệ thống monitoring. Xác định metric/log thực tế từ release đang dùng; không tạo alert dựa trên một tên metric chưa được xác minh.
+Metric and logger names vary by Kafka version and monitoring stack. Verify exact metric/log names from the running release; never build alerts on unverified metric names.
 
-## 12. Troubleshooting theo thứ tự
+## 12. Ordered Troubleshooting
 
-Khi client thất bại, đi từ lớp thấp tới cao:
+When a client fails, work from the lowest layer upward:
 
-1. **Network:** DNS, route, firewall, port và advertised endpoint.
-2. **Listener:** đúng protocol map, listener bind và endpoint được công bố.
-3. **TLS:** CA chain, SAN, expiry, client certificate, TLS version.
-4. **SASL:** mechanism, username, password/credential provisioning và JAAS.
-5. **Principal mapping:** xác minh client thực sự trở thành principal nào.
-6. **ACL:** resource pattern, operation, group ID, transactional ID và deny ACL.
-7. **Application:** timeout/retry, error handling, serializer và business flow.
+1. **Network:** DNS, routes, firewalls, ports, and advertised endpoints.
+2. **Listener:** protocol map, listener bindings, and advertised endpoints.
+3. **TLS:** CA chain, SANs, expiry, client certificates, TLS version.
+4. **SASL:** mechanism, username, password/credential provisioning, and JAAS.
+5. **Principal mapping:** verify what principal the client actually resolves to.
+6. **ACL:** resource patterns, operations, group IDs, transactional IDs, and deny ACLs.
+7. **Application:** timeouts/retries, error handling, serializers, and business flow.
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Cause | First Check |
 |---|---|---|
-| Connection refused | Port/listener/firewall | listeners, service và network |
-| Bootstrap được nhưng request timeout | Advertised hostname/port không tới được | Metadata và advertised.listeners |
-| SSL handshake failure | Truststore, SAN, expiry, protocol | OpenSSL và client TLS logs |
-| SASL authentication failed | Secret/mechanism/JAAS | Listener SASL config và credential |
-| Topic authorization failed | Thiếu topic operation hoặc sai principal | ACL list và broker authorization log |
-| Group authorization failed | Thiếu Group Read hoặc group ID không khớp | ACL trên group resource |
-| Transactional ID authorization failed | Thiếu quyền transactional ID | Transactional ID pattern/Write |
-| Chỉ một broker bị lỗi TLS | Cert hoặc advertised hostname khác biệt | Certificate SAN của từng broker |
-| Sau rotation client vẫn lỗi | Truststore/keystore cache hoặc secret rollout chưa đồng nhất | Restart/refresh theo quy trình và cert chain |
-| Broker không khởi động sau đổi config | Property sai, listener map hoặc authorizer không tương thích | Startup log và config diff |
+| Connection refused | Port/listener/firewall | `listeners`, service status, and network |
+| Bootstrap succeeds yet requests time out | Advertised hostname/port unreachable | Metadata and `advertised.listeners` |
+| SSL handshake failure | Truststore, SAN, expiry, protocol | OpenSSL and client TLS logs |
+| SASL authentication failed | Secret/mechanism/JAAS | Listener SASL config and credentials |
+| Topic authorization failed | Missing topic operation or wrong principal | ACL list and broker authorization log |
+| Group authorization failed | Missing Group `Read` or mismatched group ID | ACLs on group resource |
+| Transactional ID authorization failed | Missing transactional ID permission | Transactional ID pattern/`Write` |
+| Only one broker has TLS errors | Differing cert or advertised hostname | Per-broker certificate SANs |
+| Client still fails after rotation | Cached truststore/keystore or partial secret rollout | Restart/refresh per runbook and check cert chain |
+| Broker won't start after config edit | Bad property, listener map, or incompatible authorizer | Startup logs and config diff |
 
-Không khắc phục authorization bằng cách thêm User wildcard hoặc Operation All cho ứng dụng. Không khắc phục TLS bằng cách tắt hostname verification. Những cách này che lỗi thay vì sửa nguyên nhân.
+Never fix authorization errors by adding wildcard users or `All` operations for applications. Never fix TLS errors by disabling hostname verification. Those hide bugs instead of fixing root causes.
 
-## 13. Runbook kiểm thử an toàn và rollback
+## 13. Safe Testing and Rollback Runbook
 
-Trước test:
+Before testing:
 
-- Xác định owner, cửa sổ test, cluster lab và người có quyền rollback.
-- Sao lưu broker config, ACL snapshot và certificate inventory.
-- Tạo principal/topic/group/transactional ID riêng cho test.
-- Xác nhận không dùng superuser trong test ứng dụng.
-- Định nghĩa expected failure và điều kiện dừng test.
+- Assign an owner, test window, lab cluster, and rollback authority.
+- Back up broker configs, ACL snapshots, and certificate inventory.
+- Create dedicated test principals, topics, groups, and transactional IDs.
+- Verify no superuser is used in application tests.
+- Define expected failures and abort conditions.
 
-Sau test:
+After testing:
 
-1. Khôi phục config đã thay đổi và xác minh broker/controller health.
-2. Xác nhận listener bảo mật hoạt động trên từng broker.
-3. Chạy lại positive TLS/SASL test.
-4. Chạy lại ACL allow/deny smoke test.
-5. Thu hồi ACL, user và certificate tạm theo phạm vi đã tạo.
-6. Xóa test topic nếu policy cho phép; không xóa topic dùng chung.
-7. Xác nhận không còn secret tạm trong file, log hoặc pipeline artifact.
-8. Ghi kết quả, lỗi còn tồn tại, người chịu trách nhiệm và thời hạn xử lý.
+1. Restore modified configs and verify broker/controller health.
+2. Confirm secure listeners work on every broker.
+3. Re-run positive TLS/SASL tests.
+4. Re-run ACL allow/deny smoke tests.
+5. Revoke temporary ACLs, users, and certificates within created scope.
+6. Delete test topics if policy permits; never delete shared topics.
+7. Verify no temporary secrets remain in files, logs, or pipeline artifacts.
+8. Document results, remaining defects, owners, and deadlines.
 
-Rollback không chỉ là copy file cấu hình cũ. Nếu test đã rotate certificate, thay credential hoặc ACL thì phải khôi phục cả secret store, truststore/keystore và ACL state tương ứng.
+Rollback is more than copying back an old config file. If tests rotated certificates, changed credentials, or altered ACLs, restore the corresponding secret store, truststore/keystore, and ACL state as well.
 
-## 14. Bài lab: kiểm thử bảo mật Kafka từ đầu đến cuối
+## 14. Lab: End-to-End Kafka Security Testing
 
-Thực hiện trên một cluster KRaft test độc lập:
+Execute on an isolated KRaft test cluster:
 
-1. Bật StandardAuthorizer và deny-by-default.
-2. Tạo listener TLS cho client; kiểm tra certificate chain và SAN.
-3. Bật SASL/SCRAM trên listener SASL_SSL và tạo principal ứng dụng test.
-4. Tạo topic orders và payments; tạo group orders-reader-v1.
-5. Cấp ACL Write cho orders-producer trên orders.
-6. Cấp ACL Read cho orders-consumer trên orders và group orders-reader-v1.
-7. Chạy positive produce/consume test và lưu kết quả.
-8. Thử orders-producer ghi payments; xác nhận authorization deny.
-9. Thử orders-consumer đọc bằng group khác; xác nhận group authorization deny.
-10. Dùng password sai; xác nhận SASL authentication failure.
-11. Dùng truststore sai hoặc hostname sai; xác nhận TLS failure.
-12. Thử certificate client không được CA tin cậy nếu lab bật mTLS.
-13. Thử một cấu hình advertised hostname sai trong môi trường cô lập; quan sát bootstrap/metadata behavior rồi rollback.
-14. Khôi phục cấu hình đúng, chạy smoke test và thu hồi tài nguyên test.
+1. Enable `StandardAuthorizer` and deny-by-default.
+2. Create a TLS listener for clients; verify certificate chain and SANs.
+3. Enable SASL/SCRAM on a `SASL_SSL` listener and create test application principals.
+4. Create topics `orders` and `payments`; create group `orders-reader-v1`.
+5. Grant ACL `Write` to `orders-producer` on `orders`.
+6. Grant ACL `Read` to `orders-consumer` on `orders` and group `orders-reader-v1`.
+7. Run positive produce/consume tests and save results.
+8. Attempt `orders-producer` writing to `payments`; confirm authorization denial.
+9. Attempt `orders-consumer` reading under another group; confirm group authorization denial.
+10. Use a wrong password; confirm SASL authentication failure.
+11. Use a wrong truststore or wrong hostname; confirm TLS failure.
+12. Attempt an untrusted client certificate if the lab enables mTLS.
+13. Test a wrong advertised hostname in isolation; observe bootstrap/metadata behavior and roll back.
+14. Restore valid configuration, run smoke tests, and clean up test resources.
 
-Bảng ghi nhận:
+Recording table:
 
-| Case | Principal | Lớp kiểm tra | Expected | Actual | Evidence |
+| Case | Principal | Layer Tested | Expected | Actual | Evidence |
 |---|---|---|---|---|---|
-| TLS-01 | orders-producer | TLS hợp lệ | Allow handshake | | |
-| TLS-02 | orders-producer | CA không tin cậy | Deny handshake | | |
-| TLS-03 | orders-producer | SAN sai | Deny hostname verification | | |
-| SASL-01 | orders-producer | Credentials đúng | Authenticated | | |
-| SASL-02 | orders-producer | Password sai | Authentication denied | | |
-| ACL-01 | orders-producer | Write orders | Allow | | |
-| ACL-02 | orders-producer | Write payments | Deny | | |
-| ACL-03 | orders-consumer | Read orders, đúng group | Allow | | |
-| ACL-04 | orders-consumer | Read orders, group khác | Deny | | |
-| CFG-01 | test client | Advertised hostname sai | Connection/metadata failure | | |
-| CFG-02 | test broker | Listener map sai | Startup/connection failure | | |
+| TLS-01 | `orders-producer` | Valid TLS | Allow handshake | | |
+| TLS-02 | `orders-producer` | Untrusted CA | Deny handshake | | |
+| TLS-03 | `orders-producer` | Wrong SAN | Deny hostname verification | | |
+| SASL-01 | `orders-producer` | Valid credentials | Authenticated | | |
+| SASL-02 | `orders-producer` | Wrong password | Authentication denied | | |
+| ACL-01 | `orders-producer` | Write `orders` | Allow | | |
+| ACL-02 | `orders-producer` | Write `payments` | Deny | | |
+| ACL-03 | `orders-consumer` | Read `orders`, right group | Allow | | |
+| ACL-04 | `orders-consumer` | Read `orders`, wrong group | Deny | | |
+| CFG-01 | Test client | Wrong advertised hostname | Connection/metadata failure | | |
+| CFG-02 | Test broker | Wrong listener map | Startup/connection failure | | |
 
-## 15. Checklist hoàn tất
+## 15. Completion Checklist
 
-- [ ] Đã phân biệt network, TLS, SASL, ACL và application behavior.
-- [ ] KRaft StandardAuthorizer được cấu hình đúng theo topology.
-- [ ] Default authorization policy là deny-by-default theo yêu cầu.
-- [ ] Ứng dụng không dùng superuser hoặc principal wildcard.
-- [ ] TLS chain, SAN, expiry, hostname verification và mTLS được kiểm thử.
-- [ ] SASL mechanism và credential đúng/sai đều có test.
-- [ ] ACL allow/deny được kiểm thử cho topic, group và transactional ID.
-- [ ] Literal/prefixed pattern và deny precedence được kiểm tra.
-- [ ] Listener, advertised.listeners, controller và inter-broker security được rà soát.
-- [ ] Cấu hình sai được fault-inject trong lab và rollback thành công.
-- [ ] Spring Kafka integration test xác minh cả success và expected failure.
-- [ ] Log/metric evidence không chứa password, JAAS secret hoặc private key.
-- [ ] Có quy trình certificate/credential rotation và rollback.
-- [ ] Có smoke test sau thay đổi và định kỳ kiểm tra quyền.
+- [ ] Distinguished network, TLS, SASL, ACL, and application behaviors.
+- [ ] KRaft `StandardAuthorizer` is configured properly per topology.
+- [ ] Default authorization policy is deny-by-default as required.
+- [ ] Applications never use superusers or wildcard principals.
+- [ ] TLS chains, SANs, expiry, hostname verification, and mTLS are tested.
+- [ ] Both valid and invalid SASL mechanisms and credentials are tested.
+- [ ] ACL allow/deny rules are tested for topics, groups, and transactional IDs.
+- [ ] Literal/prefixed patterns and deny precedence are tested.
+- [ ] Listeners, `advertised.listeners`, controller, and inter-broker security are reviewed.
+- [ ] Misconfigurations are fault-injected in a lab and rolled back cleanly.
+- [ ] Spring Kafka integration tests verify both success and expected failures.
+- [ ] Log/metric evidence contains no passwords, JAAS secrets, or private keys.
+- [ ] Certificate/credential rotation and rollback procedures exist.
+- [ ] Post-change smoke tests and periodic permission audits are in place.
 
-Một hệ thống Kafka an toàn không chỉ cần bật TLS hoặc tạo vài ACL. Cần chứng minh đường truyền tin cậy, principal được xác thực chính xác, quyền được giới hạn theo resource và operation, cấu hình sai bị phát hiện đúng lớp, và mọi thay đổi đều có rollback. Positive test chứng minh luồng hợp lệ vẫn chạy; negative test chứng minh người dùng hoặc cấu hình không hợp lệ thực sự bị chặn. Cả hai cùng cần thiết để tránh bảo mật hình thức và giảm nguy cơ sự cố khi thay đổi broker, certificate, credentials hoặc ACL.
-
-
+A secure Kafka system requires more than enabling TLS or adding a few ACLs. You must prove transport trust, accurate principal authentication, resource- and operation-scoped authorization, layer-accurate misconfiguration detection, and working rollbacks for every change. Positive tests prove valid flows work; negative tests prove invalid users or configurations are truly blocked. Both are required to avoid security theater and reduce outage risk when modifying brokers, certificates, credentials, or ACLs.

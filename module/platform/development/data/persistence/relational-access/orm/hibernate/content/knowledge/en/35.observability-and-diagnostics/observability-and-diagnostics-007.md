@@ -1,6 +1,6 @@
-# Đọc kế hoạch truy vấn từ SQL do Hibernate sinh
+# Reading Query Execution Plans from Hibernate-Generated SQL
 
-Một API tìm đơn hàng có thể viết bằng JPQL rất gọn:
+An order lookup API can look remarkably concise in JPQL:
 
 ```java
 List<PurchaseOrder> orders = entityManager
@@ -15,23 +15,23 @@ List<PurchaseOrder> orders = entityManager
     .getResultList();
 ```
 
-Nhưng để chẩn đoán hiệu năng, câu hỏi quan trọng không phải “JPQL trông có đơn giản không?” mà là:
+For performance diagnostics, however, the key question is not "does the JPQL look simple?" but rather:
 
-- Hibernate đã sinh ra **những câu SQL nào**?
-- Các giá trị bind parameter và SQL types thực tế là gì?
-- Database chọn **sequential/table scan**, **index scan**, **nested-loop join** hay **hash join**?
-- Bộ tối ưu dự đoán bao nhiêu rows, và câu truy vấn thật trả bao nhiêu rows?
-- Có sắp xếp lớn, đọc nhiều blocks, dùng temporary disk hay không?
-- Query chậm do kế hoạch thực thi, do N+1, do network, hay do Hibernate materialize quá nhiều entities?
-- Một index mới hoặc thay đổi fetch plan có thực sự cải thiện độ trễ khi chạy với dữ liệu giống production không?
+- **Which SQL statements** did Hibernate actually generate?
+- What are the actual bind parameter values and SQL types?
+- Did the database pick **sequential/table scan**, **index scan**, **nested-loop join**, or **hash join**?
+- How many rows did the optimizer estimate, and how many rows did the query actually return?
+- Was there a large sort, heavy block reads, or temporary disk spill?
+- Is the query slow because of the execution plan, N+1, network, or Hibernate materializing too many entities?
+- Does a new index or fetch-plan change genuinely improve latency on production-like data?
 
-**Kế hoạch truy vấn (query execution plan)** do **hệ quản trị cơ sở dữ liệu** tạo ra cho SQL, không phải do Hibernate tự quyết định. Hibernate chuyển HQL/JPQL/Criteria/native query thành SQL phù hợp Dialect, bind tham số qua JDBC và quản lý kết quả thành entities, DTOs hoặc scalars. Sau đó optimizer của PostgreSQL, MySQL, Oracle hay SQL Server quyết định cách thực thi.
+**The query execution plan** is generated for the SQL by the **database management system**, not chosen by Hibernate itself. Hibernate translates HQL/JPQL/Criteria/native queries into Dialect-specific SQL, binds parameters via JDBC, and maps results into entities, DTOs, or scalars. Afterward, the optimizer in PostgreSQL, MySQL, Oracle, or SQL Server decides how to execute it.
 
-Bài học này trình bày một quy trình quan sát đầu cuối: **từ code Java → SQL thật → bind parameters → kế hoạch ước lượng → kế hoạch thực tế → đối chiếu chỉ số → tối ưu và đo lại**. Ví dụ chính dùng Hibernate ORM với PostgreSQL, đồng thời chỉ ra cách tiếp cận tương ứng trên các database khác.
+This lesson presents an end-to-end diagnostic workflow: **Java code → actual SQL → bind parameters → estimated plan → actual plan → metric correlation → optimization and re-measurement**. Main examples use Hibernate ORM with PostgreSQL, while showing equivalent approaches on other databases.
 
-## 1. Đặt đúng câu hỏi: SQL nào cần được EXPLAIN?
+## 1. Asking the Right Question: Which SQL Needs EXPLAIN?
 
-Giả sử ứng dụng gọi một repository method:
+Suppose the application calls a repository method:
 
 ```java
 List<PurchaseOrder> findByStatusOrderByCreatedAtDesc(
@@ -40,18 +40,18 @@ List<PurchaseOrder> findByStatusOrderByCreatedAtDesc(
 );
 ```
 
-Có thể có nhiều SQL liên quan tới một lần gọi:
+Multiple SQL statements may belong to a single call:
 
-1. SQL chính lấy danh sách đơn hàng.
-2. SQL đếm bản ghi để tính tổng trang, nếu API trả `Page`.
-3. SQL lấy `Customer` theo lazy association.
-4. SQL lấy order lines.
-5. SQL lấy sequence hoặc thực hiện flush trước query.
-6. SQL do entity listener, converter hoặc application code khác gây ra.
+1. Primary SQL fetching the order page.
+2. Count SQL calculating total pages if the API returns `Page`.
+3. SQL fetching `Customer` via lazy associations.
+4. SQL fetching order lines.
+5. SQL fetching sequences or flushing before the query.
+6. SQL triggered by entity listeners, converters, or other application code.
 
-Vì vậy, **EXPLAIN một câu SQL ngẫu nhiên trong log chưa đủ**. Cần xác định chính xác SQL nào chiếm thời gian, số lần gọi và dữ liệu nào được trả về.
+Therefore, **running EXPLAIN on a random SQL statement from logs is not enough**. Pinpoint which SQL consumes the most time, how often it runs, and what data it returns.
 
-Mô hình:
+Model:
 
 ```text
 HTTP request / scheduled job
@@ -79,35 +79,35 @@ Database optimizer -> execution plan
 Rows -> JDBC -> Hibernate hydration -> DTO/JSON
 ```
 
-**Mỗi câu SQL có plan riêng.** Thời gian request là tổng của nhiều thành phần, trong đó execution plan chỉ là một phần.
+**Each SQL statement has its own plan.** Request latency is the sum of multiple parts, of which the execution plan is only one.
 
-## 2. Phân biệt HQL/JPQL, SQL và kế hoạch thực thi
+## 2. Distinguishing HQL/JPQL, SQL, and the Execution Plan
 
-| Tầng | Ví dụ | Do ai quyết định? | Điều cần quan sát |
+| Layer | Example | Decided by | What to observe |
 |---|---|---|---|
-| HQL/JPQL | `from PurchaseOrder o where o.status = :s` | Developer và ORM semantics | Fetch plan, predicates, projection |
-| Criteria API | `criteria.where(...); criteria.orderBy(...)` | Developer và ORM semantics | Cây truy vấn sẽ được Hibernate biên dịch |
-| SQL JDBC | `select ... from purchase_orders where status = ?` | Hibernate Dialect/mapping | Join, columns, aliases, LIMIT, bind types |
+| HQL/JPQL | `from PurchaseOrder o where o.status = :s` | Developer and ORM semantics | Fetch plan, predicates, projections |
+| Criteria API | `criteria.where(...); criteria.orderBy(...)` | Developer and ORM semantics | Query AST compiled by Hibernate |
+| JDBC SQL | `select ... from purchase_orders where status = ?` | Hibernate Dialect/mapping | Joins, columns, aliases, LIMIT, bind types |
 | Execution plan | Index Scan, Hash Join, Sort, Seq Scan | DB optimizer | Estimated/actual rows, cost, I/O, loops |
-| Runtime application | Hydration, dirty checking, serialization | Hibernate/JVM/app | Số queries, memory, latency, GC |
+| Application runtime | Hydration, dirty checking, serialization | Hibernate/JVM/app | Query count, memory, latency, GC |
 
-Một câu JPQL có thể sinh SQL khác nhau tùy:
+A single JPQL query can generate different SQL depending on:
 
 - Hibernate major version.
 - Database Dialect.
-- Entity mappings và inheritance.
-- Fetch type, entity graph, join fetch, batch fetching.
+- Entity mappings and inheritance.
+- Fetch types, entity graphs, join fetches, batch fetching.
 - Pagination/locking modes.
-- Filters, soft delete, tenant predicates.
+- Filters, soft deletes, tenant predicates.
 - Polymorphic queries, composite identifiers.
 - Explicit/implicit type conversions.
-- Criteria/HQL transformation và optimizations.
+- Criteria/HQL transformations and optimizations.
 
-Do đó, tối ưu dựa trên **SQL thực tế** thay vì đoán từ source code.
+Therefore, optimize based on **actual generated SQL** rather than guessing from source code.
 
-## 3. Chuẩn bị dữ liệu mẫu
+## 3. Preparing Sample Data
 
-Các ví dụ giả định schema PostgreSQL:
+Examples assume a PostgreSQL schema:
 
 ```sql
 create table customers (
@@ -131,7 +131,7 @@ create table order_lines (
 );
 ```
 
-Entity tương ứng:
+Corresponding entity:
 
 ```java
 @Entity
@@ -154,15 +154,15 @@ public class PurchaseOrder {
     @Column(name = "total_amount")
     private BigDecimal totalAmount;
 
-    // getters và domain methods
+    // getters and domain methods
 }
 ```
 
-Ở môi trường thực tế, cột `status`, `created_at` và indexes phải được kiểm tra từ migrations đang triển khai. Đây chỉ là schema minh họa để bàn về plan.
+In real environments, `status`, `created_at`, and indexes must be verified against deployed migrations. This is only an illustrative schema for discussing plans.
 
-## 4. Bước 1 — Bật logging SQL của Hibernate
+## 4. Step 1 — Enable Hibernate SQL Logging
 
-Với Hibernate 6 và logging framework qua Spring Boot:
+With Hibernate 6 and a logging framework via Spring Boot:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
@@ -172,7 +172,7 @@ spring.jpa.properties.hibernate.format_sql=true
 spring.jpa.properties.hibernate.use_sql_comments=true
 ```
 
-Ví dụ log:
+Example log:
 
 ```sql
 select
@@ -190,49 +190,49 @@ order by
 fetch first ? rows only
 ```
 
-Cú pháp `FETCH FIRST`, `LIMIT` hay `OFFSET` phụ thuộc Dialect và Hibernate version. **Không copy một câu SQL giả định trong tutorial khi code của bạn sinh SQL khác.**
+Syntax such as `FETCH FIRST`, `LIMIT`, or `OFFSET` depends on Dialect and Hibernate version. **Never copy an illustrative SQL statement from a tutorial when your code generates different SQL.**
 
-### Hibernate 5 và Hibernate 6 có logger category khác nhau
+### Hibernate 5 and Hibernate 6 Have Different Logger Categories
 
-- Hibernate 6 thường dùng `org.hibernate.orm.jdbc.bind` cho JDBC bind values.
-- Hibernate 5 thường thấy logger `org.hibernate.type.descriptor.sql.BasicBinder` ở mức TRACE.
-- `org.hibernate.SQL` vẫn là category phổ biến để quan sát SQL statements.
+- Hibernate 6 normally uses `org.hibernate.orm.jdbc.bind` for JDBC bind values.
+- Hibernate 5 commonly used `org.hibernate.type.descriptor.sql.BasicBinder` at TRACE.
+- `org.hibernate.SQL` remains the standard category for observing SQL statements.
 
-Tên category có thể thay đổi theo minor/major version. Khi logger không ra output, xác nhận Hibernate version, logging backend và effective configuration, không bật TRACE cho toàn bộ JVM chỉ để thử.
+Category names can vary across minor/major releases. When a logger emits no output, verify Hibernate version, logging backend, and effective config—do not turn TRACE on for the entire JVM just to test.
 
-## 5. Phân biệt `show_sql` và structured logging
+## 5. Distinguishing `show_sql` from Structured Logging
 
-Hibernate có property:
+Hibernate has the property:
 
 ```properties
 hibernate.show_sql=true
 ```
 
-Hoặc qua Spring Boot:
+Or via Spring Boot:
 
 ```properties
 spring.jpa.show-sql=true
 ```
 
-Nó hữu ích để học nhanh, nhưng thường ghi SQL trực tiếp ra console thay vì đi qua hệ thống structured logging như ý muốn. Đối với chẩn đoán nghiêm túc, ưu tiên log category `org.hibernate.SQL`, cấu hình levels và correlation IDs.
+It helps for quick learning, yet normally prints SQL straight to console rather than flowing through structured logging pipelines. For serious diagnostics, prefer `org.hibernate.SQL` with proper level configs and correlation IDs.
 
-### Không bật bind TRACE tùy tiện ở production
+### Do Not Enable Bind TRACE Indiscriminately in Production
 
-Bind parameters có thể chứa:
+Bind parameters can contain:
 
-- Email, địa chỉ, số điện thoại.
-- Access tokens hoặc secrets nếu hệ thống query theo chúng.
-- Số tài khoản, thông tin thanh toán.
-- Giá trị thuộc tenant khác.
-- Dữ liệu nghiệp vụ nhạy cảm.
+- Emails, addresses, phone numbers.
+- Access tokens or secrets if queries filter by them.
+- Account numbers, payment details.
+- Values belonging to other tenants.
+- Sensitive business data.
 
-TRACE bind values trong môi trường thật có thể tạo rủi ro bảo mật và chi phí log lớn. Nếu cần truy vết, bật có thời hạn trong môi trường kiểm soát, redact/mask giá trị nhạy cảm, hạn chế quyền truy cập logs và tuân thủ retention policy.
+Bind TRACE in live environments introduces security risks and high log costs. When tracing is required, enable it time-boxed in a controlled environment, redact/mask sensitive values, restrict log access, and follow retention policies.
 
-**Để dựng plan, thường cần bind values đại diện và SQL types, không cần chép dữ liệu cá nhân thật vào ticket.**
+**To evaluate plans, representative bind values and SQL types suffice—never paste real personal data into tickets.**
 
-## 6. Bước 2 — Tìm bind values và types thực tế
+## 6. Step 2 — Capture Actual Bind Values and Types
 
-SQL log có:
+SQL logs contain:
 
 ```sql
 where status = ?
@@ -240,15 +240,15 @@ where status = ?
 limit ?
 ```
 
-Nhưng optimizer có thể chọn kế hoạch khác khi:
+Yet the optimizer may choose entirely different plans when:
 
-- `status='PAID'` chiếm 80% rows.
-- `status='FAILED'` chỉ chiếm 0,1% rows.
-- `created_at` giới hạn 1 ngày hay 5 năm.
-- Bind type là `varchar`, `timestamp` hay loại khác.
-- Query chạy với tenant lớn hay tenant nhỏ.
+- `status='PAID'` covers 80% of rows.
+- `status='FAILED'` covers only 0.1% of rows.
+- `created_at` spans 1 day vs 5 years.
+- Bind type is `varchar`, `timestamp`, or another type.
+- The query runs for a massive tenant vs a tiny tenant.
 
-Log bind trong Hibernate 6 có thể hiển thị ví dụ (format chỉ minh họa):
+Bind logs in Hibernate 6 may look like (format illustrative):
 
 ```text
 binding parameter (1:VARCHAR) <- [PAID]
@@ -256,23 +256,23 @@ binding parameter (2:TIMESTAMP_UTC) <- [2026-10-01T00:00:00Z]
 binding parameter (3:INTEGER) <- [50]
 ```
 
-Không phụ thuộc từng chữ của logger vì version có thể thay đổi. Điều cần ghi nhận:
+Do not rely on exact wording across releases. What matters is capturing:
 
-1. Thứ tự tham số.
-2. Kiểu JDBC/SQL nếu liên quan conversion.
-3. Giá trị hoặc khoảng giá trị đại diện đã được làm sạch dữ liệu nhạy cảm.
-4. Trường hợp null.
-5. Tenant/schema/database và DB session settings.
+1. Parameter order.
+2. JDBC/SQL type when conversions apply.
+3. Representative values or ranges stripped of sensitive data.
+4. Null cases.
+5. Tenant/schema/database and DB session settings.
 
-### Không thay dấu `?` bằng string một cách máy móc
+### Do Not Mechanically String-Replace `?`
 
-Nếu SQL có literal chứa dấu hỏi, JSON operators, escape sequences hoặc nhiều parameter types, thay toàn bộ `?` bằng string thủ công dễ tạo câu SQL sai.
+If SQL contains literals with question marks, JSON operators, escape sequences, or varied parameter types, blind `?` string substitution easily builds invalid SQL.
 
-Tốt hơn: dùng prepared statement/`EXPLAIN EXECUTE` trên DBMS hỗ trợ, hoặc dựng một bản SQL repro có typed literals được xác nhận cẩn thận, không tự nối dữ liệu request raw thành SQL.
+Better: use prepared statements/`EXPLAIN EXECUTE` where supported by the DBMS, or construct a repro SQL statement with carefully verified typed literals—never concatenate raw request input into SQL.
 
-## 7. Bước 3 — Xác định SQL thực sự được chạy nhiều lần hay một lần
+## 7. Step 3 — Check Whether SQL Runs Once or Many Times
 
-Ví dụ truy vấn 100 orders:
+Example querying 100 orders:
 
 ```java
 List<PurchaseOrder> orders =
@@ -288,7 +288,7 @@ for (PurchaseOrder o : orders) {
 }
 ```
 
-Nếu `customer` là lazy và không được fetch trước, có thể có:
+If `customer` is lazy and not pre-fetched, you may see:
 
 ```sql
 select ... from purchase_orders order by created_at desc
@@ -297,18 +297,18 @@ fetch first ? rows only;
 select ... from customers where id = ?;
 select ... from customers where id = ?;
 select ... from customers where id = ?;
--- ... nhiều SELECT khác
+-- ... many more SELECTs
 ```
 
-Một SELECT customer bằng primary key có thể có plan rất tốt và chạy 0,5 ms. Nhưng nếu gọi 100 lần, tổng thời gian mạng/JDBC/hydration vẫn lớn. **Tối ưu index của từng customer SELECT không giải quyết gốc rễ N+1.**
+A single primary-key customer SELECT may have an ideal plan running in 0.5 ms. Called 100 times, however, network/JDBC/hydration overhead grows large. **Optimizing the index of an individual customer SELECT does not cure N+1.**
 
-Trước khi đọc plan, xác định **số lượng statements** và thời gian tổng theo statement group.
+Before inspecting plans, determine **statement counts** and total time per statement group.
 
-## 8. Bước 4 — Capture SQL qua `StatementInspector`
+## 8. Step 4 — Capture SQL via `StatementInspector`
 
-Hibernate cung cấp `org.hibernate.resource.jdbc.spi.StatementInspector` để quan sát SQL string trước khi nó được chuẩn bị/thực thi theo JDBC path.
+Hibernate provides `org.hibernate.resource.jdbc.spi.StatementInspector` to inspect SQL strings before JDBC preparation/execution.
 
-Ví dụ test/debug:
+Test/debug example:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -337,71 +337,71 @@ public final class SqlCaptureInspector
 }
 ```
 
-Cấu hình (Hibernate property):
+Configuration (Hibernate property):
 
 ```properties
 hibernate.session_factory.statement_inspector=com.example.SqlCaptureInspector
 ```
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.session_factory.statement_inspector=com.example.SqlCaptureInspector
 ```
 
-### Giới hạn quan trọng
+### Important Limitations
 
-- `inspect(String sql)` nhận **SQL text**, thường vẫn có `?` placeholders, **không tự có bind values**.
-- Inspector có thể được dùng rộng qua nhiều Sessions/threads: implementation phải thread-safe.
-- Trả về SQL ban đầu nếu chỉ quan sát; sửa string có thể làm thay đổi hành vi query.
-- Đừng lưu toàn bộ SQL vô thời hạn trong static queue ở production.
-- Test chạy song song cần correlation/isolation, tránh dữ liệu các tests trộn nhau.
-- SQL được đưa qua một số đường JDBC trực tiếp bên ngoài Hibernate có thể không đi qua inspector.
+- `inspect(String sql)` receives **SQL text**, usually still holding `?` placeholders, **without bind values**.
+- The inspector may be shared across Sessions/threads: implementations must be thread-safe.
+- Return the original SQL when purely observing; altering strings can change query behavior.
+- Never accumulate all SQL indefinitely in a static queue in production.
+- Parallel tests require correlation/isolation so test outputs do not mix.
+- Direct JDBC paths bypassing Hibernate may bypass the inspector.
 
-Với test, một collector có phạm vi test/session sẽ thuận tiện hơn static global queue. Ví dụ trên chỉ giúp minh họa interface.
+For tests, a test/session-scoped collector is cleaner than a global static queue. The snippet simply illustrates the interface.
 
-## 9. Có thể dùng datasource-proxy hoặc P6Spy không?
+## 9. Can You Use `datasource-proxy` or P6Spy?
 
-Có. Một JDBC proxy quanh `DataSource` có thể quan sát statements, bind parameters và thời gian JDBC ở tầng gần driver hơn.
+Yes. A JDBC proxy wrapping `DataSource` observes statements, bind parameters, and JDBC timings closer to the driver layer.
 
-Các công cụ phổ biến:
+Popular tools:
 
 - `datasource-proxy`.
 - P6Spy.
-- OpenTelemetry JDBC instrumentation hoặc APM agent tương ứng.
+- OpenTelemetry JDBC instrumentation or equivalent APM agents.
 - Driver/database tracing.
-- Built-in Hibernate SQL logs và statistics.
+- Built-in Hibernate SQL logs and statistics.
 
-Điểm khác nhau:
+Differences:
 
-| Nguồn quan sát | Thường thấy gì? | Điều cần cảnh giác |
+| Observation source | Typically sees | Caveats |
 |---|---|---|
-| `StatementInspector` | SQL text do Hibernate xử lý | Không tự có bind values hoặc thời gian DB |
-| Hibernate SQL/bind logging | SQL và JDBC binding theo logger/version | PII, log volume |
+| `StatementInspector` | SQL text processed by Hibernate | No bind values or DB timing directly |
+| Hibernate SQL/bind logging | SQL and JDBC bindings per logger/version | PII risk, log volume |
 | JDBC proxy | Statements, bind values, JDBC elapsed time | Overhead, masking, pool integration |
-| Database slow query log | Queries chậm ở DB | Threshold, normalized SQL, sampling |
-| APM trace | Span request → JDBC → downstream | Sampling, khác biệt elapsed time |
-| Database query statistics | Aggregate per statement/query shape | Không gắn đúng một user request nếu thiếu correlation |
+| Database slow-query log | Slow queries on DB | Thresholds, normalized SQL, sampling |
+| APM trace | Request → JDBC → downstream spans | Sampling, elapsed time differences |
+| Database query statistics | Aggregates per statement/shape | Cannot map to a specific user request without correlation |
 
-Đừng bật đồng thời quá nhiều instrumentation nặng mà không đo overhead. Số liệu sẽ bị ảnh hưởng bởi chính cơ chế quan sát.
+Do not stack too many heavy instrumentation layers simultaneously without measuring overhead, or the measurement itself distorts the numbers.
 
-## 10. Bước 5 — Chọn đúng DBMS để EXPLAIN
+## 10. Step 5 — Choose the Right DBMS to EXPLAIN
 
-Câu HQL giống nhau có thể tạo SQL khác nhau theo Dialect. Lệnh đọc plan cũng khác:
+Identical HQL can generate different SQL per Dialect. Plan inspection commands also vary:
 
-| Database | Kế hoạch ước lượng | Kế hoạch thực tế / runtime |
+| Database | Estimated plan | Actual / runtime plan |
 |---|---|---|
 | PostgreSQL | `EXPLAIN SELECT ...` | `EXPLAIN (ANALYZE, BUFFERS) SELECT ...` |
-| MySQL 8 | `EXPLAIN SELECT ...` hoặc `EXPLAIN FORMAT=JSON ...` | `EXPLAIN ANALYZE SELECT ...` trên versions hỗ trợ |
-| SQL Server | Estimated execution plan, `SET SHOWPLAN_XML ON` | Actual plan, `SET STATISTICS XML ON` hoặc SSMS |
-| Oracle | `EXPLAIN PLAN FOR ...` + `DBMS_XPLAN.DISPLAY` | `DBMS_XPLAN.DISPLAY_CURSOR` với runtime stats được thu thập |
-| H2 | `EXPLAIN`/`EXPLAIN ANALYZE` theo version | Không thay thế production DBMS plan |
+| MySQL 8 | `EXPLAIN SELECT ...` or `EXPLAIN FORMAT=JSON ...` | `EXPLAIN ANALYZE SELECT ...` on supported versions |
+| SQL Server | Estimated execution plan, `SET SHOWPLAN_XML ON` | Actual plan, `SET STATISTICS XML ON` or SSMS |
+| Oracle | `EXPLAIN PLAN FOR ...` + `DBMS_XPLAN.DISPLAY` | `DBMS_XPLAN.DISPLAY_CURSOR` with collected runtime stats |
+| H2 | `EXPLAIN`/`EXPLAIN ANALYZE` per version | Does not substitute for production DBMS plans |
 
-**Plan của H2 không chứng minh PostgreSQL production sẽ chọn cùng index/join algorithm.** Hãy reproduce trên DBMS, Dialect, schema và thống kê dữ liệu tương đương production.
+**An H2 plan does not prove production PostgreSQL will choose the same index or join algorithm.** Reproduce on equivalent DBMS, Dialect, schema, and data statistics.
 
-## 11. PostgreSQL: đọc estimated plan
+## 11. PostgreSQL: Reading Estimated Plans
 
-Một truy vấn mẫu với giá trị an toàn:
+Sample query with safe values:
 
 ```sql
 EXPLAIN
@@ -414,7 +414,7 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Limit  (cost=0.43..135.20 rows=50 width=56)
@@ -425,20 +425,20 @@ Limit  (cost=0.43..135.20 rows=50 width=56)
                     (created_at >= '2026-10-01...'::timestamptz))
 ```
 
-Các con số là **giả định để học cách đọc**, không phải output đo thật.
+Numbers are **hypothetical for learning how to read plans**, not real benchmark output.
 
-Cách đọc:
+How to read:
 
-- `Limit`: dừng sau khi lấy tối đa 50 rows theo plan.
-- `Index Scan`: đi qua index `ix_orders_status_created`.
-- `Index Cond`: điều kiện có thể được index hỗ trợ.
-- `cost=...`: cost đơn vị nội bộ của optimizer, **không phải milliseconds**.
-- `rows=...`: số rows optimizer **ước lượng** tại node.
-- `width=...`: kích thước row ước lượng tính bằng bytes theo plan.
+- `Limit`: stops after fetching at most 50 rows per the plan.
+- `Index Scan`: scans via `ix_orders_status_created`.
+- `Index Cond`: predicates evaluated using the index.
+- `cost=...`: optimizer's internal cost units, **not milliseconds**.
+- `rows=...`: optimizer's **estimated** row count at the node.
+- `width=...`: estimated average row width in bytes per the plan.
 
-Một plan có cost thấp hơn chưa chắc request thực tế nhanh hơn trong mọi điều kiện; cần đo runtime và độ ổn định với nhiều parameter sets.
+A plan with lower cost is not guaranteed to be faster under all conditions; verify runtime and stability across multiple parameter sets.
 
-## 12. PostgreSQL: đọc actual plan với ANALYZE
+## 12. PostgreSQL: Reading Actual Plans with ANALYZE
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
@@ -450,7 +450,7 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Limit  (cost=0.43..90.00 rows=50 width=56)
@@ -466,111 +466,111 @@ Planning Time: 0.410 ms
 Execution Time: 0.154 ms
 ```
 
-### Ý nghĩa chỉ số
+### Meaning of Figures
 
-- `actual time=a..b`: thời gian đo tại node để tạo row đầu và hoàn thành việc tạo rows, theo cơ chế đo của PostgreSQL.
-- `actual rows=50`: số rows thực tại node cho mỗi lần lặp, trong cách trình bày plan PostgreSQL.
-- `loops=1`: node được thực thi một lần.
-- `Buffers: shared hit=58`: blocks được tìm trong PostgreSQL shared buffers; **không có nghĩa từng hit miễn phí**.
-- `Planning Time`: thời gian planner.
-- `Execution Time`: thời gian thực thi plan trên DB server.
+- `actual time=a..b`: measured time at the node to produce the first row and finish all rows, per PostgreSQL instrumentation.
+- `actual rows=50`: actual rows emitted by the node per iteration, in PostgreSQL plan formatting.
+- `loops=1`: node executed once.
+- `Buffers: shared hit=58`: blocks found in PostgreSQL shared buffers; **each hit is not free**.
+- `Planning Time`: planner overhead.
+- `Execution Time`: plan execution time on the DB server.
 
-**`EXPLAIN ANALYZE` thực thi câu query thật.** Với SELECT thường an toàn hơn; với UPDATE/DELETE/INSERT, nó có thể thay dữ liệu và kích hoạt triggers. Không chạy `EXPLAIN ANALYZE` trên DML production nếu không có phương án kiểm soát tác động.
+**`EXPLAIN ANALYZE` executes the real query.** For SELECT it is usually safe; for UPDATE/DELETE/INSERT it mutates data and fires triggers. Never run `EXPLAIN ANALYZE` on production DML without explicit impact controls.
 
-## 13. Estimated rows và actual rows là hai khái niệm khác nhau
+## 13. Estimated Rows and Actual Rows Are Different Concepts
 
-Ví dụ:
+Example:
 
 ```text
 Hash Join  (cost=... rows=100)
            (actual time=... rows=150000 loops=1)
 ```
 
-Optimizer dự đoán 100 rows, nhưng thực tế có 150.000. Sai lệch lớn có thể làm database chọn join algorithm không phù hợp hoặc cấp bộ nhớ cho sort/hash không đủ.
+The optimizer estimated 100 rows, while 150,000 actually appeared. Large misestimates can push the DB into poor join algorithms or insufficient sort/hash memory.
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-- Thống kê bảng/cột đã cũ.
-- Phân phối giá trị lệch nhiều (data skew).
-- Các predicates có tương quan nhưng optimizer giả định độc lập.
-- Kiểu dữ liệu/bind casting ảnh hưởng selectivity.
-- Correlated conditions trên nhiều bảng.
-- Temporary tables hoặc dữ liệu mới load chưa được analyze.
-- Parameter-sensitive plan: các bind values có selectivity rất khác.
+- Stale table/column statistics.
+- Heavily skewed data distribution.
+- Correlated predicates where the optimizer assumes independence.
+- Data types / bind casts altering selectivity.
+- Correlated conditions across multiple tables.
+- Temporary tables or freshly loaded data not yet analyzed.
+- Parameter-sensitive plans: bind values with vastly different selectivity.
 
-Không tối ưu bằng cách “cứ ép index” ngay. Trước tiên xác định vì sao estimates sai, cập nhật thống kê khi phù hợp và thử lại với nhiều parameter sets.
+Do not immediately "force an index." First determine why estimates drifted, update statistics if appropriate, and test multiple parameter sets.
 
-## 14. `rows` và `loops`: đọc cho đúng
+## 14. `rows` and `loops`: Read Correctly
 
-Trong PostgreSQL `EXPLAIN ANALYZE`, `actual rows` tại một node thường là trung bình rows cho **mỗi lần execution/loop**, trong khi `loops` cho biết số lần node chạy. Vì vậy tổng rows processed có thể xấp xỉ `rows × loops`.
+In PostgreSQL `EXPLAIN ANALYZE`, `actual rows` on a node is normally the average rows **per execution/loop**, while `loops` gives execution count. Total processed rows approximate `rows × loops`.
 
-Ví dụ:
+Example:
 
 ```text
 Index Scan using pk_customers
   (actual time=0.01..0.02 rows=1 loops=5000)
 ```
 
-Một index lookup trả 1 row rất nhanh, nhưng đã chạy 5.000 lần. Trong nested loop join, đây có thể là hành vi hợp lý nếu outer rows ít; nếu outer rows rất nhiều, tổng random I/O có thể cao.
+One index lookup returning 1 row is fast, yet it executed 5,000 times. In a nested loop join, this can be fine if outer rows are few; if outer rows are huge, total random I/O climbs.
 
-Đừng nhìn `rows=1` rồi kết luận công việc nhỏ khi `loops=5000`.
+Never read `rows=1` and assume minimal work when `loops=5000`.
 
-Cũng đừng trộn `actual time` của từng child node bằng phép cộng đơn giản: thời gian node có thể bao gồm công việc của descendants, cần hiểu inclusive/exclusive relationship trong plan tree.
+Also never naively sum `actual time` across child nodes: node times usually include descendant work, so understand inclusive vs exclusive timing in the plan tree.
 
-## 15. Các scan nodes thường gặp
+## 15. Common Scan Nodes
 
-| Node | Diễn giải | Khi nào đáng chú ý? |
+| Node | Interpretation | When to pay attention |
 |---|---|---|
-| `Seq Scan` / table scan | Đọc tuần tự nhiều phần của bảng | Bảng lớn, selectivity thấp hay thiếu index |
-| `Index Scan` | Dùng index tìm row locations rồi đọc heap/table data | Truy vấn lọc tốt, cần columns ngoài index |
-| `Index Only Scan` | Có thể phục vụ query chủ yếu từ index | Kiểm tra heap fetches và visibility map |
-| `Bitmap Index Scan` + `Bitmap Heap Scan` | Gom row locations rồi đọc heap hiệu quả hơn trong một số phân bố | Kết quả trung bình/lớn, nhiều pages |
-| `Parallel Seq Scan` | Nhiều workers cùng đọc | Không tự đồng nghĩa “plan xấu” |
-| `CTE Scan` / `Subquery Scan` | Đọc intermediate result | Cần xem materialization và filters |
+| `Seq Scan` / table scan | Sequentially reads large table portions | Large table, low selectivity, or missing index |
+| `Index Scan` | Uses index to locate rows then fetches heap/table data | Selective filter needing non-index columns |
+| `Index Only Scan` | Serves query primarily from index | Check heap fetches and visibility map |
+| `Bitmap Index Scan` + `Bitmap Heap Scan` | Collects row locations then reads heap in page order | Medium/large results spanning many pages |
+| `Parallel Seq Scan` | Multiple workers scan together | Not automatically a "bad plan" |
+| `CTE Scan` / `Subquery Scan` | Reads intermediate result | Inspect materialization and pushdown filters |
 
-Một sequential scan **không luôn là vấn đề**:
+A sequential scan is **not always a problem**:
 
-- Bảng chỉ có 30 rows.
-- Query trả phần lớn bảng.
-- Đọc tuần tự rẻ hơn nhiều index random lookups.
-- Cache/buffer đã ấm.
-- Optimizer đã ước lượng đúng rằng index không đáng dùng.
+- The table has only 30 rows.
+- The query returns most of the table.
+- Sequential I/O beats scattered random index lookups.
+- Cache/buffers are already warm.
+- The optimizer correctly estimated an index isn't worthwhile.
 
-Đánh giá phải dựa trên **rows processed, I/O, tổng latency và dữ liệu thực**, không gắn nhãn “Seq Scan = lỗi”.
+Judge using **rows processed, I/O, total latency, and actual data**, rather than labeling "Seq Scan = bug."
 
-## 16. Index Scan không bảo đảm nhanh
+## 16. Index Scan Does Not Guarantee Speed
 
-Giả sử có index:
+Suppose there is an index:
 
 ```sql
 create index ix_orders_status
 on purchase_orders (status);
 ```
 
-Nếu `status='PAID'` chiếm 90% bảng, index có thể dẫn tới rất nhiều random heap accesses. Một sequential scan có thể nhanh hơn.
+If `status='PAID'` matches 90% of the table, the index incurs massive random heap accesses. A sequential scan can be faster.
 
-Nếu query cần `ORDER BY created_at DESC LIMIT 50`, composite index có thể hữu ích:
+If the query requires `ORDER BY created_at DESC LIMIT 50`, a composite index can help:
 
 ```sql
 create index ix_orders_status_created
 on purchase_orders (status, created_at desc);
 ```
 
-Nhưng **không tự tạo index chỉ vì thấy WHERE và ORDER BY**. Cần xem:
+Still, **never add indexes purely by reading WHERE and ORDER BY**. Consider:
 
-- Selectivity của status.
-- Số rows và distribution của created_at.
-- Filter phụ khác.
+- `status` selectivity.
+- Row count and `created_at` distribution.
+- Additional filter predicates.
 - Query projection.
-- Write overhead và index size.
-- Index maintenance, VACUUM/ANALYZE behavior.
-- Cùng workload có nhiều query shapes khác nhau không.
+- Write overhead and index size.
+- Index maintenance and VACUUM/ANALYZE behavior.
+- Other query shapes sharing the workload.
 
-Index tốt cho một query có thể làm INSERT/UPDATE chậm và tăng dung lượng database.
+An index accelerating one query can slow down INSERT/UPDATEs and bloat database storage.
 
-## 17. Phân biệt `Index Cond` và `Filter`
+## 17. Distinguishing `Index Cond` and `Filter`
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```text
 Index Scan using ix_orders_status_created
@@ -579,15 +579,15 @@ Index Scan using ix_orders_status_created
   Rows Removed by Filter: 50000
 ```
 
-- `Index Cond`: điều kiện được sử dụng để tìm qua index.
-- `Filter`: điều kiện còn lại được áp sau khi row candidate được lấy.
-- `Rows Removed by Filter`: số rows bị loại bởi filter tại node.
+- `Index Cond`: predicates used to traverse the index.
+- `Filter`: remaining predicates applied after fetching candidate rows.
+- `Rows Removed by Filter`: rows discarded at the node by the filter.
 
-Nếu rất nhiều rows bị loại sau khi đọc từ index, hãy xem lại index columns, data distribution và cách sắp xếp predicates; nhưng không có quy tắc rằng mọi `Filter` phải được đẩy vào index.
+If huge numbers of rows are discarded after index lookup, review index columns, data distribution, and predicate design—though there is no rule that every `Filter` must fit into an index.
 
-Ví dụ index `(status, created_at)` không tự hỗ trợ hiệu quả filter `total_amount > ...` nếu không có cột/thứ tự/cấu trúc index phù hợp.
+For example, `(status, created_at)` cannot efficiently filter `total_amount > ...` without appropriate column ordering/index structure.
 
-## 18. Join algorithms: Nested Loop, Hash Join và Merge Join
+## 18. Join Algorithms: Nested Loop, Hash Join, and Merge Join
 
 JPQL:
 
@@ -602,7 +602,7 @@ List<PurchaseOrder> orders = em.createQuery("""
     .getResultList();
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 select
@@ -613,19 +613,19 @@ join customers c on c.id = o.customer_id
 where o.status = ?;
 ```
 
-Database có thể chọn:
+The database may choose:
 
-**Nested Loop:** lấy rows từ outer input rồi tra matching rows ở inner input, thường hiệu quả khi outer nhỏ và inner có index phù hợp.
+**Nested Loop:** scans outer rows and probes inner matches per outer row; effective when outer is small and inner has a selective index.
 
-**Hash Join:** xây hash table từ một input rồi probe input còn lại, thường phù hợp khi xử lý nhiều rows và có đủ memory.
+**Hash Join:** builds a hash table from one input and probes it with the other; suits larger datasets when enough memory exists.
 
-**Merge Join:** hai inputs theo join key order (có thể qua index hoặc sort), sau đó merge; phù hợp một số workload có thứ tự sẵn hoặc cần ordered operations.
+**Merge Join:** takes two inputs sorted by join key (via index or sort) and merges them; fits pre-ordered inputs or workloads needing sorted output.
 
-Không có “join tốt nhất” cho mọi trường hợp. Một nested loop trên 20 rows có thể rất nhanh; nested loop trên 10 triệu rows × inner lookup đắt có thể rất chậm. Hash join có thể nhanh nhưng tốn memory và spill ra disk.
+No single join type is universally "best." A nested loop on 20 rows is blazingly fast; a nested loop on 10 million outer rows with expensive inner lookups crawls. A hash join can fly or spill heavily to disk if memory runs short.
 
-## 19. Đọc plan tree theo quan hệ cha-con
+## 19. Reading the Plan Tree via Parent-Child Relationships
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 Hash Join
@@ -636,18 +636,18 @@ Hash Join
        -> Seq Scan on customers c
 ```
 
-Đọc như sau:
+Read as:
 
-1. Database quét `customers` và xây hash table theo `id`.
-2. Database quét `purchase_orders` và lọc status.
-3. Hash Join ghép `o.customer_id=c.id`.
-4. Parent node nhận rows đã join.
+1. Database scans `customers` and builds a hash table on `id`.
+2. Database scans `purchase_orders` and filters by status.
+3. Hash Join matches `o.customer_id = c.id`.
+4. Parent node receives joined rows.
 
-Hình thụt lề là **cây operator**, không phải thứ tự SQL text từ trên xuống. PostgreSQL plan thường dễ đọc từ leaf/inner nodes lên parent.
+Indentation forms an **operator tree**, not top-to-bottom SQL clause order. PostgreSQL plans usually read naturally from leaves/inner nodes upward.
 
-Khi một node chậm, xem descendants của nó trước; một parent `Hash Join` mất 500 ms có thể do child `Seq Scan` mất phần lớn thời gian.
+When a parent node is slow, check its descendants first; a `Hash Join` reporting 500 ms may owe most of its time to a child `Seq Scan`.
 
-## 20. Đọc Sort và nguy cơ spill ra disk
+## 20. Reading Sorts and Disk Spill Risks
 
 ```text
 Sort
@@ -656,22 +656,22 @@ Sort
   -> Seq Scan on purchase_orders o
 ```
 
-Điều này cho biết sort không nằm hoàn toàn trong memory và có sử dụng external sort/disk work, theo ví dụ.
+This shows the sort did not fit in memory and spilled to external disk merge sort.
 
-Các yếu tố cần xem:
+Factors to inspect:
 
-- Query sort bao nhiêu rows trước LIMIT?
-- Index có thể cung cấp đúng thứ tự không?
-- `work_mem` của PostgreSQL có phù hợp workload không?
-- Có nhiều concurrent sorts, mỗi sort đều dùng memory?
-- ORDER BY có cần thiết cho API không?
-- Có thể lọc/giới hạn trước sort mà vẫn giữ semantics không?
+- How many rows does the query sort before `LIMIT`?
+- Can an index supply the required order directly?
+- Is PostgreSQL `work_mem` appropriate for the workload?
+- Are many concurrent sorts allocating memory simultaneously?
+- Is `ORDER BY` actually required by the API?
+- Can rows be filtered/limited earlier without changing semantics?
 
-Không tăng `work_mem` toàn server một cách bừa bãi chỉ vì một query spill: mỗi query có thể có nhiều sort/hash nodes và nhiều sessions đồng thời, dẫn tới memory pressure.
+Never raise server-wide `work_mem` recklessly for one spilling query: a single query can run multiple sort/hash nodes across concurrent sessions, risking memory exhaustion.
 
-## 21. `LIMIT` có thể nhanh, `OFFSET` lớn có thể đắt
+## 21. `LIMIT` Can Be Fast, Large `OFFSET` Can Be Expensive
 
-Một query:
+A query:
 
 ```sql
 select *
@@ -681,9 +681,9 @@ order by created_at desc, id desc
 limit 50 offset 100000;
 ```
 
-Database có thể vẫn phải đi qua lượng lớn rows để bỏ 100.000 rows rồi trả 50. `LIMIT 50` không đảm bảo chỉ đọc 50 rows.
+The database may still traverse huge row counts just to discard 100,000 rows and return 50. `LIMIT 50` does not mean only 50 rows are read.
 
-Một hướng keyset pagination:
+Keyset pagination approach:
 
 ```sql
 select *
@@ -700,7 +700,7 @@ order by created_at desc, id desc
 limit 50;
 ```
 
-Với PostgreSQL và key comparison compatible, có thể dùng row-value comparison:
+In PostgreSQL with compatible key comparisons, row-value comparison works:
 
 ```sql
 where status = :status
@@ -709,18 +709,18 @@ order by created_at desc, id desc
 limit 50
 ```
 
-Điều này chỉ đúng khi sort direction, null semantics, data types và cursor handling phù hợp. Composite index có thể được cân nhắc:
+This holds only when sort directions, null semantics, data types, and cursor handling align. A candidate composite index:
 
 ```sql
 create index ix_orders_status_created_id
 on purchase_orders (status, created_at desc, id desc);
 ```
 
-**Không thay OFFSET bằng keyset mà bỏ kiểm tra thứ tự ổn định**: chỉ ORDER BY created_at có thể không xác định thứ tự với timestamps trùng nhau. Thêm tie-breaker như ID thường cần thiết.
+**Never replace `OFFSET` with keyset pagination without ensuring deterministic ordering**: ordering by `created_at` alone is non-deterministic on duplicate timestamps. A tie-breaker like `id` is usually essential.
 
-## 22. Entity projection và DTO projection tạo SQL khác nhau
+## 22. Entity Projections vs DTO Projections Generate Different SQL
 
-Nếu query tải toàn bộ entity:
+Loading full entities:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery("""
@@ -731,7 +731,7 @@ List<PurchaseOrder> orders = em.createQuery("""
     .getResultList();
 ```
 
-Hibernate cần đủ mapped columns theo entity state/load plan. Nếu API chỉ hiển thị ID, trạng thái và tổng tiền, có thể dùng DTO projection:
+Hibernate fetches all mapped columns required by entity state/load plans. If the API only displays ID, status, and total amount, use a DTO projection:
 
 ```java
 public record OrderSummary(
@@ -753,43 +753,43 @@ List<OrderSummary> rows = em.createQuery("""
     .getResultList();
 ```
 
-Projection có thể giảm số columns, JDBC transfer và entity hydration/dirty-checking overhead. Nó cũng có thể cho optimizer nhiều lựa chọn tốt hơn, ví dụ index-only scan khi index phù hợp.
+Projections cut selected columns, JDBC transfer, and entity hydration/dirty-checking overhead. They can also unlock better optimizer choices such as index-only scans when covering indexes exist.
 
-Tuy nhiên, đừng ép một DTO query dùng quá nhiều joins chỉ để tránh entities; hãy đo SQL và plan của cả hai phương án.
+However, do not force one DTO query through excessive joins merely to avoid entities; measure SQL and plans for both designs.
 
-## 23. N+1 không nhất thiết hiện trong một execution plan
+## 23. N+1 Does Not Appear Inside a Single Execution Plan
 
-Giả sử:
+Suppose:
 
 ```text
-1 query tải 100 orders: 15 ms
-100 queries tải customer: mỗi query 0.8 ms
-JDBC + network + hydration overhead: thêm nhiều ms
+1 query loading 100 orders: 15 ms
+100 queries loading customer: 0.8 ms each
+JDBC + network + hydration overhead: many extra ms
 
 Total request: >100 ms
 ```
 
-EXPLAIN của mỗi SELECT customer có thể hiện:
+`EXPLAIN` on each customer SELECT shows:
 
 ```text
 Index Scan using customers_pkey
   rows=1 ...
 ```
 
-Plan đó không sai. Vấn đề là **số round trips**.
+That plan is not defective. The problem is **round-trip multiplicity**.
 
-Các biện pháp ORM-level:
+ORM-level remedies:
 
-- `JOIN FETCH` cho to-one association cần dùng.
-- `@EntityGraph` để biểu đạt fetch plan tại repository method.
-- Batch fetching với `@BatchSize` hoặc cấu hình batch fetch size.
-- DTO projection với join cần thiết.
-- Tránh truy cập lazy associations trong serializer/toString/mapper.
-- Thiết kế API trả dữ liệu cần thiết, không toàn bộ graph.
+- `JOIN FETCH` for required to-one associations.
+- `@EntityGraph` to declare fetch plans on repository methods.
+- Batch fetching via `@BatchSize` or global batch fetch size.
+- DTO projections with necessary joins.
+- Avoid touching lazy associations in serializers/`toString`/mappers.
+- Design APIs to return only required data rather than whole graphs.
 
-**Tối ưu query count trước khi tối ưu từng plan con** khi root cause là N+1.
+**Fix query multiplicity before tuning individual sub-plans** when N+1 is the root cause.
 
-## 24. Join fetch to-many và pagination là bẫy riêng
+## 24. To-Many Join Fetch with Pagination Is a Separate Trap
 
 JPQL:
 
@@ -804,28 +804,28 @@ List<PurchaseOrder> orders = em.createQuery("""
     .getResultList();
 ```
 
-Khi collection fetch join kết hợp pagination, Hibernate có thể phải áp pagination trong memory hoặc cảnh báo/từ chối tùy version/config. SQL rows bị nhân theo số line items, nên database-level LIMIT không thể luôn giữ đúng 50 parent orders.
+Combining a collection fetch join with pagination can force Hibernate to paginate in memory, warn, or fail depending on version/config. SQL rows multiply by line count, so a SQL-level `LIMIT` cannot reliably yield 50 parent orders.
 
-Một thiết lập Hibernate hữu ích trong môi trường test:
+A useful Hibernate setting in tests:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Khi được hỗ trợ, nó giúp fail fast thay vì vô tình tải lượng lớn rows.
+Where supported, it fails fast instead of silently loading huge row sets.
 
-### Hướng thay thế
+### Alternative Pattern
 
-1. Query trang IDs của parent theo thứ tự ổn định.
-2. Query fetch parent/details cho tập IDs đó, với IN/batch fetching phù hợp.
-3. Sắp lại theo thứ tự trang ban đầu nếu query fetch không giữ order.
-4. Trả DTO/projection với số collection items phù hợp API.
+1. Query a page of parent IDs in deterministic order.
+2. Fetch parent/details for those IDs using `IN` or batch fetching.
+3. Re-sort to preserve the original page order if the fetch query loses ordering.
+4. Return DTOs/projections with API-appropriate collection items.
 
-Không chỉ nhìn plan SELECT parent rồi bỏ qua việc join collection làm số SQL rows tăng nhiều lần.
+Never inspect only the parent SELECT plan while ignoring how a collection join multiplies SQL rows.
 
-## 25. Kiểm tra count query do Spring Data JPA sinh
+## 25. Inspecting Count Queries Generated by Spring Data JPA
 
-Một repository trả `Page<PurchaseOrder>` có thể phát:
+A repository returning `Page<PurchaseOrder>` may emit:
 
 ```sql
 select ... from purchase_orders
@@ -834,7 +834,7 @@ order by created_at desc
 limit ? offset ?;
 ```
 
-và:
+and:
 
 ```sql
 select count(*)
@@ -842,15 +842,15 @@ from purchase_orders
 where status=?;
 ```
 
-Trên bảng rất lớn, `count(*)` có thể tốn nhiều thời gian, đặc biệt với predicates phức tạp.
+On very large tables, `count(*)` can be expensive, especially with complex predicates.
 
-Khi API không cần total count, `Slice` hoặc keyset/cursor pagination có thể tránh query count, tùy Spring Data version và design.
+When the API does not need a total count, `Slice` or keyset/cursor pagination can skip the count query depending on Spring Data version and design.
 
-Nếu cần count chính xác, đọc **kế hoạch count query riêng**, không giả định index dùng tốt cho query lấy trang cũng tối ưu count.
+When an exact count is required, **inspect the count query's plan separately**—never assume an index tuned for the content query also speeds up the count.
 
-## 26. Parameter sniffing và plan cache phía database
+## 26. Parameter Sniffing and Database-Side Plan Caches
 
-Một PreparedStatement có SQL:
+A `PreparedStatement` with SQL:
 
 ```sql
 select *
@@ -858,33 +858,33 @@ from purchase_orders
 where status = ?;
 ```
 
-Có thể chạy với:
+can execute with:
 
 ```text
 PAID: 85% rows
 FAILED: 0.1% rows
 ```
 
-Optimizer có thể có kế hoạch phù hợp cho mỗi trường hợp, nhưng plan caching/parameter sniffing/generic plan behavior khác theo DBMS và driver.
+The optimizer may pick different optimal plans for each value, yet plan caching, parameter sniffing, and generic plan behavior vary across DBMSs and drivers.
 
-Trên PostgreSQL, prepared statements có thể dùng **custom plan** hoặc **generic plan** tùy thống kê và plan cache decisions. MySQL, SQL Server và Oracle có cơ chế plan cache/parameter sensitivity riêng.
+In PostgreSQL, prepared statements can switch between **custom plans** and **generic plans** depending on statistics and plan cache heuristics. MySQL, SQL Server, and Oracle each have distinct plan-cache/parameter-sensitivity mechanics.
 
-Vì vậy, `EXPLAIN` với literal `status='FAILED'` chưa chắc tái hiện plan thực tế của JDBC PreparedStatement đã được server prepare và dùng generic cached plan.
+Thus, `EXPLAIN` with literal `status='FAILED'` may not reproduce the actual plan used by a server-prepared JDBC `PreparedStatement` running a cached generic plan.
 
-Cần quan sát:
+Check:
 
-- Server-side prepared statement có thực sự được dùng không?
-- Driver prepare threshold và execution count.
-- Parameter values đại diện.
+- Are server-side prepared statements actually used?
+- Driver prepare threshold and execution count.
+- Representative parameter values.
 - DB session settings.
-- Plan cache/query store metadata.
-- Khác biệt giữa first execution và repeated executions.
+- Plan cache / query store metadata.
+- Differences between first execution and repeated executions.
 
-Không sửa Hibernate query plan cache khi vấn đề nằm ở optimizer/database prepared plan cache.
+Do not tweak Hibernate's query plan cache when the issue lies in the database optimizer's prepared plan cache.
 
-## 27. PostgreSQL: `PREPARE` và `EXPLAIN EXECUTE`
+## 27. PostgreSQL: `PREPARE` and `EXPLAIN EXECUTE`
 
-Ví dụ để tiệm cận hành vi PreparedStatement:
+To approximate `PreparedStatement` behavior:
 
 ```sql
 PREPARE find_orders(text, timestamptz) AS
@@ -904,17 +904,17 @@ EXECUTE find_orders(
 DEALLOCATE find_orders;
 ```
 
-Đây là thao tác minh họa trên một DB session. Type `text` trong PREPARE phải phù hợp kiểu column/cast thực tế; nếu column là custom enum hoặc varchar, có thể cần type khác.
+This illustrates session-level probing. Type `text` in `PREPARE` must match actual column/cast types; custom enums or `varchar` may require different types.
 
-Kết quả vẫn có thể khác ứng dụng nếu driver/server chọn generic/custom plan theo lịch sử execution hoặc session settings khác. Với chẩn đoán nhạy cảm, ghi rõ JDBC driver version, prepared threshold và DB configuration.
+Results can still diverge from the app if the driver/server picks generic vs custom plans based on execution history or different session settings. For sensitive diagnostics, record JDBC driver version, prepare threshold, and DB configuration.
 
-### An toàn dữ liệu
+### Data Safety
 
-Chỉ dùng giá trị anonymized/synthetic có selectivity tương tự production. Không chép user secrets hoặc token thật vào console query history.
+Use only anonymized/synthetic values preserving production-like selectivity. Never paste real user secrets or tokens into console query history.
 
 ## 28. PostgreSQL `EXPLAIN (FORMAT JSON)`
 
-Để máy xử lý plan thay vì parse text:
+For machine-readable plans instead of text parsing:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
@@ -925,39 +925,39 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Kết quả là JSON plan structure, có fields như `Plan`, `Node Type`, `Actual Rows`, `Plans`, `Execution Time` tùy options/version.
+Output is a JSON plan structure containing fields such as `Plan`, `Node Type`, `Actual Rows`, `Plans`, and `Execution Time` depending on options/version.
 
-Ưu điểm:
+Benefits:
 
-- Có thể lưu artifact cho benchmark.
-- Dễ so sánh plan shape trên CI.
-- Có thể phân tích nodes, row estimates và timing có cấu trúc.
-- Tránh regex trên output text có format thay đổi.
+- Savable as benchmark artifacts.
+- Easy to compare plan shapes in CI.
+- Structured inspection of nodes, row estimates, and timings.
+- Avoids fragile regexes on changing text formats.
 
-Nhưng plan JSON có estimated costs, actual times và node attributes biến động theo stats/engine version. Đừng snapshot toàn bộ JSON rồi assert phải byte-identical sau mỗi build. Test hiệu năng nên có thresholds và baseline rõ, không quá nhạy với plan format.
+Note that JSON plans include estimated costs, actual timings, and version-dependent fields. Never snapshot raw JSON and assert byte-for-byte identity across builds. Performance tests need clear thresholds and baselines rather than brittle plan-format matching.
 
-## 29. PostgreSQL: `BUFFERS` và I/O
+## 29. PostgreSQL: `BUFFERS` and I/O
 
-Ví dụ:
+Example:
 
 ```text
 Buffers: shared hit=3000 read=1200
 ```
 
-- `shared hit`: blocks đã nằm trong PostgreSQL buffer cache.
-- `shared read`: blocks được đọc vào shared buffers, có thể từ OS cache hoặc physical disk tùy tầng caching.
-- `temp read/written` nếu có: temporary blocks, thường liên quan sort/hash spill.
-- `local`: local buffers trong một số operation như temp tables.
+- `shared hit`: blocks already present in PostgreSQL shared buffers.
+- `shared read`: blocks read into shared buffers, from either OS page cache or physical disk depending on cache layers.
+- `temp read/written` (when present): temporary blocks, typically indicating sort/hash spills.
+- `local`: local buffers used in operations like temp tables.
 
-Không quy đổi `read=1200` trực tiếp thành “1.200 lần truy cập ổ cứng vật lý”; OS cache có thể phục vụ reads.
+Do not translate `read=1200` directly into "1,200 physical disk seeks"; the OS cache often serves reads.
 
-`EXPLAIN (ANALYZE, BUFFERS, I/O timing)` có những cách cấu hình I/O timing theo PostgreSQL version (ví dụ `track_io_timing`). Nếu không được bật/hỗ trợ, plan không có đủ I/O timing details.
+`EXPLAIN (ANALYZE, BUFFERS, I/O timing)` depends on I/O timing settings by PostgreSQL version (e.g., `track_io_timing`). If disabled or unsupported, detailed I/O timings will be absent.
 
-Quan sát read/hit cùng latency, concurrency và working set; một benchmark chạy lần đầu trên cold cache có thể khác đáng kể lần chạy thứ hai.
+Interpret reads/hits alongside latency, concurrency, and working set; a cold-cache first run can differ dramatically from a warm second run.
 
-## 30. PostgreSQL: xem số dòng bị loại bởi Filter
+## 30. PostgreSQL: Inspecting Rows Removed by Filter
 
-Một plan minh họa:
+Illustrative plan:
 
 ```text
 Seq Scan on purchase_orders
@@ -966,25 +966,25 @@ Seq Scan on purchase_orders
   (actual rows=150000 loops=1)
 ```
 
-Điều này có thể cho thấy query phải duyệt rất nhiều rows để trả kết quả.
+This reveals the query scanned a large volume of rows to produce its output.
 
-Nhưng chưa chắc thêm index là tốt nhất:
+Still, adding an index is not automatically the right fix:
 
-- Query có trả 15% bảng không?
-- Có pagination không?
-- Bảng vừa được VACUUM/ANALYZE chưa?
-- Cần scan columns rộng hay chỉ ID?
-- Query thực tế có join sang bảng nhỏ hơn để filter sớm không?
-- Có thể dùng partial index cho một predicate ổn định không?
-- Index mới có chi phí maintenance lớn không?
+- Does the query return 15% of the table?
+- Is pagination applied?
+- Was the table recently VACUUM/ANALYZEd?
+- Does it scan wide columns or only IDs?
+- Can the query join a smaller table to filter earlier?
+- Would a partial index fit a stable predicate?
+- Does a new index impose heavy write maintenance?
 
-Nên hình thành hypothesis cụ thể: “index trên `(status, created_at)` giúp tránh scan/sort cho truy vấn LIMIT 50” thay vì “có Seq Scan nên cứ thêm index”.
+Form a concrete hypothesis—"an index on `(status, created_at)` avoids scanning/sorting for the `LIMIT 50` query"—rather than "there's a Seq Scan, so add an index."
 
-## 31. SQL Server: đọc execution plan
+## 31. SQL Server: Reading Execution Plans
 
-SQL Server có estimated/actual graphical plans trong SQL Server Management Studio hoặc các công cụ hỗ trợ.
+SQL Server provides graphical estimated/actual plans in SQL Server Management Studio and supporting tools.
 
-Ví dụ estimated plan dạng XML:
+Estimated plan as XML:
 
 ```sql
 SET SHOWPLAN_XML ON;
@@ -1001,9 +1001,9 @@ SET SHOWPLAN_XML OFF;
 GO
 ```
 
-`SHOWPLAN_XML` dùng để xem estimated plan mà **không thực thi câu SELECT** khi setting đang bật. Cú pháp `GO` là batch separator của một số client tools, **không phải lệnh T-SQL JDBC gửi như SQL statement thông thường**.
+`SHOWPLAN_XML` returns estimated plans **without executing the SELECT** while enabled. `GO` is a client-tool batch separator, **not a T-SQL statement sent via JDBC**.
 
-Để xem actual plan có thể dùng SSMS “Include Actual Execution Plan” hoặc:
+For actual plans, use SSMS "Include Actual Execution Plan" or:
 
 ```sql
 SET STATISTICS XML ON;
@@ -1017,13 +1017,13 @@ ORDER BY created_at DESC;
 SET STATISTICS XML OFF;
 ```
 
-Trong SQL Server, xem estimated vs actual row counts, logical reads, memory grants, spills, key lookups, missing index suggestions và parameter sniffing. Missing index suggestions chỉ là tín hiệu, không phải DDL khuyến nghị tuyệt đối.
+In SQL Server, check estimated vs actual row counts, logical reads, memory grants, spills, key lookups, missing index suggestions, and parameter sniffing. Treat missing index suggestions as hints, not unconditional DDL mandates.
 
-Nếu ứng dụng dùng Microsoft SQL Server, không tái dùng `EXPLAIN (ANALYZE, BUFFERS)` của PostgreSQL.
+If your app runs Microsoft SQL Server, do not attempt PostgreSQL's `EXPLAIN (ANALYZE, BUFFERS)`.
 
-## 32. SQL Server: `STATISTICS IO` và Query Store
+## 32. SQL Server: `STATISTICS IO` and Query Store
 
-Ví dụ:
+Example:
 
 ```sql
 SET STATISTICS IO ON;
@@ -1039,15 +1039,15 @@ SET STATISTICS IO OFF;
 SET STATISTICS TIME OFF;
 ```
 
-Có thể quan sát logical reads, CPU time, elapsed time. SQL Server **Query Store** còn giúp theo dõi kế hoạch và runtime metrics theo thời gian trong các phiên bản/cấu hình hỗ trợ.
+This reports logical reads, CPU time, and elapsed time. SQL Server **Query Store** also tracks plans and runtime metrics over time on supported versions/configs.
 
-Khi query chỉ chậm sau deployment, so sánh plans và parameter distribution trước/sau có thể hiệu quả hơn thay đổi entity annotations ngay.
+When a query degrades only after a deployment, comparing historical plans and parameter distributions often helps more than immediately editing entity annotations.
 
-Nhớ rằng thời gian đo bằng DB tools có thể khác end-to-end request latency vì network, application processing và concurrency.
+Remember DB tool timings can diverge from end-to-end request latency due to network, application work, and concurrency.
 
-## 33. MySQL: `EXPLAIN FORMAT=JSON` và `EXPLAIN ANALYZE`
+## 33. MySQL: `EXPLAIN FORMAT=JSON` and `EXPLAIN ANALYZE`
 
-Một câu MySQL:
+MySQL statement:
 
 ```sql
 EXPLAIN FORMAT=JSON
@@ -1058,9 +1058,9 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-JSON plan cho phép xem access type, key, estimated rows, cost information và các node/operations theo MySQL version.
+JSON plans show access type, chosen key, estimated rows, cost details, and nodes per MySQL version.
 
-Trên các MySQL 8.0 versions hỗ trợ:
+On supported MySQL 8.0 releases:
 
 ```sql
 EXPLAIN ANALYZE
@@ -1071,21 +1071,21 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-`EXPLAIN ANALYZE` **thực thi câu SELECT** và cung cấp runtime information. Không assume output format và các options giống PostgreSQL.
+`EXPLAIN ANALYZE` **executes the SELECT** and prints runtime stats. Do not assume output formats or options match PostgreSQL.
 
-Các chỉ báo MySQL thường thấy trong EXPLAIN gồm:
+Common MySQL EXPLAIN indicators:
 
-- `type` hoặc access type.
+- `type` (access type).
 - `possible_keys`, `key`.
 - Estimated `rows`.
-- `Extra` như `Using filesort`/`Using temporary`.
-- Join order và filtered percentage.
+- `Extra` flags like `Using filesort` / `Using temporary`.
+- Join order and `filtered` percentage.
 
-“Using filesort” không nhất thiết là disk spill; đó là thuật ngữ MySQL cho một cơ chế sort không lấy trực tiếp thứ tự từ index, và có thể sử dụng memory/disk tùy kích thước.
+`Using filesort` does not necessarily mean disk spilling; it is MySQL terminology for sorting rows outside direct index order, which uses memory or disk depending on size.
 
-## 34. Oracle: estimated và actual plan
+## 34. Oracle: Estimated and Actual Plans
 
-Oracle có thể dùng:
+Oracle can use:
 
 ```sql
 EXPLAIN PLAN FOR
@@ -1099,9 +1099,9 @@ SELECT *
 FROM TABLE(DBMS_XPLAN.DISPLAY);
 ```
 
-Đây chủ yếu là estimated plan theo context lúc EXPLAIN. Để xem runtime stats của cursor đã thực thi, Oracle có `DBMS_XPLAN.DISPLAY_CURSOR`, với yêu cầu về privileges, SQL ID/cursor, statistics collection và version.
+This is primarily an estimated plan under current EXPLAIN context. For runtime statistics of an executed cursor, Oracle offers `DBMS_XPLAN.DISPLAY_CURSOR`, subject to privileges, SQL ID/cursor availability, statistics collection, and version.
 
-Ví dụ minh họa:
+Illustrative snippet:
 
 ```sql
 SELECT *
@@ -1112,13 +1112,13 @@ FROM TABLE(
 );
 ```
 
-Không giả định kết quả này luôn là cursor của query Hibernate bạn cần: cần xác định SQL ID/child cursor phù hợp và chắc chắn runtime statistics được thu thập.
+Do not assume this automatically displays the cursor for your Hibernate query: locate the exact SQL ID/child cursor and confirm runtime statistics were collected.
 
-Các thuật ngữ Oracle như TABLE ACCESS FULL, INDEX RANGE SCAN, NESTED LOOPS, HASH JOIN, BUFFER GETS và A-Rows/E-Rows mang ý nghĩa tương tự ở mức khái niệm nhưng cần đọc theo Oracle documentation của version triển khai.
+Oracle terms like `TABLE ACCESS FULL`, `INDEX RANGE SCAN`, `NESTED LOOPS`, `HASH JOIN`, `BUFFER GETS`, and `A-Rows`/`E-Rows` share conceptual meaning yet must be read per Oracle documentation for your deployed version.
 
-## 35. PostgreSQL: Index Only Scan và Heap Fetches
+## 35. PostgreSQL: Index Only Scan and Heap Fetches
 
-Một index chỉ bao phủ đủ query columns có thể cho phép:
+An index covering all query columns may enable:
 
 ```text
 Index Only Scan using ix_orders_status_created
@@ -1126,11 +1126,11 @@ Index Only Scan using ix_orders_status_created
   Heap Fetches: 0
 ```
 
-Tuy nhiên, một `Index Only Scan` ở PostgreSQL không nhất thiết hoàn toàn không chạm heap. Do MVCC visibility checks, nó có thể cần heap fetches tùy visibility map.
+However, a PostgreSQL `Index Only Scan` does not guarantee zero heap touches. Due to MVCC visibility checks, it may still perform heap fetches depending on the visibility map.
 
-Nếu `Heap Fetches` rất lớn, lợi ích index-only scan có thể thấp hơn kỳ vọng. Cần xem VACUUM/visibility, query projection, index INCLUDE và table write activity.
+If `Heap Fetches` is high, index-only gains shrink. Inspect `VACUUM`/visibility map state, query projections, `INCLUDE` columns, and table write rates.
 
-Ví dụ index PostgreSQL:
+PostgreSQL covering index example:
 
 ```sql
 create index ix_orders_status_created_cover
@@ -1138,11 +1138,11 @@ on purchase_orders (status, created_at desc, id desc)
 include (total_amount);
 ```
 
-Đây chỉ là **index candidate**. Nó không tự bao phủ mọi entity fields, và INCLUDE columns tăng index size/write overhead. Benchmark trước khi áp dụng.
+This is only an **index candidate**. It does not automatically cover every entity field, and `INCLUDE` columns enlarge index size and write cost. Benchmark before deploying.
 
-## 36. Partial index: hữu ích nhưng cần đúng workload
+## 36. Partial Indexes: Helpful When Matched to Workload
 
-Ví dụ PostgreSQL nếu hệ thống thường truy vấn đơn hàng đang chờ:
+PostgreSQL example when the system frequently queries pending orders:
 
 ```sql
 create index ix_orders_pending_created
@@ -1150,13 +1150,13 @@ on purchase_orders (created_at desc, id desc)
 where status='PENDING';
 ```
 
-Một partial index chỉ chứa rows thỏa predicate `status='PENDING'`. Nó có thể nhỏ và hiệu quả nếu workload chủ yếu truy vấn trạng thái đó.
+A partial index stores only rows matching `status='PENDING'`. It stays compact and fast when queries target that subset.
 
-Nhưng PreparedStatement với `status=?` có thể gặp khác biệt khi planner dùng generic plan và không chứng minh được predicate cụ thể tại planning time. Vì vậy query với literal PENDING chạy nhanh không nhất thiết chứng minh Hibernate bind query sẽ luôn dùng partial index.
+However, a `PreparedStatement` using `status=?` may behave differently when the planner chooses a generic plan and cannot prove the predicate at planning time. Thus a fast literal `PENDING` query does not guarantee Hibernate's bound query always uses the partial index.
 
-Trước khi dùng, kiểm tra plan với **cơ chế JDBC preparation và parameter cases thực tế**. Không hardcode status vào query chỉ để ép index nếu domain cần dynamic status.
+Before adopting one, verify plans under **actual JDBC preparation mechanics and real parameter distributions**. Never hardcode status literals into queries solely to force an index when the domain needs dynamic statuses.
 
-## 37. Function/cast trên indexed column
+## 37. Functions/Casts on Indexed Columns
 
 Query:
 
@@ -1166,84 +1166,84 @@ from customers
 where lower(email) = lower(?);
 ```
 
-Một index thường trên `email` có thể không trực tiếp hỗ trợ predicate `lower(email)` theo cách mong muốn. Tùy DBMS, có thể dùng expression/function-based index hoặc normalized column.
+A standard index on `email` usually cannot satisfy `lower(email)` directly as desired. Depending on the DBMS, use an expression/function-based index or a pre-normalized column.
 
-PostgreSQL ví dụ:
+PostgreSQL example:
 
 ```sql
 create index ix_customers_lower_email
 on customers (lower(email));
 ```
 
-Hoặc dùng column được chuẩn hóa trước khi persist, nếu business case cho phép.
+Or store a normalized column before persisting, if domain rules permit.
 
-Cần xem cả:
+Also watch for:
 
-- Implicit casts từ JDBC bind type.
-- Database collation/case-insensitive types.
-- `LIKE '%term%'` và khả năng dùng btree index.
-- Arithmetic/function transformations trên date columns.
-- ORM converter mapping và enum strategy.
+- Implicit casts from JDBC bind types.
+- Database collations and case-insensitive types.
+- `LIKE '%term%'` and B-tree index eligibility.
+- Arithmetic/function calls on date columns.
+- ORM converter mappings and enum strategies.
 
-Không kết luận “Hibernate không dùng index” khi thực tế SQL operator/cast hoặc database statistics mới là yếu tố quyết định.
+Never conclude "Hibernate refuses to use the index" when SQL operators, casts, or database statistics actually drive the choice.
 
-## 38. Cẩn thận với date ranges
+## 38. Watch Out for Date Ranges
 
-Một query nghiệp vụ:
+A business requirement:
 
-> Tìm các đơn hàng của ngày 15/11.
+> Find orders from November 15.
 
-Có thể viết theo function:
+Might be written with a function:
 
 ```sql
 where date(created_at) = date '2026-11-15'
 ```
 
-Tùy DBMS và index, function trên column có thể làm kế hoạch kém hiệu quả hoặc đổi cách so sánh timezone.
+Depending on DBMS and indexes, wrapping the column in a function can block efficient index usage or shift timezone comparison semantics.
 
-Một range predicate thường rõ hơn:
+A range predicate is usually clearer:
 
 ```sql
 where created_at >= :startInclusive
   and created_at < :endExclusive
 ```
 
-Với `Instant` và `TIMESTAMP WITH TIME ZONE`, ứng dụng cần chuyển business timezone sang UTC Instants đúng. Không đơn giản lấy ngày local rồi coi là UTC date nếu yêu cầu theo múi giờ tổ chức.
+With `Instant` and `TIMESTAMP WITH TIME ZONE`, the application must convert business timezone boundaries accurately to UTC `Instant`s. Never treat a local calendar date as UTC midnight if business rules follow a local organization timezone.
 
-Plan có thể dùng range scan hiệu quả hơn; xác nhận qua EXPLAIN và không đánh đổi correctness thời gian.
+The plan can then use an efficient range scan; verify with `EXPLAIN` without sacrificing temporal correctness.
 
-## 39. Statistics và `ANALYZE`
+## 39. Statistics and `ANALYZE`
 
-Database optimizer thường dựa trên statistics:
+Database optimizers rely on statistics:
 
-- Số rows và table size.
-- Histogram/most common values của columns.
+- Row counts and table sizes.
+- Column histograms / most common values.
 - Correlations.
-- Number of distinct values.
+- Distinct value counts.
 - Index statistics.
-- Extended/multivariate statistics trong DBMS hỗ trợ.
+- Extended/multivariate statistics on supported DBMSs.
 
-Trên PostgreSQL:
+In PostgreSQL:
 
 ```sql
 ANALYZE purchase_orders;
 ```
 
-là một thao tác thu thập statistics. Tuy nhiên, chạy ANALYZE production cần tuân thủ operational policy và hiểu overhead/locking trên DBMS/version.
+collects table statistics. Running `ANALYZE` in production must follow operational policies and account for overhead/locking on your DBMS/version.
 
-### Dấu hiệu stats cần xem lại
+### Signs Statistics Need Review
 
-- `estimated rows=10` nhưng `actual rows=500000`.
-- Query plan đổi xấu ngay sau bulk import.
-- Một tenant có distribution khác rất lớn với tenant mẫu.
-- Planner chọn nested loop trên tập lớn.
-- Sorting/hash operations bị ước lượng thấp.
+- `estimated rows=10` while `actual rows=500000`.
+- Plans degrade right after a bulk import.
+- One tenant has a radically different distribution from a sample tenant.
+- Planner picks nested loop on huge sets.
+- Sort/hash memory is severely underestimated.
 
-Đừng “sửa” estimated rows bằng cách liên tục tạo indexes. Thống kê cũ hoặc distribution skew có thể là nguyên nhân chính.
+Never "fix" bad row estimates by throwing more indexes at the table. Stale statistics or skewed distributions may be the real culprit.
 
-## 40. Multi-tenancy ảnh hưởng kế hoạch truy vấn
+## 40. Multi-Tenancy Affects Execution Plans
 
-Nếu dùng shared table có tenant predicate:
+With a shared table carrying a tenant predicate:
 
 ```sql
 select id, created_at
@@ -1254,71 +1254,71 @@ order by created_at desc
 limit 50;
 ```
 
-Một index candidate:
+A candidate index:
 
 ```sql
 create index ix_orders_tenant_status_created
 on purchase_orders (tenant_id, status, created_at desc);
 ```
 
-Nhưng tenant A có 100 đơn hàng và tenant B có 10 triệu đơn hàng. Kế hoạch hiệu quả có thể khác nhau đáng kể.
+Yet tenant A has 100 orders while tenant B has 10 million orders. Optimal plans can differ sharply between them.
 
-Với schema-per-tenant, mỗi schema có thể có statistics/row counts riêng, cùng SQL text nhưng khác plan. Với database-per-tenant, pool/server settings và engine version cũng có thể khác.
+With schema-per-tenant, each schema maintains separate statistics and row counts, so identical SQL produces different plans. With database-per-tenant, pools, server settings, and engine versions may also vary.
 
-Khi reproduce query:
+When reproducing a query:
 
-1. Chọn **đúng tenant**.
-2. Dùng schema/database tương ứng.
-3. Xác nhận connection role/search_path.
-4. Đảm bảo EXPLAIN không đọc nhầm schema.
-5. Không đưa cross-tenant dữ liệu nhạy cảm vào report.
-6. Kiểm tra tenant-aware cache/RLS nếu có.
+1. Pick the **right tenant**.
+2. Target the matching schema/database.
+3. Verify connection role and `search_path`.
+4. Ensure `EXPLAIN` does not hit the wrong schema.
+5. Keep cross-tenant sensitive data out of reports.
+6. Account for tenant-aware caches or Row-Level Security (RLS) if active.
 
-Không benchmark trên schema có 500 rows rồi kết luận plan sẽ tốt với tenant có 50 triệu rows.
+Never benchmark on a 500-row schema and assume the plan holds for a 50-million-row tenant.
 
-## 41. Optimizer không biết business constraints nếu schema không biểu đạt
+## 41. The Optimizer Cannot Know Business Constraints Unless Expressed in the Schema
 
-Một application biết `order_code` là duy nhất, nhưng database không có unique constraint tương ứng. Optimizer có thể không có đủ thông tin để ước lượng join cardinality hiệu quả.
+An application knows `order_code` is unique, yet the database lacks a unique constraint. The optimizer may lack cardinality guarantees for effective join estimation.
 
-Ví dụ:
+Example:
 
 ```sql
 alter table purchase_orders
 add constraint uk_orders_order_code unique (order_code);
 ```
 
-Constraint/index thay đổi semantics và optimizer information, không chỉ performance. Nhưng không thêm unique constraint nếu dữ liệu/requirement không thật sự unique.
+Constraints and indexes alter both semantics and optimizer metadata, not just performance. Never add a unique constraint unless data and business rules genuinely enforce uniqueness.
 
-Foreign keys cũng giúp đảm bảo tính toàn vẹn, còn hiệu ứng optimizer-specific cần kiểm chứng. Một query plan xấu đôi khi bắt nguồn từ **schema thiếu constraints/thống kê đúng**, không phải một HQL operator sai.
+Foreign keys also protect referential integrity, while optimizer-specific effects should be verified empirically. A poor query plan sometimes stems from **missing schema constraints or statistics**, not a bad HQL operator.
 
-## 42. Lock waits không thể giải thích chỉ bằng node cost
+## 42. Lock Waits Cannot Be Explained by Node Cost Alone
 
-Một query có plan đơn giản:
+A query has a clean plan:
 
 ```text
 Index Scan on purchase_orders ...
 Execution Time: 2 ms
 ```
 
-nhưng trong production request chờ 15 giây. Có thể do:
+yet in production the request stalls for 15 seconds. Causes may include:
 
-- Transaction chờ row/table lock.
-- Pool chờ connection.
+- Transaction waiting on row/table locks.
+- Pool waiting for a connection.
 - Network latency.
-- Application thread queue.
-- JVM GC pause.
+- Application thread queues.
+- JVM GC pauses.
 - Disk I/O contention.
-- Replication lag hoặc failover.
-- Slow serialization lớn.
-- APM span tính cả chờ chứ EXPLAIN không thể tái hiện lock scenario.
+- Replication lag or failover.
+- Large slow serialization.
+- APM span covering waits that `EXPLAIN` cannot reproduce.
 
-Cần đối chiếu lock/wait observability của DBMS: PostgreSQL `pg_stat_activity`/`pg_locks`, SQL Server DMVs/Query Store, Oracle wait events, MySQL Performance Schema theo version/quyền.
+Correlate with DBMS lock/wait views: PostgreSQL `pg_stat_activity`/`pg_locks`, SQL Server DMVs/Query Store, Oracle wait events, or MySQL Performance Schema per version and privileges.
 
-**Kế hoạch truy vấn mô tả cách DB dự kiến/thực sự xử lý SQL trong lần đo; không thay thế full-stack latency tracing.**
+**An execution plan describes how the DB expects/actually executed SQL during that run; it does not replace full-stack latency tracing.**
 
-## 43. Đọc Hibernate Statistics để biết bức tranh ORM
+## 43. Reading Hibernate Statistics for the ORM Picture
 
-Có thể bật:
+Enable:
 
 ```properties
 hibernate.generate_statistics=true
@@ -1330,7 +1330,7 @@ Spring Boot:
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Ví dụ:
+Example:
 
 ```java
 SessionFactory sessionFactory =
@@ -1352,42 +1352,42 @@ long queryExecutions =
     statistics.getQueryExecutionCount();
 ```
 
-Imports chính:
+Key imports:
 
 ```java
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 ```
 
-Hibernate Statistics APIs/semantics có thể thay đổi theo version. Một số counters aggregate theo SessionFactory, không riêng request hiện tại.
+Hibernate Statistics APIs/semantics can vary by version. Counters typically aggregate across the `SessionFactory`, not solely the active request.
 
-Chúng giúp trả lời:
+They help answer:
 
-- Có bao nhiêu prepared statements?
-- Hibernate load bao nhiêu entities/collections?
-- Có N+1 không?
-- L2 cache hit/miss ra sao?
-- Query execution count và latency có tăng không?
+- How many prepared statements?
+- How many entities/collections did Hibernate load?
+- Is there an N+1?
+- How did L2 cache hit/miss behave?
+- Are query execution counts or latencies rising?
 
-**Hibernate statistics không thay cho EXPLAIN**, vì nó không chứa đầy đủ DB operator tree, row estimates, buffer reads hoặc sort spills.
+**Hibernate statistics do not replace `EXPLAIN`**, as they lack DB operator trees, row estimates, buffer reads, and sort spills.
 
-## 44. Hibernate query plan cache khác DB execution plan cache
+## 44. Hibernate Query Plan Cache Differs from DB Execution Plan Cache
 
-Hibernate có thể cache kết quả **biên dịch/diễn giải HQL/JPQL/Criteria query** thành mô hình thực thi SQL. Còn database có thể cache SQL execution plan.
+Hibernate can cache the **compilation/interpretation of an HQL/JPQL/Criteria query** into an SQL execution plan model. Meanwhile, the database caches SQL execution plans.
 
-| Loại cache | Nằm ở đâu | Cache cái gì? |
+| Cache type | Where it lives | What it caches |
 |---|---|---|
-| Hibernate query interpretation/plan cache | JVM / Hibernate ORM | Cấu trúc query/mapping/SQL generation |
-| JDBC PreparedStatement caching | Driver/connection pool | Prepared statement objects/handles |
-| Database execution plan cache | DBMS | Optimizer plan và metadata theo SQL/parameter context |
-| Hibernate L2 cache | ORM/cache provider | Entity/collection state |
-| Hibernate query result cache | ORM/cache provider | Query results theo quy tắc riêng |
+| Hibernate query interpretation/plan cache | JVM / Hibernate ORM | Query structure/mapping/SQL generation plan |
+| JDBC PreparedStatement caching | Driver / connection pool | Prepared statement objects/handles |
+| Database execution plan cache | DBMS | Optimizer plan and metadata per SQL/parameter context |
+| Hibernate L2 cache | ORM / cache provider | Entity/collection state |
+| Hibernate query result cache | ORM / cache provider | Query results per cache rules |
 
-Một Hibernate query plan cache hit **không chứng minh database không cần tối ưu SQL**, cũng không chứng minh DB execution plan tốt. Tương tự, một L2 hit có thể khiến SQL không được gửi đến database nên không có plan mới để đo cho lần đọc đó.
+A Hibernate query plan cache hit **does not prove the database needs no SQL optimization**, nor that the DB plan is good. Similarly, an L2 hit may skip sending SQL to the DB, leaving no new plan to measure for that read.
 
-Phải biết “plan cache” đang nói thuộc tầng nào.
+Be explicit about which layer's "plan cache" you mean.
 
-## 45. Đừng dùng `EXPLAIN ANALYZE` trên DML production vô điều kiện
+## 45. Never Run `EXPLAIN ANALYZE` Unconditionally on Production DML
 
 PostgreSQL:
 
@@ -1398,55 +1398,55 @@ SET status='CANCELLED'
 WHERE created_at < now() - interval '2 years';
 ```
 
-**Câu này thực thi UPDATE thật**, dù chỉ hiển thị plan thay vì rows. Tác động có thể gồm:
+**This executes the actual UPDATE**, even though it prints the plan instead of rows. Effects include:
 
-- Sửa dữ liệu.
-- Chạy triggers.
-- Tạo WAL và lock.
-- Gọi functions có side effects.
-- Chạm external systems nếu có cơ chế trigger/extension đặc biệt.
+- Mutating rows.
+- Firing triggers.
+- Generating WAL and acquiring locks.
+- Invoking functions with side effects.
+- Touching external systems if special triggers/extensions exist.
 
-Có thể dùng transaction rồi ROLLBACK trong môi trường kiểm soát để giảm tác động lên database data, nhưng **rollback không hoàn tác mọi external side effect, sequence advances hay chi phí load/lock**. Không coi đó là “safe preview” trên production.
+Wrapping in a transaction with `ROLLBACK` in a controlled environment limits data mutation, yet **rollback does not undo external side effects, sequence advances, or lock/load impact**. Never treat it as a "safe preview" in production.
 
-Với DML, ưu tiên estimated EXPLAIN trước, bản sao production-like trong staging và kiểm soát chặt khi đo actual plan.
+For DML, inspect estimated `EXPLAIN` first, test on a production-like staging copy, and strictly govern any actual-plan measurement.
 
-## 46. Quy trình benchmark đáng tin cậy
+## 46. Reliable Benchmarking Process
 
-Một phép đo tốt cần so sánh **trước và sau** trong điều kiện tương đương.
+A valid measurement compares **before and after** under equivalent conditions.
 
-| Yếu tố | Cần kiểm soát |
+| Factor | Must control |
 |---|---|
-| Data volume | Rows và distribution gần production |
-| Tenant | Đúng tenant/schema, hoặc mẫu lớn/nhỏ |
-| Bind parameters | Nhiều selectivity cases đại diện |
+| Data volume | Production-like row counts and distributions |
+| Tenant | Target tenant/schema, or small and large samples |
+| Bind parameters | Multiple representative selectivity cases |
 | DB version | Engine, optimizer, statistics, configuration |
 | Connection | Pool/driver/session settings |
-| Cache | Cold/warm cache được nêu rõ |
-| Concurrency | Số sessions và throughput tương đương |
-| SQL shape | Hibernate-generated SQL trước/sau |
-| Plan | EXPLAIN estimated và actual |
-| ORM overhead | Query count, hydration, GC, serialization |
+| Cache | Cold/warm cache explicitly stated |
+| Concurrency | Matching session counts and throughput |
+| SQL shape | Hibernate-generated SQL before/after |
+| Plan | Estimated and actual `EXPLAIN` |
+| ORM overhead | Query counts, hydration, GC, serialization |
 | Metrics | p50/p95/p99 latency, throughput, I/O |
-| Regression risk | Other queries bị chậm vì index/schema change |
+| Regression risk | Other queries slowed by index/schema changes |
 
-Không quyết định chỉ dựa trên một lần chạy nhanh nhất. Cần nhiều repetitions, phân biệt warmup và đo variance.
+Never decide based on a single fastest run. Run multiple repetitions, separate warm-up, and measure variance.
 
-### Tránh microbenchmark sai
+### Avoid Misleading Microbenchmarks
 
-Nếu chạy cùng SELECT một nghìn lần trên tiny test database, mọi pages có thể đã trong cache. Index mới trông “nhanh hơn” nhưng production còn chịu lock waits, writes và concurrent scans. Thực nghiệm phải phản ánh workload thật.
+Running the same SELECT a thousand times against a tiny test database puts all pages in cache. A new index looks "faster," yet production still suffers lock waits, writes, and concurrent scans. Experiments must mirror real workloads.
 
-## 47. Dùng `pg_stat_statements` để biết query nào đáng tối ưu
+## 47. Using `pg_stat_statements` to Decide Which Queries Matter
 
-Ở PostgreSQL, extension `pg_stat_statements` (khi được cài và bật phù hợp) có thể tổng hợp số lần gọi, thời gian, rows và I/O của normalized SQL statements.
+In PostgreSQL, `pg_stat_statements` (when installed and enabled) aggregates call counts, durations, rows, and I/O by normalized SQL statement.
 
-Đây là một nguồn để xác định:
+It identifies:
 
-- Query shape gọi nhiều nhất.
-- Query tổng thời gian cao nhất.
-- Query có mean/max latency đáng chú ý.
-- Query có số rows hay buffer use bất thường.
+- Most frequently called query shapes.
+- Queries with highest cumulative execution time.
+- Queries with notable mean/max latency.
+- Queries with abnormal row or buffer counts.
 
-Ví dụ một ý tưởng tìm slow statements:
+Example query to find costly statements:
 
 ```sql
 select
@@ -1460,13 +1460,13 @@ order by total_exec_time desc
 limit 20;
 ```
 
-Tên columns/metrics có thể khác theo PostgreSQL extension version; cần quyền phù hợp và tránh làm lộ query text/bind data. Extension tổng hợp theo normalized query, không tự cung cấp một request trace hoặc mọi parameter values.
+Column/metric names vary slightly across PostgreSQL extension versions; verify permissions and avoid exposing raw query text/bind details. It aggregates by normalized query and does not provide individual request traces or every parameter value.
 
-**Ưu tiên sửa query gây tổng chi phí cao cho hệ thống**, không chỉ query đơn lẻ có latency cao nhất nhưng hiếm gặp.
+**Prioritize fixing queries driving the highest total system cost**, not solely the rarest query with the highest single-run latency.
 
-## 48. Tối ưu theo hypothesis, không theo cảm tính
+## 48. Optimize by Hypothesis, Not Guesswork
 
-Ví dụ sau khi đọc plan:
+Example after reading a plan:
 
 ```text
 Query:
@@ -1481,26 +1481,26 @@ Observation:
 
 Hypothesis:
   Index (status, created_at DESC)
-  có thể hỗ trợ filter/order và dừng sớm.
+  can support filter/order and stop early.
 ```
 
-Quy trình:
+Workflow:
 
-1. Ghi baseline SQL + parameters.
-2. Lưu plan và metrics.
-3. Thử index trong staging.
-4. Chạy `ANALYZE`/statistics maintenance nếu cần.
-5. Chạy lại EXPLAIN và request benchmark.
-6. So sánh rows, buffer reads, sort, latency.
-7. Kiểm tra INSERT/UPDATE overhead.
-8. Kiểm tra các query shapes khác.
-9. Chỉ triển khai nếu improvement và tradeoffs được chấp nhận.
+1. Record baseline SQL + parameters.
+2. Save the plan and metrics.
+3. Test the index in staging.
+4. Run `ANALYZE`/stats maintenance if needed.
+5. Re-run `EXPLAIN` and request benchmarks.
+6. Compare rows, buffer reads, sorts, and latency.
+7. Measure INSERT/UPDATE overhead.
+8. Check impact on other query shapes.
+9. Deploy only if gains and trade-offs are acceptable.
 
-Không sửa nhiều thứ một lúc — index, fetch join, data type, pagination và Hibernate version — rồi không biết yếu tố nào tạo ra cải thiện hoặc regression.
+Never change multiple variables at once—index, fetch join, data type, pagination, and Hibernate version—making it impossible to isolate what helped or regressed.
 
-## 49. Một ca thực hành: query chậm vì sort
+## 49. Practical Case: Query Slow Due to Sorting
 
-**Code ban đầu:**
+**Initial code:**
 
 ```java
 List<PurchaseOrder> latest = em.createQuery("""
@@ -1514,7 +1514,7 @@ List<PurchaseOrder> latest = em.createQuery("""
     .getResultList();
 ```
 
-**SQL minh họa:**
+**Illustrative SQL:**
 
 ```sql
 select o.id, o.customer_id, o.created_at, o.status, o.total_amount
@@ -1524,7 +1524,7 @@ order by o.created_at desc
 limit ?;
 ```
 
-**Plan trước (giả định):**
+**Before plan (hypothetical):**
 
 ```text
 Limit
@@ -1536,14 +1536,14 @@ Limit
             Rows Removed by Filter: 800000
 ```
 
-**Hypothesis:** nhiều rows phải qua filter/sort; composite index có thể giảm công việc.
+**Hypothesis:** many rows pass through filter/sort; a composite index may cut work.
 
 ```sql
 create index ix_orders_status_created
 on purchase_orders (status, created_at desc);
 ```
 
-**Plan sau (giả định):**
+**After plan (hypothetical):**
 
 ```text
 Limit
@@ -1551,34 +1551,34 @@ Limit
        Index Cond: status='PAID'
 ```
 
-Dù plan sau nhìn tốt, vẫn phải đo actual execution time, buffer reads, query row count và INSERT/UPDATE cost. Nếu `status='PAID'` quá phổ biến và query không có LIMIT nhỏ, planner vẫn có thể thích Seq Scan.
+Even when the after plan looks clean, measure actual execution time, buffer reads, query row count, and INSERT/UPDATE cost. If `status='PAID'` is too common and the query lacks a small `LIMIT`, the planner may still prefer `Seq Scan`.
 
-## 50. Một ca thực hành: plan tốt nhưng API vẫn chậm
+## 50. Practical Case: Good Plan Yet Slow API
 
-**Triệu chứng:** API trả 100 orders mất 1,5 giây.
+**Symptom:** API returning 100 orders takes 1.5 seconds.
 
-**SQL chính:** EXPLAIN cho thấy Index Scan 2 ms.
+**Main SQL:** `EXPLAIN` shows an Index Scan taking 2 ms.
 
-**Log:** 1 SELECT orders + 100 SELECT customers + 100 SELECT shipping addresses.
+**Logs:** 1 SELECT orders + 100 SELECT customers + 100 SELECT shipping addresses.
 
-**Nguyên nhân:** N+1 khi DTO mapper truy cập lazy relationships.
+**Cause:** N+1 when the DTO mapper accesses lazy relationships.
 
-**Cách xử lý:**
+**Remediation:**
 
-- Xác định field API thật sự cần.
-- Dùng projection hoặc fetch plan cho to-one associations cần thiết.
-- Batch fetch nếu không muốn join lớn.
-- Tránh fetch join nhiều to-many collections một lúc.
-- Test number of statements trước/sau.
-- Đọc EXPLAIN của SQL mới để chắc rằng join plan không tệ hơn quá mức.
+- Identify fields the API actually needs.
+- Use projections or fetch plans for required to-one associations.
+- Batch fetch if a wide join is undesirable.
+- Avoid fetch-joining multiple to-many collections at once.
+- Test statement counts before/after.
+- Inspect `EXPLAIN` on the new SQL to ensure the join plan did not degrade unacceptably.
 
-**Bài học:** execution plan của SQL chính chỉ tốt một phần; **request-level SQL inventory** mới tìm ra root cause.
+**Lesson:** a healthy main SQL plan is only part of the picture; a **request-level SQL inventory** reveals the root cause.
 
-## 51. Một ca thực hành: số liệu sai vì parameter khác
+## 51. Practical Case: Skewed Metrics Across Parameters
 
-**Triệu chứng:** EXPLAIN ở máy developer dùng index, production lúc nào cũng chậm.
+**Symptom:** `EXPLAIN` on a developer's machine uses an index, yet production is consistently slow.
 
-**Khác biệt:**
+**Difference:**
 
 ```text
 Developer:
@@ -1588,15 +1588,15 @@ Production:
   status='PAID'    (85% orders)
 ```
 
-Optimizer có thể chọn index cho nhóm hiếm và sequential scan cho nhóm phổ biến. Đây là quyết định hợp lý.
+The optimizer chooses an index for the rare value and a sequential scan for the common value. Both choices can be rational.
 
-Nếu cả hai query được gọi qua PreparedStatement, plan caching có thể thêm yếu tố generic/custom plan. Cần đo cả rare/common values, chứ không chỉ chọn một parameter “đẹp”.
+When both execute via `PreparedStatement`, plan caching adds generic vs custom plan effects. Test both rare and common values rather than picking only a "nice" parameter.
 
-Với multi-tenant, cũng so sánh tenant lớn và tenant nhỏ.
+In multi-tenant systems, likewise compare large tenants against small tenants.
 
-## 52. Một ca thực hành: count query áp đảo
+## 52. Practical Case: Count Query Dominates
 
-Spring Data repository trả Page:
+Spring Data repository returning `Page`:
 
 ```java
 Page<PurchaseOrder> page =
@@ -1606,21 +1606,21 @@ Page<PurchaseOrder> page =
     );
 ```
 
-SQL lấy 20 rows mất 3 ms; SQL `count(*)` với nhiều joins mất 900 ms.
+SQL fetching 20 rows takes 3 ms; SQL `count(*)` with multiple joins takes 900 ms.
 
-**Sai cách sửa:** tạo index chỉ tối ưu SQL lấy trang.
+**Wrong fix:** adding an index that only optimizes the page content SQL.
 
-**Cách tiếp cận:**
+**Right approach:**
 
-- Capture cả content query và count query.
-- EXPLAIN hai statements riêng.
-- Xem SQL count có joins không cần thiết không.
-- Cân nhắc count query tường minh phù hợp nếu repository query phức tạp.
-- Nếu UI không cần tổng trang, xem xét Slice/cursor-based API.
-- Nếu cần tổng chính xác, benchmark index/schema phù hợp với count.
-- Không trả approximate count thay exact count nếu business contract không cho phép.
+- Capture both content query and count query.
+- `EXPLAIN` both statements separately.
+- Check whether the count SQL contains unnecessary joins.
+- Consider an explicit custom `countQuery` if the repository query is complex.
+- If the UI does not need total pages, consider `Slice`/cursor-based APIs.
+- If exact totals are mandatory, benchmark indexes/schemas suited for counting.
+- Never swap in approximate counts when the business contract requires exact totals.
 
-## 53. Một ca thực hành: JOIN làm số rows phình ra
+## 53. Practical Case: JOIN Inflates Row Count
 
 Entity:
 
@@ -1633,7 +1633,7 @@ public class PurchaseOrder {
 }
 ```
 
-Query fetch join:
+Fetch join query:
 
 ```java
 select distinct o
@@ -1642,19 +1642,19 @@ join fetch o.lines
 where o.status = :status
 ```
 
-Nếu mỗi order có trung bình 30 lines, 1.000 orders có thể dẫn tới khoảng 30.000 SQL rows trước khi Hibernate deduplicate parent entities. Plan có thể hiển thị nhiều join rows và sort/hash work.
+If each order averages 30 lines, 1,000 orders produce roughly 30,000 SQL rows before Hibernate deduplicates parent entities. The plan may show heavy join rows and sort/hash work.
 
-Cân nhắc:
+Consider:
 
-- Query parent IDs rồi fetch lines theo batch.
-- Chỉ lấy aggregate counts khi API cần thống kê, không toàn bộ lines.
-- DTO projection ở mức line/parent phù hợp.
-- Cache collections chỉ khi lifecycle và invalidation được quản lý rõ.
-- Không dùng pagination to-many fetch join như một cách lấy đúng 50 parents trong SQL.
+- Querying parent IDs then fetching lines in batches.
+- Querying aggregate counts when the API only needs summaries rather than full lines.
+- DTO projections at the appropriate line/parent granularity.
+- Caching collections only when lifecycle and invalidation are well managed.
+- Avoiding to-many fetch-join pagination as a way to fetch 50 SQL parents.
 
-**Hibernate trả về 1.000 entity instances không có nghĩa database chỉ truyền 1.000 SQL rows.**
+**Hibernate returning 1,000 entity instances does not mean the database transferred only 1,000 SQL rows.**
 
-## 54. Một ca thực hành: WHERE bị implicit cast
+## 54. Practical Case: Implicit Cast in `WHERE`
 
 Java:
 
@@ -1662,57 +1662,57 @@ Java:
 query.setParameter("id", idAsString);
 ```
 
-Nếu DB column `id` là `bigint` nhưng query/binding tạo cast trên column hoặc mismatch type, optimizer/index usage có thể khác. Hibernate thường có type system giúp bind đúng khi dùng typed entity properties; nhưng native queries/custom functions/converters có thể gây cast.
+If the DB column `id` is `bigint` while the query/binding introduces a cast on the column or type mismatch, optimizer/index usage can change. Hibernate's type system normally binds properly when using typed entity properties, yet native queries, custom functions, and converters can cause casts.
 
-Các bước:
+Steps:
 
-1. Xem SQL thực tế có `CAST(column AS ...)` không.
-2. Kiểm tra JDBC bind type.
-3. Xác định database column type.
-4. Kiểm tra converter/enum mapping.
-5. Dùng Java type phù hợp với property mapping.
-6. Re-run plan với typed parameters.
-7. Không cast mọi field về string chỉ để “đỡ lỗi” từ API.
+1. Check actual SQL for `CAST(column AS ...)`.
+2. Check JDBC bind type.
+3. Verify database column type.
+4. Inspect converter/enum mappings.
+5. Use Java types matching the property mapping.
+6. Re-run plans with properly typed parameters.
+7. Never cast every field to string just to "silence errors" at the API.
 
-Một cast trên **parameter** không nhất thiết phá index, trong khi cast/function trên **indexed column** có thể ảnh hưởng access path. Cần đọc actual SQL và plan.
+A cast on a **parameter** does not necessarily defeat an index, whereas a cast/function on an **indexed column** often alters the access path. Inspect actual SQL and plans.
 
-## 55. Thử nghiệm index cần chạy qua migration
+## 55. Index Experiments Must Flow Through Migrations
 
-Một index candidate trong staging:
+Candidate index in staging:
 
 ```sql
 create index ix_orders_status_created
 on purchase_orders(status, created_at desc);
 ```
 
-Khi quyết định đưa production, cần:
+When promoting to production:
 
-- Viết Flyway/Liquibase migration.
-- Chọn cách tạo index phù hợp DBMS và lock/downtime constraints.
-- Dự đoán index build resource usage.
-- Giám sát replication lag nếu có.
-- Cân nhắc rollback/drop index.
-- Không dùng `hibernate.hbm2ddl.auto=update` để “tự thêm index” như cơ chế release.
-- Đo ảnh hưởng tới writes và maintenance.
+- Author a Flyway/Liquibase migration.
+- Pick index creation options suited to your DBMS and locking/downtime constraints.
+- Estimate index build resource usage.
+- Monitor replication lag if applicable.
+- Plan rollback / drop-index scripts.
+- Never rely on `hibernate.hbm2ddl.auto=update` to "auto-create indexes" as a release mechanism.
+- Measure impact on writes and maintenance.
 
-PostgreSQL có tùy chọn `CREATE INDEX CONCURRENTLY` với yêu cầu transaction riêng; không copy vào migration mặc định nếu migration tool đang bao trong transaction, phải dùng cơ chế phù hợp của tool/DBMS.
+PostgreSQL offers `CREATE INDEX CONCURRENTLY`, which has special transaction rules; do not drop it into a default migration if your migration tool wraps migrations in transactions—use the tool/DBMS-supported mechanism.
 
-## 56. Kế hoạch thực thi trong môi trường nhiều connection/session
+## 56. Execution Plans Across Multiple Connections/Sessions
 
-Một truy vấn có thể có plan khác nhau khi:
+The same query can get different plans when:
 
-- Session dùng khác `search_path`.
-- Transaction isolation khác.
-- Database statistics thay đổi.
-- DB session parameters khác.
-- Query đang chạy trên primary hay replica.
-- Server version khác.
-- Temp tables tồn tại/chưa ANALYZE.
-- JDBC PreparedStatement được cache.
-- Tenant schema có indexes khác.
-- Connection role có Row-Level Security policy.
+- Sessions use different `search_path`.
+- Transaction isolation differs.
+- Database statistics change.
+- DB session parameters differ.
+- Queries hit primary vs read replica.
+- Server versions differ.
+- Temp tables exist or lack `ANALYZE`.
+- JDBC `PreparedStatement`s are cached.
+- Tenant schemas have differing indexes.
+- Connection roles enforce Row-Level Security policies.
 
-Khi chụp kế hoạch để chẩn đoán, lưu lại ít nhất:
+When capturing a plan for diagnostics, record at least:
 
 ```text
 DBMS/version:
@@ -1729,92 +1729,92 @@ Number of SQL statements in request:
 Approximate data size and concurrency:
 ```
 
-Đây là “bối cảnh tái hiện” cần thiết để người khác không phải đoán tại sao plan trong ticket khác production.
+This "reproduction context" prevents others from guessing why a ticket's plan differs from production.
 
-## 57. Query hints, optimizer hints và locking
+## 57. Query Hints, Optimizer Hints, and Locking
 
-Hibernate/JPA có các cơ chế query hints, timeout, fetch size, lock modes. Một số SQL Dialects có optimizer hints riêng. Chúng có thể thay đổi SQL/plan hoặc cách JDBC xử lý.
+Hibernate/JPA supports query hints, timeouts, fetch sizes, and lock modes. Some SQL Dialects also support optimizer hints. These can alter SQL, plans, or JDBC handling.
 
-Ví dụ:
+Example:
 
 ```java
 query.setHint("jakarta.persistence.query.timeout", 2000);
 ```
 
-Timeout hint có thể điều khiển timeout theo provider/integration; nó **không ép optimizer chọn kế hoạch tốt hơn**.
+A timeout hint controls timeout behavior per provider/integration; it **does not force the optimizer to pick a better plan**.
 
-Tương tự, query cache hints ảnh hưởng ORM caching, không thay database execution plan một cách trực tiếp.
+Likewise, query cache hints affect ORM caching, not the database execution plan directly.
 
-Chỉ dùng optimizer-specific hints khi đã hiểu regression, có bằng chứng đo và kiểm tra behavior trên DBMS/version. Một hint khóa plan có thể hiệu quả hôm nay nhưng tệ khi data distribution thay đổi.
+Use optimizer-specific hints only when you understand the regression, have benchmark evidence, and verified behavior on your DBMS/version. Locking a plan with a hint may help today and backfire when data distribution shifts.
 
-`PESSIMISTIC_WRITE` có thể thêm `FOR UPDATE` hoặc locking SQL tùy Dialect và khiến blocking behavior khác. Đọc plan với đúng locking mode thực tế.
+`PESSIMISTIC_WRITE` can append `FOR UPDATE` or Dialect-specific locking SQL, altering blocking behavior. Always read plans under the actual locking mode.
 
-## 58. Slow query logging ở Hibernate và database
+## 58. Slow-Query Logging in Hibernate and the Database
 
-Một số Hibernate versions có khả năng log SQL queries vượt threshold thời gian (slow query logger) cùng property cấu hình tương ứng như `hibernate.log_slow_query` trong những phiên bản hỗ trợ.
+Some Hibernate releases can log SQL queries exceeding a time threshold (slow-query logger) via properties such as `hibernate.log_slow_query` in supported versions.
 
-Các DBMS cũng có slow statement logs hoặc query monitoring. Độ chính xác và phạm vi thời gian khác nhau:
+DBMSs also provide slow statement logs or query monitoring. Precision and scope differ:
 
-- Hibernate/JDBC logger có thể tính thời gian JDBC execution.
-- Database metric đo server processing/waits theo cách riêng.
-- APM đo end-to-end span, có thể gồm network/pool.
-- User request latency gồm service logic, serialization và downstream calls.
+- Hibernate/JDBC loggers measure JDBC execution time.
+- Database metrics measure server processing/waits per their own definitions.
+- APM measures end-to-end spans, potentially including network/pool time.
+- User request latency includes service logic, serialization, and downstream calls.
 
-Khi có sự lệch nhau, điều tra **độ dài đoạn đang được đo**. Không kết luận một source “sai” chỉ vì con số không bằng nguồn khác.
+When numbers disagree, inspect **which interval is being measured**. Never declare one source "wrong" solely because it differs from another.
 
-Logger category/property name và threshold semantics cần kiểm tra đúng Hibernate version trước khi áp dụng production.
+Verify exact logger categories, property names, and threshold semantics for your Hibernate version before production use.
 
-## 59. Phân tích plan theo thứ tự ưu tiên
+## 59. Analyzing Plans in Priority Order
 
-Khi nhận một actual plan, có thể đọc theo thứ tự:
+When inspecting an actual plan, walk through:
 
-1. **Thời gian tổng**: planning vs execution, JDBC span, end-to-end latency.
-2. **Rows/loops**: node nào đọc nhiều hơn dữ liệu đầu ra cần thiết?
-3. **Estimate error**: estimated vs actual rows sai lệch lớn ở đâu?
+1. **Total time**: planning vs execution, JDBC span, end-to-end latency.
+2. **Rows/loops**: which node reads far more data than needed?
+3. **Estimate errors**: where do estimated vs actual rows diverge sharply?
 4. **I/O**: shared reads/hits, temp spills, logical reads.
-5. **Join strategy**: nested loop nhiều lần, hash/sort memory, merge inputs.
-6. **Sort/aggregate**: làm trên bao nhiêu rows, dùng disk không?
-7. **Filters**: predicates áp ở index scan hay post-filter?
-8. **Pagination**: LIMIT/OFFSET có tránh được việc đọc quá nhiều không?
-9. **Projection**: lấy quá nhiều columns không?
-10. **Concurrency**: lock waits, plan cache và parameter sensitivity.
+5. **Join strategy**: high-loop nested loops, hash/sort memory, merge inputs.
+6. **Sort/aggregate**: over how many rows, and does it spill to disk?
+7. **Filters**: pushed into index scans or applied post-fetch?
+8. **Pagination**: do `LIMIT`/`OFFSET` avoid reading excessive rows?
+9. **Projection**: are unnecessary columns fetched?
+10. **Concurrency**: lock waits, plan cache, and parameter sensitivity.
 
-Một kết quả tốt của phân tích không phải “có thể gọi tên mọi node”, mà là phát biểu được **một hypothesis kiểm thử được** về nơi phát sinh chi phí và cách giảm nó.
+A strong analysis doesn't merely name every node—it states a **testable hypothesis** explaining where cost comes from and how to reduce it.
 
-## 60. Quy trình end-to-end 10 bước
+## 60. End-to-End 10-Step Workflow
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu từ request chậm"] --> B["Trace SQL count và query latency"]
-    B --> C["Lấy SQL do Hibernate sinh"]
-    C --> D["Lấy bind types + representative values"]
-    D --> E["Reproduce đúng DBMS/schema/tenant"]
+    A["Start from slow request"] --> B["Trace SQL count and query latency"]
+    B --> C["Capture Hibernate-generated SQL"]
+    C --> D["Capture bind types + representative values"]
+    D --> E["Reproduce on target DBMS/schema/tenant"]
     E --> F["EXPLAIN estimated + actual (SELECT)"]
-    F --> G["Đọc rows/loops/scan/join/sort/I-O"]
-    G --> H{"Gốc rễ ở SQL plan hay ORM?"}
-    H -->|SQL plan| I["Index/statistics/query shape hypothesis"]
-    H -->|ORM/query count| J["Fetch plan/projection/pagination hypothesis"]
-    I --> K["Benchmark trước/sau"]
+    F --> G["Read rows/loops/scan/join/sort/I-O"]
+    G --> H{"Root cause in SQL plan or ORM?"}
+    H -->|SQL plan| I["Index / statistics / query shape hypothesis"]
+    H -->|ORM/query count| J["Fetch plan / projection / pagination hypothesis"]
+    I --> K["Benchmark before/after"]
     J --> K
-    K --> L["Regression tests + migration + monitor"]
+    K --> L["Regression tests + migration + monitoring"]
 ```
 
-Diễn giải:
+Walkthrough:
 
-1. Tìm endpoint/job có latency hoặc database load bất thường.
-2. Thu thập mọi SQL được gọi, count và thời gian.
-3. Chọn statements có tổng chi phí cao nhất.
-4. Ghi lại SQL text và bind values/types an toàn.
-5. Dựng môi trường có schema, tenant và data distribution phù hợp.
-6. Đọc estimated plan, rồi actual plan với SELECT.
-7. Xác định nodes đọc quá nhiều rows/I/O/sort hoặc estimate errors.
-8. Phân biệt SQL optimizer problem với N+1/hydration/network.
-9. Thay đổi từng giả thuyết và benchmark nhiều lượt.
-10. Triển khai bằng migration/config được kiểm soát, giám sát regression.
+1. Locate endpoints/jobs with abnormal latency or DB load.
+2. Collect all invoked SQL, counts, and timings.
+3. Pick statements with the highest total cost.
+4. Capture SQL text and safe bind values/types.
+5. Set up an environment matching schema, tenant, and data distribution.
+6. Read estimated plans, then actual plans for SELECTs.
+7. Identify nodes scanning excessive rows/I/O/sorts or showing estimate errors.
+8. Separate SQL optimizer issues from N+1/hydration/network issues.
+9. Test one hypothesis at a time across multiple benchmark runs.
+10. Roll out via reviewed migrations/configs and monitor for regressions.
 
-## 61. Một bài thực hành tự luyện
+## 61. Self-Guided Practice Exercise
 
-Giả sử có 5 triệu đơn hàng, trong đó:
+Suppose 5 million orders exist with distribution:
 
 ```text
 PAID:      4.2 million
@@ -1822,7 +1822,7 @@ FAILED:    30 thousand
 PENDING:  770 thousand
 ```
 
-API có hai kiểu truy vấn:
+The API runs two queries:
 
 ```sql
 -- Query A
@@ -1840,122 +1840,122 @@ order by created_at desc
 limit 20;
 ```
 
-Hãy thực hiện:
+Perform:
 
-1. Đo `EXPLAIN (ANALYZE, BUFFERS)` cho A và B trên dữ liệu giả lập lớn có phân phối tương tự.
-2. Ghi estimated/actual rows, scan node, sort, execution time.
-3. Tạo candidate index `(status, created_at DESC)` trong staging.
-4. Thu lại cả hai plans.
-5. Đo INSERT/UPDATE throughput trước/sau khi thêm index.
-6. Thử prepared statement với bind parameter.
-7. Chạy 100 requests đồng thời và quan sát tail latency.
-8. Trả lời: **index có cải thiện workload tổng không, hay chỉ một trường hợp hiếm?**
+1. Measure `EXPLAIN (ANALYZE, BUFFERS)` for A and B on large synthetic data with matching skew.
+2. Record estimated/actual rows, scan node, sort, and execution time.
+3. Create candidate index `(status, created_at DESC)` in staging.
+4. Re-capture both plans.
+5. Measure INSERT/UPDATE throughput before and after adding the index.
+6. Test via prepared statement with bind parameters.
+7. Run 100 concurrent requests and observe tail latency.
+8. Answer: **did the index improve overall workload, or only a rare case?**
 
-Không cần luôn có câu trả lời “Index Scan tốt hơn”. Kết luận đúng có thể là query A hưởng lợi rõ rệt, Query B cải thiện ít, hoặc index mới không đáng maintenance cost trong workload cụ thể.
+There is no requirement that "Index Scan wins." Valid findings include Query A improving dramatically, Query B improving slightly, or the index failing to justify write maintenance cost in that workload.
 
-## 62. Những lỗi thường gặp khi đọc kế hoạch
+## 62. Common Mistakes When Reading Plans
 
-### “JPQL ngắn nên database phải nhanh”
+### "JPQL is short, so the DB must be fast"
 
-Sai. Hibernate có thể sinh nhiều joins, subqueries hoặc statements do fetch plan/mapping.
+False. Hibernate can generate many joins, subqueries, or statements due to fetch plans and mappings.
 
-### “Có index là chắc chắn phải dùng”
+### "If an index exists, it will definitely be used"
 
-Sai. Optimizer có thể chọn Seq Scan khi dữ liệu nhiều hoặc index không phù hợp predicate/order.
+False. The optimizer may pick `Seq Scan` for common values or when the index does not fit predicates/ordering.
 
-### “Cost=1000 nghĩa là 1000 ms”
+### "`Cost=1000` means 1,000 ms"
 
-Sai. Cost là mô hình chi phí nội bộ optimizer, không phải đơn vị thời gian.
+False. Cost is an internal optimizer cost model unit, not a time unit.
 
-### “EXPLAIN trả plan nghĩa là đã đo query thực”
+### "`EXPLAIN` returned a plan, so the real query was measured"
 
-Không với plain `EXPLAIN` ở nhiều DBMS. Cần actual-plan facility như `EXPLAIN ANALYZE` hoặc actual execution plan.
+Not with plain `EXPLAIN` on most DBMSs. You need an actual-plan tool like `EXPLAIN ANALYZE` or actual execution plans.
 
-### “Query chỉ trả 50 rows nên chỉ xử lý 50 rows”
+### "Query returned only 50 rows, so it only touched 50 rows"
 
-Sai nếu OFFSET lớn, sort hoặc join/filter cần quét nhiều rows.
+False if large `OFFSET`, sorts, or joins/filters scanned many rows beforehand.
 
-### “Index Scan rows=1 nghĩa là rất nhẹ”
+### "`Index Scan rows=1` means negligible work"
 
-Cần xem `loops`: 1 row × 100.000 loops vẫn là nhiều công việc.
+Check `loops`: 1 row × 100,000 loops is substantial work.
 
-### “Mọi Sort đều dùng disk”
+### "Every Sort uses disk"
 
-Không. Xem Sort Method và disk/temp metrics.
+No. Check Sort Method and disk/temp metrics.
 
-### “Using filesort của MySQL chứng minh có disk spill”
+### "MySQL `Using filesort` proves disk spill"
 
-Không. Thuật ngữ chỉ kiểu sort, cần thêm runtime/temporary-file evidence.
+False. The term indicates a sorting algorithm, requiring runtime/temp-file evidence to confirm disk usage.
 
-### “EXPLAIN ANALYZE UPDATE là thao tác đọc”
+### "`EXPLAIN ANALYZE UPDATE` is a read-only operation"
 
-Sai. Nó thực thi DML; có thể thay dữ liệu và phát side effects.
+False. It executes DML, mutating data and triggering side effects.
 
-### “Hibernate Statistics đã đủ”
+### "Hibernate Statistics alone is enough"
 
-Không. ORM counters không thay thế plan nodes/row estimates/DB I/O.
+No. ORM counters do not replace DB plan nodes, row estimates, and I/O metrics.
 
-### “Main SQL có plan tốt thì API không thể chậm vì database”
+### "Main SQL has a clean plan, so DB cannot slow the API"
 
-Sai. Có thể N+1, count query, lock waits, pool waits hoặc network overhead.
+False. N+1, count queries, lock waits, pool waits, or network overhead may dominate.
 
-### “Kế hoạch trên H2 đúng với PostgreSQL”
+### "An H2 plan matches PostgreSQL"
 
-Không. Optimizer, SQL Dialect, statistics và index methods khác nhau.
+No. Optimizers, SQL Dialects, statistics, and index methods differ.
 
-### “Một bind value đại diện cho mọi trường hợp”
+### "One bind value represents all cases"
 
-Không khi data skew/parameter-sensitive plans lớn.
+False under data skew and parameter-sensitive plans.
 
-### “Có thể sửa hiệu năng chỉ bằng `@BatchSize`”
+### "Performance can be fixed solely with `@BatchSize`"
 
-Không nếu root cause là sort/scan lớn; và ngược lại, index không chữa N+1.
+False if the root cause is a huge sort/scan; conversely, indexes do not fix N+1.
 
-## 63. Checklist trước khi kết luận
+## 63. Checklist Before Concluding
 
-- Đã lấy **SQL thực do Hibernate phát**, không chỉ JPQL?
-- Có biết query có chạy 1 hay N lần không?
-- Có SQL count hoặc audit queries phụ không?
-- Có bind values/types đại diện và đã redact dữ liệu nhạy cảm?
-- Có đúng DBMS, Dialect, schema/tenant và driver?
-- Có xác định plan đang là estimated hay actual?
-- Với actual plan, có kiểm tra rows, loops, I/O và sort spill?
-- Có so estimated vs actual cardinality?
-- Có kiểm tra stale statistics/data skew?
-- Có xem parameter-sensitive plan/generic prepared plan không?
-- Có kiểm tra khóa, pool và network latency?
-- Có phân biệt parent entities count với joined SQL row count?
-- Có vấn đề pagination over to-many fetch không?
-- Có quá nhiều columns/large entity graph không?
-- Có keyset pagination thay OFFSET lớn nếu semantics cho phép?
-- Có benchmark baseline và candidate ở cùng conditions?
-- Có đo write cost của index mới?
-- Có tránh EXPLAIN ANALYZE DML production không?
-- Có integration/performance regression tests đúng DBMS không?
-- Có migration/rollback plan cho indexes/schema?
-- Có monitoring sau deploy và documented hypothesis không?
+- Have you captured **actual Hibernate-emitted SQL**, not just JPQL?
+- Do you know whether the query executes 1 or N times?
+- Are there secondary count or audit queries?
+- Do you have representative bind values/types with sensitive data redacted?
+- Are DBMS, Dialect, schema/tenant, and driver exact?
+- Did you distinguish estimated vs actual plans?
+- On actual plans, did you inspect rows, loops, I/O, and sort spills?
+- Did you compare estimated vs actual cardinality?
+- Did you check for stale statistics or data skew?
+- Did you check parameter-sensitive / generic prepared plans?
+- Did you inspect locks, pool waits, and network latency?
+- Did you distinguish parent entity counts from joined SQL row counts?
+- Is there pagination over a to-many fetch join?
+- Are excessive columns or oversized entity graphs fetched?
+- Can keyset pagination replace deep `OFFSET` if semantics permit?
+- Were baseline and candidate benchmarked under identical conditions?
+- Was the write overhead of any new index measured?
+- Was `EXPLAIN ANALYZE` avoided on production DML?
+- Are there integration/performance regression tests on the target DBMS?
+- Is there a migration and rollback plan for indexes/schema?
+- Is post-deploy monitoring in place alongside a documented hypothesis?
 
-## 64. Tổng kết: đọc plan là đọc hành vi của database, không chỉ đọc code ORM
+## 64. Summary: Reading a Plan Means Reading Database Behavior, Not Just ORM Code
 
-Để **đọc kế hoạch truy vấn từ SQL do Hibernate sinh**, hãy luôn tách ba vấn đề:
+To **read query execution plans from Hibernate-generated SQL**, always separate three concerns:
 
-**Thứ nhất, Hibernate đã thực sự làm gì?** HQL/JPQL/Criteria đi qua mapping, fetch plan, filters, pagination và Dialect để tạo SQL. SQL logs, bind traces, `StatementInspector`, JDBC proxies và Hibernate Statistics giúp nhận diện statement shape, số lần thực thi, bind types và chi phí ORM.
+**First, what did Hibernate actually do?** HQL/JPQL/Criteria pass through mappings, fetch plans, filters, pagination, and Dialect to produce SQL. SQL logs, bind traces, `StatementInspector`, JDBC proxies, and Hibernate Statistics reveal statement shapes, execution counts, bind types, and ORM cost.
 
-**Thứ hai, database đã thực thi SQL như thế nào?** `EXPLAIN`/actual plans cho biết access paths, join algorithms, sorting, estimates, actual rows, loops và I/O. Đọc plan trên **đúng DBMS, dữ liệu, tenant, tham số và configuration**; không suy từ một môi trường H2 nhỏ sang production.
+**Second, how did the database execute the SQL?** `EXPLAIN`/actual plans expose access paths, join algorithms, sorting, row estimates, actual rows, loops, and I/O. Inspect plans on the **target DBMS, data, tenant, parameters, and configuration**; never extrapolate from a tiny H2 database to production.
 
-**Thứ ba, thay đổi nào thực sự làm workload tốt hơn?** Index, statistics, query rewrite, projection, fetch plan, pagination hoặc connection/transaction tuning đều có tradeoffs. N+1 cần giải bằng giảm query count; scan/sort lớn cần xem index/selectivity/statistics; lock/pool waits cần quan sát toàn stack. Chỉ một plan đẹp chưa chứng minh endpoint nhanh hoặc ổn định.
+**Third, which change actually improves the workload?** Indexes, statistics, query rewrites, projections, fetch plans, pagination, and connection/transaction tuning all carry trade-offs. N+1 requires reducing query count; massive scans/sorts require reviewing indexes/selectivity/statistics; lock/pool waits require full-stack visibility. A pretty plan alone does not prove an endpoint is fast or stable.
 
-Tóm lược những nguyên tắc thực hành:
+Summary of practical rules:
 
-1. **Capture SQL thật và bind context trước khi EXPLAIN.**
-2. **Phân biệt estimated plan với actual plan** và nhớ `ANALYZE` thực thi query.
-3. **Đọc `rows × loops`, estimate errors, buffers và sort spills**, không chỉ tên scan node.
-4. **Không mặc định Seq Scan xấu hoặc Index Scan tốt** khi chưa xét selectivity và workload.
-5. **Tách N+1/query count khỏi single-query plan problems.**
-6. **Kiểm tra count queries, collection fetch joins, OFFSET và projections** vì chúng có thể chi phối runtime.
-7. **Hiểu generic/custom prepared plans và parameter skew**, đặc biệt giữa các tenants.
-8. **Đối chiếu DB execution time với JDBC/APM/request latency** để không tối ưu sai tầng.
-9. **Giữ logging bind có kiểm soát**, tránh lộ PII/secrets.
-10. **Benchmark trên dữ liệu production-like và lưu evidence**, triển khai thay đổi qua migration/config được review.
+1. **Capture actual SQL and bind context before running `EXPLAIN`.**
+2. **Separate estimated plans from actual plans**, remembering `ANALYZE` executes the query.
+3. **Read `rows × loops`, estimate errors, buffers, and sort spills**, not merely scan node names.
+4. **Never assume `Seq Scan` is bad or `Index Scan` is good** without checking selectivity and workload.
+5. **Separate N+1/query-count problems from single-query plan problems.**
+6. **Check count queries, collection fetch joins, `OFFSET`, and projections**, as they often dominate runtime.
+7. **Understand generic/custom prepared plans and parameter skew**, especially across tenants.
+8. **Cross-check DB execution time against JDBC/APM/request latency** to avoid optimizing the wrong layer.
+9. **Keep bind logging controlled**, preventing PII/secret leakage.
+10. **Benchmark on production-like data and preserve evidence**, shipping changes through reviewed migrations and configs.
 
-Một quy trình chẩn đoán tốt kết thúc bằng bằng chứng cụ thể: “SQL nào chậm, tại sao plan phải xử lý nhiều dữ liệu như vậy, thay đổi nào đã giảm rows/I/O/round trips, và hiệu năng tổng thể sau thay đổi ra sao?”. Khi trả lời được những câu hỏi đó, Hibernate không còn là một “hộp đen” về hiệu năng truy vấn, và tối ưu SQL trở thành một công việc có thể đo lường, tái hiện và kiểm chứng.
+A thorough diagnostic workflow concludes with concrete evidence: "Which SQL was slow, why did the plan process so much data, which change reduced rows/I/O/round-trips, and how did overall performance change afterward?" Once you can answer those questions, Hibernate ceases to be a query-performance "black box," and SQL tuning becomes measurable, reproducible, and verifiable.

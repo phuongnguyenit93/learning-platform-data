@@ -1,142 +1,142 @@
-# Khử trùng lặp theo khoảng thời gian và giới hạn trạng thái
+# Time-Bounded Deduplication and Bounded State
 
-Trong một pipeline dữ liệu, cùng một sự kiện có thể đến nhiều lần do producer gửi lại, consumer khôi phục sau lỗi, đọc lại một batch hoặc cơ chế giao nhận *at-least-once*. Nếu mỗi lần đến đều làm tăng bộ đếm hoặc cộng thêm doanh thu, kết quả tổng hợp sẽ sai. Cách đơn giản là nhớ mọi định danh đã thấy và bỏ các bản ghi trùng. Tuy nhiên, với luồng chạy liên tục, tập định danh này sẽ tăng không giới hạn nếu không có chính sách thời gian lưu giữ.
+In a data pipeline, the same event can arrive multiple times due to producer retries, consumer failure recovery, batch reruns, or *at-least-once* delivery guarantees. If every arrival increments a counter or adds to revenue, aggregated results will be wrong. A simple approach is to remember every identifier seen so far and drop duplicate records. However, for continuously running streams, that identifier set grows without bound unless there is a retention policy.
 
-**Khử trùng lặp theo khoảng thời gian** (time-bounded deduplication) đặt ra một hợp đồng: những bản ghi nào được coi là trùng, trong phạm vi thời gian nào, dựa trên loại thời gian nào, và điều gì xảy ra khi dữ liệu đến muộn hoặc trạng thái đã hết hạn. **Giới hạn trạng thái** (bounded state) đảm bảo bộ nhớ, dung lượng lưu trữ hoặc số phần tử đang theo dõi không tăng mãi theo thời gian.
+**Time-bounded deduplication** establishes a contract: which records count as duplicates, within what time range, based on which clock/time semantics, and what happens when data arrives late or state expires. **Bounded state** ensures memory, storage capacity, or the number of tracked entries does not grow indefinitely over time.
 
-Bài này thuộc chương **Khử trùng lặp** của module **DATA_PROCESSING**. Nội dung gắn trực tiếp với thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API, đồng thời làm rõ cách áp dụng cho batch, streaming và hệ phân tán với cửa sổ thời gian, trạng thái, điều tiết tải, lỗi và kiểm chứng kết quả.
+This lesson belongs to the **Deduplication** chapter of the **DATA_PROCESSING** module. Its contents connect directly to designing normalization, filtering, transformation, grouping, join, and aggregation pipelines using Java Collections and the Stream API, while clarifying how to apply them across batch, streaming, and distributed systems with time windows, state, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định **khóa nhận diện bản ghi trùng** và phân biệt việc gửi lại cùng sự kiện với một sự kiện nghiệp vụ mới.
-2. Phân biệt dedup toàn bộ dữ liệu, dedup trong **cửa sổ cố định** và dedup trong **khoảng thời gian trượt**.
-3. Giải thích khác biệt giữa *event time*, *processing time*, watermark, độ trễ cho phép và TTL của trạng thái.
-4. Viết một bộ khử trùng lặp minh họa bằng Java 17, sử dụng `Map`, `Set` và điều kiện hết hạn rõ ràng.
-5. Ước lượng dung lượng state, đặt giới hạn và lựa chọn phản ứng an toàn khi chạm giới hạn.
-6. Kiểm chứng rằng dedup không làm mất sự kiện hợp lệ hoặc đếm trùng khi retry, phục hồi hay xử lý song song.
+1. Define a **duplicate-identifying key** and distinguish redelivering the same event from a new business event.
+2. Distinguish full-dataset deduplication, deduplication within **fixed windows**, and deduplication over a **rolling time horizon**.
+3. Explain the differences among *event time*, *processing time*, watermarks, allowed lateness, and state TTL.
+4. Write an illustrative deduplicator in Java 17 using `Map`, `Set`, and explicit expiration conditions.
+5. Estimate state size, enforce bounds, and select safe responses when hitting limits.
+6. Verify that deduplication neither drops valid events nor double-counts during retries, recovery, or parallel execution.
 
-## 2. Trước tiên phải định nghĩa thế nào là “trùng”
+## 2. First Define What “Duplicate” Means
 
-Xét luồng bán hàng có các bản ghi:
+Consider a sales stream with these records:
 
-| Lần nhận | Nguồn | `eventId` | `orderId` | Loại sự kiện | Ý nghĩa |
+| Delivery | Source | `eventId` | `orderId` | Event Type | Meaning |
 |---:|---|---|---|---|---|
-| 1 | POS | EV-101 | O-7 | CREATED | Sự kiện tạo đơn lần đầu |
-| 2 | POS | EV-101 | O-7 | CREATED | Bản gửi lại của cùng sự kiện |
-| 3 | POS | EV-102 | O-7 | PAID | Sự kiện thanh toán hợp lệ, khác sự kiện tạo đơn |
-| 4 | CRM | EV-101 | O-8 | CREATED | Có thể là sự kiện khác vì thuộc nguồn khác |
+| 1 | POS | EV-101 | O-7 | CREATED | Initial order creation event |
+| 2 | POS | EV-101 | O-7 | CREATED | Redelivery of the same event |
+| 3 | POS | EV-102 | O-7 | PAID | Valid payment event, distinct from creation |
+| 4 | CRM | EV-101 | O-8 | CREATED | Potentially distinct event because it comes from another source |
 
-Nếu hợp đồng định nghĩa `(sourceSystem, eventId)` là định danh sự kiện duy nhất, bản ghi thứ hai là trùng của bản ghi thứ nhất, còn bản ghi thứ ba và thứ tư phải được giữ.
+If the contract defines `(sourceSystem, eventId)` as the unique event identifier, the second record duplicates the first, whereas the third and fourth records must be kept.
 
-Nếu chỉ dedup theo `orderId`, bản ghi **PAID** hợp lệ sẽ bị loại vì cùng đơn hàng `O-7`. Một đơn hàng có thể trải qua nhiều trạng thái và mỗi lần thay đổi có thể là sự kiện cần xử lý.
+If you deduplicate solely by `orderId`, the valid **PAID** record is dropped because it shares `O-7`. One order can go through multiple states, and each transition may be an event requiring processing.
 
-### Ba kiểu nhận diện thường gặp
+### Three Common Identification Approaches
 
-| Cách nhận diện | Khóa ví dụ | Ưu điểm | Điều kiện và rủi ro |
+| Identification Approach | Example Key | Pros | Conditions and Risks |
 |---|---|---|---|
-| **Theo ID sự kiện** | `(sourceSystem, eventId)` | Rõ ràng nếu producer cấp ID ổn định khi retry | Producer không được cấp ID mới cho mỗi lần gửi lại |
-| **Theo ID nghiệp vụ và phiên bản** | `(orderId, eventType, version)` | Phù hợp các bản cập nhật có số phiên bản | Cần định nghĩa event nào là cập nhật mới hợp lệ |
-| **Theo dấu vân tay nội dung** | Hash các trường đã chuẩn hóa | Dùng khi nguồn không cung cấp ID đáng tin cậy | Hai sự kiện hợp lệ giống nội dung có thể bị gộp; hash có thể va chạm |
+| **By event ID** | `(sourceSystem, eventId)` | Clear if producer issues stable IDs across retries | Producer must not issue a new ID for each redelivery |
+| **By business ID and version** | `(orderId, eventType, version)` | Suits updates carrying version numbers | Must define which events qualify as valid new updates |
+| **By content fingerprint** | Hash of normalized fields | Usable when source provides no reliable ID | Two valid events with identical content can be merged; hash collisions can occur |
 
-**Không nên mặc định “hai dòng giống nhau” là một sự kiện.** Hai lần mua sản phẩm giống nhau, cùng số tiền, cùng khách hàng vẫn có thể là hai giao dịch hợp lệ. Ngược lại, bản gửi lại có thể thay đổi trường kỹ thuật như `receivedAt` hoặc header; so sánh toàn bộ record sẽ không phát hiện trùng.
+**Do not assume “two identical rows” are one event.** Two purchases of the same product for the same amount by the same customer can still be two valid transactions. Conversely, a redelivery may alter technical fields such as `receivedAt` or headers; comparing the full raw record will miss the duplicate.
 
-Khóa phải thể hiện đúng **phạm vi duy nhất**: theo nguồn, tenant, loại sự kiện hoặc phiên bản khi cần. Nếu mã `eventId` bị thiếu, không gộp tất cả bản ghi thiếu ID vào chung một khóa rỗng; hãy báo dữ liệu không hợp lệ hoặc dùng một chính sách thay thế đã được nghiệp vụ phê duyệt.
+The key must express the exact **uniqueness scope**: by source, tenant, event type, or version as needed. If `eventId` is missing, do not lump all ID-less records into one empty key; flag invalid data or apply a business-approved fallback policy.
 
-## 3. Vì sao khử trùng lặp không thể giữ state mãi?
+## 3. Why Can Deduplication Not Keep State Forever?
 
-Trong một batch hữu hạn, ta có thể dùng `HashSet` để lưu các khóa đã xuất hiện. Với stream chạy lâu dài, mỗi khóa mới lại thêm một entry:
+In a finite batch, we can use a `HashSet` to store seen keys. In a long-running stream, every new key adds another entry:
 
 ```text
-Ngày 1:  100.000 eventId mới   -> 100.000 khóa cần nhớ
-Ngày 2:  100.000 eventId mới   -> 200.000 khóa nếu chưa dọn
-Ngày 30: 100.000 eventId/ngày -> 3.000.000 khóa nếu chưa dọn
+Day 1:  100,000 new eventIds     -> 100,000 keys to remember
+Day 2:  100,000 new eventIds     -> 200,000 keys if not cleaned up
+Day 30: 100,000 eventIds/day     -> 3,000,000 keys if not cleaned up
 ...
 ```
 
-State không chỉ chiếm chỗ của chuỗi ID: mỗi entry còn có object, bộ băm, metadata, thời gian hiệu lực và overhead của hệ lưu trữ. State lớn có thể gây GC, truy cập chậm, checkpoint dài, khôi phục lâu hoặc cạn RAM/đĩa.
+State consumes more than just the ID string: every entry carries objects, hash buckets, metadata, expiration timestamps, and storage-backend overhead. Large state can trigger GC pauses, slow lookups, long checkpoints, slow recovery, or RAM/disk exhaustion.
 
-Để giới hạn trạng thái, phải trả lời:
+To bound state, you must answer:
 
-- **Một bản gửi lại muộn đến mức nào vẫn cần bị coi là trùng?** Ví dụ trong vòng 2 giờ từ thời điểm sự kiện.
-- **Dựa trên đồng hồ nào?** Thời điểm sự kiện hay thời điểm bộ xử lý nhìn thấy bản ghi?
-- **State được dọn khi nào?** Khi cửa sổ đóng, sau TTL hay khi đã có tín hiệu tiến độ thời gian?
-- **Dữ liệu xuất hiện sau khi hết hạn thì sao?** Bỏ là quá muộn, cho đi như sự kiện mới, hay chuyển sang đối soát riêng?
-- **Nếu tần suất đầu vào vượt dự toán thì sao?** Tạm ngừng nguồn, tăng dung lượng state, dùng state ngoài bộ nhớ hay từ chối xử lý có kiểm soát?
+- **How late can a redelivery arrive and still be treated as a duplicate?** For example, within 2 hours of the event timestamp.
+- **Based on which clock?** Event timestamp or the time the worker observes the record?
+- **When is state cleaned up?** When the window closes, after a TTL, or upon a time-progress signal?
+- **What happens to data arriving after expiration?** Dropped as too late, admitted as a new event, or routed to separate reconciliation?
+- **What if input rate exceeds estimates?** Pause the source, scale state capacity, spill off-heap/out-of-memory, or reject in a controlled way?
 
-Giới hạn theo **thời gian lưu** giúp state không tồn tại vô hạn, nhưng không bảo đảm một trần RAM tuyệt đối nếu lưu lượng hoặc số ID phân biệt có thể tăng đột biến. Cần giới hạn bổ sung theo **số khóa/byte** hoặc thiết kế lưu trữ có khả năng mở rộng.
+Bounding by **retention time** prevents state from living forever, yet does not guarantee a hard RAM ceiling if traffic or distinct-ID cardinality spikes. Add bounds on **entry count/bytes** or use scalable storage backends.
 
-## 4. Ba ngữ nghĩa thời gian phải phân biệt
+## 4. Three Time Semantics That Must Be Distinguished
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Event time** | Thời điểm nghiệp vụ ghi nhận sự kiện xảy ra | `2026-11-29T10:01:00Z` trong payload |
-| **Processing time** | Thời điểm worker thực sự xử lý bản ghi | Worker đọc sự kiện lúc 10:07 |
-| **Watermark** | Tín hiệu tiến độ event time mà engine dùng để quyết định cửa sổ có thể chốt theo chính sách | Watermark đạt 10:05 |
+| **Event time** | Business timestamp recording when the event occurred | `2026-11-29T10:01:00Z` in payload |
+| **Processing time** | Timestamp when the worker actually processes the record | Worker reads event at 10:07 |
+| **Watermark** | Event-time progress signal used by the engine to close windows per policy | Watermark reaches 10:05 |
 
-Nếu sự kiện xảy ra lúc 10:01 nhưng mạng chậm khiến worker xử lý lúc 10:07, cách dedup theo event time và theo processing time có thể cho kết quả khác nhau.
+If an event occurs at 10:01 yet network delay causes the worker to process it at 10:07, event-time dedup and processing-time dedup can yield different outcomes.
 
-### Processing-time TTL
+### Processing-Time TTL
 
-Với TTL 10 phút tính theo thời gian xử lý, ta có thể lưu lần đầu thấy `eventId` tại 10:07 và hết hạn lúc 10:17. Cơ chế này dễ triển khai nhưng phụ thuộc lịch xử lý, backlog và retry. Cùng nguồn dữ liệu nếu chạy lại vào ngày khác có thể không có cùng kết quả nếu không bảo toàn trạng thái.
+With a 10-minute processing-time TTL, you can record the first sighting of `eventId` at 10:07 and expire it at 10:17. This mechanism is straightforward to implement, but depends on execution schedules, backlogs, and retries. Rerunning the same source data on another day may produce different outputs unless state is preserved.
 
-Phải định nghĩa TTL được tính từ **lần chấp nhận đầu**, **lần thấy gần nhất**, hay **lần trùng gần nhất**. Nếu cứ gặp bản gửi lại lại gia hạn TTL, một ID liên tục bị gửi lại có thể tồn tại trong state rất lâu.
+You must specify whether TTL counts from **first acceptance**, **last sighting**, or **last duplicate**. If every redelivery resets TTL, a continuously retried ID can remain in state indefinitely.
 
-### Event-time window và allowed lateness
+### Event-Time Windows and Allowed Lateness
 
-Với cửa sổ event time `[10:00, 10:05)`, bản ghi có `eventTime = 10:04:59` thuộc cửa sổ đó; bản ghi tại đúng 10:05 thuộc cửa sổ kế tiếp.
+With event-time window `[10:00, 10:05)`, a record with `eventTime = 10:04:59` belongs to that window; a record at exactly `10:05` belongs to the next window.
 
-Nếu cho phép đến muộn thêm 2 phút, ta có thể đặt quy tắc **cửa sổ hết hạn khi watermark đạt 10:07**. Một sự kiện thuộc cửa sổ [10:00, 10:05) tới lúc watermark = 10:06 còn có thể được kiểm tra trùng; khi watermark đạt 10:07, state của cửa sổ đó được dọn và sự kiện đến sau phải đi theo chính sách *too late*.
+If 2 minutes of lateness is allowed, you can set the rule **window expires when watermark reaches 10:07**. An event belonging to `[10:00, 10:05)` arriving at `watermark = 10:06` can still be checked for duplicates; once the watermark reaches `10:07`, that window's state is cleaned up and later arrivals follow the *too late* policy.
 
-Watermark không phải thời gian hệ thống và cũng không khẳng định chắc chắn mọi sự kiện cũ đã đến. Đây là tín hiệu tiến độ dựa trên chính sách của engine; sự kiện đến muộn vẫn có thể xảy ra, vì vậy kết quả của chúng phải được định nghĩa rõ.
+Watermarks are neither wall-clock time nor proof that all older events have arrived. They are policy-driven progress signals in the engine; late events can still occur, so their handling must be explicitly defined.
 
-## 5. Dedup trong cửa sổ cố định và khoảng trượt
+## 5. Deduplication in Fixed Windows vs. Rolling Intervals
 
-Hai thiết kế này **không tương đương**.
+These two designs are **not equivalent**.
 
-### 5.1. Cửa sổ cố định (tumbling window)
+### 5.1. Fixed Windows (Tumbling Windows)
 
-Chia trục thời gian thành các khoảng liên tiếp, không chồng nhau, ví dụ:
+Divide the timeline into contiguous, non-overlapping intervals, for example:
 
 ```text
 10:00          10:05          10:10
   |-------------|---------------|
        W0                W1
 
-POS/EV-9 tại 10:04:59 -> khóa (W0, POS, EV-9)
-POS/EV-9 tại 10:04:59 -> trùng trong W0
-POS/EV-9 tại 10:05:01 -> khóa (W1, POS, EV-9), được xét là mới
+POS/EV-9 at 10:04:59 -> key (W0, POS, EV-9)
+POS/EV-9 at 10:04:59 -> duplicate in W0
+POS/EV-9 at 10:05:01 -> key (W1, POS, EV-9), treated as new
 ```
 
-Thường lưu `Set<EventKey>` cho từng cửa sổ. Khóa dedup thực tế là `(windowStart, sourceSystem, eventId)`. Khi cửa sổ hết hạn theo watermark và allowed lateness, toàn bộ state của cửa sổ có thể được xóa.
+Typically a `Set<EventKey>` is stored per window. The effective dedup key is `(windowStart, sourceSystem, eventId)`. Once a window expires per watermark and allowed lateness, the entire window's state can be dropped.
 
-**Ưu điểm:** đơn giản, dễ gắn với tổng hợp theo cửa sổ, dọn state theo bucket rõ ràng.
+**Pros:** simple, aligns naturally with windowed aggregations, clean bucket-level state eviction.
 
-**Giới hạn:** hai bản gửi lại nằm hai bên ranh giới cửa sổ **không bị coi là trùng**, dù cách nhau chỉ vài giây. Đây là hệ quả của hợp đồng cửa sổ, không phải lỗi mã nguồn. Nếu nghiệp vụ yêu cầu nhận diện trùng xuyên ranh giới, cần cách khác.
+**Limitations:** two redeliveries falling on opposite sides of a window boundary **are not treated as duplicates**, even if only seconds apart. This is a consequence of the window contract, not a code bug. If business rules require catching duplicates across boundaries, choose another design.
 
-### 5.2. Khoảng thời gian trượt (rolling dedup horizon)
+### 5.2. Rolling Time Horizon (Rolling Dedup Horizon)
 
-Ví dụ nghiệp vụ yêu cầu: *cùng `eventId` xuất hiện trong vòng 10 phút kể từ lần đầu được chấp nhận thì chỉ tính một lần*, bất kể ranh giới 5 phút.
+For example, business rules require: *the same `eventId` appearing within 10 minutes of first acceptance is counted only once*, regardless of 5-minute boundaries.
 
-Ta phải lưu trạng thái cho mỗi ID và so sánh thời điểm theo một quy tắc thống nhất. Với event time, bản ghi có thể đến **không đúng thứ tự**, nên chỉ lưu “lần gần nhất” và so sánh một chiều có thể sai: một sự kiện đến muộn có timestamp nhỏ hơn có thể bị bỏ qua hoặc làm thay đổi mốc thời gian được nhớ. Tùy hợp đồng, có thể phải lưu một tập mốc thời gian, giữ mốc chấp nhận đầu tiên trong một phiên xử lý, hoặc dùng hệ thống state hỗ trợ interval/timer.
+State must be tracked per ID and timestamps compared under a consistent rule. With event time, records can arrive **out of order**, so keeping only the “most recent” timestamp and doing a one-way check can fail: a late event with a smaller timestamp could be skipped or shift the remembered anchor. Depending on the contract, you may need a set of timestamps, the earliest accepted timestamp within a session, or a state backend supporting intervals/timers.
 
-**Ví dụ:** bản A lúc 10:04:59 và bản gửi lại lúc 10:05:01 phải bị gộp nếu hợp đồng là rolling horizon 10 phút; tumbling 5 phút sẽ không gộp.
+**Example:** record A at 10:04:59 and a redelivery at 10:05:01 must be merged under a 10-minute rolling horizon; 5-minute tumbling windows will not merge them.
 
-| Tiêu chí | Tumbling window | Rolling horizon / TTL theo ID |
+| Criterion | Tumbling Window | Rolling Horizon / Per-ID TTL |
 |---|---|---|
-| Khóa state | `(window, eventId)`, có thể kèm nguồn | `eventId` hoặc khóa nghiệp vụ đầy đủ |
-| Ranh giới | Cố định theo lịch cửa sổ | Gắn với thời điểm gốc hoặc lần thấy theo chính sách |
-| Trùng qua ranh giới cửa sổ | Có thể không phát hiện | Có thể phát hiện trong horizon |
-| Dọn state | Theo thời điểm đóng cửa sổ | Theo hết hạn của từng khóa |
-| Event đến không đúng thứ tự | Xử lý nhờ watermark/lateness của cửa sổ | Cần thiết kế kỹ quy tắc so sánh và timer |
-| Khả năng tái lập | Tốt nếu event time, watermark và policy cố định | Tùy loại thời gian, chính sách cập nhật TTL và replay |
+| State key | `(window, eventId)`, optionally with source | `eventId` or full business key |
+| Boundaries | Fixed by window schedule | Anchored to original event or sighting per policy |
+| Cross-boundary duplicates | May go undetected | Detected within the horizon |
+| State cleanup | Upon window closure | Upon per-key expiration |
+| Out-of-order events | Handled via window watermark/lateness | Requires careful comparison rules and timers |
+| Reproducibility | Good when event time, watermark, and policy are fixed | Depends on time basis, TTL refresh policy, and replay |
 
-Một dạng khác là **sliding windows** chồng nhau trong hệ xử lý cửa sổ. Không đồng nhất nó với rolling TTL theo ID: một sự kiện có thể tham gia nhiều cửa sổ, và phải chỉ rõ mục tiêu dedup là trên từng cửa sổ hay trên toàn khoảng thời gian trượt.
+Another variant is overlapping **sliding windows** in windowing engines. Do not equate this with per-ID rolling TTL: a single event can fall into multiple windows, and you must specify whether deduplication applies per window or across the whole sliding span.
 
-## 6. Ví dụ batch hữu hạn với Java Collections và Stream API
+## 6. Finite Batch Example With Java Collections and the Stream API
 
-Với dữ liệu batch vừa bộ nhớ, `LinkedHashMap` giúp lấy **lần xuất hiện đầu tiên theo thứ tự List**, đồng thời giữ thứ tự của các phần tử được chọn:
+For batch datasets fitting in memory, `LinkedHashMap` selects the **first occurrence in `List` order** while preserving the order of kept elements:
 
 ```java
 import java.util.LinkedHashMap;
@@ -148,16 +148,16 @@ record EventKey(String source, String eventId) {}
 
 List<BatchEvent> input = List.of(
         new BatchEvent("POS", "EV-101", 1200),
-        new BatchEvent("POS", "EV-101", 1200), // Gửi lại
-        new BatchEvent("POS", "EV-102", 500),  // Sự kiện mới
-        new BatchEvent("CRM", "EV-101", 900)   // Khác nguồn
+        new BatchEvent("POS", "EV-101", 1200), // Redelivery
+        new BatchEvent("POS", "EV-102", 500),  // New event
+        new BatchEvent("CRM", "EV-101", 900)   // Different source
 );
 
 Map<EventKey, BatchEvent> firstById = new LinkedHashMap<>();
 for (BatchEvent event : input) {
     if (event.source() == null || event.eventId() == null
             || event.source().isBlank() || event.eventId().isBlank()) {
-        throw new IllegalArgumentException("Thiếu khóa sự kiện");
+        throw new IllegalArgumentException("Missing event key");
     }
     firstById.putIfAbsent(
             new EventKey(event.source(), event.eventId()), event);
@@ -165,25 +165,25 @@ for (BatchEvent event : input) {
 
 List<BatchEvent> kept = List.copyOf(firstById.values());
 System.out.println(kept.size()); // 3
-System.out.println(input.size() - kept.size()); // 1 bản trùng
+System.out.println(input.size() - kept.size()); // 1 duplicate
 ```
 
-`putIfAbsent()` chọn bản ghi đầu được duyệt cho mỗi khóa. Nếu chính sách là **giữ bản ghi mới nhất theo event time**, cần comparator và quy tắc hòa điểm rõ ràng, không được dùng `putIfAbsent()` rồi mô tả là “giữ mới nhất”.
+`putIfAbsent()` selects the first record traversed per key. If the policy is **keep the latest record by event time**, you need an explicit comparator and tie-breaking rule—never use `putIfAbsent()` and label it “keep latest.”
 
-`Stream.distinct()` thường dùng `equals()/hashCode()` để so sánh phần tử. Với `record BatchEvent` ở trên, hai bản ghi cùng ID nhưng khác `amountCents` sẽ **không bằng nhau** theo `equals()`; nếu hợp đồng nghiệp vụ nói chúng trùng theo `EventKey` thì `distinct()` trên toàn record không đủ. Ngoài ra, `distinct()` trên một stream không giới hạn có thể phải giữ trạng thái tăng liên tục; nó không tự có TTL hoặc watermark.
+`Stream.distinct()` normally compares elements using `equals()/hashCode()`. With `record BatchEvent` above, two records sharing an ID with different `amountCents` are **not equal** under `equals()`; if the business contract says they duplicate by `EventKey`, whole-record `distinct()` is insufficient. Furthermore, `distinct()` on an unbounded stream must retain ever-growing state; it provides no built-in TTL or watermark.
 
-Từ góc độ bộ nhớ, map batch cần khoảng `O(D)` entry cho `D` khóa phân biệt, chưa kể danh sách đầu vào. Với batch rất lớn, đọc theo chunk và lưu khóa trong state bền vững hoặc chia partition phù hợp; khử trùng lặp riêng từng chunk **không** loại được bản trùng nằm ở hai chunk.
+Memory-wise, the batch map holds roughly `O(D)` entries for `D` distinct keys, excluding the input list. For very large batches, read in chunks and store keys in durable state or partition appropriately; deduplicating each chunk independently **does not** eliminate cross-chunk duplicates.
 
-## 7. Java 17: bộ dedup theo event-time window có giới hạn state
+## 7. Java 17: Event-Time Window Deduplicator With Bounded State
 
-Ví dụ sau cố ý mô tả **một đơn vị xử lý trong một JVM**, nhận watermark từ bên ngoài. Nó không tự tính watermark dựa trên đồng hồ hoặc lấy sự kiện mới nhất làm watermark. Thuật toán lưu các khóa đã chấp nhận cho từng cửa sổ 5 phút, cho phép trễ 2 phút và đặt trần số entry đang hoạt động.
+The example below intentionally models **a single processing unit in one JVM**, receiving watermarks externally. It does not synthesize watermarks from wall-clock time or assume the latest event equals the watermark. The algorithm retains accepted keys per 5-minute window, allows 2 minutes of lateness, and caps active entry count.
 
-Các trạng thái trả về:
+Returned outcomes:
 
-- `ACCEPTED`: khóa chưa thấy trong cửa sổ còn hợp lệ; được xử lý tiếp.
-- `DUPLICATE`: đã thấy đúng khóa trong cửa sổ đó; bỏ đóng góp trùng.
-- `TOO_LATE`: cửa sổ đã đóng theo watermark và độ trễ cho phép; xử lý theo chính sách late event.
-- Khi vượt `maxActiveEntries`: **phát sinh lỗi dung lượng** để caller tạm dừng/điều tiết tải hoặc chuyển sang state store khác, không xóa tùy tiện các khóa chưa hết hạn.
+- `ACCEPTED`: key not yet seen in a still-valid window; proceed with processing.
+- `DUPLICATE`: exact key already seen in that window; drop duplicate contribution.
+- `TOO_LATE`: window already closed per watermark and allowed lateness; handle under late-event policy.
+- Exceeding `maxActiveEntries`: **throws a capacity error** so the caller can pause/apply backpressure or switch state stores, rather than arbitrarily evicting unexpired keys.
 
 ```java
 import java.time.Duration;
@@ -212,7 +212,7 @@ public class EventTimeWindowDedupDemo {
         private final Duration allowedLateness;
         private final long maxActiveEntries;
 
-        // windowStartEpochSecond -> các ID đã chấp nhận trong cửa sổ đó.
+        // windowStartEpochSecond -> IDs accepted within that window.
         private final Map<Long, Set<EventKey>> seenByWindow =
                 new HashMap<>();
         private long activeEntries = 0L;
@@ -226,14 +226,14 @@ public class EventTimeWindowDedupDemo {
             if (windowSeconds <= 0 || maxActiveEntries <= 0
                     || allowedLateness == null
                     || allowedLateness.isNegative()) {
-                throw new IllegalArgumentException("Cấu hình không hợp lệ");
+                throw new IllegalArgumentException("Invalid configuration");
             }
             this.windowSeconds = windowSeconds;
             this.allowedLateness = allowedLateness;
             this.maxActiveEntries = maxActiveEntries;
         }
 
-        // synchronized chỉ bảo vệ state của đối tượng này trong một JVM.
+        // synchronized protects only this instance's state within one JVM.
         synchronized Outcome process(Event event) {
             Objects.requireNonNull(event, "event");
             Objects.requireNonNull(event.eventTime(), "eventTime");
@@ -242,7 +242,7 @@ public class EventTimeWindowDedupDemo {
                     || event.eventId() == null
                     || event.eventId().isBlank()) {
                 throw new IllegalArgumentException(
-                        "Thiếu sourceSystem hoặc eventId");
+                        "Missing sourceSystem or eventId");
             }
 
             long start = Math.multiplyExact(
@@ -265,10 +265,10 @@ public class EventTimeWindowDedupDemo {
                 return Outcome.DUPLICATE;
             }
 
-            // Không âm thầm cho bản ghi đi qua nếu state đã đầy.
+            // Do not silently let records pass when state is full.
             if (activeEntries >= maxActiveEntries) {
                 throw new IllegalStateException(
-                        "Quá giới hạn state, cần backpressure");
+                        "State limit exceeded, backpressure required");
             }
             if (seen == null) {
                 seen = new HashSet<>();
@@ -279,12 +279,12 @@ public class EventTimeWindowDedupDemo {
             return Outcome.ACCEPTED;
         }
 
-        // Watermark phải tiến không lùi; nguồn watermark do engine quản lý.
+        // Watermark must advance monotonically; source is managed by engine.
         synchronized void advanceWatermark(Instant newWatermark) {
             Objects.requireNonNull(newWatermark, "newWatermark");
             if (newWatermark.isBefore(watermark)) {
                 throw new IllegalArgumentException(
-                        "Watermark không được đi lùi");
+                        "Watermark cannot move backward");
             }
             watermark = newWatermark;
 
@@ -336,7 +336,7 @@ public class EventTimeWindowDedupDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 ACCEPTED
@@ -347,220 +347,220 @@ TOO_LATE
 activeEntries=1
 ```
 
-Giải thích:
+Explanation:
 
-1. POS/EV-9 ở 10:04:59 được chấp nhận trong cửa sổ `[10:00, 10:05)`.
-2. Lần đến tiếp theo có cùng khóa và cùng cửa sổ nên là `DUPLICATE`.
-3. CRM/EV-9 được chấp nhận vì khóa gồm cả nguồn; nó là sự kiện khác theo hợp đồng.
-4. POS/EV-9 ở 10:05:01 thuộc `[10:05, 10:10)` nên vẫn được chấp nhận trong ví dụ **tumbling window**. Nếu thực tế là bản gửi lại cần loại xuyên ranh giới, phải đổi hợp đồng và thuật toán.
-5. Khi watermark đạt 10:07, state của cửa sổ `[10:00, 10:05)` được dọn. POS/EV-10 mang event time 10:03 trở thành `TOO_LATE` ngay cả khi ID của nó chưa từng xuất hiện.
-6. Sau khi dọn, còn một entry POS/EV-9 thuộc cửa sổ `[10:05, 10:10)`.
+1. `POS/EV-9` at `10:04:59` is accepted in window `[10:00, 10:05)`.
+2. The next arrival shares the key and window, so it is `DUPLICATE`.
+3. `CRM/EV-9` is accepted because the key includes the source; it is a distinct event per contract.
+4. `POS/EV-9` at `10:05:01` falls into `[10:05, 10:10)`, so it is still accepted in this **tumbling window** example. If in reality it is a redelivery that must be dropped across boundaries, change the contract and algorithm.
+5. When the watermark reaches `10:07`, state for `[10:00, 10:05)` is purged. `POS/EV-10` with event time `10:03` becomes `TOO_LATE` even though its ID was never seen.
+6. After cleanup, one entry remains: `POS/EV-9` in window `[10:05, 10:10)`.
 
-Ví dụ giữ `EventKey` nguyên văn; hệ thống thật có thể cần chuẩn hóa định danh trước dedup **theo hợp đồng nguồn**, chẳng hạn bỏ khoảng trắng được phép. Không tự viết hoa hay bỏ dấu một ID nếu ID đó phân biệt chữ hoa hoặc dấu. Thời điểm tương lai bất thường, timestamp thiếu múi giờ và giá trị sai định dạng cũng cần được kiểm tra ở tầng nạp/chuẩn hóa.
+The example keeps `EventKey` verbatim; real systems may need to normalize identifiers prior to dedup **per source contract**, such as trimming permitted whitespace. Never automatically uppercase or strip accents from an ID if case or diacritics are significant. Implausible future timestamps, timezone-less timestamps, and malformed values must also be validated at ingestion/normalization.
 
-### Phạm vi đúng đắn của ví dụ
+### Correctness Scope of the Example
 
-`synchronized` giúp tránh hai thread cùng thấy “chưa tồn tại” trên **một đối tượng**, nhưng không tạo bảo đảm atomic giữa nhiều JVM/worker. State vẫn chỉ nằm trong RAM, chưa có snapshot/checkpoint, TTL bền vững, transaction hay liên kết với việc ghi sink. Nếu tiến trình chết và đọc lại từ offset cũ, các ID đã xử lý có thể được nhận lại trừ khi state được khôi phục cùng tiến độ.
+`synchronized` prevents two threads from both seeing “not present” on **one instance**, yet provides no atomic guarantee across multiple JVMs/workers. State still resides strictly in RAM, lacking snapshots/checkpoints, durable TTL, transactions, or coordination with sink writes. If the process dies and rereads from an older offset, already-processed IDs can be re-received unless state is restored alongside progress.
 
-Mỗi lần cập nhật watermark, ví dụ duyệt mọi cửa sổ đang lưu; đây là cách đơn giản để hiểu cơ chế. Hệ thống lớn thường dùng timer theo cửa sổ, cấu trúc có thứ tự theo thời điểm hết hạn hoặc state backend có TTL để tránh quét toàn bộ state thường xuyên.
+On each watermark update, the example scans every stored window; this keeps the mechanics simple to follow. Large systems typically use per-window timers, structures ordered by expiration time, or state backends with native TTL to avoid frequent full-state scans.
 
-## 8. Ước lượng và kiểm soát dung lượng state
+## 8. Estimating and Controlling State Capacity
 
-Số entry cần lưu phụ thuộc vào **tổng số khóa khác nhau trên các cửa sổ chưa hết hạn**, không đơn thuần vào tổng số sự kiện đã đến.
+The number of entries to retain depends on **the total number of distinct keys across unexpired windows**, not merely total incoming events.
 
-Gọi:
+Let:
 
-- `r`: tốc độ trung bình tạo **khóa dedup mới** (ID duy nhất/giây), khác với tốc độ tổng số message.
-- `W`: độ dài cửa sổ.
+- `r`: average creation rate of **new dedup keys** (unique IDs/sec), distinct from total message rate.
+- `W`: window length.
 - `L`: allowed lateness.
-- `B`: dung lượng trung bình cho mỗi entry bao gồm overhead.
+- `B`: average bytes per entry including overhead.
 
-Để **ước lượng sơ bộ khi tốc độ ổn định**, state còn sống có thể tương ứng với dữ liệu trong khoảng khoảng `W + L` giây trước watermark, nên số entry có thể ở bậc `r × (W + L)`. Đây là một mốc lập kế hoạch, **không phải trần đảm bảo**: thời gian sống thực của từng bucket khác nhau, watermark có thể ngừng tiến, tốc độ đến có thể bùng phát và nhiều cửa sổ có thể cùng tồn tại.
+For a **rough steady-state estimate**, live state corresponds roughly to data over `W + L` seconds behind the watermark, so entry count is on the order of `r × (W + L)`. This is a planning baseline, **not a hard ceiling**: actual bucket lifetimes vary, watermarks can stall, arrival rates can burst, and multiple windows can coexist.
 
-Ví dụ:
+Example:
 
 ```text
-r = 2.000 ID mới/giây
-W = 5 phút = 300 giây
-L = 2 phút = 120 giây
+r = 2,000 new IDs/sec
+W = 5 minutes = 300 seconds
+L = 2 minutes = 120 seconds
 
-Ước lượng theo horizon 420 giây:
-2.000 × 420 = 840.000 entry
+Estimate over 420-second horizon:
+2,000 × 420 = 840,000 entries
 
-Nếu giả định 120 byte/entry (chỉ minh họa):
-840.000 × 120 ≈ 100,8 MB
+Assuming 120 bytes/entry (illustrative only):
+840,000 × 120 ≈ 100.8 MB
 ```
 
-Con số 120 byte/entry **không phải kích thước thực của `HashSet`**; số byte phụ thuộc định dạng ID, JVM, hash table, serializer, metadata và state backend. Cần đo trên dữ liệu và môi trường chạy thực tế, cộng thêm biên an toàn cho traffic burst, checkpoint và GC.
+The figure of 120 bytes/entry is **not the actual footprint of `HashSet`**; exact bytes depend on ID format, JVM, hash table load, serializer, metadata, and state backend. Measure on real data and runtime environments, adding headroom for traffic bursts, checkpoints, and GC.
 
-### Có ít nhất ba giới hạn khác nhau
+### At Least Three Distinct Kinds of Limits
 
-| Loại giới hạn | Mục đích | Khi chạm ngưỡng |
+| Limit Type | Purpose | On Threshold Breach |
 |---|---|---|
-| Giới hạn **thời gian** | Không giữ khóa quá hạn | Dọn state theo watermark/timer/TTL |
-| Giới hạn **số entry/byte** | Kiểm soát RAM/đĩa tối đa | Backpressure, spill, mở rộng state backend, hoặc từ chối có kiểm soát |
-| Giới hạn **số tác vụ/đầu vào đang chờ** | Tránh producer vượt khả năng xử lý | Điều tiết poll, queue, batch hoặc parallelism |
+| **Time** limit | Avoid retaining keys past expiration | Purge state via watermark/timer/TTL |
+| **Entry count/byte** limit | Cap maximum RAM/disk | Backpressure, spill, scale state backend, or controlled rejection |
+| **Pending task/input** limit | Prevent producer from outrunning processing capacity | Throttle polls, queues, batch size, or parallelism |
 
-Không được âm thầm đuổi một khóa **chưa hết hạn** chỉ để nhường RAM rồi tiếp tục xử lý như không có gì xảy ra: bản gửi lại của khóa ấy sẽ bị nhận nhầm là mới. Nếu bắt buộc phải loại sớm, phải thừa nhận thay đổi hợp đồng dedup, hoặc đưa dữ liệu sang một bộ nhớ chính xác khác.
+Never silently evict an **unexpired** key just to free RAM and keep processing as if nothing happened: redeliveries of that key will be mistaken for new. If early eviction is unavoidable, explicitly acknowledge the altered dedup contract or move state to another exact store.
 
-### Exact state và cấu trúc xác suất
+### Exact State vs. Probabilistic Structures
 
-`HashSet`/keyed state chính xác có thể đưa ra quyết định đúng theo khóa đã lưu. **Bloom filter** dùng ít bộ nhớ hơn nhưng có khả năng **false positive**: khóa mới bị báo “đã thấy”. Nếu dùng trực tiếp để loại sự kiện, hệ thống có thể mất dữ liệu hợp lệ. Với số liệu tài chính hoặc nghiệp vụ không được mất bản ghi, có thể dùng filter như lớp **tiền kiểm** rồi đối chiếu với state chính xác trước khi bỏ, hoặc dùng state bền vững khác.
+Exact `HashSet`/keyed state makes accurate decisions based on stored keys. **Bloom filters** use less memory but carry **false positives**: an unseen key can be reported as “already seen.” If used directly to drop events, valid data can be lost. For financial or business-critical figures where drops are unacceptable, use the filter as a **pre-check** and verify against exact state before dropping, or use another durable store.
 
-Một vài cấu trúc xác suất còn cần cơ chế xoay bucket hoặc làm mới để hỗ trợ hết hạn. Không giả định một Bloom filter thông thường tự có TTL chính xác theo khóa.
+Some probabilistic structures also require bucket rotation or refresh mechanisms to support expiration. Do not assume a standard Bloom filter natively provides exact per-key TTL.
 
-## 9. Thứ tự xử lý trong pipeline: chuẩn hóa, dedup, join và tổng hợp
+## 9. Pipeline Ordering: Normalize, Dedup, Join, and Aggregate
 
 ```mermaid
 flowchart TD
-    A[Nhận bản ghi từ file / message] --> B[Giải mã và kiểm tra schema]
-    B --> C[Chuẩn hóa các trường cấu thành khóa dedup]
-    C --> D{Khóa hợp lệ?}
-    D -->|Không| E[Quarantine / error metric]
-    D -->|Có| F[Kiểm tra thời gian và điều kiện quá muộn]
-    F --> G{Đã thấy khóa trong phạm vi?}
-    G -->|Có| H[Đếm duplicate, không đóng góp thêm]
-    G -->|Chưa| I[Ghi state dedup, xử lý tiếp]
+    A[Receive record from file / message] --> B[Decode and validate schema]
+    B --> C[Normalize fields forming dedup key]
+    C --> D{Valid key?}
+    D -->|No| E[Quarantine / error metric]
+    D -->|Yes| F[Check timestamp and lateness condition]
+    F --> G{Key seen in scope?}
+    G -->|Yes| H[Count duplicate, do not contribute again]
+    G -->|No| I[Record dedup state, continue processing]
     I --> J[Filter / join / groupBy / aggregate]
-    J --> K[Ghi sink và xác nhận tiến độ]
-    F -->|Quá muộn| L[Late-event policy]
-    E --> M[Đối soát theo trạng thái]
+    J --> K[Write sink and commit progress]
+    F -->|Too late| L[Late-event policy]
+    E --> M[Reconcile by status]
     H --> M
     L --> M
     K --> M
 ```
 
-Sơ đồ mô tả luồng logic; trong hệ thống thật phải phối hợp **cập nhật state dedup, cập nhật state tổng hợp, ghi sink và commit offset/checkpoint** để tránh sai khi lỗi ở giữa.
+The diagram shows logical flow; in real systems, **updating dedup state, updating aggregate state, writing the sink, and committing offsets/checkpoints** must coordinate to avoid inconsistencies on mid-flight failures.
 
-### Vì sao thường dedup trước tổng hợp?
+### Why Usually Dedup Before Aggregation?
 
-Giả sử hai message trùng ID cùng mang `amountCents = 1200`. Nếu cộng tiền trước rồi mới phát hiện trùng, tổng có thể là 2400 thay vì 1200. Tương tự, dedup thường cần chạy trước các phép đếm, cộng, join nhiều-nhiều hoặc tạo side effect, khi hợp đồng yêu cầu mỗi sự kiện chỉ đóng góp một lần.
+Suppose two messages with the same ID both carry `amountCents = 1200`. Adding amounts before catching the duplicate yields `2400` instead of `1200`. Likewise, dedup usually must run before counting, summing, many-to-many joins, or triggering side effects when the contract requires each event to contribute only once.
 
-Tuy nhiên, vị trí dedup phụ thuộc **khóa nghiệp vụ**:
+However, placement depends on the **business key**:
 
-- Nếu cần dedup theo ID **sự kiện gốc**, làm trước các phép biến đổi có thể phân tách một sự kiện thành nhiều bản ghi.
-- Nếu `flatMap` tạo ra nhiều dòng hợp lệ từ một sự kiện, không dedup từng dòng bằng ID gốc trừ khi đã thêm định danh cho các phần tử con. Nếu không, các dòng con khác nhau sẽ bị coi là trùng.
-- Nếu mỗi bản cập nhật đơn hàng là sự kiện mới, không dedup chỉ theo `orderId` trước khi cập nhật trạng thái.
-- Nếu dữ liệu từ nhiều nguồn có cùng mã `eventId`, cần khóa kèm `sourceSystem` hoặc vùng định danh thích hợp.
+- When deduplicating by **original event ID**, run it before transformations that split one event into multiple records.
+- If `flatMap` generates multiple valid child rows from one event, do not dedup each child row using only the parent ID unless child identifiers are added. Otherwise distinct child rows will look like duplicates.
+- If every order update is a new event, do not dedup solely by `orderId` before updating state.
+- If data from multiple sources shares `eventId` values, include `sourceSystem` or an appropriate namespace in the key.
 
-### Chọn “bản nào được giữ”
+### Choosing “Which Record Is Kept”
 
-Một số hệ thống chỉ cần **bỏ bản gửi lại**, nên bản đầu tiên hợp lệ trong cửa sổ được giữ. Hệ khác cần **giữ bản có version cao nhất** hoặc **bản cập nhật cuối cùng theo event time**, đây là một bài toán chọn bản ghi và cập nhật state, không còn là kiểm tra đã thấy ID thuần túy. Cần thêm comparator, xử lý out-of-order và quy tắc phát lại/upsert hoặc retraction tại sink.
+Some systems only need to **drop redeliveries**, keeping the first valid record in a window. Others need to **keep the highest-version record** or **latest update by event time**, which is a record-selection and state-update problem rather than simple ID membership. That requires a comparator, out-of-order handling, and sink upsert or retraction rules.
 
-## 10. Batch, streaming và xử lý phân tán
+## 10. Batch, Streaming, and Distributed Processing
 
-### Batch hữu hạn
+### Finite Batch
 
-Trong batch, có thể định nghĩa phạm vi dedup là **một ngày**, một tập file hoặc toàn bộ bảng nguồn. Nếu chỉ đọc từng file rồi dedup nội bộ, bản trùng nằm giữa hai file vẫn lọt. Phải thống nhất khóa và phạm vi dedup trước khi partition, hoặc thực hiện bước hợp nhất khóa giữa các partition.
+In batch, dedup scope can be defined as **one day**, a set of files, or an entire source table. Reading file by file and deduplicating internally allows cross-file duplicates to slip through. Align keys and dedup scope before partitioning, or add a cross-partition key-merging step.
 
-Nếu chia dữ liệu theo hash của khóa dedup, mọi bản ghi cùng khóa được đưa về cùng worker để kiểm tra. Nhưng **hash partition** không tự bảo đảm thứ tự bản ghi; khi cần giữ bản đầu/mới nhất theo event time phải dùng tiêu chí chọn rõ ràng. Với input cực lớn, xem xét external sort, database unique constraint hoặc keyed state thay vì giữ tất cả ID trên heap.
+Hash partitioning by dedup key sends all records sharing a key to the same worker for checking. However, **hash partitioning** does not preserve record order; when keeping the first or latest by event time, apply an explicit selection criterion. For massive inputs, consider external sort, database unique constraints, or keyed state instead of keeping all IDs on the heap.
 
 ### Streaming
 
-Luồng streaming cần trả lời thời điểm dọn state và cách xử lý late event. Watermark có thể bị giữ lại nếu một partition chậm; điều này làm tăng số bucket chưa đóng. Nếu đặt processing-time TTL như cơ chế bảo vệ bộ nhớ, state có thể bị dọn **trước khi cửa sổ event-time đủ điều kiện đóng**, làm thay đổi ngữ nghĩa. Sự kết hợp watermark, allowed lateness và TTL phải được thiết kế sao cho không có khoảng trống không mong muốn.
+Streaming must define when state is purged and how late events are handled. Watermarks can stall if one partition lags, increasing the number of open buckets. Setting a processing-time TTL as a memory safeguard can evict state **before an event-time window is eligible to close**, altering semantics. Watermarks, allowed lateness, and TTL must align to avoid unintended gaps.
 
-Trong Kafka hoặc các broker tương tự, thứ tự offset được đảm bảo trong một partition theo cơ chế của hệ thống, nhưng không có thứ tự toàn cục giữa mọi partition. Offset, eventId và eventTime trả lời ba câu hỏi khác nhau. Khi consumer đổi partition hoặc cân bằng lại nhóm, keyed state và checkpoint cần được phân phối/khôi phục cùng khóa.
+In Kafka or similar brokers, offset ordering is guaranteed within a single partition per broker semantics, with no global order across partitions. Offsets, `eventId`, and `eventTime` answer three separate questions. When consumers change partitions or rebalance groups, keyed state and checkpoints must migrate/restore along with keys.
 
-### Phân tán và tính atomic
+### Distributed Execution and Atomicity
 
-Nếu hai worker cùng tra `eventId` trong hai `HashSet` độc lập, cả hai có thể báo “chưa thấy” và cùng chấp nhận bản trùng. Cần một chiến lược nhất quán:
+If two workers look up `eventId` in two independent `HashSet` instances, both can see “not seen” and accept duplicates. Choose a consistent strategy:
 
-1. **Keyed partitioning** để mọi bản ghi cùng khóa được xử lý tuần tự trên cùng operator/state owner.
-2. **Kho lưu trữ với thao tác tạo nếu chưa tồn tại (atomic put-if-absent)** và TTL/phạm vi thích hợp.
-3. **Ràng buộc duy nhất tại sink** cho khóa nghiệp vụ nếu sink hỗ trợ, phối hợp với xử lý retry/transaction.
+1. **Keyed partitioning** so all records with the same key process sequentially on the same operator/state owner.
+2. **A store supporting atomic create-if-absent (`putIfAbsent`)** with appropriate TTL/scope.
+3. **Unique constraints at the sink** on the business key if supported, coordinated with retry/transaction handling.
 
-Chọn cách nào phụ thuộc mức bảo đảm mong muốn, độ trễ, thông lượng và khả năng phục hồi. `ConcurrentHashMap.putIfAbsent()` chỉ giải quyết tính nguyên tử trong **cùng một JVM**, không bảo đảm các tiến trình khác nhau cùng thấy một kết quả.
+Which option to pick depends on required guarantees, latency, throughput, and recovery capabilities. `ConcurrentHashMap.putIfAbsent()` provides atomicity only within **a single JVM**, not consistency across separate processes.
 
-## 11. Exactly-once, checkpoint và retry
+## 11. Exactly-Once, Checkpoints, and Retries
 
-Dedup theo cửa sổ **không tự tạo ra exactly-once từ đầu đến cuối**. Xét tình huống:
+Windowed deduplication **does not automatically create end-to-end exactly-once semantics**. Consider:
 
 ```text
-1. Consumer nhận EV-101.
-2. Bộ dedup đánh dấu EV-101 đã thấy.
-3. Pipeline ghi doanh thu của EV-101 vào sink.
-4. Tiến trình chết trước khi commit offset/checkpoint.
-5. Consumer khởi động và đọc lại EV-101.
+1. Consumer receives EV-101.
+2. Dedup marks EV-101 as seen.
+3. Pipeline writes EV-101's revenue to the sink.
+4. Process crashes before committing offset/checkpoint.
+5. Consumer restarts and rereads EV-101.
 ```
 
-Kết quả đúng hay sai phụ thuộc state dedup đã được khôi phục **đồng bộ** với tiến độ nguồn và trạng thái sink hay chưa:
+Whether the result stays correct depends on whether dedup state restores **in sync** with source progress and sink state:
 
-- Nếu state dedup mất nhưng sink đã ghi, phát lại có thể cộng doanh thu hai lần.
-- Nếu state dedup được lưu nhưng sink chưa ghi, khôi phục sai ranh giới có thể bỏ mất doanh thu.
-- Nếu sink ghi theo `eventId` bằng một thao tác idempotent/unique phù hợp, việc phát lại có thể không tạo kết quả trùng, nhưng phải kiểm chứng cả xử lý dữ liệu thay đổi và lỗi giao dịch.
+- If dedup state is lost while the sink already wrote, replay can double-count revenue.
+- If dedup state was saved while the sink did not write, restoring across misaligned boundaries can drop revenue.
+- If the sink writes keyed by `eventId` via an appropriate idempotent/unique operation, replay may avoid duplicate results, yet you must still verify mutable data handling and transaction failures.
 
-Các cơ chế như checkpoint nhất quán, transaction, transactional outbox, upsert idempotent hoặc ràng buộc unique có thể hỗ trợ tùy nền tảng. Không gọi một pipeline “exactly-once” chỉ vì đã dùng `Set` hoặc loại trùng theo ID.
+Mechanisms such as consistent checkpoints, transactions, transactional outbox, idempotent upserts, or unique constraints help depending on the platform. Do not call a pipeline “exactly-once” merely because it uses a `Set` or filters by ID.
 
-**Giới hạn của dedup horizon:** khi trạng thái hết hạn, cùng ID xuất hiện lại có thể được coi là mới hoặc bị phân loại quá muộn tùy hợp đồng. Nếu yêu cầu **một ID chỉ được ghi đúng một lần trong toàn bộ lịch sử**, phải có ràng buộc dài hạn/bền vững hơn, chẳng hạn bảng khóa duy nhất ở sink. Không thể vừa giữ rất ít state tạm thời vừa hứa nhận diện mọi bản trùng trong tương lai không giới hạn mà không có nguồn sự thật lâu dài.
+**Limits of the dedup horizon:** once state expires, the same ID reappearing can be treated as new or classified too late per contract. If **an ID must be written at most once across all history**, enforce a longer-lived durable constraint such as a sink unique-key table. You cannot keep tiny ephemeral state while promising to recognize every duplicate infinitely far into the future without a durable source of truth.
 
-## 12. Chính sách cho bản ghi quá muộn và state đầy
+## 12. Policies for Too-Late Records and Full State
 
-| Trường hợp | Cách xử lý khả dụng | Đánh đổi |
+| Case | Available Handling | Trade-Off |
 |---|---|---|
-| Bản ghi thuộc cửa sổ đã hết hạn | Gắn `TOO_LATE`, ghi vào luồng riêng/đối soát, bỏ đóng góp theo SLA | Có thể bỏ sự kiện hợp lệ đến quá trễ; phải công khai chính sách |
-| Event mới nhưng key chưa có do state bị mất | Dừng và khôi phục checkpoint, hoặc dùng state store bền vững | Khôi phục chậm nhưng giữ tính đúng đắn tốt hơn |
-| Số ID duy nhất tăng đột biến | Tạm ngừng nhận, spill sang backend, mở rộng tài nguyên | Giảm throughput hoặc tăng chi phí |
-| Bản gửi lại sau TTL | Chấp nhận hoặc xử lý qua kiểm tra dài hạn theo hợp đồng | Quyết định khả năng trùng sau horizon |
-| Thiếu ID/ID không hợp lệ | Quarantine hoặc áp quy tắc fallback đã xác nhận | Tránh xóa nhầm mọi bản ghi thiếu ID |
-| Bảng state bị lỗi khi ghi | Không ack/commit đầu vào chưa xử lý an toàn; retry có kiểm soát | Có thể xử lý lại khi hồi phục |
+| Record belongs to expired window | Tag `TOO_LATE`, write to side output/reconciliation, omit contribution per SLA | May drop valid very-late events; must publish policy |
+| New event whose key was lost due to state loss | Stop and restore checkpoint, or use durable state store | Slower recovery, better correctness |
+| Unique ID spike | Pause ingestion, spill to backend, scale resources | Lower throughput or higher cost |
+| Redelivery after TTL | Accept or route through long-term verification per contract | Defines duplicate risk beyond horizon |
+| Missing/invalid ID | Quarantine or apply approved fallback rule | Avoids blindly dropping all ID-less records |
+| State store write failure | Do not ack/commit unprocessed input; controlled retry | May reprocess upon recovery |
 
-Lưu ý: “đủ thời gian” không đồng nghĩa “đủ bộ nhớ”. Nếu state chạm trần trước khi một cửa sổ được phép đóng, **không** dọn sớm ID còn hợp lệ rồi tiếp tục nhận dữ liệu mà không công bố thay đổi độ chính xác. Hãy đưa tải ngược về nguồn (backpressure) hoặc chọn kho state khác.
+Note: “enough time” does not mean “enough memory.” If state hits its ceiling before a window may close, **do not** prematurely evict still-valid IDs and keep ingesting without disclosing the accuracy impact. Apply backpressure to the source or switch state backends.
 
-## 13. Chỉ số vận hành và kiểm chứng tính đúng
+## 13. Operational Metrics and Correctness Verification
 
-### Các chỉ số cần theo dõi
+### Metrics to Monitor
 
-| Nhóm | Chỉ số | Mục đích |
+| Group | Metrics | Purpose |
 |---|---|---|
-| Đầu vào | `received_count`, `valid_count` | Biết quy mô và chất lượng đầu vào |
-| Phân loại | `accepted_count`, `duplicate_count`, `too_late_count`, `invalid_count` | Đối soát từng trường hợp |
-| State | `active_entries`, số cửa sổ mở, byte lưu, số lần evict | Theo dõi rò rỉ hoặc thời gian giữ state quá lâu |
-| Thời gian | Watermark lag, event-time skew, phân bố độ trễ đến | Đánh giá chính sách allowed lateness |
-| Quá tải | Capacity errors, backpressure duration, queue size | Tránh mất tính đúng đắn khi đầy bộ nhớ |
-| Phục hồi | Checkpoint latency, restore duration, replay count | Phát hiện sai lệch khi restart |
-| Đầu ra | Số sự kiện góp tổng, ID trùng ở sink, tổng tiền sau dedup | Kiểm chứng ảnh hưởng nghiệp vụ |
+| Input | `received_count`, `valid_count` | Track input volume and quality |
+| Classification | `accepted_count`, `duplicate_count`, `too_late_count`, `invalid_count` | Reconcile each outcome |
+| State | `active_entries`, open window count, bytes stored, eviction count | Detect leaks or overly long retention |
+| Time | Watermark lag, event-time skew, arrival-delay distribution | Evaluate allowed lateness policy |
+| Overload | Capacity errors, backpressure duration, queue size | Prevent correctness loss when memory fills |
+| Recovery | Checkpoint latency, restore duration, replay count | Spot discrepancies on restarts |
+| Output | Events contributing to sums, sink duplicate IDs, post-dedup amount sum | Verify business impact |
 
-Đừng đặt `eventId` làm **nhãn metric** vì cardinality quá cao; thay vào đó ghi log sự kiện lỗi có kiểm soát, sampling hoặc bảng đối soát phù hợp quyền truy cập.
+Do not put `eventId` as a **metric label** due to extreme cardinality; instead use controlled error logs, sampling, or reconciliation tables with proper access controls.
 
-### Bất biến cơ bản
+### Fundamental Invariant
 
-Với mọi record đầu vào đã được phân loại chính xác một lần trong một lượt xử lý:
+For every input record classified exactly once in a processing pass:
 
 ```text
 received = accepted + duplicate + too_late + invalid
 ```
 
-Nếu record bị chặn vì hết dung lượng mà chưa có quyết định cuối, nó **chưa thuộc một trong các trạng thái hoàn tất**; cần ghi riêng `inFlight/retry` hoặc `failedCapacity` theo cách đo, không đánh dấu là accepted. Tại một ranh giới đã hoàn tất, bất biến phải bao gồm đầy đủ mọi nhánh nghiệp vụ.
+If a record is blocked due to capacity exhaustion before reaching a final decision, it **does not yet belong to any terminal status**; track `inFlight/retry` or `failedCapacity` separately per measurement rules rather than marking it accepted. At a completed boundary, the invariant must account for every business branch.
 
-Nếu hợp đồng nói một sự kiện được chấp nhận đúng một lần **trong từng cửa sổ**:
+If the contract states an event is accepted at most once **per window**:
 
 ```text
-Với mỗi (window, sourceSystem, eventId):
-  count(accepted records có khóa đó) <= 1
+For each (window, sourceSystem, eventId):
+  count(accepted records with that key) <= 1
 ```
 
-Tổng tiền sau dedup phải bằng tổng tiền của **các sự kiện được chấp nhận**, với đúng chính sách chọn bản ghi, không nhất thiết bằng tổng tiền thô ban đầu vì dữ liệu trùng đã bị loại.
+Post-dedup monetary totals must equal the sum over **accepted events** under the right record-selection policy, not necessarily the raw incoming sum since duplicates were removed.
 
-### Bộ kiểm thử cần có
+### Required Test Suite
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Một ID gửi hai lần trong cùng cửa sổ | Lần đầu `ACCEPTED`, lần sau `DUPLICATE` |
-| Cùng ID ở hai nguồn khác nhau | Không bị gộp nếu khóa có `sourceSystem` |
-| Hai ID khác nhau trên cùng đơn hàng | Không bị gộp chỉ vì cùng `orderId` |
-| Cùng ID ngay hai phía ranh giới cửa sổ | Hai lần `ACCEPTED` theo tumbling; xem lại nếu nghiệp vụ muốn rolling |
-| Sự kiện đến muộn trước lúc cửa sổ hết hạn | Vẫn được xét dedup dựa trên state còn giữ |
-| Watermark đạt đúng `windowEnd + allowedLateness` | State cửa sổ được dọn, bản mới của cửa sổ là `TOO_LATE` |
-| Watermark đi lùi | Từ chối cập nhật không hợp lệ |
-| `maxActiveEntries` đã đầy | Dừng/điều tiết, không tự “quên” khóa hợp lệ |
-| Nhiều thread gọi trên một đối tượng | Không đồng thời chấp nhận hai bản trùng với khóa giống nhau |
-| Hai worker độc lập nhận bản trùng | Cần keyed state hoặc atomic store; test end-to-end |
-| Restart giữa ghi sink và commit | Khôi phục/ghi idempotent theo đúng bảo đảm |
-| Bản gửi lại sau khi TTL hết | Hành vi khớp chính sách về horizon và too-late |
+| Same ID sent twice in same window | First `ACCEPTED`, second `DUPLICATE` |
+| Same ID across two different sources | Not merged when key includes `sourceSystem` |
+| Two different IDs on same order | Not merged merely due to matching `orderId` |
+| Same ID immediately across window boundary | Two `ACCEPTED` under tumbling; revisit if business wants rolling |
+| Late event arriving before window expiration | Still checked for dedup against retained state |
+| Watermark reaches `windowEnd + allowedLateness` | Window state purged; new arrivals for that window are `TOO_LATE` |
+| Watermark moves backward | Reject invalid update |
+| `maxActiveEntries` reached | Halt/throttle; never silently “forget” valid keys |
+| Multiple threads calling one instance | Never concurrently accept two duplicates of the same key |
+| Two independent workers receive duplicate | Requires keyed state or atomic store; end-to-end test |
+| Restart between sink write and commit | Recovery/idempotent write obeys guarantees |
+| Redelivery after TTL expires | Behavior matches horizon and too-late policies |
 
-### Kiểm tra thử bằng ví dụ
+### Verification Check Using the Example
 
-Với output Java ở mục 7, có bốn sự kiện được phân loại khi cửa sổ còn mở: ba `ACCEPTED`, một `DUPLICATE`. Sau khi watermark tiến tới 10:07, thêm một event được phân loại `TOO_LATE`. Tổng cộng:
+In the Java output in Section 7, four events are classified while the window is open: three `ACCEPTED`, one `DUPLICATE`. After the watermark advances to `10:07`, one additional event is classified `TOO_LATE`. Totals:
 
 ```text
 received = 5
@@ -571,45 +571,45 @@ invalid = 0
 5 = 3 + 1 + 1 + 0
 ```
 
-State còn một entry vì cửa sổ đầu đã hết hạn. Các số đếm trên là **minh họa theo hợp đồng cửa sổ**, không khẳng định rằng cùng `eventId` chỉ được xuất hiện một lần trên toàn bộ lịch sử.
+State holds one entry because the first window expired. These counts **illustrate the windowed contract**, not a claim that the same `eventId` appears at most once across all history.
 
-## 14. Các sai lầm phổ biến
+## 14. Common Mistakes
 
-1. **Khử trùng lặp chỉ theo `orderId`** rồi loại mất các cập nhật hợp lệ của cùng đơn hàng.
-2. **Dùng `Stream.distinct()` cho luồng vô hạn** và cho rằng nó tự giới hạn bộ nhớ hoặc nhớ ID trong đúng khoảng thời gian.
-3. **Nhầm event time với processing time**, dẫn tới hai lần replay cho hai kết quả khác nhau.
-4. **Dùng tumbling 5 phút nhưng mong đợi nhận diện bản trùng cách nhau vài giây qua ranh giới cửa sổ**.
-5. **Xóa state ngay khi cửa sổ kết thúc** trong khi vẫn còn allowed lateness.
-6. **Tự phát watermark từ event time lớn nhất mà không xét nguồn chậm**, khiến bản đến trễ hợp lệ bị phân loại quá muộn.
-7. **Cho rằng đặt TTL là đủ để RAM luôn nằm dưới trần**, dù lưu lượng và cardinality có thể bùng phát.
-8. **Đuổi ID còn hạn khi đầy state**, rồi tiếp tục ghi sink như thể không giảm độ chính xác.
-9. **Để hai worker dedup trên các map độc lập** cho cùng khóa mà không có phân vùng nhất quán hoặc thao tác atomic.
-10. **Không đồng bộ dedup state, tiến độ nguồn và đầu ra**, làm retry dẫn tới cộng trùng hoặc bỏ sót.
-11. **Không có chính sách cho late event hoặc ID thiếu**, tạo số liệu đẹp trên dashboard nhưng mất dữ liệu khi đối soát.
-12. **Lưu vĩnh viễn mọi eventId để hứa “exactly-once”**, dù không có khả năng quản lý quy mô trạng thái và lỗi.
+1. **Deduplicating solely by `orderId`** and dropping valid updates for the same order.
+2. **Using `Stream.distinct()` on an unbounded stream** assuming it bounds memory or retains IDs for the desired period.
+3. **Confusing event time with processing time**, causing two replays to yield different results.
+4. **Using 5-minute tumbling windows while expecting to catch duplicates seconds apart across a boundary**.
+5. **Purging state immediately when a window ends** even though allowed lateness still remains.
+6. **Generating watermarks from the max event time without accounting for slow sources**, misclassifying valid delayed events as too late.
+7. **Assuming setting a TTL alone keeps RAM under a ceiling**, even though traffic and cardinality can spike.
+8. **Evicting unexpired IDs when state fills up**, then continuing to write to the sink as if accuracy were unaffected.
+9. **Letting two workers dedup in independent maps** for the same key without consistent partitioning or atomic operations.
+10. **Failing to synchronize dedup state, source progress, and output**, causing retries to double-count or drop data.
+11. **Lacking policies for late events or missing IDs**, producing clean-looking dashboards that fail reconciliation.
+12. **Storing every `eventId` forever to promise “exactly-once”** without the ability to manage state scale and failures.
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercises
 
-**Bài 1 — Khóa dedup.** Một đơn hàng `O-7` có sự kiện `CREATED` (EV-1), `PAID` (EV-2) và một bản gửi lại của EV-1. Hãy chọn khóa để bỏ đúng một bản trùng mà vẫn giữ cả hai thay đổi hợp lệ. Nêu điều gì xảy ra nếu dùng `orderId`.
+**Exercise 1 — Dedup key.** An order `O-7` has events `CREATED` (`EV-1`), `PAID` (`EV-2`), and a redelivery of `EV-1`. Choose a key that removes only the duplicate while keeping both valid transitions. Explain what happens if `orderId` is used.
 
-**Bài 2 — Ranh giới cửa sổ.** Cửa sổ tumbling 5 phút chạy từ 10:00. Cùng `eventId` xuất hiện tại 10:04:58 và 10:05:02. Theo thiết kế của mục 7, có bao nhiêu event được chấp nhận? Nếu nghiệp vụ yêu cầu cùng ID trong vòng 10 phút chỉ tính một lần, cần thay đổi hợp đồng thế nào?
+**Exercise 2 — Window boundary.** A 5-minute tumbling window starts at `10:00`. The same `eventId` arrives at `10:04:58` and `10:05:02`. Under the design in Section 7, how many events are accepted? If business rules require counting the same ID at most once within 10 minutes, how must the contract change?
 
-**Bài 3 — Watermark và late event.** Một sự kiện có event time 10:04:00 thuộc `[10:00, 10:05)`. Với allowed lateness 2 phút, nó còn được kiểm tra trạng thái dedup khi watermark là 10:06:59 không? Khi watermark là 10:07:00 thì sao?
+**Exercise 3 — Watermark and late events.** An event with event time `10:04:00` belongs to `[10:00, 10:05)`. With 2 minutes allowed lateness, is it still checked against dedup state when the watermark is `10:06:59`? What when the watermark is `10:07:00`?
 
-**Bài 4 — Giới hạn state.** Một luồng tạo 5.000 ID duy nhất/giây, cửa sổ 10 phút, allowed lateness 5 phút. Ước lượng bậc số entry cần giữ khi watermark tiến đều. Giải thích tại sao con số này chưa phải giới hạn bộ nhớ cứng và cách ứng phó với lưu lượng tăng gấp 4.
+**Exercise 4 — State bounds.** A stream produces 5,000 unique IDs/sec, 10-minute windows, 5-minute allowed lateness. Estimate the order of entries retained when the watermark advances steadily. Explain why this number is not a hard memory cap and how to handle a 4× traffic spike.
 
-**Bài 5 — Retry và sink.** Hệ thống nhận EV-10, đánh dấu đã thấy, ghi thành công báo cáo rồi chết trước checkpoint. Tại sao một `HashSet` trong RAM không đủ ngăn doanh thu bị cộng hai lần sau restart? Đề xuất một cơ chế lưu trạng thái/ghi sink phù hợp.
+**Exercise 5 — Retries and sink.** The system receives `EV-10`, marks it seen, writes the report successfully, then crashes before checkpointing. Why is an in-memory `HashSet` insufficient to stop revenue from being added twice after restart? Propose an appropriate state/sink mechanism.
 
-**Bài 6 — Phân tán.** Hai worker cùng nhận một ID vì việc phân partition không theo khóa dedup. Hãy giải thích tình huống race condition và đề xuất chiến lược phân vùng hoặc lưu trữ nguyên tử.
+**Exercise 6 — Distributed execution.** Two workers receive the same ID because partitioning does not follow the dedup key. Explain the race condition and propose a partitioning or atomic storage strategy.
 
-**Bài 7 — Chất lượng dữ liệu.** Có 10.000 message, 9.400 accepted, 450 duplicate, 120 too-late và 30 invalid. Kiểm tra bất biến phân loại. Nếu tổng tiền thô cao hơn tổng tiền sau dedup, cần đối chiếu thêm những thông tin nào để xác định đó là kết quả đúng theo hợp đồng?
+**Exercise 7 — Data quality.** Out of 10,000 messages, 9,400 are accepted, 450 duplicate, 120 too-late, and 30 invalid. Check the classification invariant. If raw total amount exceeds post-dedup total amount, what extra info must be reconciled to confirm the result matches the contract?
 
-### Gợi ý cho bài 3
+### Hint for Exercise 3
 
-Cửa sổ `[10:00, 10:05)` hết hạn tại watermark **10:07:00** nếu allowed lateness = 2 phút. Tại 10:06:59, hệ thống còn giữ state và tiếp tục xét ID của sự kiện; tại đúng 10:07:00, state được dọn và sự kiện từ cửa sổ này chuyển sang chính sách `TOO_LATE`.
+Window `[10:00, 10:05)` expires at watermark **10:07:00** given allowed lateness = 2 minutes. At `10:06:59`, the system still retains state and checks the event's ID; at exactly `10:07:00`, state is purged and events from that window route to the `TOO_LATE` policy.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Khử trùng lặp theo thời gian gồm **ba quyết định gắn chặt với nhau**: định nghĩa đúng **khóa sự kiện**, xác định **phạm vi thời gian được phép phát hiện trùng**, và quản lý **vòng đời state** theo chính sách đến muộn. Trong DATA_PROCESSING, tumbling-window dedup, rolling dedup và dedup toàn lịch sử là các hợp đồng khác nhau. Mỗi cách cần xử lý đồng bộ với phép chuẩn hóa, join, tổng hợp, checkpoint và sink.
+Time-based deduplication comprises **three tightly coupled decisions**: defining the right **event key**, specifying the **time horizon allowed for duplicate detection**, and managing **state lifecycle** alongside late-arrival policy. In `DATA_PROCESSING`, tumbling-window dedup, rolling dedup, and full-history dedup are distinct contracts. Each must coordinate with normalization, joins, aggregations, checkpoints, and sinks.
 
-Giới hạn thời gian lưu state giúp tránh giữ ID mãi mãi, nhưng hệ thống vẫn cần trần số entry/byte, backpressure và phương án xử lý khi đầy. Cuối cùng, phải kiểm chứng cả **số bản ghi bị loại, bản ghi bị giữ, số tiền và hành vi sau retry/replay**; một pipeline chỉ nhanh và tiết kiệm RAM mà không xác định rõ lúc nào được phép “quên” một ID thì chưa phải một pipeline khử trùng lặp đáng tin cậy.
+Bounding state retention avoids keeping IDs forever, yet systems still need entry/byte ceilings, backpressure, and full-state handling. Finally, verify **dropped counts, kept counts, monetary totals, and behavior after retries/replays**; a pipeline that is merely fast and memory-frugal without defining when it is permitted to “forget” an ID is not yet a reliable deduplication pipeline.

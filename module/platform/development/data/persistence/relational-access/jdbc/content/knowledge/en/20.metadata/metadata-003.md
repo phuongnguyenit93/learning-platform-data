@@ -1,20 +1,20 @@
-# Tra cứu khóa chính, khóa ngoại và chỉ mục bằng JDBC
+# Looking Up Primary Keys, Foreign Keys, and Indexes with JDBC
 
-## 1. Vì sao cần đọc siêu dữ liệu của cơ sở dữ liệu?
+## 1. Why Read Database Metadata?
 
-Trong một ứng dụng **JDBC**, Java có thể thực thi SQL qua `Connection`, `PreparedStatement` và đọc các hàng bằng `ResultSet`. Nhưng khi cần biết **bảng nào có khóa chính, cột nào tham chiếu bảng khác, hoặc chỉ mục nào đã tồn tại**, không nên đoán từ tên cột như `id`, `customer_id` hay dựa vào câu `SELECT *`. Thông tin cấu trúc này được cung cấp qua **`DatabaseMetaData`**.
+In a **JDBC** application, Java can execute SQL via `Connection` and `PreparedStatement` and read rows with `ResultSet`. However, when you need to know **which table has a primary key, which columns reference another table, or which indexes already exist**, you should not guess from column names like `id` or `customer_id`, nor rely on `SELECT *`. This structural information is provided via **`DatabaseMetaData`**.
 
-Những tình huống cần tra cứu thực tế gồm: kiểm tra migration trước khi triển khai, viết công cụ khám phá schema, kiểm tra quan hệ khi nhập dữ liệu, phát hiện lược đồ đã thay đổi và kiểm chứng index phục vụ một truy vấn thường dùng.
+Practical lookup scenarios include: verifying migrations before deployment, writing schema discovery tools, checking relationships during data imports, detecting schema drift, and verifying indexes supporting a frequent query.
 
-Ba loại đối tượng dễ bị nhầm:
+Three object types that are easily confused:
 
-| Đối tượng | Ý nghĩa | Câu hỏi cần trả lời |
+| Object | Meaning | Questions to Answer |
 | --- | --- | --- |
-| **Khóa chính** (*primary key, PK*) | Ràng buộc nhận diện duy nhất một hàng và không cho giá trị khóa là `NULL`. | Bảng có PK không? PK gồm những cột nào, theo thứ tự nào? |
-| **Khóa ngoại** (*foreign key, FK*) | Ràng buộc tham chiếu từ cột ở bảng con sang khóa phù hợp của bảng cha. | Cột nào ở bảng con tham chiếu cột nào ở bảng cha? Quy tắc cập nhật/xóa ra sao? |
-| **Chỉ mục** (*index*) | Cấu trúc giúp DBMS truy cập dữ liệu theo một số khóa tra cứu; có thể unique hoặc non-unique. | Có index nào, gồm những cột nào, theo thứ tự nào? |
+| **Primary key** (*PK*) | Constraint uniquely identifying a row and disallowing `NULL` key values. | Does the table have a PK? Which columns make up the PK, and in what order? |
+| **Foreign key** (*FK*) | Referential constraint from child table column(s) to a matching key in a parent table. | Which child column references which parent column? What are the update/delete rules? |
+| **Index** | Structure helping the DBMS access data by lookup keys; may be unique or non-unique. | What indexes exist, which columns do they cover, and in what order? |
 
-PK và FK là **ràng buộc toàn vẹn dữ liệu**; index chủ yếu là cấu trúc truy cập và đôi khi thực thi một ràng buộc unique. Một index non-unique trên `customer_id` **không tự tạo ra FK**. Ngược lại, có FK không đồng nghĩa mọi DBMS tự sinh index trên cột tham chiếu.
+PKs and FKs are **data integrity constraints**; an index is primarily an access structure and sometimes enforces a unique constraint. A non-unique index on `customer_id` **does not automatically create an FK**. Conversely, having an FK does not mean every DBMS automatically creates an index on the referencing column.
 
 ```mermaid
 flowchart LR
@@ -23,33 +23,33 @@ flowchart LR
     C --> D[getPrimaryKeys]
     C --> E[getImportedKeys / getExportedKeys]
     C --> F[getIndexInfo]
-    D --> G[Danh sách PK và KEY_SEQ]
-    E --> H[Quan hệ FK, KEY_SEQ, quy tắc]
+    D --> G[PK list and KEY_SEQ]
+    E --> H[FK relationships, KEY_SEQ, rules]
     F --> I[Index, ORDINAL_POSITION, NON_UNIQUE]
-    G --> J[Đối chiếu hợp đồng schema]
+    G --> J[Verify against schema contract]
     H --> J
     I --> J
 ```
 
-## 2. Phân biệt `DatabaseMetaData` với `ResultSetMetaData`
+## 2. Distinguishing `DatabaseMetaData` from `ResultSetMetaData`
 
-`DatabaseMetaData` mô tả **database/schema/table và năng lực driver/DBMS**; lấy qua `connection.getMetaData()`. Trong khi đó, `ResultSetMetaData` mô tả **các cột của một kết quả truy vấn cụ thể**, lấy qua `resultSet.getMetaData()`. Ví dụ `SELECT c.id AS customer_id, COUNT(o.id) AS order_count ...` có nhãn cột và kiểu kết quả riêng; chỉ nhìn `ResultSetMetaData` không đủ để suy ra toàn bộ khóa ngoại hay index của bảng nguồn.
+`DatabaseMetaData` describes **database/schema/table structure and driver/DBMS capabilities**; it is obtained via `connection.getMetaData()`. Meanwhile, `ResultSetMetaData` describes **the columns of a specific query result**, obtained via `resultSet.getMetaData()`. For example, `SELECT c.id AS customer_id, COUNT(o.id) AS order_count ...` has its own column labels and result types; looking at `ResultSetMetaData` alone cannot deduce all foreign keys or indexes of the underlying tables.
 
-Các phương thức JDBC cần nhớ:
+Key JDBC methods to remember:
 
-| Phương thức | Dùng cho | Kết quả chính |
+| Method | Used For | Primary Output |
 | --- | --- | --- |
-| `getPrimaryKeys(catalog, schema, table)` | Khóa chính của **một bảng**. | Một hàng metadata cho mỗi cột PK, gồm `COLUMN_NAME`, `KEY_SEQ`, `PK_NAME`. |
-| `getImportedKeys(catalog, schema, table)` | Những FK **do bảng đang xét khai báo** để tham chiếu bảng khác. | Cặp cột con/cha và quy tắc tham chiếu. |
-| `getExportedKeys(catalog, schema, table)` | Những FK **ở bảng khác** đang tham chiếu PK của bảng đang xét. | Các quan hệ đi vào bảng cha. |
-| `getCrossReference(parentCatalog, parentSchema, parentTable, foreignCatalog, foreignSchema, foreignTable)` | FK từ một bảng con **cụ thể** tới một bảng cha **cụ thể**. | Quan hệ giữa hai bảng đã biết, nếu driver hỗ trợ. |
-| `getIndexInfo(catalog, schema, table, unique, approximate)` | Chỉ mục của một bảng. | `INDEX_NAME`, `NON_UNIQUE`, `ORDINAL_POSITION`, `COLUMN_NAME`, `TYPE`, ... |
+| `getPrimaryKeys(catalog, schema, table)` | Primary key of **a single table**. | One metadata row per PK column, including `COLUMN_NAME`, `KEY_SEQ`, `PK_NAME`. |
+| `getImportedKeys(catalog, schema, table)` | FKs **declared by the target table** referencing other tables. | Child/parent column pairs and referential rules. |
+| `getExportedKeys(catalog, schema, table)` | FKs **in other tables** referencing the target table's PK. | Relationships pointing into the parent table. |
+| `getCrossReference(parentCatalog, parentSchema, parentTable, foreignCatalog, foreignSchema, foreignTable)` | FKs from a **specific** child table to a **specific** parent table. | Relationship between two known tables, if supported by the driver. |
+| `getIndexInfo(catalog, schema, table, unique, approximate)` | Indexes of a table. | `INDEX_NAME`, `NON_UNIQUE`, `ORDINAL_POSITION`, `COLUMN_NAME`, `TYPE`, ... |
 
-Các lời gọi trả về **`ResultSet` chứa các hàng mô tả**; chúng không thực thi truy vấn CRUD do người học tự viết. Vẫn cần đóng `ResultSet` bằng `try-with-resources`, xử lý `SQLException` và kiểm tra khả năng của JDBC driver khi muốn xây công cụ dùng cho nhiều DBMS.
+These calls return a **`ResultSet` containing descriptive rows**; they do not execute user-written CRUD queries. You still need to close the `ResultSet` with `try-with-resources`, handle `SQLException`, and check JDBC driver capabilities when building multi-DBMS tools.
 
-## 3. Lược đồ ví dụ: bảng cha, bảng con và khóa ghép
+## 3. Example Schema: Parent Tables, Child Tables, and Composite Keys
 
-Để thấy rõ thứ tự cột của khóa, sử dụng schema PostgreSQL minh họa dưới đây:
+To illustrate key column ordering clearly, the following PostgreSQL schema is used:
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS training;
@@ -92,19 +92,19 @@ CREATE INDEX idx_orders_customer_created
     ON training.purchase_orders(customer_id, created_at DESC);
 ```
 
-Ta có các quan hệ sau:
+We have the following relationships:
 
-- `customers` là bảng cha của `purchase_orders` qua cột `customer_id`.
-- `purchase_orders` là bảng cha của `order_items` qua cột `order_id`.
-- `order_items` có **PK ghép** gồm `(order_id, line_no)`.
-- `delivery_items` dùng **FK ghép** `(order_id, line_no)` tham chiếu cùng cặp cột ở `order_items`.
-- `idx_orders_customer_created` là index nhiều cột, độc lập với việc bảng có PK/FK.
+- `customers` is the parent table of `purchase_orders` via column `customer_id`.
+- `purchase_orders` is the parent table of `order_items` via column `order_id`.
+- `order_items` has a **composite PK** consisting of `(order_id, line_no)`.
+- `delivery_items` uses a **composite FK** `(order_id, line_no)` referencing the same column pair in `order_items`.
+- `idx_orders_customer_created` is a multi-column index, independent of whether the table has PK/FK constraints.
 
-Đây là ví dụ PostgreSQL; cách đặt tên index hệ thống, cách thực thi unique và mức độ metadata được driver trả về có thể khác ở DBMS khác. Trong ví dụ Java, các tên `training`, `order_items`, `purchase_orders` đều viết thường, phù hợp cách PostgreSQL xử lý identifier không có dấu nháy kép.
+This is a PostgreSQL example; system-generated index naming, unique enforcement, and the level of metadata returned by drivers may differ in other DBMSs. In the Java examples, `training`, `order_items`, and `purchase_orders` are lowercase, matching how PostgreSQL handles unquoted identifiers.
 
-## 4. Tra cứu khóa chính qua `getPrimaryKeys()`
+## 4. Looking Up Primary Keys via `getPrimaryKeys()`
 
-Đọc siêu dữ liệu PK bằng API chuẩn:
+Reading PK metadata with the standard API:
 
 ```java
 DatabaseMetaData meta = connection.getMetaData();
@@ -121,47 +121,47 @@ try (ResultSet keys = meta.getPrimaryKeys(
 }
 ```
 
-Những cột metadata quan trọng:
+Important metadata columns:
 
-| Cột của `ResultSet` | Ý nghĩa |
+| `ResultSet` Column | Meaning |
 | --- | --- |
-| `TABLE_CAT`, `TABLE_SCHEM`, `TABLE_NAME` | Catalog, schema và bảng chứa PK. |
-| `COLUMN_NAME` | Tên một cột thuộc khóa chính. |
-| `KEY_SEQ` | **Thứ tự 1-based** của cột trong PK; đặc biệt quan trọng với khóa ghép. |
-| `PK_NAME` | Tên constraint PK, có thể là `NULL` nếu driver không cung cấp. |
+| `TABLE_CAT`, `TABLE_SCHEM`, `TABLE_NAME` | Catalog, schema, and table containing the PK. |
+| `COLUMN_NAME` | Name of a column belonging to the primary key. |
+| `KEY_SEQ` | **1-based sequence number** of the column within the PK; especially important for composite keys. |
+| `PK_NAME` | PK constraint name, may be `NULL` if not provided by the driver. |
 
-Với `training.order_items`, thông tin mong đợi về thứ tự là:
+For `training.order_items`, the expected ordering information is:
 
-| `KEY_SEQ` | `COLUMN_NAME` | `PK_NAME` trong ví dụ |
+| `KEY_SEQ` | `COLUMN_NAME` | `PK_NAME` in the Example |
 | --- | --- | --- |
 | `1` | `order_id` | `pk_order_items` |
 | `2` | `line_no` | `pk_order_items` |
 
-**Đừng giả định thứ tự hàng do `ResultSet` metadata trả về luôn là thứ tự khai báo khóa.** Nếu muốn dựng danh sách cột của PK ghép, hãy sắp xếp theo `KEY_SEQ`, không phải theo thứ tự alphabet của `COLUMN_NAME` hoặc thứ tự cột trong bảng.
+**Do not assume the row order returned by the metadata `ResultSet` is always the key declaration order.** To reconstruct the column list of a composite PK, sort by `KEY_SEQ`, not alphabetically by `COLUMN_NAME` or by table column order.
 
-Nếu `getPrimaryKeys()` không trả hàng nào, chưa đủ căn cứ khẳng định bảng thật sự không có khóa chính: tên bảng/schema/catalog có thể sai, hoặc metadata bị hạn chế bởi driver/quyền truy cập. Có thể dùng `getTables()` để đối chiếu bảng tồn tại trước khi đưa ra kết luận, lưu ý `getTables()` nhận **pattern** với ký tự đại diện cho schema/tên bảng, khác với tham số tên bảng tường minh của `getPrimaryKeys()`.
+If `getPrimaryKeys()` returns no rows, that alone is not enough to assert the table truly has no primary key: the table/schema/catalog name may be wrong, or metadata may be restricted by the driver or access privileges. You can use `getTables()` to verify the table exists before drawing conclusions, keeping in mind that `getTables()` takes wildcard **patterns** for schema/table name, unlike the explicit table name parameter of `getPrimaryKeys()`.
 
-## 5. Khóa ngoại: hiểu đúng chiều `imported` và `exported`
+## 5. Foreign Keys: Understanding `imported` vs. `exported` Direction
 
-Hai phương thức của `DatabaseMetaData` có vẻ giống nhau nhưng trả về hai góc nhìn:
+Two methods of `DatabaseMetaData` look similar but return two different perspectives:
 
 ```text
 customers (PK: customer_id)
           ^
-          | FK từ purchase_orders.customer_id
+          | FK from purchase_orders.customer_id
 purchase_orders (PK: order_id)
           ^
-          | FK từ order_items.order_id
-order_items (PK ghép: order_id, line_no)
+          | FK from order_items.order_id
+order_items (composite PK: order_id, line_no)
           ^
-          | FK ghép từ delivery_items.(order_id, line_no)
+          | composite FK from delivery_items.(order_id, line_no)
 delivery_items
 ```
 
-- Gọi **`getImportedKeys(..., "purchase_orders")`** để tìm FK `fk_orders_customer` mà bảng `purchase_orders` sở hữu, hướng **tới** `customers`.
-- Gọi **`getExportedKeys(..., "customers")`** để tìm FK ở bảng `purchase_orders` đang tham chiếu khóa của `customers`.
-- Gọi **`getImportedKeys(..., "delivery_items")`** để xem **hai dòng** thuộc FK ghép, tương ứng `KEY_SEQ=1` và `KEY_SEQ=2`.
-- Gọi **`getExportedKeys(..., "order_items")`** để xem FK ghép từ `delivery_items` đi vào khóa của `order_items`.
+- Call **`getImportedKeys(..., "purchase_orders")`** to find the FK `fk_orders_customer` owned by `purchase_orders`, pointing **to** `customers`.
+- Call **`getExportedKeys(..., "customers")`** to find FKs in `purchase_orders` referencing `customers`'s key.
+- Call **`getImportedKeys(..., "delivery_items")`** to see **two rows** belonging to the composite FK, corresponding to `KEY_SEQ=1` and `KEY_SEQ=2`.
+- Call **`getExportedKeys(..., "order_items")`** to see the composite FK from `delivery_items` pointing into `order_items`'s key.
 
 ```java
 try (ResultSet keys = meta.getImportedKeys(
@@ -178,36 +178,36 @@ try (ResultSet keys = meta.getImportedKeys(
 }
 ```
 
-Các cột metadata của khóa ngoại có vai trò:
+Roles of foreign key metadata columns:
 
-| Cột | Diễn giải |
+| Column | Interpretation |
 | --- | --- |
-| `PKTABLE_CAT`, `PKTABLE_SCHEM`, `PKTABLE_NAME`, `PKCOLUMN_NAME` | Bảng/cột **được tham chiếu** (phía cha). |
-| `FKTABLE_CAT`, `FKTABLE_SCHEM`, `FKTABLE_NAME`, `FKCOLUMN_NAME` | Bảng/cột **đang tham chiếu** (phía con). |
-| `KEY_SEQ` | Vị trí một cặp cột trong quan hệ FK, bắt đầu từ 1. |
-| `FK_NAME`, `PK_NAME` | Tên FK và PK liên quan; có thể không được cung cấp. |
-| `UPDATE_RULE`, `DELETE_RULE` | Hành động khi khóa cha được cập nhật/xóa. |
-| `DEFERRABILITY` | Thông tin khả năng trì hoãn kiểm tra FK, nếu được hỗ trợ. |
+| `PKTABLE_CAT`, `PKTABLE_SCHEM`, `PKTABLE_NAME`, `PKCOLUMN_NAME` | Referenced table/column (parent side). |
+| `FKTABLE_CAT`, `FKTABLE_SCHEM`, `FKTABLE_NAME`, `FKCOLUMN_NAME` | Referencing table/column (child side). |
+| `KEY_SEQ` | 1-based position of a column pair within the FK relationship. |
+| `FK_NAME`, `PK_NAME` | Related FK and PK names; may not be provided. |
+| `UPDATE_RULE`, `DELETE_RULE` | Action when the parent key is updated/deleted. |
+| `DEFERRABILITY` | Whether FK constraint checking can be deferred, if supported. |
 
-Đặc biệt với FK ghép, **phải ghép đúng các cặp theo `KEY_SEQ`**. Không gom cột con và cột cha thành hai danh sách độc lập rồi tự sắp xếp alphabet: cách làm đó có thể tạo nhầm quan hệ. Khi bảng có nhiều FK, cần tách các ràng buộc theo thông tin xác định của từng FK, thông thường gồm tên constraint và bảng liên quan. Nếu driver không cung cấp `FK_NAME`, phải thận trọng: không thể luôn tái dựng một cách chắc chắn nhiều FK ghép chỉ dựa vào tên bảng.
+Especially for composite FKs, **pair columns accurately by `KEY_SEQ`**. Do not collect child columns and parent columns into two separate lists and sort them alphabetically: doing so can misalign the relationship. When a table has multiple FKs, group constraints by each FK's identifying information, typically the constraint name and related table. If the driver does not provide `FK_NAME`, be careful: you cannot always reconstruct multiple composite FKs reliably from table names alone.
 
-### Quy tắc cập nhật và xóa
+### Update and Delete Rules
 
-`UPDATE_RULE` và `DELETE_RULE` là mã số chuẩn của `DatabaseMetaData`, ví dụ:
+`UPDATE_RULE` and `DELETE_RULE` are standard numeric constants in `DatabaseMetaData`, for example:
 
-| Hằng JDBC | Ý nghĩa thường gặp |
+| JDBC Constant | Common Meaning |
 | --- | --- |
-| `importedKeyNoAction` | Không có hành động cascade; kiểm tra ràng buộc theo ngữ nghĩa DBMS. |
-| `importedKeyRestrict` | Ngăn thao tác cha nếu sẽ vi phạm quan hệ; thời điểm kiểm tra có thể khác `NO ACTION`. |
-| `importedKeyCascade` | Lan truyền cập nhật/xóa khóa theo ràng buộc. |
-| `importedKeySetNull` | Đặt FK ở bảng con thành SQL `NULL`, nếu cột/ràng buộc cho phép. |
-| `importedKeySetDefault` | Đặt FK ở bảng con về giá trị mặc định đã định nghĩa, nếu hợp lệ. |
+| `importedKeyNoAction` | No cascading action; constraint checked per DBMS semantics. |
+| `importedKeyRestrict` | Rejects parent operation if it would violate the relationship; check timing may differ from `NO ACTION`. |
+| `importedKeyCascade` | Propagates key update/delete along the constraint. |
+| `importedKeySetNull` | Sets child table FK to SQL `NULL`, if allowed by the column/constraint. |
+| `importedKeySetDefault` | Sets child table FK to its defined default value, if valid. |
 
-Trong schema minh họa, `fk_orders_customer` dùng `ON DELETE RESTRICT`, còn `fk_items_order` dùng `ON DELETE CASCADE`. `getImportedKeys()` giúp xác nhận chính sách được driver báo cáo, nhưng **không tự ý thay đổi hoặc xóa dữ liệu** để kiểm chứng trên môi trường sản xuất.
+In the sample schema, `fk_orders_customer` uses `ON DELETE RESTRICT`, while `fk_items_order` uses `ON DELETE CASCADE`. `getImportedKeys()` helps confirm the policy reported by the driver, but **never modify or delete data** in production just to test it.
 
-## 6. Tra cứu chỉ mục với `getIndexInfo()`
+## 6. Looking Up Indexes with `getIndexInfo()`
 
-Cú pháp:
+Syntax:
 
 ```java
 try (ResultSet indexes = meta.getIndexInfo(
@@ -215,7 +215,7 @@ try (ResultSet indexes = meta.getIndexInfo(
     while (indexes.next()) {
         short type = indexes.getShort("TYPE");
         if (type == DatabaseMetaData.tableIndexStatistic) {
-            continue; // Hàng thống kê bảng, không phải cột index.
+            continue; // Table statistics row, not an index column.
         }
 
         System.out.printf("index=%s, col=%s, pos=%d, nonUnique=%s%n",
@@ -227,31 +227,31 @@ try (ResultSet indexes = meta.getIndexInfo(
 }
 ```
 
-Hai đối số boolean cuối có ý nghĩa:
+Meaning of the last two boolean arguments:
 
-- `unique=false`: **lấy cả index unique và non-unique**. `unique=true`: chỉ yêu cầu những index có giá trị duy nhất theo báo cáo metadata; không có nghĩa chỉ lấy PK.
-- `approximate=false`: yêu cầu thông tin thống kê chính xác nếu driver/DBMS cung cấp; `true` cho phép thông tin xấp xỉ. Với bảng lớn, các thống kê chính xác có thể tốn chi phí; ngay cả khi dùng `false`, các giá trị thống kê còn chịu giới hạn của driver/DBMS.
+- `unique=false`: **retrieves both unique and non-unique indexes**. `unique=true`: requests only indexes with unique values as reported by metadata; this does not mean primary keys only.
+- `approximate=false`: requests exact statistics if provided by the driver/DBMS; `true` allows approximate statistics. For large tables, exact statistics can be expensive; even with `false`, statistic values remain subject to driver/DBMS limitations.
 
-Các cột cần hiểu:
+Columns to understand:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `INDEX_NAME` | Tên index; có thể là `NULL` cho một số hàng metadata (đặc biệt hàng thống kê). |
-| `NON_UNIQUE` | `false` nghĩa là index duy nhất theo metadata, `true` nghĩa là không unique. |
-| `ORDINAL_POSITION` | Vị trí 1-based của cột trong index. |
-| `COLUMN_NAME` | Cột được báo cáo cho vị trí đó; **có thể `NULL`** ở index biểu thức hoặc tùy driver. |
-| `ASC_OR_DESC` | Hướng sắp xếp nếu driver báo cáo, thường `A` hoặc `D`; có thể `NULL`. |
-| `TYPE` | Loại bản ghi/index theo các hằng `tableIndexStatistic`, `tableIndexClustered`, `tableIndexHashed`, `tableIndexOther`. |
-| `CARDINALITY`, `PAGES` | Thống kê số lượng giá trị/hàng khác nhau, số trang hoặc thông tin phù hợp loại index; có thể không có hoặc xấp xỉ. |
-| `FILTER_CONDITION` | Điều kiện lọc của partial index, nếu driver trả về. |
+| `INDEX_NAME` | Index name; may be `NULL` for some metadata rows (especially statistics rows). |
+| `NON_UNIQUE` | `false` means unique index per metadata, `true` means non-unique. |
+| `ORDINAL_POSITION` | 1-based position of the column within the index. |
+| `COLUMN_NAME` | Column reported for that position; **may be `NULL`** for expression indexes or depending on the driver. |
+| `ASC_OR_DESC` | Sort direction if reported by driver, usually `A` or `D`; may be `NULL`. |
+| `TYPE` | Record/index type per constants `tableIndexStatistic`, `tableIndexClustered`, `tableIndexHashed`, `tableIndexOther`. |
+| `CARDINALITY`, `PAGES` | Statistics on distinct values/rows, pages, or info suited to the index type; may be unavailable or approximate. |
+| `FILTER_CONDITION` | Filter predicate of a partial index, if returned by the driver. |
 
-Với index `idx_orders_customer_created`, phần thông tin về cột **mong đợi** là `customer_id` ở vị trí 1 và `created_at` ở vị trí 2; việc cột thứ hai được ghi nhận hướng giảm dần phụ thuộc driver. PostgreSQL cũng tạo index phục vụ PK/UNIQUE, nhưng không nên giả định tên sinh tự động luôn giống nhau ở mọi môi trường.
+For index `idx_orders_customer_created`, the **expected** column metadata is `customer_id` at position 1 and `created_at` at position 2; whether the second column's descending direction is recorded depends on the driver. PostgreSQL also creates indexes backing PK/UNIQUE constraints, though you should not assume auto-generated names are identical across all environments.
 
-**Không đánh đồng index với khóa:** `getIndexInfo(..., true, ...)` có thể trả về một unique index **không phải PK**; một index non-unique trên các cột FK không chứng minh có ràng buộc FK; một FK có thật có thể không có index tương ứng ở bảng con. Trình tối ưu truy vấn cũng không nhất thiết dùng index chỉ vì metadata xác nhận index tồn tại. Muốn đánh giá hiệu năng, dùng `EXPLAIN`/công cụ thực thi của DBMS trên câu SQL cụ thể.
+**Do not equate an index with a key constraint:** `getIndexInfo(..., true, ...)` can return a unique index that is **not a PK**; a non-unique index on FK columns does not prove an FK constraint exists; a real FK may lack a corresponding index on the child table. Nor does the query optimizer necessarily choose an index just because metadata confirms it exists. To evaluate performance, use `EXPLAIN`/DBMS execution tools on the specific SQL query.
 
-## 7. Chương trình Java hoàn chỉnh: khảo sát một bảng
+## 7. Complete Java Program: Inspecting a Table
 
-Ví dụ sau kết hợp ba nhóm API, in thông tin PK, các FK đi ra/đi vào và index. Chương trình sử dụng **Java 17+**, `DataSource` đã được cấu hình và chỉ đọc metadata, không sửa dữ liệu. Thay đổi `schema`/`table` ở lời gọi để khảo sát bảng khác.
+The following example combines all three API groups, printing PK info, incoming/outgoing FKs, and indexes. The program uses **Java 17+**, an already-configured `DataSource`, and only reads metadata without modifying data. Change `schema`/`table` at the call site to inspect another table.
 
 ```java
 import javax.sql.DataSource;
@@ -311,7 +311,7 @@ public final class SchemaMetadataExplorer {
         parts.sort(Comparator.comparingInt(PkPart::sequence));
         System.out.println("PRIMARY KEY:");
         if (parts.isEmpty()) {
-            System.out.println("  Không nhận được hàng metadata PK.");
+            System.out.println("  No PK metadata rows received.");
         }
         for (PkPart part : parts) {
             System.out.printf("  name=%s seq=%d column=%s%n",
@@ -345,7 +345,7 @@ public final class SchemaMetadataExplorer {
                     rs.getShort("DELETE_RULE"));
             }
             if (!any) {
-                System.out.println("  Không nhận được hàng metadata FK.");
+                System.out.println("  No FK metadata rows received.");
             }
         }
     }
@@ -354,7 +354,7 @@ public final class SchemaMetadataExplorer {
             String catalog, String schema, String table) throws SQLException {
         List<IndexPart> indexes = new ArrayList<>();
 
-        // unique=false: xem cả unique và non-unique index.
+        // unique=false: inspect both unique and non-unique indexes.
         try (ResultSet rs = meta.getIndexInfo(
                 catalog, schema, table, false, false)) {
             while (rs.next()) {
@@ -379,7 +379,7 @@ public final class SchemaMetadataExplorer {
 
         System.out.println("INDEXES:");
         if (indexes.isEmpty()) {
-            System.out.println("  Không nhận được hàng metadata index.");
+            System.out.println("  No index metadata rows received.");
         }
         for (IndexPart part : indexes) {
             System.out.printf(
@@ -391,7 +391,7 @@ public final class SchemaMetadataExplorer {
 }
 ```
 
-Cách gọi trong ứng dụng đã tạo `dataSource`:
+How to call it in an application that has created `dataSource`:
 
 ```java
 SchemaMetadataExplorer.inspect(dataSource, "training", "order_items");
@@ -399,11 +399,11 @@ SchemaMetadataExplorer.inspect(dataSource, "training", "delivery_items");
 SchemaMetadataExplorer.inspect(dataSource, "training", "purchase_orders");
 ```
 
-Trong ví dụ, `printForeignKeys` chỉ in từng **cặp cột** do metadata trả về, không cố suy luận cấu trúc FK nếu `FK_NAME` thiếu. Để tái dựng quan hệ ghép thành đối tượng Java, cần nhóm đúng theo danh tính constraint và sắp theo `KEY_SEQ`. Các phương thức đọc đều nằm trong `try-with-resources` để trả tài nguyên về driver/pool.
+In the example, `printForeignKeys` only prints each **column pair** returned by metadata without attempting to infer FK structure if `FK_NAME` is missing. To reconstruct composite relationships into Java objects, group properly by constraint identity and sort by `KEY_SEQ`. All reading methods use `try-with-resources` to return resources to the driver/pool.
 
-## 8. Dùng metadata để phát hiện khác biệt sau migration
+## 8. Using Metadata to Detect Differences After Migrations
 
-Lý do quan trọng để tra cứu siêu dữ liệu là kiểm tra **hợp đồng cấu trúc** mà Java phụ thuộc. Với `training.order_items`, ứng dụng mong đợi PK `(order_id, line_no)` đúng thứ tự. Có thể viết phép kiểm tra nhỏ dùng `getPrimaryKeys()` để tránh triển khai ứng dụng trên schema không tương thích:
+An important reason to look up metadata is to verify the **structural contract** Java code relies on. For `training.order_items`, the application expects PK `(order_id, line_no)` in that exact order. You can write a small check using `getPrimaryKeys()` to prevent deploying the application against an incompatible schema:
 
 ```java
 import java.sql.DatabaseMetaData;
@@ -425,7 +425,7 @@ static void requireOrderItemsPrimaryKey(
             String duplicate = ordered.put(
                 position, rs.getString("COLUMN_NAME"));
             if (duplicate != null) {
-                throw new SQLException("Trùng KEY_SEQ trong metadata PK");
+                throw new SQLException("Duplicate KEY_SEQ in PK metadata");
             }
         }
     }
@@ -434,56 +434,56 @@ static void requireOrderItemsPrimaryKey(
     List<String> expected = List.of("order_id", "line_no");
     if (!expected.equals(actual)) {
         throw new SQLException(
-            "Sai PK order_items, dự kiến " + expected + ", nhận " + actual);
+            "Invalid order_items PK, expected " + expected + ", got " + actual);
     }
 }
 ```
 
-Đoạn này là phương thức minh họa, được đặt trong lớp tiện ích với các import tương ứng. Có thể mở rộng tương tự để so sánh FK theo bộ `(FK_NAME, bảng con, bảng cha, KEY_SEQ, FKCOLUMN_NAME, PKCOLUMN_NAME)`, rồi kiểm tra index theo `(INDEX_NAME, ORDINAL_POSITION, COLUMN_NAME, NON_UNIQUE)`.
+This snippet is an illustrative method placed in a utility class with the corresponding imports. It can be extended similarly to compare FKs by `(FK_NAME, child table, parent table, KEY_SEQ, FKCOLUMN_NAME, PKCOLUMN_NAME)`, and then check indexes by `(INDEX_NAME, ORDINAL_POSITION, COLUMN_NAME, NON_UNIQUE)`.
 
-Phải phân biệt **lệch hợp đồng** với **khác biệt driver**. Một driver có thể không trả tên FK, không mô tả expression index, hoặc thể hiện kiểu index khác; không nên vội kết luận schema sai chỉ vì một trường metadata tùy chọn là `NULL`. Nếu một ràng buộc là yêu cầu bắt buộc, hãy kiểm tra bằng thông tin đủ tin cậy của DBMS/driver mục tiêu, hoặc dùng công cụ schema migration để bổ sung xác thực.
+Distinguish **contract mismatch** from **driver differences**. A driver might omit FK names, omit expression index descriptions, or represent index types differently; do not rush to conclude the schema is wrong just because an optional metadata field is `NULL`. If a constraint is strictly required, verify it using sufficiently reliable information from the target DBMS/driver, or use schema migration tools for additional validation.
 
-## 9. Các bẫy khi làm việc với catalog, schema và index
+## 9. Pitfalls When Working with Catalogs, Schemas, and Indexes
 
-### 9.1. Truyền đúng catalog, schema, tên bảng
+### 9.1. Passing the Right Catalog, Schema, and Table Name
 
-`getPrimaryKeys()`, `getImportedKeys()`, `getExportedKeys()` và `getIndexInfo()` nhận **tên bảng tường minh**. Giá trị `null` của catalog/schema theo JDBC thường có nghĩa **không dùng tiêu chí đó để thu hẹp phạm vi**, còn chuỗi rỗng `""` chỉ chọn những đối tượng không có catalog/schema tương ứng. Các driver có thể khác nhau trong cách xử lý, vì vậy hãy quan sát giá trị từ `connection.getCatalog()`, `connection.getSchema()` và kết quả `getSchemas()`/`getTables()` của môi trường mục tiêu.
+`getPrimaryKeys()`, `getImportedKeys()`, `getExportedKeys()`, and `getIndexInfo()` accept an **explicit table name**. In JDBC, passing `null` for catalog/schema typically means **do not use that criterion to narrow scope**, whereas empty string `""` selects only objects without a catalog/schema. Drivers can vary in how they handle this, so observe values from `connection.getCatalog()`, `connection.getSchema()`, and `getSchemas()`/`getTables()` results in your target environment.
 
-PostgreSQL thường gập identifier **không trích dẫn** thành chữ thường; identifier có dấu nháy kép có thể phân biệt chữ hoa/thường. Ví dụ bảng `"OrderItems"` không thể mặc định tra cứu bằng `"orderitems"`. `DatabaseMetaData.storesLowerCaseIdentifiers()`, `storesUpperCaseIdentifiers()` và `getIdentifierQuoteString()` giúp nhận biết quy tắc đặt tên, nhưng vẫn cần dùng tên thực tế được DBMS lưu.
+PostgreSQL normally folds **unquoted** identifiers to lowercase; double-quoted identifiers can be case-sensitive. For instance, table `"OrderItems"` cannot be looked up by default using `"orderitems"`. `DatabaseMetaData.storesLowerCaseIdentifiers()`, `storesUpperCaseIdentifiers()`, and `getIdentifierQuoteString()` help identify naming rules, though you still need to use the actual name stored by the DBMS.
 
-### 9.2. Không suy đoán quyền truy cập hay bảng có tồn tại từ kết quả rỗng
+### 9.2. Do Not Infer Privileges or Table Existence from Empty Results
 
-`ResultSet` không có hàng có thể biểu thị bảng không tồn tại, bảng không có loại ràng buộc đang hỏi, tên catalog/schema không khớp hoặc driver/đặc quyền không cung cấp thông tin. Nếu phải phân biệt các tình huống, xác nhận bảng qua `getTables()` và kiểm tra quyền của tài khoản truy cập. Với `getTables()`, đối số `schemaPattern`/`tableNamePattern` sử dụng wildcard metadata; khi tên thực có `_` hoặc `%`, cần escape đúng bằng `getSearchStringEscape()` nếu muốn khớp như chuỗi tường minh.
+A `ResultSet` with no rows can mean the table does not exist, the table lacks the requested constraint type, catalog/schema names do not match, or the driver/privileges do not expose the information. To distinguish these cases, confirm the table via `getTables()` and check the access privileges of the connection account. With `getTables()`, `schemaPattern`/`tableNamePattern` arguments use metadata wildcards; when the real name contains `_` or `%`, escape it properly with `getSearchStringEscape()` if you want an exact match.
 
-### 9.3. Index có thể vượt quá cách biểu diễn cột đơn giản
+### 9.3. Indexes Can Exceed Simple Column Representation
 
-Một số index dùng biểu thức như `lower(email)`, partial predicate như `WHERE active`, hoặc cột `INCLUDE` không thuộc khóa tìm kiếm. `getIndexInfo()` là API di động nhưng không bảo đảm mô tả **đầy đủ ngữ nghĩa** của mọi loại index đặc thù. `COLUMN_NAME` có thể là `NULL`, `FILTER_CONDITION` có thể không được báo cáo, và cách phân loại cột phụ thuộc driver. Không tự dựng lại nguyên văn `CREATE INDEX` chỉ từ tập trường metadata tối thiểu này.
+Some indexes use expressions like `lower(email)`, partial predicates like `WHERE active`, or `INCLUDE` columns outside the search key. `getIndexInfo()` is a portable API, but it does not guarantee describing **the full semantics** of every specialized index type. `COLUMN_NAME` may be `NULL`, `FILTER_CONDITION` may not be reported, and column classification depends on the driver. Do not reconstruct exact `CREATE INDEX` statements solely from this minimal set of metadata fields.
 
-### 9.4. Metadata không phải bảo đảm hiệu năng hay snapshot bất biến
+### 9.4. Metadata Is Not a Performance Guarantee or Immutable Snapshot
 
-Việc thấy index tồn tại không cho biết DBMS sẽ chọn index ấy cho một `SELECT` cụ thể. Hãy dùng kế hoạch truy vấn và đo đạc trong môi trường phù hợp khi tối ưu. Ngoài ra, migration có thể diễn ra đồng thời hoặc driver có thể cache metadata; tập kết quả tại một thời điểm không nên được coi là bảo đảm schema không đổi giữa lúc kiểm tra và lúc chạy nghiệp vụ.
+Seeing that an index exists does not tell you whether the DBMS will pick that index for a specific `SELECT`. Use query plans and measurements in an appropriate environment when optimizing. Moreover, migrations may run concurrently or the driver may cache metadata; a result set at a single point in time should not be treated as a guarantee that the schema will not change between inspection and business execution.
 
-### 9.5. Không đọc metadata liên tục trên mỗi hàng dữ liệu
+### 9.5. Do Not Read Metadata Continuously for Every Data Row
 
-Một lần `getImportedKeys()` hoặc `getIndexInfo()` có thể khiến driver truy vấn catalog hệ thống. Hãy dùng cho kiểm tra khởi động, migration, công cụ quản trị hoặc cache có chính sách làm mới rõ ràng, thay vì lặp lại trong vòng xử lý từng bản ghi CRUD. Nếu phải cache, cần vô hiệu hóa cache khi schema thay đổi.
+A single call to `getImportedKeys()` or `getIndexInfo()` can cause the driver to query system catalogs. Use them for startup checks, migrations, administrative tools, or caches with clear refresh policies, rather than repeating them inside loops over CRUD records. If caching, invalidate the cache when the schema changes.
 
-## 10. Kịch bản kiểm thử tích hợp nên có
+## 10. Integration Test Scenarios to Have
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| `getPrimaryKeys(..., "order_items")` | Có hai dòng: `order_id` seq 1, `line_no` seq 2. |
-| `getPrimaryKeys(..., "customers")` | Có PK một cột `customer_id`. |
-| `getImportedKeys(..., "purchase_orders")` | Có FK từ `purchase_orders.customer_id` tới `customers.customer_id`. |
-| `getExportedKeys(..., "customers")` | Thấy quan hệ FK từ `purchase_orders` đi vào `customers`. |
-| `getImportedKeys(..., "delivery_items")` | FK `fk_delivery_order_item` có hai cặp cột theo `KEY_SEQ`. |
-| `getIndexInfo(..., "purchase_orders", false, false)` | Có thông tin index `idx_orders_customer_created` với thứ tự hai cột. |
-| `getIndexInfo(..., "purchase_orders", true, false)` | Không coi kết quả là danh sách PK; chỉ đối chiếu những index được báo unique. |
-| Tra cứu tên bảng/schema viết sai kiểu chữ | Có thể trả rỗng; xác định quy tắc identifier của DBMS. |
-| Table không có PK hoặc driver không trả tên FK | Không gây `NullPointerException`; xử lý trường hợp thiếu metadata rõ ràng. |
-| Sau khi thêm/bỏ index trên môi trường test | Kiểm tra thông tin metadata đổi tương ứng và cập nhật cache nếu có. |
+| `getPrimaryKeys(..., "order_items")` | Two rows: `order_id` seq 1, `line_no` seq 2. |
+| `getPrimaryKeys(..., "customers")` | Single-column PK `customer_id`. |
+| `getImportedKeys(..., "purchase_orders")` | FK from `purchase_orders.customer_id` to `customers.customer_id`. |
+| `getExportedKeys(..., "customers")` | Sees FK relationship from `purchase_orders` referencing `customers`. |
+| `getImportedKeys(..., "delivery_items")` | FK `fk_delivery_order_item` has two column pairs ordered by `KEY_SEQ`. |
+| `getIndexInfo(..., "purchase_orders", false, false)` | Includes index `idx_orders_customer_created` with both columns in order. |
+| `getIndexInfo(..., "purchase_orders", true, false)` | Do not treat result as a PK list; verify only indexes reported as unique. |
+| Lookup with mismatched casing in table/schema name | May return empty; verify DBMS identifier rules. |
+| Table without PK or driver omitting FK name | No `NullPointerException`; missing metadata handled cleanly. |
+| After adding/dropping an index in test environment | Verify metadata updates accordingly and cache is refreshed if used. |
 
-Kiểm thử nên chạy trên đúng **JDBC driver, phiên bản DBMS và quyền truy cập** của ứng dụng. Chỉ dựa vào kết quả in ra từ một driver trên máy phát triển không đủ để khẳng định công cụ sẽ hoạt động giống nhau trên mọi hệ quản trị.
+Tests should run against the application's exact **JDBC driver, DBMS version, and access privileges**. Relying only on output printed by a single driver on a developer machine is not enough to claim a tool works identically across all DBMSs.
 
-## 11. Ghi nhớ
+## 11. Summary
 
-Trong JDBC, **`DatabaseMetaData`** là cổng chuẩn để đọc khóa chính, khóa ngoại và chỉ mục. Dùng `getPrimaryKeys()` để xác định các cột PK và `KEY_SEQ`; `getImportedKeys()`/`getExportedKeys()` để xác định chiều quan hệ cha–con và cặp cột FK; `getIndexInfo()` để xem thứ tự cột index, tính unique và thông tin chỉ mục. Luôn truyền đúng catalog/schema/table, đóng các `ResultSet`, phân biệt **constraint với index**, và kiểm chứng những khác biệt driver/DBMS trước khi dùng metadata để ra quyết định về migration hoặc hiệu năng.
+In JDBC, **`DatabaseMetaData`** is the standard gateway for reading primary keys, foreign keys, and indexes. Use `getPrimaryKeys()` to determine PK columns and `KEY_SEQ`; `getImportedKeys()`/`getExportedKeys()` to determine parent–child relationship direction and FK column pairs; and `getIndexInfo()` to inspect index column order, uniqueness, and index details. Always pass the right catalog/schema/table, close `ResultSet`s, distinguish **constraints from indexes**, and verify driver/DBMS differences before using metadata to make migration or performance decisions.

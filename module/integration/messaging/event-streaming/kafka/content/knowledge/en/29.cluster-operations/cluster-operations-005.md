@@ -1,12 +1,12 @@
-# Cân bằng replica, leader và dung lượng đĩa
+# Balancing Replicas, Leaders, and Disk Capacity
 
-Kafka lưu mỗi partition thành một tập replica phân bố trên các broker. Một replica trong tập là leader, nhận produce/fetch request và điều phối replication; các replica còn lại theo kịp log của leader. Khi partition hoặc replica phân bố lệch, một số broker có thể chịu nhiều request, network và disk I/O hơn phần còn lại. Nếu dung lượng đĩa cũng lệch, broker có thể chạm ngưỡng đầy dù toàn cluster vẫn còn nhiều dung lượng trống.
+Kafka stores each partition as a set of replicas distributed across brokers. One replica in the set is the leader, receiving produce/fetch requests and coordinating replication; the remaining replicas keep up with the leader's log. When partitions or replicas are unevenly distributed, some brokers can handle more requests, network traffic, and disk I/O than the rest. If disk usage is also skewed, a broker can approach full capacity even when the overall cluster still has ample free space.
 
-Vận hành cân bằng cần xem ba lớp riêng: **replica placement** quyết định dữ liệu nằm trên broker nào; **leader placement** quyết định broker nào phục vụ traffic chính; **log directory placement** quyết định replica nằm trên ổ/đường dẫn nào bên trong một broker. Ba lớp có liên quan nhưng không phải một thao tác duy nhất. Cân bằng đúng giúp phân tán tải và headroom, đồng thời vẫn giữ replication, ISR và khả năng phục hồi.
+Balanced operations require addressing three distinct layers: **replica placement** determines which brokers hold data; **leader placement** determines which brokers serve primary traffic; **log directory placement** determines which disk/path inside a broker holds each replica. These three layers are related, but they are not a single operation. Proper balancing distributes load and headroom while preserving replication, ISR, and recoverability.
 
-## 1. Phân biệt replica, leader và log directory
+## 1. Distinguishing Replicas, Leaders, and Log Directories
 
-Một topic có nhiều partition. Mỗi partition có replication factor (RF), tức số bản sao được cấu hình. Ví dụ RF=3 có một leader và hai follower:
+A topic has multiple partitions. Each partition has a replication factor (RF), the configured number of copies. For example, RF=3 has one leader and two followers:
 
 ~~~mermaid
 flowchart LR
@@ -18,49 +18,49 @@ flowchart LR
     F3 --> D3[("Log directory")]
 ~~~
 
-| Khái niệm | Ý nghĩa | Cân bằng tác động đến |
+| Concept | Meaning | Balancing affects |
 |---|---|---|
-| Replica | Bản sao log của một partition trên broker | Disk, network replication, recovery |
-| Leader replica | Replica đang phục vụ ghi và đọc theo cơ chế leader/follower | Produce/fetch traffic, request load |
-| Follower replica | Replica fetch dữ liệu từ leader để theo kịp log | Network, disk write và replication lag |
-| Log directory | Thư mục/volume lưu segment của replica trên broker | Dung lượng và I/O giữa các ổ |
-| ISR | Tập replica đang đủ điều kiện đồng bộ với leader | Durability và khả năng bầu leader an toàn |
+| Replica | Copy of a partition's log on a broker | Disk, replication network, recovery |
+| Leader replica | Replica currently serving writes and reads under the leader/follower model | Produce/fetch traffic, request load |
+| Follower replica | Replica fetching data from the leader to keep up with the log | Network, disk writes, and replication lag |
+| Log directory | Directory/volume storing a replica's segments on a broker | Capacity and I/O across disks |
+| ISR | Set of replicas currently eligible and in sync with the leader | Durability and safe leader election capability |
 
-Một broker có thể giữ nhiều replica nhưng chỉ một phần trong số đó là leader. Vì vậy, cân bằng tổng replica count chưa chắc cân bằng request load. Ngược lại, leader count bằng nhau chưa chắc disk usage bằng nhau vì partition có kích thước và throughput khác nhau.
+A broker may hold many replicas while only a fraction of them are leaders. Therefore, balancing total replica counts does not guarantee balanced request load. Conversely, equal leader counts do not guarantee equal disk usage because partitions vary in size and throughput.
 
-## 2. Ba loại mất cân bằng thường gặp
+## 2. Three Common Types of Imbalance
 
 ### Replica imbalance
 
-Một số broker chứa quá nhiều replica, trong khi broker khác còn ít replica hoặc nhiều dung lượng trống. Điều này có thể làm disk usage, follower replication traffic và recovery time lệch nhau.
+Some brokers hold too many replicas while others hold few replicas or have plenty of free capacity. This can skew disk usage, follower replication traffic, and recovery times.
 
 ### Leader imbalance
 
-Một broker giữ quá nhiều leader partition. Broker đó nhận phần lớn produce request và thường cả consumer fetch request, làm CPU, network và request handler bận hơn các broker khác.
+One broker holds too many partition leaders. That broker handles most produce requests and often consumer fetch requests as well, making its CPU, network, and request handlers busier than other brokers.
 
 ### Disk/log directory imbalance
 
-Một broker có nhiều volume hoặc log directory nhưng replica tập trung vào một volume. Một disk có thể gần đầy hoặc có latency cao trong khi volume khác còn trống.
+A broker has multiple volumes or log directories, yet replicas are concentrated on one volume. One disk may become nearly full or show high latency while other volumes remain largely empty.
 
 ~~~mermaid
 flowchart TD
-    A["Thu thập replica, leader, disk và traffic metrics"] --> B{"Loại mất cân bằng?"}
+    A["Collect replica, leader, disk, and traffic metrics"] --> B{"Type of imbalance?"}
     B --> C["Replica placement"]
     B --> D["Leader placement"]
     B --> E["Log directory placement"]
-    C --> F["Replica reassignment giữa broker"]
+    C --> F["Inter-broker replica reassignment"]
     D --> G["Preferred leader election / reassignment"]
     E --> H["Replica log-dir reassignment"]
-    F --> I["Verify ISR, traffic và disk"]
+    F --> I["Verify ISR, traffic, and disk"]
     G --> I
     H --> I
 ~~~
 
-Trước khi thay đổi, cần xác định đúng lớp mất cân bằng. Chạy preferred leader election không di chuyển replica sang broker khác. Di chuyển replica không nhất thiết làm leader traffic cân bằng ngay. Thêm disk vào broker cũng không tự động chuyển mọi replica cũ sang volume mới.
+Before making changes, identify the exact imbalance layer. Running preferred leader election does not move replicas to other brokers. Moving replicas does not necessarily balance leader traffic immediately. Adding a disk to a broker also does not automatically move existing replicas onto the new volume.
 
-## 3. Thu thập trạng thái hiện tại
+## 3. Gathering Current State
 
-Bắt đầu bằng việc chụp lại phân bố partition, replica, leader và ISR:
+Start by capturing partition, replica, leader, and ISR distribution:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -68,14 +68,14 @@ bin/kafka-topics.sh \
   --describe
 ~~~
 
-Kết quả có các trường quan trọng:
+Key fields in the output:
 
 - Partition: partition index.
-- Leader: broker ID đang làm leader.
-- Replicas: danh sách broker giữ replica theo thứ tự assignment.
-- Isr: tập replica hiện đồng bộ.
+- Leader: broker ID currently acting as leader.
+- Replicas: list of brokers holding replicas in assignment order.
+- Isr: set of replicas currently in sync.
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic: orders  Partition: 0  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
@@ -83,9 +83,9 @@ Topic: orders  Partition: 1  Leader: 1  Replicas: 1,3,4  Isr: 1,3,4
 Topic: orders  Partition: 2  Leader: 2  Replicas: 2,3,4  Isr: 2,3,4
 ~~~
 
-Trong ví dụ, broker 1 đang làm leader cho hai partition, còn broker 2 làm leader cho một partition. Chỉ ba dòng chưa đủ kết luận cluster mất cân bằng; cần thống kê toàn bộ topic, partition, leader, replica size và traffic.
+In this example, broker 1 is leader for two partitions, while broker 2 leads one partition. Three lines alone are not enough to conclude the cluster is unbalanced; you need statistics across all topics, partitions, leaders, replica sizes, and traffic.
 
-### Kiểm tra log directory và kích thước replica
+### Inspecting log directories and replica sizes
 
 ~~~bash
 bin/kafka-log-dirs.sh \
@@ -94,105 +94,105 @@ bin/kafka-log-dirs.sh \
   --broker-list 1,2,3,4
 ~~~
 
-Lệnh trả về log directory, replica partition và kích thước log theo broker. Dùng kết quả để tìm:
+This command returns log directories, replica partitions, and log sizes per broker. Use the output to find:
 
-- Volume nào gần đầy.
-- Replica nào chiếm nhiều dung lượng.
-- Broker nào chứa nhiều dữ liệu hơn dự kiến.
-- Log directory nào offline hoặc có lỗi.
+- Which volumes are nearly full.
+- Which replicas consume the most space.
+- Which brokers hold more data than expected.
+- Which log directories are offline or reporting errors.
 
-Kiểm tra cả filesystem metrics ở hệ điều hành: dung lượng còn trống, inode, disk utilization, read/write latency và queue depth. Kafka log size không bao gồm toàn bộ chi phí ngoài filesystem như log ứng dụng, file tạm hoặc dữ liệu khác cùng volume.
+Also check OS-level filesystem metrics: free space, inodes, disk utilization, read/write latency, and queue depth. Kafka log sizes do not include non-Kafka filesystem overhead such as application logs, temporary files, or other data sharing the same volume.
 
-### Thu thập leader và traffic metrics
+### Collecting leader and traffic metrics
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- Số leader partition trên mỗi broker.
-- Tổng replica count và tổng replica bytes trên mỗi broker.
-- Produce/fetch bytes và request rate theo broker/topic.
-- Request handler idle, network processor idle và request latency.
-- Under-replicated partitions, ISR shrink/expand và offline partitions.
-- Disk free bytes, I/O latency và throughput theo từng log directory.
+- Leader partition count per broker.
+- Total replica count and total replica bytes per broker.
+- Produce/fetch bytes and request rates per broker/topic.
+- Request handler idle, network processor idle, and request latency.
+- Under-replicated partitions, ISR shrinks/expands, and offline partitions.
+- Disk free bytes, I/O latency, and throughput per log directory.
 
-Đếm leader chỉ là proxy. Một leader của partition có traffic rất cao có thể nặng hơn nhiều leader partition ít hoạt động. Khi có metrics theo topic/partition, ưu tiên cân bằng theo traffic và kích thước dữ liệu thay vì chỉ đếm số lượng.
+Leader count is only a proxy. A leader for a very high-traffic partition can be heavier than many leaders of low-activity partitions. When per-topic/partition metrics are available, prioritize balancing by traffic and data size rather than count alone.
 
-## 4. Lập bảng cân bằng trước khi thay đổi
+## 4. Building a Balance Table Before Making Changes
 
-Tạo inventory cho từng broker:
+Create a per-broker inventory:
 
 | Broker | Leader count | Replica count | Replica bytes | Disk used | Disk free | Produce/fetch load |
 |---|---:|---:|---:|---:|---:|---|
-| 1 | 120 | 360 | 4,2 TB | 78% | 22% | Cao |
-| 2 | 95 | 340 | 3,8 TB | 70% | 30% | Trung bình |
-| 3 | 70 | 310 | 3,1 TB | 61% | 39% | Thấp |
-| 4 | 75 | 320 | 3,4 TB | 66% | 34% | Trung bình |
+| 1 | 120 | 360 | 4.2 TB | 78% | 22% | High |
+| 2 | 95 | 340 | 3.8 TB | 70% | 30% | Medium |
+| 3 | 70 | 310 | 3.1 TB | 61% | 39% | Low |
+| 4 | 75 | 320 | 3.4 TB | 66% | 34% | Medium |
 
-Đây là dữ liệu minh họa. Bảng thực tế cần tính theo volume/log directory và ghi rõ thời điểm snapshot.
+This is illustrative data. An actual table should break down by volume/log directory and record the snapshot timestamp.
 
-Một cluster có thể có replica count gần bằng nhau nhưng replica bytes chênh lệch lớn. Tương tự, leader count bằng nhau nhưng throughput khác nhau do partition hot key hoặc workload không đồng đều. Đặt mục tiêu cân bằng theo nhiều chỉ số:
+A cluster can have nearly equal replica counts yet large discrepancies in replica bytes. Likewise, equal leader counts can yield uneven throughput due to hot keys or skewed workloads. Set balancing objectives across multiple metrics:
 
-1. Không broker nào vượt ngưỡng disk capacity đã định.
-2. Replica bytes phân bố hợp lý theo dung lượng và hiệu năng volume.
-3. Leader traffic không tập trung quá mức vào một số broker.
-4. Replica của cùng partition không vi phạm fault domain/rack placement.
-5. ISR ổn định trong suốt quá trình thay đổi.
+1. No broker exceeds the defined disk capacity threshold.
+2. Replica bytes are reasonably distributed by volume capacity and performance.
+3. Leader traffic is not overly concentrated on a few brokers.
+4. Replicas of the same partition do not violate fault-domain/rack placement.
+5. ISR remains stable throughout the change.
 
-Không cố đạt các con số bằng nhau tuyệt đối. Dung lượng disk, network và phần cứng broker có thể khác nhau; cân bằng phải xét capacity thực tế của từng broker.
+Do not force every number to be strictly identical. Broker disk sizes, networks, and hardware may differ; balancing must account for each broker's actual capacity.
 
-## 5. Tính dung lượng đĩa và headroom
+## 5. Calculating Disk Capacity and Headroom
 
-Ước lượng dung lượng topic trước replication. Tốc độ đầu vào trong công thức nên là tốc độ byte thực sự được lưu trên log sau compression, hoặc phải được điều chỉnh từ ingress rate theo compression ratio:
+Estimate topic capacity before replication. The input rate in the formula should be the byte rate actually persisted to the log after compression, or adjusted from ingress rate by the compression ratio:
 
 \[
 LogicalStorage \approx IngressBytesPerSecond \times RetentionSeconds
 \]
 
-Dung lượng vật lý toàn cluster cho topic có thể ước lượng:
+Total physical storage across the cluster for a topic can be estimated as:
 
 \[
 PhysicalStorage \approx LogicalStorage \times ReplicationFactor
 \]
 
-Đây là ước lượng ban đầu. Cần điều chỉnh theo compression, compaction, retention.bytes, segment/index overhead, transaction metadata, internal topics và phân bố thực tế.
+This is an initial estimate. Adjust for compression, compaction, `retention.bytes`, segment/index overhead, transaction metadata, internal topics, and actual distribution.
 
-Ví dụ topic tăng dữ liệu trên log trung bình 20 MiB/s sau compression, retention 3 ngày và RF=3:
+For example, a topic growing on log at an average of 20 MiB/s after compression, 3-day retention, and RF=3:
 
 \[
-LogicalStorage \approx 20 \times 86.400 \times 3
-= 5.184.000\ MiB \approx 4,94\ TiB
+LogicalStorage \approx 20 \times 86{,}400 \times 3
+= 5{,}184{,}000\text{ MiB} \approx 4.94\text{ TiB}
 \]
 
 \[
-PhysicalStorage \approx 4,94 \times 3 = 14,82\ TiB
+PhysicalStorage \approx 4.94 \times 3 = 14.82\text{ TiB}
 \]
 
-Nếu có 6 broker với phân bố lý tưởng, mỗi broker giữ trung bình khoảng 2,47 TiB cho topic này. Thực tế phải cộng các topic khác, internal topics và headroom; leader/follower placement và partition size có thể làm từng broker lệch khỏi trung bình.
+With 6 brokers ideally balanced, each broker stores an average of about 2.47 TiB for this topic. In practice, add other topics, internal topics, and headroom; leader/follower placement and partition sizes can cause individual brokers to deviate from the average.
 
-### Dành headroom cho vận hành
+### Reserving operational headroom
 
-Không lập kế hoạch để disk chạy sát 100%. Kafka cần khoảng trống để:
+Never plan for disks to run near 100%. Kafka needs free space to:
 
-- Tiếp nhận dữ liệu mới trong lúc retention chưa xóa segment cũ.
-- Reassign replica và giữ đồng thời nguồn/đích trong thời gian copy.
-- Phục hồi sau broker failure hoặc rolling maintenance.
-- Chịu burst traffic và thay đổi retention.
-- Cho hệ điều hành và tiến trình khác hoạt động ổn định.
+- Ingest new data while retention has not yet deleted old segments.
+- Reassign replicas and hold both source and target copies during copying.
+- Recover from broker failures or rolling maintenance.
+- Absorb traffic bursts and retention changes.
+- Keep the OS and other processes operating stably.
 
-Mức headroom 20–30% có thể dùng làm điểm bắt đầu cho một số môi trường, nhưng không phải ngưỡng phổ quát. Chọn theo tốc độ tăng dữ liệu, thời gian phát hiện/phản ứng, tốc độ reassignment, dung lượng volume và kịch bản mất một broker.
+A 20–30% headroom figure can serve as a starting point in some environments, though it is not a universal threshold. Choose based on data growth rate, detection/response time, reassignment speed, volume size, and single-broker loss scenarios.
 
-Với từng broker hoặc volume, tính:
+For each broker or volume, calculate:
 
 \[
 RequiredFreeSpace \geq GrowthDuringResponseWindow + ReassignmentReserve
 \]
 
-Nếu broker có thể phải nhận thêm replica khi một broker khác mất, capacity planning phải mô phỏng tình huống degraded cluster, không chỉ trạng thái bình thường.
+If a broker may need to absorb additional replicas when another broker fails, capacity planning must model degraded cluster states, not just steady state.
 
-## 6. Replica placement và rack awareness
+## 6. Replica Placement and Rack Awareness
 
-Replica placement quyết định broker nào giữ bản sao của mỗi partition. Mục tiêu không chỉ là chia đều số replica mà còn phải tách failure domain.
+Replica placement determines which brokers store copies of each partition. The goal is not only evenly spreading replica counts, but also separating failure domains.
 
-Nếu có ba rack, partition RF=3 nên được phân bố qua ba rack khi hạ tầng và cấu hình hỗ trợ:
+With three racks, an RF=3 partition should be spread across three racks when infrastructure and configuration support it:
 
 ~~~text
 orders-0:
@@ -201,33 +201,33 @@ orders-0:
   follower -> broker-7 / rack-c
 ~~~
 
-Cấu hình broker rack:
+Broker rack configuration:
 
 ~~~properties
 broker.rack=rack-a
 ~~~
 
-Mỗi broker phải khai báo rack đúng với vị trí vật lý/availability zone. Kafka có thể dùng rack awareness trong replica assignment để tránh đặt các replica của cùng partition trong cùng rack khi đủ broker và điều kiện phù hợp.
+Every broker must declare the rack matching its physical location/availability zone. Kafka can use rack awareness during replica assignment to avoid placing replicas of the same partition in the same rack when sufficient brokers and conditions exist.
 
-Kiểm tra:
+Verify:
 
-- Mỗi broker có broker.rack chính xác và nhất quán.
-- Số rack và số broker mỗi rack đủ cho replication factor.
-- Reassignment JSON không vô tình đưa hai replica cùng partition về cùng failure domain.
-- Broker mới được khai báo đúng rack trước khi đưa vào assignment.
+- Each broker has an accurate and consistent `broker.rack`.
+- Rack count and brokers per rack are sufficient for the replication factor.
+- Reassignment JSON does not accidentally place two replicas of the same partition in the same failure domain.
+- New brokers declare the right rack before being included in assignments.
 
-Rack awareness không thay thế replication factor, ISR hoặc backup. Nếu toàn bộ rack mất, partition vẫn cần replica ở rack khác đủ đồng bộ để tiếp tục hoạt động.
+Rack awareness does not replace replication factor, ISR, or backups. If an entire rack fails, partitions still need enough synchronized replicas in other racks to keep operating.
 
-## 7. Di chuyển replica giữa broker bằng reassignment
+## 7. Moving Replicas Between Brokers via Reassignment
 
-Replica reassignment thay đổi danh sách broker lưu replica cho một partition. Đây là thao tác phù hợp khi:
+Replica reassignment changes the list of brokers storing replicas for a partition. This is the right operation when:
 
-- Thêm broker mới và muốn phân phối lại dữ liệu.
-- Chuẩn bị loại bỏ broker cũ.
-- Một broker gần đầy trong khi broker khác còn capacity.
-- Cần sửa replica placement hoặc rack distribution.
+- Adding a new broker and redistributing data.
+- Preparing to decommission an old broker.
+- One broker is nearly full while others have remaining capacity.
+- Fixing replica placement or rack distribution.
 
-Ví dụ partition orders-0 hiện có replicas 1,2,3; muốn chuyển sang 2,3,4:
+For example, partition `orders-0` currently has replicas `1,2,3` and needs to move to `2,3,4`:
 
 ~~~json
 {
@@ -242,7 +242,7 @@ Ví dụ partition orders-0 hiện có replicas 1,2,3; muốn chuyển sang 2,3,
 }
 ~~~
 
-Lưu JSON vào file reassignment đã được review, sau đó thực hiện:
+Save the JSON into a reviewed reassignment file, then execute:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -251,7 +251,7 @@ bin/kafka-reassign-partitions.sh \
   --execute
 ~~~
 
-Kiểm tra tiến độ:
+Check progress:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -260,11 +260,11 @@ bin/kafka-reassign-partitions.sh \
   --verify
 ~~~
 
-Kafka tạo replica ở broker đích, copy dữ liệu và đưa replica mới vào trạng thái phù hợp trước khi hoàn tất thay đổi assignment. Trong quá trình copy, broker nguồn và đích cùng chịu thêm disk/network I/O. Không xóa dữ liệu replica cũ bằng tay để ép reassignment hoàn thành.
+Kafka creates the replica on the destination broker, copies data, and brings the new replica into the appropriate state before finalizing the assignment change. During copying, both source and destination brokers incur extra disk/network I/O. Never delete old replica data manually to force reassignment completion.
 
-### Sinh assignment gợi ý
+### Generating a suggested assignment
 
-Với danh sách topic cần di chuyển và danh sách broker đích, có thể dùng chế độ generate:
+Given a list of topics to move and target brokers, you can use `--generate`:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -274,11 +274,11 @@ bin/kafka-reassign-partitions.sh \
   --generate
 ~~~
 
-Kết quả generate là đề xuất assignment, không phải lệnh đã áp dụng. Review JSON để kiểm tra replica count, rack distribution, broker capacity và leader placement trước khi chạy execute.
+The output of `--generate` is a proposed assignment, not an applied command. Review the JSON to check replica counts, rack distribution, broker capacity, and leader placement before running `--execute`.
 
-### Throttle reassignment
+### Throttling reassignment
 
-Replica copy có thể tranh network và disk với traffic production. Khi chạy reassignment lớn, đặt throttle phù hợp theo hỗ trợ của Kafka version:
+Replica copying can contend for network and disk with production traffic. When running large reassignments, set an appropriate throttle as supported by your Kafka version:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -288,15 +288,15 @@ bin/kafka-reassign-partitions.sh \
   --throttle 10485760
 ~~~
 
-Ví dụ giới hạn replication reassignment ở khoảng 10 MiB/s theo cơ chế CLI tương ứng. Kiểm tra help và tài liệu đúng Kafka release vì option, phạm vi và cách áp dụng throttle có thể thay đổi. Bắt đầu với tốc độ thấp, quan sát ISR, request latency, disk/network và tăng dần nếu cluster còn headroom.
+This example caps reassignment replication at roughly 10 MiB/s using the corresponding CLI mechanism. Check `--help` and documentation for your exact Kafka release, as options, scope, and throttle application behavior can vary. Start with a low rate, observe ISR, request latency, and disk/network, and raise gradually if the cluster has headroom.
 
-Không throttle quá thấp khiến reassignment kéo dài nhiều ngày trong khi broker nguồn sắp đầy. Không throttle quá cao làm replication traffic ảnh hưởng producer/consumer và ISR.
+Do not throttle so low that reassignment drags on for days while a source broker is filling up. Do not throttle so high that replication traffic degrades producers/consumers and ISR.
 
-## 8. Cân bằng leader bằng preferred leader election
+## 8. Balancing Leaders with Preferred Leader Election
 
-Khi replica placement đã đúng nhưng leader tập trung vào một số broker, có thể đưa leader về preferred replica. Danh sách replica trong assignment có thứ tự; replica đầu tiên là preferred replica.
+When replica placement is sound yet leaders remain concentrated on a subset of brokers, you can move leaders back to their preferred replicas. The replica list in an assignment is ordered; the first replica is the preferred replica.
 
-Ví dụ partition có replicas [1,2,3], broker 1 là preferred replica. Nếu broker 2 đang làm leader nhưng broker 1 đã trong ISR, preferred leader election có thể chuyển leader về broker 1.
+For example, if a partition has replicas `[1,2,3]`, broker 1 is the preferred replica. If broker 2 is currently leader while broker 1 is in the ISR, preferred leader election can move leadership back to broker 1.
 
 ~~~bash
 bin/kafka-leader-election.sh \
@@ -305,7 +305,7 @@ bin/kafka-leader-election.sh \
   --all-topic-partitions
 ~~~
 
-Có thể giới hạn theo topic/partition bằng option tương ứng của CLI:
+You can scope to specific topics/partitions using the CLI's corresponding options:
 
 ~~~bash
 bin/kafka-leader-election.sh \
@@ -315,11 +315,11 @@ bin/kafka-leader-election.sh \
   --partition 0
 ~~~
 
-Preferred leader election không copy dữ liệu và không thay đổi replica assignment. Nó chỉ chuyển leadership về preferred replica nếu replica đó đủ điều kiện. Nếu preferred replica không nằm trong ISR, election có thể không thực hiện được cho partition đó.
+Preferred leader election does not copy data and does not alter replica assignments. It only transfers leadership to the preferred replica if that replica is eligible. If the preferred replica is not in the ISR, election may not proceed for that partition.
 
-### Tự động cân bằng preferred leader
+### Automatic preferred leader balancing
 
-Broker có các cấu hình liên quan tới preferred replica election, thường gồm:
+Brokers have configurations related to preferred replica election, typically including:
 
 ~~~properties
 auto.leader.rebalance.enable=true
@@ -327,25 +327,25 @@ leader.imbalance.per.broker.percentage=10
 leader.imbalance.check.interval.seconds=300
 ~~~
 
-Tự động cân bằng có thể giúp leader quay về preferred replica sau khi broker phục hồi. Nhưng nếu preferred replica assignment ban đầu vốn không cân bằng theo traffic hoặc broker capacity, auto rebalance không giải quyết được gốc rễ. Hãy thiết kế assignment hợp lý trước.
+Automatic balancing can help return leaders to preferred replicas after a broker recovers. However, if the original preferred replica assignment is unbalanced by traffic or broker capacity, auto-rebalance does not solve the root cause. Design a sound assignment first.
 
-### Không nhầm preferred election với unclean election
+### Do not confuse preferred election with unclean election
 
-Preferred election chỉ chọn preferred replica đủ điều kiện. Unclean leader election có thể chọn replica không thuộc ISR khi không còn replica ISR khả dụng; việc này có nguy cơ mất dữ liệu đã được ghi ở leader cũ nhưng chưa replicate tới replica được chọn.
+Preferred election only selects an eligible preferred replica. Unclean leader election can select an out-of-ISR replica when no ISR replicas are available; this risks losing data written on the old leader that was not replicated to the chosen replica.
 
-Không dùng unclean election như công cụ cân bằng leader. Chỉ xem xét trong quy trình disaster recovery đã chấp nhận rõ rủi ro mất dữ liệu và có phê duyệt vận hành.
+Never use unclean election as a leader-balancing tool. Consider it only in disaster recovery procedures where data-loss risk is explicitly accepted and operationally approved.
 
-## 9. Cân bằng log directory trong một broker
+## 9. Balancing Log Directories Within a Broker
 
-Broker có thể cấu hình nhiều đường dẫn log:
+A broker can configure multiple log paths:
 
 ~~~properties
 log.dirs=/data/kafka-1,/data/kafka-2,/data/kafka-3
 ~~~
 
-Một partition replica được lưu trong một log directory trên broker. Nếu một volume gần đầy, có thể di chuyển replica sang log directory khác trong cùng broker bằng replica log-dir reassignment, không cần đổi broker placement.
+Each partition replica is stored in one log directory on the broker. If one volume nears capacity, you can move replicas to another log directory on the same broker via replica log-dir reassignment without changing broker placement.
 
-Ví dụ reassignment JSON chỉ định log directory đích cho từng replica:
+Example reassignment JSON specifying target log directories per replica:
 
 ~~~json
 {
@@ -361,150 +361,150 @@ Ví dụ reassignment JSON chỉ định log directory đích cho từng replica
 }
 ~~~
 
-Trong ví dụ, replica trên broker 1 được chỉ định sang /data/kafka-2; các replica khác giữ lựa chọn directory do broker quyết định. Danh sách log_dirs tương ứng theo thứ tự với danh sách replicas. Kiểm tra cú pháp, khả năng hỗ trợ và đường dẫn hợp lệ theo Kafka version và OS.
+In this example, the replica on broker 1 is targeted to `/data/kafka-2`; the other replicas keep broker-selected directories. The `log_dirs` list corresponds positionally to the `replicas` list. Verify syntax, support, and valid paths for your Kafka version and OS.
 
-Thực hiện bằng kafka-reassign-partitions với JSON file như ví dụ reassignment; theo dõi tiến độ bằng verify và kafka-log-dirs. Một số phiên bản có throttle riêng cho replica alter log dirs; xác nhận option trước khi sử dụng.
+Execute using `kafka-reassign-partitions` with the JSON file just like a standard reassignment; monitor progress using `--verify` and `kafka-log-dirs`. Some versions provide a dedicated throttle for `replica alter log dirs`; verify the option before use.
 
-Không xóa thư mục partition thủ công để giải phóng disk. Việc đó có thể làm replica offline hoặc mất dữ liệu. Dùng API reassignment để Kafka quản lý quá trình copy và cập nhật metadata.
+Never manually delete partition directories to free disk space. Doing so can make replicas offline or lose data. Use the reassignment API so Kafka manages copying and metadata updates.
 
-## 10. Thêm broker, loại broker và rebalance
+## 10. Adding Brokers, Removing Brokers, and Rebalancing
 
-### Khi thêm broker
+### When adding a broker
 
-Broker mới không tự động nhận lại toàn bộ replica cũ. Nó có thể tham gia cluster và nhận partition mới hoặc replica khi có assignment mới, nhưng để phân bố lại dữ liệu hiện có thường cần reassignment hoặc công cụ cân bằng như Cruise Control.
+A new broker does not automatically inherit existing replicas. It can join the cluster and receive new partitions or replicas under new assignments, but redistributing existing data typically requires reassignment or a balancing tool such as Cruise Control.
 
-Quy trình:
+Procedure:
 
-1. Cài broker, cấu hình ID duy nhất, listener, storage, rack và security.
-2. Xác nhận broker đã đăng ký và hoạt động ổn định.
-3. Kiểm tra disk/network/capacity trước khi nhận replica.
-4. Sinh reassignment plan cho các topic cần phân phối lại.
-5. Review RF, rack placement, leader distribution và bytes.
-6. Execute theo batch có throttle.
-7. Verify ISR, disk và traffic sau từng batch.
+1. Install the broker, configure a unique ID, listeners, storage, rack, and security.
+2. Confirm the broker has registered and is operating stably.
+3. Verify disk/network/capacity before assigning replicas.
+4. Generate a reassignment plan for the topics to redistribute.
+5. Review RF, rack placement, leader distribution, and bytes.
+6. Execute in throttled batches.
+7. Verify ISR, disk, and traffic after each batch.
 
-### Khi loại broker
+### When removing a broker
 
-Không dừng hoặc xóa broker khỏi hạ tầng trước khi di chuyển các replica cần giữ khỏi broker đó. Broker có thể đang là leader hoặc replica duy nhất còn ISR cho một partition.
+Do not stop or delete a broker from infrastructure before moving off the replicas you need to keep. The broker may be acting as leader or the sole remaining ISR replica for a partition.
 
-Quy trình tổng quát:
+General procedure:
 
-1. Liệt kê mọi replica và leader trên broker cần loại.
-2. Chọn broker đích còn đủ capacity và đúng rack policy.
-3. Reassign tất cả replica cần giữ sang broker đích.
-4. Chờ reassignment hoàn tất và xác nhận ISR đủ.
-5. Xác nhận broker không còn replica được quản lý và không còn leader.
-6. Thực hiện quy trình decommission theo Kafka release và kiến trúc KRaft đang dùng.
+1. List all replicas and leaders on the broker to be removed.
+2. Select destination brokers with sufficient capacity and matching rack policies.
+3. Reassign all needed replicas to destination brokers.
+4. Wait for reassignment to finish and confirm sufficient ISR.
+5. Confirm the broker holds no managed replicas and zero leaders.
+6. Follow the decommission procedure for your Kafka release and KRaft architecture.
 
-Nếu cluster không đủ capacity để chứa dữ liệu sau khi loại một broker, cần mở rộng broker/disk hoặc giảm dữ liệu theo retention policy trước khi decommission.
+If the cluster lacks capacity to hold the data after removing a broker, expand brokers/disks or reduce data per approved retention policy before decommissioning.
 
-## 11. Cân bằng theo dung lượng, không chỉ số replica
+## 11. Balancing by Storage Size, Not Just Replica Count
 
-Hai partition có thể khác nhau nhiều lần về kích thước. Ví dụ broker A có 100 replica mỗi replica 10 GB, broker B có 80 replica mỗi replica 100 GB. Broker B giữ ít replica hơn nhưng chứa nhiều dữ liệu hơn.
+Two partitions can differ in size by orders of magnitude. For example, broker A holds 100 replicas of 10 GB each, while broker B holds 80 replicas of 100 GB each. Broker B holds fewer replicas yet stores far more data.
 
-Để lập kế hoạch, dùng các trọng số:
+For planning, use weighted metrics:
 
-- Replica bytes trên disk.
-- Leader bytes ingress/egress hoặc request rate.
+- Replica bytes on disk.
+- Leader ingress/egress bytes or request rates.
 - Follower replication bytes.
-- Disk throughput và latency.
-- Broker CPU, network và request handler utilization.
-- Dung lượng volume và tốc độ tăng dữ liệu.
+- Disk throughput and latency.
+- Broker CPU, network, and request handler utilization.
+- Volume capacity and data growth rate.
 
-Với broker có phần cứng không đồng nhất, có thể dùng capacity weight thay vì chia đều. Broker có disk nhỏ hoặc network yếu không nên nhận cùng số replica bytes như broker lớn.
+For brokers with heterogeneous hardware, apply capacity weights instead of equal counts. A broker with smaller disks or weaker networking should not receive as many replica bytes as a larger broker.
 
-### Partition hotness và key skew
+### Partition hotness and key skew
 
-Nếu một partition có traffic cao do key phân bố lệch, di chuyển replica sang broker khác có thể chuyển tải sang broker mới nhưng không loại bỏ hot partition. Cần xem producer key distribution, partitioner, consumer assignment và khả năng tăng partition/repartition. Tăng partition có thể ảnh hưởng key ordering và stateful consumer; không dùng như biện pháp tức thời khi chưa đánh giá.
+If one partition experiences high traffic due to skewed key distribution, moving its replica to another broker shifts the load to the new broker without eliminating the hot partition. Inspect producer key distribution, partitioners, consumer assignments, and the feasibility of increasing partitions/repartitioning. Increasing partitions can affect key ordering and stateful consumers; do not treat it as an instant fix without evaluation.
 
-## 12. KRaft metadata quorum không phải data replica
+## 12. KRaft Metadata Quorum Is Not a Data Replica
 
-Trong KRaft, controller quorum lưu metadata log của cluster và bầu controller leader. Đây là một mặt phẳng điều khiển riêng với replica log của topic.
+In KRaft, the controller quorum stores the cluster metadata log and elects the controller leader. It is a separate control plane from topic partition replica logs.
 
-| Thành phần | Vai trò | Cân bằng liên quan |
+| Component | Role | Related balancing |
 |---|---|---|
-| Broker data replicas | Lưu partition data và phục vụ produce/fetch | Replica reassignment, leader election, log-dir movement |
-| KRaft controller quorum | Lưu metadata và điều phối metadata changes | Controller membership, quorum availability và controller placement |
+| Broker data replicas | Store partition data and serve produce/fetch | Replica reassignment, leader election, log-dir movement |
+| KRaft controller quorum | Store metadata and coordinate metadata changes | Controller membership, quorum availability, and controller placement |
 
-Di chuyển replica của topic không làm di chuyển controller quorum. Tương tự, cân bằng controller không tự phân phối lại dữ liệu partition. Với cluster KRaft, theo dõi controller quorum health riêng; không thực hiện thao tác broker decommission nếu chưa hiểu vai trò controller/broker của node và yêu cầu quorum theo phiên bản triển khai.
+Moving topic replicas does not move the controller quorum. Likewise, balancing controllers does not automatically redistribute partition data. In KRaft clusters, monitor controller quorum health separately; do not decommission a broker without understanding the node's controller/broker roles and quorum requirements for your deployed version.
 
-## 13. Tác động của reassignment tới ISR và durability
+## 13. Impact of Reassignment on ISR and Durability
 
-Reassignment làm phát sinh replication traffic. Trong thời gian copy:
+Reassignment generates replication traffic. During copying:
 
-- Replica đích cần bắt kịp dữ liệu từ leader.
-- Broker nguồn/đích tiêu thụ disk và network.
-- ISR có thể thay đổi nếu replica chậm hoặc broker chịu tải.
-- Request latency producer/consumer có thể tăng.
+- Target replicas must catch up with data from the leader.
+- Source and destination brokers consume disk and network bandwidth.
+- ISR can fluctuate if replicas slow down or brokers are heavily loaded.
+- Producer/consumer request latency can increase.
 
-Giữ replication factor và kiểm tra min.insync.replicas. Ví dụ RF=3, min.insync.replicas=2 và producer acks=all yêu cầu tối thiểu hai replica trong ISR để chấp nhận write theo policy tương ứng. Nếu ISR tụt dưới ngưỡng, producer có thể nhận NotEnoughReplicas hoặc NotEnoughReplicasAfterAppend thay vì tiếp tục ghi với durability thấp hơn.
+Maintain replication factor and verify `min.insync.replicas`. For example, RF=3, `min.insync.replicas=2`, and producer `acks=all` require at least two replicas in ISR to accept writes under that policy. If ISR drops below the threshold, producers may receive `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend` rather than continuing writes with lower durability.
 
-Không giảm min.insync.replicas hoặc bật unclean election chỉ để reassignment dễ hoàn thành. Nếu replica lag, tìm nguyên nhân disk/network/broker trước khi thay durability policy.
+Do not lower `min.insync.replicas` or enable unclean election just so reassignment finishes more easily. If replicas lag, diagnose disk/network/broker bottlenecks before altering durability policies.
 
-## 14. Theo dõi tiến độ và xác minh sau thay đổi
+## 14. Monitoring Progress and Post-Change Verification
 
-Trong khi reassignment:
+During reassignment:
 
-- Theo dõi kafka-reassign-partitions verify để biết partition nào còn pending.
-- Theo dõi under-replicated partitions và ISR shrink/expand.
-- Theo dõi network throughput và disk utilization ở broker nguồn/đích.
-- Theo dõi produce/fetch latency và error rate.
-- Theo dõi dung lượng từng log directory.
+- Monitor `kafka-reassign-partitions --verify` to see which partitions remain pending.
+- Monitor under-replicated partitions and ISR shrinks/expands.
+- Monitor network throughput and disk utilization on source/destination brokers.
+- Monitor produce/fetch latency and error rates.
+- Monitor usage per log directory.
 
-Sau khi hoàn tất:
+After completion:
 
-1. Chạy kafka-topics describe để xác nhận replica assignment và ISR.
-2. Chạy kafka-log-dirs describe để xác nhận kích thước và vị trí log.
-3. Thống kê leader count/traffic theo broker.
-4. Kiểm tra disk free và headroom theo volume.
-5. Kiểm tra consumer lag, producer latency và business SLO.
-6. Xác nhận không còn reassignment hoặc replica alter log dir đang chạy.
+1. Run `kafka-topics --describe` to confirm replica assignments and ISR.
+2. Run `kafka-log-dirs --describe` to confirm log sizes and locations.
+3. Summarize leader counts/traffic per broker.
+4. Check free disk space and headroom per volume.
+5. Check consumer lag, producer latency, and business SLOs.
+6. Confirm no active reassignments or `replica alter log dir` operations remain.
 
-Không chỉ dựa vào thông báo execute thành công. Execute có thể bắt đầu thao tác; verify mới cho biết reassignment đã hoàn tất hay chưa.
+Do not rely solely on a successful `--execute` message. `--execute` starts the operation; `--verify` tells you whether reassignment has completed.
 
-## 15. Thứ tự thao tác khuyến nghị
+## 15. Recommended Order of Operations
 
-Nếu cluster vừa lệch replica, vừa lệch leader và disk, xử lý theo thứ tự có kiểm soát:
+If a cluster suffers from replica skew, leader skew, and disk skew simultaneously, address them in a controlled order:
 
-1. **Ổn định cluster:** xử lý offline partition, broker lỗi, ISR thiếu hoặc disk sắp đầy trước.
-2. **Giải quyết capacity:** bổ sung broker/disk hoặc giải phóng dung lượng theo retention đã phê duyệt.
-3. **Cân bằng replica:** reassignment theo batch, giữ rack placement và replication factor.
-4. **Cân bằng log directory:** chuyển replica khỏi volume nóng/đầy nếu cần.
-5. **Cân bằng leader:** preferred leader election sau khi replica placement ổn định.
-6. **Đánh giá lại:** so sánh disk bytes, leader traffic, ISR, latency và SLO với baseline.
+1. **Stabilize the cluster:** resolve offline partitions, failed brokers, missing ISR, or critically full disks first.
+2. **Resolve capacity:** add brokers/disks or free space per approved retention policies.
+3. **Balance replicas:** reassign in batches, preserving rack placement and replication factor.
+4. **Balance log directories:** move replicas off hot/full volumes if needed.
+5. **Balance leaders:** run preferred leader election after replica placement stabilizes.
+6. **Re-evaluate:** compare disk bytes, leader traffic, ISR, latency, and SLOs against baseline.
 
-Không thực hiện tất cả thay đổi cùng lúc. Nếu vừa reassignment vừa leader election diện rộng, khó xác định thao tác nào gây ra traffic spike hoặc ISR churn.
+Do not perform all changes at once. Running wide-scale reassignment and leader election simultaneously makes it difficult to pinpoint which action caused a traffic spike or ISR churn.
 
 ## 16. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation approach |
 |---|---|---|
-| Broker gần đầy dù cluster còn disk trống | Replica bytes phân bố lệch hoặc volume imbalance | Dùng kafka-log-dirs, inventory replica bytes và reassignment |
-| Leader count cân bằng nhưng latency lệch | Partition hotness hoặc traffic khác nhau | Xem produce/fetch bytes và request rate theo partition |
-| Reassignment chậm | Throttle thấp, network/disk yếu, replica lag hoặc broker bận | Kiểm tra verify, replication traffic, disk latency và ISR |
-| Under-replicated partitions tăng | Follower không theo kịp leader | Kiểm tra network, disk, CPU và throttle |
-| Preferred election không chuyển leader | Preferred replica không ở ISR hoặc election chưa đủ điều kiện | Kiểm tra ISR và replica order |
-| Disk đầy sau khi thêm volume | Replica cũ không tự chuyển sang volume mới | Dùng log-dir reassignment và xác minh đường dẫn |
-| Một rack mất làm nhiều partition unavailable | Replica placement không trải qua failure domain | Kiểm tra broker.rack và assignment |
-| Decommission broker làm partition offline | Di chuyển replica chưa hoàn tất hoặc thiếu broker đích | Khôi phục broker nếu có thể, kiểm tra ISR và reassignment |
-| Producer gặp NotEnoughReplicas | ISR thấp hơn min.insync.replicas | Phục hồi follower/replication; không hạ durability policy tùy tiện |
+| Broker nearly full despite free cluster disk | Skewed replica bytes or volume imbalance | Use `kafka-log-dirs`, inventory replica bytes, and reassign |
+| Leader count balanced but latency skewed | Partition hotness or uneven traffic | Inspect produce/fetch bytes and request rates per partition |
+| Reassignment is slow | Low throttle, weak network/disk, replica lag, or busy brokers | Check `--verify`, replication traffic, disk latency, and ISR |
+| Under-replicated partitions rising | Followers failing to keep up with leaders | Check network, disk, CPU, and throttle |
+| Preferred election does not move leader | Preferred replica not in ISR or election ineligible | Check ISR and replica ordering |
+| Disk full after adding a volume | Existing replicas do not move to new volumes automatically | Use log-dir reassignment and verify paths |
+| Losing one rack makes many partitions unavailable | Replica placement not spread across failure domains | Check `broker.rack` and assignments |
+| Decommissioning a broker causes offline partitions | Replica move incomplete or insufficient destination brokers | Restore broker if possible, inspect ISR and reassignment |
+| Producers encounter `NotEnoughReplicas` | ISR below `min.insync.replicas` | Restore followers/replication; do not arbitrarily lower durability policy |
 
-## 17. Production checklist
+## 17. Production Checklist
 
-- [ ] Có inventory replica, leader, ISR, replica bytes và log directory theo broker.
-- [ ] Theo dõi disk free, I/O latency và growth rate theo từng volume.
-- [ ] Tính capacity gồm retention, replication factor, compression, compaction và headroom.
-- [ ] Kiểm tra broker.rack và failure-domain placement.
-- [ ] Phân biệt replica reassignment, preferred leader election và log-dir reassignment.
-- [ ] Review JSON assignment trước execute; giữ đúng replication factor và rack separation.
-- [ ] Chạy reassignment theo batch và throttle theo capacity thực tế.
-- [ ] Theo dõi ISR, under-replicated partitions, request latency, network và disk trong quá trình copy.
-- [ ] Không xóa log directory hoặc replica file thủ công.
-- [ ] Không dùng unclean leader election như công cụ cân bằng.
-- [ ] Cân bằng leader sau khi replica placement ổn định.
-- [ ] Xác minh assignment, ISR, leader distribution và log directory sau thay đổi.
-- [ ] Có kế hoạch decommission broker chỉ sau khi replica đã được di chuyển và verify.
-- [ ] Theo dõi KRaft controller quorum riêng với data replica.
-- [ ] Kiểm thử kịch bản mất broker/rack và bảo đảm cluster còn đủ capacity để phục hồi.
+- [ ] Maintain an inventory of replicas, leaders, ISR, replica bytes, and log directories per broker.
+- [ ] Monitor free disk, I/O latency, and growth rate per volume.
+- [ ] Size capacity for retention, replication factor, compression, compaction, and headroom.
+- [ ] Verify `broker.rack` and failure-domain placement.
+- [ ] Distinguish replica reassignment, preferred leader election, and log-dir reassignment.
+- [ ] Review assignment JSON before `--execute`; preserve replication factor and rack separation.
+- [ ] Run reassignment in batches throttled to actual capacity.
+- [ ] Monitor ISR, under-replicated partitions, request latency, network, and disk during copying.
+- [ ] Never delete log directories or replica files manually.
+- [ ] Never use unclean leader election as a balancing tool.
+- [ ] Balance leaders only after replica placement stabilizes.
+- [ ] Verify assignments, ISR, leader distribution, and log directories after changes.
+- [ ] Plan broker decommissioning only after replicas are moved and verified.
+- [ ] Monitor KRaft controller quorum separately from data replicas.
+- [ ] Test broker/rack loss scenarios and ensure the cluster retains sufficient recovery capacity.
 
-Cân bằng Kafka cluster cần đồng thời xét replica bytes, leader traffic và dung lượng từng log directory. Replica reassignment thay đổi broker giữ dữ liệu; preferred leader election thay đổi broker phục vụ partition; log-dir reassignment di chuyển dữ liệu giữa các volume trên cùng broker. Thực hiện theo từng bước, có throttle và xác minh ISR, headroom cùng SLO sau mỗi đợt để cải thiện phân bố mà không đánh đổi durability.
+Balancing a Kafka cluster requires considering replica bytes, leader traffic, and individual log directory usage together. Replica reassignment changes which brokers store data; preferred leader election changes which brokers serve partitions; log-dir reassignment moves data between volumes on the same broker. Execute step by step with throttling, and verify ISR, headroom, and SLOs after each batch to improve distribution without sacrificing durability.

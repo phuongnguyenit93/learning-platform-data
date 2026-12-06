@@ -1,36 +1,36 @@
-# Tái sử dụng WebServiceTemplate sau cấu hình và điều kiện an toàn luồng
+# Reusing `WebServiceTemplate` After Configuration and Thread-Safety Conditions
 
-**`WebServiceTemplate`** là thành phần trung tâm của SOAP client trong **Spring Web Services (Spring-WS)**. Nó quản lý quy trình tạo thông điệp, marshal request, gửi qua transport, chạy client interceptors, đọc response, xử lý SOAP Fault và unmarshal dữ liệu trả về. Một câu hỏi triển khai rất thực tế là: *có thể inject một `WebServiceTemplate` singleton vào nhiều service và gọi đồng thời từ nhiều thread không?*
+**`WebServiceTemplate`** is the centerpiece of SOAP clients in **Spring Web Services (Spring-WS)**. It orchestrates message creation, request marshalling, transport sending, client interceptors, response reading, SOAP Fault handling, and unmarshalling. A very practical implementation question is: *can you inject a single `WebServiceTemplate` singleton into multiple services and invoke it concurrently from many threads?*
 
-**Có, sau khi đã cấu hình hoàn chỉnh và khi tất cả thành phần phụ thuộc được chia sẻ cũng an toàn luồng.** Tài liệu Spring-WS nêu rõ `WebServiceTemplate` *thread-safe once configured* với điều kiện dependencies cũng thread-safe; các dependency chuẩn của Spring-WS được thiết kế cho mô hình đó. Tuy nhiên, điều này **không có nghĩa** mọi JAXB object, `ClientInterceptor` tự viết, callback có state, HTTP client tùy biến hay thông tin người dùng gắn vào template đều trở nên thread-safe.
+**Yes, once fully configured and provided all shared dependencies are also thread-safe.** Spring-WS documentation explicitly states that `WebServiceTemplate` is *thread-safe once configured* provided its dependencies are thread-safe; standard Spring-WS components are designed for this model. However, that does **not** mean arbitrary JAXB objects, custom `ClientInterceptor`s, stateful callbacks, custom HTTP clients, or caller data attached to the template automatically become thread-safe.
 
-Bài thuộc chương **Máy khách Spring-WS** của module `SPRING_WEB_SERVICES`, đặt trong bối cảnh phát triển SOAP **contract-first** với XSD/WSDL, JAXB/OXM, endpoint, SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ. Ta thiết kế một client tra cứu đơn hàng dùng chung `WebServiceTemplate`, nhưng giữ dữ liệu request/response và metadata riêng cho từng lần gọi, rồi mở rộng sang timeout, TLS/mTLS và kiểm thử đồng thời trong tích hợp doanh nghiệp.
+This lesson belongs to the **Spring-WS Client** chapter of the `SPRING_WEB_SERVICES` module, within the context of **contract-first** SOAP development using XSD/WSDL, JAXB/OXM, endpoints, SOAP Faults, interceptors, XML security, WS-Security, and certificates. We design an order-lookup client sharing one `WebServiceTemplate` while keeping request/response data and metadata strictly per call, then extend to timeouts, TLS/mTLS, and concurrency testing in enterprise integration.
 
-Các ví dụ hướng tới Spring-WS 4.x, Spring Framework 6+/Jakarta JAXB và Java 17+. API minh họa thuộc Spring-WS; Spring Boot có thể cung cấp `WebServiceTemplateBuilder` nhưng không tự tạo sẵn **một `WebServiceTemplate` bean duy nhất** cho mọi ứng dụng. Các ví dụ có type giả định sẽ được chú thích rõ.
+Examples target Spring-WS 4.x, Spring Framework 6+/Jakarta JAXB, and Java 17+. Illustrated APIs belong to Spring-WS; Spring Boot can auto-configure a `WebServiceTemplateBuilder` but does not auto-create **a single shared `WebServiceTemplate` bean** for every application. Examples using assumed types are annotated clearly.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phát biểu **đúng điều kiện** để tái sử dụng một `WebServiceTemplate` giữa nhiều request/threads.
-2. Tách **configuration state dùng chung** khỏi **per-invocation state** (JAXB DTO, SOAP Header, callback, `MessageContext`, connection).
-3. Khai báo một `WebServiceTemplate` bean đã cấu hình đầy đủ với marshaller, URI mặc định, interceptors và message sender.
-4. Thực hiện calls tới URI/action khác nhau **bằng tham số của method**, không thay đổi setter trên shared template.
-5. Nhận diện các lỗi race condition ở custom interceptor, callback, JAXB object, marshaller phụ trợ và TLS credential.
-6. Phân biệt tính thread-safe của template với throughput, connection pooling, timeout, authentication và bảo đảm idempotency.
-7. Thiết kế stress/integration tests chứng minh không trộn payload, SOAPAction, correlation ID, principal và response giữa các lời gọi đồng thời.
-8. Đánh giá điều kiện phải tách riêng nhiều template cho các đối tác, SOAP versions hoặc cấu hình bảo mật khác nhau.
+1. State the **exact conditions** for safely reusing one `WebServiceTemplate` across concurrent requests and threads.
+2. Separate **shared configuration state** from **per-invocation state** (JAXB DTOs, SOAP Headers, callbacks, `MessageContext`, connections).
+3. Declare a fully configured `WebServiceTemplate` bean with marshaller, default URI, interceptors, and message sender.
+4. Call varying URIs and actions **via method arguments**, never mutating setters on a shared template.
+5. Spot race conditions in custom interceptors, callbacks, JAXB objects, auxiliary marshallers, and TLS credentials.
+6. Distinguish template thread-safety from throughput, connection pooling, timeouts, authentication, and idempotency guarantees.
+7. Design stress/integration tests proving payloads, SOAPActions, correlation IDs, principals, and responses never mix across concurrent calls.
+8. Decide when to separate distinct templates across partners, SOAP versions, or security profiles.
 
-## 1. Bài toán: nhiều luồng cùng gọi GetOrder
+## 1. Problem: multiple threads calling `GetOrder` concurrently
 
-Một dịch vụ nội bộ cần gửi SOAP tới đối tác để tra cứu `GetOrder`. Bên trong ứng dụng:
+An internal service sends SOAP calls to a partner to query `GetOrder`. Inside the application:
 
-- Worker A gọi `GetOrder(orderId="ORD-A")` cho đối tác X.
-- Worker B gọi `GetOrder(orderId="ORD-B")` cũng qua đối tác X.
-- Worker C đồng thời gọi đối tác X bằng một correlation ID khác.
-- Các request dùng chung cấu hình XSD/WSDL, endpoint URL, marshaller và truststore, nhưng **không được trộn thông tin từng người gọi**.
+- Worker A calls `GetOrder(orderId="ORD-A")` for Partner X.
+- Worker B calls `GetOrder(orderId="ORD-B")` also via Partner X.
+- Worker C concurrently calls Partner X with a different correlation ID.
+- Requests share the XSD/WSDL contract, endpoint URL, marshaller, and truststore, yet **must never mix per-caller data**.
 
-Payload SOAP minh họa:
+Illustrative SOAP payload:
 
 ~~~xml
 <soap:Envelope
@@ -44,7 +44,7 @@ Payload SOAP minh họa:
 </soap:Envelope>
 ~~~
 
-XSD contract-first tối giản:
+Minimal contract-first XSD:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -72,78 +72,78 @@ XSD contract-first tối giản:
 </xs:schema>
 ~~~
 
-WSDL 1.1 document/literal định nghĩa operation `GetOrder` dùng các global elements trên, có thể có SOAPAction `urn:example:orders:v1:GetOrder` trong binding. Trên đường truyền, mã `orderId` của A và B là **dữ liệu request**, tuyệt đối không nằm trong cấu hình chung của `WebServiceTemplate`.
+Document/literal WSDL 1.1 defines the `GetOrder` operation using those global elements, optionally with `SOAPAction` `urn:example:orders:v1:GetOrder` in the binding. On the wire, A's and B's `orderId` values are **request data**—never shared `WebServiceTemplate` configuration.
 
-Một kiến trúc tốt:
+A clean architecture:
 
 ~~~mermaid
 flowchart TD
     A["Worker A<br/>GetOrder ORD-A"] --> C["OrdersSoapGateway singleton"]
     B["Worker B<br/>GetOrder ORD-B"] --> C
     D["Worker C<br/>GetOrder ORD-C"] --> C
-    C --> T["WebServiceTemplate<br/>đã cấu hình, dùng chung"]
-    T --> O["Marshaller / Unmarshaller<br/>cấu hình bất biến"]
+    C --> T["WebServiceTemplate<br/>configured, shared"]
+    T --> O["Marshaller / Unmarshaller<br/>immutable config"]
     T --> I["ClientInterceptors<br/>thread-safe"]
-    T --> S["MessageSender / HTTP pool<br/>quản lý đồng thời"]
-    T --> M["Mỗi invocation:<br/>message, callback, connection, response"]
+    T --> S["MessageSender / HTTP pool<br/>concurrency-managed"]
+    T --> M["Per invocation:<br/>message, callback, connection, response"]
     M --> X["SOAP Partner Service"]
 ~~~
 
-Mỗi lời gọi có request payload object, SOAP message, callback/metadata và kết quả **riêng**; phần dùng chung là chiến lược/configuration đã được chuẩn bị một lần.
+Each call gets its **own** request payload object, SOAP message, callback/metadata, and response; what is shared is the strategy/configuration prepared once.
 
-## 2. Thế nào là “thread-safe once configured”?
+## 2. What does “thread-safe once configured” mean?
 
-### 2.1. Câu trả lời đúng gồm hai điều kiện
+### 2.1. The accurate answer has two conditions
 
-Tài liệu Spring-WS mô tả `WebServiceTemplate` **thread-safe sau khi cấu hình**, với điều kiện **mọi dependencies cũng thread-safe**. Đây là bảo đảm theo *giai đoạn sử dụng*:
+Spring-WS documentation describes `WebServiceTemplate` as **thread-safe once configured**, provided **all dependencies are also thread-safe**. This is a *phase-based* guarantee:
 
-1. **Configuration phase:** tạo instance, set message factory, marshaller/unmarshaller, URI, sender, interceptors, fault resolver và policy liên quan.
-2. **Publication/use phase:** bean đã được Spring khởi tạo và công bố; các thread chỉ gọi các phương thức thực hiện request, **không thay đổi shared configuration**.
+1. **Configuration phase:** instantiate the template, set the message factory, marshaller/unmarshaller, URI, sender, interceptors, fault resolver, and related policies.
+2. **Publication/use phase:** Spring has initialized and published the bean; threads only invoke request-execution methods and **never mutate shared configuration**.
 
-Không nên hiểu nó là “bất cứ lúc nào gọi setter đều an toàn đồng thời”. `setDefaultUri(...)`, `setInterceptors(...)`, `setMarshaller(...)`, `setUnmarshaller(...)` hoặc `setMessageSender(...)` là các thao tác thay đổi cấu hình dùng chung; tài liệu **không bảo đảm** dùng chúng đồng thời với `marshalSendAndReceive(...)` sẽ tạo behavior nhất quán.
+Do not interpret it as "calling setters anytime concurrently is safe." `setDefaultUri(...)`, `setInterceptors(...)`, `setMarshaller(...)`, `setUnmarshaller(...)`, and `setMessageSender(...)` mutate shared configuration; the framework **does not guarantee** consistent behavior if called concurrently alongside `marshalSendAndReceive(...)`.
 
-### 2.2. Thread-safe không giống immutable
+### 2.2. Thread-safe is not the same as immutable
 
-Một instance `WebServiceTemplate` có các setter và các thành phần bên trong có thể thay thế. Vì vậy nó **không phải immutable object** theo kiểu Java `record`. Tuy nhiên, ứng dụng có thể áp dụng **quy ước bất biến sau khởi tạo** bằng cách:
+A `WebServiceTemplate` instance exposes setters and replaceable collaborators. Thus it is **not an immutable object** like a Java `record`. Still, an application can enforce **effective immutability after initialization** by:
 
-- Chỉ tạo/cấu hình instance trong Spring `@Bean` factory hoặc qua builder khi startup.
-- Inject bằng constructor vào service/gateway, không expose setter qua business API.
-- Không giữ reference để “đổi template tạm thời” khi xử lý request.
-- Nếu cần đổi certificate/endpoint/sender do cấu hình vận hành, thực hiện **tái cấu hình có kiểm soát và công bố instance mới**, không sửa giữa các calls đang chạy.
+- Instantiating and configuring it strictly inside a Spring `@Bean` factory or startup builder.
+- Constructor-injecting it into services/gateways without exposing setters in business APIs.
+- Never holding a reference to "temporarily tweak the template" during request handling.
+- Performing **controlled reconfiguration and publishing a new instance** when operational changes require new certificates, endpoints, or senders—never mutating in-flight calls.
 
-### 2.3. Phạm vi của lời cam kết thread-safe
+### 2.3. Scope of the thread-safety guarantee
 
-| Thành phần | Có thể dùng chung không? | Điều kiện |
+| Component | Safe to share? | Condition |
 | --- | --- | --- |
-| `WebServiceTemplate` | **Có** | Sau cấu hình và dependencies thread-safe |
-| Spring `@Service`/gateway dùng template | **Có** | Không giữ state của từng call trong field mutable |
-| `Jaxb2Marshaller` bean | Thường có thể | Cấu hình xong, xem custom adapters/listeners/handlers |
-| `WebServiceMessageFactory` chuẩn | Có theo hợp đồng framework | Không chia sẻ **message instance** |
-| `WebServiceMessageSender` chuẩn | Có theo thiết kế framework | Connection pool, timeout, TLS được cấu hình đúng |
-| Custom `ClientInterceptor` | **Phải đánh giá** | Không có per-call mutable fields dùng chung |
-| Custom `WebServiceMessageSender` | **Phải đánh giá** | Đúng hợp đồng concurrency và connection lifecycle |
-| JAXB `Marshaller` / `Unmarshaller` trực tiếp | **Không mặc định** | Jakarta JAXB runtime objects thường không thread-safe |
-| JAXB request/response DTO mutable | **Không nên chia sẻ** | Mỗi invocation tạo object graph riêng |
-| `SoapMessage` hoặc `MessageContext` | **Không chia sẻ giữa các calls** | Chúng thuộc một lần trao đổi |
-| Callback chứa mutable fields | Không nếu chia sẻ bừa bãi | Tạo callback mới hoặc bảo đảm immutable/stateless |
-| `SoapFaultClientException`/response result | Không cần chia sẻ | Mỗi call xử lý độc lập |
+| `WebServiceTemplate` | **Yes** | Once configured and with thread-safe dependencies |
+| Spring `@Service`/gateway holding the template | **Yes** | Holds no per-call mutable fields |
+| `Jaxb2Marshaller` bean | Usually yes | Once configured; audit custom adapters/listeners/handlers |
+| Standard `WebServiceMessageFactory` | Yes per framework contract | Never share **message instances** |
+| Standard `WebServiceMessageSender` | Yes per framework design | Connection pool, timeouts, and TLS configured properly |
+| Custom `ClientInterceptor` | **Must audit** | No shared per-call mutable fields |
+| Custom `WebServiceMessageSender` | **Must audit** | Meets concurrency and connection-lifecycle contracts |
+| Raw JAXB `Marshaller` / `Unmarshaller` | **Not by default** | Jakarta JAXB runtime objects are typically not thread-safe |
+| Mutable JAXB request/response DTOs | **Never share** | Build a fresh object graph per invocation |
+| `SoapMessage` or `MessageContext` | **Never share across calls** | Scoped to a single exchange |
+| Callback with mutable fields | Unsafe if shared | Instantiate per call or make immutable/stateless |
+| `SoapFaultClientException` / response result | No need to share | Handled independently per call |
 
-**Điểm tinh tế về JAXB:** `JAXBContext` thường được thiết kế để dùng lại; còn `jakarta.xml.bind.Marshaller` và `Unmarshaller` **không có bảo đảm thread-safe tương đương**. `Jaxb2Marshaller` của Spring là lớp quản lý binding; với đường hoạt động thông thường, nó tạo các JAXB marshaller/unmarshaller thích hợp cho mỗi lần dùng, nhưng một `XmlAdapter`, `ValidationEventHandler` hoặc custom listener gắn vào cấu hình có thể mang state và phá vỡ giả định. Đừng tự lưu một JAXB `Marshaller` duy nhất làm field rồi cho mọi thread gọi `marshal` đồng thời.
+**Subtlety about JAXB:** `JAXBContext` is designed to be reused; `jakarta.xml.bind.Marshaller` and `Unmarshaller` **carry no equivalent thread-safety guarantee**. Spring's `Jaxb2Marshaller` manages bindings safely on standard paths by obtaining appropriate JAXB marshaller/unmarshaller instances per operation, yet a stateful `XmlAdapter`, `ValidationEventHandler`, or custom listener can still break thread safety. Never store a single raw JAXB `Marshaller` in a field and call `marshal` from concurrent threads.
 
-## 3. WebServiceTemplate thực hiện gì trong mỗi invocation?
+## 3. What does `WebServiceTemplate` do on each invocation?
 
-`WebServiceTemplate` không lấy một SOAP Envelope “toàn cục” rồi thay `orderId`. Quy trình điển hình cho mỗi call:
+`WebServiceTemplate` does not reuse a single "global" SOAP Envelope and swap `orderId`. Typical per-call sequence:
 
-1. Xác định đích URI từ tham số method hoặc cấu hình `defaultUri`/`DestinationProvider`.
-2. Tạo `WebServiceConnection` qua message sender.
-3. Tạo `WebServiceMessage` request mới từ message factory.
-4. Marshal request payload sang XML rồi gọi `WebServiceMessageCallback` nếu có.
-5. Chạy `ClientInterceptor.handleRequest(...)`.
-6. Gửi request, nhận response trên connection.
-7. Phân loại response bình thường, SOAP Fault hoặc transport error theo cấu hình.
-8. Chạy callback response/fault của client interceptors, và fault resolver khi phù hợp.
-9. Unmarshal response thành result object hoặc báo lỗi.
-10. Cleanup connection/interceptor theo lifecycle, không giữ message hoặc stream qua calls.
+1. Resolve the target URI from the method parameter or configured `defaultUri`/`DestinationProvider`.
+2. Open a `WebServiceConnection` via the message sender.
+3. Create a fresh request `WebServiceMessage` from the message factory.
+4. Marshal the request payload to XML and run `WebServiceMessageCallback` if supplied.
+5. Run `ClientInterceptor.handleRequest(...)`.
+6. Send the request and receive the response over the connection.
+7. Classify normal response, SOAP Fault, or transport error per configuration.
+8. Run client interceptor response/fault hooks and fault resolver as appropriate.
+9. Unmarshal the response into a result object or raise an error.
+10. Clean up connection/interceptor resources per lifecycle without retaining messages or streams across calls.
 
 ~~~mermaid
 sequenceDiagram
@@ -169,23 +169,23 @@ sequenceDiagram
     T-->>A: resultA
 ~~~
 
-Sơ đồ thể hiện các calls có thể **hoàn thành khác thứ tự bắt đầu** mà vẫn không được trộn response. Connection pooling có thể tái sử dụng TCP connections **theo cơ chế của HTTP client**, không đồng nghĩa có thể dùng chung một mutable `WebServiceConnection` cho hai calls đồng thời.
+This diagram shows that calls can **finish out of start order** without ever mixing responses. Connection pooling reuses TCP sockets **sequentially inside the HTTP client**, never sharing one mutable `WebServiceConnection` between two concurrent calls.
 
-### 3.1. Điều gì không nằm trong `WebServiceTemplate`?
+### 3.1. What `WebServiceTemplate` does NOT handle
 
-Template **không** tự quyết định:
+The template **never** automatically decides:
 
-- Caller đã xác thực có quyền xem `ORD-A` không.
-- Dữ liệu JAXB có hợp với quy tắc kinh doanh hay không.
-- Có được retry operation có side effect khi mạng timeout không.
-- Một SOAP Fault có ý nghĩa rollback DB hay không.
-- Mật khẩu/chứng chỉ bên gửi được phép chia sẻ giữa các tenant hay không.
+- Whether an authenticated caller is authorized to view `ORD-A`.
+- Whether JAXB data obeys business rules.
+- Whether a side-effecting operation may be retried after a network timeout.
+- Whether a SOAP Fault implies rolling back a local DB transaction.
+- Whether sender passwords/certificates can be shared across tenants.
 
-Các quyết định này cần hợp đồng WSDL/XSD, use case, security policy, sender/TLS và retry logic riêng.
+Those decisions belong to WSDL/XSD contracts, use cases, security policies, sender/TLS config, and retry logic.
 
-## 4. Cấu hình một lần rồi inject: ví dụ Spring
+## 4. Configure once, then inject: Spring example
 
-Một cấu hình thông dụng với Java/Spring:
+Typical Java/Spring configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -217,8 +217,8 @@ public class OrdersSoapClientConfig {
         template.setInterceptors(
             new ClientInterceptor[] { ordersClientInterceptor });
 
-        // Nếu cần HTTPS/mTLS, pooling, timeout: cấu hình
-        // message sender chuyên dụng TẠI ĐÂY, trước khi publish.
+        // For HTTPS/mTLS, pooling, and timeouts: configure a
+        // dedicated message sender HERE, before publishing.
         // template.setMessageSender(configuredSender);
 
         return template;
@@ -226,19 +226,19 @@ public class OrdersSoapClientConfig {
 }
 ~~~
 
-`ClientInterceptor ordersClientInterceptor` là bean do ứng dụng cung cấp (mục 8 sẽ có ví dụ). Constructor `WebServiceTemplate(Marshaller)` sử dụng cùng marshaller làm unmarshaller khi object triển khai cả hai interface, như `Jaxb2Marshaller`. Đường dẫn `contextPath` phải tương ứng package JAXB mà XJC sinh từ XSD; nếu JAXB root là named type không có `@XmlRootElement`, cần `JAXBElement` và `ObjectFactory`.
+`ClientInterceptor ordersClientInterceptor` is an application-provided bean (section 8/7 shows examples). `WebServiceTemplate(Marshaller)` uses the same object as unmarshaller when it implements both interfaces, like `Jaxb2Marshaller`. `contextPath` must match the JAXB package generated by XJC from the XSD; if the JAXB root is a named type lacking `@XmlRootElement`, use `JAXBElement` and `ObjectFactory`.
 
-**Chốt:** code cấu hình template chỉ chạy khi tạo bean, không chạy lại mỗi lần gọi SOAP. Khi ứng dụng dùng nhiều đối tác, dùng bean name/`@Qualifier` để tránh inject nhầm cấu hình.
+**Key rule:** template configuration runs only when creating the bean, never per SOAP call. When integrating multiple partners, use bean names or `@Qualifier` to avoid injecting the wrong configuration.
 
-### 4.1. Spring Boot và WebServiceTemplateBuilder
+### 4.1. Spring Boot and `WebServiceTemplateBuilder`
 
-Spring Boot hỗ trợ `spring-boot-starter-webservices`. Theo tài liệu Boot, Boot có thể tự cấu hình `WebServiceTemplateBuilder`, nhưng **không tự cấp một singleton `WebServiceTemplate` chung** vì mỗi ứng dụng thường phải tùy biến sender, JAXB binding và endpoint.
+Spring Boot supports `spring-boot-starter-webservices`. Per Boot documentation, Boot can auto-configure a `WebServiceTemplateBuilder`, yet **does not auto-create a single shared `WebServiceTemplate` bean** because each application typically customizes senders, JAXB bindings, and endpoints.
 
-Có thể tạo bean template bằng builder trong `@Configuration`. Trong các phiên bản Boot hiện hành, builder cung cấp những setter/builder methods tương ứng như `setMarshaller`, `setUnmarshaller`, `setDefaultUri` hoặc cấu hình message sender. **Kiểm tra API builder của phiên bản Boot đang dùng**, vì cú pháp và cơ chế cấu hình HTTP client có thể thay đổi qua major versions.
+You can build a template bean using the builder inside `@Configuration`. Current Boot versions expose builder methods such as `setMarshaller`, `setUnmarshaller`, `setDefaultUri`, or message sender configuration. **Check your exact Boot version's builder API**, as HTTP client configuration evolves across major versions.
 
-Điều không nên làm là gọi `builder.build()` ở **mọi business request** chỉ vì builder sẵn có. Nếu các calls cùng một partner và cấu hình không đổi, hãy build một lần thành bean và reuse; điều này tránh tạo cấu hình mới không cần thiết và đơn giản hóa quản trị connection pool/certificate.
+Avoid calling `builder.build()` on **every business request** merely because the builder is available. For calls to the same partner with static settings, build once as a bean and reuse; this avoids redundant setup and simplifies managing connection pools and certificates.
 
-### 4.2. Gateway chỉ giữ dependency, không giữ request state
+### 4.2. The gateway holds dependencies, never request state
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -253,17 +253,17 @@ public final class OrdersSoapGateway {
         this.template = ordersWebServiceTemplate;
     }
 
-    // Các method sẽ tạo payload/callback riêng từng call.
+    // Methods create per-call payloads and callbacks.
 }
 ~~~
 
-Nếu có nhiều template beans, sử dụng `@Qualifier("ordersWebServiceTemplate")` hoặc bean cấu hình rõ ràng. Đừng khai báo fields như `private GetOrderRequest currentRequest;`, `private String currentTraceId;` hoặc `private String currentSoapAction;` trong singleton gateway.
+With multiple template beans, use `@Qualifier("ordersWebServiceTemplate")` or explicit wiring. Never declare fields like `private GetOrderRequest currentRequest;`, `private String currentTraceId;`, or `private String currentSoapAction;` on a singleton gateway.
 
-## 5. Chọn URI, SOAPAction và Header theo từng lời gọi
+## 5. Selecting URI, `SOAPAction`, and Headers per call
 
-### 5.1. Một URI cố định: dùng defaultUri
+### 5.1. Single fixed URI: use `defaultUri`
 
-Nếu chỉ kết nối một endpoint cố định, có thể gọi:
+When calling a single fixed endpoint:
 
 ~~~java
 GetOrderRequest request = new GetOrderRequest();
@@ -274,14 +274,14 @@ Object raw = template.marshalSendAndReceive(
     new SoapActionCallback("urn:example:orders:v1:GetOrder"));
 ~~~
 
-`SoapActionCallback` thuộc `org.springframework.ws.soap.client.core.SoapActionCallback`. `request` ở đây giả định JAXB root class sinh từ global element `GetOrderRequest`. Không chia sẻ `request` với invocation khác. Cần kiểm tra kiểu `raw` dựa trên generated response class/`JAXBElement` thực tế.
+`SoapActionCallback` is `org.springframework.ws.soap.client.core.SoapActionCallback`. `request` here assumes a JAXB root class generated from global element `GetOrderRequest`. Never share `request` across invocations. Check `raw`'s actual type against your generated response class or `JAXBElement`.
 
-### 5.2. Nhiều endpoint, nhưng không thay defaultUri khi đang xử lý
+### 5.2. Multiple endpoints without mutating `defaultUri` mid-flight
 
-**Anti-pattern có race condition:**
+**Anti-pattern with a race condition:**
 
 ~~~java
-// SAI nếu template shared và các requests chạy đồng thời.
+// WRONG when template is shared and requests run concurrently.
 public Object send(String endpointUri, Object payload) {
     template.setDefaultUri(endpointUri); // Mutates shared configuration!
     return template.marshalSendAndReceive(payload);
@@ -294,10 +294,10 @@ Timeline:
 Thread A: setDefaultUri("https://partner-a.test/ws")
 Thread B: setDefaultUri("https://partner-b.test/ws")
 Thread A: marshalSendAndReceive(reqA)
-          └── Có thể gửi đến partner-b thay vì partner-a
+          └── May hit partner-b instead of partner-a
 ~~~
 
-**Cách đúng:** truyền URI vào overload của method:
+**Right approach:** pass the URI to the method overload:
 
 ~~~java
 public Object send(
@@ -312,11 +312,11 @@ public Object send(
 }
 ~~~
 
-`marshalSendAndReceive(String uri, Object request, WebServiceMessageCallback callback)` là API của `WebServiceTemplate`. Nó không cần sửa `defaultUri`. URI nên đến từ **cấu hình/allowlist đích được tin cậy**, không phải URL tùy ý mà SOAP caller đưa vào, nếu không ứng dụng có thể gặp rủi ro SSRF hoặc gửi chứng chỉ/credentials nhầm đối tác.
+`marshalSendAndReceive(String uri, Object request, WebServiceMessageCallback callback)` is a `WebServiceTemplate` API that leaves `defaultUri` untouched. The URI must come from a **trusted configuration/allowlist**, never an arbitrary URL passed by a caller—otherwise the app risks SSRF or leaking credentials/certificates to the wrong partner.
 
-### 5.3. Callback riêng cho mỗi request
+### 5.3. Fresh callback per request
 
-Khi cần gửi cả SOAPAction và correlation ID trong **SOAP Header**, dùng một callback chỉ nắm các giá trị **đã chuẩn hóa và dành riêng cho lời gọi**:
+When sending both `SOAPAction` and a correlation ID in a **SOAP Header**, create a callback capturing only **validated, call-scoped immutable values**:
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -331,7 +331,7 @@ public WebServiceMessageCallback callbackFor(
         String soapAction,
         String correlationId) {
 
-    // Hai biến capture là các String immutable.
+    // Both captured variables are immutable Strings.
     return message -> {
         if (!(message instanceof SoapMessage soap)) {
             throw new IllegalStateException("SOAP message required");
@@ -345,13 +345,13 @@ public WebServiceMessageCallback callbackFor(
 }
 ~~~
 
-Đoạn code là **method minh họa** trong class gateway/helper; cần imports/cấu hình như dự án thật. `message` truyền tới callback là **message riêng của invocation hiện tại**. Lambda không ghi vào `template`, không lưu `correlationId` trong mutable field và không dùng một `SoapHeaderElement` được tái sử dụng.
+This is an **illustrative method** inside a gateway/helper class; add real imports and configuration in production. `message` passed to the callback belongs **exclusively to the current invocation**. The lambda never mutates `template`, never stores `correlationId` in a mutable field, and never reuses a shared `SoapHeaderElement`.
 
-Đối với dữ liệu Header từ bên ngoài, phải giới hạn length/format và chống log injection. Nếu WSDL/policy yêu cầu `mustUnderstand`, WS-Addressing hoặc WS-Security, dùng đúng API/chính sách cho những Header đó; đừng tùy ý thêm Header rồi xem như đối tác sẽ hiểu.
+For externally supplied header data, validate length/format and guard against log injection. When WSDL/policies require `mustUnderstand`, WS-Addressing, or WS-Security, use the proper APIs and policies rather than inventing ad-hoc headers.
 
-### 5.4. Không trộn SOAPAction giữa calls
+### 5.4. Never mix `SOAPAction` across calls
 
-Giả sử hai operation cùng dùng một URI:
+Suppose two operations share one URI:
 
 ~~~java
 template.marshalSendAndReceive(
@@ -365,23 +365,23 @@ template.marshalSendAndReceive(
     callbackFor("urn:example:orders:v1:CancelOrder", traceB));
 ~~~
 
-Hai callbacks độc lập giúp SOAPAction và correlation Header không phụ thuộc thứ tự thực thi giữa threads. Việc SOAPAction đúng **không thay thế** payload QName và XSD validation; nếu contract dùng WS-Addressing `wsa:Action`, đó là một thông tin khác trong SOAP Header, cần callback/chính sách tương ứng.
+Two independent callbacks keep `SOAPAction` and correlation Headers immune to thread interleaving. Setting a valid `SOAPAction` **does not replace** payload QName or XSD validation; if the contract uses WS-Addressing `wsa:Action`, that lives in the SOAP Header and needs its own callback/policy.
 
-## 6. JAXB và dữ liệu request/response: per-call là lựa chọn an toàn
+## 6. JAXB and request/response data: per-call is the safe rule
 
-### 6.1. JAXB DTO sinh từ XSD thường mutable
+### 6.1. XSD-generated JAXB DTOs are typically mutable
 
-Từ XSD `GetOrderRequest`, XJC có thể sinh JAXB class với setter:
+From `GetOrderRequest` in the XSD, XJC generates a JAXB class with setters:
 
 ~~~java
 GetOrderRequest request = new GetOrderRequest();
 request.setOrderId(orderId);
 ~~~
 
-Tạo **mỗi request một instance**. Không giữ:
+Create **one instance per request**. Never keep:
 
 ~~~java
-// SAI: cùng một request DTO có thể bị các threads ghi đè.
+// WRONG: shared request DTO can be overwritten across threads.
 private final GetOrderRequest reusedRequest =
     new GetOrderRequest();
 
@@ -391,11 +391,11 @@ public Object getOrder(String orderId) {
 }
 ~~~
 
-Thread A có thể đặt `ORD-A`, thread B đặt `ORD-B` trước khi marshaller đọc object graph của A; kết quả là hai SOAP requests mang cùng dữ liệu hoặc dữ liệu lai. Tính thread-safe của `WebServiceTemplate` **không bảo vệ state bên trong object được truyền vào**.
+Thread A can set `ORD-A` and Thread B overwrite `ORD-B` before the marshaller reads A's object graph, sending duplicate or hybrid data. `WebServiceTemplate` thread-safety **does not protect mutable objects passed into it**.
 
-### 6.2. JAXB live list có cùng rủi ro
+### 6.2. JAXB live lists carry the same risk
 
-JAXB-generated classes thường có getter collection trả **live list**:
+JAXB-generated classes expose collection getters returning **live lists**:
 
 ~~~java
 OrderItemsType items = new OrderItemsType();
@@ -403,24 +403,24 @@ items.getItem().add(lineA);
 items.getItem().add(lineB);
 ~~~
 
-Không dùng chung cùng `items` instance cho nhiều calls rồi vừa marshal vừa `add/remove`. Object graph phải hoàn thiện trước khi gửi và không bị thay đổi đến khi marshal xong. Với request nhiều item, nên chuyển input bất biến từ application DTO sang một **JAXB object graph mới** tại ranh giới client.
+Never share the same `items` instance across calls while marshalling or calling `add`/`remove`. Complete the object graph before sending and leave it untouched until marshalling completes. For multi-item requests, map immutable application DTOs into a **fresh JAXB object graph** at the client boundary.
 
-### 6.3. `Jaxb2Marshaller` khác JAXB `Marshaller`
+### 6.3. `Jaxb2Marshaller` vs. JAXB `Marshaller`
 
-| Thành phần | Cách sử dụng |
+| Component | Usage |
 | --- | --- |
-| `JAXBContext` | Khởi tạo tốn chi phí, thường nên tái sử dụng |
-| `jakarta.xml.bind.Marshaller` | Không mặc định thread-safe; không chia sẻ một instance mutable giữa threads |
-| `jakarta.xml.bind.Unmarshaller` | Tương tự; không chia sẻ trực tiếp nếu không có cơ chế riêng |
-| Spring `Jaxb2Marshaller` | Dùng bean đã cấu hình, triển khai marshalling/unmarshalling cho template |
-| JAXB DTO và `JAXBElement` | Mỗi lần gọi tạo root/graph riêng |
-| Custom `XmlAdapter`/listener | Đánh giá riêng nếu chúng được chia sẻ và có state |
+| `JAXBContext` | Expensive to initialize; normally reused |
+| `jakarta.xml.bind.Marshaller` | Not thread-safe by default; never share one mutable instance across threads |
+| `jakarta.xml.bind.Unmarshaller` | Same; never share directly without synchronization/isolation |
+| Spring `Jaxb2Marshaller` | Configured bean providing marshalling/unmarshalling for the template |
+| JAXB DTOs and `JAXBElement` | Fresh root/graph created per call |
+| Custom `XmlAdapter`/listener | Audit separately if shared and stateful |
 
-`Jaxb2Marshaller` sử dụng `JAXBContext` để tạo các thành phần JAXB cần thiết. Nếu cấu hình schema validation, event handlers, adapters, listeners hoặc callback có state, phải đảm bảo chính chúng không phá vỡ thread-safety. Không gọi các setter thay đổi `contextPath`, `classesToBeBound`, schema hoặc adapters của marshaller khi calls đang chạy.
+`Jaxb2Marshaller` uses `JAXBContext` to obtain JAXB instances as needed. If you configure stateful schema validators, event handlers, adapters, listeners, or callbacks, ensure they themselves are thread-safe. Never mutate `contextPath`, `classesToBeBound`, schemas, or adapters on the marshaller while calls are in flight.
 
-### 6.4. Trường hợp `JAXBElement`
+### 6.4. The `JAXBElement` case
 
-Nếu XSD khai báo global element `GetOrderRequest` trỏ tới named type `GetOrderRequestType`, object type có thể không có `@XmlRootElement`. Khi đó:
+If the XSD declares a global element `GetOrderRequest` referencing named type `GetOrderRequestType`, the generated class may lack `@XmlRootElement`. In that case:
 
 ~~~java
 ObjectFactory factory = new ObjectFactory();
@@ -436,28 +436,27 @@ Object response = template.marshalSendAndReceive(
     new SoapActionCallback("urn:example:orders:v1:GetOrder"));
 ~~~
 
-`ObjectFactory` và các type này là mã giả định đã sinh từ **một biến thể XSD** với named type; không dùng đồng thời với anonymous type của mục 1 mà không điều chỉnh contract. `JAXBElement` gắn QName cho root; nó không làm object graph trở nên immutable. Mỗi invocation vẫn tạo object và wrapper riêng.
+`ObjectFactory` and these types assume bindings generated from a **named-type XSD variant**; do not mix them with section 1's anonymous-type XSD without aligning the contract. `JAXBElement` attaches the root QName; it does not make the wrapped object graph immutable. Each invocation still constructs its own objects and wrapper.
 
+## 7. `ClientInterceptor`: common concurrency pitfalls in custom middleware
 
-## 7. `ClientInterceptor`: điểm rủi ro khi tự viết middleware
+`ClientInterceptor` runs inside `WebServiceTemplate` before and after SOAP exchanges. Teams use interceptors to add headers, apply WS-Security, measure latency, inspect errors, or log metadata. Because interceptors are **registered once** on a shared template, a custom interceptor holding per-request state is a classic source of race conditions.
 
-`ClientInterceptor` chạy trong `WebServiceTemplate` trước/sau việc gửi nhận SOAP. Nhiều teams dùng interceptor để gắn Header, thêm WS-Security, đo latency, kiểm tra lỗi hoặc ghi log. Vì interceptor thường được **đăng ký một lần** trên shared template, một custom interceptor có state từng request là nguồn race condition phổ biến.
+### 7.1. Client interceptor lifecycle API
 
-### 7.1. API lifecycle client interceptor
-
-| Callback | Khi nào | Trách nhiệm gợi ý |
+| Callback | When | Suggested responsibility |
 | --- | --- | --- |
-| `handleRequest(MessageContext)` | Trước khi request được gửi | Chuẩn bị metadata, ghi mốc đo latency, kiểm tra Header |
-| `handleResponse(MessageContext)` | Sau khi nhận non-fault response, trước khi xử lý payload | Đo response, kiểm tra policy, tracing |
-| `handleFault(MessageContext)` | Khi nhận SOAP Fault, trước fault resolution | Metric/fault code/correlation |
-| `afterCompletion(MessageContext, Exception)` | Kết thúc invocation theo lifecycle | Cleanup tài nguyên nếu interceptor tham gia |
+| `handleRequest(MessageContext)` | Before sending request | Prepare metadata, record start timestamp, check Headers |
+| `handleResponse(MessageContext)` | After non-fault response, before payload extraction | Measure response, check policy, tracing |
+| `handleFault(MessageContext)` | On SOAP Fault, before fault resolution | Metrics, fault code, correlation |
+| `afterCompletion(MessageContext, Exception)` | End of invocation per lifecycle | Clean up interceptor-owned resources |
 
-Với `ClientInterceptor`, các callback sau được gọi cho interceptor mà `handleRequest` đã hoàn tất thành công theo hợp đồng API. `handleRequest` trả `false` có thể chặn chuỗi xử lý; đừng giả định endpoint phía server vẫn nhận request. Exception sớm ở connection/message factory có thể thay đổi callbacks được chạy; cần test đường fault/transport của phiên bản đang dùng.
+Per the `ClientInterceptor` API contract, completion/response callbacks run for interceptors whose `handleRequest` completed successfully. Returning `false` from `handleRequest` short-circuits the chain; do not assume the server still received the request. Early connection or message-factory exceptions can alter which callbacks run; test fault/transport paths on your version.
 
-### 7.2. Anti-pattern: lưu request ID vào field của interceptor
+### 7.2. Anti-pattern: storing a request ID in an interceptor field
 
 ~~~java
-// SAI: interceptor được nhiều threads dùng chung.
+// WRONG: interceptor is shared across concurrent threads.
 public final class BrokenCorrelationInterceptor
         extends ClientInterceptorAdapter {
 
@@ -477,9 +476,9 @@ public final class BrokenCorrelationInterceptor
 }
 ~~~
 
-Luồng A có thể ghi `ID-A`, luồng B ghi `ID-B` rồi `handleResponse` của A đọc `ID-B`. Logs sai, và nguy hiểm hơn nếu field này mang token hoặc tenant identity rồi bị đưa vào message của request khác.
+Thread A writes `ID-A`, Thread B overwrites `ID-B`, and A's `handleResponse` logs `ID-B`. Worse yet, if the field holds a token or tenant identity, it can leak onto another request's message.
 
-### 7.3. Lưu thông tin theo `MessageContext` của invocation
+### 7.3. Store per-invocation data on `MessageContext`
 
 ~~~java
 import org.springframework.ws.context.MessageContext;
@@ -503,156 +502,156 @@ public final class DurationInterceptor
         Object value = context.getProperty(START_NANOS);
         if (value instanceof Long start) {
             long elapsedNanos = System.nanoTime() - start;
-            // Đưa elapsedNanos vào metrics registry thread-safe.
-            // Không ghi vào một mutable field per-request.
+            // Record elapsedNanos in a thread-safe metrics registry.
+            // Never write into a per-request mutable field.
         }
         context.removeProperty(START_NANOS);
     }
 }
 ~~~
 
-`MessageContext` được cấp cho **một lần trao đổi thông điệp**, nên property ở đó không trộn với invocation khác. Code trên minh họa đo thời gian, cần thêm metrics implementation phù hợp và bảo đảm xử lý riêng các nhánh exception rất sớm.
+`MessageContext` is created **per message exchange**, so properties stored there never leak across concurrent invocations. The snippet illustrates timing; plug in a real metrics registry and account for very early exceptions.
 
-Nếu interceptor đặt MDC (SLF4J `MDC.put(...)`) vào thread-local, phải cleanup đúng lifecycle (kể cả khi `handleRequest` ném exception **trước khi trả `true`**); MDC không tự lan tới worker threads. **`MessageContext` property không tự biến thành HTTP/SOAP Header**: muốn gửi ra ngoài phải viết Header lên `SoapMessage` của call đó.
+If an interceptor puts values into thread-local MDC (SLF4J `MDC.put(...)`), clean them up across all exit paths (including when `handleRequest` throws **before returning `true`**); MDC does not automatically propagate to worker threads. **`MessageContext` properties do not automatically become HTTP/SOAP Headers**: to send metadata over the wire, explicitly write a Header onto that call's `SoapMessage`.
 
-### 7.4. Các dependency của interceptor cũng phải an toàn
+### 7.4. Interceptor dependencies must also be thread-safe
 
-Có thể interceptor không có field `currentRequestId` nhưng lại dùng:
+An interceptor may lack a `currentRequestId` field yet still break concurrency by holding:
 
-- `SimpleDateFormat` static mutable (không thread-safe) thay vì `DateTimeFormatter`.
-- Một `StringBuilder` instance dùng chung để dựng Header.
-- Một custom `XmlAdapter` hoặc security handler lưu token/nonce hiện tại ở field.
-- Một mutable `HashMap` làm cache không đồng bộ.
-- Một custom audit logger ghi vào buffer dùng chung không kiểm soát.
+- A static mutable `SimpleDateFormat` (not thread-safe) instead of `DateTimeFormatter`.
+- A shared `StringBuilder` field used to build Headers.
+- A custom `XmlAdapter` or security handler storing the current token/nonce in a field.
+- An unsynchronized mutable `HashMap` used as a cache.
+- A custom audit logger appending to an unguarded shared buffer.
 
-Thread-safe là **thuộc tính của toàn bộ cây dependency**, không chỉ class có annotation hoặc template. Với thiết kế logging, dùng metrics/tracing libraries thread-safe và bỏ dữ liệu nhạy cảm khỏi raw SOAP logs.
+Thread-safety is a **property of the entire dependency graph**, not just the annotated bean or template. Use thread-safe metrics/tracing libraries and omit sensitive data from raw SOAP logs.
 
-## 8. Message sender, connection pool và timeout
+## 8. Message senders, connection pools, and timeouts
 
-`WebServiceTemplate` ủy quyền transport cho `WebServiceMessageSender`. Tài liệu Spring-WS cung cấp các sender chuẩn. Hệ thống thật có thể sử dụng sender HTTP mặc định hoặc sender tích hợp Apache HttpClient theo phiên bản, cũng như cấu hình HTTPS, proxy và connection pool.
+`WebServiceTemplate` delegates transport to `WebServiceMessageSender`. Spring-WS ships standard senders; real systems use the default HTTP sender or an Apache HttpClient-backed sender matching their version, alongside HTTPS, proxies, and connection pools.
 
-### 8.1. Ba khái niệm cần phân biệt
+### 8.1. Three concepts to separate
 
-| Khái niệm | Cách dùng | Không được hiểu nhầm |
+| Concept | Usage | Do not confuse with |
 | --- | --- | --- |
-| **Template** | Reuse cấu hình SOAP client giữa calls | Không có nghĩa chỉ có một request chạy tại một thời điểm |
-| **Message sender / HTTP client** | Quản lý kết nối mạng, timeouts, TLS, pool | Không mặc định vô hạn concurrency hoặc retry |
-| **Per-call connection** | Đại diện một lần gửi/nhận thực tế | Không giữ một mutable connection làm field và chia sẻ giữa threads |
+| **Template** | Reuses SOAP client configuration across calls | Does not mean only one request runs at a time |
+| **Message sender / HTTP client** | Manages network connections, timeouts, TLS, pooling | Does not imply unlimited concurrency or retries |
+| **Per-call connection** | Represents one live send/receive exchange | Never hold a mutable connection in a field across threads |
 
-Một HTTP connection pool thread-safe có thể tái sử dụng socket tuần tự theo HTTP client, nhưng từng request vẫn phải được gán đúng connection/response. **Pool shared** và **request shared** là hai điều khác nhau.
+A thread-safe HTTP connection pool reuses sockets sequentially inside the HTTP client, while each request still binds to its own active connection and response. **Pool sharing** and **request sharing** are completely different things.
 
-### 8.2. Các cấu hình nên cố định trước khi gọi
+### 8.2. Settings to lock down before serving traffic
 
-- Connect timeout, read/response timeout và thời gian chờ lấy connection từ pool.
-- Pool max-total và max-per-route, idle eviction/connection TTL theo client.
-- TLS truststore/keystore, mTLS client certificate, hostname verification.
-- HTTP proxy, DNS và policy chuyển hướng (redirect) nếu có.
-- Truyền dữ liệu lớn/MTOM attachment limits và buffer/streaming constraints.
-- Fault resolver, request tracing, security interceptor, URI theo môi trường.
+- Connect timeout, read/response timeout, and connection-pool acquisition timeout.
+- Pool max-total and max-per-route limits, idle eviction, and connection TTL.
+- TLS truststore/keystore, mTLS client certificate, and hostname verification.
+- HTTP proxy, DNS, and redirect policy if applicable.
+- Large payload / MTOM attachment limits and buffering/streaming constraints.
+- Fault resolver, request tracing, security interceptors, and environment-specific URI.
 
-Những tên API cụ thể phụ thuộc sender/HTTP client và Spring Boot version. Ví dụ Spring Boot có hỗ trợ cấu hình sender/timeout qua `WebServiceTemplateBuilder`; **không copy các setter của HttpClient thế hệ cũ** sang client mới mà không kiểm tra compile/runtime behavior.
+Exact API names depend on the sender/HTTP client and Spring Boot version. Spring Boot supports configuring senders/timeouts via `WebServiceTemplateBuilder`; **never copy legacy HttpClient setters** onto a newer client without checking compilation and runtime behavior.
 
-### 8.3. Pool không tự làm hệ thống nhanh vô hạn
+### 8.3. A pool does not give infinite throughput
 
-Nếu có 300 tasks đồng thời nhưng HTTP pool chỉ cho phép 20 connections đến đối tác, phần còn lại có thể chờ, timeout hoặc thất bại. Shared template vẫn **an toàn luồng**, nhưng throughput có thể không đạt yêu cầu.
+If 300 concurrent tasks arrive while the HTTP pool allows only 20 connections to the partner, excess tasks will queue, time out, or fail. The shared template remains **thread-safe**, yet throughput may miss SLAs.
 
-Cần đo:
+Measure:
 
-- Số cuộc gọi đồng thời đang chạy, queue wait time.
-- Time-to-connect, time-to-first-byte và tổng latency.
-- Tỷ lệ SOAP Fault vs transport timeout.
-- Connection pool exhaustion, stale connections, TLS handshake latency.
-- XML/JAXB CPU và kích thước payload.
+- In-flight concurrent calls and queue wait times.
+- Time-to-connect, time-to-first-byte, and total latency.
+- Ratio of SOAP Faults vs. transport timeouts.
+- Connection pool exhaustion, stale connections, and TLS handshake latency.
+- XML/JAXB CPU time and payload sizes.
 
-Thường nên có **bounded concurrency**, timeout thực tế, backpressure, bulkhead/circuit breaker nếu nghiệp vụ cần, và retry có giới hạn/jitter. Đừng “sửa” pool exhaustion bằng cách tạo một `WebServiceTemplate` mới cho mỗi request; điều đó có thể tạo **nhiều connection pools** khó kiểm soát.
+Apply **bounded concurrency**, realistic timeouts, backpressure, bulkheads/circuit breakers where appropriate, and capped retries with jitter. Never "fix" pool exhaustion by constructing `new WebServiceTemplate()` per request—that can spawn **unbounded connection pools** that are hard to control.
 
-### 8.4. Shutdown và đời sống resource
+### 8.4. Shutdown and resource lifecycles
 
-Nếu ứng dụng quản lý một HTTP client/pool riêng và inject nó vào message sender, cần cấu hình lifecycle để đóng pool khi application context dừng. Đồng thời phải xác định thời điểm drain các requests đang chạy khi triển khai lại hoặc thay chứng chỉ.
+If your application builds its own HTTP client/pool and injects it into the message sender, wire lifecycle hooks so the pool shuts down cleanly when the application context stops. Also handle draining in-flight requests during rolling deploys or certificate rotations.
 
-Tạo template singleton **không đồng nghĩa** pool sẽ tự đóng đúng lúc trong mọi cách tự cấu hình. Cần dựa trên lifecycle của sender/HTTP client thực tế, không tự khẳng định Spring luôn xử lý mọi resource tùy biến.
+Making the template a singleton **does not automatically guarantee** every custom pool shuts down cleanly. Rely on the real sender/HTTP client lifecycle rather than assuming Spring closes every custom resource automatically.
 
-## 9. TLS, mTLS và WS-Security khi có nhiều người gọi
+## 9. TLS, mTLS, and WS-Security with multiple callers
 
-Một template có thể gửi nhiều SOAP requests đồng thời tới **cùng một đối tác và cùng một security profile**. Tuy nhiên, không nên thay các security settings dùng chung theo thông tin của từng tenant/request.
+One template can send many concurrent SOAP requests to **the same partner under the same security profile**. However, never mutate shared security settings per tenant or per request.
 
-### 9.1. Phân biệt ba mức bảo mật
+### 9.1. Separating three security layers
 
-| Mức | Ví dụ | Cách cấu hình an toàn |
+| Layer | Examples | Safe configuration |
 | --- | --- | --- |
-| **TLS server authentication** | Trust CA/certificate của đối tác, hostname verification | SSL context/HTTP sender cấu hình một lần |
-| **mTLS client identity** | Client certificate/keystore đại diện ứng dụng hoặc tenant | Sender/HTTP client có key material phù hợp, không đổi trong lúc call |
-| **WS-Security message security** | XML signature, token, timestamp, encryption | Client security interceptor/callback/crypto được cấu hình theo policy |
+| **TLS server authentication** | Trusting partner CA/certificate, hostname verification | Configure SSL context / HTTP sender once |
+| **mTLS client identity** | Client certificate/keystore representing app or tenant | Sender/HTTP client holds fixed key material; never mutated mid-call |
+| **WS-Security message security** | XML Signature, tokens, timestamps, encryption | Client security interceptor/callback/crypto configured per policy |
 
-Lỗi certificate/trust xảy ra ở transport có thể **không có SOAP Fault**. Lỗi WS-Security có thể tạo SOAP Fault theo security policy nhưng không nhất thiết đi qua cùng fault resolver của ứng dụng.
+Certificate/trust failures at transport produce **no SOAP Fault**. WS-Security failures may return a SOAP Fault per security policy, though they may bypass application fault translators.
 
-Ở phía Spring-WS client, `org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor` có thể được đăng ký như một `ClientInterceptor` để thực hiện WS-Security (ví dụ UsernameToken, signature, timestamp hoặc encryption theo policy). **Cấu hình interceptor, crypto, callback handler và credentials trước khi đưa template vào sử dụng**; nếu callback handler tùy biến có mutable state thì phải đánh giá thread-safety riêng. Đừng thay `securementActions`, keystore hoặc credential dùng chung trước từng lần gọi.
+On Spring-WS clients, `org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor` can be registered as a `ClientInterceptor` to apply WS-Security (such as UsernameToken, signature, timestamp, or encryption per policy). **Configure the interceptor, crypto, callback handler, and credentials before putting the template into service**; audit any custom callback handler for mutable state and thread safety. Never mutate `securementActions`, keystores, or shared credentials before individual calls.
 
-### 9.2. Sai lầm: thay certificate/token trên shared object lúc runtime
+### 9.2. Mistake: swapping certificates/tokens on a shared object at runtime
 
 ~~~text
-Thread A: muốn gửi thay mặt Tenant-A
-          → sửa shared sender keystore/credentials thành A
-Thread B: muốn gửi thay mặt Tenant-B
-          → sửa shared sender keystore/credentials thành B
-Thread A: gửi message
-          → có nguy cơ dùng danh tính B hoặc policy khác
+Thread A: wants to send on behalf of Tenant-A
+          → mutates shared sender keystore/credentials to A
+Thread B: wants to send on behalf of Tenant-B
+          → mutates shared sender keystore/credentials to B
+Thread A: sends message
+          → risks authenticating as B or using wrong policy
 ~~~
 
-Nếu các đối tác/tenant dùng **mTLS certificate khác nhau**, nên dùng **các sender/pool hoặc template riêng theo security profile** (và quản lý số lượng profile) hoặc một cơ chế chọn credentials *per connection* được thư viện chứng minh thread-safe. Không chỉ dùng `setMessageSender(...)`/đổi shared keystore field trước mỗi request.
+If partners or tenants use **different mTLS certificates**, use **dedicated senders/pools or templates per security profile** (bounded in count) or a credential-selection mechanism proven thread-safe *per connection* by the underlying library. Never call `setMessageSender(...)` or swap shared keystore fields before each request.
 
-Với SOAP Header bearer-like token hoặc UsernameToken chứa credential thay đổi theo call, dùng một cơ chế *per-invocation* của thư viện security được cấu hình đúng, **không lưu currentPassword/currentUser trong singleton interceptor**. Token phải gắn đúng invocation và không bị log; không tự viết XML Signature từ string concatenation.
+For SOAP Header bearer-like tokens or UsernameTokens carrying per-call credentials, use a *per-invocation* mechanism supported by your security library—**never store `currentPassword`/`currentUser` in a singleton interceptor**. Bind tokens strictly to the invocation and keep them out of logs; never assemble XML Signatures via string concatenation.
 
-### 9.3. Rotation có kiểm soát
+### 9.3. Controlled rotation
 
-Khi đối tác thay certificate hoặc cần đổi truststore:
+When a partner rotates certificates or truststores must update:
 
-1. Chuẩn bị security configuration mới và xác minh chain/hostname/trust.
-2. Tạo sender/HTTP client/SSL context mới theo cấu hình đã duyệt.
-3. Tạo hoặc công bố template/gateway mới ở điểm chuyển đổi có kiểm soát.
-4. Cho các requests cũ kết thúc theo chính sách và đóng pool cũ.
-5. Test SOAP Fault, TLS handshake, expiry/rotation và rollback configuration.
+1. Prepare the new security configuration and verify chain, hostname, and trust.
+2. Construct a new sender/HTTP client/SSL context from the approved config.
+3. Build or publish a new template/gateway at a controlled cutover point.
+4. Drain older in-flight requests per policy and close the old pool.
+5. Test SOAP Faults, TLS handshakes, expiry/rotation, and rollback configuration.
 
-Không suy rằng gọi một setter trên `WebServiceTemplate` đang được hàng trăm threads dùng là **atomic hot-reload**.
+Never assume calling a setter on a `WebServiceTemplate` actively used by hundreds of threads performs an **atomic hot-reload**.
 
-## 10. Dynamic routing, DestinationProvider và ranh giới tin cậy
+## 10. Dynamic routing, `DestinationProvider`, and trust boundaries
 
-`WebServiceTemplate` có thể dùng `defaultUri`, `DestinationProvider` hoặc URI được truyền trực tiếp tới overload của method. Cách nào cũng cần tuân theo một chính sách **destination trust**.
+`WebServiceTemplate` supports `defaultUri`, `DestinationProvider`, or passing a URI directly to method overloads. Every approach must enforce a **destination trust** policy.
 
-### 10.1. Khi nào tách nhiều templates?
+### 10.1. When to split into multiple templates?
 
-| Tình huống | Cách thiết kế đề xuất |
+| Scenario | Recommended design |
 | --- | --- |
-| Cùng partner, một SOAP version, một marshaller, một security profile | Một shared template |
-| Cùng partner, nhiều operations/SoapActions, cùng cấu hình | Một shared template, callback/action per call |
-| Hai host tin cậy, cùng security profile và JAXB binding | Có thể một template + explicit URI, cân nhắc tách observability |
-| Hai đối tác dùng hai XSD/JAXB contexts khác nhau | Templates/marshallers riêng giúp rõ hợp đồng |
-| SOAP 1.1 và SOAP 1.2 qua message factories khác nhau | Thường dùng templates riêng theo binding |
-| Nhiều client certificates/WS-Security profiles | Templates/senders riêng theo profile hoặc chiến lược thread-safe được kiểm chứng |
-| Muốn thay URL qua mỗi call | Truyền URI vào method; **không** đổi `setDefaultUri` runtime |
-| Endpoint từ input không đáng tin | **Không gửi trực tiếp**: cần allowlist/mapping cấu hình chống SSRF |
+| Same partner, one SOAP version, one marshaller, one security profile | One shared template |
+| Same partner, multiple operations/SoapActions, same settings | One shared template, per-call callback/action |
+| Two trusted hosts, identical security profile and JAXB binding | One template + explicit URI works; consider separate observability |
+| Two partners using different XSD/JAXB contexts | Separate templates/marshallers keep contracts clear |
+| SOAP 1.1 and SOAP 1.2 via different message factories | Separate templates per binding |
+| Multiple client certificates / WS-Security profiles | Separate templates/senders per profile or proven thread-safe strategy |
+| Need a different URL per call | Pass URI into the method; **never** call `setDefaultUri` at runtime |
+| Endpoint supplied by untrusted input | **Never send directly**: require allowlist/mapping against SSRF |
 
-### 10.2. URI từ người dùng là nguy cơ SSRF
+### 10.2. User-supplied URIs create SSRF risk
 
-Một API nhận `targetUrl` từ request rồi gọi:
+An API taking `targetUrl` from a request and calling:
 
 ~~~java
 template.marshalSendAndReceive(targetUrl, requestPayload);
 ~~~
 
-có thể gửi SOAP request và credentials đến host ngoài ý muốn, ví dụ metadata endpoint, internal admin service hoặc attacker-controlled server. **Thread-safe không bảo đảm security-safe**.
+can send SOAP requests and credentials to unintended hosts—such as cloud metadata endpoints, internal admin services, or attacker-controlled servers. **Thread-safe does not mean security-safe.**
 
-Giải pháp: ánh xạ một `partnerCode` đã xác thực sang URI được cấu hình/allowlist; kiểm tra scheme, host, port, TLS, redirects/DNS và policy mạng theo threat model. Với đối tác có credentials đặc thù, route tới **đúng gateway/template dành cho partner đó** để tránh credential cross-leak.
+Solution: map an authenticated `partnerCode` to a configured/allowlisted URI; validate scheme, host, port, TLS, redirects/DNS, and network policies per your threat model. When partners carry distinct credentials, route to **that partner's dedicated gateway/template** to prevent credential cross-leaks.
 
-### 10.3. DestinationProvider tùy biến cũng phải thread-safe
+### 10.3. Custom `DestinationProvider`s must also be thread-safe
 
-`DestinationProvider` giúp chọn đích động, nhưng nếu provider chứa một field mutable `currentTenantUrl` được nhiều threads thay đổi, race condition vẫn tồn tại. Khi routing thực sự phụ thuộc từng request, ưu tiên overload có URI explicit thay vì shared mutable provider, hoặc xây routing strategy với context/inputs tường minh và kiểm tra chính sách.
+`DestinationProvider` enables dynamic destination resolution, yet if a provider stores a mutable `currentTenantUrl` field updated by concurrent threads, the race condition persists. When routing genuinely varies per request, prefer the explicit-URI overload over a shared mutable provider, or build a routing strategy taking explicit inputs/context with policy checks.
 
-## 11. Lỗi SOAP, lỗi mạng và retry khi template được dùng chung
+## 11. SOAP errors, network failures, and retries on a shared template
 
-Một shared `WebServiceTemplate` có thể đồng thời trả success cho A, SOAP Fault cho B, timeout cho C. Các kết quả phải được xử lý theo từng invocation.
+A shared `WebServiceTemplate` can concurrently return success to A, a SOAP Fault to B, and a timeout to C. Each outcome must be handled strictly within its own invocation.
 
-### 11.1. SOAP Fault không phải kết quả JAXB bình thường
+### 11.1. A SOAP Fault is not a normal JAXB result
 
 ~~~java
 try {
@@ -664,39 +663,39 @@ try {
     return mapSuccess(raw);
 
 } catch (SoapFaultClientException ex) {
-    // ex.getFaultCode(), getFaultStringOrReason(),
-    // ex.getSoapFault().getFaultDetail() nếu có.
+    // Inspect ex.getFaultCode(), getFaultStringOrReason(),
+    // and ex.getSoapFault().getFaultDetail() if present.
     throw mapKnownFault(ex);
 
 } catch (WebServiceIOException ex) {
-    // Transport I/O problem; kết quả phía server có thể chưa rõ.
+    // Transport I/O issue; server-side outcome may be unknown.
     throw mapTransportFailure(ex);
 }
 ~~~
 
-`mapSuccess`, `mapKnownFault` và `mapTransportFailure` là mã ứng dụng minh họa; cần import `SoapFaultClientException` và `WebServiceIOException` từ các package Spring-WS tương ứng. Không catch tất cả exceptions rồi lập tức retry vô hạn hoặc chia sẻ một mutable `lastFailure` trên gateway.
+`mapSuccess`, `mapKnownFault`, and `mapTransportFailure` are illustrative application helpers; import `SoapFaultClientException` and `WebServiceIOException` from their Spring-WS packages. Never catch all exceptions and immediately retry infinitely, and never store a mutable `lastFailure` on the gateway.
 
-SOAP Fault thường được xử lý qua `SoapFaultMessageResolver` mặc định của template; với resolver khác hoặc cấu hình đặc thù, kết quả có thể khác. Phân biệt **SOAP Fault có mã/detail** với **transport timeout không có thông điệp SOAP tin cậy**.
+SOAP Faults typically pass through the template's default `SoapFaultMessageResolver`; custom resolvers or setups behave accordingly. Distinguish **SOAP Faults carrying codes/details** from **transport timeouts lacking any trustworthy SOAP message**.
 
-### 11.2. Rủi ro retry ở thao tác có side effect
+### 11.2. Retry risks on side-effecting operations
 
-`GetOrder` dạng tra cứu thường có thể retry nếu policy cho phép. `SubmitOrder` hoặc `CancelOrder` có side effect: request ban đầu có thể **đã commit** trên server trước khi client timeout. Vì thế:
+Read-only `GetOrder` queries can usually be retried when policy allows. `SubmitOrder` or `CancelOrder` mutate state: the initial request may **have already committed** on the server before the client timed out. Therefore:
 
-- Dùng `requestId`/idempotency key ổn định cho cùng một ý định nghiệp vụ.
-- Retry đúng cùng key và payload theo hợp đồng hoặc gọi `GetOrderStatus`.
-- Sử dụng backoff + jitter, giới hạn số attempts/tổng timeout.
-- Không thay retry policy globally trên template theo từng người gọi.
-- Phân biệt `Client/Sender` fault do sai request với `Server/Receiver` và network failures.
-- Không suy rằng `Receiver` nghĩa là transaction phía server đã rollback.
+- Use a stable `requestId`/idempotency key for the same logical business intent.
+- Retry with the exact same key and payload per contract, or call `GetOrderStatus`.
+- Apply backoff + jitter and cap attempt counts and total timeouts.
+- Never mutate global retry settings on the template per caller.
+- Distinguish `Client/Sender` faults (bad requests) from `Server/Receiver` faults and network errors.
+- Never assume `Receiver` means the server rolled back its transaction.
 
-### 11.3. Circuit breaker và cache đặt ở đâu?
+### 11.3. Where do circuit breakers and caches live?
 
-Có thể đặt resilience ở **gateway/application layer** bao quanh calls:
+Resilience policies belong at the **gateway/application layer** wrapping calls:
 
 ~~~text
 Application service
     ↓
-Retry policy cho operation cụ thể
+Operation-specific retry policy
     ↓
 Bulkhead / rate limiter / circuit breaker
     ↓
@@ -707,23 +706,23 @@ Shared WebServiceTemplate
 MessageSender pool → Partner
 ~~~
 
-Retry policy có thể khác theo operation dù dùng cùng template. Đừng đóng gói một biến `retryCount` mutable vào template rồi cho nhiều calls ghi đè; dùng per-invocation retry context/metrics.
+Retry policies can differ per operation while sharing the same template. Never embed a mutable `retryCount` field inside the template where concurrent calls overwrite it; keep retry state/metrics per invocation.
 
-## 12. Async calls, context propagation và lifetime của data
+## 12. Async calls, context propagation, and data lifetimes
 
-Tái sử dụng template với `CompletableFuture`, scheduler, batch processing hay executor là hợp lý nếu dependencies an toàn luồng. Điều nguy hiểm là **truyền nhầm object mutable/request-scoped** sang worker.
+Reusing the template from `CompletableFuture`, schedulers, batch jobs, or executors works cleanly when dependencies are thread-safe. The danger lies in **passing mutable or request-scoped objects** to worker threads.
 
-### 12.1. Anti-pattern: giữ SOAP message hoặc context ngoài invocation
+### 12.1. Anti-pattern: holding SOAP messages or contexts past the invocation
 
 ~~~java
-// Không nên: truyền một MessageContext của call đã kết thúc
-// hoặc một JAXB request bị thread khác mutate.
+// Avoid: passing a finished call's MessageContext
+// or a JAXB request mutated by another thread.
 executor.submit(() -> processLater(capturedMessageContext));
 ~~~
 
-`MessageContext`, SOAP message, response stream hoặc connection thuộc một exchange và không phải durable state. Không giữ chúng sau khi call hoàn tất.
+`MessageContext`, SOAP messages, response streams, and connections belong to a single exchange—not durable state. Never retain them after the call finishes.
 
-### 12.2. Snapshot dữ liệu tối thiểu
+### 12.2. Minimal immutable snapshot
 
 ~~~java
 record OrderLookupTask(String orderId, String correlationId) {}
@@ -737,42 +736,41 @@ CompletableFuture<GetOrderResponse> future =
         executor);
 ~~~
 
-Ví dụ cần `ordersGateway.getOrder(...)` được hiện thực theo contract của mục 5. `OrderLookupTask` là immutable snapshot; callback của gateway tạo JAXB DTO và SOAP message mới ở worker thread. Nếu task cần bền vững qua restart, hãy dùng queue/outbox/workflow thay vì chỉ `CompletableFuture` in-memory.
+This assumes `ordersGateway.getOrder(...)` follows section 5's contract. `OrderLookupTask` is an immutable snapshot; the gateway's callback constructs a fresh JAXB DTO and SOAP message on the worker thread. If tasks must survive restarts, use a queue/outbox/workflow instead of an in-memory `CompletableFuture`.
 
-### 12.3. Principal, MDC và tracing
+### 12.3. Principal, MDC, and tracing
 
-MDC/`ThreadLocal`, security context và transactions không nhất thiết tự lan sang thread khác. Nếu gateway cần danh tính đã xác thực, lựa chọn tenant hoặc correlation ID, hãy dùng propagation mechanism chính thức hoặc immutable metadata DTO đã được cấp phép và kiểm tra. Không truyền raw token/private key vào executor payload không kiểm soát.
+MDC/`ThreadLocal`, security contexts, and transactions do not automatically cross thread boundaries. When the gateway needs an authenticated identity, tenant selection, or correlation ID, use an official propagation mechanism or an authorized, validated immutable metadata DTO. Never dump raw tokens or private keys into unguarded executor payloads.
 
-Shared template không tự cung cấp “sticky” user session. **Không lưu `currentTenant`, `lastSoapAction` hay `currentRequestId` trong field của template/interceptor**.
+A shared template provides no "sticky" user session. **Never store `currentTenant`, `lastSoapAction`, or `currentRequestId` in template or interceptor fields.**
 
+## 13. Testing thread safety: what is enough?
 
-## 13. Kiểm thử thread safety: test điều gì mới đủ?
+Calling `template.marshalSendAndReceive(...)` successfully once **proves nothing about thread safety**. You must execute concurrent overlapping calls and assert that data **never leaks across invocations**, while exercising transport errors and connection pools.
 
-Một test gọi `template.marshalSendAndReceive(...)` thành công một lần **không chứng minh thread-safe**. Phải chạy nhiều lời gọi trùng thời gian và kiểm tra dữ liệu **không trộn giữa những invocation**, đồng thời kiểm soát lỗi transport/connection pool.
+### 13.1. Test matrix
 
-### 13.1. Ma trận kiểm thử
-
-| Kịch bản | Kỳ vọng | Khía cạnh được kiểm tra |
+| Scenario | Expected outcome | Aspect verified |
 | --- | --- | --- |
-| 100 calls `GetOrder` với 100 `orderId` khác nhau | Mỗi response khớp đúng orderId request | JAXB DTO không shared mutable |
-| Hai operations `GetOrder`/`CancelOrder` xen kẽ | SOAPAction và payload QName đúng từng call | Callback per invocation |
-| Nhiều correlation IDs | Header đúng request, không lẫn trace | Interceptor/callback state |
-| Đổi prefix XML nhưng giữ QName | Client unmarshal đúng | Namespace/XML interoperability |
-| Hai tenants với profile bảo mật khác nhau | Không gửi credential A sang B | Template/sender isolation |
-| Một call nhận SOAP Fault, calls khác success | Fault chỉ ảnh hưởng call lỗi | Fault resolver và per-call result |
-| Một call timeout, calls khác hoàn thành | Không trộn exception/response | Transport isolation |
-| HTTP pool nhỏ hơn concurrency | Queue/timeouts theo cấu hình, không deadlock | Pool capacity |
-| Request chứa JAXB live list | Không trộn/mất items giữa calls | Object graph per-call |
-| Dữ liệu có `JAXBElement` root | Mỗi call giữ đúng QName | JAXB marshalling |
-| URI explicit A/B xen kẽ | Không request nào gửi sai host | Không `setDefaultUri` runtime |
-| Client cert rotation có kiểm soát | Không cross-tenant/partial config | Lifecycle/security |
-| Interceptor cleanup MDC | Request sau không mang trace cũ | Thread reuse |
-| 1.1 SOAPAction và 1.2 Action/binding | Đúng protocol mỗi template | SOAP version isolation |
-| Stress với payload lớn | Memory/latency có giới hạn | Resource use và backpressure |
+| 100 concurrent `GetOrder` calls with 100 distinct `orderId`s | Each response matches its request `orderId` | No shared mutable JAXB DTOs |
+| Interleaved `GetOrder`/`CancelOrder` operations | Right `SOAPAction` and payload QName per call | Per-invocation callbacks |
+| Multiple correlation IDs | Headers match each request without trace mixing | Interceptor/callback state |
+| Varying XML prefixes sharing namespace | Client unmarshals cleanly | Namespace/XML interoperability |
+| Two tenants with distinct security profiles | Credentials A never sent to B | Template/sender isolation |
+| One call gets SOAP Fault while others succeed | Fault affects only the failing call | Fault resolver and per-call results |
+| One call times out while others complete | No mixed exceptions or responses | Transport isolation |
+| HTTP pool smaller than concurrency | Queuing/timeouts behave per config, no deadlock | Pool capacity |
+| Requests with JAXB live lists | Items never mix or vanish across calls | Per-call object graphs |
+| Payloads using `JAXBElement` roots | Each call keeps the right QName | JAXB marshalling |
+| Interleaved explicit URIs A/B | No request hits the wrong host | No runtime `setDefaultUri` |
+| Controlled client cert rotation | No cross-tenant or partial configs | Lifecycle/security |
+| Interceptor cleans up MDC | Subsequent requests carry no stale trace | Thread reuse |
+| 1.1 `SOAPAction` and 1.2 Action/binding | Each template follows its protocol | SOAP version isolation |
+| Stress test with large payloads | Bounded memory/latency | Resource usage and backpressure |
 
-### 13.2. Unit test cho gateway: không mutate template
+### 13.2. Gateway unit test: never mutate the template
 
-Có thể mock `WebServiceTemplate` và verify đúng overload chứa URI/action callback, nhưng test này **chỉ kiểm tra cách sử dụng API**, chưa chứng minh HTTP/JAXB hoạt động:
+You can mock `WebServiceTemplate` and assert the overload taking explicit URI/action callbacks, yet such tests **verify API usage only**, not live HTTP or JAXB behavior:
 
 ~~~java
 @Test
@@ -780,7 +778,7 @@ void usesExplicitUriRatherThanChangingSharedDefaultUri() {
     WebServiceTemplate template = mock(WebServiceTemplate.class);
     OrdersSoapGateway gateway = new OrdersSoapGateway(template);
 
-    // Gọi gateway.getOrder(...) qua test fixture/mocks thích hợp.
+    // Invoke gateway.getOrder(...) using appropriate test fixtures/mocks.
     // verify(template, never()).setDefaultUri(anyString());
     // verify(template).marshalSendAndReceive(
     //    eq("https://partner.example.test/soap/orders"),
@@ -788,11 +786,11 @@ void usesExplicitUriRatherThanChangingSharedDefaultUri() {
 }
 ~~~
 
-Với code hoàn chỉnh, cần thực thi call, dựng fixture và xử lý response mock theo JAXB type thực tế. Các comment mô tả **điều cần assert**, không là một unit test tự chạy độc lập.
+In a complete test, invoke the call, set up fixtures, and stub responses matching real JAXB types. Commented assertions describe **what to verify**, not a standalone runnable unit test.
 
-### 13.3. Integration test concurrent calls
+### 13.3. Concurrent integration test
 
-Dùng SOAP test server hỗ trợ concurrent requests và echo `orderId` đã nhận về response tương ứng. Có thể chạy qua HTTP test server ở localhost, với **một shared template bean thật** và một marshaller bean thật:
+Use a SOAP test server capable of handling concurrent requests and echoing back the received `orderId` in each matching response. Run against a localhost HTTP test server with **one real shared template bean** and one real marshaller bean:
 
 ~~~java
 ExecutorService pool = Executors.newFixedThreadPool(8);
@@ -824,119 +822,119 @@ try {
 }
 ~~~
 
-Đây là **khung JUnit/Java concurrency test**, cần các imports `java.util.concurrent.*`, `java.util.stream.IntStream`, `java.util.List`, fixture server và gateway implementation. Timeout 10 giây chỉ là **giới hạn test minh họa**, không phải SLA khuyến nghị. Test server phải có khả năng nhận nhiều requests đồng thời; đừng mặc định mọi mock server/fake transport đều thread-safe.
+This is a **JUnit/Java concurrency test skeleton**; add imports (`java.util.concurrent.*`, `java.util.stream.IntStream`, `java.util.List`), the server fixture, and the gateway implementation. The 10-second timeout is an **illustrative test guard**, not a recommended SLA. The test server itself must handle concurrent requests safely; never assume every mock server or fake transport is thread-safe.
 
-Ngoài response ID, server thử nghiệm nên **ghi lại và assert** SOAPAction và correlation ID theo từng request, cũng như xác minh không có token/tenant bị lẫn. Nếu chỉ assert result mà không kiểm raw wire message, một số lỗi Header sẽ bị bỏ sót.
+Beyond response IDs, the test server should **record and assert** `SOAPAction` and correlation IDs per request, and confirm tokens/tenants never cross over. Asserting only the Java response can miss subtle Header leaks.
 
-### 13.4. `MockWebServiceServer` dùng cho gì?
+### 13.4. What is `MockWebServiceServer` for?
 
-`MockWebServiceServer` rất phù hợp cho **kiểm thử tuần tự, deterministic** của `WebServiceTemplate`: kiểm tra XML payload, SOAPAction, SOAP Header, fault và response handling. Nhưng không nên mặc định một instance mock server là harness chịu đồng thời cao hay mọi matcher có state đều thread-safe. Đối với race conditions và pool, cần **HTTP server/harness hỗ trợ concurrency thực sự** hoặc custom stub được kiểm chứng thread-safe.
+`MockWebServiceServer` excels at **sequential, deterministic testing** of `WebServiceTemplate`: checking XML payloads, `SOAPAction`, SOAP Headers, faults, and response handling. Do not assume a single mock server instance is a high-concurrency stress harness or that stateful matchers are thread-safe. For race conditions and connection pools, use a **genuinely concurrent HTTP server/harness** or a thread-safe stub.
 
-Một bộ test nên gồm:
+A complete test suite covers:
 
-1. Unit test gateway mapping/binding riêng từng operation.
-2. Spring-WS client test với `MockWebServiceServer` cho request/response/fault chuẩn.
-3. Integration test có HTTP sender và marshaller thật với nhiều threads.
-4. Failure-injection test timeout, disconnect, pool pressure, TLS/cert rotation.
-5. Interoperability test với server/client khác stack theo WSDL.
+1. Unit tests of gateway mapping/binding per operation.
+2. Spring-WS client tests with `MockWebServiceServer` for normal requests, responses, and faults.
+3. Multi-threaded integration tests with a real HTTP sender and marshaller.
+4. Failure-injection tests for timeouts, disconnects, pool pressure, and TLS/cert rotation.
+5. Cross-stack interoperability tests against WSDLs with independent clients/servers.
 
-### 13.5. Kiểm thử security riêng biệt
+### 13.5. Test security separately
 
-- Một nhóm tests xác minh mTLS certificate đã cấu hình đúng theo partner.
-- Nhóm khác xác minh WS-Security signature/token **đúng từng invocation**.
-- Không chứng minh security bằng việc chỉ có `wsse:Security` XML element.
-- Kiểm tra certificate/keystore rotation không ảnh hưởng requests đang chạy theo policy.
-- Đảm bảo token/private key không xuất hiện trong logs, exception hoặc correlation ID.
-- Nếu caller không có quyền truy cập một order, test authorization ở **server**, không chỉ phụ thuộc client đã tạo request đúng schema.
+- One test group verifies mTLS certificates match each partner.
+- Another verifies WS-Security signatures/tokens **per invocation**.
+- Never treat the mere presence of `<wsse:Security>` as proof of security.
+- Test certificate/keystore rotation so in-flight requests are handled cleanly per policy.
+- Confirm tokens and private keys never appear in logs, exceptions, or correlation IDs.
+- When callers lack access to an order, test authorization on the **server**, not merely that the client built a schema-valid request.
 
-## 14. Các anti-pattern thường gặp
+## 14. Common anti-patterns
 
-| Anti-pattern | Vì sao sai | Giải pháp |
+| Anti-pattern | Why it fails | Solution |
 | --- | --- | --- |
-| `new WebServiceTemplate()` mỗi lần gọi khi cấu hình giống nhau | Tốn setup, khó quản lý sender/connection pool | Shared, fully configured bean |
-| Gọi `setDefaultUri` trước mỗi call | Race giữa các threads | Overload có URI explicit |
-| Gọi `setMarshaller` khi app đang chạy | Config nhìn thấy không nhất quán | Thay cấu hình ngoài đường hot path |
-| Thay `setInterceptors` giữa các calls | Interceptor chain thay đổi không dự đoán được | Cố định trước startup; versioned config |
-| Để `currentRequestId` trong gateway singleton | Cross-call leak | Local variables / `MessageContext` |
-| Interceptor chứa `currentUser`/`currentToken` | Cross-tenant security issue | Per-invocation security context hợp lệ |
-| Reuse JAXB request object với setter mutable | Request A có thể bị B ghi đè | Tạo JAXB graph riêng từng call |
-| Reuse raw JAXB `Marshaller` giữa threads | Không có thread-safety guarantee | `Jaxb2Marshaller` hoặc per-thread/per-call objects đúng thiết kế |
-| Chia sẻ `SoapMessage` giữa requests | Header/body bị trộn | Message factory tạo message cho mỗi call |
-| Lưu SOAP Header vào shared array rồi thay theo caller | Header mutation giữa calls | Callback riêng mỗi invocation |
-| Custom message sender/pool không thread-safe | Response sai hoặc resource lỗi | Sender được chứng minh concurrency-safe |
-| Không giới hạn concurrency/timeout | Pool exhaustion và queue tích tụ | Capacity limits, backpressure |
-| Coi template thread-safe là TLS/WS-Security đã an toàn | Có thể rò credential/chữ ký | Kiểm security dependencies và profile |
-| Gọi user-supplied URL trực tiếp | SSRF và gửi credentials sai host | Allowlist/partner routing |
-| Một template cho các bên có client cert khác nhau và sửa shared cert | Cross-tenant identity leak | Tách security profile/sender |
-| Retry `SubmitOrder` bằng requestId mới sau timeout | Có thể tạo đơn trùng | Idempotent retry/query |
-| Chỉ unit test single-thread | Không phát hiện race, pool exhaustion | Concurrent wire integration tests |
+| `new WebServiceTemplate()` per call for identical config | Wastes setup; fragments sender/connection pools | Shared, fully configured bean |
+| Calling `setDefaultUri` before each call | Race condition across threads | Explicit-URI overload |
+| Calling `setMarshaller` while serving traffic | Inconsistent configuration visibility | Reconfigure outside hot paths |
+| Swapping `setInterceptors` between calls | Unpredictable interceptor chains | Freeze at startup; versioned config |
+| Keeping `currentRequestId` in singleton gateway | Cross-call data leak | Local variables / `MessageContext` |
+| Interceptor storing `currentUser`/`currentToken` | Cross-tenant security breach | Per-invocation security context |
+| Reusing mutable JAXB request DTOs | Request A overwritten by Request B | Fresh JAXB graph per call |
+| Sharing raw JAXB `Marshaller` across threads | No thread-safety guarantee | `Jaxb2Marshaller` or properly isolated per-call objects |
+| Sharing `SoapMessage` across requests | Mixed headers and bodies | Message factory creates a fresh message per call |
+| Storing SOAP Headers in a shared array and mutating | Header races across calls | Fresh callback per invocation |
+| Non-thread-safe custom message sender/pool | Corrupted responses or leaked sockets | Concurrency-verified sender |
+| Unbounded concurrency and missing timeouts | Pool exhaustion and queue buildup | Capacity limits and backpressure |
+| Assuming thread-safe template means TLS/WS-Security is safe | Can leak credentials or break signatures | Audit security dependencies and profiles |
+| Calling arbitrary user-supplied URLs | SSRF and credential leaks to untrusted hosts | Allowlist / partner routing |
+| Sharing one template across distinct client certs and mutating certs | Cross-tenant identity leak | Separate security profiles/senders |
+| Retrying `SubmitOrder` with a new `requestId` after timeout | Risks duplicate orders | Idempotent retries / status queries |
+| Running only single-threaded unit tests | Misses races and pool exhaustion | Concurrent wire integration tests |
 
-## 15. Quy trình thiết kế client thread-safe
+## 15. Thread-safe client design workflow
 
 ~~~mermaid
 flowchart TD
-    A["Xác định XSD/WSDL + SOAP binding"] --> B["Xác định partner và security profile"]
-    B --> C["Tạo Jaxb2Marshaller / MessageFactory"]
-    C --> D["Tạo sender: timeout, TLS, pool"]
-    D --> E["Đánh giá ClientInterceptors/custom callbacks"]
-    E --> F["Cấu hình WebServiceTemplate một lần"]
-    F --> G["Inject singleton gateway"]
-    G --> H["Mỗi call: tạo JAXB DTO + callback riêng"]
-    H --> I["marshalSendAndReceive với URI/action đúng"]
-    I --> J["SOAP Fault/timeout/retry theo operation"]
+    A["Identify XSD/WSDL + SOAP binding"] --> B["Identify partners and security profiles"]
+    B --> C["Create Jaxb2Marshaller / MessageFactory"]
+    C --> D["Configure sender: timeouts, TLS, pool"]
+    D --> E["Audit ClientInterceptors / custom callbacks"]
+    E --> F["Configure WebServiceTemplate once"]
+    F --> G["Inject into singleton gateway"]
+    G --> H["Per call: fresh JAXB DTO + callback"]
+    H --> I["marshalSendAndReceive with right URI/action"]
+    I --> J["SOAP Fault / timeout / retry per operation"]
     J --> K["Concurrent wire tests + fault/security tests"]
 ~~~
 
-### Checklist review trước production
+### Pre-production review checklist
 
-1. **Hợp đồng:** root QName, SOAPAction/WS-Addressing Action, WSDL binding, SOAP version và JAXB types nhất quán.
-2. **Template:** chỉ cấu hình ở startup; không setter mutation trong request path.
-3. **Beans:** gateway, template, marshaller, interceptors và sender có scope/lifecycle rõ.
-4. **Per-call data:** JAXB object graph, callback, SOAP Header, principal metadata và requestId không shared mutable.
-5. **Interceptor:** mọi field và dependency đều thread-safe; tracing/MDC được dọn đúng lifecycle.
-6. **Transport:** sender/HTTP pool chịu concurrent requests, có timeout, max connections, cleanup và backpressure.
-7. **Security:** certificate/truststore, hostname validation, mTLS và WS-Security được cô lập theo partner/profile.
-8. **Routing:** URI đến từ cấu hình/allowlist; không nhận endpoint host tùy ý từ caller.
-9. **Fault:** SOAP Fault khác lỗi transport; client đọc detail theo QName và không log credential.
-10. **Retry:** query/read operations và commands có tác dụng phụ có policy riêng; idempotency key không bị thay bừa.
-11. **Testing:** mock tests, concurrent HTTP tests, failure injection, TLS/WS-Security và Java/.NET interoperability.
-12. **Operations:** kế hoạch rotation cấu hình/chứng chỉ, metric pool, latency, timeout và resource cleanup.
+1. **Contract:** root QNames, SOAPAction/WS-Addressing Actions, WSDL bindings, SOAP version, and JAXB types align.
+2. **Template:** configured only at startup; no setter mutations on request paths.
+3. **Beans:** gateway, template, marshaller, interceptors, and sender have clear scopes and lifecycles.
+4. **Per-call data:** JAXB object graphs, callbacks, SOAP Headers, principal metadata, and `requestId` are never shared mutable state.
+5. **Interceptors:** all fields and dependencies are thread-safe; tracing/MDC cleaned up per lifecycle.
+6. **Transport:** sender/HTTP pool handles concurrent requests with timeouts, max connections, cleanup, and backpressure.
+7. **Security:** certificates/truststores, hostname verification, mTLS, and WS-Security are isolated per partner/profile.
+8. **Routing:** URIs come from configuration/allowlists; never accept arbitrary target hosts from callers.
+9. **Faults:** SOAP Faults are separated from transport errors; client parses details by QName and never logs credentials.
+10. **Retries:** read queries and side-effecting commands have separate policies; idempotency keys are preserved cleanly.
+11. **Testing:** mock tests, concurrent HTTP tests, failure injection, TLS/WS-Security, and Java/.NET interoperability.
+12. **Operations:** certificate/config rotation plan, pool/latency/timeout metrics, and resource cleanup verified.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-**Bài 1 — Race ở defaultUri.** Hai threads A/B cùng dùng một template; A gọi `setDefaultUri(urlA)`, B gọi `setDefaultUri(urlB)` trước khi A gửi request. Hãy mô tả lỗi có thể xảy ra và thay bằng đúng overload `marshalSendAndReceive`.
+**Exercise 1 — Race on `defaultUri`.** Two threads A and B share one template; A calls `setDefaultUri(urlA)` and B calls `setDefaultUri(urlB)` before A sends. Describe the resulting bug and rewrite using the proper `marshalSendAndReceive` overload.
 
-**Bài 2 — JAXB object graph.** Một singleton gateway giữ `GetOrderRequest request` ở field và chỉ gọi `request.setOrderId(...)` trước khi gửi. Viết lại phương thức để không chia sẻ mutable request.
+**Exercise 2 — JAXB object graph.** A singleton gateway stores `GetOrderRequest request` in a field and calls `request.setOrderId(...)` before sending. Rewrite the method so mutable requests are never shared.
 
-**Bài 3 — SOAPAction và tracing.** Thiết kế callback tạo mới cho mỗi call, gửi `SoapAction` và `CorrelationId`. Vì sao không lưu hai giá trị này trong field của interceptor singleton?
+**Exercise 3 — `SOAPAction` and tracing.** Design a per-call callback sending `SoapAction` and `CorrelationId`. Explain why neither value may live in a field on a singleton interceptor.
 
-**Bài 4 — Custom interceptor.** Một `ClientInterceptor` lưu `long startedAtNanos` trong field rồi tính latency ở `handleResponse`. Hãy chuyển sang `MessageContext.setProperty` và xử lý `afterCompletion`.
+**Exercise 4 — Custom interceptor.** A `ClientInterceptor` stores `long startedAtNanos` in a field and computes latency in `handleResponse`. Refactor it to use `MessageContext.setProperty` and `afterCompletion`.
 
-**Bài 5 — JAXB thread safety.** Phân biệt `JAXBContext`, raw JAXB `Marshaller` và Spring `Jaxb2Marshaller`. Khi nào một custom `XmlAdapter` có thể làm hỏng thread safety dù template dùng chung đúng cách?
+**Exercise 5 — JAXB thread safety.** Distinguish `JAXBContext`, raw JAXB `Marshaller`, and Spring `Jaxb2Marshaller`. How can a custom `XmlAdapter` break thread safety even when the template is shared properly?
 
-**Bài 6 — Security profile.** Hai partners yêu cầu hai mTLS certificates khác nhau và hai truststores khác nhau. Bạn sẽ tách sender/templates hay đổi config của một shared template giữa calls? Giải thích rủi ro credential leakage.
+**Exercise 6 — Security profiles.** Two partners require different mTLS certificates and different truststores. Would you separate senders/templates or mutate a shared template between calls? Explain the credential-leakage risk.
 
-**Bài 7 — Pool capacity.** Có 200 concurrent requests nhưng pool chỉ cho 16 kết nối tới host. Template vẫn thread-safe không? Hệ thống cần kiểm thử timeout, queue và backpressure nào?
+**Exercise 7 — Pool capacity.** 200 concurrent requests arrive while the pool permits only 16 connections to the host. Is the template still thread-safe? Which timeout, queue, and backpressure tests are needed?
 
-**Bài 8 — Retry.** `SubmitOrder` timeout sau khi request được gửi nhưng client không có SOAP response. Vì sao retry bằng `requestId` mới nguy hiểm, và idempotency trên server giải quyết điều gì?
+**Exercise 8 — Retries.** `SubmitOrder` times out after sending the request without receiving a SOAP response. Why is retrying with a new `requestId` dangerous, and what does server-side idempotency solve?
 
-**Bài 9 — Dynamic URL.** Một client nhận `partnerUrl` từ SOAP Body của người gọi và truyền trực tiếp vào template. Rủi ro gì ngoài thread safety? Đề xuất mapping/allowlist.
+**Exercise 9 — Dynamic URLs.** A client extracts `partnerUrl` from a caller's SOAP Body and passes it straight into the template. What risks exist beyond thread safety? Propose a mapping/allowlist.
 
-**Bài 10 — Concurrent test.** Viết integration test gửi 80 calls đồng thời, mỗi call có orderId và correlation ID riêng. Assert những trường nào ở server và client để chứng minh không trộn request, response hoặc Header?
+**Exercise 10 — Concurrency test.** Write an integration test firing 80 concurrent calls, each with a distinct `orderId` and correlation ID. Which fields should be asserted on both server and client to prove requests, responses, and Headers never mix?
 
-**Bài 11 — Async.** Một background task chụp reference đến JAXB request và `MessageContext` cũ. Vì sao không an toàn? Hãy thiết kế immutable snapshot và tạo payload mới ở worker.
+**Exercise 11 — Async.** A background task captures references to a JAXB request and an old `MessageContext`. Why is that unsafe? Design an immutable snapshot and build a fresh payload on the worker thread.
 
-**Bài 12 — SOAP version.** Khi đối tác A dùng SOAP 1.1 và B dùng SOAP 1.2, bạn phải kiểm tra những thành phần nào ngoài việc đổi `SoapAction`? Vì sao hai templates với message factory/binding rõ ràng thường dễ bảo trì hơn?
+**Exercise 12 — SOAP versions.** Partner A uses SOAP 1.1 and Partner B uses SOAP 1.2. Which components must be checked beyond changing `SoapAction`? Why are two separate templates with clear message factories/bindings easier to maintain?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Web Services Reference 4.1.4 — Client](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): ghi rõ `WebServiceTemplate` *thread-safe once configured* với điều kiện dependencies thread-safe; giới thiệu `WebServiceGatewaySupport` và client API.
-- [Spring-WS API 4.1 — WebServiceTemplate](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceTemplate.html): cấu hình marshaller/unmarshaller, sender, URI, interceptors và các overload của `marshalSendAndReceive`.
-- [Spring-WS API 4.1 — ClientInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/support/interceptor/ClientInterceptor.html): callbacks request/response/fault/afterCompletion.
-- [Spring-WS API 4.1 — Wss4jSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): cấu hình bảo mật SOAP và các dependency crypto/callback handler.
-- [Spring-WS API 4.1 — WebServiceMessageCallback](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceMessageCallback.html): thay đổi message theo từng invocation.
-- [Spring-WS API 4.1 — SoapMessage](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapMessage.html): `setSoapAction` và SOAP Header/Body.
-- [Spring Boot Reference — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html): `WebServiceTemplateBuilder` và chính sách không tự tạo một singleton template bean.
-- [Spring Framework Reference — OXM/JAXB](https://docs.spring.io/spring-framework/reference/data-access/oxm.html): `Jaxb2Marshaller`, JAXB context và marshalling/unmarshalling.
+- [Spring Web Services Reference 4.1.4 — Client](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): explicitly states `WebServiceTemplate` is *thread-safe once configured* provided its dependencies are thread-safe; introduces `WebServiceGatewaySupport` and client APIs.
+- [Spring-WS API 4.1 — WebServiceTemplate](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceTemplate.html): marshaller/unmarshaller, sender, URI, interceptors, and `marshalSendAndReceive` overloads.
+- [Spring-WS API 4.1 — ClientInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/support/interceptor/ClientInterceptor.html): request/response/fault/`afterCompletion` callbacks.
+- [Spring-WS API 4.1 — Wss4jSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): SOAP security configuration and crypto/callback handler dependencies.
+- [Spring-WS API 4.1 — WebServiceMessageCallback](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceMessageCallback.html): per-invocation message customization.
+- [Spring-WS API 4.1 — SoapMessage](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapMessage.html): `setSoapAction` and SOAP Header/Body APIs.
+- [Spring Boot Reference — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html): `WebServiceTemplateBuilder` and why Boot does not auto-create a singleton template bean.
+- [Spring Framework Reference — OXM/JAXB](https://docs.spring.io/spring-framework/reference/data-access/oxm.html): `Jaxb2Marshaller`, JAXB context, and marshalling/unmarshalling.
 
-**Ghi nhớ:** **Tái sử dụng một `WebServiceTemplate` đã cấu hình là cách dùng đúng và hiệu quả, nhưng chỉ khi mọi dependency dùng chung cũng an toàn luồng.** Cấu hình template, marshaller, sender, interceptors và security profile **một lần**; tạo JAXB payload, SOAP callback/Header, request metadata và response **riêng cho từng invocation**. Không mutate `setDefaultUri` hoặc credential trong hot path. Kết hợp connection pooling có giới hạn, timeouts, WS-Security/TLS đúng profile, retry idempotent và concurrent integration tests để SOAP client hoạt động ổn định khi nhiều luồng chạy đồng thời.
+**Remember:** **Reusing a configured `WebServiceTemplate` is idiomatic and efficient, provided all shared dependencies are also thread-safe.** Configure the template, marshaller, sender, interceptors, and security profile **once**; create JAXB payloads, SOAP callbacks/Headers, request metadata, and responses **fresh per invocation**. Never mutate `setDefaultUri` or credentials on hot paths. Combine bounded connection pooling, timeouts, profile-matched WS-Security/TLS, idempotent retries, and concurrent integration tests so your SOAP client runs reliably under multi-threaded load.

@@ -1,19 +1,19 @@
-# Temporary queue, temporary topic và ràng buộc vòng đời kết nối
+# Temporary Queues, Temporary Topics, and Connection Lifecycle Constraints
 
-> **Chương:** Queue và Topic  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis; Java JMS/Jakarta Messaging. Bài học tập trung vào **temporary destination** và vòng đời của connection sở hữu, đặc biệt trong mô hình request–reply bất đồng bộ.
+> **Chapter:** Queues and Topics  
+> **Scope:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis; Java JMS/Jakarta Messaging. This lesson focuses on **temporary destinations** and the lifecycle of their owning connection, particularly in asynchronous request–reply patterns.
 
-## 1. Vấn đề cần giải quyết: nhận phản hồi ở đâu?
+## 1. Problem to Solve: Where Should Replies Go?
 
-Một dịch vụ `Order API` gửi yêu cầu tính phí đến queue `billing.requests`; `Billing Worker` nhận yêu cầu và phải gửi câu trả lời về đúng nơi `Order API` đang chờ. Nếu nhiều phiên xử lý chạy đồng thời, việc tạo sẵn một queue phản hồi cho từng phiên có thể gây khó quản lý tên, quyền truy cập và dọn dẹp.
+An `Order API` service sends fee-calculation requests to the queue `billing.requests`; `Billing Worker` processes each request and must return the answer to the exact location where `Order API` is waiting. When many sessions run concurrently, pre-creating a dedicated reply queue per session can complicate naming, permissions, and cleanup.
 
-JMS cung cấp **temporary queue** và **temporary topic** để client tự tạo destination có vòng đời ngắn, gắn với **connection tạo ra nó**:
+JMS provides **temporary queues** and **temporary topics** so clients can create short-lived destinations tied to **the connection that created them**:
 
-- `TemporaryQueue` là queue tạm, thường dùng làm địa chỉ nhận **một phản hồi** hoặc một luồng phản hồi riêng của client.
-- `TemporaryTopic` là topic tạm, dùng khi một nhóm subscriber sống trong **cùng connection sở hữu** cần nhận những bản tin xuất bản vào một topic tồn tại ngắn hạn.
-- Cả hai đều được broker quản lý và có định danh do provider cấp. Application không cần đặt tên vật lý để tạo; không được giả định tên đó tái sử dụng được sau reconnect.
+- `TemporaryQueue` is a temporary queue, typically used as a private destination for **a single reply** or a client's private reply stream.
+- `TemporaryTopic` is a temporary topic, used when a group of subscribers living within **the same owning connection** needs to receive messages published to a short-lived topic.
+- Both are broker-managed with provider-generated identifiers. Applications do not supply physical names to create them and must not assume those names remain reusable after reconnect.
 
-Ví dụ luồng request–reply:
+Request–reply flow example:
 
 ```mermaid
 sequenceDiagram
@@ -21,99 +21,99 @@ sequenceDiagram
     participant B as ActiveMQ Broker
     participant W as Billing Worker (Connection B)
     C->>B: createTemporaryQueue() → reply-Q
-    C->>B: Consume reply-Q (chỉ Connection A)
+    C->>B: Consume reply-Q (Connection A only)
     C->>B: Send billing.requests, JMSReplyTo=reply-Q
     B->>W: Deliver request
     W->>B: Send result to reply-Q
     B->>C: Deliver reply
-    C->>B: Close Connection A → xóa reply-Q
+    C->>B: Close Connection A → delete reply-Q
 ```
 
-**Quy tắc quan trọng:** Chỉ **connection tạo temporary destination** được **consume** từ đó. Các connection khác **được phép gửi/publish** đến destination khi nó còn tồn tại và được broker cấp quyền. Đây là hành vi API JMS; không phải cách đặt tên queue hay chuyện hai ứng dụng có chạy cùng JVM.
+**Key rule:** Only **the connection that created a temporary destination** may **consume** from it. Other connections **are allowed to send/publish** to that destination while it still exists and broker permissions allow. This is JMS API behavior, unrelated to queue naming or whether the two applications run in the same JVM.
 
-## 2. Phân biệt `TemporaryQueue`, `TemporaryTopic` và destination thông thường
+## 2. Comparing `TemporaryQueue`, `TemporaryTopic`, and Standard Destinations
 
-| Thuộc tính | Temporary queue | Temporary topic | Queue/topic thông thường |
+| Property | Temporary queue | Temporary topic | Standard queue/topic |
 | --- | --- | --- | --- |
-| Tạo từ API | `Session.createTemporaryQueue()` | `Session.createTemporaryTopic()` | `Session.createQueue(name)` / `createTopic(name)` |
-| Kiểu trả về | `javax.jms.TemporaryQueue` hoặc `jakarta.jms.TemporaryQueue` | `javax.jms.TemporaryTopic` hoặc `jakarta.jms.TemporaryTopic` | `Queue` / `Topic` |
-| Tên vật lý | Broker/provider sinh | Broker/provider sinh | Ứng dụng hoặc quản trị viên cung cấp tên |
-| Connection khác **gửi** | Được, nếu còn tồn tại và có quyền | Được, nếu còn tồn tại và có quyền | Theo cấu hình quyền của broker |
-| Connection khác **nhận** | **Không** | **Không** | Được, nếu có quyền/thuê bao |
-| Mô hình phân phối | Mỗi message giao cho một consumer đủ điều kiện | Mỗi subscription đang hoạt động nhận bản sao phù hợp | Queue: competing consumers; topic: publish/subscribe |
-| Vòng đời destination | Gắn với connection tạo ra | Gắn với connection tạo ra | Do ứng dụng/quản trị viên và policy của broker quyết định |
-| Dùng làm reply-to | Rất phổ biến | Ít gặp; phù hợp phản hồi kiểu broadcast trong một connection | Phù hợp reply queue cố định, dùng chung |
-| Durable topic subscription | Không áp dụng | **Không hỗ trợ** | Topic thông thường có thể hỗ trợ durable subscription |
+| Created via API | `Session.createTemporaryQueue()` | `Session.createTemporaryTopic()` | `Session.createQueue(name)` / `createTopic(name)` |
+| Return type | `javax.jms.TemporaryQueue` or `jakarta.jms.TemporaryQueue` | `javax.jms.TemporaryTopic` or `jakarta.jms.TemporaryTopic` | `Queue` / `Topic` |
+| Physical name | Generated by broker/provider | Generated by broker/provider | Provided by application or administrator |
+| Other connections **sending** | Allowed, if still existing and authorized | Allowed, if still existing and authorized | Governed by broker ACL configuration |
+| Other connections **consuming** | **Not allowed** | **Not allowed** | Allowed, if authorized/subscribed |
+| Delivery model | Each message goes to one eligible consumer | Each active subscription receives a matching copy | Queue: competing consumers; topic: publish/subscribe |
+| Destination lifecycle | Tied to creating connection | Tied to creating connection | Determined by app/admin and broker policies |
+| Used as reply-to | Very common | Uncommon; fits broadcast-style replies within one connection | Fits shared, fixed reply queues |
+| Durable topic subscription | Not applicable | **Not supported** | Standard topics can support durable subscriptions |
 
-**Điểm cần hiểu đúng:** Quy định "chỉ connection tạo mới được nhận" không có nghĩa chỉ **một consumer**. Có thể tạo nhiều consumer thuộc các session **của cùng connection** trên temporary destination, nếu provider cho phép và tài nguyên đủ. Trên temporary queue, các consumer này cạnh tranh message; trên temporary topic, mỗi subscriber hiện diện tại thời điểm publish có thể nhận một bản sao.
+**Important nuance:** The rule "only the creating connection may consume" does not restrict you to **one consumer**. You may create multiple consumers across sessions **belonging to that same connection** on a temporary destination, subject to provider support and resources. On a temporary queue, those consumers compete for messages; on a temporary topic, each active subscriber present at publish time can receive a copy.
 
-Ở chiều gửi, producer không nhất thiết nằm cùng connection. Ví dụ worker chạy JVM khác có thể nhận object `Destination` trong header `JMSReplyTo` rồi gửi lại; đây chính là mục đích của temporary queue trong request–reply.
+On the sending side, the producer does not need to share the connection. For example, a worker in a different JVM can extract the `Destination` object from the `JMSReplyTo` header and send back to it; that is the primary purpose of temporary queues in request–reply.
 
-### API và kiểu dữ liệu
+### API and Data Types
 
 ```java
-// Java JMS 1.1/2.0 — ActiveMQ Classic 5.x hoặc client Artemis javax.jms
+// Java JMS 1.1/2.0 — ActiveMQ Classic 5.x or Artemis javax.jms client
 import javax.jms.Session;
 import javax.jms.TemporaryQueue;
 import javax.jms.TemporaryTopic;
 
-// Các lệnh được gọi trên Session đã tạo bởi một Connection:
+// Called on a Session created from a Connection:
 TemporaryQueue replyQueue = session.createTemporaryQueue();
 TemporaryTopic notificationTopic = session.createTemporaryTopic();
 
 // TemporaryQueue extends Queue; TemporaryTopic extends Topic.
-// Có thể dùng chúng khi API nhận tham số Destination.
+// Both can be passed wherever the API accepts Destination.
 ```
 
-Trong ứng dụng Jakarta Messaging 3.x, đổi các import `javax.jms.*` thành `jakarta.jms.*` **và** chọn provider client tương thích. Tập trung vào **vòng đời connection**, vì quy tắc temporary destination giống nhau về mặt mô hình dù dùng ActiveMQ Classic hay Artemis.
+In Jakarta Messaging 3.x applications, change `javax.jms.*` imports to `jakarta.jms.*` **and** choose the compatible provider client. Focus on **connection lifecycle**, because temporary destination rules behave similarly across ActiveMQ Classic and Artemis.
 
-## 3. Bảng vòng đời: session, connection, stop, close và delete
+## 3. Lifecycle Table: Session, Connection, Stop, Close, and Delete
 
-Temporary destination có **connection sở hữu**, không đơn thuần là session đã gọi phương thức tạo. Phân biệt rõ các sự kiện:
+A temporary destination is owned by its **connection**, not merely the session that called the creation method. Distinguish these events carefully:
 
-| Sự kiện | Temporary destination | Điều xảy ra với consumer/producer |
+| Event | Temporary destination | Effect on consumers/producers |
 | --- | --- | --- |
-| `session.createTemporaryQueue()` hoặc `createTemporaryTopic()` | Được broker/provider tạo | Có thể tạo consumer trên connection sở hữu, gửi từ connection khác |
-| `session.close()` | **Không tự trở thành destination thường; không mặc nhiên bị xóa chỉ do đóng session** | Consumer/producer thuộc session đóng; session mới của **cùng connection** có thể tiếp tục dùng destination nếu chưa xóa |
-| `connection.stop()` | Vẫn còn | Tạm dừng phân phối message vào consumer trên connection đó; `start()` có thể tiếp tục |
-| `TemporaryQueue.delete()` / `TemporaryTopic.delete()` | Yêu cầu xóa **trước khi connection đóng** | Cần đóng consumer đang dùng destination trước; nếu còn consumer hoạt động, provider có thể ném `JMSException` |
-| `connection.close()` | **Bị xóa theo vòng đời connection** | Mọi session/consumer của connection đóng; reply-to cũ không còn hợp lệ |
-| Mất mạng/JVM crash | Broker dọn khi xác định connection đã chết | Việc phát hiện có thể cần heartbeat/connection TTL; không bảo đảm xóa tức thì tại thời điểm dây mạng đứt |
-| Reconnect tạo **connection mới** | Temporary destination của connection cũ **không thể tái sử dụng như cũ** | Phải tạo lại temp destination, consumer và thông báo reply-to mới |
-| Broker restart | Không được dựa vào temp destination cũ | Khởi tạo lại connection và destination theo trạng thái broker thực tế |
+| `session.createTemporaryQueue()` or `createTemporaryTopic()` | Created by broker/provider | Owning connection can create consumers; other connections can send |
+| `session.close()` | **Does not become a regular destination; not automatically deleted solely because the session closed** | Consumers/producers on that session close; a new session on **the same connection** can continue using the destination if not deleted |
+| `connection.stop()` | Remains alive | Pauses message delivery to consumers on that connection; `start()` can resume |
+| `TemporaryQueue.delete()` / `TemporaryTopic.delete()` | Requests deletion **before the connection closes** | Active consumers using the destination must be closed first; otherwise the provider may throw `JMSException` |
+| `connection.close()` | **Deleted along with connection lifecycle** | All sessions/consumers on the connection close; the old reply-to is no longer valid |
+| Network drop / JVM crash | Broker cleans up once it determines the connection is dead | Detection may wait for heartbeat/connection TTL; immediate deletion at socket break is not guaranteed |
+| Reconnect creating a **new connection** | Temporary destinations from the old connection **cannot be reused as before** | Must recreate temp destinations, consumers, and advertise the new reply-to |
+| Broker restart | Do not rely on old temp destinations | Reinitialize connections and destinations per actual broker state |
 
-Các quy tắc này khác với **message time-to-live (TTL)**. TTL quy định khi nào *một message* hết hạn; connection lifetime quy định khi nào *destination tạm* tồn tại. Dù gửi persistent message hay đặt TTL rất dài, điều đó **không** kéo dài tuổi thọ temporary destination sau khi connection sở hữu bị đóng.
+These rules differ from **message time-to-live (TTL)**. TTL governs when *a message* expires; connection lifetime governs how long *the temporary destination* exists. Sending persistent messages or setting a very long TTL **does not** extend a temporary destination's lifetime past its owning connection's closure.
 
-### Ví dụ chuyển session nhưng giữ connection
+### Example: Switching Sessions While Keeping the Connection
 
 ```java
 Connection owner = factory.createConnection();
 Session first = owner.createSession(false, Session.AUTO_ACKNOWLEDGE);
 
 TemporaryQueue temp = first.createTemporaryQueue();
-first.close(); // Đóng Session, không phải Connection.
+first.close(); // Closes the Session, not the Connection.
 
 Session second = owner.createSession(false, Session.AUTO_ACKNOWLEDGE);
 MessageConsumer receiver = second.createConsumer(temp);
-// Vẫn là Connection owner, nên có thể consume temp nếu chưa bị delete.
+// Still the owning Connection, so it can consume from temp if not deleted.
 
 receiver.close();
-temp.delete(); // Giải phóng sớm khi không còn consumer.
+temp.delete(); // Release early when no consumers remain.
 second.close();
 owner.close();
 ```
 
-Ở ví dụ này `factory` là `ConnectionFactory` của provider phù hợp và cần có exception handling. Điểm chính là **session thứ hai chia sẻ cùng connection Java**. Nếu thay bằng `factory.createConnection()` lần nữa, đó sẽ là một connection khác và **không có quyền consume** temporary queue cũ.
+In this snippet, `factory` is a `ConnectionFactory` from an appropriate provider and proper exception handling is needed. The main point is that **the second session shares the same Java connection**. Replacing it with another `factory.createConnection()` call would produce a different connection that **cannot consume** from the old temporary queue.
 
-**Lưu ý về pooling:** Một `Connection.close()` trên wrapper từ connection pool đôi khi chỉ trả logical connection về pool, chưa đóng physical connection ngay. Khi đó không nên phỏng đoán thời điểm broker dọn temporary destination chỉ từ lời gọi `close()` ở tầng ứng dụng; kiểm tra hợp đồng pooling của thư viện và chủ động gọi `delete()` sau khi consumer đóng nếu cần dọn sớm.
+**Pooling note:** Calling `Connection.close()` on a pooled connection wrapper sometimes only returns the logical connection to the pool without immediately closing the physical connection. In that case, do not predict when the broker cleans up a temporary destination solely from application-level `close()`; inspect your pooling library's contract and explicitly call `delete()` after closing consumers if immediate cleanup is required.
 
-## 4. Ví dụ Java hoàn chỉnh: request–reply bằng `TemporaryQueue`
+## 4. Complete Java Example: Request–Reply Using `TemporaryQueue`
 
-Bối cảnh: `Order API` gửi một request vào queue **`billing.requests`** và chờ phản hồi. Worker chạy một connection **khác** (có thể JVM khác) để xử lý.
+Context: `Order API` sends a request to queue **`billing.requests`** and waits for a reply. A worker runs on a **separate** connection (potentially a separate JVM) to process it.
 
-Để ví dụ rõ ràng, dùng **Apache ActiveMQ Classic 5.x** với `javax.jms`; giả định broker có TCP listener `tcp://localhost:61616` và đã cho phép hai client truy cập. Đây là code tập trung vào semantics temporary destination, không thay thế cấu hình TLS, xác thực hoặc reliability policy của production.
+For clarity, this example uses **Apache ActiveMQ Classic 5.x** with `javax.jms`; it assumes the broker exposes TCP listener `tcp://localhost:61616` and grants access to both clients. This code focuses on temporary destination semantics and does not replace production TLS, authentication, or reliability policies.
 
-Maven dependency cho **cả hai chương trình**:
+Maven dependency for **both programs**:
 
 ```xml
 <dependency>
@@ -123,7 +123,7 @@ Maven dependency cho **cả hai chương trình**:
 </dependency>
 ```
 
-### 4.1. Client sở hữu temporary queue
+### 4.1. Client Owning the Temporary Queue
 
 File `BillingRequester.java`:
 
@@ -156,17 +156,17 @@ public class BillingRequester {
             Queue requests = session.createQueue("billing.requests");
             TemporaryQueue replies = session.createTemporaryQueue();
 
-            // Không dùng tên physical queue làm correlation id.
+            // Do not use physical queue name as correlation id.
             String requestId = UUID.randomUUID().toString();
 
-            // Chỉ connection owner được nhận từ replies.
+            // Only the owning connection may receive from replies.
             String selector = "JMSCorrelationID = '" + requestId + "'";
             MessageConsumer replyConsumer =
                     session.createConsumer(replies, selector);
             MessageProducer requestProducer =
                     session.createProducer(requests);
 
-            owner.start(); // Bắt đầu phân phối message vào consumer.
+            owner.start(); // Start delivering messages to consumers.
 
             TextMessage request =
                     session.createTextMessage("amount=125000;order=O-1001");
@@ -186,31 +186,31 @@ public class BillingRequester {
                 System.out.println("Unexpected reply type");
             }
 
-            // Đóng consumer trước khi xóa temporary destination.
+            // Close consumer before deleting temporary destination.
             replyConsumer.close();
             requestProducer.close();
             replies.delete();
             session.close();
         } finally {
-            // Kể cả khi gặp exception, đóng connection sẽ dọn destination tạm.
+            // Even on exception, closing connection cleans up temp destination.
             owner.close();
         }
     }
 }
 ```
 
-Điểm chính của code:
+Key points in the code:
 
-1. `session.createTemporaryQueue()` trả về **địa chỉ do broker quản lý**, không cần tự sinh tên.
-2. `request.setJMSReplyTo(replies)` đặt địa chỉ phản hồi vào **header JMSReplyTo** của request, để worker biết phải gửi về đâu.
-3. `request.setJMSCorrelationID(requestId)` đặt định danh nghiệp vụ. Selector ở consumer giúp chọn reply đúng request khi trên một destination có nhiều message.
-4. `owner.start()` phải được gọi trước khi chờ `receive()`, nếu không consumer chưa được phép phân phối message.
-5. `receive(5_000)` có timeout. **Timeout không tự xóa queue**: code phải tự dọn bằng `delete()` hoặc đóng connection.
-6. Đã có `finally owner.close()` để giải phóng connection trong trường hợp lỗi; ở ứng dụng thật cũng nên quản lý đóng producer, consumer và session trong `finally` hoặc abstraction tương ứng.
+1. `session.createTemporaryQueue()` returns a **broker-managed address**, requiring no manual name generation.
+2. `request.setJMSReplyTo(replies)` puts the reply address into the request's **JMSReplyTo header** so the worker knows where to reply.
+3. `request.setJMSCorrelationID(requestId)` sets a business correlation ID. The consumer selector matches replies to the specific request when multiple messages share a destination.
+4. `owner.start()` must be called before waiting in `receive()`, otherwise the consumer is not yet permitted to receive messages.
+5. `receive(5_000)` has a timeout. **Timeout does not delete the queue automatically**: code must clean up via `delete()` or closing the connection.
+6. `finally owner.close()` releases the connection on errors; in real applications, also ensure producers, consumers, and sessions are closed in `finally` blocks or corresponding abstractions.
 
-Ở ví dụ một request mỗi connection, selector nhằm minh họa correlation. Khi mở rộng nhiều request đồng thời trên **cùng** temporary queue, phải quản lý correlation và concurrency kỹ hơn; không tạo một session dùng chung cho nhiều thread vì JMS `Session` thông thường không thread-safe.
+In this one-request-per-connection example, the selector illustrates correlation. When scaling to multiple concurrent requests on **the same** temporary queue, manage correlation and concurrency carefully; never share one `Session` across multiple threads because standard JMS `Session`s are not thread-safe.
 
-### 4.2. Worker trả lời qua **connection khác**
+### 4.2. Worker Replying Over a **Different Connection**
 
 File `BillingWorker.java`:
 
@@ -236,14 +236,14 @@ public class BillingWorker {
 
         Connection workerConnection = factory.createConnection();
         try {
-            // Cùng Session transacted: chốt gửi reply và ack request.
+            // Same transacted Session: commit sending reply and ACKing request.
             Session session = workerConnection.createSession(
                     true, Session.SESSION_TRANSACTED);
             Queue requests = session.createQueue("billing.requests");
             MessageConsumer requestConsumer =
                     session.createConsumer(requests);
             MessageProducer replyProducer =
-                    session.createProducer(null); // Destination được chọn khi send.
+                    session.createProducer(null); // Destination chosen at send time.
 
             workerConnection.start();
             Message request = requestConsumer.receive(15_000);
@@ -264,19 +264,19 @@ public class BillingWorker {
                     TextMessage reply =
                             session.createTextMessage("APPROVED: " + payload);
 
-                    // Correlation ID dùng để khớp request–response.
+                    // Correlation ID matches request-response.
                     reply.setJMSCorrelationID(
                             request.getJMSCorrelationID());
 
-                    // Connection khác vẫn có quyền SEND đến temp queue.
+                    // Another connection can still SEND to the temp queue.
                     replyProducer.send(
                             replyTo,
                             reply,
                             DeliveryMode.NON_PERSISTENT,
                             4,         // JMS priority
-                            10_000L); // Reply TTL 10 giây
+                            10_000L); // Reply TTL 10 seconds
 
-                    session.commit(); // Gửi reply + ack request cùng local tx.
+                    session.commit(); // Send reply + ACK request in same local tx.
                     System.out.println("Reply sent");
                 } catch (JMSException e) {
                     session.rollback();
@@ -296,23 +296,23 @@ public class BillingWorker {
 }
 ```
 
-**Chạy thử:** khởi động broker, chạy `BillingWorker` rồi nhanh chóng chạy `BillingRequester`. Requester chờ **5 giây** và worker chờ **15 giây**, nên cần chạy gần nhau để không hết timeout. Nếu worker đến quá muộn, reply queue có thể đã bị xóa khi requester đóng connection, và lệnh `send(replyTo, ...)` có thể thất bại với lỗi destination không còn tồn tại.
+**Test run:** start the broker, run `BillingWorker`, then promptly run `BillingRequester`. The requester waits **5 seconds** and the worker waits **15 seconds**, so start them close together to avoid timeouts. If the worker arrives too late, the reply queue may already have been deleted when the requester closed its connection, and `send(replyTo, ...)` can fail with a non-existent destination error.
 
-Ví dụ worker dùng **local JMS transaction** để gắn việc gửi reply và xác nhận request trong cùng session/provider. Đây không phải transaction trải qua cả database nghiệp vụ hoặc các hệ thống ngoài broker. Nếu cần cập nhật DB + gửi reply đáng tin cậy, hãy thiết kế transaction/outbox/idempotency phù hợp. Khi gửi reply thất bại và `rollback()` được gọi, request có thể được redeliver theo broker policy; nếu requester đã chết, hệ thống phải có chính sách xử lý lỗi thay vì retry vô hạn.
+The worker example uses a **local JMS transaction** to couple sending the reply and acknowledging the request within the same session/provider. It does not span an application database or systems outside the broker. When updating a DB and sending a reply reliably, design proper transaction/outbox/idempotency mechanisms. If sending the reply fails and `rollback()` is called, the request may be redelivered per broker policy; if the requester has died, the system needs an error policy rather than infinite retries.
 
-**Phân biệt hai loại định danh:**
+**Distinguishing the two identifiers:**
 
-- `JMSReplyTo`: *nơi* phải gửi phản hồi; ở ví dụ là `TemporaryQueue`.
-- `JMSCorrelationID`: *phản hồi thuộc request nào*; ở ví dụ là UUID do caller đặt.
+- `JMSReplyTo`: *where* to send the reply; in this example, the `TemporaryQueue`.
+- `JMSCorrelationID`: *which request* the reply belongs to; in this example, the caller-generated UUID.
 
-Broker không tự dùng `JMSCorrelationID` để tìm requester. Chính ứng dụng quyết định quy tắc correlation và selector/dispatcher.
+The broker does not automatically use `JMSCorrelationID` to locate the requester. The application defines correlation rules and selectors/dispatchers.
 
-### 4.3. Khi muốn dùng Jakarta Messaging và Artemis
+### 4.3. Using Jakarta Messaging and Artemis
 
-Với Artemis, Java có thể giữ logic request–reply tương tự nhưng thay bộ dependency/import:
+With Artemis, Java can keep the same request–reply logic while changing dependencies and imports:
 
 ```xml
-<!-- Một ví dụ với Artemis 2.57.0 và Jakarta Messaging -->
+<!-- Example with Artemis 2.57.0 and Jakarta Messaging -->
 <dependency>
     <groupId>org.apache.artemis</groupId>
     <artifactId>artemis-jakarta-client</artifactId>
@@ -327,7 +327,7 @@ import jakarta.jms.TemporaryQueue;
 
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
-// Cấu hình broker URL/credential thực tế.
+// Configure actual broker URL/credentials.
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://localhost:61616");
 Connection connection = factory.createConnection();
@@ -335,7 +335,7 @@ try {
     Session session = connection.createSession(
             false, Session.AUTO_ACKNOWLEDGE);
     TemporaryQueue replyTo = session.createTemporaryQueue();
-    // Tạo consumer trên connection này; gửi replyTo qua JMSReplyTo.
+    // Create consumer on this connection; pass replyTo via JMSReplyTo.
     replyTo.delete();
     session.close();
 } finally {
@@ -343,13 +343,13 @@ try {
 }
 ```
 
-Khi dùng `javax.jms` với Artemis, chọn `artemis-jms-client`; với Classic 5.x, ví dụ phía trên dùng `activemq-client`. **Không** trộn import `javax.jms` với client trả về `jakarta.jms.ConnectionFactory`. Đây là chi tiết tương thích thư viện; quy tắc vòng đời temporary destination vẫn gắn với connection sở hữu.
+When using `javax.jms` with Artemis, pick `artemis-jms-client`; for Classic 5.x, the earlier example uses `activemq-client`. **Do not** mix `javax.jms` imports with a client returning `jakarta.jms.ConnectionFactory`. That is a library compatibility detail; the temporary destination lifecycle remains bound to the owning connection.
 
-## 5. Ví dụ `TemporaryTopic`: phát thông báo trong phạm vi một connection
+## 5. `TemporaryTopic` Example: Broadcasting Within One Connection
 
-Temporary topic phù hợp khi một client tạo một kênh sự kiện ngắn hạn, và **nhiều subscriber trên connection đó** muốn nghe cùng một thông báo. Producer có thể nằm trên connection khác.
+A temporary topic fits when a client creates a short-lived event channel and **multiple subscribers on that same connection** need to hear the same notification. The producer can reside on a different connection.
 
-Ví dụ dưới đây dùng cùng provider ActiveMQ Classic ở phần 4 và một broker TCP đang chạy. Phần `TemporaryTopic` được tạo bởi `ownerSession`; hai consumer được tạo trước khi publisher gửi:
+The example below uses the same ActiveMQ Classic provider from Section 4 and a running TCP broker. `TemporaryTopic` is created by `ownerSession`; two consumers are created before the publisher sends:
 
 ```java
 import javax.jms.Connection;
@@ -385,7 +385,7 @@ public class TemporaryTopicDemo {
             MessageProducer producer =
                     publishingSession.createProducer(topic);
 
-            owner.start(); // Cho phép 2 subscriber nhận.
+            owner.start(); // Allow both subscribers to receive.
             producer.send(
                     publishingSession.createTextMessage("DONE: O-1001"));
 
@@ -410,144 +410,144 @@ public class TemporaryTopicDemo {
 }
 ```
 
-Kết quả mong đợi là cả hai subscriber đã đăng ký trước khi publish đều thấy message, nhưng việc gửi/nhận thực tế còn phụ thuộc broker đã sẵn sàng, quyền và timeout. Một subscriber được tạo **sau** khi publish không được dựa vào khả năng nhận lại message cũ: **temporary topic không hỗ trợ durable subscription**.
+The expected result is that both subscribers registered prior to publishing see the message, though actual delivery still depends on broker readiness, permissions, and timeouts. A subscriber created **after** publishing cannot rely on receiving past messages: **temporary topics do not support durable subscriptions**.
 
-**Khác với temporary queue:** temporary topic có thể có nhiều subscriber nhận cùng một publication, nhưng tất cả consumer hợp lệ vẫn phải thuộc **connection sở hữu topic**. Nếu nhiều dịch vụ độc lập cần đăng ký durable topic, hãy dùng **topic thông thường** và cấu hình subscription thích hợp.
+**Difference from temporary queues:** a temporary topic can have multiple subscribers receiving the same publication, yet all valid consumers must still belong to **the connection owning the topic**. If multiple independent services need durable topic subscriptions, use a **standard topic** and configure appropriate subscriptions.
 
-## 6. Những tình huống làm temporary destination mất hiệu lực
+## 6. Situations That Invalidate a Temporary Destination
 
-### 6.1. Requester timeout trước khi worker trả lời
+### 6.1. Requester Times Out Before Worker Replies
 
-Dòng thời gian:
+Timeline:
 
 ```text
-t=0 s  Requester tạo temp queue và gửi request.
-t=5 s  Requester receive() timeout.
-t=5 s  Requester đóng connection; temp queue bị xóa.
-t=7 s  Worker xử lý xong và gửi reply vào JMSReplyTo cũ.
-       Broker/provider có thể trả lỗi destination không tồn tại.
+t=0 s  Requester creates temp queue and sends request.
+t=5 s  Requester receive() times out.
+t=5 s  Requester closes connection; temp queue is deleted.
+t=7 s  Worker finishes and sends reply to old JMSReplyTo.
+       Broker/provider may return a destination-does-not-exist error.
 ```
 
-Nếu requester chỉ timeout nhưng **vẫn giữ connection**, temp queue có thể vẫn tồn tại; reply muộn có thể vào queue và trở thành message không còn ai mong đợi. Vì vậy **timeout không tương đương delete**.
+If the requester only times out while **keeping the connection open**, the temp queue may still exist; late replies can arrive in the queue as unwanted messages. Therefore, **timeout is not equivalent to delete**.
 
-Cách xử lý:
+How to handle:
 
-- Áp dụng timeout và TTL phù hợp, định nghĩa khi nào request hết hiệu lực.
-- Sau timeout, đánh dấu correlation ID thất bại; bỏ qua reply muộn hoặc chuyển sang quy trình bù trừ.
-- Dọn consumer/destination đúng vòng đời; nếu dùng một temp queue dùng chung nhiều request thì **không xóa nó khi một request riêng lẻ timeout**.
-- Worker cần chính sách rõ cho trường hợp reply-to không còn tồn tại; tránh retry vô hạn rồi làm đầy DLQ.
+- Apply appropriate timeouts and TTLs, defining when a request becomes stale.
+- After timeout, mark the correlation ID as failed; discard late replies or trigger compensating workflows.
+- Clean up consumers/destinations per lifecycle; if sharing one temp queue across many requests, **do not delete it when a single request times out**.
+- Workers need clear policies when `reply-to` no longer exists; avoid infinite retries that fill the DLQ.
 
-### 6.2. Mạng đứt và cơ chế tự reconnect
+### 6.2. Network Drops and Automatic Reconnect
 
 ```mermaid
 sequenceDiagram
     participant C as Requester
     participant B as Broker
     C->>B: Connection A, create temp-Q-A
-    Note over C,B: Mất mạng, broker phát hiện Connection A chết
-    B-->>B: Dọn temp-Q-A
+    Note over C,B: Network drops, broker detects Connection A dead
+    B-->>B: Clean up temp-Q-A
     C->>B: Reconnect → Connection A'
-    Note over C,B: A' không sở hữu temp-Q-A
-    C->>B: Tạo temp-Q-B, consumer mới
+    Note over C,B: A' does not own temp-Q-A
+    C->>B: Create temp-Q-B, new consumer
 ```
 
-Với một kết nối vật lý đã mất, broker có thể chỉ dọn destination khi phát hiện connection hết thời gian sống; thời điểm dọn phụ thuộc heartbeat, inactivity monitor hoặc connection TTL của provider. Không nên thiết kế logic đòi hỏi queue bị xóa **ngay lập tức** khi socket ngắt.
+When a physical connection is lost, the broker may only delete destinations after detecting connection expiry; cleanup timing depends on provider heartbeats, inactivity monitors, or connection TTL. Never build logic requiring a queue to disappear **the instant** a socket disconnects.
 
-Khi client reconnect, connection mới không kế thừa quyền sở hữu temporary queue/topic đã tạo ở connection cũ. Dù thư viện failover cố gắng khôi phục một số trạng thái client, ứng dụng vẫn phải kiểm thử khả năng phục hồi temporary destination, consumer và những request còn chờ với **đúng provider/version**. Một chiến lược rõ ràng là phát hiện connection failure, tạo reply destination mới và retry những request mà nghiệp vụ cho phép.
+When the client reconnects, the new connection does not inherit ownership of temporary queues/topics created by the old connection. Even if failover libraries attempt to restore certain client state, applications must test recovery of temporary destinations, consumers, and in-flight requests against **the exact provider/version**. A clear strategy is detecting connection failure, creating a new reply destination, and retrying requests permitted by business rules.
 
-Nếu cần **trả kết quả khi requester tạm offline trong thời gian dài**, temporary destination là lựa chọn yếu: dùng reply queue được quản lý độc lập, lưu trạng thái yêu cầu hoặc trả lời qua cơ chế callback/webhook phù hợp.
+If replies must be delivered when the requester goes **offline for long intervals**, temporary destinations are a poor fit: use a separately managed reply queue, persist request state, or respond via callbacks/webhooks.
 
-### 6.3. Connection pool và Spring JMS
+### 6.3. Connection Pools and Spring JMS
 
-Trong ứng dụng nhiều request/giây, việc tạo **một physical connection và một temporary queue cho mỗi request** có thể tốn kết nối, destination metadata và tài nguyên broker. Thực tế thường tái sử dụng connection và dùng một trong các cách:
+In high-throughput applications handling many requests/second, creating **one physical connection and one temporary queue per request** can exhaust connections, destination metadata, and broker resources. In practice, connections are reused via one of these patterns:
 
-- **Một temporary queue cho mỗi connection đang sống:** nhiều request chung queue; quản lý correlation ID, selector hoặc reply dispatcher; khi connection đổi, tạo queue mới.
-- **Temporary queue theo từng request:** dễ cô lập phản hồi nhưng tạo/xóa rất nhiều destination; cần kiểm thử churn và bảo đảm cleanup.
-- **Reply queue cố định:** dùng khi nhiều instance hoặc worker cần reply bền vững, nhưng phải thiết kế correlation, partition/consumer routing, quyền truy cập và tránh worker A nhận reply của worker B.
+- **One temporary queue per live connection:** multiple requests share the queue; manage correlation IDs, selectors, or a reply dispatcher; when the connection changes, create a new queue.
+- **Per-request temporary queue:** isolates replies cleanly, but creates/deletes many destinations; test churn and guarantee cleanup.
+- **Fixed reply queue:** used when multiple instances or workers need durable replies, though it requires correlation design, partition/consumer routing, permissions, and preventing worker A from stealing worker B's reply.
 
-Các framework như Spring JMS có thể quản lý connection, session hoặc cơ chế request–reply. Nếu dùng `CachingConnectionFactory`, pooled JMS connection hoặc `JmsTemplate`, hãy kiểm tra **physical connection nào đang thực sự sở hữu temporary destination**. Một lời gọi đóng wrapper có thể chỉ trả object về pool, khiến tài nguyên tồn tại lâu hơn dự kiến. Ngược lại, khi pool tái tạo physical connection, reply-to cũ không còn đáng tin cậy.
+Frameworks like Spring JMS may manage connections, sessions, or request–reply patterns. When using `CachingConnectionFactory`, pooled JMS connections, or `JmsTemplate`, verify **which physical connection actually owns the temporary destination**. Closing a wrapper may merely return an object to the pool, keeping resources alive longer than expected. Conversely, when a pool replaces a physical connection, the old `reply-to` is no longer reliable.
 
-Không chia sẻ một `Session` cho các thread đồng thời. Dùng session riêng hoặc dispatcher được đồng bộ đúng cách, quản lý reply theo `JMSCorrelationID` và chỉ xóa temporary destination khi không còn consumer hoặc request đang dùng nó.
+Never share one `Session` across concurrent threads. Use dedicated sessions or properly synchronized dispatchers, track replies by `JMSCorrelationID`, and delete temporary destinations only when no consumers or active requests remain.
 
-## 7. Bảo mật, giới hạn tài nguyên và tính tin cậy
+## 7. Security, Resource Limits, and Reliability
 
-Temporary destination thường sinh tên động, vì vậy broker cần có chính sách **create/consume/send** phù hợp:
+Temporary destinations typically generate dynamic names, so the broker needs appropriate **create/consume/send** policies:
 
-- **Create:** requester được phép tạo temporary queue/topic.
-- **Consume:** connection sở hữu được phép tạo consumer; connection khác vẫn không được consume dù thông tin tên destination bị lộ.
-- **Send:** responder phải có quyền gửi tới temporary destination đã nhận qua `JMSReplyTo`.
-- **Quota:** giới hạn số temporary destination, connection, consumer, backlog và bộ nhớ; tránh cho mỗi request tạo một queue không được dọn.
-- **Observability:** theo dõi số destination tạm, tốc độ create/delete, connection leak, message quá hạn, reply timeout và lỗi `InvalidDestinationException`.
+- **Create:** the requester is allowed to create temporary queues/topics.
+- **Consume:** the owning connection is allowed to create consumers; other connections remain blocked from consuming even if the destination name is leaked.
+- **Send:** responders must have permission to send to temporary destinations received via `JMSReplyTo`.
+- **Quotas:** cap temporary destinations, connections, consumers, backlog, and memory; prevent creating an uncleaned queue per request.
+- **Observability:** track temporary destination counts, create/delete rates, connection leaks, expired messages, reply timeouts, and `InvalidDestinationException` errors.
 
-Cơ chế cụ thể của ACL và tên internal temporary destination khác nhau giữa **ActiveMQ Classic** và **Artemis**. Không hardcode tên queue hệ thống hoặc coi queue tạm là một tên queue tĩnh có thể tự xây dựng bằng chuỗi. Hãy truyền **`Destination` object** qua `JMSReplyTo` trong client JMS tương thích.
+Specific ACL syntax and internal temporary destination names differ between **ActiveMQ Classic** and **Artemis**. Never hardcode system queue names or treat a temporary queue as a static string you construct yourself. Always pass the **`Destination` object** through `JMSReplyTo` in a compatible JMS client.
 
-Một số quy tắc về độ tin cậy cần tách riêng:
+Several reliability guarantees must be separated:
 
-| Khía cạnh | Điều bảo đảm / không bảo đảm |
+| Aspect | Guaranteed / not guaranteed |
 | --- | --- |
-| `DeliveryMode.PERSISTENT` | Là yêu cầu độ bền cho **message**, không làm temporary destination sống sau connection |
-| `JMSExpiration` / TTL | Cho phép message hết hạn; không thay thế cleanup của destination |
-| `Session.commit()` | Chốt giao dịch JMS; không biến reply thành kết quả có thể lấy khi connection đã chết |
-| Redelivery/DLQ | Phụ thuộc broker policy; reply-to có thể đã biến mất khi request được redeliver |
-| `JMSCorrelationID` | Ứng dụng dùng để nhận diện request/reply; broker không tự ghép kết quả vào một Java `Future` |
-| Reconnect | Có thể cần tạo lại temporary destination và các consumer; kiểm thử với client failover cụ thể |
+| `DeliveryMode.PERSISTENT` | Requests durability for **the message**, does not keep a temporary destination alive past its connection |
+| `JMSExpiration` / TTL | Allows messages to expire; does not replace destination cleanup |
+| `Session.commit()` | Commits the JMS transaction; does not make replies retrievable once the connection dies |
+| Redelivery/DLQ | Depends on broker policy; `reply-to` may already be gone when a request is redelivered |
+| `JMSCorrelationID` | Used by apps to match requests/replies; broker does not resolve it into a Java `Future` automatically |
+| Reconnect | May require recreating temporary destinations and consumers; test with your specific client failover |
 
-**Không dùng `ObjectMessage` cho hợp đồng reply xuyên service nếu chưa kiểm soát chặt việc deserialize và class version.** `TextMessage` chứa JSON hoặc payload có schema rõ ràng thường dễ tương tác hơn khi các service nâng cấp độc lập.
+**Do not use `ObjectMessage` for cross-service reply contracts without strict deserialization and class-versioning controls.** `TextMessage` carrying JSON or explicitly schemaed payloads is generally easier to interoperate across independently upgraded services.
 
-## 8. Bảng chẩn đoán lỗi thường gặp
+## 8. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | Check/fix |
 | --- | --- | --- |
-| `InvalidDestinationException` khi tạo consumer | Consumer dùng connection **khác** connection tạo temp queue/topic; hoặc destination đã bị xóa | Xác định connection sở hữu, tạo consumer trên session thuộc connection đó |
-| Responder gửi reply bị lỗi destination không tồn tại | Requester đã đóng connection hoặc temp destination đã được `delete()` | Kiểm tra reply timeout, connection failure, log create/delete của broker |
-| `receive()` luôn timeout | Chưa `connection.start()`, correlation selector sai hoặc worker không gửi được reply | Kiểm tra `start()`, `JMSReplyTo`, `JMSCorrelationID`, ACL và broker log |
-| Queue tạm tăng không ngừng | Tạo per-request nhưng không xóa; physical connection bị pool giữ lại | Dọn consumer/destination, rà soát pooling và số lượng outstanding request |
-| Reply sai request | Dùng một temp queue cho nhiều request mà thiếu correlation/dispatcher | UUID correlation + selector hoặc pending-response map có xử lý timeout |
-| Reply mất sau redeploy | Connection chủ bị đóng, temporary destination bị xóa | Chuyển sang reply queue bền vững nếu yêu cầu reply sau downtime |
-| Temporary topic không nhận bản tin cũ | Subscriber tạo sau lúc publish; không có durable subscription | Dùng topic thông thường + durable subscription nếu cần replay/durable delivery |
-| Send được nhưng không consume được từ connection B | Quy tắc ownership của temp destination | Chỉ connection A tạo destination được consume; B chỉ gửi khi được cấp quyền |
-| Dọn chậm sau mất mạng | Broker chờ heartbeat/connection TTL để nhận diện dead connection | Kiểm tra timeout/inactivity monitor và metric connection, không giả định xóa ngay |
+| `InvalidDestinationException` when creating consumer | Consumer uses a **different** connection than the one that created the temp queue/topic; or destination was deleted | Identify owning connection; create consumer on a session from that connection |
+| Responder fails sending reply with destination-not-found error | Requester closed its connection or temp destination was `delete()`d | Check reply timeouts, connection failures, and broker create/delete logs |
+| `receive()` always times out | Forgot `connection.start()`, wrong correlation selector, or worker failed to send reply | Check `start()`, `JMSReplyTo`, `JMSCorrelationID`, ACLs, and broker logs |
+| Temporary queue count grows endlessly | Created per-request without deleting; physical connection held open by pool | Clean up consumers/destinations; audit pooling and outstanding requests |
+| Reply matched to wrong request | Shared one temp queue across multiple requests without correlation/dispatcher | Use UUID correlation + selector or pending-response map with timeouts |
+| Replies lost across redeploy | Owning connection closed, deleting temporary destination | Switch to a durable reply queue if replies must survive downtime |
+| Temporary topic misses older messages | Subscriber created after publish; no durable subscription support | Use a standard topic + durable subscription if replay/durable delivery is needed |
+| Can send from connection B, cannot consume from connection B | Temporary destination ownership rule | Only connection A (creator) may consume; B may only send if authorized |
+| Slow cleanup after network drop | Broker waits for heartbeat/connection TTL to detect dead connection | Check timeout/inactivity monitor and connection metrics; do not assume instant deletion |
 
-## 9. Bài thực hành có kiểm chứng
+## 9. Verifiable Hands-On Exercises
 
-**Thiết lập:** một ActiveMQ Classic hoặc Artemis broker đã chạy, hai Java process dùng client provider tương thích. Thực hiện trên môi trường test, không dùng queue dữ liệu thật.
+**Setup:** one running ActiveMQ Classic or Artemis broker, two Java processes using a compatible provider client. Run in a test environment, not against production queues.
 
-1. **Request–reply:** chạy `BillingWorker` trước, sau đó `BillingRequester`. Xác nhận worker nhận request, reply về temporary queue, requester nhận đúng `JMSCorrelationID`.
-2. **Cross-connection send:** cho worker gửi tới `JMSReplyTo` được tạo bởi requester. Xác nhận hành vi gửi qua **connection khác** là hợp lệ khi được broker cấp quyền.
-3. **Cross-connection consume:** thử tạo `MessageConsumer` trên temp queue đó bằng worker connection. Dự kiến bị từ chối theo quy tắc ownership.
-4. **Session vs connection:** đóng session tạo temp queue rồi mở session mới **cùng connection**; tạo consumer mới trên queue tạm khi queue chưa xóa. Sau đó đóng connection và xác minh queue không còn hợp lệ.
-5. **Explicit delete:** đóng mọi consumer, gọi `TemporaryQueue.delete()`, rồi thử dùng destination cũ để gửi. Quan sát lỗi từ provider/broker và việc dọn resource.
-6. **Late reply:** đặt requester timeout thấp hơn thời gian worker xử lý. Quan sát phản hồi thất bại khi reply destination đã mất hoặc bị bỏ qua nếu connection vẫn giữ queue.
-7. **Temporary topic:** tạo hai consumer cùng connection trước publish; kiểm chứng cả hai nhận message. Thử subscribe sau publish rồi so sánh với topic thường có durable subscription.
-8. **Reconnect:** mô phỏng mất connection và tạo physical connection mới. Xác nhận cần cập nhật `JMSReplyTo`, consumer và correlation đối với request tiếp theo.
+1. **Request–reply:** start `BillingWorker` first, then `BillingRequester`. Verify the worker receives the request, replies to the temporary queue, and the requester receives the matching `JMSCorrelationID`.
+2. **Cross-connection send:** have the worker send to the `JMSReplyTo` created by the requester. Confirm sending across **a separate connection** succeeds when authorized by the broker.
+3. **Cross-connection consume:** attempt to create a `MessageConsumer` on that temp queue from the worker's connection. Expect rejection under ownership rules.
+4. **Session vs. connection:** close the session that created the temp queue, open a new session on **the same connection**, and create a new consumer on the undeleted temp queue. Then close the connection and verify the queue is no longer valid.
+5. **Explicit delete:** close all consumers, call `TemporaryQueue.delete()`, then attempt to send to the old destination. Observe provider/broker errors and resource cleanup.
+6. **Late reply:** set requester timeout shorter than worker processing time. Observe the reply failing when the reply destination is gone or being ignored if the connection kept the queue open.
+7. **Temporary topic:** create two consumers on the same connection before publishing; verify both receive the message. Try subscribing after publish and compare with a standard topic using a durable subscription.
+8. **Reconnect:** simulate connection loss and create a new physical connection. Verify `JMSReplyTo`, consumers, and correlation must be refreshed for subsequent requests.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Temporary queue do `Session A` tạo, `Session B` trên cùng `Connection X` có nhận được không?** — Có, nếu destination chưa xóa và provider đáp ứng JMS contract; quyền nhận bị ràng buộc bởi **connection**, không chỉ session.
-2. **`Connection Y` khác có gửi tới queue của `Connection X` được không?** — Có, miễn destination còn tồn tại và được broker cấp quyền.
-3. **`Connection Y` có tạo consumer trên queue tạm của X được không?** — Không.
-4. **Đóng `Session A` có đồng nghĩa xóa temporary queue không?** — Không; lifetime gắn với owning connection.
-5. **`Connection.stop()` có xóa temporary topic không?** — Không; nó tạm ngừng message delivery.
-6. **Dùng persistent message có giữ temporary queue qua lần đóng connection không?** — Không.
-7. **Khi requester timeout, worker có chắc gửi reply được không?** — Không; tùy connection chủ còn sống và destination chưa bị xóa.
-8. **Có nên dùng temporary topic cho subscriber offline cần nhận lại các sự kiện?** — Không; chọn topic thường và subscription bền vững.
+1. **If a temporary queue is created by `Session A`, can `Session B` on the same `Connection X` consume from it?** — Yes, provided the destination has not been deleted and the provider honors the JMS contract; receive rights are bound to **the connection**, not just the session.
+2. **Can a different `Connection Y` send to `Connection X`'s queue?** — Yes, as long as the destination exists and the broker grants send permission.
+3. **Can `Connection Y` create a consumer on X's temporary queue?** — No.
+4. **Does closing `Session A` delete the temporary queue?** — No; lifetime is bound to the owning connection.
+5. **Does `Connection.stop()` delete a temporary topic?** — No; it temporarily pauses message delivery.
+6. **Does using persistent messages keep a temporary queue alive across connection close?** — No.
+7. **When a requester times out, is the worker guaranteed to succeed in sending the reply?** — No; it depends on whether the owning connection stays alive and the destination has not been deleted.
+8. **Should temporary topics be used for offline subscribers needing missed events?** — No; choose a standard topic and a durable subscription.
 
-## 10. Checklist thiết kế trước khi áp dụng
+## 10. Pre-Adoption Design Checklist
 
-- [ ] Đã xác định temporary destination được tạo và sở hữu bởi **connection vật lý nào**.
-- [ ] Đã phân biệt đường **send** từ connection khác với đường **consume** chỉ từ owner.
-- [ ] Đã chọn `TemporaryQueue` cho reply một-đích hay `TemporaryTopic` cho fan-out ngắn hạn.
-- [ ] `JMSReplyTo` và `JMSCorrelationID` được truyền và kiểm tra nhất quán.
-- [ ] Đã thiết kế timeout, TTL, late reply và logic xử lý request trùng lặp.
-- [ ] Đã đóng consumer trước `delete()` và kiểm tra cleanup khi close/crash.
-- [ ] Đã thử behavior khi reconnect, failover hoặc physical connection bị thay thế.
-- [ ] Đã kiểm tra tác động của connection pool/Spring wrapper lên lifetime.
-- [ ] Đã cấu hình ACL cho tạo/nhận/gửi temporary destination và quota phù hợp.
-- [ ] Đã chuyển sang queue/topic thường nếu message cần sống lâu hơn client connection.
+- [ ] Identified **which physical connection** creates and owns the temporary destination.
+- [ ] Separated **send** paths from other connections from **consume** paths restricted to the owner.
+- [ ] Chose `TemporaryQueue` for single-target replies vs. `TemporaryTopic` for short-lived fan-out.
+- [ ] Consistently propagated and validated `JMSReplyTo` and `JMSCorrelationID`.
+- [ ] Designed timeouts, TTLs, late-reply handling, and duplicate-request handling.
+- [ ] Closed consumers before `delete()` and verified cleanup on close/crash.
+- [ ] Tested behavior across reconnects, failovers, or physical connection replacement.
+- [ ] Verified connection pool / Spring wrapper impact on physical connection lifetime.
+- [ ] Configured ACLs for creating/consuming/sending to temporary destinations along with proper quotas.
+- [ ] Switched to standard queues/topics if messages must outlive the client connection.
 
-## Tài liệu tham khảo
+## References
 
-- [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — quy tắc `TemporaryQueue`, `TemporaryTopic` và `JMSReplyTo`.
-- [Apache ActiveMQ Classic — JMS Request/Response](https://activemq.apache.org/components/classic/documentation/how-should-i-implement-request-response-with-jms) — mô hình reply destination và correlation.
-- [Apache ActiveMQ Classic — JMS Client](https://activemq.apache.org/components/classic/documentation/jms-client) — kết nối Java qua client ActiveMQ.
-- [Apache ActiveMQ Artemis Documentation](https://artemis.apache.org/components/artemis/documentation/latest/) — cấu hình broker, temporary destinations, connection TTL và security theo phiên bản.
+- [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — rules for `TemporaryQueue`, `TemporaryTopic`, and `JMSReplyTo`.
+- [Apache ActiveMQ Classic — JMS Request/Response](https://activemq.apache.org/components/classic/documentation/how-should-i-implement-request-response-with-jms) — reply destination and correlation pattern.
+- [Apache ActiveMQ Classic — JMS Client](https://activemq.apache.org/components/classic/documentation/jms-client) — Java connectivity with the ActiveMQ client.
+- [Apache ActiveMQ Artemis Documentation](https://artemis.apache.org/components/artemis/documentation/latest/) — broker configuration, temporary destinations, connection TTL, and version-specific security.

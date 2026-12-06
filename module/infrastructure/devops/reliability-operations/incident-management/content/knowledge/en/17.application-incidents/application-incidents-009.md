@@ -1,194 +1,194 @@
-# Đánh giá restart như biện pháp tạm thời và giới hạn mất bằng chứng
+# Evaluating Restarts as a Temporary Mitigation and Limiting Evidence Loss
 
-Khi một dịch vụ chậm, treo, tăng lỗi hoặc ngừng phản hồi, phản xạ phổ biến là khởi động lại. Restart có thể giải phóng bộ nhớ bị rò rỉ, loại bỏ một process deadlock, nạp lại cấu hình hoặc tạo kết nối mới. Nó cũng có thể xóa trạng thái nằm trong memory, làm mất thread/heap/process evidence, ngắt giao dịch đang chạy, kích hoạt retry hàng loạt, tạo connection storm hoặc khiến một node duy nhất còn giữ bằng chứng biến mất.
+When a service becomes slow, hangs, spikes errors, or stops responding, the common reflex is to restart it. A restart can free leaked memory, clear a deadlocked process, reload configuration, or open fresh connections. It can also wipe in-memory state, destroy thread/heap/process evidence, interrupt in-flight transactions, trigger retry floods, unleash a connection storm, or erase the only node still holding critical forensic clues.
 
-**Restart là một thay đổi trạng thái có tác động, không phải một bước chẩn đoán vô hại.** Một lần restart có thể giúp dịch vụ phục hồi nhanh, nhưng cũng có thể làm nguyên nhân khó xác định hơn hoặc mở rộng phạm vi sự cố. Quyết định đúng phải cân bằng tác động người dùng, rủi ro dữ liệu, khả năng thu thập bằng chứng, sức khỏe dependency, năng lực phục vụ còn lại và quyền phê duyệt.
+**A restart is an impactful state change, not a harmless diagnostic step.** One restart may restore service quickly, or it may obscure the root cause and widen the blast radius. The right decision balances user impact, data risk, evidence capture, dependency health, remaining serving capacity, and approval authority.
 
-Bài thuộc chương **Sự cố ứng dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **đánh giá restart như biện pháp tạm thời và giới hạn mất bằng chứng** trong Kubernetes, Linux/systemd, VM, ứng dụng stateful, database, queue consumer và các dịch vụ phân tán. Các mốc thời gian, tên dịch vụ và ngưỡng trong ví dụ là giả định; production phải theo policy, quyền truy cập và quy trình change của tổ chức.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, building service incident management skills from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communication, blameless postmortems, runbook improvements, and drills. It focuses on **evaluating restarts as a temporary mitigation and limiting evidence loss** across Kubernetes, Linux/systemd, VMs, stateful apps, databases, queue consumers, and distributed services. Timelines, service names, and thresholds in examples are hypothetical; production actions must follow organizational policies, access controls, and change procedures.
 
-> **Nguyên tắc điều tra:** Trước khi restart, trả lời ba câu: **đang cố khôi phục điều gì, trạng thái/bằng chứng nào sẽ mất, và điều kiện nào khiến ta dừng hoặc không restart?** Nếu có nguy cơ mất dữ liệu, lộ dữ liệu, compromise hoặc ảnh hưởng diện rộng, gọi đúng owner và Incident Commander ngay.
+> **Investigation Principle:** Before restarting, answer three questions: **what are we trying to restore, what state or evidence will be lost, and what condition makes us stop or refrain from restarting?** Whenever data loss, data exposure, compromise, or wide impact is possible, engage the proper owner and Incident Commander immediately.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt restart process, container, Pod, Deployment rollout, VM, node, database, worker và dependency.
-2. Đánh giá khi nào restart có thể giảm tác động, khi nào chỉ che symptom hoặc làm sự cố lan rộng.
-3. Nhận diện bằng chứng volatile và durable: logs, events, metrics, traces, thread/process state, heap/core dump, transaction/queue state và audit.
-4. Thực hiện pre-restart evidence capture có giới hạn thời gian, quyền và bảo vệ dữ liệu.
-5. Đánh giá blast radius, capacity, in-flight work, state consistency, retry và dependency load trước khi restart.
-6. Chọn restart đơn lẻ, canary, rolling restart, failover, reload, rollback hoặc giữ nguyên trạng thái theo điều kiện.
-7. Điều phối Incident Command, approval, Operator readback, stop condition và truyền thông.
-8. Xác nhận recovery bằng SLO, business outcome, data integrity và khả năng hoạt động sau khi process khởi động lại.
-9. Viết postmortem không đổ lỗi và cải thiện runbook để lần sau vừa khôi phục nhanh vừa giữ được bằng chứng cần thiết.
+1. Distinguish restarts across processes, containers, Pods, Deployment rollouts, VMs, nodes, databases, workers, and dependencies.
+2. Evaluate when a restart reduces impact versus when it merely masks symptoms or amplifies an incident.
+3. Identify volatile vs. durable evidence: logs, events, metrics, traces, thread/process state, heap/core dumps, transaction/queue states, and audits.
+4. Execute pre-restart evidence capture bounded by time, permissions, and data-protection rules.
+5. Assess blast radius, capacity, in-flight work, state consistency, retries, and dependency load before restarting.
+6. Choose between single-instance restart, canary, rolling restart, failover, reload, rollback, or holding state as appropriate.
+7. Coordinate Incident Command, approvals, Operator readback, stop conditions, and communications.
+8. Verify recovery across SLOs, business outcomes, data integrity, and post-restart stability.
+9. Write blameless postmortems and refine runbooks so future responses both recover fast and preserve critical evidence.
 
-## 1. Restart thực sự làm gì?
+## 1. What Does a Restart Actually Do?
 
-Restart thường kết thúc một process hoặc instance rồi khởi chạy lại. Tùy nền tảng, thao tác có thể thay đổi nhiều lớp trạng thái:
+A restart terminates a process or instance and starts a replacement. Depending on the platform, it alters multiple state layers:
 
-| Đối tượng | Restart có thể làm gì? | Trạng thái có thể mất/ảnh hưởng |
+| Target | What Does Restart Do? | State That May Be Lost or Affected |
 | --- | --- | --- |
-| **Application process** | Kết thúc process và tạo process mới. | Heap, thread stacks, in-memory queues, local cache, open sockets. |
-| **Container** | Runtime dừng rồi tạo lại container theo policy. | Container writable layer, process state, local temp files; volume có thể còn. |
-| **Pod** | Xóa Pod để controller tạo Pod mới hoặc thay container tùy hành động. | Pod UID/IP, ephemeral storage, process state, local cache, in-flight requests. |
-| **Deployment rollout** | Tạo ReplicaSet/revision mới và thay replicas theo strategy. | Nhiều process cùng thay; capacity và traffic phân phối lại. |
-| **StatefulSet member** | Restart/recreate một replica có identity/volume ổn định. | Leader/follower role, attach/detach volume, recovery time. |
-| **VM/host** | Reboot hệ điều hành và service. | Process, memory, kernel state, network sessions, local buffers. |
-| **Database instance** | Restart engine hoặc failover. | Connections, transactions chưa commit, recovery/replay, leader role. |
-| **Queue worker** | Dừng consumer và khởi chạy lại. | In-flight message, lease/visibility timeout, ack state, retry. |
-| **Cache node** | Restart node/service. | Entries chưa persist, topology, replica promotion, cold cache. |
-| **Gateway/proxy/sidecar** | Restart proxy hoặc reload config. | Active connections, TLS sessions, routing state, buffers. |
+| **Application process** | Terminates process and spawns a new one. | Heap, thread stacks, in-memory queues, local caches, open sockets. |
+| **Container** | Runtime stops and recreates container per policy. | Container writable layer, process state, local temp files; volumes may persist. |
+| **Pod** | Deletes Pod so controller recreates it, or replaces container depending on action. | Pod UID/IP, ephemeral storage, process state, local caches, in-flight requests. |
+| **Deployment rollout** | Creates new ReplicaSet/revision and cycles replicas per strategy. | Multiple processes cycle; capacity and traffic rebalance. |
+| **StatefulSet member** | Restarts/recreates a replica with stable identity/volume. | Leader/follower roles, volume detach/attach, recovery duration. |
+| **VM / host** | Reboots OS and services. | Processes, memory, kernel state, network sessions, local buffers. |
+| **Database instance** | Restarts DB engine or fails over. | Connections, uncommitted transactions, WAL recovery/replay, leader role. |
+| **Queue worker** | Stops consumer and starts a new one. | In-flight messages, lease/visibility timeouts, ack state, retries. |
+| **Cache node** | Restarts node/service. | Unpersisted entries, topology, replica promotions, cold cache. |
+| **Gateway / proxy / sidecar** | Restarts proxy or reloads config. | Active connections, TLS sessions, routing state, buffers. |
 
-### Restart, reload, recycle và failover khác nhau
+### Restart, Reload, Recycle, and Failover Differ
 
-- **Restart:** kết thúc process/instance và tạo lại.
-- **Reload:** nạp lại cấu hình hoặc tài nguyên trong process nếu ứng dụng hỗ trợ; có thể không thay process.
-- **Recycle connection pool:** đóng và tạo connection mới, thường không cần restart toàn ứng dụng.
-- **Rollout:** thay phiên bản hoặc template của nhiều replicas theo chiến lược triển khai.
-- **Failover:** chuyển vai trò phục vụ sang instance khác; không nhất thiết restart instance cũ.
-- **Scale:** thay đổi số replicas/instances; scale up không giống restart.
-- **Rollback:** chuyển về revision/config trước đó; restart đơn thuần không phải rollback.
+- **Restart:** terminates and recreates the process/instance.
+- **Reload:** reloads configuration or resources inside the running process if supported, often without replacing the process.
+- **Recycle connection pool:** closes and reopens connections, usually without restarting the whole app.
+- **Rollout:** updates versions or templates across replicas per deployment strategy.
+- **Failover:** shifts serving role to another instance without necessarily restarting the old one.
+- **Scale:** alters replica/instance counts; scaling up is not restarting.
+- **Rollback:** reverts to an earlier revision/config; restarting alone is not a rollback.
 
-Hãy chọn thao tác nhỏ nhất giải quyết được symptom theo thiết kế. Nếu chỉ TLS context hoặc connection pool chưa reload, restart toàn fleet có thể gây gián đoạn không cần thiết. Nếu process deadlock, reload config có thể không đủ.
+Choose the smallest operation that solves the designed failure. If only a TLS context or connection pool failed to refresh, restarting the whole fleet causes unnecessary disruption. If the process is deadlocked, reloading config will not clear it.
 
-## 2. Vì sao restart có thể giúp — và vì sao có thể gây hại?
+## 2. Why Restarts Can Help—and Why They Can Harm
 
-### Trường hợp restart có thể hữu ích
+### When a Restart Can Be Useful
 
-- Process bị deadlock hoặc kẹt ở trạng thái không tự hồi phục.
-- Memory leak hoặc resource leak đã làm instance vượt giới hạn.
-- Thread pool hoặc connection pool ở trạng thái không thể phục hồi an toàn.
-- Credential/config mới chỉ được nạp lúc startup và reload không được hỗ trợ.
-- Một instance có local state lỗi, còn các replica khác khỏe và đủ capacity.
-- Runtime cần phục hồi sau lỗi nội bộ đã được nhận diện, có runbook đã kiểm chứng.
+- A process is deadlocked or stuck in an unrecoverable internal state.
+- A memory or resource leak pushed an instance to its limit.
+- A thread pool or connection pool is stuck in an unrecoverable state.
+- New credentials/config are read only at startup and reload is unsupported.
+- One instance holds corrupted local state while peers stay healthy with enough capacity.
+- The runtime requires recovery from an identified internal fault covered by a tested runbook.
 
-### Trường hợp restart có thể che symptom hoặc khuếch đại sự cố
+### When a Restart Masks Symptoms or Amplifies Incidents
 
-- Dependency như DB, identity provider, DNS hoặc API ngoài vẫn down.
-- Lỗi nằm ở code/config mới, nên process mới khởi động lại cùng lỗi.
-- Nhiều replicas restart cùng lúc, tạo cold-start hoặc connection storm.
-- Cache mất nóng, database phải gánh toàn bộ read traffic.
-- In-flight transaction/message bị bỏ dở và retry gây duplicate side effect.
-- Process là nguồn duy nhất giữ thread dump, heap/core dump hoặc socket evidence.
-- Restart làm mất forensic evidence khi có nghi ngờ compromise.
-- Node có volume/network issue; restart không sửa hạ tầng gốc.
+- Dependencies such as DB, identity provider, DNS, or external APIs are still down.
+- The fault lies in newly deployed code/config, so the new process crashes identically.
+- Many replicas restart simultaneously, triggering cold-start or connection storms.
+- Caches go cold, dumping full read traffic onto the database.
+- In-flight transactions/messages abort mid-way and retries cause duplicate side effects.
+- That process holds the sole thread dump, heap/core dump, or socket evidence.
+- Restarting wipes forensic evidence during a suspected security compromise.
+- The underlying node has storage/network faults; pod restarts do not heal bad infrastructure.
 
-**Một lần restart thành công chỉ chứng minh process mới khởi động được.** Nó không chứng minh root cause đã được xử lý, dữ liệu đúng hoặc sự cố sẽ không tái diễn.
+**A clean restart proves only that the new process started.** It does not prove root cause is fixed, data is intact, or the incident will stay away.
 
-## 3. Quyết định restart: khôi phục, bằng chứng và an toàn
+## 3. Restart Decisions: Recovery, Evidence, and Safety
 
-Trước khi hành động, IC/TL cần làm rõ:
+Before acting, the IC/TL must clarify:
 
-1. **Tác động hiện tại:** người dùng không dùng được, chậm, dữ liệu sai, hay chỉ một instance lỗi?
-2. **Mục tiêu:** đưa một replica về phục vụ, giải phóng resource, nạp credential hay containment?
-3. **Bằng chứng sẽ mất:** process memory, active connections, local queues, ephemeral files, kernel state, current logs?
-4. **Nguồn thay thế:** logs/metrics/traces/audit đã được gửi ra ngoài chưa? Có replica tương đương để so sánh?
-5. **Dữ liệu đang xử lý:** request, transaction, message, file upload, batch job hoặc stream offset có thể dở dang?
-6. **Dependency:** restart có tạo tải mới lên DB, cache, provider, identity service hoặc downstream?
-7. **Capacity:** sau khi loại instance này, hệ thống còn đủ capacity và failure-domain redundancy?
-8. **Scope:** một process, một Pod, một node, một region hay cả fleet?
-9. **Quyền:** ai đề xuất, ai đánh giá kỹ thuật, ai phê duyệt và ai thực hiện?
-10. **Điều kiện dừng:** metric, error, data anomaly hoặc capacity nào khiến Operator dừng rollout/restart?
+1. **Current impact:** hard outage, slowness, corrupted data, or single-instance fault?
+2. **Objective:** bring one replica back, free resources, load credentials, or contain harm?
+3. **Evidence lost:** process memory, active sockets, local queues, ephemeral files, kernel state, recent logs?
+4. **Alternative sources:** have logs/metrics/traces/audits already shipped externally? Does another replica match?
+5. **In-flight data:** requests, transactions, messages, uploads, batch jobs, or stream offsets mid-flight?
+6. **Dependencies:** will restarting spike load on DB, cache, providers, identity, or downstreams?
+7. **Capacity:** after draining this instance, do spare capacity and failure-domain redundancy remain?
+8. **Scope:** one process, one Pod, one node, one region, or the entire fleet?
+9. **Authority:** who proposes, who reviews technically, who approves, and who executes?
+10. **Stop conditions:** which metric, error, data anomaly, or capacity threshold halts rollout/restart?
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Tình huống | Hướng ưu tiên | Khi nào restart được cân nhắc |
+| Situation | Priority Direction | When Restart Is Considered |
 | --- | --- | --- |
-| Một replica lỗi, replicas khác khỏe và đủ capacity | Drain/loại khỏi traffic, thu evidence, kiểm tra health. | Sau khi capture đủ evidence và xác nhận in-flight work. |
-| Process deadlock, không phục vụ, không thể lấy dump kịp | Bảo toàn logs/traces/audit và xác định impact. | Restart có kiểm soát nếu tiếp tục giữ process gây hại lớn hơn. |
-| Memory leak đang làm cạn node | Thu memory/process metrics, heap evidence nếu an toàn. | Khi capacity gần cạn và có phương án thay thế; canary một instance. |
-| Dependency toàn hệ thống đang down | Giảm retry/concurrency, giữ process ổn định. | Chỉ nếu restart là bước bắt buộc sau khi dependency hồi. |
-| Crash loop sau deploy | Pause rollout, so revision/config, giữ last known-good. | Restart không sửa binary/config lỗi; cân nhắc rollback/forward fix. |
-| DB/queue state không rõ | Dừng thao tác gây side effect, gọi Data/DB Owner. | Sau khi xác định transaction/offset/replication semantics. |
-| Nghi compromise hoặc credential misuse | Security containment và bảo toàn audit/evidence. | Theo chỉ đạo Security; restart không thay thế containment/forensics. |
-| Chỉ cần nạp config/cert hỗ trợ reload | Thử reload/canary theo runbook. | Nếu ứng dụng không hỗ trợ reload hoặc reload thất bại. |
+| One replica broken; peers healthy with headroom | Drain/remove from traffic, capture evidence, check health. | After capturing evidence and confirming in-flight safety. |
+| Deadlocked process, unserving, cannot capture dump quickly | Preserve logs/traces/audits and confirm impact. | Controlled restart if leaving it up causes worse harm. |
+| Memory leak exhausting node | Collect memory/process metrics and safe heap evidence. | When capacity nears exhaustion and peers exist; canary one instance. |
+| Fleet-wide dependency down | Throttle retries/concurrency; keep processes steady. | Only if restart is genuinely required after dependency recovers. |
+| Crash loop post-deploy | Pause rollout, diff revisions/configs, keep last known-good. | Restarting broken code/config repeats the loop; evaluate rollback/forward fix. |
+| DB/queue state unclear | Halt side-effecting actions; engage Data/DB Owner. | Only after confirming transaction/offset/replication semantics. |
+| Suspected compromise or credential misuse | Security containment and preserve audits/evidence. | Under Security direction; restart never substitutes for forensics. |
+| Only need to reload reloadable config/cert | Try reload/canary per runbook. | When reload is unsupported or fails. |
 
-### Khi nào không nên chờ thu đủ bằng chứng?
+### When Not to Wait for Complete Evidence
 
-Nếu process đang gây mất dữ liệu, tiếp tục ghi sai, làm cạn tài nguyên toàn node hoặc mở rộng security exposure, **containment/khôi phục có thể quan trọng hơn việc giữ nguyên trạng thái process**. IC phối hợp SME/Security/Data Owner, thu evidence khả thi trong khoảng thời gian an toàn rồi hành động theo policy. Không trì hoãn containment nguy cấp chỉ để có một bộ dump hoàn hảo.
+If a process is actively corrupting data, writing bad records, exhausting an entire node, or widening a security exposure, **containment/restoration outweighs keeping the process alive**. IC coordinates SMEs/Security/Data Owners to grab feasible evidence within a safe time budget and then acts per policy. Never delay critical containment just to obtain a perfect dump.
 
-## 4. Bằng chứng nào có thể mất khi restart?
+## 4. Which Evidence Can Be Lost on Restart?
 
-Bằng chứng có mức độ volatile khác nhau. Hãy xác định nguồn nào được ghi bền vững, nguồn nào chỉ tồn tại trong process/node và nguồn nào bị rotation/retention xóa theo thời gian.
+Evidence varies in volatility. Know what persists externally, what lives only inside the process/node, and what ages out via rotation/retention.
 
-| Bằng chứng | Có thể mất khi restart? | Cách bảo toàn phù hợp |
+| Evidence | Can Restart Lose It? | Suitable Preservation |
 | --- | --- | --- |
-| Application logs đã ship | Thường không mất tại backend, nhưng buffer chưa ship có thể mất. | Xác minh collector/shipper lag và flush status nếu có. |
-| Container stdout/stderr | Có thể mất khi container/pod bị garbage collect hoặc runtime rotate. | Lưu log hiện tại và previous logs trong quyền. |
-| Kubernetes Events | Có TTL/retention ngắn, không phải kho audit lâu dài. | Ghi lại event và timestamp liên quan. |
-| Metrics/time series | Thường đã lưu ngoài process, nhưng scrape gap có thể xảy ra. | Chụp khoảng thời gian và dashboard/query đã dùng. |
-| Distributed traces | Có thể bị sampling hoặc export trễ. | Lưu trace IDs, spans và collector health. |
-| Thread stacks | Mất khi process kết thúc. | Thread dump trước restart nếu runtime hỗ trợ và chi phí chấp nhận được. |
-| Heap/process memory | Mất khi process kết thúc. | Heap/core dump chỉ khi cần, có quyền, đủ disk và kiểm soát dữ liệu. |
-| Open sockets/connections | Mất khi process/host dừng. | Ghi connection counts, states, peer và errors; không nhất thiết lưu payload. |
-| In-memory queue/cache | Mất trừ khi persist/replicate. | Xác định durability, drain hoặc snapshot theo thiết kế. |
-| Temp files/ephemeral volume | Có thể mất khi Pod/container bị xóa. | Xác định mount/volume lifecycle; copy file cần thiết theo quyền. |
-| Kernel/host state | Có thể mất khi reboot. | Thu journal, kernel logs, resource/network metadata trước reboot. |
-| Audit/change history | Thường nằm ở hệ thống ngoài. | Ghi event IDs và link có quyền. |
-| Database WAL/transaction | Engine có recovery mechanism nhưng restart ảnh hưởng transaction/availability. | DBA đánh giá checkpoint, replication và in-flight transaction. |
-| Queue offsets/leases | Có thể timeout/rebalance khi consumer dừng. | Ghi partition/offset/ack state theo công cụ được phép. |
-| Security volatile evidence | Tùy loại sự cố có thể cần snapshot, disk image, memory capture hoặc chain of custody theo playbook riêng. | Chuyển Security, bảo toàn audit/host evidence theo playbook. |
+| Shipped application logs | Usually kept at backend, though unshipped buffers can drop. | Verify collector/shipper lag and flush status if possible. |
+| Container stdout/stderr | Lost when container/pod is garbage-collected or logs rotate. | Save current and previous logs within permissions. |
+| Kubernetes Events | Short TTL/retention; not a long-term audit log. | Record relevant events and timestamps. |
+| Metrics / time series | Stored externally, though scrape gaps happen. | Snapshot timeframe and dashboard queries used. |
+| Distributed traces | Subject to sampling or export delay. | Save trace IDs, spans, and collector health. |
+| Thread stacks | Lost when process exits. | Take thread dump pre-restart if runtime supports and cost fits. |
+| Heap / process memory | Lost when process exits. | Take heap/core dump only if needed, authorized, disk-safe, and secured. |
+| Open sockets / connections | Lost when process/host stops. | Record connection counts, states, peers, errors without payloads. |
+| In-memory queues / caches | Lost unless persisted/replicated. | Check durability, drain, or snapshot per design. |
+| Temp files / ephemeral volumes | Lost when Pod/container is deleted. | Check mount/volume lifecycle; copy needed files under permissions. |
+| Kernel / host state | Lost on host reboot. | Capture journal, kernel logs, resource/network metadata pre-reboot. |
+| Audit / change history | Usually external. | Record event IDs and authorized links. |
+| Database WAL / transactions | Engine recovers, yet restarts impact transactions/availability. | DBA assesses checkpoints, replication, and in-flight transactions. |
+| Queue offsets / leases | Can time out/rebalance when consumers stop. | Record partition/offset/ack state via authorized tools. |
+| Security volatile evidence | Depending on incident, may require snapshots, disk images, memory captures, or chain of custody per playbook. | Escalate to Security; preserve audit/host evidence per playbook. |
 
-### Evidence hierarchy
+### Evidence Hierarchy
 
-1. **Durable evidence:** deployment history, audit logs, external logs, metrics, traces, database audit, change tickets.
+1. **Durable evidence:** deployment history, audit logs, external logs, metrics, traces, DB audits, change tickets.
 2. **Short-retention evidence:** container logs, Kubernetes events, local journal buffers, agent buffers.
-3. **Process-volatile evidence:** thread state, heap, in-memory queues, connection pool, runtime diagnostics.
+3. **Process-volatile evidence:** thread states, heaps, in-memory queues, connection pools, runtime diagnostics.
 4. **Host-volatile evidence:** kernel state, socket tables, process mappings, ephemeral storage.
-5. **Security/forensic evidence:** tùy loại sự cố có thể cần snapshot, disk image, memory capture hoặc chain of custody theo playbook riêng.
+5. **Security/forensic evidence:** snapshots, disk images, memory captures, and chain of custody per dedicated playbook.
 
-Không phải mọi incident đều cần heap/core dump hoặc forensic image. Chỉ thu thập khi có câu hỏi điều tra cụ thể, đủ quyền, dung lượng và biện pháp bảo vệ PII/secret. Dump có thể chứa password, token, session cookie, dữ liệu khách hàng và private key trong memory.
+Not every incident needs a heap/core dump or forensic image. Capture only for a concrete question with authorization, storage headroom, and PII/secret protection. Dumps can hold passwords, tokens, session cookies, customer data, and private keys.
 
-## 5. Pre-restart evidence capture: bộ tối thiểu
+## 5. Pre-Restart Evidence Capture: Minimum Kit
 
-Một bộ capture gọn thường đủ để trả lời restart có hợp lý và giúp hậu kiểm mà không tạo thêm rủi ro.
+A compact capture usually suffices to justify the restart and inform the postmortem without adding undue risk.
 
-### Thông tin ngữ cảnh
+### Context Information
 
 - Incident ID, service, environment, region/zone, namespace/host.
-- Tên workload, Pod/container/process, version/revision/image digest.
-- Thời gian UTC và timezone, thời điểm symptom bắt đầu.
-- Người đang điều phối, Operator, owner và approval/change ID.
-- Tác động: error rate, latency, traffic, Ready/desired capacity, queue lag.
-- Hành động gần đây: deploy, config, secret, scaling, failover, dependency change.
+- Workload name, Pod/container/process, version/revision/image digest.
+- UTC time and timezone, plus symptom onset timestamp.
+- Coordinator, Operator, owners, and approval/change ID.
+- Impact: error rate, latency, traffic, Ready/desired capacity, queue lag.
+- Recent actions: deploys, configs, secrets, scaling, failovers, dependency changes.
 
-### Trạng thái kỹ thuật
+### Technical State
 
 - Process/container state, restart count, exit code/reason.
 - Pod conditions, node conditions, events, scheduling, resource pressure.
-- Logs hiện tại và logs của lần chạy trước nếu có.
-- Metrics/trace IDs và khoảng thời gian liên quan.
-- CPU, memory, file descriptors, thread count, connection pool, disk/network.
-- Dependency health, auth/TLS result, DB/queue connectivity.
-- In-flight requests, transactions, messages, jobs hoặc uploads.
-- Các replica khác có cùng symptom không.
+- Current logs and previous-run logs if available.
+- Metric/trace IDs and relevant time windows.
+- CPU, memory, file descriptors, thread counts, connection pools, disk/network.
+- Dependency health, auth/TLS outcomes, DB/queue connectivity.
+- In-flight requests, transactions, messages, jobs, or uploads.
+- Whether peer replicas share the same symptoms.
 
-### Bằng chứng trước hành động
+### Pre-Action Evidence Hygiene
 
-- Lưu query/dashboard/time range hoặc link restricted.
-- Ghi timestamp của evidence, nguồn và owner.
-- Ghi rõ evidence nào chưa thu được và lý do.
-- Nếu cần thread/heap/core dump, xác định thời gian, disk, privacy, approval và nơi lưu.
-- Xác nhận logs/metrics đã được ship; đừng giả định stdout đã bền vững.
-- Chụp trạng thái trước change để so sánh sau restart.
+- Save queries/dashboards/time ranges or restricted links.
+- Record evidence timestamps, sources, and owners.
+- Document which evidence could *not* be captured and why.
+- For thread/heap/core dumps, verify timing, disk, privacy, approval, and secure storage.
+- Verify logs/metrics shipped externally rather than assuming stdout persists.
+- Capture pre-change baselines to compare post-restart.
 
-## 6. Kubernetes: phân biệt container restart, Pod replacement và rollout
+## 6. Kubernetes: Distinguishing Container Restart, Pod Replacement, and Rollout
 
-Trong Kubernetes, từ “restart pod” thường được dùng không chính xác. Cần xác định thao tác sẽ thay đổi container, Pod hay toàn bộ Deployment.
+In Kubernetes, "restart a pod" is often used loosely. Clarify whether the action touches a container, a Pod, or an entire Deployment.
 
-| Hành động | Tác động | Lưu ý |
+| Action | Impact | Notes |
 | --- | --- | --- |
-| Kubelet tự restart container | Container restart theo restartPolicy/probe/runtime failure. | Pod UID có thể giữ nguyên; container ID thay đổi. |
-| Delete Pod do controller quản lý | Controller thường tạo Pod mới. | Pod UID/IP/local ephemeral state đổi; volume tùy loại có thể được mount lại. |
-| Rollout restart Deployment | Thay Pod template annotation để kích hoạt rolling update. | Có thể restart nhiều replicas theo rollout strategy. |
-| Scale Deployment về 0 rồi lên | Dừng toàn bộ replicas rồi tạo lại. | Có downtime/capacity loss; dễ gây cold-start storm. |
-| Drain node | Evict workload phù hợp để bảo trì node. | PDB, topology, storage và capacity phải được xem xét. |
-| Restart kubelet/container runtime | Tác động rộng tới node workloads. | Chỉ Platform/Cluster Owner theo runbook. |
+| Kubelet container restart | Restarts container per `restartPolicy`/probe/runtime failure. | Pod UID stays same; container ID changes. |
+| Delete controller-managed Pod | Controller typically creates a new Pod. | Pod UID/IP/ephemeral state change; volumes remount depending on type. |
+| Deployment `rollout restart` | Updates Pod template annotation to trigger rolling update. | Cycles multiple replicas per rollout strategy. |
+| Scale Deployment to 0 and back | Stops all replicas then recreates them. | Causes downtime/capacity loss and risks cold-start storms. |
+| Drain node | Evicts eligible workloads for node maintenance. | Must respect PDBs, topology, storage, and capacity. |
+| Restart kubelet / container runtime | Broad impact across all workloads on the node. | Platform/Cluster Owner only per runbook. |
 
-### Thu bằng chứng read-only trước restart
+### Read-Only Pre-Restart Evidence
 
 ~~~bash
-# Xác minh context và target trước khi làm bất kỳ thay đổi nào.
+# Verify context and target before making any change.
 kubectl config current-context
 kubectl get pod -n <namespace> -o wide
 kubectl describe pod <pod-name> -n <namespace>
@@ -199,57 +199,57 @@ kubectl get deployment <deployment-name> -n <namespace> -o yaml
 kubectl get endpointslices -n <namespace>
 ~~~
 
-Lệnh trên là ví dụ đọc trạng thái; output YAML/log có thể chứa environment variables, annotation, internal addresses hoặc dữ liệu nhạy cảm. Làm sạch trước khi chia sẻ. Không cần lấy toàn bộ manifest nếu chỉ cần revision, image và probe metadata.
+These are state-reading examples; YAML/logs may expose env vars, annotations, internal addresses, or sensitive data. Sanitize before sharing. Do not pull full manifests if you only need revision, image, and probe metadata.
 
-### Các thao tác làm thay đổi trạng thái — ví dụ, không tự chạy
+### State-Mutating Operations — Examples Only, Do Not Run Blindly
 
 ~~~bash
-# Các lệnh dưới đây là MUTATING. Chỉ chạy theo change/approval hợp lệ.
+# The commands below are MUTATING. Run only under valid change/approval.
 kubectl delete pod <pod-name> -n <namespace>
 kubectl rollout restart deployment/<deployment-name> -n <namespace>
 kubectl rollout status deployment/<deployment-name> -n <namespace>
 ~~~
 
-- Lệnh xóa Pod không phải restart có semantics giống nhau cho mọi workload; controller có thể tạo Pod mới.
-- Rollout restart tác động template và có thể thay nhiều replicas theo strategy.
-- Rollout status chỉ quan sát rollout; nó không chứng minh business recovery.
-- Trước thao tác, kiểm tra context, namespace, workload, replicas, PDB, maxUnavailable, maxSurge, readiness và available capacity.
-- Với StatefulSet, kiểm tra ordinal, volume, leader/replica role và disruption policy.
+- Deleting a Pod does not behave identically across every workload type; controllers create fresh Pods.
+- `rollout restart` mutates the template and cycles replicas per strategy.
+- `rollout status` watches the rollout only; it does not verify business recovery.
+- Before acting, verify context, namespace, workload, replicas, PDBs, `maxUnavailable`, `maxSurge`, readiness, and available capacity.
+- For StatefulSets, inspect ordinals, volumes, leader/replica roles, and disruption policies.
 
-## 7. Kubernetes: thu evidence từ container và Pod
+## 7. Kubernetes: Capturing Evidence from Containers and Pods
 
-### Phân biệt các trạng thái
+### Distinguishing States
 
-- Running không đồng nghĩa process phục vụ đúng.
-- Ready=False có thể khiến Pod không nhận traffic dù container còn chạy.
-- CrashLoopBackOff là trạng thái backoff sau nhiều lần container exit; cần xem exit reason và previous logs.
-- OOMKilled cho biết container bị kill do memory limit, không tự giải thích leak hay workload spike.
-- Evicted liên quan node pressure; restart Pod ở node khác có thể tạm giảm symptom nhưng không sửa node pressure.
-- ImagePullBackOff/ErrImagePull là lỗi lấy image, restart container không sửa registry/permission.
-- CreateContainerConfigError có thể do config/secret reference; restart lặp lại không sửa nguồn lỗi.
+- `Running` does not mean the process serves properly.
+- `Ready=False` pulls the Pod out of traffic even while containers run.
+- `CrashLoopBackOff` is backoff after repeated exits; check exit reasons and previous logs.
+- `OOMKilled` indicates memory-limit termination without proving leak vs. spike.
+- `Evicted` reflects node pressure; restarting on another node may mask symptoms without fixing node pressure.
+- `ImagePullBackOff`/`ErrImagePull` are image-fetch errors; restarts will not fix registries or permissions.
+- `CreateContainerConfigError` reflects config/secret reference errors; repeated restarts will not fix the source.
 
-### Evidence theo từng lớp
+### Evidence by Layer
 
-| Lớp | Evidence cần lưu |
+| Layer | Evidence to Save |
 | --- | --- |
 | Pod | UID, node, phase, conditions, start time, labels/owner refs. |
-| Container | ID, image digest, state, lastState, exit code, restart count. |
-| Probe | Events, probe type, path/port, timeout, threshold, last transition. |
-| Init container | Status, exit reason, logs, dependency/migration wait. |
-| Resources | Requests/limits, throttling, OOM, node pressure, ephemeral storage. |
-| Network | DNS, policy, endpoint, sidecar/proxy, connection errors. |
-| Controller | Deployment revision, ReplicaSet, rollout history, PDB. |
-| Service routing | Selector, EndpointSlice, ingress/mesh health. |
+| Container | ID, image digest, state, `lastState`, exit code, restart count. |
+| Probes | Events, probe type, path/port, timeout, threshold, last transition. |
+| Init containers | Status, exit reason, logs, dependency/migration waits. |
+| Resources | Requests/limits, throttling, OOMs, node pressure, ephemeral storage. |
+| Network | DNS, policies, endpoints, sidecars/proxies, connection errors. |
+| Controller | Deployment revision, ReplicaSet, rollout history, PDBs. |
+| Service routing | Selectors, EndpointSlices, ingress/mesh health. |
 
-### Khi cần giữ Pod để điều tra
+### Keeping a Pod Alive for Investigation
 
-Nếu Pod là nguồn evidence duy nhất, có thể tạm loại khỏi traffic hoặc cô lập theo runbook trong khi giữ trạng thái để capture. Nhưng giữ một Pod lỗi chạy lâu có thể tiếp tục làm hỏng dữ liệu hoặc giữ resource. IC/TL cần cân bằng và đặt checkpoint rõ. Không giữ workload gây security exposure chỉ để lấy thêm logs.
+If a Pod holds unique evidence, you may isolate/drain it from traffic per runbook while preserving its process for capture. However, leaving a broken Pod running long can continue corrupting data or holding resources. IC/TL must balance trade-offs with clear checkpoints. Never keep a security-compromised workload running solely to collect extra logs.
 
-## 8. Linux/systemd và VM: restart process hay restart host?
+## 8. Linux/systemd and VMs: Restart Service or Reboot Host?
 
-Trên VM, restart một service và reboot host có blast radius rất khác nhau. Process supervisor có thể restart service tự động; reboot host còn ảnh hưởng các service khác, kernel, storage và network.
+On VMs, restarting a single service vs. rebooting the host carry vastly different blast radii. Process supervisors auto-restart services; rebooting the host disrupts co-located services, kernels, storage, and networking.
 
-### Read-only evidence
+### Read-Only Evidence
 
 ~~~bash
 # Linux/systemd examples for authorized read-only diagnosis.
@@ -263,17 +263,17 @@ df -h
 free -m
 ~~~
 
-Một số output có command arguments, usernames, hostnames hoặc path nhạy cảm. Không paste toàn bộ nếu không cần; lọc theo process/service và làm sạch.
+Outputs can reveal CLI args, usernames, hostnames, or sensitive paths. Filter to relevant processes/services and sanitize before sharing.
 
-### Restart và reboot khác nhau
+### Service Restart vs. Host Reboot
 
-- Restart service chỉ tác động unit và dependencies theo systemd policy.
-- Reload có thể áp dụng config nếu service hỗ trợ.
-- Restart host ảnh hưởng mọi process, mount, agent, network session và workload trên host.
-- Nếu service được quản lý bởi orchestrator/cluster manager, restart trực tiếp trên host có thể xung đột với controller.
-- Với VM trong cluster, đánh giá placement, quorum, anti-affinity và capacity vùng.
+- Restarting a service touches only that unit and its systemd dependencies.
+- Reloading applies config without restarting if supported by the service.
+- Rebooting the host disrupts every process, mount, agent, network session, and co-located workload.
+- If a service is cluster-orchestrated, manual host restarts can conflict with the controller.
+- For clustered VMs, check placement, quorum, anti-affinity, and regional capacity.
 
-### Ví dụ lệnh mutating — không tự chạy
+### Mutating Command Examples — Do Not Run Blindly
 
 ~~~bash
 # Mutating actions; require approved change and confirmed target.
@@ -282,478 +282,479 @@ systemctl restart <service-name>
 sudo reboot
 ~~~
 
-Không dùng reboot như cách thử đầu tiên khi chỉ một service lỗi. Xác định service dependencies, shutdown timeout, restart policy và owner trước.
+Never reach for `reboot` first when only one service fails. Check service dependencies, shutdown timeouts, restart policies, and owners first.
 
-## 9. Restart loop, crash loop và restart storm
+## 9. Restart Loops, Crash Loops, and Restart Storms
 
-### Restart loop
+### Restart Loop
 
-Một process start rồi exit lặp lại. Restart có thể là hành vi của supervisor/orchestrator; nó không đồng nghĩa có người đang chủ động restart.
+A process repeatedly starts and exits. Restarts may be driven by the supervisor/orchestrator rather than human operators.
 
-Cần kiểm tra:
-- exit code/signal/reason;
-- startup logs và previous logs;
-- config/secret/permission;
+Inspect:
+- exit codes/signals/reasons;
+- startup logs and previous logs;
+- config/secrets/permissions;
 - dependency readiness;
-- resource limits và OOM;
-- startup/liveness probe;
-- image/build change;
-- backoff và retry schedule.
+- resource limits and OOMs;
+- startup/liveness probes;
+- image/build changes;
+- backoff and retry schedules.
 
-### Restart storm
+### Restart Storm
 
-Nhiều replicas hoặc services restart đồng thời, thường do:
-- liveness probe phụ thuộc DB/API ngoài;
-- node/cluster event làm nhiều Pod bị evict;
-- secret/cert update kích hoạt rollout fleet-wide;
-- crash loop sau config deploy;
-- autoscaler và restart controller tương tác;
-- retry/health check đồng bộ tạo tải lên dependency.
+Many replicas or services restart simultaneously, commonly caused by:
+- liveness probes coupled to external DB/APIs;
+- node/cluster events evicting many Pods;
+- secret/cert updates triggering fleet-wide rollouts;
+- crash loops after a bad config deploy;
+- autoscalers fighting restart controllers;
+- synchronized retries/health checks hammering dependencies.
 
-### Cách giảm rủi ro
+### Reducing Storm Risk
 
-- Dùng startup/readiness/liveness đúng semantics.
-- Giới hạn concurrency và rollout surge.
-- Có jitter/backoff và bounded retries.
-- Giữ healthy capacity và failure-domain diversity.
-- Không restart toàn fleet để sửa một replica.
-- Theo dõi dependency load trước và sau restart.
-- Dừng rollout nếu SLO, capacity hoặc downstream vượt guardrail.
+- Use startup/readiness/liveness probes with accurate semantics.
+- Cap concurrency and rollout surge.
+- Enforce jitter/backoff and bounded retries.
+- Preserve healthy capacity and failure-domain diversity.
+- Never restart the entire fleet to fix one replica.
+- Monitor dependency load before and after restarts.
+- Halt rollouts if SLOs, capacity, or downstreams breach guardrails.
 
-### Phân biệt liveness với readiness
+### Liveness vs. Readiness
 
-Readiness cho biết instance có nên nhận traffic; liveness cho biết process cần được khởi động lại để hồi phục. Nếu liveness probe gọi database, DB outage có thể khiến mọi Pod restart. Readiness có thể false trong khi process vẫn khỏe; restart không nhất thiết giải quyết.
+Readiness governs traffic routing; liveness governs process restarts. When liveness queries a database, a DB outage restarts every Pod. Readiness can safely go false while processes stay healthy—restarts will not fix the DB.
 
-## 10. Stateful workloads: database, queue, stream và file processing
+## 10. Stateful Workloads: Databases, Queues, Streams, and File Processing
 
-Restart stateful component cần hiểu rõ transaction và persistence semantics.
+Restarting stateful components requires understanding transaction and persistence semantics.
 
-| Workload | Trạng thái có thể bị ảnh hưởng | Owner cần tham gia |
+| Workload | State Affected | Owner to Engage |
 | --- | --- | --- |
-| **Database** | In-flight transaction, WAL/recovery, replication, leader election, connection pool. | DBA/Data Owner. |
-| **Message broker** | Partition leadership, consumer group, unacked messages, redelivery. | Messaging Owner. |
-| **Queue worker** | Visibility timeout, lease, ack/nack, idempotency, retry count. | Application/Business Owner. |
-| **Stream processor** | Checkpoint, offset, watermark, state store. | Data Platform Owner. |
-| **File/batch worker** | Partial output, temp file, checkpoint, duplicate processing. | Batch/Data Owner. |
-| **Cache** | Volatile entries, replication, cold start, stampede. | Cache Owner. |
-| **Search/indexer** | Projection lag, consumer failure, backfill. | Search/Data Owner. |
-| **Scheduler** | Lease/leader state, duplicate scheduled job. | Platform/Application Owner. |
+| **Database** | In-flight transactions, WAL/recovery, replication, leader election, pools. | DBA / Data Owner. |
+| **Message broker** | Partition leadership, consumer groups, unacked messages, redelivery. | Messaging Owner. |
+| **Queue worker** | Visibility timeouts, leases, ack/nack, idempotency, retry counts. | Application / Business Owner. |
+| **Stream processor** | Checkpoints, offsets, watermarks, state stores. | Data Platform Owner. |
+| **File/batch worker** | Partial files, temp outputs, checkpoints, duplicate processing. | Batch / Data Owner. |
+| **Cache** | Volatile entries, replication, cold start, stampedes. | Cache Owner. |
+| **Search/indexer** | Projection lag, consumer failures, backfills. | Search / Data Owner. |
+| **Scheduler** | Lease/leader state, duplicate scheduled jobs. | Platform / Application Owner. |
 
-### Database restart
+### Database Restarts
 
-Trước restart/failover, DBA đánh giá:
-- transaction đang chạy và transaction commit status;
-- replication lag/quorum/leader role;
-- WAL/redo/undo recovery;
-- connection count, pool saturation và retry behavior;
+Before restarting or failing over, the DBA assesses:
+- active transactions and commit states;
+- replication lag, quorum, and leader roles;
+- WAL/redo/undo recovery times;
+- connection counts, pool saturation, and retry behavior;
 - storage/disk pressure;
-- backup/recovery state và failover target;
-- application behavior khi connection bị drop.
+- backup/recovery readiness and failover targets;
+- app behavior when connections drop.
 
-Không kill process database hoặc promote replica theo phản xạ. Restart có thể cần thiết, nhưng quyết định phải thuộc DBA/DB Incident Commander theo runbook.
+Never kill database processes or promote replicas reflexively. Restarts may be needed, yet the DBA / DB Incident Commander must lead per runbook.
 
-### Queue consumer restart
+### Queue Consumer Restarts
 
-Trước khi restart:
-- xác định partition/queue và consumer group;
-- ghi offset/ack/lease state theo công cụ được phép;
-- xác định message đang in-flight và visibility timeout;
-- kiểm tra idempotency và duplicate handling;
-- kiểm tra poison message/retry loop;
-- xác định shutdown grace period và drain semantics.
+Before restarting:
+- identify exact partitions/queues and consumer groups;
+- record offset/ack/lease state with authorized tools;
+- check in-flight messages and visibility timeouts;
+- verify idempotency and duplicate handling;
+- check poison messages / retry loops;
+- verify shutdown grace periods and drain semantics.
 
-Một message chưa ack có thể được giao lại. Nếu handler đã tạo side effect nhưng chưa commit ack, retry có thể tạo duplicate. Restart worker không tự bảo đảm xử lý đúng một lần.
+Unacked messages get redelivered. If the handler already triggered a downstream side effect before acking, restarting causes duplicates. Worker restarts never guarantee exactly-once processing.
 
-### StatefulSet và volume
+### StatefulSets and Volumes
 
-Pod có thể được tạo lại nhưng volume vẫn tồn tại. Tuy nhiên detach/attach, filesystem recovery, leader election hoặc fencing có thể ảnh hưởng dữ liệu. Kiểm tra storage owner, mount status, volume attachment và consistency trước khi thay Pod/Node.
+Recreating a Pod preserves persistent volumes, yet detach/attach delays, filesystem recovery, leader elections, or fencing can still impact data. Check storage owners, mount states, volume attachments, and consistency before cycling Pods/Nodes.
 
-## 11. Graceful shutdown, drain và in-flight work
+## 11. Graceful Shutdown, Draining, and In-Flight Work
 
-Một restart an toàn thường cần cho ứng dụng thời gian dừng nhận việc mới và hoàn tất việc đang xử lý.
+Safe restarts give applications time to stop accepting new work and finish in-flight operations.
 
-### Shutdown sequence điển hình
+### Typical Shutdown Sequence
 
-1. Đánh dấu instance không nhận request mới hoặc loại khỏi routing.
-2. Chờ load balancer/service discovery ngừng gửi traffic theo propagation delay.
-3. Dừng nhận message/job mới.
-4. Hoàn tất hoặc checkpoint in-flight work trong giới hạn thời gian.
-5. Flush buffers/telemetry theo cơ chế đã thiết kế.
-6. Đóng connection pool, file handles và background threads.
-7. Thoát process trong grace period.
-8. Khởi chạy process mới và thực hiện startup checks.
-9. Chỉ đưa lại vào traffic khi readiness/business checks đạt.
+1. Mark instance unready or deregister from routing.
+2. Wait for load balancers / service discovery to stop sending traffic across propagation delays.
+3. Stop pulling new queue messages/jobs.
+4. Finish or checkpoint in-flight work within bounded deadlines.
+5. Flush telemetry/log buffers per design.
+6. Close connection pools, file handles, and background threads.
+7. Exit cleanly within the termination grace period.
+8. Start the new process and pass startup checks.
+9. Re-admit to traffic only after readiness and business checks pass.
 
-### Những câu hỏi cần kiểm tra
+### Questions to Check
 
-- Load balancer có drain connections không?
-- HTTP keep-alive, WebSocket hoặc gRPC streams xử lý thế nào?
-- Queue consumer có pause và commit offset đúng không?
-- Job có checkpoint/resume và idempotency không?
-- Shutdown hook có timeout hữu hạn?
-- Process bị SIGKILL sau grace period thì state nào mất?
-- Telemetry buffer đã flush hay vẫn còn trong memory?
-- Có thể mất event hoặc tạo duplicate side effect không?
+- Do load balancers drain connections cleanly?
+- How are HTTP keep-alive, WebSockets, or gRPC streams handled?
+- Do queue consumers pause and commit offsets accurately?
+- Do batch jobs support checkpoints/resumes and idempotency?
+- Do shutdown hooks have finite timeouts?
+- If `SIGKILL` hits after the grace period, what state is lost?
+- Did telemetry buffers flush or stay trapped in memory?
+- Could abrupt shutdowns drop events or duplicate side effects?
 
-Không phải ứng dụng nào cũng hỗ trợ graceful shutdown đúng. Cần test behavior khi nhận termination signal và khi shutdown timeout.
+Not every app implements clean graceful shutdown. Test termination signal handling and shutdown-timeout behavior ahead of incidents.
 
-## 12. Thu thread dump, heap dump và core dump có chọn lọc
+## 12. Selective Capture of Thread, Heap, and Core Dumps
 
-Dump có thể giữ bằng chứng process-volatile, nhưng cũng có thể:
-- làm process dừng hoặc pause lâu;
-- tiêu tốn CPU, memory và disk;
-- gây thêm latency/outage;
-- chứa PII, credentials, tokens, session cookie, encryption keys;
-- làm đầy disk hoặc lộ dữ liệu khi upload.
+Dumps preserve process-volatile evidence while carrying real operational costs:
+- pausing or stalling the process;
+- consuming CPU, memory, and disk;
+- adding latency or widening outages;
+- capturing PII, credentials, tokens, session cookies, and encryption keys;
+- filling disks or leaking sensitive data during uploads.
 
-### Khi nào cân nhắc?
+### When to Consider Capturing
 
-| Artifact | Câu hỏi mà nó giúp trả lời | Rủi ro |
+| Artifact | Question It Answers | Risks |
 | --- | --- | --- |
-| **Thread dump** | Deadlock, blocked threads, lock contention? | Có thể chứa tên thread, request context, stack path. |
-| **Heap dump** | Memory leak, object retention, heap growth? | Có thể chứa dữ liệu nhạy cảm và rất lớn. |
-| **Core dump** | Crash/native memory corruption? | Chứa memory toàn process, cần bảo vệ nghiêm ngặt. |
-| **Profile/flight recording** | CPU, allocation, GC, runtime stalls? | Overhead và dữ liệu nội bộ. |
-| **Packet capture** | Network handshake/latency/protocol? | Có thể chứa payload/token/PII; chỉ khi được phép và lọc scope. |
+| **Thread dump** | Deadlocks, blocked threads, lock contention? | Contains thread names, request context, stack paths. |
+| **Heap dump** | Memory leaks, object retention, heap growth? | Huge size; contains sensitive in-memory data. |
+| **Core dump** | Crashes or native memory corruption? | Full process memory; requires strict protection. |
+| **Profiles / flight recordings** | CPU hotspots, allocations, GC, runtime stalls? | Overhead and internal implementation details. |
+| **Packet captures** | Network handshakes, latency, protocol issues? | Can contain payloads/tokens/PII; capture only when authorized and scoped. |
 
-### Quy trình capture
+### Capture Procedure
 
-- Có câu hỏi kỹ thuật cụ thể và owner phân tích.
-- Xác định công cụ/phiên bản và tác động lên production.
-- Kiểm tra disk space, storage encryption, access policy và retention.
-- Có approval nếu artifact chứa dữ liệu nhạy cảm hoặc tác động hiệu năng.
-- Ghi process ID, host/pod, thời gian UTC, build/revision và artifact checksum.
-- Lưu vào nơi hạn chế quyền; không gửi file qua chat/email thông thường.
-- Sau capture, xác minh artifact đọc được và có owner xử lý.
-- Chỉ restart sau khi IC/TL quyết định evidence đã đủ hoặc việc tiếp tục giữ process nguy hiểm hơn.
+- Define a concrete technical question and assign an analysis owner.
+- Verify exact tool/version and production performance impact.
+- Check disk headroom, encryption at rest, access policy, and retention.
+- Secure approvals whenever artifacts touch sensitive data or latency.
+- Log process ID, host/pod, UTC timestamp, build/revision, and artifact checksum.
+- Store in access-restricted locations; never send dumps via chat or ordinary email.
+- Verify artifact readability and ownership post-capture.
+- Restart only once IC/TL confirms evidence suffices or keeping the process up poses greater harm.
 
-### Khi không thể capture
+### When Capture Is Infeasible
 
-Ghi rõ lý do: process đã chết, runtime không hỗ trợ, dung lượng không đủ, privacy approval chưa có hoặc thời gian incident không cho phép. Không giả vờ rằng evidence đã được bảo toàn.
+Document why—process already exited, unsupported runtime, insufficient disk, missing privacy approval, or urgent incident impact. Never pretend evidence was preserved when it was not.
 
-## 13. Blast radius, capacity và failure domains
+## 13. Blast Radius, Capacity, and Failure Domains
 
-Restart một instance có thể làm tăng tải lên các instance còn lại. Trước khi loại instance khỏi service, tính:
-- available/desired replicas;
-- traffic và load hiện tại trên từng replica;
-- maxUnavailable/maxSurge hoặc capacity tương đương;
-- PDB, anti-affinity, zone/region distribution;
-- connection pool và downstream capacity;
-- startup duration/warmup cost;
-- autoscaling delay;
-- retry/reconnect behavior của clients.
+Restarting one instance shifts load onto peers. Before pulling an instance out of rotation, check:
+- available vs. desired replicas;
+- current traffic and resource load per replica;
+- `maxUnavailable`/`maxSurge` or equivalent capacity rules;
+- PDBs, anti-affinity, and zone/region spread;
+- connection pools and downstream capacity;
+- startup duration and warmup cost;
+- autoscaling reaction lag;
+- client retry/reconnect behavior.
 
-### Ví dụ minh họa
+### Illustrative Example
 
-Một service có 4 replicas, mỗi replica đang xử lý khoảng 25% traffic. Nếu restart 2 replicas cùng lúc, 2 replicas còn lại phải gánh gấp đôi tải trước khi tính đến retry và cache warmup. Nếu DB connection pool của mỗi replica mở 100 connections khi startup, restart đồng thời có thể tạo thêm 200 connection attempts trong một thời gian ngắn.
+A service runs 4 replicas, each handling ~25% of traffic. Restarting 2 replicas simultaneously doubles load on the remaining 2 before accounting for retries and cache warmups. If each replica's DB pool opens 100 connections at startup, concurrent restarts fire 200 connection attempts in seconds.
 
-**Capacity đủ theo số replicas không nhất thiết đủ theo cold-start load.** Cần xem cả steady-state, warmup và downstream pressure.
+**Steady-state replica counts do not guarantee cold-start capacity.** Account for steady state, warmup, and downstream pressure together.
 
-### Stop conditions mẫu
+### Sample Stop Conditions
 
-- Ready/available capacity dưới ngưỡng policy;
-- p95/p99 hoặc error rate vượt guardrail;
-- DB connection pool/CPU/replication lag tăng quá mức;
-- queue lag hoặc retry rate tăng liên tục;
-- startup không hoàn thành trong budget;
-- data correctness/synthetic transaction fail;
-- restart gây lỗi trên failure domain khác.
+- Ready/available capacity falls below policy minimums;
+- p95/p99 or error rates breach guardrails;
+- DB connection pools, CPU, or replication lag climb excessively;
+- queue lag or retry rates climb steadily;
+- startup fails to complete within budget;
+- data correctness or synthetic transactions fail;
+- restarts induce errors in another failure domain.
 
-Ngưỡng cụ thể phải lấy từ SLO/runbook của dịch vụ; ví dụ không thay thế ngưỡng production.
+Exact thresholds must come from each service's SLO/runbook; examples never replace production thresholds.
 
-## 14. Khi restart là containment hay recovery?
+## 14. When Is Restart Containment vs. Recovery?
 
-Restart có thể đóng vai trò khác nhau:
+Restarts serve different incident roles:
 
-- **Containment:** dừng process có hành vi gây hại hoặc cô lập instance.
-- **Mitigation:** tạm đưa một replica khỏi trạng thái lỗi để giảm tác động.
-- **Recovery:** đưa service về trạng thái phục vụ ổn định sau khi nguyên nhân đã được kiểm soát.
-- **Diagnostic experiment:** thử nghiệm để kiểm tra giả thuyết, cần scope và điều kiện riêng.
+- **Containment:** halting a misbehaving process or isolating an instance.
+- **Mitigation:** temporarily clearing a degraded replica to reduce user impact.
+- **Recovery:** restoring stable serving after the underlying cause is controlled.
+- **Diagnostic experiment:** controlled test of a hypothesis under dedicated scope and guardrails.
 
-Không gọi restart là “fix” nếu nó chỉ làm symptom biến mất tạm thời. Nếu process khởi động lại và tiếp tục dùng config/credential sai, incident có thể tái phát. Nếu restart giúp memory leak tạm hết, cần owner xử lý leak và giới hạn thời gian theo dõi.
+Never call a restart a "fix" if it merely clears symptoms temporarily. If the restarted process loads the same bad config/credential, the outage returns. If restarting clears a memory leak temporarily, assign an owner to fix the leak and set a recurrence watch window.
 
-## 15. Runbook quyết định restart theo từng bước
+## 15. Step-by-Step Restart Decision Runbook
 
-1. **Xác nhận incident:** symptom, impact, SEV, service và scope.
-2. **Chọn mục tiêu:** containment, mitigation, recovery hay diagnostic.
-3. **Xác định target:** process/container/Pod/VM/database/worker và failure domain.
-4. **Kiểm tra healthy alternatives:** replica, region, failover, read-only mode hoặc traffic drain.
-5. **Thu evidence tối thiểu:** logs, events, metrics, traces, process state, recent changes.
-6. **Đánh giá volatility:** evidence nào sẽ mất và có cách capture an toàn?
-7. **Đánh giá state:** in-flight requests, transactions, queue offsets, file writes, sessions.
-8. **Đánh giá dependencies/capacity:** DB, cache, identity, provider, network và cold-start load.
-9. **Chọn action nhỏ nhất:** reload, recycle connection, drain, restart một instance, rolling restart, rollback hoặc failover.
-10. **Đặt guardrails:** target, scope, success criteria, stop condition, fallback.
-11. **Xin approval/readback:** đúng approver, Operator xác nhận target/action.
-12. **Thực hiện và quan sát:** một bước mỗi lần; ghi timestamp, kết quả và thay đổi.
-13. **Verify recovery:** process, routing, SLO, business/data correctness và downstream.
-14. **Theo dõi tái phát:** restart count, crash loop, resource trend, queue/backlog.
-15. **Handoff/postmortem:** evidence links, unknowns, follow-ups, owner và deadline.
+1. **Confirm incident:** symptom, impact, SEV, service, and scope.
+2. **Clarify purpose:** containment, mitigation, recovery, or diagnostic.
+3. **Identify exact target:** process/container/Pod/VM/DB/worker and failure domain.
+4. **Check healthy alternatives:** surviving replicas, regions, failover, read-only mode, traffic drain.
+5. **Capture minimum evidence:** logs, events, metrics, traces, process state, recent changes.
+6. **Assess volatility:** which evidence disappears, and can we safely capture it?
+7. **Assess in-flight state:** requests, transactions, queue offsets, file writes, sessions.
+8. **Assess dependencies/capacity:** DB, cache, identity, providers, network, cold-start load.
+9. **Pick smallest viable action:** reload, recycle connections, drain, single-instance restart, rolling restart, rollback, or failover.
+10. **Set guardrails:** target, scope, success criteria, stop conditions, fallback.
+11. **Get approval and readback:** authorized approver; Operator confirms target and action.
+12. **Execute and observe:** one step at a time; log timestamps, results, and mutations.
+13. **Verify recovery:** process, routing, SLOs, business/data correctness, downstreams.
+14. **Monitor recurrence:** restart counts, crash loops, resource trends, queues/backlogs.
+15. **Handoff/postmortem:** evidence links, unknowns, follow-ups, owners, and deadlines.
 
-### Decision brief mẫu
+### Sample Decision Brief
 
 ~~~text
 INC-309 | 09:42 ICT
-Tác động: một replica checkout-api treo; 3 replicas còn lại đang phục vụ.
-Mục tiêu: giảm tác động bằng cách loại replica lỗi và restart có kiểm soát.
+Impact: one checkout-api replica is hung; 3 remaining replicas are serving.
+Objective: reduce impact by draining the broken replica and doing a controlled restart.
 Target: cluster-prod-a / namespace checkout / pod checkout-7d8f.
-Evidence đã lưu: Pod events, current/previous logs, traces, CPU/memory,
-thread count, request errors và deployment revision.
-Evidence chưa thu: thread dump; process không phản hồi diagnostic endpoint.
-State: không có queue consumer; request đang xử lý có timeout 30 giây.
-Dependency: DB latency bình thường; healthy capacity còn đủ theo SLO.
-Rủi ro: mất in-memory thread state và active connections trên pod.
-Action đề xuất: drain một pod, chờ request timeout/drain, restart đúng pod.
-Approver: theo service emergency change policy.
-Operator: readback target, cluster, namespace và stop conditions.
-Checkpoint: 09:50 ICT; nếu error/capacity vượt guardrail thì dừng.
+Evidence saved: Pod events, current/previous logs, traces, CPU/memory,
+thread counts, request errors, and deployment revision.
+Evidence not captured: thread dump; process unresponsive on diagnostic endpoint.
+State: no queue consumer; in-flight requests have 30s timeout.
+Dependencies: DB latency normal; healthy capacity meets SLO.
+Risk: losing in-memory thread state and active pod connections.
+Proposed action: drain one pod, wait for request timeout/drain, restart exact pod.
+Approver: per service emergency change policy.
+Operator: read back target, cluster, namespace, and stop conditions.
+Checkpoint: 09:50 ICT; halt if errors or capacity breach guardrails.
 ~~~
 
-## 16. Approval, Operator readback và audit
+## 16. Approval, Operator Readback, and Audit
 
-Restart production có thể là thao tác đơn giản về kỹ thuật nhưng tác động lớn. Cần xác định quyền theo policy:
-- TL/SME đánh giá kỹ thuật và evidence;
-- IC điều phối mục tiêu, scope và ưu tiên;
-- approver có thẩm quyền phê duyệt change;
-- Operator thực hiện và báo kết quả;
-- Scribe ghi lại timeline/decision;
-- Business Owner xác nhận outcome khi liên quan dữ liệu/nghiệp vụ.
+Production restarts can be technically simple yet operationally high-impact. Separate authority per policy:
+- TL/SME assesses technical facts and evidence;
+- IC coordinates objectives, scope, and priorities;
+- authorized approver signs off the change;
+- Operator executes and reports outcomes;
+- Scribe maintains timeline/decisions;
+- Business Owner confirms outcomes whenever data/business flows are affected.
 
-### Readback mẫu
+### Sample Readback
 
 ~~~text
-Operator: Tôi xác nhận thao tác chỉ áp dụng cho pod checkout-7d8f,
+Operator: I confirm this action applies strictly to pod checkout-7d8f,
 cluster prod-a, namespace checkout, container api.
-Tôi đã kiểm tra context, owner controller, replicas còn lại và PDB.
-Evidence đã được lưu theo incident record.
-Tôi sẽ drain/restart một instance theo CH-309, không restart Deployment
-hoặc node. Sau hành động, tôi kiểm tra Ready, endpoints, SLO và synthetic
-checkout. Nếu capacity hoặc error vượt guardrail, tôi dừng và báo IC.
+I verified context, owning controller, remaining replicas, and PDB.
+Pre-restart evidence is saved in the incident record.
+I will drain/restart one instance per CH-309—not the Deployment or node.
+Afterward I will verify Ready, endpoints, SLOs, and synthetic checkout.
+If capacity or errors breach guardrails, I will halt and report to IC.
 ~~~
 
-Im lặng không phải approval. Nếu approver chính không phản hồi, dùng roster dự phòng hoặc pre-approved runbook đúng phạm vi. Nếu target/scope đổi, đánh giá và duyệt lại theo policy.
+Silence is not approval. If the primary approver is unreachable, use the backup roster or a matching pre-approved runbook. If target or scope changes, re-evaluate and re-approve per policy.
 
-## 17. Thực hiện restart an toàn: canary và từng bước
+## 17. Executing Restarts Safely: Canary and Step-by-Step
 
-Một mẫu triển khai có kiểm soát:
+A controlled execution pattern:
 
-1. Ghi nhận baseline metrics và trạng thái healthy capacity.
-2. Xác minh target và owner; tránh nhầm cluster/namespace/service.
-3. Drain hoặc stop nhận việc mới nếu ứng dụng hỗ trợ.
-4. Chờ in-flight requests/jobs hoàn tất trong grace period đã định.
-5. Thực hiện đúng thao tác restart được duyệt trên một instance.
-6. Theo dõi startup, readiness, dependency connections và error rate.
-7. Chạy synthetic/business check an toàn.
-8. So sánh với baseline và replicas đối chứng.
-9. Chỉ tiếp tục instance kế tiếp khi guardrails đạt.
-10. Dừng nếu xuất hiện crash loop, capacity loss, downstream saturation hoặc data anomaly.
+1. Record baseline metrics and healthy capacity.
+2. Verify target and owner; avoid hitting the wrong cluster/namespace/service.
+3. Drain or pause new work intake if supported.
+4. Wait for in-flight requests/jobs to finish within the grace period.
+5. Execute the approved restart on one instance.
+6. Watch startup, readiness, dependency connections, and error rates.
+7. Run safe synthetic/business checks.
+8. Compare against baseline and control replicas.
+9. Proceed to the next instance only when guardrails pass.
+10. Halt immediately on crash loops, capacity drops, downstream saturation, or data anomalies.
 
-### Vì sao canary quan trọng?
+### Why Canaries Matter
 
-Một restart đơn lẻ có thể bộc lộ startup failure, secret mount lỗi, migration incompatibility hoặc cold-cache load. Nếu restart cả fleet ngay, mọi replica có thể cùng lỗi và không còn healthy capacity. Canary giữ lại khả năng phục vụ và cho phép dừng trước khi blast radius mở rộng.
+A single restart quickly reveals startup failures, bad secret mounts, migration incompatibilities, or cold-cache spikes. Restarting the whole fleet at once can break every replica simultaneously and wipe out capacity. Canaries preserve serving capacity and let you stop early.
 
-## 18. Restart sau deploy: pause, rollback hay restart?
+## 18. Post-Deploy Failures: Pause, Roll Back, or Restart?
 
-Nếu symptom bắt đầu sau release, restart cùng revision thường không giải quyết regression.
+When symptoms start after a release, restarting the same revision rarely fixes regressions.
 
-| Bằng chứng | Hướng cần đánh giá |
+| Evidence | Direction to Evaluate |
 | --- | --- |
-| Crash sau khi process load config mới | Config validation, revert config hoặc rollback theo compatibility. |
-| New binary có exception tái hiện | Pause rollout, giữ revision khỏe, forward fix/rollback. |
-| Pod không nạp Secret/ConfigMap mới | Kiểm tra source, mount, reload semantics; restart chỉ sau xác minh. |
-| Image pull hoặc permission lỗi | Sửa registry/identity/config, restart không giúp. |
-| Startup migration kẹt | Data/DB Owner kiểm tra migration và lock; không kill process bừa bãi. |
-| Lỗi chỉ trên một node | Điều tra node/runtime/storage/network; restart Pod có thể che symptom. |
-| Lỗi dependency toàn fleet | Giảm retry và phục hồi dependency; tránh restart đồng loạt. |
+| Crash right after loading new config | Config validation, revert config, or compatible rollback. |
+| New binary throws reproducible exceptions | Pause rollout, keep healthy revision, forward fix or rollback. |
+| Pod failed to load updated Secret/ConfigMap | Check source, mounts, reload semantics; restart only after verification. |
+| Image pull or permission failures | Fix registry/identity/config; restarts will not help. |
+| Startup migration stalled | Data/DB Owner inspects migration and locks; never kill processes blindly. |
+| Failures isolated to one node | Inspect node/runtime/storage/network; pod restarts may hide node bugs. |
+| Fleet-wide dependency outage | Throttle retries and restore dependency; avoid simultaneous restarts. |
 
-Rollback cũng là change có rủi ro. Kiểm tra database schema, event formats, secrets, feature flags và data written by new version trước khi quay lại revision cũ.
-## 19. Security và forensic considerations
+Rollback itself carries risk. Check database schemas, event formats, secrets, feature flags, and data written by the new version before reverting revisions.
 
-Nếu nghi process bị compromise, restart có thể xóa memory evidence, ephemeral malware artifacts hoặc network state. Tuy nhiên giữ process sống cũng có thể tiếp tục rò dữ liệu hoặc cho attacker duy trì truy cập.
+## 19. Security and Forensic Considerations
 
-### Khi có dấu hiệu security
+When process compromise is suspected, restarting wipes in-memory evidence, ephemeral malware artifacts, and network state. Conversely, keeping a compromised process online risks ongoing data exfiltration or attacker persistence.
 
-- Chuyển cấp Security Incident Lead ngay.
-- Làm theo containment/forensic playbook: isolate, preserve logs, snapshots hoặc memory evidence theo quyền.
-- Không tự kill process, reboot host hoặc xóa file nếu Security chưa quyết định, trừ khi cần containment khẩn theo policy.
-- Không kết nối từ máy điều tra tùy tiện hoặc chạy tool chưa được phê duyệt.
-- Giữ chain of custody, timestamp, checksum và access log cho artifact.
-- Không đưa secrets/PII vào bridge rộng.
-- Sau containment, rotate/revoke credentials theo Security Owner; restart chỉ là một phần của remediation.
+### When Security Indicators Appear
 
-## 20. Tình huống 1 — Memory leak trên một replica
+- Escalate to the Security Incident Lead immediately.
+- Follow containment/forensic playbooks: isolate, preserve logs, snapshots, or memory per policy.
+- Never kill processes, reboot hosts, or delete files before Security decides, unless urgent containment policy requires it.
+- Never connect ad hoc from personal workstations or run unapproved tools.
+- Maintain chain of custody, timestamps, checksums, and access logs for artifacts.
+- Keep secrets and PII out of broad bridges.
+- Post-containment, rotate/revoke credentials via Security Owner; restarting is only one step of remediation.
 
-Một replica tăng memory liên tục và sắp bị OOM. Ba replicas khác khỏe. Process có thread/heap state hữu ích để xác định leak.
+## 20. Scenario 1 — Memory Leak on One Replica
 
-### Cân nhắc
+One replica climbs steadily toward OOM while three peers remain healthy. Process memory/thread state could pinpoint the leak.
 
-- Nếu còn thời gian và dung lượng, capture heap/profile phù hợp có thể giúp xác định retained objects.
-- Dump có thể rất lớn, làm process pause và chứa dữ liệu nhạy cảm.
-- Nếu node sắp cạn và ảnh hưởng workloads khác, containment/loại replica khỏi traffic có thể ưu tiên.
-- Đánh giá capacity sau khi drain một replica.
-- Restart chỉ một replica sau khi evidence tối thiểu được lưu và owner chấp thuận.
+### Considerations
 
-### Sau restart
+- If time and disk allow, capturing an appropriate heap/profile helps identify retained objects.
+- Dumps can be huge, pause the process, and contain sensitive data.
+- If the node nears exhaustion and threatens co-located services, isolating/draining that replica may take priority.
+- Verify spare capacity after draining one replica.
+- Restart only that single replica once minimum evidence is saved and owners approve.
 
-Theo dõi memory slope, GC, allocation rate, traffic và time-to-threshold. Nếu memory tăng lại theo cùng pattern, restart chỉ giảm symptom; cần fix leak hoặc giảm exposure.
+### Post-Restart
 
-## 21. Tình huống 2 — Deadlock và process không phản hồi
+Watch memory slope, GC, allocation rates, traffic, and time-to-threshold. If memory climbs on the same curve, restarting only bought time; fix the leak or reduce exposure.
 
-Một API replica không trả request. Health endpoint cũng timeout. Các replica khác còn phục vụ. TL nghi thread deadlock.
+## 21. Scenario 2 — Deadlock and Unresponsive Process
 
-### Điều tra
+One API replica stops serving requests and times out health probes while peers stay healthy. TL suspects thread deadlock.
 
-- Lưu request/error timeline, process CPU/thread count và logs.
-- Nếu runtime hỗ trợ, cân nhắc thread dump theo quyền và đánh giá pause/overhead.
-- Kiểm tra lock contention, downstream calls và dependency latency.
-- Drain khỏi traffic nếu có thể.
-- Nếu capture không khả thi và process tiếp tục giữ tài nguyên/ảnh hưởng user, restart có kiểm soát.
+### Investigation
 
-### Bài học
+- Save request/error timelines, process CPU/thread counts, and logs.
+- If runtime supports it, consider an authorized thread dump weighing pause/overhead.
+- Check lock contention, downstream calls, and dependency latency.
+- Drain from traffic if possible.
+- If capture fails and the hung process keeps pinning resources/impacting users, run a controlled restart.
 
-Một lần restart có thể phục hồi request nhưng không giải thích lock cycle. Cần regression test, thread dump analysis và instrumentation. Nếu deadlock xuất phát từ dependency lock hoặc thread pool exhaustion, restart có thể tái phát ngay dưới tải.
+### Lesson
 
-## 22. Tình huống 3 — Dependency database đang down
+A restart restores request handling without explaining the lock cycle. Follow up with regression tests, thread dump analysis, and instrumentation. If deadlock stems from dependency locks or thread-pool exhaustion, it will recur under load.
 
-Toàn bộ app replicas chờ database. Một người đề nghị restart tất cả Pod để “kết nối lại”.
+## 22. Scenario 3 — Database Dependency Down
 
-### Phân tích
+All app replicas time out on DB calls. Someone suggests restarting all Pods to "reconnect."
 
-- DB health, connection errors, DNS/network, auth và failover status;
-- số connection/retry đang mở;
-- liveness probe có phụ thuộc DB không;
-- retry policy có backoff/jitter không;
-- app có healthy capacity khi DB hồi không;
-- transaction nào đang pending hoặc client retry.
+### Analysis
 
-### Hướng xử lý
+- Check DB health, connection errors, DNS/network, auth, and failover status;
+- check open connection/retry counts;
+- check whether liveness probes query the DB;
+- check whether retry policies include backoff/jitter;
+- check whether apps retain healthy capacity once DB returns;
+- check pending transactions and client retries.
 
-Giảm retry/concurrency, giữ process nếu còn ổn định, phối hợp DBA phục hồi DB. Khi DB healthy, chỉ restart/recycle connection pool nếu cần theo runbook và canary. Restart đồng loạt khi DB còn down có thể tạo connection storm ngay lúc DB hồi.
+### Handling Approach
 
-## 23. Tình huống 4 — CrashLoop sau thay đổi config
+Throttle retries/concurrency, keep stable processes running, and coordinate DBA recovery. Once the DB is healthy, recycle pools or canary-restart only if runbook and evidence show pools need refresh. Mass restarts while the DB is down trigger a connection storm the instant it recovers.
 
-Một deployment vừa nhận config mới; process thoát ngay sau startup. Kubelet tự restart nhiều lần và events cho thấy lặp lại cùng exit code.
+## 23. Scenario 4 — CrashLoop After Config Change
 
-### Điều tra
+A deployment receives new config and exits immediately at startup. Kubelet restarts repeatedly with the same exit code in events.
 
-- previous logs, exit code, config revision và source change;
-- secret/config reference, schema validation và permission;
-- Pod template/revision và healthy previous ReplicaSet;
-- có migration hoặc dependency change cùng thời điểm không.
+### Investigation
 
-### Hướng xử lý
+- Previous logs, exit codes, config revisions, and source diffs;
+- secret/config references, schema validation, and permissions;
+- Pod template/revision and healthy prior ReplicaSet;
+- concurrent migrations or dependency changes.
 
-Pause rollout và giữ healthy revision. Restart cùng config lỗi sẽ lặp lại. Nếu rollback config an toàn, dùng change đúng quyền; nếu cần forward fix, canary trước. Kiểm tra dữ liệu hoặc schema đã thay đổi trong giai đoạn rollout.
+### Handling Approach
 
-## 24. Tình huống 5 — Queue worker restart có thể tạo duplicate
+Pause rollout and preserve the healthy revision. Restarting the same bad config just repeats the loop. Roll back config safely under compatibility checks and approval, or canary a forward fix. Check whether schemas or data changed during the partial rollout.
 
-Worker xử lý payment event, đã gọi provider nhưng chưa ack message thì process bị treo. Restart làm message được giao lại.
+## 24. Scenario 5 — Queue Worker Restart Risks Duplicates
 
-### Điều tra
+A payment worker called the external provider and hung before acking the message. Restarting redelivers the message.
 
-- partition/offset hoặc queue message ID;
-- provider transaction status và idempotency key;
-- ack/commit state, visibility timeout và retry count;
-- side effect đã hoàn tất ở downstream chưa;
-- DLQ và duplicate detection.
+### Investigation
 
-### Hướng xử lý
+- Partition/offset or queue message ID;
+- provider transaction status and idempotency key;
+- ack/commit state, visibility timeout, and retry count;
+- whether downstream side effects already committed;
+- DLQ and duplicate detection.
 
-Business/Data Owner xác định transaction state trước replay. Restart consumer theo runbook và đảm bảo idempotency. Không purge queue hoặc reset offset để làm backlog biến mất; hành động đó có thể mất message hoặc tạo duplicate.
+### Handling Approach
 
-## 25. Tình huống 6 — Database restart trong khi transaction đang chạy
+Business/Data Owner determines transaction state before replay. Restart consumers per runbook while verifying idempotency. Never purge queues or reset offsets just to clear backlog counters; doing so drops messages or causes duplicates.
 
-Database instance chậm, một số transaction dài. Restart có thể giải phóng trạng thái lỗi nhưng cũng kích hoạt crash recovery, failover và connection retries.
+## 25. Scenario 6 — Database Restart with Active Transactions
 
-### Điều tra và phối hợp
+A database instance slows down with long-running transactions. Restarting could clear bad state while triggering crash recovery, failovers, and connection retries.
 
-- DBA xem transaction state, locks, replication, storage, WAL và backup;
-- Application Owner xem retry/idempotency và connection pool;
-- IC đánh giá availability, data integrity và failover capacity;
-- Operator không tự kill DB process hoặc promote replica;
-- Business Owner xác định giao dịch pending và đối soát sau recovery.
+### Investigation and Coordination
+
+- DBA inspects transaction states, locks, replication, storage, WAL, and backups;
+- Application Owner checks retries/idempotency and connection pools;
+- IC weighs availability, data integrity, and failover capacity;
+- Operators never manually kill DB processes or promote replicas;
+- Business Owner tracks pending transactions for post-recovery reconciliation.
 
 ### Recovery
 
-Xác minh DB recovery hoàn tất, replication/quorum ổn, connection pool được tạo lại có giới hạn, application errors giảm và transaction outcome được xác nhận. Một database port mở không chứng minh dữ liệu đã nhất quán hoặc ứng dụng đã phục vụ bình thường.
+Verify DB crash recovery completed, replication/quorum stabilized, connection pools rebuilt safely, app errors dropped, and transaction outcomes verified. An open DB port alone does not prove data consistency or healthy app service.
 
-## 26. Tình huống 7 — Security incident trên host
+## 26. Scenario 7 — Security Incident on a Host
 
-Một host có dấu hiệu process lạ truy cập secret và mở outbound connections bất thường. Restart có thể xóa memory state, nhưng giữ host online có thể tiếp tục exfiltration.
+A host shows an unfamiliar process reading secrets and opening unusual outbound connections. Rebooting wipes memory state, while leaving it online risks continued exfiltration.
 
-### Ứng phó
+### Response
 
-- Gọi Security Incident Lead và theo containment playbook.
-- Đánh giá isolate network, preserve snapshot/memory/disk evidence theo policy.
-- Ghi host identity, process metadata, network destinations và audit timestamps.
-- Không xóa process/file hoặc reboot host tùy tiện nếu có thể bảo toàn evidence an toàn.
-- Nếu đang có exfiltration/active harm, containment có thể ưu tiên theo Security decision.
-- Sau containment, rotate/revoke credential và đánh giá access logs.
-- Chỉ đưa host/service trở lại sau integrity validation và remediation.
+- Engage the Security Incident Lead and follow containment playbooks.
+- Assess network isolation and preserving snapshots/memory/disk evidence per policy.
+- Record host identity, process metadata, network destinations, and audit timestamps.
+- Do not kill processes, delete files, or reboot hosts arbitrarily if evidence can be preserved safely.
+- If active exfiltration/harm is ongoing, containment may take top priority per Security decision.
+- Post-containment, rotate/revoke credentials and audit access logs.
+- Return the host/service only after integrity validation and remediation.
 
-Restart không chứng minh host sạch. Cần xác minh root cause, persistence mechanisms, credential exposure và trust restoration.
+Restarting never proves a host is clean. Verify root cause, persistence mechanisms, credential exposure, and restored trust.
 
-## 27. Tình huống 8 — Restart toàn fleet tạo cold-start storm
+## 27. Scenario 8 — Fleet-Wide Restart Triggers Cold-Start Storm
 
-Một team chạy rollout restart tất cả replicas sau khi cập nhật secret. Tất cả process cùng nạp config, warm cache và mở connection tới DB/identity provider. Downstream quá tải; startup probe fail và orchestrator tiếp tục restart.
+A team runs `rollout restart` across all replicas after a secret update. All processes simultaneously reload config, warm caches, and open DB/IDP connections. Downstreams overload, startup probes fail, and the orchestrator loops restarts.
 
-### Điều tra
+### Investigation
 
-- rollout concurrency, maxUnavailable/maxSurge;
-- startup duration, cache miss, connection rate và DB headroom;
-- retry/backoff, probe semantics và dependency health;
-- secret distribution/loaded version;
-- available capacity theo zone.
+- Rollout concurrency, `maxUnavailable`/`maxSurge`;
+- startup durations, cache misses, connection rates, and DB headroom;
+- retries/backoff, probe semantics, and dependency health;
+- secret distribution and loaded versions;
+- available capacity per zone.
 
-### Khôi phục
+### Recovery
 
-Dừng rollout theo quyền, giữ healthy instances còn lại, giảm warmup/connection concurrency, phối hợp downstream và resume từng cohort sau khi guardrails đạt. Không tiếp tục restart fleet để “đồng bộ” khi dependency đang quá tải.
+Pause rollout within authority, preserve remaining healthy instances, throttle warmup/connection concurrency, coordinate with downstreams, and resume cohort-by-cohort once guardrails pass. Never keep restarting the fleet to "sync" while dependencies are overloaded.
 
-## 28. Truyền thông khi restart là mitigation
+## 28. Communicating When Restart Is the Mitigation
 
-### Thông báo ban đầu
-
-~~~text
-[INC-309] 09:45 ICT — Đang điều tra
-Một instance của dịch vụ checkout đang xử lý yêu cầu chậm và đã được
-đưa ra khỏi luồng phục vụ để giảm tác động. Các instance còn lại tiếp tục
-phục vụ trong khi đội ứng cứu thu thập bằng chứng và đánh giá phương án
-khôi phục có kiểm soát. Cập nhật tiếp theo: 10:00 ICT.
-~~~
-
-### Sau restart canary
+### Initial Notification
 
 ~~~text
-[INC-309] 10:05 ICT — Đang theo dõi
-Một instance đã được khởi động lại có kiểm soát và đang vượt qua các
-kiểm tra kỹ thuật ban đầu. Đội tiếp tục theo dõi độ ổn định, tải hệ thống
-phụ thuộc và kết quả giao dịch trước khi xác nhận phục hồi hoàn toàn.
-Cập nhật tiếp theo: 10:20 ICT.
+[INC-309] 09:45 ICT — Investigating
+One instance of the checkout service is processing requests slowly and has
+been removed from serving rotation to limit impact. Remaining instances
+continue serving while the response team gathers evidence and evaluates a
+controlled recovery step. Next update: 10:00 ICT.
 ~~~
 
-### Nội bộ kỹ thuật
+### Post-Canary Restart
+
+~~~text
+[INC-309] 10:05 ICT — Monitoring
+One instance was restarted under controlled scope and is passing initial
+technical checks. The team continues monitoring stability, dependent system
+load, and transaction outcomes before confirming full recovery.
+Next update: 10:20 ICT.
+~~~
+
+### Internal Technical Update
 
 ~~~text
 10:08 ICT | checkout-api pod checkout-7d8f
-Evidence trước restart: events, current/previous logs, resource metrics,
-trace IDs, thread count và deployment revision đã được lưu.
-Action: một pod được drain/restart theo CH-309; không rollout fleet.
-Đã xác minh: Pod Ready và Service có endpoint.
-Chưa xác minh: p99 dưới tải peak và giao dịch timeout trước đó.
-Owner: App TL + Business Owner. Stop condition: capacity/SLO guardrail.
+Pre-restart evidence: events, current/previous logs, resource metrics,
+trace IDs, thread counts, and deployment revision saved.
+Action: single pod drained/restarted per CH-309; no fleet rollout.
+Verified: Pod Ready and Service endpoint active.
+Unverified: p99 under peak load and earlier timed-out transactions.
+Owner: App TL + Business Owner. Stop condition: capacity/SLO guardrails.
 IC A | Operator B | Scribe C | next checkpoint 10:20 ICT.
 ~~~
 
-Không tuyên bố root cause đã sửa nếu restart chỉ làm process hoạt động lại. Nói rõ đâu là recovery tạm thời, đâu là điều đang điều tra và khi nào cập nhật.
+Never claim root cause is fixed merely because restarting brought the process back. Clearly distinguish temporary mitigation, active investigation, and update schedules.
 
-## 29. Incident record và decision log mẫu
+## 29. Sample Incident Record and Decision Log
 
 ~~~yaml
-# Ví dụ giả định; không chứa dữ liệu khách hàng hoặc secret.
+# Hypothetical example; store zero customer data or secrets.
 incident_id: "INC-2026-309"
 service: "checkout-api"
-chapter: "Sự cố ứng dụng"
-severity: "SEV-2 tạm thời theo policy"
+chapter: "Application Incidents"
+severity: "Provisional SEV-2 per policy"
 state: "mitigating"
 timezone: "Asia/Ho_Chi_Minh"
 declared_at: "2026-12-01T09:42:00+07:00"
@@ -765,8 +766,8 @@ data_owner: "E"
 operator: "F"
 business_owner: "G"
 impact:
-  - "Một replica checkout-api không phản hồi"
-  - "Ba replicas còn lại đang phục vụ, capacity cần theo dõi"
+  - "One checkout-api replica unresponsive"
+  - "Three remaining replicas serving; capacity under watch"
 target:
   cluster: "prod-a"
   namespace: "checkout"
@@ -779,217 +780,217 @@ evidence:
   - "Resource metrics and traces [restricted link]"
   - "Deployment history [restricted link]"
 unknowns:
-  - "Root cause của thread stall chưa xác nhận"
-  - "Một số request timeout cần đối soát"
+  - "Root cause of thread stall unconfirmed"
+  - "Some timed-out requests require reconciliation"
 decision:
   id: "DEC-309"
-  proposal: "Drain và restart một replica sau evidence capture"
+  proposal: "Drain and restart one replica after evidence capture"
   approval_state: "PENDING"
   guardrails:
-    - "Không restart thêm replica khi capacity dưới policy"
-    - "Dừng nếu DB latency hoặc error rate vượt guardrail"
-    - "Xác minh transaction idempotency trước replay"
+    - "Do not restart additional replicas if capacity drops below policy"
+    - "Halt if DB latency or error rate breaches guardrails"
+    - "Verify transaction idempotency before any replay"
 next_checkpoint: "2026-12-01T09:50:00+07:00"
 ~~~
 
-approval_state: PENDING nghĩa là change cần duyệt chưa được thực thi. Sau approval, ghi event riêng gồm approver, timestamp, exact target, action và kết quả. Không sửa lịch sử để tạo cảm giác approval đã có trước.
+`approval_state: PENDING` means the gated change has not run yet. Once approved, append a separate event recording approver, timestamp, exact target, action, and outcome—never alter history.
 
-### Timeline fact / hypothesis / decision
+### Timeline Separating Facts, Hypotheses, and Decisions
 
-| Giờ ICT | Loại | Nội dung | Nguồn |
+| Time ICT | Type | Content | Source |
 | --- | --- | --- | --- |
-| 09:35 | Quan sát | Một replica tăng latency và không trả health check. | Metrics/health. |
-| 09:38 | Bằng chứng | Pod events, logs và thread count được lưu. | Platform/App. |
-| 09:40 | Giả thuyết | Process có thể deadlock. | App TL. |
-| 09:42 | Quyết định | Drain một replica; giữ ba replicas khỏe. | IC/Approver. |
-| 09:48 | Hành động | Restart đúng target sau readback. | Operator audit. |
-| 09:50 | Kết quả tạm | Pod Ready, endpoint xuất hiện. | Platform. |
-| 10:05 | Kiểm chứng | Synthetic pass; peak load và pending transactions còn theo dõi. | Business/SRE. |
+| 09:35 | Observation | One replica spikes latency and fails health checks. | Metrics/health. |
+| 09:38 | Evidence | Pod events, logs, and thread counts saved. | Platform/App. |
+| 09:40 | Hypothesis | Process may be deadlocked. | App TL. |
+| 09:42 | Decision | Drain one replica; preserve three healthy replicas. | IC/Approver. |
+| 09:48 | Action | Restart exact target after readback. | Operator audit. |
+| 09:50 | Interim Result | Pod Ready, endpoint listed. | Platform. |
+| 10:05 | Verification | Synthetics pass; peak load and pending items monitored. | Business/SRE. |
 
-## 30. Recovery criteria: process lên lại chưa đủ
+## 30. Recovery Criteria: Process Restarting Is Not Enough
 
-| Lớp | Điều kiện đạt | Bằng chứng |
+| Layer | Pass Criteria | Evidence |
 | --- | --- | --- |
-| **Process/runtime** | Process/container start ổn, không crash loop/OOM bất thường. | State, exit code, restart count, startup logs. |
-| **Orchestration/routing** | Pod/instance Ready, capacity đủ, traffic route đúng. | Conditions, endpoints, LB/mesh. |
-| **Dependency** | DB/cache/identity/provider khỏe, retry/connection pool ổn. | Dependency metrics, handshake, pool health. |
-| **SLO** | Error rate, latency, throughput và saturation đạt policy. | Dashboard và window đại diện. |
-| **Business/data** | Giao dịch, queue, batch, dữ liệu và quyền đúng. | Synthetic/real journey, reconciliation, owner. |
+| **Process/runtime** | Process/container starts cleanly; no abnormal crash loops/OOMs. | State, exit code, restart count, startup logs. |
+| **Orchestration/routing** | Pod/instance Ready, adequate capacity, accurate traffic routing. | Conditions, endpoints, LB/mesh. |
+| **Dependencies** | DB/cache/identity/providers healthy; retries/pools stable. | Dependency metrics, handshakes, pool health. |
+| **SLOs** | Error rate, latency, throughput, and saturation meet policy. | Dashboards over representative window. |
+| **Business/data** | Transactions, queues, batches, data, and permissions accurate. | Synthetic/real journeys, reconciliation, owners. |
 
-### Các dấu hiệu chưa đủ để đóng incident
+### Signals Insufficient to Close an Incident
 
-- Process active hoặc Pod Running;
-- health endpoint trả 200;
-- restart count không tăng trong vài phút;
-- deployment rollout complete;
-- cache hit rate phục hồi;
-- một synthetic request thành công;
-- người báo lỗi không còn online;
-- queue backlog giảm do message bị bỏ hoặc load shedding.
+- Process active or Pod Running;
+- health endpoint returns 200;
+- restart count stays flat for a few minutes;
+- Deployment rollout reports complete;
+- cache hit rate rebounds;
+- one synthetic request passes;
+- the reporter stopped messaging;
+- queue backlog dropped because messages were discarded or shed.
 
-### Theo dõi sau restart
+### Post-Restart Monitoring
 
-- restart count và crash loop;
-- startup duration, readiness flapping;
-- CPU/memory/file descriptors/thread count;
-- DB/cache/provider connections và retry;
-- error/p95/p99 dưới tải đại diện;
-- queue lag, duplicate, DLQ và pending transactions;
-- các worker/cron/replica khác có cùng symptom;
-- thời gian tới khi lỗi tái diễn nếu là leak hoặc credential issue.
+- restart counts and crash loops;
+- startup duration and readiness flapping;
+- CPU/memory/file descriptors/thread counts;
+- DB/cache/provider connections and retries;
+- errors/p95/p99 under representative load;
+- queue lag, duplicates, DLQ, and pending transactions;
+- peer workers/crons/replicas for similar symptoms;
+- time-to-recurrence for leaks or credential bugs.
 
-## 31. Checklist trước, trong và sau restart
+## 31. Pre-, During-, and Post-Restart Checklists
 
-### Trước restart
+### Before Restart
 
-- [ ] Có incident/owner, mục tiêu và lý do restart rõ.
-- [ ] Đã xác định đúng target, cluster/host, namespace/service và revision.
-- [ ] Đã đánh giá tác động, capacity và failure-domain redundancy.
-- [ ] Đã lưu logs/events/metrics/traces/change history có liên quan.
-- [ ] Đã cân nhắc thread/heap/core dump nếu có câu hỏi cụ thể và đủ quyền.
-- [ ] Đã xác định in-flight requests, transactions, messages, jobs và data state.
-- [ ] Đã kiểm tra dependency và nguy cơ restart/connection storm.
-- [ ] Đã có approval, readback, fallback, guardrail và stop condition.
-- [ ] Security/Data/DB Owner được gọi nếu cần.
+- [ ] Clear incident/owner, objective, and rationale for restarting.
+- [ ] Verified exact target, cluster/host, namespace/service, and revision.
+- [ ] Assessed impact, capacity, and failure-domain redundancy.
+- [ ] Saved relevant logs, events, metrics, traces, and change history.
+- [ ] Considered thread/heap/core dumps if a concrete question and permissions exist.
+- [ ] Identified in-flight requests, transactions, messages, jobs, and data states.
+- [ ] Checked dependencies and restart/connection-storm risks.
+- [ ] Secured approval, readback, fallback, guardrails, and stop conditions.
+- [ ] Engaged Security/Data/DB Owners as needed.
 
-### Trong restart
+### During Restart
 
-- [ ] Drain/stop nhận việc mới theo semantics của ứng dụng.
-- [ ] Chỉ thực hiện đúng scope được duyệt.
-- [ ] Ghi timestamp, action, Operator và kết quả.
-- [ ] Theo dõi startup, Ready, endpoints và dependency load.
-- [ ] Dừng nếu capacity/SLO/data guardrail bị vi phạm.
-- [ ] Không mở rộng sang node/replica khác khi chưa đánh giá lại.
+- [ ] Drained or stopped new work intake per app semantics.
+- [ ] Executed strictly within approved scope.
+- [ ] Logged timestamp, action, Operator, and result.
+- [ ] Monitored startup, Ready, endpoints, and dependency load.
+- [ ] Halted if capacity/SLO/data guardrails tripped.
+- [ ] Avoided expanding to other nodes/replicas without re-assessment.
 
-### Sau restart
+### After Restart
 
-- [ ] Process/runtime ổn định, không restart loop/OOM.
-- [ ] Service routing/capacity đúng.
-- [ ] Dependency connections và auth hoạt động.
-- [ ] SLO đạt qua cửa sổ đại diện.
-- [ ] Business transaction/queue/data được xác minh.
-- [ ] Evidence trước/sau và audit được lưu.
-- [ ] Tồn đọng có owner, deadline và reconciliation plan.
-- [ ] Root cause/follow-up được ghi rõ; restart không bị gọi nhầm là permanent fix.
+- [ ] Process/runtime stable with no restart loops or OOMs.
+- [ ] Service routing and capacity verified.
+- [ ] Dependency connections and authentication working.
+- [ ] SLOs hold over a representative window.
+- [ ] Business transactions, queues, and data verified.
+- [ ] Before/after evidence and audits preserved.
+- [ ] Backlog assigned owners, deadlines, and reconciliation plans.
+- [ ] Root cause and follow-ups documented; restart never mislabeled as permanent fix.
 
-## 32. Sai lầm thường gặp
+## 32. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Pitfall | Consequence | Right Practice |
 | --- | --- | --- |
-| Restart ngay khi thấy latency tăng. | Mất process evidence, không biết dependency hay app gây lỗi. | Triage, capture evidence tối thiểu, đánh giá scope. |
-| Restart tất cả replicas cùng lúc. | Mất capacity và tạo cold-start/connection storm. | Canary, từng instance, guardrails. |
-| Restart để sửa dependency đang down. | Retry storm và lặp lỗi. | Phục hồi dependency, giới hạn retry, restart khi cần. |
-| Xóa Pod mà không hiểu controller/volume. | Mất ephemeral state hoặc gây disruption. | Xác định owner, storage, PDB và semantics. |
-| Không lưu previous logs/events. | Mất bằng chứng ngắn hạn. | Capture trước khi Pod/container bị thay. |
-| Heap dump tùy tiện. | Pause process, đầy disk, lộ dữ liệu. | Chỉ capture khi có câu hỏi, quyền và storage an toàn. |
-| Restart queue worker rồi replay mù. | Duplicate side effects hoặc mất message. | Check offset/ack/idempotency và transaction state. |
-| Restart database không có DBA. | Recovery/failover phức tạp, nguy cơ dữ liệu. | DBA/Data Owner dẫn dắt. |
-| Bỏ qua graceful shutdown. | In-flight requests/jobs bị bỏ dở. | Drain, checkpoint, bounded shutdown. |
-| Tin Pod Ready là recovered. | Business flow/dependency vẫn lỗi. | Recovery criteria nhiều lớp. |
-| Coi restart là root cause fix. | Incident tái phát, không có corrective action. | Theo dõi recurrence và postmortem. |
-| Không ghi Operator/approval. | Audit và timeline không đáng tin. | Readback, decision log, change ID. |
-| Giữ process lỗi vì muốn lấy đủ dump. | Tác động người dùng/security tiếp tục tăng. | Cân bằng evidence với containment và safety. |
+| Restarting immediately on latency spike. | Wipes process evidence; hides app vs. dependency cause. | Triage, capture minimum evidence, scope carefully. |
+| Restarting all replicas simultaneously. | Collapses capacity and triggers cold-start/connection storms. | Canary one instance at a time with guardrails. |
+| Restarting to fix a down dependency. | Retry storms and repeated failures. | Restore dependency, cap retries, restart only if needed. |
+| Deleting Pods blind to controllers/volumes. | Loses ephemeral state or violates disruption budgets. | Check owners, storage, PDBs, and semantics. |
+| Skipping previous logs/events. | Loses short-lived crash evidence. | Capture before Pods/containers get replaced. |
+| Taking ad hoc heap dumps. | Pauses processes, fills disks, exposes sensitive data. | Capture only for clear questions with permissions and secure storage. |
+| Restarting queue workers and blindly replaying. | Duplicate side effects or dropped messages. | Check offsets/acks/idempotency and transaction state. |
+| Restarting databases without DBA. | Complex crash recovery/failover and data risks. | DBA/Data Owner leads. |
+| Skipping graceful shutdown. | Aborts in-flight requests and jobs. | Drain, checkpoint, bounded shutdown. |
+| Treating Pod Ready as recovered. | Business flows and dependencies may still fail. | Multi-layer recovery criteria. |
+| Calling restarts the root-cause fix. | Incidents recur without preventive actions. | Track recurrence and run postmortems. |
+| Omitting Operator/approval logs. | Untrustworthy audit trail and timeline. | Readback, decision logs, change IDs. |
+| Holding broken process forever for dumps. | User/security impact keeps growing. | Balance evidence capture against containment and safety. |
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài tập A — Một Pod lỗi, ba Pod khỏe
+### Exercise A — One Failing Pod, Three Healthy Peers
 
-Một Pod tăng memory và latency; ba Pod khác khỏe, capacity còn 20%. Bạn sẽ thu evidence gì và có restart ngay không?
+One Pod shows rising memory and latency while three peers stay healthy with 20% spare capacity. Which evidence do you collect, and should you restart right away?
 
-*Gợi ý:* Xem Pod conditions, logs, resource trend, thread/heap evidence nếu cần, in-flight work, capacity sau drain và dependency. Restart một instance có kiểm soát sau approval/guardrails nếu rủi ro giữ process cao hơn.
+*Hint:* Check Pod conditions, logs, resource trends, thread/heap evidence if warranted, in-flight work, post-drain capacity, and dependencies. Perform a single-instance controlled restart under approval/guardrails if keeping it up carries higher risk.
 
-### Bài tập B — Database outage
+### Exercise B — Database Outage
 
-Tất cả app replicas timeout DB. Một kỹ sư đề xuất restart fleet để làm mới connection pool. Bạn phản hồi thế nào?
+All app replicas time out on DB calls. An engineer suggests restarting the fleet to refresh connection pools. How do you respond?
 
-*Gợi ý:* Xác minh DB/network/auth trước, giảm retry và giữ capacity; restart đồng loạt có thể tạo connection storm. Chỉ recycle/restart theo canary sau khi DB khỏe và có bằng chứng pool cần làm mới.
+*Hint:* Verify DB/network/auth first, throttle retries, and preserve capacity; fleet restarts trigger a connection storm. Recycle/restart via canary only after DB recovers and evidence shows pools actually need refreshing.
 
-### Bài tập C — CrashLoop sau config change
+### Exercise C — CrashLoop After Config Change
 
-Pod mới crash sau config deploy. Previous logs có lỗi parse config. Có nên delete Pod liên tục?
+New Pods crash right after a config deploy; previous logs show a config parse error. Should you keep deleting Pods?
 
-*Gợi ý:* Không. Pause rollout, giữ revision khỏe, sửa/rollback config theo compatibility và approval; restart cùng config sẽ tái diễn.
+*Hint:* No. Pause rollout, preserve the healthy revision, and fix/roll back config with compatibility checks and approval; restarting the same config will keep failing.
 
-### Bài tập D — Queue worker chưa ack
+### Exercise D — Queue Worker Before Ack
 
-Worker đã gọi payment provider nhưng chưa ack message. Restart có thể giao message lại. Cần xác minh điều gì trước khi retry?
+A worker called the payment provider and has not acked the message. Restarting will redeliver it. What must be verified before retrying?
 
-*Gợi ý:* Transaction status, idempotency key, provider result, offset/ack/visibility timeout, duplicate handling và Business/Data Owner.
+*Hint:* Real transaction status, idempotency keys, provider outcome, offset/ack/visibility timeout, duplicate handling, and Business/Data Owner review.
 
-### Bài tập E — Security evidence
+### Exercise E — Security Evidence
 
-Host có process lạ và outbound connections bất thường. Restart host sẽ khôi phục service nhanh. Ai quyết định và evidence nào cần giữ?
+A host runs an unknown process with suspicious outbound traffic. Rebooting restores service quickly. Who decides, and what evidence must be preserved?
 
-*Gợi ý:* Security Incident Lead/IC theo forensic playbook; đánh giá isolate, memory/disk snapshot, logs/audit, network metadata và chain of custody. Cân bằng containment với evidence preservation.
+*Hint:* Security Incident Lead / IC per forensic playbook; weigh network isolation, memory/disk snapshots, logs/audits, network metadata, and chain of custody. Balance containment with evidence preservation.
 
-### Bài tập F — Game Day 30 phút
+### Exercise F — 30-Minute Game Day
 
-Phân vai IC, TL, App Owner, Platform, DBA, Operator, Security, Business và Scribe. Người hướng dẫn đưa inject:
+Assign IC, TL, App Owner, Platform, DBA, Operator, Security, Business, and Scribe. Facilitator delivers injects:
 
-1. **Phút 0:** Một replica API không phản hồi, ba replica còn phục vụ.
-2. **Phút 4:** Memory tăng liên tục; node còn ít headroom.
-3. **Phút 8:** Thread dump có thể giúp điều tra nhưng cần thời gian và dung lượng.
-4. **Phút 12:** DB latency bắt đầu tăng do retry từ app.
-5. **Phút 16:** Có đề nghị restart toàn Deployment.
-6. **Phút 20:** IC yêu cầu decision brief, capacity và stop conditions.
-7. **Phút 24:** Approver duyệt drain/restart một Pod sau evidence capture tối thiểu.
-8. **Phút 27:** Pod Ready nhưng p99 và DB pool vẫn cao.
-9. **Phút 30:** IC quyết định tiếp tục monitoring, không restart thêm; giao owner xử lý memory trend và giao dịch tồn.
+1. **Minute 0:** One API replica stops responding; three peers remain serving.
+2. **Minute 4:** Memory climbs steadily; node headroom is tight.
+3. **Minute 8:** A thread dump could aid investigation but takes time and disk.
+4. **Minute 12:** DB latency rises due to app retries.
+5. **Minute 16:** Someone proposes restarting the entire Deployment.
+6. **Minute 20:** IC demands a decision brief, capacity check, and stop conditions.
+7. **Minute 24:** Approver signs off draining/restarting one Pod after minimum evidence capture.
+8. **Minute 27:** Pod returns Ready while p99 and DB pool wait remain elevated.
+9. **Minute 30:** IC chooses continued monitoring without extra restarts, assigning owners for memory trends and pending transactions.
 
-Đánh giá: nhóm có giữ evidence, chọn đúng scope, bảo vệ capacity, đọc dependency load, readback và xác nhận business recovery không?
+Evaluation: did the team preserve evidence, pick exact scope, protect capacity, monitor dependency load, perform readback, and verify business recovery?
 
-## 34. Phòng ngừa và postmortem không đổ lỗi
+## 34. Prevention and Blameless Postmortems
 
-### Thiết kế restart an toàn
+### Designing Safe Restarts
 
-- Application hỗ trợ graceful shutdown, bounded drain và checkpoint.
-- Readiness/liveness/startup probes đúng semantics.
-- Retry/backoff/jitter và connection pool có giới hạn.
-- Rolling strategy/PDB/failure-domain capacity được kiểm thử.
-- Worker idempotency và message acknowledgement rõ.
-- Startup dependency checks không tạo connection storm.
-- Local state có thể tái tạo hoặc được persist đúng semantics.
+- Support graceful shutdown, bounded draining, and checkpointing.
+- Align readiness, liveness, and startup probe semantics cleanly.
+- Enforce bounded retries/backoff/jitter and connection-pool caps.
+- Test rolling strategies, PDBs, and failure-domain capacity.
+- Enforce clear worker idempotency and message ack semantics.
+- Prevent startup dependency checks from unleashing connection storms.
+- Ensure local state is either reconstructible or persisted cleanly.
 
-### Observability và evidence readiness
+### Observability and Evidence Readiness
 
-- Logs được ship bền vững và có retention phù hợp.
-- Events, metrics, traces có timestamp đồng bộ.
-- Process/runtime diagnostics có runbook và giới hạn overhead.
-- Dashboard ghi restart count, exit reason, startup duration và resource trends.
-- Có evidence checklist theo service/workload type.
-- Dump/snapshot storage có encryption, access control và retention.
-- Incident record lưu link evidence, không copy secrets/PII.
+- Ship logs durably with adequate retention.
+- Synchronize timestamps across events, metrics, and traces.
+- Document runtime diagnostics in runbooks with explicit overhead limits.
+- Dashboard restart counts, exit reasons, startup durations, and resource trends.
+- Maintain workload-specific evidence-capture checklists.
+- Enforce encryption, RBAC, and retention on dump/snapshot stores.
+- Store restricted evidence links in incident records—never raw secrets/PII.
 
-### Câu hỏi postmortem
+### Postmortem Questions
 
-1. Restart được đề xuất để đạt mục tiêu nào: containment, mitigation hay recovery?
-2. Vì sao process/instance rơi vào trạng thái cần restart?
-3. Evidence nào mất, evidence nào được giữ và tại sao?
-4. Có thể reload/drain/recycle một phần thay vì restart rộng không?
-5. Restart có gây retry storm, connection storm hoặc mất capacity?
-6. In-flight transactions/messages/jobs được xử lý đúng?
-7. Dependency có phải nguyên nhân gốc khiến restart không giúp?
-8. Approval, Operator readback và stop conditions có rõ?
-9. Recovery đã xác minh business/data/SLO hay chỉ process health?
-10. Runbook có ghi rõ thao tác mutating và hậu quả?
-11. Có cần cải thiện dump tooling, log shipping hoặc evidence retention?
-12. Ai sở hữu corrective action và phép thử lại?
+1. Was the restart proposed for containment, mitigation, or recovery?
+2. Why did the process/instance enter a state requiring restart?
+3. What evidence was lost, what was preserved, and why?
+4. Could reload, drain, or partial connection recycling have replaced a broad restart?
+5. Did restarting trigger retry storms, connection storms, or capacity loss?
+6. Were in-flight transactions, messages, and jobs handled cleanly?
+7. Was a dependency the root cause making restarts futile?
+8. Were approvals, Operator readback, and stop conditions explicit?
+9. Did recovery verify business, data, and SLOs or merely process health?
+10. Do runbooks clearly warn about mutating actions and their side effects?
+11. Do dump tooling, log shipping, or retention policies need upgrades?
+12. Who owns each corrective action and retest?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Restart xóa previous logs trước khi thu. | Evidence capture checklist và log retention. | Game Day Pod replacement. |
-| Liveness phụ thuộc DB. | Tách readiness/liveness và dependency checks. | Chaos test DB outage không restart fleet. |
-| Restart fleet tạo connection storm. | Rollout concurrency, jitter và bounded pool warmup. | Test cold-start burst. |
-| Worker restart gây duplicate. | Idempotency/checkpoint/ack design. | Kill worker giữa side effect và ack. |
-| Không có graceful shutdown. | Drain hooks, bounded shutdown và checkpoint. | Termination test dưới tải. |
-| Không có capacity guardrail. | Restart decision matrix và stop conditions. | Tabletop mất một zone/replica. |
-| Dump chứa secret không được kiểm soát. | Secure artifact storage, access/retention policy. | Security review và access audit. |
-| Restart bị coi là fix cuối cùng. | Recurrence tracking và root-cause action owner. | Kiểm tra symptom tái diễn sau restart. |
+| Restart wiped previous logs prematurely. | Evidence-capture checklist and log retention. | Pod replacement Game Day. |
+| Liveness coupled to DB. | Separate readiness/liveness and dependency checks. | DB outage chaos test without fleet restarts. |
+| Fleet restart caused connection storm. | Rollout concurrency caps, jitter, bounded warmup. | Cold-start burst test. |
+| Worker restart caused duplicates. | Idempotency, checkpoint, and ack design. | Kill worker between side effect and ack. |
+| Missing graceful shutdown. | Drain hooks, bounded shutdown, checkpoints. | Termination test under active load. |
+| Missing capacity guardrails. | Restart decision matrix and stop conditions. | Zone/replica loss tabletop. |
+| Uncontrolled secrets inside dumps. | Secured artifact store with access/retention rules. | Security review and access audit. |
+| Restart treated as permanent fix. | Recurrence tracking and root-cause action owners. | Watch for symptom recurrence post-restart. |
 
-Mỗi action cần **owner, deadline, điều kiện hoàn thành và phép thử lại**. Không đổ lỗi cho người trực đã restart dưới áp lực; hãy cải thiện telemetry, quyền quyết định, runbook, graceful shutdown và khả năng giữ bằng chứng.
+Every action needs an **owner, deadline, completion criteria, and retest**. Never blame an on-call responder who restarted under pressure; upgrade telemetry, decision authority, runbooks, graceful shutdown, and evidence preservation instead.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Restart là một biện pháp thay đổi trạng thái có thể giúp giảm tác động, nhưng cũng có thể làm mất bằng chứng, bỏ dở giao dịch và khuếch đại tải.** Trước khi restart, xác định mục tiêu, target, blast radius, evidence volatility, in-flight work, dependency capacity, approval và stop conditions. Thu logs/events/metrics/traces và process evidence cần thiết trong giới hạn an toàn; dump có thể chứa secrets/PII và gây overhead. Phân biệt restart process/container/Pod/Deployment/VM/database/worker; ưu tiên thao tác nhỏ, canary, drain và graceful shutdown khi phù hợp. Không restart fleet để xử lý dependency outage, crash loop do config hoặc stateful workload chưa rõ transaction semantics. **Recovery chỉ đủ khi runtime ổn, routing/capacity đúng, dependency và SLO đạt, business/data integrity được xác nhận và phần tồn có owner.** Postmortem không đổ lỗi chuyển bài học thành evidence checklist, restart guardrails, graceful shutdown, idempotency và runbook tốt hơn.
+**A restart is a state-changing action that can relieve user impact while destroying evidence, aborting in-flight work, and amplifying downstream load.** Before restarting, clarify objective, exact target, blast radius, evidence volatility, in-flight state, dependency headroom, approval, and stop conditions. Capture necessary logs/events/metrics/traces and process state safely—remembering dumps carry overhead and sensitive data. Distinguish restarts across processes, containers, Pods, Deployments, VMs, databases, and workers; favor smaller actions, canaries, draining, and graceful shutdown. Never fleet-restart across dependency outages, config crash loops, or stateful workloads with unclear transaction semantics. **Recovery is sufficient only when runtimes stabilize, routing and capacity hold, dependencies and SLOs pass, business/data integrity is verified, and backlog items have owners.** Blameless postmortems turn these lessons into evidence checklists, restart guardrails, graceful shutdown, idempotency, and stronger runbooks.

@@ -1,80 +1,80 @@
-# Validation không chạy hoặc chặn nhầm sự kiện quay lại
+# Validation Not Running or Blocking Back Events Unintentionally
 
-Một wizard đặt phòng có các bước chọn phòng, nhập thông tin khách và xác nhận. Người dùng bấm **Tiếp tục** để kiểm tra dữ liệu và sang bước xem lại, hoặc bấm **Quay lại** để đổi lựa chọn. Nếu validator không chạy, dữ liệu sai có thể lọt qua. Nếu validator chạy cả khi bấm Quay lại, người dùng có thể bị mắc kẹt ở màn hình hiện tại chỉ vì một trường chưa hoàn tất.
+A booking wizard has steps for selecting a room, entering guest details, and confirming. Users click **Continue** to validate input and move to review, or click **Back** to change their selection. If validators do not run, bad data leaks through. If validation runs even on Back, users get stuck on the current screen because an optional or unfinished field is incomplete.
 
-Trong Spring Web Flow, validation của form gắn với postback của **view-state có khai báo model**. Web Flow bind dữ liệu request vào model, sau đó mới chạy các cơ chế validation đã cấu hình, trừ khi event/transition yêu cầu bỏ qua validation. Khi chẩn đoán, cần xác định đúng event được gửi, state đang xử lý, model được bind, validator được phát hiện và transition có thuộc tính **validate** hoặc **bind** ra sao.
+In Spring Web Flow, form validation is tied to postbacks from a **`view-state` declaring a `model`**. Web Flow binds request data into the model first and then runs configured validators, unless the event/transition instructs it to skip validation. During diagnosis, determine the submitted event, active state, bound model, discovered validator, and the transition's **`validate`** or **`bind`** attributes.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của module **SPRING_WEB_FLOW**. Nội dung tập trung vào hai triệu chứng: validation không chạy và validation chặn nhầm Back/Cancel.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_WEB_FLOW** module, focusing on two symptoms: validation not running and validation blocking Back/Cancel unexpectedly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt binding/conversion error với model validation error.
-- Kiểm tra view-state, model expression và event được gửi.
-- Sửa cấu hình LocalValidatorFactoryBean trong flow-builder-services.
-- Kiểm tra quy ước tên validate<StateId> và bean <model>Validator.
-- Dùng ValidationContext, MessageContext và validation groups đúng cách.
-- Cấu hình validate="false" cho Back và bind="false" cho Cancel.
-- Nhận diện trường hợp Back vẫn bị chặn bởi lỗi binding hoặc transition action.
-- Lập ma trận kiểm thử cho Next, Back, Cancel và lỗi nhập liệu.
+- Distinguish binding/conversion errors from model validation errors.
+- Inspect the `view-state`, `model` expression, and submitted event.
+- Fix `LocalValidatorFactoryBean` wiring in `flow-builder-services`.
+- Verify `validate<StateId>` naming conventions and `<model>Validator` beans.
+- Use `ValidationContext`, `MessageContext`, and validation groups properly.
+- Configure `validate="false"` for Back and `bind="false"` for Cancel.
+- Spot when Back is still blocked by binding errors or transition actions.
+- Build a test matrix covering Next, Back, Cancel, and invalid input.
 
-## 1. Nhận diện triệu chứng trước khi sửa
+## 1. Identify Symptoms Before Editing Configuration
 
-Không phải mọi thông báo lỗi trên form đều do cùng một validator. Hãy phân loại điều đang xảy ra:
+Not every form error comes from the same validator. Classify what you observe first:
 
-| Triệu chứng | Khả năng cần kiểm tra đầu tiên |
+| Symptom | First Possibility to Check |
 | --- | --- |
-| Bấm Next nhưng @NotBlank, @Size không được thực thi | Validator Bean Validation chưa được nối vào flow builder, hoặc validation đã bị suppress |
-| Model có validateEnterDetails() nhưng method không chạy | view-state ID/model/method signature không khớp quy ước |
-| Validator bean không được gọi | Sai bean name, bean không nằm trong Spring context mà flow nhìn thấy, hoặc method signature không được nhận diện |
-| Bấm Back vẫn thấy lỗi nghiệp vụ | Transition Back chưa có validate="false" hoặc event thực tế không phải Back |
-| Back có validate="false" nhưng vẫn bị giữ ở form | Binding/conversion/required check hoặc transition action vẫn đang chặn |
-| Server có lỗi nhưng trang không hiển thị | View không render field errors/MessageContext hoặc message code không tìm thấy |
-| Chỉ một số bước được validate | Validation method theo state, validation group hoặc validation-hints không khớp |
-| Validator chạy hai lần | Bean Validation và validation theo convention cùng hoạt động, hoặc default và state-specific method đều được gọi |
+| Clicking Next does not enforce `@NotBlank` or `@Size` | Bean Validation validator is not wired into flow builder, or validation is suppressed |
+| Model defines `validateEnterDetails()`, yet method never runs | `view-state` ID, model, or method signature does not match convention |
+| Validator bean is never invoked | Wrong bean name, bean outside flow's Spring context, or unrecognized method signature |
+| Clicking Back still shows business errors | Back transition lacks `validate="false"` or submitted event is not actually Back |
+| Back has `validate="false"`, yet user stays on form | Binding/conversion/required check or transition action is still blocking |
+| Server records errors, yet page shows none | View fails to render field errors/`MessageContext` or message code is missing |
+| Only some steps get validated | State-specific validation method, validation group, or `validation-hints` mismatch |
+| Validator runs twice | Both Bean Validation and convention validation run, or both default and state-specific methods fire |
 
-**Đừng bắt đầu bằng cách tắt toàn bộ validation.** Trước tiên xác định lỗi nằm ở binding, model validation, transition action hay tầng hiển thị thông báo.
+**Never start by disabling all validation.** First pinpoint whether the issue sits in binding, model validation, transition actions, or error message rendering.
 
-## 2. Hiểu đúng thứ tự xử lý của view-state
+## 2. Understand the Exact `view-state` Processing Order
 
-Với một view-state có model, request gửi event thường đi qua các bước:
+For a `view-state` with a `model`, an event postback typically follows these steps:
 
-1. Web Flow nhận request và xác định execution/state đang hoạt động.
-2. View adapter giải mã event, ví dụ next, back hoặc cancel.
-3. Nếu binding không bị suppress, Web Flow bind các field được phép từ request vào model.
-4. Binding thực hiện type conversion và các kiểm tra required của binder.
-5. Nếu validation không bị suppress, Web Flow chạy các cơ chế model validation đã cấu hình.
-6. Nếu binding/validation có lỗi, view-state được render lại để người dùng sửa.
-7. Nếu có thể tiếp tục, Web Flow xử lý transition khớp event; transition action có thể chấp nhận hoặc từ chối việc rời state.
-8. Nếu transition được chấp nhận, flow chuyển sang state đích.
+1. Web Flow receives the request and resolves the active execution and state.
+2. The view adapter decodes the event, e.g., `next`, `back`, or `cancel`.
+3. Unless binding is suppressed, Web Flow binds permitted request fields into the model.
+4. Binding performs type conversion and binder `required` checks.
+5. Unless validation is suppressed, Web Flow runs configured model validators.
+6. If binding/validation produces errors, the `view-state` re-renders for the user to correct.
+7. If allowed to proceed, Web Flow processes the matching transition; transition actions may accept or reject leaving the state.
+8. Once accepted, the flow moves to the target state.
 
 ```mermaid
 flowchart TD
-    A["POST từ view-state"] --> B["Xác định event và model"]
-    B --> C{"Transition có bind=false?"}
-    C -->|Có| H["Bỏ qua binding và model validation"]
-    C -->|Không| D["Bind request vào model"]
-    D --> E{"Binding / conversion / required đạt?"}
-    E -->|Không| R["Ghi binding error, render lại view"]
-    E -->|Có| F{"Transition có validate=false?"}
-    F -->|Có| H
-    F -->|Không| G["Chạy model validation"]
-    G --> I{"Có validation error?"}
-    I -->|Có| R
-    I -->|Không| J["Xử lý transition theo event"]
+    A["POST from view-state"] --> B["Resolve event and model"]
+    B --> C{"Transition has bind=false?"}
+    C -->|Yes| H["Skip binding and model validation"]
+    C -->|No| D["Bind request into model"]
+    D --> E{"Binding / conversion / required pass?"}
+    E -->|No| R["Record binding error, re-render view"]
+    E -->|Yes| F{"Transition has validate=false?"}
+    F -->|Yes| H
+    F -->|No| G["Run model validation"]
+    G --> I{"Any validation errors?"}
+    I -->|Yes| R
+    I -->|No| J["Process transition for event"]
     H --> J
-    J --> K["Chạy transition actions"]
-    K --> L{"Action cho phép rời state?"}
-    L -->|Không| R
-    L -->|Có| M["Chuyển sang state đích"]
+    J --> K["Execute transition actions"]
+    K --> L{"Action allows leaving state?"}
+    L -->|No| R
+    L -->|Yes| M["Move to target state"]
 ```
 
-Sơ đồ giải thích vì sao validate="false" không phải lúc nào cũng giải quyết được Back: nó bỏ qua **model validation**, nhưng binding vẫn xảy ra. Nếu chuỗi ngày/số không parse được hoặc một binding required="true" nhận giá trị rỗng, request vẫn có thể gặp lỗi ở bước binding.
+This diagram explains why `validate="false"` does not always unblock Back: it skips **model validation**, while binding still runs. If a date/number string fails to parse or a `required="true"` binding receives an empty string, the request still stops at the binding stage.
 
-## 3. Nguyên nhân khiến validation không chạy
+## 3. Why Validation Fails to Run
 
-### 3.1. View-state không khai báo model
+### 3.1. `view-state` Does Not Declare `model`
 
-Web Flow không tự động chạy model validation chỉ vì HTML có input. State phải chỉ định object làm model:
+Web Flow does not automatically run model validation just because an HTML page has inputs. The state must specify an object as `model`:
 
 ```xml
 <var name="booking" class="com.example.booking.Booking" />
@@ -86,18 +86,18 @@ Web Flow không tự động chạy model validation chỉ vì HTML có input. S
 </view-state>
 ```
 
-Kiểm tra:
+Check:
 
-- Tên trong model="booking" có khớp biến/attribute đang tồn tại không?
-- Model có được tạo trước khi view-state nhận postback không?
-- Model có đúng kiểu mà constraint/validator mong đợi không?
-- View có submit về execution URL hiện tại và phát event thật không?
+- Does `model="booking"` match an existing variable/attribute?
+- Is the model created before the `view-state` receives a postback?
+- Is the model the exact type expected by constraints/validators?
+- Does the view post to the current execution URL and signal a real event?
 
-Nếu state không có model, các cơ chế validation gắn với model trong lifecycle view-state sẽ không được kích hoạt như mong đợi. Khi đó cần khai báo model hoặc chủ động xử lý request bằng action riêng.
+Without a `model` on the state, model-bound validation in the `view-state` lifecycle will not trigger automatically. Declare `model` or handle request validation explicitly in an action.
 
-### 3.2. Validator Bean Validation chưa được cấu hình cho flow
+### 3.2. Bean Validation Validator Not Configured for the Flow
 
-Có annotation trên model chưa đủ. Spring Web Flow cần validator được nối vào flow-builder-services. Cấu hình XML thường dùng LocalValidatorFactoryBean:
+Putting annotations on the model class is not enough. Spring Web Flow needs a validator wired into `flow-builder-services`. XML configuration usually wires `LocalValidatorFactoryBean`:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -114,16 +114,16 @@ Có annotation trên model chưa đủ. Spring Web Flow cần validator được
       class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean" />
 ```
 
-Sau cấu hình, validator được áp dụng lên model sau data binding. Kiểm tra:
+Once configured, the validator runs on the model after data binding. Check:
 
-- flow-registry có tham chiếu flow-builder-services vừa khai báo không?
-- Bean validator có được tạo trong Spring context mà FlowBuilder sử dụng không?
-- Bean Validation provider có trên classpath không?
-- Constraint import có đúng namespace của phiên bản ứng dụng không?
+- Does `flow-registry` reference the declared `flow-builder-services`?
+- Is the `validator` bean created in the Spring context used by `FlowBuilder`?
+- Is a Bean Validation provider on the classpath?
+- Do constraint imports match the namespace of your application version?
 
-Với Spring Web Flow 3.x chạy trên Spring Framework 6, dùng Jakarta Validation (jakarta.validation.*). Ứng dụng Web Flow 2.x cũ có thể dùng Java EE Validation (javax.validation.*). Không trộn annotation javax.validation với provider chỉ hỗ trợ jakarta.validation, hoặc ngược lại.
+With Spring Web Flow 3.x on Spring Framework 6, use Jakarta Validation (`jakarta.validation.*`). Legacy Web Flow 2.x apps may use Java EE Validation (`javax.validation.*`). Never mix `javax.validation` annotations with a `jakarta.validation`-only provider, or vice versa.
 
-Ví dụ model:
+Example model:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -136,17 +136,17 @@ public class Booking {
     @Positive
     private Integer guestCount;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Nếu provider không nhận diện annotation do lệch namespace/version, model vẫn có thể bind bình thường nhưng constraint không được áp dụng như kỳ vọng.
+If the provider ignores annotations due to a namespace/version mismatch, the model binds normally yet constraints never fire.
 
-### 3.3. Method validation theo convention sai tên hoặc sai chữ ký
+### 3.3. Convention Validation Method Has Wrong Name or Signature
 
-Web Flow hỗ trợ method validation trực tiếp trên model. Tên method được tạo từ tiền tố validate cộng với **ID của view-state hiện tại**.
+Web Flow supports validation methods directly on the model. The method name combines prefix `validate` with the **current `view-state` ID**.
 
-Ví dụ state:
+Example state:
 
 ```xml
 <view-state id="enterBookingDetails"
@@ -156,7 +156,7 @@ Ví dụ state:
 </view-state>
 ```
 
-Method trên model phải có tên validateEnterBookingDetails:
+The method on the model must be named `validateEnterBookingDetails`:
 
 ```java
 import org.springframework.binding.validation.ValidationContext;
@@ -175,7 +175,7 @@ public class Booking {
                 new MessageBuilder()
                     .error()
                     .source("checkOut")
-                    .defaultText("Ngày trả phòng phải sau ngày nhận phòng.")
+                    .defaultText("Check-out date must be after check-in date.")
                     .build()
             );
         }
@@ -183,20 +183,20 @@ public class Booking {
 }
 ```
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Đặt tên validateBookingDetails trong khi state ID là enterBookingDetails.
-- Sai chữ hoa/chữ thường trong phần ID được nối vào tên method.
-- Method không public.
-- Đặt method ở class khác nhưng lại mong Web Flow tìm thấy nó trên model.
-- Dùng tham số không đúng quy ước mà Web Flow có thể gọi.
-- Có nhiều model nhưng method được đặt trên object không phải model của view-state.
+- Naming it `validateBookingDetails` when the state ID is `enterBookingDetails`.
+- Wrong casing on the state ID portion of the method name.
+- Non-public method visibility.
+- Placing the method on another class while expecting Web Flow to discover it on the model.
+- Using parameter types Web Flow does not recognize.
+- Having multiple objects in scope and placing the method on an object other than the `view-state`'s `model`.
 
-Tên method dựa vào **state đang nhận postback**, không dựa vào event (next, back) hoặc state đích. Nếu người dùng bấm Back từ chooseAmenities, method tương ứng nếu được gọi sẽ gắn với chooseAmenities, không phải state mà transition quay về.
+The method name depends on the **state receiving the postback**, not the event (`next`, `back`) or the target state. If the user clicks Back from `chooseAmenities`, any convention method invoked corresponds to `chooseAmenities`, not the state the transition returns to.
 
-### 3.4. Validator bean không đúng tên hoặc không được Spring quản lý
+### 3.4. Validator Bean Misnamed or Not Managed by Spring
 
-Có thể tách logic validation khỏi model bằng một validator bean. Với model expression booking, bean theo convention là bookingValidator:
+Validation logic can be separated from the model into a validator bean. For model expression `booking`, the convention bean name is `bookingValidator`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -214,7 +214,7 @@ public class BookingValidator {
                 new MessageBuilder()
                     .error()
                     .source("guestCount")
-                    .defaultText("Mỗi lượt đặt không được quá 8 khách.")
+                    .defaultText("Each booking allows at most 8 guests.")
                     .build()
             );
         }
@@ -222,32 +222,32 @@ public class BookingValidator {
 }
 ```
 
-Kiểm tra:
+Check:
 
-- Model expression có phải booking không? Nếu model tên bookingForm, bean convention phải theo model expression đó.
-- Bean có được component scan hoặc khai báo bằng XML không?
-- Bean name có đúng quy ước chữ thường đầu tiên, ví dụ bookingValidator không?
-- Method có public và nhận đúng model cùng ValidationContext không?
-- Package chứa validator có nằm trong component scan không?
+- Is the model expression `booking`? If the model is `bookingForm`, the convention bean name follows that model expression.
+- Is the bean picked up by component scanning or declared in XML?
+- Does the bean name follow lower-camelCase convention, e.g., `bookingValidator`?
+- Is the method `public` and accepting the model plus `ValidationContext`?
+- Is the validator's package covered by component scanning?
 
-Một validator class tồn tại trong source nhưng không được đăng ký thành Spring bean thì Web Flow không thể tự tìm nó theo convention.
+If a validator class exists in source code without being registered as a Spring bean, Web Flow cannot discover it by convention.
 
-### 3.5. Đặt validator ở sai tầng hoặc nhầm với transition action
+### 3.5. Placing Validators in the Wrong Layer or Confusing with Transition Actions
 
-Model validation và transition action có mục đích khác nhau:
+Model validation and transition actions serve different roles:
 
-| Thành phần | Khi chạy | Dùng để |
+| Component | When It Runs | Purpose |
 | --- | --- | --- |
-| Bean Validation / method validator | Trong postback lifecycle của view-state | Kiểm tra model trước khi transition |
-| Transition action | Khi event khớp transition | Thực hiện kiểm tra/hành động gắn với việc rời state |
-| Action-state | Khi flow đi vào action-state | Chạy nghiệp vụ và điều hướng theo outcome |
-| Client-side validation | Trong browser | Hỗ trợ UX; không thay thế kiểm tra server |
+| Bean Validation / method validator | During `view-state` postback lifecycle | Validate model before transition |
+| Transition action | When an event matches the transition | Perform checks/actions tied to leaving the state |
+| `action-state` | When flow enters `action-state` | Execute business logic and route by outcome |
+| Client-side validation | In the browser | UX convenience; never replaces server checks |
 
-Nếu logic chỉ được viết trong transition action, đừng kỳ vọng nó chạy như validator cho mọi event. Ngược lại, validator chỉ được gọi trong postback; nó không tự chạy khi chỉ render trang GET hoặc khi không có event từ view.
+If logic lives only inside a transition action, do not expect it to run as a validator across all events. Conversely, validators only execute during postbacks; they do not run on an initial GET render or when no view event is signaled.
 
-### 3.6. Validation group hoặc validation-hints không khớp
+### 3.6. Mismatched Validation Groups or `validation-hints`
 
-Bean Validation có thể dùng group để chỉ kiểm tra những trường thuộc bước hiện tại. Nếu constraint được gắn vào group riêng nhưng flow không truyền group đó, constraint có thể không được chạy.
+Bean Validation can use groups to check only fields belonging to the current step. If constraints belong to a specific group and the flow does not pass that group, those constraints do not run.
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -264,7 +264,7 @@ public class CheckoutForm {
 }
 ```
 
-Flow chỉ định hint cho state:
+The flow specifies hints per state:
 
 ```xml
 <view-state id="contact"
@@ -280,26 +280,26 @@ Flow chỉ định hint cho state:
 </view-state>
 ```
 
-validation-hints là expression được ValidationHintResolver chuyển thành validation group. Resolver mặc định có thể tìm inner class trong model hoặc dùng tên class đầy đủ. Kiểm tra:
+`validation-hints` is an expression resolved by `ValidationHintResolver` into validation groups. The default resolver can locate inner classes on the model or resolve fully qualified class names. Check:
 
-- Constraint có gắn đúng group không?
-- validation-hints có resolve ra group đúng không?
-- Tên group có sai chữ hoa/chữ thường hoặc sai package không?
-- Có đang mong group Default chạy trong khi constraint chỉ gắn vào group riêng không?
+- Does the constraint declare the right `groups`?
+- Does `validation-hints` resolve to the intended group?
+- Are there casing or package typos in the group name?
+- Are you expecting the `Default` group to run when constraints only belong to a custom group?
 
-Nếu constraint không khai báo groups, nó thuộc group mặc định. Nếu chỉ truyền một group riêng mà không bao gồm Default, constraint mặc định có thể không chạy. Hãy thiết kế group và hints theo hợp đồng từng bước, rồi kiểm thử từng state.
+Constraints without `groups` belong to `Default`. Passing only a custom group without `Default` skips default constraints. Design groups and hints around each step's contract and test every state.
 
-### 3.7. Validation đã chạy nhưng lỗi không xuất hiện trên view
+### 3.7. Validation Ran, Yet Errors Do Not Appear on the View
 
-Đôi khi validator thực sự chạy và thêm lỗi vào MessageContext, nhưng giao diện không hiển thị:
+Sometimes validators do execute and record errors in `MessageContext`, yet the UI displays nothing:
 
-- JSP không có form:errors cho field.
-- View chỉ hiển thị lỗi tổng quát trong khi validator ghi lỗi gắn với một property.
-- Message code không có trong message bundle.
-- View đang render model khác với model được validator kiểm tra.
-- AJAX fragment được render nhưng phần chứa thông báo không nằm trong fragment đó.
+- The JSP lacks `<form:errors>` for the field.
+- The view only displays global errors while the validator attached the error to a specific property.
+- The message code is missing from the message bundle.
+- The view renders a different model than the one validated.
+- An Ajax fragment re-renders, and the error banner sits outside that fragment.
 
-Ví dụ JSP:
+Example JSP:
 
 ```jsp
 <form:form modelAttribute="booking">
@@ -310,13 +310,13 @@ Ví dụ JSP:
 </form:form>
 ```
 
-Với lỗi tổng quát được ghi vào MessageContext, view cần có phần hiển thị thông báo chung. Hãy kiểm tra message context/binding result trước khi kết luận validator không chạy.
+For global errors added to `MessageContext`, the view also needs a global message summary block. Inspect `MessageContext`/binding results before concluding the validator never ran.
 
-## 4. Vì sao Back bị validation chặn?
+## 4. Why Does Validation Block Back?
 
-Mặc định, transition từ một view-state có model có thể chạy binding và validation. Nếu người dùng bấm Back khi một trường chưa hoàn chỉnh, validation vẫn có thể chặn việc rời state.
+By default, transitions from a `view-state` with a `model` execute binding and validation. If the user clicks Back while a field is incomplete, validation can block leaving the state.
 
-Ví dụ cấu hình gây chặn Back:
+Configuration that blocks Back:
 
 ```xml
 <view-state id="chooseAmenities"
@@ -327,11 +327,11 @@ Ví dụ cấu hình gây chặn Back:
 </view-state>
 ```
 
-Transition back chưa suppress validation. Nếu model có lỗi, người dùng có thể không quay lại được.
+The `back` transition does not suppress validation. If the model fails constraints, the user cannot navigate back.
 
-### 4.1. Dùng validate=false khi Back cần giữ dữ liệu
+### 4.1. Use `validate="false"` When Back Must Keep Input
 
-Đây là cấu hình thông thường cho nút Back:
+Standard configuration for a Back button:
 
 ```xml
 <view-state id="chooseAmenities"
@@ -344,17 +344,17 @@ Transition back chưa suppress validation. Nếu model có lỗi, người dùng
 </view-state>
 ```
 
-validate="false" có nghĩa:
+`validate="false"` means:
 
-- Binding vẫn diễn ra.
-- Model validation bị bỏ qua cho event back.
-- Transition Back vẫn có thể chạy nếu binding và các bước khác không phát sinh lỗi.
+- Binding still runs.
+- Model validation is skipped for the `back` event.
+- The Back transition succeeds unless binding or downstream steps report an error.
 
-Đây là lựa chọn phù hợp khi người dùng muốn quay lại nhưng vẫn giữ những giá trị vừa nhập ở màn hình hiện tại.
+This is the right choice when users go back and expect values already typed on the current screen to be retained.
 
-### 4.2. Dùng bind=false khi Cancel cần bỏ dữ liệu đang nhập
+### 4.2. Use `bind="false"` When Cancel Should Discard In-Progress Input
 
-Nếu người dùng bấm Hủy và không cần cập nhật model bằng dữ liệu dở dang, dùng:
+If the user clicks Cancel and partial input should not update the model, use:
 
 ```xml
 <transition on="cancel"
@@ -362,41 +362,41 @@ Nếu người dùng bấm Hủy và không cần cập nhật model bằng dữ
             bind="false" />
 ```
 
-bind="false" bỏ qua cả binding lẫn model validation cho event đó. Dữ liệu request đang nhập không được bind vào model qua transition này.
+`bind="false"` skips both binding and model validation for that event. Unfinished form values in the request are not bound into the model on that transition.
 
-| Cấu hình | Binding | Model validation | Khi dùng |
+| Setting | Binding | Model Validation | When to Use |
 | --- | --- | --- | --- |
-| Mặc định | Có | Có | Next/Submit |
-| validate="false" | Có | Không | Back vẫn giữ dữ liệu |
-| bind="false" | Không | Không | Cancel bỏ dữ liệu dở |
+| Default | Yes | Yes | Next / Submit |
+| `validate="false"` | Yes | No | Back while keeping entered data |
+| `bind="false"` | No | No | Cancel discarding partial input |
 
-Không dùng bind="false" cho Back nếu người dùng mong dữ liệu vừa nhập được giữ lại. Ngược lại, không chọn validate="false" cho Cancel nếu muốn bỏ qua cả lỗi binding của dữ liệu dở dang.
+Do not use `bind="false"` on Back if users expect their newly typed entries to be preserved. Conversely, do not use `validate="false"` on Cancel when you also want to ignore binding errors on half-typed fields.
 
-### 4.3. validate=false không bỏ qua binding/conversion/required
+### 4.3. `validate="false"` Does Not Bypass Binding, Conversion, or `required`
 
-Đây là nguyên nhân quan trọng khiến Back vẫn bị chặn dù đã khai báo validate="false".
+This is a major reason Back stays blocked even with `validate="false"`.
 
-Giả sử model có:
+Suppose the model has:
 
 ```java
 private Integer guestCount;
 private LocalDate checkIn;
 ```
 
-Người dùng nhập guestCount=abc hoặc ngày không parse được rồi bấm Back. Vì binding vẫn chạy, conversion có thể thất bại trước khi model validation bị bỏ qua. Tương tự, một binding được đánh dấu required="true" vẫn có thể tạo lỗi khi giá trị rỗng.
+The user enters `guestCount=abc` or an unparseable date and clicks Back. Because binding still executes, conversion fails before model validation is skipped. Similarly, a binding marked `required="true"` still fails when empty.
 
-Nếu Back cần luôn hoạt động dù form đang nhập dở, hãy xem xét:
+If Back must always work regardless of half-entered fields, evaluate:
 
-- Có thật sự cần bind dữ liệu trên Back không?
-- Trường nào có required="true" nhưng không bắt buộc ở bước quay lại?
-- Formatter/converter có thể từ chối chuỗi đang nhập dở không?
-- Nút Cancel có phù hợp hơn với bind="false" không?
+- Does Back truly need to bind fields?
+- Which `required="true"` bindings are unnecessary when navigating backward?
+- Can formatters/converters reject partially entered strings?
+- Should Cancel use `bind="false"` instead?
 
-Không hạ mức kiểm tra của Next chỉ để Back chạy được. Hãy cấu hình riêng theo event.
+Never weaken validation on Next just to let Back work. Configure each event independently.
 
-### 4.4. validate=false không vô hiệu hóa transition action
+### 4.4. `validate="false"` Does Not Disable Transition Actions
 
-Transition action vẫn có thể chạy và trả lỗi để giữ flow ở state hiện tại:
+A transition action can still run and reject leaving the state:
 
 ```xml
 <transition on="back"
@@ -406,49 +406,49 @@ Transition action vẫn có thể chạy và trả lỗi để giữ flow ở st
 </transition>
 ```
 
-Nếu bookingPolicy.canReturnToDetails từ chối transition, flow vẫn có thể không rời state dù model validation đã bị suppress. Hãy kiểm tra action trong transition và global transition nếu có.
+If `bookingPolicy.canReturnToDetails` denies the transition, the flow stays in the current state even with model validation suppressed. Inspect actions inside the transition and any global transitions.
 
-validate="false" chỉ điều khiển model validation của view-state. Nó không bỏ qua authorization trong Spring Security, kiểm tra quyền/trạng thái ở service, transition action có chủ đích hoặc business rule bắt buộc phải giữ an toàn dữ liệu.
+`validate="false"` only controls `view-state` model validation. It does not bypass Spring Security authorization, service-layer state/permission checks, intentional transition actions, or invariants required for data integrity.
 
-## 5. Kiểm tra event Back có thực sự được gửi không
+## 5. Check Whether the Back Event Was Actually Sent
 
-Một nguyên nhân dễ bỏ sót là button gửi sai event ID. Transition khai báo on="back" nhưng form lại gửi next, cancel hoặc không gửi event nào.
+An easily overlooked bug is the button sending the wrong event ID. The transition expects `on="back"`, while the form submits `next`, `cancel`, or no event at all.
 
-Ví dụ JSP:
+Example JSP:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <button type="submit" name="_eventId_next" value="1">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_back" value="1">
-        Quay lại
+        Back
     </button>
 </form>
 ```
 
-Với named submit button, browser gửi tên của nút được bấm. Nếu dùng hidden field:
+With named submit buttons, the browser submits only the clicked button's name. If a hidden input is present:
 
 ```jsp
 <input type="hidden" name="_eventId" value="next" />
 ```
 
-thì mọi lần submit form có thể gửi next, kể cả khi người dùng bấm nút Back, trừ khi JavaScript cập nhật hidden field đúng cách. Trong form có nhiều event, named submit button thường ít gây nhầm lẫn hơn.
+every submission can send `next` even when clicking Back, unless JavaScript updates the hidden field accurately. On multi-action forms, named submit buttons are far less error-prone.
 
-Checklist event:
+Event checklist:
 
-- transition on="back" có đúng event ID không?
-- Button Back có name _eventId_back không?
-- Có hidden _eventId đang cố định thành next không?
-- Form có submit về execution URL hiện tại không?
-- Browser Network tab cho thấy request thực tế gửi event nào?
-- Có JavaScript submit form trước khi button Back cập nhật event không?
+- Does `transition on="back"` match the exact event ID?
+- Does the Back button carry `name="_eventId_back"`?
+- Is there a hidden `_eventId` hardcoded to `next`?
+- Does the form submit to the current execution URL?
+- Which event does the browser Network tab show in the actual payload?
+- Does JavaScript intercept submit before the Back button's event is included?
 
-Nếu event Back không được gửi, cấu hình validate="false" trên transition Back không có tác dụng vì transition đó chưa được chọn.
+If the `back` event is never sent, `validate="false"` on the `back` transition has no effect because that transition was never selected.
 
-## 6. Dùng ValidationContext để phân biệt event
+## 6. Using `ValidationContext` to Distinguish Events
 
-ValidationContext cung cấp event đã kích hoạt validation và principal hiện tại. Có thể dùng getUserEvent() để hiểu người dùng bấm nút nào:
+`ValidationContext` provides the triggering event and current principal. You can call `getUserEvent()` to tell which button the user clicked:
 
 ```java
 public void validateChooseAmenities(ValidationContext context) {
@@ -463,46 +463,46 @@ public void validateChooseAmenities(ValidationContext context) {
             new MessageBuilder()
                 .error()
                 .source("selectedAmenities")
-                .defaultText("Hãy chọn ít nhất một tiện ích.")
+                .defaultText("Please select at least one amenity.")
                 .build()
         );
     }
 }
 ```
 
-Đây là một cách để viết validation có điều kiện theo event. Tuy nhiên, nếu Back luôn cần bỏ qua toàn bộ model validation, cấu hình validate="false" trên transition vẫn rõ ràng và dễ đọc hơn. Dùng ValidationContext khi cùng một event cần chạy validation có chọn lọc hoặc quy tắc phụ thuộc principal.
+This is one way to implement event-conditional validation. However, when Back should always skip all model validation, `validate="false"` on the transition remains clearer and easier to maintain. Reserve `ValidationContext` for cases where an event needs selective validation or principal-dependent rules.
 
-Không dựa vào getUserEvent() để thay thế authorization. Event ID là dữ liệu do client gửi; service vẫn phải kiểm tra quyền và trạng thái nghiệp vụ.
+Never rely on `getUserEvent()` as a substitute for authorization. Event IDs come from the client; services must still enforce permissions and business state.
 
-## 7. Phân biệt validation không chạy với binding error
+## 7. Distinguish Missing Validation from Binding Errors
 
-Binding và validation là hai giai đoạn khác nhau. Một lỗi xuất hiện trên form chưa chắc là lỗi do Bean Validation.
+Binding and validation are distinct phases. An error message on the form does not automatically come from Bean Validation.
 
-| Loại lỗi | Ví dụ | Nơi cần kiểm tra |
+| Error Type | Example | Where to Check |
 | --- | --- | --- |
-| Type conversion | guestCount=abc cho property Integer | ConversionService, formatter/converter, request value |
-| Required binding | Trường có required="true" bị rỗng | binder và request parameter |
-| Bean Validation | @NotBlank, @Positive, @Size không đạt | LocalValidatorFactoryBean, provider, group |
-| Convention validation | Method validateChooseAmenities thêm message | Tên state, method signature, model |
-| External validator | bookingValidator thêm message | Bean name, component scan, method signature |
-| Transition action | Service từ chối event Back/Next | Action trong transition, global transition |
-| View message rendering | Có lỗi nhưng không thấy trên trang | JSP/Thymeleaf/JSF error component, message bundle |
+| Type conversion | `guestCount=abc` for an `Integer` property | `ConversionService`, formatters/converters, request value |
+| Required binding | Field with `required="true"` is empty | Binder and request parameter |
+| Bean Validation | `@NotBlank`, `@Positive`, `@Size` fails | `LocalValidatorFactoryBean`, provider, validation group |
+| Convention validation | `validateChooseAmenities` adds a message | State name, method signature, model |
+| External validator | `bookingValidator` adds a message | Bean name, component scan, method signature |
+| Transition action | Service rejects Back/Next event | Transition actions, global transitions |
+| View message rendering | Errors exist on server, missing on page | JSP/Thymeleaf/JSF error tags, message bundle |
 
-Khi thấy lỗi, kiểm tra message code và source/property. Ví dụ lỗi booking.checkIn.typeMismatch là dấu hiệu mạnh của binding/conversion, trong khi message “Ngày nhận phòng phải trong tương lai” có thể đến từ validator nghiệp vụ.
+When you see an error, check its message code and source/property. An error like `booking.checkIn.typeMismatch` strongly indicates binding/conversion, whereas `"Check-in date must be in the future"` likely comes from a business validator.
 
-## 8. Kiểm tra validator Bean Validation có được áp dụng
+## 8. Checklist for Verifying Bean Validation Is Applied
 
-Với Bean Validation, hãy lần lượt kiểm tra:
+For Bean Validation, check in order:
 
-1. Model được gắn đúng vào view-state.
-2. Constraint có trên đúng property được bind.
-3. flow-builder-services có thuộc tính validator.
-4. Validator bean là LocalValidatorFactoryBean.
-5. Validation provider tương thích với namespace jakarta.validation hoặc javax.validation.
-6. Constraint không bị giới hạn ở validation group khác.
-7. Transition đang xử lý không có validate="false" hoặc bind="false".
+1. `model` is properly bound to the `view-state`.
+2. Constraints sit on the bound properties.
+3. `flow-builder-services` declares the `validator` attribute.
+4. The validator bean is `LocalValidatorFactoryBean`.
+5. The validation provider matches the `jakarta.validation` or `javax.validation` namespace.
+6. Constraints are not restricted to another validation group.
+7. The active transition does not set `validate="false"` or `bind="false"`.
 
-Ví dụ constraint tối thiểu:
+Minimal constraint example:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -513,25 +513,25 @@ public class GuestForm {
     @Size(max = 80)
     private String guestName;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Nếu model có nhiều bước, không nhất thiết chạy tất cả constraint tại mọi bước. Dùng validation groups để mỗi state kiểm tra đúng phần dữ liệu mà người dùng đã nhập.
+When a model spans multiple steps, not every constraint should run on every screen. Use validation groups so each state validates only the slice of data entered up to that point.
 
-## 9. Kiểm tra validator theo convention
+## 9. Checking Convention-Based Validators
 
-Với model expression booking và state ID chooseAmenities, method hợp lệ trên model là:
+With model expression `booking` and state ID `chooseAmenities`, a valid method on the model is:
 
 ```java
 public void validateChooseAmenities(ValidationContext context) {
-    // Ghi lỗi vào context.getMessageContext()
+    // Add messages to context.getMessageContext()
 }
 ```
 
-Method này phải nằm trên object model. Web Flow gọi nó trong postback lifecycle của view-state nếu validation không bị suppress.
+This method must reside on the model object. Web Flow invokes it during the `view-state` postback lifecycle unless validation is suppressed.
 
-Với validator bean riêng, bean được phát hiện theo convention bookingValidator:
+With a separate validator bean, the bean is discovered by convention as `bookingValidator`:
 
 ```java
 @Component("bookingValidator")
@@ -539,20 +539,20 @@ public class BookingValidator {
 
     public void validateChooseAmenities(
             Booking booking, ValidationContext context) {
-        // Kiểm tra booking tại state chooseAmenities
+        // Validate booking at state chooseAmenities
     }
 
     public void validate(Booking booking, ValidationContext context) {
-        // Quy tắc mặc định áp dụng mỗi lần model được validate
+        // Default rules applied whenever the model is validated
     }
 }
 ```
 
-Nếu cả method theo state và method mặc định validate cùng tồn tại, method theo state được gọi trước, sau đó method mặc định được gọi. Vì vậy, một validator có thể chạy nhiều hơn một lần logic kiểm tra trong cùng một postback. Đây không nhất thiết là lỗi framework; hãy kiểm tra xem bạn có đang lặp cùng một constraint ở hai nơi không.
+If both a state-specific method and a default `validate` method exist, the state-specific method runs first, followed by the default method. Consequently, a validator can run two sets of checks within one postback. That is not necessarily a framework bug; check whether you duplicated the same constraint in both methods.
 
-## 10. Dùng validation groups cho form nhiều bước
+## 10. Using Validation Groups for Multi-Step Forms
 
-Một wizard có thể dùng chung model nhưng mỗi màn hình chỉ hoàn thiện một phần dữ liệu. Nếu chạy toàn bộ validation ở bước đầu, những trường chỉ xuất hiện ở bước sau sẽ khiến Next bị chặn.
+A wizard may share a single model while each screen completes only part of it. Running all constraints on the first screen would block Next due to fields appearing on later screens.
 
 ```java
 public interface GuestDetails {}
@@ -587,129 +587,129 @@ Flow:
 </view-state>
 ```
 
-Nếu hints không resolve được, Web Flow có thể ném lỗi trong quá trình validation hoặc chạy group không như mong muốn. Dùng tên group đầy đủ nếu resolver không tìm thấy inner type; kiểm tra ValidationHintResolver khi cần tùy chỉnh.
+If hints fail to resolve, Web Flow may throw an exception during validation or silently apply the wrong groups. Use fully qualified group names if the resolver cannot locate inner types; check `ValidationHintResolver` when customization is needed.
 
-## 11. Chẩn đoán bằng log và breakpoint
+## 11. Diagnosing with Logs and Breakpoints
 
-Khi chưa rõ validation dừng ở đâu, đặt breakpoint/log theo thứ tự:
+When it is unclear where validation stops, inspect in this order:
 
-1. **View adapter:** request có tới đúng execution và state không?
-2. **Event:** event ID có đúng next, back hoặc cancel không?
-3. **Model:** model expression có resolve ra object không?
-4. **Binder:** request parameter có nằm trong allowlist không?
-5. **Conversion:** giá trị có chuyển được sang kiểu Java không?
-6. **Validation suppression:** transition đang chọn có validate="false" hoặc bind="false" không?
-7. **Validator:** Bean Validation, model method hoặc validator bean nào được gọi?
-8. **MessageContext:** có error message nào được ghi không?
-9. **Transition action:** action có trả error result hoặc ném exception không?
-10. **View:** lỗi có được render ở field/message summary không?
+1. **View adapter:** did the request reach the right execution and state?
+2. **Event:** is the event ID really `next`, `back`, or `cancel`?
+3. **Model:** does the model expression resolve to an object?
+4. **Binder:** is the request parameter in the allowlist?
+5. **Conversion:** does the string convert to the Java target type?
+6. **Validation suppression:** does the selected transition have `validate="false"` or `bind="false"`?
+7. **Validator:** which Bean Validation, model method, or validator bean ran?
+8. **MessageContext:** were any error messages recorded?
+9. **Transition action:** did an action return an error outcome or throw an exception?
+10. **View:** are errors rendered in field tags or message summaries?
 
-Có thể log metadata an toàn: flow ID, state ID, event ID, tên property có lỗi, loại lỗi và correlation ID. Không log toàn bộ form, mật khẩu, token thanh toán, session ID hoặc dữ liệu nhạy cảm chỉ để debug validation.
+Log safe metadata: flow ID, state ID, event ID, failing property names, error category, and correlation ID. Never log full forms, passwords, payment tokens, session IDs, or sensitive data just to debug validation.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Quan sát | Kết luận sơ bộ | Bước kế tiếp |
+| Observation | Preliminary Conclusion | Next Step |
 | --- | --- | --- |
-| Không vào validator; request không có event | Không có view postback event | Kiểm tra form/button/_eventId |
-| Có event nhưng state không có model | Không có model validation tự động | Khai báo model hoặc xử lý có chủ đích |
-| Có model nhưng không có Bean Validation | Validator chưa cấu hình hoặc group không khớp | Kiểm tra flow-builder-services, provider và hints |
-| Model method không được gọi | Tên method không khớp state ID | Sửa validate<StateId> |
-| Validator bean không được gọi | Bean name/registration sai | Kiểm tra <model>Validator |
-| Back có validate=false, lỗi typeMismatch vẫn xuất hiện | Binding vẫn xảy ra | Sửa converter/input hoặc dùng bind=false nếu muốn bỏ binding |
-| Back có validate=false, action trả lỗi | Transition action chặn | Kiểm tra action và business rule |
-| Server có message nhưng UI trống | Lỗi render/message lookup | Kiểm tra error tag và message bundle |
+| Never enters validator; request lacks event | No view postback event | Check form, buttons, and `_eventId` |
+| Event present, state lacks `model` | No automatic model validation | Declare `model` or validate explicitly |
+| Model present, Bean Validation skipped | Validator unwired or group mismatch | Check `flow-builder-services`, provider, and hints |
+| Model method never called | Method name mismatches state ID | Fix `validate<StateId>` |
+| Validator bean never called | Wrong bean name or registration | Check `<model>Validator` |
+| Back has `validate="false"`, `typeMismatch` persists | Binding still executes | Fix converter/input or use `bind="false"` to skip binding |
+| Back has `validate="false"`, action returns error | Transition action blocks | Inspect transition action and business rules |
+| Server records messages, UI stays blank | Rendering or message-lookup bug | Check error tags and message bundle |
 
-## 12. Ma trận kiểm thử bắt buộc
+## 12. Essential Test Matrix
 
-Với flow đặt phòng gồm chooseRoom, enterGuestDetails, chooseAmenities và reviewBooking, nên có các ca:
+For a booking flow containing `chooseRoom`, `enterGuestDetails`, `chooseAmenities`, and `reviewBooking`, cover these cases:
 
-| Ca kiểm thử | Event/dữ liệu | Kỳ vọng |
+| Test Case | Event / Input | Expectation |
 | --- | --- | --- |
-| Next với dữ liệu hợp lệ | next, tên khách và số khách hợp lệ | Validator chạy; transition tới state kế tiếp |
-| Next thiếu trường bắt buộc | next, guestName rỗng | Binding/validation error; ở lại view-state |
-| Next sai kiểu | guestCount=abc | Type conversion error được hiển thị |
-| Next vi phạm constraint | guestCount=0 | Bean Validation từ chối |
-| Convention method | State ID enterGuestDetails | validateEnterGuestDetails được gọi |
-| External validator | Bean bookingValidator tồn tại | Validator bean được phát hiện |
-| Default validate method | Có cả state-specific và validate | State-specific chạy trước, default chạy sau |
-| Back với model chưa hợp lệ | back, validate=false | Model validation bị bỏ qua; binding vẫn chạy |
-| Back với chuỗi không parse được | back, guestCount=abc | Binding/conversion vẫn có thể chặn |
-| Cancel với form dở | cancel, bind=false | Bỏ binding và model validation |
-| Back event sai tên | Browser gửi next | Transition Back không được chọn |
-| Validation group đúng | GuestDetails | Chỉ constraint thuộc group tương ứng chạy |
-| Validation group sai | Hint không resolve | Test phát hiện cấu hình group sai |
-| Transition action từ chối | Service trả lỗi | Flow giữ state dù model validation đã qua |
-| Message rendering | Validator thêm field error | View hiển thị đúng field/message |
+| Next with valid data | `next`, valid guest name and count | Validator passes; transitions to next state |
+| Next missing required field | `next`, empty `guestName` | Binding/validation error; stays in `view-state` |
+| Next with invalid type | `guestCount=abc` | Type conversion error displayed |
+| Next violates constraint | `guestCount=0` | Bean Validation rejects |
+| Convention method | State ID `enterGuestDetails` | `validateEnterGuestDetails` runs |
+| External validator | Bean `bookingValidator` exists | Validator bean discovered and invoked |
+| Default `validate` method | Both state-specific and `validate` exist | State-specific runs first, default runs second |
+| Back with invalid model | `back`, `validate="false"` | Model validation skipped; binding still runs |
+| Back with unparseable string | `back`, `guestCount=abc` | Binding/conversion can still block |
+| Cancel with partial form | `cancel`, `bind="false"` | Skips both binding and model validation |
+| Back sends wrong event name | Browser submits `next` | Back transition is not selected |
+| Valid validation group | `GuestDetails` | Only constraints in matching group run |
+| Invalid validation group | Unresolved hint | Test detects broken group configuration |
+| Transition action rejects | Service returns error | Flow holds state despite passing model validation |
+| Message rendering | Validator adds field error | View renders the expected field/message |
 
-### Kiểm thử hành vi Back
+### Testing Back Behavior
 
-Với flow execution test dựa trên `AbstractXmlFlowExecutionTests`, hãy kiểm tra theo trình tự:
+In a flow execution test based on `AbstractXmlFlowExecutionTests`, verify in order:
 
-1. Khởi chạy flow và đi tới state `chooseAmenities` bằng các event hợp lệ trước đó.
-2. Chuẩn bị model có dữ liệu chưa đạt constraint của state này.
-3. Phát event `back` bằng external context/test API của phiên bản đang dùng; gửi một giá trị field hợp lệ để kiểm tra binding.
-4. Xác nhận execution tới `enterBookingDetails`.
-5. Xác nhận giá trị vừa gửi được cập nhật vào model.
-6. Xác nhận validator của `chooseAmenities` không được gọi cho event Back.
+1. Start the flow and advance to `chooseAmenities` using valid preceding events.
+2. Populate the model so it violates a constraint on this state.
+3. Fire event `back` using your version's external context/test API while submitting a valid field value to verify binding.
+4. Assert execution moves to `enterBookingDetails`.
+5. Assert the submitted field value updated the model.
+6. Assert the `chooseAmenities` validator did not run for the Back event.
 
-API tạo request parameter và tiếp tục execution khác nhau giữa test harness hoặc phiên bản Web Flow; dùng đúng API của dependency dự án thay vì sao chép helper giả định. Nếu cần xác minh tên event, form parameter, CSRF và HTTP redirect, bổ sung MVC integration test qua `FlowHandlerAdapter`.
+APIs for setting request parameters and resuming executions vary across test harnesses and Web Flow versions; use your project dependency's exact API rather than copying hypothetical helpers. To verify event names, form parameters, CSRF, and HTTP redirects, add an MVC integration test through `FlowHandlerAdapter`.
 
-## 13. Những lỗi cấu hình thường gặp và cách sửa
+## 13. Common Configuration Mistakes and Fixes
 
-| Lỗi | Tại sao xảy ra | Cách sửa |
+| Error | Why It Happens | Fix |
 | --- | --- | --- |
-| model bị thiếu trên view-state | Không có object để bind/validate | Khai báo model expression |
-| Validator Bean Validation không chạy | flow-builder-services không có validator | Gắn LocalValidatorFactoryBean |
-| Dùng javax.validation trên stack Jakarta | Provider không nhận annotation namespace cũ | Đồng bộ dependency và import jakarta.validation |
-| Method validation sai tên | Tên method không theo state ID | Dùng validate + chính xác state ID |
-| Validator bean không được phát hiện | Sai bean name hoặc không được component scan | Đăng ký đúng <model>Validator |
-| Group không chạy | Constraint/hints không khớp | Kiểm tra group và validation-hints |
-| Back bị lỗi required | Binding vẫn chạy dù validate=false | Xem lại required; nếu hủy dữ liệu dở dùng bind=false |
-| Back bị typeMismatch | Conversion vẫn xảy ra | Sửa input/formatter hoặc bỏ binding nếu đúng nghiệp vụ |
-| Back bị action từ chối | Transition action vẫn chạy | Kiểm tra điều kiện action, không đổ lỗi cho validator |
-| Back gửi nhầm next | Hidden event hoặc button name sai | Kiểm tra request payload và event ID |
-| Message không hiện | View không render lỗi hoặc sai message key | Thêm error component và kiểm tra message bundle |
-| Validator chạy hai lần | Bean Validation + convention hoặc default + state-specific | Xác định từng cơ chế, bỏ kiểm tra trùng |
+| Missing `model` on `view-state` | No object to bind/validate | Declare the `model` expression |
+| Bean Validation never runs | `flow-builder-services` lacks `validator` | Wire `LocalValidatorFactoryBean` |
+| Using `javax.validation` on Jakarta stack | Provider ignores legacy namespace annotations | Align dependencies and `jakarta.validation` imports |
+| Validation method misnamed | Name does not match state ID | Use `validate` + exact state ID |
+| Validator bean undiscovered | Wrong bean name or outside component scan | Register `<model>Validator` properly |
+| Group never runs | Constraint vs. `validation-hints` mismatch | Align group and `validation-hints` |
+| Back fails `required` check | Binding runs despite `validate="false"` | Review `required`; use `bind="false"` if discarding edits |
+| Back hits `typeMismatch` | Conversion still runs | Fix input/formatter or skip binding if business allows |
+| Back rejected by action | Transition action still runs | Inspect action logic rather than blaming validator |
+| Back accidentally sends `next` | Hidden `_eventId` or wrong button name | Inspect request payload and event ID |
+| Messages never appear | View skips error rendering or missing key | Add error tags and verify message bundle |
+| Validator runs twice | Bean Validation + convention or default + state-specific | Audit each mechanism and remove duplicate checks |
 
-## 14. Bài tập thực hành: sửa wizard đặt phòng
+## 14. Practice Exercise: Fix a Booking Wizard
 
-Tạo flow booking gồm enterBookingDetails, chooseAmenities, reviewBooking và bookingCancelled.
+Build a `booking` flow with `enterBookingDetails`, `chooseAmenities`, `reviewBooking`, and `bookingCancelled`.
 
-1. Khai báo model booking trên hai view-state nhập liệu.
-2. Cấu hình LocalValidatorFactoryBean qua flow-builder-services.
-3. Thêm constraint @NotBlank cho tên khách và @Positive cho số lượng khách.
-4. Viết validateEnterBookingDetails(ValidationContext) để kiểm tra ngày nhận/trả phòng.
-5. Tạo bookingValidator và kiểm tra bean được Spring đăng ký.
-6. Thêm transition next mặc định có validation.
-7. Thêm transition back với validate="false" để giữ dữ liệu nhưng cho phép quay lại.
-8. Thêm transition cancel với bind="false" để hủy mà không bind dữ liệu dở.
-9. Thử gửi ngày sai định dạng khi bấm Back; quan sát binding error còn tồn tại.
-10. Thử gửi guestCount=0 khi bấm Next; xác nhận validation giữ người dùng ở state.
-11. Tạo validation groups riêng cho thông tin khách và tiện ích.
-12. Viết flow test và MVC integration test để kiểm tra event ID, binding, validation và message rendering.
+1. Declare `model="booking"` on both input `view-state`s.
+2. Wire `LocalValidatorFactoryBean` via `flow-builder-services`.
+3. Add `@NotBlank` on guest name and `@Positive` on guest count.
+4. Implement `validateEnterBookingDetails(ValidationContext)` to verify check-in/check-out dates.
+5. Create `bookingValidator` and confirm Spring registers the bean.
+6. Add a default `next` transition with validation enabled.
+7. Add a `back` transition with `validate="false"` to keep data while allowing backward navigation.
+8. Add a `cancel` transition with `bind="false"` to cancel without binding incomplete data.
+9. Test submitting an invalid date format on Back and observe the remaining binding error.
+10. Test submitting `guestCount=0` on Next and verify validation keeps the user on the state.
+11. Create separate validation groups for guest details and amenities.
+12. Write flow tests and MVC integration tests verifying event IDs, binding, validation, and message rendering.
 
-**Câu hỏi tự đánh giá:**
+**Self-Assessment Questions:**
 
-- Vì sao @NotBlank có thể không chạy dù annotation nằm trên model?
-- validateEnterBookingDetails được đặt tên dựa vào event hay state ID?
-- Bean bookingValidator cần được đăng ký như thế nào để Web Flow tự phát hiện?
-- validate="false" bỏ qua những bước nào và vẫn giữ bước nào?
-- Vì sao Back có thể vẫn bị typeMismatch dù đã đặt validate="false"?
-- Khi nào nên dùng bind="false" thay cho validate="false"?
-- ValidationContext.getUserEvent() có thể giúp validator xử lý Back/Next ra sao?
-- Tại sao transition action vẫn có thể chặn Back?
-- Validation group sai có thể khiến constraint không được thực thi như thế nào?
-- Làm sao phân biệt lỗi validator với lỗi chỉ không hiển thị trên view?
+- Why might `@NotBlank` fail to run even when present on the model?
+- Is `validateEnterBookingDetails` named after the event or the state ID?
+- How must `bookingValidator` be registered for Web Flow to discover it automatically?
+- Which steps does `validate="false"` skip, and which does it keep?
+- Why can Back still hit `typeMismatch` even with `validate="false"`?
+- When should you use `bind="false"` instead of `validate="false"`?
+- How can `ValidationContext.getUserEvent()` help a validator distinguish Back from Next?
+- Why can a transition action still block Back?
+- How can a misconfigured validation group prevent constraints from executing?
+- How do you tell a silent validator apart from an error that simply failed to render?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring Web Flow 3.0.2 Reference — Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#validating-a-model): Bean Validation, validation groups, model method, validator bean và ValidationContext.
-- [Spring Web Flow 3.0.2 Reference — Suppressing Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#suppressing-validation): dùng validate="false" để bỏ model validation cho một view event trong khi binding vẫn diễn ra.
-- [Spring Web Flow 3.0.2 Reference — Suppressing Binding](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#suppressing-binding): dùng bind="false" để bỏ cả model binding và validation cho một event.
-- [Spring Web Flow 3.0.2 Reference — Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#specifying-bindings-explicitly): binder allowlist và required check.
-- [Spring Web Flow 3.0.2 API — ValidationContext](https://docs.spring.io/spring-webflow/docs/3.0.2/api/org/springframework/binding/validation/ValidationContext.html): event hiện tại, principal, user value và MessageContext.
-- [Spring Framework — Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): tích hợp Bean Validation và LocalValidatorFactoryBean.
+- [Spring Web Flow 3.0.2 Reference — Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#validating-a-model): Bean Validation, validation groups, model methods, validator beans, and `ValidationContext`.
+- [Spring Web Flow 3.0.2 Reference — Suppressing Validation](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#suppressing-validation): using `validate="false"` to skip model validation for a view event while binding still runs.
+- [Spring Web Flow 3.0.2 Reference — Suppressing Binding](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#suppressing-binding): using `bind="false"` to skip both model binding and validation for an event.
+- [Spring Web Flow 3.0.2 Reference — Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#specifying-bindings-explicitly): binder allowlist and `required` checks.
+- [Spring Web Flow 3.0.2 API — ValidationContext](https://docs.spring.io/spring-webflow/docs/3.0.2/api/org/springframework/binding/validation/ValidationContext.html): current event, principal, user value, and `MessageContext`.
+- [Spring Framework — Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): Bean Validation integration and `LocalValidatorFactoryBean`.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khi validation không chạy, hãy kiểm tra từ ngoài vào trong: request có phát event không, view-state có model không, binding có thành công không, validator có được cấu hình/đăng ký không, method có đúng tên state và validation group có khớp không. Khi Back bị chặn, nhớ rằng validate="false" chỉ bỏ **model validation** nhưng vẫn bind dữ liệu; lỗi conversion hoặc required binding vẫn có thể xuất hiện, và transition action vẫn có thể từ chối rời state. bind="false" bỏ cả binding lẫn validation, phù hợp với Cancel khi cần bỏ dữ liệu dở dang. Hãy cấu hình riêng cho Next, Back và Cancel, kiểm thử event ID thật từ browser và giữ authorization/business rule ở service.
+When validation fails to run, inspect from the outside in: did the request emit an event, does the `view-state` declare a `model`, did binding succeed, is the validator configured/registered, does the method match the state name, and do validation groups align? When Back is blocked, remember that `validate="false"` skips only **model validation** while still running data binding; conversion errors or required bindings can still stop the request, and transition actions can still refuse to leave the state. `bind="false"` skips both binding and validation, making it ideal for Cancel when discarding incomplete edits. Configure Next, Back, and Cancel intentionally, test real browser event IDs, and keep authorization and business rules enforced in the service layer.

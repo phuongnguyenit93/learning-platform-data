@@ -1,159 +1,159 @@
-# URI, origin, scheme, host, port, path và query
+# URI, Origin, Scheme, Host, Port, Path, and Query
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Nền tảng HTTP** của module **INTEGRATION_API_REST**, bài học này giải thích cách đọc và xây dựng URI của một HTTP API: phần nào xác định origin, phần nào định danh tài nguyên, phần nào mang tham số và phần nào không được gửi đến server.
+In the **HTTP Foundations** chapter of the **INTEGRATION_API_REST** module, this lesson explains how to read and construct an HTTP API URI: which part determines the origin, which part identifies the resource, which part carries parameters, and which part is never sent to the server.
 
-Module tập trung vào thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP, cùng hợp đồng dữ liệu rõ ràng. Hiểu URI giúp bạn đặt đích request đúng, thiết kế phân trang và bộ lọc nhất quán, chọn đúng cache key, mô tả OpenAPI và kiểm thử API bằng Java/Spring hoặc công nghệ tương đương. URI không thay thế xác thực, phân quyền hoặc hợp đồng về retry và idempotency.
+The module focuses on REST API design based on resources, URIs, HTTP methods, and HTTP status codes, along with clear data contracts. Understanding URIs helps you set request targets accurately, design consistent pagination and filtering, choose proper cache keys, document OpenAPI specifications, and test APIs with Java/Spring or equivalent technologies. URIs do not replace authentication, authorization, or retry and idempotency contracts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách scheme, authority, host, port, path, query và fragment của một URI HTTP(S).
-- Xác định hai địa chỉ có cùng origin hay không.
-- Phân biệt biến trong path, tham số query và dữ liệu thuộc body hoặc header.
-- Giải thích percent-encoding, dấu `+`, ký tự phân cách và nguy cơ decode nhiều lần.
-- Dùng API URI của Java và builder của Spring mà không mã hóa lặp hoặc thay đổi cấu trúc ngoài ý muốn.
+- Separate the scheme, authority, host, port, path, query, and fragment of an HTTP(S) URI.
+- Determine whether two addresses share the same origin.
+- Distinguish path variables, query parameters, and data belonging in the body or headers.
+- Explain percent-encoding, the `+` character, delimiters, and the risk of multiple decoding passes.
+- Use Java's URI API and Spring's builders without double-encoding or unintentionally altering structure.
 
-## 1. URI và URL trong phạm vi HTTP API
+## 1. URI and URL in the Context of HTTP APIs
 
-**URI**, Uniform Resource Identifier, là một định danh theo một cú pháp có cấu trúc. **URL** là cách gọi nhấn mạnh vai trò định vị và truy cập một tài nguyên. Trong bài này, các địa chỉ HTTP(S) là những URI mà ứng dụng dùng làm URL để gửi request.
+A **URI** (Uniform Resource Identifier) is an identifier following a structured syntax. **URL** is the term emphasizing the role of locating and accessing a resource. In this lesson, HTTP(S) addresses are URIs that applications use as URLs to send requests.
 
-Không phải mọi URI đều có host hoặc port. Ví dụ, một URI dùng scheme khác có thể có cấu trúc khác. Các quy tắc về origin và cổng mặc định được trình bày ở đây tập trung vào HTTP và HTTPS; không áp dụng máy móc cho mọi scheme.
+Not every URI has a host or port. For instance, URIs using other schemes can have different structures. The rules for origin and default ports presented here focus on HTTP and HTTPS; do not apply them mechanically to every scheme.
 
-Một URI không tự nói tài nguyên được lưu trong bảng nào, chạy trên máy vật lý nào hoặc dùng Java class nào. Một domain có thể dẫn qua gateway và nhiều instance, trong khi tài nguyên vẫn được định danh bằng URI công khai ổn định.
+A URI does not by itself state which database table stores the resource, which physical machine runs it, or which Java class handles it. A single domain can route through a gateway and multiple instances while keeping resources identified by stable public URIs.
 
-Ví dụ xuyên suốt:
+Running example throughout this lesson:
 
 ```text
 https://api.example.test:8443/v1/orders/ord-123?include=items&lang=vi#summary
 ```
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 | --- | --- | --- |
-| Scheme | `https` | Xác định cơ chế truy cập và các quy tắc liên quan |
-| Authority | `api.example.test:8443` | Phần authority trong ví dụ, gồm host và port |
-| Host | `api.example.test` | Tên host đích |
-| Port | `8443` | Cổng được chỉ định tường minh |
-| Path | `/v1/orders/ord-123` | Đường dẫn của tài nguyên trong không gian URI đó |
-| Query | `include=items&lang=vi` | Phần query theo hợp đồng API |
-| Fragment | `summary` | Định danh phần hoặc trạng thái phía sử dụng URI; không gửi trong request target HTTP |
+| Scheme | `https` | Specifies the access mechanism and associated rules |
+| Authority | `api.example.test:8443` | The authority portion in this example, consisting of host and port |
+| Host | `api.example.test` | Target hostname |
+| Port | `8443` | Explicitly specified port |
+| Path | `/v1/orders/ord-123` | Resource path within that URI namespace |
+| Query | `include=items&lang=vi` | Query portion per the API contract |
+| Fragment | `summary` | Sub-resource or client-side state identifier; not sent in the HTTP request target |
 
-Dấu `?` mở đầu query, còn `#` mở đầu fragment; chúng không thuộc giá trị query và fragment trong bảng. Các dấu phân cách là một phần của cấu trúc URI, không phải ký tự có thể tùy ý thêm hoặc bỏ.
+`?` introduces the query, and `#` introduces the fragment; those delimiters are not part of the query and fragment values shown in the table. Delimiters are part of URI syntax, not characters to add or omit arbitrarily.
 
-## 2. Scheme, host, port và authority
+## 2. Scheme, Host, Port, and Authority
 
 ### 2.1. Scheme
 
-Scheme đứng trước dấu hai chấm đầu tiên của URI có scheme:
+The scheme precedes the first colon in a URI that has a scheme:
 
 ```text
 https://api.example.test/orders
 ^^^^^
 ```
 
-Với HTTP API:
+For HTTP APIs:
 
-- `http` và `https` là hai scheme khác nhau.
-- HTTPS sử dụng HTTP qua kênh được bảo vệ bằng TLS theo cơ chế của phiên bản giao thức liên quan.
-- Chọn `https` không tự xác thực người dùng hoặc phân quyền cho một đơn hàng.
-- Scheme không phải phiên bản HTTP. `https` không đồng nghĩa với HTTP/2, và URL thường không chứa phiên bản HTTP được thương lượng.
+- `http` and `https` are two distinct schemes.
+- HTTPS uses HTTP over a TLS-protected channel according to the mechanisms of the relevant protocol version.
+- Choosing `https` does not automatically authenticate users or authorize access to an order.
+- The scheme is not the HTTP version. `https` does not mean HTTP/2, and URLs normally do not contain the negotiated HTTP version.
 
-Tên scheme không phân biệt hoa thường. Tuy vậy, client và tài liệu thường dùng dạng chữ thường để giữ biểu diễn nhất quán.
+Scheme names are case-insensitive. Nevertheless, clients and documentation usually write them in lowercase for consistent representation.
 
-### 2.2. Host không phải path và cũng không phải một IP cố định
+### 2.2. Host Is Neither a Path Nor a Fixed IP
 
-Trong:
+In:
 
 ```text
 https://api.example.test/orders
 ```
 
-`api.example.test` là host; `/orders` là path. DNS và hạ tầng có thể ánh xạ host đến các địa chỉ khác nhau theo thời điểm hoặc vị trí mạng. Đổi một bản ghi DNS không tự đổi origin của URL đang dùng, vì origin dựa vào tên host trong URL, không dựa vào việc hai host có cùng IP hay không.
+`api.example.test` is the host; `/orders` is the path. DNS and infrastructure may map a host to different addresses depending on time or network location. Changing a DNS record does not automatically change the origin of the URL being used, because origin is based on the hostname in the URL, not whether two hosts resolve to the same IP.
 
-Host có thể là tên miền hoặc một địa chỉ IP theo cú pháp áp dụng. Với IPv6 trong authority, địa chỉ được đặt trong dấu ngoặc vuông để phân biệt các dấu hai chấm của địa chỉ với dấu phân cách port:
+A host may be a domain name or an IP address under the applicable syntax. For IPv6 inside an authority, the address is enclosed in square brackets to distinguish the address colons from the port separator:
 
 ```text
 https://[2001:db8::10]:8443/orders
 ```
 
-Trong ví dụ này, `8443` là port; không được tách authority bằng cách lấy mọi dấu hai chấm như thể đó là các trường độc lập.
+In this example, `8443` is the port; you must not split the authority on every colon as if they were independent fields.
 
-Với tên miền ASCII thông thường, so sánh host không phân biệt hoa thường. Quy tắc đó không cho phép tự chuyển cả path và query thành chữ thường.
+For ordinary ASCII domain names, host comparison is case-insensitive. That rule does not permit lowercasing the entire path and query.
 
-### 2.3. Port và cổng mặc định
+### 2.3. Port and Default Ports
 
-Port là cổng của dịch vụ được truy cập tại authority đó. Các cổng mặc định trong phạm vi bài học:
+The port is the service port accessed at that authority. Default ports within the scope of this lesson:
 
-| Scheme | Cổng mặc định |
+| Scheme | Default Port |
 | --- | --- |
 | `http` | `80` |
 | `https` | `443` |
 
-Vì thế:
+Therefore:
 
 ```text
 https://api.example.test/orders
 https://api.example.test:443/orders
 ```
 
-có cùng scheme, host và cổng hiệu lực. Ngược lại, `https://api.example.test:8443/orders` dùng một cổng khác.
+have the same scheme, host, and effective port. By contrast, `https://api.example.test:8443/orders` uses a different port.
 
-Bỏ port nghĩa là áp dụng mặc định của scheme, không phải “dùng bất kỳ cổng nào server đang chạy”. Nếu ứng dụng chỉ được mở ở cổng `8080`, URI không có port với scheme `http` vẫn nhắm tới cổng `80`, trừ khi có hạ tầng chuyển tiếp phù hợp.
+Omitting the port means applying the scheme's default, not "whichever port the server happens to be listening on." If an application only listens on port `8080`, an `http` URI without a port still targets port `80`, unless appropriate forwarding infrastructure is in place.
 
-### 2.4. Authority và thông tin người dùng
+### 2.4. Authority and User Information
 
-Trong cú pháp URI tổng quát, authority có thể chứa các thành phần ngoài host và port, chẳng hạn userinfo. Tuy nhiên, không nên đưa mật khẩu hoặc access token vào authority của URL API. Hợp đồng HTTP cần sử dụng cơ chế xác thực phù hợp, thường qua các header hoặc cơ chế đã công bố.
+In general URI syntax, an authority can contain components besides host and port, such as userinfo. However, you should not put passwords or access tokens into the authority of an API URL. HTTP contracts should use proper authentication mechanisms, typically via headers or published schemes.
 
-Các ví dụ trong bài chỉ dùng authority dạng host và port tùy chọn. Đừng coi authority luôn là một chuỗi có thể tách an toàn bằng một thao tác `split(":")`.
+The examples in this lesson only use authorities consisting of a host and an optional port. Never assume an authority can always be safely split using a single `split(":")` call.
 
-## 3. Origin: bộ ba scheme, host và cổng hiệu lực
+## 3. Origin: The Tuple of Scheme, Host, and Effective Port
 
-### 3.1. Origin không bao gồm path và query
+### 3.1. Origin Excludes Path and Query
 
-Với các URL HTTP(S) thông thường trong bài, origin được xác định bằng:
+For ordinary HTTP(S) URLs in this lesson, the origin is determined by:
 
 ```text
 (scheme, host, effective port)
 ```
 
-Origin của URL xuyên suốt là:
+The origin of the running example URL is:
 
 ```text
 https://api.example.test:8443
 ```
 
-Path `/v1/orders/ord-123`, query và fragment không tham gia bộ ba này. Hai tài nguyên khác nhau vẫn có thể thuộc cùng origin.
+The path `/v1/orders/ord-123`, query, and fragment do not participate in this tuple. Two different resources can still belong to the same origin.
 
-Ví dụ, lấy `https://api.example.test/orders` làm mốc:
+For example, using `https://api.example.test/orders` as the reference:
 
-| URL so sánh | Cùng origin? | Giải thích |
+| Comparison URL | Same Origin? | Explanation |
 | --- | --- | --- |
-| `https://api.example.test/products` | Có | Chỉ thay path |
-| `https://api.example.test/orders?page=2` | Có | Chỉ thay query |
-| `https://API.EXAMPLE.TEST:443/orders` | Có | Host ASCII tương đương và cổng hiệu lực đều là 443 |
-| `http://api.example.test/orders` | Không | Scheme khác |
-| `https://api.example.test:8443/orders` | Không | Cổng hiệu lực khác |
-| `https://admin.example.test/orders` | Không | Host khác |
-| `https://example.test/orders` | Không | Host khác, dù có phần tên miền liên quan |
+| `https://api.example.test/products` | Yes | Only the path differs |
+| `https://api.example.test/orders?page=2` | Yes | Only the query differs |
+| `https://API.EXAMPLE.TEST:443/orders` | Yes | Equivalent ASCII host and both have effective port 443 |
+| `http://api.example.test/orders` | No | Different scheme |
+| `https://api.example.test:8443/orders` | No | Different effective port |
+| `https://admin.example.test/orders` | No | Different host |
+| `https://example.test/orders` | No | Different host, even though domains are related |
 
-`http://localhost:8080` và `http://127.0.0.1:8080` cũng khác origin. Việc chúng có thể dẫn tới cùng máy không làm chuỗi host trở thành giống nhau.
+`http://localhost:8080` and `http://127.0.0.1:8080` also have different origins. Reaching the same machine does not make the two host strings identical.
 
-### 3.2. Origin trong chính sách trình duyệt
+### 3.2. Origin in Browser Policies
 
-Trình duyệt dùng origin trong các cơ chế như same-origin policy và CORS. Một trang tại `https://shop.example.test` gọi API tại `https://api.example.test` là tương tác khác origin, dù hai host có chung phần `example.test`.
+Browsers use origin in mechanisms such as the same-origin policy and CORS. A page at `https://shop.example.test` calling an API at `https://api.example.test` is a cross-origin interaction, even though both hosts share `example.test`.
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-- Cùng origin không có nghĩa người dùng được phép đọc mọi tài nguyên của origin đó.
-- Khác origin không có nghĩa một Java HTTP client không thể gửi request.
-- CORS chủ yếu quy định hành vi truy cập từ môi trường trình duyệt; nó không thay thế xác thực hoặc phân quyền tại server.
-- Cùng site và cùng origin là các khái niệm khác nhau; không suy ra origin chỉ từ tên miền gốc.
+- Same origin does not mean a user is authorized to read every resource on that origin.
+- Different origin does not prevent a Java HTTP client from sending a request.
+- CORS primarily governs access behavior from browser environments; it does not replace authentication or authorization on the server.
+- Same-site and same-origin are different concepts; do not infer origin solely from the root domain.
 
-Bài này dùng origin để hiểu ranh giới địa chỉ. Cấu hình CORS và các chính sách trình duyệt chi tiết là một vấn đề riêng.
+This lesson uses origin to clarify address boundaries. Detailed CORS configuration and browser policies are separate topics.
 
-### 3.3. Origin, Host và header Origin khác vai trò
+### 3.3. Origin, Host, and the Origin Header Serve Different Roles
 
-Giả sử trang web ở `https://shop.example.test` gửi request đến API:
+Suppose a web page at `https://shop.example.test` sends a request to the API:
 
 ```http
 GET /orders/ord-123 HTTP/1.1
@@ -161,50 +161,50 @@ Host: api.example.test
 Origin: https://shop.example.test
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Host` là authority đích của request HTTP/1.1.
-- `Origin` mô tả origin của phía khởi tạo theo cơ chế có liên quan của client.
-- Hai header không bắt buộc có cùng giá trị.
-- Không phải mọi request đều có header `Origin`.
+- `Host` is the target authority of the HTTP/1.1 request.
+- `Origin` describes the initiator's origin per the client's relevant mechanism.
+- The two headers do not have to carry the same value.
+- Not every request includes an `Origin` header.
 
-Header `Origin` không chứa path hay query trong dạng thông thường này. Nó cũng không phải chứng nhận danh tính: một client ngoài trình duyệt có thể tự tạo header, nên server không dựa riêng vào đó để cấp quyền nghiệp vụ.
+The `Origin` header contains neither a path nor a query in this typical form. Nor is it proof of identity: a non-browser client can forge headers, so the server must not rely on it alone to grant business permissions.
 
-## 4. Path: đường dẫn trong không gian tài nguyên
+## 4. Path: Route Within the Resource Space
 
-### 4.1. Segment không phải thư mục trên ổ đĩa
+### 4.1. Segments Are Not Directories on Disk
 
 ```text
 /v1/orders/ord-123/items
 ```
 
-Path trên có các segment như `v1`, `orders`, `ord-123` và `items`, phân cách bởi dấu `/`. Các segment này là một phần của hợp đồng định danh; chúng không buộc server có thư mục `orders` hoặc bảng database tên tương ứng.
+This path has segments `v1`, `orders`, `ord-123`, and `items`, separated by `/`. These segments are part of the identification contract; they do not force the server to have an `orders` directory or a database table of the same name.
 
-Trong thiết kế tài nguyên:
+In resource design:
 
-- `/orders` có thể định danh tập đơn hàng.
-- `/orders/ord-123` có thể định danh một đơn hàng.
-- `/orders/ord-123/items` có thể định danh tập mục hàng của đơn đó.
+- `/orders` may identify the collection of orders.
+- `/orders/ord-123` may identify a single order.
+- `/orders/ord-123/items` may identify the collection of line items for that order.
 
-Đây là các lựa chọn mô hình hóa API, không phải ý nghĩa tự động của mọi chuỗi path giống nhau. HTTP method và hợp đồng mới cho biết request thực hiện tương tác nào với đích đó.
+These are API modeling choices, not automatic meanings inherent to any similar path string. The HTTP method and contract indicate what interaction the request performs against that target.
 
-### 4.2. Biến path là ký hiệu của tài liệu và framework
+### 4.2. Path Variables Are Documentation and Framework Notation
 
 ```text
 /v1/orders/{orderId}
 ```
 
-là một mẫu trong tài liệu hoặc router. Request thực tế thường là:
+is a pattern in documentation or a router. An actual request typically looks like:
 
 ```text
 /v1/orders/ord-123
 ```
 
-Tên `orderId` không được gửi như metadata riêng trên wire. Framework khớp mẫu rồi cung cấp giá trị tương ứng, chẳng hạn qua `@PathVariable("orderId")` trong Spring.
+The name `orderId` is not sent as separate metadata on the wire. The framework matches the pattern and supplies the corresponding value, for example via `@PathVariable("orderId")` in Spring.
 
-### 4.3. Hoa thường, dấu slash cuối và chuẩn hóa
+### 4.3. Case Sensitivity, Trailing Slashes, and Normalization
 
-Không mặc định các URI sau là tương đương:
+Do not assume the following URIs are equivalent:
 
 ```text
 /orders/ord-123
@@ -213,186 +213,186 @@ Không mặc định các URI sau là tương đương:
 /orders//ord-123
 ```
 
-Path nói chung được xử lý có phân biệt hoa thường, trừ khi ứng dụng công bố quy tắc khác. Dấu slash cuối hoặc slash lặp cũng có thể làm thay đổi đường dẫn. Server có thể thiết kế redirect hoặc alias, nhưng đó là hành vi cần được thống nhất giữa router, proxy, client và cache.
+Paths are generally treated as case-sensitive unless the application publishes another rule. Trailing or repeated slashes can also alter the path. A server may configure redirects or aliases, but that behavior must be aligned across routers, proxies, clients, and caches.
 
-Không tự chuyển toàn bộ URL sang chữ thường, xóa slash hoặc sửa path vì cho rằng đó chỉ là định dạng. Việc chuẩn hóa cú pháp không đồng nghĩa với việc biết hai tài nguyên có cùng ý nghĩa nghiệp vụ.
+Do not automatically lowercase entire URLs, strip trailing slashes, or rewrite paths assuming it is merely formatting. Syntactic normalization does not tell you whether two resources share the same business meaning.
 
-## 5. Query: cấu trúc do hợp đồng API diễn giải
+## 5. Query: Structure Interpreted by the API Contract
 
-### 5.1. Query bắt đầu sau dấu hỏi
+### 5.1. Query Begins After the Question Mark
 
 ```text
 /v1/orders?status=PENDING&page=0&size=20
 ```
 
-Trong cách biểu diễn tham số thường gặp, query gồm các cặp tên–giá trị phân cách bằng `&`:
+In this common parameter representation, the query consists of name–value pairs separated by `&`:
 
-| Tên | Giá trị văn bản | Ý nghĩa theo hợp đồng ví dụ |
+| Name | Textual Value | Meaning per Example Contract |
 | --- | --- | --- |
-| `status` | `PENDING` | Lọc đơn theo trạng thái |
-| `page` | `0` | Lấy trang đầu, vì API này quy định bắt đầu từ 0 |
-| `size` | `20` | Kích thước trang yêu cầu |
+| `status` | `PENDING` | Filter orders by status |
+| `page` | `0` | Retrieve the first page, since this API is 0-indexed |
+| `size` | `20` | Requested page size |
 
-HTTP và cú pháp URI không tự quy định API phải phân trang theo số trang, bắt đầu từ 0, hoặc dùng một tên parameter cụ thể. Một API khác có thể dùng cursor và các tên khác.
+HTTP and URI syntax do not prescribe that an API must paginate by page number, start at 0, or use specific parameter names. Another API might use cursors and different names.
 
-Query là một phần của URI, không phải phần metadata có thể bỏ qua tùy ý. Hai URI có query khác nhau có thể dẫn tới tập dữ liệu, thứ tự hoặc biểu diễn khác nhau và thường cần được phân biệt khi lưu cache.
+The query is part of the URI, not optional metadata that can be arbitrarily dropped. Two URIs with different queries can produce different datasets, ordering, or representations and usually must be distinguished in caches.
 
-### 5.2. Query không luôn là một map đơn giản
+### 5.2. Queries Are Not Always a Simple Map
 
-Hợp đồng cần quy định các trường hợp sau:
+The contract needs to specify the following cases:
 
-| Dạng query | Câu hỏi cần trả lời |
+| Query Shape | Question to Answer |
 | --- | --- |
-| `tag=java&tag=spring` | Lặp key tạo danh sách, lấy giá trị đầu, lấy giá trị cuối hay bị từ chối? |
-| `sort=createdAt&sort=id` | Thứ tự các giá trị có xác định ưu tiên sắp xếp không? |
-| `q=` | Chuỗi rỗng có hợp lệ không? |
-| Không có `q` | Thiếu parameter khác chuỗi rỗng thế nào? |
-| `active=false` | Chấp nhận những dạng boolean nào? |
-| `size=-1` | Lỗi kiểu dữ liệu hay giá trị nằm ngoài phạm vi cho phép? |
+| `tag=java&tag=spring` | Does a repeated key form a list, take the first value, take the last value, or get rejected? |
+| `sort=createdAt&sort=id` | Does the order of values determine sort priority? |
+| `q=` | Is an empty string valid? |
+| Missing `q` | How does an omitted parameter differ from an empty string? |
+| `active=false` | Which boolean representations are accepted? |
+| `size=-1` | Is this a type error or an out-of-range value? |
 
-Một parser biến query thành map một giá trị có thể làm mất dữ liệu khi key lặp. Ngược lại, tự sắp xếp toàn bộ query để “chuẩn hóa” có thể thay đổi ý nghĩa nếu thứ tự quan trọng theo hợp đồng.
+A parser that turns a query into a single-value map can silently drop data when keys repeat. Conversely, sorting all query pairs to "normalize" them can change meaning if order matters under the contract.
 
-Với query chỉ có các bộ lọc độc lập, ứng dụng có thể quy định thứ tự các cặp không ảnh hưởng kết quả. Nhưng đó không phải quy tắc suy ra được cho mọi URI hoặc mọi cơ chế ký request.
+For queries with only independent filters, an application may specify that pair order does not affect results. But that cannot be assumed for every URI or every request-signing mechanism.
 
-### 5.3. Path, query, header và body không hoán đổi tùy ý
+### 5.3. Path, Query, Headers, and Body Are Not Arbitrarily Interchangeable
 
-| Nhu cầu trong ví dụ | Vị trí phù hợp theo hợp đồng |
+| Need in Example | Appropriate Location per Contract |
 | --- | --- |
-| Chọn đơn hàng `ord-123` | Path `/orders/ord-123` |
-| Lọc tập đơn hàng hoặc phân trang | Query như `status`, `page`, `size` |
-| Gửi danh sách mặt hàng để tạo đơn | Request body theo schema |
-| Gửi media type mong muốn | Header `Accept` |
-| Gửi thông tin xác thực theo cơ chế Bearer | Header `Authorization` |
+| Select order `ord-123` | Path `/orders/ord-123` |
+| Filter order collection or paginate | Query parameters such as `status`, `page`, `size` |
+| Submit list of items to create an order | Request body per schema |
+| Specify desired response media type | `Accept` header |
+| Send Bearer authentication credentials | `Authorization` header |
 
-Đây là lựa chọn cho một hợp đồng cụ thể, không phải khẳng định mọi định danh bắt buộc nằm trong path. Điều quan trọng là client và server thống nhất nguồn dữ liệu và ý nghĩa của nó.
+These are choices for a concrete contract, not a claim that every identifier must live in the path. What matters is that client and server agree on each data source and its meaning.
 
-Không dùng query như nơi mặc định để đặt mật khẩu hoặc token. URI thường xuất hiện trong log và các công cụ chẩn đoán; cơ chế xác thực cần được thiết kế ở đúng ranh giới của hợp đồng. Đưa giá trị vào header cũng không tự thay thế các biện pháp bảo vệ và quản lý log phù hợp.
+Do not use the query string as the default place for passwords or tokens. URIs frequently appear in logs and diagnostic tools; authentication credentials should be designed at the proper contract boundary. Placing values in headers also does not replace proper protection and log sanitization.
 
-## 6. Fragment: phần không được gửi trong request target
+## 6. Fragment: Never Sent in the Request Target
 
-Trong:
+In:
 
 ```text
 https://api.example.test/orders/ord-123?include=items#summary
 ```
 
-fragment là `summary`. Khi gửi request HTTP trực tiếp theo dạng thông thường của HTTP/1.1, client gửi:
+the fragment is `summary`. When sending a standard HTTP/1.1 direct request, the client sends:
 
 ```http
 GET /orders/ord-123?include=items HTTP/1.1
 Host: api.example.test
 ```
 
-Không có `#summary` trong request target. Server không thể dùng fragment làm bộ lọc chỉ bằng cách chờ router đọc nó.
+`#summary` is absent from the request target. A server cannot use the fragment as a filter simply by waiting for its router to read it.
 
-Trình duyệt hoặc ứng dụng có thể dùng fragment để điều hướng trong tài liệu, biểu đạt trạng thái giao diện hoặc thực hiện hành vi phù hợp với kiểu tài nguyên. Nếu mã client chủ động lấy fragment rồi đưa vào query, body hoặc một request khác, server mới nhận dữ liệu qua phần được gửi đó.
+Browsers or applications may use the fragment to navigate within a document, express UI state, or perform resource-type-specific actions. Only if client code explicitly reads the fragment and places it into a query, body, or separate request does the server receive that data through the transmitted part.
 
-Vì vậy:
+Thus:
 
 ```text
 /products?q=C#
 /products?q=C%23
 ```
 
-không có cùng cấu trúc. Ở dòng đầu, `#` mở đầu fragment và query chỉ chứa `q=C`. Ở dòng sau, `%23` biểu diễn ký tự `#` bên trong giá trị query, chẳng hạn khi tìm ngôn ngữ C#.
+do not have the same structure. In the first line, `#` starts a fragment and the query contains only `q=C`. In the second line, `%23` represents a literal `#` inside the query value, such as when searching for the C# language.
 
-## 7. Percent-encoding: mã hóa dữ liệu bên trong cấu trúc
+## 7. Percent-Encoding: Encoding Data Inside Structure
 
-### 7.1. Mã hóa byte, không xóa ý nghĩa dấu phân cách
+### 7.1. Encoding Bytes Without Destroying Delimiters
 
-Percent-encoding dùng dạng `%HH` để biểu diễn một byte. Với ký tự ngoài ASCII, thường cần chuyển ký tự thành các byte UTF-8 rồi percent-encode theo vị trí và quy tắc được sử dụng.
+Percent-encoding uses `%HH` to represent a byte. For non-ASCII characters, characters are typically encoded as UTF-8 bytes first and then percent-encoded according to position and applicable rules.
 
-Ví dụ dữ liệu tìm kiếm:
+For example, the search term:
 
 ```text
 Bàn phím
 ```
 
-có thể được biểu diễn trong giá trị query bằng:
+can be represented in a query value as:
 
 ```text
 B%C3%A0n%20ph%C3%ADm
 ```
 
-Các chuỗi `%C3%A0` và `%C3%AD` biểu diễn các byte UTF-8 của ký tự có dấu; `%20` biểu diễn dấu cách.
+`%C3%A0` and `%C3%AD` represent the UTF-8 bytes of the accented characters; `%20` represents a space.
 
-Một số ký tự cần chú ý:
+Characters requiring attention:
 
-| Ký tự dữ liệu | Dạng percent-encoded | Ý nghĩa cần giữ |
+| Data Character | Percent-Encoded Form | Meaning Preserved |
 | --- | --- | --- |
-| Dấu cách | `%20` | Một dấu cách trong dữ liệu |
-| `+` | `%2B` | Dấu cộng thực sự |
-| `&` | `%26` | Dữ liệu, không phải dấu tách cặp query |
-| `=` | `%3D` | Dữ liệu, không phải dấu tách tên và giá trị theo quy ước tham số |
-| `#` | `%23` | Dữ liệu, không phải bắt đầu fragment |
-| `%` | `%25` | Dấu phần trăm thực sự |
-| `/` | `%2F` | Slash được mã hóa; cách chấp nhận và xử lý trong path cần hợp đồng rõ |
+| Space | `%20` | A literal space in data |
+| `+` | `%2B` | A literal plus sign |
+| `&` | `%26` | Data, not a query pair delimiter |
+| `=` | `%3D` | Data, not a parameter name–value separator |
+| `#` | `%23` | Data, not the start of a fragment |
+| `%` | `%25` | A literal percent sign |
+| `/` | `%2F` | Encoded slash; acceptance and handling in paths require a clear contract |
 
-Không encode nguyên URL như thể mọi ký tự đều là dữ liệu. Nếu dấu `:`, `/`, `?` và `&` đang làm nhiệm vụ cấu trúc, việc mã hóa cả chuỗi có thể phá cấu trúc đích muốn gọi.
+Do not encode an entire URL as if every character were raw data. If `:`, `/`, `?`, and `&` serve structural roles, encoding the whole string breaks the intended target structure.
 
-### 7.2. Dấu cộng không phải lúc nào cũng là dấu cách
+### 7.2. The Plus Sign Does Not Always Mean Space
 
-Trong mã hóa form `application/x-www-form-urlencoded`, dấu `+` thường biểu diễn dấu cách. Nhiều thư viện query parameter cũng sử dụng quy ước này.
+In `application/x-www-form-urlencoded` form encoding, `+` commonly represents a space. Many query parameter libraries follow this convention as well.
 
-Tuy nhiên, `+` không có nghĩa dấu cách một cách phổ quát trong mọi thành phần URI. Nếu giá trị tìm kiếm là:
+However, `+` does not universally mean space across all URI components. If the search value is:
 
 ```text
 C++
 ```
 
-một cách biểu diễn rõ ràng khi truyền dấu cộng trong query là:
+a clear way to transmit literal plus signs in a query is:
 
 ```text
 q=C%2B%2B
 ```
 
-Nếu gửi `q=C++` vào một parser áp dụng quy tắc form, giá trị nhận được có thể là chữ `C` theo sau bởi hai dấu cách. Client và server phải dùng cùng hợp đồng mã hóa.
+If you send `q=C++` to a parser applying form rules, the received value may become `C` followed by two spaces. Client and server must share the same encoding contract.
 
-`java.net.URLEncoder` tạo dữ liệu theo quy tắc form, không phải công cụ mã hóa nguyên URI hoặc mọi path segment. Nó có thể phù hợp với một giá trị query theo quy ước form, nhưng không được sử dụng cho toàn bộ URL rồi mong mọi phần vẫn giữ đúng cấu trúc.
+`java.net.URLEncoder` produces data according to form-encoding rules, not as a tool for encoding full URIs or arbitrary path segments. It may suit a form-convention query value, but must not be applied to an entire URL expecting structure to remain intact.
 
-### 7.3. Không decode toàn query trước khi tìm ranh giới tham số
+### 7.3. Never Decode the Entire Query Before Splitting Parameter Boundaries
 
-Xét raw query:
+Consider the raw query:
 
 ```text
 q=A%26B&sort=name
 ```
 
-Theo hợp đồng tên–giá trị thông thường, có hai parameter:
+Under standard name–value conventions, there are two parameters:
 
 ```text
 q    = A&B
 sort = name
 ```
 
-Nếu decode toàn query trước thành `q=A&B&sort=name` rồi mới chia theo `&`, một dấu `&` thuộc dữ liệu đã bị biến thành dấu phân cách. Cách đúng là dùng parser hiểu cấu trúc và decode từng thành phần theo quy tắc tương ứng.
+If you decode the entire query first into `q=A&B&sort=name` and then split on `&`, a literal `&` in the data turns into a delimiter. The right approach is to use a structure-aware parser that decodes each component according to the corresponding rules.
 
-Tương tự, decode nhiều lần có thể thay đổi cấu trúc:
+Similarly, multiple decoding passes can alter structure:
 
 ```text
-%252F  -- decode một lần -->  %2F
-%2F    -- decode lần nữa -->  /
+%252F  -- decode once -->  %2F
+%2F    -- decode again --> /
 ```
 
-Đây không phải những trạng thái có thể coi là tương đương tùy ý. Tránh việc client, proxy và ứng dụng cùng decode lặp mà không có quy ước rõ.
+These are not states that can be treated as arbitrarily equivalent. Avoid having client, proxy, and application repeatedly decode without a clear convention.
 
-### 7.4. Slash mã hóa trong path cần được xem xét riêng
+### 7.4. Encoded Slashes in Paths Require Separate Consideration
 
-Một ID chứa slash không tự trở thành một segment an toàn chỉ vì client thay `/` bằng `%2F`. Server, proxy hoặc router có thể từ chối, giữ nguyên hoặc xử lý encoded slash theo các quy tắc khác nhau.
+An ID containing a slash does not automatically become a safe single path segment just because a client replaces `/` with `%2F`. Servers, proxies, and routers may reject, preserve, or decode encoded slashes under different rules.
 
-Hợp đồng nên xác định miền ký tự của ID và cách truyền chúng. Nếu ID được giới hạn ở chữ, số và một số ký tự rõ ràng như dấu gạch ngang, nhiều vấn đề định tuyến sẽ đơn giản hơn. Không mở rộng miền ID tùy ý chỉ dựa vào việc một URI builder chấp nhận chuỗi đầu vào.
+The contract should define the allowed character domain for IDs and how they are passed. Restricting IDs to letters, digits, and clear characters like hyphens simplifies routing considerably. Do not expand the ID character set arbitrarily merely because a URI builder accepts any input string.
 
-## 8. URI reference và cách phân giải địa chỉ tương đối
+## 8. URI References and Resolving Relative Addresses
 
-### 8.1. Có scheme và không có scheme
+### 8.1. With Scheme vs. Without Scheme
 
-Một URI reference có thể là URI có scheme:
+A URI reference can be a URI with a scheme:
 
 ```text
 https://api.example.test/v1/orders/ord-123
 ```
 
-hoặc một tham chiếu tương đối cần base URI:
+or a relative reference requiring a base URI:
 
 ```text
 ord-123
@@ -400,19 +400,19 @@ ord-123
 /v1/orders/ord-123
 ```
 
-Một tham chiếu bắt đầu bằng `//` cung cấp authority mới và kế thừa scheme từ base. Nó không phải cùng trường hợp với một path bắt đầu bằng một dấu `/`.
+A reference starting with `//` supplies a new authority and inherits the scheme from the base. It is not the same case as a path starting with a single `/`.
 
-### 8.2. Base URI quyết định kết quả
+### 8.2. The Base URI Determines the Result
 
-Với base:
+Given the base:
 
 ```text
 https://api.example.test/v1/orders/
 ```
 
-các tham chiếu có kết quả như sau:
+relative references resolve as follows:
 
-| Reference | Kết quả sau phân giải |
+| Reference | Resolved Result |
 | --- | --- |
 | `ord-123` | `https://api.example.test/v1/orders/ord-123` |
 | `../products/prd-10` | `https://api.example.test/v1/products/prd-10` |
@@ -420,29 +420,29 @@ các tham chiếu có kết quả như sau:
 | `//files.example.test/report.pdf` | `https://files.example.test/report.pdf` |
 | `https://partner.example.test/orders` | `https://partner.example.test/orders` |
 
-Dấu slash cuối của base rất quan trọng:
+A trailing slash in the base matters greatly:
 
 ```text
-Base: https://api.example.test/v1/orders/
-Ref:  ord-123
-Kết quả: https://api.example.test/v1/orders/ord-123
+Base:   https://api.example.test/v1/orders/
+Ref:    ord-123
+Result: https://api.example.test/v1/orders/ord-123
 
-Base: https://api.example.test/v1/orders
-Ref:  ord-123
-Kết quả: https://api.example.test/v1/ord-123
+Base:   https://api.example.test/v1/orders
+Ref:    ord-123
+Result: https://api.example.test/v1/ord-123
 ```
 
-Ở trường hợp thứ hai, segment cuối của path base được thay khi phân giải relative path. Không thể thay thuật toán phân giải bằng việc nối thêm dấu `/` vào mọi chuỗi.
+In the second case, the final segment of the base path is replaced when resolving the relative path. You cannot replace standard resolution algorithms by blindly appending `/` to every string.
 
-### 8.3. Liên kết trong API
+### 8.3. Links in APIs
 
-Header `Location` sau khi tạo tài nguyên hoặc các liên kết trong body có thể chứa URI reference. Client phải hiểu base nào được dùng và có cho phép đi sang origin khác hay không theo hợp đồng.
+`Location` headers after resource creation or links inside bodies can contain URI references. Clients must know which base URI applies and whether cross-origin targets are permitted under the contract.
 
-Một liên kết bắt đầu bằng `/` giữ scheme và authority khi phân giải theo base thông thường, nhưng đi từ gốc path. Nếu API được công bố dưới prefix `/api`, một `Location: /orders/ord-123` có thể bỏ mất prefix đó. Cần tạo liên kết phù hợp với địa chỉ công khai, không chỉ với route nội bộ của ứng dụng.
+A link starting with `/` preserves the scheme and authority when resolved against a typical base, but resolves from the path root. If an API is published under a `/api` prefix, `Location: /orders/ord-123` may omit that prefix. Links should be constructed against the public address, not solely against internal application routes.
 
-## 9. Làm việc với URI trong Java
+## 9. Working with URIs in Java
 
-### 9.1. Đọc từng thành phần bằng java.net.URI
+### 9.1. Reading Individual Components with java.net.URI
 
 ```java
 URI target = URI.create(
@@ -457,7 +457,7 @@ System.out.println(target.getRawQuery());
 System.out.println(target.getRawFragment());
 ```
 
-`URI` thuộc `java.net`. Kết quả tương ứng:
+`URI` belongs to `java.net`. Corresponding output:
 
 ```text
 https
@@ -468,20 +468,20 @@ include=items&lang=vi
 summary
 ```
 
-Điểm quan trọng là `URI` giúp phân tích cú pháp, không tự chứng minh server tồn tại hoặc tài nguyên có thể truy cập. Một URI reference còn có thể là tương đối; khi đó các thành phần như scheme và host có thể không có giá trị.
+Crucially, `URI` parses syntax; it does not prove that a server exists or that a resource is reachable. A URI reference may also be relative, in which case components like scheme and host can be absent.
 
-### 9.2. Port bị bỏ trống không được tự điền trong getPort
+### 9.2. Omitted Ports Are Not Filled In by getPort
 
 ```java
 URI target = URI.create("https://api.example.test/orders");
 System.out.println(target.getPort());
 ```
 
-Kết quả là `-1`, biểu thị không có port tường minh. Khi tính origin HTTP(S), ứng dụng phải xét cổng hiệu lực `443` cho `https` hoặc `80` cho `http`, thay vì coi `-1` là một cổng mạng thực tế.
+The result is `-1`, indicating no explicit port was specified. When computing an HTTP(S) origin, the application must use the effective port `443` for `https` or `80` for `http`, rather than treating `-1` as an actual network port.
 
-`URI.equals()` cũng không phải một hàm kiểm tra same-origin. So sánh URI và xác định origin là hai bài toán khác nhau; origin chỉ xét scheme, host và cổng hiệu lực theo quy tắc phù hợp.
+`URI.equals()` is also not a same-origin check. Comparing URIs and determining origin are two separate problems; origin considers only scheme, host, and effective port under the applicable rules.
 
-### 9.3. Raw component khác decoded component
+### 9.3. Raw Components Differ from Decoded Components
 
 ```java
 URI target = URI.create(
@@ -491,18 +491,18 @@ System.out.println(target.getRawQuery());
 System.out.println(target.getQuery());
 ```
 
-Kết quả:
+Output:
 
 ```text
 q=A%26B
 q=A&B
 ```
 
-`getQuery()` không trả một map parameter. Nó trả thành phần query đã được decode theo cơ chế của `URI`. Nếu lấy kết quả này rồi tách theo `&`, bạn có thể làm mất ranh giới dữ liệu như đã phân tích ở trên.
+`getQuery()` does not return a parameter map. It returns the query component decoded according to `URI`'s mechanism. If you take that result and split it on `&`, you break data boundaries as analyzed earlier.
 
-Hãy dùng parser parameter của framework hoặc thư viện phù hợp với hợp đồng query. Tương tự, không tự decode tiếp một giá trị mà router hoặc request parser đã decode.
+Use your framework's parameter parser or a library aligned with your query contract. Likewise, do not manually decode a value again if the router or request parser has already decoded it.
 
-### 9.4. Phân giải reference bằng resolve
+### 9.4. Resolving References with resolve
 
 ```java
 URI base = URI.create("https://api.example.test/v1/orders/");
@@ -511,23 +511,23 @@ URI detail = base.resolve("ord-123");
 System.out.println(detail);
 ```
 
-Kết quả:
+Output:
 
 ```text
 https://api.example.test/v1/orders/ord-123
 ```
 
-`resolve` xử lý reference theo base; nó không có nghĩa mọi đầu vào đều giữ nguyên origin. Một reference cung cấp scheme hoặc authority mới có thể đổi đích như các ví dụ trước.
+`resolve` resolves a reference relative to a base; it does not guarantee every input keeps the same origin. A reference providing a new scheme or authority can change the target as shown in earlier examples.
 
-`normalize()` có thể chuẩn hóa những thành phần cú pháp được API đó hỗ trợ, chẳng hạn xử lý dot segment trong path. Nó không biết quy tắc nghiệp vụ, không xác định tài nguyên tương đương và không thay thế việc kiểm tra đích có phù hợp hợp đồng hay không.
+`normalize()` can normalize syntactic components supported by that API, such as resolving dot segments in a path. It knows nothing about business rules, does not determine resource equivalence, and does not replace validating whether the target matches the contract.
 
-Các parser URI và URL trong những môi trường khác nhau cũng không nhất thiết có mọi quy tắc xử lý đầu vào giống nhau. Không dùng hành vi một trình duyệt chấp nhận một chuỗi để kết luận `java.net.URI` sẽ phân tích chuỗi đó giống hệt, hoặc ngược lại.
+URI and URL parsers across different environments also do not necessarily share identical input-handling rules. Do not rely on a browser accepting a string to conclude `java.net.URI` will parse it identically, or vice versa.
 
-## 10. Xây dựng URI và nhận parameter trong Spring
+## 10. Building URIs and Receiving Parameters in Spring
 
-### 10.1. Truyền dữ liệu thô vào builder theo đúng chế độ
+### 10.1. Passing Raw Data into the Builder in the Right Mode
 
-Ví dụ dùng Spring Web và `Map.of` của JDK 9 trở lên. Các biến template được encode sau khi mở rộng theo cách builder đã cấu hình:
+This example uses Spring Web and `Map.of` from JDK 9+. Template variables are encoded after expansion according to the builder's configuration:
 
 ```java
 URI target = UriComponentsBuilder
@@ -543,23 +543,23 @@ URI target = UriComponentsBuilder
 System.out.println(target);
 ```
 
-`URI` thuộc `java.net`, `Map` thuộc `java.util`, còn `UriComponentsBuilder` thuộc `org.springframework.web.util`.
+`URI` is in `java.net`, `Map` is in `java.util`, and `UriComponentsBuilder` is in `org.springframework.web.util`.
 
-Kết quả:
+Output:
 
 ```text
 https://api.example.test/v1/products?q=C%2B%2B%20%26%20Java&page=0&size=20
 ```
 
-Ở đây, `q` được khai báo là URI variable. Việc gọi `encode()` trước khi mở rộng variable giúp giá trị dữ liệu được mã hóa chặt, bao gồm những ký tự có thể mang nghĩa cấu trúc như dấu cộng hoặc `&` trong ngữ cảnh này.
+Here, `q` is declared as a URI variable. Calling `encode()` before expanding variables ensures data values are strictly encoded, including characters that can carry structural meaning like plus signs or `&` in this context.
 
-Đầu vào là chuỗi thô `C++ & Java`, không phải chuỗi đã encode. Nếu đưa sẵn `%2B` vào một quy trình tiếp tục encode dấu `%`, kết quả có thể thành `%252B`: đó là dữ liệu khác sau một lần decode.
+The input is the raw string `C++ & Java`, not a pre-encoded string. If you pass an already encoded `%2B` into a flow that encodes `%` again, the result can become `%252B`: different data after one decode pass.
 
-Không suy ra mọi chuỗi gọi builder theo mọi thứ tự đều có cùng hành vi. Cần phân biệt dữ liệu thô, URI đã encode và template variable, rồi sử dụng API đúng với trạng thái đầu vào.
+Do not assume every builder call chain in every order behaves identically. Distinguish raw data, already-encoded URIs, and template variables, and use the API matching the state of your input.
 
-### 10.2. Nhận query trong controller
+### 10.2. Receiving Queries in a Controller
 
-Giả sử controller đã được cấu hình và có service `catalog`:
+Assume a configured controller with a `catalog` service:
 
 ```java
 @GetMapping("/v1/products")
@@ -571,17 +571,17 @@ public ProductPage searchProducts(
 }
 ```
 
-DTO `ProductPage`, cấu hình controller, import và triển khai service được lược bỏ. Annotation thuộc Spring MVC. Trong ví dụ này, parameter của request `GET` được lấy từ query theo hợp đồng đã định nghĩa.
+The `ProductPage` DTO, controller configuration, imports, and service implementation are omitted. Annotations belong to Spring MVC. In this example, `GET` request parameters come from the query string according to the defined contract.
 
-Với URI được tạo ở trên, service phải nhận từ khóa `C++ & Java`, không phải chuỗi còn chứa `%2B`, và cũng không phải `C` kèm hai dấu cách.
+With the URI built above, the service must receive the keyword `C++ & Java`, not a string still containing `%2B`, nor `C` followed by two spaces.
 
-Framework chuyển kiểu `page` và `size` không có nghĩa mọi giá trị đều hợp lệ. Hợp đồng vẫn cần quy định trang đầu, kích thước tối thiểu và tối đa, cùng cách phản hồi lỗi. Không tự gọi thêm `URLDecoder` lên `query` chỉ vì thấy dữ liệu từng có percent-encoding trên wire.
+Framework type conversion for `page` and `size` does not make every value valid. The contract still needs to define the starting page, minimum and maximum sizes, and error responses. Do not manually call `URLDecoder` on `query` merely because the data was percent-encoded on the wire.
 
-Nếu API hỗ trợ key lặp để tạo danh sách, kiểu parameter và quy tắc binding cũng cần thể hiện điều đó; không dùng một `String` rồi âm thầm bỏ các giá trị còn lại.
+If an API supports repeated keys to form a list, parameter types and binding rules must reflect that; do not bind to a single `String` and silently discard extra values.
 
-### 10.3. Biến path theo cùng hợp đồng
+### 10.3. Path Variables Follow the Same Contract
 
-Một ánh xạ như:
+A mapping such as:
 
 ```java
 @GetMapping("/v1/orders/{orderId}")
@@ -591,76 +591,76 @@ public OrderView getOrder(
 }
 ```
 
-lấy định danh từ path, không lấy từ một parameter query cũng có tên `orderId`. Các ví dụ giả định service thực hiện validation và kiểm tra quyền phù hợp. Biết URI của đơn hàng không tự cấp quyền truy cập đơn đó.
+reads the identifier from the path, not from a query parameter that also happens to be named `orderId`. The examples assume the service performs proper validation and authorization checks. Knowing an order's URI does not grant permission to access it.
 
-## 11. Địa chỉ công khai và địa chỉ phía sau proxy
+## 11. Public Addresses vs. Addresses Behind a Proxy
 
-Một request công khai có thể dùng:
+A public request may use:
 
 ```text
 https://api.example.test/api/v1/orders
 ```
 
-nhưng gateway chuyển tiếp đến ứng dụng bằng:
+while the gateway forwards it to the application as:
 
 ```text
 http://orders-service:8080/v1/orders
 ```
 
-Đây là hai địa chỉ ở hai chặng khác nhau. Origin và prefix mà người dùng nhìn thấy khác với địa chỉ kết nối nội bộ của ứng dụng.
+These are two addresses on two different hops. The origin and prefix visible to users differ from the application's internal connection address.
 
-Khi tạo `Location`, liên kết phân trang, URI trong OpenAPI hoặc redirect, API cần dùng thông tin địa chỉ công khai phù hợp. Nếu lấy trực tiếp mọi giá trị từ kết nối nội bộ, response có thể trỏ tới host nội bộ hoặc bỏ mất prefix `/api`.
+When generating `Location`, pagination links, OpenAPI server URIs, or redirects, the API needs the appropriate public address information. Taking all values straight from the internal connection can cause responses to point to internal hosts or drop the `/api` prefix.
 
-Các hạ tầng có thể chuyển thông tin qua `Forwarded` hoặc các header theo quy ước như `X-Forwarded-*`. Ứng dụng chỉ nên diễn giải chúng theo cấu hình proxy được tin cậy và quy tắc triển khai; không coi mọi giá trị header do một request bất kỳ gửi vào là địa chỉ công khai có thẩm quyền.
+Infrastructure can pass original details via `Forwarded` or conventional headers like `X-Forwarded-*`. Applications should only interpret them according to trusted proxy configuration and deployment rules; never treat header values sent by arbitrary external requests as authoritative public addresses.
 
-Cần kiểm tra liên kết qua đường truy cập thực tế, gồm gateway và path rewrite, thay vì chỉ kiểm tra controller khi gọi thẳng vào cổng nội bộ.
+Verify generated links through the actual access path, including gateways and path rewrites, rather than testing the controller solely against its internal port.
 
-## 12. URI liên quan thế nào đến các phần khác của REST API?
+## 12. How Do URIs Connect to Other Parts of a REST API?
 
-| Chủ đề | Liên hệ với URI |
+| Topic | Connection to URIs |
 | --- | --- |
-| Resource | URI định danh đích tương tác; path không bắt buộc phản chiếu database |
-| HTTP method | Cùng URI có thể được tương tác bằng các phương thức khác nhau theo hợp đồng |
-| Phân trang và lọc | Query hoặc reference tới trang tiếp theo phải có quy tắc rõ |
-| Cache | Query và các thành phần đích có thể làm thay đổi cache key; cùng path chưa đủ xác định cùng response |
-| Content negotiation | Cùng URI có thể có nhiều biểu diễn được chọn bằng header; cần metadata như `Vary` khi phù hợp |
-| Idempotency | Một URI ổn định không tự làm thao tác `POST` trở thành idempotent |
-| Xác thực, phân quyền | URI biết được không phải thông tin cấp quyền; origin cũng không phải danh tính người dùng |
-| OpenAPI | Cần mô tả server URL, path template và parameter theo đúng địa chỉ công khai |
-| Kiểm thử | Cần kiểm tra cả parsing, encoding, binding, liên kết và hành vi qua proxy |
+| Resource | URIs identify interaction targets; paths need not mirror database tables |
+| HTTP methods | The same URI can support different operations per method under the contract |
+| Pagination and filtering | Queries or next-page references must have clear rules |
+| Caching | Queries and target components can alter cache keys; matching path alone does not identify the same response |
+| Content negotiation | The same URI can serve multiple representations selected via headers; include metadata like `Vary` when appropriate |
+| Idempotency | A stable URI does not make a `POST` operation idempotent |
+| Authentication, authorization | Knowing a URI is not authorization; origin is not user identity either |
+| OpenAPI | Must document server URLs, path templates, and parameters matching public addresses |
+| Testing | Must verify parsing, encoding, binding, links, and proxy behavior |
 
-Một ví dụ quan trọng: `/orders?page=0` và `/orders?page=1` có thể có cùng origin nhưng là hai URI khác nhau phục vụ hai phần dữ liệu. Cùng origin không đồng nghĩa cùng tài nguyên hoặc cùng cache entry.
+An important example: `/orders?page=0` and `/orders?page=1` may share the same origin, yet they are two distinct URIs serving two slices of data. Same origin does not mean same resource or same cache entry.
 
-Ngược lại, hai URL khác origin có thể cùng dẫn tới một dữ liệu nghiệp vụ phía trong. Điều đó không tự xóa ranh giới origin của trình duyệt hoặc biến chúng thành một địa chỉ công khai duy nhất.
+Conversely, two URLs with different origins might reach the same underlying business data. That does not erase browser origin boundaries or turn them into a single public address.
 
-## 13. Các trường hợp nên kiểm tra khi triển khai
+## 13. Cases Worth Verifying During Implementation
 
-| Trường hợp | Kỳ vọng cần xác minh |
+| Case | Expectation to Verify |
 | --- | --- |
-| HTTPS không ghi port và HTTPS ghi `443` | Xác định cùng origin theo cổng hiệu lực, dù biểu diễn URI khác nhau |
-| HTTPS đổi sang `8443` | Nhận biết khác origin |
-| Đổi `/orders` sang `/orders/` | Có hành vi đã công bố, không phụ thuộc alias ngẫu nhiên ở một lớp |
-| Query chứa `C++`, `A&B` hoặc tiếng Việt | Giá trị đến service giữ nguyên ý nghĩa sau parsing và decoding |
-| Key query lặp | Không mất dữ liệu hoặc đổi thứ tự ngoài hợp đồng |
-| ID chứa slash mã hóa | Hành vi phù hợp miền ID và các lớp định tuyến đã hỗ trợ |
-| URI có fragment | Server không nhận fragment như một parameter HTTP tự động |
-| Base có và không có slash cuối | Relative reference được phân giải thành đích dự kiến |
-| API chạy sau prefix của gateway | `Location` và các liên kết giữ đúng origin và path công khai |
-| Hai tài khoản gọi cùng URI | Phân quyền vẫn được áp dụng, không dựa vào việc biết ID |
+| HTTPS without port vs. HTTPS with `443` | Recognized as same origin by effective port despite different URI text |
+| HTTPS changed to `8443` | Recognized as different origin |
+| Changing `/orders` to `/orders/` | Exhibits published behavior rather than relying on accidental aliases at one layer |
+| Queries containing `C++`, `A&B`, or accented text | Values reach the service with original meaning preserved after parsing and decoding |
+| Repeated query keys | No silent data loss or unexpected reordering outside the contract |
+| IDs containing encoded slashes | Behavior matches the ID character domain and supported routing layers |
+| URI with fragment | Server does not receive the fragment as an automatic HTTP parameter |
+| Base with vs. without trailing slash | Relative references resolve to the intended target |
+| API running behind a gateway prefix | `Location` and links preserve the public origin and path prefix |
+| Two accounts calling the same URI | Authorization is still enforced rather than relying on knowing the ID |
 
-Các kiểm tra này là kiểm tra hợp đồng URI, không chỉ kiểm tra xem một chuỗi có parse được hay không. Một URI đúng cú pháp vẫn có thể trỏ sai origin, chọn sai trang hoặc mang sai giá trị dữ liệu.
+These checks test the URI contract, not just whether a string parses. A syntactically valid URI can still point to the wrong origin, select the wrong page, or carry corrupted data values.
 
-## 14. Tự đọc một URI trước khi gửi request
+## 14. Reading a URI Before Sending a Request
 
-Khi gặp một địa chỉ API mới, hãy lần lượt trả lời:
+When encountering a new API address, answer these questions in order:
 
-1. **Scheme nào được dùng?** Cơ chế truy cập và cổng mặc định là gì?
-2. **Authority là gì?** Host và port tường minh nằm ở đâu; có thành phần nào cần parser xử lý riêng không?
-3. **Origin là gì?** So sánh bộ ba scheme, host và cổng hiệu lực với origin liên quan.
-4. **Path định danh gì?** Segment nào là phần cố định, segment nào là dữ liệu theo hợp đồng?
-5. **Query có cấu trúc nào?** Kiểu dữ liệu, key lặp, giá trị rỗng và thứ tự được định nghĩa ra sao?
-6. **Có fragment không?** Dữ liệu nào thực sự được gửi tới server?
-7. **Giá trị đã encode chưa?** Có nguy cơ mã hóa lặp hoặc decode nhiều lần không?
-8. **Nếu là reference tương đối, base là gì?** Kết quả có giữ đúng origin và prefix dự kiến không?
+1. **Which scheme is used?** What are the access mechanism and default port?
+2. **What is the authority?** Where are host and explicit port; are there components requiring special parser handling?
+3. **What is the origin?** Compare the tuple of scheme, host, and effective port against relevant origins.
+4. **What does the path identify?** Which segments are fixed, and which represent data per the contract?
+5. **What structure does the query have?** How are data types, repeated keys, empty values, and order defined?
+6. **Is there a fragment?** Which data is actually transmitted to the server?
+7. **Are values already encoded?** Is there a risk of double encoding or multiple decoding passes?
+8. **If it is a relative reference, what is the base?** Does the resolved result preserve the expected origin and prefix?
 
-Với `https://api.example.test:8443/v1/orders/ord-123?include=items&lang=vi#summary`, kết luận phù hợp là request nhắm tới origin HTTPS trên cổng 8443, path xác định đơn hàng theo hợp đồng, query yêu cầu thêm dữ liệu và ngôn ngữ, còn fragment không đi vào request target. Phương thức HTTP, header, quyền truy cập và schema response vẫn cần được đọc tiếp để hiểu đầy đủ tương tác với tài nguyên.
+For `https://api.example.test:8443/v1/orders/ord-123?include=items&lang=vi#summary`, the appropriate reading is that the request targets the HTTPS origin on port 8443, the path identifies the order per contract, the query requests additional data and language, and the fragment does not enter the request target. HTTP method, headers, access permissions, and response schema must still be checked to understand the full resource interaction.

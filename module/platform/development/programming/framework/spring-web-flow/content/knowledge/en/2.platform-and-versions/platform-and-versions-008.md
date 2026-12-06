@@ -1,21 +1,21 @@
-# Lựa chọn ứng dụng Servlet và công nghệ giao diện tương thích
+# Choosing a Compatible Servlet Application and UI Technology
 
-Spring Web Flow (SWF) được thiết kế để điều khiển những hành trình web nhiều bước trong **môi trường Servlet**, thường được tích hợp qua **Spring MVC**. Khi chọn nền tảng, cần kiểm tra đồng thời phiên bản Java, Spring Framework, Servlet API, namespace Java EE/Jakarta EE và công nghệ dùng để render view. Một ứng dụng có thể chạy Spring MVC tốt nhưng vẫn không tương thích với SWF nếu trộn nhầm thế hệ `javax.*` và `jakarta.*`, hoặc dùng Servlet container thấp hơn baseline của phiên bản SWF.
+Spring Web Flow (SWF) is designed to orchestrate multi-step web journeys in a **Servlet environment**, typically integrated through **Spring MVC**. When selecting a platform, check the Java version, Spring Framework, Servlet API, Java EE/Jakarta EE namespace, and view-rendering technology simultaneously. An application can run Spring MVC cleanly yet still be incompatible with SWF if it mixes `javax.*` and `jakarta.*` generations, or runs on a Servlet container below the SWF version's baseline.
 
-Bài học thuộc chương **Nền tảng và phiên bản** của module **SPRING_WEB_FLOW**. Module hướng dẫn mô hình hóa hành trình web bằng state, event, transition và subflow; thực hành form binding, validation, scope/phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Ta sẽ chọn một nền tảng Servlet phù hợp, sau đó chọn JSP, Thymeleaf, FreeMarker, JSF hay giao diện JavaScript dựa trên cách ứng dụng cần hiển thị và tiếp tục flow.
+This lesson belongs to the **Platform and Versions** chapter of the **SPRING_WEB_FLOW** module. The module teaches modeling web journeys with states, events, transitions, and subflows; practicing form binding, validation, scopes/sessions, Spring MVC integration, testing, and error recovery. We will select a suitable Servlet foundation, then choose JSP, Thymeleaf, FreeMarker, JSF, or a JavaScript UI based on how the application needs to render and resume flows.
 
-Các phiên bản trong bài được đối chiếu theo tài liệu chính thức tại ngày **25-11-2026**. Ở thời điểm này, Spring Web Flow **4.0.2** là bản phát hành mới nhất được liệt kê trong kho release của dự án.
+Versions in this lesson are cross-checked against official documentation as of **November 25, 2026**. At this time, Spring Web Flow **4.0.2** is the latest release listed in the project's release repository.
 
-## 1. Xác định ứng dụng có phù hợp với Spring Web Flow không
+## 1. Determine Whether the Application Fits Spring Web Flow
 
-SWF phù hợp khi nghiệp vụ có một hành trình với điểm bắt đầu, các bước trung gian, sự kiện điều hướng và điểm kết thúc rõ ràng. Ví dụ:
+SWF fits when a business workflow has a journey with a clear start, intermediate steps, navigation events, and endpoints. For example:
 
-- Đặt phòng: tìm phòng → nhập khách → thanh toán → xác nhận.
-- Đăng ký khoản vay: thông tin cá nhân → thu nhập → hồ sơ → thẩm định.
-- Quy trình onboarding: thông tin tài khoản → xác minh → cấu hình → hoàn tất.
-- Checkout: địa chỉ → giao hàng → thanh toán → xác nhận.
+- Hotel booking: search rooms → guest details → payment → confirmation.
+- Loan application: personal info → income → documents → underwriting.
+- Onboarding workflow: account info → verification → configuration → completion.
+- Checkout: address → shipping → payment → confirmation.
 
-SWF không phải thư viện giao diện độc lập. Engine flow tích hợp với **Spring Web MVC**, xử lý request trong Servlet stack và dùng các view để hiển thị từng `view-state`.
+SWF is not a standalone UI library. The flow engine integrates with **Spring Web MVC**, processes requests inside the Servlet stack, and uses views to render each `view-state`.
 
 ~~~mermaid
 flowchart TD
@@ -32,104 +32,104 @@ flowchart TD
     L --> B
 ~~~
 
-Trong chuỗi này:
+In this chain:
 
-- Servlet container nhận request và cung cấp Servlet API.
-- `DispatcherServlet` điều phối request trong Spring MVC.
-- `FlowHandlerMapping` tìm flow phù hợp với URL.
-- `FlowHandlerAdapter` chuyển request cho `FlowExecutor`.
-- `FlowExecutor` chạy hoặc tiếp tục execution theo flow definition.
-- View factory kết hợp với view resolver để render giao diện của state hiện tại.
+- The Servlet container accepts requests and supplies the Servlet API.
+- `DispatcherServlet` dispatches requests in Spring MVC.
+- `FlowHandlerMapping` matches URLs to flows.
+- `FlowHandlerAdapter` hands requests to `FlowExecutor`.
+- `FlowExecutor` starts or resumes an execution per the flow definition.
+- The view factory works with the view resolver to render the current state's UI.
 
-Vì vậy, lựa chọn nền tảng đầu tiên là một ứng dụng Servlet có thể chạy Spring MVC và Spring Web Flow tương thích. Công nghệ giao diện được chọn sau đó thông qua cơ chế view của Spring MVC hoặc tích hợp chuyên biệt của Spring Faces.
+Therefore, the primary platform choice is a Servlet application capable of running compatible Spring MVC and Spring Web Flow versions. UI technology is chosen next through Spring MVC's view mechanism or Spring Faces' dedicated integration.
 
-### 1.1. Phân biệt Servlet MVC và Reactive WebFlux
+### 1.1. Distinguishing Servlet MVC from Reactive WebFlux
 
-Spring Web Flow dựa trên mô hình request/response của Servlet và tích hợp qua Spring MVC `DispatcherServlet`. Nó không phải adapter có thể cắm trực tiếp vào một ứng dụng Spring WebFlux thuần reactive.
+Spring Web Flow is built on the Servlet request/response model and integrates via Spring MVC's `DispatcherServlet`. It is not an adapter you can plug directly into a purely reactive Spring WebFlux application.
 
-Nếu ứng dụng hiện tại dùng WebFlux làm web stack chính, đừng thêm `spring-webflow` rồi kỳ vọng các flow chạy trực tiếp trên `DispatcherHandler`. Có thể triển khai một ứng dụng Servlet/MVC riêng cho những quy trình cần SWF, hoặc chọn kiến trúc khác cho phần reactive. Việc chạy hai web stack trong cùng một tiến trình cần được thiết kế và kiểm tra riêng theo cách triển khai; không coi đây là cấu hình mặc định.
+If the current app uses WebFlux as its primary web stack, do not add `spring-webflow` expecting flows to run directly on `DispatcherHandler`. You can deploy a separate Servlet/MVC application for workflows requiring SWF, or pick a different architecture for the reactive side. Running two web stacks inside one process requires dedicated design and testing per deployment model; do not treat it as a default configuration.
 
-### 1.2. Khi nào nên dùng controller thông thường?
+### 1.2. When to Use a Regular Controller Instead?
 
-Không phải mọi trang có nhiều bước đều cần SWF. Một form đơn giản có hai endpoint hoặc một REST API stateless thường có thể dùng controller/service thông thường. SWF hữu ích hơn khi cần quản lý execution, state, event, subflow, scope, validation theo từng view và điều hướng có cấu trúc.
+Not every multi-step page needs SWF. A simple two-endpoint form or a stateless REST API can usually use standard controllers/services. SWF shines when you need execution management, states, events, subflows, scopes, per-view validation, and structured navigation.
 
-## 2. Kiểm tra baseline của phiên bản trước khi chọn công nghệ
+## 2. Check Version Baselines Before Choosing Technologies
 
-Các thế hệ SWF đi cùng các thế hệ Spring và Servlet khác nhau. Bảng dưới đây tóm tắt các mốc quan trọng:
+Different SWF generations align with different Spring and Servlet generations. The table below summarizes key milestones:
 
-| Dòng SWF | Java tối thiểu | Spring Framework | Servlet baseline | Namespace | JSF tích hợp |
+| SWF Line | Minimum Java | Spring Framework | Servlet baseline | Namespace | Integrated JSF |
 |---|---:|---|---|---|---|
-| 2.5.1 | Java 8 | Spring 5.0+ | Servlet 3.1+ theo yêu cầu dòng 2.5 | `javax.*` | JSF 2.2+ |
-| 3.0.2 | Java 17 | Spring 6.0+; bản 3.0.2 dùng Framework 6.2.19 | Jakarta Servlet 5.0+; Servlet 6.0 khi theo EE 10 | `jakarta.*` | JSF 4.0+ |
-| 4.0.2 | Java 17 | Spring Framework 7.0 baseline; bản 4.0.2 nâng lên 7.0.11 | Servlet 6.1 | `jakarta.*` | JSF 4.1+ |
+| 2.5.1 | Java 8 | Spring 5.0+ | Servlet 3.1+ per 2.5 requirements | `javax.*` | JSF 2.2+ |
+| 3.0.2 | Java 17 | Spring 6.0+; 3.0.2 uses Framework 6.2.19 | Jakarta Servlet 5.0+; Servlet 6.0 under EE 10 | `jakarta.*` | JSF 4.0+ |
+| 4.0.2 | Java 17 | Spring Framework 7.0 baseline; 4.0.2 bumps to 7.0.11 | Servlet 6.1 | `jakarta.*` | JSF 4.1+ |
 
-Các điểm cần đọc đúng:
+Points to read accurately:
 
-- SWF 2.5.1 reference guide ghi Java 8+ và Spring Framework 5.0+; ghi chú phát hành SWF 2.5 yêu cầu Servlet 3.1 và JSF 2.2 trở lên.
-- SWF 3.0.2 reference guide ghi Java 17+ và Spring Framework 6.0+; dòng 3.0 dùng Jakarta EE và JSF 4.0+.
-- SWF 4.0.2 reference guide nêu baseline Java 17+, Spring Framework 7.0 và Servlet 6.1; JSF tích hợp yêu cầu JSF 4.1+.
-- Release SWF 3.0.2 nâng dependency lên Spring Framework 6.2.19 và Spring Security 6.5.11. Release SWF 4.0.2 nâng lên Spring Framework 7.0.11 và Spring Security 7.0.9.
+- The SWF 2.5.1 reference guide lists Java 8+ and Spring Framework 5.0+; SWF 2.5 release notes require Servlet 3.1 and JSF 2.2 or higher.
+- The SWF 3.0.2 reference guide lists Java 17+ and Spring Framework 6.0+; the 3.0 line uses Jakarta EE and JSF 4.0+.
+- The SWF 4.0.2 reference guide states baselines of Java 17+, Spring Framework 7.0, and Servlet 6.1; JSF integration requires JSF 4.1+.
+- SWF 3.0.2 upgrades dependencies to Spring Framework 6.2.19 and Spring Security 6.5.11. SWF 4.0.2 upgrades to Spring Framework 7.0.11 and Spring Security 7.0.9.
 
-Các con số trên là baseline để bắt đầu đánh giá. Khi triển khai thật, hãy kiểm tra POM/BOM và dependency tree của đúng phiên bản patch, vì bản release có thể nâng dependency so với yêu cầu tối thiểu trong reference guide.
+These figures are starting baselines for evaluation. In real deployments, inspect the POM/BOM and dependency tree of the exact patch version, as releases may upgrade dependencies beyond the minimum stated in the reference guide.
 
-### 2.1. Vì sao `javax.*` và `jakarta.*` không thể trộn tùy ý?
+### 2.1. Why Can't `javax.*` and `jakarta.*` Be Mixed Arbitrarily?
 
-Spring Framework 5.x thuộc thế hệ Java EE dùng namespace `javax.servlet.*`. Spring Framework 6.x chuyển sang Jakarta EE 9+ với `jakarta.servlet.*`. Spring Framework 7.x dùng baseline Jakarta EE 11, vẫn theo namespace `jakarta.*`.
+Spring Framework 5.x belongs to the Java EE generation using `javax.servlet.*`. Spring Framework 6.x moved to Jakarta EE 9+ with `jakarta.servlet.*`. Spring Framework 7.x uses a Jakarta EE 11 baseline, continuing in the `jakarta.*` namespace.
 
-Đây là khác biệt ở tên package và kiểu API trong bytecode. Một class biên dịch với `javax.servlet.http.HttpServletRequest` không phải cùng kiểu với `jakarta.servlet.http.HttpServletRequest`, dù hai API có tên class gần giống nhau.
+This is a difference in package names and API types at the bytecode level. A class compiled against `javax.servlet.http.HttpServletRequest` is not the same type as `jakarta.servlet.http.HttpServletRequest`, even though the two APIs have near-identical class names.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Thế hệ Java EE / Spring Framework 5
+// Java EE generation / Spring Framework 5
 import javax.servlet.http.HttpServletRequest;
 
-// Thế hệ Jakarta EE / Spring Framework 6+
+// Jakarta EE generation / Spring Framework 6+
 import jakarta.servlet.http.HttpServletRequest;
 ~~~
 
-Không thể sửa lỗi tương thích bằng cách chỉ đổi phiên bản Tomcat. Cần nâng đồng bộ framework, thư viện tích hợp, Servlet container và mã ứng dụng đang tham chiếu API cũ.
+You cannot fix compatibility errors merely by swapping Tomcat versions. You must upgrade the framework, integration libraries, Servlet container, and application code referencing old APIs in lockstep.
 
-### 2.2. Chọn dòng phiên bản theo tình trạng hệ thống
+### 2.2. Choosing a Version Line Based on System Status
 
-- **Duy trì hệ thống cũ:** nếu ứng dụng đang dùng Java 8/11, Spring 5 và thư viện `javax.*`, SWF 2.5.x có thể là đường duy trì phù hợp. Đây là lựa chọn cho hệ thống legacy; cần đánh giá tình trạng hỗ trợ và kế hoạch nâng cấp bảo mật.
-- **Đã chuyển sang Jakarta EE 9/10:** SWF 3.0.x phù hợp với Java 17+, Spring 6 và Servlet 5/6. Kiểm tra bản patch cụ thể và chính sách hỗ trợ Framework 6.2.
-- **Dự án mới trên Jakarta EE 11:** ưu tiên đánh giá SWF 4.0.2 với Java 17+, Spring Framework 7.0.x và Servlet 6.1.
+- **Maintaining a legacy system:** if the app runs Java 8/11, Spring 5, and `javax.*` libraries, SWF 2.5.x may be an appropriate maintenance path. This is a choice for legacy systems; evaluate support status and security upgrade plans.
+- **Already on Jakarta EE 9/10:** SWF 3.0.x fits Java 17+, Spring 6, and Servlet 5/6. Check specific patch releases and Framework 6.2 support policies.
+- **New projects on Jakarta EE 11:** evaluate SWF 4.0.2 first with Java 17+, Spring Framework 7.0.x, and Servlet 6.1.
 
-Tại ngày 25-11-2026, Spring Framework 5.3 đã kết thúc hỗ trợ mã nguồn mở từ tháng 8-2024 và dòng 6.2 đã kết thúc hỗ trợ mã nguồn mở từ tháng 6-2026; các tùy chọn hỗ trợ thương mại có thể khác. Vì vậy, không nên chọn dòng cũ cho dự án mới chỉ vì nó dễ chạy trên container hiện tại.
+As of November 25, 2026, Spring Framework 5.3 ended open-source support in August 2024 and the 6.2 line ended open-source support in June 2026; commercial support options may differ. Therefore, do not pick an older line for new projects simply because it runs easily on an existing container.
 
-## 3. Chọn Servlet container phù hợp
+## 3. Choosing a Compatible Servlet Container
 
-Servlet container phải hỗ trợ ít nhất Servlet API mà dòng Spring Framework/SWF yêu cầu. Ví dụ thường gặp:
+The Servlet container must support at least the Servlet API required by the Spring Framework/SWF line. Common examples:
 
-| Nền tảng | Container thường gặp | Lưu ý |
+| Platform | Typical containers | Notes |
 |---|---|---|
-| Java EE 8 / Servlet 4.0 | Tomcat 9, Jetty 9.4 | Thuộc hệ `javax.*`, phù hợp ứng dụng legacy với Spring 5 |
-| Jakarta EE 9 / Servlet 5.0 | Tomcat 10.0, Jetty 11, Undertow 2.2 bản Jakarta | Thuộc hệ `jakarta.*`, phù hợp baseline Spring 6 ban đầu |
-| Jakarta EE 10 / Servlet 6.0 | Tomcat 10.1, Jetty 12, Undertow 2.3 | Phù hợp hệ Spring 6.2 |
-| Jakarta EE 11 / Servlet 6.1 | Tomcat 11, Jetty 12.1 | Phù hợp baseline Spring Framework 7 và SWF 4 |
+| Java EE 8 / Servlet 4.0 | Tomcat 9, Jetty 9.4 | `javax.*` ecosystem; fits legacy Spring 5 apps |
+| Jakarta EE 9 / Servlet 5.0 | Tomcat 10.0, Jetty 11, Jakarta edition Undertow 2.2 | `jakarta.*` ecosystem; fits initial Spring 6 baseline |
+| Jakarta EE 10 / Servlet 6.0 | Tomcat 10.1, Jetty 12, Undertow 2.3 | Fits Spring 6.2 stack |
+| Jakarta EE 11 / Servlet 6.1 | Tomcat 11, Jetty 12.1 | Fits Spring Framework 7 and SWF 4 baseline |
 
-Tên container và phiên bản chỉ là gợi ý để bắt đầu kiểm tra. Cần xác nhận đúng Servlet API, JDK runtime, connector và phiên bản Spring mà ứng dụng đang dùng. Không chọn container chỉ dựa trên số phiên bản lớn hơn.
+Container names and versions are starting suggestions for verification. Confirm the exact Servlet API, JDK runtime, connectors, and Spring version used by your app. Never choose a container merely because its version number is higher.
 
-### 3.1. Embedded server hay triển khai WAR?
+### 3.1. Embedded Server or WAR Deployment?
 
-Spring Boot có thể chạy ứng dụng Servlet với embedded server hoặc đóng gói WAR để triển khai lên container bên ngoài. SWF không bắt buộc phải dùng Spring Boot; ứng dụng Spring MVC truyền thống với `DispatcherServlet` cũng có thể tích hợp SWF.
+Spring Boot can run a Servlet app with an embedded server or package a WAR for deployment to an external container. SWF does not require Spring Boot; traditional Spring MVC applications using `DispatcherServlet` can also integrate SWF.
 
-Chọn embedded server khi muốn đóng gói ứng dụng tự chạy, cấu hình đơn giản và phát hành cùng runtime. Chọn WAR/container ngoài khi tổ chức đã chuẩn hóa application server, cần chia sẻ hạ tầng vận hành hoặc phải dùng công nghệ view có ràng buộc với container.
+Choose an embedded server when you want a self-contained runnable package, simpler configuration, and runtime bundled with the app. Choose a WAR/external container when your organization standardizes on application servers, shares operations infrastructure, or uses view technologies tied to the container.
 
-### 3.2. Lưu ý JSP khi dùng Spring Boot
+### 3.2. JSP Considerations When Using Spring Boot
 
-JSP có một số giới hạn khi chạy Spring Boot với embedded servlet container:
+JSP has several limitations when running Spring Boot with an embedded servlet container:
 
-- Với Tomcat và Jetty, JSP có thể hoạt động khi đóng gói WAR; executable WAR vẫn có thể chạy bằng `java -jar`.
-- JSP không được hỗ trợ trong executable JAR.
-- Undertow không hỗ trợ JSP.
+- With Tomcat and Jetty, JSP can work when packaged as a WAR; executable WARs can still run via `java -jar`.
+- JSP is not supported in executable JARs.
+- Undertow does not support JSP.
 
-Nếu mục tiêu là executable JAR, hãy cân nhắc Thymeleaf hoặc FreeMarker để tránh phụ thuộc vào JSP engine. Nếu dự án đã có JSP lớn, WAR trên Tomcat/Jetty thường là hướng triển khai thực tế hơn.
+If the target is an executable JAR, consider Thymeleaf or FreeMarker to avoid depending on a JSP engine. If the project already has a large JSP codebase, a WAR on Tomcat/Jetty is usually a more practical deployment target.
 
-## 4. Chọn công nghệ giao diện theo cách render của Spring MVC
+## 4. Choosing a UI Technology Based on Spring MVC Rendering
 
-Spring Web Flow sử dụng view ID trong `view-state`. View factory của SWF kết nối với cơ chế render view của Spring MVC. Bạn có thể giữ `ViewResolver` hiện tại và cấu hình `MvcViewFactoryCreator` để SWF dùng cùng hệ thống phân giải view.
+Spring Web Flow uses view IDs inside `view-state`. SWF's view factory connects to Spring MVC's view rendering mechanism. You can keep your existing `ViewResolver` and configure `MvcViewFactoryCreator` so SWF uses the same view resolution system.
 
 ~~~mermaid
 flowchart LR
@@ -140,85 +140,85 @@ flowchart LR
     E --> F["HTML response"]
 ~~~
 
-SWF 4.0.2 reference guide ghi default MVC view factory có thể render JSP, Velocity và FreeMarker. Khi dùng công nghệ khác, có thể cấu hình ViewResolver tương ứng thông qua `MvcViewFactoryCreator`. Spring MVC hiện cũng có các tích hợp view như Thymeleaf, Groovy Markup, JSP/JSTL, FreeMarker và những loại view khác.
+The SWF 4.0.2 reference guide notes the default MVC view factory can render JSP, Velocity, and FreeMarker. When using other technologies, you can configure a corresponding `ViewResolver` via `MvcViewFactoryCreator`. Spring MVC also supports view integrations like Thymeleaf, Groovy Markup, JSP/JSTL, FreeMarker, and others.
 
-### 4.1. JSP và JSTL
+### 4.1. JSP and JSTL
 
-JSP phù hợp khi:
+JSP fits when:
 
-- Ứng dụng đã có nhiều trang JSP.
-- Đội ngũ quen JSTL và tag library.
-- Hệ thống triển khai WAR trên Tomcat/Jetty.
-- Muốn tận dụng cấu trúc view hiện có.
+- The app already has many JSP pages.
+- The team knows JSTL and tag libraries.
+- The system deploys as a WAR on Tomcat/Jetty.
+- You want to reuse the existing view structure.
 
-Cần kiểm tra JSP engine, JSTL và packaging theo container. Nếu chọn Spring Boot executable JAR, JSP không phải lựa chọn phù hợp.
+Check the JSP engine, JSTL, and packaging per container. If targeting a Spring Boot executable JAR, JSP is not a suitable choice.
 
 ### 4.2. Thymeleaf
 
-Thymeleaf là lựa chọn phù hợp cho ứng dụng Spring MVC server-rendered mới:
+Thymeleaf is a strong choice for new server-rendered Spring MVC applications:
 
-- Template HTML có thể đọc được trong editor/browser.
-- Có tích hợp Spring MVC qua Thymeleaf ViewResolver.
-- Dễ xây dựng layout và fragment.
-- Có thể render view-state của SWF khi view resolver được cấu hình trong `MvcViewFactoryCreator`.
+- HTML templates remain readable in editors/browsers.
+- Integrates with Spring MVC via `ThymeleafViewResolver`.
+- Easy to build layouts and fragments.
+- Can render SWF `view-state` views once the view resolver is configured in `MvcViewFactoryCreator`.
 
-SWF không tự động biến mọi template engine thành view tương thích. Cần cấu hình resolver, kiểm tra tên view, model attribute, event parameter và form action URL do SWF cung cấp.
+SWF does not automatically make every template engine compatible. Configure the resolver and verify view names, model attributes, event parameters, and form action URLs provided by SWF.
 
 ### 4.3. FreeMarker
 
-FreeMarker là lựa chọn server-side template có thể dùng với MVC view factory của SWF. Nó phù hợp khi ứng dụng đã có template FTL, cần tách dữ liệu khỏi HTML hoặc muốn tái sử dụng layout hiện tại.
+FreeMarker is a server-side template option usable with SWF's MVC view factory. It fits when the app already has FTL templates, wants to separate data from HTML, or aims to reuse existing layouts.
 
-Khi gửi event, template cần tạo form/link theo hợp đồng HTTP của SWF, chẳng hạn tham số `_eventId_next` hoặc URL execution hiện tại. Template engine chỉ chịu trách nhiệm render; flow definition vẫn quyết định event và transition.
+When firing events, templates must generate forms/links adhering to SWF's HTTP contract, such as `_eventId_next` parameters or the current execution URL. The template engine is only responsible for rendering; the flow definition still decides events and transitions.
 
-### 4.4. JSF và Facelets
+### 4.4. JSF and Facelets
 
-SWF có module tích hợp riêng **Spring Faces** cho ứng dụng cần mô hình component/event của JSF. Đây không đơn thuần là thêm file XHTML vào Spring MVC; cần dùng đúng phiên bản JSF và cấu hình adapter/lifecycle tương ứng.
+SWF includes a dedicated integration module, **Spring Faces**, for apps requiring JSF's component/event model. This is not merely dropping XHTML files into Spring MVC; you must use the right JSF version and configure the corresponding adapter/lifecycle.
 
-| Dòng SWF | Phiên bản JSF tối thiểu |
+| SWF Line | Minimum JSF version |
 |---|---|
 | 2.5.x | JSF 2.2 |
 | 3.0.x | JSF 4.0 |
 | 4.0.x | JSF 4.1 |
 
-Với SWF 4, JSF dùng namespace `jakarta.faces.*`. Tài liệu tích hợp yêu cầu cấu hình `FacesServlet` để JSF khởi tạo, nhưng request do Web Flow điều khiển thường được route qua Spring `DispatcherServlet`, không phải gửi qua FacesServlet như ứng dụng JSF thuần. Cần đăng ký `FlowFacesContextLifecycleListener`, cấu hình `faces:flow-builder-services` và dùng `JsfFlowHandlerAdapter` theo hướng dẫn của phiên bản.
+With SWF 4, JSF uses the `jakarta.faces.*` namespace. Integration docs require configuring `FacesServlet` for JSF initialization, yet Web Flow–controlled requests normally route through Spring's `DispatcherServlet` rather than going straight to `FacesServlet` like a pure JSF app. Register `FlowFacesContextLifecycleListener`, configure `faces:flow-builder-services`, and use `JsfFlowHandlerAdapter` per your version's guide.
 
-Chọn JSF khi ứng dụng đã dùng JSF component library, có đội ngũ và component phù hợp, hoặc đang nâng cấp hệ thống JSF hiện có. Nếu dự án mới chỉ cần HTML form nhiều bước, Spring MVC với Thymeleaf/FreeMarker thường đơn giản hơn.
+Choose JSF when the app already uses a JSF component library, has a skilled team and matching components, or is upgrading an existing JSF system. If a new project only needs multi-step HTML forms, Spring MVC with Thymeleaf/FreeMarker is usually simpler.
 
-### 4.5. Tiles và các công nghệ layout cũ
+### 4.5. Tiles and Legacy Layout Technologies
 
-Không lấy ví dụ Tiles trong tài liệu SWF 2.x làm bằng chứng rằng Tiles tương thích với mọi dòng mới. Khi SWF 3 chuyển sang Spring Framework 6/Jakarta EE, Tiles không được chuyển đổi theo Jakarta; thông báo phát hành SWF 3 cho biết Tiles bị loại khỏi mẫu booking-mvc và được thay bằng Thymeleaf Layouts.
+Do not use Tiles examples in SWF 2.x documentation as proof that Tiles works with every newer line. When SWF 3 moved to Spring Framework 6/Jakarta EE, Tiles was not migrated to Jakarta; the SWF 3 release announcement notes Tiles was removed from the booking-mvc sample and replaced with Thymeleaf Layouts.
 
-Nếu ứng dụng còn Tiles, hãy đánh giá thay thế layout trước khi nâng lên SWF 3/4. Có thể giữ hệ thống legacy trên stack tương thích trong giai đoạn chuyển đổi, nhưng không nên đưa Tiles vào kiến trúc mới dựa trên Jakarta EE.
+If an application still uses Tiles, plan layout replacement before upgrading to SWF 3/4. You can keep the legacy system on a compatible stack during transition, yet should not introduce Tiles into a new Jakarta EE–based architecture.
 
-### 4.6. Giao diện SPA với React, Vue hoặc Angular
+### 4.6. SPA Frontends with React, Vue, or Angular
 
-Một SPA có thể dùng JavaScript để gọi các endpoint HTTP và hiển thị một phần giao diện, nhưng đó không phải một Spring MVC ViewResolver. SWF quản lý execution phía server và cung cấp execution URL/event để tiếp tục hành trình.
+An SPA can use JavaScript to call HTTP endpoints and render UI slices, yet it is not a Spring MVC `ViewResolver`. SWF manages execution state on the server and supplies execution URLs/events to continue the journey.
 
-Tài liệu SWF hỗ trợ AJAX partial rendering và chế độ embedded flow. Điều này cho phép cập nhật một phần trang hoặc nhúng một subflow vào trang lớn. Tuy nhiên, client phải giữ đúng flow execution URL, session/cookie, CSRF token và event contract. Không coi flow endpoint là REST API stateless chỉ vì client gửi request bằng fetch/Axios.
+SWF documentation supports AJAX partial rendering and embedded flow mode. This enables updating part of a page or embedding a subflow inside a larger page. However, the client must preserve the exact flow execution URL, session/cookies, CSRF tokens, and event contract. Never treat a flow endpoint as a stateless REST API simply because the client calls it with `fetch`/Axios.
 
-Nếu ứng dụng cần một frontend SPA hoàn toàn tách biệt, hãy làm rõ ai sở hữu state và navigation:
+If the application requires a completely decoupled SPA frontend, clarify who owns state and navigation:
 
-- Để SWF sở hữu state: client phải tuân thủ execution lifecycle, event và persistence của flow.
-- Để SPA sở hữu state: xây API nghiệp vụ stateless hoặc stateful theo contract riêng; không nên tạo một lớp giao tiếp giả định rằng SWF là WebFlux/REST engine.
+- To let SWF own state: the client must adhere to the flow's execution lifecycle, events, and persistence.
+- To let the SPA own state: build stateless or stateful business APIs under a dedicated contract; do not build a wrapper layer pretending SWF is a WebFlux/REST engine.
 
-Module `spring-js-resources` là module legacy, chỉ còn tùy chọn cho tương thích ngược; không nên chọn nó làm nền tảng JavaScript mới.
+The `spring-js-resources` module is legacy and optional only for backward compatibility; do not choose it as a modern JavaScript foundation.
 
-## 5. Ma trận chọn công nghệ giao diện
+## 5. UI Technology Selection Matrix
 
-| Nhu cầu | Lựa chọn nên đánh giá | Điều kiện |
+| Need | Option to evaluate | Conditions |
 |---|---|---|
-| Ứng dụng MVC truyền thống, nhiều JSP | JSP/JSTL | Servlet container và packaging hỗ trợ JSP |
-| Dự án Spring MVC mới, server-rendered | Thymeleaf | Cấu hình Thymeleaf ViewResolver cho SWF |
-| Đã có template FTL | FreeMarker | Cấu hình resolver và event form đúng |
-| UI component-based, đã có JSF | JSF/Facelets + Spring Faces | Dùng đúng JSF theo dòng SWF |
-| SPA cần một vài bước flow nhúng | React/Vue/Angular + embedded/AJAX integration | Quản lý execution URL, session, CSRF và event |
-| API stateless hoặc reactive-first | Spring MVC/WebFlux API riêng | Đánh giá xem có thật sự cần SWF cho use case đó |
+| Traditional MVC app, heavy JSP | JSP/JSTL | Servlet container and packaging support JSP |
+| New Spring MVC project, server-rendered | Thymeleaf | Configure Thymeleaf `ViewResolver` for SWF |
+| Existing FTL templates | FreeMarker | Configure resolver and proper event forms |
+| Component-based UI, existing JSF | JSF/Facelets + Spring Faces | Use exact JSF version matching SWF line |
+| SPA needing a few embedded flow steps | React/Vue/Angular + embedded/AJAX integration | Manage execution URL, session, CSRF, and events |
+| Stateless or reactive-first API | Separate Spring MVC/WebFlux API | Re-evaluate whether SWF is truly needed for the use case |
 
-Không có view technology nào thay đổi baseline Servlet/Java/Spring của SWF. Một template Thymeleaf không thể làm SWF 2.5 chạy trên Spring 7; một ứng dụng JSF không thể bỏ qua yêu cầu namespace của phiên bản.
+No view technology alters SWF's Servlet/Java/Spring baseline. A Thymeleaf template cannot make SWF 2.5 run on Spring 7; a JSF app cannot bypass its version's namespace requirements.
 
-## 6. Cấu hình một ứng dụng Servlet tối thiểu
+## 6. Configuring a Minimal Servlet Application
 
-Với ứng dụng Servlet truyền thống, request flow đi qua Spring `DispatcherServlet`. Trong `web.xml`, servlet có thể được map vào một URL prefix:
+In a traditional Servlet app, flow requests pass through Spring's `DispatcherServlet`. In `web.xml`, the servlet can be mapped to a URL prefix:
 
 ~~~xml
 <servlet>
@@ -235,7 +235,7 @@ Với ứng dụng Servlet truyền thống, request flow đi qua Spring `Dispat
 </servlet-mapping>
 ~~~
 
-Sau đó đăng ký flow registry, executor, mapping và adapter trong Spring MVC context:
+Then register the flow registry, executor, mapping, and adapter in the Spring MVC context:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry"
@@ -256,11 +256,11 @@ Sau đó đăng ký flow registry, executor, mapping và adapter trong Spring MV
 </bean>
 ~~~
 
-Ví dụ là khung tích hợp MVC; cần khai báo đầy đủ XML namespace/schema, view resolver và các bean nghiệp vụ trong ứng dụng thật. Nếu dùng Java configuration, SWF cung cấp `AbstractFlowConfiguration` cùng builder cho `FlowDefinitionRegistry` và `FlowExecutor`.
+This example is an MVC integration skeleton; declare full XML namespaces/schemas, view resolvers, and business beans in a real application. If using Java configuration, SWF provides `AbstractFlowConfiguration` along with builders for `FlowDefinitionRegistry` and `FlowExecutor`.
 
-### 6.1. Kết nối ViewResolver hiện có
+### 6.1. Wiring an Existing ViewResolver
 
-Giả sử ứng dụng đã có Thymeleaf ViewResolver. Có thể cấu hình SWF dùng cùng resolver:
+Suppose the application already has a Thymeleaf `ViewResolver`. You can configure SWF to use the same resolver:
 
 ~~~xml
 <webflow:flow-builder-services
@@ -279,7 +279,7 @@ Giả sử ứng dụng đã có Thymeleaf ViewResolver. Có thể cấu hình S
 </bean>
 ~~~
 
-`viewResolvers` là danh sách resolver của ứng dụng, được cấu hình theo template engine đang dùng. Khi flow khai báo:
+`viewResolvers` is the application's list of resolvers, configured for the active template engine. When a flow declares:
 
 ~~~xml
 <view-state id="review"
@@ -287,17 +287,17 @@ Giả sử ứng dụng đã có Thymeleaf ViewResolver. Có thể cấu hình S
             model="booking"/>
 ~~~
 
-SWF yêu cầu Spring MVC phân giải view ID `booking/review`. Template thực tế có thể là JSP, FTL hoặc Thymeleaf tùy resolver và cấu hình của ứng dụng.
+SWF asks Spring MVC to resolve view ID `booking/review`. The actual template may be JSP, FTL, or Thymeleaf depending on your resolvers and application configuration.
 
-### 6.2. Kiểm tra đường dẫn flow và view độc lập
+### 6.2. Checking Flow and View Paths Independently
 
-Flow definition và template view có thể được đặt ở thư mục khác nhau. Ví dụ flow nằm trong `/WEB-INF/flows/booking/booking-flow.xml`, còn view nằm trong `/WEB-INF/views/booking/review.html`.
+Flow definitions and view templates can live in separate directories. For instance, flows might live in `/WEB-INF/flows/booking/booking-flow.xml`, while views live in `/WEB-INF/views/booking/review.html`.
 
-Không giả định view ID luôn là đường dẫn file trực tiếp. Hãy xác định resolver đang dùng prefix/suffix gì, rồi kiểm tra view ID của từng state phân giải đúng.
+Do not assume a view ID is always a direct file path. Check which prefix/suffix your resolver uses, and verify every state's view ID resolves cleanly.
 
-## 7. Chọn dependency theo thế hệ
+## 7. Choosing Dependencies by Generation
 
-Artifact chính của SWF là:
+SWF's primary artifact is:
 
 ~~~xml
 <dependency>
@@ -307,7 +307,7 @@ Artifact chính của SWF là:
 </dependency>
 ~~~
 
-Nếu dùng tích hợp JSF, thêm module Spring Faces cùng phiên bản:
+If using JSF integration, add the Spring Faces module at the matching version:
 
 ~~~xml
 <dependency>
@@ -317,31 +317,31 @@ Nếu dùng tích hợp JSF, thêm module Spring Faces cùng phiên bản:
 </dependency>
 ~~~
 
-Đổi phiên bản dependency theo dòng SWF đang chọn. Không sao chép version 4.0.2 vào dự án Spring 6 hoặc Java EE `javax.*`.
+Adjust dependency versions to match your chosen SWF line. Do not copy version `4.0.2` into a Spring 6 or Java EE `javax.*` project.
 
-### 7.1. Spring Boot không thay thế bước kiểm tra dependency
+### 7.1. Spring Boot Does Not Replace Dependency Verification
 
-Spring Boot giúp đóng gói ứng dụng và quản lý dependency qua BOM, nhưng không làm mất yêu cầu tương thích của SWF. Trước khi chốt Boot version:
+Spring Boot simplifies packaging and manages dependencies via its BOM, yet does not eliminate SWF's compatibility requirements. Before locking a Boot version:
 
-1. Xác định Boot đang quản lý Spring Framework phiên bản nào.
-2. Xác định Spring Security phiên bản nào nếu ứng dụng dùng bảo mật.
-3. Kiểm tra SWF release đang dùng được build/test với dòng Framework tương ứng.
-4. Kiểm tra Servlet container embedded có đúng Servlet API.
-5. Chạy dependency tree để tìm nhiều phiên bản Spring hoặc API `javax/jakarta` bị kéo vào.
+1. Identify which Spring Framework version Boot manages.
+2. Identify which Spring Security version is used if security is enabled.
+3. Verify the SWF release is built/tested against that Framework line.
+4. Confirm the embedded Servlet container provides the right Servlet API.
+5. Run a dependency tree check to catch multiple Spring versions or mixed `javax`/`jakarta` APIs.
 
-Định hướng theo thế hệ:
+Generation alignment guide:
 
-| Nền tảng ứng dụng | Dòng SWF để đánh giá |
+| Application platform | SWF line to evaluate |
 |---|---|
 | Spring Boot 2.x / Spring 5 / `javax.*` | SWF 2.5.x |
 | Spring Boot 3.x / Spring 6 / `jakarta.*` | SWF 3.0.x |
 | Spring Boot 4.x / Spring 7 / Jakarta EE 11 | SWF 4.0.x |
 
-Đây là định hướng theo generation, không phải cam kết rằng mọi patch của Boot và SWF đều tương thích nhị phân với nhau. Hãy đối chiếu dependency management của release cụ thể. SWF 4.0.2 được phát hành với Spring Framework 7.0.11 và Spring Security 7.0.9; không nên ép một version khác vào chỉ vì BOM của dự án đang dùng version đó mà chưa chạy kiểm thử tích hợp.
+This is a generation-level guide, not a guarantee that every Boot patch and SWF patch are binary-compatible. Cross-check dependency management for specific releases. SWF 4.0.2 was released with Spring Framework 7.0.11 and Spring Security 7.0.9; do not force a different version merely because your project BOM specifies it without running integration tests.
 
-## 8. Cấu hình JSF đúng với phiên bản
+## 8. Configuring JSF to Match the Version
 
-Nếu chọn JSF, cần cả dependency và cấu hình lifecycle. Ví dụ dưới đây minh họa cấu hình theo Spring Web Flow 4.x và Jakarta Faces:
+If you choose JSF, you need both dependencies and lifecycle configuration. The example below illustrates configuration for Spring Web Flow 4.x and Jakarta Faces:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor">
@@ -366,213 +366,213 @@ Nếu chọn JSF, cần cả dependency và cấu hình lifecycle. Ví dụ dư�
 </bean>
 ~~~
 
-Với JSF, cấu hình `FacesServlet` để JSF khởi tạo. Nhưng request được Web Flow điều khiển thường đi qua Spring `DispatcherServlet`; `JsfFlowHandlerAdapter` thay cho adapter MVC thông thường và dùng `JsfAjaxHandler`.
+With JSF, configure `FacesServlet` so JSF initializes. However, Web Flow–controlled requests normally route through Spring's `DispatcherServlet`; `JsfFlowHandlerAdapter` replaces the standard MVC adapter and uses `JsfAjaxHandler`.
 
-Đừng lấy cấu hình `javax.faces.*` của JSF 2.x áp dụng cho JSF 4.x. Trong thế hệ Jakarta, context parameter và class đều chuyển sang `jakarta.faces.*`.
+Do not apply JSF 2.x `javax.faces.*` configuration to JSF 4.x. In the Jakarta generation, context parameters and classes all move to `jakarta.faces.*`.
 
-## 9. Những dấu hiệu chọn sai nền tảng
+## 9. Signs You Chose the Wrong Platform
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 |---|---|---|
-| `ClassNotFoundException: javax.servlet...` | Code/thư viện `javax` chạy trên container Jakarta | Kiểm tra generation SWF, Spring và dependency |
-| `ClassNotFoundException: jakarta.servlet...` | Thư viện Jakarta chạy trên container Java EE cũ | Nâng container/framework hoặc dùng dòng SWF cũ phù hợp |
-| `NoSuchMethodError` trong Spring | Trộn phiên bản Spring module không đồng bộ | Xem dependency tree và BOM |
-| Flow URL trả 404 | FlowHandlerMapping không khớp hoặc flow chưa đăng ký | Kiểm tra path, registry và order |
-| Flow chạy nhưng view 404 | ViewResolver không nhận view ID | Kiểm tra prefix/suffix, resolver và viewFactoryCreator |
-| JSP không render trong executable JAR | Hạn chế JSP của Spring Boot packaging | Dùng WAR với Tomcat/Jetty hoặc chọn template engine khác |
-| JSF không có FacesContext | Thiếu JSF bootstrap/lifecycle listener hoặc sai adapter | Kiểm tra spring-faces, FacesServlet và FlowFacesContextLifecycleListener |
-| JSF class không load | Dùng JSF không đúng thế hệ `javax/jakarta` | Đối chiếu JSF version với SWF version |
-| Flow chạy trên MVC nhưng không trên WebFlux | SWF tích hợp Servlet MVC, không phải reactive adapter | Dùng Servlet/MVC cho flow hoặc chọn giải pháp khác |
+| `ClassNotFoundException: javax.servlet...` | `javax` code/library running on Jakarta container | Check SWF, Spring, and dependency generations |
+| `ClassNotFoundException: jakarta.servlet...` | Jakarta library running on legacy Java EE container | Upgrade container/framework or use matching legacy SWF |
+| `NoSuchMethodError` in Spring | Mixing mismatched Spring module versions | Inspect dependency tree and BOM |
+| Flow URL returns 404 | `FlowHandlerMapping` mismatch or flow unregistered | Check path, registry, and handler order |
+| Flow runs but view returns 404 | `ViewResolver` cannot resolve view ID | Check prefix/suffix, resolver, and `viewFactoryCreator` |
+| JSP fails to render in executable JAR | Spring Boot packaging limitation for JSP | Use WAR with Tomcat/Jetty or pick another template engine |
+| JSF lacks `FacesContext` | Missing JSF bootstrap/lifecycle listener or wrong adapter | Check `spring-faces`, `FacesServlet`, and `FlowFacesContextLifecycleListener` |
+| JSF classes fail to load | JSF uses wrong `javax`/`jakarta` generation | Match JSF version against SWF version |
+| Flow runs on MVC but not on WebFlux | SWF integrates Servlet MVC, not reactive adapters | Use Servlet/MVC for flows or pick another approach |
 
-### 9.1. Kiểm tra dependency tree
+### 9.1. Inspecting the Dependency Tree
 
-Với Maven, xem các dependency Spring và Servlet API đang được resolve:
+With Maven, inspect which Spring and Servlet API dependencies are resolved:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Tìm các artifact:
+Look for these artifacts:
 
 - `org.springframework:spring-webmvc`
 - `org.springframework:spring-context`
 - `org.springframework.webflow:spring-webflow`
-- `org.springframework.webflow:spring-faces` nếu dùng JSF
-- `jakarta.servlet:jakarta.servlet-api` hoặc `javax.servlet:javax.servlet-api`
-- JSF implementation và component library nếu có
+- `org.springframework.webflow:spring-faces` if using JSF
+- `jakarta.servlet:jakarta.servlet-api` or `javax.servlet:javax.servlet-api`
+- JSF implementation and component libraries if present
 
-Không đóng gói Servlet API theo cách khiến container và ứng dụng nạp hai bản API không tương thích. Khi deploy WAR lên container, kiểm tra scope dependency và cách container cung cấp Servlet API.
+Do not package the Servlet API in a way that causes the container and application to load two incompatible API versions. When deploying a WAR to a container, verify dependency scopes and how the container provides the Servlet API.
 
-## 10. Quy trình chọn stack cho dự án mới
+## 10. Process for Selecting a Stack for a New Project
 
-Dùng trình tự sau để tránh chọn giao diện trước khi xác nhận nền tảng:
+Follow this sequence to avoid picking UI tech before confirming the platform:
 
 ~~~mermaid
 flowchart TD
-    A["Có quy trình nhiều bước cần server quản lý state?"] -->|"Không"| X["Dùng MVC/API thông thường"]
-    A -->|"Có"| B["Ứng dụng có thể chạy Servlet + Spring MVC?"]
-    B -->|"Không"| Y["Tách Servlet app hoặc chọn giải pháp khác"]
-    B -->|"Có"| C["Chọn Java / Spring / Servlet generation"]
-    C --> D{"Namespace hiện tại"}
-    D -->|"javax / Spring 5"| E["Đánh giá SWF 2.5.x cho legacy"]
-    D -->|"jakarta EE 9/10 / Spring 6"| F["Đánh giá SWF 3.0.x"]
-    D -->|"jakarta EE 11 / Spring 7"| G["Đánh giá SWF 4.0.x"]
-    E --> H["Chọn ViewResolver hoặc JSF đúng phiên bản"]
+    A["Multi-step workflow needing server-managed state?"] -->|"No"| X["Use standard MVC/API"]
+    A -->|"Yes"| B["Can the app run Servlet + Spring MVC?"]
+    B -->|"No"| Y["Split a Servlet app or pick another solution"]
+    B -->|"Yes"| C["Choose Java / Spring / Servlet generation"]
+    C --> D{"Target namespace"}
+    D -->|"javax / Spring 5"| E["Evaluate SWF 2.5.x for legacy"]
+    D -->|"jakarta EE 9/10 / Spring 6"| F["Evaluate SWF 3.0.x"]
+    D -->|"jakarta EE 11 / Spring 7"| G["Evaluate SWF 4.0.x"]
+    E --> H["Select matching ViewResolver or JSF version"]
     F --> H
     G --> H
-    H --> I["Kiểm tra container, packaging và dependency tree"]
-    I --> J["Chạy integration test qua HTTP"]
+    H --> I["Verify container, packaging, and dependency tree"]
+    I --> J["Run HTTP integration tests"]
 ~~~
 
-Với dự án mới tại thời điểm bài học, cấu hình nên được đánh giá đầu tiên là SWF 4.0.2 trên Java 17+, Spring Framework 7.0.x và Servlet 6.1. Nếu dùng giao diện server-rendered, chọn Thymeleaf hoặc FreeMarker; nếu tổ chức đã có JSF component library và muốn giữ mô hình component, kiểm tra JSF 4.1+ cùng Spring Faces.
+For new projects at the time of this lesson, the first configuration to evaluate is SWF 4.0.2 on Java 17+, Spring Framework 7.0.x, and Servlet 6.1. For server-rendered UIs, choose Thymeleaf or FreeMarker; if the organization already has a JSF component library and wants to keep the component model, verify JSF 4.1+ with Spring Faces.
 
-## 11. Tình huống lựa chọn: nâng cấp hệ thống booking
+## 11. Selection Scenario: Upgrading a Booking System
 
-Giả sử một ứng dụng booking đang có:
+Suppose an existing booking application currently runs:
 
 - Java 11.
 - Spring Framework 5.3.
 - Tomcat 9.
-- Spring MVC và JSP/JSTL.
-- Flow booking chạy với Spring Web Flow 2.5.x.
+- Spring MVC and JSP/JSTL.
+- Booking flow on Spring Web Flow 2.5.x.
 
-Đội dự án muốn nâng runtime lên Java 21 và chuyển sang Jakarta EE.
+The project team wants to upgrade the runtime to Java 21 and move to Jakarta EE.
 
-### Phương án A: giữ stack hiện tại trong giai đoạn ngắn
+### Option A: Keep the Current Stack Short-Term
 
-Giữ SWF 2.5.x và JSP trong lúc chuẩn bị kế hoạch migration. Đây là phương án giảm thay đổi đồng thời, nhưng phải xem xét trạng thái hỗ trợ của Java/Spring 5 và kế hoạch bảo mật. Không xem đây là đích lâu dài mặc định.
+Keep SWF 2.5.x and JSP while preparing a migration plan. This reduces simultaneous change, yet requires checking Java/Spring 5 support status and security plans. Do not treat this as a default long-term target.
 
-### Phương án B: nâng lên SWF 3.0.x
+### Option B: Upgrade to SWF 3.0.x
 
-Nâng Java lên 17+, chuyển Spring Framework 6, chuyển container sang Servlet 5/6 và chuyển các thư viện `javax.*` sang `jakarta.*`. Có thể giữ JSP nếu container/packaging hỗ trợ, hoặc chuyển view sang Thymeleaf. JSF nếu có phải nâng lên 4.0+.
+Upgrade Java to 17+, move to Spring Framework 6, move the container to Servlet 5/6, and migrate `javax.*` libraries to `jakarta.*`. You may keep JSP if the container/packaging supports it, or switch views to Thymeleaf. JSF, if present, must upgrade to 4.0+.
 
-### Phương án C: nâng thẳng lên SWF 4.0.x
+### Option C: Upgrade Directly to SWF 4.0.x
 
-Chọn Java 17+, Spring Framework 7.0.x, Servlet 6.1 và Jakarta EE 11. Dòng này phù hợp đích nền tảng mới hơn nhưng phạm vi migration rộng hơn, nhất là khi ứng dụng còn nhiều thư viện chỉ hỗ trợ `javax.*` hoặc Tiles.
+Choose Java 17+, Spring Framework 7.0.x, Servlet 6.1, and Jakarta EE 11. This line fits a newer platform target yet has a wider migration scope, especially if the app retains libraries supporting only `javax.*` or Tiles.
 
-Trước khi chọn C, lập inventory cho:
+Before picking Option C, inventory:
 
-- Servlet filters, listeners và custom tags.
-- Thư viện bảo mật, persistence, validation và file upload.
-- JSF component libraries nếu dùng.
-- JSP/JSTL và layout framework.
-- Các thư viện bên thứ ba có import `javax.*`.
-- Spring Security và cách cấu hình authorization.
+- Servlet filters, listeners, and custom tags.
+- Security, persistence, validation, and file upload libraries.
+- JSF component libraries if used.
+- JSP/JSTL and layout frameworks.
+- Third-party libraries importing `javax.*`.
+- Spring Security and authorization configuration.
 
-Không nâng container trước rồi mới phát hiện một thư viện cũ không thể nạp trên Jakarta runtime. Migration cần được kiểm tra từ compile-time đến request thật.
+Do not upgrade the container first only to discover an old library cannot load on a Jakarta runtime. Migration must be validated from compile time through real HTTP requests.
 
-## 12. Kiểm thử tương thích sau khi chọn stack
+## 12. Compatibility Testing After Choosing a Stack
 
-Một ứng dụng khởi động thành công chưa chứng minh flow hoạt động. Cần test cả đường request và view:
+An application starting up does not prove flows work. Test both request routing and view rendering:
 
-1. Khởi động đúng Servlet container và Spring application context.
-2. Kiểm tra `DispatcherServlet` nhận URL flow.
-3. Kiểm tra `FlowHandlerMapping` tìm đúng flow ID.
-4. Kiểm tra `FlowHandlerAdapter` gọi đúng `FlowExecutor`.
-5. Mở flow và xác nhận view-state đầu tiên được render.
-6. Submit một event và xác nhận transition sang state tiếp theo.
-7. Kiểm tra form binding, validation và message.
-8. Kiểm tra redirect/PRG, Back/Refresh và execution URL.
-9. Nếu dùng AJAX, kiểm tra partial rendering và embedded mode.
-10. Nếu dùng JSF, kiểm tra FacesContext, event lifecycle và component library.
-11. Nếu deploy WAR, chạy trên container đích thay vì chỉ chạy embedded server.
-12. Kiểm tra dependency tree không có hai thế hệ Servlet API hoặc Spring module xung đột.
+1. Start the target Servlet container and Spring application context.
+2. Verify `DispatcherServlet` receives the flow URL.
+3. Verify `FlowHandlerMapping` resolves the right flow ID.
+4. Verify `FlowHandlerAdapter` invokes `FlowExecutor` properly.
+5. Open the flow and confirm the first `view-state` renders.
+6. Submit an event and verify transition to the next state.
+7. Verify form binding, validation, and error messages.
+8. Verify redirects/PRG, Back/Refresh, and execution URLs.
+9. If using AJAX, test partial rendering and embedded mode.
+10. If using JSF, verify `FacesContext`, event lifecycle, and component libraries.
+11. If deploying a WAR, run on the target container rather than only an embedded server.
+12. Inspect the dependency tree for two Servlet API generations or conflicting Spring modules.
 
-### 12.1. Kiểm thử riêng view technology
+### 12.1. Testing the View Technology Specifically
 
-Với JSP, kiểm tra render trong đúng packaging WAR. Với Thymeleaf/FreeMarker, kiểm tra ViewResolver nhận view ID và model attribute đúng. Với JSF, kiểm tra request được điều phối qua SWF adapter và Faces lifecycle được khởi tạo đúng.
+For JSP, test rendering inside the actual WAR packaging. For Thymeleaf/FreeMarker, verify `ViewResolver` receives view IDs and model attributes correctly. For JSF, verify requests dispatch through the SWF adapter and initialize the Faces lifecycle properly.
 
-Test flow engine bằng mock không thay thế được kiểm thử HTTP có container/view rendering. Cần ít nhất một integration test chạy qua DispatcherServlet để phát hiện sai mapping, resolver hoặc Servlet API.
+Testing the flow engine with mocks does not replace HTTP tests with a container and view rendering. Include at least one integration test running through `DispatcherServlet` to catch broken mappings, resolvers, or Servlet APIs.
 
-## 13. Các lỗi kiến trúc nên tránh
+## 13. Architectural Mistakes to Avoid
 
-- Chọn SWF chỉ vì ứng dụng đang dùng Spring Boot, chưa xác định có thật sự cần guided flow hay không.
-- Chọn SWF 4 nhưng vẫn giữ thư viện Servlet `javax.*`.
-- Nâng Spring Framework nhưng quên Spring Security, Spring Faces hoặc thư viện phụ thuộc.
-- Dùng WebFlux làm web stack rồi kỳ vọng FlowHandlerAdapter hoạt động trên reactive dispatcher.
-- Chọn JSP cho executable JAR mà không kiểm tra hạn chế packaging.
-- Dùng JSF 2.x với SWF 3/4.
-- Giữ Tiles khi migration sang Jakarta mà không xác nhận khả năng tương thích.
-- Coi React/Vue là một Spring MVC ViewResolver.
-- Tạo một flow URL nhưng để controller và SPA cùng tự thay đổi state mà không có contract rõ ràng.
-- Chỉ test context startup, không test submit event và render view.
-- Ép version Spring bằng dependency override mà không kiểm tra SWF release được xây dựng với phiên bản đó.
+- Choosing SWF merely because the app uses Spring Boot, without verifying whether a guided flow is truly needed.
+- Choosing SWF 4 while retaining `javax.*` Servlet libraries.
+- Upgrading Spring Framework while forgetting Spring Security, Spring Faces, or dependent libraries.
+- Using WebFlux as the web stack and expecting `FlowHandlerAdapter` to run on the reactive dispatcher.
+- Choosing JSP for an executable JAR without checking packaging restrictions.
+- Pairing JSF 2.x with SWF 3/4.
+- Keeping Tiles during Jakarta migration without verifying compatibility.
+- Treating React/Vue as a Spring MVC `ViewResolver`.
+- Exposing a flow URL while letting controllers and an SPA mutate state independently without a clear contract.
+- Testing only context startup without testing event submission and view rendering.
+- Forcing Spring versions via dependency overrides without checking which version the SWF release was built against.
 
-## 14. Bài tập thực hành: chọn stack cho quy trình đặt phòng
+## 14. Practice Exercise: Choosing a Stack for a Room-Booking Workflow
 
-Một nhóm phát triển chuẩn bị ứng dụng đặt phòng với các bước:
+A development team is preparing a room-booking application with these steps:
 
 ~~~text
 search → selectRoom → guestDetails → payment → confirmation
 ~~~
 
-Hãy lập đề xuất stack và giải thích các lựa chọn:
+Propose a stack and justify each choice:
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ứng dụng có phù hợp với Servlet + Spring MVC + SWF không.
-2. Chọn một dòng SWF và ghi rõ Java, Spring Framework, Servlet API, namespace.
-3. Chọn Tomcat/Jetty/container tương thích.
-4. Chọn JSP, Thymeleaf, FreeMarker hoặc JSF; nêu lý do.
-5. Nếu chọn JSF, xác định JSF version và Spring Faces configuration.
-6. Nếu dùng Spring Boot, xác nhận BOM và packaging.
-7. Nếu dùng JSP, kiểm tra executable JAR/WAR và container.
-8. Cấu hình FlowRegistry, FlowExecutor, FlowHandlerMapping và FlowHandlerAdapter.
-9. Cấu hình ViewResolver cho view-state.
-10. Viết integration test mở flow, submit event, render state kế tiếp và xác nhận PRG.
+1. Determine whether the app fits Servlet + Spring MVC + SWF.
+2. Choose an SWF line and specify Java, Spring Framework, Servlet API, and namespace.
+3. Select a compatible Tomcat/Jetty/container.
+4. Choose JSP, Thymeleaf, FreeMarker, or JSF; explain why.
+5. If choosing JSF, specify the JSF version and Spring Faces configuration.
+6. If using Spring Boot, confirm the BOM and packaging.
+7. If using JSP, verify executable JAR/WAR and container compatibility.
+8. Configure `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter`.
+9. Configure `ViewResolver` for `view-state` rendering.
+10. Write an integration test opening the flow, submitting events, rendering the next state, and verifying PRG.
 
-**Bài kiểm thử migration:**
+**Migration verification tasks:**
 
-- Thử biên dịch một class dùng `javax.servlet` trên stack Jakarta.
-- Thử chạy một flow với view resolver sai prefix/suffix.
-- Thử đóng gói JSP trong executable JAR.
-- Thử gửi event qua AJAX và kiểm tra execution URL.
-- Xem dependency tree để xác nhận không có hai phiên bản Spring/Servlet API.
+- Attempt to compile a class using `javax.servlet` on a Jakarta stack.
+- Attempt to run a flow with an incorrect view resolver prefix/suffix.
+- Attempt to package JSP inside an executable JAR.
+- Test firing events over AJAX and inspect the execution URL.
+- Inspect the dependency tree to confirm there are no duplicate Spring/Servlet API versions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Spring Web Flow tích hợp trực tiếp với web stack nào?** Servlet-based Spring MVC, thông qua DispatcherServlet, FlowHandlerMapping và FlowHandlerAdapter.
+**1. Which web stack does Spring Web Flow integrate with directly?** Servlet-based Spring MVC, via `DispatcherServlet`, `FlowHandlerMapping`, and `FlowHandlerAdapter`.
 
-**2. Vì sao SWF không phải thư viện WebFlux?** SWF dùng Servlet request/response và Spring MVC flow adapters; WebFlux có reactive dispatcher và contract khác.
+**2. Why isn't SWF a WebFlux library?** SWF relies on Servlet request/response and Spring MVC flow adapters; WebFlux has a reactive dispatcher and a different contract.
 
-**3. Khác biệt quan trọng giữa SWF 2.5 và 3/4 là gì?** SWF 2.5 thuộc thế hệ `javax.*`; SWF 3/4 thuộc thế hệ `jakarta.*`, với baseline Java/Spring/Servlet mới hơn.
+**3. What is the key difference between SWF 2.5 and 3/4?** SWF 2.5 belongs to the `javax.*` generation; SWF 3/4 belong to the `jakarta.*` generation with newer Java/Spring/Servlet baselines.
 
-**4. SWF 4.0.2 yêu cầu Servlet API nào?** Servlet 6.1, cùng Java 17+ và Spring Framework 7.0 baseline.
+**4. Which Servlet API does SWF 4.0.2 require?** Servlet 6.1, along with Java 17+ and the Spring Framework 7.0 baseline.
 
-**5. SWF 4.0 cần JSF tối thiểu phiên bản nào?** JSF 4.1 trở lên.
+**5. What is the minimum JSF version required by SWF 4.0?** JSF 4.1 or higher.
 
-**6. Có thể dùng Thymeleaf với SWF không?** Có, khi cấu hình Thymeleaf ViewResolver và MvcViewFactoryCreator để view-state dùng resolver đó.
+**6. Can Thymeleaf be used with SWF?** Yes, by configuring a Thymeleaf `ViewResolver` and `MvcViewFactoryCreator` so `view-state` views use that resolver.
 
-**7. Vì sao JSP có thể không chạy trong Spring Boot executable JAR?** Embedded Tomcat/Jetty chỉ hỗ trợ JSP trong WAR packaging; Undertow không hỗ trợ JSP.
+**7. Why might JSP fail to run in a Spring Boot executable JAR?** Embedded Tomcat/Jetty only support JSP in WAR packaging; Undertow does not support JSP.
 
-**8. Khi nào nên dùng input/output của subflow thay vì chia sẻ object qua UI?** Khi cần contract dữ liệu rõ giữa flow cha và flow con; giao diện không quyết định cơ chế mapping dữ liệu.
+**8. When should subflow input/output be used instead of sharing objects through the UI?** When a clear data contract is needed between parent flow and subflow; the UI does not dictate the data mapping mechanism.
 
-**9. Tiles có phải lựa chọn an toàn cho SWF 3/4 không?** Không nên mặc định như vậy; Tiles không được chuyển sang Jakarta trong quá trình migration SWF 3.
+**9. Is Tiles a safe choice for SWF 3/4?** Do not assume so; Tiles was not migrated to Jakarta during the SWF 3 migration.
 
-**10. Kiểm tra nào chứng minh tích hợp thực sự hoạt động?** Integration test qua Servlet container/DispatcherServlet, mở flow, submit event, render view và kiểm tra dependency/runtime tương thích.
+**10. What test proves the integration truly works?** An integration test through the Servlet container/`DispatcherServlet` that opens the flow, submits events, renders views, and checks dependency/runtime compatibility.
 
-## 15. Checklist trước khi bắt đầu dự án
+## 15. Pre-Project Checklist
 
-- [ ] Use case thật sự cần guided, stateful flow.
-- [ ] Ứng dụng có thể chạy trên Servlet và Spring MVC.
-- [ ] Đã chọn đúng dòng SWF theo Java và Spring Framework.
-- [ ] Servlet container hỗ trợ đúng Servlet API baseline.
-- [ ] Namespace `javax.*` hoặc `jakarta.*` nhất quán.
-- [ ] Spring Security và các module Spring dùng version tương thích.
-- [ ] Đã chọn view technology có ViewResolver/adapter phù hợp.
-- [ ] Nếu dùng JSF, version JSF khớp SWF và có cấu hình Spring Faces.
-- [ ] Nếu dùng JSP, packaging và container hỗ trợ JSP.
-- [ ] Không dựa vào Tiles cho stack Jakarta mới.
-- [ ] Nếu dùng SPA, đã xác định rõ flow execution URL, session, CSRF và event contract.
-- [ ] Đã đăng ký FlowRegistry, FlowExecutor, FlowHandlerMapping và FlowHandlerAdapter.
-- [ ] Đã cấu hình MvcViewFactoryCreator với ViewResolver thực tế.
-- [ ] Dependency tree không trộn các thế hệ Servlet/Spring.
-- [ ] Có integration test qua HTTP và view rendering thật.
-- [ ] Có kế hoạch migration nếu đang ở Spring 5 hoặc Java EE `javax.*`.
+- [ ] The use case genuinely requires a guided, stateful flow.
+- [ ] The application can run on Servlet and Spring MVC.
+- [ ] Selected the right SWF line matching Java and Spring Framework.
+- [ ] Servlet container supports the required Servlet API baseline.
+- [ ] `javax.*` or `jakarta.*` namespace is consistent.
+- [ ] Spring Security and Spring modules use compatible versions.
+- [ ] Selected a view technology with a compatible `ViewResolver`/adapter.
+- [ ] If using JSF, JSF version matches SWF and Spring Faces is configured.
+- [ ] If using JSP, packaging and container support JSP.
+- [ ] Not relying on Tiles for a new Jakarta stack.
+- [ ] If using an SPA, flow execution URL, session, CSRF, and event contract are clearly defined.
+- [ ] Registered `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter`.
+- [ ] Configured `MvcViewFactoryCreator` with the actual `ViewResolver`.
+- [ ] Dependency tree does not mix Servlet/Spring generations.
+- [ ] Integration tests exist covering HTTP and real view rendering.
+- [ ] Migration plan exists if currently on Spring 5 or Java EE `javax.*`.
 
-**Ghi nhớ:** Spring Web Flow cần một nền tảng Servlet tương thích và thường được điều phối qua Spring MVC. Chọn phiên bản theo đồng bộ Java, Spring Framework, Servlet API và namespace trước; sau đó mới chọn JSP, Thymeleaf, FreeMarker hay JSF. Với stack mới Jakarta EE 11, SWF 4.0.2 dùng baseline Java 17+, Spring Framework 7.0 và Servlet 6.1. Nếu dùng Boot, JSF hoặc SPA, hãy kiểm tra packaging, adapter, resolver và lifecycle bằng integration test qua request thật.
+**Remember:** Spring Web Flow requires a compatible Servlet platform and is typically orchestrated through Spring MVC. Align Java, Spring Framework, Servlet API, and namespace first; only then choose JSP, Thymeleaf, FreeMarker, or JSF. For a modern Jakarta EE 11 stack, SWF 4.0.2 uses a Java 17+, Spring Framework 7.0, and Servlet 6.1 baseline. If using Boot, JSF, or an SPA, verify packaging, adapters, resolvers, and lifecycle with integration tests over real requests.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 4.0.2 Reference — Web Flow 4.0 Baseline](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/)
 - [Spring Web Flow 4.0.2 Reference — Spring MVC Integration and View Resolution](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/)
@@ -583,4 +583,3 @@ Hãy lập đề xuất stack và giải thích các lựa chọn:
 - [Spring Framework Versions — JDK and Jakarta EE support ranges](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-Versions)
 - [Spring Framework — View Technologies in Spring MVC](https://docs.spring.io/spring/reference/web/webmvc-view.html)
 - [Spring Boot — JSP Limitations](https://docs.spring.io/spring-boot/3.5/reference/web/servlet.html)
-

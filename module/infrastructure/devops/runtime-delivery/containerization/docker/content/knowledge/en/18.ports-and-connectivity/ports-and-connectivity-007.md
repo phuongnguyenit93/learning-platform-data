@@ -1,46 +1,46 @@
-# Kết nối từ container tới dịch vụ trên máy chủ và khác biệt nền tảng
+# Connecting from a Container to Host Services and Platform Differences
 
-Bạn chạy PostgreSQL hoặc một HTTP API trực tiếp trên laptop, còn ứng dụng khách nằm trong Docker container. Trên máy chủ, `curl http://localhost:8765` hoạt động, nhưng bên trong container lại báo `Connection refused` khi gọi cùng địa chỉ. Bạn thử đổi sang `172.17.0.1` và kết nối được trên một máy Linux; sang Docker Desktop trên Windows thì địa chỉ này không còn đúng. Một đồng nghiệp dùng `host.docker.internal`, nhưng trên Docker Engine Linux tên đó lại không phân giải nếu chưa cấu hình.
+You run PostgreSQL or an HTTP API directly on your laptop while the client application runs inside a Docker container. On the host machine, `curl http://localhost:8765` succeeds, yet inside the container calling that same address returns `Connection refused`. You try switching to `172.17.0.1` and it connects on a Linux machine; on Docker Desktop on Windows that address no longer works. A teammate uses `host.docker.internal`, yet on a Linux Docker Engine that name fails to resolve unless configured.
 
-Những tình huống này đều xoay quanh một câu hỏi: **“host” là máy nào và container nhìn thấy địa chỉ mạng nào của máy đó?** Docker tách network namespace của container khỏi máy chạy Docker Engine, còn Docker Desktop thường đặt Engine trong một Linux VM. Vì thế, cách container truy cập dịch vụ trên host khác với cách host truy cập cổng đã publish của container, và khác nhau giữa Linux, macOS, Windows, WSL2 và daemon từ xa.
+All of these scenarios revolve around one question: **which machine is "the host," and what network address for that machine does the container see?** Docker isolates a container's network namespace from the machine running Docker Engine, and Docker Desktop usually places the Engine inside a Linux VM. Consequently, how a container reaches a service on the host differs from how the host reaches a container's published port, and differs across Linux, macOS, Windows, WSL2, and remote daemons.
 
-Bài thuộc chương **Cổng và kết nối** trong module Docker. Trọng tâm là xây dựng đường đi **container → dịch vụ trên máy chủ** có thể dự đoán, kiểm tra được và an toàn, đồng thời phân biệt Docker CLI, Docker daemon, cổng lắng nghe của server, hostname đặc biệt, gateway và chính sách firewall.
+This lesson belongs to the **Ports and Connectivity** chapter of the Docker module. The focus is building a **container → host service** path that is predictable, testable, and secure, while distinguishing the Docker CLI, Docker daemon, server listening port, special hostnames, gateways, and firewall policies.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `localhost` hoặc `127.0.0.1` bên trong container **không phải** loopback của host trong chế độ bridge thông thường.
-2. Sử dụng `host.docker.internal` trên Docker Desktop khi môi trường hỗ trợ, và `--add-host host.docker.internal=host-gateway` trên Docker Engine Linux phù hợp.
-3. Phân biệt địa chỉ host, địa chỉ gateway của bridge, IP của container, địa chỉ DNS và sự khác nhau giữa đường đi container → host với host → container.
-4. Biết vì sao server chỉ lắng nghe `127.0.0.1` trên Linux host thường không nhận request từ container qua bridge gateway, và cách giới hạn bề mặt phơi lộ khi điều chỉnh listener.
-5. Viết cấu hình Docker Compose với `extra_hosts`, lựa chọn địa chỉ endpoint phù hợp và không lạm dụng `ports`.
-6. Hiểu tính đặc thù của Docker Desktop, WSL2, Docker Engine native Linux, `--network host`, remote Docker daemon và rootless networking.
-7. Điều tra lỗi DNS, TCP, TLS, proxy và firewall bằng phép thử chạy **từ chính container nguồn**.
-8. Thiết kế kết nối phát triển cục bộ và triển khai production sao cho có ranh giới mạng, quyền truy cập và bằng chứng kiểm chứng rõ ràng.
+1. Explain why `localhost` or `127.0.0.1` inside a container is **not** the host's loopback in standard bridge mode.
+2. Use `host.docker.internal` on Docker Desktop when supported, and `--add-host host.docker.internal=host-gateway` on suitable Linux Docker Engines.
+3. Distinguish host address, bridge gateway address, container IP, DNS address, and the difference between container → host and host → container paths.
+4. Understand why a server listening only on `127.0.0.1` on a Linux host normally does not accept container requests over the bridge gateway, and how to limit exposure when adjusting the listener.
+5. Write Docker Compose configurations with `extra_hosts`, choose appropriate endpoint addresses, and avoid misusing `ports`.
+6. Understand the specifics of Docker Desktop, WSL2, native Linux Docker Engine, `--network host`, remote Docker daemons, and rootless networking.
+7. Investigate DNS, TCP, TLS, proxy, and firewall errors using tests run **from the source container itself**.
+8. Design local development and production connectivity with clear network boundaries, access controls, and verification evidence.
 
-## 1. Trước hết cần xác định “host” nào
+## 1. First Determine Which "Host" You Mean
 
-Trong tài liệu Docker, từ **host** đôi khi chỉ máy đang chạy Docker Engine/daemon, đôi khi là hệ điều hành người dùng của Docker Desktop, còn người dùng có thể nghĩ đến máy đang gõ lệnh Docker CLI. Ba nơi này **không luôn trùng nhau**.
+In Docker documentation, the word **host** sometimes refers to the machine running the Docker Engine/daemon, sometimes to the user's host OS under Docker Desktop, while a user may think of the machine where they type Docker CLI commands. These three places **do not always coincide**.
 
-| Thành phần | Vai trò | Có nhất thiết cùng máy? |
+| Component | Role | Necessarily the same machine? |
 | --- | --- | --- |
-| **Docker CLI** | Gửi lệnh `docker run`, `docker ps` hoặc `docker compose` | Không; CLI có thể kết nối daemon từ xa |
-| **Docker Engine/daemon** | Tạo container, network, endpoint và quản lý image | Có thể chạy trên Linux host, Linux VM hoặc server từ xa |
-| **Container** | Chạy process và có network namespace riêng | Thường chạy trong môi trường của daemon |
-| **Dịch vụ trên host** | API/database/server mà container cần gọi | Có thể nằm trên Linux host, macOS/Windows host, trong WSL hoặc máy hoàn toàn khác |
+| **Docker CLI** | Sends `docker run`, `docker ps`, or `docker compose` commands | No; the CLI can connect to a remote daemon |
+| **Docker Engine/daemon** | Creates containers, networks, endpoints, and manages images | May run on a Linux host, a Linux VM, or a remote server |
+| **Container** | Runs processes with its own network namespace | Typically runs inside the daemon's environment |
+| **Service on the host** | API/database/server the container needs to call | May live on the Linux host, macOS/Windows host, inside WSL, or a completely different machine |
 
-Ví dụ: laptop Windows chạy Docker Desktop với WSL2 backend. Bạn mở PowerShell gọi Docker CLI; Linux container thực tế chạy qua Engine của Docker Desktop, không phải một tiến trình có cùng network namespace với PowerShell. Khi container gọi `localhost`, request quay về chính container, **không quay về PowerShell**.
+Example: a Windows laptop runs Docker Desktop with the WSL2 backend. You open PowerShell to invoke the Docker CLI; the Linux container actually runs via Docker Desktop's Engine, not as a process sharing PowerShell's network namespace. When the container calls `localhost`, the request loops back to the container itself—**not back to PowerShell**.
 
 ```mermaid
 flowchart LR
-    C["Docker CLI trên máy phát triển"] --> E["Docker Engine / Docker Desktop backend"]
-    E --> A["Container app<br/>network namespace riêng"]
-    A -->|"TCP/HTTP tới host address"| H["Dịch vụ host:8765"]
-    A -->|"127.0.0.1:8765"| L["Loopback của container"]
+    C["Docker CLI on dev machine"] --> E["Docker Engine / Docker Desktop backend"]
+    E --> A["App container<br/>separate network namespace"]
+    A -->|"TCP/HTTP to host address"| H["Host service:8765"]
+    A -->|"127.0.0.1:8765"| L["Container loopback"]
 ```
 
-Trước khi chẩn đoán, kiểm tra nơi Docker đang trỏ tới:
+Before troubleshooting, check where Docker is pointing:
 
 ```bash
 docker context show
@@ -48,115 +48,115 @@ docker context ls
 docker info --format 'daemon={{.Name}} os={{.OperatingSystem}}'
 ```
 
-Nếu shell có biến `DOCKER_HOST` hoặc ứng dụng đang dùng context đặc biệt, hãy kiểm tra cấu hình tương ứng. Không giả định context tên `default` luôn là Docker Engine local trên laptop.
+If your shell sets `DOCKER_HOST` or uses a custom context, verify the corresponding configuration. Do not assume the `default` context is always a local Docker Engine on your laptop.
 
-### Trường hợp quan trọng: Docker daemon từ xa
+### Important Case: Remote Docker Daemon
 
-Nếu CLI điều khiển Docker Engine trên một server Linux khác, `host-gateway` là khái niệm của **daemon/server đó**, không phải đường quay về laptop đang chạy CLI. Dịch vụ chạy trên laptop phải được công bố qua địa chỉ mà server thực sự truy cập được, hoặc thông qua VPN/SSH tunnel/reverse proxy được quản lý. Không mong đợi `host.docker.internal` tự tạo kênh mạng từ server về máy CLI.
+If the CLI controls Docker Engine on another Linux server, `host-gateway` is a concept on **that daemon/server**, not a path back to the laptop running the CLI. A service running on your laptop must be exposed on an address the server can actually reach, or via a managed VPN/SSH tunnel/reverse proxy. Do not expect `host.docker.internal` to automatically tunnel from a remote server back to your CLI machine.
 
-## 2. Vì sao `localhost` trong container không gọi được host?
+## 2. Why Does `localhost` Inside a Container Fail to Reach the Host?
 
-Trong chế độ bridge thông thường, container có network namespace riêng với interface loopback `lo`, interface nối Docker network và các route tương ứng.
+In standard bridge mode, a container has its own network namespace with a loopback interface `lo`, an interface attached to the Docker network, and corresponding routes.
 
 ```text
-Host Linux                             Container (bridge)
+Linux Host                             Container (bridge)
 ------------------------------         ------------------------------
 lo: 127.0.0.1                         lo: 127.0.0.1
 bridge gateway: 172.x.y.1             eth0: 172.x.y.z
 host service: :8765                   application: TCP client
 ```
 
-Dải IP minh họa không phải địa chỉ cố định của Docker. Khi container gọi:
+The illustrative IP range is not a fixed Docker address. When the container calls:
 
 ```text
 http://127.0.0.1:8765
 http://localhost:8765
 ```
 
-request được gửi đến **loopback trong namespace của container**. Nếu không có process trong container ấy lắng nghe cổng 8765, lỗi thường là `Connection refused`. Server trên host có thể vẫn hoạt động bình thường.
+the request goes to **loopback inside the container's namespace**. If no process inside that container listens on port 8765, the error is typically `Connection refused`, even while the server on the host is working normally.
 
-Ngược lại, khi host chạy:
+Conversely, when the host runs:
 
 ```bash
 curl http://127.0.0.1:8765/
 ```
 
-lệnh này kiểm tra loopback **của host nơi curl chạy**, không chứng minh container đi tới địa chỉ host từ bridge được.
+that command checks the loopback **of the host running curl**, and does not prove a container can reach the host address over a bridge.
 
-### “Localhost của ứng dụng” còn có nhiều nghĩa
+### "Application Localhost" Has Several Contexts
 
-- **Ứng dụng trong cùng một container:** gọi `localhost` có thể đúng nếu server và client thực sự cùng network namespace.
-- **Hai container khác nhau trên user-defined bridge:** gọi nhau bằng tên service/container và **container port**, không dùng `localhost` của container gọi.
-- **Container gọi server trên host:** phải dùng địa chỉ/hostname có khả năng tiếp cận host từ container.
-- **Container dùng host networking:** có hành vi loopback khác, cần xem phần `--network host` phía dưới.
+- **Apps inside the same container:** calling `localhost` can work when server and client truly share a network namespace.
+- **Two different containers on a user-defined bridge:** call each other by service/container name and **container port**, not the caller's `localhost`.
+- **Container calling a server on the host:** must use an address/hostname reachable from the container to the host.
+- **Container using host networking:** has different loopback behavior; see the `--network host` section below.
 
-**Quy tắc nền tảng:** luôn xác định process đích thực sự chạy ở namespace/máy nào trước khi chọn hostname.
+**Foundational rule:** always determine which namespace/machine the target process actually runs on before choosing a hostname.
 
-## 3. Phân biệt container → host và host → container
+## 3. Distinguishing Container → Host from Host → Container
 
-Đây là hai hướng kết nối thường bị đánh đồng:
+These are two directions of connectivity that are frequently conflated:
 
 ```mermaid
 flowchart TB
-    HOST["Host OS: server :8765"] <-->|"Hai hướng cần địa chỉ và listener phù hợp"| CON["Container: client"]
-    OUT["Container gọi host"] --> HS["host.docker.internal:8765 hoặc gateway IP:8765"]
-    IN["Host gọi container"] --> PUB["-p 127.0.0.1:8080:80 nếu publish"]
+    HOST["Host OS: server :8765"] <-->|"Both directions need matching addresses and listeners"| CON["Container: client"]
+    OUT["Container calls host"] --> HS["host.docker.internal:8765 or gateway IP:8765"]
+    IN["Host calls container"] --> PUB["-p 127.0.0.1:8080:80 if published"]
 ```
 
-| Luồng | Ví dụ | Có cần `docker run -p` cho chiều đó? |
+| Flow | Example | Need `docker run -p` for that direction? |
 | --- | --- | --- |
-| **Container → dịch vụ host** | Container gọi một API host ở cổng 8765 | **Không**; cần host address, listener và firewall phù hợp |
-| **Host → ứng dụng container** | Trình duyệt host truy cập `127.0.0.1:8080` được map đến cổng 80 container | Thường **có `-p`** khi dùng bridge và muốn truy cập qua host |
-| **Container A → container B** cùng Docker network | `http://api:8080` | **Không**; dùng container port và DNS nội bộ |
-| **Container → Internet** | `https://example.org` | **Không**; phụ thuộc outbound routing/DNS/firewall |
-| **Container → máy khác trên LAN** | `http://192.0.2.50:8765` | Không; cần route, ACL và listener của máy kia |
+| **Container → host service** | Container calls a host API on port 8765 | **No**; needs reachable host address, listener, and permissive firewall |
+| **Host → container app** | Host browser opens `127.0.0.1:8080` mapped to container port 80 | Usually **yes (`-p`)** when using bridge and accessing via host |
+| **Container A → Container B** on same Docker network | `http://api:8080` | **No**; uses container port and internal DNS |
+| **Container → Internet** | `https://example.org` | **No**; depends on outbound routing/DNS/firewalls |
+| **Container → another LAN machine** | `http://192.0.2.50:8765` | No; needs routing, ACLs, and listener on that machine |
 
-Trong Dockerfile, `EXPOSE 8765` là metadata mô tả cổng dự kiến của image, **không mở cổng host** và không giúp container kết nối tới host.
+In a Dockerfile, `EXPOSE 8765` is metadata describing an expected image port; it **does not open a host port** and does not help a container connect to the host.
 
-Nếu bạn chỉ cần ứng dụng trong container gọi PostgreSQL đang chạy trực tiếp trên host, lệnh `-p 5432:5432` trên container **không phải giải pháp**. Publish một cổng vốn là thao tác đặt đường **host → container**.
+If you only need a containerized app to call PostgreSQL running directly on the host, adding `-p 5432:5432` to the container **is the wrong mechanism**. Publishing a port sets up a **host → container** path.
 
 ## 4. Docker Desktop: `host.docker.internal`
 
-Trên Docker Desktop, Docker cung cấp hostname đặc biệt:
+On Docker Desktop, Docker provides a special hostname:
 
 ```text
 host.docker.internal
 ```
 
-Hostname này được Desktop phân giải thành địa chỉ nội bộ để container truy cập các dịch vụ trên **host OS mà Docker Desktop phục vụ**, không cần hardcode một địa chỉ Docker bridge như `172.17.0.1`.
+Desktop resolves this hostname to an internal address so containers can reach services on the **host OS backing Docker Desktop**, without hardcoding a Docker bridge IP like `172.17.0.1`.
 
-Ví dụ khi host có HTTP server trên cổng 8765:
+Example when the host runs an HTTP server on port 8765:
 
 ```bash
 docker run --rm alpine:3.21 \
   wget -qO- http://host.docker.internal:8765/
 ```
 
-Nếu server đang lắng nghe đúng cổng, host firewall cho phép và môi trường Desktop hỗ trợ, lệnh có thể in phản hồi HTTP của server.
+If the server listens on the right port, the host firewall allows it, and Desktop supports it, the command prints the server's HTTP response.
 
-Docker Desktop cũng có tên:
+Docker Desktop also defines:
 
 ```text
 gateway.docker.internal
 ```
 
-Theo Docker Desktop, `gateway.docker.internal` trỏ đến **gateway của Docker VM**, còn `host.docker.internal` trỏ tới đường địa chỉ host dành cho kết nối container → host. Chúng **không phải hai tên luôn có cùng ý nghĩa**; ưu tiên `host.docker.internal` khi đích là dịch vụ chạy trên host.
+According to Docker Desktop, `gateway.docker.internal` points to the **Docker VM gateway**, whereas `host.docker.internal` points to the host address path for container → host connections. They **do not always mean the same thing**; prefer `host.docker.internal` when targeting a service running on the host.
 
-### Vì sao cách này quan trọng trên macOS và Windows?
+### Why Does This Matter on macOS and Windows?
 
-Docker Desktop trên macOS/Windows thường sử dụng Linux VM và một lớp kết nối mạng giữa VM, container và host OS. Địa chỉ bridge thấy trong container có thể chỉ thuộc VM. Vì vậy:
+Docker Desktop on macOS/Windows normally uses a Linux VM and a networking bridge layer between the VM, containers, and the host OS. The bridge address seen inside a container may belong only to the VM. Thus:
 
-- `172.17.0.1` có thể là gateway trong **Linux VM**, không phải địa chỉ trực tiếp của macOS/Windows host.
-- Cách tìm “default gateway” bên trong container **không phải lúc nào cũng tìm ra IP host OS**.
-- `host.docker.internal` là lựa chọn được Docker Desktop tài liệu hóa cho mục đích gọi dịch vụ host.
+- `172.17.0.1` may be a gateway inside the **Linux VM**, not a direct address of the macOS/Windows host.
+- Checking the "default gateway" from inside a container **does not always reveal the host OS IP**.
+- `host.docker.internal` is the documented Docker Desktop choice for reaching host services.
 
-**Điều kiện vẫn phải kiểm tra:** process host có chạy và lắng nghe đúng cổng không, firewall/VPN/proxy có ngăn request không, và bạn có đang thực sự dùng Docker Desktop thay vì một daemon Linux riêng hoặc từ xa không?
+**Conditions still to verify:** is the host process running and listening on the right port, are firewalls/VPNs/proxies blocking requests, and are you actually using Docker Desktop rather than a separate or remote Linux daemon?
 
-## 5. Docker Engine Linux: `host-gateway` và `--add-host`
+## 5. Linux Docker Engine: `host-gateway` and `--add-host`
 
-Trên Docker Engine Linux native, `host.docker.internal` **không nhất thiết được cấu hình tự động** như trên Docker Desktop. Từ các phiên bản Engine hỗ trợ cơ chế này, Docker cho phép dùng token đặc biệt `host-gateway` để tạo ánh xạ hostname sang địa chỉ gateway phía host do daemon xác định.
+On native Linux Docker Engine, `host.docker.internal` **is not necessarily configured automatically** as on Docker Desktop. On Engine versions supporting this feature, Docker lets you use the special token `host-gateway` to map a hostname to the host-side gateway address determined by the daemon.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm \
@@ -165,18 +165,18 @@ docker run --rm \
   'cat /etc/hosts; wget -qO- http://host.docker.internal:8765/'
 ```
 
-Với cấu hình Linux Engine thông thường, `host-gateway` ánh xạ đến địa chỉ phía host của **default bridge network** hoặc giá trị được daemon cấu hình cho host gateway. Nó **không có nghĩa** “tự dò địa chỉ LAN bất kỳ của máy chạy CLI” và cũng không bảo đảm trùng gateway của mọi user-defined bridge.
+In a typical Linux Engine setup, `host-gateway` maps to the host-side address of the **default bridge network** or a daemon-configured host-gateway value. It **does not mean** "auto-discover any LAN IP of the CLI machine" and is not guaranteed to match the gateway of every user-defined bridge.
 
-### Hai cách dùng đúng
+### Two Valid Ways to Use It
 
 ```bash
-# Tạo hostname/địa chỉ host qua một ánh xạ do daemon xác định.
+# Map hostname/host address via a daemon-determined mapping.
 docker run --rm \
   --add-host=host.docker.internal:host-gateway \
   alpine:3.21 getent hosts host.docker.internal
 ```
 
-Hoặc nếu image thiếu `getent`, xem `/etc/hosts`:
+Or if the image lacks `getent`, inspect `/etc/hosts`:
 
 ```bash
 docker run --rm \
@@ -184,9 +184,9 @@ docker run --rm \
   alpine:3.21 cat /etc/hosts
 ```
 
-Nếu kết quả có một địa chỉ như `172.17.0.1 host.docker.internal`, đây chỉ là **ví dụ**. Địa chỉ thực tế phụ thuộc daemon, subnet, cấu hình mạng và cách triển khai.
+If output shows an entry like `172.17.0.1 host.docker.internal`, treat that IP strictly as an **example**. The actual IP depends on the daemon, subnet, network config, and deployment setup.
 
-Có thể sử dụng tên mà không bắt buộc phải dùng chính `host.docker.internal`:
+You can choose any hostname without having to use `host.docker.internal` literally:
 
 ```bash
 docker run --rm \
@@ -194,125 +194,125 @@ docker run --rm \
   alpine:3.21 cat /etc/hosts
 ```
 
-Tên ở vế trái là alias do người dùng đặt; token ở vế phải mới có ý nghĩa đặc biệt được Engine xử lý.
+The name on the left is a user-defined alias; the token on the right is the special value interpreted by the Engine.
 
-### `--add-host` không mở kết nối bị chặn
+### `--add-host` Does Not Unblock Blocked Connections
 
-`--add-host` thêm ánh xạ tên → IP cho container; nó **không**:
+`--add-host` inserts a name → IP entry into the container; it **does not**:
 
-- Khởi động server trên host.
-- Mở cổng TCP trong firewall.
-- Sửa cấu hình process host chỉ lắng nghe `127.0.0.1`.
-- Tạo route từ Docker daemon từ xa về máy đang chạy CLI.
-- Cấp quyền truy cập một database chưa cho phép client từ mạng container.
-- Đổi cấu hình TLS, token hoặc quyền truy cập ứng dụng.
+- Start a server on the host.
+- Open a TCP port in the firewall.
+- Change a host process bound only to `127.0.0.1`.
+- Create a route from a remote Docker daemon back to your CLI machine.
+- Grant permissions to a database that denies clients from container subnets.
+- Alter TLS, tokens, or application-level access rights.
 
-Nếu tên đã phân giải nhưng TCP không kết nối được, đừng tiếp tục đổi DNS. Hãy kiểm tra listener, firewall, network namespace và IP đích.
+If the name resolves yet TCP cannot connect, stop tweaking DNS. Inspect the listener, firewall, network namespace, and destination IP.
 
-### Không hardcode `172.17.0.1` trong ứng dụng
+### Never Hardcode `172.17.0.1` in Applications
 
-Địa chỉ `172.17.0.1` thường là ví dụ gateway của default bridge Linux, nhưng có thể khác khi subnet đổi, builder/daemon khác, rootless mode hoặc Desktop. Hardcode địa chỉ này làm ứng dụng khó triển khai và có thể gọi sai đích.
+`172.17.0.1` is often cited as the default Linux bridge gateway, yet it varies when subnets change, across different builders/daemons, in rootless mode, or on Desktop. Hardcoding this IP makes apps fragile and prone to calling the wrong target.
 
-Ưu tiên **hostname ổn định ở cấp cấu hình**, ví dụ `host.docker.internal` khi môi trường hỗ trợ hoặc được ánh xạ tường minh; trên production hãy dùng endpoint dịch vụ do hạ tầng cấp phát.
+Prefer a **configurable stable hostname**, such as `host.docker.internal` when supported or explicitly mapped; in production, use a service endpoint provisioned by infrastructure.
 
-## 6. Host server lắng nghe ở địa chỉ nào?
+## 6. Which Address Is the Host Server Listening On?
 
-Đây là nguyên nhân rất phổ biến khi tên đã phân giải đúng nhưng container vẫn không kết nối được.
+This is a very common cause when the name resolves properly yet the container still fails to connect.
 
-Một TCP server bind một **địa chỉ local** và một cổng. Nếu server trên Linux host chỉ bind:
+A TCP server binds a **local address** and a port. If a server on a Linux host binds only:
 
 ```text
 127.0.0.1:8765
 ```
 
-thì nó nhận kết nối từ loopback **của Linux host**. Request đi từ container bridge tới địa chỉ gateway như `172.x.y.1:8765` thường **không được process này nhận** chỉ vì cùng cổng 8765.
+it accepts connections from **the Linux host's** loopback. Requests arriving from a bridge container via the gateway IP such as `172.x.y.1:8765` are normally **not accepted by that process** simply because the port number 8765 matches.
 
-Nếu server bind:
+If the server binds:
 
 ```text
 0.0.0.0:8765
 ```
 
-thì trên IPv4 nó nghe trên các địa chỉ IPv4 phù hợp của host, bao gồm địa chỉ bridge/gateway nếu tồn tại. Tuy nhiên, cấu hình như vậy **có thể khiến dịch vụ lộ ra các interface khác**, tùy firewall và network của máy. Không tự đổi từ loopback sang `0.0.0.0` trên máy dùng chung/production khi chưa đánh giá truy cập.
+then on IPv4 it listens across suitable host IPv4 addresses, including the bridge/gateway IP if present. However, that setup **can expose the service on other interfaces**, depending on the machine's firewall and network. Never switch from loopback to `0.0.0.0` on a shared/production machine without assessing access exposure.
 
-### Ba ví dụ listener
+### Three Listener Examples
 
-| Listener trên Linux host | Host gọi `127.0.0.1:8765` | Container gọi gateway IP `:8765` |
+| Listener on Linux host | Host calls `127.0.0.1:8765` | Container calls gateway IP `:8765` |
 | --- | --- | --- |
-| `127.0.0.1:8765` | Thường được | **Thường không** qua bridge |
-| `0.0.0.0:8765` | Thường được | Có thể được nếu route/firewall cho phép |
-| `<bridge-gateway-ip>:8765` | Không nhất thiết qua loopback | Có thể được nếu gateway đúng và host firewall cho phép |
+| `127.0.0.1:8765` | Usually works | **Usually fails** over bridge |
+| `0.0.0.0:8765` | Usually works | Can work if route/firewall permit |
+| `<bridge-gateway-ip>:8765` | Not necessarily via loopback | Can work if gateway matches and host firewall permits |
 
-Đây là mô hình Linux IPv4 thông thường. Docker Desktop sử dụng thêm các cơ chế liên lạc host/VM, nên một dịch vụ chỉ bind loopback host **có thể** được truy cập qua `host.docker.internal`, tùy môi trường và cấu hình. Hãy kiểm tra thực tế thay vì lấy quy tắc bridge Linux áp nguyên xi lên Desktop.
+This describes the standard Linux IPv4 model. Docker Desktop uses additional host/VM communication layers, so a service bound only to host loopback **may** still be reachable via `host.docker.internal`, depending on environment and config. Test empirically rather than applying Linux bridge rules verbatim to Desktop.
 
-### Quan sát port đang lắng nghe trên Linux host
+### Inspecting Listening Ports on a Linux Host
 
 ```bash
 ss -lntp
 ss -lntp | grep ':8765'
 ```
 
-Các địa chỉ đầu ra có thể là `127.0.0.1:8765`, `0.0.0.0:8765`, `[::]:8765` hoặc địa chỉ interface cụ thể. Quyền xem process name/PID có thể bị giới hạn nếu không phải user sở hữu process.
+Output addresses may look like `127.0.0.1:8765`, `0.0.0.0:8765`, `[::]:8765`, or a specific interface IP. Viewing process names/PIDs may be restricted unless you own the process or have privileges.
 
-Trên Windows host, dùng PowerShell:
+On a Windows host, use PowerShell:
 
 ```powershell
 Get-NetTCPConnection -LocalPort 8765 -State Listen
 ```
 
-Trên macOS, dùng công cụ hệ thống phù hợp như `lsof -nP -iTCP:8765 -sTCP:LISTEN`. Không giả định mọi container Linux có `ss` hoặc `netstat`.
+On macOS, use an appropriate system tool such as `lsof -nP -iTCP:8765 -sTCP:LISTEN`. Do not assume every Linux container includes `ss` or `netstat`.
 
-### IPv4 và IPv6 cũng phải khớp
+### IPv4 and IPv6 Must Also Match
 
-Nếu service chỉ bind `::1` (IPv6 loopback), kết nối IPv4 từ container tới địa chỉ gateway có thể thất bại. Nếu DNS trả cả IPv4 và IPv6, client có thể thử theo thứ tự khác nhau. Hãy ghi lại IP thực tế được phân giải và địa chỉ server đang nghe, nhất là khi lỗi chỉ xảy ra ở một hệ điều hành.
+If a service binds only `::1` (IPv6 loopback), IPv4 connections from a container to the gateway IP may fail. When DNS returns both IPv4 and IPv6, clients may try them in different orders. Record both the resolved IP and the address the server actually listens on, especially when a failure occurs only on one OS.
 
-## 7. Lab: gọi HTTP server trên host từ container
+## 7. Lab: Calling a Host HTTP Server from a Container
 
-Bài thực hành dùng server Python chuẩn trên **host** và BusyBox `wget` trong `alpine:3.21` để kiểm tra HTTP. Bạn không cần cài Python trong image ứng dụng. Hãy chạy trong **thư mục lab trống, không chứa file nhạy cảm**, vì `python3 -m http.server` phục vụ nội dung thư mục hiện tại.
+This exercise uses Python's standard HTTP server on the **host** and BusyBox `wget` inside `alpine:3.21` to test HTTP. No Python installation is required in the app image. Run inside an **empty lab directory containing no sensitive files**, as `python3 -m http.server` serves the current working directory.
 
-**Điều kiện:** Docker Engine/Desktop hoạt động, Python 3 trên hệ điều hành chạy HTTP server, cổng 8765 chưa bị chiếm và bạn có quyền chạy dịch vụ thử nghiệm. Nếu Docker daemon từ xa, bài lab phải được điều chỉnh để HTTP server chạy trên host mà daemon thực sự có thể kết nối; không mặc định laptop và daemon cùng nơi.
+**Prerequisites:** working Docker Engine/Desktop, Python 3 on the OS running the HTTP server, port 8765 free, and permission to run test services. If your Docker daemon is remote, adapt the lab so the HTTP server runs on a host reachable by that daemon; never assume laptop and daemon are on the same host.
 
-### 7.1. Trên Docker Desktop macOS/Windows: server trên host OS
+### 7.1. On Docker Desktop (macOS/Windows): Server on Host OS
 
-Trên macOS, mở terminal ở thư mục lab:
+On macOS, open a terminal in the lab directory:
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-Trên Windows PowerShell, trong thư mục lab tương ứng:
+On Windows PowerShell, inside the corresponding lab directory:
 
 ```powershell
 py -m http.server 8765 --bind 127.0.0.1
 ```
 
-Giữ cửa sổ server mở. Bằng terminal khác của **cùng host**, thử:
+Keep that server window open. In another terminal on the **same host**, test:
 
 ```bash
 curl http://127.0.0.1:8765/
 ```
 
-Sau đó kiểm tra từ Linux container trên Docker Desktop:
+Then test from a Linux container on Docker Desktop:
 
 ```bash
 docker run --rm alpine:3.21 \
   wget -qO- http://host.docker.internal:8765/
 ```
 
-Mục tiêu là nhận một phản hồi HTTP của Python server. Nếu không thành công, kiểm tra kết nối Desktop-host, firewall, VPN và listener trước khi thử thay đổi bind address. Không đổi sang `0.0.0.0` trên Windows/macOS chỉ để phục vụ bài lab nếu chưa hiểu đường truy cập mạng rộng hơn.
+The goal is to receive an HTTP response from the Python server. If it fails, inspect Desktop-to-host networking, firewalls, VPNs, and listeners before changing bind addresses. Do not switch to `0.0.0.0` on Windows/macOS just for the lab without understanding the broader network exposure.
 
-**Đặc biệt trên Windows:** chạy Python server trong PowerShell của Windows host khác với chạy nó **bên trong một WSL distribution**. Hãy ghi rõ server đang ở môi trường nào; nếu server nằm trong WSL thì đường đi còn phụ thuộc WSL networking và tích hợp Docker Desktop.
+**Specifically on Windows:** running the Python server in Windows host PowerShell differs from running it **inside a WSL distribution**. Note clearly where the server runs; if it runs inside WSL, connectivity also depends on WSL networking and Docker Desktop integration.
 
-### 7.2. Trên Docker Engine Linux native: bind vào bridge gateway
+### 7.2. On Native Linux Docker Engine: Bind to the Bridge Gateway
 
-Để tránh mở dịch vụ thử nghiệm trên mọi interface bằng `0.0.0.0`, với một Linux Engine thông thường có default `bridge`, xác định địa chỉ gateway:
+To avoid opening a test service on all interfaces with `0.0.0.0`, on a standard Linux Engine with a default `bridge`, find the gateway IP:
 
 ```bash
 docker network inspect bridge \
   --format '{{(index .IPAM.Config 0).Gateway}}'
 ```
 
-Giả sử kết quả là `172.17.0.1`. Trên Linux **host chạy Docker daemon**, mở terminal ở thư mục lab trống:
+Suppose the result is `172.17.0.1`. On the Linux **host running the Docker daemon**, open a terminal in an empty lab directory:
 
 ```bash
 HOST_GW=$(docker network inspect bridge \
@@ -321,7 +321,7 @@ HOST_GW=$(docker network inspect bridge \
 python3 -m http.server 8765 --bind "$HOST_GW"
 ```
 
-Ở terminal khác trên cùng Linux host, lấy lại giá trị gateway vì biến shell không tự chia sẻ giữa các cửa sổ, rồi thử:
+In another terminal on the same Linux host, fetch the gateway value again because shell variables are not shared across windows, then test:
 
 ```bash
 HOST_GW=$(docker network inspect bridge \
@@ -329,7 +329,7 @@ HOST_GW=$(docker network inspect bridge \
 curl "http://$HOST_GW:8765/"
 ```
 
-Sau đó từ container:
+Then from a container:
 
 ```bash
 docker run --rm \
@@ -338,13 +338,13 @@ docker run --rm \
   http://host.docker.internal:8765/
 ```
 
-Mục tiêu là container gọi được HTTP server mà không cần `docker run -p`.
+The goal is for the container to reach the HTTP server without `docker run -p`.
 
-**Điều kiện của nhánh Linux:** default bridge phải có gateway IPv4, địa chỉ đó phải được gán trên Linux host, daemon dùng ánh xạ `host-gateway` tương ứng và firewall cho phép container kết nối. Với daemon tùy biến, rootless mode, container dùng network khác hoặc host-gateway được override, cần kiểm tra IP thực tế. Nếu bridge gateway vắng mặt hoặc khác với ánh xạ host-gateway, hãy điều chỉnh thí nghiệm dựa trên network được phép, không gõ đại `172.17.0.1`.
+**Conditions for the Linux branch:** the default bridge must have an IPv4 gateway, that IP must be assigned on the Linux host, the daemon must resolve `host-gateway` correspondingly, and the firewall must permit container traffic. With custom daemons, rootless mode, containers on other networks, or overridden `host-gateway` values, verify the actual IP. If the bridge gateway is absent or differs from `host-gateway`, adjust the exercise to an allowed network rather than typing `172.17.0.1` blindly.
 
-### 7.3. Chứng minh `localhost` trong container không phải host
+### 7.3. Proving `localhost` Inside a Container Is Not the Host
 
-Trong khi Python server trên host đang chạy, thực hiện:
+While the Python server on the host is running, execute:
 
 ```bash
 docker run --rm alpine:3.21 sh -c \
@@ -355,11 +355,11 @@ docker run --rm alpine:3.21 sh -c \
    fi'
 ```
 
-Nếu không có server cùng cổng **bên trong container**, phép thử này thường thất bại và in `EXPECTED_CONTAINER_LOOPBACK`. Điều đó không mâu thuẫn với việc request tới `host.docker.internal:8765` ở bước trước thành công.
+When no server on the same port runs **inside the container**, this check normally fails and prints `EXPECTED_CONTAINER_LOOPBACK`. That does not contradict the earlier request to `host.docker.internal:8765` succeeding.
 
-### 7.4. Phân biệt DNS, TCP và HTTP khi gặp lỗi
+### 7.4. Separating DNS, TCP, and HTTP Errors
 
-Trên Linux với ánh xạ đã thêm:
+On Linux with the mapping added:
 
 ```bash
 docker run --rm \
@@ -368,17 +368,17 @@ docker run --rm \
   'grep host.docker.internal /etc/hosts; wget -S -O /dev/null -T 3 http://host.docker.internal:8765/'
 ```
 
-Trên Desktop, bỏ `--add-host` khi không cần và dùng cùng hostname. Quan sát xem tên có được phân giải, TCP có kết nối, và server trả status HTTP nào. Một mã HTTP `404` vẫn chứng minh TCP/HTTP tới đúng server đã hoạt động; nó không chứng minh nội dung endpoint đúng.
+On Desktop, omit `--add-host` when unnecessary and use the same hostname. Observe whether the name resolves, whether TCP connects, and which HTTP status the server returns. An HTTP `404` still proves TCP/HTTP reached the right server; it only indicates the endpoint content does not match.
 
-### 7.5. Kết thúc bài lab
+### 7.5. Wrapping Up the Lab
 
-Dừng Python server bằng `Ctrl+C` trong cửa sổ bạn đã khởi động. Không chạy công cụ HTTP server mẫu trong thư mục tài liệu bí mật hoặc trên interface công cộng; không để dịch vụ lab tồn tại vô thời hạn.
+Stop the Python server with `Ctrl+C` in the terminal where you started it. Never run the sample HTTP server in a folder with confidential files or on public interfaces, and do not leave lab services running indefinitely.
 
-**Kết luận lab:** host address, listener và firewall đều phải phù hợp. Chỉ thêm hostname không đủ nếu server không lắng nghe tại địa chỉ mà container thực sự gọi.
+**Lab takeaway:** host address, listener, and firewall must all align. Adding a hostname alone fails if the server is not listening on the address the container actually calls.
 
-## 8. Docker Compose: kết nối đến host với `extra_hosts`
+## 8. Docker Compose: Connecting to the Host with `extra_hosts`
 
-Đối với Docker Compose, có thể khai báo mapping hostname một cách tường minh để thống nhất cấu hình Linux Engine. Ví dụ:
+In Docker Compose, you can declare hostname mappings explicitly so configurations stay consistent on Linux Engine. Example:
 
 ```yaml
 services:
@@ -392,16 +392,16 @@ services:
       - "host.docker.internal:host-gateway"
 ```
 
-Chạy trong thư mục chứa `compose.yaml`:
+Run in the directory containing `compose.yaml`:
 
 ```bash
 docker compose config
 docker compose run --rm client
 ```
 
-`extra_hosts` đưa ánh xạ tên vào hosts file của container; `host-gateway` được Docker Engine giải quyết ở phía daemon khi tạo container. Trên Docker Desktop hiện đại, hostname `host.docker.internal` thường đã có sẵn và ánh xạ này **có thể không cần thiết**. Trên Linux Engine, khai báo như trên giúp tránh phụ thuộc vào việc tên đã được cấu hình trước.
+`extra_hosts` writes the name mapping into the container's hosts file; `host-gateway` is resolved by Docker Engine on the daemon side when creating the container. On modern Docker Desktop, `host.docker.internal` is usually provided automatically so this entry **may be redundant**. On Linux Engine, declaring it avoids depending on pre-configured defaults.
 
-Để sử dụng cho ứng dụng có cấu hình endpoint:
+For an app configured with an endpoint variable:
 
 ```yaml
 services:
@@ -413,22 +413,22 @@ services:
       - "host.docker.internal:host-gateway"
 ```
 
-Ví dụ giả định image `my-app:dev` tồn tại và ứng dụng đọc biến `HOST_API_URL`. Compose chỉ cung cấp biến, **không tự thay đổi mã ứng dụng để gọi URL ấy**.
+This example assumes `my-app:dev` exists and reads `HOST_API_URL`. Compose only injects the variable; it **does not rewrite application code to call that URL**.
 
-### Không dùng `ports` để giải quyết chiều container → host
+### Do Not Use `ports` to Solve Container → Host Connections
 
-Nếu chỉ có client trong container gọi server trên host, bạn **không cần**:
+When only a client inside the container calls a host server, you **do not need**:
 
 ```yaml
 ports:
   - "8765:8765"
 ```
 
-`ports` là thiết lập công bố port **của container ra host**, không phải cho phép container gọi service đã chạy trên host. Gắn cấu hình này không đúng mục đích còn có thể tạo xung đột cổng hoặc vô tình làm lộ một listener trong container.
+`ports` publishes a **container's port to the host**, not to let a container call an existing host service. Adding it for the wrong purpose can also cause port collisions or accidentally expose a listener inside the container.
 
-### Cấu hình theo môi trường mà không hardcode IP
+### Configuring Per Environment Without Hardcoding IPs
 
-Có thể để ứng dụng lấy URL từ biến môi trường:
+Let the app read the URL from an environment variable:
 
 ```yaml
 services:
@@ -440,133 +440,133 @@ services:
       - "host.docker.internal:host-gateway"
 ```
 
-Biểu thức `${HOST_API_URL:-...}` là cú pháp nội suy của Compose. Trong CI hoặc môi trường production, giá trị có thể được đặt thành DNS chính thức của dịch vụ, chẳng hạn `https://api.internal.example.org`. URL cần được quản trị, xác thực và bảo vệ phù hợp; không mặc định một dịch vụ trên host là an toàn chỉ vì nó đang ở cùng máy.
+`${HOST_API_URL:-...}` uses Compose interpolation syntax. In CI or production, the value can be set to the service's official DNS name, such as `https://api.internal.example.org`. URLs must be governed, authenticated, and protected properly; never assume a host service is safe just because it lives on the same machine.
 
-## 9. `--network host`: ngoại lệ quan trọng của mô hình bridge
+## 9. `--network host`: An Important Exception to the Bridge Model
 
-Trên **Docker Engine Linux native**, chế độ:
+On **native Linux Docker Engine**, running:
 
 ```bash
 docker run --rm --network host alpine:3.21 sh -c \
   'wget -qO- http://127.0.0.1:8765/'
 ```
 
-khi được hỗ trợ, cho container dùng network namespace của Linux host. Vì vậy `127.0.0.1` trong container là loopback của host ở khía cạnh network, khác với `bridge`.
+where supported, shares the Linux host's network namespace with the container. Thus `127.0.0.1` inside the container acts as the host's loopback for networking, unlike `bridge`.
 
-Tuy nhiên, **đây không phải giải pháp mặc định được khuyến nghị** cho mọi lỗi kết nối:
+However, **this is not the recommended default fix** for connectivity issues:
 
-- Container mất mức cách ly network namespace của mô hình bridge thông thường.
-- Ứng dụng container có thể lắng nghe trực tiếp trên các port của host và gây xung đột với process khác.
-- `-p`/`--publish` không còn ý nghĩa trong host networking và thường bị Docker bỏ qua kèm cảnh báo.
-- Không dùng cách này chỉ để tránh cấu hình DNS hoặc listener đúng.
-- Cần đánh giá quyền, firewall, network policy và khả năng tương thích của ứng dụng.
+- The container loses the network namespace isolation of standard bridge mode.
+- Container apps can bind directly onto host ports and collide with host processes.
+- `-p`/`--publish` loses its bridge meaning in host networking and is typically ignored with a warning.
+- Do not use it merely to skip configuring DNS or listeners properly.
+- Permissions, firewalls, network policies, and app compatibility must be evaluated.
 
-### Docker Desktop cũng có host networking, nhưng có điều kiện
+### Docker Desktop Also Has Host Networking, With Conditions
 
-Docker Desktop hỗ trợ host networking ở các phiên bản phù hợp (từ dòng **4.34**), dưới dạng tính năng **opt-in** cần bật trong Settings. Nó hoạt động ở mức **TCP/UDP (layer 4)**, không hoàn toàn giống chia sẻ network stack trên Linux native ở mọi lớp giao thức. Tính năng chỉ áp dụng trong các chế độ/container được hỗ trợ; Windows containers và một số chế độ tăng cường cách ly có giới hạn.
+Docker Desktop supports host networking in suitable versions (starting from the **4.34** series) as an **opt-in** feature enabled in Settings. It operates at **TCP/UDP (layer 4)**, not identically to sharing the full native Linux network stack across every protocol layer. It applies only to supported modes/containers; Windows containers and certain heightened isolation modes have limitations.
 
-Vì vậy không nên khẳng định “`--network host` luôn không thể dùng trên Docker Desktop” hoặc “mọi hành vi Linux native sẽ giống Desktop”. Trên môi trường thực tế, kiểm tra tài liệu/phiên bản Desktop và cài đặt host networking trước khi chọn mô hình này.
+Therefore, never claim "`--network host` can never work on Docker Desktop" or "all native Linux behavior applies identically to Desktop." In practice, check your Desktop version docs and host networking settings before adopting this mode.
 
-### Host network có luôn “an toàn hơn” vì không cần NAT?
+### Is Host Network Always "Safer" Because It Skips NAT?
 
-Không. Giảm bước network translation có thể có lợi trong một số workload đặc thù, nhưng **mở rộng bề mặt kết nối** đến host. Trong môi trường học và ứng dụng thông thường, nên dùng bridge với hostname host được cấu hình rõ ràng và chỉ chuyển sang host networking khi có yêu cầu kỹ thuật thực sự.
+No. Removing NAT overhead may benefit specific workloads, yet it **widens the connectivity surface** to the host. In learning environments and typical apps, prefer bridge mode with explicitly configured hostnames, switching to host networking only for genuine technical requirements.
 
-## 10. Khác biệt giữa Linux, macOS, Windows, WSL2 và remote daemon
+## 10. Differences Across Linux, macOS, Windows, WSL2, and Remote Daemons
 
-| Môi trường | Cách container thường truy cập dịch vụ host | Vấn đề phải nhớ |
+| Environment | How containers normally reach host services | Points to remember |
 | --- | --- | --- |
-| **Docker Engine trên Linux native** | `--add-host host.docker.internal:host-gateway` hoặc địa chỉ host/gateway được xác minh | Host server thường phải lắng nghe trên địa chỉ reachable; `127.0.0.1` host không tự reachable từ bridge |
-| **Docker Desktop trên macOS** | `host.docker.internal` | Docker daemon và Linux containers vận hành qua VM/backend; đừng hardcode bridge IP |
-| **Docker Desktop trên Windows (Linux containers)** | `host.docker.internal` | Host Windows, WSL2, Docker backend và container có thể là những môi trường khác nhau |
-| **Docker Engine cài native trong WSL2 distribution** | Cách của Linux daemon trong WSL và cấu hình mạng WSL thực tế | Không tự áp dụng hành vi của Docker Desktop nếu không dùng Desktop daemon |
-| **Docker Desktop trên Linux** | Thường có hostname đặc biệt của Desktop; kiểm tra backend và context | Desktop hoạt động qua VM nên khác Docker Engine Linux native ở một số điểm |
-| **Docker daemon từ xa** | Địa chỉ reachable của **host chạy daemon** hoặc endpoint dịch vụ chính thức | `host-gateway` không tự chỉ về laptop CLI |
-| **Windows containers** | Theo Windows container networking/HNS và khả năng hỗ trợ riêng | Không bê nguyên lệnh Linux bridge, `--network host` hoặc file Linux sang Windows containers |
+| **Native Linux Docker Engine** | `--add-host host.docker.internal:host-gateway` or verified host/gateway IP | Host server usually must bind a reachable IP; host `127.0.0.1` is not automatically reachable from bridge |
+| **Docker Desktop on macOS** | `host.docker.internal` | Docker daemon and Linux containers run inside a VM/backend; never hardcode bridge IPs |
+| **Docker Desktop on Windows (Linux containers)** | `host.docker.internal` | Windows host, WSL2, Docker backend, and containers can be distinct environments |
+| **Docker Engine installed natively inside a WSL2 distribution** | Native Linux daemon approach inside WSL + actual WSL network setup | Do not assume Docker Desktop behavior if not using the Desktop daemon |
+| **Docker Desktop on Linux** | Often provides Desktop's special hostname; inspect backend and context | Desktop runs via a VM so it differs from native Linux Engine in several respects |
+| **Remote Docker daemon** | Reachable IP of **the daemon host** or official service endpoint | `host-gateway` does not point back to the CLI laptop |
+| **Windows containers** | Follows Windows container networking/HNS and specific support | Do not copy Linux bridge commands, `--network host`, or Linux files onto Windows containers |
 
-### WSL2: cần xác định server chạy ở đâu
+### WSL2: Determine Where the Server Runs
 
-Trên Windows có ít nhất ba trường hợp:
+On Windows there are at least three distinct cases:
 
-1. Python/SQL Server chạy **trực tiếp trên Windows host**, container Linux chạy qua Docker Desktop.
-2. Server chạy **bên trong một WSL2 distribution**, container chạy qua Docker Desktop.
-3. Docker Engine và server đều chạy **trong WSL2** theo cấu hình Linux native/riêng.
+1. Python/SQL Server runs **directly on the Windows host**, while Linux containers run via Docker Desktop.
+2. The server runs **inside a WSL2 distribution**, while containers run via Docker Desktop.
+3. Both Docker Engine and the server run **inside WSL2** in a native/custom Linux setup.
 
-Dù mọi thứ nằm trên “cùng laptop”, đây có thể là các network namespace/VM khác nhau. Với trường hợp 1, `host.docker.internal` là lựa chọn bắt đầu hợp lý. Với trường hợp 2 hoặc 3, cần xác định môi trường chạy server và đường kết nối cụ thể, không suy luận rằng hostname Desktop luôn giải quyết được mọi dịch vụ bên trong WSL.
+Even though everything lives on "the same laptop," these can be separate network namespaces/VMs. For case 1, `host.docker.internal` is a reasonable starting point. For cases 2 or 3, identify the server's runtime environment and exact network path rather than assuming Desktop hostnames resolve every service inside WSL.
 
-### VPN, proxy và firewall
+### VPNs, Proxies, and Firewalls
 
-Docker Desktop có thể chuyển lưu lượng qua backend và tích hợp proxy/VPN; Docker Engine Linux native chịu tác động trực tiếp của routing/firewall trên host. Một host firewall hoặc VPN policy có thể chặn request từ Docker network dù host tự gọi `localhost` thành công.
+Docker Desktop may route traffic through a backend with proxy/VPN integration; native Linux Docker Engine is directly governed by host routing and firewalls. A host firewall or VPN policy can block container requests even while `curl localhost` on the host succeeds.
 
-Nếu lệnh trong container dùng `HTTP_PROXY`/`HTTPS_PROXY`, request đến `host.docker.internal` có thể vô tình đi qua proxy thay vì kết nối nội bộ. Kiểm tra `NO_PROXY` được cấu hình phù hợp nếu chính sách tổ chức cho phép bỏ qua proxy cho endpoint nội bộ.
+If processes inside the container set `HTTP_PROXY`/`HTTPS_PROXY`, requests to `host.docker.internal` may accidentally traverse the proxy instead of connecting locally. Verify `NO_PROXY` is configured properly if organizational policy allows bypassing the proxy for internal endpoints.
 
-## 11. Vì sao default gateway không luôn là “host OS”?
+## 11. Why the Default Gateway Is Not Always the "Host OS"
 
-Trong Linux Docker Engine thông thường, Docker bridge có một gateway IP phía host. Nhưng có nhiều mạng:
+In standard Linux Docker Engine, a Docker bridge has a host-side gateway IP. Yet multiple networks exist:
 
 - Default `bridge`.
-- Một hoặc nhiều user-defined bridges do Docker/Compose tạo.
-- Network `internal`, overlay, macvlan/ipvlan hoặc driver đặc thù.
-- Network của VM khi dùng Docker Desktop.
+- One or more user-defined bridges created by Docker/Compose.
+- `internal`, overlay, macvlan/ipvlan, or specialized driver networks.
+- VM networks under Docker Desktop.
 
-Một container có thể thấy default route qua một gateway, nhưng gateway đó **không nhất thiết là địa chỉ để truy cập ứng dụng chạy trên macOS/Windows host**. Đặc biệt trên Desktop, bridge tồn tại bên trong lớp Linux VM.
+A container sees a default route via a gateway, yet that gateway **is not necessarily the address for reaching apps on a macOS/Windows host**. Especially on Desktop, the bridge exists inside the Linux VM layer.
 
-Kiểm tra trên Linux container **có công cụ `ip`**:
+Inspect inside a Linux container **that has `ip` tools**:
 
 ```bash
 ip route
 ip address
 ```
 
-Từ host Docker Engine Linux:
+From a Linux Docker Engine host:
 
 ```bash
 docker network inspect bridge \
   --format '{{json .IPAM.Config}}'
 ```
 
-**Không dùng kết quả route của một container để suy ra mọi container trên mọi network có cùng host IP.** Với một user-defined bridge, gateway có thể khác default bridge. Giá trị `host-gateway` do daemon cung cấp cũng có thể được cấu hình riêng.
+**Do not use one container's route output to assume every container on every network shares the same host IP.** On a user-defined bridge, the gateway may differ from the default bridge. The `host-gateway` value provided by the daemon may also be configured independently.
 
-### Network internal và egress
+### `internal` Networks and Egress
 
-Một Docker network với `internal: true` hoặc cấu hình driver hạn chế egress có thể không có đường truy cập host/Internet như một bridge thông thường. Nếu hostname đã được ánh xạ vào `/etc/hosts` mà request vẫn timeout, hãy kiểm tra cả các route, loại network và chính sách kết nối.
+A Docker network with `internal: true` or an egress-restricted driver configuration may lack normal bridge access to the host or Internet. If a hostname is mapped in `/etc/hosts` yet requests still time out, check routes, network type, and connectivity policies.
 
-## 12. Phân biệt lỗi DNS, TCP, HTTP và TLS
+## 12. Separating DNS, TCP, HTTP, and TLS Errors
 
-Một phép kiểm tra hữu ích phải xác định **thất bại ở lớp nào**.
+A useful check identifies **which layer failed**.
 
 ```mermaid
 flowchart TD
-    A["Container cần gọi host:8765"] --> B["Kiểm tra host.docker.internal hoặc IP đích"]
-    B --> C{"Phân giải tên được?"}
-    C -->|"Không"| D["Docker Desktop DNS / Linux --add-host / Compose extra_hosts"]
-    C -->|"Có"| E["Kiểm tra listener host và route/firewall"]
-    E --> F{"TCP connect được?"}
-    F -->|"Không"| G["Bind address, port, firewall, gateway, namespace"]
-    F -->|"Có"| H["Kiểm tra HTTP status hoặc TLS handshake"]
-    H --> I{"Giao thức/ứng dụng đúng?"}
-    I -->|"Không"| J["URL, path, auth, certificate, proxy"]
-    I -->|"Có"| K["Kết nối đạt; ghi nhận bằng chứng"]
+    A["Container needs to call host:8765"] --> B["Check host.docker.internal or target IP"]
+    B --> C{"Name resolves?"}
+    C -->|"No"| D["Docker Desktop DNS / Linux --add-host / Compose extra_hosts"]
+    C -->|"Yes"| E["Check host listener and route/firewall"]
+    E --> F{"TCP connects?"}
+    F -->|"No"| G["Bind address, port, firewall, gateway, namespace"]
+    F -->|"Yes"| H["Check HTTP status or TLS handshake"]
+    H --> I{"Protocol/app valid?"}
+    I -->|"No"| J["URL, path, auth, certificate, proxy"]
+    I -->|"Yes"| K["Connectivity verified; record evidence"]
 ```
 
-| Triệu chứng | Gợi ý nguyên nhân | Kiểm tra bước tiếp theo |
+| Symptom | Likely cause | Next check |
 | --- | --- | --- |
-| `bad address 'host.docker.internal'` / `Could not resolve host` | Hostname chưa được cấu hình trên Linux, DNS/proxy sai | `/etc/hosts`, Docker Desktop backend, `--add-host` hoặc `extra_hosts` |
-| `Connection refused` ngay lập tức | Có đường tới IP nhưng không có listener phù hợp, hoặc firewall từ chối | `ss -lntp` trên host, cổng và bind address |
-| `Connection timed out` | Route, firewall, VPN, network internal hoặc endpoint không trả lời | Kiểm tra network attachments, host firewall, proxy, gateway |
-| `HTTP 404` | TCP và HTTP đã đến server nhưng path không có | Xác nhận URL, path, virtual host |
-| `HTTP 401/403` | Xác thực/phân quyền ứng dụng từ chối | Credentials, role, origin policy, logs |
-| TLS certificate verify failed | Hostname không khớp certificate, CA không tin cậy hoặc proxy TLS | Trust store, SAN, CA, TLS config |
-| Host gọi `localhost` được, container gọi gateway lỗi | Host service chỉ bind loopback, firewall hoặc Desktop/VM routing | Kiểm tra listener + địa chỉ đích cụ thể |
-| Chạy được trên Desktop nhưng fail trên Linux CI | Linux daemon chưa map hostname hoặc server ở host khác | `--add-host`, context, server bind/route |
-| Container A gọi được nhưng B không | Khác network, route, firewall policy hoặc proxy env | `docker inspect` hai container, test từ từng nguồn |
-| Server trên Windows được, server trong WSL không được | Môi trường WSL/backend khác và listener không ở nơi dự đoán | Xác định server process, IP/namespace, WSL mode |
-| API gọi được bằng IP nhưng không bằng tên | DNS alias/hosts entry sai | So IP và hostname, `/etc/hosts`, resolver |
-| `-p` không giải quyết được | Đang nhầm chiều kết nối | Xác định container → host hay host → container |
-| Host server chạy, container `localhost` lỗi | Loopback container riêng | Dùng host address thay vì `localhost` |
+| `bad address 'host.docker.internal'` / `Could not resolve host` | Hostname unconfigured on Linux, or bad DNS/proxy | `/etc/hosts`, Docker Desktop backend, `--add-host` or `extra_hosts` |
+| Immediate `Connection refused` | Path reaches IP, but no matching listener or firewall rejects | `ss -lntp` on host, port, and bind address |
+| `Connection timed out` | Routing, firewall, VPN, `internal` network, or silent endpoint | Network attachments, host firewall, proxy, gateway |
+| `HTTP 404` | TCP and HTTP reached the server, but path does not exist | Verify URL, path, virtual host |
+| `HTTP 401/403` | Application authentication/authorization rejected call | Credentials, roles, origin policy, logs |
+| TLS certificate verify failed | Hostname mismatch in cert, untrusted CA, or TLS proxy | Trust store, SANs, CA, TLS config |
+| Host calls `localhost` successfully, container gateway call fails | Host service binds loopback only, firewall, or Desktop/VM routing | Check listener + exact destination IP |
+| Works on Desktop, fails on Linux CI | Linux daemon lacks hostname mapping or server on another host | `--add-host`, context, server bind/route |
+| Container A connects, Container B fails | Different network, route, firewall policy, or proxy env | `docker inspect` both containers, test from each source |
+| Windows host server works, WSL server fails | Different WSL/backend environment; listener not where expected | Identify server process, IP/namespace, WSL mode |
+| API reachable by IP, fails by name | Bad DNS alias / hosts entry | Compare IP and hostname, `/etc/hosts`, resolver |
+| `-p` does not solve it | Confusing traffic direction | Clarify container → host vs. host → container |
+| Host server running, container `localhost` fails | Container's isolated loopback | Use reachable host address instead of `localhost` |
 
-### Lệnh thu thập bằng chứng
+### Commands for Gathering Evidence
 
-Trước hết lấy bối cảnh:
+First establish context:
 
 ```bash
 docker context show
@@ -575,7 +575,7 @@ docker inspect CONTAINER --format '{{json .NetworkSettings.Networks}}'
 docker inspect CONTAINER --format '{{json .HostConfig.ExtraHosts}}'
 ```
 
-Khi container có các công cụ phù hợp:
+When the container has the required tools:
 
 ```bash
 docker exec CONTAINER sh -c 'cat /etc/hosts'
@@ -583,18 +583,18 @@ docker exec CONTAINER sh -c 'cat /etc/resolv.conf'
 docker exec CONTAINER sh -c 'wget -S -O /dev/null -T 3 http://host.docker.internal:8765/'
 ```
 
-Trên Linux host:
+On a Linux host:
 
 ```bash
 ss -lntp | grep ':8765'
 docker network inspect bridge
 ```
 
-Các lệnh `docker exec` yêu cầu container đang chạy và có shell/`wget`. Một image distroless hoặc scratch có thể không có công cụ này; hãy dùng debug container trên cùng network (trong môi trường được phép) thay vì tự cài tool vào production image.
+`docker exec` commands require the container to be running with a shell/`wget`. A distroless or scratch image may lack these tools; use a debug container on the same network (in authorized environments) instead of installing tools into production images.
 
-## 13. Kiểm tra bằng container debug: đúng network quan trọng hơn tiện ích
+## 13. Testing with a Debug Container: Right Network Matters More Than Extra Tools
 
-Khi ứng dụng thật không có shell hoặc `curl`, có thể tạo một container Alpine tạm để thử kết nối theo topology tương đương:
+When the real app container has no shell or `curl`, you can run a temporary Alpine container to probe with equivalent topology:
 
 ```bash
 docker run --rm \
@@ -604,129 +604,129 @@ docker run --rm \
   http://host.docker.internal:8765/
 ```
 
-Thay `NETWORK_NAME` bằng network thật. Cách này hữu ích với Docker Engine Linux, nhưng **không bảo đảm kết quả hoàn toàn giống application container** nếu container ứng dụng có proxy env, network khác, cấu hình DNS khác, policies hay quyền khác. Khi cần, kiểm tra từ đúng namespace/endpoint của container ứng dụng hoặc tái tạo đầy đủ các điều kiện.
+Replace `NETWORK_NAME` with the real network. This helps on Linux Docker Engine, though it **does not guarantee identical behavior to the app container** if the app container has different proxy env vars, networks, DNS configs, policies, or permissions. When needed, test inside the app container's exact namespace/endpoint or reproduce all conditions.
 
-Trên Docker Desktop, bạn có thể bỏ `--add-host` vì hostname thường được cung cấp sẵn.
+On Docker Desktop, you can omit `--add-host` because the hostname is usually provided automatically.
 
-### Thử TCP và kiểm tra ứng dụng là hai việc khác
+### Testing TCP vs. Testing the Application Are Different Tasks
 
-Một lệnh HTTP tới `/` thành công không xác nhận dịch vụ database trên một cổng TCP khác sẽ thành công. Với PostgreSQL, MySQL, Redis hoặc TLS service, cần dùng công cụ client/protocol phù hợp để kiểm tra handshake, authentication và authorization.
+A successful HTTP request to `/` does not confirm a database service on another TCP port will succeed. For PostgreSQL, MySQL, Redis, or TLS services, use the matching client/protocol tool to verify handshake, authentication, and authorization.
 
-Ví dụ `curl http://host.docker.internal:5432` không phải bài test PostgreSQL chuẩn. Nó có thể thất bại vì đang nói HTTP với một server không dùng HTTP, dù TCP đến host hoàn toàn reachable.
+For instance, `curl http://host.docker.internal:5432` is not a valid PostgreSQL test. It can fail because it speaks HTTP to a non-HTTP server, even when TCP to the host is completely reachable.
 
-### Khi kết nối thất bại sau khi DNS đã đúng
+### When Connections Fail After DNS Succeeds
 
-Tách tối thiểu ba bước:
+Break down at least three steps:
 
-1. **Name → address:** hostname có ánh xạ đúng và đúng giao thức IPv4/IPv6?
-2. **Address:port → listener:** host server có đang lắng nghe tại interface reachable không, firewall có cho phép không?
-3. **Application protocol:** client có dùng đúng HTTP/TLS/database protocol, path, SNI, credential và quyền không?
+1. **Name → address:** does the hostname map to the right IP and IPv4/IPv6 family?
+2. **Address:port → listener:** is the host server listening on a reachable interface, and does the firewall allow it?
+3. **Application protocol:** does the client use the proper HTTP/TLS/database protocol, path, SNI, credentials, and permissions?
 
-Mỗi lỗi cần thay đổi **đúng tầng**, không sửa tất cả Docker networking khi nguyên nhân là chứng chỉ TLS.
+Each failure requires fixing the **matching layer**, not changing all of Docker networking when the fault is a TLS certificate.
 
-## 14. Bảo mật: kết nối đến host là một ranh giới tin cậy
+## 14. Security: Connecting to the Host Is a Trust Boundary
 
-Một container có thể gọi dịch vụ host không có nghĩa nên mở mọi dịch vụ host cho container. Host thường chạy database, cache, agent giám sát, daemon quản trị và các endpoint nhạy cảm.
+Just because a container can call a host service does not mean all host services should be exposed to containers. Hosts often run databases, caches, monitoring agents, admin daemons, and sensitive endpoints.
 
-Các nguyên tắc:
+Principles:
 
-- **Không cho dịch vụ quản trị lắng nghe `0.0.0.0` chỉ để “Docker truy cập được”.** Ưu tiên bind vào địa chỉ interface bridge cụ thể trên Linux hoặc cơ chế truy cập được giới hạn.
-- **Không expose Docker API/daemon TCP không xác thực** cho container. Quyền điều khiển Docker daemon có thể tương đương quyền rất cao trên host.
-- **Không mount `/var/run/docker.sock`** vào ứng dụng để “truy cập host”; Docker socket là API quản trị, không phải đường TCP đến dịch vụ HTTP thông thường.
-- **Dùng xác thực và TLS** cho database/API có dữ liệu nhạy cảm; DNS special-name không cung cấp xác thực.
-- **Kiểm soát firewall và nguồn được phép:** mở cổng cho subnet/container cần thiết, không mặc định toàn mạng LAN hoặc Internet được truy cập.
-- **Xem xét egress:** service bị xâm nhập có thể gọi các host endpoints mà quyền mạng của nó cho phép. Network separation, DNS policy và application authorization bổ sung cho nhau.
-- **Không đưa credential vào image hoặc Dockerfile `ENV`**; dùng secret manager/runtime secret phù hợp, bảo vệ log và biến môi trường.
-- **Cảnh giác SSRF:** nếu container ứng dụng cung cấp HTTP proxy hoặc chức năng fetch URL tùy ý, attacker có thể yêu cầu nó gọi `host.docker.internal` hoặc IP gateway để truy cập dịch vụ host.
-- **Kiểm soát cấu hình khác biệt dev/prod:** tên tiện lợi cho Docker Desktop không nhất thiết là endpoint production. Không phát hành mặc định URL trỏ đến host developer.
-- **Giới hạn debug:** kết quả `docker inspect`, proxy env hoặc trace request có thể chứa đường dẫn, URL nội bộ, header và credential; không dán nguyên log nhạy cảm vào issue công khai.
+- **Never have admin services listen on `0.0.0.0` just so "Docker can reach them."** Prefer binding a specific bridge interface IP on Linux or using restricted access channels.
+- **Never expose an unauthenticated Docker API/daemon TCP socket** to containers. Control over the Docker daemon can be equivalent to root-level control over the host.
+- **Never mount `/var/run/docker.sock`** into applications just to "access the host"; the Docker socket is an administrative API, not a TCP path to ordinary HTTP services.
+- **Use authentication and TLS** for databases/APIs with sensitive data; special DNS names provide no authentication.
+- **Enforce firewalls and source allowlists:** open ports only to required subnets/containers, not by default to the entire LAN or Internet.
+- **Consider egress:** a compromised service can reach whatever host endpoints its network privileges allow. Network separation, DNS policies, and application authorization reinforce one another.
+- **Never store credentials in images or Dockerfile `ENV`**; use appropriate runtime secret managers and protect logs and environment variables.
+- **Watch out for SSRF:** if a containerized app acts as an HTTP proxy or fetches arbitrary user-supplied URLs, an attacker may direct it to `host.docker.internal` or the gateway IP to hit host services.
+- **Separate dev and prod configs:** convenience hostnames for Docker Desktop are not production endpoints. Never ship defaults pointing to a developer's host.
+- **Limit debug output:** `docker inspect` dumps, proxy env vars, or request traces can leak paths, internal URLs, headers, and credentials; never paste sensitive logs into public issues.
 
-### Khi nào nên chuyển dịch vụ host vào cùng Compose project?
+### When Should a Host Service Move into the Compose Project?
 
-Nếu API và PostgreSQL đều là thành phần của môi trường dev, có thể chạy chúng thành **hai services trên user-defined Compose network**, gọi bằng tên `db:5432` thay vì đi vòng qua Docker host. Cách này thường giúp môi trường nhất quán và dễ tái tạo hơn.
+If both the API and PostgreSQL are part of your dev environment, running them as **two services on a user-defined Compose network** and calling `db:5432` is cleaner than routing through the Docker host. This keeps environments consistent and reproducible.
 
-Tuy nhiên, không phải mọi host service đều nên container hóa: một dịch vụ dùng shared database của doanh nghiệp, phần cứng đặc biệt, host metrics hoặc một agent được quản trị ngoài Compose có thể vẫn cần luồng container → host. Hãy lựa chọn dựa trên mô hình triển khai, quyền và rủi ro, không chỉ vì tên DNS nào tiện hơn.
+However, not every host service belongs in containers: a shared enterprise database, specialized hardware, host metrics, or an agent managed outside Compose may still require container → host flows. Decide based on deployment model, permissions, and risk—not merely which DNS name feels convenient.
 
-## 15. So sánh các phương án kết nối
+## 15. Comparing Connectivity Approaches
 
-| Phương án | Khi phù hợp | Điều kiện và hạn chế |
+| Approach | When appropriate | Conditions and limitations |
 | --- | --- | --- |
-| **`host.docker.internal` trên Desktop** | Container Linux dev cần gọi API/database trên macOS/Windows host | Docker Desktop cung cấp DNS special-name; phải kiểm tra listener, firewall, WSL/backend |
-| **`--add-host ...:host-gateway` trên Linux** | Container bridge cần gọi Linux daemon host | Engine hỗ trợ token, host service reachable tại IP được map, firewall cho phép |
-| **Địa chỉ interface/gateway cụ thể** | Môi trường cố định, subnet được quản trị | Không portable; phải quản lý địa chỉ, binding, route |
-| **`--network host`** | Nhu cầu đặc biệt cần dùng network host/giảm NAT | Linux native hoặc Desktop opt-in phù hợp; làm giảm cách ly network, `-p` không áp dụng |
-| **Tên service/container cùng Docker network** | Hai dịch vụ đều chạy bằng container trên cùng Engine/network | Cần user-defined network, app listen đúng container port; không gọi host OS |
-| **Endpoint DNS chính thức của dịch vụ** | Production, CI, remote daemon hoặc môi trường đa host | Cần routing, TLS, xác thực, service discovery và network policy phù hợp |
-| **SSH tunnel/VPN/proxy được quản trị** | Dịch vụ chỉ reachable qua mạng an toàn khác | Cần xác thực, định tuyến và vận hành endpoint/tunnel rõ ràng |
+| **`host.docker.internal` on Desktop** | Linux dev containers calling API/database on macOS/Windows host | Provided by Docker Desktop special DNS; must check listener, firewall, WSL/backend |
+| **`--add-host ...:host-gateway` on Linux** | Bridge containers calling the Linux daemon host | Engine must support token, host service reachable on mapped IP, firewall allows |
+| **Specific interface/gateway address** | Fixed environments with managed subnets | Not portable; requires managing addresses, bindings, routes |
+| **`--network host`** | Specialized need for host network / bypassing NAT | Native Linux or Desktop opt-in; weakens network isolation, `-p` does not apply |
+| **Service/container name on same Docker network** | Both services containerized on same Engine/network | Needs user-defined network and app listening on container port; avoids host OS |
+| **Official service DNS endpoint** | Production, CI, remote daemon, or multi-host setups | Needs proper routing, TLS, auth, service discovery, and network policies |
+| **Managed SSH tunnel / VPN / proxy** | Service only reachable across another secure network | Needs clear auth, routing, and endpoint/tunnel operations |
 
-**Khuyến nghị về thiết kế:** dùng hostname/URL cấu hình được, không hardcode gateway IP; đặt mỗi phương án trong môi trường mà nó có thể được kiểm tra và bảo vệ đúng cách.
+**Design recommendation:** use environment-configurable hostnames/URLs rather than hardcoded gateway IPs; apply each approach only where it can be properly tested and secured.
 
-## 16. Những hiểu nhầm phổ biến
+## 16. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| “`localhost` trong bridge container luôn là máy host.” | **Sai** | Loopback thuộc network namespace container |
-| “Đặt `-p 8765:8765` giúp container gọi server host.” | **Sai** | Publish là chiều host → container |
-| “`EXPOSE 8765` tự mở port trên host.” | **Sai** | Chỉ metadata của image |
-| “`host.docker.internal` luôn tự hoạt động trên Linux Docker Engine.” | **Sai** | Có thể phải thêm ánh xạ `host-gateway` |
-| “`host-gateway` luôn bằng `172.17.0.1`.” | **Sai** | Phụ thuộc daemon/config/network |
-| “Gateway của bridge trong Docker Desktop chắc chắn là IP của macOS/Windows host.” | **Sai** | Gateway có thể thuộc Linux VM |
-| “Server chỉ bind `127.0.0.1` trên Linux host sẽ luôn nhận request tới bridge IP.” | **Sai** | Listener thường không bind địa chỉ đó |
-| “`0.0.0.0` an toàn vì chỉ máy local nhìn thấy.” | **Sai** | Có thể lắng nghe trên nhiều interface, cần firewall |
-| “Container ở host network vẫn phải publish bằng `-p`.” | **Sai** | `-p` không có tác dụng trong host networking |
-| “Host networking không bao giờ có trên Docker Desktop.” | **Sai** | Các phiên bản Desktop phù hợp có tính năng opt-in, với giới hạn |
-| “Docker CLI trên laptop dùng remote daemon thì `host-gateway` chỉ về laptop.” | **Sai** | Mapping thuộc daemon/server |
-| “Tên phân giải được nghĩa API sẽ trả HTTP thành công.” | **Sai** | Còn TCP listener, TLS và auth |
-| “Container đọc được tên `db` nghĩa DB đã được bảo vệ.” | **Sai** | DNS không phải cơ chế phân quyền |
-| “Dùng `host.docker.internal` đủ để mọi service host an toàn.” | **Sai** | Cần kiểm soát quyền truy cập, firewall và giao thức |
+| "`localhost` inside a bridge container is always the host machine." | **False** | Loopback belongs to the container's network namespace |
+| "Setting `-p 8765:8765` lets the container call a server on the host." | **False** | Publishing is for host → container |
+| "`EXPOSE 8765` automatically opens a port on the host." | **False** | Image metadata only |
+| "`host.docker.internal` always works automatically on Linux Docker Engine." | **False** | May require adding the `host-gateway` mapping |
+| "`host-gateway` always equals `172.17.0.1`." | **False** | Depends on daemon/config/network |
+| "The bridge gateway in Docker Desktop is always the macOS/Windows host IP." | **False** | The gateway may belong to the Linux VM |
+| "A server bound only to `127.0.0.1` on a Linux host always accepts requests to the bridge IP." | **False** | The listener normally does not bind that IP |
+| "`0.0.0.0` is safe because only the local machine sees it." | **False** | Can listen on multiple interfaces; needs a firewall |
+| "A host-network container still needs `-p` publishing." | **False** | `-p` has no effect in host networking |
+| "Host networking never exists on Docker Desktop." | **False** | Supported Desktop versions have an opt-in feature with limits |
+| "With Docker CLI on a laptop using a remote daemon, `host-gateway` points to the laptop." | **False** | Mapping lives on the daemon/server |
+| "Resolving the name means the API will return HTTP success." | **False** | TCP listener, TLS, and auth still matter |
+| "A container resolving `db` means the DB is protected." | **False** | DNS is not an authorization mechanism |
+| "Using `host.docker.internal` makes every host service secure." | **False** | Access controls, firewalls, and transport security are still required |
 
-## 17. Câu hỏi và bài tập tự kiểm tra
+## 17. Self-Check Exercises and Questions
 
-**Bài 1 – Loopback.** Host Linux chạy HTTP server tại `127.0.0.1:8765`. Container bridge gọi `http://localhost:8765` báo `Connection refused`. Giải thích. Việc thêm `--add-host host.docker.internal:host-gateway` đã đủ chưa?
+**Exercise 1 – Loopback.** A Linux host runs an HTTP server on `127.0.0.1:8765`. A bridge container calling `http://localhost:8765` gets `Connection refused`. Explain why. Is adding `--add-host host.docker.internal:host-gateway` enough?
 
-**Bài 2 – Khác biệt Desktop/Linux.** Một ứng dụng dev gọi `http://host.docker.internal:8765` thành công trên Docker Desktop Windows nhưng không phân giải được tên trên CI Docker Engine Linux. Viết tùy chọn `docker run` hoặc cấu hình Compose phù hợp và nêu điều kiện còn lại.
+**Exercise 2 – Desktop/Linux differences.** A dev app succeeds calling `http://host.docker.internal:8765` on Windows Docker Desktop, yet fails to resolve the name on a Linux CI Docker Engine. Write the appropriate `docker run` flag or Compose setting and note remaining requirements.
 
-**Bài 3 – Host và container đảo chiều.** Bạn cần gọi server chạy trên host từ một client trong container. Vì sao `docker run -p 8765:8765 CLIENT_IMAGE` thường sai mục đích? `-p` dùng cho luồng nào?
+**Exercise 3 – Reversed host and container.** You need a client inside a container to call a server running on the host. Why is `docker run -p 8765:8765 CLIENT_IMAGE` usually wrong? Which flow is `-p` for?
 
-**Bài 4 – Listener.** Trên Linux host, `ss -lntp` chỉ ra `127.0.0.1:5432`. Container dùng `host-gateway` phân giải thành `172.x.y.1` nhưng không kết nối DB. Nêu ba cách đánh giá/khắc phục có kiểm soát mà không đơn giản mở DB trên mọi interface.
+**Exercise 4 – Listener.** On a Linux host, `ss -lntp` shows `127.0.0.1:5432`. A container using `host-gateway` resolves it to `172.x.y.1` yet fails to reach the DB. Name three controlled evaluation/remediation options without simply exposing the DB on all interfaces.
 
-**Bài 5 – Desktop VM.** Vì sao `172.17.0.1` có thể không trỏ đến Windows/macOS host khi container chạy trên Docker Desktop? Hostname nào được tài liệu Docker Desktop khuyến nghị cho host service?
+**Exercise 5 – Desktop VM.** Why might `172.17.0.1` not point to the Windows/macOS host when running containers on Docker Desktop? Which hostname does Docker Desktop documentation recommend for host services?
 
-**Bài 6 – WSL2.** Một service đang chạy bên trong WSL2 distribution, còn container sử dụng Docker Desktop. Vì sao cần biết service nằm ở WSL hay Windows host trước khi chọn endpoint?
+**Exercise 6 – WSL2.** A service runs inside a WSL2 distribution while containers use Docker Desktop. Why must you know whether the service runs in WSL or on the Windows host before choosing an endpoint?
 
-**Bài 7 – Host networking.** So sánh `docker run --network host` trên Linux native với mô hình bridge về loopback, port mapping và mức cách ly. Nêu giới hạn khi dùng host networking của Docker Desktop.
+**Exercise 7 – Host networking.** Compare `docker run --network host` on native Linux vs. the bridge model regarding loopback, port mapping, and isolation. Note limitations of Docker Desktop host networking.
 
-**Bài 8 – HTTP vs TCP.** Container kết nối TCP tới một database nhưng `curl http://host.docker.internal:5432` báo lỗi HTTP. Điều đó có đủ để nói không có đường mạng không? Phép kiểm tra tiếp theo nên thuộc lớp nào?
+**Exercise 8 – HTTP vs. TCP.** A container establishes TCP to a database, yet `curl http://host.docker.internal:5432` reports an HTTP error. Is that enough to conclude there is no network path? Which layer should the next test target?
 
-**Bài 9 – Proxy.** Container có `HTTPS_PROXY` trỏ proxy doanh nghiệp và `NO_PROXY` thiếu `host.docker.internal`. Vì sao request nội bộ có thể đi sai đường? Cần cấu hình/kiểm tra gì?
+**Exercise 9 – Proxy.** A container sets `HTTPS_PROXY` to a corporate proxy and `NO_PROXY` omits `host.docker.internal`. Why might internal requests take the wrong path? What should you configure/check?
 
-**Bài 10 – Bảo mật.** Một API cho phép người dùng yêu cầu fetch URL tùy ý. Nếu API có thể gọi `host.docker.internal`, rủi ro đối với dịch vụ quản trị host là gì? Nêu ít nhất ba biện pháp giảm rủi ro.
+**Exercise 10 – Security.** An API lets users fetch arbitrary URLs. If the API can call `host.docker.internal`, what is the risk to host management services? Name at least three mitigations.
 
-### Đáp án định hướng
+### Answer Guide
 
-1. `localhost` của container không phải host. Ánh xạ tên chỉ cho địa chỉ; server chỉ bind host loopback có thể vẫn không nhận request qua bridge gateway trên Linux native.
-2. Dùng `--add-host=host.docker.internal:host-gateway` hoặc Compose `extra_hosts`. Sau đó kiểm tra bind address, firewall, gateway mapping, Docker context và route.
-3. `-p` publish container port cho host truy cập; container → host cần host endpoint reachable mà không nhất thiết publish cổng container.
-4. Có thể bind DB vào bridge interface cụ thể kèm firewall/ACL; dùng mạng/tunnel được quản trị; hoặc đưa DB vào Compose network có xác thực. Không mặc nhiên đổi sang `0.0.0.0` công khai.
-5. Đó có thể là bridge gateway bên trong Linux VM. Dùng `host.docker.internal`.
-6. WSL có môi trường/network riêng; phải xác nhận server process, listener và cách Docker Desktop tích hợp WSL, không đoán theo tên máy vật lý.
-7. Linux host mode dùng chung network namespace với host, không cần/không hỗ trợ publish `-p` theo kiểu bridge và làm giảm cách ly. Desktop có tính năng opt-in ở phiên bản phù hợp, chủ yếu hỗ trợ TCP/UDP layer 4 và có giới hạn.
-8. Không. HTTP request là sai protocol với database. Dùng client TCP/database thích hợp, xác minh handshake, auth và TLS riêng.
-9. Client có thể đẩy request tới proxy dù đích là dịch vụ host; cần kiểm tra chính sách proxy, `NO_PROXY` cho tên/địa chỉ nội bộ và logs có kiểm soát.
-10. SSRF có thể truy cập host-only services theo quyền mạng của container. Hạn chế URL/destination, xác thực và firewall, không mở Docker API, kiểm soát egress và secrets.
+1. Container `localhost` is not the host. Name mapping only supplies an IP; a server bound only to host loopback may still reject requests arriving over the bridge gateway on native Linux.
+2. Add `--add-host=host.docker.internal:host-gateway` or Compose `extra_hosts`. Then check bind address, firewalls, gateway mapping, Docker context, and routing.
+3. `-p` publishes a container port for host access; container → host needs a reachable host endpoint without necessarily publishing container ports.
+4. Bind the DB to the specific bridge interface with firewall/ACLs; use a managed network/tunnel; or place the DB on an authenticated Compose network. Do not blindly switch to public `0.0.0.0`.
+5. That IP may be the bridge gateway inside the Linux VM. Use `host.docker.internal`.
+6. WSL has its own environment/network; verify the server process, listener, and Docker Desktop's WSL integration rather than guessing from the physical machine name.
+7. Linux host mode shares the host's network namespace, neither needs nor supports bridge `-p` publishing, and reduces isolation. Desktop offers an opt-in feature on supported versions, mainly at TCP/UDP layer 4 with limits.
+8. No. HTTP speaks the wrong protocol to a database. Use a proper TCP/database client to check handshake, auth, and TLS separately.
+9. The client may route requests to the proxy despite targeting a host service; verify proxy policies, add internal names/IPs to `NO_PROXY`, and review sanitized logs.
+10. SSRF can reach host-only services with the container's network privileges. Restrict allowed URLs/destinations, enforce auth and firewalls, avoid exposing the Docker API, and control egress and secrets.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Networking how-tos trên Docker Desktop](https://docs.docker.com/desktop/features/networking/networking-how-tos/): `host.docker.internal`, `gateway.docker.internal` và ví dụ kết nối dịch vụ host.
-- [Docker Docs – Host network driver](https://docs.docker.com/engine/network/drivers/host/): hành vi host networking, port publishing và hỗ trợ có điều kiện trên Docker Desktop.
-- [Docker Docs – Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): hostname dịch vụ, DNS và `extra_hosts: host-gateway`.
-- [Docker Docs – Docker Buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): dùng `--add-host` với `host-gateway` trong môi trường build (khác với `docker run` runtime).
-- [Docker Docs – Networking on Docker Desktop](https://docs.docker.com/desktop/features/networking/): mô hình backend VM, host firewall, proxy và khác biệt kết nối mạng.
+- [Docker Docs – Networking how-tos on Docker Desktop](https://docs.docker.com/desktop/features/networking/networking-how-tos/): `host.docker.internal`, `gateway.docker.internal`, and examples of connecting to host services.
+- [Docker Docs – Host network driver](https://docs.docker.com/engine/network/drivers/host/): host networking behavior, port publishing, and conditional support on Docker Desktop.
+- [Docker Docs – Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): service hostnames, DNS, and `extra_hosts: host-gateway`.
+- [Docker Docs – Docker Buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): using `--add-host` with `host-gateway` during builds (distinct from `docker run` runtime).
+- [Docker Docs – Networking on Docker Desktop](https://docs.docker.com/desktop/features/networking/): VM backend model, host firewalls, proxies, and networking differences.
 
-## Kết luận
+## Conclusion
 
-**Muốn container gọi được dịch vụ trên host, phải chọn đúng host endpoint từ góc nhìn của container.** Trong mô hình bridge, `localhost` là container, không phải host. Trên Docker Desktop, `host.docker.internal` là lựa chọn thông dụng; trên Docker Engine Linux, có thể cần `--add-host host.docker.internal:host-gateway` hoặc endpoint được quản trị. Cả hai vẫn phụ thuộc host service có listener reachable, route, firewall và giao thức đúng.
+**For a container to call a service on the host, you must pick the right host endpoint from the container's perspective.** In bridge mode, `localhost` is the container, not the host. On Docker Desktop, `host.docker.internal` is the standard choice; on Linux Docker Engine, you may need `--add-host host.docker.internal:host-gateway` or a managed endpoint. Both still depend on the host service having a reachable listener, routing, permissive firewall, and matching protocol.
 
-Khi chẩn đoán, hãy hỏi theo thứ tự: *Docker daemon chạy ở đâu? Server thật sự chạy ở đâu? Hostname giải ra địa chỉ nào? Địa chỉ/cổng đó có listener không? TCP, TLS và ứng dụng có hoạt động không?* Phân biệt luồng container → host với port publishing host → container và không dùng host networking như “phím tắt” bỏ qua kiểm soát mạng.
+When troubleshooting, ask in order: *Where is the Docker daemon running? Where is the server actually running? What address does the hostname resolve to? Is a listener on that address/port? Do TCP, TLS, and the app work?* Separate container → host flows from host → container port publishing, and never treat host networking as a "shortcut" to bypass network controls.
 
-Một kết nối dev thuận tiện không nên trở thành lỗ hổng production. Dùng URL cấu hình theo môi trường, giới hạn quyền truy cập, không phơi bày dịch vụ quản trị host và kiểm chứng từ đúng network namespace. Cách làm này giúp triển khai Docker trên Linux, Docker Desktop và CI/remote daemon nhất quán hơn, dễ điều tra sự cố và có ranh giới bảo mật rõ ràng.
+A convenient dev connection should never become a production vulnerability. Use environment-configurable URLs, restrict access permissions, keep host management services unexposed, and verify from the right network namespace. Doing so keeps Docker deployments consistent across Linux, Docker Desktop, and CI/remote daemons, easier to debug, and protected by clear security boundaries.

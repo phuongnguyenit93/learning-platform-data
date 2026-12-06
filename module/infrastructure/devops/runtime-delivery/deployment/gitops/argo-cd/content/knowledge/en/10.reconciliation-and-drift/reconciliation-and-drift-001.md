@@ -1,16 +1,16 @@
-# Hiểu vòng lặp reconciliation và điều kiện phát hiện OutOfSync
+# Understanding the Reconciliation Loop and OutOfSync Detection Conditions
 
-Argo CD liên tục đối chiếu trạng thái mong muốn của ứng dụng với trạng thái quan sát được trong Kubernetes. Kết quả `OutOfSync` cho biết có khác biệt cấu hình cần được hiểu và xử lý theo chính sách; nó không tự khẳng định ứng dụng đã hỏng, cũng không có nghĩa Argo CD sẽ lập tức sửa cluster.
+Argo CD continuously reconciles the desired state of an application against the observed state in Kubernetes. An `OutOfSync` result indicates that a configuration difference exists and needs to be understood and handled according to policy; it does not by itself confirm that the application is broken, nor does it mean Argo CD will immediately modify the cluster.
 
-Bài học thuộc chương **Đối chiếu và sai lệch** của module **DEVOPS_ARGO_CD**, giúp bạn đọc đúng vòng lặp reconciliation, xác định khi nào khác biệt trở thành `OutOfSync` và phân biệt việc quan sát với việc triển khai. Đây là nền tảng để thực hành phát hiện drift, tự sửa sai lệch và xử lý sự cố GitOps.
+This lesson belongs to the **Reconciliation and Drift** chapter of the **DEVOPS_ARGO_CD** module, helping you read the reconciliation loop accurately, determine when a difference becomes `OutOfSync`, and distinguish observation from deployment. This forms the foundation for practicing drift detection, self-healing, and GitOps incident handling.
 
-## 1. Hai trạng thái mà Argo CD đối chiếu
+## 1. The Two States Argo CD Reconciles
 
-**Trạng thái mong muốn — desired state** là tập manifest được tạo từ nguồn Application đang chọn: Git revision, chart version, Helm values, Kustomize overlay và các override liên quan.
+**Desired state** is the set of manifests generated from the selected Application source: Git revision, chart version, Helm values, Kustomize overlay, and related overrides.
 
-**Trạng thái live** là tài nguyên Kubernetes mà Argo CD quan sát và xác định thuộc phạm vi ứng dụng trong cluster đích.
+**Live state** is the Kubernetes resources that Argo CD observes and identifies as belonging to the application's scope in the target cluster.
 
-Ví dụ desired Deployment:
+Example desired Deployment:
 
 ```yaml
 spec:
@@ -22,83 +22,83 @@ spec:
           image: registry.example.com/team/payments-api:2026.11.0
 ```
 
-Nếu live Deployment có `replicas: 5` trong khi field này vẫn thuộc phạm vi so sánh, đây là một khác biệt. Khác biệt có thể do người vận hành scale trực tiếp, HPA điều chỉnh hoặc desired state vừa đổi từ `5` xuống `3`.
+If the live Deployment has `replicas: 5` while this field remains within comparison scope, that is a difference. The difference might occur because an operator scaled it directly, HPA adjusted it, or the desired state was just changed from `5` down to `3`.
 
-Argo CD gọi trạng thái ứng dụng không khớp cấu hình đích là `OutOfSync`. Bản thân nhãn trạng thái chưa giải thích phía nào đã đổi hoặc vì sao. [Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
+Argo CD labels an application state that does not match the target configuration as `OutOfSync`. The status label itself does not explain which side changed or why. [Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
 
-### Git là nguồn khai báo, manifest render là đối tượng so sánh
+### Git Is the Declarative Source; Rendered Manifests Are the Comparison Target
 
-Với Helm và Kustomize, Argo CD không so trực tiếp một values file với Deployment live. Nó render hoặc build cấu hình thành manifest rồi đối chiếu tài nguyên tương ứng.
+With Helm and Kustomize, Argo CD does not compare a values file directly against a live Deployment. It renders or builds the configuration into manifests and then reconciles the corresponding resources.
 
-Do đó:
+Therefore:
 
-- Một commit chỉ thay comment có thể không làm manifest thay đổi.
-- Một values key không được chart sử dụng có thể không tạo diff tài nguyên.
-- Thay công cụ render hoặc dependency có thể làm manifest đổi dù file ứng dụng trong Git giữ nguyên.
-- Một template sinh random có thể tạo desired state khác sau mỗi lần render.
+- A commit that only changes comments may not change the manifests.
+- A values key not used by the chart may not produce a resource diff.
+- Changing the rendering tool or a dependency may change the manifests even if the application files in Git stay the same.
+- A template that generates random values may produce a different desired state on each render.
 
-Muốn giải thích `OutOfSync`, phải xem desired manifest thực tế của Application.
+To explain `OutOfSync`, you must inspect the actual desired manifests of the Application.
 
-## 2. Các thành phần tham gia vòng reconciliation
+## 2. Components Involved in the Reconciliation Loop
 
-| Thành phần | Vai trò trong mô hình đối chiếu |
+| Component | Role in the Reconciliation Model |
 |---|---|
-| Application controller | Điều phối đối chiếu, đánh giá trạng thái và thực hiện sync theo yêu cầu/chính sách |
-| Repo-server | Lấy và xử lý nguồn để tạo manifest ứng dụng |
-| Kubernetes API và cache quan sát | Cung cấp trạng thái live cùng các cập nhật tài nguyên |
-| API server của Argo CD | Cung cấp UI/API/CLI để người dùng quan sát và yêu cầu thao tác |
+| Application controller | Coordinates reconciliation, evaluates state, and executes sync according to requests/policies |
+| Repo-server | Fetches and processes sources to generate application manifests |
+| Kubernetes API and observation cache | Provides live state along with resource updates |
+| Argo CD API server | Provides UI/API/CLI for users to observe state and request operations |
 
-Repo-server không tự quyết định rằng Deployment phải được sửa ngay khi render ra manifest. Application controller kết hợp trạng thái quan sát với cấu hình Application để thực hiện vòng điều khiển. [Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
+The repo-server does not decide on its own that a Deployment must be modified immediately upon rendering manifests. The Application controller combines observed state with the Application configuration to run the control loop. [Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
 
-Các thành phần sử dụng cache và hàng đợi. Mô hình dưới đây mô tả luồng logic, không có nghĩa mỗi sự kiện đều clone lại toàn bộ repository và gọi mọi API theo một chuỗi đồng bộ đơn giản.
+These components use caches and queues. The model below describes the logical flow; it does not mean every event re-clones the entire repository and calls every API in a simple synchronous chain.
 
-## 3. Vòng lặp diễn ra như thế nào?
+## 3. How Does the Loop Run?
 
 ```mermaid
 flowchart TD
-    A[Sự kiện hoặc lịch đối chiếu] --> B[Đưa Application vào xử lý]
-    B --> C[Xác định nguồn và revision]
-    C --> D[Tạo desired manifest]
-    B --> E[Đọc trạng thái live liên quan]
-    D --> F[Ghép tài nguyên và so sánh]
+    A[Event or reconciliation schedule] --> B[Queue Application for processing]
+    B --> C[Identify source and revision]
+    C --> D[Generate desired manifests]
+    B --> E[Read relevant live state]
+    D --> F[Match resources and compare]
     E --> F
-    F --> G{Có đủ dữ liệu để kết luận?}
-    G -->|Không| H[Báo lỗi hoặc Unknown]
-    G -->|Có| I{Có khác biệt thuộc phạm vi?}
-    I -->|Không| J[Synced]
-    I -->|Có| K[OutOfSync]
-    K --> L{Có yêu cầu hoặc chính sách sync phù hợp?}
-    L -->|Có| M[Áp dụng thay đổi và quan sát tiếp]
-    L -->|Chưa| N[Giữ trạng thái và chờ quyết định]
+    F --> G{Sufficient data to conclude?}
+    G -->|No| H[Report error or Unknown]
+    G -->|Yes| I{Any in-scope difference?}
+    I -->|No| J[Synced]
+    I -->|Yes| K[OutOfSync]
+    K --> L{Appropriate sync request or policy?}
+    L -->|Yes| M[Apply changes and continue observing]
+    L -->|Not yet| N[Keep status and wait for decision]
     M --> A
 ```
 
-Có thể đọc vòng lặp theo sáu câu hỏi:
+You can read the loop through six questions:
 
-1. **Đang theo dõi nguồn nào?** Repository, chart, path và revision nào đang có hiệu lực?
-2. **Desired manifest là gì?** Có render thành công và có đủ nguồn không?
-3. **Live resources là gì?** Cluster nào, namespace nào và tài nguyên nào thuộc ứng dụng?
-4. **Khác ở đâu?** Field thay đổi, tài nguyên thiếu hay tài nguyên cần prune?
-5. **Tình trạng vận hành ra sao?** Workload đang Healthy, Progressing hay Degraded?
-6. **Có được sửa không?** Sync thủ công, auto-sync, self-heal, prune và các ràng buộc liên quan cho phép gì?
+1. **Which source is being tracked?** Which repository, chart, path, and revision are currently in effect?
+2. **What are the desired manifests?** Did rendering succeed and are all sources available?
+3. **What are the live resources?** Which cluster, namespace, and resources belong to the application?
+4. **Where is the difference?** Changed field, missing resource, or resource to prune?
+5. **What is the operational health?** Is the workload Healthy, Progressing, or Degraded?
+6. **Is remediation allowed?** What do manual sync, auto-sync, self-heal, prune, and related constraints permit?
 
-Vòng lặp tiếp tục sau sync vì Kubernetes và các controller khác vẫn hoạt động. `Synced` là kết quả quan sát tại một thời điểm theo đầu vào và quy tắc hiện hành, không phải cam kết cluster sẽ không bao giờ thay đổi nữa.
+The loop continues after sync because Kubernetes and other controllers remain active. `Synced` is an observation result at a point in time given the current inputs and rules, not a guarantee that the cluster will never change again.
 
-## 4. Khi nào một ứng dụng được đánh dấu OutOfSync?
+## 4. When Is an Application Marked OutOfSync?
 
-Trong một lần so sánh có đủ dữ liệu, những trường hợp cơ bản gồm:
+In a comparison with sufficient data, the basic cases include:
 
-| Trường hợp | Desired | Live | Ý nghĩa |
+| Case | Desired | Live | Meaning |
 |---|---|---|---|
-| Cấu hình khác nhau | Có tài nguyên với giá trị A | Cùng tài nguyên nhưng giá trị B | Có field thuộc phạm vi so sánh khác nhau |
-| Tài nguyên thiếu | Có tài nguyên | Không tìm thấy tài nguyên tương ứng | Cần tạo hoặc khôi phục tài nguyên |
-| Tài nguyên dư của ứng dụng | Không còn tài nguyên trong desired | Tài nguyên được theo dõi vẫn tồn tại | Có thể cần prune theo chính sách |
+| Different configuration | Resource exists with value A | Same resource with value B | An in-scope compared field differs |
+| Missing resource | Resource exists | No matching resource found | Resource needs to be created or restored |
+| Extraneous application resource | Resource no longer in desired | Tracked resource still exists | May need pruning according to policy |
 
-Khi một tài nguyên có khác biệt có ý nghĩa đối với sync và không bị loại khỏi phép đánh giá bằng cấu hình phù hợp, trạng thái Application có thể trở thành `OutOfSync`.
+When a resource has a sync-meaningful difference and is not excluded from evaluation by appropriate configuration, the Application status can become `OutOfSync`.
 
-### Khác biệt field
+### Field Differences
 
-Ví dụ:
+Example:
 
 ```diff
  spec:
@@ -106,64 +106,64 @@ Ví dụ:
 +  replicas: 5
 ```
 
-Cần xác định chiều diff từ công cụ đang dùng; dấu `+` không tự cho biết Git hay live là phía nào nếu chưa đọc phần tiêu đề. Sau đó xác định bên sở hữu field và nguyên nhân thay đổi.
+You must determine the diff direction from the tool being used; a `+` sign alone does not tell you which side is Git and which is live without reading the header. Then identify the field owner and the cause of the change.
 
-### Tài nguyên bị xóa khỏi cluster
+### Resource Deleted from the Cluster
 
-Nếu ConfigMap vẫn có trong desired manifest nhưng bị xóa live, tài nguyên đó thiếu so với trạng thái mong muốn. Việc ứng dụng tạm thời vẫn chạy nhờ dữ liệu đã nạp vào bộ nhớ không làm ConfigMap trở lại `Synced`.
+If a ConfigMap is still in the desired manifests but was deleted live, that resource is missing relative to the desired state. The fact that the application keeps running temporarily using data already loaded into memory does not make the ConfigMap `Synced` again.
 
-### Tài nguyên bị bỏ khỏi desired state
+### Resource Removed from Desired State
 
-Nếu một ConfigMap từng được Application quản lý nhưng không còn trong manifest được render, Argo CD có thể thấy nó là tài nguyên cần prune. Tắt prune không làm khác biệt biến mất; nó điều khiển hành động xóa. Một sync thành công nhưng không prune vẫn có thể để ứng dụng `OutOfSync`. [Các nguyên nhân khác biệt sau sync](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+If a ConfigMap was previously managed by the Application but is no longer present in the rendered manifests, Argo CD may see it as a resource requiring pruning. Disabling prune does not make the difference disappear; it controls the deletion action. A successful sync without prune can still leave the application `OutOfSync`. [Reasons for Differences After Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-## 5. OutOfSync không đồng nghĩa với có một người sửa sai cluster
+## 5. OutOfSync Does Not Mean Someone Misconfigured the Cluster
 
-Có hai hướng thay đổi thường gặp:
+There are two common directions of change:
 
-### Desired state đổi trước
+### Desired State Changed First
 
-Đội ứng dụng merge một bản phát hành mới. Argo CD render ra image mới, trong khi cluster vẫn chạy image cũ. `OutOfSync` lúc này là trạng thái chờ triển khai bình thường.
+The application team merges a new release. Argo CD renders the new image while the cluster is still running the old image. `OutOfSync` in this case is a normal pending-deployment state.
 
-### Live state đổi trước
+### Live State Changed First
 
-Người vận hành sửa ConfigMap trực tiếp hoặc một controller thay đổi field đang được Argo CD quản lý. Git giữ nguyên nhưng live khác đi. Đây là dạng drift thường được quan tâm trong vận hành GitOps.
+An operator edits a ConfigMap directly or a controller modifies a field managed by Argo CD. Git remains unchanged while live diverges. This is the type of drift commonly watched in GitOps operations.
 
-Ngoài ra, còn có thay đổi đầu ra render hoặc khác biệt do API server/controller chuẩn hóa tài nguyên. Vì vậy, nên mô tả bằng bằng chứng: “field nào khác, desired là gì, live là gì, thay đổi xuất hiện khi nào”. Không chỉ ghi “ứng dụng drift” rồi sync lại theo thói quen.
+In addition, there are rendering output changes or differences caused by API server/controller resource normalization. Therefore, describe it with evidence: "which field differs, what desired is, what live is, when the change appeared." Do not just write "app drifted" and re-sync out of habit.
 
-## 6. Phạm vi quản lý quyết định tài nguyên nào được so sánh
+## 6. Management Scope Determines Which Resources Are Compared
 
-Argo CD cần nhận diện tài nguyên thuộc Application bằng cơ chế resource tracking đang cấu hình, chẳng hạn annotation hoặc label. Nó không coi mọi tài nguyên trong cluster là thành viên của mọi Application. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD needs to identify resources belonging to an Application via the configured resource tracking mechanism, such as annotations or labels. It does not treat every resource in the cluster as a member of every Application. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Phân biệt:
+Distinguish between:
 
-| Tài nguyên live | Có tự trở thành tài nguyên dư của Application không? |
+| Live Resource | Does It Automatically Become an Extraneous Resource of the Application? |
 |---|---|
-| ConfigMap từng được Application quản lý, nay bỏ khỏi desired | Có thể thuộc nhóm cần prune |
-| ConfigMap không liên quan được tạo trong cùng namespace | Không tự động chỉ vì cùng namespace |
-| Pod do Deployment controller tạo | Là tài nguyên phụ thuộc; không cần một manifest Pod riêng trong Git để Deployment được Synced |
-| Tài nguyên bị thay metadata tracking | Cần kiểm tra việc nhận diện sở hữu trước khi kết luận |
+| ConfigMap previously managed by the Application, now removed from desired | May belong to the group needing pruning |
+| Unrelated ConfigMap created in the same namespace | Not automatically, just from sharing the namespace |
+| Pod created by the Deployment controller | Dependent resource; no separate Pod manifest in Git is needed for the Deployment to be Synced |
+| Resource whose tracking metadata was modified | Ownership identification must be checked before concluding |
 
-Orphaned resource monitoring giúp phát hiện tài nguyên namespaced không thuộc Application nào trong phạm vi project được giám sát. Cảnh báo orphaned khác với kết luận rằng desired manifest của một Application đang khác live. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/).
+Orphaned resource monitoring helps detect namespaced resources that do not belong to any Application within a monitored project scope. An orphaned warning differs from concluding that an Application's desired manifests differ from live. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/).
 
-Sự phân biệt này tránh một lỗi vận hành phổ biến: thấy một đối tượng lạ trong namespace rồi cho rằng sync có prune sẽ tự dọn đúng đối tượng đó.
+This distinction prevents a common operational mistake: seeing an unfamiliar object in a namespace and assuming a sync with prune will clean up that exact object.
 
-## 7. So sánh không phải kiểm tra hai file YAML giống từng byte
+## 7. Comparison Is Not a Byte-for-Byte YAML File Check
 
-Tài nguyên live có những dữ liệu do Kubernetes tạo hoặc điều chỉnh: UID, resourceVersion, status, field mặc định và metadata quản lý. Argo CD dùng cơ chế diff và các quy tắc chuẩn hóa/tùy chỉnh, thay vì yêu cầu văn bản YAML Git giống nguyên xi đầu ra `kubectl get -o yaml`.
+Live resources contain data generated or adjusted by Kubernetes: UID, resourceVersion, status, defaulted fields, and management metadata. Argo CD uses a diff engine and normalization/customization rules instead of requiring Git YAML text to match `kubectl get -o yaml` output verbatim.
 
-Những nguồn khác biệt cần hiểu gồm:
+Sources of differences you need to understand include:
 
-- API server bỏ field không hợp lệ hoặc không thuộc schema được lưu.
-- Mutating webhook thêm hoặc thay đổi cấu hình.
-- Controller khác cập nhật field có chủ sở hữu riêng.
-- Thứ tự hoặc cách biểu diễn dữ liệu khác sau khi API xử lý.
-- Chart tạo dữ liệu mới bằng hàm ngẫu nhiên mỗi lần render.
+- The API server drops invalid fields or fields outside the stored schema.
+- Mutating webhooks add or modify configuration.
+- Another controller updates a field it owns.
+- Ordering or representation differs after API processing.
+- A chart generates new data using random functions on every render.
 
-Một số khác biệt có thể được chuẩn hóa hoặc cấu hình bỏ qua; một số vẫn tạo diff cần xử lý. Không mặc định rằng mọi khác biệt biểu diễn đều được Argo CD hiểu là tương đương. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Some differences can be normalized or configured to be ignored; others still produce a diff that must be handled. Do not assume Argo CD treats every representation difference as equivalent. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-### ignoreDifferences thay đổi điều kiện phát hiện
+### ignoreDifferences Changes Detection Conditions
 
-Nếu một field được loại khỏi phép so sánh, thay đổi chỉ ở field đó có thể không làm Application trở thành `OutOfSync`. Ví dụ có chủ đích khi một controller khác sở hữu replica:
+If a field is excluded from comparison, changes only to that field may not cause the Application to become `OutOfSync`. An intentional example when another controller owns replicas:
 
 ```yaml
 spec:
@@ -176,80 +176,80 @@ spec:
         - /spec/replicas
 ```
 
-Đây là ví dụ riêng, không áp dụng mặc định cho bài lab bên dưới. Cần có lý do về chủ sở hữu field trước khi thêm ngoại lệ.
+This is a standalone example and does not apply by default to the lab below. You should have a clear field-ownership reason before adding an exception.
 
-Bỏ qua diff cũng không tự quyết định field có bị ghi khi sync hay không; hành vi sync cần được xem xét riêng. Một màn hình `Synced` chỉ có ý nghĩa trong phạm vi các field đang được đánh giá.
+Ignoring a diff also does not determine whether the field gets overwritten during sync; sync behavior must be evaluated separately. A `Synced` screen is only meaningful within the scope of the fields being evaluated.
 
-## 8. Sync status, health và operation là ba chiều khác nhau
+## 8. Sync Status, Health, and Operation Are Three Different Dimensions
 
-| Thông tin | Câu hỏi nó trả lời | Ví dụ |
+| Field | Question It Answers | Examples |
 |---|---|---|
-| `status.sync.status` | Desired và live có khớp theo quy tắc so sánh không? | `Synced`, `OutOfSync`, `Unknown` |
-| `status.health.status` | Tài nguyên đang vận hành như thế nào theo health check? | `Healthy`, `Progressing`, `Degraded` |
-| `status.operationState.phase` | Operation triển khai được ghi nhận có kết quả gì? | `Running`, `Succeeded`, `Failed` |
+| `status.sync.status` | Do desired and live match under the comparison rules? | `Synced`, `OutOfSync`, `Unknown` |
+| `status.health.status` | How are the resources operating according to health checks? | `Healthy`, `Progressing`, `Degraded` |
+| `status.operationState.phase` | What was the outcome of the recorded deployment operation? | `Running`, `Succeeded`, `Failed` |
 
-Health của Argo CD được đánh giá theo loại tài nguyên và có thể có tùy chỉnh. Nó không chỉ là một cách viết khác của trạng thái sync. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
+Argo CD health is evaluated per resource type and can be customized. It is not merely another way of writing sync status. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
 
-Các tổ hợp hợp lệ về mặt khái niệm:
+Conceptually valid combinations:
 
-| Sync | Health | Cách hiểu |
+| Sync | Health | Interpretation |
 |---|---|---|
-| `Synced` | `Healthy` | Cấu hình khớp và tài nguyên đạt tiêu chí sức khỏe hiện hành |
-| `Synced` | `Progressing` | Manifest đã khớp nhưng workload đang hội tụ |
-| `Synced` | `Degraded` | Cấu hình đã đúng với Git nhưng workload vẫn có sự cố |
-| `OutOfSync` | `Healthy` | Workload hiện tại khỏe nhưng chưa khớp cấu hình đích |
-| `OutOfSync` | `Degraded` | Vừa khác cấu hình vừa có vấn đề vận hành cần phân tích |
+| `Synced` | `Healthy` | Configuration matches and resources meet current health criteria |
+| `Synced` | `Progressing` | Manifests match, but the workload is converging |
+| `Synced` | `Degraded` | Configuration matches Git, yet the workload has an issue |
+| `OutOfSync` | `Healthy` | Current workload is healthy but does not match target configuration |
+| `OutOfSync` | `Degraded` | Both configuration differs and an operational issue needs analysis |
 
-Một operation `Succeeded` cũng không đảm bảo Application mãi `Synced`: sau đó có thể có chỉnh sửa live, desired mới hoặc tài nguyên chưa prune. Đọc trạng thái hiện tại cùng thời điểm và revision, không chỉ kết quả lần sync trước.
+A `Succeeded` operation also does not guarantee an Application stays `Synced` forever: subsequent live edits, new desired state, or unpruned resources can occur. Read the current status together with its timestamp and revision, not just the result of the previous sync.
 
-## 9. Khi chưa so sánh được, không nên đoán OutOfSync
+## 9. When Comparison Cannot Complete, Do Not Guess OutOfSync
 
-Vòng đối chiếu cần biết cả desired lẫn live. Những lỗi như không đọc được repository, Helm render lỗi, Kustomize build lỗi hoặc không truy cập cluster có thể làm trạng thái so sánh không xác định và xuất hiện điều kiện lỗi.
+The reconciliation loop needs both desired and live state. Errors such as unable to read repository, Helm render failure, Kustomize build failure, or inability to reach the cluster can leave the comparison status undetermined and produce error conditions.
 
-`Unknown` hoặc một điều kiện như `ComparisonError` cần được đọc theo nguyên nhân cụ thể. Không gộp mọi lỗi thành `OutOfSync`, cũng không xem việc chưa có diff là bằng chứng cluster đang khớp.
+`Unknown` or a condition like `ComparisonError` must be read according to its specific cause. Do not lump all errors into `OutOfSync`, nor treat the absence of a diff as proof that the cluster matches.
 
-Ví dụ:
+Example:
 
 ```text
-Không tải được repository values
-    → chưa tạo được desired manifest đầy đủ
-    → chưa có cơ sở để kết luận mọi tài nguyên đã khớp
+Failed to fetch values repository
+    → unable to build complete desired manifests
+    → no basis to conclude all resources match
 ```
 
-Khi lỗi nguồn được sửa, refresh để Argo CD tạo lại desired state rồi mới đọc diff và quyết định sync. Nếu vẫn nhìn thấy kết quả cũ, xem cả thời điểm đối chiếu và trạng thái cache thay vì chỉ nhìn nhãn trạng thái còn lưu trong UI.
+Once the source error is fixed, refresh so Argo CD regenerates the desired state before reading the diff and deciding to sync. If you still see stale results, inspect the reconciliation timestamp and cache state rather than looking only at the cached status label in the UI.
 
-## 10. Điều gì kích hoạt reconciliation?
+## 10. What Triggers Reconciliation?
 
-Các nguồn kích hoạt thường gặp gồm:
+Common triggers include:
 
-- Lịch kiểm tra nguồn định kỳ.
-- Webhook thông báo thay đổi repository.
-- Thay đổi của Application hoặc cấu hình liên quan.
-- Sự kiện tài nguyên Kubernetes mà controller đang quan sát.
-- Yêu cầu refresh từ UI, CLI hoặc API.
+- Periodic source polling schedule.
+- Webhooks notifying of repository changes.
+- Changes to the Application or related configuration.
+- Kubernetes resource events observed by the controller.
+- Refresh requests from the UI, CLI, or API.
 
-Webhook giúp rút ngắn thời gian chờ phát hiện thay đổi nguồn; nó không tự thay thế chính sách sync của Application. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
+Webhooks shorten the wait time to detect source changes; they do not replace the Application's sync policy. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
 
-Tài liệu stable mô tả cấu hình thăm dò mặc định là `timeout.reconciliation: 120s` cộng jitter tới `60s`. Cần kiểm tra cấu hình đang chạy thay vì dùng giá trị mặc định làm cam kết thời gian phát hiện; hàng đợi, tải hệ thống, mạng, cache và webhook đều ảnh hưởng quan sát thực tế. [Tần suất kiểm tra nguồn](https://argo-cd.readthedocs.io/en/stable/faq/#how-often-does-argo-cd-check-for-changes-to-my-git-or-helm-repository).
+The stable documentation describes the default polling configuration as `timeout.reconciliation: 120s` plus jitter up to `60s`. Check the running configuration rather than treating the default value as a detection-time SLA; queues, system load, network, cache, and webhooks all affect actual observations. [How often does Argo CD check for changes](https://argo-cd.readthedocs.io/en/stable/faq/#how-often-does-argo-cd-check-for-changes-to-my-git-or-helm-repository).
 
-Không phải mọi cập nhật của mọi resource đều cần tạo một lần đối chiếu đầy đủ. Argo CD có cơ chế tối ưu và có thể bỏ qua những cập nhật không cần thiết theo cấu hình. Cấu hình bỏ qua sự kiện cập nhật và cấu hình bỏ qua khác biệt trong diff phục vụ các mục đích liên quan nhưng khác nhau; không dùng chúng thay thế lẫn nhau khi chẩn đoán. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
+Not every update to every resource needs to trigger a full reconciliation. Argo CD has optimization mechanisms and can ignore unnecessary updates as configured. Configuring update-event ignoring and configuring diff-difference ignoring serve related but distinct purposes; do not use them interchangeably when diagnosing issues. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
 
-## 11. Refresh, sync và self-heal khác nhau như thế nào?
+## 11. How Do Refresh, Sync, and Self-Heal Differ?
 
-| Cơ chế | Mục tiêu chính | Có đồng nghĩa áp dụng manifest không? |
+| Mechanism | Primary Goal | Does It Mean Applying Manifests? |
 |---|---|---|
-| Refresh | Yêu cầu cập nhật việc quan sát và so sánh | Không |
-| Hard refresh | Làm mới cả thông tin nguồn/manifest cache liên quan để đối chiếu lại | Không |
-| Sync thủ công | Yêu cầu đưa cluster về desired state theo các tùy chọn đã chọn | Có thao tác triển khai |
-| Auto-sync | Tự yêu cầu sync khi đủ điều kiện chính sách | Có, khi điều kiện được đáp ứng |
-| Self-heal | Cho phép tự đồng bộ để xử lý sai lệch live theo chính sách automated | Có, khi được bật và đủ điều kiện |
-| Prune | Xử lý xóa tài nguyên quản lý không còn trong desired | Tác động xóa theo cấu hình |
+| Refresh | Requests re-evaluating observation and comparison | No |
+| Hard refresh | Also refreshes related source/manifest caches for re-comparison | No |
+| Manual sync | Requests bringing the cluster to desired state with selected options | Performs deployment operations |
+| Auto-sync | Automatically requests sync when policy conditions are met | Yes, when conditions are satisfied |
+| Self-heal | Allows auto-sync to remediate live drift under automated policy | Yes, when enabled and conditions are met |
+| Prune | Handles deleting managed resources no longer in desired | Deletion impact per configuration |
 
-Nếu auto-sync đang bật, một refresh có thể dẫn tới việc phát hiện khác biệt rồi controller quyết định sync. Đây là hệ quả của chính sách, không phải ý nghĩa của thao tác refresh tự nó là deploy.
+If auto-sync is enabled, a refresh can detect a difference and cause the controller to decide to sync. That is a consequence of policy, not because refresh itself means deploy.
 
-Theo mặc định, chỉ bật automated sync không đồng nghĩa mọi chỉnh sửa live sẽ lập tức được sửa lại. `selfHeal` là lựa chọn riêng để xử lý sai lệch live theo cơ chế automated; `prune` là lựa chọn riêng cho tài nguyên cần xóa. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+By default, merely enabling automated sync does not mean every live edit will immediately be reverted. `selfHeal` is a separate option for handling live drift under automated sync; `prune` is a separate option for resources needing deletion. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Ví dụ chính sách cho một môi trường đã được thiết kế để tự hội tụ:
+Example policy for an environment designed to self-converge:
 
 ```yaml
 spec:
@@ -259,17 +259,17 @@ spec:
       prune: true
 ```
 
-Đây không phải cấu hình cần bật để Argo CD **phát hiện** `OutOfSync`. Với sync thủ công, Application vẫn được đối chiếu và hiển thị khác biệt. Ngoài chính sách, việc tự sync còn chịu các điều kiện như trạng thái ứng dụng, ràng buộc vận hành và kết quả các lần thử trước.
+This is not a setting you must enable for Argo CD to **detect** `OutOfSync`. With manual sync, the Application is still reconciled and displays differences. Beyond policy, auto-sync is also subject to conditions such as application state, operational constraints, and previous attempt outcomes.
 
-Với nhiều nguồn, tắt self-heal cũng không phải đảm bảo một sửa đổi live sẽ tồn tại mãi: thay đổi nguồn khác có thể kích hoạt auto-sync của tập tài nguyên chung. Cần đánh giá toàn bộ chính sách Application khi điều tra vì sao một chỉnh sửa bị ghi lại.
+With multiple sources, disabling self-heal also does not guarantee a live edit will persist forever: changes in another source can trigger auto-sync of the shared resource set. Evaluate the entire Application policy when investigating why an edit was overwritten.
 
-## 12. Bài lab: quan sát drift mà chưa bật tự sửa
+## 12. Lab: Observing Drift Without Auto-Remediation Enabled
 
-Bài lab dùng một ConfigMap để tập trung vào đối chiếu, không cần image ứng dụng. Chỉ thực hiện trên repository và namespace thử nghiệm bạn quản lý.
+This lab uses a ConfigMap to focus on reconciliation without needing an application image. Run this only on a repository and test namespace you manage.
 
-### Nguồn Git
+### Git Source
 
-Đặt manifest sau tại thư mục `labs/reconciliation` của repository lab:
+Place the following manifest in the `labs/reconciliation` directory of the lab repository:
 
 ```yaml
 apiVersion: v1
@@ -281,7 +281,7 @@ data:
   message: hello-gitops
 ```
 
-Application minh họa:
+Example Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -303,11 +303,11 @@ spec:
       - CreateNamespace=true
 ```
 
-Thay URL bằng repository thật, bảo đảm quyền và project phù hợp. Ví dụ không khai báo automated sync để người học quan sát được trạng thái trước và sau hành động sửa.
+Replace the URL with your real repository and ensure appropriate permissions and project settings. This example omits automated sync so learners can observe the state before and after edits.
 
-### Lượt 1: tạo trạng thái nền
+### Round 1: Establish Baseline State
 
-Sau khi tạo Application từ manifest theo quy trình lab:
+After creating the Application from the manifest according to the lab workflow:
 
 ```bash
 argocd app get drift-lab --refresh
@@ -316,11 +316,11 @@ argocd app sync drift-lab
 argocd app get drift-lab --refresh
 ```
 
-Khi ConfigMap đã được áp dụng và không có khác biệt khác, sync status mong đợi là `Synced`.
+Once the ConfigMap is applied and there are no other differences, the expected sync status is `Synced`.
 
-### Lượt 2: chỉ thay live
+### Round 2: Change Live Only
 
-Lệnh sau minh họa thay đổi có chủ đích trong namespace lab:
+The following commands demonstrate an intentional change in the lab namespace:
 
 ```bash
 kubectl patch configmap reconciliation-demo -n gitops-drift-lab --type merge -p '{"data":{"message":"changed-in-cluster"}}'
@@ -328,13 +328,13 @@ argocd app get drift-lab --refresh
 argocd app diff drift-lab
 ```
 
-Giả sử không có ngoại lệ diff hay controller khác sửa lại field, desired vẫn là `hello-gitops`, live là `changed-in-cluster`; trạng thái mong đợi là `OutOfSync`.
+Assuming no diff exclusions or other controller modifying the field, desired remains `hello-gitops`, live is `changed-in-cluster`, and the expected status is `OutOfSync`.
 
-Điểm cần quan sát: refresh đã phát hiện khác biệt nhưng không tự khôi phục giá trị vì ví dụ chưa bật automated sync.
+Key observation: refresh detected the difference but did not automatically restore the value because automated sync is not enabled in the example.
 
-### Lượt 3: sửa bằng sync
+### Round 3: Remediate via Sync
 
-Sau khi đọc diff và xác nhận muốn khôi phục cấu hình Git trong lab:
+After reading the diff and confirming you want to restore the Git configuration in the lab:
 
 ```bash
 argocd app sync drift-lab
@@ -342,15 +342,15 @@ argocd app get drift-lab --refresh
 kubectl get configmap reconciliation-demo -n gitops-drift-lab -o jsonpath='{.data.message}'
 ```
 
-Giá trị mong đợi trở lại `hello-gitops`. Vòng quan sát sau sync xác nhận live đã khớp, thay vì chỉ dựa vào việc lệnh sync đã được gửi.
+The expected value returns to `hello-gitops`. The post-sync observation confirms live matches, rather than relying solely on the sync command having been submitted.
 
-### Lượt 4: thay desired có chủ đích
+### Round 4: Intentionally Change Desired
 
-Sửa `message` trong Git thành một giá trị mới qua commit của lab. Sau khi Argo CD nhận revision mới, quan sát `OutOfSync` trước khi sync thủ công.
+Edit `message` in Git to a new value via a lab commit. After Argo CD picks up the new revision, observe `OutOfSync` before manually syncing.
 
-Lần này khác biệt bắt đầu từ desired state, khác với lượt sửa live. Hai lượt có thể cùng hiển thị `OutOfSync`, nhưng giải thích vận hành khác nhau.
+This time the difference originates from the desired state, unlike the round that edited live. Both rounds can display `OutOfSync`, yet their operational explanations differ.
 
-## 13. Bộ lệnh đọc trạng thái khi điều tra
+## 13. Status Inspection Commands for Investigation
 
 ```bash
 argocd app get drift-lab --refresh
@@ -360,44 +360,44 @@ kubectl get application drift-lab -n argocd -o yaml
 kubectl get configmap reconciliation-demo -n gitops-drift-lab -o yaml
 ```
 
-Mỗi lệnh trả lời một câu hỏi:
+Each command answers a question:
 
-- `app get`: trạng thái và nguồn đang được quan sát.
-- `app manifests`: desired manifest mà nguồn tạo ra.
-- `app diff`: khác biệt tài nguyên cần xem xét.
-- Application YAML: chính sách, conditions, revision và operation được ghi nhận.
-- Resource YAML: trạng thái live của đối tượng cụ thể.
+- `app get`: current observed status and source.
+- `app manifests`: desired manifests produced from the source.
+- `app diff`: resource differences needing review.
+- Application YAML: policies, conditions, revision, and recorded operation.
+- Resource YAML: live state of the specific object.
 
-`--hard-refresh` dùng khi cần làm mới thông tin nguồn/manifest cache liên quan, không phải một cách cưỡng ép cluster phải giống Git. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+`--hard-refresh` is used when you need to refresh related source/manifest caches, not as a way to force the cluster to match Git. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Trong script kiểm tra, lưu ý lệnh diff có thể trả mã khác `0` khi có khác biệt. Phân biệt kết quả “có diff” với lỗi lấy nguồn, kết nối hoặc xử lý manifest. [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+In verification scripts, note that the diff command can return a non-`0` exit code when differences exist. Distinguish a "has diff" result from source-fetch, connection, or manifest-processing errors. [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Nếu manifest có Secret hoặc dữ liệu nhạy cảm, giữ đầu ra trong phạm vi được phép. Bằng chứng điều tra có thể mô tả đường dẫn field và trạng thái khác nhau mà không công khai nội dung bí mật.
+If manifests contain Secrets or sensitive data, keep output within authorized bounds. Investigation evidence can describe field paths and differing states without exposing secret contents.
 
-## 14. Những kết luận sai thường gặp
+## 14. Common Misconceptions
 
-| Kết luận sai | Cách hiểu đúng hơn |
+| Misconception | More Accurate Understanding |
 |---|---|
-| Có commit mới thì phải OutOfSync | Chỉ khác biệt desired manifest có ý nghĩa mới tạo trạng thái khác cấu hình |
-| OutOfSync nghĩa là ứng dụng đã ngừng phục vụ | Đây là sync status; xem thêm health và hành vi ứng dụng |
-| Synced nghĩa là cấu hình nghiệp vụ chắc chắn đúng | Git có thể khai báo một cấu hình gây lỗi runtime |
-| Refresh sẽ triển khai bản mới | Refresh cập nhật đối chiếu; sync phụ thuộc yêu cầu và chính sách |
-| Tắt auto-sync là tắt phát hiện drift | Đối chiếu vẫn hoạt động, chỉ không tự triển khai theo policy đó |
-| Tắt prune làm tài nguyên dư được coi là khớp | Khác biệt có thể vẫn tồn tại; chỉ hành động xóa chưa được thực hiện |
-| Sync Succeeded thì không thể còn OutOfSync | Có thể còn tài nguyên cần prune hoặc xuất hiện khác biệt mới |
-| Mọi Pod trong cây ứng dụng phải có YAML riêng trong Git | Các controller tạo tài nguyên con theo manifest cấp cao hơn |
-| Không đọc được Git thì cứ bấm sync | Cần sửa khả năng tạo desired state trước |
-| Mọi diff đều nên ignore | Cần xác định nguyên nhân và chủ sở hữu field trước khi tạo ngoại lệ |
+| A new commit must cause OutOfSync | Only meaningful differences in desired manifests create a config mismatch |
+| OutOfSync means the application stopped serving | That is sync status; also check health and application behavior |
+| Synced means business config is definitely valid | Git can declare a configuration that causes runtime failure |
+| Refresh deploys the new version | Refresh updates reconciliation; sync depends on requests and policy |
+| Disabling auto-sync disables drift detection | Reconciliation still runs; it just does not auto-deploy under that policy |
+| Disabling prune makes extraneous resources count as matching | The difference may still exist; only the delete action is withheld |
+| Sync Succeeded means OutOfSync is impossible | Resources needing prune or new differences may still exist |
+| Every Pod in the app tree must have its own YAML in Git | Controllers create child resources from higher-level manifests |
+| If Git cannot be read, just click sync | Fix the ability to generate desired state first |
+| Every diff should be ignored | Identify the cause and field owner before creating an exception |
 
-## 15. Cách kết luận một lần đối chiếu bằng bằng chứng
+## 15. Concluding a Reconciliation Check with Evidence
 
-Khi báo một trường hợp `OutOfSync`, nên ghi được:
+When reporting an `OutOfSync` case, record:
 
-1. Application, cluster, namespace và thời điểm quan sát.
-2. Source revision hoặc bộ revision đang được dùng.
-3. Tài nguyên và field khác biệt, hoặc tài nguyên thiếu/dư.
-4. Desired value và live value trong phạm vi có thể chia sẻ.
-5. Chính sách diff, sync, self-heal và prune liên quan.
-6. Quyết định xử lý: cập nhật Git, sync khôi phục, điều chỉnh quyền sở hữu field hay sửa lỗi nguồn/quan sát.
+1. Application, cluster, namespace, and observation timestamp.
+2. Source revision or set of revisions in use.
+3. Differing resource and field, or missing/extraneous resource.
+4. Desired value and live value within shareable bounds.
+5. Relevant diff, sync, self-heal, and prune policies.
+6. Handling decision: update Git, sync to restore, adjust field ownership, or fix source/observation errors.
 
-Bạn nắm được vòng reconciliation khi có thể giải thích vì sao một thay đổi được phát hiện, vì sao nó dẫn tới trạng thái sync cụ thể và vì sao Argo CD có hoặc chưa có hành động sửa. Từ đó, `OutOfSync` trở thành thông tin vận hành có thể kiểm chứng thay vì một cảnh báo chỉ được xử lý bằng việc sync lại.
+You have mastered the reconciliation loop when you can explain why a change was detected, why it led to a specific sync status, and why Argo CD took or did not take corrective action. From there, `OutOfSync` becomes verifiable operational information rather than an alert handled simply by re-syncing.

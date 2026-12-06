@@ -1,10 +1,10 @@
-# Làm việc với SQL Array và mảng giá trị Java trong JDBC
+# Working with SQL Array and Java Value Arrays in JDBC
 
-## 1. SQL Array là gì?
+## 1. What Is a SQL Array?
 
-Trong chương **Kiểu SQL nâng cao**, `ARRAY` là kiểu dữ liệu dùng để lưu hoặc truyền **một tập hợp phần tử có thứ tự** trong cơ sở dữ liệu quan hệ. JDBC (Java Database Connectivity), API của Java để truy cập cơ sở dữ liệu quan hệ, cung cấp giao diện **`java.sql.Array`** để trao đổi các giá trị kiểu mảng giữa Java và SQL.
+In the **Advanced SQL Types** chapter, `ARRAY` is a data type used to store or pass **an ordered collection of elements** in a relational database. JDBC (Java Database Connectivity), Java's API for accessing relational databases, provides the **`java.sql.Array`** interface to exchange array values between Java and SQL.
 
-Giả sử ứng dụng lưu các thẻ gắn với một bài viết:
+Suppose an application stores tags associated with an article:
 
 ~~~text
 Java:       String[] tags = {"java", "jdbc", "sql"};
@@ -15,29 +15,29 @@ JDBC:                     java.sql.Array
                                │
                    PreparedStatement.setArray(...)
                                │
-PostgreSQL:               TEXT[] trong cột tags
+PostgreSQL:               TEXT[] in column tags
 ~~~
 
-Chủ đề này có **ba khái niệm cần phân biệt**:
+This topic involves **three concepts to distinguish**:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Mảng Java** | Cấu trúc dữ liệu tồn tại trong bộ nhớ chương trình | `String[]`, `Integer[]`, `BigDecimal[]` |
-| **Kiểu ARRAY của SQL** | Kiểu dữ liệu do hệ quản trị CSDL hỗ trợ để biểu diễn các phần tử trong cột/biểu thức/tham số SQL | `TEXT[]` của PostgreSQL |
-| **`java.sql.Array`** | Giao diện JDBC biểu diễn một giá trị SQL ARRAY và cung cấp cách truy cập/chuyển đổi phần tử | Kết quả của `createArrayOf(...)` hoặc `ResultSet.getArray(...)` |
+| **Java array** | Data structure existing in program memory | `String[]`, `Integer[]`, `BigDecimal[]` |
+| **SQL ARRAY type** | Data type supported by the DBMS to represent elements in a column, expression, or SQL parameter | PostgreSQL `TEXT[]` |
+| **`java.sql.Array`** | JDBC interface representing a SQL ARRAY value and providing ways to access or convert elements | Result of `createArrayOf(...)` or `ResultSet.getArray(...)` |
 
-**`java.sql.Array` không phải là `String[]`, `Integer[]` hay `java.util.List`.** Nó là đối tượng JDBC gắn với cách driver biểu diễn giá trị SQL, có vòng đời và phương thức giải phóng tài nguyên riêng.
+**`java.sql.Array` is not `String[]`, `Integer[]`, or `java.util.List`.** It is a JDBC object tied to how the driver represents a SQL value, with its own lifecycle and resource-release method.
 
-Sau bài này, bạn sẽ biết khi nào dùng SQL ARRAY, cách tạo và truyền nó vào `PreparedStatement`, cách đọc về mảng Java, xử lý `NULL`, kiểm soát tài nguyên và phân biệt phần API JDBC có tính chuẩn với cú pháp riêng của DBMS.
+After this lesson, you will know when to use SQL ARRAY, how to create and pass it into a `PreparedStatement`, how to read it back into a Java array, handle `NULL`, manage resources, and distinguish standard JDBC APIs from DBMS-specific syntax.
 
-## 2. Khi nào nên dùng SQL Array?
+## 2. When Should You Use SQL Array?
 
-SQL ARRAY hữu ích khi một giá trị có nhiều phần tử **cùng kiểu** và cơ sở dữ liệu hỗ trợ phù hợp: danh sách nhãn của một đối tượng, tập điểm đo, danh sách mã được truyền vào một truy vấn hoặc một số thuộc tính nhiều giá trị tương đối đơn giản.
+SQL ARRAY is useful when a value has multiple elements **of the same type** and the database provides appropriate support: a list of tags for an entity, a set of measurement points, a list of IDs passed into a query, or relatively simple multi-valued attributes.
 
-Ví dụ: một bài viết có các nhãn `["java", "jdbc", "sql"]`. Trong PostgreSQL, ta có thể khai báo:
+For example, an article has tags `["java", "jdbc", "sql"]`. In PostgreSQL, you can declare:
 
 ~~~sql
--- Cú pháp PostgreSQL; không phải cú pháp chung của mọi DBMS.
+-- PostgreSQL syntax; not universal across all DBMSs.
 CREATE TABLE article (
     id   BIGINT PRIMARY KEY,
     tags TEXT[]
@@ -47,26 +47,26 @@ INSERT INTO article (id, tags)
 VALUES (1, ARRAY['java', 'jdbc', 'sql']);
 ~~~
 
-Không phải mọi CSDL đều triển khai SQL ARRAY theo cùng cách. PostgreSQL có mảng dạng `text[]`, `integer[]`; các DBMS khác có thể dùng kiểu collection riêng, giới hạn khả năng hỗ trợ hoặc không hỗ trợ trực tiếp `Connection.createArrayOf`. **Luôn kiểm tra driver JDBC và cú pháp của DBMS đang sử dụng.**
+Not every database implements SQL ARRAY the same way. PostgreSQL has array types like `text[]`, `integer[]`; other DBMSs may use proprietary collection types, offer limited support, or not directly support `Connection.createArrayOf`. **Always check the JDBC driver and syntax of the DBMS in use.**
 
-ARRAY cũng không tự thay thế thiết kế quan hệ nhiều–nhiều. Nếu mỗi nhãn phải có metadata riêng, khóa ngoại, quyền quản trị hoặc được truy vấn/join thường xuyên, bảng liên kết `article_tag(article_id, tag_id)` có thể phù hợp hơn. Quyết định còn phụ thuộc khả năng lập chỉ mục, kiểm tra ràng buộc và khối lượng truy vấn.
+ARRAY also does not automatically replace a many-to-many relational design. If each tag must carry its own metadata, foreign keys, access permissions, or be frequently queried/joined, a junction table `article_tag(article_id, tag_id)` may be a better fit. The decision also depends on indexing capabilities, constraint checking, and query volume.
 
-## 3. Các API JDBC quan trọng
+## 3. Essential JDBC APIs
 
-| API | Công dụng | Điểm cần nhớ |
+| API | Purpose | Key Points |
 | --- | --- | --- |
-| `Connection.createArrayOf(typeName, elements)` | Tạo một `java.sql.Array` từ mảng đối tượng Java | `typeName` là **tên kiểu SQL của phần tử**, ví dụ `text` trên PostgreSQL, không phải `text[]`. |
-| `PreparedStatement.setArray(index, sqlArray)` | Gán SQL ARRAY vào tham số `?` | `index` của placeholder bắt đầu từ **1**. |
-| `ResultSet.getArray(column)` | Lấy giá trị SQL ARRAY ở cột kết quả | Có thể trả về `null` khi cột chứa SQL `NULL`. |
-| `Array.getArray()` | Chuyển toàn bộ SQL ARRAY thành mảng Java theo mapping của driver | Kiểu mảng Java cụ thể phụ thuộc loại phần tử và driver. |
-| `Array.getArray(index, count)` | Lấy một phần mảng | Theo API JDBC, `index` bắt đầu từ **1**. |
-| `Array.getResultSet()` | Đọc phần tử như `ResultSet` hai cột | Cột 1 là vị trí phần tử, cột 2 là giá trị phần tử. |
-| `Array.getBaseType()` / `getBaseTypeName()` | Xác định kiểu SQL của **phần tử** | `getBaseType()` trả mã loại trong `java.sql.Types`. |
-| `Array.free()` | Giải phóng tài nguyên liên quan đến giá trị ARRAY | Không tiếp tục dùng đối tượng ARRAY sau khi đã `free()`. |
+| `Connection.createArrayOf(typeName, elements)` | Creates a `java.sql.Array` from a Java object array | `typeName` is the **SQL type name of the element**, e.g., `text` in PostgreSQL, not `text[]`. |
+| `PreparedStatement.setArray(index, sqlArray)` | Binds a SQL ARRAY to a `?` parameter | Placeholder `index` is **1-based**. |
+| `ResultSet.getArray(column)` | Retrieves a SQL ARRAY value from a result column | May return `null` when the column contains SQL `NULL`. |
+| `Array.getArray()` | Converts the entire SQL ARRAY into a Java array per driver mapping | The concrete Java array type depends on the element type and driver. |
+| `Array.getArray(index, count)` | Retrieves a slice of the array | Per the JDBC API, `index` is **1-based**. |
+| `Array.getResultSet()` | Reads elements as a two-column `ResultSet` | Column 1 is the element index, column 2 is the element value. |
+| `Array.getBaseType()` / `getBaseTypeName()` | Identifies the SQL type of the **element** | `getBaseType()` returns the type code from `java.sql.Types`. |
+| `Array.free()` | Releases resources associated with the ARRAY value | Do not continue using the ARRAY object after calling `free()`. |
 
-### 3.1. Tạo SQL ARRAY từ mảng Java
+### 3.1. Creating a SQL ARRAY from a Java Array
 
-Ví dụ truyền mảng chuỗi cho cột `TEXT[]` của PostgreSQL:
+Example of passing a string array to a PostgreSQL `TEXT[]` column:
 
 ~~~java
 String[] javaTags = {"java", "jdbc", "sql"};
@@ -82,21 +82,21 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Trong đó, `"text"` là **kiểu cơ sở của phần tử** theo PostgreSQL; giá trị `"text[]"` không được tự động coi là tên kiểu phần tử đúng trong `createArrayOf`. Với kiểu số nguyên của PostgreSQL, driver thường chấp nhận `"integer"` hoặc `"int4"`; tên kiểu được chấp nhận vẫn cần xác nhận theo driver.
+Here, `"text"` is the **base element type** in PostgreSQL; `"text[]"` is not automatically treated as a valid element type name in `createArrayOf`. For PostgreSQL integer types, drivers typically accept `"integer"` or `"int4"`; accepted type names must still be verified against the driver.
 
-Phương thức `createArrayOf` nhận tham số `Object[]`. Vì thế, các kiểu phần tử tham chiếu như `String[]`, `Integer[]` hay `BigDecimal[]` phù hợp:
+The `createArrayOf` method takes an `Object[]` parameter. Therefore, reference element types such as `String[]`, `Integer[]`, or `BigDecimal[]` work directly:
 
 ~~~java
 Integer[] javaIds = {101, 102, 103};
 java.sql.Array sqlIds = connection.createArrayOf("integer", javaIds);
 try {
-    // Gán sqlIds vào PreparedStatement khi cần.
+    // Bind sqlIds to PreparedStatement when needed.
 } finally {
     sqlIds.free();
 }
 ~~~
 
-**Mảng nguyên thủy như `int[]` không phải `Object[]`.** Nếu đang có `int[]`, hãy chuyển sang `Integer[]` trước:
+**Primitive arrays such as `int[]` are not `Object[]`.** If you have an `int[]`, convert it to `Integer[]` first:
 
 ~~~java
 int[] rawIds = {101, 102, 103};
@@ -105,11 +105,11 @@ Integer[] boxedIds = java.util.Arrays.stream(rawIds)
         .toArray(Integer[]::new);
 ~~~
 
-Không nên truyền `Arrays.asList(rawIds)` với kỳ vọng nhận `List<Integer>`: đối với `int[]`, lời gọi này tạo một danh sách có **một phần tử là cả mảng `int[]`**.
+Do not pass `Arrays.asList(rawIds)` expecting a `List<Integer>`: for `int[]`, that call creates a list containing **a single element, which is the entire `int[]` array**.
 
-### 3.2. Đọc SQL ARRAY từ ResultSet
+### 3.2. Reading a SQL ARRAY from a ResultSet
 
-Đọc dữ liệu phải qua **hai bước**: lấy đối tượng `java.sql.Array` từ `ResultSet`, rồi yêu cầu JDBC chuyển nó thành mảng Java hoặc `ResultSet` phần tử.
+Reading requires **two steps**: obtain the `java.sql.Array` object from the `ResultSet`, then ask JDBC to convert it into a Java array or an element `ResultSet`.
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -135,11 +135,11 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Với cột `TEXT[]` và driver PostgreSQL phù hợp, kết quả thường là `String[]`. **Không mặc định mọi SQL ARRAY đều cho ra `String[]` hoặc `Object[]`**: một số driver có thể trả kiểu mảng khác tùy phần tử, kiểu được cấu hình, hoặc phiên bản driver. Kiểm tra kiểu trả về hoặc dùng `getResultSet()` để chuyển đổi theo từng phần tử.
+With a `TEXT[]` column and a compatible PostgreSQL driver, the result is typically `String[]`. **Do not assume every SQL ARRAY produces `String[]` or `Object[]`**: some drivers may return a different array type depending on the elements, configured types, or driver version. Check the returned runtime type or use `getResultSet()` to convert element by element.
 
-## 4. Ví dụ hoàn chỉnh: ghi và đọc danh sách nhãn
+## 4. Complete Example: Writing and Reading a List of Tags
 
-Giả sử đã tạo bảng `article` như ở mục 2 và ứng dụng đã có một `Connection` hợp lệ trỏ đến PostgreSQL. Ví dụ dưới đây tách việc ghi/đọc thành hai phương thức DAO, đồng thời quản lý `PreparedStatement`, `ResultSet` và `java.sql.Array`:
+Assume the `article` table has already been created as in Section 2 and the application has a valid `Connection` pointing to PostgreSQL. The example below splits writing and reading into two DAO methods while managing `PreparedStatement`, `ResultSet`, and `java.sql.Array`:
 
 ~~~java
 import java.sql.Array;
@@ -158,7 +158,7 @@ public final class ArticleTagsDao {
                               String[] tags) throws SQLException {
         Objects.requireNonNull(tags, "tags");
 
-        // "text" là tên kiểu SQL của PHẦN TỬ trên PostgreSQL.
+        // "text" is the SQL type name of the ELEMENT in PostgreSQL.
         Array sqlTags = connection.createArrayOf("text", tags);
         try {
             String sql = "INSERT INTO article (id, tags) VALUES (?, ?)";
@@ -180,22 +180,22 @@ public final class ArticleTagsDao {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Không tìm thấy bài viết " + articleId);
+                    throw new SQLException("Article not found: " + articleId);
                 }
 
                 Array sqlTags = rs.getArray("tags");
                 if (sqlTags == null) {
-                    return null; // Cột tags thực sự chứa SQL NULL.
+                    return null; // The tags column actually holds SQL NULL.
                 }
 
                 try {
                     List<String> result = new ArrayList<>();
-                    // ResultSet của Array: cột 1 = chỉ số; cột 2 = giá trị.
+                    // Array ResultSet: column 1 = index; column 2 = value.
                     try (ResultSet elements = sqlTags.getResultSet()) {
                         while (elements.next()) {
                             long oneBasedIndex = elements.getLong(1);
                             String tag = elements.getString(2);
-                            result.add(tag); // tag có thể null.
+                            result.add(tag); // tag may be null.
                         }
                     }
                     return result;
@@ -208,7 +208,7 @@ public final class ArticleTagsDao {
 }
 ~~~
 
-Cách gọi:
+How to call it:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -220,35 +220,35 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Ví dụ giả định `dataSource` đã được cấu hình và `id = 20` chưa tồn tại. Trong ứng dụng thực tế, kết nối và ranh giới giao dịch có thể do service hoặc transaction manager quản lý; các DAO nhận `Connection` để dùng đúng kết nối của nghiệp vụ. **`Array.free()` chỉ giải phóng đối tượng ARRAY của JDBC, không commit hoặc rollback giao dịch.**
+The example assumes `dataSource` is configured and `id = 20` does not yet exist. In a real application, connection acquisition and transaction boundaries may be managed by a service or transaction manager; DAOs receive a `Connection` to participate in the business operation's connection. **`Array.free()` only releases the JDBC ARRAY object; it does not commit or roll back the transaction.**
 
-### Vì sao đọc qua `Array.getResultSet()`?
+### Why Read via `Array.getResultSet()`?
 
-`getResultSet()` biểu diễn các phần tử thành một kết quả có **hai cột**, cho phép gọi các getter JDBC như `getString(2)`, `getInt(2)`, `getBigDecimal(2)` tùy kiểu:
+`getResultSet()` represents elements as a **two-column** result, allowing you to invoke JDBC getters like `getString(2)`, `getInt(2)`, or `getBigDecimal(2)` depending on the type:
 
-| Cột | Nội dung |
+| Column | Content |
 | --- | --- |
-| 1 | Vị trí phần tử trong SQL ARRAY |
-| 2 | Giá trị phần tử, có thể là SQL `NULL` |
+| 1 | Element position in the SQL ARRAY |
+| 2 | Element value, which may be SQL `NULL` |
 
-Đây là lựa chọn hữu ích khi cần xử lý từng phần tử và muốn tránh ép kiểu toàn bộ mảng Java theo một giả định cụ thể. Tuy nhiên, không nên mặc định driver luôn tải phần tử kiểu streaming; chi phí bộ nhớ, cách truy xuất và hỗ trợ `getResultSet(index, count)` phụ thuộc triển khai.
+This is a useful choice when you need to process elements individually and want to avoid casting the entire Java array under a specific type assumption. However, do not assume the driver always streams elements; memory cost, retrieval mechanics, and support for `getResultSet(index, count)` depend on the implementation.
 
-## 5. Cách ánh xạ kiểu dữ liệu và các trường hợp NULL
+## 5. Data Type Mapping and NULL Cases
 
-### 5.1. Kiểu phần tử SQL và Java
+### 5.1. SQL and Java Element Types
 
-Bảng dưới đây chỉ thể hiện các ánh xạ thường gặp. Kiểu cụ thể vẫn có thể khác theo driver:
+The table below shows only common mappings. Exact types may still vary by driver:
 
-| Kiểu phần tử SQL | Kiểu phần tử Java thường dùng | Ghi chú |
+| SQL Element Type | Common Java Element Type | Notes |
 | --- | --- | --- |
-| `VARCHAR`, `TEXT` | `String` | `TEXT` là tên kiểu thường gặp ở PostgreSQL. |
-| `INTEGER` | `Integer` | Sử dụng `Integer[]` khi tạo ARRAY theo API chuẩn nhận `Object[]`. |
-| `BIGINT` | `Long` | Phân biệt với `Integer` để tránh mất miền giá trị. |
-| `DECIMAL`, `NUMERIC` | `BigDecimal` | Hạn chế sai số khi làm việc với dữ liệu chính xác. |
-| `BOOLEAN` | `Boolean` | Có thể chứa phần tử `null` khi DB cho phép. |
-| `DATE` | `java.sql.Date` hoặc kiểu được driver hỗ trợ | Khả năng nhận `LocalDate[]` phụ thuộc phiên bản driver. |
+| `VARCHAR`, `TEXT` | `String` | `TEXT` is a common type name in PostgreSQL. |
+| `INTEGER` | `Integer` | Use `Integer[]` when creating an ARRAY via the standard API accepting `Object[]`. |
+| `BIGINT` | `Long` | Distinguish from `Integer` to avoid losing value range. |
+| `DECIMAL`, `NUMERIC` | `BigDecimal` | Avoids precision loss when working with exact numbers. |
+| `BOOLEAN` | `Boolean` | May contain `null` elements when allowed by the DB. |
+| `DATE` | `java.sql.Date` or a driver-supported type | Support for `LocalDate[]` depends on the driver version. |
 
-Chẳng hạn:
+For example:
 
 ~~~java
 java.math.BigDecimal[] prices = {
@@ -257,36 +257,36 @@ java.math.BigDecimal[] prices = {
 };
 java.sql.Array sqlPrices = connection.createArrayOf("numeric", prices);
 try {
-    // Dùng sqlPrices cho tham số SQL có kiểu tương ứng.
+    // Use sqlPrices for a SQL parameter of the matching type.
 } finally {
     sqlPrices.free();
 }
 ~~~
 
-Đoạn trên giả định driver nhận tên kiểu phần tử `numeric` (ví dụ PostgreSQL). Không nên xây dựng SQL ARRAY bằng cách nối các phần tử thành một chuỗi SQL hay một chuỗi giống JSON; `PreparedStatement.setArray` giúp truyền giá trị dưới dạng tham số có kiểu.
+The snippet above assumes the driver accepts the element type name `numeric` (e.g., PostgreSQL). Do not build a SQL ARRAY by concatenating elements into a SQL string or JSON-like string; `PreparedStatement.setArray` passes the value as a typed parameter.
 
-### 5.2. SQL NULL, mảng rỗng và phần tử NULL khác nhau
+### 5.2. SQL NULL, Empty Array, and NULL Elements Are Different
 
-Ba giá trị dưới đây có ý nghĩa riêng:
+The three values below have distinct meanings:
 
-| Giá trị SQL (PostgreSQL) | Ý nghĩa khi đọc bằng JDBC |
+| SQL Value (PostgreSQL) | Meaning When Read with JDBC |
 | --- | --- |
-| `NULL::text[]` | **Toàn bộ cột là NULL**; `rs.getArray(...)` trả `null`. |
-| `ARRAY[]::text[]` | **Mảng rỗng**; `getArray()` trả mảng có 0 phần tử hoặc `getResultSet()` không có dòng. |
-| `ARRAY['java', NULL, 'sql']::text[]` | **Mảng có ba phần tử**, phần tử ở giữa là `null`. |
+| `NULL::text[]` | **The entire column is NULL**; `rs.getArray(...)` returns `null`. |
+| `ARRAY[]::text[]` | **Empty array**; `getArray()` returns a zero-length array or `getResultSet()` has zero rows. |
+| `ARRAY['java', NULL, 'sql']::text[]` | **Array with three elements**, where the middle element is `null`. |
 
-Khi truyền mảng rỗng từ Java:
+When passing an empty array from Java:
 
 ~~~java
 Array emptyTags = connection.createArrayOf("text", new String[0]);
 try {
-    // setArray(..., emptyTags) để ghi mảng rỗng.
+    // setArray(..., emptyTags) to write an empty array.
 } finally {
     emptyTags.free();
 }
 ~~~
 
-Khi muốn ghi **SQL NULL cho cả cột**, hãy dùng `PreparedStatement.setNull(..., Types.ARRAY)` nếu driver hỗ trợ:
+When you want to write **SQL NULL for the entire column**, use `PreparedStatement.setNull(..., Types.ARRAY)` if the driver supports it:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -297,46 +297,46 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Một số driver yêu cầu xác định kiểu mảng cụ thể hoặc ép kiểu ngay trong SQL để xử lý tham số `NULL` không có thông tin kiểu. Với PostgreSQL, có thể dùng `tags = CAST(? AS text[])` khi cần; đây là chi tiết phụ thuộc hệ quản trị.
+Some drivers require specifying the concrete array type or casting directly in SQL to handle an untyped `NULL` parameter. In PostgreSQL, `tags = CAST(? AS text[])` can be used when necessary; this is a DBMS-dependent detail.
 
-**Không đồng nhất** `new String[0]`, `new String[]{null}`, `null` và chuỗi `"NULL"`. Lựa chọn nào đúng phải xuất phát từ ý nghĩa nghiệp vụ.
+**Do not conflate** `new String[0]`, `new String[]{null}`, `null`, and the string `"NULL"`. The right choice must come from business semantics.
 
-### 5.3. Truy cập một phần mảng
+### 5.3. Accessing a Slice of an Array
 
-Nếu driver hỗ trợ, có thể yêu cầu một đoạn mảng:
+If supported by the driver, you can request a slice of the array:
 
 ~~~java
 Array sqlArray = rs.getArray("tags");
 if (sqlArray != null) {
     try {
-        // Từ phần tử thứ 2, lấy tối đa 3 phần tử.
+        // Starting at the 2nd element, fetch at most 3 elements.
         Object subArray = sqlArray.getArray(2, 3);
-        // Cũng có: sqlArray.getResultSet(2, 3).
+        // Also available: sqlArray.getResultSet(2, 3).
     } finally {
         sqlArray.free();
     }
 }
 ~~~
 
-Trong API JDBC, chỉ số truyền vào `getArray(index, count)` và `getResultSet(index, count)` **bắt đầu từ 1**, không phải từ 0 như truy cập `javaArray[0]`. Đoạn yêu cầu phải nằm trong giới hạn mảng; driver có thể ném `SQLException` khi chỉ số hoặc `count` không hợp lệ.
+In the JDBC API, the index passed to `getArray(index, count)` and `getResultSet(index, count)` is **1-based**, not 0-based like `javaArray[0]`. The requested slice must stay within array bounds; the driver may throw a `SQLException` when the index or `count` is invalid.
 
-## 6. Dùng SQL ARRAY trong điều kiện truy vấn
+## 6. Using SQL ARRAY in Query Conditions
 
-Một ứng dụng phổ biến của ARRAY là **truyền nhiều tham số qua một placeholder**. Trên PostgreSQL:
+A common use of ARRAY is **passing multiple parameters through a single placeholder**. In PostgreSQL:
 
 ~~~sql
--- Tìm bài viết có nhãn 'jdbc'.
+-- Find articles that have the 'jdbc' tag.
 SELECT id, tags
 FROM article
 WHERE 'jdbc' = ANY(tags);
 
--- Tìm bài viết có nhãn 'jdbc' theo phép chứa mảng của PostgreSQL.
+-- Find articles with the 'jdbc' tag using PostgreSQL's array containment operator.
 SELECT id, tags
 FROM article
 WHERE tags @> ARRAY['jdbc']::text[];
 ~~~
 
-Sử dụng `PreparedStatement` để truyền một **giá trị** cần đối chiếu:
+Using `PreparedStatement` to pass a **value** to match:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -350,7 +350,7 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Hoặc truyền **một danh sách ID** để đối chiếu với mỗi hàng:
+Or passing **a list of IDs** to match against each row:
 
 ~~~java
 Long[] ids = {10L, 20L, 30L};
@@ -370,50 +370,50 @@ try {
 }
 ~~~
 
-`ANY`, `@>`, `::text[]` và các cú pháp mảng trên thuộc **PostgreSQL**, không phải các toán tử/cú pháp thống nhất cho mọi DBMS. Với một CSDL không hỗ trợ truyền ARRAY như vậy, cần chọn cách truyền tập giá trị khác, chẳng hạn nhiều placeholder `IN (?, ?, ...)`, bảng tạm hoặc cơ chế tham số dạng bảng mà DBMS cung cấp.
+`ANY`, `@>`, `::text[]`, and the array syntax above belong to **PostgreSQL**, not to a uniform operator/syntax across all DBMSs. For a database that does not support passing ARRAY this way, choose another way to pass a set of values, such as multiple `IN (?, ?, ...)` placeholders, a temporary table, or a table-valued parameter mechanism provided by the DBMS.
 
-Lưu ý: `WHERE id IN (?)` **không có nghĩa** JDBC sẽ tự mở rộng một `Array` thành danh sách `?, ?, ?`. Một placeholder biểu diễn một tham số SQL; cú pháp SQL phải hỗ trợ kiểu giá trị được gán.
+Note: `WHERE id IN (?)` **does not mean** JDBC will automatically expand an `Array` into a `?, ?, ?` list. One placeholder represents one SQL parameter; the SQL syntax must support the type of the bound value.
 
-## 7. Vòng đời và lỗi thường gặp
+## 7. Lifecycle and Common Pitfalls
 
-### 7.1. Giải phóng ARRAY đúng lúc
+### 7.1. Releasing ARRAY at the Right Time
 
-Một quy tắc an toàn là:
+A safe rule is:
 
-1. Tạo `Array` bằng `createArrayOf`, hoặc lấy bằng `ResultSet.getArray`.
-2. Hoàn tất `setArray` **và thực thi câu lệnh**, hoặc đọc dữ liệu bằng `getArray/getResultSet`.
-3. Gọi `free()` trong `finally` sau khi không còn cần đối tượng.
-4. Đóng `ResultSet` thành phần trước khi giải phóng `Array`, đóng `PreparedStatement`, và đóng/trả `Connection` khi tầng sở hữu kết nối kết thúc.
+1. Create `Array` via `createArrayOf`, or obtain it via `ResultSet.getArray`.
+2. Complete `setArray` **and execute the statement**, or finish reading data via `getArray`/`getResultSet`.
+3. Call `free()` in `finally` once the object is no longer needed.
+4. Close the element `ResultSet` before freeing the `Array`, close the `PreparedStatement`, and close/return the `Connection` when the connection-owning layer finishes.
 
-Đừng `free()` ngay sau `ps.setArray(...)` nếu câu lệnh chưa được thực thi: driver có thể còn cần giá trị khi `executeUpdate()` hoặc `executeQuery()` chạy.
+Do not call `free()` immediately after `ps.setArray(...)` before the statement is executed: the driver may still need the value when `executeUpdate()` or `executeQuery()` runs.
 
-### 7.2. Các lỗi phổ biến
+### 7.2. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `SQLFeatureNotSupportedException` khi gọi `createArrayOf` | Driver/DBMS không hỗ trợ chức năng tương ứng | Kiểm tra phiên bản driver và cơ chế collection của DBMS; cân nhắc chiến lược thay thế. |
-| Lỗi tên kiểu `typeName` | Truyền tên kiểu mảng thay vì kiểu phần tử, hoặc dùng tên kiểu của DBMS khác | Dùng tên kiểu phần tử phù hợp, ví dụ `text` với `TEXT[]` của PostgreSQL. |
-| Lỗi kiểu Java khi đọc | Ép `Object` từ `getArray()` thành loại mảng không tương thích | Kiểm tra kiểu runtime, dùng mapping phù hợp hoặc `getResultSet()`. |
-| Không biên dịch được `createArrayOf("integer", ids)` | `ids` là `int[]`, không phải `Object[]` | Chuyển sang `Integer[]`. |
-| Đọc ra `null` nhưng mong đợi danh sách rỗng | Cột chứa SQL `NULL` | Xác định chính sách null/rỗng riêng. |
-| Lỗi sau khi `free()` | Tiếp tục sử dụng `Array` đã giải phóng | Không tái sử dụng; tạo giá trị `Array` mới khi cần. |
-| Truy vấn `IN (?)` không lọc đúng nhiều ID | Cho rằng một placeholder được tự động mở rộng thành nhiều phần tử | Dùng cú pháp mảng của DBMS hoặc tạo đúng số placeholder. |
-| Dữ liệu mảng lớn làm tiêu tốn bộ nhớ | Driver phải chuyển đổi hoặc lưu nhiều phần tử cùng lúc | Đánh giá kích thước dữ liệu, chia lô/bảng tạm, kiểm tra hành vi driver. |
+| `SQLFeatureNotSupportedException` when calling `createArrayOf` | Driver/DBMS does not support the feature | Check driver version and DBMS collection mechanisms; consider an alternative strategy. |
+| `typeName` error | Passing the array type name instead of the element type, or using another DBMS's type name | Use the appropriate element type name, e.g., `text` for PostgreSQL `TEXT[]`. |
+| Java type error when reading | Casting the `Object` from `getArray()` to an incompatible array type | Check runtime type, use an appropriate mapping, or use `getResultSet()`. |
+| `createArrayOf("integer", ids)` fails to compile | `ids` is `int[]`, not `Object[]` | Convert to `Integer[]`. |
+| Reads `null` when an empty list was expected | Column contains SQL `NULL` | Define explicit null vs. empty policies. |
+| Error after `free()` | Continuing to use a freed `Array` | Do not reuse; create a new `Array` value when needed. |
+| `IN (?)` query fails to filter multiple IDs properly | Assuming one placeholder auto-expands into multiple elements | Use the DBMS array syntax or generate the exact number of placeholders. |
+| Large array data consumes high memory | Driver has to convert or buffer many elements at once | Evaluate data size, batch or use temporary tables, and check driver behavior. |
 
-### 7.3. Kiểu mảng nhiều chiều và kiểu tự định nghĩa
+### 7.3. Multidimensional Arrays and Custom Types
 
-SQL ARRAY có thể có quy tắc riêng về số chiều, kiểu phần tử phức hợp, chỉ số dưới và cách ánh xạ. Ví dụ PostgreSQL hỗ trợ mảng nhiều chiều, nhưng **không nên giả định** một `Object[][]` sẽ được mọi JDBC driver chuyển đổi giống nhau. Các kiểu cấu trúc hoặc kiểu do người dùng định nghĩa có thể cần mapping riêng. Hãy kiểm tra tài liệu driver, metadata SQL và thử nghiệm với đúng DBMS trước khi triển khai.
+SQL ARRAYs may have specific rules regarding dimensionality, composite element types, lower-bound indices, and mapping behavior. For example, PostgreSQL supports multidimensional arrays, but **do not assume** an `Object[][]` will be converted identically by every JDBC driver. Structured or user-defined types may require custom mapping. Consult the driver documentation, inspect SQL metadata, and test against the target DBMS before deploying.
 
-## 8. Tự thực hành và câu hỏi kiểm tra
+## 8. Hands-On Practice and Review Questions
 
-Hãy dùng bảng `article` trong PostgreSQL và thử tuần tự:
+Use the `article` table in PostgreSQL and try the following in sequence:
 
-1. Chèn `new String[]{"java", "jdbc"}` qua `createArrayOf("text", ...)` và `setArray`. Đọc lại bằng `getArray()` và `getResultSet()`, so sánh thứ tự các phần tử.
-2. Chèn mảng rỗng, sau đó cập nhật cột thành SQL `NULL`. Xác nhận một trường hợp trả mảng rỗng, trường hợp còn lại `rs.getArray("tags") == null`.
-3. Chèn mảng có một phần tử `null`; kiểm tra `elements.getString(2)` trả giá trị gì ở vị trí đó.
-4. Thử `getArray(2, 1)` trên mảng có ít nhất hai phần tử; so sánh vị trí bắt đầu với `tags[1]` trong Java.
-5. Truy vấn `SELECT id FROM article WHERE id = ANY(?)` bằng `Long[]`; sau đó thử `WHERE id IN (?)` để hiểu vì sao hai cách gán tham số không tương đương.
+1. Insert `new String[]{"java", "jdbc"}` using `createArrayOf("text", ...)` and `setArray`. Read it back with `getArray()` and `getResultSet()`, and compare element order.
+2. Insert an empty array, then update the column to SQL `NULL`. Verify that one case returns an empty array while the other yields `rs.getArray("tags") == null`.
+3. Insert an array containing a `null` element; check what `elements.getString(2)` returns at that position.
+4. Try `getArray(2, 1)` on an array with at least two elements; compare its starting position with `tags[1]` in Java.
+5. Query `SELECT id FROM article WHERE id = ANY(?)` using `Long[]`; then try `WHERE id IN (?)` to see why the two parameter bindings are not equivalent.
 
-Trước khi đưa một lời giải ARRAY vào sản xuất, cần trả lời: **DBMS và driver có hỗ trợ SQL ARRAY không? Kiểu phần tử SQL nào chính xác? Ứng dụng có phân biệt NULL, rỗng và phần tử NULL không? Ai chịu trách nhiệm gọi `free()`? Truy vấn cần cú pháp/đánh chỉ mục riêng nào?**
+Before taking an ARRAY solution to production, answer: **Do the DBMS and driver support SQL ARRAY? What is the exact SQL element type? Does the application distinguish NULL, empty, and NULL elements? Who is responsible for calling `free()`? What specific query syntax or indexing is required?**
 
-**Ghi nhớ:** chuyển `String[]` hoặc `Integer[]` thành SQL ARRAY bằng `Connection.createArrayOf`, truyền bằng `PreparedStatement.setArray`, đọc bằng `ResultSet.getArray` rồi `Array.getArray`/`getResultSet`, và gọi `Array.free()` khi xong. Đây là chu trình cơ bản để làm việc với mảng giá trị Java và SQL ARRAY thông qua JDBC; tính tương thích của kiểu mảng và cú pháp SQL vẫn phải kiểm chứng theo từng hệ quản trị cơ sở dữ liệu.
+**Remember:** convert `String[]` or `Integer[]` into a SQL ARRAY with `Connection.createArrayOf`, pass it via `PreparedStatement.setArray`, read it via `ResultSet.getArray` followed by `Array.getArray`/`getResultSet`, and call `Array.free()` when finished. This is the core cycle for working with Java value arrays and SQL ARRAY through JDBC; array type compatibility and SQL syntax must still be verified per DBMS.

@@ -1,79 +1,79 @@
-# Sao lưu và thử nâng cấp trên môi trường cô lập
+# Backing Up and Rehearsing Upgrades in an Isolated Environment
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Nâng cấp Nexus Repository có thể thay đổi database schema, search index, runtime Java, Jetty, cấu hình HTTPS, task và cách ứng dụng đọc metadata. Một lần nâng cấp thành công trên máy test nhỏ chưa chứng minh production an toàn: production có thể có Blob Store lớn hơn, nhiều repository hơn, custom Jetty configuration, certificate nội bộ, task/plugin cũ hoặc traffic đồng thời. Nếu chỉ sao chép binary mới và khởi động, lỗi có thể xuất hiện sau nhiều giờ khi client tải artifact, proxy fetch upstream, cleanup task chạy hoặc search index được sử dụng.
+Upgrading Nexus Repository can modify database schemas, search indexes, the Java runtime, Jetty, HTTPS configuration, tasks, and how the application reads metadata. A successful upgrade on a small test machine does not prove production is safe: production may have larger Blob Stores, more repositories, custom Jetty configurations, internal certificates, legacy tasks/plugins, or concurrent traffic. Simply copying the new binary and restarting can cause failures hours later when clients download artifacts, proxies fetch from upstream, cleanup tasks run, or search indexes are queried.
 
-Quy trình đáng tin cậy bắt đầu bằng **inventory và upgrade-path review**, sau đó tạo một bản sao phục hồi được của production, thử nâng cấp trên môi trường cô lập, ghi nhận thời gian và lỗi, xử lý các thay đổi bắt buộc, chạy CI smoke test, rồi mới lập cutover production. Luôn giữ bản nguồn và backup đủ để phục hồi. Nexus Repository không hỗ trợ downgrade như một cách rollback thông thường; muốn quay lại phiên bản cũ phải restore instance từ backup tương thích. (Sonatype: https://help.sonatype.com/en/upgrade-nexus-repository.html)
+A reliable process starts with an **inventory and upgrade-path review**, followed by creating a restorable copy of production, rehearsing the upgrade in an isolated environment, recording timings and errors, handling mandatory changes, running CI smoke tests, and only then scheduling production cutover. Always keep the source installation and sufficient backups to recover. Nexus Repository does not support downgrades as a standard rollback path; returning to an older version requires restoring the instance from compatible backups. (Sonatype: https://help.sonatype.com/en/upgrade-nexus-repository.html)
 
-Bài thuộc chương **Nâng cấp và di chuyển** trong module vận hành Sonatype Nexus Repository để quản lý và phân phối artifact qua build/release. Sau bài học, bạn có thể:
+This lesson belongs to the **Upgrades and Migration** chapter in the module on operating Sonatype Nexus Repository for managing and distributing artifacts across build/release pipelines. After this lesson, you will be able to:
 
-- Phân biệt nâng cấp phiên bản Nexus với migration database, migration Nexus 2 sang 3 và thay đổi deployment topology.
-- Xác định version nguồn, target, database engine, Java runtime, edition và upgrade path bắt buộc.
-- Đọc release notes, known issues và compatibility trước khi chọn target.
-- Sao lưu database, Blob Store, Node ID, cấu hình và chứng thư theo cùng recovery point.
-- Tạo môi trường cô lập từ backup production mà không ghi dữ liệu vào Blob Store production.
-- Thực hiện rehearsal nâng cấp, đo thời gian và ghi lại mọi khác biệt.
-- Xử lý các mốc 3.70/3.71, 3.78, 3.81, 3.85 và 3.87 theo tài liệu Sonatype.
-- Phân biệt H2 database export/import với PostgreSQL backup/PITR.
-- Nâng cấp HA theo rolling upgrade khi edition/topology đủ điều kiện.
-- Thực hiện cutover, post-upgrade validation và rollback bằng restore.
-- Lập runbook cho production, owner, approval, communication và change evidence.
+- Distinguish a Nexus version upgrade from a database migration, a Nexus 2-to-3 migration, and a deployment topology change.
+- Identify source version, target, database engine, Java runtime, edition, and mandatory upgrade paths.
+- Read release notes, known issues, and compatibility details before selecting a target.
+- Back up the database, Blob Stores, Node ID, configuration, and certificates at the same recovery point.
+- Create an isolated environment from production backups without writing data to production Blob Stores.
+- Execute an upgrade rehearsal, measure timings, and log all discrepancies.
+- Handle milestones 3.70/3.71, 3.78, 3.81, 3.85, and 3.87 per Sonatype documentation.
+- Distinguish H2 database export/import from PostgreSQL backup/PITR.
+- Upgrade HA using rolling upgrades when edition/topology qualify.
+- Perform cutover, post-upgrade validation, and restore-based rollback.
+- Build a production runbook with owners, approvals, communication, and change evidence.
 
-> **Phạm vi:** Nexus Repository 3 Self-Hosted, H2/PostgreSQL, single-node và HA. Bài không coi mọi upgrade là một bước đơn giản; các ngưỡng version có yêu cầu riêng. Đối chiếu Upgrade Paths và release notes tại thời điểm triển khai. Trang release notes Self-Hosted tại thời điểm biên soạn liệt kê 3.98.3 phát hành ngày 19-11-2026; đây là ảnh chụp tài liệu ngày 30-11-2026, không phải khẳng định target phù hợp cho mọi instance. (https://help.sonatype.com/en/nexus-repository-2026-release-notes.html)
+> **Scope:** Nexus Repository 3 Self-Hosted, H2/PostgreSQL, single-node and HA. This lesson does not treat every upgrade as a simple one-step swap; version thresholds carry specific requirements. Check Upgrade Paths and release notes at the time of deployment. The Self-Hosted release notes page at the time of writing lists 3.98.3 released on 2026-11-19; this is a documentation snapshot as of 2026-11-30, not an endorsement that this target fits every instance. (https://help.sonatype.com/en/nexus-repository-2026-release-notes.html)
 
-## 1. Phân biệt upgrade và migration
+## 1. Distinguishing Upgrades from Migrations
 
-Các thay đổi sau đây liên quan nhưng có quy trình khác nhau:
+The following changes are related but follow different procedures:
 
-| Loại thay đổi | Ví dụ | Công việc chính |
+| Change Type | Example | Primary Work |
 |---|---|---|
-| **Version upgrade** | Nexus 3.96 lên 3.98 | Review release notes, backup, đổi binary/runtime, xử lý schema/task bắt buộc |
-| **Database migration** | H2 sang PostgreSQL | Chạy Database Migrator theo prerequisites, xử lý DB/schema, rebuild metadata/index |
-| **Legacy database migration** | OrientDB sang PostgreSQL/H2 | Đi theo nhánh 3.70.x và migrator tương ứng trước version 3.71+ |
-| **Nexus 2 → Nexus 3 migration** | Nexus 2 Pro sang Nexus 3 | Instance/Upgrade Wizard hoặc quy trình migrator theo phiên bản hỗ trợ |
-| **Infrastructure migration** | VM sang Kubernetes, filesystem sang S3 | Chuyển data/config/secret/network, test storage và cutover |
-| **HA topology change** | Single node sang cluster | Thiết kế PostgreSQL, shared/replicated Blob Store, licensing và operator |
+| **Version upgrade** | Nexus 3.96 to 3.98 | Review release notes, back up, swap binary/runtime, handle mandatory schemas/tasks |
+| **Database migration** | H2 to PostgreSQL | Run Database Migrator per prerequisites, prepare DB/schema, rebuild metadata/indexes |
+| **Legacy database migration** | OrientDB to PostgreSQL/H2 | Follow 3.70.x line and matching migrator prior to version 3.71+ |
+| **Nexus 2 → Nexus 3 migration** | Nexus 2 Pro to Nexus 3 | Upgrade Wizard or migrator workflow per supported version |
+| **Infrastructure migration** | VM to Kubernetes, filesystem to S3 | Move data/config/secrets/network, test storage, and cut over |
+| **HA topology change** | Single node to cluster | Design PostgreSQL, shared/replicated Blob Store, licensing, and operator |
 
-Không trộn nhiều thay đổi lớn trong cùng một lần nếu chưa có lý do. Ví dụ đổi database, chuyển Blob Store, nâng Nexus, đổi Java và chuyển VM sang Kubernetes cùng lúc làm tăng số biến và khó xác định nguyên nhân khi restore fail. Có thể lập chương trình nhiều phase, mỗi phase có backup/acceptance gate riêng.
+Do not combine multiple major changes at once without good reason. Changing the database, migrating Blob Stores, upgrading Nexus, changing Java, and moving from VMs to Kubernetes simultaneously multiplies variables and makes root-cause analysis hard if restore fails. You can run a multi-phase program where each phase has its own backup/acceptance gate.
 
-### 1.1. Version upgrade không phải restore
+### 1.1. Version Upgrade Is Not Restore
 
-Upgrade thay đổi installation/runtime và có thể cập nhật database schema hoặc index. Restore lấy lại một recovery point trước sự cố. Vì downgrade không được hỗ trợ, rollback sau khi schema hoặc data đã bị nâng cấp thường là phục hồi toàn bộ instance từ backup, không chỉ thay binary cũ.
+Upgrading changes the installation/runtime and may update database schemas or indexes. Restoring recovers a pre-incident recovery point. Because downgrades are not supported, rolling back after schemas or data have been upgraded normally means restoring the entire instance from backup, not just swapping the old binary back.
 
-### 1.2. Migration database không chỉ là đổi connection string
+### 1.2. Database Migration Is Not Just Changing a Connection String
 
-Database Migrator chuyển dữ liệu giữa các engine có khác biệt về search, cleanup và metadata. Sonatype yêu cầu test migration từ backup production, kiểm tra format/plugin không hỗ trợ và chạy post-migration tasks. Không thay JDBC URL trước khi chạy migration theo tài liệu. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
+Database Migrator transfers data across engines that differ in search, cleanup, and metadata handling. Sonatype requires testing migration from production backups, checking unsupported formats/plugins, and running post-migration tasks. Do not change the JDBC URL before running migration as documented. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-## 2. Xác định nguồn và target trước khi bắt đầu
+## 2. Identifying Source and Target Before Starting
 
-### 2.1. Thu thập inventory
+### 2.1. Gathering Inventory
 
-Ghi nhận ít nhất:
+Record at minimum:
 
-| Hạng mục | Thông tin cần lấy |
+| Item | Information to Collect |
 |---|---|
-| Nexus version | Full version/build và edition/license |
-| Database | H2, PostgreSQL hay OrientDB cũ; version và size |
-| Java runtime | Bundled hay external JVM; version và override |
+| Nexus version | Full version/build and edition/license |
+| Database | H2, PostgreSQL, or legacy OrientDB; version and size |
+| Java runtime | Bundled or external JVM; version and overrides |
 | Deployment | Archive install, service, container, Kubernetes, HA |
-| Blob Store | File/object store, tên, path/bucket, dung lượng |
+| Blob Store | File/object store, name, path/bucket, capacity |
 | Repositories | Hosted/proxy/group, format, online status, member order |
 | Security | Users/roles/realms, LDAP/SAML, certificates, truststore |
-| Customization | Jetty XML, nexus.vmoptions, Logback, scripts/plugins |
+| Customization | Jetty XML, `nexus.vmoptions`, Logback, scripts/plugins |
 | Integrations | CI agents, Maven/Gradle/npm/Docker, reverse proxy, replication |
-| Tasks | Schedule, custom task, cleanup/compact, import/export |
-| Operations | RPO/RTO, request rate, peak time, maintenance window |
+| Tasks | Schedules, custom tasks, cleanup/compact, import/export |
+| Operations | RPO/RTO, request rate, peak hours, maintenance window |
 
-Inventory cần có owner và nguồn bằng chứng: UI/export, REST API, config file, PostgreSQL DBA, infrastructure manifest hoặc runbook. Không lấy tên thư mục cài đặt làm cách suy đoán database engine.
+Inventory needs owners and evidence sources: UI/exports, REST API, config files, PostgreSQL DBA, infrastructure manifests, or runbooks. Do not infer the database engine from installation directory names.
 
-### 2.2. Xác định database
+### 2.2. Identifying the Database
 
-Trong Nexus UI, kiểm tra Data Store/Database information theo version hoặc lấy thông tin runtime/configuration từ administrator. Nếu không xác định chắc, dừng lựa chọn upgrade path và xác minh trước. Nhánh OrientDB cũ có giới hạn khác hẳn H2/PostgreSQL.
+In the Nexus UI, check Data Store/Database information per version, or obtain runtime/configuration details from the administrator. If uncertain, pause upgrade path selection and verify first. The legacy OrientDB line has entirely different constraints from H2/PostgreSQL.
 
-### 2.3. Kiểm tra source version còn được hỗ trợ
+### 2.3. Confirming the Source Version Is Still Supported
 
-Không phải mọi source version đều có thể đi thẳng tới target. Một số phiên bản cần upgrade trung gian hoặc migration bắt buộc. Sonatype cung cấp bảng Upgrade Paths theo các ngưỡng version. Hãy ghi thành đường đi cụ thể, ví dụ:
+Not every source version can jump directly to the target. Some releases require intermediate upgrades or mandatory migrations. Sonatype publishes an Upgrade Paths table organized by version thresholds. Write out a concrete path, for example:
 
 ~~~text
 Source Nexus: 3.70.x + H2
@@ -86,82 +86,82 @@ Path review:
   5. Rehearse each step using isolated production copy
 ~~~
 
-Ví dụ chỉ minh họa cách ghi plan. Không dùng đường đi này làm chỉ thị thực thi nếu chưa kiểm tra source patch, H2 state và Upgrade Paths hiện hành.
+This example only illustrates how to write a plan. Do not use this path as execution instructions without verifying your source patch, H2 state, and current Upgrade Paths.
 
-## 3. Đọc release notes và Upgrade Paths
+## 3. Reading Release Notes and Upgrade Paths
 
-### 3.1. Luôn đọc release notes theo từng ngưỡng
+### 3.1. Always Read Release Notes at Every Threshold
 
-Trước khi download target:
+Before downloading the target:
 
-1. Mở Nexus Repository Upgrade Paths.
-2. Xác định mọi threshold nằm giữa source và target.
-3. Mở release notes của từng version/target.
-4. Đọc Known Issues & Upgrade Guidance.
-5. Ghi breaking changes, manual tasks và config migrations.
-6. Kiểm tra edition/license và supported database/Java.
-7. Chốt target build sau khi review.
+1. Open Nexus Repository Upgrade Paths.
+2. Identify every threshold between source and target.
+3. Open the release notes for each intermediate version/target.
+4. Read Known Issues & Upgrade Guidance.
+5. Record breaking changes, manual tasks, and config migrations.
+6. Verify edition/license and supported database/Java.
+7. Lock in the target build after review.
 
-Không chỉ đọc release notes của target cuối nếu upgrade path đi qua các threshold có yêu cầu riêng.
+Do not read only the final target's release notes if your upgrade path crosses thresholds with dedicated requirements.
 
-### 3.2. Các threshold quan trọng
+### 3.2. Key Thresholds
 
-Tại thời điểm biên soạn, tài liệu Upgrade Paths có các điểm đáng chú ý:
+At the time of writing, the Upgrade Paths documentation highlights these milestones:
 
-| Ngưỡng target | Điều phải kiểm tra |
+| Target Threshold | What Must Be Checked |
 |---|---|
-| 3.71.0+ | OrientDB, Java 8 và Java 11 không còn được hỗ trợ; H2 cũ cần export/import theo quy trình |
-| 3.78.0+ | Jetty rewrite module bị loại bỏ; rà custom Jetty configuration |
-| 3.81.0+ | Jetty 9 lên Jetty 12; review HTTPS Jetty config, custom request log và metric names |
-| 3.83.0+ | Docker Firewall hỗ trợ thêm; kiểm Audit and Quarantine trên Docker repo cũ và tác động pull |
-| 3.85.0+ | Chạy thủ công task Repair – Rebuild repository search sau upgrade |
-| 3.87.0+ | Bundled Java 21; truststore mặc định Java cũ không được tự dùng lại |
+| 3.71.0+ | OrientDB, Java 8, and Java 11 no longer supported; legacy H2 requires export/import procedure |
+| 3.78.0+ | Jetty rewrite module removed; review custom Jetty configurations |
+| 3.81.0+ | Jetty 9 to Jetty 12; review HTTPS Jetty config, custom request logs, and metric names |
+| 3.83.0+ | Expanded Docker Firewall support; check Audit and Quarantine on older Docker repos and pull impact |
+| 3.85.0+ | Manually run the Repair – Rebuild repository search task after upgrade |
+| 3.87.0+ | Bundled Java 21; old Java default truststore is not automatically reused |
 
-Nguồn: Sonatype Nexus Repository Upgrade Paths. Các threshold không thay thế release note cụ thể của target. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
+Source: Sonatype Nexus Repository Upgrade Paths. Thresholds do not replace the release notes of your exact target. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
 
-### 3.3. OrientDB và version 3.71
+### 3.3. OrientDB and Version 3.71
 
-Nexus 3.70.x là nhánh cuối hỗ trợ embedded OrientDB. Trước khi nâng cấp lên 3.71.0 hoặc mới hơn, instance dùng OrientDB phải chuyển sang H2 hoặc PostgreSQL theo migrator được hỗ trợ. Java 8/11 cũng bị loại bỏ từ 3.71.0; lựa chọn Java phụ thuộc quá trình migration. (https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)
+Nexus 3.70.x is the final line supporting embedded OrientDB. Before upgrading to 3.71.0 or newer, instances using OrientDB must migrate to H2 or PostgreSQL using a supported migrator. Java 8/11 support is also removed from 3.71.0; Java selection depends on the migration process. (https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)
 
-### 3.4. H2 trước 3.69 và H2 1.x
+### 3.4. H2 Prior to 3.69 and H2 1.x
 
-Nếu embedded H2 đang ở phiên bản trước 3.69, tài liệu yêu cầu trước hết nâng lên 3.69, chạy task Export SQL database to script, rồi đi qua nhánh import H2 tương thích. Tài liệu Upgrade Paths hiện ghi import nâng cấp này chỉ được hỗ trợ ở target 3.70.0–3.87.1 và phải hoàn tất trước khi đi xa hơn phạm vi đó. Đây là điểm rất quan trọng cho hệ thống cũ; không bỏ qua hoặc tự rút ngắn bước chỉ vì target mới nhất đã có bundled Java. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
+If embedded H2 is from a version prior to 3.69, documentation requires upgrading first to 3.69, running the Export SQL database to script task, and then going through the compatible H2 import path. Current Upgrade Paths documentation notes this upgraded import is only supported on targets 3.70.0–3.87.1 and must be completed before going beyond that range. This is critical for older systems; do not skip or shortcut steps just because the newest target bundles Java. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
 
-### 3.5. Bundled Java 21 từ 3.87
+### 3.5. Bundled Java 21 from 3.87
 
-Nexus 3.87.x trở lên dùng bundled Java 21 trong installer/image chính thức theo cấu hình mặc định. Hầu hết instance không cần nâng system Java nếu không override bằng external JVM. Nhưng truststore mặc định của Java cũ không được tái sử dụng; certificate nội bộ đã thêm vào trước đó (proxy, LDAP, SAML) phải được reconfigure hoặc cung cấp cho runtime mới. Kiểm tra cả service variables APP_JAVA_HOME và INSTALL4J_JAVA_HOME_OVERRIDE. (https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html)
+Nexus 3.87.x and later use bundled Java 21 in official installers/images by default. Most instances do not need a system Java upgrade unless overridden by an external JVM. However, the old Java's default truststore is not reused; previously added internal certificates (proxy, LDAP, SAML) must be reconfigured or supplied to the new runtime. Also check service variables `APP_JAVA_HOME` and `INSTALL4J_JAVA_HOME_OVERRIDE`. (https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html)
 
-## 4. Chuẩn bị môi trường cô lập
+## 4. Preparing the Isolated Environment
 
-### 4.1. Mục tiêu của isolated rehearsal
+### 4.1. Purpose of an Isolated Rehearsal
 
-Môi trường rehearsal cần tái hiện các điều kiện production ảnh hưởng nâng cấp:
+The rehearsal environment must reproduce production conditions that affect upgrading:
 
-- Cùng source version, edition và database engine.
-- Bản sao database và Blob Store từ cùng recovery point.
-- Cùng số repository/format/size gần với production.
-- Cùng cấu hình Java, Jetty, certificates, reverse proxy và storage.
-- Cùng plugin/custom task cần thiết.
-- Mạng test thay thế upstream/IdP và không ghi vào endpoint production.
-- Có DNS/hostname riêng và CI runner test riêng.
+- Same source version, edition, and database engine.
+- Copies of the database and Blob Stores from the same recovery point.
+- Similar repository count/formats/size as production.
+- Same Java, Jetty, certificates, reverse proxy, and storage configurations.
+- Same necessary plugins/custom tasks.
+- Test network substituting upstreams/IdP and preventing writes to production endpoints.
+- Dedicated DNS/hostname and dedicated CI test runners.
 
-Không chỉ dựng một Nexus sạch rồi cài version mới; việc đó kiểm tra cài đặt mới, không kiểm tra migration/upgrade dữ liệu cũ.
+Do not simply spin up a fresh Nexus and install the new version; that tests a clean install, not migrating/upgrading legacy data.
 
-### 4.2. Không kết nối bản sao rehearsal tới dữ liệu production
+### 4.2. Never Connect the Rehearsal Copy to Production Data
 
-Một bản backup có thể mang theo cấu hình Blob Store trỏ tới S3/bucket production. Nếu clone database mà giữ nguyên credential/path production, task cleanup, upload, delete hoặc repair có thể ảnh hưởng dữ liệu thật. Trước khi start rehearsal:
+A backup can carry Blob Store configurations pointing to production S3/buckets. If you clone the database while keeping production credentials/paths, cleanup, upload, delete, or repair tasks could impact live data. Before starting rehearsal:
 
-1. Tách network khỏi production.
-2. Thay hoặc disable production credentials.
-3. Kiểm tra mọi Blob Store path/bucket.
-4. Disable replication và integration outbound.
-5. Chặn write tới production IdP/LDAP nếu test không cần.
-6. Thay SMTP/webhook/CI callback endpoints bằng test sink.
-7. Gắn banner/hostname thể hiện rõ đây là môi trường test.
+1. Isolate the network from production.
+2. Replace or disable production credentials.
+3. Inspect all Blob Store paths/buckets.
+4. Disable replication and outbound integrations.
+5. Block writes to production IdP/LDAP if not required for testing.
+6. Replace SMTP/webhook/CI callback endpoints with test sinks.
+7. Apply a banner/hostname clearly marking it as a test environment.
 
-Sonatype cảnh báo backup instance kết nối cloud Blob Store production có thể vẫn tác động dữ liệu production; migration có thể bỏ qua artifact nếu database source tham chiếu file không tồn tại. Phải kiểm soát Blob Store references trước khi chạy test. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
+Sonatype warns that a backup instance connected to a production cloud Blob Store can still affect production data; migration may skip artifacts if the source database references missing files. Control Blob Store references before testing. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-### 4.3. Rehearsal topology
+### 4.3. Rehearsal Topology
 
 ~~~mermaid
 flowchart TD
@@ -178,95 +178,95 @@ flowchart TD
     Decision -->|Yes| Plan["Approve production cutover plan"]
 ~~~
 
-### 4.4. Dữ liệu nhạy cảm và access control
+### 4.4. Sensitive Data and Access Control
 
-Production clone vẫn chứa metadata về users, tokens, URLs và package nội bộ. Mã hóa backup, giới hạn quyền truy cập, thay credentials và xóa bản rehearsal theo retention. Không cho developer/contractor quyền truy cập bản clone chỉ vì nó không còn phục vụ production.
+Production clones still contain metadata on users, tokens, URLs, and internal packages. Encrypt backups, restrict access, rotate credentials, and purge rehearsal environments per retention rules. Do not grant developers/contractors access to a clone merely because it is non-production.
 
-## 5. Sao lưu trước khi rehearsal và production upgrade
+## 5. Backing Up Before Rehearsal and Production Upgrade
 
-### 5.1. Backup phải đủ thành phần
+### 5.1. Backup Must Cover All Components
 
 Backup scope:
 
-- H2 database files hoặc PostgreSQL native/PITR backup.
-- Toàn bộ Blob Store (file hoặc object storage).
-- Node ID trong $data-dir/keystores/node/.
-- Cấu hình/keystore/certificate cần thiết.
-- Nexus version, Java, edition, service scripts và runtime overrides.
-- Repository configuration, external endpoint và network settings.
-- Backup manifest, checksum, timestamp và operator.
+- H2 database files or native PostgreSQL/PITR backup.
+- All Blob Stores (file or object storage).
+- Node ID in `$data-dir/keystores/node/`.
+- Required configuration/keystores/certificates.
+- Nexus version, Java, edition, service scripts, and runtime overrides.
+- Repository configuration, external endpoints, and network settings.
+- Backup manifest, checksums, timestamp, and operator.
 
-Database và Blob Store phải tương ứng cùng recovery point. Nếu restore không khớp, database có thể trỏ tới blob thiếu hoặc blob có mà metadata không tồn tại.
+Database and Blob Stores must correspond to the same recovery point. If restored out of sync, the database may point to missing blobs, or blobs may exist without metadata.
 
 ### 5.2. PostgreSQL
 
-Trước upgrade PostgreSQL-backed deployment, Sonatype yêu cầu bắt buộc backup PostgreSQL hoặc bảo đảm PITR đã cấu hình và verified. Data directory được cập nhật các thay đổi liên quan configuration/indexing; downgrade không được hỗ trợ và cần restore instance từ backup. Nếu chọn PITR, phải có bằng chứng restore point và WAL chain hoạt động, không chỉ bật configuration. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
+Before upgrading a PostgreSQL-backed deployment, Sonatype mandates backing up PostgreSQL or ensuring PITR is configured and verified. The data directory is updated with configuration/indexing changes; downgrades are unsupported and require restoring the instance from backup. If choosing PITR, you must have proof of a restore point and functioning WAL chain, not just enabled configuration. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
 
 ### 5.3. H2
 
-Dùng H2 backup task hoặc offline backup phù hợp với source/target path. Với H2 version cũ cần Export SQL database to script, giữ SQL export và backup files theo đúng workflow. Không copy một database file khi Nexus đang ghi và không trộn file từ các timestamp khác nhau.
+Use the H2 backup task or an offline backup matching the source/target path. For older H2 versions requiring Export SQL database to script, retain both the SQL export and backup files per workflow. Do not copy a database file while Nexus is writing, and do not mix files from different timestamps.
 
-### 5.4. Kiểm thử backup trước khi dùng
+### 5.4. Testing Backups Before Use
 
-- Xác minh archive/checksum.
-- Restore vào một môi trường disposable.
-- Start Nexus và kiểm repository browse.
-- Tải vài artifact Maven/Raw/Docker/npm phù hợp.
-- So checksum với manifest.
-- Xác nhận users/roles/certificates và Blob Store.
-- Ghi RTO restore thực tế.
+- Verify archive/checksums.
+- Restore into a disposable environment.
+- Start Nexus and inspect repository browsing.
+- Download several representative Maven/Raw/Docker/npm artifacts.
+- Compare checksums against the manifest.
+- Verify users/roles/certificates and Blob Stores.
+- Record actual restore RTO.
 
-Bản backup chưa từng restore không đủ làm rollback plan.
+A backup that has never been restored is insufficient as a rollback plan.
 
-## 6. Rà cấu hình và customizations trước upgrade
+## 6. Reviewing Configurations and Customizations Before Upgrading
 
-### 6.1. So sánh install files
+### 6.1. Comparing Installation Files
 
-Sonatype yêu cầu so sánh bin/nexus.vmoptions với bản hiện tại vì chứa temp path và JVM memory; kiểm tra SSL keystore location trong etc/jetty/jetty-https.xml; rà các file cài đặt dưới etc đã chỉnh tay và áp thay đổi phù hợp vào bộ cài mới. Không copy toàn bộ etc cũ đè lên etc mới, vì file mặc định và schema có thể đã thay đổi. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
+Sonatype requires comparing `bin/nexus.vmoptions` against the current version because it holds temp paths and JVM memory; checking SSL keystore locations in `etc/jetty/jetty-https.xml`; reviewing manually edited files under `etc`; and porting relevant changes into the new installation. Do not copy the entire old `etc` directory over the new `etc`, as default files and schemas may have changed. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
 
-| File/setting | Vì sao cần xem | Cách xử lý |
+| File/Setting | Why Review It | How to Handle |
 |---|---|---|
-| bin/nexus.vmoptions | Heap, temp, JVM settings | Diff từng option với bản mới |
-| etc/jetty/jetty-https.xml | HTTPS keystore/cipher/TLS | Xác minh schema theo Jetty version |
-| Custom Jetty XML | Connector/rewrite/request log | Port sang cấu hình hỗ trợ của Jetty mới |
-| etc/logback overrides | Logger/appenders/audit | Validate class/appender tương thích |
-| JVM env overrides | External Java/truststore | Xác minh runtime sẽ chọn |
-| nexus.properties/database config | Data path, DB URL, storage config | Giữ đúng environment-specific value |
-| Service scripts/systemd | Install path, user, limits | Trỏ sang binary mới, giữ quyền/user đúng |
-| Reverse proxy/Ingress | Routing, TLS, request limits | Smoke test upload/download lớn |
+| `bin/nexus.vmoptions` | Heap, temp, JVM settings | Diff each option against the new version |
+| `etc/jetty/jetty-https.xml` | HTTPS keystore/ciphers/TLS | Verify schema for the Jetty version |
+| Custom Jetty XML | Connectors/rewrites/request logs | Port to supported configs for the new Jetty |
+| `etc/logback` overrides | Loggers/appenders/audit | Validate compatible classes/appenders |
+| JVM env overrides | External Java/truststore | Verify which runtime will be chosen |
+| `nexus.properties`/database config | Data path, DB URL, storage config | Keep accurate environment-specific values |
+| Service scripts/systemd | Install path, user, limits | Point to new binary, keep correct user/permissions |
+| Reverse proxy/Ingress | Routing, TLS, request limits | Smoke test large uploads/downloads |
 
-### 6.2. Jetty 12 từ 3.81
+### 6.2. Jetty 12 from 3.81
 
-Nếu Nexus phục vụ HTTPS trực tiếp, có custom Jetty config hoặc custom request log, kiểm tra lại cấu hình theo Jetty 12. Metric Jetty cũ có tên khác; update dashboard/alert nếu đang dùng metric Dropwizard cũ. Jetty rewrite module đã bị loại ở 3.78; tính năng rewrite tùy biến không chính thức phải được review riêng. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
+If Nexus serves HTTPS directly, has custom Jetty configs, or uses custom request logs, re-verify configurations for Jetty 12. Legacy Jetty metric names changed; update dashboards/alerts if using older Dropwizard metrics. The Jetty rewrite module was removed in 3.78; unofficial custom rewrites must be reviewed separately. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
 
-### 6.3. Java 21 và truststore
+### 6.3. Java 21 and Truststore
 
-Nếu upgrade lên 3.87+:
+If upgrading to 3.87+:
 
-- Xác định Nexus dùng bundled Java hay external Java.
-- Kiểm tra proxy repository CA, LDAP/SAML CA và certificate nội bộ.
-- Re-import/reconfigure CA vào truststore được runtime mới sử dụng.
-- Kiểm tra service scripts không ép dùng Java cũ bằng environment override.
-- Xác nhận plugin/integration hỗ trợ runtime target.
+- Identify whether Nexus uses bundled Java or external Java.
+- Check proxy repository CAs, LDAP/SAML CAs, and internal certificates.
+- Re-import/reconfigure CAs into the truststore used by the new runtime.
+- Check that service scripts do not force an older Java via environment overrides.
+- Confirm plugins/integrations support the target runtime.
 
-Không giả định cacerts trước upgrade tự được mang sang Java 21. Test outbound HTTPS, LDAP/SAML và HTTPS inbound trước production cutover. (https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html)
+Do not assume pre-upgrade `cacerts` automatically carries over to Java 21. Test outbound HTTPS, LDAP/SAML, and inbound HTTPS before production cutover. (https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html)
 
-## 7. Thực hiện upgrade rehearsal trên môi trường cô lập
+## 7. Executing Upgrade Rehearsal in the Isolated Environment
 
-### 7.1. Trước khi khởi động target
+### 7.1. Before Starting the Target
 
-1. Ghi source version/build, database và Blob Store IDs.
-2. Xác nhận rehearsal đang dùng clone storage riêng.
-3. Xác nhận backup source có thể restore.
-4. Chặn production traffic và outbound writes.
-5. Kiểm tra target installer checksum/signature theo kênh tải chính thức.
-6. Cài binary mới vào installation directory riêng.
-7. Port các config đã review vào file tương ứng của target.
-8. Kiểm service user, file permissions, temp path, data path và ports.
+1. Record source version/build, database, and Blob Store IDs.
+2. Confirm rehearsal uses isolated cloned storage.
+3. Confirm source backups are restorable.
+4. Block production traffic and outbound writes.
+5. Verify target installer checksum/signature from official download channels.
+6. Install the new binary into a separate installation directory.
+7. Port reviewed configurations into the target's corresponding files.
+8. Check service user, file permissions, temp path, data path, and ports.
 
-Không ghi đè installation cũ trước khi rehearsal thành công. Dùng đường dẫn version riêng giúp so sánh và giữ source installation nguyên trạng.
+Do not overwrite the old installation before rehearsal succeeds. Using versioned paths enables comparison and preserves the source installation intact.
 
-### 7.2. Stop và start
+### 7.2. Stop and Start
 
 ~~~text
 1. Stop Nexus source service completely
@@ -277,27 +277,27 @@ Không ghi đè installation cũ trước khi rehearsal thành công. Dùng đư
 6. Wait until the application reports ready
 ~~~
 
-Không start hai Nexus instance đồng thời cùng kết nối một data directory hoặc cùng Blob Store writable. Không mở load balancer traffic trong lúc migration/schema/index tasks chưa hoàn tất.
+Never start two Nexus instances concurrently connected to the same data directory or writable Blob Store. Never open load balancer traffic while migration/schema/index tasks are unfinished.
 
-### 7.3. Theo dõi startup
+### 7.3. Monitoring Startup
 
-Kiểm tra nexus.log và service logs:
+Check `nexus.log` and service logs:
 
 - Database connection/schema migration.
 - Blob Store mount/read/write.
-- Repository configuration load.
-- Search/browse index rebuild.
-- Certificate/truststore.
+- Repository configuration loading.
+- Search/browse index rebuilds.
+- Certificates/truststore.
 - Plugin initialization.
 - Task startup.
-- Jetty connector and port binding.
-- Errors về file permission, disk/temp space và database.
+- Jetty connectors and port binding.
+- Errors regarding file permissions, disk/temp space, and database.
 
-Một trang UI mở được không có nghĩa migration đã kết thúc. Chờ task/index hoàn tất và xem log cho tới khi trạng thái ổn định.
+An accessible UI login page does not mean migration is over. Wait for tasks/indexes to complete and watch logs until steady state.
 
-### 7.4. Đo thời gian
+### 7.4. Measuring Duration
 
-| Giai đoạn | Thời điểm bắt đầu/kết thúc |
+| Phase | Start/End Time |
 |---|---|
 | Stop source/backup freeze | T0–T1 |
 | Data/database startup or migration | T1–T2 |
@@ -306,118 +306,118 @@ Một trang UI mở được không có nghĩa migration đã kết thúc. Chờ
 | CI smoke tests | T4–T5 |
 | Total maintenance window | T0–T5 |
 
-Thời gian trên clone có thể khác production do storage throughput, database size và network. Dùng production-like capacity để ước lượng downtime.
+Clone timings may differ from production due to storage throughput, database size, and network. Use production-like capacity to estimate downtime.
 
-## 8. Các tác vụ bắt buộc sau một số upgrade
+## 8. Mandatory Post-Upgrade Tasks for Certain Versions
 
-### 8.1. Repository search sau 3.85
+### 8.1. Repository Search After 3.85
 
-Khi upgrade lên 3.85.0 hoặc mới hơn, Sonatype yêu cầu chạy thủ công task **Repair – Rebuild repository search**. Kết quả search có thể không đầy đủ hoặc sai cho tới khi task hoàn tất. Đưa task này vào checklist và chờ task success trước khi mở traffic phụ thuộc search. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
+When upgrading to 3.85.0 or newer, Sonatype requires manually running the **Repair – Rebuild repository search** task. Search results may be incomplete or inaccurate until the task completes. Add this task to your checklist and wait for task success before opening search-dependent traffic. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
 
-### 8.2. Apt, Helm và Yum metadata sau 3.48
+### 8.2. Apt, Helm, and Yum Metadata After 3.48
 
-Với H2/PostgreSQL repository khi nâng lên 3.48.0+, Sonatype yêu cầu chạy metadata rebuild task cho từng repository Apt, Helm và Yum tương ứng. Xác định repository thực sự có các format này và ghi task completion. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
+For H2/PostgreSQL repositories upgraded to 3.48.0+, Sonatype requires running metadata rebuild tasks for each Apt, Helm, and Yum repository respectively. Identify which repositories actually use these formats and record task completion. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
 
-### 8.3. PyPI metadata sau 3.41
+### 8.3. PyPI Metadata After 3.41
 
-Upgrade lên 3.41.0+ có yêu cầu xử lý metadata của các PyPI repository cũ bằng task được tài liệu Upgrade Paths chỉ định. Không chạy task cho mọi format; kiểm tra source/target path và repository thực tế.
+Upgrading to 3.41.0+ requires handling metadata on older PyPI repositories via the task specified in Upgrade Paths. Do not run tasks for every format; check your source/target path and actual repositories.
 
-### 8.4. Database migration post tasks
+### 8.4. Database Migration Post Tasks
 
-Database Migrator có thể khởi chạy hoặc yêu cầu các bước rebuild browse/search. Sonatype cảnh báo không restart instance khi post-migration tasks đang chạy vì có thể làm hỏng browse/search index. Theo dõi task log/state tới khi hoàn tất; Helm metadata cũng có thể cần rebuild thủ công. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
+Database Migrator may trigger or require browse/search rebuild steps. Sonatype warns against restarting the instance while post-migration tasks are running, as doing so can corrupt browse/search indexes. Monitor task logs/states until completion; Helm metadata may also require manual rebuild. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-## 9. H2 database upgrade path
+## 9. H2 Database Upgrade Path
 
-### 9.1. H2 3.70 trở lên
+### 9.1. H2 3.70 and Later
 
-H2 database đã đổi major version trong nhánh 3.70/3.71. Nếu source dùng H2 v1 (trước 3.69), phải đi qua 3.69 để export SQL bằng task đã được thêm ở version đó, sau đó thực hiện import ở khoảng target được hỗ trợ. Tài liệu Upgrade Paths hiện ghi H2 upgraded database import được hỗ trợ ở 3.70.0–3.87.1; bước import phải hoàn tất trước khi nâng tiếp vượt khoảng này. (https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)
+The H2 database changed major versions in the 3.70/3.71 line. If the source uses H2 v1 (prior to 3.69), you must pass through 3.69 to export SQL using the task added in that release, then import within the supported target range. Current Upgrade Paths documentation states upgraded H2 database import is supported in 3.70.0–3.87.1; the import step must finish before upgrading beyond this range. (https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)
 
-### 9.2. Không nhảy cóc bước export/import
+### 9.2. Do Not Skip Export/Import Steps
 
-1. Ghi H2 source version và format DB files.
-2. Upgrade source đến 3.69 theo path được hỗ trợ.
-3. Chạy Export SQL database to script.
-4. Kiểm tra file SQL export và backup ZIP.
-5. Backup database/Blob Store đầy đủ.
-6. Đi tới target import version còn được hỗ trợ.
-7. Import theo tài liệu đúng version.
-8. Xác minh Nexus start, repositories, assets và downloads.
-9. Chỉ sau đó mới nâng vượt version cuối của import window.
+1. Record H2 source version and DB file formats.
+2. Upgrade source to 3.69 along a supported path.
+3. Run Export SQL database to script.
+4. Inspect the SQL export file and backup ZIP.
+5. Take full database/Blob Store backups.
+6. Move to a target version still within the supported import window.
+7. Import per version-specific documentation.
+8. Verify Nexus startup, repositories, assets, and downloads.
+9. Only then upgrade past the end of the import window.
 
-Nếu source không còn nằm trong khoảng version import được hỗ trợ hoặc thiếu export file, dừng và xin tư vấn theo migration/upgrade path hiện hành. Không tự chỉnh SQL hoặc đổi tên database file để ép startup.
+If the source is already beyond the supported import version range or missing export files, stop and seek guidance per current migration/upgrade paths. Do not manually edit SQL or rename database files to force startup.
 
-## 10. OrientDB và migration trước 3.71
+## 10. OrientDB and Migration Before 3.71
 
-### 10.1. OrientDB phải rời khỏi trước 3.71+
+### 10.1. OrientDB Must Be Exited Before 3.71+
 
-Nexus 3.70.x là nhánh cuối hỗ trợ OrientDB. Với self-hosted source còn dùng OrientDB:
+Nexus 3.70.x is the final line supporting OrientDB. For self-hosted sources still on OrientDB:
 
-1. Upgrade instance source lên 3.70.5 theo tài liệu.
-2. Chọn Database Migrator hoặc Instance Migrator tùy mục tiêu.
-3. Dùng migrator gắn với version 3.70.x cho OrientDB.
-4. Giữ Java 8/11 trong giai đoạn migrator OrientDB khi được yêu cầu.
-5. Sau migration, chuyển Java sang runtime được version mới hỗ trợ.
-6. Sau đó mới tiếp tục version upgrade.
+1. Upgrade the source instance to 3.70.5 per documentation.
+2. Select Database Migrator or Instance Migrator depending on your goal.
+3. Use the migrator associated with 3.70.x for OrientDB.
+4. Keep Java 8/11 during the OrientDB migrator phase when required.
+5. After migration, switch Java to a runtime supported by the new version.
+6. Only then continue version upgrades.
 
-Không start Nexus 3.71+ với OrientDB data directory cũ; embedded OrientDB đã bị loại khỏi các version sau 3.70.x. (https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)
+Do not start Nexus 3.71+ against a legacy OrientDB data directory; embedded OrientDB was removed in versions after 3.70.x. (https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)
 
-### 10.2. Database Migrator hay Instance Migrator?
+### 10.2. Database Migrator or Instance Migrator?
 
-Chọn theo mục tiêu:
+Choose by goal:
 
-- **Database Migrator:** chuyển database cho một self-hosted deployment theo phiên bản và database engine được hỗ trợ.
-- **Instance Migrator:** migration instance theo luồng được Sonatype hỗ trợ cho mục tiêu như self-hosted-to-self-hosted hoặc cloud, tùy source/target version.
+- **Database Migrator:** switches the database for a self-hosted deployment per supported versions and database engines.
+- **Instance Migrator:** instance migration along Sonatype-supported flows for targets such as self-hosted-to-self-hosted or cloud, depending on source/target versions.
 
-Không chọn utility chỉ theo tên. Đọc bảng "What to Choose - Instance Migrator or Database Migrator", version requirement, source/target support, license và unsupported data trước khi chạy. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
+Do not choose a utility by name alone. Read the "What to Choose - Instance Migrator or Database Migrator" table, version requirements, source/target support, licensing, and unsupported data before running. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-## 11. Migration H2 ↔ PostgreSQL
+## 11. H2 ↔ PostgreSQL Migration
 
-### 11.1. H2 sang PostgreSQL
+### 11.1. H2 to PostgreSQL
 
-Quy trình theo tài liệu hiện hành gồm:
+The procedure per current documentation includes:
 
-1. Backup H2 bằng Admin - Backup H2 Database task.
-2. Download Database Migrator đúng version và đặt tại data-dir/db.
-3. Chuẩn bị PostgreSQL, schema và permissions đúng yêu cầu.
-4. Không start Nexus bằng PostgreSQL config trước khi migration hoàn tất.
-5. Chạy migrator theo hướng dẫn của version source.
-6. Đọc migration log và xử lý lỗi.
-7. Chạy post-migration tasks; không restart giữa các task rebuild.
-8. Validate components, assets, formats, cleanup policies và consumer behavior.
+1. Back up H2 using the Admin - Backup H2 Database task.
+2. Download the matching Database Migrator version and place it in `data-dir/db`.
+3. Prepare PostgreSQL, schema, and permissions meeting requirements.
+4. Do not start Nexus with PostgreSQL config before migration completes.
+5. Run the migrator per source version instructions.
+6. Read migration logs and resolve errors.
+7. Run post-migration tasks; do not restart between rebuild tasks.
+8. Validate components, assets, formats, cleanup policies, and consumer behavior.
 
-### 11.2. PostgreSQL schema prerequisites
+### 11.2. PostgreSQL Schema Prerequisites
 
-Tài liệu nêu user Nexus cần CREATE và USAGE trên schema đích; schema phải nằm trong search_path của user. Database administrator cần provision schema/permission trước khi chạy migrator. Migrator có yêu cầu OpenJDK, ít nhất 16 GB RAM và dung lượng tạm tối thiểu gấp ba lần kích thước database directory (tối thiểu 10 GB) theo tài liệu hiện hành. Xác nhận yêu cầu cụ thể theo utility/version. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
+Documentation specifies the Nexus user needs `CREATE` and `USAGE` on the target schema; the schema must be in the user's `search_path`. The database administrator must provision the schema/permissions before running the migrator. The migrator requires OpenJDK, at least 16 GB RAM, and temporary space at least three times the database directory size (minimum 10 GB) per current documentation. Confirm exact requirements for your utility/version. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-### 11.3. Unsupported data và plugin
+### 11.3. Unsupported Data and Plugins
 
-Sonatype nêu PostgreSQL/H2 migration không hỗ trợ Bower và một số community formats (ví dụ APK, Composer, CPAN, Puppet); một phần NuGet v2 behavior cũng khác. Custom plugins truy cập database/assets/components có thể không hoạt động; Groovy scripting không được hỗ trợ trong các version mới. Repository Export/Import external files tasks chứa path môi trường không được migrator chuyển; cần tạo lại ở instance đích nếu workflow còn dùng.
+Sonatype notes PostgreSQL/H2 migration does not support Bower and certain community formats (e.g., APK, Composer, CPAN, Puppet); some NuGet v2 behavior also differs. Custom plugins accessing the database/assets/components may fail; Groovy scripting is not supported in newer versions. Repository Export/Import external files tasks containing environment paths are not migrated by the migrator; recreate them on the target instance if workflows still use them.
 
-Trước migration phải inventory format và plugin, xác định dữ liệu không chuyển được, export/replace hoặc chấp nhận downtime theo kế hoạch. Không báo migration thành công chỉ vì database migrator exit 0. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
+Before migration, inventory formats and plugins, identify non-migratable data, export/replace, or plan for accepted downtime. Do not declare migration successful merely because database migrator exited 0. (https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-## 12. HA rolling upgrade
+## 12. HA Rolling Upgrade
 
-### 12.1. Entitlement và supported topology
+### 12.1. Entitlement and Supported Topology
 
-Zero-downtime rolling upgrade là Pro Feature. Tài liệu hiện hành yêu cầu Nexus Repository Pro từ 3.71.0 trở lên trong HA environment dùng PostgreSQL và supported HA Helm chart version 71.0.0 trở lên. Không áp quy trình này cho single-node, Community Edition hoặc topology chưa được hỗ trợ. (https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html)
+Zero-downtime rolling upgrades are a Pro feature. Current documentation requires Nexus Repository Pro 3.71.0 or later in an HA environment using PostgreSQL and supported HA Helm chart version 71.0.0 or later. Do not apply this procedure to single-node, Community Edition, or unsupported topologies. (https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html)
 
-### 12.2. Nguyên tắc rolling upgrade
+### 12.2. Rolling Upgrade Principles
 
-Rolling upgrade cập nhật các node theo thứ tự trong khi các node còn lại tiếp tục phục vụ traffic, rồi mới finalize database schema nếu cần. Cluster có thể tạm ở mixed mode; đây chỉ được phép trong cửa sổ upgrade và phải hoàn tất nhanh. New features chưa khả dụng cho tới khi schema upgrade xong.
+Rolling upgrades update nodes sequentially while remaining nodes continue serving traffic, and only finalize the database schema afterward if required. The cluster can temporarily operate in mixed mode; this is permitted only during the upgrade window and must finish quickly. New features remain unavailable until the schema upgrade completes.
 
-### 12.3. Điều kiện bắt buộc
+### 12.3. Mandatory Conditions
 
-- Review supported HA rolling upgrade path, có thể phải đi qua intermediate version.
-- Enable zero-downtime upgrades trên tất cả nodes; restart theo hướng dẫn trước khi bắt đầu.
-- Configure sticky sessions trên load balancer/Ingress.
-- Pause content replication trước upgrade theo standard upgrade guidance và resume khi hai phía cùng version.
-- Không add node mới khi database schema migration đang active.
-- Hoàn tất mixed mode trong thời gian ngắn.
-- Theo dõi health/traffic từng node.
+- Review the supported HA rolling upgrade path, which may require passing through intermediate versions.
+- Enable zero-downtime upgrades on all nodes; restart per instructions before starting.
+- Configure sticky sessions on the load balancer/Ingress.
+- Pause content replication before upgrading per standard upgrade guidance and resume when both sides match versions.
+- Do not add new nodes while a database schema migration is active.
+- Keep mixed mode duration short.
+- Monitor health/traffic per node.
 
-### 12.4. Finalize schema là điểm không quay lại bằng binary
+### 12.4. Schema Finalization Is a Point of No Binary Return
 
-Nếu upgrade cần schema migration, admin được cấp nx-atlas-all sẽ thấy banner để finalize. Trước finalize có thể rollback nodes về version cũ theo hướng dẫn; sau khi schema đã được finalize, rollback cần restore backup. Upgrade database schema là one-way process. (https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html)
+If the upgrade requires schema migration, admins granted `nx-atlas-all` will see a banner to finalize. Before finalizing, nodes can be rolled back to the older version per guidance; once the schema is finalized, rollback requires restoring backups. Database schema upgrades are a one-way process. (https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html)
 
 ~~~mermaid
 flowchart TD
@@ -434,73 +434,73 @@ flowchart TD
     Finalize --> RestoreOnly["Rollback after finalize requires backup restore"]
 ~~~
 
-### 12.5. Không nhầm zero-downtime với zero-risk
+### 12.5. Do Not Confuse Zero-Downtime with Zero-Risk
 
-Rolling upgrade giảm downtime client, nhưng không loại bỏ rủi ro schema, plugin, storage, load balancer, sticky sessions, data consistency và backup. Vẫn phải rehearsal trên clone có production-like load và có backup/PITR đã kiểm chứng.
+Rolling upgrades reduce client downtime, but do not eliminate risks around schemas, plugins, storage, load balancers, sticky sessions, data consistency, and backups. You must still rehearse on a clone under production-like load and have verified backups/PITR.
 
-## 13. Post-upgrade validation bằng CI
+## 13. Post-Upgrade Validation via CI
 
-### 13.1. Repository status
+### 13.1. Repository Status
 
-Sonatype khuyến nghị xác minh repositories online và accessible trong UI. Kiểm tra status là Online; status khác có thể chỉ storage mount hoặc configuration error. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
+Sonatype recommends verifying repositories are online and accessible in the UI. Confirm status is Online; any other status may indicate storage mount or configuration errors. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
 
-### 13.2. Test upload và download
+### 13.2. Upload and Download Tests
 
-Tạo một CI test build chạy các bước đại diện:
+Create a CI test build running representative steps:
 
-- Download một artifact Maven từ group/proxy.
-- Resolve npm package và tải tarball.
-- Pull một Docker image đã pin digest.
-- Upload test package vào hosted repository test.
-- Download lại và compare checksum.
-- Test Raw asset path.
-- Kiểm API read/config endpoint cần cho automation.
+- Download a Maven artifact from a group/proxy.
+- Resolve an npm package and download its tarball.
+- Pull a digest-pinned Docker image.
+- Upload a test package to a test hosted repository.
+- Re-download and compare checksums.
+- Test a Raw asset path.
+- Test API read/config endpoints needed for automation.
 
-Không dùng release version production để test upload/overwrite. Dùng namespace/version thử nghiệm có cleanup policy riêng.
+Do not use production release versions for upload/overwrite tests. Use a test namespace/version with its own cleanup policy.
 
-### 13.3. Validate security/integrations
+### 13.3. Security/Integration Validation
 
-- Login UI với admin và test user.
-- Xác minh user/role/realm, LDAP/SAML.
-- Test proxy TLS/CA trust, outbound request và remote auth.
-- Kiểm reverse proxy, HTTPS, client certificates nếu dùng.
-- Kiểm task schedule, cleanup, compact, replication.
-- Kiểm CI credentials/service accounts và robot account.
-- Kiểm audit/request/outbound logs.
-- Kiểm backup sau upgrade.
+- UI login with admin and test user.
+- Verify users/roles/realms, LDAP/SAML.
+- Test proxy TLS/CA trust, outbound requests, and remote auth.
+- Check reverse proxy, HTTPS, and client certificates if used.
+- Check task schedules, cleanup, compact, and replication.
+- Check CI credentials/service accounts and robot accounts.
+- Inspect audit/request/outbound logs.
+- Verify post-upgrade backups.
 
-### 13.4. Search và browse
+### 13.4. Search and Browse
 
-Nếu target từ 3.85+, chạy Repair – Rebuild repository search như Upgrade Paths yêu cầu. Kiểm repository browse, component search, tags, assets và metadata. Không mở production traffic phụ thuộc search cho tới khi index task hoàn thành. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
+If target is 3.85+, run Repair – Rebuild repository search as required by Upgrade Paths. Check repository browsing, component search, tags, assets, and metadata. Do not open search-dependent production traffic until the index task finishes. (https://help.sonatype.com/en/nexus-repository-upgrade-paths.html)
 
-### 13.5. Log startup
+### 13.5. Startup Logs
 
-Trong nexus.log, tìm thông báo khởi động thành công như:
+In `nexus.log`, look for successful startup messages such as:
 
 ~~~text
 Started Jetty Server
 Started Sonatype Nexus Repository
 ~~~
 
-Đây chỉ là một tín hiệu startup, không thay thế repository, upload/download và CI validation.
+This is only one startup signal and does not replace repository, upload/download, and CI validation.
 
-## 14. Production cutover và rollback
+## 14. Production Cutover and Rollback
 
-### 14.1. Go/no-go gate
+### 14.1. Go/No-Go Gate
 
-Chỉ cutover khi:
+Cut over only when:
 
-- Rehearsal hoàn tất trên bản production-like.
-- Tất cả required intermediate steps/repair tasks được xác định.
-- Backup đã restore test.
-- Database/Blob Store/Node ID recovery points khớp.
-- Config diff đã review.
-- CI smoke test pass.
-- Tải/maintenance duration nằm trong window.
-- Owner, operator, DBA, network và incident contact sẵn sàng.
-- Rollback decision point và command/runbook đã được duyệt.
+- Rehearsal is complete on a production-like copy.
+- All required intermediate steps/repair tasks are identified.
+- Backups have been restore-tested.
+- Database/Blob Store/Node ID recovery points align.
+- Config diffs have been reviewed.
+- CI smoke tests pass.
+- Load/maintenance duration fits the window.
+- Owner, operator, DBA, network, and incident contacts are available.
+- Rollback decision points and commands/runbooks are approved.
 
-### 14.2. Cutover runbook
+### 14.2. Cutover Runbook
 
 ~~~text
 T-24h: Freeze change, confirm release/target/backup, notify teams
@@ -514,112 +514,112 @@ T5: Re-enable replication/traffic and observe
 T6: Announce completion and monitor heightened period
 ~~~
 
-Mốc giờ là template; rolling upgrade có trình tự khác và không nhất thiết dừng toàn cluster. Điều chỉnh theo deployment type và tài liệu hỗ trợ.
+Timestamps are a template; rolling upgrades follow a different sequence and do not necessarily stop the entire cluster. Adjust to your deployment type and support documentation.
 
-### 14.3. Quyết định rollback
+### 14.3. Rollback Decision
 
-Rollback khi có lỗi ảnh hưởng data integrity, repository availability, authentication, upload/download hoặc SLO không phục hồi trong thời gian cho phép. Không tự động rollback chỉ vì một metric dashboard tên cũ biến mất sau Jetty upgrade; cập nhật metric theo mapping mới nếu behavior thực tế tốt.
+Roll back when errors impact data integrity, repository availability, authentication, upload/download, or SLOs fail to recover within the allotted window. Do not automatically roll back merely because an old dashboard metric name disappeared after a Jetty upgrade; update metrics to the new mapping if actual behavior is healthy.
 
-Đối với single-node hoặc standard upgrade, stop target và restore backup database + Blob Store + filesystem + installation/configuration tương ứng. Đối với HA rolling upgrade, trước finalize có thể quay nodes về version cũ theo quy trình; sau finalize schema phải restore từ backup. Không khởi động binary cũ với database đã migrate như một downgrade. (https://help.sonatype.com/en/upgrade-nexus-repository.html; https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html)
+For single-node or standard upgrades, stop the target and restore matching database + Blob Store + filesystem + installation/configuration backups. For HA rolling upgrades, prior to finalization you can revert nodes to the old version per procedure; after schema finalization you must restore from backups. Never start an old binary against a migrated database as a downgrade. (https://help.sonatype.com/en/upgrade-nexus-repository.html; https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html)
 
-### 14.4. Giữ nguồn gốc và cleanup sau ổn định
+### 14.4. Preserving Source and Post-Stabilization Cleanup
 
-Giữ source installation, backup, migration logs, config diff và change evidence tới khi hết rollback window. Chỉ cleanup temp/import/export files theo hướng dẫn Sonatype và sau khi xác minh chúng không còn cần. Với H2 upgrade, SQL export/backup tạm có thể chứa dữ liệu nhạy cảm; lưu/xóa theo secure handling procedure, không xóa database file đang dùng.
+Retain the source installation, backups, migration logs, config diffs, and change evidence until the rollback window expires. Clean up temporary import/export files only per Sonatype guidance and after confirming they are no longer needed. For H2 upgrades, temporary SQL exports/backups may contain sensitive data; store/delete per secure handling procedures without deleting active database files.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Nexus không start sau upgrade | Java override sai, permission, DB schema, config Jetty | Xem nexus.log/service log và kiểm source/target compatibility |
-| Database schema/import lỗi | Bỏ qua intermediate H2/OrientDB step hoặc sai migrator | Dừng; quay lại backup và upgrade path |
-| Nexus start nhưng search thiếu | Chưa chạy Repair – Rebuild repository search từ 3.85+ | Chạy task và đợi hoàn tất |
-| HTTPS lỗi sau 3.81/Jetty 12 | Custom Jetty XML không tương thích | Port cấu hình theo Jetty 12, kiểm keystore |
-| Proxy/LDAP/SAML TLS fail sau 3.87 | Truststore Java cũ không dùng lại | Cấu hình CA vào bundled Java 21 runtime đúng cách |
-| Docker pull chậm sau 3.83 | Firewall Audit and Quarantine trên repo Docker cũ | Theo hướng dẫn release/upgrade, đánh giá capability và performance |
-| Repository offline | Blob Store mount/path/permission sai | Kiểm storage, credentials và repository status |
-| Component count giảm hoặc sai sau migration | Unsupported format hoặc DB/blob references thiếu | Đọc migration logs, compare inventory và repair supported |
-| Task rebuild chạy mãi | Dataset lớn, DB/storage chậm hoặc task đang hoạt động | Theo dõi task log; không restart giữa post-migration tasks |
-| Replication inconsistent | Replication không pause hoặc hai peer khác version | Pause, hoàn tất cùng version rồi resume |
-| Rolling upgrade mixed mode kéo dài | Node chưa upgrade hoặc health fail | Dừng mở rộng change; hoàn tất node/rollback trước finalize |
-| Rollback binary cũ không start | Database schema đã finalize/migrate | Restore toàn bộ backup, không downgrade trực tiếp |
-| Migrator thiếu memory/disk | Chưa cấp tối thiểu theo requirement | Dừng và tăng capacity; không chạy khi temp space thiếu |
-| Plugin/custom task không chạy | API/DB/internal extension đổi hoặc không hỗ trợ | Disable có kiểm soát, tìm bản tương thích hoặc thay workflow |
+| Nexus fails to start after upgrade | Wrong Java override, permissions, DB schema, Jetty config | Inspect `nexus.log`/service log and check source/target compatibility |
+| Database schema/import error | Skipped intermediate H2/OrientDB step or wrong migrator | Stop; return to backup and upgrade path |
+| Nexus starts but search is incomplete | Repair – Rebuild repository search not run since 3.85+ | Run the task and wait for completion |
+| HTTPS error after 3.81/Jetty 12 | Custom Jetty XML incompatible | Port config to Jetty 12, verify keystore |
+| Proxy/LDAP/SAML TLS fails after 3.87 | Old Java truststore not reused | Properly configure CAs in bundled Java 21 runtime |
+| Slow Docker pulls after 3.83 | Firewall Audit and Quarantine on older Docker repo | Follow release/upgrade guidance, assess capability and performance |
+| Repository offline | Wrong Blob Store mount/path/permissions | Verify storage, credentials, and repository status |
+| Component counts drop or mismatch after migration | Unsupported formats or missing DB/blob references | Read migration logs, compare inventory, run supported repair |
+| Rebuild task runs endlessly | Large dataset, slow DB/storage, or active work | Watch task logs; do not restart during post-migration tasks |
+| Replication inconsistent | Replication not paused or peers on different versions | Pause, bring both to same version, then resume |
+| Rolling upgrade mixed mode drags on | Un-upgraded node or failing health | Halt further rollout; finish nodes or roll back before finalize |
+| Old binary rollback fails to start | Database schema already finalized/migrated | Restore full backup; do not downgrade directly |
+| Migrator runs out of memory/disk | Minimums per requirements not provisioned | Stop and increase capacity; do not run with insufficient temp space |
+| Plugin/custom task fails to run | Internal APIs/DB/extensions changed or unsupported | Disable cleanly, find compatible version, or replace workflow |
 
-### 15.1. Không tự chữa bằng cách xóa index/database
+### 15.1. Do Not Self-Heal by Deleting Indexes or Databases
 
-Search/index lỗi cần chạy task repair/rebuild được hỗ trợ. Không xóa thư mục index hoặc sửa database table trực tiếp để ép startup. Với DB/blob mismatch, sử dụng backup và Data Repair workflow đúng version.
+Search/index errors require running supported repair/rebuild tasks. Never delete index directories or edit database tables directly to force startup. For DB/blob mismatches, use backups and the version-appropriate Data Repair workflow.
 
-### 15.2. Migration log là nguồn sự thật
+### 15.2. Migration Logs Are the Source of Truth
 
-Kiểm tra migrator logs, task logs và source/target counts. Một quá trình kết thúc không có exception chưa chắc mọi component đã chuyển; đối chiếu inventory, unsupported formats và sample checksum. Nếu dữ liệu quan trọng bị thiếu, giữ source và backup nguyên vẹn để điều tra.
+Inspect migrator logs, task logs, and source/target counts. A run finishing without exceptions does not guarantee every component transferred; compare inventories, unsupported formats, and sample checksums. If critical data is missing, keep source and backups intact for investigation.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercises
 
-### Bài 1 — Lập upgrade path từ source cũ
+### Exercise 1 — Build an Upgrade Path from a Legacy Source
 
-Giả lập instance 3.70.x dùng H2 và target 3.98.x. Đọc Upgrade Paths, xác định ngưỡng 3.71, 3.81, 3.85, 3.87 và H2 import workflow. Viết danh sách intermediate steps và giải thích tại sao không được nhảy cóc.
+Simulate a 3.70.x instance on H2 targeting 3.98.x. Read Upgrade Paths and identify thresholds 3.71, 3.81, 3.85, 3.87, and the H2 import workflow. Write the list of intermediate steps and explain why steps cannot be skipped.
 
-### Bài 2 — Rehearsal production clone
+### Exercise 2 — Production Clone Rehearsal
 
-Tạo backup/restore clone từ staging có nhiều repository. Disable production Blob Store credentials, replication, outbound callbacks và integration. Thực hiện target upgrade, ghi startup/task logs và thời gian từng giai đoạn.
+Create a backup/restore clone from a staging instance with multiple repositories. Disable production Blob Store credentials, replication, outbound callbacks, and integrations. Execute the target upgrade, recording startup/task logs and timings for each phase.
 
-### Bài 3 — H2 legacy export/import
+### Exercise 3 — Legacy H2 Export/Import
 
-Trong disposable environment, thực hành export SQL ở 3.69, backup ZIP, import ở một version target trong support window. Chạy CI smoke tests và đọc task logs. Không thử nghiệm phá hủy trên production.
+In a disposable environment, practice SQL export on 3.69, backup ZIP creation, and import on a target version within the support window. Run CI smoke tests and inspect task logs. Never run destructive experiments on production.
 
-### Bài 4 — Java 21 truststore review
+### Exercise 4 — Java 21 Truststore Review
 
-Tạo danh sách CA đang dùng cho proxy, LDAP/SAML và inbound HTTPS. Kiểm tra instance target 3.87+ dùng bundled Java 21. Reconfigure truststore trong clone rồi test outbound proxy, directory login và TLS.
+Build a list of CAs used for proxies, LDAP/SAML, and inbound HTTPS. Verify a 3.87+ target instance uses bundled Java 21. Reconfigure the truststore in the clone and test outbound proxies, directory logins, and TLS.
 
-### Bài 5 — Post-upgrade repair tasks
+### Exercise 5 — Post-Upgrade Repair Tasks
 
-Nâng clone qua 3.85. Chạy Repair – Rebuild repository search. Kiểm search results trước/sau task, theo dõi task completion và không mở consumer traffic khi task đang chạy.
+Upgrade a clone past 3.85. Run Repair – Rebuild repository search. Check search results before and after the task, monitor task completion, and keep consumer traffic closed while the task runs.
 
-### Bài 6 — Database migration test
+### Exercise 6 — Database Migration Test
 
-Clone H2 production backup, chuẩn bị PostgreSQL schema/user với CREATE/USAGE và search_path. Chạy Database Migrator trên đúng version, kiểm memory/disk prerequisites, review migration log, post-migration tasks và unsupported formats.
+Clone a production H2 backup and prepare a PostgreSQL schema/user with `CREATE`/`USAGE` and `search_path`. Run the matching Database Migrator version, verify memory/disk prerequisites, and review migration logs, post-migration tasks, and unsupported formats.
 
-### Bài 7 — HA rolling upgrade plan
+### Exercise 7 — HA Rolling Upgrade Plan
 
-Với HA Pro/PostgreSQL/Helm đủ điều kiện, viết runbook enable rolling upgrade, sticky sessions, pause replication, upgrade node-by-node, finalize schema và rollback decision point trước/sau finalize.
+For an eligible HA Pro/PostgreSQL/Helm deployment, write a runbook covering enabling rolling upgrades, sticky sessions, pausing replication, upgrading node-by-node, finalizing the schema, and pre/post-finalize rollback decision points.
 
-### Bài 8 — Go/no-go và rollback drill
+### Exercise 8 — Go/No-Go and Rollback Drill
 
-Mô phỏng lỗi CI smoke test hoặc Blob Store unavailable sau target upgrade. Dựa trên RTO và decision matrix để chọn fix-forward hay restore; chứng minh restore về version cũ cùng database/blob/config.
+Simulate a CI smoke test failure or unavailable Blob Store after target upgrade. Use RTO and the decision matrix to choose fix-forward vs. restore; demonstrate restoring to the old version alongside database/blobs/config.
 
-## 17. Checklist nghiệm thu
+## 17. Acceptance Checklist
 
-- [ ] Đã ghi source/target Nexus full version, edition/license, database engine và deployment topology.
-- [ ] Đã đọc Release Notes và Upgrade Paths cho mọi threshold giữa source và target.
-- [ ] Đã xác định OrientDB/H2/PostgreSQL-specific path.
-- [ ] Đã kiểm Java runtime, bundled/external JVM và environment overrides.
-- [ ] Đã review Jetty 12/custom HTTPS/request log khi qua 3.81.
-- [ ] Đã review search rebuild task từ 3.85.
-- [ ] Đã review Java 21/truststore transition từ 3.87.
-- [ ] H2 pre-3.69 export/import window được xử lý đúng nếu áp dụng.
-- [ ] Đã inventory repositories/formats/plugins/custom tasks và unsupported data.
-- [ ] Có backup database, mọi Blob Store, Node ID và filesystem configuration.
-- [ ] Backup database/blob có recovery point tương ứng và đã restore test.
-- [ ] Rehearsal clone không trỏ tới production writable Blob Store/endpoint.
-- [ ] Production secrets/integrations không được kích hoạt trong clone.
-- [ ] Đã diff nexus.vmoptions, Jetty XML, keystore, Logback overrides và service scripts.
-- [ ] Đã đo thời gian backup, migration, schema/index tasks và CI validation.
-- [ ] Đã chạy required post-upgrade tasks và đợi hoàn tất.
-- [ ] Repositories online, uploads/downloads, format clients và CI smoke test pass.
-- [ ] Search/browse, users/roles/LDAP/SAML, proxy TLS và logs được kiểm tra.
-- [ ] HA rolling upgrade chỉ dùng khi license/topology/version đáp ứng; mixed mode kết thúc nhanh.
-- [ ] Đã xác định schema finalize decision point và hậu quả rollback.
-- [ ] Có go/no-go approvers, incident contact, maintenance window và team communication.
-- [ ] Rollback dùng restore backup đầy đủ, không downgrade binary trực tiếp.
-- [ ] Giữ source installation, backup và migration logs hết rollback window.
+- [ ] Recorded source/target full Nexus versions, edition/license, database engine, and deployment topology.
+- [ ] Read Release Notes and Upgrade Paths for every threshold between source and target.
+- [ ] Identified OrientDB/H2/PostgreSQL-specific paths.
+- [ ] Checked Java runtime, bundled/external JVM, and environment overrides.
+- [ ] Reviewed Jetty 12/custom HTTPS/request logs if crossing 3.81.
+- [ ] Reviewed search rebuild task from 3.85 onward.
+- [ ] Reviewed Java 21/truststore transition from 3.87 onward.
+- [ ] Handled pre-3.69 H2 export/import window properly if applicable.
+- [ ] Inventoried repositories/formats/plugins/custom tasks and unsupported data.
+- [ ] Backed up database, all Blob Stores, Node ID, and filesystem configurations.
+- [ ] Aligned database/blob backups at the same recovery point and restore-tested them.
+- [ ] Confirmed rehearsal clone does not point to writable production Blob Stores/endpoints.
+- [ ] Confirmed production secrets/integrations are disabled in the clone.
+- [ ] Diffed `nexus.vmoptions`, Jetty XML, keystores, Logback overrides, and service scripts.
+- [ ] Measured timings for backup, migration, schema/index tasks, and CI validation.
+- [ ] Executed required post-upgrade tasks and waited for completion.
+- [ ] Verified repositories online, uploads/downloads, format clients, and CI smoke tests pass.
+- [ ] Checked search/browse, users/roles/LDAP/SAML, proxy TLS, and logs.
+- [ ] Restricted HA rolling upgrades to eligible license/topology/versions; kept mixed mode brief.
+- [ ] Identified schema finalization decision point and rollback consequences.
+- [ ] Assigned go/no-go approvers, incident contacts, maintenance window, and team communication.
+- [ ] Rollback uses full backup restore, not direct binary downgrade.
+- [ ] Retained source installation, backups, and migration logs through the rollback window.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): pre-upgrade checklist, backup prerequisite, stop/start và post-upgrade validation.
-2. [Sonatype — Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html): intermediate steps và version thresholds 3.69–3.87+.
-3. [Sonatype — 2026 Self-Hosted Nexus Repository Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html): release notes theo build, known issues và upgrade guidance.
-4. [Sonatype — Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html): OrientDB retirement, Java 17 và H2 major-version migration.
-5. [Sonatype — Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled Java 21 từ 3.87 và external Java compatibility.
-6. [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html): Database Migrator, prerequisites, unsupported formats/plugins và post-migration tasks.
-7. [Sonatype — Rolling Upgrades in High Availability](https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html): Pro entitlement, rolling upgrade, mixed mode, schema finalization và rollback.
-8. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): database, Blob Store, Node ID và filesystem backup scope.
+1. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): pre-upgrade checklist, backup prerequisite, stop/start, and post-upgrade validation.
+2. [Sonatype — Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html): intermediate steps and version thresholds 3.69–3.87+.
+3. [Sonatype — 2026 Self-Hosted Nexus Repository Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html): build-specific release notes, known issues, and upgrade guidance.
+4. [Sonatype — Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html): OrientDB retirement, Java 17, and H2 major-version migration.
+5. [Sonatype — Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled Java 21 from 3.87 and external Java compatibility.
+6. [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html): Database Migrator, prerequisites, unsupported formats/plugins, and post-migration tasks.
+7. [Sonatype — Rolling Upgrades in High Availability](https://help.sonatype.com/en/nexus-repository-zero-downtime-upgrades.html): Pro entitlement, rolling upgrade, mixed mode, schema finalization, and rollback.
+8. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): database, Blob Store, Node ID, and filesystem backup scope.

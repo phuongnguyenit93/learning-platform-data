@@ -1,34 +1,34 @@
-# Kiểm tra quan hệ bằng EXISTS, MEMBER OF và IS EMPTY
+# Checking Relationships with EXISTS, MEMBER OF, and IS EMPTY
 
-Trong JPQL (*Jakarta Persistence Query Language*), nhiều câu hỏi nghiệp vụ không yêu cầu tải toàn bộ danh sách entity liên quan. Chúng chỉ muốn biết **có tồn tại một liên kết hay không**, **một phần tử có thuộc collection hay không**, hoặc **collection của một entity có rỗng không**.
+In JPQL (*Jakarta Persistence Query Language*), many business questions do not require loading full lists of related entities. They only ask **whether a link exists**, **whether an element belongs to a collection**, or **whether an entity's collection is empty**.
 
-Ví dụ trong hệ thống thư viện:
+For example, in a library system:
 
-- Người đọc nào **đang có ít nhất một lượt mượn chưa trả**?
-- Người đọc nào **đã đánh dấu cuốn sách X là yêu thích**?
-- Người đọc nào **chưa từng có lượt mượn**?
-- Người đọc nào **không có lượt mượn quá hạn**?
-- Người đọc nào **có lượt mượn nhưng không có lượt nào quá hạn**?
+- Which readers **currently have at least one unreturned loan**?
+- Which readers **have marked book X as a favorite**?
+- Which readers **have never had a loan**?
+- Which readers **have no overdue loans**?
+- Which readers **have loans, none of which are overdue**?
 
-JPQL có ba công cụ quan trọng để diễn đạt các câu hỏi đó: **`EXISTS`**, **`MEMBER OF`** và **`IS EMPTY`**. Chúng đều kiểm tra quan hệ, nhưng khác nhau ở loại điều kiện, vị trí sử dụng, cách diễn đạt và phạm vi dữ liệu cần xét.
+JPQL provides three key tools to express these questions: **`EXISTS`**, **`MEMBER OF`**, and **`IS EMPTY`**. All three inspect relationships, yet differ in condition type, where they apply, expressiveness, and data scope evaluated.
 
-Bài học thuộc chương **JPQL nâng cao** của chủ đề *Data Persistence Relational Access ORM JPA*. Ta sẽ xây mô hình Reader–Loan–Book, viết truy vấn thật, giải thích SQL tương đương, so sánh với `JOIN`/`COUNT`/`SIZE`, xử lý `NOT`, `NULL` và phân trang, rồi áp dụng các cách kiểm tra quan hệ trong Java SE và Spring Data JPA.
+This lesson belongs to the **Advanced JPQL** chapter of the *Data Persistence Relational Access ORM JPA* topic. We will build a Reader–Loan–Book model, write real queries, explain equivalent SQL, compare against `JOIN`/`COUNT`/`SIZE`, handle `NOT`, `NULL`, and pagination, and apply relationship checks in Java SE and Spring Data JPA.
 
-## 1. Ba biểu thức giải quyết ba kiểu câu hỏi
+## 1. Three Expressions Solving Three Types of Questions
 
-| Biểu thức JPQL | Câu hỏi điển hình | Dữ liệu dùng để kiểm tra |
+| JPQL Expression | Typical Question | Data Inspected |
 |---|---|---|
-| `EXISTS (subquery)` | Có **ít nhất một hàng** thỏa một điều kiện bất kỳ không? | Kết quả của truy vấn con |
-| `NOT EXISTS (subquery)` | Có **không có hàng nào** thỏa điều kiện đó không? | Kết quả của truy vấn con |
-| `:book MEMBER OF r.favoriteBooks` | Cuốn sách cụ thể có thuộc collection của người đọc không? | Một phần tử và một collection-valued association |
-| `:book NOT MEMBER OF r.favoriteBooks` | Cuốn sách cụ thể có không thuộc collection không? | Một phần tử và collection |
-| `r.loans IS EMPTY` | Collection các lượt mượn có không chứa phần tử nào? | Collection-valued path |
-| `r.loans IS NOT EMPTY` | Collection các lượt mượn có ít nhất một phần tử không? | Collection-valued path |
+| `EXISTS (subquery)` | Is there **at least one row** satisfying an arbitrary condition? | Subquery result |
+| `NOT EXISTS (subquery)` | Are there **no rows** satisfying that condition? | Subquery result |
+| `:book MEMBER OF r.favoriteBooks` | Does a specific book belong to the reader's collection? | One element and a collection-valued association |
+| `:book NOT MEMBER OF r.favoriteBooks` | Does a specific book not belong to the collection? | One element and a collection |
+| `r.loans IS EMPTY` | Does the loans collection contain zero elements? | Collection-valued path |
+| `r.loans IS NOT EMPTY` | Does the loans collection contain at least one element? | Collection-valued path |
 
-Các biểu thức này thường nằm trong `WHERE` hoặc `HAVING`, như các điều kiện boolean khác.
+These expressions typically sit in `WHERE` or `HAVING`, like other boolean conditions.
 
 ```jpql
--- Có ít nhất một lượt mượn chưa trả.
+-- Has at least one unreturned loan.
 SELECT r
 FROM ReaderAccount r
 WHERE EXISTS (
@@ -37,39 +37,39 @@ WHERE EXISTS (
     WHERE l.reader = r AND l.returned = false
 )
 
--- Cuốn sách cụ thể thuộc danh sách yêu thích.
+-- Specific book belongs to favorites list.
 SELECT r
 FROM ReaderAccount r
 WHERE :book MEMBER OF r.favoriteBooks
 
--- Không có lượt mượn nào.
+-- Has no loans at all.
 SELECT r
 FROM ReaderAccount r
 WHERE r.loans IS EMPTY
 ```
 
-Nhìn vào ba câu truy vấn, có thể thấy:
+Looking at these three queries, we can see:
 
-1. `EXISTS` mạnh nhất khi điều kiện cần tìm **phức tạp**, chẳng hạn `returned = false` và `dueDate < :today`.
-2. `MEMBER OF` ngắn gọn khi kiểm tra **một phần tử xác định** có trong collection.
-3. `IS EMPTY` trực tiếp nhất khi chỉ cần kiểm tra **collection có phần tử nào hay không**, không quan tâm điều kiện của từng phần tử.
+1. `EXISTS` is strongest when the condition to check is **complex**, such as `returned = false` and `dueDate < :today`.
+2. `MEMBER OF` is concise when checking whether **one specific element** is in a collection.
+3. `IS EMPTY` is most direct when merely checking **whether a collection has any elements**, regardless of per-element conditions.
 
-## 2. Mô hình ví dụ: người đọc, sách và lượt mượn
+## 2. Example Model: Readers, Books, and Loans
 
-Ta dùng bốn khái niệm:
+We use four concepts:
 
-- `ReaderAccount`: người đọc, có tên và các quan hệ.
-- `Book`: sách, tồn tại độc lập với người đọc.
-- `Loan`: một lượt mượn, trỏ tới đúng một người đọc và một cuốn sách.
-- `favoriteBooks` và `interests`: lần lượt là collection entity và collection giá trị đơn giản.
+- `ReaderAccount`: reader, with name and relationships.
+- `Book`: book, existing independently of readers.
+- `Loan`: a loan pointing to one reader and one book.
+- `favoriteBooks` and `interests`: respectively an entity collection and a simple value collection.
 
 ```mermaid
 erDiagram
-    LIBRARY_READER ||--o{ LIBRARY_LOAN : "có lượt mượn"
-    LIBRARY_BOOK ||--o{ LIBRARY_LOAN : "được mượn"
-    LIBRARY_READER ||--o{ READER_FAVORITE_BOOK : "thích"
-    LIBRARY_BOOK ||--o{ READER_FAVORITE_BOOK : "được yêu thích"
-    LIBRARY_READER ||--o{ READER_INTEREST : "quan tâm thể loại"
+    LIBRARY_READER ||--o{ LIBRARY_LOAN : "has loans"
+    LIBRARY_BOOK ||--o{ LIBRARY_LOAN : "is borrowed"
+    LIBRARY_READER ||--o{ READER_FAVORITE_BOOK : "likes"
+    LIBRARY_BOOK ||--o{ READER_FAVORITE_BOOK : "is favorited"
+    LIBRARY_READER ||--o{ READER_INTEREST : "interested in genre"
     LIBRARY_READER {
         bigint id PK
         varchar display_name
@@ -96,47 +96,47 @@ erDiagram
     }
 ```
 
-Các kiểu collection mà JPA hỗ trợ ở đây:
+The collection types JPA supports here:
 
 ```java
-// Quan hệ một-nhiều: collection các entity Loan.
+// One-to-many relationship: collection of Loan entities.
 @OneToMany(mappedBy = "reader")
 private List<Loan> loans;
 
-// Quan hệ nhiều-nhiều: collection các entity Book.
+// Many-to-many relationship: collection of Book entities.
 @ManyToMany
 private Set<Book> favoriteBooks;
 
-// Element collection: collection giá trị String.
+// Element collection: collection of String values.
 @ElementCollection
 private Set<String> interests;
 ```
 
-Ba collection này đều có thể tham gia một số phép kiểm tra JPQL; tuy nhiên, **kiểu phần tử** quyết định giá trị được phép dùng với `MEMBER OF`.
+All three collections can participate in certain JPQL checks; however, the **element type** dictates what values are permitted with `MEMBER OF`.
 
-### Bộ dữ liệu giả định
+### Hypothetical Dataset
 
-Các truy vấn trong bài sử dụng dữ liệu minh họa sau:
+Queries in this lesson use the following illustrative data:
 
-| Người đọc | Sách yêu thích | Lượt mượn | Thể loại quan tâm |
+| Reader | Favorite Books | Loans | Interested Genres |
 |---|---|---|---|
-| **An** | *JPA Practical*, *Clean Code* | Một lượt chưa trả đã quá hạn; một lượt đã trả | `JAVA` |
-| **Bình** | *JPA Practical* | Chưa có lượt mượn | `JAVA` |
-| **Chi** | *Algorithms* | Một lượt chưa trả, chưa quá hạn | `ALGORITHMS` |
-| **Dung** | Không có | Chưa có lượt mượn | Không có |
+| **An** | *JPA Practical*, *Clean Code* | One unreturned overdue loan; one returned loan | `JAVA` |
+| **Bình** | *JPA Practical* | No loans yet | `JAVA` |
+| **Chi** | *Algorithms* | One unreturned, not-yet-overdue loan | `ALGORITHMS` |
+| **Dung** | None | No loans yet | None |
 
-Để kết quả không phụ thuộc ngày chạy, ta cố định **ngày tham chiếu là 15/11/2026**. Một lượt mượn được coi là quá hạn nếu `returned = false` và `dueDate < 2026-11-15`.
+So results do not depend on the run date, we fix the **reference date as 2026-11-15 (15/11/2026)**. A loan is considered overdue if `returned = false` and `dueDate < 2026-11-15`.
 
-Ví dụ này giúp thấy rõ sự khác nhau giữa:
+This example clarifies the difference between:
 
-- **Không có lượt mượn**: Bình và Dung.
-- **Có lượt mượn nhưng không có lượt nào quá hạn**: Chi.
-- **Không có lượt nào quá hạn**, kể cả chưa từng mượn: Bình, Chi và Dung.
-- **Có sách yêu thích JPA Practical**: An và Bình.
+- **No loans**: Bình and Dung.
+- **Has loans, none overdue**: Chi.
+- **No overdue loans**, including never having borrowed: Bình, Chi, and Dung.
+- **Has JPA Practical in favorites**: An and Bình.
 
-## 3. EXISTS: kiểm tra sự tồn tại của kết quả truy vấn con
+## 3. EXISTS: Checking Existence of a Subquery Result
 
-`EXISTS` nhận một **subquery** và trả về true nếu subquery có ít nhất một hàng kết quả.
+`EXISTS` takes a **subquery** and returns true if the subquery has at least one result row.
 
 ```jpql
 SELECT r
@@ -148,23 +148,23 @@ WHERE EXISTS (
 )
 ```
 
-Cách đọc:
+Reading:
 
-> Lấy từng ReaderAccount `r`. Giữ lại `r` khi tồn tại ít nhất một `Loan l` có `l.reader = r`.
+> Iterate each ReaderAccount `r`. Keep `r` when at least one `Loan l` exists with `l.reader = r`.
 
-Kết quả là các người đọc có ít nhất một lượt mượn: **An** và **Chi**.
+The result is readers with at least one loan: **An** and **Chi**.
 
-### EXISTS không yêu cầu dữ liệu từ subquery xuất hiện trong kết quả
+### EXISTS Does Not Require Subquery Data to Appear in Output
 
-Bên trong truy vấn con:
+Inside the subquery:
 
 ```jpql
 SELECT l.id
 ```
 
-chúng ta chọn một thuộc tính hợp lệ để JPQL có một select expression. Nhưng phần `WHERE EXISTS (...)` **chỉ quan tâm subquery có hàng hay không**, không dùng giá trị `l.id` để hiển thị.
+we select a valid attribute so JPQL has a select expression. Yet `WHERE EXISTS (...)` **only cares whether the subquery has rows**, not using `l.id` values for display.
 
-Trường hợp tương ứng ở SQL thường có dạng:
+The SQL counterpart typically looks like:
 
 ```sql
 SELECT r.*
@@ -176,17 +176,17 @@ WHERE EXISTS (
 );
 ```
 
-Đây là SQL **minh họa ý nghĩa**, không phải bản sao của SQL do mọi JPA provider phát. Việc optimizer chuyển `EXISTS` thành semi-join hay cách truy cập index phụ thuộc database.
+This is SQL **illustrating meaning**, not an exact copy of SQL emitted by every JPA provider. Whether the optimizer converts `EXISTS` to a semi-join or how it uses indexes depends on the database.
 
-### Tại sao cần liên hệ giữa l.reader và r?
+### Why Is the Link Between l.reader and r Necessary?
 
-Điều kiện:
+The condition:
 
 ```jpql
 l.reader = r
 ```
 
-là **điều kiện tương quan** (*correlation predicate*) giữa query con và query ngoài. Nếu thiếu:
+is the **correlation predicate** between the inner and outer queries. If omitted:
 
 ```jpql
 SELECT r
@@ -197,13 +197,13 @@ WHERE EXISTS (
 )
 ```
 
-thì subquery không còn gắn với `r`. Chỉ cần **bất kỳ Loan nào tồn tại trong toàn database**, tất cả ReaderAccount có thể được trả về. Đó là một lỗi logic rất dễ bỏ qua vì cú pháp truy vấn vẫn hợp lệ.
+then the subquery is no longer tied to `r`. As long as **any Loan exists anywhere in the database**, all ReaderAccounts can be returned. That is a very easy logic error to overlook because query syntax remains valid.
 
-## 4. EXISTS với điều kiện nghiệp vụ
+## 4. EXISTS with Business Conditions
 
-Một thế mạnh lớn của `EXISTS` là cho phép kiểm tra **nhiều thuộc tính và điều kiện trên chính entity liên quan**.
+A major strength of `EXISTS` is checking **multiple attributes and conditions on the related entity itself**.
 
-### 4.1. Có ít nhất một lượt mượn chưa trả
+### 4.1. At Least One Unreturned Loan
 
 ```jpql
 SELECT r
@@ -217,11 +217,11 @@ WHERE EXISTS (
 ORDER BY r.id ASC
 ```
 
-Kết quả: **An, Chi**.
+Result: **An, Chi**.
 
-Bình và Dung không có Loan nào; lượt đã trả của An không được tính, nhưng An có một lượt chưa trả khác nên vẫn được chọn.
+Bình and Dung have no Loans; An's returned loan does not qualify, yet An has another unreturned loan and is still selected.
 
-### 4.2. Có ít nhất một lượt mượn quá hạn
+### 4.2. At Least One Overdue Loan
 
 ```jpql
 SELECT r
@@ -236,15 +236,15 @@ WHERE EXISTS (
 ORDER BY r.id ASC
 ```
 
-`:today` là `LocalDate` được bind khi gọi query.
+`:today` is a `LocalDate` bound when invoking the query.
 
-Kết quả với ngày 15/11/2026: **An**.
+Result as of 2026-11-15: **An**.
 
-Ở đây `IS NOT EMPTY` không đủ, vì câu hỏi không phải “có bất kỳ Loan nào?” mà là “có Loan **thỏa điều kiện quá hạn** không?”. Một truy vấn con tương quan giúp thể hiện chính xác tiêu chí đó.
+Here `IS NOT EMPTY` is insufficient, because the question is not "any Loan exists?" but "does a Loan **meeting the overdue criteria** exist?". A correlated subquery expresses that exact criterion.
 
-### 4.3. Kiểm tra sự tồn tại của một loại sách cụ thể
+### 4.3. Checking Existence of a Specific Book
 
-Nếu `Book` có thuộc tính `isbn`, có thể viết:
+If `Book` has an `isbn` attribute, you can write:
 
 ```jpql
 SELECT r
@@ -257,13 +257,13 @@ WHERE EXISTS (
 )
 ```
 
-Đây là câu hỏi “người đọc từng có lượt mượn sách với ISBN này hay chưa?”. Nó **khác** với “người đọc đã thêm sách đó vào favoriteBooks hay chưa”, vì lượt mượn và danh sách yêu thích là **hai quan hệ khác nhau**.
+This asks "has the reader ever had a loan for a book with this ISBN?". It **differs** from "has the reader added that book to favoriteBooks?", because loans and favorites lists are **two separate relationships**.
 
-## 5. NOT EXISTS: không có phần tử nào thỏa điều kiện
+## 5. NOT EXISTS: No Element Matches the Condition
 
-Dùng `NOT EXISTS` khi muốn phủ định **sự tồn tại của một hàng thỏa điều kiện**.
+Use `NOT EXISTS` when you want to negate **the existence of a matching row**.
 
-Ví dụ người đọc **không có lượt mượn quá hạn**:
+Example: readers **without overdue loans**:
 
 ```jpql
 SELECT r
@@ -278,13 +278,13 @@ WHERE NOT EXISTS (
 ORDER BY r.id ASC
 ```
 
-Kết quả: **Bình, Chi, Dung**.
+Result: **Bình, Chi, Dung**.
 
-Một điểm quan trọng: query này vẫn trả về **Bình và Dung dù họ không có lượt mượn**. Với người không có Loan, không tồn tại Loan quá hạn, nên điều kiện `NOT EXISTS` đúng.
+An important point: this query still returns **Bình and Dung even though they have no loans**. For someone with zero Loans, no overdue Loan exists, so `NOT EXISTS` holds true.
 
-### Nếu yêu cầu “có mượn, nhưng không quá hạn”?
+### What If the Requirement Is "Has Borrowed, but None Overdue"?
 
-Ta phải kết hợp **hai điều kiện**:
+We must combine **two conditions**:
 
 ```jpql
 SELECT r
@@ -304,29 +304,29 @@ AND NOT EXISTS (
 ORDER BY r.id ASC
 ```
 
-Kết quả: **Chi**; nếu An có ít nhất một quá hạn thì bị loại, còn Bình và Dung bị loại vì chưa từng mượn.
+Result: **Chi**; An has at least one overdue loan and is excluded, while Bình and Dung are excluded because they have never borrowed.
 
-Đây là cách tránh một lỗi về **logic chân lý với tập rỗng** (*vacuous truth*): “không tồn tại phần tử vi phạm” luôn đúng khi tập ban đầu rỗng, nhưng yêu cầu kinh doanh có thể còn muốn tập phải không rỗng.
+This avoids a **vacuous truth** error: "no violating element exists" is always true when the initial set is empty, whereas business rules may also require the set to be non-empty.
 
-### Phân biệt NOT EXISTS và NOT IN
+### Distinguishing NOT EXISTS and NOT IN
 
-`NOT EXISTS` là phủ định về sự tồn tại của **kết quả subquery**. `NOT IN` so sánh một giá trị với tập giá trị; nếu subquery chứa `NULL`, logic ba giá trị của SQL có thể gây kết quả không như dự đoán.
+`NOT EXISTS` negates the existence of **subquery results**. `NOT IN` compares a value against a value set; if the subquery contains `NULL`, SQL three-valued logic can yield unexpected results.
 
-Ví dụ, một truy vấn `NOT IN (SELECT l.reader.id ...)` cần cân nhắc nullability và semantics của tập giá trị. `NOT EXISTS` với điều kiện tương quan rõ thường dễ diễn đạt các bài toán **không có liên kết thỏa điều kiện** hơn.
+For example, a `NOT IN (SELECT l.reader.id ...)` query must consider nullability and value-set semantics. `NOT EXISTS` with clear correlation predicates is usually easier for expressing **no matching link exists** problems.
 
-Không kết luận `NOT EXISTS` luôn nhanh hơn `NOT IN` trên mọi DB; hãy kiểm tra SQL và execution plan của workload thực.
+Do not conclude `NOT EXISTS` is always faster than `NOT IN` on every DB; inspect SQL and execution plans for real workloads.
 
-## 6. MEMBER OF: phần tử cụ thể thuộc collection hay không?
+## 6. MEMBER OF: Does a Specific Element Belong to a Collection?
 
-`MEMBER OF` dùng để kiểm tra **giá trị bên trái có phải phần tử của collection bên phải** hay không.
+`MEMBER OF` checks whether **the left-hand value is an element of the right-hand collection**.
 
-Cú pháp:
+Syntax:
 
 ```jpql
 :element MEMBER OF entity.collectionProperty
 ```
 
-Ví dụ `ReaderAccount.favoriteBooks` là `Set<Book>`:
+Example where `ReaderAccount.favoriteBooks` is `Set<Book>`:
 
 ```jpql
 SELECT r
@@ -335,9 +335,9 @@ WHERE :book MEMBER OF r.favoriteBooks
 ORDER BY r.id ASC
 ```
 
-Nếu `:book` là entity `Book` đại diện cho *JPA Practical*, kết quả là **An, Bình**.
+If `:book` is the `Book` entity representing *JPA Practical*, the result is **An, Bình**.
 
-Trong Java, bind một entity Book:
+In Java, bind a Book entity:
 
 ```java
 Book book = em.getReference(Book.class, bookId);
@@ -355,27 +355,27 @@ List<ReaderAccount> fans = em.createQuery(
     .getResultList();
 ```
 
-### Quan trọng: Book entity khác Book ID
+### Important: Book Entity Differs from Book ID
 
-Vì `favoriteBooks` là `Set<Book>`, phần tử được kiểm tra có kiểu `Book`. Do đó, cách viết này **không đúng về kiểu**:
+Because `favoriteBooks` is `Set<Book>`, the tested element has type `Book`. Thus the following is **incorrectly typed**:
 
 ```java
-// Sai ý nghĩa: favoriteBooks chứa Book, không chứa Long.
+// Wrong semantics: favoriteBooks holds Book, not Long.
 query.setParameter("book", bookId);
 ```
 
-Nếu API chỉ có một ID `Long`, có thể lấy reference:
+If the API only has a `Long` ID, you can obtain a reference:
 
 ```java
 Book bookRef = em.getReference(Book.class, bookId);
 query.setParameter("book", bookRef);
 ```
 
-Hoặc dùng `JOIN`/`EXISTS` với điều kiện so sánh `b.id = :bookId`, trình bày ở phần sau.
+Or use `JOIN`/`EXISTS` comparing `b.id = :bookId`, shown later.
 
-`getReference` có thể không tải đầy đủ Book ngay lập tức, nhưng **không thay thế việc xác thực Book thực sự tồn tại hoặc người gọi có quyền truy cập**. Lỗi liên quan ID không tồn tại có thể xuất hiện khi proxy được truy cập hay thao tác persistence, tùy provider.
+`getReference` may not load the full Book immediately, yet **does not replace validating that the Book actually exists or that the caller has permission**. Errors related to non-existent IDs may surface when the proxy is accessed or on persistence operations, depending on the provider.
 
-### MEMBER OF không có nghĩa là Java Collection.contains()
+### MEMBER OF Does Not Mean Java Collection.contains()
 
 JPQL:
 
@@ -383,22 +383,22 @@ JPQL:
 :book MEMBER OF r.favoriteBooks
 ```
 
-được đánh giá theo semantics của JPA query/database. Nó **không đòi hỏi** ứng dụng phải tải toàn bộ `r.favoriteBooks` rồi chạy `Set.contains` trong JVM.
+is evaluated under JPA query/database semantics. It **does not require** the application to load the entire `r.favoriteBooks` and run `Set.contains` in the JVM.
 
-Ngược lại:
+Conversely:
 
 ```java
 ReaderAccount r = em.find(ReaderAccount.class, readerId);
 boolean favorite = r.getFavoriteBooks().contains(book);
 ```
 
-có thể khiến lazy collection được khởi tạo tùy provider/mapping. Khi chỉ cần kiểm tra quan hệ, dùng query rõ ràng là cách dễ dự đoán phạm vi dữ liệu hơn.
+can trigger lazy collection initialization depending on provider/mapping. When only checking relationships, using an explicit query makes data scope more predictable.
 
-## 7. MEMBER OF cho collection kiểu giá trị đơn giản
+## 7. MEMBER OF for Simple-Value Collections
 
-`MEMBER OF` không chỉ dành cho entity association. Nó có thể kiểm tra phần tử trong `@ElementCollection`.
+`MEMBER OF` is not limited to entity associations. It can check elements inside an `@ElementCollection`.
 
-Ví dụ `ReaderAccount` giữ các mã thể loại:
+For example, `ReaderAccount` holds genre codes:
 
 ```java
 @ElementCollection
@@ -410,7 +410,7 @@ Ví dụ `ReaderAccount` giữ các mã thể loại:
 private Set<String> interests = new HashSet<>();
 ```
 
-Truy vấn:
+Query:
 
 ```jpql
 SELECT r
@@ -435,19 +435,19 @@ List<ReaderAccount> javaReaders = em.createQuery(
     .getResultList();
 ```
 
-Kết quả trên dữ liệu ví dụ: **An, Bình**.
+Result on sample data: **An, Bình**.
 
-Ở đây `:genre` phải là giá trị `String`, vì `interests` chứa `String`, không phải entity `Genre`.
+Here `:genre` must be a `String` value, because `interests` contains `String`, not a `Genre` entity.
 
-### Lưu ý về chuỗi và chuẩn hóa
+### Note on Strings and Normalization
 
-Nếu mã thể loại có thể lưu `"java"`, `"JAVA"` hay `"Java"`, kết quả membership phụ thuộc giá trị và quy tắc so sánh ở DB. Khi nghiệp vụ muốn mã thể loại không phân biệt hoa/thường, nên **chuẩn hóa mã trước khi lưu và trước khi bind**, ví dụ chuyển sang uppercase theo quy tắc áp dụng nhất quán.
+If genre codes might be stored as `"java"`, `"JAVA"`, or `"Java"`, membership results depend on stored values and DB comparison rules. When business rules require case-insensitive genre codes, **normalize codes before storing and before binding**, e.g. uppercasing consistently.
 
-Không nên dựa vào một cơ chế collation không rõ ràng rồi giả định `"java"` và `"JAVA"` luôn bằng nhau trên mọi database.
+Do not rely on an unclear collation mechanism assuming `"java"` and `"JAVA"` are always equal across every database.
 
-## 8. NOT MEMBER OF: phủ định membership
+## 8. NOT MEMBER OF: Negating Membership
 
-Cú pháp:
+Syntax:
 
 ```jpql
 SELECT r
@@ -456,39 +456,39 @@ WHERE :book NOT MEMBER OF r.favoriteBooks
 ORDER BY r.id ASC
 ```
 
-Nếu `:book` là *JPA Practical*, kết quả là **Chi, Dung**.
+If `:book` is *JPA Practical*, the result is **Chi, Dung**.
 
-- Chi có favorite khác (*Algorithms*) nhưng không có *JPA Practical*.
-- Dung không có favorite nào, nên sách đó cũng không là thành viên của collection.
+- Chi has another favorite (*Algorithms*) but not *JPA Practical*.
+- Dung has no favorites, so that book is not a member of the collection either.
 
-Đây là phép phủ định trên **phần tử cụ thể**, không phải điều kiện collection rỗng.
+This negates membership of **a specific element**, not an empty-collection condition.
 
-So sánh:
+Compare:
 
 ```jpql
--- Reader không thích JPA Practical.
+-- Reader does not favorite JPA Practical.
 WHERE :book NOT MEMBER OF r.favoriteBooks
 
--- Reader không có bất kỳ sách yêu thích nào.
+-- Reader has no favorite books at all.
 WHERE r.favoriteBooks IS EMPTY
 ```
 
-Hai query khác nhau: Chi thỏa query thứ nhất nhưng không thỏa query thứ hai vì Chi có *Algorithms* trong favorites.
+The two queries differ: Chi satisfies the first query but not the second because Chi has *Algorithms* in favorites.
 
-### Kiểu dữ liệu không khớp là lỗi thiết kế query
+### Type Mismatch Is a Query Design Error
 
-Không dùng:
+Do not use:
 
 ```jpql
--- Sai kiểu: r.favoriteBooks chứa Book, không chứa String title.
+-- Type error: r.favoriteBooks holds Book, not String title.
 WHERE :bookTitle MEMBER OF r.favoriteBooks
 ```
 
-Nếu muốn hỏi về thuộc tính của phần tử, dùng `EXISTS` hoặc `JOIN` với điều kiện `b.title = :bookTitle`, chứ không so sánh một String với entity collection.
+If asking about an element's attribute, use `EXISTS` or `JOIN` with `b.title = :bookTitle`, rather than comparing a String against an entity collection.
 
-## 9. IS EMPTY: collection không chứa phần tử nào
+## 9. IS EMPTY: Collection Contains Zero Elements
 
-`IS EMPTY` kiểm tra trạng thái **rỗng của collection-valued path**.
+`IS EMPTY` checks the **emptiness of a collection-valued path**.
 
 ```jpql
 SELECT r
@@ -497,11 +497,11 @@ WHERE r.loans IS EMPTY
 ORDER BY r.id ASC
 ```
 
-Kết quả: **Bình, Dung**.
+Result: **Bình, Dung**.
 
-Truy vấn này không yêu cầu `Loan` phải đáp ứng điều kiện ngày hạn hay trạng thái trả sách: chỉ cần một Loan bất kỳ tồn tại thì collection không còn rỗng.
+This query does not require `Loan` to satisfy due-date or return-status conditions: as soon as any Loan exists, the collection is no longer empty.
 
-Kiểm tra collection yêu thích:
+Checking favorites collection:
 
 ```jpql
 SELECT r
@@ -510,9 +510,9 @@ WHERE r.favoriteBooks IS EMPTY
 ORDER BY r.id ASC
 ```
 
-Kết quả: **Dung**.
+Result: **Dung**.
 
-Kiểm tra collection thể loại:
+Checking interests collection:
 
 ```jpql
 SELECT r
@@ -521,31 +521,31 @@ WHERE r.interests IS EMPTY
 ORDER BY r.id ASC
 ```
 
-Kết quả cũng là **Dung**.
+Result is also **Dung**.
 
-### IS EMPTY không phải IS NULL
+### IS EMPTY Is Not IS NULL
 
-Đây là nhầm lẫn quan trọng:
+This is an important confusion:
 
 ```jpql
 r.loans IS EMPTY
 ```
 
-là kiểm tra **collection không có phần tử liên kết**.
+checks that **the collection has no linked elements**.
 
-Trong khi:
+Whereas:
 
 ```jpql
 r.loans IS NULL
 ```
 
-không phải cách diễn đạt kiểm tra một quan hệ collection rỗng trong JPQL. `IS NULL` thích hợp cho **single-valued path**, ví dụ `l.book IS NULL` nếu mapping cho phép, hoặc `p.reviewedAt IS NULL` khi field có thể null.
+is not the way to check an empty collection relationship in JPQL. `IS NULL` is suited to **single-valued paths**, such as `l.book IS NULL` if mapping allows it, or `p.reviewedAt IS NULL` for a nullable field.
 
-Trong Java, một collection có thể được khởi tạo `new ArrayList<>()`; khi JPA quản lý collection, đối tượng runtime có thể là một wrapper lazy. Trạng thái object collection có bị `null` trong Java không **không phải** ngữ nghĩa mà `IS EMPTY` kiểm tra trong database.
+In Java, a collection may be initialized as `new ArrayList<>()`; when JPA manages the collection, the runtime object may be a lazy wrapper. Whether the Java collection object is `null` **is not** the semantics `IS EMPTY` checks in the database.
 
-## 10. IS NOT EMPTY: có ít nhất một phần tử
+## 10. IS NOT EMPTY: At Least One Element Exists
 
-Dùng `IS NOT EMPTY` khi chỉ cần biết collection có phần tử:
+Use `IS NOT EMPTY` when you only need to know whether a collection has elements:
 
 ```jpql
 SELECT r
@@ -554,9 +554,9 @@ WHERE r.loans IS NOT EMPTY
 ORDER BY r.id ASC
 ```
 
-Kết quả: **An, Chi**.
+Result: **An, Chi**.
 
-Tương tự:
+Similarly:
 
 ```jpql
 SELECT r
@@ -565,11 +565,11 @@ WHERE r.favoriteBooks IS NOT EMPTY
 ORDER BY r.id ASC
 ```
 
-Kết quả: **An, Bình, Chi**.
+Result: **An, Bình, Chi**.
 
-### IS NOT EMPTY so với EXISTS
+### IS NOT EMPTY Compared to EXISTS
 
-Hai truy vấn sau có cùng ý định với mô hình ví dụ:
+The following two queries share the same intent on the example model:
 
 ```jpql
 SELECT r
@@ -587,33 +587,33 @@ WHERE EXISTS (
 )
 ```
 
-`IS NOT EMPTY` dễ đọc hơn khi chỉ hỏi **có bất kỳ phần tử**. `EXISTS` linh hoạt hơn khi phải bổ sung điều kiện của `Loan`.
+`IS NOT EMPTY` is easier to read when only asking **whether any element exists**. `EXISTS` is more flexible when additional `Loan` conditions must be added.
 
-Không được suy ra rằng hai truy vấn sẽ có **chính xác cùng chuỗi SQL hoặc plan** trên mọi provider/DB. Cần quan sát query plan khi dùng ở đường đi dữ liệu có tải lớn.
+Do not infer that the two queries produce **the exact same SQL string or plan** on every provider/DB. Inspect query plans on high-load data paths.
 
-## 11. EXISTS, MEMBER OF và IS EMPTY giống và khác nhau ở đâu?
+## 11. How Do EXISTS, MEMBER OF, and IS EMPTY Compare?
 
-| Yêu cầu | Biểu thức ưu tiên | Ví dụ |
+| Requirement | Preferred Expression | Example |
 |---|---|---|
-| Có bất kỳ Loan nào | `IS NOT EMPTY` hoặc `EXISTS` | `r.loans IS NOT EMPTY` |
-| Không có Loan nào | `IS EMPTY` | `r.loans IS EMPTY` |
-| Có Loan quá hạn | `EXISTS` có điều kiện | `EXISTS (SELECT l.id FROM Loan l WHERE l.reader=r AND l.dueDate < :today AND l.returned=false)` |
-| Không có Loan quá hạn | `NOT EXISTS` | Phủ định truy vấn con lọc overdue |
-| Book X thuộc favorites | `MEMBER OF` | `:book MEMBER OF r.favoriteBooks` |
-| Book X không thuộc favorites | `NOT MEMBER OF` | `:book NOT MEMBER OF r.favoriteBooks` |
-| Mã String X thuộc interests | `MEMBER OF` | `:genre MEMBER OF r.interests` |
-| Không có bất kỳ interest | `IS EMPTY` | `r.interests IS EMPTY` |
-| Có Loan của một Book theo ISBN | `EXISTS` hoặc `JOIN` | Điều kiện `l.book.isbn = :isbn` |
+| Has any Loan | `IS NOT EMPTY` or `EXISTS` | `r.loans IS NOT EMPTY` |
+| Has no Loans | `IS EMPTY` | `r.loans IS EMPTY` |
+| Has overdue Loan | Conditional `EXISTS` | `EXISTS (SELECT l.id FROM Loan l WHERE l.reader=r AND l.dueDate < :today AND l.returned=false)` |
+| Has no overdue Loan | `NOT EXISTS` | Negated subquery filtering overdue |
+| Book X in favorites | `MEMBER OF` | `:book MEMBER OF r.favoriteBooks` |
+| Book X not in favorites | `NOT MEMBER OF` | `:book NOT MEMBER OF r.favoriteBooks` |
+| String code X in interests | `MEMBER OF` | `:genre MEMBER OF r.interests` |
+| Has no interests at all | `IS EMPTY` | `r.interests IS EMPTY` |
+| Has Loan of Book by ISBN | `EXISTS` or `JOIN` | Condition `l.book.isbn = :isbn` |
 
-Điểm chung: cả ba đều có thể kiểm tra quan hệ **ngay trong query**, không bắt buộc mang toàn bộ object graph về ứng dụng.
+Commonality: all three can check relationships **right inside the query**, without forcing the entire object graph into the application.
 
-Điểm khác: `MEMBER OF` đòi hỏi **một phần tử xác định và collection path**, `IS EMPTY` kiểm tra **độ rỗng**, còn `EXISTS` kiểm tra **kết quả của một subquery tùy ý**.
+Differences: `MEMBER OF` requires **a specific element and collection path**, `IS EMPTY` checks **emptiness**, and `EXISTS` checks **the result of an arbitrary subquery**.
 
-## 12. Ví dụ entity đầy đủ: Book
+## 12. Complete Entity Example: Book
 
-Ví dụ Java SE sử dụng Java 17+, Jakarta Persistence 3.1, Hibernate ORM và H2.
+Java SE example using Java 17+, Jakarta Persistence 3.1, Hibernate ORM, and H2.
 
-Tệp `src/main/java/demo/Book.java`:
+File `src/main/java/demo/Book.java`:
 
 ```java
 package demo;
@@ -667,11 +667,11 @@ public class Book {
 }
 ```
 
-Book là entity độc lập. Một cuốn sách có thể được nhiều Reader yêu thích và xuất hiện trong nhiều Loan. Vì vậy không bật `CascadeType.REMOVE` trên `favoriteBooks` chỉ để JPA “dọn liên kết”: xóa một Reader không có nghĩa phải xóa Book khỏi danh mục thư viện.
+Book is an independent entity. One book can be favorited by many Readers and appear in many Loans. Therefore, do not enable `CascadeType.REMOVE` on `favoriteBooks` just to let JPA "clean up links": deleting a Reader must not delete Books from the library catalog.
 
-## 13. Ví dụ entity đầy đủ: ReaderAccount
+## 13. Complete Entity Example: ReaderAccount
 
-Tệp `src/main/java/demo/ReaderAccount.java`:
+File `src/main/java/demo/ReaderAccount.java`:
 
 ```java
 package demo;
@@ -804,20 +804,20 @@ public class ReaderAccount {
 }
 ```
 
-Giải thích các quan hệ:
+Explanation of relationships:
 
-- `loans` là `@OneToMany(mappedBy = "reader")`; phía `Loan.reader` quản lý FK.
-- `favoriteBooks` là `@ManyToMany`; bảng nối `reader_favorite_book` giữ các cặp reader–book.
-- `interests` là `@ElementCollection`, dùng bảng `reader_interest` để lưu các String.
-- Các getter trả collection chỉ đọc để người gọi không vô tình thao tác sai mô hình.
-- `CascadeType.PERSIST` trên `loans` phục vụ tạo Reader cùng Loan trong ví dụ. **Không cascade REMOVE** tùy tiện vì nhật ký lượt mượn trong hệ thống thật có thể cần bảo toàn/audit.
-- Không khai báo cascade trên favoriteBooks vì Book là entity độc lập được nhiều Reader sử dụng.
+- `loans` is `@OneToMany(mappedBy = "reader")`; the `Loan.reader` side owns the FK.
+- `favoriteBooks` is `@ManyToMany`; join table `reader_favorite_book` holds reader–book pairs.
+- `interests` is `@ElementCollection`, using table `reader_interest` to store Strings.
+- Getters return read-only collections so callers cannot accidentally mutate the model improperly.
+- `CascadeType.PERSIST` on `loans` assists creating a Reader alongside Loans in the example. **Do not cascade REMOVE** carelessly because loan history in real systems may require preservation/auditing.
+- No cascade is declared on favoriteBooks since Book is an independent entity shared by many Readers.
 
-Một lưu ý về `Set<Book>`: trong ví dụ ta dùng object Book managed từ cùng `EntityManager` khi thêm favorite, nên `HashSet` nhận diện những reference tương ứng theo mặc định identity. Nếu ứng dụng thường trộn detached objects/proxy đại diện cùng ID, phải thiết kế `equals/hashCode` phù hợp với vòng đời ID và provider; không dựa vào `Set` để thay thế unique constraint trong DB.
+A note on `Set<Book>`: in the example we use managed Book objects from the same `EntityManager` when adding favorites, so `HashSet` recognizes corresponding references by default identity. If an application routinely mixes detached objects/proxies representing the same ID, design `equals/hashCode` carefully around ID lifecycle and provider; do not rely on `Set` to replace DB unique constraints.
 
-## 14. Ví dụ entity đầy đủ: Loan
+## 14. Complete Entity Example: Loan
 
-Tệp `src/main/java/demo/Loan.java`:
+File `src/main/java/demo/Loan.java`:
 
 ```java
 package demo;
@@ -897,11 +897,11 @@ public class Loan {
 }
 ```
 
-Ở đây các field `returned` và `dueDate` là dữ liệu giúp `EXISTS` lọc **những Loan phù hợp**, thay vì chỉ kiểm tra collection có phần tử.
+Here fields `returned` and `dueDate` provide the data allowing `EXISTS` to filter **matching Loans**, rather than merely checking whether the collection has elements.
 
-## 15. Cấu hình dự án Java SE và persistence.xml
+## 15. Java SE Project Configuration and persistence.xml
 
-Cấu trúc mẫu:
+Sample layout:
 
 ```text
 jpql-relation-predicates/
@@ -918,7 +918,7 @@ jpql-relation-predicates/
                 └── persistence.xml
 ```
 
-`pom.xml` minh họa:
+Illustrative `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -973,7 +973,7 @@ jpql-relation-predicates/
 </project>
 ```
 
-Tệp `src/main/resources/META-INF/persistence.xml`:
+File `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1005,13 +1005,13 @@ Tệp `src/main/resources/META-INF/persistence.xml`:
 </persistence>
 ```
 
-`drop-and-create` chỉ phù hợp cho **demo/test** vì có thể **xóa toàn bộ dữ liệu**. Ứng dụng production nên sử dụng migration, kiểm tra schema, index và constraint theo cơ sở dữ liệu mục tiêu.
+`drop-and-create` is suitable only for **demos/tests** because it can **delete all data**. Production applications should use migrations and verify schemas, indexes, and constraints on the target database.
 
-Dependency version ở đây là một bộ minh họa cùng thế hệ Jakarta Persistence; không mang ý nghĩa là các bản phát hành mới nhất.
+Dependency versions here are an illustrative set from the same Jakarta Persistence generation; they do not imply being the latest releases.
 
-## 16. Chương trình Main: tạo dữ liệu và chạy cả ba loại điều kiện
+## 16. Main Program: Seeding Data and Running All Three Condition Types
 
-Tệp `src/main/java/demo/Main.java`:
+File `src/main/java/demo/Main.java`:
 
 ```java
 package demo;
@@ -1081,8 +1081,8 @@ public class Main {
 
                 ReaderAccount dung = new ReaderAccount("Dung");
 
-                // CascadeType.PERSIST trên Reader.loans
-                // lưu các Loan mới cùng Reader.
+                // CascadeType.PERSIST on Reader.loans
+                // persists new Loans together with Reader.
                 em.persist(an);
                 em.persist(binh);
                 em.persist(chi);
@@ -1246,13 +1246,13 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn compile exec:java
 ```
 
-Kết quả chính dự kiến, bỏ qua log của JPA provider:
+Expected main output, ignoring JPA provider logs:
 
 ```text
 EXISTS active loan => An, Chi
@@ -1264,15 +1264,15 @@ IS EMPTY favorites => Dung
 Has loans but none overdue => Chi
 ```
 
-Đây là kết quả của **bộ dữ liệu minh họa và ngày tham chiếu cố định**, không phải dữ liệu trực tiếp từ một hệ thống thư viện thật.
+These are the results of **the illustrative dataset and fixed reference date**, not live data from an actual library system.
 
-### Vì sao có ORDER BY r.id?
+### Why Include ORDER BY r.id?
 
-Các truy vấn kiểm tra quan hệ không tự cam kết thứ tự. `ORDER BY r.id` giúp trình tự hiển thị ổn định theo primary key khi bộ dữ liệu không đổi. Không có `ORDER BY`, cùng một tập Reader có thể được trả về theo nhiều thứ tự tùy execution plan.
+Relationship-check queries do not guarantee ordering on their own. `ORDER BY r.id` keeps display order stable by primary key when the dataset does not change. Without `ORDER BY`, the same Reader set can be returned in varying orders depending on the execution plan.
 
-## 17. Viết tương đương bằng JOIN: khi nào cần DISTINCT?
+## 17. Writing Equivalent Queries with JOIN: When Is DISTINCT Needed?
 
-Một câu kiểm tra **có Loan chưa trả** có thể được viết qua `JOIN`:
+Checking **has unreturned Loan** can also be written using `JOIN`:
 
 ```jpql
 SELECT DISTINCT r
@@ -1282,9 +1282,9 @@ WHERE l.returned = false
 ORDER BY r.id
 ```
 
-Vì một Reader có thể có **nhiều Loan chưa trả**, phép join có thể tạo **nhiều hàng SQL cho cùng Reader**. `DISTINCT` diễn đạt ý định lấy mỗi Reader một lần trong kết quả.
+Because one Reader can have **multiple unreturned Loans**, the join can produce **multiple SQL rows for the same Reader**. `DISTINCT` expresses the intent to retrieve each Reader once in the result.
 
-Còn bản `EXISTS`:
+Meanwhile, the `EXISTS` version:
 
 ```jpql
 SELECT r
@@ -1297,17 +1297,17 @@ WHERE EXISTS (
 ORDER BY r.id
 ```
 
-không tạo việc nhân bản Reader ở kết quả ngoài vì subquery chỉ dùng làm điều kiện boolean.
+does not multiply Reader in the outer result because the subquery serves purely as a boolean condition.
 
-### Không có quy tắc EXISTS luôn nhanh hơn JOIN
+### There Is No Rule That EXISTS Is Always Faster Than JOIN
 
-Optimizer của database có thể chuyển truy vấn tồn tại thành **semi-join** hoặc chọn execution plan khác. `JOIN DISTINCT` đôi khi hiệu quả tùy index, số lượng hàng và điều kiện lọc; `EXISTS` thường diễn đạt mục đích rõ hơn và tránh phải nghĩ tới việc loại duplicate ở tầng root.
+The database optimizer can convert existence queries into **semi-joins** or pick another execution plan. `JOIN DISTINCT` can sometimes be effective depending on indexes, row counts, and filter conditions; `EXISTS` usually expresses intent more clearly and avoids thinking about root deduplication.
 
-Hãy đo trên dữ liệu thực tế bằng `EXPLAIN`/`EXPLAIN ANALYZE`, SQL log và thống kê hàng trả về. Không kết luận dựa trên số dòng JPQL.
+Measure on real data with `EXPLAIN`/`EXPLAIN ANALYZE`, SQL logs, and returned row statistics. Do not judge based on JPQL line count.
 
-### JOIN phù hợp khi cần dữ liệu từ entity liên quan
+### JOIN Is Appropriate When Data from the Related Entity Is Needed
 
-Nếu muốn hiển thị **cả Reader và từng Loan thỏa điều kiện**:
+If you want to display **both the Reader and each matching Loan**:
 
 ```jpql
 SELECT r, l
@@ -1317,11 +1317,11 @@ WHERE l.returned = false
 ORDER BY r.id, l.id
 ```
 
-thì `JOIN` và kết quả `Object[]`/DTO có ý nghĩa vì ứng dụng cần dữ liệu cả hai phía. Khi chỉ hỏi “Reader có Loan phù hợp không?”, `EXISTS` là lựa chọn dễ biểu đạt hơn.
+then `JOIN` and an `Object[]`/DTO result make sense because the application needs data from both sides. When only asking "does the Reader have a matching Loan?", `EXISTS` is more expressive.
 
-## 18. MEMBER OF tương đương JOIN như thế nào?
+## 18. How Does MEMBER OF Correspond to JOIN?
 
-Hai truy vấn dưới đây có mục đích tương đương trên mô hình `favoriteBooks`:
+The two queries below have equivalent intent on the `favoriteBooks` model:
 
 ```jpql
 SELECT r
@@ -1338,7 +1338,7 @@ WHERE b = :book
 ORDER BY r.id
 ```
 
-Nếu chỉ có `bookId` dạng Long và không muốn tạo entity reference, có thể viết:
+If you only have a `Long` `bookId` and do not want to create an entity reference, you can write:
 
 ```jpql
 SELECT DISTINCT r
@@ -1365,18 +1365,18 @@ List<ReaderAccount> readers = em.createQuery(
     .getResultList();
 ```
 
-**Lựa chọn thực tế:**
+**Practical choices:**
 
-- Đã có entity `Book` và cần diễn đạt membership rõ ràng → `MEMBER OF`.
-- Chỉ có ID và muốn lọc theo thuộc tính khác của Book → `JOIN`/`EXISTS` với `b.id` và các điều kiện liên quan.
-- Cần trả thông tin của Book cùng Reader → `JOIN` + DTO.
-- Chỉ cần biết có tồn tại liên kết trên bảng nối → dùng cấu trúc quan hệ được mapping hoặc SQL trực tiếp khi có yêu cầu đặc biệt.
+- Already have `Book` entity and want clear membership semantics → `MEMBER OF`.
+- Only have ID and want to filter by other Book attributes → `JOIN`/`EXISTS` with `b.id` and relevant conditions.
+- Need to return Book details alongside Reader → `JOIN` + DTO.
+- Only need to check link existence on join table → use the mapped relationship structure or direct SQL when special requirements exist.
 
-Không mặc định rằng `MEMBER OF` phải tải nguyên collection vào JVM; nó là biểu thức trong query.
+Do not assume `MEMBER OF` must load the whole collection into the JVM; it is a query expression.
 
-## 19. IS EMPTY tương đương NOT EXISTS như thế nào?
+## 19. How Does IS EMPTY Correspond to NOT EXISTS?
 
-Với `ReaderAccount.loans`:
+With `ReaderAccount.loans`:
 
 ```jpql
 SELECT r
@@ -1384,7 +1384,7 @@ FROM ReaderAccount r
 WHERE r.loans IS EMPTY
 ```
 
-có thể biểu đạt bằng:
+can be expressed as:
 
 ```jpql
 SELECT r
@@ -1396,12 +1396,12 @@ WHERE NOT EXISTS (
 )
 ```
 
-Hai query đều tìm Reader **không có bất kỳ Loan nào**.
+Both queries find Readers **with no Loans at all**.
 
-Nhưng đây không phải tương đương:
+However, this is not equivalent:
 
 ```jpql
--- Không có Loan chưa trả.
+-- No unreturned Loans.
 WHERE NOT EXISTS (
     SELECT l.id
     FROM Loan l
@@ -1410,9 +1410,9 @@ WHERE NOT EXISTS (
 )
 ```
 
-Query thứ ba vẫn chấp nhận người có Loan **đã trả hết**; `r.loans IS EMPTY` chỉ chấp nhận người **không có Loan nào**.
+The third query still accepts readers whose Loans are **all returned**; `r.loans IS EMPTY` only accepts readers with **zero Loans**.
 
-### Không dùng JOIN thông thường để tìm collection rỗng
+### Do Not Use Regular JOIN to Find Empty Collections
 
 `INNER JOIN`:
 
@@ -1422,9 +1422,9 @@ FROM ReaderAccount r
 JOIN r.loans l
 ```
 
-chỉ cho các Reader có ít nhất một Loan, nên **không thể** dùng nó để lấy người chưa mượn.
+returns only Readers with at least one Loan, so it **cannot** be used to find non-borrowers.
 
-Có thể dùng `LEFT JOIN` và điều kiện kiểm tra phía con không tồn tại:
+You can use `LEFT JOIN` and check that the child side does not exist:
 
 ```jpql
 SELECT r
@@ -1433,11 +1433,11 @@ LEFT JOIN r.loans l
 WHERE l.id IS NULL
 ```
 
-nhưng `IS EMPTY` hoặc `NOT EXISTS` thường diễn đạt trực tiếp ý định hơn. Với các điều kiện phức tạp, đặt predicate vào `WHERE` sau `LEFT JOIN` có thể vô tình làm thay đổi semantics của outer join; cần hiểu thật rõ điều kiện trên phía nullable.
+but `IS EMPTY` or `NOT EXISTS` usually expresses intent more directly. With complex conditions, placing predicates in `WHERE` after `LEFT JOIN` can inadvertently alter outer join semantics; you must understand conditions on the nullable side thoroughly.
 
-## 20. SIZE, COUNT và quan hệ rỗng
+## 20. SIZE, COUNT, and Empty Relationships
 
-JPA còn có hàm `SIZE(collection)`:
+JPA also provides the `SIZE(collection)` function:
 
 ```jpql
 SELECT r
@@ -1445,17 +1445,17 @@ FROM ReaderAccount r
 WHERE SIZE(r.loans) = 0
 ```
 
-Trong nhiều trường hợp, nó có cùng ý định với:
+In many cases, it carries the same intent as:
 
 ```jpql
 WHERE r.loans IS EMPTY
 ```
 
-Nhưng mục tiêu của `SIZE` là cung cấp **số phần tử**, còn `IS EMPTY` biểu đạt **kiểm tra rỗng**. Không nên mặc định chúng sinh cùng SQL hoặc có chi phí bằng nhau.
+Yet `SIZE`'s goal is to yield **element count**, whereas `IS EMPTY` expresses an **emptiness check**. Do not assume they generate the exact same SQL or carry equal cost.
 
-### Khi cần nhiều hơn một phần tử
+### When More Than One Element Is Needed
 
-Ví dụ người đọc có ít nhất ba Loan:
+Example: readers with at least three Loans:
 
 ```jpql
 SELECT r
@@ -1463,7 +1463,7 @@ FROM ReaderAccount r
 WHERE SIZE(r.loans) >= 3
 ```
 
-Hoặc truy vấn tổng hợp:
+Or an aggregate query:
 
 ```jpql
 SELECT r.id, COUNT(l)
@@ -1473,21 +1473,21 @@ GROUP BY r.id
 HAVING COUNT(l) >= 3
 ```
 
-Khi cần đếm, `SIZE`/`COUNT` phù hợp về ý nghĩa; khi chỉ cần **có hay không**, `EXISTS`/`IS EMPTY` thường rõ hơn và có thể cho DB cơ hội tối ưu phép tồn tại.
+When counting is needed, `SIZE`/`COUNT` fit semantically; when only asking **present or absent**, `EXISTS`/`IS EMPTY` are usually clearer and let the DB optimize existence checks.
 
-### COUNT(*) không phải EXISTS
+### COUNT(*) Is Not EXISTS
 
-`COUNT` yêu cầu tính số lượng theo query, còn `EXISTS` chỉ yêu cầu xác định **có kết quả hay không**. Database có thể tối ưu hai phép khác nhau. Đặc biệt với tập rất lớn, không cần bắt DB đếm mọi phần tử chỉ để phân biệt 0 và lớn hơn 0, trừ khi query plan cho thấy phương án đếm phù hợp hơn trong workload đó.
+`COUNT` requires counting per query, whereas `EXISTS` only asks **whether any result exists**. Databases can optimize the two differently. Especially on very large sets, do not force the DB to count all elements merely to distinguish 0 from > 0, unless query plans show counting is superior for that workload.
 
-## 21. NULL và logic ba giá trị
+## 21. NULL and Three-Valued Logic
 
-SQL/JPQL không chỉ có true/false với mọi phép so sánh. Khi liên quan `NULL`, có thể phát sinh kết quả **UNKNOWN** và điều kiện `WHERE` chỉ giữ những hàng mà predicate đánh giá là true.
+SQL/JPQL does not yield only true/false for every comparison. When `NULL` is involved, **UNKNOWN** can result, and `WHERE` keeps only rows where the predicate evaluates to true.
 
-### EXISTS với NULL
+### EXISTS with NULL
 
-`EXISTS` chỉ xét **subquery có hàng hay không**, không xét giá trị được chọn có `NULL` hay không.
+`EXISTS` inspects only **whether the subquery returns rows**, not whether selected values are `NULL`.
 
-Ví dụ:
+Example:
 
 ```jpql
 EXISTS (
@@ -1497,38 +1497,38 @@ EXISTS (
 )
 ```
 
-Ngay cả nếu một cột kết quả được phép NULL, nếu subquery có một hàng thì `EXISTS` vẫn true. Trong mô hình ví dụ `dueDate` không nullable nên vấn đề đó không phát sinh, nhưng ý nghĩa của `EXISTS` vẫn như trên.
+Even if a result column were nullable, as long as the subquery has a row, `EXISTS` is true. In the example model `dueDate` is non-nullable so that issue does not arise, yet the semantics of `EXISTS` remain as stated.
 
-### So sánh NULL trong predicate
+### NULL Comparisons in Predicates
 
-Không dùng:
+Do not use:
 
 ```jpql
--- Sai khi muốn kiểm tra giá trị NULL.
+-- Wrong when checking for NULL values.
 l.dueDate = NULL
 ```
 
-Thay bằng:
+Replace with:
 
 ```jpql
 l.dueDate IS NULL
 ```
 
-Trong query quá hạn, ta đã định nghĩa `dueDate` `nullable=false` nên điều kiện `l.dueDate < :today` có ý nghĩa rõ. Nếu ngày hạn có thể NULL, phải quy định “không có dueDate” có được coi là quá hạn hay không và dùng `IS NULL`/`OR` phù hợp.
+In the overdue query, we defined `dueDate` as `nullable=false`, so `l.dueDate < :today` has clear meaning. If due dates could be NULL, define whether "no dueDate" counts as overdue and use `IS NULL`/`OR` appropriately.
 
-### MEMBER OF và NULL
+### MEMBER OF and NULL
 
-Khi phần tử cần kiểm tra là `null`, hoặc collection giá trị chứa `NULL`, không nên suy ra phép membership luôn hành xử như Java `Set.contains(null)`. Ngữ nghĩa JPQL/SQL có thể dựa trên logic ba giá trị và cách provider xử lý collection. Với API nghiệp vụ, **validate phần tử đầu vào không null** nếu không có một yêu cầu rõ ràng cần xử lý null membership.
+When the tested element is `null`, or a value collection contains `NULL`, do not assume membership always behaves like Java `Set.contains(null)`. JPQL/SQL semantics can rely on three-valued logic and provider collection handling. In business APIs, **validate that input elements are non-null** unless there is an explicit requirement to handle null membership.
 
-Nếu muốn tìm entity mà association đơn trị thiếu liên kết, dùng `IS NULL` trên single-valued path; nếu muốn tìm collection không có phần tử, dùng `IS EMPTY`.
+To find entities where a single-valued association lacks a link, use `IS NULL` on the single-valued path; to find collections with zero elements, use `IS EMPTY`.
 
-## 22. NOT EXISTS và bài toán “mọi phần tử đều thỏa”
+## 22. NOT EXISTS and the "Every Element Satisfies" Problem
 
-Trong logic tập hợp, phát biểu:
+In set logic, the statement:
 
-> Tất cả lượt mượn chưa trả của người đọc đều chưa quá hạn.
+> All of the reader's unreturned loans are not overdue yet.
 
-có thể viết bằng cách phủ định sự tồn tại của **một phần tử vi phạm**:
+can be written by negating the existence of **a violating element**:
 
 ```jpql
 SELECT r
@@ -1542,13 +1542,13 @@ WHERE NOT EXISTS (
 )
 ```
 
-Cách đọc là:
+Reading:
 
-> Không tồn tại lượt mượn chưa trả nào có ngày hạn trước hôm nay.
+> There does not exist an unreturned loan whose due date is before today.
 
-Nhưng như đã nêu, người **không có lượt mượn** cũng thỏa.
+However, as noted, someone with **no loans** also qualifies.
 
-Nếu nghiệp vụ đòi “đang có ít nhất một lượt mượn chưa trả và mọi lượt đó đều chưa quá hạn”:
+If the business requires "currently has at least one unreturned loan and none of them are overdue":
 
 ```jpql
 SELECT r
@@ -1569,14 +1569,14 @@ AND NOT EXISTS (
 ORDER BY r.id
 ```
 
-Đây là mẫu quan trọng để diễn đạt điều kiện **“mọi phần tử trong tập thỏa P”** bằng `NOT EXISTS` của một **phản ví dụ**, kết hợp `EXISTS` nếu không muốn chấp nhận tập rỗng.
+This is an important pattern for expressing **"every element in the set satisfies P"** via `NOT EXISTS` of a **counterexample**, combined with `EXISTS` when empty sets should not be accepted.
 
-### Tránh nhầm điều kiện “có một” và “mọi”
+### Avoid Confusing "There Exists One" and "Every"
 
-Hai câu sau khác nhau:
+These two are different:
 
 ```jpql
--- Có ít nhất một Loan đúng hạn.
+-- Has at least one on-time Loan.
 EXISTS (
     SELECT l.id FROM Loan l
     WHERE l.reader = r AND l.dueDate >= :today
@@ -1584,7 +1584,7 @@ EXISTS (
 ```
 
 ```jpql
--- Không có Loan chưa trả nào quá hạn.
+-- Has no unreturned overdue Loans.
 NOT EXISTS (
     SELECT l.id FROM Loan l
     WHERE l.reader = r
@@ -1593,13 +1593,13 @@ NOT EXISTS (
 )
 ```
 
-Người đọc có cả một Loan đúng hạn và một Loan quá hạn sẽ thỏa câu thứ nhất, nhưng **không thỏa** câu thứ hai.
+A reader with one on-time Loan and one overdue Loan satisfies the first, but **does not satisfy** the second.
 
-## 23. EXISTS lồng nhau và quan hệ nhiều bước
+## 23. Nested EXISTS and Multi-Step Relationships
 
-Trong các truy vấn phức tạp, điều kiện tồn tại có thể liên quan nhiều entity.
+In complex queries, existence conditions can span multiple entities.
 
-Ví dụ tìm Reader đã mượn ít nhất một cuốn sách **đồng thời** đã đánh dấu chính cuốn đó là yêu thích:
+Example: find Readers who have borrowed at least one book **and** have also favorited that exact book:
 
 ```jpql
 SELECT r
@@ -1613,30 +1613,30 @@ WHERE EXISTS (
 ORDER BY r.id
 ```
 
-Câu hỏi này không phải “Reader có Loan bất kỳ và có favorite bất kỳ”. Nó yêu cầu **cùng một Book** là đối tượng của Loan và thành viên của favorites.
+This question is not "Reader has any Loan and any favorite". It requires **the same Book** to be the Loan's book and a member of favorites.
 
-Trên dữ liệu ví dụ:
+On the sample data:
 
-- An có Loan tới *Clean Code* và *JPA Practical*, đồng thời thích cả hai → thỏa.
-- Chi có Loan *Algorithms* và thích *Algorithms* → thỏa.
-- Bình không có Loan → không thỏa.
-- Dung không có Loan → không thỏa.
+- An has Loans for *Clean Code* and *JPA Practical*, and favorites both → qualifies.
+- Chi has a Loan for *Algorithms* and favorites *Algorithms* → qualifies.
+- Bình has no Loans → does not qualify.
+- Dung has no Loans → does not qualify.
 
-Kết quả: **An, Chi**.
+Result: **An, Chi**.
 
-Một lỗi logic thường gặp:
+A common logic error:
 
 ```jpql
--- Không đồng nghĩa với "đã mượn một sách mình thích".
+-- Not equivalent to "borrowed a book they favorite".
 WHERE r.loans IS NOT EMPTY
   AND r.favoriteBooks IS NOT EMPTY
 ```
 
-Hai collection không rỗng **không chứng minh có cùng Book** xuất hiện ở cả hai. Cần điều kiện tương quan như `l.book MEMBER OF r.favoriteBooks`.
+Two non-empty collections **do not prove the same Book** appears in both. A correlated condition like `l.book MEMBER OF r.favoriteBooks` is required.
 
-### Truy vấn lồng subquery khi cần điều kiện qua nhiều tầng
+### Nesting Subqueries When Multi-Level Conditions Are Needed
 
-Ví dụ người đọc có ít nhất một Loan mà Book thuộc một tập thỏa điều kiện bổ sung:
+Example: readers with at least one Loan whose Book belongs to a set matching an extra condition:
 
 ```jpql
 SELECT r
@@ -1654,11 +1654,11 @@ WHERE EXISTS (
 )
 ```
 
-Dạng lồng này hợp lệ về ý nghĩa, nhưng trong ví dụ có thể viết ngắn hơn bằng `l.book.title LIKE :prefix`. Chọn cấu trúc đơn giản nhất thể hiện điều kiện; không lồng EXISTS chỉ để làm query trông “nâng cao”.
+This nested form is semantically valid, though in this example it can be written more concisely as `l.book.title LIKE :prefix`. Choose the simplest structure that expresses the condition; do not nest EXISTS just to make a query look "advanced".
 
-## 24. JPQL subquery đặt ở đâu?
+## 24. Where Are JPQL Subqueries Placed?
 
-Đối với ngữ nghĩa JPQL truyền thống, subquery được sử dụng trong **điều kiện `WHERE` và `HAVING`**, ví dụ `EXISTS (SELECT ... )`.
+Under traditional JPQL semantics, subqueries are used in **`WHERE` and `HAVING` conditions**, such as `EXISTS (SELECT ... )`.
 
 ```jpql
 SELECT r
@@ -1668,22 +1668,22 @@ WHERE EXISTS (
 )
 ```
 
-Không lấy ví dụ SQL native như:
+Do not take native SQL examples such as:
 
 ```sql
 SELECT ...
 FROM (SELECT ... ) AS derived_table
 ```
 
-rồi mặc định JPQL trên mọi phiên bản/provider hỗ trợ y hệt derived table trong `FROM`. JPQL dùng **entity và đường dẫn quan hệ**; SQL native và các extension của provider có phạm vi cú pháp riêng.
+and assume JPQL across every version/provider supports derived tables in `FROM` identically. JPQL uses **entities and relationship paths**; native SQL and provider extensions have their own syntactic scopes.
 
-Ngoài ra, JPQL không cần `LIMIT 1` bên trong `EXISTS` để biểu đạt phép tồn tại. Nếu muốn giới hạn kết quả bên ngoài, dùng `setMaxResults` trên `TypedQuery`. Provider/DB tự tối ưu điều kiện tồn tại theo khả năng.
+Additionally, JPQL does not need `LIMIT 1` inside `EXISTS` to express existence. To limit outer results, use `setMaxResults` on `TypedQuery`. The provider/DB optimizes existence checks as capable.
 
-## 25. Criteria API tương đương
+## 25. Criteria API Equivalents
 
-Khi bộ lọc được xây động, Criteria API cho phép biểu diễn các predicate qua object thay vì ghép chuỗi JPQL.
+When filters are constructed dynamically, the Criteria API lets you express predicates through objects instead of concatenating JPQL strings.
 
-### EXISTS bằng Subquery và CriteriaBuilder.exists
+### EXISTS via Subquery and CriteriaBuilder.exists
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1709,7 +1709,7 @@ List<ReaderAccount> result =
     em.createQuery(cq).getResultList();
 ```
 
-Các import cần dùng:
+Required imports:
 
 ```java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -1719,9 +1719,9 @@ import jakarta.persistence.criteria.Subquery;
 import java.util.List;
 ```
 
-Ở đây `cb.exists(subquery)` tương đương `WHERE EXISTS (...)`.
+Here `cb.exists(subquery)` corresponds to `WHERE EXISTS (...)`.
 
-### IS EMPTY bằng CriteriaBuilder.isEmpty
+### IS EMPTY via CriteriaBuilder.isEmpty
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1738,7 +1738,7 @@ List<ReaderAccount> result =
     em.createQuery(cq).getResultList();
 ```
 
-### MEMBER OF bằng CriteriaBuilder.isMember
+### MEMBER OF via CriteriaBuilder.isMember
 
 ```java
 Book target = em.getReference(Book.class, bookId);
@@ -1759,13 +1759,13 @@ List<ReaderAccount> result =
     em.createQuery(cq).getResultList();
 ```
 
-Cần `import java.util.Set;` cho đoạn Criteria membership. Có thể dùng static metamodel (`ReaderAccount_.favoriteBooks`) khi dự án cấu hình annotation processing để giảm lỗi tên field dạng chuỗi.
+Need `import java.util.Set;` for the Criteria membership snippet. Static metamodel (`ReaderAccount_.favoriteBooks`) can be used when annotation processing is configured to reduce string field-name errors.
 
-**Lưu ý:** kiểm tra relationship bằng Criteria không tự làm truy vấn nhanh hơn JPQL string. Cả hai được provider dịch thành SQL theo metadata và query plan; lợi ích chính của Criteria là **dựng query động có cấu trúc**.
+**Note:** checking relationships via Criteria does not automatically make queries faster than JPQL strings. Both are translated to SQL by the provider per metadata and query plans; Criteria's main benefit is **building structured dynamic queries**.
 
-## 26. Spring Data JPA và @Query
+## 26. Spring Data JPA and @Query
 
-Trong Spring Data JPA, có thể định nghĩa repository methods:
+In Spring Data JPA, repository methods can be defined as:
 
 ```java
 public interface ReaderAccountRepository
@@ -1820,19 +1820,19 @@ public interface ReaderAccountRepository
 }
 ```
 
-Cần import Spring Data `JpaRepository`, `@Query`, `@Param` và Java `List`/`LocalDate`. Các phương thức ở đây trả ReaderAccount managed/detached theo phạm vi persistence context của Spring; tránh expose trực tiếp lazy entity graph trong JSON nếu endpoint chỉ cần tên và ID.
+Import Spring Data `JpaRepository`, `@Query`, `@Param`, and Java `List`/`LocalDate`. These methods return managed/detached ReaderAccounts within Spring's persistence context scope; avoid exposing lazy entity graphs directly in JSON if the endpoint only needs name and ID.
 
-### Cần kiểm tra thuộc tính phân quyền
+### Check Authorization Attributes
 
-Nếu ứng dụng đa tenant, nên thêm predicate theo tenant/authorization scope vào query. Một query `EXISTS` đúng về mặt quan hệ vẫn có thể làm lộ dữ liệu giữa các tenant nếu thiếu điều kiện lọc root và association theo chính sách truy cập.
+In multi-tenant applications, add tenant/authorization scope predicates to queries. A relationally accurate `EXISTS` query can still leak data across tenants if it omits filtering roots and associations by access policy.
 
-### Spring Data derived queries có thay thế tất cả không?
+### Do Spring Data Derived Queries Replace Everything?
 
-Một số câu hỏi có thể biểu diễn bằng tên method, nhưng điều kiện `EXISTS` tương quan phức tạp, `MEMBER OF` cho element collection hoặc kết hợp `NOT EXISTS` thường dễ đọc và bảo trì hơn với `@Query`/Specification/Criteria. Không cố tạo tên method quá dài chỉ để tránh viết JPQL.
+Some questions can be expressed via method names, yet complex correlated `EXISTS`, `MEMBER OF` for element collections, or combined `NOT EXISTS` are usually easier to read and maintain with `@Query`/Specification/Criteria. Do not craft overly long method names just to avoid writing JPQL.
 
-## 27. Phân trang với EXISTS không nhân bản root
+## 27. Pagination with EXISTS Without Multiplying Roots
 
-Giả sử cần lấy 20 người đọc đầu tiên có Loan chưa trả:
+Suppose you need the first 20 readers with unreturned Loans:
 
 ```java
 List<ReaderAccount> page = em.createQuery(
@@ -1854,16 +1854,16 @@ List<ReaderAccount> page = em.createQuery(
     .getResultList();
 ```
 
-Vì subquery `EXISTS` chỉ lọc Reader, query ngoài có thể trả **mỗi Reader root một lần** mà không cần `JOIN` vào tất cả Loan. Điều này thuận tiện hơn khi phân trang root entity so với một join nhiều dòng cần `DISTINCT`.
+Because the `EXISTS` subquery only filters Readers, the outer query can return **each root Reader once** without joining all Loans. This is more convenient when paginating root entities than a multi-row join needing `DISTINCT`.
 
-Tuy nhiên:
+However:
 
-- `ORDER BY r.id` cần thiết để thứ tự page xác định trên dữ liệu không đổi.
-- Thêm/xóa Loan giữa các page có thể khiến Reader đi vào hoặc rời tập phù hợp, làm offset page dịch chuyển.
-- Khi dữ liệu rất lớn hoặc thay đổi thường xuyên, cân nhắc keyset pagination và quy tắc snapshot/concurrency phù hợp.
-- Query trả entity chưa chắc tối ưu nếu UI chỉ cần `id` và `displayName`; có thể dùng DTO projection.
+- `ORDER BY r.id` is required so page order is deterministic on static data.
+- Adding/removing Loans between pages can cause Readers to enter or leave the matching set, shifting offset pages.
+- On very large or frequently changing datasets, consider keyset pagination and suitable snapshot/concurrency rules.
+- Returning entities may not be optimal if the UI only needs `id` and `displayName`; a DTO projection can be used.
 
-Ví dụ chỉ lấy ID:
+Example fetching IDs only:
 
 ```jpql
 SELECT r.id
@@ -1872,11 +1872,11 @@ WHERE r.loans IS EMPTY
 ORDER BY r.id
 ```
 
-Cách này không cần materialize entity Reader chỉ để lấy khóa.
+This avoids materializing Reader entities solely to get keys.
 
-## 28. Index và SQL plan cho các truy vấn quan hệ
+## 28. Indexes and SQL Plans for Relationship Queries
 
-Với `EXISTS` lọc Loan theo Reader và quá hạn:
+With `EXISTS` filtering Loans by Reader and overdue status:
 
 ```jpql
 WHERE EXISTS (
@@ -1888,7 +1888,7 @@ WHERE EXISTS (
 )
 ```
 
-SQL tương đương thường sử dụng điều kiện:
+equivalent SQL typically uses conditions:
 
 ```sql
 WHERE l.reader_id = r.id
@@ -1896,67 +1896,67 @@ WHERE l.reader_id = r.id
   AND l.due_date < ?
 ```
 
-Có thể cân nhắc index:
+An index to consider:
 
 ```sql
 CREATE INDEX idx_loan_reader_returned_due
 ON library_loan(reader_id, returned, due_date);
 ```
 
-Với truy vấn tìm độc giả thích Book theo ID, một index trên bảng nối theo chiều Book → Reader có thể hữu ích:
+For queries finding readers who favorited a Book by ID, a reverse index on the join table in the Book → Reader direction can help:
 
 ```sql
 CREATE INDEX idx_favorite_book_reader
 ON reader_favorite_book(book_id, reader_id);
 ```
 
-Nếu DB đã tạo unique index theo `(reader_id, book_id)`, index đảo chiều có thể hỗ trợ truy vấn từ Book sang Reader, nhưng **không nên tạo mọi index vô điều kiện**. Mỗi index tốn dung lượng và chi phí ghi.
+If the DB already has a unique index on `(reader_id, book_id)`, the reversed index can assist queries from Book to Reader, though **do not create indexes unconditionally**. Each index costs storage and write overhead.
 
-Các điểm cần đo:
+Metrics to measure:
 
-1. DB dùng index seek, scan hay join nào?
-2. Số hàng Loan/favorite được xét để trả một trang Reader là bao nhiêu?
-3. Tỷ lệ Reader có Loan, số Loan trung bình và p95/p99.
-4. Có nhiều Loan quá hạn hay chỉ rất ít?
-5. Có join/duplicate/aggregate không cần thiết không?
-6. Độ trễ query dưới tải đồng thời và ảnh hưởng của cache.
+1. Does the DB use index seek, scan, or which join?
+2. How many Loan/favorite rows are examined to return one page of Readers?
+3. Ratio of Readers with Loans, average Loans, and p95/p99.
+4. Are there many overdue Loans or very few?
+5. Are there unnecessary joins/duplicates/aggregates?
+6. Query latency under concurrent load and cache effects.
 
-Về mặt ý nghĩa, `EXISTS` là phép **tồn tại**, nhưng không cam kết DB sẽ chỉ đọc đúng một hàng vật lý rồi dừng trên mọi query plan.
+Semantically, `EXISTS` is an **existence** check, yet it does not promise the DB always reads just one physical row and stops under every query plan.
 
-## 29. Transaction, tính nhất quán và kiểm tra trước khi ghi
+## 29. Transactions, Consistency, and Checking Before Writing
 
-Một lỗi thiết kế thường gặp là:
+A common design mistake is:
 
 ```java
-boolean alreadyFavorite = ...; // Query MEMBER OF hoặc EXISTS.
+boolean alreadyFavorite = ...; // MEMBER OF or EXISTS query.
 if (!alreadyFavorite) {
     reader.addFavorite(book);
 }
 ```
 
-Nếu hai transaction đồng thời cùng thấy quan hệ chưa tồn tại, cả hai có thể thử thêm cặp `(reader_id, book_id)`. **Kiểm tra trước** không loại trừ race condition.
+If two concurrent transactions both observe the relationship does not exist yet, both may attempt to insert the `(reader_id, book_id)` pair. **Checking beforehand** does not eliminate race conditions.
 
-Vì vậy:
+Therefore:
 
-- Dùng unique constraint trên bảng nối nếu một cặp không được trùng.
-- Định nghĩa behavior khi request thêm favorite bị lặp: từ chối hay idempotent.
-- Với thao tác phức tạp, sử dụng locking/version/transaction isolation phù hợp.
-- Nếu có lỗi unique trong flush/commit, rollback transaction lỗi và xử lý theo quy tắc nghiệp vụ.
-- Không lấy kết quả một query lúc T1 làm bằng chứng vĩnh viễn rằng dữ liệu ở T2 sẽ giống hệt.
+- Use a unique constraint on the join table if a pair must not duplicate.
+- Define behavior when duplicate add-favorite requests arrive: reject or idempotent.
+- For complex operations, use appropriate locking/versioning/transaction isolation.
+- If a unique error occurs during flush/commit, roll back the failed transaction and handle per business rules.
+- Do not treat a query result at T1 as permanent proof that data at T2 will be identical.
 
-Tương tự, trước khi cho một Reader mượn sách, `NOT EXISTS` có thể kiểm tra không có Loan vi phạm hạn mức, nhưng nếu nhiều request cùng thực hiện, vẫn cần cơ chế chống race khi invariant phụ thuộc số lượt mượn tối đa.
+Similarly, before allowing a Reader to borrow a book, `NOT EXISTS` can verify no quota-violating Loan exists, yet if concurrent requests run simultaneously, anti-race safeguards are still required when invariants depend on maximum loan counts.
 
-### Kết quả IS EMPTY có thể thay đổi sau đó
+### IS EMPTY Results Can Change Afterward
 
-`WHERE r.loans IS EMPTY` phản ánh dữ liệu mà transaction/query nhìn thấy theo isolation và trạng thái DB tại thời điểm phù hợp. Một transaction khác có thể tạo Loan sau khi query trả kết quả. Không biến kết quả kiểm tra quan hệ thành một khóa quản lý concurrency nếu chưa có transaction/locking đủ mạnh.
+`WHERE r.loans IS EMPTY` reflects data visible to the transaction/query per isolation and DB state at the right moment. Another transaction can create a Loan right after the query returns. Do not turn a relationship-check result into a concurrency lock without sufficiently strong transactions/locking.
 
-## 30. Tách biệt việc hỏi quan hệ với việc tải graph
+## 30. Separating Relationship Queries from Graph Fetching
 
-Một use case chỉ cần xác định boolean:
+A use case only needs a boolean:
 
-> Người đọc #12 đã thích Book #7 chưa?
+> Has Reader #12 favorited Book #7 yet?
 
-Không cần nhất thiết:
+No need for:
 
 ```java
 ReaderAccount reader = em.find(ReaderAccount.class, readerId);
@@ -1965,9 +1965,9 @@ Book book = em.find(Book.class, bookId);
 boolean exists = reader.getFavoriteBooks().contains(book);
 ```
 
-Đường trên có thể khởi tạo một collection lazy rất lớn và tạo nhiều managed entity.
+That path can initialize a huge lazy collection and instantiate many managed entities.
 
-Hướng query theo ID:
+ID-based query approach:
 
 ```java
 boolean exists = !em.createQuery(
@@ -1987,201 +1987,201 @@ boolean exists = !em.createQuery(
     .isEmpty();
 ```
 
-Truy vấn này trả tối đa một ID, không yêu cầu tải toàn bộ collection favorite. Hoặc có thể dùng `MEMBER OF` với một Book reference khi nó phù hợp với kiến trúc service.
+This query returns at most one ID, avoiding loading the entire favorites collection. Or `MEMBER OF` with a Book reference can be used when it fits service architecture.
 
-### Query existence và graph fetch phục vụ hai mục tiêu
+### Existence Queries and Graph Fetching Serve Two Goals
 
-- `EXISTS`, `MEMBER OF`, `IS EMPTY`: kiểm tra **điều kiện liên kết**.
-- `JOIN FETCH`/`EntityGraph`: tải **dữ liệu của entity liên quan** để sử dụng trong Java.
+- `EXISTS`, `MEMBER OF`, `IS EMPTY`: check **link conditions**.
+- `JOIN FETCH`/`EntityGraph`: load **related entity data** for use in Java.
 
-Dùng fetch join chỉ để biết collection có một phần tử là không cần thiết. Ngược lại, dùng `EXISTS` không giúp trả chi tiết mọi Loan nếu UI thật sự cần danh sách Loan: khi đó phải thiết kế query/DTO cho danh sách.
+Using fetch join just to see if a collection has an element is unnecessary. Conversely, `EXISTS` does not return details of every Loan if the UI actually needs a Loan list: design a list query/DTO for that case.
 
-## 31. Các lỗi thường gặp
+## 31. Common Mistakes
 
-### Lỗi 1: Quên correlation trong EXISTS
+### Mistake 1: Forgetting Correlation in EXISTS
 
 ```jpql
--- Sai logic nếu muốn kiểm tra Loan của từng Reader.
+-- Wrong logic if checking Loans per Reader.
 WHERE EXISTS (SELECT l.id FROM Loan l)
 ```
 
-Thêm `l.reader = r` hoặc điều kiện liên hệ tương đương.
+Add `l.reader = r` or an equivalent linking condition.
 
-### Lỗi 2: Dùng IS EMPTY thay EXISTS có điều kiện
+### Mistake 2: Using IS EMPTY Instead of Conditional EXISTS
 
 ```jpql
--- Chỉ kiểm tra không có Loan nào, không phải không có Loan quá hạn.
+-- Checks only no Loans at all, not no overdue Loans.
 WHERE r.loans IS EMPTY
 ```
 
-Nếu muốn “không có Loan quá hạn”, dùng `NOT EXISTS` với điều kiện về hạn và trạng thái.
+To express "no overdue Loans", use `NOT EXISTS` with due-date and status conditions.
 
-### Lỗi 3: Dùng ID thay entity trong MEMBER OF
+### Mistake 3: Using ID Instead of Entity in MEMBER OF
 
-`:bookId MEMBER OF r.favoriteBooks` không phù hợp nếu favoriteBooks là `Set<Book>`. Bind entity Book hoặc viết query JOIN theo `b.id`.
+`:bookId MEMBER OF r.favoriteBooks` is inappropriate if favoriteBooks is `Set<Book>`. Bind a Book entity or write a JOIN query comparing `b.id`.
 
-### Lỗi 4: Dùng MEMBER OF trên single-valued path
+### Mistake 4: Using MEMBER OF on a Single-Valued Path
 
-`MEMBER OF` yêu cầu collection-valued path. `:name MEMBER OF r.displayName` sai vì `displayName` là String đơn trị, không phải collection.
+`MEMBER OF` requires a collection-valued path. `:name MEMBER OF r.displayName` is invalid because `displayName` is a single-valued String, not a collection.
 
-### Lỗi 5: Dùng IS NULL để hỏi collection rỗng
+### Mistake 5: Using IS NULL to Check an Empty Collection
 
-`r.loans IS NULL` không phải cách kiểm tra collection empty. Dùng `r.loans IS EMPTY`.
+`r.loans IS NULL` is not how to test an empty collection. Use `r.loans IS EMPTY`.
 
-### Lỗi 6: Quên rằng NOT EXISTS chấp nhận tập rỗng
+### Mistake 6: Forgetting That NOT EXISTS Accepts Empty Sets
 
-Một Reader không có Loan chắc chắn không có Loan quá hạn. Nếu yêu cầu có Loan nhưng tất cả đều không quá hạn, thêm `r.loans IS NOT EMPTY` hoặc `EXISTS` tương ứng.
+A Reader with no Loans certainly has no overdue Loans. If requiring Loans to exist and none be overdue, add `r.loans IS NOT EMPTY` or an accompanying `EXISTS`.
 
-### Lỗi 7: JOIN gây trùng root
+### Mistake 7: JOIN Causing Duplicate Roots
 
-`SELECT r FROM ReaderAccount r JOIN r.loans l` có thể tạo nhiều hàng cho một Reader. Cân nhắc `DISTINCT`, `EXISTS` hoặc DTO đúng yêu cầu.
+`SELECT r FROM ReaderAccount r JOIN r.loans l` can create multiple rows for one Reader. Consider `DISTINCT`, `EXISTS`, or a DTO fitting the requirement.
 
-### Lỗi 8: Dùng COUNT chỉ để biết có hay không và suy ra luôn tối ưu
+### Mistake 8: Using COUNT Just for Presence/Absence and Assuming It Is Optimal
 
-`COUNT` trả số lượng; `EXISTS` kiểm tra tồn tại. Đo plan trong workload lớn thay vì mặc định một phép luôn hiệu quả hơn.
+`COUNT` returns a quantity; `EXISTS` checks existence. Measure plans on large workloads rather than assuming one is always more efficient.
 
-### Lỗi 9: Dựa vào số lượng collection trong Java nhưng tưởng không có query
+### Mistake 9: Checking Collection Size in Java Assuming No Query Runs
 
-`reader.getLoans().size()` có thể kích hoạt lazy loading. `IS EMPTY` trong JPQL không yêu cầu đem cả collection về JVM.
+`reader.getLoans().size()` can trigger lazy loading. `IS EMPTY` in JPQL does not require bringing the entire collection into the JVM.
 
-### Lỗi 10: Dùng NOT MEMBER OF khi input null mà không có chính sách
+### Mistake 10: Using NOT MEMBER OF with Null Input Without a Policy
 
-Khi phần tử bind null, logic và cách provider xử lý có thể khác mong đợi. Validate đầu vào hoặc định nghĩa rõ trường hợp NULL.
+When the bound element is null, logic and provider handling can differ from expectations. Validate inputs or explicitly define NULL cases.
 
-### Lỗi 11: Trộn điều kiện cho hai quan hệ khác nhau
+### Mistake 11: Mixing Conditions Across Two Separate Relationships
 
-`r.loans IS NOT EMPTY AND r.favoriteBooks IS NOT EMPTY` không chứng minh đã mượn đúng cuốn mình thích. Dùng điều kiện `l.book MEMBER OF r.favoriteBooks` trong EXISTS.
+`r.loans IS NOT EMPTY AND r.favoriteBooks IS NOT EMPTY` does not prove the reader borrowed the exact book they favorited. Use `l.book MEMBER OF r.favoriteBooks` inside EXISTS.
 
-### Lỗi 12: Thiếu ràng buộc unique khi ghi liên kết
+### Mistake 12: Missing Unique Constraints When Writing Links
 
-Một kiểm tra membership không thay thế unique constraint của bảng nối khi có concurrency.
+A membership check does not replace join-table unique constraints under concurrency.
 
-### Lỗi 13: Dùng query EXISTS nhưng thiếu tenant/authorization scope
+### Mistake 13: Using EXISTS Queries Without Tenant/Authorization Scope
 
-Một query đúng về mặt hình thức vẫn có thể tiết lộ trạng thái quan hệ của tài khoản khác nếu không giới hạn theo người dùng/tenant được phép.
+A formally valid query can still expose relationship states of other accounts if not scoped to permitted users/tenants.
 
-### Lỗi 14: Mong subquery trả dữ liệu qua EXISTS
+### Mistake 14: Expecting Subqueries to Return Data via EXISTS
 
-`EXISTS` chỉ dùng làm predicate. Muốn trả Loan cụ thể, select Loan hoặc DTO ở query ngoài phù hợp.
+`EXISTS` serves purely as a predicate. To return specific Loans, select Loan or a DTO in an appropriate outer query.
 
-### Lỗi 15: Truyền raw ID không tồn tại vào getReference rồi cho rằng đã validate
+### Mistake 15: Passing an Unverified Raw ID to getReference Assuming It Validated Existence
 
-`getReference` có thể không truy vấn DB ngay. Kiểm tra tồn tại/quyền là bước nghiệp vụ riêng, không được giả định đã thực hiện.
+`getReference` may not query the DB immediately. Checking existence/permissions is a separate business step and must not be assumed done.
 
-## 32. Quy trình lựa chọn biểu thức
+## 32. Expression Selection Process
 
-Khi gặp yêu cầu kiểm tra quan hệ, hỏi lần lượt:
+When encountering a relationship check requirement, ask in sequence:
 
-| Câu hỏi | Lựa chọn |
+| Question | Choice |
 |---|---|
-| Chỉ cần biết collection có ít nhất một phần tử? | `IS NOT EMPTY` |
-| Chỉ cần biết collection không có phần tử nào? | `IS EMPTY` |
-| Muốn kiểm tra **một entity/value cụ thể** có trong collection? | `MEMBER OF` |
-| Muốn phủ định membership của một phần tử cụ thể? | `NOT MEMBER OF` |
-| Muốn kiểm tra một phần tử liên quan thỏa điều kiện phức tạp? | `EXISTS` với subquery tương quan |
-| Muốn chắc chắn không có phần tử vi phạm? | `NOT EXISTS` |
-| Muốn “mọi phần tử thỏa P” nhưng tập không được rỗng? | `EXISTS` tập gốc + `NOT EXISTS` phần tử vi phạm |
-| Muốn đếm chính xác bao nhiêu phần tử? | `COUNT`/`SIZE` |
-| Muốn trả chi tiết dữ liệu liên quan? | `JOIN`/DTO/fetch thích hợp |
-| Muốn kiểm tra theo ID chứ không bind entity? | `JOIN`/`EXISTS` so sánh `id` hoặc lấy entity reference hợp lệ |
+| Only need to know if collection has at least one element? | `IS NOT EMPTY` |
+| Only need to know if collection has zero elements? | `IS EMPTY` |
+| Want to check if **a specific entity/value** is in collection? | `MEMBER OF` |
+| Want to negate membership of a specific element? | `NOT MEMBER OF` |
+| Want to check if a related element satisfies complex conditions? | `EXISTS` with correlated subquery |
+| Want to ensure no violating element exists? | `NOT EXISTS` |
+| Want "every element satisfies P" and set cannot be empty? | `EXISTS` on base set + `NOT EXISTS` violating element |
+| Want to count exact number of elements? | `COUNT`/`SIZE` |
+| Want to return detailed related data? | Appropriate `JOIN`/DTO/fetch |
+| Want to check by ID without binding entity? | `JOIN`/`EXISTS` comparing `id` or acquire valid entity reference |
 
 ```mermaid
 flowchart TD
-    A["Cần kiểm tra quan hệ"] --> B{"Câu hỏi về một phần tử cụ thể?"}
-    B -->|"Có"| M["MEMBER OF / NOT MEMBER OF"]
-    B -->|"Không"| C{"Chỉ hỏi rỗng hay không rỗng?"}
-    C -->|"Có"| E["IS EMPTY / IS NOT EMPTY"]
-    C -->|"Không"| D{"Có điều kiện trên entity liên quan?"}
-    D -->|"Có"| X["EXISTS / NOT EXISTS với correlation"]
-    D -->|"Không"| Q["Xem yêu cầu đếm hoặc tải dữ liệu"]
-    Q --> Z["COUNT/SIZE hoặc JOIN/DTO"]
+    A["Need to check a relationship"] --> B{"Question about one specific element?"}
+    B -->|"Yes"| M["MEMBER OF / NOT MEMBER OF"]
+    B -->|"No"| C{"Only asking empty or non-empty?"}
+    C -->|"Yes"| E["IS EMPTY / IS NOT EMPTY"]
+    C -->|"No"| D{"Conditions on related entity?"}
+    D -->|"Yes"| X["EXISTS / NOT EXISTS with correlation"]
+    D -->|"No"| Q["Review counting or data loading requirements"]
+    Q --> Z["COUNT/SIZE or JOIN/DTO"]
 ```
 
-Lưu đồ chỉ giúp xác định cách biểu đạt ngắn gọn. Có thể có nhiều cách JPQL cho cùng một yêu cầu; lựa chọn cuối cùng phải xét tính đúng, khả năng bảo trì, phạm vi dữ liệu và query plan.
+The flowchart helps identify concise ways to express queries. Multiple JPQL forms may satisfy the same requirement; the final choice must weigh correctness, maintainability, data scope, and query plans.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài 1 — EXISTS cơ bản
+### Exercise 1 — Basic EXISTS
 
-Dùng dữ liệu ví dụ, viết query lấy Reader có ít nhất một Loan. Giải thích vì sao kết quả là An và Chi, còn Bình/Dung bị loại.
+Using the example data, write a query getting Readers with at least one Loan. Explain why the result is An and Chi, while Bình/Dung are excluded.
 
-### Bài 2 — Bắt lỗi thiếu correlation
+### Exercise 2 — Catching Missing Correlation
 
-Cố tình bỏ `l.reader = r` khỏi subquery EXISTS. Quan sát kết quả và giải thích vì sao query có thể trả tất cả Reader khi database có ít nhất một Loan.
+Intentionally remove `l.reader = r` from the EXISTS subquery. Observe results and explain why the query can return all Readers when the database has at least one Loan.
 
-### Bài 3 — Loan quá hạn
+### Exercise 3 — Overdue Loans
 
-Viết query lấy Reader có ít nhất một Loan chưa trả với `dueDate < :today`. Dùng `LocalDate.of(2026, 11, 15)` và dự đoán kết quả An.
+Write a query getting Readers with at least one unreturned Loan with `dueDate < :today`. Use `LocalDate.of(2026, 11, 15)` and predict An as the result.
 
-### Bài 4 — NOT EXISTS và tập rỗng
+### Exercise 4 — NOT EXISTS and Empty Sets
 
-Viết query lấy Reader không có Loan quá hạn. Giải thích vì sao Bình, Chi, Dung đều thỏa dù hai người chưa từng mượn.
+Write a query getting Readers without overdue Loans. Explain why Bình, Chi, and Dung all qualify even though two of them never borrowed.
 
-### Bài 5 — Có Loan nhưng không quá hạn
+### Exercise 5 — Has Loans, None Overdue
 
-Thêm `IS NOT EMPTY` hoặc `EXISTS` cho tất cả Loan kết hợp `NOT EXISTS` cho Loan quá hạn. Chứng minh chỉ Chi thỏa bộ dữ liệu ví dụ.
+Combine `IS NOT EMPTY` or `EXISTS` for any Loan with `NOT EXISTS` for overdue Loans. Prove only Chi qualifies on the example dataset.
 
-### Bài 6 — MEMBER OF entity
+### Exercise 6 — Entity MEMBER OF
 
-Bind một Book managed/reference đại diện *JPA Practical*, tìm Reader đã đánh dấu sách yêu thích. So sánh query `MEMBER OF` với query `JOIN r.favoriteBooks b WHERE b.id = :id`.
+Bind a managed/reference Book representing *JPA Practical* and find Readers who favorited it. Compare the `MEMBER OF` query with `JOIN r.favoriteBooks b WHERE b.id = :id`.
 
-### Bài 7 — MEMBER OF giá trị
+### Exercise 7 — Value MEMBER OF
 
-Thêm thể loại `"DATABASE"` vào `interests` của An. Viết query `:genre MEMBER OF r.interests` rồi so sánh kết quả với `"JAVA"`.
+Add genre `"DATABASE"` to An's `interests`. Write `:genre MEMBER OF r.interests` and compare results with `"JAVA"`.
 
-### Bài 8 — IS EMPTY ở ba collection khác nhau
+### Exercise 8 — IS EMPTY Across Three Different Collections
 
-Viết ba query rỗng cho `loans`, `favoriteBooks` và `interests`. Giải thích vì sao kết quả từng query có thể khác, dù cùng cú pháp.
+Write three emptiness queries for `loans`, `favoriteBooks`, and `interests`. Explain why each query's results can differ despite identical syntax.
 
-### Bài 9 — Loan có Book thuộc favoriteBooks
+### Exercise 9 — Loan Whose Book Is in favoriteBooks
 
-Viết EXISTS có điều kiện `l.book MEMBER OF r.favoriteBooks`. Giải thích tại sao hai kiểm tra `IS NOT EMPTY` tách biệt không đủ.
+Write EXISTS with `l.book MEMBER OF r.favoriteBooks`. Explain why two separate `IS NOT EMPTY` checks are insufficient.
 
-### Bài 10 — JOIN và DISTINCT
+### Exercise 10 — JOIN and DISTINCT
 
-Viết query JOIN lấy Reader có Loan chưa trả. Tạo thêm Loan chưa trả cho An để thấy một Reader có thể sinh nhiều join rows. So sánh `SELECT DISTINCT r` với `EXISTS`.
+Write a JOIN query getting Readers with unreturned Loans. Add another unreturned Loan for An to observe one Reader producing multiple join rows. Compare `SELECT DISTINCT r` with `EXISTS`.
 
-### Bài 11 — COUNT và EXISTS
+### Exercise 11 — COUNT vs EXISTS
 
-Tạo một Reader có hàng nghìn Loan. Đo query `COUNT(l)` và EXISTS cho câu hỏi “có Loan chưa trả không?” bằng SQL log và execution plan. Không kết luận tốc độ chỉ từ cú pháp.
+Create a Reader with thousands of Loans. Measure `COUNT(l)` and EXISTS for "has unreturned Loans?" via SQL logs and execution plans. Do not conclude speed from syntax alone.
 
-### Bài 12 — Criteria API
+### Exercise 12 — Criteria API
 
-Dùng `CriteriaBuilder.exists(...)` để viết truy vấn Reader có Loan chưa trả. Sau đó dùng `cb.isEmpty(...)` cho Reader không có Loan và `cb.isMember(...)` cho Book yêu thích.
+Use `CriteriaBuilder.exists(...)` to write the query for Readers with unreturned Loans. Then use `cb.isEmpty(...)` for Readers without Loans and `cb.isMember(...)` for favorite Books.
 
-### Bài 13 — Tìm lỗi NULL
+### Exercise 13 — Spotting NULL Bugs
 
-Thêm một field nullable vào Loan trên schema test. So sánh điều kiện `field = NULL` với `field IS NULL`. Nêu tác động của giá trị null lên điều kiện bên trong EXISTS.
+Add a nullable field to Loan in a test schema. Compare `field = NULL` with `field IS NULL`. Describe the impact of null values on conditions inside EXISTS.
 
-### Bài 14 — Race condition khi thêm favorite
+### Exercise 14 — Race Condition When Adding Favorites
 
-Mô phỏng hai transaction cùng kiểm tra `NOT MEMBER OF` và cùng thêm một Book vào favorites. Giải thích vai trò của unique constraint và xử lý lỗi/retry.
+Simulate two concurrent transactions checking `NOT MEMBER OF` and both adding a Book to favorites. Explain the role of unique constraints and error handling/retry.
 
-### Bài 15 — Phân trang root bằng EXISTS
+### Exercise 15 — Paginating Roots via EXISTS
 
-Tạo 1.000 Reader với số Loan khác nhau. Dùng `EXISTS` và `ORDER BY r.id`, phân trang 50 Reader. Giải thích vì sao kết quả root không bị nhân bản như một join một-nhiều thiếu DISTINCT.
+Create 1,000 Readers with varying Loan counts. Using `EXISTS` and `ORDER BY r.id`, paginate 50 Readers. Explain why root results are not duplicated like a one-to-many join lacking DISTINCT.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. **`EXISTS` trả true trong trường hợp nào?** Khi subquery có ít nhất một hàng kết quả.
-2. **Giá trị được SELECT trong subquery có phải được dùng làm output không?** Không. Với EXISTS, điều quan trọng là có hàng hay không.
-3. **Điều kiện `l.reader = r` để làm gì?** Tương quan Loan trong subquery với Reader đang xét ở query ngoài.
-4. **Nếu quên correlation, có thể xảy ra điều gì?** Subquery kiểm tra dữ liệu toàn cục, khiến tất cả root cùng thỏa khi có một hàng phù hợp.
-5. **`NOT EXISTS` có trả Reader chưa từng mượn khi kiểm tra “không có Loan quá hạn” không?** Có.
-6. **Muốn Reader có Loan nhưng không quá hạn thì thêm gì?** `IS NOT EMPTY` hoặc một `EXISTS` cho Loan bất kỳ, rồi `NOT EXISTS` cho Loan quá hạn.
-7. **`MEMBER OF` kiểm tra điều gì?** Một entity/value cụ thể có là phần tử của collection-valued path hay không.
-8. **Với `Set<Book>`, có nên bind ID Long làm phần tử cho MEMBER OF không?** Không. Bind Book hoặc truy vấn theo b.id bằng JOIN/EXISTS.
-9. **`MEMBER OF` dùng cho `@ElementCollection Set<String>` được không?** Được, nếu phần tử kiểm tra có kiểu tương thích.
-10. **`IS EMPTY` dùng cho thuộc tính String đơn trị được không?** Không. Nó dành cho collection-valued path.
-11. **`IS EMPTY` có giống `IS NULL` không?** Không. Một cái kiểm tra độ rỗng của collection, một cái kiểm tra null của biểu thức đơn trị.
-12. **`IS NOT EMPTY` có diễn đạt điều kiện “có Loan quá hạn” không?** Không; nó chỉ kiểm tra có bất kỳ Loan nào.
-13. **Khi nào cần `DISTINCT` với JOIN?** Khi join một-nhiều có thể nhân bản entity root nhưng query cần mỗi root một lần.
-14. **`EXISTS` có bắt buộc tải toàn bộ collection vào JVM không?** Không. Đây là predicate query do provider/DB xử lý.
-15. **COUNT và EXISTS luôn có hiệu năng giống nhau không?** Không. Query plan và dữ liệu quyết định chi phí.
-16. **Một Reader có Loan và có favorite có chắc từng mượn đúng cuốn yêu thích không?** Không. Cần tương quan đúng Loan.book với favoriteBooks.
-17. **`NOT MEMBER OF` của một Book có đồng nghĩa `favoriteBooks IS EMPTY` không?** Không. Reader có thể thích các Book khác.
-18. **Vì sao cần kiểm tra NULL trong predicate của EXISTS?** So sánh với NULL có logic ba giá trị; dùng `IS NULL` khi muốn kiểm tra null.
-19. **Một lần kiểm tra không tồn tại liên kết có chống được hai transaction cùng insert không?** Không; cần unique constraint và transaction/locking phù hợp.
-20. **Khi dùng Criteria API, hàm nào tương ứng ba kiểu kiểm tra?** `cb.exists(...)`, `cb.isMember(...)` và `cb.isEmpty(...)`.
+1. **When does `EXISTS` return true?** When the subquery has at least one result row.
+2. **Must the value selected inside the subquery be used as output?** No. For EXISTS, what matters is whether rows exist or not.
+3. **What is `l.reader = r` for?** Correlating Loan inside the subquery with the Reader evaluated in the outer query.
+4. **What can happen if correlation is omitted?** The subquery checks global data, making every root match whenever a single qualifying row exists.
+5. **Does `NOT EXISTS` return Readers who never borrowed when checking "no overdue Loans"?** Yes.
+6. **What should be added for Readers who have Loans, none overdue?** `IS NOT EMPTY` or an `EXISTS` for any Loan, plus `NOT EXISTS` for overdue Loans.
+7. **What does `MEMBER OF` check?** Whether a specific entity/value is an element of a collection-valued path.
+8. **For `Set<Book>`, should a Long ID be bound as the element for MEMBER OF?** No. Bind Book or query by b.id via JOIN/EXISTS.
+9. **Can `MEMBER OF` be used on `@ElementCollection Set<String>`?** Yes, if the tested element has a compatible type.
+10. **Can `IS EMPTY` be used on a single-valued String attribute?** No. It is for collection-valued paths.
+11. **Is `IS EMPTY` the same as `IS NULL`?** No. One checks emptiness of a collection; the other checks nullness of a single-valued expression.
+12. **Does `IS NOT EMPTY` express "has an overdue Loan"?** No; it only checks whether any Loan exists.
+13. **When is `DISTINCT` needed with JOIN?** When a one-to-many join can multiply root entities yet the query needs each root once.
+14. **Does `EXISTS` require loading the whole collection into the JVM?** No. It is a query predicate handled by provider/DB.
+15. **Do COUNT and EXISTS always have identical performance?** No. Query plans and data dictate cost.
+16. **If a Reader has Loans and favorites, did they definitely borrow the exact book they favorite?** No. You must correlate Loan.book with favoriteBooks.
+17. **Does `NOT MEMBER OF` for a Book mean `favoriteBooks IS EMPTY`?** No. The Reader may favorite other Books.
+18. **Why verify NULL handling in EXISTS predicates?** Comparisons with NULL follow three-valued logic; use `IS NULL` when testing for null.
+19. **Does checking non-existence of a link prevent two transactions from concurrently inserting?** No; unique constraints and appropriate transactions/locking are needed.
+20. **In the Criteria API, which methods correspond to the three check types?** `cb.exists(...)`, `cb.isMember(...)`, and `cb.isEmpty(...)`.
 
-**Ghi nhớ:** **`EXISTS`** kiểm tra có hay không một hàng thỏa **subquery** và đặc biệt hữu ích khi điều kiện quan hệ phức tạp; **`MEMBER OF`** kiểm tra **một phần tử cụ thể** thuộc entity/value collection; còn **`IS EMPTY`** kiểm tra **collection không chứa phần tử nào**. Khi phủ định hoặc kết hợp điều kiện, cần xác định rõ tập rỗng có được chấp nhận không, không quên **correlation**, dùng đúng kiểu phần tử, tránh nhầm `IS EMPTY` với `IS NULL`, và đo SQL/index thực tế khi truy vấn trở thành đường đi quan trọng của hệ thống.
+**Remember:** **`EXISTS`** checks whether a row satisfies a **subquery** and is especially useful for complex relationship conditions; **`MEMBER OF`** checks whether **a specific element** belongs to an entity/value collection; and **`IS EMPTY`** checks whether **a collection contains zero elements**. When negating or combining conditions, decide clearly whether empty sets are accepted, never forget **correlation**, use exact element types, avoid confusing `IS EMPTY` with `IS NULL`, and measure real SQL/indexes when queries sit on critical system paths.

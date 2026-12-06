@@ -1,8 +1,8 @@
-# Ranh giới giữa lệnh Docker và tính sẵn sàng cần nền tảng điều phối
+# The Boundary Between Docker Commands and Availability Requiring an Orchestration Platform
 
-## 1. Một container chạy lại không đồng nghĩa dịch vụ luôn sẵn sàng
+## 1. A restarting container does not mean the service is highly available
 
-Một nhóm triển khai API bằng lệnh:
+A team deploys an API using the command:
 
 ```bash
 docker run -d \
@@ -12,56 +12,56 @@ docker run -d \
   registry.example.invalid/orders/api:release
 ```
 
-Họ kiểm tra `docker ps` thấy container `Up`, thử HTTP được và kết luận: “Đã có Docker restart policy nên hệ thống tự phục hồi và sẵn sàng cao.” Vài tuần sau, máy chủ vật lý mất điện. Mặc dù image và volume vẫn tồn tại trên ổ đĩa, khách hàng không truy cập được cho tới khi node khởi động lại hoặc nhân viên chuyển dịch vụ sang máy khác. Trong một đợt khác, ứng dụng bị deadlock, container vẫn `Up` nhưng HTTP endpoint không đáp ứng. Restart policy không tự phát hiện/khắc phục được mọi tình huống này.
+They check `docker ps` and see the container `Up`, test HTTP successfully, and conclude: "We have a Docker restart policy, so the system is self-healing and highly available." A few weeks later, the physical host loses power. Even though the image and volume still exist on disk, customers cannot reach the service until the node reboots or an engineer moves the service to another machine. On another occasion, the application hits a deadlock; the container stays `Up` while the HTTP endpoint stops responding. A restart policy cannot automatically detect or recover from all these situations.
 
-Vấn đề không phải `docker run` vô dụng. Vấn đề là **đang dùng một lệnh quản lý container để suy ra cam kết về tính sẵn sàng của cả hệ thống**.
+The problem is not that `docker run` is useless. The problem is **using a container management command to imply an availability guarantee for the entire system**.
 
-Cần tách các câu hỏi:
+These questions must be separated:
 
-- **Container có chạy không?** Docker Engine có thể trả lời bằng container state.
-- **Ứng dụng trong container có hoạt động đúng không?** Cần probes, logs, metrics và business checks.
-- **Nếu máy chủ chết, workload sẽ được đặt ở đâu?** Cần nhiều nodes, bộ lập lịch và đủ năng lực chạy ở node còn lại.
-- **Khi task thất bại, ai nhận ra và tạo task thay thế?** Cần control loop/desired state ở phạm vi phù hợp.
-- **Client được dẫn đến replica nào còn khỏe?** Cần service discovery/load balancing, network và health-aware routing.
-- **Database/queue/state vẫn nhất quán chứ?** Cần kiến trúc dữ liệu, replication, backup, idempotency và cơ chế phục hồi riêng.
-- **Đổi phiên bản có gây ngắt kết nối không?** Cần readiness, drain, rollout/rollback, compatibility và SLO.
+- **Is the container running?** Docker Engine can answer via container state.
+- **Is the application inside the container functioning properly?** This requires probes, logs, metrics, and business checks.
+- **If the host dies, where will the workload be placed?** This requires multiple nodes, a scheduler, and sufficient capacity on remaining nodes.
+- **When a task fails, who detects it and creates a replacement task?** This requires a control loop / desired state at the appropriate scope.
+- **Which healthy replica is the client routed to?** This requires service discovery/load balancing, networking, and health-aware routing.
+- **Are the database/queue/state still consistent?** This requires data architecture, replication, backups, idempotency, and dedicated recovery mechanisms.
+- **Does changing versions drop connections?** This requires readiness, draining, rollout/rollback, compatibility, and SLOs.
 
-Bài này thuộc chương **Triển khai và phục hồi**, trong module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**: học Docker Engine, image/container, mạng, volume, Dockerfile, BuildKit, Compose, kiểm soát tài nguyên và bảo mật chuỗi cung ứng, đồng thời biết giới hạn của công cụ khi thiết kế hệ thống sản xuất.
+This lesson belongs to the **Deployment and Recovery** chapter in the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module: learning Docker Engine, images/containers, networking, volumes, Dockerfile, BuildKit, Compose, resource control, and supply-chain security, while understanding the tool's limits when designing production systems.
 
-**Thông điệp cốt lõi:** Docker CLI/Engine giải quyết nhiều thao tác quản lý **đối tượng container cụ thể**; nền tảng điều phối (*orchestrator*) giải quyết **trạng thái mong muốn của dịch vụ trên tập nodes, việc bố trí và thay thế tasks, cập nhật phiên bản và đường đi traffic**. Nhưng ngay cả orchestrator cũng **không tự làm database có HA, giao dịch exactly-once hay ứng dụng đạt SLO**.
+**Core takeaway:** Docker CLI/Engine solves many operational tasks for **specific container objects**; an orchestration platform (*orchestrator*) solves **desired service state across a set of nodes, task placement and replacement, version updates, and traffic routing**. Yet even an orchestrator **does not automatically make a database HA, guarantee exactly-once transactions, or make an application meet its SLO**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lệnh thao tác tức thời với **desired state** và **reconciliation loop**.
-2. Biết chính xác điều Docker Engine, restart policy, healthcheck và Docker Compose làm được và không làm được.
-3. Giải thích vì sao container `Up` hoặc service replicas đủ số **không đủ chứng minh availability**.
-4. Phân biệt **node failure**, **process failure**, **network partition**, **dependency failure** và **business regression**.
-5. Mô tả tối thiểu một kiến trúc nhiều replica, nhiều failure domain và có load balancer.
-6. Hiểu scheduler, placement, service discovery, readiness, liveness, rollout và rollback ở mức kiến trúc.
-7. So sánh mục tiêu và giới hạn của Docker Compose, Docker Swarm, Kubernetes và các dịch vụ điều phối được quản lý.
-8. Nhận ra giới hạn với stateful workload, database, queues, volumes, backup/restore.
-9. Thiết kế các tiêu chí SLO, RTO/RPO, năng lực dự phòng và observability làm cơ sở chọn nền tảng.
-10. Thực hành xác minh restart policy và tình trạng unhealthy trên Compose lab, cùng service reconciliation của Swarm lab cô lập.
-11. Viết runbook phân tầng và tránh các thao tác phá hủy khi sự cố xảy ra.
-12. Đưa ra quyết định triển khai dựa trên **đặc tính lỗi và yêu cầu nghiệp vụ**, không chỉ độ quen thuộc với CLI.
+1. Distinguish point-in-time imperative commands from **desired state** and a **reconciliation loop**.
+2. Know precisely what Docker Engine, restart policies, healthchecks, and Docker Compose can and cannot do.
+3. Explain why a container being `Up` or having the right replica count **is not enough to prove availability**.
+4. Distinguish **node failure**, **process failure**, **network partition**, **dependency failure**, and **business regression**.
+5. Describe at minimum a multi-replica, multi-failure-domain architecture with a load balancer.
+6. Understand scheduler, placement, service discovery, readiness, liveness, rollout, and rollback at the architectural level.
+7. Compare the goals and limitations of Docker Compose, Docker Swarm, Kubernetes, and managed orchestration services.
+8. Recognize limitations with stateful workloads, databases, queues, volumes, and backup/restore.
+9. Design SLO, RTO/RPO, spare capacity, and observability criteria as the basis for choosing a platform.
+10. Practice verifying restart policies and unhealthy status in a Compose lab, along with service reconciliation in an isolated Swarm lab.
+11. Write layered runbooks and avoid destructive actions during an incident.
+12. Make deployment decisions based on **failure characteristics and business requirements**, not merely familiarity with the CLI.
 
-## 2. Bốn lớp trách nhiệm: ứng dụng, Docker Engine, nền tảng điều phối và hạ tầng
+## 2. Four layers of responsibility: application, Docker Engine, orchestrator, and infrastructure
 
-### 2.1 Bản đồ trách nhiệm
+### 2.1 Responsibility map
 
 ```mermaid
 flowchart TB
-    CLIENT["Người dùng / client"] --> EDGE["DNS, external load balancer, TLS, WAF"]
-    EDGE --> SVC["Service endpoint / routing đến backend"]
-    subgraph ORCH["Nền tảng điều phối"]
+    CLIENT["Users / clients"] --> EDGE["DNS, external load balancer, TLS, WAF"]
+    EDGE --> SVC["Service endpoint / routing to backend"]
+    subgraph ORCH["Orchestration platform"]
         SPEC["Desired state / policy / rollout"]
         CTRL["Controller / reconciliation / scheduling"]
         SPEC --> CTRL
         CTRL --> SVC
     end
-    subgraph NODES["Nhiều host / failure domains"]
+    subgraph NODES["Multiple hosts / failure domains"]
         E1["Host A: Docker Engine / runtime"]
         E2["Host B: Docker Engine / runtime"]
         E3["Host C: Docker Engine / runtime"]
@@ -78,44 +78,44 @@ flowchart TB
     DATA --> RECOVERY["Backups, replication, disaster recovery"]
 ```
 
-Đây là **sơ đồ logic**, không phải mô tả một cluster sản xuất cụ thể. Một orchestrator có thể sử dụng Docker Engine, containerd hoặc container runtime khác tùy sản phẩm. Không phải mọi nền tảng đều quản lý trực tiếp DNS public, TLS, database hoặc backups.
+This is a **logical diagram**, not a description of a specific production cluster. An orchestrator may use Docker Engine, containerd, or another container runtime depending on the product. Not every platform directly manages public DNS, TLS, databases, or backups.
 
-| Lớp | Chịu trách nhiệm chính | Không nên kỳ vọng tự làm |
+| Layer | Primary responsibilities | Should not be expected to handle automatically |
 | --- | --- | --- |
-| **Ứng dụng** | Xử lý HTTP/jobs, readiness, graceful shutdown, idempotency, transaction | Cứ có process là đúng nghiệp vụ |
-| **Docker Engine / runtime** | Tạo/chạy/dừng container, network/mount trên daemon, image, restart policy cơ bản | Tự phân bố sang host khác khi host chết |
-| **Compose standalone** | Khai báo/tạo nhóm containers, dependencies, networks, volumes trên Engine | Multi-node scheduler, quorum hay rollout toàn cluster |
-| **Orchestrator** | Desired state, scheduling tasks, reschedule khi phù hợp, service endpoint, rollout | Sửa code bug, tự tạo backup DB đúng nghiệp vụ |
-| **Network/edge** | Load balancing, DNS, routing, TLS, health, connection drain | Tự khôi phục database khi mất dữ liệu |
-| **Hạ tầng** | Hosts, zones, disks, private links, firewall, capacity | Ứng dụng stateless hoặc consistency theo yêu cầu |
-| **Data services** | Replication, leader/quorum, recovery, durable state | Đồng nghĩa “ba containers DB” là có HA |
-| **CI/CD và vận hành** | Build/push artifact, kiểm thử, deploy, rollback, monitor/incident | Một lệnh deploy trả exit 0 nghĩa là SLO đạt |
+| **Application** | Handling HTTP/jobs, readiness, graceful shutdown, idempotency, transactions | Simply having a running process means business logic is correct |
+| **Docker Engine / runtime** | Creating/running/stopping containers, daemon networking/mounts, images, basic restart policies | Automatically redistributing workloads to another host when a host dies |
+| **Standalone Compose** | Declaring/creating groups of containers, dependencies, networks, volumes on an Engine | Multi-node scheduler, quorum, or cluster-wide rollout |
+| **Orchestrator** | Desired state, scheduling tasks, rescheduling when feasible, service endpoints, rollouts | Fixing code bugs, automatically creating business-consistent DB backups |
+| **Network/edge** | Load balancing, DNS, routing, TLS, health checks, connection draining | Automatically restoring a database after data loss |
+| **Infrastructure** | Hosts, zones, disks, private links, firewalls, capacity | Making apps stateless or providing required data consistency |
+| **Data services** | Replication, leader/quorum, recovery, durable state | Equating "three DB containers" with HA |
+| **CI/CD and operations** | Building/pushing artifacts, testing, deploying, rollback, monitoring/incidents | A deploy command returning exit 0 means the SLO is met |
 
-### 2.2 Khái niệm “ranh giới” không có nghĩa phải bỏ Docker
+### 2.2 Understanding "boundaries" does not mean abandoning Docker
 
-Docker là công cụ phù hợp để đóng gói và chạy container. Khi chuyển từ một host đơn lẻ sang môi trường nhiều host, bạn vẫn có thể dùng **Dockerfile, OCI image, registry, container networking và các nguyên tắc security**. Điều thay đổi là **người chịu trách nhiệm quyết định chạy bao nhiêu replica, ở đâu, lúc nào thay, xử lý node chết ra sao và traffic đi đâu**.
+Docker is a well-suited tool for packaging and running containers. When moving from a single host to a multi-host environment, you can still use **Dockerfile, OCI images, registries, container networking, and security principles**. What changes is **who is responsible for deciding how many replicas run, where they run, when they are replaced, how dead nodes are handled, and where traffic goes**.
 
-Trong nhiều hệ thống, **Compose trên một host với cách phục hồi thủ công đã được kiểm thử** là đủ vì yêu cầu nghiệp vụ chấp nhận downtime có giới hạn. Với các hệ thống cần duy trì khả năng phục vụ khi một node mất, **chỉ thêm restart policy là sai tầng giải pháp**.
+In many systems, **Compose on a single host with a tested manual recovery procedure** is sufficient because business requirements tolerate bounded downtime. For systems that must maintain service during a node loss, **merely adding a restart policy operates at the wrong layer**.
 
-### 2.3 Đừng dùng “Docker” làm tên chung của toàn stack
+### 2.3 Do not use "Docker" as a generic name for the whole stack
 
-Các thuật ngữ thường bị lẫn:
+Terms that are frequently confused:
 
-- **Docker CLI:** giao diện gửi yêu cầu đến Docker daemon.
-- **Docker Engine:** quản lý containers/images/networks/volumes trên một daemon host.
-- **Docker Compose:** mô hình và CLI để chạy ứng dụng nhiều service trên Docker Engine; không tự trở thành distributed scheduler.
-- **Docker Swarm mode:** hệ thống điều phối services trên nhiều Docker Engine nodes có manager/worker, scheduling và routing mesh.
-- **Kubernetes:** nền tảng điều phối với API/controllers/scheduler và hệ sinh thái networking/storage; không nhất thiết dùng Docker Engine làm runtime.
-- **External load balancer/gateway:** một lớp có thể do cloud/provider, reverse proxy hoặc phần mềm chuyên dụng đảm trách.
-- **GitOps/CI/CD:** quy trình cập nhật desired state và artifact; khác với controller kiểm soát trạng thái runtime.
+- **Docker CLI:** the interface that sends requests to the Docker daemon.
+- **Docker Engine:** manages containers/images/networks/volumes on a single daemon host.
+- **Docker Compose:** a model and CLI for running multi-service applications on Docker Engine; it does not turn into a distributed scheduler.
+- **Docker Swarm mode:** a system for orchestrating services across multiple Docker Engine nodes with managers/workers, scheduling, and a routing mesh.
+- **Kubernetes:** an orchestration platform with API/controllers/scheduler and a networking/storage ecosystem; it does not necessarily use Docker Engine as its runtime.
+- **External load balancer/gateway:** a layer that may be provided by a cloud/provider, reverse proxy, or dedicated software.
+- **GitOps/CI/CD:** workflows that update desired state and artifacts; distinct from the runtime state reconciliation controller.
 
-Dùng tên chính xác giúp không giao việc “đổi image” cho một tính năng chỉ chịu trách nhiệm “restart process”.
+Using accurate terminology prevents assigning "change image" work to a feature responsible only for "restarting a process."
 
-## 3. Lệnh Docker là thao tác có thời điểm, còn điều phối là vòng đối chiếu liên tục
+## 3. Docker commands are point-in-time actions; orchestration is a continuous reconciliation loop
 
-### 3.1 Imperative: “Hãy thực hiện lệnh này”
+### 3.1 Imperative: "Execute this command"
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name demo-api nginx:stable-alpine
@@ -124,13 +124,13 @@ docker stop demo-api
 docker rm demo-api
 ```
 
-Các lệnh này yêu cầu Engine thực hiện thao tác trên **một thời điểm**. Sau khi `docker run` hoàn tất, Docker Engine có thể tiếp tục quản lý container và restart policy, nhưng lệnh đó **không đại diện cho tuyên bố cấp cluster**: “Luôn duy trì ba replicas API trên ít nhất hai nodes khác nhau.”
+These commands instruct the Engine to perform an action at a **point in time**. Once `docker run` completes, Docker Engine can continue managing the container and its restart policy, but that command **does not represent a cluster-level declaration**: "Always maintain three API replicas across at least two different nodes."
 
-Một script tự chạy lại `docker run` sau lỗi vẫn cần **nơi chạy script, trạng thái mong muốn, lock, error handling, inventory, quota, networking và khả năng chịu lỗi của chính script**.
+A script that re-runs `docker run` after a failure still needs **somewhere to run the script, desired state, locking, error handling, inventory, quotas, networking, and fault tolerance for the script itself**.
 
-### 3.2 Declarative: “Hệ thống phải luôn đạt trạng thái này”
+### 3.2 Declarative: "The system must continuously converge to this state"
 
-Ví dụ mong muốn:
+Desired example:
 
 ```yaml
 service: orders-api
@@ -142,107 +142,107 @@ max_unavailable_during_update: 1
 health_policy: "<defined-checks>"
 ```
 
-Đây là **schema khái niệm để giải thích**, **không phải một manifest thực thi được bởi Swarm/Kubernetes**. Nó mô tả điều người vận hành muốn, chứ chưa phải một lệnh `docker run`.
+This is a **conceptual schema for explanation**, **not an executable manifest for Swarm or Kubernetes**. It describes what the operator wants, rather than a `docker run` command.
 
-Một orchestrator có thể đọc desired state và lặp lại logic:
+An orchestrator reads desired state and repeats logic such as:
 
 ```text
 desired: 3 tasks
 observed: 2 healthy tasks
-difference: thiếu 1 task
+difference: 1 task missing
 
 scheduler:
-  tìm node còn tài nguyên, phù hợp constraints
-  tạo task mới
-  gắn network/volume/secrets phù hợp
-  cập nhật service endpoints khi backend có thể phục vụ
+  find a node with available resources matching constraints
+  create new task
+  attach appropriate network/volume/secrets
+  update service endpoints once the backend can serve
 
-tiếp tục quan sát...
+continue observing...
 ```
 
-Điều phối không có nghĩa “chạy một script lúc startup rồi quên”. Điểm khác cốt yếu là **control loop luôn so trạng thái thực tế với trạng thái mong muốn**, trong phạm vi cơ chế mà nền tảng hỗ trợ.
+Orchestration does not mean "run a startup script and forget it." The core difference is a **control loop continuously comparing observed state against desired state**, within the mechanisms supported by the platform.
 
-### 3.3 Sơ đồ reconciliation
+### 3.3 Reconciliation diagram
 
 ```mermaid
 flowchart TD
-    D["Desired state: 3 replicas"] --> OBS["Quan sát runtime/task/node state"]
-    OBS --> CMP{"Observed có khớp desired?"}
-    CMP -->|"Có"| MON["Tiếp tục quan sát và chờ thay đổi"]
+    D["Desired state: 3 replicas"] --> OBS["Observe runtime/task/node state"]
+    OBS --> CMP{"Does observed match desired?"}
+    CMP -->|"Yes"| MON["Continue observing and wait for changes"]
     MON --> OBS
-    CMP -->|"Không"| PLAN["Phân tích lỗi, capacity, constraints"]
-    PLAN --> POSSIBLE{"Có hành động khả thi?"}
-    POSSIBLE -->|"Có"| ACT["Tạo/xóa/đặt task hoặc cập nhật endpoint"]
+    CMP -->|"No"| PLAN["Analyze failure, capacity, constraints"]
+    PLAN --> POSSIBLE{"Feasible action available?"}
+    POSSIBLE -->|"Yes"| ACT["Create/remove/place task or update endpoint"]
     ACT --> OBS
-    POSSIBLE -->|"Không"| DEG["Ghi degradation, pending tasks, events/alerts"]
+    POSSIBLE -->|"No"| DEG["Record degradation, pending tasks, events/alerts"]
     DEG --> OBS
 ```
 
-Một control loop **không tạo ra thêm phần cứng**. Nếu chỉ có một host, host đó chết thì không còn nơi để chạy task. Nếu ba hosts cùng dùng một nguồn điện/network switch, rủi ro chung vẫn tồn tại. Nếu DB là single point of failure, ba replicas API không tự cứu được trạng thái DB.
+A control loop **does not create additional hardware**. If there is only one host and that host dies, there is nowhere left to run tasks. If three hosts share one power source or network switch, the shared risk remains. If the DB is a single point of failure, three API replicas cannot save the DB state on their own.
 
-### 3.4 Drift có thể xuất hiện ở hai cấp
+### 3.4 Drift can occur at two levels
 
-**Configuration drift:** thông số chạy khác cấu hình được phê duyệt (image digest, env, port, resource limit).
+**Configuration drift:** running parameters differ from approved configuration (image digest, env, ports, resource limits).
 
-**Runtime drift:** cấu hình không đổi nhưng trạng thái quan sát khác desired (task crash, node unavailable, thiếu replica).
+**Runtime drift:** configuration is unchanged, but observed state differs from desired state (task crash, unavailable node, missing replica).
 
-Công cụ điều phối có thể giúp khôi phục runtime drift trong phạm vi nó quản lý; còn configuration drift có thể do cập nhật thủ công, image tag mutable hoặc người vận hành gọi CLI ngoài source-of-truth. Cần **GitOps/release audit và quyền kiểm soát thay đổi** nếu mục tiêu là hạn chế drift dài hạn.
+Orchestration tools can help recover runtime drift within what they manage; configuration drift can arise from manual edits, mutable image tags, or operators invoking CLI commands outside the source of truth. **GitOps/release audits and change controls** are needed if the goal is limiting long-term drift.
 
-### 3.5 Declarative không đồng nghĩa “mọi thứ được tự sửa”
+### 3.5 Declarative does not mean "everything fixes itself"
 
-Ví dụ một application process luôn trả HTTP 200 nhưng ghi sai hóa đơn. Orchestrator thấy task running và healthcheck pass, nên desired state vẫn là ba tasks “healthy”. Không có control loop container nào hiểu được **nghiệp vụ thanh toán** nếu không có checks/quality gates và cơ chế dữ liệu tương ứng.
+Suppose an application process always returns HTTP 200 but writes incorrect invoices. The orchestrator sees running tasks and passing healthchecks, so desired state remains three "healthy" tasks. No container control loop understands **billing business logic** without corresponding checks/quality gates and data mechanisms.
 
-**Chọn tín hiệu để reconcile** là một phần thiết kế. Tái tạo container có code lỗi có thể tạo ra **ba bản lỗi giống nhau**, thậm chí gây overload cho database.
+**Choosing signals to reconcile on** is a design decision. Recreating containers running buggy code simply produces **three identical broken instances**, and may even overload the database.
 
-## 4. Docker Engine và restart policy thực sự bảo đảm điều gì?
+## 4. What do Docker Engine and restart policies actually guarantee?
 
-### 4.1 Các chính sách restart cơ bản
+### 4.1 Basic restart policies
 
-Khi chạy container, Docker Engine có thể được cấu hình:
+When running a container, Docker Engine can be configured as follows:
 
 ```bash
-# Chỉ là ví dụ cú pháp, không chạy trên production chưa được cấp phép.
+# Syntax example only; do not run on unauthorized production hosts.
 docker run -d --name demo-restart \
   --restart unless-stopped \
   nginx:stable-alpine
 ```
 
-Các giá trị điển hình:
+Typical values:
 
-| Chính sách | Ý nghĩa cơ bản | Điều cần lưu ý |
+| Policy | Basic meaning | Things to note |
 | --- | --- | --- |
-| `no` | Không tự restart theo restart policy | Thường là mặc định khi không khai báo |
-| `on-failure[:N]` | Restart khi container thoát mã lỗi, có thể giới hạn số lần | Không phục hồi một process vẫn sống nhưng deadlock |
-| `always` | Tự khởi động lại theo restart policy, có ngoại lệ cho manual stop và daemon lifecycle | Không chạy qua host failure nếu host chưa lên |
-| `unless-stopped` | Tự restart trừ khi đã bị dừng có chủ đích theo policy | Không chuyển container sang host khác |
+| `no` | Do not auto-restart under a restart policy | Usually the default when unspecified |
+| `on-failure[:N]` | Restart when container exits with a non-zero code, optionally bounded | Does not recover a live but deadlocked process |
+| `always` | Automatically restart under restart policy, with exceptions for manual stops and daemon lifecycle | Does not survive host failure while host is down |
+| `unless-stopped` | Automatically restart unless intentionally stopped per policy | Does not move container to another host |
 
-Docker có các điều kiện để restart policy bắt đầu được áp dụng (ví dụ container phải chạy đủ lâu để được xem là đã start thành công) và có backoff, manual-stop semantics theo Engine/version. **Không lập bảng thời gian restart cố định mà chưa đối chiếu runtime thật**.
+Docker has conditions before a restart policy takes effect (for example, a container must run long enough to be considered successfully started) plus backoff and manual-stop semantics depending on Engine/version. **Do not assume a fixed restart schedule table without verifying the actual runtime**.
 
-### 4.2 Restart policy là phục hồi cục bộ
+### 4.2 Restart policies are local recovery
 
 ```mermaid
 flowchart LR
-    PROC["Container process lỗi và thoát"] --> ENGINE["Host Docker Engine"]
-    ENGINE --> RESTART["Restart container trên cùng Engine"]
-    RESTART --> APP["Ứng dụng chạy lại trên host đó"]
-    HOSTFAIL["Host mất điện / ổ đĩa hỏng"] -.->|"Engine không còn hoạt động"| ENGINE
-    HOSTFAIL --> OUT["Không có node khác được Docker Engine đơn lẻ tự schedule"]
+    PROC["Container process fails and exits"] --> ENGINE["Host Docker Engine"]
+    ENGINE --> RESTART["Restart container on the same Engine"]
+    RESTART --> APP["Application runs again on that host"]
+    HOSTFAIL["Host loses power / disk fails"] -.->|"Engine no longer operational"| ENGINE
+    HOSTFAIL --> OUT["No other node is scheduled by standalone Docker Engine"]
 ```
 
-Khi host còn hoạt động, restart policy có thể giảm thao tác thủ công với **process crash**. Nhưng nó không:
+While the host remains healthy, a restart policy can reduce manual intervention for **process crashes**. However, it does not:
 
-- Dự phòng hỏng CPU/host/network/switch.
-- Tạo/load-balance replica trên host khác.
-- Thực hiện rolling update image theo SLO.
-- Cấu hình multi-region failover.
-- Thay thế database replication/backup.
-- Tự sửa ứng dụng trả response nghiệp vụ sai.
-- Biết khi nào traffic cần tránh một backend đang khởi động.
-- Bảo đảm capacity đủ sau khi host hỏng.
+- Provide redundancy for CPU/host/network/switch failure.
+- Create/load-balance replicas on another host.
+- Perform rolling image updates aligned with SLOs.
+- Configure multi-region failover.
+- Replace database replication/backups.
+- Fix an application returning incorrect business responses.
+- Know when traffic should avoid a starting backend.
+- Guarantee sufficient capacity after a host fails.
 
-### 4.3 Container `Up` và restart count không chứng minh API tốt
+### 4.3 Container `Up` and restart count do not prove a healthy API
 
-Trên một daemon đã xác minh:
+On a verified daemon:
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
@@ -252,20 +252,20 @@ docker inspect \
   <verified-container-id>
 ```
 
-**Cảnh báo về template:** `.State.Health` có thể **không tồn tại** nếu image/container không khai báo healthcheck; câu lệnh trên có thể không hiển thị theo dự kiến. Khi cần chắc chắn, chỉ đọc `.State.Status` và `.RestartCount` hoặc xem JSON health có điều kiện.
+**Template warning:** `.State.Health` may **not exist** if the image/container does not define a healthcheck; the command above may fail to render as expected. When certainty is needed, inspect `.State.Status` and `.RestartCount` alone or check health JSON conditionally.
 
-`docker ps` báo `Up` chỉ nghĩa là process chính đang hoạt động theo Engine. Một container có `Up` vẫn có thể:
+`docker ps` showing `Up` only means the main process is running according to the Engine. A container showing `Up` can still:
 
-- Không nhận TCP connections vì process con chết.
-- Trả HTTP 500 hoặc dữ liệu sai.
-- Không kết nối được database.
-- Bị kẹt event loop/threads.
-- Cạn memory, pool kết nối hoặc disk.
-- Chỉ trả healthcheck đơn giản nhưng thiếu khả năng xử lý nghiệp vụ.
+- Fail to accept TCP connections because a child process died.
+- Return HTTP 500 or wrong data.
+- Be unable to connect to the database.
+- Have a blocked event loop or hung threads.
+- Exhaust memory, connection pools, or disk.
+- Pass a trivial healthcheck while lacking business-processing capability.
 
-### 4.4 Docker healthcheck không phải auto-remediation trong standalone Engine
+### 4.4 Docker healthchecks are not auto-remediation in standalone Engine
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ```dockerfile
 FROM nginx:stable-alpine
@@ -273,38 +273,38 @@ HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:80/ || exit 1
 ```
 
-Engine có thể phân loại container là `starting`, `healthy` hoặc `unhealthy`. Nhưng **một standalone Docker Engine không tự restart container chỉ vì health status chuyển sang unhealthy**. Restart policy chủ yếu dựa trên trạng thái process/exit theo cơ chế đã cấu hình.
+The Engine can classify a container as `starting`, `healthy`, or `unhealthy`. However, **a standalone Docker Engine does not automatically restart a container solely because its health status turns unhealthy**. Restart policies primarily evaluate process/exit state according to the configured policy.
 
-Nếu muốn kết thúc/restart khi readiness thất bại, cần một **application watchdog/supervisor hoặc controller** được thiết kế đúng. Hành động kill mọi container unhealthy không phải luôn an toàn, nhất là database hoặc job chưa checkpoint.
+If you want termination/restart upon readiness failure, you need a properly designed **application watchdog/supervisor or controller**. Killing every unhealthy container is not always safe, especially for databases or uncheckpointed jobs.
 
-### 4.5 Docker daemon restart và host failure khác nhau
+### 4.5 Docker daemon restart and host failure are different
 
-Một daemon restart không đồng nghĩa cả host reboot. Docker có các cơ chế như **live-restore** (khi được hỗ trợ/cấu hình) để container có thể tiếp tục chạy trong một số tình huống daemon tạm thời không sẵn sàng. Nhưng:
+A daemon restart does not mean the entire host rebooted. Docker has mechanisms like **live-restore** (where supported/configured) so containers can keep running across certain temporary daemon outages. However:
 
-- Không thay HA cluster.
-- Không bảo vệ khỏi host mất điện.
-- Có các điều kiện/giới hạn với upgrades/network/daemon connectivity.
-- Không tạo replicas trên host khác.
-- Không giải quyết disk/data corruption.
+- It does not replace an HA cluster.
+- It does not protect against host power loss.
+- It has conditions/limitations regarding upgrades, networking, and daemon connectivity.
+- It does not create replicas on other hosts.
+- It does not resolve disk/data corruption.
 
-Đừng coi một tính năng “container vẫn sống qua daemon restart” là cam kết chịu lỗi khi mất cả node.
+Do not treat a "containers survive daemon restarts" feature as a fault-tolerance guarantee against losing an entire node.
 
-### 4.6 Docker event là tín hiệu, không phải availability policy
+### 4.6 Docker events are signals, not an availability policy
 
 ```bash
-# Chỉ quan sát trên Engine được phép; không tự sửa trạng thái.
+# Observe only on an authorized Engine; does not auto-fix state.
 docker events --since 10m
 ```
 
-Các events như `die`, `restart`, `health_status: unhealthy` hoặc `start` hỗ trợ điều tra. Nhưng events cần được **thu thập, cảnh báo và gắn với hành động có owner**, chứ không tự phục hồi ứng dụng stateful theo nghiệp vụ.
+Events like `die`, `restart`, `health_status: unhealthy`, or `start` aid investigation. However, events must be **collected, alerted on, and tied to actions with clear ownership**, rather than expecting stateful applications to self-heal correctly.
 
-## 5. Docker Compose: khai báo nhóm dịch vụ nhưng chưa là distributed orchestrator
+## 5. Docker Compose: declaring a service group, not a distributed orchestrator
 
-### 5.1 Compose giải quyết bài toán nào?
+### 5.1 What problem does Compose solve?
 
-Compose hữu ích để định nghĩa nhiều containers trong một file: services, images/build, networks, volumes, env, dependencies, ports, healthchecks, restart policies.
+Compose is useful for defining multiple containers in one file: services, images/builds, networks, volumes, env, dependencies, ports, healthchecks, and restart policies.
 
-Ví dụ:
+Example:
 
 ```yaml
 name: example-local-app
@@ -336,49 +336,49 @@ volumes:
   db_data: {}
 ```
 
-**Đây là ví dụ cấu trúc cho môi trường học, không phải triển khai production**: hardcoded lab password không phù hợp secret management, image tags chưa được pin digest, database không có replication/backup và API image là placeholder. Không chạy trực tiếp.
+**This is a structural example for learning environments, not a production deployment**: a hardcoded lab password is unsuitable for secret management, image tags are not digest-pinned, the database lacks replication/backups, and the API image is a placeholder. Do not run directly as-is.
 
-### 5.2 `depends_on: condition: service_healthy` không giám sát liên tục
+### 5.2 `depends_on: condition: service_healthy` does not monitor continuously
 
-Khi Compose khởi động các services theo dependency, `condition: service_healthy` có thể trì hoãn bước tạo/khởi động service phụ thuộc cho tới khi healthcheck của dependency báo healthy theo hành vi Compose được hỗ trợ.
+When Compose starts services according to dependencies, `condition: service_healthy` can delay creating/starting the dependent service until the dependency's healthcheck reports healthy under supported Compose behavior.
 
-Nhưng nó **không có nghĩa**:
+However, it **does not mean**:
 
-- DB không bao giờ chết sau khi API đã chạy.
-- Compose luôn restart API mỗi lần DB unhealthy.
-- API transaction được đảm bảo không bị lỗi trong network partition.
-- Có tự động failover sang một DB khác trên host khác.
-- LB biết route khỏi API khi DB bị lỗi.
-- Mọi DB migrations đã hoàn thành và business readiness đã đạt.
+- The DB will never die after the API is already running.
+- Compose always restarts the API whenever the DB becomes unhealthy.
+- API transactions are guaranteed not to fail during a network partition.
+- Automatic failover occurs to another DB on a different host.
+- A load balancer knows to route away from the API when the DB fails.
+- All DB migrations have completed and business readiness is achieved.
 
-Ứng dụng vẫn cần **retry/backoff, connection pool recovery, circuit breaker/idempotency, timeout và health/readiness** phù hợp.
+The application still needs appropriate **retry/backoff, connection pool recovery, circuit breakers/idempotency, timeouts, and health/readiness**.
 
-### 5.3 Một project Compose vẫn chủ yếu ở một Engine
+### 5.3 A Compose project still primarily targets one Engine
 
-`docker compose up -d` dùng Docker context/daemon đang chọn để tạo containers. Nó có thể được gọi từ laptop tới remote Engine, nhưng **remote Engine không tự trở thành multi-node scheduler**.
+`docker compose up -d` uses the currently selected Docker context/daemon to create containers. It can be invoked from a laptop against a remote Engine, yet **a remote Engine does not turn into a multi-node scheduler**.
 
-Nếu daemon host chết, toàn bộ containers/services của project trên daemon đó có thể không còn phục vụ. Việc có ba containers API trong cùng một host chỉ giúp chịu **lỗi process riêng lẻ**, không chịu hỏng **host chung**.
+If the daemon host dies, all containers/services of the project on that daemon can become unavailable. Running three API containers on the same host only tolerates **individual process failures**, not loss of the **shared host**.
 
-### 5.4 Compose scale có giới hạn published ports
+### 5.4 Compose scaling is constrained by published ports
 
 ```bash
-# Chỉ là cú pháp minh họa với service phù hợp, không chạy trên hệ thống thật.
+# Illustrative syntax only for an eligible service; do not run on live systems.
 docker compose up -d --scale api=3
 ```
 
-Compose có thể tạo nhiều replicas của một service trên cùng Engine. Nhưng nếu service publish một **fixed host port**, nhiều containers có thể xung đột vì không cùng bind được một cổng host trên cùng địa chỉ/protocol.
+Compose can create multiple replicas of a service on the same Engine. However, if the service publishes a **fixed host port**, multiple containers will conflict because they cannot bind the same host port on the same address/protocol.
 
-Để chạy nhiều backends, thường cần:
+To run multiple backends, you typically need to:
 
-- Không publish cổng host riêng cho từng backend.
-- Đưa các containers vào một network phù hợp.
-- Đặt reverse proxy/load balancer làm entry point.
-- Thiết kế health-aware backend discovery và capacity.
-- Chấp nhận rằng proxy và các backends vẫn có thể cùng nằm trên **một failure domain**.
+- Avoid publishing dedicated host ports on each backend.
+- Place containers onto an appropriate network.
+- Put a reverse proxy/load balancer in front as the entry point.
+- Design health-aware backend discovery and capacity.
+- Accept that the proxy and backends may still reside in **one failure domain**.
 
-Scale trên một host **không biến Compose thành HA nhiều host**.
+Scaling on one host **does not turn Compose into multi-host HA**.
 
-### 5.5 Healthcheck trong Compose không tự sửa mọi lỗi
+### 5.5 Healthchecks in Compose do not fix all failures automatically
 
 ```yaml
 services:
@@ -392,9 +392,9 @@ services:
     restart: unless-stopped
 ```
 
-Ngay cả khi healthcheck chuyển sang unhealthy, Compose standalone **không mặc định tự chuyển traffic sang backend khác**, cũng không có controller cluster luôn đảm bảo số lượng healthy tasks theo SLO. `restart: unless-stopped` không phải “restart on unhealthy”.
+Even when a healthcheck becomes unhealthy, standalone Compose **does not automatically shift traffic away to other backends by default**, nor does it run a cluster controller ensuring healthy task counts per SLO. `restart: unless-stopped` is not "restart on unhealthy."
 
-### 5.6 `docker compose restart` không phải rolling release
+### 5.6 `docker compose restart` is not a rolling release
 
 ```bash
 docker compose pull
@@ -402,26 +402,26 @@ docker compose up -d
 docker compose ps
 ```
 
-`docker compose up -d` có thể recreate containers khi image/config thay đổi, nhưng **không phải cơ chế rolling upgrade có traffic gating và failover đa node** chỉ vì chạy lệnh này.
+`docker compose up -d` can recreate containers when image/config changes, but **running this command is not a multi-node traffic-gated rolling upgrade with failover**.
 
-`docker compose restart` restart containers đang tồn tại; **không tự triển khai image mới**. Nếu downtime hoặc mất kết nối không chấp nhận được, cần strategy như **blue-green sau proxy**, hoặc chuyển một phần trách nhiệm runtime sang orchestrator.
+`docker compose restart` restarts existing containers; **it does not deploy a new image**. If downtime or dropped connections are unacceptable, you need a strategy such as **blue-green behind a proxy**, or shifting part of runtime responsibility to an orchestrator.
 
-### 5.7 Khi nào Compose vẫn là quyết định hợp lý?
+### 5.7 When is Compose still the right decision?
 
-Compose phù hợp nếu:
+Compose is appropriate when:
 
-- Hệ thống lab/dev/staging hoặc một số dịch vụ nội bộ ít yêu cầu uptime.
-- Workload có RTO chấp nhận được khi host hỏng và có người/on-call khôi phục.
-- Số services, network và data lifecycle còn đơn giản.
-- Có host monitoring, alerting, backup/restore và runbook rõ.
-- Không cần scheduling tự động giữa nhiều nodes.
-- Nhóm có kỹ năng và ngân sách vận hành giới hạn.
+- The environment is lab/dev/staging or an internal service with modest uptime requirements.
+- The workload has an acceptable RTO when a host fails and has an engineer/on-call available to recover it.
+- The number of services, networks, and data lifecycle remain simple.
+- Host monitoring, alerting, backup/restore, and clear runbooks are in place.
+- Automatic scheduling across multiple nodes is unnecessary.
+- The team has constrained operational skills and budget.
 
-**Không nên chọn orchestrator chỉ vì trào lưu.** Quyết định phải dựa trên SLO/chi phí/rủi ro. Nhưng cũng không được gắn nhãn HA cho một Docker Compose project đơn node.
+**Do not choose an orchestrator just because of hype.** Decisions must rest on SLOs, cost, and risk. Equally, do not label a single-node Docker Compose project as HA.
 
-## 6. Tính sẵn sàng là thuộc tính của đường đi request, không phải số containers
+## 6. Availability is a property of the request path, not container count
 
-### 6.1 Một request đi qua nhiều phụ thuộc
+### 6.1 A request traverses multiple dependencies
 
 ```mermaid
 flowchart LR
@@ -437,72 +437,72 @@ flowchart LR
     API2 --> QUEUE["Message queue"]
 ```
 
-Nếu **DNS**, **LB**, **database**, **credentials**, **host network** hoặc **durable storage** không còn hoạt động, có thể toàn bộ requests thất bại dù cả ba API replicas đang running.
+If **DNS**, **LB**, **database**, **credentials**, **host network**, or **durable storage** stops working, all requests may fail even though all three API replicas are running.
 
-Vì vậy nên định nghĩa **service-level availability** bằng kết quả client/business request chứ không chỉ container uptime.
+Therefore, **service-level availability** should be defined by client/business request outcomes rather than container uptime alone.
 
-### 6.2 Single point of failure (SPOF)
+### 6.2 Single points of failure (SPOF)
 
-Một số SPOF thường gặp:
+Common SPOFs include:
 
-- Tất cả containers chạy trên **một physical host hoặc VM**.
-- Hai nodes cùng dùng một storage volume không có HA.
-- Một load balancer/reverse proxy duy nhất mà không có cơ chế failover.
-- Một database primary không có replication/restore.
-- Một DNS provider/configuration không có kế hoạch ứng phó.
-- Tất cả nodes cùng một power feed, rack, availability zone hoặc network switch.
-- CI/CD pipeline/registry duy nhất khiến không thể rollout hotfix.
-- Một secret manager/key service duy nhất ngừng làm các replicas đều lỗi.
+- All containers running on **one physical host or VM**.
+- Two nodes sharing a storage volume that lacks HA.
+- A single load balancer/reverse proxy with no failover mechanism.
+- A single database primary with no replication/restore.
+- A single DNS provider/configuration with no contingency plan.
+- All nodes on the same power feed, rack, availability zone, or network switch.
+- A single CI/CD pipeline/registry preventing hotfix rollouts when down.
+- A single secret manager/key service outage causing all replicas to fail.
 
-Điều quan trọng là tìm **common-mode failures**: nhiều replicas dùng chung dependency vẫn có thể ngừng đồng thời.
+What matters is identifying **common-mode failures**: multiple replicas sharing a dependency can still fail simultaneously.
 
-### 6.3 Các lớp redundancy phải đồng bộ
+### 6.3 Redundancy layers must align
 
-Hai API replicas không hữu ích khi LB vẫn gửi 100% traffic tới replica đã chết. Ba nodes không hữu ích nếu scheduler đặt mọi task lên node A. Network overlay không hữu ích khi security group chặn đường giữa nodes. Stateful database replicas không hữu ích nếu election/consistency hoặc backup chưa được thiết kế.
+Two API replicas do no good if the LB still sends 100% of traffic to the dead replica. Three nodes do no good if the scheduler places every task on node A. An overlay network does no good if security groups block inter-node paths. Stateful database replicas do no good if election/consistency or backups are not designed.
 
-Cần khớp:
+These must match end-to-end:
 
-1. **Multiple instances** của thành phần phù hợp.
-2. **Spread** qua failure domains thật.
-3. **Detection** phân biệt unhealthy task và unhealthy node.
-4. **Rescheduling** với đủ capacity và quyền image/network/storage.
-5. **Traffic rerouting** tới healthy destinations.
-6. **State continuity** và reconnect/retry đúng nghiệp vụ.
-7. **Monitoring/alerting** để phát hiện khi failover đã hoạt động nhưng headroom giảm.
+1. **Multiple instances** of the appropriate components.
+2. **Spread** across real failure domains.
+3. **Detection** distinguishing unhealthy tasks from unhealthy nodes.
+4. **Rescheduling** with adequate capacity and image/network/storage access.
+5. **Traffic rerouting** to healthy destinations.
+6. **State continuity** and business-safe reconnect/retry behavior.
+7. **Monitoring/alerting** to surface when failover succeeded but headroom dropped.
 
-### 6.4 Capacity sau khi một node hỏng
+### 6.4 Capacity after a node failure
 
-Giả sử hệ thống cần bốn task API để đáp ứng tải cao nhất bình thường. Nếu bốn tasks chia đều trên hai nodes, mỗi node có hai tasks, khi một node mất thì còn hai tasks, có thể quá tải trước khi scheduler tạo replacements. Muốn chịu được một node hỏng mà không giảm SLO:
+Suppose a system requires four API tasks to handle normal peak load. If four tasks are split across two nodes (two tasks each), losing one node leaves two tasks, which can overload before the scheduler creates replacements. To tolerate a single node failure without breaching SLOs:
 
-- Cần phần capacity dự phòng trên các nodes còn lại hoặc additional nodes.
-- Cần giới hạn parallel updates/surge dựa trên available resources.
-- Cần DB pool/network/queue capacity khi traffic dồn lại.
-- Cần placement không gom cả các tasks vào một domain.
-- Cần đo thời gian phát hiện và thực sự tạo backend mới.
+- Spare capacity is needed on remaining nodes or additional nodes.
+- Parallel updates/surge must be bounded based on available resources.
+- DB pools/network/queue capacity must handle re-concentrated traffic.
+- Placement must avoid packing all tasks into one domain.
+- Time to detect and actually bring up a new backend must be measured.
 
-**Có scheduler không tự có thêm CPU/RAM/đĩa.** Nếu nodes còn lại quá tải, reconciliation chỉ có thể báo pending/failed tasks.
+**Having a scheduler does not magically add CPU/RAM/disk.** If remaining nodes are full, reconciliation can only report pending/failed tasks.
 
-### 6.5 Availability không bằng durability
+### 6.5 Availability does not equal durability
 
-**Availability:** client vẫn thực hiện được chức năng đã cam kết.
+**Availability:** clients can still perform the promised functionality.
 
-**Durability:** dữ liệu đã ghi có khả năng được giữ lại sau lỗi theo mục tiêu.
+**Durability:** committed data has the target probability of surviving failures.
 
-**Consistency:** các yêu cầu và bản sao nhìn thấy dữ liệu theo các quy tắc đã chọn.
+**Consistency:** requests and replicas observe data according to chosen rules.
 
-Một cache API có thể dễ tạo replicas để tăng availability, nhưng database cần replication/backup và consistency model riêng. Một hệ thống có thể giữ dữ liệu an toàn nhưng tạm thời không truy cập được; cũng có thể vẫn phục vụ giao diện nhưng mất một số dữ liệu ghi mới nhất.
+An API cache can easily add replicas to increase availability, whereas a database needs replication/backups and a dedicated consistency model. A system can preserve data safely while being temporarily unavailable; conversely, it can keep serving a UI while losing some recent writes.
 
-Không dùng replica count làm phép đo cho cả ba thuộc tính.
+Do not use replica count as a proxy metric for all three properties.
 
-## 7. SLO, RTO và RPO: đặt mục tiêu trước khi chọn orchestrator
+## 7. SLO, RTO, and RPO: set targets before choosing an orchestrator
 
-### 7.1 SLA, SLO và SLI
+### 7.1 SLA, SLO, and SLI
 
-- **SLI (Service Level Indicator):** số đo thực tế, ví dụ tỷ lệ HTTP requests nghiệp vụ thành công trong ngưỡng latency.
-- **SLO (Service Level Objective):** mục tiêu định lượng cho SLI trong một khoảng thời gian.
-- **SLA:** cam kết với khách hàng/đối tác có thể gắn với trách nhiệm kinh doanh/pháp lý.
+- **SLI (Service Level Indicator):** actual measurement, such as the ratio of successful business HTTP requests within a latency threshold.
+- **SLO (Service Level Objective):** a quantitative target for an SLI over a time window.
+- **SLA:** a commitment to customers/partners that may carry business/legal consequences.
 
-Ví dụ SLO mang tính minh họa:
+Illustrative SLO example:
 
 ```yaml
 service: checkout-api
@@ -512,357 +512,357 @@ observation_window: "rolling 30 days"
 allowed_error_budget: "derived from SLO"
 ```
 
-Cú pháp trên là **mẫu xác định mục tiêu**, không phải cấu hình của Docker hay orchestrator. Đặt số liệu thực chỉ sau khi hiểu workload, traffic, error classes và khả năng đo.
+This syntax is a **goal-definition template**, not a Docker or orchestrator configuration. Concrete figures should be set only after understanding workload, traffic, error classes, and measurement capability.
 
-### 7.2 RTO và RPO
+### 7.2 RTO and RPO
 
-**RTO (Recovery Time Objective):** thời gian tối đa mà nghiệp vụ cho phép để khôi phục dịch vụ sau sự cố trong một kịch bản cụ thể.
+**RTO (Recovery Time Objective):** the maximum downtime the business allows to restore service after an outage in a specific scenario.
 
-**RPO (Recovery Point Objective):** mức dữ liệu lịch sử có thể chấp nhận mất theo mốc thời gian sau thảm họa, ví dụ liên quan backup/replication lag.
+**RPO (Recovery Point Objective):** the acceptable amount of historical data loss measured in time after a disaster, e.g., tied to backup/replication lag.
 
-Một orchestrator reschedule container từ image registry có thể giúp giảm một số loại RTO, nhưng **không tự bảo đảm RPO**. Nếu database lưu dữ liệu trên ổ đĩa host đã mất và không có replication/backup, task mới có thể chạy app nhưng không có dữ liệu.
+An orchestrator rescheduling a container from an image registry can help reduce some forms of RTO, but **does not automatically guarantee RPO**. If a database stores data on a lost host disk without replication or backups, a new task can start the app with empty or missing data.
 
-### 7.3 Mục tiêu cần theo từng kịch bản lỗi
+### 7.3 Targets must be scoped per failure scenario
 
-| Kịch bản | Câu hỏi mục tiêu | Thành phần thường cần |
+| Scenario | Target question | Components typically required |
 | --- | --- | --- |
-| App process crash | Bao lâu app lại trả response đúng? | Restart/supervisor, health, graceful recovery |
-| Container unhealthy nhưng còn `Up` | Ai phát hiện và điều gì quyết định restart/route? | Readiness/liveness, LB/controller |
-| Một node chết | Traffic còn tới replica khác không? | Multi-node placement, LB, capacity |
-| Manager/control plane lỗi | Dịch vụ data plane còn chạy? Có thay task được không? | Quorum, backup control-plane state, runbook |
-| Database primary lỗi | Ai elect/promote, ứng dụng reconnect thế nào? | DB HA mechanism, fencing, driver retries |
-| Zone mất | Có đủ workload và state ở zone khác không? | Multi-zone architecture, quorum, LB |
-| Dữ liệu bị xóa/corrupt | Có backup bất biến, restore đã thử không? | Backups, PITR, restore drill |
-| Deploy lỗi | Có quay lại artifact/config đúng không? | Rolling/canary/blue-green và rollback |
-| Secret/certificate hết hạn | Có renew/rotate mà không dừng service? | Secret lifecycle, alerts, rollout policy |
+| App process crash | How quickly does the app return valid responses again? | Restart/supervisor, health checks, graceful recovery |
+| Container unhealthy while still `Up` | Who detects it and what decides restart/routing? | Readiness/liveness, LB/controller |
+| One node dies | Does traffic still reach other replicas? | Multi-node placement, LB, capacity |
+| Manager/control plane fails | Does the data plane keep running? Can tasks be replaced? | Quorum, backed-up control-plane state, runbooks |
+| Database primary fails | Who elects/promotes, and how do apps reconnect? | DB HA mechanism, fencing, driver retries |
+| Zone outage | Are there enough workloads and state in another zone? | Multi-zone architecture, quorum, LB |
+| Data deleted/corrupted | Are there immutable backups, and has restore been tested? | Backups, PITR, restore drills |
+| Bad deployment | Can we revert to a known-good artifact/config? | Rolling/canary/blue-green and rollback |
+| Expired secret/certificate | Can it renew/rotate without stopping service? | Secret lifecycle, alerts, rollout policy |
 
-Các mục tiêu phải được **kiểm thử theo kịch bản**, không chỉ được ghi trong tài liệu.
+Targets must be **tested per scenario**, not merely documented.
 
-### 7.4 Availability cần định nghĩa theo client và nghiệp vụ
+### 7.4 Availability must be defined from the client and business perspective
 
-Ví dụ một HTTP `/health` trả 200 nhưng checkout transaction luôn 500. “Container healthy” vẫn có thể đúng theo probe đơn giản, trong khi **SLI nghiệp vụ không đạt**.
+For example, an HTTP `/health` endpoint returns 200 while every checkout transaction returns 500. "Container healthy" can remain true under a shallow probe while the **business SLI fails**.
 
-SLI tốt có thể kết hợp:
+A good SLI can combine:
 
-- Tỷ lệ requests thành công theo endpoint có ý nghĩa.
-- Latency p95/p99 trong ngưỡng.
-- Tỷ lệ queue jobs hoàn thành đúng deadline.
-- Tỷ lệ giao dịch không bị nhân đôi/mất.
-- Khả năng đọc/ghi database theo yêu cầu.
-- Tỷ lệ checkout/purchase thực hiện thành công theo sampling được phê duyệt.
+- Success rate on meaningful endpoints.
+- Latency p95/p99 within thresholds.
+- Ratio of queue jobs completing before deadline.
+- Rate of transactions without duplication or loss.
+- Database read/write capability as required.
+- Checkout/purchase success rate under approved synthetic sampling.
 
-Không để “đủ replicas” trở thành SLO duy nhất.
+Never let "enough replicas" become the sole SLO.
 
-## 8. Orchestrator cần những control loop và giao diện gì?
+## 8. What control loops and interfaces does an orchestrator need?
 
-### 8.1 Desired state store và scheduler
+### 8.1 Desired state store and scheduler
 
-Orchestrator cần nơi quản lý trạng thái cấu hình, scheduler và một hoặc nhiều controllers. Một số hệ có manager/leader/quorum, một số được nhà cung cấp managed. Các thành phần đó quyết định:
+An orchestrator needs a store for configuration state, a scheduler, and one or more controllers. Some systems rely on managers/leaders/quorum, while others are provider-managed. Those components decide:
 
-- Có bao nhiêu tasks/pods cần tồn tại?
-- Nodes nào đủ điều kiện về CPU/RAM/OS/architecture/labels/storage?
-- Khi task chết, tạo task khác ở đâu?
-- Khi node mất, sau bao lâu mới xem task đó không còn hợp lệ?
-- Khi thay image, bao nhiêu replicas có thể không sẵn sàng cùng lúc?
-- Khi thiếu capacity, báo pending hay có cơ chế bổ sung nodes?
+- How many tasks/pods must exist?
+- Which nodes are eligible by CPU/RAM/OS/architecture/labels/storage?
+- When a task dies, where is a replacement created?
+- When a node disappears, how long before its tasks are declared invalid?
+- When updating an image, how many replicas may be unavailable simultaneously?
+- When capacity is exhausted, mark pending or trigger node provisioning?
 
-Nếu control plane không khả dụng, nhiều hệ vẫn có thể **tiếp tục phục vụ data plane đang chạy** trong một số điều kiện, nhưng không thể chắc chắn controller lập tức sửa mọi drift/schedule task mới. Không đánh đồng **quorum của control plane** với **availability của request hiện tại**.
+If the control plane becomes unavailable, many systems can **continue serving already-running data-plane workloads** under certain conditions, but controllers cannot immediately reconcile drift or schedule new tasks. Do not equate **control-plane quorum** with **in-flight request availability**.
 
-### 8.2 Service discovery và ingress
+### 8.2 Service discovery and ingress
 
-Một orchestrator thường cung cấp hoặc tích hợp:
+An orchestrator typically provides or integrates:
 
-- Service endpoint/VIP/DNS nội bộ.
-- Network overlay/cluster networking theo triển khai.
-- L4 routing đến task/pod.
-- Cơ chế kết nối external LB/Ingress/Gateway.
-- Endpoint discovery cập nhật khi tasks thay thế.
+- Internal service endpoints/VIP/DNS.
+- Overlay/cluster networking depending on deployment.
+- L4 routing to tasks/pods.
+- Mechanisms connecting external LBs/Ingress/Gateways.
+- Endpoint discovery updates as tasks are replaced.
 
-Không có nghĩa tự động có **HTTP path/hostname routing, TLS certificate, WAF, sticky session hoặc authentication**. Những thứ này có thể cần ingress controller/gateway/edge proxy riêng.
+This does not mean you automatically get **HTTP path/hostname routing, TLS certificates, WAF, sticky sessions, or authentication**. Those capabilities may require a separate ingress controller/gateway/edge proxy.
 
-### 8.3 Update controller và rollback policy
+### 8.3 Update controller and rollback policy
 
-Một update controller cần biết:
+An update controller needs to know:
 
-- Artifact/image digest mới.
-- Số replicas mong muốn.
-- Parallelism/max unavailable hoặc surge.
-- Readiness/health gates và monitoring.
-- Điều kiện pause/rollback.
-- Thời gian drain/stop và connection handling.
-- Compatibility với stateful dependencies.
+- New artifact/image digest.
+- Desired replica count.
+- Parallelism / max unavailable or surge.
+- Readiness/health gates and monitoring signals.
+- Pause/rollback conditions.
+- Drain/stop duration and connection handling.
+- Compatibility with stateful dependencies.
 
-Một rolling update **có thể làm giảm downtime**, nhưng không tự đảm bảo zero-downtime hoặc business correctness. Nếu app `v2` trả response sai nhưng không crash, controller có thể vẫn coi update thành công.
+A rolling update **can reduce downtime**, but does not automatically guarantee zero downtime or business correctness. If app `v2` returns wrong results without crashing, the controller may still consider the update successful.
 
-### 8.4 Control loop không phải phép màu
+### 8.4 Control loops are not magic
 
-Những thứ controller **không tự làm**:
+Things a controller **cannot do on its own**:
 
-1. Sinh thêm tài nguyên khi quota/capacity bằng 0.
-2. Sửa query SQL sai hoặc lỗi nghiệp vụ.
-3. Tự di chuyển durable volume không hỗ trợ multi-node attach.
-4. Tự backup/restore database theo RPO.
-5. Khắc phục credential bị revoke hoặc image không pull được từ registry.
-6. Biến app stateful thành stateless.
-7. Tự bảo đảm zero packet loss, no duplicate requests hay exactly-once.
-8. Tự triển khai TLS ở mọi cấp nếu chưa cấu hình.
-9. Tự cập nhật DNS public sau network partition trong mọi mô hình.
-10. Bảo đảm an toàn nếu một admin hoặc CI pipeline có quyền phá toàn cluster.
+1. Create additional hardware when quota/capacity is 0.
+2. Fix faulty SQL queries or business logic bugs.
+3. Move durable volumes that do not support multi-node attachment.
+4. Automatically back up/restore a database to meet RPO.
+5. Fix revoked credentials or unpullable images from a registry.
+6. Turn a stateful app into a stateless one.
+7. Automatically guarantee zero packet loss, no duplicate requests, or exactly-once delivery.
+8. Deploy TLS across every layer if unconfigured.
+9. Update public DNS after a network partition across every architecture.
+10. Protect the cluster if an admin or CI pipeline holds cluster-wide destructive privileges.
 
-Vì vậy deployment **không hoàn thành** chỉ vì trạng thái scheduler báo desired replica count đã đạt.
+Therefore, a deployment **is not complete** merely because the scheduler reports desired replica count reached.
 
-## 9. Tư duy failure domains và placement
+## 9. Failure-domain and placement thinking
 
-### 9.1 Replica count chưa đủ
+### 9.1 Replica count alone is not enough
 
 ```text
 3 replicas / 1 host:
   Host A: [API1, API2, API3]
-  Host A chết -> 0 API
+  Host A dies -> 0 API
 
 3 replicas / 3 hosts:
   Host A: [API1]
   Host B: [API2]
   Host C: [API3]
-  Host A chết -> API2, API3 còn nếu network/DB/LB khỏe
+  Host A dies -> API2, API3 remain if network/DB/LB are healthy
 ```
 
-Ví dụ thứ hai vẫn không chứng minh HA toàn diện, nhưng đã loại bỏ **một điểm lỗi chung rõ ràng ở tầng compute**.
+The second example still does not prove end-to-end HA, but it eliminates an **obvious single point of failure at the compute layer**.
 
-### 9.2 Soft spreading và hard anti-affinity khác nhau
+### 9.2 Soft spreading and hard anti-affinity differ
 
-Một scheduler có thể có **placement preferences** (cố gắng trải tasks) và **hard constraints/anti-affinity** (không được đặt cùng một domain theo luật). Các chính sách cụ thể phụ thuộc Swarm/Kubernetes/managed platform.
+A scheduler may support **placement preferences** (trying to spread tasks) and **hard constraints/anti-affinity** (forbidding co-location in the same domain by rule). Exact policies depend on Swarm/Kubernetes/managed platform.
 
-- **Preference:** có thể vẫn gom tasks khi thiếu nodes hoặc dữ liệu phân phối thay đổi.
-- **Constraint:** có thể khiến task **Pending** khi không còn node phù hợp.
-- **Topology spread:** có thể giới hạn skew giữa zones/nodes theo chính sách, cần kiểm tra semantics của từng nền tảng.
-- **Node drain/maintenance:** scheduler cần đủ capacity ở nodes còn lại.
-- **Stateful volume attachment:** có thể giới hạn tasks chỉ chạy tại một zone/node dù compute còn chỗ.
+- **Preference:** may still co-locate tasks when nodes are scarce or distribution changes.
+- **Constraint:** can leave tasks **Pending** when no qualifying node remains.
+- **Topology spread:** can bound skew across zones/nodes by policy; check each platform's exact semantics.
+- **Node drain/maintenance:** scheduler requires spare capacity on remaining nodes.
+- **Stateful volume attachment:** may pin tasks to a single zone/node even when compute capacity exists elsewhere.
 
-Không tự suy ra rằng đặt `replicas: 3` thì Swarm/Kubernetes bảo đảm mỗi node một task. Cần kiểm tra placement thực và topology policy đã cấu hình.
+Do not assume `replicas: 3` means Swarm or Kubernetes guarantees one task per node. Verify actual placement and configured topology policies.
 
-### 9.3 Sử dụng nhiều availability zones
+### 9.3 Using multiple availability zones
 
-Multi-zone giảm phụ thuộc vào một zone, nhưng cũng thêm:
+Multi-zone reduces reliance on a single zone, while adding:
 
-- Cross-zone network latency/chi phí.
-- Data replication consistency.
-- Quorum/leader placement.
-- LB health checks và failover time.
-- Network ACL/route thay đổi khi zone lỗi.
-- Backup/cross-region recovery policy.
+- Cross-zone network latency and cost.
+- Data replication consistency trade-offs.
+- Quorum/leader placement rules.
+- LB health checks and failover timing.
+- Network ACL/routing shifts during a zone outage.
+- Backup/cross-region recovery policies.
 
-Một cluster nằm trên ba VMs của **cùng một physical host** không giống ba failure domains độc lập. Thiết kế phải căn cứ mô hình lỗi của provider và yêu cầu hạ tầng.
+A cluster running on three VMs on the **same physical host** is not three independent failure domains. Design around the provider's actual failure model and infrastructure guarantees.
 
-### 9.4 Đừng nhầm node autoscaling với app autoscaling
+### 9.4 Do not confuse node autoscaling with app autoscaling
 
-**App scaling:** tăng/giảm số replicas dựa trên tải hoặc chính sách.
+**App scaling:** increasing/decreasing replica count based on load or policy.
 
-**Node scaling:** thêm/bớt machines để scheduler có capacity.
+**Node scaling:** adding/removing machines so the scheduler has capacity.
 
-Nếu app tự scale lên 20 replicas nhưng cluster chỉ đủ CPU cho 8, 12 tasks có thể Pending hoặc chạy kém. Nếu node autoscaling thêm machines nhưng DB connection pool không chịu nổi tổng concurrent clients, error rate vẫn tăng.
+If an app scales to 20 replicas while the cluster only has CPU for 8, 12 tasks may sit Pending or perform poorly. If node autoscaling adds machines but the DB connection pool cannot handle total concurrent clients, error rates still rise.
 
-Cần phân tầng và cân đối headroom.
+Layer and balance headroom across the entire stack.
 
-## 10. Health, readiness và traffic routing: lớp còn thiếu giữa task và user
+## 10. Health, readiness, and traffic routing: the missing layer between task and user
 
-### 10.1 Các trạng thái khác nhau
+### 10.1 Distinct states
 
-| Trạng thái | Kiểm tra | Sai lầm dễ gặp |
+| State | What it checks | Common mistake |
 | --- | --- | --- |
-| Container `running` | Process chính còn sống | Coi như API đáp ứng |
-| Healthcheck `healthy` | Probe container thành công | Coi như mọi nghiệp vụ đúng |
-| Application `ready` | Có thể nhận workload mới | Không đặt LB/Service dùng readiness |
-| Backend được LB chọn | Routing/network có endpoint | Không kiểm tra client path/firewall |
-| Business request thành công | E2E logic và data hợp lệ | Chỉ kiểm tra status 200 của `/health` |
-| System SLO đạt | SLI qua thời gian và workload | Chỉ quan sát một phút lúc deploy |
+| Container `running` | Main process is alive | Treating it as "API is responsive" |
+| Healthcheck `healthy` | Container probe succeeded | Treating it as "all business logic works" |
+| Application `ready` | Can accept new workload | Not configuring LB/Service to use readiness |
+| Backend selected by LB | Routing/network has the endpoint | Skipping client path/firewall verification |
+| Business request succeeds | Valid E2E logic and data | Checking only status 200 on `/health` |
+| System SLO met | SLI over time and workload | Observing only one minute during deploy |
 
-### 10.2 Liveness và readiness không giống nhau
+### 10.2 Liveness and readiness are not the same
 
-**Liveness:** process còn hoạt động hợp lý hay bị deadlock; action có thể là restart theo controller nếu phù hợp.
+**Liveness:** is the process still progressing reasonably or deadlocked; the controller may restart it if configured.
 
-**Readiness:** backend đã nạp config, nhận dependencies và có thể nhận thêm requests mới chưa? Khi draining hoặc khởi động, readiness false không đồng nghĩa cần kill app.
+**Readiness:** has the backend loaded configuration, connected to dependencies, and become able to serve new requests? During draining or startup, readiness false does not mean the app should be killed.
 
-**Startup:** ứng dụng có giai đoạn khởi động lâu (migrations/warmup) hay không; probe startup có thể tránh coi boot lâu là lỗi liveness.
+**Startup:** whether the app has a long initialization phase (migrations/warmup); a startup probe can avoid treating slow boot as a liveness failure.
 
-Docker Engine `HEALTHCHECK` tạo health state, nhưng **không tự có đủ cơ chế tách startup/readiness/liveness như Kubernetes**. Ứng dụng nên định nghĩa health endpoints có ý nghĩa, và nền tảng/edge phải có cách sử dụng chúng.
+Docker Engine `HEALTHCHECK` produces a health state, yet **does not natively provide separate startup/readiness/liveness semantics like Kubernetes**. Applications should expose meaningful health endpoints, and the platform/edge must consume them properly.
 
-### 10.3 Một mô hình HTTP probe hợp lý
+### 10.3 A sensible HTTP probe model
 
 ```text
 GET /live
-  200 nếu process/event loop có khả năng đáp ứng
+  200 if process/event loop can respond
 
 GET /ready
-  200 nếu sẵn sàng nhận requests mới
-  503 nếu đang start/drain hoặc thiếu dependency thiết yếu
+  200 if ready to accept new requests
+  503 if starting/draining or missing an essential dependency
 
 GET /health/checkout
-  check có kiểm soát theo yêu cầu nghiệp vụ
-  KHÔNG thực hiện giao dịch tính tiền thật chỉ để probe
+  controlled check per business requirements
+  DO NOT execute real paid transactions just for probing
 ```
 
-Không đưa những dependency không cần thiết vào mọi liveness probe: ví dụ DB fail ngắn có thể khiến toàn bộ API bị restart liên tục, làm incident nặng hơn. Readiness/business checks cần đo đủ để route, nhưng không gây thêm tải quá lớn cho downstream.
+Avoid putting unnecessary dependencies into every liveness probe: a brief DB blip could trigger continuous restarts across all API containers, worsening the incident. Readiness/business checks must measure enough for routing without overloading downstream systems.
 
-### 10.4 Graceful stop và connection draining
+### 10.4 Graceful stop and connection draining
 
-Khi thay task:
+When replacing a task:
 
-1. Controller/proxy nên hạn chế traffic mới tới task cũ.
-2. Task cũ nhận stop signal hợp lệ (ví dụ `SIGTERM`).
-3. App ngừng nhận công việc mới.
-4. Các requests/jobs còn lại hoàn tất hoặc được checkpoint/requeue.
-5. App đóng DB pool/telemetry đúng thời hạn.
-6. Task exit trước grace deadline; nếu không có thể bị force kill.
-7. Client có retry/resume theo semantics.
+1. Controller/proxy should stop sending new traffic to the old task.
+2. Old task receives the proper stop signal (e.g., `SIGTERM`).
+3. App stops accepting new work.
+4. In-flight requests/jobs finish or are checkpointed/requeued.
+5. App closes DB pools/telemetry within the timeout.
+6. Task exits before the grace deadline; otherwise it may be force-killed.
+7. Clients retry/resume per contract semantics.
 
-Ngay cả với orchestrator, app vẫn phải có **signal handling, stop grace, idempotency và session strategy**. Một controller giỏi không thể bảo đảm WebSocket sống qua process exit hoặc tự deduplicate POST request đã commit nhưng mất response.
+Even with an orchestrator, apps still need **signal handling, stop grace tuning, idempotency, and a session strategy**. A good controller cannot keep WebSockets alive across process exit or deduplicate a committed POST request whose response was lost.
 
-### 10.5 Routing và retry không có nghĩa exactly-once
+### 10.5 Routing and retries do not mean exactly-once
 
-Nếu client gửi `POST /orders`, server đã commit rồi node chết trước khi trả HTTP 200, LB có thể retry sang replica khác. Không có **idempotency key/deduplication** thì lệnh có thể chạy hai lần.
+If a client sends `POST /orders`, the server commits and the node dies before returning HTTP 200, the LB may retry onto another replica. Without an **idempotency key/deduplication**, the order can execute twice.
 
-Vì vậy:
+Therefore:
 
-- Các thao tác ghi nên có idempotency/correlation IDs và transaction boundaries.
-- LB chỉ retry tự động những phương thức/request an toàn theo policy.
-- Queue consumers cần ACK/visibility timeout/requeue đúng semantics.
-- Client hiểu lỗi không chắc chắn (unknown outcome) và có reconciliation.
-- Session nên ở durable/shared store nếu requests có thể chuyển replicas.
+- Write operations should use idempotency/correlation IDs and clear transaction boundaries.
+- LBs should auto-retry only safe methods/requests per policy.
+- Queue consumers need proper ACK/visibility timeout/requeue semantics.
+- Clients must handle uncertain outcomes (unknown outcome) and perform reconciliation.
+- Sessions should live in a durable/shared store if requests can shift across replicas.
 
-Orchestration cung cấp **nhiều nơi có thể chạy code**, không tự tạo transaction protocol cho nghiệp vụ.
+Orchestration provides **multiple places to run code**, not an automatic business transaction protocol.
 
-## 11. Network và load balancing: tại sao ba replica vẫn có thể 100% lỗi?
+## 11. Networking and load balancing: why three replicas can still fail 100%
 
-### 11.1 Một node có task không nhất thiết là điểm vào
+### 11.1 A node running a task is not necessarily the entry point
 
-Docker `-p` của container standalone xuất port ở daemon host theo network mode và config. Trong Swarm ingress mode, published port có thể được nhận qua routing mesh trên một node **không chạy task đó**, rồi forward sang service task khác. Trong host publish mode, chỉ node có task mới nhận traffic published port tương ứng.
+Standalone container Docker `-p` exposes a port on the daemon host depending on network mode and config. In Swarm ingress mode, a published port may accept traffic via the routing mesh on a node **not running that task**, forwarding to another service task. In host publish mode, only nodes running the task receive published port traffic.
 
-Đây là lý do không thể copy sơ đồ network từ một `docker run -p` rồi suy ra Swarm hoặc Kubernetes hoạt động hệt như vậy.
+This is why you cannot copy a network diagram from `docker run -p` and assume Swarm or Kubernetes behaves identically.
 
-### 11.2 Các điểm có thể gây lỗi trên đường request
+### 11.2 Failure points along the request path
 
 ```mermaid
 flowchart TD
-    REQ["Client request failed"] --> D{"DNS / external IP reach?"}
-    D -->|"Không"| DNS["DNS, public network, LB, firewall"]
-    D -->|"Có"| LB{"LB/backend healthy?"}
-    LB -->|"Không"| POOL["Health checks, backend discovery, TLS"]
-    LB -->|"Có"| NODE{"Node ingress/network path thông?"}
-    NODE -->|"Không"| NET["Published port, overlay/CNI, MTU, ACL"]
-    NODE -->|"Có"| TASK{"Task ready và resource đủ?"}
-    TASK -->|"Không"| APP["Container status, health/readiness, app logs"]
-    TASK -->|"Có"| DEP{"Dependencies/DB business path OK?"}
-    DEP -->|"Không"| DATA["DB, queue, secrets, schema, credentials"]
-    DEP -->|"Có"| TRACE["Client retry/timeouts, trace, business correctness"]
+    REQ["Client request failed"] --> D{"Reach DNS / external IP?"}
+    D -->|"No"| DNS["DNS, public network, LB, firewall"]
+    D -->|"Yes"| LB{"LB/backend healthy?"}
+    LB -->|"No"| POOL["Health checks, backend discovery, TLS"]
+    LB -->|"Yes"| NODE{"Node ingress/network path clear?"}
+    NODE -->|"No"| NET["Published port, overlay/CNI, MTU, ACL"]
+    NODE -->|"Yes"| TASK{"Task ready and resources sufficient?"}
+    TASK -->|"No"| APP["Container status, health/readiness, app logs"]
+    TASK -->|"Yes"| DEP{"Dependencies/DB business path OK?"}
+    DEP -->|"No"| DATA["DB, queue, secrets, schema, credentials"]
+    DEP -->|"Yes"| TRACE["Client retry/timeouts, trace, business correctness"]
 ```
 
-Nếu `docker ps` hay `docker service ls` báo running trong khi client vẫn timeout, cần tiếp tục phân tầng, không vội restart toàn Engine.
+If `docker ps` or `docker service ls` reports running while clients still time out, investigate layer by layer rather than blindly restarting the entire Engine.
 
-### 11.3 DNS và retry policy tác động tới failover
+### 11.3 DNS and retry policies affect failover
 
-DNS records/client caches không đồng nhất. Nếu một node bị hỏng mà DNS vẫn trỏ vào node đó, client có thể tiếp tục lỗi dù replicas ở node khác khỏe. External LB có health checks giúp rút node lỗi khỏi pool theo policy, nhưng probe interval, connection draining, stale sessions và TTL vẫn ảnh hưởng recovery.
+DNS records and client caches are inconsistent. If a node fails while DNS still points to it, clients can keep failing even when replicas on other nodes are healthy. External LBs with health checks remove failed nodes from the pool per policy, yet probe intervals, connection draining, stale sessions, and TTLs still affect recovery time.
 
-Đừng hứa “node chết là traffic chuyển ngay lập tức” nếu chưa đo **time-to-detect → time-to-remove → time-to-recover** trong topology thực.
+Do not promise "traffic shifts instantaneously when a node dies" without measuring **time-to-detect -> time-to-remove -> time-to-recover** in the real topology.
 
-### 11.4 Mạng riêng và bảo mật
+### 11.4 Private networking and security
 
-Một backend API có thể chỉ cần internal overlay/service network. Không publish DB/Redis/admin endpoints ra public chỉ vì các containers ở nhiều nodes.
+A backend API may only need an internal overlay/service network. Never expose DB/Redis/admin endpoints publicly simply because containers span multiple nodes.
 
-Các lớp bảo vệ:
+Protective layers:
 
-- Private underlay/network ACL/security groups cho node-to-node traffic.
-- TLS/mTLS cho đường ứng dụng cần mã hóa và định danh.
-- Service secrets/identity phân quyền tối thiểu.
-- Ingress/Gateway/edge proxy với WAF/rate limits khi phù hợp.
-- Audit/monitoring cho config changes.
-- Không cấp Docker Engine socket cho untrusted CI/jobs.
-- Không coi một overlay network tự động cung cấp end-to-end TLS và auth.
+- Private underlay/network ACLs/security groups for node-to-node traffic.
+- TLS/mTLS for application paths needing encryption and authentication.
+- Least-privileged service secrets and identities.
+- Ingress/Gateway/edge proxy with WAF/rate limits where appropriate.
+- Auditing/monitoring for configuration changes.
+- Never grant the Docker Engine socket to untrusted CI/jobs.
+- Never assume an overlay network automatically provides end-to-end TLS and auth.
 
-Một nền tảng điều phối có thể làm **phạm vi ảnh hưởng của credentials/permissions lớn hơn** nếu tài khoản quản trị bị compromise; phải bảo vệ control plane và CI/CD identities.
+An orchestration platform can **expand the blast radius of compromised credentials/permissions** if admin accounts are breached; control-plane and CI/CD identities must be protected.
 
-## 12. Deployment và rollback: nơi orchestration vượt quá `docker restart`
+## 12. Deployment and rollback: where orchestration goes beyond `docker restart`
 
-### 12.1 Restart container khác deploy image mới
+### 12.1 Restarting a container differs from deploying a new image
 
 ```bash
-# Chỉ restart container hiện có, không tự chọn image digest mới.
+# Restarts existing container only; does not pick a new image digest.
 docker restart <verified-container-id>
 
-# Compose áp image/config mới theo model, có thể recreate.
+# Compose applies new image/config per model, may recreate.
 docker compose up -d
 
-# Swarm khai báo thay image service theo rollout policy.
+# Swarm declares service image update under rollout policy.
 docker service update \
   --image <approved-image-reference> \
   <verified-lab-service-name>
 ```
 
-Các placeholders không chạy nguyên văn. Chọn đúng Engine/Swarm manager và release identity; không deploy bằng raw Docker production socket từ untrusted job.
+Placeholders must not be run literally. Target the verified Engine/Swarm manager and release identity; never deploy over a raw production Docker socket from untrusted jobs.
 
-### 12.2 Rolling update cần định nghĩa capacity, health và budget
+### 12.2 Rolling updates require defining capacity, health, and budget
 
-Một rollout lành mạnh cần biết:
+A healthy rollout needs to specify:
 
-- Số replicas hiện có và mong muốn.
-- Bao nhiêu tasks được phép không sẵn sàng cùng lúc.
-- Có tạo new task trước old task stop không?
-- Readiness của new task đạt khi nào?
-- Có đủ headroom cho temporary overlap không?
-- Graceful stop có hoàn tất requests/queue jobs không?
-- Khi task mới lỗi trong một cửa sổ, pause/rollback theo rule nào?
-- Business SLO có đang xấu đi dù task vẫn `healthy` không?
-- Image digest và schema mới có tương thích với version cũ không?
+- Current and desired replica counts.
+- How many tasks may be unavailable simultaneously.
+- Whether new tasks start before old tasks stop.
+- When new tasks achieve readiness.
+- Whether headroom exists for temporary overlap.
+- Whether graceful stop drains requests/queue jobs.
+- Under what rules updates pause/rollback if new tasks fail within a window.
+- Whether business SLOs are degrading even if tasks remain `healthy`.
+- Whether the new image digest and schema are compatible with the previous version.
 
-Một lệnh `docker service update` có thể kích hoạt rolling update theo Swarm config, nhưng nó không tự tạo canary traffic weighting hay kiểm tra correctness của mọi checkout/transaction.
+A `docker service update` command can trigger a rolling update per Swarm configuration, but it does not automatically perform canary traffic weighting or verify every checkout/transaction.
 
-### 12.3 Start-first và stop-first là đánh đổi
+### 12.3 Start-first and stop-first are trade-offs
 
-| Chính sách | Cơ chế | Rủi ro |
+| Policy | Mechanism | Risks |
 | --- | --- | --- |
-| `stop-first` | Dừng task cũ trước khi tạo task mới trong update group | Có khoảng backend thiếu capacity; một replica có downtime |
-| `start-first` | Tạo task mới trước rồi dừng task cũ | Cần thêm resources, mixed versions, host-port collisions |
-| Blue-green | Hai môi trường/service versions, chuyển edge traffic | Chi phí capacity, state compatibility, LB coordination |
-| Canary | Cho một phần traffic tới version mới theo chính sách | Cần proxy/mesh/analysis routing hỗ trợ |
-| Recreate đơn container | Dừng/tạo lại từ image mới | Dễ đơn giản nhưng dễ có downtime |
+| `stop-first` | Stops old task before creating new task in an update group | Temporary capacity shortfall; single-replica downtime |
+| `start-first` | Creates new task first, then stops old task | Requires extra resources, mixed versions, host-port collisions |
+| Blue-green | Two environments/service versions, edge traffic switch | Capacity cost, state compatibility, LB coordination |
+| Canary | Routes a fraction of traffic to new version by policy | Requires proxy/mesh/analysis routing support |
+| Single-container recreate | Stops/recreates from new image | Simple but prone to downtime |
 
-Không có chiến lược nào bảo đảm zero-downtime nếu process mới không ready, database thiếu capacity hoặc downstream schema không tương thích.
+No strategy guarantees zero downtime if the new process fails readiness, the database lacks capacity, or downstream schemas are incompatible.
 
-### 12.4 Rollback artifact khác rollback dữ liệu
+### 12.4 Artifact rollback differs from data rollback
 
-Có thể khôi phục `v1` image trong vài phút, nhưng `v2` đã:
+You might revert the `v1` image in minutes, while `v2` has already:
 
-- Thay database schema theo hướng phá tương thích.
-- Ghi events mà v1 không hiểu.
-- Rotate credentials/certificates.
-- Sửa format dữ liệu trên volume.
-- Tạo side effects ở hệ thống thanh toán/email.
+- Applied breaking database schema changes.
+- Written events `v1` cannot parse.
+- Rotated credentials/certificates.
+- Altered volume data formats.
+- Triggered external side effects in payment/email systems.
 
-Khi đó rollback image chưa chắc là rollback hệ thống. Phải chuẩn bị **expand-contract migrations, backups/PITR, feature flags, idempotent consumers và lựa chọn fix-forward**.
+In such cases, rolling back the image does not roll back the system. Prepare **expand-contract migrations, backups/PITR, feature flags, idempotent consumers, and fix-forward options**.
 
-### 12.5 BuildKit/registry là một phần của khả năng phục hồi
+### 12.5 BuildKit/registry is part of recoverability
 
-Khi node A hỏng, scheduler có thể chọn node B nhưng node B **phải pull được image đúng digest** và có dependencies/secrets/platform phù hợp.
+When node A fails, the scheduler may pick node B, but node B **must be able to pull the exact image digest** and satisfy dependencies/secrets/platform requirements.
 
-Nếu chỉ build image local trên node A, không push tới registry và không lưu provenance, workload khó được tái tạo khi A mất. CI/CD tốt cần:
+If an image was only built locally on node A without being pushed to a registry or recording provenance, the workload cannot easily be recreated when A is lost. Good CI/CD needs to:
 
-1. Xác định source commit + Dockerfile/lockfile.
-2. Build OCI image đúng platform.
-3. Test/scan/SBOM/attest theo policy.
-4. Push registry artifact có **immutable digest**.
-5. Deploy digest đã duyệt.
-6. Giữ rollback artifact theo retention window.
-7. Kiểm tra supply-chain và registry availability trong disaster recovery drills.
+1. Identify source commit + Dockerfile/lockfile.
+2. Build OCI image for the target platform.
+3. Test/scan/SBOM/attest per policy.
+4. Push a registry artifact with an **immutable digest**.
+5. Deploy the approved digest.
+6. Retain rollback artifacts per retention window.
+7. Test supply-chain and registry availability in disaster recovery drills.
 
-**Orchestrator chỉ có thể phục hồi artifact mà hạ tầng có quyền truy cập và có thể chạy.**
+**An orchestrator can only recover artifacts that the infrastructure can access and execute.**
 
-## 13. Docker Swarm: một ví dụ cụ thể về bước chuyển từ container sang service
+## 13. Docker Swarm: a concrete example of stepping from container to service
 
-### 13.1 Swarm đưa desired state vào Docker Engine cluster
+### 13.1 Swarm brings desired state into a Docker Engine cluster
 
-Trong Docker Swarm mode, các nodes tham gia thành một cluster, có **manager nodes** và **worker nodes**. Manager duy trì cluster/service state, scheduler đặt tasks trên nodes phù hợp; worker thực thi tasks.
+In Docker Swarm mode, nodes join a cluster consisting of **manager nodes** and **worker nodes**. Managers maintain cluster/service state and the scheduler places tasks onto eligible nodes; workers execute tasks.
 
-Ví dụ trên **Swarm manager thuộc lab được phép**:
+Example on an **authorized lab Swarm manager**:
 
 ```bash
 docker service create \
@@ -872,85 +872,85 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Lệnh này khai báo một **service cần ba tasks**, không phải ba lệnh `docker run` trên ba hosts đã chỉ định thủ công. Swarm cố tạo các tasks và duy trì desired count theo khả năng các nodes.
+This command declares a **service requiring three tasks**, rather than three manual `docker run` commands on three chosen hosts. Swarm attempts to create the tasks and maintain the desired count given node capabilities.
 
-**Không chạy nguyên lệnh trên production:** tên/cổng có thể trùng, image tag mutable và ingress mở endpoint trên các Swarm nodes theo cấu hình network/firewall. Phải dùng cluster lab riêng hoặc kế hoạch triển khai được duyệt.
+**Do not run verbatim in production:** names/ports may collide, the image tag is mutable, and ingress exposes the endpoint across Swarm nodes per network/firewall rules. Use an isolated lab cluster or an approved deployment plan.
 
-### 13.2 Replicated và global service
+### 13.2 Replicated and global services
 
-- **Replicated:** chạy một số tasks mong muốn, ví dụ ba replicas API.
-- **Global:** một task trên mỗi node đủ điều kiện; thường phù hợp một số node-level collectors/edge agents.
+- **Replicated:** runs a desired count of tasks, e.g., three API replicas.
+- **Global:** one task per eligible node; often suitable for certain node-level collectors/edge agents.
 
-Chế độ global **không biến node chết thành node healthy** và không đảm bảo mọi node có đủ resources. Với node availability/drain, placement constraints và failures, số tasks thực tế có thể nhỏ hơn mong muốn.
+Global mode **does not turn dead nodes healthy** and does not guarantee every node has enough resources. With node availability/drain, placement constraints, and failures, actual task count may drop below desired.
 
-### 13.3 Routing mesh không đồng nghĩa end-to-end availability
+### 13.3 Routing mesh does not mean end-to-end availability
 
-Swarm `mode=ingress` cho phép published port nhận traffic ở một node ngay cả khi task nằm ở node khác. Nhưng cần:
+Swarm `mode=ingress` allows a published port to receive traffic on a node even when the task resides on another node. However, it still requires:
 
-- Node và ingress overlay hoạt động.
-- Firewall client-to-node và node-to-node cho phép đúng traffic.
-- Service có running backend tasks.
-- Task/ứng dụng lắng nghe đúng target port.
-- Health/readiness phù hợp.
-- External LB loại nodes/network paths lỗi khi cần.
+- Functional nodes and ingress overlay.
+- Client-to-node and node-to-node firewalls permitting the required traffic.
+- Running backend tasks for the service.
+- Tasks/applications listening on the right target port.
+- Appropriate health/readiness.
+- External LB exclusion of failed nodes/network paths when needed.
 
-Swarm published port cung cấp **một lớp routing**, không cấp TLS certificate, session affinity L7 hoặc sửa lỗi của database.
+A Swarm published port provides **one routing layer**, not TLS certificates, L7 session affinity, or database bug fixes.
 
-### 13.4 Manager quorum và data plane
+### 13.4 Manager quorum and data plane
 
-Một Swarm có thể tiếp tục phục vụ traffic qua những tasks đã chạy trong một số trường hợp manager/control plane gặp sự cố. Nhưng khi manager quorum không đủ, **các thay đổi desired state và scheduling mới có thể bị cản trở**.
+A Swarm can keep serving traffic through already-running tasks during certain manager/control-plane disruptions. However, when manager quorum is lost, **desired-state changes and new scheduling can be blocked**.
 
-Do đó, cần xem riêng:
+Thus, evaluate separately:
 
-- Data plane: request thực vẫn được chuyển tới ứng dụng không?
-- Control plane: có thể đặt task mới, update service và quản lý cluster không?
-- Node health: task đang chạy ở đâu?
-- Storage/network/registry: replacements có thể khởi động thành công không?
+- Data plane: are real client requests still reaching the application?
+- Control plane: can new tasks be placed, services updated, and the cluster managed?
+- Node health: where are tasks currently running?
+- Storage/network/registry: can replacement tasks actually start?
 
-**Không khẳng định “Swarm quản lý ba nodes” thì mất một manager bất kỳ luôn vô hại.** Thiết kế số manager/quorum/failure domains cần theo tài liệu/khả năng phiên bản và được kiểm thử.
+**Do not claim "three-node Swarm managers means losing any manager is always harmless."** Manager count, quorum, and failure-domain design must follow version documentation/capabilities and be tested.
 
-### 13.5 Placement không mặc định phân tán đúng ý
+### 13.5 Placement does not spread ideally by default
 
-`docker service create --replicas 3` không phải bằng chứng ba replicas ở ba nodes khác nhau. Hãy xem `docker service ps` và placement preferences/constraints.
+`docker service create --replicas 3` is not proof that three replicas sit on three separate nodes. Inspect `docker service ps` and placement preferences/constraints.
 
-Một service có thể cần node labels, resource reservations và spreading policy. Nếu policy chặt quá mà cluster ít nodes, task có thể pending. Nếu policy mềm quá, nhiều tasks có thể bị đặt chung một failure domain.
+A service may need node labels, resource reservations, and spreading policies. If policies are too strict on a small cluster, tasks may remain pending. If policies are too loose, multiple tasks can land in a single failure domain.
 
-### 13.6 Swarm healthcheck và automatic replacement
+### 13.6 Swarm healthchecks and automatic replacement
 
-Swarm có thể phản ứng với task/container failure, task state và healthcheck theo cách orchestration tương ứng. Tuy nhiên:
+Swarm can react to task/container failures, task states, and healthchecks per its orchestration semantics. However:
 
-- Probe quá nông: app vẫn lỗi nghiệp vụ, scheduler coi task ổn.
-- Probe quá nhạy: API/database chậm ngắn hạn làm container restart liên tục.
-- Readiness ở tầng HTTP L7 chưa chắc được external LB sử dụng.
-- Replacement task cần pull image, attach network/storage và startup hoàn tất.
-- Nếu host chết mà không còn node đủ capacity, service vẫn thiếu replicas.
-- Health status/rollback policy không phục hồi các external side effects trước đó.
+- Too shallow a probe: business logic fails while scheduler deems tasks fine.
+- Too sensitive a probe: brief API/DB slowness triggers restart loops.
+- L7 HTTP readiness may not automatically be honored by an external LB.
+- Replacement tasks still need image pulls, network/storage attach, and startup completion.
+- If a host dies without spare capacity elsewhere, the service stays under-replicated.
+- Health status/rollback policies do not undo earlier external side effects.
 
-Đây là **dịch vụ reconciliation** ở cấp cluster, không phải chứng minh service SLO đạt.
+This is cluster-level **service reconciliation**, not proof that service SLOs are satisfied.
 
-## 14. Kubernetes và các nền tảng điều phối khác: cùng mục tiêu, API khác
+## 14. Kubernetes and other orchestrators: shared goals, different APIs
 
-### 14.1 Các primitive cơ bản
+### 14.1 Core primitives
 
-Ở mức kiến trúc, Kubernetes thường có:
+At the architectural level, Kubernetes commonly provides:
 
-- **Deployment:** desired replicas và rolling updates cho nhóm workloads thích hợp.
-- **ReplicaSet:** duy trì số Pods mong muốn dưới quản lý Deployment.
-- **Pod:** đơn vị đặt lịch chạy một hoặc nhiều containers, chia sẻ một số namespaces/resources.
-- **Scheduler:** chọn Node cho Pod theo resources/constraints/policy.
-- **Service:** endpoint nội bộ có tính ổn định tương đối, định tuyến tới endpoints được chọn theo labels/readiness.
-- **Ingress/Gateway:** mô hình định tuyến HTTP/TCP tùy API/controller được cài; **không tự có mọi tính năng chỉ vì tạo object**.
-- **ConfigMap/Secret:** dữ liệu cấu hình/credential theo cơ chế API và security policy.
-- **PersistentVolume/PersistentVolumeClaim:** yêu cầu/tích hợp storage; không tự cung cấp DB replication.
-- **StatefulSet:** identity/storage/order semantics dành cho một số stateful workloads, không tự xử lý consistency của database.
-- **HPA:** autoscaling pods khi metrics/adapter được cấu hình hỗ trợ; **không tự bật mặc định cho mọi Deployment**.
+- **Deployment:** desired replicas and rolling updates for suitable workloads.
+- **ReplicaSet:** maintains desired Pod count under Deployment management.
+- **Pod:** scheduling unit running one or more containers sharing selected namespaces/resources.
+- **Scheduler:** selects a Node for a Pod based on resources/constraints/policies.
+- **Service:** relatively stable internal endpoint routing to selected endpoints by labels/readiness.
+- **Ingress/Gateway:** HTTP/TCP routing models depending on installed API/controllers; **creating the object does not automatically enable every feature**.
+- **ConfigMap/Secret:** configuration/credential data governed by API and security policies.
+- **PersistentVolume/PersistentVolumeClaim:** storage claims/integration; does not automatically provide DB replication.
+- **StatefulSet:** stable identity/storage/ordering semantics for certain stateful workloads; does not automatically handle database consistency.
+- **HPA:** autoscaling pods when configured metrics/adapters support it; **not enabled by default for every Deployment**.
 
-Mục tiêu chung là **desired state + controllers + scheduler**, nhưng cách định nghĩa, bảo mật, networking, rollout, autoscaling và runtime khác Swarm.
+The overarching model is **desired state + controllers + scheduler**, though definitions, security, networking, rollouts, autoscaling, and runtimes differ from Swarm.
 
-### 14.2 Ví dụ Deployment minh họa reconciliation
+### 14.2 Illustrative Deployment reconciliation example
 
 ```yaml
-# Ví dụ kiến trúc, KHÔNG deploy khi chưa có image digest thật và policy.
+# Architectural example only; DO NOT deploy without real digest and policies.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -994,228 +994,228 @@ spec:
               memory: "512Mi"
 ```
 
-Đây là **manifest minh họa**: reference digest là placeholder, app image chưa xác định, thiếu Service/Ingress/namespace/security policy, probe/startup/shutdown chưa được kiểm chứng. Không chạy một Deployment production chỉ từ đoạn này.
+This is an **illustrative manifest**: the digest reference is a placeholder, the app image is undefined, Service/Ingress/namespace/security policies are omitted, and probes/startup/shutdown are unverified. Do not run a production Deployment from this snippet alone.
 
-Ý nghĩa:
+Meaning:
 
-- `replicas: 3`: desired number.
-- `maxSurge`/`maxUnavailable`: giới hạn overlap và giảm số lượng trong rollout theo chính sách.
-- `readinessProbe`: cung cấp thông tin để Service/endpoint controller hạn chế route tới Pod chưa ready theo cơ chế cluster.
-- `livenessProbe`: có thể khiến container bị restart khi probe liên tục thất bại.
-- `resources.requests`: giúp scheduler tính năng lực đặt Pods.
-- `resources.limits`: giới hạn tài nguyên khi runtime hỗ trợ, không làm workloads tự nhanh hơn.
+- `replicas: 3`: desired count.
+- `maxSurge`/`maxUnavailable`: bounds overlap and unavailability during rollout per policy.
+- `readinessProbe`: signals the Service/endpoint controller to withhold traffic to unready Pods per cluster mechanisms.
+- `livenessProbe`: can trigger container restarts upon consecutive probe failures.
+- `resources.requests`: lets the scheduler account for capacity when placing Pods.
+- `resources.limits`: enforces resource caps where supported by runtime; does not make workloads faster.
 
-**Điểm khác Docker Engine standalone:** Kubernetes có các controllers/schedulers quản lý desired Pod/Deployment state ở cấp cluster. Nhưng nếu database shared volume không attach được ở node mới, Pod replacement có thể Pending.
+**Difference from standalone Docker Engine:** Kubernetes runs controllers/schedulers maintaining cluster-level desired Pod/Deployment state. Yet if a database volume cannot attach on a new node, replacement Pods can still stick in Pending.
 
-### 14.3 ReplicaSet không hiểu mỗi lệnh nghiệp vụ
+### 14.3 ReplicaSet does not understand per-business commands
 
-Với một API có ba Pods, Deployment có thể khôi phục đủ ba Pods sau sự cố. Nhưng nếu **mỗi Pod lại tự chạy cùng một job email khi startup**, scaling/replacement có thể gây gửi email trùng.
+With a three-Pod API, a Deployment can restore all three Pods after a crash. But if **every Pod runs the same startup email job**, scaling or replacement can send duplicate emails.
 
-Cần ứng dụng biết leader election, distributed lease, queue ACK/deduplication hoặc tách worker service phù hợp. Orchestration không tự thay đổi semantics của code.
+Applications need leader election, distributed leases, queue ACK/deduplication, or separate worker services. Orchestration does not alter code semantics automatically.
 
-### 14.4 StatefulSet không đồng nghĩa database HA
+### 14.4 StatefulSet does not mean database HA
 
-StatefulSet có thể giữ định danh và storage claim ổn định cho Pods, nhưng:
+A StatefulSet can maintain stable Pod identities and storage claims, but:
 
-- PostgreSQL/MySQL replication không tự hình thành từ việc có ba Pods.
-- Cần leader election/fencing/split-brain protection theo database platform/operator.
-- ReadWriteOnce volume chỉ có những khả năng attach được storage backend cung cấp.
-- Pod mới không bảo đảm database đã recover WAL/replication.
-- Backup/PITR/restore vẫn cần quản trị.
-- Storage driver lỗi hoặc zone mất có thể không thể attach volume sang zone khác.
+- PostgreSQL/MySQL replication does not form automatically from having three Pods.
+- Leader election/fencing/split-brain protection are needed via the database platform or operator.
+- ReadWriteOnce volumes only carry the attachment capabilities of the underlying storage backend.
+- A new Pod does not guarantee the database has finished WAL/replication recovery.
+- Backups/PITR/restores still require management.
+- Storage driver failures or zone outages may prevent volume attachment in another zone.
 
-Nếu database là hệ thống quan trọng, ưu tiên **managed HA database hoặc database operator đã được kiểm chứng** khi phù hợp năng lực vận hành, thay vì tự nhân bản DB containers rồi gọi là HA.
+For critical databases, prefer **managed HA databases or proven database operators** aligned with operational skill, instead of cloning DB containers and calling it HA.
 
-### 14.5 Kubernetes cũng có SPOF nếu cấu hình yếu
+### 14.5 Kubernetes also has SPOFs if poorly configured
 
-Các ví dụ:
+Examples:
 
-- Cluster chỉ có một Node.
-- Self-managed control plane nằm trên một máy không dự phòng.
-- Tất cả Pods bị schedule cùng một node/zone.
-- Một Ingress controller instance không dự phòng.
-- Một storage class không có khả năng phục hồi qua node failure.
-- Secret/certificate hết hạn trên mọi Pods.
-- Image registry outage làm replacements không pull được.
-- HPA scale lên nhưng cluster không có capacity/nodes.
+- A cluster with only one Node.
+- A self-managed control plane on a single non-redundant host.
+- All Pods scheduled onto one node/zone.
+- A single non-redundant Ingress controller instance.
+- A storage class unable to recover across node failures.
+- Secrets/certificates expiring across all Pods.
+- Image registry outages blocking replacement pulls.
+- HPA scaling up when the cluster lacks node capacity.
 
-**Tên nền tảng không bảo đảm availability**. Đòi hỏi topology, resource management, observability và kiểm thử fault scenarios.
+**A platform's name does not guarantee availability.** You still need topology, resource management, observability, and fault-scenario testing.
 
-## 15. Bảng quyết định: Docker Engine, Compose, Swarm và Kubernetes
+## 15. Decision table: Docker Engine, Compose, Swarm, and Kubernetes
 
-| Khía cạnh | Docker Engine đơn lẻ | Docker Compose standalone | Docker Swarm | Kubernetes |
+| Aspect | Single Docker Engine | Standalone Docker Compose | Docker Swarm | Kubernetes |
 | --- | --- | --- | --- | --- |
-| Phạm vi quản lý | Một daemon host | Một ứng dụng nhiều containers trên một Engine | Services/tasks trên Swarm nhiều nodes | Workloads/resources qua Kubernetes API cluster |
-| Container/image lifecycle | Có | Có, qua Engine | Có, qua tasks/Engine | Có, qua node runtime/kubelet |
-| Desired service replicas | Không phải cluster policy | Có thể `--scale` trên một Engine | **Có**, theo replicated/global services | **Có**, Deployment/StatefulSet/khác |
-| Cross-node scheduling | Không | Không | Có, theo scheduler/constraints | Có, theo scheduler/policies |
-| Thay task khi node chết | Không tự sang host khác | Không tự sang host khác | Có thể, nếu control plane/capacity/network cho phép | Có thể, nếu controllers/scheduler/capacity/storage cho phép |
-| Healthchecks | Docker HEALTHCHECK | Docker healthcheck, startup dependency support | Healthchecks/task reconciliation theo Swarm | Startup/liveness/readiness probes và controllers |
-| Chỉ unhealthy là restart? | **Không mặc định** | **Không mặc định** | Phụ thuộc task/service health policy/runtime | Có thể restart qua livenessProbe theo policy |
-| Load balancing tích hợp | Publish host port, không cluster LB | Network/service DNS tại Engine; LB ngoài nếu cần | Routing mesh/VIP, service discovery | Service/network proxy hoặc CNI, ingress/gateway tùy cài đặt |
-| Rolling update | Script/tool bên ngoài | Recreate/apply model, không rolling cluster | Có update_config/rollback policies | Deployment rolling/canary qua controller/tool bổ sung |
-| Auto-scale theo metrics | Không mặc định | Không mặc định | Không mặc định như HPA; cần automation riêng | Có thể cấu hình HPA + metrics và node scaling integration |
-| Failure domain constraints | Không | Không đa node | Placement constraints/preferences | Affinity/anti-affinity/topology spread policies |
-| Persistent data | Volumes/bind mounts | Volumes/bind mounts | Volumes/drivers với node locality/attach constraints | PV/PVC/CSI với backend capabilities |
-| DB consistency/backup | Không tự | Không tự | Không tự | Không tự |
-| TLS/cert/signing | Cần cấu hình | Cần cấu hình | Cần cấu hình theo tầng | Cần cấu hình/controllers/policy theo tầng |
-| Phù hợp điển hình | Local/dev, single-host workloads | Dev/test và single-host ứng dụng đơn giản | Cluster services dùng Docker-native workflow | Hệ nhiều workload/teams cần ecosystem/policies/controllers |
-| Chi phí vận hành | Thấp hơn với ít thành phần | Thường tương đối thấp | Cluster/quorum/network cần quản trị | Nhiều thành phần và policy, cần kỹ năng hoặc managed service |
+| Management scope | One daemon host | One multi-container app on one Engine | Services/tasks across multi-node Swarm | Workloads/resources via Kubernetes cluster API |
+| Container/image lifecycle | Yes | Yes, via Engine | Yes, via tasks/Engine | Yes, via node runtime/kubelet |
+| Desired service replicas | No cluster policy | Supports `--scale` on one Engine | **Yes**, via replicated/global services | **Yes**, Deployment/StatefulSet/etc. |
+| Cross-node scheduling | No | No | Yes, via scheduler/constraints | Yes, via scheduler/policies |
+| Task replacement on node failure | Does not move to other hosts | Does not move to other hosts | Possible, if control plane/capacity/network allow | Possible, if controllers/scheduler/capacity/storage allow |
+| Healthchecks | Docker HEALTHCHECK | Docker healthcheck, startup dependency support | Healthchecks/task reconciliation per Swarm | Startup/liveness/readiness probes and controllers |
+| Restart solely on unhealthy? | **No by default** | **No by default** | Depends on task/service health policy/runtime | Can restart via livenessProbe per policy |
+| Built-in load balancing | Host port publish, no cluster LB | Engine network/service DNS; external LB if needed | Routing mesh/VIP, service discovery | Service/network proxy or CNI, ingress/gateway per install |
+| Rolling updates | External scripts/tools | Recreate/apply model, no cluster rolling | Built-in update_config/rollback policies | Deployment rolling/canary via controller/add-ons |
+| Metric-based autoscaling | No by default | No by default | No built-in HPA; needs custom automation | Configurable HPA + metrics and node scaling integration |
+| Failure-domain constraints | No | Not multi-node | Placement constraints/preferences | Affinity/anti-affinity/topology spread policies |
+| Persistent data | Volumes/bind mounts | Volumes/bind mounts | Volumes/drivers with node locality/attach limits | PV/PVC/CSI with backend capabilities |
+| DB consistency/backups | Not automatic | Not automatic | Not automatic | Not automatic |
+| TLS/certs/signing | Must configure | Must configure | Must configure per layer | Must configure/controllers/policies per layer |
+| Typical fit | Local/dev, single-host workloads | Dev/test and simple single-host apps | Cluster services using Docker-native workflows | Multi-workload/multi-team systems needing ecosystem/policies/controllers |
+| Operational overhead | Lower with fewer parts | Typically relatively low | Cluster/quorum/networking require ops | Many components/policies; needs expertise or managed service |
 
-Bảng này so **khả năng kiến trúc khái quát**, không phải benchmark hay tuyên bố rằng mọi version/plugin/distribution có tính năng giống nhau. Chọn nền tảng dựa vào **threat model, budget, đội vận hành và SLO**, không chỉ dòng “có scheduler”.
+This table compares **high-level architectural capabilities**, not benchmarks or claims that every version/plugin/distribution behaves identically. Choose platforms based on **threat model, budget, ops team, and SLOs**, not simply a "has scheduler" row.
 
-### 15.1 Vì sao không đi thẳng tới nền tảng phức tạp nhất?
+### 15.1 Why not jump straight to the most complex platform?
 
-Kubernetes/Swarm có thể giảm manual operations ở cấp cluster, nhưng đồng thời tạo thêm:
+Kubernetes/Swarm can reduce cluster-level manual operations, while introducing:
 
-- Control-plane upgrades/backup.
-- Networking/storage drivers và lifecycle policies.
+- Control-plane upgrades and backups.
+- Networking/storage drivers and lifecycle policies.
 - Registry authentication/digest management.
-- Monitoring nhiều lớp.
+- Multi-layer monitoring.
 - Secrets/RBAC/namespace policies.
-- Failure modes của scheduler/overlay/quorum.
-- On-call runbooks và capacity planning.
+- Failure modes of schedulers, overlays, and quorum.
+- On-call runbooks and capacity planning.
 
-Với một ứng dụng nội bộ chấp nhận downtime và có backup/runbook tốt, Compose có thể đáp ứng tốt hơn về tổng chi phí/rủi ro. Nhưng với một giao dịch quan trọng không chấp nhận mất một host, chỉ dùng Compose trên một VM **không đáp ứng yêu cầu về topology**.
+For an internal app with acceptable downtime and solid backups/runbooks, Compose may offer better total cost and risk. Yet for a critical transactional service that cannot tolerate losing one host, Compose on a single VM **does not satisfy topology requirements**.
 
-## 16. Stateful workload: điều phối container không thay database HA
+## 16. Stateful workloads: container orchestration does not replace database HA
 
-### 16.1 Stateless API không phải lúc nào cũng stateless thật
+### 16.1 "Stateless APIs" are not always truly stateless
 
-Một API được gọi là stateless khi **request processing không phụ thuộc state chỉ tồn tại ở một instance**. Các yếu tố phá giả định:
+An API is stateless only when **request processing does not depend on state stored solely on one instance**. Things that break this assumption:
 
-- Upload files lưu ở local writable layer thay vì object store/shared storage.
-- Session/counter trong RAM của replica.
-- Queue job state chỉ được giữ trong process memory.
-- File lock/lease không được lưu durable hoặc không có fencing.
-- Cron/scheduled job chạy trên mọi replica.
-- Credentials/config chỉ có trên một node.
-- Temporary file cần có ở request tiếp theo nhưng không được chia sẻ.
+- Uploaded files saved in the local writable layer instead of object store/shared storage.
+- Sessions/counters kept in a replica's RAM.
+- Queue job state stored only in process memory.
+- File locks/leases stored non-durably or without fencing.
+- Cron/scheduled jobs running on every replica.
+- Credentials/configs present on only one node.
+- Temporary files expected by subsequent requests without shared storage.
 
-Khi scheduler tạo replica ở node khác, những dữ liệu local này không tự di chuyển theo.
+When the scheduler creates a replica on another node, this local state does not follow automatically.
 
-### 16.2 Named volume không phải distributed storage mặc định
+### 16.2 Named volumes are not distributed storage by default
 
-Docker named volume dùng local driver thường được quản lý tại daemon host. Hai hosts cùng có volume tên `db_data` không có nghĩa chúng đang chia sẻ **một volume chứa cùng dữ liệu**.
+Docker named volumes with the local driver are managed per daemon host. Two hosts both having a volume named `db_data` does not mean they share **one volume containing the same data**.
 
-Khi task DB bị schedule lên node khác:
+When a DB task is scheduled onto another node:
 
-- Local volume cũ có thể không có mặt trên node mới.
-- Một volume cùng tên có thể được tạo rỗng hoặc chứa dữ liệu khác.
-- Network/plugin storage có thể có attach restrictions.
-- Multi-writer trên filesystem không hỗ trợ có thể gây corruption.
-- Data restore cần storage operations và ứng dụng phối hợp.
+- The old local volume may not exist on the new node.
+- A new empty volume with the same name—or different stale data—may be created.
+- Network/plugin storage may impose attachment restrictions.
+- Unsupported multi-writer access on a filesystem can cause corruption.
+- Data restoration requires coordinated storage and application operations.
 
-**Không di chuyển database bằng cách tạo volume cùng tên ở node mới.** Dùng storage backend/replication/backup theo thiết kế.
+**Never "migrate" a database simply by creating a same-named volume on another node.** Use properly designed storage backends/replication/backups.
 
-### 16.3 RPO nằm ở lớp data protection
+### 16.3 RPO lives in the data protection layer
 
-Giả sử API có ba replicas trên ba hosts, nhưng PostgreSQL primary chỉ lưu trên một disk không backup. Khi disk hỏng, scheduler có thể tái tạo API tasks nhưng dữ liệu đặt hàng mất.
+Suppose an API runs three replicas across three hosts, while the PostgreSQL primary sits on one unbacked disk. If that disk fails, the scheduler can recreate API tasks while order data is lost.
 
-Cần:
+You need:
 
-1. Định nghĩa RPO theo nghiệp vụ.
-2. Chọn backup strategy (logical/physical/PITR) phù hợp database.
-3. Theo dõi backup job success và độ tuổi backup.
-4. Thử restore trên môi trường tách biệt.
-5. Cấu hình replication/quorum khi cần giảm downtime/data loss.
-6. Có fencing/leader election, tránh split brain.
-7. Kiểm tra consistency của state sau recovery.
-8. Bảo vệ credentials/encryption/offsite/immutable backups.
+1. Business-defined RPO.
+2. Appropriate backup strategy (logical/physical/PITR) for the database.
+3. Monitoring of backup job success and backup age.
+4. Restore testing in an isolated environment.
+5. Replication/quorum configuration where reduced downtime/data loss is required.
+6. Fencing/leader election to avoid split-brain.
+7. Post-recovery state consistency verification.
+8. Credential protection, encryption, and offsite/immutable backups.
 
-Backup không thay replication cho uptime; replication không thay backup chống xóa/corruption do người dùng hoặc malware.
+Backups do not replace replication for uptime; replication does not replace backups against user deletion, corruption, or malware.
 
-### 16.4 Queue và asynchronous jobs cần crash-safe semantics
+### 16.4 Queues and asynchronous jobs need crash-safe semantics
 
-Khi orchestrator reschedule worker, message broker có thể giao lại jobs. Nếu side effect đã commit trước khi ACK, job có thể bị thực thi lần hai. Nếu ACK trước side effect, job có thể mất khi worker chết.
+When an orchestrator reschedules a worker, the message broker may redeliver in-flight jobs. If side effects committed before ACK, the job can execute twice. If ACK happened before side effects, the job can be lost if the worker crashes.
 
-Cần:
+Required safeguards:
 
-- Transaction/idempotency key/deduplication.
-- NACK/requeue/visibility timeout và dead-letter queue.
-- Consumer group rebalancing phù hợp.
-- Graceful shutdown ngừng fetch trước khi stop.
-- Checkpoint jobs dài.
-- Metrics duplicate/lag/retry.
-- Không lưu công việc duy nhất trong writable layer của container.
+- Transactions, idempotency keys, and deduplication.
+- Proper NACK/requeue/visibility timeouts and dead-letter queues.
+- Appropriate consumer group rebalancing.
+- Graceful shutdown that stops fetching before exiting.
+- Checkpointing for long-running jobs.
+- Duplicate/lag/retry metrics.
+- Never storing sole job state in a container writable layer.
 
-Nhiều workers tăng throughput/availability, nhưng **không tự đạt exactly-once processing**.
+More workers increase throughput/availability, but **do not automatically achieve exactly-once processing**.
 
-### 16.5 Cơ sở dữ liệu replication vẫn cần capacity và test failover
+### 16.5 Replicated databases still require capacity and failover testing
 
-Một hệ DB HA có thể có:
+An HA DB setup may involve:
 
-- Leader/primary và follower/replicas.
-- Sync hoặc async replication với trade-offs.
-- Quorum/election, fencing và backup.
-- Read/write endpoint hoặc proxy failover.
+- Leader/primary and followers/replicas.
+- Sync or async replication with explicit trade-offs.
+- Quorum/election, fencing, and backups.
+- Read/write endpoints or failover proxies.
 - Client reconnect/transaction retry logic.
-- Hạn mức RPO/RTO theo loại lỗi.
+- RPO/RTO bounds per failure mode.
 
-Khi primary lỗi, promotion sang replica có thể tốn thời gian hoặc bỏ sót một số writes nếu replication async. Không suy ra có orchestrator là không mất một transaction nào. Cần diễn tập **network partition, replica lag, failover và restore** theo database product.
+When a primary fails, promotion to a replica takes time or can drop recent writes under async replication. Do not assume an orchestrator prevents all transaction loss. Rehearse **network partitions, replica lag, failovers, and restores** specific to the database product.
 
-## 17. Autoscaling và độ sẵn sàng khi tải tăng đột biến
+## 17. Autoscaling and availability under traffic spikes
 
-### 17.1 Auto-restart, self-healing và autoscaling khác nhau
+### 17.1 Auto-restart, self-healing, and autoscaling differ
 
-- **Auto-restart:** khởi động lại process/container khi thỏa điều kiện.
-- **Self-healing ở cấp service:** đối chiếu desired replicas, phát hiện nhiệm vụ thất bại và thay tasks khi có khả năng.
-- **Horizontal autoscaling:** thay đổi desired replicas theo load/metrics/policy.
-- **Node autoscaling:** bổ sung/bớt machines để đáp ứng pod/task scheduling.
-- **Load shedding:** chủ động từ chối/bảo vệ một số traffic khi vượt capacity.
-- **Backpressure:** hạn chế tốc độ producer để downstream không bị quá tải.
+- **Auto-restart:** restarts a process/container when exit/policy criteria match.
+- **Service-level self-healing:** reconciles desired replicas, detects failed tasks, and replaces tasks when feasible.
+- **Horizontal autoscaling:** changes desired replica count based on load/metrics/policy.
+- **Node autoscaling:** adds/removes machines to satisfy pod/task scheduling.
+- **Load shedding:** actively rejects/sheds excess traffic when capacity is exceeded.
+- **Backpressure:** throttles producers so downstream systems are not overwhelmed.
 
-Một Swarm service có replicas cố định và controller giữ số lượng không có nghĩa nó **tự tăng replicas khi CPU 90%**. Kubernetes HPA cũng phải có metrics/target/resources và được cài đúng; nó không cứu một app không scale được do DB bottleneck.
+A Swarm service maintaining a fixed replica count does not mean it **scales up replicas automatically at 90% CPU**. Kubernetes HPA also requires properly configured metrics/targets/resources and will not rescue an app bottlenecked by its DB.
 
-### 17.2 Kiến trúc chịu tải cần nhiều chỉ số
+### 17.2 Load-resilient architectures require multi-signal scaling
 
-Ví dụ queue worker có thể scale dựa trên:
+For instance, a queue worker might scale based on:
 
-- Queue depth và tuổi message.
-- Thời gian xử lý trung bình/p95.
-- Độ trễ downstream DB/API.
-- CPU/RAM và worker concurrency.
-- Tỷ lệ retry/dead-letter.
-- Available nodes và container startup time.
+- Queue depth and message age.
+- Average/p95 processing duration.
+- Downstream DB/API latency.
+- CPU/RAM and worker concurrency.
+- Retry/dead-letter rates.
+- Available nodes and container startup time.
 
-Chỉ nhìn CPU có thể bỏ lỡ queue backlog lớn khi worker bị block vì network/DB. Chỉ tăng replicas theo queue depth có thể khiến DB connection pool quá tải.
+Looking solely at CPU misses huge queue backlogs when workers block on network/DB I/O. Scaling blindly on queue depth can overwhelm the DB connection pool.
 
-### 17.3 Hysteresis và cooldown chống scale oscillation
+### 17.3 Hysteresis and cooldowns prevent scaling oscillation
 
-Nếu autoscaler tăng replicas ngay khi CPU vượt ngưỡng và giảm ngay khi CPU xuống, traffic spike có thể làm số Pods/containers dao động liên tục:
+If an autoscaler adds replicas the moment CPU crosses a threshold and removes them immediately below it, bursty traffic causes continuous replica flapping:
 
-- Startup/warm-up làm tăng tải thêm.
-- Cache cold làm latency xấu đi.
-- DB connections tăng/giảm mạnh.
-- Rolling update đồng thời với autoscale khó dự báo.
-- Image pulls/network saturate.
+- Startup/warm-up adds extra load.
+- Cold caches worsen latency.
+- DB connection churn spikes and drops sharply.
+- Concurrent rolling updates and autoscale become unpredictable.
+- Image pulls and network saturate.
 
-Cần **cooldown/hysteresis, resource requests, max replicas, rate limits và metrics đúng**. Nền tảng điều phối chỉ thực hiện policy đã thiết kế; sai policy tạo ra bất ổn mới.
+You need **cooldown/hysteresis, resource requests, max replicas, rate limits, and sound metrics**. Orchestrators merely execute configured policies; flawed policies create new instability.
 
-### 17.4 Khi tải vượt giới hạn hạ tầng
+### 17.4 When load exceeds infrastructure limits
 
-Giả sử mọi nodes đều hết RAM. Việc đặt `replicas: 20` có thể tạo tasks Pending mà không giảm error rate. Kế hoạch cần:
+Suppose every node is out of RAM. Setting `replicas: 20` creates Pending tasks without lowering error rates. Your plan needs:
 
-1. Có capacity headroom.
-2. Quota và autoscaler giới hạn số instances.
-3. Node scaling/provisioning theo thời gian dự kiến.
-4. Queue/backpressure và bulkhead limits.
-5. Caching hợp lệ.
-6. DB pooling và downstream limits.
-7. Load shedding có ưu tiên nghiệp vụ.
-8. SLO/alerts với time-to-exhaustion.
+1. Capacity headroom.
+2. Quotas and autoscaler max bounds.
+3. Node scaling/provisioning within expected lead times.
+4. Queuing/backpressure and bulkhead limits.
+5. Appropriate caching.
+6. DB pooling and downstream limits.
+7. Business-prioritized load shedding.
+8. SLO alerts with time-to-exhaustion.
 
-**Orchestrator không tạo tài nguyên vật lý từ lệnh scale.**
+**Orchestrators do not conjure physical hardware from a scale command.**
 
-## 18. Lab A — Compose cho thấy restart policy khác health và host-level HA
+## 18. Lab A — Compose demonstrates restart policies differ from health and host-level HA
 
-**Mục tiêu:** tạo hai containers BusyBox trên một Docker Engine lab: container `crashloop` chủ động exit nonzero để quan sát restart policy; container `unhealthy` vẫn sống nhưng healthcheck luôn thất bại, cho thấy **health status không tự buộc standalone Engine restart container**.
+**Objective:** create two BusyBox containers on a lab Docker Engine: a `crashloop` container that intentionally exits non-zero to observe restart policies, and an `unhealthy` container that stays alive while its healthcheck persistently fails, demonstrating that **health status does not force standalone Engine to restart a container**.
 
-**Yêu cầu an toàn:** Docker Engine/Compose trên host cá nhân hoặc VM **dành riêng**, Docker context đúng, image `busybox:1.36` pull được, đủ ít nhất vài chục MB disk trống. Lab **không publish port, không mount Docker socket, không dùng privileged, không tạo volume chứa dữ liệu**. Nếu tên project trùng tài nguyên hiện có, đổi tên trong file và lệnh, không xóa của người khác.
+**Safety requirements:** Docker Engine/Compose on a **dedicated** personal host or VM, verified Docker context, ability to pull `busybox:1.36`, and a few tens of MB free disk. This lab **publishes no ports, mounts no Docker socket, uses no privileged mode, and creates no data volumes**. If the project name conflicts with existing resources, rename it in the file and commands rather than deleting someone else's work.
 
-### 18.1 File Compose nhỏ
+### 18.1 Minimal Compose file
 
-Tạo thư mục riêng `boundary-compose-lab-009` và file `compose.yaml`:
+Create a dedicated directory `boundary-compose-lab-009` and `compose.yaml`:
 
 ```yaml
 name: boundary-compose-lab-009
@@ -1250,12 +1250,12 @@ services:
     restart: unless-stopped
 ```
 
-Phân tích:
+Analysis:
 
-- `crashloop` chạy hơn 10 giây rồi exit 42; Docker restart policy có cơ sở áp dụng theo lifecycle của container. `on-failure:3` giới hạn số lần retry theo Docker behavior được hỗ trợ.
-- `unhealthy` có PID 1 đang chạy `sleep` nhưng không có file `/tmp/ready.flag`, nên healthcheck trả lỗi và container có thể chuyển sang `unhealthy`.
-- `restart: unless-stopped` **không vì health=unhealthy mà tự restart container** trong standalone Engine.
-- Không có published ports hoặc external LB, vì mục tiêu là quan sát **ranh giới Engine/health** chứ không tạo một service production.
+- `crashloop` runs for more than 10 seconds and exits with code 42; Docker's restart policy applies under normal container lifecycle rules. `on-failure:3` caps retries under supported Docker behavior.
+- `unhealthy` has PID 1 running `sleep` without `/tmp/ready.flag`, so the healthcheck fails and the container transitions to `unhealthy`.
+- `restart: unless-stopped` **does not restart the container because health=unhealthy** in standalone Engine.
+- There are no published ports or external LBs, as the objective is observing **Engine/health boundaries** rather than building a production service.
 
 ### 18.2 Preflight
 
@@ -1267,9 +1267,9 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Chỉ tiếp tục nếu daemon là **host lab đúng** và project name thuộc bạn. Không dùng remote production context chỉ vì Docker CLI trên laptop có thể kết nối nó.
+Proceed only if the daemon is the **intended lab host** and the project name belongs to you. Never target a remote production context simply because your laptop Docker CLI can reach it.
 
-### 18.3 Khởi động và quan sát
+### 18.3 Start and observe
 
 ```bash
 docker compose up -d
@@ -1277,7 +1277,7 @@ docker compose ps -a
 docker compose logs --tail=30
 ```
 
-Sau hơn khoảng thời gian 12 giây của `crashloop`, quan sát tiếp:
+After waiting past the 12-second runtime of `crashloop`, observe again:
 
 ```bash
 docker compose ps -a
@@ -1288,9 +1288,9 @@ docker inspect \
   "$(docker compose ps -a -q crashloop)"
 ```
 
-Kết quả thực còn phụ thuộc Docker Engine/Compose version, thời điểm bạn quan sát và backoff logic. **Không gán một số lần restart chính xác tại một timestamp cố định**. Với ba retries, cuối cùng crashloop sẽ không tiếp tục restart theo policy.
+Actual numbers depend on Docker Engine/Compose versions, observation timing, and backoff behavior. **Do not assume an exact restart count at a fixed timestamp**. After three retries, `crashloop` eventually stops restarting per the policy.
 
-### 18.4 Chứng minh unhealthy nhưng process vẫn running
+### 18.4 Verify unhealthy status while process stays running
 
 ```bash
 docker compose ps -a
@@ -1300,38 +1300,38 @@ docker inspect \
   "$(docker compose ps -a -q unhealthy)"
 ```
 
-Khi healthcheck đã chạy đủ lần, bạn có thể thấy `Status=running` đồng thời `Health.Status=unhealthy`. Điều này minh họa một process sống **không đồng nghĩa sẵn sàng phục vụ**, và Engine standalone **không tự triển khai một application replacement ở host khác**.
+Once enough healthchecks have run, you can observe `Status=running` alongside `Health.Status=unhealthy`. This demonstrates that a live process **does not mean ready to serve**, and standalone Engine **does not launch a replacement application on another host**.
 
-**Không gọi `docker kill` hoặc cố làm hỏng host để chứng minh failure**. Lab không cần mô phỏng host mất điện. Chỉ cần suy luận: khi Docker daemon/host không còn hoạt động, restart policy trên chính host đó cũng không thể tạo container ở node khác.
+**Do not run `docker kill` or attempt to crash the host to prove failure.** This lab does not need to simulate host power loss. Reasoning suffices: when the Docker daemon/host stops operating, a local restart policy cannot start containers on another node.
 
-### 18.5 Vì sao lab này không phải HA test?
+### 18.5 Why is this lab not an HA test?
 
-- Chỉ có **một Docker Engine/host**.
-- Không có external LB hoặc nhiều backend replicas.
-- `crashloop` là fault injection được mã hóa sẵn; không đại diện mọi lỗi ứng dụng.
-- `unhealthy` chứng minh health classification không tự sửa dịch vụ.
-- Không có stateful database hoặc RPO/RTO đo thật.
-- Không có recovery path sau host failure.
+- Only **one Docker Engine/host** exists.
+- There is no external LB or multiple backend replicas.
+- `crashloop` is hardcoded fault injection; it does not represent all application bugs.
+- `unhealthy` proves health classification does not auto-heal the service.
+- There is no stateful database or measured RPO/RTO.
+- There is no recovery path after host failure.
 
-Bài học là **restart policy và healthcheck là primitives hữu ích, nhưng chưa phải service-level availability guarantee**.
+The lesson is that **restart policies and healthchecks are useful primitives, not a service-level availability guarantee**.
 
-### 18.6 Dọn đúng project lab
+### 18.6 Clean up only the lab project
 
 ```bash
 docker compose down
 ```
 
-Project không khai báo volumes và không có state nghiệp vụ. Không chạy `docker system prune` hoặc `docker image prune -a` trên host dùng chung để dọn riêng lab. Nếu muốn giữ logs làm bài tập, lưu theo kênh học nội bộ; không có secrets trong dữ liệu giả.
+The project defines no volumes and holds no business state. Do not run `docker system prune` or `docker image prune -a` on shared hosts just to clean up a lab. If preserving logs for study, save them via internal study channels; there are no secrets in this dummy data.
 
-## 19. Lab B — Swarm: quan sát desired replicas và rolling task replacement
+## 19. Lab B — Swarm: observing desired replicas and rolling task replacement
 
-**Mục tiêu:** trên một Swarm lab nhiều nodes được cấp quyền, tạo service có ba replicas, quan sát placement, thử một lần update service spec để Swarm thay tasks theo policy, và quan sát điều xảy ra khi **một worker node được đặt ở trạng thái drain**.
+**Objective:** on an authorized multi-node lab Swarm, create a three-replica service, inspect placement, perform one service spec update so Swarm replaces tasks per policy, and observe what happens when **one worker node is set to drain**.
 
-**Yêu cầu an toàn:** cụm Swarm lab tách biệt gồm một manager và ít nhất hai workers trong private network; có đủ capacity để chạy ít nhất ba nginx tasks kể cả khi một worker drain; published TCP port `18099` trống; các Docker/Swarm network ports được cấu hình an toàn theo môi trường lab; có thể pull `nginx:stable-alpine` từ tất cả nodes. **Không init/force-leave/drain node của production**, không dùng image của cluster thật làm mẫu và không publish API quản trị.
+**Safety requirements:** an isolated lab Swarm cluster with one manager and at least two workers on a private network; sufficient capacity to run at least three nginx tasks even with one worker drained; published TCP port `18099` free; Docker/Swarm network ports securely configured for the lab; ability to pull `nginx:stable-alpine` from all nodes. **Never init/force-leave/drain production nodes**, never use real cluster images as samples, and never expose management APIs publicly.
 
-### 19.1 Xác minh context và topology
+### 19.1 Verify context and topology
 
-Trên manager của Swarm lab:
+On the lab Swarm manager:
 
 ```bash
 docker context show
@@ -1340,9 +1340,9 @@ docker node ls
 docker service ls
 ```
 
-Chỉ tiếp tục khi service name `boundary-swarm-lab-009` chưa tồn tại, cổng `18099/tcp` không xung đột và nodes là của lab. Nếu cluster chưa sẵn sàng, cần thiết lập **một cluster riêng theo quy trình quản trị**; bài tập không yêu cầu sửa/firewall/khởi tạo một Swarm đang chạy khác.
+Proceed only if service name `boundary-swarm-lab-009` does not exist, port `18099/tcp` does not conflict, and all nodes belong to the lab. If no cluster is ready, provision **a separate cluster following admin procedures**; this exercise does not ask you to alter/firewall/re-init an existing cluster.
 
-### 19.2 Khai báo service có desired replicas
+### 19.2 Declare a service with desired replicas
 
 ```bash
 docker service create \
@@ -1356,18 +1356,18 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Đọc ý nghĩa:
+Reading the flags:
 
-- `--replicas 3`: desired task count cấp Swarm.
-- `--publish ... mode=ingress`: published endpoint có routing mesh giữa nodes.
-- `--update-parallelism 1`: điều phối update theo nhóm một task trong trường hợp tương ứng.
-- `--update-order start-first`: tạo new task trước old task stop theo strategy.
-- `--update-failure-action rollback`: rollback theo failure criteria của Swarm, không theo mọi business error.
-- Nginx default page trả nội dung giống nhau, **không thể chứng minh request được cân bằng 1/3 chỉ bằng HTTP 200**.
+- `--replicas 3`: Swarm-level desired task count.
+- `--publish ... mode=ingress`: published endpoint with inter-node routing mesh.
+- `--update-parallelism 1`: coordinates updates in batches of one task where applicable.
+- `--update-order start-first`: starts new task before stopping old task per strategy.
+- `--update-failure-action rollback`: rolls back based on Swarm failure criteria, not all business errors.
+- Nginx's default page returns identical content; **HTTP 200 alone cannot prove traffic is balanced 1/3 per replica**.
 
-Đây là image tag để học; hệ thống thật cần push/pin image digest được kiểm thử và có rollback/registry policy.
+This image tag is for learning; real systems require tested, pinned image digests plus rollback and registry policies.
 
-### 19.3 Đọc observed state
+### 19.3 Read observed state
 
 ```bash
 docker service ls
@@ -1382,28 +1382,28 @@ docker service inspect \
   boundary-swarm-lab-009
 ```
 
-Đối chiếu:
+Cross-check:
 
 - Desired 3 replicas.
-- Running tasks thực tế và node placement.
-- Published endpoint đúng port/mode.
-- Task errors hoặc pending nếu resources/registry/network thiếu.
-- Có chạy trên nhiều nodes hay không.
+- Actual running tasks and node placement.
+- Published endpoint matches port/mode.
+- Any task errors or pending status if resources/registry/network are lacking.
+- Whether tasks actually span multiple nodes.
 
-**Không mặc định Swarm scheduler đã spread hoàn hảo qua mỗi node.** Hãy dùng quan sát `docker service ps` trước khi nói service chịu được node failure nào.
+**Do not assume Swarm's scheduler spread tasks perfectly across every node.** Verify via `docker service ps` before claiming the service survives a given node failure.
 
-### 19.4 Test external endpoint từ client trong lab
+### 19.4 Test external endpoint from a lab client
 
 ```bash
 curl -i --connect-timeout 3 \
   http://<reachable-lab-node-ip>:18099/
 ```
 
-`<reachable-lab-node-ip>` là placeholder cho một node được client phép truy cập. HTTP 200 chứng minh một đường request đã hoạt động, không chứng minh tất cả nodes/availability domains khỏe. Với multi-node lab, thử từ client đến nhiều node IP khác nhau.
+`<reachable-lab-node-ip>` is a placeholder for a node reachable by the client. HTTP 200 proves one request path works, not that all nodes or availability domains are healthy. In a multi-node lab, test against multiple node IPs.
 
-### 19.5 Cập nhật service để quan sát rolling replacement
+### 19.5 Update service to observe rolling replacement
 
-Không cần build image khác cho phần trình diễn controller; có thể thay một environment variable giả:
+There is no need to build a custom image to demonstrate the controller; update a dummy environment variable:
 
 ```bash
 docker service update \
@@ -1411,20 +1411,20 @@ docker service update \
   boundary-swarm-lab-009
 ```
 
-Khi task template thay đổi, Swarm thực hiện rolling update theo policy. Theo dõi:
+Because the task template changed, Swarm performs a rolling update per policy. Observe:
 
 ```bash
 docker service ps --no-trunc boundary-swarm-lab-009
 docker service inspect --pretty boundary-swarm-lab-009
 ```
 
-Environment variable `LAB_REVISION` là **dữ liệu giả**. Nginx default không hiển thị nó; bài lab quan sát **task replacement**, **không phải hành vi nghiệp vụ v2**. Để kiểm thử deploy phiên bản thật, build/push image mới tới registry theo digest và cập nhật image reference theo release procedure.
+`LAB_REVISION` is **dummy data**. Default Nginx does not display it; this lab observes **task replacement**, **not v2 business behavior**. To test deploying a real version, build/push the new image to a registry by digest and update the image reference per release procedures.
 
-### 19.6 Mô phỏng một worker cần bảo trì bằng drain (lab riêng)
+### 19.6 Simulate worker maintenance with drain (isolated lab)
 
-Đây là bước **có tác động scheduling**; chỉ thực hiện trong cluster **lab hoàn toàn thuộc quyền quản trị**, sau khi xác minh worker đó **không chạy bất kỳ workload nào ngoài lab**.
+This step **affects scheduling**; perform it only in a **fully lab-owned cluster** after confirming the target worker **runs no non-lab workloads**.
 
-Chọn **worker node có task** từ kết quả `docker service ps` và xác minh ID/tên. Sau đó:
+Identify a **worker node running a task** from `docker service ps` and verify its ID/name. Then run:
 
 ```bash
 docker node update \
@@ -1435,13 +1435,13 @@ docker service ps --no-trunc boundary-swarm-lab-009
 docker service ls
 ```
 
-Swarm sẽ cố xử lý các tasks theo trạng thái node/drain và desired replicas. Nếu vẫn đủ healthy nodes/capacity, task có thể được bố trí lại. Nếu không đủ resources hoặc constraints, desired count có thể **không đạt**.
+Swarm will attempt to handle tasks per node drain state and desired replicas. If healthy nodes/capacity remain, tasks can be rescheduled. If resources or constraints fall short, the desired count may **not be achieved**.
 
-**Bước này không mô phỏng đầy đủ việc host mất điện**: manager có thể gửi drain có chủ đích, còn host failure thật có network detection/recovery timing khác. Đây chỉ là cách quan sát scheduler/reconciliation có kiểm soát.
+**This step does not fully simulate host power failure**: the manager initiates an intentional drain, whereas real host failures involve different network detection and recovery timings. It simply provides controlled observation of the scheduler/reconciliation loop.
 
-### 19.7 Phục hồi node availability và cleanup
+### 19.7 Restore node availability and clean up
 
-Khi kết thúc thí nghiệm:
+When finished experimenting:
 
 ```bash
 docker node update \
@@ -1452,47 +1452,47 @@ docker service rm boundary-swarm-lab-009
 docker service ls
 ```
 
-Khôi phục node availability theo đúng owner/lab policy. Không dùng `docker swarm leave --force` hoặc `docker node rm` chỉ để gỡ một service. Lệnh remove service có thể cần thời gian để tasks hoàn toàn biến mất.
+Restore node availability per owner/lab policy. Never run `docker swarm leave --force` or `docker node rm` just to remove a service. Removing a service can take a moment before all tasks disappear cleanly.
 
-### 19.8 Kết quả cần phân biệt
+### 19.8 Results to distinguish
 
-| Điều quan sát | Compose Lab A | Swarm Lab B |
+| Observation | Compose Lab A | Swarm Lab B |
 | --- | --- | --- |
-| Desired replicas đa node | Không | Có |
-| Restart một process lỗi | Engine restart policy | Task/service lifecycle theo Swarm |
-| Node drain đưa tasks sang node khác | Không có cluster scheduler | Có thể, nếu có node/capacity |
-| Mở port tới nhiều nodes | Không tự | Có ingress routing mesh |
-| Healthcheck tự bảo đảm nghiệp vụ | Không | Cũng không |
-| Data volumes được tự replicate | Không | Không |
-| Zero-downtime được bảo đảm | Không | Không |
-| Phải monitoring/backup riêng | Có | Có |
-| Phải bảo vệ Docker API/cluster control plane | Có | Có |
+| Multi-node desired replicas | No | Yes |
+| Restarting a failed process | Engine restart policy | Swarm task/service lifecycle |
+| Moving tasks off a drained node | No cluster scheduler | Possible if eligible nodes/capacity exist |
+| Exposing port across multiple nodes | Not automatically | Ingress routing mesh |
+| Healthcheck guarantees business logic | No | Also no |
+| Data volumes automatically replicated | No | No |
+| Zero downtime guaranteed | No | No |
+| Separate monitoring/backups required | Yes | Yes |
+| Protecting Docker API/control plane required | Yes | Yes |
 
-## 20. Lab C — Tabletop: ba kịch bản để kiểm chứng ranh giới sẵn sàng
+## 20. Lab C — Tabletop: three scenarios to test availability boundaries
 
-**Mục tiêu:** thực hành phân tích sự cố trên giấy hoặc staging, **không cần phá server thật**. Thảo luận đủ ba cấp: *phát hiện → tự phục hồi trong phạm vi nền tảng → kết quả phía người dùng và dữ liệu*.
+**Objective:** practice incident analysis on paper or in staging **without breaking production servers**. Discuss all three tiers: *detection -> recovery within platform scope -> user and data outcome*.
 
-### 20.1 Kịch bản A: app deadlock, process vẫn alive
+### 20.1 Scenario A: app deadlocks while process stays alive
 
 ```text
 T = 00:00  API stopped answering checkout requests
-T = 00:10  docker ps vẫn báo Up
-T = 00:20  /ready trả 503, /live có thể vẫn 200
-T = 00:30  Load balancer loại backend nếu dùng readiness
-T = 00:40  Controller có thể/không thể thay task tùy probe policy
+T = 00:10  docker ps still reports Up
+T = 00:20  /ready returns 503, /live may still return 200
+T = 00:30  Load balancer removes backend if using readiness
+T = 00:40  Controller may or may not replace task depending on probe policy
 ```
 
-Câu hỏi:
+Questions:
 
-- Docker restart policy chỉ dựa exit có giúp không?
-- Healthcheck đang kiểm tra process hay business?
-- Có thể loại backend mà không kill app để requests cũ drain không?
-- Việc restart task có sửa deadlock gốc không?
-- Ai quyết định root cause và release fix?
+- Does an exit-based Docker restart policy help?
+- Is the healthcheck testing the process or business functionality?
+- Can the backend be removed without killing the app so in-flight requests drain?
+- Does restarting the task fix the underlying deadlock bug?
+- Who decides root cause and ships the fix?
 
-**Kết luận:** health/readiness/LB/controller là **những lớp khác nhau**. Không dùng một process state để thay thế tất cả.
+**Conclusion:** health, readiness, LB, and controller are **separate layers**. Never substitute a single process state for all of them.
 
-### 20.2 Kịch bản B: node bị mất kết nối
+### 20.2 Scenario B: node loses connectivity
 
 ```text
 3 API replicas
@@ -1500,44 +1500,44 @@ Node A: API1
 Node B: API2
 Node C: API3
 
-Node B mất kết nối khỏi cluster.
+Node B loses connectivity from the cluster.
 ```
 
-Kiểm tra các câu hỏi:
+Questions to verify:
 
-1. Client đang dùng public IP của node B hay external LB?
-2. DNS/LB bao lâu mới loại backend B?
-3. Orchestrator bao lâu xem node/task B là unavailable?
-4. Nodes A/C có đủ CPU/RAM để nhận replacement không?
-5. Registry/secret/network/storage có sẵn để tạo task mới không?
-6. Có RTO cho tình huống network partition không?
-7. Nếu B trở lại với state cũ, có cần fencing/reconciliation không?
-8. Database/queue đang ở node nào?
+1. Are clients using node B's public IP or an external LB?
+2. How fast do DNS/LBs remove backend B?
+3. How long until the orchestrator marks node/task B unavailable?
+4. Do nodes A/C have enough CPU/RAM for a replacement?
+5. Are registry/secrets/network/storage available to launch the new task?
+6. Is there an RTO for network partitions?
+7. If B returns with stale state, is fencing/reconciliation needed?
+8. Which node hosts the database/queue?
 
-**Kết luận:** rescheduling chưa phải failover thành công nếu client path hoặc state không phục hồi.
+**Conclusion:** rescheduling is not successful failover if the client path or state does not recover.
 
-### 20.3 Kịch bản C: DB storage bị mất
+### 20.3 Scenario C: DB storage is lost
 
 ```text
-API: 3 healthy replicas qua 3 nodes
-Database: 1 primary, local volume, không có backup/replication
-DB host mất disk vĩnh viễn
+API: 3 healthy replicas across 3 nodes
+Database: 1 primary, local volume, no backup/replication
+DB host loses disk permanently
 ```
 
-Orchestrator có thể giữ API đủ ba replicas, nhưng checkout phụ thuộc DB và thất bại. Không thể khôi phục dữ liệu từ image app.
+The orchestrator can keep three API replicas running, yet checkout depends on the DB and fails. Data cannot be recovered from the application image.
 
-Phải giải quyết:
+Must address:
 
-- RPO có thể chấp nhận và dữ liệu còn từ đâu?
-- Có backup/PITR đã thử restore không?
-- Có DB HA/failover mechanism không?
-- Endpoint DB được chuyển bằng cách nào?
-- Schema/app version sau restore có tương thích không?
-- Có đối chiếu transactions đã gửi trước sự cố không?
+- What RPO is acceptable and where can data be recovered from?
+- Is there a tested backup/PITR restore?
+- Is there a DB HA/failover mechanism?
+- How is the DB endpoint switched?
+- Are schema/app versions compatible after restore?
+- Must pre-incident submitted transactions be reconciled?
 
-**Kết luận:** một API cluster “xanh” không chứng minh hệ thống dữ liệu an toàn hoặc sẵn sàng.
+**Conclusion:** a "green" API cluster does not prove the data system is safe or available.
 
-### 20.4 Ghi kết quả tabletop
+### 20.4 Recording tabletop outcomes
 
 ```text
 Scenario: <A/B/C>
@@ -1552,77 +1552,77 @@ Rollback/recovery: <tested steps>
 Gap / next action: <ticket>
 ```
 
-Đây là mẫu ghi nhận, không phải dữ liệu thực. Một tabletop tốt kết thúc bằng **điều kiện kiểm chứng và owner rõ**, không chỉ câu “Swarm sẽ tự xử lý”.
+This is a recording template, not real data. A productive tabletop ends with **verifiable conditions and clear owners**, not "Swarm will handle it."
 
-## 21. Các lỗi vận hành thường gặp và lý do restart container chưa đủ
+## 21. Common operational pitfalls and why restarting containers falls short
 
-| Triệu chứng | Điều dễ kết luận sai | Chẩn đoán có căn cứ | Hướng khắc phục |
+| Symptom | Common false conclusion | Evidence-based diagnosis | Remediation direction |
 | --- | --- | --- | --- |
-| Container `Up` nhưng HTTP 500 | Docker chạy thì app khỏe | Request tracing, readiness, DB errors | Sửa nghiệp vụ/dependency |
-| Container healthy nhưng checkout sai | Probe pass nên SLO đạt | Business SLI/synthetic tests | Quality gate, rollback/fix-forward |
-| App process exit và tự restart | Hệ thống đã có HA | Host failure simulation/tabletop | Multi-node/topology theo yêu cầu |
-| Container unhealthy vẫn `Up` | Restart policy bị lỗi | Health vs State.RestartCount | Dùng controller/readiness đúng policy |
-| Compose `depends_on` đã healthy lúc startup | Dependency luôn tồn tại | DB/queue monitoring sau startup | Retry/backoff, HA dependency |
-| Compose scale 3 nhưng mất node là mất cả API | Ba containers là ba failure domains | Placement/host identity | Multi-node scheduler và LB |
-| Compose scale gặp port already allocated | Scale không hoạt động | Fixed host port mapping | Proxy network, multi-backend design |
-| Service 3 replicas nhưng đều cùng node | Scheduler tự động spread cứng | Service task placement | Hard/soft topology policy |
-| Service replicas `3/3` nhưng client timeout | Replica count đủ là đủ | LB/DNS/firewall/overlay/MTU | Điều tra từng tầng network |
-| Worker node chết, task mới Pending | Orchestrator “không self-heal” | Resources/constraints/registry | Cấp capacity hoặc sửa placement |
-| Swarm manager quorum mất | Tất cả runtime lập tức chết | Data-plane vs control-plane status | Quorum recovery theo runbook |
-| Swarm ingress port mở nhưng backend không trả | Routing mesh bảo đảm app | Service ps, app listen, underlay | Sửa task/network/readiness |
-| Kubernetes Pod `Running` nhưng không Ready | Pod chạy thì đã phục vụ | Readiness probe/Service endpoints | Startup/dependency logic |
-| Kubernetes HPA không tăng pods | K8s luôn autoscale | HPA object, metrics, targets | Cấu hình metrics/HPA nếu cần |
-| Pods Pending khi autoscale | HPA thiếu tính năng | Node capacity, requests, quotas | Capacity scaling/limits |
-| LB vẫn route tới node hỏng | Scheduler sẽ đổi DNS | LB health/TTL/backend list | External LB failover policy |
-| Rolling update gây 502 | Controller tự drain HTTP | Client errors, readiness, stop timing | Pre-drain/grace/more capacity |
-| Start-first không đặt được task mới | Swarm rollout có lỗi ngẫu nhiên | Host-published fixed port conflict | Stop-first/port architecture |
-| Rollback image không cứu DB | Orchestrator rollback mọi data | DB migrations/events | Expand-contract, backups |
-| Replicated DB mất dữ liệu | Có 3 containers nghĩa 3 copies an toàn | DB replication/quorum/storage | Thiết kế DB HA/PITR |
-| Named volume cùng tên trên 2 hosts không chia data | Volume name là shared storage | Volume driver/mount source | Storage/DB replication phù hợp |
-| Node mới không pull được image | Scheduler sẽ tự build lại | Registry auth/digest/platform | Push immutable images, credentials |
-| OOM kill lặp liên tục | Cứ restart nhiều lần sẽ khỏi | OOMKilled, RAM metrics | Capacity/limits/app leak fix |
-| File uploads biến mất khi task chuyển node | Container volume tự move | App mount path/driver | Object store/shared durable storage |
-| Session user mất khi scale | Load balancing luôn sticky | Session locality/affinity | External shared session store |
-| Queue jobs chạy trùng sau failover | Reconcile có exactly-once | ACK/DB timeline | Deduplication/outbox/inbox |
-| Cron chạy ba lần vì ba replicas | Scheduler chia cron đúng 1 lần | Logs/leader ownership | Leader/queue/scheduler riêng |
-| RTO sau node loss vượt mục tiêu | Có three nodes là instant failover | Detection + reschedule + warmup timings | Optimize readiness/LB/capacity |
-| Deploy xanh nhưng registry unavailable | App hiện chạy nên không ảnh hưởng | Can a replacement pull image? | Registry replication/retention/offline plan |
-| DNS TTL gây lỗi sau chuyển node | Docker có load balancer là đủ | Client cache/resolver/edge metrics | LB/DNS failover architecture |
-| Docker API exposed trên TCP 2375 | Chỉ nội bộ chắc an toàn | Network reachability/audit | Không để daemon API mở không TLS |
-| CI gắn host docker.sock | Job chỉ build nên không rủi ro | Raw Docker API permissions | Isolated/trusted builder |
-| Disaster recovery chỉ có file backup | Đã có backup là restore được | Restore drill và data checksums | Thử restore theo RPO/RTO |
-| Data corruption lan sang replicas | Replication chống mọi mất dữ liệu | Replica state/audit/backup history | Immutable/offsite backups, PITR |
-| Orchestrator tự restart API khi DB chậm | Restart sẽ sửa DB | DB metrics and app health | Circuit breakers/backpressure |
-| Canaries vẫn lỗi vì v2 viết schema mới | Canary luôn rollback được | Schema compatibility | Expand-contract/change gating |
-| Scale lên nhưng latency càng xấu | Thêm replica luôn nhanh hơn | DB pool/load, node CPU | Capacity/limits/concurrency tuning |
+| Container `Up` but HTTP 500 | If Docker runs, app is healthy | Request tracing, readiness, DB errors | Fix business logic/dependency |
+| Container healthy but checkout wrong | Probe passes so SLO is met | Business SLIs/synthetic tests | Quality gate, rollback/fix-forward |
+| App process exits and auto-restarts | System already has HA | Host failure simulation/tabletop | Multi-node/topology per requirements |
+| Container unhealthy still `Up` | Restart policy is broken | Health vs `State.RestartCount` | Use controller/readiness with proper policy |
+| Compose `depends_on` healthy at startup | Dependency is always present | Post-startup DB/queue monitoring | Retry/backoff, HA dependencies |
+| Compose scale 3, losing node loses whole API | Three containers equal three failure domains | Placement/host identity | Multi-node scheduler and LB |
+| Compose scale hits "port already allocated" | Scaling is broken | Fixed host port mapping | Proxy network, multi-backend design |
+| Service 3 replicas all on one node | Scheduler hard-spreads automatically | Service task placement | Hard/soft topology policies |
+| Service replicas `3/3` yet client times out | Replica count alone suffices | LB/DNS/firewall/overlay/MTU | Inspect every network layer |
+| Worker node dies, new task Pending | Orchestrator "fails to self-heal" | Resources/constraints/registry | Provision capacity or fix placement |
+| Swarm manager quorum lost | All runtime immediately dies | Data-plane vs control-plane status | Quorum recovery per runbook |
+| Swarm ingress port open, backend silent | Routing mesh guarantees app | `service ps`, app listen, underlay | Fix task/network/readiness |
+| Kubernetes Pod `Running` but not Ready | Running Pod is serving traffic | Readiness probe/Service endpoints | Startup/dependency logic |
+| Kubernetes HPA does not scale Pods | K8s always autoscales | HPA object, metrics, targets | Configure metrics/HPA if needed |
+| Pods Pending during autoscale | HPA lacks features | Node capacity, requests, quotas | Capacity scaling/limits |
+| LB still routes to failed node | Scheduler updates DNS | LB health/TTL/backend list | External LB failover policy |
+| Rolling update causes 502s | Controller drains HTTP automatically | Client errors, readiness, stop timing | Pre-drain/grace/more capacity |
+| Start-first fails to place new task | Swarm rollout has random bug | Host-published fixed port conflict | Stop-first/port architecture |
+| Image rollback does not save DB | Orchestrator rolls back all data | DB migrations/events | Expand-contract, backups |
+| Replicated DB loses data | Three containers mean three safe copies | DB replication/quorum/storage | Design DB HA/PITR |
+| Same-named volume on 2 hosts does not share data | Volume name implies shared storage | Volume driver/mount source | Appropriate storage/DB replication |
+| New node fails to pull image | Scheduler will rebuild it | Registry auth/digest/platform | Push immutable images, credentials |
+| Repeated OOM kills | More restarts will cure it | `OOMKilled`, RAM metrics | Fix capacity/limits/app leaks |
+| Uploaded files vanish when task moves nodes | Container volume moves automatically | App mount path/driver | Object store/shared durable storage |
+| User sessions lost on scale | Load balancing is always sticky | Session locality/affinity | External shared session store |
+| Queue jobs run twice after failover | Reconcile gives exactly-once | ACK/DB timeline | Deduplication/outbox/inbox |
+| Cron runs three times across three replicas | Scheduler runs cron once | Logs/leader ownership | Leader/queue/dedicated scheduler |
+| RTO after node loss misses target | Three nodes mean instant failover | Detection + reschedule + warmup timings | Optimize readiness/LB/capacity |
+| Green deploy while registry unavailable | Running app unaffected | Can a replacement pull image? | Registry replication/retention/offline plan |
+| DNS TTL causes errors after node shift | Docker LB alone suffices | Client cache/resolver/edge metrics | LB/DNS failover architecture |
+| Docker API exposed on TCP 2375 | Internal-only is surely safe | Network reachability/audit | Never expose daemon API without TLS |
+| CI mounts host `docker.sock` | Job only builds so zero risk | Raw Docker API permissions | Isolated/trusted builder |
+| DR consists only of backup files | Having backups guarantees restore | Restore drill and data checksums | Test restores to RPO/RTO |
+| Data corruption spreads to replicas | Replication prevents all data loss | Replica state/audit/backup history | Immutable/offsite backups, PITR |
+| Orchestrator keeps restarting API during slow DB | Restarts will fix the DB | DB metrics and app health | Circuit breakers/backpressure |
+| Canaries still fail because v2 writes new schema | Canary always rolls back cleanly | Schema compatibility | Expand-contract/change gating |
+| Scaling up worsens latency | More replicas are always faster | DB pool/load, node CPU | Capacity/limits/concurrency tuning |
 
-### 21.1 Phân biệt lỗi có thể tự phục hồi và lỗi cần con người
+### 21.1 Distinguishing self-recoverable failures from human-required ones
 
-**Có thể tự phục hồi trong phạm vi policy:** process crash, một task chết, node drain/failure khi còn nodes, một replica unhealthy bị loại theo cơ chế, một rollout failure quan sát được.
+**Recoverable within policy scope:** single process crash, one dead task, node drain/failure with spare nodes, removing one unhealthy replica per mechanism, an observable rollout failure.
 
-**Cần can thiệp/thiết kế khác:** code bug lặp lại ở mọi replicas, DB corruption, mất backup, thiếu tổng capacity, zero-day compromise, network partition phá quorum, migration không tương thích, business SLO regression không bị healthcheck phát hiện.
+**Requiring human intervention/redesign:** repeatable code bugs across all replicas, DB corruption, lost backups, insufficient total capacity, zero-day compromises, quorum-breaking partitions, incompatible migrations, business SLO regressions missed by healthchecks.
 
-Nếu cứ restart code lỗi hàng nghìn lần, bạn có thể làm incident nặng hơn và mất forensic evidence.
+Restarting buggy code thousands of times can worsen incidents and destroy forensic evidence.
 
-### 21.2 Không nhầm symptom và nguyên nhân
+### 21.2 Do not confuse symptoms with root causes
 
-Ví dụ `CrashLoopBackOff` trong Kubernetes hoặc Swarm task restart liên tục có thể là triệu chứng:
+For example, `CrashLoopBackOff` in Kubernetes or repeated Swarm task restarts may merely be symptoms of:
 
-- Image không đúng architecture.
-- DB credential bị revoke.
-- Startup migration lỗi.
-- Memory quá nhỏ/OOM.
-- Dependency DNS không reach.
+- Wrong image architecture.
+- Revoked DB credentials.
+- Failed startup migration.
+- Insufficient memory/OOM.
+- Unreachable dependency DNS.
 - Application exception.
-- Health probe quá nhạy.
+- Overly sensitive health probes.
 
-Không thay tất cả bằng `restart: always` hoặc xóa Pods/tasks. Điều tra **exit reason, dependency, image digest, resource limits, health probe và logs** đúng cấp.
+Do not paper over everything with `restart: always` or deleting Pods/tasks. Investigate **exit reason, dependencies, image digest, resource limits, health probes, and logs** at the proper layer.
 
-## 22. Runbook điều tra khi dịch vụ không đạt SLO dù containers đang chạy
+## 22. Investigation runbook when SLO fails despite running containers
 
-### 22.1 Giai đoạn 0 — Từ góc nhìn người dùng
+### 22.1 Phase 0 — From the user's perspective
 
-Đầu tiên ghi:
+Record first:
 
 ```text
 Incident ID:
@@ -1636,11 +1636,11 @@ Incident owner:
 Last known good version:
 ```
 
-**Không bắt đầu bằng `docker restart` mọi container.** Có thể xoá evidence, gây gián đoạn thêm, đổi vị trí tasks hoặc làm DB failover không cần thiết.
+**Do not begin by running `docker restart` on every container.** That can wipe evidence, add disruption, shift task locations, or trigger needless DB failover.
 
-### 22.2 Giai đoạn 1 — Xác minh runtime và cấu hình
+### 22.2 Phase 1 — Verify runtime and configuration
 
-Trên đúng Engine được phép:
+On the authorized Engine:
 
 ```bash
 docker context show
@@ -1651,9 +1651,9 @@ docker ps -a
 docker system df -v
 ```
 
-Tùy môi trường, dùng thêm:
+Depending on environment, add:
 
-**Compose standalone**:
+**Standalone Compose**:
 
 ```bash
 docker compose ps -a
@@ -1670,7 +1670,7 @@ docker service ps --no-trunc <verified-service-name>
 docker service inspect --pretty <verified-service-name>
 ```
 
-**Kubernetes** (chỉ khi cluster thực sự dùng Kubernetes và bạn có quyền):
+**Kubernetes** (only when the cluster actually uses Kubernetes and you are authorized):
 
 ```bash
 kubectl get deployments,pods -n <approved-namespace>
@@ -1678,22 +1678,22 @@ kubectl describe deployment <verified-deployment-name> -n <approved-namespace>
 kubectl get events -n <approved-namespace>
 ```
 
-Chỉ đọc **đúng scope/namespace/host** cần thiết. Những lệnh inspect/describe có thể hiển thị environment, labels hoặc cấu hình nhạy cảm; không công bố output nguyên văn.
+Read only the **required scope/namespace/host**. Inspect/describe outputs can reveal environment variables, labels, or sensitive configs; do not publish raw output.
 
-### 22.3 Giai đoạn 2 — Tách control plane, data plane và app/data
+### 22.3 Phase 2 — Separate control plane, data plane, and app/data
 
 ```mermaid
 flowchart TD
-    FAIL["SLI/SLO failure"] --> EDGE{"Client tới edge/LB?"}
-    EDGE -->|"Không"| PUBLIC["DNS/LB/public route/firewall"]
-    EDGE -->|"Có"| ROUTE{"Có healthy backend endpoint?"}
-    ROUTE -->|"Không"| ORCH["Desired/observed replicas, scheduler, capacity"]
-    ROUTE -->|"Có"| HEALTH{"Application thật sự ready?"}
-    HEALTH -->|"Không"| APP["Process, startup, CPU, memory, dependency"]
-    HEALTH -->|"Có"| DATA{"Business request và data path OK?"}
-    DATA -->|"Không"| DEP["DB/queue/secrets/schema/transactions"]
-    DATA -->|"Có"| CLIENT["Client behavior, retries, cache, semantics"]
-    ORCH --> ACTION["Khắc phục đúng lớp theo owner"]
+    FAIL["SLI/SLO failure"] --> EDGE{"Does client reach edge/LB?"}
+    EDGE -->|"No"| PUBLIC["DNS/LB/public route/firewall"]
+    EDGE -->|"Yes"| ROUTE{"Healthy backend endpoint available?"}
+    ROUTE -->|"No"| ORCH["Desired/observed replicas, scheduler, capacity"]
+    ROUTE -->|"Yes"| HEALTH{"Is application truly ready?"}
+    HEALTH -->|"No"| APP["Process, startup, CPU, memory, dependency"]
+    HEALTH -->|"Yes"| DATA{"Business request and data path OK?"}
+    DATA -->|"No"| DEP["DB/queue/secrets/schema/transactions"]
+    DATA -->|"Yes"| CLIENT["Client behavior, retries, cache, semantics"]
+    ORCH --> ACTION["Remediate the right layer by owner"]
     PUBLIC --> ACTION
     APP --> ACTION
     DEP --> ACTION
@@ -1701,329 +1701,327 @@ flowchart TD
     ACTION --> VERIFY["E2E tests + metrics + business state"]
 ```
 
-Không lẫn:
+Do not confuse:
 
-- **Desired count** và **running count**.
-- **Running count** và **ready endpoints**.
-- **Ready endpoints** và **correct business responses**.
-- **Control-plane reachability** và **data-plane request availability**.
-- **Reroute traffic** và **restore database state**.
+- **Desired count** and **running count**.
+- **Running count** and **ready endpoints**.
+- **Ready endpoints** and **correct business responses**.
+- **Control-plane reachability** and **data-plane request availability**.
+- **Traffic rerouting** and **database state restoration**.
 
-### 22.4 Giai đoạn 3 — Xác định quyền khôi phục tự động còn hoạt động không
+### 22.4 Phase 3 — Check whether automated recovery still functions
 
-Các câu hỏi:
+Questions:
 
-1. Control plane/manager có quorum hoặc API hoạt động không?
-2. Scheduler đang có resource/headroom không?
-3. Nodes có ở trạng thái active/ready không?
-4. Placement constraints có vô tình loại hết nodes không?
-5. Image có pull được và đúng platform không?
-6. Secrets/credentials còn hiệu lực và cấp tới tasks không?
-7. Overlay/CNI/storage attachments có hoạt động không?
-8. Health/readiness probes có hợp lý không?
-9. External LB backend pool đã được cập nhật chưa?
-10. DB/state còn nhất quán và restore được không?
+1. Does the control plane/manager have quorum or a working API?
+2. Does the scheduler have available resources/headroom?
+3. Are nodes in active/ready state?
+4. Do placement constraints accidentally exclude all nodes?
+5. Can images be pulled and do they match the platform?
+6. Are secrets/credentials valid and delivered to tasks?
+7. Are overlay/CNI/storage attachments functioning?
+8. Are health/readiness probes reasonable?
+9. Has the external LB backend pool been updated?
+10. Are DB/state still consistent and restorable?
 
-Nếu câu trả lời là “không” ở capacity hoặc state, **tăng restart count không tạo kết quả tốt hơn**.
+If the answer is "no" for capacity or state, **increasing restart counts will not produce better outcomes**.
 
-### 22.5 Giai đoạn 4 — Hành động thay đổi nhỏ nhất
+### 22.5 Phase 4 — Minimal change intervention
 
-Thứ tự ưu tiên chung:
+General priority order:
 
-1. Bảo vệ dữ liệu và thu incident evidence.
-2. Chặn/giảm nguồn lỗi hoặc traffic quá tải nếu được phép.
-3. Reroute traffic khỏi backend thực sự hỏng, sau khi kiểm chứng.
-4. Khôi phục dependency (DB/registry/network/secret) đúng owner.
-5. Cấp thêm capacity hoặc điều chỉnh placement qua change procedure.
-6. Rollback/fix-forward artifact khi code/config là nguyên nhân.
-7. Điều chỉnh healthcheck/timeouts khi có bằng chứng chúng sai.
-8. Khôi phục data từ backup/PITR nếu cần, theo RPO/RTO và phê duyệt.
-9. Test client/business invariants sau can thiệp.
-10. Hoàn tất root-cause investigation/long-term remediation.
+1. Protect data and preserve incident evidence.
+2. Block/throttle error sources or overload traffic if authorized.
+3. Reroute traffic away from genuinely broken backends once verified.
+4. Restore dependencies (DB/registry/network/secrets) via the right owner.
+5. Add capacity or adjust placement through change procedures.
+6. Rollback/fix-forward artifacts when code/config is the cause.
+7. Adjust healthchecks/timeouts when evidence shows misconfiguration.
+8. Restore data from backup/PITR if needed, per RPO/RTO and approval.
+9. Test client/business invariants after intervention.
+10. Complete root-cause investigation and long-term remediation.
 
-Không ép platform tự restart database liên tục khi nó đang phục hồi WAL hoặc replication lag; cần database-aware runbook.
+Do not force a platform to continuously restart a database while it is recovering WAL or catching up on replication lag; follow a database-aware runbook.
 
-### 22.6 Giai đoạn 5 — Xác minh kết quả theo SLO
+### 22.6 Phase 5 — Verify outcome against SLO
 
-- Client ngoài cluster gọi API đúng qua edge.
-- Ready endpoint count đúng và nằm qua nhiều failure domains.
-- Error rate/latency/backlog về ngưỡng bình thường.
-- Business transactions có kết quả nhất quán.
-- Không có requests/jobs bị nhân đôi chưa đối soát.
-- Image digest của tasks đúng release record.
-- DB replication/backup/restore monitoring khỏe.
-- Cluster control plane đủ quorum/capacity cho sự cố kế tiếp.
-- Không còn alerts trong cửa sổ quan sát phù hợp.
-- Incident record có chủ thể/nguồn gốc và thay đổi đã thực hiện.
+- External clients hit the API cleanly through the edge.
+- Ready endpoint count is accurate and spans multiple failure domains.
+- Error rates/latency/backlogs return within normal bounds.
+- Business transactions yield consistent outcomes.
+- No unreconciled duplicate requests/jobs remain.
+- Task image digests match release records.
+- DB replication/backup/restore monitoring is healthy.
+- Cluster control plane holds enough quorum/capacity for the next incident.
+- Alerts stay clear over an appropriate observation window.
+- Incident record captures owner, root cause, and changes applied.
 
-**Không tuyên bố phục hồi chỉ vì `docker ps` có ba dòng `Up`.**
+**Never declare recovery solely because `docker ps` shows three `Up` lines.**
 
-## 23. Lộ trình nâng cấp từ Docker single-host đến availability nhiều node
+## 23. Upgrade roadmap from single-host Docker to multi-node availability
 
-### 23.1 Bước 1 — Xây nền tảng đúng trước
+### 23.1 Step 1 — Build the foundation right first
 
-Trước khi chọn orchestrator:
+Before choosing an orchestrator:
 
-- Viết Dockerfile có runtime tối thiểu và signal handling đúng.
-- Dùng image registry/digest được phê duyệt.
-- Đưa state ra durable service/storage.
-- Có health/readiness endpoints và app metrics.
-- Có DB connection retry/idempotency.
-- Có backup/restore đã diễn tập.
-- Tách secrets khỏi Dockerfile/env logs.
-- Có CI test và smoke/integration tests.
-- Có ownership/incident runbook.
+- Write Dockerfiles with minimal runtimes and proper signal handling.
+- Use an approved image registry and digests.
+- Move state out to durable services/storage.
+- Provide health/readiness endpoints and application metrics.
+- Implement DB connection retries and idempotency.
+- Rehearse backups and restores.
+- Keep secrets out of Dockerfiles and env logs.
+- Maintain CI tests and smoke/integration suites.
+- Establish ownership and incident runbooks.
 
-Nếu những thứ này chưa có, chuyển Compose sang Kubernetes có thể chỉ chuyển lỗi sang một hệ phức tạp hơn.
+Without these, moving Compose to Kubernetes may simply shift the same failures onto a more complex system.
 
-### 23.2 Bước 2 — Định nghĩa mục tiêu và mức lỗi chấp nhận
+### 23.2 Step 2 — Define objectives and acceptable failure budgets
 
-Lập inventory:
+Build an inventory:
 
-| Thông tin | Câu hỏi quyết định |
+| Information | Decision question |
 | --- | --- |
-| Business criticality | Một giờ outage có tác động gì? |
-| SLO/SLI | Đo theo request nào? Khoảng thời gian nào? |
-| RTO/RPO | Chấp nhận thời gian khôi phục và mất dữ liệu bao nhiêu? |
-| Traffic pattern | Burst, streaming, queue hay batch? |
-| Stateful services | DB, object storage, file uploads, sessions ở đâu? |
+| Business criticality | What is the impact of a one-hour outage? |
+| SLO/SLI | Measured on which requests? Over what window? |
+| RTO/RPO | How much recovery time and data loss are tolerable? |
+| Traffic pattern | Bursty, streaming, queued, or batch? |
+| Stateful services | Where do DBs, object storage, uploads, and sessions live? |
 | Failure domains | Host, rack, zone, region, provider? |
-| Team skill | Ai vận hành 24/7, có runbook/quorum knowledge không? |
-| Budget | Infrastructure, licensing, support và thời gian kỹ thuật? |
-| Security | Multi-tenant isolation, compliance và blast radius? |
-| CI/CD | Build/push digest, approval, rollback và audit như thế nào? |
+| Team skills | Who runs 24/7 ops, and do they know runbooks/quorum? |
+| Budget | Infrastructure, licensing, support, and engineering time? |
+| Security | Multi-tenant isolation, compliance, and blast radius? |
+| CI/CD | How are digest builds/pushes, approvals, rollbacks, and audits handled? |
 
-Chỉ sau khi có mục tiêu mới chọn **Compose + manual failover**, **Swarm**, **Kubernetes managed/self-managed** hoặc một nền tảng khác.
+Only after setting targets should you select **Compose + manual failover**, **Swarm**, **managed/self-managed Kubernetes**, or another platform.
 
-### 23.3 Bước 3 — Loại bỏ những ràng buộc một host
+### 23.3 Step 3 — Remove single-host assumptions
 
-Một migration thường cần:
+A migration typically requires:
 
-1. Registry mà **mọi node** có thể pull immutable image.
-2. Phân tách app code, config, secrets và persistent data.
-3. Thiết kế network/service discovery/internal DNS.
-4. External LB/Ingress/Gateway và TLS.
-5. Health/readiness và graceful shutdown.
-6. Cấu hình replicas/resource requests/limits.
-7. Placement qua multiple failure domains.
-8. Persistent storage/DB HA/backup.
-9. Logging/metrics/tracing tập trung.
-10. Release/rollback policies và disaster recovery drills.
+1. A registry from which **every node** can pull immutable images.
+2. Separation of application code, configuration, secrets, and persistent data.
+3. Networking, service discovery, and internal DNS design.
+4. External LB/Ingress/Gateway and TLS.
+5. Health/readiness and graceful shutdown.
+6. Replica counts, resource requests, and limits.
+7. Placement across multiple failure domains.
+8. Persistent storage, DB HA, and backups.
+9. Centralized logging, metrics, and tracing.
+10. Release/rollback policies and disaster recovery drills.
 
-**Không chỉ copy file Compose sang Stack/Kubernetes và kỳ vọng các semantics giống nhau.** Các trường build, restart, ports, healthcheck, volumes, deploy, host binding và secret mount có thể khác giữa platforms.
+**Do not merely copy a Compose file into Stack/Kubernetes and expect identical semantics.** Build, restart, ports, healthcheck, volumes, deploy, host binding, and secret mount fields can behave differently across platforms.
 
-### 23.4 Bước 4 — Chạy thử lỗi từng lớp
+### 23.4 Step 4 — Fault-test each layer
 
-Các bài kiểm thử nên có thứ tự và được **ủy quyền trong staging/lab**:
+Tests should be ordered and **authorized in staging/lab**:
 
-- Một process exit bất thường.
-- Một task unhealthy nhưng process còn chạy.
-- Một worker node drain, rồi node failure simulation trong lab.
-- Mất liên lạc tới một dependency không critical.
-- Network latency/MTU và external LB failover.
-- Image pull/registry unavailable trong rollout.
-- Resource constraints khiến tasks Pending.
-- Rolling update có phiên bản mới không ready.
+- Abnormal single process exit.
+- Unhealthy task while process remains alive.
+- Worker node drain, followed by lab node failure simulation.
+- Loss of connectivity to a non-critical dependency.
+- Network latency/MTU issues and external LB failover.
+- Image pull/registry unavailability during rollout.
+- Resource constraints leaving tasks Pending.
+- Rolling update where the new version fails readiness.
 - Database failover/restore drill.
-- Request idempotency và queue redelivery.
-- Zone failure tabletop hoặc controlled exercise.
-- Credential rotation/certificate expiry scenario.
+- Request idempotency and queue redelivery.
+- Zone failure tabletop or controlled exercise.
+- Credential rotation and certificate expiry scenarios.
 
-Sau mỗi bài test, đo **time to detect/route/recover**, client SLI và dữ liệu, không chỉ nhìn có task mới được tạo.
+After each test, measure **time to detect/route/recover**, client SLIs, and data integrity—not just whether a new task spun up.
 
-### 23.5 Bước 5 — Vận hành theo desired state có kiểm soát
+### 23.5 Step 5 — Operate under controlled desired state
 
-Khi đã dùng orchestrator:
+Once running an orchestrator:
 
-- Cấu hình được lưu trong Git/source-of-truth.
-- Deployment có approval, identity và audit rõ.
-- Không sửa thủ công service spec rồi bỏ quên YAML.
-- Image digests/provenance được verify.
-- Resource quotas/placement/security policies có review.
-- Controller/cluster upgrades được thử rollback.
-- Backups/control-plane state và certificates được quản trị.
-- Capacity và failure domains được giám sát.
-- On-call có runbook phân tích control plane/data plane/app.
-- Mỗi sự cố tạo một cải tiến đo được của SLO/recovery process.
+- Configurations live in Git/source of truth.
+- Deployments have clear approvals, identity, and audit trails.
+- Never patch live service specs manually while leaving YAML stale.
+- Verify image digests and provenance.
+- Review resource quotas, placement, and security policies.
+- Test rollbacks for controller/cluster upgrades.
+- Govern backups, control-plane state, and certificates.
+- Monitor capacity and failure domains.
+- Equip on-call with runbooks splitting control plane, data plane, and app.
+- Let every incident produce a measurable SLO or recovery improvement.
 
-Chỉ như vậy nền tảng điều phối mới **tăng availability thực tế**, thay vì thêm màn hình dashboard mà không thay đổi cách vận hành.
+Only then does orchestration **genuinely increase availability**, instead of merely adding dashboards without changing operational discipline.
 
-## 24. Security và supply-chain boundary trong nền tảng điều phối
+## 24. Security and supply-chain boundaries in orchestration platforms
 
-### 24.1 Orchestrator làm control plane mạnh hơn, nên bảo vệ kỹ hơn
+### 24.1 Orchestrators amplify control-plane power, requiring stronger protection
 
-Quyền quản trị một Engine đã mạnh; quyền cluster admin có thể ảnh hưởng nhiều nodes/workloads. Cần:
+Admin access to one Engine is already powerful; cluster-admin access affects multiple nodes and workloads. You need:
 
-- Identity và authorization theo least privilege.
-- Không cấp rootful Docker socket cho untrusted CI.
-- Secret management và credential rotation.
-- Network segmentation giữa control plane, data plane và Internet.
-- Admission/policy gates nếu platform hỗ trợ.
-- Image provenance/SBOM/vulnerability scanning.
-- Least-privileged runtime user/capabilities và readonly filesystem khi phù hợp.
-- RBAC/tenant boundaries.
-- Audit log thay đổi workload, images, secrets và networks.
-- Quản trị cert/cluster join credentials/backup keys.
+- Least-privilege identity and authorization.
+- Never grant a rootful Docker socket to untrusted CI.
+- Secret management and credential rotation.
+- Network segmentation across control plane, data plane, and the Internet.
+- Admission/policy gates where platform-supported.
+- Image provenance, SBOM, and vulnerability scanning.
+- Least-privileged runtime users/capabilities and read-only filesystems where appropriate.
+- RBAC and tenant boundaries.
+- Audit logs for workload, image, secret, and network changes.
+- Governance over certificates, cluster join tokens, and backup keys.
 
-### 24.2 “Có nhiều replicas” không làm một lỗ hổng nhỏ hơn
+### 24.2 "Running multiple replicas" does not shrink a vulnerability
 
-Một image có lỗ hổng RCE được deploy ba replicas có thể tăng số điểm khai thác. Nếu các replicas cùng dùng một credential DB quá quyền, kẻ tấn công có thể gây hại cả database.
+Deploying an image with an RCE flaw across three replicas multiplies exposed targets. If all replicas share an over-privileged DB credential, an attacker can compromise the entire database.
 
-Vì vậy replication/HA không thay:
+Replication/HA never replaces:
 
-- Patching và image trust.
-- Input validation và application authorization.
-- Secret least privilege.
+- Patching and image trust.
+- Input validation and application authorization.
+- Least-privilege secrets.
 - Egress controls.
 - Runtime isolation.
 - Dependency/SBOM scanning.
-- Incident containment/rebuild from clean images.
+- Incident containment and rebuilding from clean images.
 
-### 24.3 CI/CD là cửa ngõ của availability
+### 24.3 CI/CD is the gateway to availability
 
-Khi image mới lỗi, release pipeline có thể khiến toàn bộ cluster chuyển từ version đang tốt sang version hỏng. Do đó:
+When a new image is broken, a release pipeline can move the entire cluster from a healthy version to a broken one. Therefore:
 
-1. Build/test artifacts độc lập, không build tùy tiện trên production node.
-2. Không chia sẻ raw production Docker socket với PR jobs.
-3. Verify image digest và policies trước deploy.
-4. Có rollout controls, incremental updates và pause criteria.
-5. Dùng business metrics làm gate nếu cần.
-6. Giữ known-good digest để rollback.
-7. Thực hiện schema migrations có khả năng tương thích.
-8. Quan sát và bảo vệ backup/restore.
-9. Không prune images/volumes toàn host trong một incident deployment.
-10. Ghi audit trail từ commit đến runtime.
+1. Build/test artifacts independently; never build ad hoc on production nodes.
+2. Never share raw production Docker sockets with PR jobs.
+3. Verify image digests and policies prior to deploy.
+4. Enforce rollout controls, incremental updates, and pause criteria.
+5. Gate on business metrics where needed.
+6. Retain known-good digests for rollback.
+7. Execute backward-compatible schema migrations.
+8. Monitor and safeguard backups/restores.
+9. Never prune host-wide images/volumes mid-incident during deployment trouble.
+10. Maintain an audit trail from commit to runtime.
 
-Orchestrator được thiết kế để **đạt trạng thái bạn khai báo**. Nếu bạn khai báo image lỗi và rollout policy không có health/business gate, nó có thể rất hiệu quả trong việc triển khai lỗi lên toàn cluster.
+Orchestrators are built to **converge on whatever state you declare**. If you declare a broken image and omit health/business gates, the orchestrator can efficiently roll out that failure cluster-wide.
 
-### 24.4 Kiến trúc nhiều node mở thêm attack surface của mạng
+### 24.4 Multi-node architectures expand the network attack surface
 
-Một cụm nhiều nodes thường cần:
+A multi-node cluster typically requires:
 
-- Private communication control-plane/node-to-node.
+- Private control-plane and node-to-node communication.
 - Container overlay/networking ports.
-- Registry image pulls và secret distribution.
+- Registry image pulls and secret distribution.
 - Metrics/logs control paths.
 - Public ingress traffic.
 - Backup/restore/cross-zone networking.
 
-Không mở các cổng hạ tầng Swarm như TCP 2377, TCP/UDP 7946, UDP 4789 ra Internet công khai. Với Kubernetes hoặc nền tảng khác, dùng ports/policies tương ứng đúng bản triển khai; không copy danh sách Swarm sang mọi platform.
+Never open Swarm infrastructure ports like TCP 2377, TCP/UDP 7946, or UDP 4789 to the public Internet. For Kubernetes or other platforms, apply ports/policies specific to that deployment rather than copying Swarm port lists everywhere.
 
-## 25. Checklist thiết kế và vận hành availability
+## 25. Availability design and operations checklist
 
-### Kiến trúc
+### Architecture
 
-- [ ] Đã phân biệt container uptime và business service availability.
-- [ ] Có SLI/SLO, RTO/RPO riêng cho các kịch bản lỗi quan trọng.
-- [ ] Có inventory failure domains và các SPOFs hiện tại.
-- [ ] Xác định Docker Engine/Compose/Swarm/Kubernetes đang chịu trách nhiệm cấp nào.
-- [ ] Không coi `restart: always` hoặc `unless-stopped` là multi-host failover.
-- [ ] Không coi Docker `HEALTHCHECK` tự restart unhealthy trong standalone Engine.
-- [ ] Không coi Compose `depends_on: service_healthy` giám sát dependency liên tục.
-- [ ] Có đủ replicas và placement qua failure domains theo chính sách thực.
-- [ ] Có headroom khi một node lỗi hoặc khi start-first overlap.
-- [ ] Không nhầm control-plane quorum và client data-plane availability.
-- [ ] Đã tính registry/secret/network/storage dependencies khi reschedule.
+- [ ] Distinguished container uptime from business service availability.
+- [ ] Defined explicit SLIs/SLOs and RTO/RPO for critical failure scenarios.
+- [ ] Inventoried failure domains and existing SPOFs.
+- [ ] Clarified which layer Docker Engine/Compose/Swarm/Kubernetes is responsible for.
+- [ ] Do not treat `restart: always` or `unless-stopped` as multi-host failover.
+- [ ] Do not assume Docker `HEALTHCHECK` auto-restarts unhealthy containers in standalone Engine.
+- [ ] Do not assume Compose `depends_on: service_healthy` continuously monitors dependencies.
+- [ ] Configured sufficient replicas and placement across failure domains per verified policy.
+- [ ] Provisioned headroom for single-node loss and start-first overlap.
+- [ ] Distinguished control-plane quorum from client data-plane availability.
+- [ ] Accounted for registry/secret/network/storage dependencies during rescheduling.
 
-### Application và data
+### Application and data
 
-- [ ] Có endpoint `/ready`, `/live` hoặc checks có ý nghĩa theo architecture.
-- [ ] External LB/Service dùng đúng readiness/health signals.
-- [ ] Có graceful stop, connection draining và request timeout phù hợp.
-- [ ] API retry có idempotency keys cho hành động ghi nhạy cảm.
-- [ ] Queue workers có ACK/requeue/deduplication và retry limits.
-- [ ] Sessions/uploads không phụ thuộc duy nhất writable layer hay RAM một replica.
-- [ ] Database có replication/backup/PITR/restore drill theo RPO/RTO.
-- [ ] Không gọi nhiều containers DB là HA nếu chưa có replication/election/fencing.
-- [ ] Schema migrations bảo đảm rollback/fix-forward hoặc compatibility window.
-- [ ] Volume attach và dữ liệu di chuyển đúng backend/driver.
-- [ ] Đã diễn tập node failure/DB failure/corruption theo change policy.
+- [ ] Exposed `/ready`, `/live`, or meaningful architecture-aligned checks.
+- [ ] External LB/Service honors readiness/health signals properly.
+- [ ] Implemented graceful stop, connection draining, and suitable request timeouts.
+- [ ] API retries use idempotency keys for sensitive write actions.
+- [ ] Queue workers implement ACK/requeue/deduplication and retry bounds.
+- [ ] Sessions/uploads do not rely solely on one replica's writable layer or RAM.
+- [ ] Databases have replication/backups/PITR/restore drills matching RPO/RTO.
+- [ ] Do not label multiple DB containers as HA without replication/election/fencing.
+- [ ] Schema migrations preserve rollback/fix-forward or compatibility windows.
+- [ ] Volume attachment and data mobility match the backend/driver design.
+- [ ] Rehearsed node failure, DB failure, and corruption under change policy.
 
-### Triển khai và bảo mật
+### Deployment and security
 
-- [ ] Images được build/push theo immutable digest, ký/scan theo policy.
-- [ ] Nodes có thể pull đúng artifact và platform.
-- [ ] Rollout có parallelism/unavailability budget và health/business gates.
-- [ ] Không dùng `docker compose restart` làm deployment image mới.
-- [ ] External LB/certificate/host routing không phụ thuộc một node đơn lẻ.
-- [ ] Docker Engine/socket/cluster admin API chỉ cấp cho principal đủ quyền.
-- [ ] Không chạy untrusted CI với production Docker socket.
-- [ ] Secrets và configuration được cấp/rotate có kiểm soát.
-- [ ] Logging/metrics/traces tập trung và không lộ credentials.
-- [ ] Có rollback/fix-forward/recovery approvals và owner.
-- [ ] Không dùng `docker system prune -a --volumes` như bước khôi phục mặc định.
+- [ ] Images are built/pushed by immutable digest and signed/scanned per policy.
+- [ ] Nodes can pull the exact artifact and platform.
+- [ ] Rollouts enforce parallelism/unavailability budgets and health/business gates.
+- [ ] Do not use `docker compose restart` to deploy a new image.
+- [ ] External LB/certificates/host routing do not depend on a single node.
+- [ ] Docker Engine/socket/cluster admin APIs are restricted to authorized principals.
+- [ ] Never run untrusted CI against the production Docker socket.
+- [ ] Secrets and configurations are provisioned and rotated under control.
+- [ ] Logging/metrics/traces are centralized without leaking credentials.
+- [ ] Rollback/fix-forward/recovery approvals and owners are designated.
+- [ ] Do not use `docker system prune -a --volumes` as a default recovery step.
 
-### Kiểm chứng
+### Verification
 
-- [ ] Đã thử process crash với restart policy để biết phạm vi self-restart.
-- [ ] Đã quan sát container unhealthy nhưng process vẫn running.
-- [ ] Đã xác minh số replicas thực và placement trên các nodes.
-- [ ] Đã thử một worker drain trên lab để hiểu scheduler behavior.
-- [ ] Đã kiểm tra external client request qua LB/ingress, không chỉ localhost.
-- [ ] Đã đo time-to-detect, time-to-reroute và time-to-recover.
-- [ ] Đã kiểm tra SLO/error rates khi rolling update.
-- [ ] Đã chứng minh backup phục hồi được vào môi trường tách biệt.
-- [ ] Đã thử tình huống registry/network/capacity thiếu khi replacement.
-- [ ] Mọi incident record đều phân biệt lỗi process, scheduler, data và client routing.
+- [ ] Tested process crashes with restart policies to verify local self-restart limits.
+- [ ] Observed an unhealthy container while its process remained running.
+- [ ] Verified actual replica counts and node placement.
+- [ ] Tested draining a worker in a lab to observe scheduler behavior.
+- [ ] Tested external client requests via LB/ingress, not just localhost.
+- [ ] Measured time-to-detect, time-to-reroute, and time-to-recover.
+- [ ] Verified SLOs/error rates during rolling updates.
+- [ ] Proved backups restore cleanly into an isolated environment.
+- [ ] Tested registry/network/capacity shortages during replacement.
+- [ ] Every incident record distinguishes process, scheduler, data, and client-routing failures.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-1. **Vì sao `docker ps` báo `Up` chưa chứng minh service sẵn sàng?** Process còn sống không đồng nghĩa readiness hoặc nghiệp vụ đúng.
-2. **Docker CLI và Docker Engine khác nhau ở đâu?** CLI gửi yêu cầu; Engine quản lý containers/images/networks/volumes trên daemon.
-3. **Restart policy có thể khắc phục loại lỗi nào?** Một số lỗi process/container exit trên cùng daemon host.
-4. **Restart policy tự chuyển container sang host khác khi host mất điện không?** Không.
-5. **`unless-stopped` có đồng nghĩa HA không?** Không, chỉ là lifecycle restart policy.
-6. **Docker HEALTHCHECK unhealthy có tự restart standalone container không?** Không mặc định.
-7. **`depends_on: service_healthy` theo dõi dependency mãi mãi không?** Không; chủ yếu điều phối startup theo semantics Compose.
-8. **Compose chạy ba replicas trên một host có chịu được host failure không?** Không.
-9. **Vì sao Compose scale có thể gặp host-port collision?** Nhiều containers bind cùng một fixed host port.
-10. **Desired state là gì?** Cấu hình mục tiêu về số tasks, image và policies mà controller cố duy trì.
-11. **Reconciliation loop làm gì?** So observed state với desired state và thực hiện hành động trong phạm vi khả thi.
-12. **Vì sao reconciliation không bảo đảm luôn đạt desired?** Có thể thiếu nodes/capacity/credentials/network/storage hoặc control plane lỗi.
-13. **Ba replicas có chắc phân bố trên ba nodes không?** Không, cần placement policy và kiểm tra thực.
-14. **Preference và hard anti-affinity khác nhau thế nào?** Preference ưu tiên nhưng có thể vi phạm; hard constraint có thể khiến task pending nếu thiếu node.
-15. **Failure domain là gì?** Phạm vi mà một lỗi chung có thể làm nhiều components ngừng cùng lúc.
-16. **Tại sao ba VMs cùng physical host chưa phải ba failure domains độc lập?** Chúng có chung nguồn hỏng phần cứng/điện/network.
-17. **Availability và durability có đồng nghĩa không?** Không; truy cập được và giữ dữ liệu an toàn là hai thuộc tính khác nhau.
-18. **SLI đo gì?** Kết quả thực tế như request success/latency hoặc job completion.
-19. **SLO để làm gì?** Đặt mục tiêu đo được cho chất lượng dịch vụ trong một khoảng thời gian.
-20. **RTO là gì?** Mục tiêu thời gian khôi phục dịch vụ sau lỗi.
-21. **RPO là gì?** Mục tiêu mức mất dữ liệu có thể chấp nhận theo thời gian.
-22. **Orchestrator reschedule task có tự bảo đảm RPO không?** Không; cần data replication/backup.
-23. **Swarm service khác `docker run` ở điểm nào?** Service có desired replicas và scheduler/task management cấp cluster.
-24. **Swarm ingress có cho node không chạy task nhận published traffic không?** Có thể, khi routing mesh và network khỏe.
-25. **Swarm manager mất quorum có luôn làm data plane lập tức ngừng không?** Không nhất thiết; cần tách control và data plane.
-26. **Kubernetes Deployment quản lý gì?** Desired Pods/replicas và rollout policy cho workloads phù hợp.
-27. **Readiness khác liveness ra sao?** Readiness quyết định nhận work mới; liveness xem process có cần restart không.
-28. **Kubernetes Service có tự cấp public TLS, WAF và DNS không?** Không mặc định; cần edge/gateway/controller cấu hình.
-29. **StatefulSet tự cấu hình replication PostgreSQL không?** Không.
-30. **Một named volume cùng tên trên hai hosts có tự đồng bộ không?** Không.
-31. **Vì sao database là điểm lỗi chung của nhiều API replicas?** Cả các replicas đều phụ thuộc DB; lỗi DB làm cả service mất chức năng.
-32. **Autoscaling app khác node scaling ở đâu?** Một bên đổi số tasks, một bên bổ sung máy cho scheduler.
-33. **Docker Swarm mặc định có HPA theo CPU như Kubernetes không?** Không; autoscaling theo metrics cần cơ chế khác.
-34. **Kubernetes HPA có chạy mặc định cho mọi Deployment không?** Không; phải cấu hình HPA/metrics.
-35. **Vì sao scale thêm API có thể làm database chậm hơn?** Nhiều connections/requests hơn đẩy tải xuống bottleneck DB.
-36. **Phải làm gì khi app báo healthy nhưng checkout thất bại?** Kiểm tra SLI nghiệp vụ, DB/queue/dependencies, không chỉ restart.
-37. **Rollback image có luôn rollback dữ liệu không?** Không.
-38. **Để rollback an toàn khi schema thay đổi nên dùng chiến lược nào?** Expand-contract/compatibility window, backups và migration plan.
-39. **Tại sao replica replacement cần image registry?** Node mới phải pull đúng image digest/platform để tạo task.
-40. **Lab Compose A chứng minh điều gì?** Engine có thể restart container process crash nhưng không tự restart khi chỉ unhealthy hoặc chuyển host.
-41. **Lab Swarm B chứng minh điều gì?** Desired replicas, task placement/rolling replacement và rescheduling có điều kiện khi node drain.
-42. **Node drain có mô phỏng hoàn toàn host mất điện không?** Không; là thay đổi quản trị có chủ đích.
-43. **Task Pending khi một node chết có nghĩa gì?** Scheduler không thể đặt task do capacity/constraints/network/storage/registry hoặc policy.
-44. **Vì sao LB cần health checks ngoài scheduler?** Để client tránh các đường/node/backend không phục vụ đúng.
-45. **Retry POST không có idempotency có thể gây gì?** Duplicated transactions hoặc side effects.
-46. **Vì sao graceful shutdown vẫn cần với orchestrator?** Để ngừng nhận work, hoàn tất/khôi phục requests/jobs trong rollout.
-47. **Có nên tự động restart database khi healthcheck thất bại một lần không?** Không theo phản xạ; DB cần recovery/quorum semantics.
-48. **Quyền Docker socket của CI có rủi ro gì?** Có thể cấp khả năng điều khiển host Engine rất mạnh, nguy hiểm với untrusted code.
-49. **Khi nào Compose single-host vẫn phù hợp?** Khi downtime/RTO và scope được chấp nhận, có backup/monitoring/runbook và không cần multi-node HA.
-50. **Khi nào cần xem xét orchestrator?** Khi có yêu cầu desired replicas, reschedule multi-node, rollout policies, resource/placement và giảm thao tác manual theo SLO.
-51. **Điều gì quan trọng nhất khi chọn Swarm/Kubernetes?** Đặc tính lỗi, SLO/RTO/RPO, stateful dependencies, năng lực team và tổng chi phí/rủi ro.
-52. **Một controller có thể sửa SQL/business logic lỗi không?** Không, cần ứng dụng/QA/fix/rollback phù hợp.
-53. **“Ba replicas đang running” khác “dịch vụ đạt SLO” thế nào?** Một bên là runtime count; một bên là kết quả client qua toàn bộ dependency path.
-54. **Tại sao cần diễn tập node/network/storage failure?** Để biết recovery thật và nhận ra SPOFs ngoài dự đoán.
-55. **Kết luận thiết kế của bài?** **Dùng Docker để quản lý containers, dùng orchestration khi cần quản lý desired service state qua failure domains, và kiểm chứng availability bằng client SLO cùng tính an toàn dữ liệu.**
+1. **Why does `docker ps` reporting `Up` not prove a service is available?** A living process does not mean readiness or correct business logic.
+2. **How do Docker CLI and Docker Engine differ?** The CLI sends requests; the Engine manages containers/images/networks/volumes on a daemon.
+3. **What kinds of failures can a restart policy recover?** Certain process/container exits on the same daemon host.
+4. **Does a restart policy move a container to another host on power loss?** No.
+5. **Does `unless-stopped` equal HA?** No; it is solely a local lifecycle restart policy.
+6. **Does an unhealthy Docker HEALTHCHECK auto-restart a standalone container?** Not by default.
+7. **Does `depends_on: service_healthy` monitor a dependency forever?** No; it primarily coordinates startup per Compose semantics.
+8. **Can Compose running three replicas on one host survive host failure?** No.
+9. **Why can Compose scaling hit host-port collisions?** Multiple containers bind the same fixed host port.
+10. **What is desired state?** Target configuration of task counts, images, and policies a controller aims to maintain.
+11. **What does a reconciliation loop do?** Compares observed state with desired state and takes feasible corrective action.
+12. **Why can reconciliation fail to reach desired state?** Missing nodes/capacity/credentials/network/storage or control-plane outage.
+13. **Are three replicas guaranteed to spread across three nodes?** No; placement policies and actual checks are required.
+14. **How do preferences differ from hard anti-affinity?** Preferences try to spread but can fall back; hard constraints can leave tasks pending if no eligible node exists.
+15. **What is a failure domain?** A scope within which one shared fault can take down multiple components together.
+16. **Why are three VMs on the same physical host not three independent failure domains?** They share single points of failure in hardware, power, and networking.
+17. **Are availability and durability synonymous?** No; staying reachable and keeping data intact are separate properties.
+18. **What does an SLI measure?** Actual behavior such as request success/latency or job completion.
+19. **What is an SLO for?** Setting measurable service-quality targets over a time window.
+20. **What is RTO?** The target time to restore service after an outage.
+21. **What is RPO?** The target acceptable data-loss window measured in time.
+22. **Does orchestrator task rescheduling guarantee RPO?** No; data replication and backups are needed.
+23. **How does a Swarm service differ from `docker run`?** A service has desired replicas and cluster-wide scheduling/task management.
+24. **Can Swarm ingress let a node without a task accept published traffic?** Yes, when the routing mesh and network are healthy.
+25. **Does losing Swarm manager quorum immediately halt the data plane?** Not necessarily; separate control and data planes.
+26. **What does a Kubernetes Deployment manage?** Desired Pods/replicas and rollout policies for suitable workloads.
+27. **How does readiness differ from liveness?** Readiness gates new work; liveness indicates whether a process needs restarting.
+28. **Does a Kubernetes Service automatically provide public TLS, WAF, and DNS?** Not by default; edge/gateway/controller configs are required.
+29. **Does StatefulSet automatically configure PostgreSQL replication?** No.
+30. **Do same-named named volumes on two hosts sync automatically?** No.
+31. **Why is a database a common-mode failure point across API replicas?** All replicas depend on the DB; DB failure disables the service.
+32. **How does app autoscaling differ from node scaling?** One changes task count; the other adds machines for the scheduler.
+33. **Does Docker Swarm provide CPU HPA like Kubernetes out of the box?** No; metric-based autoscaling requires separate tooling.
+34. **Does Kubernetes HPA run by default for every Deployment?** No; HPA and metrics must be configured.
+35. **Why can scaling out API replicas slow down a database?** More connections/requests push heavier load onto the DB bottleneck.
+36. **What should you do when an app reports healthy while checkout fails?** Check business SLIs and DB/queue/dependencies rather than just restarting.
+37. **Does rolling back an image always roll back data?** No.
+38. **What strategy enables safe rollbacks across schema changes?** Expand-contract/compatibility windows, backups, and migration plans.
+39. **Why does replica replacement require an image registry?** A new node must pull the exact image digest/platform to start the task.
+40. **What did Compose Lab A prove?** Engine restarts crashed processes locally, but does not auto-restart merely unhealthy containers or move them across hosts.
+41. **What did Swarm Lab B prove?** Desired replicas, task placement/rolling replacement, and conditional rescheduling on node drain.
+42. **Does node drain fully simulate host power loss?** No; it is an intentional administrative transition.
+43. **What does a Pending task after node failure mean?** The scheduler cannot place it due to capacity/constraints/network/storage/registry or policy.
+44. **Why does an LB need health checks beyond the scheduler?** So clients avoid paths, nodes, or backends not serving properly.
+45. **What can retrying a POST without idempotency cause?** Duplicate transactions or unintended side effects.
+46. **Why is graceful shutdown still essential with an orchestrator?** To stop accepting work and drain/recover in-flight requests/jobs during rollouts.
+47. **Should a database automatically restart on a single healthcheck failure?** Not reflexively; DBs need recovery and quorum semantics.
+48. **What risk comes with giving CI access to the Docker socket?** It grants near-root control over the host Engine, dangerous with untrusted code.
+49. **When is single-host Compose still appropriate?** When downtime/RTO and scope are acceptable, backups/monitoring/runbooks exist, and multi-node HA is unnecessary.
+50. **When should you consider an orchestrator?** When requirements call for desired replicas, multi-node rescheduling, rollout policies, placement controls, and less manual toil per SLO.
+51. **What matters most when choosing between Swarm and Kubernetes?** Failure profiles, SLO/RTO/RPO, stateful dependencies, team skill, and total cost/risk.
+52. **Can a controller fix buggy SQL or business logic?** No; application fixes, QA, and appropriate rollbacks are required.
+53. **How does "three running replicas" differ from "service meets SLO"?** One is a runtime count; the other is client outcomes across the full dependency path.
+54. **Why rehearse node/network/storage failures?** To observe real recovery timings and uncover unexpected SPOFs.
+55. **What is the design takeaway of this lesson?** **Use Docker to manage containers, use orchestration when desired service state must span failure domains, and validate availability via client SLOs and data safety.**
 
-**Ghi nhớ:** **Một lệnh Docker điều khiển container tại một daemon; một nền tảng điều phối liên tục cố duy trì trạng thái mong muốn của dịch vụ trên nhiều nodes.** `docker run --restart` giúp với một số process exits nhưng không chuyển workload khi host chết; `docker compose up` khai báo nhiều services trên Engine nhưng không tự đem lại HA đa node; Swarm/Kubernetes cung cấp scheduling, reconciliation, service endpoints và rollout policies nhưng **không tự sửa nghiệp vụ, cấp vô hạn resources hay bảo vệ dữ liệu**. Tính sẵn sàng thật sự phụ thuộc **failure domains, capacity dự phòng, health/readiness, load balancer, image registry, storage/DB HA, backup/restore và kiểm thử theo SLO/RTO/RPO**. Hãy luôn hỏi **“Nếu một node/DB/edge mất, client vẫn làm được gì, dữ liệu còn đúng không và ai phục hồi phần còn lại?”** trước khi tuyên bố hệ thống đã có high availability.
-
-
+**Remember:** **A Docker command controls a container on one daemon; an orchestration platform continuously tries to maintain a service's desired state across multiple nodes.** `docker run --restart` helps with certain process exits but cannot move workloads on host failure; `docker compose up` declares multi-service stacks on an Engine without adding multi-node HA; Swarm/Kubernetes bring scheduling, reconciliation, service endpoints, and rollout policies yet **do not fix business logic, supply infinite resources, or protect data automatically**. Real availability depends on **failure domains, spare capacity, health/readiness, load balancers, image registries, storage/DB HA, backups/restores, and testing against SLO/RTO/RPO**. Always ask **"If a node, DB, or edge fails, what can clients still do, does data stay accurate, and who recovers the rest?"** before declaring a system highly available.

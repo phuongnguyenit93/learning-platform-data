@@ -1,30 +1,30 @@
-# Đọc trạng thái `ok`, `changed`, `skipped`, `failed` và `unreachable`
+# Reading `ok`, `changed`, `skipped`, `failed`, and `unreachable` Statuses
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc kết quả từng task và phần `PLAY RECAP` của `ansible-playbook` theo từng máy được quản lý.
-- Phân biệt chính xác `ok`, `changed`, `skipped`, `failed` và `unreachable`, đặc biệt là lỗi thực thi với lỗi kết nối.
-- Giải thích vì sao `changed=0` là tín hiệu quan trọng khi kiểm tra tính hội tụ (*idempotency*), và vì sao `changed=1` chưa chứng minh mọi thứ hoạt động đúng.
-- Tự tạo tình huống `ok`, `changed`, `skipped` và `failed` bằng playbook thử nghiệm an toàn trên `localhost`.
-- Chẩn đoán nguyên nhân, chọn hành động khắc phục và hiểu tác động của `when`, `changed_when`, `failed_when`, `ignore_errors`, `ignore_unreachable` và `block/rescue` đối với kết quả báo cáo.
+- Read per-task results and the `PLAY RECAP` section of `ansible-playbook` for each managed host.
+- Accurately distinguish `ok`, `changed`, `skipped`, `failed`, and `unreachable`, especially execution failures versus connection failures.
+- Explain why `changed=0` is an important signal when checking convergence (*idempotency*), and why `changed=1` alone does not prove everything works correctly.
+- Reproduce `ok`, `changed`, `skipped`, and `failed` scenarios safely using a test playbook on `localhost`.
+- Diagnose root causes, choose remediation steps, and understand how `when`, `changed_when`, `failed_when`, `ignore_errors`, `ignore_unreachable`, and `block/rescue` affect reported outcomes.
 
-## 1. Vì sao cần hiểu trạng thái playbook?
+## 1. Why Understanding Playbook Statuses Matters
 
-Khi Ansible quản lý nhiều máy, một playbook có thể chạy cùng một task trên từng host nhưng nhận kết quả khác nhau. Chẳng hạn một task tạo thư mục cấu hình:
+When Ansible manages multiple machines, a playbook may run the same task on every host yet produce different outcomes. For example, a task creating a configuration directory:
 
-- Trên `web01`, thư mục đã tồn tại và đúng quyền → `ok`.
-- Trên `web02`, thư mục chưa tồn tại nên module tạo mới → `changed`.
-- Trên `db01`, host không đáp ứng điều kiện `when` → `skipped`.
-- Trên `web03`, module có thể chạy nhưng bị từ chối quyền → `failed`.
-- Trên `web04`, không thiết lập được kết nối SSH → `unreachable`.
+- On `web01`, the directory already exists with the right permissions → `ok`.
+- On `web02`, the directory did not exist so the module creates it → `changed`.
+- On `db01`, the host does not satisfy the `when` condition → `skipped`.
+- On `web03`, the module runs but permission is denied → `failed`.
+- On `web04`, the SSH connection cannot be established → `unreachable`.
 
-Điểm cốt lõi: **trạng thái được xác định đối với từng task trên từng host**, và Ansible tổng hợp kết quả theo host ở cuối lượt chạy. Không nên thấy một dòng thành công rồi kết luận cả playbook đã thành công trên tất cả máy.
+Key takeaway: **status is determined per task on each host**, and Ansible summarizes results per host at the end of the run. Never see a single successful line and conclude the entire playbook succeeded on every machine.
 
-Trong bài này, ta giả định playbook quản lý máy Linux qua kết nối SSH, đồng thời dùng `localhost` để thực hành không phụ thuộc máy từ xa. Các nguyên tắc về trạng thái áp dụng rộng hơn, nhưng phương pháp khắc phục kết nối có thể khác khi dùng WinRM, network device hay connection plugin khác.
+In this lesson, we assume playbooks manage Linux machines over SSH while using `localhost` for practice without relying on remote hosts. Status principles apply broadly, though connection troubleshooting differs for WinRM, network devices, or other connection plugins.
 
-### Luồng thực thi và nơi xuất hiện trạng thái
+### Execution Flow and Where Statuses Appear
 
 ```text
 ansible-playbook -i inventory.yml site.yml
@@ -33,247 +33,247 @@ ansible-playbook -i inventory.yml site.yml
           Inventory + host pattern
                  |
                  v
-          PLAY [Ten play]
+          PLAY [Play name]
                  |
                  v
-          TASK [Ten task]
+          TASK [Task name]
             /    |      \
          web01 web02    db01
            |      |       |
           ok   changed  skipped / failed / unreachable
                  |
                  v
-          TASK tiep theo (neu host con duoc phep)
+          Next TASK (if host remains active)
                  |
                  v
-          PLAY RECAP: thong ke cho TUNG host
+          PLAY RECAP: statistics for EACH host
 ```
 
-Đầu ra terminal có thể khác nhau về màu sắc, thứ tự host và bố cục tùy phiên bản Ansible, callback plugin, chiến lược thực thi và mức độ song song. Hãy nhận diện **tên task, host và kết quả**, thay vì dựa vào màu sắc.
+Terminal output can vary in colors, host ordering, and layout depending on Ansible version, callback plugin, execution strategy, and concurrency. Focus on identifying the **task name, host, and result**, rather than relying on color alone.
 
-## 2. Đọc từng dòng của một lần chạy
+## 2. Reading Line by Line During a Run
 
-Ví dụ giả định cho một playbook quản lý cấu hình:
+Hypothetical output from a configuration management playbook:
 
 ```text
-PLAY [Chuan hoa may chu web] *******************************************
+PLAY [Standardize web servers] *****************************************
 
-TASK [Dam bao thu muc cau hinh ton tai] ********************************
+TASK [Ensure configuration directory exists] ***************************
 ok: [web01]
 changed: [web02]
 skipping: [db01]
 
-TASK [Kiem tra tep cau hinh] ********************************************
+TASK [Check configuration file] ****************************************
 fatal: [web03]: FAILED! => {"changed": false, "msg": "Permission denied"}
 fatal: [web04]: UNREACHABLE! => {"changed": false, "msg": "Connection timed out"}
 ```
 
-Đây là **đầu ra minh họa của một số task**, không phải toàn bộ log của một lượt chạy hoàn chỉnh.
+This is **illustrative output of selected tasks**, not a complete log of a full run.
 
-| Dạng dòng log | Diễn giải | Điều cần lưu ý |
+| Log Line Format | Interpretation | What to Watch Out For |
 | --- | --- | --- |
-| `ok: [web01]` | Module/task hoàn tất thành công và không báo thay đổi ở lần xử lý đó | Có thể là một task đọc dữ liệu hoặc tài nguyên đã đúng trạng thái |
-| `changed: [web02]` | Module/task thành công và báo có thay đổi | Thay đổi được **báo cáo bởi module**; cần xác minh tác động thực tế |
-| `skipping: [db01]` | Task hoặc một phần xử lý được bỏ qua | Thường do `when` không thỏa; đọc điều kiện để xác nhận là chủ đích |
-| `fatal: [web03]: FAILED!` | Task thất bại sau khi được Ansible xử lý | Đọc `msg`, `rc`, `stderr` và điều kiện lỗi |
-| `fatal: [web04]: UNREACHABLE!` | Ansible không kết nối được với host qua cơ chế đang dùng | Kiểm tra địa chỉ, cổng, tài khoản, credential, mạng và plugin kết nối |
+| `ok: [web01]` | Module/task completed successfully and reported no change in that execution | Could be a read-only check or a resource already in the desired state |
+| `changed: [web02]` | Module/task succeeded and reported a change | Change is **reported by the module**; verify real-world effect |
+| `skipping: [db01]` | Task or iteration was skipped | Usually because `when` evaluated false; inspect condition to confirm intent |
+| `fatal: [web03]: FAILED!` | Task failed after being processed by Ansible | Inspect `msg`, `rc`, `stderr`, and failure condition |
+| `fatal: [web04]: UNREACHABLE!` | Ansible could not connect to the host over the active transport | Check address, port, account, credentials, network, and connection plugin |
 
-Từ `fatal` trong log gắn với kết quả lỗi ở host đó; mặc định Ansible dừng các task tiếp theo **trên host bị lỗi**, nhưng vẫn có thể tiếp tục với các host khác. Quy tắc tiếp tục có thể đổi bởi `ignore_errors`, `ignore_unreachable`, `block/rescue` hoặc chính sách dừng cả play.
+The `fatal` label in logs marks a failure outcome on that host; by default Ansible stops further tasks **on the failed host**, while continuing with remaining hosts. Continuation rules can be altered by `ignore_errors`, `ignore_unreachable`, `block/rescue`, or play-abort policies.
 
-## 3. Trạng thái `ok`: task thành công, không báo thay đổi
+## 3. `ok` Status: Task Succeeded, No Change Reported
 
-Một task báo `ok` khi Ansible coi việc thực thi đã thành công và kết quả **không có thay đổi**. Ví dụ:
+A task reports `ok` when Ansible considers execution successful and the result indicates **no change**. Example:
 
 ```yaml
 ---
-- name: Kiem tra thong tin may dieu khien
+- name: Check controller information
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Hien thi thong bao
+    - name: Display message
       ansible.builtin.debug:
-        msg: "Playbook dang chay"
+        msg: "Playbook is running"
 ```
 
-Kết quả thường gặp:
+Typical output:
 
 ```text
-TASK [Hien thi thong bao] **********************************************
+TASK [Display message] *************************************************
 ok: [localhost] => {
-    "msg": "Playbook dang chay"
+    "msg": "Playbook is running"
 }
 ```
 
-Module `ansible.builtin.debug` chỉ hiển thị thông tin; bình thường nó không tạo thay đổi trên host. Các module mô tả trạng thái như `file`, `copy` hoặc `package` cũng có thể trả `ok` khi trạng thái hiện tại **đã khớp** điều kiện mong muốn.
+`ansible.builtin.debug` only prints information; normally it makes no changes on a host. State-declarative modules such as `file`, `copy`, or `package` also return `ok` when current state **already matches** desired state.
 
-**Không suy diễn quá mức:** `ok` chỉ có nghĩa task được coi là thành công theo logic Ansible; nó không xác nhận toàn hệ thống khỏe mạnh, dịch vụ đáp ứng ứng dụng hay các task khác đã thành công.
+**Do not over-interpret:** `ok` only means the task was deemed successful under Ansible's rules; it does not confirm the entire system is healthy, the application serves requests, or other tasks succeeded.
 
-Một chi tiết của thống kê tổng: ở `PLAY RECAP`, `ok=N` đếm các task thành công, **bao gồm cả những task báo `changed`**. Vì vậy, `ok` và `changed` không phải hai nhóm kết quả hoàn toàn loại trừ nhau trong bảng tổng hợp: `changed` là tập con của số lượt task thành công theo thống kê thông thường.
+One detail in the summary counters: in `PLAY RECAP`, `ok=N` counts successful tasks **including those that reported `changed`**. Hence `ok` and `changed` are not mutually exclusive buckets in the summary table: `changed` is normally a subset of the successful task count.
 
-## 4. Trạng thái `changed`: Ansible báo đã thay đổi trạng thái
+## 4. `changed` Status: Ansible Reports a State Change
 
-Các module quản lý cấu hình cố gắng đạt **trạng thái mong muốn**. Ví dụ:
+Configuration modules work toward a **desired state**. Example:
 
 ```yaml
-- name: Dam bao thu muc minh hoa ton tai
+- name: Ensure demonstration directory exists
   ansible.builtin.file:
     path: /tmp/ansible-playbook-status-demo
     state: directory
     mode: "0755"
 ```
 
-Nếu thư mục chưa tồn tại, module tạo thư mục và thường báo `changed`. Khi chạy lại với cùng cấu hình, nếu thư mục đã tồn tại và quyền phù hợp, module thường báo `ok`.
+If the directory does not exist, the module creates it and typically reports `changed`. When run again with the same configuration, if the directory exists with matching permissions, the module typically reports `ok`.
 
 ```text
-Lan chay thu nhat:
-  changed: [localhost]     # Tao thu muc (neu chua co)
+First run:
+  changed: [localhost]     # Created directory (if absent)
 
-Lan chay thu hai:
-  ok: [localhost]          # Thu muc da dat trang thai mong muon
+Second run:
+  ok: [localhost]          # Directory already in desired state
 ```
 
-Đây là tín hiệu của **idempotency**: chạy lại một tác vụ hướng tới trạng thái cố định mà không tạo thay đổi không cần thiết. Tuy nhiên, một lượt chạy `changed=0` **không tự chứng minh** tất cả yêu cầu cấu hình đều đúng: tác vụ có thể không kiểm tra đầy đủ mục tiêu, đã bị bỏ qua hoặc gặp lỗi logic.
+This signals **idempotency**: re-running a task aimed at a fixed state without making unnecessary changes. However, a run with `changed=0` **does not automatically prove** all configuration requirements are met: tasks might not check the full goal, might have been skipped, or might contain logic errors.
 
-### Vì sao có task chỉ đọc mà vẫn báo `changed`?
+### Why Do Read-Only Tasks Sometimes Report `changed`?
 
-Với `ansible.builtin.command` hoặc `ansible.builtin.shell`, Ansible thường coi việc thực thi lệnh là có thay đổi theo mặc định, kể cả khi lệnh chỉ đọc thông tin.
+With `ansible.builtin.command` or `ansible.builtin.shell`, Ansible treats running the command as a change by default, even when the command only reads data.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Doc thong tin uptime
+- name: Read uptime information
   ansible.builtin.command: uptime
   register: uptime_result
 ```
 
-Dù `uptime` chỉ đọc dữ liệu, kết quả vẫn có thể là `changed`. Nếu muốn thể hiện đúng ý định “chỉ kiểm tra”:
+Even though `uptime` only reads data, the task may still report `changed`. To accurately reflect "read-only check" intent:
 
 ```yaml
-- name: Doc thong tin uptime va khong bao thay doi
+- name: Read uptime information without reporting change
   ansible.builtin.command: uptime
   register: uptime_result
   changed_when: false
 ```
 
-Từ khóa `changed_when` **điều chỉnh cách Ansible phân loại kết quả task**, không hoàn tác hay ngăn thay đổi hệ thống. Đặt `changed_when: false` cho một lệnh thực sự sửa dữ liệu sẽ **che mất** dấu hiệu thay đổi. Chỉ làm vậy khi đã hiểu chính xác tác động.
+`changed_when` **adjusts how Ansible classifies the task result**; it does not undo or prevent system modifications. Setting `changed_when: false` on a command that actually modifies data **hides** the change signal. Only use it when you understand the exact side effects.
 
-### Trạng thái `changed` và handler
+### `changed` Status and Handlers
 
-Một task báo thay đổi có thể kích hoạt handler đã khai báo trong `notify`:
+A task reporting `changed` can trigger a handler declared via `notify`:
 
 ```yaml
 tasks:
-  - name: Cap nhat cau hinh dich vu
+  - name: Update service configuration
     ansible.builtin.copy:
       src: files/app.conf
       dest: /etc/example-app/app.conf
       mode: "0644"
-    notify: Khoi dong lai dich vu
+    notify: Restart service
 
 handlers:
-  - name: Khoi dong lai dich vu
+  - name: Restart service
     ansible.builtin.service:
       name: example-app
       state: restarted
 ```
 
-Đoạn trên là ví dụ cấu trúc, yêu cầu có file nguồn và dịch vụ tương ứng trên máy thật. Thông thường, handler chỉ được thông báo khi task báo `changed`, nên báo thay đổi sai có thể khiến dịch vụ khởi động lại không cần thiết. Tác vụ này cũng thường cần nâng quyền trên Linux.
+This is a structural example requiring the source file and corresponding service on a real machine. Normally, a handler is notified only when the task reports `changed`, so false change reporting can cause unnecessary service restarts. On Linux, this operation also typically requires privilege escalation.
 
-## 5. Trạng thái `skipped`: task không được thực hiện
+## 5. `skipped` Status: Task Was Not Executed
 
-`skipped` thường xuất hiện khi điều kiện `when` trả về false:
+`skipped` usually appears when a `when` condition evaluates to false:
 
 ```yaml
-- name: Chi hien thi tren moi truong production
+- name: Display only in production environment
   ansible.builtin.debug:
-    msg: "Day la production"
+    msg: "This is production"
   when: environment | default('development') == 'production'
 ```
 
-Nếu host không có biến `environment` hoặc biến khác `production`:
+If the host lacks an `environment` variable or its value differs from `production`:
 
 ```text
-TASK [Chi hien thi tren moi truong production] ************************
+TASK [Display only in production environment] **************************
 skipping: [localhost]
 ```
 
-Một task bị bỏ qua **không tự động là lỗi**. Điều quan trọng là phân biệt “bỏ qua đúng thiết kế” với “bỏ qua do biến sai hoặc điều kiện sai”.
+A skipped task **is not automatically an error**. What matters is distinguishing "skipped by design" from "skipped due to wrong variable or wrong condition".
 
-Các trường hợp đáng kiểm tra:
+Common cases to verify:
 
-- `when` phụ thuộc biến từ inventory, `group_vars`, `host_vars` hoặc facts.
-- Task dùng điều kiện theo hệ điều hành hoặc môi trường, ví dụ `ansible_facts['os_family']`.
-- Một nhánh điều kiện chỉ dành cho một số host, số khác được phép bỏ qua.
-- Module hoặc hành động có thể được báo skipped trong check mode nếu không hỗ trợ mô phỏng.
-- Trong task có `loop`, từng phần tử có thể được xử lý hoặc bị skip theo điều kiện, vì vậy cần đọc cả `item` liên quan.
+- `when` depends on variables from inventory, `group_vars`, `host_vars`, or facts.
+- Task uses OS or environment conditions, such as `ansible_facts['os_family']`.
+- A conditional branch targets only certain hosts while others are intentionally skipped.
+- A module or action may report skipped in check mode if it does not support simulation.
+- Inside a task with `loop`, individual items can be executed or skipped based on conditions, so check the associated `item`.
 
-**Không đánh đồng “không xuất hiện trong log” và “skipped”.** Chẳng hạn khi dùng `--tags` hoặc `--skip-tags`, task có thể bị loại khỏi phạm vi thực thi và không hiển thị như một dòng `skipping`. Muốn chẩn đoán, xem lại tags, điều kiện và host pattern.
+**Do not equate "missing from logs" with "skipped".** For example, when using `--tags` or `--skip-tags`, tasks outside the selected tags are excluded from execution and do not appear as `skipping` lines. To diagnose, review tags, conditionals, and host patterns.
 
-Khi điều kiện quá phức tạp, nên tách ra các biến có tên rõ nghĩa, kiểm tra giá trị của chúng trong môi trường thử nghiệm, và tránh hiện dữ liệu nhạy cảm qua `debug`.
+When conditions grow complex, factor them into clearly named variables, verify values in a test environment, and avoid exposing sensitive data via `debug`.
 
-## 6. Trạng thái `failed`: task đã được xử lý nhưng không thành công
+## 6. `failed` Status: Task Was Processed but Did Not Succeed
 
-`failed` thường nghĩa là Ansible có thể xử lý task nhưng module hoặc chính điều kiện của task xác định rằng công việc thất bại.
+`failed` generally means Ansible reached task execution, and either the module or the task's own failure criteria determined the operation failed.
 
-Các ví dụ:
+Examples:
 
-- Không đủ quyền ghi vào một đường dẫn hệ thống.
-- Module báo lỗi vì tham số, trạng thái tài nguyên hoặc phụ thuộc không phù hợp.
-- Lệnh `command`/`shell` trả mã thoát khác 0 mà module coi là lỗi.
-- Task `ansible.builtin.fail` được sử dụng để dừng khi điều kiện nghiệp vụ không đạt.
-- Từ khóa `failed_when` được định nghĩa và đánh giá thành true.
+- Insufficient permissions to write to a system path.
+- Module rejects invalid parameters, resource state, or missing dependencies.
+- A `command`/`shell` invocation returns a non-zero exit code treated as an error.
+- An `ansible.builtin.fail` task halts execution when a business/validation rule is unmet.
+- `failed_when` is defined and evaluates to true.
 
-Ví dụ cố ý tạo lỗi mà không tác động máy từ xa:
+Example intentionally triggering failure without affecting remote hosts:
 
 ```yaml
-- name: Co y bao loi de minh hoa
+- name: Intentionally fail to demonstrate error handling
   ansible.builtin.fail:
-    msg: "Mo phong mot tac vu that bai"
+    msg: "Simulated task failure"
   when: demo_fail | default(false) | bool
 ```
 
-Khi `demo_fail=true`, dòng kết quả điển hình:
+When `demo_fail=true`, typical output:
 
 ```text
-TASK [Co y bao loi de minh hoa] ***************************************
+TASK [Intentionally fail to demonstrate error handling] ****************
 fatal: [localhost]: FAILED! => {
     "changed": false,
-    "msg": "Mo phong mot tac vu that bai"
+    "msg": "Simulated task failure"
 }
 ```
 
-Với thiết lập mặc định, Ansible **dừng các task tiếp theo trên host thất bại** nhưng có thể tiếp tục host khác. Task lỗi trên một host không có nghĩa tất cả các host đã thất bại.
+By default, Ansible **halts subsequent tasks on the failed host** while continuing on other hosts. A task failing on one host does not mean all hosts failed.
 
-### Phân biệt `failed` với `changed`
+### Distinguishing `failed` from `changed`
 
-Một task có thể đã thực hiện thay đổi rồi sau đó thất bại, hoặc module tự báo vừa `changed` vừa `failed` tùy hoàn cảnh. Vì vậy, không được suy luận “`failed` tức không có thay đổi nào xảy ra”. Khi điều tra lỗi trong triển khai, hãy kiểm tra phần việc đã hoàn tất, trạng thái thực tế và bước khôi phục trước khi chạy lại.
+A task can apply changes and then fail partway through, or a module may report both `changed` and `failed` depending on circumstances. Never assume "`failed` means zero changes occurred". When investigating a deployment failure, inspect partial changes, actual host state, and recovery steps before re-running.
 
-### `failed_when`: định nghĩa rõ tiêu chí lỗi
+### `failed_when`: Defining Explicit Failure Criteria
 
-Đôi khi một chương trình trả mã thoát cụ thể nhưng mã đó được coi là kết quả nghiệp vụ chấp nhận được. Ví dụ:
+Sometimes a program returns a specific non-zero exit code that represents an acceptable operational outcome. Example:
 
 ```yaml
-- name: Kiem tra gia tri theo quy uoc chuong trinh
+- name: Check status per program exit convention
   ansible.builtin.command: /usr/local/bin/custom-check
   register: check_result
   changed_when: false
   failed_when: check_result.rc not in [0, 3]
 ```
 
-Đây là ví dụ minh họa, **không chạy được nếu không có chương trình** `/usr/local/bin/custom-check`. Nó giả định mã thoát `0` và `3` là những kết quả hợp lệ do chương trình quy định. `failed_when` kiểm soát cách báo lỗi; không làm một chương trình thất bại trở nên hoạt động đúng.
+This is an illustrative example and **will not run without the program** `/usr/local/bin/custom-check`. It assumes exit codes `0` and `3` are defined as valid outcomes by the tool. `failed_when` controls how failure is reported; it does not make a broken program work.
 
-Ưu tiên dùng module chuyên dụng và điều kiện thất bại cụ thể, tránh `failed_when: false` trên mọi task để che lỗi thật.
+Prefer dedicated modules and explicit failure criteria; avoid putting `failed_when: false` across tasks to mask real errors.
 
-## 7. Trạng thái `unreachable`: Ansible không thể liên lạc với host
+## 7. `unreachable` Status: Ansible Cannot Contact the Host
 
-`unreachable` là lỗi thuộc **giai đoạn kết nối/transport** giữa control node và managed node. Nó thường xuất hiện trước khi module có thể thực thi bình thường trên máy đích.
+`unreachable` is an error in the **connection/transport phase** between the control node and managed node. It typically occurs before a module can execute normally on the target host.
 
-Ví dụ log:
+Example log:
 
 ```text
-TASK [Kiem tra host] ***************************************************
+TASK [Check host] ******************************************************
 fatal: [web04]: UNREACHABLE! => {
     "changed": false,
     "msg": "Failed to connect to the host via ssh: Connection timed out",
@@ -281,44 +281,44 @@ fatal: [web04]: UNREACHABLE! => {
 }
 ```
 
-Trong hệ thống thực, nguyên nhân có thể là:
+In real systems, causes may include:
 
-| Nhóm nguyên nhân | Ví dụ | Kiểm tra |
+| Cause Category | Examples | Checks |
 | --- | --- | --- |
-| Địa chỉ đích | `ansible_host` sai, DNS không phân giải | `ansible-inventory -i inventory.yml --host web04`; kiểm tra DNS |
-| Đường mạng | Firewall, routing, ACL, bastion không cho phép kết nối | Thử đường đi từ **nơi thực thi Ansible** đến host |
-| Cổng hoặc giao thức | `ansible_port` sai; SSH daemon không nghe; connection plugin sai | Kiểm tra cấu hình SSH/WinRM/network plugin và cổng thực |
-| Xác thực | `ansible_user` sai, SSH key không được phép hoặc credential lỗi | Kiểm tra tài khoản, quyền trên host, private key/credential |
-| Máy đích | Host tắt, dịch vụ kết nối chưa sẵn sàng | Kiểm tra trạng thái hệ thống từ kênh quản trị phù hợp |
+| Target address | Wrong `ansible_host`, DNS fails to resolve | `ansible-inventory -i inventory.yml --host web04`; check DNS |
+| Network path | Firewall, routing, ACL, or bastion blocking traffic | Test connectivity from **where Ansible runs** to the host |
+| Port or protocol | Wrong `ansible_port`; SSH daemon not listening; wrong connection plugin | Check SSH/WinRM/network plugin config and actual port |
+| Authentication | Wrong `ansible_user`, unauthorized SSH key, or invalid credential | Check account, host permissions, private key/credentials |
+| Target machine | Host powered off, connection service not ready | Check host state via an appropriate management channel |
 
-Đây là cách đọc đúng bản chất:
+Here is the core distinction:
 
-- `failed`: task đã đến bước xử lý và không đạt tiêu chí thành công.
-- `unreachable`: Ansible **không kết nối được** hoặc không thiết lập được đường thực thi tương ứng.
+- `failed`: the task reached execution/evaluation and failed to meet success criteria.
+- `unreachable`: Ansible **could not connect** or establish the required execution transport.
 
-Không phải tất cả lỗi trên máy đích đều là `unreachable`. Ví dụ SSH đã thành công nhưng Python bị thiếu khiến module thông thường không chạy được có thể dẫn đến `failed`. Hãy đọc nội dung `msg` thay vì đoán nguyên nhân chỉ từ tên trạng thái.
+Not every target-side error is `unreachable`. For instance, if SSH succeeds but Python is missing so standard modules cannot run, the task may report `failed`. Read the `msg` field rather than guessing solely from the status label.
 
-Khi host bị đánh dấu `UNREACHABLE`, Ansible mặc định loại host đó khỏi danh sách host đang hoạt động cho phần còn lại của lượt chạy. Các task dành cho host khác vẫn có thể tiếp tục.
+When a host is marked `UNREACHABLE`, Ansible removes it from the active host list for the remainder of the run by default. Tasks on other hosts can continue.
 
-### Vì sao `ignore_errors` không giải quyết `unreachable`?
+### Why Doesn't `ignore_errors` Solve `unreachable`?
 
-`ignore_errors: true` được thiết kế cho lỗi task có kết quả `failed`, **không xử lý lỗi kết nối không thể tới host**. Đối với tình huống host tạm thời không thể liên lạc, Ansible có `ignore_unreachable`:
+`ignore_errors: true` is designed for task failures producing `failed`, **not connection errors where the host cannot be reached**. For hosts that may be temporarily offline, Ansible provides `ignore_unreachable`:
 
 ```yaml
-- name: Kiem tra host co the tam thoi offline
+- name: Check host that may be temporarily offline
   ansible.builtin.ping:
   ignore_unreachable: true
 ```
 
-Tùy chọn này cho phép play tiếp tục thử các task kế tiếp trên host unreachable; nó không sửa được DNS, mạng, SSH hay credential. Vì vậy, **không nên bật hàng loạt chỉ để làm bảng recap trông đẹp hơn**. Với host đã bị Ansible loại khỏi danh sách đang hoạt động, cơ chế `ansible.builtin.meta: clear_host_errors` có thể dùng để cho Ansible thử lại sau khi xử lý sự cố; cần hiểu tác động trước khi sử dụng.
+This option allows the play to continue attempting subsequent tasks on an unreachable host; it cannot fix DNS, networking, SSH, or credentials. Therefore, **do not enable it broadly just to make the recap look cleaner**. For hosts already removed from the active list, `ansible.builtin.meta: clear_host_errors` can allow Ansible to retry after remediation; understand its impact before using it.
 
-### `block/rescue` có bắt được `unreachable` không?
+### Can `block/rescue` Catch `unreachable`?
 
-Không theo cách xử lý lỗi task thông thường: `rescue` kích hoạt khi task trong `block` trả kết quả `failed`, không dùng để xử lý lỗi host không thể kết nối hoặc định nghĩa task sai. Việc host không thể truy cập cần được điều tra ở lớp inventory, network, connection plugin và credential.
+Not in the same way as ordinary task failures: `rescue` triggers when a task inside `block` returns `failed`, not for unreachable hosts or invalid task definitions. Unreachable hosts must be investigated at the inventory, network, connection plugin, and credential layers.
 
-## 8. Đọc `PLAY RECAP` để nhìn toàn bộ lượt chạy
+## 8. Reading `PLAY RECAP` to Review the Whole Run
 
-Ở cuối playbook, callback mặc định thường in bảng tổng hợp theo từng host. Một ví dụ:
+At the end of a playbook, the default callback prints a per-host summary table. Example:
 
 ```text
 PLAY RECAP ************************************************************
@@ -328,251 +328,251 @@ db01  : ok=2 changed=0 unreachable=1 failed=0 skipped=0 rescued=0 ignored=0
 web03 : ok=4 changed=1 unreachable=0 failed=1 skipped=1 rescued=0 ignored=0
 ```
 
-Đây là **số liệu giả định để học cách đọc**, không phải kết quả từ ví dụ playbook sẽ chạy bên dưới.
+These are **hypothetical numbers for learning how to read recaps**, not output from the sample playbook below.
 
-| Trường trong recap | Ý nghĩa thực hành |
+| Recap Field | Practical Meaning |
 | --- | --- |
-| `ok=N` | Số lượt task thành công của host trong thống kê; **bao gồm task báo `changed`** |
-| `changed=N` | Số lượt task mà module/Ansible đã báo thay đổi |
-| `unreachable=N` | Số lỗi kết nối không thể tiếp cận host được thống kê |
-| `failed=N` | Số lỗi task còn được ghi là thất bại theo kết quả cuối |
-| `skipped=N` | Số lượt task bị Ansible báo bỏ qua |
-| `rescued=N` | Số lỗi task được nhánh `rescue` xử lý thành công |
-| `ignored=N` | Số lỗi task được bỏ qua theo cơ chế `ignore_errors` hoặc xử lý tương ứng |
+| `ok=N` | Number of successful task executions counted for the host; **includes tasks that reported `changed`** |
+| `changed=N` | Number of task executions where the module/Ansible reported a change |
+| `unreachable=N` | Number of connection failures recorded where the host was unreachable |
+| `failed=N` | Number of task errors remaining recorded as final failures |
+| `skipped=N` | Number of task executions skipped by Ansible |
+| `rescued=N` | Number of task failures successfully handled by a `rescue` branch |
+| `ignored=N` | Number of task failures ignored via `ignore_errors` or equivalent handling |
 
-### Đọc từng host trong ví dụ
+### Reading Each Host in the Example
 
-- **`web01`:** có 8 task thành công, trong đó 1 task báo thay đổi; 2 task bị bỏ qua; không còn lỗi được báo. Cần xác minh thay đổi có đúng kỳ vọng.
-- **`web02`:** 7 task thành công và không task nào báo thay đổi. Có thể đây là host đã đúng trạng thái mong muốn hoặc chỉ chạy các task đọc; cần đối chiếu với mục tiêu playbook.
-- **`db01`:** có lỗi kết nối `unreachable=1`. Những task chạy thành công trước lỗi không chứng minh tác vụ toàn bộ đã xong; phải xử lý khả năng kết nối trước khi coi deployment thành công.
-- **`web03`:** có lỗi task `failed=1`. Dù một số task khác đã thành công hoặc báo thay đổi, máy này vẫn cần điều tra riêng.
+- **`web01`:** 8 successful tasks, of which 1 reported a change; 2 tasks skipped; no unhandled failures reported. Verify the change matches expectations.
+- **`web02`:** 7 successful tasks and none reported changes. Either the host was already in the desired state or only read tasks ran; cross-check against playbook intent.
+- **`db01`:** connection error `unreachable=1`. Successful tasks prior to the error do not mean all work finished; resolve connectivity before considering deployment complete.
+- **`web03`:** task error `failed=1`. Even though other tasks succeeded or reported changes, this machine requires separate investigation.
 
-### Những bẫy khi đọc recap
+### Common Pitfalls When Reading Recap
 
-**Bẫy 1: Cộng `ok` với `changed` để ra tổng task thành công.**  
-Sai trong trường hợp thông thường vì `changed` đã được tính trong `ok`. Ví dụ `ok=8 changed=1` nghĩa là 8 lượt task thành công, trong đó 1 báo thay đổi.
+**Pitfall 1: Adding `ok` and `changed` to compute total successful tasks.**  
+Incorrect in standard cases because `changed` is already counted inside `ok`. For example, `ok=8 changed=1` means 8 successful task runs, 1 of which reported a change.
 
-**Bẫy 2: Chỉ xem dòng cuối của một host.**  
-Cần tìm log task cụ thể gây lỗi hoặc gây thay đổi, nhất là khi có nhiều play trong cùng một playbook.
+**Pitfall 2: Looking only at the summary line for a host.**  
+Locate the specific task logs showing what failed or changed, especially when a playbook contains multiple plays.
 
-**Bẫy 3: Coi `skipped=0` luôn tốt hơn `skipped=4`.**  
-Không đúng. Bỏ qua một nhánh chỉ chạy cho hệ điều hành khác có thể là thiết kế hợp lý. Ngược lại, bỏ qua task quan trọng vì một biến bị sai có thể khiến cấu hình không đạt mục tiêu.
+**Pitfall 3: Assuming `skipped=0` is always better than `skipped=4`.**  
+False. Skipping a branch intended only for another OS can be right by design. Conversely, skipping an important task due to a wrong variable can leave configuration incomplete.
 
-**Bẫy 4: Coi `failed=0` là không có lỗi trong suốt quá trình.**  
-Khi dùng `ignore_errors` hoặc `rescue`, một lỗi đã xuất hiện trong log nhưng có thể được thống kê ở `ignored` hoặc `rescued`, thay vì `failed` cuối cùng. Hãy xem cả các cột phụ.
+**Pitfall 4: Assuming `failed=0` means zero errors occurred during the run.**  
+With `ignore_errors` or `rescue`, errors occurred in logs yet are tallied under `ignored` or `rescued` instead of final `failed`. Check the secondary columns too.
 
-**Bẫy 5: Coi `changed=0` là không phát sinh tác động.**  
-Nếu module hay điều kiện `changed_when` báo cáo thiếu chính xác, thay đổi vẫn có thể xảy ra. Ngoài ra, trong `--check`, `changed` có thể chỉ là **dự đoán** của module về thay đổi sẽ xảy ra, chưa chắc đã áp dụng.
+**Pitfall 5: Assuming `changed=0` guarantees zero side effects.**  
+If a module or `changed_when` condition reports inaccurately, system changes can still occur. Also, under `--check`, `changed` may represent only **predicted** module changes rather than applied ones.
 
-## 9. Thực hành: tự quan sát bốn trạng thái trên `localhost`
+## 9. Hands-On Lab: Observing Four Statuses on `localhost`
 
-Bài thực hành này chạy trên máy Linux/macOS với Python và `ansible-core` phù hợp. Không cần tạo máy ảo hoặc thiết lập SSH đến máy từ xa.
+This lab runs on Linux/macOS with Python and a compatible `ansible-core`. No VMs or remote SSH setup are required.
 
-### 9.1. Tạo playbook thử nghiệm
+### 9.1. Create the Test Playbook
 
-Lưu nội dung sau thành `status-demo.yml`:
+Save the following as `status-demo.yml`:
 
 ```yaml
 ---
-- name: Minh hoa cac trang thai task trong Ansible
+- name: Illustrate Ansible task statuses
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Buoc 1 - Hien thi thong tin
+    - name: Step 1 - Display info
       ansible.builtin.debug:
-        msg: "Bat dau kiem tra"
+        msg: "Starting checks"
 
-    - name: Buoc 2 - Dam bao thu muc minh hoa ton tai
+    - name: Step 2 - Ensure demonstration directory exists
       ansible.builtin.file:
         path: /tmp/ansible-playbook-status-demo
         state: directory
         mode: "0755"
 
-    - name: Buoc 3 - Kiem tra lai cung trang thai
+    - name: Step 3 - Re-verify the same state
       ansible.builtin.file:
         path: /tmp/ansible-playbook-status-demo
         state: directory
         mode: "0755"
 
-    - name: Buoc 4 - Minh hoa task bi skip
+    - name: Step 4 - Illustrate a skipped task
       ansible.builtin.debug:
-        msg: "Dong nay khong xuat hien"
+        msg: "This line will not appear"
       when: false
 
-    - name: Buoc 5 - Chi bao loi khi duoc yeu cau
+    - name: Step 5 - Fail only when requested
       ansible.builtin.fail:
-        msg: "Day la loi duoc mo phong"
+        msg: "This is a simulated error"
       when: demo_fail | default(false) | bool
 ```
 
-Ở đây:
+Here:
 
-- Bước 1 thường trả `ok`.
-- Bước 2 thường trả `changed` ở lần đầu **nếu thư mục chưa tồn tại**.
-- Bước 3 thường trả `ok` vì thư mục vừa được tạo và đã đúng trạng thái.
-- Bước 4 trả `skipped` do `when: false`.
-- Bước 5 mặc định cũng trả `skipped`. Khi truyền `demo_fail=true`, task dùng `ansible.builtin.fail` để tạo lỗi `failed` có kiểm soát.
+- Step 1 typically returns `ok`.
+- Step 2 typically returns `changed` on the first run **if the directory does not yet exist**.
+- Step 3 typically returns `ok` because the directory was just created in the desired state.
+- Step 4 returns `skipped` due to `when: false`.
+- Step 5 defaults to `skipped`. Passing `demo_fail=true` uses `ansible.builtin.fail` to trigger a controlled `failed` status.
 
-Tác động duy nhất có chủ ý lên hệ thống trong kịch bản cơ bản là tạo hoặc chỉnh quyền thư mục `/tmp/ansible-playbook-status-demo`. Hãy dùng một môi trường thử nghiệm và đảm bảo đường dẫn này không chứa dữ liệu bạn cần giữ.
+The only intentional system effect in the baseline run is creating or adjusting permissions on `/tmp/ansible-playbook-status-demo`. Use a test environment and ensure that path holds no data you need to keep.
 
-### 9.2. Kiểm tra trước khi chạy
+### 9.2. Check Before Running
 
 ```bash
 ansible-playbook -i 'localhost,' status-demo.yml --syntax-check
 ansible-playbook -i 'localhost,' status-demo.yml --list-hosts
 ```
 
-Dấu phẩy trong `-i 'localhost,'` thể hiện inventory inline chỉ có host `localhost`. Trong playbook, `connection: local` yêu cầu dùng kết nối cục bộ, nên không cần dịch vụ SSH.
+The comma in `-i 'localhost,'` specifies an inline inventory containing only `localhost`. In the playbook, `connection: local` selects local execution, so SSH is not needed.
 
-### 9.3. Chạy lần đầu và quan sát recap
+### 9.3. Run the First Time and Inspect Recap
 
 ```bash
 ansible-playbook -i 'localhost,' status-demo.yml
 ```
 
-Nếu thư mục chưa tồn tại, một kết quả tiêu biểu:
+If the directory did not exist, typical output:
 
 ```text
-TASK [Buoc 1 - Hien thi thong tin] ************************************
+TASK [Step 1 - Display info] *******************************************
 ok: [localhost] => {
-    "msg": "Bat dau kiem tra"
+    "msg": "Starting checks"
 }
 
-TASK [Buoc 2 - Dam bao thu muc minh hoa ton tai] ***********************
+TASK [Step 2 - Ensure demonstration directory exists] ******************
 changed: [localhost]
 
-TASK [Buoc 3 - Kiem tra lai cung trang thai] **************************
+TASK [Step 3 - Re-verify the same state] *******************************
 ok: [localhost]
 
-TASK [Buoc 4 - Minh hoa task bi skip] *********************************
+TASK [Step 4 - Illustrate a skipped task] ******************************
 skipping: [localhost]
 
-TASK [Buoc 5 - Chi bao loi khi duoc yeu cau] **************************
+TASK [Step 5 - Fail only when requested] *******************************
 skipping: [localhost]
 
 PLAY RECAP ************************************************************
 localhost : ok=3 changed=1 unreachable=0 failed=0 skipped=2 rescued=0 ignored=0
 ```
 
-Giải thích: ba task thành công là bước 1, 2 và 3; trong đó bước 2 báo thay đổi. Hai task được bỏ qua là bước 4 và 5. Nếu thư mục đã tồn tại và có đúng quyền, `changed` ở bước 2 cũng có thể bằng 0.
+Explanation: the three successful tasks are steps 1, 2, and 3; step 2 reported a change. The two skipped tasks are steps 4 and 5. If the directory already existed with matching permissions, `changed` in step 2 may also be 0.
 
-### 9.4. Chạy lại để quan sát tính hội tụ
+### 9.4. Re-Run to Observe Convergence
 
 ```bash
 ansible-playbook -i 'localhost,' status-demo.yml
 ```
 
-Lần thứ hai, trong điều kiện không ai thay đổi thư mục giữa các lần chạy:
+On the second run, assuming nothing modified the directory between runs:
 
 ```text
 PLAY RECAP ************************************************************
 localhost : ok=3 changed=0 unreachable=0 failed=0 skipped=2 rescued=0 ignored=0
 ```
 
-Giá trị `changed=0` cho biết các task quản lý thư mục đã nhận thấy trạng thái mong muốn được đáp ứng. Đây là kiểm tra cơ bản cho tính lặp lại của module `file`.
+`changed=0` indicates that the directory management tasks found the desired state already satisfied. This is a basic verification of repeatability for the `file` module.
 
-### 9.5. Chủ động tạo `failed` bằng một biến
+### 9.5. Intentionally Trigger `failed` via a Variable
 
 ```bash
 ansible-playbook -i 'localhost,' status-demo.yml \
   -e demo_fail=true
 ```
 
-Bước 5 bây giờ sẽ chạy và báo lỗi giả lập. Recap điển hình, nếu thư mục vẫn đúng trạng thái:
+Step 5 now executes and reports the simulated failure. Typical recap if the directory remains in the desired state:
 
 ```text
-TASK [Buoc 5 - Chi bao loi khi duoc yeu cau] **************************
-fatal: [localhost]: FAILED! => {"changed": false, "msg": "Day la loi duoc mo phong"}
+TASK [Step 5 - Fail only when requested] *******************************
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "This is a simulated error"}
 
 PLAY RECAP ************************************************************
 localhost : ok=3 changed=0 unreachable=0 failed=1 skipped=1 rescued=0 ignored=0
 ```
 
-Lượt chạy này thường kết thúc với mã thoát khác 0 vì play có lỗi chưa được xử lý. Đây là cách an toàn để nghiên cứu `failed` và ảnh hưởng tới pipeline CI/CD mà không tạo lỗi cấu hình thật.
+This run typically exits with a non-zero exit code because the play has an unhandled failure. This is a safe way to inspect `failed` and its impact on CI/CD pipelines without causing real configuration errors.
 
-### 9.6. Quan sát `--check --diff`
+### 9.6. Observing `--check --diff`
 
 ```bash
 ansible-playbook -i 'localhost,' status-demo.yml --check --diff
 ```
 
-Với module hỗ trợ check mode, `changed` có thể là **thay đổi dự kiến**. Nếu thư mục chưa có, check mode có thể báo nó sẽ thay đổi nhưng không thực sự tạo thư mục, dẫn đến khác biệt giữa các task phụ thuộc nhau. Đối với `ansible.builtin.fail`, nếu bạn truyền `demo_fail=true`, nó vẫn có thể báo lỗi ở check mode. Kiểm tra thay đổi vì thế cần kết hợp đọc đầu ra với hiểu biết về khả năng hỗ trợ check mode của từng module.
+For modules supporting check mode, `changed` indicates **predicted changes**. If the directory does not exist yet, check mode may predict a change without actually creating the directory, causing differences for subsequent dependent tasks. With `ansible.builtin.fail`, passing `demo_fail=true` can still trigger failure in check mode. Change verification therefore requires combining output reading with understanding each module's check-mode support.
 
-## 10. Xử lý lỗi một cách có chủ đích
+## 10. Intentional Error Handling
 
-Có những trường hợp một task không đạt kết quả bình thường nhưng playbook vẫn có cách khắc phục. Ansible hỗ trợ các cơ chế sau, song người vận hành cần phân biệt **xử lý lỗi** với **che lỗi**.
+Sometimes a task fails to reach its normal outcome, yet the playbook has a recovery strategy. Ansible supports the following mechanisms, though operators must distinguish **handling errors** from **hiding errors**.
 
-### 10.1. `ignore_errors` chỉ dành cho lỗi task
+### 10.1. `ignore_errors` Applies Only to Task Failures
 
 ```yaml
-- name: Thu mot buoc khong bat buoc
+- name: Try an optional step
   ansible.builtin.command: /usr/local/bin/optional-check
   ignore_errors: true
 ```
 
-Nếu module thất bại theo cơ chế thông thường, task được ghi nhận đã có lỗi nhưng play có thể tiếp tục; recap có thể có `ignored=1` thay vì `failed=1` cuối cùng. Đường dẫn chương trình chỉ để minh họa. **Không dùng `ignore_errors: true` tràn lan**: lỗi cấu hình quan trọng có thể bị bỏ qua và để hệ thống ở trạng thái không nhất quán.
+If the module fails normally, the task error is logged yet the play can continue; the recap may record `ignored=1` instead of a final `failed=1`. The binary path above is illustrative only. **Do not overuse `ignore_errors: true`**: critical configuration failures can be bypassed and leave systems in an inconsistent state.
 
-### 10.2. `block/rescue` để xử lý lỗi có dự tính
+### 10.2. `block/rescue` for Anticipated Error Handling
 
 ```yaml
-- name: Thu nghiem phuong an du phong
+- name: Try fallback strategy
   block:
-    - name: Co y tao loi trong block
+    - name: Intentionally raise an error inside block
       ansible.builtin.fail:
-        msg: "Mo phong loi de kiem tra rescue"
+        msg: "Simulate error to test rescue"
 
   rescue:
-    - name: Ghi nhan da xu ly trong rescue
+    - name: Log handling inside rescue
       ansible.builtin.debug:
-        msg: "Da chuyen sang nhanh xu ly du phong"
+        msg: "Switched to fallback handling branch"
 
   always:
-    - name: Ghi nhan hoan tat vi du
+    - name: Log example completion
       ansible.builtin.debug:
-        msg: "Da ket thuc khoi xu ly"
+        msg: "Finished processing block"
 ```
 
-Khi task trong `block` thất bại, Ansible chạy `rescue`. Nếu nhánh rescue thành công, kết quả thất bại ban đầu được xem là đã xử lý đối với việc tiếp tục chạy play; thống kê vẫn có thể ghi `rescued=1`. Nhánh `always` được dùng cho công việc cần thực hiện sau khối theo cơ chế xử lý block.
+When a task inside `block` fails, Ansible runs `rescue`. If the rescue branch succeeds, the initial failure is considered handled for continuing the play; statistics still record `rescued=1`. The `always` section runs after the block regardless of success or failure per block semantics.
 
-Giới hạn: `rescue` không thay thế xử lý `UNREACHABLE` hoặc định nghĩa task không hợp lệ. Việc “có rescue” cũng không tự chứng minh hệ thống đã khôi phục hoàn toàn; tác vụ cứu lỗi phải thực sự kiểm tra hoặc phục hồi trạng thái mong muốn.
+Limitations: `rescue` does not handle `UNREACHABLE` hosts or malformed task definitions. Simply "having a rescue" does not guarantee the system fully recovered; rescue tasks must actively verify or restore desired state.
 
-### 10.3. Handler sau khi task thất bại
+### 10.3. Handlers After Task Failure
 
-Nếu task trước đó đã báo `changed` và gửi `notify`, nhưng một task khác thất bại sau đó, handler thường **không được chạy trên host thất bại** theo hành vi mặc định. Có thể cân nhắc `force_handlers: true` hoặc `--force-handlers` trong tình huống có kiểm soát, nhưng một host `unreachable` vẫn có thể khiến handler không chạy được. Khi đọc log triển khai, hãy xem handler đã được thông báo và có thực thi thành công hay không.
+If an earlier task reported `changed` and sent `notify`, but a later task fails, handlers normally **do not run on the failed host** by default. You can consider `force_handlers: true` or `--force-handlers` under controlled conditions, though an `unreachable` host still cannot execute handlers. When reviewing deployment logs, verify whether notified handlers actually ran and succeeded.
 
-### 10.4. Mối quan hệ với `register`, `changed_when` và `failed_when`
+### 10.4. Relationship with `register`, `changed_when`, and `failed_when`
 
-Khi cần xử lý kết quả của lệnh, có thể dùng:
+When inspecting command results, you can write:
 
 ```yaml
-- name: Doc thong tin khong thay doi cau hinh
+- name: Read info without changing configuration
   ansible.builtin.command: uptime
   register: uptime_result
   changed_when: false
 
-- name: Hien thi ma thoat va stdout
+- name: Print exit code and stdout
   ansible.builtin.debug:
     msg:
       - "rc={{ uptime_result.rc }}"
       - "stdout={{ uptime_result.stdout }}"
 ```
 
-`register` lưu kết quả; các thuộc tính thường gặp ở module chạy lệnh gồm `rc`, `stdout`, `stderr`, `changed` và `failed`. Không phải module nào cũng trả cùng bộ khóa. `changed_when` quyết định khi nào báo thay đổi và `failed_when` quyết định khi nào coi task thất bại; cả hai phải phản ánh **tiêu chí thực tế** chứ không dùng để làm đẹp báo cáo.
+`register` stores the result; common attributes returned by command modules include `rc`, `stdout`, `stderr`, `changed`, and `failed`. Not all modules return the same keys. `changed_when` governs when a change is reported and `failed_when` governs when a task is considered failed; both must reflect **real criteria** rather than cosmetic reporting.
 
-## 11. Quy trình đọc kết quả khi vận hành nhiều máy
+## 11. Workflow for Reading Results Across Multiple Machines
 
-Một quy trình thực tế giúp hạn chế bỏ sót lỗi:
+A practical workflow helps avoid missing failures:
 
-1. **Xác nhận host đích trước khi chạy:** dùng `ansible-inventory --graph`, `ansible-inventory --host` và `ansible-playbook --list-hosts` để kiểm tra inventory, biến kết nối và phạm vi.
-2. **Đọc lần lượt các task báo `FAILED!` hoặc `UNREACHABLE!`:** ghi rõ host, tên task, thông báo lỗi và loại sự cố. Không chỉ nhìn tổng số.
-3. **Đối chiếu `changed` với thay đổi dự kiến:** số `changed` lớn có thể hợp lý trong lần cài đặt đầu; vẫn cần xác minh cấu hình và kết quả ứng dụng.
-4. **Rà soát `skipped` ở những task quan trọng:** tìm điều kiện `when` hoặc dữ liệu đầu vào khiến task bị bỏ qua.
-5. **Đọc toàn bộ `PLAY RECAP` theo host:** ưu tiên xử lý `unreachable>0` và `failed>0`; xem cả `rescued`/`ignored` để biết lỗi nào đã được xử lý hoặc bỏ qua.
-6. **Chỉ chạy lại sau khi xác định nguyên nhân và phạm vi ảnh hưởng:** dùng `--limit` để kiểm soát nhóm host, và `--check --diff` khi module hỗ trợ để dự đoán thay đổi.
+1. **Confirm target hosts before running:** use `ansible-inventory --graph`, `ansible-inventory --host`, and `ansible-playbook --list-hosts` to verify inventory, connection variables, and scope.
+2. **Inspect every `FAILED!` or `UNREACHABLE!` task in turn:** note the host, task name, error message, and failure class. Never rely on totals alone.
+3. **Cross-check `changed` against expected changes:** high `changed` counts may make sense on initial setup; still verify configurations and application outcomes.
+4. **Review `skipped` on critical tasks:** inspect `when` conditions or input data that caused tasks to skip.
+5. **Read the entire `PLAY RECAP` per host:** prioritize resolving `unreachable>0` and `failed>0`; inspect `rescued`/`ignored` to see which errors were handled or bypassed.
+6. **Re-run only after identifying root cause and blast radius:** use `--limit` to scope hosts, and `--check --diff` where supported to preview changes.
 
-Ví dụ trước khi chạy playbook triển khai:
+Example preflight before running a deployment playbook:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
@@ -581,41 +581,41 @@ ansible-playbook -i inventory.yml site.yml --syntax-check
 ansible-playbook -i inventory.yml site.yml --check --diff
 ```
 
-Các lệnh trên giúp quan sát cấu hình và kiểm tra trước, nhưng `--syntax-check` không xác minh kết nối, còn `--check` không mô phỏng hoàn hảo mọi module. Với job thật trên nhiều host, log hoặc hệ thống điều phối như Automation Controller cần lưu rõ phiên bản playbook/collection, inventory, thời điểm, người chạy và kết quả.
+These commands aid inspection and preflight checks, though `--syntax-check` does not verify connectivity and `--check` does not simulate every module perfectly. For real multi-host jobs, logs or orchestration tools such as Automation Controller should record the playbook/collection versions, inventory, timestamp, operator, and outcome.
 
-Khi cần chi tiết hơn về lỗi, dùng `-v` hoặc `-vvv` có kiểm soát. Tránh ghi hoặc chia sẻ mật khẩu, token và các giá trị nhạy cảm trong log; sử dụng Vault, credential store và `no_log: true` đúng chỗ. `no_log` làm giảm thông tin hiện trong log của task nhưng không thay cho quản lý bí mật đầy đủ.
+When deeper failure detail is needed, use `-v` or `-vvv` carefully. Avoid logging or sharing passwords, tokens, and sensitive values; apply Vault, credential stores, and `no_log: true` appropriately. `no_log` reduces exposure in task logs, though it does not replace comprehensive secrets management.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Một host có `ok=10 changed=2`. Có phải 12 task đã chạy thành công?**  
-Không. Theo thống kê thông thường, 2 task báo thay đổi nằm trong 10 task thành công.
+**1. A host shows `ok=10 changed=2`. Does that mean 12 tasks succeeded?**  
+No. In standard statistics, the 2 changed tasks are included within the 10 successful tasks.
 
-**2. Playbook có `changed=0` trên tất cả host, vậy có chắc hệ thống đúng trạng thái không?**  
-Chưa chắc. Cần kiểm tra các task có thực sự bao phủ yêu cầu, có bị skipped hay không và mô-đun có báo thay đổi chính xác không.
+**2. A playbook reports `changed=0` across all hosts—does that guarantee the system is in the right state?**  
+Not necessarily. Verify whether tasks cover all requirements, whether any were skipped, and whether modules accurately detect changes.
 
-**3. Khi gặp `UNREACHABLE!`, nên kiểm tra gì trước khi sửa logic playbook?**  
-Kiểm tra inventory, `ansible_host`, `ansible_user`, `ansible_port`, kết nối mạng, SSH/WinRM, credential và plugin kết nối.
+**3. When encountering `UNREACHABLE!`, what should you check before modifying playbook logic?**  
+Check inventory, `ansible_host`, `ansible_user`, `ansible_port`, network connectivity, SSH/WinRM, credentials, and the connection plugin.
 
-**4. Vì sao `ignore_errors: true` không phải cách đúng để xử lý host tắt máy?**  
-Vì đó là lỗi `unreachable` ở tầng kết nối; `ignore_errors` chỉ xử lý lỗi task được báo `failed`.
+**4. Why is `ignore_errors: true` the wrong way to handle a powered-off host?**  
+Because that is an `unreachable` error at the connection layer; `ignore_errors` only handles task errors returning `failed`.
 
-**5. Một task dùng `command: uptime` báo `changed`. Điều này chứng minh máy đã đổi cấu hình chưa?**  
-Không. Module `command` có thể báo thay đổi do đã chạy lệnh. Có thể dùng `changed_when: false` cho tác vụ chỉ đọc sau khi xác nhận tác động.
+**5. A `command: uptime` task reports `changed`. Does that prove the machine's configuration changed?**  
+No. The `command` module reports `changed` by default simply because it ran a command. Use `changed_when: false` for read-only tasks after confirming side effects.
 
-**6. Task hiện `skipping: [web02]`, có phải playbook đã thất bại?**  
-Không. Cần kiểm tra `when` và dữ liệu liên quan để biết việc bỏ qua có đúng thiết kế không.
+**6. A task prints `skipping: [web02]`—has the playbook failed?**  
+No. Check the `when` condition and related data to confirm whether skipping was intentional.
 
-**7. Một host có `failed=0 rescued=1` nghĩa là không có lỗi xảy ra?**  
-Không. Đã có lỗi task được nhánh `rescue` xử lý; cần xem log để hiểu nguyên nhân và hiệu quả khắc phục.
+**7. A host reports `failed=0 rescued=1`—does that mean no error occurred?**  
+No. A task error occurred and was handled by a `rescue` branch; inspect logs to understand the cause and recovery effectiveness.
 
-**8. Sau khi tạo thư mục bằng module `file`, chạy lại và thấy `ok`. Kết luận hợp lý nhất là gì?**  
-Ở thời điểm chạy lại, module nhận thấy thư mục và các thuộc tính được yêu cầu đã đúng trạng thái. Đây là tín hiệu của hành vi idempotent đối với tác vụ này.
+**8. After creating a directory with `file`, you re-run and see `ok`. What is the most reasonable conclusion?**  
+At the time of the re-run, the module found the directory and requested attributes already matched the desired state. This indicates idempotent behavior for that task.
 
-## Tài liệu chính thức để đọc thêm
+## Official Documentation for Further Reading
 
-- [Creating a playbook — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_playbook.html): cấu trúc kết quả task, ví dụ `PLAY RECAP` và cách chạy.
-- [Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `ignore_errors`, `ignore_unreachable`, `changed_when`, `failed_when` và handlers.
-- [Blocks — Handling errors with blocks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`, `rescue`, `always` và giới hạn xử lý lỗi.
-- [Handlers: running operations on change](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html): mối liên hệ giữa `changed`, `notify` và handler.
-- [Using check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): cách diễn giải thay đổi dự kiến trước khi áp dụng.
-- [Ansible playbooks — Desired state and idempotency](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html): trạng thái mong muốn và ý nghĩa việc chạy lại.
+- [Creating a playbook — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_playbook.html): task result structure, `PLAY RECAP` examples, and execution commands.
+- [Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `ignore_errors`, `ignore_unreachable`, `changed_when`, `failed_when`, and handlers.
+- [Blocks — Handling errors with blocks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`, `rescue`, `always`, and error-handling limits.
+- [Handlers: running operations on change](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html): relationship between `changed`, `notify`, and handlers.
+- [Using check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): interpreting predicted changes before applying them.
+- [Ansible playbooks — Desired state and idempotency](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html): desired state and the significance of re-runs.

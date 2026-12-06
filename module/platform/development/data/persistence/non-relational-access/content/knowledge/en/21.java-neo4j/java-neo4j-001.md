@@ -1,8 +1,8 @@
-# Khởi tạo Driver, tạo Session và quản lý tài nguyên đúng phạm vi
+# Driver Initialization, Session Creation, and Properly Scoped Resource Management
 
-## 1. Một ứng dụng Java có thể dùng Neo4j đúng truy vấn nhưng sai vòng đời
+## 1. A Java Application Can Use Neo4j with Correct Queries but the Wrong Lifecycle
 
-Một API Java đọc các quan hệ khách hàng–sản phẩm bằng Cypher:
+A Java API reads customer–product relationships with Cypher:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -12,43 +12,43 @@ ORDER BY productName
 LIMIT $limit;
 ~~~
 
-Query này có thể chạy đúng khi thử bằng Neo4j Browser, nhưng bản triển khai Java vẫn gặp lỗi nếu:
+This query may run properly when tested in Neo4j Browser, yet the Java implementation still fails if:
 
-- Mỗi HTTP request lại tạo `Driver` mới, rồi bỏ quên việc đóng connection pool.
-- Service giữ một `Session` trong field singleton và để nhiều thread gọi đồng thời.
-- Trả đối tượng `Result` ra khỏi method rồi đóng session trước khi caller đọc các record.
-- Không đóng transaction khi exception xảy ra, khiến tài nguyên/công việc tồn đọng.
-- Dùng transaction function có cơ chế retry mà lại gửi email hoặc tăng bộ đếm ngoài Neo4j bên trong callback.
-- Luôn truy cập qua một URI hoặc database không phù hợp topology, tạo read/write routing sai.
-- Dồn hàng triệu kết quả vào `List` và làm đầy heap dù mỗi Cypher statement không sai.
+- Every HTTP request creates a new `Driver`, then forgets to close the connection pool.
+- A service holds a `Session` in a singleton field and lets multiple threads call it concurrently.
+- A `Result` object is returned out of a method and the session is closed before the caller reads the records.
+- A transaction is not closed when an exception occurs, leaving resources or work dangling.
+- A transaction function with retry support sends emails or increments counters outside Neo4j inside the callback.
+- Queries always go through a URI or database that does not match the topology, causing incorrect read/write routing.
+- Millions of results are collected into a `List`, exhausting the heap even though every Cypher statement is valid.
 
-Bài thuộc chương **Java và Neo4j** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module hướng dẫn cách ứng dụng Java truy cập các mô hình NoSQL document, key–value, wide-column và graph, sử dụng MongoDB, Redis, Cassandra, Neo4j và cân nhắc chọn driver, thiết kế đọc/ghi, index, nhất quán, giao dịch, mở rộng và xử lý lỗi. Nội dung trực tiếp ở đây là **khởi tạo Java Neo4j Driver, sử dụng Session và đóng đúng các tài nguyên liên quan**.
+This lesson belongs to the **Java and Neo4j** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module teaches how Java applications access NoSQL document, key–value, wide-column, and graph models using MongoDB, Redis, Cassandra, and Neo4j, and covers trade-offs in driver selection, read/write design, indexing, consistency, transactions, scaling, and error handling. The direct focus here is **initializing the Java Neo4j Driver, using Sessions, and properly closing related resources**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt vòng đời **`Driver` / connection pool / `Session` / `Transaction` / `Result`**.
-2. Tạo một `Driver` dùng chung, xác thực và kiểm tra connectivity theo cấu hình triển khai.
-3. Tạo `Session` ngắn hạn với database, access mode và causal bookmarks khi cần.
-4. Viết `executeRead`, `executeWrite`, auto-commit và explicit transaction đúng ranh giới.
-5. Chuyển record sang DTO trong lúc tài nguyên còn mở, tránh trả lazy result ra bên ngoài.
-6. Thiết kế callback chịu được retry, dùng parameters và unique constraints để bảo vệ tính đúng.
-7. Đặt timeout, quản lý pool, theo dõi lỗi, shutdown và kiểm thử tải/cạnh tranh.
+1. Distinguish the lifecycles of **`Driver` / connection pool / `Session` / `Transaction` / `Result`**.
+2. Create a shared `Driver`, authenticate, and verify connectivity according to deployment configuration.
+3. Create short-lived `Session` instances with a database, access mode, and causal bookmarks when needed.
+4. Write `executeRead`, `executeWrite`, auto-commit, and explicit transactions with proper boundaries.
+5. Map records to DTOs while resources are still open, avoiding returning a lazy result outside the scope.
+6. Design retry-safe callbacks, and use parameters and unique constraints to protect correctness.
+7. Set timeouts, manage pooling, monitor errors, shut down cleanly, and test under load and concurrency.
 
-> **Quy tắc nhớ nhanh:** Một `Driver` dùng chung cho ứng dụng; một `Session` mới cho mỗi đơn vị công việc ngắn; transaction nằm trong phạm vi session; `Result` phải được đọc/tiêu thụ trong khi transaction hoặc session tương ứng còn hợp lệ.
+> **Quick rule of thumb:** One `Driver` shared across the application; one fresh `Session` per short unit of work; transactions stay within the session scope; a `Result` must be read/consumed while its corresponding transaction or session is still valid.
 
-## 2. Bản đồ tài nguyên trong Java Neo4j Driver
+## 2. Resource Map in the Java Neo4j Driver
 
-### 2.1. Mối quan hệ giữa các đối tượng
+### 2.1. Relationships Between Objects
 
 ~~~mermaid
 flowchart TD
     APP["Java application lifecycle"]
-    D["Driver — thread-safe, tái sử dụng"]
-    P["Connection pool / routing metadata\nđược Driver quản lý"]
+    D["Driver — thread-safe, reusable"]
+    P["Connection pool / routing metadata\nmanaged by Driver"]
     REQ1["HTTP request A"]
     REQ2["HTTP request B"]
-    S1["Session A — ngắn hạn"]
-    S2["Session B — ngắn hạn"]
+    S1["Session A — short-lived"]
+    S2["Session B — short-lived"]
     T1["Transaction A"]
     T2["Transaction B"]
     R1["Result / Record"]
@@ -63,19 +63,19 @@ flowchart TD
     S2 --> T2 --> R2 --> DTO
 ~~~
 
-| Đối tượng | Phạm vi nên dùng | Thread safety / trách nhiệm | Đóng khi nào? |
+| Object | Recommended Scope | Thread Safety / Responsibility | When to Close? |
 |---|---|---|---|
-| `Driver` | Singleton theo ứng dụng/Neo4j cluster identity | Được thiết kế để dùng chung qua các thread; quản lý pool, routing, authentication | Khi ứng dụng shutdown hoặc thay cấu hình driver |
-| Pool kết nối | Nội bộ `Driver` | Driver quản lý, không phải nơi app giữ từng socket | Đi cùng lifecycle driver |
-| `Session` | Một request, một use case hoặc một đơn vị công việc ngắn | **Không** được chia sẻ giữa nhiều thread; giữ cấu hình database/access/bookmark | `try-with-resources` ngay trong method/service |
-| Managed transaction | Trong `session.executeRead/executeWrite` | Driver quản lý commit/rollback/retry theo hợp đồng | Driver kết thúc khi callback hoàn tất hoặc gặp lỗi |
-| Explicit `Transaction` | Trong một session và một nhánh xử lý có ranh giới rõ | Caller kiểm soát commit/rollback; tránh đưa qua thread khác | `try-with-resources` và commit/rollback chủ động |
-| `Result` / `Record` | Trong phạm vi còn hiệu lực của query/transaction | Kết quả có thể được tải **theo nhu cầu**; có thể giữ tài nguyên stream/cursor | Tiêu thụ hoặc map trước khi đóng phạm vi tương ứng |
-| DTO Java bất biến | Có thể trả sau khi session đã đóng | Chỉ gồm giá trị ứng dụng cần, không giữ handles lazy | Theo vòng đời request/consumer |
+| `Driver` | Singleton per application / Neo4j cluster identity | Designed to be shared across threads; manages pool, routing, authentication | When the application shuts down or driver config changes |
+| Connection pool | Internal to `Driver` | Managed by Driver, not where the app holds individual sockets | Follows the driver lifecycle |
+| `Session` | One request, one use case, or one short unit of work | **Must not** be shared across threads; holds database/access/bookmark config | `try-with-resources` directly inside the method/service |
+| Managed transaction | Inside `session.executeRead/executeWrite` | Driver manages commit/rollback/retry per contract | Driver ends it when the callback completes or fails |
+| Explicit `Transaction` | Inside one session and a clearly bounded execution branch | Caller controls commit/rollback; avoid passing across threads | `try-with-resources` and explicit commit/rollback |
+| `Result` / `Record` | Within the active scope of the query/transaction | Results may be fetched **on demand**; may hold stream/cursor resources | Consume or map before closing the corresponding scope |
+| Immutable Java DTO | Safe to return after the session closes | Contains only application-needed values, holds no lazy handles | Follows the request/consumer lifecycle |
 
-Một `Session` **không tương đương một TCP connection riêng cố định** trong suốt vòng đời và không nhất thiết tạo kết nối mạng tại thời điểm gọi `driver.session()`. Driver/pool có thể cấp phát hoặc mượn kết nối khi thực thi query; cách thực hiện cụ thể phụ thuộc API, routing và phiên bản.
+A `Session` **does not correspond to a fixed dedicated TCP connection** for its entire lifetime and does not necessarily open a network connection when `driver.session()` is called. The driver/pool may allocate or borrow a connection when executing a query; the exact behavior depends on the API, routing, and version.
 
-### 2.2. Quan hệ vòng đời: nested scopes
+### 2.2. Lifecycle Relationship: Nested Scopes
 
 ~~~text
 Application startup:
@@ -92,28 +92,28 @@ Application shutdown:
     driver.close()
 ~~~
 
-Điểm quyết định là *nguồn lực nào được chia sẻ* và *nguồn lực nào phải đóng nhanh*. Driver nên sống lâu để tận dụng connection pool; Session mới tạo thì rẻ về mặt abstraction nhưng cần đóng; Result không nên bị “rò” ra ngoài phạm vi.
+The key decision is *which resource is shared* and *which resource must be closed quickly*. The Driver should live long to reuse the connection pool; creating a Session is cheap as an abstraction but must be closed; Result must not "leak" outside its scope.
 
-## 3. Chọn URI, xác thực, database và cấu hình kết nối
+## 3. Choosing URI, Authentication, Database, and Connection Configuration
 
-### 3.1. URI routing và kết nối trực tiếp
+### 3.1. Routing URI and Direct Connection
 
-Một số dạng URI thường gặp:
+Common URI forms:
 
-| URI dạng ví dụ | Ý nghĩa khái quát | Khi nào cân nhắc |
+| Example URI | General Meaning | When to Consider |
 |---|---|---|
-| `neo4j://host:7687` | Neo4j routing scheme | Cluster/topology có routing phù hợp, driver cần biết read/write servers |
-| `neo4j+s://host:7687` | Routing với TLS và xác minh chứng chỉ theo chính sách hệ thống | Môi trường dùng chứng chỉ tin cậy, triển khai được cấu hình phù hợp |
-| `bolt://host:7687` | Kết nối trực tiếp qua Bolt tới một endpoint | Neo4j đơn node hoặc hạ tầng trực tiếp có chủ đích |
-| `bolt+s://host:7687` | Direct Bolt với TLS và xác minh chứng chỉ theo chính sách hệ thống | Endpoint trực tiếp cần mã hóa/xác thực |
+| `neo4j://host:7687` | Neo4j routing scheme | Cluster/topology with proper routing, driver needs to discover read/write servers |
+| `neo4j+s://host:7687` | Routing with TLS and certificate verification per system policy | Environments using trusted certificates, properly configured deployments |
+| `bolt://host:7687` | Direct Bolt connection to a single endpoint | Single-node Neo4j or intentional direct infrastructure |
+| `bolt+s://host:7687` | Direct Bolt with TLS and certificate verification per system policy | Direct endpoint requiring encryption/verification |
 
-Các URI chỉ là minh họa. Không lựa chọn URI dựa vào việc một cấu hình “có vẻ chạy” mà bỏ qua cluster routing, failover, load balancer, TLS, server version và chính sách triển khai thực.
+These URIs are illustrative only. Do not choose a URI simply because a configuration "seems to work" while ignoring cluster routing, failover, load balancers, TLS, server version, and actual deployment policy.
 
-**Lưu ý bảo mật:** Không đưa username/password trực tiếp vào source, query Cypher hoặc log. Sử dụng secret manager/environment/config được bảo vệ; triển khai production nên dùng TLS với validation chứng chỉ phù hợp. Không vô hiệu hóa xác thực chứng chỉ chỉ để vượt lỗi cấu hình.
+**Security note:** Never put usernames/passwords directly into source code, Cypher queries, or logs. Use a secret manager/environment/protected configuration; production deployments should use TLS with proper certificate validation. Do not disable certificate verification just to bypass configuration errors.
 
-### 3.2. Driver không biết query nên vào database nào nếu không được cấu hình rõ
+### 3.2. The Driver Does Not Know Which Database a Query Should Target Unless Explicitly Configured
 
-Neo4j có khái niệm database trong DBMS. Nhiều môi trường có default database, nhưng không nên ngầm dựa vào database mặc định nếu business data phải được truy cập ở một database xác định.
+Neo4j has the concept of databases within a DBMS. Many environments have a default database, but you should not implicitly rely on the default database if business data must be accessed in a specific database.
 
 ~~~java
 import org.neo4j.driver.SessionConfig;
@@ -123,24 +123,24 @@ SessionConfig sessionConfig = SessionConfig.builder()
         .build();
 ~~~
 
-`"commerce"` chỉ là tên database ví dụ; database phải tồn tại và tài khoản có quyền truy cập. Neo4j edition/triển khai khác nhau có giới hạn và chính sách quản lý database khác nhau. Trong môi trường chỉ có `neo4j`, thay bằng tên database đúng, không tự tạo thêm.
+`"commerce"` is only an example database name; the database must exist and the account must have access permissions. Different Neo4j editions/deployments have different database limits and management policies. In an environment that only has `neo4j`, replace it with the right database name rather than creating one ad hoc.
 
-### 3.3. Parameterization không phải chọn tên label/database tùy ý từ client
+### 3.3. Parameterization Does Not Mean Selecting Arbitrary Label/Database Names from the Client
 
-Trong Cypher:
+In Cypher:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
 RETURN c.name AS name;
 ~~~
 
-`$tenantId` và `$customerId` là **tham số giá trị**, giúp tách dữ liệu khỏi cú pháp và thuận tiện tái sử dụng query plan. Tuy nhiên các cấu trúc như label, relationship type, property key hoặc database lựa chọn bằng cấu hình ứng dụng cần được kiểm soát qua allowlist/logic server; không nhận nguyên query Cypher hoặc biểu thức tùy ý từ HTTP request để ghép chuỗi.
+`$tenantId` and `$customerId` are **value parameters**, which separate data from syntax and facilitate query plan reuse. However, structural elements such as labels, relationship types, property keys, or application-selected databases must be controlled via allowlists/server logic; never accept raw Cypher queries or arbitrary expressions from an HTTP request to concatenate into strings.
 
-## 4. Khởi tạo Driver đúng một lần và đóng có kiểm soát
+## 4. Initializing the Driver Exactly Once and Closing It Under Control
 
-### 4.1. Ví dụ Java 17 dùng Neo4j Java Driver
+### 4.1. Java 17 Example Using the Neo4j Java Driver
 
-Đoạn dưới dùng API `org.neo4j.driver.*` phổ biến ở Neo4j Java Driver 5.x/6.x. Hãy khớp chính xác phiên bản dependency với môi trường dự án; các tùy chọn và mặc định có thể thay đổi theo phiên bản.
+The snippet below uses the `org.neo4j.driver.*` API common in Neo4j Java Driver 5.x/6.x. Match your dependency version accurately to the project environment; options and defaults can vary across versions.
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -196,17 +196,17 @@ public final class Neo4jDriverProvider implements AutoCloseable {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `GraphDatabase.driver(...)` tạo một driver quản lý kết nối; không gọi lại cho mỗi query.
-- `verifyConnectivity()` giúp **phát hiện sớm** cấu hình kết nối/xác thực không phù hợp, nhưng **không đảm bảo database luôn sẵn sàng trong tương lai**. Một instance có thể thành công lúc startup rồi mất network sau đó.
-- Pool tối đa 50 kết nối và acquisition timeout 10 giây là **tham số minh họa**. Đặt theo concurrency, số request tối đa, DB workload và benchmark; không áp dụng cố định cho mọi service.
-- `withConnectionTimeout` liên quan thiết lập kết nối; **không đồng nghĩa** deadline toàn bộ transaction hoặc HTTP request.
-- `withMaxTransactionRetryTime` giới hạn khoảng thời gian retry của managed transactions theo chính sách driver; nó **không tự làm transaction idempotent**.
-- Nếu verify thất bại, code đóng driver vừa tạo trước khi ném lỗi, tránh giữ tài nguyên trong đường startup lỗi.
-- Các tài khoản/secret và URI phải được cung cấp từ nguồn an toàn. Đừng log password hoặc connection string chứa dữ liệu nhạy cảm.
+- `GraphDatabase.driver(...)` creates a driver that manages connections; do not call it again per query.
+- `verifyConnectivity()` helps **detect early** misconfigured connectivity/authentication, but **does not guarantee the database will remain available in the future**. An instance may succeed at startup and lose network connectivity later.
+- A max pool size of 50 connections and an acquisition timeout of 10 seconds are **illustrative parameters**. Tune them based on concurrency, maximum request rate, DB workload, and benchmarks; do not apply fixed numbers across every service.
+- `withConnectionTimeout` governs connection establishment; it is **not synonymous** with the deadline for the entire transaction or HTTP request.
+- `withMaxTransactionRetryTime` bounds the retry window for managed transactions per driver policy; it **does not automatically make a transaction idempotent**.
+- If verification fails, the code closes the newly created driver before throwing the error, avoiding leaking resources along a failed startup path.
+- Credentials/secrets and URIs must come from a secure source. Never log passwords or connection strings containing sensitive data.
 
-### 4.2. Scope của ứng dụng khác với scope của HTTP request
+### 4.2. Application Scope Differs from HTTP Request Scope
 
 ~~~mermaid
 sequenceDiagram
@@ -230,12 +230,12 @@ sequenceDiagram
     Boot->>D: close() at shutdown
 ~~~
 
-`Driver` được chia sẻ giữa A và B vì thread-safe. `Session A` và `Session B` là **hai đối tượng tách biệt**, không được dùng như một session chung cho tất cả request.
+`Driver` is shared between A and B because it is thread-safe. `Session A` and `Session B` are **two separate objects**, never to be used as one shared session across all requests.
 
-### 4.3. Anti-pattern: tạo driver trong mỗi method
+### 4.3. Anti-pattern: Creating a Driver Inside Every Method
 
 ~~~java
-// Không khởi tạo driver mới cho mỗi lần đọc.
+// Do not initialize a new driver for every read.
 public String badRead(String uri, String user, String password) {
     try (Driver driver = GraphDatabase.driver(
             uri, AuthTokens.basic(user, password));
@@ -248,18 +248,18 @@ public String badRead(String uri, String user, String password) {
 }
 ~~~
 
-Ví dụ trên có đóng driver, nên không phải leak kéo dài, nhưng mỗi request vẫn phải thiết lập driver/pool và có thể tốn overhead đáng kể. Nếu quên `close()`, hậu quả còn nặng hơn: rò connection/socket và tài nguyên. Cách đúng là **tiêm driver dùng chung vào repository**.
+The example above closes the driver, so it is not a persistent leak, yet every request still has to set up a driver/pool and can incur significant overhead. If you forget `close()`, the consequences are worse: leaked connections/sockets and resources. The right approach is to **inject a shared driver into the repository**.
 
-## 5. Session: tạo cho từng đơn vị công việc, không chia sẻ giữa các luồng
+## 5. Session: Create Per Unit of Work, Never Share Across Threads
 
-### 5.1. Session mang cấu hình gì?
+### 5.1. What Configuration Does a Session Carry?
 
-Session có thể gắn với:
+A Session can be bound to:
 
-- **Database** cần truy cập, ví dụ `commerce`.
-- **Access mode** để driver định tuyến read/write (không phải cơ chế cấp quyền).
-- **Bookmark hoặc bookmark manager** cho các yêu cầu đọc tiếp sau một lần ghi khi cần causal consistency.
-- Các lựa chọn session-level được hỗ trợ bởi phiên bản driver.
+- **Database** to access, e.g., `commerce`.
+- **Access mode** so the driver routes read/write appropriately (not an authorization mechanism).
+- **Bookmark or bookmark manager** for subsequent reads after a write when causal consistency is required.
+- Session-level options supported by the driver version.
 
 ~~~java
 import org.neo4j.driver.AccessMode;
@@ -272,22 +272,22 @@ SessionConfig config = SessionConfig.builder()
         .build();
 
 try (Session session = driver.session(config)) {
-    // Một phạm vi đọc, kết thúc sớm sau khi map sang DTO.
+    // A read scope, closed promptly after mapping to a DTO.
 }
 ~~~
 
-Access mode hướng dẫn driver định tuyến/query thích hợp trong topology. Nó **không phải ACL**: quyền thật sự phải được kiểm soát qua Neo4j authentication/authorization, ranh giới tenant ở ứng dụng và query. Nếu gọi write trong session cấu hình read, có thể thất bại do routing/transaction mode.
+Access mode hints the driver to route/query appropriately within the topology. It is **not an ACL**: real permissions must be enforced through Neo4j authentication/authorization, application tenant boundaries, and queries. Calling a write inside a read-configured session can fail due to routing/transaction mode.
 
-### 5.2. Tại sao session không nên là field của singleton service?
+### 5.2. Why Must a Session Not Be a Field on a Singleton Service?
 
-Sai:
+Wrong:
 
 ~~~java
 public final class BadGraphRepository {
     private final Session session;
 
     public BadGraphRepository(Driver driver) {
-        // Session bị chia sẻ giữa mọi request.
+        // Session is shared across all requests.
         this.session = driver.session();
     }
 
@@ -300,9 +300,9 @@ public final class BadGraphRepository {
 }
 ~~~
 
-Với nhiều request song song, class này chia sẻ `Session` không thread-safe, dễ gây lỗi giao thoa transaction/result và làm session có vòng đời không xác định. Nếu repository là singleton (ví dụ Spring bean), **inject `Driver`, không inject `Session` singleton**.
+Under concurrent requests, this class shares a non-thread-safe `Session`, easily causing transaction/result interference and leaving the session with an unbounded lifecycle. If the repository is a singleton (e.g., a Spring bean), **inject `Driver`, not a singleton `Session`**.
 
-Đúng:
+Right:
 
 ~~~java
 public final class BetterGraphRepository {
@@ -324,13 +324,13 @@ public final class BetterGraphRepository {
 }
 ~~~
 
-Ở endpoint thực tế, tránh `MATCH (n)` toàn graph khi không có giới hạn tenant/domain; ví dụ count trên chỉ minh họa cách scoped session, không phải mẫu truy vấn multi-tenant production.
+In real endpoints, avoid a whole-graph `MATCH (n)` without tenant/domain bounds; the count example above only illustrates a scoped session, not a multi-tenant production query pattern.
 
-### 5.3. Tạo một session cho nhiều query có liên quan được không?
+### 5.3. Can One Session Be Created for Multiple Related Queries?
 
-Có, nếu một **đơn vị công việc ngắn và có ranh giới rõ** cần nhiều query/transaction tuần tự. Nhưng không giữ một session suốt cả một phiên đăng nhập của người dùng hoặc qua nhiều HTTP requests chỉ để tiết kiệm dòng code.
+Yes, if a **short, clearly bounded unit of work** requires multiple sequential queries/transactions. However, do not keep a session open for an entire user login session or across multiple HTTP requests just to save lines of code.
 
-Một use case có thể làm:
+A use case can do:
 
 ~~~text
 Open session for one request
@@ -340,13 +340,13 @@ Open session for one request
 Close session
 ~~~
 
-Những query A/B độc lập **không tự là một snapshot nhất quán** chỉ vì dùng cùng session. Nếu nghiệp vụ yêu cầu đọc nhiều thứ trong **một transaction**, hãy đặt chúng vào một managed read transaction tương ứng; nếu cần bookmark giữa nhiều session thì xử lý riêng.
+Independent queries A and B **do not automatically form a consistent snapshot** just because they share the same session. If business logic requires reading multiple things within **one transaction**, put them in the same managed read transaction; if bookmarks are needed across multiple sessions, handle them explicitly.
 
-## 6. Managed transactions: `executeRead` và `executeWrite`
+## 6. Managed Transactions: `executeRead` and `executeWrite`
 
-### 6.1. Tại sao nên dùng transaction functions?
+### 6.1. Why Use Transaction Functions?
 
-Java Driver cho phép thực thi logic đọc/ghi qua callback:
+The Java Driver lets you run read/write logic inside a callback:
 
 ~~~java
 var dto = session.executeRead(tx -> {
@@ -361,19 +361,19 @@ var dto = session.executeRead(tx -> {
 });
 ~~~
 
-Driver quản lý phạm vi transaction và có thể retry callback đối với một số lỗi tạm thời theo retry policy. Điều này giúp giảm boilerplate commit/rollback, nhưng cũng là lý do **callback không được thực hiện side effect ngoài Neo4j không an toàn khi lặp lại**.
+The driver manages the transaction scope and can retry the callback for certain transient errors according to its retry policy. This reduces commit/rollback boilerplate, which is also why **the callback must not perform side effects outside Neo4j that are unsafe to repeat**.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Sử dụng `executeRead` cho đọc, `executeWrite` cho ghi để hỗ trợ định tuyến phù hợp.
-- Callback có thể được gọi **nhiều lần** khi driver retry; không tạo email, HTTP charge, Redis `INCR` hoặc ID mới trong mỗi lần.
-- Kết quả nên được map/consume **bên trong callback**, không trả `Result` lazy ra khỏi nó.
-- Khi callback ném lỗi, driver xử lý transaction theo cơ chế của managed transaction và retry policy; không tự giả định mọi lỗi sẽ retry.
-- Có deadline của ứng dụng, và transaction timeout riêng nếu SLA cần; không chỉ dựa vào max retry time.
+- Use `executeRead` for reads and `executeWrite` for writes to support proper routing.
+- The callback may be invoked **multiple times** when the driver retries; do not send emails, issue HTTP charges, call Redis `INCR`, or generate new IDs on each invocation.
+- Results must be mapped/consumed **inside the callback**; never return a lazy `Result` out of it.
+- When the callback throws an exception, the driver handles the transaction according to managed transaction and retry policy mechanics; do not assume every error triggers a retry.
+- Maintain an application deadline, and a separate transaction timeout if the SLA requires it; do not rely solely on max retry time.
 
-### 6.2. Java repository đọc và map DTO trong phạm vi transaction
+### 6.2. Java Repository Reading and Mapping DTOs Within Transaction Scope
 
-Thiết kế dữ liệu: node `:Customer` có `tenantId`, `id`; node `:Product` có `id`/`name`; quan hệ `:PURCHASED` nối khách tới sản phẩm.
+Data design: node `:Customer` has `tenantId`, `id`; node `:Product` has `id`/`name`; relationship `:PURCHASED` connects customer to product.
 
 ~~~java
 import org.neo4j.driver.AccessMode;
@@ -432,22 +432,22 @@ public final class CustomerGraphReader {
 }
 ~~~
 
-Đây là ví dụ đồng bộ sử dụng Neo4j Java Driver. `list(mapper)` materialize **tối đa limit=50** record trong callback, tạo DTO bất biến rồi mới đóng session. Với một tập lớn, không nên thay `LIMIT` bằng một `list()` không giới hạn; xem mục về streaming.
+This is a synchronous example using the Neo4j Java Driver. `list(mapper)` materializes **at most limit=50** records inside the callback, creates immutable DTOs, and only then closes the session. For large datasets, do not replace `LIMIT` with an unbounded `list()`; see the section on streaming.
 
-**Giới hạn của truy vấn:** Node `Product` có thể được chia sẻ nhiều tenant hoặc thuộc tenant riêng. Nếu dữ liệu sản phẩm có ranh giới tenant, cần thêm điều kiện `p.tenantId = $tenantId` hoặc mô hình phân quyền phù hợp. Việc lọc customer theo tenant chưa tự bảo đảm mọi node kề đều được phép hiển thị.
+**Query limitation:** A `Product` node may be shared across tenants or belong to a specific tenant. If product data has tenant boundaries, add `p.tenantId = $tenantId` or an appropriate authorization model. Filtering the customer by tenant does not automatically guarantee all adjacent nodes are permitted to be displayed.
 
-Nếu có nhiều quan hệ `PURCHASED` tới cùng một product, kết quả có thể trùng product; API cần định nghĩa rõ dùng `DISTINCT`/aggregation hay chấp nhận một dòng cho mỗi quan hệ. `recentProducts` ở ví dụ sắp theo tên để giữ query ngắn; nếu yêu cầu **“gần đây nhất”** thật sự thì phải lưu timestamp trên quan hệ/event và sort theo thời gian, không suy từ tên phương thức.
+If there are multiple `PURCHASED` relationships to the same product, the result may contain duplicate products; the API should clearly define whether to use `DISTINCT`/aggregation or accept one row per relationship. `recentProducts` in the example sorts by name to keep the query short; if **"most recent"** is truly required, store a timestamp on the relationship/event and sort by time rather than inferring from the method name.
 
-### 6.3. Ghi có điều kiện idempotency ở tầng dữ liệu
+### 6.3. Conditional Writes with Data-Layer Idempotency
 
-Nếu một đơn hàng có business ID ổn định, thiết kế ràng buộc duy nhất cho `(tenantId, orderId)`:
+If an order has a stable business ID, define a unique constraint for `(tenantId, orderId)`:
 
 ~~~cypher
 CREATE CONSTRAINT order_business_key IF NOT EXISTS
 FOR (o:Order) REQUIRE (o.tenantId, o.id) IS UNIQUE;
 ~~~
 
-Ghi node đơn theo khóa ổn định:
+Write a single node using a stable key:
 
 ~~~java
 import org.neo4j.driver.AccessMode;
@@ -497,25 +497,25 @@ public final class OrderGraphWriter {
 }
 ~~~
 
-Với ràng buộc uniqueness phù hợp, `MERGE` theo một business key ổn định có thể giúp tránh tạo **hai node cùng khóa** khi request bị phát lại. Nhưng không kết luận rằng mỗi lần chạy chỉ thực hiện mọi hiệu ứng đúng một lần:
+With an appropriate uniqueness constraint, `MERGE` on a stable business key helps prevent creating **two nodes with the same key** when a request is replayed. Do not conclude, however, that every execution applies all effects exactly once:
 
-- Nếu callback còn có `SET o.counter = o.counter + 1`, retry có thể tăng không đúng ý định.
-- Nếu gửi email, thanh toán hoặc publish event trong callback, driver có thể gọi lại callback khi gặp lỗi retryable.
-- Nếu hai writer cùng thay `status` hoặc những quan hệ khác, cần kiểm tra version/precondition hoặc thiết kế một nguồn có thẩm quyền cho state.
-- `MERGE` không thay thế constraint trong tình huống concurrency có thể tạo node trùng.
+- If the callback also has `SET o.counter = o.counter + 1`, a retry may increment unintentionally.
+- If the callback sends email, processes payment, or publishes an event, the driver may re-invoke the callback upon a retryable error.
+- If two writers simultaneously modify `status` or other relationships, check version/preconditions or designate an authoritative source of state.
+- `MERGE` does not replace a constraint in concurrent scenarios where duplicate nodes can be created.
 
-Code trên chỉ bảo đảm cấu trúc graph theo khóa; nó **không phải** giao dịch nguyên tử với nguồn đơn hàng MongoDB, cache Redis hoặc projection Cassandra.
+The code above only protects the graph structure by key; it is **not** an atomic transaction with a MongoDB order source, Redis cache, or Cassandra projection.
 
-## 7. Auto-commit, managed transaction và explicit transaction
+## 7. Auto-commit, Managed Transactions, and Explicit Transactions
 
-| Cách dùng | API khái quát | Ai commit/rollback? | Đặc điểm cần nhớ |
+| Usage | General API | Who Commits/Rolls Back? | Key Characteristics to Remember |
 |---|---|---|---|
-| Auto-commit | `session.run(cypher, params)` | Driver/server trong chế độ implicit | Cần tiêu thụ kết quả để biết query hoàn thành; không có managed transaction retry callback |
-| Managed read | `session.executeRead(tx -> ...)` | Driver | Chọn đường đọc; callback có thể được retry theo policy |
-| Managed write | `session.executeWrite(tx -> ...)` | Driver | Chọn đường ghi; cẩn thận idempotency và external side effects |
-| Explicit | `session.beginTransaction()` | Ứng dụng | Caller phải commit/rollback/close trong scope rõ ràng; không tự có retry callback |
+| Auto-commit | `session.run(cypher, params)` | Driver/server in implicit mode | Must consume the result to know the query completed; no managed transaction callback retry |
+| Managed read | `session.executeRead(tx -> ...)` | Driver | Selects read path; callback may be retried per policy |
+| Managed write | `session.executeWrite(tx -> ...)` | Driver | Selects write path; be careful with idempotency and external side effects |
+| Explicit | `session.beginTransaction()` | Application | Caller must commit/rollback/close within a clear scope; no automatic callback retry |
 
-### 7.1. Auto-commit phù hợp query độc lập, vẫn phải consume
+### 7.1. Auto-commit Fits Independent Queries, Still Must Be Consumed
 
 ~~~java
 try (Session session = driver.session()) {
@@ -524,14 +524,14 @@ try (Session session = driver.session()) {
             Map.of("id", productId));
 
     String name = result.single().get("name").asString();
-    result.consume(); // Khi cần buộc hoàn tất/summary ở phạm vi này.
-    // Session được đóng ở cuối try.
+    result.consume(); // When needing to force completion/summary in this scope.
+    // Session is closed at the end of try.
 }
 ~~~
 
-Với auto-commit, cần hiểu lúc nào kết quả đã được **consume hoàn toàn**, khi nào câu lệnh đang stream và khi nào server/driver xác nhận xong. Đừng trả thành công ghi chỉ sau `session.run(WRITE_QUERY)` nếu ứng dụng chưa hoàn tất/consume kết quả hoặc chưa xác minh transaction hoàn tất theo API. Lệnh `Result.single()` có thể tiêu thụ phần kết quả liên quan, nhưng quy tắc cần áp dụng nhất quán theo loại query và phiên bản driver.
+With auto-commit, you must understand when results are **fully consumed**, when the statement is streaming, and when the server/driver confirms completion. Never return write success immediately after `session.run(WRITE_QUERY)` if the application has not completed/consumed the result or verified transaction completion per the API. `Result.single()` can consume the relevant result part, but rules should be applied consistently by query type and driver version.
 
-### 7.2. Explicit transaction cho nhiều câu lệnh cùng ranh giới
+### 7.2. Explicit Transaction for Multiple Statements Sharing a Boundary
 
 ~~~java
 import org.neo4j.driver.Session;
@@ -557,19 +557,19 @@ try (Session session = driver.session(
 }
 ~~~
 
-Hai câu lệnh nằm trong cùng explicit transaction. Nếu cần giá trị `reviewed` thì phải đọc/map kết quả trước `commit`/`close`; đoạn này chỉ minh họa transaction scope, không sử dụng giá trị trả về.
+Both statements execute inside the same explicit transaction. If you need the `reviewed` value, read/map the result before `commit`/`close`; this snippet only illustrates transaction scope and does not use the return value.
 
-**Chú ý:** Với explicit transaction, ứng dụng điều khiển commit và tự quyết định retry khi an toàn. Nếu một lỗi xuất hiện trước commit, việc đóng transaction chưa commit sẽ bảo đảm đường cleanup theo driver, nhưng **không được tự khẳng định outcome của commit sau timeout**. Một mất kết nối lúc commit có thể khiến client không biết server đã commit hay chưa.
+**Note:** With an explicit transaction, the application controls commit and decides when retrying is safe. If an error occurs before commit, closing an uncommitted transaction triggers cleanup per the driver, but **never assume the commit outcome after a timeout**. Losing the connection during commit can leave the client unsure whether the server committed.
 
-### 7.3. Không trộn transaction scopes một cách tùy tiện
+### 7.3. Do Not Mix Transaction Scopes Arbitrarily
 
-Tránh những mẫu như mở explicit transaction rồi gọi `session.executeWrite(...)` bên trong cùng luồng xử lý và kỳ vọng nó dùng chung transaction. Đừng mở một transaction dài qua việc gọi HTTP sang service khác hoặc chờ người dùng xác nhận UI; thời gian đó có thể giữ lock/connection, tăng contention và timeout.
+Avoid patterns like opening an explicit transaction and then calling `session.executeWrite(...)` inside the same execution flow expecting it to join the same transaction. Never hold a long-running transaction across HTTP calls to another service or while waiting for user UI confirmation; doing so can hold locks/connections, increasing contention and timeouts.
 
-Nếu cần orchestrate nhiều hệ dữ liệu, chia thành các bước giao dịch nhỏ, idempotent và có reconciliation/outbox, thay vì giữ một Neo4j transaction xuyên cả MongoDB và Redis.
+If you need to orchestrate multiple data stores, split work into small, idempotent transactional steps with reconciliation/outbox instead of holding a Neo4j transaction across MongoDB and Redis.
 
-## 8. `Result` có thể đọc theo luồng: map dữ liệu khi scope còn hiệu lực
+## 8. `Result` Can Stream on Demand: Map Data While the Scope Is Still Valid
 
-### 8.1. Sai khi trả `Result` ra khỏi method
+### 8.1. Wrong: Returning `Result` Out of a Method
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -579,13 +579,13 @@ import org.neo4j.driver.Session;
 public Result badQuery(Driver driver) {
     try (Session session = driver.session()) {
         return session.run("MATCH (n:Product) RETURN n");
-    } // Session đã đóng khi caller bắt đầu đọc Result.
+    } // Session is already closed when the caller starts reading Result.
 }
 ~~~
 
-`Result` có thể tải record theo nhu cầu và phụ thuộc transaction/session cùng kết nối liên quan. Caller có thể gặp lỗi vì scope đã đóng hoặc server đang xử lý stream chưa được tiêu thụ. **Không thiết kế repository trả raw `Result` rồi để controller iterate sau khi session kết thúc.**
+`Result` can fetch records on demand and depends on its associated transaction/session and connection. The caller may fail because the scope has closed or the server is holding an unconsumed stream. **Do not design repositories that return a raw `Result` for a controller to iterate after the session ends.**
 
-Đúng: map dữ liệu sang DTO trong phạm vi transaction:
+Right: map data to DTOs within the transaction scope:
 
 ~~~java
 public List<String> productNames(Driver driver, String database) {
@@ -599,18 +599,18 @@ public List<String> productNames(Driver driver, String database) {
 }
 ~~~
 
-`List` ở đây được giới hạn 20 phần tử. Nếu query có thể trả hàng triệu record, không gọi `result.list()` không giới hạn; dùng phân trang hoặc streaming có kiểm soát.
+`List` here is bounded to 20 elements. If a query can return millions of records, do not call an unbounded `result.list()`; use pagination or controlled streaming.
 
-### 8.2. `single`, `list`, `next` và `consume` không thay thế nhau
+### 8.2. `single`, `list`, `next`, and `consume` Are Not Interchangeable
 
-| Phương thức | Tình huống phù hợp | Điểm cần nhớ |
+| Method | Suitable Situation | Key Point to Remember |
 |---|---|---|
-| `result.single()` | Query phải trả đúng một record | Thất bại nếu không có hoặc có nhiều hơn một record theo contract |
-| `result.list(mapper)` | Tập nhỏ đã giới hạn `LIMIT` và byte budget | Materialize vào heap Java |
-| `result.hasNext()/next()` | Duyệt tuần tự trong phạm vi còn mở | Cần đóng scope, xử lý cancel và stop |
-| `result.consume()` | Cần hoàn tất result, lấy summary/counters | Không thể coi result còn record để đọc sau khi consume |
+| `result.single()` | Query must return exactly one record | Fails if there are zero or more than one record per contract |
+| `result.list(mapper)` | Small set already bounded by `LIMIT` and byte budget | Materializes into the Java heap |
+| `result.hasNext()/next()` | Sequential iteration within an open scope | Must close scope, handle cancellation and termination |
+| `result.consume()` | Need to finish the result and obtain summary/counters | Cannot expect remaining records to read after consume |
 
-Một lookup có thể trả `Optional`:
+A lookup can return `Optional`:
 
 ~~~java
 try (Session session = driver.session()) {
@@ -627,11 +627,11 @@ try (Session session = driver.session()) {
 }
 ~~~
 
-Đừng biến lỗi kết nối thành `Optional.empty()`. “Không có node” là một kết quả hợp lệ; lỗi driver, timeout hoặc lỗi quyền là vấn đề khác.
+Do not turn connection errors into `Optional.empty()`. "No node found" is a valid result; driver errors, timeouts, or permission failures are a different issue.
 
-### 8.3. Không trả trực tiếp `Node`/`Record` làm hợp đồng API
+### 8.3. Do Not Return `Node`/`Record` Directly as an API Contract
 
-Một node Neo4j có thể chứa nhiều label/property nội bộ, bao gồm dữ liệu không nên được expose và những field thay đổi theo schema. Nên chọn thuộc tính cần thiết rồi map DTO:
+A Neo4j node may contain internal labels/properties, including data that should not be exposed and fields that evolve with the schema. Select only the required properties and map to a DTO:
 
 ~~~java
 record CustomerDto(String id, String displayName) {}
@@ -646,11 +646,11 @@ return session.executeRead(tx ->
                 row.get("displayName").asString())));
 ~~~
 
-DTO ổn định tách API khỏi Neo4j metadata. Nếu field có thể null/missing, kiểm tra `Value.isNull()` và chọn policy riêng, không gọi `asString()` rồi mong default luôn đúng.
+Stable DTOs decouple the API from Neo4j metadata. If a field can be null/missing, check `Value.isNull()` and apply an explicit policy rather than calling `asString()` and hoping defaults always apply.
 
-### 8.4. Streaming nhiều kết quả vẫn phải xét retry và heap
+### 8.4. Streaming Many Results Still Requires Considering Retries and Heap
 
-Ví dụ cho một job export nội bộ (snippet nằm trong method có `exportSink`, `driver`, `database`, `tenantId`):
+Example for an internal export job (snippet resides inside a method with `exportSink`, `driver`, `database`, `tenantId`):
 
 ~~~java
 try (Session session = driver.session(
@@ -674,69 +674,69 @@ try (Session session = driver.session(
 }
 ~~~
 
-**Cảnh báo:** `executeRead` có thể retry callback và khiến các dòng xuất ra `exportSink` bị ghi lặp! Với sink không idempotent, không dùng mẫu này như production implementation. Cần **checkpoint/dedup, job phân trang hoặc explicit/auto-commit read với lifecycle phù hợp**, đồng thời kiểm soát cancellation và tính nhất quán snapshot khi dữ liệu đổi. Duyệt cursor không đồng nghĩa có backpressure tự động nếu bạn đưa record vào một queue không giới hạn.
+**Warning:** `executeRead` may retry the callback and cause rows written to `exportSink` to be written twice! For a non-idempotent sink, do not use this pattern as a production implementation. You need **checkpointing/dedup, a paginated job, or an explicit/auto-commit read with an appropriate lifecycle**, while also handling cancellation and snapshot consistency when data changes. Cursor iteration does not imply automatic backpressure if you push records into an unbounded queue.
 
-## 9. Connection pool và thread safety
+## 9. Connection Pool and Thread Safety
 
-### 9.1. Pool là một nguồn lực có giới hạn
+### 9.1. The Pool Is a Finite Resource
 
-`Driver` quản lý connection pool, giúp tái sử dụng socket và định tuyến tới server phù hợp. Khi concurrent query vượt năng lực pool/server, request có thể chờ connection hoặc hết thời gian acquisition.
+`Driver` manages the connection pool, helping reuse sockets and route to the right servers. When concurrent queries exceed pool/server capacity, requests may wait for a connection or hit acquisition timeout.
 
 ~~~mermaid
 flowchart LR
     R["HTTP workers: 200 requests"]
     D["Shared Driver"]
-    P["Connection pool\nmax size có giới hạn"]
+    P["Connection pool\nbounded max size"]
     N["Neo4j cluster"]
     R --> D --> P --> N
-    W["Chờ acquire hoặc timeout"]
+    W["Wait to acquire or timeout"]
     P -.-> W
 ~~~
 
-Pool size 50 chỉ là một ngưỡng cấu hình, **không có nghĩa server xử lý tối ưu 50 query đồng thời**. Số connection, thời gian giữ và CPU/query cost cần đo cùng nhau.
+A pool size of 50 is just a configuration threshold; it **does not mean the server handles 50 concurrent queries optimally**. Connection count, hold duration, and CPU/query cost must be measured together.
 
-### 9.2. Timeout nào điều khiển điều gì?
+### 9.2. Which Timeout Controls What?
 
-| Timeout / giới hạn | Phạm vi | Không bảo đảm |
+| Timeout / Limit | Scope | What It Does Not Guarantee |
 |---|---|---|
-| Connection timeout | Thiết lập kết nối theo cấu hình driver | Không giới hạn duration transaction |
-| Connection acquisition timeout | Đợi mượn connection từ pool | Không chứng minh query đã đến server |
-| Transaction timeout | Xử lý transaction theo khả năng driver/server | Không thay tổng deadline HTTP và serialize |
-| Max transaction retry time | Khoảng retry managed callback theo policy | Không tự tạo idempotency |
-| HTTP request deadline | Tổng thời gian caller đợi | Không tự cancel mọi query đã gửi |
-| Concurrency limit | Số công việc đồng thời được chấp nhận | Không thay authorization hoặc index |
+| Connection timeout | Establishing a connection per driver config | Does not bound transaction duration |
+| Connection acquisition timeout | Waiting to borrow a connection from the pool | Does not prove the query reached the server |
+| Transaction timeout | Transaction processing per driver/server capability | Does not replace the overall HTTP and serialization deadline |
+| Max transaction retry time | Managed callback retry window per policy | Does not automatically provide idempotency |
+| HTTP request deadline | Total time the caller waits | Does not automatically cancel every sent query |
+| Concurrency limit | Maximum concurrent work accepted | Does not replace authorization or indexes |
 
-Với API có SLA hai giây, không thể đặt acquisition timeout 30 giây rồi mong mọi request kết thúc dưới hai giây. Hãy chia ngân sách deadline cho pool, query và response; có telemetry riêng khi queue/timeout.
+For an API with a two-second SLA, you cannot set an acquisition timeout of 30 seconds and expect every request to finish under two seconds. Budget deadlines across pooling, query execution, and response serialization; emit dedicated telemetry for queue/timeout events.
 
-### 9.3. Vì sao transaction phải ngắn?
+### 9.3. Why Must Transactions Be Short?
 
-Transaction dài có thể giữ connection, lock, memory và công việc đang xử lý, khiến request khác chờ và tăng chi phí retry. Tránh:
+Long transactions can hold connections, locks, memory, and in-flight work, forcing other requests to wait and increasing retry costs. Avoid:
 
 ~~~text
 begin Neo4j transaction
-   gọi payment API 5 giây
-   chờ Redis lock 3 giây
-   gửi email xác nhận
+   call payment API 5 seconds
+   wait for Redis lock 3 seconds
+   send confirmation email
    update graph
 commit
 ~~~
 
-Thay vào đó, commit phần dữ liệu Neo4j trong phạm vi ngắn; phối hợp external services qua workflow/outbox và idempotency. Không giữ transaction qua thời gian tương tác của người dùng hoặc các network call không được kiểm soát.
+Instead, commit the Neo4j data portion within a short scope; coordinate external services via workflow/outbox and idempotency. Never hold a transaction open across user interaction time or uncontrolled network calls.
 
-### 9.4. Kiểm tra nguyên nhân khi pool cạn
+### 9.4. Diagnosing Root Causes of Pool Exhaustion
 
-1. Có bao nhiêu `Driver` thật sự được tạo trong một process?
-2. Session/Result/Transaction có được đóng ở đường exception không?
-3. Một query chậm có giữ connection quá lâu vì plan/lock xấu?
-4. Tổng số Java application instances đang mở bao nhiêu kết nối?
-5. Neo4j server có nghẽn CPU, page cache, heap, disk hoặc transaction lock?
-6. URI/routing có chọn đúng server read/write không?
+1. How many `Driver` instances are actually created in one process?
+2. Are Session/Result/Transaction closed on exception paths?
+3. Is a slow query holding connections too long due to a bad plan/lock?
+4. How many connections are open across all Java application instances?
+5. Is the Neo4j server bottlenecked on CPU, page cache, heap, disk, or transaction locks?
+6. Is URI/routing selecting the proper read/write servers?
 
-Chỉ tăng pool size sau khi biết bottleneck. Tăng từ 50 lên 500 có thể đẩy queue vào server mà không tăng throughput, thậm chí làm p99 tệ hơn.
+Increase pool size only after identifying the bottleneck. Increasing from 50 to 500 can shift the queue onto the server without improving throughput, and can even worsen p99 latency.
 
-## 10. Dependency Injection và shutdown an toàn
+## 10. Dependency Injection and Safe Shutdown
 
-### 10.1. Spring nên sở hữu một bean Driver
+### 10.1. Spring Should Own One Driver Bean
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -767,12 +767,12 @@ public class Neo4jConfig {
 }
 ~~~
 
-Spring quản lý lifecycle bean và gọi `close()` khi context dừng. **Nếu ứng dụng đã dùng Spring Boot Neo4j Starter/Spring Data Neo4j và driver được framework tạo**, đừng tự tạo một driver/pool trùng lặp không cần thiết. Chọn rõ một nơi sở hữu driver.
+Spring manages the bean lifecycle and calls `close()` when the context stops. **If the application already uses Spring Boot Neo4j Starter / Spring Data Neo4j and the driver is created by the framework**, do not create an unnecessary duplicate driver/pool. Choose one clear owner for the driver.
 
-### 10.2. Không tạo driver trong controller
+### 10.2. Do Not Create a Driver Inside a Controller
 
 ~~~java
-// Anti-pattern: khởi tạo driver và connection pool trên mỗi HTTP request.
+// Anti-pattern: initializing a driver and connection pool on every HTTP request.
 @GetMapping("/products")
 public List<ProductDto> list() {
     try (Driver driver = GraphDatabase.driver(uri, auth)) {
@@ -781,25 +781,25 @@ public List<ProductDto> list() {
 }
 ~~~
 
-Ngược lại, repository là singleton có thể inject `Driver` qua constructor và tạo `Session` mới trong từng method bằng `try-with-resources`.
+Conversely, a singleton repository can inject `Driver` via its constructor and open a fresh `Session` inside each method using `try-with-resources`.
 
-### 10.3. Shutdown có thứ tự
+### 10.3. Ordered Shutdown
 
-Khi service nhận shutdown:
+When a service receives shutdown:
 
-1. Ngừng nhận request mới hoặc chuyển readiness theo runtime.
-2. Để request đang chạy hoàn tất trong giới hạn graceful shutdown.
-3. Dừng background job để không có code bắt đầu session mới.
-4. Đóng driver **sau** các đơn vị công việc đang phụ thuộc vào nó.
-5. Theo dõi các write có outcome chưa rõ khi process dừng.
+1. Stop accepting new requests or transition readiness per runtime behavior.
+2. Let in-flight requests finish within the graceful shutdown window.
+3. Stop background jobs so no code opens new sessions.
+4. Close the driver **after** all units of work that depend on it.
+5. Track writes with unknown outcomes when the process stops.
 
-Không đóng driver ở cuối một method vì những request khác đang chia sẻ driver sẽ bị ảnh hưởng. Ngược lại, không giữ JVM sống vô hạn vì transaction không có deadline.
+Never close the driver at the end of a method because other requests sharing that driver will fail. Conversely, do not keep the JVM alive indefinitely because of transactions without deadlines.
 
-## 11. Bookmarks và causal consistency giữa các session
+## 11. Bookmarks and Causal Consistency Across Sessions
 
-### 11.1. Vì sao read-after-write cần thiết kế?
+### 11.1. Why Does Read-After-Write Require Design?
 
-Neo4j cluster có thể định tuyến write và read tới những servers khác nhau. Sau khi session A commit, session B đọc từ server khác có thể cần **causal dependency** để không quan sát dữ liệu ở mốc cũ hơn giao dịch vừa hoàn tất.
+A Neo4j cluster may route writes and reads to different servers. After session A commits, session B reading from another server may need a **causal dependency** so it does not observe data older than the just-completed transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -812,50 +812,50 @@ sequenceDiagram
     D->>W: Write transaction
     W-->>D: Commit + bookmark
     D-->>A: Bookmark / causal context
-    B->>D: Session B kèm causal dependency
-    D->>R: Read sau bookmark cần quan sát
-    R-->>B: Kết quả thỏa mốc đã cam kết
+    B->>D: Session B with causal dependency
+    D->>R: Read after required bookmark
+    R-->>B: Result satisfying committed point
 ~~~
 
-Bookmarks diễn đạt quan hệ causal giữa các transaction. Nếu session tiếp theo được cấu hình với bookmark hoặc một bookmark manager phù hợp, driver/server có thể chờ trạng thái đúng dependency trong phạm vi topology và driver hỗ trợ.
+Bookmarks express causal relationships between transactions. If a subsequent session is configured with a bookmark or an appropriate bookmark manager, the driver/server can wait for the state matching the dependency within topology and driver support.
 
-### 11.2. Phân biệt cùng Driver, cùng Session và cùng transaction
+### 11.2. Distinguishing Same Driver, Same Session, and Same Transaction
 
-- **Cùng Driver:** dùng chung pool/routing, không phải cùng một transaction.
-- **Cùng Session:** nhiều transaction tuần tự có thể dùng chung session, nhưng không tự biến nhiều transaction thành một snapshot.
-- **Bookmark:** biểu thị dependency từ transaction đã hoàn thành sang transaction khác, kể cả session khác.
-- **Một read transaction:** có semantics riêng cho nhiều query trong cùng transaction.
+- **Same Driver:** shares pool/routing, not the same transaction.
+- **Same Session:** sequential transactions can share a session, but that does not turn multiple transactions into a single snapshot.
+- **Bookmark:** expresses a dependency from a completed transaction to another transaction, even across different sessions.
+- **One read transaction:** provides dedicated semantics for multiple queries within the same transaction.
 
-Không đưa bookmark như một token cấp quyền; không cho caller chỉnh sửa tùy ý bookmark hoặc trộn dependency của tenant khác. Nếu service stateless cần read-your-writes xuyên request, thiết kế cách truyền/bookmark manager theo phiên bản driver đang chạy và xác minh trong integration test.
+Do not treat a bookmark as an authorization token; never let callers arbitrarily modify bookmarks or mix dependencies across tenants. If a stateless service needs read-your-writes across requests, design bookmark propagation / bookmark manager usage for the active driver version and verify it in integration tests.
 
-### 11.3. Bookmark Neo4j không tự làm projection bắt kịp nguồn MongoDB
+### 11.3. Neo4j Bookmarks Do Not Make Projections Catch Up with a MongoDB Source
 
 ~~~text
 POST /orders/O-108 -> commit MongoDB
-Event/outbox chưa được consumer xử lý
-GET graph -> Neo4j chưa có Order O-108
+Event/outbox not yet processed by consumer
+GET graph -> Neo4j does not yet have Order O-108
 ~~~
 
-Bookmark Neo4j chỉ liên quan các transaction Neo4j mà bookmark theo dõi. Nó **không buộc một consumer chưa chạy phải nhận event từ MongoDB**, không giúp Redis/Cassandra projection đồng bộ. Với kiến trúc nhiều kho, cần event checkpoint/lag và read barrier trên projection hoặc đọc nguồn có thẩm quyền khi cần.
+Neo4j bookmarks only apply to the Neo4j transactions they track. They **do not force an unrun consumer to receive an event from MongoDB**, nor do they synchronize Redis/Cassandra projections. In a multi-store architecture, you need event checkpoints/lag tracking and a read barrier on the projection, or read from the authoritative source when needed.
 
-## 12. Lỗi, timeout và write outcome chưa rõ
+## 12. Errors, Timeouts, and Unknown Write Outcomes
 
-### 12.1. Lỗi không có record khác lỗi không truy cập được Neo4j
+### 12.1. Zero-Record Results Differ from Neo4j Unavailability Errors
 
-| Loại lỗi hoặc tình huống | Ý nghĩa | Hướng xử lý |
+| Error or Situation | Meaning | Handling Direction |
 |---|---|---|
-| Query trả 0 record | Không có kết quả khớp theo query đã hoàn tất | Trả not found/empty list theo quyền và hợp đồng |
-| `ClientException` | Query, quyền, dữ liệu hoặc cách gọi API không hợp lệ theo loại lỗi | Sửa query/input/quyền, không retry nguyên request vô hạn |
-| `TransientException` | Lỗi được phân loại tạm thời | Driver có thể retry managed transaction theo policy |
-| `ServiceUnavailableException` | Không thể truy cập dịch vụ Neo4j trong tình huống hiện tại | Kiểm tra topology/network, circuit breaker/retry có giới hạn |
-| `SessionExpiredException` | Phiên/kết nối không còn dùng được theo điều kiện driver | Có thể cần session/transaction mới, xử lý outcome và retry |
-| Acquisition timeout | Không lấy được connection từ pool trong deadline | Kiểm tra concurrency, leaks và slow query |
-| Transaction/query timeout | Không hoàn tất trong ngân sách cho phép | Cân nhắc index, query plan, limit, SLA; có thể là unknown write |
-| Client mất kết nối lúc commit | Có thể chưa biết transaction đã commit hay chưa | Đối soát theo khóa/request ID, không nhân đôi side effect |
+| Query returns 0 records | No matching results for a completed query | Return not found / empty list per authorization and contract |
+| `ClientException` | Invalid query, permissions, data, or API usage per error type | Fix query/input/permissions; do not retry the same request endlessly |
+| `TransientException` | Error classified as temporary | Driver may retry managed transactions per policy |
+| `ServiceUnavailableException` | Cannot reach the Neo4j service in the current situation | Check topology/network; bounded circuit breaker/retry |
+| `SessionExpiredException` | Session/connection no longer usable per driver conditions | May require a new session/transaction, handle outcome and retry |
+| Acquisition timeout | Could not borrow a connection from the pool within deadline | Inspect concurrency, leaks, and slow queries |
+| Transaction/query timeout | Did not finish within allowed budget | Review indexes, query plan, limit, SLA; may be an unknown write |
+| Client disconnects during commit | May not know whether the transaction committed | Reconcile by key/request ID; do not duplicate side effects |
 
-Các exception và phân loại thực tế thay đổi theo driver/version và ngữ cảnh; đoạn này chỉ nêu **hướng phân loại**, không phải một danh sách mọi class trong thư viện. Không gom tất cả thành `Optional.empty()` hoặc mã HTTP 404 vì làm sai nghĩa.
+Actual exceptions and classifications vary across driver versions and contexts; this table only gives **classification guidance**, not an exhaustive list of every library class. Do not collapse all of them into `Optional.empty()` or HTTP 404 because that distorts their meaning.
 
-### 12.2. Managed retry không tự có exactly-once
+### 12.2. Managed Retry Does Not Automatically Provide Exactly-Once
 
 ~~~mermaid
 sequenceDiagram
@@ -865,12 +865,12 @@ sequenceDiagram
     API->>D: executeWrite(callback)
     D->>DB: MERGE Order by stable key
     DB-->>D: Retryable failure / uncertain response
-    D->>D: Callback có thể được chạy lại
+    D->>D: Callback may be re-executed
     D->>DB: MERGE same stable key
-    Note over API,DB: Constraint + business ID ổn định giúp tránh node trùng
+    Note over API,DB: Constraint + stable business ID help prevent duplicate nodes
 ~~~
 
-Trong callback:
+Inside a callback:
 
 ~~~java
 session.executeWrite(tx -> {
@@ -878,28 +878,28 @@ session.executeWrite(tx -> {
             "MERGE (o:Order {tenantId: $tenantId, id: $id})",
             Map.of("tenantId", tenantId, "id", orderId))
             .consume();
-    paymentGateway.charge(card, amount); // Sai: external effect.
+    paymentGateway.charge(card, amount); // Wrong: external effect.
     return null;
 });
 ~~~
 
-Nếu driver retry callback, `paymentGateway.charge(...)` có thể chạy nhiều lần. Neo4j driver chỉ quản lý transaction trên Neo4j, **không quản lý** payment API, email, Redis counter hoặc sự kiện gửi ra ngoài. Thay bằng ledger/outbox, worker idempotent và một bước reconcile kết quả bên ngoài.
+If the driver retries the callback, `paymentGateway.charge(...)` may execute multiple times. The Neo4j driver only manages transactions on Neo4j; it **does not manage** payment APIs, emails, Redis counters, or outgoing events. Replace with a ledger/outbox, an idempotent worker, and an external reconciliation step.
 
-### 12.3. Timeout sau commit: không tự giả định rollback
+### 12.3. Timeout After Commit: Do Not Assume Rollback
 
-Khi server đã commit nhưng response bị mất, client không thể đơn giản kết luận query chưa chạy. Một retry `MERGE` với **stable order ID** và uniqueness constraint có thể tránh tạo trùng node, nhưng nếu callback tạo một `randomUUID()` mới mỗi lần thì lần retry có thể ghi node thứ hai.
+When the server commits but the response is lost, the client cannot simply conclude the query did not run. Retrying `MERGE` with a **stable order ID** and a uniqueness constraint can avoid creating duplicate nodes, whereas if the callback generates a new `randomUUID()` each time, a retry may write a second node.
 
-Vì vậy:
+Therefore:
 
-- Tạo request/business identifier trước khi bước retry có thể bắt đầu.
-- Tách business identifier khỏi Neo4j internal node ID; internal IDs không nên là định danh lâu dài của API.
-- Tạo uniqueness constraint theo business key; không trông chờ `MERGE` một mình khi có contention.
-- Đối với `SET o.version = o.version + 1` hoặc tạo relationship/event, cần cân nhắc CAS/version và dedup theo request ID.
-- Nếu không phân biệt được commit outcome, trả trạng thái `UNKNOWN` hoặc pending/reconcile thay vì giả vờ chắc chắn chưa ghi.
+- Generate the request/business identifier before any retryable step can begin.
+- Keep business identifiers separate from Neo4j internal node IDs; internal IDs should not serve as long-term API identifiers.
+- Create uniqueness constraints on business keys; do not rely on `MERGE` alone under contention.
+- For `SET o.version = o.version + 1` or creating relationships/events, consider CAS/versioning and deduplication by request ID.
+- If the commit outcome cannot be determined, return `UNKNOWN` or pending/reconcile rather than pretending the write definitely failed.
 
-### 12.4. TransactionConfig cho deadline và metadata
+### 12.4. TransactionConfig for Deadlines and Metadata
 
-Neo4j Java Driver hỗ trợ thiết lập transaction timeout/metadata theo API phiên bản tương ứng:
+The Neo4j Java Driver supports setting transaction timeouts/metadata via the corresponding version API:
 
 ~~~java
 import org.neo4j.driver.TransactionConfig;
@@ -914,11 +914,11 @@ TransactionConfig txConfig = TransactionConfig.builder()
         .build();
 ~~~
 
-Đoạn mã chỉ tạo `TransactionConfig`, sau đó phải truyền vào managed hoặc explicit transaction API phù hợp. Metadata nên nhỏ, không chứa PII, mật khẩu, access token hoặc payload. **Timeout transaction không thay thế** deadline tổng HTTP request và thời gian chờ pool. Đừng đặt transaction timeout vô hạn để che một query thiếu index.
+This snippet only constructs `TransactionConfig`; it must then be passed into the appropriate managed or explicit transaction API. Metadata should be small and must not contain PII, passwords, access tokens, or payloads. **Transaction timeouts do not replace** the overall HTTP request deadline and pool wait time. Never set an infinite transaction timeout to hide an unindexed query.
 
-## 13. Sync, async và reactive: scope tài nguyên khác nhau
+## 13. Sync, Async, and Reactive: Different Resource Scopes
 
-### 13.1. Sync cho request ngắn và dữ liệu có giới hạn
+### 13.1. Sync for Short Requests and Bounded Data
 
 ~~~text
 try (Session session = driver.session()) {
@@ -926,74 +926,74 @@ try (Session session = driver.session()) {
 }
 ~~~
 
-Phù hợp với Java servlet/request thread khi có limit và concurrency hợp lý. Với web framework reactive dùng event loop, không chạy I/O blocking của sync driver trực tiếp trên event loop; hãy dùng API bất đồng bộ/reactive tương ứng hoặc offload đúng cách.
+Suitable for Java servlet/request threads when limits and concurrency are reasonable. In reactive web frameworks using event loops, never run blocking sync driver I/O directly on the event loop; use the corresponding async/reactive API or offload properly.
 
-### 13.2. Async/Reactive phải đóng khi công việc thực sự kết thúc
+### 13.2. Async/Reactive Must Close When Work Actually Finishes
 
 Anti-pattern:
 
 ~~~text
 open async/reactive session
 start future/publisher
-close session ngay khi method return
-return future/publisher chưa hoàn tất
+close session immediately when method returns
+return incomplete future/publisher
 ~~~
 
-Nếu work còn đang chạy khi session đóng, query có thể lỗi. Với async future, dọn tài nguyên trong completion/failure handler; với reactive publisher, scope nên gắn vào subscription, terminal signal và cancellation theo API cụ thể. Không sao chép nguyên cú pháp sync `try-with-resources` rồi giả định pipeline reactive đã kết thúc khi tạo được `Publisher`.
+If work is still running when the session closes, the query can fail. With async futures, clean up resources in the completion/failure handler; with reactive publishers, scope should bind to subscription, terminal signals, and cancellation per the specific API. Do not copy sync `try-with-resources` syntax and assume a reactive pipeline finishes as soon as the `Publisher` is constructed.
 
-Session/transaction không mặc định thread-safe. Dù `Driver` dùng chung được, đừng chạy `parallelStream()` trên cùng một `Session` hoặc chia một transaction cho nhiều thread. Khi đọc song song, mỗi worker có session riêng nhưng phải giới hạn concurrency theo pool/server.
+Sessions/transactions are not thread-safe by default. Even though `Driver` can be shared, do not run `parallelStream()` over one `Session` or share a single transaction across multiple threads. When reading in parallel, give each worker its own session while bounding concurrency to pool/server capacity.
 
-### 13.3. Reactive không tự xử lý mọi vấn đề memory
+### 13.3. Reactive Does Not Automatically Solve All Memory Problems
 
-Reactive stream có thể hỗ trợ backpressure, nhưng gọi `collectList()` trên hàng triệu record vẫn có thể làm đầy heap. Đặt limit, phân trang theo khóa, bounded buffer và cancellation ngay ở tầng query/workflow. Mọi cách truy cập đều cần hợp đồng về kết quả và timeout.
+Reactive streams can support backpressure, yet calling `collectList()` over millions of records still exhausts the heap. Enforce limits, keyset pagination, bounded buffers, and cancellation at the query/workflow layer. Every access pattern needs a result contract and timeout.
 
-## 14. Multi-tenant, quyền truy cập và database selection
+## 14. Multi-tenant, Access Permissions, and Database Selection
 
-### 14.1. Session không tự lọc tenant
+### 14.1. Sessions Do Not Automatically Filter by Tenant
 
-Một database có thể lưu graph của nhiều tenant. Ví dụ:
+One database may store graphs for multiple tenants. For example:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
 RETURN c.displayName AS displayName;
 ~~~
 
-`tenantId` phải từ ngữ cảnh xác thực/ủy quyền của server. Session không tự thêm điều kiện tenant vào tất cả query. Với traversal qua relationship tới node khác, cần bảo đảm node/relationship đích thuộc phạm vi được xem, đặc biệt khi graph có dữ liệu dùng chung.
+`tenantId` must come from server authentication/authorization context. A session does not inject tenant predicates into every query automatically. When traversing relationships to other nodes, ensure target nodes/relationships are within allowed scope, especially when the graph contains shared data.
 
-### 14.2. Shared database và database-per-tenant
+### 14.2. Shared Database vs. Database-per-Tenant
 
-| Mô hình | Lợi ích | Điều phải cân nhắc |
+| Model | Benefits | Considerations |
 |---|---|---|
-| Shared database | Có thể tiết kiệm quản lý và hỗ trợ graph chung | Tenant predicate, authZ, index, tránh path traversal lộ dữ liệu |
-| Database riêng cho tenant | Tăng tách biệt logic khi edition/deployment hỗ trợ | Database lifecycle, mapping, số database, routing/quyền |
-| Neo4j deployment riêng cho workload nhạy cảm | Isolation và resource scheduling rõ hơn | Chi phí, vận hành, đồng bộ giữa hệ |
+| Shared database | Lower operational overhead and supports shared graphs | Tenant predicates, authZ, indexes, preventing data leaks via path traversal |
+| Dedicated database per tenant | Stronger logical separation when edition/deployment supports it | Database lifecycle, mapping, database count, routing/permissions |
+| Separate Neo4j deployment for sensitive workloads | Clearer isolation and resource scheduling | Cost, operations, cross-system synchronization |
 
-Không dùng tên database lấy trực tiếp từ header client để mở bất kỳ database nào. Nếu routing theo tenant, server phải kiểm tra quyền và có allowlist ánh xạ tenant → database.
+Never take a database name directly from a client header to open arbitrary databases. If routing by tenant, the server must verify permissions and use an allowlist mapping tenant → database.
 
-### 14.3. Principal dùng cho Driver nên có quyền tối thiểu
+### 14.3. Principals Used by the Driver Should Follow Least Privilege
 
-Không cấp tài khoản admin cho API chỉ cần đọc graph. Nếu nhiều service có quyền khác nhau, cần thiết kế credentials/role hoặc cơ chế được driver/server hỗ trợ theo deployment. Việc lưu `tenantId` trong key/node chỉ là mô hình dữ liệu, **không tự tạo ACL**.
+Do not grant admin accounts to an API that only reads the graph. If different services need different permissions, design credentials/roles or mechanisms supported by the driver/server for the deployment. Storing `tenantId` in keys/nodes is only a data modeling choice; **it does not create an ACL**.
 
-## 15. Observability: phát hiện rò rỉ tài nguyên và query chậm
+## 15. Observability: Detecting Resource Leaks and Slow Queries
 
-### 15.1. Nhóm metric quan trọng
+### 15.1. Key Metric Groups
 
-| Nhóm | Cần trả lời |
+| Group | Questions to Answer |
 |---|---|
-| Pool acquisition wait | Có request nào đợi connection quá lâu không? |
-| Connection count/active sessions | Có tạo nhiều Driver hoặc quên đóng Session? |
-| Read/write p50/p95/p99 | Latency tăng ở query hay ở hàng đợi phía Java? |
-| Managed retries | Callback bị retry bao nhiêu lần, vì lỗi nào? |
-| Query timeouts và cancellations | Query nào vượt deadline, client nào bỏ ngang? |
-| Lock contention | Transaction nào giữ lock lâu hoặc tranh chấp node nóng? |
-| Server CPU, heap, page cache | Nút thắt nằm ở server hay mạng? |
-| Result count và response bytes | Có query rất nhiều record/DTO khiến heap tăng? |
-| Routing/leader changes | Lỗi tập trung vào một node/DC hoặc quá trình failover? |
-| Unknown write outcomes | Bao nhiêu request phải reconcile/idempotency? |
+| Pool acquisition wait | Are requests waiting too long for connections? |
+| Connection count / active sessions | Are multiple Drivers created or Sessions forgotten unclosed? |
+| Read/write p50/p95/p99 | Is latency rising in the query or in Java-side queues? |
+| Managed retries | How often are callbacks retried, and for which errors? |
+| Query timeouts and cancellations | Which queries exceed deadlines, which clients disconnect early? |
+| Lock contention | Which transactions hold locks too long or contend on hot nodes? |
+| Server CPU, heap, page cache | Is the bottleneck on the server or network? |
+| Result count and response bytes | Are large record/DTO queries driving heap growth? |
+| Routing/leader changes | Are errors concentrated on one node/DC or during failover? |
+| Unknown write outcomes | How many requests require reconciliation/idempotency? |
 
-Đây là danh sách câu hỏi cần đo, **không** khẳng định tất cả metric được expose với cùng tên ở mọi driver/server edition. Không đưa raw tenant/user IDs hoặc query parameters chứa PII thành metric labels cardinality cao.
+This is a list of questions to measure, **not** a claim that every metric is exposed under the same name across all driver/server editions. Never turn raw tenant/user IDs or query parameters containing PII into high-cardinality metric labels.
 
-### 15.2. `EXPLAIN` và `PROFILE` để xem kế hoạch truy vấn
+### 15.2. `EXPLAIN` and `PROFILE` to Inspect Query Plans
 
 ~~~cypher
 EXPLAIN
@@ -1003,48 +1003,48 @@ RETURN p.id AS productId
 LIMIT 50;
 ~~~
 
-`EXPLAIN` xem kế hoạch mà không thực thi phần dữ liệu theo semantics thông thường. `PROFILE` thực thi query và cung cấp số liệu thật; phải thận trọng khi query có ghi hoặc làm việc với dataset production. Kiểm tra cardinality, index use, DB hits, traversal/fan-out và sort.
+`EXPLAIN` shows the plan without executing data operations under normal semantics. `PROFILE` executes the query and reports actual metrics; exercise caution on write queries or production datasets. Check cardinality, index usage, DB hits, traversal/fan-out, and sorting.
 
 ~~~cypher
 CREATE INDEX customer_lookup IF NOT EXISTS
 FOR (c:Customer) ON (c.tenantId, c.id);
 ~~~
 
-Nếu business key cần unique, chỉ tạo index lookup **không thay** uniqueness constraint. Và `LIMIT 50` không có nghĩa server chỉ xem 50 node nếu graph expansion/sort trước limit rất lớn.
+If a business key must be unique, creating only a lookup index **does not replace** a uniqueness constraint. And `LIMIT 50` does not mean the server examines only 50 nodes if graph expansion/sorting before the limit is huge.
 
-### 15.3. Phân biệt pool leak với slow query
+### 15.3. Distinguishing a Pool Leak from a Slow Query
 
-Khi acquisition timeout tăng:
+When acquisition timeouts spike:
 
-1. Có bao nhiêu Driver được tạo cho cùng Neo4j?
-2. Session/transaction/result có được đóng trong cả đường success/exception/cancel không?
-3. Query plan có scan lớn hoặc path explosion?
-4. Có transaction giữ lock dài không?
-5. Số application instances và tổng concurrent requests có vượt công suất DB?
-6. URI routing có chọn đúng servers?
+1. How many Drivers are created for the same Neo4j instance/cluster?
+2. Are Sessions/transactions/results closed on all success, exception, and cancellation paths?
+3. Does a query plan perform large scans or path explosions?
+4. Are transactions holding long locks?
+5. Do application instances and total concurrent requests exceed DB capacity?
+6. Is URI routing choosing the right servers?
 
-Chỉ tăng pool size khi có bằng chứng. Tăng số connection có thể dời hàng đợi vào server mà không tăng throughput.
+Increase pool size only with evidence. Adding connections can push queueing onto the server without increasing throughput.
 
-## 16. Kiểm thử vòng đời Driver, Session và transaction
+## 16. Testing Driver, Session, and Transaction Lifecycles
 
-### 16.1. Unit test và integration test có mục tiêu khác nhau
+### 16.1. Unit Tests and Integration Tests Serve Different Goals
 
-**Unit test** giúp xác minh input validation, DTO mapping, query parameters và xử lý phân loại exception. Có thể mock repository hoặc những abstraction do ứng dụng sở hữu.
+**Unit tests** verify input validation, DTO mapping, query parameters, and exception classification handling. You can mock repositories or application-owned abstractions.
 
-**Integration test** mới chứng minh:
+**Integration tests** prove that:
 
-- Driver kết nối thực sự tới Neo4j với URI/TLS/credentials/database phù hợp.
-- Session và transaction hoạt động khi có nhiều request đồng thời.
-- Constraint và `MERGE` xử lý đúng key trùng.
-- Read/write routing, bookmark và failover hoạt động theo topology thật.
-- Pool acquisition timeout, cancellation và shutdown không để rò rỉ tài nguyên.
-- Query/transaction đã commit hay chưa khi response đến client bị ngắt.
+- The driver actually connects to Neo4j with the proper URI/TLS/credentials/database.
+- Sessions and transactions work under concurrent requests.
+- Constraints and `MERGE` handle duplicate keys properly.
+- Read/write routing, bookmarks, and failover work under a real topology.
+- Pool acquisition timeouts, cancellations, and shutdown do not leak resources.
+- Queries/transactions are verified as committed or not when client responses disconnect.
 
-Không nên kết luận driver thread-safe/session lifecycle đúng chỉ từ việc mock `session.executeRead(...)` trả giá trị giả.
+Do not conclude driver thread-safety or session lifecycle correctness merely by mocking `session.executeRead(...)` to return fake values.
 
-### 16.2. Ví dụ integration test tạo Driver một lần
+### 16.2. Integration Test Example Creating the Driver Once
 
-Ví dụ JUnit 5 dưới đây dựa trên một Neo4j test database có sẵn; credentials phải là tài khoản **chỉ dành cho môi trường thử**.
+The JUnit 5 example below relies on an available Neo4j test database; credentials must belong to a **test-only** account.
 
 ~~~java
 import org.junit.jupiter.api.AfterAll;
@@ -1102,103 +1102,103 @@ public class Neo4jLifecycleIT {
 }
 ~~~
 
-`"neo4j"` là **database ví dụ**. Dùng database test thật của deployment. Không dùng tài khoản test có quyền ghi production. Test này chứng minh tạo và đóng hai session tuần tự trên một driver, **chưa chứng minh** concurrency cao hay failover.
+`"neo4j"` is an **example database**. Use your deployment's actual test database. Never use a test account with write access to production. This test verifies opening and closing two sequential sessions on one driver, **not** high concurrency or failover.
 
-### 16.3. Kiểm thử concurrency và tài nguyên
+### 16.3. Testing Concurrency and Resources
 
-Một kịch bản stress test nhỏ:
+A small stress test scenario:
 
 ~~~text
 Given:
-  1 Driver dùng chung, pool size có giới hạn.
-  N worker threads, mỗi worker tạo Session riêng.
+  1 shared Driver, bounded pool size.
+  N worker threads, each worker opens its own Session.
 
 When:
-  Mỗi worker executeRead một query có LIMIT 20,
-  map DTO trong callback, đóng Session.
+  Each worker executes executeRead for a query with LIMIT 20,
+  maps DTO inside callback, closes Session.
 
 Then:
-  Không có lỗi do dùng cùng Session ở hai thread.
-  Session count/connection usage ổn định sau tải.
-  Throughput và p95/p99 nằm trong ngân sách.
-  Không có tăng liên tục số connections sau nhiều vòng test.
+  No errors from sharing one Session across two threads.
+  Session count / connection usage stabilizes after load.
+  Throughput and p95/p99 stay within budget.
+  No continuous growth in connection count across test rounds.
 ~~~
 
-Tăng tải từng bước (ví dụ 10, 50, 100, 200 concurrent operations) và quan sát pool acquisition. Không tạo 10.000 thread chỉ để “chứng minh driver chịu được”; nên dùng bounded executor/rate limit gần workload production.
+Ramp load in steps (e.g., 10, 50, 100, 200 concurrent operations) and observe pool acquisition. Avoid spawning 10,000 threads just to "prove the driver survives"; use a bounded executor/rate limit close to production workloads.
 
-### 16.4. Kiểm thử callback bị gọi lại
+### 16.4. Testing Callback Re-execution
 
-Thay vì hy vọng lỗi tạm thời xảy ra đúng lúc, thiết kế transaction callback chỉ gồm **Cypher và xử lý dữ liệu cục bộ có thể phát lại**, rồi dùng test/fault injection để đánh giá:
+Instead of hoping transient errors occur at the right moment, design transaction callbacks containing only **Cypher and replayable local data processing**, then use tests/fault injection to verify:
 
-1. Callback được kích hoạt lại sau lỗi đủ điều kiện retry.
-2. Business ID giữ nguyên giữa các lần.
-3. `MERGE` với uniqueness constraint không tạo node trùng.
-4. Không có side effect ngoài Neo4j bên trong callback.
-5. Khi client mất ACK sau commit, repository/API có cách đối soát trạng thái theo ID.
+1. The callback is re-invoked after eligible retryable errors.
+2. The business ID stays unchanged across attempts.
+3. `MERGE` with a uniqueness constraint creates no duplicate nodes.
+4. No external side effects occur outside Neo4j inside the callback.
+5. When the client loses the ACK after commit, the repository/API can reconcile state by ID.
 
-Nếu cần thử sự cố network sau commit, môi trường test phải có công cụ làm mất response **sau khi server đã ghi**, không chỉ throw exception trước khi gửi query.
+If testing post-commit network failures, the test environment needs tooling to drop responses **after the server has written**, not merely throw exceptions before sending the query.
 
-### 16.5. Ma trận test quan trọng
+### 16.5. Essential Test Matrix
 
-| Tình huống | Cách thử | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Startup với URI sai | Trỏ tới endpoint không tồn tại | `verifyConnectivity` báo lỗi; driver được đóng |
-| Authentication/TLS sai | Credentials/cert không hợp lệ | Fail đúng, không log secret |
-| Driver được dùng chung | N request qua cùng bean | Không tạo N pool mới |
-| Session mỗi request | Hai thread gọi repository đồng thời | Không chia sẻ session/transaction object |
-| Exception trong callback | Query throw | Transaction scope được dọn, session đóng |
-| Đọc có 0 record | Lookup key không tồn tại | Empty/Optional theo hợp đồng, không phải lỗi hạ tầng |
-| `single()` có nhiều record | Tạo dữ liệu trùng khi thiếu constraint | Phát hiện dữ liệu sai kỳ vọng, sửa schema |
-| Result bị trả ngoài session | Anti-pattern cố ý ở test | Phát hiện lỗi lifecycle; repository thật trả DTO |
-| Không consume write result | Auto-commit write bị bỏ dở/không xác nhận | Đảm bảo completion/summary trước khi trả success |
-| Callback retry | Inject lỗi retryable | Không charge/email/publish hai lần |
-| Timeout lúc commit | Mất response sau write | Unknown outcome được reconcile, stable ID giữ nguyên |
-| Pool cạn | Số request lớn, query chậm | Có acquisition deadline, không treo vô hạn |
-| Read-after-write giữa sessions | Cluster có read/write routing | Bookmark/causal dependency theo hợp đồng |
-| Request bị cancel | Client hủy trong lúc đọc | Không tiếp tục kéo dữ liệu vô hạn |
-| Graph expansion lớn | Node nhiều neighbors | Query có limit/filter, heap không phình vô hạn |
-| Shutdown khi có request | Dừng app trong lúc đang xử lý | Không tạo session sau khi driver đóng |
-| Multi-tenant traversal | Dữ liệu tenant A/B có cạnh chung | Không lộ nodes/edges ngoài quyền |
-| Ghi MongoDB → Neo4j async | Delay consumer | API không hứa bookmark làm projection bắt kịp |
+| Startup with bad URI | Point to non-existent endpoint | `verifyConnectivity` fails; driver is closed |
+| Wrong authentication/TLS | Invalid credentials/cert | Fails cleanly without logging secrets |
+| Driver shared | N requests through the same bean | Does not create N new pools |
+| Session per request | Two threads call repository concurrently | Do not share session/transaction objects |
+| Exception in callback | Query throws | Transaction scope cleaned up, session closed |
+| Read returns 0 records | Lookup non-existent key | Empty/Optional per contract, not an infrastructure error |
+| `single()` gets multiple records | Seed duplicate data without constraint | Detects unexpected data, fix schema |
+| Result returned out of session | Intentional anti-pattern in test | Detects lifecycle failure; real repository returns DTO |
+| Write result not consumed | Auto-commit write left unconsumed/unconfirmed | Ensure completion/summary before returning success |
+| Callback retry | Inject retryable error | Does not charge/email/publish twice |
+| Timeout during commit | Drop response after write | Unknown outcome reconciled, stable ID preserved |
+| Pool exhausted | High request volume, slow queries | Acquisition deadline enforced, no infinite hang |
+| Read-after-write across sessions | Cluster with read/write routing | Bookmark/causal dependency per contract |
+| Request cancelled | Client disconnects while reading | Stops pulling data instead of reading indefinitely |
+| Large graph expansion | Node with many neighbors | Query uses limit/filters, heap does not grow unbounded |
+| Shutdown during active requests | Stop app while processing | No new sessions opened after driver closes |
+| Multi-tenant traversal | Tenant A/B data with shared edge | Does not expose nodes/edges outside permissions |
+| MongoDB → Neo4j async write | Delay consumer | API does not promise bookmarks make projections catch up |
 
-## 17. Anti-pattern thường gặp
+## 17. Common Anti-patterns
 
-| Anti-pattern | Hậu quả | Cách thay thế |
+| Anti-pattern | Consequence | Alternative |
 |---|---|---|
-| Tạo `GraphDatabase.driver()` trong mỗi request | Lãng phí pool/handshake, dễ leak | Một driver dùng chung theo app lifecycle |
-| Đóng Driver sau mỗi query | Request khác mất kết nối | Đóng khi shutdown, sau khi dừng công việc |
-| Giữ `Session` trong singleton repository | Không thread-safe, giao thoa result/transaction | Driver singleton, Session ngắn hạn |
-| Một Session dùng bởi `parallelStream()` | Lỗi concurrency khó tái hiện | Session độc lập cho mỗi worker |
-| Trả `Result` ra ngoài `try (Session...)` | Result không còn scope hợp lệ | Map thành DTO trong transaction/session |
-| Gọi `result.list()` không limit | Heap tăng, GC/OOM | Query LIMIT, pagination, bounded streaming |
-| Dùng `session.run` rồi không consume write | Không chắc query đã hoàn tất đúng | Consume summary/record hoặc managed write |
-| Gửi email/thanh toán bên trong `executeWrite` | Callback retry gây hiệu ứng lặp | Outbox/workflow idempotent ngoài callback |
-| Tạo ID ngẫu nhiên trong callback | Retry sinh thực thể trùng | Stable business ID trước callback + constraint |
-| Chỉ dùng `MERGE` và tin không bao giờ trùng | Cạnh tranh/schema khác có thể gây bất ngờ | Unique constraint, query theo business key đúng |
-| Mở transaction rồi chờ external API | Giữ lock/connection lâu, pool starvation | Transaction ngắn, orchestration bên ngoài |
-| Dùng default database tùy môi trường | Đọc nhầm database hoặc lỗi quyền | `SessionConfig.withDatabase(...)` |
-| Dùng access mode như một ACL | Có thể hiểu sai khả năng phân quyền | AuthZ và tenant filter độc lập |
-| Không xem bookmark khi cần RYW | Session sau có thể thấy mốc cũ | Causal dependency theo driver/topology |
-| Chỉ tăng pool size khi query chậm | Che slow query/leak, p99 có thể xấu hơn | EXPLAIN/PROFILE, measure acquire wait |
-| Coi timeout là write chắc chắn rollback | Có thể retry nhân đôi state/effects | Stable IDs, reconciliation |
-| Trộn MongoDB/Redis/Neo4j trong một Neo4j tx | Không có distributed ACID tự động | Outbox, saga, idempotency |
-| Log URI mật khẩu hoặc raw params | Lộ thông tin | Secrets/config đúng, redaction |
+| Creating `GraphDatabase.driver()` per request | Wastes pools/handshakes, prone to leaks | One shared driver for the app lifecycle |
+| Closing Driver after every query | Other requests lose connectivity | Close on shutdown, after stopping work |
+| Holding `Session` in a singleton repository | Not thread-safe, result/transaction interference | Singleton Driver, short-lived Session |
+| Using one Session across `parallelStream()` | Hard-to-reproduce concurrency bugs | Independent Session per worker |
+| Returning `Result` outside `try (Session...)` | Result no longer has a valid scope | Map to DTO inside transaction/session |
+| Calling unbounded `result.list()` | Heap growth, GC/OOM | Query LIMIT, pagination, bounded streaming |
+| Using `session.run` without consuming write | Unclear whether query completed cleanly | Consume summary/record or use managed write |
+| Sending emails/payments inside `executeWrite` | Callback retry causes duplicate effects | Idempotent outbox/workflow outside callback |
+| Generating random IDs inside callback | Retry creates duplicate entities | Stable business ID before callback + constraint |
+| Relying on `MERGE` alone to prevent duplicates | Concurrency/different schemas can surprise | Unique constraint, query by proper business key |
+| Opening a transaction then waiting on external API | Holds locks/connections long, pool starvation | Short transactions, external orchestration |
+| Relying on environment-dependent default database | Reads wrong database or fails permissions | `SessionConfig.withDatabase(...)` |
+| Treating access mode as an ACL | Misunderstands authorization capability | Independent AuthZ and tenant filters |
+| Ignoring bookmarks when RYW is needed | Later session may observe stale state | Causal dependency per driver/topology |
+| Only increasing pool size when queries are slow | Hides slow queries/leaks, may worsen p99 | EXPLAIN/PROFILE, measure acquire wait |
+| Treating timeout as definite write rollback | Retry can duplicate state/effects | Stable IDs, reconciliation |
+| Mixing MongoDB/Redis/Neo4j in one Neo4j tx | No automatic distributed ACID | Outbox, saga, idempotency |
+| Logging password URIs or raw params | Data exposure | Proper secrets/config handling, redaction |
 
-## 18. Bài tập thực hành và đáp án định hướng
+## 18. Practice Exercises and Guided Answers
 
-### Bài tập 1 — Chọn tài nguyên nào sống lâu
+### Exercise 1 — Choosing Which Resource Lives Long
 
-Một API tạo driver, session và transaction trong mỗi request, rồi đóng tất cả sau khi trả response. Phần nào nên thay đổi?
+An API creates a driver, session, and transaction on every request, then closes all of them after returning the response. Which part should change?
 
-**Đáp án:** Driver nên sống lâu và dùng chung (ví dụ bean singleton) để tái sử dụng connection pool; Session và transaction vẫn là phạm vi ngắn được đóng sau mỗi đơn vị công việc. Không giữ Session singleton để “tối ưu thêm”.
+**Answer:** The Driver should be long-lived and shared (e.g., a singleton bean) to reuse the connection pool; Sessions and transactions remain short-lived scopes closed after each unit of work. Do not make Session a singleton to "optimize further."
 
-### Bài tập 2 — Vì sao Session không thread-safe?
+### Exercise 2 — Why Is Session Not Thread-Safe?
 
-Một Spring service có field `private final Session session`. Hai HTTP requests song song gọi `session.run(...)`. Điều gì sai?
+A Spring service has field `private final Session session`. Two parallel HTTP requests call `session.run(...)`. What is wrong?
 
-**Đáp án:** Session chứa trạng thái transaction/result/connection quản lý theo một đơn vị công việc và không được thiết kế để dùng đồng thời. Inject Driver và mở session riêng trong từng method.
+**Answer:** A Session holds transaction/result/connection state managed for a single unit of work and is not designed for concurrent use. Inject Driver and open a fresh session per method.
 
-### Bài tập 3 — Lazy result bị đóng sớm
+### Exercise 3 — Lazy Result Closed Prematurely
 
 Repository:
 
@@ -1210,69 +1210,69 @@ public Result query() {
 }
 ~~~
 
-Controller dùng `result.list()` sau khi method trả về. Sửa thế nào?
+The controller calls `result.list()` after the method returns. How do you fix it?
 
-**Đáp án:** Map DTO/list có giới hạn ngay khi Session đang mở, rồi trả immutable DTO. Với stream lớn, dùng API stream/resource scope có lifecycle gắn với consumer, hoặc phân trang và checkpoint.
+**Answer:** Map to a bounded DTO/list while the Session is still open, then return immutable DTOs. For large streams, use a streaming/resource scope bound to the consumer lifecycle, or pagination with checkpoints.
 
-### Bài tập 4 — Auto-commit có bắt buộc đọc result?
+### Exercise 4 — Does Auto-commit Require Reading the Result?
 
-Ứng dụng gọi `session.run("CREATE ...")` rồi ngay lập tức trả HTTP 201 mà chưa tiêu thụ kết quả. Có thể kết luận commit đã hoàn tất không?
+An application calls `session.run("CREATE ...")` and immediately returns HTTP 201 without consuming the result. Can it conclude the commit succeeded?
 
-**Đáp án:** Không nên kết luận từ việc tạo được `Result`. Phải đợi query hoàn tất và consume summary/kết quả hoặc dùng managed `executeWrite`; quản lý lỗi/timeout và outcome chưa rõ.
+**Answer:** You should not conclude completion merely from obtaining a `Result`. Wait for the query to finish and consume the summary/result or use managed `executeWrite`; handle errors/timeouts and unknown outcomes.
 
-### Bài tập 5 — Payment bị gửi hai lần
+### Exercise 5 — Payment Charged Twice
 
-`executeWrite` callback chạy Cypher và gọi payment API. Driver retry callback sau lỗi tạm thời. Vì sao có thể charge hai lần?
+An `executeWrite` callback runs Cypher and calls a payment API. The driver retries the callback after a transient error. Why might it charge twice?
 
-**Đáp án:** Callback có thể chạy lại; transaction retry chỉ quản lý Neo4j, không rollback external charge. Dùng transaction ngắn và một workflow/outbox có idempotency key ở payment service.
+**Answer:** The callback can execute again; transaction retries only manage Neo4j and do not roll back external charges. Use a short transaction and an outbox/workflow with an idempotency key on the payment service.
 
-### Bài tập 6 — `MERGE` có cần constraint?
+### Exercise 6 — Does `MERGE` Need a Constraint?
 
-Hai worker cùng chạy `MERGE (o:Order {tenantId, id})` nhưng database chưa có uniqueness constraint cho business key. Có nên hứa tuyệt đối chỉ có một node?
+Two workers concurrently run `MERGE (o:Order {tenantId, id})`, but the database has no uniqueness constraint on that business key. Can you strictly guarantee only one node exists?
 
-**Đáp án:** Không. Cần tạo uniqueness constraint và kiểm thử concurrency, cùng key ổn định. `MERGE` không thay toàn bộ bảo đảm schema/uniqueness hoặc chống duplicate effect ngoài Neo4j.
+**Answer:** No. Create a uniqueness constraint, test concurrency, and use stable keys. `MERGE` does not replace schema/uniqueness guarantees or prevent duplicate external effects outside Neo4j.
 
-### Bài tập 7 — Read-your-writes ở cluster
+### Exercise 7 — Read-Your-Writes in a Cluster
 
-Session A ghi vào write server, session B đọc qua read routing. Khi nào cần bookmark?
+Session A writes to a write server, and session B reads via read routing. When is a bookmark needed?
 
-**Đáp án:** Khi contract cần session B quan sát transaction đã commit của A, phải thiết kế causal dependency bằng bookmark/bookmark manager theo driver/topology, hoặc chọn giải pháp phù hợp. Cùng Driver không tự là một transaction duy nhất.
+**Answer:** When the contract requires session B to observe session A's committed transaction, design causal dependency using bookmarks / a bookmark manager per driver/topology, or choose an appropriate alternative. Sharing a Driver does not make them one transaction.
 
-### Bài tập 8 — Projection MongoDB sang Neo4j chưa bắt kịp
+### Exercise 8 — MongoDB-to-Neo4j Projection Lagging Behind
 
-Đơn hàng đã commit MongoDB và event đang chờ consumer. Ứng dụng dùng Neo4j bookmark nhưng graph vẫn thiếu đơn. Có phải bookmark hỏng?
+An order committed in MongoDB and its event is waiting in the consumer queue. The app uses Neo4j bookmarks, yet the graph still lacks the order. Is the bookmark broken?
 
-**Đáp án:** Chưa chắc. Bookmark chỉ theo dõi các Neo4j transactions; event chưa tới Neo4j nên không có graph mutation tương ứng. Cần outbox checkpoint/read barrier trên projection hoặc đọc nguồn MongoDB khi yêu cầu dữ liệu mới.
+**Answer:** Not necessarily. Bookmarks only track Neo4j transactions; the event has not reached Neo4j yet, so there is no corresponding graph mutation. You need an outbox checkpoint/read barrier on the projection, or read from the MongoDB source when fresh data is required.
 
-### Bài tập 9 — Pool size và latency
+### Exercise 9 — Pool Size and Latency
 
-Pool tăng từ 50 lên 500 nhưng p99 xấu hơn. Nguyên nhân có thể là gì?
+Pool size increased from 50 to 500, yet p99 got worse. What could cause this?
 
-**Đáp án:** Server có thể bị overload bởi nhiều query đồng thời; slow queries/lock contention vẫn còn. Đo acquisition wait, query plan, DB CPU/heap/page cache và concurrency trước khi tăng giới hạn.
+**Answer:** The server may be overloaded by too many concurrent queries; slow queries/lock contention still remain. Measure acquisition wait, query plans, DB CPU/heap/page cache, and concurrency before raising limits.
 
-### Bài tập 10 — Bảo mật multi-tenant
+### Exercise 10 — Multi-tenant Security
 
-Cypher lọc `Customer` theo tenant A nhưng trả mọi `Product` kề qua `PURCHASED`, gồm sản phẩm nội bộ tenant B. Phải sửa gì?
+Cypher filters `Customer` by tenant A but returns all adjacent `Product` nodes via `PURCHASED`, including internal products from tenant B. What must be fixed?
 
-**Đáp án:** Định nghĩa chính sách quyền cho node/relationship đích, bổ sung predicate/đường traversal hợp lệ hoặc cách cô lập dữ liệu. SessionConfig không tự thực hiện tenant authorization.
+**Answer:** Define an authorization policy for target nodes/relationships, add valid predicates/traversal restrictions, or isolate the data. `SessionConfig` does not perform tenant authorization automatically.
 
-## 19. Checklist trước khi đưa Neo4j Driver vào production
+## 19. Production Readiness Checklist for Neo4j Driver
 
-1. **Driver ownership:** Có đúng một nơi tạo/quản lý Driver cho cùng cấu hình/cluster, không tạo mỗi HTTP request?
-2. **Startup:** URI/TLS/credentials được lấy từ cấu hình an toàn, `verifyConnectivity()` và cleanup đường fail đã được xử lý?
-3. **Database:** `SessionConfig.withDatabase(...)` có chọn đúng database và quyền; không tin database name tùy ý từ client?
-4. **Session scope:** Mỗi đơn vị công việc tạo Session riêng, đóng bằng `try-with-resources`, không chia sẻ giữa các thread?
-5. **Transaction scope:** Đọc dùng `executeRead`, ghi dùng `executeWrite` khi phù hợp; explicit transaction có commit/rollback/close rõ?
-6. **Result lifecycle:** Kết quả được map/consume trước khi đóng session/transaction; không trả lazy `Result` ra khỏi phạm vi?
-7. **Data volume:** Query có LIMIT, tham số hóa, page/byte budget, tránh materialize kết quả vô hạn?
-8. **Retry safety:** Callback managed transaction có idempotent, không gọi email/payment/Redis counter ngoài Neo4j?
-9. **Uniqueness:** Có business key ổn định và constraint cho `MERGE`/ghi cạnh tranh?
-10. **Consistency:** Có cần bookmark/causal dependency giữa sessions, và đã phân biệt Neo4j transaction với projection lag từ MongoDB?
-11. **Timeout:** Có ngân sách cho acquire, query/transaction, retries và HTTP deadline; caller cancel có dừng công việc?
-12. **Pooling:** Max connections/concurrency được đo theo workload thật; có quan sát pool wait, leaks, failover/routing?
-13. **Authorization:** Tenant, node/relationship traversal, database selection và principal quyền tối thiểu đã được kiểm soát?
-14. **Observability:** Có p95/p99, retries, query plans, lock wait, timeout và unknown write outcomes?
-15. **Shutdown:** Dừng request mới, hoàn tất/timeout các request cũ rồi mới đóng Driver?
-16. **Testing:** Có integration test session lifecycle, concurrency, mất ACK, callback retry, bookmarks và multi-tenant traversal trên cluster thử?
+1. **Driver ownership:** Is there a single place creating/managing the Driver for the same config/cluster, rather than creating one per HTTP request?
+2. **Startup:** Are URI/TLS/credentials loaded from secure config, and are `verifyConnectivity()` plus failure-path cleanup handled?
+3. **Database:** Does `SessionConfig.withDatabase(...)` select the right database and permissions, without trusting arbitrary database names from clients?
+4. **Session scope:** Does each unit of work create its own Session, close it via `try-with-resources`, and avoid sharing across threads?
+5. **Transaction scope:** Do reads use `executeRead` and writes use `executeWrite` where appropriate; do explicit transactions have clear commit/rollback/close handling?
+6. **Result lifecycle:** Are results mapped/consumed before closing the session/transaction; is no lazy `Result` returned out of scope?
+7. **Data volume:** Do queries have LIMIT, parameterization, and page/byte budgets to avoid unbounded materialization?
+8. **Retry safety:** Are managed transaction callbacks idempotent, avoiding email/payment/Redis counter calls outside Neo4j?
+9. **Uniqueness:** Are there stable business keys and constraints for `MERGE`/concurrent writes?
+10. **Consistency:** Are bookmarks/causal dependencies needed across sessions, and are Neo4j transactions distinguished from MongoDB projection lag?
+11. **Timeout:** Are budgets set for acquisition, query/transaction, retries, and HTTP deadlines; does caller cancellation stop work?
+12. **Pooling:** Are max connections/concurrency tuned against real workloads; are pool waits, leaks, and failover/routing monitored?
+13. **Authorization:** Are tenant boundaries, node/relationship traversals, database selection, and least-privilege principals enforced?
+14. **Observability:** Are p95/p99, retries, query plans, lock waits, timeouts, and unknown write outcomes tracked?
+15. **Shutdown:** Are new requests stopped and in-flight requests drained/timed out before closing the Driver?
+16. **Testing:** Are there integration tests for session lifecycle, concurrency, lost ACKs, callback retries, bookmarks, and multi-tenant traversals on a test cluster?
 
-**Kết luận:** Trong ứng dụng Java dùng Neo4j, **`Driver` nên được chia sẻ dài hạn vì quản lý pool và routing; `Session` là đơn vị ngắn hạn, không thread-safe; transaction và `Result` phải được xử lý, đóng và đọc trong phạm vi thích hợp**. `executeRead`/`executeWrite` giúp driver quản lý transaction và có thể retry, nhưng callback phải chịu được phát lại. Cấu hình database, access mode, parameterized Cypher, uniqueness constraint, bookmarks, timeout và graceful shutdown quyết định tính đúng và khả dụng của hệ thống. Nếu Neo4j là graph projection từ MongoDB, Redis hoặc Cassandra, vòng đời tài nguyên đúng vẫn chưa thay thế được **idempotency, event checkpoint và nhất quán xuyên kho**.
+**Conclusion:** In a Java application using Neo4j, **`Driver` should be long-lived and shared because it manages pools and routing; `Session` is short-lived and not thread-safe; transactions and `Result` must be processed, closed, and consumed within their proper scopes**. `executeRead`/`executeWrite` let the driver manage transactions and perform retries, so callbacks must be replay-safe. Database configuration, access mode, parameterized Cypher, uniqueness constraints, bookmarks, timeouts, and graceful shutdown determine system correctness and availability. When Neo4j acts as a graph projection from MongoDB, Redis, or Cassandra, proper resource lifecycles alone do not replace **idempotency, event checkpoints, and cross-store consistency**.

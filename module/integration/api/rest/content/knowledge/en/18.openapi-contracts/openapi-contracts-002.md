@@ -1,83 +1,83 @@
-# API-first, code-first và đồng bộ hợp đồng với triển khai
+# API-First, Code-First, and Keeping Contracts Synchronized with Implementation
 
-## 1. Khi OpenAPI và API thực tế không còn giống nhau
+## 1. When OpenAPI and the Actual API Diverge
 
-Một đội phát triển công bố trong OpenAPI rằng `POST /orders` trả **201 Created**, header `Location` và JSON theo schema `Order`. Nhưng controller Spring thực tế trả **200 OK** với một đối tượng JPA khác schema. SDK được sinh từ OpenAPI có thể không xử lý đúng; kiểm thử frontend vẫn “xanh” vì mock dựa trên tài liệu, trong khi production đã lệch hợp đồng.
+A development team publishes in OpenAPI that `POST /orders` returns **201 Created**, a `Location` header, and JSON matching the `Order` schema. Yet the actual Spring controller returns **200 OK** with a JPA entity that differs from the schema. SDKs generated from OpenAPI may fail to handle it properly; frontend tests still stay "green" because mocks rely on the documentation, while production has already drifted from the contract.
 
-Đây là **contract drift**: điều client được hứa khác hành vi thật của API. Nó không chỉ xảy ra với body JSON, mà còn ở URI, method, query, status, header, content type, authentication, error response và quy tắc tương thích.
+This is **contract drift**: what clients are promised differs from the API's actual behavior. It does not happen only with JSON bodies, but also with URIs, methods, queries, statuses, headers, content types, authentication, error responses, and compatibility rules.
 
-**OpenAPI** mô tả bề mặt HTTP API theo dạng có cấu trúc, máy có thể đọc. Nhưng file `openapi.yaml` không tự bảo đảm controller, security filter, database và gateway tuân theo đặc tả đó. Cần một **quy trình đồng bộ hợp đồng với triển khai**, bất kể chọn API-first hay code-first.
+**OpenAPI** describes an HTTP API surface in a structured, machine-readable format. However, an `openapi.yaml` file does not automatically guarantee that controllers, security filters, databases, and gateways follow that specification. You need a **process to synchronize the contract with implementation**, regardless of whether you choose API-first or code-first.
 
-Bài thuộc chương **Hợp đồng OpenAPI** của module **INTEGRATION_API_REST**: học thiết kế REST dựa trên resource, URI, HTTP methods/status, hợp đồng dữ liệu rõ ràng, phân trang, cache, idempotency, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **OpenAPI Contracts** chapter of the **INTEGRATION_API_REST** module: learning REST design based on resources, URIs, HTTP methods/statuses, clear data contracts, pagination, caching, idempotency, authentication/authorization, error handling, and testing with Java/Spring or equivalent technology.
 
-### Sau bài này, bạn có thể
+### After This Lesson, You Will Be Able To
 
-- Giải thích sự khác nhau giữa **API-first** và **code-first**, chọn phù hợp hoàn cảnh.
-- Định nghĩa **nguồn sự thật** (source of truth) của hợp đồng và trách nhiệm review thay đổi.
-- Thiết kế một trích đoạn OpenAPI 3.1 nhất quán với HTTP requests/responses và security.
-- Dùng Spring MVC, validation và mô tả OpenAPI từ code mà không nhầm tài liệu với enforcement.
-- Xây pipeline **lint → diff → generate → test → publish** để phát hiện drift.
-- Đánh giá breaking changes, viết contract/integration tests và xử lý tình huống migration.
+- Explain the difference between **API-first** and **code-first**, and choose the right approach for your context.
+- Define the contract's **source of truth** and change-review responsibilities.
+- Design an OpenAPI 3.1 excerpt consistent with HTTP requests/responses and security.
+- Use Spring MVC, validation, and OpenAPI generation from code without confusing documentation with enforcement.
+- Build a **lint → diff → generate → test → publish** pipeline to detect drift.
+- Evaluate breaking changes, write contract/integration tests, and handle migration scenarios.
 
-## 2. “Hợp đồng API” rộng hơn một file YAML
+## 2. An "API Contract" Is Broader Than a YAML File
 
-Hợp đồng HTTP bao gồm ít nhất:
+An HTTP contract includes at least:
 
-| Phần của hợp đồng | Câu hỏi phải trả lời | Ví dụ |
+| Part of the Contract | Questions It Must Answer | Example |
 |---|---|---|
-| Resource/URI | Tài nguyên nào, có danh tính ra sao? | `/orders/{orderId}` |
-| Method | Đọc, tạo, thay thế, cập nhật, xóa? | `GET`, `POST` |
-| Parameters | Path/query/header nào được phép, bắt buộc và có ràng buộc gì? | `size: integer, 1..100` |
-| Request body | Media type, fields, required, nullability và validation | `application/json`, `items` tối thiểu 1 |
-| Response | Status, headers, media type và schema | `201` + `Location` + `Order` |
-| Authentication/authorization | Cần cơ chế đăng nhập và quyền tài nguyên nào? | Bearer token; chỉ thấy đơn thuộc tenant |
-| Error contract | Status và mã lỗi ổn định, thông tin có thể tiết lộ | `409 ORDER_CONFLICT`, Problem Details |
-| Tương thích | Trường hợp nào được coi là breaking change? | Không tự đổi `size` sang string |
-| Quy tắc hành vi | Những điều OpenAPI khó mô tả hoàn toàn | Trạng thái đơn, idempotency, pagination ordering |
+| Resource/URI | Which resource, with what identity? | `/orders/{orderId}` |
+| Method | Read, create, replace, update, delete? | `GET`, `POST` |
+| Parameters | Which path/query/header inputs are allowed, required, and what constraints apply? | `size: integer, 1..100` |
+| Request body | Media type, fields, requiredness, nullability, and validation | `application/json`, minimum 1 in `items` |
+| Response | Status, headers, media type, and schema | `201` + `Location` + `Order` |
+| Authentication/authorization | Which login mechanism and resource permissions are required? | Bearer token; only tenant-owned orders visible |
+| Error contract | Stable statuses and error codes, and what details may be exposed | `409 ORDER_CONFLICT`, Problem Details |
+| Compatibility | What counts as a breaking change? | Do not arbitrarily change `size` to string |
+| Behavioral rules | Things OpenAPI cannot easily express completely | Order state transitions, idempotency, pagination ordering |
 
-OpenAPI mô tả tốt **hình dạng và cấu trúc giao tiếp**. Những quy tắc như “mỗi Idempotency-Key chỉ tạo một đơn”, “tenant A không xem đơn tenant B”, “trang sau không lặp phần tử khi dữ liệu ổn định” cần thêm **description, ADR, business tests và security tests**. Không coi đặc tả hình thức là toàn bộ nghiệp vụ.
+OpenAPI describes **communication shape and structure** well. Rules like "each `Idempotency-Key` creates at most one order", "tenant A cannot view tenant B's orders", and "the next page does not repeat elements when data is stable" require additional **descriptions, ADRs, business tests, and security tests**. Do not treat a formal specification as the entirety of business logic.
 
-**Ba loại bằng chứng** nên đi cùng nhau: (1) đặc tả đã review, (2) triển khai trả HTTP đúng, (3) kiểm thử máy móc chứng minh sự tương ứng.
+**Three kinds of evidence** should go together: (1) a reviewed specification, (2) an implementation returning correct HTTP, and (3) automated tests proving correspondence.
 
-## 3. API-first và code-first khác ở đâu?
+## 3. Where Do API-First and Code-First Differ?
 
-**API-first (contract-first/spec-first)**: đội thiết kế trước HTTP contract, thường là OpenAPI, cùng consumer review; sau đó viết controller, generate interfaces/SDK và tests dựa vào nó.
+**API-first (contract-first/spec-first)**: the team designs the HTTP contract first, usually in OpenAPI, and reviews it with consumers; afterwards they write controllers, generate interfaces/SDKs, and build tests based on it.
 
-**Code-first**: đội viết resource/controller/DTO trước, rồi dùng annotations và công cụ như springdoc-openapi để trích OpenAPI từ ứng dụng. Đặc tả có thể là artifact sinh ra, được review và publish.
+**Code-first**: the team writes resources/controllers/DTOs first, then uses annotations and tools like `springdoc-openapi` to extract OpenAPI from the application. The specification can be a generated artifact that is reviewed and published.
 
-Không nên hiểu API-first là “không được viết prototype” hoặc code-first là “không cần thiết kế”. Sự khác biệt là **nguồn được chỉnh sửa chính và thứ tự ra quyết định**.
+Do not interpret API-first as "no prototyping allowed" or code-first as "no design needed". The difference is **the primary edited source and the order of decisions**.
 
-| Tiêu chí | API-first | Code-first |
+| Criterion | API-First | Code-First |
 |---|---|---|
-| Nguồn sự thật chủ đạo | Đặc tả OpenAPI đã version-control | Mapping, DTO và annotations của code |
-| Bắt đầu thay đổi | Review contract trước | Thay code, generate/review spec |
-| Consumer tham gia sớm | Dễ mock/SDK trước khi backend xong | Cần xuất spec sớm để nhận feedback |
-| Giảm lệch schema | Tốt khi generated interface và tests được dùng | Tốt khi generator phản ánh code đúng và output được kiểm tra |
-| Rủi ro | Đặc tả đẹp nhưng code bỏ qua; generator không hỗ trợ hết schema | Annotations thiếu status/error/security; accidental schema exposure |
-| Phù hợp | Public API, đa đội/SDK, thay đổi cần phê duyệt | Internal API, team nhỏ, Spring-centric, thay đổi nhanh |
-| Yêu cầu chung | CI kiểm tra spec với implementation | CI kiểm tra implementation với spec đã phát hành |
+| Primary source of truth | Version-controlled OpenAPI specification | Code mappings, DTOs, and annotations |
+| Starting a change | Review contract first | Change code, generate/review spec |
+| Early consumer involvement | Easy to mock/build SDKs before backend is ready | Must export spec early for feedback |
+| Reducing schema drift | Strong when generated interfaces and tests are used | Strong when the generator reflects code accurately and output is verified |
+| Risks | Nice spec ignored by code; generator lacks support for all schemas | Annotations miss statuses/errors/security; accidental schema exposure |
+| Best suited for | Public APIs, multi-team/SDKs, changes requiring approval | Internal APIs, small teams, Spring-centric, rapid iteration |
+| Shared requirement | CI verifies spec against implementation | CI verifies implementation against published spec |
 
-Một tổ chức có thể **kết hợp** hai phương pháp: design contract API-first ở ranh giới public; dùng code-first cho API nội bộ nhưng luôn so bản OpenAPI sinh ra với baseline đã chấp thuận.
+An organization can **combine** both approaches: design API-first contracts at public boundaries; use code-first for internal APIs while always diffing generated OpenAPI against an approved baseline.
 
-## 4. Hai vòng phát triển và điểm chặn drift
+## 4. Two Development Loops and Drift-Prevention Checkpoints
 
 ```mermaid
 flowchart TD
-  A{Chọn nguồn authoring}
-  A -->|API-first| B[Viết OpenAPI, review với consumer/security]
-  A -->|Code-first| C[Viết Spring controller/DTO/annotations]
+  A{Choose authoring source}
+  A -->|API-first| B[Author OpenAPI, review with consumers/security]
+  A -->|Code-first| C[Write Spring controller/DTO/annotations]
   B --> D[Lint, compatibility diff, generate stubs/SDK]
-  C --> E[Generate OpenAPI, review diff với baseline]
-  D --> F[Implement và HTTP contract tests]
+  C --> E[Generate OpenAPI, review diff against baseline]
+  D --> F[Implement and run HTTP contract tests]
   E --> F
-  F --> G[Publish spec cùng build đã kiểm chứng]
+  F --> G[Publish spec with verified build]
 ```
 
-Phải phân biệt **authoring source** (nơi được sửa), **generated artifact** (SDK, interface hoặc `openapi.json` tái tạo được) và **published baseline** (phiên bản consumer đang dùng). API-first không cho sửa generated stubs thay vì sửa spec. Code-first không cho sửa tay generated spec rồi hy vọng code đổi theo. Cả hai phải test **HTTP thực**, không chỉ file YAML.
+You must distinguish between the **authoring source** (where edits are made), **generated artifacts** (SDKs, interfaces, or reproducible `openapi.json`), and the **published baseline** (the version consumers are actively using). API-first does not allow editing generated stubs instead of editing the spec. Code-first does not allow hand-editing the generated spec and hoping code changes to match. Both must test **real HTTP**, not just YAML files.
 
-## 5. OpenAPI 3.1: ví dụ hợp đồng đơn hàng
+## 5. OpenAPI 3.1: Order Contract Example
 
-Giả sử ứng dụng có hai operation chính: tạo đơn và đọc đơn. Hợp đồng dùng **OpenAPI 3.1** (schema dựa trên JSON Schema 2020-12); các API/tooling đang dùng phiên bản khác phải kiểm tra khả năng hỗ trợ trước khi chuyển.
+Suppose an application has two main operations: creating an order and reading an order. The contract uses **OpenAPI 3.1** (schemas based on JSON Schema 2020-12); APIs/tooling on other versions must verify support before switching.
 
 ```yaml
 openapi: 3.1.0
@@ -93,10 +93,10 @@ paths:
   /orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       description: >
-        Idempotency-Key áp cho một logical create operation;
-        cùng key và cùng request không tạo đơn mới trong retention window.
+        Idempotency-Key applies to one logical create operation;
+        the same key and same request do not create a new order within the retention window.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -113,7 +113,7 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn hàng đã được tạo
+          description: Order created
           headers:
             Location:
               required: true
@@ -132,7 +132,7 @@ paths:
   /orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Lấy đơn hàng được phép xem
+      summary: Get an order permitted to view
       parameters:
         - name: orderId
           in: path
@@ -140,7 +140,7 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Chi tiết đơn hàng
+          description: Order details
           content:
             application/json:
               schema:
@@ -148,7 +148,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: Không có đơn hàng hiển thị với caller
+          description: No order visible to caller
           content:
             application/problem+json:
               schema:
@@ -205,73 +205,73 @@ components:
 
   responses:
     BadRequest:
-      description: Request không hợp lệ
+      description: Invalid request
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Unauthorized:
-      description: Thiếu hoặc sai thông tin xác thực
+      description: Missing or invalid authentication credentials
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Conflict:
-      description: Xung đột nghiệp vụ hoặc idempotency key
+      description: Business conflict or idempotency key conflict
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
 ```
 
-Đây là ví dụ **tối giản có chủ đích**: sản phẩm thật còn cần 403/422/429/500 khi phù hợp, ví dụ request/response, rate limit, scope phân quyền và business errors. `bearerFormat: JWT` chỉ là gợi ý về định dạng; **không kích hoạt xác minh JWT** trong server.
+This is an **intentionally minimal example**: a production product also needs 403/422/429/500 where appropriate, request/response examples, rate limits, authorization scopes, and business errors. `bearerFormat: JWT` is only a format hint; it **does not enable JWT verification** in the server.
 
-### Các điểm cần đọc từ spec
+### Points to Read from the Spec
 
-- `operationId` phải **duy nhất và ổn định** nếu SDK/code generation dựa vào tên này.
-- `path` parameter bắt buộc có `required: true`.
-- `POST /orders` hứa **201 + Location + JSON Order**; controller trả 200 sẽ vi phạm.
-- `CreateOrderRequest.required` ràng buộc **sự có mặt** của `items`; `minItems: 1` ràng buộc độ dài; quyền customerId vẫn phải kiểm tra ở service.
-- `additionalProperties: false` là quyết định về khả năng mở rộng request: client gửi field mới ngoài schema có thể bị từ chối nếu runtime enforce.
-- `security` cấp global yêu cầu bearer auth; không thay thế quy tắc phân quyền theo đơn hàng.
-- Response lỗi dùng `application/problem+json` với `code` là extension của ứng dụng, không phải member bắt buộc của Problem Details.
+- `operationId` must be **unique and stable** if SDK/code generation relies on this name.
+- `path` parameters must have `required: true`.
+- `POST /orders` promises **201 + Location + Order JSON**; a controller returning 200 violates this.
+- `CreateOrderRequest.required` constrains the **presence** of `items`; `minItems: 1` constrains length; `customerId` authorization must still be checked in the service.
+- `additionalProperties: false` is an extensibility decision for requests: clients sending extra fields outside the schema may be rejected if runtime enforces it.
+- Global `security` requires bearer auth; it does not replace per-order authorization rules.
+- Error responses use `application/problem+json`, with `code` as an application extension rather than a mandatory member of Problem Details.
 
-## 6. Required, null, format và validation dễ bị lệch
+## 6. Required, Null, Format, and Validation Easily Drift
 
-| Ý định | OpenAPI 3.1 | Kiểm tra ở runtime |
+| Intent | OpenAPI 3.1 | Runtime Verification |
 |---|---|---|
-| Field phải xuất hiện | `required: [name]` | Validation/DTO mapping |
-| Field cho phép null | `type: [string, 'null']` | Jackson và null handling |
-| String không rỗng | `minLength: 1` | `@NotBlank` hoặc rule tương đương |
-| List ít nhất một phần tử | `type: array`, `minItems: 1` | `@NotEmpty`, `@Valid` |
-| Số nguyên dương | `type: integer`, `minimum: 1` | `@Min(1)` và overflow |
-| Thời gian | `type: string`, `format: date-time` | JSON serialize/parse theo chuẩn |
-| Enum | `enum` | Java enum và forward compatibility |
-| Field lạ | `additionalProperties` | Jackson unknown-property policy |
+| Field must be present | `required: [name]` | Validation/DTO mapping |
+| Field allows null | `type: [string, 'null']` | Jackson and null handling |
+| Non-empty string | `minLength: 1` | `@NotBlank` or equivalent rule |
+| List with at least one element | `type: array`, `minItems: 1` | `@NotEmpty`, `@Valid` |
+| Positive integer | `type: integer`, `minimum: 1` | `@Min(1)` and overflow |
+| Timestamp | `type: string`, `format: date-time` | Standard JSON serialization/parsing |
+| Enum | `enum` | Java enum and forward compatibility |
+| Unknown fields | `additionalProperties` | Jackson unknown-property policy |
 
-**`required` chỉ buộc field hiện diện, không tự buộc string khác rỗng.** JSON Schema của OpenAPI 3.1 có cú pháp khác một phần với 3.0; đừng dùng `nullable: true` kiểu 3.0 thay cho union type `type: [string, 'null']` ở 3.1. Generator, linter và validator phải hỗ trợ dialect tương ứng. Enforce runtime còn phụ thuộc cách kích hoạt Bean Validation, deserialize và xử lý lỗi.
+**`required` only forces a field to be present; it does not force a string to be non-empty.** OpenAPI 3.1's JSON Schema differs in part from 3.0; do not use 3.0-style `nullable: true` instead of union type `type: [string, 'null']` in 3.1. Generators, linters, and validators must support the corresponding dialect. Runtime enforcement also depends on how Bean Validation, deserialization, and error handling are enabled.
 
-## 7. API-first trong dự án Java/Spring
+## 7. API-First in a Java/Spring Project
 
-Quy trình: **thiết kế OpenAPI → review với consumers/security → lint/diff → generate interfaces/mocks/SDK → implement Spring → HTTP/security tests → publish**.
+Workflow: **design OpenAPI → review with consumers/security → lint/diff → generate interfaces/mocks/SDK → implement Spring → HTTP/security tests → publish**.
 
 ```text
-api/openapi.yaml     (nguồn authoring)
-   -> generated-api/ (artifact không chỉnh tay)
+api/openapi.yaml     (authoring source)
+   -> generated-api/ (do not edit manually)
    -> controller/service/DTO
    -> integration + contract tests
-   -> publish version tương ứng
+   -> publish corresponding version
 ```
 
-Không giả định mọi code generator đều hỗ trợ trọn OpenAPI 3.1, đặc biệt `oneOf`, discriminator hay union/nullability. Kiểm chứng generated DTO và cách serialize bằng tests. Nếu schema phức tạp không được hỗ trợ, ghi limitation và chốt một giải pháp thay thế có review.
+Do not assume every code generator supports all of OpenAPI 3.1, especially `oneOf`, `discriminator`, or unions/nullability. Verify generated DTOs and serialization with tests. If a complex schema is unsupported, document the limitation and agree on a reviewed workaround.
 
-**Một nguồn sự thật:** thay request schema phải bắt đầu ở spec. Mọi output generate cần tái tạo được; CI chặn khi regenerate tạo diff không dự kiến.
+**Single source of truth:** request schema changes must start in the spec. Every generated output must be reproducible; CI fails if regeneration produces unexpected diffs.
 
-## 8. Code-first trong Spring: controller là điểm bắt đầu
+## 8. Code-First in Spring: The Controller Is the Starting Point
 
-Một đội dùng Spring Boot có thể viết resource và DTO trước, rồi dùng springdoc-openapi tạo `/v3/api-docs` (đường dẫn ví dụ theo cấu hình thường gặp) để xuất OpenAPI. Dependency và cách triển khai phải phù hợp phiên bản Spring Boot đang chạy; **không tự ghim một version từ ví dụ này**.
+A team using Spring Boot can write resources and DTOs first, then use `springdoc-openapi` to expose `/v3/api-docs` (an example path under common configuration) to export OpenAPI. Dependencies and setup must match the running Spring Boot version; **do not hard-pin a version from this example**.
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 import java.net.URI;
@@ -295,7 +295,7 @@ class OrderController {
     }
 
     @PostMapping
-    @Operation(operationId = "createOrder", summary = "Tạo đơn hàng")
+    @Operation(operationId = "createOrder", summary = "Create an order")
     @ApiResponses({
         @ApiResponse(responseCode = "201", description = "Created"),
         @ApiResponse(responseCode = "400", description = "Invalid request"),
@@ -316,7 +316,7 @@ class OrderController {
     }
 
     @GetMapping("/{orderId}")
-    @Operation(operationId = "getOrder", summary = "Đọc đơn hàng")
+    @Operation(operationId = "getOrder", summary = "Read an order")
     ResponseEntity<OrderDto> get(
             @PathVariable String orderId,
             Authentication authentication) {
@@ -326,7 +326,7 @@ class OrderController {
 }
 ```
 
-DTO sử dụng Jakarta Bean Validation:
+DTO using Jakarta Bean Validation:
 
 ```java
 import java.time.OffsetDateTime;
@@ -351,24 +351,24 @@ record OrderDto(
 ) {}
 ```
 
-**Đây là code minh họa, chưa phải ứng dụng độc lập:** còn thiếu `OrderService`, cấu hình Spring Security, `SecurityScheme` tương ứng, exception handlers, OpenAPI descriptions/response schemas, validation error mapping và test. Chỉ thêm `@SecurityRequirement` không làm endpoint thực sự yêu cầu token: **Spring Security phải enforce**.
+**This is illustrative code, not a standalone application:** it lacks `OrderService`, Spring Security configuration, the corresponding `SecurityScheme`, exception handlers, OpenAPI descriptions/response schemas, validation error mapping, and tests. Adding `@SecurityRequirement` alone does not make an endpoint require a token: **Spring Security must enforce it**.
 
-### Những chỗ spec sinh ra có thể khác mong đợi
+### Where Generated Specs Can Differ from Expectations
 
-- `@ApiResponse(responseCode="201")` có nhưng service thực tế ném exception được mapping thành 200/500.
-- `@Valid` thiếu, hoặc chỉ áp validation ở code chứ schema generated thiếu `minItems`/`minLength`.
-- `@NotBlank`/`@NotEmpty` trong DTO không thay thế phân quyền `customerId`.
-- Không mô tả `Location` header, `Idempotency-Key`, error content type.
-- DTO Jackson đổi tên thuộc tính bằng `@JsonProperty` nhưng annotation OpenAPI không phản ánh đúng.
-- Nullability, enum values, polymorphism và Java time serialization khác generator giả định.
-- Controller được bảo vệ theo role nhưng spec chỉ ghi bearer auth chung.
-- Response `OrderDto` không chứa những trường mà spec trước đó đã phát hành yêu cầu.
+- `@ApiResponse(responseCode="201")` is declared, yet the service throws an exception mapped to 200/500.
+- `@Valid` is missing, or validation only runs in code while the generated schema lacks `minItems`/`minLength`.
+- `@NotBlank`/`@NotEmpty` in the DTO does not replace `customerId` authorization.
+- `Location` header, `Idempotency-Key`, and error content types are omitted from descriptions.
+- A Jackson DTO renames a property with `@JsonProperty`, yet OpenAPI annotations do not reflect it accurately.
+- Nullability, enum values, polymorphism, and Java time serialization differ from what the generator assumes.
+- The controller is role-protected, yet the spec only states generic bearer auth.
+- `OrderDto` response omits fields that a previously published spec required.
 
-Vì vậy **“generate OpenAPI thành công” không đồng nghĩa “API tuân hợp đồng đã công bố”**.
+Therefore, **"OpenAPI generated successfully" does not mean "the API conforms to the published contract"**.
 
-## 9. Liên kết security spec với security runtime
+## 9. Connecting Security Specs to Runtime Security
 
-Hợp đồng OpenAPI mô tả cơ chế:
+The OpenAPI contract describes the mechanism:
 
 ```yaml
 components:
@@ -381,62 +381,62 @@ security:
   - bearerAuth: []
 ```
 
-**Nhưng server phải tự cấu hình** xác minh token, issuer/audience, expiry, signature và authorization theo resource. Trong Spring Security, phần xác thực có thể do OAuth2 Resource Server hoặc cơ chế thích hợp đảm nhiệm; OpenAPI không tự tạo filter.
+**However, the server itself must configure** token verification, issuer/audience, expiry, signature, and per-resource authorization. In Spring Security, authentication may be handled by OAuth2 Resource Server or an appropriate mechanism; OpenAPI does not create filters automatically.
 
-Hợp đồng và kiểm thử phải tách:
+Contracts and tests must separate:
 
-- **401 Unauthorized**: chưa có/thông tin xác thực không hợp lệ; thường có `WWW-Authenticate` theo cơ chế.
-- **403 Forbidden**: đã xác thực nhưng không được phép.
-- **404 Not Found**: có thể dùng để ẩn sự tồn tại resource theo chính sách, nhưng phải được tài liệu hóa và kiểm thử nhất quán.
+- **401 Unauthorized**: missing or invalid authentication credentials; typically includes `WWW-Authenticate` per scheme.
+- **403 Forbidden**: authenticated but not permitted.
+- **404 Not Found**: can be used to hide resource existence per policy, but must be documented and tested consistently.
 
-Ví dụ: user thuộc tenant A gửi `GET /orders/{id}` của tenant B. Dù id có đúng schema string, runtime phải **không trả đơn của B**. Không thể chứng minh điều đó bằng `security: bearerAuth` trong YAML.
+Example: a user belonging to tenant A sends `GET /orders/{id}` for tenant B. Even if `id` matches the string schema, runtime must **not return B's order**. That cannot be proven by `security: bearerAuth` in YAML.
 
-### Cảnh báo công cụ và rò rỉ dữ liệu
+### Tooling Warnings and Data Leakage
 
-- Kiểm soát quyền truy cập endpoint tài liệu `/v3/api-docs` và UI tài liệu theo chính sách tổ chức; tài liệu có thể tiết lộ routes/capabilities nội bộ.
-- Không đặt token, password, secret, endpoint nội bộ nhạy cảm hoặc dữ liệu cá nhân thật vào examples.
-- Không dùng `@Schema(hidden=true)` làm cơ chế ẩn dữ liệu runtime: DTO/serializer và quyền mới quyết định body.
-- Nếu chỉ một số operation public, chúng có thể khai báo `security: []` để override security global; phải review kỹ và test **thật sự public**, tránh vô tình mở toàn bộ API.
-- Phân quyền theo role/scope và ownership phải được test; thêm requirement trong spec chỉ là mô tả.
+- Control access to documentation endpoints like `/v3/api-docs` and the docs UI according to organizational policy; documentation can reveal internal routes/capabilities.
+- Never place real tokens, passwords, secrets, sensitive internal endpoints, or real personal data in examples.
+- Do not use `@Schema(hidden=true)` as a runtime data-hiding mechanism: DTOs/serializers and permissions decide the actual body.
+- If only some operations are public, they can declare `security: []` to override global security; review carefully and test **truly public** endpoints to avoid accidentally exposing the entire API.
+- Role/scope and ownership authorization must be tested; adding requirements in the spec is purely descriptive.
 
-## 10. Đồng bộ hợp đồng cần các cổng CI khác nhau
+## 10. Contract Synchronization Requires Different CI Gates
 
-| Cổng kiểm tra | Mục đích |
+| Check Gate | Purpose |
 |---|---|
-| **Parse/validate** | YAML/JSON hợp lệ, `$ref` tồn tại và cấu trúc OpenAPI đúng |
-| **Lint** | `operationId`, naming, security, lỗi, pagination nhất quán |
-| **Compatibility diff** | So version mới với published baseline, phát hiện breaking changes |
-| **Generate/reproducibility** | SDK/interface/spec sinh lại không có diff bất ngờ |
-| **HTTP contract tests** | Runtime trả đúng method, status, header, JSON và error schema |
-| **Security/consumer tests** | Xác thực, tenant/role và client cũ vẫn hoạt động |
-| **Release gate** | Spec/SDK publish đúng cùng build đã kiểm tra |
+| **Parse/validate** | Valid YAML/JSON, `$ref` targets exist, and OpenAPI structure is valid |
+| **Lint** | Consistent `operationId`, naming, security, errors, and pagination |
+| **Compatibility diff** | Compare new version with published baseline, detect breaking changes |
+| **Generate/reproducibility** | Regenerating SDK/interfaces/spec produces no unexpected diffs |
+| **HTTP contract tests** | Runtime returns right methods, statuses, headers, JSON, and error schemas |
+| **Security/consumer tests** | Authentication, tenant/role checks, and legacy clients still work |
+| **Release gate** | Spec/SDK published together with the exact verified build |
 
-**API-first:** lint spec nguồn → sinh interface/SDK → implement → thử HTTP theo spec. **Code-first:** build controller/DTO → export OpenAPI → review diff với baseline → thử HTTP. Các công cụ như **Spectral**, **openapi-diff** và **OpenAPI Generator** là ví dụ; khả năng hỗ trợ 3.1, cách cấu hình và rule breaking change tùy phiên bản. Không coi tool lint là sự thay thế cho test hành vi.
+**API-first:** lint source spec → generate interfaces/SDK → implement → test HTTP against spec. **Code-first:** build controller/DTO → export OpenAPI → review diff against baseline → test HTTP. Tools such as **Spectral**, **openapi-diff**, and **OpenAPI Generator** are examples; 3.1 support, configuration, and breaking-change rules vary by version. Do not treat lint tools as a substitute for behavioral testing.
 
-Chỉ checksum một file YAML không phát hiện controller đổi từ `201` sang `200`. Cần **test response thực tế** và so output code-first với hợp đồng đã phát hành.
+Simply checksumming a YAML file will not catch a controller changing from `201` to `200`. You must **test actual responses** and compare code-first output against the published contract.
 
-## 11. Breaking changes phải nhìn từ phía consumer
+## 11. Breaking Changes Must Be Viewed from the Consumer's Perspective
 
-| Thay đổi | Đánh giá thông thường |
+| Change | Typical Assessment |
 |---|---|
-| Bỏ operation hoặc đổi GET sang POST | Breaking: thay contract URI/method |
-| Đổi request `quantity` integer sang string | Breaking: parse và SDK thay đổi |
-| Thêm field request **bắt buộc** | Breaking: client cũ không gửi |
-| Siết `size` tối đa 100 → 20 | Có thể breaking: request cũ thành 400 |
-| Thay `201 + Location` bằng `200` | Breaking với consumer dựa status/header |
-| Bỏ required response field | Breaking hoặc rủi ro cao |
-| Thêm optional response field | Thường compatible, nhưng strict client có thể fail |
-| Thêm response enum value | Có nguy cơ với exhaustive switch |
-| Đổi auth/permission policy | Có thể breaking về khả năng truy cập |
-| Đổi mặc định sort/pagination | Có thể breaking về hành vi dù JSON shape không đổi |
+| Removing an operation or changing GET to POST | Breaking: alters URI/method contract |
+| Changing request `quantity` from integer to string | Breaking: parsing and SDK change |
+| Adding a **required** request field | Breaking: old clients do not send it |
+| Tightening max `size` from 100 → 20 | Potentially breaking: old requests become 400 |
+| Replacing `201 + Location` with `200` | Breaking for consumers relying on status/header |
+| Removing a required response field | Breaking or high risk |
+| Adding an optional response field | Usually compatible, though strict clients may fail |
+| Adding a response enum value | Risky for exhaustive switch statements |
+| Changing auth/permission policy | Potentially breaking for accessibility |
+| Changing default sort/pagination | Behaviorally breaking even when JSON shape is unchanged |
 
-**Request và response có hướng tương thích khác nhau:** buộc client gửi thêm request field khác với server trả thêm response field. Làm rõ case nào ảnh hưởng consumer trước khi gắn nhãn “non-breaking”. Khi cố ý phá hợp đồng, cần version/migration plan, deprecation và consumer tests; không được bỏ API cũ âm thầm.
+**Requests and responses have asymmetric compatibility directions:** requiring clients to send an additional request field differs from the server returning an additional response field. Clarify which cases affect consumers before labeling a change "non-breaking". When intentionally breaking a contract, establish a versioning/migration plan, deprecation, and consumer tests; never silently drop an old API.
 
-## 12. Bảo đảm error contract không bị bỏ quên
+## 12. Ensuring Error Contracts Are Not Forgotten
 
-API spec có thể rất kỹ với 200/201 nhưng thiếu response lỗi, dẫn đến SDK không biết parse `application/problem+json`. Mỗi operation nên công bố **các lỗi có ý nghĩa thực sự**: 400, 401, 403, 404, 409, 422, 429 hoặc 5xx theo thiết kế.
+An API spec may be very thorough for 200/201 yet omit error responses, leaving SDKs unaware of how to parse `application/problem+json`. Each operation should publish **the errors that actually apply**: 400, 401, 403, 404, 409, 422, 429, or 5xx as designed.
 
-Ví dụ response:
+Response example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -447,26 +447,26 @@ Content-Type: application/problem+json
   "title": "Order conflict",
   "status": 409,
   "code": "ORDER_CONFLICT",
-  "detail": "Đơn không thể cập nhật ở trạng thái hiện tại."
+  "detail": "The order cannot be updated in its current state."
 }
 ```
 
-`type/title/status/detail` là những member thường dùng của **Problem Details (RFC 9457)**; `code` là extension do API định nghĩa. Client không nên suy retry từ chuỗi `detail`, vì text có thể đổi hoặc được dịch.
+`type/title/status/detail` are common members of **Problem Details (RFC 9457)**; `code` is an API-defined extension. Clients should not infer retry behavior from the `detail` string, because text can change or be localized.
 
-Trong Spring, cần kiểm thử **@ControllerAdvice/exception mappings và security filters**: lỗi authentication có thể được phát trước controller, nên annotations trên method **không đủ** mô tả 401/403 thực tế.
+In Spring, you must test **`@ControllerAdvice`/exception mappings and security filters**: authentication errors can be emitted before the controller, so method-level annotations are **not enough** to describe actual 401/403 behavior.
 
-## 13. Contract test: đối chiếu HTTP response với đặc tả
+## 13. Contract Tests: Verifying HTTP Responses Against the Spec
 
-**Unit test một DTO chưa đủ**. Cần gọi HTTP qua Spring MVC/security filter và kiểm tra:
+**Unit testing a DTO is not enough.** You must invoke HTTP through Spring MVC/security filters and verify:
 
-- Method/path/query parsing và validation.
-- Status/`Location`/`Content-Type`/`Cache-Control` khi contract yêu cầu.
-- Response body field/type/required/nullable.
-- Authentication/authorization và lỗi.
-- Pagination/cursor/idempotency ở điểm giao contract.
-- Biến thể body cho success và error, không chỉ happy path.
+- Method/path/query parsing and validation.
+- Status/`Location`/`Content-Type`/`Cache-Control` when required by the contract.
+- Response body fields/types/requiredness/nullability.
+- Authentication/authorization and errors.
+- Pagination/cursor/idempotency at contract boundaries.
+- Body variants for both success and error paths, not just happy paths.
 
-Ví dụ MockMvc (giả sử có security fixtures và service mock tương ứng):
+MockMvc example (assuming security fixtures and a corresponding service mock):
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -499,48 +499,48 @@ mockMvc.perform(post("/orders")
     .andExpect(status().isBadRequest());
 ```
 
-Đây là **đoạn test minh họa**, không phải class chạy độc lập. Nếu ứng dụng bật CSRF protection theo session, phải cấu hình CSRF test phù hợp. Nếu kiểm thử JWT Resource Server, dùng token/claims fixture hoặc công cụ mock JWT phù hợp thay vì chỉ `user("buyer")`.
+This is an **illustrative test snippet**, not a standalone runnable class. If the application enables session-based CSRF protection, configure CSRF tests accordingly. If testing a JWT Resource Server, use a token/claims fixture or an appropriate mock JWT tool instead of only `user("buyer")`.
 
-### Contract validator khác assertion thủ công
+### Contract Validators Differ from Manual Assertions
 
-MockMvc giúp kiểm tra behavior cụ thể; thêm một **OpenAPI response validator** có thể kiểm tra response JSON/status/media type với schema trong spec. Nhưng validator không biết rằng user B không được thấy order A trừ khi có **security test riêng**.
+MockMvc helps verify concrete behavior; adding an **OpenAPI response validator** can check response JSON/status/media types against the schemas in the spec. However, a validator does not know that user B must not see order A unless there is a **dedicated security test**.
 
-Test nên có cả **negative cases**. Một API chỉ hợp đồng-đúng ở 201 nhưng trả 500 cho input `items=[]` vẫn chưa tuân hợp đồng đã công bố về 400.
+Tests must also include **negative cases**. An API that is contract-compliant on 201 but returns 500 for `items=[]` still violates its published contract for 400.
 
-## 14. Từ spec sang test case có hệ thống
+## 14. Systematically Turning Specs into Test Cases
 
-Đừng chỉ kiểm tra happy path. Với `createOrder`, biến mỗi ràng buộc thành test độc lập:
+Do not test only the happy path. For `createOrder`, turn each constraint into an independent test:
 
-| Quy tắc contract | Test HTTP bắt buộc |
+| Contract Rule | Mandatory HTTP Test |
 |---|---|
-| `Idempotency-Key` required | Thiếu header → lỗi đã công bố |
-| `items.minItems=1`, `quantity.minimum=1` | Mảng rỗng hoặc quantity=0 → validation error |
-| `201 + Location + Order` | Kiểm tra status, URI và body thật |
-| Bearer authentication | Không token → 401; sai tenant → không lộ dữ liệu |
-| `409` conflict | Cùng key, payload khác → mã lỗi ổn định và không tạo bản ghi mới |
-| `createdAt` date-time, status enum | JSON serialize theo schema |
+| `Idempotency-Key` required | Missing header → published error |
+| `items.minItems=1`, `quantity.minimum=1` | Empty array or `quantity=0` → validation error |
+| `201 + Location + Order` | Verify actual status, URI, and body |
+| Bearer authentication | No token → 401; wrong tenant → no data leaked |
+| `409` conflict | Same key, different payload → stable error code and no new record |
+| `createdAt` date-time, status enum | JSON serializes according to schema |
 
-Schema-driven test có thể sinh nhiều input để kiểm tra kiểu dữ liệu; **business invariants** như phân quyền và chống tạo trùng vẫn cần integration tests riêng.
+Schema-driven tests can generate varied inputs to verify data types; **business invariants** such as authorization and duplicate prevention still require dedicated integration tests.
 
-## 15. Đồng bộ cả đặc tả đã phát hành với server đang chạy
+## 15. Synchronizing Both Published Specs and Running Servers
 
-Spec và source code có thể đồng bộ trong CI nhưng **deployment** lại chạy binary cũ hoặc gateway đổi path/header. Gắn build/release với version hoặc hash của OpenAPI; smoke test vài operation qua **public gateway URL**, không chỉ MockMvc. Kiểm tra đặc biệt status, `Location`, `Content-Type`, prefix và authentication ở môi trường thật.
+The spec and source code may be in sync in CI while **deployment** runs an older binary or a gateway rewrites paths/headers. Tie builds/releases to the OpenAPI version or hash; smoke-test several operations via the **public gateway URL**, not just MockMvc. Pay special attention to status, `Location`, `Content-Type`, path prefixes, and authentication in real environments.
 
-`servers.url` có thể khác staging/production; cấu hình theo environment thay vì hard-code một hostname. Với code-first, review **generated diff** như thay đổi public API. Không lấy ảnh Swagger UI hoặc checksum file YAML làm bằng chứng duy nhất cho runtime correctness.
+`servers.url` can differ across staging/production; configure it per environment rather than hard-coding one hostname. With code-first, review the **generated diff** as a public API change. Do not treat Swagger UI screenshots or YAML checksums as sole proof of runtime correctness.
 
-## 16. Chính sách PR/release để ngăn contract drift
+## 16. PR/Release Policies to Prevent Contract Drift
 
-- **API-first:** thay OpenAPI trước hoặc trong PR, regenerate interfaces/SDK, kiểm thử HTTP với bản hợp đồng đã review.
-- **Code-first:** thay controller/DTO/annotations, regenerate OpenAPI, review diff với baseline đã phát hành.
-- **Cả hai:** breaking changes cần owner/consumer approval; auth/tenant policy phải có security tests.
-- **Release:** publish spec/SDK cùng build đã qua contract tests; không triển khai behavior phá baseline ngoài kế hoạch migration.
-- **Trường hợp generator thiếu hỗ trợ:** ghi chú limitation và thêm test riêng, không chỉnh generated output âm thầm.
+- **API-first:** update OpenAPI before or within the PR, regenerate interfaces/SDKs, and run HTTP tests against the reviewed contract.
+- **Code-first:** update controllers/DTOs/annotations, regenerate OpenAPI, and review the diff against the published baseline.
+- **Both:** breaking changes require owner/consumer approval; auth/tenant policies must have security tests.
+- **Release:** publish specs/SDKs together with the build that passed contract tests; do not deploy behavior that breaks the baseline outside a migration plan.
+- **When generators lack support:** document the limitation and add targeted tests instead of silently editing generated output.
 
-**Phản mẫu:** controller đổi `201` thành `200`, test chỉ kiểm tra body không null và spec vẫn ghi `201`. Cổng kiểm thử status/header và diff hợp đồng phải khiến PR thất bại.
+**Anti-pattern:** a controller changes `201` to `200`, the test only checks that the body is non-null, and the spec still says `201`. Status/header test gates and contract diffs must fail the PR.
 
-## 17. Bài tập thực hành: cải tạo Orders API
+## 17. Practice Exercise: Refactoring the Orders API
 
-Controller hiện tại:
+Current controller:
 
 ```java
 @PostMapping("/orders")
@@ -549,37 +549,36 @@ public OrderEntity create(@RequestBody OrderEntity input) {
 }
 ```
 
-Frontend cần `201 + Location`; request có `customerId` và ít nhất một item với quantity dương; có xác thực, giới hạn đúng tenant và lỗi validation theo Problem Details. Hãy:
+Frontend expects `201 + Location`; requests have `customerId` and at least one item with a positive quantity; authentication, strict tenant scoping, and Problem Details validation errors are required. Do the following:
 
-1. Viết OpenAPI 3.1 cho POST và GET theo ID, gồm schema, security, status/error và Location.
-2. Với **API-first**, nêu nguồn authoring, review, generate, implement và CI gates; với **code-first**, đổi sang DTO + `@Valid`, xuất OpenAPI và review diff.
-3. Viết MockMvc tests cho 201/Location, body không hợp lệ, thiếu auth, sai tenant và 409.
-4. Phân loại breaking changes: thêm response field tùy chọn, thêm request field bắt buộc, đổi quantity integer sang string.
-5. Giải thích vì sao `security: bearerAuth` trong spec không thay thế authorization runtime.
+1. Write OpenAPI 3.1 for POST and GET by ID, including schemas, security, statuses/errors, and `Location`.
+2. For **API-first**, outline the authoring source, review, generation, implementation, and CI gates; for **code-first**, refactor to DTOs + `@Valid`, export OpenAPI, and review the diff.
+3. Write MockMvc tests for 201/Location, invalid body, missing auth, wrong tenant, and 409.
+4. Classify breaking changes: adding an optional response field, adding a required request field, changing `quantity` from integer to string.
+5. Explain why `security: bearerAuth` in the spec does not replace runtime authorization.
 
-**Gợi ý:** API nhiều SDK/client độc lập thường có lợi với API-first; một nhóm Spring nội bộ có thể chọn code-first. Cả hai vẫn cần HTTP tests, security tests, compatibility diff và quản lý version.
+**Hint:** APIs with multiple independent SDKs/clients often benefit from API-first; an internal Spring team may choose code-first. Both still need HTTP tests, security tests, compatibility diffs, and version management.
 
-## 18. Checklist trước khi phát hành hợp đồng OpenAPI
+## 18. Pre-Release OpenAPI Contract Checklist
 
-- [ ] Chọn rõ API-first hay code-first cho endpoint và **một nguồn authoring chủ đạo**.
-- [ ] Có baseline version đã phát hành, owner và quy trình review breaking changes.
-- [ ] Method, URI, operationId, path/query/header params đúng và ổn định.
-- [ ] Request/body schema phản ánh required/nullability/min/max/enum và runtime validation.
-- [ ] Response success có status, Content-Type, headers như Location/ETag khi cần.
-- [ ] Response lỗi có status/media type/schema và mã lỗi ổn định phù hợp.
-- [ ] Security scheme, operation requirement và quyền resource/tenant được test riêng.
-- [ ] Không lộ JPA entities, secrets, stack trace hay PII qua schema/examples/runtime.
-- [ ] OpenAPI validator/linter chạy trong CI và dùng đúng version/dialect.
-- [ ] Spec/SDK/generated code có thể tái tạo; không sửa output generated không kiểm soát.
-- [ ] CI so spec mới với published baseline và đánh dấu breaking changes.
-- [ ] Contract tests gọi HTTP thật, không chỉ so DTO hoặc đọc annotation.
-- [ ] Negative tests bao gồm 400/401/403/404/409 theo contract.
-- [ ] Integration/smoke tests kiểm tra gateway/path prefix, content negotiation và Location.
-- [ ] Spec phát hành cùng build/deploy đúng version; consumer migration có kế hoạch.
+- [ ] Clearly chose API-first or code-first per endpoint and **one primary authoring source**.
+- [ ] Published baseline version, owner, and breaking-change review process established.
+- [ ] Methods, URIs, `operationId`, and path/query/header params are accurate and stable.
+- [ ] Request/body schemas reflect requiredness/nullability/min/max/enums and runtime validation.
+- [ ] Success responses include statuses, `Content-Type`, and headers like `Location`/`ETag` where needed.
+- [ ] Error responses have appropriate statuses/media types/schemas and stable error codes.
+- [ ] Security schemes, operation requirements, and resource/tenant permissions are tested separately.
+- [ ] No JPA entities, secrets, stack traces, or PII exposed via schemas/examples/runtime.
+- [ ] OpenAPI validator/linter runs in CI with the right version/dialect.
+- [ ] Spec/SDK/generated code are reproducible; no uncontrolled edits to generated output.
+- [ ] CI diffs the new spec against the published baseline and flags breaking changes.
+- [ ] Contract tests invoke real HTTP, not just compare DTOs or read annotations.
+- [ ] Negative tests cover 400/401/403/404/409 per contract.
+- [ ] Integration/smoke tests check gateway/path prefixes, content negotiation, and `Location`.
+- [ ] Spec is released alongside the matching build/deployment; consumer migration is planned.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**API-first và code-first đều có thể tạo REST API chất lượng cao** nếu nhóm định nghĩa được **nguồn sự thật**, review thay đổi và buộc triển khai chứng minh tuân theo contract. API-first ưu tiên thống nhất với consumer trước khi code; code-first ưu tiên mô tả từ mapping/DTO thực tế. Không phương pháp nào tự loại bỏ drift.
+**Both API-first and code-first can produce high-quality REST APIs** if the team defines the **source of truth**, reviews changes, and requires the implementation to prove contract conformance. API-first prioritizes consumer alignment before coding; code-first prioritizes describing from actual mappings/DTOs. Neither approach eliminates drift automatically.
 
-Mục tiêu cuối cùng không phải tạo file OpenAPI đẹp, mà bảo đảm **những gì spec công bố là những gì client thực sự nhận được qua HTTP** — gồm status, headers, schema, lỗi và quyền truy cập. Hãy xem OpenAPI, CI compatibility checks, HTTP contract tests và security tests là **một chuỗi bằng chứng thống nhất** từ thiết kế đến phát hành.
-
+The ultimate goal is not creating a pretty OpenAPI file, but ensuring **what the spec publishes is what clients actually receive over HTTP** — including statuses, headers, schemas, errors, and access control. Treat OpenAPI, CI compatibility checks, HTTP contract tests, and security tests as **one unified chain of evidence** from design to release.

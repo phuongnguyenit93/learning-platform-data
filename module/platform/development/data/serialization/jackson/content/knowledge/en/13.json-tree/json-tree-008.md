@@ -1,13 +1,13 @@
-# Tạo và sửa `ObjectNode`, `ArrayNode`
+# Creating and Modifying `ObjectNode`, `ArrayNode`
 
-## 1. Vai trò của ObjectNode và ArrayNode trong Tree Model
+## 1. Role of ObjectNode and ArrayNode in the Tree Model
 
-Jackson Tree Model biểu diễn tài liệu JSON thành một cây các node trong bộ nhớ. `JsonNode` là kiểu cơ sở để đọc và duyệt cây. Khi cần tạo hoặc thay đổi cấu trúc, hai lớp quan trọng nhất là:
+Jackson's Tree Model represents a JSON document as a tree of nodes in memory. `JsonNode` is the base type for reading and traversing the tree. When creating or modifying structures, the two most important classes are:
 
-- **`ObjectNode`:** biểu diễn một JSON object, gồm các cặp tên thuộc tính và giá trị.
-- **`ArrayNode`:** biểu diễn một JSON array, gồm các phần tử có thứ tự.
+- **`ObjectNode`:** represents a JSON object, consisting of property name and value pairs.
+- **`ArrayNode`:** represents a JSON array, consisting of ordered elements.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -20,13 +20,13 @@ Ví dụ JSON:
 }
 ```
 
-Trong cây này, node gốc và `profile` là `ObjectNode`; `roles` là `ArrayNode`; các giá trị như `101`, `"Lan"` và `"admin"` là các node giá trị.
+In this tree, the root node and `profile` are `ObjectNode`; `roles` is `ArrayNode`; values such as `101`, `"Lan"`, and `"admin"` are value nodes.
 
-`JsonNode` cung cấp API chung để đọc, kiểm tra kiểu và duyệt. `ObjectNode` và `ArrayNode` bổ sung các thao tác thay đổi cấu trúc như thêm, thay thế, chèn và xóa. Các node giá trị như `TextNode`, `IntNode`, `BooleanNode` và `NullNode` thường được xem là bất biến; khi muốn đổi giá trị của một property, chương trình cập nhật node chứa nó.
+`JsonNode` provides the common API for reading, type-checking, and traversing. `ObjectNode` and `ArrayNode` add structural mutation operations such as adding, replacing, inserting, and removing. Value nodes such as `TextNode`, `IntNode`, `BooleanNode`, and `NullNode` are generally considered immutable; to change a property's value, the program updates the container node that holds it.
 
-## 2. Tạo node bằng ObjectMapper
+## 2. Creating nodes with ObjectMapper
 
-`ObjectMapper` cung cấp hai phương thức thuận tiện để tạo node chứa:
+`ObjectMapper` provides two convenient methods for creating container nodes:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,16 +39,16 @@ ObjectNode object = mapper.createObjectNode();
 ArrayNode array = mapper.createArrayNode();
 ```
 
-Hai node được tạo là rỗng:
+The two created nodes are empty:
 
-- `object` ban đầu tương ứng với `{}`.
-- `array` ban đầu tương ứng với `[]`.
+- `object` initially corresponds to `{}`.
+- `array` initially corresponds to `[]`.
 
-Đây là các đối tượng có thể thay đổi. Ta có thể thêm property hoặc phần tử rồi ghi cây thành JSON bằng `ObjectMapper.writeValueAsString(...)`.
+These are mutable objects. You can add properties or elements and then write the tree to JSON using `ObjectMapper.writeValueAsString(...)`.
 
-### Tạo object với các giá trị đơn
+### Creating an object with scalar values
 
-`ObjectNode.put(...)` có các overload cho những kiểu dữ liệu phổ biến:
+`ObjectNode.put(...)` has overloads for common data types:
 
 ```java
 ObjectNode user = mapper.createObjectNode();
@@ -59,11 +59,11 @@ user.put("active", true);
 user.put("score", 9.5);
 ```
 
-Jackson tạo node giá trị phù hợp với kiểu Java được truyền vào. Có thể ghi các kiểu số nguyên, số thực, boolean và chuỗi mà không cần tự tạo `IntNode`, `TextNode` hay `BooleanNode`.
+Jackson creates value nodes matching the passed Java types. You can write integers, floating-point numbers, booleans, and strings without manually instantiating `IntNode`, `TextNode`, or `BooleanNode`.
 
-### Tạo object lồng nhau
+### Creating a nested object
 
-`putObject(fieldName)` tạo một `ObjectNode` con, gắn nó vào property được chỉ định và trả về node con để tiếp tục thao tác:
+`putObject(fieldName)` creates a child `ObjectNode`, attaches it to the specified property, and returns the child node for further manipulation:
 
 ```java
 ObjectNode user = mapper.createObjectNode();
@@ -75,11 +75,11 @@ profile.put("city", "Da Nang");
 profile.put("country", "Vietnam");
 ```
 
-Sau khi gọi `putObject("profile")`, `profile` đã là một phần của cây `user`. Không cần gọi thêm `set` để gắn lại node con.
+After calling `putObject("profile")`, `profile` is already part of the `user` tree. There is no need to call `set` afterward to attach the child node.
 
-### Tạo array lồng nhau
+### Creating a nested array
 
-`putArray(fieldName)` tạo một `ArrayNode` rỗng ở property được chỉ định và trả về array để thêm phần tử:
+`putArray(fieldName)` creates an empty `ArrayNode` at the specified property and returns the array to add elements:
 
 ```java
 ArrayNode roles = user.putArray("roles");
@@ -87,49 +87,49 @@ roles.add("admin");
 roles.add("editor");
 ```
 
-Có thể kết hợp object và array nhiều cấp. Mỗi node con được tạo sẽ trở thành một phần của cây ngay khi dùng `putObject` hoặc `putArray`.
+Objects and arrays can be combined across multiple levels. Each created child node becomes part of the tree as soon as `putObject` or `putArray` is called.
 
-## 3. Thêm và thay thế property trong ObjectNode
+## 3. Adding and replacing properties in ObjectNode
 
-`ObjectNode` lưu các property theo tên. Những thao tác thường dùng gồm:
+`ObjectNode` stores properties by name. Common operations include:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `put(name, value)` | Thêm property hoặc thay giá trị hiện tại bằng node phù hợp với kiểu Java |
-| `putNull(name)` | Thêm hoặc thay property bằng JSON `null` |
-| `set(name, node)` | Gắn một `JsonNode` đã được tạo sẵn làm giá trị property |
-| `putObject(name)` | Tạo object con và trả về `ObjectNode` con |
-| `putArray(name)` | Tạo array con và trả về `ArrayNode` con |
-| `remove(name)` | Xóa property theo tên |
-| `removeAll()` | Xóa toàn bộ property của object |
+| `put(name, value)` | Adds a property or replaces the current value with a node matching the Java type |
+| `putNull(name)` | Adds or replaces a property with JSON `null` |
+| `set(name, node)` | Attaches an already created `JsonNode` as the property value |
+| `putObject(name)` | Creates a child object and returns the child `ObjectNode` |
+| `putArray(name)` | Creates a child array and returns the child `ArrayNode` |
+| `remove(name)` | Removes a property by name |
+| `removeAll()` | Removes all properties from the object |
 
-### put thêm hoặc thay thế giá trị
+### put adds or replaces a value
 
-Nếu property chưa tồn tại, `put` thêm property mới. Nếu property đã tồn tại, giá trị cũ được thay thế:
+If the property does not yet exist, `put` adds a new property. If the property already exists, the old value is replaced:
 
 ```java
 ObjectNode user = mapper.createObjectNode();
 user.put("name", "Lan");
 
-user.put("name", "Lan Nguyen"); // Thay giá trị cũ
-user.put("age", 28);             // Thêm property mới
+user.put("name", "Lan Nguyen"); // Replaces old value
+user.put("age", 28);             // Adds new property
 ```
 
-Vì `put` vừa thêm vừa thay thế, chương trình không cần kiểm tra property đã tồn tại trước khi cập nhật nếu cả hai trường hợp đều có cùng ý nghĩa.
+Because `put` both adds and replaces, the program does not need to check whether the property already exists before updating if both cases share the same intent.
 
-### putNull để ghi JSON null
+### putNull to write JSON null
 
-Khi muốn property hiện diện với giá trị JSON null, dùng `putNull`:
+When you want a property to be present with a JSON null value, use `putNull`:
 
 ```java
 user.putNull("middleName");
 ```
 
-Kết quả có property `middleName` với token JSON `null`. Điều này khác với việc không tạo property hoặc gọi `remove("middleName")`.
+The result has property `middleName` with JSON token `null`. This differs from omitting the property or calling `remove("middleName")`.
 
-### set để gắn node đã có
+### set to attach an existing node
 
-Khi giá trị đã là một `JsonNode`, dùng `set`:
+When the value is already a `JsonNode`, use `set`:
 
 ```java
 ObjectNode address = mapper.createObjectNode();
@@ -139,23 +139,23 @@ address.put("postalCode", "550000");
 user.set("address", address);
 ```
 
-`set` hữu ích khi node được tạo từ một phần khác của chương trình hoặc được lấy từ một cây đã đọc. Nếu muốn dùng cùng một node làm nhiều nhánh độc lập, nên gắn một bản sao sâu bằng `deepCopy()` để những lần chỉnh sửa về sau không vô tình tác động đến phần dữ liệu dùng chung.
+`set` is useful when a node is created in another part of the program or obtained from a parsed tree. If you want to reuse the same node across multiple independent branches, attach a deep copy using `deepCopy()` so subsequent edits do not unintentionally affect shared data.
 
-## 4. Xóa property trong ObjectNode
+## 4. Removing properties in ObjectNode
 
-`remove(name)` xóa một property. Nếu property không tồn tại, object vẫn giữ nguyên:
+`remove(name)` deletes a property. If the property does not exist, the object remains unchanged:
 
 ```java
 user.remove("temporaryToken");
 ```
 
-Nếu cần xóa toàn bộ property và đưa object về `{}`, dùng `removeAll()`:
+If you need to remove all properties and reset the object to `{}`, use `removeAll()`:
 
 ```java
 user.removeAll();
 ```
 
-Có thể kiểm tra trước khi xóa bằng `has(name)` hoặc lấy node bằng `get(name)`. Phương thức `remove` trả về node đã bị xóa nếu property tồn tại, hoặc Java null nếu không tìm thấy. Điều này hữu ích khi cần ghi nhận hoặc xử lý giá trị cũ:
+You can check before deleting using `has(name)` or get the node with `get(name)`. The `remove` method returns the removed node if the property existed, or Java null if not found. This is useful when you need to log or process the old value:
 
 ```java
 JsonNode oldValue = user.remove("status");
@@ -164,18 +164,18 @@ if (oldValue != null) {
 }
 ```
 
-Không nhầm xóa property với gán JSON null:
+Do not confuse removing a property with assigning JSON null:
 
 ```java
-user.putNull("middleName"); // Property vẫn tồn tại, giá trị là null
-user.remove("middleName"); // Property không còn trong object
+user.putNull("middleName"); // Property still exists, value is null
+user.remove("middleName"); // Property is no longer in the object
 ```
 
-Hai kết quả này có ý nghĩa khác nhau đối với API, đặc biệt khi client dùng JSON để cập nhật một phần dữ liệu.
+These two outcomes have different meanings for APIs, especially when clients use JSON to perform partial updates.
 
-## 5. Thêm phần tử vào ArrayNode
+## 5. Adding elements to ArrayNode
 
-Array có thứ tự và mỗi phần tử được truy cập bằng chỉ số bắt đầu từ 0. `ArrayNode.add(...)` thêm phần tử vào cuối mảng:
+Arrays are ordered and each element is accessed by a 0-based index. `ArrayNode.add(...)` appends an element to the end of the array:
 
 ```java
 ArrayNode roles = mapper.createArrayNode();
@@ -184,13 +184,13 @@ roles.add("editor");
 roles.add("publisher");
 ```
 
-Các overload của `add` nhận kiểu Java phổ biến như string, boolean và number. Có thể thêm JSON null bằng `addNull()`:
+Overloads of `add` accept common Java types such as string, boolean, and number. You can add JSON null using `addNull()`:
 
 ```java
 roles.addNull();
 ```
 
-Nếu đã có một node, dùng `add(JsonNode)`:
+If you already have a node, use `add(JsonNode)`:
 
 ```java
 ObjectNode role = mapper.createObjectNode();
@@ -200,7 +200,7 @@ role.put("enabled", true);
 roles.add(role);
 ```
 
-Để tạo object hoặc array trực tiếp bên trong array, dùng `addObject()` và `addArray()`:
+To create an object or array directly inside the array, use `addObject()` and `addArray()`:
 
 ```java
 ArrayNode items = mapper.createArrayNode();
@@ -214,21 +214,21 @@ tags.add("featured");
 tags.add("sale");
 ```
 
-Các node được tạo đã được thêm vào array khi phương thức trả về. Ta có thể điền nội dung ngay qua biến node con.
+The created nodes are already added to the array when the methods return. You can populate their contents immediately via the child node variables.
 
-## 6. Chèn, thay thế và xóa phần tử trong ArrayNode
+## 6. Inserting, replacing, and removing elements in ArrayNode
 
-Ngoài thêm ở cuối, `ArrayNode` hỗ trợ thao tác theo index:
+Besides appending at the end, `ArrayNode` supports index-based operations:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `add(value)` | Thêm phần tử ở cuối |
-| `insert(index, value)` | Chèn phần tử tại vị trí index, đẩy các phần tử sau sang phải |
-| `set(index, value)` | Thay thế phần tử đang có tại index |
-| `remove(index)` | Xóa phần tử tại index, các phần tử sau dịch sang trái |
-| `removeAll()` | Xóa toàn bộ phần tử |
+| `add(value)` | Appends element at the end |
+| `insert(index, value)` | Inserts element at index, shifting subsequent elements right |
+| `set(index, value)` | Replaces the existing element at index |
+| `remove(index)` | Removes element at index, shifting subsequent elements left |
+| `removeAll()` | Removes all elements |
 
-Ví dụ:
+For example:
 
 ```java
 ArrayNode numbers = mapper.createArrayNode();
@@ -240,15 +240,15 @@ numbers.set(2, 35);    // [10, 20, 35]
 numbers.remove(0);    // [20, 35]
 ```
 
-`insert` làm thay đổi vị trí các phần tử phía sau. `set` chỉ thay thế phần tử ở vị trí đã có, không chèn thêm. `remove(index)` làm giảm kích thước mảng một phần tử.
+`insert` changes the positions of subsequent elements. `set` only replaces an element at an existing position without inserting. `remove(index)` shrinks the array size by one element.
 
-Trước khi dùng index lấy hoặc thay thế phần tử, nên kiểm tra `index >= 0 && index < array.size()`. Index ngoài phạm vi có thể dẫn đến `IndexOutOfBoundsException`. Với `insert`, cần tuân theo phạm vi chèn hợp lệ từ 0 đến kích thước hiện tại của mảng.
+Before using an index to get or replace an element, check `index >= 0 && index < array.size()`. Out-of-range indices can lead to `IndexOutOfBoundsException`. For `insert`, comply with the valid insertion range from 0 to the current size of the array.
 
-Có thể xóa phần tử dựa trên nội dung bằng cách duyệt và kiểm tra từng node. Khi xóa nhiều phần tử theo index, hãy nhớ rằng các phần tử sau sẽ dịch vị trí; thường nên duyệt từ cuối mảng về đầu để tránh bỏ sót phần tử.
+You can remove elements based on content by iterating and checking each node. When removing multiple elements by index, remember that subsequent elements shift positions; it is usually better to iterate backward from the end of the array to the start to avoid skipping elements.
 
-## 7. Tạo cây JSON hoàn chỉnh
+## 7. Building a complete JSON tree
 
-Ví dụ dưới đây kết hợp object, array, object lồng nhau và giá trị null:
+The example below combines an object, an array, a nested object, and a null value:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -281,7 +281,7 @@ public class BuildJsonTree {
 }
 ```
 
-JSON được tạo có cấu trúc tương đương:
+The generated JSON has an equivalent structure:
 
 ```json
 {
@@ -297,11 +297,11 @@ JSON được tạo có cấu trúc tương đương:
 }
 ```
 
-`ObjectMapper` chịu trách nhiệm serialize cây node thành văn bản JSON hợp lệ, bao gồm dấu ngoặc, dấu phẩy, dấu nháy và escape chuỗi. Không cần nối chuỗi thủ công để tạo JSON.
+`ObjectMapper` is responsible for serializing the node tree into valid JSON text, including braces, commas, quotes, and string escaping. There is no need to concatenate strings manually to build JSON.
 
-## 8. Đọc JSON có sẵn rồi chỉnh sửa cây
+## 8. Reading existing JSON and modifying the tree
 
-Trong ứng dụng thực tế, cây thường được tạo từ JSON đầu vào. `readTree` trả về `JsonNode` vì root có thể là object, array hoặc một giá trị scalar. Chỉ ép kiểu sang `ObjectNode` sau khi kiểm tra `isObject()`:
+In real-world applications, trees are often built from input JSON. `readTree` returns `JsonNode` because the root can be an object, an array, or a scalar value. Only cast to `ObjectNode` after checking `isObject()`:
 
 ```java
 String input = """
@@ -329,7 +329,7 @@ roles.add("editor");
 String updatedJson = mapper.writeValueAsString(root);
 ```
 
-Đoạn mã giả định `roles` tồn tại và là array, vì vậy có thể ép kiểu sau khi kiểm tra dữ liệu thực tế. Với JSON không đáng tin cậy, nên kiểm tra node trước khi ép kiểu:
+This snippet assumes `roles` exists and is an array, so it casts after inspecting actual data. For untrusted JSON, check the node before casting:
 
 ```java
 JsonNode rolesNode = root.get("roles");
@@ -341,41 +341,41 @@ ArrayNode roles = (ArrayNode) rolesNode;
 roles.add("editor");
 ```
 
-Nếu property chưa có và muốn tạo array mới, dùng `putArray("roles")`. Nếu property đã có nhưng không phải array, hãy quyết định rõ có được phép thay thế giá trị cũ hay không; không nên âm thầm ghi đè dữ liệu sai kiểu nếu việc đó làm mất thông tin quan trọng.
+If the property does not yet exist and you want to create a new array, use `putArray("roles")`. If the property already exists but is not an array, decide explicitly whether overwriting the old value is allowed; do not silently overwrite wrong-type data if doing so loses important information.
 
-## 9. Thay đổi node lồng nhau một cách an toàn
+## 9. Modifying nested nodes safely
 
-Khi truy cập object con, `get` trả về Java null nếu property không tồn tại. `path` trả về `MissingNode` trong trường hợp đó. Cả hai đều cần được phân biệt với `NullNode`, tức property có mặt nhưng chứa JSON null.
+When accessing a child object, `get` returns Java null if the property does not exist. `path` returns `MissingNode` in that case. Both must be distinguished from `NullNode`, where the property is present but holds JSON null.
 
-Ví dụ lấy hoặc tạo object `profile`:
+Example retrieving or creating the `profile` object:
 
 ```java
 JsonNode profileNode = root.get("profile");
 ObjectNode profile;
 
 if (profileNode == null) {
-    // Property chưa tồn tại: tạo object mới.
+    // Property does not exist yet: create new object.
     profile = root.putObject("profile");
 } else if (profileNode.isObject()) {
-    // Đã là object: có thể chỉnh sửa trực tiếp.
+    // Already an object: can be modified directly.
     profile = (ObjectNode) profileNode;
 } else {
-    // Property có nhưng sai kiểu (có thể là null, string, array...).
+    // Property exists but has wrong type (may be null, string, array...).
     throw new IllegalArgumentException("profile must be an object");
 }
 
 profile.put("city", "Hue");
 ```
 
-Ví dụ này chọn từ chối giá trị sai kiểu. Một API khác có thể cho phép thay thế một giá trị null bằng object mới, nhưng quyết định đó nên được thể hiện rõ trong logic.
+This example chooses to reject wrong-type values. Another API might allow replacing a null value with a new object, though that decision should be made explicit in the logic.
 
-Với array lồng nhau, áp dụng cùng nguyên tắc: kiểm tra `isArray()` trước khi ép kiểu sang `ArrayNode`, sau đó kiểm tra index trước khi truy cập hoặc thay thế phần tử.
+For nested arrays, apply the same principle: check `isArray()` before casting to `ArrayNode`, then check the index before accessing or replacing elements.
 
-## 10. Sao chép cây trước khi chỉnh sửa
+## 10. Copying a tree before editing
 
-`ObjectNode` và `ArrayNode` có thể thay đổi trực tiếp. Nếu cây gốc còn được dùng ở nơi khác, chỉnh sửa node gốc sẽ làm nơi giữ tham chiếu đến cùng node quan sát được thay đổi.
+`ObjectNode` and `ArrayNode` can be modified in place. If the original tree is still used elsewhere, mutating the original node causes any code holding references to the same node to see the changes.
 
-Khi cần giữ nguyên bản gốc, dùng `deepCopy()`:
+When you need to preserve the original, use `deepCopy()`:
 
 ```java
 ObjectNode original = mapper.createObjectNode();
@@ -392,11 +392,11 @@ System.out.println(original.path("profile").path("city").asText());
 // Da Nang
 ```
 
-`deepCopy()` sao chép cả các node con, vì vậy việc sửa object lồng nhau trong bản sao không làm thay đổi cây gốc. Với cây lớn, bản sao sâu cần thêm bộ nhớ; chỉ tạo bản sao khi thực sự cần hai phiên bản độc lập.
+`deepCopy()` copies child nodes as well, so modifying a nested object in the copy does not mutate the original tree. For large trees, a deep copy requires extra memory; only create copies when two independent versions are genuinely needed.
 
-## 11. Duyệt ObjectNode và ArrayNode
+## 11. Iterating over ObjectNode and ArrayNode
 
-Có thể duyệt tên property và node tương ứng bằng `fields()`:
+You can iterate over property names and corresponding nodes using `fields()`:
 
 ```java
 Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
@@ -406,7 +406,7 @@ while (fields.hasNext()) {
 }
 ```
 
-`fieldNames()` chỉ trả về tên property. Với array, có thể duyệt trực tiếp từng node:
+`fieldNames()` returns only property names. With an array, you can iterate directly over each node:
 
 ```java
 for (JsonNode role : roles) {
@@ -416,20 +416,20 @@ for (JsonNode role : roles) {
 }
 ```
 
-Các node trong array có thể thuộc nhiều kiểu khác nhau. Nếu cấu trúc không cố định, hãy kiểm tra `isObject()`, `isArray()`, `isTextual()`, `isNumber()` hoặc `isNull()` trước khi xử lý.
+Nodes in an array can belong to different types. If the structure is not fixed, check `isObject()`, `isArray()`, `isTextual()`, `isNumber()`, or `isNull()` before processing.
 
-Nếu cần sửa array trong khi duyệt, tránh thay đổi cấu trúc một cách tùy tiện trong vòng lặp đang dùng iterator. Có thể duyệt bằng index từ cuối về đầu khi xóa phần tử, hoặc thu thập các vị trí cần xóa trước rồi thực hiện thao tác sau.
+If you need to modify an array while iterating, avoid mutating the structure arbitrarily inside a loop using an iterator. You can iterate by index from the end backward when deleting elements, or collect positions to delete first and perform operations afterward.
 
-## 12. Kết hợp ObjectNode và ArrayNode với data binding
+## 12. Combining ObjectNode and ArrayNode with data binding
 
-Tree Model có thể kết hợp với POJO hoặc record. Khi một nhánh JSON có cấu trúc ổn định, có thể chuyển nhánh đó thành kiểu Java bằng `treeToValue`:
+The Tree Model can be combined with POJOs or records. When a JSON branch has a stable structure, you can convert that branch into a Java type using `treeToValue`:
 
 ```java
 JsonNode orderNode = root.path("order");
 Order order = mapper.treeToValue(orderNode, Order.class);
 ```
 
-Theo chiều ngược lại, có thể chuyển đối tượng Java thành cây bằng `valueToTree` rồi bổ sung các field linh hoạt:
+In the reverse direction, you can convert a Java object into a tree with `valueToTree` and then add flexible fields:
 
 ```java
 Order order = new Order("O-100", 250000);
@@ -438,11 +438,11 @@ response.put("source", "mobile-app");
 response.putArray("warnings").add("address-not-verified");
 ```
 
-Cách kết hợp này hữu ích khi phần lớn dữ liệu có schema rõ ràng nhưng response cần một số metadata hoặc field động.
+This combination is useful when most data follows a clear schema while the response requires some metadata or dynamic fields.
 
-## 13. Ghi cây JSON ra chuỗi hoặc luồng
+## 13. Writing the JSON tree to a string or stream
 
-Sau khi tạo hoặc chỉnh sửa xong, dùng `ObjectMapper` để ghi cây:
+Once creation or editing is complete, use `ObjectMapper` to write the tree:
 
 ```java
 String compactJson = mapper.writeValueAsString(root);
@@ -451,7 +451,7 @@ String prettyJson = mapper.writerWithDefaultPrettyPrinter()
         .writeValueAsString(root);
 ```
 
-Nếu cần ghi trực tiếp ra file hoặc `OutputStream`, có thể dùng `writeValue`:
+If you need to write directly to a file or `OutputStream`, you can use `writeValue`:
 
 ```java
 try (OutputStream output = Files.newOutputStream(Path.of("user.json"))) {
@@ -459,50 +459,50 @@ try (OutputStream output = Files.newOutputStream(Path.of("user.json"))) {
 }
 ```
 
-Khi tự mở stream, hãy đóng tài nguyên bằng `try-with-resources`. Nếu stream do framework hoặc thành phần khác quản lý, cần xác định rõ ai sở hữu và đóng stream trước khi chuyển nó cho Jackson.
+When opening a stream yourself, close the resource with `try-with-resources`. If the stream is managed by a framework or another component, clarify who owns and closes the stream before passing it to Jackson.
 
-## 14. Những lỗi thường gặp
+## 14. Common pitfalls
 
-### Ép kiểu khi chưa kiểm tra loại node
+### Casting without checking node type
 
-Không ép một `JsonNode` bất kỳ sang `ObjectNode` hoặc `ArrayNode`. JSON đầu vào có thể chứa scalar, null hoặc kiểu node khác. Hãy kiểm tra `isObject()` hoặc `isArray()` trước.
+Do not cast an arbitrary `JsonNode` to `ObjectNode` or `ArrayNode`. Input JSON may contain a scalar, null, or another node type. Check `isObject()` or `isArray()` first.
 
-### Nhầm property bị thiếu với property null
+### Confusing a missing property with a null property
 
-`get(name) == null` thường có nghĩa property không tồn tại. Nếu property tồn tại với JSON null, `get(name)` trả về `NullNode`. Khi cập nhật, hãy quyết định rõ muốn giữ null hay xóa hẳn property.
+`get(name) == null` typically means the property does not exist. If the property exists with JSON null, `get(name)` returns `NullNode`. When updating, decide explicitly whether to keep null or delete the property entirely.
 
-### Dùng set để biểu diễn null mà không rõ ý định
+### Using set to represent null without clear intent
 
-Khi muốn ghi JSON null, `putNull(name)` thể hiện ý định rõ ràng. Khi muốn gắn một node có sẵn, dùng `set(name, node)`. Tránh truyền một tham chiếu Java null vào API khi mục tiêu là tạo token JSON null.
+When you want to write JSON null, `putNull(name)` expresses intent clearly. When you want to attach an existing node, use `set(name, node)`. Avoid passing a Java null reference to an API when the goal is creating a JSON null token.
 
-### Nhầm insert với set trong ArrayNode
+### Confusing insert with set in ArrayNode
 
-`insert(index, value)` làm array tăng kích thước và đẩy phần tử phía sau. `set(index, value)` thay phần tử tại vị trí hiện có. Chọn sai phương thức có thể làm thay đổi thứ tự hoặc kích thước mảng.
+`insert(index, value)` grows the array and shifts subsequent elements. `set(index, value)` replaces the element at an existing position. Choosing the wrong method alters array ordering or size.
 
-### Sửa cây gốc ngoài ý muốn
+### Mutating the original tree unintentionally
 
-Nếu nhiều thành phần đang giữ tham chiếu đến cùng một node, chỉnh sửa node đó sẽ ảnh hưởng đến tất cả nơi dùng chung tham chiếu. Dùng `deepCopy()` khi cần bản sao độc lập.
+If multiple components hold references to the same node, modifying that node affects every place sharing the reference. Use `deepCopy()` when an independent copy is required.
 
-### Tự ghép chuỗi JSON
+### Concatenating JSON strings manually
 
-Không nối chuỗi thủ công để tạo JSON. Dữ liệu có dấu nháy, dấu gạch chéo ngược hoặc ký tự điều khiển cần escape đúng cách. Dùng `ObjectNode`, `ArrayNode`, `ObjectMapper` hoặc `JsonGenerator` để Jackson đảm nhiệm cú pháp.
+Do not concatenate strings manually to construct JSON. Data with quotes, backslashes, or control characters must be escaped properly. Use `ObjectNode`, `ArrayNode`, `ObjectMapper`, or `JsonGenerator` so Jackson handles syntax.
 
-## 15. Tổng kết API thường dùng
+## 15. Summary of commonly used APIs
 
-| Nhu cầu | ObjectNode | ArrayNode |
+| Need | ObjectNode | ArrayNode |
 |---|---|---|
-| Tạo node | `mapper.createObjectNode()` | `mapper.createArrayNode()` |
-| Thêm giá trị đơn | `put(name, value)` | `add(value)` |
-| Ghi null | `putNull(name)` | `addNull()` |
-| Gắn node có sẵn | `set(name, node)` | `add(node)` |
-| Tạo node con | `putObject(name)`, `putArray(name)` | `addObject()`, `addArray()` |
-| Thay thế | `put` hoặc `set` theo tên | `set(index, value)` |
-| Chèn | Không áp dụng theo index | `insert(index, value)` |
-| Xóa | `remove(name)`, `removeAll()` | `remove(index)`, `removeAll()` |
-| Sao chép sâu | `deepCopy()` | `deepCopy()` |
+| Create node | `mapper.createObjectNode()` | `mapper.createArrayNode()` |
+| Add scalar value | `put(name, value)` | `add(value)` |
+| Write null | `putNull(name)` | `addNull()` |
+| Attach existing node | `set(name, node)` | `add(node)` |
+| Create child node | `putObject(name)`, `putArray(name)` | `addObject()`, `addArray()` |
+| Replace | `put` or `set` by name | `set(index, value)` |
+| Insert | Not applicable by index | `insert(index, value)` |
+| Remove | `remove(name)`, `removeAll()` | `remove(index)`, `removeAll()` |
+| Deep copy | `deepCopy()` | `deepCopy()` |
 
-`ObjectNode` là công cụ để quản lý các property có tên; `ArrayNode` là công cụ để quản lý danh sách phần tử có thứ tự. Khi nắm rõ API tạo, thêm, thay thế, chèn và xóa, có thể xây dựng hoặc chỉnh sửa JSON phức tạp mà không phải tạo trước một hệ thống POJO cho toàn bộ cấu trúc.
+`ObjectNode` is the tool for managing named properties; `ArrayNode` is the tool for managing ordered element lists. Once you know the APIs for creating, adding, replacing, inserting, and removing, you can build or modify complex JSON without having to create a hierarchy of POJOs for the entire structure beforehand.
 
-## 16. Kết luận
+## 16. Conclusion
 
-`ObjectNode` và `ArrayNode` là hai kiểu node có thể thay đổi trong Jackson Tree Model. Dùng `ObjectMapper.createObjectNode()` và `createArrayNode()` để tạo cây mới; dùng `put`, `putNull`, `set`, `putObject` và `putArray` để xây dựng object; dùng `add`, `insert`, `set` và `remove` để thao tác với array. Khi chỉnh sửa JSON đã đọc, cần kiểm tra loại node và phân biệt property thiếu với giá trị null. Dùng `deepCopy()` nếu cần giữ nguyên bản gốc, rồi ghi kết quả bằng `ObjectMapper` để tạo JSON hợp lệ.
+`ObjectNode` and `ArrayNode` are the two mutable node types in the Jackson Tree Model. Use `ObjectMapper.createObjectNode()` and `createArrayNode()` to create new trees; use `put`, `putNull`, `set`, `putObject`, and `putArray` to construct objects; use `add`, `insert`, `set`, and `remove` to work with arrays. When modifying parsed JSON, check node types and distinguish missing properties from null values. Use `deepCopy()` if you need to preserve the original, then write the result with `ObjectMapper` to produce valid JSON.

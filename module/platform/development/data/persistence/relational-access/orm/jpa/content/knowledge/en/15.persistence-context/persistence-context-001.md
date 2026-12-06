@@ -1,37 +1,37 @@
-# Định danh duy nhất của entity trong cùng ngữ cảnh lưu trữ
+# Unique Entity Identity Within the Same Persistence Context
 
-Một điểm khác biệt quan trọng giữa **JPA (Jakarta Persistence)** và thao tác JDBC thuần là JPA không chỉ chuyển một hàng trong database thành một đối tượng Java rồi trả về. JPA còn quản lý **identity** (định danh) và **trạng thái** của các entity trong một **persistence context** (ngữ cảnh lưu trữ).
+An important difference between **JPA (Jakarta Persistence)** and plain JDBC operations is that JPA does not merely convert a database row into a Java object and return it. JPA also manages the **identity** and **state** of entities within a **persistence context**.
 
-Giả sử ứng dụng thực hiện hai lần:
+Suppose an application executes twice:
 
 ```java
 Customer first = entityManager.find(Customer.class, 42L);
 Customer second = entityManager.find(Customer.class, 42L);
 ```
 
-Nếu cùng một `EntityManager` với persistence context đang hoạt động và hàng tương ứng tồn tại, JPA duy trì quy tắc cốt lõi: **cùng một định danh entity trong cùng persistence context tương ứng với một managed entity instance duy nhất**. Vì vậy, khi cả hai lời gọi trả về entity đó, ta có thể kỳ vọng:
+If the same `EntityManager` with an active persistence context is used and the corresponding row exists, JPA maintains a core rule: **the same entity identity within the same persistence context corresponds to a single managed entity instance**. Therefore, when both calls return that entity, you can expect:
 
 ```java
 first == second // true
 ```
 
-Điều này không đồng nghĩa toàn bộ ứng dụng có một `Customer` duy nhất cho ID 42. Khi sử dụng persistence context khác, ta có thể nhận một Java object khác, dù cả hai object biểu diễn **cùng một hàng database**.
+This does not mean the entire application has a single `Customer` for ID 42. When using a different persistence context, you may receive a different Java object, even though both objects represent **the same database row**.
 
-Bài học phân tích chính xác phạm vi của tính duy nhất này, liên hệ với `find()`, JPQL, entity reference/proxy, `persist()`, `merge()`, `detach()`, `clear()` và các mô hình quản lý transaction. Hiểu nguyên tắc này giúp tránh lỗi mất cập nhật, đồng nhất sai các instance và sử dụng entity detached như thể chúng vẫn đang managed.
+This lesson analyzes the exact scope of this uniqueness, how it relates to `find()`, JPQL, entity references/proxies, `persist()`, `merge()`, `detach()`, `clear()`, and transaction management models. Understanding this principle helps prevent lost updates, misidentifying instances, and using detached entities as if they were still managed.
 
-## 1. Ba loại “đồng nhất” cần phân biệt
+## 1. Three Kinds of "Identity" to Distinguish
 
-Khi nói hai entity “giống nhau”, ta cần xác định đang so sánh khía cạnh gì.
+When saying two entities are "the same", you need to specify which aspect is being compared.
 
-### 1.1. Đồng nhất tham chiếu Java
+### 1.1. Java Reference Identity
 
 ```java
 a == b
 ```
 
-Biểu thức này kiểm tra liệu `a` và `b` có tham chiếu tới **cùng một object trong JVM** hay không.
+This expression checks whether `a` and `b` refer to **the same object in the JVM**.
 
-Ví dụ:
+For example:
 
 ```java
 Customer a = new Customer("Nguyễn An");
@@ -40,18 +40,18 @@ Customer b = a;
 System.out.println(a == b); // true
 ```
 
-Nếu tạo object mới:
+If a new object is created:
 
 ```java
 Customer c = new Customer("Nguyễn An");
 System.out.println(a == c); // false
 ```
 
-Dù dữ liệu hiển thị giống nhau, chúng vẫn là hai object Java.
+Even though the displayed data is identical, they are still two Java objects.
 
-### 1.2. Đồng nhất định danh persistent entity
+### 1.2. Persistent Entity Identity
 
-Một entity JPA có khóa chính được ánh xạ bằng `@Id`, `@EmbeddedId` hoặc `@IdClass`. Ví dụ:
+A JPA entity has a primary key mapped using `@Id`, `@EmbeddedId`, or `@IdClass`. For example:
 
 ```java
 @Entity
@@ -63,38 +63,38 @@ public class Customer {
 }
 ```
 
-Hai object `Customer` có cùng primary key có thể đại diện cho **cùng entity identity ở tầng persistence**, ngay cả khi chúng là hai Java object khác nhau được tải từ hai persistence context.
+Two `Customer` objects with the same primary key can represent **the same entity identity at the persistence layer**, even when they are two different Java objects loaded from two persistence contexts.
 
-Ở mức ý tưởng, định danh persistent phụ thuộc vào **loại entity và giá trị khóa chính** trong phạm vi persistence unit và dữ liệu mà nó quản lý; không được suy rằng số `42` tự nó đủ phân biệt mọi entity. `Customer #42` và `Order #42` là hai entity identity khác nhau.
+Conceptually, persistent identity depends on **the entity type and primary key value** within the scope of the persistence unit and the data it manages; you must not assume that the number `42` alone is enough to distinguish every entity. `Customer #42` and `Order #42` are two different entity identities.
 
-### 1.3. Bình đẳng theo `equals()`
+### 1.3. Equality According to `equals()`
 
 ```java
 a.equals(b)
 ```
 
-Kết quả tùy cách class định nghĩa `equals()`.
+The result depends on how the class defines `equals()`.
 
-- Nếu không override `equals()`, behavior kế thừa từ `Object` thường tương đương đồng nhất tham chiếu.
-- Nếu override theo khóa chính, hai instance khác tham chiếu có thể được coi là bằng nhau.
-- Nếu override theo business key, sự bằng nhau còn có thể phụ thuộc quy tắc nghiệp vụ, kể cả trước khi có database ID.
+- If `equals()` is not overridden, the behavior inherited from `Object` is usually equivalent to reference identity.
+- If overridden based on the primary key, two instances with different references may be considered equal.
+- If overridden based on a business key, equality may also depend on business rules, even before a database ID exists.
 
-**JPA quản lý tính duy nhất của managed instance theo entity identity; JPA không tự quy định rằng mọi class entity phải dùng một cách viết `equals()/hashCode()` duy nhất.**
+**JPA manages the uniqueness of managed instances by entity identity; JPA does not prescribe that every entity class must use a single way of writing `equals()/hashCode()`.**
 
-| Phép kiểm tra | Câu hỏi được trả lời | Phạm vi |
+| Check | Question Answered | Scope |
 | --- | --- | --- |
-| `a == b` | Có cùng object Java không? | Trong JVM |
-| Hai identity persistent có khớp? | Có cùng loại entity và cùng primary key không? | Theo mapping/persistence unit |
-| `a.equals(b)` | Class cho rằng hai object bằng nhau không? | Do implementation `equals()` |
-| Hai hàng có cùng dữ liệu? | Các cột đang có giá trị giống nhau không? | Dữ liệu quan hệ tại thời điểm xét |
+| `a == b` | Are they the same Java object? | Within the JVM |
+| Do two persistent identities match? | Do they have the same entity type and the same primary key? | According to mapping/persistence unit |
+| `a.equals(b)` | Does the class consider the two objects equal? | Determined by the `equals()` implementation |
+| Do two rows have the same data? | Do the columns currently have identical values? | Relational data at the time of inspection |
 
-Trộn lẫn bốn điều này là nguồn gốc của nhiều lỗi khi làm việc với entity JPA.
+Mixing up these four things is the source of many bugs when working with JPA entities.
 
-## 2. Persistence context thực chất quản lý gì?
+## 2. What Does a Persistence Context Actually Manage?
 
-**Persistence context** là tập các entity instance được JPA provider quản lý cùng với identity và state tương ứng. Có thể hình dung nó như một bảng tra cứu identity trong bộ nhớ, thường gọi là **identity map** hoặc **first-level cache**.
+A **persistence context** is the set of entity instances managed by a JPA provider together with their corresponding identities and state. You can picture it as an in-memory identity lookup table, often called an **identity map** or **first-level cache**.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
                  EntityManager
@@ -107,43 +107,43 @@ Sơ đồ khái niệm:
         │  (Order,    ID=42) → object C     │
         └──────────────────────────────────┘
                    │         ▲
-                   │ SQL     │ dữ liệu hàng
+                   │ SQL     │ row data
                    ▼         │
                  Database
 ```
 
-Trong cùng context:
+Within the same context:
 
-- Tra `Customer #42` trả về **managed instance A** nếu nó đang được quản lý.
-- Tra lại `Customer #42` không tạo một **managed Customer instance thứ hai** đại diện cùng identity.
-- `Customer #73` là identity khác, nên được biểu diễn bởi instance B.
-- `Order #42` cũng là identity khác với `Customer #42`, nên được biểu diễn bởi instance C.
+- Looking up `Customer #42` returns **managed instance A** if it is currently managed.
+- Looking up `Customer #42` again does not create a **second managed Customer instance** representing the same identity.
+- `Customer #73` is a different identity, so it is represented by instance B.
+- `Order #42` is also a different identity from `Customer #42`, so it is represented by instance C.
 
-Đây là **mô hình tư duy**, không phải yêu cầu provider phải cài đặt đúng một `HashMap` hoặc một cấu trúc dữ liệu cụ thể. Provider có thể dùng nhiều cấu trúc nội bộ để quản lý state, proxies, snapshots và dirty checking.
+This is a **mental model**, not a requirement that providers implement a specific `HashMap` or a single specific data structure. Providers may use multiple internal structures to manage state, proxies, snapshots, and dirty checking.
 
-### Tại sao tính duy nhất quan trọng?
+### Why Is Uniqueness Important?
 
-Nếu trong một context có hai managed object khác nhau cùng đại diện `Customer #42`:
+If a single context contained two different managed objects both representing `Customer #42`:
 
 ```text
 Customer A: id=42, name="Nguyễn An"
 Customer B: id=42, name="Trần Bình"
 ```
 
-thì khi flush, provider sẽ phải giải quyết hai phiên bản state mâu thuẫn của cùng một identity. Quy tắc **một managed instance cho một identity** tránh việc provider phải tự suy đoán object nào mới là đại diện đúng trong phạm vi context.
+then upon flush, the provider would have to resolve two conflicting state versions of the same identity. The rule of **one managed instance per identity** avoids forcing the provider to guess which object is the right representative within the context.
 
-Đặc điểm này hỗ trợ:
+This characteristic supports:
 
-1. **Tính nhất quán tham chiếu trong bộ nhớ:** các đường truy cập cùng entity identity gặp lại cùng managed instance.
-2. **Dirty checking:** provider theo dõi một đại diện được quản lý của entity và phát hiện thay đổi ở state.
-3. **Quan hệ giữa entity:** nhiều association có thể tham chiếu cùng một object managed.
-4. **Tránh tạo lại object không cần thiết:** nếu entity đã managed, query có thể dùng instance đang tồn tại.
+1. **In-memory reference consistency:** different navigation paths accessing the same entity identity encounter the same managed instance.
+2. **Dirty checking:** the provider tracks a single managed representative of an entity and detects state changes.
+3. **Relationships between entities:** multiple associations can reference the same managed object.
+4. **Avoiding unnecessary object creation:** if an entity is already managed, a query can reuse the existing instance.
 
-Nó **không** tự thay thế transaction isolation, optimistic locking hoặc cơ chế đồng bộ giữa các tiến trình.
+It does **not** by itself replace transaction isolation, optimistic locking, or synchronization mechanisms across processes.
 
-## 3. Một entity minh họa xuyên suốt
+## 3. A Running Illustrative Entity
 
-Ví dụ `Customer`:
+Example `Customer`:
 
 ```java
 import jakarta.persistence.Column;
@@ -169,7 +169,7 @@ public class Customer {
     private long version;
 
     protected Customer() {
-        // JPA khởi tạo entity khi cần.
+        // JPA instantiates the entity when needed.
     }
 
     public Customer(String fullName) {
@@ -197,19 +197,19 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-- `id` xác định persistent identity trong database.
-- `version` hỗ trợ optimistic locking đối với các thay đổi có versioning phù hợp.
-- `fullName` là state nghiệp vụ được ánh xạ.
-- No-args constructor `protected` cho phép JPA provider khởi tạo entity theo hợp đồng thông thường của chuẩn.
-- Constructor nghiệp vụ kiểm tra dữ liệu khi ứng dụng tạo Customer mới.
+- `id` identifies the persistent identity in the database.
+- `version` supports optimistic locking for appropriately versioned changes.
+- `fullName` is the mapped business state.
+- The `protected` no-args constructor allows the JPA provider to instantiate the entity under the standard contract.
+- The business constructor validates data when the application creates a new Customer.
 
-`@Version` được giới thiệu để minh họa rằng **identity trong persistence context và khả năng phát hiện cập nhật đồng thời là hai cơ chế khác nhau**. Có thể hiểu ví dụ định danh ngay cả khi một entity không dùng versioning.
+`@Version` is introduced to illustrate that **identity within a persistence context and concurrent update detection are two separate mechanisms**. You can understand the identity example even when an entity does not use versioning.
 
-## 4. `find()` hai lần trong cùng context: cùng instance
+## 4. Calling `find()` Twice in the Same Context: Same Instance
 
-Một ví dụ resource-local đơn giản:
+A simple resource-local example:
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -227,43 +227,43 @@ try {
 }
 ```
 
-Giả sử hàng `customers.id = 42` tồn tại và cả hai lời gọi dùng cùng persistence context:
+Assuming the row `customers.id = 42` exists and both calls use the same persistence context:
 
-- Lần đầu provider có thể truy vấn DB hoặc dùng cache để lấy state, sau đó quản lý instance.
-- Lần thứ hai entity cùng identity đã managed, nên provider trả lại instance đó.
-- Hai biến Java trỏ đến cùng object.
+- On the first call, the provider may query the DB or use a cache to retrieve the state, then manage the instance.
+- On the second call, the entity with the same identity is already managed, so the provider returns that instance.
+- Both Java variables point to the same object.
 
-Điều cần nhớ:
+Key takeaway:
 
-**Bảo đảm quan trọng là tính duy nhất của instance managed, không phải một con số cố định về số câu SQL.**
+**The important guarantee is the uniqueness of the managed instance, not a fixed number of SQL statements.**
 
-Lần đầu `find()` có thể cần SQL, có thể tận dụng cache cấp hai, hoặc có trạng thái đã được nạp bởi thao tác khác. Ngoài ra, cơ chế provider có thể phải làm việc với proxies hoặc thông tin lifecycle riêng. Vì thế, không thể đếm chắc chắn số query chỉ từ hai lệnh Java mà không xét bối cảnh.
+The first `find()` might require SQL, might leverage a second-level cache, or might find state already loaded by another operation. Additionally, provider internals may have to deal with proxies or lifecycle metadata. Therefore, you cannot reliably count queries from two Java statements alone without considering context.
 
-### Nếu ID không tồn tại?
+### What If the ID Does Not Exist?
 
 ```java
 Customer missing = em.find(Customer.class, 999999L);
-// Thông thường trả về null nếu không tìm thấy entity.
+// Normally returns null if the entity is not found.
 ```
 
-Khi `find()` trả về `null`, không có managed Customer instance tương ứng để so sánh identity. Đừng diễn giải `null == null` thành một chứng minh về identity map.
+When `find()` returns `null`, there is no managed Customer instance to compare identity against. Do not interpret `null == null` as proof of an identity map.
 
-### Nếu một instance đã được quản lý từ trước?
+### What If an Instance Is Already Managed?
 
 ```java
 Customer customer = em.find(Customer.class, 42L);
 
 Customer again = em.find(Customer.class, 42L);
-// again là cùng managed instance với customer.
+// again is the same managed instance as customer.
 ```
 
-Điều này vẫn đúng dù trước đó entity được tải qua JPQL, association hoặc thao tác JPA khác trong cùng context, miễn là kết quả biểu diễn cùng persistent identity.
+This remains true even if the entity was previously loaded via JPQL, an association, or another JPA operation in the same context, provided the result represents the same persistent identity.
 
-## 5. `find()` và JPQL có cùng identity map không?
+## 5. Do `find()` and JPQL Share the Same Identity Map?
 
-Có. Persistence context không phải một cache riêng cho từng loại truy vấn. Một entity `Customer #42` được trả về từ các truy vấn khác nhau trong cùng context vẫn là **cùng managed instance**.
+Yes. A persistence context is not a separate cache per query type. A `Customer #42` entity returned from different queries within the same context is still **the same managed instance**.
 
-Ví dụ:
+For example:
 
 ```java
 Customer first = em.find(Customer.class, 42L);
@@ -277,9 +277,9 @@ Customer second = em.createQuery(
 System.out.println(first == second); // true
 ```
 
-Giả sử entity tồn tại, cùng `EntityManager` và context chưa bị clear/detach, cả hai lối truy vấn tương ứng một identity.
+Assuming the entity exists, the `EntityManager` is the same, and the context has not been cleared/detached, both retrieval paths correspond to one identity.
 
-Điều tương tự có thể xảy ra khi cùng entity được gặp lại qua các association:
+The same thing can happen when the same entity is encountered again through associations:
 
 ```java
 Order order1 = em.find(Order.class, 101L);
@@ -289,11 +289,11 @@ Customer customer1 = order1.getCustomer();
 Customer customer2 = order2.getCustomer();
 ```
 
-Nếu cả hai Order tham chiếu `Customer #42` trong cùng context, persistence context quản lý một Customer identity tương ứng. Provider có thể dùng reference/proxy tùy chiến lược lazy loading, nhưng không nên hình dung mỗi đường điều hướng tự tạo một managed entity độc lập cho cùng hàng.
+If both Orders reference `Customer #42` in the same context, the persistence context manages one corresponding Customer identity. The provider may use a reference/proxy depending on lazy loading strategy, but you should not imagine each navigation path creating an independent managed entity for the same row.
 
-### Kết quả JPQL có thể chứa tham chiếu lặp
+### JPQL Results Can Contain Duplicate References
 
-Giả sử một Customer có ba Order. JPQL:
+Suppose one Customer has three Orders. JPQL:
 
 ```java
 List<Customer> results = em.createQuery(
@@ -304,14 +304,14 @@ List<Customer> results = em.createQuery(
  .getResultList();
 ```
 
-Tùy ngữ nghĩa truy vấn và phiên bản provider, kết quả có thể phản ánh nhiều hàng join cho cùng root Customer nếu không sử dụng xử lý loại trùng thích hợp. **Tính duy nhất của managed instance không có nghĩa một `List` kết quả luôn chứa mỗi entity đúng một lần.**
+Depending on query semantics and provider version, the result may reflect multiple joined rows for the same root Customer if appropriate deduplication is not used. **Managed instance uniqueness does not mean a result `List` always contains each entity exactly once.**
 
-Ta cần phân biệt:
+You need to distinguish:
 
-- **Unique managed instance:** cùng identity → một Java object managed trong context.
-- **Unique list element:** query result có thể có lặp các tham chiếu tới object đó khi phép JOIN tạo nhiều kết quả.
+- **Unique managed instance:** same identity → one managed Java object in the context.
+- **Unique list element:** query results can contain repeated references to that object when a JOIN produces multiple rows.
 
-Khi cần loại trùng kết quả theo entity, có thể dùng JPQL `DISTINCT`:
+When deduplicating results by entity is needed, you can use JPQL `DISTINCT`:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -320,11 +320,11 @@ List<Customer> customers = em.createQuery(
 ).getResultList();
 ```
 
-Cách provider tạo SQL hoặc xử lý DISTINCT có thể khác nhau, nhưng ý định ở mức JPQL là loại các kết quả trùng tương ứng.
+How the provider generates SQL or processes DISTINCT may vary, but the intent at the JPQL level is to eliminate corresponding duplicate results.
 
-## 6. Tính duy nhất giúp dirty checking như thế nào?
+## 6. How Does Uniqueness Help Dirty Checking?
 
-Giả sử:
+Suppose:
 
 ```java
 em.getTransaction().begin();
@@ -335,14 +335,14 @@ Customer second = em.find(Customer.class, 42L);
 first.rename("Nguyễn An Mới");
 
 System.out.println(second.getFullName());
-// Nguyễn An Mới, vì first và second là cùng object managed.
+// Nguyễn An Mới, because first and second are the same managed object.
 
 em.getTransaction().commit();
 ```
 
-Hai biến trỏ đến cùng object. Khi method `rename()` sửa `fullName`, đọc lại qua `second` sẽ thấy thay đổi trong bộ nhớ mà không cần một bước đồng bộ hai object.
+Both variables point to the same object. When `rename()` modifies `fullName`, reading through `second` sees the change in memory without needing a synchronization step between two objects.
 
-Đến lúc flush/commit, provider có thể phát hiện state persistent bị thay đổi và tạo `UPDATE` tương ứng:
+At flush/commit time, the provider can detect that persistent state has changed and generate the corresponding `UPDATE`:
 
 ```sql
 UPDATE customers
@@ -350,24 +350,24 @@ SET full_name = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-SQL là minh họa cho optimistic locking; cấu trúc thực tế phụ thuộc provider, dialect, mapping và những cột được cập nhật.
+The SQL illustrates optimistic locking; the actual statement depends on the provider, dialect, mapping, and which columns are updated.
 
-### Một identity map không phải cơ chế chống ghi đè xuyên transaction
+### An Identity Map Is Not a Cross-Transaction Overwrite Protection Mechanism
 
-Nếu hai context khác nhau đồng thời quản lý `Customer #42`, mỗi context có bản state riêng. Một context đổi tên thành A, context khác đổi tên thành B. Việc mỗi context chỉ giữ một instance không giải quyết xung đột liên context.
+If two different contexts concurrently manage `Customer #42`, each context has its own copy of the state. One context changes the name to A, the other changes the name to B. Having each context hold only one instance does not resolve inter-context conflicts.
 
-Đó là lý do các ứng dụng cần:
+That is why applications need:
 
-- Transaction phù hợp.
-- Mức isolation và ràng buộc DB theo nghiệp vụ.
-- `@Version` nếu cần optimistic locking.
-- Hoặc pessimistic lock khi thao tác phải được tuần tự hóa.
+- Appropriate transactions.
+- Isolation levels and DB constraints aligned with business rules.
+- `@Version` if optimistic locking is needed.
+- Or pessimistic locking when operations must be serialized.
 
-**Identity map giải quyết tính đồng nhất trong một context; concurrency control giải quyết sự tương tác giữa các context/transaction.**
+**An identity map solves identity consistency within a single context; concurrency control solves interaction across contexts/transactions.**
 
-## 7. Hai `EntityManager`: cùng hàng DB, có thể khác object Java
+## 7. Two `EntityManager`s: Same DB Row, Potentially Different Java Objects
 
-Ví dụ:
+For example:
 
 ```java
 EntityManager em1 = entityManagerFactory.createEntityManager();
@@ -377,8 +377,8 @@ try {
     Customer c1 = em1.find(Customer.class, 42L);
     Customer c2 = em2.find(Customer.class, 42L);
 
-    // Hai context độc lập có thể tạo hai Java object khác nhau.
-    System.out.println(c1 == c2); // thông thường false nếu đều tồn tại
+    // Two independent contexts can create two different Java objects.
+    System.out.println(c1 == c2); // typically false if both exist
 
     System.out.println(em1.contains(c1)); // true
     System.out.println(em2.contains(c2)); // true
@@ -389,9 +389,9 @@ try {
 }
 ```
 
-`c1` và `c2` có cùng persistent identity là `Customer #42` nhưng thuộc hai persistence context khác nhau. Chúng không bị ràng buộc phải là cùng tham chiếu Java.
+`c1` and `c2` have the same persistent identity `Customer #42` but belong to two different persistence contexts. They are not required to be the same Java reference.
 
-Sơ đồ:
+Diagram:
 
 ```text
 EntityManager em1                   EntityManager em2
@@ -405,67 +405,67 @@ Persistence Context 1              Persistence Context 2
        customers.id = 42 (DB)
 ```
 
-**Bảo đảm một instance duy nhất không phải singleton toàn ứng dụng.** Nó áp dụng trong từng persistence context.
+**The single-instance guarantee is not an application-wide singleton.** It applies within each individual persistence context.
 
-### Không chia sẻ EntityManager tùy tiện giữa các luồng
+### Do Not Arbitrarily Share an EntityManager Across Threads
 
-`EntityManager` và persistence context thông thường không được thiết kế để truy cập đồng thời như một tài nguyên thread-safe do ứng dụng tự chia sẻ. Không nên đặt một `EntityManager` do ứng dụng tạo trong static field rồi dùng cho tất cả HTTP request.
+`EntityManager` and persistence contexts are generally not designed for concurrent access as a thread-safe resource shared by the application itself. You should not store an application-created `EntityManager` in a static field and use it across all HTTP requests.
 
-Hệ thống thường quản lý `EntityManager` theo request, transaction hoặc cơ chế container/framework phù hợp. Với Spring và Jakarta EE, tham chiếu được inject có thể là proxy/handle và quy tắc context cụ thể do môi trường cung cấp; cần phân biệt điều đó với việc tự chia sẻ một instance `EntityManager` thực.
+Systems usually manage `EntityManager` per request, per transaction, or via an appropriate container/framework mechanism. In Spring and Jakarta EE, the injected reference may be a proxy/handle and specific context rules are provided by the environment; distinguish that from manually sharing an actual `EntityManager` instance.
 
-## 8. Persistence context khác transaction như thế nào?
+## 8. How Does a Persistence Context Differ from a Transaction?
 
-Một nhầm lẫn phổ biến là coi **mỗi transaction luôn tương đương một persistence context**. Hai khái niệm có liên quan nhưng không hoàn toàn đồng nhất.
+A common misconception is treating **every transaction as always equivalent to one persistence context**. The two concepts are related but not completely identical.
 
-- **Persistence context**: phạm vi quản lý identity và state của entity.
-- **Transaction**: phạm vi xử lý thao tác cần tính nguyên tử, nhất quán theo quy tắc JPA/database.
+- **Persistence context**: the scope managing entity identity and state.
+- **Transaction**: the scope processing operations that require atomicity and consistency according to JPA/database rules.
 
-Trong ứng dụng Jakarta EE thường gặp **transaction-scoped persistence context**. Một context gắn với transaction; trong transaction đó các thao tác JPA được điều phối để cùng quản lý entity.
+In Jakarta EE applications, you often encounter a **transaction-scoped persistence context**. A context is bound to a transaction; within that transaction, JPA operations are coordinated to manage entities together.
 
-Có cả **extended persistence context**, đặc biệt trong các component có state và các luồng nghiệp vụ kéo dài. Context này có thể tồn tại qua nhiều transaction, nhưng vẫn phải tuân thủ những quy tắc về synchronization/lifecycle và không nên được hiểu là cache tùy ý toàn hệ thống.
+There is also the **extended persistence context**, especially in stateful components and long-running business workflows. This context can span multiple transactions, but must still obey synchronization/lifecycle rules and must not be understood as an arbitrary system-wide cache.
 
-Với `EntityManager` dạng application-managed, vòng đời context phụ thuộc cách tạo/đóng `EntityManager` và kiểu synchronization/transaction tương ứng. Vì vậy, quy tắc an toàn khi phân tích identity là:
+With an application-managed `EntityManager`, the context lifecycle depends on how the `EntityManager` is created/closed and the corresponding synchronization/transaction type. Therefore, a safe rule when analyzing identity is:
 
-> Hãy hỏi **“Hai thao tác có dùng cùng persistence context đang quản lý entity không?”**, thay vì chỉ hỏi **“Chúng có cùng tên transaction hay cùng method Java không?”**.
+> Ask **"Do both operations use the same persistence context managing the entity?"**, rather than only asking **"Do they share the same transaction name or the same Java method?"**.
 
-### Trong ứng dụng Spring Data JPA
+### In Spring Data JPA Applications
 
-Một method Spring có `@Transactional` thường hoạt động với một `EntityManager`/persistence context được liên kết với transaction theo cấu hình framework. Hai repository call cùng transaction có thể cùng nhận managed instance cho một ID.
+A Spring method annotated with `@Transactional` typically operates with an `EntityManager`/persistence context bound to the transaction according to framework configuration. Two repository calls in the same transaction can receive the same managed instance for a given ID.
 
-Ngược lại, hai lần gọi repository không được bao bọc bởi một transaction chung **không nên mặc định có cùng persistence context** chỉ vì chúng nằm trong cùng service method hoặc cùng HTTP request. Cần xem transaction boundaries, cách `EntityManager` được quản lý và cấu hình như Open EntityManager in View nếu có.
+Conversely, two repository calls not wrapped in a shared transaction **should not be assumed to share the same persistence context** just because they are in the same service method or the same HTTP request. You must examine transaction boundaries, how `EntityManager` is managed, and configurations like Open EntityManager in View if applicable.
 
-Chi tiết lifecycle thuộc framework/container; JPA specification đặt ra quy tắc về context và entity identity bên trong phạm vi đó.
+Lifecycle details belong to the framework/container; the JPA specification sets the rules for the context and entity identity within that scope.
 
-## 9. `getReference()` có phá vỡ tính duy nhất không?
+## 9. Does `getReference()` Break Uniqueness?
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 Customer reference = em.getReference(Customer.class, 42L);
 ```
 
-Mục đích thường là lấy một **tham chiếu tới entity identity** mà chưa nhất thiết phải tải ngay toàn bộ state persistent. Provider có thể sử dụng proxy hoặc kỹ thuật khác; lúc nào SQL xảy ra và hành vi với ID không tồn tại tùy hợp đồng và implementation.
+The typical purpose is to obtain a **reference to an entity identity** without necessarily loading all persistent state immediately. The provider may use a proxy or another technique; when SQL occurs and how nonexistent IDs behave depend on the contract and implementation.
 
-Ví dụ:
+For example:
 
 ```java
 Customer ref = em.getReference(Customer.class, 42L);
 Customer loaded = em.find(Customer.class, 42L);
 ```
 
-Trong cùng context, JPA vẫn duy trì nguyên tắc một managed entity instance cho cùng identity; nhưng **không nên suy diễn chi tiết kỹ thuật như “getReference luôn tạo một proxy mới” hoặc “find luôn phát SQL”**.
+Within the same context, JPA still maintains the principle of one managed entity instance for the same identity; however, **you should not infer implementation details such as "getReference always creates a new proxy" or "find always issues SQL"**.
 
-Điều cần chú ý:
+Things to note:
 
-- `getReference()` có thể không xác thực ngay hàng có thật ở DB.
-- Truy cập state của reference có thể kích hoạt load.
-- Nếu ID không tồn tại, provider có thể ném `EntityNotFoundException` khi truy cập.
-- Proxy có thể là subtype hoặc cơ chế wrapper phù hợp provider; `getClass()`, reflection và cách `equals()` dựa vào runtime class cần được thiết kế thận trọng.
-- Tính duy nhất của **managed entity identity** không phải cam kết tất cả thư viện/proxy đều dùng cùng class runtime.
+- `getReference()` may not immediately verify that the row actually exists in the DB.
+- Accessing the state of the reference may trigger loading.
+- If the ID does not exist, the provider may throw `EntityNotFoundException` upon access.
+- A proxy may be a subtype or provider-specific wrapper mechanism; `getClass()`, reflection, and `equals()` implementations relying on the runtime class must be designed carefully.
+- The uniqueness of **managed entity identity** is not a promise that all libraries/proxies use the exact same runtime class.
 
-### Vì sao `getReference()` hữu ích?
+### Why Is `getReference()` Useful?
 
-Giả sử cần liên kết `Order` mới tới một `Customer` đã tồn tại:
+Suppose you need to link a new `Order` to an existing `Customer`:
 
 ```java
 Customer customerRef =
@@ -475,11 +475,11 @@ Order order = new Order(customerRef);
 em.persist(order);
 ```
 
-Nếu không cần đọc tên, email của customer, có thể không cần tải toàn bộ Customer chỉ để đặt khóa ngoại. Tuy nhiên, nếu ID sai, transaction có thể lỗi do foreign key hoặc khi dereference. `getReference()` **không phải thay thế cho một bước xác minh ID tồn tại** khi nghiệp vụ yêu cầu thông báo lỗi rõ ràng.
+If you do not need to read the customer's name or email, you may not need to load the entire Customer just to set the foreign key. However, if the ID is wrong, the transaction can fail due to a foreign key violation or upon dereferencing. `getReference()` **is not a substitute for an ID-existence check** when business logic requires a clear error message.
 
-## 10. Một entity new/transient không tự trở thành managed
+## 10. A New/Transient Entity Does Not Automatically Become Managed
 
-Ví dụ:
+For example:
 
 ```java
 Customer a = new Customer("Nguyễn An");
@@ -488,9 +488,9 @@ Customer b = new Customer("Nguyễn An");
 System.out.println(a == b); // false
 ```
 
-Cả hai là Java object **new/transient**, chưa có persistent identity được JPA quản lý. Không thể áp dụng quy tắc “một managed instance duy nhất” để kết luận chúng là cùng khách hàng chỉ vì tên giống nhau.
+Both are **new/transient** Java objects without a JPA-managed persistent identity. You cannot apply the "single managed instance" rule to conclude they represent the same customer just because their names match.
 
-Khi:
+When:
 
 ```java
 em.getTransaction().begin();
@@ -503,17 +503,17 @@ System.out.println(em.contains(a)); // true
 em.getTransaction().commit();
 ```
 
-`a` trở thành managed trong context thích hợp, và JPA phối hợp lưu entity, sinh khóa theo strategy đã khai báo.
+`a` becomes managed in the appropriate context, and JPA coordinates saving the entity and generating the key according to the declared strategy.
 
-### Hai object mới trùng natural key không phải tự hợp nhất
+### Two New Objects with Duplicate Natural Keys Are Not Automatically Merged
 
-Giả sử hai `Customer` có email trùng nhau. Dù email được coi là unique business key, JPA không tự gộp hai object new chỉ vì nội dung field giống nhau. Cần validation và unique constraint ở DB để quyết định có cho phép hai hàng cùng email không.
+Suppose two `Customer` instances have duplicate emails. Even if email is considered a unique business key, JPA does not automatically merge two new objects just because their field contents match. Validation and a DB unique constraint are required to determine whether two rows with the same email are permitted.
 
-**Business key** như email, số điện thoại hoặc mã tài khoản không mặc nhiên là **primary key** dùng trong persistence context. Nếu domain dùng khóa nghiệp vụ làm `@Id`, quy tắc identity sẽ dựa trên mapping đó; nếu không, nó là một trường thông thường với ràng buộc riêng.
+A **business key** such as email, phone number, or account code is not automatically the **primary key** used in the persistence context. If the domain uses a business key as `@Id`, identity rules are based on that mapping; otherwise, it is an ordinary field with its own constraints.
 
-## 11. Entity identity và khóa chính phải ổn định
+## 11. Entity Identity and Primary Keys Must Be Stable
 
-Với entity có `@Id`:
+For an entity with `@Id`:
 
 ```java
 @Id
@@ -521,9 +521,9 @@ Với entity có `@Id`:
 private Long id;
 ```
 
-`id` là thành phần cốt lõi của identity persistent. Sau khi entity đã persistent, không nên tự thay primary key của một managed entity.
+`id` is the core component of persistent identity. Once an entity is persistent, you must not manually change the primary key of a managed entity.
 
-Ví dụ một API thiết kế rủi ro:
+Example of a risky API design:
 
 ```java
 public void setId(Long newId) {
@@ -531,26 +531,26 @@ public void setId(Long newId) {
 }
 ```
 
-Nếu `Customer #42` đã được quản lý trong identity map, code tự đổi `id` thành `73` sẽ khiến state của object không còn phù hợp identity mà context đang theo dõi. JPA không định nghĩa đây là cách chuẩn để “di chuyển” một entity sang hàng khác; nó có thể gây lỗi khi flush hoặc kết quả không được hỗ trợ.
+If `Customer #42` is already managed in the identity map, code manually changing `id` to `73` causes the object's state to no longer match the identity the context is tracking. JPA does not define this as a standard way to "move" an entity to another row; it can cause errors on flush or unsupported results.
 
-**Hướng thiết kế:** không công khai setter tùy ý cho primary key được sinh ra; ID nên do provider/DB xử lý theo strategy đã chọn. Nếu nghiệp vụ thực sự cần mã có thể thay đổi, hãy đặt mã đó ở một thuộc tính khác, đừng biến nó thành primary key bất ổn.
+**Design guideline:** do not expose arbitrary setters for a generated primary key; IDs should be handled by the provider/DB according to the chosen strategy. If the business genuinely needs a mutable code, put that code in a separate attribute rather than turning it into an unstable primary key.
 
-### Khóa tổng hợp cũng là identity
+### Composite Keys Are Also Identity
 
-Entity có khóa tổng hợp:
+An entity with a composite key:
 
 ```java
 @EmbeddedId
 private EnrollmentId id;
 ```
 
-hoặc `@IdClass` vẫn tuân thủ nguyên tắc một instance managed cho một persistent identity. Trong trường hợp này, identity gồm **tập thành phần khóa** theo mapping, không phải một `Long` đơn lẻ.
+or `@IdClass` still follows the principle of one managed instance per persistent identity. In this case, identity consists of the **set of key components** as mapped, not a single `Long`.
 
-Value type làm composite key cần implement `equals()/hashCode()` nhất quán với giá trị khóa và có cấu trúc theo yêu cầu JPA. Không nên thay đổi nội dung của một embedded ID đang đại diện cho identity của managed entity.
+A value type used as a composite key must implement `equals()/hashCode()` consistently with key values and have the structure required by JPA. You must not mutate the contents of an embedded ID currently representing the identity of a managed entity.
 
-## 12. `detach()`: một identity không còn được context quản lý
+## 12. `detach()`: An Identity Is No Longer Managed by the Context
 
-Giả sử:
+Suppose:
 
 ```java
 Customer first = em.find(Customer.class, 42L);
@@ -562,55 +562,55 @@ em.detach(first);
 System.out.println(em.contains(first)); // false
 ```
 
-Sau `detach(first)`, object `first` vẫn tồn tại trong bộ nhớ, còn có `id` và các field đã được tải. Nhưng nó **không còn managed** bởi context đó.
+After `detach(first)`, the `first` object still exists in memory, still has `id` and the loaded fields. But it is **no longer managed** by that context.
 
-Nếu context sau đó cần tải `Customer #42`:
+If the context subsequently needs to load `Customer #42`:
 
 ```java
 Customer second = em.find(Customer.class, 42L);
 ```
 
-provider có thể tạo một managed instance khác cho identity đó, bởi object `first` đã bị detach.
+the provider can create another managed instance for that identity, because `first` was detached.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Trước detach:
+Before detach:
 Persistence Context
   (Customer,42) ───► first (managed)
 
-Sau detach:
+After detach:
 Persistence Context
-  không còn quản lý first
-first (detached) vẫn tồn tại trong JVM
+  no longer manages first
+first (detached) still exists in the JVM
 
-Sau find:
+After find:
 Persistence Context
   (Customer,42) ───► second (managed)
 
-first và second có thể cùng ID nhưng khác tham chiếu Java.
+first and second can share the same ID but have different Java references.
 ```
 
-Đây không vi phạm quy tắc identity: tại một thời điểm, context chỉ có **một managed instance** cho identity đó; object cũ đã detached.
+This does not violate the identity rule: at any one time, the context holds only **one managed instance** for that identity; the old object has been detached.
 
-### Thay đổi object detached có được ghi tự động không?
+### Are Changes to a Detached Object Automatically Written?
 
-Không. Ví dụ:
+No. For example:
 
 ```java
 em.detach(first);
-first.rename("Tên mới");
+first.rename("New Name");
 
-// Không còn dirty checking đối với first trong context này.
+// No more dirty checking for first in this context.
 ```
 
-Việc sửa field trên detached object không tự được context cũ flush xuống DB. Cần một thao tác nghiệp vụ rõ ràng, như tải entity managed rồi áp dụng thay đổi, hoặc sử dụng `merge` phù hợp.
+Modifying fields on a detached object is not automatically flushed to the DB by the old context. An explicit business operation is required, such as loading a managed entity and applying the changes, or using `merge` appropriately.
 
-Với association và cascade, `detach` cũng có quy tắc lan truyền khi mapping dùng `CascadeType.DETACH` hoặc `CascadeType.ALL`. Điều này cần được hiểu khi thao tác trên object graph, nhưng không thay đổi định nghĩa cốt lõi của managed identity.
+With associations and cascades, `detach` also has propagation rules when mappings use `CascadeType.DETACH` or `CascadeType.ALL`. This needs to be understood when operating on object graphs, though it does not change the core definition of managed identity.
 
-## 13. `clear()`: làm rỗng persistence context
+## 13. `clear()`: Emptying the Persistence Context
 
-`EntityManager.clear()` tách **tất cả** managed entity khỏi context:
+`EntityManager.clear()` detaches **all** managed entities from the context:
 
 ```java
 Customer a = em.find(Customer.class, 42L);
@@ -622,48 +622,48 @@ System.out.println(em.contains(a)); // false
 System.out.println(em.contains(b)); // false
 ```
 
-Nếu sau đó `find(Customer.class, 42L)`:
+If `find(Customer.class, 42L)` is called afterward:
 
 ```java
 Customer newlyManaged = em.find(Customer.class, 42L);
 ```
 
-thì provider có thể tạo managed instance mới đại diện `Customer #42`. `a` vẫn là object detached trong JVM, nhưng không còn là managed representative.
+then the provider can create a new managed instance representing `Customer #42`. `a` remains a detached object in the JVM, but is no longer the managed representative.
 
-### `clear()` không xóa hàng khỏi database
+### `clear()` Does Not Delete Rows from the Database
 
-`clear()` **không phải** `DELETE` và cũng không phải `ROLLBACK`. Nó làm các object mất liên kết với context.
+`clear()` is **not** `DELETE` and is also **not** `ROLLBACK`. It disassociates objects from the context.
 
-Nguy cơ quan trọng: những thay đổi chưa được flush trên managed entity có thể không được đồng bộ khi `clear()` tách chúng ra.
+Important risk: unflushed changes on managed entities may not be synchronized when `clear()` detaches them.
 
-Ví dụ:
+For example:
 
 ```java
 em.getTransaction().begin();
 
 Customer customer = em.find(Customer.class, 42L);
-customer.rename("Tên sẽ bị bỏ qua");
+customer.rename("Name that will be ignored");
 
 em.clear();
 
-// Vì đã clear trước khi flush, không nên kỳ vọng thay đổi
-// vừa thực hiện vẫn được context đồng bộ khi commit.
+// Because clear was called before flush, do not expect the change
+// just made to still be synchronized by the context on commit.
 
 em.getTransaction().commit();
 ```
 
-Nếu muốn bảo đảm các thay đổi pending được gửi tới DB trước khi clear, cần `flush()` phù hợp khi transaction đang hoạt động và còn hợp lệ:
+If you want to ensure pending changes are sent to the DB before clearing, call `flush()` appropriately while the transaction is active and valid:
 
 ```java
 em.flush();
 em.clear();
 ```
 
-Nhưng `flush()` chưa đồng nghĩa transaction đã commit. Nếu transaction sau đó rollback, thay đổi đã flush vẫn có thể bị hủy theo semantics của DB.
+However, `flush()` does not mean the transaction has committed. If the transaction subsequently rolls back, flushed changes can still be undone according to DB semantics.
 
-### Khi nào cần `clear()`?
+### When Is `clear()` Needed?
 
-Trong batch processing với nhiều entity, context có thể giữ rất nhiều object và snapshot. Một kỹ thuật thường dùng là xử lý theo lô:
+In batch processing with many entities, the context can hold a large number of objects and snapshots. A common technique is processing in batches:
 
 ```java
 for (int i = 0; i < items.size(); i++) {
@@ -676,42 +676,42 @@ for (int i = 0; i < items.size(); i++) {
 }
 ```
 
-Sau mỗi lần clear, các object trước đó trở thành detached. Đây là biện pháp quản lý bộ nhớ có chủ đích, nhưng phải tránh sử dụng lại chúng như managed entity trong các bước tiếp theo.
+After each clear, the previous objects become detached. This is an intentional memory management measure, but you must avoid reusing them as managed entities in subsequent steps.
 
-## 14. `merge()`: managed copy, không phải gắn lại object cũ một cách máy móc
+## 14. `merge()`: Managed Copy, Not Mechanically Reattaching the Old Object
 
-`merge()` là một nguồn nhầm lẫn quan trọng về identity.
+`merge()` is a major source of confusion regarding identity.
 
-Giả sử:
+Suppose:
 
 ```java
-Customer detached = ...; // Entity có ID 42, không còn managed.
+Customer detached = ...; // Entity with ID 42, no longer managed.
 
 em.getTransaction().begin();
 
 Customer managed = em.merge(detached);
 
 System.out.println(em.contains(managed));  // true
-System.out.println(em.contains(detached)); // thông thường false
+System.out.println(em.contains(detached)); // typically false
 
 em.getTransaction().commit();
 ```
 
-Với entity detached, `merge` sao chép state cần thiết của object được truyền vào sang một **managed instance tương ứng** và trả về managed instance ấy. Object `detached` **không tự động biến thành managed** chỉ vì nó là đối số của `merge`.
+For a detached entity, `merge` copies the necessary state from the passed-in object to a **corresponding managed instance** and returns that managed instance. The `detached` object **does not automatically become managed** simply because it was the argument to `merge`.
 
-Vì vậy:
+Therefore:
 
 ```java
 Customer managed = em.merge(detached);
 
-managed.rename("Tên A");  // thay đổi managed instance
+managed.rename("Name A");  // modifies the managed instance
 
-detached.rename("Tên B"); // detached vẫn detached
+detached.rename("Name B"); // detached remains detached
 ```
 
-Không nên kỳ vọng thay đổi sau trên `detached` sẽ được flush, trừ khi application gọi merge khác hoặc thực hiện thao tác đồng bộ rõ ràng.
+Do not expect subsequent changes on `detached` to be flushed, unless the application calls another merge or performs an explicit synchronization operation.
 
-### Nếu context đã có Customer #42
+### If the Context Already Has Customer #42
 
 ```java
 Customer existing = em.find(Customer.class, 42L);
@@ -720,56 +720,56 @@ Customer merged = em.merge(detachedCustomerWithId42);
 System.out.println(existing == merged); // true
 ```
 
-Khi identity này đã managed trong context, `merge` sử dụng managed representative tương ứng để nhận state. Ví dụ minh họa lý do identity map vẫn chỉ có một managed instance, dù một object detached khác được đưa vào.
+When this identity is already managed in the context, `merge` uses the corresponding managed representative to receive the state. This example illustrates why the identity map still holds only one managed instance, even though another detached object was passed in.
 
-### Vì sao không sửa một managed entity bằng cách tạo bản sao thủ công?
+### Why Not Edit a Managed Entity by Creating a Manual Copy?
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ```java
 Customer managed = em.find(Customer.class, 42L);
-Customer anotherObject = ...; // cùng ID, nhưng object khác
+Customer anotherObject = ...; // same ID, but a different object
 ```
 
-Không có cơ chế chuẩn để đưa cả hai object thành **hai managed representatives** cùng identity trong một context. Nếu cần cập nhật state, nên:
+There is no standard mechanism to make both objects **two managed representatives** of the same identity within one context. If state needs to be updated, you should:
 
-- Thay đổi trực tiếp `managed` qua domain methods, hoặc
-- Dùng `merge()` với hiểu biết về bản sao managed được trả về, cascade và optimistic locking.
+- Modify `managed` directly via domain methods, or
+- Use `merge()` with an understanding of the returned managed copy, cascades, and optimistic locking.
 
-Đưa đối tượng detached vào association và kỳ vọng nó lập tức được quản lý có thể dẫn đến những lỗi trạng thái khác; cần kiểm soát ranh giới giữa managed/detached.
+Putting a detached object into an association and expecting it to become managed immediately can lead to other state errors; you must control the boundary between managed and detached.
 
-## 15. Tại sao gọi `persist()` lên detached entity là sai mục đích?
+## 15. Why Calling `persist()` on a Detached Entity Is Misuse
 
-`persist()` được dùng để đưa một entity **new** vào trạng thái persistent. Nếu object đã có hàng DB và đã detached, nó không trở thành “new” chỉ vì không nằm trong context hiện tại.
+`persist()` is used to transition a **new** entity into the persistent state. If an object already has a DB row and is detached, it does not become "new" just because it is not in the current context.
 
-Ví dụ sai về ý định:
+Example of misguided intent:
 
 ```java
 Customer detached = loadInAnotherContext();
 em.persist(detached);
 ```
 
-Tùy provider và trạng thái cụ thể, đoạn code có thể gây `EntityExistsException`, `PersistenceException` hoặc lỗi khi flush/commit. Không nên dùng `persist()` như một lệnh “đảm bảo entity đang managed” cho mọi object có ID.
+Depending on the provider and specific state, this code can cause `EntityExistsException`, `PersistenceException`, or an error at flush/commit. You should not use `persist()` as a generic "ensure entity is managed" command for any object with an ID.
 
-Cách hợp lý là xác định mục đích:
+The sensible approach is to identify your intent:
 
-| Mục đích | Thao tác thường phù hợp |
+| Intent | Typically Appropriate Operation |
 | --- | --- |
-| Tạo Customer mới, chưa persistent | `persist(newCustomer)` |
-| Tải Customer có sẵn theo ID | `find(Customer.class, id)` |
-| Cần reference tới entity đã biết ID | `getReference()`, với lưu ý kiểm tra tồn tại |
-| Cập nhật state của entity đã managed | Gọi domain method trực tiếp |
-| Đồng bộ state của detached entity | `merge(detached)`, dùng managed result |
-| Ngừng quản lý một entity | `detach(entity)` |
-| Tách tất cả managed entity | `clear()` |
+| Create a new, not-yet-persistent Customer | `persist(newCustomer)` |
+| Load an existing Customer by ID | `find(Customer.class, id)` |
+| Need a reference to an entity with a known ID | `getReference()`, keeping existence checks in mind |
+| Update the state of an already managed entity | Call domain methods directly |
+| Synchronize the state of a detached entity | `merge(detached)`, using the managed result |
+| Stop managing a single entity | `detach(entity)` |
+| Detach all managed entities | `clear()` |
 
-**Trạng thái entity quan trọng không kém ID.** Một object có ID chưa đủ để kết luận nó đang managed.
+**Entity state matters just as much as ID.** Having an ID on an object is not enough to conclude that it is managed.
 
-## 16. `contains()` giúp xác định entity có đang managed không
+## 16. `contains()` Helps Determine Whether an Entity Is Managed
 
-`EntityManager.contains(entity)` được dùng để kiểm tra entity instance có thuộc persistence context của `EntityManager` hay không.
+`EntityManager.contains(entity)` is used to check whether an entity instance belongs to the `EntityManager`'s persistence context.
 
-Ví dụ:
+For example:
 
 ```java
 Customer managed = em.find(Customer.class, 42L);
@@ -780,7 +780,7 @@ em.detach(managed);
 System.out.println(em.contains(managed)); // false
 ```
 
-Một object ở context khác:
+An object from another context:
 
 ```java
 Customer a = em1.find(Customer.class, 42L);
@@ -789,9 +789,9 @@ System.out.println(em1.contains(a)); // true
 System.out.println(em2.contains(a)); // false
 ```
 
-`contains()` kiểm tra **instance đang được context quản lý**, không phải câu hỏi “database có hàng với ID này không?”. Muốn kiểm tra tồn tại của hàng, cần truy vấn phù hợp.
+`contains()` checks **whether the instance is managed by the context**, not the question "does the database have a row with this ID?". To check row existence, use an appropriate query.
 
-Đừng dùng:
+Do not write:
 
 ```java
 if (!em.contains(entity)) {
@@ -799,11 +799,11 @@ if (!em.contains(entity)) {
 }
 ```
 
-như một quy tắc tổng quát. `!contains` có thể là new, detached hoặc instance từ context khác; cách xử lý cho mỗi trường hợp khác nhau.
+as a general rule. `!contains` could mean new, detached, or an instance from another context; handling differs for each case.
 
-## 17. Tính duy nhất của entity và collection association
+## 17. Entity Uniqueness and Collection Associations
 
-Giả sử hai đơn hàng cùng thuộc một khách hàng:
+Suppose two orders belong to the same customer:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -811,9 +811,9 @@ Giả sử hai đơn hàng cùng thuộc một khách hàng:
 private Customer customer;
 ```
 
-trong class `PurchaseOrder`.
+in the `PurchaseOrder` class.
 
-Hai đơn:
+Two orders:
 
 ```text
 orders:
@@ -821,7 +821,7 @@ orders:
   id=102, customer_id=42
 ```
 
-Khi load hai Order trong cùng persistence context:
+When loading both Orders in the same persistence context:
 
 ```java
 PurchaseOrder firstOrder =
@@ -834,26 +834,26 @@ Customer customer1 = firstOrder.getCustomer();
 Customer customer2 = secondOrder.getCustomer();
 ```
 
-JPA quản lý `Customer #42` như một entity identity trong context, thay vì tạo hai managed Customer object khác nhau tương ứng với mỗi Order. Với proxy/lazy loading, chi tiết khởi tạo và truy cập cần xét provider; về mặt mô hình, hai association cùng trỏ tới một persistent entity identity.
+JPA manages `Customer #42` as one entity identity within the context, rather than creating two separate managed Customer objects corresponding to each Order. With proxies/lazy loading, initialization and access details depend on the provider; conceptually, both associations point to one persistent entity identity.
 
-Điều này quan trọng khi thay đổi object:
+This matters when mutating the object:
 
 ```java
 customer1.rename("Nguyễn An");
 
 System.out.println(customer2.getFullName());
-// Cùng trạng thái của Customer được quản lý trong context.
+// Same state of the Customer managed in the context.
 ```
 
-### Collection có thể lặp phần tử kết quả nhưng không lặp managed instance
+### A Collection Can Repeat Result Elements Without Repeating Managed Instances
 
-Một query JOIN nhiều bản ghi con có thể tạo nhiều hàng SQL ứng với cùng parent. Provider có thể trả nhiều tham chiếu đến parent trong result list tùy ngữ nghĩa query, nhưng chúng vẫn có thể cùng trỏ tới một managed instance.
+A query joining multiple child records can produce multiple SQL rows corresponding to the same parent. The provider may return multiple references to the parent in the result list depending on query semantics, yet they can still point to the same managed instance.
 
-**Đừng dùng `results.size()` của một JPQL JOIN không được thiết kế loại trùng để suy ra số lượng entity identity khác nhau.** Hãy dùng `DISTINCT`, `COUNT(DISTINCT ...)` hoặc projection đúng mục đích.
+**Do not use `results.size()` of a JPQL JOIN not designed for deduplication to infer the number of distinct entity identities.** Use `DISTINCT`, `COUNT(DISTINCT ...)`, or an appropriate projection.
 
-## 18. Entity identity không đồng nghĩa business key
+## 18. Entity Identity Is Not Synonymous with Business Key
 
-Giả sử có hai Customer:
+Suppose there are two Customers:
 
 ```text
 customers:
@@ -862,7 +862,7 @@ id  email
 73  an+new@example.com
 ```
 
-Nếu doanh nghiệp coi email là định danh tự nhiên (*natural key*), đó vẫn không tự động là primary key JPA nếu mapping đang dùng `id`.
+Even if the business considers email a *natural key*, it does not automatically become the JPA primary key if the mapping uses `id`.
 
 ```java
 @Id
@@ -872,37 +872,37 @@ private Long id;
 private String email;
 ```
 
-JPA identity map quản lý theo `id`, không theo giá trị `email`. Mỗi `Customer` có ID riêng sẽ là entity identity riêng dù email giống nhau trong Java trước khi database ràng buộc uniqueness.
+The JPA identity map manages by `id`, not by the `email` value. Each `Customer` with its own ID will be a separate entity identity even if their emails are identical in Java before the database enforces uniqueness.
 
-Một business key có thể thay đổi (email, số điện thoại) nên thường không phù hợp làm tiêu chí identity ổn định trong mọi tình huống. Cần phân biệt:
+A business key can change (email, phone number), so it is often unsuitable as a stable identity criterion in every situation. Distinguish:
 
-- **Primary key/JPA identity:** cách persistence context nhận diện một entity.
-- **Business key:** giá trị nghiệp vụ dùng để tìm hoặc kiểm soát tính duy nhất.
-- **Object reference:** địa chỉ đối tượng trong JVM.
-- **`equals()/hashCode()`:** quy tắc bình đẳng do class implement.
+- **Primary key/JPA identity:** how the persistence context identifies an entity.
+- **Business key:** a business value used to look up or enforce uniqueness.
+- **Object reference:** the object address in the JVM.
+- **`equals()/hashCode()`:** the equality rules implemented by the class.
 
-Nếu sử dụng email làm `@Id`, đó là một lựa chọn thiết kế mapping khác; phải đảm bảo primary key đủ ổn định và các quy tắc thay đổi phù hợp.
+If email is used as `@Id`, that is a different mapping design choice; you must ensure the primary key is sufficiently stable and mutation rules are appropriate.
 
-## 19. `equals()/hashCode()` và hai entity cùng ID ở hai context
+## 19. `equals()/hashCode()` and Two Entities with the Same ID Across Two Contexts
 
-Đây là một bài toán thiết kế thường gặp khi entity được đưa vào `Set` hoặc làm key trong `Map`.
+This is a common design problem when entities are placed in a `Set` or used as keys in a `Map`.
 
-Giả sử:
+Suppose:
 
 ```java
 Customer a = em1.find(Customer.class, 42L);
 Customer b = em2.find(Customer.class, 42L);
 
-System.out.println(a == b); // khác tham chiếu trong hai context
+System.out.println(a == b); // different references in two contexts
 ```
 
-Nếu class không override `equals()`, `a.equals(b)` có thể là `false`. Nhưng về mặt persistent identity, cả hai đại diện cho `Customer #42`.
+If the class does not override `equals()`, `a.equals(b)` may be `false`. Yet in terms of persistent identity, both represent `Customer #42`.
 
-Một số nhóm chọn implement `equals()` dựa trên khóa chính khi ID khác null. Tuy nhiên, phải xử lý cẩn thận entity **transient** chưa có ID và proxies.
+Some teams choose to implement `equals()` based on the primary key when the ID is non-null. However, **transient** entities without an ID yet and proxies must be handled carefully.
 
-### Sai lầm: coi mọi entity ID null đều bằng nhau
+### Mistake: Treating All Entities with Null ID as Equal
 
-Đoạn code sau là không phù hợp:
+The following code is unsuitable:
 
 ```java
 @Override
@@ -912,11 +912,11 @@ public boolean equals(Object other) {
 }
 ```
 
-Hai Customer mới cùng có `id == null` sẽ được coi là bằng nhau vì `Objects.equals(null, null)` trả true. Trong một `HashSet`, một trong hai object có thể bị mất khỏi collection ngay cả khi chúng khác nhau.
+Two new Customers both having `id == null` will be considered equal because `Objects.equals(null, null)` returns true. In a `HashSet`, one of the two objects could be lost from the collection even though they are distinct.
 
-### Sai lầm: hash code thay đổi sau `persist()`
+### Mistake: Hash Code Changing After `persist()`
 
-Ví dụ:
+For example:
 
 ```java
 @Override
@@ -925,11 +925,11 @@ public int hashCode() {
 }
 ```
 
-Nếu ID từ `null` thành `42` sau khi persist, hash code thay đổi. Một object đã nằm trong `HashSet` có thể không còn được tìm/xóa đúng qua thuật toán hash thông thường.
+If the ID changes from `null` to `42` after persist, the hash code changes. An object already placed in a `HashSet` may no longer be found/removed properly through standard hashing lookup.
 
-### Một hướng thiết kế có thể cân nhắc
+### A Design Direction Worth Considering
 
-Với entity dùng ID sinh và không có immutable business key phù hợp, một mẫu thường được thảo luận là:
+For entities using generated IDs without a suitable immutable business key, a commonly discussed pattern is:
 
 ```java
 @Override
@@ -945,36 +945,36 @@ public int hashCode() {
 }
 ```
 
-Mẫu này minh họa các ý tưởng:
+This pattern illustrates these ideas:
 
-- Cùng tham chiếu thì bằng nhau.
-- Hai transient instances khác nhau không tự bằng nhau khi cùng ID null.
-- Hai entity persistent có cùng ID có thể được coi bằng nhau.
-- Hash code không đổi khi ID được sinh.
+- Same reference is equal.
+- Two different transient instances are not automatically equal when both have null IDs.
+- Two persistent entities with the same ID can be considered equal.
+- Hash code does not change when the ID is generated.
 
-Tuy nhiên, **không phải công thức phổ quát**. Nếu hệ thống dùng kế thừa entity, proxy subclass, nhiều persistence unit hoặc quy tắc runtime class khác nhau, cần điều chỉnh cách xác định kiểu, có thể phụ thuộc provider. `Customer.class.hashCode()` là một ví dụ đơn giản cho class không có hệ phân cấp phức tạp; không nên chép máy móc khi inheritance làm hai class có thể nhận cùng identity semantics khác.
+However, **it is not a universal formula**. If the system uses entity inheritance, proxy subclasses, multiple persistence units, or different runtime class rules, type determination needs to be adjusted, potentially depending on the provider. `Customer.class.hashCode()` is a simple example for a class without a complex hierarchy; do not copy it mechanically when inheritance gives classes different identity semantics.
 
-Điều quan trọng nhất của bài này: **không cần override `equals()` để bảo đảm JPA chỉ quản lý một instance cho một identity trong cùng persistence context**. Đó là trách nhiệm của provider, không phụ thuộc vào `equals()` do ứng dụng tự viết.
+The most important takeaway for this lesson: **you do not need to override `equals()` to ensure JPA manages only one instance per identity within the same persistence context**. That is the provider's responsibility, independent of application-written `equals()`.
 
-## 20. Cache cấp một khác cache cấp hai
+## 20. First-Level Cache Differs from Second-Level Cache
 
-Persistence context thường được mô tả là **first-level cache**. Một số provider còn hỗ trợ **second-level cache** hoặc shared cache giữa nhiều context.
+A persistence context is often described as a **first-level cache**. Some providers also support a **second-level cache** or shared cache across multiple contexts.
 
-### First-level cache / identity map
+### First-Level Cache / Identity Map
 
-- Gắn với persistence context cụ thể.
-- Duy trì identity của managed entity trong context đó.
-- Theo dõi thay đổi state cho dirty checking.
-- Bị ảnh hưởng bởi `detach()`, `clear()`, `close()` và lifecycle context.
+- Bound to a specific persistence context.
+- Maintains the identity of managed entities in that context.
+- Tracks state changes for dirty checking.
+- Affected by `detach()`, `clear()`, `close()`, and context lifecycle.
 
-### Second-level cache / shared cache
+### Second-Level Cache / Shared Cache
 
-- Có thể được chia sẻ giữa nhiều persistence context tùy provider/cấu hình.
-- Có thể giữ trạng thái entity hoặc dữ liệu khác để giảm truy cập database.
-- Không biến hai persistence context thành cùng một context.
-- **Không có nghĩa hai `EntityManager` phải trả về cùng object reference Java**.
+- Can be shared across multiple persistence contexts depending on provider/configuration.
+- Can hold entity state or other data to reduce database accesses.
+- Does not turn two persistence contexts into the same context.
+- **Does not mean two `EntityManager`s must return the same Java object reference**.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Context A                       Context B
@@ -988,62 +988,62 @@ Customer 42 → Object A          Customer 42 → Object B
                 Database
 ```
 
-Dù cache chia sẻ state, mỗi context vẫn cần quản lý identity của **managed entity instance của riêng mình**.
+Even when a cache shares state, each context must still manage the identity of **its own managed entity instance**.
 
-### Khi shared cache stale
+### When the Shared Cache Is Stale
 
-Nếu một chương trình khác cập nhật database trực tiếp, cache cấp hai và context cấp một có thể còn dữ liệu cũ. Cần chiến lược eviction, refresh, invalidation hoặc transaction/cache consistency phù hợp với provider.
+If another program updates the database directly, the second-level cache and first-level context may still hold stale data. Appropriate eviction, refresh, invalidation, or transaction/cache consistency strategies compatible with the provider are needed.
 
-**Identity consistency không đồng nghĩa dữ liệu mới nhất từ database luôn được tự động tải lại.**
+**Identity consistency does not mean the latest data from the database is always automatically reloaded.**
 
-## 21. Identity map không phải bảo đảm dữ liệu luôn mới
+## 21. Identity Map Does Not Guarantee Data Freshness
 
-Giả sử:
+Suppose:
 
-1. `em1` tải `Customer #42`, tên lúc đó là “An”.
-2. Một transaction của `em2` cập nhật DB thành “An Mới” và commit.
-3. `em1` gọi `find(Customer.class, 42L)` lần nữa.
+1. `em1` loads `Customer #42`, whose name at the time is "An".
+2. A transaction on `em2` updates the DB to "An Mới" and commits.
+3. `em1` calls `find(Customer.class, 42L)` again.
 
-Vì Customer #42 đã managed trong `em1`, lời gọi `find()` có thể trả lại **chính instance hiện có** với state đã nạp trước đó, thay vì tự động truy vấn tên mới từ DB.
+Because Customer #42 is already managed in `em1`, the `find()` call can return **the same existing instance** with the previously loaded state, instead of automatically querying the new name from the DB.
 
-Điều này duy trì tính duy nhất identity trong context, nhưng ứng dụng có thể thấy **state cũ**.
+This preserves identity uniqueness within the context, but the application may see **stale state**.
 
-### Khi cần lấy lại state từ DB
+### When State Must Be Refetched from the DB
 
 ```java
 Customer customer = em.find(Customer.class, 42L);
 
-// Ở thời điểm thích hợp:
+// At an appropriate point:
 em.refresh(customer);
 ```
 
-`refresh()` có ý định đồng bộ state của managed entity từ database theo quy tắc JPA và các lock/cascade phù hợp. Cần sử dụng trong transaction/context hợp lệ và hiểu tác động tới những thay đổi local chưa flush.
+`refresh()` is intended to synchronize a managed entity's state from the database according to JPA rules and appropriate locks/cascades. It must be used in a valid transaction/context while understanding the impact on unflushed local changes.
 
-Ngoài ra có thể dùng transaction/context mới, lựa chọn cache bypass, hoặc lock strategy nếu yêu cầu nhất quán cụ thể.
+Alternatively, you can use a new transaction/context, cache bypass options, or a locking strategy if specific consistency is required.
 
-### Không thay optimistic locking bằng identity map
+### Do Not Replace Optimistic Locking with the Identity Map
 
-Nếu hai context cập nhật cùng hàng, `@Version` giúp phát hiện xung đột ghi theo semantics optimistic locking. Mỗi context duy trì identity riêng không đủ để ngăn lost update.
+If two contexts update the same row, `@Version` helps detect write conflicts under optimistic locking semantics. Each context maintaining its own identity is not enough to prevent lost updates.
 
-Khi gặp vấn đề stale data, hãy phân biệt:
+When encountering stale data issues, distinguish:
 
-- State đang managed trong context.
-- Cache cấp hai.
-- Transaction isolation/snapshot của database.
-- Những thao tác bulk SQL hoặc cập nhật ngoài ORM.
-- Cơ chế optimistic/pessimistic locking.
+- State currently managed in the context.
+- Second-level cache.
+- Database transaction isolation/snapshots.
+- Bulk SQL operations or updates outside ORM.
+- Optimistic/pessimistic locking mechanisms.
 
-Không nên chỉ gọi `find()` lặp lại và kỳ vọng nó luôn tải bản ghi mới nhất.
+You should not simply call `find()` repeatedly expecting it to always load the latest record.
 
-## 22. Bulk JPQL update và native SQL có thể làm context không đồng bộ
+## 22. Bulk JPQL Updates and Native SQL Can Desynchronize the Context
 
-Giả sử context đã nạp:
+Suppose the context has loaded:
 
 ```java
 Customer customer = em.find(Customer.class, 42L);
 ```
 
-Sau đó chạy bulk update:
+Then a bulk update is executed:
 
 ```java
 em.getTransaction().begin();
@@ -1051,43 +1051,43 @@ em.getTransaction().begin();
 em.createQuery(
     "UPDATE Customer c SET c.fullName = :name " +
     "WHERE c.id = :id"
-).setParameter("name", "Tên mới")
+).setParameter("name", "New Name")
  .setParameter("id", 42L)
  .executeUpdate();
 
 em.getTransaction().commit();
 ```
 
-Bulk update có ngữ nghĩa riêng và **không tự cập nhật state của mọi managed entity instance trong persistence context**. `customer.getFullName()` có thể vẫn là tên cũ trong bộ nhớ.
+Bulk updates have their own semantics and **do not automatically update the state of every managed entity instance in the persistence context**. `customer.getFullName()` may still hold the old name in memory.
 
-Điều tương tự có thể xảy ra khi chạy native SQL trực tiếp hoặc một ứng dụng khác thay đổi DB. Sự tồn tại của identity map không có nghĩa provider tự quan sát mọi thay đổi xảy ra bên ngoài quá trình dirty checking của managed entity.
+The same can happen when executing native SQL directly or when another application modifies the DB. The existence of an identity map does not mean the provider automatically observes every change occurring outside the dirty-checking process of managed entities.
 
-Một cách xử lý tùy nhu cầu là:
+Depending on the need, one way to handle this is:
 
 ```java
 em.refresh(customer);
 ```
 
-hoặc:
+or:
 
 ```java
 em.clear();
 Customer reloaded = em.find(Customer.class, 42L);
 ```
 
-Cần chú ý `clear()` tách cả các managed entity khác và có thể làm mất thay đổi pending chưa flush; không nên dùng nó như một câu lệnh “làm mới an toàn cho mọi trường hợp” khi đang có thay đổi local quan trọng.
+Note that `clear()` detaches all other managed entities as well and can discard unflushed pending changes; it should not be used as a "safe refresh for all cases" command when important local changes are present.
 
-## 23. Context kéo dài có thể giữ quá nhiều managed entities
+## 23. Long-Lived Contexts Can Retain Too Many Managed Entities
 
-Vì context giữ identity và state của nhiều object đã nạp, một transaction hoặc một `EntityManager` mở quá lâu có thể gây:
+Because a context retains the identity and state of many loaded objects, a transaction or an `EntityManager` kept open too long can cause:
 
-- Tăng bộ nhớ do số lượng managed instance và snapshot.
-- Dữ liệu lâu không được refresh, dễ stale.
-- Dirty checking hoặc flush tốn chi phí.
-- Khó kiểm soát transaction/locking.
-- Lẫn lộn entity managed và detached khi truyền qua các tầng ứng dụng.
+- Increased memory consumption from the number of managed instances and snapshots.
+- Data going unrefreshed for a long time, easily becoming stale.
+- Expensive dirty checking or flush operations.
+- Difficulty controlling transactions/locking.
+- Confusion between managed and detached entities when passed across application layers.
 
-Ví dụ batch đọc nhiều khách hàng:
+Example of a batch reading many customers:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -1096,135 +1096,135 @@ List<Customer> customers = em.createQuery(
 ).getResultList();
 ```
 
-Nếu bảng có hàng triệu bản ghi, không nên tải toàn bộ vào một persistence context chỉ để xử lý từng record. Cần thiết kế pagination, batch/streaming phù hợp, transaction boundaries, và flush/clear ở thời điểm thích hợp.
+If a table has millions of records, you should not load the entire table into one persistence context just to process each record. Design appropriate pagination, batching/streaming, transaction boundaries, and flush/clear points.
 
-Một quy tắc hữu ích: **persistence context nên có vòng đời vừa đủ cho một đơn vị công việc cần tính nhất quán của object graph**, không kéo dài toàn bộ vòng đời server chỉ vì identity map giúp tránh query lặp.
+A useful rule: **a persistence context should have a lifetime just long enough for a unit of work requiring object graph consistency**, not extended for the entire server lifetime just because an identity map avoids repeated queries.
 
-## 24. So sánh vòng đời của một entity qua các thao tác
+## 24. Comparing an Entity's Lifecycle Across Operations
 
-Bảng sau tổng hợp cách một Java object và một persistence context tương tác:
+The following table summarizes how a Java object and a persistence context interact:
 
-| Thao tác | Object/identity trong context | Hệ quả về tính duy nhất |
+| Operation | Object/Identity in Context | Uniqueness Consequence |
 | --- | --- | --- |
-| `new Customer(...)` | New/transient, chưa managed | Chưa có managed representative |
-| `em.persist(customer)` | Entity new được đưa vào context thích hợp | Context quản lý identity khi được thiết lập |
-| `em.find(Customer.class, id)` | Trả về managed entity nếu tồn tại | Cùng identity trong context → cùng managed instance |
-| JPQL trả về entity | Entity được quản lý trong context | Cùng persistent identity → cùng managed instance |
-| `em.getReference(Customer.class, id)` | Tham chiếu/proxy theo identity | Không làm mất nguyên tắc unique managed identity |
-| `em.detach(customer)` | Object không còn managed | Có thể có managed instance khác sau lần load tiếp theo |
-| `em.clear()` | Tất cả managed entities thành detached | Identity map của context được làm rỗng |
-| `em.merge(detached)` | Sao chép state sang managed instance, trả về instance đó | Detached object không tự thành managed |
-| `em.refresh(managed)` | Nạp lại state của managed entity | Không phải tạo managed identity thứ hai |
-| `em.close()` | Kết thúc vòng đời EntityManager application-managed | Các instance không còn được context đóng quản lý |
+| `new Customer(...)` | New/transient, not yet managed | No managed representative yet |
+| `em.persist(customer)` | New entity is placed into the appropriate context | Context manages identity once established |
+| `em.find(Customer.class, id)` | Returns managed entity if it exists | Same identity in context → same managed instance |
+| JPQL returning an entity | Entity is managed in context | Same persistent identity → same managed instance |
+| `em.getReference(Customer.class, id)` | Reference/proxy by identity | Does not break the unique managed identity principle |
+| `em.detach(customer)` | Object is no longer managed | Another managed instance may exist on next load |
+| `em.clear()` | All managed entities become detached | Context's identity map is emptied |
+| `em.merge(detached)` | Copies state to a managed instance, returns that instance | Detached object does not automatically become managed |
+| `em.refresh(managed)` | Reloads state of the managed entity | Does not create a second managed identity |
+| `em.close()` | Ends the lifecycle of an application-managed EntityManager | Instances are no longer managed by the closed context |
 
-Bảng mô tả tình huống điển hình theo JPA. Với extended persistence context, cascade, context synchronization và provider-specific features, thời điểm các state chuyển đổi cần xét đúng cấu hình; nguyên tắc identity của managed entity vẫn là nền tảng.
+The table describes typical JPA scenarios. With extended persistence contexts, cascades, context synchronization, and provider-specific features, exact state transition timing depends on configuration; the managed entity identity principle remains foundational.
 
-## 25. Tình huống ứng dụng thực tế: một đơn hàng, hai đường truy cập Customer
+## 25. Practical Application Scenario: One Order, Two Paths to Customer
 
-Hãy xét một service xử lý thanh toán:
+Consider a payment processing service:
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 ```
 
-Giả sử `order.getCustomer()` trỏ tới cùng `customerId`:
+Suppose `order.getCustomer()` points to the same `customerId`:
 
 ```java
 Customer ownerOfOrder = order.getCustomer();
 ```
 
-Trong một persistence context quản lý cả hai entity, `customer` và `ownerOfOrder` đại diện **cùng persistent Customer identity**.
+In a persistence context managing both entities, `customer` and `ownerOfOrder` represent **the same persistent Customer identity**.
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ```java
 customer.rename("Nguyễn An Mới");
 ```
 
-bất kỳ đoạn code nào đọc cùng managed Customer trong context đều nhìn thấy state của object đó. Không phải viết logic đồng bộ hai bản sao customer chỉ vì truy cập qua hai repository/association khác nhau.
+any code reading the same managed Customer in the context sees that object's state. You do not need to write synchronization logic between two customer copies simply because they were accessed via two different repositories/associations.
 
-### Nhưng chuyển entity sang transaction khác thì sao?
+### What About Passing the Entity to Another Transaction?
 
-Nếu một DTO hoặc một entity detached được gửi sang một transaction xử lý sau, persistence context mới có thể tải một managed Customer instance khác. Không nên so sánh `==` giữa object từ hai context để quyết định chúng có cùng hàng DB hay không.
+If a DTO or a detached entity is sent to a subsequent transaction for processing, the new persistence context may load a different managed Customer instance. You should not compare `==` between objects from two contexts to decide whether they represent the same DB row.
 
-Ở ranh giới ứng dụng hoặc message queue, thường nên truyền **ID hoặc DTO** thay vì chuyển nguyên managed entity, rồi tải entity phù hợp trong transaction mới.
+Across application boundaries or message queues, it is usually better to pass **IDs or DTOs** instead of passing managed entities directly, then load the appropriate entity in the new transaction.
 
-## 26. Những sai lầm phổ biến
+## 26. Common Mistakes
 
-### Sai lầm 1: “Cùng ID thì luôn cùng Java object”
+### Mistake 1: "Same ID always means same Java object"
 
-Sai nếu hai entity đến từ persistence context khác nhau. Quy tắc một managed instance duy nhất chỉ áp dụng **trong cùng context**.
+False if the two entities come from different persistence contexts. The single managed instance rule applies only **within the same context**.
 
-### Sai lầm 2: “Mỗi lần gọi `find()` luôn có một câu SQL”
+### Mistake 2: "Every call to `find()` always executes a SQL statement"
 
-Không chắc. Nếu entity đã managed, context có thể trả instance hiện có. Provider còn có thể dùng shared cache. Số query phải xem theo cấu hình và SQL thực tế.
+Not necessarily. If the entity is already managed, the context can return the existing instance. The provider may also use a shared cache. Query count must be checked according to configuration and actual SQL.
 
-### Sai lầm 3: “Không override `equals()` thì JPA không biết hai entity cùng ID”
+### Mistake 3: "Without overriding `equals()`, JPA won't know two entities have the same ID"
 
-JPA quản lý entity identity dựa trên metadata mapping/primary key, không dựa vào cách ứng dụng override `equals()`.
+JPA manages entity identity based on mapping metadata/primary keys, not based on how the application overrides `equals()`.
 
-### Sai lầm 4: “Kết quả JPQL không bao giờ có phần tử trùng”
+### Mistake 4: "JPQL results never contain duplicate elements"
 
-Một JOIN có thể tạo nhiều kết quả cho cùng root entity. List có thể chứa lặp reference, dù context vẫn có một managed instance. Dùng `DISTINCT`/projection đúng mục đích.
+A JOIN can produce multiple results for the same root entity. The List may contain repeated references, even though the context still holds one managed instance. Use `DISTINCT`/projections appropriately.
 
-### Sai lầm 5: “`merge()` biến object truyền vào thành managed”
+### Mistake 5: "`merge()` turns the passed-in object into a managed one"
 
-Với detached entity, merge **trả về managed instance**, còn object truyền vào vẫn detached. Phải sử dụng instance trả về khi muốn tiếp tục thay đổi managed state.
+For a detached entity, merge **returns a managed instance**, while the passed-in object remains detached. You must use the returned instance when continuing to mutate managed state.
 
-### Sai lầm 6: “`!em.contains(entity)` nghĩa là entity chưa từng lưu”
+### Mistake 6: "`!em.contains(entity)` means the entity has never been saved"
 
-Sai. Object có thể detached hoặc thuộc context khác. Cần phân biệt new/detached/managed trước khi chọn `persist` hoặc `merge`.
+False. The object may be detached or belong to another context. Distinguish new/detached/managed before choosing `persist` or `merge`.
 
-### Sai lầm 7: “`clear()` chỉ làm mới dữ liệu và không có hậu quả”
+### Mistake 7: "`clear()` only refreshes data and has no consequences"
 
-`clear()` detach tất cả managed entities; thay đổi chưa flush có thể không được đồng bộ. Đó không phải lệnh refresh an toàn mặc định.
+`clear()` detaches all managed entities; unflushed changes may not be synchronized. It is not a safe default refresh command.
 
-### Sai lầm 8: “Identity map ngăn lost update giữa hai request”
+### Mistake 8: "Identity map prevents lost updates between two requests"
 
-Không. Hai context có thể cập nhật cùng hàng độc lập. Dùng transaction isolation, `@Version` và cơ chế locking phù hợp.
+No. Two contexts can update the same row independently. Use transaction isolation, `@Version`, and appropriate locking mechanisms.
 
-### Sai lầm 9: “Shared cache khiến các context dùng cùng object Java”
+### Mistake 9: "Shared cache makes contexts share the same Java object"
 
-Không. Cache chia sẻ có thể tái sử dụng dữ liệu/state; mỗi context vẫn quản lý managed entity identity của riêng mình.
+No. A shared cache can reuse data/state; each context still manages its own managed entity identity.
 
-### Sai lầm 10: “Đổi primary key của managed entity là cách đổi identity”
+### Mistake 10: "Changing a managed entity's primary key is how you change identity"
 
-Không. Định danh persistent phải ổn định sau khi entity đã persistent. Nếu cần mã nghiệp vụ đổi được, hãy tách khỏi `@Id`.
+No. Persistent identity must remain stable once an entity is persistent. If you need a mutable business code, keep it separate from `@Id`.
 
-### Sai lầm 11: “Truy vấn lại sẽ tự cập nhật dữ liệu bị sửa ngoài JPA”
+### Mistake 11: "Re-querying will automatically update data modified outside JPA"
 
-Chưa chắc. Instance managed đã có có thể vẫn giữ state cũ. Bulk SQL/native SQL và cập nhật từ context khác cần chiến lược refresh/cache invalidation phù hợp.
+Not guaranteed. An existing managed instance may still hold old state. Bulk SQL/native SQL and updates from other contexts require appropriate refresh/cache invalidation strategies.
 
-### Sai lầm 12: “Có cùng email là cùng entity identity”
+### Mistake 12: "Having the same email means having the same entity identity"
 
-Chỉ khi email thực sự là một phần định danh persistent được ánh xạ như khóa chính. Nếu `@Id` là `id`, email là business key khác với JPA identity.
+Only if email is actually part of the persistent identity mapped as the primary key. If `@Id` is `id`, email is a business key distinct from JPA identity.
 
-## 27. Bài tập suy luận
+## 27. Reasoning Exercises
 
-### Bài tập A: Hai lần tìm cùng ID
+### Exercise A: Two Lookups of the Same ID
 
 ```java
 Customer a = em.find(Customer.class, 42L);
 Customer b = em.find(Customer.class, 42L);
 ```
 
-**Câu hỏi:** Giả sử hàng tồn tại và hai lời gọi dùng cùng context, `a == b` có ý nghĩa gì?
+**Question:** Assuming the row exists and both calls use the same context, what does `a == b` mean?
 
-**Đáp án:** Hai biến trỏ tới cùng managed Customer instance cho identity `Customer #42` trong context.
+**Answer:** Both variables point to the same managed Customer instance for identity `Customer #42` in the context.
 
-### Bài tập B: Hai EntityManager
+### Exercise B: Two EntityManagers
 
 ```java
 Customer a = em1.find(Customer.class, 42L);
 Customer b = em2.find(Customer.class, 42L);
 ```
 
-**Câu hỏi:** Có bắt buộc `a == b` không?
+**Question:** Must `a == b` be true?
 
-**Đáp án:** Không. Mỗi context có thể có managed instance riêng dù cùng persistent identity.
+**Answer:** No. Each context can have its own managed instance despite sharing the same persistent identity.
 
-### Bài tập C: Clear rồi find lại
+### Exercise C: Clear Then Find Again
 
 ```java
 Customer a = em.find(Customer.class, 42L);
@@ -1232,76 +1232,76 @@ em.clear();
 Customer b = em.find(Customer.class, 42L);
 ```
 
-**Câu hỏi:** Vì sao `a == b` không được bảo đảm?
+**Question:** Why is `a == b` not guaranteed?
 
-**Đáp án:** `clear()` detach `a`. Context có thể tạo managed representative mới `b` cho cùng identity.
+**Answer:** `clear()` detaches `a`. The context may create a new managed representative `b` for the same identity.
 
-### Bài tập D: Merge detached
+### Exercise D: Merging Detached
 
 ```java
 Customer detached = ...;
 Customer managed = em.merge(detached);
 ```
 
-**Câu hỏi:** Nên tiếp tục sửa object nào để thay đổi được dirty checking trong context?
+**Question:** Which object should you continue modifying so that changes are dirty-checked in the context?
 
-**Đáp án:** Sửa `managed`, tức instance được `merge` trả về. `detached` không tự trở thành managed.
+**Answer:** Modify `managed`, the instance returned by `merge`. `detached` does not automatically become managed.
 
-### Bài tập E: JOIN sinh nhiều hàng
+### Exercise E: JOIN Produces Multiple Rows
 
-Một Customer có 5 Order. JPQL query JOIN trả Customer theo từng Order.
+A Customer has 5 Orders. A JPQL JOIN query returns Customer per Order.
 
-**Câu hỏi:** Nếu result list có 5 phần tử cho Customer đó, có 5 managed Customer instances không?
+**Question:** If the result list has 5 elements for that Customer, are there 5 managed Customer instances?
 
-**Đáp án:** Không. List có thể chứa lặp tham chiếu tới cùng managed entity instance. Cần tách tính duy nhất của object managed khỏi việc loại trùng trong kết quả query.
+**Answer:** No. The list may contain repeated references to the same managed entity instance. Separate managed object uniqueness from deduplication in query results.
 
-### Bài tập F: Bulk SQL
+### Exercise F: Bulk SQL
 
-`em` đã tải `Customer #42`, sau đó bulk query cập nhật tên ngay trong DB.
+`em` has loaded `Customer #42`, then a bulk query updates the name directly in the DB.
 
-**Câu hỏi:** Vì sao `em.find(Customer.class, 42L)` tiếp theo chưa chắc trả tên mới?
+**Question:** Why is the next `em.find(Customer.class, 42L)` not guaranteed to return the new name?
 
-**Đáp án:** Persistence context đã có managed Customer instance; bulk update không tự cập nhật state của instance đó. Cần refresh/clear hoặc thiết kế ranh giới context phù hợp.
+**Answer:** The persistence context already has the managed Customer instance; a bulk update does not automatically update that instance's state. You need refresh/clear or appropriate context boundary design.
 
-### Bài tập G: ID mới sinh sau persist
+### Exercise G: Newly Generated ID After Persist
 
-`Customer` mới có `id == null` trước persist, sau đó DB tạo ID. Một `HashSet` dùng `hashCode()` từ ID và lưu entity trước persist.
+A new `Customer` has `id == null` before persist, then the DB generates the ID. A `HashSet` uses `hashCode()` derived from the ID and stores the entity before persist.
 
-**Câu hỏi:** Rủi ro là gì?
+**Question:** What is the risk?
 
-**Đáp án:** Hash code thay đổi khi ID xuất hiện, khiến chứa/tìm/xóa phần tử trong Set gặp lỗi. Cần chiến lược equality/hashCode ổn định cho lifecycle entity.
+**Answer:** The hash code changes when the ID appears, causing lookups/contains/removals in the Set to fail. You need a stable equality/hashCode strategy for the entity lifecycle.
 
-### Bài tập H: Nhiều transaction cùng cập nhật
+### Exercise H: Concurrent Updates Across Multiple Transactions
 
-Hai persistence context cùng load `Customer #42` ở version 5, rồi sửa tên khác nhau.
+Two persistence contexts both load `Customer #42` at version 5, then change the name differently.
 
-**Câu hỏi:** Identity map có tự ngăn cập nhật chồng lên nhau không?
+**Question:** Does the identity map automatically prevent overwriting each other's updates?
 
-**Đáp án:** Không. Cần cơ chế concurrency control như `@Version` và chính sách transaction. Một context không biết trực tiếp managed instance của context kia.
+**Answer:** No. You need concurrency control such as `@Version` and transaction policies. One context does not directly know about the managed instances of another context.
 
-## 28. Quy trình tư duy khi phân tích identity trong JPA
+## 28. Thinking Process When Analyzing Identity in JPA
 
-Khi gặp hai biến Java có vẻ đại diện cho cùng entity, hãy hỏi:
+When encountering two Java variables that seem to represent the same entity, ask:
 
-1. **Đây có phải hai loại entity giống nhau theo mapping?** `Customer #42` không phải `Order #42`.
-2. **Khóa chính tương ứng là gì?** `@Id` đơn hay `@EmbeddedId`/`@IdClass` tổng hợp?
-3. **Hai object có nằm trong cùng persistence context không?** Đây là điều kiện quan trọng nhất của unique managed instance.
-4. **Chúng đang managed, new hay detached?** Có lệnh `detach()`, `clear()`, `close()` hoặc kết thúc context nào không?
-5. **Có `merge()` không?** Nếu có, đang dùng object truyền vào hay managed result?
-6. **Kết quả là một list JOIN hay một object instance?** Số phần tử trong list không đồng nghĩa số managed entities khác nhau.
-7. **Có proxy/`getReference()` không?** Tránh giả định về class runtime hoặc thời điểm tải.
-8. **Có bulk update/SQL trực tiếp hoặc cache không?** Entity có thể là cùng instance nhưng state đã cũ.
-9. **Có transaction khác cùng sửa một hàng không?** Identity map không thay locking.
-10. **`equals()/hashCode()` có gây hiểu nhầm không?** Tách Java equality khỏi JPA identity.
-11. **Context có đang sống quá lâu không?** Cân nhắc stale data, bộ nhớ và ranh giới transaction.
-12. **Đang truyền entity qua API/message hay giữa các tầng không?** Cân nhắc truyền ID/DTO, tải lại trong context phù hợp.
+1. **Are these two entities of the same mapped type?** `Customer #42` is not `Order #42`.
+2. **What is the corresponding primary key?** Single `@Id` or composite `@EmbeddedId`/`@IdClass`?
+3. **Are the two objects in the same persistence context?** This is the most important condition for a unique managed instance.
+4. **Are they managed, new, or detached?** Was `detach()`, `clear()`, `close()`, or a context end executed?
+5. **Was `merge()` involved?** If so, are you using the passed-in object or the managed result?
+6. **Is the result a JOIN list or a single object instance?** The number of elements in a list does not equal the number of distinct managed entities.
+7. **Is a proxy/`getReference()` involved?** Avoid assumptions about runtime class or loading timing.
+8. **Was there a bulk update/direct SQL or cache?** An entity can be the same instance yet hold stale state.
+9. **Is another transaction concurrently modifying the same row?** An identity map does not replace locking.
+10. **Could `equals()/hashCode()` be misleading?** Separate Java equality from JPA identity.
+11. **Is the context living too long?** Consider stale data, memory, and transaction boundaries.
+12. **Are entities being passed across APIs/messages or layers?** Consider passing IDs/DTOs and reloading in the appropriate context.
 
-Trả lời được chuỗi câu hỏi này giúp xác định vấn đề thuộc identity, entity lifecycle, truy vấn, transaction hay cache mà không sửa nhầm tầng.
+Answering this sequence of questions helps pinpoint whether an issue belongs to identity, entity lifecycle, querying, transactions, or caching without fixing the wrong layer.
 
-## Kết luận
+## Conclusion
 
-Trong JPA, **một persistent entity identity tương ứng với một managed entity instance duy nhất trong cùng persistence context**. Quy tắc này thường được hiểu qua *identity map* hoặc *first-level cache*: khi cùng entity được tìm bằng `find()`, JPQL hay một association, provider không duy trì hai managed object khác nhau cho cùng identity trong một context.
+In JPA, **one persistent entity identity corresponds to a single managed entity instance within the same persistence context**. This rule is commonly understood via the *identity map* or *first-level cache*: when the same entity is retrieved via `find()`, JPQL, or an association, the provider does not maintain two different managed objects for the same identity within one context.
 
-Phạm vi bảo đảm phải được hiểu chính xác. Hai `EntityManager` với hai context khác nhau có thể tạo hai Java objects cho cùng hàng DB. Sau `detach()` hoặc `clear()`, object cũ không còn managed; `merge()` trả về một managed representative chứ không mặc nhiên biến đối số detached thành managed. Tính duy nhất identity cũng không bảo đảm query result không có phần tử trùng, không đồng nghĩa dữ liệu luôn mới và không tự ngăn xung đột giữa các transaction.
+The scope of this guarantee must be understood accurately. Two `EntityManager`s with different contexts can create two Java objects for the same DB row. After `detach()` or `clear()`, the old object is no longer managed; `merge()` returns a managed representative rather than automatically turning the detached argument into a managed object. Identity uniqueness also does not guarantee that query results have no duplicate elements, does not mean data is always fresh, and does not by itself prevent conflicts across transactions.
 
-Khi làm việc với entity, hãy phân biệt **tham chiếu Java, định danh database, equality của class và phạm vi persistence context**. Câu hỏi cốt lõi cần luôn nhớ là: **“Hai thao tác này có đang nói về cùng entity identity trong cùng ngữ cảnh đang quản lý hay không?”**. Từ đó, ta có thể dự đoán hành vi của `find`, `persist`, `merge`, dirty checking và những thay đổi state một cách chính xác hơn.
+When working with entities, distinguish **Java references, database identity, class equality, and persistence context scope**. The core question to always keep in mind is: **"Are these two operations referring to the same entity identity within the same active managing context?"**. From there, you can predict the behavior of `find`, `persist`, `merge`, dirty checking, and state changes much more accurately.

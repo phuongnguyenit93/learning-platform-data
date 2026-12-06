@@ -1,239 +1,239 @@
-# Xem mức độ sẵn sàng như trạng thái cần duy trì qua các thay đổi
+# Treating readiness as a state to maintain across changes
 
-Một dịch vụ có thể vượt qua đánh giá trước ngày phát hành nhưng vài tuần sau lại không còn đủ điều kiện để vận hành an toàn. Nhóm phát triển có thể thay đổi cấu hình timeout, thêm một nhà cung cấp thanh toán, tăng lưu lượng dự kiến hoặc chuyển trách nhiệm trực ca sang đội khác. Mỗi thay đổi như vậy đều có thể làm sai lệch những giả định đã dùng trong lần đánh giá trước.
+A service can pass its pre-release review and yet become unsafe to operate a few weeks later. The development team might adjust timeout configurations, add a payment provider, raise expected traffic, or transfer on-call responsibilities to another team. Each such change can invalidate assumptions used in the prior assessment.
 
-Vì vậy, **mức độ sẵn sàng vận hành (operational readiness) cần được xem là trạng thái có điều kiện và phải được duy trì trong suốt vòng đời dịch vụ**. Một dịch vụ sẵn sàng khi đội chịu trách nhiệm có thể vận hành, quan sát, xử lý sự cố và khôi phục dịch vụ trong phạm vi rủi ro đã chấp nhận. Kết luận này phải dựa trên bằng chứng phù hợp với phiên bản, cấu hình, môi trường, tải và mô hình hỗ trợ đang áp dụng.
+Therefore, **operational readiness must be treated as a conditional state that must be maintained throughout the service lifecycle**. A service is ready when its accountable team can operate, observe, handle incidents for, and recover the service within accepted risk boundaries. This conclusion must rely on evidence matching the active version, configuration, environment, load, and support model.
 
-Trong module `DEVOPS_RELIABILITY_OPERATIONS_OPERATIONAL_READINESS`, cách nhìn này kết nối các nội dung về quyền sở hữu, SLI/SLO, năng lực hệ thống, cảnh báo, runbook và ứng phó sự cố. Operational Readiness Review (ORR) là một điểm kiểm tra có cấu trúc trong vòng đời đó; ORR không thay thế việc theo dõi và cập nhật trạng thái sau khi dịch vụ đi vào production.
+Within the `DEVOPS_RELIABILITY_OPERATIONS_OPERATIONAL_READINESS` module, this perspective connects ownership, SLIs/SLOs, system capacity, alerting, runbooks, and incident response. An Operational Readiness Review (ORR) is a structured checkpoint within that lifecycle; ORR does not replace continuous monitoring and status updates once the service enters production.
 
-## 1. Sẵn sàng vận hành là một trạng thái có phạm vi
+## 1. Operational readiness is a scoped state
 
-Không nên ghi nhận đơn giản rằng “dịch vụ đã sẵn sàng” mà không nêu rõ dịch vụ nào, phiên bản nào và trong điều kiện nào. Một đánh giá chỉ có ý nghĩa khi xác định được phạm vi mà bằng chứng đang mô tả.
+Never simply record that "the service is ready" without stating which service, which version, and under which conditions. An assessment is meaningful only when the scope described by its evidence is clear.
 
-Phạm vi đánh giá thường gồm:
+Evaluation scope typically includes:
 
-- **Dịch vụ và phiên bản:** tên dịch vụ, phiên bản ứng dụng, revision cấu hình và các feature flag có ảnh hưởng đến hành vi vận hành.
-- **Môi trường:** production, vùng triển khai, cụm hoặc tài khoản hạ tầng cụ thể. Kết quả ở staging không tự động chứng minh production đã sẵn sàng.
-- **Tải và giả định sử dụng:** lưu lượng trung bình, đỉnh dự kiến, kiểu tăng tải, mùa vụ, giới hạn quota và các luồng nghiệp vụ quan trọng.
-- **Phụ thuộc:** cơ sở dữ liệu, hàng đợi, dịch vụ nội bộ, nhà cung cấp bên ngoài, hệ thống định danh và các đường truyền liên quan.
-- **Đội vận hành:** chủ sở hữu dịch vụ, đội trực, kênh liên lạc, cấp hỗ trợ và phạm vi trách nhiệm của từng đội.
-- **Thời điểm đánh giá:** ngày kiểm tra và thời điểm của từng bằng chứng. Một kết quả kiểm thử tải từ trước khi thay đổi kiến trúc có thể không còn đại diện cho hệ thống hiện tại.
+- **Service and version:** service name, application version, configuration revision, and feature flags affecting operational behavior.
+- **Environment:** production, specific deployment region, cluster, or infrastructure account. Staging results do not automatically prove production is ready.
+- **Load and usage assumptions:** average traffic, expected peaks, burst patterns, seasonality, quota limits, and critical business flows.
+- **Dependencies:** databases, queues, internal services, external providers, identity systems, and network paths involved.
+- **Operations team:** service owner, on-call team, contact channels, support tiers, and responsibility boundaries per team.
+- **Evaluation timestamp:** inspection date and timestamps of each piece of evidence. Load test results from before an architectural change may no longer represent the current system.
 
-Do đó, readiness không phải thuộc tính tuyệt đối của tên dịch vụ. Nó là kết luận gắn với một cấu hình và một mô hình vận hành cụ thể. Nếu một trong các giả định cốt lõi thay đổi, nhóm cần xác định phần đánh giá nào bị ảnh hưởng và có cần đánh giá lại hay không.
+Accordingly, readiness is not an absolute property of a service name. It is a conclusion tied to a concrete configuration and operating model. If a core assumption shifts, the team must determine which parts of the assessment are affected and whether re-evaluation is required.
 
-### Các trạng thái thường dùng
+### Commonly used statuses
 
-Tổ chức có thể chọn cách biểu diễn trạng thái phù hợp với quy trình nội bộ. Một mô hình đơn giản có thể gồm:
+Organizations can select status representations suited to internal processes. A simple model might include:
 
-| Trạng thái | Ý nghĩa vận hành |
+| Status | Operational meaning |
 |---|---|
-| **Sẵn sàng** | Các tiêu chí bắt buộc có bằng chứng hiện hành; đội vận hành có thể tiếp nhận và xử lý các tình huống đã xác định. |
-| **Sẵn sàng có điều kiện** | Còn một số rủi ro giới hạn đã được người có thẩm quyền chấp nhận, có biện pháp giảm thiểu, người phụ trách và hạn xử lý rõ ràng. |
-| **Chưa sẵn sàng** | Thiếu một kiểm soát trọng yếu hoặc còn rủi ro có thể khiến dịch vụ không được hỗ trợ, giám sát hay khôi phục an toàn. |
-| **Chưa xác định hoặc mất hiệu lực** | Không đủ bằng chứng để kết luận, hoặc thay đổi mới đã làm mất hiệu lực của kết quả đánh giá trước. |
+| **Ready** | Mandatory criteria have current evidence; operations teams can receive and handle identified scenarios. |
+| **Ready with conditions** | Limited residual risks exist and are accepted by an authorized party, with clear mitigations, owners, and due dates. |
+| **Not ready** | A critical control is missing or risks remain that could prevent safe support, monitoring, or recovery. |
+| **Unknown or invalidated** | Insufficient evidence to conclude, or recent changes have invalidated previous evaluation outcomes. |
 
-Đây là một quy ước trạng thái minh họa, không phải bộ trạng thái bắt buộc cho mọi tổ chức. Điều quan trọng là mọi người hiểu cùng một ý nghĩa, biết ai được quyền chấp nhận ngoại lệ và biết điều kiện nào làm trạng thái hết hiệu lực. “Sẵn sàng có điều kiện” không nên trở thành cách hợp thức hóa một thiếu sót nghiêm trọng: ngoại lệ phải có phạm vi, biện pháp kiểm soát thay thế và thời hạn kết thúc.
+This is an illustrative status convention, not a mandatory set for every organization. What matters is shared understanding, knowing who is authorized to accept exceptions, and knowing which conditions expire the status. "Ready with conditions" must not become a way to legitimize severe omissions: exceptions must have scope, compensating controls, and an end date.
 
-## 2. Vì sao thay đổi có thể làm trạng thái sẵn sàng mất hiệu lực
+## 2. Why changes can invalidate readiness status
 
-Một lần đánh giá chỉ kiểm tra các giả định tại thời điểm đó. Những thay đổi sau đây có thể tác động trực tiếp đến khả năng vận hành:
+An evaluation only tests assumptions at a point in time. The following changes can directly affect operability:
 
-| Loại thay đổi | Rủi ro có thể phát sinh | Bằng chứng cần xem xét lại |
+| Change type | Potential risks introduced | Evidence to re-examine |
 |---|---|---|
-| Thay đổi mã nguồn hoặc luồng nghiệp vụ | Tăng lỗi, thay đổi độ trễ, phát sinh đường đi chưa có giám sát | SLI/SLO, kiểm thử chức năng và tải, dashboard, cảnh báo, runbook |
-| Thay đổi timeout, retry, pool hoặc feature flag | Khuếch đại tải, giữ kết nối lâu, tạo vòng lặp retry hoặc thay đổi hành vi khi lỗi | Kiểm thử lỗi, giới hạn tài nguyên, cấu hình production, cảnh báo và hướng dẫn xử lý |
-| Thay đổi hạ tầng hoặc topology | Điểm lỗi đơn, giới hạn tài nguyên, vùng lỗi hoặc đường mạng mới | Kiểm thử tải, failover, phục hồi, quota và sơ đồ phụ thuộc |
-| Thêm hoặc thay nhà cung cấp | Phụ thuộc mới, giới hạn API, lỗi xác thực hoặc thay đổi hợp đồng dịch vụ | SLO phụ thuộc, timeout, circuit breaker, phương án dự phòng và kênh hỗ trợ |
-| Thay đổi schema hoặc dữ liệu | Migration kéo dài, khóa bảng, không tương thích giữa phiên bản | Kế hoạch migration, khả năng rollback/roll-forward, backup và kiểm thử phục hồi |
-| Tăng tải hoặc thay đổi mô hình sử dụng | Bão hòa CPU, bộ nhớ, kết nối, hàng đợi hoặc quota | Dự báo tải, kiểm thử ở tải đỉnh, headroom và chính sách giảm tải |
-| Thay đổi chủ sở hữu hoặc lịch trực | Cảnh báo không đến đúng người, không rõ quyền quyết định | Danh bạ, lịch trực, escalation path, quyền truy cập và bàn giao kiến thức |
-| Thay đổi yêu cầu bảo mật hoặc dữ liệu | Quyền truy cập quá rộng, lộ dữ liệu trong log, thiếu dấu vết kiểm toán | Quyền service account, quản lý secret, audit log và kiểm soát dữ liệu |
+| Code or business-flow changes | Increased errors, altered latency, new unmonitored code paths | SLIs/SLOs, functional and load tests, dashboards, alerts, runbooks |
+| Timeout, retry, pool, or feature flag changes | Load amplification, long-held connections, retry loops, altered failure behavior | Fault testing, resource limits, production configs, alerts, and remediation guides |
+| Infrastructure or topology changes | Single points of failure, resource limits, failure zones, or new network paths | Load tests, failover, recovery, quotas, and dependency diagrams |
+| Adding or replacing providers | New dependencies, API limits, auth errors, or altered service contracts | Dependency SLOs, timeouts, circuit breakers, fallback plans, and support channels |
+| Schema or data changes | Long migrations, table locks, cross-version incompatibility | Migration plans, rollback/roll-forward capability, backups, and restore testing |
+| Traffic growth or usage shifts | Saturation of CPU, memory, connections, queues, or quotas | Load forecasts, peak-load tests, headroom, and load-shedding policies |
+| Owner or on-call schedule changes | Alerts missing the right person, unclear decision authority | Directories, on-call schedules, escalation paths, access permissions, and knowledge handover |
+| Security or data requirement changes | Over-broad access, sensitive data logged, missing audit trails | Service account permissions, secret management, audit logs, and data controls |
 
-Không phải mọi thay đổi nhỏ đều cần tổ chức lại một ORR đầy đủ. Nhóm cần đánh giá mức độ ảnh hưởng và làm mới những bằng chứng liên quan. Ví dụ, đổi nội dung văn bản giao diện có thể không ảnh hưởng đến năng lực vận hành; thay đổi thuật toán tính giá hoặc cơ chế retry khi gọi cổng thanh toán có thể ảnh hưởng trực tiếp đến SLO, tải và xử lý sự cố.
+Not every minor change warrants a full ORR. Teams must assess impact and refresh affected evidence. For example, changing UI text likely does not affect operability; changing pricing algorithms or payment-gateway retry logic can directly impact SLOs, load, and incident handling.
 
-Một quy trình quản lý thay đổi tốt nên yêu cầu người đề xuất trả lời ba câu hỏi:
+A sound change-management process should ask proposers to answer three questions:
 
-1. Thay đổi này tác động đến giả định, phụ thuộc, mục tiêu dịch vụ hoặc trách nhiệm vận hành nào?
-2. Bằng chứng hiện có nào vẫn còn phù hợp, bằng chứng nào cần chạy lại hoặc cập nhật?
-3. Nếu thay đổi gây sự cố, đội trực có thể phát hiện, giảm tác động và khôi phục bằng quy trình hiện tại không?
+1. Which assumptions, dependencies, service targets, or operational responsibilities does this change affect?
+2. Which existing evidence remains valid, and which evidence needs re-running or updating?
+3. If the change causes an incident, can the on-call team detect, mitigate, and recover using current procedures?
 
-Nếu không xác định được ảnh hưởng, trạng thái nên được xem là chưa xác định cho đến khi nhóm có đủ thông tin. Không nên tiếp tục dựa vào một kết luận cũ chỉ vì nó từng được phê duyệt.
+If impact cannot be determined, status should be treated as unknown until sufficient information is gathered. Never keep relying on an old approval simply because it passed earlier.
 
-## 3. Những năng lực cần được duy trì bằng bằng chứng
+## 3. Capabilities that must be sustained with evidence
 
-Readiness bao gồm nhiều năng lực liên kết với nhau. Một dashboard tốt không bù được việc không có người trực; một runbook đầy đủ cũng không giúp khôi phục nếu backup chưa từng được kiểm tra. ORR cần xem xét khả năng vận hành tổng thể và mối liên hệ giữa các kiểm soát.
+Readiness consists of interconnected capabilities. A good dashboard cannot make up for having no on-call responder; a thorough runbook cannot aid recovery if backups were never tested. ORR must inspect overall operability and the links among controls.
 
-### 3.1. Quyền sở hữu và mô hình hỗ trợ
+### 3.1. Ownership and support model
 
-Mỗi dịch vụ cần có một chủ sở hữu chịu trách nhiệm về kết quả vận hành, cùng ranh giới hỗ trợ rõ ràng giữa các đội. Hồ sơ sở hữu nên cho biết:
+Every service needs an owner accountable for operational outcomes, alongside clear support boundaries across teams. Ownership records should specify:
 
-- Đội và cá nhân chịu trách nhiệm chính, người thay thế và kênh liên lạc được sử dụng khi có sự cố.
-- Lịch trực, múi giờ, phạm vi trực và cách chuyển cấp khi người trực đầu tiên không xử lý được.
-- Đội nào chịu trách nhiệm cho từng phụ thuộc quan trọng, chẳng hạn cơ sở dữ liệu hoặc nhà cung cấp thanh toán.
-- Ai có quyền quyết định rollback, tắt feature flag, chuyển traffic hoặc kích hoạt phương án khôi phục.
-- Cách tiếp nhận yêu cầu hỗ trợ ngoài giờ và cách bàn giao giữa các ca trực.
+- Primary accountable team and individual, backups, and contact channels used during incidents.
+- On-call schedules, time zones, coverage hours, and escalation paths when primary responders cannot resolve issues.
+- Which team owns each critical dependency, such as databases or payment providers.
+- Who holds authority to decide on rollbacks, disabling feature flags, shifting traffic, or triggering recovery plans.
+- How after-hours support requests are received and how shift handovers occur.
 
-Danh sách tên trong tài liệu chưa đủ để chứng minh khả năng hỗ trợ. Nhóm cần kiểm tra lịch trực còn hiệu lực, quyền truy cập thực tế và đường liên lạc có hoạt động. Một bài diễn tập hoặc lần thử chuyển cấp giúp phát hiện sớm số điện thoại cũ, kênh chat sai hoặc quyền truy cập bị thiếu.
+A list of names in a document is insufficient to prove supportability. Teams must verify active on-call schedules, real access permissions, and working contact paths. A drill or escalation test surfaces outdated phone numbers, wrong chat channels, or missing permissions early.
 
-### 3.2. SLI, SLO và ngân sách lỗi
+### 3.2. SLIs, SLOs, and error budgets
 
-SLI (Service Level Indicator) là chỉ số đo một khía cạnh của trải nghiệm hoặc chất lượng dịch vụ. SLO (Service Level Objective) là mục tiêu nội bộ đặt cho chỉ số đó trong một khoảng thời gian xác định. SLA thường là cam kết dịch vụ với khách hàng hoặc bên liên quan và có thể kèm hệ quả hợp đồng. Ba khái niệm này có liên quan nhưng không thể dùng thay thế cho nhau.
+An SLI (Service Level Indicator) measures an aspect of service experience or quality. An SLO (Service Level Objective) is an internal target set for that metric over a defined period. An SLA is typically a service commitment to customers or stakeholders and may carry contractual consequences. These three concepts relate yet cannot be used interchangeably.
 
-SLI nên phản ánh điều người dùng thực sự cảm nhận, chẳng hạn tỷ lệ hoàn tất giao dịch, tỷ lệ yêu cầu thành công hoặc độ trễ của một luồng nghiệp vụ. Chỉ đo CPU hay bộ nhớ không đủ để kết luận dịch vụ có đang phục vụ người dùng tốt hay không. Các chỉ số tài nguyên vẫn hữu ích để chẩn đoán và dự báo bão hòa.
+SLIs should reflect what users actually experience, such as transaction completion rates, successful request rates, or latency of a business flow. Measuring CPU or memory alone is insufficient to conclude whether a service serves users well. Resource metrics remain useful for diagnosis and saturation forecasting.
 
-Một bộ SLO có thể xem xét:
+An SLO suite may consider:
 
-- **Tính sẵn sàng:** tỷ lệ yêu cầu hợp lệ hoàn tất thành công trong cửa sổ đo.
-- **Độ trễ:** phân vị như p95 hoặc p99 của luồng nghiệp vụ quan trọng, kèm điều kiện lọc phù hợp.
-- **Tính đúng đắn:** tỷ lệ kết quả nghiệp vụ hợp lệ, tránh coi phản hồi HTTP thành công là giao dịch thành công nếu dữ liệu nghiệp vụ sai.
-- **Khả năng xử lý:** thông lượng hoặc thời gian xử lý hàng đợi khi đây là phần quan trọng của trải nghiệm.
+- **Availability:** ratio of valid requests completing successfully within the measurement window.
+- **Latency:** percentiles such as p95 or p99 for critical business flows, with appropriate filtering conditions.
+- **Correctness:** ratio of valid business outcomes, avoiding counting HTTP success as transaction success if business data is wrong.
+- **Processing capacity:** throughput or queue processing time when that forms an important part of the experience.
 
-Mỗi SLO cần nêu công thức đo, nguồn dữ liệu, cửa sổ đánh giá, mục tiêu, chủ sở hữu và cách phản ứng khi vi phạm. Ngân sách lỗi (error budget) thể hiện mức suy giảm có thể chấp nhận theo SLO trong khoảng thời gian đó. Khi ngân sách lỗi cạn nhanh, nhóm có thể giảm tốc độ phát hành, ưu tiên độ tin cậy hoặc tập trung xử lý nguyên nhân gây lỗi. Cách phản ứng phải được thống nhất trước, tránh đợi đến lúc có sự cố mới tranh luận.
+Each SLO must state its formula, data source, evaluation window, target, owner, and response when breached. Error budgets express allowable degradation under the SLO over that period. When error budgets drain quickly, teams can slow release velocity, prioritize reliability, or focus on fixing error causes. Responses must be agreed upon beforehand rather than debated during an incident.
 
-SLO chỉ hữu ích cho readiness khi nhóm có thể quan sát nó trong production, biết ai theo dõi và có hành động cụ thể khi xu hướng xấu đi. Mục tiêu được viết trong tài liệu nhưng không đo được hoặc không gắn với quyết định vận hành chưa phải bằng chứng đầy đủ.
+SLOs support readiness only when teams can observe them in production, know who tracks them, and have concrete actions when trends worsen. Written targets that are unmeasurable or disconnected from operational decisions do not constitute adequate evidence.
 
-### 3.3. Năng lực hệ thống và giới hạn tải
+### 3.3. System capacity and load limits
 
-Đánh giá năng lực cần trả lời hệ thống có thể phục vụ tải dự kiến trong điều kiện bình thường và khi một thành phần suy giảm hay không. Kiểm thử chỉ ở tải trung bình thường bỏ qua các điểm nghẽn xuất hiện khi lưu lượng tăng đột biến.
+Capacity assessment must answer whether the system can serve expected load under normal conditions and when a component degrades. Testing only at average load misses bottlenecks appearing during traffic bursts.
 
-Nhóm nên có bằng chứng về:
+Teams should hold evidence covering:
 
-- Dự báo lưu lượng và tải đỉnh theo mùa vụ, chiến dịch hoặc sự kiện kinh doanh.
-- Kết quả kiểm thử tải gần với cấu hình production, gồm dữ liệu, kích thước máy, giới hạn kết nối và phụ thuộc thực tế.
-- Headroom còn lại ở CPU, bộ nhớ, kết nối cơ sở dữ liệu, worker, hàng đợi, băng thông và quota của nhà cung cấp.
-- Hành vi autoscaling, thời gian mở rộng năng lực và giới hạn tối đa của cơ chế đó.
-- Điểm nghẽn và hành vi khi quá tải: từ chối có kiểm soát, xếp hàng, giảm tính năng, giới hạn tốc độ hoặc chuyển sang chế độ suy giảm.
-- Khả năng duy trì dịch vụ khi một node, vùng hoặc phụ thuộc quan trọng bị lỗi.
+- Traffic forecasts and peaks by season, campaign, or business event.
+- Load test results close to production configuration, including data, machine sizes, connection limits, and real dependencies.
+- Remaining headroom across CPU, memory, database connections, workers, queues, bandwidth, and vendor quotas.
+- Autoscaling behavior, scale-out times, and maximum bounds of that mechanism.
+- Bottlenecks and overload behavior: controlled rejections, queuing, feature degradation, rate limiting, or entering degraded modes.
+- Ability to sustain service when a node, zone, or critical dependency fails.
 
-Kết quả kiểm thử cần nêu tải đã tạo, thời lượng, cấu hình, phiên bản, điều kiện môi trường và ngưỡng chấp nhận. Một biểu đồ cho thấy CPU thấp trong một lần chạy ngắn không chứng minh hệ thống chịu được tải đỉnh kéo dài. Tương tự, autoscaling không phải câu trả lời nếu quota hoặc phụ thuộc bên dưới không thể mở rộng theo.
+Test results must specify generated load, duration, configuration, version, environment conditions, and acceptance thresholds. A chart showing low CPU during a short run does not prove the system sustains prolonged peak load. Likewise, autoscaling is not an answer if quotas or downstream dependencies cannot scale alongside it.
 
-### 3.4. Quan sát được và cảnh báo có thể hành động
+### 3.4. Observability and actionable alerting
 
-Khả năng quan sát (observability) thường kết hợp metrics, logs và traces. Ba nguồn này giúp trả lời các câu hỏi khác nhau: chỉ số cho biết điều gì đang thay đổi, log ghi lại sự kiện cụ thể, còn trace thể hiện đường đi của một yêu cầu qua nhiều thành phần.
+Observability typically combines metrics, logs, and traces. These three sources answer different questions: metrics show what is changing, logs record specific events, and traces show a request's path across multiple components.
 
-Dashboard cần giúp đội trực nhận biết sức khỏe dịch vụ và các luồng nghiệp vụ chính. Cảnh báo cần chỉ ra triệu chứng có ý nghĩa với người dùng hoặc nguy cơ sắp vượt giới hạn, có mức độ ưu tiên, người nhận và hành động tiếp theo. Cảnh báo quá nhiều, trùng lặp hoặc không có người nhận làm giảm khả năng phản ứng dù hệ thống có nhiều telemetry.
+Dashboards must help on-call teams see service health and core business flows. Alerts must highlight user-meaningful symptoms or risks of nearing limits, with priority levels, recipients, and next actions. Excessive, duplicate, or unowned alerts weaken response capability regardless of how much telemetry exists.
 
-Để xác nhận cảnh báo sẵn sàng sử dụng, hãy kiểm tra toàn bộ đường đi: điều kiện kích hoạt, bộ định tuyến, kênh thông báo, lịch trực, xác nhận tiếp nhận và nội dung hướng dẫn. Có thể chủ động tạo một cảnh báo thử trong môi trường và thời điểm được kiểm soát để xác minh người trực thực sự nhận được thông báo. Với cảnh báo SLO, nhóm nên hiểu tốc độ tiêu thụ ngân sách lỗi và mức độ khẩn cấp tương ứng.
+To confirm alerts are ready for use, verify the entire path: trigger conditions, routers, notification channels, on-call schedules, acknowledgments, and guidance content. Teams can proactively fire a test alert in a controlled environment and window to confirm on-call responders actually receive notifications. For SLO alerts, teams should understand error budget burn rates and corresponding urgency levels.
 
-Log và trace cũng cần tuân thủ chính sách dữ liệu: không ghi secret, token hoặc dữ liệu cá nhân không cần thiết; quyền truy cập phải phù hợp; thời gian lưu trữ và khả năng truy vấn phải đáp ứng nhu cầu điều tra.
+Logs and traces must also follow data policies: avoid logging secrets, tokens, or unnecessary personal data; enforce appropriate access controls; ensure retention periods and query capabilities meet investigation needs.
 
-### 3.5. Runbook và khả năng ứng phó sự cố
+### 3.5. Runbooks and incident response capability
 
-Runbook mô tả cách xử lý một tình huống vận hành cụ thể. Một runbook hữu ích cần có dấu hiệu nhận biết, bước kiểm tra ban đầu, lệnh hoặc dashboard cần dùng, điều kiện chuyển cấp, hành động giảm tác động, cách xác minh phục hồi và cách hoàn tất xử lý.
+Runbooks describe how to handle specific operational scenarios. A useful runbook needs symptoms, initial checks, commands or dashboards to use, escalation conditions, impact-mitigation actions, recovery verification steps, and closure steps.
 
-Với mỗi tình huống quan trọng, runbook nên làm rõ:
+For each critical scenario, runbooks should clarify:
 
-- Triệu chứng nào kích hoạt quy trình và mức độ nghiêm trọng dự kiến.
-- Cách xác định phạm vi ảnh hưởng và phân biệt lỗi ứng dụng, hạ tầng hay phụ thuộc.
-- Hành động an toàn đầu tiên, bao gồm điều kiện dừng nếu thao tác có thể làm tình hình xấu hơn.
-- Cách rollback, tắt feature flag, chuyển traffic hoặc giảm tải; ai được quyền thực hiện.
-- Khi nào cần gọi đội phụ thuộc, nhà cung cấp hoặc người quản lý sự cố.
-- Tiêu chí xác nhận dịch vụ đã phục hồi và cách cập nhật cho bên liên quan.
-- Nơi lưu timeline, quyết định và dữ liệu phục vụ phân tích sau sự cố.
+- Which symptoms trigger the procedure and expected severity level.
+- How to determine blast radius and distinguish application, infrastructure, or dependency errors.
+- First safe actions, including halt conditions if actions might worsen the situation.
+- How to roll back, disable feature flags, shift traffic, or shed load; who is authorized to execute.
+- When to page dependency teams, vendors, or incident commanders.
+- Criteria to confirm service recovery and how to update stakeholders.
+- Where to store timelines, decisions, and data for post-incident analysis.
 
-Runbook cần được thử bởi người có thể phải sử dụng nó khi trực. Việc tác giả đọc lại tài liệu không thay thế một lần diễn tập. Nếu các bước không còn đúng với phiên bản hiện tại, thiếu quyền truy cập hoặc tham chiếu đến dashboard đã bị xóa, runbook phải được cập nhật trước khi được coi là bằng chứng readiness.
+Runbooks must be tested by someone who might actually use them on call. The author rereading the document does not replace a drill. If steps no longer match the current version, lack access permissions, or reference deleted dashboards, update the runbook before counting it as readiness evidence.
 
-### 3.6. Khả năng phục hồi, triển khai và bảo vệ dữ liệu
+### 3.6. Recovery, deployment, and data protection
 
-Sẵn sàng vận hành còn phụ thuộc vào khả năng phục hồi sau lỗi và triển khai thay đổi an toàn. Nhóm cần hiểu mục tiêu RTO (thời gian mục tiêu để khôi phục dịch vụ) và RPO (mức mất dữ liệu tối đa có thể chấp nhận), nếu các mục tiêu này áp dụng cho dịch vụ. Backup chỉ có giá trị khi đã thử khôi phục và xác minh dữ liệu sau phục hồi.
+Operational readiness also depends on failure recovery and safe change deployment. Teams must understand RTO (target time to restore service) and RPO (maximum acceptable data loss), where those targets apply to the service. Backups hold value only once restoration has been tested and restored data verified.
 
-Các bằng chứng có thể gồm:
+Evidence may include:
 
-- Kết quả thử restore backup, thời gian thực tế và mức dữ liệu phục hồi.
-- Kết quả diễn tập failover hoặc mất một phụ thuộc quan trọng.
-- Kế hoạch rollback hoặc roll-forward cho ứng dụng, cấu hình và schema dữ liệu.
-- Cách triển khai theo từng đợt, canary hoặc chuyển traffic có kiểm soát.
-- Quy trình quản lý secret, quyền truy cập tối thiểu, audit log và xử lý thông tin nhạy cảm.
-- Cách xác minh tương thích giữa phiên bản cũ và mới trong thời gian triển khai.
+- Backup restore test results, actual duration, and scope of recovered data.
+- Failover drill results or losing a critical dependency.
+- Rollback or roll-forward plans for applications, configs, and data schemas.
+- Phased deployment, canary, or controlled traffic-shifting methods.
+- Secret management procedures, least-privilege access, audit logs, and sensitive-data handling.
+- Methods to verify compatibility between old and new versions during deployment.
 
-Một phương án rollback chưa được kiểm tra có thể không hoạt động khi schema đã thay đổi hoặc dữ liệu mới không tương thích. Với migration không thể đảo ngược đơn giản, nhóm cần nêu rõ chiến lược phục hồi, điều kiện chuyển tiếp và người có quyền quyết định.
+An untested rollback plan may fail when schemas have changed or new data is incompatible. For migrations that cannot simply be reversed, teams must specify recovery strategies, forward-fix conditions, and authorized decision-makers.
 
-## 4. Tổ chức Operational Readiness Review dựa trên bằng chứng
+## 4. Running an evidence-based Operational Readiness Review
 
-ORR là buổi đánh giá có cấu trúc để xác định dịch vụ đã có năng lực vận hành cần thiết hay còn rủi ro phải xử lý. Người tham gia thường gồm chủ sở hữu dịch vụ, đại diện đội trực, kỹ sư phát triển, vận hành/nền tảng và các đội phụ thuộc có liên quan. Thành phần cụ thể tùy mức độ quan trọng và rủi ro của dịch vụ.
+ORR is a structured review to determine whether a service holds needed operational capabilities or still has risks to address. Participants usually include the service owner, on-call team representative, development engineers, operations/platform, and relevant dependency teams. Exact makeup depends on service criticality and risk.
 
-Một ORR hiệu quả có thể được tổ chức theo các bước sau.
+An effective ORR can follow these steps.
 
-### Bước 1: Xác định phạm vi và tiêu chí quyết định
+### Step 1: Define scope and decision criteria
 
-Ghi rõ dịch vụ, phiên bản, môi trường, luồng nghiệp vụ, tải dự kiến, phụ thuộc và đội tiếp nhận. Thống nhất trước tiêu chí bắt buộc, ai có quyền đưa ra quyết định và loại rủi ro nào cần được chuyển cấp. Tiêu chí phải tương xứng với mức độ ảnh hưởng của dịch vụ; một dịch vụ xử lý giao dịch trọng yếu cần mức bằng chứng khác với một công cụ nội bộ ít quan trọng.
+Record the service, version, environment, business flows, expected load, dependencies, and receiving team. Agree upfront on mandatory criteria, who holds decision authority, and which risk types require escalation. Criteria must be proportional to service impact; a mission-critical transaction service needs different evidence levels than a low-importance internal tool.
 
-### Bước 2: Chuẩn bị gói bằng chứng
+### Step 2: Prepare the evidence package
 
-Gói bằng chứng thường có các tài liệu hoặc liên kết sau:
+The evidence package typically contains the following documents or links:
 
-| Nhóm | Bằng chứng cần chuẩn bị | Câu hỏi cần trả lời |
+| Group | Evidence to prepare | Questions to answer |
 |---|---|---|
-| Quyền sở hữu | Service owner, lịch trực, escalation path, danh bạ đội phụ thuộc | Ai nhận trách nhiệm khi có sự cố và liên hệ bằng cách nào? |
-| SLI/SLO | Định nghĩa chỉ số, dashboard, lịch sử đo, cảnh báo SLO | Nhóm biết dịch vụ đang đáp ứng trải nghiệm người dùng bằng cách nào? |
-| Năng lực | Dự báo tải, kết quả load test, giới hạn và quota | Hệ thống chịu được tải dự kiến và biết suy giảm có kiểm soát ra sao? |
-| Quan sát và cảnh báo | Dashboard, rule cảnh báo, kết quả thử thông báo | Sự cố được phát hiện và chuyển đến đúng người như thế nào? |
-| Runbook và ứng phó | Runbook, kết quả diễn tập, kênh liên lạc sự cố | Đội trực có thể chẩn đoán, giảm tác động và phối hợp không? |
-| Phục hồi | Kết quả restore, failover, rollback hoặc roll-forward | Dịch vụ và dữ liệu được phục hồi trong giới hạn đã thống nhất không? |
-| Bảo mật và dữ liệu | Quyền truy cập, secret, audit, chính sách log | Dịch vụ được vận hành với quyền và cách xử lý dữ liệu phù hợp không? |
-| Triển khai | Kế hoạch release, canary, migration, tiêu chí dừng | Nhóm có thể phát hành và dừng thay đổi an toàn không? |
+| Ownership | Service owner, on-call schedule, escalation path, dependency team contacts | Who takes accountability during an incident and how are they contacted? |
+| SLIs/SLOs | Metric definitions, dashboards, measurement history, SLO alerts | How does the team know the service is meeting user experience targets? |
+| Capacity | Load forecasts, load test results, limits, and quotas | Does the system sustain expected load and know how to degrade gracefully? |
+| Observability and alerting | Dashboards, alert rules, notification test results | How are incidents detected and routed to the right people? |
+| Runbooks and response | Runbooks, drill results, incident communication channels | Can the on-call team diagnose, mitigate, and coordinate? |
+| Recovery | Restore, failover, rollback, or roll-forward results | Can service and data recover within agreed limits? |
+| Security and data | Access permissions, secrets, audits, logging policies | Is the service operated with proper permissions and data handling? |
+| Deployment | Release plan, canary, migrations, halt criteria | Can the team release and halt changes safely? |
 
-Mỗi bằng chứng nên có nguồn tham chiếu, người sở hữu, thời điểm cập nhật, phạm vi phiên bản và kết quả mong đợi. Ưu tiên liên kết đến kết quả kiểm thử, dashboard hoặc hồ sơ vận hành gốc để người đánh giá có thể kiểm tra lại. Một câu khẳng định như “đã test backup” không đủ nếu không có ngày thử, phạm vi dữ liệu và kết quả restore.
+Each piece of evidence should indicate source reference, owner, update timestamp, version scope, and expected outcomes. Prefer links to test results, dashboards, or original operational records so reviewers can re-verify. A statement like "tested backups" is insufficient without test date, data scope, and restore outcome.
 
-### Bước 3: Kiểm tra tính phù hợp và độ tin cậy của bằng chứng
+### Step 3: Verify evidence relevance and reliability
 
-Người đánh giá cần kiểm tra:
+Reviewers must check:
 
-- **Đúng phạm vi:** bằng chứng có áp dụng cho phiên bản, cấu hình, môi trường và phụ thuộc đang được xem xét không?
-- **Đủ mới:** có thay đổi nào xảy ra sau thời điểm kiểm thử khiến kết quả không còn đại diện không?
-- **Có thể kiểm chứng:** có kết quả, log, liên kết hoặc người chịu trách nhiệm để xác nhận không?
-- **Đủ bao phủ:** bằng chứng có kiểm tra cả tình huống lỗi và phục hồi, hay chỉ chứng minh đường đi bình thường?
-- **Có người chịu trách nhiệm:** ai cập nhật bằng chứng khi hệ thống thay đổi và ai xử lý khi tiêu chí không đạt?
+- **In scope:** does evidence apply to the version, configuration, environment, and dependencies under review?
+- **Sufficiently fresh:** have changes occurred since testing that make results unrepresentative?
+- **Verifiable:** are there results, logs, links, or accountable owners to confirm?
+- **Adequately covered:** does evidence test failure and recovery scenarios, or only the happy path?
+- **Owned:** who updates evidence when the system changes and who handles failed criteria?
 
-Nếu bằng chứng thiếu hoặc không khớp, ghi rõ khoảng trống và tác động. Không nên suy ra “đạt” từ việc chưa thấy sự cố; không có dữ liệu có thể chỉ có nghĩa là nhóm chưa phát hiện được vấn đề.
+If evidence is missing or mismatched, record the gap and impact. Do not infer "pass" from having seen no incidents yet; lack of data may simply mean the team has not detected issues yet.
 
-### Bước 4: Thử các thao tác vận hành trọng yếu
+### Step 4: Test critical operational tasks
 
-Tùy mức rủi ro, ORR có thể yêu cầu thực hiện trực tiếp một số kiểm tra: kích hoạt cảnh báo thử, xác minh lịch trực nhận thông báo, chạy một phần quy trình runbook, diễn tập sự cố, kiểm tra rollback hoặc thực hiện restore trong môi trường phù hợp. Những bài thử này kiểm tra khả năng thực thi, không chỉ sự tồn tại của tài liệu.
+Depending on risk, ORR may require live verification of certain checks: firing a test alert, confirming the on-call schedule receives notifications, walking through part of a runbook, running an incident drill, testing rollback, or executing a restore in a suitable environment. These tests verify execution capability, not merely document existence.
 
-Thao tác cần được lên kế hoạch, giới hạn phạm vi và có tiêu chí dừng rõ ràng để tránh gây ảnh hưởng ngoài dự kiến. Nếu chưa thể thử trên production, cần nêu môi trường thay thế và giới hạn mà kết quả thử có thể chứng minh.
+Operations must be planned, scoped, and governed by clear halt criteria to avoid unintended impact. If production testing is infeasible, specify the substitute environment and limits on what test results prove.
 
-### Bước 5: Ra quyết định và ghi nhận ngoại lệ
+### Step 5: Decide and record exceptions
 
-Kết quả ORR có thể được ghi nhận theo các trạng thái đã thống nhất. Với mỗi khoảng trống, cần nêu mức độ rủi ro, tác động, biện pháp giảm thiểu, người phụ trách và hạn hoàn thành. Nếu cho phép tiếp tục với điều kiện, người có thẩm quyền phải chấp nhận rủi ro một cách rõ ràng; ngoại lệ nên có ngày hết hạn hoặc điều kiện buộc phải đánh giá lại.
+ORR outcomes can be recorded using agreed statuses. For each gap, specify risk severity, impact, mitigation, owner, and completion deadline. If conditional continuation is approved, an authorized person must explicitly accept the risk; exceptions should carry an expiration date or forced re-evaluation trigger.
 
-Một số khoảng trống thường cần chặn phát hành hoặc chuyển cấp trước khi quyết định, chẳng hạn không có đội nhận cảnh báo, không thể khôi phục dữ liệu trọng yếu, không có phương án xử lý lỗi ở phụ thuộc bắt buộc hoặc không đáp ứng giới hạn an toàn đã cam kết. Quyền chấp nhận rủi ro phải theo chính sách của tổ chức và mức độ ảnh hưởng của dịch vụ.
+Certain gaps commonly block release or require escalation prior to decision, such as having no team receiving alerts, inability to recover critical data, lacking failure handling for a mandatory dependency, or failing agreed safety limits. Risk acceptance authority must follow organizational policy and service impact.
 
-### Bước 6: Bàn giao và theo dõi hành động
+### Step 6: Handover and action tracking
 
-Biên bản ORR cần lưu kết luận, phạm vi, bằng chứng đã xem, người tham gia, quyết định, ngoại lệ, hành động tiếp theo và ngày xem xét lại. Khi bàn giao, đội vận hành cần biết dashboard nào cần theo dõi, runbook ở đâu, ai là người liên hệ và cách kích hoạt quy trình sự cố.
+ORR records must retain conclusions, scope, reviewed evidence, participants, decision, exceptions, follow-up actions, and next review date. Upon handover, the operations team must know which dashboards to watch, where runbooks live, whom to contact, and how to trigger incident procedures.
 
-Một quyết định “sẵn sàng” không kết thúc trách nhiệm của nhóm phát triển. Chủ sở hữu dịch vụ vẫn phải cập nhật tài liệu, theo dõi SLO, sửa cảnh báo và phối hợp xử lý các hành động còn mở.
+A "ready" decision does not end the development team's responsibilities. The service owner must keep updating docs, monitoring SLOs, fixing alerts, and coordinating closure of open actions.
 
-## 5. Duy trì trạng thái sau khi đưa vào production
+## 5. Maintaining status after entering production
 
-Sau khi phát hành, trạng thái sẵn sàng cần được cập nhật theo tín hiệu từ vận hành và thay đổi của hệ thống. Có thể tổ chức vòng phản hồi như sau:
+Post-release, readiness status must stay updated according to operational signals and system changes. A feedback loop can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi dịch vụ hoặc môi trường] --> B[Đánh giá ảnh hưởng và giả định]
-    B --> C{Bằng chứng hiện tại còn phù hợp?}
-    C -->|Có| D[Giữ bằng chứng và theo dõi]
-    C -->|Không hoặc chưa rõ| E[Cập nhật kiểm thử, dashboard, runbook]
-    E --> F[Review phần bị ảnh hưởng hoặc ORR lại]
-    F --> G{Đạt tiêu chí?}
-    G -->|Có| H[Cập nhật trạng thái và bàn giao]
-    G -->|Không| I[Giảm thiểu rủi ro hoặc chặn thay đổi]
-    H --> J[Theo dõi SLI/SLO và sự cố]
+    A[Service or environment change] --> B[Assess impact and assumptions]
+    B --> C{Does current evidence still hold?}
+    C -->|Yes| D[Retain evidence and monitor]
+    C -->|No or unclear| E[Update tests, dashboards, runbooks]
+    E --> F[Review affected areas or re-run ORR]
+    F --> G{Criteria met?}
+    G -->|Yes| H[Update status and hand over]
+    G -->|No| I[Mitigate risk or block change]
+    H --> J[Monitor SLIs/SLOs and incidents]
     I --> B
     D --> J
-    J --> K[Tín hiệu vận hành hoặc thay đổi mới]
+    J --> K[Operational signals or new changes]
     K --> B
 ```
 
-Nhóm nên kết hợp hai cách kích hoạt đánh giá lại:
+Teams should combine two re-evaluation triggers:
 
-- **Theo sự kiện:** khi đổi kiến trúc, cấu hình trọng yếu, nhà cung cấp, tải dự kiến, quyền sở hữu, lịch trực, mục tiêu SLO hoặc có sự cố cho thấy giả định cũ không còn đúng.
-- **Theo chu kỳ:** rà soát định kỳ theo mức độ quan trọng và tốc độ thay đổi của dịch vụ. Dịch vụ có rủi ro cao hoặc phụ thuộc thay đổi thường xuyên cần được rà soát thường xuyên hơn.
+- **Event-driven:** when changing architecture, critical configs, vendors, expected load, ownership, on-call schedules, SLO targets, or following an incident showing old assumptions fail.
+- **Periodic:** scheduled reviews suited to service criticality and change velocity. High-risk services or those with frequently changing dependencies need more frequent reviews.
 
-Không có một khoảng thời gian cố định phù hợp cho mọi dịch vụ. Tổ chức nên đặt chu kỳ dựa trên rủi ro và khả năng thay đổi, đồng thời không đợi đến kỳ rà soát tiếp theo nếu có sự kiện làm mất hiệu lực của bằng chứng.
+No single fixed interval suits every service. Organizations should set cadences based on risk and rate of change, without waiting for the next scheduled cycle when an event invalidates evidence.
 
-Một hồ sơ readiness có thể lưu các trường như sau. Đây là ví dụ minh họa về cấu trúc thông tin, không phải schema bắt buộc:
+A readiness record can store fields like the following. This is an illustrative example of information structure, not a mandatory schema:
 
 ```yaml
 service: checkout
@@ -262,48 +262,48 @@ evidence:
     owner: database-team
     verified_at: "2026-11-20"
 conditions:
-  - action: "Hoàn tất diễn tập failover của payment-provider"
+  - action: "Complete payment-provider failover drill"
     owner: checkout-team
     due_date: "2026-12-10"
-    mitigation: "Giới hạn tỷ lệ traffic qua nhà cung cấp mới"
+    mitigation: "Cap traffic percentage routed through new provider"
 reassess_on:
-  - "Thay đổi timeout hoặc retry của payment-provider"
-  - "Tăng tải đỉnh vượt phạm vi đã kiểm thử"
-  - "Thay đổi đội trực hoặc chủ sở hữu dịch vụ"
+  - "Changes to payment-provider timeouts or retries"
+  - "Peak traffic exceeding tested scope"
+  - "Changes to on-call team or service owner"
 ```
 
-Hồ sơ này giúp người tiếp nhận thấy rõ kết luận đang áp dụng cho phiên bản và cấu hình nào, bằng chứng nào đã được kiểm tra, ngoại lệ còn mở và sự kiện nào buộc phải đánh giá lại. Trong hệ thống thực tế, các giá trị phải trỏ đến bằng chứng gốc và quy ước trạng thái của tổ chức.
+This record shows recipients exactly which version and configuration the conclusion applies to, which evidence was inspected, open exceptions, and which events force re-evaluation. In real systems, values must point to source evidence and organizational status conventions.
 
-## 6. Ví dụ: dịch vụ checkout thay đổi nhà cung cấp thanh toán
+## 6. Example: checkout service changing payment provider
 
-Giả sử dịch vụ checkout đã hoàn tất ORR trước khi phát hành. Đội có chủ sở hữu và lịch trực; SLO theo dõi tỷ lệ giao dịch thành công và độ trễ; dashboard hiển thị lỗi từ cơ sở dữ liệu và nhà cung cấp; cảnh báo đã được thử; runbook mô tả cách chuyển sang chế độ suy giảm; backup dữ liệu đã được phục hồi thử nghiệm.
+Suppose the checkout service completed its pre-release ORR. The team has an owner and on-call schedule; SLOs track transaction success rate and latency; dashboards show database and provider errors; alerts were tested; runbooks describe switching to degraded mode; database backups were restore-tested.
 
-Sau một thời gian, nhóm tích hợp thêm nhà cung cấp thanh toán thứ hai để tăng khả năng dự phòng. Thay đổi này làm xuất hiện các câu hỏi vận hành mới:
+Later, the team integrates a second payment provider to improve redundancy. This change raises new operational questions:
 
-1. Nhà cung cấp mới có giới hạn request, quota và thời gian phản hồi khác không?
-2. Timeout và retry có thể khiến một giao dịch bị gửi nhiều lần hoặc làm tăng tải khi nhà cung cấp chậm không?
-3. SLI giao dịch thành công có phân biệt lỗi nội bộ với lỗi của từng nhà cung cấp không?
-4. Cảnh báo có nhận diện được lỗi tập trung ở nhà cung cấp mới và chuyển đến đúng đội không?
-5. Runbook có hướng dẫn chuyển traffic, dừng tích hợp hoặc đối soát giao dịch đang xử lý không?
-6. Đội trực có quyền truy cập console và kênh hỗ trợ của nhà cung cấp không?
+1. Does the new provider have different request limits, quotas, and response times?
+2. Could timeouts and retries cause a transaction to be submitted multiple times or amplify load when the provider slows down?
+3. Does the transaction success SLI distinguish internal errors from per-provider errors?
+4. Do alerts isolate errors concentrated on the new provider and route them to the right team?
+5. Do runbooks explain how to shift traffic, halt the integration, or reconcile in-flight transactions?
+6. Does the on-call team have access to the new provider's console and support channels?
 
-Kết quả ORR trước đó vẫn có giá trị với những phần không bị ảnh hưởng, chẳng hạn quy trình trực chung hoặc kiểm thử restore cơ sở dữ liệu. Tuy nhiên, bằng chứng về phụ thuộc thanh toán, SLO, cảnh báo, giới hạn tải và runbook cần được bổ sung hoặc chạy lại. Nếu chưa kiểm tra được hành vi khi nhà cung cấp mới chậm hoặc trả lỗi, nhóm không nên mặc định rằng dịch vụ vẫn giữ nguyên trạng thái sẵn sàng.
+Prior ORR results remain valid for unaffected parts, such as general on-call procedures or database restore tests. However, evidence for payment dependencies, SLIs/SLOs, alerts, load limits, and runbooks must be added or re-run. Without verifying behavior when the new provider slows down or returns errors, the team must not assume the service retains its ready state.
 
-Giả sử nhóm quyết định phát hành có điều kiện với tỷ lệ traffic giới hạn, có người trực theo dõi, cảnh báo riêng và phương án chuyển traffic về nhà cung cấp cũ. Điều kiện này phải có người phê duyệt, tiêu chí tăng traffic và thời điểm hết hạn. Sau khi hoàn tất kiểm thử failover và xác nhận các SLO trong phạm vi tải mới, nhóm cập nhật hồ sơ và trạng thái. Nếu trong quá trình theo dõi xuất hiện lỗi lặp giao dịch hoặc ngân sách lỗi giảm nhanh, nhóm cần đánh giá lại ngay cả khi chưa đến kỳ ORR định kỳ.
+Suppose the team decides on a conditional release with capped traffic percentage, live on-call monitoring, dedicated alerts, and a fallback to shift traffic back to the old provider. That condition requires an approver, traffic-ramp criteria, and an expiration date. After completing failover testing and confirming SLOs under the new load scope, the team updates the record and status. If monitoring reveals duplicate transactions or rapid error budget burn, the team must re-evaluate immediately without waiting for the scheduled periodic ORR.
 
-Ví dụ này cho thấy trạng thái readiness được duy trì bằng cách giữ các giả định khớp với hệ thống thực tế, làm mới bằng chứng khi giả định thay đổi và chuyển quyết định đến đúng người khi rủi ro vượt giới hạn.
+This example demonstrates that readiness status is sustained by keeping assumptions aligned with the live system, refreshing evidence when assumptions shift, and escalating decisions when risk breaches thresholds.
 
-## 7. Những sai lầm làm đánh giá readiness mất giá trị
+## 7. Mistakes that erode the value of readiness reviews
 
-- **Coi checklist đã đánh dấu là bằng chứng:** mỗi tiêu chí cần kết quả kiểm tra, nguồn tham chiếu, phạm vi và người chịu trách nhiệm.
-- **Chỉ đánh giá một lần trước go-live:** thay đổi sau phát hành có thể làm sai lệch giả định về tải, phụ thuộc, cảnh báo hoặc đội hỗ trợ.
-- **Dùng tài liệu cũ:** runbook, danh bạ, dashboard và kết quả kiểm thử phải khớp với cấu hình hiện tại.
-- **Chỉ kiểm tra đường đi bình thường:** readiness cần xem cả lỗi phụ thuộc, quá tải, rollback, restore và phối hợp sự cố.
-- **Đồng nhất có telemetry với có khả năng phản ứng:** cảnh báo phải đến đúng người và dẫn đến hành động cụ thể.
-- **Để ngoại lệ không có hạn:** rủi ro được chấp nhận cần người phê duyệt, biện pháp giảm thiểu, hạn xử lý và điều kiện xem xét lại.
-- **Không gắn SLO với quyết định:** chỉ số không có người theo dõi hoặc không có hành động khi xấu đi sẽ khó hỗ trợ vận hành.
-- **Không kiểm tra quyền và đường bàn giao:** đội trực cần quyền truy cập thực tế, kênh hỗ trợ và quyền quyết định tương ứng.
+- **Treating checked checklists as evidence:** every criterion needs test results, source links, scope, and an owner.
+- **Evaluating only once before go-live:** post-release changes can invalidate assumptions around load, dependencies, alerts, or support teams.
+- **Using stale documents:** runbooks, directories, dashboards, and test results must match active configuration.
+- **Testing only the happy path:** readiness must examine dependency failures, overloads, rollbacks, restores, and incident coordination.
+- **Equating telemetry with response capability:** alerts must reach the right people and lead to concrete actions.
+- **Leaving exceptions unbounded:** accepted risks need an approver, mitigations, deadlines, and re-review conditions.
+- **Disconnecting SLOs from decisions:** metrics without monitors or actions upon degradation provide little operational support.
+- **Skipping permission and handoff checks:** on-call teams need real access, support channels, and matching decision authority.
 
-Khi phát hiện một trong các vấn đề này, chủ sở hữu dịch vụ cần xác định phần readiness bị ảnh hưởng, cập nhật bằng chứng và quyết định có cần giới hạn phát hành, giảm tải hoặc chuyển cấp hay không. Nếu trạng thái hiện tại không còn được chứng minh, hãy ghi nhận là chưa xác định hoặc chưa sẵn sàng cho đến khi khoảng trống được xử lý.
+When one of these issues appears, the service owner must identify affected readiness areas, update evidence, and decide whether to cap releases, shed load, or escalate. If current state is no longer proven, mark it unknown or not ready until the gap is resolved.
 
-Việc duy trì readiness là trách nhiệm liên tục của chủ sở hữu dịch vụ và các đội tham gia vận hành. ORR tạo ra một quyết định có căn cứ tại một thời điểm; thay đổi, dữ liệu production và kết quả ứng phó sự cố tiếp tục cung cấp bằng chứng để giữ quyết định đó đúng với thực tế.
+Sustaining readiness is an ongoing responsibility of the service owner and participating operations teams. ORR produces a grounded decision at a point in time; changes, production data, and incident response outcomes continue supplying evidence to keep that decision true to reality.

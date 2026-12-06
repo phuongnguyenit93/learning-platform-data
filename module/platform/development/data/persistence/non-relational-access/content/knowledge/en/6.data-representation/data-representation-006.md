@@ -1,10 +1,10 @@
-# Enum, mã danh mục và xử lý giá trị chưa nhận diện
+# Enums, Lookup Codes, and Handling Unrecognized Values
 
-## 1. Vấn đề của enum trong hệ thống lưu trữ nhiều phiên bản
+## 1. The Enum Problem in Multi-Version Storage Systems
 
-Trong Java, `enum` giúp mô tả một tập giá trị đã biết tại thời điểm biên dịch. Ví dụ đơn vận chuyển có các trạng thái `CREATED`, `IN_TRANSIT`, `DELIVERED` và `CANCELLED`. Nhưng dữ liệu trong MongoDB, Redis, Cassandra, Neo4j hoặc sự kiện giữa các dịch vụ có thể tồn tại lâu hơn một phiên bản Java đang đọc nó. Dịch vụ mới có thể ghi thêm trạng thái `RETURNING` trong khi một instance cũ vẫn chưa được nâng cấp.
+In Java, an `enum` describes a set of values known at compile time. For example, a shipment might have statuses `CREATED`, `IN_TRANSIT`, `DELIVERED`, and `CANCELLED`. However, data in MongoDB, Redis, Cassandra, Neo4j, or inter-service events can outlive a specific Java version reading it. A newer service may write a `RETURNING` status while an older instance has not yet been upgraded.
 
-Đoạn mã dưới đây sẽ ném `IllegalArgumentException` nếu dữ liệu chứa một tên hằng Java chưa được khai báo:
+The snippet below throws `IllegalArgumentException` if stored data contains a Java constant name not yet declared:
 
 ```java
 enum ShipmentStatus {
@@ -14,25 +14,25 @@ enum ShipmentStatus {
 ShipmentStatus status = ShipmentStatus.valueOf(rawStatus);
 ```
 
-Vấn đề không phải `enum` luôn sai. Vấn đề là giả định **mọi giá trị từng được ghi đều đã có trong mã Java hiện tại**. Điều này dễ sai khi các dịch vụ phát hành độc lập, nhiều phiên bản cùng chạy, sự kiện được replay, cache giữ dữ liệu từ phiên bản mới hoặc bản ghi lịch sử dùng mã cũ.
+The problem is not that `enum` is always wrong. The problem is assuming **every value ever written already exists in the current Java codebase**. That assumption fails easily when services deploy independently, multiple versions run concurrently, events are replayed, caches hold data from newer versions, or historical records contain older codes.
 
-Bài thuộc chương **Biểu diễn dữ liệu** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Ta tìm cách thiết kế mã danh mục và ánh xạ qua Java driver khi truy cập document, key-value, wide-column và graph; bảo toàn dữ liệu khi có phiên bản chưa biết, đồng thời không làm sai logic đọc/ghi, giao dịch, nhất quán hoặc kiểm soát lỗi.
+This lesson belongs to the **Data Representation** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. We explore how to design lookup codes and map them through Java drivers when accessing document, key-value, wide-column, and graph stores—preserving unrecognized values across versions without breaking read/write logic, transactions, consistency, or error handling.
 
-Sau bài này, bạn sẽ có thể thiết kế mã lưu trữ ổn định, xác định khi nào nên dùng enum hoặc bảng danh mục, phân biệt mã lạ với trường thiếu và dữ liệu sai kiểu, giữ nguyên mã không nhận diện khi round-trip, lên kế hoạch rollout phiên bản và kiểm thử các đường dữ liệu thực tế.
+After this lesson, you will be able to design stable storage codes, decide when to use an enum versus a data-driven lookup table, distinguish unknown codes from missing fields and type errors, preserve unrecognized codes across round-trips, plan version rollouts, and test real data paths.
 
-## 2. Phân biệt mã lưu trữ, enum trong Java và nhãn hiển thị
+## 2. Distinguishing Storage Codes, Java Enums, and Display Labels
 
-Ba giá trị sau phục vụ ba mục đích:
+These three representations serve three distinct purposes:
 
-| Lớp | Ví dụ | Mục đích |
+| Layer | Example | Purpose |
 | --- | --- | --- |
-| Mã dữ liệu (*wire/storage code*) | `in_transit` | Giá trị ổn định trên API, DB và sự kiện |
-| Hằng Java | `ShipmentStatus.IN_TRANSIT` | Kiểm soát kiểu và rẽ nhánh logic đã biết |
-| Nhãn hiển thị | “Đang vận chuyển” | Trình bày theo ngôn ngữ, có thể thay đổi |
+| Wire/storage code | `in_transit` | Stable value across APIs, DBs, and events |
+| Java constant | `ShipmentStatus.IN_TRANSIT` | Type safety and branching on known logic |
+| Display label | "In transit" | Localized UI presentation, free to change |
 
-Tên hiển thị không nên là giá trị lưu trong DB: chỉ đổi cách dịch “Đang giao” sang “Đang vận chuyển” sẽ không cần migration dữ liệu. Tên hằng Java cũng không nên mặc định là hợp đồng dữ liệu. Nếu refactor `IN_TRANSIT` thành `ON_THE_WAY`, `Enum.name()` sẽ đổi theo; dữ liệu cũ và consumer khác có thể không hiểu.
+Display labels should never be stored as DB keys: changing a translation from "Shipping" to "In transit" should not require data migration. Java constant names should not implicitly act as the data contract either. Refactoring `IN_TRANSIT` to `ON_THE_WAY` changes `Enum.name()`; legacy data and other consumers may no longer understand it.
 
-Hãy quy định mã ổn định tường minh:
+Define stable codes explicitly:
 
 ```java
 enum ShipmentStatus {
@@ -53,67 +53,67 @@ enum ShipmentStatus {
 }
 ```
 
-Khi đổi tên hằng Java mà ý nghĩa không đổi, mã `in_transit` có thể giữ nguyên. Ngược lại, **đổi ý nghĩa một mã đã phát hành** là thay đổi hợp đồng dữ liệu, cần đánh giá ảnh hưởng đến các consumer đã lưu hoặc hiểu mã ấy.
+When renaming a Java constant without changing its meaning, the `in_transit` code stays intact. Conversely, **changing the meaning of an already published code** is a breaking data contract change requiring impact analysis across all consumers that stored or interpreted that code.
 
-Một hợp đồng mã danh mục nên công bố: tên loại danh mục, kiểu dữ liệu trên wire, tập ký tự và quy tắc đặt tên, phạm vi duy nhất, người có quyền bổ sung mã, thời điểm có hiệu lực, chính sách ngừng dùng mã và cách xử lý khi chưa hiểu một giá trị.
+A lookup-code contract should publish: category name, wire data type, character set and naming rules, uniqueness scope, who is authorized to add codes, effective dates, deprecation policy, and handling for unrecognized values.
 
-Không lưu `Enum.ordinal()`: vị trí hằng có thể thay đổi khi thêm, xóa hoặc sắp xếp code. Mã số vẫn có thể phù hợp khi **giá trị số được quy định độc lập và cố định trong giao thức**, nhưng không dùng vị trí trong Java enum thay cho quy ước đó. Với mã chuỗi, lưu ý `"01"` khác `"1"` và khác số nguyên `1`.
+Never store `Enum.ordinal()`: constant positions shift whenever entries are added, removed, or reordered. Numeric codes can work when **numeric values are independently and permanently assigned in the protocol**, rather than relying on Java enum declaration order. For string codes, note that `"01"` differs from `"1"` and from the integer `1`.
 
-### 2.1. Không chuẩn hóa ngầm dữ liệu đã lưu
+### 2.1. Never Silently Normalize Stored Data
 
-Ở biên nhập liệu, bạn có thể quy định mã mới chỉ gồm chữ thường ASCII và dấu gạch dưới. Nhưng ở biên đọc dữ liệu lịch sử, việc tự ý `trim()`, đổi chữ hoa thành thường hoặc bỏ dấu có thể che một lỗi dữ liệu hoặc làm mất chuỗi cần đối soát.
+At the write boundary, you may enforce that new codes contain only lowercase ASCII letters and underscores. However, when reading historical data, silently calling `trim()`, lowercasing, or stripping diacritics can hide data corruption or destroy strings needed for reconciliation.
 
-Nếu cần hỗ trợ một mã cũ, hãy dùng **alias có khai báo** theo hợp đồng. Chẳng hạn, `on_route` chỉ được ánh xạ sang `in_transit` nếu đội nghiệp vụ xác nhận hai mã thực sự cùng nghĩa. Đừng tự đoán ý nghĩa từ cách viết giống nhau.
+If a legacy code must be supported, declare an **explicit alias** per the contract. For instance, `on_route` should map to `in_transit` only if business owners confirm the two codes genuinely share the same meaning. Never guess semantics from spelling similarity.
 
-## 3. Enum đóng hay danh mục quản lý bằng dữ liệu?
+## 3. Closed Enum or Data-Managed Lookup Table?
 
-Không phải mọi danh mục đều nên đưa vào Java enum.
+Not every catalog belongs in a Java enum.
 
-| Tiêu chí | Enum đóng | Danh mục dữ liệu |
+| Criterion | Closed Enum | Data-Driven Lookup Table |
 | --- | --- | --- |
-| Người bổ sung giá trị | Nhóm phát triển qua phiên bản phần mềm | Quản trị viên, hệ thống cấu hình hoặc bên cung cấp danh mục |
-| Tần suất thay đổi | Thấp, thường gắn logic nghiệp vụ | Có thể thường xuyên theo thị trường, tenant hoặc sản phẩm |
-| Quy tắc áp dụng | Nhiều quy tắc rẽ nhánh có thể biết lúc biên dịch | Thường cần metadata/quy tắc riêng để không hardcode |
-| Triển khai | Thêm mã có thể yêu cầu cập nhật consumer | Dữ liệu thay đổi không nhất thiết cần triển khai code |
-| Rủi ro chủ yếu | Service cũ không hiểu enum mới | Cache/danh mục tham chiếu trễ, phiên bản danh mục lệch nhau |
+| Who adds values | Development team via software releases | Administrators, config systems, or external catalog providers |
+| Change frequency | Low, tightly coupled to business logic | Frequent across markets, tenants, or products |
+| Applied rules | Branching rules mostly known at compile time | Requires metadata/rules to avoid hardcoding |
+| Deployment | Adding a code may require updating consumers | Data updates do not necessarily require code deploys |
+| Primary risk | Older services fail to recognize new enum values | Stale reference caches, mismatched catalog versions |
 
-Trạng thái quy trình với các chuyển trạng thái được định nghĩa rõ thường phù hợp enum. Ngược lại, ngành hàng, mã khu vực do doanh nghiệp quản lý, loại gói vận chuyển do đối tác thêm liên tục thường phù hợp danh mục dữ liệu có nguồn có thẩm quyền.
+Workflow states with well-defined transitions generally suit enums. By contrast, product categories, business-managed region codes, and carrier service types added continually by partners suit data-driven catalogs with an authoritative source.
 
-Có thể kết hợp: `ShipmentStatus` là enum đóng, còn `CarrierServiceCode` là chuỗi được xác thực bằng catalogue quản trị. Việc chọn MongoDB, Redis, Cassandra hay Neo4j không quyết định enum đóng hay mở; **quyền thay đổi giá trị và nhu cầu nghiệp vụ** mới là yếu tố chính.
+You can combine both: `ShipmentStatus` as a closed enum, and `CarrierServiceCode` as a string validated against a managed catalog. Choosing MongoDB, Redis, Cassandra, or Neo4j does not dictate whether a list is closed or open; **ownership of value changes and business needs** do.
 
-## 4. Phân biệt không biết, không có và sai định dạng
+## 4. Distinguishing Unknown, Absent, and Malformed Values
 
-Khi lấy một mã từ JSON, BSON, CQL hoặc Redis Hash, cần nhận diện các trường hợp khác nhau:
+When reading a code from JSON, BSON, CQL, or a Redis Hash, distinguish each case:
 
-| Dữ liệu đầu vào | Trạng thái | Ý nghĩa |
+| Input Data | State | Meaning |
 | --- | --- | --- |
-| `"status_code": "in_transit"` | Đã biết | Phiên bản Java có hỗ trợ mã và ý nghĩa |
-| `"status_code": "returning"` | Chưa nhận diện | Chuỗi hợp lệ theo hợp đồng nhưng phiên bản này chưa biết |
-| Không có trường `status_code` | Thiếu | Schema cũ, projection không đầy đủ hoặc lỗi ghi |
-| `"status_code": null` | Null tường minh | Trường có mặt nhưng không mang giá trị |
-| `"status_code": 42` | Sai kiểu | Dữ liệu vi phạm hợp đồng kiểu |
-| `"status_code": ""` | Sai định dạng | Chuỗi rỗng, thường không hợp lệ theo quy ước mã |
+| `"status_code": "in_transit"` | Known | Current Java version supports both code and semantics |
+| `"status_code": "returning"` | Unrecognized | Contract-valid string, unknown to this code version |
+| Missing `status_code` field | Missing | Legacy schema, partial projection, or write bug |
+| `"status_code": null` | Explicit null | Field present without a value |
+| `"status_code": 42` | Wrong type | Data violates the type contract |
+| `"status_code": ""` | Malformed | Empty string, typically invalid under code conventions |
 
-Giá trị **chưa nhận diện** vẫn có thể là dữ liệu hợp lệ từ phiên bản mới. Dữ liệu **sai kiểu** có thể là lỗi schema cần cảnh báo. Trường thiếu có thể là bản ghi trước migration, còn null có thể mang ý nghĩa riêng nếu hợp đồng cho phép.
+An **unrecognized** value may still be valid data from a newer version. **Wrong-type** data may indicate a schema bug warranting alerts. A missing field could be a pre-migration record, while `null` may carry specific meaning if permitted by the contract.
 
-Nếu dùng `Optional<ShipmentStatus>` để chứa mọi trường hợp, bạn sẽ khó phân biệt “mã mới”, “không có dữ liệu” và “không hợp lệ”. Hãy kiểm tra presence/null/type **trước** khi ánh xạ sang kiểu domain. Trường bắt buộc bị thiếu có thể được giải quyết bằng migration hoặc thông báo lỗi, nhưng không nên âm thầm trở thành trạng thái `CANCELLED` hay `DELIVERED`.
+Using `Optional<ShipmentStatus>` for all cases obscures the difference between "new code," "no data," and "invalid data." Check presence/null/type **before** mapping to a domain type. A missing required field can be handled via migration or error reporting, rather than silently defaulting to `CANCELLED` or `DELIVERED`.
 
-### 4.1. Chính sách ứng dụng khác nhau cho cùng mã lạ
+### 4.1. Use-Case-Specific Policies for the Same Unknown Code
 
-| Use case | Khi gặp `returning` mà phiên bản chưa biết | Chính sách phù hợp |
+| Use Case | Encountering Unknown `returning` | Appropriate Policy |
 | --- | --- | --- |
-| Trang hiển thị lịch sử | Chưa có nhãn UI tương ứng | Hiển thị “Trạng thái mới” hoặc nhãn trung tính; giữ raw code |
-| Chỉnh sửa ghi chú | Không cần hiểu trạng thái | Chỉ cập nhật ghi chú, bảo tồn trạng thái gốc |
-| Xác định quyền hoàn tiền | Không biết ý nghĩa của trạng thái | Không tự cho phép; yêu cầu xử lý bởi phiên bản đủ thông tin |
-| Chuyển trạng thái | Không biết đường chuyển hợp lệ | Từ chối hoặc chuyển cho service hỗ trợ mã mới |
-| Báo cáo thống kê | Chưa thể phân nhóm chính xác | Có nhóm mã khác và khả năng đối soát; không tự tính là đã giao |
-| API tạo dữ liệu mới | Client yêu cầu mã chưa hỗ trợ | Từ chối có kiểm soát, trừ khi hợp đồng API cho phép mã mở |
+| History display page | No matching UI label yet | Show "New status" or a neutral label; preserve raw code |
+| Editing notes | Does not need to interpret status | Update only the note; preserve original status |
+| Refund eligibility | Unknown status semantics | Do not allow automatically; route to a version with full knowledge |
+| Status transition | Unknown valid transitions | Reject or delegate to a service supporting the new code |
+| Statistical reports | Cannot categorize precisely yet | Group into an "other/reconcile" bucket; never count as delivered |
+| Creation API | Client submits unsupported code | Reject cleanly unless the API contract allows open codes |
 
-**Có thể đọc và bảo tồn** không đồng nghĩa với **được phép tạo quyết định nghiệp vụ trên dữ liệu chưa hiểu**. Với thanh toán, phân quyền, lưu trữ nhạy cảm hoặc khóa tài khoản, một trạng thái mới chưa được hiểu cần dẫn tới quyết định an toàn.
+**Being able to read and preserve** a value does not grant permission to **make business decisions on misunderstood data**. For payments, authorization, sensitive retention, or account locking, an unrecognized status should fail safely.
 
-## 5. Mô hình Java bảo toàn giá trị chưa nhận diện
+## 5. Java Model That Preserves Unrecognized Values
 
-Có thể dùng interface đóng theo kiểu dữ liệu Java 17 để tách enum đã biết khỏi giá trị hợp lệ chưa nhận diện:
+You can use a Java 17 sealed interface to separate known enums from valid unrecognized values:
 
 ```java
 import java.util.Arrays;
@@ -172,13 +172,13 @@ final class ShipmentStatusCodec {
         return known != null ? known : new UnrecognizedShipmentStatus(raw);
     }
 
-    // Bảo tồn mã đã quan sát được; không dùng để tự tạo trạng thái mới.
+    // Preserves observed code; never use to invent new status decisions.
     static String writeObserved(ObservedShipmentStatus status) {
         return Objects.requireNonNull(status, "status").code();
     }
 
-    // Khi hệ thống chủ động quyết định trạng thái mới,
-    // chỉ chấp nhận enum mà phiên bản này thật sự hiểu.
+    // When the system actively chooses a new status,
+    // accept only enum constants this version truly understands.
     static String writeNewDecision(ShipmentStatus status) {
         return Objects.requireNonNull(status, "status").code();
     }
@@ -189,7 +189,7 @@ final class ShipmentStatusCodec {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 ObservedShipmentStatus known =
@@ -203,13 +203,13 @@ System.out.println(ShipmentStatusCodec.writeObserved(future)); // returning
 System.out.println(ShipmentStatusCodec.mayRefund(future)); // false
 ```
 
-Mẫu trên áp dụng cho **mã chưa biết có biểu diễn hợp lệ**. Trước khi gọi codec, tầng giải mã cần kiểm tra dữ liệu có phải string, độ dài tối đa, tập ký tự và sự hiện diện của trường; việc đọc `null` hoặc một document lồng vào trường trạng thái phải được xử lý riêng.
+This pattern handles **syntactically valid unknown codes**. Before calling the codec, the decoding layer must verify string type, maximum length, character set, and field presence; `null` or a nested document in the status field must be handled separately.
 
-Có hai đường ghi với ý nghĩa khác nhau: `writeObserved` bảo tồn giá trị đến từ dữ liệu đã đọc, còn `writeNewDecision` chỉ cho phiên bản Java hiện tại tự phát sinh mã nó hiểu. Tránh biến khả năng giữ lại unknown thành quyền cho phép client tạo mã tùy ý.
+There are two write paths with distinct intents: `writeObserved` preserves values read from storage, whereas `writeNewDecision` lets the current Java version originate only codes it understands. Never turn unknown-preservation into allowing clients to inject arbitrary codes.
 
-### 5.1. Vì sao một hằng UNKNOWN thường chưa đủ?
+### 5.1. Why a Single `UNKNOWN` Constant Is Usually Not Enough
 
-Cách làm phổ biến:
+A common shortcut:
 
 ```java
 enum ShipmentStatus {
@@ -225,30 +225,30 @@ static ShipmentStatus parse(String raw) {
 }
 ```
 
-Đoạn này vừa dựa vào tên hằng Java vừa làm mất chuỗi gốc. Nếu document chứa `returning`, service cũ có thể đọc thành `UNKNOWN` rồi lưu toàn bộ document với `status_code = "UNKNOWN"`. Khi dịch vụ mới có hỗ trợ `returning` được triển khai, dữ liệu thật đã biến mất.
+This both relies on Java constant names and destroys the original string. If a document holds `returning`, an older service reads it as `UNKNOWN` and may save the entire document back with `status_code = "UNKNOWN"`. Once a newer service supporting `returning` is deployed, the real value has already been lost.
 
-Một nhãn “Không xác định” có thể dùng trong UI hoặc nhóm thống kê, **miễn là giá trị nguyên gốc vẫn được bảo tồn** ở model hoặc nguồn dữ liệu. Ngoài ra, đoạn ví dụ không phân biệt `null`, thiếu trường và sai kiểu.
+An "Unknown" label is fine in UI displays or report summaries, **provided the original raw value is preserved** in the model or source record. Additionally, the snippet above fails to separate `null`, missing fields, and wrong types.
 
-### 5.2. Không cấp quyền dựa trên phủ định của một trạng thái
+### 5.2. Never Grant Permissions by Negating a Single Status
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Sai nếu có trạng thái mới "pending_review":
+// Broken once a new "pending_review" status is introduced:
 boolean canSignIn = !"suspended".equals(rawAccountStatus);
 ```
 
-Nếu phiên bản mới sinh `pending_review`, đoạn mã cũ sẽ cho đăng nhập dù chính sách chưa quyết định như vậy. Với hành động nhạy cảm, nên **chỉ rõ các trạng thái cho phép**:
+If a newer version produces `pending_review`, old code allows sign-in even though policy never approved it. For sensitive actions, **explicitly list allowed statuses**:
 
 ```java
 boolean canSignIn = "active".equals(rawAccountStatus);
 ```
 
-Đây chỉ là minh họa một điều kiện; chính sách thực tế còn cần nhiều yếu tố khác. Nguyên tắc là trạng thái chưa hiểu không tự động được phép vì nó khác mã bị cấm.
+This illustrates a single status check; real policies require additional checks as well. The principle is that an unknown status must never be permitted merely because it differs from a denied code.
 
-## 6. Giải mã ở ranh giới JSON, BSON, driver và sự kiện
+## 6. Decoding at JSON, BSON, Driver, and Event Boundaries
 
-Dữ liệu có thể đến từ HTTP JSON, Kafka/event stream, MongoDB document, Redis Hash, Cassandra row hoặc Neo4j record:
+Data can arrive from HTTP JSON, Kafka/event streams, MongoDB documents, Redis Hashes, Cassandra rows, or Neo4j records:
 
 ```mermaid
 flowchart LR
@@ -264,18 +264,18 @@ flowchart LR
     P --> W[Display or safe operation]
 ```
 
-Tầng giải mã nên kiểm tra theo thứ tự:
+The decoding layer should validate in order:
 
-1. Trường có mặt hay không, với quy tắc cho dữ liệu cũ.
-2. Null tường minh có được cho phép không.
-3. Kiểu vật lý có đúng string (hoặc kiểu đã định) không.
-4. Mã có vượt chiều dài tối đa hoặc vi phạm cú pháp không.
-5. Nếu định dạng hợp lệ, mã đã được phiên bản hiện tại nhận diện chưa.
-6. Chính sách cho use case xử lý kết quả known hoặc unknown.
+1. Is the field present, accounting for legacy data rules?
+2. Is explicit `null` allowed?
+3. Is the physical type a string (or specified wire type)?
+4. Does the code exceed max length or violate syntax rules?
+5. If syntactically valid, is the code recognized by this version?
+6. Apply the use-case policy for known or unknown results.
 
-Một số cấu hình deserialize enum của Jackson có thể chuyển giá trị lạ thành `null` hoặc một hằng mặc định, nhưng điều đó **không tự bảo đảm round-trip giữ nguyên mã gốc**. Nếu cần tính tương thích tiến, dùng DTO chứa raw string hoặc custom deserializer lưu chuỗi gốc rồi gọi codec của ứng dụng.
+Some Jackson enum deserialization settings turn unknown values into `null` or a default constant, which **does not preserve the original code on round-trip**. For forward compatibility, bind to a DTO containing the raw string or use a custom deserializer that captures the raw string before invoking your codec.
 
-Ví dụ DTO tách dữ liệu truyền từ domain:
+DTO example separating wire data from domain:
 
 ```java
 record ShipmentWireDto(
@@ -296,47 +296,47 @@ final class ShipmentMapper {
 }
 ```
 
-Bản thân record có trường `String` không phân biệt một JSON không có field với JSON field có giá trị null nếu tầng deserialize đã hợp nhất chúng. Nếu hợp đồng cần phân biệt, hãy dùng cơ chế presence phù hợp ở biên JSON trước khi tạo record.
+A record with a plain `String` field alone cannot distinguish omitted JSON fields from explicit JSON `null` if deserialization collapses both. If the contract requires distinguishing them, preserve presence at the JSON boundary before creating the record.
 
-Trong consumer sự kiện, mã mới có thể được bỏ qua về mặt nghiệp vụ nếu sự kiện không cần trạng thái để thực hiện hành động, nhưng vẫn phải bảo tồn/ghi nhận theo hợp đồng. Nếu consumer dùng trạng thái để trừ tiền, cấp quyền hoặc xóa dữ liệu, nó phải từ chối có kiểm soát hoặc đưa vào luồng xử lý ngoại lệ khi chưa hiểu mã.
+In event consumers, an unrecognized code may be ignored functionally if the event does not require status for its action, while still preserving/recording it per contract. If the consumer uses status to debit funds, grant permissions, or delete data, it must fail cleanly or route to exception handling when it encounters an unknown code.
 
-## 7. Biểu diễn mã trong các loại NoSQL
+## 7. Representing Codes Across NoSQL Systems
 
-| Kho | Biểu diễn cơ bản | Điều cần kiểm chứng |
+| Store | Basic Representation | What to Verify |
 | --- | --- | --- |
-| **MongoDB** | Field BSON string `status_code` | Index theo query, schema document cũ, full replacement làm mất mã lạ |
-| **Redis** | String, Hash field hoặc JSON payload chứa mã ổn định | Cache nhiều phiên bản, TTL/eviction, độ mới so với nguồn gốc |
-| **Cassandra** | Cột `text` với schema phù hợp partition/clustering | Truy vấn theo partition, mã mới không làm hỏng ánh xạ Java |
-| **Neo4j** | Property string như `s.status_code` | Property index, điều kiện lọc, giữ property khi update không liên quan |
+| **MongoDB** | BSON string field `status_code` | Query indexes, legacy document schemas, full replacements overwriting unknown codes |
+| **Redis** | String, Hash field, or JSON payload with stable code | Multi-version cache, TTL/eviction, freshness relative to source of truth |
+| **Cassandra** | `text` column with schema matching partition/clustering | Queries aligned with partition; new codes do not break Java mapping |
+| **Neo4j** | String property such as `s.status_code` | Property indexes, filter predicates, preserving property during unrelated updates |
 
-### 7.1. MongoDB và nguy cơ ghi đè document
+### 7.1. MongoDB and the Risk of Document Overwrites
 
-Ví dụ document (JSON minh họa):
+Example document (illustrative JSON):
 
 ```json
 {
   "_id": "shipment-101",
   "status_code": "returning",
   "version": 8,
-  "note": "Khách yêu cầu giao buổi chiều"
+  "note": "Customer requested afternoon delivery"
 }
 ```
 
-Nếu phiên bản Java cũ không biết `returning` mà chỉ cần đổi `note`, nên cập nhật riêng trường này:
+If an older Java service does not recognize `returning` and only needs to edit `note`, update only that specific field:
 
 ```javascript
 db.shipments.updateOne(
   { _id: "shipment-101", version: 8 },
   {
-    $set: { note: "Chuyển lịch giao" },
+    $set: { note: "Rescheduled delivery" },
     $inc: { version: 1 }
   }
 );
 ```
 
-Kiểm tra `matchedCount` để nhận biết xung đột. Đây là ví dụ cập nhật có điều kiện theo phiên bản, **không tự động bảo đảm giao dịch nhiều document**.
+Check `matchedCount` to detect conflicts. This illustrates a version-conditional single-document update and **does not automatically provide multi-document transactions**.
 
-Nếu nghiệp vụ cần lọc theo trạng thái, có thể xây dựng chỉ mục sau khi nghiên cứu truy vấn:
+If queries frequently filter by status, evaluate an index based on real query patterns:
 
 ```javascript
 db.shipments.createIndex({ status_code: 1, updated_at: -1 });
@@ -346,19 +346,19 @@ db.shipments.find({ status_code: "in_transit" })
   .limit(20);
 ```
 
-Trường enum thường có ít giá trị, nên index trên trạng thái đơn lẻ có thể có độ chọn lọc thấp; kiểm tra kế hoạch bằng `explain` với dữ liệu đại diện. Không dùng nhãn dịch như “Đang vận chuyển” làm khóa lọc.
+Enum fields typically have low cardinality, so a standalone index on status may have poor selectivity; check plans with `explain` on representative data. Never use localized display labels like `"In transit"` as filter keys.
 
-### 7.2. Redis: cache miss khác trạng thái UNKNOWN
+### 7.2. Redis: Cache Misses Differ from `UNKNOWN` Status
 
-Redis có thể giữ payload do phiên bản Java mới ghi, trong khi reader cũ vẫn đang chạy. Reader phải bảo tồn raw code và có chính sách hiển thị an toàn. Nhưng **cache miss, TTL hết hạn hoặc key bị eviction** là vấn đề tồn tại của bản sao, khác hoàn toàn với việc đọc được một mã mới.
+Redis may hold payloads written by a newer Java version while older readers are still running. Readers must preserve raw codes and apply safe display policies. However, **cache misses, expired TTLs, and key evictions** reflect replica availability—completely distinct from reading an unrecognized status code.
 
-Nếu cache key được đặt theo giá trị trạng thái, ví dụ `shipments:in_transit`, mã mới có thể yêu cầu thay đổi cách tổ chức tập key và invalidation. Nếu cache chứa schema mới khó đọc đối với phiên bản cũ, cân nhắc versioned payload/key và thời hạn sống phù hợp.
+If cache keys embed status values (such as `shipments:in_transit`), new codes may affect key sets and invalidation patterns. If cached schemas cannot be read safely by older versions, consider versioned keys/payloads and bounded TTLs.
 
-Không dùng kết quả cache chậm cập nhật làm căn cứ duy nhất cho những thao tác thanh toán/tồn kho yêu cầu trạng thái mới nhất từ nguồn có thẩm quyền.
+Never rely on an eventually updated cache alone for payment or inventory operations requiring authoritative current status.
 
-### 7.3. Cassandra: mã text không thay thế partition key
+### 7.3. Cassandra: `text` Codes Do Not Replace Partition Keys
 
-Ví dụ bảng lịch sử sự kiện:
+Example event history table:
 
 ```sql
 CREATE TABLE shipment_events_by_id (
@@ -373,13 +373,13 @@ CREATE TABLE shipment_events_by_id (
 );
 ```
 
-Ở đây truy vấn được thiết kế theo `shipment_id` và thời gian. `status_code` chỉ là cột thường. Không kỳ vọng truy vấn `WHERE status_code = 'returning'` trên toàn bộ dữ liệu hoạt động tốt nếu chưa có mô hình đọc thích hợp. Đưa trạng thái vào partition key chỉ vì nó là enum có thể tạo partition nóng/lớn và khiến thay đổi danh mục tác động mạnh đến phân bố dữ liệu.
+Here queries are designed around `shipment_id` and time. `status_code` is a regular column. Do not expect `WHERE status_code = 'returning'` across all records to perform well without a dedicated read model. Making status the partition key just because it is an enum can create huge/hot partitions and couple data distribution directly to catalog changes.
 
-Java driver có thể đọc cột `text` chứa mã mới bình thường; việc ném exception thường xuất hiện tại tầng mapping như `Enum.valueOf`, cần xử lý ở đó.
+The Java driver reads a `text` column containing a new code without issue; exceptions usually happen at mapping time (e.g., `Enum.valueOf`) and must be handled there.
 
-### 7.4. Neo4j: enum là property khi đó là thuộc tính
+### 7.4. Neo4j: Enum as a Property When It Is an Attribute
 
-Ví dụ:
+Example:
 
 ```cypher
 CREATE (s:Shipment {
@@ -388,7 +388,7 @@ CREATE (s:Shipment {
 });
 ```
 
-Nếu dùng `status_code` để lọc nhiều lần, có thể đánh giá property index:
+If `status_code` is used frequently as a starting filter, evaluate a property index:
 
 ```cypher
 CREATE INDEX shipment_status IF NOT EXISTS
@@ -397,25 +397,25 @@ FOR (s:Shipment) ON (s.status_code);
 
 
 
-## 8. Bảo toàn mã lạ khi cập nhật dữ liệu
+## 8. Preserving Unknown Codes During Data Updates
 
-Sự cố thường gặp khi triển khai nhiều phiên bản:
+Common failure sequence during multi-version rollouts:
 
-1. Service B mới ghi `status_code = 'returning'` vào bản ghi.
-2. Service A cũ chưa biết mã đó, ánh xạ thành `UNKNOWN`.
-3. A chỉ muốn sửa ghi chú nhưng lại serialize và replace toàn bộ document.
-4. A ghi `status_code = 'unknown'`, làm mất chuỗi gốc.
-5. Khi B đọc lại, mã thật `returning` đã biến mất.
+1. Newer Service B writes `status_code = 'returning'` to a record.
+2. Older Service A does not know the code and maps it to `UNKNOWN`.
+3. Service A only wants to edit `note`, yet serializes and replaces the entire document.
+4. Service A writes `status_code = 'unknown'`, erasing the original string.
+5. When B reads the record back, the true `returning` code is gone.
 
-Có thể kết hợp các biện pháp:
+Combine these safeguards:
 
-- Giữ raw code tại kiểu dữ liệu đọc, ví dụ `UnrecognizedShipmentStatus("returning")`.
-- Chỉ cập nhật đúng field mà nghiệp vụ cần thay đổi thay vì replace toàn bộ entity.
-- Dùng optimistic concurrency với version hoặc điều kiện so khớp để giảm lost update.
-- Phân quyền ghi rõ: service cũ không được tự quyết định trạng thái mà nó chưa hiểu.
-- Kiểm tra round-trip và cập nhật thực sự qua adapter của từng kho.
+- Keep raw codes in read models, such as `UnrecognizedShipmentStatus("returning")`.
+- Update only the specific fields changed by the operation rather than replacing entire entities.
+- Use optimistic concurrency with version fields or conditional filters to reduce lost updates.
+- Enforce write authorization: older services must not invent or alter statuses they do not understand.
+- Test round-trips and real updates through each store's adapter.
 
-Ví dụ kiểm tra codec:
+Codec check example:
 
 ```java
 ObservedShipmentStatus state =
@@ -427,34 +427,34 @@ if (!"returning".equals(savedCode)) {
 }
 ```
 
-Bài test này chỉ chứng minh codec giữ được mã; chưa kiểm chứng driver Java và logic update ở MongoDB, Redis, Cassandra hay Neo4j. Cần integration test thực hiện đúng đường đọc–sửa–ghi.
+This test proves only that the codec preserves the code; it does not test the Java drivers or update paths in MongoDB, Redis, Cassandra, or Neo4j. Add integration tests exercising the full read–modify–write path.
 
-**Bảo tồn mã lạ khác với cho phép thay đổi trạng thái.** Nếu user yêu cầu chuyển từ `returning` sang `delivered` mà service cũ không hiểu đường chuyển ấy, ứng dụng nên từ chối có kiểm soát hoặc chuyển xử lý cho phiên bản phù hợp.
+**Preserving an unknown code differs from allowing status transitions.** If a user asks to transition from `returning` to `delivered` and the older service does not recognize that transition, reject cleanly or route to a capable version.
 
-### 8.1. Ghi có điều kiện, giao dịch và timeout
+### 8.1. Conditional Writes, Transactions, and Timeouts
 
-Một use case “đánh dấu giao thành công và hoàn tất thanh toán” có thể phụ thuộc trạng thái hiện tại. Phải bảo vệ cả **quy tắc nghiệp vụ** lẫn **tính đúng đắn khi ghi đồng thời**. Một update nguyên tử vẫn có thể gây sai nghiệp vụ nếu điều kiện trạng thái ban đầu bị diễn giải sai.
+A use case like "mark delivered and finalize payout" depends on current status. Protect both **business rules** and **concurrent write correctness**. Even an atomic update can break business logic if the initial status condition is misinterpreted.
 
-- Mô hình nghiệp vụ xác định các chuyển trạng thái được phép.
-- Adapter sử dụng update có điều kiện hoặc giao dịch phù hợp với phạm vi bất biến.
-- Nếu cập nhật liên quan nhiều kho/dịch vụ, cần nguồn có thẩm quyền và cơ chế phối hợp phù hợp.
-- Nếu timeout sau khi gửi ghi, kết quả có thể chưa rõ; retry phải được thiết kế với idempotency key và cơ chế đối soát.
+- The domain model defines allowed state transitions.
+- Adapters use conditional updates or transactions matching the invariant's scope.
+- Multi-store or multi-service updates require an authoritative source and proper coordination.
+- On post-write timeouts where the outcome is unknown, design retries with idempotency keys and reconciliation.
 
-Không xử lý trạng thái lạ bằng cách tự gán giá trị mặc định rồi thực hiện một giao dịch có tác dụng phụ.
+Never handle an unknown status by defaulting it and then executing side-effectful transactions.
 
-## 9. Thay mã, alias và ngừng hỗ trợ
+## 9. Renaming Codes, Aliases, and Deprecation
 
-Đổi tên hằng Java từ `IN_TRANSIT` sang `ON_THE_WAY` không nhất thiết là đổi mã lưu trữ. Nếu ý nghĩa không đổi, giữ `code = "in_transit"` là phương án ít rủi ro.
+Renaming a Java constant from `IN_TRANSIT` to `ON_THE_WAY` does not require changing the stored code. Keeping `code = "in_transit"` when semantics have not changed is the lowest-risk option.
 
-Nếu thực sự cần đổi wire code từ `in_transit` sang `on_route`, cần có kế hoạch tương thích:
+If you genuinely need to change the wire code from `in_transit` to `on_route`, plan compatibility steps:
 
-1. Xác nhận hai mã có cùng ý nghĩa hay không.
-2. Cập nhật consumer để đọc cả mã cũ và mới.
-3. Công bố mã mà producer mới sẽ phát và thời điểm bắt đầu.
-4. Theo dõi dữ liệu lịch sử, cache, sự kiện replay và client chưa nâng cấp.
-5. Backfill có kiểm đếm nếu cần; ngừng mã cũ khi không còn consumer phụ thuộc.
+1. Verify whether both codes share identical semantics.
+2. Update consumers to read both old and new codes.
+3. Announce when new producers will start emitting the new code.
+4. Monitor historical records, caches, replayed events, and un-upgraded clients.
+5. Backfill with reconciliation counts if required; retire the old code only once no consumers depend on it.
 
-Alias phải được khai báo **tường minh**:
+Aliases must be declared **explicitly**:
 
 ```java
 static ObservedShipmentStatus readLegacyAware(String raw) {
@@ -465,26 +465,26 @@ static ObservedShipmentStatus readLegacyAware(String raw) {
 }
 ```
 
-Ví dụ chỉ đúng nếu hai mã đã được xác nhận cùng nghĩa. Hơn nữa, ánh xạ như trên có thể không bảo tồn nguyên văn mã `on_route`: nếu round-trip phải giữ mã gốc, dùng model chứa **cả mã thô lẫn ý nghĩa đã giải mã**, hoặc tránh viết lại field trạng thái.
+This is valid only when both codes are confirmed equivalent. Moreover, mapping `on_route` directly to `IN_TRANSIT` may drop the literal string `on_route` on write-back: if round-trips must preserve the original string, keep **both raw code and decoded meaning** or avoid rewriting the status field.
 
-Không bao giờ tái sử dụng một mã cũ cho nghĩa khác. Khi producer và consumer triển khai độc lập, cùng một chuỗi nhưng mang hai ý nghĩa là lỗi giao thức khó truy vết hơn một mã mới chưa được hiểu.
+Never reuse a retired code for a different meaning. When producers and consumers deploy independently, reusing the same string with two meanings causes harder-to-trace protocol bugs than introducing a new unrecognized code.
 
-### 9.1. Reader-first rollout
+### 9.1. Reader-First Rollout
 
-Một lộ trình thường an toàn:
+A typically safe rollout sequence:
 
-1. Kiểm kê các reader: Java service, mobile app, batch job, dashboard, Redis cache, consumer sự kiện, báo cáo.
-2. Triển khai khả năng **đọc mã lạ và giữ nguyên raw code** ở các reader cần tương thích.
-3. Bổ sung quy tắc nghiệp vụ chính thức cho mã mới; consumer nào có hành động liên quan phải được nâng cấp.
-4. Bật producer phát mã mới bằng rollout có kiểm soát.
-5. Giám sát unknown, lỗi mapping, blocked operation và phiên bản consumer.
-6. Sau khi tương thích được kiểm chứng, mới migration/backfill và loại mã cũ nếu có yêu cầu.
+1. Inventory all readers: Java services, mobile apps, batch jobs, dashboards, Redis caches, event consumers, reports.
+2. Deploy **unknown-tolerant reading that preserves raw codes** across compatible readers.
+3. Implement official business logic for the new code; upgrade any consumer whose actions depend on it.
+4. Enable producers to emit the new code in a controlled rollout.
+5. Monitor unknown rates, mapping errors, blocked operations, and consumer versions.
+6. Only after compatibility is verified, migrate/backfill and retire legacy codes if required.
 
-Không giả định tất cả reader nâng cấp đồng thời. Event có thể được replay sau nhiều tháng; cache còn sống trong thời gian triển khai; ứng dụng khách có thể dùng phiên bản cũ.
+Never assume all readers upgrade simultaneously. Events may be replayed months later; caches linger across deployments; client apps stay on older versions.
 
-## 10. Mã danh mục xuất hiện ở nhiều kho: ai là nguồn có thẩm quyền?
+## 10. Lookup Codes Across Multiple Stores: Which Is Authoritative?
 
-Giả sử trạng thái chính của kiện hàng được lưu tại MongoDB, Redis giữ cache, Cassandra ghi lịch sử sự kiện, Neo4j có projection quan hệ phục vụ phân tích.
+Suppose authoritative shipment status lives in MongoDB, Redis holds caches, Cassandra records event history, and Neo4j maintains a relationship projection for analytics.
 
 ```mermaid
 flowchart LR
@@ -498,23 +498,23 @@ flowchart LR
     G --> Q
 ```
 
-Đây là **một phương án kiến trúc**, không có nghĩa hệ thống nào cũng cần bốn kho. Nếu dùng bản sao và projection, phải xác định:
+This is **one architectural option**—not every system needs all four stores. When using replicas and projections, determine:
 
-- Khi Redis và nguồn chính có giá trị khác nhau, nguồn nào quyết định trạng thái?
-- Event mang mã mới đến reader cũ thì reader có bỏ qua, lưu raw code, hay cần chặn xử lý?
-- Nếu consumer tạm bỏ qua sự kiện chưa hiểu, có hỗ trợ replay/rebuild sau khi nâng cấp không?
-- Làm sao xử lý sự kiện lặp, trễ hoặc sai thứ tự để trạng thái cũ không đè trạng thái mới?
-- Có version/sequence/điều kiện ghi nào được dùng để bảo vệ tính nhất quán?
+- When Redis and the primary store disagree, which source decides authoritative state?
+- When an event carrying a new code reaches an older reader, should the reader skip it, store the raw code, or halt processing?
+- If a consumer temporarily skips unrecognized events, is replay/rebuild supported after upgrade?
+- How are duplicate, delayed, or out-of-order events handled so older states never overwrite newer states?
+- What version, sequence, or conditional write protects consistency?
 
-**Mã lạ** và **dữ liệu chậm cập nhật** là hai vấn đề khác nhau. Một bản cache có thể chứa mã đã biết nhưng cũ; một bản ghi mới có thể chứa mã không biết nhưng vẫn là trạng thái hợp lệ mới nhất. Không nên dùng cache bất đồng bộ làm nguồn quyết định hoàn tiền hoặc phân quyền khi nghiệp vụ yêu cầu đọc trạng thái có thẩm quyền.
+**Unknown codes** and **stale data** are distinct issues. A cache may hold a known but outdated code, whereas a newly written record may hold an unknown yet current valid code. Never rely solely on an asynchronous cache to authorize refunds or access checks when business rules require authoritative state.
 
-Với danh mục động, cần cơ chế phân phối và refresh danh mục, phiên bản, TTL và invalidation. Việc không tìm được mã trong một cache danh mục chưa chứng minh rằng mã đó không tồn tại ở nguồn chính.
+For dynamic catalogs, provide distribution, refresh, versioning, TTL, and invalidation mechanisms. Not finding a code in a catalog cache does not prove the code is absent from the authoritative source.
 
-## 11. Mã lạ trong logic bảo mật và nghiệp vụ nhạy cảm
+## 11. Unknown Codes in Security and Sensitive Business Logic
 
-Một phương án sai phổ biến là dùng phủ định: “Nếu trạng thái không phải suspended thì cho đăng nhập”. Khi xuất hiện mã mới `pending_review`, user có thể được cấp quyền ngoài ý định.
+A common anti-pattern is negation: "If status is not suspended, allow login." Once `pending_review` is introduced, users may gain unintended access.
 
-Nên viết chính sách cho phép tường minh và có trường hợp chưa quyết định:
+Write explicit allow policies with an indeterminate branch:
 
 ```java
 enum AccessDecision {
@@ -533,60 +533,60 @@ static AccessDecision decideLogin(String rawStatus) {
 }
 ```
 
-Đây là ví dụ về một điều kiện trạng thái, không phải chính sách đăng nhập hoàn chỉnh. Trong hệ thống có yêu cầu fail-closed, `INDETERMINATE` không được biến thành `ALLOW`, nhưng có thể được log/giám sát riêng để biết reader chưa hiểu mã mới.
+This shows a single status check, not a complete login policy. In fail-closed systems, `INDETERMINATE` must never become `ALLOW`, though it can be logged and monitored to highlight readers that do not yet recognize new codes.
 
-Áp dụng tương tự cho thanh toán, hoàn tiền, phân loại dữ liệu nhạy cảm, loại phương thức xác thực, retention và quy tắc xóa dữ liệu. **Có thể tiếp tục hiển thị dữ liệu lạ** đồng thời **không cho phép hành động nếu chưa hiểu đúng trạng thái**.
+Apply the same rule to payments, refunds, sensitive data classification, authentication methods, retention, and deletion rules. **You may continue displaying unknown data** while **blocking actions until the status is understood**.
 
-## 12. Lỗi biểu diễn dữ liệu thường gặp
+## 12. Common Data Representation Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Lưu `Enum.ordinal()` | Sắp xếp hoặc thêm hằng làm sai nghĩa mã số | Lưu mã ổn định độc lập thứ tự enum |
-| Dùng `Enum.name()` mà không quản lý | Refactor tên Java khiến dữ liệu không tương thích | Khai báo `code()` tường minh |
-| Gọi `valueOf` trực tiếp trên dữ liệu ngoài | Mã mới khiến reader lỗi | Decoder có nhánh known/unrecognized/malformed |
-| Đổi mã lạ thành `UNKNOWN` rồi ghi lại | Mất thông tin gốc | Bảo tồn raw code, partial update |
-| Coi missing/null/malformed giống unknown | Che lỗi schema và migration | Tách presence, null, type và unknown |
-| Tự chọn trạng thái mặc định để tránh lỗi | Có thể kích hoạt nghiệp vụ sai | Áp dụng chính sách theo use case, fail-closed khi cần |
-| Lưu nhãn tiếng Việt thành khóa | Thay đổi bản dịch làm thay đổi dữ liệu | Mã ổn định, nhãn hiển thị riêng |
-| Coi mọi danh mục là enum | Cần deploy code cho từng mã do quản trị viên thêm | Danh mục động có nguồn thẩm quyền |
-| Coi mọi mã là string tự do | Không xác thực được ý nghĩa, dữ liệu phân mảnh | Contract và quy trình quản trị mã |
-| Gắn raw code vào nhãn metric | Cardinality cao và có thể lộ dữ liệu | Metric nhóm unknown; log có kiểm soát |
+| Storing `Enum.ordinal()` | Reordering or inserting constants corrupts numeric codes | Store stable codes independent of enum order |
+| Relying on unmanaged `Enum.name()` | Refactoring Java names breaks stored data compatibility | Declare explicit `code()` |
+| Calling `valueOf` directly on external data | New codes crash readers | Decoder with known/unrecognized/malformed branches |
+| Converting unknown codes to `UNKNOWN` and saving back | Destroys original code | Preserve raw code; use partial updates |
+| Treating missing/null/malformed as unknown | Masks schema bugs and migrations | Separate presence, null, type, and unknown |
+| Picking a default status to avoid errors | Can trigger wrong business actions | Apply use-case policies; fail closed when needed |
+| Storing localized UI labels as keys | Copy edits corrupt data references | Use stable codes; keep display labels separate |
+| Making every catalog a Java enum | Requires code deploys whenever admins add entries | Use dynamic catalogs with an authoritative source |
+| Treating every code as an unvalidated free string | Cannot validate semantics; fragmented data | Enforce contracts and code governance |
+| Putting raw unknown codes in metric tags | High cardinality and potential data leaks | Group unknown metrics; log under strict controls |
 
-Không dùng `ordinal()` làm thứ tự nghiệp vụ, ví dụ “DELIVERED đứng sau IN_TRANSIT nên mọi trạng thái đứng sau đều hoàn tất”. Trạng thái thường là một **state machine có nhánh**, không phải danh sách tăng dần. Khi gặp mã chưa biết, không thể đoán đường chuyển từ vị trí trong enum.
+Never use `ordinal()` for workflow ordering—e.g., assuming "DELIVERED follows IN_TRANSIT, so any later constant is complete." Workflows are **branching state machines**, not monotonic lists. Upon encountering an unknown code, valid transitions cannot be guessed from enum position.
 
-## 13. Quan sát mã chưa nhận diện trong sản xuất
+## 13. Observing Unrecognized Codes in Production
 
-Một bộ đọc tolerant không nên khiến mã lạ bị bỏ qua hoàn toàn. Cần thu thập:
+A tolerant reader should not ignore unknown codes silently. Track:
 
-- Số và tỷ lệ giá trị `known`, `unrecognized`, `missing`, `null`, `malformed` theo **loại danh mục**.
-- Số hành động nghiệp vụ bị chặn vì không hiểu trạng thái.
-- Phiên bản writer và reader liên quan tới thời điểm mã mới xuất hiện.
-- Số trường hợp cập nhật bị xung đột hoặc cố viết lại trạng thái chưa biết.
-- Số lỗi deserialize và kết quả đối soát từ nguồn có thẩm quyền.
+- Counts and rates of `known`, `unrecognized`, `missing`, `null`, and `malformed` values by **catalog type**.
+- Business actions blocked due to unrecognized statuses.
+- Writer and reader versions correlated with when new codes appear.
+- Update conflicts or attempts to overwrite unknown statuses.
+- Deserialization errors and reconciliation results against the authoritative store.
 
-Tránh gắn mọi mã lạ, `shipmentId` hoặc `customerId` lên nhãn metric vì số chiều có thể tăng vô hạn. Khi điều tra, có thể log raw code với giới hạn độ dài, phân quyền, sampling và tránh lộ dữ liệu nhạy cảm. Dashboard chính nên tổng hợp theo các nhóm kết quả hữu hạn.
+Avoid putting arbitrary unknown codes, `shipmentId`, or `customerId` into metric labels, as cardinality can grow unboundedly. For investigation, log raw codes with length limits, access controls, sampling, and PII redaction. Primary dashboards should aggregate across bounded outcome categories.
 
-Nếu unknown tăng ngay sau khi bật mã mới, kiểm tra kế hoạch rollout. Nếu xuất hiện mã không thuộc danh sách thay đổi, cần điều tra nguồn nhập, lệch schema, lỗi serializer hoặc dữ liệu bị sửa ngoài luồng.
+If unrecognized counts spike right after enabling a new code, verify the rollout plan. If unexpected codes appear outside planned changes, investigate ingest sources, schema drift, serializer bugs, or out-of-band data edits.
 
-## 14. Kiểm thử codec và nhiều phiên bản dịch vụ
+## 14. Testing Codecs and Multi-Version Services
 
-Unit test kiểm tra codec nhưng chưa đủ chứng minh adapter NoSQL không làm mất mã. Cần thêm kiểm thử tích hợp và kiểm thử khi consumer cũ đọc dữ liệu của producer mới:
+Unit tests validate codecs, yet cannot prove NoSQL adapters preserve codes end-to-end. Add integration tests and mixed-version tests where old consumers read data written by new producers:
 
-| Kịch bản | Đầu vào | Điều cần xác nhận |
+| Scenario | Input | What to Verify |
 | --- | --- | --- |
-| Known | `in_transit` | Trả đúng `ShipmentStatus.IN_TRANSIT` |
-| Unknown hợp lệ | `returning` | Giữ nguyên raw code |
-| Round-trip | Đọc, serialize `returning` | Chuỗi gốc không đổi |
-| Missing | Không có field | Xử lý theo hợp đồng, không tự chọn một trạng thái |
-| Null | Field có null | Xử lý null riêng |
-| Malformed | Số hoặc object thay cho string | Báo lỗi validation/schema |
-| Chuỗi rỗng | `""` | Bị từ chối theo quy ước mã |
-| Partial update | Sửa ghi chú của bản ghi `returning` | Raw code không đổi |
-| Ghi cạnh tranh | Reader cũ và writer mới cùng cập nhật | Không lost update ngoài ý muốn |
-| Hành động nhạy cảm | Hoàn tiền với unknown | Không tự thực hiện |
-| Replay và projection | Event mã mới đến consumer cũ | Không phá dữ liệu, có cách khôi phục |
+| Known | `in_transit` | Maps to `ShipmentStatus.IN_TRANSIT` |
+| Valid unknown | `returning` | Preserves raw code |
+| Round-trip | Read and re-serialize `returning` | Original string unchanged |
+| Missing | Field omitted | Handled per contract; no fabricated default status |
+| Null | Field is null | Handled explicitly as null |
+| Malformed | Number or object instead of string | Fails with validation/schema error |
+| Empty string | `""` | Rejected per code rules |
+| Partial update | Edit note on a `returning` record | Raw code remains untouched |
+| Concurrent writes | Old reader and new writer update together | No unintended lost updates |
+| Sensitive action | Refund attempt on unknown status | Blocked safely |
+| Replay & projection | Event with new code reaches old consumer | No data corruption; recovery path exists |
 
-Ví dụ Java:
+Java example:
 
 ```java
 final class StatusCodecChecks {
@@ -614,22 +614,22 @@ final class StatusCodecChecks {
 }
 ```
 
-Lệnh Java `assert` cần bật assertions bằng `-ea`. Trong dự án thật, dùng JUnit hoặc framework test tương đương để kết quả kiểm tra không phụ thuộc cấu hình JVM.
+Java `assert` statements require enabling assertions with `-ea`. In real projects, use JUnit or an equivalent test framework so checks never depend on JVM flags.
 
-### 14.1. Thử luồng reader cũ gặp dữ liệu mới
+### 14.1. Testing Old Readers Against New Data
 
-1. Phiên bản B mới ghi mã `returning` vào kho thử.
-2. Phiên bản A cũ đọc và hiển thị nhãn trung tính, không lỗi.
-3. A được yêu cầu sửa ghi chú, lưu thay đổi.
-4. B đọc lại và xác nhận trạng thái vẫn là `returning`.
-5. A nhận yêu cầu hoàn tiền/chuyển trạng thái, phải từ chối an toàn.
-6. Thử thêm dữ liệu đi qua Redis cache, sự kiện Cassandra và projection Neo4j; xác nhận mã gốc không bị mất hoặc có phương án khôi phục rõ ràng.
+1. Newer version B writes `returning` to a test store.
+2. Older version A reads it and displays a neutral label without crashing.
+3. A is asked to edit the note and save changes.
+4. B reads back and confirms status is still `returning`.
+5. A receives a refund or status-transition request and rejects it safely.
+6. Also send the data through Redis cache, Cassandra events, and Neo4j projections; verify the raw code is preserved or recoverable.
 
-Đây là kiểm thử quan trọng vì hai bộ unit test riêng của A và B có thể đều đạt trong khi lỗi chỉ phát sinh lúc phiên bản cũ cập nhật dữ liệu mới.
+This test is essential because unit suites for A and B can both pass independently while failures emerge only when A updates records created by B.
 
-## 15. Bài thực hành: thêm trạng thái hoàn trả
+## 15. Practice Lab: Adding Return Statuses
 
-Hệ thống Java đã có các mã:
+A Java system already uses these codes:
 
 ```text
 created
@@ -638,32 +638,32 @@ delivered
 cancelled
 ```
 
-Sau đó thêm `return_requested` và `returning`. Một số service cũ vẫn hoạt động, MongoDB giữ trạng thái chính, Redis là cache, Cassandra lưu sự kiện và Neo4j có projection quan hệ.
+Now `return_requested` and `returning` are added. Older services remain active; MongoDB holds authoritative status, Redis caches views, Cassandra stores events, and Neo4j maintains a relationship projection.
 
-Hãy thực hiện:
+Complete these steps:
 
-1. Viết enum với mã tường minh và bộ đọc có nhánh unknown giữ raw code.
-2. Quy định phản ứng cho mã đã biết, mã chưa biết, trường thiếu, null và sai kiểu.
-3. Nêu chính sách của UI, sửa ghi chú, hoàn tiền và thay đổi trạng thái khi gặp `returning`.
-4. Đề xuất thứ tự rollout reader/writer, cách theo dõi unknown và phương án rollback.
-5. Tạo integration test cho BSON có mã mới, update độc lập và consumer cũ xử lý event mới.
-6. Phân tích nguy cơ khi cùng lúc đổi mã `in_transit` sang `on_route`.
+1. Write an enum with explicit codes and a reader with an unknown branch preserving raw codes.
+2. Specify responses for known codes, unknown codes, missing fields, null, and wrong types.
+3. Define UI, note-editing, refund, and status-transition policies when encountering `returning`.
+4. Propose a reader/writer rollout order, unknown monitoring, and rollback plan.
+5. Create integration tests for BSON containing new codes, independent field updates, and old consumers handling new events.
+6. Analyze the risks of simultaneously renaming `in_transit` to `on_route`.
 
-**Tiêu chí tự đánh giá:** lời giải phải xác định được mã nào ổn định, nơi nào có thẩm quyền, cách bảo tồn dữ liệu và nơi nào cần chặn hành động vì phiên bản chưa hiểu trạng thái.
+**Self-assessment criteria:** your solution must identify which codes are stable, where authority resides, how data is preserved, and where actions must be blocked because the running version does not yet understand the status.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-Release Checklist
 
-Trước khi đưa mã danh mục vào thiết kế lưu trữ, xác nhận:
+Before shipping lookup codes into storage designs, verify:
 
-1. Mã ổn định, độc lập tên enum, `ordinal` và nhãn hiển thị.
-2. Đã xác định danh mục là enum đóng hay dữ liệu có thẩm quyền.
-3. Reader phân biệt known, unknown, missing, null và malformed theo hợp đồng.
-4. Mã lạ hợp lệ được bảo tồn, kể cả qua đọc–sửa–ghi.
-5. Quy tắc nghiệp vụ nhạy cảm không tự cho phép hành động từ mã chưa biết.
-6. Index và partition được thiết kế theo mẫu truy vấn thực tế.
-7. Có kế hoạch cập nhật reader trước khi producer phát mã mới; alias và migration có kiểm soát.
-8. Có test round-trip, partial update, concurrency và nhiều phiên bản đồng thời.
-9. Có metric unknown, log có giới hạn và cơ chế cảnh báo.
-10. Nếu dùng nhiều kho, xác định nguồn có thẩm quyền, độ mới cache/projection và cách đồng bộ lại.
+1. Codes are stable, independent of enum names, `ordinal`, and display labels.
+2. Each catalog is classified as either a closed enum or authoritative dynamic data.
+3. Readers distinguish known, unknown, missing, null, and malformed per contract.
+4. Valid unknown codes are preserved, including through read–modify–write cycles.
+5. Sensitive business logic never grants permissions from unrecognized codes.
+6. Indexes and partitions are designed around actual query patterns.
+7. Readers roll out before producers emit new codes; aliases and migrations are controlled.
+8. Tests cover round-trips, partial updates, concurrency, and mixed versions.
+9. Unknown metrics, bounded logs, and alerting are in place.
+10. Across multiple stores, the authoritative source, cache/projection staleness, and resync paths are defined.
 
-**Nguyên tắc kết thúc:** enum là cách Java diễn đạt những giá trị **phiên bản hiện tại hiểu**, còn dữ liệu lâu dài có thể mang những giá trị **phiên bản hiện tại chưa hiểu**. Thiết kế đúng sẽ bảo tồn thông tin, phát hiện khác biệt và ngăn quyết định nghiệp vụ sai trong khi các hệ thống liên tục tiến hóa.
+**Closing principle:** an enum is how Java expresses values **the current version understands**, whereas durable data can carry values **the current version does not yet understand**. Sound design preserves information, surfaces anomalies, and prevents wrong business decisions as systems continue evolving.

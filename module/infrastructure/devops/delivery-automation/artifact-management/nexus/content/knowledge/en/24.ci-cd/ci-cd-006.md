@@ -1,38 +1,38 @@
-# Tích hợp quy trình xuất bản với GitLab CI hoặc Jenkins
+# Integrating Publishing Workflows with GitLab CI or Jenkins
 
-> **Chương:** CI/CD
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Xây dựng pipeline tiêu thụ dependency và xuất bản artifact lên Sonatype Nexus Repository bằng GitLab CI/CD hoặc Jenkins; quản lý credential, build/test/scan, publish, readback và promotion.
+> **Chapter:** CI/CD
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Building pipelines that consume dependencies and publish artifacts to Sonatype Nexus Repository using GitLab CI/CD or Jenkins; managing credentials, build/test/scan, publishing, readback, and promotion.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt vai trò của GitLab/Jenkins với Nexus Repository trong chuỗi build và phát hành.
-2. Thiết kế luồng CI lấy dependency từ Nexus group và publish vào Nexus hosted.
-3. Cấu hình Maven repository credentials an toàn trong GitLab CI và Jenkins Pipeline.
-4. Tổ chức pipeline theo các stage build, test, scan, publish và verify.
-5. Truyền artifact giữa các job mà không build lại hoặc nhầm cache với release artifact.
-6. Tách quyền consumer, publisher và deployer; dùng service identity có scope tối thiểu.
-7. Áp dụng mô hình tương tự cho npm và Docker.
-8. Chẩn đoán lỗi authentication, authorization, TLS, repository routing và version conflict.
-9. Kiểm thử end-to-end bằng đúng client và lưu evidence phục vụ audit.
+After this lesson, you will be able to:
+1. Distinguish the roles of GitLab/Jenkins and Nexus Repository in the build and release chain.
+2. Design a CI flow that pulls dependencies from a Nexus group and publishes to a Nexus hosted repository.
+3. Configure Maven repository credentials securely in GitLab CI and Jenkins Pipelines.
+4. Organize pipelines into build, test, scan, publish, and verify stages.
+5. Pass artifacts between jobs without rebuilding or confusing caches with release artifacts.
+6. Separate consumer, publisher, and deployer permissions; use minimally scoped service identities.
+7. Apply the same model to npm and Docker.
+8. Diagnose authentication, authorization, TLS, repository routing, and version conflict errors.
+9. Run end-to-end tests with the exact clients and store evidence for auditing.
 
-**Nguyên tắc:** CI runner build và kiểm thử; Nexus hosted lưu artifact do pipeline phát hành; Nexus group cung cấp endpoint đọc hợp nhất hosted/proxy. GitLab/Jenkins quản lý orchestration và credential của job. Mỗi thành phần cần có trách nhiệm, identity và vòng đời riêng.
+**Principle:** CI runners build and test; Nexus hosted repositories store artifacts released by pipelines; Nexus groups provide a unified read endpoint over hosted/proxy repositories. GitLab/Jenkins manages orchestration and job credentials. Each component needs its own responsibilities, identity, and lifecycle.
 
-## 2. Vai trò của GitLab/Jenkins và Nexus
+## 2. Roles of GitLab/Jenkins and Nexus
 
-| Thành phần | Trách nhiệm | Không nên dùng để |
+| Component | Responsibilities | Should Not Be Used For |
 | --- | --- | --- |
-| GitLab CI/CD hoặc Jenkins | Checkout source, build/test, scan, phê duyệt, trigger và lưu pipeline evidence | Thay thế repository manager cho mọi dependency lâu dài |
-| Nexus hosted | Nhận artifact/version nội bộ, cung cấp release cho consumer | Là endpoint proxy upstream |
-| Nexus proxy | Cache dependency từ remote registry/repository | Nhận publish như hosted |
-| Nexus group | Endpoint đọc gom nhiều hosted/proxy cùng format | Là đích publish mặc định |
-| CI cache | Tăng tốc job bằng dependency đã tải | Lưu release bền vững |
-| CI job artifact | Chuyển output giữa job/stage hoặc lưu report theo retention của CI | Thay package repository cho dependency được nhiều project dùng |
+| GitLab CI/CD or Jenkins | Check out source, build/test, scan, approvals, triggers, and store pipeline evidence | Replacing a repository manager for all long-term dependencies |
+| Nexus hosted | Receive internal artifacts/versions, serve releases to consumers | Acting as an upstream proxy endpoint |
+| Nexus proxy | Cache dependencies from remote registries/repositories | Receiving publishes like hosted |
+| Nexus group | Read endpoint aggregating multiple hosted/proxy repos of the same format | Default publish target |
+| CI cache | Speed up jobs with downloaded dependencies | Durable release storage |
+| CI job artifacts | Pass outputs between jobs/stages or store reports per CI retention | Replacing a package repository for cross-project dependencies |
 
-GitLab có Package Registry riêng. Bài này hướng dẫn publish artifact vào **Nexus Repository**; không nhầm URL/credential của GitLab Package Registry với Nexus. GitLab job artifacts, cache và package registry có vòng đời khác nhau.
+GitLab has its own Package Registry. This lesson covers publishing artifacts to **Nexus Repository**; do not confuse GitLab Package Registry URLs/credentials with Nexus. GitLab job artifacts, caches, and package registries have different lifecycles.
 
-### 2.1. Luồng tham chiếu
+### 2.1. Reference Flow
 
 ```mermaid
 flowchart TD
@@ -49,11 +49,11 @@ flowchart TD
     VERIFY --> PROMOTE[Promote or deploy approved release]
 ```
 
-Trong mô hình này, dependency resolve đọc từ group, còn publish ghi vào hosted. Với promotion qua staging/release, dùng repository riêng hoặc release process được tổ chức hỗ trợ. Không ghi vào group chỉ vì consumer dùng group làm URL.
+In this model, dependency resolution reads from the group, while publishing writes to hosted. For promotion through staging/release, use separate repositories or an organization-supported release process. Do not write to a group simply because consumers use the group URL.
 
-### 2.2. Tách endpoint
+### 2.2. Separating Endpoints
 
-Ví dụ Maven:
+Maven example:
 
 ```text
 Resolve:
@@ -66,54 +66,54 @@ Publish release:
 https://nexus.example.internal/repository/maven-releases/
 ```
 
-Ví dụ là placeholder. Thay bằng repository URL được administrator cấp. Maven group/repository ID trong `settings.xml` cần khớp với cấu hình project và quyền Nexus.
+Examples are placeholders. Replace them with repository URLs provided by your administrator. Maven group/repository IDs in `settings.xml` must align with project configuration and Nexus permissions.
 
-## 3. Chuẩn bị Nexus trước khi nối CI
+## 3. Preparing Nexus Before Connecting CI
 
-### 3.1. Repository topology
+### 3.1. Repository Topology
 
-Với Maven project, chuẩn bị:
+For Maven projects, prepare:
 
-| Repository | Type | Dùng trong pipeline |
+| Repository | Type | Use in Pipeline |
 | --- | --- | --- |
-| maven-central-proxy | Proxy | Cache dependency public từ upstream |
-| maven-internal-hosted | Hosted | Publish release nội bộ theo team/policy |
-| maven-snapshots-hosted | Hosted | Publish snapshot nếu workflow cần |
-| maven-public | Group | Dependency resolve endpoint cho developer/CI |
+| `maven-central-proxy` | Proxy | Cache public dependencies from upstream |
+| `maven-internal-hosted` | Hosted | Publish internal releases per team/policy |
+| `maven-snapshots-hosted` | Hosted | Publish snapshots if required by workflow |
+| `maven-public` | Group | Dependency resolution endpoint for developers/CI |
 
-Group chỉ nên gồm các member đã được review. Thứ tự/member priority và metadata behavior có thể ảnh hưởng resolution; kiểm tra collision giữa component nội bộ và public.
+Groups should contain only reviewed members. Member ordering/priority and metadata behavior can affect resolution; check for collisions between internal and public components.
 
-### 3.2. Credential và role
+### 3.2. Credentials and Roles
 
-Tạo service identity cho từng mục đích:
+Create a service identity for each purpose:
 
-| Identity | Endpoint | Quyền |
+| Identity | Endpoint | Permissions |
 | --- | --- | --- |
-| ci-dependency-reader | maven-public group | Browse/read |
-| ci-snapshot-publisher | maven-snapshots-hosted | Add/publish và read nếu cần |
-| ci-release-publisher | maven-internal-hosted | Add/publish theo policy release |
-| deploy-reader | repository/group đã duyệt | Read |
+| `ci-dependency-reader` | `maven-public` group | Browse/read |
+| `ci-snapshot-publisher` | `maven-snapshots-hosted` | Add/publish and read if needed |
+| `ci-release-publisher` | `maven-internal-hosted` | Add/publish per release policy |
+| `deploy-reader` | approved repository/group | Read |
 
-Không dùng admin credential trong pipeline. Không dùng cùng một publisher identity cho tất cả project nếu blast radius cần tách theo team hoặc workload.
+Do not use admin credentials in pipelines. Do not share the same publisher identity across all projects if the blast radius needs to be isolated by team or workload.
 
-### 3.3. Kiểm tra endpoint và TLS
+### 3.3. Checking Endpoints and TLS
 
-Trước pipeline:
+Before running the pipeline:
 
-1. Xác nhận DNS/hostname/port từ runner network.
-2. Xác nhận certificate SAN và chain được runner tin cậy.
-3. Kiểm tra Nexus repository endpoint bằng client phù hợp.
-4. Thử login/resolve bằng read identity.
-5. Thử publish artifact thử nghiệm bằng publisher identity trong repository lab.
-6. Đọc lại artifact bằng consumer identity.
+1. Verify DNS/hostname/port from the runner network.
+2. Verify the certificate SAN and chain are trusted by runners.
+3. Test Nexus repository endpoints using the appropriate client.
+4. Test login/resolution using the read identity.
+5. Test publishing a test artifact using the publisher identity in a lab repository.
+6. Read back the artifact using the consumer identity.
 
-Không tắt TLS verification bằng `-k`, `ignore-certificate` hoặc insecure registry để làm pipeline chạy qua. Cài CA nội bộ đúng cách vào runner image/host.
+Do not disable TLS verification with `-k`, `ignore-certificate`, or insecure registries just to get a pipeline through. Properly install internal CAs into runner images/hosts.
 
-## 4. Maven: cấu hình project và settings.xml
+## 4. Maven: Project and settings.xml Configuration
 
-### 4.1. Khai báo publish repository trong pom.xml
+### 4.1. Declare Publish Repositories in pom.xml
 
-Ví dụ Maven project phát hành snapshot và release:
+Example Maven project publishing snapshots and releases:
 
 ```xml
 <distributionManagement>
@@ -128,11 +128,11 @@ Ví dụ Maven project phát hành snapshot và release:
 </distributionManagement>
 ```
 
-Đặt URL và repository IDs theo chính sách organization. `distributionManagement` xác định đích deploy Maven; nó không quyết định nơi Maven tải dependency.
+Set URLs and repository IDs per organizational policy. `distributionManagement` defines the Maven deploy target; it does not determine where Maven downloads dependencies.
 
-### 4.2. Cấu hình dependency resolution
+### 4.2. Configure Dependency Resolution
 
-Trong Maven `settings.xml`, có thể dùng mirror để chuyển repository requests qua Nexus group:
+In Maven `settings.xml`, a mirror can route repository requests through the Nexus group:
 
 ```xml
 <settings>
@@ -146,11 +146,11 @@ Trong Maven `settings.xml`, có thể dùng mirror để chuyển repository req
 </settings>
 ```
 
-Mirror policy cần review kỹ nếu có repository đặc biệt, plugin repository hoặc nguồn phải truy cập riêng. Maven settings thường được cấp qua CI secret/config file, không commit credential vào repository source.
+Mirror policies require careful review if there are special repositories, plugin repositories, or sources that must be accessed separately. Maven settings are usually supplied via CI secret/config files; never commit credentials into repository source.
 
-### 4.3. Credentials trong settings.xml
+### 4.3. Credentials in settings.xml
 
-Maven đối chiếu `<server><id>` với repository/mirror/server ID được dùng. Ví dụ template:
+Maven matches `<server><id>` against the repository/mirror/server ID in use. Template example:
 
 ```xml
 <settings>
@@ -169,37 +169,37 @@ Maven đối chiếu `<server><id>` với repository/mirror/server ID được d
 </settings>
 ```
 
-Credentials phải được inject từ CI secret store vào environment hoặc file tạm có quyền hạn chế. Có thể dùng Maven password encryption theo khả năng phiên bản; encryption trên máy không thay thế secret manager trong pipeline.
+Credentials must be injected from the CI secret store into environment variables or a temporary file with restricted permissions. Maven password encryption can be used where supported by the version; local encryption does not replace a secret manager in pipelines.
 
-### 4.4. Build và deploy
+### 4.4. Build and Deploy
 
-Ví dụ command:
+Example commands:
 
 ```bash
 mvn -B -s .ci/settings.xml clean verify
 mvn -B -s .ci/settings.xml deploy
 ```
 
-`deploy` thường chạy lifecycle tới các phase trước deploy và publish artifact theo `distributionManagement`. Chỉ chạy trên branch/tag/release condition đã phê duyệt. Không chạy publish trên mọi merge request bằng release credential.
+`deploy` typically runs lifecycle phases up to deployment and publishes artifacts per `distributionManagement`. Run it only on approved branches/tags/release conditions. Never run publish on every merge request with release credentials.
 
-## 5. GitLab CI/CD: pipeline Maven mẫu
+## 5. GitLab CI/CD: Sample Maven Pipeline
 
-GitLab định nghĩa job/stage trong `.gitlab-ci.yml`. Job được thực thi trên Runner; variables, cache và artifacts là những cơ chế riêng. Dưới đây là một pipeline minh họa cho Maven.
+GitLab defines jobs/stages in `.gitlab-ci.yml`. Jobs execute on Runners; variables, caches, and artifacts are distinct mechanisms. Below is an illustrative Maven pipeline.
 
-### 5.1. CI variables
+### 5.1. CI Variables
 
-Trong GitLab project/group, tạo protected/masked variables phù hợp:
+In the GitLab project/group, create appropriate protected/masked variables:
 
-| Variable | Ý nghĩa | Bảo vệ |
+| Variable | Meaning | Protection |
 | --- | --- | --- |
-| NEXUS_URL | Hostname Nexus | Có thể là biến thường |
-| NEXUS_USER | Publisher service username | Protected; masked nếu phù hợp |
-| NEXUS_PASSWORD | Publisher credential | Protected/masked/hidden theo GitLab version |
-| MAVEN_SETTINGS_XML | File config hoặc secret file nếu runner hỗ trợ | Protected secret file |
+| `NEXUS_URL` | Nexus hostname | Can be a regular variable |
+| `NEXUS_USER` | Publisher service username | Protected; masked if appropriate |
+| `NEXUS_PASSWORD` | Publisher credential | Protected/masked/hidden per GitLab version |
+| `MAVEN_SETTINGS_XML` | Config file or secret file if supported by runner | Protected secret file |
 
-Không đưa secret vào `.gitlab-ci.yml`, Docker build arg, commit hoặc artifact. Hạn chế job được phép sử dụng protected variables bằng protected branch/tag và runner trust.
+Do not put secrets into `.gitlab-ci.yml`, Docker build args, commits, or artifacts. Restrict which jobs can use protected variables via protected branches/tags and runner trust.
 
-### 5.2. Ví dụ .gitlab-ci.yml
+### 5.2. Sample .gitlab-ci.yml
 
 ```yaml
 image: maven:3.9-eclipse-temurin-21
@@ -239,18 +239,18 @@ publish_release:
     name: nexus-release
 ```
 
-Đây là skeleton, cần điều chỉnh:
+This is a skeleton and needs adaptation:
 
-- `.ci/settings.xml` phải được tạo từ secret file hoặc template an toàn; không chứa credential literal.
-- `distributionManagement` trong project phải trỏ đúng hosted release repository.
-- Nếu `settings.xml` được cấp bằng GitLab file variable, biến thường là đường dẫn file; dùng path đó cho `-s`.
-- Dùng `rules`/protected tags để giới hạn publish job.
-- Thêm test, SBOM/SCA, policy evaluation, approval và readback theo release policy.
-- Không dùng `latest` image tag trong runner nếu cần build reproducibility; pin image version hoặc digest theo quy trình.
+- `.ci/settings.xml` must be created from a secret file or safe template; it must not contain literal credentials.
+- `distributionManagement` in the project must point to the correct hosted release repository.
+- If `settings.xml` is supplied via a GitLab file variable, the variable normally holds a file path; pass that path to `-s`.
+- Use `rules`/protected tags to restrict the publish job.
+- Add tests, SBOM/SCA, policy evaluation, approvals, and readback per release policy.
+- Do not use the `latest` image tag in runners if build reproducibility is required; pin image versions or digests per policy.
 
-### 5.3. Secret file variable pattern
+### 5.3. Secret File Variable Pattern
 
-GitLab có thể cung cấp file-type CI/CD variable. Một cách tiếp cận là lưu settings template đã bỏ secret trong repo và tạo settings runtime từ secret variables:
+GitLab can provide file-type CI/CD variables. One approach is storing a credential-free settings template in the repo and generating runtime settings from secret variables:
 
 ```bash
 set +x
@@ -261,40 +261,40 @@ mvn -B -s "$CI_PROJECT_DIR/.ci-runtime/settings.xml" clean verify deploy
 rm -f "$CI_PROJECT_DIR/.ci-runtime/settings.xml"
 ```
 
-Chỉ dùng `envsubst` nếu image runner đã cài và template không cho phép biến ngoài ý muốn bị nội suy. Với secret file variable, dùng trực tiếp path được GitLab cấp. Đặt `set +x` để tránh shell trace; đảm bảo cleanup ngay cả khi job fail bằng trap/runner isolation.
+Use `envsubst` only if the runner image has it installed and the template does not allow unintended variables to be interpolated. With a secret file variable, use the path provided by GitLab directly. Set `set +x` to prevent shell tracing; ensure cleanup even on job failure using traps/runner isolation.
 
-### 5.4. Job token và Nexus credential là hai thứ khác nhau
+### 5.4. Job Tokens and Nexus Credentials Are Different
 
-`CI_JOB_TOKEN` là token do GitLab sinh cho job và được dùng với các resource GitLab được hỗ trợ. Không mặc định Nexus chấp nhận token này. Khi publish tới Nexus, dùng Nexus service credential hoặc một cơ chế federation/token mà chính instance Nexus đã được cấu hình hỗ trợ.
+`CI_JOB_TOKEN` is a token generated by GitLab for a job and is used with supported GitLab resources. Do not assume Nexus accepts this token. When publishing to Nexus, use Nexus service credentials or a federation/token mechanism explicitly configured and supported on the Nexus instance itself.
 
-GitLab Job Token có thời hạn trong lúc job chạy và quyền phụ thuộc user trigger/project allowlist. Đây không phải credential thay thế trực tiếp cho Nexus publisher user.
+GitLab Job Tokens are scoped to the job runtime, with permissions depending on the triggering user and project allowlists. They are not a direct replacement for Nexus publisher users.
 
-### 5.5. Cache, artifacts và Nexus
+### 5.5. Cache, Artifacts, and Nexus
 
-| Cơ chế | Dùng cho | Ví dụ |
+| Mechanism | Used For | Example |
 | --- | --- | --- |
-| GitLab cache | Tăng tốc giữa các pipeline/job | Maven local repository `.m2/repository` |
-| GitLab job artifacts | Chuyển output/report giữa stage hoặc giữ ngắn hạn | JUnit XML, test reports, build output cần cho job sau |
-| Nexus hosted | Package/version dài hạn và dùng bởi project khác | Maven release, npm package, Docker image |
+| GitLab cache | Speeding up between pipelines/jobs | Maven local repository `.m2/repository` |
+| GitLab job artifacts | Passing outputs/reports between stages or short-term retention | JUnit XML, test reports, build outputs needed by later jobs |
+| Nexus hosted | Long-term packages/versions consumed by other projects | Maven releases, npm packages, Docker images |
 
-Cache chỉ là tối ưu hóa và có thể không tồn tại ở job sau. Không dùng cache làm bằng chứng duy nhất rằng dependency đã được tải từ Nexus; dùng cache sạch để test endpoint.
+Caching is strictly an optimization and may be absent in subsequent jobs. Do not treat cache as sole proof that dependencies were downloaded from Nexus; use a clean cache to test endpoints.
 
-## 6. Jenkins: Pipeline Maven mẫu
+## 6. Jenkins: Sample Maven Pipeline
 
-Jenkins sử dụng Jenkinsfile để định nghĩa pipeline. Credential lưu trong Jenkins Credentials store và được tham chiếu qua `credentialsId`; không ghi username/password trực tiếp vào Jenkinsfile.
+Jenkins uses a `Jenkinsfile` to define pipelines. Credentials are stored in the Jenkins Credentials store and referenced via `credentialsId`; never write usernames/passwords directly into a `Jenkinsfile`.
 
-### 6.1. Chuẩn bị Credentials
+### 6.1. Preparing Credentials
 
-1. Mở Manage Jenkins → Credentials.
-2. Chọn store/domain có scope phù hợp với folder/job.
-3. Tạo Username with password credential cho Nexus publisher.
-4. Đặt ID rõ ràng, ví dụ `nexus-maven-publisher`.
-5. Giới hạn Pipeline items được truy cập credential.
-6. Tạo credential read-only riêng cho dependency resolve nếu policy yêu cầu.
+1. Open Manage Jenkins → Credentials.
+2. Select a store/domain scoped appropriately to the folder/job.
+3. Create a Username with password credential for the Nexus publisher.
+4. Assign a clear ID, e.g., `nexus-maven-publisher`.
+5. Restrict which Pipeline items can access the credential.
+6. Create a separate read-only credential for dependency resolution if policy requires.
 
-Credential global chỉ dùng khi nhiều job thực sự cần; ưu tiên folder/item scope để giảm blast radius.
+Use global credentials only when truly needed by many jobs; prefer folder/item scoping to limit the blast radius.
 
-### 6.2. Jenkinsfile mẫu
+### 6.2. Sample Jenkinsfile
 
 ```groovy
 pipeline {
@@ -347,37 +347,37 @@ pipeline {
 }
 ```
 
-Jenkinsfile là ví dụ cấu trúc. `.ci/settings.xml` phải lấy credential trong scope runtime; ví dụ chỉ minh họa biến được bind, chưa tự tạo Maven settings. Tạo file tạm từ template bằng shell trong `withCredentials`, đặt `umask 077`, xóa sau job và không echo nội dung.
+This `Jenkinsfile` is a structural example. `.ci/settings.xml` must pick up credentials in runtime scope; the example only illustrates bound variables without auto-generating Maven settings. Generate temporary files from a template via shell inside `withCredentials`, set `umask 077`, delete after the job, and never echo contents.
 
-### 6.3. Vì sao dùng single-quoted shell script?
+### 6.3. Why Use Single-Quoted Shell Scripts?
 
-Jenkins khuyến nghị dùng single-quoted Groovy string cho `sh` để shell mở rộng environment variable. Nếu dùng Groovy GString để nội suy secret trước khi gọi shell, secret có thể xuất hiện trong process arguments hoặc log/debug.
+Jenkins recommends using single-quoted Groovy strings for `sh` so the shell expands environment variables. Using Groovy GStrings to interpolate secrets before invoking the shell can expose secrets in process arguments or logs/debug output.
 
-Credential masking chỉ là lớp giảm rủi ro; không thay thế quyền hạn chế và runner isolation. Người có quyền sửa pipeline có thể cố ý đọc credential. Không chạy untrusted pull request job trên agent có quyền dùng publisher secret.
+Credential masking is only a risk-mitigation layer; it does not replace restricted permissions and runner isolation. Someone with permission to edit a pipeline can intentionally read credentials. Do not run untrusted pull request jobs on agents authorized to use publisher secrets.
 
-### 6.4. Pipeline Maven plugin và Sonatype platform plugin
+### 6.4. Pipeline Maven Plugin and Sonatype Platform Plugin
 
-Jenkins có các plugin liên quan Maven và Sonatype. Pipeline Maven Integration Plugin cung cấp `withMaven` và có thể quản lý Maven settings qua Config File Provider. Sonatype Platform Plugin for Jenkins cho phép cấu hình Nexus server/credentials và kết nối từ pipeline theo tài liệu plugin.
+Jenkins has plugins related to Maven and Sonatype. The Pipeline Maven Integration Plugin provides `withMaven` and can manage Maven settings via Config File Provider. The Sonatype Platform Plugin for Jenkins lets you configure Nexus servers/credentials and connect from pipelines per plugin documentation.
 
-Chọn plugin dựa vào use case và compatibility với Jenkins/Nexus version:
+Choose plugins based on use case and compatibility with Jenkins/Nexus versions:
 
-- Với Maven deploy chuẩn, Maven `distributionManagement` và `settings.xml` thường đủ.
-- Với release orchestration hoặc Sonatype Lifecycle evaluation, kiểm tra Sonatype plugin/CI integration được hỗ trợ.
-- Với upload artifact không theo Maven layout, có thể dùng uploader/API phù hợp; xác minh plugin version, repository format và maintenance status.
+- For standard Maven deploys, Maven `distributionManagement` and `settings.xml` are usually sufficient.
+- For release orchestration or Sonatype Lifecycle evaluation, check supported Sonatype plugins/CI integrations.
+- For uploading artifacts not following Maven layout, use an appropriate uploader/API; verify plugin version, repository format, and maintenance status.
 
-Không cài plugin chỉ vì tên có chữ Nexus; plugin bên thứ ba có maintenance, permission và credential behavior riêng.
+Do not install a plugin just because its name contains "Nexus"; third-party plugins have their own maintenance, permissions, and credential behaviors.
 
-## 7. Sonatype Lifecycle trong GitLab/Jenkins pipeline
+## 7. Sonatype Lifecycle in GitLab/Jenkins Pipelines
 
-Publish lên Nexus và policy evaluation bằng Lifecycle là hai bước khác nhau:
+Publishing to Nexus and policy evaluation with Lifecycle are two separate steps:
 
-- Nexus Repository nhận và phân phối artifact.
-- Lifecycle đánh giá dependency/application tại stage CI được tích hợp.
-- Repository Firewall kiểm soát component mới qua proxy repository nếu entitlement/cấu hình có.
+- Nexus Repository receives and distributes artifacts.
+- Lifecycle evaluates dependencies/applications at the integrated CI stage.
+- Repository Firewall controls new components entering through proxy repositories if entitlement/configuration is present.
 
-Sonatype có integration riêng cho GitLab CI và Jenkins. GitLab integration có Docker image/pipeline component theo tài liệu hiện hành; Jenkins có Sonatype Platform Plugin. Kiểm tra license, plugin/image version, supported platform, application ID và IQ Server compatibility trước khi thêm gate.
+Sonatype provides dedicated integrations for GitLab CI and Jenkins. GitLab integration has Docker images/pipeline components per current documentation; Jenkins has the Sonatype Platform Plugin. Verify license, plugin/image version, supported platforms, application ID, and IQ Server compatibility before adding gates.
 
-Ví dụ GitLab Sonatype pipeline image (minh họa, pin version theo compatibility matrix):
+Example GitLab Sonatype pipeline image (illustrative; pin version per compatibility matrix):
 
 ```yaml
 evaluate:
@@ -387,40 +387,40 @@ evaluate:
     - echo "Run Sonatype policy evaluation using the documented component inputs"
 ```
 
-Đây chỉ là placeholder cấu trúc, không phải cấu hình đầy đủ của integration. Sử dụng GitLab CI Component hoặc hướng dẫn setup Sonatype hiện hành để truyền application ID, server URL, token và build artifact đúng cách. Không tự đặt biến/flag không có trong tài liệu integration.
+This is only a structural placeholder, not a complete integration configuration. Use the current GitLab CI Component or Sonatype setup guide to pass the application ID, server URL, token, and build artifacts properly. Do not invent undocumented variables/flags.
 
-### 7.1. Gate và exception
+### 7.1. Gates and Exceptions
 
-Pipeline cần định nghĩa rõ:
+Pipelines need clear definitions for:
 
-1. Stage nào chạy evaluation: merge request, main branch, tag/release hoặc schedule.
-2. Policy nào làm build fail và threshold nào chỉ cảnh báo.
-3. Ai được phê duyệt waiver/exception?
-4. Waiver có scope, rationale và expiry không?
-5. Report/evaluation ID được lưu cùng build/commit nào?
-6. Component nào bị Firewall quarantine trước khi build?
+1. Which stage runs evaluation: merge request, main branch, tag/release, or schedule.
+2. Which policies fail the build and which thresholds only warn.
+3. Who is authorized to approve waivers/exceptions?
+4. Do waivers have scope, rationale, and expiry?
+5. Which build/commit are reports/evaluation IDs stored with?
+6. Which components were quarantined by Firewall prior to build?
 
-Không dùng `allow_failure` hoặc dấu `|| true` để bỏ qua security gate mà không có exception được duyệt.
+Do not use `allow_failure` or `|| true` to bypass security gates without an approved exception.
 
-## 8. Tích hợp npm và Docker
+## 8. Integrating npm and Docker
 
 ### 8.1. npm
 
-Consumer dùng npm group registry:
+Consumers use the npm group registry:
 
 ```text
 https://nexus.example.internal/repository/npm-group/
 ```
 
-Publisher dùng npm hosted registry:
+Publishers use the npm hosted registry:
 
 ```text
 https://nexus.example.internal/repository/npm-internal/
 ```
 
-CI cấu hình `.npmrc` với registry URL và auth token từ secret variable/file. Không commit `_authToken` vào repository. Scope package `@acme` có thể map riêng nếu policy cần.
+CI configures `.npmrc` with the registry URL and auth token from a secret variable/file. Do not commit `_authToken` to the repository. Package scopes like `@acme` can be mapped separately if required by policy.
 
-Ví dụ cấu hình runtime:
+Runtime configuration example:
 
 ```bash
 npm config set registry "$NEXUS_NPM_GROUP_URL"
@@ -428,11 +428,11 @@ npm ci
 npm publish --registry "$NEXUS_NPM_HOSTED_URL"
 ```
 
-Đây là command skeleton; authentication phải được cấu hình trước bằng `.npmrc` tạm và đúng token format Nexus hỗ trợ. `npm ci` dùng lockfile và phù hợp CI; `npm publish` chỉ chạy trong release job có protected credential.
+This is a command skeleton; authentication must be configured beforehand using a temporary `.npmrc` and a token format supported by Nexus. `npm ci` uses the lockfile and fits CI; `npm publish` runs only in release jobs with protected credentials.
 
 ### 8.2. Docker
 
-Consumer pull từ Docker group; publisher push vào Docker hosted. Registry endpoint có thể là hostname/port connector hoặc reverse-proxy routing tùy Nexus setup.
+Consumers pull from a Docker group; publishers push to a Docker hosted repository. The registry endpoint may be a hostname/port connector or reverse-proxy routing depending on Nexus setup.
 
 ```bash
 printf '%s' "$NEXUS_DOCKER_TOKEN" | docker login "$NEXUS_DOCKER_HOST" \
@@ -443,269 +443,269 @@ docker push "$NEXUS_DOCKER_HOST/platform/service:$RELEASE_VERSION"
 docker logout "$NEXUS_DOCKER_HOST"
 ```
 
-Token phải đến từ secret manager và chỉ có quyền push hosted cụ thể. Pin base image theo digest nếu yêu cầu reproducibility; lưu digest manifest do registry trả về và deploy theo digest đã duyệt.
+Tokens must come from a secret manager and have push permission only on the specific hosted repository. Pin base images by digest if reproducibility is required; store the manifest digest returned by the registry and deploy by approved digest.
 
-### 8.3. Không trộn credential giữa ecosystems
+### 8.3. Do Not Mix Credentials Across Ecosystems
 
-Maven, npm và Docker có client config/auth semantics khác nhau. Tách credential/role theo repository format hoặc workload. Một token Docker không tự dùng được cho npm; quyền Maven read không chứng minh Docker pull được.
+Maven, npm, and Docker have different client configs and auth semantics. Separate credentials/roles by repository format or workload. A Docker token cannot automatically be used for npm; Maven read permission does not prove Docker pull works.
 
-## 9. Release pipeline và nguyên tắc build once
+## 9. Release Pipelines and the Build-Once Principle
 
-### 9.1. Build once
+### 9.1. Build Once
 
-Build/test/scan đúng một candidate artifact. Sau khi scan và approve, publish chính output đã kiểm thử. Nếu phải build lại, cần reproducible build và xác minh digest/metadata để chứng minh output không đổi.
+Build/test/scan a single candidate artifact. After scanning and approval, publish that exact tested output. If rebuilding is unavoidable, require reproducible builds and verify digests/metadata to prove the output has not changed.
 
-Không để build job tạo JAR, scan job scan source khác, rồi publish job chạy `mvn deploy` và build lại không kiểm soát.
+Do not let a build job create a JAR, a scan job scan different sources, and a publish job run `mvn deploy` to rebuild uncontrollably.
 
 ### 9.2. Versioning
 
-Chọn version theo release convention:
+Choose versions per release convention:
 
-- Snapshot/dev version cho nhánh phát triển;
-- Release version bất biến theo policy;
-- RC/candidate version cho staging;
-- Commit/build ID để truy nguyên;
-- Digest/checksum để xác định bytes.
+- Snapshot/dev versions for development branches;
+- Immutable release versions per policy;
+- RC/candidate versions for staging;
+- Commit/build IDs for traceability;
+- Digests/checksums to identify bytes.
 
-Không tái sử dụng release version nếu repository policy coi release là immutable. Tag Git, Maven version và Docker tag cần map được về cùng release record.
+Do not reuse release versions if repository policy treats releases as immutable. Git tags, Maven versions, and Docker tags must map back to the same release record.
 
 ### 9.3. Promotion
 
-Có thể triển khai:
+Possible implementations:
 
-- Tách snapshot và release hosted repositories;
-- Dùng staging repository/release workflow nếu tổ chức có;
-- Dùng repository-specific role để publisher chỉ ghi vào staging hoặc release phù hợp;
-- Deploy digest/version đã qua approval;
-- Không copy thủ công artifact rồi thay metadata mà không giữ checksum/provenance.
+- Separate snapshot and release hosted repositories;
+- Use staging repositories/release workflows if available in your organization;
+- Use repository-specific roles so publishers write only to the appropriate staging or release repo;
+- Deploy approved digests/versions;
+- Do not manually copy artifacts and alter metadata without preserving checksums/provenance.
 
-Nexus edition/plugin và workflow promotion cụ thể có thể khác nhau; chỉ dùng feature có trong bản triển khai.
+Specific Nexus editions/plugins and promotion workflows may vary; use only features present in your deployment.
 
-### 9.4. Readback và verify
+### 9.4. Readback and Verification
 
-Sau publish:
+After publishing:
 
-1. Kiểm tra artifact xuất hiện ở đúng hosted repository.
-2. Tải lại qua read-only identity từ hosted/group endpoint.
-3. Kiểm tra version, POM/package metadata, checksum hoặc Docker digest.
-4. Chạy smoke/integration test với artifact vừa tải lại nếu release risk yêu cầu.
-5. Ghi Nexus repository, component coordinates, digest, CI run, commit và approver.
+1. Verify the artifact appears in the correct hosted repository.
+2. Re-download using a read-only identity from the hosted/group endpoint.
+3. Verify version, POM/package metadata, checksums, or Docker digest.
+4. Run smoke/integration tests with the re-downloaded artifact if release risk requires it.
+5. Record the Nexus repository, component coordinates, digest, CI run, commit, and approver.
 
-HTTP upload success không đủ để kết luận release usable.
+HTTP upload success alone is not enough to conclude a release is usable.
 
-## 10. Credential và runner security
+## 10. Credential and Runner Security
 
 ### 10.1. GitLab
 
-- Dùng protected variables cho release secrets và protected tags/branches;
-- Dùng masked/hidden hoặc external secrets theo GitLab version/policy;
-- Hạn chế ai có thể sửa pipeline chạy trên protected runner;
-- Không để untrusted merge request job truy cập publisher credentials;
-- Tách read và publish credentials;
-- Dùng ephemeral runner hoặc dọn workspace/credential file;
-- Không đưa secret vào cache hoặc job artifacts.
+- Use protected variables for release secrets and protected tags/branches;
+- Use masked/hidden or external secrets per GitLab version/policy;
+- Restrict who can edit pipelines running on protected runners;
+- Do not let untrusted merge request jobs access publisher credentials;
+- Separate read and publish credentials;
+- Use ephemeral runners or clean workspaces/credential files;
+- Do not place secrets in caches or job artifacts.
 
-GitLab CI_JOB_TOKEN có scope vào một số GitLab resources; không mặc định dùng làm Nexus credential. Khi dùng token GitLab để truy cập resource GitLab khác, kiểm tra allowlist và fine-grained permissions.
+GitLab `CI_JOB_TOKEN` is scoped to specific GitLab resources; do not assume it works as a Nexus credential. When using GitLab tokens to access other GitLab resources, check allowlists and fine-grained permissions.
 
 ### 10.2. Jenkins
 
-- Lưu secret trong Jenkins Credentials store;
-- Giới hạn credential theo folder/item scope;
-- Dùng `withCredentials` và single-quoted shell steps;
-- Tắt shell tracing (`set +x`) quanh secret operations;
-- Không chạy trusted credentials trên node dùng chung với job không tin cậy;
-- Không in environment hoặc debug output chứa secret;
-- Xóa file tạm, giữ workspace/agent sạch;
-- Review ai có quyền cấu hình Jenkinsfile/job và ai có quyền đọc credential.
+- Store secrets in the Jenkins Credentials store;
+- Restrict credentials by folder/item scope;
+- Use `withCredentials` and single-quoted shell steps;
+- Turn off shell tracing (`set +x`) around secret operations;
+- Do not run trusted credentials on nodes shared with untrusted jobs;
+- Do not print environments or debug output containing secrets;
+- Delete temporary files and keep workspaces/agents clean;
+- Review who can configure Jenkinsfiles/jobs and who can read credentials.
 
-Masking không phải ranh giới bảo mật. Người có quyền chạy arbitrary Pipeline trên agent thường có thể sử dụng credential được cấp trong scope của job.
+Masking is not a security boundary. Users authorized to run arbitrary Pipelines on an agent can generally use any credential bound into the job scope.
 
-### 10.3. Nexus side
+### 10.3. Nexus Side
 
-- Không cấp repository admin cho CI publisher;
-- Không dùng admin account để chạy build;
-- Tách publisher theo team/repository;
-- Rotate và revoke credential khi pipeline/runner thay đổi;
-- Theo dõi upload/delete events;
-- Hạn chế network access của runner tới repository endpoints cần thiết;
-- Kiểm tra TLS CA trên runner.
+- Do not grant repository admin to CI publishers;
+- Do not use admin accounts to run builds;
+- Separate publishers by team/repository;
+- Rotate and revoke credentials when pipelines/runners change;
+- Monitor upload/delete events;
+- Restrict runner network access to required repository endpoints;
+- Verify TLS CAs on runners.
 
-## 11. CI cache, dependency cache và artifact retention
+## 11. CI Cache, Dependency Cache, and Artifact Retention
 
-### 11.1. Cache dependency
+### 11.1. Dependency Caching
 
-Maven local repository, npm cache hoặc Docker layer cache có thể tăng tốc. Cache nên keyed theo lockfile/build tool/branch khi cần và không được xem là nguồn artifact đáng tin duy nhất.
+Maven local repositories, npm caches, or Docker layer caches can speed up builds. Caches should be keyed by lockfile/build tool/branch where needed and never treated as the sole trusted artifact source.
 
-Cache stale có thể khiến build không gọi Nexus; khi điều tra mirror/proxy hoặc quyền, chạy cache sạch để xác nhận đường request.
+Stale caches can prevent builds from contacting Nexus; when investigating mirrors/proxies or permissions, run with a clean cache to confirm actual request paths.
 
-### 11.2. Job artifacts
+### 11.2. Job Artifacts
 
-GitLab job artifacts thường dùng chuyển file/report sang job ở stage sau và có expiration. Jenkins `archiveArtifacts` lưu file gắn với build theo retention policy Jenkins. Chúng phù hợp log, test report, SBOM, build output tạm hoặc evidence của run.
+GitLab job artifacts are normally used to pass files/reports to downstream stage jobs and have expirations. Jenkins `archiveArtifacts` saves files attached to builds per Jenkins retention policy. They are suited for logs, test reports, SBOMs, temporary build outputs, or run evidence.
 
-### 11.3. Nexus retention
+### 11.3. Nexus Retention
 
-Nexus giữ package/version cho nhiều pipeline và consumer. Cleanup policy cần dựa trên loại repository, snapshot age, release immutability, usage, retention/rollback và legal hold. Không xóa release chỉ vì job artifact đã hết hạn.
+Nexus retains packages/versions for many pipelines and consumers. Cleanup policies should be based on repository type, snapshot age, release immutability, usage, retention/rollback needs, and legal holds. Do not delete releases just because CI job artifacts expired.
 
-### 11.4. Dữ liệu cần giữ cho release
+### 11.4. Data to Retain for Releases
 
 - Component coordinates/version;
-- Repository name và URL;
-- SHA-256/SHA-512 hoặc manifest digest;
-- Git commit/tag và CI build/run ID;
+- Repository name and URL;
+- SHA-256/SHA-512 or manifest digest;
+- Git commit/tag and CI build/run ID;
 - Build/test/scan reports;
-- SBOM/provenance/attestation nếu áp dụng;
+- SBOM/provenance/attestation if applicable;
 - Approver/waiver/change record;
-- Runtime configuration hoặc toolchain version cần cho tái lập.
+- Runtime configuration or toolchain versions needed for reproduction.
 
 ## 12. Troubleshooting GitLab/Jenkins ↔ Nexus
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Maven 401 | Sai credential, settings server ID không khớp | Kiểm tra secret, `<server><id>`, auth realm |
-| Maven 403 | Thiếu add/publish privilege hoặc sai hosted | Kiểm tra Nexus role và `distributionManagement` URL |
-| Maven 401/403 chỉ trên release tag | Protected variable không cấp cho ref hoặc job chạy identity khác | Kiểm tra protected tag/branch và runner context |
-| Maven resolve lấy từ Internet | Mirror không áp dụng hoặc endpoint direct | Kiểm tra settings mirror, plugin repositories và logs |
-| Upload thành công nhưng artifact không thấy | Publish vào hosted khác hoặc version/path khác | Đọc pipeline URL, Nexus component search |
-| Release version bị từ chối | Redeploy policy/immutable release | Tạo version mới, không overwrite release |
-| npm 401/403 | `.npmrc` scope/token/path sai hoặc thiếu publish role | Kiểm tra registry URL và auth path |
-| Docker login được, push denied | Read-only role hoặc sai hosted connector | Kiểm tra namespace, endpoint và publisher privilege |
-| Docker x509 error | Runner không tin CA hoặc hostname mismatch | Cài CA và xác minh SAN |
-| Jenkins secret xuất hiện trong log | Groovy interpolation hoặc shell tracing | Dùng single-quoted `sh`, `set +x`, rotate nếu lộ |
-| GitLab secret không có trong job | Ref không protected hoặc variable scope/environment sai | Kiểm tra protected refs và variable scope |
-| CI dùng dependency cache cũ | Cache key quá rộng hoặc stale | Clean cache, key theo lockfile/toolchain |
-| 502/504/413 khi upload | Reverse proxy timeout/body limit | Proxy/Nexus logs, request size, timeout |
-| CI thành công nhưng CD không pull được | Deployer dùng endpoint/identity khác hoặc artifact chưa promoted | Kiểm tra readback bằng deploy identity |
-| Plugin Jenkins không tìm thấy repository | Server config/ID/credentials hoặc plugin compatibility | Test connection, plugin version và server ID |
+| Maven 401 | Wrong credentials, settings server ID mismatch | Check secrets, `<server><id>`, auth realm |
+| Maven 403 | Missing add/publish privilege or wrong hosted repo | Check Nexus role and `distributionManagement` URL |
+| Maven 401/403 only on release tag | Protected variable not granted to ref or job runs as another identity | Check protected tags/branches and runner context |
+| Maven resolves from Internet | Mirror not applied or direct endpoint used | Check settings mirror, plugin repositories, and logs |
+| Upload succeeds but artifact missing | Published to another hosted repo or different version/path | Read pipeline URL, Nexus component search |
+| Release version rejected | Redeploy policy / immutable release | Create a new version; do not overwrite release |
+| npm 401/403 | Wrong `.npmrc` scope/token/path or missing publish role | Check registry URL and auth path |
+| Docker login succeeds, push denied | Read-only role or wrong hosted connector | Check namespace, endpoint, and publisher privileges |
+| Docker x509 error | Runner does not trust CA or hostname mismatch | Install CA and verify SAN |
+| Jenkins secret appears in logs | Groovy interpolation or shell tracing | Use single-quoted `sh`, `set +x`, rotate if exposed |
+| GitLab secret missing in job | Ref not protected or wrong variable scope/environment | Check protected refs and variable scope |
+| CI uses stale dependency cache | Overly broad or stale cache key | Clean cache, key by lockfile/toolchain |
+| 502/504/413 on upload | Reverse proxy timeout/body limit | Proxy/Nexus logs, request size, timeout |
+| CI succeeds but CD cannot pull | Deployer uses different endpoint/identity or artifact unpromoted | Test readback with deploy identity |
+| Jenkins plugin cannot find repository | Wrong server config/ID/credentials or plugin compatibility | Test connection, plugin version, and server ID |
 
-### 12.1. Quy trình khoanh vùng
+### 12.1. Isolation Procedure
 
-1. Xác định job, stage, runner/agent, identity và endpoint.
-2. Kiểm tra DNS/TLS/TCP từ chính runner.
-3. Phân biệt 401 authentication với 403 authorization.
-4. Xác định repository đích: hosted, proxy hay group.
-5. Kiểm tra client config (`settings.xml`, `.npmrc`, Docker auth).
-6. Dùng cache sạch để test resolve/read.
-7. Xác minh component/version/digest trong Nexus.
-8. Đối chiếu Nexus audit log với CI job ID và timestamp.
-9. Rotate credential nếu nghi lộ; không copy secret vào ticket.
+1. Identify job, stage, runner/agent, identity, and endpoint.
+2. Check DNS/TLS/TCP from the runner itself.
+3. Distinguish 401 authentication from 403 authorization.
+4. Identify the target repository: hosted, proxy, or group.
+5. Check client configuration (`settings.xml`, `.npmrc`, Docker auth).
+6. Use a clean cache to test resolve/read.
+7. Verify component/version/digest in Nexus.
+8. Correlate Nexus audit logs with CI job ID and timestamp.
+9. Rotate credentials if exposure is suspected; never copy secrets into tickets.
 
-## 13. Bài thực hành: GitLab CI và Jenkins publish Maven artifact
+## 13. Lab Exercise: Publishing Maven Artifacts from GitLab CI and Jenkins
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Nexus lab có Maven hosted release và group read endpoint;
-- GitLab project hoặc Jenkins folder/pipeline;
-- Maven project nhỏ có unit test;
-- CI reader và CI publisher identity riêng;
-- HTTPS endpoint có CA runner tin cậy;
-- Artifact version test chưa tồn tại.
+- Lab Nexus with a Maven hosted release and group read endpoint;
+- GitLab project or Jenkins folder/pipeline;
+- Small Maven project with unit tests;
+- Separate CI reader and CI publisher identities;
+- HTTPS endpoint with a CA trusted by runners;
+- Test artifact version that does not yet exist.
 
-Không sử dụng production publisher credential hoặc release coordinate thật trong lab.
+Do not use production publisher credentials or real release coordinates in the lab.
 
-### Bước A — Chuẩn bị Nexus
+### Step A — Prepare Nexus
 
-1. Tạo/nhận `maven-releases-lab` hosted và `maven-public-lab` group.
-2. Tạo `ci-reader-lab` có browse/read trên group.
-3. Tạo `ci-publisher-lab` có quyền publish vào hosted.
-4. Kiểm tra consumer không publish được và publisher không delete/admin.
+1. Create/obtain `maven-releases-lab` hosted and `maven-public-lab` group.
+2. Create `ci-reader-lab` with browse/read on the group.
+3. Create `ci-publisher-lab` with publish permission to hosted.
+4. Verify the consumer cannot publish and the publisher cannot delete/admin.
 
-### Bước B — Chuẩn bị Maven project
+### Step B — Prepare Maven Project
 
-1. Khai báo version duy nhất, ví dụ `1.0.0-ci.1` theo version rules của team.
-2. Khai báo `distributionManagement` trỏ hosted lab.
-3. Chuẩn bị settings template với IDs khớp.
-4. Chạy `mvn clean verify` local bằng group endpoint.
+1. Declare a unique version, e.g., `1.0.0-ci.1` per team version rules.
+2. Declare `distributionManagement` pointing to lab hosted.
+3. Prepare a settings template with matching IDs.
+4. Run `mvn clean verify` locally using the group endpoint.
 
-### Bước C — GitLab
+### Step C — GitLab
 
-1. Tạo protected variables/file secret theo project policy.
-2. Thêm verify job chạy trên runner tin cậy.
-3. Thêm publish job chỉ chạy trên protected tag.
-4. Publish artifact vào hosted lab.
-5. Kiểm tra report, log và không có secret.
+1. Create protected variables/file secrets per project policy.
+2. Add a verify job running on a trusted runner.
+3. Add a publish job running only on protected tags.
+4. Publish the artifact to lab hosted.
+5. Check reports, logs, and absence of secrets.
 
-### Bước D — Jenkins
+### Step D — Jenkins
 
-1. Tạo Jenkins Credentials IDs cho reader và publisher.
-2. Giới hạn scope credential cho pipeline folder.
-3. Tạo Jenkinsfile với verify và publish stage.
-4. Bind credential bằng `withCredentials` và chạy shell không echo.
-5. Publish cùng version test vào hosted lab.
+1. Create Jenkins Credential IDs for reader and publisher.
+2. Scope credentials to the pipeline folder.
+3. Create a `Jenkinsfile` with verify and publish stages.
+4. Bind credentials with `withCredentials` and run shell without echoing.
+5. Publish the same test version to lab hosted.
 
-Không chạy hai publisher đồng thời với cùng version nếu Nexus release policy cấm redeploy.
+Do not run both publishers concurrently with the same version if Nexus release policy forbids redeploys.
 
-### Bước E — Readback
+### Step E — Readback
 
-1. Dùng consumer identity sạch tải artifact từ group lab.
-2. Xác minh tọa độ Maven, version và checksum.
-3. Chạy smoke test hoặc cài package trong project consumer.
-4. Ghi GitLab pipeline ID/Jenkins build number, commit và Nexus component reference.
+1. Use a clean consumer identity to download the artifact from the lab group.
+2. Verify Maven coordinates, version, and checksum.
+3. Run a smoke test or install the package in a consumer project.
+4. Record the GitLab pipeline ID/Jenkins build number, commit, and Nexus component reference.
 
-### Bước F — Negative tests
+### Step F — Negative Tests
 
 | Test | Expected |
 | --- | --- |
-| Reader deploy artifact | Denied |
-| Publisher publish hosted ngoài scope | Denied |
-| Publisher delete component | Denied mặc định |
-| Unprotected branch publish release | Job không chạy hoặc credential không được cấp |
-| TLS CA không hợp lệ | Client từ chối kết nối |
+| Reader deploys artifact | Denied |
+| Publisher publishes to out-of-scope hosted | Denied |
+| Publisher deletes component | Denied by default |
+| Unprotected branch publishes release | Job does not run or credential not granted |
+| Invalid TLS CA | Client refuses connection |
 
-### Phiếu kết quả
+### Results Sheet
 
-| Hạng mục | GitLab | Jenkins | Evidence |
-| --- | --- | --- |
-| Dependency resolve qua group | PASS/FAIL | PASS/FAIL | Job/build log |
+| Item | GitLab | Jenkins | Evidence |
+| --- | --- | --- | --- |
+| Dependency resolve via group | PASS/FAIL | PASS/FAIL | Job/build log |
 | Unit tests | PASS/FAIL | PASS/FAIL | JUnit report |
-| Publish vào hosted | PASS/FAIL | PASS/FAIL | Nexus component |
-| Readback bằng consumer | PASS/FAIL | PASS/FAIL | Maven resolve |
-| Credential không lộ | PASS/FAIL | PASS/FAIL | Log review |
+| Publish to hosted | PASS/FAIL | PASS/FAIL | Nexus component |
+| Readback as consumer | PASS/FAIL | PASS/FAIL | Maven resolve |
+| No credential exposure | PASS/FAIL | PASS/FAIL | Log review |
 | Negative permission tests | PASS/FAIL | PASS/FAIL | HTTP/Nexus audit |
-| Digest/checksum khớp | PASS/FAIL | PASS/FAIL | Hash/release record |
+| Digest/checksum match | PASS/FAIL | PASS/FAIL | Hash/release record |
 
-**Tiêu chí đạt:** GitLab và Jenkins đều resolve qua group, test và publish vào hosted với credential riêng; readback thành công bằng consumer; release chỉ chạy từ ref được bảo vệ; không có secret trong log; negative tests bị từ chối.
+**Passing criteria:** both GitLab and Jenkins resolve via group, test, and publish to hosted with separate credentials; consumer readback succeeds; releases run only from protected refs; no secrets appear in logs; negative tests are denied.
 
-## 14. Checklist production
+## 14. Production Checklist
 
-- [ ] Nexus hosted/proxy/group đã được cấu hình và owner xác nhận.
-- [ ] Resolve endpoint và publish endpoint tách biệt.
-- [ ] CI reader và publisher identities tách biệt, quyền tối thiểu.
-- [ ] GitLab protected refs/variables hoặc Jenkins credential scopes được cấu hình.
-- [ ] Untrusted jobs không dùng publisher secrets.
-- [ ] TLS CA/hostname được runner tin cậy.
-- [ ] Maven settings IDs khớp POM repository IDs.
-- [ ] Publish chỉ chạy sau tests/security gates/approval.
-- [ ] Build once và publish đúng candidate đã kiểm thử.
-- [ ] Version release không overwrite ngoài policy.
-- [ ] npm/Docker dùng đúng endpoint, auth và repository format.
-- [ ] GitLab cache/artifacts được phân biệt với Nexus release artifact.
-- [ ] Cache miss test xác nhận request thật tới Nexus.
-- [ ] Readback bằng deploy/consumer identity sau publish.
-- [ ] Digest/checksum/SBOM/provenance lưu cùng release evidence.
-- [ ] Log mask secret; không lưu credential trong workspace/artifact.
-- [ ] Cleanup/retention giữ artifact phục vụ release/rollback.
-- [ ] Audit Nexus correlate được với CI run/build ID.
-- [ ] Có rollback, credential rotation và incident runbook.
+- [ ] Nexus hosted/proxy/group repositories are configured and confirmed by owners.
+- [ ] Resolve endpoints and publish endpoints are separated.
+- [ ] CI reader and publisher identities are separated with least privilege.
+- [ ] GitLab protected refs/variables or Jenkins credential scopes are configured.
+- [ ] Untrusted jobs cannot use publisher secrets.
+- [ ] TLS CAs/hostnames are trusted by runners.
+- [ ] Maven settings IDs match POM repository IDs.
+- [ ] Publish runs only after tests/security gates/approval.
+- [ ] Build once and publish the exact tested candidate.
+- [ ] Release versions are not overwritten outside policy.
+- [ ] npm/Docker use the right endpoints, auth, and repository formats.
+- [ ] GitLab cache/artifacts are distinguished from Nexus release artifacts.
+- [ ] Cache-miss test confirms actual requests reach Nexus.
+- [ ] Readback with deploy/consumer identity after publishing.
+- [ ] Digests/checksums/SBOM/provenance are stored with release evidence.
+- [ ] Logs mask secrets; no credentials stored in workspaces/artifacts.
+- [ ] Cleanup/retention retains artifacts needed for releases/rollbacks.
+- [ ] Nexus audits correlate with CI run/build IDs.
+- [ ] Rollback, credential rotation, and incident runbooks are in place.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-Đối chiếu theo phiên bản GitLab/Jenkins/Nexus và plugin đang chạy:
+Cross-check against your running GitLab/Jenkins/Nexus and plugin versions:
 
-1. [GitLab — CI/CD Jobs](https://docs.gitlab.com/ci/jobs/): cấu trúc job/stage và job execution.
-2. [GitLab — CI/CD Job Token](https://docs.gitlab.com/ci/jobs/ci_job_token/): phạm vi, thời hạn và quyền của `CI_JOB_TOKEN`.
-3. [GitLab — Caching](https://docs.gitlab.com/ci/caching/): cache dependency và khác biệt với job artifacts.
-4. [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): dùng artifacts giữa jobs/stages và retention.
-5. [Sonatype — CI/CD Pipelines for GitLab CI](https://help.sonatype.com/en/ci-cd-pipelines---sonatype-for-gitlab-ci.html): Sonatype policy evaluation trong GitLab.
-6. [Sonatype — Sonatype for GitLab CI](https://help.sonatype.com/en/sonatype-for-gitlab-ci.html): CI components và integration setup.
-7. [Jenkins — Using Credentials](https://www.jenkins.io/doc/book/using/using-credentials/): lưu credential và scope.
-8. [Jenkins — Credentials Binding](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/): `withCredentials` và secret expansion.
-9. [Jenkins — Using a Jenkinsfile](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/): Pipeline và credential usage.
-10. [Jenkins — Pipeline Maven Integration](https://www.jenkins.io/doc/pipeline/steps/pipeline-maven/): `withMaven` và Maven settings.
-11. [Sonatype — Nexus Platform Plugin for Jenkins](https://help.sonatype.com/en/nexus-platform-plugin-for-jenkins.html): kết nối Jenkins với Nexus Repository.
-12. [Sonatype — Nexus Repository Help](https://help.sonatype.com/en/): repository configuration, Maven client và deployment policy.
+1. [GitLab — CI/CD Jobs](https://docs.gitlab.com/ci/jobs/): job/stage structure and job execution.
+2. [GitLab — CI/CD Job Token](https://docs.gitlab.com/ci/jobs/ci_job_token/): scope, lifetime, and permissions of `CI_JOB_TOKEN`.
+3. [GitLab — Caching](https://docs.gitlab.com/ci/caching/): dependency caching and differences from job artifacts.
+4. [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): passing artifacts between jobs/stages and retention.
+5. [Sonatype — CI/CD Pipelines for GitLab CI](https://help.sonatype.com/en/ci-cd-pipelines---sonatype-for-gitlab-ci.html): Sonatype policy evaluation in GitLab.
+6. [Sonatype — Sonatype for GitLab CI](https://help.sonatype.com/en/sonatype-for-gitlab-ci.html): CI components and integration setup.
+7. [Jenkins — Using Credentials](https://www.jenkins.io/doc/book/using/using-credentials/): storing credentials and scopes.
+8. [Jenkins — Credentials Binding](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/): `withCredentials` and secret expansion.
+9. [Jenkins — Using a Jenkinsfile](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/): Pipelines and credential usage.
+10. [Jenkins — Pipeline Maven Integration](https://www.jenkins.io/doc/pipeline/steps/pipeline-maven/): `withMaven` and Maven settings.
+11. [Sonatype — Nexus Platform Plugin for Jenkins](https://help.sonatype.com/en/nexus-platform-plugin-for-jenkins.html): connecting Jenkins to Nexus Repository.
+12. [Sonatype — Nexus Repository Help](https://help.sonatype.com/en/): repository configuration, Maven clients, and deployment policies.
 
-## 16. Tổng kết
+## 16. Summary
 
-GitLab CI/CD và Jenkins có thể xây dựng cùng một luồng phát hành: lấy source, resolve dependency qua Nexus group, build/test/scan, publish artifact vào Nexus hosted, rồi tải lại bằng consumer identity để xác minh. Orchestrator cung cấp job, secret binding và evidence; Nexus cung cấp endpoint artifact có version, policy và lifecycle riêng.
+GitLab CI/CD and Jenkins can implement the same release flow: fetch source, resolve dependencies via a Nexus group, build/test/scan, publish artifacts to Nexus hosted, and re-download with a consumer identity for verification. The orchestrator provides jobs, secret bindings, and evidence; Nexus provides versioned artifact endpoints, policies, and independent lifecycles.
 
-Pipeline an toàn cần tách read/publish identity, khóa publish vào protected tag/release approval, giữ secret ngoài source/log, build một candidate đã kiểm thử và xác minh readback/digest. GitLab cache/job artifacts không thay thế Nexus package repository; GitLab Job Token cũng không mặc định là Nexus credential. Khi áp dụng cho Maven, npm hoặc Docker, phải dùng đúng client config, endpoint và quyền tương ứng. PoC chỉ đạt khi cả GitLab lẫn Jenkins có thể resolve, test, publish và readback bằng đúng identity mà không làm lộ secret.
+A secure pipeline separates read/publish identities, locks publishing to protected tags/release approvals, keeps secrets out of source/logs, builds one tested candidate, and verifies readback/digests. GitLab caches/job artifacts do not replace a Nexus package repository; GitLab Job Tokens are also not Nexus credentials by default. When applied to Maven, npm, or Docker, the right client configs, endpoints, and permissions must be used. A PoC succeeds only when both GitLab and Jenkins can resolve, test, publish, and read back with proper identities without exposing secrets.

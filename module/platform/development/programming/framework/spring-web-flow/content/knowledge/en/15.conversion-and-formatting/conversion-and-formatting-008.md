@@ -1,45 +1,45 @@
-# Chọn converter cho từng binding khi cần
+# Selecting a Converter per Binding When Needed
 
-Trong Spring Web Flow, dữ liệu nhập từ trình duyệt thường đi vào model của view-state thông qua cơ chế binding. Giá trị trên HTML thường là chuỗi, trong khi thuộc tính của model có thể là số, ngày tháng, enum hoặc một kiểu dữ liệu chuyên biệt. Framework cần chuyển đổi giữa hai dạng này trước khi ứng dụng xử lý nghiệp vụ và khi hiển thị dữ liệu trở lại view.
+In Spring Web Flow, browser input enters a `view-state` model through data binding. HTML values arrive as strings, whereas model properties may be numbers, dates, enums, or specialized domain types. The framework must convert between these two forms before the application runs business logic and when rendering data back to the view.
 
-Conversion service có thể tự chọn converter phù hợp dựa trên kiểu nguồn và kiểu đích. Tuy nhiên, có trường hợp một thuộc tính cần cách chuyển đổi riêng: ngày theo định dạng địa phương, số tiền có dấu phân cách riêng, mã trạng thái theo quy ước của hệ thống hoặc chuỗi mã có cấu trúc. Khi đó, Spring Web Flow cho phép chỉ định converter ngay trên từng binding trong phần binder của view-state.
+The conversion service can automatically choose an appropriate converter based on source and target types. However, some properties require bespoke conversion: a locally formatted date, a monetary amount with specific separators, a system-specific status code, or a structured identifier string. In those cases, Spring Web Flow allows specifying a converter directly on individual bindings inside the `view-state`'s binder.
 
-Bài học thuộc chương **Chuyển đổi và định dạng** của module **Spring Web Flow**. Module này hướng dẫn mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi gặp lỗi.
+This lesson belongs to the **Conversion and Formatting** chapter of the **Spring Web Flow** module. The module teaches modeling multi-step web journeys using states, events, transitions, and subflows; practicing form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery.
 
-## 1. Binding và conversion trong một view-state
+## 1. Binding and Conversion in a view-state
 
-Binding kết nối trường dữ liệu trong view với thuộc tính của model. Ví dụ, form nhập hóa đơn có các trường:
+Binding connects UI form fields to model properties. For example, an invoice form includes:
 
-- Số lượng: người dùng nhập chuỗi như 3.
-- Đơn giá: người dùng nhập chuỗi như 1.250,50.
-- Ngày lập hóa đơn: người dùng nhập chuỗi như 25/11/2026.
-- Trạng thái: người dùng chọn một giá trị trong danh sách.
+- Quantity: user enters a string like 3.
+- Unit price: user enters a string like 1.250,50.
+- Invoice date: user enters a string like 25/11/2026.
+- Status: user picks a value from a list.
 
-Model có thể định nghĩa các thuộc tính tương ứng là **Integer**, **BigDecimal**, **LocalDate** hoặc một enum. Trước khi gọi service nghiệp vụ, ứng dụng cần chuyển chuỗi nhận được thành đúng kiểu. Khi render, một số kiểu dữ liệu cũng cần được định dạng lại thành chuỗi dễ đọc.
+The model can define corresponding properties as **Integer**, **BigDecimal**, **LocalDate**, or an enum. Before calling business services, the app must convert received strings into the right types. Upon rendering, some data types must also be formatted back into readable strings.
 
-Có thể hình dung quy trình như sau:
+You can picture the workflow like this:
 
 ~~~mermaid
 flowchart LR
-    A["Giá trị từ HTML<br/>String"] --> B["Binder của view-state"]
-    B --> C["Chọn converter"]
-    C --> D["Thuộc tính model<br/>kiểu Java"]
+    A["Value from HTML<br/>String"] --> B["view-state Binder"]
+    B --> C["Select converter"]
+    C --> D["Model property<br/>Java type"]
     D --> E["Validation"]
-    E --> F["Action / service nghiệp vụ"]
-    F --> G["Model và view"]
-    G --> H["Converter / định dạng"]
-    H --> I["Giá trị hiển thị"]
+    E --> F["Action / business service"]
+    F --> G["Model and view"]
+    G --> H["Converter / formatting"]
+    H --> I["Displayed value"]
 ~~~
 
-Converter xử lý việc chuyển đổi biểu diễn và kiểu dữ liệu. Validation kiểm tra giá trị sau khi chuyển đổi có hợp lệ theo quy tắc của ứng dụng hay không. Hai công việc này liên quan nhưng không thay thế cho nhau.
+Converters handle representation and type conversion. Validation checks whether the converted value complies with application rules. The two responsibilities are related, yet neither replaces the other.
 
-Ví dụ, chuỗi 1.250,50 có thể được chuyển thành **BigDecimal** với giá trị 1250.50. Conversion thành công chưa có nghĩa số tiền được phép thanh toán; service vẫn phải kiểm tra số tiền dương, hạn mức, loại tiền và quyền thực hiện thao tác.
+For example, the string 1.250,50 can convert to **BigDecimal** with value 1250.50. Successful conversion does not mean the amount is authorized for payment; the service must still check positivity, limits, currency, and execution permissions.
 
-## 2. Converter mặc định và converter chỉ định cho binding
+## 2. Default Converters vs. Binding-Specific Converters
 
-Khi không chỉ định converter trên binding, conversion service của Web Flow sẽ tìm converter phù hợp với kiểu nguồn và kiểu đích. Cách này phù hợp với các chuyển đổi phổ biến, có ý nghĩa nhất quán trong toàn ứng dụng, chẳng hạn chuyển chuỗi thành kiểu số hoặc boolean theo quy tắc đã đăng ký.
+When no converter is specified on a binding, Web Flow's conversion service selects a converter matching the source and target types. This works well for common conversions with uniform meaning across the app, such as converting strings to numbers or booleans using registered rules.
 
-Khi một thuộc tính cần cách chuyển đổi đặc thù, có thể khai báo converter tường minh trong binder:
+When a specific property needs custom conversion, you can declare an explicit converter in the binder:
 
 ~~~xml
 <view-state id="editInvoice" view="invoice/edit"
@@ -56,38 +56,38 @@ Khi một thuộc tính cần cách chuyển đổi đặc thù, có thể khai 
 </view-state>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- quantity không chỉ định converter riêng, nên conversion service chọn converter phù hợp với kiểu thuộc tính.
-- unitPrice dùng converter có định danh localizedDecimal.
-- invoiceDate dùng converter localizedDate.
-- status dùng converter invoiceStatus, nếu quy ước mã trạng thái của form khác cách chuyển đổi mặc định.
+- quantity specifies no custom converter, so the conversion service chooses one matching the property type.
+- unitPrice uses the converter identified as localizedDecimal.
+- invoiceDate uses the localizedDate converter.
+- status uses the invoiceStatus converter, if the form's status code conventions differ from default conversion.
 
-Giá trị trong thuộc tính converter là định danh converter đã được đăng ký với conversion service mà flow builder sử dụng. Tên localizedDecimal, localizedDate và invoiceStatus trong ví dụ là tên minh họa; ứng dụng cần đăng ký đúng các converter này trước khi flow được xây dựng.
+The value in the converter attribute is a converter identifier registered in the conversion service used by the flow builder. The names localizedDecimal, localizedDate, and invoiceStatus here are illustrative; the application must register those converters properly before building the flow.
 
-Chỉ khai báo converter khi có lý do cụ thể. Nếu mọi thuộc tính kiểu Integer đều dùng cách chuyển đổi chuẩn của ứng dụng, để conversion service tự chọn sẽ giúp cấu hình gọn hơn. Nếu hai thuộc tính cùng kiểu Java nhưng có định dạng đầu vào khác nhau, chỉ định converter trên từng binding giúp thể hiện rõ quy tắc của từng trường.
+Specify a converter only when there is a concrete reason. If all Integer properties follow the app's standard conversion, letting the conversion service auto-select keeps configuration concise. If two properties share the same Java type yet have different input formats, specifying converters per binding makes each field's rule explicit.
 
-## 3. Phân biệt converter theo binding với converter dùng chung
+## 3. Distinguishing Binding-Specific Converters from Shared Converters
 
-Converter có thể được chọn theo hai cách:
+Converters can be selected in two ways:
 
-| Cách chọn | Phạm vi | Khi nên dùng |
+| Selection mode | Scope | When to use |
 |---|---|---|
-| Tự chọn theo kiểu nguồn và đích | Các binding tương thích với kiểu dữ liệu và converter đã đăng ký | Chuyển đổi phổ biến, nhất quán |
-| Chỉ định bằng thuộc tính converter của binding | Một thuộc tính trong binder của view-state | Định dạng hoặc quy ước riêng cho một trường |
+| Auto-selected by source and target type | All bindings matching the data types and registered converter | Common, consistent conversions |
+| Specified via binding's converter attribute | A single property inside a view-state binder | Field-specific format or convention |
 
-Giả sử hai trường cùng có kiểu String trong model nhưng biểu diễn khác nhau:
+Suppose two fields are both modeled as String yet represent different formats:
 
-- customerCode phải theo mẫu mã khách hàng của hệ thống.
-- externalReference có thể chứa chuỗi tham chiếu do đối tác cấp.
+- customerCode must follow the system's customer code pattern.
+- externalReference may hold an arbitrary partner-issued reference string.
 
-Nếu ứng dụng cần kiểm tra hoặc chuẩn hóa hai giá trị theo hai quy tắc khác nhau, hãy dùng converter riêng cho từng binding hoặc để chúng là chuỗi và xác thực theo service. Không nên tạo một converter toàn cục cho mọi chuỗi chỉ vì một màn hình có định dạng đặc biệt.
+If the app needs to validate or normalize the two values under distinct rules, use dedicated per-binding converters or keep them as strings and validate in a service. Never register a global converter for all strings just because one screen has a special format.
 
-Ngược lại, nếu cùng một định dạng ngày được dùng ở nhiều flow, converter dùng chung có thể là lựa chọn hợp lý. Quy tắc chung nên được cấu hình ở conversion service; ngoại lệ của một trường nên được chỉ định ở binder của view-state.
+Conversely, if the same date format is used across many flows, a shared converter is sensible. General rules belong in the conversion service; single-field exceptions belong in the view-state binder.
 
-## 4. Đăng ký converter trong conversion service của Web Flow
+## 4. Registering Converters in Web Flow's Conversion Service
 
-Converter được chỉ định trong binder phải tồn tại trong conversion service mà flow builder sử dụng. Với cấu hình XML, ứng dụng có thể liên kết conversion service vào flow builder services:
+Any converter referenced in a binder must exist in the conversion service used by the flow builder. With XML configuration, the app links the conversion service into flow builder services:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry"
@@ -97,23 +97,23 @@ Converter được chỉ định trong binder phải tồn tại trong conversio
 </webflow:flow-registry>
 ~~~
 
-webFlowConversionService là bean conversion service do ứng dụng cấu hình. Bean này cần chứa converter mặc định và các converter tùy chỉnh mà flow sử dụng. Tên bean trong ví dụ là tên do ứng dụng đặt; cách khởi tạo và đăng ký converter cụ thể phụ thuộc API của phiên bản Spring Web Flow và thư viện binding đang dùng.
+webFlowConversionService is the application-configured conversion service bean. It must contain both default converters and any custom converters used by flows. The bean name in the example is application-chosen; exact initialization and registration APIs depend on your Spring Web Flow and Spring Binding versions.
 
-Quy trình cấu hình gồm:
+Configuration steps:
 
-1. Xác định kiểu dữ liệu nguồn từ request và kiểu đích trong model.
-2. Chọn cách chuyển đổi cần áp dụng, bao gồm quy tắc locale, null và lỗi parse.
-3. Cài đặt converter phù hợp theo contract của conversion service đang sử dụng.
-4. Đăng ký converter với định danh ổn định, ví dụ localizedDate.
-5. Cấu hình flow builder dùng conversion service đó.
-6. Chỉ định định danh converter trong binding cần áp dụng.
-7. Khởi động ứng dụng và kiểm tra converter được tìm thấy khi flow được khởi tạo.
+1. Identify the source data type from the request and target type on the model.
+2. Define conversion rules, including locale, null handling, and parse error rules.
+3. Implement the converter matching the active conversion service's contract.
+4. Register the converter under a stable identifier, e.g., localizedDate.
+5. Configure the flow builder to use that conversion service.
+6. Specify the converter identifier on the target binding.
+7. Boot the application and verify the converter is resolved when flows are built.
 
-Không nên nhầm conversion service của Spring Web Flow với mọi bean có tên conversionService trong Spring application context. Ứng dụng có thể có nhiều tầng binding khác nhau. Hãy bảo đảm bean được gắn vào đúng FlowBuilderServices hoặc điểm cấu hình tương ứng của phiên bản đang sử dụng.
+Do not confuse Spring Web Flow's conversion service with arbitrary beans named conversionService in the Spring application context. An application can have multiple binding layers. Ensure the bean is wired to the right FlowBuilderServices or equivalent configuration point for your version.
 
-## 5. Ví dụ chọn converter cho ngày và số tiền
+## 5. Example: Selecting Converters for Dates and Monetary Amounts
 
-Một biểu mẫu hóa đơn có thể nhận ngày theo định dạng dd/MM/yyyy và số tiền theo quy ước dấu phẩy thập phân của một locale. Hai trường này cần converter rõ ràng để dữ liệu được hiểu thống nhất.
+An invoice form may accept dates in dd/MM/yyyy format and monetary amounts using a locale's comma decimal convention. Both fields need explicit converters so inputs are interpreted consistently.
 
 Binder:
 
@@ -130,50 +130,50 @@ Binder:
 </view-state>
 ~~~
 
-View JSP:
+JSP view:
 
 ~~~jsp
 <form:form modelAttribute="invoiceForm"
            action="${flowExecutionUrl}"
            method="post">
-    <label for="invoiceDate">Ngày hóa đơn</label>
+    <label for="invoiceDate">Invoice date</label>
     <form:input path="invoiceDate" id="invoiceDate" />
 
-    <label for="unitPrice">Đơn giá</label>
+    <label for="unitPrice">Unit price</label>
     <form:input path="unitPrice" id="unitPrice" />
 
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <form:input path="quantity" id="quantity" />
 
-    <button type="submit" name="_eventId_save">Lưu</button>
+    <button type="submit" name="_eventId_save">Save</button>
 </form:form>
 ~~~
 
-Giả sử người dùng nhập:
+Suppose the user enters:
 
-| Trường | Chuỗi từ trình duyệt | Giá trị model mong muốn |
+| Field | String from browser | Expected model value |
 |---|---|---|
-| Ngày hóa đơn | 25/11/2026 | Ngày 25 tháng 11 năm 2026 |
-| Đơn giá | 1.250,50 | BigDecimal có giá trị 1250.50 |
-| Số lượng | 3 | Integer có giá trị 3 |
+| Invoice date | 25/11/2026 | November 25, 2026 |
+| Unit price | 1.250,50 | BigDecimal with value 1250.50 |
+| Quantity | 3 | Integer with value 3 |
 
-Converter ngày phải biết chính xác định dạng ngày được chấp nhận. Converter số tiền phải biết locale và quy ước dấu phân cách. Không nên đoán locale dựa trên dấu chấm hoặc dấu phẩy trong chuỗi, vì cùng một chuỗi có thể mang ý nghĩa khác nhau ở các vùng.
+The date converter must know the exact accepted date format. The money converter must know the locale and separator conventions. Never guess locale from dots or commas inside the string, because the exact same string means different values in different regions.
 
-Với số tiền, nên dùng BigDecimal để tránh sai số nhị phân của double. Nếu nghiệp vụ có nhiều loại tiền, cần giữ cả mã tiền tệ trong model và xác định rõ quy tắc làm tròn. Một converter chỉ chuyển chuỗi thành số thập phân không thể tự suy ra đơn vị tiền tệ một cách an toàn.
+For money, use BigDecimal to avoid double binary rounding errors. If business rules support multiple currencies, store the currency code in the model as well and specify clear rounding rules. A converter that merely turns a string into a decimal cannot safely infer the currency unit on its own.
 
-## 6. Converter một chiều và chuyển đổi hai chiều
+## 6. One-Way Converters vs. Bidirectional Conversion
 
-Binding thường cần chuyển dữ liệu từ request vào model. Khi render view, ứng dụng cũng có thể cần biểu diễn giá trị model thành chuỗi. Vì vậy, hãy xác định converter cần hỗ trợ một hay cả hai chiều.
+Binding usually converts request data into the model. When rendering views, the app may also need to represent model values as strings. Therefore, decide whether a converter must support one or both directions.
 
-| Hướng chuyển đổi | Ví dụ | Câu hỏi cần giải quyết |
+| Conversion direction | Example | Question to resolve |
 |---|---|---|
-| Chuỗi sang model | 25/11/2026 thành ngày | Chuỗi nào được chấp nhận? |
-| Model sang chuỗi | Ngày thành 25/11/2026 | Hiển thị theo định dạng nào? |
-| Hai chiều | 1.250,50 thành BigDecimal và ngược lại | Giá trị hiển thị có thể parse lại nhất quán không? |
+| String to model | 25/11/2026 to date | Which string formats are accepted? |
+| Model to string | Date to 25/11/2026 | Which format should be rendered? |
+| Bidirectional | 1.250,50 to BigDecimal and back | Can the rendered string be re-parsed consistently? |
 
-Một converter hai chiều cần có quy tắc rõ ràng cho cả parse và format. Nếu chuỗi được render ra không thể parse lại, người dùng có thể gặp lỗi khi gửi lại form mà không thay đổi trường đó.
+A bidirectional converter needs clear rules for both parsing and formatting. If a rendered string cannot be parsed back, users will hit errors when re-submitting the form without even editing that field.
 
-Ví dụ logic chuyển đổi số tiền ở mức khái niệm:
+Conceptual example of money conversion logic:
 
 ~~~java
 BigDecimal parseAmount(String text, Locale locale) {
@@ -185,7 +185,7 @@ BigDecimal parseAmount(String text, Locale locale) {
     Number parsed = format.parse(input, position);
 
     if (!(parsed instanceof BigDecimal) || position.getIndex() != input.length()) {
-        throw new IllegalArgumentException("Định dạng số tiền không hợp lệ");
+        throw new IllegalArgumentException("Invalid monetary amount format");
     }
 
     return (BigDecimal) parsed;
@@ -199,94 +199,94 @@ String formatAmount(BigDecimal amount, Locale locale) {
 }
 ~~~
 
-Đây là phần logic minh họa cho parse và format; cần bọc nó bằng contract converter của conversion service mà ứng dụng đang sử dụng. Đoạn code không phải một implementation trực tiếp của interface converter trong mọi phiên bản Spring Web Flow.
+This illustrates parse and format logic; wrap it in the converter contract required by your application's conversion service. The snippet is not a direct implementation of a specific converter interface across all Spring Web Flow versions.
 
-Trong code thực tế, hãy xử lý rõ chuỗi rỗng, khoảng trắng, dấu âm, số chữ số thập phân, overflow và ký tự thừa. Đừng chấp nhận chuỗi có phần đuôi không parse được chỉ vì phần đầu đã tạo ra một số hợp lệ.
+In production code, explicitly handle empty strings, whitespace, negative signs, fractional digit counts, overflow, and trailing characters. Never accept a string with unparseable trailing characters merely because its prefix formed a valid number.
 
-## 7. Locale, timezone và quy ước định dạng
+## 7. Locale, Time Zones, and Formatting Conventions
 
-Ngày và số là hai nhóm dữ liệu dễ bị hiểu sai khi ứng dụng phục vụ người dùng ở nhiều locale.
+Dates and numbers are two data groups easily misinterpreted when serving users across multiple locales.
 
-**Với số:**
+**For numbers:**
 
-- Dấu chấm có thể là dấu phân nhóm hàng nghìn hoặc dấu thập phân tùy locale.
-- Dấu phẩy cũng có thể có hai ý nghĩa tương tự.
-- Số âm, số phần trăm và ký hiệu tiền tệ có quy tắc riêng.
-- Giá trị model nên giữ kiểu số chính xác; chỉ định dạng khi hiển thị.
+- A dot can be a thousands separator or a decimal mark depending on locale.
+- A comma can likewise carry either meaning.
+- Negative signs, percentages, and currency symbols follow locale-specific rules.
+- Models should store exact numeric types; format only for display.
 
-**Với ngày và thời gian:**
+**For dates and times:**
 
-- Ngày lịch như ngày sinh hoặc ngày hóa đơn thường không cần timezone.
-- Thời điểm như lúc thanh toán hoặc lúc ghi nhận sự kiện cần xác định timezone hoặc quy ước lưu trữ, thường lưu theo một chuẩn thống nhất rồi chuyển khi hiển thị.
-- Chuỗi ngày nên dùng một định dạng được công bố rõ ràng; không phụ thuộc vào locale mặc định của máy chủ.
-- Cần kiểm tra ngày không tồn tại, ví dụ ngày 31 của một tháng chỉ có 30 ngày.
+- Calendar dates like birth dates or invoice dates normally need no time zone.
+- Instants such as payment timestamps or event logs require a defined time zone or storage convention, usually stored in a unified standard and converted on display.
+- Date strings should use a clearly published format rather than relying on the server's default locale.
+- Invalid calendar dates—such as the 31st of a 30-day month—must be rejected.
 
-Nếu ứng dụng cho phép người dùng chọn ngôn ngữ hoặc locale, converter cần nhận locale từ ngữ cảnh phù hợp thay vì giữ một locale toàn cục cố định. Với converter được chia sẻ giữa nhiều request, không lưu trạng thái mutable theo từng người dùng trong instance dùng chung.
+If the application allows users to select a language or locale, converters must read the locale from the appropriate request context rather than holding a fixed global locale. For converters shared across requests, never store mutable per-user state in a shared instance.
 
-## 8. Conversion error khác validation error
+## 8. Conversion Errors Differ from Validation Errors
 
-Conversion error xảy ra khi không thể chuyển biểu diễn đầu vào thành kiểu dữ liệu đích. Validation error xảy ra khi giá trị đã chuyển đổi được nhưng không thỏa quy tắc nghiệp vụ.
+Conversion errors happen when an input representation cannot be transformed into the target data type. Validation errors happen when a value converts cleanly yet violates business rules.
 
-Ví dụ:
+Examples:
 
-| Đầu vào | Conversion | Validation |
+| Input | Conversion | Validation |
 |---|---|---|
-| abc cho trường số tiền | Lỗi vì không parse được số | Chưa tới bước kiểm tra hạn mức |
-| -10,00 cho trường số tiền | Có thể chuyển thành BigDecimal | Lỗi vì số tiền phải lớn hơn 0 |
-| 31/02/2026 cho ngày | Lỗi vì ngày không tồn tại | Chưa tới bước kiểm tra ngày có nằm trong kỳ hóa đơn không |
-| Ngày hợp lệ nhưng nằm ngoài kỳ cho phép | Chuyển đổi thành công | Lỗi theo quy tắc nghiệp vụ |
+| abc for amount field | Fails because string cannot parse as number | Never reaches limit checks |
+| -10,00 for amount field | Can convert to BigDecimal | Fails because amount must exceed 0 |
+| 31/02/2026 for date | Fails because date does not exist | Never reaches billing-period check |
+| Valid date outside allowed period | Conversion succeeds | Fails business rule validation |
 
-Khi conversion thất bại, view cần hiển thị thông báo gắn với trường để người dùng sửa dữ liệu. Khi conversion thành công nhưng validation thất bại, ứng dụng hiển thị lỗi nghiệp vụ tương ứng. Không nên bắt mọi lỗi rồi thay bằng giá trị mặc định như 0 hoặc ngày hiện tại, vì điều đó che giấu dữ liệu đầu vào không hợp lệ.
+When conversion fails, the view must display a field-bound message so the user can fix the input. When conversion succeeds yet validation fails, the app displays the corresponding business error. Never catch all errors and substitute defaults like 0 or today's date, as that masks invalid user input.
 
-Một converter tốt nên cung cấp thông tin lỗi đủ để ứng dụng hiển thị thông báo dễ hiểu, nhưng không đưa stack trace hoặc chi tiết nội bộ lên giao diện. Nếu cần thông báo thân thiện, hãy ánh xạ lỗi conversion sang message code và message resource theo cấu hình của ứng dụng.
+A good converter provides enough error context for clear UI messages without exposing stack traces or internal details. When user-friendly messages are needed, map conversion errors to message codes and resource bundles configured for the app.
 
-## 9. Khi nào nên chọn converter riêng cho một binding?
+## 9. When Should You Choose a Dedicated Converter for a Binding?
 
-Hãy chỉ định converter riêng khi cách chuyển đổi của thuộc tính đó khác quy tắc mặc định hoặc khác các thuộc tính cùng kiểu.
+Specify a dedicated converter whenever a property's conversion differs from default rules or differs from other properties of the same type.
 
-Các trường hợp thường gặp:
+Common scenarios:
 
-- Một trường ngày nhận dd/MM/yyyy, trong khi trường khác nhận định dạng ISO.
-- Một trường số tiền cần locale cụ thể, còn một trường tỷ lệ phần trăm có quy tắc khác.
-- Mã enum trong form dùng token ổn định như PENDING, nhưng giao diện hiển thị nhãn tiếng Việt.
-- Một giá trị có cấu trúc cần parse theo định dạng nghiệp vụ đã công bố.
-- Hai thuộc tính cùng kiểu Java nhưng cần chuẩn hóa đầu vào theo quy tắc riêng.
+- One date field accepts dd/MM/yyyy while another accepts ISO format.
+- One monetary field requires a specific locale while a percentage field follows different rules.
+- Enum codes in forms use stable tokens like PENDING while the UI displays localized labels.
+- A structured value must be parsed according to a published domain format.
+- Two properties share the same Java type yet require distinct input normalization rules.
 
-Không nên dùng converter riêng nếu conversion service đã có converter mặc định phù hợp. Cũng không nên đưa các quy tắc nghiệp vụ phức tạp vào converter. Ví dụ, converter có thể parse mã khách hàng thành một giá trị có cấu trúc, nhưng việc khách hàng có được phép xem hóa đơn hay không phải do service nghiệp vụ kiểm tra.
+Do not declare a dedicated converter if the conversion service already provides a suitable default converter. Likewise, never put complex business logic inside a converter. For instance, a converter can parse a customer code into a structured value, while checking whether that customer is allowed to view an invoice belongs in a business service.
 
-Converter nên tập trung vào chuyển đổi biểu diễn, không truy cập database theo mỗi trường binding, không tạo giao dịch và không thực hiện tác động nghiệp vụ. Điều này giúp converter dễ kiểm thử, có thể dùng lại và tránh side effect khi framework bind hoặc render view.
+Converters should focus on representation transformation—avoiding per-field database hits, creating transactions, or triggering business side effects. That keeps converters easy to test, reusable, and free of surprises when the framework binds or renders views.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Chỉ định converter ID chưa đăng ký | Flow không tìm thấy converter khi binding | Đăng ký converter trong đúng conversion service |
-| Dùng một converter cho các trường có quy tắc khác nhau | Parse sai hoặc hiển thị không nhất quán | Chọn converter riêng theo binding |
-| Chỉ kiểm tra parse mà không kiểm tra phần chuỗi còn lại | Chấp nhận đầu vào có ký tự thừa | Xác nhận toàn bộ chuỗi đã được tiêu thụ |
-| Dùng double cho số tiền | Sai số làm tròn | Dùng BigDecimal và quy tắc scale rõ ràng |
-| Dùng locale mặc định của máy chủ | Kết quả khác nhau giữa môi trường | Truyền locale có chủ đích |
-| Dùng converter để kiểm tra quyền hoặc trạng thái nghiệp vụ | Trộn trách nhiệm và khó kiểm soát side effect | Để service nghiệp vụ kiểm tra |
-| Converter dùng chung giữ state mutable theo request | Request đồng thời có thể ảnh hưởng lẫn nhau | Thiết kế converter stateless hoặc an toàn luồng |
-| Chuyển chuỗi rỗng thành giá trị mặc định tùy tiện | Che giấu lỗi nhập liệu | Xác định rõ chính sách null/empty và báo lỗi phù hợp |
-| Không kiểm thử chiều format | Giá trị render ra không gửi lại được | Kiểm thử round-trip hai chiều |
+| Specifying an unregistered converter ID | Flow cannot find the converter during binding | Register the converter in the active conversion service |
+| Using one converter for fields with different rules | Wrong parsing or inconsistent display | Select a dedicated converter per binding |
+| Parsing without checking remaining characters | Accepts inputs with trailing garbage | Verify the entire string was consumed |
+| Using double for money | Rounding precision errors | Use BigDecimal and explicit scale rules |
+| Relying on server default locale | Behavior varies across environments | Pass locale intentionally |
+| Using converters to check permissions or business state | Mixes responsibilities and hides side effects | Let business services enforce rules |
+| Shared converter holding mutable request state | Concurrent requests corrupt one another | Design converters to be stateless or thread-safe |
+| Arbitrarily turning blank strings into defaults | Masks missing input mistakes | Define explicit null/empty policies and report errors properly |
+| Skipping format-direction tests | Rendered values cannot be re-submitted | Test bidirectional round-trips |
 
-## 11. Kiểm thử converter và binding
+## 11. Testing Converters and Bindings
 
-Converter cần được kiểm thử độc lập, sau đó kiểm thử qua flow để xác nhận binder thực sự sử dụng converter đã chỉ định.
+Converters must be tested in isolation first, then tested through a flow to confirm the binder actually invokes the configured converter.
 
-| Nhóm kiểm thử | Nội dung |
+| Test category | Coverage |
 |---|---|
-| Parse hợp lệ | Chuỗi đúng định dạng chuyển thành kiểu model mong muốn |
-| Parse không hợp lệ | Chuỗi sai, thiếu, thừa ký tự hoặc ngày không tồn tại tạo lỗi rõ ràng |
-| Format | Giá trị model được hiển thị theo đúng locale và định dạng |
-| Round-trip | Parse(format(value)) giữ nguyên giá trị theo độ chính xác đã quy định |
-| Null và empty | Chuỗi rỗng, null và khoảng trắng tuân theo chính sách thống nhất |
-| Locale | Dấu thập phân và phân nhóm được xử lý đúng với từng locale hỗ trợ |
-| Binding theo thuộc tính | Mỗi binding gọi đúng converter đã cấu hình |
-| Validation | Giá trị parse được nhưng vi phạm nghiệp vụ vẫn bị từ chối |
-| Request đồng thời | Converter dùng chung không làm rò rỉ trạng thái giữa các request |
+| Valid parsing | Properly formatted strings convert to expected model types |
+| Invalid parsing | Malformed, incomplete, trailing-char strings, or non-existent dates fail clearly |
+| Formatting | Model values render in the expected locale and format |
+| Round-trip | parse(format(value)) preserves value within defined precision |
+| Null and empty | Empty strings, nulls, and whitespace follow a consistent policy |
+| Locale | Decimal and grouping marks work across all supported locales |
+| Per-property binding | Each binding invokes its configured converter |
+| Validation | Syntactically parsed values violating business rules are still rejected |
+| Concurrent requests | Shared converters leak no state across concurrent requests |
 
-Ví dụ các ca kiểm thử cho converter số tiền:
+Sample unit tests for the monetary converter:
 
 ~~~java
 @Test
@@ -305,21 +305,21 @@ void rejectsTrailingCharacters() {
 }
 ~~~
 
-Đây là ví dụ kiểm thử cho hàm chuyển đổi minh họa ở trên. Với converter thực tế, hãy kiểm thử qua adapter và conversion service mà Spring Web Flow đang dùng, sau đó chạy một flow test để xác nhận lỗi binding được trả về đúng view-state.
+These unit tests exercise the illustrative helper functions above. For real converters, test through the adapter and conversion service used by Spring Web Flow, then run a flow test confirming binding errors return to the proper `view-state`.
 
-Một kiểm thử tích hợp nên gửi form có một trường hợp lệ và một trường không hợp lệ, xác nhận các lỗi được gắn đúng thuộc tính, view vẫn hiển thị được và người dùng có thể sửa rồi gửi lại. Cũng nên kiểm tra trường hợp converter bị thiếu đăng ký để phát hiện lỗi cấu hình ngay khi khởi tạo ứng dụng hoặc flow.
+An integration test should submit a form with one valid field and one invalid field, verify errors attach to the right property, confirm the view still renders, and verify the user can edit and resubmit. Also test missing converter registrations so configuration errors surface immediately on application or flow startup.
 
-## 12. Quy trình lựa chọn converter cho một binding
+## 12. Decision Workflow for Selecting a Binding Converter
 
-Khi cấu hình binder cho view-state, hãy lần lượt trả lời:
+When configuring a `view-state` binder, answer these questions in order:
 
-1. Kiểu dữ liệu nguồn từ request là gì và kiểu đích trong model là gì?
-2. Conversion service hiện tại đã có converter phù hợp chưa?
-3. Thuộc tính này có định dạng hoặc quy tắc khác với các thuộc tính cùng kiểu không?
-4. Nếu cần converter riêng, converter ID nào được đăng ký trong conversion service của FlowBuilderServices?
-5. Converter có cần hỗ trợ cả parse và format không?
-6. Locale, timezone, null, empty và độ chính xác được xử lý thế nào?
-7. Conversion error được hiển thị ra sao và validation nghiệp vụ được thực hiện ở đâu?
-8. Các trường hợp hợp lệ, không hợp lệ, round-trip và request đồng thời đã được kiểm thử chưa?
+1. What are the source data type from the request and target type on the model?
+2. Does the active conversion service already have a suitable converter?
+3. Does this property have formatting or conversion rules that differ from other properties of the same type?
+4. If a dedicated converter is needed, which converter ID is registered in `FlowBuilderServices`'s conversion service?
+5. Must the converter support both parsing and formatting?
+6. How are locale, time zone, null, empty strings, and precision handled?
+7. How are conversion errors displayed and where does business validation run?
+8. Have valid cases, invalid cases, round-trips, and concurrent requests been tested?
 
-Chỉ định converter trên binding giúp view-state diễn đạt rõ cách chuyển đổi của từng thuộc tính, trong khi conversion service vẫn cung cấp các quy tắc dùng chung. Khi phân biệt conversion với validation, xử lý locale có chủ đích và kiểm thử cả hai chiều cần thiết, form binding trong Spring Web Flow sẽ dễ dự đoán, dễ bảo trì và ít gây lỗi dữ liệu hơn.
+Specifying a converter on a binding lets a `view-state` express each property's conversion cleanly while the conversion service continues supplying shared rules. Separating conversion from validation, handling locales deliberately, and testing both directions keeps Spring Web Flow form binding predictable, maintainable, and resistant to data bugs.

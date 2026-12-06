@@ -1,107 +1,107 @@
-# Tích hợp đăng nhập một lần qua OIDC hoặc Dex theo lựa chọn triển khai
+# Integrating Single Sign-On via OIDC or Dex Based on Deployment Choice
 
-Đăng nhập một lần giúp Argo CD dùng danh tính đã được tổ chức quản lý thay vì duy trì một bộ tài khoản người dùng riêng cho từng hệ thống phân phối. Tuy nhiên, đăng nhập thành công mới trả lời được người dùng là ai. Những gì người đó được xem hoặc thay đổi vẫn cần chính sách RBAC phù hợp.
+Single Sign-On allows Argo CD to use identities already managed by your organization instead of maintaining a separate set of user accounts for each delivery system. However, a successful login only answers who the user is. What that person is allowed to view or change still requires appropriate RBAC policies.
 
-Có hai phương án thường gặp: Argo CD kết nối trực tiếp tới một OIDC provider, hoặc Argo CD dùng Dex làm cầu nối tới hệ thống danh tính phía trên. Lựa chọn ảnh hưởng callback, client đăng ký ở IdP, đường mạng, secret và cách nhóm được chuyển thành claims.
+There are two common options: Argo CD connects directly to an OIDC provider, or Argo CD uses Dex as a bridge to an upstream identity system. The choice affects callbacks, clients registered at the IdP, network paths, secrets, and how groups are translated into claims.
 
-Bài thuộc chương **Xác thực và RBAC** của module **DEVOPS_ARGO_CD**, tập trung vào lựa chọn triển khai, cấu hình có thể review và kiểm chứng đăng nhập cùng quyền tối thiểu trong môi trường lab.
+This lesson belongs to the **Authentication and RBAC** chapter of module **DEVOPS_ARGO_CD**, focusing on deployment selection, reviewable configuration, and verifying login along with least-privilege permissions in a lab environment.
 
-## 1. Chọn đường danh tính trước khi sao chép cấu hình
+## 1. Choose the Identity Path Before Copying Configs
 
-| Phương án | Khi thường phù hợp | Phần cần vận hành thêm |
+| Option | When typically suitable | Additional components to operate |
 |---|---|---|
-| OIDC trực tiếp | Tổ chức đã có OIDC provider đáp ứng yêu cầu client/claims | Client OIDC, secret, issuer, callback và mapping RBAC |
-| Qua Dex | Cần connector hoặc cầu nối tới hệ thống danh tính được Dex hỗ trợ | Dex, connector, kết nối upstream và đường nội bộ Argo CD–Dex |
+| Direct OIDC | Organization already has an OIDC provider meeting client/claims needs | OIDC client, secret, issuer, callback, and RBAC mapping |
+| Via Dex | Need a connector or bridge to an identity system supported by Dex | Dex, connector, upstream connection, and internal Argo CD–Dex path |
 
-Dex là một dịch vụ danh tính dùng OIDC và có các connector tới những hệ thống khác. Vì vậy “OIDC hoặc Dex” là cách phân biệt đường triển khai trong bài; bản thân đường Dex cũng dùng OIDC giữa các thành phần tương ứng. [Dex Documentation](https://dexidp.io/docs/).
+Dex is an identity service that speaks OIDC and provides connectors to other systems. Thus "OIDC or Dex" distinguishes the deployment path in this lesson; the Dex path itself also uses OIDC between corresponding components. [Dex Documentation](https://dexidp.io/docs/).
 
-### OIDC trực tiếp
+### Direct OIDC
 
 ```mermaid
 flowchart LR
-    U[Người dùng và trình duyệt] --> A[Argo CD]
-    A --> I[OIDC provider của tổ chức]
+    U[User and browser] --> A[Argo CD]
+    A --> I[Organization OIDC provider]
     I --> A
-    A --> R[Đánh giá RBAC theo danh tính/claims]
+    A --> R[Evaluate RBAC by identity/claims]
 ```
 
-### Qua Dex
+### Via Dex
 
 ```mermaid
 flowchart LR
-    U[Người dùng và trình duyệt] --> A[Argo CD]
+    U[User and browser] --> A[Argo CD]
     A --> D[Dex]
-    D --> I[Hệ thống danh tính upstream]
+    D --> I[Upstream identity system]
     I --> D
     D --> A
-    A --> R[Đánh giá RBAC]
+    A --> R[Evaluate RBAC]
 ```
 
-Đây là sơ đồ trách nhiệm, không thay mô tả chi tiết mọi request giao thức.
+These are responsibility diagrams and do not replace detailed descriptions of every protocol request.
 
-### Quyết định nên được ghi lại
+### Decisions should be documented
 
-Nêu hệ thống nào là nơi quản lý tài khoản, MFA, membership và vòng đời người dùng. Nếu chọn Dex, ghi connector và lý do cần lớp cầu nối. Nếu chọn OIDC trực tiếp, ghi provider/client nào được Argo CD tin cậy.
+State which system manages accounts, MFA, membership, and user lifecycles. If choosing Dex, record the connector and why the bridge layer is needed. If choosing direct OIDC, record which provider/client Argo CD trusts.
 
-Không ghép hai mẫu `oidc.config` và `dex.config` vào một lần thay đổi rồi kỳ vọng chúng tự trở thành hai phương án độc lập có hành vi giống nhau. Chọn đường sẽ kiểm chứng và xử lý cấu hình cũ theo cách triển khai/phiên bản thực tế.
+Do not paste both `oidc.config` and `dex.config` snippets into one change and expect them to act as two independent options with identical behavior. Pick the path you will verify and handle old configs according to your actual deployment method and version.
 
-## 2. Chuẩn bị URL, client và đường mạng
+## 2. Prepare URLs, Clients, and Network Paths
 
-Trước cấu hình, lập một bảng thông tin:
+Before configuring, build an information table:
 
-| Thông tin | Ví dụ | Vai trò |
+| Item | Example | Role |
 |---|---|---|
-| URL bên ngoài của Argo CD | https://argocd.example.com | Nơi người dùng truy cập và cơ sở tạo redirect |
-| Issuer OIDC upstream | https://idp.example.com/realms/platform | Danh tính provider, discovery và xác minh tương ứng |
-| Client ID | argocd-lab-web | Client đã đăng ký tại IdP |
-| Secret reference | argocd-sso-oidc:clientSecret | Nơi lấy client secret qua cơ chế được quản lý |
-| Callback | Phụ thuộc phương án bên dưới | Đích trả kết quả xác thực đã đăng ký |
-| Group claim cần dùng | groups với giá trị được thống nhất | Đầu vào phân quyền |
+| Argo CD external URL | https://argocd.example.com | Where users access Argo CD and basis for redirects |
+| Upstream OIDC issuer | https://idp.example.com/realms/platform | Provider identity, discovery, and corresponding validation |
+| Client ID | argocd-lab-web | Client registered at the IdP |
+| Secret reference | argocd-sso-oidc:clientSecret | Where client secret is retrieved via managed mechanism |
+| Callback | Depends on option below | Registered destination receiving authentication results |
+| Group claim to use | `groups` with agreed values | Authorization input |
 
-Giá trị là ví dụ. Không dùng một issuer chỉ vì nó là trang đăng nhập có giao diện quen thuộc; issuer phải là giá trị đúng theo cấu hình/discovery của provider.
+Values are examples. Do not use an issuer simply because it is a familiar login page; the issuer must match the exact value per the provider's configuration/discovery.
 
-### Phân biệt ba phía cần kết nối
+### Distinguish three connectivity sides
 
-- Trình duyệt phải đi tới được Argo CD và trang xác thực tương ứng.
-- Argo CD server phải đi tới được những endpoint OIDC cần dùng trong phương án trực tiếp.
-- Với Dex, Dex phải đi tới được upstream, và Argo CD phải dùng được đường tới Dex theo cách cài đặt.
+- Browsers must reach Argo CD and the corresponding authentication page.
+- The Argo CD server must reach the required OIDC endpoints in the direct option.
+- With Dex, Dex must reach upstream, and Argo CD must be able to use its path to Dex per installation setup.
 
-Một lệnh discovery chạy được từ laptop chưa chứng minh Pod server/Dex có cùng DNS, proxy, route hoặc trust CA.
+A discovery command succeeding from a laptop does not prove the server/Dex Pods share the same DNS, proxy, routing, or CA trust.
 
-### Ingress, HTTPS và subpath
+### Ingress, HTTPS, and subpaths
 
-URL bên ngoài, ingress/proxy và callback phải thống nhất scheme, host, port và đường dẫn thực tế. Nếu Argo CD phục vụ dưới subpath, kiểm tra cấu hình root path/base href và các tùy chọn CLI tương ứng.
+The external URL, ingress/proxy, and callback must agree on scheme, host, port, and actual path. If Argo CD serves under a subpath, check root path/base href settings and corresponding CLI options.
 
-Không chữa vòng lặp redirect bằng cách đổi ngẫu nhiên hostname hoặc tắt kiểm tra TLS. Đọc luồng URL thật và cấu hình proxy của phương án đang dùng. [Ingress Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/).
+Do not fix redirect loops by randomly changing hostnames or disabling TLS checks. Inspect the real URL flow and proxy configuration for your chosen option. [Ingress Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/).
 
-## 3. Callback khác nhau theo phương án
+## 3. Callbacks Differ by Option
 
-Với URL mẫu `https://argocd.example.com`:
+For sample URL `https://argocd.example.com`:
 
-| Đường tích hợp | Callback mẫu cần đăng ký cho client upstream |
+| Integration path | Sample callback to register on upstream client |
 |---|---|
-| OIDC trực tiếp vào Argo CD | https://argocd.example.com/auth/callback |
-| Dex connector trong cấu hình Argo CD | https://argocd.example.com/api/dex/callback |
+| Direct OIDC into Argo CD | https://argocd.example.com/auth/callback |
+| Dex connector in Argo CD config | https://argocd.example.com/api/dex/callback |
 
-Các địa chỉ mẫu được mô tả trong hướng dẫn SSO của Argo CD. [User Management — SSO](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#sso).
+Sample addresses are described in Argo CD's SSO documentation. [User Management — SSO](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#sso).
 
-Nếu có subpath hoặc kiến trúc Dex riêng ngoài mô hình tích hợp của bài, lấy callback từ cấu hình/flow thực tế rồi đối chiếu đăng ký IdP. Không lấy callback của một bản cài khác để thay thế.
+If using a subpath or a standalone Dex architecture outside this lesson's integrated model, obtain the callback from the actual configuration/flow and cross-check IdP registration. Do not reuse a callback from another installation as a substitute.
 
-### Callback không phải issuer
+### Callback is not issuer
 
-Issuer nói provider nào phát hành danh tính. Callback nói kết quả xác thực được trả về đâu. Hai giá trị khác nhiệm vụ và thường khác hostname/path.
+Issuer states which provider issues the identity. Callback states where the authentication result is returned. The two values have different roles and usually different hostnames/paths.
 
-Một lỗi `redirect_uri` thường cần so chuỗi URI được request với URI đã đăng ký. Kiểm tra cả dấu gạch cuối, scheme HTTPS và tiền tố path trước khi thay client secret.
+A `redirect_uri` error typically requires comparing the requested URI string against the registered URI. Check trailing slashes, HTTPS scheme, and path prefixes before changing the client secret.
 
-### CLI có một bước nhận kết quả riêng
+### CLI has a separate result-receiving step
 
-Web UI hoạt động chưa chứng minh CLI SSO đã được chuẩn bị đầy đủ. CLI có bước mở trình duyệt và nhận callback cục bộ; provider có thể yêu cầu client/callback riêng cho kiểu ứng dụng đó.
+A working Web UI does not prove CLI SSO is fully prepared. The CLI opens a browser and listens on a local callback; the provider may require a separate client/callback for that application type.
 
-Cấu hình trực tiếp có tùy chọn `cliClientID` theo trường hợp provider cần client khác. Chỉ thêm khi đã chốt thiết kế client và audience tương ứng; không dùng một ID ngẫu nhiên để vượt lỗi callback.
+Direct configuration has a `cliClientID` option for cases where the provider requires a different client. Add it only after finalizing the client and audience design; do not use a random ID to bypass callback errors.
 
-## 4. Phương án A: OIDC trực tiếp
+## 4. Option A: Direct OIDC
 
-Một phần cấu hình `argocd-cm`:
+Excerpt of `argocd-cm` configuration:
 
 ```yaml
 apiVersion: v1
@@ -125,19 +125,19 @@ data:
     skipAudienceCheckWhenTokenHasNoAudience: false
 ```
 
-Đây là mẫu những field liên quan; giữ các cấu hình khác của bản cài thật. Thay issuer/client/URL bằng giá trị của lab và kiểm tra những field được phiên bản đang cài hỗ trợ.
+This is a template of relevant fields; preserve other settings of a real installation. Replace issuer/client/URL with lab values and verify which fields are supported by the installed version.
 
-Cấu trúc `oidc.config` được thể hiện trong [argocd-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
+The `oidc.config` structure is shown in [argocd-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
 
-### Audience và issuer cần phản ánh client thật
+### Audience and issuer must reflect the real client
 
-OIDC dùng những kiểm tra như issuer, chữ ký, audience và thời hạn để đánh giá ID token. Không coi một JWT có thể giải mã được là token đã được xác minh hợp lệ. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+OIDC uses checks such as issuer, signature, audience, and expiration to validate ID tokens. Do not treat a decodable JWT as a validly verified token. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Trong ví dụ, audience được giới hạn theo client web lab. Nếu thiết kế thêm client CLI hoặc audience khác, cập nhật theo hợp đồng của provider và hành vi phiên bản; không mở rộng audience không có mục đích cụ thể.
+In the example, audience is restricted to the lab web client. If adding a CLI client or another audience to the design, update per the provider contract and version behavior; do not broaden audiences without a specific purpose.
 
-### Kiểm tra discovery mà không cần in token
+### Checking discovery without printing tokens
 
-Ví dụ PowerShell từ một môi trường được phép:
+PowerShell example from an authorized environment:
 
 ```powershell
 $discovery = Invoke-RestMethod `
@@ -145,13 +145,13 @@ $discovery = Invoke-RestMethod `
 $discovery | Select-Object issuer, authorization_endpoint, token_endpoint, jwks_uri
 ```
 
-Đây là ví dụ cho issuer dạng realm đã nêu. Dùng discovery URL do provider công bố. Xác nhận issuer khớp và những endpoint cần thiết có thể được thành phần thực thi truy cập.
+This is an example for the realm-style issuer mentioned earlier. Use the discovery URL published by your provider. Confirm the issuer matches and required endpoints are reachable by the executing component.
 
-Không thêm các cờ bỏ qua issuer/audience/TLS chỉ để biến một token sai thành token được chấp nhận. Sửa đúng registration, cấu hình trust hoặc đường mạng.
+Do not add flags skipping issuer/audience/TLS checks just to make an invalid token pass. Fix the registration, trust configuration, or network path instead.
 
-## 5. Tham chiếu client secret qua Kubernetes Secret
+## 5. Referencing Client Secret via Kubernetes Secret
 
-Mẫu cấu trúc của Secret riêng:
+Structure sample of a dedicated Secret:
 
 ```yaml
 apiVersion: v1
@@ -163,24 +163,24 @@ metadata:
     app.kubernetes.io/part-of: argocd
 type: Opaque
 stringData:
-  clientSecret: "<GIÁ_TRỊ_DO_CƠ_CHẾ_QUẢN_LÝ_SECRET_CUNG_CẤP>"
+  clientSecret: "<VALUE_PROVIDED_BY_SECRET_MANAGEMENT_MECHANISM>"
 ```
 
-Đây là minh họa hình dạng object, không phải chỉ dẫn lưu client secret rõ trong Git. Ở triển khai thật, dùng cơ chế secret được tổ chức quản lý để cung cấp key đúng tên.
+This illustrates object shape, not an instruction to store plaintext client secrets in Git. In real deployments, use the organization's managed secret mechanism to supply the appropriately named key.
 
-Cấu hình tham chiếu tương ứng:
+Corresponding reference configuration:
 
 ```yaml
 clientSecret: $argocd-sso-oidc:clientSecret
 ```
 
-Argo CD hỗ trợ cú pháp tham chiếu Secret khác với key và yêu cầu label phù hợp; tham chiếu ngắn như `$oidc.provider.clientSecret` thường nói tới key trong `argocd-secret` theo cơ chế được tài liệu mô tả. [Sensitive Data and SSO Client Secrets](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#sensitive-data-and-sso-client-secrets).
+Argo CD supports referencing separate Secrets by key and requires appropriate labels; short references like `$oidc.provider.clientSecret` typically point to keys inside `argocd-secret` as documented. [Sensitive Data and SSO Client Secrets](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#sensitive-data-and-sso-client-secrets).
 
-### Kiểm chứng cấu trúc mà không xuất dữ liệu secret
+### Verifying structure without outputting secret data
 
 ```powershell
 $ssoSecret = kubectl get secret argocd-sso-oidc -n argocd -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được metadata Secret SSO' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read SSO Secret metadata' }
 [PSCustomObject]@{
     Name = $ssoSecret.metadata.name
     Namespace = $ssoSecret.metadata.namespace
@@ -189,13 +189,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Không đọc được metadata Secret SSO' }
 }
 ```
 
-Chỉ ghi nhận metadata/key tồn tại. Không in `$ssoSecret.data` hoặc giải mã giá trị vào log để chứng minh đã cấu hình.
+Only record metadata/key existence. Do not print `$ssoSecret.data` or decode values into logs to prove configuration.
 
-Nếu dùng `argocd-secret`, giữ những key khác của bản cài như cấu hình/tài liệu yêu cầu; không thay toàn bộ Secret bằng một ví dụ rút gọn chỉ chứa SSO. [argocd-secret.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-secret-yaml/).
+If using `argocd-secret`, keep the installation's other keys as required by config/documentation; do not replace the entire Secret with a stripped-down example containing only SSO. [argocd-secret.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-secret-yaml/).
 
-## 6. Phương án B: Dex với connector upstream
+## 6. Option B: Dex with an Upstream Connector
 
-Ví dụ một connector GitHub dùng OAuth app đã đăng ký cho lab:
+Example of a GitHub connector using an OAuth app registered for the lab:
 
 ```yaml
 data:
@@ -206,7 +206,7 @@ data:
         id: github-lab
         name: GitHub Lab
         config:
-          clientID: CLIENT_ID_CUA_OAUTH_APP_LAB
+          clientID: LAB_OAUTH_APP_CLIENT_ID
           clientSecret: $argocd-sso-dex:clientSecret
           orgs:
             - name: training-example-org
@@ -215,25 +215,25 @@ data:
           teamNameField: slug
 ```
 
-Client upstream này dùng callback nhánh Dex đã nêu. Tên tổ chức/team và client ID chỉ là placeholder. Secret `argocd-sso-dex` cần được cung cấp đúng label/key theo cơ chế tham chiếu ở phần trước.
+This upstream client uses the Dex branch callback mentioned earlier. Organization/team names and client ID are placeholders. The `argocd-sso-dex` Secret must be provisioned with the right labels/keys per the reference mechanism in the previous section.
 
-Dex GitHub connector có các điều kiện tổ chức/team và định dạng group claim tương ứng. Với team name dạng slug, giá trị được đưa sang RBAC cần được đối chiếu với output thật, chẳng hạn cấu trúc `org:team`. [Dex GitHub connector](https://dexidp.io/docs/connectors/github/).
+The Dex GitHub connector has organization/team conditions and corresponding group claim formats. With slug team names, values passed to RBAC must be cross-checked against actual output, such as the `org:team` structure. [Dex GitHub connector](https://dexidp.io/docs/connectors/github/).
 
-### Cho phép đăng nhập chưa phải cho quyền quản trị
+### Allowing login is not granting admin permissions
 
-Connector có thể giới hạn tập người được xác thực. Nó không tự cấp mọi thành viên quyền admin Argo CD. Sau khi đi qua Dex, người dùng vẫn cần RBAC đúng phạm vi.
+A connector can restrict the set of authenticated users. It does not automatically grant Argo CD admin permissions to all members. After passing through Dex, users still need properly scoped RBAC.
 
-Nếu tổ chức yêu cầu phê duyệt OAuth app hoặc quyền truy cập thông tin membership, kiểm tra bước đó tại provider. Thiếu quyền đọc tổ chức/team có thể làm kết quả đăng nhập hoặc claims khác dự kiến; không giải quyết bằng cách bỏ mọi điều kiện tổ chức mà chưa review.
+If the organization requires OAuth app approval or membership read permissions, check that step at the provider. Missing org/team read permissions can make login outcomes or claims differ from expectations; do not resolve this by removing all organization conditions without review.
 
-### Dex phải có mặt theo phương án cài đặt
+### Dex must be present per the installation method
 
-Khai báo `dex.config` không tự bảo đảm Deployment/service Dex đã được triển khai và chạy đúng. Xác minh cách cài Helm/manifests/operator, phiên bản Dex và kết nối nội bộ của bản cài.
+Declaring `dex.config` does not guarantee the Dex Deployment/service is deployed and running properly. Verify the Helm/manifests/operator installation method, Dex version, and internal connectivity of the installation.
 
-Nếu sử dụng Dex độc lập do tổ chức cung cấp như một OIDC provider sẵn có, kiến trúc client/callback có thể khác với Dex tích hợp trong ví dụ này. Ghi rõ thành phần nào được bản cài Argo CD quản lý.
+If using a standalone organization-provided Dex as an existing OIDC provider, the client/callback architecture may differ from the integrated Dex in this example. Document clearly which components are managed by the Argo CD installation.
 
-## 7. Khi Dex dùng chính một OIDC provider làm upstream
+## 7. When Dex Uses an OIDC Provider as Upstream
 
-Dex cũng có connector OIDC. Ví dụ phần cấu hình:
+Dex also has an OIDC connector. Configuration snippet:
 
 ```yaml
 data:
@@ -244,25 +244,25 @@ data:
         name: Corporate Identity
         config:
           issuer: https://idp.example.com/realms/platform
-          clientID: CLIENT_ID_CUA_DEX_UPSTREAM
+          clientID: DEX_UPSTREAM_CLIENT_ID
           clientSecret: $argocd-sso-dex:clientSecret
 ```
 
-Ở đây Argo CD nhận danh tính qua Dex, còn Dex kết nối upstream. Đừng chuyển nguyên field `requestedScopes` của `oidc.config` trực tiếp sang connector rồi suy rằng hai schema giống nhau.
+Here Argo CD receives identities via Dex, while Dex connects upstream. Do not copy `requestedScopes` verbatim from `oidc.config` straight into the connector and assume both schemas are identical.
 
-### Group claims ở connector cần cấu hình đúng loại
+### Group claims on the connector need the right configuration
 
-Với connector OIDC, Dex có các lựa chọn như scopes, group enablement và lấy UserInfo theo khả năng provider. Tên tùy chọn và giới hạn cập nhật group cần được đọc đúng phiên bản connector. [Dex OIDC connector](https://dexidp.io/docs/connectors/oidc/).
+For the OIDC connector, Dex offers options such as scopes, group enablement, and UserInfo fetching depending on provider capabilities. Option names and group refresh limits must be checked against the exact connector version. [Dex OIDC connector](https://dexidp.io/docs/connectors/oidc/).
 
-Các tùy chọn như `insecureEnableGroups` của connector có mục đích và giới hạn riêng; chúng không phải tên khác của việc bỏ kiểm tra TLS. Không bật nhiều cờ có chữ insecure để chữa mọi lỗi SSO.
+Connector options like `insecureEnableGroups` have specific purposes and caveats; they are not another name for skipping TLS verification. Do not toggle multiple flags containing the word `insecure` to fix SSO errors.
 
-Nếu không có nhu cầu connector/cầu nối, so sánh lại với phương án OIDC trực tiếp trước khi thêm một lớp vận hành. Nếu có nhu cầu, ghi rõ cách ánh xạ claims, trách nhiệm vận hành Dex và kết quả kiểm chứng membership.
+If there is no need for a connector/bridge, re-evaluate direct OIDC before adding an operational layer. If needed, document claim mapping, Dex operational ownership, and membership verification results.
 
-## 8. Nối claims với RBAC tối thiểu
+## 8. Connecting Claims to Least-Privilege RBAC
 
-Một màn hình đăng nhập thành công chỉ chứng minh một phần đường xác thực. Để kiểm tra quyền, chuẩn bị một group đọc lab và một tài khoản không thuộc group đó.
+A successful login screen only proves part of the authentication path. To test permissions, prepare a lab reader group and an account not belonging to that group.
 
-Ví dụ chỉ dành cho instance lab, trong `argocd-rbac-cm`:
+Example strictly for a lab instance, in `argocd-rbac-cm`:
 
 ```yaml
 apiVersion: v1
@@ -281,94 +281,94 @@ data:
     g, platform:argo-readers, role:sso-lab-reader
 ```
 
-Trong ví dụ, role mặc định không được bổ sung policy rộng; group mẫu mới được cấp đọc các app của project `sso-lab`. Đừng dùng bản rút gọn này để ghi đè toàn bộ RBAC của hệ thống dùng chung.
+In the example, the default role has no broad policies added; the sample group only grants read access to apps in project `sso-lab`. Do not use this stripped-down version to overwrite the entire RBAC of a shared system.
 
-Với Dex GitHub mẫu, thay group bằng giá trị thật như `training-example-org:argocd-readers` nếu đó là claim thực tế đã xác minh.
+With the GitHub Dex sample, replace the group with the real value such as `training-example-org:argocd-readers` if that is the verified claim.
 
-### Group phải có trong dữ liệu mà RBAC đang xét
+### Groups must exist in the data RBAC evaluates
 
-OIDC provider không phải lúc nào cũng hỗ trợ scope `groups`. Có provider cần cấu hình mapper/claim, có provider trả group qua UserInfo. Chỉ yêu cầu một scope không tự tạo membership trong ID token.
+OIDC providers do not always support the `groups` scope. Some require configuring mappers/claims, and some return groups via UserInfo. Simply requesting a scope does not automatically put membership into the ID token.
 
-Bắt đầu từ hợp đồng provider: group nào, claim tên gì, thuộc ID token hay UserInfo, phạm vi/membership trả về ra sao. Sau đó cấu hình phương án trực tiếp hoặc Dex tương ứng.
+Start from the provider contract: which groups, which claim name, whether in ID token or UserInfo, and how scope/membership is returned. Then configure direct OIDC or Dex accordingly.
 
-### Tổng quyền hiệu lực vẫn cần được đọc
+### Effective aggregate permissions still need to be read
 
-Global policy, project roles và default policy có thể cấp quyền từ nhiều đường. Không dùng một group mapping mới nhỏ hơn để suy rằng quyền rộng cũ đã bị thu hồi.
+Global policies, project roles, and default policies can grant permissions through multiple paths. Do not assume a smaller new group mapping means older broad permissions have been revoked.
 
-Cấu hình RBAC, claims scopes và default policy được mô tả tại [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+RBAC configuration, claim scopes, and default policies are described in [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-## 9. Đưa cấu hình qua đúng nguồn triển khai
+## 9. Delivering Configs Through the Proper Deployment Source
 
-Nếu Argo CD do Helm, Kustomize hoặc operator quản lý, sửa nguồn tạo `argocd-cm`, `argocd-rbac-cm` và tham chiếu Secret. Đọc kết quả render trước khi áp dụng.
+If Argo CD is managed by Helm, Kustomize, or an operator, edit the source generating `argocd-cm`, `argocd-rbac-cm`, and Secret references. Review rendered output before applying.
 
-Một hồ sơ thay đổi nên có:
+A change record should contain:
 
 ```text
-Phương án đã chọn: trực tiếp hoặc qua Dex
-URL bên ngoài và callback đã đăng ký:
-Issuer/client ID/allowed audience tương ứng:
-Secret name/key và owner cung cấp:
-Group/claim dùng để phân quyền:
-Nguồn cấu hình và phiên bản:
-Tài khoản lab cho phép và từ chối:
-Đường quản trị phục hồi:
+Chosen option: direct or via Dex
+External URL and registered callback:
+Corresponding issuer/client ID/allowed audience:
+Secret name/key and provisioning owner:
+Group/claim used for authorization:
+Config source and version:
+Allowed and denied lab test accounts:
+Recovery administrative path:
 ```
 
-Không ghi giá trị client secret vào hồ sơ.
+Do not record client secret values in the record.
 
-### Không thay mọi lớp cùng lúc nếu không cần
+### Do not change every layer at once unnecessarily
 
-Đổi ingress hostname, IdP client, connector và policy admin trong một lần khiến việc xác định nguyên nhân khó hơn. Với rollout có kiểm soát, thiết lập URL/registration ổn định, kiểm chứng đăng nhập rồi mở quyền theo nhu cầu đã review.
+Changing ingress hostname, IdP client, connector, and admin policy in one shot makes root cause identification harder. For a controlled rollout, stabilize URL/registration, verify login, and then open permissions per reviewed requirements.
 
-Xác minh workload đã nạp cấu hình theo cơ chế của phiên bản/cách cài đặt. Nếu thay tham số cần rollout, làm theo hướng dẫn triển khai tương ứng; không coi mọi lỗi đăng nhập đều cần restart toàn bộ Argo CD.
+Verify workloads pick up configuration per your version/installation mechanism. If changed parameters require a rollout, follow the corresponding deployment instructions; do not assume every login error requires restarting all of Argo CD.
 
-### Giữ đường quản trị phục hồi cho tới khi kiểm chứng đủ
+### Keep a recovery admin path until fully verified
 
-Đừng tắt hoặc thu hồi đường đăng nhập quản trị đang dùng trước khi xác nhận một danh tính quản trị thay thế và cách khôi phục cấu hình hoạt động.
+Do not disable or revoke the active administrative login path before confirming an alternative admin identity and verifying config rollback works.
 
-Sau khi SSO và mô hình vận hành ổn định, quyết định vòng đời tài khoản khẩn cấp theo chính sách tổ chức. SSO thành công với một tài khoản chỉ đọc chưa chứng minh đường quản trị thay thế đã sẵn sàng.
+Once SSO and the operational model stabilize, decide the emergency account lifecycle per organizational policy. Successful SSO with a read-only account does not prove the alternative administrative path is ready.
 
-## 10. Lab: kiểm chứng một phương án từ đăng nhập tới quyền đọc
+## 10. Lab: Verifying One Path from Login to Read Permissions
 
-Chuẩn bị instance riêng cho lab, HTTPS/hostname đã hoạt động, một project `sso-lab` có Application mẫu và hai tài khoản thử được quản trị danh tính cho phép sử dụng.
+Prepare a dedicated lab instance with working HTTPS/hostname, a sample project `sso-lab` with a sample Application, and two test accounts authorized by identity administration.
 
-- Tài khoản A thuộc group đọc lab.
-- Tài khoản B được phép xác thực nhưng không có group cấp quyền đọc lab.
-- Với connector lọc chặt chỉ cho một team, có thể cần tài khoản C ngoài điều kiện connector để kiểm tra từ chối ngay tại lớp xác thực.
+- Account A belongs to the lab reader group.
+- Account B is allowed to authenticate but lacks the group granting lab read access.
+- With connectors that filter tightly to one team, an account C outside the connector filter may be needed to test rejection right at the authentication layer.
 
-Không thử bằng tài khoản cá nhân ngoài phạm vi được chuẩn bị hoặc mở group admin chỉ để làm bài đi tiếp.
+Do not test with personal accounts outside the prepared scope or add admin groups just to get past a step.
 
-### 10.1. Chốt nhánh và callback
+### 10.1. Lock down branch and callback
 
-Chọn OIDC trực tiếp hoặc Dex connector theo hạ tầng lab. Đăng ký client đúng loại và callback đúng nhánh. Xác nhận issuer/discovery hoặc cấu hình connector trước khi đổi Argo CD.
+Select direct OIDC or a Dex connector according to lab infrastructure. Register the right client type and the right callback for the branch. Confirm issuer/discovery or connector config before modifying Argo CD.
 
-Ghi tên client, URL và callback, không ghi client secret. Nếu client do nhóm IdP quản lý, dùng thông tin registration thực tế được cung cấp.
+Record client name, URL, and callback; do not record the client secret. If the client is managed by the IdP team, use the actual registration details provided.
 
-### 10.2. Cấp secret và áp dụng cấu hình
+### 10.2. Provision secret and apply configuration
 
-Cấp Secret qua cơ chế lab đã chốt. Đọc metadata/key tồn tại bằng mẫu kiểm tra ở phần trước.
+Provision the Secret via the agreed lab mechanism. Read metadata/key existence using the verification snippet from the earlier section.
 
-Đưa cấu hình SSO và RBAC lab vào nguồn đúng chủ sở hữu, review manifest render và áp dụng. Nếu instance có cấu hình SSO cũ, xử lý nó như một thay đổi phương án có kế hoạch, không giữ nguyên hai mẫu chỉ vì chưa chắc mẫu nào sẽ được dùng.
+Put SSO and lab RBAC configuration into the owning source, review rendered manifests, and apply. If the instance had old SSO settings, treat it as a planned option change rather than keeping two configs around out of uncertainty.
 
-### 10.3. Kiểm tra web login bằng tài khoản A
+### 10.3. Test web login with Account A
 
-Dùng phiên trình duyệt riêng để tránh nhầm với phiên admin có sẵn. Đi từ URL Argo CD, chọn phương án SSO và theo dõi domain/đường callback.
+Use a separate browser session to avoid mixing with an existing admin session. Go to the Argo CD URL, select the SSO option, and observe the domain/callback path.
 
-Sau đăng nhập, xác minh:
+After logging in, verify:
 
-| Kiểm tra | Bằng chứng |
+| Check | Evidence |
 |---|---|
-| Danh tính đúng | Tên/subject hoặc thông tin người dùng phù hợp |
-| Group mong muốn | Claim/group thực tế mà hệ thống cho xem an toàn |
-| Quyền đọc | Nhìn được Application trong project sso-lab |
-| Quyền thay đổi | Chưa có quyền sync/update từ role đọc lab |
-| Đúng bản cài | Hostname, endpoint và môi trường đang dùng |
+| Correct identity | Expected name/subject or user info |
+| Expected group | Actual claim/group safely displayed by the system |
+| Read permission | Can view Applications in project `sso-lab` |
+| Mutation permission | Lacks sync/update permissions from the lab reader role |
+| Right instance | Hostname, endpoint, and environment in use |
 
-Không coi hình đại diện hoặc email đúng là bằng chứng group mapping đã hoạt động.
+Do not treat a matching avatar or email as proof that group mapping is working.
 
-### 10.4. Kiểm tra CLI SSO
+### 10.4. Test CLI SSO
 
-Trong một phiên shell không bị token automation khác ghi đè:
+In a shell session not overridden by another automation token:
 
 ```bash
 argocd login argocd.example.com --sso --name lab-sso-reader
@@ -377,108 +377,108 @@ argocd --argocd-context lab-sso-reader account can-i get applications sso-lab/ss
 argocd --argocd-context lab-sso-reader account can-i sync applications sso-lab/sso-demo
 ```
 
-CLI có tùy chọn SSO, mở trình duyệt và cổng callback cục bộ theo phiên bản. [argocd login](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/).
+The CLI has an SSO option that opens a browser and a local callback port depending on version. [argocd login](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/).
 
-Nếu proxy yêu cầu gRPC-Web hoặc subpath, thêm cấu hình phù hợp với ingress thật. Đây là vấn đề transport khác với việc provider có chấp nhận danh tính không.
+If a proxy requires gRPC-Web or a subpath, add configuration matching the actual ingress. That is a transport concern distinct from whether the provider accepts the identity.
 
-Kết quả mong muốn của role đọc là get được phép và sync không được role đó cấp; nếu kết quả khác, đọc tổng quyền hiệu lực. Không dùng lệnh sync thật để kiểm tra quyền từ chối.
+The expected result for the reader role is `get` allowed and `sync` not granted by that role; if results differ, read effective aggregate permissions. Do not run an actual `sync` command just to test permission denial.
 
-### 10.5. Kiểm tra tài khoản B và điều kiện connector
+### 10.5. Test Account B and connector conditions
 
-Đăng xuất/đổi sang phiên độc lập rồi đăng nhập B. Xác minh B có thể xác thực theo thiết kế nhưng không nhận quyền đọc lab từ group A.
+Log out or switch to an independent session and log in as B. Verify B can authenticate per design but does not receive lab read access from A's group.
 
-Nếu B vẫn đọc được, kiểm tra default/global/project policy và claims thật. Nếu B bị chặn ngay ở IdP hoặc connector, ghi nhận đó là từ chối ở lớp xác thực; chưa thể dùng kết quả ấy để kết luận RBAC ứng dụng đã đúng.
+If B can still read, check default/global/project policies and actual claims. If B is blocked at the IdP or connector, record that as a rejection at the authentication layer; you cannot use that result to conclude application RBAC is right.
 
-Với tài khoản C dùng thử lọc connector, xác minh lỗi đúng lớp và không mở rộng điều kiện tổ chức/team để “sửa” một kết quả từ chối có chủ đích.
+For Account C testing connector filtering, verify the error occurs at the right layer and do not widen org/team filters to "fix" an intentional denial.
 
-### 10.6. Lưu kết quả không chứa credential
+### 10.6. Save results without credentials
 
 ```text
-Phương án và phiên bản:
-URL/callback/client đăng ký:
-Tài khoản A: group, get, sync:
-Tài khoản B: xác thực, quyền đọc:
-Điều kiện connector đã thử:
-CLI/web có cùng danh tính và quyền phù hợp:
-Đường phục hồi đã xác minh:
-Các điểm chưa được bao phủ:
+Option and version:
+Registered URL/callback/client:
+Account A: group, get, sync:
+Account B: authentication, read permission:
+Connector conditions tested:
+CLI/web share matching identity and expected permissions:
+Verified recovery path:
+Uncovered areas:
 ```
 
-Không lưu access token, ID token, authorization code hoặc client secret vào bài báo cáo. Khi chụp log/URL lỗi, loại dữ liệu credential hoặc tham số nhạy cảm trước khi chia sẻ.
+Do not save access tokens, ID tokens, authorization codes, or client secrets in the report. When capturing error logs/URLs, scrub credential data or sensitive query parameters before sharing.
 
-## 11. Session, membership và logout cần được vận hành riêng
+## 11. Sessions, Membership, and Logout Must Be Operated Separately
 
-SSO không làm mọi trạng thái tài khoản được đồng bộ tức thì giữa IdP, Dex, Argo CD và những phiên đã phát hành.
+SSO does not make all account state synchronize instantaneously across the IdP, Dex, Argo CD, and issued sessions.
 
-Khi bỏ một người khỏi group, kiểm thử theo cơ chế thực tế: nhóm cập nhật ở đâu, token/session nào còn hiệu lực và khi nào claims được nạp lại. Hành vi có thể khác theo provider/connector và phiên bản.
+When removing someone from a group, test according to real system behavior: where groups update, which tokens/sessions remain valid, and when claims reload. Behavior can vary by provider/connector and version.
 
-### Không dùng một lần logout làm bằng chứng thu hồi mọi phiên
+### Do not use a single logout as proof of revoking all sessions
 
-Phân biệt logout cục bộ CLI/browser, xử lý session ở Argo CD và session upstream tại IdP. Nếu có logout URL hoặc cơ chế revocation server-side, kiểm chứng nó theo cấu hình/phiên bản.
+Distinguish local CLI/browser logout, session handling in Argo CD, and upstream sessions at the IdP. If a logout URL or server-side revocation mechanism exists, verify it per configuration/version.
 
-Khi server không thể truy cập, một công cụ có thể chỉ hoàn tất phần logout cục bộ. Vì vậy quy trình offboarding phải có bằng chứng phù hợp, không chỉ thông báo “đã logout” trên một máy.
+When the server is unreachable, a tool may only complete local logout. Therefore, offboarding procedures require appropriate evidence, not just a "logged out" message on one machine.
 
-### Dex và direct OIDC có thể khác cách refresh
+### Dex and direct OIDC may differ in refresh behavior
 
-Không chép một tùy chọn refresh ở `oidc.config` rồi kỳ vọng nó tác động giống hệt web flow qua Dex. Token lifetime, refresh và thời điểm cập nhật group cần được xác minh trên đường đã chọn.
+Do not copy a refresh option from `oidc.config` and expect it to affect the Dex web flow identically. Token lifetime, refresh, and when groups update must be verified on the chosen path.
 
-Mục tiêu vận hành là biết người dùng cần đăng nhập lại khi nào, quyền mới có hiệu lực ra sao và cách xử lý phiên còn hiệu lực khi tài khoản bị thu hồi.
+The operational goal is knowing when users must re-authenticate, how new permissions take effect, and how active sessions are handled when an account is revoked.
 
-## 12. Điều tra lỗi theo vị trí trong luồng
+## 12. Investigating Errors by Position in the Flow
 
-| Quan sát | Kiểm tra đầu tiên |
+| Observation | First check |
 |---|---|
-| Không thấy lựa chọn SSO như dự kiến | ConfigMap live, cấu hình đã nạp, phương án đang được chọn |
-| redirect_uri mismatch | Callback request so với registration, scheme/host/path |
-| Không tải được discovery | Issuer, DNS/route/proxy và trust TLS từ thành phần thực thi |
-| invalid client hoặc lỗi đổi code | Client ID, secret reference/value và loại client đã đăng ký |
-| Issuer/audience không hợp lệ | Registration và token dành cho client nào, không mở cờ bỏ kiểm tra |
-| Web login được nhưng không thấy app | Claims/group, default/global/project RBAC và phạm vi object |
-| Có email đúng nhưng không có group | Mapper/scopes/ID token hoặc UserInfo theo provider |
-| Dex không trả team/group mong muốn | Connector, org/team, quyền membership và format claim |
-| Web được, CLI lỗi callback | Client CLI, callback cục bộ và yêu cầu provider |
-| CLI lỗi transport qua proxy | gRPC-Web/subpath/TLS của đường CLI |
-| Quyền không đổi ngay sau sửa membership | Phiên/token/claim refresh và cơ chế connector |
-| Sửa live rồi cấu hình quay về | Nguồn Helm/Kustomize/operator/GitOps đang sở hữu cấu hình |
+| Expected SSO option not visible | Live ConfigMap, loaded config, currently selected option |
+| `redirect_uri` mismatch | Requested callback vs. registration, scheme/host/path |
+| Failed to load discovery | Issuer, DNS/route/proxy, and TLS trust from executing component |
+| `invalid client` or code exchange error | Client ID, secret reference/value, and registered client type |
+| Invalid issuer/audience | Registration and which client the token was issued for; do not enable skip flags |
+| Web login works but apps not visible | Claims/group, default/global/project RBAC, and object scope |
+| Email correct but groups missing | Mapper/scopes/ID token or UserInfo per provider |
+| Dex does not return expected team/group | Connector, org/team, membership permissions, and claim format |
+| Web works, CLI fails callback | CLI client, local callback, and provider requirements |
+| CLI fails transport through proxy | gRPC-Web/subpath/TLS on CLI path |
+| Permissions do not change immediately after membership edit | Session/token/claim refresh and connector behavior |
+| Live edit reverts | Which Helm/Kustomize/operator/GitOps source owns the config |
 
-### Kiểm tra TLS đúng trust chain
+### Checking TLS with proper trust chains
 
-Nếu IdP dùng CA riêng, cấu hình trust phù hợp, ví dụ cơ chế root CA được provider integration/phiên bản hỗ trợ. Đừng biến việc bỏ xác minh certificate thành cấu hình vận hành lâu dài để né lỗi trust.
+If the IdP uses a private CA, configure proper trust, such as the root CA mechanism supported by your provider integration/version. Do not turn disabling certificate verification into a permanent operational configuration to bypass trust errors.
 
-Cần kiểm tra cả trust tới URL Argo CD mà người dùng/CLI truy cập và trust từ server/Dex tới upstream. Hai đường này không nhất thiết dùng cùng chứng chỉ.
+Check both trust to the Argo CD URL accessed by users/CLI and trust from server/Dex to upstream. Those two paths do not necessarily use the same certificate.
 
-### Thu thập log đủ ngữ cảnh
+### Collecting logs with sufficient context
 
-Ghi thời điểm, thành phần, endpoint không chứa credential, loại lỗi và bước của flow. Log server và Dex cần được đối chiếu cùng khoảng thời gian khi đi qua nhánh Dex.
+Record timestamp, component, credential-free endpoint, error type, and flow step. Server and Dex logs must be correlated over the same timeframe when routing through the Dex branch.
 
-Tránh tăng log rồi chia sẻ nguyên payload token. Một lỗi callback thường được giải thích bằng URL/path và registration; không cần bearer token thật để người khác review.
+Avoid turning up logging and sharing raw token payloads. A callback error is usually explained by URL/path and registration; nobody needs a real bearer token to review it.
 
-## 13. Thay đổi và phục hồi cấu hình SSO
+## 13. Changing and Recovering SSO Configuration
 
-Có ba phần trạng thái cần phối hợp:
+Three pieces of state must be coordinated:
 
-| Phần | Ví dụ thay đổi |
+| Part | Example changes |
 |---|---|
 | IdP registration | Callback, client type, client secret, claims mapper |
-| Argo CD/Dex config | URL, issuer, connector, secret reference, trust CA |
-| RBAC | Scope xét claims, group mapping, default/global/project policy |
+| Argo CD/Dex config | URL, issuer, connector, secret reference, CA trust |
+| RBAC | Scopes evaluating claims, group mappings, default/global/project policy |
 
-Phục hồi một commit Argo CD chưa chắc phục hồi secret hoặc client registration đã đổi tại IdP. Ghi rõ phần nào cần đảo, phần nào vẫn còn hiệu lực và ai có trách nhiệm ở từng hệ thống.
+Reverting an Argo CD commit does not necessarily revert secrets or client registrations changed at the IdP. Clearly note what needs reverting, what remains valid, and who owns each system.
 
-### Rotation client secret
+### Client secret rotation
 
-Chuẩn bị secret mới theo khả năng provider, cập nhật đường cung cấp secret, xác minh cấu hình được nạp và thử đăng nhập mới. Chỉ thu hồi secret cũ khi điều kiện chuyển tiếp của provider và kế hoạch đã đáp ứng.
+Prepare the new secret per provider capabilities, update the secret provisioning path, verify config reload, and test a fresh login. Only revoke the old secret once provider overlap conditions and your plan are satisfied.
 
-Đừng dùng một phiên đang còn sống làm kiểm chứng duy nhất; phiên đó có thể không đi lại bước đổi authorization code bằng secret mới.
+Do not rely on an already-live session as your sole check; that session may not go through the authorization code exchange using the new secret.
 
-### Đổi phương án OIDC trực tiếp sang Dex hoặc ngược lại
+### Switching from direct OIDC to Dex or vice versa
 
-Đây là đổi đường tin cậy danh tính. Cần kiểm tra callback/client, subject/group format, thời hạn phiên, đường CLI và RBAC nhận danh tính mới.
+This changes the identity trust path. You must verify callbacks/clients, subject/group formats, session lifetimes, CLI flows, and RBAC receiving the new identities.
 
-Một người có cùng email ở hai đường chưa tự là cùng object quyền theo mọi policy. Kiểm tra mapping thật trước khi bỏ phương án cũ và đường quản trị phục hồi.
+Someone with the same email across both paths is not automatically the same permission object under all policies. Verify real mappings before retiring the old path and recovery admin path.
 
-## 14. Kết quả cần đạt
+## 14. Target Outcomes
 
-Bạn cần chọn được đường OIDC trực tiếp hoặc Dex theo nhu cầu triển khai, đăng ký đúng callback, cung cấp secret qua tham chiếu và đọc được claims mà RBAC thực sự dùng.
+You should be able to choose between direct OIDC or Dex based on deployment needs, register the correct callback, supply secrets via references, and read the claims RBAC actually evaluates.
 
-Một tích hợp đạt yêu cầu cần có bằng chứng đăng nhập đúng danh tính, quyền cần giữ hoạt động và quyền ngoài phạm vi bị từ chối. Khi URL, trust, session và nguồn cấu hình đều có owner rõ ràng, SSO trở thành một phần vận hành có thể kiểm chứng của hệ thống GitOps.
+A sound integration requires evidence of login as the right identity, intended permissions working, and out-of-scope permissions denied. When URLs, trust, sessions, and configuration sources all have clear owners, SSO becomes a verifiable part of the GitOps system.

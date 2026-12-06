@@ -1,58 +1,58 @@
-# Xử lý PID 1, tiến trình con và hiện tượng zombie
+# Handling PID 1, Child Processes, and Zombie Processes
 
-Trong chương **Chạy container và quản lý vòng đời tiến trình**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Một container thường gắn với một tiến trình chính. Cách tiến trình đó xử lý tín hiệu, tạo tiến trình con và thu hồi tiến trình đã kết thúc ảnh hưởng trực tiếp đến khả năng dừng container, tính ổn định và mức sử dụng tài nguyên.
+In the **Running Containers and Process Lifecycle Management** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. A container is normally tied to a single main process. How that process handles signals, spawns child processes, and reaps terminated processes directly affects container shutdown behavior, stability, and resource usage.
 
-Trong PID namespace, tiến trình đầu tiên được tạo có PID 1 và giữ vai trò init của namespace. Tiến trình này có trách nhiệm quan trọng khi các tiến trình con kết thúc hoặc trở thành tiến trình mồ côi. Nếu PID 1 không thu hồi tiến trình con đã thoát, các zombie có thể tích tụ. Nếu PID 1 không xử lý tín hiệu dừng đúng cách, container có thể không kết thúc gọn gàng khi engine yêu cầu dừng.
+Inside a PID namespace, the first created process receives PID 1 and serves as the namespace's init process. This process carries important responsibilities when child processes terminate or become orphaned. If PID 1 fails to reap exited child processes, zombies can accumulate. If PID 1 fails to handle stop signals properly, the container may not shut down cleanly when the engine requests termination.
 
-## 1. PID namespace và tiến trình PID 1 trong container
+## 1. PID Namespaces and PID 1 Inside a Container
 
-Linux dùng PID (process identifier) để nhận diện tiến trình trong một không gian tên tiến trình. Khi container runtime tạo PID namespace mới, các tiến trình bên trong nhìn thấy một cây tiến trình riêng. Tiến trình đầu tiên được khởi chạy trong namespace đó nhận PID 1, dù cùng tiến trình ấy có thể có PID khác khi nhìn từ PID namespace của máy chủ.
+Linux uses PIDs (process identifiers) to identify processes within a process namespace. When a container runtime creates a new PID namespace, processes inside see an isolated process tree. The first process launched in that namespace gets PID 1, even though the exact same process holds a different PID when viewed from the host's PID namespace.
 
-Ví dụ, một tiến trình web server có thể là PID 1 bên trong container, trong khi trên host nó có PID 24871:
+For example, a web server process may be PID 1 inside the container while holding PID 24871 on the host:
 
 ```text
-PID namespace của host                 PID namespace của container
+Host PID namespace                     Container PID namespace
 -----------------------                ---------------------------
 systemd (PID 1)                        init namespace
-  `- containerd-shim                   nginx (PID 1 trong container)
+  `- containerd-shim                   nginx (PID 1 in container)
        `- nginx (PID 24871)            worker (PID 7)
 ```
 
-PID 1 trong container không phải PID 1 của host. Nó là init của PID namespace tương ứng. Runtime và kernel duy trì ánh xạ PID giữa các namespace, vì vậy cùng một tiến trình có thể có PID khác nhau tùy góc nhìn.
+PID 1 in the container is not PID 1 on the host. It is the init process of its corresponding PID namespace. The runtime and kernel maintain PID mappings across namespaces, so the same process appears with different PIDs depending on perspective.
 
-PID 1 có hai trách nhiệm thường bị bỏ qua:
+PID 1 has two often-overlooked responsibilities:
 
-- **Quản lý vòng đời tiến trình con:** thu hồi trạng thái của các tiến trình con đã kết thúc bằng `wait()`, `waitpid()` hoặc API tương đương.
-- **Xử lý tín hiệu dừng:** nhận tín hiệu do runtime gửi, thực hiện shutdown có trật tự và kết thúc tiến trình chính.
+- **Child process lifecycle management:** reaping the exit status of terminated child processes via `wait()`, `waitpid()`, or equivalent APIs.
+- **Stop signal handling:** receiving signals sent by the runtime, performing an orderly shutdown, and exiting the main process.
 
-Một ứng dụng đơn giản có thể chạy trực tiếp làm PID 1 nếu nó xử lý tín hiệu đúng cách và không tạo tiến trình con cần thu hồi. Với ứng dụng có worker, subprocess hoặc script khởi chạy nhiều chương trình, cần thiết kế việc chuyển tiếp tín hiệu và thu hồi tiến trình con rõ ràng.
+A simple application can run directly as PID 1 if it handles signals properly and spawns no child processes requiring reaping. Applications that spawn workers, subprocesses, or startup scripts launching multiple programs need explicit signal forwarding and child process reaping.
 
-## 2. Vòng đời tiến trình cha và tiến trình con
+## 2. Parent and Child Process Lifecycle
 
-Một tiến trình có thể tạo tiến trình con bằng `fork()` hoặc cơ chế tương đương. Tiến trình con chạy chương trình hiện tại hoặc thay thế chương trình bằng `execve()` và có thể kết thúc bằng cách gọi `exit()` hoặc trả về từ hàm `main()`.
+A process can spawn a child process using `fork()` or an equivalent mechanism. The child executes the current program or replaces it with `execve()`, and can terminate by calling `exit()` or returning from `main()`.
 
-Khi tiến trình con kết thúc, kernel lưu trạng thái kết thúc và một số thông tin cần thiết để tiến trình cha có thể đọc kết quả. Tiến trình cha phải gọi `wait()`, `waitpid()` hoặc `waitid()` để nhận trạng thái đó. Khi thao tác này hoàn tất, kernel giải phóng entry tiến trình còn lại.
+When a child process terminates, the kernel retains its exit status and certain metadata so the parent process can read the result. The parent must call `wait()`, `waitpid()`, or `waitid()` to retrieve that status. Once complete, the kernel frees the remaining process table entry.
 
 ```mermaid
 sequenceDiagram
-    participant P as Tiến trình cha
+    participant P as Parent process
     participant K as Linux kernel
-    participant C as Tiến trình con
+    participant C as Child process
     P->>K: fork()
-    K-->>P: PID của tiến trình con
-    K-->>C: Tạo tiến trình con
+    K-->>P: Child PID
+    K-->>C: Create child process
     C->>K: exit(status)
-    K-->>K: Lưu exit status, chuyển con sang zombie
+    K-->>K: Store exit status, transition child to zombie
     P->>K: waitpid(child_pid, ...)
-    K-->>P: Trả exit status
-    K-->>K: Thu hồi entry zombie
+    K-->>P: Return exit status
+    K-->>K: Reap zombie entry
 ```
 
-Nếu cha gọi `wait()` trước khi con kết thúc, cha có thể bị chặn cho đến khi có con kết thúc. Nếu cha dùng `waitpid()` với `WNOHANG`, lời gọi có thể trả về ngay khi chưa có con nào sẵn sàng được thu hồi. Một tiến trình cha quản lý nhiều con cần tiếp tục kiểm tra và thu hồi mọi tiến trình con đã kết thúc.
+If the parent calls `wait()` before the child finishes, the parent can block until a child terminates. If the parent uses `waitpid()` with `WNOHANG`, the call returns immediately if no child is ready to be reaped. A parent managing multiple children must continue checking and reaping every terminated child process.
 
-### Ví dụ đơn giản với `fork()` và `waitpid()`
+### Simple Example with `fork()` and `waitpid()`
 
-Đoạn C sau minh họa tiến trình cha tạo một con, chờ con kết thúc rồi đọc exit status:
+The following C snippet illustrates a parent process spawning a child, waiting for it to finish, and reading its exit status:
 
 ```c
 #include <stdio.h>
@@ -88,15 +88,15 @@ int main(void) {
 }
 ```
 
-Tiến trình cha gọi `waitpid()` nên trạng thái của tiến trình con được thu hồi. Trong chương trình thực tế, cần xử lý cả trường hợp con bị kết thúc bởi signal bằng `WIFSIGNALED()` và `WTERMSIG()`.
+Because the parent calls `waitpid()`, the child's status is reaped. In production programs, also handle cases where a child is terminated by a signal using `WIFSIGNALED()` and `WTERMSIG()`.
 
-## 3. Zombie là gì?
+## 3. What Is a Zombie?
 
-**Zombie** là một tiến trình đã kết thúc nhưng vẫn còn entry trong bảng tiến trình vì tiến trình cha chưa thu hồi trạng thái kết thúc của nó. Trong Linux, trạng thái này thường hiển thị là `Z` hoặc tên `<defunct>` trong công cụ liệt kê tiến trình.
+A **zombie** is a process that has terminated yet still occupies an entry in the process table because its parent has not reaped its exit status. On Linux, this state is typically shown as `Z` or marked `<defunct>` in process listing tools.
 
-Một zombie không còn thực thi mã, không được lập lịch CPU và không giữ toàn bộ vùng nhớ làm việc như một tiến trình đang chạy. Tuy vậy, kernel vẫn phải giữ một entry nhỏ chứa PID và thông tin kết thúc để cha có thể gọi `wait()`. Nếu có quá nhiều zombie, chúng chiếm PID và entry trong bảng tiến trình, làm giảm khả năng tạo tiến trình mới.
+A zombie no longer executes code, is not scheduled on the CPU, and does not retain full working memory like a running process. However, the kernel still keeps a small entry containing its PID and exit metadata so the parent can call `wait()`. If too many zombies accumulate, they consume PIDs and process table entries, impairing the ability to spawn new processes.
 
-Ví dụ:
+Example:
 
 ```text
 PID   PPID  STAT  COMMAND
@@ -106,107 +106,107 @@ PID   PPID  STAT  COMMAND
 26    1     Z     [worker] <defunct>
 ```
 
-Trong ví dụ, các worker đã kết thúc nhưng PID 1 chưa gọi `wait()` để thu hồi trạng thái của chúng. Zombie không thể được làm sống lại và cũng không thể bị kết thúc thêm bằng `kill -9`, vì nó đã thoát. Cần xử lý tiến trình cha chịu trách nhiệm thu hồi.
+In this example, the workers have exited, yet PID 1 has not called `wait()` to reap their statuses. A zombie cannot be revived and cannot be killed further with `kill -9` because it has already exited. You must address the parent process responsible for reaping.
 
-### Zombie khác tiến trình đang chạy bị treo
+### Zombies vs. Hung Running Processes
 
-Một tiến trình đang chạy nhưng bị kẹt I/O hoặc chờ tài nguyên vẫn có trạng thái riêng, chẳng hạn `D` (uninterruptible sleep) hoặc `S` (interruptible sleep). Zombie có trạng thái `Z`: mã tiến trình đã kết thúc, chỉ còn thông tin chờ cha thu hồi.
+A running process stuck on I/O or waiting for a resource has its own state, such as `D` (uninterruptible sleep) or `S` (interruptible sleep). A zombie has state `Z`: the process code has already finished, leaving only metadata awaiting reaping by its parent.
 
-| Trạng thái | Ý nghĩa khái quát | Cách điều tra |
+| State | General Meaning | How to Investigate |
 | --- | --- | --- |
-| `R` | Đang chạy hoặc sẵn sàng chạy | Kiểm tra CPU và hành vi ứng dụng |
-| `S` | Đang ngủ, có thể được đánh thức | Kiểm tra event, socket hoặc timer đang chờ |
-| `D` | Đang chờ không thể ngắt trong một số thao tác kernel | Điều tra I/O hoặc thiết bị liên quan |
-| `T` | Bị dừng hoặc trace | Kiểm tra signal và debugger |
-| `Z` | Đã kết thúc, chờ được thu hồi | Kiểm tra PPID và logic `wait()` của cha |
+| `R` | Running or runnable | Inspect CPU usage and application behavior |
+| `S` | Sleeping, interruptible | Check awaited events, sockets, or timers |
+| `D` | Uninterruptible sleep in kernel operations | Investigate involved I/O or devices |
+| `T` | Stopped or traced | Check signals and debuggers |
+| `Z` | Terminated, awaiting reaping | Check PPID and the parent's `wait()` logic |
 
-## 4. Tiến trình mồ côi và vai trò thu nhận của PID 1
+## 4. Orphan Processes and PID 1's Adoption Role
 
-**Orphan process** (tiến trình mồ côi) là tiến trình còn chạy sau khi tiến trình cha của nó kết thúc. Kernel cần gán lại quan hệ cha-con để tiến trình mồ côi vẫn có một tiến trình có thể thu hồi trạng thái khi nó kết thúc.
+An **orphan process** is a process that continues running after its parent process has terminated. The kernel must reassign parent-child relationships so the orphan still has a parent capable of reaping its status when it eventually terminates.
 
-Trong Linux, tiến trình mồ côi thường được chuyển cho init của PID namespace đang quản lý nó. Nếu có một tiến trình được đăng ký làm child subreaper ở vị trí phù hợp trong cây tiến trình, tiến trình đó có thể nhận các tiến trình mồ côi trước khi chúng được chuyển tới init của namespace. Cơ chế này được cung cấp qua `prctl(PR_SET_CHILD_SUBREAPER, ...)`.
+In Linux, orphan processes are typically reparented to the init process of the governing PID namespace. If a process earlier in the process tree has registered as a child subreaper, that subreaper adopts orphaned descendants before they reach the namespace init. This mechanism is provided via `prctl(PR_SET_CHILD_SUBREAPER, ...)`.
 
 ```mermaid
 flowchart TD
     A[PID 1 / namespace init] --> B[Parent process]
     B --> C[Child process]
-    B --> D[Child process khác]
-    B -->|Cha kết thúc| E[Orphan process]
-    E -->|Được reparent| A
-    E -->|Sau khi kết thúc| F[Zombie chờ PID 1 wait]
-    A -->|wait / waitpid| G[Thu hồi trạng thái]
+    B --> D[Another child process]
+    B -->|Parent exits| E[Orphan process]
+    E -->|Reparented to| A
+    E -->|After exiting| F[Zombie awaiting PID 1 wait]
+    A -->|wait / waitpid| G[Reap status]
 ```
 
-PID 1 của PID namespace cần có khả năng thu hồi các tiến trình con mồ côi được chuyển tới nó. Nếu PID 1 chỉ khởi chạy ứng dụng rồi bỏ qua các tiến trình con mà ứng dụng tạo ra, zombie có thể tích tụ sau nhiều lần worker kết thúc.
+PID 1 of a PID namespace must be able to reap orphaned child processes reparented to it. If PID 1 simply launches an application and ignores child processes spawned by that application, zombies can accumulate as workers finish over time.
 
-### Orphan không đồng nghĩa với zombie
+### Orphan Does Not Mean Zombie
 
-Orphan là tiến trình vẫn đang chạy nhưng cha ban đầu đã kết thúc. Zombie là tiến trình đã kết thúc nhưng chưa được cha thu hồi. Một tiến trình có thể là orphan trước, sau đó kết thúc và trở thành zombie dưới tiến trình cha mới cho đến khi tiến trình cha mới gọi `wait()`.
+An orphan is a process still running whose original parent has exited. A zombie is a process that has terminated and has not yet been reaped by its parent. A process can become an orphan first, then finish and become a zombie under its new parent until that new parent calls `wait()`.
 
-| Khái niệm | Tiến trình còn chạy? | Cha hiện tại | Cần xử lý |
+| Concept | Process Still Running? | Current Parent | Action Needed |
 | --- | --- | --- | --- |
-| Orphan | Có | Được kernel gán lại cho subreaper hoặc init phù hợp | Tiến trình cha mới theo dõi và thu hồi khi con kết thúc |
-| Zombie | Không | Vẫn có một tiến trình cha cần nhận exit status | Cha gọi `wait()` hoặc API tương đương |
+| Orphan | Yes | Reassigned by the kernel to an appropriate subreaper or init | New parent tracks and reaps when the child exits |
+| Zombie | No | Still has a parent needing to collect exit status | Parent calls `wait()` or equivalent API |
 
-## 5. Vì sao PID 1 trong container cần xử lý tín hiệu đặc biệt?
+## 5. Why Does PID 1 in a Container Need Special Signal Handling?
 
-Linux áp dụng một số quy tắc đặc biệt cho tiến trình PID 1 của PID namespace. PID 1 là init của namespace và có trách nhiệm giữ namespace hoạt động. Với các signal có hành động mặc định là kết thúc tiến trình, kernel không xử lý PID 1 giống một tiến trình thông thường trong mọi trường hợp; các signal đó thường cần được PID 1 cài handler phù hợp. Các signal như `SIGKILL` và `SIGSTOP` vẫn có những quy tắc riêng, bao gồm khả năng được gửi từ PID namespace cha theo quyền thích hợp.
+Linux applies special rules to PID 1 of a PID namespace. PID 1 is the namespace's init and is responsible for keeping the namespace alive. For signals whose default action is process termination, the kernel does not treat PID 1 like an ordinary process in all cases; PID 1 generally must register explicit handlers for those signals. Signals such as `SIGKILL` and `SIGSTOP` still follow special rules, including being deliverable from a parent PID namespace with appropriate privileges.
 
-Điều này tạo ra một lỗi phổ biến: ứng dụng chạy trực tiếp làm PID 1 nhưng không cài handler cho `SIGTERM`. Khi container engine yêu cầu dừng container, tiến trình có thể không kết thúc theo cách người vận hành mong đợi. Sau thời gian chờ, engine có thể gửi `SIGKILL`, khiến ứng dụng không có cơ hội hoàn tất ghi dữ liệu hoặc đóng kết nối.
+This causes a common bug: an application runs directly as PID 1 without registering a handler for `SIGTERM`. When the container engine requests a stop, the process may fail to exit as operators expect. After the timeout expires, the engine sends `SIGKILL`, depriving the application of any chance to flush writes or close connections.
 
-Một PID 1 phù hợp cần:
+A well-behaved PID 1 should:
 
-- Cài đặt handler cho tín hiệu dừng mà ứng dụng cần xử lý, thường là `SIGTERM` và có thể cả `SIGINT`.
-- Thông báo hoặc chuyển tiếp tín hiệu tới các tiến trình con cần dừng.
-- Ngừng nhận công việc mới, hoàn tất hoặc hủy công việc đang chạy theo chính sách ứng dụng.
-- Gọi `wait()`/`waitpid()` để thu hồi tiến trình con đã kết thúc.
-- Kết thúc với exit code phù hợp sau khi hoàn tất shutdown.
+- Install handlers for stop signals the application should respond to—typically `SIGTERM` and possibly `SIGINT`.
+- Notify or forward signals to child processes that need to shut down.
+- Stop accepting new work, and finish or cancel in-flight work per application policy.
+- Call `wait()`/`waitpid()` to reap exited child processes.
+- Exit with an appropriate exit code after shutdown finishes.
 
-## 6. Docker dừng container như thế nào?
+## 6. How Does Docker Stop a Container?
 
-Trong Docker, tiến trình chính của container là tiến trình được khởi chạy từ cấu hình image và lệnh chạy. `docker stop` yêu cầu engine dừng container bằng cách gửi stop signal tới tiến trình chính. Mặc định signal thường là `SIGTERM`; có thể cấu hình signal khác bằng `STOPSIGNAL` trong Dockerfile hoặc tùy chọn tương ứng khi chạy container. Nếu tiến trình không kết thúc trong khoảng thời gian chờ, engine gửi `SIGKILL`.
+In Docker, a container's main process is the process launched from the image configuration and run command. `docker stop` asks the engine to stop the container by sending a stop signal to the main process. By default, the signal is usually `SIGTERM`; a different signal can be set via `STOPSIGNAL` in the Dockerfile or a corresponding runtime flag. If the process does not terminate within the timeout period, the engine sends `SIGKILL`.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant D as Docker Engine
-    participant P as PID 1 trong container
-    participant C as Tiến trình con
+    participant P as PID 1 in container
+    participant C as Child process
     U->>D: docker stop app
     D->>P: SIGTERM (stop signal)
-    P->>C: Yêu cầu dừng worker
-    C-->>P: Kết thúc
-    P->>P: wait()/waitpid() thu hồi worker
-    P-->>D: PID 1 kết thúc
+    P->>C: Request worker shutdown
+    C-->>P: Terminate
+    P->>P: wait()/waitpid() reaps worker
+    P-->>D: PID 1 exits
     D-->>U: Container stopped
-    Note over D,P: Nếu hết thời gian chờ, Docker gửi SIGKILL
+    Note over D,P: If timeout expires, Docker sends SIGKILL
 ```
 
-Nếu PID 1 không nhận hoặc không chuyển tiếp tín hiệu, tiến trình con có thể tiếp tục chạy cho đến khi engine buộc kết thúc container. Việc này làm mất cơ hội shutdown có trật tự. Ứng dụng nên xử lý signal đúng cách và dừng worker trước khi tiến trình chính thoát.
+If PID 1 does not receive or forward signals, child processes can keep running until the engine forcefully terminates the container, losing the opportunity for an orderly shutdown. Applications should handle signals cleanly and stop workers before the main process exits.
 
-## 7. Lỗi phổ biến: shell trở thành PID 1 thay cho ứng dụng
+## 7. Common Mistake: A Shell Becomes PID 1 Instead of the Application
 
-Dockerfile có thể dùng shell form hoặc exec form cho `CMD` và `ENTRYPOINT`. Hai cách này tạo cây tiến trình khác nhau.
+A Dockerfile can use shell form or exec form for `CMD` and `ENTRYPOINT`. These two forms produce different process trees.
 
-### Shell form
+### Shell Form
 
 ```dockerfile
 CMD my-server --port 8080
 ```
 
-Shell form thường được thực thi qua `/bin/sh -c`. Shell có thể trở thành PID 1 và khởi chạy `my-server` như tiến trình con. Nếu shell không chuyển tiếp signal hoặc không chờ tiến trình con đúng cách, `docker stop` có thể không dừng ứng dụng như mong đợi.
+Shell form is typically executed via `/bin/sh -c`. The shell can become PID 1 and run `my-server` as a child process. If the shell fails to forward signals or wait properly on child processes, `docker stop` may not shut down the application as expected.
 
-### Exec form
+### Exec Form
 
 ```dockerfile
 CMD ["my-server", "--port", "8080"]
 ```
 
-Exec form yêu cầu runtime chạy trực tiếp chương trình được chỉ định, không thêm shell trung gian. Khi đó, ứng dụng thường trở thành PID 1 và nhận stop signal trực tiếp. Ứng dụng vẫn cần cài handler và thu hồi tiến trình con nếu nó tạo worker hoặc subprocess.
+Exec form instructs the runtime to execute the specified program directly without inserting an intermediate shell. The application then becomes PID 1 and receives stop signals directly. The application must still install signal handlers and reap child processes if it spawns workers or subprocesses.
 
-### Script entrypoint cần dùng `exec`
+### Entrypoint Scripts Must Use `exec`
 
-Nếu cần script để chuẩn bị cấu hình trước khi chạy ứng dụng, hãy thay shell bằng tiến trình ứng dụng bằng lệnh `exec`:
+If a script is needed to prepare configuration before running the application, replace the shell with the application process using `exec`:
 
 ```sh
 #!/bin/sh
@@ -214,7 +214,7 @@ set -eu
 
 echo "Preparing application configuration..."
 
-# Thực hiện bước chuẩn bị cần thiết tại đây.
+# Perform required preparation steps here.
 
 exec "$@"
 ```
@@ -229,13 +229,13 @@ ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["my-server", "--port", "8080"]
 ```
 
-Lệnh `exec "$@"` thay thế shell bằng ứng dụng, nên ứng dụng nhận signal trực tiếp với vai trò PID 1. Nếu script khởi chạy nhiều tiến trình nền, script phải chủ động quản lý PID, chuyển tiếp signal và chờ từng tiến trình; chỉ dùng `exec` cho tiến trình cuối cùng không tự giải quyết mọi trường hợp đa tiến trình.
+`exec "$@"` replaces the shell with the application, so the application receives signals directly as PID 1. If a script launches multiple background processes, it must explicitly track PIDs, forward signals, and wait on each process; calling `exec` only on the last process does not automatically solve all multi-process cases.
 
-## 8. Dùng init nhỏ với Docker `--init`
+## 8. Using a Minimal Init with Docker `--init`
 
-Nếu ứng dụng tạo nhiều tiến trình con hoặc không được thiết kế để làm PID 1, có thể dùng một init nhỏ. Init này trở thành PID 1, chạy ứng dụng như tiến trình con, chuyển tiếp signal và thu hồi tiến trình con đã kết thúc.
+If an application spawns multiple child processes or is not designed to act as PID 1, a minimal init process can be used. This init acts as PID 1, runs the application as a child process, forwards signals, and reaps terminated child processes.
 
-Docker hỗ trợ tùy chọn `--init`:
+Docker supports the `--init` flag:
 
 ```bash
 docker run -d \
@@ -244,7 +244,7 @@ docker run -d \
   my-worker-image:1.0
 ```
 
-Với Docker Compose:
+With Docker Compose:
 
 ```yaml
 services:
@@ -253,25 +253,25 @@ services:
     init: true
 ```
 
-Docker sử dụng một init nhỏ (thường là `docker-init`, dựa trên Tini) làm PID 1. Ứng dụng được chạy bên dưới init. Init chuyển tiếp các signal phù hợp và thu hồi tiến trình con mồ côi để tránh zombie tích tụ.
+Docker uses a minimal init (typically `docker-init`, based on Tini) as PID 1. The application runs beneath the init. The init forwards appropriate signals and reaps orphaned child processes to prevent zombie accumulation.
 
-### Khi nào nên dùng `--init`?
+### When Should You Use `--init`?
 
-- Ứng dụng hoặc runtime tạo tiến trình con và không tự thu hồi tất cả tiến trình con đã kết thúc.
-- Container chạy script hoặc chương trình cần quản lý worker subprocess.
-- Cần một lớp init nhỏ để chuyển tiếp signal và xử lý tiến trình mồ côi.
+- The application or runtime spawns child processes and does not reap all exited children itself.
+- The container runs scripts or programs needing worker subprocess management.
+- A minimal init layer is needed to forward signals and handle orphan processes.
 
-Nếu ứng dụng là một tiến trình đơn, tự xử lý signal và không tạo tiến trình con, có thể không cần init bổ sung. Tránh thêm một lớp quản lý mà không hiểu tác động của nó; hãy xác định ứng dụng có tạo child process hay không và kiểm tra hành vi dừng thực tế.
+If an application is a single process that handles signals itself and spawns no child processes, an extra init may be unnecessary. Avoid adding a management layer without understanding its impact; verify whether the application spawns child processes and test actual shutdown behavior.
 
-### Init nhỏ không thay thế supervisor cho mọi workload
+### A Minimal Init Does Not Replace a Full Process Supervisor
 
-Init như Tini tập trung vào vai trò PID 1, signal forwarding và child reaping. Nó không tự giám sát, khởi động lại hay quản lý cấu hình phức tạp cho nhiều dịch vụ như một process supervisor đầy đủ. Nếu một container thực sự cần chạy nhiều daemon độc lập, cần lựa chọn supervisor phù hợp hoặc xem xét tách dịch vụ thành các container riêng.
+An init like Tini focuses on PID 1 responsibilities, signal forwarding, and child reaping. It does not supervise, auto-restart, or manage complex multi-service configurations like a full process supervisor. If a container genuinely must run multiple independent daemons, choose an appropriate supervisor or consider splitting services into separate containers.
 
-## 9. Tự thu hồi tiến trình con trong ứng dụng
+## 9. Reaping Child Processes Directly in the Application
 
-Ứng dụng đóng vai trò PID 1 có thể tự quản lý tiến trình con. Khi nhận `SIGCHLD`, tiến trình cha cần kiểm tra những child đã kết thúc và gọi `waitpid()` cho đến khi không còn child nào có trạng thái chờ thu hồi.
+An application serving as PID 1 can manage child processes itself. Upon receiving `SIGCHLD`, the parent should check for exited children and call `waitpid()` until no children remain waiting to be reaped.
 
-Ví dụ C rút gọn về logic thu hồi không chặn:
+Condensed C example of non-blocking reaping logic:
 
 ```c
 #include <errno.h>
@@ -281,79 +281,79 @@ Ví dụ C rút gọn về logic thu hồi không chặn:
 static void reap_children(void) {
     int saved_errno = errno;
     while (waitpid(-1, 0, WNOHANG) > 0) {
-        /* Thu hồi mọi child đã kết thúc. */
+        /* Reap all exited children. */
     }
     errno = saved_errno;
 }
 ```
 
-Trong chương trình hoàn chỉnh, cần đăng ký xử lý `SIGCHLD` bằng `sigaction()` hoặc tổ chức vòng lặp event phù hợp. Nếu gọi `waitpid()` trong signal handler, cần giữ handler tối giản, dùng các thao tác async-signal-safe và lưu/khôi phục `errno`. Một lựa chọn khác là xử lý signal qua `signalfd` hoặc vòng lặp quản lý tiến trình phù hợp với kiến trúc ứng dụng.
+In a complete program, register `SIGCHLD` handling with `sigaction()` or integrate into an appropriate event loop. If calling `waitpid()` inside a signal handler, keep the handler minimal, use async-signal-safe functions only, and save/restore `errno`. Another option is handling signals via `signalfd` or a process management loop suited to the application's architecture.
 
-Lời gọi `waitpid(-1, ..., WNOHANG)` kiểm tra mọi tiến trình con có trạng thái chờ. Vòng lặp cần chạy đến khi không còn child nào sẵn sàng được thu hồi, vì nhiều tiến trình con có thể kết thúc gần như đồng thời và signal `SIGCHLD` có thể được gộp.
+`waitpid(-1, ..., WNOHANG)` checks all child processes with pending status. The loop must drain until no child remains ready to be reaped, because multiple children can exit almost simultaneously and `SIGCHLD` signals can coalesce.
 
-## 10. Cách quan sát PID 1, orphan và zombie
+## 10. How to Observe PID 1, Orphans, and Zombies
 
-### Xem cây tiến trình trên host
+### Viewing the Process Tree on the Host
 
 ```bash
 ps -eo pid,ppid,stat,comm,args --forest
 ```
 
-Các cột cần chú ý:
+Columns to watch:
 
-- `PID`: PID theo góc nhìn của hệ thống đang chạy lệnh.
-- `PPID`: PID của tiến trình cha.
-- `STAT`: trạng thái tiến trình; `Z` cho biết zombie.
-- `COMMAND` hoặc `ARGS`: tên và đối số tiến trình.
+- `PID`: PID from the perspective of the system running the command.
+- `PPID`: PID of the parent process.
+- `STAT`: process state; `Z` indicates a zombie.
+- `COMMAND` or `ARGS`: process name and arguments.
 
-### Xem tiến trình trong container
+### Viewing Processes Inside a Container
 
 ```bash
 docker top worker-app
 docker exec worker-app ps -o pid,ppid,stat,comm
 ```
 
-Lệnh `docker top` hiển thị tiến trình theo góc nhìn host của daemon. Lệnh `ps` chạy bên trong container hiển thị PID theo PID namespace của container; image tối giản có thể không cài `ps`, khi đó cần công cụ chẩn đoán phù hợp hoặc xem `/proc`.
+`docker top` shows container processes from the daemon host's perspective. Running `ps` inside the container shows PIDs within the container's PID namespace; minimal images may lack `ps`, in which case use appropriate diagnostic tools or inspect `/proc`.
 
-### Kiểm tra trạng thái một PID
+### Checking a Specific PID's Status
 
 ```bash
 cat /proc/<pid>/status
 ```
 
-Trường `State` cho biết trạng thái hiện tại. Nếu là zombie, có thể thấy `Z (zombie)`. `PPid` cho biết tiến trình cha cần điều tra. Đối chiếu PID trong đúng namespace; PID hiển thị từ host và trong container có thể khác nhau.
+The `State` field shows the current state. For a zombie, you may see `Z (zombie)`. `PPid` identifies the parent process to investigate. Correlate PIDs within the matching namespace; host PIDs and container PIDs differ.
 
-### Nhận biết zombie bằng `ps`
+### Identifying Zombies with `ps`
 
 ```bash
 ps -eo pid,ppid,stat,etime,cmd | awk '$3 ~ /^Z/ { print }'
 ```
 
-Nếu lệnh không in dòng nào, tại thời điểm kiểm tra không có zombie được liệt kê trong phạm vi PID namespace mà lệnh nhìn thấy. Một kết quả rỗng không chứng minh ứng dụng không bao giờ tạo zombie; cần quan sát trong lúc tải hoặc khi worker kết thúc.
+If this prints nothing, no zombies exist at that moment within the visible PID namespace. Empty output does not prove the application never leaks zombies; observe under load or as workers finish.
 
-## 11. Chẩn đoán và xử lý zombie tích tụ
+## 11. Diagnosing and Resolving Zombie Accumulation
 
-Khi thấy zombie, đừng cố gửi `SIGKILL` trực tiếp cho zombie. Tiến trình đã kết thúc nên signal không thể làm nó thoát thêm lần nữa. Hãy tìm tiến trình cha và xác định vì sao nó không thu hồi child.
+When you spot zombies, do not attempt to send `SIGKILL` directly to them. Those processes have already exited, so signals cannot terminate them again. Locate the parent process and determine why it fails to reap its children.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Liệt kê zombie và ghi lại PID, PPID, command.
-2. Xác định tiến trình cha của từng zombie.
-3. Kiểm tra log và logic tạo subprocess của tiến trình cha.
-4. Xác nhận cha có gọi `wait()`, `waitpid()` hoặc thư viện quản lý subprocess tương đương hay không.
-5. Kiểm tra tiến trình PID 1 có phải shell wrapper hoặc chương trình init tự viết không.
-6. Sửa ứng dụng để thu hồi child, hoặc thêm init nhỏ phù hợp.
-7. Khởi động lại container theo quy trình triển khai và xác minh zombie không tiếp tục tăng.
+1. List zombies and record their PID, PPID, and command.
+2. Identify the parent process for each zombie.
+3. Inspect logs and subprocess creation logic of the parent process.
+4. Verify whether the parent calls `wait()`, `waitpid()`, or an equivalent subprocess management library.
+5. Check whether PID 1 is a shell wrapper or a custom init script.
+6. Fix the application to reap children, or add an appropriate minimal init.
+7. Redeploy the container via the release workflow and verify zombie counts stop growing.
 
-Nếu zombie là con trực tiếp của PID 1 và PID 1 không thu hồi nó, có thể cần sửa PID 1 hoặc thay bằng init nhỏ. Nếu zombie có một parent khác còn sống, cần sửa parent đó. Khi parent kết thúc, zombie được reparent theo quy tắc của namespace; init hoặc subreaper mới phải thu hồi trạng thái.
+If zombies are direct children of PID 1 and PID 1 does not reap them, fix PID 1 or replace it with a minimal init. If zombies have another living parent, fix that parent. Once that parent exits, zombies are reparented per namespace rules; the new init or subreaper must reap their status.
 
-Zombie tồn tại lâu không nhất thiết làm CPU tăng cao, nhưng số lượng lớn có thể tiêu thụ PID và làm các thao tác tạo tiến trình mới thất bại. Giới hạn `pids.max` trong cgroups có thể khiến vấn đề tạo tiến trình trở nên rõ hơn, dù cgroups không tự thu hồi zombie.
+Long-lived zombies do not necessarily spike CPU, yet large numbers consume PIDs and can cause new process creation to fail. A `pids.max` limit in cgroups can make process exhaustion surface sooner, although cgroups does not reap zombies automatically.
 
-## 12. Ví dụ thực hành: so sánh container có và không có init
+## 12. Practical Example: Comparing Containers With and Without Init
 
-Giả sử image `my-worker-image:1.0` chạy một tiến trình cha có khả năng tạo subprocess. Có thể chạy thử hai cấu hình trong môi trường lab:
+Suppose `my-worker-image:1.0` runs a parent process capable of spawning subprocesses. You can test both configurations in a lab environment:
 
-**Không bật init bổ sung:**
+**Without extra init:**
 
 ```bash
 docker run -d --name worker-no-init my-worker-image:1.0
@@ -361,7 +361,7 @@ docker top worker-no-init
 docker stop worker-no-init
 ```
 
-**Bật init bổ sung:**
+**With extra init enabled:**
 
 ```bash
 docker run -d --name worker-with-init --init my-worker-image:1.0
@@ -369,34 +369,34 @@ docker top worker-with-init
 docker stop worker-with-init
 ```
 
-Quan sát cây tiến trình và log ứng dụng khi worker kết thúc. Với `--init`, tiến trình init nhỏ xuất hiện làm PID 1 trong container, còn ứng dụng trở thành tiến trình con. Kiểm tra ứng dụng có nhận được tín hiệu dừng, worker có kết thúc và zombie có được thu hồi hay không.
+Observe the process tree and application logs when the worker terminates. With `--init`, the minimal init process appears as PID 1 inside the container while the application becomes its child process. Verify whether the application receives stop signals, whether workers exit, and whether zombies are reaped.
 
-Để đánh giá shutdown, hãy cho ứng dụng xử lý một tác vụ có thời gian hoàn tất xác định, sau đó gọi `docker stop`. Ghi nhận thời gian dừng, log đóng kết nối và exit code. Không chỉ dựa vào trạng thái container `Exited`; cần xác nhận ứng dụng đã hoàn tất các bước shutdown cần thiết.
+To evaluate shutdown, let the application process a task with a known duration, then run `docker stop`. Record stop duration, connection-closing logs, and exit code. Do not rely solely on container status `Exited`; confirm the application completed all required shutdown steps.
 
-Sau bài thực hành, dọn container:
+After the lab, clean up containers:
 
 ```bash
 docker rm -f worker-no-init worker-with-init
 ```
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**“PID 1 trong container là PID 1 của máy chủ.”** PID 1 của container là init trong PID namespace riêng. Cùng tiến trình đó có thể có PID khác khi nhìn từ host.
+**"PID 1 inside a container is the host's PID 1."** Container PID 1 is the init inside its isolated PID namespace. The same process holds a different PID when viewed from the host.
 
-**“Orphan và zombie là cùng một trạng thái.”** Orphan vẫn đang chạy nhưng cha ban đầu đã kết thúc. Zombie đã kết thúc và đang chờ cha thu hồi trạng thái.
+**"Orphan and zombie are the same state."** An orphan is still running after its original parent exited. A zombie has exited and is waiting for its parent to reap its status.
 
-**“Có thể xóa zombie bằng `kill -9`.”** Zombie đã thoát nên không thể bị kết thúc thêm. Phải xử lý tiến trình cha để nó gọi `wait()` hoặc để zombie được reparent tới init/subreaper có khả năng thu hồi.
+**"You can remove zombies with `kill -9`."** Zombies have already exited and cannot be killed again. You must fix the parent process to call `wait()` or allow zombies to be reparented to a reaping init/subreaper.
 
-**“Kernel tự động dọn mọi zombie ngay lập tức.”** Kernel giữ exit status cho tới khi parent gọi wait. Init của namespace có trách nhiệm thu hồi tiến trình mồ côi được chuyển tới nó.
+**"The kernel immediately cleans up all zombies automatically."** The kernel retains exit status until the parent calls `wait`. The namespace init is responsible for reaping orphaned processes reparented to it.
 
-**“Ứng dụng chạy làm PID 1 luôn nhận và xử lý SIGTERM như tiến trình bình thường.”** PID 1 có một số quy tắc signal đặc biệt. Ứng dụng cần cài handler phù hợp và thực hiện shutdown có trật tự.
+**"An application running as PID 1 always receives and handles SIGTERM like a normal process."** PID 1 has special signal semantics. Applications need explicit signal handlers and orderly shutdown logic.
 
-**“Dùng exec form là đã giải quyết mọi vấn đề PID 1.”** Exec form loại bỏ shell trung gian, giúp ứng dụng nhận signal trực tiếp. Ứng dụng vẫn phải xử lý signal và thu hồi tiến trình con nếu có.
+**"Using exec form solves all PID 1 problems."** Exec form removes the intermediate shell so the application receives signals directly. The application still must handle signals and reap any child processes it spawns.
 
-**“Bật `--init` nghĩa là có supervisor đầy đủ.”** Init nhỏ tập trung chuyển tiếp signal và thu hồi tiến trình con. Nó không thay thế công cụ giám sát nhiều dịch vụ hoặc logic quản lý ứng dụng.
+**"Enabling `--init` gives you a full supervisor."** A minimal init focuses on signal forwarding and child reaping. It does not replace multi-service monitoring or application supervision logic.
 
-## Kết luận
+## Conclusion
 
-PID 1 trong PID namespace là init của container và có vai trò quan trọng trong việc xử lý tín hiệu, nhận tiến trình mồ côi và thu hồi tiến trình con đã kết thúc. Zombie xuất hiện khi một tiến trình con đã thoát nhưng trạng thái của nó chưa được parent thu hồi bằng `wait()` hoặc API tương đương. Orphan là tiến trình còn chạy sau khi cha ban đầu kết thúc và sẽ được reparent tới subreaper hoặc init phù hợp.
+PID 1 in a PID namespace serves as the container's init and plays a critical role in handling signals, adopting orphans, and reaping exited child processes. Zombies appear when a child process exits yet its parent has not collected its status via `wait()` or an equivalent API. Orphans are processes still running after their original parent exits and are reparented to an appropriate subreaper or init.
 
-Để container dừng ổn định, hãy chạy ứng dụng bằng exec form hoặc dùng entrypoint script có `exec`, cài handler cho stop signal, chuyển tiếp tín hiệu tới worker và thu hồi mọi tiến trình con. Khi ứng dụng không thể tự đảm nhận vai trò PID 1, Docker `--init` hoặc Compose `init: true` cung cấp một init nhỏ để xử lý signal và zombie. Quan sát PID, PPID và trạng thái `Z` giúp xác định đúng tiến trình cha cần sửa và tránh để zombie tích tụ trong môi trường chạy lâu dài.
+For reliable container shutdowns, run applications using exec form or an entrypoint script with `exec`, register stop-signal handlers, forward signals to workers, and reap all child processes. When an application cannot fulfill PID 1 duties itself, Docker `--init` or Compose `init: true` provides a minimal init to handle signals and zombies. Inspecting PIDs, PPIDs, and `Z` states helps pinpoint the parent process that needs fixing and prevents zombie accumulation in long-running environments.

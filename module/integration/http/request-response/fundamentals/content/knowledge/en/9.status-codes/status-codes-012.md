@@ -1,42 +1,42 @@
-# 408 Request Timeout và 429 Too Many Requests: thời gian chờ và giới hạn tải
+# 408 Request Timeout and 429 Too Many Requests: Wait Time and Rate Limits
 
-Khi một HTTP request không hoàn tất như mong đợi, client có thể thấy thông báo **timeout**, **quá nhiều request**, hoặc chỉ đơn giản là một lỗi kết nối. Hai mã trạng thái thường bị nhầm trong nhóm này là **`408 Request Timeout`** và **`429 Too Many Requests`**. Chúng đều có thể khiến client cân nhắc gửi lại request, nhưng **nguyên nhân hoàn toàn khác nhau**:
+When an HTTP request does not finish as expected, a client might see a **timeout** notice, **too many requests**, or simply a connection failure. Two status codes frequently confused in this area are **`408 Request Timeout`** and **`429 Too Many Requests`**. Both may prompt clients to consider retrying, yet **their causes are completely different**:
 
-- **`408 Request Timeout`:** Server **không nhận được một thông điệp request hoàn chỉnh trong khoảng thời gian nó sẵn sàng chờ**. Trọng tâm là **thời gian chờ hoàn tất request đang đến server**.
-- **`429 Too Many Requests`:** Client, tài khoản, token hoặc một nhóm request đã **vượt giới hạn tần suất được server áp dụng**. Trọng tâm là **số lượng/tốc độ request**, không phải request riêng lẻ gửi quá chậm.
+- **`408 Request Timeout`:** The server **did not receive a complete request message within the time it was prepared to wait**. The focus is **waiting to finish receiving the incoming request on the server**.
+- **`429 Too Many Requests`:** A client, account, token, or request group has **exceeded the rate limit enforced by the server**. The focus is **request volume/rate**, not an individual request transmitting too slowly.
 
-Hai trạng thái này thuộc chương **Mã trạng thái** của mô-đun nền tảng HTTP request–response. Để xử lý đúng, cần xem **URL, method, request headers, request body, response status, response headers, response body, phiên bản giao thức và kết nối**. Đặc biệt, phải tách **HTTP response có status `408`** khỏi **timeout phía client khi chưa nhận được HTTP response nào**.
+These two statuses belong to the **Status Codes** chapter of HTTP request–response fundamentals. Handling them properly requires inspecting **URL, method, request headers, request body, response status, response headers, response body, protocol version, and connection**. In particular, distinguish an **HTTP response with status `408`** from a **client-side timeout where no HTTP response arrived at all**.
 
-> **Ghi nhớ:** `408` nói *server không chờ thêm để nhận đủ request*. `429` nói *server đã nhận nhiều request hơn mức cho phép*. Còn một Promise `fetch()` bị timeout **không tự chứng minh server đã trả `408`**.
+> **Remember:** `408` says *the server stopped waiting to finish receiving the request*. `429` says *the server received more requests than permitted*. Meanwhile, a timed-out `fetch()` Promise **does not prove the server returned `408`**.
 
-## 1. Bảng đối chiếu nhanh
+## 1. Quick Comparison Table
 
-| Câu hỏi | `408 Request Timeout` | `429 Too Many Requests` |
+| Question | `408 Request Timeout` | `429 Too Many Requests` |
 |---|---|---|
-| Bản chất | Không nhận đủ **request message** trong thời gian server chờ | Vượt **giới hạn tốc độ/tần suất** request |
-| Lớp cần kiểm tra | Đường truyền, gửi headers/body, idle timeout, cấu hình server/gateway | Rate limiter, quota, token/IP/user, window, concurrency/policy |
-| Request có thể đã được server nhận đủ chưa? | Theo ý nghĩa `408`, **chưa nhận hoàn chỉnh** tại nơi phát response | Thường server đã đủ dữ liệu để áp dụng chính sách đếm/giới hạn; không có cam kết về mọi tầng xử lý |
-| Header response đáng chú ý | `Connection: close` với HTTP/1.1 khi phù hợp | `Retry-After` nếu server đưa hướng dẫn chờ |
-| Retry có tự động an toàn không? | Chỉ sau khi xét method, trạng thái thực thi, khả năng gửi lại body | Chỉ sau khi xét quota, thời gian chờ, method và idempotency |
-| Có nghĩa server bị lỗi nội bộ không? | **Không nhất thiết** | **Không nhất thiết** |
-| Có nghĩa request body quá lớn không? | Không; vấn đề là thời gian nhận request | Không; vấn đề là tần suất request |
-| Mã chuẩn tham khảo | RFC 9110, `408 | RFC 6585, `429 |
+| Core nature | Did not receive a complete **request message** within server wait limit | Exceeded **request rate/frequency limit** |
+| Layer to inspect | Network link, header/body sending, idle timeout, server/gateway config | Rate limiter, quota, token/IP/user, time window, concurrency/policy |
+| Did the server definitely receive the whole request? | Per `408` semantics, **not yet completely received** where status was emitted | Usually server received enough to count/apply limit; no guarantee about every downstream tier |
+| Notable response header | `Connection: close` in HTTP/1.1 when appropriate | `Retry-After` if server supplies wait guidance |
+| Is automatic retry safe? | Only after evaluating method, execution state, and body replayability | Only after checking quota, wait duration, method, and idempotency |
+| Means server hit an internal bug? | **Not necessarily** | **Not necessarily** |
+| Means request body was too large? | No; issue is time to receive request | No; issue is request frequency |
+| Standard spec reference | RFC 9110, `408` | RFC 6585, `429` |
 
-Một lời giải ngắn cho client:
+A short cheat sheet for clients:
 
 ```text
-HTTP 408  -> kiểm tra request có được gửi hoàn chỉnh không,
-             mạng/connection/timeout ra sao và có an toàn để thử lại?
+HTTP 408  -> check whether the request finished sending,
+             network/connection/timeouts, and whether retrying is safe?
 
-HTTP 429  -> kiểm tra giới hạn/quota, Retry-After và nhịp gửi;
-             giảm tốc hoặc chờ thay vì gửi lại ngay.
+HTTP 429  -> check rate limit/quota, Retry-After, and send cadence;
+             slow down or wait instead of resending immediately.
 ```
 
-**Không nên dùng chung một nhánh “retry ngay khi lỗi” cho tất cả `4xx`.** `408` và `429` có những cách khôi phục khác nhau, và cả hai đều cần cân nhắc an toàn khi request có tác dụng phụ.
+**Do not use a single "retry immediately on error" branch for all `4xx` codes.** `408` and `429` have distinct recovery strategies, and both require safety checks when requests cause side effects.
 
-## 2. Một HTTP request diễn ra qua những giai đoạn nào?
+## 2. What Stages Does an HTTP Request Pass Through?
 
-Ví dụ client gửi một tệp bằng HTTP/1.1:
+Suppose a client uploads a file via HTTP/1.1:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -44,21 +44,21 @@ Host: files.example.test
 Content-Type: application/octet-stream
 Content-Length: 1048576
 
-[1.048.576 byte nội dung nhị phân]
+[1,048,576 bytes of binary content]
 ```
 
-Trong thực tế, request có thể đi qua nhiều giai đoạn:
+In practice, a request moves through several stages:
 
-1. **Chuẩn bị kết nối:** DNS, TCP, TLS hoặc thiết lập HTTP/2/HTTP/3 khi cần.
-2. **Gửi HTTP headers:** Method, URI, `Host`/`:authority` và metadata của nội dung.
-3. **Gửi HTTP body:** Tải dữ liệu lên, có thể theo nhiều lần ghi hoặc nhiều frame.
-4. **Server nhận và xử lý:** Kiểm tra cú pháp, xác thực, giới hạn, handler ứng dụng.
-5. **Server gửi response:** Status code, response headers và body nếu có.
-6. **Client đọc response:** Có thể xảy ra redirect, cache, retry hoặc hiển thị kết quả.
+1. **Connection setup:** DNS, TCP, TLS, or HTTP/2/HTTP/3 session establishment as needed.
+2. **Sending HTTP headers:** Method, URI, `Host`/`:authority`, and content metadata.
+3. **Sending HTTP body:** Uploading payload data, possibly across multiple writes or frames.
+4. **Server receipt and processing:** Syntax checks, auth, limits, application handler.
+5. **Server sending response:** Status code, response headers, and body if any.
+6. **Client reading response:** Possible redirects, caching, retries, or displaying output.
 
-**`408` liên quan chủ yếu đến việc server chờ hoàn tất bước nhận request**. Nếu server đã nhận đủ request và xử lý logic quá lâu, kết quả timeout ở một gateway thường có ngữ nghĩa khác, chẳng hạn **`504 Gateway Timeout`**. **`429`** thường đến từ một cơ chế kiểm soát lưu lượng khi server/gateway quyết định request đã vượt chính sách.
+**`408` primarily relates to the server waiting to finish receiving the request**. If the server already received the full request and business processing took too long, a gateway timeout typically carries a different semantic, such as **`504 Gateway Timeout`**. **`429`** typically originates from traffic-control logic when a server/gateway determines the request exceeded policy.
 
-### Nhận ra response thật trong HTTP/1.1
+### Recognizing Real Responses in HTTP/1.1
 
 ```http
 HTTP/1.1 408 Request Timeout
@@ -67,7 +67,7 @@ Content-Length: 0
 
 ```
 
-Và:
+And:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -78,15 +78,15 @@ Cache-Control: no-store
 {"title":"Rate limit exceeded","status":429}
 ```
 
-Hai status line này thuộc **response từ server**. Chúng khác với thông báo của thư viện như `TimeoutError` hoặc `HttpTimeoutException`: ngoại lệ từ thư viện có thể xuất hiện khi **không có bất kỳ HTTP response hợp lệ nào đến client**.
+Both status lines belong to **responses from the server**. They differ from library exceptions like `TimeoutError` or `HttpTimeoutException`: client exceptions can happen when **no valid HTTP response ever reached the client**.
 
-## 3. `408 Request Timeout`: server không nhận đủ request kịp thời
+## 3. `408 Request Timeout`: Server Did Not Receive the Full Request in Time
 
-Theo RFC 9110, `408 Request Timeout` cho biết server **không nhận được một request message hoàn chỉnh** trong thời gian mà nó chuẩn bị chờ. Một server có thể đặt giới hạn thời gian đọc headers hoặc body để không giữ mãi kết nối chậm/bỏ dở.
+Per RFC 9110, `408 Request Timeout` indicates the server **did not receive a complete request message** within the time it was prepared to wait. Servers enforce read timeouts on headers or bodies so slow or abandoned connections do not tie up resources indefinitely.
 
-### Tình huống 1 — Client gửi body quá chậm
+### Scenario 1 — Client Sends Body Too Slowly
 
-Giả sử server cho phép 15 giây để nhận request theo chính sách. Client gửi headers khai báo có body, bắt đầu upload nhưng kết nối chậm đến mức server không nhận đủ nội dung đúng hạn:
+Suppose the server allows 15 seconds to receive a request per policy. The client sends headers declaring a body and begins uploading, yet the link stalls so the server does not receive the complete payload on time:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -94,10 +94,10 @@ Host: files.example.test
 Content-Type: application/octet-stream
 Content-Length: 1048576
 
-[chỉ một phần dữ liệu đã đến server; client tạm ngừng]
+[only part of the data reached the server; client stalled]
 ```
 
-Minh họa này **không phải thông điệp HTTP hoàn chỉnh**: dòng trong ngoặc vuông chỉ diễn giải dữ liệu chưa được truyền đủ. Nếu server quyết định không chờ thêm, nó có thể gửi:
+This illustration is **not a complete HTTP message**: the bracketed line merely represents incomplete transmission. If the server decides to stop waiting, it can send:
 
 ```http
 HTTP/1.1 408 Request Timeout
@@ -106,27 +106,27 @@ Content-Length: 0
 
 ```
 
-Ở đây, `408` không nói rằng tệp **quá lớn**. Nếu server từ chối vì nội dung vượt giới hạn kích thước, mã chuyên biệt thường là **`413 Content Too Large`**. `408` nói về **thời gian chờ hoàn tất request**, bất kể request có kích thước cụ thể nào.
+Here, `408` does not mean the file is **too large**. When a server rejects a payload for exceeding size limits, the specialized code is typically **`413 Content Too Large`**. `408` addresses **the elapsed time waiting for the request**, regardless of payload size.
 
-### Tình huống 2 — Kết nối đã mở nhưng chưa gửi đủ request
+### Scenario 2 — Connection Opened Without Sending a Complete Request
 
-Một client có thể mở HTTP/1.1 connection, rồi không gửi headers hoặc body kịp thời. Server áp dụng timeout để tránh tiêu tốn socket và tài nguyên vô hạn. Một số server có thể gửi `408` và đóng kết nối; server khác có thể đơn giản **đóng kết nối mà client không đọc được response `408`**. Không được suy ra mọi idle socket bị đóng đều đi kèm mã `408`.
+A client may open an HTTP/1.1 connection and then fail to send headers or body in time. Servers apply timeouts to avoid exhausting sockets and resources. Some servers send `408` and close; others simply **close the connection before the client reads any `408` response**. Never assume every idle-closed socket produces a `408`.
 
-Trong log, cần phân biệt các cấu hình thời gian:
+In logs, separate these timeout settings:
 
-| Loại timeout | Ý nghĩa | Có nhất thiết là HTTP `408`? |
+| Timeout Type | Meaning | Must It Produce HTTP `408`? |
 |---|---|---|
-| **Request header timeout** | Giới hạn thời gian nhận headers của request | Có thể phát `408` nếu server còn khả năng gửi response |
-| **Request body/read timeout** | Giới hạn thời gian nhận đủ body/luồng request | Có thể phát `408` |
-| **Keep-alive idle timeout** | Kết nối nhàn rỗi giữa các request quá lâu | Có thể đóng socket mà **không có response**; một số triển khai phát `408` |
-| **Client-side deadline** | Client hết thời gian chờ kết quả của request | Có thể **không có HTTP response**, không phải tự động `408` |
-| **Upstream/gateway timeout** | Proxy không nhận kịp response từ upstream | Có thể là **`504 Gateway Timeout`**, không phải `408` |
+| **Request header timeout** | Time limit for receiving request headers | May emit `408` if server can still respond |
+| **Request body/read timeout** | Time limit for receiving full body/request stream | May emit `408` |
+| **Keep-alive idle timeout** | Connection idle between requests too long | May close socket with **no response**; some implementations emit `408` |
+| **Client-side deadline** | Client exceeded its own wait limit for a response | May have **no HTTP response**, not automatically `408` |
+| **Upstream/gateway timeout** | Proxy did not receive a timely response from upstream | May be **`504 Gateway Timeout`**, not `408` |
 
-Giá trị timeout cụ thể **không do mã `408` quy định**; nó phụ thuộc server, gateway, load balancer, giao thức và cấu hình sản phẩm.
+Exact timeout thresholds **are not dictated by code `408`**; they depend on the server, gateway, load balancer, protocol, and product configuration.
 
-### `Connection: close` trong HTTP/1.1
+### `Connection: close` in HTTP/1.1
 
-RFC 9110 nêu server **nên** gửi connection option `close` trong response `408` trên HTTP/1.1, vì server đã quyết định không tiếp tục chờ trên kết nối đó:
+RFC 9110 notes that a server **should** send the `close` connection option in a `408` response over HTTP/1.1, because it has decided not to continue waiting on that connection:
 
 ```http
 HTTP/1.1 408 Request Timeout
@@ -135,21 +135,21 @@ Content-Length: 0
 
 ```
 
-Client không nên cố dùng lại một connection đã đóng. Nếu request đang gửi dở và ứng dụng quyết định thử lại, nó cần dùng **một kết nối/luồng trao đổi mới thích hợp**.
+The client must not try to reuse a closed connection. If the request was interrupted mid-send and the app chooses to retry, it must use a **new connection/stream as appropriate**.
 
-**Lưu ý phiên bản:** `Connection` và các connection-specific headers **không được dùng theo cùng cách trong HTTP/2 hoặc HTTP/3**. HTTP/2/HTTP/3 có cơ chế quản lý stream/kết nối riêng; không sao chép nguyên response `Connection: close` sang HTTP/2/3. Tuy nhiên ý nghĩa của status `408` vẫn thuộc HTTP Semantics.
+**Protocol version note:** `Connection` and connection-specific headers **are not used the same way in HTTP/2 or HTTP/3**. HTTP/2/HTTP/3 manage streams/connections natively; never copy `Connection: close` verbatim into HTTP/2/3. Nonetheless, the semantics of status `408` remain governed by HTTP Semantics.
 
-### `408` không bắt buộc server phải gửi JSON
+### `408` Does Not Require JSON
 
-Response `408` có thể có body giải thích, nhưng **body không bắt buộc**. Một gateway có thể trả trang HTML, một API có thể trả Problem Details và một server có thể chỉ gửi headers rồi đóng connection. Client phải kiểm tra `Content-Type` trước khi parse body, không mặc định tất cả `408` có JSON.
+A `408` response may carry an explanatory body, yet a **body is optional**. A gateway might return HTML, an API might return Problem Details, and a server might send only headers and close the connection. Clients must inspect `Content-Type` before parsing, never assuming every `408` contains JSON.
 
-## 4. `429 Too Many Requests`: giới hạn tốc độ truy cập
+## 4. `429 Too Many Requests`: Rate Limiting
 
-`429 Too Many Requests` được định nghĩa trong RFC 6585 và biểu thị user/client đã gửi **quá nhiều request trong một khoảng thời gian nhất định**. Đây là một trong những cách server bảo vệ tài nguyên, phân chia quota hợp lý và tránh một client chiếm hết năng lực xử lý.
+`429 Too Many Requests` is defined in RFC 6585 and indicates the user/client sent **too many requests in a given amount of time**. It is one of the primary ways servers protect capacity, distribute quotas fairly, and prevent one client from monopolizing resources.
 
-### Ví dụ — API cho phép 100 request/phút
+### Example — API Permits 100 Requests/Minute
 
-Giả sử API công bố mỗi access token được phép **100 request trong một cửa sổ một phút**. Client gửi quá ngưỡng:
+Suppose an API documents that each access token is allowed **100 requests per one-minute window**. A client exceeds that threshold:
 
 ```http
 GET /api/products?page=8 HTTP/1.1
@@ -159,7 +159,7 @@ Accept: application/json
 
 ```
 
-Server có thể trả:
+The server can return:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -172,38 +172,38 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/rate-limit",
   "title": "Rate limit exceeded",
   "status": 429,
-  "detail": "Đã vượt giới hạn yêu cầu trong cửa sổ hiện tại."
+  "detail": "Request limit exceeded for the current window."
 }
 ```
 
-`Retry-After: 30` hướng dẫn client **chờ khoảng 30 giây** trước khi thử request mới. Nó **không đảm bảo** quota sau thời gian ấy chắc chắn đủ, bởi các client khác có thể dùng cùng token, hoặc hệ thống còn giới hạn khác.
+`Retry-After: 30` guides the client to **wait roughly 30 seconds** before trying a new request. It **does not guarantee** sufficient quota afterward, because other clients may share the same token or additional limits may apply.
 
-### Ai bị giới hạn?
+### Who Gets Rate Limited?
 
-RFC 6585 **không quy định cách server nhận diện user hoặc đếm request**. Một hệ thống có thể áp dụng:
+RFC 6585 **does not prescribe how servers identify users or count requests**. A system can enforce limits per:
 
-| Phạm vi giới hạn | Ví dụ | Điều cần lưu ý |
+| Limit Scope | Example | What to Note |
 |---|---|---|
-| **Access token/API key** | 100 request/phút/token | Nhiều thiết bị dùng chung token có thể ảnh hưởng nhau |
-| **Tài khoản/tổ chức** | 10.000 request/giờ/tổ chức | Nhiều dịch vụ cùng chia sẻ một quota |
-| **Địa chỉ IP hoặc mạng** | 300 request/phút/IP | NAT hoặc proxy có thể khiến nhiều người chung IP |
-| **Endpoint/method** | Tạo báo cáo: 5 request/phút; đọc danh sách: 100/phút | `POST` tốn tài nguyên có thể có giới hạn riêng |
-| **Toàn hệ thống/khu vực** | Áp dụng tạm thời khi lưu lượng tăng mạnh | Các client khác nhau cùng có thể nhận `429` |
-| **Nhiều mức kết hợp** | Theo token và theo tổ chức | Hết một giới hạn dù giới hạn khác còn dư |
+| **Access token/API key** | 100 req/min/token | Multiple devices sharing one token impact each other |
+| **Account/organization** | 10,000 req/hour/org | Multiple services share a single quota pool |
+| **IP address or network** | 300 req/min/IP | NAT or proxies can group many users behind one IP |
+| **Endpoint/method** | Report export: 5/min; list read: 100/min | Expensive `POST` endpoints often have tighter limits |
+| **System-wide/region** | Applied temporarily during traffic spikes | Different clients may all receive `429` |
+| **Multi-tier combined** | Per token and per organization | One bucket can exhaust even while another has headroom |
 
-Do đó, **`429` không chứng minh client gửi request sai cú pháp**, và cũng không tự cho biết quota được tính theo IP hay token. Hãy dựa vào tài liệu API, response headers hoặc mã lỗi riêng có cấu trúc khi hệ thống cung cấp.
+Therefore, **`429` does not prove the request was malformed**, nor does it reveal by itself whether the quota is tracked by IP or by token. Consult API documentation, response headers, or structured error codes when provided.
 
-### Rate limiting và concurrency limiting
+### Rate Limiting vs. Concurrency Limiting
 
-**Rate limit** kiểm soát số request trong một khoảng thời gian hoặc tốc độ trung bình; **concurrency limit** kiểm soát số request/tác vụ **đang chạy đồng thời**. Một API có thể áp dụng cả hai. Khi vượt chính sách, status cụ thể là quyết định thiết kế; **`429`** thường diễn đạt giới hạn tần suất, còn một hệ thống quá tải tạm thời có thể dùng **`503 Service Unavailable`**.
+**Rate limits** cap request count over a window or average throughput; **concurrency limits** cap the number of **simultaneously running** requests/tasks. An API can enforce both. When a policy is tripped, the returned status is a design choice; **`429`** normally expresses rate/frequency limits, whereas a temporarily overloaded system may return **`503 Service Unavailable`**.
 
-Client không được suy đoán “`429` chỉ xảy ra sau đúng 100 request” hay “mỗi request `429` đều cần chờ 60 giây”. Tốc độ có thể được tính bằng **fixed window, sliding window, token bucket, leaky bucket** hoặc các cơ chế khác.
+Clients must never hardcode assumptions like "`429` only triggers after exactly 100 requests" or "every `429` requires waiting 60 seconds." Rates may be enforced via **fixed windows, sliding windows, token buckets, leaky buckets**, or other algorithms.
 
-## 5. `Retry-After`: chờ bao lâu và đọc giá trị ra sao?
+## 5. `Retry-After`: How Long to Wait and How to Parse It
 
-`Retry-After` là header HTTP tiêu chuẩn giúp server chỉ dẫn client **nên chờ bao lâu** trước khi gửi một request tiếp theo. Với `429`, server **có thể** gửi header này; nó **không phải trường bắt buộc của mọi response `429`**.
+`Retry-After` is a standard HTTP header allowing servers to advise clients **how long to wait** before issuing a follow-up request. On `429`, a server **may** send this header; it is **not mandatory on every `429` response**.
 
-### Dạng 1 — Số giây không âm
+### Form 1 — Non-Negative Integer Seconds
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -212,9 +212,9 @@ Content-Length: 0
 
 ```
 
-Giá trị `120` nghĩa là **delta-seconds = 120 giây**. Không có đơn vị `ms` hoặc `s` trong giá trị. `Retry-After: 0` về cú pháp biểu diễn không yêu cầu chờ thêm thời gian, nhưng client vẫn cần xem chính sách backoff/quota để tránh vòng lặp quá nhanh.
+Value `120` means **delta-seconds = 120 seconds**. There are no `ms` or `s` unit suffixes. Syntactically `Retry-After: 0` requires no extra delay, though clients still need backoff/quota checks to avoid tight retry loops.
 
-### Dạng 2 — Thời điểm tuyệt đối theo HTTP-date
+### Form 2 — Absolute Timestamp via HTTP-date
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -224,21 +224,21 @@ Content-Length: 0
 
 ```
 
-Trong ví dụ, server hướng dẫn chờ tới **09:05:00 GMT**, tức khoảng 5 phút tính từ `Date`. Vì client và server có thể lệch đồng hồ, một client tốt nên xét `Date` và tình trạng thực tế, không giả định đồng hồ local tuyệt đối chính xác. Header `Retry-After` không có nghĩa request đã được đưa vào hàng đợi để hoàn tất sau thời điểm đó.
+Here the server guides waiting until **09:05:00 GMT**, roughly 5 minutes from `Date`. Because client and server clocks can drift, well-behaved clients consider `Date` and real conditions rather than trusting local clocks blindly. `Retry-After` does not mean the request was queued to run automatically after that time.
 
-### `Retry-After` cũng có thể xuất hiện ở status khác
+### `Retry-After` Can Appear on Other Statuses Too
 
-`Retry-After` có ý nghĩa với một số response khác, ví dụ:
+`Retry-After` has standard meaning on several other responses, such as:
 
-- **`503 Service Unavailable`:** Hướng dẫn chờ trong tình huống dịch vụ chưa sẵn sàng.
-- **`3xx` redirect:** Có thể chỉ ra thời gian tối thiểu cần chờ trước khi tự thực hiện request chuyển hướng.
-- **`413 Content Too Large`:** Nếu nguyên nhân giới hạn kích thước mang tính tạm thời, server nên có thể hướng dẫn chờ theo ngữ nghĩa áp dụng.
+- **`503 Service Unavailable`:** Suggests wait time while service is unavailable.
+- **`3xx` redirects:** May indicate minimum wait time before automatically following the redirect.
+- **`413 Content Too Large`:** If the size constraint is temporary, the server may advise waiting per applicable semantics.
 
-Vì vậy, **không xem sự xuất hiện của `Retry-After` là bằng chứng response phải là `429`**. Ngược lại, client nhận `429` mà **không có `Retry-After`** vẫn phải kiểm soát retry thay vì gửi lại liên tục.
+Hence, **do not treat the presence of `Retry-After` as proof that the status must be `429`**. Conversely, a client receiving `429` **without `Retry-After`** must still throttle retries rather than hammering the endpoint.
 
-### Phân biệt `Retry-After` với quota metadata
+### `Retry-After` vs. Quota Metadata Headers
 
-Một số API gửi các headers về giới hạn, số lượt còn lại và thời điểm reset, ví dụ các trường do API công bố như `X-RateLimit-Limit` hoặc `X-RateLimit-Remaining`:
+Some APIs return headers describing limits, remaining calls, and reset times, such as custom API headers `X-RateLimit-Limit` or `X-RateLimit-Remaining`:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -250,24 +250,24 @@ Content-Length: 0
 
 ```
 
-Các header có tiền tố `X-RateLimit-*` ở ví dụ là **quy ước của API minh họa**, **không phải fields bắt buộc của `429`**. Chúng có thể bổ sung ngữ cảnh, nhưng client cần đọc tài liệu để biết quota tính theo đơn vị/thời gian nào. **`Retry-After` trực tiếp diễn đạt thời gian chờ gợi ý**, còn metadata giới hạn có thể mô tả một cửa sổ quota cụ thể; các con số không nhất thiết hoàn toàn tương ứng nếu hệ thống có nhiều lớp giới hạn.
+`X-RateLimit-*` headers in this example are **conventions of the illustrative API**, **not mandatory `429` fields**. They provide helpful context, yet clients must consult docs to know which units/windows apply. **`Retry-After` directly specifies suggested wait time**, whereas quota metadata might describe just one quota bucket; numbers may not align 1-to-1 when multiple rate-limit layers exist.
 
-## 6. So sánh `408` và `429` với các lỗi timeout/quá tải khác
+## 6. Comparing `408` and `429` with Other Timeout/Overload Errors
 
-| Mã hoặc tình trạng | Ai đang chờ/giới hạn điều gì? | Phản ứng cần cân nhắc |
+| Code or Condition | Who Is Waiting/Limiting What? | Response Strategy to Consider |
 |---|---|---|
-| **`408 Request Timeout`** | Server không nhận **đủ request message** kịp thời | Kiểm tra kết nối, upload và retry an toàn |
-| **`429 Too Many Requests`** | Request **vượt rate limit/quota** | Đọc `Retry-After`, giảm nhịp, giới hạn concurrency |
-| **`503 Service Unavailable`** | Server chưa thể phục vụ, thường do bảo trì/quá tải tạm thời | Backoff, theo `Retry-After` nếu có, cân nhắc circuit breaker |
-| **`504 Gateway Timeout`** | Gateway/proxy **không nhận kịp response từ upstream** | Kiểm tra upstream, thời gian xử lý, retry có kiểm soát |
-| **`502 Bad Gateway`** | Gateway nhận response không hợp lệ từ upstream | Phân tích upstream/proxy; không quy là client gửi chậm |
-| **`413 Content Too Large`** | Request content vượt giới hạn server chấp nhận | Giảm body/chia tải theo hợp đồng API |
-| **`431 Request Header Fields Too Large`** | Header fields của request quá lớn | Giảm cookie/token/header, sửa cấu hình phù hợp |
-| **Client-side timeout/abort** | Client tự hết hạn chờ hoặc hủy request | Có thể **không có HTTP response**, cần xác định request đã chạy chưa |
+| **`408 Request Timeout`** | Server did not receive the **full request message** in time | Check connection, upload speed, and safe retries |
+| **`429 Too Many Requests`** | Request **exceeded rate limit/quota** | Read `Retry-After`, throttle rate, cap concurrency |
+| **`503 Service Unavailable`** | Server temporarily unable to serve, often overload/maintenance | Backoff, honor `Retry-After` if present, consider circuit breaking |
+| **`504 Gateway Timeout`** | Gateway/proxy **did not receive a timely response from upstream** | Inspect upstream, latency, controlled retries |
+| **`502 Bad Gateway`** | Gateway received an invalid response from upstream | Debug upstream/proxy; do not blame slow client sends |
+| **`413 Content Too Large`** | Request content exceeds server size limit | Shrink body/split per API contract |
+| **`431 Request Header Fields Too Large`** | Request header fields too large | Trim cookies/tokens/headers, fix config |
+| **Client-side timeout/abort** | Client hit its own deadline or cancelled | May have **no HTTP response**; verify whether request executed |
 
-### Một gateway có thể gây nhầm như thế nào?
+### How Can a Gateway Cause Confusion?
 
-Giả sử client gửi request đến proxy trước ứng dụng:
+Suppose a client sends a request to a proxy sitting in front of an app:
 
 ```mermaid
 sequenceDiagram
@@ -275,97 +275,97 @@ sequenceDiagram
     participant G as API Gateway
     participant A as Application
     C->>G: POST /api/reports
-    G->>A: Chuyển tiếp request đầy đủ
-    Note over A: Worker xử lý lâu, chưa có response
+    G->>A: Forward complete request
+    Note over A: Worker runs slowly, no response yet
     G-->>C: 504 Gateway Timeout
-    Note over C,A: Không suy ra chắc ứng dụng đã hủy tác vụ
+    Note over C,A: Do not assume the app cancelled the job
 ```
 
-Nếu gateway đã **chuyển request hoàn chỉnh** đến ứng dụng và **đang chờ upstream response**, ngữ nghĩa `504` thường phù hợp hơn `408`. Nếu gateway **chưa nhận đủ request từ client**, `408` có thể phù hợp. Nếu gateway **chủ động giới hạn lượng request**, `429` có thể xuất hiện ngay mà request không đi đến ứng dụng.
+If the gateway already **forwarded the complete request** to the app and **timed out waiting for the upstream response**, `504` is more accurate than `408`. If the gateway **never received the full request from the client**, `408` fits. If the gateway **proactively throttles traffic**, `429` can fire immediately without ever reaching the application.
 
-### `504` cũng không bảo đảm công việc đã dừng
+### `504` Does Not Guarantee Work Stopped Either
 
-Ngay cả khi client nhận `504`, upstream có thể vẫn đang xử lý hoặc thậm chí đã thực hiện thao tác trước khi gateway timeout. Với thao tác `POST` có tác dụng phụ, **không retry mù quáng**: cần idempotency key hoặc cơ chế đối chiếu kết quả nếu API hỗ trợ.
+Even when the client receives `504`, upstream may still be running or may already have committed changes before the gateway timed out. For side-effecting `POST` operations, **do not blindly retry**: use an idempotency key or status lookup mechanism if the API supports one.
 
-## 7. Retry: đọc status trước, xét tính an toàn sau
+## 7. Retries: Read Status First, Evaluate Safety Second
 
-**Retry** là gửi một HTTP request mới sau khi lần trước không đạt kết quả mong muốn. Retry có thể giúp vượt qua lỗi tạm thời nhưng cũng có thể tạo **tác dụng phụ trùng lặp** hoặc khiến hệ thống đang quá tải càng tệ hơn.
+A **retry** sends a brand-new HTTP request after an earlier attempt failed to achieve the desired outcome. Retries can recover from transient glitches, yet they can also cause **duplicate side effects** or worsen overload.
 
-### Idempotent method là gì?
+### What Is an Idempotent Method?
 
-HTTP định nghĩa một method là **idempotent** nếu tác động dự định lên server của nhiều request giống nhau **tương đương một request duy nhất**. Các method thông dụng:
+HTTP defines a method as **idempotent** if the intended server-side effect of multiple identical requests **is the same as a single request**. Common methods:
 
-| Method | Idempotent theo HTTP? | Ví dụ tác động khi retry |
+| Method | Idempotent in HTTP? | Example Effect on Retry |
 |---|---|---|
-| **`GET`** | Có; còn là safe method | Thường có thể thử lấy lại representation |
-| **`HEAD`** | Có; safe | Kiểm tra metadata lần nữa |
-| **`PUT`** | Có về **hiệu ứng dự định** | Đặt tài nguyên về cùng trạng thái yêu cầu, dù response có thể khác |
-| **`DELETE`** | Có về **hiệu ứng dự định** | Tài nguyên vẫn bị xóa, dù lần 2 có thể `404` |
-| **`POST`** | **Không mặc định idempotent** | Có thể tạo thêm đơn hàng, thanh toán hoặc tác vụ |
-| **`PATCH`** | Không mặc định idempotent | Tùy dạng patch và hợp đồng API |
+| **`GET`** | Yes; also a safe method | Usually safe to re-fetch a representation |
+| **`HEAD`** | Yes; safe | Re-check metadata |
+| **`PUT`** | Yes regarding **intended effect** | Sets resource to the same requested state, even if status differs |
+| **`DELETE`** | Yes regarding **intended effect** | Resource remains deleted, even if second call returns `404` |
+| **`POST`** | **Not idempotent by default** | May create extra orders, payments, or jobs |
+| **`PATCH`** | Not idempotent by default | Depends on patch format and API contract |
 
-**Idempotent không đồng nghĩa luôn an toàn để retry vô điều kiện.** Request có thể có tiền điều kiện `If-Match`, body stream chỉ đọc được một lần, token hết hạn, hoặc phát sinh side effects ngoài mô hình trạng thái đích. Đặc biệt, “có thể thử lại” còn tùy chính sách của client và server.
+**Idempotent does not mean unconditionally safe to retry.** A request might carry `If-Match`, a single-read body stream, an expired token, or trigger side effects outside the target resource state. Ultimately, whether a request is safe to retry depends on both client and server policies.
 
-### Nếu nhận được `408`
+### When Receiving `408`
 
-RFC 9110 cho biết nếu client còn một request đang truyền dở, nó **có thể lặp request đó trên kết nối mới**. Nhưng để thực hiện an toàn, client phải biết:
+RFC 9110 notes that if a client had a request in progress, it **may repeat that request on a new connection**. To do so safely, the client must evaluate:
 
-1. Request đã được server nhận/áp dụng đến đâu trong kiến trúc nhiều tầng?
-2. Method có idempotent không, và body có thể phát lại nguyên vẹn không?
-3. Kết nối/luồng cũ đã đóng chưa và client có đang gửi trùng song song không?
-4. Nếu là `POST`, API có hỗ trợ **idempotency key** hoặc kiểm tra kết quả trước khi thử lại không?
+1. How far did the request travel in a multi-tier architecture?
+2. Is the method idempotent, and can the body be replayed intact?
+3. Was the old connection/stream closed, avoiding concurrent duplicate sends?
+4. If `POST`, does the API support an **idempotency key** or outcome lookup before retrying?
 
-Đừng suy ra một **timeout phía client không có response** tương đương việc **đã nhận `408`**. Trong trường hợp không có response, client biết ít hơn và cần thận trọng hơn.
+Never treat a **client-side timeout with no response** as equivalent to **having received `408`**. With no response, the client knows less and must be more cautious.
 
-### Nếu nhận được `429`
+### When Receiving `429`
 
-Client nên ưu tiên **chờ theo `Retry-After` nếu có**, sau đó chỉ retry với **giới hạn số lần và tổng thời gian**. Nếu không có chỉ dẫn chờ, dùng exponential backoff và jitter hợp lý; không gửi lại ngay vì một `429` là tín hiệu server đang muốn **giảm lưu lượng**.
+Clients should prioritize **waiting per `Retry-After` if present**, and only retry within **bounded attempt counts and total deadlines**. Without wait guidance, apply sensible exponential backoff and jitter; never resend immediately, since `429` signals the server wants **reduced traffic**.
 
-Một cơ chế retry đúng cần giới hạn:
+A proper retry mechanism bounds:
 
-- **Số lần thử lại:** Không lặp vô hạn.
-- **Tổng deadline:** Không giữ UI hay worker chờ mãi.
-- **Độ dài chờ tối đa:** Không ngủ một khoảng thời gian khổng lồ chỉ do một header bất thường.
-- **Tốc độ toàn ứng dụng:** Nhiều request cùng thất bại phải được điều phối; retry riêng từng request có thể gây “thundering herd”.
-- **An toàn nghiệp vụ:** Với `POST`/`PATCH` có tác dụng phụ, chỉ retry khi hợp đồng API bảo đảm hoặc có cơ chế idempotency.
+- **Attempt count:** Never loop infinitely.
+- **Total deadline:** Do not block UIs or workers forever.
+- **Maximum sleep cap:** Do not sleep for an absurd duration due to a malformed header.
+- **Application-wide rate:** Coordinate across concurrent failing requests; independent per-request retries trigger a "thundering herd."
+- **Business safety:** For side-effecting `POST`/`PATCH`, retry only when the API contract ensures safety or supports idempotency.
 
-## 8. Backoff, jitter và điều phối quota
+## 8. Backoff, Jitter, and Quota Coordination
 
-### Exponential backoff
+### Exponential Backoff
 
-Một chính sách đơn giản khi **không có `Retry-After`**:
+A simple policy when **`Retry-After` is absent**:
 
 ```text
-Lần 1 bị 429: chờ khoảng 1 giây
-Lần 2 bị 429: chờ khoảng 2 giây
-Lần 3 bị 429: chờ khoảng 4 giây
-Lần 4 bị 429: chờ khoảng 8 giây
+1st 429: wait roughly 1 second
+2nd 429: wait roughly 2 seconds
+3rd 429: wait roughly 4 seconds
+4th 429: wait roughly 8 seconds
 ...
-Giới hạn tối đa, ví dụ 30 giây, và dừng sau số lần thử quy định.
+Cap at a maximum, e.g. 30 seconds, and stop after configured max attempts.
 ```
 
-Đây chỉ là **ví dụ lựa chọn tham số**, không phải công thức do RFC 6585 bắt buộc. Nếu server đã gửi một `Retry-After` hợp lệ, client nên **tôn trọng hướng dẫn này**, không tự rút ngắn xuống vài mili-giây.
+These are **illustrative parameter choices**, not a formula mandated by RFC 6585. When the server sends a valid `Retry-After`, the client should **honor that guidance** rather than shortening it to a few milliseconds.
 
-### Jitter: tránh mọi client thử lại cùng lúc
+### Jitter: Preventing Synchronized Retries
 
-Nếu một nghìn client cùng nhận `429` và tất cả ngủ đúng 30 giây, tất cả có thể **đánh thức cùng lúc** và lại gây quá tải. **Jitter** thêm độ ngẫu nhiên có kiểm soát vào thời điểm retry. Ví dụ:
+If a thousand clients hit `429` together and all sleep exactly 30 seconds, they will all **wake up together** and spike the server again. **Jitter** adds controlled randomness to retry timing. Example:
 
 ```text
 baseDelay = min(maxDelay, 2^attempt * initialDelay)
 retryDelay = random(0, baseDelay)
 ```
 
-Với hướng dẫn `Retry-After`, jitter nên được thêm theo cách **không khiến client gửi sớm hơn thời gian chờ tối thiểu được chỉ dẫn**. Trong ứng dụng nhiều worker, nên có **shared rate limiter hoặc queue** để giảm tổng nhịp gọi API, thay vì để mỗi worker tự retry mà không biết quota chung.
+When `Retry-After` is present, add jitter so the client **never retries earlier than the server's minimum advised wait**. In multi-worker systems, prefer a **shared rate limiter or queue** to throttle overall call rates rather than having every worker retry blind to shared quotas.
 
-### 429 không phải lời mời “chạy song song để nhanh hơn”
+### `429` Is Not an Invitation to "Increase Concurrency to Go Faster"
 
-Nếu API cho phép 100 request/phút/token, tăng từ 5 lên 50 kết nối song song có thể chỉ khiến hệ thống nhận nhiều `429` hơn. Điều cần làm là **lập lịch theo quota**: xếp hàng, gom lô nếu API hỗ trợ, cache kết quả đọc, bỏ request dư thừa và giảm tần suất polling.
+If an API allows 100 requests/minute/token, bumping concurrency from 5 to 50 parallel connections just hits `429` sooner. Instead, **schedule against the quota**: queue requests, batch if supported by the API, cache reads, cut redundant calls, and slow down polling.
 
-Với yêu cầu xử lý bất đồng bộ có `202 Accepted`, client nên **poll có kiểm soát**. Poll mỗi 50 ms cho hàng nghìn job có thể nhanh chóng chạm `429`, dù mỗi request `GET` riêng lẻ rất nhẹ.
+For asynchronous workflows returning `202 Accepted`, **poll conservatively**. Polling every 50 ms across thousands of jobs rapidly triggers `429`, even though each individual `GET` is tiny.
 
-## 9. `Expect: 100-continue` có giúp tránh `408` hoặc `429` không?
+## 9. Does `Expect: 100-continue` Prevent `408` or `429`?
 
-Với HTTP/1.1, client upload body lớn có thể gửi header **`Expect: 100-continue`** để đề nghị server xác nhận sơ bộ trước khi truyền toàn bộ body:
+In HTTP/1.1, clients uploading large bodies can send **`Expect: 100-continue`** to ask for preliminary server approval before transmitting the full body:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -376,83 +376,83 @@ Expect: 100-continue
 
 ```
 
-Server có thể:
+The server may:
 
-- Trả **`100 Continue`** để client tiếp tục gửi body.
-- Trả một **response cuối** như `401`, `413` hoặc `429` nếu có đủ thông tin để từ chối sớm.
-- Không gửi `100` kịp lúc, khiến client có thể bắt đầu gửi body sau thời gian chờ theo cơ chế HTTP client.
+- Return **`100 Continue`** so the client sends the body.
+- Return a **final response** such as `401`, `413`, or `429` if headers already give enough reason to reject early.
+- Fail to send `100` quickly, causing the client to start sending the body after a timeout per HTTP client rules.
 
-**`100 Continue` không có nghĩa request đã thành công.** Đó chỉ là phản hồi trung gian thuộc nhóm `1xx`. Nếu sau đó client gửi body quá chậm và server không nhận đủ, server có thể xử lý timeout. Mặt khác, nếu server xác định request vượt rate limit từ headers/token, nó có thể từ chối bằng `429` mà không cần đọc toàn bộ body.
+**`100 Continue` does not mean the request succeeded.** It is merely an interim `1xx` response. If the client subsequently uploads the body too slowly and fails to finish, the server can still time it out. Conversely, if the server determines from headers/tokens that the rate limit is exceeded, it can reject early with `429` without reading the entire body.
 
-Không được coi `Expect: 100-continue` là giải pháp tự động cho mọi `408`: lỗi mạng, tốc độ upload quá chậm hoặc connection idle vẫn cần timeout và retry hợp lý.
+Do not rely on `Expect: 100-continue` as an automatic cure-all for `408`: network failures, slow upload links, or idle connections still need proper timeouts and retry controls.
 
-## 10. Cache và các response `408`/`429`
+## 10. Caching and `408`/`429` Responses
 
-Không phải mọi response lỗi thuộc `4xx` đều có cùng quy tắc cache.
+Not all `4xx` error responses share the same caching rules.
 
-### `429` có quy tắc cấm lưu riêng
+### `429` Has Its Own Storage Ban
 
-RFC 6585 quy định **response `429 Too Many Requests` không được lưu bởi cache**. Trong một API, có thể gửi thêm:
+RFC 6585 specifies that **`429 Too Many Requests` responses MUST NOT be stored by a cache**. An API may also send:
 
 ```http
 Cache-Control: no-store
 ```
 
-... để nói rõ chủ ý, nhưng quy tắc **không lưu response `429`** đã nằm trong đặc tả của mã. Điều này giúp tránh một cache trung gian lưu response “quá giới hạn” rồi trả lại cho các request sau khi quota thực tế đã được khôi phục.
+... to make intent explicit, yet the rule **forbidding storing `429` responses** is already baked into the status specification. This keeps an intermediary cache from storing a "rate limit exceeded" response and serving it to later requests after quota has recovered.
 
-**Không nên lạm dụng `429` để che giấu chính sách truy cập** hoặc trả cho mọi user như một lỗi cache dùng chung. Cần giữ response an toàn và xác định phạm vi hạn mức phù hợp với credentials/quota.
+**Do not abuse `429` to hide access policies** or serve a shared cached error across users. Keep responses safe and scope quotas appropriately to credentials/quotas.
 
-### `408` không phải tín hiệu được tái sử dụng như kết quả tài nguyên
+### `408` Is Not Reusable as a Resource Outcome
 
-`408` **không thuộc nhóm status có thể mặc định được cache theo heuristic freshness** như `404` hoặc `410`. Khi gặp một `408`, client cần xử lý nguyên nhân request chưa hoàn chỉnh, không dùng một bản lỗi cũ để kết luận một URL đang “timeout vĩnh viễn”.
+`408` **is not among the statuses cached by default via heuristic freshness** like `404` or `410`. Upon encountering `408`, clients must address why the request failed to finish sending, never using an old error response to treat a URL as "permanently timing out."
 
-Về mặt chuẩn cache, khả năng lưu những response không được cache mặc định còn phụ thuộc điều kiện tường minh, method và các quy tắc khác. Với API và gateway, gửi `Cache-Control: no-store` khi có body lỗi chứa thông tin riêng hoặc muốn tránh lưu response lỗi thường là lựa chọn thực dụng.
+Under caching standards, whether non-default-cacheable statuses may be stored depends on explicit directives, methods, and other rules. For APIs and gateways, returning `Cache-Control: no-store` when error bodies carry per-request details or to prevent error caching is practical.
 
-### `Cache-Control` không sửa được rate limit
+### `Cache-Control` Does Not Bypass Rate Limits
 
-`Cache-Control: no-cache` của request **không có nghĩa “bỏ qua rate limiter”**. Nó điều khiển cache, không cấp thêm quota. Ngược lại, một `GET` có cache hiệu quả có thể **giảm số request tới origin**, nhưng mức giảm và cách quota được tính tùy tầng thực hiện rate limiting: CDN có thể đếm request trước hoặc sau khi tra cache.
+Request `Cache-Control: no-cache` **does not mean "skip the rate limiter."** It governs caches, not quota grants. Conversely, effective `GET` caching can **reduce traffic hitting the origin**, though how much quota it saves depends on where rate limiting runs: a CDN might count requests before or after cache lookup.
 
-## 11. Phiên bản HTTP và lỗi do kết nối
+## 11. HTTP Versions and Connection Failures
 
-Ngữ nghĩa `408` và `429` nằm ở **HTTP Semantics**, nhưng cách truyền status và cách quản lý kết nối khác nhau.
+The semantics of `408` and `429` belong to **HTTP Semantics**, yet how statuses travel and how connections are managed differ.
 
-| Giao thức | Cách biểu diễn status | Điểm cần chú ý khi phân tích |
+| Protocol | How Status Appears | Errors That Are Not HTTP Statuses |
 |---|---|---|
-| **HTTP/1.1** | Status line, ví dụ `HTTP/1.1 408 Request Timeout` | `Connection: close` có ý nghĩa ở tầng kết nối |
-| **HTTP/2** | Pseudo-header `:status` chứa `408`/`429` | Nhiều stream trên một kết nối; stream reset không đồng nghĩa đã có HTTP `408` |
-| **HTTP/3** | Pseudo-header `:status` trong HTTP/3 frames | Dùng QUIC streams; lỗi transport/stream không tự trở thành `408` |
+| **HTTP/1.1** | Status line, e.g., `HTTP/1.1 408 Request Timeout` | `Connection: close` has connection-level meaning |
+| **HTTP/2** | `:status` pseudo-header holding `408`/`429` | Multiplexed streams on one connection; stream reset does not mean HTTP `408` |
+| **HTTP/3** | `:status` pseudo-header inside HTTP/3 frames | Uses QUIC streams; transport/stream errors do not automatically become `408` |
 
-### Nếu bị ngắt kết nối thì có luôn một status không?
+### If the Connection Drops, Is There Always a Status?
 
-Không. Một kết nối có thể bị reset, đóng hoặc hết timeout trước khi client nhận được response headers. Khi đó công cụ có thể báo `ECONNRESET`, `ETIMEDOUT`, `TimeoutError`, `HttpTimeoutException`, “network error” hoặc thông báo tương tự. **Đây không phải mã trạng thái HTTP**.
+No. A connection can reset, close, or time out before the client receives response headers. Tools may report `ECONNRESET`, `ETIMEDOUT`, `TimeoutError`, `HttpTimeoutException`, "network error," or similar messages. **These are not HTTP status codes.**
 
-Ngược lại, khi client đã nhận được `HTTP/1.1 429 Too Many Requests` hoặc `:status = 429`, thì một HTTP response thực sự đã được tạo và truyền thành công đến tầng client quan sát được, dù việc đọc body của response có thể vẫn lỗi sau đó.
+Conversely, when a client receives `HTTP/1.1 429 Too Many Requests` or `:status = 429`, an actual HTTP response was generated and delivered to the client layer, even if reading the response body fails afterward.
 
-### Phân biệt request timeout, response timeout và idle timeout
+### Distinguishing Request Timeout, Response Timeout, and Idle Timeout
 
 ```text
-Client --(gửi headers/body chậm)--> Server
-                  Server hết thời hạn nhận request -> có thể 408
+Client --(sends headers/body slowly)--> Server
+                  Server exceeds wait limit receiving request -> possible 408
 
-Client --(gửi request đầy đủ)--> Gateway -> Backend
-                  Gateway chờ backend quá lâu -> có thể 504
+Client --(sends full request)--> Gateway -> Backend
+                  Gateway waits too long for backend -> possible 504
 
-Client --(gửi request)--> Network ...
-                  Client tự hết deadline -> có thể không có status HTTP
+Client --(sends request)--> Network ...
+                  Client hits its own deadline -> possibly no HTTP status
 
-Client --(gửi nhiều request nhanh)--> Rate limiter
-                  Quá quota -> có thể 429
+Client --(sends rapid burst)--> Rate limiter
+                  Quota exceeded -> possible 429
 ```
 
-Đây là bốn tình huống quan sát khác nhau. Không chọn `408` chỉ vì một tác vụ xử lý mất lâu, và không chọn `429` chỉ vì hệ thống đang chậm.
+These are four distinct observable events. Never pick `408` just because server processing took long, and never pick `429` just because the system is slow.
 
-## 12. JavaScript Fetch: phân biệt HTTP `408`/`429` và timeout phía client
+## 12. JavaScript Fetch: HTTP `408`/`429` vs. Client-Side Timeouts
 
-Trong browser, **`fetch()` không reject Promise chỉ vì server trả `408` hoặc `429`**. Code nên đọc `response.status`. Promise có thể reject khi kết nối lỗi, request bị hủy, browser chặn response vì CORS hoặc client hết hạn chờ theo `AbortController`.
+In browsers, **`fetch()` does not reject its Promise merely because the server returned `408` or `429`**. Code should inspect `response.status`. Promises reject when networking fails, requests abort, browsers block responses for CORS, or the client cancels via `AbortController`.
 
-### Ví dụ: Retry an toàn với GET và `Retry-After`
+### Example: Safe Retry for `GET` with `Retry-After`
 
-Đoạn mã sau **chỉ áp dụng cho `GET`**, để không tự động tạo tác dụng phụ trùng:
+The snippet below **applies only to `GET`**, avoiding duplicate side effects:
 
 ```js
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -461,17 +461,17 @@ function parseRetryAfter(headerValue, responseDate = null) {
   if (!headerValue) return null;
   const raw = headerValue.trim();
 
-  // Dạng delta-seconds: số nguyên không âm.
+  // delta-seconds form: non-negative integer.
   if (/^\d+$/.test(raw)) {
     return Number(raw) * 1000;
   }
 
-  // Dạng HTTP-date; Date.parse có thể đọc HTTP-date hợp lệ.
+  // HTTP-date form; Date.parse can read valid HTTP-dates.
   const target = Date.parse(raw);
   if (!Number.isFinite(target)) return null;
 
-  // Dùng Date của server nếu có để giảm lệch đồng hồ;
-  // trong production cần xét Age/độ trễ và chính sách client.
+  // Use server Date if available to reduce clock skew;
+  // production code must also factor in Age/latency and client policy.
   const base = responseDate ? Date.parse(responseDate) : Date.now();
   if (!Number.isFinite(base)) return null;
   return Math.max(0, target - base);
@@ -497,8 +497,8 @@ async function getWithRateLimitRetry(url, maxAttempts = 4) {
           response.headers.get('Date'))
       : null;
 
-    // Ví dụ giới hạn thời gian chờ mỗi lần; không hứa retry sẽ thành công.
-    // Jitter dùng cho backoff khi không có Retry-After hợp lệ.
+    // Example per-attempt cap; does not promise retries will succeed.
+    // Jitter is used for backoff when no valid Retry-After is present.
     const exponentialMs = Math.min(30000, 1000 * (2 ** attempt));
     const backoffMs = Math.floor(Math.random() * exponentialMs);
     const waitMs = retryAfter === null
@@ -506,20 +506,20 @@ async function getWithRateLimitRetry(url, maxAttempts = 4) {
       : Math.max(backoffMs, retryAfter);
 
     if (waitMs > 120000) {
-      throw new Error('Thời gian chờ vượt giới hạn ứng dụng');
+      throw new Error('Wait time exceeds application limit');
     }
     await sleep(waitMs);
   }
 
-  throw new Error('Đã dùng hết số lượt thử');
+  throw new Error('Exhausted retry attempts');
 }
 ```
 
-**Giới hạn của ví dụ:** Chưa dùng tổng deadline, `AbortSignal`, queue chia sẻ giữa nhiều request, kiểm soát body stream, handling CORS và jitter theo chính sách cụ thể. Với dạng ngày của `Retry-After`, môi trường production cần tính thêm **`Age`, độ trễ đường truyền và clock skew**; cách dùng `Date` ở đây là giản lược để dạy hai dạng cú pháp.
+**Limitations of this example:** It omits a total deadline, `AbortSignal`, a shared cross-request queue, body stream handling, CORS handling, and policy-specific jitter. For date-form `Retry-After`, production systems must also account for **`Age`, network latency, and clock skew**; using `Date` here is simplified to demonstrate both syntax forms.
 
-Nếu API gửi `Retry-After` cùng `429`, client **không nên tự thử sớm hơn** chỉ vì jitter tạo ra thời gian ngắn hơn. Đoạn code dùng `Math.max` để tránh rút ngắn thời gian chờ server đã gợi ý. Với hệ thống lớn, shared rate limiter tốt hơn việc mỗi request tự chờ theo cách riêng.
+If an API returns `Retry-After` with `429`, the client **should not retry earlier** just because jitter produced a smaller delay. The code uses `Math.max` to avoid shortening the server's advised wait. At scale, a shared rate limiter beats independent per-request waiting.
 
-### Ví dụ: Client tự timeout nhưng không hề thấy `408`
+### Example: Client Times Out Locally Without Ever Seeing `408`
 
 ```js
 async function getWithClientDeadline(url) {
@@ -543,21 +543,21 @@ async function getWithClientDeadline(url) {
 }
 ```
 
-Khi timer 8 giây tự hủy request, client **không tự nhận được một response `408`**. Server có thể vẫn đang xử lý hoặc đã hoàn tất công việc trước khi client hủy; kết quả phụ thuộc tầng mạng và kiến trúc. Nếu code dùng `AbortController` cho `POST`, không mặc định có thể gửi lại an toàn khi bị abort.
+When the 8-second timer aborts the request, the client **does not receive a `408` response**. The server may still be processing or may already have finished before the client aborted; outcome depends on network and architecture. If `AbortController` is used on `POST`, never assume retrying after abort is safe.
 
-### Browser, CORS và response headers
+### Browsers, CORS, and Response Headers
 
-Với request **cross-origin**, JavaScript có thể không đọc được `Retry-After` hoặc các quota headers nếu server chưa expose chúng qua CORS. Ví dụ server có thể cần:
+For **cross-origin** requests, JavaScript cannot read `Retry-After` or quota headers unless the server exposes them via CORS. For example, the server may need:
 
 ```http
 Access-Control-Expose-Headers: Retry-After
 ```
 
-Tương tự, một CORS preflight `OPTIONS` bị từ chối có thể khiến browser **không gửi request chính**, và code chỉ nhận lỗi CORS. CORS không phải cơ chế cấp quota; client vẫn phải thực hiện authentication, authorization và rate limiting theo hợp đồng.
+Similarly, a rejected CORS preflight `OPTIONS` can stop the browser from **sending the main request**, leaving code with only a CORS error. CORS is not a quota mechanism; clients must still handle authentication, authorization, and rate limiting per contract.
 
-## 13. Java `HttpClient`: status so với `HttpTimeoutException`
+## 13. Java `HttpClient`: Status vs. `HttpTimeoutException`
 
-Java 11+ cung cấp `java.net.http.HttpClient`. Ví dụ dưới đây minh họa một request **`GET`** có timeout phía client:
+Java 11+ provides `java.net.http.HttpClient`. The example below illustrates a **`GET`** request with a client-side timeout:
 
 ```java
 import java.net.URI;
@@ -582,222 +582,222 @@ public class RateLimitStatusExample {
 
             int status = response.statusCode();
             if (status == 408) {
-                System.out.println("HTTP 408: server chưa nhận đủ request kịp");
+                System.out.println("HTTP 408: server did not receive full request in time");
             } else if (status == 429) {
                 String wait = response.headers()
                     .firstValue("Retry-After")
-                    .orElse("(không có hướng dẫn)");
+                    .orElse("(no guidance)");
                 System.out.println("HTTP 429, Retry-After: " + wait);
             } else {
                 System.out.println("HTTP status: " + status);
             }
         } catch (HttpTimeoutException ex) {
-            // Timeout do HttpClient quan sát; không có HTTP response để đọc.
-            System.out.println("Timeout phía Java client, không mặc định HTTP 408");
+            // Timeout observed by HttpClient; no HTTP response to read.
+            System.out.println("Java client timeout, do not assume HTTP 408");
         }
     }
 }
 ```
 
-Trong ứng dụng thật, còn phải xử lý các `IOException` khác, lỗi TLS, gián đoạn luồng và các chính sách retry. `HttpTimeoutException` là **ngoại lệ của client**, không phải một `HttpResponse` có status `408`. Cũng không nên đưa toàn bộ access token, cookie hoặc body nhạy cảm vào log phục vụ debug.
+Production apps must also handle other `IOException` cases, TLS errors, thread interruptions, and retry policies. `HttpTimeoutException` is a **client-side exception**, not an `HttpResponse` carrying status `408`. Also never write full access tokens, cookies, or sensitive bodies into debug logs.
 
-## 14. Quan sát bằng `curl` và Developer Tools
+## 14. Observing with `curl` and Developer Tools
 
-Các URL `example.test` chỉ để **minh họa**. Muốn tái hiện `408`/`429` cần có **môi trường test được kiểm soát**; không cố tình gây quá tải dịch vụ thật hoặc làm chậm kết nối của hệ thống không thuộc quyền quản lý.
+`example.test` URLs are **illustrative** only. Reproducing `408`/`429` requires a **controlled test environment**; never intentionally overload production services or throttle connections against systems you do not control.
 
 ```bash
-# Xem HTTP response hiện tại và các headers hướng dẫn quota.
+# View current HTTP response and any quota guidance headers.
 curl -i https://api.example.test/api/products
 
-# Xem chi tiết giao thức, kết nối và các response headers.
+# Inspect protocol, connection, and response header details.
 curl -v https://api.example.test/api/products
 
-# Giới hạn tổng thời gian phía curl; nếu hết hạn có thể là lỗi công cụ,
-# không phải response HTTP 408 từ server.
+# Enforce a total client-side deadline in curl; if expired, it's a tool error,
+# not an HTTP 408 response from the server.
 curl --max-time 8 -i https://api.example.test/api/products
 
-# Khi test upload trong môi trường được phép, quan sát request/response.
+# When testing uploads in a permitted environment, observe request/response.
 curl -v --data-binary @sample.bin \
   -H 'Content-Type: application/octet-stream' \
   https://files.example.test/api/uploads
 ```
 
-`curl --max-time 8` đặt **deadline phía client**. Nếu nó báo lỗi timeout (thường là mã lỗi của `curl`, không phải HTTP status), không được ghi vào log nghiệp vụ rằng server đã trả `408` trừ khi thực sự thấy status response đó.
+`curl --max-time 8` sets a **client-side deadline**. If it reports a timeout error (a `curl` exit code, not an HTTP status), never record in business logs that the server returned `408` unless you actually saw that response status.
 
-### Dùng DevTools phân biệt những gì?
+### What to Distinguish in DevTools?
 
-| Mục quan sát | Khi nghi `408` | Khi nghi `429` |
+| Observation Item | When Suspecting `408` | When Suspecting `429` |
 |---|---|---|
-| **Request Method/URL** | Có upload hoặc request dài/stream không? | Endpoint nào bị gọi quá thường xuyên? |
-| **Request Headers** | `Content-Length`, `Expect`, connection metadata | `Authorization`, API key và headers giới hạn |
-| **Status** | Có `408` thật hay chỉ network error? | Có `429` thật và `Retry-After` không? |
-| **Timing** | Stalled, upload/send, wait, connection closing | Nhiều request dồn trong cửa sổ ngắn? |
-| **Response Headers** | `Connection: close` trên HTTP/1.1 (nếu có) | `Retry-After`, quota metadata (nếu có) |
-| **Response Body** | HTML/JSON/rỗng? | Problem Details giải thích quota? |
-| **Initiator** | Ai bắt đầu request? Có hủy khi chuyển trang? | Polling, vòng lặp fetch, nhiều tab hay retry tự động? |
-| **Gateway/CDN** | Request chưa đến ứng dụng hay chưa đọc đủ? | Giới hạn được áp dụng ở edge hay origin? |
+| **Request Method/URL** | Is there an upload or long/streamed request? | Which endpoint is being called too frequently? |
+| **Request Headers** | `Content-Length`, `Expect`, connection metadata | `Authorization`, API key, and rate-limited headers |
+| **Status** | Is there an actual `408`, or just a network error? | Is there an actual `429` and `Retry-After`? |
+| **Timing** | Stalled, upload/send, wait, connection closing | Burst of many requests in a short window? |
+| **Response Headers** | `Connection: close` on HTTP/1.1 (if present) | `Retry-After`, quota metadata (if present) |
+| **Response Body** | HTML/JSON/empty? | Problem Details explaining quota? |
+| **Initiator** | Who triggered the request? Aborted on navigation? | Polling, fetch loop, multiple tabs, or auto-retries? |
+| **Gateway/CDN** | Request never reached app or wasn't fully read? | Was limit enforced at edge or origin? |
 
-Một `429` từ API gateway có thể không xuất hiện trong log handler ứng dụng vì request bị chặn **trước khi đến ứng dụng**. Một `408` do reverse proxy phát cũng có thể không xuất hiện ở backend. Hãy dùng correlation/request ID và log các tầng (không lộ credential) để xác định nơi tạo status.
+A `429` from an API gateway may not show up in application handler logs because the request was rejected **before reaching the app**. A `408` emitted by a reverse proxy might likewise never appear in backend logs. Use correlation/request IDs and multi-tier logs (redacting credentials) to pinpoint which tier emitted the status.
 
-### Hai sơ đồ thời gian
+### Two Sequence Timelines
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as HTTP Server
     C->>S: POST /upload + headers
-    C->>S: Gửi một phần body
-    Note over C,S: Client chậm / chưa gửi đủ trước deadline của server
+    C->>S: Send partial body
+    Note over C,S: Client slow / incomplete before server deadline
     S-->>C: 408 Request Timeout
-    Note over S: HTTP/1.1 có thể Connection: close
+    Note over S: HTTP/1.1 may include Connection: close
 ```
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant R as Rate limiter / API
-    C->>R: GET /items (nhiều lần)
-    R-->>C: 200 OK (khi còn quota)
-    C->>R: GET /items tiếp theo
+    C->>R: GET /items (many times)
+    R-->>C: 200 OK (while within quota)
+    C->>R: Next GET /items
     R-->>C: 429 + Retry-After: 30
-    Note over C: Giảm nhịp, chờ và điều phối retry
-    C->>R: GET /items sau thời gian thích hợp
-    R-->>C: 200 hoặc 429 tùy quota hiện tại
+    Note over C: Slow down, wait, and coordinate retry
+    C->>R: GET /items after appropriate delay
+    R-->>C: 200 or 429 depending on current quota
 ```
 
-## 15. Thiết kế server: timeout và rate limit là hai chính sách riêng
+## 15. Server Design: Timeouts and Rate Limits Are Separate Policies
 
-### Timeout khi nhận request
+### Request Receive Timeouts
 
-Server/gateway nên có giới hạn thời gian nhận headers/body để ngăn kết nối treo hoặc hành vi gửi chậm kéo dài. Tuy nhiên, cấu hình quá ngắn có thể gây lỗi cho **mạng di động, upload tệp lớn hoặc client ở xa**.
+Servers/gateways should cap header/body read times to guard against hung connections or slowloris-style transfers. However, overly aggressive timeouts can break **mobile networks, large uploads, or distant clients**.
 
-Một số nguyên tắc triển khai:
+Implementation guidelines:
 
-1. Đặt giới hạn **có chủ đích** cho header read timeout, body read timeout và keep-alive idle timeout; phân biệt từng loại.
-2. Xem xét **kích thước upload và tốc độ truyền thực tế** trước khi chọn deadline.
-3. Khi trả `408`, tuân thủ hành vi connection của phiên bản HTTP; với HTTP/1.1 cân nhắc `Connection: close`.
-4. Giới hạn tài nguyên để chống kết nối gửi headers/body quá chậm, nhưng đừng biến mọi trễ do xử lý backend thành `408`.
-5. Ghi nhận request ID, trạng thái đã nhận đủ headers/body hay chưa, thời điểm đóng kết nối và tầng tạo response.
+1. Set **deliberate** limits for header read timeout, body read timeout, and keep-alive idle timeout; keep them distinct.
+2. Account for **upload sizes and real transfer speeds** before picking deadlines.
+3. When returning `408`, honor the HTTP version's connection behavior; on HTTP/1.1 consider `Connection: close`.
+4. Cap resources against slow header/body sends, yet do not turn slow backend processing into `408`.
+5. Log request ID, whether headers/body finished arriving, connection close timestamp, and which tier generated the response.
 
-### Chính sách rate limiting cho `429`
+### Rate-Limiting Policy for `429`
 
-Một server có thể dùng **token bucket** hoặc **sliding window** để điều phối quota. Tài liệu API nên nêu:
+A server can use a **token bucket** or **sliding window** to enforce quotas. API docs should state:
 
-- **Đối tượng chịu giới hạn:** user, tổ chức, token, IP, endpoint, region hay kết hợp.
-- **Phạm vi thời gian:** request/giây, request/phút, quota/ngày hoặc giới hạn đồng thời.
-- **Cách phản hồi:** Khi nào trả `429`, có `Retry-After`/quota metadata không, format lỗi nào được dùng.
-- **Khả năng chịu lỗi:** Quota được lưu/đồng bộ thế nào nếu nhiều gateway hoặc vùng địa lý.
-- **Hành vi an toàn:** Tránh để quota metadata tiết lộ token hoặc thông tin tài khoản khác.
+- **Subject being limited:** user, organization, token, IP, endpoint, region, or a combination.
+- **Time window:** requests/second, requests/minute, daily quota, or concurrency cap.
+- **Response behavior:** when `429` triggers, whether `Retry-After`/quota metadata is sent, and error format used.
+- **Fault tolerance:** how quotas are stored/synchronized across multiple gateways or regions.
+- **Safety:** prevent quota metadata from leaking tokens or other accounts' info.
 
-Đừng đơn giản tin `X-Forwarded-For` do một client bất kỳ gửi để quyết định quota theo IP; chỉ sử dụng thông tin forwarded từ **proxy đáng tin cậy** theo kiến trúc hệ thống. Đồng thời, nếu cả tổ chức dùng chung quota, nên giúp ứng dụng client nhận ra **giới hạn dùng chung** để không để các worker cạnh tranh và retry liên tục.
+Never blindly trust a client-supplied `X-Forwarded-For` header to rate-limit by IP; only trust forwarded headers from **trusted proxies** per your architecture. Also, if an entire organization shares one quota, expose **shared limit** signals clearly so client workers do not compete and retry in a loop.
 
-### Khi nào server nên dùng `503` thay vì `429`?
+### When Should a Server Use `503` Instead of `429`?
 
-Nếu một client đã vượt **quota/tần suất được áp dụng cho nó**, `429` mô tả rõ vấn đề. Nếu dịch vụ **không thể phục vụ tạm thời vì quá tải hoặc bảo trì**, `503` thường truyền đạt chính xác hơn. Cả hai có thể có `Retry-After`, nhưng chúng **không cùng ngữ nghĩa**. Một server có thể áp dụng nhiều lớp kiểm soát và chọn status theo nguyên nhân thực tế tại tầng phát response.
+If a client exceeded **its applied quota/rate limit**, `429` clearly describes the issue. If the service **is temporarily unable to serve traffic due to overload or maintenance**, `503` usually communicates that more accurately. Both can include `Retry-After`, yet they **do not share the same meaning**. A server may enforce multiple control layers and choose the status matching the actual cause at the responding tier.
 
-## 16. Những hiểu nhầm phổ biến
+## 16. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “`408` là client chờ response quá lâu.” | `408` nói server **không nhận đủ request message** trong thời gian chờ; chờ upstream có thể là `504`. |
-| “Mọi timeout trong `fetch` hoặc `curl` đều là HTTP `408`.” | Timeout phía client có thể **không có HTTP response** nào. |
-| “`408` và `429` đều do server quá tải.” | `408` liên quan quá trình nhận request; `429` liên quan vượt tần suất/quota. |
-| “`429` nghĩa là request JSON hỏng.” | JSON sai cú pháp thường liên quan `400`; `429` là giới hạn request. |
-| “Nhận `429` phải retry ngay để lấy kết quả nhanh.” | Cần **giảm nhịp**, tuân thủ `Retry-After` và có giới hạn retry. |
-| “`429` lúc nào cũng có `Retry-After`.” | Header này **tùy chọn**, dù rất hữu ích. |
-| “`Retry-After: 60` là 60 mili-giây.” | Nó là **60 giây**, không phải mili-giây. |
-| “Có `Retry-After` thì chắc chắn hết giờ chờ sẽ thành công.” | Không có bảo đảm; quota và trạng thái hệ thống có thể tiếp tục thay đổi. |
-| “`Retry-After` chỉ xuất hiện cùng `429`.” | Cũng có thể xuất hiện với `503` và những status khác theo ngữ nghĩa HTTP. |
-| “Tăng số kết nối song song sẽ vượt qua `429`.” | Có thể làm giới hạn bị chạm sớm hơn và tăng tải. |
-| “`POST` gặp lỗi thì cứ gửi lại cùng body.” | `POST` không mặc định idempotent; retry có thể tạo giao dịch/tác vụ trùng. |
-| “`GET` idempotent nên retry vô hạn cũng ổn.” | Vẫn cần giới hạn thời gian, số lần, quota và backoff. |
-| “`429` có thể lưu trong cache để giảm tải.” | RFC 6585 quy định **response `429` không được lưu**. |
-| “`Connection: close` phải có trong `408` HTTP/2.” | Connection-specific header không dùng như HTTP/1.1 trong HTTP/2/3. |
-| “Một server luôn phát `408` trước khi đóng socket idle.” | Có thể đóng mà client không đọc được status; phụ thuộc triển khai. |
-| “`Expect: 100-continue` bảo đảm server đã đồng ý xử lý toàn bộ request.” | `100 Continue` chỉ là phản hồi trung gian, không bảo đảm kết quả cuối. |
-| “`429` từ gateway chắc sẽ có trong application logs.” | Gateway có thể từ chối trước khi request vào ứng dụng. |
+| "`408` means the client waited too long for a response." | `408` means the server **did not receive the full request message** within its wait time; waiting on upstream is typically `504`. |
+| "Every timeout in `fetch` or `curl` is HTTP `408`." | Client-side timeouts may have **no HTTP response** at all. |
+| "`408` and `429` are both due to server overload." | `408` involves receiving the request; `429` involves exceeding rate/quota limits. |
+| "`429` means the JSON request is broken." | Malformed JSON relates to `400`; `429` is request rate limiting. |
+| "Upon seeing `429`, retry immediately to get a result fast." | You must **slow down**, honor `Retry-After`, and cap retries. |
+| "`429` always includes `Retry-After`." | This header is **optional**, though very helpful. |
+| "`Retry-After: 60` means 60 milliseconds." | It means **60 seconds**, not milliseconds. |
+| "Having `Retry-After` guarantees the request succeeds once the timer expires." | No guarantee; quotas and system load can still change. |
+| "`Retry-After` appears only with `429`." | It can also appear with `503` and other statuses per HTTP semantics. |
+| "Adding more parallel connections bypasses `429`." | It hits the limit even sooner and increases load. |
+| "If `POST` errors out, just resend the same body." | `POST` is not idempotent by default; retrying can create duplicate transactions/jobs. |
+| "`GET` is idempotent, so infinite retries are fine." | You still need caps on duration, attempts, quota, and backoff. |
+| "`429` can be cached to reduce load." | RFC 6585 mandates **never storing `429` responses**. |
+| "`Connection: close` must appear in HTTP/2 `408` error responses." | Connection-specific headers are not used like HTTP/1.1 in HTTP/2/3. |
+| "A server always emits `408` before closing an idle socket." | It may close without the client reading any status; depends on implementation. |
+| "`Expect: 100-continue` guarantees the server agreed to process the whole request." | `100 Continue` is only an interim notice, not a guarantee of final success. |
+| "`429` from a gateway always appears in application logs." | The gateway can reject before the request reaches the application. |
 
-## 17. Bài tập tình huống và đáp án
+## 17. Scenario Exercises and Answers
 
-**Tình huống 1 — Upload quá chậm.** Client gửi headers `POST /upload`, nhưng sau 20 giây server vẫn chưa nhận đủ body và đã hết thời gian chờ nhận request. Nếu server gửi response, mã nào phù hợp?
+**Scenario 1 — Upload too slow.** Client sends `POST /upload` headers, yet after 20 seconds the server still has not received the full body and hits its receive deadline. If the server sends a response, which code fits?
 
-**Đáp án:** **`408 Request Timeout`**, vì server không nhận được thông điệp request hoàn chỉnh trong thời gian nó chờ. Nếu nguyên nhân là **vượt kích thước**, `413` mới phù hợp hơn.
+**Answer:** **`408 Request Timeout`**, because the server did not receive a complete request message within its wait time. If the cause were **exceeding size**, `413` would fit instead.
 
-**Tình huống 2 — Vượt quota theo token.** API cho phép 60 request/phút/token, client gửi 100 request trong 10 giây. Server từ chối request tiếp theo. Mã nào?
+**Scenario 2 — Exceeding token quota.** API allows 60 req/min/token; client sends 100 requests in 10 seconds. Server rejects the next request. Which code?
 
-**Đáp án:** **`429 Too Many Requests`**. Client nên giảm tốc độ, tuân thủ `Retry-After` nếu có và giới hạn số lần retry.
+**Answer:** **`429 Too Many Requests`**. The client should throttle down, honor `Retry-After` if present, and cap retries.
 
-**Tình huống 3 — Nhầm timeout.** Java `HttpClient` ném `HttpTimeoutException` khi chờ response 8 giây. Có thể ghi “HTTP 408” vào hệ thống monitor không?
+**Scenario 3 — Confusing timeouts.** Java `HttpClient` throws `HttpTimeoutException` after waiting 8 seconds for a response. Can monitoring log "HTTP 408"?
 
-**Đáp án:** **Không.** Đây là timeout phía client và có thể chưa nhận được status code HTTP nào. Cần phân loại riêng network/client timeout.
+**Answer:** **No.** That is a client-side timeout and no HTTP status may have been received. Categorize network/client timeouts separately.
 
-**Tình huống 4 — Gateway chờ backend.** Client đã gửi request đầy đủ. Gateway đợi backend 30 giây, không nhận được response và quyết định timeout. `408` hay `504`?
+**Scenario 4 — Gateway waiting on backend.** Client sent a complete request. Gateway waits 30 seconds for backend, gets no response, and times out. `408` or `504`?
 
-**Đáp án:** Thường là **`504 Gateway Timeout`**, vì vấn đề ở việc gateway **không nhận response upstream** kịp thời, không phải client gửi request chưa hoàn chỉnh.
+**Answer:** Usually **`504 Gateway Timeout`**, because the gateway **failed to get a timely upstream response**, not because the client sent an incomplete request.
 
-**Tình huống 5 — `Retry-After` theo giây.** Server trả `429` cùng `Retry-After: 45`. Client nên hiểu giá trị đó thế nào?
+**Scenario 5 — `Retry-After` in seconds.** Server returns `429` with `Retry-After: 45`. How should the client interpret it?
 
-**Đáp án:** Hướng dẫn chờ **45 giây** trước khi thử lại, không phải 45 mili-giây. Không bảo đảm lần sau chắc thành công.
+**Answer:** Guidance to wait **45 seconds** before retrying, not 45 milliseconds. Does not guarantee the next attempt succeeds.
 
-**Tình huống 6 — `Retry-After` theo HTTP-date.** Response có `Date: Sun, 29 Nov 2026 09:00:00 GMT` và `Retry-After: Sun, 29 Nov 2026 09:03:00 GMT`. Mức chờ theo server là bao lâu?
+**Scenario 6 — `Retry-After` as HTTP-date.** Response has `Date: Sun, 29 Nov 2026 09:00:00 GMT` and `Retry-After: Sun, 29 Nov 2026 09:03:00 GMT`. What is the server's wait guidance?
 
-**Đáp án:** Khoảng **3 phút** theo các mốc thời gian đã cung cấp, trước khi xét độ trễ và sai lệch đồng hồ.
+**Answer:** Roughly **3 minutes** based on the provided timestamps, before accounting for latency and clock skew.
 
-**Tình huống 7 — Không có `Retry-After`.** Server trả `429` mà không có header chờ. Có nên gửi lại tức thì 100 lần?
+**Scenario 7 — Missing `Retry-After`.** Server returns `429` without a wait header. Should the client immediately retry 100 times?
 
-**Đáp án:** **Không.** Cần backoff, jitter, giới hạn retry và điều phối quota; nên xem tài liệu API để biết chính sách.
+**Answer:** **No.** Apply backoff, jitter, retry limits, and quota coordination; check API docs for policy.
 
-**Tình huống 8 — Retry tạo trùng đơn hàng.** Client `POST /orders`, mất kết nối trước khi nhận response, rồi gửi lại cùng body. Có thể tạo hai đơn không?
+**Scenario 8 — Retrying duplicates an order.** Client calls `POST /orders`, loses connectivity before receiving the response, and resends the same body. Can two orders be created?
 
-**Đáp án:** **Có thể.** Nếu request đầu đã được xử lý, request thứ hai có thể tạo thêm đơn. Dùng idempotency key hoặc cơ chế tra cứu theo hợp đồng API; không lấy sự vắng mặt của HTTP status làm bằng chứng chưa xử lý.
+**Answer:** **Yes.** If the first request ran, the second can create a duplicate order. Use an idempotency key or lookup mechanism per API contract; never treat an absent HTTP status as proof the request didn't run.
 
-**Tình huống 9 — Rate limit theo tổ chức.** Năm worker dùng cùng token hoặc quota tổ chức và đều retry sau `429`. Vì sao mỗi worker có backoff mà vẫn có thể gây quá tải?
+**Scenario 9 — Organization-wide rate limit.** Five workers share one token or org quota and all retry after `429`. Why can they still overload the service even if each backs off?
 
-**Đáp án:** Vì quota **được chia sẻ**; các worker không phối hợp có thể đồng loạt thử lại. Cần rate limiter/queue dùng chung và jitter.
+**Answer:** Because the quota is **shared**; uncoordinated workers can all retry simultaneously. Use a shared rate limiter/queue and jitter.
 
-**Tình huống 10 — Trình duyệt báo CORS.** Network có thể cho thấy response `429`, nhưng JavaScript `fetch()` bị reject và không đọc được `Retry-After`. Có thể chỉ kiểm tra `response.status` trong mã không?
+**Scenario 10 — Browser reports CORS.** Network tab shows `429`, yet JavaScript `fetch()` rejects and cannot read `Retry-After`. Can code just inspect `response.status`?
 
-**Đáp án:** **Không** nếu browser chưa cho ứng dụng truy cập response. Cần cấu hình CORS cho response lỗi, expose header khi phù hợp và xử lý riêng lỗi mạng/policy.
+**Answer:** **No**, if the browser denies app access to the response. Configure CORS on error responses, expose headers where needed, and handle network/policy failures separately.
 
-**Tình huống 11 — `Expect: 100-continue`.** Client muốn upload 50 MiB, server biết token đã vượt quota từ request headers. Có nhất thiết phải gửi `100 Continue` trước rồi mới `429`?
+**Scenario 11 — `Expect: 100-continue`.** Client wants to upload 50 MiB, and server sees from headers that the token already exceeded quota. Must it send `100 Continue` before `429`?
 
-**Đáp án:** **Không.** Server có thể gửi response cuối `429` sớm để từ chối mà không cần yêu cầu client tiếp tục truyền toàn bộ body.
+**Answer:** **No.** The server can emit a final `429` early to reject without asking the client to transmit the full body.
 
-**Tình huống 12 — Cache nhận `429`.** Một shared cache muốn lưu response `429` để trả cho request khác trong 30 giây. Có đúng chuẩn không?
+**Scenario 12 — Cache receives `429`.** A shared cache wants to store a `429` response and serve it to other requests for 30 seconds. Is that compliant?
 
-**Đáp án:** **Không.** RFC 6585 quy định response `429` **không được lưu bởi cache**.
+**Answer:** **No.** RFC 6585 mandates that `429` responses **must not be stored by caches**.
 
-**Tình huống 13 — HTTP/2 stream bị reset.** Client gửi request HTTP/2 rồi nhận lỗi stream reset trước khi có `:status`. Có thể khẳng định server đã trả `408`?
+**Scenario 13 — HTTP/2 stream reset.** Client sends an HTTP/2 request and gets a stream reset before `:status` arrives. Can we assert the server returned `408`?
 
-**Đáp án:** **Không.** Có thể không có HTTP response nào; cần phân tích stream/connection và log gateway.
+**Answer:** **No.** There may be no HTTP response at all; inspect stream/connection failures and gateway logs.
 
-**Tình huống 14 — Phân biệt rate limit và kích thước.** Client chỉ gửi một upload 500 MiB, giới hạn endpoint 10 MiB, dù chưa vượt giới hạn request/phút. Mã phù hợp hơn `429` là gì?
+**Scenario 14 — Distinguishing rate limit vs. payload size.** Client sends a single 500 MiB upload where the endpoint limit is 10 MiB, well within req/min limits. Which code fits better than `429`?
 
-**Đáp án:** **`413 Content Too Large`**, vì lỗi nằm ở **kích thước nội dung request**, không phải tần suất.
+**Answer:** **`413 Content Too Large`**, because the failure is **request content size**, not request frequency.
 
-## 18. Checklist xử lý thực tế
+## 18. Practical Handling Checklist
 
-Khi thấy một request thất bại, đi theo thứ tự:
+When a request fails, go in order:
 
-1. **Có nhận HTTP response không?** Nếu chỉ có DNS/TLS/timeout/connection reset, không tự gán `408` hoặc `429`.
-2. **Đọc đúng status:** `408` là request chưa nhận đủ kịp; `429` là giới hạn tần suất/quota.
-3. **Kiểm tra URL và method:** Request nào thất bại, có `POST`/`PATCH` tạo tác dụng phụ không?
-4. **Đọc request headers/body:** `Content-Length`, `Expect`, body streaming, token và loại request liên quan.
-5. **Đọc response headers:** `Retry-After` và quota metadata với `429`; `Connection: close` khi `408` trên HTTP/1.1 nếu có.
-6. **Xác định tầng phát status:** Browser, CDN, WAF, gateway hay ứng dụng? Có log/correlation ID không?
-7. **Chọn hành động client:** Chờ/backoff khi `429`; điều tra truyền request/connection khi `408`; không retry mù quáng.
-8. **Bảo vệ dữ liệu và trạng thái:** Với request ghi, dùng idempotency hoặc kiểm tra kết quả khi hợp đồng cho phép; giới hạn retry cả số lần lẫn tổng thời gian.
-9. **Xét cache/CORS/HTTP version:** `429` không được cache; browser có thể không đọc được headers nếu CORS không expose; HTTP/2/3 dùng `:status`.
-10. **Theo dõi chỉ số tách biệt:** Số `408`, số `429`, timeout phía client, `504` upstream, lượng retry và tỷ lệ thành công sau retry là những chỉ số khác nhau.
+1. **Was an HTTP response received?** If only DNS/TLS/timeout/connection reset occurred, do not assign `408` or `429`.
+2. **Read the exact status:** `408` means full request didn't arrive in time; `429` means rate/quota limit exceeded.
+3. **Check URL and method:** Which request failed, and is it a side-effecting `POST`/`PATCH`?
+4. **Inspect request headers/body:** `Content-Length`, `Expect`, streaming body, tokens, and request type.
+5. **Inspect response headers:** `Retry-After` and quota metadata on `429`; `Connection: close` on HTTP/1.1 `408` if present.
+6. **Pinpoint which tier emitted the status:** Browser, CDN, WAF, gateway, or application? Check logs/correlation IDs.
+7. **Pick client action:** Wait/backoff on `429`; check request transmission/connection on `408`; never blindly retry.
+8. **Protect data and state:** For writes, use idempotency or check outcomes when supported; bound both attempt count and total duration.
+9. **Account for cache/CORS/HTTP version:** `429` must not be cached; browsers cannot read headers unless exposed via CORS; HTTP/2/3 use `:status`.
+10. **Track separate metrics:** `408` count, `429` count, client timeouts, upstream `504`s, retry volume, and post-retry success rate are distinct signals.
 
-**Kết luận:** `408 Request Timeout` cho biết server **không nhận đủ request kịp thời**; `429 Too Many Requests` cho biết **lưu lượng gửi vượt giới hạn được áp dụng**. Phân biệt đúng nguyên nhân giúp client quyết định **có nên thử lại, chờ bao lâu, có cần giảm tải hay sửa luồng kết nối**, đồng thời tránh tạo tác vụ trùng và giảm nguy cơ làm hệ thống quá tải hơn.
+**Conclusion:** `408 Request Timeout` indicates the server **did not receive the complete request in time**; `429 Too Many Requests` indicates **traffic exceeded the applied limit**. Separating their causes lets clients decide **whether to retry, how long to wait, whether to shed load, or how to fix connection streaming**, preventing duplicate operations and avoiding worsening overload.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — `408 Request Timeout](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.9): ý nghĩa request không được nhận đủ trong thời gian chờ và hướng dẫn kết nối HTTP/1.1.
-- [RFC 6585 — `429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): ngữ nghĩa rate limiting, `Retry-After` và quy tắc không lưu cache.
-- [RFC 9110 — Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3): hai dạng giá trị delta-seconds và HTTP-date.
-- [RFC 9110 — `503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4) và [`504 Gateway Timeout](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.5): phân biệt dịch vụ tạm thời không sẵn sàng và gateway chờ upstream.
-- [RFC 9110 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2): tác động của method khi thử lại request.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cơ chế cache, freshness và các hạn chế lưu response.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): cách biểu diễn thông tin lỗi có cấu trúc trong API.
+- [RFC 9110 — `408 Request Timeout`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.9): meaning of incomplete request receipt within wait time and HTTP/1.1 connection guidance.
+- [RFC 6585 — `429 Too Many Requests`](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): rate limiting semantics, `Retry-After`, and cache storage prohibition.
+- [RFC 9110 — Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3): delta-seconds and HTTP-date formats.
+- [RFC 9110 — `503 Service Unavailable`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4) and [`504 Gateway Timeout`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.5): distinguishing temporary service unavailability from gateway upstream timeouts.
+- [RFC 9110 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2): method implications when retrying requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): caching mechanisms, freshness, and response storage limits.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): representing structured error details in APIs.

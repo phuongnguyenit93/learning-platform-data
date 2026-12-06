@@ -1,38 +1,38 @@
-# Vai trò của JavaType và TypeFactory
+# Role of JavaType and TypeFactory
 
-Khi Jackson deserialize JSON vào một kiểu Java đơn giản như `User.class`, ta có thể truyền trực tiếp đối tượng `Class`. Nhưng với kiểu generic lồng nhau như `Map<String, List<User>>`, `List<User>` hoặc `ApiResponse<Page<User>>`, `Class` không đủ để mô tả toàn bộ kiểu dữ liệu. Java xóa phần lớn thông tin generic ở runtime, nên `List.class` chỉ cho biết đây là một danh sách, không cho biết phần tử phải là `User`.
+When Jackson deserializes JSON into a simple Java type such as `User.class`, you can pass the `Class` object directly. However, for nested generic types like `Map<String, List<User>>`, `List<User>`, or `ApiResponse<Page<User>>`, `Class` is not enough to describe the entire data type. Java erases most generic information at runtime, so `List.class` only indicates that it is a list, not that its elements must be `User`.
 
-Jackson giải quyết vấn đề này bằng hai thành phần: **`JavaType`** và **`TypeFactory`**.
+Jackson solves this problem with two components: **`JavaType`** and **`TypeFactory`**.
 
-- `JavaType` là mô tả kiểu dữ liệu mà Jackson dùng trong quá trình serialize và deserialize. Nó có thể chứa raw class, generic bindings, kiểu phần tử, kiểu key/value và quan hệ kế thừa.
-- `TypeFactory` tạo các mô tả `JavaType` từ `Class`, `Type`, `TypeReference` hoặc từ những kiểu thành phần khác đã được xây dựng.
+- `JavaType` is the data type description that Jackson uses during serialization and deserialization. It can hold the raw class, generic bindings, element type, key/value types, and inheritance relationships.
+- `TypeFactory` creates `JavaType` descriptions from `Class`, `Type`, `TypeReference`, or other previously constructed component types.
 
-`ObjectMapper` sử dụng `JavaType` để biết cần chuyển JSON thành kiểu Java nào. Nói cách khác, `TypeFactory` xây dựng thông tin kiểu, `JavaType` giữ thông tin đó, còn `ObjectMapper` dùng nó để thực hiện data binding.
+`ObjectMapper` uses `JavaType` to know which Java type to convert JSON into. In other words, `TypeFactory` builds the type information, `JavaType` holds that information, and `ObjectMapper` uses it to perform data binding.
 
-## 1. Vì sao Class không đủ cho generic?
+## 1. Why Is Class Not Enough for Generics?
 
-Với một kiểu không generic, ta có thể truyền trực tiếp class:
+For a non-generic type, you can pass the class directly:
 
 ```java
 User user = mapper.readValue(json, User.class);
 ```
 
-Nhưng Java không cho phép viết `List<User>.class`:
+But Java does not allow writing `List<User>.class`:
 
 ```java
-// Không hợp lệ trong Java:
+// Invalid in Java:
 List<User>.class
 ```
 
-Nếu truyền `List.class`, Jackson chỉ biết đích là một `List` mà không có thông tin phần tử là `User`:
+If `List.class` is passed, Jackson only knows the target is a `List` without knowing the elements are `User`:
 
 ```java
 List users = mapper.readValue(json, List.class);
 ```
 
-Khi JSON chứa object, các phần tử có thể được đọc thành cấu trúc Map/List tổng quát (thường là `LinkedHashMap` và `ArrayList` theo cấu hình mặc định). Chúng không tự trở thành `User` chỉ vì dữ liệu có các field trùng với lớp đó.
+When JSON contains objects, the elements may be read into generic Map/List structures (usually `LinkedHashMap` and `ArrayList` under default configuration). They do not automatically become `User` simply because the data has fields matching that class.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 [
@@ -41,41 +41,41 @@ Ví dụ JSON:
 ]
 ```
 
-Nếu muốn kết quả là `List<User>`, Jackson phải nhận được cả raw type `List` lẫn kiểu phần tử `User`. `JavaType` cung cấp cách mô tả đầy đủ đó tại runtime.
+If you want the result to be `List<User>`, Jackson must receive both the raw type `List` and the element type `User`. `JavaType` provides a way to describe this completely at runtime.
 
-## 2. JavaType là gì?
+## 2. What Is JavaType?
 
-`JavaType` thuộc Jackson Databind và đại diện cho kiểu dữ liệu đã được phân giải. Nó không phải object chứa dữ liệu JSON và cũng không phải một collection thực tế. Đây là metadata mô tả kiểu mà Jackson cần để chọn deserializer, serializer và cách xử lý các thành phần con.
+`JavaType` belongs to Jackson Databind and represents a resolved data type. It is neither an object holding JSON data nor an actual collection. It is metadata describing the type that Jackson needs in order to choose deserializers, serializers, and how to handle child components.
 
-Ví dụ, một `JavaType` có thể mô tả:
+For example, a `JavaType` can describe:
 
-- `User` — một lớp Java thông thường.
-- `List<User>` — collection có phần tử là `User`.
-- `Map<String, User>` — map có key là `String` và value là `User`.
-- `Map<String, List<User>>` — map có value là danh sách `User`.
-- `ApiResponse<Page<User>>` — một kiểu generic lồng nhau nhiều cấp.
+- `User` — a regular Java class.
+- `List<User>` — a collection whose elements are `User`.
+- `Map<String, User>` — a map with `String` keys and `User` values.
+- `Map<String, List<User>>` — a map whose values are lists of `User`.
+- `ApiResponse<Page<User>>` — a multi-level nested generic type.
 
-Với kiểu collection, Jackson cần biết content type. Với map, Jackson cần cả key type và value/content type. Với generic wrapper, Jackson cần biết kiểu được truyền vào từng tham số generic.
+For collection types, Jackson needs to know the content type. For maps, Jackson needs both the key type and the value/content type. For generic wrappers, Jackson needs to know the type passed to each generic parameter.
 
-### 2.1. Các thông tin thường đọc từ JavaType
+### 2.1. Information Commonly Read from JavaType
 
-Một số phương thức hữu ích:
+Some useful methods:
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| `getRawClass()` | Lớp Java gốc, ví dụ `List.class` hoặc `Map.class`. |
-| `getRawClass().getName()` | Tên đầy đủ của raw class. |
-| `hasGenericTypes()` | Kiểu có thông tin generic hay không. |
-| `containedTypeCount()` | Số kiểu tham số được chứa trong kiểu hiện tại. |
-| `containedType(index)` | Kiểu tham số generic tại vị trí được chỉ định. |
-| `getContentType()` | Kiểu phần tử của collection/array hoặc kiểu value của một số kiểu chứa. |
-| `getKeyType()` | Kiểu key của map-like type. |
-| `isCollectionLikeType()` | Kiểm tra kiểu có được Jackson xem là collection-like hay không. |
-| `isMapLikeType()` | Kiểm tra kiểu có được Jackson xem là map-like hay không. |
-| `isArrayType()` | Kiểm tra kiểu là array. |
-| `isReferenceType()` | Kiểm tra kiểu thuộc nhóm reference type được Jackson nhận diện. |
+| `getRawClass()` | The underlying Java class, such as `List.class` or `Map.class`. |
+| `getRawClass().getName()` | The fully qualified name of the raw class. |
+| `hasGenericTypes()` | Whether the type has generic information. |
+| `containedTypeCount()` | Number of type parameters contained in the current type. |
+| `containedType(index)` | The generic type parameter at the specified index. |
+| `getContentType()` | The element type of a collection/array or the value type of certain container types. |
+| `getKeyType()` | The key type of a map-like type. |
+| `isCollectionLikeType()` | Checks whether Jackson treats the type as collection-like. |
+| `isMapLikeType()` | Checks whether Jackson treats the type as map-like. |
+| `isArrayType()` | Checks whether the type is an array. |
+| `isReferenceType()` | Checks whether the type belongs to reference types recognized by Jackson. |
 
-Ví dụ kiểm tra kiểu collection:
+Example checking a collection type:
 
 ```java
 JavaType userListType = mapper.getTypeFactory()
@@ -86,7 +86,7 @@ System.out.println(userListType.getContentType().getRawClass());
 System.out.println(userListType.isCollectionLikeType());
 ```
 
-Với map:
+For a map:
 
 ```java
 JavaType userMapType = mapper.getTypeFactory()
@@ -96,38 +96,38 @@ System.out.println(userMapType.getKeyType().getRawClass());
 System.out.println(userMapType.getContentType().getRawClass());
 ```
 
-Không nên dùng `getRawClass()` một mình để kết luận kiểu generic đầy đủ. Với `List<User>` và `List<Order>`, raw class đều là `List.class`; điểm khác biệt nằm ở generic/content type.
+Do not use `getRawClass()` alone to infer a full generic type. For both `List<User>` and `List<Order>`, the raw class is `List.class`; the difference lies in the generic/content type.
 
-## 3. TypeFactory làm nhiệm vụ gì?
+## 3. What Does TypeFactory Do?
 
-`TypeFactory` là thành phần tạo `JavaType`. Trong ứng dụng dùng Jackson, cách thông thường là lấy factory từ mapper đang sử dụng:
+`TypeFactory` is the component that creates `JavaType` instances. In an application using Jackson, the standard way is to obtain the factory from the mapper in use:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 TypeFactory typeFactory = mapper.getTypeFactory();
 ```
 
-Sử dụng factory của mapper giúp việc xây dựng kiểu thống nhất với cấu hình type resolution mà mapper đang dùng. Khi ứng dụng dùng một mapper được framework cấu hình, hãy lấy `TypeFactory` từ chính mapper đó thay vì tự tạo một mapper mặc định khác.
+Using the mapper's factory keeps type construction consistent with the type resolution configuration the mapper is using. When an application uses a framework-configured mapper, obtain `TypeFactory` from that mapper rather than creating a separate default mapper.
 
-### 3.1. Tạo JavaType từ một Class
+### 3.1. Creating a JavaType from a Class
 
-Với kiểu không generic:
+For non-generic types:
 
 ```java
 JavaType userType = mapper.getTypeFactory().constructType(User.class);
 ```
 
-Sau đó dùng kiểu này với `ObjectMapper`:
+Then use this type with `ObjectMapper`:
 
 ```java
 User user = mapper.readValue(json, userType);
 ```
 
-Với kiểu đơn giản, truyền `User.class` trực tiếp thường ngắn gọn hơn. `constructType()` hữu ích khi chương trình đang làm việc với mô tả kiểu tổng quát hoặc nhận `java.lang.reflect.Type` từ reflection.
+For simple types, passing `User.class` directly is usually more concise. `constructType()` is useful when the program works with general type descriptors or receives `java.lang.reflect.Type` from reflection.
 
-### 3.2. Tạo collection type
+### 3.2. Creating a Collection Type
 
-`constructCollectionType()` tạo mô tả cho collection có kiểu phần tử xác định:
+`constructCollectionType()` creates a description for a collection with a specific element type:
 
 ```java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -140,7 +140,7 @@ JavaType userListType = typeFactory.constructCollectionType(
 List<User> users = mapper.readValue(json, userListType);
 ```
 
-Có thể truyền `JavaType` làm kiểu phần tử khi phần tử cũng là kiểu generic phức tạp:
+You can pass a `JavaType` as the element type when the element itself is a complex generic type:
 
 ```java
 JavaType userType = typeFactory.constructType(User.class);
@@ -150,16 +150,16 @@ JavaType userListType = typeFactory.constructCollectionType(
 );
 ```
 
-Đối với array Java, có thể dùng `constructArrayType()`:
+For Java arrays, you can use `constructArrayType()`:
 
 ```java
 JavaType userArrayType = typeFactory.constructArrayType(User.class);
 User[] users = mapper.readValue(json, userArrayType);
 ```
 
-### 3.3. Tạo map type
+### 3.3. Creating a Map Type
 
-Map có hai tham số kiểu: key và value. Dùng `constructMapType()` để mô tả cả hai:
+A map has two type parameters: key and value. Use `constructMapType()` to describe both:
 
 ```java
 JavaType userMapType = typeFactory.constructMapType(
@@ -171,7 +171,7 @@ JavaType userMapType = typeFactory.constructMapType(
 Map<String, User> usersById = mapper.readValue(json, userMapType);
 ```
 
-Nếu value là kiểu generic khác, hãy xây dựng `JavaType` cho value trước rồi truyền vào overload nhận `JavaType`:
+If the value is another generic type, build the `JavaType` for the value first and pass it to the overload accepting `JavaType`:
 
 ```java
 JavaType userType = typeFactory.constructType(User.class);
@@ -186,11 +186,11 @@ JavaType groupedUsersType = typeFactory.constructMapType(
 Map<String, List<User>> groupedUsers = mapper.readValue(json, groupedUsersType);
 ```
 
-Đây là cách mô tả kiểu lồng nhau mà không cần giữ một `TypeReference` dài. Nó cũng hữu ích khi kiểu phần tử hoặc key được quyết định ở runtime.
+This is a way to describe nested types without maintaining a long `TypeReference`. It is also useful when the element or key type is decided at runtime.
 
-### 3.4. Tạo kiểu generic bằng constructParametricType()
+### 3.4. Creating Generic Types with constructParametricType()
 
-`constructParametricType()` dùng để tạo kiểu generic tổng quát khi biết raw class và các tham số kiểu:
+`constructParametricType()` is used to create a general generic type when the raw class and type parameters are known:
 
 ```java
 JavaType responseType = typeFactory.constructParametricType(
@@ -199,7 +199,7 @@ JavaType responseType = typeFactory.constructParametricType(
 );
 ```
 
-Với wrapper:
+With a wrapper:
 
 ```java
 public class ApiResponse<T> {
@@ -224,7 +224,7 @@ public class ApiResponse<T> {
 }
 ```
 
-Có thể đọc JSON thành `ApiResponse<User>`:
+You can read JSON into `ApiResponse<User>`:
 
 ```java
 JavaType apiResponseUserType = typeFactory.constructParametricType(
@@ -236,7 +236,7 @@ ApiResponse<User> response = mapper.readValue(json, apiResponseUserType);
 User user = response.getData();
 ```
 
-Nếu tham số generic là kiểu đã được xây dựng trước, truyền `JavaType` thay vì chỉ truyền `Class`:
+If the generic parameter is a previously constructed type, pass the `JavaType` instead of passing just a `Class`:
 
 ```java
 JavaType userListType = typeFactory.constructCollectionType(List.class, User.class);
@@ -249,11 +249,11 @@ JavaType responseWithUsersType = typeFactory.constructParametricType(
 ApiResponse<List<User>> response = mapper.readValue(json, responseWithUsersType);
 ```
 
-`constructParametricType()` nhận các tham số generic theo thứ tự khai báo của lớp. Số lượng và loại tham số phải phù hợp với raw class.
+`constructParametricType()` accepts generic arguments in the order declared by the class. The number and kind of arguments must match the raw class.
 
-### 3.5. Tạo kiểu từ reflection Type
+### 3.5. Creating Types from Reflection Type
 
-Đôi khi kiểu generic được khai báo trên field hoặc method và chỉ có thể lấy được qua reflection. Dùng `getGenericType()` thay cho `getType()` để giữ thông tin generic:
+Sometimes a generic type is declared on a field or method and can only be obtained via reflection. Use `getGenericType()` instead of `getType()` to retain generic information:
 
 ```java
 public class Batch {
@@ -268,13 +268,13 @@ Type genericType = field.getGenericType();
 JavaType javaType = mapper.getTypeFactory().constructType(genericType);
 ```
 
-`Field.getType()` chỉ trả về raw class `Map.class`; `Field.getGenericType()` trả về metadata generic như `Map<String, List<User>>`. `TypeFactory.constructType()` chuyển metadata reflection đó thành `JavaType` mà Jackson có thể dùng.
+`Field.getType()` only returns the raw class `Map.class`; `Field.getGenericType()` returns generic metadata such as `Map<String, List<User>>`. `TypeFactory.constructType()` converts that reflection metadata into a `JavaType` that Jackson can use.
 
-## 4. TypeReference và JavaType khác nhau thế nào?
+## 4. How Do TypeReference and JavaType Differ?
 
-`TypeReference<T>` là cách tiện lợi để giữ generic type trong mã nguồn. Nó dùng anonymous subclass để giữ thông tin kiểu tham số trong generic superclass, giúp Jackson đọc lại kiểu đó khi runtime.
+`TypeReference<T>` is a convenient way to preserve a generic type in source code. It uses an anonymous subclass to retain type argument information in its generic superclass, allowing Jackson to read that type back at runtime.
 
-Ví dụ:
+For example:
 
 ```java
 List<User> users = mapper.readValue(
@@ -283,19 +283,19 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Ở phía dưới, Jackson có thể chuyển mô tả từ `TypeReference` thành `JavaType` thông qua `TypeFactory`.
+Underneath, Jackson can convert the description from `TypeReference` into a `JavaType` through `TypeFactory`.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | TypeReference | JavaType |
+| Criterion | TypeReference | JavaType |
 |---|---|---|
-| Cách tạo | Thường dùng anonymous subclass với generic cụ thể | Tạo từ `TypeFactory` hoặc reflection Type |
-| Độ tiện lợi | Rất gọn cho kiểu generic biết trước khi viết code | Linh hoạt khi kiểu được xây dựng ở runtime |
-| Kiểu lồng nhau | Có thể viết trực tiếp `new TypeReference<Map<String, List<User>>>() {}` | Xây dựng từng tầng rồi ghép lại |
-| Tái sử dụng | Có thể giữ instance TypeReference | Thường thuận tiện giữ mô tả JavaType để dùng với nhiều API Jackson |
-| Dùng với ObjectMapper | Có overload nhận TypeReference | Có overload nhận JavaType |
+| Creation | Typically uses an anonymous subclass with concrete generics | Created from `TypeFactory` or reflection `Type` |
+| Convenience | Very concise for generic types known before writing code | Flexible when types are constructed at runtime |
+| Nested types | Can be written directly as `new TypeReference<Map<String, List<User>>>() {}` | Built layer by layer and composed |
+| Reusability | Can hold a `TypeReference` instance | Often convenient to hold a `JavaType` descriptor for use across many Jackson APIs |
+| Use with ObjectMapper | Has overloads accepting `TypeReference` | Has overloads accepting `JavaType` |
 
-Ví dụ `TypeReference` cho map lồng nhau:
+`TypeReference` example for a nested map:
 
 ```java
 Map<String, List<User>> groups = mapper.readValue(
@@ -304,7 +304,7 @@ Map<String, List<User>> groups = mapper.readValue(
 );
 ```
 
-Ví dụ cùng kiểu bằng `JavaType`:
+Same type example using `JavaType`:
 
 ```java
 TypeFactory tf = mapper.getTypeFactory();
@@ -318,13 +318,13 @@ JavaType groupsType = tf.constructMapType(
 Map<String, List<User>> groups = mapper.readValue(json, groupsType);
 ```
 
-Nếu kiểu đã biết tĩnh và không cần thao tác với type descriptor, `TypeReference` thường dễ đọc. Nếu kiểu được ghép từ nhiều lựa chọn runtime, lấy từ reflection hoặc cần truyền qua nhiều tầng API, `JavaType` thuận tiện hơn.
+If the type is statically known and you do not need to manipulate type descriptors, `TypeReference` is usually easier to read. If the type is assembled from runtime choices, obtained from reflection, or needs to be passed across multiple API layers, `JavaType` is more convenient.
 
-## 5. Dùng JavaType với ObjectMapper và ObjectReader
+## 5. Using JavaType with ObjectMapper and ObjectReader
 
-Sau khi tạo `JavaType`, có thể dùng nó ở nơi API Jackson cần thông tin kiểu đích.
+After creating a `JavaType`, you can use it wherever a Jackson API requires target type information.
 
-### 5.1. Đọc JSON bằng readValue()
+### 5.1. Reading JSON with readValue()
 
 ```java
 JavaType type = mapper.getTypeFactory()
@@ -333,11 +333,11 @@ JavaType type = mapper.getTypeFactory()
 List<User> users = mapper.readValue(json, type);
 ```
 
-`ObjectMapper` dùng type descriptor để chọn deserializer cho collection và từng phần tử. Không cần cast từng phần tử từ `Object` sang `User`.
+`ObjectMapper` uses the type descriptor to select the deserializer for the collection and each element. There is no need to cast individual elements from `Object` to `User`.
 
-### 5.2. Tạo reader có kiểu đích cố định
+### 5.2. Creating a Reader with a Fixed Target Type
 
-Nếu cùng một kiểu được dùng để đọc nhiều lần, tạo `ObjectReader`:
+If the same type is used for multiple reads, create an `ObjectReader`:
 
 ```java
 JavaType type = mapper.getTypeFactory()
@@ -349,11 +349,11 @@ Map<String, User> first = reader.readValue(firstJson);
 Map<String, User> second = reader.readValue(secondJson);
 ```
 
-Reader giữ kiểu đích đã xác định, giúp code gọi ngắn gọn và có thể tái sử dụng. `ObjectReader` là đối tượng cấu hình bất biến; tạo reader mới từ mapper không làm thay đổi mapper nền.
+The reader retains the defined target type, making call sites concise and reusable. `ObjectReader` is an immutable configuration object; creating a new reader from a mapper does not modify the underlying mapper.
 
-### 5.3. Dùng JavaType khi serialize
+### 5.3. Using JavaType During Serialization
 
-`ObjectWriter` cũng có thể nhận `JavaType`:
+`ObjectWriter` can also accept `JavaType`:
 
 ```java
 JavaType type = mapper.getTypeFactory()
@@ -363,11 +363,11 @@ ObjectWriter writer = mapper.writerFor(type);
 String json = writer.writeValueAsString(users);
 ```
 
-Với serialize một object cụ thể, Jackson có thể suy ra kiểu từ runtime object. Nhưng khi cần ràng buộc kiểu khai báo, xử lý generic hoặc làm việc với polymorphism, `writerFor(JavaType)` giúp mô tả kiểu đích rõ ràng.
+When serializing a concrete object, Jackson can infer the type from the runtime object. However, when you need to constrain the declared type, handle generics, or work with polymorphism, `writerFor(JavaType)` describes the target type explicitly.
 
-## 6. Đọc cấu trúc JavaType lồng nhau
+## 6. Inspecting Nested JavaType Structures
 
-Một lợi ích của `JavaType` là có thể kiểm tra từng tầng của kiểu. Ví dụ:
+One advantage of `JavaType` is that you can inspect each level of the type. For example:
 
 ```java
 TypeFactory tf = mapper.getTypeFactory();
@@ -380,7 +380,7 @@ JavaType resultType = tf.constructMapType(
 );
 ```
 
-Có thể truy vấn cấu trúc:
+You can query the structure:
 
 ```java
 System.out.println(resultType.getRawClass());
@@ -391,7 +391,7 @@ System.out.println(valueType.getRawClass());
 System.out.println(valueType.getContentType().getRawClass());
 ```
 
-Kết quả về mặt kiểu tương ứng:
+Corresponding type output:
 
 ```text
 Map.class
@@ -400,9 +400,9 @@ List.class
 User.class
 ```
 
-`getContentType()` trả kiểu nội dung của collection hoặc value của map-like type. `getKeyType()` trả kiểu key của map. Với generic wrapper không phải collection/map, có thể dùng `containedType(index)` để truy vấn tham số generic theo vị trí.
+`getContentType()` returns the content type of a collection or the value type of a map-like type. `getKeyType()` returns the key type of a map. For generic wrappers that are not collections or maps, you can use `containedType(index)` to query generic parameters by position.
 
-Ví dụ:
+For example:
 
 ```java
 JavaType responseType = tf.constructParametricType(ApiResponse.class, User.class);
@@ -411,7 +411,7 @@ JavaType dataType = responseType.containedType(0);
 System.out.println(dataType.getRawClass()); // User.class
 ```
 
-Không nên giả định mọi kiểu đều có content type hoặc key type. Hãy kiểm tra loại JavaType trước khi truy vấn các thành phần đặc thù:
+Do not assume every type has a content type or key type. Check the kind of `JavaType` before querying specific components:
 
 ```java
 if (type.isMapLikeType()) {
@@ -424,22 +424,22 @@ if (type.isCollectionLikeType() || type.isArrayType()) {
 }
 ```
 
-## 7. Các API TypeFactory hữu ích khác
+## 7. Other Useful TypeFactory APIs
 
-Ngoài `constructType()`, `constructCollectionType()`, `constructMapType()` và `constructParametricType()`, `TypeFactory` còn cung cấp các phương thức cho kiểu chuyên biệt.
+Besides `constructType()`, `constructCollectionType()`, `constructMapType()`, and `constructParametricType()`, `TypeFactory` provides methods for specialized types.
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `constructArrayType(elementType)` | Mô tả array có kiểu phần tử xác định. |
-| `constructCollectionLikeType(rawClass, elementType)` | Mô tả kiểu collection-like tùy chỉnh được Jackson nhận diện. |
-| `constructMapLikeType(rawClass, keyType, valueType)` | Mô tả kiểu map-like tùy chỉnh. |
-| `constructSpecializedType(baseType, subclass)` | Tạo mô tả kiểu subtype dựa trên kiểu cơ sở. |
-| `constructGeneralizedType(subType, superClass)` | Tạo mô tả kiểu tổng quát hơn từ subtype. |
-| `constructType(typeReference)` | Chuyển `TypeReference` thành `JavaType`. |
+| `constructArrayType(elementType)` | Describes an array with a specific element type. |
+| `constructCollectionLikeType(rawClass, elementType)` | Describes a custom collection-like type recognized by Jackson. |
+| `constructMapLikeType(rawClass, keyType, valueType)` | Describes a custom map-like type. |
+| `constructSpecializedType(baseType, subclass)` | Creates a subtype descriptor based on a base type. |
+| `constructGeneralizedType(subType, superClass)` | Creates a more general type descriptor from a subtype. |
+| `constructType(typeReference)` | Converts a `TypeReference` into a `JavaType`. |
 
-### 7.1. Kiểu collection-like và map-like
+### 7.1. Collection-Like and Map-Like Types
 
-Với các kiểu chuẩn như `List` và `Map`, ưu tiên `constructCollectionType()` và `constructMapType()`. Nếu ứng dụng có kiểu tùy chỉnh được Jackson xem là collection-like hoặc map-like, có thể dùng các API tương ứng:
+For standard types such as `List` and `Map`, prefer `constructCollectionType()` and `constructMapType()`. If an application has custom types that Jackson treats as collection-like or map-like, you can use the corresponding APIs:
 
 ```java
 JavaType customCollectionType = tf.constructCollectionLikeType(
@@ -448,11 +448,11 @@ JavaType customCollectionType = tf.constructCollectionLikeType(
 );
 ```
 
-Chỉ dùng API này khi Jackson có thể xử lý kiểu tùy chỉnh đó thông qua serializer/deserializer hoặc introspection tương ứng. Việc tạo được JavaType không tự động làm một lớp bất kỳ trở thành collection mà Jackson có thể đọc/ghi.
+Use this API only when Jackson can process that custom type via corresponding serializers/deserializers or introspection. Being able to construct a `JavaType` does not automatically make an arbitrary class a collection that Jackson can read/write.
 
-### 7.2. Chuyển đổi giữa kiểu cha và kiểu con
+### 7.2. Converting Between Supertype and Subtype
 
-Trong một số tình huống polymorphism, cần mô tả subtype của một kiểu cơ sở:
+In some polymorphism scenarios, you need to describe a subtype of a base type:
 
 ```java
 JavaType paymentType = tf.constructType(Payment.class);
@@ -462,49 +462,49 @@ JavaType cardPaymentType = tf.constructSpecializedType(
 );
 ```
 
-`constructSpecializedType()` giúp xây dựng mô tả kiểu cụ thể hơn dựa trên kiểu cơ sở. Đây là thao tác về metadata kiểu; việc Jackson có thể deserialize subtype nào còn phụ thuộc cấu hình polymorphic typing, annotation như `@JsonTypeInfo`, subtype đã đăng ký và chính sách bảo mật của ứng dụng.
+`constructSpecializedType()` helps build a more specific type descriptor based on a base type. This is a type metadata operation; which subtypes Jackson can deserialize still depends on polymorphic typing configuration, annotations such as `@JsonTypeInfo`, registered subtypes, and the application's security policy.
 
-## 8. Chọn TypeFactory từ đúng ObjectMapper
+## 8. Choosing TypeFactory from the Right ObjectMapper
 
-Jackson có thể tạo `TypeFactory` mặc định, nhưng trong ứng dụng thực tế nên lấy từ mapper đang thực hiện binding:
+Jackson can create a default `TypeFactory`, but in real applications you should obtain it from the mapper performing the binding:
 
 ```java
 TypeFactory typeFactory = applicationMapper.getTypeFactory();
 ```
 
-Điều này giúp dùng cùng type-resolution context mà mapper đang sử dụng. Đặc biệt trong ứng dụng framework, mapper được inject có thể đã được cấu hình module, mix-in hoặc các thiết lập khác. Tạo một `new ObjectMapper()` chỉ để lấy `TypeFactory` có thể khiến phần mô tả kiểu và phần binding không còn dùng chung cấu hình.
+This ensures the same type-resolution context that the mapper uses is applied. Especially in framework applications, an injected mapper may already be configured with modules, mix-ins, or other settings. Creating a `new ObjectMapper()` just to get `TypeFactory` can cause type descriptions and binding to stop sharing the same configuration.
 
-`JavaType` là mô tả kiểu, không chứa dữ liệu JSON. Có thể tạo một JavaType rồi dùng nó cho nhiều lần đọc với cùng cấu trúc. Khi cần kiểu khác, hãy tạo descriptor khác thay vì cố thay đổi ý nghĩa của descriptor đã dùng.
+`JavaType` is a type descriptor and does not hold JSON data. You can create a `JavaType` once and reuse it across multiple reads with the same structure. When you need a different type, create a different descriptor rather than trying to alter the meaning of an already used descriptor.
 
-## 9. Lựa chọn cách mô tả generic type
+## 9. Choosing How to Describe a Generic Type
 
-| Tình huống | Cách nên dùng |
+| Scenario | Recommended Approach |
 |---|---|
-| Kiểu không generic, ví dụ `User` | Truyền `User.class` trực tiếp hoặc `constructType(User.class)` |
-| `List<User>` đã biết khi viết code | `TypeReference<List<User>>` hoặc `constructCollectionType()` |
+| Non-generic type, e.g., `User` | Pass `User.class` directly or `constructType(User.class)` |
+| `List<User>` known when writing code | `TypeReference<List<User>>` or `constructCollectionType()` |
 | `Map<String, User>` | `constructMapType()` |
-| `Map<String, List<User>>` | Xây `JavaType` cho `List<User>` rồi dùng `constructMapType()` |
+| `Map<String, List<User>>` | Build `JavaType` for `List<User>`, then use `constructMapType()` |
 | `ApiResponse<User>` | `constructParametricType()` |
-| `ApiResponse<List<User>>` | Xây `JavaType` cho list rồi truyền vào `constructParametricType()` |
-| Kiểu generic lấy từ field/method reflection | `getGenericType()` rồi `constructType()` |
-| Kiểu cần tái sử dụng với nhiều lần đọc | Tạo `JavaType`, sau đó tạo `ObjectReader` |
+| `ApiResponse<List<User>>` | Build `JavaType` for the list, then pass it to `constructParametricType()` |
+| Generic type obtained from field/method reflection | `getGenericType()` followed by `constructType()` |
+| Type needing reuse across multiple reads | Create `JavaType`, then create an `ObjectReader` |
 
-Một nguyên tắc thực tế: nếu kiểu generic được biết đầy đủ tại compile time, `TypeReference` thường dễ đọc; nếu kiểu được ghép động từ các class hoặc type descriptor khác, `JavaType` và `TypeFactory` linh hoạt hơn.
+A practical guideline: if the generic type is fully known at compile time, `TypeReference` is usually easier to read; if the type is dynamically assembled from other classes or type descriptors, `JavaType` and `TypeFactory` are more flexible.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-**Dùng raw `List.class` rồi cast phần tử thành DTO.** Raw type không giữ thông tin phần tử. Hãy cung cấp `TypeReference<List<User>>` hoặc `JavaType` của `List<User>` để Jackson tạo đúng kiểu phần tử.
+**Using raw `List.class` and then casting elements to a DTO.** Raw types do not retain element information. Provide `TypeReference<List<User>>` or a `JavaType` for `List<User>` so Jackson creates the proper element type.
 
-**Dùng `Field.getType()` thay vì `getGenericType()`.** `getType()` chỉ trả raw class đối với field generic. Dùng `getGenericType()` để giữ thông tin như `Map<String, List<User>>`.
+**Using `Field.getType()` instead of `getGenericType()`.** `getType()` only returns the raw class for a generic field. Use `getGenericType()` to preserve information like `Map<String, List<User>>`.
 
-**Quên kiểu value hoặc key của Map.** Một map có hai tham số kiểu. Hãy mô tả cả key và value bằng `constructMapType()`.
+**Forgetting the value or key type of a Map.** A map has two type parameters. Describe both key and value using `constructMapType()`.
 
-**Xây dựng nested generic bằng raw class ở mọi tầng.** Nếu chỉ truyền `List.class` làm value type, Jackson không biết phần tử bên trong phải là `User`. Hãy xây `JavaType` từ trong ra ngoài.
+**Constructing nested generics with raw classes at every level.** If you pass only `List.class` as the value type, Jackson does not know the inner elements should be `User`. Build `JavaType` from the inside out.
 
-**Tạo mapper khác chỉ để lấy TypeFactory.** Điều này có thể tách biệt cấu hình type resolution khỏi mapper đang thực hiện binding. Dùng `applicationMapper.getTypeFactory()`.
+**Creating another mapper just to get TypeFactory.** This can decouple type resolution configuration from the mapper performing binding. Use `applicationMapper.getTypeFactory()`.
 
-**Cho rằng JavaType tự tạo ra serializer/deserializer cho kiểu tùy chỉnh.** JavaType chỉ mô tả kiểu. Jackson vẫn cần serializer/deserializer phù hợp hoặc cơ chế introspection hỗ trợ kiểu đó.
+**Assuming JavaType automatically creates serializers/deserializers for custom types.** `JavaType` only describes types. Jackson still needs an appropriate serializer/deserializer or introspection support for that type.
 
-## Kết luận
+## Conclusion
 
-`JavaType` giúp Jackson giữ thông tin kiểu generic mà `Class` không thể biểu diễn đầy đủ ở runtime. `TypeFactory` tạo các descriptor này từ class, reflection type, TypeReference hoặc từ những kiểu thành phần đã xây dựng. Khi cần đọc hoặc ghi collection, map hay generic wrapper lồng nhau, hãy tạo JavaType đúng cấu trúc rồi truyền cho `ObjectMapper`, `ObjectReader` hoặc `ObjectWriter`. Cách này giúp Jackson biết chính xác kiểu phần tử và tham số generic, tránh deserialize thành các cấu trúc raw như `Map` và `List` tổng quát.
+`JavaType` helps Jackson retain generic type information that `Class` cannot fully represent at runtime. `TypeFactory` builds these descriptors from classes, reflection types, `TypeReference`, or previously constructed component types. When reading or writing collections, maps, or nested generic wrappers, build a properly structured `JavaType` and pass it to `ObjectMapper`, `ObjectReader`, or `ObjectWriter`. This approach lets Jackson know the exact element types and generic parameters, avoiding deserialization into raw structures such as generic `Map` and `List` instances.

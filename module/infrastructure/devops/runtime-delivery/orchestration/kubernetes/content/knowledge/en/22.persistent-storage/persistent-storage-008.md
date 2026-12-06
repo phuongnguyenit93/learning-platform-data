@@ -1,8 +1,8 @@
-# Mở rộng PVC cùng điều kiện driver và filesystem hỗ trợ
+# Expanding PVCs with Required Driver and Filesystem Support
 
-## 1. Vì sao tăng dung lượng PVC không đơn giản là sửa một con số?
+## 1. Why isn't expanding PVC capacity as simple as changing one number?
 
-Một ứng dụng xử lý đơn hàng đang ghi dữ liệu vào thư mục `/var/lib/app` nằm trên PersistentVolumeClaim (PVC) dung lượng 10 GiB. Sau vài tháng, filesystem chỉ còn vài trăm MiB trống. Người vận hành quyết định tăng lên 20 GiB và cập nhật:
+An order-processing application writes data to `/var/lib/app` backed by a 10 GiB PersistentVolumeClaim (PVC). After a few months, only a few hundred MiB remain free on the filesystem. An operator decides to expand it to 20 GiB and updates:
 
 ```yaml
 resources:
@@ -10,79 +10,79 @@ resources:
     storage: 20Gi
 ```
 
-Kubernetes chấp nhận thay đổi, nhưng ứng dụng vẫn có thể báo `No space left on device`, PVC có thể tiếp tục chờ mở rộng, hoặc storage backend từ chối thao tác. Lý do là **mở rộng PVC là một chuỗi phối hợp giữa Kubernetes API, StorageClass, volume provisioner/CSI driver, node và filesystem**, không phải chỉ sửa metadata.
+Kubernetes accepts the change, yet the application may still report `No space left on device`, the PVC may keep waiting to expand, or the storage backend may reject the operation. That is because **PVC expansion is a coordinated sequence across the Kubernetes API, StorageClass, volume provisioner/CSI driver, node, and filesystem**, not merely a metadata edit.
 
-Để mở rộng an toàn, cần trả lời đồng thời:
+To expand safely, you must answer all of these together:
 
-1. **StorageClass có cho phép expansion?** Trường `allowVolumeExpansion` phải cho phép và loại volume cần được hỗ trợ.
-2. **Driver/backend có thực hiện được expansion?** CSI driver/provisioner và dịch vụ lưu trữ bên dưới phải hỗ trợ tăng kích thước volume, còn đủ capacity/quota và đáp ứng điều kiện topology.
-3. **Filesystem có mở rộng được không?** Với PVC kiểu filesystem, sau bước backend tăng dung lượng, kubelet/driver và hệ điều hành phải làm cho filesystem bên trong Pod nhìn thấy kích thước mới.
-4. **Ứng dụng có sử dụng được dung lượng mới không?** Cần xác nhận từ container thực tế bằng `df`, trạng thái PVC và thao tác đọc/ghi an toàn.
-5. **Có thể hoàn tác như thế nào?** Kubernetes không hỗ trợ co nhỏ PVC theo cách thông thường; cần kế hoạch backup, kiểm tra chi phí và chiến lược thay volume nếu tăng nhầm.
+1. **Does the StorageClass allow expansion?** `allowVolumeExpansion` must be enabled and the volume type must be eligible.
+2. **Can the driver/backend execute expansion?** The CSI driver/provisioner and underlying storage service must support growing the volume, have sufficient capacity/quota, and meet topology requirements.
+3. **Can the filesystem expand?** For `Filesystem`-mode PVCs, after backend capacity increases, kubelet/driver and the OS must make the filesystem inside the Pod recognize the new size.
+4. **Can the application use the new capacity?** Verify from inside the actual container using `df`, PVC status, and safe read/write checks.
+5. **How would you undo it?** Kubernetes does not support shrinking PVCs in the normal way; prepare backups, verify costs, and plan a volume replacement strategy if expanded mistakenly.
 
-Bài học thuộc chương **Lưu trữ bền vững** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung gắn việc điều phối Pod/Deployment/StatefulSet với PV, PVC, CSI, scheduling, ResourceQuota, RBAC, quan sát và khắc phục sự cố theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+This lesson belongs to the **Persistent Storage** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It connects Pod/Deployment/StatefulSet orchestration with PVs, PVCs, CSI, scheduling, `ResourceQuota`, RBAC, observability, and troubleshooting under **desired state** and **safe operations** principles.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **PVC requested size**, **PVC status capacity**, **PV capacity**, **kích thước block device** và **dung lượng filesystem thực tế trong Pod**.
-- Kiểm tra `StorageClass.allowVolumeExpansion`, CSI controller/node expansion, filesystem mode và trạng thái PVC trước khi thao tác.
-- Hiểu khi nào hỗ trợ **online filesystem expansion** và khi nào có thể cần unmount/remount hoặc Pod được tạo lại theo hướng dẫn driver.
-- Viết manifest và lệnh mở rộng **chỉ tăng** PVC đang Bound mà không vô tình sửa StorageClass, PV hoặc dữ liệu.
-- Chẩn đoán lỗi admission, quota, backend capacity, CSI resizer, `FileSystemResizePending` và sai khác giữa `df` với PVC status.
-- Thực hành mở rộng PVC **1Gi → 2Gi** trong namespace lab với StorageClass đã được xác minh hỗ trợ, rồi dọn tài nguyên theo reclaim policy.
+- Distinguish **PVC requested size**, **PVC status capacity**, **PV capacity**, **block device size**, and **actual filesystem capacity inside a Pod**.
+- Verify `StorageClass.allowVolumeExpansion`, CSI controller/node expansion, filesystem mode, and PVC state before acting.
+- Understand when **online filesystem expansion** is supported versus when unmounting/remounting or Pod recreation may be required per driver docs.
+- Write manifests and commands that **only increase** a Bound PVC without inadvertently modifying StorageClasses, PVs, or data.
+- Diagnose admission errors, quotas, backend capacity limits, CSI resizer errors, `FileSystemResizePending`, and discrepancies between `df` and PVC status.
+- Practice expanding a PVC **1Gi → 2Gi** in a lab namespace with a verified supporting StorageClass, then clean up resources per reclaim policy.
 
-## 2. Kiến trúc PV/PVC và hai giai đoạn mở rộng
+## 2. PV/PVC architecture and the two expansion phases
 
-Một PVC là yêu cầu lưu trữ của workload. PV mô tả tài nguyên storage đã được cấp/bind cho claim; StorageClass quyết định provisioner và một số chính sách cấp phát. Khi mở rộng PVC, có hai giai đoạn logic **không nhất thiết hoàn tất cùng lúc**:
+A PVC is a workload's storage request. The PV describes the allocated/bound storage resource for that claim; the StorageClass specifies the provisioner and provisioning policies. When expanding a PVC, there are two logical phases that **do not necessarily complete at the same instant**:
 
-**Giai đoạn A — mở rộng volume/backing storage:** Kubernetes và CSI controller/provisioner làm việc với storage backend để tăng kích thước volume được cấp.
+**Phase A — volume/backing storage expansion:** Kubernetes and the CSI controller/provisioner work with the storage backend to increase the provisioned volume's size.
 
-**Giai đoạn B — mở rộng filesystem bên trong volume:** nếu PVC dùng `volumeMode: Filesystem`, node/kubelet/CSI node plugin và filesystem cần nhận biết kích thước mới để ứng dụng có thể sử dụng phần dung lượng tăng.
+**Phase B — filesystem expansion inside the volume:** if the PVC uses `volumeMode: Filesystem`, the node/kubelet/CSI node plugin and filesystem must recognize the new size so applications can use the added space.
 
 ```mermaid
 flowchart TD
-    A["PVC Bound: request 10Gi"] --> B["Người vận hành tăng spec.requests.storage lên 20Gi"]
-    B --> C{"StorageClass cho expansion và quota/API hợp lệ?"}
-    C -->|Không| X["Thay đổi bị từ chối hoặc không thể tiến hành"]
-    C -->|Có| D["CSI external-resizer / volume controller"]
-    D --> E{"Driver và storage backend tăng volume thành công?"}
-    E -->|Không| F["PVC resize pending/failed; đọc Events và CSI logs"]
-    E -->|Có| G{"volumeMode?"}
-    G -->|Block| H["Raw block device có kích thước mới; app/partition xử lý theo yêu cầu"]
+    A["Bound PVC: request 10Gi"] --> B["Operator increases spec.requests.storage to 20Gi"]
+    B --> C{"StorageClass allows expansion and quota/API valid?"}
+    C -->|No| X["Change rejected or cannot proceed"]
+    C -->|Yes| D["CSI external-resizer / volume controller"]
+    D --> E{"Driver and storage backend grew volume?"}
+    E -->|No| F["PVC resize pending/failed; inspect Events and CSI logs"]
+    E -->|Yes| G{"volumeMode?"}
+    G -->|Block| H["Raw block device has new size; app/partitions handle per design"]
     G -->|Filesystem| I["Kubelet/CSI node expansion + filesystem resize"]
-    I --> J{"Filesystem resize hoàn tất?"}
-    J -->|Chưa| K["Chờ node resize/remount hoặc lỗi filesystem"]
-    J -->|Có| L["Pod thấy dung lượng mới qua df -h"]
+    I --> J{"Filesystem resize complete?"}
+    J -->|Not yet| K["Waiting on node resize/remount or filesystem error"]
+    J -->|Yes| L["Pod sees new capacity via df -h"]
 ```
 
-Sơ đồ mô tả **luồng thường gặp với CSI**, không khẳng định mọi driver đều triển khai hoàn toàn giống nhau. Một số volume/file share/backend có thể không cần thao tác filesystem resize như block device điển hình; số bước và trạng thái thực tế phụ thuộc Kubernetes, CSI driver và loại volume.
+This diagram illustrates the **common CSI flow** without claiming every driver implements every detail identically. Some volume types, file shares, or backends do not require a block-style filesystem resize step; actual steps and intermediate states depend on Kubernetes, the CSI driver, and the volume type.
 
-### 2.1. Phân biệt bốn số liệu thường bị nhầm
+### 2.1. Distinguishing four frequently confused numbers
 
-| Nơi quan sát | Ví dụ trước mở rộng | Nó thực sự nói gì? |
+| Observation point | Example pre-expansion | What does it actually report? |
 | --- | --- | --- |
-| `PVC.spec.resources.requests.storage` | `10Gi` | **Kích thước mong muốn được yêu cầu** qua API |
-| `PVC.status.capacity.storage` | `10Gi` | **Dung lượng được PVC báo cáo** sau xử lý của storage controller/node |
-| `PV.spec.capacity.storage` | `10Gi` | Dung lượng được Kubernetes ghi nhận cho PV đã bind |
-| `df -h /data` trong Pod | Filesystem khoảng `10G` | **Dung lượng filesystem đang có thể sử dụng** tại mount path; số hiển thị/overhead có thể khác |
+| `PVC.spec.resources.requests.storage` | `10Gi` | **Desired size requested** via API |
+| `PVC.status.capacity.storage` | `10Gi` | **Capacity reported by PVC** after storage controller/node processing |
+| `PV.spec.capacity.storage` | `10Gi` | Capacity recorded by Kubernetes for the bound PV |
+| `df -h /data` inside Pod | Filesystem around `10G` | **Usable filesystem capacity** at the mount path; displayed size/overhead can differ |
 
-Sau khi thay `spec.requests.storage` thành `20Gi`, **không được tự kết luận expansion đã xong** chỉ vì API lưu giá trị 20Gi. Tùy giai đoạn, PVC/PV status và kết quả `df` có thể chưa hội tụ. Dung lượng cũng có thể được làm tròn, chịu overhead và cách quy đổi đơn vị của backend.
+After updating `spec.requests.storage` to `20Gi`, **never conclude expansion is finished** solely because the API saved `20Gi`. Depending on stage, PVC/PV status and `df` output may not have converged yet. Sizes may also be rounded or affected by filesystem overhead and backend unit conversion.
 
-### 2.2. Giải thích thêm về `Gi`, `G` và filesystem overhead
+### 2.2. More on `Gi`, `G`, and filesystem overhead
 
-`1Gi` là **gibibyte** (2³⁰ byte); `1G` theo cách biểu diễn decimal là một gigabyte (10⁹ byte). `kubectl`, CSI backend, công cụ cloud và `df` có thể dùng cách hiển thị khác nhau. Filesystem dành một phần cho metadata, journal hoặc reserved blocks; vì vậy `df` có thể không báo chính xác số GiB đã request, dù resize thành công.
+`1Gi` is a **gibibyte** (2³⁰ bytes); `1G` in decimal notation is a gigabyte (10⁹ bytes). `kubectl`, CSI backends, cloud consoles, and `df` may display units differently. Filesystems also reserve space for metadata, journals, or reserved blocks, so `df` may report slightly less than the exact requested GiB even after a successful resize.
 
-Điều cần xác nhận là **dung lượng thực tăng và có thể ghi theo nhu cầu**, không phải các cột đều có cùng chuỗi văn bản `20Gi`.
+What matters is confirming that **usable capacity increased and writes succeed as needed**, not that every column displays the exact same string `20Gi`.
 
-## 3. Điều kiện tiên quyết: loại volume, PVC Bound và StorageClass
+## 3. Prerequisites: volume type, Bound PVC, and StorageClass
 
-### 3.1. Không phải volume nào cũng được mở rộng theo cùng cách
+### 3.1. Not every volume expands the same way
 
-Kubernetes hỗ trợ mở rộng PVC đối với những loại volume/provisioner nhất định. Với **CSI**, hỗ trợ thực tế phụ thuộc driver, phiên bản, controller sidecars, node plugin và backend. Một PVC có thể đang Bound trên PV **không hỗ trợ** expansion dù StorageClass có tên nghe giống nhau với một loại volume khác.
+Kubernetes supports PVC expansion only for specific volume types and provisioners. For **CSI**, real support depends on the driver, version, controller sidecars, node plugins, and backend. A PVC may be Bound to a PV that **does not support** expansion even if its StorageClass name sounds similar to another volume type.
 
-Trước khi thao tác, đọc PVC và PV:
+Before taking action, inspect the PVC and PV:
 
 ```bash
 kubectl config get-contexts
@@ -91,17 +91,17 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get pvc LAB_PVC -o yaml
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE describe pvc LAB_PVC
 ```
 
-`LAB_CONTEXT`, `LAB_NAMESPACE` và `LAB_PVC` đều là placeholders. Nếu PVC đang `Pending`, cần giải quyết provision/binding trước khi coi nó là một PVC Bound bình thường để resize. Lưu `PVC.spec.volumeName` và đọc **đúng PV đang bind**:
+`LAB_CONTEXT`, `LAB_NAMESPACE`, and `LAB_PVC` are placeholders. If the PVC is `Pending`, resolve provisioning/binding before treating it as a normal Bound PVC eligible for resizing. Capture `PVC.spec.volumeName` and inspect the **exact bound PV**:
 
 ```bash
 kubectl --context LAB_CONTEXT get pv LAB_PV -o yaml
 ```
 
-Đối chiếu `PV.spec.csi.driver` nếu là CSI, `PV.spec.capacity.storage`, `spec.storageClassName`, `spec.volumeMode`, `spec.persistentVolumeReclaimPolicy`, `spec.nodeAffinity` và thông tin khác liên quan.
+Inspect `PV.spec.csi.driver` (if CSI), `PV.spec.capacity.storage`, `spec.storageClassName`, `spec.volumeMode`, `spec.persistentVolumeReclaimPolicy`, `spec.nodeAffinity`, and related fields.
 
-### 3.2. StorageClass phải cho phép mở rộng
+### 3.2. StorageClass must permit expansion
 
-Ví dụ trích đoạn StorageClass:
+StorageClass snippet example:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -114,78 +114,78 @@ reclaimPolicy: Delete
 volumeBindingMode: WaitForFirstConsumer
 ```
 
-**Đây chỉ là ví dụ để đọc, không được áp dụng nguyên trạng** vì `csi.example.invalid` là provisioner giả. Trong cluster thật, StorageClass phải được provisioner tương ứng phục vụ.
+**This is for reading only; do not apply verbatim** because `csi.example.invalid` is a dummy provisioner. On a real cluster, the StorageClass must be backed by a real provisioner.
 
-| Trường StorageClass | Ý nghĩa đối với expansion |
+| StorageClass field | Meaning for expansion |
 | --- | --- |
-| `provisioner` | Xác định driver/provisioner cấp volume; **phải hỗ trợ resize thực tế** |
-| `allowVolumeExpansion: true` | Cho phép PVC yêu cầu dung lượng lớn hơn theo quy trình expansion |
-| `reclaimPolicy: Delete/Retain` | Ảnh hưởng cleanup sau khi PVC bị xóa; không quyết định driver có resize được hay không |
-| `volumeBindingMode` | Quan trọng ở **bước binding/provisioning**, đặc biệt storage topology; không thay thế support expansion |
-| `parameters` | Tùy driver, có thể quy định loại disk, filesystem, encryption, pool hoặc điều kiện cụ thể |
+| `provisioner` | Identifies the volume driver/provisioner; **must actually support resizing** |
+| `allowVolumeExpansion: true` | Permits PVCs to request larger capacity via the expansion workflow |
+| `reclaimPolicy: Delete/Retain` | Governs cleanup after PVC deletion; does not determine whether the driver can resize |
+| `volumeBindingMode` | Matters during **binding/provisioning**, especially topology; does not replace expansion support |
+| `parameters` | Driver-specific settings for disk type, filesystem, encryption, pools, or constraints |
 
-Kiểm tra:
+Check with:
 
 ```bash
 kubectl --context LAB_CONTEXT get storageclasses -o wide
 kubectl --context LAB_CONTEXT get storageclass LAB_STORAGECLASS -o yaml
 ```
 
-Nếu `allowVolumeExpansion` là `false` hoặc không được bật trong StorageClass, yêu cầu resize thường bị API/admission từ chối. **Không tự bật cờ trên StorageClass dùng chung** chỉ để sửa một PVC nếu chưa xác minh driver/backend hỗ trợ và chưa được nhóm platform/storage phê duyệt. Cờ này **cho phép gửi yêu cầu**, không làm driver không hỗ trợ trở thành hỗ trợ.
+If `allowVolumeExpansion` is `false` or omitted on the StorageClass, resize requests are normally rejected at API/admission. **Do not flip the flag on a shared StorageClass yourself** just to resize one PVC without verifying driver/backend support and obtaining platform/storage approval. The flag **permits submitting requests**; it does not make an unsupported driver capable of resizing.
 
-### 3.3. Bốn điều kiện tối thiểu cần đạt
+### 3.3. Four minimum conditions to satisfy
 
-Trước khi tăng `requests.storage`, nên xác nhận:
+Before increasing `requests.storage`, confirm:
 
-1. PVC thực sự **`Bound` với PV mong đợi**.
-2. StorageClass liên kết với PVC có **`allowVolumeExpansion: true`**.
-3. Driver/provisioner/backend **hỗ trợ tăng dung lượng cho volume này** và có capacity, quota, permission phù hợp.
-4. Nếu PVC dùng filesystem, **filesystem và node resize workflow được driver/OS hỗ trợ** trong điều kiện Pod đang sử dụng.
+1. The PVC is genuinely **`Bound` to the expected PV**.
+2. The PVC's StorageClass has **`allowVolumeExpansion: true`**.
+3. The driver/provisioner/backend **supports expanding this volume** and has sufficient capacity, quotas, and permissions.
+4. If the PVC uses a filesystem, the **filesystem and node resize workflow are supported by the driver/OS** while the Pod uses it.
 
-Khi một trong bốn điều kiện chưa rõ, dừng thay đổi production để xác minh. Mở rộng thường là thao tác một chiều và có thể làm tăng chi phí hạ tầng.
+If any of these four conditions is unclear, pause production changes to verify. Expansion is generally one-way and can increase infrastructure costs.
 
-## 4. Driver CSI: controller expansion và node expansion khác nhau
+## 4. CSI drivers: controller expansion vs. node expansion
 
-### 4.1. Hai loại khả năng
+### 4.1. Two kinds of capabilities
 
-CSI có cơ chế cho plugin báo các capability liên quan đến mở rộng volume. Với những volume cần cả hai bước, controller/backend và node filesystem phải phối hợp:
+CSI provides mechanisms for plugins to advertise volume expansion capabilities. For volumes requiring both steps, the controller/backend and node filesystem must coordinate:
 
-- **Controller-side expansion** thường được CSI external-resizer yêu cầu thông qua `ControllerExpandVolume` (khi driver công bố và sử dụng cơ chế đó). Driver làm việc với storage backend để tăng dung lượng volume.
-- **Node-side expansion** dùng `NodeExpandVolume` khi cần tăng filesystem hoặc điều chỉnh volume ở node, tùy capability và loại volume. Kubelet phối hợp để node nhận kích thước mới.
+- **Controller-side expansion** is typically triggered by the CSI external-resizer calling `ControllerExpandVolume` (when advertised and used by the driver). The driver works with the storage backend to increase volume size.
+- **Node-side expansion** uses `NodeExpandVolume` when needed to grow the filesystem or update node-level volume state, depending on capabilities and volume type. Kubelet coordinates so the node sees the new size.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành/GitOps
+    participant U as Operator/GitOps
     participant API as Kubernetes API
     participant R as CSI external-resizer
     participant D as CSI driver/backend
     participant N as Kubelet + CSI node
     participant P as Pod filesystem
-    U->>API: Tăng PVC requests.storage
-    API-->>R: PVC có request lớn hơn dung lượng hiện có
-    R->>D: ControllerExpandVolume nếu áp dụng
+    U->>API: Increase PVC requests.storage
+    API-->>R: PVC has request larger than current capacity
+    R->>D: ControllerExpandVolume if applicable
     D-->>R: Backend volume expanded
-    R-->>API: Cập nhật trạng thái theo cơ chế controller
-    API-->>N: Node cần hoàn tất expansion
-    N->>D: NodeExpandVolume nếu cần/hỗ trợ
-    N->>P: Filesystem nhận dung lượng mới
-    N-->>API: Hoàn tất node resize/status
+    R-->>API: Update status per controller mechanism
+    API-->>N: Node needs to complete expansion
+    N->>D: NodeExpandVolume if needed/supported
+    N->>P: Filesystem sees new capacity
+    N-->>API: Complete node resize/status
 ```
 
-Trong một số CSI implementation, controller-side resize hoặc node-side resize có thể được xử lý khác hoặc không cần ở đúng dạng sơ đồ. **Tài liệu driver và kết quả kiểm chứng trên cluster** là nguồn quyết định, không phải chỉ tên StorageClass.
+In some CSI implementations, controller-side or node-side resizing works differently or may not follow this exact sequence. **Driver documentation and cluster verification** are authoritative, never just the StorageClass name.
 
-### 4.2. Có CSI driver chưa chắc đã resize được
+### 4.2. Having a CSI driver does not guarantee resize support
 
-Một CSI driver có thể hỗ trợ tạo/mount volume nhưng:
+A CSI driver may support creating/mounting volumes yet:
 
-- Không công bố capability mở rộng.
-- Chỉ cho phép expansion với một số disk type, filesystem hoặc storage pool.
-- Yêu cầu driver/node plugin phiên bản đủ mới.
-- Không cho mở rộng volume đang in-use/attached theo cách workflow yêu cầu.
-- Bị cloud quota, backend quota, IOPS/capacity limit, topology hoặc quyền của controller từ chối.
-- Gặp lỗi external-resizer hoặc CSI node plugin trên một số node.
+- Not advertise expansion capability.
+- Support expansion only for certain disk types, filesystems, or storage pools.
+- Require a newer driver/node plugin version.
+- Disallow expanding volumes that are currently in-use/attached in the requested workflow.
+- Be rejected due to cloud quotas, backend quotas, IOPS/capacity limits, topology, or controller permissions.
+- Encounter external-resizer or CSI node plugin errors on specific nodes.
 
-`CSIDriver` và `CSINode` là những resource hữu ích để xem driver được đăng ký, nhưng **không phải mọi CSI expansion capability đều thể hiện đầy đủ qua một trường `CSIDriver.spec` dễ đọc**. Kiểm tra tài liệu nhà cung cấp và trạng thái thực tế; đừng suy “có `CSIDriver` nên mở rộng được”.
+`CSIDriver` and `CSINode` are useful resources to inspect registered drivers, yet **not every CSI expansion capability is shown in a single easy-to-read `CSIDriver.spec` field**. Check vendor documentation and real cluster status; do not assume "having `CSIDriver` means resizing works."
 
 ```bash
 kubectl --context LAB_CONTEXT get csidrivers
@@ -193,50 +193,50 @@ kubectl --context LAB_CONTEXT get csinodes
 kubectl --context LAB_CONTEXT get csidriver LAB_DRIVER -o yaml
 ```
 
-Tên `LAB_DRIVER` phải là tên driver thật. Việc đọc log của CSI controller/node plugin thường cần quyền cluster và có thể chứa metadata hạ tầng; chỉ dùng theo runbook của platform team, không mở quyền admin toàn cluster chỉ để chẩn đoán một PVC.
+`LAB_DRIVER` must be a real driver name. Viewing CSI controller/node plugin logs usually requires cluster-level privileges and may reveal infrastructure metadata; access them only per platform runbooks, never granting cluster-wide admin just to diagnose one PVC.
 
-### 4.3. Mở rộng volume và khả năng thay đổi filesystem
+### 4.3. Volume expansion vs. filesystem growth
 
-Một backend có thể báo đã tăng block device, nhưng filesystem chưa được mở rộng. Đây là lý do:
+A backend may report the block device grew, while the filesystem itself has not yet expanded. That is why:
 
-- PVC request có thể tăng trước khi capacity/status hoàn tất.
-- PV có thể ghi nhận dung lượng mới trong khi Pod chưa nhìn thấy dung lượng ở filesystem.
-- Condition/Events có thể cho thấy **node filesystem resize còn pending**.
-- `df -h /mount` là phép kiểm tra cuối ở góc nhìn ứng dụng.
+- The PVC request updates before capacity/status converges.
+- The PV may record the new capacity while the Pod still sees the old filesystem size.
+- Conditions/Events may report **node filesystem resize pending**.
+- `df -h /mount` is the final verification from the application's perspective.
 
-**Không chạy `resize2fs`, `xfs_growfs`, `parted` hoặc lệnh sửa block device trực tiếp trong Pod production** chỉ vì `df` chưa đổi. Với CSI-managed volume, Kubernetes/driver có trách nhiệm xử lý theo workflow hỗ trợ; tự thao tác có thể phá filesystem hoặc xung đột với controller.
+**Never run `resize2fs`, `xfs_growfs`, `parted`, or block-device editing tools directly inside a production Pod** just because `df` hasn't changed yet. For CSI-managed volumes, Kubernetes and the driver manage this via supported workflows; manual intervention can corrupt the filesystem or conflict with controllers.
 
-## 5. Điều kiện của filesystem: ext4, XFS, ext3 và Raw Block
+## 5. Filesystem requirements: ext4, XFS, ext3, and Raw Block
 
-### 5.1. PVC kiểu Filesystem
+### 5.1. Filesystem-mode PVCs
 
-Khi `PVC.spec.volumeMode` là `Filesystem` (thường là mặc định), volume được mount thành một filesystem để ứng dụng thao tác qua path, ví dụ `/data`. Kubernetes có hỗ trợ cơ chế filesystem resize với các filesystem phổ biến như **ext3, ext4 và XFS**, nhưng khả năng thành công còn phụ thuộc:
+When `PVC.spec.volumeMode` is `Filesystem` (typically the default), the volume is mounted as a filesystem for the application to access via paths like `/data`. Kubernetes supports filesystem resizing for common Linux filesystems such as **ext3, ext4, and XFS**, though success still depends on:
 
-- CSI driver có hỗ trợ expansion cho volume cụ thể không.
-- Kernel và công cụ filesystem trên node có hỗ trợ mở rộng không.
-- Driver triển khai node expansion đầy đủ không.
-- Filesystem có đang được mount tại điểm/khoảnh khắc mà workflow hỗ trợ không.
-- Loại volume/partition layout có được driver quản lý đúng không.
+- Whether the CSI driver supports expansion for that specific volume.
+- Whether the node kernel and filesystem utilities support growing it.
+- Whether the driver implements node expansion completely.
+- Whether the filesystem is currently mounted at the required point/stage for the workflow.
+- Whether the volume/partition layout is properly managed by the driver.
 
-**Không hiểu “XFS/ext4 hỗ trợ” là mọi disk có XFS/ext4 đều mở rộng online trên mọi CSI driver.** Nhiều điều kiện nằm dưới tầng filesystem.
+**Do not interpret "XFS/ext4 supported" as "every disk with XFS/ext4 resizes online on every CSI driver."** Many constraints lie beneath the filesystem layer.
 
-### 5.2. Online expansion và offline/remount
+### 5.2. Online expansion vs. offline/remount
 
-**Online expansion** nghĩa là Pod đang sử dụng volume vẫn có thể tiếp tục chạy khi workflow hỗ trợ mở rộng volume và filesystem **trong lúc mount**. Đây thường là hành vi mong muốn vì tránh gián đoạn workload, nhưng cần driver, filesystem và phiên bản Kubernetes/CSI tương thích.
+**Online expansion** means a Pod actively using the volume can keep running while the workflow expands both the volume and filesystem **while mounted**. This is usually preferred to avoid workload disruption, but requires compatible drivers, filesystems, and Kubernetes/CSI versions.
 
-Nếu workflow không hỗ trợ mở rộng filesystem online, một số trường hợp cần **volume được unmount/remount**, Pod restart/recreate hoặc hành động bảo trì khác theo hướng dẫn driver. Khi Node filesystem resize đang pending:
+If the workflow lacks online filesystem resize support, some drivers require **unmounting/remounting the volume**, restarting/recreating the Pod, or performing maintenance steps per driver documentation. When node filesystem resize stays pending:
 
-1. Đọc Events và condition trước.
-2. Kiểm tra driver có hỗ trợ online node resize không.
-3. Xác nhận application đã backup/snapshot và có replica/quorum/PDB cần thiết.
-4. Nếu cần tạo lại Pod, thực hiện theo controller và runbook (Deployment/StatefulSet), không xóa PVC.
-5. Sau khi Pod mount lại, kiểm tra `df -h` tại path sử dụng.
+1. Read Events and conditions first.
+2. Verify whether the driver supports online node resizing.
+3. Confirm the application has backups/snapshots and necessary replicas/quorum/PDBs.
+4. If Pod recreation is required, perform it cleanly via the workload controller and runbook (Deployment/StatefulSet); never delete the PVC.
+5. Once the Pod remounts, inspect `df -h` at the mount path.
 
-**Restart container trong cùng Pod không chắc tạo ra một chu kỳ unmount/remount phù hợp.** Nếu runbook yêu cầu Pod recreation, cần phân biệt rõ với container restart; không cưỡng ép restart ứng dụng stateful khi chưa có phương án an toàn.
+**Restarting a container inside the same Pod may not trigger a full unmount/remount cycle.** If the runbook requires Pod recreation, distinguish that clearly from a container restart; never force-restart stateful apps without a safe plan.
 
-### 5.3. Xem filesystem từ Pod
+### 5.3. Checking the filesystem from inside the Pod
 
-Khi image có công cụ tương ứng:
+When the container image includes the required tools:
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
@@ -245,22 +245,22 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
   exec pod/LAB_POD -c LAB_CONTAINER -- mount
 ```
 
-Lệnh `df` thường cho thấy dung lượng filesystem hữu dụng. `mount` có thể cho biết filesystem type và thiết bị mount, nhưng BusyBox và image distroless có thể thiếu hoặc giới hạn công cụ. Không cài package hoặc cấp privileged trong container production chỉ để chạy `df`; có thể dùng một quy trình debug đã được phê duyệt.
+`df` reports usable filesystem space. `mount` shows filesystem type and mounted devices, though BusyBox and distroless images may omit or limit tools. Never install packages or grant `privileged` to production containers just to run `df`; use approved debugging workflows instead.
 
-Đừng nhầm số `Used` của `df` với **kích thước block device** hoặc PVC request. Filesystem metadata, reserved space, quota ứng dụng và các mount layer có thể làm con số khác nhau.
+Do not confuse `df`'s `Used` column with the **block device size** or PVC request. Filesystem metadata, reserved space, app quotas, and mount layers cause numbers to differ.
 
-### 5.4. Raw Block khác filesystem
+### 5.4. Raw Block differs from Filesystem
 
-PVC có:
+A PVC with:
 
 ```yaml
 spec:
   volumeMode: Block
 ```
 
-được ứng dụng sử dụng như **raw block device** thông qua `volumeDevices` thay vì mount filesystem thông thường. Nếu driver hỗ trợ mở rộng block volume, Kubernetes có thể tăng dung lượng device, nhưng **không có filesystem Kubernetes tự grow ở mount path `/data` như với Filesystem mode**.
+is exposed to the application as a **raw block device** via `volumeDevices` rather than a normal mounted filesystem. If the driver supports block expansion, Kubernetes can increase the device capacity, yet **there is no Kubernetes-managed filesystem at `/data` to grow automatically as in `Filesystem` mode**.
 
-Ví dụ trích đoạn Pod spec:
+Illustrative Pod spec snippet:
 
 ```yaml
 containers:
@@ -275,21 +275,21 @@ volumes:
       claimName: raw-pvc
 ```
 
-Đây là ví dụ chỉ để đọc, **không áp dụng trực tiếp**. Ứng dụng hoặc tầng quản lý raw device/partition/filesystem của nó phải hiểu việc capacity thay đổi và cần thao tác riêng nếu có. Không chạy `df -h /dev/data` rồi coi đó là kiểm chứng filesystem resize.
+This example is for reading only, **do not apply directly**. The application or the layer managing raw devices/partitions/filesystems must recognize capacity changes and run its own steps if applicable. Never run `df -h /dev/data` expecting to verify filesystem expansion.
 
-## 6. Quy trình chuẩn: mở rộng PVC đang Bound chỉ theo một chiều tăng
+## 6. Standard workflow: expanding a Bound PVC strictly upward
 
-### 6.1. Preflight bắt buộc trước khi sửa
+### 6.1. Mandatory preflight before editing
 
-Với workload thực, ghi lại:
+For real workloads, record:
 
-- Cluster context, namespace, tên/UID PVC, Pod đang dùng PVC, controller workload và môi trường.
-- PVC đang `Bound`, `spec.volumeName` trỏ đúng PV.
-- StorageClass liên kết có `allowVolumeExpansion: true`.
-- Driver và backend hỗ trợ kích thước mới, volume mode/filesystem, online expansion hoặc cơ chế bảo trì tương ứng.
-- Đã xác nhận nhu cầu tăng, **kích thước tối thiểu/tối đa, quota, giới hạn billing** và không xung đột với policy.
-- Có backup/snapshot đáng tin cậy và kế hoạch restore nếu dữ liệu quan trọng.
-- Đã dự kiến cách đo thành công từ ứng dụng: `df`, read/write, metrics và latency.
+- Cluster context, namespace, PVC name/UID, Pods using the PVC, workload controller, and environment.
+- PVC is `Bound`, with `spec.volumeName` pointing to the expected PV.
+- Linked StorageClass has `allowVolumeExpansion: true`.
+- Driver and backend support the new size, volume mode/filesystem, and online expansion or required maintenance steps.
+- Confirmed growth need, **min/max sizes, quotas, billing limits**, and zero policy conflicts.
+- Reliable backup/snapshot and tested restore plan for critical data.
+- Planned verification criteria from the app side: `df`, read/write checks, metrics, and latency.
 
 ```bash
 kubectl config get-contexts
@@ -300,11 +300,11 @@ kubectl --context LAB_CONTEXT get storageclass LAB_STORAGECLASS -o yaml
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get pods -o wide
 ```
 
-Không chạy mở rộng chỉ dựa trên `df` của một container nếu không biết nó mount **PVC nào**. Trong Pod có nhiều volume, `/data` có thể là `emptyDir`, `subPath`, hostPath hoặc mount khác. Đối chiếu `Pod.spec.volumes[]` và `volumeMounts[]`.
+Never expand a volume based solely on `df` inside a container without checking **which PVC** it mounts. In Pods with multiple volumes, `/data` might be an `emptyDir`, `subPath`, `hostPath`, or another mount. Cross-check `Pod.spec.volumes[]` and `volumeMounts[]`.
 
-### 6.2. Thay requested size trong PVC
+### 6.2. Updating requested size on the PVC
 
-Ví dụ PVC đã Bound:
+Example Bound PVC:
 
 ```yaml
 apiVersion: v1
@@ -321,7 +321,7 @@ spec:
       storage: 10Gi
 ```
 
-Muốn mở rộng lên 20 GiB, thay **duy nhất giá trị mong muốn**:
+To expand to 20 GiB, change **only the desired request**:
 
 ```yaml
 spec:
@@ -330,9 +330,9 @@ spec:
       storage: 20Gi
 ```
 
-Đây là **đoạn cấu hình thay đổi**, không phải một resource thứ hai. Trên môi trường do GitOps/Helm quản lý, sửa manifest hoặc nguồn tạo PVC theo quy trình; đừng chỉ patch live cluster vì reconciliation có thể ghi đè hoặc gây drift.
+This is a **configuration diff**, not a second resource. In GitOps/Helm environments, update the manifest or PVC source of truth per workflow; avoid patching live clusters directly where reconciliation can revert it or cause drift.
 
-Trong **lab được phê duyệt**, có thể patch riêng trường request:
+In an **authorized lab**, you can patch just the request field:
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
@@ -340,15 +340,15 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
   -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
 ```
 
-Lệnh mang placeholders, **không thực thi nguyên trạng**. Không patch `PV.spec.capacity.storage` để “đồng bộ” bằng tay: thao tác chỉnh PV capacity có thể khiến controller cho rằng volume đã đạt kích thước mong muốn và **ngăn workflow resize tự động**.
+This command contains placeholders — **do not run verbatim**. Never patch `PV.spec.capacity.storage` manually to "sync" it: editing PV capacity directly can trick the controller into thinking the volume already reached the target size and **prevent the automated resize workflow from running**.
 
-### 6.3. PVC không hỗ trợ giảm dung lượng như tăng
+### 6.3. PVCs do not support shrinking the way they support expanding
 
-Thông thường `requests.storage` của PVC **chỉ được tăng**, không được giảm xuống dưới dung lượng đã cấp. Một số cơ chế recovery trên phiên bản Kubernetes/driver nhất định có thể cho điều chỉnh **yêu cầu sau một lần expansion thất bại** trong giới hạn cho phép; đây **không phải khả năng shrink một filesystem/PV đã tăng thành công**.
+Normally `PVC` `requests.storage` can **only increase**, never decrease below the provisioned capacity. Certain Kubernetes/driver recovery mechanisms may allow adjusting a **request after a failed expansion** within narrow bounds; that is **not a capability to shrink a filesystem/PV that already grew successfully**.
 
-Nếu nhập nhầm 200 GiB thay vì 20 GiB, đừng mong patch ngược về 20 GiB sẽ thu nhỏ volume an toàn. Cần đánh giá trạng thái request/backend, quy trình recovery được phiên bản và driver hỗ trợ; nếu đã cấp dung lượng lớn, phương án thường là **tạo PVC mới đúng kích thước, copy/restore dữ liệu, kiểm chứng rồi chuyển ứng dụng**. Phải xem chi phí và rủi ro dữ liệu trước khi xóa PVC cũ.
+If you typo 200 GiB instead of 20 GiB, do not expect patching back to 20 GiB to safely shrink the volume. Inspect the request/backend state and version/driver-supported recovery workflows; once oversized capacity is provisioned, the standard path is **creating a new properly sized PVC, copying/restoring data, verifying, and cutting the app over**. Check costs and data risks before deleting the old PVC.
 
-### 6.4. Theo dõi từng lớp sau khi patch
+### 6.4. Monitor every layer after patching
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get pvc LAB_PVC -w
@@ -357,124 +357,124 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get pvc LAB_PVC -o yaml
 kubectl --context LAB_CONTEXT get pv LAB_PV -o yaml
 ```
 
-Nhấn `Ctrl+C` để dừng `watch`. Trên những phiên bản Kubernetes phù hợp, có thể thấy trạng thái mở rộng trong `status.conditions`, `status.allocatedResources` hoặc `status.allocatedResourceStatuses`; không bắt buộc mọi cluster sẽ có mọi trường.
+Press `Ctrl+C` to stop watching. On newer Kubernetes versions, expansion progress may appear in `status.conditions`, `status.allocatedResources`, or `status.allocatedResourceStatuses`; not every cluster exposes every field.
 
-Điểm kiểm tra cuối vẫn là **filesystem bên trong ứng dụng**, cùng hoạt động read/write và metrics thực tế. Dung lượng PVC trạng thái `Bound` hoặc PV lớn hơn không tự xác nhận filesystem ở mount path đã tăng.
+The final verification remains the **filesystem inside the application**, along with real read/write operations and metrics. A `Bound` PVC or larger PV capacity alone does not prove the filesystem at the mount path grew.
 
-## 7. Trạng thái PVC: `FileSystemResizePending` và các tín hiệu khác
+## 7. PVC status: `FileSystemResizePending` and other signals
 
-### 7.1. Điều kiện và Events nói gì?
+### 7.1. What do conditions and Events tell you?
 
-Khi mở rộng filesystem chưa hoàn tất, một số cluster/driver có thể hiển thị condition như `FileSystemResizePending` với thông điệp cho biết đang chờ mount hoặc node-side filesystem resize. Các Kubernetes version mới có thể công bố trạng thái tiến độ chi tiết hơn qua những trường status liên quan.
+While filesystem expansion is still pending completion, clusters/drivers may show a condition such as `FileSystemResizePending` indicating it is waiting for a mount or node-side filesystem resize. Newer Kubernetes versions expose finer-grained progress fields in status.
 
-| Quan sát | Diễn giải cần xem xét | Bước tiếp theo |
+| Observation | Likely interpretation | Next step |
 | --- | --- | --- |
-| Patch request bị từ chối ngay | StorageClass không cho phép, PVC chưa phù hợp, quota hoặc admission | Đọc lỗi API, StorageClass và policy, chưa đụng PV |
-| PVC spec request mới, status capacity cũ | Mở rộng đang xử lý hoặc chưa được controller/node hoàn tất | Xem `describe pvc`, Events, provisioner/resizer |
-| `ExternalExpanding`/`Resizing` trong Events | Controller/external resizer đang xử lý volume | Đợi hội tụ có giám sát, xem driver backend nếu quá lâu |
-| `FileSystemResizePending` | Backend volume có thể đã tăng nhưng filesystem/node step còn chờ | Kiểm tra Pod đang mount, kubelet/CSI node, driver online resize |
-| PVC status capacity đã tăng nhưng `df` vẫn cũ | Mount khác, resize node chưa hoàn tất, FS cache/measurement hoặc driver behavior | Đối chiếu mount path, Events và tài liệu driver |
-| `ControllerResizeInProgress`/`NodeResizePending` nếu hiện | Chỉ báo tiến độ của một số API/version | Đọc condition/resource status và `observedGeneration` nếu có |
-| `ControllerResizeFailed`/`NodeResizeFailed` nếu hiện | Stage tương ứng đã gặp lỗi | Đọc reason/message, storage backend và node plugin |
-| PVC Bound, filesystem lớn hơn và Pod ghi được | Expansion có thể đã hoàn tất từ góc nhìn ứng dụng | Xác nhận size, metrics, dữ liệu và update source-of-truth |
+| Patch request rejected immediately | StorageClass disallows, PVC ineligible, quota, or admission error | Read API error, StorageClass, and policy; don't touch PV |
+| PVC spec shows new request, status capacity still old | Expansion in progress or incomplete at controller/node | Check `describe pvc`, Events, provisioner/resizer |
+| `ExternalExpanding`/`Resizing` in Events | Controller/external-resizer actively processing volume | Monitor convergence; check driver/backend if stalled |
+| `FileSystemResizePending` | Backend volume likely grew, awaiting filesystem/node step | Check mounting Pod, kubelet/CSI node, online resize support |
+| PVC status capacity grew yet `df` stays old | Wrong mount, node resize pending, FS cache/units, or driver quirk | Cross-check mount path, Events, and driver docs |
+| `ControllerResizeInProgress`/`NodeResizePending` (if present) | Stage progress indicators on certain API/versions | Read conditions/allocated statuses and `observedGeneration` |
+| `ControllerResizeFailed`/`NodeResizeFailed` (if present) | Respective stage encountered an error | Read reason/message, storage backend, and node plugin |
+| PVC Bound, filesystem larger, Pod writes fine | Expansion likely complete from app viewpoint | Verify size, metrics, data, and update source of truth |
 
-Các tên reason/event/status có thể khác theo phiên bản Kubernetes và CSI implementation. **Không phụ thuộc vào duy nhất một chuỗi message** để kết luận, mà đối chiếu request, capacity, PV, Pod và filesystem.
+Exact reason/event/status names vary across Kubernetes versions and CSI implementations. **Never rely on a single message string alone**; correlate requests, capacities, PV, Pod, and filesystem state.
 
-### 7.2. Phân biệt mở rộng volume với chờ filesystem
+### 7.2. Separating volume growth from waiting on the filesystem
 
-Hai câu hỏi khác nhau:
+Two distinct questions:
 
-1. **Backend disk/network volume đã tăng chưa?** Thường điều tra phía controller CSI/external-resizer, PV/backend metadata.
-2. **Node và filesystem đã sử dụng dung lượng mới chưa?** Thường điều tra phía kubelet/CSI node plugin, mount và `df` trong Pod.
+1. **Has the backend disk/network volume grown yet?** Usually investigated on the CSI controller/external-resizer, PV, and backend metadata.
+2. **Have the node and filesystem adopted the new capacity yet?** Usually investigated on kubelet/CSI node plugin, mounts, and `df` inside the Pod.
 
-Một PVC có `FileSystemResizePending` thường cho biết hướng điều tra đã chuyển sang **node/mount/filesystem**, chứ không nên lặp đi lặp lại `kubectl patch pvc` với cùng hoặc kích thước lớn hơn để mong “đẩy” quá trình.
+`FileSystemResizePending` signals that investigation belongs at the **node/mount/filesystem layer**; do not keep running `kubectl patch pvc` with the same or even larger sizes hoping to "nudge" it along.
 
-### 7.3. Khi nào cần làm mới Pod?
+### 7.3. When must Pods be recreated?
 
-Với driver hỗ trợ **in-use expansion**, thao tác thường có thể xảy ra khi Pod vẫn chạy. Nếu storage workflow cần remount hoặc Pod recreation, hãy thực hiện theo tài liệu driver và yêu cầu ứng dụng. 
+With drivers supporting **in-use expansion**, resizing normally completes while the Pod keeps running. If the storage workflow requires a remount or Pod recreation, follow driver documentation and application constraints.
 
-- Với Deployment, đánh giá replicas, Service readiness, PodDisruptionBudget, strategy và storage attachment trước khi tạo Pod mới.
-- Với StatefulSet, phải bảo vệ dữ liệu của từng ordinal, kiểm tra replication/quorum/fencing và PVC tương ứng trước khi thao tác.
-- Với một database đơn, cần backup nhất quán và cửa sổ bảo trì nếu resize yêu cầu unmount.
-- **Không xóa PVC để “tạo lại cho nhanh”**: xóa có thể khiến PV bị reclaim và dữ liệu biến mất.
+- For Deployments, evaluate replicas, Service readiness, `PodDisruptionBudget`, strategy, and storage attachments before cycling Pods.
+- For StatefulSets, protect each ordinal's data, verify replication/quorum/fencing, and inspect corresponding PVCs beforehand.
+- For single-instance databases, ensure consistent backups and a maintenance window if resizing requires unmounting.
+- **Never delete a PVC to "recreate it faster"**: deleting it can trigger PV reclamation and destroy data.
 
-Khi gặp lỗi cần thao tác ở node, chuyển cho nhóm quản trị storage/Kubernetes có quyền và runbook, không tự chèn privileged debug Pod vào node production.
+When errors require node-level action, escalate to authorized storage/Kubernetes administrators with a runbook rather than injecting privileged debug Pods onto production nodes.
 
-## 8. Chi phí, quota, snapshot và bài toán ứng dụng stateful
+## 8. Costs, quotas, snapshots, and stateful application challenges
 
-### 8.1. Request mới có thể vượt quota dù storage backend còn trống
+### 8.1. New requests can hit quotas even when the backend has free space
 
-ResourceQuota của namespace có thể giới hạn tổng `requests.storage` hoặc số lượng PVC theo StorageClass. Một yêu cầu tăng 10Gi → 20Gi sẽ tiêu thụ thêm phần quota theo chính sách namespace, và có thể bị từ chối trước khi driver được gọi.
+Namespace `ResourceQuota` can restrict total `requests.storage` or PVC count per StorageClass. Increasing from 10Gi → 20Gi consumes extra quota under namespace policies and can be rejected before the driver is even invoked.
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get resourcequotas
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE describe resourcequota LAB_QUOTA
 ```
 
-Nếu không có ResourceQuota, `get resourcequotas` có thể trả `No resources found`. Đừng tạo/xóa quota chỉ để PVC được resize; cần đánh giá giới hạn lưu trữ và chi phí được phân bổ.
+If no `ResourceQuota` exists, `get resourcequotas` returns `No resources found`. Never create or delete quotas just to get a PVC resized; evaluate allocated storage limits and costs properly.
 
-### 8.2. StorageClass có thể provision cloud disk tính phí
+### 8.2. StorageClasses can provision billed cloud disks
 
-Với backend cloud, tăng dung lượng thường có các tác động:
+On cloud backends, growing capacity typically affects:
 
-- Tăng dung lượng được tính phí, kể cả khi filesystem mới chỉ dùng ít dữ liệu.
-- Có thể làm thay đổi hiệu năng/tier, IOPS hoặc throughput theo chính sách nhà cung cấp.
-- Backend có thể có giới hạn tần suất resize, kích thước bước nhảy hoặc quy trình hoàn tất bất đồng bộ.
-- Snapshot/backup có thể tăng dung lượng/chi phí theo vòng đời thay đổi.
-- Một số storage network/file share tính phí theo cách khác block volume; không dựa vào một mô hình billing chung.
+- Billing increases immediately with provisioned size, even if actual stored data remains small.
+- Performance tiers, IOPS, or throughput may change per provider policies.
+- Backends may impose resize frequency cooldowns, step increments, or async stabilization windows.
+- Snapshots/backups may grow in size/cost alongside volume changes.
+- Network storage/file shares often follow different billing models than block volumes; never assume one universal pricing model.
 
-**Không dựa vào việc xóa Pod để hoàn tác chi phí** của PVC/PV persistent. PVC thường có vòng đời độc lập với Pod; xóa PVC lại tiềm ẩn nguy cơ xóa dữ liệu theo reclaim policy.
+**Never count on deleting a Pod to undo PVC/PV charges.** PVCs outlive Pods; deleting a PVC risks deleting data under its reclaim policy.
 
-### 8.3. Backup và CSI VolumeSnapshot
+### 8.3. Backups and CSI VolumeSnapshots
 
-Trước khi mở rộng dữ liệu quan trọng, cần có **bản sao có thể khôi phục**, không chỉ thông báo rằng hệ thống backup “đang bật”. Nếu cluster có snapshot controller, VolumeSnapshot CRDs và CSI driver hỗ trợ snapshot, có thể sử dụng **VolumeSnapshot** theo chính sách tổ chức. Nhưng:
+Before resizing important data, keep a **verified restorable copy**, not merely an assumption that backups "are enabled." If the cluster runs the snapshot controller, `VolumeSnapshot` CRDs, and a snapshot-capable CSI driver, you can create a **`VolumeSnapshot`** per organizational policy. However:
 
-- Không phải mọi StorageClass/CSI driver đều có snapshot.
-- Snapshot ở tầng block/storage không tự bảo đảm **application-consistent** cho database đang ghi.
-- Một số workload cần flush/quiesce hoặc backup logic từ ứng dụng để bảo đảm restore được.
-- Snapshot có thể bị giữ lâu và phát sinh chi phí; cần retention và xác minh restore.
+- Not every StorageClass/CSI driver supports snapshots.
+- Block/storage-level snapshots do not automatically guarantee **application consistency** for actively writing databases.
+- Many workloads need flush/quiesce or app-aware backup hooks to ensure clean restores.
+- Retained snapshots incur costs and require lifecycle management and restore verification.
 
-Lab bên dưới dùng dữ liệu giả, không buộc tạo VolumeSnapshot. Trong production, yêu cầu backup/snapshot/restore phải được xử lý trước change, không phải khi đã xảy ra sự cố.
+The lab below uses dummy data and does not require creating a `VolumeSnapshot`. In production, handle backups/snapshots/restores before the change, not after an incident occurs.
 
-### 8.4. StatefulSet và `volumeClaimTemplates`
+### 8.4. StatefulSet and `volumeClaimTemplates`
 
-StatefulSet thường dùng `volumeClaimTemplates` để tạo PVC cho từng ordinal. Khi cần tăng dung lượng cho nhiều replica:
+StatefulSets normally use `volumeClaimTemplates` to provision a PVC per ordinal. When expanding capacity across replicas:
 
-1. Xác định từng PVC thực tế và PV tương ứng; không dựa chỉ vào tên template.
-2. Xem StorageClass/driver/quota và mức độ busy của từng volume.
-3. Lập kế hoạch mở rộng theo thứ tự có kiểm soát, đủ quorum và phục hồi khi một replica bị lỗi.
-4. Theo dõi resize của **từng PVC** và filesystem trong từng Pod.
-5. Đảm bảo declarative workflow không trở lại giá trị cũ hoặc cố thay trường immutable của StatefulSet.
+1. Identify each actual PVC and its bound PV; never rely solely on template names.
+2. Check StorageClass/driver/quotas and load on each volume.
+3. Plan ordered expansion with monitoring for quorum and recovery if one replica fails.
+4. Track resizing on **each individual PVC** and the filesystem inside each Pod.
+5. Ensure declarative workflows do not revert values or try to mutate immutable StatefulSet fields.
 
-**Đừng cho rằng sửa `StatefulSet.spec.volumeClaimTemplates[].resources.requests.storage` được API chấp nhận và tự mở rộng mọi PVC hiện hữu.** Nhiều trường của StatefulSet spec bị giới hạn cập nhật, và việc thay template có thể bị từ chối. Thực hành phải theo controller/GitOps runbook phù hợp (thường xử lý PVC hiện hữu riêng và quản lý template/manifest lâu dài theo phương án được hỗ trợ).
+**Do not assume editing `StatefulSet.spec.volumeClaimTemplates[].resources.requests.storage` is accepted by the API and automatically resizes existing PVCs.** Many StatefulSet spec fields are restricted from updates, and editing the template may be rejected. Follow your controller/GitOps runbook (typically resizing existing PVCs individually while managing long-term template/manifest consistency via supported methods).
 
-### 8.5. Các tình huống cần thiết kế khác thay vì chỉ tăng PVC
+### 8.5. Scenarios needing architectural fixes rather than just larger PVCs
 
-Nếu ứng dụng ghi không giới hạn, tăng PVC một lần **chỉ dời thời điểm hết dung lượng**, không sửa retention, compaction hoặc giới hạn tăng trưởng. Trước change, đánh giá:
+If an application writes unbounded data, expanding a PVC once **only postpones running out of space**, leaving retention, compaction, or growth caps unaddressed. Before expanding, check:
 
-- Có log, cache hoặc file tạm đang bị giữ quá lâu không?
-- Có thể bật retention, nén, archiving hoặc chuyển object storage không?
-- Filesystem gần đầy vì inode chứ không phải block bytes? `df -i` có thể hữu ích khi image hỗ trợ.
-- Workload có dùng PVC đúng chỗ hay dữ liệu nằm trên container writable layer/`emptyDir`?
-- Metrics cảnh báo nên dựa vào tốc độ tăng, dung lượng trống và thời gian tới full, không chỉ ngưỡng 80%.
+- Are old logs, caches, or temporary files accumulating unnecessarily?
+- Should retention policies, compression, archiving, or object storage offloading be enabled?
+- Is the filesystem out of **inodes** rather than block bytes? (`df -i` helps when available.)
+- Is the workload writing into the PVC or into the container's writable layer/`emptyDir`?
+- Should alerts track growth velocity, free space, and time-to-full rather than a static 80% threshold?
 
-## 9. Lab: mở rộng PVC từ 1Gi lên 2Gi trong cluster thử nghiệm
+## 9. Lab: expanding a PVC from 1Gi to 2Gi in a test cluster
 
-### 9.1. Điều kiện an toàn và giới hạn
+### 9.1. Safety conditions and boundaries
 
-**Lab có thể tạo một PV/backing disk thật và làm tăng kích thước được cấp.** Chỉ chạy trên **kind/minikube hoặc cluster lab được phép**, với một StorageClass đã xác nhận:
+**This lab can create a real PV/backing disk and grow its provisioned size.** Run only on **kind/minikube or an authorized lab cluster** using a StorageClass confirmed to satisfy:
 
 1. `allowVolumeExpansion: true`.
-2. Provisioner/CSI driver **thật sự hỗ trợ expansion** cho volume filesystem trên node lab.
-3. Storage backend có thể tạo PVC 1Gi và tăng lên 2Gi, quota/chi phí chấp nhận được.
-4. `reclaimPolicy` và cleanup đã rõ; ưu tiên class scratch dùng `Delete` ở môi trường lab.
-5. Có thể tạo Namespace, PVC và Pod trong scope được cấp quyền; không cần sửa CSI controller hoặc node.
+2. Provisioner/CSI driver **actually supports expansion** for filesystem volumes on lab nodes.
+3. Storage backend supports provisioning 1Gi and expanding to 2Gi within acceptable quotas/costs.
+4. `reclaimPolicy` and cleanup are clear; prefer a scratch class with `Delete` in lab environments.
+5. You can create Namespaces, PVCs, and Pods within your permissions without modifying CSI controllers or nodes.
 
-**Nếu không có StorageClass phù hợp thì dừng ở phần đọc YAML/runbook**. Không tạo StorageClass dùng provisioner giả; không sửa StorageClass mặc định toàn cluster chỉ để hoàn thành lab. Trên cloud, dù ghi 1Gi/2Gi trong manifest, backend có thể có mức cấp phát/billing tối thiểu lớn hơn.
+**If no eligible StorageClass exists, stop at the YAML/runbook reading sections.** Never create a StorageClass with a fake provisioner, and never alter a cluster-wide default StorageClass just to run a lab. In clouds, even when manifests specify 1Gi/2Gi, backends may enforce larger minimum allocation/billing sizes.
 
-Các lệnh dùng placeholders `LAB_CONTEXT` và `LAB_STORAGECLASS`, cần thay bằng giá trị thật đã xác minh.
+Commands use `LAB_CONTEXT` and `LAB_STORAGECLASS` placeholders; substitute real verified values.
 
-### 9.2. Preflight: đúng cluster, namespace chưa được dùng, StorageClass được duyệt
+### 9.2. Preflight: right cluster, unused namespace, approved StorageClass
 
 ```bash
 kubectl config get-contexts
@@ -486,13 +486,13 @@ kubectl --context LAB_CONTEXT get storageclass LAB_STORAGECLASS -o yaml
 kubectl --context LAB_CONTEXT get namespace pvc-resize-lab
 ```
 
-`NotFound` ở namespace là bình thường nếu chưa tạo. Nếu `pvc-resize-lab` đã có tài nguyên của người khác, **không áp dụng đè**, chọn namespace khác rồi thay nhất quán mọi manifest/lệnh. Ghi lại StorageClass `provisioner`, `allowVolumeExpansion`, `reclaimPolicy`, `volumeBindingMode` và các tham số có thể làm phát sinh phí.
+`NotFound` for the namespace is expected if not created yet. If `pvc-resize-lab` already holds someone else's resources, **do not apply over it**; pick another namespace name and update it consistently across manifests and commands. Record the StorageClass `provisioner`, `allowVolumeExpansion`, `reclaimPolicy`, `volumeBindingMode`, and any cost-bearing parameters.
 
-Không cần đọc dữ liệu các namespace khác để thực hiện lab; chỉ sử dụng quyền kiểm tra hạ tầng được cấp.
+You do not need to read data in other namespaces for this lab; stay strictly within authorized infrastructure inspection bounds.
 
-### 9.3. Manifest hoàn chỉnh: Namespace, PVC và Pod có mount filesystem
+### 9.3. Complete manifest: Namespace, PVC, and Pod mounting filesystem
 
-Lưu thành `pvc-resize-demo.yaml`, thay `REPLACE_WITH_LAB_STORAGECLASS` bằng class đã kiểm tra **trước khi apply**:
+Save as `pvc-resize-demo.yaml`, replacing `REPLACE_WITH_LAB_STORAGECLASS` with the verified class **before applying**:
 
 ```yaml
 apiVersion: v1
@@ -571,18 +571,18 @@ spec:
         claimName: scratch-rwo
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- PVC `scratch-rwo` ban đầu request **1Gi**, `volumeMode: Filesystem` và `ReadWriteOnce`. Đây là PVC bình thường có vòng đời **độc lập với Pod**, không phải generic ephemeral volume.
-- Pod `pvc-grow-lab` mount PVC vào `/data`, ghi file `marker.txt` để xác nhận dữ liệu trước/sau resize vẫn đọc được.
-- `readOnlyRootFilesystem: true` áp dụng cho root filesystem của container; PVC tại `/data` vẫn có thể ghi nếu permissions/driver hỗ trợ.
-- `fsGroup: 2000` là yêu cầu quyền nhóm cho volume filesystem; **không bảo đảm tất cả CSI driver hỗ trợ**. Nếu mount/permission fail, xem driver docs, không bật privileged.
-- Pod sử dụng UID non-root, seccomp RuntimeDefault, capabilities drop ALL, không mount ServiceAccount token và có requests/limits nhỏ.
-- Không cấu hình `hostPath`, `hostNetwork`, Service/Ingress hoặc Secret; lab không công bố dữ liệu ra ngoài cluster.
+- PVC `scratch-rwo` initially requests **1Gi**, `volumeMode: Filesystem`, and `ReadWriteOnce`. It is a normal PVC with a lifecycle **independent of the Pod**, not a generic ephemeral volume.
+- Pod `pvc-grow-lab` mounts the PVC at `/data` and writes `marker.txt` to verify data before/after resizing remains readable.
+- `readOnlyRootFilesystem: true` locks down the container's root filesystem; the PVC at `/data` remains writable if permissions/driver support it.
+- `fsGroup: 2000` requests group ownership on the volume filesystem; **not all CSI drivers support it**. On mount/permission errors, inspect driver docs rather than enabling `privileged`.
+- The Pod runs non-root UID, `RuntimeDefault` seccomp, drops `ALL` capabilities, mounts no ServiceAccount token, and sets tight requests/limits.
+- No `hostPath`, `hostNetwork`, Service/Ingress, or Secret is configured; the lab exposes nothing outside the cluster.
 
-Nếu StorageClass chỉ cấp raw block/không phù hợp Filesystem hoặc bị policy StorageClass hạn chế, manifest có thể không provision được. Đây là **điều kiện phải xác minh trước**, không được khắc phục bằng cách sửa backend production.
+If the StorageClass only provisions raw block/incompatible volumes or is blocked by StorageClass policies, provisioning may fail. **Verify beforehand** rather than modifying production backends.
 
-### 9.4. Tạo tài nguyên, đợi PVC Bound và Pod Ready
+### 9.4. Create resources, wait for PVC Bound and Pod Ready
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f pvc-resize-demo.yaml
@@ -592,7 +592,7 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab \
   wait --for=condition=Ready pod/pvc-grow-lab --timeout=180s
 ```
 
-Nếu StorageClass dùng `WaitForFirstConsumer`, PVC có thể `Pending` trong giai đoạn Pod chưa được scheduler gán node; không tự coi đó là lỗi. Nếu timeout, đọc:
+If the StorageClass uses `WaitForFirstConsumer`, the PVC can remain `Pending` until the Pod is assigned a node by the scheduler; do not treat that as an error. On timeout, inspect:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab describe pvc scratch-rwo
@@ -601,9 +601,9 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-**Chỉ tiếp tục mở rộng khi PVC đã Bound và Pod đã mount đúng volume.** Nếu backend chưa cấp được 1Gi, hãy giải quyết provisioning thay vì tăng request 2Gi ngay.
+**Proceed to expansion only once the PVC is Bound and the Pod cleanly mounted the volume.** If the backend cannot provision 1Gi, solve provisioning rather than immediately bumping the request to 2Gi.
 
-### 9.5. Ghi lại mốc dung lượng trước resize
+### 9.5. Record baseline capacity before resizing
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab \
@@ -616,24 +616,24 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab \
   exec pod/pvc-grow-lab -c writer -- sh -c 'echo before-resize >> /data/marker.txt'
 ```
 
-Quan sát một PVC `Bound` với request/capacity khoảng 1Gi và filesystem nhìn thấy ở `/data`. Lưu tên PV từ `PVC.spec.volumeName`:
+Observe a `Bound` PVC with ~1Gi capacity and the mounted filesystem visible at `/data`. Capture the PV name from `PVC.spec.volumeName`:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab \
   get pvc scratch-rwo -o jsonpath='{.spec.volumeName}{"\n"}'
 ```
 
-Thay `LAB_PV` bằng tên PV thực rồi đọc:
+Substitute `LAB_PV` with the real PV name and inspect:
 
 ```bash
 kubectl --context LAB_CONTEXT get pv LAB_PV -o yaml
 ```
 
-Kiểm tra `reclaimPolicy`, capacity, class và CSI driver. **Không ghi sửa PV** trong lab; mở rộng sẽ được thực hiện từ PVC.
+Inspect `reclaimPolicy`, capacity, class, and CSI driver. **Do not edit the PV** in this lab; expansion is initiated on the PVC.
 
-### 9.6. Yêu cầu tăng từ 1Gi lên 2Gi
+### 9.6. Request expansion from 1Gi to 2Gi
 
-Chỉ trên **PVC của lab**:
+Strictly on the **lab PVC**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab \
@@ -641,11 +641,11 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab \
   -p '{"spec":{"resources":{"requests":{"storage":"2Gi"}}}}'
 ```
 
-Đây là thao tác tăng requested size. Nó **không yêu cầu thay Pod, xóa PVC hay thay PV**. Trên production, cập nhật tương ứng trong GitOps/Helm/manifest thay vì chỉ patch live. Có thể giữ một bản manifest lab mới với `storage: 2Gi` để phản ánh trạng thái mong muốn, nhưng chỉ tập trung đúng PVC đã tạo.
+This increases the requested size. It **does not require replacing the Pod, deleting the PVC, or replacing the PV**. In production, update the GitOps/Helm/manifest source of truth rather than patching live only. You can keep an updated local manifest with `storage: 2Gi` to mirror desired state, targeting only the lab PVC.
 
-Nếu API từ chối lệnh, **không cố sửa StorageClass/CSI controller** để cưỡng ép; đọc lỗi trả về, điều kiện `allowVolumeExpansion` và quota theo runbook.
+If the API rejects the command, **never edit StorageClasses or CSI controllers to force it**; inspect the returned error, `allowVolumeExpansion`, and quotas per runbook.
 
-### 9.7. Quan sát request, PVC capacity và filesystem trong Pod
+### 9.7. Observe request, PVC capacity, and filesystem inside the Pod
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab \
@@ -658,17 +658,17 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab \
   exec pod/pvc-grow-lab -c writer -- df -h /data
 ```
 
-Kết quả mong đợi **sau khi mọi bước hội tụ**:
+Expected results **once all layers converge**:
 
 ```text
 PVC.spec.requests.storage:   2Gi
 PVC.status.capacity.storage: 2Gi
-Filesystem /data:           lớn hơn so với trước (xấp xỉ 2 GiB, trừ overhead)
+Filesystem /data:            larger than before (roughly 2 GiB minus overhead)
 ```
 
-Các giá trị là ví dụ minh họa, không phải câu lệnh output cố định. Khi đang resize, request có thể là `2Gi` nhưng capacity hoặc `df` vẫn cũ. Đợi và kiểm tra Events/conditions; nếu chờ kéo dài, chuyển sang runbook mục 10. Không liên tục tăng `storage` lên 3Gi/4Gi để “đẩy” lỗi.
+These values are illustrative examples, not fixed command output. While resizing is underway, the request may show `2Gi` while capacity or `df` still reflects the old size. Wait and monitor Events/conditions; if it stays stuck, switch to the Section 10 runbook. Never keep bumping `storage` to 3Gi/4Gi trying to "push" past an error.
 
-Đối chiếu file sau mở rộng:
+Verify the file after expansion:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab \
@@ -679,11 +679,11 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab \
   exec pod/pvc-grow-lab -c writer -- cat /data/marker.txt
 ```
 
-Nếu driver/filesystem hỗ trợ online resize, Pod có thể tiếp tục chạy suốt quá trình. Nếu status cho biết node resize còn pending và driver yêu cầu remount, **dừng ở bước quan sát**, đọc tài liệu driver và chỉ thực hiện kế hoạch Pod recreation an toàn được môi trường lab phê duyệt; không force delete PVC.
+If the driver/filesystem supports online resizing, the Pod stays running throughout. If status reports node resize pending and the driver requires a remount, **stop at observation**, consult driver docs, and follow a safe lab-approved Pod recreation plan; never force-delete the PVC.
 
-### 9.8. Cleanup: xóa Pod và PVC, kiểm tra backing volume
+### 9.8. Cleanup: delete Pod and PVC, inspect backing volume
 
-**Không phải bài thử “shrink về 1Gi”.** Sau khi mở rộng, PVC vẫn có request 2Gi. Để dọn lab, chỉ xóa những tài nguyên do bạn tạo và không chứa dữ liệu có giá trị:
+**This is not a "shrink back to 1Gi" exercise.** After expansion, the PVC remains at 2Gi. For lab cleanup, delete only resources you created that hold no valuable data:
 
 ```bash
 kubectl --context LAB_CONTEXT -n pvc-resize-lab \
@@ -693,12 +693,12 @@ kubectl --context LAB_CONTEXT -n pvc-resize-lab \
 kubectl --context LAB_CONTEXT get pv
 ```
 
-Theo dõi PV/backing disk theo `persistentVolumeReclaimPolicy`:
+Monitor PV/backing disk behavior per `persistentVolumeReclaimPolicy`:
 
-- `Delete`: controller/provisioner thường xóa PV và storage backend sau khi PVC bị xóa, nhưng có thể có độ trễ hoặc lỗi.
-- `Retain`: PV và backing volume **có thể vẫn còn** và phải được xử lý bởi người quản trị storage theo quy trình.
+- `Delete`: the controller/provisioner normally deletes the PV and backend storage after PVC deletion, though delays or errors can occur.
+- `Retain`: the PV and backing volume **may remain** and must be handled by a storage admin per policy.
 
-Không cưỡng ép xóa finalizer, xóa PV thủ công hoặc xóa cloud disk khi chưa xác định chính xác resource/owner. Nếu namespace do bạn tạo riêng và không có tài nguyên khác:
+Never strip finalizers, manually delete PVs, or delete cloud disks without confirming exact resource ownership. If the namespace was created solely by you and holds no other resources:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace pvc-resize-lab
@@ -708,13 +708,13 @@ kubectl --context LAB_CONTEXT \
   wait --for=delete namespace/pvc-resize-lab --timeout=180s
 ```
 
-Nếu namespace dùng chung, **không xóa namespace**; chỉ dọn PVC/Pod thuộc lab và xác minh owner. Việc namespace biến mất **không bảo đảm** PV với `Retain` hoặc snapshot/cloud disk đã được dọn; kiểm tra backend theo phạm vi quyền của bạn.
+If the namespace is shared, **never delete the namespace**; clean up only the lab PVC/Pod and confirm with the owner. The namespace disappearing **does not guarantee** `Retain` PVs or snapshots/cloud disks were cleaned up; check backend state within your permissions.
 
-## 10. Runbook khi PVC resize bị lỗi hoặc chưa hiển thị dung lượng mới
+## 10. Runbook when PVC resize fails or fails to show new space
 
-### 10.1. Bộ lệnh thu thập bằng chứng ít tác động
+### 10.1. Low-impact evidence-gathering commands
 
-Thay placeholders cho cluster và workload được phép kiểm tra:
+Substitute placeholders for an authorized cluster and workload:
 
 ```bash
 kubectl config get-contexts
@@ -731,161 +731,161 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE exec pod/LAB_POD \
   -c LAB_CONTAINER -- df -h /data
 ```
 
-Không in dữ liệu ứng dụng/Secret ra logs public. PVC/PV YAML có thể chứa tên backend, zone, volumeHandle hoặc thông tin topology nội bộ; cần tuân thủ quy trình chia sẻ dữ liệu của tổ chức.
+Never print app data or Secrets to public logs. PVC/PV YAML may expose backend names, zones, `volumeHandle`, or internal topology; follow organizational sharing rules.
 
-### 10.2. Bảng phân loại triệu chứng
+### 10.2. Symptom classification table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý an toàn |
+| Symptom | Possible causes | Safe troubleshooting path |
 | --- | --- | --- |
-| API từ chối tăng request | `allowVolumeExpansion` chưa bật, loại PVC không hỗ trợ hoặc admission/quota | Đọc lỗi, StorageClass/quota; liên hệ platform team |
-| PVC chưa Bound | Chưa provision/bind được PV, StorageClass/topology/capacity lỗi | Giải quyết binding trước; không tự patch PV capacity |
-| `ExternalExpanding`/`Resizing` tồn tại lâu | External-resizer hoặc CSI backend chưa hoàn tất | Events, CSI controller logs, backend health/quota |
-| CSI trả `Unimplemented` / không hỗ trợ expansion | Driver không triển khai capability phù hợp | Xác minh driver/version và alternative migration, không giả vờ SC flag là đủ |
-| Backend báo capacity/limit không đủ | Storage pool, cloud quota hoặc size limit | Chọn size hợp lệ/plan provisioning mới theo quy trình |
-| PVC `FileSystemResizePending` | Node filesystem chưa được mở rộng hoặc chờ mount | Đọc Pod/node/plugin status; xem online vs remount workflow |
-| PVC request tăng, `df` trong Pod vẫn cũ | Node resize chưa xong, nhầm mount path hoặc tool/FS khác | Đối chiếu PVC↔Pod volumeMounts, Events, kubelet/CSI node |
-| PVC status/PV capacity lớn nhưng Pod ghi báo `ENOSPC` | Filesystem chưa tăng, inode đầy, quota hoặc mount khác | `df -h`, `df -i` nếu có, phân tích FS/quota/driver |
-| Pod `ContainerCreating` kèm mount failure | Node plugin/permissions/device attachment, backend lỗi | `describe pod`, CSI node plugin và driver docs |
-| PVC resize Pending sau khi tăng quá lớn | Backend từ chối size và hệ thống retry | Xem recovery mechanism hỗ trợ, không giảm nhỏ bằng patch bừa |
-| Chỉ một StatefulSet replica không thấy size mới | Volume/zone/Pod mount/node riêng biệt | Xem PVC/Pod ordinal đó, node resize status, quorum |
-| Ứng dụng vẫn lỗi dù `df` đã lớn | App quota, inode, retention, filesystem permission hoặc bug | Kiểm tra ứng dụng/logs/metrics, không tăng PVC tiếp ngay |
-| Storage bill tăng ngoài dự kiến | Backend tính phí theo dung lượng provisioned/tier | Xác minh requested vs provisioned, billing và quyền quản trị |
+| API rejects increased request | `allowVolumeExpansion` disabled, PVC type ineligible, or admission/quota | Inspect error, StorageClass/quota; contact platform team |
+| PVC not Bound | Provisioning/binding incomplete; StorageClass/topology/capacity error | Solve binding first; never patch PV capacity manually |
+| `ExternalExpanding`/`Resizing` persists | External-resizer or CSI backend incomplete | Events, CSI controller logs, backend health/quotas |
+| CSI returns `Unimplemented` / unsupported | Driver lacks the needed resize capability | Verify driver/version and alternative migration; SC flag alone isn't enough |
+| Backend reports insufficient capacity/limits | Storage pool, cloud quota, or size limit exceeded | Pick valid size or provision new volume per process |
+| PVC `FileSystemResizePending` | Node filesystem not yet expanded or awaiting mount | Inspect Pod/node/plugin status; check online vs. remount workflow |
+| PVC request grew, Pod `df` unchanged | Node resize pending, wrong mount path, or FS/tool differences | Cross-check PVC ↔ Pod `volumeMounts`, Events, kubelet/CSI node |
+| PVC status/PV capacity large yet Pod hits `ENOSPC` | Filesystem unexpanded, inodes full, quota, or wrong mount | `df -h`, `df -i` if available; analyze FS/quotas/driver |
+| Pod `ContainerCreating` with mount failure | Node plugin/permissions/device attach/backend error | `describe pod`, CSI node plugin, driver docs |
+| PVC resize Pending after over-requesting | Backend rejected size and system keeps retrying | Check supported recovery mechanisms; don't patch smaller blindly |
+| Only one StatefulSet replica misses new size | Separate volume/zone/Pod mount/node | Inspect that ordinal's PVC/Pod, node resize status, quorum |
+| App still errors despite larger `df` | App quota, inodes, retention, permissions, or bug | Check app logs/metrics rather than blindly growing PVC further |
+| Unexpected storage bill spike | Backend bills by provisioned size/tier | Audit requested vs. provisioned, billing, and admin policies |
 
-### 10.3. Quy trình điều tra theo lớp
+### 10.3. Layered investigation workflow
 
-**Bước 1 — Admission:** PVC thuộc đúng namespace? PVC Bound? Request thật là bao nhiêu? StorageClass `allowVolumeExpansion` và quota ra sao?
+**Step 1 — Admission:** Is the PVC in the right namespace? Bound? What is the actual request? What are StorageClass `allowVolumeExpansion` and quotas?
 
-**Bước 2 — Controller:** PVC/PV Events báo gì? External-resizer có xử lý không? Storage backend đã tăng volume chưa? Driver có capability phù hợp không?
+**Step 2 — Controller:** What do PVC/PV Events report? Is external-resizer processing it? Did the storage backend grow the volume? Does the driver implement the capability?
 
-**Bước 3 — Node:** PVC đã được mount trên node nào, CSI node plugin và filesystem có hỗ trợ online expansion không? Có `FileSystemResizePending` hoặc node resize failure không?
+**Step 3 — Node:** Which node mounts the PVC, and do the CSI node plugin and filesystem support online expansion? Is `FileSystemResizePending` or a node resize error present?
 
-**Bước 4 — Pod:** `/data` có đúng PVC không? `df`/file read/write có thấy tăng dung lượng chưa? Pod còn Ready và không có lỗi I/O không?
+**Step 4 — Pod:** Does `/data` map to the right PVC? Do `df` and file read/write checks reflect the extra capacity? Is the Pod Ready without I/O errors?
 
-**Bước 5 — Ứng dụng:** Các metrics disk used/free, error `ENOSPC`, latency, database health/quorum và error rate đã bình thường chưa?
+**Step 5 — Application:** Are disk used/free metrics, `ENOSPC` errors, latency, database health/quorum, and error rates healthy?
 
-**Bước 6 — Cleanup/chi phí:** Request và source-of-truth đã đồng bộ chưa? Có snapshot/PV/backing storage ngoài ý muốn không? Cần cập nhật cảnh báo hoặc capacity planning không?
+**Step 6 — Cleanup/cost:** Are requests and sources of truth synced? Were any unintended snapshots/PVs/backing disks created? Do alerts or capacity plans need updates?
 
-### 10.4. Các thao tác không nên làm
+### 10.4. Actions to avoid
 
-- **Không chỉnh `PV.spec.capacity.storage` thủ công** để làm số liệu trông giống PVC: có thể chặn/đánh lạc hướng auto expansion.
-- **Không xóa PVC đang chứa dữ liệu** chỉ vì controller báo Pending hoặc `FileSystemResizePending`.
-- **Không force-remove PVC/PV finalizer** khi chưa xác minh dữ liệu/mount/backend.
-- **Không thu nhỏ `requests.storage`** sau khi volume đã tăng thành công rồi coi đó là rollback.
-- **Không tự chạy fsck/resize2fs/xfs_growfs/parted** trên production volume đang mounted bởi ứng dụng.
-- **Không bật privileged/hostPath hoặc sửa CSI controller toàn cluster** để sửa một lỗi chưa khoanh vùng.
-- **Không bỏ qua backup/snapshot và PDB/quorum** trước khi buộc Pod stateful phải recreate.
-- **Không sửa StorageClass dùng chung** nhằm bật expansion khi chưa kiểm tra driver, SLA và blast radius.
+- **Never edit `PV.spec.capacity.storage` manually** to make numbers match the PVC: it can block or mislead automated expansion.
+- **Never delete a PVC holding data** just because a controller reports Pending or `FileSystemResizePending`.
+- **Never force-remove PVC/PV finalizers** without verifying data, mounts, and backend state.
+- **Never shrink `requests.storage`** after a volume grew successfully expecting a rollback.
+- **Never manually run `fsck`/`resize2fs`/`xfs_growfs`/`parted`** on a live production volume mounted by an application.
+- **Never enable `privileged`/`hostPath` or modify cluster-wide CSI controllers** to work around an unisolated issue.
+- **Never skip backups/snapshots and PDB/quorum checks** before recreating stateful Pods.
+- **Never alter shared StorageClasses** to enable expansion without checking drivers, SLAs, and blast radius.
 
-## 11. Các tình huống thực tế và cách quyết định
+## 11. Real-world scenarios and decision making
 
-### A. PVC Bound 10Gi, class allow expansion true, ext4, CSI hỗ trợ online expansion
+### A. Bound PVC 10Gi, class allows expansion, ext4, CSI supports online expansion
 
-**Hướng thực hiện:** backup/đánh giá rủi ro, cập nhật PVC requested size lên 20Gi tại nguồn khai báo, theo dõi Events và status, kiểm tra `df -h` và read/write trong Pod. Nếu resize hoàn tất online, không cần Pod recreation chỉ để thay dung lượng.
+**Recommended path:** verify backups/risk, update the PVC's requested size to 20Gi in the declarative source, monitor Events and status, verify `df -h` and read/write inside the Pod. If online resize completes, no Pod recreation is needed solely for capacity.
 
-**Sai lầm:** chỉnh PV capacity bằng tay hoặc nghĩ cần tạo PVC mới ngay mặc dù driver hỗ trợ workflow chuẩn.
+**Mistake:** manually editing PV capacity or assuming a brand-new PVC must be created even though the driver supports standard online expansion.
 
-### B. PVC request 20Gi nhưng `FileSystemResizePending`
+### B. PVC requests 20Gi, yet `FileSystemResizePending`
 
-**Hướng thực hiện:** kiểm tra controller resize đã xong chưa, kubelet/CSI node plugin, filesystem và yêu cầu mount/remount. Đừng liên tục tăng size lần nữa. Nếu driver cần Pod recreation, lên kế hoạch bảo trì an toàn và không xóa PVC.
+**Recommended path:** check whether controller resize finished, inspect kubelet/CSI node plugin, filesystem, and remount requirements. Do not keep bumping the size further. If the driver requires Pod recreation, schedule safe maintenance without deleting the PVC.
 
-**Sai lầm:** kết luận Service/DNS hỏng vì ứng dụng vẫn `ENOSPC`; lỗi thực là node filesystem size chưa cập nhật.
+**Mistake:** concluding Service/DNS broke while the app still hits `ENOSPC`; the real issue is the node filesystem size hasn't updated.
 
 ### C. StorageClass `allowVolumeExpansion: false`
 
-**Hướng thực hiện:** không patch PVC lặp lại. Tìm hiểu driver/backend có hỗ trợ expansion không. Nếu thật sự không hỗ trợ, có thể cần **PVC mới lớn hơn + sao chép/restore dữ liệu + chuyển workload** theo migration plan. Việc thêm cờ trên StorageClass phải do người có thẩm quyền thực hiện sau review.
+**Recommended path:** do not patch the PVC repeatedly. Check whether the driver/backend actually supports expansion. If unsupported, you may need a **new larger PVC + data copy/restore + workload cutover** per migration plan. Enabling the flag on a StorageClass must be performed by authorized admins after review.
 
-**Sai lầm:** tự đổi StorageClass chung, áp đặt giả định tất cả volume sử dụng class đó đều resize được.
+**Mistake:** modifying a shared StorageClass casually and assuming every existing volume in that class supports resizing.
 
-### D. PVC tăng từ 100Gi lên 1Ti nhưng backend báo quota exceeded
+### D. PVC grown from 100Gi to 1Ti, yet backend reports quota exceeded
 
-**Hướng thực hiện:** đánh giá nhu cầu thật và giới hạn storage. Phối hợp với platform/cloud quota, có kế hoạch recovery cho lần resize thất bại; không đoán có thể giảm lại request như một thao tác shrink thông thường.
+**Recommended path:** review actual capacity needs and storage limits. Coordinate with platform/cloud quotas and follow supported recovery steps for a failed resize; never expect shrinking the request back to work like a normal shrink operation.
 
-**Sai lầm:** xóa và tạo lại PVC có dữ liệu, dẫn tới mất PV theo reclaimPolicy `Delete`.
+**Mistake:** deleting and recreating a data-bearing PVC, destroying the PV via `reclaimPolicy: Delete`.
 
-### E. StatefulSet ba replica, mỗi replica có PVC khác nhau
+### E. Three-replica StatefulSet, each replica with its own PVC
 
-**Hướng thực hiện:** lập inventory theo ordinal và PVC/PV/zone. Thực hiện kế hoạch mở rộng từng claim với quan sát quorum, readiness và Pod filesystem riêng. Phân biệt PVC hiện hữu với `volumeClaimTemplates` không dễ đổi trực tiếp; giữ GitOps template/manifests nhất quán theo quy trình được hỗ trợ.
+**Recommended path:** inventory by ordinal and PVC/PV/zone. Plan sequential resizing across claims while monitoring quorum, readiness, and each Pod's filesystem. Distinguish existing PVCs from `volumeClaimTemplates` which cannot be trivially updated in-place; keep GitOps templates/manifests aligned via supported procedures.
 
-**Sai lầm:** tăng size trong một file StatefulSet rồi mặc định cả ba PVC thực tế đã tăng.
+**Mistake:** editing the size in one StatefulSet manifest and assuming all three live PVCs automatically grew.
 
-### F. Raw Block PVC đang dùng bởi database
+### F. Raw Block PVC used by a database
 
-**Hướng thực hiện:** xác nhận driver hỗ trợ block expansion, ứng dụng có thể nhận kích thước thiết bị mới và quản lý định dạng/partition phù hợp. Không tìm `df -h /data` nếu không có filesystem mount ở path đó.
+**Recommended path:** verify driver block expansion support and ensure the app recognizes the new device size and manages its layout/partitions appropriately. Never look for `df -h /data` when no filesystem is mounted there.
 
-**Sai lầm:** dùng hướng dẫn tăng filesystem ext4/XFS cho một raw block device rồi cho rằng Kubernetes tự xử lý layout của ứng dụng.
+**Mistake:** following ext4/XFS filesystem growth instructions on a raw block device assuming Kubernetes handles the app's internal layout.
 
-### G. `df` vẫn báo đầy sau khi resize thành công
+### G. `df` still reports full after resize succeeds
 
-**Hướng thực hiện:** đối chiếu mount path thật, inode, app quota, hard-coded size limit, dữ liệu/log retention; kiểm tra Pod đang dùng PVC được resize chứ không phải `emptyDir` hay volume khác.
+**Recommended path:** verify the exact mount path, inodes, app quotas, hard-coded size limits, and data/log retention; confirm the Pod uses the resized PVC rather than an `emptyDir` or different volume.
 
-**Sai lầm:** tăng PVC thêm lần nữa khi dung lượng mới đã có nhưng lỗi đến từ inode hoặc ứng dụng tự áp quota.
+**Mistake:** expanding the PVC a second time when space is already available and the failure stems from inode exhaustion or an internal app cap.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. **Để yêu cầu mở rộng PVC, cần sửa field nào?** `PVC.spec.resources.requests.storage` và chỉ tăng theo workflow được hỗ trợ.
-2. **`StorageClass.allowVolumeExpansion: true` có tự bảo đảm resize thành công không?** Không; driver/backend và filesystem vẫn phải hỗ trợ.
-3. **PVC `status.capacity.storage` khác `spec.requests.storage` ở đâu?** Một bên là capacity được báo cáo, bên kia là kích thước mong muốn.
-4. **Vì sao cần kiểm tra `df -h` trong container sau khi PVC đã báo dung lượng mới?** Vì filesystem ở mount path có thể chưa được node mở rộng hoặc Pod đang dùng mount khác.
-5. **CSI external-resizer có nhiệm vụ gì?** Điều phối controller-side volume expansion theo capability và backend CSI.
-6. **`NodeExpandVolume` thường liên quan bước nào?** Hoàn tất node-side volume/filesystem expansion khi driver và loại volume yêu cầu.
-7. **ext4/XFS có bảo đảm mọi CSI PV đều online resize không?** Không; còn driver, node, OS/backend và workflow.
-8. **PVC `volumeMode: Block` có dùng `volumeMounts`/`df` như filesystem không?** Không; thường dùng `volumeDevices` và không có filesystem Kubernetes tự mở rộng theo mount path.
-9. **`FileSystemResizePending` gợi ý kiểm tra lớp nào?** Bước node/filesystem resize, mount và CSI node plugin.
-10. **PVC Bound mà StorageClass không cho expansion, có nên chỉnh PV capacity?** Không. Điều tra driver, policy và migration plan.
-11. **Có thể co nhỏ PVC 20Gi về 10Gi bằng cách sửa request sau khi resize hoàn tất không?** Không theo cơ chế shrink thông thường.
-12. **Vì sao nên có backup trước khi mở rộng PVC database?** Để có khả năng khôi phục khi backend/filesystem/application phát sinh sự cố.
-13. **Tăng request có thể bị chặn dù storage backend còn nhiều chỗ không?** Có; ResourceQuota, admission, giới hạn driver hoặc quyền có thể chặn.
-14. **StorageClass `WaitForFirstConsumer` có quyết định filesystem online resize không?** Không; nó chủ yếu liên quan thời điểm binding/provisioning và topology.
-15. **`ReadWriteOnce` có nghĩa là không thể mở rộng PVC đang dùng bởi Pod không?** Không; khả năng mở rộng tùy driver/FS, còn RWO là access mode.
-16. **Khi Pod bị xóa, PVC persistent có tự bị xóa không?** Không mặc định. PVC có vòng đời độc lập với Pod, tùy owner/controller chính sách cụ thể.
-17. **PVC của StatefulSet có tự thay kích thước khi đổi `volumeClaimTemplates` không?** Không được giả định; template có giới hạn cập nhật và PVC thực tế phải được kiểm tra riêng.
-18. **`reclaimPolicy: Retain` ảnh hưởng gì trong cleanup?** PV/backing data có thể được giữ lại sau xóa PVC; cần xử lý có kiểm soát.
-19. **Nếu CSI backend đã tăng volume nhưng kubelet chưa mở rộng filesystem, nên tăng request thêm lần nữa không?** Không; chẩn đoán node resize và mount.
-20. **Nếu image container không có `df`, có nên bật privileged?** Không; dùng cơ chế quan sát/debug an toàn đã được phê duyệt.
-21. **Vì sao mở rộng PVC có thể làm tăng hóa đơn cloud ngay cả khi dữ liệu sử dụng không tăng?** Nhà cung cấp có thể tính phí theo dung lượng đã provision.
-22. **Khi nào phải cân nhắc PVC mới và migration thay vì expansion trực tiếp?** Khi driver/StorageClass không hỗ trợ, cần giảm kích thước hoặc muốn chuyển loại storage/backend.
+1. **To request PVC expansion, which field must be edited?** `PVC.spec.resources.requests.storage`, increasing only via supported workflows.
+2. **Does `StorageClass.allowVolumeExpansion: true` guarantee resizing will succeed?** No; the driver/backend and filesystem must also support it.
+3. **How does PVC `status.capacity.storage` differ from `spec.requests.storage`?** One reports actual observed capacity; the other states the desired requested size.
+4. **Why verify `df -h` inside the container after the PVC reports the new capacity?** Because the filesystem at the mount path may not be expanded by the node yet, or the Pod may be checking a different mount.
+5. **What is the CSI external-resizer's job?** Orchestrating controller-side volume expansion per CSI capabilities and backend.
+6. **Which step does `NodeExpandVolume` normally handle?** Completing node-side volume/filesystem expansion when required by the driver and volume type.
+7. **Do ext4/XFS guarantee online resize on every CSI PV?** No; driver, node, OS/backend, and workflow still govern support.
+8. **Does a `volumeMode: Block` PVC use `volumeMounts`/`df` like a filesystem?** No; it normally uses `volumeDevices` and has no Kubernetes-resized filesystem at a mount path.
+9. **`FileSystemResizePending` points you to inspect which layer?** Node/filesystem resize step, mount state, and CSI node plugin.
+10. **A PVC is Bound, yet its StorageClass disallows expansion; should you edit PV capacity?** No. Investigate driver, policy, and migration plans.
+11. **Can you shrink a PVC from 20Gi back to 10Gi by editing the request after a completed resize?** Not via normal shrinking semantics.
+12. **Why have backups before expanding a database PVC?** To retain a recovery path if the backend, filesystem, or application hits a failure.
+13. **Can increasing a request be blocked even when the storage backend has free space?** Yes; `ResourceQuota`, admission, driver limits, or permissions can block it.
+14. **Does StorageClass `WaitForFirstConsumer` control online filesystem resizing?** No; it governs binding/provisioning timing and topology.
+15. **Does `ReadWriteOnce` mean an in-use PVC cannot be expanded while mounted by a Pod?** No; expandability depends on the driver/FS, whereas RWO is an access mode.
+16. **When a Pod is deleted, is a persistent PVC automatically deleted?** Not by default. PVCs have lifecycles independent of Pods unless governed by specific owner/controller policies.
+17. **Do StatefulSet PVCs resize automatically when editing `volumeClaimTemplates`?** Never assume so; templates have update restrictions and live PVCs must be checked separately.
+18. **How does `reclaimPolicy: Retain` affect cleanup?** PV/backing data can be preserved after PVC deletion and require controlled handling.
+19. **If the CSI backend expanded the volume yet kubelet hasn't resized the filesystem, should you bump the request again?** No; troubleshoot node resizing and mounting.
+20. **If a container image lacks `df`, should you enable `privileged`?** No; use approved, safe observation/debugging mechanisms.
+21. **Why can expanding a PVC increase cloud bills even if stored data doesn't grow?** Providers often bill based on provisioned capacity.
+22. **When must you consider a new PVC and migration instead of direct expansion?** When the driver/StorageClass lacks support, shrinking is needed, or switching storage/backend tiers.
 
-## 13. Checklist vận hành và tổng kết
+## 13. Operational checklist and summary
 
-### 13.1. Checklist trước khi tăng kích thước
+### 13.1. Pre-expansion checklist
 
-| Kiểm tra | Tiêu chí PASS |
+| Check | PASS criterion |
 | --- | --- |
-| Context/namespace/owner | Đã xác nhận đúng cluster, ứng dụng, PVC và người chịu trách nhiệm |
-| PVC/PV | PVC `Bound` với PV đúng, đọc được `spec.volumeName` |
-| StorageClass | `allowVolumeExpansion: true` và provisioner phù hợp |
-| CSI driver | Hỗ trợ expansion cho volume/backend này và các node liên quan |
-| Filesystem/volumeMode | Filesystem hỗ trợ online hoặc có kế hoạch remount; raw block được xử lý riêng |
-| Dung lượng yêu cầu | Tăng theo nhu cầu, không nhập nhầm đơn vị/mức quá lớn |
-| Quota/capacity/chi phí | Đủ namespace quota, backend pool, cloud quota và ngân sách |
-| Dữ liệu | Có backup/snapshot/restore đã được xác minh với workload quan trọng |
-| Availability | Có phương án không gián đoạn hoặc cửa sổ bảo trì, PDB/quorum/replica phù hợp |
-| Nguồn trạng thái mong muốn | Manifest/Helm/GitOps sẽ phản ánh request mới |
-| Rollback | Biết không thể shrink PVC; có migration plan nếu cần |
+| Context/namespace/owner | Confirmed exact cluster, application, PVC, and owner |
+| PVC/PV | PVC `Bound` to right PV, `spec.volumeName` verified |
+| StorageClass | `allowVolumeExpansion: true` and valid provisioner |
+| CSI driver | Supports expansion for this volume/backend and target nodes |
+| Filesystem/volumeMode | Filesystem supports online or remount plan ready; raw block handled separately |
+| Requested capacity | Sized per need; no unit typos or extreme jumps |
+| Quota/capacity/cost | Sufficient namespace quota, backend pool, cloud quota, and budget |
+| Data | Verified backup/snapshot/restore for critical workloads |
+| Availability | Non-disruptive path or maintenance window, PDB/quorum/replicas ready |
+| Desired-state source | Manifest/Helm/GitOps will reflect the new request |
+| Rollback | Aware PVCs cannot shrink; migration plan ready if needed |
 
-### 13.2. Checklist sau khi mở rộng
+### 13.2. Post-expansion checklist
 
-| Kiểm tra | Tiêu chí xác nhận |
+| Check | Verification criterion |
 | --- | --- |
-| PVC request | `spec.resources.requests.storage` đạt kích thước mới |
-| Controller expansion | Events/status không còn lỗi backend chưa xử lý |
-| PVC/PV capacity | Các resource đã phản ánh dung lượng mới theo trạng thái hỗ trợ |
-| Node filesystem | Không còn `FileSystemResizePending`/node resize failure chưa giải quyết |
-| Pod mount | `df -h` trên đúng mount path cho thấy dung lượng tăng |
-| Read/write | Đọc được dữ liệu trước đó, ghi được dữ liệu thử nghiệm không phá dữ liệu thật |
-| Ứng dụng | Error rate, `ENOSPC`, readiness, latency và metrics dung lượng ổn định |
-| Chi phí/giám sát | Billing/capacity alert được điều chỉnh theo dung lượng provisioned mới |
-| Tài liệu vận hành | Ghi nhận time, PVC/PV/driver, change ID và phương án xử lý các lỗi tồn đọng |
+| PVC request | `spec.resources.requests.storage` matches target size |
+| Controller expansion | Events/status free of unresolved backend errors |
+| PVC/PV capacity | Resources reflect the new capacity per supported state |
+| Node filesystem | No unresolved `FileSystemResizePending` or node resize failures |
+| Pod mount | `df -h` at the right mount path shows increased capacity |
+| Read/write | Existing data readable; safe test writes succeed without harming real data |
+| Application | Error rates, `ENOSPC`, readiness, latency, and disk metrics stable |
+| Cost/monitoring | Billing/capacity alerts adjusted for newly provisioned capacity |
+| Operational record | Logged timestamp, PVC/PV/driver, change ID, and open items |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Mở rộng PVC gồm nhiều lớp:** API/PVC request → CSI volume/controller → node filesystem → ứng dụng. Một trường size mới **chưa chứng minh** dung lượng đã sẵn sàng.
-- **`allowVolumeExpansion: true` là điều kiện cần ở StorageClass nhưng chưa đủ**; driver/backend và filesystem phải hỗ trợ đúng loại volume.
-- **PVC `Bound` và tăng `spec.resources.requests.storage`** là điểm bắt đầu. **Không chỉnh PV capacity thủ công** để bỏ qua quy trình.
-- **Filesystem ext3/ext4/XFS có cơ chế resize**, nhưng online/offline behavior phụ thuộc driver/node/OS; `FileSystemResizePending` cần điều tra bước node/mount.
-- **Raw Block không có filesystem Kubernetes tự mở rộng**, ứng dụng phải quản lý thiết bị phù hợp.
-- **PVC thông thường không hỗ trợ shrink theo chiều ngược lại**; kích thước lớn hơn có thể tăng chi phí và cần kế hoạch backup/migration.
-- **Quyết định thành công phải đo từ bên trong Pod và ứng dụng**, cùng PVC/PV/Events và health metrics.
-- **Lab chỉ dùng StorageClass được phê duyệt**; không sửa CSI/StorageClass dùng chung, không xóa PVC có dữ liệu hoặc cưỡng ép xóa finalizer.
+- **PVC expansion spans multiple layers:** API/PVC request → CSI volume/controller → node filesystem → application. An updated size field **does not prove** capacity is usable yet.
+- **`allowVolumeExpansion: true` is necessary at the StorageClass, yet insufficient alone**; the driver/backend and filesystem must also support that volume type.
+- **A `Bound` PVC and raising `spec.resources.requests.storage`** is the starting point. **Never manually edit PV capacity** to bypass the workflow.
+- **ext3/ext4/XFS filesystems support resizing**, though online/offline behavior depends on driver/node/OS; `FileSystemResizePending` calls for investigating node/mount steps.
+- **Raw Block has no Kubernetes-resized filesystem**; applications must manage the block device layout themselves.
+- **PVCs normally do not shrink downward**; larger sizes increase costs and require backup/migration planning.
+- **Confirm success from inside the Pod and app**, alongside PVC/PV/Events and health metrics.
+- **Labs must use only approved StorageClasses**; never edit shared CSI/StorageClasses, delete data-bearing PVCs, or force-strip finalizers.
 
-Mở rộng PVC đúng cách là thao tác **phối hợp trạng thái mong muốn với khả năng thực tế của hạ tầng lưu trữ**. Khi bạn xác minh đầy đủ StorageClass, CSI driver, filesystem, quota và vòng đời dữ liệu, việc tăng dung lượng trở thành một thay đổi có thể quan sát và kiểm soát, thay vì một lệnh patch đầy rủi ro đối với workload Kubernetes.
+Proper PVC expansion **aligns desired state with the storage infrastructure's real capabilities**. By verifying StorageClass, CSI driver, filesystem, quotas, and data lifecycle beforehand, increasing capacity becomes an observable, controlled change rather than a risky patch to Kubernetes workloads.

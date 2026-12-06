@@ -1,36 +1,36 @@
-# IPC namespace và cô lập tài nguyên giao tiếp liên tiến trình
+# IPC Namespaces and Isolating Inter-Process Communication Resources
 
-Trong chương **Cơ chế cô lập bằng Linux namespaces và cgroups**, bài học này giải thích cách IPC namespace cô lập các tài nguyên giao tiếp liên tiến trình trên Linux. Nội dung tập trung vào những loại IPC nằm trong phạm vi namespace, cách Linux quản lý các đối tượng System V IPC và POSIX message queue, cách kiểm tra namespace, cũng như cách chia sẻ IPC có chủ đích giữa các container.
+In the **Isolation Mechanisms Using Linux Namespaces and Cgroups** chapter, this lesson explains how IPC namespaces isolate inter-process communication resources on Linux. The content focuses on which IPC types fall within the namespace scope, how Linux manages System V IPC objects and POSIX message queues, how to inspect namespaces, and how to share IPC intentionally between containers.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Khi thực hành xây dựng, phân phối và chạy image, người học cần hiểu rằng mỗi container có thể có không gian IPC riêng, dùng chung không gian IPC với container khác hoặc tham gia IPC namespace của môi trường Linux host. Quyết định này ảnh hưởng đến khả năng nhìn thấy đối tượng IPC, tính tương thích của ứng dụng, giới hạn tài nguyên và bề mặt bảo mật.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. When practicing building, distributing, and running images, learners need to understand that each container can have its own IPC space, share an IPC space with another container, or join the Linux host's IPC namespace. This decision affects IPC object visibility, application compatibility, resource limits, and the security surface.
 
-## 1. IPC là gì?
+## 1. What Is IPC?
 
-IPC (Inter-Process Communication) là nhóm cơ chế cho phép các tiến trình trao đổi dữ liệu và phối hợp hoạt động. Một ứng dụng có thể dùng IPC để truyền thông điệp, chia sẻ vùng nhớ, đồng bộ thao tác hoặc báo hiệu giữa các tiến trình.
+IPC (Inter-Process Communication) is the set of mechanisms that allow processes to exchange data and coordinate activity. An application can use IPC to pass messages, share memory regions, synchronize operations, or signal between processes.
 
-Trên Linux, các cơ chế IPC thường gặp gồm:
+On Linux, common IPC mechanisms include:
 
-- **Shared memory:** nhiều tiến trình ánh xạ cùng một vùng nhớ để đọc hoặc ghi dữ liệu. Đây là cách trao đổi dữ liệu nhanh khi các tiến trình cần truy cập cùng nội dung.
-- **Semaphore:** đồng bộ quyền truy cập vào tài nguyên dùng chung, ví dụ bảo đảm chỉ một tiến trình ghi vào cấu trúc dữ liệu tại một thời điểm.
-- **Message queue:** gửi và nhận thông điệp theo hàng đợi, giúp tiến trình trao đổi dữ liệu mà không cần cùng truy cập một vùng nhớ.
-- **Pipe và FIFO:** truyền luồng byte giữa các tiến trình có quan hệ hoặc thông qua một tên file trong filesystem.
-- **Socket:** trao đổi dữ liệu cục bộ hoặc qua mạng, thường dùng trong kiến trúc client/server.
-- **Signal và file descriptor:** báo hiệu sự kiện hoặc chuyển giao quyền truy cập đến tài nguyên đang mở.
+- **Shared memory:** multiple processes map the same memory region to read or write data. This is a fast way to exchange data when processes need access to the same content.
+- **Semaphores:** synchronize access to shared resources, for example ensuring only one process writes to a data structure at a time.
+- **Message queues:** send and receive messages via a queue, allowing processes to exchange data without sharing a memory region directly.
+- **Pipes and FIFOs:** transfer byte streams between related processes or via a filename in the filesystem.
+- **Sockets:** exchange data locally or over a network, commonly used in client/server architectures.
+- **Signals and file descriptors:** notify events or transfer access to open resources.
 
-IPC namespace không cô lập tất cả các cơ chế trên. Nó có phạm vi cụ thể trong kernel Linux; vì vậy cần phân biệt loại tài nguyên IPC đang sử dụng trước khi dự đoán hai tiến trình ở các namespace khác nhau có thể giao tiếp với nhau hay không.
+An IPC namespace does not isolate all of the mechanisms above. It has a specific scope in the Linux kernel; therefore, you must identify which type of IPC resource is in use before predicting whether two processes in different namespaces can communicate with each other.
 
-## 2. IPC namespace cô lập những gì?
+## 2. What Does an IPC Namespace Isolate?
 
-IPC namespace là một Linux namespace dùng để tách các tài nguyên IPC nhất định giữa các nhóm tiến trình. Mỗi IPC namespace có tập đối tượng và định danh riêng đối với:
+An IPC namespace is a Linux namespace used to separate certain IPC resources between groups of processes. Each IPC namespace has its own set of objects and identifiers for:
 
-1. **System V shared memory:** các segment được tạo bằng `shmget()` và truy cập bằng `shmat()`.
-2. **System V semaphore:** các semaphore set được tạo bằng `semget()` và thao tác bằng `semop()`.
-3. **System V message queue:** các hàng đợi được tạo bằng `msgget()` và sử dụng qua `msgsnd()`/`msgrcv()`.
-4. **POSIX message queue:** các hàng đợi được mở bằng `mq_open()` và thao tác bằng các API `mq_send()`/`mq_receive()`.
+1. **System V shared memory:** segments created with `shmget()` and attached with `shmat()`.
+2. **System V semaphores:** semaphore sets created with `semget()` and operated on with `semop()`.
+3. **System V message queues:** queues created with `msgget()` and used via `msgsnd()`/`msgrcv()`.
+4. **POSIX message queues:** queues opened with `mq_open()` and operated on using `mq_send()`/`mq_receive()` APIs.
 
-Những đối tượng này có không gian định danh riêng trong từng IPC namespace. Một tiến trình trong namespace A không thể tìm thấy đối tượng System V IPC chỉ tồn tại trong namespace B thông qua các định danh IPC của A. Các bảng hiển thị tương ứng trong `/proc/sysvipc` và các tham số IPC của kernel cũng được gắn với namespace phù hợp.
+These objects have separate identifier spaces in each IPC namespace. A process in namespace A cannot locate System V IPC objects that exist only in namespace B via A's IPC identifiers. Corresponding tables displayed under `/proc/sysvipc` and kernel IPC parameters are also scoped to the relevant namespace.
 
-Sơ đồ sau mô tả hai container có IPC namespace riêng và hai container chủ động chia sẻ cùng namespace:
+The following diagram illustrates two containers with separate IPC namespaces and two containers intentionally sharing the same namespace:
 
 ```mermaid
 flowchart TB
@@ -42,164 +42,164 @@ flowchart TB
     N2 --> B1[Container B]
     N2 --> BOBJ[System V SHM / semaphore / queue]
 
-    K --> NS[IPC namespace dùng chung]
+    K --> NS[Shared IPC namespace]
     NS --> C1[Container C]
     NS --> C2[Container D]
-    NS --> SOBJ[Đối tượng IPC được chia sẻ]
+    NS --> SOBJ[Shared IPC objects]
 ```
 
-Khi A và B có namespace riêng, các đối tượng System V IPC của chúng được quản lý riêng. Khi C và D cùng tham gia một IPC namespace, cả hai có thể tìm thấy các đối tượng IPC thuộc namespace đó, nếu quyền truy cập của đối tượng cho phép.
+When A and B have separate namespaces, their System V IPC objects are managed independently. When C and D join the same IPC namespace, both can find the IPC objects belonging to that namespace, provided object permissions allow it.
 
-### 2.1. Những tài nguyên không thuộc IPC namespace
+### 2.1. Resources Not Scoped by IPC Namespaces
 
-Không nên hiểu IPC namespace là một ranh giới cho mọi cách giao tiếp giữa tiến trình. Một số cơ chế phổ biến được quản lý bởi thành phần khác của kernel:
+Do not view an IPC namespace as a boundary for all forms of inter-process communication. Several common mechanisms are managed by other kernel subsystems:
 
-| Cơ chế | Ranh giới hoặc cơ chế quản lý chính |
+| Mechanism | Primary Boundary or Managing Mechanism |
 |---|---|
-| Pipe và anonymous pipe | File descriptor được tạo và truyền giữa tiến trình; không được tách riêng chỉ bằng IPC namespace |
-| FIFO | Đối tượng filesystem; khả năng nhìn thấy phụ thuộc mount namespace và quyền truy cập đường dẫn |
-| TCP/UDP socket | Network namespace quản lý network stack và socket mạng |
-| Unix domain socket có đường dẫn | Filesystem và mount namespace quyết định khả năng nhìn thấy đường dẫn socket; quyền file cũng được áp dụng |
-| Abstract Unix domain socket trên Linux | Network namespace quản lý không gian tên socket abstract |
-| Signal | Cơ chế quản lý tiến trình và quyền của kernel; không được cô lập bằng IPC namespace |
-| POSIX shared memory (`shm_open`) | Trên Linux thường được biểu diễn qua tmpfs tại `/dev/shm`; khả năng nhìn thấy phụ thuộc mount và cách mount được chia sẻ |
-| Named POSIX semaphore (`sem_open`) | Trên Linux thường dùng đối tượng trong `/dev/shm`; cần xem xét mount namespace và cấu hình filesystem |
+| Pipes and anonymous pipes | File descriptors created and passed between processes; not separated solely by IPC namespaces |
+| FIFOs | Filesystem objects; visibility depends on mount namespaces and path permissions |
+| TCP/UDP sockets | Network namespaces manage the network stack and network sockets |
+| Path-based Unix domain sockets | Filesystem and mount namespaces determine socket path visibility; file permissions also apply |
+| Abstract Unix domain sockets on Linux | Network namespaces manage the abstract socket name space |
+| Signals | Kernel process management and permission mechanisms; not isolated by IPC namespaces |
+| POSIX shared memory (`shm_open`) | On Linux, typically backed by tmpfs at `/dev/shm`; visibility depends on mounts and how mounts are shared |
+| Named POSIX semaphores (`sem_open`) | On Linux, typically use objects in `/dev/shm`; requires checking mount namespaces and filesystem configuration |
 
-POSIX message queue thuộc IPC namespace, trong khi POSIX shared memory và named POSIX semaphore trên Linux thường được truy cập thông qua `/dev/shm`. `/dev/shm` là một mount tmpfs; container runtime thường cung cấp mount riêng cho container. Do đó, khi phân tích hai container có nhìn thấy cùng dữ liệu POSIX shared memory hay không, cần kiểm tra cả mount namespace và cách Docker/runtime thiết lập `/dev/shm`, thay vì chỉ nhìn vào IPC namespace.
+POSIX message queues belong to IPC namespaces, whereas POSIX shared memory and named POSIX semaphores on Linux are commonly accessed via `/dev/shm`. `/dev/shm` is a tmpfs mount; container runtimes typically provide a dedicated mount for each container. Therefore, when analyzing whether two containers see the same POSIX shared memory data, inspect both the mount namespace and how Docker/the runtime configures `/dev/shm`, rather than looking only at the IPC namespace.
 
-## 3. Các loại System V IPC
+## 3. Types of System V IPC
 
-### 3.1. Shared memory
+### 3.1. Shared Memory
 
-System V shared memory cho phép nhiều tiến trình ánh xạ cùng một segment vào không gian địa chỉ của chúng. Tiến trình tạo segment bằng `shmget()`, sau đó gắn segment vào vùng nhớ của mình bằng `shmat()`. Khi hoàn tất, tiến trình có thể tháo vùng nhớ bằng `shmdt()` và điều khiển vòng đời segment bằng `shmctl()`.
+System V shared memory allows multiple processes to map the same segment into their address spaces. A process creates a segment with `shmget()`, then attaches it to its memory with `shmat()`. Once finished, it can detach the memory with `shmdt()` and control the segment's lifecycle with `shmctl()`.
 
-Ví dụ, một tiến trình xử lý dữ liệu có thể ghi kết quả vào shared memory; một tiến trình khác trong cùng IPC namespace có thể đọc kết quả đó mà không cần gửi từng bản sao qua socket. Cách này nhanh nhưng yêu cầu thiết kế đồng bộ cẩn thận để tránh đọc dữ liệu chưa hoàn tất hoặc ghi đè dữ liệu đang được tiến trình khác sử dụng.
+For example, one data-processing process can write results into shared memory; another process in the same IPC namespace can read those results without sending copies over a socket. This approach is fast, yet requires careful synchronization design to avoid reading incomplete data or overwriting data currently in use by another process.
 
-Các segment System V shared memory thuộc IPC namespace đã tạo ra chúng. Tiến trình trong namespace khác không thể dùng ID cục bộ để truy cập segment đó. Quyền sở hữu, user/group ID, mode bits và các kiểm tra quyền của kernel vẫn quyết định tiến trình trong cùng namespace có được phép truy cập hay không.
+System V shared memory segments belong to the IPC namespace that created them. Processes in another namespace cannot use local IDs to access that segment. Ownership, user/group IDs, mode bits, and kernel permission checks still determine whether processes in the same namespace are permitted access.
 
-### 3.2. Semaphore
+### 3.2. Semaphores
 
-System V semaphore được tổ chức thành các semaphore set. Ứng dụng tạo set bằng `semget()` và thao tác bằng `semop()`. Các semaphore có thể dùng để đồng bộ tiến trình, ví dụ khóa một vùng dữ liệu dùng chung trước khi cập nhật.
+System V semaphores are organized into semaphore sets. Applications create a set using `semget()` and operate on it using `semop()`. Semaphores can be used to synchronize processes, such as locking a shared data region before updating it.
 
-Semaphore không tự động bảo vệ dữ liệu. Các tiến trình phải thống nhất giao thức sử dụng khóa, xử lý lỗi và phục hồi khi một tiến trình kết thúc bất thường. IPC namespace tách các semaphore set giữa các namespace, nhưng không thay thế thiết kế đồng bộ của ứng dụng.
+Semaphores do not automatically protect data. Processes must agree on a locking protocol, error handling, and recovery if a process terminates abnormally. IPC namespaces separate semaphore sets between namespaces, but do not replace application synchronization design.
 
-### 3.3. Message queue
+### 3.3. Message Queues
 
-System V message queue cho phép tiến trình gửi thông điệp vào hàng đợi bằng `msgsnd()` và nhận thông điệp bằng `msgrcv()`. Mỗi queue có ID, quyền truy cập và giới hạn dung lượng riêng. Một tiến trình có thể gửi thông điệp rồi kết thúc; tiến trình nhận có thể đọc thông điệp sau đó nếu queue vẫn còn tồn tại và quyền truy cập phù hợp.
+System V message queues allow processes to send messages onto a queue via `msgsnd()` and receive messages via `msgrcv()`. Each queue has its own ID, access permissions, and capacity limits. One process can send a message and exit; a receiving process can read the message afterward if the queue still exists and permissions allow.
 
-IPC namespace tách các queue giữa các namespace. Hai tiến trình cùng IPC namespace có thể dùng ID queue phù hợp để trao đổi thông điệp. Hai tiến trình ở hai namespace riêng không nhìn thấy cùng tập queue System V chỉ vì chúng cùng chạy trên một Linux host.
+IPC namespaces separate queues between namespaces. Two processes in the same IPC namespace can use the appropriate queue ID to exchange messages. Two processes in separate namespaces do not see the same set of System V queues merely because they run on the same Linux host.
 
-## 4. POSIX message queue và `/dev/mqueue`
+## 4. POSIX Message Queues and `/dev/mqueue`
 
-POSIX message queue cung cấp API có tên như `mq_open()`, `mq_send()`, `mq_receive()` và `mq_unlink()`. Trên Linux, các queue này thuộc IPC namespace. Filesystem `mqueue` thường được mount tại `/dev/mqueue` để có thể quan sát các queue đang tồn tại.
+POSIX message queues provide named APIs such as `mq_open()`, `mq_send()`, `mq_receive()`, and `mq_unlink()`. On Linux, these queues belong to the IPC namespace. The `mqueue` filesystem is typically mounted at `/dev/mqueue` so existing queues can be observed.
 
-Ví dụ kiểm tra trong một môi trường Linux có hỗ trợ POSIX message queue:
+Example inspection in a Linux environment supporting POSIX message queues:
 
 ```bash
 mount | grep mqueue
 ls -la /dev/mqueue
 ```
 
-Nếu `/dev/mqueue` chưa được mount, việc quan sát qua filesystem có thể không khả dụng dù kernel hỗ trợ POSIX message queue. Việc mount filesystem `mqueue` và việc cô lập IPC namespace là hai phần liên quan nhưng khác nhau: namespace xác định tập queue, còn mount làm lộ giao diện filesystem để truy cập và quan sát.
+If `/dev/mqueue` is not mounted, filesystem-based inspection may be unavailable even though the kernel supports POSIX message queues. Mounting the `mqueue` filesystem and isolating the IPC namespace are two related yet distinct parts: the namespace defines the set of queues, while the mount exposes the filesystem interface for accessing and observing them.
 
-Các giới hạn như kích thước tối đa của một message, số lượng queue và tổng số message được điều khiển bởi các tham số IPC của kernel. Một số tham số này có phạm vi theo IPC namespace, giúp các môi trường có thể cấu hình quota IPC riêng.
+Limits such as maximum message size, number of queues, and total messages are controlled by kernel IPC parameters. Several of these parameters are scoped per IPC namespace, allowing environments to configure separate IPC quotas.
 
-## 5. IPC namespace, mount namespace và `/dev/shm`
+## 5. IPC Namespaces, Mount Namespaces, and `/dev/shm`
 
-Một nguồn nhầm lẫn phổ biến là xem `/dev/shm` như thể nó được cô lập hoàn toàn bởi IPC namespace. Trên Linux, POSIX shared memory objects được biểu diễn qua filesystem tmpfs, thường mount tại `/dev/shm`. Named POSIX semaphore cũng thường sử dụng đối tượng trong filesystem này.
+A common source of confusion is treating `/dev/shm` as though it were completely isolated by the IPC namespace. On Linux, POSIX shared memory objects are represented through a tmpfs filesystem, typically mounted at `/dev/shm`. Named POSIX semaphores also commonly use objects in this filesystem.
 
-Điều đó tạo ra mối quan hệ giữa các cơ chế:
+This creates a relationship across mechanisms:
 
-- **IPC namespace** tách System V IPC và POSIX message queue.
-- **Mount namespace** tạo góc nhìn mount riêng, có thể cung cấp một mount `/dev/shm` riêng cho container.
-- **Filesystem permissions** và user namespace tiếp tục ảnh hưởng đến quyền đọc, ghi và ánh xạ đối tượng.
+- **IPC namespace** separates System V IPC and POSIX message queues.
+- **Mount namespace** creates a separate mount view, which can provide a dedicated `/dev/shm` mount for the container.
+- **Filesystem permissions** and user namespaces continue to govern read, write, and object-mapping permissions.
 
-Trong Docker, mỗi container thông thường có cấu hình `/dev/shm` riêng. Có thể điều chỉnh dung lượng tmpfs này bằng `--shm-size`, ví dụ:
+In Docker, each container normally gets its own `/dev/shm` configuration. You can adjust this tmpfs size with `--shm-size`, for example:
 
 ```bash
 docker run --rm --shm-size=256m nginx:alpine
 ```
 
-Tùy chọn này thay đổi dung lượng `/dev/shm` của container. Nó không phải là tùy chọn tạo IPC namespace và cũng không đặt giới hạn cho toàn bộ System V IPC. Nếu ứng dụng dùng POSIX shared memory nhiều, cần xác định rõ nhu cầu `/dev/shm`; nếu ứng dụng dùng System V shared memory, cần xem các quota IPC tương ứng.
+This option changes the size of the container's `/dev/shm`. It does not create an IPC namespace, nor does it set limits for all System V IPC. If an application heavily uses POSIX shared memory, determine `/dev/shm` sizing requirements clearly; if an application uses System V shared memory, check the corresponding IPC quotas.
 
-## 6. Cách tạo, quan sát và tham gia IPC namespace
+## 6. How to Create, Observe, and Join IPC Namespaces
 
-Linux cung cấp các system call và công cụ để tạo hoặc tham gia namespace:
+Linux provides system calls and tools to create or join namespaces:
 
-- `clone()` với cờ `CLONE_NEWIPC` tạo tiến trình trong IPC namespace mới.
-- `unshare()` với `CLONE_NEWIPC` tách tiến trình khỏi IPC namespace hiện tại và chuyển sang namespace mới.
-- `setns()` cho phép một tiến trình tham gia namespace đã tồn tại thông qua file descriptor đại diện namespace, nếu đáp ứng yêu cầu quyền.
+- `clone()` with the `CLONE_NEWIPC` flag creates a process in a new IPC namespace.
+- `unshare()` with `CLONE_NEWIPC` detaches the calling process from its current IPC namespace and moves it to a new namespace.
+- `setns()` lets a process join an existing namespace via a file descriptor representing the namespace, provided permission requirements are satisfied.
 
-Các lệnh tiện ích thường dùng:
+Commonly used utility commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `lsns -t ipc` | Liệt kê các IPC namespace mà hệ thống quan sát được |
-| `readlink /proc/<PID>/ns/ipc` | Hiển thị định danh namespace IPC của tiến trình |
-| `ipcs -a` | Liệt kê các đối tượng System V IPC có thể nhìn thấy trong namespace hiện tại |
-| `ipcs -m` | Liệt kê System V shared memory segments |
-| `ipcs -s` | Liệt kê System V semaphore sets |
-| `ipcs -q` | Liệt kê System V message queues |
-| `ipcrm` | Xóa đối tượng System V IPC theo ID |
-| `ipcmk` | Tạo System V shared memory, semaphore set hoặc message queue |
+| `lsns -t ipc` | Lists IPC namespaces observable by the system |
+| `readlink /proc/<PID>/ns/ipc` | Displays the IPC namespace identifier of a process |
+| `ipcs -a` | Lists System V IPC objects visible in the current namespace |
+| `ipcs -m` | Lists System V shared memory segments |
+| `ipcs -s` | Lists System V semaphore sets |
+| `ipcs -q` | Lists System V message queues |
+| `ipcrm` | Removes a System V IPC object by ID |
+| `ipcmk` | Creates a System V shared memory segment, semaphore set, or message queue |
 
-### 6.1. So sánh namespace của hai tiến trình
+### 6.1. Comparing the Namespaces of Two Processes
 
-Trên Linux host, có thể so sánh IPC namespace của hai tiến trình bằng cách đọc liên kết trong `/proc`:
+On a Linux host, you can compare the IPC namespaces of two processes by reading links in `/proc`:
 
 ```bash
 readlink /proc/1234/ns/ipc
 readlink /proc/5678/ns/ipc
 ```
 
-Kết quả thường có dạng `ipc:[402653xxxx]`. Nếu hai tiến trình hiển thị cùng inode namespace, chúng đang tham chiếu cùng IPC namespace. Nếu khác inode, chúng thuộc hai IPC namespace khác nhau. Thay PID mẫu bằng PID thực tế của tiến trình cần kiểm tra.
+The output typically takes the form `ipc:[402653xxxx]`. If two processes display the same namespace inode, they reference the same IPC namespace. If the inodes differ, they belong to two different IPC namespaces. Replace the sample PIDs with actual PIDs of the processes to inspect.
 
-Có thể xem namespace của tiến trình hiện tại:
+You can check the current process's namespace:
 
 ```bash
 readlink /proc/self/ns/ipc
 lsns -t ipc
 ```
 
-Quyền đọc thông tin tiến trình phụ thuộc cấu hình `/proc`, user namespace và quyền của người dùng. Trên hệ thống nhiều người dùng, một số PID có thể không hiển thị hoặc không đọc được.
+Permission to read process information depends on `/proc` settings, user namespaces, and user privileges. On multi-user systems, some PIDs may not be visible or readable.
 
-### 6.2. Tạo IPC namespace mới bằng `unshare`
+### 6.2. Creating a New IPC Namespace with `unshare`
 
-Lệnh sau mở một shell trong IPC namespace mới:
+The following command opens a shell inside a new IPC namespace:
 
 ```bash
 sudo unshare --ipc --fork sh
 ```
 
-Trong shell mới, kiểm tra các đối tượng System V IPC:
+Inside the new shell, inspect System V IPC objects:
 
 ```bash
 ipcs -a
 readlink /proc/self/ns/ipc
 ```
 
-Namespace mới có tập đối tượng IPC riêng. Nếu tạo một shared memory segment hoặc message queue trong shell này, tiến trình thuộc IPC namespace ban đầu sẽ không nhìn thấy đối tượng System V tương ứng. Khi thoát shell và không còn tiến trình hay tham chiếu nào giữ namespace, kernel có thể thu hồi namespace và các đối tượng IPC thuộc về nó.
+The new namespace has its own set of IPC objects. If you create a shared memory segment or message queue inside this shell, processes in the initial IPC namespace will not see that System V object. Once you exit the shell and no processes or references remain holding the namespace, the kernel can reclaim the namespace and its IPC objects.
 
-Việc tạo hoặc tham gia IPC namespace thường yêu cầu `CAP_SYS_ADMIN` trong user namespace liên quan. Trên hệ thống có user namespace, quyền và ánh xạ UID/GID cần được xem xét cùng với IPC namespace; không nên mặc định rằng mọi tiến trình có UID 0 trong container đều có quyền quản trị host.
+Creating or joining an IPC namespace normally requires `CAP_SYS_ADMIN` in the relevant user namespace. On systems using user namespaces, privileges and UID/GID mappings must be considered alongside IPC namespaces; do not assume every process with UID 0 inside a container has host administrative privileges.
 
-## 7. IPC namespace trong Docker container
+## 7. IPC Namespaces in Docker Containers
 
-Docker Engine có thể tạo IPC namespace riêng cho container hoặc cấu hình nhiều container dùng chung một namespace. Các chế độ thường gặp:
+Docker Engine can create a dedicated IPC namespace for a container or configure multiple containers to share one namespace. Common modes:
 
-| Tùy chọn `--ipc` | Ý nghĩa |
+| `--ipc` Option | Meaning |
 |---|---|
-| `private` | Tạo IPC namespace riêng cho container; đây thường là chế độ mặc định |
-| `shareable` | Tạo IPC namespace riêng nhưng cho phép container khác tham gia chia sẻ |
-| `container:<name hoặc ID>` | Tham gia IPC namespace của container được chỉ định |
-| `host` | Dùng IPC namespace của môi trường host chạy Docker Engine |
+| `private` | Creates a dedicated IPC namespace for the container; this is typically the default mode |
+| `shareable` | Creates a dedicated IPC namespace while allowing other containers to join and share it |
+| `container:<name or ID>` | Joins the IPC namespace of the specified container |
+| `host` | Uses the IPC namespace of the host environment running Docker Engine |
 
-Sau khi build image `ipc-lab` ở phần thực hành bên dưới, có thể tạo container với IPC namespace riêng và kiểm tra các đối tượng System V IPC:
+After building the `ipc-lab` image in the practice section below, you can launch a container with a dedicated IPC namespace and inspect System V IPC objects:
 
 ```bash
 docker run --rm --ipc=private ipc-lab ipcs -a
 ```
 
-Ví dụ chia sẻ IPC namespace giữa hai container:
+Example sharing an IPC namespace between two containers:
 
 ```bash
 docker run -d --name ipc-owner \
@@ -211,19 +211,19 @@ docker run --rm \
   ipc-lab ipcs -a
 ```
 
-Container thứ hai sử dụng IPC namespace của `ipc-owner`. Đây là cách phù hợp khi hai thành phần được thiết kế để trao đổi dữ liệu bằng cùng một cơ chế IPC và cần chia sẻ không gian định danh đó.
+The second container uses `ipc-owner`'s IPC namespace. This is appropriate when two components are designed to exchange data using the same IPC mechanism and need to share that identifier space.
 
-`--ipc=host` dùng IPC namespace của host mà Docker Engine đang chạy. Trên Docker Desktop, Docker Engine chạy bên trong Linux VM, do đó “host” trong ngữ cảnh này là môi trường Linux VM của Docker Desktop, không phải kernel Windows hoặc macOS. Trên Linux server cài Docker Engine trực tiếp, host thường là IPC namespace của Linux host đó.
+`--ipc=host` uses the IPC namespace of the host on which Docker Engine is running. On Docker Desktop, Docker Engine runs inside a Linux VM, so "host" in this context is Docker Desktop's Linux VM environment, not the Windows or macOS kernel. On a Linux server running Docker Engine directly, host usually refers to that Linux host's IPC namespace.
 
-Không nên bật `--ipc=host` chỉ để khắc phục một lỗi ứng dụng mà chưa hiểu nguyên nhân. Chế độ này làm container nhìn thấy các đối tượng IPC trong namespace host và có thể làm tăng nguy cơ xung đột tên, truy cập dữ liệu hoặc ảnh hưởng đến workload khác. Quyền truy cập từng đối tượng vẫn chịu kiểm tra permission của kernel, nhưng phạm vi nhìn thấy đã rộng hơn.
+Do not enable `--ipc=host` just to work around an application error without understanding the root cause. This mode exposes IPC objects in the host namespace to the container and can increase the risk of name collisions, data access, or interference with other workloads. Access to individual objects remains subject to kernel permission checks, yet the visibility scope is wider.
 
-## 8. Thực hành: kiểm tra chia sẻ System V shared memory giữa hai container
+## 8. Practice: Verifying System V Shared Memory Sharing Between Two Containers
 
-Bài thực hành sau tạo một image nhỏ có công cụ `ipcmk` và `ipcs`, sau đó chứng minh hai container dùng chung IPC namespace có thể nhìn thấy cùng một System V shared memory segment.
+The following exercise builds a small image containing `ipcmk` and `ipcs`, then demonstrates how two containers sharing an IPC namespace can see the same System V shared memory segment.
 
-### 8.1. Tạo image công cụ
+### 8.1. Build the Utility Image
 
-Tạo một thư mục thực hành và lưu Dockerfile sau vào đó:
+Create a practice directory and save the following Dockerfile inside it:
 
 ```dockerfile
 FROM debian:bookworm-slim
@@ -233,15 +233,15 @@ RUN apt-get update \
 CMD ["sleep", "infinity"]
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t ipc-lab .
 ```
 
-### 8.2. Tạo container sở hữu IPC namespace
+### 8.2. Create the Container Owning the IPC Namespace
 
-Khởi chạy container với chế độ `shareable`:
+Start a container in `shareable` mode:
 
 ```bash
 docker run -d --name ipc-a \
@@ -249,18 +249,18 @@ docker run -d --name ipc-a \
   ipc-lab
 ```
 
-Tạo một System V shared memory segment có kích thước 4096 byte và liệt kê các segment:
+Create a 4096-byte System V shared memory segment and list segments:
 
 ```bash
 docker exec ipc-a ipcmk -M 4096
 docker exec ipc-a ipcs -m
 ```
 
-Lệnh `ipcmk` in ra ID của segment mới. Lệnh `ipcs -m` cho thấy segment trong IPC namespace của container `ipc-a`.
+The `ipcmk` command prints the new segment's ID. The `ipcs -m` command shows the segment in container `ipc-a`'s IPC namespace.
 
-### 8.3. Tham gia namespace và quan sát
+### 8.3. Join the Namespace and Observe
 
-Khởi chạy container thứ hai, tham gia IPC namespace của `ipc-a`:
+Launch a second container joining `ipc-a`'s IPC namespace:
 
 ```bash
 docker run --rm \
@@ -268,41 +268,41 @@ docker run --rm \
   ipc-lab ipcs -m
 ```
 
-Kết quả liệt kê sẽ có segment mà `ipc-a` vừa tạo. Điều đó chứng minh hai container đang nhìn thấy cùng System V IPC namespace.
+The listing will include the segment `ipc-a` just created. This proves both containers see the same System V IPC namespace.
 
-Chạy thêm một container với namespace riêng:
+Run another container with a private namespace:
 
 ```bash
 docker run --rm --ipc=private ipc-lab ipcs -m
 ```
 
-Container này không nhìn thấy segment thuộc namespace của `ipc-a`. Kết quả có thể chỉ hiển thị header hoặc danh sách rỗng.
+This container does not see the segment belonging to `ipc-a`'s namespace. The output may show only headers or an empty list.
 
-### 8.4. Dọn dẹp
+### 8.4. Clean Up
 
-Xóa container thử nghiệm:
+Remove the test container:
 
 ```bash
 docker rm -f ipc-a
 ```
 
-Khi IPC namespace không còn tiến trình hoặc tham chiếu giữ lại, kernel sẽ thu hồi namespace và các đối tượng IPC thuộc về nó. Không dùng các lệnh xóa IPC trên host một cách tùy tiện vì có thể ảnh hưởng đến ứng dụng khác.
+Once no processes or references keep the IPC namespace alive, the kernel reclaims the namespace and its IPC objects. Do not run IPC removal commands arbitrarily on the host, as doing so can affect other applications.
 
-## 9. Quota IPC và vai trò của cgroups
+## 9. IPC Quotas and the Role of Cgroups
 
-IPC namespace cung cấp phạm vi định danh và một số tham số IPC riêng. Trên Linux, các tham số có thể quan sát trong `/proc/sys/kernel` gồm:
+An IPC namespace provides an identifier scope and several separate IPC parameters. On Linux, parameters observable under `/proc/sys/kernel` include:
 
-| Tham số | Ý nghĩa khái quát |
+| Parameter | General Meaning |
 |---|---|
-| `kernel.shmmax` | Kích thước tối đa của một System V shared memory segment |
-| `kernel.shmall` | Tổng số trang bộ nhớ có thể dùng cho System V shared memory |
-| `kernel.shmmni` | Số lượng System V shared memory segment tối đa |
-| `kernel.msgmax` | Kích thước tối đa của một message System V |
-| `kernel.msgmnb` | Dung lượng mặc định tối đa của một System V message queue |
-| `kernel.msgmni` | Số lượng System V message queue tối đa |
-| `kernel.sem` | Các giới hạn cấu hình cho System V semaphore |
+| `kernel.shmmax` | Maximum size of a single System V shared memory segment |
+| `kernel.shmall` | Total memory pages usable for System V shared memory |
+| `kernel.shmmni` | Maximum number of System V shared memory segments |
+| `kernel.msgmax` | Maximum size of a single System V message |
+| `kernel.msgmnb` | Default maximum capacity of a System V message queue |
+| `kernel.msgmni` | Maximum number of System V message queues |
+| `kernel.sem` | Configuration limits for System V semaphores |
 
-Có thể xem các giá trị hiện tại bằng:
+You can view current values with:
 
 ```bash
 sysctl kernel.shmmax kernel.shmall kernel.shmmni
@@ -310,56 +310,56 @@ sysctl kernel.msgmax kernel.msgmnb kernel.msgmni
 sysctl kernel.sem
 ```
 
-Các tham số IPC phù hợp được quản lý theo IPC namespace, giúp một namespace có thể dùng giới hạn riêng. Tuy nhiên, điều đó không có nghĩa IPC namespace thay thế cgroups.
+Appropriate IPC parameters are managed per IPC namespace, allowing a namespace to have separate limits. However, that does not mean IPC namespaces replace cgroups.
 
-| Cơ chế | Trách nhiệm chính |
+| Mechanism | Primary Responsibility |
 |---|---|
-| IPC namespace | Tách tập đối tượng System V IPC và POSIX message queue; cung cấp phạm vi cho một số IPC sysctl |
-| Mount namespace | Tách góc nhìn mount, ví dụ filesystem `/dev/shm` |
-| cgroups | Theo dõi và giới hạn mức tiêu thụ tài nguyên như CPU, memory, PID và I/O của nhóm tiến trình |
-| User namespace và permission | Ánh xạ danh tính và kiểm soát quyền truy cập đối tượng |
+| IPC namespace | Separates System V IPC objects and POSIX message queues; scopes certain IPC sysctls |
+| Mount namespace | Separates the mount view, such as the `/dev/shm` filesystem |
+| cgroups | Tracks and limits resource consumption such as CPU, memory, PIDs, and I/O for a process group |
+| User namespace and permissions | Maps identities and controls object access permissions |
 
-Ví dụ, một ứng dụng có thể tạo quá nhiều shared memory segment trong giới hạn của IPC namespace nhưng vẫn tiêu thụ bộ nhớ đáng kể. Cần theo dõi và đặt giới hạn memory bằng cgroups để quản lý tài nguyên thực tế. Ngược lại, đặt memory limit không tự tạo một IPC namespace riêng và không ngăn tiến trình nhìn thấy các đối tượng IPC trong namespace mà nó đang tham gia.
+For example, an application can create too many shared memory segments within IPC namespace limits and still consume substantial memory. You must monitor and set memory limits using cgroups to manage actual resource consumption. Conversely, setting a memory limit does not create a dedicated IPC namespace and does not stop processes from seeing IPC objects in the namespace they participate in.
 
-## 10. Lựa chọn mô hình IPC cho ứng dụng container
+## 10. Choosing an IPC Model for Containerized Applications
 
-### Dùng IPC namespace riêng
+### Use a Dedicated IPC Namespace
 
-Đây là lựa chọn phù hợp cho phần lớn container độc lập. Mỗi workload có tập đối tượng System V IPC riêng, giảm xung đột định danh và giới hạn khả năng quan sát tài nguyên IPC của container khác.
+This is the right choice for most independent containers. Each workload has its own set of System V IPC objects, reducing identifier collisions and limiting visibility into other containers' IPC resources.
 
-### Chia sẻ IPC giữa các container
+### Share IPC Between Containers
 
-Chỉ chia sẻ khi các container thực sự cần dùng chung System V IPC hoặc POSIX message queue. Ví dụ, một tiến trình tạo shared memory và semaphore để một tiến trình phụ đọc dữ liệu từ vùng nhớ đó. Các tiến trình phải thống nhất cấu trúc dữ liệu, quyền truy cập, giao thức đồng bộ và vòng đời đối tượng.
+Share only when containers genuinely need to share System V IPC or POSIX message queues. For example, one process creates shared memory and semaphores so a companion process can read data from that memory region. Processes must agree on data structures, access permissions, synchronization protocols, and object lifecycles.
 
-### Dùng IPC namespace của host
+### Use the Host IPC Namespace
 
-Chỉ cân nhắc khi ứng dụng có yêu cầu tương thích cụ thể với IPC của host và đã đánh giá tác động bảo mật. Chế độ này mở rộng phạm vi nhìn thấy của container; cần kiểm soát quyền, danh tính, đối tượng IPC và vòng đời tiến trình.
+Consider this only when an application has a specific compatibility requirement with host IPC and the security impact has been evaluated. This mode expands the container's visibility scope; permissions, identities, IPC objects, and process lifecycles must be controlled.
 
-Trước khi chọn, hãy trả lời các câu hỏi:
+Before choosing, answer these questions:
 
-1. Ứng dụng đang dùng System V IPC, POSIX message queue, POSIX shared memory, socket hay pipe?
-2. Những tiến trình nào cần nhìn thấy cùng một đối tượng IPC?
-3. Có thể dùng IPC namespace riêng và chia sẻ có chọn lọc giữa các container không?
-4. `/dev/shm` có đủ dung lượng và được mount theo cách ứng dụng mong đợi không?
-5. Quota IPC, memory limit và quyền truy cập đã phù hợp chưa?
-6. Nếu container dùng chung IPC namespace, việc một container bị xâm nhập có thể ảnh hưởng đến tiến trình nào khác?
+1. Is the application using System V IPC, POSIX message queues, POSIX shared memory, sockets, or pipes?
+2. Which processes need to see the same IPC objects?
+3. Can you use a dedicated IPC namespace and share selectively between containers?
+4. Is `/dev/shm` sized adequately and mounted the way the application expects?
+5. Are IPC quotas, memory limits, and access permissions appropriate?
+6. If containers share an IPC namespace, which other processes could be affected if one container is compromised?
 
-## 11. Lỗi thường gặp khi làm việc với IPC namespace
+## 11. Common Errors When Working with IPC Namespaces
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| Container không tìm thấy System V shared memory | Hai tiến trình thuộc IPC namespace khác nhau | So sánh `/proc/<PID>/ns/ipc`, kiểm tra `docker inspect` và chế độ `--ipc` |
-| Hai container không thấy cùng message queue | Chúng dùng IPC namespace riêng hoặc queue đã bị xóa | Kiểm tra `ipcs -q`, `/dev/mqueue` và chế độ IPC của từng container |
-| POSIX shared memory không nhìn thấy ở container khác | `/dev/shm` là mount riêng hoặc mount namespace khác nhau | Kiểm tra `mount`, `df -h /dev/shm`, đường dẫn và mount configuration |
-| Ứng dụng báo hết dung lượng shared memory | `/dev/shm` quá nhỏ hoặc quota System V IPC đã đạt giới hạn | Phân biệt POSIX shm với System V shm; kiểm tra `--shm-size`, `df -h /dev/shm` và `sysctl kernel.shm*` |
-| Không tạo được IPC namespace | Thiếu capability hoặc bị giới hạn bởi runtime/chính sách bảo mật | Kiểm tra quyền `CAP_SYS_ADMIN`, user namespace, seccomp và cấu hình runtime |
-| Không xóa được IPC object | Tiến trình khác đang sử dụng hoặc thiếu quyền sở hữu/quản trị | Kiểm tra `ipcs -a`, UID/GID, mode bits và chủ sở hữu đối tượng |
-| IPC object tồn tại sau khi ứng dụng kết thúc | Namespace còn tiến trình hoặc tham chiếu giữ lại; ứng dụng chưa xóa đối tượng | Kiểm tra tiến trình trong namespace, vòng đời namespace và trạng thái đối tượng IPC |
+| Container cannot find System V shared memory | Two processes belong to different IPC namespaces | Compare `/proc/<PID>/ns/ipc`, inspect `docker inspect`, and check `--ipc` mode |
+| Two containers do not see the same message queue | They use separate IPC namespaces or the queue was deleted | Check `ipcs -q`, `/dev/mqueue`, and each container's IPC mode |
+| POSIX shared memory is not visible in another container | `/dev/shm` is a separate mount or mount namespaces differ | Check `mount`, `df -h /dev/shm`, paths, and mount configuration |
+| Application reports out of shared memory space | `/dev/shm` is too small or System V IPC quotas were reached | Distinguish POSIX shm from System V shm; check `--shm-size`, `df -h /dev/shm`, and `sysctl kernel.shm*` |
+| Cannot create IPC namespace | Missing capability or restricted by runtime/security policy | Check `CAP_SYS_ADMIN` privileges, user namespace, seccomp, and runtime config |
+| Cannot remove IPC object | Another process is using it or missing ownership/admin rights | Check `ipcs -a`, UID/GID, mode bits, and object owner |
+| IPC object persists after application exits | Processes or references remain holding the namespace; application did not delete object | Inspect processes in the namespace, namespace lifecycle, and IPC object state |
 
-Khi debug, hãy xác định loại IPC trước, sau đó kiểm tra namespace, mount, permission và quota theo đúng cơ chế. Cách tiếp cận này tránh điều chỉnh `--shm-size` khi vấn đề thực tế nằm ở System V IPC, hoặc chuyển sang `--ipc=host` trong khi nguyên nhân chỉ là hai container đang dùng namespace riêng theo mặc định.
+When debugging, identify the IPC type first, then inspect namespaces, mounts, permissions, and quotas according to the corresponding mechanism. This avoids adjusting `--shm-size` when the actual problem lies in System V IPC, or switching to `--ipc=host` when the cause is simply two containers using separate namespaces by default.
 
-## 12. Kết luận
+## 12. Conclusion
 
-IPC namespace cô lập các đối tượng System V shared memory, semaphore, message queue và POSIX message queue giữa các nhóm tiến trình trên Linux. Nó giúp container có không gian IPC riêng, đồng thời cho phép chia sẻ IPC namespace có chủ đích khi nhiều container cần phối hợp. Các cơ chế như pipe, socket mạng, POSIX shared memory và named POSIX semaphore còn chịu ảnh hưởng bởi file descriptor, network namespace, mount namespace và filesystem.
+IPC namespaces isolate System V shared memory, semaphores, message queues, and POSIX message queues between groups of processes on Linux. They give containers a separate IPC space while still allowing intentional IPC namespace sharing when multiple containers need to coordinate. Mechanisms such as pipes, network sockets, POSIX shared memory, and named POSIX semaphores are also governed by file descriptors, network namespaces, mount namespaces, and filesystems.
 
-Để vận hành container an toàn, cần chọn đúng loại IPC, xác định tiến trình nào cần chia sẻ, cấu hình namespace phù hợp, kiểm tra quyền và quota, đồng thời dùng cgroups để quản lý tài nguyên thực tế. Hiểu ranh giới giữa IPC namespace, mount namespace và cgroups giúp chẩn đoán lỗi giao tiếp chính xác và tránh mở rộng quyền chia sẻ IPC quá mức cần thiết.
+To operate containers safely, choose the right IPC type, identify which processes need to share, configure namespaces appropriately, verify permissions and quotas, and use cgroups to manage actual resources. Understanding the boundaries between IPC namespaces, mount namespaces, and cgroups helps diagnose communication errors accurately and avoid over-broad IPC sharing permissions.

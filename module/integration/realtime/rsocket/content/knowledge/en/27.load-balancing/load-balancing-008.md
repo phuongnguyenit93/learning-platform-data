@@ -1,119 +1,119 @@
-# Tránh thử lại qua nhiều tầng và khuếch đại lưu lượng khi có sự cố
+# Avoiding Multi-Layer Retries and Traffic Amplification During Incidents
 
-Retry giúp một request vượt qua lỗi tạm thời, nhưng retry ở nhiều tầng cùng lúc có thể biến một sự cố nhỏ thành quá tải diện rộng. Browser retry, gateway retry, service retry và database client retry có thể nhân số lần gọi lên nhiều lần. Khi hệ thống đang chậm vì thiếu tài nguyên, các lần thử lại tiếp tục chiếm connection, thread, CPU và queue, khiến request mới càng khó hoàn tất.
+Retries help a request survive transient failures, but retrying at multiple layers simultaneously can turn a minor glitch into widespread overload. Browser retries, gateway retries, service retries, and database client retries can multiply call counts several times over. When the system is already slow from resource exhaustion, retry attempts keep occupying connections, threads, CPU, and queues, making it even harder for new requests to succeed.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, một logical request có thể đi qua browser/WebSocket, RSocket edge, service downstream và database hoặc broker. Vì vậy, cần thiết kế retry như một ngân sách xuyên suốt request, xác định rõ tầng chịu trách nhiệm thử lại, truyền deadline xuống các tầng và kết hợp circuit breaker, bulkhead cùng load shedding. Mục tiêu là phục hồi lỗi tạm thời mà không khuếch đại tải khi dependency đang suy giảm.
+In the `INTEGRATION_REALTIME_RSOCKET` module, a logical request may traverse browser/WebSocket, RSocket edge, downstream services, and databases or brokers. Therefore, design retries as an end-to-end budget across the request, explicitly designate the layer responsible for retrying, propagate deadlines down through layers, and combine circuit breakers, bulkheads, and load shedding. The goal is recovering from transient failures without amplifying load when dependencies degrade.
 
-## 1. Vì sao retry nhiều tầng gây khuếch đại?
+## 1. Why Do Multi-Layer Retries Cause Amplification?
 
-Giả sử một request đi qua bốn tầng: client, gateway, service và database client. Mỗi tầng cho phép tối đa ba attempt tổng cộng, bao gồm lần đầu. Nếu mọi lần gọi ở tầng trên đều kích hoạt toàn bộ chuỗi bên dưới, số attempt tới database trong trường hợp xấu nhất là:
+Suppose a request traverses four layers: client, gateway, service, and database client. Each layer allows up to three total attempts, including the initial call. If every call from an upper layer triggers the full chain below it, the worst-case number of attempts hitting the database is:
 
 \[
 A_{total} = A_{client} \times A_{gateway} \times A_{service} \times A_{database}
 \]
 
-Với ba attempt ở mỗi tầng:
+With three attempts at each layer:
 
 \[
 A_{total} = 3 \times 3 \times 3 \times 3 = 81
 \]
 
-Một thao tác logic có thể tạo tới 81 lần thử ở database. Trong thực tế, số lần phụ thuộc tầng nào phát hiện lỗi và request có đi tiếp xuống tầng dưới hay không; phép nhân thể hiện giới hạn khuếch đại khi mọi tầng đều retry cùng một lỗi.
+A single logical operation can generate up to 81 attempts against the database. In practice, the actual count depends on which layer detects the failure and whether requests proceed further down; the multiplication shows the amplification ceiling when every layer retries the same failure.
 
 ```text
 Client: 3 attempts
    |
-   +-- Gateway: 3 attempts cho mỗi lần client gọi
+   +-- Gateway: 3 attempts per client call
           |
-          +-- Service: 3 attempts cho mỗi lần gateway gọi
+          +-- Service: 3 attempts per gateway call
                  |
-                 +-- DB client: 3 attempts cho mỗi lần service gọi
+                 +-- DB client: 3 attempts per service call
                         |
-                        +-- Tối đa 81 DB attempts
+                        +-- Up to 81 DB attempts
 ```
 
-Nếu request còn fan-out tới nhiều dependency, tổng tải còn tăng theo số nhánh. Một service gọi đồng thời bốn dependency và retry mỗi nhánh ba lần có thể tạo nhiều công việc hơn đáng kể so với một request đơn.
+If the request also fans out to multiple dependencies, total load scales further by the branch factor. A service calling four dependencies concurrently and retrying each branch three times can create substantially more work than a single request.
 
-## 2. Retry storm và vòng phản hồi quá tải
+## 2. Retry Storms and Overload Feedback Loops
 
-Retry storm thường diễn ra theo vòng lặp:
+Retry storms usually unfold as a feedback loop:
 
-1. Một dependency chậm hoặc bắt đầu trả lỗi do thiếu connection, thread hoặc CPU.
-2. Client/gateway/service timeout và gửi lại request.
-3. Request cũ có thể vẫn đang chạy; request mới tạo thêm công việc trùng.
-4. Queue, connection pool và thread pool đầy nhanh hơn.
-5. Latency tăng khiến nhiều tầng timeout cùng lúc.
-6. Các tầng tiếp tục retry, làm tải tăng dù năng lực xử lý không tăng.
+1. A dependency slows down or starts returning errors due to exhausted connections, threads, or CPU.
+2. Client/gateway/service times out and resends the request.
+3. The old request may still be executing; the new request adds duplicate work.
+4. Queues, connection pools, and thread pools fill up faster.
+5. Higher latency causes multiple layers to time out at the same time.
+6. Layers keep retrying, increasing load while processing capacity stays flat.
 
-Retry không tạo thêm năng lực xử lý. Khi nguyên nhân là quá tải, retry đồng bộ thường làm tình hình tệ hơn. Hệ thống cần giảm số request được chấp nhận, giới hạn concurrency và cho dependency thời gian phục hồi.
+Retries do not create extra processing capacity. When overload is the root cause, synchronous retries usually make things worse. The system must reduce accepted requests, cap concurrency, and give dependencies time to recover.
 
-Các dấu hiệu thường gặp:
+Common symptoms include:
 
-- Số request/attempt tăng nhanh trong khi số request nghiệp vụ thành công giảm.
-- Latency p95/p99 tăng và timeout xuất hiện ở nhiều tầng.
-- Connection pool, event-loop queue hoặc worker queue gần chạm giới hạn.
-- Nhiều request có cùng correlation ID nhưng attempt khác nhau.
-- Số kết nối mới/reconnect tăng đột biến.
-- CPU và số lần serialize/deserialize tăng dù lưu lượng người dùng không đổi.
+- Requests/attempts rising sharply while successful business requests fall.
+- p95/p99 latency climbing and timeouts appearing across multiple layers.
+- Connection pools, event-loop queues, or worker queues nearing saturation.
+- Multiple requests sharing the same correlation ID across different attempt numbers.
+- Sudden spikes in new connections/reconnects.
+- CPU and serialization/deserialization counts rising while user traffic stays constant.
 
-## 3. Chỉ định một tầng sở hữu retry
+## 3. Designate a Single Retry-Owning Layer
 
-Với mỗi thao tác nghiệp vụ, hãy chọn một tầng có đủ ngữ cảnh để quyết định retry. Tầng đó phải biết loại lỗi, tính idempotent, deadline còn lại và trạng thái dependency. Các tầng khác nên trả lỗi lên thay vì tự retry thêm một vòng.
+For each business operation, choose one layer with enough context to decide whether to retry. That layer must know the error type, idempotency, remaining deadline, and dependency health. Other layers should propagate errors upward rather than adding another retry loop.
 
-Ví dụ phân công:
+Example assignment:
 
-| Tầng | Trách nhiệm khuyến nghị |
+| Layer | Recommended Responsibility |
 |---|---|
-| Browser/mobile client | Chỉ retry thao tác được phép, theo policy sản phẩm; dùng command ID nếu có side effect. |
-| API gateway / edge | Áp dụng deadline, giới hạn request, circuit/load shedding; tránh retry nghiệp vụ nếu service đã có retry owner. |
-| Service điều phối | Retry một dependency cụ thể khi có thể xác định lỗi tạm thời, deadline và idempotency. |
-| HTTP/RSocket client dùng chung | Mặc định trả lỗi; chỉ retry nếu được cấu hình rõ là retry owner của thao tác. |
-| Database driver/client | Dùng retry nội bộ cho lỗi kết nối an toàn theo hợp đồng driver; tránh lặp transaction hoặc câu lệnh ghi không idempotent. |
-| Service mesh / proxy | Chỉ retry khi hiểu giao thức và request có thể replay an toàn; tránh chồng với retry ở ứng dụng. |
+| Browser/mobile client | Retry only permitted operations per product policy; carry a command ID if side effects exist. |
+| API gateway / edge | Enforce deadlines, request limits, circuits/load shedding; avoid business retries if the service already owns retries. |
+| Orchestrating service | Retry a specific dependency when transient failures, deadlines, and idempotency can be determined. |
+| Shared HTTP/RSocket client | Propagate errors by default; retry only if explicitly configured as the operation's retry owner. |
+| Database driver/client | Use internal retries for safe connection errors per driver contract; avoid repeating transactions or non-idempotent writes. |
+| Service mesh / proxy | Retry only when protocol-aware and requests can be replayed safely; avoid stacking with application retries. |
 
-Không có một tầng bắt buộc phải sở hữu mọi retry. Điều quan trọng là một logical operation có một policy retry chính, được ghi rõ trong hợp đồng. Nếu cần retry ở tầng thấp cho lỗi kết nối rất hẹp, policy đó phải nằm trong ngân sách chung và không tạo một vòng retry độc lập không giới hạn.
+No single layer must own all retries. What matters is that one logical operation has one primary retry policy documented in its contract. If a lower layer needs retries for narrow connection errors, that policy must fit within the overall budget and never form an unbounded independent retry loop.
 
-### 3.1. Phân biệt retry kết nối với retry tương tác
+### 3.1. Distinguish Connection Retries from Interaction Retries
 
-Với RSocket, kết nối là một logical session có thể phục vụ nhiều stream. Retry tạo kết nối ban đầu (`connectTcp` hoặc `connectWebSocket`) khác với retry một Request-Response sau khi requester đã kết nối.
+With RSocket, a connection is a logical session that can serve many streams. Retrying initial connection establishment (`connectTcp` or `connectWebSocket`) differs from retrying a Request-Response after the requester is already connected.
 
-- **Connect retry:** thử thiết lập transport/SETUP khi server chưa sẵn sàng hoặc mạng tạm thời lỗi.
-- **Interaction retry:** tạo lại một request/stream/channel cụ thể trên một requester đang hoạt động hoặc requester mới.
-- **Reconnect/Resume:** khôi phục transport/session sau disconnect; Resume có thể phát lại frame chưa xác nhận nếu state còn tồn tại.
-- **Business retry:** gửi lại command vì chưa có kết quả nghiệp vụ chắc chắn; cần idempotency và đối soát.
+- **Connect retry:** attempting transport/`SETUP` establishment when the server is not yet ready or the network glitches temporarily.
+- **Interaction retry:** re-issuing a specific request/stream/channel on an active or new requester.
+- **Reconnect/Resume:** restoring transport/session after disconnect; Resume can replay unacknowledged frames if state remains.
+- **Business retry:** resending a command because the business outcome is uncertain; requires idempotency and reconciliation.
 
-Không dùng một `retryWhen` chung để giải quyết cả bốn trường hợp. Nếu client retry toàn bộ `Mono<RSocketRequester>` rồi mỗi service cũng retry interaction, số lần kết nối và request có thể tăng đồng thời.
+Never use a single blanket `retryWhen` to handle all four cases. If the client retries the entire `Mono<RSocketRequester>` while every service also retries interactions, connection counts and request counts can surge simultaneously.
 
-Một TCP load balancer thông thường phân phối kết nối, không hiểu semantics của từng RSocket stream. Chỉ proxy/gateway có hiểu giao thức mới có thể quyết định retry ở cấp tương tác; không giả định mọi service mesh hoặc L4 load balancer có thể retry an toàn một frame RSocket.
+A standard TCP load balancer distributes connections and does not understand the semantics of individual RSocket streams. Only a protocol-aware proxy/gateway can decide interaction-level retries; do not assume every service mesh or L4 load balancer can safely retry an RSocket frame.
 
-## 4. Đặt deadline xuyên suốt request
+## 4. Propagate Deadlines Across the Entire Request
 
-Deadline là thời điểm cuối cùng mà kết quả còn hữu ích. Thay vì mỗi tầng tự đặt timeout mới từ đầu, tầng trên nên truyền thời gian còn lại xuống tầng dưới.
+A deadline is the final point in time when a result is still useful. Instead of each layer resetting a fresh timeout from scratch, upper layers should propagate remaining time downward.
 
-Ví dụ:
+Example:
 
 ```text
-Client deadline: 2.0 giây
+Client deadline: 2.0 seconds
    |
-   +-- Gateway còn 1.8 giây
+   +-- Gateway has 1.8 seconds left
           |
-          +-- Service còn 1.4 giây
+          +-- Service has 1.4 seconds left
                  |
-                 +-- Database còn 0.9 giây
+                 +-- Database has 0.9 seconds left
 ```
 
-Các tầng cần dành một phần thời gian cho xử lý và trả response. Không để database tiêu hết deadline khiến service không còn thời gian serialize và gửi kết quả.
+Each layer must reserve a slice of time for processing and returning the response. Do not let the database consume the entire deadline, leaving the service no time to serialize and return the result.
 
-Nguyên tắc:
+Principles:
 
-- Tạo deadline ở ranh giới tin cậy của request.
-- Truyền `remaining timeout` hoặc deadline metadata theo một hợp đồng nội bộ đã xác định.
-- Trước mỗi lần retry, tính lại thời gian còn lại; không reset timeout đầy đủ cho attempt mới.
-- Không bắt đầu attempt nếu thời gian còn lại không đủ để thực hiện và trả kết quả.
-- Timeout ở client không chứng minh server đã dừng xử lý; server vẫn phải truyền cancellation và quản lý tác vụ.
-- Đồng bộ deadline với timeout database, HTTP client và proxy để tránh tầng dưới chạy lâu hơn request tổng thể.
+- Establish the deadline at the request's trust boundary.
+- Propagate `remaining timeout` or deadline metadata according to a defined internal contract.
+- Before each retry attempt, recalculate remaining time; do not reset a full timeout for the new attempt.
+- Do not start an attempt if remaining time is insufficient to execute and return the result.
+- A client timeout does not prove the server stopped processing; the server must still propagate cancellation and manage tasks.
+- Align deadlines with database, HTTP client, and proxy timeouts so lower layers do not outlive the overall request.
 
-Ví dụ ở một service reactive:
+Example in a reactive service:
 
 ```java
 Mono<DeviceStatus> loadStatus(String deviceId, Duration remaining) {
@@ -129,25 +129,25 @@ Mono<DeviceStatus> loadStatus(String deviceId, Duration remaining) {
 }
 ```
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, `remaining` phải được tính từ deadline gốc hoặc context đã được xác thực, không được nhận một timeout tùy ý từ client rồi cho phép nó vượt quá giới hạn server. RSocket metadata có thể mang deadline/timeout theo quy ước ứng dụng; RSocket không tự áp đặt một deadline nghiệp vụ chung cho mọi interaction.
+This is an illustrative example. In real systems, `remaining` must be computed from the original deadline or an authenticated context; never accept an arbitrary client-supplied timeout and let it exceed server limits. RSocket metadata can carry deadlines/timeouts by application convention; RSocket does not automatically enforce a universal business deadline across interactions.
 
-## 5. Exponential backoff và jitter
+## 5. Exponential Backoff and Jitter
 
-Nếu retry là phù hợp, đừng gửi lại ngay lập tức. Exponential backoff tăng khoảng chờ sau mỗi lần thất bại:
+When retrying is appropriate, do not resend immediately. Exponential backoff increases the wait duration after each failure:
 
 \[
 T_n = \min(T_{max}, T_{base} \times 2^n)
 \]
 
-Nếu mọi client dùng cùng một lịch backoff, chúng có thể thức dậy và retry cùng thời điểm. Jitter thêm độ ngẫu nhiên để phân tán các attempt:
+If every client uses the exact same backoff schedule, they can wake up and retry at the same instant. Jitter adds randomness to spread out attempts:
 
 \[
 T_{wait} \sim U(0, T_n)
 \]
 
-Đây là full jitter: thời gian chờ được chọn ngẫu nhiên trong khoảng từ 0 tới backoff tối đa của attempt. Có thể dùng equal jitter hoặc decorrelated jitter tùy thư viện và chính sách.
+This is full jitter: wait time is chosen uniformly at random between 0 and the attempt's maximum backoff. Equal jitter or decorrelated jitter can also be used depending on library and policy.
 
-Ví dụ Reactor:
+Reactor example:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -161,76 +161,76 @@ Mono<DeviceStatus> status = requester
         .filter(this::isTransientFailure));
 ```
 
-Trong Reactor, `Retry.backoff(2, ...)` cho phép tối đa hai lần retry sau attempt ban đầu, tức tối đa ba attempt tổng cộng. `.jitter(0.5)` thêm biến thiên quanh lịch backoff do Reactor tạo ra; không nên mô tả nó là full jitter chính xác nếu chưa xác minh semantics của phiên bản Reactor đang dùng. Ví dụ này chỉ dành cho truy vấn đọc có thể lặp an toàn và lỗi tạm thời.
+In Reactor, `Retry.backoff(2, ...)` allows up to two retries after the initial attempt, meaning three total attempts at most. `.jitter(0.5)` adds variance around Reactor's generated backoff schedule; do not describe it as exact full jitter without verifying your Reactor version's semantics. This example is only for safe-to-repeat read queries and transient errors.
 
-### 5.1. Giới hạn cả số lần lẫn tổng thời gian
+### 5.1. Bound Both Attempt Count and Total Duration
 
-Chỉ giới hạn số lần retry chưa đủ. Ba attempt có thể kéo dài quá lâu nếu mỗi attempt gần hết timeout. Policy cần giới hạn:
+Limiting retry count alone is insufficient. Three attempts can still take far too long if each attempt nearly exhausts its timeout. Policies must bound:
 
-- Số attempt tổng cộng.
-- Thời gian tối đa cho một attempt.
-- Tổng deadline của logical request.
-- Khoảng backoff tối đa.
-- Số request được retry đồng thời.
+- Total attempt count.
+- Maximum duration per attempt.
+- Overall deadline of the logical request.
+- Maximum backoff interval.
+- Number of requests retrying concurrently.
 
-Nếu dependency trả `Retry-After` hoặc thông tin thời gian phục hồi, có thể cân nhắc tôn trọng giá trị đó trong giới hạn deadline và policy của client. Không retry trước thời điểm server yêu cầu nếu việc đó tiếp tục tạo tải.
+If a dependency returns `Retry-After` or recovery timing information, consider honoring that value within client deadline and policy bounds. Do not retry before the server-requested time if doing so keeps generating load.
 
-## 6. Retry budget: giới hạn tổng lượng retry
+## 6. Retry Budgets: Capping Total Retry Volume
 
-Retry budget giới hạn tỷ lệ hoặc số lượng attempt bổ sung so với request gốc. Ví dụ, một service cho phép retry tối đa 5% số request trong một cửa sổ thời gian. Khi budget cạn, request mới đi qua một lần hoặc thất bại sớm thay vì tiếp tục retry.
+A retry budget limits the ratio or volume of extra attempts relative to original requests. For example, a service allows retries on at most 5% of requests within a time window. Once the budget is exhausted, new requests execute once or fail early instead of continuing to retry.
 
-Một cách triển khai là token bucket:
+One implementation uses a token bucket:
 
-- Request gốc không cần lấy retry token.
-- Mỗi attempt retry phải lấy một token.
-- Token được bổ sung theo tốc độ cố định hoặc theo tỷ lệ request thành công.
-- Khi không còn token, trả lỗi hoặc fallback theo policy.
+- Original requests do not consume retry tokens.
+- Every retry attempt must acquire one token.
+- Tokens replenish at a fixed rate or proportionally to successful requests.
+- When no tokens remain, return an error or fallback per policy.
 
-Budget nên được đo theo service/dependency và có thể chia theo tenant hoặc mức ưu tiên. Không dùng một budget vô hạn cho toàn hệ thống. Nếu nhiều replica có budget cục bộ, tổng retry budget toàn cluster bằng tổng budget từng replica; cần tính điều này khi cấu hình.
+Budgets should be scoped per service/dependency and optionally partitioned by tenant or priority. Never use an unbounded global budget. If multiple replicas maintain local budgets, the cluster-wide retry budget equals the sum of per-replica budgets; account for this when configuring.
 
-Các metric hữu ích:
+Useful metrics:
 
-- `requests_total` và `retry_attempts_total`.
-- Tỷ lệ retry trên request gốc.
-- Retry budget còn lại và số attempt bị từ chối do hết budget.
-- Số logical request cuối cùng thành công sau retry.
-- Số request thất bại sau khi budget/deadline cạn.
+- `requests_total` and `retry_attempts_total`.
+- Ratio of retries to original requests.
+- Remaining retry budget and attempts rejected due to budget exhaustion.
+- Logical requests that eventually succeed after retry.
+- Requests failing after exhausting budget/deadline.
 
-Không đưa request ID hoặc token vào metric label; dùng nhãn có cardinality thấp như service, route template, dependency và error class.
+Never include request IDs or tokens in metric labels; use low-cardinality labels such as service, route template, dependency, and error class.
 
-## 7. Chỉ retry lỗi tạm thời và có thể phục hồi
+## 7. Retry Only Transient, Recoverable Errors
 
-Không phải mọi lỗi đều đáng retry. Phân loại lỗi theo nguyên nhân và khả năng thành công nếu thử lại:
+Not every error is worth retrying. Classify errors by root cause and likelihood of success on retry:
 
-| Lỗi | Retry? | Ghi chú |
+| Error | Retry? | Notes |
 |---|---|---|
-| DNS/connection reset tạm thời | Có thể | Giới hạn attempt và deadline; xác định request đã tới server chưa. |
-| HTTP 503 / service unavailable | Có thể | Tôn trọng `Retry-After`, backoff và retry budget. |
-| HTTP 429 / rate limit | Có điều kiện | Giảm tải và chờ theo policy; không retry ngay. |
-| Timeout | Có điều kiện | Outcome có thể không xác định; chỉ retry thao tác idempotent hoặc có dedup. |
-| Validation error | Không | Sửa dữ liệu đầu vào. |
-| Authentication/authorization error | Không | Làm mới credential hoặc xử lý quyền theo luồng riêng; không lặp vô hạn. |
-| Route không tồn tại / protocol mismatch | Không | Đây là lỗi cấu hình/hợp đồng. |
-| Business rejection | Thường không | Chỉ retry nếu trạng thái nghiệp vụ thay đổi và policy cho phép. |
-| Database deadlock/serialization conflict | Có thể | Chỉ retry toàn bộ transaction theo giới hạn; không retry riêng một câu lệnh giữa transaction. |
-| Circuit breaker đang open | Không retry ngay | Fail fast hoặc fallback cho tới khi probe phục hồi. |
+| Transient DNS/connection reset | Possibly | Cap attempts and deadline; check whether the request reached the server. |
+| HTTP 503 / service unavailable | Possibly | Honor `Retry-After`, backoff, and retry budget. |
+| HTTP 429 / rate limit | Conditionally | Shed load and wait per policy; do not retry immediately. |
+| Timeout | Conditionally | Outcome may be unknown; retry only idempotent or deduplicated operations. |
+| Validation error | No | Fix input data. |
+| Authentication/authorization error | No | Refresh credentials or handle permissions via a dedicated flow; never loop infinitely. |
+| Non-existent route / protocol mismatch | No | Configuration/contract error. |
+| Business rejection | Usually no | Retry only if business state changed and policy permits. |
+| Database deadlock/serialization conflict | Possibly | Retry only the whole transaction within bounds; never retry a single mid-transaction statement. |
+| Circuit breaker open | Do not retry immediately | Fail fast or fall back until recovery probes succeed. |
 
-Hàm `isTransientFailure` phải kiểm tra loại exception/status cụ thể. Không dùng `filter(error -> true)` hoặc retry mọi `RuntimeException`.
+`isTransientFailure` must check specific exception/status types. Never use `filter(error -> true)` or retry every `RuntimeException`.
 
-## 8. Idempotency là điều kiện của retry an toàn
+## 8. Idempotency Is a Prerequisite for Safe Retries
 
-Timeout hoặc disconnect không cho biết server đã thực hiện side effect hay chưa. Nếu client retry lệnh thanh toán, tạo đơn hoặc điều khiển thiết bị, server có thể thực hiện hai lần.
+A timeout or disconnect does not reveal whether the server already executed the side effect. If a client retries a payment, order creation, or device control command, the server might execute it twice.
 
-Với command có side effect:
+For commands with side effects:
 
-1. Client tạo `commandId`/idempotency key trước lần gửi đầu tiên.
-2. Mọi lần retry dùng lại cùng key và cùng payload nghiệp vụ.
-3. Server lưu key với phạm vi tenant/operation và payload hash.
-4. Unique constraint ngăn hai request đồng thời cùng tạo command mới.
-5. Server trả lại receipt/kết quả đã lưu khi nhận key trùng với payload giống nhau.
-6. Nếu cùng key nhưng payload khác, trả conflict và ghi nhận sự kiện bất thường.
+1. Client generates a `commandId`/idempotency key before the first send.
+2. Every retry reuses the exact same key and business payload.
+3. Server stores the key scoped by tenant/operation alongside a payload hash.
+4. A unique constraint prevents two concurrent requests from creating duplicate commands.
+5. Server returns the stored receipt/result upon seeing a duplicate key with a matching payload.
+6. If the same key arrives with a different payload, return a conflict and log an anomaly.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record DeviceCommand(
@@ -240,72 +240,72 @@ public record DeviceCommand(
 ) {}
 ```
 
-Đối với side effect trong cùng database, lưu idempotency record và cập nhật nghiệp vụ trong cùng transaction. Với dịch vụ ngoài database, dùng Transactional Outbox và downstream idempotency hoặc quy trình đối soát. Không coi RSocket `CANCEL` là rollback; server có thể đã thực hiện side effect trước khi nhận cancellation.
+For side effects inside the same database, persist the idempotency record and business update within the same transaction. For external services outside the database, use a Transactional Outbox with downstream idempotency or reconciliation. Never treat RSocket `CANCEL` as a rollback; the server may have already executed the side effect before receiving cancellation.
 
-### 8.1. Không retry Fire-and-Forget một cách mù quáng
+### 8.1. Do Not Blindly Retry Fire-and-Forget
 
-`RSocketRequester.send()` hoàn tất không phải xác nhận server đã xử lý command. Nếu timeout hoặc kết nối đứt, client càng không biết server đã nhận hay chưa.
+Completion of `RSocketRequester.send()` does not confirm the server processed the command. If a timeout or connection drop occurs, the client has even less knowledge of whether the server received it.
 
-- Với telemetry best-effort, có thể chấp nhận mất mẫu và không retry.
-- Với event quan trọng, lưu event vào outbox/queue và gửi lại cùng event ID.
-- Nếu cần server xác nhận đã chấp nhận command, dùng Request-Response để trả receipt hoặc một status query riêng.
-- Server phải deduplicate event/command ID trước khi thực hiện side effect.
+- For best-effort telemetry, dropping samples without retrying can be acceptable.
+- For critical events, persist events to an outbox/queue and resend with the same event ID.
+- If the client needs confirmation that the server accepted a command, use Request-Response to return a receipt or use a separate status query.
+- The server must deduplicate event/command IDs before executing side effects.
 
-## 9. Retry cho Stream và Channel cần cursor/sequence
+## 9. Retries for Streams and Channels Need Cursors/Sequences
 
-Retry một `Mono` đọc trạng thái thường đơn giản hơn retry một `Flux` kéo dài. Khi retry Request-Stream, publisher có thể mở subscription mới và phát lại dữ liệu từ đầu. Khi retry Request-Channel, client có thể gửi lại các command đã phát trước khi disconnect.
+Retrying a read-only `Mono` is usually simpler than retrying a long-lived `Flux`. When retrying a Request-Stream, the publisher may open a new subscription and replay data from the beginning. When retrying a Request-Channel, the client may resend commands emitted before disconnect.
 
-Với stream/channel:
+For streams/channels:
 
-- Dùng sequence number, event ID hoặc cursor để xác định phần dữ liệu đã nhận/đã xử lý.
-- Khi reconnect, gửi cursor cuối đã xác nhận để server tiếp tục từ vị trí phù hợp.
-- Server deduplicate command theo ID và sequence.
-- Định nghĩa rõ semantics cho phần tử đang xử lý khi cancel hoặc disconnect.
-- Nếu cần replay sau thời gian dài, lấy dữ liệu từ event store/broker; không dựa vào in-memory publisher hoặc Resume buffer như kho lịch sử.
+- Use sequence numbers, event IDs, or cursors to track received/processed data.
+- On reconnect, send the last acknowledged cursor so the server continues from the proper position.
+- Server deduplicates commands by ID and sequence.
+- Define clear semantics for in-flight items during cancel or disconnect.
+- If long-range replay is required, source data from an event store/broker; do not rely on in-memory publishers or Resume buffers as historical storage.
 
-RSocket Resume có thể khôi phục frame của logical session khi session và buffer còn hiệu lực. Nó không thay thế retry budget, idempotency hoặc cursor nghiệp vụ. Tránh vừa bật Resume vừa retry toàn bộ stream ngay khi có disconnect mà không hiểu trạng thái session, vì có thể tạo subscription mới và phát lại công việc trùng.
+RSocket Resume can restore logical session frames while the session and buffer remain valid. It does not replace retry budgets, idempotency, or business cursors. Avoid enabling Resume and simultaneously retrying the entire stream on disconnect without checking session state, as that can create a duplicate subscription and replay work twice.
 
-## 10. Circuit breaker, bulkhead và load shedding
+## 10. Circuit Breakers, Bulkheads, and Load Shedding
 
-Retry là một công cụ phục hồi; cần các cơ chế khác để bảo vệ hệ thống khi dependency suy giảm.
+Retries are one recovery tool; other mechanisms are needed to protect the system when a dependency degrades.
 
-### 10.1. Circuit breaker
+### 10.1. Circuit Breaker
 
-Circuit breaker theo dõi tỷ lệ lỗi/timeout. Khi vượt ngưỡng, breaker chuyển sang `OPEN` và từ chối lời gọi mới trong một khoảng thời gian. Sau đó nó chuyển sang `HALF_OPEN`, cho một số ít probe thử dependency. Nếu probe thành công, breaker đóng lại; nếu thất bại, breaker tiếp tục mở.
+A circuit breaker tracks error/timeout rates. Once past a threshold, the breaker transitions to `OPEN` and rejects new calls for a cooldown period. It then moves to `HALF_OPEN`, letting a few probes test the dependency. If probes succeed, the breaker closes; if they fail, it opens again.
 
-Circuit breaker ngăn request tiếp tục dồn vào dependency đang lỗi. Khi breaker open, không retry liên tục bên trong breaker; hãy fail fast hoặc trả fallback có ý nghĩa.
+Circuit breakers prevent requests from piling onto a failing dependency. When the breaker is open, never keep retrying inside the breaker; fail fast or return a meaningful fallback.
 
-### 10.2. Bulkhead và giới hạn concurrency
+### 10.2. Bulkhead and Concurrency Limits
 
-Bulkhead giới hạn số công việc đồng thời tới một dependency để lỗi của dependency đó không chiếm hết tài nguyên của service. Có thể dùng semaphore, bounded scheduler, connection pool giới hạn hoặc concurrency limit ở client.
+A bulkhead caps concurrent work sent to a dependency so that dependency's failure does not exhaust the service's resources. You can use semaphores, bounded schedulers, bounded connection pools, or client concurrency limits.
 
-Đặt giới hạn theo năng lực thực tế của dependency. Queue chờ cũng phải hữu hạn; queue quá dài chỉ biến quá tải tức thời thành latency lớn và timeout dây chuyền.
+Set limits according to the dependency's actual capacity. Wait queues must also be bounded; overly long queues merely turn brief overload into high latency and cascading timeouts.
 
-### 10.3. Load shedding
+### 10.3. Load Shedding
 
-Khi hệ thống đã quá tải, từ chối sớm request có mức ưu tiên thấp có thể giúp bảo vệ các request quan trọng. Có thể trả status tương ứng như `503`/`429` ở HTTP boundary hoặc application error đã chuẩn hóa ở RSocket.
+When the system is already overloaded, rejecting lower-priority requests early protects critical requests. You can return appropriate statuses such as `503`/`429` at the HTTP boundary or standardized application errors in RSocket.
 
-Không nhận thêm công việc rồi giữ vô hạn trong memory. Dùng bounded queue, giới hạn payload, concurrency và deadline. Client cần hiểu tín hiệu quá tải và chờ theo backoff thay vì retry ngay.
+Never accept extra work and buffer it unboundedly in memory. Use bounded queues, payload limits, concurrency caps, and deadlines. Clients must recognize overload signals and back off rather than retrying immediately.
 
-## 11. Hedged request và retry song song
+## 11. Hedged Requests and Parallel Retries
 
-Hedged request gửi cùng một request tới nhiều replica để giảm tail latency khi một replica chậm. Kết quả đầu tiên thắng, các attempt còn lại bị hủy.
+Hedged requests send the same request to multiple replicas to cut tail latency when one replica is slow. The first result wins and remaining attempts are canceled.
 
-Hedging có thể hữu ích cho truy vấn đọc idempotent khi có nhiều replica độc lập, nhưng nó chủ động nhân tải ngay cả khi chưa có lỗi. Khi hệ thống đã bận, hedging có thể làm tăng tail latency thay vì giảm.
+Hedging can help idempotent read queries across multiple independent replicas, but it proactively multiplies load even when no error has occurred. When the system is already busy, hedging can worsen tail latency rather than improve it.
 
-Chỉ cân nhắc hedging khi:
+Consider hedging only when:
 
-- Đã đo được tail latency và biết một phần request chậm do replica bất thường.
-- Chỉ áp dụng cho thao tác đọc/idempotent hoặc có dedup mạnh.
-- Có tỷ lệ hedge nhỏ, độ trễ khởi phát và concurrency limit.
-- Hủy các attempt thua và chấp nhận rằng cancellation không đảm bảo server đã dừng side effect.
-- Có metric riêng cho hedge rate và tài nguyên tăng thêm.
+- Tail latency has been measured and part of the slowness is known to come from outlier replicas.
+- Applied strictly to read/idempotent operations or those with strong deduplication.
+- Kept to a small hedge rate, staggered launch delay, and concurrency cap.
+- Losing attempts are canceled, while accepting that cancellation does not guarantee the server stopped side effects.
+- Dedicated metrics track hedge rate and extra resource consumption.
 
-Không dùng hedging cho command thanh toán, ghi dữ liệu hoặc Fire-and-Forget không có idempotency. Với RSocket, không giả định mọi load balancer có thể hedge một interaction trên cùng session; thường cần logic ở application client và một kết nối/stream tới replica khác.
+Never use hedging for payments, write commands, or Fire-and-Forget without idempotency. With RSocket, do not assume every load balancer can hedge an interaction on a single session; this typically requires application-client logic and separate connections/streams to other replicas.
 
-## 12. Ví dụ phối hợp policy trong một service
+## 12. Example Coordinating Policies in a Service
 
-Một service có thể áp dụng deadline, giới hạn concurrency, circuit breaker và retry ở đúng một dependency call:
+A service can apply deadlines, concurrency limits, circuit breakers, and retries around a single dependency call:
 
 ```java
 Mono<DeviceStatus> getStatus(String deviceId, Duration remaining) {
@@ -331,73 +331,73 @@ Mono<DeviceStatus> getStatus(String deviceId, Duration remaining) {
 }
 ```
 
-Đây là pseudocode gần với API của các thư viện resilience; chữ ký `bulkhead`/`circuitBreaker` phụ thuộc thư viện và cách tích hợp Reactor. Điểm thiết kế là chỉ một policy retry nằm cạnh dependency call, có deadline, retry ít lần và phân loại lỗi. Trong triển khai thật, cần kiểm tra thứ tự decorator và semantics timeout của thư viện để tránh breaker đo nhầm lỗi do caller cancel hoặc timeout của tầng ngoài.
+This is pseudocode close to resilience library APIs; exact `bulkhead`/`circuitBreaker` signatures depend on the library and Reactor integration. The design point is placing a single retry policy adjacent to the dependency call with a deadline, minimal retries, and error classification. In real implementations, verify decorator ordering and library timeout semantics so breakers do not miscount caller cancellations or outer timeouts as dependency failures.
 
-Không copy đoạn code này mà chưa cấu hình retry budget toàn service. Nếu gateway đã retry cùng thao tác, hãy tắt retry ở service hoặc điều chỉnh để tổng số attempt vẫn nằm trong ngân sách đã định.
+Do not copy this snippet without configuring a service-wide retry budget. If the gateway already retries the same operation, disable retries in the service or adjust them so total attempts stay within the agreed budget.
 
-## 13. Quy tắc phối hợp giữa các tầng
+## 13. Cross-Layer Coordination Rules
 
-Một hợp đồng retry xuyên suốt có thể được ghi rõ như sau:
+An end-to-end retry contract can be documented as follows:
 
-| Tầng | Timeout/deadline | Retry | Hành động khi lỗi |
+| Layer | Timeout/Deadline | Retry | Action on Failure |
 |---|---|---|---|
-| Browser | Deadline trải nghiệm người dùng | Không retry command không idempotent; dùng command ID | Hiển thị trạng thái chưa xác định và cho phép đối soát. |
-| Gateway | Deadline còn lại từ client, có giới hạn server | Mặc định không retry nghiệp vụ nếu service là owner | Rate limit, load shed, trả lỗi có correlation ID. |
-| RSocket service | Dùng remaining deadline | Retry dependency call được chỉ định, có budget | Circuit breaker, bulkhead và fallback. |
-| Database client | Timeout ngắn hơn deadline còn lại | Chỉ retry lỗi transaction an toàn theo driver/policy | Rollback transaction và trả lỗi phân loại. |
-| Broker consumer | Visibility/ack deadline theo broker | Redelivery theo broker, consumer idempotent | Dead-letter hoặc retry topic/queue có giới hạn. |
+| Browser | User-experience deadline | Do not retry non-idempotent commands; use command ID | Show uncertain status and allow reconciliation. |
+| Gateway | Remaining client deadline, server-capped | No business retries by default if service is owner | Rate limit, load shed, return error with correlation ID. |
+| RSocket service | Use remaining deadline | Retry designated dependency calls, within budget | Circuit breaker, bulkhead, and fallback. |
+| Database client | Timeout shorter than remaining deadline | Retry only safe transaction errors per driver/policy | Roll back transaction and return classified error. |
+| Broker consumer | Broker visibility/ack deadline | Redelivery via broker, idempotent consumer | Dead-letter or bounded retry topic/queue. |
 
-Hợp đồng cũng cần nói rõ tầng nào là retry owner cho từng route/operation. Một route đọc trạng thái có thể retry ở service; một command điều khiển có thể yêu cầu client giữ command ID và chỉ retry sau khi status query; một event nền có thể để broker redelivery và consumer dedup.
+The contract must also specify which layer owns retries for each route/operation. A status read route might retry in the service; a control command might require the client to hold the command ID and retry only after a status query; a background event might rely on broker redelivery and consumer deduplication.
 
-## 14. Kiểm thử retry amplification và sự cố
+## 14. Testing Retry Amplification and Incidents
 
-Không chỉ kiểm thử rằng một request thành công sau một lần retry. Cần chứng minh tổng số attempt được giới hạn khi nhiều tầng cùng gặp lỗi.
+Do not merely test that a request succeeds after one retry. Prove that total attempts stay bounded when multiple layers fail simultaneously.
 
-Các kịch bản nên có:
+Recommended test scenarios:
 
-1. Làm dependency trả lỗi tạm thời; xác nhận đúng một tầng thực hiện retry.
-2. Cấu hình client/gateway/service/database có retry; đo tổng attempt và xác nhận không vượt ngân sách đã định.
-3. Mô phỏng 503/429; xác nhận backoff, jitter và `Retry-After` được xử lý.
-4. Mô phỏng timeout sau khi server đã commit; xác nhận command ID ngăn side effect lặp.
-5. Làm dependency chậm; xác nhận deadline được truyền xuống và request không tiếp tục chạy sau deadline.
-6. Mở circuit breaker; xác nhận request fail fast và số probe ở HALF_OPEN bị giới hạn.
-7. Làm đầy bulkhead/queue; xác nhận load shedding thay vì queue tăng vô hạn.
-8. Hủy RSocket stream/channel; xác nhận cancellation được truyền xuống nguồn và không kích hoạt retry ngoài ý muốn.
-9. Làm nhiều client reconnect đồng thời; xác nhận backoff/jitter và connection rate nằm trong giới hạn.
-10. Kiểm thử Fire-and-Forget, Request-Stream và Request-Channel với duplicate event/command, cursor và sequence.
-11. Kiểm tra metric cho request gốc, attempt, retry budget, circuit state và dependency latency.
+1. Force a dependency to return transient errors; confirm exactly one layer retries.
+2. Configure client/gateway/service/database retries; measure total attempts and confirm they never exceed the defined budget.
+3. Simulate 503/429 responses; verify backoff, jitter, and `Retry-After` handling.
+4. Simulate a timeout after server commit; verify command ID prevents duplicate side effects.
+5. Make a dependency slow; confirm deadline propagation stops requests from continuing past the deadline.
+6. Trip the circuit breaker; verify fail-fast behavior and bounded `HALF_OPEN` probes.
+7. Fill the bulkhead/queue; verify load shedding rather than unbounded queue growth.
+8. Cancel an RSocket stream/channel; verify cancellation propagates to the source without triggering unwanted retries.
+9. Have many clients reconnect simultaneously; verify backoff/jitter and connection rates stay bounded.
+10. Test Fire-and-Forget, Request-Stream, and Request-Channel with duplicate events/commands, cursors, and sequences.
+11. Verify metrics for original requests, attempts, retry budgets, circuit states, and dependency latencies.
 
-Trong load test, so sánh hai tình huống: retry ở mọi tầng và retry ở một tầng có budget. Quan sát request throughput thành công, attempt count, p99 latency, queue depth, CPU, connection pool và thời gian phục hồi. Chỉ nhìn tỷ lệ lỗi cuối cùng có thể bỏ qua việc hệ thống đang tạo quá nhiều công việc trùng.
+In load tests, compare two scenarios: retrying at every layer versus retrying at a single budgeted layer. Observe successful request throughput, attempt count, p99 latency, queue depth, CPU, connection pools, and recovery time. Looking solely at final error rates can mask massive duplicate work inside the system.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-- **Mỗi tầng tự retry ba lần:** attempt nhân lên theo chiều sâu chuỗi gọi.
-- **Reset timeout ở mỗi lần retry:** tổng thời gian vượt deadline của người dùng.
-- **Retry mọi exception:** lặp cả validation, authorization và business rejection.
-- **Retry ngay lập tức:** các client đồng bộ tạo burst cùng thời điểm.
-- **Retry command không idempotent:** side effect có thể chạy nhiều lần sau timeout.
-- **Dùng Fire-and-Forget như có acknowledgement:** client không biết server đã xử lý hay chưa.
-- **Coi CANCEL là rollback:** cancellation không hoàn tác side effect đã commit.
-- **Dùng circuit breaker nhưng vẫn retry khi OPEN:** tiếp tục dồn tải vào dependency đang lỗi.
-- **Hedging mọi request:** tăng tải ngay cả khi hệ thống chưa có lỗi.
-- **Queue không giới hạn:** giữ quá nhiều công việc và làm latency tăng dây chuyền.
-- **Không đo attempt riêng:** chỉ thấy một logical request nhưng không biết nó tạo bao nhiêu lần gọi downstream.
+- **Every layer retrying three times:** attempts multiply by call-chain depth.
+- **Resetting timeouts on each retry:** total duration exceeds user deadlines.
+- **Retrying all exceptions:** repeats validation, authorization, and business rejections.
+- **Retrying immediately:** synchronized clients create traffic bursts at the exact same moment.
+- **Retrying non-idempotent commands:** side effects may run multiple times after timeouts.
+- **Treating Fire-and-Forget as acknowledged:** client does not know whether the server processed it.
+- **Treating `CANCEL` as rollback:** cancellation does not undo committed side effects.
+- **Using a circuit breaker while still retrying when `OPEN`:** keeps hammering a failing dependency.
+- **Hedging every request:** increases load even when the system has no failures.
+- **Unbounded queues:** accumulate excessive work and trigger cascading latency/timeouts.
+- **Not measuring attempts separately:** seeing one logical request without knowing how many downstream calls it generated.
 
-## 16. Checklist trước khi bật retry
+## 16. Pre-Retry Checklist
 
-- Đã xác định retry owner cho từng operation/route.
-- Các tầng khác không có retry policy trùng lặp ngoài ngân sách đã thống nhất.
-- Có deadline tổng và truyền thời gian còn lại xuống dependency.
-- Có giới hạn attempt, tổng thời gian và retry budget.
-- Có exponential backoff, jitter và xử lý `Retry-After` khi phù hợp.
-- Chỉ retry lỗi tạm thời đã phân loại.
-- Side effect có idempotency key, dedup hoặc cơ chế đối soát.
-- Request-Stream/Channel có cursor/sequence khi cần replay.
-- Circuit breaker, bulkhead, bounded queue và load shedding được cấu hình.
-- Hedging chỉ dùng cho thao tác an toàn và có giới hạn tải.
-- Có metric phân biệt logical request với attempt.
-- Đã kiểm thử outage, timeout sau commit, reconnect storm và retry storm.
+- Retry owner identified for each operation/route.
+- Other layers have no overlapping retry policies outside the agreed budget.
+- Overall deadline established and remaining time propagated to dependencies.
+- Attempt count, total duration, and retry budget bounded.
+- Exponential backoff, jitter, and `Retry-After` handling implemented where appropriate.
+- Only classified transient failures are retried.
+- Side effects protected by idempotency keys, deduplication, or reconciliation.
+- Request-Stream/Channel uses cursors/sequences when replay is needed.
+- Circuit breakers, bulkheads, bounded queues, and load shedding configured.
+- Hedging restricted to safe operations with load caps.
+- Metrics distinguish logical requests from retry attempts.
+- Outages, post-commit timeouts, reconnect storms, and retry storms tested.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Retry ở nhiều tầng có thể nhân số attempt theo chiều sâu chuỗi gọi và làm quá tải trở nên nghiêm trọng hơn. Hãy chỉ định một retry owner cho mỗi logical operation, truyền deadline xuyên suốt, giới hạn attempt bằng retry budget, dùng exponential backoff cùng jitter và chỉ retry lỗi tạm thời. Với side effect, bắt buộc có idempotency hoặc cơ chế đối soát; với stream/channel, cần cursor và sequence. Kết hợp circuit breaker, bulkhead, bounded queue và load shedding để hệ thống có thể từ chối sớm khi cần. Cuối cùng, đo cả logical request lẫn số attempt thực tế để phát hiện khuếch đại trước khi nó trở thành retry storm.
+Retrying at multiple layers can multiply attempts by call-chain depth and worsen overload. Designate a single retry owner per logical operation, propagate deadlines end-to-end, bound attempts with a retry budget, use exponential backoff with jitter, and retry only transient failures. For side effects, require idempotency or reconciliation; for streams/channels, use cursors and sequences. Combine circuit breakers, bulkheads, bounded queues, and load shedding so the system can reject work early when needed. Finally, measure both logical requests and actual attempts to catch amplification before it turns into a retry storm.

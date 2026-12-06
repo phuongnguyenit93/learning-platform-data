@@ -1,10 +1,10 @@
-# Link header theo chuẩn Web Linking
+# Link Headers Under Web Linking
 
-## 1. Tại sao REST API cần liên kết ngoài nội dung JSON?
+## 1. Why Do REST APIs Need Links Outside the JSON Body?
 
-Khi client gọi một REST API, phản hồi thường chứa biểu diễn của tài nguyên: ID đơn hàng, trạng thái, số tiền hoặc danh sách bản ghi. Tuy nhiên, client còn cần biết **nên điều hướng đến tài nguyên nào tiếp theo**, **đường dẫn của trang kế tiếp**, **địa chỉ tài liệu mô tả**, hoặc **biểu diễn khác của cùng một nội dung**.
+When a client calls a REST API, the response usually contains a resource representation: order ID, status, amount, or a list of records. However, the client also needs to know **which resource to navigate to next**, **the path to the next page**, **where schema documentation lives**, or **where an alternate representation of the same content exists**.
 
-Ví dụ, một ứng dụng quản trị tải các đơn hàng đã thanh toán:
+For instance, an admin application fetches paid orders:
 
 ~~~http
 GET /orders?status=PAID&limit=2 HTTP/1.1
@@ -13,7 +13,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ~~~
 
-Server có thể trả dữ liệu và một liên kết đến trang tiếp theo:
+The server can return the data alongside a link to the next page:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -29,100 +29,100 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Trường **Link** cung cấp một chỉ dẫn có ngữ nghĩa: URL trong dấu ngoặc nhọn góc là **đích liên kết**; tham số **rel="next"** cho biết quan hệ *trang tiếp theo* đối với ngữ cảnh phản hồi. Client hiểu quan hệ có thể dùng URL đó thay vì tự tính toán offset hoặc tự dựng lại toàn bộ query string.
+The **Link** field provides a semantic hint: the URL inside angle brackets is the **link target**; the **rel="next"** parameter indicates the *next page* relationship relative to the response context. Clients understanding the relation can follow that URL instead of calculating offsets or reconstructing the full query string.
 
-Trong module **INTEGRATION_API_REST**, việc thiết kế resource, URI, phương thức, mã trạng thái, hợp đồng dữ liệu, phân trang, cache, OpenAPI, xác thực, phân quyền và kiểm thử đều liên quan đến câu hỏi: *client biết phải làm gì sau phản hồi hiện tại bằng cách nào?* Bài **Link header theo chuẩn Web Linking**, thuộc chương **Hypermedia**, tập trung vào một cách chuyển thông tin liên kết theo ngữ nghĩa HTTP.
+In **INTEGRATION_API_REST**, designing resources, URIs, methods, status codes, data contracts, pagination, caching, OpenAPI, authentication, authorization, and testing all tie back to one question: *how does the client know what to do after the current response?* This lesson, **Link Headers Under Web Linking**, part of the **Hypermedia** chapter, focuses on conveying link information using HTTP semantics.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **Web Linking** và cấu trúc của **Link** header theo **RFC 8288**.
-- Phân biệt **link target**, **link context**, **relation type** và các **target attributes**.
-- Dùng các quan hệ như **next**, **prev**, **first**, **last**, **self**, **canonical**, **alternate**, **describedby** đúng mục đích.
-- Thiết kế phân trang cursor qua Link header mà không lộ thuật toán phân trang cho client.
-- Xử lý nhiều Link, URI tương đối, caching, xác thực và nguy cơ link không đáng tin cậy.
-- Triển khai/kiểm thử Link header trong Java/Spring và mô tả trong OpenAPI.
+- Explain **Web Linking** and the structure of the **Link** header per **RFC 8288**.
+- Distinguish **link target**, **link context**, **relation type**, and **target attributes**.
+- Use relations such as **next**, **prev**, **first**, **last**, **self**, **canonical**, **alternate**, and **describedby** accurately.
+- Design cursor pagination via Link headers without exposing pagination internals to clients.
+- Handle multiple Links, relative URIs, caching, authentication, and risks of untrusted links.
+- Implement and test Link headers in Java/Spring and describe them in OpenAPI.
 
-## 2. Web Linking theo RFC 8288
+## 2. Web Linking Under RFC 8288
 
-**RFC 8288 – Web Linking** là đặc tả định nghĩa mô hình liên kết giữa các tài nguyên trên Web và cách tuần tự hóa liên kết trong **HTTP Link header field**. RFC 8288 thay thế đặc tả Web Linking trước đó là **RFC 5988**.
+**RFC 8288 – Web Linking** defines a model for linking resources on the Web and serializing links in the **HTTP Link header field**. RFC 8288 supersedes the earlier Web Linking specification, **RFC 5988**.
 
-Một liên kết không chỉ là một chuỗi URL. Nó mô tả một **mối quan hệ có kiểu** giữa:
+A link is more than a URL string. It expresses a **typed relationship** between:
 
-1. **Link context:** tài nguyên đang được mô tả hoặc tài nguyên mà liên kết xuất phát.
-2. **Link relation type:** ý nghĩa của quan hệ giữa context và target.
-3. **Link target:** tài nguyên đích mà liên kết tham chiếu tới.
-4. **Target attributes:** thông tin bổ sung về liên kết hoặc đích, chẳng hạn ngôn ngữ hay media type dự kiến.
+1. **Link context:** the resource being described or from which the link originates.
+2. **Link relation type:** the meaning of the relationship between context and target.
+3. **Link target:** the destination resource referenced by the link.
+4. **Target attributes:** additional metadata about the link or target, such as expected language or media type.
 
 ~~~mermaid
 flowchart LR
     A["Context: GET /orders?cursor=c1"] -->|"rel=next"| B["Target: /orders?cursor=c2"]
-    A -->|"rel=describedby"| C["Target: tài liệu schema"]
-    A -->|"rel=help"| D["Target: hướng dẫn sử dụng"]
+    A -->|"rel=describedby"| C["Target: schema docs"]
+    A -->|"rel=help"| D["Target: usage guide"]
 ~~~
 
-**Link** header là một cách biểu diễn mô hình đó ở **metadata của HTTP response**, thay vì buộc tất cả liên kết phải nằm bên trong JSON. Cùng một nguyên tắc Web Linking còn có thể xuất hiện ở những định dạng hypermedia khác; không nên nhầm *mô hình Web Linking* với một schema JSON cụ thể.
+The **Link** header is one way to express that model in **HTTP response metadata**, rather than forcing every link inside JSON. The same Web Linking principles can appear in other hypermedia formats; do not confuse the *Web Linking model* with a specific JSON schema.
 
-### 2.1. Cú pháp tối thiểu
+### 2.1. Minimal Syntax
 
 ~~~http
 Link: </orders?cursor=eyJpZCI6MTA0fQ>; rel="next"
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Giá trị minh họa | Ý nghĩa |
+| Component | Example Value | Meaning |
 | --- | --- | --- |
-| Tên header | **Link** | HTTP header field chứa một hoặc nhiều liên kết. |
-| Đích trong dấu **< >** | **/orders?cursor=...** | URI reference của tài nguyên đích. |
-| Dấu chấm phẩy **;** | Phân tách đích và tham số | Bắt đầu phần mô tả thuộc tính của liên kết. |
-| **rel** | **"next"** | Loại quan hệ: tài nguyên đích biểu diễn phần tiếp theo. |
-| Dấu ngoặc kép | **"next"** | Cách biểu diễn relation value; các giá trị có khoảng trắng cần được quote đúng. |
+| Header name | **Link** | HTTP header field carrying one or more links. |
+| Target in **< >** | **/orders?cursor=...** | URI-reference of the target resource. |
+| Semicolon **;** | Separates target and parameters | Begins the link attribute declarations. |
+| **rel** | **"next"** | Relation type: target resource represents the next slice. |
+| Double quotes | **"next"** | Representation of the relation value; space-separated values must be quoted properly. |
 
-Ví dụ trên chỉ hợp lệ để client hiểu là **trang kế** khi server đã gắn nó với đúng context và hợp đồng tập hợp. Bản thân một chuỗi **cursor** không mang nghĩa “trang kế” nếu không có relation.
+The example above is only valid for clients to interpret as the **next page** when the server binds it to the right context and collection contract. A **cursor** string alone carries no "next page" meaning without the relation.
 
-### 2.2. URI tương đối được giải quyết thế nào?
+### 2.2. How Are Relative URIs Resolved?
 
-Trong phản hồi của:
+In response to:
 
 ~~~http
 GET https://api.example.com/orders?status=PAID&limit=20
 ~~~
 
-header:
+the header:
 
 ~~~http
 Link: </orders?status=PAID&limit=20&cursor=c2>; rel="next"
 ~~~
 
-chứa một **URI reference tương đối**. Client phân giải đích theo URI thích hợp của link context, với quy tắc giải quyết URI reference; trong trường hợp thông thường context là URI của tài nguyên được yêu cầu. Kết quả ở ví dụ là:
+contains a **relative URI-reference**. The client resolves the target against the appropriate link context URI using URI-reference resolution rules; ordinarily the context is the URI of the requested resource. The resolved result here is:
 
 ~~~text
 https://api.example.com/orders?status=PAID&limit=20&cursor=c2
 ~~~
 
-URI không có dấu gạch chéo đầu cũng có thể tương đối với đường dẫn hiện hành; điều này dễ gây sai khi chuyển endpoint từ **/orders** sang **/v2/orders**. Dùng đường dẫn tương đối một cách có chủ đích và luôn kiểm thử việc phân giải đích. Đừng ghép URL bằng thao tác nối chuỗi không hiểu quy tắc URI.
+URIs without a leading slash resolve relative to the current path segment, which breaks easily when moving an endpoint from **/orders** to **/v2/orders**. Use relative paths intentionally and always test target resolution. Never assemble URLs using naive string concatenation without URI semantics.
 
-### 2.3. Context là gì khi response chứa Link?
+### 2.3. What Is the Context When a Response Includes Link?
 
-Trong trường hợp phổ biến, context là tài nguyên mà phản hồi nói tới. Với:
+In the common case, the context is the resource the response represents. For:
 
 ~~~http
 GET /orders?status=PAID&limit=20
 ~~~
 
-thì Link có thể mô tả mối quan hệ của *trang collection hiện tại* với trang tiếp theo.
+the Link describes the relationship of the *current collection page* to the next page.
 
-RFC 8288 cũng định nghĩa tham số **anchor** để nêu một context khác:
+RFC 8288 also defines the **anchor** parameter to state a different context:
 
 ~~~http
 Link: </guides/orders>; rel="help"; anchor="/orders"
 ~~~
 
-Ở ví dụ này, liên kết trợ giúp được đặt trong ngữ cảnh **/orders**. Việc sử dụng **anchor** có ý nghĩa cụ thể và một số client có thể không hỗ trợ hoặc không áp dụng các link có context thay thế. Với REST API thông thường, nên ưu tiên relation rõ ràng gắn với tài nguyên đang được truy cập, chỉ dùng anchor khi thật sự cần và đã kiểm tra khả năng xử lý của client.
+Here, the help link is anchored in the **/orders** context. Using **anchor** has specific semantics, and some clients may not support or apply links with overridden contexts. For ordinary REST APIs, prefer clear relations bound to the accessed resource, using anchor only when genuinely needed and verified with clients.
 
-## 3. Ngữ pháp Link header và cách đọc chính xác
+## 3. Link Header Grammar and Parsing Correctly
 
-### 3.1. Một phản hồi có thể chứa nhiều liên kết
+### 3.1. One Response Can Contain Multiple Links
 
 ~~~http
 HTTP/1.1 200 OK
@@ -132,123 +132,123 @@ Link: </orders?limit=20>; rel="first"
 Link: <https://docs.example.com/orders>; rel="describedby"; type="text/html"
 ~~~
 
-Nhiều HTTP header field cùng tên có thể được biểu diễn hoặc kết hợp thành danh sách các link-value, ví dụ:
+Multiple HTTP header fields with the same name can be represented or combined into a comma-separated list of link-values, for example:
 
 ~~~http
 Link: </orders?cursor=c2>; rel="next", </orders>; rel="first"
 ~~~
 
-Với định dạng trên, **dấu phẩy phân tách các link-value**, còn **dấu chấm phẩy phân tách các tham số trong một link-value**. Nhưng dữ liệu hợp lệ có thể chứa dấu phẩy trong thành phần được quote hoặc trong URI reference được bao bởi dấu **< >**, nên parser **không được** dùng phép **split(",")** một cách mù quáng.
+In this syntax, **commas separate link-values**, while **semicolons separate parameters within a link-value**. However, valid values can contain commas inside quoted strings or inside URI-references enclosed in **< >**, so parsers **must never** blindly use **split(",")**.
 
-### 3.2. Một đích có thể có nhiều relation type
+### 3.2. One Target Can Have Multiple Relation Types
 
 ~~~http
 Link: </orders>; rel="first canonical"
 ~~~
 
-Ví dụ này thể hiện **hai relation type** cho cùng một target: **first** và **canonical**. Danh sách relation type được ngăn bằng khoảng trắng trong giá trị của **rel**. Client phải phân tích từng type sau khi parse cú pháp header, không coi chuỗi nguyên **"first canonical"** là một tên relation duy nhất.
+This example specifies **two relation types** for the same target: **first** and **canonical**. The list of relation types is space-separated inside **rel**. Clients must split each type after parsing the header syntax, not treat the entire string **"first canonical"** as one relation name.
 
-Một API thường dễ đọc hơn khi gửi từng quan hệ thành một link-value riêng, đặc biệt nếu các quan hệ có thuộc tính hoặc mục tiêu khác nhau. Tuy nhiên, client vẫn phải hỗ trợ dạng relation list hợp lệ theo chuẩn.
+An API is often easier to read when emitting each relation as its own link-value, especially when relations differ in attributes or targets. Nonetheless, clients must support valid space-separated relation lists per spec.
 
-### 3.3. Target attributes
+### 3.3. Target Attributes
 
 ~~~http
-Link: <https://docs.example.com/orders.vi.html>; rel="help"; hreflang="vi"; type="text/html"; title="Hướng dẫn đơn hàng"
+Link: <https://docs.example.com/orders.vi.html>; rel="help"; hreflang="vi"; type="text/html"; title="Order guide"
 ~~~
 
-| Thuộc tính | Vai trò | Lưu ý |
+| Attribute | Role | Notes |
 | --- | --- | --- |
-| **rel** | Xác định mối quan hệ giữa context và target. | Thành phần quan trọng nhất để hiểu ý nghĩa liên kết. |
-| **hreflang** | Gợi ý ngôn ngữ của target. | Là thông tin mô tả; không chứng minh nội dung chắc chắn được phục vụ đúng ngôn ngữ. |
-| **type** | Gợi ý media type của target. | Không thay thế Content-Type thực tế khi client truy xuất target. |
-| **title** | Nhãn dễ đọc của liên kết. | Không dùng làm mã logic vì có thể được dịch hoặc đổi. |
-| **title*** | Dạng nhãn hỗ trợ bộ ký tự/ngôn ngữ mở rộng theo quy tắc tương ứng. | Cần parser đúng cú pháp giá trị mở rộng, không parse bằng thao tác cắt chuỗi tự chế. |
-| **anchor** | Gợi ý context khác cho liên kết. | Không dùng để vượt quyền hoặc thay đổi ý nghĩa dữ liệu mà client không hiểu. |
+| **rel** | Identifies the relationship between context and target. | Most important part for understanding link semantics. |
+| **hreflang** | Hints at the target's language. | Descriptive metadata; does not prove the target will serve that language. |
+| **type** | Hints at the target's media type. | Does not replace the actual Content-Type when fetching the target. |
+| **title** | Human-readable label for the link. | Never use in programmatic logic since it may be translated or changed. |
+| **title*** | Extended label supporting character sets/languages per extended parameter rules. | Requires a parser handling extended parameter syntax, not custom string slicing. |
+| **anchor** | Indicates an alternate context for the link. | Must not be used to bypass permissions or alter semantics unknown to the client. |
 
-Ví dụ chỉ dùng **hreflang/type/title** làm metadata; việc một URL có vẻ dẫn tới HTML không miễn trừ client khỏi kiểm tra loại nội dung, chính sách CORS hoặc bảo mật khi thực sự gọi URL đó.
+The example uses **hreflang/type/title** purely as metadata; a URL appearing to point to HTML does not exempt the client from checking content types, CORS policies, or security when actually fetching it.
 
-### 3.4. Đừng nhầm Link header với HTML link element
+### 3.4. Do Not Confuse the Link Header with the HTML Link Element
 
-HTML có thể chứa:
+HTML can contain:
 
 ~~~html
 <link rel="canonical" href="https://example.com/products/42">
 ~~~
 
-HTTP response có thể chứa:
+An HTTP response can contain:
 
 ~~~http
 Link: <https://example.com/products/42>; rel="canonical"
 ~~~
 
-Hai cú pháp khác nhau nhưng đều biểu thị quan hệ liên kết. Link trong HTTP header không phụ thuộc vào việc body là HTML hay JSON. Đối với API trả JSON, Link header thường giúp công bố metadata điều hướng mà không cần định nghĩa một trường JSON mới.
+The two syntaxes differ while expressing link relations. HTTP Link headers do not depend on whether the body is HTML or JSON. For JSON-returning APIs, Link headers allow publishing navigation metadata without inventing a new JSON field.
 
-## 4. Relation types: ý nghĩa do quan hệ quyết định
+## 4. Relation Types: Meaning Is Driven by Relation
 
-**Relation type** cho biết đích liên hệ thế nào với context. Không nên suy đoán chỉ từ tên đường dẫn hoặc tên tham số query. Các quan hệ thường gặp:
+The **relation type** specifies how the target relates to the context. Never guess it solely from path names or query parameter names. Common relations include:
 
-| Quan hệ | Ý nghĩa thực hành | Ví dụ |
+| Relation | Practical Meaning | Example |
 | --- | --- | --- |
-| **self** | Một liên kết đến tài nguyên được xác định là context của quan hệ theo định nghĩa relation. | Trang/tài nguyên đang được mô tả. |
-| **next** | Tài nguyên tiếp theo trong một chuỗi có thứ tự. | Trang tiếp theo của collection. |
-| **prev** | Tài nguyên trước đó trong chuỗi có thứ tự. | Trang trước của collection. |
-| **first** | Tài nguyên đầu tiên trong chuỗi có thứ tự. | Trang đầu của danh sách. |
-| **last** | Tài nguyên cuối cùng trong chuỗi có thứ tự. | Trang cuối, nếu server xác định được. |
-| **canonical** | URI được lựa chọn làm định danh chuẩn của một tài nguyên theo ngữ nghĩa quan hệ. | Địa chỉ chuẩn thay cho URL có tham số theo dõi. |
-| **alternate** | Biểu diễn hoặc phiên bản thay thế có liên hệ. | Phiên bản ở định dạng/ngôn ngữ khác. |
-| **describedby** | Tài nguyên mô tả thêm về context. | Tài liệu schema/metadata. |
-| **help** | Tài nguyên trợ giúp liên quan đến context. | Hướng dẫn dùng API hoặc giao diện. |
+| **self** | A link to the resource identified as the context per the relation definition. | Current page/resource being described. |
+| **next** | Next resource in an ordered series. | Next page of a collection. |
+| **prev** | Previous resource in an ordered series. | Previous page of a collection. |
+| **first** | First resource in an ordered series. | First page of a list. |
+| **last** | Last resource in an ordered series. | Last page, if determinable by the server. |
+| **canonical** | URI chosen as the preferred canonical identifier per relation semantics. | Canonical URL instead of URLs with tracking params. |
+| **alternate** | Related alternative representation or version. | Version in another format/language. |
+| **describedby** | Resource providing additional description of the context. | Schema/metadata document. |
+| **help** | Help resource related to the context. | API or UI user guide. |
 
-Không phải mọi relation đều phù hợp cho mọi API. Một relation type cần có **định nghĩa ngữ nghĩa rõ ràng**, không chỉ là một từ tiếng Anh ngẫu nhiên.
+Not every relation fits every API. A relation type needs **clear semantic definition**, not just a random English word.
 
-### 4.1. Registered relation và extension relation
+### 4.1. Registered Relations vs. Extension Relations
 
-Theo mô hình Web Linking, một loại quan hệ có thể là:
+Under Web Linking, a relation type can be:
 
-- **Registered relation type:** tên ngắn được đăng ký theo quy trình tương ứng, ví dụ **next**, **prev**, **alternate**.
-- **Extension relation type:** URI tuyệt đối định danh loại quan hệ riêng, ví dụ:
+- **Registered relation type:** short name registered through the registry process, such as **next**, **prev**, **alternate**.
+- **Extension relation type:** absolute URI identifying a custom relation type, for example:
 
 ~~~http
 Link: </jobs/job-71>; rel="https://api.example.com/rels/job-status"
 ~~~
 
-Ở ví dụ, **https://api.example.com/rels/job-status** là URI định danh ngữ nghĩa “tài nguyên theo dõi trạng thái job” do API tự định nghĩa; cần tài liệu cho client. Nó **không bắt buộc** phải là endpoint thực hiện job, cũng không mang nghĩa một phương thức HTTP cụ thể.
+Here, **https://api.example.com/rels/job-status** is an API-defined URI signifying "resource tracking job status" and must be documented for clients. It **need not** be an endpoint that executes jobs, nor does it imply a specific HTTP method.
 
-Khi cần relation riêng, không nên đặt **rel="pay-now"** rồi mặc nhiên coi đây là relation chuẩn đã đăng ký. Dùng URI extension ổn định, có tài liệu ý nghĩa và kế hoạch tương thích; kiểm tra danh mục relation chuẩn trước khi tự tạo.
+When custom relations are needed, avoid setting **rel="pay-now"** and treating it as a registered standard relation. Use a stable extension URI with documented semantics and compatibility planning; check the standard relation registry before inventing new ones.
 
-### 4.2. Relation không mô tả đầy đủ một thao tác HTTP
+### 4.2. Relations Do Not Fully Describe HTTP Operations
 
 ~~~http
 Link: </orders/ord-123>; rel="self"
 ~~~
 
-Thông tin này **không nói rằng client được POST, PATCH hay DELETE** tới URL, cũng không khẳng định client có quyền truy cập. Client vẫn phải tuân theo hợp đồng phương thức, xác thực và phân quyền của tài nguyên đích.
+This header **does not state the client may POST, PATCH, or DELETE** the URL, nor does it assert the client has access permission. Clients must still follow the method, authentication, and authorization contracts of the target resource.
 
-Nếu muốn biểu diễn các **hành động** như hủy đơn, thanh toán hoặc cập nhật theo trạng thái, API có thể cần định dạng hypermedia hỗ trợ action/method/schema hoặc một hợp đồng riêng. HTTP Link chỉ mô tả quan hệ có kiểu; nó không phải một *form* hay *command* hoàn chỉnh.
+To advertise **actions** such as cancelling an order, paying, or updating by state, an API may need a hypermedia format supporting actions/methods/schemas or a separate contract. HTTP Link only describes typed relationships; it is not a complete *form* or *command*.
 
-### 4.3. Tại sao self và canonical không giống nhau?
+### 4.3. Why Are self and canonical Different?
 
-Một trang collection có thể được gọi qua URI cụ thể:
+A collection page might be fetched at a specific URI:
 
 ~~~http
 GET /orders?status=PAID&limit=20&cursor=c2
 ~~~
 
-Quan hệ **self** thường trỏ về chính biểu diễn/trang cụ thể. **Canonical** dùng khi muốn chỉ ra một URI được xem là chuẩn theo chính sách tài nguyên. Ví dụ, một URL có tham số marketing có thể liên kết đến URI sản phẩm chuẩn, nhưng URI của một trang cursor thường là định danh của trang đó trong tập kết quả, không mặc nhiên có thể coi trang đầu là canonical cho mọi trang sau.
+The **self** relation typically points to that specific representation/page itself. **Canonical** indicates a URI considered authoritative per resource policy. For instance, a URL with marketing parameters may link to a canonical product URI, whereas a cursor-paginated page URI identifies that specific slice of results—making page 1 a questionable canonical target for all subsequent pages.
 
-Tránh gắn canonical vào mọi trang với cùng đích chỉ để client “quay về đầu”; nếu mục tiêu chỉ là trang đầu, **first** diễn đạt đúng hơn.
+Avoid adding canonical pointing to the same target on every page just to let clients "go back to the start"; **first** expresses the first page accurately.
 
-## 5. Bài toán điển hình: phân trang REST bằng Link header
+## 5. Classic Use Case: REST Pagination with Link Headers
 
-### 5.1. Trang đầu và trang tiếp theo
+### 5.1. First Page and Subsequent Pages
 
-Giả sử API đơn hàng được sắp xếp ổn định theo **created_at DESC, id DESC**. Với năm đơn đã thanh toán, thứ tự là:
+Suppose the orders API has a stable sort by **created_at DESC, id DESC**. With five paid orders, the order is:
 
 ~~~text
 ord-105, ord-104, ord-103, ord-102, ord-101
 ~~~
 
-Trang đầu, kích thước 2:
+First page, size 2:
 
 ~~~http
 GET /orders?status=PAID&limit=2 HTTP/1.1
@@ -263,7 +263,7 @@ Cache-Control: private, no-store
 {"items":[{"id":"ord-105"},{"id":"ord-104"}]}
 ~~~
 
-Trang thứ hai:
+Second page:
 
 ~~~http
 GET /orders?status=PAID&limit=2&cursor=after104 HTTP/1.1
@@ -278,7 +278,7 @@ Link: </orders?status=PAID&limit=2>; rel="prev"
 {"items":[{"id":"ord-103"},{"id":"ord-102"}]}
 ~~~
 
-Trang cuối:
+Final page:
 
 ~~~http
 GET /orders?status=PAID&limit=2&cursor=after102 HTTP/1.1
@@ -292,13 +292,13 @@ Link: </orders?status=PAID&limit=2&cursor=after104>; rel="prev"
 {"items":[{"id":"ord-101"}]}
 ~~~
 
-**Các cursor after104/after102 là tên minh họa**, không phải cơ chế token đủ an toàn. Production nên dùng token opaque có xác thực tính toàn vẹn hoặc state trên server. Giá trị **prev** trong ví dụ là đích đã biết cho quá trình duyệt này; nếu cần quay về nhiều trang bất kỳ, server phải hỗ trợ phân trang ngược hoặc có một cách lưu lịch sử trang.
+**The cursors after104/after102 are illustrative names**, not a secure token scheme. Production systems should use opaque integrity-verified tokens or server-side state. The **prev** value shown here is a known target for this traversal; supporting arbitrary backward pagination requires reverse-keyset logic or page history tracking on the server.
 
-Trang cuối **không có Link rel="next"** vì không còn phần tiếp theo tại thời điểm server tính kết quả. Việc không có next chỉ nói về tập kết quả của lần truy vấn và hợp đồng phân trang; nó không chứng minh collection sẽ không có đơn mới trong tương lai.
+The final page **has no Link rel="next"** because no further items exist at the time the server computes results. Absence of next describes only the query result set and pagination contract; it does not prove new orders will never appear in the collection later.
 
-### 5.2. Cách server tạo next link khi dùng keyset
+### 5.2. How the Server Builds the next Link with Keyset Pagination
 
-Để trả 2 dòng, truy vấn 3 dòng (**limit + 1**):
+To return 2 rows, query 3 rows (**limit + 1**):
 
 ~~~sql
 SELECT id, created_at, status
@@ -314,21 +314,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ~~~
 
-Đây là truy vấn minh họa cho PostgreSQL với giả định các giá trị khóa sắp xếp không NULL và **after_created_at/after_id cùng được cung cấp hoặc cùng vắng mặt**. Để hệ quản trị dùng index hiệu quả, triển khai thực có thể dùng **hai câu SQL** riêng cho trang đầu và trang tiếp, tránh biểu thức OR bao quát điều kiện thiếu cursor. Phải đặt bộ lọc tenant từ danh tính xác thực, không tin tenant do client tùy ý gửi.
+This is an illustrative PostgreSQL query assuming non-NULL sort keys and that **after_created_at/after_id are either both supplied or both absent**. To ensure effective index usage, real implementations often use **two separate SQL queries** for the first page vs. subsequent pages instead of an OR covering missing cursors. Always bind the tenant filter from authenticated identity, never trusting client-supplied tenant values.
 
-Quy trình:
+Workflow:
 
-1. Nếu số dòng tìm được lớn hơn **limit**, còn trang tiếp theo.
-2. Chỉ trả **limit** dòng đầu cho client.
-3. Lấy khóa sắp xếp của **dòng cuối thực sự trả** để tạo cursor tiếp.
-4. Phát Link **next** chứa đầy đủ filter/sort/limit và cursor theo hợp đồng.
-5. Nếu không còn dòng dư thì **không phát next**.
+1. If the number of returned rows exceeds **limit**, another page exists.
+2. Return only the first **limit** rows to the client.
+3. Take the sort keys of the **last row actually returned** to build the next cursor.
+4. Emit Link **next** including full filter/sort/limit and cursor per contract.
+5. If no extra row exists, **do not emit next**.
 
-Nếu lấy cursor từ **dòng dư thứ limit + 1**, client có thể bỏ qua dòng này ở trang sau. Nếu chỉ sắp xếp theo **created_at** không duy nhất, các bản ghi trùng timestamp có thể bị bỏ sót. Cần tie-breaker duy nhất như ID, trong đó ID không NULL và quy tắc so sánh ổn định.
+If you build the cursor from the **extra limit + 1 row**, the client may skip that row on the next page. If you sort only by non-unique **created_at**, rows with identical timestamps can be skipped. A unique tie-breaker such as a non-NULL ID with stable comparison rules is required.
 
-### 5.3. Giữ toàn bộ ngữ cảnh truy vấn trong link
+### 5.3. Preserving Full Query Context in Links
 
-Sai:
+Wrong:
 
 ~~~http
 GET /orders?status=PAID&sort=-createdAt&limit=20
@@ -336,46 +336,46 @@ GET /orders?status=PAID&sort=-createdAt&limit=20
 Link: </orders?cursor=c2>; rel="next"
 ~~~
 
-Nếu server không mã hóa hoặc khôi phục filter/sort/limit từ cursor, client đi theo link có thể vô tình nhận **tập kết quả khác**.
+If the server neither encodes nor restores filter/sort/limit from the cursor, clients following the link could accidentally receive a **different result set**.
 
-Một thiết kế rõ ràng hơn:
+A clearer design:
 
 ~~~http
 Link: </orders?status=PAID&sort=-createdAt&limit=20&cursor=c2>; rel="next"
 ~~~
 
-Hoặc server có thể mã hóa toàn bộ ngữ cảnh vào token và công bố rằng chỉ cần tham số cursor. Dù chọn cách nào, **server phải ràng buộc cursor với truy vấn trước đó**, kiểm tra limit, sort, filter và quyền truy cập. Link header không làm một token cursor trở nên đáng tin cậy nếu token có thể sửa nội dung mà server không kiểm chứng.
+Alternatively, the server can encode the entire context into the token and publish that only the cursor parameter is needed. Either way, **the server must bind the cursor to the original query**, validating limit, sort, filter, and permissions. A Link header does not make a cursor token trustworthy if its contents can be tampered with undetected.
 
-### 5.4. Khi nào nên phát first, prev, last?
+### 5.4. When Should first, prev, and last Be Emitted?
 
-| Relation | Khi nên phát | Cần lưu ý |
+| Relation | When to Emit | Considerations |
 | --- | --- | --- |
-| **first** | Có cách xác định trang đầu. | Phải giữ filter và sort. |
-| **next** | Có kết quả sau trang hiện tại theo hợp đồng. | Chỉ phát khi thực sự có trang sau. |
-| **prev** | Hệ thống thực sự dựng được trang trước. | Keyset ngược cần so sánh/ORDER BY đúng và xử lý các bản ghi thay đổi. |
-| **last** | Server biết chính xác trang cuối và có thể tạo URI có nghĩa cho nó. | Với cursor/keyset trên tập lớn, tìm trang cuối có thể đắt; không bắt buộc phát last. |
+| **first** | When the first page can be identified. | Must preserve filters and sorting. |
+| **next** | When results follow the current page per contract. | Emit only when a next page actually exists. |
+| **prev** | When the system can genuinely construct the previous page. | Reverse keyset needs proper comparisons/ORDER BY and handling of mutating rows. |
+| **last** | When the server knows the exact last page and can construct a meaningful URI. | With cursor/keyset over large datasets, finding the last page can be expensive; emitting last is optional. |
 
-Đừng phát một URL **last** chỉ vì muốn có đủ bốn liên kết. Việc nhảy tới trang cuối cần thuật toán, dữ liệu và mức nhất quán phù hợp; nhiều API infinite-scroll chỉ hỗ trợ **next** và **first**.
+Never emit a **last** URL just to have all four links. Jumping to the last page requires suitable algorithms, data, and consistency guarantees; many infinite-scroll APIs only emit **next** and **first**.
 
-### 5.5. Link header không bảo đảm snapshot
+### 5.5. Link Headers Do Not Guarantee a Snapshot
 
-Một cursor keyset có thể tránh lặp bản ghi do insert mới ở đầu danh sách, nhưng nếu trường sort thay đổi, bản ghi bị xóa hoặc filter membership thay đổi giữa hai lần GET, tập kết quả vẫn có thể biến động. Link **next** là **chỉ dẫn truy vấn tiếp theo**, không phải bằng chứng các trang thuộc cùng snapshot bất biến.
+A keyset cursor prevents duplicates caused by new inserts at the head of the list, yet if sort fields change, records are deleted, or filter membership changes between two GETs, results can still shift. Link **next** is a **continuation instruction for the next query**, not proof that pages belong to an immutable snapshot.
 
-Nếu nghiệp vụ cần đọc chính xác một tập ID tại một thời điểm, cần snapshot, job export hoặc mô hình khác có mốc nhất quán được định nghĩa rõ. Link header vẫn có thể dùng để điều hướng giữa các phần kết quả đó, nhưng **tính nhất quán thuộc về kiến trúc dữ liệu**, không phải tự đến từ relation **next**.
+If the business requires reading an exact set of IDs as of a point in time, design snapshots, export jobs, or another model with a well-defined consistency watermark. Link headers can still navigate those results, but **consistency belongs to the data architecture**, not automatically to the **next** relation.
 
-## 6. HTTP Link so với Location, Allow và redirect
+## 6. HTTP Link vs. Location, Allow, and Redirects
 
-Các header HTTP mô tả những thông tin **khác nhau**:
+HTTP headers express **distinct** semantics:
 
-| Header / cơ chế | Chức năng | Ví dụ |
+| Header / Mechanism | Function | Example |
 | --- | --- | --- |
-| **Location** trong **201 Created** | Xác định tài nguyên được tạo theo ngữ nghĩa của response. | Location: /orders/ord-123 |
-| **Location** trong **3xx** phù hợp | Chỉ đích chuyển hướng. | 303 See Other với Location: /jobs/job-71 |
-| **Link** | Công bố quan hệ có kiểu giữa context và target. | Link: </orders?page=2>; rel="next" |
-| **Allow** | Liệt kê phương thức được phép tại resource, đặc biệt với **405**. | Allow: GET, HEAD |
-| **Content-Location** | Liên hệ representation được gửi với một URI theo semantics HTTP. | Dùng đúng khi phù hợp biểu diễn, không thay Location. |
+| **Location** in **201 Created** | Identifies the created resource per response semantics. | Location: /orders/ord-123 |
+| **Location** in applicable **3xx** | Specifies redirect target. | 303 See Other with Location: /jobs/job-71 |
+| **Link** | Publishes typed relationships between context and target. | Link: </orders?page=2>; rel="next" |
+| **Allow** | Lists methods permitted on the resource, especially with **405**. | Allow: GET, HEAD |
+| **Content-Location** | Associates the payload representation with a URI per HTTP semantics. | Use appropriately for representations; does not replace Location. |
 
-### 6.1. POST tạo tài nguyên
+### 6.1. POST Creating a Resource
 
 ~~~http
 POST /orders HTTP/1.1
@@ -390,13 +390,13 @@ Content-Type: application/json
 {"id":"ord-123","status":"PENDING"}
 ~~~
 
-**Location** là header mang ngữ nghĩa tạo tài nguyên. Phản hồi 201 cũng có thể cung cấp **Link** mang quan hệ phù hợp với context, chẳng hạn tài liệu mô tả tài nguyên; cần xác định chính xác context theo ngữ nghĩa của phản hồi, không tự động cho rằng mọi Link có **rel="self"** trỏ đến tài nguyên mới. Không thay Location bằng Link rồi cho rằng mọi client đều hiểu cách lấy tài nguyên mới, bởi nhiều client xử lý **201 + Location** như một phần của hợp đồng HTTP quen thuộc.
+**Location** is the header carrying resource-creation semantics. A 201 response can also include **Link** headers with context-appropriate relations, such as documentation describing the resource; carefully determine the context per response semantics rather than assuming every **rel="self"** points to the created resource. Never replace Location with Link assuming all clients will understand how to retrieve the new resource, as many clients rely on **201 + Location** as a standard HTTP convention.
 
-Nếu API không cần Link tự trỏ đến resource, có thể bỏ nó và chỉ giữ Location. Header Link không phải điều kiện để một REST API trả **201** hợp lệ.
+If the API does not need a Link pointing to the resource itself, omit it and keep Location. A Link header is not required for a REST API to return a valid **201**.
 
-### 6.2. 202 Accepted: liên kết tới job theo dõi
+### 6.2. 202 Accepted: Linking to a Tracking Job
 
-Một yêu cầu tạo báo cáo có thể được chấp nhận để xử lý nền:
+A report generation request may be accepted for background processing:
 
 ~~~http
 POST /exports HTTP/1.1
@@ -411,24 +411,24 @@ Link: </jobs/job-71>; rel="https://api.example.com/rels/job-status"
 {"jobId":"job-71","state":"QUEUED"}
 ~~~
 
-Vì **202** không có nghĩa job chắc chắn sẽ thành công, client cần theo dõi tài nguyên trạng thái job. Ở đây relation là một **extension relation** có định nghĩa riêng trong API; Link chỉ công bố mối quan hệ, không thay hợp đồng của **GET /jobs/job-71**.
+Since **202** does not guarantee the job will succeed, the client needs to monitor the job status resource. Here the relation is an API-defined **extension relation**; Link only publishes the relationship and does not replace the **GET /jobs/job-71** contract.
 
-Không tự suy luận rằng **rel="next"** phù hợp cho job trạng thái: “next” thường diễn đạt phần tử tiếp trong chuỗi, không phải một bước nghiệp vụ đang chờ hoàn thành.
+Do not assume **rel="next"** fits a job-status link: "next" normally denotes the next element in a sequence, not an asynchronous operation awaiting completion.
 
-### 6.3. Link không phải lệnh redirect
+### 6.3. Link Is Not a Redirect Directive
 
 ~~~http
 HTTP/1.1 200 OK
 Link: <https://docs.example.com/orders>; rel="help"
 ~~~
 
-Client **không bị yêu cầu tự động chuyển tới trang tài liệu**. Đó là một liên kết ngữ nghĩa có thể được sử dụng nếu client hỗ trợ. Muốn chỉ định chuyển hướng một HTTP request, server dùng status 3xx và **Location** theo ngữ nghĩa tương ứng. Không dùng **200 + Link rel="next"** rồi mong browser tự chuyển sang trang sau.
+The client is **not instructed to automatically redirect to the documentation page**. It is a semantic link the client may follow if supported. To redirect an HTTP request, the server uses 3xx statuses and **Location** per standard semantics. Never return **200 + Link rel="next"** expecting a browser to navigate automatically to the next page.
 
-## 7. Link ở header và link trong body: nên chọn cái nào?
+## 7. Links in Headers vs. Links in the Body: Which to Choose?
 
-Hai cách có thể cùng tồn tại:
+Both approaches can coexist:
 
-### 7.1. Link trong HTTP header
+### 7.1. Links in HTTP Headers
 
 ~~~http
 HTTP/1.1 200 OK
@@ -438,21 +438,21 @@ Content-Type: application/json
 {"items":[{"id":"ord-105"},{"id":"ord-104"}]}
 ~~~
 
-**Ưu điểm:**
+**Pros:**
 
-- Phân tách metadata điều hướng khỏi cấu trúc domain JSON.
-- Có thể công bố liên kết ở phản hồi không phụ thuộc biểu diễn nội dung cụ thể.
-- Client hoặc middleware có khả năng đọc HTTP header có thể quan sát relation.
-- Có thể dùng chuẩn Web Linking thay vì mỗi API tự đặt một trường **nextPageUrl**.
+- Separates navigation metadata from the domain JSON structure.
+- Publishes links on responses without depending on a specific payload media type.
+- Clients or middleware inspecting HTTP headers can observe relations.
+- Uses the Web Linking standard instead of each API inventing fields like **nextPageUrl**.
 
-**Giới hạn:**
+**Limitations:**
 
-- Không phải SDK hoặc UI nào cũng có sẵn parser Link chuẩn.
-- Một số gateway hoặc cấu hình CORS có thể không chuyển/cho JavaScript đọc header như mong đợi.
-- Khó mô tả các hành động phức tạp gồm phương thức, request schema hoặc điều kiện thực thi chỉ bằng Link.
-- Một số đội phát triển quen JSON envelope hơn, nên cần chuẩn hóa và tài liệu rõ ràng.
+- Not every SDK or UI ships with a compliant Link header parser.
+- Some gateways or CORS configurations may strip or block JavaScript from reading the header as expected.
+- Hard to describe complex actions including methods, request schemas, or preconditions using Link alone.
+- Some engineering teams prefer JSON envelopes, requiring clear standardization and documentation.
 
-### 7.2. Link trong body
+### 7.2. Links in the Body
 
 ~~~json
 {
@@ -467,46 +467,46 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **cấu trúc JSON minh họa theo phong cách hypermedia**, không phải một cách tuần tự hóa trực tiếp của RFC 8288. Nếu chọn HAL hoặc một định dạng hypermedia khác, hãy tuân theo media type, schema và semantics của định dạng đó; không cho rằng mọi object có trường **_links** đều tự động hợp chuẩn HAL.
+This is an **illustrative hypermedia-style JSON structure**, not a direct serialization of RFC 8288. If adopting HAL or another hypermedia format, adhere to its media type, schema, and semantics; never assume any object with a **_links** field is automatically HAL-compliant.
 
-### 7.3. Bảng lựa chọn
+### 7.3. Selection Matrix
 
-| Tiêu chí | Link header | JSON body links |
+| Criterion | Link Header | JSON Body Links |
 | --- | --- | --- |
-| Metadata điều hướng đơn giản | Phù hợp. | Cũng phù hợp. |
-| Cần gắn relation với cả response | Rất tự nhiên. | Phải định nghĩa vị trí trong envelope. |
-| Client chỉ làm việc với JSON model | Cần parser/header access. | Dễ truy cập từ object đã parse. |
-| Nhiều media type cho cùng resource | Có thể tái sử dụng ở lớp HTTP. | Mỗi media type có cấu trúc riêng. |
-| Form/action có method và field yêu cầu | Không đủ thông tin nếu chỉ có Link. | Cần định dạng hypermedia hỗ trợ hành động hoặc hợp đồng bổ sung. |
-| CORS trên trình duyệt | Có thể cần expose header. | Dữ liệu body vốn có theo chính sách CORS áp dụng. |
+| Simple navigation metadata | Suitable. | Also suitable. |
+| Attaching relations to the whole response | Very natural. | Must define placement inside an envelope. |
+| Clients working strictly with JSON models | Needs parser/header access. | Easy access from parsed JSON objects. |
+| Multiple media types for one resource | Reusable at the HTTP layer. | Each media type defines its own structure. |
+| Forms/actions with methods and required fields | Insufficient with Link alone. | Requires an action-capable hypermedia format or additional contract. |
+| Browser CORS | May require exposing the header. | Body data is governed by standard CORS response access. |
 
-Không nhất thiết chọn duy nhất một cách. Nếu cùng công bố next trong Link header và body, phải bảo đảm **hai giá trị nhất quán**, cùng filter, sort và cursor; tránh tạo hai nguồn sự thật mâu thuẫn.
+You do not have to choose exclusively one. If publishing next in both Link headers and body, guarantee **both values stay consistent** with identical filters, sorting, and cursors; avoid creating two conflicting sources of truth.
 
-## 8. Thiết kế server: tạo Link an toàn, ổn định
+## 8. Server Design: Generating Safe, Stable Links
 
-### 8.1. Đừng nối URL bằng chuỗi thô
+### 8.1. Do Not Concatenate URLs with Raw Strings
 
-Đoạn giả mã sau dễ gây lỗi:
+The pseudocode below is error-prone:
 
 ~~~text
 link = "<" + "/orders?status=" + userStatus
        + "&cursor=" + rawCursor + ">; rel=\"next\""
 ~~~
 
-Nếu **userStatus** hoặc **rawCursor** không được kiểm tra và encode phù hợp, dấu **&**, dấu cách, ký tự **>**, xuống dòng hoặc các thành phần đặc biệt có thể làm hỏng URI hay cú pháp header. Dữ liệu ngoài kiểm soát không được phép chèn thêm header hoặc khiến client đến host khác.
+If **userStatus** or **rawCursor** is not validated and encoded properly, `&`, spaces, `>`, newlines, or special characters can corrupt the URI or header syntax. Uncontrolled data must never inject extra headers or redirect clients to another host.
 
-Nguyên tắc tạo Link:
+Link construction rules:
 
-1. Tạo URI bằng **URI builder** hiểu cách encode path segment/query parameter.
-2. Chỉ cho phép **sort/filter** trong whitelist, giới hạn kích thước trang.
-3. Dùng **cursor opaque** đã được ký xác thực hoặc tham chiếu tới server-side state; không cho client tự đặt ID/tenant từ token không đáng tin.
-4. Tạo link target từ **base path/public origin tin cậy**; khi dùng absolute URL sau reverse proxy phải có cấu hình forwarded headers đáng tin.
-5. Giữ nguyên bối cảnh truy vấn theo hợp đồng và không mang token truy cập nhạy cảm vào query string.
-6. Kiểm thử cú pháp header, việc phân giải URI tương đối và khả năng đọc qua gateway/CORS.
+1. Construct URIs using a **URI builder** that encodes path segments and query parameters properly.
+2. Restrict **sort/filter** to allowlists and bound page sizes.
+3. Use **opaque cursors** that are authenticated/signed or backed by server-side state; never trust client-supplied IDs/tenants from untrusted tokens.
+4. Build link targets from a **trusted base path/public origin**; when emitting absolute URLs behind a reverse proxy, configure trusted forwarded headers.
+5. Preserve full query context per contract and never put sensitive access tokens in query strings.
+6. Test header syntax, relative URI resolution, and visibility through gateways/CORS.
 
-### 8.2. Ví dụ Java/Spring MVC
+### 8.2. Java/Spring MVC Example
 
-Ví dụ sử dụng Spring MVC và URI builder. Service/query model ở đây là lớp giả định, để tập trung vào phần xây response HTTP.
+Example using Spring MVC and URI builder. Service/query models are stubbed interfaces to focus on building the HTTP response.
 
 ~~~java
 import java.util.List;
@@ -543,7 +543,7 @@ class OrdersController {
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(required = false) String cursor) {
 
-        // Hợp đồng minh họa: limit trong [1, 100].
+        // Illustrative contract: limit in [1, 100].
         if (limit < 1 || limit > 100) {
             throw new IllegalArgumentException("Invalid page size");
         }
@@ -578,58 +578,58 @@ class OrdersController {
             builder.queryParam("cursor", "{cursor}");
             variables.put("cursor", cursor);
         }
-        // Encode cả ký tự dành riêng nằm trong giá trị query variable.
+        // Encode reserved characters inside query variable values as well.
         return builder.encode().buildAndExpand(variables).toUriString();
     }
 }
 ~~~
 
-**Các giả định phải hoàn thiện trong hệ thống thật:**
+**Assumptions to complete in a real system:**
 
-- **OrderQueryService** phải kiểm tra status/filter, quyền dữ liệu của principal, cursor signature, expiry và giới hạn sort/limit; controller **không tự bảo đảm** những điều đó.
-- Nếu listForCurrentUser nhận cursor không hợp lệ, cần ánh xạ sang **400 Bad Request** với Problem Details phù hợp; ví dụ code trên chưa bao gồm exception handler.
-- **ordersUri** tạo URI tương đối bắt đầu bằng **/orders**, giúp tránh tin vào header Host do người gọi kiểm soát. Nếu API chạy dưới prefix/public base path, cần cấu hình và kiểm tra đường dẫn đó.
-- Dùng nhiều **Link** field là hợp lệ; một số gateway có thể gộp chúng khi chuyển tiếp. Client phải parse cả hai cách.
-- **first** chỉ có ý nghĩa nếu endpoint thật sự hỗ trợ truy cập trang đầu của cùng bộ lọc. Ví dụ đang dùng status cố định qua từng request.
-- Không tạo Link chứa bearer token hoặc thông tin cá nhân của user.
+- **OrderQueryService** must validate status/filters, principal data permissions, cursor signatures, expiry, and sort/limit bounds; the controller **does not guarantee** these on its own.
+- If listForCurrentUser receives an invalid cursor, map it to **400 Bad Request** with appropriate Problem Details; the snippet omits exception handlers.
+- **ordersUri** builds a relative URI starting with **/orders**, avoiding trusting caller-controlled Host headers. If the API runs under a prefix/public base path, configure and test that path.
+- Emitting multiple **Link** header fields is valid; some gateways may combine them on forwarding. Clients must parse both forms.
+- **first** is meaningful only if the endpoint truly supports fetching the first page with the same filters. This example carries a fixed status across requests.
+- Never emit Links containing bearer tokens or personal user information.
 
-Controller trả **200 OK** với danh sách rỗng khi không có dữ liệu; **không có next link** ở trang cuối. Trong contract có thể trả JSON envelope chứa hasNext nếu muốn, nhưng không bắt buộc khi client đã dùng Link header.
+The controller returns **200 OK** with an empty list when no records match, and **no next link** on the final page. Contracts can optionally return a JSON envelope with hasNext, though it is not required once clients use Link headers.
 
-### 8.3. Kiểm tra link sau khi đi qua gateway
+### 8.3. Checking Links Through a Gateway
 
-Trên production, gateway có thể gắn route prefix, chuyển từ HTTP nội bộ sang HTTPS công khai, hoặc dùng nhiều host. Nếu app dựng absolute URI dựa trên **Host** hoặc **X-Forwarded-Host** chưa được tin cậy, attacker có thể tác động đích Link hoặc Location.
+In production, gateways may add route prefixes, terminate TLS from public HTTPS to internal HTTP, or serve multiple hosts. If an application constructs absolute URIs from untrusted **Host** or **X-Forwarded-Host** headers, attackers can manipulate Link or Location targets.
 
-Hãy dùng cấu hình public base URL và cơ chế trust proxy đúng; kiểm tra host/scheme ở phản hồi thực tế sau gateway. Kiểm thử với request Host không hợp lệ để chắc chắn server không phát Link dẫn sang domain do attacker chọn.
+Use configured public base URLs and proper trusted proxy rules; verify schemes and hosts in actual post-gateway responses. Test with forged Host headers to confirm the server never emits Links pointing to attacker-chosen domains.
 
-## 9. Client: diễn giải Link đúng và không theo liên kết mù quáng
+## 9. Client: Interpreting Links Correctly Without Following Blindly
 
-### 9.1. Cách client nên xử lý
+### 9.1. How Clients Should Process Links
 
 ~~~mermaid
 flowchart TD
-    A[Nhận response HTTP] --> B{Có Link header?}
-    B -->|Không| C[Dừng hoặc dùng hợp đồng body]
-    B -->|Có| D[Parse chuẩn Link header]
-    D --> E[Lọc các relation type hỗ trợ]
-    E --> F{Có rel=next hợp lệ?}
-    F -->|Không| C
-    F -->|Có| G[Phân giải URI target]
-    G --> H[Kiểm tra scheme, origin, phạm vi và quyền]
-    H --> I{Đích được phép?}
-    I -->|Không| J[Từ chối / báo lỗi]
-    I -->|Có| K[GET next với xác thực an toàn]
+    A[Receive HTTP response] --> B{Link header present?}
+    B -->|No| C[Stop or use body contract]
+    B -->|Yes| D[Parse Link header per spec]
+    D --> E[Filter supported relation types]
+    E --> F{Valid rel=next present?}
+    F -->|No| C
+    F -->|Yes| G[Resolve target URI]
+    G --> H[Check scheme, origin, scope, and permissions]
+    H --> I{Target allowed?}
+    I -->|No| J[Reject / report error]
+    I -->|Yes| K[GET next with safe authentication]
 ~~~
 
-Các bước quan trọng:
+Important steps:
 
-- **Không parse bằng split dấu phẩy/dấu chấm phẩy**. Dùng parser hiểu dấu ngoặc góc, quoted-string, escape và cú pháp tham số.
-- **Chỉ chọn relation đã hiểu**. Có thể có nhiều link cùng hoặc khác relation; cần chính sách khi có nhiều đích cùng rel.
-- **Phân giải URI reference** theo ngữ cảnh phù hợp; không tự giả định mọi href là absolute.
-- **Không tự chuyển Authorization sang host lạ**. Với link chéo origin, cân nhắc whitelist/trust boundary hoặc hỏi hệ thống cho phép.
-- **Kiểm tra giới hạn**: số trang tối đa, vòng lặp link, TTL cursor, 429/5xx, timeout, hủy request.
-- **Không dùng URL xuất hiện trong Link làm lệnh đặc quyền**. Quan hệ chỉ mô tả tài nguyên; quyền và phương thức được kiểm tra riêng.
+- **Do not parse by splitting on commas or semicolons**. Use a parser handling angle brackets, quoted-strings, escapes, and parameter syntax.
+- **Select only understood relations**. Multiple links with the same or different relations may exist; define a policy when multiple targets share a rel.
+- **Resolve URI-references** against the appropriate context; never assume every href is absolute.
+- **Do not automatically forward Authorization to unknown hosts**. For cross-origin links, apply origin allowlists/trust boundaries or prompt accordingly.
+- **Enforce bounds**: max page count, link cycles, cursor TTL, 429/5xx handling, timeouts, and cancellation.
+- **Never treat URLs appearing in Link as privileged commands**. Relations only describe resources; permissions and methods are governed separately.
 
-### 9.2. Ví dụ client giả mã
+### 9.2. Client Pseudocode Example
 
 ~~~text
 response = GET("/orders?status=PAID&limit=20")
@@ -653,49 +653,49 @@ while response.status == 200:
     consume(response.body.items)
 ~~~
 
-Đây là giả mã, không phải thư viện Link parser có thể copy trực tiếp. Ở ứng dụng thực, cần giới hạn tổng số trang/tài nguyên và tránh vừa retry vừa hiển thị lại bản ghi trùng nếu các response bị phát lặp.
+This is pseudocode, not a copy-pasteable Link parser library. In real applications, enforce total page/resource limits and avoid rendering duplicate records if retried responses replay items.
 
-### 9.3. Các lỗi parsing thường gặp
+### 9.3. Common Parsing Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Split trực tiếp theo **,** | Phá trường chứa dấu phẩy trong vùng được quote hoặc URI reference. | Dùng parser hiểu cú pháp Link. |
-| Split **rel="next prev"** thành một relation duy nhất | Không nhận ra next và prev. | Parse relation list theo khoảng trắng. |
-| Chỉ đọc Link đầu tiên | Bỏ qua next nếu header đầu là first hoặc describedby. | Xử lý mọi link-value hợp lệ. |
-| Coi relative URI là absolute | Gọi nhầm host/path. | Phân giải với context phù hợp. |
-| Coi title là loại quan hệ | Hỏng khi server đổi ngôn ngữ. | Dùng rel, không dùng title làm logic. |
-| Follow mọi link từ API | Có thể gửi request sang domain độc hại. | Kiểm soát scheme, origin, quyền và mục đích. |
-| Không giới hạn vòng lặp | Server lỗi phát next trỏ lại trang cũ, client lặp mãi. | Theo dõi URL/cursor đã thăm và giới hạn số trang. |
+| Splitting directly on **,** | Breaks fields containing commas inside quotes or URI-references. | Use a Link-syntax-aware parser. |
+| Treating **rel="next prev"** as a single relation | Fails to recognize next and prev. | Split space-separated relation lists. |
+| Reading only the first Link header | Misses next if first or describedby comes first. | Process all valid link-values. |
+| Treating relative URIs as absolute | Requests wrong host/path. | Resolve against the appropriate context. |
+| Treating title as the relation type | Breaks when server localizes titles. | Use rel, never title, for program logic. |
+| Following any link returned by the API | Risks sending requests to malicious domains. | Validate scheme, origin, permissions, and intent. |
+| No cycle protection | Buggy server emitting next pointing to an earlier page causes infinite loop. | Track visited URLs/cursors and cap page count. |
 
-## 10. Bảo mật, CORS và caching
+## 10. Security, CORS, and Caching
 
-### 10.1. Link không cấp quyền
+### 10.1. Links Do Not Grant Access
 
-Phản hồi:
+A response header:
 
 ~~~http
 Link: </admin/reports>; rel="related"
 ~~~
 
-không chứng minh người đang đăng nhập có quyền **GET /admin/reports**. Khi client theo liên kết, API vẫn phải kiểm tra xác thực, phân quyền theo resource/tenant, giới hạn tần suất và chính sách dữ liệu. Server cũng nên chỉ đưa các liên kết phù hợp với quyền khi đó là hợp đồng hypermedia hướng theo capability, nhưng **ẩn link không thay cho kiểm tra quyền ở endpoint đích**.
+does not prove the signed-in user has permission for **GET /admin/reports**. When the client follows the link, the API must still enforce authentication, resource/tenant authorization, rate limits, and data policies. Servers should also emit only permission-appropriate links in capability-driven hypermedia contracts, yet **hiding links never substitutes for authorization at the target endpoint**.
 
-Nếu một token cursor thuộc tenant A xuất hiện trong Link, tenant B không được dùng token đó để đọc dữ liệu A. Cần kiểm tra lại danh tính và quyền hiện hành mỗi lần GET, kể cả khi cursor được ký.
+If a cursor token belonging to tenant A appears in a Link, tenant B must not be able to use that token to read A's data. Re-verify current identity and permissions on every GET, even when cursors are signed.
 
-### 10.2. Link và nguy cơ SSRF
+### 10.2. Links and SSRF Risk
 
-Client máy chủ đôi khi được lập trình để tự động theo các liên kết trong phản hồi API. Một Link trỏ đến mạng nội bộ, địa chỉ metadata cloud hoặc domain giả mạo có thể trở thành đường tấn công **server-side request forgery (SSRF)** nếu client coi mọi target là an toàn.
+Server-side clients are sometimes programmed to automatically follow links in API responses. A Link pointing to an internal network, cloud metadata address, or spoofed domain can become a **server-side request forgery (SSRF)** vector if the client trusts every target.
 
-Ví dụ target không đáng tin:
+Example untrusted target:
 
 ~~~http
 Link: <http://127.0.0.1:8080/internal>; rel="next"
 ~~~
 
-Client **không nên** tự động theo link này chỉ vì rel là next. Cần xác minh scheme, origin, địa chỉ IP/DNS sau phân giải, chống redirect qua host không được phép và bảo vệ thông tin xác thực. Đối với phân trang API công khai, một chính sách thường hợp lý là **chỉ chấp nhận next trên origin hoặc danh sách origin đã công bố**.
+Clients **must not** automatically follow this link simply because rel is next. Validate schemes, origins, resolved IP/DNS addresses, disallow redirects to forbidden hosts, and protect credentials. For public API pagination, a sound policy is **accepting next only on the same origin or published allowlisted origins**.
 
-### 10.3. JavaScript trình duyệt và CORS
+### 10.3. Browser JavaScript and CORS
 
-Một frontend ở domain khác gọi API bằng **fetch** có thể nhận response thành công nhưng **không đọc được header Link** nếu server không expose nó qua CORS:
+A frontend on a different origin calling the API with **fetch** can receive a successful response yet **fail to read the Link header** if the server does not expose it via CORS:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -703,28 +703,28 @@ Access-Control-Expose-Headers: Link
 Link: </orders?cursor=c2>; rel="next"
 ~~~
 
-**Access-Control-Expose-Headers** cho phép JavaScript truy cập tên header không thuộc nhóm mặc định được lộ theo CORS. Cấu hình CORS còn phải đáp ứng các yêu cầu khác như credentials và allow-origin; chỉ thêm header trên không đủ cho mọi trường hợp.
+**Access-Control-Expose-Headers** lets JavaScript read headers outside the CORS-safelisted defaults. CORS configuration must also satisfy other requirements such as credentials and allowed origins; adding that header alone is not sufficient in every case.
 
-Nếu API có dữ liệu người dùng, không cấu hình CORS quá rộng. Với requests có credentials, cần tuân theo chính sách origin cụ thể, không mặc định cho mọi origin truy cập response.
+If the API serves user data, avoid overly permissive CORS rules. For credentialed requests, enforce explicit allowed origins instead of opening responses to all origins.
 
 ### 10.4. Caching
 
-Link header là **một phần metadata của phản hồi HTTP**, vì vậy cần thiết kế nó cùng với cache behavior:
+Link headers are **part of HTTP response metadata**, so design them alongside caching behavior:
 
-- Trang collection công khai, ít đổi có thể cache theo chính sách với **Cache-Control** và validator thích hợp.
-- Trang chứa dữ liệu riêng của user/tenant nên dùng chính sách **private** hoặc **no-store** theo mức nhạy cảm; tránh CDN lưu và chia sẻ Link có cursor riêng sang user khác.
-- Nếu response được revalidate bằng ETag/Last-Modified, metadata điều hướng phải vẫn nhất quán với representation và trạng thái dữ liệu được dùng.
-- Không mặc định **rel="next"** có nghĩa URI đích luôn giữ nội dung cố định khi GET trong tương lai.
+- Public, rarely changing collection pages can be cached per policy with **Cache-Control** and suitable validators.
+- Pages containing user/tenant-private data should use **private** or **no-store** based on sensitivity; prevent CDNs from caching and sharing Links containing private cursors across users.
+- If responses are revalidated with ETag/Last-Modified, navigation metadata must remain consistent with the served representation and data state.
+- Never assume **rel="next"** guarantees the target URI will always return fixed content on future GETs.
 
-Phân trang cursor trên collection thay đổi liên tục thường cần thận trọng với cache. Nếu ứng dụng chủ động tạo snapshot bất biến, việc cache có thể thuận lợi hơn nhưng phải công bố điều kiện hết hạn và phân quyền của snapshot.
+Cursor pagination over rapidly mutating collections requires caution around caching. If an application actively produces immutable snapshots, caching becomes easier, provided snapshot expiration and access permissions are clearly enforced.
 
-### 10.5. Quan sát và dữ liệu nhạy cảm
+### 10.5. Observability and Sensitive Data
 
-API nên theo dõi số lượng phản hồi có next, tỷ lệ cursor lỗi/hết hạn, độ trễ trang sâu, 429 và các trường hợp client không đi hết chuỗi. Nhưng Link có thể chứa cursor và filter; access log/gateway log không nên lưu nguyên URL/token nhạy cảm nếu không cần thiết. Sử dụng route template, request ID và telemetry có redaction phù hợp.
+APIs should monitor responses emitting next, invalid/expired cursor rates, deep-page latency, 429s, and incomplete traversals. However, Links may carry cursors and filters; access/gateway logs should avoid storing raw URLs/tokens containing sensitive values unnecessarily. Use route templates, request IDs, and properly redacted telemetry.
 
-## 11. Mô tả Link header bằng OpenAPI 3.1
+## 11. Describing Link Headers in OpenAPI 3.1
 
-OpenAPI có thể mô tả **Link** như một response header:
+OpenAPI can document **Link** as a response header:
 
 ~~~yaml
 openapi: 3.1.0
@@ -734,7 +734,7 @@ info:
 paths:
   /orders:
     get:
-      summary: Liệt kê đơn hàng với Link-based pagination
+      summary: List orders with Link-based pagination
       parameters:
         - in: query
           name: status
@@ -751,18 +751,18 @@ paths:
             default: 20
         - in: query
           name: cursor
-          description: Opaque cursor của trang trước
+          description: Opaque cursor from previous page
           schema:
             type: string
       responses:
         '200':
-          description: Trang dữ liệu. Link next chỉ có khi còn trang.
+          description: Data page. Link next is present only when more pages exist.
           headers:
             Link:
               description: >
-                Theo RFC 8288. Có thể có nhiều link-value
-                (next, first, prev...) trong một hoặc nhiều Link field.
-                Client phải parse quan hệ và URI reference theo chuẩn.
+                Per RFC 8288. May contain multiple link-values
+                (next, first, prev, etc.) across one or more Link fields.
+                Clients must parse relations and URI-references per spec.
               schema:
                 type: string
               example: '</orders?status=PAID&limit=20&cursor=c2>; rel="next"'
@@ -771,17 +771,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/OrderList'
         '400':
-          description: Filter, limit hoặc cursor không hợp lệ
+          description: Invalid filter, limit, or cursor
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Invalid or missing authentication
         '403':
-          description: Không có quyền xem collection
+          description: Forbidden from viewing collection
         '429':
-          description: Quá nhiều yêu cầu
+          description: Too many requests
 components:
   schemas:
     OrderList:
@@ -804,53 +804,53 @@ components:
         detail: {type: string}
 ~~~
 
-**Hai cách dùng từ Link dễ nhầm:** OpenAPI còn có **Link Object** để mô tả khả năng liên hệ giữa các operation trong hợp đồng. Đó **không đồng nghĩa** việc server thực sự phát **HTTP Link header** ở runtime. Khi muốn tài liệu hóa header RFC 8288, dùng phần **responses.headers.Link** như ví dụ.
+**Two easily confused uses of "Link":** OpenAPI also features a **Link Object** describing design-time links between operations. That **does not mean** the server actually emits an **HTTP Link header** at runtime. To document RFC 8288 headers, use **responses.headers.Link** as shown above.
 
-Mẫu trên thể hiện **Link** dưới dạng chuỗi vì parser HTTP sẽ nhận các trường/header có thể được kết hợp; trong thực tế, giá trị có thể là danh sách nhiều link-value và không phải client generator nào cũng sinh parser Web Linking tự động. Đừng xem OpenAPI khai báo header là đủ để chứng minh SDK xử lý đúng relation.
+The template models **Link** as a string because HTTP parsers receive potentially combined header fields; at runtime, values may hold multiple link-values, and not all client generators automatically emit compliant Web Linking parsers. Do not treat an OpenAPI header declaration as proof that SDKs handle relations properly.
 
-## 12. Kiểm thử Link header ở mức HTTP và ứng dụng
+## 12. Testing Link Headers at HTTP and Application Levels
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| L01 | Trang đầu có nhiều bản ghi hơn limit | **200**; Link có **rel="next"** trỏ trang kế đúng filter/limit. |
-| L02 | Trang cuối hoặc collection rỗng | **200**; **không có rel=next**; body đúng. |
-| L03 | Nhiều bản ghi cùng khóa thời gian | Cursor đi tiếp không mất/lặp vì có khóa phá hòa duy nhất. |
-| L04 | Hai Link field cùng tên | Client nhận và phân tích được tất cả quan hệ. |
-| L05 | Một Link header có nhiều link-value, phân tách bởi dấu phẩy | Parser nhận đủ next, first, describedby. |
-| L06 | Giá trị title có dấu phẩy hoặc quoted string | Không tách sai link-value. |
-| L07 | rel có nhiều relation type | Client nhận diện từng relation theo giá trị rel. |
-| L08 | URI đích tương đối | Client phân giải đúng origin và path. |
-| L09 | Cursor bị sửa/hết hạn hoặc đổi filter | Server từ chối theo hợp đồng, không lộ dữ liệu tenant khác. |
-| L10 | Client có token của tenant khác | Mọi trang đều kiểm quyền; không trả dữ liệu ngoài phạm vi. |
-| L11 | Header trỏ tới host/IP không tin cậy | Client không tự động theo hoặc gửi Authorization. |
-| L12 | Gọi API qua gateway/reverse proxy | Scheme, host và prefix của link đúng origin công khai. |
-| L13 | Web frontend khác origin | Có thể đọc **Link** khi CORS đã expose đúng; không mở quyền quá mức. |
-| L14 | Cache response theo user/tenant | Không chia sẻ next cursor và dữ liệu giữa người dùng. |
-| L15 | POST tạo resource | **201 + Location** đúng; Link nếu có không mâu thuẫn. |
-| L16 | 202 Accepted có link job | Relation extension được tài liệu hóa; client không coi job đã hoàn thành. |
-| L17 | Link next vòng về trang hiện tại | Client nhận ra vòng lặp hoặc chạm ngưỡng an toàn. |
+| L01 | First page with more records than limit | **200**; Link includes **rel="next"** pointing to next page with matching filter/limit. |
+| L02 | Final page or empty collection | **200**; **no rel=next**; valid body. |
+| L03 | Multiple rows sharing timestamp key | Cursor advances without skips/duplicates thanks to unique tie-breaker. |
+| L04 | Two Link fields with same header name | Client receives and parses all relations. |
+| L05 | Single Link header with comma-separated link-values | Parser extracts next, first, and describedby. |
+| L06 | Title containing commas or quoted strings | Link-values are not split incorrectly. |
+| L07 | rel containing multiple relation types | Client recognizes each relation from rel value. |
+| L08 | Relative target URI | Client resolves origin and path accurately. |
+| L09 | Tampered/expired cursor or altered filter | Server rejects per contract; no cross-tenant data leaked. |
+| L10 | Client holds token of another tenant | Every page enforces authorization; no out-of-scope data returned. |
+| L11 | Header points to untrusted host/IP | Client neither follows automatically nor sends Authorization. |
+| L12 | API called via gateway/reverse proxy | Link scheme, host, and prefix reflect public origin. |
+| L13 | Cross-origin web frontend | Can read **Link** when CORS exposes it properly; permissions not overly broad. |
+| L14 | Per-user/tenant cached responses | Next cursors and data never shared across users. |
+| L15 | POST creating resource | **201 + Location** accurate; any Link header does not conflict. |
+| L16 | 202 Accepted with job link | Extension relation documented; client does not assume job finished. |
+| L17 | next link loops back to current page | Client detects loop or hits safety cap. |
 
-### 12.2. Ví dụ curl
+### 12.2. curl Examples
 
 ~~~bash
-# -i cho thấy status line, response headers và body.
+# -i shows status line, response headers, and body.
 curl -i \
   -H 'Authorization: Bearer <access-token>' \
   'https://api.example.com/orders?status=PAID&limit=2'
 
-# -I gửi HEAD: có thể quan sát metadata phù hợp nếu endpoint hỗ trợ.
+# -I sends HEAD: observes relevant metadata if the endpoint supports it.
 curl -I \
   -H 'Authorization: Bearer <access-token>' \
   'https://api.example.com/orders?status=PAID&limit=2'
 ~~~
 
-Với **HEAD**, server nên trả metadata nhất quán với GET tương ứng theo semantics HTTP, nhưng không có response body; việc hiện diện cụ thể của Link phụ thuộc thiết kế endpoint. **Không coi HEAD là bằng chứng** nội dung danh sách được trả đúng nếu chưa thử GET thật.
+For **HEAD**, the server should return metadata consistent with the corresponding GET per HTTP semantics, without a response body; exact Link presence depends on endpoint design. **Never treat HEAD as proof** that list contents are returned properly without testing actual GET.
 
-### 12.3. Ví dụ Spring MockMvc
+### 12.3. Spring MockMvc Example
 
-Giả sử repository/service trong phần 8 trả hai đơn và một next cursor:
+Assuming the repository/service in Section 8 returns two orders and a next cursor:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -865,65 +865,65 @@ var response = mockMvc.perform(get("/orders")
     .andReturn()
     .getResponse();
 
-// Không giả định response chỉ có đúng một Link field.
+// Do not assume the response has only a single Link header field.
 assertThat(response.getHeaders("Link"))
     .anyMatch(value -> value.contains("rel=\"next\""));
 ~~~
 
-Ví dụ trên giả định header **Link** được môi trường kiểm thử biểu diễn thành giá trị có chứa next. Khi response phát **nhiều Link field**, có thể dùng cách truy xuất **getHeaders("Link")** và parser Link chuyên dụng để xác minh từng relation, thay vì giả định giá trị duy nhất. Nếu endpoint bật Spring Security, test cần danh tính có quyền và dữ liệu seed đại diện.
+The snippet assumes the test environment emits a **Link** header containing next. When responses emit **multiple Link fields**, inspect **getHeaders("Link")** with a proper Link parser to assert each relation rather than assuming a single value. If Spring Security is enabled, tests require an authorized identity and representative seed data.
 
-### 12.4. Kiểm thử cú pháp, không chỉ so chuỗi
+### 12.4. Test Syntax and Traversal, Not Just Substring Matching
 
-Một bài test tốt nên:
+A thorough test should:
 
-1. Lấy tất cả giá trị **Link** trong phản hồi.
-2. Parse đúng chuẩn Web Linking, lấy relation type **next**.
-3. Phân giải target thành URI tuyệt đối với context.
-4. Kiểm tra path, filter, limit và chính sách origin của target.
-5. Dùng target đó để gọi GET trang tiếp theo.
-6. Xác nhận không lặp/mất ID trong dữ liệu tĩnh, xử lý đúng trang cuối.
-7. Lặp lại qua gateway và frontend CORS khi ứng dụng thực sử dụng các tầng này.
+1. Collect all **Link** header values in the response.
+2. Parse per Web Linking syntax and extract relation type **next**.
+3. Resolve the target to an absolute URI against the context.
+4. Verify path, filters, limit, and target origin policy.
+5. Use that resolved target to GET the next page.
+6. Verify zero duplicates/omissions on static data and proper final-page handling.
+7. Repeat through the gateway and CORS frontend when used in production.
 
-Test chỉ so chuỗi **rel="next"** có thể vẫn PASS dù URL đích sai filter hoặc cursor, vì vậy cần test end-to-end theo chính link server phát.
+Tests checking only **rel="next"** substrings can pass even if the target URL drops filters or emits broken cursors, so test end-to-end by following server-issued links.
 
-## 13. Những phản mẫu thường gặp
+## 13. Common Anti-Patterns
 
-| Phản mẫu | Vì sao nguy hiểm hoặc khó dùng? | Thiết kế tốt hơn |
+| Anti-Pattern | Why Is It Risky or Hard to Use? | Better Design |
 | --- | --- | --- |
-| Gọi mọi URL đích là **next** | Mất ngữ nghĩa relation; client không biết link nào để làm gì. | Dùng registered relation đúng hoặc extension URI có tài liệu. |
-| Dùng **Link** thay cho **Location** khi POST tạo resource | Client HTTP không nhận được semantics 201/Location rõ ràng. | Duy trì Location; Link chỉ là metadata bổ sung. |
-| Dùng **Link** để chỉ phương thức POST/PATCH mà không có hợp đồng | Link đơn thuần không cung cấp HTTP method, body schema và quyền. | Dùng hợp đồng thao tác hoặc định dạng hypermedia action. |
-| Chỉ phát next trỏ **?cursor=...** và đánh mất filter | Client thấy tập kết quả khác. | Giữ filter/sort/limit hoặc ràng buộc tất cả trong cursor. |
-| Phát next ở trang cuối | Client có thể gọi thêm vô hạn hoặc nhận dữ liệu lặp. | Phát next khi còn dữ liệu theo hợp đồng. |
-| Tự parse Link bằng split dấu phẩy | Sai với cú pháp quote/URI phức tạp. | Dùng parser tuân RFC 8288. |
-| Dùng Base64 không ký làm cursor | Client có thể đổi ID/tenant/filter. | Ký/MAC hoặc token opaque có state, kiểm tra quyền từng request. |
-| Tự tạo absolute Link từ Host chưa được tin cậy | Host poisoning, liên kết tới domain ngoài ý muốn. | Public base URL/forwarded header trust policy. |
-| Tự theo mọi Link và gửi Authorization | Có thể lộ token cho host lạ/SSRF. | Allowlist origin/scheme và tách xác thực theo đối tượng. |
-| JSON body nói next=A, Link header nói next=B | Hai hợp đồng mâu thuẫn, client khác nhau hành xử khác nhau. | Chọn một nguồn điều hướng hoặc sinh cả hai từ cùng một kết quả. |
-| Bật caching chung cho response cá nhân | Cursor/data của tenant này có thể lộ sang tenant khác. | Cache-Control theo mức nhạy cảm và chính sách auth. |
-| Dùng **last** giả định trên collection biến động lớn | Tính trang cuối có thể đắt hoặc không có nghĩa ổn định. | Chỉ phát các relation server thật sự xác định được. |
+| Naming every target URL **next** | Loses relation semantics; clients cannot tell what each link is for. | Use proper registered relations or documented extension URIs. |
+| Using **Link** instead of **Location** on resource creation POST | HTTP clients miss clear 201/Location semantics. | Keep Location; Link serves only as supplementary metadata. |
+| Using **Link** to imply POST/PATCH without a contract | Link alone conveys no HTTP method, body schema, or permissions. | Use operation contracts or action-capable hypermedia formats. |
+| Emitting next as **?cursor=...** while dropping filters | Clients receive a different result set. | Preserve filter/sort/limit or bind all of them inside the cursor. |
+| Emitting next on the final page | Clients may poll endlessly or see duplicate data. | Emit next only when more data exists per contract. |
+| Parsing Link by splitting on commas | Fails on quoted strings or complex URI syntax. | Use an RFC 8288-compliant parser. |
+| Using unsigned Base64 as cursor | Clients can tamper with IDs, tenants, or filters. | Sign/MAC or use opaque server-state tokens; enforce permissions per request. |
+| Building absolute Links from untrusted Host headers | Host poisoning, links pointing to unintended domains. | Configured public base URL / trusted forwarded header policy. |
+| Following every Link automatically with Authorization | Risks leaking tokens to unknown hosts / SSRF. | Origin/scheme allowlist and isolated per-audience authentication. |
+| JSON body says next=A while Link header says next=B | Conflicting contracts cause inconsistent client behavior. | Pick one navigation source or generate both from the same result. |
+| Enabling shared caching on private responses | One tenant's cursors/data can leak to another tenant. | Cache-Control tailored to sensitivity and auth policy. |
+| Emitting **last** arbitrarily on huge mutating collections | Computing last page can be costly or lack stable meaning. | Emit only relations the server can genuinely determine. |
 
-## 14. Bài tập tình huống: API đơn hàng phục vụ dashboard và ứng dụng di động
+## 14. Case Study Exercise: Orders API for Dashboard and Mobile App
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nền tảng thương mại có REST API **GET /orders** phục vụ dashboard và ứng dụng di động. Dữ liệu tăng khoảng **100.000 đơn/ngày** và luôn có cập nhật. API lọc theo **status**, sort **createdAt DESC, id DESC**, phân trang bằng cursor. Dashboard chạy tại **https://dashboard.example.com**, API đặt tại **https://api.example.com** sau reverse proxy. Mỗi tenant chỉ được xem đơn của mình.
+A commerce platform provides a REST API **GET /orders** serving a web dashboard and mobile app. Data grows by roughly **100,000 orders/day** with continuous updates. The API filters by **status**, sorts **createdAt DESC, id DESC**, and uses cursor pagination. The dashboard runs at **https://dashboard.example.com**; the API sits at **https://api.example.com** behind a reverse proxy. Each tenant may view only its own orders.
 
-Nhóm backend muốn dùng **Link** header để công bố trang kế. Nhóm frontend phát hiện **fetch** không đọc được Link. Một ứng dụng tích hợp còn tự động theo mọi URL từ Link và có thể gửi token bearer sang host khác.
+The backend team wants to use the **Link** header to publish the next page. The frontend team discovers **fetch** cannot read Link. An integration app also automatically follows every URL from Link and may forward bearer tokens to other hosts.
 
-### 14.2. Nhiệm vụ
+### 14.2. Tasks
 
-1. Thiết kế response cho trang đầu và trang cuối, dùng **rel="next"** và **rel="first"** hợp lý.
-2. Nêu thông tin cần giữ trong cursor hoặc URL để trang sau không đổi filter/sort.
-3. Chọn cấu hình CORS tối thiểu để frontend được phép đọc Link.
-4. Chỉ ra rủi ro nếu backend xây absolute Link dựa trên **Host** do client tùy ý gửi.
-5. Đề xuất quy tắc client theo link an toàn; có được gửi bearer token tới host khác không?
-6. Nêu bài kiểm thử chứng minh không lặp/mất đơn khi nhiều đơn trùng timestamp.
-7. Giải thích Link header khác **Location** khi tạo đơn bằng POST.
+1. Design responses for the first page and final page using **rel="next"** and **rel="first"** appropriately.
+2. Specify what data the cursor or URL must retain so subsequent pages do not alter filters/sort.
+3. Choose the minimal CORS configuration allowing the frontend to read Link.
+4. Identify the risk if the backend builds absolute Links from client-supplied **Host** headers.
+5. Propose safe link-following rules for clients; may bearer tokens be sent to other hosts?
+6. Design a test proving no duplicated or skipped orders occur when multiple orders share timestamps.
+7. Explain how the Link header differs from **Location** when creating an order via POST.
 
-### 14.3. Lời giải tham khảo
+### 14.3. Reference Solution
 
-**Trang đầu**, giả sử còn dữ liệu:
+**First page**, assuming more data exists:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -937,50 +937,50 @@ Link: </orders?status=PAID&limit=20>; rel="first"
 {"items":[{"id":"ord-105"},{"id":"ord-104"}]}
 ~~~
 
-**Trang cuối:** không phát relation **next**, vẫn có thể phát **first**. Server phải trả **200** và collection rỗng nếu trang được yêu cầu hợp lệ nhưng không có bản ghi; 404 không phải mã mặc định của một collection rỗng.
+**Final page:** omit **next**, optionally keep **first**. The server must return **200** with an empty collection if a valid page contains zero rows; 404 is not the default code for an empty collection.
 
-**Cursor:** cần giữ khóa seek **(createdAt, id)**, sort, filter, limit, tenant hoặc phạm vi quyền, phiên bản và thời hạn; dùng chữ ký xác thực hoặc state opaque. Backend vẫn kiểm tra quyền hiện tại và áp dụng filter tenant ở mỗi request.
+**Cursor:** must retain seek keys **(createdAt, id)**, sort, filter, limit, tenant or permission scope, version, and expiration; protect with an authenticating signature or opaque state. The backend still checks current permissions and applies the tenant filter on every request.
 
-**CORS:** expose **Link** và chỉ định origin được cho phép theo chính sách credentials; không dùng CORS như biện pháp thay thế kiểm tra quyền API.
+**CORS:** expose **Link** and restrict allowed origins matching credential policies; never use CORS as a substitute for API authorization.
 
-**Host header:** nếu lấy Host chưa đáng tin để dựng absolute URL, một request có Host giả có thể khiến response dẫn tới domain giả mạo. Nên tạo relative URI hoặc dùng cấu hình public origin đã tin cậy.
+**Host header:** if untrusted Host values are used to construct absolute URLs, a request with a spoofed Host can cause responses to point to malicious domains. Emit relative URIs or use a trusted configured public origin.
 
-**Client:** chỉ theo relation cần thiết, phân giải target, kiểm tra scheme và allowlist origin; **không tự động chuyển bearer token sang host khác**. Giới hạn vòng lặp, số trang và retry.
+**Client:** follow only needed relations, resolve targets, verify schemes and origin allowlists; **never automatically forward bearer tokens to other hosts**. Enforce cycle limits, page caps, and bounded retries.
 
-**Kiểm thử:** tạo các đơn có createdAt trùng nhau, dùng limit=2 qua ba trang, so tập ID và thứ tự; dùng chính URL từ Link để gọi trang tiếp, không tự tạo cursor. Thử đổi filter, tenant, sửa token và chạy qua proxy.
+**Testing:** seed orders with identical createdAt timestamps, use limit=2 across three pages, compare ID sets and order; follow exact URLs from Link for subsequent requests without fabricating cursors. Test changing filters, tenants, tampered tokens, and running through the proxy.
 
-**Location:** POST tạo đơn đồng bộ nên trả **201 + Location: /orders/{id}**. Link có thể thêm relation self hoặc khác, nhưng không thay thế semantics của Location.
+**Location:** synchronous order creation POST should return **201 + Location: /orders/{id}**. Link can add self or other relations, but never replaces Location semantics.
 
-### 14.4. Câu hỏi mở rộng
+### 14.4. Follow-Up Questions
 
-- Nếu có nhiều bản dịch tài liệu API, quan hệ và thuộc tính nào giúp client biết link dẫn tới ngôn ngữ nào?
-- Nếu response chứa hai relation next vì lỗi cấu hình, client nên chọn tùy ý một cái hay coi hợp đồng mơ hồ và báo lỗi?
-- Nếu muốn client thực hiện một lệnh hủy đơn chỉ khi đơn ở trạng thái PENDING, Link header đơn thuần có đủ mô tả method và điều kiện chưa?
-- Nếu ứng dụng thêm Link vào 304 Not Modified, client có thể mặc định coi body 304 là JSON chứa items không?
+- If multiple translations of API documentation exist, which relation and attribute tell clients which language a link leads to?
+- If a misconfigured response contains two next relations, should a client pick one arbitrarily or treat the contract as ambiguous and fail?
+- If a client needs to cancel an order only when status is PENDING, is a plain Link header sufficient to describe the method and precondition?
+- If an application adds Link to a 304 Not Modified response, can clients assume the 304 body contains JSON items?
 
-**Gợi ý:** **hreflang** có thể gợi ý ngôn ngữ; relation trùng/mơ hồ cần quy tắc rõ hoặc báo lỗi, không tùy tiện chọn; Link không tự diễn tả form hành động; **304 không có body**, client dùng cache theo semantics HTTP và metadata phù hợp.
+**Hints:** **hreflang** hints at language; duplicate/ambiguous relations need clear rules or error reporting rather than arbitrary selection; Link alone does not express action forms; **304 has no body**, and clients reuse cached representations per HTTP semantics and updated metadata.
 
-## 15. Checklist triển khai Link header đúng Web Linking
+## 15. Web Linking Implementation Checklist for Link Headers
 
-- [ ] Hiểu **Link** header là metadata quan hệ, không phải một URL đơn lẻ hoặc lệnh HTTP.
-- [ ] Mỗi link có **target URI reference**, **rel** đúng ngữ nghĩa và context được xác định.
-- [ ] Dùng relation chuẩn khi phù hợp; extension relation dùng **URI** ổn định và có tài liệu.
-- [ ] Nếu nhiều Link, serial hóa/parse đúng danh sách; không dùng split dấu phẩy đơn giản.
-- [ ] Parser xử lý URI trong **< >**, quoted-string và relation list có khoảng trắng.
-- [ ] Khi dùng target tương đối, phân giải đúng context và public base path của API.
-- [ ] Cẩn trọng với **anchor**; không thay đổi context khi client không hỗ trợ.
-- [ ] Phân trang **next/prev/first/last** được phát khi thực sự có đích có nghĩa.
-- [ ] Link next chứa đủ ngữ cảnh filter/sort/limit/cursor hoặc phục hồi được ngữ cảnh từ token.
-- [ ] Keyset sort có tie-breaker duy nhất; next cursor lấy từ dòng cuối **thực sự trả**.
-- [ ] Cursor được kiểm tra chữ ký/state, expiry, scope và phân quyền mỗi request.
-- [ ] Không nhầm **Link rel="next"** với snapshot nhất quán hoặc nghĩa vụ trả next mãi mãi.
-- [ ] **Location** vẫn được dùng theo semantics HTTP 201/3xx; Link là thông tin khác.
-- [ ] CORS expose **Link** nếu JavaScript khác origin cần đọc header; auth/CORS tuân đúng chính sách.
-- [ ] Không phát URI dựa trên Host/forwarded headers chưa được tin cậy hoặc token nhạy cảm trong Link.
-- [ ] Client không follow tự động link đến origin lạ, không gửi bearer token mù quáng, có giới hạn vòng lặp.
-- [ ] Cache-Control phù hợp response theo user/tenant; không chia sẻ cursor cá nhân.
-- [ ] Spring/controller xuất Link với URI builder đúng encode; gateway không làm sai scheme/host/prefix.
-- [ ] OpenAPI mô tả **responses.headers.Link**, điều kiện xuất hiện và các relation được hỗ trợ.
-- [ ] Kiểm thử cú pháp, next URI thực, trang cuối, quyền, CORS, proxy, liên kết ngoại và Link trùng.
+- [ ] Understand **Link** headers as relationship metadata, not raw URLs or HTTP commands.
+- [ ] Each link has a **target URI-reference**, semantically accurate **rel**, and defined context.
+- [ ] Use standard relations when appropriate; extension relations use stable, documented **URIs**.
+- [ ] When multiple Links exist, serialize/parse lists accurately; never use naive comma splitting.
+- [ ] Parsers handle URIs in **< >**, quoted-strings, and space-separated relation lists.
+- [ ] Relative targets resolve accurately against context and public API base path.
+- [ ] Exercise caution with **anchor**; do not override context when clients lack support.
+- [ ] Pagination links **next/prev/first/last** are emitted only when meaningful targets exist.
+- [ ] next links carry full filter/sort/limit/cursor context or recover context reliably from tokens.
+- [ ] Keyset sorting has a unique tie-breaker; next cursor is derived from the last row **actually returned**.
+- [ ] Cursors are checked for signature/state, expiration, scope, and authorization on every request.
+- [ ] Never confuse **Link rel="next"** with an immutable snapshot or a promise to return next forever.
+- [ ] **Location** retains HTTP 201/3xx semantics; Link conveys separate information.
+- [ ] CORS exposes **Link** if cross-origin JavaScript reads it; auth/CORS follow proper policies.
+- [ ] Never construct URIs from untrusted Host/forwarded headers or embed sensitive tokens in Links.
+- [ ] Clients do not automatically follow unknown-origin links, do not leak bearer tokens, and enforce loop caps.
+- [ ] Cache-Control matches user/tenant sensitivity; private cursors are never shared.
+- [ ] Spring/controllers build Links with proper URI-builder encoding; gateways preserve scheme/host/prefix.
+- [ ] OpenAPI documents **responses.headers.Link**, presence conditions, and supported relations.
+- [ ] Test parsing, actual next URIs, final pages, permissions, CORS, proxy behavior, external links, and duplicate Links.
 
-**Điểm cốt lõi:** **RFC 8288** chuẩn hóa cách nói “tài nguyên này liên hệ với tài nguyên kia như thế nào” bằng **Link header**, URI đích và relation type. Với REST API, Link đặc biệt hữu ích để công bố **next/prev/first** cho phân trang và các liên kết mô tả/trợ giúp. Nhưng Link không tự quyết định phương thức HTTP, không cấp quyền, không bảo đảm snapshot và không thay thế status hay Location. Một thiết kế đáng tin phải kết hợp **quan hệ đúng ngữ nghĩa, URI/cursor an toàn, phân quyền, cache, OpenAPI và kiểm thử end-to-end**.
+**Core takeaway:** **RFC 8288** standardizes how to state "how this resource relates to another resource" via **Link headers**, target URIs, and relation types. For REST APIs, Link is especially handy for advertising **next/prev/first** in pagination as well as description/help links. However, Link does not dictate HTTP methods, grant permissions, guarantee snapshots, or replace status codes or Location. Reliable designs combine **semantically sound relations, safe URIs/cursors, authorization, caching, OpenAPI, and end-to-end testing**.

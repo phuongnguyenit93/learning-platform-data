@@ -1,84 +1,84 @@
-# Sao lưu và thử phục hồi cơ sở dữ liệu hoặc nơi lưu tài liệu
+# Backing Up and Testing Restore for Databases and Documentation Storage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Lưu trữ và lịch tác vụ**, bạn có thể:
+After this lesson in the **Storage and Scheduled Tasks** chapter, you will be able to:
 
-1. Xác định các nhóm dữ liệu Backstage cần sao lưu và nơi lưu trữ chính thức của từng nhóm.
-2. Phân biệt backup logical và physical cho PostgreSQL.
-3. Thiết kế backup cho các logical database riêng theo plugin của Backstage.
-4. Chọn `pg_dump`, `pg_restore`, `pg_basebackup` và WAL archiving theo mục tiêu khôi phục.
-5. Sao lưu TechDocs source và static site đã publish vào local filesystem, S3, GCS hoặc Azure Blob Storage.
-6. Dùng versioning, soft delete, retention, replication và immutable storage để bảo vệ tài liệu.
-7. Lập quy trình restore cho một database, một site TechDocs hoặc toàn bộ portal.
-8. Đo RPO/RTO, kiểm tra tính toàn vẹn và tổ chức restore drill định kỳ.
+1. Identify Backstage data categories requiring backup and the official storage location of each.
+2. Distinguish logical and physical backups for PostgreSQL.
+3. Design backups for Backstage's per-plugin logical databases.
+4. Choose `pg_dump`, `pg_restore`, `pg_basebackup`, and WAL archiving based on recovery goals.
+5. Back up TechDocs sources and published static sites across local filesystem, S3, GCS, or Azure Blob Storage.
+6. Use versioning, soft delete, retention, replication, and immutable storage to protect documentation.
+7. Build restore procedures for a single database, a TechDocs site, or the entire portal.
+8. Measure RPO/RTO, verify integrity, and organize regular restore drills.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Software Catalog, Scaffolder, Search, Auth và các backend plugin có thể lưu dữ liệu trong PostgreSQL; TechDocs tạo static site và publish tới nơi lưu trữ được cấu hình. Một chiến lược backup cần bảo vệ cả dữ liệu có thể dựng lại và dữ liệu không thể tái tạo dễ dàng, đồng thời phải chứng minh rằng bản backup có thể khôi phục được.
+In the **DEVOPS_BACKSTAGE** module, Software Catalog, Scaffolder, Search, Auth, and backend plugins may store data in PostgreSQL; TechDocs builds static sites and publishes them to configured storage. A backup strategy must protect both rebuildable data and data that cannot be easily recreated, while proving that backups can actually be restored.
 
-## 1. Xác định dữ liệu nào cần sao lưu
+## 1. Identifying What Data Needs Backing Up
 
-Backstage không lưu toàn bộ trạng thái portal trong một file hoặc một database duy nhất. Các plugin có logical database riêng, trong khi tài liệu TechDocs được lưu ở publisher storage. Source code và `catalog-info.yaml` thường nằm trong hệ thống SCM.
+Backstage does not store all portal state inside a single file or single database. Plugins have separate logical databases, whereas TechDocs documentation resides in publisher storage. Source code and `catalog-info.yaml` normally live in SCM systems.
 
-| Nhóm dữ liệu | Nơi lưu thường gặp | Có thể dựng lại không? | Chiến lược bảo vệ |
+| Data Category | Typical Storage | Rebuildable? | Protection Strategy |
 | --- | --- | --- | --- |
-| Catalog database | PostgreSQL logical database theo plugin | Có thể ingest lại một phần từ source, nhưng trạng thái và quan hệ có thể cần thời gian tái tạo | Database backup và WAL/PITR |
-| Scaffolder database | PostgreSQL logical database | Task history/log có thể không tái tạo được | Backup database theo retention phù hợp |
-| Auth database | PostgreSQL logical database | Phụ thuộc provider và dữ liệu lưu trong plugin | Backup database, bảo vệ credentials và khóa mã hóa riêng |
-| Search database | PostgreSQL logical database hoặc engine khác | Thường có thể rebuild từ collators, nhưng có thể mất thời gian và trạng thái index | Backup nếu cần RTO thấp; ghi nhận cấu hình rebuild |
-| Database của custom plugins | PostgreSQL logical database | Phụ thuộc nghiệp vụ plugin | Backup theo phân loại dữ liệu |
-| TechDocs source | GitHub, GitLab, Bitbucket hoặc SCM khác | Có thể phục hồi từ SCM nếu repo được bảo vệ | Backup SCM và branch/tag lịch sử |
-| TechDocs generated sites | Local filesystem, S3, GCS, Azure Blob Storage | Có thể build lại nếu source, toolchain và pipeline còn nguyên | Object versioning/backup hoặc tái tạo từ source |
-| App config và plugin configuration | GitOps repository, secret manager | Có thể tái triển khai nếu quản lý phiên bản tốt | Backup repo, cấu hình triển khai và secret manager |
-| Backup metadata/runbook | Backup catalog, monitoring, repository vận hành | Không nên phụ thuộc duy nhất vào portal đang gặp sự cố | Lưu độc lập và giới hạn quyền sửa |
+| Catalog database | Per-plugin PostgreSQL logical database | Partially re-ingestable from sources, though states and relations can take time to rebuild | Database backup and WAL/PITR |
+| Scaffolder database | PostgreSQL logical database | Task history/logs may be unrecoverable | Database backup per suitable retention |
+| Auth database | PostgreSQL logical database | Depends on provider and plugin-stored data | Database backup; protect credentials and encryption keys separately |
+| Search database | PostgreSQL logical database or other engine | Usually rebuildable from collators, though indexing takes time and state | Back up if low RTO is needed; document rebuild config |
+| Custom plugin databases | PostgreSQL logical database | Depends on plugin business logic | Back up according to data classification |
+| TechDocs source | GitHub, GitLab, Bitbucket, or other SCM | Recoverable from SCM if repositories are protected | SCM backup and branch/tag history |
+| TechDocs generated sites | Local filesystem, S3, GCS, Azure Blob Storage | Rebuildable if source, toolchain, and pipeline remain intact | Object versioning/backup or rebuild from source |
+| App config and plugin configuration | GitOps repository, secret manager | Redeployable if versioned properly | Back up repos, deployment configs, and secret manager |
+| Backup metadata/runbooks | Backup catalog, monitoring, operations repo | Should not rely solely on the failing portal | Store independently and restrict edit access |
 
-Backstage Database Service cấp database theo phạm vi plugin; mặc định SQLite in-memory sẽ mất dữ liệu khi backend restart, nên không phù hợp với dữ liệu production. PostgreSQL là lựa chọn production được ưu tiên trong tài liệu kiến trúc Backstage. Xem [Database Service](https://backstage.io/docs/backend-system/core-services/database/) và [Architecture Overview](https://backstage.io/docs/overview/architecture-overview/).
+Backstage Database Service allocates databases per plugin scope; default in-memory SQLite loses data when the backend restarts and is unsuitable for production data. PostgreSQL is the preferred production choice in Backstage architecture documentation. See [Database Service](https://backstage.io/docs/backend-system/core-services/database/) and [Architecture Overview](https://backstage.io/docs/overview/architecture-overview/).
 
-### Phân biệt dữ liệu gốc và dữ liệu dẫn xuất
+### Distinguishing Primary and Derived Data
 
-Một số dữ liệu trong Backstage là bản sao hoặc chỉ mục có thể dựng lại:
+Some Backstage data consists of rebuildable copies or indexes:
 
-- Catalog entities được ingest từ `catalog-info.yaml`, SCM providers và entity providers.
-- Search documents được tạo bởi collators từ Catalog, TechDocs và nguồn khác.
-- TechDocs generated site được tạo từ Markdown source và MkDocs toolchain.
+- Catalog entities ingested from `catalog-info.yaml`, SCM providers, and entity providers.
+- Search documents generated by collators from Catalog, TechDocs, and other sources.
+- TechDocs generated sites built from Markdown sources and the MkDocs toolchain.
 
-Khả năng dựng lại không có nghĩa là không cần backup. Rebuild có thể mất nhiều giờ, phụ thuộc source system, rate limit, plugin version và pipeline. Hãy đặt RPO/RTO cho từng nhóm dữ liệu thay vì mặc định tất cả đều có thể tái tạo tức thì.
+Being rebuildable does not eliminate the need for backups. Rebuilding can take hours and depends on source systems, rate limits, plugin versions, and pipelines. Define RPO/RTO per data group rather than assuming everything regenerates instantaneously.
 
-## 2. Đặt mục tiêu RPO và RTO
+## 2. Setting RPO and RTO Targets
 
-Trước khi chọn công cụ, xác định mức mất dữ liệu và thời gian gián đoạn mà tổ chức chấp nhận.
+Before choosing tools, define acceptable data loss and downtime limits for the organization.
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất, thường đo bằng thời gian giữa điểm khôi phục và thời điểm sự cố.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ về trạng thái sử dụng được.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, typically measured as the time between the recovery point and the incident.
+- **RTO (Recovery Time Objective):** maximum acceptable duration to restore a service to usable condition.
 
-Ví dụ mục tiêu minh họa:
+Illustrative targets:
 
-| Dữ liệu | RPO mục tiêu | RTO mục tiêu | Lý do |
+| Data | Target RPO | Target RTO | Rationale |
 | --- | --- | --- | --- |
-| Scaffolder task history | 24 giờ | 4 giờ | Lịch sử tác vụ hữu ích cho audit và điều tra |
-| Custom plugin release records | 15 phút | 2 giờ | Trạng thái release ảnh hưởng vận hành |
-| Catalog database | 1 giờ | 2 giờ | Entity có thể ingest lại nhưng portal cần sẵn sàng nhanh |
-| Search index | 24 giờ | 4 giờ | Có thể rebuild từ collators nếu cần |
-| TechDocs published site | 24 giờ | 4 giờ | Có thể publish lại từ source khi pipeline còn hoạt động |
-| App config và runbook | Theo mỗi lần thay đổi | 1 giờ | Cần thiết để dựng lại backend và quyền truy cập |
+| Scaffolder task history | 24 hours | 4 hours | Task history is valuable for audits and investigations |
+| Custom plugin release records | 15 minutes | 2 hours | Release states impact operations |
+| Catalog database | 1 hour | 2 hours | Entities can re-ingest, but the portal must become ready quickly |
+| Search index | 24 hours | 4 hours | Can be rebuilt from collators if required |
+| TechDocs published site | 24 hours | 4 hours | Can be republished from source while pipelines work |
+| App config and runbooks | Per change | 1 hour | Required to rebuild backend and access controls |
 
-Đây chỉ là ví dụ. Nhóm Platform cần thống nhất RPO/RTO với chủ sở hữu nghiệp vụ, đo thời gian restore thực tế và điều chỉnh lịch backup tương ứng.
+These are examples only. Platform teams should align RPO/RTO with business owners, measure real restore times, and tune backup schedules accordingly.
 
-## 3. Chọn phương pháp backup PostgreSQL
+## 3. Choosing PostgreSQL Backup Methods
 
-PostgreSQL có hai nhóm phương pháp chính:
+PostgreSQL offers two main method families:
 
-| Phương pháp | Công cụ/khả năng | Phạm vi | Phù hợp khi |
+| Method | Tools/Capabilities | Scope | Best Suited When |
 | --- | --- | --- | --- |
-| Logical backup | `pg_dump`, `pg_dumpall`, `pg_restore` | Database, schema, table hoặc object logic | Cần restore chọn lọc, di chuyển dữ liệu hoặc backup từng plugin database |
-| Physical backup | `pg_basebackup`, snapshot nhất quán của storage/database service | Toàn bộ PostgreSQL cluster/data directory | Database lớn, restore nhanh, standby hoặc PITR |
-| Continuous archiving | Base backup kết hợp WAL archive | Khôi phục cluster tới thời điểm cụ thể | RPO thấp, cần phục hồi trước một thao tác xóa hoặc lỗi dữ liệu |
-| Managed database backup | Snapshot/PITR do cloud database service quản lý | Theo khả năng của nhà cung cấp | Muốn giảm vận hành backup engine, vẫn cần thử restore |
+| Logical backup | `pg_dump`, `pg_dumpall`, `pg_restore` | Database, schema, table, or logical objects | Selective restore, data migration, or backing up individual plugin databases |
+| Physical backup | `pg_basebackup`, consistent storage/database service snapshots | Entire PostgreSQL cluster/data directory | Large databases, fast restores, standbys, or PITR |
+| Continuous archiving | Base backup paired with WAL archives | Cluster recovery to a specific timestamp | Low RPO, needing recovery prior to an accidental delete or data corruption |
+| Managed database backup | Snapshots/PITR managed by cloud DB service | Per provider capabilities | Reducing backup engine ops; still requires restore testing |
 
-### Logical backup bằng pg_dump
+### Logical Backups with `pg_dump`
 
-`pg_dump` xuất một database tại một thời điểm nhất quán trong khi các phiên khác vẫn có thể đọc/ghi. Công cụ này chỉ dump một database; các global objects như role và tablespace cần được xử lý riêng bằng `pg_dumpall` hoặc quy trình provisioning. Archive format `custom` (`-Fc`) và `directory` (`-Fd`) hỗ trợ chọn object khi restore; `directory` hỗ trợ parallel dump. Xem [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html).
+`pg_dump` exports one database at a consistent point in time while other sessions continue reading/writing. It dumps only one database; global objects such as roles and tablespaces must be handled separately via `pg_dumpall` or provisioning workflows. Archive formats `custom` (`-Fc`) and `directory` (`-Fd`) support selective restoration; `directory` supports parallel dumps. See [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html).
 
-Ví dụ dump database của Catalog:
+Example dumping the Catalog database:
 
 ```bash
 pg_dump \
@@ -87,7 +87,7 @@ pg_dump \
   --dbname="${CATALOG_DATABASE_URL}"
 ```
 
-Ví dụ dump database của Release plugin:
+Example dumping the Release plugin database:
 
 ```bash
 pg_dump \
@@ -96,19 +96,19 @@ pg_dump \
   --dbname="${RELEASE_DATABASE_URL}"
 ```
 
-Dump custom format có thể được xem cấu trúc bằng `pg_restore --list` và restore bằng `pg_restore`. Không ghi mật khẩu trực tiếp vào command line hoặc file script được commit; dùng secret injection, `.pgpass` được bảo vệ hoặc cơ chế credential của môi trường.
+Custom-format dumps can be inspected via `pg_restore --list` and restored via `pg_restore`. Never place passwords directly on the command line or in committed scripts; use secret injection, a protected `.pgpass`, or environment credential mechanisms.
 
-Nếu cần dump các role/global objects:
+To dump roles/global objects:
 
 ```bash
 pg_dumpall --globals-only --file=/backup/postgres_globals.sql
 ```
 
-Global dump có thể chứa role definitions và thông tin nhạy cảm. Mã hóa file, giới hạn quyền đọc và không lưu chung với artifact công khai.
+Global dumps may include role definitions and sensitive details. Encrypt the file, restrict read permissions, and never store it alongside public artifacts.
 
-### Restore logical backup
+### Restoring a Logical Backup
 
-Restore vào database mới giúp xác minh backup mà không ghi đè dữ liệu production:
+Restoring into a fresh database verifies a backup without overwriting production data:
 
 ```bash
 createdb backstage_plugin_catalog_restore_test
@@ -123,25 +123,25 @@ psql \
   --command="SELECT COUNT(*) FROM entities;"
 ```
 
-Tên bảng trong ví dụ phụ thuộc plugin/version và schema thực tế; dùng truy vấn kiểm tra phù hợp với database đang backup. Với database khác, thay `entities` bằng bảng/đối tượng nghiệp vụ tương ứng.
+Table names in this example depend on plugin/version and actual schema; run validation queries matching the database being backed up. For other databases, replace `entities` with the relevant business table/object.
 
-Một số lưu ý:
+Notes:
 
-- `pg_restore` cần database đích đã tồn tại, trừ khi dùng tùy chọn `--create` với quyền phù hợp.
-- Có thể dùng `--jobs` để restore song song đối với archive format hỗ trợ.
-- `--clean` có thể xóa object đích trước khi tạo lại; chỉ dùng trong database test hoặc sau khi xác nhận phạm vi ghi đè.
-- Kiểm tra warnings và exit code; file dump tồn tại không có nghĩa dump hoàn tất.
-- Dump từ nguồn không đáng tin cậy có thể chứa SQL thực thi khi restore; chỉ restore artifact từ nguồn được kiểm soát.
+- `pg_restore` requires the target database to already exist unless `--create` is used with appropriate privileges.
+- `--jobs` enables parallel restore for supported archive formats.
+- `--clean` drops target objects before recreating them; use only in test databases or after verifying overwrite scope.
+- Check warnings and exit codes; a dump file existing does not guarantee the dump completed cleanly.
+- Dumps from untrusted sources may contain SQL executed during restore; only restore artifacts from controlled sources.
 
-### Logical backup không thay thế PITR
+### Logical Backups Do Not Replace PITR
 
-`pg_dump` là snapshot logic của một database tại thời điểm dump. Nếu cần khôi phục tới 10:42:15 trước khi một lệnh xóa chạy lúc 10:45, cần một phương pháp PITR dựa trên base backup và WAL archive hoặc tính năng PITR của managed database.
+`pg_dump` is a logical snapshot of a database at dump time. If you must recover to `10:42:15` before an accidental delete ran at `10:45`, you need a PITR mechanism built on base backups and WAL archives or managed database PITR features.
 
-## 4. Physical backup và Point-in-Time Recovery
+## 4. Physical Backups and Point-in-Time Recovery
 
-Physical backup sao lưu data directory của PostgreSQL cùng các tablespace. `pg_basebackup` tạo base backup từ server đang chạy và có thể stream WAL trong lúc backup. Với `-X stream`, công cụ mở thêm kết nối replication để thu WAL song song; hãy tính số replication connections và dung lượng archive. Xem [pg_basebackup](https://www.postgresql.org/docs/current/app-pgbasebackup.html).
+Physical backups copy PostgreSQL's data directory and tablespaces. `pg_basebackup` takes a base backup from a running server and can stream WAL during the backup. With `-X stream`, it opens an extra replication connection to collect WAL in parallel; account for replication connection limits and archive space. See [pg_basebackup](https://www.postgresql.org/docs/current/app-pgbasebackup.html).
 
-Ví dụ base backup có WAL:
+Example base backup with WAL streaming:
 
 ```bash
 pg_basebackup \
@@ -153,13 +153,13 @@ pg_basebackup \
   --progress
 ```
 
-Ví dụ là lệnh vận hành trên máy có PostgreSQL client và quyền replication phù hợp. Với production, nên dùng script/backup tooling được kiểm soát, lưu log, xác minh manifest/checksum và đẩy backup ra vùng lưu trữ độc lập.
+This command assumes a host with the PostgreSQL client and proper replication permissions. In production, use controlled scripts/backup tooling that capture logs, verify manifests/checksums, and ship backups to independent storage.
 
-### WAL archiving
+### WAL Archiving
 
-WAL (Write-Ahead Log) ghi lại thay đổi cần thiết để PostgreSQL phục hồi dữ liệu. Kết hợp một base backup hợp lệ với chuỗi WAL liên tục, PostgreSQL có thể replay thay đổi đến một thời điểm khôi phục.
+WAL (Write-Ahead Log) records changes needed for PostgreSQL data recovery. Combining a valid base backup with a continuous WAL sequence allows PostgreSQL to replay changes up to a recovery point.
 
-Các thiết lập thường gặp trong `postgresql.conf`:
+Typical settings in `postgresql.conf`:
 
 ```ini
 wal_level = replica
@@ -167,11 +167,11 @@ archive_mode = on
 archive_command = 'test ! -f /secure-wal-archive/%f && cp %p /secure-wal-archive/%f'
 ```
 
-Đây là ví dụ đơn giản trên một máy Unix. Production nên dùng archive script hoặc công cụ backup phù hợp để upload WAL tới storage riêng, xác minh checksum và cảnh báo khi archive bị trễ. `archive_command` chỉ được xem là thành công khi trả exit code 0; nếu thất bại PostgreSQL sẽ thử lại. WAL archive chứa gần như mọi thay đổi database, vì vậy phải được bảo vệ như dữ liệu production.
+This is a simple single-Unix-host example. Production should use an archive script or dedicated backup tool to upload WAL to separate storage, verify checksums, and alert on archive lag. `archive_command` is deemed successful only when returning exit code 0; otherwise PostgreSQL retries. WAL archives contain nearly all database changes and must be protected just like production data.
 
-### PITR tới một thời điểm
+### PITR to a Specific Timestamp
 
-Khi restore base backup, PostgreSQL replay WAL cho đến recovery target đã cấu hình. Ví dụ cấu hình minh họa trong `postgresql.conf` của instance phục hồi:
+When restoring a base backup, PostgreSQL replays WAL until the configured recovery target. Illustrative configuration in `postgresql.conf` of the recovery instance:
 
 ```ini
 restore_command = 'cp /secure-wal-archive/%f %p'
@@ -179,54 +179,54 @@ recovery_target_time = '2026-11-30 10:42:15+07'
 recovery_target_action = 'promote'
 ```
 
-Với PostgreSQL 12 trở lên, tạo file `recovery.signal` trong data directory của instance phục hồi để yêu cầu server chạy archive recovery. Ví dụ trên chỉ minh họa cấu hình; cần chuẩn bị `restore_command` trỏ tới WAL archive đầy đủ, đặt đúng `recovery.signal`, xác nhận `recovery_target_time` theo timezone mong muốn và khởi động instance từ base backup đã khôi phục. Không thêm `standby.signal` cho quy trình PITR độc lập.
+On PostgreSQL 12 and later, create a `recovery.signal` file in the recovery instance's data directory to instruct the server to perform archive recovery. This example illustrates configuration only; prepare a `restore_command` pointing to a complete WAL archive, place `recovery.signal` properly, confirm `recovery_target_time` in the desired timezone, and start the instance from the restored base backup. Do not add `standby.signal` for standalone PITR workflows.
 
-Tùy chọn `--write-recovery-conf` của `pg_basebackup` tạo cấu hình để chạy standby/streaming replication. Nó không phải bước kích hoạt PITR tới một thời điểm; chỉ dùng khi mục tiêu là dựng standby theo hướng dẫn replication.
+The `--write-recovery-conf` option of `pg_basebackup` generates config for standby/streaming replication. It is not the step to activate point-in-time PITR; use it only when building a standby per replication docs.
 
-Tùy phiên bản PostgreSQL, các tham số recovery được đặt trong cấu hình phục hồi và instance phải khởi động ở chế độ recovery theo quy trình của phiên bản đó. Không chép nguyên cấu hình này vào primary production đang chạy. Tham khảo [Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html).
+Depending on the PostgreSQL version, recovery parameters go in the recovery config and the instance starts in recovery mode per that version's procedures. Never copy these settings directly onto a running production primary. See [Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html).
 
-PITR hữu ích khi:
+PITR is valuable when:
 
-- Một migration làm hỏng dữ liệu sau thời điểm backup.
-- Người vận hành vô tình xóa hoặc cập nhật nhầm records.
-- Một plugin ghi dữ liệu sai hàng loạt.
-- Cần dựng một môi trường điều tra tại thời điểm trước sự cố.
+- A migration corrupts data after the last backup.
+- An operator accidentally deletes or updates wrong records.
+- A plugin writes corrupted records in bulk.
+- An investigation environment must be spun up at a pre-incident timestamp.
 
-Nếu WAL archive thiếu một segment bắt buộc hoặc bị hỏng, quá trình recovery có thể dừng trước target. Cần giám sát khoảng trống WAL, archive lag và khả năng đọc các segment.
+If a WAL archive misses a required segment or is corrupted, recovery may halt before reaching the target. Monitor WAL gaps, archive lag, and segment readability.
 
-## 5. Backup nhiều logical database theo plugin
+## 5. Backing Up Multiple Per-Plugin Logical Databases
 
-Backstage mặc định có logical database riêng theo `pluginId`, ví dụ `backstage_plugin_catalog`, `backstage_plugin_search` và `backstage_plugin_scaffolder`. Chúng có thể cùng nằm trên một PostgreSQL cluster, nhưng schema và migration thuộc từng plugin. Xem [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/).
+Backstage defaults to separate logical databases per `pluginId`, such as `backstage_plugin_catalog`, `backstage_plugin_search`, and `backstage_plugin_scaffolder`. They may share a PostgreSQL cluster while schemas and migrations remain owned by each plugin. See [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/).
 
-Khi backup theo từng database:
+When backing up per database:
 
-1. Lập danh sách `pluginId`, tên database thực tế và owner.
-2. Ghi lại PostgreSQL major version, extensions, roles và tablespaces cần thiết.
-3. Backup từng database theo lịch của nhóm dữ liệu.
-4. Backup globals/roles và cấu hình kết nối riêng.
-5. Lưu manifest gồm tên database, timestamp, phiên bản, kích thước, checksum và kết quả.
-6. Restore các database liên quan về một mốc thời gian nhất quán khi cần phục hồi toàn portal.
+1. Maintain an inventory of `pluginId`, actual database name, and owner.
+2. Record PostgreSQL major version, extensions, roles, and required tablespaces.
+3. Back up each database on the schedule matching its data category.
+4. Back up globals/roles and custom connection settings.
+5. Store a manifest recording database name, timestamp, version, size, checksum, and outcome.
+6. Restore related databases to a consistent point in time when recovering the full portal.
 
-### Tính nhất quán giữa nhiều database
+### Consistency Across Multiple Databases
 
-Mỗi lần chạy `pg_dump` trên một database là một snapshot nhất quán của database đó. Nếu dump `catalog` lúc 01:00 và `release` lúc 01:20, hai file có thể phản ánh hai thời điểm khác nhau. Với kiến trúc Backstage đúng ranh giới plugin, database plugin không nên phụ thuộc trực tiếp vào schema database khác; tuy nhiên, dữ liệu tham chiếu giữa các plugin vẫn có thể tạm thời không khớp sau restore.
+Each `pg_dump` run against a database yields a consistent snapshot of that database. Dumping `catalog` at 01:00 and `release` at 01:20 produces files reflecting two different points in time. In Backstage architectures respecting plugin boundaries, one plugin database should not directly depend on another's schema; nevertheless, cross-plugin references may temporarily diverge after restore.
 
-Nếu cần phục hồi toàn bộ Backstage về một mốc chung:
+When restoring all of Backstage to a unified point in time:
 
-- Ưu tiên physical backup/PITR cấp cluster để các database được replay theo cùng WAL timeline.
-- Nếu dùng logical dump riêng lẻ, lập cửa sổ backup có kiểm soát, ghi timestamp rõ ràng và chấp nhận/giải quyết sai lệch bằng reconciliation.
-- Sau restore, chạy các quy trình ingest/reconciliation của Catalog, Search và plugin liên quan.
+- Prefer cluster-level physical backups/PITR so all databases replay along the same WAL timeline.
+- If using individual logical dumps, use a controlled backup window, log explicit timestamps, and accept/resolve skew via reconciliation.
+- Post-restore, run Catalog, Search, and relevant plugin ingestion/reconciliation workflows.
 
-Không coi việc restore thành công từng file dump là bằng chứng toàn bộ portal đã nhất quán.
+Do not treat successful restoration of individual dump files as proof the entire portal is consistent.
 
-## 6. Sao lưu TechDocs source và generated site
+## 6. Backing Up TechDocs Sources and Generated Sites
 
-TechDocs có hai loại nội dung cần phân biệt:
+TechDocs involves two distinct content types:
 
-1. **Source documentation:** Markdown, `mkdocs.yml`, hình ảnh và cấu hình docs nằm trong repository SCM.
-2. **Generated documentation site:** static HTML/CSS/JS/assets do TechDocs build và publish.
+1. **Source documentation:** Markdown, `mkdocs.yml`, images, and docs config living in SCM repositories.
+2. **Generated documentation site:** static HTML/CSS/JS/assets built and published by TechDocs.
 
-TechDocs hỗ trợ publisher local filesystem, Google Cloud Storage, AWS S3 và Azure Blob Storage. Với cấu hình `builder: external`, TechDocs backend chỉ fetch site đã được CI/CD build và publish; đây là mô hình được khuyến nghị trong tài liệu TechDocs. Với `builder: local`, backend build và publish khi trang docs được mở. Xem [TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) và [Getting Started](https://backstage.io/docs/features/techdocs/getting-started/).
+TechDocs supports local filesystem, Google Cloud Storage, AWS S3, and Azure Blob Storage publishers. With `builder: external`, the TechDocs backend solely fetches sites already built and published by CI/CD; this is the recommended model in TechDocs documentation. With `builder: local`, the backend builds and publishes when a docs page is opened. See [TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) and [Getting Started](https://backstage.io/docs/features/techdocs/getting-started/).
 
 ```mermaid
 flowchart LR
@@ -241,23 +241,23 @@ flowchart LR
   BE -->|"fetch generated files"| PUB
 ```
 
-### Source trong SCM
+### Sources in SCM
 
-Source docs nên được bảo vệ như source code:
+Source docs should be protected like source code:
 
-- Bật branch protection và yêu cầu review cho thay đổi quan trọng.
-- Bảo vệ release tag và commit history.
-- Dùng SCM backup/replication hoặc mirror theo chính sách tổ chức.
-- Giữ lại assets, plugin MkDocs và dependency lockfile.
-- Lưu phiên bản `techdocs-container`, Python/MkDocs và pipeline build để có thể tái tạo site.
+- Enable branch protection and require reviews for critical changes.
+- Protect release tags and commit history.
+- Use SCM backups/replication or mirrors per organizational policy.
+- Retain assets, MkDocs plugins, and dependency lockfiles.
+- Record `techdocs-container`, Python/MkDocs, and build pipeline versions so sites remain reproducible.
 
-Nếu source repository còn nguyên, generated site có thể được dựng lại. Tuy nhiên, build có thể thay đổi theo phiên bản toolchain, plugin hoặc dependency. Giữ lại artifact đã publish giúp khôi phục đúng nội dung đã hiển thị tại thời điểm sự cố.
+If source repositories remain intact, generated sites can be rebuilt. However, builds may vary across toolchain, plugin, or dependency versions. Retaining published artifacts lets you restore the exact content displayed before an incident.
 
-### Local publisher
+### Local Publisher
 
-Local publisher lưu site trên filesystem của TechDocs backend, mặc định dưới thư mục `static` của plugin hoặc path được cấu hình bằng `techdocs.publisher.local.publishDirectory`. Trong production nhiều backend replicas, local disk của một replica không tự động đồng bộ với replica khác. Cần persistent volume dùng chung hoặc backup/restore volume theo đúng topology.
+The local publisher stores sites on the TechDocs backend's filesystem, defaulting to the plugin's `static` directory or the path set by `techdocs.publisher.local.publishDirectory`. In multi-replica production backends, one replica's local disk does not auto-sync with others. A shared persistent volume or topology-appropriate volume backup/restore is required.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 techdocs:
@@ -268,11 +268,11 @@ techdocs:
       publishDirectory: /var/lib/backstage/techdocs
 ```
 
-Backup directory này bằng snapshot filesystem hoặc backup agent phù hợp. Khi restore, giữ quyền sở hữu file, permissions, dung lượng và mount path giống cấu hình runtime.
+Back up this directory via filesystem snapshots or an appropriate backup agent. When restoring, preserve file ownership, permissions, capacity, and mount paths matching runtime configuration.
 
-### AWS S3 publisher
+### AWS S3 Publisher
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 techdocs:
@@ -285,19 +285,19 @@ techdocs:
       sse: aws:kms
 ```
 
-Với S3:
+For S3:
 
-- Bật bucket versioning để có thể khôi phục object bị ghi đè hoặc xóa nhầm.
-- Dùng lifecycle policy để quản lý noncurrent versions và chi phí.
-- Cân nhắc Object Lock/retention khi cần bảo vệ backup khỏi thao tác xóa hoặc ransomware.
-- Dùng IAM role tối thiểu cần thiết cho TechDocs publisher; tách quyền đọc, ghi, backup và quản trị bucket.
-- Có thể dùng replication sang account/region khác theo yêu cầu DR.
+- Enable bucket versioning to recover overwritten or accidentally deleted objects.
+- Use lifecycle policies to manage noncurrent versions and storage costs.
+- Consider Object Lock/retention when protecting backups from deletion or ransomware.
+- Use least-privilege IAM roles for the TechDocs publisher; separate read, write, backup, and bucket admin roles.
+- Optionally replicate to another account/region per DR requirements.
 
-S3 Versioning lưu các version của object; khi xóa object, delete marker có thể trở thành version hiện tại, còn version cũ vẫn có thể phục hồi. Versioning không thay thế backup bucket/account và không tự bảo vệ trước mọi hành động xóa bucket. Xem [S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html) và [S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html).
+S3 Versioning retains object versions; when an object is deleted, a delete marker becomes the current version while older versions remain recoverable. Versioning does not replace cross-bucket/account backups and does not automatically protect against all bucket deletion actions. See [S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html) and [S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html).
 
-### Google Cloud Storage publisher
+### Google Cloud Storage Publisher
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 techdocs:
@@ -309,11 +309,11 @@ techdocs:
       bucketRootPath: /docs
 ```
 
-Với GCS, đánh giá soft delete, Object Versioning, retention policy/bucket lock và Object Lifecycle Management. Object Versioning giữ noncurrent versions khi object bị thay thế hoặc xóa; soft delete bảo vệ object bị xóa trong retention period. Cần có lifecycle policy để kiểm soát chi phí lưu nhiều phiên bản. Xem [Cloud Storage Object Versioning](https://cloud.google.com/storage/docs/object-versioning) và [Data Protection, Backup, and Recovery](https://cloud.google.com/storage/docs/protection-backup-recovery-overview).
+For GCS, evaluate soft delete, Object Versioning, retention policies/bucket lock, and Object Lifecycle Management. Object Versioning keeps noncurrent versions when objects are replaced or deleted; soft delete protects deleted objects within the retention window. Lifecycle policies are necessary to control multi-version storage costs. See [Cloud Storage Object Versioning](https://cloud.google.com/storage/docs/object-versioning) and [Data Protection, Backup, and Recovery](https://cloud.google.com/storage/docs/protection-backup-recovery-overview).
 
-### Azure Blob Storage publisher
+### Azure Blob Storage Publisher
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 techdocs:
@@ -324,237 +324,237 @@ techdocs:
       containerName: backstage-techdocs
 ```
 
-Với Azure Blob Storage, cân nhắc blob versioning, blob soft delete, container soft delete và point-in-time restore. PITR cho block blobs yêu cầu bật versioning, soft delete và change feed; có giới hạn theo loại storage account, tier và hierarchical namespace. Kiểm tra đúng giới hạn của account trước khi dựa vào PITR trong runbook. Xem [Point-in-time restore for block blobs](https://learn.microsoft.com/en-us/azure/storage/blobs/point-in-time-restore-overview) và [Soft delete for blobs](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview).
+For Azure Blob Storage, consider blob versioning, blob soft delete, container soft delete, and point-in-time restore. PITR for block blobs requires versioning, soft delete, and change feed enabled; limitations apply by storage account type, tier, and hierarchical namespace. Verify exact account limitations before relying on PITR in runbooks. See [Point-in-time restore for block blobs](https://learn.microsoft.com/en-us/azure/storage/blobs/point-in-time-restore-overview) and [Soft delete for blobs](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview).
 
-## 7. Chính sách retention và bảo vệ backup
+## 7. Retention Policies and Backup Protection
 
-Một bản backup chỉ hữu ích khi tồn tại đủ lâu, có thể truy cập khi cần và không bị thay đổi cùng lúc với dữ liệu production.
+A backup is useful only if it persists long enough, remains accessible when needed, and cannot be altered alongside production data.
 
-Một chính sách minh họa:
+Illustrative policy:
 
-| Loại bản backup | Lịch | Retention ví dụ | Vị trí |
+| Backup Type | Schedule | Example Retention | Location |
 | --- | --- | --- | --- |
-| PostgreSQL logical dump | Mỗi ngày | 30 ngày | Backup object storage |
-| PostgreSQL physical base backup | Mỗi tuần | 8 tuần | Storage tách biệt khỏi cluster |
-| WAL archive | Liên tục | 14–35 ngày hoặc theo PITR target | Storage riêng, có lifecycle |
-| TechDocs site snapshot | Mỗi ngày hoặc sau release | 30–90 ngày | Bucket có versioning |
-| SCM mirror | Theo lịch và sau release | Theo chính sách source code | Account/region độc lập |
-| App config/runbook | Mỗi lần merge | Theo retention của Git | Repository có bảo vệ branch |
+| PostgreSQL logical dump | Daily | 30 days | Backup object storage |
+| PostgreSQL physical base backup | Weekly | 8 weeks | Storage isolated from cluster |
+| WAL archive | Continuous | 14–35 days or per PITR target | Separate storage with lifecycle |
+| TechDocs site snapshot | Daily or post-release | 30–90 days | Versioned bucket |
+| SCM mirror | Scheduled and post-release | Per source code policy | Independent account/region |
+| App config/runbooks | On every merge | Per Git retention | Branch-protected repository |
 
-Các khoảng thời gian chỉ là ví dụ để thảo luận; retention thực tế phải dựa trên RPO/RTO, quy định lưu trữ, dung lượng và chi phí.
+These intervals are discussion examples; real retention must reflect RPO/RTO, compliance mandates, capacity, and cost.
 
-### Bảo vệ bản backup
+### Protecting Backups
 
-- Mã hóa khi truyền và khi lưu.
-- Quản lý encryption key độc lập với dữ liệu backup; kiểm thử khả năng lấy lại key khi DR.
-- Dùng IAM/ACL least privilege và tách quyền xóa khỏi quyền tạo backup.
-- Dùng immutable retention hoặc Object Lock khi có yêu cầu chống xóa.
-- Giữ ít nhất một bản sao ở account, project hoặc region khác nếu mô hình đe dọa yêu cầu.
-- Giám sát backup job, WAL lag, object replication lag, dung lượng và lỗi lifecycle.
-- Không đặt bản backup duy nhất trên cùng disk hoặc cùng account quản trị với dữ liệu production.
-- Không ghi credentials hoặc secret vào tên file, manifest công khai hay log.
+- Encrypt in transit and at rest.
+- Manage encryption keys independently from backup data; test key retrieval during DR.
+- Enforce least-privilege IAM/ACLs and separate delete permissions from backup-creation permissions.
+- Use immutable retention or Object Lock where deletion protection is required.
+- Maintain at least one copy in a different account, project, or region if your threat model warrants it.
+- Monitor backup jobs, WAL lag, object replication lag, storage capacity, and lifecycle errors.
+- Never place the sole backup on the same disk or admin account as production data.
+- Never expose credentials or secrets in filenames, public manifests, or logs.
 
-Versioning và replication có thể sao chép cả dữ liệu bị xóa hoặc mã hóa sai nếu không có retention/immutability phù hợp. Vì vậy, phải thử kịch bản xóa nhầm, overwrite và mất quyền truy cập, không chỉ kiểm tra object có xuất hiện ở vùng thứ hai.
+Versioning and replication can propagate accidental deletions or corrupted encryption if retention/immutability protections are missing. Therefore, test accidental deletion, overwrite, and access-loss scenarios—do not just verify objects appear in a secondary region.
 
-## 8. Quy trình restore PostgreSQL
+## 8. PostgreSQL Restore Procedures
 
-Khôi phục database production là thao tác có ảnh hưởng lớn. Thực hiện trong cửa sổ thay đổi được phê duyệt, dùng môi trường đích cô lập trước và kiểm tra backup trước khi chuyển traffic.
+Restoring a production database is a high-impact operation. Perform it during an approved change window, restore into an isolated target environment first, and verify the backup before shifting traffic.
 
-### Restore một logical database
+### Restoring a Single Logical Database
 
-1. Xác định plugin ID, database name và thời điểm backup.
-2. Kiểm tra checksum, manifest và log của backup job.
-3. Tạo database đích mới bằng đúng encoding, locale, owner và extension cần thiết.
-4. Restore vào database mới bằng `pg_restore`.
-5. Chạy kiểm tra row count, schema, index và truy vấn nghiệp vụ.
-6. Chạy plugin version tương thích với schema đã restore.
-7. Kiểm tra log, migration state và API.
-8. Chỉ chuyển traffic sau khi owner dữ liệu xác nhận.
+1. Identify plugin ID, database name, and backup timestamp.
+2. Verify checksums, manifest, and backup job logs.
+3. Create a fresh target database with matching encoding, locale, owner, and required extensions.
+4. Restore into the fresh database via `pg_restore`.
+5. Validate row counts, schema, indexes, and business queries.
+6. Run a plugin version compatible with the restored schema.
+7. Check logs, migration state, and APIs.
+8. Shift traffic only after data owners sign off.
 
-Không chạy `pg_restore --clean` vào database production đang có dữ liệu nếu chưa xác định chính xác object bị xóa và tác động của việc ghi đè.
+Never run `pg_restore --clean` against a live production database without confirming exact dropped objects and overwrite impact.
 
-### Restore toàn PostgreSQL cluster từ physical backup
+### Restoring an Entire PostgreSQL Cluster from Physical Backup
 
-1. Dừng hoặc cô lập instance đích.
-2. Khôi phục base backup vào data directory mới, đảm bảo owner/permissions và tablespace mapping đúng.
-3. Cung cấp đầy đủ WAL archive cùng `restore_command`.
-4. Cấu hình recovery target time/timeline nếu cần PITR.
-5. Khởi động instance trong recovery mode và theo dõi log cho đến khi recovery hoàn tất.
-6. Xác minh database, roles, extensions, tablespaces và các plugin database.
-7. Chạy kiểm tra ứng dụng trước khi mở traffic.
+1. Stop or isolate the target instance.
+2. Restore the base backup into a new data directory, verifying ownership/permissions and tablespace mappings.
+3. Provide complete WAL archives along with `restore_command`.
+4. Configure recovery target time/timeline if PITR is required.
+5. Boot the instance in recovery mode and tail logs until recovery finishes.
+6. Verify databases, roles, extensions, tablespaces, and plugin databases.
+7. Run application checks before opening traffic.
 
-Luôn giữ nguyên bản backup gốc và khôi phục vào thư mục mới. Không thử recovery bằng cách ghi đè lên data directory duy nhất còn lại.
+Always preserve the original backup untouched and restore into a new directory. Never attempt recovery by overwriting the sole remaining data directory.
 
-## 9. Quy trình restore TechDocs
+## 9. TechDocs Restore Procedures
 
-### Khôi phục từ object version
+### Restoring from Object Versions
 
-Với S3/GCS/Azure, xác định object path và version/generation cần khôi phục. Copy/promote phiên bản đúng thành object hiện tại theo quy trình của nhà cung cấp. Kiểm tra:
+On S3/GCS/Azure, identify the target object paths and version/generation IDs to restore. Copy or promote the valid version as the current object following provider procedures. Verify:
 
-- Đúng bucket/container và root path.
-- Đúng entity namespace/name hoặc đường dẫn site.
-- Các file `index.html`, assets, search index và metadata liên quan có cùng release.
-- IAM permission cho TechDocs backend có thể đọc các object được phục hồi.
-- Không trộn file từ nhiều lần publish khác nhau thành một site không nhất quán.
+- Correct bucket/container and root path.
+- Correct entity namespace/name or site path.
+- `index.html`, assets, search index, and related metadata files belong to the same release.
+- TechDocs backend IAM permissions allow reading restored objects.
+- Files from different publish runs are not mixed into an inconsistent site.
 
-### Khôi phục local publisher
+### Restoring Local Publisher
 
-1. Tạm dừng publish hoặc cô lập TechDocs backend để tránh ghi đè trong lúc restore.
-2. Restore snapshot/backup vào một directory staging.
-3. Kiểm tra số lượng file, dung lượng, permissions và các site cần thiết.
-4. Đổi mount/symlink hoặc publish directory theo quy trình triển khai đã kiểm thử.
-5. Khởi động lại backend và kiểm tra trang TechDocs bằng entity mẫu.
+1. Pause publishing or isolate the TechDocs backend to avoid overwrites during restore.
+2. Restore the snapshot/backup into a staging directory.
+3. Verify file counts, size, permissions, and required sites.
+4. Swap mount/symlink or publish directory following tested deployment procedures.
+5. Restart the backend and verify TechDocs pages using sample entities.
 
-### Rebuild từ source
+### Rebuilding from Source
 
-Nếu generated site không có backup nhưng SCM source còn nguyên:
+If generated sites lack backups while SCM sources are intact:
 
-1. Xác định commit/tag cuối cùng đã publish thành công.
-2. Checkout đúng source và `mkdocs.yml`.
-3. Dùng đúng `techdocs-container`, Python/MkDocs và plugin versions đã được kiểm thử.
-4. Chạy build trong CI/CD.
-5. Publish vào staging prefix/bucket path.
-6. Kiểm tra site và chỉ promote khi smoke test đạt.
+1. Identify the last successfully published commit/tag.
+2. Check out the exact source and `mkdocs.yml`.
+3. Use the tested `techdocs-container`, Python/MkDocs, and plugin versions.
+4. Run the build in CI/CD.
+5. Publish to a staging prefix/bucket path.
+6. Inspect the site and promote only after smoke tests pass.
 
-Không build trực tiếp đè lên site đang phục vụ nếu chưa có rollback path.
+Do not build directly over a live serving site without a rollback path.
 
-## 10. Khôi phục toàn bộ Backstage portal
+## 10. Restoring the Entire Backstage Portal
 
-Một DR runbook cho toàn portal nên phục hồi theo thứ tự phụ thuộc:
+A full-portal DR runbook should recover in dependency order:
 
-1. **Hạ tầng:** PostgreSQL, object storage, network, DNS, secret manager, identity provider và key management.
-2. **Cấu hình:** Backstage app config, plugin packages, backend deployment manifests và version tương ứng với backup.
-3. **Database:** restore PostgreSQL cluster hoặc logical databases cùng mốc thời gian.
-4. **TechDocs:** khôi phục publisher storage hoặc rebuild từ SCM source.
-5. **Backend services:** khởi động backend plugin, kiểm tra database migration và external integration.
-6. **Catalog:** kiểm tra entity ingestion, owner, relations và location processing.
-7. **Search:** kiểm tra index; rebuild nếu index thiếu hoặc không nhất quán.
-8. **Frontend:** kiểm tra Catalog page, TechDocs, Scaffolder và các plugin tích hợp.
-9. **Traffic:** mở traffic dần sau khi smoke test và owner nghiệp vụ xác nhận.
+1. **Infrastructure:** PostgreSQL, object storage, networking, DNS, secret manager, identity provider, and key management.
+2. **Configuration:** Backstage app config, plugin packages, backend deployment manifests, and versions matching the backup.
+3. **Databases:** restore the PostgreSQL cluster or logical databases to a consistent timestamp.
+4. **TechDocs:** restore publisher storage or rebuild from SCM sources.
+5. **Backend services:** boot backend plugins, verify database migrations and external integrations.
+6. **Catalog:** verify entity ingestion, owners, relations, and location processing.
+7. **Search:** verify indexes; rebuild if missing or inconsistent.
+8. **Frontend:** test Catalog pages, TechDocs, Scaffolder, and integrated plugins.
+9. **Traffic:** gradually reopen traffic after smoke tests and business owners confirm.
 
-Nếu restore database từ một thời điểm cũ nhưng TechDocs bucket giữ site mới hơn, portal có thể hiển thị Catalog entity cũ cùng tài liệu mới. Quyết định restore object storage về cùng mốc hay giữ site mới hơn phải dựa trên yêu cầu nhất quán nghiệp vụ.
+If you restore the database to an older timestamp while the TechDocs bucket holds newer sites, the portal may display older Catalog entities alongside newer docs. Whether to restore object storage to the matching timestamp or keep newer sites depends on business consistency needs.
 
-## 11. Kiểm tra tính toàn vẹn và restore drill
+## 11. Integrity Verification and Restore Drills
 
-Backup job thành công chỉ chứng minh công cụ đã tạo artifact. Restore drill mới chứng minh artifact có thể sử dụng.
+A passing backup job proves only that the tool produced an artifact. A restore drill proves the artifact is usable.
 
-### Kiểm tra mỗi lần backup
+### Checks After Every Backup
 
-- Exit code của command/job.
-- Backup size và thay đổi bất thường so với baseline.
-- Checksum hoặc manifest verification.
-- Database/plugin ID và timestamp.
-- WAL archive continuity và archive lag.
-- Object count, size và replication status.
-- Encryption và access policy.
-- Retention/lifecycle không xóa nhầm bản cần giữ.
+- Command/job exit code.
+- Backup size and anomalous deviations from baseline.
+- Checksum or manifest verification.
+- Database/plugin ID and timestamp.
+- WAL archive continuity and archive lag.
+- Object counts, sizes, and replication status.
+- Encryption and access policies.
+- Retention/lifecycle rules not prematurely deleting retained backups.
 
-### Kiểm tra khi restore
+### Checks During Restore
 
-| Nhóm kiểm tra | Ví dụ xác nhận |
+| Check Group | Example Verification |
 | --- | --- |
-| PostgreSQL | Database mở được, migration state đúng, bảng/index tồn tại |
-| Catalog | Entity count hợp lý, owner và relations có thể truy vấn |
-| Scaffolder | Task history cần giữ được truy cập |
-| Custom plugin | Truy vấn release/deployment theo entity reference đúng |
-| TechDocs | Entity có docs mở được, assets và navigation tải đủ |
-| Security | Credentials, key và quyền truy cập hoạt động đúng |
-| Performance | API latency và thời gian tải docs nằm trong ngưỡng |
-| RPO/RTO | Điểm dữ liệu và thời gian phục hồi đạt mục tiêu |
+| PostgreSQL | Database opens, migration state is valid, tables/indexes exist |
+| Catalog | Entity counts make sense, owners and relations are queryable |
+| Scaffolder | Required task history is accessible |
+| Custom plugins | Release/deployment queries by entity reference return accurate data |
+| TechDocs | Entities with docs load properly with assets and navigation intact |
+| Security | Credentials, keys, and access permissions operate as expected |
+| Performance | API latency and docs load times meet thresholds |
+| RPO/RTO | Recovery data point and recovery duration meet targets |
 
-### Lịch restore drill
+### Restore Drill Cadence
 
-- Hàng tháng: restore một logical database vào môi trường test.
-- Hàng quý: phục hồi physical backup/PITR và một site TechDocs.
-- Mỗi lần đổi backup tooling hoặc encryption key: chạy test restore trước khi rollout.
-- Ít nhất mỗi năm hoặc theo yêu cầu DR: diễn tập phục hồi toàn portal trên hạ tầng thay thế.
+- Monthly: restore one logical database into a test environment.
+- Quarterly: recover a physical backup/PITR and one TechDocs site.
+- On every backup tooling or encryption key change: run a test restore before rollout.
+- At least annually or per DR mandate: rehearse full-portal recovery on alternate infrastructure.
 
-Ghi lại thời điểm bắt đầu, thời điểm sẵn sàng, điểm dữ liệu cuối cùng, lỗi gặp phải, bước thủ công và người xác nhận. Cập nhật runbook sau mỗi lần diễn tập.
+Log start time, ready time, last data timestamp, encountered errors, manual steps, and sign-off owner. Update the runbook after each drill.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `pg_dump` thành công nhưng database thiếu dữ liệu khác | Chỉ dump một database trong cluster | Kiểm tra danh sách plugin database và globals |
-| `pg_restore` báo thiếu role | Chưa restore globals hoặc role chưa được tạo | Restore roles/provisioning trước database |
-| Restore báo extension không tồn tại | Database đích thiếu extension/package tương ứng | Cài extension tương thích và tạo trước khi restore |
-| PITR dừng trước target | Thiếu WAL segment hoặc archive command thất bại | Kiểm tra WAL continuity, archive log và timeline |
-| Base backup không khởi động được | Sai data directory permissions, tablespace path hoặc WAL | Kiểm tra PostgreSQL log và manifest |
-| Backup file nhỏ bất thường | Dump bị lỗi, filter sai hoặc dữ liệu nguồn thay đổi | So sánh object list, row counts và exit code |
-| TechDocs site trả 404 sau restore | Sai bucket path, object prefix hoặc quyền đọc | Kiểm tra publisher config và entity TechDocs ref |
-| S3/GCS/Azure có object cũ nhưng portal hiển thị mới | Khôi phục sai version/generation hoặc cache | Kiểm tra object version, publisher path và cache |
-| Local TechDocs mất sau restart | Dữ liệu nằm trên ephemeral filesystem | Dùng persistent volume và backup volume |
-| Site chỉ có HTML nhưng thiếu ảnh/CSS | Chỉ restore một phần object | So sánh object inventory với manifest của lần publish |
-| Replication có đủ object nhưng không khôi phục được | Xóa/ghi đè đã replicate hoặc version không được giữ | Kiểm tra versioning, retention và immutable policy |
-| Backup có nhưng không giải mã được | Encryption key bị mất hoặc quyền KMS sai | Kiểm tra key backup, grants và quy trình key recovery |
-| Restore vượt RTO | Dữ liệu lớn, thiếu automation hoặc restore throughput thấp | Đo từng bước, tăng song song hợp lý và tối ưu runbook |
+| `pg_dump` succeeds yet other databases are missing | Only one database in the cluster was dumped | Check plugin database inventory and globals |
+| `pg_restore` reports missing roles | Globals not restored or roles not created yet | Restore roles/provisioning before database |
+| Restore reports missing extension | Target database lacks matching extension/package | Install compatible extension and create before restoring |
+| PITR stops before target | Missing WAL segment or failed archive command | Check WAL continuity, archive logs, and timeline |
+| Base backup fails to start | Wrong data directory permissions, tablespace path, or WAL | Check PostgreSQL logs and manifest |
+| Backup file abnormally small | Dump failed, wrong filter, or source data changed | Compare object list, row counts, and exit codes |
+| TechDocs site returns 404 post-restore | Wrong bucket path, object prefix, or read permissions | Check publisher config and entity TechDocs ref |
+| S3/GCS/Azure has old objects yet portal shows new | Restored wrong version/generation or cached | Check object version, publisher path, and caches |
+| Local TechDocs lost after restart | Data resided on ephemeral filesystem | Use persistent volume and volume backups |
+| Site has HTML but lacks images/CSS | Restored only partial objects | Compare object inventory against publish manifest |
+| Replica has objects yet cannot recover | Deletes/overwrites replicated or versions not retained | Check versioning, retention, and immutability policies |
+| Backup exists yet cannot decrypt | Encryption key lost or wrong KMS permissions | Check key backups, grants, and key recovery workflow |
+| Restore exceeds RTO | Large data, missing automation, or low restore throughput | Time each step, add controlled parallelism, optimize runbook |
 
-## 13. Checklist backup và DR production
+## 13. Production Backup and DR Checklist
 
-- [ ] Có inventory cho tất cả plugin databases và TechDocs publishers.
-- [ ] Có RPO/RTO được owner nghiệp vụ phê duyệt cho từng nhóm dữ liệu.
-- [ ] PostgreSQL có logical dump hoặc physical backup phù hợp với kích thước/tải.
-- [ ] Nếu cần PITR, có base backup và WAL archive liên tục.
-- [ ] Có backup roles, extensions, tablespaces, config và secret recovery plan.
-- [ ] Backup được mã hóa, checksum và lưu ngoài hạ tầng production.
-- [ ] TechDocs source SCM được bảo vệ và có lịch sử version.
-- [ ] TechDocs generated site có object versioning/backup hoặc rebuild pipeline đã kiểm thử.
-- [ ] Local publisher dùng persistent storage nếu cần dữ liệu bền vững.
-- [ ] Bucket/container có retention, lifecycle và quyền xóa tách biệt.
-- [ ] Có bản sao khác account/project/region khi yêu cầu DR.
-- [ ] Có runbook restore database, restore site và restore toàn portal.
-- [ ] Restore drill định kỳ và lưu bằng chứng kết quả.
-- [ ] Monitoring cảnh báo backup thất bại, WAL lag, replication lag và dung lượng.
-- [ ] Có người chịu trách nhiệm xác nhận dữ liệu và quyết định mở lại traffic.
+- [ ] Inventory exists for all plugin databases and TechDocs publishers.
+- [ ] Business-approved RPO/RTO targets exist for every data group.
+- [ ] PostgreSQL has logical dumps or physical backups suited to size/load.
+- [ ] Where PITR is required, base backups and continuous WAL archiving are active.
+- [ ] Backups cover roles, extensions, tablespaces, configs, and secret recovery plans.
+- [ ] Backups are encrypted, checksummed, and stored outside production infrastructure.
+- [ ] TechDocs SCM sources are protected with version history.
+- [ ] TechDocs generated sites have object versioning/backups or tested rebuild pipelines.
+- [ ] Local publishers use persistent storage when data durability is required.
+- [ ] Buckets/containers enforce retention, lifecycle rules, and separated delete privileges.
+- [ ] Cross-account/project/region copies exist when DR requires them.
+- [ ] Runbooks exist for restoring a database, a site, and the full portal.
+- [ ] Restore drills run regularly with evidence archived.
+- [ ] Monitoring alerts on backup failures, WAL lag, replication lag, and storage capacity.
+- [ ] Designated owner signs off on data validation and traffic reopening.
 
-## 14. Bài thực hành
+## 14. Practice Lab
 
-**Bối cảnh:** Backstage production dùng PostgreSQL cho Catalog, Scaffolder và custom Release plugin. TechDocs publisher dùng S3. Một thao tác migration lỗi làm mất một phần release records; cùng lúc một bản publish TechDocs ghi đè site của Component quan trọng.
+**Scenario:** Production Backstage uses PostgreSQL for Catalog, Scaffolder, and a custom Release plugin. The TechDocs publisher uses S3. A faulty migration wipes part of the release records; simultaneously, a TechDocs publish overwrites a critical Component's site.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập inventory các database và TechDocs bucket/path.
-2. Đề xuất RPO/RTO riêng cho Catalog, Scaffolder, Release và TechDocs.
-3. Tạo logical backup bằng `pg_dump -Fc` cho từng database; backup globals riêng.
-4. Thiết kế physical backup/WAL archiving nếu yêu cầu PITR thấp hơn lịch logical dump.
-5. Bật S3 Versioning và chính sách retention phù hợp; mô tả cách phục hồi object version cũ.
-6. Restore Release database vào database test và xác minh release records theo entity reference.
-7. Restore TechDocs site từ object version vào staging prefix.
-8. Kiểm tra Catalog entity, owner, Search result và TechDocs links sau restore.
-9. Đo thời gian phục hồi và điểm dữ liệu cuối cùng; so sánh với RPO/RTO.
-10. Viết runbook cho trường hợp chỉ mất một database, chỉ mất một site và mất toàn bộ portal.
-11. Mô phỏng mất quyền truy cập encryption key hoặc thiếu WAL segment; ghi nhận cách phát hiện và phương án xử lý.
+1. Inventory all databases and TechDocs buckets/paths.
+2. Propose individual RPO/RTO targets for Catalog, Scaffolder, Release, and TechDocs.
+3. Take logical backups via `pg_dump -Fc` per database; back up globals separately.
+4. Design physical backup/WAL archiving if PITR requirements are tighter than logical dump intervals.
+5. Enable S3 Versioning and appropriate retention policies; describe restoring older object versions.
+6. Restore the Release database into a test database and verify release records by entity reference.
+7. Restore the TechDocs site from object versions into a staging prefix.
+8. Verify Catalog entities, owners, Search results, and TechDocs links post-restore.
+9. Measure recovery time and latest data point; compare against RPO/RTO.
+10. Write runbooks covering losing a single database, losing a single site, and losing the full portal.
+11. Simulate losing encryption key access or missing a WAL segment; document detection and remediation.
 
-**Tiêu chí hoàn thành:** backup artifact có checksum/manifest; database restore được vào môi trường cô lập; TechDocs site phục hồi đúng version và đủ assets; quyền truy cập hoạt động; RPO/RTO được đo; runbook có thứ tự phụ thuộc và người xác nhận.
+**Completion criteria:** backup artifacts have checksums/manifests; database restores into an isolated environment; TechDocs site recovers exact version with complete assets; access permissions work; RPO/RTO are measured; runbook specifies dependency order and sign-off owner.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao cần phân biệt PostgreSQL logical backup và physical backup?
-2. `pg_dump` backup được bao nhiêu database trong một lần chạy?
-3. Khi nào cần backup global objects ngoài từng database?
-4. Vì sao `pg_dump` không thay thế PITR?
-5. Base backup và WAL archive phối hợp với nhau như thế nào?
-6. Vì sao phải backup các plugin database theo inventory và mốc thời gian rõ ràng?
-7. TechDocs source khác generated site ở điểm nào?
-8. `builder: external` thay đổi trách nhiệm build/publish của TechDocs backend như thế nào?
-9. S3 Versioning bảo vệ được trường hợp nào và không thay thế loại bảo vệ nào?
-10. Vì sao restore drill quan trọng hơn chỉ kiểm tra backup job exit code?
+1. Why distinguish PostgreSQL logical backups from physical backups?
+2. How many databases does `pg_dump` back up in a single run?
+3. When must global objects be backed up outside individual databases?
+4. Why does `pg_dump` not replace PITR?
+5. How do base backups and WAL archives work together?
+6. Why must plugin databases be backed up with clear inventories and timestamps?
+7. How does TechDocs source differ from a generated site?
+8. How does `builder: external` change the TechDocs backend's build/publish responsibilities?
+9. What scenarios does S3 Versioning protect against, and what protections does it not replace?
+10. Why is a restore drill more important than simply checking backup job exit codes?
 
-**Gợi ý:** logical backup lưu object database và có thể restore chọn lọc; physical backup lưu cluster/data files; `pg_dump` chỉ một database; roles/tablespaces là global objects; PITR cần base backup và WAL; mỗi plugin có logical database riêng; TechDocs source ở SCM, generated site ở publisher; external builder dùng CI/CD build/publish; S3 Versioning giữ object versions nhưng không thay thế backup bucket/account; restore drill chứng minh artifact dùng được và đo RTO/RPO thực tế.
+**Hints:** logical backups store database objects and allow selective restore; physical backups store cluster/data files; `pg_dump` covers one database; roles/tablespaces are global objects; PITR needs base backups and WAL; each plugin has its own logical database; TechDocs sources live in SCM while generated sites live in publisher storage; external builder delegates build/publish to CI/CD; S3 Versioning retains object versions but does not replace cross-bucket/account backups; restore drills prove artifacts work and measure actual RTO/RPO.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Database Service](https://backstage.io/docs/backend-system/core-services/database/) — database scope theo plugin, Knex client và migration.
-- [Backstage – Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/) — database mặc định và cấu hình riêng theo plugin.
-- [Backstage – TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) — builder và publisher configuration cho local, GCS, S3, Azure.
-- [Backstage – TechDocs Getting Started](https://backstage.io/docs/features/techdocs/getting-started/) — basic/external build strategy và local publisher.
-- [PostgreSQL – pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) — logical backup của một database.
-- [PostgreSQL – pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) — restore archive và selective/parallel restore.
-- [PostgreSQL – pg_basebackup](https://www.postgresql.org/docs/current/app-pgbasebackup.html) — physical base backup và WAL collection.
-- [PostgreSQL – Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html) — WAL archive và PITR.
-- [AWS S3 – Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html) — khôi phục object bị overwrite hoặc delete.
-- [AWS S3 – Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) — retention và legal hold cho object versions.
-- [Google Cloud Storage – Object Versioning](https://cloud.google.com/storage/docs/object-versioning) — noncurrent object versions và restore.
-- [Azure Blob Storage – Point-in-time restore](https://learn.microsoft.com/en-us/azure/storage/blobs/point-in-time-restore-overview) — điều kiện và giới hạn PITR.
+- [Backstage – Database Service](https://backstage.io/docs/backend-system/core-services/database/) — per-plugin database scope, Knex client, and migrations.
+- [Backstage – Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/) — default databases and per-plugin configurations.
+- [Backstage – TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) — builder and publisher configuration for local, GCS, S3, and Azure.
+- [Backstage – TechDocs Getting Started](https://backstage.io/docs/features/techdocs/getting-started/) — basic/external build strategies and local publisher.
+- [PostgreSQL – pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) — logical backup of a single database.
+- [PostgreSQL – pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) — archive restore and selective/parallel restore.
+- [PostgreSQL – pg_basebackup](https://www.postgresql.org/docs/current/app-pgbasebackup.html) — physical base backups and WAL collection.
+- [PostgreSQL – Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html) — WAL archiving and PITR.
+- [AWS S3 – Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html) — recovering overwritten or deleted objects.
+- [AWS S3 – Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) — retention and legal hold for object versions.
+- [Google Cloud Storage – Object Versioning](https://cloud.google.com/storage/docs/object-versioning) — noncurrent object versions and restore.
+- [Azure Blob Storage – Point-in-time restore](https://learn.microsoft.com/en-us/azure/storage/blobs/point-in-time-restore-overview) — PITR prerequisites and limits.
 
-Các lệnh PostgreSQL và cấu hình publisher trong bài là ví dụ để xây dựng runbook; cần điều chỉnh theo PostgreSQL major version, loại managed database, quyền thực tế và TechDocs release đang dùng. Backup chỉ được xem là đạt khi restore test thành công và dữ liệu phục hồi đáp ứng RPO/RTO đã thống nhất.
+PostgreSQL commands and publisher configurations in this lesson are examples for building runbooks; adjust them for your PostgreSQL major version, managed database service, actual permissions, and TechDocs release. A backup is considered verified only when test restores succeed and recovered data meets agreed RPO/RTO targets.

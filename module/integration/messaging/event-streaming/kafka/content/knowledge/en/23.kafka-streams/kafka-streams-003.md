@@ -1,18 +1,18 @@
-# StreamsBuilder, Serdes và cấu hình ứng dụng
+# StreamsBuilder, Serdes, and Application Configuration
 
-Kafka Streams là thư viện Java để xây dựng ứng dụng xử lý luồng dữ liệu trực tiếp từ Kafka. Ứng dụng mô tả các bước đọc, biến đổi, nhóm, tổng hợp và ghi dữ liệu bằng một topology. StreamsBuilder là điểm bắt đầu để khai báo topology bằng DSL; Serdes xác định cách chuyển key/value giữa byte trong Kafka và object Java; StreamsConfig cung cấp cấu hình để khởi chạy và vận hành ứng dụng.
+Kafka Streams is a Java library for building stream processing applications directly on top of Kafka. An application describes the steps to read, transform, group, aggregate, and write data using a topology. StreamsBuilder is the entry point for declaring a topology with the DSL; Serdes define how keys/values convert between bytes in Kafka and Java objects; StreamsConfig provides the configuration needed to launch and operate the application.
 
-Bài này xây dựng một ứng dụng tổng hợp đơn hàng: đọc event JSON từ topic orders.events, nhóm theo orderId, tính số event và tổng giá trị, lưu kết quả vào state store rồi ghi các bản cập nhật sang orders.summary. Qua ví dụ, người học sẽ hiểu cách chọn KStream/KTable, gắn Serde tại từng ranh giới, cấu hình application.id, broker, state directory, processing guarantee và quản lý lifecycle của KafkaStreams.
+This lesson builds an order aggregation application: reading JSON events from the orders.events topic, grouping by orderId, computing event count and total amount, storing results in a state store, and writing updates to orders.summary. Through this example, you will learn how to choose KStream/KTable, attach Serdes at each boundary, configure application.id, brokers, state directory, processing guarantees, and manage the KafkaStreams lifecycle.
 
-## 1. Ba thành phần cốt lõi
+## 1. Three Core Components
 
-| Thành phần | Vai trò | Câu hỏi nó giải quyết |
+| Component | Role | Question It Answers |
 |---|---|---|
-| StreamsBuilder | Khai báo nguồn, processor, state store và sink để tạo topology | Dữ liệu đi qua những bước nào? |
-| Serdes | Cung cấp serializer và deserializer cho key/value | Byte Kafka được chuyển thành kiểu Java nào và ngược lại? |
-| StreamsConfig | Cấu hình ứng dụng, consumer, producer, state và processing guarantee | Ứng dụng chạy với identity, broker và semantics nào? |
+| StreamsBuilder | Declares sources, processors, state stores, and sinks to build a topology | Which steps does the data pass through? |
+| Serdes | Provides serializers and deserializers for keys/values | Which Java types convert to and from Kafka bytes? |
+| StreamsConfig | Configures application, consumer, producer, state, and processing guarantees | With what identity, brokers, and semantics does the app run? |
 
-Ba thành phần kết hợp với nhau:
+How the three components fit together:
 
 ~~~mermaid
 flowchart TD
@@ -24,18 +24,18 @@ flowchart TD
     D --> G[Local state + changelog]
 ~~~
 
-StreamsBuilder chỉ mô tả cách xử lý. KafkaStreams mới khởi chạy topology, tạo consumer/producer nội bộ, tham gia consumer group, phân phối task và quản lý state store.
+StreamsBuilder only describes how to process data. KafkaStreams starts the topology, creates internal consumers/producers, joins the consumer group, distributes tasks, and manages state stores.
 
-## 2. Topology là gì?
+## 2. What Is a Topology?
 
-Topology là đồ thị xử lý gồm:
+A topology is a processing graph consisting of:
 
-- **Source:** đọc record từ một hoặc nhiều Kafka topic.
-- **Processor/operator:** filter, map, branch, group, aggregate, join hoặc transform record.
-- **State store:** lưu trạng thái cục bộ mà processor cần để tổng hợp hoặc tra cứu.
-- **Sink:** ghi kết quả sang Kafka topic.
+- **Source:** reads records from one or more Kafka topics.
+- **Processor/operator:** filters, maps, branches, groups, aggregates, joins, or transforms records.
+- **State store:** saves local state needed by processors for aggregations or lookups.
+- **Sink:** writes results to a Kafka topic.
 
-Ví dụ luồng tổng hợp đơn hàng:
+Example order aggregation flow:
 
 ~~~text
 orders.events
@@ -43,7 +43,7 @@ orders.events
      v
 KStream<String, OrderEvent>
      |
-  filter event hợp lệ
+  filter valid events
      |
   groupByKey(orderId)
      |
@@ -57,11 +57,11 @@ KStream<String, OrderEvent>
 orders.summary
 ~~~
 
-Topology có thể được kiểm tra trước khi start bằng builder.build() và topology.describe(). Việc mô tả topology giúp kiểm tra source, sink, processor và repartition topic trước khi triển khai.
+A topology can be inspected before startup via builder.build() and topology.describe(). Describing the topology lets you check sources, sinks, processors, and repartition topics prior to deployment.
 
-## 3. StreamsBuilder và các thao tác khai báo topology
+## 3. StreamsBuilder and Topology Declaration Operations
 
-Tạo builder:
+Create a builder:
 
 ~~~java
 import org.apache.kafka.streams.StreamsBuilder;
@@ -69,16 +69,16 @@ import org.apache.kafka.streams.StreamsBuilder;
 StreamsBuilder builder = new StreamsBuilder();
 ~~~
 
-Các API thường dùng:
+Commonly used APIs:
 
-| API | Kết quả | Khi dùng |
+| API | Result | When to Use |
 |---|---|---|
-| builder.stream(topic) | KStream<K,V> | Đọc event như một chuỗi record |
-| builder.table(topic) | KTable<K,V> | Đọc topic như changelog của bảng key/value |
-| builder.globalTable(topic) | GlobalKTable<K,V> | Sao chép toàn bộ bảng tham chiếu đến mỗi instance |
-| builder.build() | Topology | Hoàn tất đồ thị để khởi chạy |
+| builder.stream(topic) | KStream<K,V> | Reading events as a stream of records |
+| builder.table(topic) | KTable<K,V> | Reading a topic as a key/value table changelog |
+| builder.globalTable(topic) | GlobalKTable<K,V> | Replicating an entire reference table to every instance |
+| builder.build() | Topology | Finalizing the graph for execution |
 
-Nên dùng overload có Consumed.with(keySerde, valueSerde) để xác định rõ cách deserialize ngay tại source:
+Use the overload taking Consumed.with(keySerde, valueSerde) to explicitly define deserialization right at the source:
 
 ~~~java
 KStream<String, OrderEvent> events = builder.stream(
@@ -86,37 +86,37 @@ KStream<String, OrderEvent> events = builder.stream(
         Consumed.with(Serdes.String(), orderEventSerde));
 ~~~
 
-Khi source có nhiều kiểu dữ liệu, khai báo Serde ở từng source sẽ dễ đọc và ít gây nhầm lẫn hơn việc phụ thuộc hoàn toàn vào default Serdes của ứng dụng.
+When sources carry multiple data types, declaring Serdes per source is clearer and less error-prone than relying solely on application default Serdes.
 
-## 4. Phân biệt KStream, KTable và GlobalKTable
+## 4. Distinguishing KStream, KTable, and GlobalKTable
 
-KStream biểu diễn chuỗi sự kiện. Mỗi record được xem là một sự kiện độc lập; nhiều record có cùng key vẫn là nhiều sự kiện.
+KStream represents a stream of events. Each record is treated as an independent event; multiple records with the same key are still separate events.
 
-KTable biểu diễn trạng thái mới nhất theo key. Record mới cho một key cập nhật giá trị của key đó; record có value null thường được hiểu là tombstone để xóa key khỏi bảng.
+KTable represents the latest state per key. A new record for a key updates that key's value; a record with a null value is typically interpreted as a tombstone deleting the key from the table.
 
-GlobalKTable cũng biểu diễn bảng theo key nhưng được sao chép đầy đủ đến từng instance của ứng dụng. Nó tiện cho lookup/join với bảng tham chiếu nhỏ, đổi lại mỗi instance phải nhận toàn bộ dữ liệu của topic global table.
+GlobalKTable also represents a table by key, but is fully replicated to every instance of the application. It is convenient for lookups/joins against small reference tables, in exchange for every instance receiving all data from the global table topic.
 
-| Đặc điểm | KStream | KTable | GlobalKTable |
+| Characteristic | KStream | KTable | GlobalKTable |
 |---|---|---|---|
-| Mô hình | Event stream | Changelog/table theo key | Bảng đầy đủ trên mỗi instance |
-| Cùng key xuất hiện nhiều lần | Mỗi record là một event | Giá trị mới cập nhật giá trị trước | Giá trị mới cập nhật bảng cục bộ |
-| Phân phối dữ liệu | Theo partition | Theo partition | Mỗi instance nhận tất cả partition |
-| Dùng phổ biến | Filter, map, event processing | Aggregate, materialized state | Lookup/join với dữ liệu tham chiếu |
-| Chi phí state | Tùy topology | Có state store khi materialize | Bộ nhớ/state trên mỗi instance lớn hơn |
+| Model | Event stream | Keyed changelog/table | Full table on every instance |
+| Multiple records with same key | Each record is an event | New value updates previous value | New value updates local table |
+| Data distribution | By partition | By partition | Every instance receives all partitions |
+| Common uses | Filter, map, event processing | Aggregations, materialized state | Lookups/joins with reference data |
+| State cost | Depends on topology | Has state store when materialized | Larger memory/state footprint per instance |
 
-Không chọn KTable chỉ vì dữ liệu có key. Hãy chọn theo ý nghĩa: cần xử lý mọi lần phát sinh thì dùng KStream; cần biểu diễn trạng thái mới nhất theo key thì dùng KTable.
+Do not pick KTable merely because records have keys. Choose based on semantics: use KStream when processing every occurrence; use KTable when representing the latest state per key.
 
-## 5. Serde, Serializer và Deserializer
+## 5. Serde, Serializer, and Deserializer
 
-Kafka lưu key/value dưới dạng byte. Ứng dụng Java làm việc với object, vì vậy cần hai chiều chuyển đổi:
+Kafka stores keys/values as bytes. Java applications work with objects, so conversion in both directions is needed:
 
-- Serializer<T> chuyển object Java thành byte[] trước khi ghi Kafka.
-- Deserializer<T> chuyển byte[] thành object Java khi đọc Kafka.
-- Serde<T> đóng gói serializer và deserializer của cùng một kiểu dữ liệu.
+- Serializer<T> converts a Java object into byte[] before writing to Kafka.
+- Deserializer<T> converts byte[] into a Java object when reading from Kafka.
+- Serde<T> packages a serializer and deserializer for the same data type.
 
-Kafka cung cấp các Serdes dựng sẵn:
+Kafka provides built-in Serdes:
 
-| Serde | Kiểu Java |
+| Serde | Java Type |
 |---|---|
 | Serdes.String() | String |
 | Serdes.ByteArray() | byte[] |
@@ -128,11 +128,11 @@ Kafka cung cấp các Serdes dựng sẵn:
 | Serdes.Float() | Float |
 | Serdes.UUID() | UUID |
 
-Với kiểu nghiệp vụ như OrderEvent hoặc OrderSummary, cần Serde riêng. Không thể giả định Kafka Streams tự biết cách serialize Java record, POJO hoặc collection.
+For domain types such as OrderEvent or OrderSummary, a custom Serde is required. You cannot assume Kafka Streams knows how to serialize Java records, POJOs, or collections automatically.
 
-## 6. Default Serdes và Serde tường minh
+## 6. Default Serdes and Explicit Serdes
 
-Có thể khai báo Serde mặc định trong StreamsConfig:
+Default Serdes can be configured in StreamsConfig:
 
 ~~~java
 properties.put(
@@ -143,23 +143,23 @@ properties.put(
         Serdes.StringSerde.class);
 ~~~
 
-Default Serdes được dùng khi DSL không nhận được Serde tường minh ở một số thao tác. Nếu source chứa JSON thành object Java nhưng default value Serde vẫn là String, cần truyền Serde JSON tại Consumed, Grouped, Materialized hoặc Produced tương ứng.
+Default Serdes are used when the DSL does not receive an explicit Serde in certain operations. If a source parses JSON into Java objects while the default value Serde remains String, you must pass the JSON Serde via Consumed, Grouped, Materialized, or Produced accordingly.
 
-Các điểm gắn Serde thường gặp:
+Common places to attach Serdes:
 
-| DSL API | Tham số | Mục đích |
+| DSL API | Parameter | Purpose |
 |---|---|---|
 | Consumed.with(k, v) | Key/value Serde | Deserialize source topic |
 | Produced.with(k, v) | Key/value Serde | Serialize sink topic |
-| Grouped.with(k, v) | Key/value Serde | Serialize record khi group/repartition |
-| Materialized.with(k, v) | Key/value Serde | Lưu key/value trong state store |
+| Grouped.with(k, v) | Key/value Serde | Serialize records during grouping/repartitioning |
+| Materialized.with(k, v) | Key/value Serde | Store key/value in state store |
 | Repartitioned.with(k, v) | Key/value Serde | Serialize repartition topic |
 
-Nên truyền Serde tường minh tại các ranh giới quan trọng. Điều này đặc biệt cần thiết khi topology dùng nhiều kiểu value khác nhau.
+Pass explicit Serdes at critical boundaries. This is especially important when the topology handles multiple value types.
 
-## 7. Tạo JSON Serde cho kiểu nghiệp vụ
+## 7. Creating a JSON Serde for Domain Types
 
-Ví dụ dùng Jackson để chuyển object Java thành JSON bytes. Với Kafka Streams Java API, thêm dependency kafka-streams cùng phiên bản Kafka client mà dự án sử dụng. Ví dụ:
+Example using Jackson to convert Java objects to JSON bytes. For the Kafka Streams Java API, add the kafka-streams dependency matching the Kafka client version your project uses. Example:
 
 ~~~xml
 <dependency>
@@ -169,7 +169,7 @@ Ví dụ dùng Jackson để chuyển object Java thành JSON bytes. Với Kafka
 </dependency>
 ~~~
 
-Ví dụ record trong bài dùng Java record; chọn JDK 17 trở lên. Nếu dùng Spring Boot dependency management, để Boot quản lý phiên bản Kafka Streams tương thích thay vì ghim một version riêng. Jackson databind:
+The record examples here use Java records; select JDK 17 or newer. If using Spring Boot dependency management, let Boot manage the compatible Kafka Streams version instead of pinning a separate version. Jackson databind:
 
 ~~~xml
 <dependency>
@@ -179,7 +179,7 @@ Ví dụ record trong bài dùng Java record; chọn JDK 17 trở lên. Nếu d�
 </dependency>
 ~~~
 
-Định nghĩa event và kết quả tổng hợp:
+Define the event and aggregated summary:
 
 ~~~java
 package com.example.streams.model;
@@ -200,9 +200,9 @@ public record OrderSummary(
 }
 ~~~
 
-Trong Java, mỗi public top-level record nên nằm trong file riêng (OrderEvent.java và OrderSummary.java).
+In Java, each public top-level record should reside in its own file (OrderEvent.java and OrderSummary.java).
 
-JSON Serde dùng chung:
+Shared JSON Serde:
 
 ~~~java
 package com.example.streams.serde;
@@ -253,37 +253,37 @@ public final class JsonSerdes {
 }
 ~~~
 
-ObjectMapper được tạo một lần cho mỗi Serde và được tái sử dụng. Với kiểu dữ liệu có Instant, LocalDate hoặc LocalDateTime, đăng ký Jackson Java Time module và thống nhất định dạng thời gian giữa producer/consumer.
+ObjectMapper is created once per Serde and reused. For types containing Instant, LocalDate, or LocalDateTime, register the Jackson Java Time module and standardize time formatting between producers and consumers.
 
-JSON Serde ở ví dụ là cách học và phù hợp cho payload đơn giản. Trong hệ thống nhiều service, nên quản lý schema evolution có quy tắc (ví dụ schema version hoặc schema registry), xác định tương thích khi thêm/xóa field và xử lý payload không hợp lệ. Không dùng Java class name làm hợp đồng dữ liệu giữa các hệ thống độc lập.
+The JSON Serde in this example is for learning and suits simple payloads. In multi-service systems, manage schema evolution systematically (for example, schema versions or a schema registry), define compatibility rules when adding/removing fields, and handle invalid payloads. Do not use Java class names as the data contract across independent systems.
 
-## 8. Cấu hình StreamsConfig
+## 8. Configuring StreamsConfig
 
-StreamsConfig nhận một Properties chứa cấu hình Kafka Streams và một số cấu hình consumer/producer được chuyển tiếp. Các cấu hình quan trọng:
+StreamsConfig accepts a Properties object containing Kafka Streams settings along with forwarded consumer/producer properties. Important settings:
 
-| Property | Ý nghĩa | Gợi ý |
+| Property | Meaning | Recommendation |
 |---|---|---|
-| application.id | Identity của Kafka Streams application; cũng dùng làm consumer group ID và prefix cho internal topics | Ổn định cho cùng một ứng dụng logic |
-| bootstrap.servers | Địa chỉ broker để kết nối cluster | Dùng nhiều broker để tăng khả năng kết nối |
-| default.key.serde | Serde mặc định cho key | Serdes.StringSerde nếu key là String |
-| default.value.serde | Serde mặc định cho value | Chọn kiểu phổ biến hoặc cấu hình rõ tại từng node |
-| num.stream.threads | Số stream thread trong mỗi instance | Tăng theo CPU và số task có thể chạy |
-| state.dir | Thư mục local chứa state store và dữ liệu phục hồi | Thư mục bền vững, có dung lượng và quyền ghi |
-| processing.guarantee | Semantics xử lý at-least-once hoặc exactly-once v2 | Chọn theo yêu cầu và chi phí |
-| replication.factor | Replication factor của internal repartition/changelog topics | Production thường dùng từ 3 nếu cluster cho phép |
-| commit.interval.ms | Chu kỳ commit/flush theo cơ chế Streams | Cân bằng latency và overhead |
-| cache.max.bytes.buffering | Dung lượng cache record/state buffering trong các phiên bản hỗ trợ | Điều chỉnh theo memory và workload |
-| auto.offset.reset | Chính sách khi không có offset hợp lệ | earliest, latest hoặc none theo nghiệp vụ |
+| application.id | Identity of the Kafka Streams application; also used as consumer group ID and prefix for internal topics | Keep stable for the same logical application |
+| bootstrap.servers | Broker addresses to connect to the cluster | List multiple brokers for connection resilience |
+| default.key.serde | Default key Serde | Serdes.StringSerde if keys are Strings |
+| default.value.serde | Default value Serde | Choose a common type or configure explicitly per node |
+| num.stream.threads | Number of stream threads per instance | Scale with CPU and runnable task count |
+| state.dir | Local directory storing state stores and recovery data | Durable directory with sufficient space and write permissions |
+| processing.guarantee | Processing semantics: at-least-once or exactly-once v2 | Choose based on requirements and overhead |
+| replication.factor | Replication factor for internal repartition/changelog topics | Production typically uses 3 if the cluster allows |
+| commit.interval.ms | Commit/flush interval under the Streams mechanism | Balance latency and overhead |
+| cache.max.bytes.buffering | Record/state buffering cache capacity in supported versions | Tune according to memory and workload |
+| auto.offset.reset | Policy when no valid offset exists | earliest, latest, or none per business need |
 
-application.id là cấu hình đặc biệt quan trọng. Các instance của cùng một logical Streams application phải dùng cùng ID để chia sẻ task và state. Hai topology độc lập hoặc hai môi trường dev/prod cần ID khác nhau để không dùng chung consumer group và internal topics.
+application.id is especially critical. Instances of the same logical Streams application must share the same ID to share tasks and state. Two independent topologies or dev/prod environments need distinct IDs so they do not share consumer groups and internal topics.
 
-num.stream.threads là số luồng xử lý trong một instance, không phải số partition. Kafka Streams tạo task dựa trên partition của source topic và các repartition topic; số task có thể chạy song song là giới hạn thực tế của topology. Nếu cấu hình nhiều thread hơn số task có thể chạy, một số thread sẽ idle. Muốn tăng parallelism, cần xem số partition, topology và năng lực broker trước khi chỉ tăng thread.
+num.stream.threads is the number of processing threads in one instance, not the number of partitions. Kafka Streams creates tasks from source and repartition topic partitions; the number of concurrently runnable tasks is the practical topology limit. If you configure more threads than runnable tasks, some threads stay idle. To increase parallelism, examine partition counts, topology, and broker capacity before simply raising threads.
 
-cache.max.bytes.buffering có thể xuất hiện trong cấu hình của các phiên bản Kafka Streams cũ; ở phiên bản mới, kiểm tra tên property cache state store được hỗ trợ (ví dụ statestore.cache.max.bytes). Đối chiếu đúng version Kafka Streams thay vì sao chép property giữa các phiên bản.
+cache.max.bytes.buffering may appear in configurations of older Kafka Streams versions; in newer versions, check the supported state store cache property name (for example, statestore.cache.max.bytes). Verify against your exact Kafka Streams version rather than copying properties across versions.
 
-## 9. Cấu hình ứng dụng bằng Properties
+## 9. Configuring the Application with Properties
 
-Ví dụ cấu hình cho lab một broker:
+Example configuration for a single-broker lab:
 
 ~~~java
 Properties properties = new Properties();
@@ -303,13 +303,13 @@ properties.put(StreamsConfig.COMMIT_INTERVAL_MS_CONFIG, 1000);
 properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 ~~~
 
-replication.factor = 1 chỉ phù hợp cho lab một broker. Trong cluster production, cấu hình replication factor của internal topics phù hợp với số broker và durability policy. Với EXACTLY_ONCE_V2, broker cũng cần hỗ trợ transaction và internal transaction/offset topics phải có replication/min ISR tương ứng.
+replication.factor = 1 is suitable only for a single-broker lab. In a production cluster, configure internal topic replication factors appropriate to broker count and durability policy. With EXACTLY_ONCE_V2, brokers must also support transactions and internal transaction/offset topics must have corresponding replication/min ISR settings.
 
-state.dir là local path của từng instance, không phải thư mục dùng chung giữa các máy. Không để hai KafkaStreams instance chạy đồng thời dùng cùng một state directory. Nếu instance bị thay thế, Kafka Streams có thể khôi phục state từ changelog topic; local disk tốt giúp khôi phục nhanh hơn.
+state.dir is a local path per instance, not a shared folder across machines. Do not allow two concurrent KafkaStreams instances to use the same state directory. If an instance is replaced, Kafka Streams can restore state from the changelog topic; fast local disks speed up restoration.
 
-## 10. Cấu hình bằng application.properties
+## 10. Configuring with application.properties
 
-Có thể lưu cấu hình cơ bản trong file properties:
+Basic settings can be stored in a properties file:
 
 ~~~properties
 spring.kafka.streams.application-id=order-summary-streams
@@ -324,9 +324,9 @@ spring.kafka.streams.properties.replication.factor=1
 spring.kafka.streams.properties.commit.interval.ms=1000
 ~~~
 
-Đây là cú pháp Spring Boot application.properties: các thuộc tính riêng của Kafka Streams được đưa vào map spring.kafka.streams.properties. Nếu dùng Kafka Streams Java API trực tiếp, cấu hình native được đặt trực tiếp trong Properties như ví dụ ở mục trước. Không trộn hai kiểu cấu hình.
+This is Spring Boot application.properties syntax: Kafka Streams-specific settings go under the spring.kafka.streams.properties map. If using the Kafka Streams Java API directly, native properties are placed directly in Properties as in the previous section. Do not mix the two styles.
 
-Ví dụ YAML Spring Boot:
+Spring Boot YAML example:
 
 ~~~yaml
 spring:
@@ -343,11 +343,11 @@ spring:
         commit.interval.ms: 1000
 ~~~
 
-Phần còn lại của bài dùng Kafka Streams Java API trực tiếp để làm rõ StreamsBuilder và KafkaStreams lifecycle. Với Spring Boot, có thể khai báo StreamsBuilderFactoryBean và cấu hình topology qua bean; tránh tự tạo một KafkaStreams instance song song nếu framework đã quản lý lifecycle.
+The rest of this lesson uses the Kafka Streams Java API directly to clarify StreamsBuilder and the KafkaStreams lifecycle. With Spring Boot, you can declare a StreamsBuilderFactoryBean and configure the topology via beans; avoid manually creating a parallel KafkaStreams instance if the framework already manages the lifecycle.
 
-## 11. Xây dựng topology tổng hợp đơn hàng
+## 11. Building the Order Aggregation Topology
 
-Mục tiêu: mỗi event có key là orderId; ứng dụng tính tổng số event và tổng amount theo order. Ví dụ này dùng KStream làm nguồn và KTable làm trạng thái tổng hợp.
+Goal: each event is keyed by orderId; the application calculates total event count and total amount per order. This example uses a KStream as the source and a KTable as the aggregated state.
 
 ~~~java
 package com.example.streams;
@@ -413,22 +413,22 @@ public final class OrderSummaryTopology {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- Source khai báo Consumed.with để deserialize key String và value JSON thành OrderEvent.
-- filter loại record không có key hoặc amount không hợp lệ trước khi aggregate.
-- groupByKey dùng key hiện tại là orderId; nếu đổi key bằng selectKey hoặc groupBy, Kafka Streams có thể cần repartition để đưa cùng key về cùng partition.
-- aggregate tạo state store order-summary-store và cập nhật summary theo từng event.
-- Materialized khai báo Serde của state store; thiếu Serde phù hợp có thể gây lỗi khi ghi/đọc state hoặc phục hồi từ changelog.
-- toStream().to(...) chuyển các cập nhật của KTable thành record để ghi sang output topic.
+- The source declares Consumed.with to deserialize String keys and JSON values into OrderEvent.
+- filter drops records missing a key or having an invalid amount before aggregating.
+- groupByKey uses the existing key (orderId); if you change keys with selectKey or groupBy, Kafka Streams may need to repartition to route the same keys to the same partition.
+- aggregate creates the order-summary-store state store and updates the summary per event.
+- Materialized declares the state store Serdes; missing appropriate Serdes can cause errors when reading/writing state or restoring from the changelog.
+- toStream().to(...) turns KTable updates into records written to the output topic.
 
-orders.summary nhận các bản cập nhật của bảng theo key, không phải chỉ một kết quả cuối cùng duy nhất. Nếu một order nhận thêm event, summary của order đó được phát lại với count và total mới.
+orders.summary receives updates to the table by key, not a single final result. When an order receives another event, that order's summary is emitted again with the new count and total.
 
-Ví dụ trên không deduplicate theo eventId. Nếu producer gửi cùng event hai lần ở hai offset khác nhau, aggregate sẽ cộng hai lần. Muốn loại duplicate cần bổ sung state store/inbox theo eventId hoặc đảm bảo upstream phát event idempotent.
+This example does not deduplicate by eventId. If a producer sends the same event twice at two different offsets, the aggregate adds it twice. To eliminate duplicates, add a state store/inbox keyed by eventId or ensure upstream emits idempotent events.
 
-## 12. Khởi chạy KafkaStreams và quản lý lifecycle
+## 12. Starting KafkaStreams and Managing Its Lifecycle
 
-builder.build() tạo topology; KafkaStreams kết hợp topology với cấu hình để khởi chạy:
+builder.build() creates the topology; KafkaStreams combines the topology with configuration to execute:
 
 ~~~java
 package com.example.streams;
@@ -481,35 +481,35 @@ public final class OrderSummaryApplication {
 }
 ~~~
 
-Các trạng thái của KafkaStreams giúp quan sát lifecycle: CREATED, REBALANCING, RUNNING, PENDING_SHUTDOWN và NOT_RUNNING. Trong production, kết hợp state listener với log/metric và xử lý lỗi thread theo chính sách ứng dụng.
+KafkaStreams states help monitor the lifecycle: CREATED, REBALANCING, RUNNING, PENDING_SHUTDOWN, and NOT_RUNNING. In production, pair a state listener with logging/metrics and handle thread errors according to application policy.
 
-Khi dừng process, gọi close(Duration) để đóng thread và tài nguyên có kiểm soát. Không xóa state directory khi ứng dụng đang chạy.
+When stopping the process, call close(Duration) to close threads and resources gracefully. Do not delete the state directory while the application is running.
 
-## 13. application.id và state.dir
+## 13. application.id and state.dir
 
-application.id ảnh hưởng trực tiếp đến định danh và tài nguyên Kafka:
+application.id directly affects Kafka identity and resources:
 
-- Là consumer group ID mà Kafka Streams dùng để phối hợp các instance.
-- Là prefix cho internal repartition/changelog topics.
-- Gắn với committed offsets và trạng thái xử lý của topology.
-- Quyết định ứng dụng tiếp tục từ offset cũ hay khởi tạo một logical application mới.
+- It is the consumer group ID Kafka Streams uses to coordinate instances.
+- It is the prefix for internal repartition/changelog topics.
+- It ties to committed offsets and topology processing progress.
+- It determines whether the application resumes from old offsets or initializes as a new logical application.
 
-Quy tắc:
+Rules:
 
-| Tình huống | application.id |
+| Scenario | application.id |
 |---|---|
-| Nhiều replica của cùng một service/topology | Giống nhau |
-| Dev và production | Khác nhau |
-| Hai topology độc lập | Khác nhau |
-| Muốn chạy lại từ đầu như ứng dụng logic mới | Dùng ID mới có chủ đích hoặc reset theo quy trình |
+| Multiple replicas of the same service/topology | Identical |
+| Dev and production | Different |
+| Two independent topologies | Different |
+| Wanting to reprocess from scratch as a new logical app | Use a new ID intentionally or reset following proper procedure |
 
-state.dir lưu state store local và dữ liệu phục hồi theo task. Mỗi instance cần thư mục riêng, local và có quyền đọc/ghi. Trong container, mount volume phù hợp nếu muốn giảm thời gian khôi phục sau restart. Changelog topic vẫn là nguồn phục hồi state khi local store mất.
+state.dir stores local state stores and recovery data per task. Each instance needs its own local directory with read/write permissions. In containers, mount an appropriate volume if you want to reduce recovery time after restarts. The changelog topic remains the source of state recovery when the local store is lost.
 
-Không xóa state directory hoặc đổi application.id tùy tiện để “sửa” lỗi. Việc đó có thể làm ứng dụng rebuild state, đọc lại dữ liệu hoặc tạo internal topics mới; cần đánh giá tác động tới offset và kết quả output.
+Do not delete the state directory or change application.id casually to "fix" an error. Doing so can cause the application to rebuild state, re-read data, or create new internal topics; evaluate the impact on offsets and output results first.
 
-## 14. Repartition topic và state store
+## 14. Repartition Topics and State Stores
 
-Khi topology cần gom record theo key mới, Kafka Streams có thể tạo repartition topic nội bộ. Ví dụ:
+When a topology needs to group records by a new key, Kafka Streams may create an internal repartition topic. Example:
 
 ~~~java
 events
@@ -518,22 +518,22 @@ events
     .count();
 ~~~
 
-selectKey thay key; groupByKey sau đó cần dữ liệu cùng key nằm cùng partition. Kafka Streams có thể chèn repartition node/topic giữa các bước.
+selectKey changes the key; the subsequent groupByKey requires records with the same key to sit on the same partition. Kafka Streams can insert a repartition node/topic between steps.
 
-State store giữ dữ liệu aggregate, window hoặc join. Với persistent state store, Kafka Streams thường tạo changelog topic để khôi phục trạng thái sau lỗi instance. Internal topics được quản lý theo application.id và cần replication/retention phù hợp.
+State stores hold aggregate, window, or join data. For persistent state stores, Kafka Streams typically creates a changelog topic to restore state after an instance failure. Internal topics are managed under application.id and require appropriate replication/retention.
 
-Có thể đặt tên state store bằng Materialized.as("store-name") để dễ quan sát và truy vấn qua Interactive Queries khi topology hỗ trợ.
+You can name a state store with Materialized.as("store-name") for easier observability and querying via Interactive Queries when supported by the topology.
 
-## 15. Processing guarantee và cấu hình commit
+## 15. Processing Guarantees and Commit Configuration
 
-Kafka Streams hỗ trợ hai semantics chính:
+Kafka Streams supports two primary semantics:
 
-| Guarantee | Ý nghĩa | Cấu hình |
+| Guarantee | Meaning | Configuration |
 |---|---|---|
-| At-least-once | Record có thể được xử lý lại sau crash; ứng dụng cần idempotency nếu side effect có thể lặp | StreamsConfig.AT_LEAST_ONCE |
-| Exactly-once v2 | Kafka phối hợp input offsets, output records và state changelog trong transaction | StreamsConfig.EXACTLY_ONCE_V2 |
+| At-least-once | Records may be reprocessed after a crash; app needs idempotency if side effects can repeat | StreamsConfig.AT_LEAST_ONCE |
+| Exactly-once v2 | Kafka coordinates input offsets, output records, and state changelogs inside transactions | StreamsConfig.EXACTLY_ONCE_V2 |
 
-Ví dụ bật exactly-once v2:
+Example enabling exactly-once v2:
 
 ~~~java
 properties.put(
@@ -541,13 +541,13 @@ properties.put(
         StreamsConfig.EXACTLY_ONCE_V2);
 ~~~
 
-Exactly-once v2 áp dụng cho luồng Kafka và state được Kafka Streams quản lý. Nó không tự đưa database, HTTP hoặc hệ thống ngoài vào cùng transaction. Side effect ngoài Kafka vẫn cần inbox/outbox hoặc idempotency.
+Exactly-once v2 applies to Kafka streams and state managed by Kafka Streams. It does not automatically include databases, HTTP calls, or external systems in the same transaction. External side effects still require inbox/outbox or idempotency.
 
-commit.interval.ms ảnh hưởng chu kỳ commit/flush theo processing guarantee. Khi bật EOS, transaction và commit semantics do Kafka Streams quản lý; không tự tạo producer/consumer riêng để commit thay cho framework trong cùng topology.
+commit.interval.ms affects the commit/flush cycle under the chosen processing guarantee. When EOS is enabled, transactions and commit semantics are managed by Kafka Streams; do not create separate producers/consumers to commit on behalf of the framework inside the same topology.
 
-## 16. Cấu hình bảo mật và môi trường
+## 16. Security and Environment Configuration
 
-Trong cluster có bảo mật, bổ sung cấu hình tương ứng vào Properties:
+In a secured cluster, add the corresponding settings to Properties:
 
 ~~~java
 properties.put("security.protocol", "SASL_SSL");
@@ -555,33 +555,33 @@ properties.put("sasl.mechanism", "PLAIN");
 properties.put("sasl.jaas.config", System.getenv("KAFKA_SASL_JAAS_CONFIG"));
 ~~~
 
-Ví dụ chỉ minh họa vị trí cấu hình; mechanism, JAAS module, truststore và certificate phải khớp với cluster. Secret lấy từ secret manager/environment, không ghi trực tiếp vào source code hoặc log.
+This example only shows where settings go; mechanisms, JAAS modules, truststores, and certificates must match the cluster. Fetch secrets from a secret manager or environment variables—never hardcode them in source code or logs.
 
-Các principal của Kafka Streams cần quyền đọc source topics, ghi sink topics, dùng consumer group tương ứng và tạo/đọc/ghi internal repartition/changelog topics. Với cluster bật ACL, cấp quyền theo application.id và resource topic/group cần thiết; không cấp quyền quản trị rộng nếu ứng dụng chỉ xử lý stream.
+Kafka Streams principals need permissions to read source topics, write sink topics, use the corresponding consumer group, and create/read/write internal repartition/changelog topics. In ACL-enabled clusters, grant permissions scoped to application.id and required topic/group resources; do not grant broad administrative permissions if the application only processes streams.
 
-## 17. Kiểm tra topology trước khi triển khai
+## 17. Inspecting the Topology Before Deployment
 
-Luôn in hoặc lưu topology.describe() trong bước kiểm tra:
+Always print or save topology.describe() during verification:
 
 ~~~java
 Topology topology = OrderSummaryTopology.build();
 System.out.println(topology.describe());
 ~~~
 
-Kiểm tra:
+Check:
 
-- Source topics đúng tên và đúng key/value Serde.
-- Các operator có đúng thứ tự.
-- Có repartition node/topic ở vị trí dự kiến không.
-- State store có tên rõ ràng và Serde phù hợp.
-- Sink topic đúng tên, đúng key/value Serde.
-- Không có branch/filter vô tình loại bỏ dữ liệu nghiệp vụ.
+- Source topics have the right names and key/value Serdes.
+- Operators are in the right order.
+- Repartition nodes/topics appear where expected.
+- State stores have clear names and appropriate Serdes.
+- Sink topics have the right names and key/value Serdes.
+- No branch/filter accidentally drops business data.
 
-Topology description cho biết cấu trúc xử lý, nhưng không chứng minh dữ liệu runtime hợp lệ. Cần test với record đại diện, payload lỗi, null/tombstone và key phân phối qua nhiều partition.
+A topology description shows processing structure, but does not prove runtime data validity. Test with representative records, malformed payloads, nulls/tombstones, and keys distributed across multiple partitions.
 
-## 18. Kiểm thử topology bằng TopologyTestDriver
+## 18. Testing Topologies with TopologyTestDriver
 
-TopologyTestDriver cho phép kiểm tra DSL mà không cần chạy Kafka broker thật. Thêm dependency test cùng phiên bản với kafka-streams:
+TopologyTestDriver lets you test the DSL without running a real Kafka broker. Add the test dependency matching the kafka-streams version:
 
 ~~~xml
 <dependency>
@@ -591,7 +591,7 @@ TopologyTestDriver cho phép kiểm tra DSL mà không cần chạy Kafka broker
 </dependency>
 ~~~
 
-Ví dụ test một event tạo ra summary:
+Example testing an event producing a summary:
 
 ~~~java
 import com.example.streams.model.OrderEvent;
@@ -646,25 +646,25 @@ class OrderSummaryTopologyTest {
 }
 ~~~
 
-TopologyTestDriver kiểm tra logic topology, serialization và output trong môi trường test. Nó không thay thế integration test với broker thật để xác minh ACL, partition assignment, internal topics, rebalance, transaction coordinator hoặc khôi phục state sau crash.
+TopologyTestDriver verifies topology logic, serialization, and output in a test environment. It does not replace integration tests against real brokers to verify ACLs, partition assignment, internal topics, rebalances, transaction coordinators, or state recovery after crashes.
 
-## 19. Những lỗi cấu hình thường gặp
+## 19. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| ClassCastException hoặc serialization error | Default Serde không khớp kiểu dữ liệu tại node | Khai báo Consumed, Grouped, Materialized, Produced rõ ràng |
-| Không deserialize được JSON | Schema/payload không khớp class hoặc Jackson module thiếu | Kiểm tra payload, type và module |
-| State store không khôi phục | Changelog/internal topic lỗi, state directory hoặc Serde không tương thích | Kiểm tra internal topics, Serde và application.id |
-| Hai ứng dụng dùng chung offset | Trùng application.id ngoài ý muốn | Đặt application.id khác cho ứng dụng độc lập |
-| Instance tranh chấp local state | Dùng chung state.dir | Cấp local directory riêng cho từng instance |
-| Lag tăng dù topology đơn giản | Số thread/task, downstream sink, repartition hoặc broker là nút thắt | Xem task assignment, throughput, commit và broker metrics |
-| Topic output không có dữ liệu | Filter loại hết record, sink topic sai hoặc lỗi Serde | In topology, kiểm tra key/value và exception |
-| Internal topic không tạo được | Thiếu ACL hoặc replication factor vượt số broker | Cấp ACL và cấu hình replication phù hợp môi trường |
-| Chạy lại tạo kết quả khác | At-least-once replay hoặc input duplicate | Dùng eventId dedup/idempotency và chọn processing guarantee phù hợp |
+| ClassCastException or serialization error | Default Serde does not match node data type | Declare Consumed, Grouped, Materialized, Produced explicitly |
+| Cannot deserialize JSON | Schema/payload does not match class or missing Jackson module | Check payload, type, and modules |
+| State store fails to recover | Changelog/internal topic issue, incompatible state directory or Serde | Check internal topics, Serdes, and application.id |
+| Two apps share offsets | Unintended duplicate application.id | Use distinct application.id values for independent apps |
+| Instances contend for local state | Shared state.dir | Provide separate local directories for each instance |
+| Lag grows despite simple topology | Threads/tasks, downstream sink, repartitioning, or broker bottleneck | Check task assignment, throughput, commits, and broker metrics |
+| Output topic has no data | Filter drops all records, wrong sink topic, or Serde error | Print topology, inspect key/value and exceptions |
+| Cannot create internal topic | Missing ACLs or replication factor exceeds broker count | Grant ACLs and configure replication matching the environment |
+| Re-running produces different results | At-least-once replay or duplicate input | Use eventId deduplication/idempotency and choose suitable processing guarantee |
 
-## 20. Lab: chạy ứng dụng tổng hợp đơn hàng
+## 20. Lab: Running the Order Aggregation Application
 
-### Bước 1: tạo topic đầu vào và đầu ra
+### Step 1: Create Input and Output Topics
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -674,15 +674,15 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --create --topic orders.summary --partitions 3 --replication-factor 1
 ~~~
 
-Replication factor một chỉ dùng cho lab một broker. Trong cluster nhiều broker, chọn replication factor phù hợp.
+Replication factor 1 is for a single-broker lab only. In a multi-broker cluster, pick an appropriate replication factor.
 
-### Bước 2: khởi chạy ứng dụng
+### Step 2: Start the Application
 
-Build project và chạy OrderSummaryApplication. Xem log state chuyển sang RUNNING và đọc topology description để kiểm tra source, aggregate state store và sink.
+Build the project and run OrderSummaryApplication. Check logs for state transitioning to RUNNING and inspect the topology description to verify the source, aggregate state store, and sink.
 
-### Bước 3: gửi event JSON
+### Step 3: Send JSON Events
 
-Gửi ba record với key là orderId:
+Send three records keyed by orderId:
 
 ~~~text
 key=order-1 value={"eventId":"evt-1","orderId":"order-1","amount":120.00}
@@ -690,59 +690,59 @@ key=order-1 value={"eventId":"evt-2","orderId":"order-1","amount":80.00}
 key=order-2 value={"eventId":"evt-3","orderId":"order-2","amount":50.00}
 ~~~
 
-Có thể dùng producer Java hoặc console producer với parse.key=true và key.separator=: để phát record có key.
+You can use a Java producer or the console producer with parse.key=true and key.separator=: to produce keyed records.
 
-### Bước 4: đọc kết quả
+### Step 4: Read the Results
 
-Đọc topic orders.summary và kiểm tra:
+Read the orders.summary topic and verify:
 
-- order-1 có eventCount = 1, totalAmount = 120.00 sau event đầu.
-- order-1 được cập nhật eventCount = 2, totalAmount = 200.00 sau event thứ hai.
-- order-2 có eventCount = 1, totalAmount = 50.00.
+- order-1 has eventCount = 1, totalAmount = 120.00 after the first event.
+- order-1 is updated to eventCount = 2, totalAmount = 200.00 after the second event.
+- order-2 has eventCount = 1, totalAmount = 50.00.
 
-KTable phát các bản cập nhật; output có thể chứa nhiều phiên bản liên tiếp của cùng key.
+The KTable emits updates; the output may contain multiple successive versions for the same key.
 
-### Bước 5: thử lỗi Serde
+### Step 5: Test a Serde Error
 
-Gửi payload JSON không hợp lệ hoặc amount sai kiểu. Quan sát lỗi deserialization và quyết định exception handling/quarantine phù hợp. Không để payload lỗi làm ứng dụng restart liên tục mà không có cảnh báo.
+Send an invalid JSON payload or an amount with the wrong type. Observe the deserialization error and decide on appropriate exception handling/quarantine. Do not let malformed payloads cause continuous app restarts without alerting.
 
-### Bước 6: thử restart và state recovery
+### Step 6: Test Restart and State Recovery
 
-Dừng ứng dụng bằng shutdown hook, sau đó khởi động lại với cùng application.id và state.dir. Xác nhận ứng dụng tiếp tục từ committed offsets và khôi phục state. Trong lab riêng, thử xóa local state directory khi app đã dừng để quan sát state được phục hồi từ changelog; không thực hiện trên môi trường production.
+Stop the application via the shutdown hook, then restart it with the same application.id and state.dir. Confirm the app resumes from committed offsets and recovers state. In a separate lab test, try deleting the local state directory while the app is stopped to observe state recovery from the changelog; do not do this in production.
 
-### Bước 7: thử exactly-once v2
+### Step 7: Try Exactly-Once v2
 
-Đổi processing.guarantee sang exactly_once_v2, bảo đảm broker và internal topics hỗ trợ transaction. Chạy lại lab và so sánh behavior khi restart. Exactly-once Kafka Streams không bao gồm side effect database/HTTP.
+Switch processing.guarantee to exactly_once_v2, ensuring brokers and internal topics support transactions. Re-run the lab and compare behavior on restarts. Kafka Streams exactly-once does not cover database/HTTP side effects.
 
-## 21. Checklist triển khai
+## 21. Deployment Checklist
 
-- application.id ổn định cho cùng logical application và khác giữa các môi trường độc lập.
-- bootstrap.servers trỏ tới listener mà ứng dụng có thể truy cập.
-- Key/value Serde được khai báo đúng tại source, repartition, state store và sink.
-- state.dir là local path riêng, có quyền ghi và đủ dung lượng.
-- Internal topic replication factor phù hợp số broker.
-- Input/output topics đã được provision với partition và retention phù hợp.
-- processing.guarantee được chọn theo yêu cầu và năng lực cluster.
-- Có graceful shutdown và theo dõi KafkaStreams state.
-- Có topology description và test bằng TopologyTestDriver.
-- Có integration test cho broker, ACL, rebalance và state recovery.
-- Có metric cho stream thread, task, consumer lag, processing latency và state restore.
+- application.id is stable for the same logical application and distinct across independent environments.
+- bootstrap.servers points to listeners reachable by the application.
+- Key/value Serdes are explicitly configured at sources, repartitions, state stores, and sinks.
+- state.dir is an isolated local path with write permissions and sufficient capacity.
+- Internal topic replication factor matches broker count.
+- Input/output topics are provisioned with proper partition counts and retention.
+- processing.guarantee is selected according to business needs and cluster capabilities.
+- Graceful shutdown and KafkaStreams state monitoring are in place.
+- Topology description and TopologyTestDriver tests exist.
+- Integration tests cover brokers, ACLs, rebalances, and state recovery.
+- Metrics exist for stream threads, tasks, consumer lag, processing latency, and state restoration.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-| Khái niệm | Cần nhớ |
+| Concept | Takeaway |
 |---|---|
-| StreamsBuilder | Khai báo source, operator, state store và sink |
-| Topology | Đồ thị xử lý được build từ builder |
-| KStream | Chuỗi event |
-| KTable | Trạng thái mới nhất theo key |
-| GlobalKTable | Bảng được sao chép đầy đủ đến mỗi instance |
-| Serde | Kết hợp serializer và deserializer |
-| Consumed / Produced | Khai báo Serde tại source và sink |
-| Grouped / Materialized | Khai báo Serde cho grouping và state store |
-| application.id | Định danh logical Streams application và internal resources |
-| state.dir | Thư mục state cục bộ của instance |
-| KafkaStreams | Quản lý lifecycle và thực thi topology |
-| TopologyTestDriver | Kiểm thử topology không cần broker thật |
+| StreamsBuilder | Declares sources, operators, state stores, and sinks |
+| Topology | Processing graph built from the builder |
+| KStream | Event stream |
+| KTable | Latest state per key |
+| GlobalKTable | Table fully replicated to every instance |
+| Serde | Combination of serializer and deserializer |
+| Consumed / Produced | Declares Serdes at sources and sinks |
+| Grouped / Materialized | Declares Serdes for grouping and state stores |
+| application.id | Identifies the logical Streams application and internal resources |
+| state.dir | Local state directory of an instance |
+| KafkaStreams | Manages lifecycle and executes the topology |
+| TopologyTestDriver | Tests topologies without a real broker |
 
-StreamsBuilder mô tả luồng xử lý, Serdes bảo đảm dữ liệu được chuyển đổi đúng kiểu, còn StreamsConfig xác định ứng dụng tham gia cluster và lưu state như thế nào. Khi khai báo Serde tường minh tại source, repartition, state store và sink, đồng thời quản lý đúng application.id và state.dir, topology sẽ dễ kiểm tra, phục hồi và vận hành hơn.
+StreamsBuilder describes the processing flow, Serdes ensure proper data type conversion, and StreamsConfig determines how the application joins the cluster and persists state. By declaring Serdes explicitly at sources, repartitions, state stores, and sinks while properly managing application.id and state.dir, your topology will be much easier to inspect, recover, and operate.

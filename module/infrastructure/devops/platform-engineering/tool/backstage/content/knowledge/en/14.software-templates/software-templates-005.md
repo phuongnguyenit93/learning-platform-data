@@ -1,31 +1,31 @@
-# Thiết kế biểu mẫu parameters bằng JSON Schema
+# Designing Parameter Forms with JSON Schema
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò của `spec.parameters` trong Software Template và cách Scaffolder chuyển dữ liệu biểu mẫu thành template parameters.
-2. Thiết kế form theo JSON Schema với `properties`, `required`, kiểu dữ liệu, giá trị mặc định và quy tắc validation.
-3. Chọn widget phù hợp bằng `ui:widget`, `ui:options` và `ui:field`.
-4. Chia biểu mẫu thành nhiều bước, dùng điều kiện `when` để hiển thị các trường theo lựa chọn của người dùng.
-5. Sử dụng field extension như `OwnerPicker`, `RepoUrlPicker` và `Secret` đúng mục đích.
-6. Truyền dữ liệu từ `parameters` và `secrets` vào action, đồng thời bảo vệ thông tin nhạy cảm.
-7. Kiểm thử form với dữ liệu hợp lệ, dữ liệu sai và các nhánh điều kiện.
+1. Explain the role of `spec.parameters` in a Software Template and how Scaffolder turns form data into template parameters.
+2. Design forms with JSON Schema using `properties`, `required`, data types, default values, and validation rules.
+3. Choose appropriate widgets using `ui:widget`, `ui:options`, and `ui:field`.
+4. Split forms into multiple steps and use `when` conditions to show fields based on user selections.
+5. Use field extensions such as `OwnerPicker`, `RepoUrlPicker`, and `Secret` appropriately.
+6. Pass data from `parameters` and `secrets` to actions while protecting sensitive information.
+7. Test forms with valid inputs, invalid inputs, and conditional branches.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Module xây dựng developer portal với Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Biểu mẫu parameters là giao diện để developer khai báo thông tin service mới. Một form tốt giúp thu thập đúng tên, owner, loại service, repository và tùy chọn triển khai, đồng thời giữ metadata nhất quán cho Catalog và các hệ thống DevOps.
+> **DEVOPS_BACKSTAGE Context:** This module builds a developer portal combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while integrating DevOps tools, identity management, and secure deployment. The parameters form is the interface where developers declare new service details. A well-designed form collects accurate names, owners, service types, repositories, and deployment options while keeping metadata consistent across the Catalog and DevOps systems.
 
-## 1. Parameters là phần đầu vào của Software Template
+## 1. Parameters Are the Input Layer of a Software Template
 
-Software Template mô tả một quy trình tạo tài nguyên. Trong file `template.yaml`, `spec.parameters` khai báo dữ liệu người dùng cần cung cấp trước khi Scaffolder chạy các action trong `spec.steps`.
+A Software Template defines a resource creation workflow. Inside `template.yaml`, `spec.parameters` declares the data users must provide before Scaffolder runs the actions in `spec.steps`.
 
-Một form parameters có thể chứa một bước duy nhất hoặc nhiều bước trong wizard. Mỗi bước là một JSON Schema mô tả object dữ liệu đầu vào, kết hợp thêm các thuộc tính `ui:*` để điều khiển cách hiển thị.
+A parameters form can contain a single step or multiple wizard steps. Each step is a JSON Schema describing an input data object, combined with `ui:*` properties to control rendering.
 
 ```mermaid
 flowchart TD
     T[Software Template] --> P[spec.parameters]
     P --> SCHEMA[JSON Schema]
     SCHEMA --> UI[Scaffolder form UI]
-    UI --> USER[Developer nhập dữ liệu]
+    UI --> USER[Developer enters data]
     USER --> VALID[Validate required / type / constraints]
     VALID --> REVIEW[Review inputs]
     REVIEW --> PARAMS[parameters object]
@@ -33,21 +33,21 @@ flowchart TD
     STEPS --> OUTPUT[Repository / Catalog entity / resources]
 ```
 
-Có thể phân biệt ba lớp:
+Three layers can be distinguished:
 
-| Lớp | Khai báo ở đâu | Trách nhiệm |
+| Layer | Where Declared | Responsibility |
 | --- | --- | --- |
-| Form data | `spec.parameters` | Thu thập và kiểm tra dữ liệu người dùng |
-| UI schema | Các thuộc tính `ui:*` trong JSON Schema | Chọn widget, gợi ý và cách trình bày |
-| Workflow | `spec.steps` | Dùng dữ liệu đã nhập để thực hiện action |
+| Form data | `spec.parameters` | Collects and validates user input |
+| UI schema | `ui:*` properties in JSON Schema | Selects widgets, hints, and presentation |
+| Workflow | `spec.steps` | Uses entered data to execute actions |
 
-Ví dụ, form thu thập `componentName` và `owner`; action `fetch:template` dùng các giá trị này để tạo file cấu hình; action publish tạo repository; action Catalog đăng ký entity mới.
+For example, the form collects `componentName` and `owner`; `fetch:template` uses these values to generate configuration files; the publish action creates a repository; and the Catalog action registers the new entity.
 
-**Parameters không phải danh sách action.** Chúng định nghĩa dữ liệu đầu vào. Những thao tác tạo file, gọi Git, tạo resource hoặc đăng ký Catalog được khai báo riêng trong `spec.steps`.
+**Parameters are not a list of actions.** They define input data. Operations such as creating files, calling Git, provisioning resources, or registering in the Catalog are declared separately in `spec.steps`.
 
-## 2. Cấu trúc cơ bản của JSON Schema form
+## 2. Basic Structure of a JSON Schema Form
 
-Một template có thể khai báo một form đơn giản như sau:
+A template can declare a simple form as follows:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -55,48 +55,48 @@ kind: Template
 metadata:
   name: create-service
   title: Create a service
-  description: Tạo service mới theo chuẩn nền tảng
+  description: Create a new service following platform standards
 spec:
   owner: group:default/platform-engineering
   type: service
   parameters:
-    - title: Thông tin service
-      description: Khai báo metadata cơ bản của service
+    - title: Service information
+      description: Declare basic service metadata
       type: object
       required:
         - componentName
         - owner
       properties:
         componentName:
-          title: Tên service
+          title: Service name
           type: string
-          description: Tên duy nhất, dùng kebab-case
+          description: Unique name using kebab-case
         owner:
-          title: Nhóm sở hữu
+          title: Owning team
           type: string
 ```
 
-Các thuộc tính quan trọng:
+Important properties:
 
-- `title`: tên bước hoặc nhãn của trường.
-- `description`: hướng dẫn ngắn cho người nhập.
-- `type`: kiểu dữ liệu theo JSON Schema.
-- `properties`: danh sách trường của object.
-- `required`: các trường bắt buộc trong object hiện tại.
-- `default`: giá trị ban đầu được điền vào form.
-- `enum`: tập giá trị được phép chọn.
-- `ui:*`: cấu hình giao diện được Backstage/RJSF sử dụng.
+- `title`: step title or field label.
+- `description`: brief guidance for input.
+- `type`: JSON Schema data type.
+- `properties`: list of fields on the object.
+- `required`: mandatory fields within the current object.
+- `default`: initial value prefilled in the form.
+- `enum`: set of selectable values.
+- `ui:*`: UI configuration used by Backstage/RJSF.
 
-`default` chỉ điền sẵn giá trị ban đầu; nó không làm trường trở thành bắt buộc. Muốn bắt buộc người dùng cung cấp giá trị, hãy khai báo key trong `required` của object chứa property đó.
+`default` only prefills an initial value; it does not make a field mandatory. To require users to supply a value, list its key under `required` on the object containing that property.
 
-### 2.1. Một bước hoặc nhiều bước
+### 2.1. Single Step or Multiple Steps
 
-Một form đơn giản có thể dùng một phần tử trong mảng `parameters`. Khi form dài hoặc có nhiều nhóm thông tin, hãy chia thành các bước riêng:
+A simple form can use a single item in the `parameters` array. When a form grows long or covers distinct information groups, split it into separate steps:
 
 ```yaml
 parameters:
-  - title: Thông tin service
-    description: Tên, mô tả và owner
+  - title: Service information
+    description: Name, description, and owner
     type: object
     required:
       - componentName
@@ -107,7 +107,7 @@ parameters:
         type: string
 
   - title: Repository
-    description: Chọn nơi lưu source code
+    description: Choose where to store source code
     type: object
     required:
       - repoUrl
@@ -115,7 +115,7 @@ parameters:
       repoUrl:
         type: string
 
-  - title: Tùy chọn triển khai
+  - title: Deployment options
     type: object
     properties:
       enableDeployment:
@@ -123,63 +123,63 @@ parameters:
         default: false
 ```
 
-Mỗi phần tử trong mảng là một bước hiển thị trong wizard. Các bước có thể có `title`, `description`, `required` và `properties` riêng. Tên thuộc tính cần nhất quán giữa các bước và khi tham chiếu trong workflow.
+Each element in the array renders as a wizard step. Steps can define their own `title`, `description`, `required`, and `properties`. Property names must remain consistent across steps and when referenced in the workflow.
 
-### 2.2. Đặt tên key cho parameters
+### 2.2. Naming Keys for Parameters
 
-Tên key là tên biến dùng trong template expression, ví dụ `${{ parameters.componentName }}`. Vì vậy:
+Key names are the variable names used in template expressions, such as `${{ parameters.componentName }}`. Therefore:
 
-- Dùng camelCase nhất quán: `componentName`, `repositoryUrl`, `enableDeployment`.
-- Tránh dùng nhãn hiển thị làm key nếu nhãn có dấu cách hoặc thay đổi theo ngôn ngữ.
-- Chọn tên biểu đạt ý nghĩa dữ liệu, không đặt tên chung chung như `value1` hoặc `input2`.
-- Không dùng cùng một key cho hai ý nghĩa khác nhau ở các bước.
+- Use camelCase consistently: `componentName`, `repositoryUrl`, `enableDeployment`.
+- Avoid using display labels as keys if labels contain spaces or change by language.
+- Choose names that convey data meaning rather than generic names like `value1` or `input2`.
+- Do not reuse the same key for two different meanings across steps.
 
-`spec.owner` trong metadata Template là nhóm chịu trách nhiệm duy trì template. Trường `parameters.owner` là owner do người dùng chọn cho Component mới; hai trường có vai trò khác nhau.
+`spec.owner` in Template metadata is the team responsible for maintaining the template. `parameters.owner` is the owner chosen by the user for the new Component; these two fields serve different roles.
 
-## 3. Chọn kiểu dữ liệu cho từng trường
+## 3. Choosing Data Types for Each Field
 
-JSON Schema xác định kiểu dữ liệu mà form sẽ tạo ra. Chọn kiểu đúng giúp giảm lỗi khi truyền dữ liệu vào action.
+JSON Schema defines the data types produced by the form. Choosing the right types reduces errors when passing data to actions.
 
 ### 3.1. String
 
-Dùng `type: string` cho tên, mô tả, URL hoặc mã định danh:
+Use `type: string` for names, descriptions, URLs, or identifiers:
 
 ```yaml
 componentName:
-  title: Tên service
+  title: Service name
   type: string
-  description: Tên duy nhất của service
+  description: Unique name of the service
 ```
 
-Có thể bổ sung ràng buộc:
+Constraints can be added:
 
 ```yaml
 componentName:
-  title: Tên service
+  title: Service name
   type: string
   minLength: 3
   maxLength: 40
   pattern: '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$'
   ui:autofocus: true
-  ui:help: Chỉ dùng chữ thường, số và dấu gạch ngang
+  ui:help: Use lowercase letters, numbers, and hyphens only
 ```
 
-Trong ví dụ:
+In this example:
 
-- `minLength` và `maxLength` giới hạn độ dài.
-- `pattern` yêu cầu chuỗi khớp biểu thức chính quy.
-- `ui:autofocus` đưa con trỏ vào trường khi form mở.
-- `ui:help` hiển thị gợi ý bên dưới trường.
+- `minLength` and `maxLength` bound string length.
+- `pattern` requires the string to match a regular expression.
+- `ui:autofocus` places cursor focus on the field when the form opens.
+- `ui:help` displays helper text beneath the field.
 
-Nếu muốn nhập mô tả nhiều dòng, dùng `ui:widget: textarea` và `ui:options.rows`.
+For multi-line descriptions, use `ui:widget: textarea` and `ui:options.rows`.
 
-### 3.2. Enum: chọn một giá trị có sẵn
+### 3.2. Enum: Selecting from Predefined Values
 
-Dùng `enum` khi chỉ có một tập giá trị được chấp nhận:
+Use `enum` when only a fixed set of values is accepted:
 
 ```yaml
 serviceType:
-  title: Loại service
+  title: Service type
   type: string
   enum:
     - service
@@ -192,61 +192,61 @@ serviceType:
   default: service
 ```
 
-`enum` là giá trị thực được lưu vào parameters; `enumNames` là nhãn thân thiện hiển thị trong form. Hai danh sách cần có thứ tự và số phần tử tương ứng.
+`enum` holds the actual values saved into `parameters`; `enumNames` provides friendly labels displayed in the form. Both lists must match in order and length.
 
-Giá trị thực nên ổn định và phù hợp với metadata Catalog hoặc action phía sau. Không dùng nhãn hiển thị thay cho giá trị chuẩn nếu action cần một mã cố định.
+Actual values should be stable and align with Catalog metadata or downstream actions. Avoid using display labels in place of canonical values when actions expect fixed identifiers.
 
-### 3.3. Number và integer
+### 3.3. Number and Integer
 
-Dùng `number` hoặc `integer` cho số lượng, port, replica hoặc timeout:
+Use `number` or `integer` for counts, ports, replicas, or timeouts:
 
 ```yaml
 replicas:
-  title: Số replica
+  title: Replica count
   type: integer
   minimum: 1
   maximum: 10
   default: 2
 
 requestTimeout:
-  title: Request timeout (giây)
+  title: Request timeout (seconds)
   type: number
   minimum: 1
   maximum: 120
   default: 30
 ```
 
-Ràng buộc số giúp ngăn các giá trị ngoài phạm vi. Giới hạn trong form cần phù hợp với giới hạn thực tế của hạ tầng và action.
+Numeric bounds prevent out-of-range inputs. Form limits should reflect real infrastructure and action constraints.
 
 ### 3.4. Boolean
 
-Dùng `boolean` cho lựa chọn bật/tắt:
+Use `boolean` for on/off choices:
 
 ```yaml
 enableDeployment:
-  title: Tạo cấu hình triển khai?
+  title: Generate deployment configuration?
   type: boolean
   default: false
 ```
 
-Mặc định, boolean thường hiển thị checkbox. Nếu muốn lựa chọn Yes/No dạng radio, có thể dùng:
+By default, booleans render as checkboxes. For Yes/No radio options, use:
 
 ```yaml
 enableMonitoring:
-  title: Bật monitoring?
+  title: Enable monitoring?
   type: boolean
   ui:widget: radio
 ```
 
-Boolean trả về `true` hoặc `false`. Hãy dùng giá trị boolean thực trong điều kiện và action, tránh chuyển thành chuỗi `"true"` hoặc `"false"` nếu không cần.
+Booleans return `true` or `false`. Use genuine boolean values in conditions and actions instead of converting to strings `"true"` or `"false"` unnecessarily.
 
 ### 3.5. Array
 
-Dùng `array` khi người dùng có thể chọn nhiều giá trị:
+Use `array` when users can select multiple items:
 
 ```yaml
 environments:
-  title: Môi trường triển khai
+  title: Deployment environments
   type: array
   minItems: 1
   maxItems: 3
@@ -260,20 +260,20 @@ environments:
   ui:widget: checkboxes
 ```
 
-- `items` mô tả kiểu dữ liệu của từng phần tử.
-- `minItems` và `maxItems` giới hạn số lựa chọn.
-- `uniqueItems` không cho phép phần tử trùng.
-- `ui:widget: checkboxes` hiển thị các lựa chọn thành checkbox.
+- `items` defines the schema for each element.
+- `minItems` and `maxItems` limit the selection count.
+- `uniqueItems` disallows duplicate entries.
+- `ui:widget: checkboxes` renders options as checkboxes.
 
-Nếu thứ tự phần tử không có ý nghĩa, có thể tắt thao tác sắp xếp bằng `ui:options.orderable: false`. Nếu thứ tự có ý nghĩa, giữ khả năng sắp xếp.
+If item order is irrelevant, disable reordering with `ui:options.orderable: false`. If order matters, keep reordering enabled.
 
-### 3.6. Object lồng nhau
+### 3.6. Nested Object
 
-Dùng `object` khi một nhóm trường cùng mô tả một cấu hình:
+Use `object` when a group of fields describes a single configuration block:
 
 ```yaml
 database:
-  title: Cấu hình database
+  title: Database configuration
   type: object
   required:
     - engine
@@ -290,20 +290,20 @@ database:
       type: string
       minLength: 3
     createBackup:
-      title: Tạo backup tự động
+      title: Enable automatic backup
       type: boolean
       default: true
 ```
 
-`required` ở bên trong `database` chỉ bắt buộc các trường con của object đó. Nó không thay thế `required` ở cấp form step.
+`required` inside `database` enforces child fields of that object only. It does not replace `required` at the form step level.
 
-### 3.7. Array chứa object
+### 3.7. Array of Objects
 
-Nếu người dùng cần nhập nhiều cấu hình có cấu trúc, hãy dùng array với `items.type: object`:
+If users need to enter multiple structured configurations, use an array with `items.type: object`:
 
 ```yaml
 ports:
-  title: Các cổng service
+  title: Service ports
   type: array
   minItems: 1
   ui:options:
@@ -317,7 +317,7 @@ ports:
       - port
     properties:
       name:
-        title: Tên cổng
+        title: Port name
         type: string
       port:
         title: Port
@@ -333,63 +333,63 @@ ports:
         default: TCP
 ```
 
-Cách này phù hợp với danh sách port, environment variable, endpoint hoặc cấu hình nhiều dependency. Hãy giới hạn số phần tử nếu có thể để form không trở nên quá dài.
+This pattern works well for lists of ports, environment variables, endpoints, or multiple dependencies. Limit the item count where possible so forms do not become unwieldy.
 
-## 4. Tách JSON Schema và UI Schema
+## 4. Separating JSON Schema and UI Schema
 
-Backstage dùng `react-jsonschema-form` (RJSF) để hiển thị form. Mỗi parameter step là JSON Schema có thể kết hợp với các thuộc tính giao diện `ui:*`. Backstage hợp nhất các thuộc tính này vào uiSchema khi render form.
+Backstage uses `react-jsonschema-form` (RJSF) to render forms. Each parameter step is a JSON Schema that can be combined with `ui:*` UI properties. Backstage merges these properties into the `uiSchema` when rendering the form.
 
-Có thể phân biệt:
+You can distinguish:
 
-| Nhóm | Ví dụ | Tác động |
+| Group | Example | Effect |
 | --- | --- | --- |
-| JSON Schema | `type`, `required`, `enum`, `pattern` | Xác định dữ liệu và validation |
-| UI Schema | `ui:widget`, `ui:field`, `ui:options` | Điều khiển cách hiển thị và tương tác |
-| Template expression | `${{ parameters.name }}` | Đưa giá trị form vào workflow |
+| JSON Schema | `type`, `required`, `enum`, `pattern` | Defines data structure and validation |
+| UI Schema | `ui:widget`, `ui:field`, `ui:options` | Controls presentation and interaction |
+| Template expression | `${{ parameters.name }}` | Passes form values into the workflow |
 
-Các UI option không thay thế validation. Ví dụ, hiển thị dropdown bằng `ui:widget` không có nghĩa backend sẽ tự hiểu hoặc xác minh mọi giá trị; `enum` vẫn là nơi khai báo tập giá trị được phép.
+UI options do not replace validation. For example, rendering a dropdown with `ui:widget` does not automatically guarantee the backend understands or checks all values; `enum` remains where allowed values are declared.
 
-### 4.1. Một số UI option thường dùng
+### 4.1. Common UI Options
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Property | Purpose | Example |
 | --- | --- | --- |
-| `ui:autofocus` | Tự động focus trường | `true` |
-| `ui:help` | Hiển thị gợi ý | `Nhập tên service` |
-| `ui:placeholder` | Gợi ý trong input rỗng | `my-service` |
-| `ui:widget` | Chọn widget | `textarea`, `radio`, `checkboxes` |
-| `ui:options.rows` | Số dòng textarea | `5` |
-| `ui:options.orderable` | Cho phép sắp xếp phần tử array | `false` |
-| `ui:emptyValue` | Giá trị thay thế khi input rỗng | `''` |
-| `ui:autocomplete` | Gợi ý autocomplete cho trình duyệt | `given-name` |
+| `ui:autofocus` | Automatically focuses the field | `true` |
+| `ui:help` | Displays helper text | `Enter service name` |
+| `ui:placeholder` | Placeholder in empty input | `my-service` |
+| `ui:widget` | Selects widget | `textarea`, `radio`, `checkboxes` |
+| `ui:options.rows` | Number of rows for textarea | `5` |
+| `ui:options.orderable` | Enables reordering array items | `false` |
+| `ui:emptyValue` | Replacement value when input is empty | `''` |
+| `ui:autocomplete` | Browser autocomplete hint | `given-name` |
 
-Ví dụ textarea:
+Textarea example:
 
 ```yaml
 description:
-  title: Mô tả service
+  title: Service description
   type: string
   ui:widget: textarea
   ui:options:
     rows: 5
-  ui:placeholder: Mô tả ngắn về trách nhiệm của service
-  ui:help: Nội dung này sẽ hiển thị trong Software Catalog
+  ui:placeholder: Brief description of the service's responsibilities
+  ui:help: This content will appear in the Software Catalog
 ```
 
-Giữ form dễ đọc bằng cách cung cấp mô tả ngắn, placeholder có ví dụ và chỉ dùng widget đặc biệt khi nó làm rõ dữ liệu cần nhập.
+Keep forms readable by providing concise descriptions, example placeholders, and using specialized widgets only when they clarify the expected input.
 
-## 5. Dùng field extension có sẵn của Backstage
+## 5. Using Built-in Backstage Field Extensions
 
-JSON Schema phù hợp với trường dữ liệu thông thường. Với dữ liệu liên kết tới Catalog hoặc SCM, nên dùng field extension dựng sẵn thay vì yêu cầu người dùng gõ một chuỗi tự do.
+JSON Schema handles ordinary fields well. For data linked to the Catalog or SCM, use built-in field extensions instead of asking users to type raw strings.
 
 ### 5.1. OwnerPicker
 
-`OwnerPicker` giúp người dùng chọn User hoặc Group trong Catalog:
+`OwnerPicker` lets users pick a User or Group from the Catalog:
 
 ```yaml
 owner:
-  title: Nhóm sở hữu
+  title: Owning team
   type: string
-  description: Nhóm chịu trách nhiệm vận hành service
+  description: Team responsible for operating the service
   ui:field: OwnerPicker
   ui:options:
     allowArbitraryValues: false
@@ -398,13 +398,13 @@ owner:
     defaultNamespace: default
 ```
 
-`catalogFilter` giới hạn danh sách entity có thể chọn. Với ví dụ trên, form chỉ hiển thị Group trong namespace `default`; `allowArbitraryValues: false` yêu cầu người dùng chọn một kết quả hợp lệ thay vì nhập chuỗi tùy ý. Có thể mở rộng filter theo `spec.type` hoặc annotation nếu mô hình tổ chức yêu cầu.
+`catalogFilter` restricts selectable entities. In this example, the form displays only Groups in the `default` namespace; `allowArbitraryValues: false` requires selecting a valid result instead of typing arbitrary text. Filters can be expanded by `spec.type` or annotations if organizational models require it.
 
-Giá trị trả về là entity reference của owner. Điều này giúp `spec.owner` của Component được tạo đúng định dạng và liên kết tới Catalog entity.
+The returned value is the owner's entity reference. This ensures the generated Component's `spec.owner` has the right format and links to the Catalog entity.
 
 ### 5.2. RepoUrlPicker
 
-`RepoUrlPicker` giúp chọn host, owner/project và tên repository:
+`RepoUrlPicker` helps select host, owner/project, and repository name:
 
 ```yaml
 repoUrl:
@@ -418,20 +418,20 @@ repoUrl:
       - platform-engineering
 ```
 
-- `allowedHosts` giới hạn SCM host được chọn; host phải có integration tương ứng trong `app-config.yaml`.
-- `allowedOrganizations` giới hạn organization trên SCM; `allowedProjects` giới hạn project ở các hệ thống có khái niệm project.
-- `allowedOwners` giới hạn owner như user hoặc group trên SCM.
-- `allowedRepos` có thể giới hạn tên repository trong một danh sách cố định; không dùng tùy chọn này nếu người dùng cần tự đặt tên repository mới.
+- `allowedHosts` restricts selectable SCM hosts; hosts must have matching integrations in `app-config.yaml`.
+- `allowedOrganizations` limits SCM organizations; `allowedProjects` limits projects on systems with a project concept.
+- `allowedOwners` limits owners such as users or groups on the SCM.
+- `allowedRepos` can restrict repository names to a fixed list; omit this option if users need to name a new repository themselves.
 
-Đối với GitHub Enterprise hoặc GitLab, hãy cấu hình đúng host và integration của tổ chức. Không cho phép host tùy ý nếu template chỉ được phép publish tới SCM đã phê duyệt.
+For GitHub Enterprise or GitLab, configure your organization's exact host and integration. Do not allow arbitrary hosts if templates are permitted to publish only to approved SCMs.
 
-### 5.3. Secret field
+### 5.3. Secret Field
 
-Khi form cần nhận một secret do người dùng cung cấp, dùng field extension `Secret`:
+When a form must collect a user-supplied secret, use the `Secret` field extension:
 
 ```yaml
 parameters:
-  - title: Thông tin xác thực
+  - title: Credentials
     type: object
     required:
       - registryToken
@@ -442,47 +442,47 @@ parameters:
         ui:field: Secret
 ```
 
-Giá trị này được tham chiếu bằng `${{ secrets.registryToken }}` trong action, không phải `${{ parameters.registryToken }}`. Backstage che giá trị ở bước Review và không cung cấp secret đó như parameter thông thường qua REST endpoint.
+This value is referenced via `${{ secrets.registryToken }}` in actions, not `${{ parameters.registryToken }}`. Backstage masks the value on the Review screen and does not expose the secret as an ordinary parameter via REST endpoints.
 
-Chỉ thu thập secret khi workflow thực sự cần. Không đặt token hoặc password vào trường string thông thường, không khai báo secret trong `default`, placeholder, mô tả hoặc log. Nếu có thể, ưu tiên credential do backend/secret manager quản lý thay vì yêu cầu developer dán token cá nhân.
+Only collect secrets when the workflow genuinely needs them. Do not place tokens or passwords into standard string fields, and never put secrets in `default`, placeholders, descriptions, or logs. Whenever possible, prefer credentials managed by backend/secret managers over asking developers to paste personal tokens.
 
-### 5.4. Custom field extension
+### 5.4. Custom Field Extensions
 
-Nếu field dựng sẵn không đáp ứng nhu cầu, có thể tạo custom field extension bằng React component, validation function và đăng ký nó vào Scaffolder frontend.
+If built-in fields do not meet your needs, you can create a custom field extension with a React component and validation function and register it in the Scaffolder frontend.
 
-Ví dụ use case:
+Example use cases:
 
-- Chọn một service từ hệ thống nội bộ không có Catalog provider.
-- Kiểm tra mã dự án theo API nội bộ.
-- Chọn cluster theo quyền của người dùng.
-- Validate entity reference và xác nhận entity tồn tại trong Catalog.
+- Picking a service from an internal system lacking a Catalog provider.
+- Validating a project code against an internal API.
+- Selecting clusters based on user permissions.
+- Validating an entity reference and confirming its existence in the Catalog.
 
-Trong template, custom field được gọi bằng `ui:field` và cấu hình bổ sung bằng `ui:options`. Field extension cần khai báo schema/validation phù hợp và được đăng ký trong frontend app. API tạo extension khác nhau giữa frontend system cũ và mới; tài liệu hiện hành sử dụng `FormFieldBlueprint` trong `@backstage/plugin-scaffolder-react/alpha` cho new frontend system. [Writing Custom Field Extensions](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions/).
+In templates, custom fields are invoked via `ui:field` and configured via `ui:options`. Field extensions should declare appropriate schemas/validations and be registered in the frontend app. Extension creation APIs differ between old and new frontend systems; current documentation uses `FormFieldBlueprint` in `@backstage/plugin-scaffolder-react/alpha` for the new frontend system. [Writing Custom Field Extensions](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions/).
 
-## 6. Chia biểu mẫu thành nhiều bước và điều kiện
+## 6. Splitting Forms into Multiple Steps and Conditions
 
-Một template tạo service thường có nhiều nhóm thông tin. Chia thành wizard giúp người dùng tập trung vào một nhóm trường ở mỗi bước.
+A service creation template often spans multiple groups of information. Splitting into a wizard lets users focus on one set of fields per step.
 
-Ví dụ:
+Example:
 
-1. Thông tin Component.
-2. Repository và vị trí publish.
-3. Cấu hình triển khai.
-4. Thông tin bổ sung.
+1. Component details.
+2. Repository and publish location.
+3. Deployment configuration.
+4. Additional information.
 
-Mỗi bước là một JSON Schema riêng trong mảng `spec.parameters`.
+Each step is a separate JSON Schema in the `spec.parameters` array.
 
-### 6.1. Điều kiện hiển thị bước với when
+### 6.1. Conditional Step Visibility with when
 
-Có thể dùng `when` để chỉ hiển thị một bước nếu câu trả lời ở bước trước thỏa điều kiện:
+`when` can display a step only if answers from earlier steps satisfy a condition:
 
 ```yaml
 parameters:
-  - title: Tùy chọn triển khai
+  - title: Deployment options
     type: object
     properties:
       enableDeployment:
-        title: Tạo cấu hình triển khai?
+        title: Create deployment configuration?
         type: boolean
         default: false
       cloudProvider:
@@ -492,7 +492,7 @@ parameters:
           - aws
           - gcp
 
-  - title: Cấu hình AWS
+  - title: AWS configuration
     when: ${{ parameters.enableDeployment and parameters.cloudProvider === 'aws' }}
     type: object
     required:
@@ -505,7 +505,7 @@ parameters:
           - ap-southeast-1
           - ap-southeast-2
 
-  - title: Cấu hình GCP
+  - title: GCP configuration
     when: ${{ parameters.enableDeployment and parameters.cloudProvider === 'gcp' }}
     type: object
     required:
@@ -517,26 +517,26 @@ parameters:
         minLength: 3
 ```
 
-Trong ví dụ:
+In this example:
 
-- Người dùng tắt deployment thì không cần nhập thông tin cloud.
-- Chọn AWS thì chỉ hiển thị bước AWS.
-- Chọn GCP thì chỉ hiển thị bước GCP.
+- Turning off deployment means no cloud details are needed.
+- Choosing AWS displays only the AWS step.
+- Choosing GCP displays only the GCP step.
 
-`when` được đánh giá ở frontend wizard và trong backend validation. Điều kiện có thể so sánh giá trị, kiểm tra truthiness, phủ định hoặc kết hợp biểu thức được hỗ trợ. Trường được dùng trong `when` nên được xác thực ở bước trước không có điều kiện; tránh để người dùng bỏ qua một bước quan trọng bằng cách làm cho trường điều kiện không hợp lệ hoặc không được validate.
+`when` is evaluated both in the frontend wizard and during backend validation. Conditions can compare values, check truthiness, negate, or combine supported expressions. Fields used in `when` should be validated in an earlier unconditional step; avoid letting users bypass a critical step by leaving the controlling field invalid or unvalidated.
 
-Khi một bước bị ẩn, dữ liệu đã nhập trước đó được giữ trong wizard nhưng không được đưa vào parameters cuối cùng. Nếu người dùng thay đổi câu trả lời khiến bước hiện lại, dữ liệu cũ có thể được khôi phục.
+When a step is hidden, previously entered data is retained in wizard state but omitted from the final parameters sent to execution steps. If the user changes an answer causing the step to reappear, the old values can be restored.
 
-### 6.2. Phân biệt when và if
+### 6.2. Distinguishing when and if
 
-Hai thuộc tính có vai trò khác nhau:
+These two properties have distinct roles:
 
-| Thuộc tính | Nơi khai báo | Tác động |
+| Property | Where Declared | Effect |
 | --- | --- | --- |
-| `when` | Một phần tử trong `spec.parameters` | Hiển thị/ẩn form step |
-| `if` | Một action trong `spec.steps` | Quyết định action có chạy hay không |
+| `when` | An entry in `spec.parameters` | Shows/hides a form step |
+| `if` | An action in `spec.steps` | Determines whether the action runs |
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
@@ -548,11 +548,11 @@ steps:
       componentName: ${{ parameters.componentName }}
 ```
 
-Ẩn một form step không tự động bỏ qua action. Nếu action chỉ được chạy khi người dùng bật deployment, cần có điều kiện `if` tương ứng trong `spec.steps`.
+Hiding a form step does not automatically skip an action. If an action should only run when deployment is enabled, add a corresponding `if` condition in `spec.steps`.
 
-## 7. Kết nối parameters với các action
+## 7. Connecting Parameters to Actions
 
-Sau khi người dùng hoàn thành form và xác nhận ở Review, các giá trị thường được truy cập bằng template expression:
+After the user completes the form and confirms on the Review screen, values are typically accessed via template expressions:
 
 ```text
 ${{ parameters.componentName }}
@@ -560,7 +560,7 @@ ${{ parameters.owner }}
 ${{ parameters.repoUrl }}
 ```
 
-Ví dụ dùng parameters để tạo file từ skeleton:
+Example using parameters to generate files from a skeleton:
 
 ```yaml
 steps:
@@ -577,9 +577,9 @@ steps:
         lifecycle: ${{ parameters.lifecycle }}
 ```
 
-Các file trong skeleton có thể dùng những giá trị này để sinh `catalog-info.yaml`, README, cấu hình CI và các file manifest khác.
+Skeleton files can use these values to generate `catalog-info.yaml`, README, CI configs, and other manifests.
 
-Ví dụ metadata Component được tạo ra trong skeleton:
+Example generated Component metadata inside the skeleton:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -593,19 +593,19 @@ spec:
   owner: ${{ values.owner }}
 ```
 
-Trong skeleton của `fetch:template`, các biến được truyền qua `values` có thể được tham chiếu bằng `${{ values.* }}`. Cần phân biệt ngữ cảnh `parameters` trong template workflow và `values` trong file skeleton.
+Inside a `fetch:template` skeleton, variables passed through `values` are referenced via `${{ values.* }}`. Distinguish the `parameters` context in the template workflow from the `values` context inside skeleton files.
 
-## 8. Ví dụ hoàn chỉnh: form tạo service cho DEVOPS_BACKSTAGE
+## 8. Complete Example: Service Creation Form for DEVOPS_BACKSTAGE
 
-Mẫu dưới đây minh họa một template tạo service. Nó thu thập metadata, owner, loại service, repository và tùy chọn triển khai; sau đó truyền dữ liệu vào các action.
+The following example illustrates a service creation template. It collects metadata, owner, service type, repository, and deployment options, then passes data into actions.
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-platform-service
-  title: Tạo Platform Service
-  description: Tạo repository và metadata cho service mới
+  title: Create Platform Service
+  description: Create a repository and metadata for a new service
   tags:
     - recommended
     - platform
@@ -614,8 +614,8 @@ spec:
   type: service
 
   parameters:
-    - title: Thông tin service
-      description: Khai báo thông tin hiển thị trong Software Catalog
+    - title: Service information
+      description: Declare details displayed in the Software Catalog
       type: object
       required:
         - componentName
@@ -623,15 +623,15 @@ spec:
         - serviceType
       properties:
         componentName:
-          title: Tên service
+          title: Service name
           type: string
           minLength: 3
           maxLength: 40
           pattern: '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$'
           ui:autofocus: true
-          ui:help: Dùng chữ thường, số và dấu gạch ngang
+          ui:help: Use lowercase letters, numbers, and hyphens
         description:
-          title: Mô tả
+          title: Description
           type: string
           minLength: 10
           maxLength: 200
@@ -639,7 +639,7 @@ spec:
           ui:options:
             rows: 3
         owner:
-          title: Nhóm sở hữu
+          title: Owning team
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -648,7 +648,7 @@ spec:
               - kind: Group
             defaultNamespace: default
         serviceType:
-          title: Loại service
+          title: Service type
           type: string
           enum:
             - service
@@ -668,7 +668,7 @@ spec:
           default: experimental
 
     - title: Repository
-      description: Chọn nơi lưu source code
+      description: Choose where to store source code
       type: object
       required:
         - repoUrl
@@ -683,11 +683,11 @@ spec:
             allowedOrganizations:
               - platform-engineering
 
-    - title: Tùy chọn triển khai
+    - title: Deployment options
       type: object
       properties:
         enableDeployment:
-          title: Tạo cấu hình triển khai?
+          title: Generate deployment configuration?
           type: boolean
           default: false
         cloudProvider:
@@ -759,11 +759,11 @@ spec:
         entityRef: ${{ steps.register.output.entityRef }}
 ```
 
-Đây là ví dụ cấu trúc để học thiết kế form; action và input thực tế cần khớp các action đã cài trong backend. Repository host phải được cấu hình trong SCM integration, và template phải có quyền thực hiện publish/register theo permission policy của tổ chức.
+This is a structural example for learning form design; actual actions and inputs must match actions installed in your backend. The repository host must be configured in SCM integrations, and the template must be authorized to publish/register under your organization's permission policy.
 
-## 9. Quản lý secret trong parameters
+## 9. Managing Secrets in Parameters
 
-Một số template cần token để publish package, truy cập registry hoặc gọi dịch vụ nội bộ. Nếu người dùng phải cung cấp secret, hãy dùng field extension `Secret`:
+Some templates need tokens to publish packages, access registries, or call internal services. If users must provide a secret, use the `Secret` field extension:
 
 ```yaml
 parameters:
@@ -785,114 +785,114 @@ steps:
       token: ${{ secrets.registryToken }}
 ```
 
-Có ba điểm cần nhớ:
+Three key points to remember:
 
-1. Secret field được che ở bước Review và không được truy cập như một parameter thông thường.
-2. Action cần đọc secret qua namespace `secrets`, ví dụ `${{ secrets.registryToken }}`.
-3. Không ghi secret ra log, output, generated file hoặc Catalog metadata.
+1. Secret fields are masked on the Review step and cannot be accessed like ordinary parameters.
+2. Actions must read secrets via the `secrets` namespace, e.g., `${{ secrets.registryToken }}`.
+3. Never write secrets into logs, outputs, generated files, or Catalog metadata.
 
-Nếu template được gọi qua API/CI thay vì UI, có thể khai báo `spec.secrets.schema` để xác định secret bắt buộc và kiểm tra payload khi tạo task. Secret vẫn chỉ được dùng ở backend action. Không dùng `ui:field: Secret` như một cách thay thế secret manager cho credential dùng chung hoặc dài hạn.
+If templates are invoked via API/CI instead of UI, declare `spec.secrets.schema` to define required secrets and validate the payload when creating a task. Secrets must still only be used in backend actions. Do not use `ui:field: Secret` as a substitute for a secret manager for shared or long-lived credentials.
 
-## 10. Validation và chất lượng dữ liệu
+## 10. Validation and Data Quality
 
-JSON Schema giúp phát hiện dữ liệu không phù hợp ngay trong form. Hãy chọn validation dựa trên quy tắc nghiệp vụ:
+JSON Schema catches invalid data directly in the form. Choose validations based on business rules:
 
-| Quy tắc | JSON Schema | Ví dụ |
+| Rule | JSON Schema | Example |
 | --- | --- | --- |
-| Bắt buộc | `required` | componentName không được bỏ trống |
-| Độ dài | `minLength`, `maxLength` | Tên service từ 3 đến 40 ký tự |
-| Mẫu chuỗi | `pattern` | Tên service theo kebab-case |
-| Danh sách giá trị | `enum` | Chỉ chọn service/website/library |
-| Giới hạn số | `minimum`, `maximum` | Replica từ 1 đến 10 |
-| Số phần tử | `minItems`, `maxItems` | Ít nhất một environment |
-| Không trùng phần tử | `uniqueItems` | Không chọn trùng môi trường |
+| Required | `required` | `componentName` cannot be blank |
+| Length | `minLength`, `maxLength` | Service name between 3 and 40 characters |
+| String pattern | `pattern` | Service name in kebab-case |
+| Allowed list | `enum` | Select only `service`/`website`/`library` |
+| Numeric range | `minimum`, `maximum` | Replicas from 1 to 10 |
+| Item count | `minItems`, `maxItems` | At least one environment |
+| Unique items | `uniqueItems` | No duplicate environment selection |
 
-Có thể định nghĩa thông báo validation tùy chỉnh bằng `errorMessage` theo hỗ trợ của AJV/ajv-errors trong phiên bản Scaffolder đang dùng.
+Custom validation messages can be defined using `errorMessage` as supported by AJV/ajv-errors in your Scaffolder version.
 
-### 10.1. Validation của form không thay thế kiểm tra ở backend
+### 10.1. Form Validation Does Not Replace Backend Checks
 
-Biểu mẫu cải thiện trải nghiệm nhập liệu, nhưng dữ liệu đầu vào vẫn cần được xem là không đáng tin cậy. Người dùng hoặc client có thể gọi API tạo task trực tiếp mà không thao tác qua UI.
+Forms improve the input experience, yet incoming data must still be treated as untrusted. Users or clients can call the task creation API directly without going through the UI.
 
-Vì vậy:
+Therefore:
 
-- Backend action cần kiểm tra các giá trị quan trọng trước khi tạo tài nguyên.
-- Permission framework cần xác minh người dùng có quyền tạo repository hoặc deploy.
-- Không coi `OwnerPicker` là cơ chế cấp quyền; nó chỉ giúp chọn entity.
-- Không coi `allowedHosts` trong picker là ranh giới bảo mật duy nhất; backend action vẫn phải kiểm tra host và quyền.
-- Không để input do người dùng kiểm soát trở thành shell command, URL fetch hoặc đường dẫn file không được kiểm tra.
+- Backend actions must validate critical values before provisioning resources.
+- The Permission framework must verify that the user has permission to create repositories or deploy.
+- Do not treat `OwnerPicker` as an authorization mechanism; it only helps select an entity.
+- Do not treat `allowedHosts` in a picker as the sole security boundary; backend actions must still verify hosts and permissions.
+- Never allow user-controlled input to become an unvalidated shell command, fetched URL, or file path.
 
-### 10.2. Khi nào cần custom validation?
+### 10.2. When Is Custom Validation Needed?
 
-Dùng JSON Schema cho quy tắc tĩnh, ví dụ độ dài hoặc regex. Dùng custom field validation khi cần kiểm tra dữ liệu bằng API, ví dụ:
+Use JSON Schema for static rules such as length or regex. Use custom field validation when validating data against an API, for example:
 
-- Entity reference có tồn tại trong Catalog không?
-- Repository name đã được sử dụng chưa?
-- Cluster được chọn có đang hoạt động không?
-- Mã service có nằm trong danh mục được phê duyệt không?
+- Does the entity reference exist in the Catalog?
+- Is the repository name already taken?
+- Is the chosen cluster currently active?
+- Is the service code in an approved catalog?
 
-Custom field extension có thể cung cấp validation đồng bộ hoặc bất đồng bộ. Hãy xử lý timeout, lỗi API và thông báo rõ ràng; không biến lỗi kết nối tạm thời thành kết quả hợp lệ.
+Custom field extensions can provide synchronous or asynchronous validation. Handle timeouts, API errors, and clear error messages properly; never treat a transient connection failure as a valid result.
 
-## 11. Kiểm thử biểu mẫu parameters
+## 11. Testing Parameter Forms
 
-Trước khi đưa template vào Catalog, hãy kiểm tra bằng Template Editor và dry-run nếu môi trường hỗ trợ. Backstage cung cấp các trang `/create/edit` để thử chỉnh sửa form và Custom Field Explorer để kiểm tra custom field extension.
+Before adding a template to the Catalog, test it with the Template Editor and dry-run if supported by your environment. Backstage provides `/create/edit` to test editing forms and the Custom Field Explorer to test custom field extensions.
 
-Checklist kiểm thử:
+Testing checklist:
 
-- [ ] Mỗi step có title và description rõ ràng.
-- [ ] Key parameters có tên ổn định và nhất quán.
-- [ ] Trường bắt buộc được khai báo trong đúng object.
-- [ ] Default value có kiểu dữ liệu phù hợp.
-- [ ] Regex và giới hạn min/max chấp nhận dữ liệu hợp lệ, từ chối dữ liệu sai.
-- [ ] Enum hiển thị nhãn dễ hiểu nhưng lưu đúng giá trị chuẩn.
-- [ ] OwnerPicker chỉ hiển thị loại entity phù hợp.
-- [ ] RepoUrlPicker chỉ cho phép host/owner được tổ chức phê duyệt.
-- [ ] Conditional step xuất hiện đúng với từng lựa chọn và ẩn đúng khi không cần.
-- [ ] Trường secret được che và action tham chiếu bằng `secrets.*`.
-- [ ] Action nhận đúng kiểu dữ liệu, đặc biệt là boolean, number và array.
-- [ ] Backend từ chối request thiếu dữ liệu bắt buộc hoặc không có quyền.
-- [ ] Output trả về link repository và entity Catalog chính xác.
+- [ ] Every step has a clear `title` and `description`.
+- [ ] Parameter keys have stable, consistent names.
+- [ ] Required fields are declared on the right object level.
+- [ ] Default values have matching data types.
+- [ ] Regex and min/max bounds accept valid inputs and reject invalid ones.
+- [ ] Enums show user-friendly labels while storing canonical values.
+- [ ] `OwnerPicker` displays only appropriate entity types.
+- [ ] `RepoUrlPicker` allows only organization-approved hosts/owners.
+- [ ] Conditional steps appear for matching selections and hide cleanly otherwise.
+- [ ] Secret fields are masked and actions reference them via `secrets.*`.
+- [ ] Actions receive the exact expected data types, especially `boolean`, `number`, and `array`.
+- [ ] The backend rejects requests missing required data or lacking permissions.
+- [ ] Outputs return accurate repository links and Catalog entities.
 
-Nên thử ít nhất ba nhóm dữ liệu:
+Test at least three datasets:
 
-1. **Happy path:** mọi trường hợp hợp lệ, tạo được repository và đăng ký Catalog.
-2. **Invalid input:** thiếu required, sai regex, sai enum, số ngoài giới hạn hoặc owner không hợp lệ.
-3. **Conditional path:** bật/tắt deployment, chọn từng cloud provider và xác nhận chỉ trường liên quan được gửi tới action.
+1. **Happy path:** all valid inputs, creating the repository and registering in the Catalog.
+2. **Invalid input:** missing required fields, bad regex, invalid enum, out-of-range numbers, or invalid owner.
+3. **Conditional path:** toggling deployment on/off, selecting each cloud provider, and confirming only relevant fields reach actions.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `required` ở sai cấp object | Trường vẫn có thể bị bỏ trống | Đặt required trong schema của object chứa property |
-| Không khai báo `type` cho property | Widget/validation không như mong đợi | Khai báo kiểu JSON Schema rõ ràng |
-| Dùng label làm key parameter | Template expression khó bảo trì | Dùng key camelCase ổn định |
-| Dùng `enumNames` nhưng số phần tử không khớp `enum` | Nhãn hiển thị không tương ứng giá trị | Giữ hai danh sách cùng thứ tự và độ dài |
-| Dùng `ui:widget` thay cho validation | UI đẹp nhưng dữ liệu sai vẫn có thể lọt qua | Khai báo JSON Schema constraints |
-| Dùng string cho boolean | Action nhận chuỗi thay vì boolean | Dùng `type: boolean` |
-| Chọn owner bằng text tự do | Entity reference sai hoặc không tồn tại | Dùng OwnerPicker và kiểm tra backend |
-| Cho phép mọi SCM host | Có thể publish tới host ngoài chính sách | Giới hạn `allowedHosts` và kiểm tra ở backend |
-| Dùng Secret như string thường | Secret có thể lộ ở Review/API/log | Dùng `ui:field: Secret`, `secrets.*` và bảo vệ backend |
-| Dùng `when` để thay cho action `if` | Bước action vẫn có thể chạy | Đặt `if` ở `spec.steps` khi cần bỏ qua action |
-| Dựa hoàn toàn vào validation frontend | API client có thể gửi dữ liệu không hợp lệ | Kiểm tra lại ở backend action và permission policy |
+| Putting `required` at the wrong object level | Field can still be left empty | Place `required` in the schema of the object containing the property |
+| Omitting `type` on a property | Widget/validation behaves unexpectedly | Declare explicit JSON Schema types |
+| Using labels as parameter keys | Template expressions become hard to maintain | Use stable camelCase keys |
+| Mismatched `enumNames` and `enum` length | Displayed labels do not match stored values | Keep both lists in identical order and length |
+| Using `ui:widget` instead of validation | Pretty UI, yet bad data slips through | Declare JSON Schema constraints |
+| Using `string` for booleans | Action receives a string instead of a boolean | Use `type: boolean` |
+| Free-text input for owner | Wrong or nonexistent entity reference | Use `OwnerPicker` and check on backend |
+| Allowing all SCM hosts | Could publish to unapproved hosts | Restrict `allowedHosts` and verify on backend |
+| Treating a Secret as a normal string | Secret may leak in Review/API/logs | Use `ui:field: Secret`, `secrets.*`, and backend protection |
+| Using `when` instead of action `if` | Action step can still run | Place `if` in `spec.steps` to skip actions |
+| Relying solely on frontend validation | API clients can submit invalid payloads | Re-validate in backend actions and permission policies |
 
-## 13. Bài thực hành: thiết kế form tạo service chuẩn nền tảng
+## 13. Practical Exercise: Designing a Platform-Standard Service Form
 
-**Bối cảnh:** Nhóm Platform Engineering muốn tạo một Software Template để developer tự khởi tạo service. Form cần thu thập tên, mô tả, owner, loại service, repository và tùy chọn triển khai AWS hoặc GCP.
+**Context:** The Platform Engineering team wants a Software Template so developers can self-initialize services. The form must collect name, description, owner, service type, repository, and AWS or GCP deployment options.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo Template `create-platform-service` với API version phù hợp.
-2. Thiết kế bước đầu vào gồm `componentName`, `description`, `owner`, `serviceType` và `lifecycle`.
-3. Dùng JSON Schema để bắt buộc tên và owner, giới hạn tên theo kebab-case và mô tả có độ dài hợp lý.
-4. Dùng OwnerPicker để chỉ chọn Group trong namespace phù hợp.
-5. Dùng RepoUrlPicker giới hạn Git host và organization được phép.
-6. Tạo bước chọn `enableDeployment` và `cloudProvider`.
-7. Dùng `when` để chỉ hiển thị AWS region hoặc GCP project ID theo lựa chọn.
-8. Truyền dữ liệu từ `parameters.*` vào `fetch:template`, `publish:github` và `catalog:register`.
-9. Thêm một trường Secret cho registry token và sử dụng `secrets.*` trong action thử nghiệm.
-10. Kiểm thử trường hợp thiếu owner, tên không hợp lệ, repository host không được phép và nhánh deployment bị ẩn.
-11. Kiểm tra entity sau khi đăng ký có đúng `metadata.name`, `spec.owner`, `spec.type` và `spec.lifecycle`.
+1. Create Template `create-platform-service` with the appropriate API version.
+2. Design the first step with `componentName`, `description`, `owner`, `serviceType`, and `lifecycle`.
+3. Use JSON Schema to require name and owner, enforce kebab-case naming, and set reasonable description length bounds.
+4. Use `OwnerPicker` filtering to Groups in the appropriate namespace.
+5. Use `RepoUrlPicker` restricted to allowed Git hosts and organizations.
+6. Create a step selecting `enableDeployment` and `cloudProvider`.
+7. Use `when` to display either AWS region or GCP project ID based on selection.
+8. Pass data from `parameters.*` into `fetch:template`, `publish:github`, and `catalog:register`.
+9. Add a `Secret` field for a registry token and consume `secrets.*` in a test action.
+10. Test missing owner, invalid name, disallowed repository host, and hidden deployment branches.
+11. Verify the registered entity has the exact `metadata.name`, `spec.owner`, `spec.type`, and `spec.lifecycle`.
 
-Mẫu ghi chép:
+Notes template:
 
 ```markdown
 # Software Template parameters design
@@ -927,37 +927,37 @@ Validation results:
 - Catalog entity result: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Evaluation Criteria
 
-- Phân biệt được JSON Schema với UI Schema.
-- Khai báo đúng type, properties và required.
-- Chọn đúng kiểu dữ liệu cho string, number, boolean, array và object.
-- Dùng validation phù hợp với quy ước metadata.
-- Dùng đúng field extension cho Owner, repository và secret.
-- Điều kiện when chỉ điều khiển hiển thị form; if điều khiển action.
-- Tham chiếu đúng parameters và secrets trong workflow.
-- Có kiểm tra quyền và validation ở backend.
+- Clearly distinguish JSON Schema from UI Schema.
+- Declare `type`, `properties`, and `required` accurately.
+- Choose proper types for `string`, `number`, `boolean`, `array`, and `object`.
+- Apply validation matching metadata conventions.
+- Use appropriate field extensions for Owner, repository, and secrets.
+- `when` controls form display only; `if` controls action execution.
+- Reference `parameters` and `secrets` accurately in the workflow.
+- Enforce permissions and validation on the backend.
 
-## 14. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 14. Connecting with DEVOPS_BACKSTAGE Capabilities
 
-Một form parameters được thiết kế tốt là đầu vào cho toàn bộ golden path của portal:
+A well-designed parameters form serves as the entry point for the portal's entire golden path:
 
-- **Software Catalog:** thu thập `metadata.name`, `spec.type`, `spec.owner`, `spec.lifecycle` và thông tin liên kết.
-- **Metadata sở hữu:** OwnerPicker giúp chọn Group/User reference chuẩn, giảm sai lệch ownership.
-- **Repository và CI/CD:** RepoUrlPicker giúp giới hạn nơi tạo repository; parameters có thể điều khiển pipeline scaffold.
-- **TechDocs:** form có thể thu thập lựa chọn tài liệu hoặc tạo sẵn cấu trúc docs trong skeleton.
-- **Plugin DevOps:** các lựa chọn môi trường, cluster và cloud provider có thể được truyền vào action hoặc plugin tương ứng.
-- **Bảo mật:** Secret field, permission policy và backend validation bảo vệ dữ liệu xác thực và hành động tạo tài nguyên.
+- **Software Catalog:** collects `metadata.name`, `spec.type`, `spec.owner`, `spec.lifecycle`, and relation metadata.
+- **Ownership metadata:** `OwnerPicker` ensures standardized Group/User references, reducing ownership drift.
+- **Repositories and CI/CD:** `RepoUrlPicker` constrains repository creation targets; parameters can drive scaffolded pipelines.
+- **TechDocs:** forms can collect documentation options or scaffold docs layouts inside the skeleton.
+- **DevOps Plugins:** environment, cluster, and cloud provider choices can pass directly to corresponding actions or plugins.
+- **Security:** `Secret` fields, permission policies, and backend validation protect credentials and resource-creating actions.
 
-Hãy thiết kế form theo nguyên tắc chỉ hỏi những dữ liệu mà developer thực sự biết và cần quyết định. Các giá trị có thể suy ra an toàn từ Catalog, template metadata hoặc cấu hình nền tảng nên được điền tự động. Khi form ngắn gọn, có validation rõ ràng và dùng đúng field picker, developer có thể tạo service theo chuẩn tổ chức mà không phải hiểu toàn bộ chi tiết của pipeline bên dưới.
+Design forms around the principle of asking only for data developers actually know and need to decide. Values that can be safely inferred from the Catalog, template metadata, or platform configuration should be populated automatically. When forms are concise, clearly validated, and backed by proper field pickers, developers can create compliant services without having to understand every detail of the underlying pipeline.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): cấu trúc template, `spec.parameters`, form steps, uiSchema và cách tham chiếu parameters.
-- [Input Examples](https://backstage.io/docs/features/software-templates/input-examples/): ví dụ string, array, enum, boolean, object và UI widgets.
-- [ui:options Examples](https://backstage.io/docs/features/software-templates/ui-options-examples/): các tùy chọn của field extension dựng sẵn.
-- [Writing Custom Field Extensions](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions/): xây dựng React field extension và validation tùy chỉnh.
-- [Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/): lưu template và đăng ký template vào Catalog.
-- [Authorizing Scaffolder tasks, parameters, steps, and actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): phân quyền task, parameters, step và action.
+- [Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): template structure, `spec.parameters`, form steps, uiSchema, and referencing parameters.
+- [Input Examples](https://backstage.io/docs/features/software-templates/input-examples/): examples of strings, arrays, enums, booleans, objects, and UI widgets.
+- [ui:options Examples](https://backstage.io/docs/features/software-templates/ui-options-examples/): options for built-in field extensions.
+- [Writing Custom Field Extensions](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions/): building React field extensions and custom validation.
+- [Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/): storing and registering templates in the Catalog.
+- [Authorizing Scaffolder tasks, parameters, steps, and actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): authorization for tasks, parameters, steps, and actions.

@@ -1,130 +1,130 @@
-# Xác định dữ liệu cần nhất quán ngay và dữ liệu được phép trễ
+# Distinguishing Immediate Consistency Needs from Eventual Consistency
 
-## 1. Vì sao cần phân loại mức nhất quán trước khi chọn công nghệ?
+## 1. Why Classify Consistency Levels Before Choosing Technology?
 
-Trong ứng dụng Java, một hành động của người dùng có thể thay đổi nhiều loại dữ liệu. Khi khách hàng đặt chỗ tham dự workshop, hệ thống phải xác nhận còn chỗ, tạo đăng ký, cập nhật số chỗ, gửi email và đưa workshop vào báo cáo. Không phải tất cả bước đó đều cần hoàn tất trong cùng thời điểm.
+In a Java application, a single user action can mutate several kinds of data. When a customer reserves a seat for a workshop, the system must verify availability, create the registration, update seat counts, send an email, and include the workshop in reporting. Not all of those steps need to finish at the exact same instant.
 
-Nếu hệ thống **xác nhận đặt chỗ nhưng đã bán vượt số lượng**, quy tắc nghiệp vụ bị phá vỡ. Ngược lại, nếu số lượt đặt chỗ trên trang thống kê chậm cập nhật vài giây, hoạt động kinh doanh có thể vẫn đúng. Sự khác biệt nằm ở **yêu cầu nhất quán**: dữ liệu nào phải đáp ứng bất biến ngay khi một thao tác được xác nhận, dữ liệu nào có thể cập nhật trễ nhưng cuối cùng phải theo kịp trạng thái nguồn.
+If the system **confirms a booking even though capacity is already full**, a business rule is broken. Conversely, if the registration count on a statistics page lags by a few seconds, business operations may still remain valid. The difference lies in **consistency requirements**: which data must satisfy invariants immediately when an operation is confirmed, and which data may update later while eventually catching up to the source state.
 
-Bài thuộc chương **Yêu cầu lưu trữ** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Mục tiêu là đưa một yêu cầu nghiệp vụ thành **hợp đồng nhất quán có thể kiểm chứng**, sau đó chọn mô hình dữ liệu, schema, truy vấn, giao dịch, kiểm soát đồng thời, ranh giới persistence Java, chiến lược xử lý lỗi, bảo mật, sao lưu và tối ưu hiệu năng tương ứng. Trước khi chọn cơ sở dữ liệu, cache, hàng đợi hay kiến trúc nhiều dịch vụ, cần trả lời: **điều gì sẽ sai nếu một giá trị chưa cập nhật?**
+This lesson belongs to the **Storage Requirements** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. The objective is to turn a business requirement into a **verifiable consistency contract**, then select the matching data model, schema, queries, transactions, concurrency control, Java persistence boundaries, error-handling strategy, security, backups, and performance optimizations. Before picking a database, cache, queue, or multi-service architecture, answer: **what goes wrong if a value is stale?**
 
-### Tình huống xuyên suốt: đăng ký workshop có sức chứa giới hạn
+### Running Scenario: Limited-Capacity Workshop Registration
 
-Ứng dụng có workshop `W42` với hai chỗ. Ba người có thể đồng thời nhấn “Đăng ký”. Sau thao tác, hệ thống lưu:
+An application has workshop `W42` with two seats. Three users may click "Register" concurrently. Following the action, the system persists or updates:
 
-- Số chỗ còn lại và bản đăng ký được chấp nhận.
-- Trạng thái “Bạn đã đăng ký” trong hồ sơ người dùng.
-- Bộ đếm đăng ký ở trang danh sách workshop.
-- Chỉ mục tìm kiếm và bảng tổng hợp số lượt đăng ký theo ngày.
-- Email xác nhận và thông báo trong ứng dụng.
+- Remaining seat count and accepted registration record.
+- "You are registered" status in the user's profile.
+- Registration counter on the workshop listing page.
+- Search index and daily registration summary table.
+- Confirmation email and in-app notification.
 
-Những dữ liệu này có liên quan, nhưng độ nhạy với trễ khác nhau. Lộ trình thiết kế đúng bắt đầu từ quy tắc nghiệp vụ, rồi mới lựa chọn cách ghi và đọc.
+These pieces of data are related, yet their sensitivity to lag differs. Proper design starts from business rules before deciding how to write and read each one.
 
-## 2. Phân biệt các loại bảo đảm
+## 2. Distinguishing Types of Guarantees
 
-### 2.1. Nhất quán ngay ở mức nghiệp vụ
+### 2.1. Immediate Consistency at the Business Level
 
-Một **bất biến** (*invariant*) là điều kiện phải luôn đúng ở các trạng thái đã được giao dịch cam kết. Trong ví dụ:
+An **invariant** is a condition that must always hold across committed transaction states. In our example:
 
-- Không được có nhiều đăng ký được xác nhận hơn sức chứa workshop.
-- Nếu quy tắc là mỗi người một suất, một người không được có hai đăng ký xác nhận cùng workshop.
-- Một yêu cầu đã được xác nhận thành công phải tra cứu được kết quả từ nguồn dữ liệu có thẩm quyền theo hợp đồng đọc.
-- Nếu chuyển trạng thái đặt chỗ đòi hỏi nhiều thay đổi cùng cơ sở dữ liệu, các thay đổi liên quan phải `commit` cùng nhau hoặc `rollback` cùng nhau.
+- Confirmed registrations must never exceed workshop capacity.
+- If the rule is one seat per person, one user must never hold two confirmed registrations for the same workshop.
+- A confirmed request must be retrievable from the authoritative data source under the read contract.
+- If a booking state transition requires multiple changes in the same database, related changes must `commit` together or `rollback` together.
 
-Cụm từ **nhất quán ngay** ở đây là yêu cầu đối với hành vi ứng dụng: khi hệ thống **đã xác nhận thành công** thao tác, bất biến liên quan phải đúng trong dữ liệu nguồn. Không suy ra rằng mọi cache, bản sao đọc hay thiết bị người dùng đều quan sát thấy thay đổi lập tức.
+**Immediate consistency** here describes application behavior: once the system **confirms success** for an operation, the relevant invariants hold in the authoritative source. Do not assume that every cache, read replica, or client device sees the change instantaneously.
 
-### 2.2. Nhất quán cuối cùng (*eventual consistency*)
+### 2.2. Eventual Consistency
 
-Một bản sao hoặc dữ liệu dẫn xuất có thể tạm thời cũ hơn nguồn, với điều kiện quá trình truyền/cập nhật tiếp tục hoạt động và có cơ chế phát hiện, xử lý lỗi để nó **hội tụ về trạng thái đúng**. Ví dụ:
+A copy or derived dataset may temporarily lag behind the source, provided propagation/update processes continue running and mechanisms exist to detect and resolve failures so it **converges to the correct state**. Examples:
 
-- Workshop đã có hai người đăng ký nhưng bộ đếm trên trang khám phá vẫn hiển thị “1 người” trong thời gian ngắn.
-- Kết quả tìm kiếm hoặc dashboard chưa phản ánh lần đăng ký gần nhất.
-- Email xác nhận chưa đến dù bản đăng ký đã được lưu.
+- A workshop already has two registrations, yet the browse-page counter briefly shows "1 registered".
+- Search results or dashboards do not yet reflect the latest registration.
+- Confirmation email has not arrived even though the registration is saved.
 
-**Eventual consistency không tự hứa một thời gian cập nhật tối đa**. Nếu nghiệp vụ cần “95% bản sao cập nhật trong 5 giây; mọi bản sao lỗi phải có cảnh báo và đối soát”, đó là yêu cầu vận hành bổ sung, phải đo và thiết kế để đạt được. Độ trễ chấp nhận được cần được nói rõ thay vì chỉ ghi “đồng bộ bất đồng bộ”.
+**Eventual consistency does not automatically promise a maximum propagation time.** If the business requires "95% of copies update within 5 seconds; any failed copy triggers alerts and reconciliation", that is an additional operational requirement that must be designed and measured. Explicitly state acceptable lag instead of simply writing "sync asynchronously".
 
-### 2.3. Nhất quán, cô lập, tính bền vững và tính sẵn sàng là các trục khác nhau
+### 2.3. Consistency, Isolation, Durability, and Availability Are Separate Axes
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| Bất biến nghiệp vụ | Sau khi xác nhận, điều gì tuyệt đối không được sai? | Không đặt quá sức chứa |
-| Atomicity | Những thay đổi nào phải thành công/hủy cùng nhau? | Trừ chỗ và thêm đăng ký |
-| Isolation | Giao dịch đồng thời được thấy và tác động lẫn nhau ra sao? | Hai người cùng tranh chỗ cuối |
-| Consistency mô hình phân tán | Thứ tự đọc/ghi được bảo đảm ở phạm vi nào? | Đọc từ leader sau khi ghi được xác nhận |
-| Durability | Sau `commit`, dữ liệu chống mất mát tới mức nào? | WAL, replication, cấu hình fsync của DB |
-| Availability | Khi một nút hoặc đường truyền lỗi, thao tác nào còn phục vụ được? | Trang danh sách có thể đọc cache cũ |
-| Freshness | Bản sao chậm hơn dữ liệu nguồn bao nhiêu? | Chỉ mục tìm kiếm trễ 3 giây |
-| RPO/RTO | Khi sự cố nghiêm trọng, mất tối đa bao nhiêu dữ liệu và phục hồi bao lâu? | Mục tiêu phục hồi sau sự cố kho dữ liệu |
+| Business invariant | Once confirmed, what must never be false? | Never book beyond capacity |
+| Atomicity | Which changes must succeed or abort together? | Decrement seats and insert registration |
+| Isolation | How do concurrent transactions observe and affect each other? | Two users racing for the last seat |
+| Distributed consistency | Over what scope are read/write orders guaranteed? | Reading from leader after write confirmation |
+| Durability | After `commit`, how resilient is data to failures? | WAL, replication, DB fsync settings |
+| Availability | When a node or link fails, which operations still succeed? | Listing page serves cached data |
+| Freshness | How far behind the source can a copy lag? | Search index lags by 3 seconds |
+| RPO/RTO | In a major incident, what is max data loss and recovery time? | Disaster recovery targets for data store |
 
-Trong lý thuyết hệ phân tán, `linearizability` nói về thứ tự quan sát các thao tác đơn lẻ theo thời gian thực, còn `serializability` nói về kết quả các giao dịch đồng thời tương đương với một thứ tự tuần tự nào đó. Chúng **không đồng nghĩa**. Một cơ sở dữ liệu có mức cô lập `SERIALIZABLE` không tự bảo đảm rằng mọi bản sao đọc ở xa đều mới nhất. Muốn giữ bất biến nghiệp vụ phải đánh giá cơ chế DB, tuyến đọc, thao tác đồng thời và cách hệ thống trả xác nhận.
+In distributed systems theory, `linearizability` governs real-time ordering of individual operations, whereas `serializability` means the outcome of concurrent transactions matches some serial execution. They are **not synonymous**. A database running at `SERIALIZABLE` isolation does not automatically guarantee remote read replicas are immediately up to date. Upholding business invariants requires evaluating DB mechanisms, read routing, concurrency, and acknowledgment timing together.
 
-## 3. Bắt đầu từ hậu quả khi dữ liệu bị cũ
+## 3. Start from the Consequences of Stale Data
 
-Một cách phân loại có ích là mô tả **điều xấu nhất có thể xảy ra nếu đọc/ghi bị trễ**, thay vì gắn nhãn “quan trọng” hoặc “không quan trọng” một cách chung chung.
+A practical way to classify data is to describe **the worst outcome if a read or write lags**, rather than vaguely labeling items "critical" or "non-critical".
 
-| Dữ liệu/hành động | Nếu trễ hoặc dùng dữ liệu cũ | Mức bảo đảm gợi ý | Nguồn quyết định |
+| Data / action | If delayed or stale | Suggested guarantee | Decision authority |
 | --- | --- | --- | --- |
-| Số chỗ còn lại lúc chấp nhận đăng ký | Bán quá số chỗ | Quyết định từ thao tác DB có điều kiện, trong giao dịch | Bảng sức chứa và đăng ký ở DB giao dịch |
-| Bản đăng ký đã xác nhận | Người dùng bị xác nhận nhầm hoặc mất quyền tham dự | Ghi bền vững và tra cứu nhất quán sau `commit` | Bản đăng ký có khóa định danh |
-| Quy tắc mỗi người một suất | Tạo đăng ký trùng | Ràng buộc duy nhất được thực thi cùng giao dịch | DB có thẩm quyền |
-| Trạng thái quyền truy cập hoặc khóa tài khoản khi cho phép thao tác nhạy cảm | Người đã bị thu hồi quyền vẫn được thực hiện thao tác | Kiểm tra quyền từ nguồn đủ mới theo chính sách | Dịch vụ quyền/DB có thẩm quyền |
-| Bộ đếm ở trang khám phá | Thấy số lượng chưa cập nhật | Có thể chấp nhận trễ có giới hạn | Projection/cache được đối soát |
-| Chỉ mục tìm kiếm | Tìm không ra mục mới trong thời gian ngắn | Có thể chấp nhận trễ nếu trải nghiệm cho phép | Search index |
-| Dashboard phân tích | Báo cáo vài phút chưa có giao dịch mới | Thường cho phép trễ được công bố | Kho dữ liệu phân tích |
-| Email xác nhận | Người dùng chờ email | Gửi bất đồng bộ với retry và theo dõi | Outbox/worker/email provider |
-| Hồ sơ “Đăng ký của tôi” ngay sau xác nhận | Người dùng tưởng thao tác thất bại và thử lại | Cần **read-your-writes** hoặc hiển thị kết quả đã xác nhận | Đọc từ nguồn có thẩm quyền |
-| Danh sách công khai đề xuất sự kiện | Gợi ý chậm đổi thứ tự | Thường chịu được trễ | Dữ liệu dẫn xuất |
+| Remaining seats when accepting registration | Overbooking capacity | Decide via conditional DB write inside a transaction | Capacity & registrations in transactional DB |
+| Confirmed registration | User falsely confirmed or loses attendance right | Durable write and consistent lookup after `commit` | Registration record with unique key |
+| One-seat-per-person rule | Duplicate registrations created | Unique constraint enforced in the same transaction | Authoritative DB |
+| Permission or account lock status for sensitive actions | Revoked user still performs action | Check permissions from a sufficiently fresh source per policy | Authoritative auth service/DB |
+| Browse-page counter | Shows slightly outdated count | Bounded lag acceptable | Reconciled projection/cache |
+| Search index | New item briefly missing from search | Bounded lag acceptable if UX permits | Search index |
+| Analytical dashboard | Recent transactions missing for minutes | Declared staleness acceptable | Analytical store |
+| Confirmation email | User waits for email | Async delivery with retries and monitoring | Outbox/worker/email provider |
+| "My Registrations" screen right after confirmation | User thinks booking failed and retries | Needs **read-your-writes** or displaying confirmed state | Read from authoritative source |
+| Public recommended events list | Recommendations reorder slowly | Usually tolerates lag | Derived data |
 
-Lựa chọn này là **ví dụ**: một bộ đếm chỉ mang tính tham khảo có thể trễ; nếu chính bộ đếm đó quyết định có chấp nhận đăng ký hay không, nó trở thành dữ liệu thuộc đường ra quyết định và cần bảo đảm mạnh hơn. Cùng một trường dữ liệu có thể cần những bảo đảm khác nhau tùy thao tác.
+These classifications are **examples**: an informational counter may lag; if that same counter gates registration acceptance, it enters the decision path and needs stronger guarantees. Even the same data field can need different guarantees depending on the operation.
 
-### Ví dụ độ trễ: chuyển lời nói thành hợp đồng đo được
+### Latency Example: Turning Prose into a Measurable Contract
 
-Thay vì “báo cáo có thể chậm một chút”, hãy ghi rõ:
+Instead of "reports may be slightly delayed", specify:
 
-| Hợp đồng minh họa | Cách kiểm chứng |
+| Illustrative contract | Verification method |
 | --- | --- |
-| Sau khi API trả `CONFIRMED`, đọc đăng ký từ nguồn giao dịch phải thấy bản ghi | Ghi, nhận xác nhận, gọi endpoint tra cứu có tuyến đọc nhất quán |
-| Số chỗ không âm và không vượt sức chứa ở mọi giao dịch đã cam kết | Chạy yêu cầu đồng thời, đối chiếu trạng thái DB |
-| 99% sự kiện đăng ký được phản ánh trong bộ đếm trong 10 giây | Đo từ thời điểm commit đến lúc projection có cùng phiên bản |
-| Khi bộ đếm trễ quá 60 giây, phát cảnh báo và hiển thị thời điểm cập nhật cuối | Theo dõi lag end-to-end, thử giả lập worker dừng |
-| Email được đưa vào hàng công việc bền vững khi đăng ký commit, sau đó gửi theo chính sách retry | Xác minh outbox cùng transaction và tiêu thụ lại sau lỗi |
+| After the API returns `CONFIRMED`, reading the registration from the transactional source shows the record | Write, receive confirmation, query consistent lookup endpoint |
+| Remaining seats are non-negative and never exceed capacity across all committed transactions | Execute concurrent requests and verify DB state |
+| 99% of registration events are reflected in the counter within 10 seconds | Measure time from commit to projection reaching matching version |
+| If counter lag exceeds 60 seconds, trigger an alert and display last-updated timestamp | Monitor end-to-end lag; simulate worker pause |
+| Emails enter a durable job queue on registration commit and send under retry policy | Verify transactional outbox and replay after failure |
 
-Các số 10 giây, 60 giây và 99% chỉ là **giả định minh họa cách viết yêu cầu**. Mức chấp nhận thật phải do sản phẩm, người dùng và giới hạn vận hành quyết định. Một SLA/SLO cho bản sao có thể được vi phạm khi hệ thống gặp sự cố; thiết kế cần nêu rõ hành vi khi vượt ngưỡng.
+Numbers like 10 seconds, 60 seconds, and 99% are **illustrative placeholders showing how to write requirements**. Real thresholds must come from product, users, and operational constraints. A replica/projection SLO can still be breached during incidents; designs must specify behavior when thresholds are exceeded.
 
-## 4. Chọn ranh giới giao dịch từ bất biến
+## 4. Deriving Transaction Boundaries from Invariants
 
-### 4.1. Cái gì phải xảy ra trong một giao dịch?
+### 4.1. What Must Happen Inside One Transaction?
 
-Trong workshop có hai chỗ, muốn xác nhận một đăng ký cần đồng thời:
+In a two-seat workshop, confirming a registration simultaneously requires:
 
-1. Xác định còn suất bằng **cập nhật có điều kiện ngay tại DB**, không dựa vào bộ đếm cache cũ.
-2. Tạo bản đăng ký và chặn đăng ký trùng.
-3. Ghi một sự kiện phục vụ cập nhật các dữ liệu dẫn xuất sau này.
+1. Verifying availability via a **conditional update in the DB**, not from a stale cached counter.
+2. Creating the registration record and blocking duplicates.
+3. Recording an event to update derived data later.
 
-Nếu cả ba được lưu ở cùng DB quan hệ, chúng có thể nằm trong **một giao dịch DB**. Không nên thực hiện “trừ chỗ xong `commit`” rồi “chèn đăng ký `commit`” vì mất tính nguyên tử.
+If all three live in the same relational DB, they can share **one DB transaction**. Do not run "decrement seats and `commit`" followed by "insert registration and `commit`", as that breaks atomicity.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
-    A[Người dùng yêu cầu đăng ký] --> B[Application Service]
-    B --> C[(DB giao dịch)]
-    C --> D[Kiểm tra và trừ chỗ]
-    D --> E[Tạo đăng ký]
-    E --> F[Ghi outbox]
+    A[User requests registration] --> B[Application Service]
+    B --> C[(Transactional DB)]
+    C --> D[Check and decrement seats]
+    D --> E[Create registration]
+    E --> F[Write outbox]
     F --> G[COMMIT]
-    G --> H[Trả kết quả xác nhận]
-    G --> I[Worker đọc outbox]
-    I --> J[Projection bộ đếm]
-    I --> K[Chỉ mục tìm kiếm]
-    I --> L[Thông báo]
+    G --> H[Return confirmation]
+    G --> I[Worker reads outbox]
+    I --> J[Counter projection]
+    I --> K[Search index]
+    I --> L[Notifications]
 ```
 
-Luồng trong DB đảm bảo “chấp nhận suất + tạo đăng ký + ghi thông tin cần phát sự kiện” là một đơn vị. Bộ đếm, tìm kiếm và email được xử lý sau. Không gộp tất cả vào một transaction giữ kết nối chờ dịch vụ email hoặc hệ thống tìm kiếm; điều đó kéo dài khóa mà vẫn không biến dịch vụ ngoài DB thành thành viên giao dịch JDBC.
+The DB flow guarantees "claim seat + create registration + record outbox intent" forms one atomic unit. Counters, search, and emails execute afterward. Never hold a DB transaction and connection open while waiting for an email service or search cluster; that prolongs locks without making external systems part of the JDBC transaction.
 
-### 4.2. Lược đồ dữ liệu mẫu
+### 4.2. Sample Data Schema
 
-Ví dụ sau dùng PostgreSQL; tên kiểu dữ liệu và cú pháp có thể khác ở DB khác.
+The following example uses PostgreSQL; type names and syntax may vary on other DBMSs.
 
 ```sql
 CREATE TABLE workshops (
@@ -158,15 +158,15 @@ INSERT INTO workshops (id, title, capacity, seats_remaining)
 VALUES (42, 'Workshop Java', 2, 2);
 ```
 
-Có ba lớp bảo vệ:
+There are three layers of protection:
 
-- `CHECK` đảm bảo số chỗ của từng hàng nằm trong miền hợp lệ.
-- `UNIQUE(workshop_id, user_id)` thực thi quy tắc một người một suất. Nếu nghiệp vụ cho phép mua nhiều suất, phải thay quy tắc này bằng mô hình và kiểm tra phù hợp.
-- `UNIQUE(request_id)` giúp truy lại cùng một yêu cầu logic khi client gửi lại sau timeout. Muốn trả kết quả idempotent chính xác, service phải lưu hoặc truy ra kết quả gắn với request ID, đồng thời xác thực rằng request lặp mang cùng tham số và cùng chủ thể hợp lệ.
+- `CHECK` keeps each row's seat counts within valid bounds.
+- `UNIQUE(workshop_id, user_id)` enforces one seat per person. If business rules allow buying multiple seats, replace this with an appropriate model and check.
+- `UNIQUE(request_id)` identifies the same logical request when a client retries after a timeout. To return a correct idempotent response, the service must store or retrieve the outcome tied to `request_id`, and validate that the repeated request carries matching parameters and authorized principal.
 
-Ràng buộc `CHECK` riêng lẻ **không tự bảo đảm** số chỗ còn lại khớp số bản đăng ký. Tính nhất quán giữa hai bảng đến từ quy trình ghi cùng transaction, bao gồm cả việc hủy/sửa đăng ký về sau.
+A `CHECK` constraint alone **does not guarantee** `seats_remaining` matches the count of registration rows. Cross-table consistency comes from performing mutations in the same transaction, including future cancellations or edits.
 
-### 4.3. Ghi nhất quán với cập nhật có điều kiện
+### 4.3. Consistent Writes via Conditional Updates
 
 ```sql
 BEGIN;
@@ -177,13 +177,13 @@ WHERE id = :workshop_id
   AND seats_remaining > 0
 RETURNING id, seats_remaining;
 
--- Nếu không trả về đúng một hàng: ROLLBACK và trả lỗi hết chỗ/không tồn tại.
+-- If no single row is returned: ROLLBACK and return sold-out / not-found error.
 
 INSERT INTO registrations (workshop_id, user_id, request_id)
 VALUES (:workshop_id, :user_id, :request_id)
 RETURNING id;
 
--- Dùng id trả về ở bước INSERT để ghi outbox:
+-- Use the id returned from INSERT to write the outbox row:
 INSERT INTO outbox_events (event_type, aggregate_id, payload)
 VALUES (
     'RegistrationConfirmed',
@@ -198,86 +198,86 @@ VALUES (
 COMMIT;
 ```
 
-Ký hiệu `:workshop_id` là tham số đặt tên để mô tả luồng; JDBC thuần cần `?` trong `PreparedStatement`. Các kiểm tra số hàng ở comment phải được service thực thi trên **cùng kết nối và cùng giao dịch**. Nếu `INSERT` vi phạm `UNIQUE`, rollback toàn bộ để không trừ mất suất. Không được xử lý riêng trường hợp duplicate rồi vẫn `commit` cập nhật chỗ.
+Named parameters like `:workshop_id` illustrate flow; plain JDBC uses `?` placeholders in `PreparedStatement`. The service must execute the row-count checks in comments on the **same connection and transaction**. If `INSERT` violates `UNIQUE`, roll back the entire transaction so a seat is not deducted without a registration. Never catch a duplicate violation and still `commit` the seat decrement.
 
-Cập nhật có điều kiện trên một hàng bảo vệ cuộc đua tranh suất ở DB quan hệ triển khai khóa cập nhật hàng phù hợp. Nếu bất biến trải trên nhiều hàng/tài nguyên, cần đánh giá cô lập giao dịch, khóa, ràng buộc và nguy cơ `write skew`. Không mặc định mức `READ COMMITTED` phù hợp cho mọi quy tắc đa hàng.
+Conditional updates on one row protect single-seat races in RDBMSs with proper row update locking. If invariants span multiple rows or resources, evaluate isolation levels, locks, constraints, and `write skew` risks. Do not assume `READ COMMITTED` handles every multi-row rule.
 
-## 5. Đọc dữ liệu mới nhất: chọn đúng nơi đọc
+## 5. Reading the Latest Data: Choose the Right Read Source
 
-Một lỗi phổ biến là ghi vào DB chính rồi ngay lập tức đọc bản sao `read replica` hoặc cache chưa kịp đồng bộ. Người dùng nhận “Đăng ký thành công”, nhưng trang “Đăng ký của tôi” lại hiện “Chưa đăng ký”.
+A common bug is writing to the primary DB and immediately reading from a lagging `read replica` or stale cache. The user receives "Registration confirmed", yet "My Registrations" displays "Not registered".
 
-### 5.1. Read-your-writes
+### 5.1. Read-Your-Writes
 
-**Read-your-writes** là bảo đảm rằng một phiên/người dùng đọc lại có thể thấy kết quả những lần ghi đã được xác nhận của chính họ. Các lựa chọn:
+**Read-your-writes** guarantees that a session or user reading back can see the effects of their own confirmed writes. Options include:
 
-- Tuyến đọc trạng thái đăng ký vừa ghi đến **DB có thẩm quyền** thay vì replica chậm.
-- Sau lần ghi, chuyển tạm các yêu cầu đọc quan trọng của cùng phiên đến nguồn đã xác nhận ghi; cần cơ chế nhận diện phiên và thời hạn hợp lý.
-- Nếu DB phân tán cung cấp token/LSN/version, chỉ đọc replica sau khi nó đã bắt kịp vị trí ghi tương ứng.
-- Hiển thị ngay kết quả đã được API xác nhận trong giao diện, nhưng các hành động tiếp theo vẫn phải kiểm tra nguồn có thẩm quyền.
+- Route lookups of recently written registration state to the **authoritative DB** instead of a lagging replica.
+- After a write, temporarily route critical reads for that session to the source that confirmed the write; requires session tracking and an appropriate window.
+- If the distributed DB provides a token/LSN/version, read from a replica only after it has caught up to that write position.
+- Display the API-confirmed state immediately in the UI, while still validating subsequent actions against the authoritative source.
 
-`Read-your-writes` không có nghĩa tất cả người dùng và mọi bản sao đều đọc mới nhất tại cùng một thời điểm. Nếu màn hình hiển thị trạng thái do cache, cần mô tả nó là tạm thời và không để một giá trị cũ đưa ra quyết định quan trọng.
+`Read-your-writes` does not mean all users and all copies see every update at the exact same instant. If a screen displays cached status, label it as approximate and never let stale values drive critical decisions.
 
-### 5.2. Dữ liệu cache và replica được dùng ở đâu?
+### 5.2. Where Are Caches and Replicas Appropriate?
 
-| Nhu cầu đọc | Nguồn nên dùng | Nếu nguồn dẫn xuất cũ |
+| Read need | Recommended source | If derived source is stale |
 | --- | --- | --- |
-| Quyết định có cho đặt chỗ hay không | DB có thẩm quyền + cập nhật điều kiện | Không được lấy cache làm quyết định cuối |
-| Xác nhận người dùng đã có suất | Bản đăng ký ở nguồn có độ mới bảo đảm | Chuyển về nguồn chính hoặc chờ replica đạt mốc ghi |
-| Trang khám phá tổng số lượt đăng ký | Cache/projection | Có thể hiện số và dấu “cập nhật lúc...” nếu phù hợp |
-| Tìm workshop theo tên/từ khóa | Chỉ mục tìm kiếm | Chấp nhận kết quả xuất hiện trễ theo hợp đồng |
-| Báo cáo xu hướng | Warehouse/đọc replica | Ghi rõ mốc dữ liệu và độ trễ đo được |
+| Decide whether to allow booking | Authoritative DB + conditional update | Never use cache for the final decision |
+| Confirm user has a seat | Registration record at guaranteed-fresh source | Route to primary or wait until replica reaches write marker |
+| Discovery page total registrations | Cache/projection | Show count with "updated at..." hint if helpful |
+| Search workshops by name/keyword | Search index | Tolerate delayed indexing per contract |
+| Trend reporting | Warehouse/read replica | State data cutoff and measured lag |
 
-**Cần phân biệt replica lag với cache TTL:** TTL đặt ngưỡng hết hạn của một mục cache, nhưng không tự bảo đảm dữ liệu mới đã xuất hiện ở nguồn tái nạp. Một projection có thể chậm vô hạn nếu worker ngừng hoặc thông điệp không được xử lý. Cần có đo lag, retry và đối soát.
+**Distinguish replica lag from cache TTL:** TTL controls when a cache entry expires, without guaranteeing fresh data has reached the reload source. A projection can lag indefinitely if a worker stops or messages fail. Monitor lag, implement retries, and reconcile.
 
-### 5.3. Đọc snapshot nhất quán khi tổng hợp nhiều giá trị
+### 5.3. Consistent Snapshot Reads Across Multiple Values
 
-Một API đôi khi cần trả cả chi tiết workshop, số suất và danh sách đăng ký. Nhiều câu `SELECT` chạy riêng ở mức `READ COMMITTED` có thể thấy dữ liệu ở những thời điểm khác nhau, dù từng câu lệnh đọc đúng. Nếu hợp đồng yêu cầu một snapshot nhất quán, hãy cân nhắc một truy vấn phù hợp hoặc giao dịch đọc với mức cô lập/snapshot do DB hỗ trợ. Không nên tuyên bố một báo cáo nhiều truy vấn là “cùng thời điểm” khi không có cơ chế đảm bảo.
+Sometimes an API returns workshop details, remaining seats, and registration lists together. Separate `SELECT` statements under `READ COMMITTED` can observe data from different points in time, even though each statement is individually valid. If the contract demands a consistent snapshot, use a single query or a read transaction at an isolation/snapshot level supported by the DB. Never claim a multi-query report reflects "one exact point in time" without a mechanism ensuring it.
 
-## 6. Dữ liệu được phép trễ: projection, cache và sự kiện
+## 6. Data Allowed to Lag: Projections, Caches, and Events
 
-### 6.1. Dữ liệu nguồn và dữ liệu dẫn xuất
+### 6.1. Source Data and Derived Data
 
-**Nguồn dữ liệu có thẩm quyền** (*source of truth*) là nơi quyết định trạng thái nghiệp vụ. **Projection** là bản biểu diễn được tính từ nguồn để phục vụ một nhu cầu đọc cụ thể. Ví dụ:
+The **source of truth** is the authoritative store deciding business state. A **projection** is a representation computed from the source to serve a specific read need. For example:
 
-- Bảng `registrations` là nguồn quyết định người dùng có suất.
-- `workshop_registration_counts` là projection để trang khám phá đọc nhanh.
-- Search index lưu thông tin workshop và số lượt đăng ký để tìm kiếm.
-- Dashboard tổng hợp theo ngày từ các sự kiện giao dịch.
+- `registrations` is the source deciding whether a user holds a seat.
+- `workshop_registration_counts` is a projection for fast discovery-page reads.
+- A search index stores workshop details and registration counts for search.
+- A dashboard aggregates daily counts from transactional events.
 
-Các projection được phép cập nhật trễ, nhưng không được tự nhận vai trò quyết định quy tắc mà chúng không được thiết kế để bảo vệ.
+Projections may update asynchronously, but must never assume authority over business rules they were not built to protect.
 
-### 6.2. Cập nhật bằng sự kiện và outbox
+### 6.2. Event-Driven Updates and the Outbox
 
-Cách viết hai nơi liên tiếp dễ lỗi:
+Writing to two places sequentially is error-prone:
 
 ```text
-1. COMMIT đăng ký ở DB
-2. Gửi thông điệp sang broker
-   ↳ Ứng dụng có thể chết giữa 1 và 2: DB đúng nhưng không có sự kiện.
+1. COMMIT registration in DB
+2. Publish message to broker
+   ↳ App can crash between 1 and 2: DB updated, no event emitted.
 ```
 
-Transactional outbox khắc phục khoảng trống đó bằng cách **ghi bản ghi sự kiện vào cùng transaction với dữ liệu nguồn**. Một worker đọc outbox, gửi đến broker hoặc cập nhật projection. Tuy nhiên, worker có thể gửi thành công nhưng mất phản hồi trước khi đánh dấu đã gửi, nên người nhận vẫn có thể nhận **trùng**. Outbox bảo đảm khả năng phát lại khi được vận hành và khôi phục đúng; nó **không mặc nhiên mang lại xử lý đúng một lần từ đầu đến cuối**.
+The transactional outbox closes this gap by **writing the event record in the same transaction as the source mutation**. A worker reads the outbox and publishes to the broker or updates projections. However, the worker may deliver the message and crash before marking it sent, causing **duplicate** deliveries. An outbox ensures reliable replay when operated and recovered properly; **it does not automatically deliver end-to-end exactly-once processing**.
 
 ```mermaid
 sequenceDiagram
     participant API as Java Service
-    participant DB as DB nguồn
+    participant DB as Source DB
     participant W as Outbox Worker
     participant P as Projection
-    API->>DB: BEGIN + đăng ký + outbox + COMMIT
-    DB-->>API: COMMIT thành công
-    API-->>API: Trả CONFIRMED
-    W->>DB: Đọc outbox chưa xử lý
+    API->>DB: BEGIN + registration + outbox + COMMIT
+    DB-->>API: COMMIT succeeded
+    API-->>API: Return CONFIRMED
+    W->>DB: Read unprocessed outbox rows
     DB-->>W: Event E123
-    W->>P: Áp dụng E123
+    W->>P: Apply E123
     P-->>W: ACK
-    W->>DB: Đánh dấu/checkpoint đã xử lý
-    Note over W,P: Có thể phát E123 lần nữa sau timeout
+    W->>DB: Mark/checkpoint processed
+    Note over W,P: May redeliver E123 after timeout
 ```
 
-### 6.3. Consumer idempotent và xử lý sai thứ tự
+### 6.3. Idempotent Consumers and Out-of-Order Events
 
-Ví dụ một projection giữ tổng đăng ký theo workshop. Nếu consumer chỉ thực hiện:
+Suppose a projection maintains total registrations per workshop. If a consumer merely runs:
 
 ```sql
 UPDATE workshop_registration_counts
@@ -285,7 +285,7 @@ SET total = total + 1
 WHERE workshop_id = :workshop_id;
 ```
 
-mỗi khi nhận sự kiện, một thông điệp được gửi lại có thể làm tổng bị tăng hai lần. Một cách bảo vệ là lưu ID sự kiện đã xử lý và cập nhật projection **trong cùng giao dịch DB của consumer**:
+each time an event arrives, a redelivered message increments the count twice. One safeguard records processed event IDs and updates the projection **inside the same consumer DB transaction**:
 
 ```sql
 BEGIN;
@@ -294,8 +294,8 @@ INSERT INTO processed_events (consumer_name, event_id)
 VALUES ('registration-counts', :event_id)
 ON CONFLICT DO NOTHING;
 
--- Chỉ cập nhật bộ đếm khi INSERT ở trên thực sự thêm một hàng.
--- Nếu trùng event ID, không tăng lần nữa.
+-- Update the counter only if the INSERT above actually added one row.
+-- If event ID already existed, do not increment again.
 
 UPDATE workshop_registration_counts
 SET total = total + 1
@@ -304,37 +304,37 @@ WHERE workshop_id = :workshop_id;
 COMMIT;
 ```
 
-Đoạn SQL trên diễn tả **quy trình**, trong đó chương trình phải kiểm tra số hàng bị ảnh hưởng từ `INSERT` và **bỏ qua** `UPDATE` nếu event ID đã tồn tại. Cần tạo `processed_events` với khóa duy nhất `(consumer_name, event_id)` và bảo đảm các cập nhật chạy cùng transaction. Trường hợp nhiều consumer tranh cùng workshop còn cần atomic update/khóa phù hợp.
+The SQL above illustrates the **pattern**; application code must check the `INSERT` affected-row count and **skip** the `UPDATE` if the event ID was already recorded. Define `processed_events` with a unique constraint on `(consumer_name, event_id)` and run updates in the same transaction. Concurrent consumers targeting the same workshop also need atomic updates or appropriate locking.
 
-Nếu sự kiện có thể đến **sai thứ tự**, chỉ chống trùng ID là chưa đủ. Với projection kiểu “ghi đè trạng thái hiện tại”, nên đưa `aggregate_version` hoặc thứ tự thay đổi có nghĩa trong phạm vi cùng aggregate vào event. Consumer có thể bỏ qua bản cũ, nhưng cần đánh giá trường hợp **thiếu sự kiện trung gian**. Đối với bộ đếm sự kiện cộng/trừ, việc bỏ qua bản cũ có thể làm sai tổng; khi đó cần đặt hàng theo khóa aggregate, lưu checkpoint và/hoặc **tái tính từ DB nguồn**. Nếu nhiều nguồn ghi và không có thứ tự chung, phải xác định chiến lược xung đột thay vì gán một timestamp làm thứ tự tuyệt đối.
+If events can arrive **out of order**, deduplicating event IDs alone is not enough. For "overwrite current state" projections, include `aggregate_version` or a meaningful per-aggregate sequence number. Consumers can skip older versions, though **missing intermediate events** must still be considered. For additive/subtractive counters, skipping out-of-order events can corrupt totals; order per aggregate key, track checkpoints, and/or **recompute from the source DB**. With multiple concurrent writers lacking a global order, define a conflict-resolution strategy rather than treating timestamps as an absolute ordering.
 
-### 6.4. Đối soát để đạt tính nhất quán cuối cùng
+### 6.4. Reconciliation to Achieve Eventual Consistency
 
-Một hệ thống dẫn xuất đáng tin cậy có quy trình:
+A reliable derived system follows this loop:
 
-1. Ghi nhận event/phiên bản ở nguồn.
-2. Phát và tiêu thụ có retry, giới hạn tốc độ và phân loại lỗi.
-3. Theo dõi event tồn đọng, tuổi sự kiện cũ nhất và độ trễ nguồn → projection.
-4. Đưa sự kiện hỏng vào luồng xử lý riêng, có cơ chế sửa và phát lại.
-5. Định kỳ đối chiếu projection với nguồn, sửa lệch hoặc dựng lại toàn bộ nếu cần.
+1. Record events/versions at the source.
+2. Publish and consume with retries, rate limits, and error classification.
+3. Monitor backlog size, oldest unprocessed event age, and source-to-projection lag.
+4. Route poison/broken events to a separate dead-letter flow with repair and replay tools.
+5. Periodically reconcile projections against the source, fixing drift or rebuilding completely when needed.
 
-Eventual consistency chỉ có ý nghĩa vận hành khi có **khả năng phát hiện và khắc phục dữ liệu không hội tụ**.
+Eventual consistency is operationally meaningful only when you can **detect and repair non-convergent data**.
 
-## 7. Kiểm soát đồng thời: nhất quán ngay không đến từ việc “đọc thật nhanh”
+## 7. Concurrency Control: Immediate Consistency Does Not Come from "Reading Very Fast"
 
-Giả sử còn đúng một suất:
+Suppose exactly one seat remains:
 
 ```text
 A: SELECT seats_remaining = 1
 B: SELECT seats_remaining = 1
-A: cho phép đặt
-B: cho phép đặt
-A: UPDATE seats_remaining = 0 + INSERT đăng ký
-B: UPDATE seats_remaining = 0 + INSERT đăng ký
-=> Nếu thiếu cơ chế đồng thời, có thể có hai đăng ký cho một suất.
+A: allow booking
+B: allow booking
+A: UPDATE seats_remaining = 0 + INSERT registration
+B: UPDATE seats_remaining = 0 + INSERT registration
+=> Without concurrency control, two registrations can claim one seat.
 ```
 
-Tối ưu tốc độ truy vấn `SELECT` không giải quyết cuộc đua. Quy tắc cần được kiểm tra **khi ghi**:
+Speeding up the `SELECT` query does not fix the race condition. The rule must be enforced **at write time**:
 
 ```sql
 UPDATE workshops
@@ -342,74 +342,74 @@ SET seats_remaining = seats_remaining - 1
 WHERE id = :workshop_id AND seats_remaining > 0;
 ```
 
-Lệnh cập nhật có điều kiện được DB bảo vệ theo cơ chế khóa/điều phối tương ứng. Service chỉ tiếp tục nếu có đúng một hàng bị tác động, và phải chèn đăng ký trong cùng transaction.
+The conditional update is coordinated by the DB's locking/concurrency rules. The service proceeds only if exactly one row was modified and inserts the registration inside the same transaction.
 
-Một số chiến lược khi bất biến phức tạp hơn:
+Strategies for more complex invariants:
 
-| Chiến lược | Thích hợp | Đánh đổi cần chấp nhận |
+| Strategy | Suitable for | Trade-offs to accept |
 | --- | --- | --- |
-| Ràng buộc PK/UNIQUE/CHECK/FK | Bất biến có thể diễn tả bằng schema | Cần thiết kế chính xác ngay từ đầu |
-| Atomic conditional update | Số lượng/trạng thái thuộc một hàng | Không tự bao phủ mọi quy tắc đa hàng |
-| Khóa bi quan (`SELECT ... FOR UPDATE`) | Cần quyết định dựa trên trạng thái của hàng được khóa | Tăng chờ khóa, nguy cơ deadlock |
-| Khóa lạc quan (`version`) | Xung đột hiếm, cần phát hiện ghi đè | Client phải xử lý xung đột/thử lại |
-| `SERIALIZABLE` | Bất biến giao dịch phức tạp, DB hỗ trợ | Có thể tăng chi phí và cần retry toàn transaction |
+| PK/UNIQUE/CHECK/FK constraints | Invariants expressible in schema | Must be designed accurately upfront |
+| Atomic conditional update | Quantities/states on a single row | Does not cover arbitrary multi-row rules |
+| Pessimistic locking (`SELECT ... FOR UPDATE`) | Decisions depending on locked row state | Increases lock waits and deadlock risk |
+| Optimistic locking (`version`) | Rare conflicts needing overwrite detection | Callers must handle conflicts/retries |
+| `SERIALIZABLE` | Complex multi-row invariants when DB supports it | Higher overhead; requires full-transaction retries |
 
-Đừng đồng nhất “mỗi SQL chạy nguyên tử” với “nhiều SQL trong service cùng nguyên tử”. Thứ tự commit, ranh giới transaction, mức cô lập và quy tắc khóa cần được thiết kế đồng bộ.
+Never equate "each SQL statement is atomic" with "multiple SQL statements in a service are atomic together". Commit order, transaction boundaries, isolation levels, and locking must be designed together.
 
-## 8. Khi dữ liệu trải qua nhiều dịch vụ hoặc kho lưu trữ
+## 8. When Data Spans Multiple Services or Data Stores
 
-Giả sử “đăng ký” ở một dịch vụ và “thanh toán” ở một dịch vụ khác, mỗi dịch vụ có DB riêng. Không thể mặc định rằng một transaction JDBC địa phương bảo đảm hai nơi cùng commit. Khi không có giao dịch phân tán phù hợp, hãy mô hình hóa **quy trình nghiệp vụ nhiều bước có trạng thái**:
+Suppose "registration" lives in one service and "payment" in another, each with its own DB. A local JDBC transaction cannot commit across both. Without suitable distributed transactions, model a **stateful multi-step business workflow**:
 
 ```text
 PENDING_PAYMENT
     |
-    +-- thanh toán thành công --> CONFIRMED
+    +-- payment succeeds --> CONFIRMED
     |
-    +-- thanh toán lỗi / hết hạn --> CANCELLED và giải phóng chỗ giữ
+    +-- payment fails / expires --> CANCELLED and release held seat
 ```
 
-Một cách làm là **giữ chỗ tạm thời** với hạn hết hiệu lực, bảo vệ sức chứa ngay khi tạo hold và chuyển hold thành xác nhận khi thanh toán thành công. Cần xử lý retry/idempotency cho thanh toán, hết hạn hold, callback đến trễ và hành động bù trừ. Sơ đồ saga là công cụ tổ chức các bước và bù trừ; **saga không biến các DB thành một giao dịch nguyên tử**, nên trạng thái trung gian phải được thiết kế chấp nhận được.
+One pattern uses a **temporary hold** with an expiration deadline, protecting capacity immediately on hold creation and converting the hold to confirmed when payment succeeds. Handle payment retries/idempotency, hold expiration, late callbacks, and compensating actions. A saga coordinates steps and compensations; **a saga does not turn separate DBs into one atomic transaction**, so intermediate states must be acceptable by design.
 
-Câu hỏi quyết định là: **người dùng đã được hứa điều gì tại từng trạng thái?** Không trả `CONFIRMED` nếu việc thanh toán/giữ suất chưa đạt điều kiện xác nhận theo hợp đồng. Nếu yêu cầu nghiệp vụ đòi kết quả nguyên tử ngay giữa nhiều tài nguyên, phải xem xét lại ranh giới sở hữu dữ liệu và công nghệ giao dịch trước khi dùng mô hình bất đồng bộ.
+The decisive question is: **what was promised to the user at each state?** Never return `CONFIRMED` before payment/seat-hold preconditions are satisfied under the contract. If business rules strictly require immediate cross-resource atomicity, revisit data ownership boundaries and transaction technology before adopting an asynchronous model.
 
-## 9. Xử lý lỗi kết nối, timeout và yêu cầu gửi lặp
+## 9. Handling Connection Errors, Timeouts, and Duplicate Requests
 
-Một kết quả lỗi ở client không luôn có nghĩa giao dịch chưa commit. Đặc biệt, khi mất kết nối lúc chờ phản hồi `COMMIT`, trạng thái phía DB có thể **chưa biết**.
+A client-side error does not always mean the transaction failed to commit. Specifically, if the connection drops while awaiting the `COMMIT` response, DB state is **unknown**.
 
-| Lỗi xảy ra | Cách nhận diện/phục hồi |
+| Error encountered | Detection / recovery |
 | --- | --- |
-| Chưa gửi được yêu cầu | Client có thể thử lại theo chính sách, giữ nguyên request ID |
-| Lỗi ràng buộc trước commit | Rollback toàn bộ; trả lỗi nghiệp vụ hoặc đối chiếu một yêu cầu đã tồn tại |
-| Deadlock hoặc serialization failure | Rollback; nếu an toàn, retry **toàn giao dịch** với giới hạn |
-| Timeout đúng lúc commit | Tra `request_id` hoặc mã nghiệp vụ ở DB có thẩm quyền trước khi tạo giao dịch mới |
-| Outbox gửi trùng | Consumer chống xử lý trùng bằng event ID/phiên bản |
-| Worker projection ngừng | Phần nguồn vẫn đúng; đo lag, khởi động lại, phát lại và đối soát |
-| Replica bị trễ | Đọc từ nguồn có độ mới phù hợp hoặc chờ đạt mốc phiên bản |
-| Cache hết hạn nhưng DB không sẵn sàng | Theo chính sách, trả lỗi hoặc chỉ cho đọc dữ liệu cũ ở tác vụ không nhạy cảm |
+| Request failed before sending | Client may retry per policy with the same request ID |
+| Constraint violation before commit | Roll back everything; return business error or look up existing request |
+| Deadlock or serialization failure | Roll back; if safe, retry the **entire transaction** with limits |
+| Timeout during commit | Query `request_id` or business key in authoritative DB before starting a new transaction |
+| Outbox duplicate delivery | Consumer deduplicates using event ID/version |
+| Projection worker stopped | Source remains valid; measure lag, restart, replay, and reconcile |
+| Lagging replica | Route read to fresh source or wait for target version |
+| Cache expired while DB unavailable | Per policy, return error or serve stale data only for non-sensitive reads |
 
-Với `request_id` duy nhất, trước khi tạo đăng ký service có thể tìm lại kết quả đã xử lý cho cùng yêu cầu. Vẫn phải giữ ràng buộc duy nhất trong DB vì hai request cùng ID có thể đến đồng thời. Nếu vi phạm `UNIQUE(request_id)`, rollback, rồi đọc lại kết quả theo request ID; tránh trừ suất hai lần. Phải kiểm tra chủ thể và tham số yêu cầu lặp để không trả nhầm dữ liệu cho yêu cầu khác.
+With a unique `request_id`, the service can check for an existing outcome before creating a registration. Still keep the DB unique constraint because two identical requests can arrive concurrently. On `UNIQUE(request_id)` violation, roll back and read back the existing record by request ID rather than deducting a second seat. Verify the caller principal and payload so a reused key never leaks or misapplies another request's outcome.
 
-Cần đặt timeout cho kết nối, truy vấn và worker; giới hạn số lần retry, dùng giãn cách có nhiễu (*backoff with jitter*) khi phù hợp. Retry hàng loạt đúng lúc DB đang quá tải có thể kéo dài sự cố. Log nên chứa mã tương quan, thời gian, mã lỗi phân loại và lag; không đưa bí mật hay dữ liệu nhạy cảm không cần thiết vào log.
+Configure timeouts on connections, queries, and workers; limit retry counts and use exponential backoff with jitter where appropriate. Aggressive retry storms while the DB is overloaded prolong outages. Logs should include correlation IDs, timestamps, categorized error codes, and lag, while excluding secrets or unneeded sensitive data.
 
-## 10. Thiết kế ranh giới persistence cho Java
+## 10. Designing Java Persistence Boundaries
 
-Đối với ứng dụng Java, nên đặt rõ vị trí ra quyết định và vị trí tương tác với DB:
+In Java applications, separate decision coordination from DB interaction:
 
 ```text
 Controller / API
     |
-RegistrationService (kiểm tra nghiệp vụ, transaction)
+RegistrationService (business checks, transaction)
     |
     +--- RegistrationRepository --\
-    +--- WorkshopRepository ------+--> JDBC / DataSource --> DB nguồn
+    +--- WorkshopRepository ------+--> JDBC / DataSource --> Source DB
     +--- OutboxRepository --------/
     |
 OutboxWorker --> Broker/Consumer --> Projection/Cache/Email
 ```
 
-Service điều phối những thay đổi phải nguyên tử, còn repository định nghĩa truy vấn và ánh xạ kết quả. Nếu nhiều repository cùng tham gia một transaction JDBC, chúng cần **dùng cùng một `Connection`** hoặc được transaction manager điều phối. Mỗi repository mở kết nối riêng với auto-commit rồi service gọi lần lượt **không tạo ra một giao dịch chung**.
+The service coordinates mutations that must be atomic, while repositories define queries and result mapping. If multiple repositories participate in one JDBC transaction, they must **share the same `Connection`** or be coordinated by a transaction manager. Calling repositories that each open separate auto-commit connections **does not form a shared transaction**.
 
-Ví dụ Java 17/JDBC dưới đây minh họa việc giảm chỗ, tạo đăng ký và ghi outbox trên một kết nối. Để ngắn gọn, ví dụ cho phép SQLException lan ra cho service/API phân loại, và thao tác lặp `request_id` phải được đối chiếu trong lớp xử lý bên ngoài như phần trước.
+The Java 17/JDBC example below illustrates decrementing seats, creating the registration, and writing the outbox on one connection. For brevity, `SQLException` propagates to the caller/API for classification, and duplicate `request_id` lookup should be handled in the outer handler as discussed earlier.
 
 ```java
 import java.sql.Connection;
@@ -442,7 +442,7 @@ public final class RegistrationService {
 
                 if (updated != 1) {
                     throw new IllegalStateException(
-                        "Workshop không tồn tại hoặc đã hết chỗ");
+                        "Workshop does not exist or is sold out");
                 }
 
                 long registrationId;
@@ -455,7 +455,7 @@ public final class RegistrationService {
                     statement.setObject(3, requestId);
                     try (ResultSet rows = statement.executeQuery()) {
                         if (!rows.next()) {
-                            throw new SQLException("Không nhận được registration ID");
+                            throw new SQLException("No registration ID returned");
                         }
                         registrationId = rows.getLong(1);
                     }
@@ -489,167 +489,167 @@ public final class RegistrationService {
 }
 ```
 
-Giải thích các giới hạn thực hành:
+Key practical caveats:
 
-- Lệnh `UPDATE` và `INSERT` chạy cùng giao dịch; lỗi ràng buộc khiến rollback cả phần giảm chỗ.
-- `PreparedStatement` truyền tham số không ghép chuỗi đầu vào vào SQL.
-- `RETURNING id` và `jsonb_build_object` là cú pháp PostgreSQL, không dùng nguyên xi cho mọi DB.
-- Nếu `commit` đã thành công ở DB nhưng phản hồi mạng bị mất, việc gọi `rollback` trong `catch` **không bảo đảm** thao tác trước đó chưa commit. Caller phải xác minh bằng `requestId`.
-- Ghi outbox không đồng nghĩa email đã gửi hoặc dashboard đã cập nhật; đó là các kết quả bất đồng bộ có theo dõi riêng.
-- Nếu ứng dụng dùng Spring, nên quản lý transaction bằng cơ chế của framework, nhưng vẫn phải giữ đúng ranh giới giao dịch, idempotency và quy tắc lỗi.
+- `UPDATE` and `INSERT` execute in the same transaction; a constraint error rolls back the seat decrement too.
+- `PreparedStatement` binds parameters safely instead of concatenating user input into SQL.
+- `RETURNING id` and `jsonb_build_object` are PostgreSQL syntax, not portable verbatim to all DBs.
+- If `commit` succeeded on the DB before the network response was lost, calling `rollback` in `catch` **does not undo** the committed transaction. Callers must reconcile via `requestId`.
+- Writing to the outbox does not mean the email was sent or the dashboard updated; those remain asynchronous outcomes tracked separately.
+- When using Spring, manage transactions with framework facilities while keeping transaction boundaries, idempotency, and error rules intact.
 
-## 11. Các yêu cầu bảo mật và xóa dữ liệu có thể buộc phải nhất quán mạnh hơn
+## 11. Security and Deletion Requirements Can Mandate Stronger Consistency
 
-Không phải dữ liệu cho phép trễ đều vô hại. Ví dụ chỉ mục tìm kiếm có thể trễ thêm một bản ghi mới, nhưng khi người dùng **thu hồi quyền xem** một tài liệu, bản ghi tìm kiếm cũ không được làm lộ nội dung mà người dùng không còn quyền.
+Not all lag-tolerant data is harmless. A search index may tolerate lag when adding a new document, yet when a user's **view access is revoked**, stale search entries must not expose content they can no longer view.
 
-Các nguyên tắc:
+Guidelines:
 
-- **Quyết định cấp quyền phải dựa trên trạng thái đủ mới** theo chính sách. Dữ liệu cache hoặc search index có thể hỗ trợ tìm ứng viên, nhưng trước khi trả nội dung nhạy cảm phải kiểm tra quyền ở nơi có thẩm quyền hoặc dùng cơ chế thu hồi có bảo đảm tương đương.
-- **Xóa mềm/xóa vật lý:** hệ thống dẫn xuất cũng phải xử lý sự kiện xóa; quy trình cần hỗ trợ tombstone, chống phục hồi nhầm bản ghi do event cũ đến sau và kiểm tra đối soát.
-- **Đa tenant:** nguồn và projection phải mang đúng `tenant_id` hoặc ngữ cảnh sở hữu, áp dụng quyền trong mọi đường truy vấn. Không dựa vào một bộ lọc giao diện.
-- **Thông tin bí mật:** không sao chép trường nhạy cảm vào outbox, log hay search index trừ khi có nhu cầu rõ và kiểm soát phù hợp.
-- **Retention và backup:** projection có thể được dựng lại từ nguồn, nhưng bản sao lưu, khóa mã hóa và dữ liệu dẫn xuất cần chính sách lưu giữ/xóa độc lập. Chuyển sang mô hình bất đồng bộ không miễn trừ yêu cầu bảo mật.
+- **Authorization checks must rely on sufficiently fresh state** per policy. Caches or search indexes can identify candidate items, but before returning sensitive content verify access against the authoritative store or an equivalent revocation guarantee.
+- **Soft/hard deletes:** derived systems must process deletion events using tombstones, guard against stale events resurrecting deleted records, and run reconciliation.
+- **Multi-tenancy:** both source and projections must carry `tenant_id` or ownership context and enforce authorization on every query path, not just UI filters.
+- **Sensitive fields:** avoid copying sensitive credentials or PII into outboxes, logs, or search indexes unless strictly needed and protected.
+- **Retention and backups:** projections can be rebuilt from sources, while backups, encryption keys, and derived stores still need independent retention/deletion policies. Moving to async propagation does not waive security obligations.
 
-Nếu chính sách yêu cầu ngừng hiển thị nội dung **ngay khi thu hồi quyền**, thì đọc từ projection trễ mà không kiểm tra quyền là sai thiết kế, dù projection còn trong “độ trễ 10 giây” đã cho phép ở mặt thống kê.
+If policy demands hiding content **immediately upon permission revocation**, reading from a lagging projection without an authorization check violates the design, even if the projection meets its "10-second statistical lag" SLO.
 
-## 12. Tác động lên schema migration, sao lưu và hiệu năng
+## 12. Impact on Schema Migrations, Backups, and Performance
 
-### 12.1. Tiến hóa schema
+### 12.1. Schema Evolution
 
-Khi DB nguồn và nhiều consumer cập nhật theo lịch riêng, một thay đổi schema cần tương thích qua thời gian:
+When the source DB and multiple consumers deploy on independent schedules, schema changes must stay backward-compatible over time:
 
-1. Bổ sung trường mới trên DB nguồn theo cách phiên bản ứng dụng cũ còn hoạt động.
-2. Phát event có `schema_version` hoặc hợp đồng cấu trúc tương thích; consumer cũ vẫn xử lý được trường hiện có.
-3. Cập nhật consumer và projection theo thứ tự triển khai được kiểm soát; backfill dữ liệu lịch sử nếu cần.
-4. Theo dõi lag/sai lệch; chỉ loại trường/hợp đồng cũ khi mọi bên đã chuyển xong.
+1. Add new fields in the source DB so older application versions continue functioning.
+2. Emit events with a `schema_version` or compatible contract so older consumers still handle existing fields.
+3. Update consumers and projections in a controlled sequence; backfill historical data if needed.
+4. Monitor lag/drift; drop legacy fields/contracts only after all consumers have migrated.
 
-Vì event có thể được phát lại sau nhiều ngày, bộ tiêu thụ phải biết xử lý phiên bản event cũ hoặc có quy trình chuyển đổi dữ liệu. Không thể giả định mọi sự kiện trong hàng đợi cùng dùng một phiên bản schema.
+Because events can be replayed days later, consumers must handle older event versions or run conversion steps. Never assume every queued message shares one schema version.
 
-### 12.2. Sao lưu và phục hồi
+### 12.2. Backups and Recovery
 
-Các thành phần cần phục hồi không chỉ là bảng nghiệp vụ. Cần hiểu liệu:
+Recovery encompasses more than core business tables. Verify whether:
 
-- Outbox có được sao lưu và phát lại an toàn không.
-- Consumer có checkpoint hoặc bảng `processed_events` để chống đếm trùng sau phục hồi không.
-- Projection có thể dựng lại từ nguồn hoặc nhật ký sự kiện không.
-- Replica và cache cần được làm mới/đồng bộ từ mốc nào.
-- Khóa mã hóa, metadata schema và bản sao lưu có đủ cho việc khôi phục không.
+- The outbox can be backed up and replayed safely.
+- Consumers maintain checkpoints or `processed_events` to prevent double counting after restore.
+- Projections can be rebuilt from source tables or event logs.
+- Replicas and caches know which point to refresh or resync from.
+- Encryption keys, schema metadata, and backups are all present for recovery.
 
-**RPO/RTO khác với độ trễ projection khi hệ thống chạy bình thường.** RPO nói về dữ liệu có thể mất trong thảm họa; RTO nói về thời gian phục hồi. Độ trễ projection nói về thời gian bản sao bắt kịp nguồn. Cả ba cần mục tiêu riêng và thử nghiệm.
+**RPO/RTO differ from normal projection lag.** RPO bounds data loss in a disaster; RTO bounds recovery time. Projection lag measures how fast derived views catch up during normal operation. Each requires distinct targets and drills.
 
-### 12.3. Hiệu năng và chỉ mục
+### 12.3. Performance and Indexes
 
-Khi ghi tức thời, quá nhiều chỉ mục hoặc công việc phát sinh trong transaction làm tăng thời gian giữ khóa và độ trễ API. Chuyển dữ liệu dẫn xuất sang worker có thể rút ngắn đường phản hồi, nhưng đổi lại cần xử lý lag, đối soát và chi phí vận hành. Những tối ưu nên dựa trên đo đạc:
+For immediate writes, excessive indexes or extra work inside the transaction increases lock hold times and API latency. Offloading derived updates to workers shortens response paths in exchange for lag tracking, reconciliation, and operational overhead. Tune based on measurements:
 
-| Tín hiệu | Cho biết điều gì |
+| Signal | What it reveals |
 | --- | --- |
-| `p95/p99` latency của giao dịch đăng ký | Đường xác nhận đang chậm đến đâu |
-| Số lần update không đủ chỗ / vi phạm unique | Áp lực tranh chấp và hành vi client |
-| Thời gian chờ lấy connection | Pool hoặc DB có thể quá tải |
-| Lock wait/deadlock/serialization retry | Tranh chấp giao dịch ảnh hưởng người dùng |
-| Độ tuổi sự kiện outbox chưa xử lý | Đường phát sự kiện đang trễ hoặc lỗi |
-| Độ trễ nguồn → projection tính theo timestamp/phiên bản | Hợp đồng độ mới có được đáp ứng không |
-| Sai lệch projection so với nguồn | Dữ liệu có hội tụ đúng hay chỉ cập nhật nhanh |
-| Số lần gửi email trùng, thất bại, retry | Idempotency ở hệ thống ngoài DB |
+| `p95/p99` registration transaction latency | How slow the confirmation path is |
+| Failed updates (sold out) / unique violations | Contention pressure and client retry behavior |
+| Connection wait time | Pool or DB overload |
+| Lock waits / deadlocks / serialization retries | Transaction contention impacting users |
+| Age of unprocessed outbox events | Event pipeline lag or failure |
+| Source → projection lag by timestamp/version | Whether freshness contracts are met |
+| Projection drift vs. source | Whether data actually converges accurately |
+| Duplicate, failed, and retried email counts | Idempotency behavior at external systems |
 
-Không dùng một chỉ số trung bình duy nhất để tuyên bố hệ thống đáp ứng yêu cầu. Phải quan sát cả đuôi phân phối độ trễ, tải cao và trường hợp mất kết nối.
+Never declare requirements met from a single average metric. Inspect tail latency distributions, peak load, and disconnect scenarios.
 
-## 13. Phương pháp ra quyết định cho một loại dữ liệu mới
+## 13. Decision Workflow for a New Data Type
 
-Khi thêm trường, bảng hay projection, có thể dùng quy trình sau:
+When adding a new field, table, or projection, follow this process:
 
-1. **Viết bất biến:** điều gì phải đúng sau khi thao tác được xác nhận? Nêu bằng câu có thể kiểm chứng, ví dụ “số đăng ký đã xác nhận không vượt sức chứa”.
-2. **Xác định điểm quyết định:** thành phần nào được phép chấp nhận hoặc từ chối thao tác? Đó phải là nơi có dữ liệu đủ mới và kiểm soát đồng thời.
-3. **Chỉ ra dữ liệu nguồn:** ai sở hữu bản ghi, khóa chính/khóa duy nhất/phiên bản ở đâu, và các bảng nào phải cùng transaction?
-4. **Phân loại dữ liệu dẫn xuất:** tìm kiếm, cache, báo cáo, email được phép trễ đến đâu; người dùng thấy gì khi trễ?
-5. **Định nghĩa hợp đồng đọc:** cần đọc mới nhất, read-your-writes hay được phép đọc cũ? Có tuyến fallback khi replica chậm không?
-6. **Mô tả lỗi và retry:** mất kết nối lúc commit thì đối chiếu bằng gì? Sự kiện trùng, sai thứ tự hoặc thiếu được xử lý thế nào?
-7. **Định lượng và giám sát:** chọn chỉ số, ngưỡng độ trễ, cảnh báo, đối soát và cách sửa lệch.
-8. **Kiểm tra vận hành:** phân quyền, xóa dữ liệu, migration, backup, khôi phục và chi phí/hiệu năng có đáp ứng không?
+1. **Write the invariant:** what must hold after confirmation? State it testably, e.g., "confirmed registrations never exceed capacity".
+2. **Identify the decision point:** which component accepts or rejects the action? It must hold sufficiently fresh data and concurrency control.
+3. **Locate the source of truth:** who owns the record, where are primary/unique keys and versions, and which tables share a transaction?
+4. **Classify derived data:** how much lag can search, caches, reports, and emails tolerate; what do users see while lagging?
+5. **Define read contracts:** need latest state, read-your-writes, or stale reads? Is there a fallback when replicas lag?
+6. **Specify errors and retries:** on disconnect during commit, how do you reconcile? How are duplicate, out-of-order, or missing events handled?
+7. **Quantify and monitor:** choose metrics, lag thresholds, alerts, reconciliation, and drift repair.
+8. **Verify operations:** do permissions, deletion, migrations, backups, recovery, and cost/performance targets hold?
 
-### Ví dụ tài liệu yêu cầu rút gọn
+### Concise Requirement Document Example
 
 ```text
-Tính năng: đăng ký workshop giới hạn chỗ
+Feature: Limited-seat workshop registration
 
-Bất biến:
-- Khi trả CONFIRMED, luôn có một bản đăng ký hợp lệ trong DB nguồn.
-- Tổng đăng ký được xác nhận không vượt sức chứa.
-- Một user chỉ có một suất ở mỗi workshop.
+Invariants:
+- Whenever CONFIRMED is returned, a valid registration exists in the source DB.
+- Total confirmed registrations never exceed capacity.
+- Each user holds at most one seat per workshop.
 
-Nguồn:
-- workshops + registrations + outbox_events trong cùng DB giao dịch.
+Source:
+- workshops + registrations + outbox_events in the same transactional DB.
 
-Ghi:
-- UPDATE chỗ có điều kiện, INSERT đăng ký, INSERT outbox, một transaction.
-- request_id duy nhất; nếu commit mơ hồ, tra kết quả bằng request_id.
+Writes:
+- Conditional seat UPDATE, registration INSERT, outbox INSERT in one transaction.
+- Unique request_id; if commit outcome is ambiguous, look up by request_id.
 
-Đọc:
-- Endpoint "đăng ký của tôi" bảo đảm read-your-writes.
-- Trang khám phá được dùng projection, không quyết định đặt chỗ.
+Reads:
+- "My registrations" endpoint guarantees read-your-writes.
+- Discovery page may use projection, never decides seat availability.
 
-Dữ liệu được phép trễ:
-- Bộ đếm và tìm kiếm: có SLO độ mới, đo lag và đối soát.
-- Email: gửi bất đồng bộ, retry và chống thông báo trùng.
+Lag-tolerant data:
+- Counters and search: freshness SLO, lag monitoring, and reconciliation.
+- Email: async delivery, retries, and duplicate suppression.
 
-Lỗi:
-- Không hoàn tất xác nhận nếu DB không thể commit.
-- Worker mất kết nối không làm mất outbox đã commit.
-- Consumer xử lý trùng và sự kiện sai thứ tự theo hợp đồng.
+Failures:
+- Never finalize confirmation if DB cannot commit.
+- Worker disconnects do not lose committed outbox rows.
+- Consumers handle duplicate and out-of-order events per contract.
 
-Kiểm chứng:
-- Test cạnh tranh suất, lỗi giữa transaction, timeout commit,
-  dừng worker, phát event trùng, đọc từ replica trễ và khôi phục.
+Verification:
+- Test seat contention, mid-transaction errors, commit timeout,
+  worker stop, duplicate events, lagging replica reads, and restore.
 ```
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Practice Exercises and Completion Criteria
 
-### Bài 1 — Phân loại yêu cầu cho workshop
+### Exercise 1 — Classify Workshop Requirements
 
-Tạo bảng gồm các thao tác: đăng ký, hủy đăng ký, xem số chỗ còn, xem bộ đếm công khai, tìm workshop, nhận email và xem dashboard. Với mỗi thao tác, ghi:
+Create a table covering: register, cancel registration, check remaining seats, view public counter, search workshops, receive email, and view dashboard. For each operation, document:
 
-- Bất biến hoặc hậu quả nếu dữ liệu cũ.
-- Độ trễ chấp nhận được và ai quyết định mức đó.
-- Nguồn dữ liệu và đường đọc/ghi.
-- Trường hợp lỗi, cách phục hồi, chỉ số đo.
+- Invariant or consequence of stale data.
+- Acceptable lag and who approves it.
+- Data source and read/write routing.
+- Failure modes, recovery, and metrics.
 
-**Yêu cầu:** giải thích vì sao số chỗ trong quyết định nhận đăng ký không được lấy từ bộ đếm cache; trong khi số lượt đăng ký ở trang khám phá có thể lấy từ projection.
+**Requirement:** explain why seat availability during booking must not come from a cached counter, while discovery-page counts may use a projection.
 
-### Bài 2 — Giao dịch và đồng thời
+### Exercise 2 — Transactions and Concurrency
 
-Dựng DB PostgreSQL thử nghiệm với hai chỗ và chạy nhiều yêu cầu đăng ký song song:
+Set up a test PostgreSQL DB with two seats and send parallel registration requests:
 
-1. Chỉ cho phép hai đăng ký thành công.
-2. Không có hàng `seats_remaining < 0`.
-3. Yêu cầu đăng ký lặp với cùng `request_id` không tiêu thụ thêm chỗ.
-4. Chủ động gây lỗi `INSERT` sau khi giảm chỗ; xác minh giao dịch rollback.
-5. Giả lập client mất phản hồi khi commit; truy vấn bằng request ID trước khi quyết định retry.
+1. Allow at most two successful registrations.
+2. Never produce `seats_remaining < 0`.
+3. Repeated requests with the same `request_id` do not consume extra seats.
+4. Intentionally trigger an `INSERT` error after decrementing seats; verify the transaction rolls back.
+5. Simulate a client losing response during commit; query by request ID before deciding whether to retry.
 
-Dùng dữ liệu DB làm bằng chứng, không chỉ dựa trên mã HTTP.
+Use database state as proof, not just HTTP status codes.
 
-### Bài 3 — Cập nhật bộ đếm chậm và phục hồi sau sự cố
+### Exercise 3 — Slow Counter Updates and Crash Recovery
 
-Tạo outbox worker và projection `workshop_registration_counts`:
+Build an outbox worker and `workshop_registration_counts` projection:
 
-1. Đăng ký thành công, kiểm tra outbox có sự kiện.
-2. Tạm dừng worker: nguồn vẫn đúng còn projection bắt đầu trễ.
-3. Chạy lại worker và đo thời gian bắt kịp.
-4. Phát lại cùng một event; kiểm tra bộ đếm không tăng thêm.
-5. Cố ý đưa event sai thứ tự; mô tả chiến lược xử lý và đối soát.
-6. Xóa projection rồi dựng lại từ nguồn; đối chiếu tổng với số đăng ký.
-7. Mô phỏng read replica chậm và kiểm tra trang “Đăng ký của tôi” vẫn có đường đọc đủ mới.
+1. Complete a registration; verify the outbox contains the event.
+2. Pause the worker: source stays accurate while projection begins lagging.
+3. Restart the worker and measure catch-up time.
+4. Replay the same event; verify the counter does not increment again.
+5. Intentionally deliver events out of order; describe handling and reconciliation strategies.
+6. Truncate and rebuild the projection from source; reconcile totals against registrations.
+7. Simulate a lagging read replica and verify "My Registrations" still reads fresh state.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Phát biểu “dữ liệu cần nhất quán” có đủ để xác định kiến trúc không? Cần bổ sung điều kiện nào?
-2. Tại sao một transaction đúng ở DB chính chưa bảo đảm đọc ngay từ read replica thấy dữ liệu mới?
-3. Vì sao một chỉ mục tìm kiếm được phép trễ không nên tự quyết định có cho đăng ký hay không?
-4. Khi mất kết nối đúng lúc `commit`, điều gì khiến retry có thể tạo trùng?
-5. Outbox giải quyết lỗi nào của việc ghi DB và gửi message hai bước? Nó không giải quyết điều gì?
-6. Một consumer chống trùng event ID nhưng nhận sai thứ tự có chắc projection đúng không?
-7. Khi nào cần read-your-writes, và khi nào có thể hiển thị dữ liệu chậm cập nhật?
-8. Tại sao dữ liệu quyền truy cập có thể cần tuyến đọc mới hơn dữ liệu thống kê?
-9. Vì sao cần tách SLO độ trễ projection, RPO và RTO?
-10. Những phép thử nào chứng minh quy tắc sức chứa vẫn đúng khi nhiều người đăng ký đồng thời?
+1. Is stating "data must be consistent" enough to design an architecture? What specifics must be added?
+2. Why does a correct transaction on the primary DB not guarantee immediate reads on a read replica see the update?
+3. Why must a lag-tolerant search index never decide whether to accept a registration?
+4. When a connection drops right at `commit`, what causes retries to create duplicates?
+5. Which failure in two-step DB-write + message-publish does an outbox solve? What does it not solve?
+6. If a consumer deduplicates event IDs yet receives events out of order, is the projection guaranteed to be right?
+7. When is read-your-writes required, and when is displaying delayed updates acceptable?
+8. Why can authorization data require a fresher read path than statistics?
+9. Why separate projection lag SLOs, RPO, and RTO?
+10. What tests prove capacity limits still hold under concurrent registrations?
 
-Một thiết kế persistence đáng tin cậy không yêu cầu mọi bản sao được cập nhật đồng thời. Nó yêu cầu **các quyết định nghiệp vụ dựa trên dữ liệu và cơ chế đủ mạnh để giữ bất biến**, đồng thời quy định rõ độ trễ có thể chấp nhận ở các dữ liệu dẫn xuất. Khi các hợp đồng ghi, đọc, retry, giám sát và khôi phục đã được xác định, lựa chọn DB, transaction, cache, replica, event và Java persistence boundary mới có cơ sở kỹ thuật để đánh giá.
+Reliable persistence design does not require every copy to update simultaneously. It requires **business decisions to rely on data and mechanisms strong enough to protect invariants**, while explicitly bounding acceptable lag for derived data. Only once write, read, retry, monitoring, and recovery contracts are defined can DB, transaction, cache, replica, event, and Java persistence boundary choices be soundly evaluated.

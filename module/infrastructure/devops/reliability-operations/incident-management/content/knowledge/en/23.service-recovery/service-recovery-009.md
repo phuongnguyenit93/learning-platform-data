@@ -1,199 +1,199 @@
-# Theo dõi trong khoảng thời gian phù hợp với đặc điểm sự cố
+# Monitoring Over Windows Matched to Incident Characteristics
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thời điểm thay đổi đã được yêu cầu, thời điểm thay đổi có hiệu lực, thời điểm bắt đầu quan sát và thời điểm Incident Commander xác nhận phục hồi.
-- Chọn **observation window** dựa trên cơ chế lỗi, tần suất tái diễn, lưu lượng, cỡ mẫu, độ trễ đo lường, deadline nghiệp vụ, lịch batch và chu kỳ dependency.
-- Thiết kế các cửa sổ theo dõi nhiều tầng: tín hiệu tức thời, SLI/SLO, kết quả nghiệp vụ trễ và các tác vụ định kỳ.
-- Xác định baseline, cohort, denominator, maturity lag và độ tin cậy của telemetry; nhận diện trường hợp “không có dữ liệu” khác với “không có lỗi”.
-- Đặt điều kiện ADVANCE, HOLD, EXTEND, STOP, ROLLBACK và xác nhận phục hồi; tránh kết thúc quá sớm hoặc giữ incident mở chỉ vì một bộ đếm không liên quan.
-- Điều phối người trực, chuyên gia, observer và truyền thông trong giai đoạn enhanced monitoring.
-- Viết kế hoạch quan sát, runbook, postmortem không đổ lỗi và game day cho **DEVOPS_INCIDENT_MANAGEMENT**.
+- Distinguish when a change was requested, when it took effect, when observation started, and when the Incident Commander confirms recovery.
+- Choose **observation windows** based on failure mechanisms, recurrence frequency, traffic volume, sample size, measurement lag, business deadlines, batch schedules, and dependency cycles.
+- Design multi-tier observation windows covering instant signals, SLIs/SLOs, delayed business outcomes, and periodic tasks.
+- Establish baselines, cohorts, denominators, maturity lag, and telemetry reliability; recognize how "no data" differs from "zero errors."
+- Define criteria for ADVANCE, HOLD, EXTEND, STOP, ROLLBACK, and recovery confirmation; avoid closing too early or keeping incidents open indefinitely over an unrelated counter.
+- Coordinate on-call responders, SMEs, observers, and communications during enhanced monitoring.
+- Author observation plans, runbooks, blameless postmortems, and game days for **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao thời gian theo dõi sau giảm thiểu phải phù hợp với sự cố?
+## 1. Why Must Post-Mitigation Monitoring Fit the Incident?
 
-Sau khi rollback một phiên bản API, error rate có thể trở lại bình thường trong vài phút. Nhưng nếu lỗi chỉ xuất hiện khi một batch chạy mỗi 30 phút, hoặc khi một tenant lớn gửi tải theo giờ, 5 phút xanh chưa đủ để kết luận sự cố đã được xử lý.
+After rolling back an API release, error rates may normalize within minutes. Yet if the bug only triggers during a 30-minute batch job or hourly enterprise load spikes, 5 green minutes prove nothing.
 
-Một lỗi khác có thể chỉ xuất hiện khi:
-- Cache hết warm state sau một khoảng thời gian.
-- Connection pool đạt ngưỡng sau một đợt traffic tăng.
-- Retry queue tới thời điểm retry tiếp theo.
-- Một webhook trễ vượt business deadline.
-- Job reconciliation chạy theo lịch.
-- Failover chuyển tải sang region khác.
-- Một tác vụ ghi dữ liệu hoàn tất nhưng kết quả đối soát đến muộn.
+Other failures appear only when:
+- Caches lose warm state after some time.
+- Connection pools saturate during a traffic surge.
+- Retry queues hit their next scheduled retry window.
+- A delayed webhook breaches a business deadline.
+- Scheduled reconciliation jobs run.
+- Failover shifts load to another region.
+- Writes finish while reconciliation findings arrive late.
 
-**Observation window** là khoảng thời gian có chủ đích mà đội tiếp tục quan sát các tín hiệu đã chọn sau khi một biện pháp giảm thiểu hoặc sửa lỗi có hiệu lực. Cửa sổ phải đủ dài để cơ chế lỗi có cơ hội bộc lộ lại và để các outcome cần thiết trở nên trưởng thành (mature), nhưng vẫn gắn với rủi ro và quyết định cụ thể.
+An **observation window** is an intentional timeframe during which the team watches selected signals after a mitigation or fix takes effect. The window must be long enough for the failure mechanism to resurface and required outcomes to mature, while remaining tied to concrete risks and decisions.
 
-Nếu chọn quá ngắn, đội có thể tuyên bố phục hồi trước khi chu kỳ lỗi kế tiếp xảy ra. Nếu chọn quá dài mà không có tiêu chí, đội sẽ kéo dài trực incident, gây mệt mỏi và làm mờ ranh giới giữa xác nhận phục hồi với theo dõi vận hành thường lệ.
+Pick too short a window and the team declares recovery before the next failure cycle hits. Pick an overly long window without exit criteria and responders burn out, blurring recovery verification with routine operations.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, theo dõi sau mitigation phục vụ ba câu hỏi:
+In **DEVOPS_INCIDENT_MANAGEMENT**, post-mitigation monitoring answers three questions:
 
-1. **Tác động có còn xảy ra không?** Người dùng và các journey bị ảnh hưởng có tiếp tục gặp lỗi?
-2. **Nguyên nhân có thể tái xuất hiện trong điều kiện liên quan không?** Tải, batch, retry, failover, dependency hoặc dữ liệu có tái tạo được cơ chế lỗi?
-3. **Có đủ bằng chứng để xác nhận và bàn giao không?** Telemetry, business outcomes và các nhóm công việc trễ đã được kiểm tra trong cửa sổ phù hợp chưa?
+1. **Is impact still happening?** Are affected users and journeys still hitting errors?
+2. **Could the trigger recur under relevant conditions?** Will load, batches, retries, failovers, dependencies, or data reproduce the failure mechanism?
+3. **Is evidence sufficient to confirm and hand off?** Have telemetry, business outcomes, and delayed workloads been verified across an appropriate window?
 
-> **Nguyên tắc:** Không chọn “30 phút” hoặc “1 giờ” theo thói quen. Chọn khoảng thời gian từ cách sự cố phát sinh, cách nó được quan sát, thời gian để outcome trưởng thành và chu kỳ nghiệp vụ mà đội cần kiểm chứng.
+> **Principle:** Never pick "30 minutes" or "1 hour" out of habit. Derive duration from how the incident occurs, how it is measured, outcome maturity lag, and the business cycles you must verify.
 
-### 1.1. Phân biệt các mốc thời gian
+### 1.1. Distinguishing Key Timestamps
 
-| Mốc | Ý nghĩa | Vì sao cần ghi |
+| Timestamp | Meaning | Why Track It |
 | --- | --- | --- |
-| T0 | Sự cố bắt đầu theo bằng chứng hiện có | Mốc tính thời lượng và tác động |
-| T_detect | Đội phát hiện/nhận cảnh báo | Đo detection latency |
-| T_mitigate | Bắt đầu hoặc hoàn tất biện pháp giảm thiểu theo định nghĩa nội bộ | Phân biệt hành động với hiệu quả |
-| T_apply | Thời điểm thay đổi được yêu cầu/triển khai | Ghi nhận thao tác |
-| T_effective | Thời điểm thay đổi thực sự có hiệu lực trên traffic/workload liên quan | Điểm bắt đầu đánh giá hiệu quả |
-| T_observe_start | Bắt đầu cửa sổ quan sát đã định nghĩa | Tránh tính thời gian khi thay đổi chưa có hiệu lực |
-| T_observe_end | Kết thúc cửa sổ dự kiến hoặc cửa sổ được gia hạn | Ghi nhận đủ chu kỳ và mẫu |
-| T_recovered | IC xác nhận tiêu chí phục hồi trong scope đã nêu | Mốc phục hồi có bằng chứng |
-| T_handoff | Bàn giao phần residual sang owner vận hành | Tránh mất trách nhiệm sau incident |
+| `T0` | Incident started per available evidence | Baseline for duration and impact |
+| `T_detect` | Team detected / received alert | Measures detection latency |
+| `T_mitigate` | Mitigation started or completed per internal definition | Separates action from effectiveness |
+| `T_apply` | Change requested / deployed | Logs operational action |
+| `T_effective` | Change actually took effect on relevant traffic/workload | True starting point for judging effectiveness |
+| `T_observe_start` | Start of defined observation window | Avoids counting propagation delay as verified time |
+| `T_observe_end` | Planned or extended end of window | Confirms sufficient cycles and samples |
+| `T_recovered` | IC confirms recovery criteria passed within scope | Evidence-backed recovery milestone |
+| `T_handoff` | Residual items transferred to operations owner | Prevents post-incident ownership gaps |
 
-T_apply và T_effective có thể khác nhau đáng kể. Ví dụ lệnh đổi routing chạy lúc 10:00 nhưng cache/routing propagation mất 4 phút; traffic thực sự chuyển lúc 10:04. Không tính bốn phút propagation là bốn phút hệ thống đã được kiểm chứng dưới cấu hình mới.
+`T_apply` and `T_effective` can diverge significantly. If routing updates at 10:00 while DNS/cache propagation takes 4 minutes, traffic shifts at 10:04. Never count those 4 minutes of propagation as 4 minutes proven under the new config.
 
-T_observe_start thường bằng hoặc sau T_effective, tùy thời gian để toàn bộ instance, region, queue hoặc cohort nhận thay đổi. Nếu rollout từng vùng, ghi T_effective riêng theo vùng và chỉ kết luận cho phạm vi đã thực sự nhận cấu hình.
+`T_observe_start` equals or follows `T_effective`, depending on how long all instances, regions, queues, or cohorts take to converge. For regional rollouts, track `T_effective` per region and conclude only for regions actually running the change.
 
-### 1.2. Observation window không phải một bộ đếm thời gian đơn giản
+### 1.2. An Observation Window Is Not a Simple Stopwatch
 
-Một cửa sổ hữu ích có:
-- **Scope:** service, journey, region, tenant tier, version, queue hoặc job class.
-- **Hypothesis:** cơ chế lỗi nào có thể tái diễn?
-- **Signals:** leading indicators, user outcomes, business outcomes và safety signals.
-- **Maturity lag:** cần chờ bao lâu sau khi request/job xảy ra để biết kết quả cuối?
-- **Coverage:** workload/chu kỳ nào cần xuất hiện trong khoảng này?
-- **Sample requirement:** cần bao nhiêu requests, jobs hoặc events để kết luận?
-- **Decision rules:** điều kiện nào cho phép tiếp tục, kéo dài, dừng hoặc xác nhận?
-- **Owner:** ai quan sát, ai ra quyết định và ai nhận bàn giao?
+A useful window specifies:
+- **Scope:** service, journey, region, tenant tier, version, queue, or job class.
+- **Hypothesis:** which failure mechanism could recur?
+- **Signals:** leading indicators, user outcomes, business outcomes, and safety signals.
+- **Maturity lag:** how long after a request/job occurs can its final result be known?
+- **Coverage:** which workloads or cycles must occur during this window?
+- **Sample requirement:** how many requests, jobs, or events are needed to conclude?
+- **Decision rules:** exact triggers to advance, extend, halt, or confirm?
+- **Owner:** who watches, who decides, and who receives handoff?
 
-Nếu thiếu một trong các yếu tố này, “đã theo dõi 30 phút” không nói được đội đã kiểm chứng điều gì.
+Without these elements, "monitored for 30 minutes" says nothing about what was actually verified.
 
-## 2. Bắt đầu từ cơ chế sự cố, không bắt đầu từ con số phút
+## 2. Start from the Incident Mechanism, Not a Minute Count
 
-### 2.1. Phân loại cách lỗi xuất hiện
+### 2.1. Classifying How Failures Manifest
 
-| Dạng sự cố | Cách biểu hiện | Điều cần bao phủ trong cửa sổ |
+| Incident Type | Manifestation | What the Window Must Cover |
 | --- | --- | --- |
-| Liên tục | Error/latency cao trong mọi request | Một số cửa sổ ngắn liên tiếp và đủ mẫu |
-| Gián đoạn/intermittent | Lỗi theo burst, không xuất hiện liên tục | Khoảng tái diễn lịch sử, burst pattern và nhiều cohort |
-| Theo tải | Chỉ lỗi ở peak/concurrency cao | Peak hoặc tải đại diện đã được kiểm soát |
-| Theo lịch | Batch, cron, settlement, backup, rotation | Ít nhất chu kỳ liên quan; thường cần hơn một chu kỳ |
-| Theo tuổi tài nguyên | Cache, token, connection, certificate hoặc lease hết hạn | Thời gian tới lần expiry/refresh tiếp theo |
-| Theo dependency | Provider throttle, DNS, region failover | Chu kỳ gọi, quota reset, retry và recovery của dependency |
-| Theo dữ liệu | Sai lệch chỉ lộ ra sau aggregation/reconciliation | Thời gian để dữ liệu tới, được xử lý và đối soát |
-| Theo cohort | Chỉ một tenant, region, version hoặc loại giao dịch bị ảnh hưởng | Cửa sổ và mẫu riêng của cohort đó |
-| Theo thao tác con người | Lỗi khi rotation, deploy, handoff hoặc đổi ca | Lần thực hiện quy trình liên quan và kiểm tra handoff |
+| Continuous | High errors/latency on every request | Several consecutive short windows with enough samples |
+| Intermittent / bursty | Spikes in bursts rather than continuously | Historical recurrence interval, burst patterns, multiple cohorts |
+| Load-dependent | Fails only at peak / high concurrency | Peak or controlled representative load |
+| Scheduled | Batches, crons, settlements, backups, rotations | At least the relevant cycle; often more than one cycle |
+| Resource-age-based | Expiring caches, tokens, connections, certs, leases | Time through the next expiry/refresh event |
+| Dependency-driven | Provider throttling, DNS, regional failover | Call cycles, quota resets, retries, dependency recovery |
+| Data-driven | Mismatches surfaced only post-aggregation/reconciliation | Time for data to arrive, process, and reconcile |
+| Cohort-specific | Only one tenant, region, version, or transaction type affected | Dedicated window and samples for that cohort |
+| Human-process-driven | Errors during rotation, deploy, handoff, or shift change | Next execution of that workflow and handoff check |
 
-Không phải sự cố nào cũng cần chờ một ngày. Một lỗi cấu hình khiến mọi request trả 500 có thể được xác nhận bằng một khoảng ngắn sau khi thay đổi có hiệu lực và đủ lượng traffic đại diện. Một lỗi chỉ xảy ra mỗi tuần cần phương án khác: mô phỏng/kiểm thử điều kiện, kiểm tra leading signals và theo dõi residual qua nhiều ngày với owner rõ ràng.
+Not every incident requires waiting a full day. A misconfiguration returning 500 on every request can be verified quickly once effective across representative traffic. A weekly job failure needs another approach: controlled simulation/testing of the trigger, verifying leading signals, and handing off multi-day monitoring to a named owner.
 
-### 2.2. Viết giả thuyết có thể kiểm chứng
+### 2.2. Write Falsifiable Hypotheses
 
-Ví dụ yếu: “Theo dõi xem hệ thống có ổn không.”
+Weak example: "Watch to see if the system stays stable."
 
-Ví dụ tốt:
-- “Sau khi giảm concurrency của worker, DB pool wait p95 phải dưới ngưỡng trong giờ peak; queue age không tăng và checkout SLI vẫn đạt.”
-- “Sau khi sửa consumer, hai lần chạy reconciliation kế tiếp phải không tạo duplicate payment, không tăng UNKNOWN và hoàn tất trong SLA.”
-- “Sau khi đổi DNS/routing, mọi region phải phân giải endpoint mới; không còn request tới target cũ sau thời gian propagation.”
-- “Sau khi khôi phục cache, tỷ lệ miss và origin load phải ổn định qua ít nhất một chu kỳ TTL/refresh.”
-- “Sau khi sửa certificate rotation, lần refresh kế tiếp phải thành công và không có handshake failures.”
+Strong examples:
+- "After lowering worker concurrency, DB pool wait p95 must stay under threshold during peak hours; queue age must not climb, and checkout SLI must hold."
+- "After fixing the consumer, the next two reconciliation runs must emit zero duplicate payments, zero rising UNKNOWNs, and finish within SLA."
+- "After DNS/routing updates, every region must resolve the new endpoint; zero requests hit the old target past propagation."
+- "After cache restoration, miss rates and origin load must stay stable across at least one full TTL/refresh cycle."
+- "After fixing certificate rotation, the next refresh must succeed with zero TLS handshake failures."
 
-Một giả thuyết tốt nói rõ:
-1. Điều gì đã thay đổi?
-2. Tín hiệu nào chứng minh hiệu quả?
-3. Trong workload/cohort nào?
-4. Khi nào outcome có thể được đánh giá?
-5. Điều gì sẽ làm đội dừng hoặc gia hạn?
+A strong hypothesis states:
+1. What changed?
+2. Which signals prove effectiveness?
+3. Across which workload/cohort?
+4. When can outcomes be evaluated?
+5. What forces a stop or extension?
 
-### 2.3. Phân biệt triệu chứng, cơ chế và tác động
+### 2.3. Distinguish Symptoms, Mechanisms, and Impact
 
-- **Triệu chứng:** p99 tăng, 5xx tăng, queue age tăng.
-- **Cơ chế:** connection pool cạn, retry đồng loạt, cache stampede, batch lock contention.
-- **Tác động:** thanh toán trễ, đơn không được cập nhật, người dùng không đăng nhập được.
+- **Symptoms:** p99 climbs, 5xx rises, queue age grows.
+- **Mechanisms:** connection pool exhaustion, synchronized retries, cache stampede, batch lock contention.
+- **Impact:** delayed payments, stale orders, blocked user logins.
 
-Một cửa sổ chỉ quan sát triệu chứng có thể bỏ sót tác động trễ. Ví dụ API trả 200 nhưng payment status không cập nhật tới khi reconciliation chạy. Kế hoạch phải theo dõi cả cơ chế lẫn kết quả nghiệp vụ.
+Monitoring only technical symptoms can miss delayed business impact—such as APIs returning 200 while payment statuses fail to sync until reconciliation runs. Track both mechanisms and business outcomes.
 
-## 3. Thiết kế các tầng tín hiệu và thời gian trưởng thành
+## 3. Designing Signal Tiers and Maturity Times
 
-### 3.1. Tín hiệu nhanh (fast signals)
+### 3.1. Fast Signals
 
-Tín hiệu nhanh thường xuất hiện trong vài giây hoặc vài phút:
-- 5xx/timeout, connection reset, queue reject.
-- p50/p95/p99 latency.
+Fast signals surface within seconds or minutes:
+- 5xx / timeouts, connection resets, queue rejections.
+- p50 / p95 / p99 latency.
 - CPU, memory, thread/worker saturation.
-- DB connection pool wait, lock wait, active connections.
+- DB connection pool waits, lock waits, active connections.
 - Queue depth, in-flight, consumer lag.
-- Provider 429/5xx, circuit breaker state.
-- Health check, heartbeat, routing/version distribution.
+- Provider 429/5xx, circuit breaker states.
+- Health checks, heartbeats, routing/version distribution.
 
-Các tín hiệu này giúp phát hiện tái diễn sớm và dừng một thay đổi nguy hiểm. Nhưng chúng không đủ để xác nhận business recovery nếu kết quả cuối có độ trễ.
+These detect early recurrences and halt unsafe changes quickly, yet cannot confirm business recovery when final outcomes lag.
 
-### 3.2. Tín hiệu vận hành (service signals)
+### 3.2. Service Signals
 
-Tín hiệu vận hành cho biết hệ thống có hoạt động ổn định theo thời gian:
-- Arrival và completion rate.
-- Queue oldest age, retry backlog, DLQ.
-- Throughput theo job class/tenant/region.
+Service signals track steady system behavior over time:
+- Arrival and completion rates.
+- Queue oldest age, retry backlogs, DLQs.
+- Throughput by job class/tenant/region.
 - Connection churn, cache hit/miss, autoscaling lag.
-- Error budget burn rate theo cửa sổ phù hợp.
-- Dependency quota và thời gian phục hồi.
+- Error budget burn rates over appropriate windows.
+- Dependency quotas and recovery times.
 
-Cần xác định metric đo theo event time hay ingest time. Nếu telemetry đến muộn, cửa sổ vừa kết thúc có thể chưa đủ dữ liệu để quyết định.
+Verify whether metrics index by event time or ingest time. When telemetry lags, a just-ended window may still lack complete data.
 
-### 3.3. Tín hiệu nghiệp vụ (business outcomes)
+### 3.3. Business Outcomes
 
-Ví dụ:
-- Payment capture/authorization được xác nhận.
-- Order state chuyển đúng transition.
-- Inventory reservation/release khớp.
-- Login/session được tạo và dùng thành công.
-- Webhook được đối tác chấp nhận.
-- Export/report đủ record và checksum.
-- Customer request hoàn tất trước deadline.
+Examples:
+- Confirmed payment capture/authorization.
+- Accurate order state transitions.
+- Matching inventory reservations/releases.
+- Successful login/session creation and usage.
+- Partner-accepted webhooks.
+- Exports/reports with complete counts and checksums.
+- Customer requests completing prior to deadlines.
 
-Business outcome thường có maturity lag. Một request lúc 10:00 có deadline 5 phút và ingest lag 2 phút thì chỉ có thể phân loại đáng tin cậy khoảng 10:07, tùy semantics và pipeline thực tế. Không coi request chưa có kết quả là thành công chỉ vì chưa có failure event.
+Business outcomes often carry maturity lag. A 10:00 request with a 5-minute deadline and 2-minute ingest lag cannot be reliably classified until around 10:07, depending on real pipeline semantics. Never treat an unfinalized request as successful simply because no failure event appeared yet.
 
-### 3.4. Safety và correctness signals
+### 3.4. Safety and Correctness Signals
 
-Một số tín hiệu cần phản ứng ngay, không đợi cửa sổ:
-- Duplicate payment/side effect.
-- Wrong-tenant data access.
-- Mất hoặc sai dữ liệu đã commit.
-- Authorization bypass.
-- Corruption hoặc ordering violation.
-- Fencing token cũ vẫn ghi được.
-- Data reconciliation mismatch nghiêm trọng.
+Some signals demand immediate action without waiting for windows:
+- Duplicate payments / side effects.
+- Cross-tenant data access.
+- Lost or corrupted committed data.
+- Authorization bypasses.
+- Ordering or state corruption.
+- Stale fencing tokens still writing.
+- Severe reconciliation mismatches.
 
-Đây là hard stop signals. Một cửa sổ dài không được dùng làm lý do trì hoãn phản ứng với sự cố an toàn dữ liệu hoặc bảo mật.
+These are hard stop signals. Long observation windows must never delay action on data safety or security breaches.
 
-### 3.5. Bảng maturity của tín hiệu
+### 3.5. Signal Maturity Table
 
-| Tín hiệu | Khi có thể quan sát | Khi đủ trưởng thành | Quyết định phù hợp |
+| Signal | Observable When | Mature When | Appropriate Decision |
 | --- | --- | --- | --- |
-| CPU/pool wait | Gần thời gian thực | Theo scrape/aggregation lag | Early warning/stop |
-| HTTP 5xx | Khi request kết thúc | Sau ingest/aggregation | Fast service gate |
-| p99 latency | Khi đủ request trong cửa sổ | Khi mẫu đủ và không quá sparse | Performance gate |
-| Payment final status | Sau provider response/callback | Sau reconciliation lag | Business gate |
-| Webhook accepted | Sau partner response | Sau retry/deadline window | Integration gate |
-| Batch reconciliation | Khi batch chạy | Sau batch và downstream processing | Periodic gate |
-| Data mismatch | Khi đối soát | Sau đủ dữ liệu và watermark | Correctness gate |
-| Certificate refresh | Khi tới thời điểm rotation | Sau handshake từ các client/region | Lifecycle gate |
+| CPU / pool wait | Near real-time | Scrape/aggregation lag | Early warning / stop |
+| HTTP 5xx | Upon request completion | Post-ingest / aggregation | Fast service gate |
+| p99 latency | Enough requests in window | Sufficient non-sparse samples | Performance gate |
+| Payment final status | Post-provider response/callback | Post-reconciliation lag | Business gate |
+| Webhook accepted | Post-partner response | Post-retry / deadline window | Integration gate |
+| Batch reconciliation | During batch run | Post-batch and downstream sync | Periodic gate |
+| Data mismatch | During reconciliation | Complete data and watermarks | Correctness gate |
+| Certificate refresh | At rotation time | Post-handshake across clients/regions | Lifecycle gate |
 
-Một tín hiệu có thể “xanh” nhưng chưa trưởng thành. Dashboard nên phân biệt `PENDING`, `MATURE`, `MISSING` và `INVALID`, thay vì chỉ xanh/đỏ.
+A metric can show "green" before maturing. Dashboards should separate `PENDING`, `MATURE`, `MISSING`, and `INVALID` rather than binary green/red.
 
-## 4. Chọn observation window bằng các ràng buộc đo được
+## 4. Choosing Observation Windows via Measurable Constraints
 
-### 4.1. Cửa sổ phải bao phủ các yếu tố cần kiểm chứng
+### 4.1. Windows Must Cover Every Verification Factor
 
-Xác định các khoảng tối thiểu:
-- W_signal: thời gian để thấy tín hiệu lỗi có cơ hội tái diễn.
-- W_sample: thời gian để thu đủ số mẫu cần thiết.
-- W_latency: deadline + xử lý + ingest/reconciliation lag.
-- W_periodic: chu kỳ batch, cron, refresh, rotation hoặc quota reset.
-- W_dependency: chu kỳ retry/failover/recovery của dependency.
-- W_business: chu kỳ nghiệp vụ hoặc cohort quan trọng.
+Determine minimum durations:
+- `W_signal`: time for the failure signal to have a chance to recur.
+- `W_sample`: time to gather sufficient samples.
+- `W_latency`: deadline + processing + ingest/reconciliation lag.
+- `W_periodic`: batch, cron, refresh, rotation, or quota reset cycles.
+- `W_dependency`: dependency retry/failover/recovery cycles.
+- `W_business`: critical business or cohort cycles.
 
-Một cách lập kế hoạch khái niệm:
+Conceptual planning model:
 
 ```text
 W_required = max(
@@ -207,21 +207,21 @@ W_required = max(
 T_observe_end = T_observe_start + W_required
 ```
 
-Đây là cách tổng hợp các ràng buộc, không phải công thức thay thế đánh giá rủi ro. Nếu có nhiều chu kỳ độc lập hoặc lỗi hiếm, cần quan sát lâu hơn hoặc dùng kiểm thử có kiểm soát để tăng bằng chứng.
+This combines constraints rather than replacing risk judgment. Multiple independent cycles or rare bugs may require longer observation or controlled testing for stronger evidence.
 
-### 4.2. Dựa trên khoảng tái diễn lịch sử
+### 4.2. Based on Historical Recurrence Intervals
 
-Nếu lỗi từng tái diễn mỗi 20–25 phút khi retry queue tăng, một cửa sổ 5 phút không bao phủ được điều kiện đó. Đội có thể:
-- Quan sát ít nhất hai khoảng tái diễn dự kiến nếu tải tự nhiên xuất hiện.
-- Kiểm tra retry/queue leading signals trong suốt thời gian chờ.
-- Dùng controlled replay/load test trong môi trường phù hợp nếu không thể chờ workload tự nhiên.
-- Ghi rõ nếu điều kiện kích hoạt chưa xuất hiện; không kết luận đã kiểm chứng.
+If an error previously recurred every 20–25 minutes as retry queues grew, a 5-minute window misses that trigger. Options:
+- Observe at least two expected recurrence intervals under natural load.
+- Monitor retry/queue leading signals throughout the wait.
+- Run controlled replays/load tests in appropriate environments if natural load will not hit soon.
+- Document explicitly if the trigger condition never appeared; never claim verified without it.
 
-Với lỗi theo lịch, hãy dùng chu kỳ thật: batch 30 phút, token refresh 60 phút, certificate rotation hàng ngày, settlement cuối ngày. Nếu sự cố liên quan tới một lần chạy hàng ngày, quan sát 10 phút sau deploy không xác nhận được đường chạy đó.
+For scheduled bugs, match real cadences: 30-minute batches, 60-minute token refreshes, daily certificate rotations, end-of-day settlements. Observing 10 minutes post-deploy proves nothing about a daily job.
 
-### 4.3. Dựa trên xác suất thấy lỗi hiếm
+### 4.3. Based on Probability of Observing Rare Errors
 
-Nếu một lỗi độc lập có tốc độ xuất hiện trung bình là lambda sự kiện/phút, mô hình Poisson đơn giản cho xác suất không thấy sự kiện nào trong W phút:
+If independent events occur at average rate `lambda` events/minute, a simple Poisson model gives the probability of zero events in `W` minutes:
 
 ```text
 P(no event in W) = exp(-lambda * W)
@@ -230,354 +230,354 @@ W for 95% chance of >= 1 event = -ln(0.05) / lambda
                                   approx 3 / lambda
 ```
 
-Ví dụ, nếu lịch sử cho thấy trung bình 1 sự kiện mỗi 20 phút (lambda = 0,05/phút), cần khoảng 60 phút để có xác suất xấp xỉ 95% thấy ít nhất một sự kiện theo mô hình này.
+For example, averaging 1 event every 20 minutes (`lambda = 0.05/min`) requires roughly 60 minutes for ~95% chance of seeing at least one event under this model.
 
-Giới hạn:
-- Sự kiện thực tế có thể theo burst/cluster, không độc lập.
-- Tốc độ có thể thay đổi theo tải hoặc thời gian trong ngày.
-- Không thấy sự kiện không chứng minh xác suất bằng 0.
-- Mô hình không áp dụng máy móc cho dữ liệu phụ thuộc hoặc event bị sampling.
+Limitations:
+- Real faults often burst/cluster rather than occurring independently.
+- Rates shift with traffic and time of day.
+- Zero observed events does not prove zero probability.
+- Cannot be applied blindly to dependent events or sampled telemetry.
 
-Dùng mô hình như một cách diễn giải lịch sử, không phải cam kết chắc chắn.
+Use the model as a historical guide, never a mathematical guarantee.
 
-### 4.4. Dựa trên cỡ mẫu cho tỷ lệ thành công
+### 4.4. Based on Sample Size for Success Rates
 
-Một tỷ lệ SLI như on-time success cần denominator đủ lớn. Với 100 requests, một vài lỗi làm tỷ lệ thay đổi mạnh; với 10 requests, p99 gần như không có ý nghĩa.
+SLI rates like on-time success need adequate denominators. With 100 requests, one failure swings the rate sharply; with 10 requests, p99 is nearly meaningless.
 
-Ước lượng cỡ mẫu đơn giản cho tỷ lệ p với sai số biên E ở mức tin cậy xấp xỉ 95%:
+Simple sample-size approximation for proportion `p` with margin of error `E` at ~95% confidence:
 
 ```text
 n approx z^2 * p * (1 - p) / E^2
 z = 1.96 for an approximate 95% confidence level
 ```
 
-Ví dụ đào tạo: nếu p dự kiến 0,99 và muốn sai số khoảng 0,005 (0,5 điểm phần trăm), phép xấp xỉ cho khoảng 1.522 quan sát độc lập. Đây chỉ là ước lượng ban đầu; dùng Wilson/exact interval khi báo cáo chính thức, và tăng cỡ mẫu khi requests có tương quan, traffic không đồng nhất hoặc có nhiều cohort.
+Training example: for expected `p = 0.99` and margin `0.005` (0.5 percentage points), the approximation gives ~1,522 independent observations. Use this only as a rough starting point; apply Wilson/exact intervals for formal reports and enlarge samples when requests are correlated, traffic varies, or cohorts split.
 
-Đối với p99 latency:
-- Cần đủ observations để phần đuôi có số điểm quan sát hữu ích.
-- 100 samples chỉ có khoảng một điểm ở 1% tail; percentile có thể dao động mạnh.
-- Tách cohort theo route/region/tenant khi có nguyên nhân khác nhau.
-- Kết hợp histogram/bucket với raw exemplars/traces nếu có thể.
-- Không tuyên bố p99 ổn định khi traffic thấp hoặc scrape window quá ngắn.
+For p99 latency:
+- Gather enough observations for meaningful 1% tail points.
+- 100 samples put roughly 1 observation in the top 1% tail, creating wild variance.
+- Segment cohorts by route/region/tenant where mechanisms differ.
+- Pair histogram buckets with raw exemplars/traces where available.
+- Never claim stable p99 under low traffic or tiny scrape windows.
 
-### 4.5. Dựa trên deadline và ingest lag
+### 4.5. Based on Deadlines and Ingest Lag
 
-Giả sử:
-- Business deadline: 5 phút từ lúc request bắt đầu.
-- Event processing lag tối đa theo giả định: 2 phút.
-- Aggregation/report lag: 1 phút.
+Suppose:
+- Business deadline: 5 minutes from request start.
+- Assumed max event processing lag: 2 minutes.
+- Aggregation/reporting lag: 1 minute.
 
-Một cohort kết thúc tại 10:00 chỉ có thể được xem là trưởng thành sau khoảng 10:08. Nếu đội quyết định lúc 10:02, nhiều requests vẫn PENDING. Phải:
-- Gắn event time và outcome maturity.
-- Chờ cohort đủ hạn trước khi tính SLI cuối.
-- Theo dõi leading signals trong lúc chờ.
-- Không đưa PENDING vào denominator như success hoặc failure nếu semantics chưa cho phép.
+A cohort ending at 10:00 matures roughly around 10:08. Deciding at 10:02 leaves many requests PENDING. You must:
+- Track event time and outcome maturity.
+- Wait for cohorts to mature before finalizing SLIs.
+- Monitor leading signals while waiting.
+- Never count PENDING as success or failure if semantics disallow it.
 
-### 4.6. Dựa trên lịch batch và business cycle
+### 4.6. Based on Batch Schedules and Business Cycles
 
-Cửa sổ phải bao phủ các hoạt động có liên quan:
-- Một hoặc nhiều lần batch chạy.
-- Một chu kỳ reconciliation/settlement.
-- Một đợt traffic peak hoặc tenant cohort.
-- Một lần autoscaling/scale-down.
-- Một lần token/certificate/cache refresh.
-- Một lần provider quota reset hoặc retry schedule.
-- Một lần handoff/rotation nếu incident liên quan quy trình trực.
+Windows should cover relevant operational events:
+- One or more batch runs.
+- One reconciliation/settlement cycle.
+- A representative traffic peak or tenant cohort.
+- An autoscaling scale-up/scale-down cycle.
+- A token/certificate/cache refresh.
+- A provider quota reset or retry schedule.
+- A shift handoff/rotation if the incident involved operational procedures.
 
-Nếu chu kỳ 24 giờ nhưng không thể giữ incident command liên tục 24 giờ, có thể tách:
-1. Xác nhận fast signals và service recovery.
-2. Handoff enhanced monitoring cho owner trực vận hành.
-3. Theo dõi batch/chu kỳ dài với alert, owner và điều kiện tái mở rõ ràng.
+For 24-hour cycles where keeping Incident Command active 24 hours makes no sense, split cleanly:
+1. Confirm fast signals and service recovery.
+2. Hand off enhanced monitoring to operational owners.
+3. Track long batches/cycles with dedicated alerts, owners, and explicit reopen criteria.
 
-Không giữ một IC trực liên tục chỉ để chờ batch nếu rủi ro đã được chuyển giao có kiểm soát.
+Never keep an IC paged endlessly just waiting for a daily batch when risk can be handed off cleanly under control.
 
-## 5. Phân tầng cửa sổ quan sát
+## 5. Layering Observation Windows
 
-### 5.1. Fast guard window
+### 5.1. Fast Guard Window
 
-Mục đích: phát hiện ngay việc mitigation làm hệ thống xấu hơn hoặc nguyên nhân vẫn còn.
+Goal: detect immediately if mitigation worsens things or the trigger remains live.
 
-Ví dụ:
-- 1–5 phút cho pool wait, 5xx, saturation.
-- 5–15 phút cho latency và throughput khi đủ traffic.
-- Quan sát liên tục hard safety signals.
+Examples:
+- 1–5 minutes for pool wait, 5xx, saturation.
+- 5–15 minutes for latency and throughput given sufficient volume.
+- Continuous watching of hard safety signals.
 
-Không dùng các con số ví dụ như mặc định. Fast window phụ thuộc scrape interval, traffic rate, propagation và thời gian để một failure xuất hiện.
+Do not treat example durations as fixed defaults. Fast windows depend on scrape intervals, traffic rates, propagation, and failure-manifestation speed.
 
-### 5.2. Service behavior window
+### 5.2. Service Behavior Window
 
-Mục đích: xác nhận SLI, capacity và dependency ổn định qua một số cửa sổ liên tiếp.
+Goal: confirm SLIs, capacity, and dependencies hold across consecutive windows.
 
-Ví dụ:
-- 15–30 phút khi lỗi có thể tái diễn theo burst.
-- Bao gồm traffic tăng/giảm và autoscaling.
-- Đo arrival/completion, retry, queue age, error budget burn.
+Examples:
+- 15–30 minutes when failures recur in bursts.
+- Spanning traffic ramps/dips and autoscaling.
+- Measuring arrival/completion rates, retries, queue age, and error budget burn.
 
-Nếu service chỉ nhận traffic theo giờ, 30 phút vắng traffic không chứng minh behavior ổn định.
+If a service receives traffic only once an hour, 30 idle minutes prove nothing about stability.
 
-### 5.3. Business outcome window
+### 5.3. Business Outcome Window
 
-Mục đích: chờ kết quả cuối của requests/jobs, callback và reconciliation.
+Goal: wait for final outcomes of requests/jobs, callbacks, and reconciliations.
 
-Ví dụ:
-- Business deadline 5 phút + ingest lag 2 phút.
-- Webhook retry window 15 phút.
-- Batch settlement 30 phút.
-- Job export cần checksum sau khi hoàn tất.
+Examples:
+- 5-minute business deadline + 2-minute ingest lag.
+- 15-minute webhook retry window.
+- 30-minute batch settlement.
+- Post-completion export checksum validation.
 
-Khi có nhiều loại outcome, có thể dùng nhiều cohort riêng thay vì một cửa sổ chung làm mọi thứ bị chờ theo loại chậm nhất.
+With varied outcome latencies, use separate per-cohort windows rather than forcing fast journeys to wait behind the slowest batch.
 
-### 5.4. Periodic/soak window
+### 5.4. Periodic / Soak Window
 
-Mục đích: bao phủ điều kiện chỉ xuất hiện theo lịch hoặc sau khi tài nguyên tích lũy.
+Goal: cover conditions appearing on schedules or via resource accumulation.
 
-Ví dụ:
-- Hai chu kỳ batch nếu incident gắn với batch.
-- Một lần cache TTL/refresh.
-- Một lần token/certificate rotation.
-- Một chu kỳ autoscaling và scale-down.
-- Một peak period đại diện.
+Examples:
+- Two batch cycles if the incident involved batches.
+- One cache TTL/refresh cycle.
+- One token/certificate rotation.
+- One autoscaling up/down cycle.
+- One representative peak period.
 
-Một lần chạy thành công có thể là may mắn; số chu kỳ cần quan sát phụ thuộc tính quyết định, mức rủi ro và bằng chứng lịch sử.
+One lucky run proves little; required cycle count reflects criticality, risk, and historical failure patterns.
 
-### 5.5. Enhanced monitoring sau T_recovered
+### 5.5. Enhanced Monitoring After `T_recovered`
 
-Khi IC xác nhận phục hồi, một số rủi ro residual vẫn có thể tồn tại. Handoff cần:
-- Dashboard/alerts và link runbook.
-- Owner trực tiếp và backup.
-- Ngưỡng tái mở incident/escalation.
-- Residual jobs/data reconciliation còn chờ.
-- Thời gian/chu kỳ phải theo dõi tiếp.
-- Cách ghi nhận và cập nhật customer/stakeholder nếu cần.
+Once the IC confirms recovery, residual risks may persist. Handoffs need:
+- Dashboards/alerts and runbook links.
+- Named primary and backup owners.
+- Incident reopen / escalation thresholds.
+- Pending residual jobs / data reconciliations.
+- Required follow-up duration/cycles.
+- Customer/stakeholder communication triggers if needed.
 
-Enhanced monitoring không phải tiếp tục incident command vô thời hạn. Nó là trạng thái vận hành có owner và tiêu chí rõ.
+Enhanced monitoring is not indefinite Incident Command—it is structured operational ownership with clear exit criteria.
 
-## 6. Baseline, cohort và điều kiện so sánh
-
-### 6.1. Baseline phải tương đương
-
-So sánh với:
-- Cùng thứ trong tuần/giờ trong ngày nếu tải theo mùa.
-- Cùng route, region, tenant tier và job class.
-- Cùng loại traffic (interactive, batch, internal).
-- Cùng định nghĩa SLI và deadline.
-- Cùng sampling/aggregation pipeline.
+## 6. Baselines, Cohorts, and Comparison Conditions
+
+### 6.1. Baselines Must Be Comparable
+
+Match against:
+- Same day-of-week / hour-of-day where seasonal traffic exists.
+- Same route, region, tenant tier, and job class.
+- Same workload type (interactive, batch, internal).
+- Same SLI definitions and deadlines.
+- Same sampling/aggregation pipelines.
 
-Không so một giờ peak với một giờ ban đêm rồi kết luận p99 tốt hơn. Nếu baseline đã bị ảnh hưởng bởi incident kéo dài, cần chọn một giai đoạn lành mạnh khác và ghi rõ.
-
-### 6.2. Phân cohort để tránh aggregate che lỗi
-
-Một aggregate SLI 99,9% có thể che một region hoặc tenant bị lỗi hoàn toàn nếu cohort đó nhỏ. Tối thiểu cân nhắc:
-- Region/zone.
-- API route hoặc user journey.
-- Service version/configuration.
-- Tenant tier hoặc cohort có SLA riêng.
-- Job class/priority.
-- Dependency/provider.
-- New vs existing sessions nếu liên quan.
+Never compare peak traffic to midnight traffic and declare p99 improved. If recent baselines were polluted by a long incident, pick a clean prior period and note it.
+
+### 6.2. Segment Cohorts to Prevent Aggregates from Masking Errors
+
+A 99.9% aggregate SLI can mask a 100% broken small region or tenant. Consider segmenting by:
+- Region / zone.
+- API route or user journey.
+- Service version / configuration.
+- Tenant tier or SLA cohort.
+- Job class / priority.
+- Dependency / provider.
+- New vs. existing sessions where relevant.
 
-Không đưa raw user ID, order ID hoặc tenant ID cardinality cao vào metric labels. Dùng structured logs/traces/audit có phân quyền cho điều tra chi tiết.
-
-### 6.3. Traffic mix thay đổi
-
-Sau mitigation, routing có thể chuyển phần lớn traffic sang region khác hoặc một nhóm request nặng không còn đến. SLI aggregate tốt lên nhưng chỉ vì denominator/mix đã đổi.
-
-Ghi:
-- Traffic share theo region/version/cohort.
-- Request volume và operation type.
-- Admission control/rejection count.
-- Sampling/telemetry coverage.
-- Tỷ lệ request bị bỏ hoặc defer.
+Never put high-cardinality raw user IDs, order IDs, or tenant IDs into metric labels. Use access-controlled structured logs, traces, and audits for deep dives.
+
+### 6.3. Traffic Mix Shifts
+
+Post-mitigation routing may push traffic to another region or shed heavy requests. Aggregate SLIs look cleaner solely because the denominator/mix changed.
+
+Track:
+- Traffic shares by region/version/cohort.
+- Request volumes and operation mixes.
+- Admission control / rejection counts.
+- Sampling / telemetry coverage.
+- Dropped or deferred demand rates.
 
-Một SLI đẹp do từ chối phần lớn traffic không chứng minh phục hồi. Cần đo cả **successful service** và **demand rejected/deferred**.
+A green SLI achieved by rejecting most requests is not recovery. Measure both **successful service** and **rejected/deferred demand**.
 
-### 6.4. No-data không phải zero
+### 6.4. No-Data Is Not Zero
 
-Nếu metric series biến mất:
-- Target có thể down.
-- Exporter/scraper có thể lỗi.
-- Label có thể đổi.
-- Ingest pipeline có thể trễ.
-- Queue không có traffic.
-- Dashboard có thể đang hiển thị null như zero.
+When metric series disappear:
+- Target may be down.
+- Exporter/scraper may be failing.
+- Labels may have changed.
+- Ingestion pipelines may lag.
+- Queues may simply lack traffic.
+- Dashboards may render nulls as zero.
 
-Trạng thái nên phân biệt:
-- **PASS:** dữ liệu đầy đủ và nằm trong ngưỡng.
-- **FAIL:** dữ liệu đủ và vượt ngưỡng.
-- **PENDING:** outcome chưa trưởng thành.
-- **MISSING:** dữ liệu không đến.
-- **INVALID:** schema, denominator hoặc scope sai.
+Distinguish five gate states:
+- **PASS:** complete data within threshold.
+- **FAIL:** complete data breaching threshold.
+- **PENDING:** outcomes not yet mature.
+- **MISSING:** data failed to arrive.
+- **INVALID:** wrong schema, denominator, or scope.
 
-Chỉ PASS mới đóng được gate. MISSING/INVALID thường yêu cầu HOLD hoặc nguồn bằng chứng thay thế đã được chấp thuận.
+Only PASS clears a gate. MISSING/INVALID require HOLD or an approved alternate source.
 
-## 7. Điều kiện bắt đầu, gia hạn và kết thúc cửa sổ
+## 7. Window Start, Extension, and Exit Criteria
 
-### 7.1. Điều kiện bắt đầu
+### 7.1. Start Conditions
 
-Trước khi bắt đầu đếm:
-1. Thay đổi đã có hiệu lực ở đúng scope.
-2. Routing/replicas/queues đã hội tụ hoặc có T_effective riêng.
-3. Telemetry hoạt động và coverage được xác minh.
-4. Baseline, SLI, hard gates và cohort đã chốt.
-5. Tất cả outcome có maturity lag đã được tính.
-6. Owner, observer và IC biết cửa sổ bắt đầu/kết thúc dự kiến.
-7. Có stop condition và rollback path.
+Before starting the clock:
+1. Change is effective across the intended scope.
+2. Routing/replicas/queues have converged or track per-scope `T_effective`.
+3. Telemetry is active and coverage verified.
+4. Baselines, SLIs, hard gates, and cohorts are locked.
+5. All outcome maturity lags are accounted for.
+6. Owners, observers, and IC know expected start/end times.
+7. Stop conditions and rollback paths are ready.
 
-Nếu rollout chỉ áp dụng 80% instances, ghi rõ scope 80% và phần 20% còn lại. Không dùng cửa sổ quan sát để che việc cấu hình chưa áp dụng đồng đều.
+If a rollout reached only 80% of instances, state 80% scope and track the remaining 20% separately. Never use an observation window to gloss over incomplete config convergence.
 
-### 7.2. ADVANCE hoặc kết thúc theo kế hoạch
+### 7.2. ADVANCE or Conclude on Schedule
 
-Có thể kết thúc cửa sổ khi:
-- Tất cả hard safety gates PASS.
-- Service SLI đạt trong số cửa sổ liên tiếp đã định.
-- Mẫu đủ và denominator đúng.
-- Cohort business outcomes đã trưởng thành.
-- Periodic tasks/chu kỳ bắt buộc đã chạy thành công.
-- Không có xu hướng xấu ở retry, queue age, dependency hoặc residual.
-- Telemetry coverage đạt.
-- Các residual có owner và tiêu chí handoff.
+A window can conclude when:
+- All hard safety gates PASS.
+- Service SLIs meet thresholds across required consecutive windows.
+- Samples are sufficient and denominators valid.
+- Cohort business outcomes are mature.
+- Required periodic tasks/cycles succeeded.
+- No worsening trends appear in retries, queue age, dependencies, or residuals.
+- Telemetry coverage passes.
+- Residual work has owners and handoff criteria.
 
-Không cần chờ tất cả metric có thể tưởng tượng được. Chỉ cần kiểm chứng các giả thuyết và rủi ro đã xác định trong scope, đồng thời ghi rõ phần nào chưa được quan sát.
+You do not need to verify every imaginable metric—only the hypotheses and risks defined in scope, while noting unverified areas explicitly.
 
-### 7.3. HOLD và EXTEND
+### 7.3. HOLD and EXTEND
 
-HOLD khi:
-- Chưa đủ sample.
-- Outcome còn PENDING do deadline/ingest lag.
-- Một batch hoặc chu kỳ chưa tới thời điểm chạy.
-- Traffic chưa đại diện cho cohort liên quan.
-- Telemetry MISSING/INVALID.
-- Dependency chưa qua recovery/retry cycle.
-- SLI đạt nhưng có xu hướng xấu hoặc variance bất thường.
+HOLD when:
+- Samples remain insufficient.
+- Outcomes remain PENDING due to deadline/ingest lag.
+- A batch or scheduled cycle has not yet executed.
+- Traffic does not yet represent the target cohort.
+- Telemetry is MISSING/INVALID.
+- Dependencies have not cleared a recovery/retry cycle.
+- SLIs pass while showing adverse trends or high variance.
 
-EXTEND cần ghi:
-- Lý do cụ thể và giả thuyết còn chưa kiểm chứng.
-- Tín hiệu/chu kỳ cần chờ.
-- Thời lượng gia hạn và mốc review tiếp theo.
-- Người chịu trách nhiệm trong thời gian chờ.
-- Ngưỡng dừng hoặc chuyển sang enhanced monitoring.
+EXTEND must record:
+- Specific reason and unverified hypothesis.
+- Which signal/cycle we are waiting to observe.
+- Extension duration and next review timestamp.
+- Named owner during the wait.
+- Criteria to stop or transition to enhanced monitoring.
 
-Không gia hạn chỉ vì “muốn chắc hơn” nếu không có rủi ro hoặc bằng chứng mới để kiểm tra.
+Never extend merely "to feel safer" without naming a concrete risk or upcoming evidence event.
 
-### 7.4. STOP và ROLLBACK
+### 7.4. STOP and ROLLBACK
 
-Dừng/rollback ngay khi:
-- Hard safety gate vi phạm.
-- User/business SLI vượt ngưỡng dừng.
-- Error budget burn tăng bất thường.
-- DB/provider/queue saturation đe dọa foreground.
-- Duplicate, data mismatch, wrong-tenant hoặc authorization issue xuất hiện.
-- Thay đổi mới có tương quan rõ với suy giảm.
-- Telemetry mất khiến đội không thể bảo đảm điều kiện an toàn và không có nguồn thay thế.
+Halt or roll back immediately when:
+- Any hard safety gate breaches.
+- User/business SLIs breach stop thresholds.
+- Error budget burn exceeds acceptable rates.
+- DB/provider/queue saturation threatens live foreground traffic.
+- Duplicates, data mismatches, wrong-tenant reads, or auth bugs appear.
+- A recent change clearly correlates with degradation.
+- Telemetry loss blinds safety checks without an alternate verification source.
 
-Rollback không phải lúc nào cũng là đảo ngược mọi side effect. IC và owner cần chọn hành động bảo vệ an toàn, giữ evidence và kiểm tra trạng thái thực tế sau rollback.
+Rollback cannot always reverse committed side effects. The IC and owners must pick safe containment actions, preserve evidence, and verify actual post-rollback state.
 
-### 7.5. T_recovered và handoff
+### 7.5. `T_recovered` and Handoff
 
-T_recovered là lúc IC xác nhận:
-- Phạm vi tác động đã được kiểm tra.
-- Tiêu chí phục hồi trong scope đã đạt.
-- Cửa sổ phù hợp đã hoàn tất hoặc residual đã được bàn giao theo policy.
-- Owner và escalation threshold rõ ràng.
+`T_recovered` marks when the IC confirms:
+- Impacted scope has been verified.
+- In-scope recovery criteria are met.
+- Required windows completed or residuals handed off per policy.
+- Owners and escalation thresholds are explicit.
 
-Có thể xác nhận **service recovered** trong khi **residual processing remains under enhanced monitoring**. Truyền thông phải nói rõ hai trạng thái này, không gộp thành “mọi thứ đã hoàn tất”.
+You may confirm **service recovered** while **residual processing remains under enhanced monitoring**. Communications must separate those two states rather than claiming "everything is finished."
 
-## 8. Thiết kế lịch quan sát và phân công vai trò
+## 8. Planning Observation Schedules and Assigning Roles
 
-### 8.1. Observation plan
+### 8.1. Observation Plan
 
-Một kế hoạch tối thiểu:
+Minimal plan structure:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 | --- | --- |
-| Incident/scope | Service, region, journey, cohort |
-| Hypothesis | Cơ chế lỗi cần xác nhận không tái diễn |
-| T_effective | Thời điểm thay đổi thực sự áp dụng |
-| Planned window | Bắt đầu, kết thúc, lý do chọn duration |
-| Fast signals | Error, latency, saturation, health |
-| Service signals | SLI, throughput, retry, queue age |
-| Business signals | Outcome, deadline, reconciliation |
-| Periodic events | Batch, refresh, rotation, peak |
-| Sample/denominator | Cỡ mẫu và scope |
-| Maturity lag | Deadline + ingest/reconciliation delay |
-| Hard gates | Điều kiện STOP |
-| Exit criteria | Điều kiện xác nhận |
-| Owner/observer | Người quan sát và người quyết định |
-| Handoff | Residual, dashboard, escalation |
+| Incident / scope | Service, region, journey, cohort |
+| Hypothesis | Failure mechanism being checked against recurrence |
+| `T_effective` | When the change actually applied |
+| Planned window | Start, end, duration rationale |
+| Fast signals | Errors, latency, saturation, health |
+| Service signals | SLI, throughput, retries, queue age |
+| Business signals | Outcomes, deadlines, reconciliation |
+| Periodic events | Batches, refreshes, rotations, peaks |
+| Sample / denominator | Sample floor and scope |
+| Maturity lag | Deadline + ingest/reconciliation lag |
+| Hard gates | STOP conditions |
+| Exit criteria | Confirmation rules |
+| Owner / observer | Who watches and who decides |
+| Handoff | Residuals, dashboards, escalation |
 
-### 8.2. Phân vai
+### 8.2. Role Separation
 
-- **Incident Commander (IC):** chốt scope, duration, quyết định HOLD/EXTEND/STOP/T_recovered.
-- **Operations/technical lead:** giải thích trạng thái hệ thống, T_effective, dependency và rollback.
-- **Signal owner:** theo dõi dashboard/alert và kiểm tra coverage.
-- **Business/data owner:** xác nhận business outcome, cohort và deadline.
-- **Scribe:** ghi timeline, mẫu, quyết định, bằng chứng và lý do.
-- **Handoff owner:** nhận residual monitoring sau khi incident command kết thúc.
+- **Incident Commander (IC):** locks scope, duration, and HOLD/EXTEND/STOP/`T_recovered` decisions.
+- **Operations / Technical Lead:** explains system state, `T_effective`, dependencies, and rollback.
+- **Signal Owner:** watches dashboards/alerts and checks telemetry coverage.
+- **Business / Data Owner:** verifies business outcomes, cohorts, and deadlines.
+- **Scribe:** logs timeline, samples, decisions, evidence, and rationale.
+- **Handoff Owner:** accepts residual monitoring once Incident Command ends.
 
-Một người có thể kiêm nhiệm trong incident nhỏ, nhưng quyết định và evidence phải rõ.
+One responder may fill multiple roles in small incidents, while decisions and evidence remain explicit.
 
-### 8.3. Nhịp cập nhật
+### 8.3. Update Cadence
 
-Đặt cadence dựa trên tín hiệu:
-- Fast guardrails: liên tục hoặc mỗi vài phút.
-- Service SLI: mỗi cửa sổ 5–15 phút khi đủ mẫu.
-- Business outcomes: khi cohort trưởng thành.
-- Periodic tasks: sau mỗi lần chạy và khi reconciliation hoàn tất.
-- Stakeholder update: theo impact, thay đổi đáng kể và cadence đã cam kết.
+Align cadence to signal speed:
+- Fast guardrails: continuous or every few minutes.
+- Service SLIs: every 5–15 minute window with adequate samples.
+- Business outcomes: as cohorts mature.
+- Periodic tasks: after each run and reconciliation finish.
+- Stakeholder updates: per impact shifts, major milestones, and agreed cadence.
 
-Không gửi một báo cáo “mọi thứ xanh” nếu batch chưa chạy hoặc telemetry chưa trưởng thành.
+Never send an "all green" update before required batches run or telemetry matures.
 
-## 9. Case study giả định: chọn cửa sổ cho lỗi provider và reconciliation định kỳ
+## 9. Hypothetical Case Study: Choosing a Window for Provider Bursts and Periodic Reconciliation
 
-> **Dịch vụ, số liệu, ngưỡng, lịch chạy và quyết định trong case này là giả định đào tạo.** Không dùng trực tiếp làm SLO hoặc policy production.
+> **All services, figures, thresholds, schedules, and decisions here are hypothetical for training.** Never copy directly as production SLOs or policies.
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Một payment API gặp lỗi 429 và latency tăng khi worker reconciliation chạy đồng thời với traffic checkout. Đội giảm concurrency worker, điều chỉnh provider rate limit và xác nhận cấu hình mới có hiệu lực.
+A payment API hit 429 errors and latency spikes whenever reconciliation workers ran alongside checkout traffic. The team lowered worker concurrency, tuned provider rate limits, and verified the new config took effect.
 
-Các đặc điểm đã biết:
-- Lỗi provider có xu hướng xuất hiện theo burst khoảng 20–25 phút trong incident trước.
-- Reconciliation job chạy mỗi 30 phút.
-- Payment outcome có business deadline 10 phút.
-- Ingest/reconciliation reporting lag giả định tối đa 2 phút sau deadline.
-- Traffic bình thường trong khoảng quan sát giả định khoảng 240 requests/phút.
-- Baseline là SLI on-time success 99,7%, p99 430 ms; ngưỡng đào tạo là SLI tối thiểu 99,5%, p99 tối đa 500 ms.
-- Hard safety: duplicate capture mới phải bằng 0; wrong payment/order link hoặc ledger mismatch nghiêm trọng phải STOP.
+Known characteristics:
+- Provider errors historically surfaced in bursts roughly every 20–25 minutes.
+- Reconciliation jobs run every 30 minutes.
+- Payment outcomes have a 10-minute business deadline.
+- Assumed max ingest/reconciliation reporting lag is 2 minutes post-deadline.
+- Normal traffic during the window averages ~240 requests/min.
+- Baseline on-time SLI is 99.7% with p99 430 ms; training thresholds are min SLI 99.5% and max p99 500 ms.
+- Hard safety: zero new duplicate captures; wrong payment/order links or severe ledger mismatches trigger immediate STOP.
 
-### 9.2. Tính cửa sổ
+### 9.2. Computing the Window
 
-Đội xác định:
-- Burst recurrence: cần bao phủ ít nhất hai khoảng 25 phút, tức khoảng 50 phút.
-- Reconciliation: hai chu kỳ 30 phút, tức 60 phút.
-- Sample: mục tiêu ít nhất 5.000 requests; ở 240 requests/phút, khoảng 20,8 phút.
-- Business maturity: deadline 10 phút + ingest lag 2 phút; kết quả cuối của batch thứ hai cần chờ thêm 12 phút sau khi batch hoàn tất.
+The team evaluates constraints:
+- Burst recurrence: cover at least two 25-minute intervals (~50 minutes).
+- Reconciliation: two 30-minute cycles (60 minutes).
+- Samples: target ≥ 5,000 requests; at 240 req/min, ~20.8 minutes.
+- Business maturity: 10-minute deadline + 2-minute ingest lag; second batch's final outcomes mature 12 minutes after the batch finishes.
 
-Do đó chọn cửa sổ 60 phút sau T_effective để bao phủ hai chu kỳ reconciliation và nhiều hơn hai khoảng tái diễn dự kiến. Đây là lựa chọn của case giả định, không phải quy tắc “mọi incident phải chờ một giờ”.
+Thus, the team selects a 60-minute window post-`T_effective` to span two reconciliation cycles and more than two expected burst intervals. This choice fits this hypothetical case—not a rule that "every incident waits one hour."
 
-### 9.3. Timeline và kết quả
+### 9.3. Timeline and Results
 
-Giả định T_effective = 14:20. Hai batch bắt đầu lúc 14:30 và 15:00, mỗi batch xử lý 1.000 operations.
+Assume `T_effective = 14:20`. Two batches launch at 14:30 and 15:00, each processing 1,000 operations.
 
-| Giờ | Quan sát/hành động | Kết quả |
+| Time | Observation / Action | Outcome |
 | --- | --- | --- |
-| 14:20 | Cấu hình rate/concurrency mới có hiệu lực | Bắt đầu cửa sổ 60 phút |
-| 14:25 | Fast window 1: 1.200 requests | 1.195 on-time (99,58%); p99 480 ms; không có hard gate |
-| 14:30 | Reconciliation cycle 1 bắt đầu | Theo dõi worker/dependency |
-| 14:37 | Batch 1 hoàn tất 1.000 operations | Không có duplicate; chờ outcome maturity |
-| 14:40 | Fast/service window 2: 3.600 requests | 3.590 on-time (99,72%); p99 455 ms |
-| 14:49 | Outcome batch 1 trưởng thành (10 phút deadline + 2 phút lag) | 1.000/1.000 được đối soát |
-| 15:00 | Reconciliation cycle 2 bắt đầu | Theo dõi retry/DB/provider |
-| 15:07 | Batch 2 hoàn tất 1.000 operations | Không có duplicate; chờ outcome maturity |
-| 15:19 | Outcome batch 2 trưởng thành | 1.000/1.000 được đối soát |
-| 15:20 | Kết thúc cửa sổ 60 phút | Đủ hai batch và sample |
-| 15:25 | IC review và xác nhận | T_recovered trong scope giả định |
+| 14:20 | New rate/concurrency config effective | Start 60-minute window |
+| 14:25 | Fast window 1: 1,200 requests | 1,195 on-time (99.58%); p99 480 ms; no hard gate breached |
+| 14:30 | Reconciliation cycle 1 starts | Watch workers/dependencies |
+| 14:37 | Batch 1 finishes 1,000 operations | Zero duplicates; waiting for outcome maturity |
+| 14:40 | Fast/service window 2: 3,600 requests | 3,590 on-time (99.72%); p99 455 ms |
+| 14:49 | Batch 1 outcomes mature (10m deadline + 2m lag) | 1,000/1,000 reconciled |
+| 15:00 | Reconciliation cycle 2 starts | Watch retries/DB/provider |
+| 15:07 | Batch 2 finishes 1,000 operations | Zero duplicates; waiting for outcome maturity |
+| 15:19 | Batch 2 outcomes mature | 1,000/1,000 reconciled |
+| 15:20 | 60-minute window ends | Covered two batches and sufficient samples |
+| 15:25 | IC reviews and confirms | `T_recovered` within hypothetical scope |
 
-Tổng requests trong cửa sổ:
-- 14:20–14:25: 1.200 requests, 1.195 on-time.
-- 14:25–14:40: 3.600 requests, 3.590 on-time.
-- 14:40–15:20: 9.600 requests, 9.572 on-time.
+Total requests across the window:
+- 14:20–14:25: 1,200 requests, 1,195 on-time.
+- 14:25–14:40: 3,600 requests, 3,590 on-time.
+- 14:40–15:20: 9,600 requests, 9,572 on-time.
 
-Tổng:
+Totals:
 
 ```text
 Total requests = 1,200 + 3,600 + 9,600 = 14,400
@@ -586,136 +586,136 @@ On-time SLI = 14,357 / 14,400 * 100 = 99.701%
 Late/failed = 14,400 - 14,357 = 43
 ```
 
-Kết quả service window:
-- On-time SLI 99,70%, đạt ngưỡng đào tạo 99,5%.
-- p99 cuối cửa sổ 445 ms, dưới ngưỡng 500 ms.
-- Provider 429 trong budget, retry amplification không tăng.
-- Hai batch, tổng 2.000 operations, đều được đối soát.
-- Duplicate capture mới = 0; không có ledger mismatch nghiêm trọng.
-- Telemetry coverage đạt ở các region/cohort thuộc scope.
+Service window summary:
+- On-time SLI 99.70%, clearing the 99.5% training threshold.
+- Window-end p99 445 ms, below 500 ms threshold.
+- Provider 429s within budget; retry amplification flat.
+- Both batches (2,000 total operations) reconciled.
+- Zero new duplicate captures; zero severe ledger mismatches.
+- Telemetry coverage passed across in-scope regions/cohorts.
 
-IC xác nhận phục hồi lúc 15:25 sau khi xem xét bằng chứng. Nếu batch thứ hai hoàn tất 15:07 nhưng outcome chỉ mature 15:19, quyết định lúc 15:10 sẽ là HOLD; không được coi các operations còn PENDING là thành công.
+The IC confirms recovery at 15:25 after reviewing evidence. Notice that although Batch 2 finished at 15:07, its outcomes matured at 15:19; evaluating at 15:10 would be HOLD—never count PENDING operations as successes.
 
-### 9.4. Nếu một tín hiệu không đạt thì sao?
+### 9.4. What If a Signal Fails?
 
-- Nếu p99 tăng ở phút 45 nhưng SLI vẫn đạt, IC kiểm tra cohort/route, queue và dependency; có thể HOLD/EXTEND nếu xu hướng có nguyên nhân.
-- Nếu batch thứ hai chưa chạy, cửa sổ 60 phút chưa bao phủ điều kiện bắt buộc; EXTEND hoặc bàn giao có điều kiện nếu policy cho phép.
-- Nếu có duplicate capture, STOP ngay, mở nhánh data/payment safety; không chờ hết 60 phút.
-- Nếu telemetry mất trong 10 phút cuối, không tính phần đó là PASS; khôi phục telemetry hoặc dùng nguồn audit thay thế được duyệt.
-- Nếu traffic thực tế chỉ 500 requests thay vì 14.400, sample requirement chưa đạt; cần thêm traffic đại diện, replay an toàn hoặc đánh dấu giới hạn kết luận.
+- If p99 spikes at minute 45 while SLI holds, the IC inspects cohorts/routes, queues, and dependencies; HOLD/EXTEND if the trend signals an underlying cause.
+- If Batch 2 has not yet run, 60 minutes did not cover the required condition; EXTEND or conditionally hand off per policy.
+- If a duplicate capture occurs, STOP immediately and open a data/payment safety track without waiting out 60 minutes.
+- If telemetry drops in the last 10 minutes, never count that period as PASS; restore telemetry or use an approved independent audit source.
+- If real traffic hits only 500 requests instead of 14,400, sample requirements failed; gather representative traffic, safe replay checks, or note conclusion limits.
 
-### 9.5. Truyền thông theo trạng thái
+### 9.5. Phased Communications
 
-**Sau khi thay đổi có hiệu lực nhưng đang quan sát:**
+**Effective change applied, currently observing:**
 
-> Cấu hình giảm tải đã có hiệu lực. Các chỉ số nhanh đang trong ngưỡng; đội tiếp tục quan sát qua các chu kỳ reconciliation và chờ kết quả payment trưởng thành trước khi xác nhận phục hồi.
+> Load-reduction configurations have taken effect. Fast indicators remain within thresholds; the team continues observing across scheduled reconciliation cycles and awaiting mature payment outcomes before confirming recovery.
 
-**Khi phải gia hạn:**
+**When extending:**
 
-> Các giao dịch mới hiện đáp ứng ngưỡng quan sát, nhưng chu kỳ reconciliation thứ hai chưa hoàn tất/đối soát. Đội đang giữ trạng thái theo dõi và sẽ cập nhật sau khi có kết quả cuối; các tín hiệu an toàn vẫn được giám sát liên tục.
+> Live transactions currently meet observation thresholds, while the second scheduled reconciliation cycle has not yet completed/reconciled. The team is holding monitoring status and will update once final outcomes mature; safety signals remain under continuous watch.
 
-**Khi xác nhận phục hồi và bàn giao:**
+**When confirming recovery and handing off:**
 
-> Các tiêu chí phục hồi trong phạm vi đã nêu đã đạt qua hai chu kỳ reconciliation và cửa sổ traffic đại diện. Dịch vụ được xác nhận phục hồi; nhóm vận hành tiếp tục enhanced monitoring cho các residual đã được bàn giao với owner và ngưỡng tái mở rõ ràng.
+> Recovery criteria within the declared scope passed across two reconciliation cycles and a representative traffic window. The service is confirmed recovered; operations continues enhanced monitoring for handed-off residuals with explicit owners and reopen thresholds.
 
-## 10. Ngưỡng và quyết định trong observation window
+## 10. Thresholds and Decisions During Observation Windows
 
-### 10.1. Đừng chỉ nhìn giá trị tức thời
+### 10.1. Never Rely on Instantaneous Values Alone
 
-Một metric có thể dao động tự nhiên. Dùng:
-- Hard threshold cho điều kiện an toàn.
-- Rolling window cho SLI/latency.
-- Consecutive windows khi cần xác nhận ổn định.
-- Trend/slope để phát hiện suy giảm dần.
-- Baseline theo cùng cohort/giờ.
-- Burn rate cho SLO có cửa sổ phù hợp.
-- Event count và sample maturity.
+Metrics naturally fluctuate. Combine:
+- Hard thresholds for safety conditions.
+- Rolling windows for SLIs/latency.
+- Consecutive windows when proving stability.
+- Trends/slopes to catch gradual degradation.
+- Cohort/time-matched baselines.
+- Error budget burn rates on matched windows.
+- Event counts and sample maturity.
 
-Không đặt mọi metric cùng một kiểu threshold. Duplicate payment có thể hard stop ngay; p99 tăng nhẹ một phút có thể cần xác minh mẫu và cohort.
+Do not apply one threshold style to every signal. Duplicate payments stop immediately; a brief 1-minute p99 uptick calls for checking samples and cohorts.
 
-### 10.2. Cửa sổ liên tiếp và hysteresis
+### 10.2. Consecutive Windows and Hysteresis
 
-Nếu alert bật ở 500 ms và tắt ở 499 ms, hệ thống có thể flapping. Có thể dùng:
-- Different thresholds for enter/exit.
-- Minimum duration above/below threshold.
+Triggering an alert at 500 ms and clearing at 499 ms causes flapping. Prevent flapping with:
+- Separate enter/exit thresholds.
+- Minimum durations above/below thresholds.
 - Consecutive windows.
-- Cooldown sau thay đổi.
-- Explicit reset condition.
+- Post-change cooldowns.
+- Explicit reset conditions.
 
-Ví dụ đào tạo: STOP nếu p99 vượt 800 ms trong 2 cửa sổ 5 phút hoặc vượt 1.500 ms bất kỳ lúc nào. PASS nếu p99 dưới 500 ms trong 3 cửa sổ liên tiếp và các business gates mature. Các con số phải lấy từ SLO/capacity thật.
+Training example: STOP if p99 > 800 ms across two 5-minute windows or > 1,500 ms at any time. PASS if p99 < 500 ms across three consecutive windows with mature business gates. Real thresholds must come from live SLOs and capacity data.
 
-### 10.3. Phân biệt “không có lỗi” với “không có cơ hội xảy ra lỗi”
+### 10.3. Distinguish "Zero Errors" from "Zero Opportunity to Fail"
 
-Nếu không có traffic, không có provider call hoặc batch chưa chạy, không thấy lỗi không chứng minh recovery. Ghi rõ:
+If traffic is zero, provider calls did not fire, or batches have not run, zero observed errors prove nothing. Record:
 - Event volume.
-- Số requests/jobs trong cohort.
-- Số operations mature.
-- Số lần periodic event đã xảy ra.
-- Điều kiện kích hoạt có xuất hiện hay không.
+- Request/job counts per cohort.
+- Mature operation counts.
+- Count of periodic events actually executed.
+- Whether the trigger condition actually occurred.
 
-Khi điều kiện chưa xuất hiện, có thể kết luận “không có regression trong workload đã quan sát”, không kết luận “đã kiểm chứng chu kỳ batch”.
+Where triggers never occurred, conclude "no regressions observed in the witnessed workload"—not "batch cycle verified."
 
-### 10.4. Chọn điểm kết thúc bằng evidence
+### 10.4. Base Exit Decisions on Evidence
 
-Một checklist quyết định:
-1. Tất cả fast hard gates PASS?
-2. Đủ sample và cohort?
-3. SLI/latency đạt qua số cửa sổ liên tiếp đã định?
-4. Các outcome có deadline đã mature?
-5. Chu kỳ periodic cần kiểm chứng đã chạy?
-6. Dependency và retry state ổn?
-7. Telemetry coverage hợp lệ?
-8. Residual đã có owner và escalation?
-9. Stakeholders đã nhận trạng thái chính xác?
+Decision checklist:
+1. All fast hard gates PASS?
+2. Sufficient samples and cohorts?
+3. SLIs/latency meet consecutive window rules?
+4. Deadline-bound outcomes matured?
+5. Required periodic cycles executed?
+6. Dependencies and retry states stable?
+7. Telemetry coverage valid?
+8. Residuals have owners and escalation paths?
+9. Stakeholders received accurate status?
 
-Nếu một mục không liên quan, ghi N/A cùng lý do. Nếu chưa đủ bằng chứng, HOLD/EXTEND hoặc handoff theo policy; không tự đánh dấu PASS.
+Mark irrelevant items N/A with justification. Where evidence lacks, HOLD/EXTEND or hand off per policy—never force PASS.
 
-## 11. Theo dõi sau phục hồi và handoff
+## 11. Post-Recovery Monitoring and Handoff
 
-### 11.1. Phân tầng sau khi IC xác nhận
+### 11.1. Tiered Post-Confirmation States
 
-Có thể dùng ba trạng thái vận hành:
+Three useful operational states:
 
-| Trạng thái | Ý nghĩa | Owner |
+| State | Meaning | Owner |
 | --- | --- | --- |
-| Incident active | Tác động còn xảy ra hoặc chưa đủ điều kiện phục hồi | IC và incident team |
-| Recovered, enhanced monitoring | SLI phục hồi trong scope; residual/risk tiếp tục được theo dõi | Service owner/on-call |
-| Normal operations | Enhanced window kết thúc, residual đã xử lý hoặc chấp nhận theo policy | Service owner |
+| Incident active | Impact ongoing or recovery criteria unmet | IC and incident team |
+| Recovered, enhanced monitoring | In-scope SLIs restored; residuals/risks still monitored | Service owner / on-call |
+| Normal operations | Enhanced window ended; residuals resolved or accepted per policy | Service owner |
 
-Các tên trạng thái có thể khác trong quy trình nội bộ. Quan trọng là trách nhiệm không bị bỏ trống giữa incident team và vận hành.
+Internal status labels may vary. What matters is preventing ownership gaps between incident response and steady-state operations.
 
-### 11.2. Handoff package
+### 11.2. Handoff Package
 
-Bàn giao phải gồm:
-- T_effective, T_observe_start/end và T_recovered.
-- Scope đã kiểm chứng và scope chưa kiểm chứng.
-- Dashboard/alert, query và log/traces liên quan.
-- Baseline, sample, denominator và cohort.
-- Các chu kỳ batch/dependency đã quan sát.
-- Residual jobs, UNKNOWN, DLQ hoặc reconciliation pending.
-- Owner, backup, deadline và ETA nếu có.
-- Re-escalation thresholds và cách tái mở incident.
-- Những giả thuyết chưa được xác nhận.
+Must include:
+- `T_effective`, `T_observe_start`/`end`, and `T_recovered`.
+- Verified scope versus unverified scope.
+- Relevant dashboards, alerts, queries, and logs/traces.
+- Baselines, samples, denominators, and cohorts.
+- Observed batch/dependency cycles.
+- Residual jobs, UNKNOWNs, DLQs, or pending reconciliations.
+- Owners, backups, deadlines, and ETAs if known.
+- Re-escalation thresholds and reopen instructions.
+- Unconfirmed hypotheses.
 
-Không chuyển một danh sách alert mà không có owner; cũng không chuyển trách nhiệm mơ hồ kiểu “đội sau theo dõi tiếp”.
+Never toss an unowned alert list across the fence, nor give vague handoffs like "next shift will keep watching."
 
-### 11.3. Re-escalation threshold
+### 11.3. Re-Escalation Thresholds
 
-Ví dụ:
-- SLI on-time dưới 99,5% trong 2 cửa sổ 5 phút.
-- Provider 429 vượt budget trong 5 phút.
-- Queue oldest age tăng liên tục qua 3 cửa sổ.
-- Batch reconciliation mismatch lớn hơn 0 trong scope nhạy cảm.
-- Một duplicate payment hoặc wrong-tenant event được xác nhận.
-- Telemetry coverage mất ở region trọng yếu quá thời gian cho phép.
+Examples:
+- On-time SLI drops below 99.5% across two 5-minute windows.
+- Provider 429s exceed budget over 5 minutes.
+- Oldest queue age rises across 3 consecutive windows.
+- Batch reconciliation mismatches > 0 in sensitive scopes.
+- One confirmed duplicate payment or wrong-tenant event.
+- Telemetry coverage drops in a critical region past allowed duration.
 
-Đây là ví dụ đào tạo. Threshold thực tế phải khớp service SLO, business risk và incident policy. Hard safety events không cần đợi số cửa sổ.
+These are training examples; real thresholds match SLOs, business risks, and policy. Hard safety breaches never wait out multiple windows.
 
-## 12. Truy vấn và chỉ số minh họa
+## 12. Illustrative Queries and Metrics
 
-Các metric/label dưới đây là ví dụ. Xác minh semantics, units, scrape/ingest lag, cardinality và retention trước khi dùng. Không chạy query nặng trên production đang suy giảm.
+Metrics/labels below are examples. Confirm semantics, units, scrape/ingest lag, cardinality, and retention first. Never run heavy queries on degraded production systems.
 
-### 12.1. Request volume và on-time ratio
+### 12.1. Request Volume and On-Time Ratio
 
 ```promql
 sum by (service, region, route) (
@@ -736,9 +736,9 @@ clamp_min(
 )
 ```
 
-Hai counter cần cùng cohort, cùng event semantics và cùng scope. Nếu outcome chưa mature, numerator phải chỉ đếm cohort đã đủ deadline; không chia kết quả đã trưởng thành cho denominator gồm request mới hơn chưa đủ thời gian.
+Both counters need matching cohorts, event semantics, and scopes. When outcomes have maturity lag, numerators must count only deadline-mature cohorts—never divide mature successes by denominators containing brand-new immature requests.
 
-### 12.2. p99 latency và error rate
+### 12.2. p99 Latency and Error Rate
 
 ```promql
 histogram_quantile(
@@ -762,17 +762,17 @@ clamp_min(
 )
 ```
 
-Histogram phải có đủ observations và bucket phù hợp. p99 trên volume thấp có thể không ổn định; xem count cùng percentile.
+Histograms need adequate observations and bucket layouts. Low-volume p99s wobble; inspect observation counts alongside percentiles.
 
-### 12.3. Batch cycle và business maturity
+### 12.3. Batch Cycles and Business Maturity
 
 ```promql
 time() - last_successful_reconciliation_timestamp_seconds
 ```
 
-Metric timestamp phải phản ánh lần batch thành công đã đối soát, không phải lần worker bắt đầu. Nếu exporter mất, series có thể stale; kiểm tra heartbeat và audit ledger.
+Timestamp gauges must record when the reconciled batch succeeded, not when the worker started. Dead exporters freeze series; verify heartbeats and audit ledgers.
 
-### 12.4. Queue age và dependency signals
+### 12.4. Queue Age and Dependency Signals
 
 ```promql
 max by (queue, job_class) (
@@ -786,9 +786,9 @@ sum by (dependency, outcome) (
 )
 ```
 
-Phân biệt dependency call count với logical operations; retry có thể làm call rate tăng mà số business jobs không tăng.
+Separate dependency call counts from logical operations; retries raise call rates while business jobs stay flat.
 
-### 12.5. Phát hiện thiếu telemetry
+### 12.5. Detecting Missing Telemetry
 
 ```promql
 absent_over_time(
@@ -796,11 +796,11 @@ absent_over_time(
 )
 ```
 
-Absence có thể là service không có traffic hoặc scrape failure. Kết hợp target health, synthetic probe, gateway counter và audit source trước khi kết luận. Không biến no-data thành zero.
+Absence can mean zero traffic or scrape failure. Cross-check target health, synthetic probes, gateway counters, and audit sources before concluding. Never turn no-data into zero.
 
-## 13. Mẫu observation runbook
+## 13. Observation Runbook Template
 
-Mẫu YAML phục vụ đào tạo, không phải cấu hình production:
+Training YAML only, not production configuration:
 
 ```yaml
 service: payment-api
@@ -855,7 +855,7 @@ audit:
   decisions_and_owners: "recorded"
 ```
 
-### 13.1. Mẫu nhật ký cửa sổ
+### 13.1. Window Log Template
 
 ```text
 Incident / service / scope:
@@ -875,197 +875,196 @@ T_observe_end / T_recovered / T_handoff:
 Residual / owner / deadline / re-escalation:
 ```
 
-## 14. Truyền thông trong thời gian quan sát
+## 14. Communication During Observation Windows
 
-### 14.1. Đang trong observation window
+### 14.1. Inside an Active Observation Window
 
-> Biện pháp giảm thiểu đã có hiệu lực trong phạm vi hiện tại. Các tín hiệu tức thời đang trong ngưỡng; đội tiếp tục kiểm tra kết quả nghiệp vụ và các chu kỳ xử lý liên quan trước khi xác nhận phục hồi. Chúng tôi sẽ cập nhật khi các kết quả đã đủ thời gian trưởng thành.
+> Mitigation is effective within the current scope. Fast signals are within thresholds; the team continues verifying business outcomes and relevant processing cycles prior to confirming recovery. We will update once outcomes mature.
 
-### 14.2. Gia hạn do chưa qua chu kỳ
+### 14.2. Extending for an Unobserved Cycle
 
-> Các chỉ số phục vụ hiện đạt tiêu chí, nhưng chu kỳ xử lý định kỳ liên quan chưa hoàn tất/đối soát. Đội đang gia hạn theo dõi để kiểm chứng điều kiện này; các ngưỡng an toàn tiếp tục được giám sát trong thời gian chờ.
+> Service metrics currently meet criteria, yet the relevant periodic cycle has not completed/reconciled. The team is extending observation to verify this condition; safety thresholds remain under continuous watch.
 
-### 14.3. Telemetry thiếu
+### 14.3. Missing Telemetry
 
-> Một nguồn đo quan trọng hiện chưa cung cấp đủ dữ liệu để xác nhận kết quả. Đội đang kiểm tra pipeline quan sát và đối chiếu nguồn độc lập; trạng thái phục hồi trong phạm vi tín hiệu này vẫn đang chờ xác minh.
+> A critical measurement source is not currently delivering sufficient data to confirm results. The team is inspecting observability pipelines and cross-checking independent sources; recovery status for this signal scope remains pending verification.
 
-### 14.4. Xác nhận phục hồi và handoff
+### 14.4. Confirming Recovery and Handing Off
 
-> Các tiêu chí phục hồi trong phạm vi đã nêu đã đạt qua cửa sổ và chu kỳ liên quan. Incident được xác nhận phục hồi; phần theo dõi tăng cường còn lại đã được bàn giao cho owner vận hành với ngưỡng tái mở và thời hạn rõ ràng.
+> Recovery criteria within the stated scope have passed across the required observation windows and cycles. The incident is confirmed recovered; remaining enhanced monitoring has been handed off to operations owners with explicit reopen thresholds and deadlines.
 
-Truyền thông phải nêu scope và residual. Không nói “toàn hệ thống ổn định” nếu chỉ một region hoặc một route đã được kiểm chứng.
+Updates must specify scope and residuals. Never say "whole system stable" when only one region or route was verified.
 
-## 15. Postmortem không đổ lỗi và cải tiến
+## 15. Blameless Postmortems and Improvements
 
-### 15.1. Câu hỏi hồi cứu
+### 15.1. Postmortem Questions
 
-- Cơ chế lỗi có tần suất tái diễn theo burst, lịch hay điều kiện tải nào?
-- Observation window được chọn dựa trên dữ liệu nào?
-- T_effective có được xác minh hay đội bắt đầu tính từ T_apply?
-- Sample/denominator có đủ và đúng cohort?
-- Business outcomes đã mature trước khi quyết định?
-- Batch, quota reset, token refresh hoặc peak liên quan có được quan sát?
-- Có no-data/stale telemetry bị hiểu nhầm thành zero?
-- Aggregate metrics có che một region/tenant/route bị lỗi?
-- Có hard safety signal nào bị trì hoãn vì chờ hết cửa sổ?
-- EXTEND có giả thuyết và mốc review cụ thể?
-- Handoff có owner, backup, alert và re-escalation threshold?
-- Incident team có duy trì trực quá lâu dù residual có thể chuyển sang enhanced monitoring?
+- What burst, scheduled, or load recurrence rate did the failure mechanism follow?
+- What data backed the chosen observation window?
+- Was `T_effective` verified, or did the team start counting from `T_apply`?
+- Were samples/denominators adequate and properly segmented?
+- Did business outcomes mature before decisions?
+- Were relevant batches, quota resets, token refreshes, or peaks observed?
+- Was any no-data/stale telemetry misread as zero?
+- Did aggregate metrics mask a failing region/tenant/route?
+- Were any hard safety signals delayed waiting for a statistical window?
+- Did EXTEND decisions name concrete hypotheses and review times?
+- Did handoffs assign owners, backups, alerts, and re-escalation thresholds?
+- Did the incident team stay paged unnecessarily when residuals belonged under enhanced monitoring?
 
-Không viết “đội theo dõi chưa đủ lâu” như kết luận duy nhất. Hãy tìm hiểu vì sao không có recurrence model, business maturity lag, periodic job inventory, telemetry coverage hoặc handoff owner.
+Never write "the team didn't watch long enough" as the sole conclusion. Investigate missing recurrence models, business maturity lags, periodic job inventories, telemetry coverage gaps, or absent handoff owners.
 
-### 15.2. Hành động cải tiến có thể kiểm định
+### 15.2. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification Method |
 | --- | --- | --- |
-| Cửa sổ cố định không bao phủ burst | Lưu recurrence interval và window rationale trong runbook | Game day phát lỗi theo burst |
-| Batch chưa chạy khi IC kết luận | Catalog periodic jobs và exit gate theo chu kỳ | Mô phỏng batch trễ |
-| Outcome còn pending bị tính PASS | Gắn maturity state và deadline/ingest lag | Test cohort có event đến muộn |
-| Sample quá nhỏ | Ghi denominator/sample floor theo SLI | Load test low-volume và peak |
-| Aggregate che cohort lỗi | Dashboard theo region/route/tier | Inject lỗi một region |
-| No-data bị coi là zero | Alert telemetry heartbeat/coverage | Dừng exporter có kiểm soát |
-| T_effective không rõ | Ghi propagation/actual traffic version | Rollout staged và xác minh từng vùng |
-| Handoff thiếu owner | Template owner/backup/re-escalation | Tabletop đổi ca |
-| Cửa sổ kéo dài vô hạn | Bắt buộc hypothesis, end criteria và review time | Game day yêu cầu EXTEND |
-| Hard safety chờ hết window | Tách hard stop khỏi statistical gates | Inject duplicate/data mismatch |
+| Fixed window missed bursts | Document recurrence intervals and window rationale in runbooks | Bursty fault-injection game day |
+| Batch hadn't run at IC closure | Catalog periodic jobs and add cycle exit gates | Simulate delayed batch run |
+| Pending outcomes counted PASS | Instrument maturity states and deadline/ingest lags | Test cohort with late-arriving events |
+| Sample too small | Document per-SLI denominators/sample floors | Load test low-volume and peak traffic |
+| Aggregate masked broken cohort | Segment dashboards by region/route/tier | Inject fault into one region |
+| No-data treated as zero | Alert on telemetry heartbeats/coverage | Controlled exporter outage drill |
+| Unclear `T_effective` | Instrument propagation and actual live traffic versions | Staged rollout verifying per-region convergence |
+| Unowned handoff | Template requiring owner/backup/re-escalation | Shift-handoff tabletop |
+| Infinite window extensions | Require hypothesis, exit criteria, and review time | Game day forcing EXTEND decision |
+| Hard safety waited out window | Separate hard stops from statistical gates | Inject duplicate/data mismatch |
 
-### 15.3. Game day chọn thời gian quan sát
+### 15.3. Observation Window Sizing Game Day
 
-Trong staging/sandbox hoặc phạm vi được phê duyệt:
+In staging/sandbox or an approved scope:
 
-1. Tạo lỗi liên tục ở một route và lỗi burst mỗi 20 phút ở route khác.
-2. Tạo batch 30 phút, webhook có deadline và ingest lag.
-3. Khôi phục cấu hình nhưng trì hoãn propagation ở một region.
-4. Yêu cầu đội xác định T_effective riêng theo region.
-5. Đưa traffic thấp để tạo sample không đủ và làm metric p99 dao động.
-6. Làm mất exporter trong 5 phút để kiểm tra MISSING/no-data.
-7. Đưa batch outcome đến muộn sau deadline.
-8. Yêu cầu IC chọn W_signal, W_sample, W_latency và W_periodic.
-9. Inject một duplicate/data safety event để kiểm tra hard stop không chờ window.
-10. Yêu cầu đội HOLD/EXTEND có lý do, owner và mốc review.
-11. Kết thúc bằng handoff residual, re-escalation và postmortem.
+1. Create continuous errors on one route and 20-minute burst errors on another.
+2. Add a 30-minute batch plus webhooks with deadlines and ingest lag.
+3. Restore config while delaying propagation in one region.
+4. Require the team to record region-specific `T_effective`.
+5. Drop traffic low enough to create insufficient samples and noisy p99s.
+6. Kill an exporter for 5 minutes to test MISSING/no-data handling.
+7. Deliver batch outcomes late past deadline.
+8. Require the IC to compute `W_signal`, `W_sample`, `W_latency`, and `W_periodic`.
+9. Inject a duplicate/data safety event to verify immediate hard stops without waiting out windows.
+10. Require HOLD/EXTEND with rationale, owners, and review checkpoints.
+11. Conclude with residual handoff, re-escalation rules, and blameless postmortem.
 
-Không tạo lỗi hoặc tăng tải gây ảnh hưởng production nếu chưa có authorization, scope, stop conditions và rollback được duyệt.
+Never inject faults or generate load affecting production without explicit authorization, scope, stop conditions, and approved rollback.
 
-## 16. Checklist trực on-call
+## 16. On-Call Checklist
 
-- [ ] Scope service/region/route/tenant/job class đã rõ.
-- [ ] Giả thuyết tái diễn và cơ chế lỗi đã được viết cụ thể.
-- [ ] T_apply và T_effective được phân biệt; propagation đã xác minh.
-- [ ] T_observe_start không sớm hơn hiệu lực thực tế trong scope.
-- [ ] Window rationale gồm recurrence, sample, latency, batch, dependency và business cycle.
-- [ ] Fast, service, business và safety signals được phân tầng.
-- [ ] Baseline tương đương theo giờ, ngày, route, region và traffic mix.
-- [ ] Denominator, sample size, cohort và maturity lag được ghi.
-- [ ] PENDING/MISSING/INVALID không bị tính là PASS.
-- [ ] Periodic tasks liên quan đã chạy đủ số chu kỳ yêu cầu hoặc được bàn giao rõ.
-- [ ] Hard safety gates dừng ngay, không đợi hết observation window.
-- [ ] EXTEND có giả thuyết chưa kiểm chứng, duration và review time.
-- [ ] Dashboard/alerts và telemetry coverage được kiểm tra.
-- [ ] Owner/observer/IC/scribe đã được phân công.
-- [ ] T_observe_end, T_recovered và T_handoff được ghi riêng.
-- [ ] Residual, owner, backup, deadline và re-escalation threshold rõ.
-- [ ] Stakeholder update phân biệt service recovered với enhanced monitoring.
+- [ ] Scope clearly defines service/region/route/tenant/job class.
+- [ ] Recurrence hypothesis and failure mechanism written explicitly.
+- [ ] `T_apply` and `T_effective` separated; propagation verified.
+- [ ] `T_observe_start` does not precede actual in-scope effectiveness.
+- [ ] Window rationale covers recurrence, samples, latency, batches, dependencies, and business cycles.
+- [ ] Fast, service, business, and safety signals layered cleanly.
+- [ ] Baselines match hour, day, route, region, and traffic mix.
+- [ ] Denominators, sample sizes, cohorts, and maturity lag recorded.
+- [ ] PENDING/MISSING/INVALID never marked PASS.
+- [ ] Required periodic tasks executed enough cycles or handed off explicitly.
+- [ ] Hard safety gates stop immediately without waiting out observation windows.
+- [ ] EXTEND records unverified hypothesis, duration, and review timestamp.
+- [ ] Dashboards/alerts and telemetry coverage verified.
+- [ ] Owner, observer, IC, and scribe assigned.
+- [ ] `T_observe_end`, `T_recovered`, and `T_handoff` logged separately.
+- [ ] Residuals, owners, backups, deadlines, and re-escalation thresholds clear.
+- [ ] Stakeholder updates distinguish recovered service from enhanced monitoring.
 
-## 17. Bài tập tự kiểm tra và gợi ý đáp án
+## 17. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Lỗi theo burst.** Lỗi tái diễn khoảng 20–25 phút một lần. Theo dõi 5 phút xanh có đủ xác nhận không?
+**Exercise 1 – Bursty faults.** Faults recur roughly every 20–25 minutes. Does 5 green minutes confirm recovery?
 
-**Gợi ý:** Không. Cửa sổ chưa bao phủ khoảng tái diễn. Cần quan sát qua khoảng liên quan hoặc kiểm thử điều kiện tái diễn có kiểm soát; ghi rõ nếu workload chưa xuất hiện.
+**Hint:** No. The window missed the recurrence interval. Observe across relevant intervals or test recurrence safely; note explicitly if the trigger workload never appeared.
 
-**Bài 2 – Batch 30 phút.** Incident liên quan batch chạy mỗi 30 phút. Chọn cửa sổ 10 phút sau mitigation có đủ không?
+**Exercise 2 – 30-minute batch.** Incident involves a batch running every 30 minutes. Is a 10-minute post-mitigation window enough?
 
-**Gợi ý:** Không xác nhận được batch path. Cần bao phủ lần chạy liên quan và chờ outcome maturity; có thể cần hai chu kỳ tùy rủi ro và bằng chứng lịch sử.
+**Hint:** It does not verify the batch path. Cover the actual batch run and outcome maturity; two cycles may be warranted depending on risk and history.
 
-**Bài 3 – T_apply và T_effective.** Lệnh routing chạy lúc 10:00, propagation hoàn tất lúc 10:04. Bắt đầu tính observation từ lúc nào?
+**Exercise 3 – `T_apply` vs. `T_effective`.** Routing command runs at 10:00, propagation finishes at 10:04. When does observation start?
 
-**Gợi ý:** Từ 10:04 trong scope đã nhận routing mới, hoặc theo từng cohort/region nếu propagation khác nhau.
+**Hint:** At 10:04 within converged scope, or tracked per cohort/region where propagation varies.
 
-**Bài 4 – Business maturity.** Deadline 5 phút, ingest lag 2 phút. Cohort kết thúc 10:00 trưởng thành khoảng khi nào?
+**Exercise 4 – Business maturity.** Deadline 5 minutes, ingest lag 2 minutes. Roughly when does a cohort ending at 10:00 mature?
 
-**Gợi ý:** Khoảng 10:07 theo giả định này. Cohort chưa trưởng thành phải là PENDING.
+**Hint:** Around 10:07 under these assumptions. Before then, keep cohort PENDING.
 
-**Bài 5 – Cỡ mẫu.** Traffic 240 requests/phút; cần 5.000 requests. Cần bao lâu tối thiểu theo tốc độ đều?
+**Exercise 5 – Sample size.** Traffic is 240 requests/min; need 5,000 requests. Minimum wait at steady rate?
 
-**Gợi ý:** 5.000/240 = 20,83 phút, khoảng 20 phút 50 giây. Nếu traffic không đều, phải đo actual denominator.
+**Hint:** 5,000 / 240 = 20.83 minutes (~20 minutes 50 seconds). With uneven traffic, monitor actual denominators.
 
-**Bài 6 – SLI case.** 14.357 on-time trên 14.400 requests. Tỷ lệ là bao nhiêu?
+**Exercise 6 – Case SLI math.** 14,357 on-time out of 14,400 requests. Rate?
 
-**Gợi ý:** 14.357/14.400 × 100 ≈ **99,70%**.
+**Hint:** 14,357 / 14,400 × 100 ≈ **99.70%**.
 
-**Bài 7 – Lỗi hiếm.** Một sự kiện trung bình 1 lần/20 phút, giả định Poisson độc lập. Cửa sổ 60 phút có xác suất khoảng bao nhiêu để thấy ít nhất một sự kiện?
+**Exercise 7 – Rare faults.** Event averages 1 per 20 minutes under an independent Poisson model. Roughly what probability of seeing ≥ 1 event in 60 minutes?
 
-**Gợi ý:** lambda = 0,05/phút; P(at least one) = 1 − exp(−3) ≈ **95,0%**. Đây là mô hình giả định, không phải bảo đảm.
+**Hint:** `lambda = 0.05/min`; `P(at least one) = 1 - exp(-3) ≈` **95.0%**. This is a hypothetical model, not a guarantee.
 
-**Bài 8 – No traffic.** Error rate bằng 0 nhưng request count cũng bằng 0. Có thể kết luận PASS?
+**Exercise 8 – No traffic.** Error rate is 0 while request count is also 0. Can it PASS?
 
-**Gợi ý:** Không. Không có cơ hội quan sát lỗi; gate là MISSING/INSUFFICIENT_SAMPLE, không phải PASS.
+**Hint:** No. Zero opportunity to observe failures; gate is MISSING/INSUFFICIENT_SAMPLE, not PASS.
 
-**Bài 9 – p99 với 100 samples.** Có nên tin p99 từ 100 requests?
+**Exercise 9 – p99 on 100 samples.** Should you trust p99 from 100 requests?
 
-**Gợi ý:** Rất thận trọng; phần 1% tail chỉ tương đương khoảng một quan sát. Xem count, histogram, thời gian dài hơn và cohort.
+**Hint:** Be very cautious; the 1% tail holds roughly one observation. Inspect counts, histograms, longer windows, and cohorts.
 
-**Bài 10 – Aggregate che region.** SLI toàn cầu 99,9% nhưng một region lỗi 100%. Cần xem gì?
+**Exercise 10 – Aggregate hides region.** Global SLI is 99.9%, yet one region fails 100%. What should you inspect?
 
-**Gợi ý:** Phân tách region/route/cohort và traffic share. Aggregate không được che cohort có tác động nghiêm trọng.
+**Hint:** Segment by region/route/cohort and traffic share. Aggregates must never mask severe cohort impact.
 
-**Bài 11 – Outcome pending.** Dashboard báo 99,8% success nhưng 20% requests chưa hết deadline. Có thể đóng gate?
+**Exercise 11 – Pending outcomes.** Dashboard reports 99.8% success while 20% of requests have not reached their deadline. Can you close the gate?
 
-**Gợi ý:** Không. Tính outcome trên cohort mature hoặc HOLD cho đến khi đủ deadline/ingest lag.
+**Hint:** No. Evaluate mature cohorts only, or HOLD until deadline + ingest lag finish.
 
-**Bài 12 – Provider quota reset.** Lỗi chỉ xảy ra sau khi quota reset mỗi giờ. Cửa sổ 15 phút có đủ?
+**Exercise 12 – Provider quota reset.** Errors appear only after hourly quota resets. Is a 15-minute window enough?
 
-**Gợi ý:** Không bao phủ chu kỳ quota. Cần theo dõi lần reset liên quan hoặc kiểm thử an toàn trong môi trường phù hợp.
+**Hint:** It misses the quota reset cycle. Watch across the reset or run safe tests in an appropriate environment.
 
-**Bài 13 – Hard safety.** Trong phút thứ 3 của window, phát hiện duplicate payment. Có đợi hết 30 phút?
+**Exercise 13 – Hard safety.** In minute 3 of the window, a duplicate payment surfaces. Wait out the 30-minute window?
 
-**Gợi ý:** Không. Hard stop ngay, bảo toàn evidence, điều tra và thực hiện quy trình payment/data safety.
+**Hint:** No. Hard stop immediately, preserve evidence, investigate, and run payment/data safety protocols.
 
-**Bài 14 – Telemetry mất.** Exporter mất 10 phút cuối, không có alert lỗi service. Cửa sổ có PASS?
+**Exercise 14 – Lost telemetry.** Exporter dies for the last 10 minutes with zero service error alerts. Does the window PASS?
 
-**Gợi ý:** Không cho phần tín hiệu thiếu. Trạng thái MISSING; phục hồi telemetry hoặc dùng nguồn độc lập được duyệt.
+**Hint:** Not for the missing signals. Status is MISSING; restore telemetry or use an approved independent source.
 
-**Bài 15 – Gia hạn.** Batch thứ hai chưa chạy, mọi fast metrics đều xanh. IC nên làm gì?
+**Exercise 15 – Extending.** Batch 2 hasn't run yet while all fast metrics are green. What should the IC do?
 
-**Gợi ý:** HOLD/EXTEND nếu batch là giả thuyết cần kiểm chứng; ghi thời điểm chạy, owner và review. Hoặc handoff theo policy với residual rõ.
+**Hint:** HOLD/EXTEND if the batch is an unverified hypothesis—logging run time, owner, and review time—or hand off with clear residuals if policy permits.
 
-**Bài 16 – Traffic mix.** SLI tăng vì admission control từ chối 40% requests nặng. Có thể kết luận recovery?
+**Exercise 16 – Traffic mix.** SLI rises because admission control rejects 40% of heavy requests. Can recovery be declared?
 
-**Gợi ý:** Không. Đo demand rejected/deferred và user journey; SLI thành công trên phần được nhận có thể gây hiểu nhầm.
+**Hint:** No. Measure rejected/deferred demand and user journeys; success rates over admitted traffic alone mislead.
 
-**Bài 17 – Cache TTL.** Incident do cache refresh mỗi 45 phút. Cửa sổ 10 phút có đủ?
+**Exercise 17 – Cache TTL.** Incident stems from cache refreshes every 45 minutes. Is 10 minutes enough?
 
-**Gợi ý:** Không bao phủ refresh. Cần kiểm chứng ít nhất chu kỳ refresh liên quan hoặc test có kiểm soát và handoff nếu không thể chờ.
+**Hint:** It misses the refresh. Verify at least the refresh cycle, run controlled checks, or hand off if waiting is impractical.
 
-**Bài 18 – Maturity của batch.** Batch kết thúc 15:07, deadline 10 phút và ingest lag 2 phút. Khi nào outcome đủ trưởng thành?
+**Exercise 18 – Batch maturity.** Batch finishes at 15:07 with a 10-minute deadline and 2-minute ingest lag. When do outcomes mature?
 
-**Gợi ý:** Khoảng 15:19 theo giả định. Trước đó kết quả còn PENDING.
+**Hint:** Around 15:19 under those assumptions. Earlier results remain PENDING.
 
-**Bài 19 – Hai cohort.** Region A đã đủ sample, region B chưa có traffic. Có thể xác nhận toàn bộ service?
+**Exercise 19 – Two cohorts.** Region A has sufficient samples while Region B has zero traffic. Can the entire service be confirmed?
 
-**Gợi ý:** Chỉ xác nhận scope region A. Region B là chưa kiểm chứng; cần synthetic/controlled evidence hoặc handoff rõ.
+**Hint:** Confirm only Region A scope. Region B stays unverified; gather controlled synthetic evidence or note clearly in handoff.
 
-**Bài 20 – Extend vô hạn.** Mỗi lần review đều gia hạn “thêm 30 phút để chắc chắn” nhưng không có giả thuyết mới. Vấn đề?
+**Exercise 20 – Infinite extensions.** Every review adds "30 more minutes to be sure" without any new hypothesis. What is wrong?
 
-**Gợi ý:** Không có exit criteria và decision owner rõ. Phải nêu rủi ro chưa kiểm chứng, bằng chứng cần chờ và chuyển enhanced monitoring nếu phù hợp.
+**Hint:** Lacks clear exit criteria and decision ownership. State exact unverified risks and upcoming evidence, or transition to enhanced monitoring.
 
-**Bài 21 – Burn rate.** Error rate 5 phút tăng nhưng 1 giờ vẫn đạt. Có bỏ qua được không?
+**Exercise 21 – Burn rate.** 5-minute error rate spikes while the 1-hour rate still passes. Can it be ignored?
 
-**Gợi ý:** Không tự động. Xem hard thresholds, impact, trend và burn rate đa cửa sổ; fast spike có thể là early signal dù long window còn tốt.
+**Hint:** Not automatically. Check hard thresholds, impact, trends, and multi-window burn rates; fast spikes warn early while long windows lag.
 
-**Bài 22 – T_recovered.** Batch đã chạy nhưng outcome chưa đối soát. Có thể ghi T_recovered không?
+**Exercise 22 – `T_recovered`.** Batch ran, yet outcomes remain unreconciled. Can `T_recovered` be logged?
 
-**Gợi ý:** Chưa nếu batch outcome là exit gate. Có thể ghi service behavior recovered nhưng business confirmation pending; handoff chỉ khi policy cho phép và owner rõ.
+**Hint:** Not if batch outcome is an exit gate. You can log service behavior restored while business confirmation stays pending; hand off only if policy allows with clear owners.
 
-**Bài 23 – Handoff.** Nêu bốn thông tin cần chuyển cho on-call sau khi IC đóng incident.
+**Exercise 23 – Handoff.** Name four items transferred to on-call when the IC closes an incident.
 
-**Gợi ý:** Dashboard/alerts; residual và owner/deadline; re-escalation threshold; scope/chưa kiểm chứng và các chu kỳ tiếp tục theo dõi. Kèm T_effective/T_recovered.
+**Hint:** Dashboards/alerts; residuals with owners/deadlines; re-escalation thresholds; verified vs. unverified scope and ongoing cycles to watch—alongside `T_effective`/`T_recovered`.
 
-**Bài 24 – Viết cập nhật.** Soạn một câu thông báo khi fast signals xanh nhưng đang chờ batch reconciliation thứ hai.
+**Exercise 24 – Writing an update.** Draft a status line when fast signals are green while awaiting the second reconciliation batch.
 
-**Gợi ý:** “Các chỉ số phục vụ hiện đạt tiêu chí; đội đang chờ kết quả đối soát của chu kỳ thứ hai trước khi xác nhận phục hồi trong phạm vi nghiệp vụ này. Các ngưỡng an toàn tiếp tục được giám sát.”
+**Hint:** "Service metrics currently meet criteria; the team is awaiting reconciliation results from the second cycle before confirming recovery in this business scope. Safety thresholds remain under continuous watch."
 
 ---
 
-**Ghi nhớ:** **Theo dõi trong khoảng thời gian phù hợp với đặc điểm sự cố** là kiểm chứng một giả thuyết qua đủ tín hiệu, mẫu, độ trễ và chu kỳ liên quan. Bắt đầu từ T_effective; phân biệt fast signals với business outcomes còn PENDING; bao phủ recurrence, sample, batch và dependency cadence; coi MISSING/INVALID là chưa đủ bằng chứng. Hard safety gates luôn có quyền dừng ngay. IC chỉ xác nhận phục hồi trong scope đã được chứng minh, còn residual phải có owner, deadline, alert và ngưỡng tái mở trước khi bàn giao.
-
+**Key Takeaway:** **Monitoring over windows matched to incident characteristics** means testing a concrete hypothesis across the right signals, samples, lags, and cycles. Start from `T_effective`; separate fast signals from PENDING business outcomes; cover recurrence, samples, batches, and dependency cadences; treat MISSING/INVALID as insufficient evidence. Hard safety gates always halt immediately. The IC confirms recovery only within proven scope, handing off residuals with explicit owners, deadlines, alerts, and reopen triggers.

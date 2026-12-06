@@ -1,14 +1,14 @@
-# Quản lý module, annotation và cấu hình Jackson trong ứng dụng
+# Managing Jackson Modules, Annotations, and Configuration in Applications
 
-Trong ứng dụng Spring, Jackson thường được dùng ở nhiều nơi: REST request/response, cấu hình JSON, message broker, cache và file import/export. Nếu mỗi service tự tạo một ObjectMapper, các phần của ứng dụng có thể xử lý cùng một dữ liệu theo những quy tắc khác nhau: nơi hiểu timestamp thành chuỗi, nơi khác lại ghi epoch; nơi đăng ký JavaTimeModule, nơi khác không; nơi bỏ qua field lạ, nơi khác từ chối.
+In a Spring application, Jackson is often used in multiple places: REST requests/responses, JSON configuration, message brokers, caches, and file import/export. If each service creates its own `ObjectMapper`, different parts of the application can process the same data under conflicting rules: one place treats timestamps as strings while another writes epoch numbers; one registers `JavaTimeModule` while another does not; one ignores unknown fields while another rejects them.
 
-Spring Boot cung cấp một mapper được cấu hình tập trung và các điểm mở rộng để đăng ký module, customizer, serializer/deserializer và mix-in. Muốn cấu hình ổn định, cần biết mỗi cơ chế tác động ở phạm vi nào và bảo đảm HTTP converter thực sự dùng mapper đã cấu hình.
+Spring Boot provides a centrally configured mapper along with extension points for registering modules, customizers, serializers/deserializers, and mix-ins. For stable configuration, you need to know the scope of each mechanism and ensure the HTTP converter actually uses the configured mapper.
 
-Bài học này tập trung vào ứng dụng Spring dùng Jackson 2.x, thường gặp trong Spring Boot 2.x/3.x. Một số tên API và package trong ví dụ là API Jackson 2/Spring Boot 3; khi dự án chuyển sang release line Spring Boot/Jackson 3, cần dùng dependency và integration API tương ứng của phiên bản đó thay vì trộn hai thế hệ.
+This lesson focuses on Spring applications using Jackson 2.x, commonly found in Spring Boot 2.x/3.x. Some API and package names in the examples belong to Jackson 2 / Spring Boot 3; when a project migrates to the Spring Boot / Jackson 3 release line, use the corresponding dependencies and integration APIs for that version rather than mixing two generations.
 
-## 1. Jackson tham gia vào request/response Spring như thế nào?
+## 1. How Does Jackson Participate in Spring Requests/Responses?
 
-Trong Spring MVC, request body và response body thường đi qua HttpMessageConverter. Jackson được dùng bởi converter JSON để chuyển đổi giữa HTTP body và Java object.
+In Spring MVC, request and response bodies normally pass through an `HttpMessageConverter`. Jackson is used by the JSON converter to translate between HTTP bodies and Java objects.
 
 ~~~text
 HTTP request body (JSON)
@@ -37,9 +37,9 @@ MappingJackson2HttpMessageConverter
 HTTP response body (JSON)
 ~~~
 
-Vì vậy, cấu hình đúng một ObjectMapper trong test nhưng để MVC dùng mapper khác sẽ tạo ra hành vi không nhất quán.
+Therefore, configuring an `ObjectMapper` correctly in tests while letting MVC use a different mapper creates inconsistent behavior.
 
-Spring Boot auto-configures các thành phần Jackson khi Jackson có trên classpath. Với ứng dụng Spring Boot dùng Jackson 2, thường có thể inject ObjectMapper được quản lý bởi Spring context:
+Spring Boot auto-configures Jackson components when Jackson is on the classpath. In a Spring Boot application using Jackson 2, you can typically inject the `ObjectMapper` managed by the Spring context:
 
 ~~~java
 @RestController
@@ -53,13 +53,13 @@ public class OrderController {
 }
 ~~~
 
-Trong controller thực tế, không cần tự serialize response bằng mapper nếu Spring MVC đã trả DTO qua message converter. Việc inject mapper hữu ích cho những tác vụ JSON khác như đọc file hoặc tạo payload nội bộ.
+In an actual controller, you do not need to serialize responses manually with the mapper when Spring MVC already returns DTOs via the message converter. Injecting the mapper is useful for other JSON tasks such as reading files or building internal payloads.
 
-## 2. Dependency và version alignment
+## 2. Dependencies and Version Alignment
 
-Với Spring Boot, ưu tiên dependency management do Spring Boot cung cấp. Không ghim một version Jackson riêng lẻ nếu không có lý do tương thích cụ thể.
+With Spring Boot, prefer the dependency management provided by Spring Boot. Do not pin an individual Jackson version without a specific compatibility reason.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~groovy
 dependencies {
@@ -68,9 +68,9 @@ dependencies {
 }
 ~~~
 
-Trong nhiều cấu hình Spring Boot, starter web đã kéo Jackson Databind và các thành phần cần thiết. Module Java Time có thể được tự phát hiện khi có trên classpath hoặc được đăng ký bởi auto-configuration, tùy release line và cấu hình ứng dụng.
+In many Spring Boot setups, the web starter already pulls in Jackson Databind and core components. The Java Time module may be auto-detected on the classpath or registered by auto-configuration depending on the release line and application configuration.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependency>
@@ -79,7 +79,7 @@ Ví dụ Maven:
 </dependency>
 ~~~
 
-Nếu dự án không dùng starter web nhưng cần Jackson, có thể khai báo module tương ứng:
+If a project does not use the web starter but needs Jackson, declare the corresponding module:
 
 ~~~xml
 <dependency>
@@ -88,42 +88,42 @@ Nếu dự án không dùng starter web nhưng cần Jackson, có thể khai bá
 </dependency>
 ~~~
 
-Các module thường gặp:
+Common modules:
 
-| Artifact | Công dụng |
+| Artifact | Purpose |
 |---|---|
-| `jackson-datatype-jsr310` | Java Time: Instant, LocalDate, OffsetDateTime |
-| `jackson-datatype-jdk8` | Optional và một số kiểu JDK 8 |
-| `jackson-module-parameter-names` | Đọc tên tham số constructor từ metadata |
-| `jackson-module-kotlin` | Hỗ trợ Kotlin data class và nullability |
-| `jackson-dataformat-yaml` | Đọc/ghi YAML |
-| `jackson-dataformat-cbor` | Đọc/ghi CBOR |
-| `jackson-dataformat-smile` | Đọc/ghi Smile |
+| `jackson-datatype-jsr310` | Java Time: `Instant`, `LocalDate`, `OffsetDateTime` |
+| `jackson-datatype-jdk8` | `Optional` and certain JDK 8 types |
+| `jackson-module-parameter-names` | Read constructor parameter names from metadata |
+| `jackson-module-kotlin` | Support Kotlin data classes and nullability |
+| `jackson-dataformat-yaml` | Read/write YAML |
+| `jackson-dataformat-cbor` | Read/write CBOR |
+| `jackson-dataformat-smile` | Read/write Smile |
 
-Giữ các module Jackson trên cùng release line. Nếu Spring Boot quản lý dependency bằng BOM, hãy để BOM chọn phiên bản tương thích. Kiểm tra dependency tree khi có module bị kéo về version khác.
+Keep Jackson modules on the same release line. If Spring Boot manages dependencies via a BOM, let the BOM select compatible versions. Check the dependency tree if a module gets pulled to a different version.
 
-## 3. ObjectMapper do Spring Boot quản lý
+## 3. The Spring Boot-Managed ObjectMapper
 
-Trong ứng dụng Boot, mapper auto-configured được xây dựng từ Jackson builder và các cấu hình trong ApplicationContext.
+In a Boot application, the auto-configured mapper is built from the Jackson builder and configurations in the `ApplicationContext`.
 
-Lợi ích:
+Benefits:
 
-- Controller và message converter có thể dùng chung quy tắc JSON.
-- Các Jackson Module bean có thể được đăng ký tập trung.
-- Các property `spring.jackson.*` được áp dụng ở startup.
-- Customizer có thể thay đổi builder theo cấu hình ứng dụng.
-- Test có thể inject cùng mapper mà ứng dụng dùng.
+- Controllers and message converters can share JSON rules.
+- Jackson `Module` beans can be registered centrally.
+- `spring.jackson.*` properties are applied at startup.
+- Customizers can adjust the builder per application configuration.
+- Tests can inject the same mapper the application uses.
 
-Không nên tạo mapper mới ở mọi service:
+Do not instantiate a new mapper in every service:
 
 ~~~java
-// Tránh tạo mapper mới trong từng method.
+// Avoid creating a new mapper inside every method.
 ObjectMapper mapper = new ObjectMapper();
 ~~~
 
-Mapper này có thể thiếu JavaTimeModule, Kotlin module, naming strategy hoặc custom serializer mà Spring Boot đã cấu hình.
+Such a mapper may miss `JavaTimeModule`, Kotlin module, naming strategies, or custom serializers configured by Spring Boot.
 
-Thay vào đó, inject mapper hoặc inject builder nếu thật sự cần tạo mapper theo một mục đích riêng:
+Instead, inject the mapper—or inject the builder if you genuinely need to build a dedicated mapper for a specific purpose:
 
 ~~~java
 @Service
@@ -136,13 +136,13 @@ public class JsonFileService {
 }
 ~~~
 
-Nếu một ứng dụng có nhiều contract khác nhau, có thể tạo mapper riêng cho từng format/contract, nhưng cần đặt tên bean và phạm vi sử dụng rõ ràng. Không dùng mapper phụ một cách vô tình cho HTTP API.
+If an application has multiple distinct contracts, you can create separate mappers per format/contract, with clear bean names and usage scopes. Never use a secondary mapper accidentally for the HTTP API.
 
-## 4. Cấu hình cơ bản bằng application.yml
+## 4. Basic Configuration via application.yml
 
-Spring Boot hỗ trợ nhóm property `spring.jackson.*`. Các property này là cách ngắn gọn để cấu hình mapper auto-configured.
+Spring Boot supports the `spring.jackson.*` property group. These properties offer a concise way to configure the auto-configured mapper.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -158,21 +158,21 @@ spring:
       accept-case-insensitive-enums: true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `default-property-inclusion: non_null`: bỏ property có giá trị null khi serialize.
-- `time-zone: UTC`: cấu hình timezone cho các kiểu/formatter có sử dụng timezone.
-- `write-dates-as-timestamps: false`: ưu tiên date/time string thay vì timestamp number cho các kiểu được feature này điều khiển.
-- `fail-on-unknown-properties: true`: từ chối JSON có property không được DTO nhận diện.
-- `accept-case-insensitive-enums: true`: cho phép enum input không phân biệt chữ hoa/chữ thường theo mapper feature tương ứng.
+- `default-property-inclusion: non_null`: omit properties with null values during serialization.
+- `time-zone: UTC`: configure the timezone for types/formatters that use one.
+- `write-dates-as-timestamps: false`: prefer date/time strings over numeric timestamps for types governed by this feature.
+- `fail-on-unknown-properties: true`: reject JSON containing properties unrecognized by the DTO.
+- `accept-case-insensitive-enums: true`: allow case-insensitive enum input per the corresponding mapper feature.
 
-Đây là cấu hình cấp ứng dụng. Trước khi bật FAIL_ON_UNKNOWN_PROPERTIES, cần xem API có chủ đích chấp nhận field mới từ client cũ hay không. Ngược lại, nếu payload là command/config cần strict schema, từ chối field lạ có thể giúp phát hiện lỗi đánh máy.
+This is application-level configuration. Before enabling `FAIL_ON_UNKNOWN_PROPERTIES`, check whether the API intentionally accepts newer fields from older/newer clients. Conversely, if a payload is a command/config requiring a strict schema, rejecting unknown fields helps catch typos.
 
-Property names và nhóm feature được hỗ trợ có thể thay đổi giữa Spring Boot/Jackson release line. Kiểm tra metadata configuration của đúng version dự án, không giả định mọi property trong ví dụ có mặt ở mọi phiên bản.
+Property names and supported feature groups may change across Spring Boot / Jackson release lines. Check the configuration metadata for your exact project version rather than assuming every property in this example exists in every version.
 
 ## 5. Jackson2ObjectMapperBuilderCustomizer
 
-Khi cấu hình cần Java code, Spring Boot cung cấp `Jackson2ObjectMapperBuilderCustomizer` để thay đổi builder trước khi ObjectMapper được tạo.
+When configuration requires Java code, Spring Boot provides `Jackson2ObjectMapperBuilderCustomizer` to modify the builder before `ObjectMapper` is constructed.
 
 ~~~java
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
@@ -195,24 +195,24 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Customizer phù hợp khi cần:
+Customizers are appropriate when you need to:
 
-- Thêm hoặc tắt một feature.
-- Cấu hình naming strategy.
-- Đăng ký mix-in.
-- Điều chỉnh visibility.
-- Cấu hình serializer/deserializer hoặc handler chung.
-- Áp dụng quy tắc nhất quán cho mapper được tạo từ builder đó.
+- Enable or disable a feature.
+- Configure a naming strategy.
+- Register mix-ins.
+- Adjust visibility.
+- Configure shared serializers/deserializers or handlers.
+- Apply consistent rules to mappers built from that builder.
 
-Customizer chỉ tác động đến builder mà Spring Boot dùng. Một `new ObjectMapper()` tự tạo ở nơi khác không tự nhận các thay đổi này.
+A customizer only affects the builder used by Spring Boot. A `new ObjectMapper()` created manually elsewhere does not automatically receive these changes.
 
-Nếu có nhiều customizer, thứ tự thực hiện có thể ảnh hưởng kết quả. Có thể dùng `@Order`/`Ordered` khi cần thứ tự rõ ràng, và nên giữ số lượng customizer nhỏ để tránh cấu hình bị ghi đè khó truy tìm.
+If multiple customizers exist, execution order can affect the outcome. Use `@Order`/`Ordered` when an explicit order is needed, and keep the number of customizers small to avoid hard-to-trace overrides.
 
-## 6. Đăng ký Jackson Module dưới dạng Spring bean
+## 6. Registering Jackson Modules as Spring Beans
 
-Một cách mở rộng quan trọng là khai báo bean kiểu `com.fasterxml.jackson.databind.Module`. Spring Boot đưa các module bean vào builder auto-configured.
+An important extension mechanism is declaring a bean of type `com.fasterxml.jackson.databind.Module`. Spring Boot feeds module beans into the auto-configured builder.
 
-Ví dụ đăng ký `JavaTimeModule`:
+Example registering `JavaTimeModule`:
 
 ~~~java
 import com.fasterxml.jackson.databind.Module;
@@ -230,7 +230,7 @@ public class JacksonModuleConfiguration {
 }
 ~~~
 
-Nếu ứng dụng có custom serializer, có thể tạo `SimpleModule`:
+If the application has custom serializers, you can create a `SimpleModule`:
 
 ~~~java
 import com.fasterxml.jackson.databind.Module;
@@ -251,13 +251,13 @@ public class MoneyModuleConfiguration {
 }
 ~~~
 
-Boot có thể đăng ký mọi bean kiểu Jackson Module với builder auto-configured. Module đó sẽ được dùng bởi mapper được tạo từ builder. Một mapper được tạo thủ công bằng `new ObjectMapper()` không tự động nhận bean này.
+Boot can register any bean of type Jackson `Module` with the auto-configured builder. That module will then be used by the mapper produced by the builder. A manually constructed `new ObjectMapper()` does not automatically pick up this bean.
 
-Không đăng ký cùng một serializer/deserializer theo nhiều đường nếu không cần thiết. Nếu cùng một type được đăng ký bởi annotation, module và mix-in, cần hiểu precedence và kiểm thử mapper thực tế.
+Do not register the same serializer/deserializer via multiple paths unnecessarily. If the same type is configured by annotations, modules, and mix-ins, understand precedence and test the actual mapper.
 
-## 7. Tạo custom serializer và deserializer
+## 7. Creating Custom Serializers and Deserializers
 
-Ví dụ kiểu Money cần biểu diễn theo hợp đồng riêng:
+Suppose a `Money` type needs a custom contract representation:
 
 ~~~java
 public record Money(BigDecimal amount, String currency) {}
@@ -333,15 +333,15 @@ public class MoneyDeserializer extends JsonDeserializer<Money> {
 }
 ~~~
 
-Deserializer production nên xác thực currency, scale, số âm và field không hợp lệ theo nghiệp vụ. Không dùng asText() để âm thầm chuyển mọi kiểu JSON thành string nếu contract yêu cầu field phải là JSON string.
+A production deserializer should validate currency, scale, negative amounts, and invalid fields per business rules. Do not use `asText()` to silently coerce every JSON token type to a string if the contract requires the field to be a JSON string.
 
-Sau khi đăng ký MoneyModule bean, mapper Spring Boot có thể sử dụng serializer/deserializer đó khi xử lý Money.
+Once the `MoneyModule` bean is registered, Spring Boot's mapper can use this serializer/deserializer when processing `Money`.
 
-## 8. @JsonComponent cho serializer/deserializer theo phong cách Spring Boot
+## 8. @JsonComponent for Spring Boot-Style Serializers/Deserializers
 
-Spring Boot có `@JsonComponent` để phát hiện serializer/deserializer thông qua component scanning và đăng ký chúng với Jackson.
+Spring Boot provides `@JsonComponent` to discover serializers/deserializers via component scanning and register them with Jackson.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -370,30 +370,30 @@ public class MoneyJsonComponent {
 }
 ~~~
 
-`@JsonComponent` thuận tiện khi serializer/deserializer thuộc ứng dụng Spring Boot và cần được component scan. Nếu muốn module có thể tái sử dụng ngoài Spring, `SimpleModule` hoặc module Jackson độc lập thường phù hợp hơn.
+`@JsonComponent` is convenient when the serializer/deserializer belongs to a Spring Boot application and should be component-scanned. If you want a module reusable outside Spring, `SimpleModule` or a standalone Jackson module is usually more appropriate.
 
-Đừng nhầm `@JsonComponent` với `@JsonSerialize` hoặc `@JsonDeserialize`:
+Do not confuse `@JsonComponent` with `@JsonSerialize` or `@JsonDeserialize`:
 
-- `@JsonComponent` là cơ chế phát hiện component của Spring Boot.
-- `@JsonSerialize` và `@JsonDeserialize` là annotation Jackson gắn trên type/property để chỉ định serializer/deserializer.
+- `@JsonComponent` is Spring Boot's component-discovery mechanism.
+- `@JsonSerialize` and `@JsonDeserialize` are Jackson annotations placed on types/properties to specify serializers/deserializers.
 
-## 9. Annotation Jackson điều khiển contract ở cấp model
+## 9. Jackson Annotations Controlling Model-Level Contracts
 
-Annotation phù hợp khi quy tắc thuộc về một model hoặc một property cụ thể.
+Annotations are suitable when rules belong to a specific model or property.
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| `@JsonProperty` | Đặt tên JSON hoặc access direction |
-| `@JsonIgnore` | Bỏ qua property |
-| `@JsonInclude` | Quy định khi nào property xuất hiện |
-| `@JsonFormat` | Định dạng ngày giờ hoặc kiểu hỗ trợ |
-| `@JsonCreator` | Chọn constructor/factory để tạo object |
-| `@JsonAlias` | Chấp nhận tên property thay thế khi đọc |
-| `@JsonTypeInfo` | Đưa discriminator/type metadata vào JSON |
-| `@JsonView` | Chọn nhóm property cho view |
-| `@JsonIgnoreProperties` | Bỏ qua hoặc xử lý nhóm property theo cấu hình |
+| `@JsonProperty` | Set JSON name or access direction |
+| `@JsonIgnore` | Ignore a property |
+| `@JsonInclude` | Specify when a property is included |
+| `@JsonFormat` | Format dates/times or supported types |
+| `@JsonCreator` | Select constructor/factory to instantiate an object |
+| `@JsonAlias` | Accept alternative property names when reading |
+| `@JsonTypeInfo` | Include discriminator/type metadata in JSON |
+| `@JsonView` | Select property groups for a view |
+| `@JsonIgnoreProperties` | Ignore or handle groups of properties per config |
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -407,15 +407,15 @@ public record UserResponse(
 ) {}
 ~~~
 
-Không dùng annotation để thay thế authorization. Ví dụ `@JsonView` không tự kiểm tra caller có quyền xem dữ liệu hay không; server phải chọn view theo quyền đã xác thực.
+Do not use annotations to replace authorization. For example, `@JsonView` does not verify whether a caller has permission to view data; the server must choose the view based on verified permissions.
 
-Annotation trên entity dùng chung cho nhiều endpoint có thể tạo contract khó kiểm soát. DTO riêng thường phù hợp hơn khi public response và internal model có mục đích khác nhau.
+Placing annotations on entities shared across multiple endpoints can create hard-to-control contracts. Separate DTOs are usually better when public responses and internal models serve different purposes.
 
-## 10. Dùng mix-in cho class bên thứ ba
+## 10. Using Mix-Ins for Third-Party Classes
 
-Không phải lúc nào cũng sửa được source class. Mix-in cho phép Jackson áp dụng annotation từ một class khác lên target type.
+You cannot always edit the source class. Mix-ins let Jackson apply annotations from another class onto a target type.
 
-Giả sử thư viện có class:
+Suppose a library provides:
 
 ~~~java
 public class ExternalUser {
@@ -435,7 +435,7 @@ public abstract class ExternalUserMixin {
 }
 ~~~
 
-Đăng ký qua builder customizer:
+Register via builder customizer:
 
 ~~~java
 @Bean
@@ -447,18 +447,18 @@ Jackson2ObjectMapperBuilderCustomizer externalUserMixin() {
 }
 ~~~
 
-Mix-in hữu ích khi:
+Mix-ins are useful when:
 
-- Class đến từ dependency ngoài.
-- Không muốn hoặc không thể sửa model gốc.
-- Cần thay đổi annotation behavior cho một mapper cụ thể.
-- Muốn giữ Jackson-specific metadata ngoài domain model.
+- The class comes from an external dependency.
+- You do not want or cannot modify the original model.
+- You need to alter annotation behavior for a specific mapper.
+- You want to keep Jackson-specific metadata out of domain models.
 
-Mixin vẫn là cấu hình của mapper. Nếu một mapper khác không đăng ký mix-in, nó sẽ không áp dụng quy tắc đó.
+Mix-ins are still mapper configuration. If another mapper does not register the mix-in, it will not apply that rule.
 
-## 11. Tên property và naming strategy
+## 11. Property Names and Naming Strategies
 
-Nếu API dùng snake_case còn Java dùng camelCase, có thể cấu hình naming strategy:
+If the API uses snake_case while Java uses camelCase, you can configure a naming strategy:
 
 ~~~java
 @Bean
@@ -484,9 +484,9 @@ JSON:
 }
 ~~~
 
-Naming strategy là quy tắc toàn mapper. Nếu chỉ một property có tên wire đặc biệt, dùng `@JsonProperty` tường minh thay vì thay đổi tên mọi property.
+A naming strategy is a mapper-wide rule. If only one property has a special wire name, use `@JsonProperty` explicitly instead of renaming every property.
 
-Khi chuyển đổi API cũ, có thể dùng `@JsonAlias` để chấp nhận tên cũ khi deserialize trong giai đoạn migration:
+When migrating an old API, you can use `@JsonAlias` to accept old names during deserialization throughout the migration window:
 
 ~~~java
 public class UserRequest {
@@ -495,11 +495,11 @@ public class UserRequest {
 }
 ~~~
 
-Cần phân biệt tên chuẩn dùng khi serialize với alias chỉ dùng để nhận input. Không duy trì alias vĩnh viễn nếu không còn consumer cũ.
+Distinguish the canonical name used when serializing from aliases used only when reading input. Do not retain aliases indefinitely once old consumers are gone.
 
-## 12. Date/time module và cấu hình thời gian
+## 12. Date/Time Modules and Time Configuration
 
-Đối với Java Time, thêm module tương ứng và cấu hình rõ format:
+For Java Time, add the corresponding module and configure the format explicitly:
 
 ~~~java
 @Bean
@@ -515,9 +515,9 @@ Jackson2ObjectMapperBuilderCustomizer timeCustomizer() {
 }
 ~~~
 
-Với cấu hình này, các kiểu Java Time được module hỗ trợ thường được serialize thành chuỗi ISO tương ứng thay vì timestamp number.
+With this configuration, Java Time types supported by the module are typically serialized as their corresponding ISO strings rather than numeric timestamps.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record EventResponse(
@@ -535,11 +535,11 @@ JSON:
 }
 ~~~
 
-Đừng chỉ dựa vào property spring.jackson.time-zone để biến LocalDateTime thành instant. LocalDateTime không chứa timezone hoặc offset. Chọn đúng Java Time type theo ý nghĩa dữ liệu và công bố format trong API schema.
+Do not rely solely on `spring.jackson.time-zone` to turn `LocalDateTime` into an instant. `LocalDateTime` contains neither a timezone nor an offset. Pick the right Java Time type for the data's meaning and document the format in the API schema.
 
-## 13. Unknown properties và forward compatibility
+## 13. Unknown Properties and Forward Compatibility
 
-`FAIL_ON_UNKNOWN_PROPERTIES` quyết định Databind phản ứng ra sao khi JSON chứa field mà DTO không nhận diện.
+`FAIL_ON_UNKNOWN_PROPERTIES` controls how Databind reacts when JSON contains fields unrecognized by the DTO.
 
 Strict mode:
 
@@ -550,7 +550,7 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Hoặc qua customizer:
+Or via customizer:
 
 ~~~java
 builder.featuresToEnable(
@@ -558,7 +558,7 @@ builder.featuresToEnable(
 );
 ~~~
 
-Có thể bỏ qua field lạ trên một DTO cụ thể:
+Unknown fields can be ignored on a specific DTO:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -567,28 +567,28 @@ public class PartnerPayload {
 }
 ~~~
 
-Lựa chọn phụ thuộc contract:
+The choice depends on the contract:
 
-- Strict mode phù hợp với command/config cần phát hiện sai tên field.
-- Ignore unknown có thể hữu ích khi nhận payload từ provider thường xuyên thêm field.
-- DTO nội bộ nên có policy rõ ràng, không bật ignore toàn cục chỉ để một integration hết lỗi.
+- Strict mode fits commands/configs that need to catch misspelled field names.
+- Ignoring unknown fields can be useful when receiving payloads from providers that frequently add fields.
+- Internal DTOs should have clear policies; do not enable global ignoring just to silence an error in one integration.
 
-Nếu client gửi sai tên field quan trọng và server âm thầm bỏ qua, request có thể thành công nhưng dữ liệu không được cập nhật như mong muốn. Hãy test cả trường hợp typo và field mới hợp lệ.
+If a client misspells an important field name and the server silently ignores it, the request may succeed without updating the intended data. Test both typos and valid new fields.
 
-## 14. Nhiều ObjectMapper trong một ứng dụng
+## 14. Multiple ObjectMappers in One Application
 
-Một ứng dụng có thể cần mapper khác nhau cho:
+An application may need different mappers for:
 
 - Public HTTP API.
-- Payload của đối tác.
+- Partner payloads.
 - YAML config.
-- Event message.
-- Cache snapshot.
-- Canonical JSON hoặc format ký số.
+- Event messages.
+- Cache snapshots.
+- Canonical JSON or digital signature formats.
 
-Không nên thay đổi một mapper dùng chung theo từng request. Cấu hình mapper trước khi sử dụng và tạo bean riêng khi contract thật sự khác nhau.
+Never mutate a shared mapper per request. Configure mappers before use and create separate beans when contracts genuinely differ.
 
-Ví dụ bean riêng:
+Example separate bean:
 
 ~~~java
 @Configuration
@@ -607,7 +607,7 @@ public class PartnerJsonConfiguration {
 }
 ~~~
 
-Inject bằng qualifier:
+Inject with qualifier:
 
 ~~~java
 @Service
@@ -621,11 +621,11 @@ public class PartnerClient {
 }
 ~~~
 
-Dùng builder được Spring cấu hình để giữ lại các module và defaults cần thiết. Tuy nhiên, bean riêng này vẫn có thể cần thêm các customizer hoặc feature riêng của integration. Không giả định mọi customizer sẽ được áp dụng lại khi gọi builder.build() từ một builder đã được inject; builder được cấu hình tại startup và module beans có thể đã được gắn vào.
+Use the Spring-configured builder to retain necessary modules and defaults. However, this separate bean may still need integration-specific customizers or features. Do not assume all customizers will re-apply when calling `builder.build()` from an injected builder; the builder is configured at startup and module beans may already be attached.
 
-Nếu cần mapper riêng hoàn toàn, khai báo rõ dependency, module và features thay vì dùng `new ObjectMapper()` rải rác.
+If a completely separate mapper is needed, explicitly declare its dependencies, modules, and features instead of scattering `new ObjectMapper()` calls.
 
-`ObjectMapper` có thể được chia sẻ giữa các thread sau khi cấu hình hoàn tất. Không thay đổi feature, module hoặc mix-in trên mapper đang phục vụ request đồng thời. Dùng `ObjectReader`/`ObjectWriter` cho các biến thể thao tác theo từng lần đọc/ghi:
+`ObjectMapper` can be shared across threads once configuration is complete. Never modify features, modules, or mix-ins on a mapper serving concurrent requests. Use `ObjectReader`/`ObjectWriter` for per-read/write operation variations:
 
 ~~~java
 ObjectReader strictReader = mapper
@@ -637,13 +637,13 @@ ObjectWriter prettyWriter = mapper
     .with(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Reader và writer là lựa chọn tốt cho cấu hình theo operation mà không phải mutate mapper gốc.
+Readers and writers are a good choice for per-operation configuration without mutating the underlying mapper.
 
-## 15. MVC message converter phải dùng đúng mapper
+## 15. MVC Message Converters Must Use the Right Mapper
 
-Spring MVC dùng `HttpMessageConverter` để đọc và ghi body. Nếu thay converter thủ công, có thể vô tình bỏ mất converter mặc định hoặc tạo một converter với mapper khác.
+Spring MVC uses `HttpMessageConverter` to read and write bodies. Replacing converters manually can accidentally drop default converters or create a converter holding a different mapper.
 
-Khi chỉ cần tùy chỉnh converter hiện có, có thể mở rộng danh sách bằng `extendMessageConverters`:
+When you only need to customize existing converters, you can extend the list with `extendMessageConverters`:
 
 ~~~java
 @Configuration
@@ -667,43 +667,43 @@ public class WebJsonConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Đoạn code này minh họa việc gắn mapper vào các Jackson converter hiện có. Trong một ứng dụng Boot đã auto-configure đúng mapper, thường không cần lặp lại bước này.
+This snippet illustrates attaching the mapper to existing Jackson converters. In a Boot application that already auto-configures the right mapper, repeating this step is usually unnecessary.
 
-Cẩn thận với `configureMessageConverters`: tùy cách triển khai, việc thêm converter ở đây có thể thay thế hoặc ảnh hưởng danh sách mặc định. Chỉ override khi hiểu đầy đủ thứ tự và content negotiation.
+Be careful with `configureMessageConverters`: depending on implementation, adding converters there can replace or affect the default list. Only override it when you fully understand ordering and content negotiation.
 
-Kiểm thử bằng MockMvc hoặc HTTP integration test để chứng minh request/response thực sự dùng naming strategy, module và annotation mong muốn.
+Test with `MockMvc` or HTTP integration tests to prove requests/responses actually use the expected naming strategy, modules, and annotations.
 
-## 16. Spring WebFlux và codec
+## 16. Spring WebFlux and Codecs
 
-Spring WebFlux không dùng MVC HttpMessageConverter theo cùng cách; nó sử dụng codec cho đọc/ghi body. Jackson được tích hợp qua Jackson JSON encoder/decoder tương ứng.
+Spring WebFlux does not use MVC `HttpMessageConverter`s in the same way; it uses codecs for reading and writing bodies. Jackson is integrated via the corresponding Jackson JSON encoder/decoder.
 
-Nếu ứng dụng WebFlux cần cấu hình codec riêng, sử dụng cơ chế CodecConfigurer/ServerCodecConfigurer hoặc customizer do Spring Boot cung cấp trong release line của dự án. Đảm bảo encoder và decoder nhận đúng mapper đã cấu hình.
+If a WebFlux application needs custom codec configuration, use `CodecConfigurer`/`ServerCodecConfigurer` or customizers provided by Spring Boot in your project's release line. Ensure both encoder and decoder receive the properly configured mapper.
 
-Không lấy cấu hình MVC converter rồi áp dụng nguyên xi cho WebFlux. Hai stack có extension point khác nhau. Kiểm thử bằng WebTestClient để xác nhận wire JSON thực tế.
+Do not take MVC converter configuration and apply it verbatim to WebFlux. The two stacks have different extension points. Test with `WebTestClient` to verify actual wire JSON.
 
-## 17. Cấu hình serializer/deserializer bằng annotation hay Module?
+## 17. Configuring Serializers/Deserializers with Annotations or Modules?
 
-| Nhu cầu | Cơ chế phù hợp |
+| Requirement | Appropriate Mechanism |
 |---|---|
-| Một property có format riêng | `@JsonFormat`, `@JsonSerialize`, `@JsonDeserialize` |
-| Quy tắc thuộc về model | Annotation Jackson |
-| Class bên thứ ba cần annotation | Mix-in |
-| Kiểu nghiệp vụ dùng chung nhiều DTO | Jackson `Module` |
-| Serializer thuộc Spring Boot app | `@JsonComponent` |
-| Defaults toàn ứng dụng | `spring.jackson.*` |
-| Cấu hình Java trên builder | `Jackson2ObjectMapperBuilderCustomizer` |
-| Cấu hình riêng cho một lần đọc/ghi | `ObjectReader` / `ObjectWriter` |
-| Contract HTTP khác nhau | Mapper/codec/converter riêng có qualifier |
+| One property with a custom format | `@JsonFormat`, `@JsonSerialize`, `@JsonDeserialize` |
+| Rules belonging to a model | Jackson annotations |
+| Third-party class needing annotations | Mix-in |
+| Business type shared across many DTOs | Jackson `Module` |
+| Serializer belonging to Spring Boot app | `@JsonComponent` |
+| Application-wide defaults | `spring.jackson.*` |
+| Java configuration on the builder | `Jackson2ObjectMapperBuilderCustomizer` |
+| Custom configuration for a single read/write | `ObjectReader` / `ObjectWriter` |
+| Different HTTP contracts | Separate mapper/codec/converter with qualifier |
 
-Chọn điểm mở rộng theo phạm vi. Nếu một kiểu Money luôn phải có representation duy nhất trong mọi nơi, module dùng chung có thể phù hợp. Nếu chỉ một API legacy có format khác, dùng DTO/annotation/mapper riêng để không ảnh hưởng API khác.
+Choose the extension point by scope. If a `Money` type must always have a single representation everywhere, a shared module fits. If only one legacy API uses a different format, use separate DTOs/annotations/mappers so other APIs are unaffected.
 
-## 18. Kiểm thử cấu hình Jackson trong Spring
+## 18. Testing Jackson Configuration in Spring
 
-Không chỉ test `new ObjectMapper()` trong unit test. Cần test mapper do Spring tạo và, khi cần, test cả HTTP layer.
+Do not test only `new ObjectMapper()` in unit tests. Test the Spring-created mapper and, when needed, the HTTP layer as well.
 
-### 18.1. @JsonTest cho serialization slice
+### 18.1. @JsonTest for serialization slices
 
-Spring Boot có `@JsonTest` để cấu hình test slice cho JSON serialization:
+Spring Boot provides `@JsonTest` to configure a test slice for JSON serialization:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -731,17 +731,17 @@ class UserJsonTest {
 }
 ~~~
 
-`@JsonTest` phù hợp để kiểm tra module, annotation và serialization behavior trong slice. Nếu customizer/bean của ứng dụng không được load trong test slice do package/import cấu hình, hãy import cấu hình cần thiết vào test hoặc dùng context test đầy đủ.
+`@JsonTest` is useful for testing modules, annotations, and serialization behavior in a slice. If application customizers/beans are not loaded in the test slice due to packaging/imports, import the required configuration into the test or use a full context test.
 
-### 18.2. @SpringBootTest để kiểm tra toàn bộ context
+### 18.2. @SpringBootTest to verify the full context
 
-Dùng `@SpringBootTest` khi cần xác nhận:
+Use `@SpringBootTest` when you need to confirm:
 
-- Customizer được đăng ký.
-- Module bean có mặt.
-- Mapper được auto-configure đúng.
-- Qualifier chọn đúng mapper.
-- Cấu hình profile/property được áp dụng.
+- Customizers are registered.
+- `Module` beans are present.
+- The mapper is auto-configured properly.
+- Qualifiers select the right mapper.
+- Profile/property settings are applied.
 
 ~~~java
 @SpringBootTest
@@ -761,7 +761,7 @@ class JacksonContextTest {
 }
 ~~~
 
-### 18.3. MockMvc để kiểm tra HTTP contract
+### 18.3. MockMvc to verify the HTTP contract
 
 ~~~java
 @SpringBootTest
@@ -780,13 +780,13 @@ class UserApiJsonTest {
 }
 ~~~
 
-Test này xác nhận đường HTTP, bao gồm converter và mapper thực sự được MVC sử dụng. Nó hữu ích khi cấu hình JSON đúng trong unit test nhưng response API lại khác.
+This test verifies the HTTP path, including the converter and mapper actually used by MVC. It is useful when JSON configuration looks right in unit tests yet the API response differs.
 
-Với WebFlux, dùng WebTestClient và kiểm tra response body tương tự.
+For WebFlux, use `WebTestClient` and verify response bodies similarly.
 
-## 19. Cấu hình profile và nhiều môi trường
+## 19. Profile Configuration and Multiple Environments
 
-Spring Boot có thể áp dụng Jackson properties theo profile:
+Spring Boot can apply Jackson properties per profile:
 
 ~~~yaml
 spring:
@@ -803,70 +803,69 @@ spring:
       indent-output: true
 ~~~
 
-Có thể bật pretty print ở local để debug và tắt ở production để giảm kích thước response. Nhưng không nên để profile thay đổi semantics của contract như timezone, null inclusion hoặc naming strategy nếu client phải nhận cùng một schema ở mọi môi trường.
+You can enable pretty printing locally for debugging and disable it in production to reduce response size. However, do not let profiles alter contract semantics such as timezone, null inclusion, or naming strategy if clients expect the same schema across environments.
 
-Nếu profile thay đổi behavior, test từng profile hoặc kiểm tra cấu hình effective lúc khởi động. Đừng để cấu hình test khác production đến mức test không còn phản ánh wire format thực tế.
+If profiles alter behavior, test each profile or verify effective startup configuration. Do not let test configuration diverge from production so far that tests no longer reflect the actual wire format.
 
-## 20. Thứ tự cấu hình và tránh ghi đè khó hiểu
+## 20. Configuration Order and Avoiding Confusing Overrides
 
-Một mapper có thể nhận cấu hình từ nhiều nơi:
+A mapper can receive configuration from many sources:
 
-1. Defaults của Jackson.
+1. Jackson defaults.
 2. Spring Boot `spring.jackson.*`.
-3. Module bean.
+3. `Module` beans.
 4. `Jackson2ObjectMapperBuilderCustomizer`.
-5. Annotation trên model.
-6. Mix-in.
-7. Cấu hình theo `ObjectReader`/`ObjectWriter`.
-8. Converter/codec cụ thể.
+5. Annotations on models.
+6. Mix-ins.
+7. `ObjectReader`/`ObjectWriter` settings.
+8. Specific converters/codecs.
 
-Các lớp này có phạm vi và precedence khác nhau. Không nên giả định chúng luôn được hợp nhất theo một thứ tự đơn giản.
+These layers have different scopes and precedences. Do not assume they always merge in a simple order.
 
-Ví dụ, một naming strategy global có thể được thay bằng `@JsonProperty` trên property. Một custom serializer có thể thay đổi representation cho cả type, còn serializer gắn trực tiếp trên property có thể chỉ tác động nơi đó. Một mapper riêng có thể không nhận module mà mapper mặc định có.
+For instance, a global naming strategy can be overridden by `@JsonProperty` on a property. A custom serializer can change the representation for an entire type, while a serializer attached directly to a property affects only that location. A separate mapper might not receive modules attached to the default mapper.
 
-Để cấu hình dễ truy vết:
+To keep configuration traceable:
 
-- Giữ một nơi cho defaults toàn ứng dụng.
-- Đăng ký module theo type nghiệp vụ.
-- Dùng annotation cho ngoại lệ của model.
-- Dùng mapper riêng chỉ khi wire contract khác nhau thật sự.
-- Không mutate mapper sau khi đã được dùng.
-- Test output qua đúng mapper/converter production.
+- Maintain one central place for application-wide defaults.
+- Register modules by business type.
+- Use annotations for model-specific exceptions.
+- Use separate mappers only when wire contracts genuinely differ.
+- Never mutate a mapper after it has been used.
+- Test output through the actual production mapper/converter.
 
-## 21. Các lỗi thường gặp
+## 21. Common Mistakes
 
-**Tạo `new ObjectMapper()` trong service.** Mapper có thể thiếu module và defaults mà Spring Boot đã cấu hình.
+**Creating `new ObjectMapper()` in a service.** The mapper may lack modules and defaults configured by Spring Boot.
 
-**Khai báo Module bean nhưng mapper thủ công không dùng nó.** Module bean được tích hợp vào builder do Spring quản lý; mapper tự tạo cần đăng ký module riêng.
+**Declaring a `Module` bean while a manual mapper ignores it.** `Module` beans are integrated into the Spring-managed builder; self-created mappers must register modules themselves.
 
-**Tạo customizer nhưng mong nó tác động mọi mapper.** Customizer chỉ cấu hình builder trong integration Spring tương ứng.
+**Creating a customizer and expecting it to affect every mapper.** Customizers only configure the builder in the corresponding Spring integration.
 
-**Đăng ký cùng module ở nhiều nơi.** Serializer/deserializer có thể bị đăng ký lặp hoặc behavior khó xác định; chọn một đường đăng ký rõ ràng.
+**Registering the same module in multiple places.** Serializers/deserializers may be registered repeatedly or yield unpredictable precedence; choose one clear registration path.
 
-**Thay converter mà bỏ mất cấu hình Boot.** HTTP layer có thể dùng mapper khác với mapper được inject vào service.
+**Replacing a converter and dropping Boot's configuration.** The HTTP layer may end up using a different mapper than the one injected into services.
 
-**Dùng `@JsonView` như authorization.** View chỉ chọn property; server vẫn phải kiểm tra quyền caller.
+**Using `@JsonView` as authorization.** Views only select properties; the server must still verify caller permissions.
 
-**Bật ignore unknown properties toàn cục mà không xem contract.** Lỗi đánh máy trong command/config có thể bị bỏ qua và tạo hành vi sai.
+**Enabling ignore-unknown-properties globally without checking the contract.** Typos in commands/configs can be ignored silently and cause incorrect behavior.
 
-**Sửa ObjectMapper sau khi request đã chạy.** Mapper được chia sẻ; thay đổi cấu hình lúc runtime có thể gây race và behavior không nhất quán.
+**Mutating `ObjectMapper` after requests are running.** The mapper is shared; changing configuration at runtime can cause races and inconsistent behavior.
 
-**Chỉ test mapper được tạo trong test.** Cần test bean/context hoặc HTTP converter thực tế nếu cấu hình Spring là mục tiêu.
+**Testing only a mapper instantiated inside the test.** Test the actual context bean or HTTP converter when Spring configuration is the target.
 
-**Trộn Jackson 2 và Jackson 3 API.** Giữ dependency và integration package đồng bộ với Spring Boot release line đang dùng.
+**Mixing Jackson 2 and Jackson 3 APIs.** Keep dependencies and integration packages aligned with the Spring Boot release line in use.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- Spring MVC dùng Jackson thông qua `MappingJackson2HttpMessageConverter`; WebFlux dùng codec tương ứng.
-- Ưu tiên ObjectMapper auto-configured của Spring Boot và inject qua constructor.
-- Dùng `spring.jackson.*` cho defaults đơn giản, `Jackson2ObjectMapperBuilderCustomizer` cho cấu hình Java.
-- Đăng ký `com.fasterxml.jackson.databind.Module` bean để mở rộng mapper do Spring builder tạo.
-- `@JsonComponent` là cơ chế Spring Boot phát hiện serializer/deserializer; `@JsonSerialize` và `@JsonDeserialize` là annotation Jackson.
-- Dùng annotation cho model, mix-in cho class bên thứ ba và `SimpleModule` cho kiểu nghiệp vụ dùng chung.
-- Giữ Jackson modules cùng release line và để dependency management của Spring Boot quản lý version khi có thể.
-- Không tạo mapper mới rải rác hoặc mutate mapper sau khi bắt đầu phục vụ request.
-- Dùng `ObjectReader`/`ObjectWriter` cho biến thể theo operation; dùng mapper riêng có qualifier khi contract thực sự khác.
-- Test `@JsonTest`, `@SpringBootTest` và MockMvc/WebTestClient theo đúng lớp behavior cần xác nhận.
-- Annotation, view và converter không thay thế validation hoặc authorization ở tầng ứng dụng.
-- Với Spring Boot/Jackson 3, kiểm tra API integration của release line đó; không trộn ví dụ Jackson 2 vào runtime Jackson 3.
-
+- Spring MVC uses Jackson via `MappingJackson2HttpMessageConverter`; WebFlux uses its corresponding codecs.
+- Prefer Spring Boot's auto-configured `ObjectMapper` and inject it via constructor.
+- Use `spring.jackson.*` for simple defaults and `Jackson2ObjectMapperBuilderCustomizer` for Java-based configuration.
+- Register `com.fasterxml.jackson.databind.Module` beans to extend the mapper created by Spring's builder.
+- `@JsonComponent` is Spring Boot's mechanism for discovering serializers/deserializers; `@JsonSerialize` and `@JsonDeserialize` are Jackson annotations.
+- Use annotations for your own models, mix-ins for third-party classes, and `SimpleModule` for shared business types.
+- Keep Jackson modules on the same release line and let Spring Boot dependency management control versions whenever possible.
+- Never scatter new mapper instantiations or mutate a mapper after serving requests begins.
+- Use `ObjectReader`/`ObjectWriter` for per-operation variations; use separate qualified mappers when contracts genuinely differ.
+- Test with `@JsonTest`, `@SpringBootTest`, and `MockMvc`/`WebTestClient` matching the layer of behavior being verified.
+- Annotations, views, and converters do not replace application-level validation or authorization.
+- For Spring Boot / Jackson 3, verify that release line's integration APIs; do not mix Jackson 2 examples into a Jackson 3 runtime.

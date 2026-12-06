@@ -1,10 +1,10 @@
-# Phân bổ deadline xuyên qua chuỗi các lời gọi phụ thuộc
+# Allocating Deadlines Across a Chain of Dependent Calls
 
-## 1. Một request nhanh ở từng dịch vụ vẫn có thể chậm hoặc thất bại toàn tuyến
+## 1. A Request That Is Fast at Each Service Can Still Be Slow or Fail End-to-End
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**. Khi một request đi qua nhiều dịch vụ, hợp đồng không chỉ bao gồm endpoint, HTTP, dữ liệu và mã lỗi; nó còn cần mô tả **mỗi công đoạn được phép tiêu tốn bao nhiêu thời gian** để lời gọi đầu cuối vẫn có cơ hội đáp ứng kỳ vọng của consumer.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**. When a request traverses multiple services, the contract covers not only endpoints, HTTP, payloads, and error codes; it also needs to describe **how much time each stage is allowed to consume** so the end-to-end call still has a chance of meeting the consumer's expectations.
 
-Giả sử ứng dụng bán hàng gọi API:
+Suppose a retail application calls the API:
 
 ~~~http
 POST /v1/checkout-operations HTTP/1.1
@@ -19,7 +19,7 @@ Idempotency-Key: checkout-ORD-81-01
 }
 ~~~
 
-Checkout Service phải đi qua ba phụ thuộc:
+Checkout Service must go through three dependencies:
 
 ~~~mermaid
 flowchart LR
@@ -35,69 +35,69 @@ flowchart LR
     G --> C
 ~~~
 
-Mỗi dependency đều có thể đạt timeout riêng: Inventory tối đa 1,5 giây, Risk 1,5 giây và Payment 1,5 giây. Nhưng nếu chúng chạy **tuần tự**, thời gian chờ ở ba call có thể lên tới **4,5 giây**, chưa tính xác thực, xếp hàng, serialize, network, kiểm tra nghiệp vụ và gửi response.
+Each dependency may stay within its own timeout: Inventory at most 1.5 seconds, Risk 1.5 seconds, and Payment 1.5 seconds. However, if they run **sequentially**, waiting across the three calls can reach **4.5 seconds**, not yet counting authentication, queueing, serialization, network, business checks, and sending the response.
 
-Trong khi đó, mobile client có thể chỉ sẵn sàng chờ **2 giây**. Đến lúc Payment API bắt đầu chạy, client đã đóng kết nối. Server có thể tiếp tục làm việc không cần thiết, và kết quả cuối trở nên bất định đối với client.
+Meanwhile, the mobile client may only be willing to wait **2 seconds**. By the time Payment API starts running, the client has already closed the connection. The server may continue doing unnecessary work, and the final outcome becomes indeterminate for the client.
 
-**Cốt lõi:** Không được cấp một timeout mới đầy đủ ở mỗi tầng như thể đồng hồ toàn tuyến vừa được đặt lại. Các lời gọi phải cùng tuân theo **một deadline đầu cuối**, cộng với những giới hạn cục bộ phù hợp.
+**Core point:** Do not grant a fresh full timeout at each layer as if the end-to-end clock had just been reset. Calls must all follow **one end-to-end deadline**, plus appropriate local limits.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **deadline**, **timeout**, **latency target**, **SLO** và thời hạn xử lý nghiệp vụ.
-- Tính ngân sách thời gian cho **chuỗi tuần tự**, **fan-out song song**, retry và xếp hàng.
-- **Lan truyền deadline** qua HTTP/gRPC mà không tin dữ liệu do caller không được ủy quyền tự đặt.
-- Chọn **per-hop timeout** nằm trong deadline còn lại và chừa thời gian trả response.
-- Thiết kế **cancellation**, xử lý timeout sau commit, idempotency và trạng thái bất định.
-- Kết hợp **rate limit, circuit breaker, bulkhead, fallback** để tránh khuếch đại sự cố.
-- Định nghĩa API contract, đo latency theo từng giai đoạn và kiểm thử các trường hợp sát hạn chót.
+- Distinguish **deadline**, **timeout**, **latency target**, **SLO**, and business processing expiry.
+- Calculate time budgets for **sequential chains**, **parallel fan-out**, retries, and queueing.
+- **Propagate deadlines** across HTTP/gRPC without trusting values set by unauthorized callers.
+- Choose a **per-hop timeout** within the remaining deadline and reserve time to return the response.
+- Design **cancellation**, handling post-commit timeouts, idempotency, and indeterminate states.
+- Combine **rate limits, circuit breakers, bulkheads, and fallbacks** to avoid amplifying incidents.
+- Define API contracts, measure per-stage latency, and test near-deadline scenarios.
 
-## 2. Deadline và timeout là hai khái niệm liên quan nhưng không đồng nhất
+## 2. Deadline and Timeout Are Related Concepts, Not Identical Ones
 
-### 2.1. Deadline là một mốc kết thúc
+### 2.1. A Deadline Is a Cutoff Point in Time
 
-**Deadline** là thời điểm mà một operation **không nên tiếp tục chiếm thời gian của lời gọi đồng bộ**, hoặc sau đó kết quả sẽ không còn đáp ứng cam kết của caller.
+A **deadline** is the point in time at which an operation **should no longer keep occupying the time of a synchronous call**, or after which the result will no longer meet the caller's commitment.
 
-Ví dụ:
+For example:
 
 ~~~text
-Request bắt đầu: 10:00:00.000
+Request started: 10:00:00.000
 Deadline:        10:00:02.000
-Ngân sách:       2000 ms
+Budget:          2000 ms
 ~~~
 
-Ở 10:00:01.400, toàn tuyến chỉ còn **600 ms**, bất kể request đã qua bao nhiêu dịch vụ.
+At 10:00:01.400, the entire path has only **600 ms** left, regardless of how many services the request has passed through.
 
-### 2.2. Timeout là giới hạn thời gian chờ một hành động
+### 2.2. A Timeout Is a Time Limit for Waiting on an Action
 
-**Timeout** là khoảng thời gian tối đa dành cho một bước hoặc một trạng thái chờ. Có thể có:
+A **timeout** is the maximum duration allocated to one step or one waiting state. There can be:
 
-- **Connection timeout:** chờ kết nối TCP/TLS đến nơi gọi.
-- **TLS handshake timeout:** chờ bắt tay bảo mật.
-- **Response-header timeout:** chờ server gửi headers.
-- **Read/idle timeout:** không nhận dữ liệu trong một khoảng.
-- **Per-attempt timeout:** giới hạn một lần thử gửi request.
-- **Whole-call timeout:** giới hạn toàn bộ lời gọi dependency, gồm nhiều công đoạn.
-- **End-to-end request deadline:** giới hạn thời gian cho toàn workflow đồng bộ.
+- **Connection timeout:** waiting for a TCP/TLS connection to the target.
+- **TLS handshake timeout:** waiting for the security handshake.
+- **Response-header timeout:** waiting for the server to send headers.
+- **Read/idle timeout:** receiving no data for a period.
+- **Per-attempt timeout:** limiting a single request send attempt.
+- **Whole-call timeout:** limiting an entire dependency call, covering multiple stages.
+- **End-to-end request deadline:** limiting time for the entire synchronous workflow.
 
-Một cấu hình `readTimeout = 500ms` thường **không có nghĩa toàn bộ HTTP request không bao giờ quá 500ms**; nhiều thư viện hiểu read timeout là khoảng không có dữ liệu giữa các lần đọc. Cần kiểm tra semantics cụ thể của client library.
+A configuration `readTimeout = 500ms` usually **does not mean the entire HTTP request will never exceed 500ms**; many libraries interpret read timeout as the gap with no data between reads. You must check the specific semantics of the client library.
 
-### 2.3. SLO/latency target không phải bộ hẹn giờ ở mỗi request
+### 2.3. An SLO/Latency Target Is Not a Per-Request Timer
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **SLO** | 99% checkout requests hoàn tất trong 2 giây | Mục tiêu thống kê trên tập request và thời gian quan sát |
-| **Latency target** | p95 dưới 1,2 giây | Mục tiêu thiết kế/điều hành |
-| **Client deadline** | Request này chỉ chờ tới mốc D | Giới hạn cụ thể của một operation |
-| **Per-hop timeout** | Risk API tối đa 350 ms trong lần gọi này | Giới hạn cục bộ, phải nằm trong ngân sách còn lại |
-| **Business expiry** | Giữ hàng tới 15 phút | Thời hạn của trạng thái nghiệp vụ, không phải HTTP deadline |
+| **SLO** | 99% of checkout requests complete within 2 seconds | Statistical objective over a request population and observation window |
+| **Latency target** | p95 under 1.2 seconds | Design/operational target |
+| **Client deadline** | This request waits only until cutoff D | Concrete limit of a single operation |
+| **Per-hop timeout** | Risk API at most 350 ms on this call | Local limit that must stay within the remaining budget |
+| **Business expiry** | Hold inventory for up to 15 minutes | Expiry of business state, not an HTTP deadline |
 
-Không đồng nhất **deadline 2 giây của POST** với hạn giữ tồn kho 15 phút. Một business operation có thể tiếp tục xử lý bất đồng bộ sau khi kết nối HTTP hết hạn, nhưng API phải trả về **định danh trạng thái**, mô tả **cách theo dõi** và bảo đảm chống trùng phù hợp.
+Do not conflate a **2-second POST deadline** with a 15-minute inventory hold expiry. A business operation may continue processing asynchronously after the HTTP connection expires, but the API must return a **state identifier**, describe **how to track it**, and ensure appropriate deduplication.
 
-## 3. Ngân sách toàn tuyến: chỉ có một đồng hồ đang đếm ngược
+## 3. End-to-End Budget: There Is Only One Clock Counting Down
 
-Với chuỗi tuần tự gồm N bước, độ trễ xấp xỉ:
+For a sequential chain of N steps, the approximate latency is:
 
 \[
 T_{\mathrm{end\text{-}to\text{-}end}}
@@ -105,61 +105,61 @@ T_{\mathrm{end\text{-}to\text{-}end}}
 T_{\mathrm{egress}}+T_{\mathrm{overhead}}
 \]
 
-Trong đó `T_i` là **thời gian thực tế** của dependency i, không phải cấu hình timeout tối đa của nó.
+Where `T_i` is the **actual duration** of dependency i, not its configured maximum timeout.
 
-Nếu có deadline tổng `D`, điều kiện hoàn tất đúng hạn là:
+Given a total deadline `D`, the condition to complete on time is:
 
 \[
 T_{\mathrm{end\text{-}to\text{-}end}}\leq D
 \]
 
-Nên giữ **response reserve** và **safety margin** để còn serialize dữ liệu, ghi trạng thái cần thiết, trả response qua gateway, cũng như hấp thụ jitter.
+You should keep a **response reserve** and a **safety margin** so there is still time to serialize data, persist required state, return the response through the gateway, and absorb jitter.
 
-### 3.1. Ví dụ ngân sách 2.000 ms
+### 3.1. Example of a 2,000 ms Budget
 
-Checkout request có **2.000 ms** từ khi gateway tiếp nhận tới lúc cần gửi xong response:
+A checkout request has **2,000 ms** from when the gateway accepts it until the response must finish sending:
 
-| Thành phần | Mức dự trù | Ghi chú |
+| Component | Allocation | Notes |
 | --- | ---: | --- |
-| Gateway + parse + xác thực | 120 ms | Chi phí đầu vào |
-| Kiểm tra nghiệp vụ nội bộ | 80 ms | Đọc trạng thái, validation |
-| Inventory API | 500 ms | Tối đa dự trù cho nhánh tuần tự |
-| Risk API | 400 ms | Tối đa dự trù |
-| Payment API | 550 ms | Tối đa dự trù |
-| Serialize + truyền response | 200 ms | **Reserve không để dependency chiếm** |
-| Slack cho dao động | 150 ms | Hấp thụ jitter |
-| **Tổng** | **2.000 ms** | Không cấp lại ngân sách ở từng hop |
+| Gateway + parse + authentication | 120 ms | Ingress cost |
+| Internal business checks | 80 ms | State reads, validation |
+| Inventory API | 500 ms | Max allocation for sequential branch |
+| Risk API | 400 ms | Max allocation |
+| Payment API | 550 ms | Max allocation |
+| Serialize + send response | 200 ms | **Reserve not to be consumed by dependencies** |
+| Slack for variance | 150 ms | Absorbs jitter |
+| **Total** | **2,000 ms** | Do not re-grant budget at each hop |
 
-Với tổng mức dự trù trên, `120 + 80 + 500 + 400 + 550 + 200 + 150 = 2.000 ms`.
+With the allocations above, `120 + 80 + 500 + 400 + 550 + 200 + 150 = 2,000 ms`.
 
-**Lưu ý:** Đây là **phân bổ thiết kế**, không phải việc server bảo đảm mỗi bước luôn kết thúc đúng phần đã cấp. Nếu Inventory tốn 700 ms thay vì 500 ms, Payment không còn được giữ nguyên 550 ms cộng thêm slack vô hạn; budget phải được **tính lại trên thời gian còn lại thực tế**.
+**Note:** This is a **design allocation**, not a server guarantee that every step will always finish within its allotted slice. If Inventory takes 700 ms instead of 500 ms, Payment cannot keep its original 550 ms plus unlimited slack; the budget must be **recalculated from the actual remaining time**.
 
-### 3.2. Công thức ngân sách còn lại
+### 3.2. Remaining Budget Formula
 
-Tại thời điểm `now`:
+At time `now`:
 
 \[
 B_{\mathrm{remaining}}=
 \max(0,\ D_{\mathrm{absolute}}-\mathrm{now})
 \]
 
-Trong một tiến trình, phép đo elapsed và remaining time nên dựa trên **monotonic clock** phù hợp. Mốc deadline truyền qua network cần được xử lý với sự thận trọng về **clock skew**.
+Within a single process, elapsed and remaining time measurements should rely on an appropriate **monotonic clock**. Deadline timestamps transmitted across the network must be handled carefully with respect to **clock skew**.
 
-Nếu muốn giữ `R` ms để hoàn tất response và cleanup cần thiết:
+If you want to reserve `R` ms to finish the response and required cleanup:
 
 \[
 B_{\mathrm{usable}}=\max(0,\ B_{\mathrm{remaining}}-R)
 \]
 
-Khi `B_usable = 0`, **không nên mở thêm một dependency call đồng bộ** chỉ vì timeout mặc định của thư viện vẫn còn.
+When `B_usable = 0`, **do not open another synchronous dependency call** just because the library's default timeout still has room.
 
-## 4. Phân bổ động thay vì khóa cứng toàn bộ ngân sách ban đầu
+## 4. Dynamic Allocation Instead of Hard-Locking the Entire Initial Budget
 
-Một lỗi hay gặp: lập bảng budget lúc thiết kế rồi vẫn cấp đúng các timeout đó sau khi request đã chậm bất thường.
+A common mistake: drawing up a budget table at design time and then still granting those exact timeouts after a request has already been abnormally slow.
 
-### 4.1. Cách tính tại mỗi hop
+### 4.1. How to Compute at Each Hop
 
-Tại một bước gọi phụ thuộc:
+At a dependency call step:
 
 ~~~text
 remaining = requestDeadline - monotonicNow()
@@ -177,32 +177,32 @@ childTimeout = min(
 callDependency(timeout=childTimeout)
 ~~~
 
-Đây là **pseudocode**, trong đó deadline nội bộ đã được chuyển sang cùng miền thời gian của monotonic clock trong tiến trình hiện tại. Tùy thư viện, cần tính cả DNS, connect, TLS, queueing, request upload và response download trong **whole-call timeout**.
+This is **pseudocode**, where the internal deadline has already been converted into the same time domain as the monotonic clock in the current process. Depending on the library, DNS, connect, TLS, queueing, request upload, and response download must all be counted inside the **whole-call timeout**.
 
-### 4.2. Bước trước nhanh hơn: có thể giữ hoặc tái phân bổ phần dư
+### 4.2. Earlier Step Is Faster: Keep or Reallocate the Surplus
 
-Inventory dự trù 500 ms nhưng thực tế chỉ mất 180 ms. Ngân sách còn nhiều hơn dự kiến. Có thể:
+Inventory is budgeted 500 ms but actually takes only 180 ms. More budget remains than expected. You can:
 
-- Giữ giới hạn Risk 400 ms và Payment 550 ms, dùng phần dư làm buffer.
-- Cho một bước quan trọng hơn thêm thời gian **nếu vẫn nằm trong deadline tổng và policy cục bộ**.
-- Trả response sớm, không cố tiêu hết 2 giây.
+- Keep the Risk cap at 400 ms and Payment cap at 550 ms, using the surplus as a buffer.
+- Give a more critical step extra time **if it still stays within the total deadline and local policy**.
+- Return the response early rather than trying to spend the full 2 seconds.
 
-**Không có nghĩa cứ rảnh thời gian là tăng mọi timeout tối đa.** Per-dependency cap còn bảo vệ server khỏi phụ thuộc bị treo và giúp duy trì hiệu năng chung.
+**Having spare time does not mean raising every timeout to the maximum.** A per-dependency cap also protects the server from a hung dependency and helps preserve overall performance.
 
-### 4.3. Bước trước chậm: phải thu hẹp, bỏ qua hoặc chuyển mode
+### 4.3. Earlier Step Is Slow: Narrow, Skip, or Switch Mode
 
-Inventory mất 900 ms. Nếu tiếp tục cho Risk 400 ms và Payment 550 ms, rất dễ vượt deadline. Khi ấy phải:
+Inventory takes 900 ms. If you continue giving Risk 400 ms and Payment 550 ms, you will very likely exceed the deadline. In that case you must:
 
-1. Tính ngân sách còn lại thực tế.
-2. Xem bước nào **bắt buộc**, bước nào có fallback được phép.
-3. Nếu không còn đủ thời gian an toàn cho Payment, **không bắt đầu** một thao tác tài chính đồng bộ mơ hồ.
-4. Có thể trả lỗi trước khi thực hiện side effect, hoặc **chấp nhận job bất đồng bộ** theo contract.
+1. Compute the actual remaining budget.
+2. Check which steps are **mandatory** and which have a permitted fallback.
+3. If there is no longer enough safe time for Payment, **do not start** an ambiguous synchronous financial operation.
+4. You can return an error before performing side effects, or **accept an asynchronous job** according to the contract.
 
-Deadline là **ràng buộc để ra quyết định**, không chỉ là giá trị dùng để thiết lập socket timeout.
+A deadline is a **constraint for making decisions**, not just a value used to set a socket timeout.
 
-## 5. Lan truyền deadline qua các dịch vụ
+## 5. Propagating Deadlines Across Services
 
-Nếu Checkout Service gọi Inventory Service, Inventory lại gọi Stock Ledger, deadline ban đầu phải đi qua chuỗi này theo một cách được thỏa thuận.
+If Checkout Service calls Inventory Service, and Inventory in turn calls Stock Ledger, the initial deadline must flow through this chain in an agreed-upon way.
 
 ~~~mermaid
 sequenceDiagram
@@ -211,17 +211,17 @@ sequenceDiagram
     participant O as Checkout API
     participant I as Inventory API
     participant L as Stock Ledger
-    C->>G: POST checkout (deadline tổng)
-    G->>O: Context có deadline còn lại
+    C->>G: POST checkout (overall deadline)
+    G->>O: Context with remaining deadline
     O->>I: Call inventory (child deadline <= parent)
     I->>L: Call ledger (child deadline <= inventory)
-    L-->>I: Result trong budget
+    L-->>I: Result within budget
     I-->>O: Reservation result
     O-->>G: Checkout result
-    G-->>C: Response trước parent deadline
+    G-->>C: Response before parent deadline
 ~~~
 
-### 5.1. Hai cách biểu diễn thường gặp
+### 5.1. Two Common Representations
 
 **Absolute deadline:**
 
@@ -229,7 +229,7 @@ sequenceDiagram
 deadlineAt = 2026-11-27T10:00:02.000Z
 ~~~
 
-Ưu điểm: các hop có thể nhận ra cùng mốc kết thúc, và thời gian trên network **không tự làm tăng budget** nếu được áp dụng chính xác. Nhược điểm: cần xử lý **clock skew** giữa các host và độ tin cậy của mốc do caller cung cấp.
+Advantage: hops can recognize the same cutoff point, and network transit time **does not automatically inflate the budget** if applied properly. Disadvantage: requires handling **clock skew** between hosts and the trustworthiness of a timestamp supplied by the caller.
 
 **Remaining duration:**
 
@@ -237,13 +237,13 @@ deadlineAt = 2026-11-27T10:00:02.000Z
 remainingTimeoutMs = 850
 ~~~
 
-Ưu điểm: không cần so sánh wall-clock tuyệt đối giữa hai host. Nhược điểm: nếu mỗi hop **không trừ thời gian queue/serialization/network đã tiêu tốn**, budget có thể bị làm mới một cách vô tình.
+Advantage: no need to compare absolute wall-clocks between two hosts. Disadvantage: if each hop **does not subtract the queue/serialization/network time already spent**, the budget can be inadvertently refreshed.
 
-Không được gửi mỗi tầng `timeout=2000ms` chỉ vì request đầu có hạn 2 giây.
+Never pass `timeout=2000ms` at every layer just because the first request had a 2-second limit.
 
-### 5.2. Khi dùng HTTP
+### 5.2. When Using HTTP
 
-HTTP/1.1 và HTTP/2 **không có một header deadline toàn tuyến bắt buộc và được mọi API hiểu giống nhau**. Có thể thiết kế một header ứng dụng, ví dụ:
+HTTP/1.1 and HTTP/2 **do not have a mandatory end-to-end deadline header understood uniformly by every API**. You can design an application header, for example:
 
 ~~~http
 POST /internal/v1/inventory/reservations HTTP/1.1
@@ -255,39 +255,39 @@ Content-Type: application/json
 {"orderId":"ORD-81","items":[{"sku":"BOOK-42","quantity":2}]}
 ~~~
 
-**`X-Request-Deadline` là ví dụ custom header**, không phải tiêu chuẩn HTTP phổ quát. Nếu dùng cần công bố:
+**`X-Request-Deadline` is an example custom header**, not a universal HTTP standard. If used, you must publish:
 
-- Định dạng timestamp/duration và timezone.
-- Độ chính xác, giá trị tối thiểu/tối đa.
-- Hop nào sinh/ghi đè header, hop nào chỉ đọc.
-- Cách xử lý header thiếu, không hợp lệ, đã hết hạn.
-- Cách trừ thời gian đã tiêu tốn, làm tròn và response reserve.
-- Hành vi khi request bị queue trước lúc application handler chạy.
-- Cách từ chối caller cố yêu cầu deadline vượt mức server cho phép.
+- Timestamp/duration format and timezone.
+- Precision, minimum/maximum values.
+- Which hops generate/overwrite the header and which only read it.
+- How missing, invalid, or already-expired headers are handled.
+- How elapsed time is subtracted, rounding rules, and response reserve.
+- Behavior when a request is queued before the application handler runs.
+- How callers requesting a deadline beyond what the server allows are rejected.
 
-Nếu tổ chức dùng một tên khác, vấn đề là **ngữ nghĩa và thực thi nhất quán**, không phải cố đạt sự tương thích chỉ bằng tên header.
+If an organization uses a different name, what matters is **consistent semantics and enforcement**, not chasing compatibility by header name alone.
 
-### 5.3. Khi dùng gRPC
+### 5.3. When Using gRPC
 
-gRPC có mô hình **deadline/timeout** ở tầng RPC. Caller có thể đặt deadline; framework/runtime có thể truyền thời hạn qua metadata giao thức (chẳng hạn cơ chế `grpc-timeout`), tùy ngôn ngữ, middleware và cấu hình.
+gRPC has a **deadline/timeout** model at the RPC layer. A caller can set a deadline; the framework/runtime can propagate the time limit via protocol metadata (such as the `grpc-timeout` mechanism), depending on language, middleware, and configuration.
 
-Các nguyên tắc:
+Principles:
 
-- Child RPC **không được vượt deadline cha** nếu muốn tuân thủ request context.
-- Khi deadline hết, caller có thể nhận `DEADLINE_EXCEEDED`.
-- Hủy RPC hoặc deadline hết ở client **không bảo đảm server đã rollback mọi side effect**.
-- Cần kiểm tra liệu thư viện/framework hiện tại có **tự động propagation** hay phải gọi API hỗ trợ truyền context.
-- Không tự xây header gRPC bằng chuỗi tùy ý khi framework đã có deadline API.
+- A child RPC **must not exceed the parent deadline** if it is to respect the request context.
+- When the deadline expires, the caller may receive `DEADLINE_EXCEEDED`.
+- Cancelling an RPC or hitting a client deadline **does not guarantee the server rolled back all side effects**.
+- Check whether the current library/framework **propagates context automatically** or requires calling a context-propagation API.
+- Do not hand-craft gRPC headers as arbitrary strings when the framework already provides a deadline API.
 
-**Tính tương thích cần được kiểm thử xuyên ngôn ngữ**: Java, Go, Node.js hoặc proxy trung gian có thể cấu hình propagation khác nhau.
+**Interoperability must be tested across languages**: Java, Go, Node.js, or intermediary proxies may configure propagation differently.
 
-## 6. Tin cậy deadline đến từ đâu?
+## 6. Where Does Deadline Trust Come From?
 
-Một header do client công khai tự gửi không được có quyền làm server chờ vô hạn hoặc làm cạn tài nguyên.
+A header sent directly by a public client must never have the authority to make the server wait indefinitely or exhaust resources.
 
-### 6.1. Server phải giới hạn deadline do client yêu cầu
+### 6.1. The Server Must Cap Client-Requested Deadlines
 
-Một chính sách có thể là:
+One possible policy is:
 
 ~~~text
 requested = parseClientTimeoutOrDefault()
@@ -299,37 +299,37 @@ effective = min(
 )
 ~~~
 
-Nếu client gửi 30 phút cho endpoint chỉ hỗ trợ 2 giây, gateway có thể **clamp** về 2 giây hoặc từ chối theo quy tắc API. Không chuyển nguyên 30 phút xuống database.
+If a client sends 30 minutes for an endpoint that only supports 2 seconds, the gateway can **clamp** it to 2 seconds or reject it per API rules. Do not forward 30 minutes straight down to the database.
 
-### 6.2. Không cho caller giả mạo deadline của hệ thống nội bộ
+### 6.2. Do Not Let Callers Spoof Internal System Deadlines
 
-Một proxy tin cậy có thể:
+A trusted proxy can:
 
-- Loại bỏ header deadline nội bộ do caller bên ngoài gửi.
-- Tạo **deadline context đáng tin** từ cấu hình/API policy.
-- Truyền context đến các service downstream đã xác thực với nhau.
+- Strip internal deadline headers sent by external callers.
+- Create a **trusted deadline context** from configuration/API policy.
+- Propagate that context to downstream services that have authenticated with one another.
 
-Điều này cũng áp dụng cho `X-Request-Id` và trace context: các ID có thể hữu ích cho tương quan nhưng **không được coi là bằng chứng quyền truy cập hay cam kết thời gian** nếu nguồn không được xác minh.
+This also applies to `X-Request-Id` and trace context: IDs can be useful for correlation, but **must not be treated as proof of access rights or time commitments** if the source is unverified.
 
-### 6.3. Clock skew giữa máy chủ
+### 6.3. Clock Skew Between Hosts
 
-Nếu service A và B có wall-clock lệch 100 ms, một absolute deadline có thể bị B hiểu sai.
+If service A and service B have wall-clocks skewed by 100 ms, an absolute deadline may be misinterpreted by B.
 
-Các cách giảm rủi ro:
+Ways to reduce risk:
 
-- Đồng bộ thời gian hệ thống bằng cơ chế hạ tầng phù hợp.
-- Dùng monotonic clock để đo elapsed **bên trong một tiến trình**.
-- Khi nhận deadline qua mạng, tính remaining một lần rồi gắn với monotonic deadline nội bộ.
-- Áp dụng safety margin, không mặc định wall-clock của các host hoàn toàn trùng khớp.
-- Với protocol có truyền duration và bù trừ hợp lý, ưu tiên cơ chế có sẵn thay vì tự viết lại.
+- Synchronize system time using appropriate infrastructure mechanisms.
+- Use a monotonic clock to measure elapsed time **within a single process**.
+- When receiving a deadline over the network, compute remaining time once and bind it to an internal monotonic deadline.
+- Apply a safety margin rather than assuming host wall-clocks match identically.
+- For protocols that transmit duration with proper compensation, prefer built-in mechanisms instead of re-implementing your own.
 
-Không serialize trực tiếp giá trị **monotonic timestamp của host A** rồi so sánh với monotonic timestamp của host B: các đồng hồ monotonic giữa hai máy **không có chung gốc**.
+Never serialize a **host A monotonic timestamp** directly and compare it against host B's monotonic timestamp: monotonic clocks on two machines **do not share a common epoch**.
 
-## 7. Xếp hàng, thread pool và network đều tiêu tốn budget
+## 7. Queueing, Thread Pools, and Network All Consume Budget
 
-Nhiều hệ thống chỉ bắt đầu đếm timeout khi handler **gọi HTTP client**, bỏ qua thời gian request đã nằm trong queue trước đó.
+Many systems only start counting timeout when the handler **calls the HTTP client**, ignoring the time the request already spent sitting in queues beforehand.
 
-Ví dụ:
+For example:
 
 ~~~text
 End-to-end deadline: 1200 ms
@@ -338,56 +338,56 @@ Authentication:        80 ms
 Worker queue:         170 ms
 Business logic:        70 ms
 --------------------------------
-Đã tiêu tốn:          570 ms
-Chỉ còn:              630 ms
+Already spent:        570 ms
+Remaining only:       630 ms
 ~~~
 
-Nếu handler vẫn gọi downstream với timeout 1.200 ms, budget đã **bị kéo dài** ngoài mong muốn của caller.
+If the handler still calls downstream with a 1,200 ms timeout, the budget has been **stretched** beyond the caller's intent.
 
-### 7.1. Những vị trí dễ bị quên
+### 7.1. Places Easily Overlooked
 
-| Công đoạn | Cơ chế chậm thường gặp | Đo ở đâu? |
+| Stage | Common Slowdown Mechanism | Where to Measure? |
 | --- | --- | --- |
-| Gateway queue | Quá tải ingress/connection pool | Queue wait time |
+| Gateway queue | Ingress/connection pool overload | Queue wait time |
 | AuthN/AuthZ | Identity provider/cache policy | Auth duration |
 | Thread pool | Worker saturation | Scheduling delay |
-| Connection pool | Không có connection rảnh | Pool acquisition wait |
+| Connection pool | No idle connection available | Pool acquisition wait |
 | DNS/TCP/TLS | Resolve, connect, handshake | Connect/handshake durations |
-| Upload body | Request lớn hoặc mạng chậm | Body receive duration |
+| Upload body | Large request or slow network | Body receive duration |
 | Serialization | JSON/protobuf encode/decode | Serialize/parse duration |
-| Downstream queue | Dependency nhận request nhưng chờ xử lý | Server-side queue metric |
+| Downstream queue | Dependency received request but waits to process | Server-side queue metric |
 | Response transport | Bandwidth, flow control, slow reader | Response write duration |
 
-**Deadline phải bao trùm những bước có thể khiến client chờ**, không chỉ thời gian code chạy trong handler.
+**Deadlines must cover every step that can make the client wait**, not just the time code runs inside the handler.
 
-### 7.2. Phải tính cả thời gian chờ connection pool
+### 7.2. Connection Pool Wait Time Must Be Included
 
-Ví dụ client có pool tối đa 50 kết nối tới Payment API. Khi 50 kết nối đều bận, call thứ 51 có thể chờ trong pool queue.
+For example, a client has a pool of at most 50 connections to Payment API. When all 50 connections are busy, the 51st call may wait in the pool queue.
 
-Nếu per-call timeout chỉ khởi động **sau khi lấy được connection**, request có thể hết deadline trước cả khi TCP send. Nên bảo đảm **whole-call context** bao phủ cả **pool wait**, không chỉ socket read.
+If the per-call timeout only starts **after acquiring a connection**, the request can miss its deadline before TCP send even begins. Ensure the **whole-call context** covers **pool wait**, not just socket read.
 
-### 7.3. Deadline-aware admission control
+### 7.3. Deadline-Aware Admission Control
 
-Khi request mới vào mà deadline còn quá ít để thực hiện bước bắt buộc, server có thể **từ chối sớm** hoặc chuyển sang mode phù hợp thay vì đưa vào queue rồi chắc chắn timeout.
+When an incoming request already has too little deadline left to execute a mandatory step, the server can **reject early** or switch to an appropriate mode instead of placing it in a queue where it is guaranteed to time out.
 
 ~~~text
 if remainingBudget < minimumViableTimeForCriticalPath:
     rejectEarlyOrSwitchToAsync()
 ~~~
 
-`minimumViableTimeForCriticalPath` không phải con số bảo đảm cứng; đó là ngưỡng thiết kế dựa trên số liệu thực tế, ràng buộc nghiệp vụ và latency distribution.
+`minimumViableTimeForCriticalPath` is not a hard guarantee; it is a design threshold based on empirical metrics, business constraints, and latency distribution.
 
-## 8. Chuỗi tuần tự: lấy tổng thời gian của các bước trên critical path
+## 8. Sequential Chains: Sum the Time of Steps on the Critical Path
 
-Nếu các bước thật sự phụ thuộc lẫn nhau:
+If steps truly depend on one another:
 
 ~~~text
 Inventory -> Risk -> Payment -> Commit -> Response
 ~~~
 
-thì không thể chạy Payment trước khi đã có kết quả Risk nếu nghiệp vụ yêu cầu thứ tự đó.
+then Payment cannot run before Risk's result is available if business rules require that order.
 
-Độ trễ đường găng gần đúng:
+Approximate critical path latency:
 
 \[
 T_{\mathrm{critical}}=
@@ -397,69 +397,69 @@ T_{\mathrm{Payment}}+
 T_{\mathrm{Commit}}
 \]
 
-và vẫn phải cộng ingress/egress overhead.
+and ingress/egress overhead must still be added.
 
-### 8.1. Ví dụ timeline thành công
+### 8.1. Successful Timeline Example
 
-Deadline của request là **2.000 ms**, các mốc đo tương đối kể từ lúc gateway nhận:
+The request deadline is **2,000 ms**, measured relative to when the gateway receives it:
 
 ~~~text
-0 ms        nhận request
-120 ms      gateway + xác thực xong
-200 ms      validation xong
-380 ms      Inventory xong (180 ms)
-610 ms      Risk xong (230 ms)
-990 ms      Payment xong (380 ms)
-1110 ms     commit + response được gửi
+0 ms        request received
+120 ms      gateway + authentication done
+200 ms      validation done
+380 ms      Inventory done (180 ms)
+610 ms      Risk done (230 ms)
+990 ms      Payment done (380 ms)
+1110 ms     commit + response sent
 2000 ms     deadline
 ~~~
 
-Request hoàn thành ở 1.110 ms nên còn **890 ms dự phòng không sử dụng**. Không cần chờ tới gần deadline để tận dụng hết ngân sách.
+The request completes at 1,110 ms, leaving **890 ms of unused slack**. There is no need to wait near the deadline to use up the entire budget.
 
-### 8.2. Ví dụ một phụ thuộc chậm
+### 8.2. Slow Dependency Example
 
 ~~~text
-0 ms        nhận request
-200 ms      nội bộ xong
-1050 ms     Inventory xong (850 ms)
-1450 ms     Risk xong (400 ms)
-?           Payment cần khoảng 550 ms
+0 ms        request received
+200 ms      internal work done
+1050 ms     Inventory done (850 ms)
+1450 ms     Risk done (400 ms)
+?           Payment needs roughly 550 ms
 2000 ms     deadline
 ~~~
 
-Lúc 1.450 ms chỉ còn 550 ms. Nếu còn **200 ms dành cho commit/response**, Payment chỉ có **350 ms khả dụng**, không phải 550 ms. Nếu Payment không hỗ trợ thao tác chắc chắn trong budget đó, việc bắt đầu có thể dẫn tới timeout **sau khi tiền đã bị thu**.
+At 1,450 ms, only 550 ms remain. If **200 ms are reserved for commit/response**, Payment has only **350 ms usable**, not 550 ms. If Payment does not support completing reliably within that budget, starting it may cause a timeout **after money has already been charged**.
 
-Phương án phụ thuộc nghiệp vụ:
+Business-dependent options:
 
-- Từ chối **trước khi gọi Payment** vì không đủ budget cho bước không thể hủy an toàn.
-- Trả **202 Accepted** cho một operation bất đồng bộ đã được lưu bền vững, nếu API hỗ trợ.
-- Thực hiện một mode giảm tính năng **chỉ khi nghiệp vụ cho phép**.
+- Reject **before calling Payment** because there is insufficient budget for a step that cannot be safely cancelled.
+- Return **202 Accepted** for a durably persisted asynchronous operation, if the API supports it.
+- Execute a degraded mode **only when business rules allow it**.
 
-Không nên giả định payment luôn hoàn thành trong 350 ms chỉ vì con số trung bình là 300 ms; **tail latency** mới thường quyết định lỗi sát deadline.
+Do not assume payment will always finish in 350 ms just because the average is 300 ms; **tail latency** is what usually drives near-deadline failures.
 
-## 9. Fan-out song song: thời gian phụ thuộc vào nhánh chậm nhất
+## 9. Parallel Fan-Out: Time Depends on the Slowest Branch
 
-Không phải mọi bước đều cần tuần tự. Giả sử Checkout Service có thể hỏi:
+Not all steps need to be sequential. Suppose Checkout Service can query:
 
-- Inventory để kiểm tra hàng.
-- Promotions để tính khuyến mãi.
-- Customer Profile để lấy địa chỉ.
+- Inventory to check stock.
+- Promotions to compute discounts.
+- Customer Profile to fetch the address.
 
-Nếu ba lời gọi độc lập và chạy song song:
+If the three calls are independent and run in parallel:
 
 ~~~mermaid
 flowchart TD
     A["Checkout Service"] --> B["Inventory API"]
     A --> C["Promotions API"]
     A --> D["Customer Profile API"]
-    B --> E["Join kết quả"]
+    B --> E["Join results"]
     C --> E
     D --> E
     E --> F["Payment API"]
     F --> G["Response"]
 ~~~
 
-Độ trễ của một fan-out cần **tất cả nhánh** gần đúng:
+The latency of a fan-out requiring **all branches** is approximately:
 
 \[
 T_{\mathrm{fanout}}=
@@ -468,11 +468,11 @@ T_{\mathrm{CustomerProfile}})
 +T_{\mathrm{join}}
 \]
 
-Không phải tổng thời gian của các nhánh song song, nhưng tổng **tài nguyên hệ thống tiêu thụ** vẫn tăng vì cả ba nhánh đều chạy.
+It is not the sum of the parallel branches' durations, though total **system resource consumption** still increases because all three branches execute.
 
-### 9.1. Budget cho fan-out
+### 9.1. Budget for Fan-Out
 
-Giả sử còn 900 ms trước khi phải bắt đầu Payment, giữ 150 ms cho xử lý join:
+Suppose 900 ms remain before Payment must start, reserving 150 ms for join processing:
 
 ~~~text
 Fan-out window: 750 ms
@@ -482,39 +482,39 @@ Customer Profile cap: 350 ms
 Join reserve: 150 ms
 ~~~
 
-Các cap không cộng thành 1.300 ms để so với cửa sổ 750 ms, vì các nhánh **chạy song song**. Nhưng **mỗi nhánh** vẫn không được vượt deadline chung; join phải biết khi nào **ngừng chờ nhánh cuối**.
+The caps do not add up to 1,300 ms to compare against the 750 ms window, because the branches **run in parallel**. Still, **each branch** must not exceed the shared deadline; the join must know when to **stop waiting for the last branch**.
 
-### 9.2. All-of, any-of, quorum và fallback
+### 9.2. All-of, Any-of, Quorum, and Fallback
 
-| Kiểu chờ | Ngữ nghĩa | Khi deadline gần hết |
+| Wait Mode | Semantics | When Deadline Is Nearly Exhausted |
 | --- | --- | --- |
-| **All-of** | Cần mọi kết quả | Hủy/chấm dứt chờ các nhánh chưa xong, xử lý lỗi hoặc async |
-| **Any-of** | Một kết quả phù hợp đủ | Có thể hoàn tất sớm, hủy công việc thừa |
-| **Quorum** | Cần một số lượng/tỷ lệ kết quả | Chỉ dùng khi nghiệp vụ và mô hình dữ liệu hỗ trợ |
-| **Best-effort enrichment** | Trường bổ sung tùy chọn | Có thể bỏ qua trong response nếu contract cho phép |
-| **Required authorization/risk** | Kiểm soát bắt buộc | Không được bỏ qua chỉ để kịp deadline |
+| **All-of** | Needs every result | Cancel/stop waiting for unfinished branches; return error or go async |
+| **Any-of** | One suitable result suffices | Can finish early and cancel redundant work |
+| **Quorum** | Needs a count/ratio of results | Use only when business rules and data model support it |
+| **Best-effort enrichment** | Optional supplemental fields | Can be omitted from the response if contract allows |
+| **Required authorization/risk** | Mandatory control | Must never be skipped just to meet a deadline |
 
-**Không bỏ qua kiểm tra bảo mật, số dư, hạn mức hoặc chính sách an toàn chỉ vì một dependency bị chậm.** Fallback phải được đánh giá theo **ngữ nghĩa nghiệp vụ**, không chỉ theo hiệu năng.
+**Never skip security, balance, limit, or safety policy checks just because a dependency is slow.** Fallbacks must be evaluated by **business semantics**, not by performance alone.
 
-### 9.3. Fan-out làm tăng rủi ro tail latency
+### 9.3. Fan-Out Increases Tail Latency Risk
 
-Ngay cả khi mỗi dependency đạt xác suất hoàn thành trong deadline là 99%, một request cần **cả mười dependency độc lập** cùng thành công sẽ có xác suất xấp xỉ:
+Even if each dependency meets its deadline with 99% probability, a request needing **all ten independent dependencies** to succeed together has an approximate probability of:
 
 \[
 0.99^{10}\approx 0.9044=90.44\%
 \]
 
-Đây là **minh họa dưới giả định độc lập**, không phải phép dự đoán thực tế; các lỗi có thể tương quan do cùng network/cluster. Ý nghĩa: càng nhiều nhánh bắt buộc, khả năng vướng **một nhánh chậm** càng cao.
+This is an **illustration under an independence assumption**, not a real-world forecast; failures may be correlated due to shared network/clusters. The takeaway: the more mandatory branches, the higher the chance of hitting **one slow branch**.
 
-Thiết kế nên cân nhắc giảm số round trip, batch query, caching phù hợp, precomputation hoặc thay luồng đồng bộ bằng async nếu phụ thuộc quá phức tạp.
+Designs should consider reducing round trips, batching queries, appropriate caching, precomputation, or replacing synchronous flows with async when dependencies grow too complex.
 
-## 10. Mỗi dependency cần cap riêng nhưng vẫn nằm trong parent deadline
+## 10. Each Dependency Needs Its Own Cap While Staying Within the Parent Deadline
 
-Một deadline đầu cuối không có nghĩa mọi dependency được quyền chiếm toàn bộ thời gian còn lại.
+An end-to-end deadline does not mean every dependency is entitled to consume the entire remaining time.
 
-### 10.1. Hai ràng buộc cùng lúc
+### 10.1. Two Simultaneous Constraints
 
-Cho dependency `i`:
+For dependency `i`:
 
 \[
 T_{i,\mathrm{allowed}}=
@@ -522,44 +522,44 @@ T_{i,\mathrm{allowed}}=
 B_{\mathrm{remaining}}-R_{\mathrm{required}})
 \]
 
-trong đó:
+where:
 
-- `T_i,localCap`: timeout policy riêng của dependency, có thể dựa trên latency/error budget.
-- `B_remaining`: ngân sách của request cha tại lúc gọi.
-- `R_required`: thời gian dự trữ cho các bước bắt buộc còn lại và response.
+- `T_i,localCap`: the dependency's own timeout policy, potentially informed by latency/error budgets.
+- `B_remaining`: the parent request's budget at the moment of the call.
+- `R_required`: reserved time for the remaining mandatory steps and the response.
 
-Nếu biểu thức bên phải **không dương**, không được gọi dependency với timeout 0 rồi để thư viện hiểu thành **vô hạn**. Nhiều HTTP library có cấu hình `timeout=0` mang nghĩa “không timeout”; phải hiểu đúng semantics.
+If the right-hand expression is **non-positive**, never call the dependency with timeout 0 and let the library interpret it as **infinite**. Many HTTP libraries treat `timeout=0` as "no timeout"; you must understand the exact semantics.
 
-### 10.2. Không nhất thiết chia đều
+### 10.2. Allocation Does Not Have to Be Equal
 
-Một lời gọi Risk API có p99 280 ms và Payment API có p99 650 ms. Chia 500 ms cho mỗi bên không phản ánh thực tế.
+A Risk API call has a p99 of 280 ms and Payment API has a p99 of 650 ms. Splitting 500 ms evenly between them does not reflect reality.
 
-Việc phân bổ nên xét:
+Allocation should consider:
 
-- **Độ trễ thực tế** theo percentile và loại request.
-- **Độ quan trọng nghiệp vụ** của kết quả.
-- **Khả năng cache/fallback**.
-- **Tác dụng phụ khi timeout**.
-- **Chi phí retry và giới hạn concurrency**.
-- **Thời gian còn lại** sau các bước trước.
+- **Actual latency** by percentile and request type.
+- **Business criticality** of the result.
+- **Cache/fallback capability**.
+- **Side effects on timeout**.
+- **Retry cost and concurrency limits**.
+- **Remaining time** after prior steps.
 
-Không nên dùng một con số p99 cố định ở môi trường staging rồi tin rằng production luôn đạt mức ấy.
+Do not take a single p99 number measured in staging and assume production will always stay at that level.
 
-### 10.3. Chừa response reserve không phải chỉ vài millisecond tượng trưng
+### 10.3. Reserving Response Time Is Not Just a Token Few Milliseconds
 
-Response có thể phải:
+Returning a response may require:
 
-- Serialize một JSON lớn.
-- Gửi qua gateway có thêm filter hoặc logging.
-- Ký response hoặc áp dụng compression.
-- Chờ network client chậm hoặc flow-control.
-- Ghi kết quả operation bền vững trước khi gửi xác nhận.
+- Serializing a large JSON payload.
+- Sending through a gateway with extra filters or logging.
+- Signing the response or applying compression.
+- Waiting on a slow client network or flow control.
+- Persisting the operation result durably before sending confirmation.
 
-Reserve nên dựa trên số liệu đo của đường đi thực tế. Một response nhỏ nội bộ và một file export nhiều MB **không cần cùng reserve**.
+The reserve should be based on measurements of the real path. A small internal response and a multi-MB file export **do not need the same reserve**.
 
-## 11. Retry nằm bên trong deadline, không được làm mới thời gian toàn tuyến
+## 11. Retries Sit Inside the Deadline; They Must Not Reset End-to-End Time
 
-Một dependency call có thể thất bại tạm thời và client muốn retry. Tuy nhiên, retry tiêu tốn:
+A dependency call may fail transiently and the client wants to retry. However, retries consume:
 
 \[
 T_{\mathrm{retryTotal}}
@@ -568,76 +568,76 @@ T_{\mathrm{retryTotal}}
 +T_{\mathrm{processingOverhead}}
 \]
 
-Tổng này phải nằm trong **budget còn lại** dành cho dependency và request cha.
+This total must fit within the **remaining budget** allocated to the dependency and parent request.
 
-### 11.1. Ví dụ sai: mỗi retry lại có timeout đầy đủ
+### 11.1. Wrong Example: Every Retry Gets a Full Timeout
 
 ~~~text
-Parent deadline còn: 800 ms
+Parent deadline remaining: 800 ms
 
 Attempt 1: timeout 700 ms
-Backoff:             200 ms
+Backoff:           200 ms
 Attempt 2: timeout 700 ms
 -------------------------
-Tối đa: 1600 ms -> vượt budget cha
+Maximum: 1600 ms -> exceeds parent budget
 ~~~
 
-Nếu thư viện retry không nhận deadline cha, nó có thể tiếp tục làm việc **sau khi caller đã bỏ cuộc**.
+If the retry library does not receive the parent deadline, it can keep working **after the caller has already given up**.
 
-### 11.2. Ví dụ phân bổ retry khả thi
+### 11.2. Viable Retry Allocation Example
 
-Giả sử dành tối đa **900 ms** cho một dependency với hai lần thử:
+Suppose at most **900 ms** is allocated to a dependency with two attempts:
 
 ~~~text
 Attempt 1 cap:          400 ms
-Backoff tối đa:         100 ms
+Max backoff:            100 ms
 Attempt 2 cap:          300 ms
 Overhead + slack:       100 ms
 --------------------------------
-Tổng dự trù:            900 ms
+Total allocation:       900 ms
 ~~~
 
-Nếu lần đầu thành công trong 150 ms, **không retry**. Nếu attempt 1 timeout ở 400 ms, backoff 100 ms và attempt 2 có 300 ms, lời gọi vẫn có cơ hội hoàn tất trong 900 ms. Bất kỳ thời gian phát sinh thực tế nào đều cần bị giới hạn bởi **deadline**, không chỉ bảng phân bổ lý thuyết.
+If the first attempt succeeds in 150 ms, **do not retry**. If attempt 1 times out at 400 ms, backoff takes 100 ms, and attempt 2 gets 300 ms, the call still has a chance to finish within 900 ms. Any actual elapsed time must be bounded by the **deadline**, not merely by the theoretical allocation table.
 
-### 11.3. Retry chỉ khi đúng điều kiện
+### 11.3. Retry Only Under the Right Conditions
 
-Không retry mọi lỗi như nhau:
+Do not retry all errors identically:
 
-| Trường hợp | Hướng xử lý |
+| Case | Handling Approach |
 | --- | --- |
-| Connection thất bại trước khi gửi request | Có thể retry nếu còn budget và policy cho phép |
-| 429 hoặc 503 với `Retry-After` | Chỉ retry nếu thời điểm đề xuất còn trong deadline |
-| 400/422 vì payload sai | Sửa request, không retry giống hệt |
-| 401/403 | Xử lý authentication/authorization, không retry vô hạn |
-| POST tạo payment timeout sau khi gửi | Chỉ retry theo **idempotency contract** hoặc tra cứu operation |
-| Request đã bị hủy bởi parent deadline | Ngừng retry; không tự cấp deadline mới |
-| Downstream báo kết quả chưa xác minh | Đối soát, không tạo ý định mới |
+| Connection fails before sending request | May retry if budget remains and policy permits |
+| 429 or 503 with `Retry-After` | Retry only if the suggested time still falls inside the deadline |
+| 400/422 due to bad payload | Fix the request; do not retry the identical payload |
+| 401/403 | Resolve authentication/authorization; do not retry endlessly |
+| Payment creation POST times out after sending | Retry only per **idempotency contract** or look up the operation |
+| Request already cancelled by parent deadline | Stop retrying; do not issue a new deadline yourself |
+| Downstream reports unverified result | Reconcile; do not create a new intent |
 
-### 11.4. Exponential backoff có jitter
+### 11.4. Exponential Backoff with Jitter
 
 ~~~text
 delay = min(maxBackoff, baseBackoff * 2^attempt) + jitter
 ~~~
 
-Đây là công thức minh họa; **delay cuối cùng không được vượt remaining deadline** sau khi trừ thời gian xử lý tối thiểu còn lại. Jitter giúp giảm retry đồng loạt, nhưng deadline quá ngắn đôi khi nên **bỏ retry** thay vì đợi một khoảng không đủ để hoàn tất attempt.
+This is an illustrative formula; **the final delay must not exceed the remaining deadline** after subtracting the minimum remaining processing time. Jitter helps reduce synchronized retries, but when the deadline is too short it is sometimes better to **skip retrying** rather than waiting for an interval that leaves insufficient time to finish the attempt.
 
-### 11.5. Retry storm khi nhiều tầng cùng retry
+### 11.5. Retry Storms When Multiple Layers Retry Together
 
-Giả sử:
+Suppose:
 
 ~~~text
-Gateway retry 3 lần
-Checkout Service retry 3 lần
-Payment Client retry 3 lần
+Gateway retries 3 times
+Checkout Service retries 3 times
+Payment Client retries 3 times
 ~~~
 
-Trong trường hợp xấu, một ý định có thể dẫn tới **27 attempts** ở tầng cuối (`3×3×3`), chưa tính worker queue. Không nên để mọi hop tự retry không phối hợp.
+In the worst case, a single intent can trigger **27 attempts** at the final layer (`3×3×3`), not counting worker queues. Never let every hop retry independently without coordination.
 
-Thiết kế tốt thường đặt retry ở **một hoặc một số tầng có ngữ cảnh đủ để quyết định**, có retry budget, deadline propagation, backpressure và idempotency.
+Good designs usually place retries at **one or a few layers that have enough context to decide**, backed by retry budgets, deadline propagation, backpressure, and idempotency.
 
-## 12. Per-attempt timeout, whole-call timeout và socket timeout
+## 12. Per-Attempt Timeout, Whole-Call Timeout, and Socket Timeout
 
-Một client HTTP có thể có các cấu hình:
+An HTTP client may have settings like:
 
 ~~~text
 connectTimeout = 200 ms
@@ -646,44 +646,44 @@ retryAttempts = 3
 retryBackoff = 100 ms
 ~~~
 
-Nhưng những con số này **không bảo đảm whole-call <= 500 ms**. Tùy thư viện:
+Yet these numbers **do not guarantee whole-call <= 500 ms**. Depending on the library:
 
-- Connect timeout có thể áp dụng cho mỗi địa chỉ IP/attempt.
-- Read timeout là khoảng idle giữa các byte, có thể được reset khi có dữ liệu.
-- DNS resolution có thể không nằm trong cùng timeout.
-- Retry có thể tự khởi động lại mọi timeout.
-- Wait để lấy connection pool có thể không được tính.
+- Connect timeout may apply per IP address/attempt.
+- Read timeout is an idle interval between bytes that may reset whenever data arrives.
+- DNS resolution may not be covered by the same timeout.
+- Retries may restart all timeouts from scratch.
+- Waiting to acquire a connection from the pool may not be counted.
 
-Nên có **một deadline context bao trùm cả chuỗi** và cấu hình per-stage để chống bị treo ở từng bước.
+There should be **one deadline context spanning the whole chain** alongside per-stage settings to prevent hanging at individual steps.
 
-### 12.1. Streaming và request body lớn
+### 12.1. Streaming and Large Request Bodies
 
-Với streaming response, mỗi chunk có thể đến trước idle timeout, nhưng toàn stream kéo dài nhiều phút. Điều đó không nhất thiết sai nếu **hợp đồng endpoint là streaming**, song không được dùng idle timeout làm deadline tổng nếu caller cần hoàn tất trong 5 giây.
+With a streaming response, each chunk may arrive before the idle timeout, while the entire stream lasts several minutes. That is not necessarily wrong if **the endpoint contract is streaming**, but you must not use an idle timeout as a total deadline when the caller needs completion within 5 seconds.
 
-Phân biệt:
+Distinguish:
 
 - **Time to first byte/header**.
 - **Idle interval**.
-- **Total duration của stream**.
-- **Deadline để hoàn tất nghiệp vụ**.
+- **Total duration of the stream**.
+- **Deadline to complete the business operation**.
 
-Một API tải file lớn có thể có deadline khác API checkout và hỗ trợ **resume/range** thay vì cố tăng deadline checkout.
+A large file download API can have a different deadline from a checkout API and support **resume/range** instead of trying to inflate the checkout deadline.
 
-### 12.2. Kiểm tra semantics thư viện
+### 12.2. Verify Library Semantics
 
-Khi chọn HTTP/gRPC client, nên xác minh bằng test:
+When selecting an HTTP/gRPC client, verify with tests:
 
-- Timeout bắt đầu khi enqueue hay khi gửi byte đầu tiên?
-- Có hủy được DNS, pool wait, TLS, read và retry không?
-- Có tự truyền context sang child call không?
-- Khi server trả response muộn, client có còn nhận được không?
-- Khi cancel, underlying connection/stream có được giải phóng đúng cách không?
+- Does the timeout start on enqueue or when sending the first byte?
+- Can it cancel DNS, pool wait, TLS, read, and retries?
+- Does it automatically propagate context to child calls?
+- When the server returns a late response, can the client still receive it?
+- On cancellation, is the underlying connection/stream released properly?
 
-Không dựa duy nhất vào tên cấu hình như `timeoutMs` để suy ra phạm vi hiệu lực.
+Do not rely solely on a config name like `timeoutMs` to infer its scope of enforcement.
 
-## 13. Cancellation: deadline hết không có nghĩa mọi công việc đã dừng
+## 13. Cancellation: An Expired Deadline Does Not Mean All Work Has Stopped
 
-Một parent deadline hết có thể kích hoạt **cancellation** đến các child requests. Nhưng cancellation thường là một **tín hiệu hợp tác**, không phải rollback giao dịch tự động.
+An expired parent deadline can trigger **cancellation** to child requests. However, cancellation is usually a **cooperative signal**, not an automatic transaction rollback.
 
 ~~~mermaid
 sequenceDiagram
@@ -691,59 +691,59 @@ sequenceDiagram
     participant O as Checkout Service
     participant P as Payment API
     participant D as Payment DB
-    C->>O: POST checkout, deadline 2s
+    C->>O: POST checkout, 2s deadline
     O->>P: Create payment with child deadline
     P->>D: Commit payment
     D-->>P: Commit success
-    Note over C,O: Deadline của client hết
-    C--xO: Client ngừng chờ / đóng kết nối
+    Note over C,O: Client deadline expires
+    C--xO: Client stops waiting / closes connection
     O--xP: Cancellation signal
-    Note over P: Commit đã xảy ra, không thể tự undo
-    P-->>O: Kết quả có thể đến quá muộn
+    Note over P: Commit already happened, cannot auto-undo
+    P-->>O: Result may arrive too late
 ~~~
 
-### 13.1. Cancellation có thể làm được gì?
+### 13.1. What Can Cancellation Do?
 
-- Dừng chờ một lời gọi không còn cần thiết.
-- Hủy tác vụ CPU hoặc I/O **chưa gây tác dụng phụ** nếu framework hỗ trợ.
-- Giải phóng connection, goroutine, thread, memory, semaphore.
-- Ngăn khởi chạy các bước downstream tiếp theo khi kết quả không còn hữu ích.
-- Giảm tải trong sự cố thay vì để requests mồ côi tiếp tục chạy.
+- Stop waiting on a call that is no longer needed.
+- Abort CPU or I/O work **that has not yet caused side effects** if the framework supports it.
+- Release connections, goroutines, threads, memory, and semaphores.
+- Prevent launching subsequent downstream steps when the result is no longer useful.
+- Shed load during incidents instead of letting orphaned requests keep running.
 
-### 13.2. Cancellation không làm được gì một cách mặc định?
+### 13.2. What Does Cancellation Not Do by Default?
 
-- Không undo một transaction đã commit.
-- Không hủy chắc chắn lệnh thanh toán đã được provider nhận.
-- Không bảo đảm không có event được publish sau khi client bỏ cuộc.
-- Không bảo đảm socket đóng sẽ làm database rollback.
-- Không biến POST chưa idempotent thành an toàn để retry.
+- It does not undo a committed transaction.
+- It does not reliably cancel a payment instruction already received by a provider.
+- It does not guarantee no event was published after the client gave up.
+- It does not guarantee closing a socket will roll back the database.
+- It does not turn a non-idempotent POST into something safe to retry.
 
-### 13.3. Xử lý tài nguyên không được phép bỏ dở
+### 13.3. Handling Resources That Must Not Be Abandoned Mid-Way
 
-Đôi khi sau khi deadline đã hết, server vẫn cần thực hiện **cleanup bắt buộc** như giải phóng lock hoặc lưu trạng thái reconciliation. Cần thiết kế:
+Sometimes even after the deadline has expired, the server still needs to perform **mandatory cleanup** such as releasing locks or persisting reconciliation state. Design it so that:
 
-- Cleanup chạy có giới hạn và ở phạm vi phù hợp.
-- Không tiếp tục chuỗi xử lý nghiệp vụ **không cần thiết**.
-- Nếu có công việc bất đồng bộ bền vững, có **operation ID** và trạng thái rõ.
-- Không lấy deadline từ client làm lý do bỏ qua consistency của database hoặc mất audit/outbox.
+- Cleanup runs with a bounded timeout and appropriate scope.
+- Unnecessary business processing chains **do not continue**.
+- If there is durable asynchronous work, it has a clear **operation ID** and state.
+- A client deadline is never used as an excuse to break database consistency or lose audit/outbox records.
 
-Nếu một thao tác không thể dừng an toàn sau khi bắt đầu, nên **kiểm tra budget trước khi khởi chạy** hoặc chuyển nó thành operation được quản lý riêng.
+If an operation cannot be safely stopped once started, **check the budget before starting it** or turn it into a separately managed operation.
 
-## 14. Timeout không xác định được kết quả nghiệp vụ
+## 14. A Timeout Does Not Determine the Business Outcome
 
-Trạng thái request sau timeout có thể là:
+The state of a request after a timeout can be:
 
-| Giai đoạn timeout | Điều server có thể đã làm | Client biết được gì? |
+| Timeout Stage | What the Server May Have Done | What Does the Client Know? |
 | --- | --- | --- |
-| Trước khi request tới server | Chưa có tác dụng phía server | Có thể chưa biết chắc nếu network stack không báo rõ |
-| Sau khi server nhận nhưng trước validation | Có thể chưa thay đổi nghiệp vụ | Timeout không tự chứng minh chưa có tác dụng |
-| Trong transaction chưa commit | Có thể rollback hoặc commit tùy thời điểm | Cần xác minh từ nguồn authoritative |
-| Sau commit trước response | **Đã có tác dụng phụ** | Client vẫn chỉ thấy timeout |
-| Sau khi gửi lệnh tới provider | Provider có thể đã thực hiện | Cần idempotency/lookup/reconciliation |
+| Before the request reaches the server | No server-side effect yet | May not know for sure if the network stack does not report clearly |
+| After server receipt but before validation | Likely no business change yet | Timeout alone does not prove no effect occurred |
+| Inside an uncommitted transaction | May roll back or commit depending on timing | Must verify from an authoritative source |
+| After commit, before response | **Side effect already occurred** | Client still only sees a timeout |
+| After sending command to provider | Provider may have executed it | Needs idempotency/lookup/reconciliation |
 
-### 14.1. Idempotency là phần bắt buộc của thiết kế deadline cho thao tác ghi quan trọng
+### 14.1. Idempotency Is a Mandatory Part of Deadline Design for Critical Writes
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/payment-operations HTTP/1.1
@@ -754,46 +754,46 @@ Idempotency-Key: pay-ORD-81-primary
 {"orderId":"ORD-81","amountMinor":125000,"currency":"VND"}
 ~~~
 
-Khi deadline hết trước response, caller có thể **tra cứu operation theo business ID hoặc operation ID**, hoặc retry **cùng ý định và cùng key** trong cửa sổ được hỗ trợ. Không tự tạo key mới chỉ vì lỗi 504.
+When the deadline expires before a response arrives, the caller can **look up the operation by business ID or operation ID**, or retry **the same intent with the same key** within the supported window. Never generate a new key just because of a 504 error.
 
-### 14.2. ETag/If-Match giải quyết vấn đề khác
+### 14.2. ETag/If-Match Solves a Different Problem
 
-Với PUT/PATCH cập nhật resource, `If-Match` giúp phát hiện **lost update** do hai client dùng phiên bản cũ. Nó **không** xác nhận một request ghi trước đã commit sau timeout.
+For PUT/PATCH resource updates, `If-Match` detects a **lost update** caused by two clients using a stale version. It **does not** confirm whether an earlier write request committed after a timeout.
 
-Ví dụ retry cùng `If-Match: "v7"` nhận `412 Precondition Failed` có thể vì:
+For instance, retrying with the same `If-Match: "v7"` and receiving `412 Precondition Failed` could mean either:
 
-- Chính request đầu đã commit thành v8.
-- Một actor khác đã sửa resource thành v8.
+- The first request itself committed and produced v8.
+- Another actor modified the resource to v8.
 
-Vì vậy cần phân biệt **concurrency control** với **operation idempotency/result lookup**.
+Therefore, distinguish **concurrency control** from **operation idempotency/result lookup**.
 
-## 15. Chọn HTTP status đúng khi hết budget
+## 15. Choosing the Right HTTP Status When Budget Runs Out
 
-HTTP không quy định một status duy nhất dành cho mọi loại **deadline exceeded** của ứng dụng. Cần biết **thành phần nào hết thời gian** và **request đã được xử lý tới đâu**.
+HTTP does not define a single status for every kind of application **deadline exceeded**. You must know **which component ran out of time** and **how far the request had been processed**.
 
-| Status hoặc tín hiệu | Bối cảnh điển hình | Điều không được suy ra |
+| Status or Signal | Typical Context | What Must Not Be Inferred |
 | --- | --- | --- |
-| **408 Request Timeout** | Server không nhận được request hoàn chỉnh trong thời gian cho phép | Không phải mã chung cho mọi upstream operation chậm |
-| **504 Gateway Timeout** | Gateway/proxy không nhận được response kịp thời từ upstream cần thiết | Không chứng minh upstream chưa commit |
-| **503 Service Unavailable** | Server tạm quá tải hoặc không thể đáp ứng, có thể từ chối sớm | Không đồng nghĩa request trước không có tác dụng |
-| **429 Too Many Requests** | Caller vượt quota/rate limit | Không phải lỗi latency thuần túy |
-| **202 Accepted** | Work đã được **chấp nhận để xử lý** theo hợp đồng async | Không chứng minh nghiệp vụ đã hoàn tất |
-| **409/412** | Xung đột nghiệp vụ hoặc precondition không thỏa | Không phải cơ chế timeout chung |
-| **Client disconnect** | Client bỏ chờ/đóng kết nối | Server có thể đã/đang commit |
-| **gRPC DEADLINE_EXCEEDED** | RPC không hoàn tất trước deadline | Không tự động rollback side effects |
-| **gRPC CANCELLED** | RPC bị hủy theo ngữ cảnh | Không tự chứng minh server không thực thi |
+| **408 Request Timeout** | Server did not receive a complete request within the allowed time | Not a generic code for every slow upstream operation |
+| **504 Gateway Timeout** | Gateway/proxy did not receive a timely response from a required upstream | Does not prove upstream failed to commit |
+| **503 Service Unavailable** | Server is temporarily overloaded or unable to serve, may reject early | Does not mean the earlier request had no effect |
+| **429 Too Many Requests** | Caller exceeded quota/rate limit | Not purely a latency error |
+| **202 Accepted** | Work has been **accepted for processing** under an async contract | Does not prove business completion |
+| **409/412** | Business conflict or unsatisfied precondition | Not a general timeout mechanism |
+| **Client disconnect** | Client stopped waiting / closed connection | Server may have committed or be committing |
+| **gRPC DEADLINE_EXCEEDED** | RPC did not finish before deadline | Does not automatically roll back side effects |
+| **gRPC CANCELLED** | RPC cancelled by context | Does not prove the server did not execute |
 
-### 15.1. Phân biệt 504 và 408
+### 15.1. Distinguishing 504 and 408
 
-Nếu Gateway chờ Checkout Service nhưng không nhận response trong giới hạn đã định, **504** có thể phù hợp. Nếu client gửi request headers/body dở dang quá lâu và server không muốn chờ thêm, **408** có thể phù hợp.
+If the Gateway waits for Checkout Service and does not receive a response within its configured limit, **504** may be appropriate. If the client sends request headers/body too slowly in partial chunks and the server refuses to wait longer, **408** may be appropriate.
 
-Không nên trả **408 cho mọi lần Payment API timeout** chỉ vì “đã hết thời gian”; ý nghĩa của mã và tác nhân gây timeout khác nhau.
+Do not return **408 for every Payment API timeout** just because "time ran out"; the meaning of the code and the actor that timed out are different.
 
-### 15.2. HTTP 499 không phải mã chuẩn
+### 15.2. HTTP 499 Is Not a Standard Code
 
-Một số hệ thống proxy, ví dụ nginx, có thể ghi **499** trong log để biểu diễn client đóng kết nối trước khi server trả response. Đây là **mã log không chuẩn hóa như HTTP status chung**, không nên buộc mọi client hoặc API contract phải hỗ trợ nó như response công khai.
+Some proxies, such as nginx, may log **499** to represent the client closing the connection before the server returns a response. This is a **non-standard log code rather than a general HTTP status**, so do not require every client or public API contract to support it as a public response.
 
-Đối với observability, phân biệt:
+For observability, distinguish:
 
 ~~~text
 upstream_timeout
@@ -803,11 +803,11 @@ server_overloaded
 downstream_failure
 ~~~
 
-vì cách khắc phục từng nhóm khác nhau.
+because the remediation for each group differs.
 
-### 15.3. Problem Details cho lỗi deadline
+### 15.3. Problem Details for Deadline Errors
 
-Nếu application có thể trả response có cấu trúc **trước khi deadline truyền tải thực sự hết**, nó có thể cung cấp lỗi theo hợp đồng:
+If the application can return a structured response **before the transport deadline actually expires**, it can provide a contract-defined error:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -823,17 +823,17 @@ Retry-After: 2
 }
 ~~~
 
-`code` và `operationState` là **trường mở rộng của API**, không phải trường bắt buộc của Problem Details. **503 là lựa chọn minh họa** cho tình huống dịch vụ tạm không thể xử lý đồng bộ; API khác có thể dùng lỗi khác có ý nghĩa phù hợp.
+`code` and `operationState` are **API extension fields**, not required Problem Details fields. **503 is an illustrative choice** for when a service temporarily cannot process synchronously; another API may use another semantically appropriate error.
 
-Chỉ trả `operationState:"not_started"` nếu server **có thể xác nhận không khởi chạy tác dụng nghiệp vụ**. Nếu đã gọi provider và chưa rõ kết quả, không được hứa như vậy.
+Only return `operationState:"not_started"` if the server **can verify no business side effect was launched**. If a provider has already been called and the outcome is unclear, never make that promise.
 
-### 15.4. Retry-After không kéo dài deadline hiện tại
+### 15.4. Retry-After Does Not Extend the Current Deadline
 
-Header `Retry-After: 2` hướng dẫn client về thời gian thử **một request mới** khi chính sách cho phép. Nó **không tự cộng hai giây** vào deadline đã hết. Client cần deadline mới cho tương tác mới, giữ **cùng ý định/idempotency key** nếu đó là retry an toàn.
+The `Retry-After: 2` header instructs the client when to attempt **a new request** if policy permits. It **does not add two seconds** onto an expired deadline. The client needs a new deadline for the new interaction, keeping **the same intent/idempotency key** if it is a safe retry.
 
-## 16. Từ chối sớm để tránh lãng phí ngân sách
+## 16. Reject Early to Avoid Wasting Budget
 
-Một hệ thống có thể biết trước request không còn đủ thời gian:
+A system can tell in advance that a request no longer has enough time:
 
 ~~~text
 Remaining deadline:                  180 ms
@@ -843,23 +843,23 @@ Required response reserve:           100 ms
 Decision: do not start payment call
 ~~~
 
-Đây là **deadline-aware admission control**. Ngay cả khi payment đôi khi hoàn tất trong 100 ms, chính sách có thể không cho mạo hiểm thực hiện **tác vụ không thể hủy chắc chắn** với budget quá nhỏ.
+This is **deadline-aware admission control**. Even if payment occasionally finishes in 100 ms, policy may forbid risking an **irreversible-to-cancel operation** with too small a budget.
 
-### 16.1. Từ chối request trước khi ghi hay sau khi ghi?
+### 16.1. Reject Before Writing or After Writing?
 
-| Trạng thái hiện tại | Hành vi phù hợp |
+| Current State | Appropriate Behavior |
 | --- | --- |
-| Chưa validate, chưa commit, chưa gửi lệnh downstream | Có thể fail fast mà không tạo operation |
-| Đã lưu operation bền vững để worker chạy nền | Trả operation ID/202/201 theo contract, nếu còn kịp giao response |
-| Đã gửi payment command nhưng chưa biết result | Ghi `pending/unknown`, cung cấp tra cứu/đối soát |
-| Đã commit business state | Không nói “không thực hiện” chỉ vì response trễ |
-| Chỉ đang chờ dữ liệu enrichment tùy chọn | Có thể bỏ qua nếu response schema và nghiệp vụ cho phép |
+| Not yet validated, not committed, no downstream command sent | Can fail fast without creating an operation |
+| Operation persisted durably for background worker | Return operation ID / 202 / 201 per contract, if response can still be delivered |
+| Payment command already sent, result unknown | Record `pending/unknown`, provide lookup/reconciliation |
+| Business state already committed | Do not claim "not executed" just because the response is late |
+| Only waiting on optional enrichment data | Can omit if response schema and business rules allow |
 
-**Admission control cần chạy trước ranh giới side effect**, nếu mục tiêu là từ chối với bảo đảm “chưa thực hiện”.
+**Admission control must run before the side-effect boundary** if the goal is to reject with a "not executed" guarantee.
 
-### 16.2. Queue timeout và overload
+### 16.2. Queue Timeout and Overload
 
-Trong điều kiện quá tải:
+Under overload conditions:
 
 ~~~text
 Arrivals > service capacity
@@ -877,151 +877,151 @@ Requests expire before processing
 More retry traffic
 ~~~
 
-Server nên có:
+The server should have:
 
-- Giới hạn queue depth/queue wait.
-- Kiểm tra deadline **khi nhận, khi dequeue và trước mỗi dependency quan trọng**.
-- Ưu tiên hoặc phân loại công việc theo policy, không để một tenant chiếm toàn bộ worker.
-- Trả lỗi overload sớm khi không còn khả năng xử lý an toàn.
-- Kiểm soát rate limit và concurrency để giảm retry amplification.
+- Limits on queue depth/queue wait.
+- Deadline checks **at admission, on dequeue, and before each critical dependency**.
+- Prioritization or workload isolation per policy, preventing one tenant from starving all workers.
+- Early overload errors when safe processing capacity is exhausted.
+- Rate limits and concurrency controls to curb retry amplification.
 
-Một request đã chờ 900 ms trong queue với deadline 1.000 ms **không nên được đưa vào một payment call 2.000 ms**.
+A request that has already waited 900 ms in a queue against a 1,000 ms deadline **must not be fed into a 2,000 ms payment call**.
 
-## 17. Circuit breaker, bulkhead và fallback giúp bảo vệ budget
+## 17. Circuit Breakers, Bulkheads, and Fallbacks Protect the Budget
 
-Timeout chỉ giới hạn **một request**; nó không tự ngăn **hàng nghìn request** cùng treo chờ một dependency lỗi.
+A timeout only bounds **one request**; it does not by itself stop **thousands of requests** from piling up waiting on a failing dependency.
 
-### 17.1. Circuit breaker
+### 17.1. Circuit Breaker
 
-**Circuit breaker** có thể tạm chặn lời gọi tới dependency đang lỗi nặng, giúp tránh giữ connection/thread cho những call ít khả năng thành công.
+A **circuit breaker** can temporarily block calls to a severely failing dependency, avoiding tying up connections/threads on calls unlikely to succeed.
 
 ~~~text
-Closed:   cho gọi dependency, đo lỗi/latency
-Open:     từ chối sớm trong thời gian giới hạn
-Half-open: cho một số probe để đánh giá phục hồi
+Closed:    allow dependency calls, measure errors/latency
+Open:      reject early for a bounded duration
+Half-open: allow a few probes to evaluate recovery
 ~~~
 
-Hạn chế:
+Limitations:
 
-- Trạng thái breaker có thể khác giữa các instance.
-- Probe chưa chắc phản ánh mọi operation type.
-- Breaker không thay thế idempotency hoặc tính đúng của retry.
-- Từ chối nhanh có thể **giảm latency nhưng tăng lỗi nghiệp vụ** nếu không có phương án xử lý hợp lệ.
+- Breaker state can differ across instances.
+- Probes may not reflect every operation type.
+- A breaker does not replace idempotency or retry correctness.
+- Fast rejection can **lower latency while increasing business failures** if no valid handling path exists.
 
-### 17.2. Bulkhead và giới hạn concurrency
+### 17.2. Bulkhead and Concurrency Limits
 
-Nếu Payment API chậm, để mọi request cùng chiếm toàn bộ thread pool của Checkout sẽ làm ảnh hưởng cả endpoint đọc dữ liệu.
+If Payment API is slow, letting every request consume Checkout's entire thread pool will degrade read endpoints too.
 
-Bulkhead có thể:
+A bulkhead can:
 
-- Giới hạn số in-flight calls đến Payment.
-- Tách connection pools hoặc semaphores theo dependency.
-- Giới hạn queue của từng nhóm.
-- Từ chối sớm khi vượt capacity.
+- Cap the number of in-flight calls to Payment.
+- Separate connection pools or semaphores per dependency.
+- Bound the queue for each group.
+- Reject early when capacity is exceeded.
 
-Lợi ích là **giữ khả năng phục vụ** của phần còn lại thay vì biến lỗi của một dependency thành lỗi toàn hệ thống.
+The benefit is **preserving availability** for the rest of the system instead of turning one dependency's outage into a system-wide outage.
 
-### 17.3. Fallback chỉ hợp lệ khi ngữ nghĩa cho phép
+### 17.3. Fallbacks Are Valid Only When Semantics Allow
 
-Ví dụ:
+Examples:
 
-| Dependency chậm | Fallback có thể phù hợp | Fallback nguy hiểm |
+| Slow Dependency | Potentially Appropriate Fallback | Dangerous Fallback |
 | --- | --- | --- |
-| Recommendation | Bỏ gợi ý sản phẩm nếu trường optional | Tự thêm sản phẩm vào đơn |
-| Currency display rate | Dùng giá trị cache đã được công bố là gần đúng | Tự dùng tỷ giá cũ để thực hiện thanh toán có ràng buộc chính xác |
-| Shipping ETA | Trả `estimateUnavailable` | Khẳng định giao đúng ngày khi chưa có xác nhận |
-| Risk/Authorization | Có thể đưa vào review/pending theo policy | Tự bỏ qua kiểm tra gian lận hoặc quyền truy cập |
-| Payment provider | Trả pending/operation status | Giả vờ đã thu tiền để kịp SLA |
+| Recommendation | Omit product suggestions if field is optional | Automatically add items to the order |
+| Currency display rate | Use a cached rate published as approximate | Use a stale rate to settle a payment requiring exact precision |
+| Shipping ETA | Return `estimateUnavailable` | Guarantee on-time delivery without confirmation |
+| Risk/Authorization | Place into review/pending per policy | Skip fraud or access-control checks |
+| Payment provider | Return pending/operation status | Pretend payment succeeded to meet SLA |
 
-**Không được coi “fail open cho đủ deadline” là biện pháp độ tin cậy mặc định**, đặc biệt đối với bảo mật, thanh toán và tuân thủ.
+**Never treat "fail open to meet the deadline" as a default reliability measure**, especially for security, payments, and compliance.
 
-### 17.4. Hedged request cần điều kiện nghiêm ngặt
+### 17.4. Hedged Requests Require Strict Conditions
 
-**Hedging** là gửi một bản sao request tới replica khác khi lời gọi đầu chậm, rồi lấy kết quả hoàn thành trước. Nó có thể cải thiện tail latency cho **read-only/idempotent operation** nếu hạ tầng chịu được chi phí.
+**Hedging** sends a duplicate request to another replica when the first call is slow, taking whichever finishes first. It can improve tail latency for **read-only/idempotent operations** if infrastructure can bear the cost.
 
-Nhưng:
+However:
 
-- Tăng tải lên dependency.
-- Có thể làm xấu tình trạng quá tải nếu bật sai ngưỡng.
-- Không phù hợp để nhân đôi một **payment command không được chống trùng**.
-- Cần cancellation, rate limits và chỉ chọn replica/dữ liệu đáp ứng mức nhất quán yêu cầu.
+- It increases load on the dependency.
+- It can worsen overload if triggered at the wrong threshold.
+- It is unsuitable for duplicating a **non-deduplicated payment command**.
+- It requires cancellation, rate limits, and selecting only replicas/data that meet the required consistency level.
 
-Nếu dùng hedging cho thao tác ghi, phải có **bảo đảm idempotency xuyên các bản sao**, không chỉ cùng HTTP body.
+If hedging is used for writes, **idempotency must be guaranteed across replicas**, not just identical HTTP bodies.
 
-## 18. Deadline và tail latency: thiết kế theo phân phối, không chỉ số trung bình
+## 18. Deadlines and Tail Latency: Design for the Distribution, Not Just the Mean
 
-Độ trễ của API là một phân phối. Hai dependency có trung bình 100 ms nhưng p99 rất khác nhau có thể gây tác động rất khác lên request đầu cuối.
+API latency is a distribution. Two dependencies with the same 100 ms average but very different p99 values can affect end-to-end requests dramatically differently.
 
-### 18.1. Đọc percentile đúng cách
+### 18.1. Reading Percentiles Correctly
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **p50** | Khoảng 50% observations không vượt giá trị này |
-| **p95** | Khoảng 95% observations không vượt giá trị này |
-| **p99** | Khoảng 99% observations không vượt giá trị này |
-| **Timeout rate** | Tỷ lệ request/attempt vượt giới hạn đã đặt |
-| **Queue wait p99** | Độ trễ xếp hàng ở phần đuôi |
-| **End-to-end latency** | Thời gian thực tế client quan sát hoặc gateway đo, với ranh giới rõ |
+| **p50** | Roughly 50% of observations do not exceed this value |
+| **p95** | Roughly 95% of observations do not exceed this value |
+| **p99** | Roughly 99% of observations do not exceed this value |
+| **Timeout rate** | Fraction of requests/attempts exceeding the configured limit |
+| **Queue wait p99** | Queueing delay at the tail |
+| **End-to-end latency** | Actual time observed by client or measured by gateway, with clear boundaries |
 
-Không nên chỉ tối ưu p50 rồi cho rằng deadline p99 được bảo đảm.
+Never optimize only p50 and assume a p99 deadline is guaranteed.
 
-### 18.2. Không cộng thẳng percentile của mỗi dependency để suy percentile toàn tuyến
+### 18.2. Do Not Simply Add Each Dependency's Percentile to Infer End-to-End Percentiles
 
-Với chuỗi:
+For the chain:
 
 ~~~text
 A -> B -> C
 ~~~
 
-`p99(A) + p99(B) + p99(C)` **không nói chính xác p99 của tổng**. Các lần chậm có thể xảy ra ở những request khác nhau hoặc có tương quan vì cùng chịu load, database hay network.
+`p99(A) + p99(B) + p99(C)` **does not give the exact p99 of the sum**. Slowdowns may hit different requests or be correlated by shared load, database, or network.
 
-Để quyết định budget cần:
+To decide budgets you should:
 
-1. Đo **end-to-end latency distribution** thực tế.
-2. Có tracing để biết thành phần nào đóng góp vào critical path.
-3. Xem **correlation** giữa các dependency.
-4. Chạy load/chaos test với tải và failure modes gần thực tế.
-5. Điều chỉnh caps và reserve theo dữ liệu, không chỉ cộng các con số percentile.
+1. Measure the actual **end-to-end latency distribution**.
+2. Use tracing to see which components contribute to the critical path.
+3. Examine **correlation** among dependencies.
+4. Run load/chaos tests under realistic load and failure modes.
+5. Tune caps and reserves from observed data rather than merely summing percentile numbers.
 
-### 18.3. Độ trễ tăng khi timeout quá rộng
+### 18.3. Latency Worsens When Timeouts Are Too Wide
 
-Nếu client cho phép Payment treo 15 giây trong khi người dùng chỉ chờ 2 giây, một provider chậm có thể giữ worker và connection lâu sau khi request hết giá trị. Khi số lượng request tăng, queue lớn hơn và kéo latency của request mới lên.
+If a client lets Payment hang for 15 seconds while the user waits only 2 seconds, a slow provider can tie up workers and connections long after the request loses value. As request volume grows, queues lengthen and push up latency for new requests.
 
-Đây là vòng xoáy:
+This is the feedback spiral:
 
 ~~~mermaid
 flowchart TD
-    A["Dependency chậm"] --> B["In-flight requests tăng"]
-    B --> C["Pool/threads đầy"]
-    C --> D["Queue wait tăng"]
-    D --> E["Deadline expirations tăng"]
-    E --> F["Client retry thêm"]
+    A["Slow dependency"] --> B["In-flight requests rise"]
+    B --> C["Pools/threads fill up"]
+    C --> D["Queue wait grows"]
+    D --> E["Deadline expirations rise"]
+    E --> F["Clients retry more"]
     F --> B
 ~~~
 
-Deadline propagation, bulkhead, backpressure và retry budget giúp **cắt các vòng khuếch đại này**.
+Deadline propagation, bulkheads, backpressure, and retry budgets help **break these amplification loops**.
 
-## 19. Quan sát vận hành: đo ngân sách đã đi đâu
+## 19. Operational Observability: Measure Where the Budget Went
 
-Để cải thiện deadline, cần truy vết **thời gian tiêu tốn trước, trong và sau các dependency**.
+To improve deadlines, you must trace **time spent before, during, and after dependencies**.
 
-### 19.1. Những trường nên theo dõi
+### 19.1. Fields Worth Tracking
 
-| Tín hiệu | Gợi ý ghi nhận |
+| Signal | Recording Guidance |
 | --- | --- |
-| Request ID / trace ID | Ghép các hop, không dùng làm quyền truy cập |
-| Operation ID | Phân biệt các lần thử cùng ý định |
-| Deadline policy | `client-2s`, `internal-5s`, không cần raw credential |
-| Remaining budget at hop start | Biết service có nhận request quá muộn không |
-| Local queue wait | Tách overload nội bộ khỏi dependency latency |
-| Connection acquisition | Phát hiện pool bottleneck |
-| Attempt count | Xem retry amplification |
-| Child timeout và elapsed | Xem caps được áp dụng đúng không |
+| Request ID / trace ID | Correlate hops; never use as access authorization |
+| Operation ID | Distinguish attempts for the same intent |
+| Deadline policy | `client-2s`, `internal-5s`, without raw credentials |
+| Remaining budget at hop start | Show whether a service received the request too late |
+| Local queue wait | Separate internal overload from dependency latency |
+| Connection acquisition | Detect pool bottlenecks |
+| Attempt count | Spot retry amplification |
+| Child timeout and elapsed | Verify caps are applied properly |
 | Cancellation reason | Parent expired, client cancelled, local timeout |
-| Response reserve consumed | Phát hiện serialize/egress chậm |
-| Downstream operation state | Committed, pending, unknown, failed theo nguồn có thẩm quyền |
+| Response reserve consumed | Spot slow serialization/egress |
+| Downstream operation state | Committed, pending, unknown, failed per authoritative source |
 
-### 19.2. Một trace timeline minh họa
+### 19.2. An Illustrative Trace Timeline
 
 ~~~text
 checkout.request                    0 - 2000 ms [deadline]
@@ -1040,86 +1040,86 @@ checkout.request                    0 - 2000 ms [deadline]
   unused budget                   350 ms
 ~~~
 
-Với trace này, **client hoàn tất sau 1.650 ms**, không phải tổng của các timeout cấu hình. Nhìn trace giúp phát hiện pool wait, connection setup và chỗ chiếm nhiều budget.
+In this trace, **the client finishes after 1,650 ms**, not the sum of configured timeouts. Inspecting the trace reveals pool wait, connection setup, and where most of the budget went.
 
-### 19.3. Tránh ghi dữ liệu bí mật trong trace
+### 19.3. Avoid Logging Secrets in Traces
 
-Không ghi `Authorization`, API key, session cookie hoặc body thanh toán nhạy cảm vào span attributes. Ghi các ID nội bộ được kiểm soát và nhãn loại dependency là đủ trong phần lớn điều tra.
+Do not record `Authorization`, API keys, session cookies, or sensitive payment payloads in span attributes. Recording controlled internal IDs and dependency-type labels suffices for most investigations.
 
-Các field high-cardinality như `orderId` có thể nằm trong trace/log có phân quyền và retention; không đưa bừa vào **metric labels** gây bùng nổ cardinality.
+High-cardinality fields such as `orderId` can live in access-controlled traces/logs with retention policies; do not put them indiscriminately into **metric labels**, which causes cardinality explosion.
 
-### 19.4. Metrics hữu ích
+### 19.4. Useful Metrics
 
-- End-to-end latency p50/p95/p99 theo operation.
-- Deadline exceeded rate và tỷ lệ client cancellations.
-- Local queue wait p95/p99, in-flight, connection-pool saturation.
-- Downstream timeout rate **theo dependency và attempt number**.
+- End-to-end latency p50/p95/p99 by operation.
+- Deadline exceeded rate and client cancellation rate.
+- Local queue wait p95/p99, in-flight count, connection-pool saturation.
+- Downstream timeout rate **by dependency and attempt number**.
 - Retry attempts per business operation.
-- Thời gian còn lại khi bắt đầu critical dependency.
-- Tỷ lệ request không còn đủ budget và bị từ chối sớm.
-- Backoff thời gian thực tế so với budget.
-- Tỷ lệ operation cần reconciliation sau client timeout.
-- Tỷ lệ response bị trễ vì serialize/egress.
+- Remaining time when starting a critical dependency.
+- Rate of requests rejected early for insufficient budget.
+- Actual backoff duration relative to budget.
+- Rate of operations requiring reconciliation after client timeout.
+- Rate of responses delayed by serialization/egress.
 
-Chỉ biết “504 tăng” là chưa đủ: cần xác định tăng do **provider chậm**, **queue ở gateway**, **pool wait**, **retry storm**, hay **response không kịp gửi**.
+Knowing only that "504s increased" is not enough: you need to tell whether the rise came from a **slow provider**, **gateway queueing**, **pool wait**, a **retry storm**, or **slow response delivery**.
 
-## 20. Phân bổ deadline là quyết định bảo mật và quyền riêng tư nữa
+## 20. Deadline Allocation Is Also a Security and Privacy Decision
 
-Một caller có thể cố đặt timeout rất lớn để chiếm tài nguyên, hoặc đưa metadata không đáng tin vào header nội bộ.
+A caller may try to set a huge timeout to tie up resources, or inject untrusted metadata into internal headers.
 
-### 20.1. Giới hạn từ gateway và service
+### 20.1. Limits Enforced by Gateway and Services
 
-- Clamp deadline theo operation/tenant plan/nhóm quyền.
-- Không nhận absolute deadline xa trong tương lai từ caller không tin cậy.
-- Không cho deadline âm hoặc quá lớn trở thành **no timeout** do lỗi parse.
-- Kiểm tra hạn mức queue và concurrent requests.
-- Phân biệt request synchronous và background job đã được chấp nhận.
-- Loại bỏ header nội bộ do client tự giả mạo rồi tạo context đáng tin.
+- Clamp deadlines by operation/tenant plan/privilege group.
+- Never accept a far-future absolute deadline from an untrusted caller.
+- Never let a negative or huge deadline turn into **no timeout** due to parsing bugs.
+- Enforce queue limits and concurrent request quotas.
+- Distinguish synchronous requests from already-accepted background jobs.
+- Strip client-forged internal headers and build a trusted context instead.
 
-### 20.2. Deadline không được thay thế authorization
+### 20.2. Deadlines Must Never Replace Authorization
 
-Ngay cả khi parent deadline chỉ còn 50 ms, một request vẫn cần được **xác thực và phân quyền** trước thao tác nhạy cảm. Không bỏ qua kiểm tra quyền hoặc risk policy để “cứu latency”.
+Even when only 50 ms remain on the parent deadline, a request must still be **authenticated and authorized** before sensitive actions. Never skip permission checks or risk policies to "save latency."
 
-Nếu không đủ thời gian để xác minh quyền, lựa chọn an toàn thường là **không thực hiện thay đổi**, thay vì cho qua và hy vọng log lại sau.
+If there is not enough time to verify permissions, the safe choice is usually **not performing the mutation**, rather than letting it through and hoping to log it later.
 
-### 20.3. Không dùng metadata deadline để lộ cấu trúc nội bộ
+### 20.3. Do Not Leak Internal Structure Through Deadline Metadata
 
-Response public không cần nêu từng tên service hoặc nội dung nội bộ nhạy cảm như “risk DB timeout vì shard tenant cụ thể”. Có thể trả mã lỗi ổn định và request/operation ID cho hỗ trợ điều tra. Trace chi tiết nằm trong hệ thống có quyền truy cập phù hợp.
+Public responses do not need to expose individual service names or sensitive internal details like "risk DB timed out on specific tenant shard." Return a stable error code and a request/operation ID for investigation support. Detailed traces belong in systems with proper access control.
 
-## 21. Hợp đồng API nên mô tả gì về thời hạn?
+## 21. What Should an API Contract Describe About Time Limits?
 
-Một API contract đủ rõ nên trả lời:
+A sufficiently clear API contract should answer:
 
-1. **Deadline mặc định** nếu client không gửi thông tin.
-2. **Giới hạn tối đa/tối thiểu**, và cách server xử lý giá trị vượt mức.
-3. **Phạm vi thời gian đo**: từ gateway nhận headers, nhận đủ body, hay lúc handler bắt đầu?
-4. **Cách gửi yêu cầu deadline** nếu API cho phép caller cấu hình.
-5. **Behavior khi hết hạn trước side effect**.
-6. **Behavior khi hết hạn sau khi operation đã được chấp nhận/commit**.
-7. **Lỗi/status** mà client có thể nhận, với lưu ý timeout có thể khiến **không nhận response nào**.
-8. **Idempotency/retry** cho operation có tác dụng phụ.
-9. **Operation status endpoint** nếu cần xử lý kết quả bất định.
-10. **Mức cam kết quan sát**: timeout nội bộ, cancellation và tác động tới công việc nền.
+1. **Default deadline** if the client sends no timing information.
+2. **Minimum/maximum bounds**, and how the server handles out-of-range values.
+3. **Measurement scope**: from when the gateway receives headers, receives the full body, or when the handler starts?
+4. **How to send a deadline request** if the API allows callers to configure one.
+5. **Behavior on expiration before side effects**.
+6. **Behavior on expiration after the operation was accepted/committed**.
+7. **Errors/statuses** the client may receive, noting that a timeout may mean **receiving no response at all**.
+8. **Idempotency/retry rules** for operations with side effects.
+9. **Operation status endpoint** if indeterminate outcomes must be resolved.
+10. **Observability commitments**: internal timeouts, cancellation, and impact on background work.
 
-### 21.1. Ví dụ một bảng contract
+### 21.1. Example Contract Table
 
-| Hạng mục | Quy tắc minh họa |
+| Item | Illustrative Rule |
 | --- | --- |
 | Endpoint | `POST /v1/checkout-operations` |
-| Mode mặc định | Đồng bộ trong cửa sổ tối đa 2 giây nếu đủ budget |
-| Client budget | Có thể gửi custom `X-Request-Timeout-Ms` |
-| Max server budget | Clamp về tối đa 2.000 ms |
-| Minimum admission budget | Không khởi chạy Payment nếu không đủ thời gian dự kiến và reserve |
-| Safety margin | Chừa budget cho commit/serialization/response |
-| Idempotency | Yêu cầu key cho thao tác tạo payment |
-| Async fallback | Chỉ khi tạo operation resource bền vững |
-| Timeout trước execution | Báo lỗi theo contract, không ghi business effect |
-| Timeout sau khi đã gọi provider | Trả trạng thái khi có thể; nếu không, tra cứu/đối soát qua operation ID |
-| Cancellation | Child calls nhận tín hiệu cancel khi parent hết hạn, không bảo đảm rollback |
+| Default mode | Synchronous within up to a 2-second window if budget suffices |
+| Client budget | May send custom `X-Request-Timeout-Ms` |
+| Max server budget | Clamped to at most 2,000 ms |
+| Minimum admission budget | Do not start Payment if expected duration plus reserve is insufficient |
+| Safety margin | Reserve budget for commit/serialization/response |
+| Idempotency | Key required for payment creation |
+| Async fallback | Only when a durable operation resource is created |
+| Timeout before execution | Return contract error; record no business effect |
+| Timeout after calling provider | Return status when possible; otherwise look up/reconcile via operation ID |
+| Cancellation | Child calls receive cancel signal on parent expiry; rollback not guaranteed |
 
-Các con số là **ví dụ giáo dục**, không phải khuyến nghị production. `X-Request-Timeout-Ms` là **custom header**, phải document; không giả định mọi HTTP library tự đọc nó.
+These numbers are **educational examples**, not production recommendations. `X-Request-Timeout-Ms` is a **custom header** that must be documented; do not assume every HTTP library reads it automatically.
 
-### 21.2. Ví dụ caller yêu cầu deadline
+### 21.2. Example Caller Requesting a Deadline
 
 ~~~http
 POST /v1/checkout-operations HTTP/1.1
@@ -1135,39 +1135,39 @@ X-Request-Timeout-Ms: 1800
 }
 ~~~
 
-Gateway có thể:
+The gateway can:
 
-1. Xác thực và kiểm tra client policy.
-2. Parse `1800` ms, clamp nếu cần.
-3. Tạo **deadline context bắt đầu tại ranh giới đã công bố**.
-4. Chuyển context đáng tin xuống nội bộ.
-5. Chặn/hủy theo deadline nếu server chưa hoàn tất.
+1. Authenticate and check client policy.
+2. Parse `1800` ms and clamp if needed.
+3. Create a **deadline context starting at the published boundary**.
+4. Pass the trusted context internally downstream.
+5. Reject/cancel per deadline if the server has not finished.
 
-Nếu client muốn **thời hạn gửi nhận tổng cộng** chứ không chỉ thời gian server được phép xử lý, client vẫn cần một **local total timeout** riêng bao phủ kết nối, gửi body và đọc response.
+If the client wants a **total send-and-receive limit** rather than just server processing time, the client still needs its own **local total timeout** covering connect, body upload, and response read.
 
-### 21.3. Cấu hình timeout không phải lời hứa latency
+### 21.3. A Timeout Configuration Is Not a Latency Promise
 
-Quy tắc “server timeout sau 2 giây” không có nghĩa “mọi request luôn có response trong 2 giây”; mạng đứt, crash và gateway lỗi vẫn có thể xảy ra. **SLO** mới nói tới tỷ lệ phục vụ trong một khoảng quan sát, còn timeout là **ranh giới xử lý/chờ**.
+A rule saying "the server times out after 2 seconds" does not mean "every request always receives a response within 2 seconds"; network drops, crashes, and gateway failures can still happen. **SLOs** express service rates over an observation window, whereas a timeout is a **processing/waiting boundary**.
 
-Để tránh hiểu nhầm, tài liệu phải phân biệt **mục tiêu latency**, **giới hạn xử lý** và **độ bền nghiệp vụ sau khi client ngừng chờ**.
+To avoid misunderstandings, documentation must separate **latency targets**, **processing limits**, and **business durability after the client stops waiting**.
 
-## 22. Case study: checkout với deadline đồng bộ 2 giây
+## 22. Case Study: Checkout with a 2-Second Synchronous Deadline
 
-### 22.1. Yêu cầu
+### 22.1. Requirements
 
-Một Checkout API có:
+A Checkout API has:
 
-- Client mong kết quả đồng bộ trong khoảng **2.000 ms**.
-- Inventory bắt buộc.
-- Risk decision bắt buộc.
-- Payment có tác dụng phụ không nên retry bằng một operation ID mới.
-- Kết quả có thể truy xuất qua `GET /v1/checkout-operations/{operationId}`.
-- Request có `Idempotency-Key` và server lưu operation record bền vững.
-- Mọi dependency được cấp child deadline **không vượt deadline cha**.
+- Client expects a synchronous result within roughly **2,000 ms**.
+- Inventory is mandatory.
+- Risk decision is mandatory.
+- Payment has side effects and must not be retried under a new operation ID.
+- Results can be retrieved via `GET /v1/checkout-operations/{operationId}`.
+- Requests carry `Idempotency-Key` and the server stores a durable operation record.
+- Every dependency receives a child deadline **not exceeding the parent deadline**.
 
-### 22.2. Phân bổ thiết kế
+### 22.2. Design Allocation
 
-| Bước | Dự trù |
+| Step | Allocation |
 | --- | ---: |
 | Gateway + Auth | 120 ms |
 | Validation/internal logic | 80 ms |
@@ -1176,11 +1176,11 @@ Một Checkout API có:
 | Payment | 550 ms |
 | Commit + response | 200 ms |
 | Slack | 150 ms |
-| **Tổng** | **2.000 ms** |
+| **Total** | **2,000 ms** |
 
-Các giá trị chỉ tạo **điểm bắt đầu để đặt caps**. Runtime vẫn phải tính **remaining budget sau từng bước**.
+These values provide only a **starting point for setting caps**. Runtime must still compute the **remaining budget after each step**.
 
-### 22.3. Luồng A: thành công nhanh
+### 22.3. Flow A: Fast Success
 
 ~~~text
 Request accepted     T+0
@@ -1192,9 +1192,9 @@ Commit/response done T+1110
 Deadline             T+2000
 ~~~
 
-Server có thể trả `200 OK` hoặc status phù hợp với endpoint sau khi đã hoàn tất, kèm operation/payment ID. Không cần trì hoãn để sử dụng hết 890 ms còn lại.
+The server can return `200 OK` or the endpoint's appropriate status once finished, including the operation/payment ID. There is no need to delay just to consume the remaining 890 ms.
 
-### 22.4. Luồng B: không đủ budget trước khi gọi Payment
+### 22.4. Flow B: Insufficient Budget Before Calling Payment
 
 ~~~text
 Request accepted   T+0
@@ -1205,14 +1205,14 @@ Deadline           T+2000
 Available for Payment after 200ms reserve: 350ms
 ~~~
 
-Nếu theo policy **Payment cần tối thiểu 450 ms để bắt đầu an toàn**, server phải **không mở payment call đồng bộ**. Có thể:
+If policy states **Payment needs at least 450 ms to start safely**, the server must **not open a synchronous payment call**. It can:
 
-- Từ chối trước khi thực hiện Payment, hoàn/giải phóng reservation theo quy tắc.
-- Lưu một operation/job bền vững để worker tiếp tục, trả 202 nếu còn kịp gửi và API hỗ trợ.
+- Reject before executing Payment, refunding/releasing the inventory reservation per rules.
+- Persist a durable operation/job for a worker to continue, returning 202 if there is still time to send it and the API supports it.
 
-Nếu Inventory đã giữ hàng, không thể nói **“toàn bộ checkout không có side effect”**. Cần mô tả trạng thái reservation và kế hoạch release/expiration. Deadline không tự xóa hành động đã làm.
+If Inventory already held stock, you cannot claim **"the entire checkout had no side effects."** You must describe the reservation state and its release/expiration plan. A deadline does not erase actions already taken.
 
-### 22.5. Luồng C: Payment đã commit nhưng response mất
+### 22.5. Flow C: Payment Committed but Response Lost
 
 ~~~text
 Checkout -> Payment: create charge (idempotency K)
@@ -1222,29 +1222,29 @@ Payment -> Checkout: response lost
 Checkout -> Client: timeout / connection closed
 ~~~
 
-Trạng thái checkout là **unknown/pending reconciliation**, không phải `payment_failed` chắc chắn. Server cần:
+The checkout state is **unknown/pending reconciliation**, not definitely `payment_failed`. The server must:
 
-- Lưu operation ID và provider request ID.
-- Tra cứu trạng thái có thẩm quyền từ PSP.
-- Không retry tạo charge bằng key/reference mới.
-- Cập nhật operation và audit/outbox khi đã xác minh.
-- Cho client tra cứu bằng endpoint đã được phân quyền.
+- Record the operation ID and provider request ID.
+- Query authoritative status from the PSP.
+- Never retry creating a charge with a new key/reference.
+- Update the operation and audit/outbox once verified.
+- Allow the client to query via an authorized endpoint.
 
-### 22.6. Luồng D: client chủ động đóng kết nối
+### 22.6. Flow D: Client Actively Closes the Connection
 
-Mobile app chuyển sang background và hủy request trước deadline. Checkout Service nên:
+A mobile app moves to the background and cancels the request before the deadline. Checkout Service should:
 
-1. Nhận cancellation signal nếu platform hỗ trợ.
-2. Dừng các bước **chưa khởi chạy** không còn cần thiết.
-3. Hủy child read-only calls khi phù hợp.
-4. Không tự rollback nghiệp vụ đã commit.
-5. Nếu operation đã được lưu để chạy nền, cập nhật trạng thái theo policy.
+1. Receive the cancellation signal if the platform supports it.
+2. Stop **not-yet-started** steps that are no longer needed.
+3. Cancel read-only child calls when appropriate.
+4. Not automatically roll back already-committed business actions.
+5. If an operation was already persisted for background execution, update its state according to policy.
 
-**Client cancelled** là một sự kiện khác **server deadline exceeded**, nên metrics và tracing cần phân biệt.
+**Client cancelled** is a distinct event from **server deadline exceeded**, so metrics and tracing must keep them separate.
 
-## 23. Pseudocode: propagation và điều hành deadline
+## 23. Pseudocode: Propagating and Enforcing Deadlines
 
-Ví dụ kiến trúc ở tầng Checkout:
+Architectural example at the Checkout layer:
 
 ~~~text
 handleCheckout(httpRequest):
@@ -1258,8 +1258,8 @@ handleCheckout(httpRequest):
         maxAllowedBudgetForCaller(caller)
     )
 
-    # Trong thực tế, mốc bắt đầu deadline được thiết lập tại boundary
-    # đã công bố, có thể sớm hơn thời điểm handler chạy.
+    # In practice, the deadline start point is established at the published
+    # boundary, which may be earlier than when the handler runs.
     context = trustedDeadlineContext(httpRequest, effectiveBudget)
 
     operation = claimIdempotentOperation(
@@ -1297,16 +1297,16 @@ handleCheckout(httpRequest):
     return successBeforeDeadlineIfPossible()
 ~~~
 
-**Pseudocode chỉ mô tả luồng thiết kế**, không phải code production hoàn chỉnh. Đặc biệt:
+**Pseudocode illustrates only the design flow**, not complete production code. Specifically:
 
-- Deadline nên được tạo **ở ingress boundary**, không đợi sau auth nếu policy tính cả auth.
-- Các biến `requiredRemainingBudget` cần được tính từ **remaining time thực tế**, không phải hằng số không đổi.
-- Operation/idempotency claim và commit cần **atomicity/durability** phù hợp.
-- Nhánh từ chối sau Inventory phải xử lý **reservation đã tạo**.
-- Payment provider có thể commit dù local call timeout.
-- Response gửi qua network không có bảo đảm luôn tới client; API vẫn cần status lookup.
+- The deadline should be created **at the ingress boundary**, rather than waiting until after auth if policy includes auth.
+- `requiredRemainingBudget` variables should be computed from **actual remaining time**, not fixed constants.
+- Operation/idempotency claim and commit require appropriate **atomicity/durability**.
+- The rejection branch after Inventory must handle the **already-created reservation**.
+- The payment provider may commit even if the local call times out.
+- Sending a response over the network carries no guarantee of reaching the client; the API still needs status lookup.
 
-### 23.1. Quy tắc quan trọng cho child context
+### 23.1. Crucial Rule for Child Contexts
 
 ~~~text
 childDeadline = min(
@@ -1316,13 +1316,13 @@ childDeadline = min(
 )
 ~~~
 
-Nếu child deadline tính ra đã hết, **không bắt đầu call**. Đảm bảo server không chuyển lỗi “deadline=0” thành “wait forever”.
+If the computed child deadline has already expired, **do not start the call**. Ensure the server never turns a "deadline=0" edge case into "wait forever."
 
-## 24. Khi nào nên đổi sang bất đồng bộ?
+## 24. When Should You Switch to Asynchronous Processing?
 
-Một workflow kéo dài 30 giây hoặc phụ thuộc đối tác có latency biến động mạnh không nên cố giả vờ hoàn thành trong 2 giây bằng cách tăng timeout ở từng hop.
+A 30-second workflow or one depending on partners with highly variable latency should not pretend to finish in 2 seconds by raising timeouts at every hop.
 
-Có thể thiết kế:
+You can design:
 
 ~~~http
 POST /v1/checkout-operations HTTP/1.1
@@ -1339,7 +1339,7 @@ Content-Type: application/json
 {"operationId":"OP-81","state":"queued"}
 ~~~
 
-Sau đó:
+Followed later by:
 
 ~~~http
 GET /v1/checkout-operations/OP-81 HTTP/1.1
@@ -1356,43 +1356,43 @@ Content-Type: application/json
 }
 ~~~
 
-### 24.1. Hai loại deadline khác nhau
+### 24.1. Two Different Kinds of Deadlines
 
-| Deadline | Phạm vi |
+| Deadline | Scope |
 | --- | --- |
-| **HTTP acceptance deadline** | Thời gian client chờ **tạo/tiếp nhận operation** |
-| **Background operation deadline** | Thời hạn worker phải hoàn tất hoặc chuyển sang trạng thái kết thúc/đối soát theo workflow |
+| **HTTP acceptance deadline** | Time the client waits for **operation creation/acceptance** |
+| **Background operation deadline** | Deadline by which the worker must finish or transition to a terminal/reconciliation state per workflow |
 
-Background operation **không được nhận vô hạn thời gian chỉ vì HTTP request đã trả 202**. Nó cần TTL, retry budgets, lease, queue limits, status endpoint và chính sách bù trừ/hủy riêng.
+A background operation **must not receive infinite time just because the HTTP request returned 202**. It needs its own TTL, retry budgets, leases, queue limits, status endpoint, and compensation/cancellation policy.
 
-### 24.2. Chỉ trả 202 khi đã thật sự chấp nhận
+### 24.2. Return 202 Only When Truly Accepted
 
-Không nên trả:
+Do not return:
 
 ~~~http
 HTTP/1.1 202 Accepted
 ~~~
 
-rồi chỉ giữ job **trong memory** mà không có cơ chế persistence phù hợp, khiến restart làm mất công việc nhưng client tin rằng nó đã được nhận.
+and then keep the job **only in memory** without proper persistence, causing a restart to lose the work while the client believes it was accepted.
 
-Định nghĩa contract phải làm rõ: **đã lưu durable operation**, **đã enqueue**, hay chỉ **đang kiểm tra**? Nếu 202 chỉ xác nhận accepted, hệ thống cần trạng thái và cách đối soát phù hợp với cam kết.
+The contract must clarify: is it a **durably stored operation**, **already enqueued**, or only **under check**? If 202 only confirms acceptance, the system needs status and reconciliation semantics matching that promise.
 
-### 24.3. Cancel background job khác cancel HTTP request
+### 24.3. Cancelling a Background Job Differs from Cancelling an HTTP Request
 
-Người dùng đóng trình duyệt không mặc nhiên muốn **hủy checkout operation** đã chấp nhận. Nếu hỗ trợ hủy, API cần endpoint hoặc command riêng với:
+A user closing the browser does not inherently mean they want to **cancel an accepted checkout operation**. If cancellation is supported, the API needs a dedicated endpoint or command specifying:
 
-- Quyền và trạng thái cho phép cancel.
-- Phạm vi bước có thể dừng.
-- Cách xử lý payment/reservation đã commit.
-- Kết quả cancel cuối và các tác vụ compensation.
+- Permissions and states in which cancel is allowed.
+- Scope of steps that can still be stopped.
+- How committed payments/reservations are handled.
+- Final cancellation outcome and compensation tasks.
 
-## 25. Khi consumer có deadline ngắn hơn server
+## 25. When the Consumer Has a Shorter Deadline Than the Server
 
-Giả sử Gateway có max timeout **5 giây**, nhưng Mobile Client chỉ cho total request **1,5 giây**. Nếu không lan truyền deadline của client, Gateway có thể chờ 5 giây dù client đã bỏ đi.
+Suppose the Gateway has a max timeout of **5 seconds**, while the Mobile Client allows only **1.5 seconds** total for the request. Without propagating the client's deadline, the Gateway may wait 5 seconds even after the client has walked away.
 
-### 25.1. Ai quyết định deadline hiệu lực?
+### 25.1. Who Determines the Effective Deadline?
 
-Một mô hình:
+One model:
 
 ~~~text
 effectiveDeadline = earliestOf(
@@ -1402,64 +1402,64 @@ effectiveDeadline = earliestOf(
 )
 ~~~
 
-Với một số client/browser, server không thể biết chính xác total timeout mà client tự đặt nếu client không truyền thông tin hoặc kết nối chưa đóng. Vì vậy **không thể hứa server luôn biết deadline thực của client**.
+With some clients/browsers, the server cannot know the exact total timeout the client configured locally if the client does not transmit it or the connection has not closed yet. Thus **you cannot promise the server will always know the client's true deadline**.
 
-### 25.2. Network margin giữa service và caller
+### 25.2. Network Margin Between Service and Caller
 
-Nếu deadline client là 1.500 ms, server trả response ở 1.490 ms chưa chắc client nhận đủ response trước hạn. Phải xét:
+If the client deadline is 1,500 ms, a server returning a response at 1,490 ms may not get the full response to the client before expiry. You must account for:
 
-- Network round-trip và jitter.
+- Network round-trip and jitter.
 - Gateway buffering.
 - Response serialization/transfer.
-- Client parsing và xử lý sau khi nhận.
+- Client parsing and post-receipt processing.
 
-Nên đặt **server-side effective deadline sớm hơn thời hạn caller** một khoảng margin phù hợp với SLO và đặc tính network. Margin phải được đo, không chọn tuỳ ý.
+Set the **server-side effective deadline earlier than the caller's deadline** by a margin suited to the SLO and network characteristics. The margin should be measured, not picked arbitrarily.
 
-### 25.3. Không đồng nhất “server nhanh” với “user nhận kịp”
+### 25.3. Do Not Equate "Fast Server" with "User Received It on Time"
 
-Server latency 900 ms nhưng client mất thêm 700 ms qua mạng yếu có thể vượt UX deadline 1.500 ms. Client-observed latency và server-measured latency cần được đo riêng.
+Server latency of 900 ms plus an extra 700 ms for the client over a weak network can still breach a 1,500 ms UX deadline. Client-observed latency and server-measured latency must be measured separately.
 
-## 26. Kiểm thử deadline xuyên nhiều hop
+## 26. Testing Deadlines Across Multiple Hops
 
-Không đủ nếu từng service có unit test “timeout=500ms trả lỗi”. Cần kiểm thử **toàn chuỗi** trong điều kiện lỗi và đồng thời.
+Having a unit test in each service saying "timeout=500ms returns an error" is not enough. You must test **the entire chain** under failure and concurrency conditions.
 
-### 26.1. Ma trận kiểm thử
+### 26.1. Test Matrix
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Cả chuỗi hoàn tất nhanh | Trả response trước deadline, không chờ sử dụng hết budget |
-| Inventory tiêu tốn 90% ngân sách | Risk/Payment không tự nhận full timeout mặc định |
-| Remaining budget nhỏ hơn response reserve | Không gọi dependency mới |
-| Request chờ lâu ở gateway queue | Budget đã tiêu tốn được trừ trước application handler |
-| Chờ connection pool | Whole-call timeout bao phủ pool wait |
-| DNS/TLS chậm | Không vượt parent deadline chỉ vì phase timeout riêng |
-| Fan-out ba nhánh song song | Join theo all-of/quorum/fallback đã công bố |
-| Một nhánh fan-out treo | Parent không đợi vô hạn; child được cancel nếu phù hợp |
-| Nhánh optional bị timeout | Fallback đúng schema; không bỏ qua bước bảo mật bắt buộc |
-| Retry hai lần có backoff | Tổng attempts + backoff không vượt budget |
-| Gateway, service, HTTP client cùng tự retry | Không tạo retry amplification ngoài policy |
-| Payment timeout sau downstream commit | Trạng thái unknown/reconciliation, không double charge |
-| Client cancel giữa gRPC call | Tín hiệu lan truyền; không tuyên bố rollback đã xảy ra |
-| Absolute deadline với clock skew | Tính remaining hợp lý, không cho budget tăng vô hạn |
-| Relative timeout qua nhiều hop | Trừ thời gian đã qua, không reset tại mỗi hop |
-| Client gửi deadline quá lớn | Clamp/reject theo tenant/API max |
-| Client giả mạo internal deadline header | Gateway loại bỏ/ghi đè bằng trusted context |
-| Deadline bằng 0/âm/overflow | Không vô tình trở thành “no timeout” |
-| Request gửi body chậm | Body receive có giới hạn; không bỏ qua ingress deadline |
-| Streaming response nhiều chunk | Phân biệt idle timeout và total deadline |
-| Request không đủ budget trước side effect | Fail fast hoặc tạo async operation đúng contract |
-| 202 khi job không được lưu | Test phải phát hiện và từ chối cam kết accepted sai |
-| 504 từ gateway sau backend commit | Client không coi là failure without effect |
-| Idempotency key dùng lại sau timeout | Cùng operation, không thêm business effect |
-| Circuit breaker mở | Từ chối nhanh, metrics/response phù hợp |
-| Bulkhead đầy | Không chiếm toàn bộ threads và queue |
-| Hedged GET | Không tạo tác dụng nghiệp vụ, tải tăng trong giới hạn |
-| Hệ thống restart giữa queue/call | Deadline, operation state và recovery còn nhất quán |
-| Hai tenant khác nhau | Quota/deadline không bị caller khác vượt quyền |
+| Whole chain finishes fast | Response returned before deadline without waiting to exhaust budget |
+| Inventory consumes 90% of budget | Risk/Payment do not automatically receive full default timeouts |
+| Remaining budget smaller than response reserve | No new dependency call is made |
+| Request waits long in gateway queue | Spent budget is subtracted before application handler |
+| Waiting for connection pool | Whole-call timeout covers pool wait |
+| Slow DNS/TLS | Parent deadline is not exceeded by separate phase timeouts |
+| Three-branch parallel fan-out | Join obeys published all-of/quorum/fallback rules |
+| One fan-out branch hangs | Parent does not wait forever; child is cancelled where appropriate |
+| Optional branch times out | Fallback matches schema; mandatory security steps are never skipped |
+| Two retries with backoff | Total attempts + backoff do not exceed budget |
+| Gateway, service, HTTP client each retry | No uncoordinated retry amplification beyond policy |
+| Payment times out after downstream commit | State becomes unknown/reconciliation, no double charge |
+| Client cancels mid-gRPC call | Signal propagates; rollback is not falsely claimed |
+| Absolute deadline with clock skew | Remaining time calculated sensibly, budget never grows infinitely |
+| Relative timeout across hops | Elapsed time subtracted, not reset at each hop |
+| Client sends oversized deadline | Clamped/rejected per tenant/API max |
+| Client spoofs internal deadline header | Gateway strips/overwrites with trusted context |
+| Zero/negative/overflow deadline | Never silently becomes "no timeout" |
+| Request sends body slowly | Body receive is bounded; ingress deadline is respected |
+| Multi-chunk streaming response | Distinguishes idle timeout from total deadline |
+| Insufficient budget before side effects | Fails fast or creates async operation per contract |
+| 202 when job is not persisted | Test catches and rejects false acceptance guarantee |
+| 504 from gateway after backend commit | Client does not treat as failure without side effect |
+| Idempotency key reused after timeout | Same operation, no duplicate business effect |
+| Circuit breaker open | Fast rejection, appropriate metrics/responses |
+| Bulkhead full | Does not exhaust all threads and queues |
+| Hedged GET | No business side effect, load increase stays bounded |
+| System restarts mid-queue/call | Deadlines, operation state, and recovery remain consistent |
+| Two different tenants | Quotas/deadlines cannot be bypassed by another caller |
 
-### 26.2. Kiểm thử lỗi mạng sau commit
+### 26.2. Testing Network Failure After Commit
 
-Một test tích hợp quan trọng:
+An important integration test:
 
 ~~~text
 given a checkout with idempotency key K
@@ -1477,184 +1477,184 @@ then:
     downstream call never exceeds effective child deadline
 ~~~
 
-Đây là **pseudocode tiêu chí**, không phải mô phỏng mạng bằng command. Cần test ở môi trường an toàn, dùng payment sandbox/giả lập; không cố tạo charge thật để thử timeout.
+This is **criteria pseudocode**, not a command-line network simulation. Test in a safe environment using a payment sandbox/simulator; never try to trigger real charges to test timeouts.
 
-### 26.3. Kiểm thử thời gian với độ trễ nhân tạo
+### 26.3. Time Testing with Artificial Delays
 
-Ví dụ mock Inventory trì hoãn 800 ms, Risk 300 ms và Payment 450 ms. Bài test phải:
+For example, mock Inventory delayed 800 ms, Risk 300 ms, and Payment 450 ms. The test must:
 
-- Kiểm tra **deadline cha 1.500 ms** có được áp dụng không.
-- Xác nhận Checkout có thể **ngừng trước khi mở Payment** nếu reserve không đủ.
-- Đo số lần call thực tế, không chỉ response status.
-- Xác minh không còn child requests không cần thiết sau parent cancellation.
-- Phân biệt teardown/cleanup hợp lệ với thực thi nghiệp vụ mới sau deadline.
+- Verify whether the **1,500 ms parent deadline** is enforced.
+- Confirm Checkout can **stop before opening Payment** if the reserve is insufficient.
+- Count actual calls made, not just check the response status.
+- Verify no unnecessary child requests continue after parent cancellation.
+- Distinguish valid teardown/cleanup from launching new business execution after the deadline.
 
-Không viết test chỉ dựa vào `sleep(1500)` rồi so sánh một timestamp duy nhất; các test thời gian dễ bị flakiness do scheduler/CI. Nên dùng fake clock/injected time source khi phù hợp, kết hợp integration test với ngưỡng có margin.
+Do not write tests relying purely on `sleep(1500)` and comparing a single timestamp; timing tests easily become flaky due to schedulers/CI. Use fake clocks/injected time sources where appropriate, paired with integration tests using toleranced thresholds.
 
-### 26.4. Kiểm thử SLO và tail latency
+### 26.4. Testing SLOs and Tail Latency
 
-Chạy tải với:
+Run load tests observing:
 
-- p95/p99 latency của từng dependency và toàn tuyến.
-- Connection pool gần saturation.
-- Tỷ lệ lỗi 429/503/504 thay đổi.
-- Retry có/không jitter.
-- Fan-out và queue depth khác nhau.
-- Thời gian serialize response lớn.
+- p95/p99 latency of each dependency and end-to-end.
+- Connection pools near saturation.
+- Varying 429/503/504 error rates.
+- Retries with and without jitter.
+- Different fan-out counts and queue depths.
+- Serialization time for large responses.
 
-Đánh giá **tỷ lệ request đúng hạn và tỷ lệ business operation nhất quán**, không chỉ thông số trung bình.
+Evaluate **on-time request rate and consistent business operation rate**, not just averages.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt timeout 2 giây ở mọi hop | Chuỗi N hop có thể chờ nhiều lần 2 giây | Truyền deadline còn lại |
-| Chỉ đo thời gian trong handler | Queue/connection wait bị bỏ qua | Tính từ ingress boundary đã công bố |
-| Không chừa thời gian trả response | Dependency xong nhưng client không nhận kịp | Reserve cho commit/serialization/egress |
-| Dùng read timeout làm total timeout | Stream/slow reads kéo dài vô hạn | Whole-call deadline bao phủ toàn bộ |
-| Retry từng hop độc lập | Retry amplification và quá tải | Một chiến lược retry theo budget |
-| Retry POST payment sau timeout với key mới | Double charge | Operation ID/idempotency và đối soát |
-| Coi 504 là chưa commit | Ghi lặp dữ liệu hoặc thanh toán | Tra cứu nguồn có thẩm quyền |
-| Hết deadline là tự rollback | Business side effects vẫn tồn tại | Coi cancellation là cooperative signal |
-| Gửi wall-clock deadline mà không xét skew | Tính budget sai | Monotonic local timer + cơ chế propagation phù hợp |
-| Chuyển monotonic timestamp sang host khác | Đồng hồ khác gốc nên deadline vô nghĩa | Gửi duration hoặc absolute timestamp có quy tắc |
-| Nhận timeout 1 giờ từ caller công khai | Chiếm thread/connection, DoS | Clamp theo policy và tenant |
-| Dùng zero timeout mà library hiểu vô hạn | Request treo | Reject khi budget hết, test config |
-| Bỏ qua risk/auth để kịp hạn | Lỗ hổng bảo mật/nghiệp vụ | Fail closed hoặc workflow được phép |
-| 202 nhưng chỉ giữ job trong RAM | Mất operation khi restart | Durable operation acceptance |
-| Không cancel child đọc dữ liệu sau client disconnect | Lãng phí CPU/network | Propagate cancellation theo policy |
-| Chỉ đo p50 | Lỗi p99 và timeout bị bỏ qua | End-to-end p95/p99 + tracing |
-| Cộng p99 mọi hop rồi gọi đó là p99 toàn tuyến | Phân tích sai phân phối | Đo thực tế và correlation |
-| Fan-out mà không giới hạn số nhánh | Tăng tải và tail latency | Concurrency/parallelism caps |
-| Dùng hedging cho write không idempotent | Nhân đôi side effect | Chỉ hedging khi có bảo đảm an toàn |
-| Xử lý deadline như chi tiết cấu hình nội bộ | Consumer không biết cách retry hoặc tra cứu | Công bố contract và operation status |
+| Setting a 2-second timeout at every hop | An N-hop chain can wait multiples of 2 seconds | Propagate remaining deadline |
+| Measuring time only inside the handler | Queue/connection wait is ignored | Measure from the published ingress boundary |
+| Leaving no time to return the response | Dependency finishes but client never gets reply | Reserve time for commit/serialization/egress |
+| Using read timeout as total timeout | Streams/slow reads stretch indefinitely | Whole-call deadline covering everything |
+| Retrying independently at each hop | Retry amplification and overload | One budget-aware retry strategy |
+| Retrying payment POST after timeout with a new key | Double charge | Operation ID/idempotency and reconciliation |
+| Treating 504 as uncommitted | Duplicate writes or payments | Query authoritative source |
+| Assuming deadline expiry auto-rolls back | Business side effects remain | Treat cancellation as a cooperative signal |
+| Sending wall-clock deadlines ignoring skew | Wrong budget calculation | Monotonic local timer + suitable propagation |
+| Sending monotonic timestamps across hosts | Clocks have different epochs so deadline is meaningless | Send duration or well-governed absolute timestamp |
+| Accepting 1-hour timeout from public caller | Ties up threads/connections, DoS | Clamp by policy and tenant |
+| Using zero timeout that library treats as infinite | Hung requests | Reject when budget expires; test config |
+| Skipping risk/auth to make the deadline | Security/business vulnerability | Fail closed or use permitted workflow |
+| Returning 202 while keeping job only in RAM | Operations lost on restart | Durable operation acceptance |
+| Not cancelling read-only child calls after client disconnect | Wasted CPU/network | Propagate cancellation per policy |
+| Measuring only p50 | p99 failures and timeouts go unnoticed | End-to-end p95/p99 + tracing |
+| Adding every hop's p99 and calling it end-to-end p99 | Misleading distribution analysis | Measure actuals and correlation |
+| Fan-out with unbounded branch count | Higher load and tail latency | Concurrency/parallelism caps |
+| Using hedging for non-idempotent writes | Duplicated side effects | Hedge only with safety guarantees |
+| Treating deadlines as internal config details | Consumers do not know how to retry or query | Publish contract and operation status |
 
-## 28. Bài tập tình huống có hướng dẫn
+## 28. Guided Scenario Exercises
 
-### Bài 1 — Cộng các timeout
+### Exercise 1 — Adding Timeouts
 
-Client chờ tối đa 1.800 ms. Gateway gọi ba service tuần tự, mỗi service có timeout 1.000 ms. Cấu hình này bảo đảm end-to-end không quá 1.800 ms không?
+A client waits at most 1,800 ms. The gateway calls three services sequentially, each configured with a 1,000 ms timeout. Does this configuration guarantee end-to-end latency stays within 1,800 ms?
 
-**Gợi ý:** Không. Ba call có thể tiêu tốn tới 3.000 ms chưa tính overhead; phải truyền deadline 1.800 ms, cấp child timeout theo remaining budget và reserve.
+**Hint:** No. Three calls can take up to 3,000 ms before counting overhead; propagate the 1,800 ms deadline and assign child timeouts based on remaining budget and reserve.
 
-### Bài 2 — Ngân sách sau queue
+### Exercise 2 — Budget After Queueing
 
-Deadline 1.200 ms, request chờ queue 400 ms và auth 100 ms. Còn bao nhiêu thời gian trước các bước khác?
+Deadline is 1,200 ms; the request waits 400 ms in a queue and spends 100 ms in auth. How much time remains before the remaining steps?
 
-**Gợi ý:** `1.200 - 400 - 100 = 700 ms`, chưa trừ response reserve và các bước bắt buộc tiếp theo.
+**Hint:** `1,200 - 400 - 100 = 700 ms`, before subtracting the response reserve and mandatory subsequent steps.
 
-### Bài 3 — Cần cộng hay lấy max?
+### Exercise 3 — Add or Take the Max?
 
-Ba API độc lập chạy song song mất lần lượt 250, 400, 300 ms, chưa tính join. Thời gian fan-out là 950 ms hay khoảng 400 ms?
+Three independent APIs run in parallel and take 250, 400, and 300 ms respectively, excluding join. Is the fan-out duration 950 ms or around 400 ms?
 
-**Gợi ý:** Khoảng **400 ms** cộng join overhead nếu thật sự chạy đồng thời và cần cả ba; tổng tiêu thụ tài nguyên vẫn gồm cả ba call.
+**Hint:** Around **400 ms** plus join overhead if they truly execute concurrently and all three are needed; total resource usage still spans all three calls.
 
-### Bài 4 — Còn 200 ms, Payment cần 500 ms
+### Exercise 4 — 200 ms Left, Payment Needs 500 ms
 
-Checkout còn 200 ms trước deadline, nhưng Payment là bước không thể hủy chắc chắn. Có nên gọi Payment với timeout 500 ms để “cố thử” không?
+Checkout has 200 ms left before its deadline, while Payment is a step that cannot be safely cancelled. Should you call Payment with a 500 ms timeout just to "give it a try"?
 
-**Gợi ý:** Không. Kiểm tra budget trước side effect; từ chối an toàn hoặc chuyển sang async operation bền vững theo contract.
+**Hint:** No. Check budget before side effects; reject safely or switch to a durable async operation per contract.
 
-### Bài 5 — Retry có vượt budget?
+### Exercise 5 — Will the Retry Fit the Budget?
 
-Còn 700 ms. Attempt 1 timeout 450 ms, backoff 200 ms, attempt 2 định dùng 450 ms. Có kịp không?
+700 ms remain. Attempt 1 times out at 450 ms, backoff is 200 ms, and attempt 2 plans to use 450 ms. Will it finish on time?
 
-**Gợi ý:** Không; trước attempt 2 chỉ còn **50 ms** (chưa tính overhead/reserve). Nên bỏ attempt 2 hoặc chọn phương án an toàn.
+**Hint:** No; before attempt 2 only **50 ms** remain (even before overhead/reserve). Drop attempt 2 or take a safe alternative.
 
-### Bài 6 — HTTP 504
+### Exercise 6 — HTTP 504
 
-Gateway trả 504 sau khi Payment API đã gửi lệnh tới provider. Có thể bảo đảm “chưa thu tiền” không?
+Gateway returns 504 after Payment API already sent the instruction to the provider. Can you guarantee "no money was charged"?
 
-**Gợi ý:** Không. 504 là gateway không nhận response kịp; cần tra cứu provider/operation ID và idempotency.
+**Hint:** No. 504 means the gateway did not receive a timely response; query the provider/operation ID and rely on idempotency.
 
-### Bài 7 — 408 và 504
+### Exercise 7 — 408 and 504
 
-Client gửi body chậm tới server và bị timeout; một tình huống khác gateway đợi upstream quá lâu. Có nên dùng chung 408 cho cả hai?
+A client sends a request body slowly to the server and times out; in another case, the gateway waits too long for an upstream service. Should 408 be used for both?
 
-**Gợi ý:** Không. 408 thường liên quan server chờ nhận request; 504 là gateway chờ upstream. API application có thể định nghĩa lỗi riêng theo bối cảnh.
+**Hint:** No. 408 normally relates to the server waiting to receive the request; 504 is the gateway waiting for an upstream. The application API may define context-specific errors.
 
-### Bài 8 — Cắt risk call
+### Exercise 8 — Cutting Out the Risk Call
 
-Risk API bị chậm. Developer đề xuất bỏ qua risk check để kịp checkout deadline. Có hợp lý không?
+Risk API is slow. A developer proposes skipping the risk check to meet the checkout deadline. Is that reasonable?
 
-**Gợi ý:** Chỉ nếu hợp đồng nghiệp vụ và chính sách an toàn **cho phép một mode như review/pending**. Không tự động bỏ qua kiểm tra bắt buộc.
+**Hint:** Only if the business contract and security policy **permit a mode such as review/pending**. Never automatically skip mandatory checks.
 
-### Bài 9 — HTTP header không chuẩn
+### Exercise 9 — Non-Standard HTTP Header
 
-Một service nhận `X-Request-Deadline` và cho rằng mọi client HTTP đều hiểu header này. Điều gì sai?
+A service reads `X-Request-Deadline` and assumes every HTTP client understands this header. What is wrong?
 
-**Gợi ý:** Đây là custom convention, cần tài liệu hóa, proxy/SDK propagation và kiểm tra format/trust/clamping. Không có header deadline chung được mọi HTTP implementation tự hiểu.
+**Hint:** It is a custom convention requiring documentation, proxy/SDK propagation, and format/trust/clamping checks. There is no universal deadline header understood automatically by all HTTP implementations.
 
-### Bài 10 — Clock skew
+### Exercise 10 — Clock Skew
 
-Service A đặt deadline tuyệt đối, service B có đồng hồ nhanh hơn 150 ms. Điều gì có thể xảy ra?
+Service A sets an absolute deadline; Service B's clock is 150 ms fast. What can happen?
 
-**Gợi ý:** B có thể tính remaining budget ngắn hơn thực tế; nếu đồng hồ chậm, budget có thể bị kéo dài. Cần xử lý skew và dùng monotonic local timing.
+**Hint:** B may calculate a shorter remaining budget than reality; if its clock were slow, the budget could be stretched. Handle skew and use monotonic local timing.
 
-### Bài 11 — gRPC cancellation
+### Exercise 11 — gRPC Cancellation
 
-Client nhận `DEADLINE_EXCEEDED` cho RPC ghi dữ liệu. Có thể khẳng định DB transaction đã rollback không?
+A client receives `DEADLINE_EXCEEDED` for a write RPC. Can it assert the DB transaction rolled back?
 
-**Gợi ý:** Không. Server có thể đã commit; cancellation không tự rollback. Cần tra cứu operation state hoặc idempotency.
+**Hint:** No. The server may have committed; cancellation does not auto-rollback. Query operation state or rely on idempotency.
 
-### Bài 12 — Fan-out tail latency
+### Exercise 12 — Fan-Out Tail Latency
 
-Một request yêu cầu 10 dependency độc lập đều đáp ứng trong hạn; xác suất từng dependency là 99%. Xác suất lý tưởng tất cả đáp ứng là bao nhiêu?
+A request requires 10 independent dependencies all to respond within the deadline; each dependency has a 99% probability of doing so. What is the ideal probability that all respond on time?
 
-**Gợi ý:** `0.99^10 ≈ 90.44%` dưới giả định độc lập. Cần cân nhắc giảm số nhánh bắt buộc, cache, bulkhead và đo thực tế.
+**Hint:** `0.99^10 ≈ 90.44%` under the independence assumption. Consider reducing mandatory branches, caching, bulkheads, and measuring real behavior.
 
-### Bài 13 — Hai mốc deadline với job nền
+### Exercise 13 — Two Deadlines with a Background Job
 
-Server trả 202 sau khi lưu job. Có thể coi job được chạy vô thời hạn vì HTTP response đã kết thúc không?
+The server returns 202 after persisting a job. Can the job run indefinitely since the HTTP response has ended?
 
-**Gợi ý:** Không. Background job cần deadline/TTL/retry/lease/status và chính sách kết thúc riêng.
+**Hint:** No. Background jobs need their own deadline/TTL/retry/lease/status and termination policy.
 
-### Bài 14 — Response reserve
+### Exercise 14 — Response Reserve
 
-Dependency hoàn tất ở T+1.950 ms của deadline 2.000 ms, còn phải serialize JSON và trả qua gateway mất khoảng 100 ms. Hệ thống có đáp ứng deadline không?
+A dependency finishes at T+1,950 ms of a 2,000 ms deadline, and serializing JSON plus returning through the gateway takes roughly 100 ms. Will the system meet the deadline?
 
-**Gợi ý:** Không nếu thời gian còn lại chỉ 50 ms. Cần dành response reserve từ sớm, không để dependency chiếm hết budget.
+**Hint:** No, since only 50 ms remain. Reserve response time upfront so dependencies cannot consume the whole budget.
 
-### Bài 15 — Ứng dụng nhận context đã hết hạn
+### Exercise 15 — Application Receives an Expired Context
 
-Server nhận một deadline context mà remaining budget bằng 0. Có nên truyền `timeoutMs=0` xuống thư viện HTTP mà chưa biết semantics?
+A server receives a deadline context whose remaining budget is 0. Should it pass `timeoutMs=0` down to an HTTP library without checking semantics?
 
-**Gợi ý:** Không. Một số library dùng 0 để chỉ “no timeout”. Hãy từ chối/hủy trước khi gọi và kiểm thử behavior cấu hình.
+**Hint:** No. Some libraries use 0 to mean "no timeout." Reject/cancel before calling and test configuration behavior.
 
-### Bài 16 — Circuit breaker và kết quả payment
+### Exercise 16 — Circuit Breaker and Payment Outcome
 
-Breaker Payment đang mở nên Checkout không gọi provider. Có thể đánh dấu checkout “đã thanh toán” để trả 200 nhanh không?
+The Payment breaker is open so Checkout does not call the provider. Can Checkout mark the order "paid" to return 200 quickly?
 
-**Gợi ý:** Không. Nên từ chối/defer một cách rõ ràng; chưa có bằng chứng payment committed.
+**Hint:** No. Reject/defer clearly; there is no evidence of a committed payment.
 
-## 29. Checklist trước khi triển khai deadline xuyên nhiều dịch vụ
+## 29. Pre-Deployment Checklist for Cross-Service Deadlines
 
-- [ ] Có **deadline đầu cuối** được định nghĩa từ ranh giới ingress rõ ràng.
-- [ ] Phân biệt deadline tổng với **connect/read/idle/per-attempt/whole-call timeouts**.
-- [ ] Không dùng timeout per-hop mặc định để vô tình cộng nhiều lần ngân sách.
-- [ ] Có **response reserve**, chi phí queue/serialize/network và margin phù hợp.
-- [ ] Tại mỗi hop tính **remaining budget thực tế**; child deadline không vượt parent.
-- [ ] Mọi công đoạn bắt buộc được phân tích theo **critical path tuần tự** và **fan-out song song**.
-- [ ] Keyset/quorum/fallback chỉ dùng nếu **ngữ nghĩa nghiệp vụ cho phép**.
-- [ ] HTTP custom deadline header có format, phạm vi, trust boundary và clamp policy được tài liệu hóa.
-- [ ] gRPC deadline/cancellation propagation đã được kiểm thử với runtime/proxy/ngôn ngữ đang dùng.
-- [ ] Local elapsed time được đo bằng **monotonic clock**; không so sánh monotonic timestamps giữa host.
-- [ ] Absolute deadline có chiến lược **clock skew** và phương án xử lý header thiếu/sai/hết hạn.
-- [ ] Queue wait, pool wait, DNS/connect/TLS và upload body không bị bỏ ngoài giới hạn tổng.
-- [ ] Có **deadline-aware admission control** trước side effect không thể hủy an toàn.
-- [ ] Retry budget bao gồm **attempt + backoff + overhead**, có jitter, limit và không reset parent deadline.
-- [ ] Không cho các tầng retry độc lập gây **amplification** không được kiểm soát.
-- [ ] Các thao tác ghi quan trọng có **idempotency/operation ID/reconciliation** sau timeout.
-- [ ] Không coi client cancellation, 504 hoặc `DEADLINE_EXCEEDED` là bằng chứng transaction đã rollback.
-- [ ] Fallback không bỏ qua authentication, authorization, risk hoặc ràng buộc bắt buộc.
-- [ ] Có bulkhead/circuit breaker/backpressure để tránh dependency chậm làm cạn tài nguyên toàn hệ thống.
-- [ ] Khi chuyển async, có **durable acceptance**, status endpoint và worker deadline riêng.
-- [ ] Contract nói rõ **200/202/408/429/503/504** và hành vi sau khi operation đã được chấp nhận.
-- [ ] Response lỗi không tiết lộ secret, token hoặc cấu trúc nội bộ không cần thiết.
-- [ ] Tracing/metrics có **remaining budget, queue wait, attempt count, cancellation reason, p95/p99**.
-- [ ] Có test sau commit mất response, delayed queue, clock skew, cancellation, fan-out, retry storm và timeout lồng nhau.
-- [ ] Đã đo **client-observed latency** và **server end-to-end latency** dưới tải thực tế.
+- [ ] An **end-to-end deadline** is defined from a clear ingress boundary.
+- [ ] Overall deadline is distinguished from **connect/read/idle/per-attempt/whole-call timeouts**.
+- [ ] Default per-hop timeouts are not stacked to accidentally multiply the budget.
+- [ ] **Response reserve**, queue/serialize/network costs, and an appropriate margin are allocated.
+- [ ] Each hop computes **actual remaining budget**; child deadlines never exceed the parent.
+- [ ] All mandatory stages are analyzed for both **sequential critical path** and **parallel fan-out**.
+- [ ] Any/quorum/fallbacks are used only when **business semantics allow**.
+- [ ] Custom HTTP deadline header format, scope, trust boundary, and clamping policy are documented.
+- [ ] gRPC deadline/cancellation propagation is tested with the actual runtime/proxies/languages in use.
+- [ ] Local elapsed time is measured with a **monotonic clock**; monotonic timestamps are never compared across hosts.
+- [ ] Absolute deadlines have a **clock skew** strategy and handling for missing/invalid/expired headers.
+- [ ] Queue wait, pool wait, DNS/connect/TLS, and body upload are not excluded from the total limit.
+- [ ] **Deadline-aware admission control** sits before side effects that cannot be safely cancelled.
+- [ ] Retry budgets include **attempts + backoff + overhead**, use jitter and caps, and never reset the parent deadline.
+- [ ] Independent layers cannot retry simultaneously to cause uncontrolled **amplification**.
+- [ ] Critical write operations have **idempotency/operation ID/reconciliation** after timeouts.
+- [ ] Client cancellation, 504, or `DEADLINE_EXCEEDED` is never treated as proof of transaction rollback.
+- [ ] Fallbacks never bypass authentication, authorization, risk, or mandatory constraints.
+- [ ] Bulkheads/circuit breakers/backpressure prevent a slow dependency from exhausting system-wide resources.
+- [ ] When switching to async, **durable acceptance**, a status endpoint, and separate worker deadlines exist.
+- [ ] The contract specifies **200/202/408/429/503/504** and behavior after an operation has been accepted.
+- [ ] Error responses do not leak secrets, tokens, or unnecessary internal structure.
+- [ ] Tracing/metrics capture **remaining budget, queue wait, attempt count, cancellation reason, p95/p99**.
+- [ ] Tests cover post-commit response loss, delayed queues, clock skew, cancellation, fan-out, retry storms, and nested timeouts.
+- [ ] Both **client-observed latency** and **server end-to-end latency** have been measured under realistic load.
 
 ---
 
-**Ghi nhớ:** Deadline đầu cuối là **một ngân sách chung đang giảm dần qua mọi hop**, không phải tập hợp các timeout cục bộ có thể khởi động lại tùy ý. Với chuỗi tuần tự phải tính **tổng critical path**; với fan-out song song phải xét **nhánh chậm nhất và mức tăng tải**; với retry phải cộng **attempt, backoff và overhead** vào ngân sách còn lại. Deadline phải được truyền qua HTTP/gRPC theo một hợp đồng đáng tin, tính cả queue và network, chừa thời gian trả response và cho phép **hủy công việc không còn hữu ích**. Nhưng khi request đã chạm tới side effect, **timeout hay cancellation không chứng minh nghiệp vụ chưa commit**: cần idempotency, operation status và reconciliation. Thiết kế này kết hợp **độ tin cậy, bảo mật, hiệu năng và khả năng tương thích** để mỗi dịch vụ tôn trọng thời hạn chung mà không hy sinh tính đúng đắn của toàn hệ thống.
+**Key Takeaway:** An end-to-end deadline is **one shared budget counting down across every hop**, not a collection of local timeouts that can be restarted at will. For sequential chains, sum the **critical path**; for parallel fan-out, account for the **slowest branch and load amplification**; for retries, fit **attempts, backoff, and overhead** inside the remaining budget. Deadlines must propagate across HTTP/gRPC under a trusted contract, include queueing and network time, reserve time to return the response, and enable **cancelling work that is no longer useful**. Yet once a request reaches a side effect, **neither a timeout nor cancellation proves the business action did not commit**: idempotency, operation status, and reconciliation are essential. This design combines **reliability, security, performance, and interoperability** so every service honors the shared deadline without sacrificing system correctness.

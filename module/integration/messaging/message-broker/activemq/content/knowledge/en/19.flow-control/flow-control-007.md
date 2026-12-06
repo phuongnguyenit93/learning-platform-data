@@ -1,73 +1,73 @@
-# Giới hạn toàn broker, giới hạn address và ngưỡng dung lượng đĩa
+# Broker-Wide Limits, Address Limits, and Disk Capacity Thresholds
 
-> **Chương:** Điều tiết lưu lượng  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — vận hành Apache ActiveMQ Artemis/Classic với Java/JMS.  
-> **Phạm vi trực tiếp:** Ba lớp bảo vệ tài nguyên của **Artemis**: giới hạn dùng chung toàn broker, giới hạn từng address và ngưỡng đĩa. Những cấu hình XML trong bài theo tài liệu Artemis **2.57.0**; phải đối chiếu schema/tính năng với phiên bản broker đang chạy, đặc biệt với `disk-full-policy` và `min-disk-free`.
+> **Chapter:** Flow Control  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — operating Apache ActiveMQ Artemis/Classic with Java/JMS.  
+> **Direct Scope:** Three resource protection layers in **Artemis**: broker-wide limits, per-address limits, and disk thresholds. XML configurations in this lesson follow Artemis **2.57.0** documentation; verify schemas and capabilities against your running broker version, especially for `disk-full-policy` and `min-disk-free`.
 
-## 1. Một broker có ba vùng áp lực khác nhau
+## 1. One Broker Has Three Distinct Pressure Zones
 
-Giả sử hai dịch vụ cùng gửi message tới Artemis:
+Suppose two services send messages to Artemis simultaneously:
 
-- `lab.flow.page`: luồng giao dịch có thể tăng backlog ngắn hạn, cần **giữ message**, chấp nhận paging khi giới hạn bộ nhớ address.
-- `lab.flow.fail`: luồng tác vụ không muốn chờ quá lâu, khi địa chỉ đầy phải **báo lỗi** để ứng dụng áp dụng backoff/circuit breaker.
+- `lab.flow.page`: a transactional stream that can accumulate short-term backlogs, needs to **retain messages**, and accepts paging at the address memory threshold.
+- `lab.flow.fail`: a task stream that cannot wait long; when its address fills up, it must **return an error** so the application can apply backoff/circuit breaking.
 
-Mỗi dịch vụ chỉ có vài MB message đang xử lý, nhưng tổng các address có thể giữ nhiều dữ liệu hơn mức broker được phép; đồng thời page files, journal và large-message files có thể dần chiếm hết volume. Cần phân biệt:
+Each service holds only a few MB of active messages, yet all addresses combined can retain more data than the broker allows; meanwhile, page files, journals, and large-message files can gradually fill the volume. You must distinguish:
 
-1. **Giới hạn toàn broker:** ngân sách **message memory/count** được tính trên tất cả address, ví dụ `global-max-size`, `global-max-messages`.
-2. **Giới hạn riêng address:** ngưỡng message memory/count của **mỗi address**, ví dụ `max-size-bytes`, `max-size-messages` và quy tắc `address-full-policy`.
-3. **Ngưỡng đĩa:** ngưỡng an toàn của **storage filesystem** mà broker giám sát, ví dụ `max-disk-usage`, `min-disk-free`; khi vượt, hành vi producer phụ thuộc `disk-full-policy`.
+1. **Broker-wide limits:** total **message memory/count** budget summed across all addresses, such as `global-max-size` and `global-max-messages`.
+2. **Per-address limits:** **each address's** message memory/count thresholds, such as `max-size-bytes`, `max-size-messages`, and the `address-full-policy` rule.
+3. **Disk thresholds:** safety limits on the **storage filesystem** monitored by the broker, such as `max-disk-usage` and `min-disk-free`; once exceeded, producer behavior depends on `disk-full-policy`.
 
-**Nhầm lẫn nguy hiểm:** `global-max-size=64 MiB` **không phải** giới hạn 64 MiB dung lượng file journal/paging; `max-size-bytes=2 MiB` **không** có nghĩa queue chỉ được chứa tối đa 2 MiB message khi policy là `PAGE`; `max-disk-usage=85` **không** giới hạn heap memory ở 85%.
+**Dangerous misconceptions:** `global-max-size=64 MiB` is **not** a 64 MiB cap on journal/paging files; `max-size-bytes=2 MiB` does **not** limit a queue to 2 MiB of messages when the policy is `PAGE`; `max-disk-usage=85` does **not** cap heap memory at 85%.
 
 ~~~mermaid
 flowchart TD
     P[JMS Producer] --> B[Artemis Broker]
-    B --> G{Toàn broker: global-max-size / global-max-messages?}
+    B --> G{Broker-wide: global-max-size / global-max-messages?}
     G --> A{Address: max-size-bytes / max-size-messages?}
-    A -->|Chưa đạt ngưỡng| M[Giữ message theo routing bình thường]
-    G -->|Chạm ngưỡng| F[Áp dụng address-full-policy của address]
-    A -->|Chạm ngưỡng| F
-    F -->|PAGE| PG[Paging message xuống storage]
-    F -->|BLOCK| BL[Backpressure tới producer]
-    F -->|FAIL| ER[Producer nhận lỗi]
-    F -->|DROP| DR[Message bị bỏ]
+    A -->|Below threshold| M[Retain message via normal routing]
+    G -->|Threshold reached| F[Apply address's address-full-policy]
+    A -->|Threshold reached| F
+    F -->|PAGE| PG[Page messages to storage]
+    F -->|BLOCK| BL[Backpressure to producer]
+    F -->|FAIL| ER[Producer receives error]
+    F -->|DROP| DR[Message discarded]
     PG --> D{Disk usage / free-space threshold?}
     M --> D
-    D -->|Dưới ngưỡng| OK[Tiếp tục ghi / lưu trữ]
-    D -->|Chạm ngưỡng| DP[Áp dụng disk-full-policy]
+    D -->|Below threshold| OK[Continue writing / storing]
+    D -->|Threshold reached| DP[Apply disk-full-policy]
     DP -->|BLOCK| BL
     DP -->|FAIL| ER
     DP -->|DROP| DR
 ~~~
 
-Sơ đồ là mô hình ra quyết định; broker có thể kiểm tra các điều kiện trong các giai đoạn xử lý khác nhau, credit đã cấp có thể đang in-flight và một giao thức không hỗ trợ backpressure có thể nhận lỗi/ngắt kết nối. Không xem biểu đồ như mô tả tuần tự từng dòng mã nội bộ.
+This diagram is a decision model; the broker may evaluate conditions across different processing stages, already-granted credits may be in-flight, and protocols without backpressure support may receive errors or disconnects. Do not read the flowchart as a line-by-line sequence of internal code.
 
-### Mục tiêu của bài
+### Learning Objectives
 
-Sau khi học, bạn phải giải thích được *setting nằm ở đâu*, *đơn vị đo gì*, *ngưỡng tác động đến ai*, *chọn PAGE/BLOCK/FAIL/DROP ra sao*, và *kiểm chứng an toàn mà không cố làm đầy ổ đĩa thật*.
+After this lesson, you should be able to explain *where each setting lives*, *what unit it measures*, *whom the threshold affects*, *how to choose among PAGE/BLOCK/FAIL/DROP*, and *how to verify safely without filling a real disk*.
 
-## 2. Bảng đối chiếu các ngưỡng quan trọng
+## 2. Reference Table of Key Thresholds
 
-| Setting | Phạm vi | Đơn vị / giá trị | Khi nào phát huy tác dụng? |
+| Setting | Scope | Unit / Value | When Does It Take Effect? |
 |---|---|---|---|
-| `global-max-size` | **Toàn broker** | Byte message memory; cho phép ký hiệu dung lượng tùy version | Tổng memory dùng cho message trên các address đạt ngưỡng → dùng `address-full-policy` của address liên quan |
-| `global-max-messages` | **Toàn broker** | Số message; `-1` là tắt | Tổng số message được theo dõi đạt ngưỡng → dùng `address-full-policy` |
-| `global-max-size-percent-of-jvm-max-memory` | **Toàn broker** | % của `-Xmx` | Dùng để tính mức global memory khi chưa ấn định `global-max-size` |
-| `max-size-bytes` | **Từng address** | Byte message memory; `-1` là tắt riêng ngưỡng này | Address chạm ngưỡng → `address-full-policy` |
-| `max-size-messages` | **Từng address** | Số message; `-1` là tắt | Address đạt ngưỡng số message → `address-full-policy` |
-| `address-full-policy` | **Từng address** | `PAGE`, `BLOCK`, `FAIL`, `DROP` | Quy định hành vi khi ngưỡng address **hoặc global** tác động lên address |
-| `page-size-bytes` | **Từng address** | Kích thước **mỗi page file** | Chỉ điều khiển cách paging phân chia file, **không phải** tổng quota đĩa |
-| `page-limit-bytes` / `page-limit-messages` | **Từng address trong paging** | Giới hạn lượng paging theo cơ chế hỗ trợ | Dùng với `page-full-policy` nếu muốn giới hạn phần dữ liệu sau khi đã page |
-| `max-disk-usage` | **Toàn broker** | Phần trăm dung lượng đĩa đã sử dụng; `-1` để tắt | Khi disk scan cho thấy phần trăm sử dụng đạt ngưỡng |
-| `min-disk-free` | **Toàn broker** | Số byte dung lượng còn trống; `-1` để tắt | Khi free space xuống dưới mức yêu cầu; **ưu tiên hơn** `max-disk-usage` nếu cùng cấu hình |
-| `disk-scan-period` | **Toàn broker** | Millisecond | Tần suất broker quét trạng thái dung lượng đĩa |
-| `disk-full-policy` | **Từng address** theo version hỗ trợ | `BLOCK`, `FAIL`, `DROP` | Hành vi khi **giới hạn đĩa toàn broker** bị chạm |
+| `global-max-size` | **Broker-wide** | Bytes of message memory; size suffixes allowed per version | Total message memory across addresses reaches threshold → triggers the relevant address's `address-full-policy` |
+| `global-max-messages` | **Broker-wide** | Message count; `-1` disables | Total tracked message count reaches threshold → triggers `address-full-policy` |
+| `global-max-size-percent-of-jvm-max-memory` | **Broker-wide** | % of `-Xmx` | Calculates global memory limit when `global-max-size` is unset |
+| `max-size-bytes` | **Per address** | Bytes of message memory; `-1` disables this threshold | Address reaches threshold → `address-full-policy` |
+| `max-size-messages` | **Per address** | Message count; `-1` disables | Address reaches message count threshold → `address-full-policy` |
+| `address-full-policy` | **Per address** | `PAGE`, `BLOCK`, `FAIL`, `DROP` | Defines behavior when address **or global** threshold hits the address |
+| `page-size-bytes` | **Per address** | Size of **each page file** | Controls only how paging splits files, **not** total disk quota |
+| `page-limit-bytes` / `page-limit-messages` | **Per address in paging** | Cap on paged volume where supported | Used with `page-full-policy` to limit data after paging begins |
+| `max-disk-usage` | **Broker-wide** | Percentage of disk space used; `-1` disables | When disk scan shows usage percentage reaches threshold |
+| `min-disk-free` | **Broker-wide** | Bytes of free space remaining; `-1` disables | When free space falls below required level; **takes precedence over** `max-disk-usage` if both are set |
+| `disk-scan-period` | **Broker-wide** | Milliseconds | How often the broker scans disk usage |
+| `disk-full-policy` | **Per address** per version support | `BLOCK`, `FAIL`, `DROP` | Behavior when the **broker-wide disk limit** is reached |
 
-**Mặc định cần nhớ theo tài liệu 2.57.0:** `global-max-size` mặc định khoảng **50% `-Xmx`**; `global-max-messages=-1`; `max-disk-usage=90` (phần trăm); `min-disk-free=-1`; `disk-scan-period=5000 ms`; `disk-full-policy=BLOCK`. Các default tại **từng address** còn phụ thuộc wildcard `<address-setting match="#">` trong file mà instance tạo ra — không được đoán chỉ từ default trong manual.
+**Defaults to remember per 2.57.0 docs:** `global-max-size` defaults to roughly **50% of `-Xmx`**; `global-max-messages=-1`; `max-disk-usage=90` (percent); `min-disk-free=-1`; `disk-scan-period=5000 ms`; `disk-full-policy=BLOCK`. Defaults at **each address** also depend on `<address-setting match="#">` generated in your instance config—never guess solely from manual defaults.
 
-### Hai quy tắc về đơn vị và phạm vi
+### Two Rules on Units and Scope
 
-**Quy tắc 1 — Tên giống nhau không có nghĩa cộng dồn cùng phạm vi.** Nếu cấu hình:
+**Rule 1 — Matching the same setting name does not pool the scope.** If you configure:
 
 ~~~xml
 <address-setting match="orders.#">
@@ -75,72 +75,72 @@ Sau khi học, bạn phải giải thích được *setting nằm ở đâu*, *�
 </address-setting>
 ~~~
 
-thì **mỗi address** khớp `orders.#` có ngưỡng 10 MiB, không có một quota 10 MiB dùng chung cho *tất cả* các address dưới wildcard. Khi cần trần dùng chung cho nhiều address, dùng giới hạn global.
+then **each address** matching `orders.#` gets its own 10 MiB threshold, rather than one shared 10 MiB quota across *all* addresses under the wildcard. When you need a shared ceiling across multiple addresses, use global limits.
 
-**Quy tắc 2 — Bộ nhớ message không phải heap tổng thể.** `global-max-size` bảo vệ ngân sách **in-memory messages** được broker theo dõi, không giới hạn toàn bộ heap, số thread, network buffer, client prefetch hay lượng dữ liệu persistence trên disk. Broker vẫn cần cấu hình `-Xmx` phù hợp, quan sát RSS/GC và có headroom cho chức năng khác.
+**Rule 2 — Message memory is not total heap.** `global-max-size` protects the broker-tracked **in-memory messages** budget; it does not cap total heap, threads, network buffers, client prefetch, or persistent disk data. The broker still needs an appropriate `-Xmx`, RSS/GC monitoring, and headroom for other subsystems.
 
-## 3. Giới hạn toàn broker: ngăn nhiều address cùng làm tràn ngân sách memory
+## 3. Broker-Wide Limits: Preventing Multiple Addresses from Exhausting Memory Together
 
-### 3.1. `global-max-size` và `global-max-messages`
+### 3.1. `global-max-size` and `global-max-messages`
 
-Giả sử broker chạy JVM với `-Xmx=512 MiB`. Nếu không đặt `global-max-size`, theo default 50% broker tính ngân sách message memory xấp xỉ **256 MiB**. Có thể ấn định explicit:
+Suppose a broker runs with `-Xmx=512 MiB`. Without setting `global-max-size`, the 50% default yields a message memory budget of roughly **256 MiB**. You can set explicit limits:
 
 ~~~xml
-<!-- Đặt trong phần <core> của ARTEMIS_INSTANCE/etc/broker.xml -->
+<!-- Place inside <core> of ARTEMIS_INSTANCE/etc/broker.xml -->
 <global-max-size>67108864</global-max-size>     <!-- 64 MiB -->
 <global-max-messages>50000</global-max-messages>
 ~~~
 
-**Lưu ý XML:** Đây là hai thẻ **con trực tiếp của `<core>`**, không nằm trong `<address-settings>`. Không thêm một `<core>` thứ hai vào file có sẵn.
+**XML note:** These two tags are **direct children of `<core>`**, not inside `<address-settings>`. Do not add a second `<core>` block to the existing file.
 
-Khi cả hai được bật, ngưỡng nào đạt trước sẽ khiến broker áp dụng chính sách đầy của address đang nhận message. Ví dụ:
+When both are enabled, whichever threshold is reached first triggers the full policy of the address receiving the message. For example:
 
-- Có 45.000 message rất nhỏ nhưng tổng mới 30 MiB: chưa chạm ngưỡng cấu hình trên.
-- Có 20.000 message tổng vượt 64 MiB: tác động từ `global-max-size` dù chưa chạm 50.000 message.
-- Có 50.000 message nhỏ tổng dưới 64 MiB: ngưỡng count có thể tác động trước.
+- 45,000 tiny messages totaling 30 MiB: neither configured threshold is reached yet.
+- 20,000 messages totaling over 64 MiB: `global-max-size` engages before hitting 50,000 messages.
+- 50,000 small messages totaling under 64 MiB: the message-count threshold can engage first.
 
-Đây là mô hình để đọc cấu hình; cách Artemis ước tính memory per-message, reference của multicast và in-flight credits làm mốc thực tế không nhất thiết trùng với phép tính `body.length × count`.
+This is a conceptual model for reading config; how Artemis estimates per-message memory, multicast references, and in-flight credits means actual trigger points do not necessarily match `body.length × count`.
 
-### 3.2. Toàn broker đầy thì từng address xử lý thế nào?
+### 3.2. When the Broker Hits Global Limits, How Does Each Address React?
 
-**Global limit không mang một “global-full-policy” riêng trong các ví dụ trên.** Khi ngưỡng chung được chạm, broker áp dụng `address-full-policy` **của address liên quan**:
+**Global limits do not carry a separate "global-full-policy" in the examples above.** When the shared threshold is reached, the broker applies the **`address-full-policy` of the relevant address**:
 
-- Address A cấu hình `PAGE` → được chuyển sang paging dù bản thân A chưa chạm `max-size-bytes`.
-- Address B cấu hình `FAIL` → lệnh gửi mới có thể bị từ chối.
-- Address C cấu hình `BLOCK` → producer bị backpressure.
+- Address A configured with `PAGE` → transitions to paging even though A itself has not reached `max-size-bytes`.
+- Address B configured with `FAIL` → new sends can be rejected.
+- Address C configured with `BLOCK` → producers experience backpressure.
 
-Vì vậy một địa chỉ có `max-size-bytes=-1` không mặc nhiên thoát mọi hạn chế: ngưỡng global vẫn có thể kích hoạt chính sách address của nó.
+Hence an address with `max-size-bytes=-1` does not automatically escape all restrictions: global thresholds can still trigger its address policy.
 
-**Không dùng global-max-size như cách tránh disk full.** `PAGE` vẫn có thể tiếp tục chuyển message xuống page files trên disk. Global memory limit bảo vệ memory, còn ngưỡng disk là lớp bảo vệ riêng.
+**Never use `global-max-size` to prevent disk exhaustion.** `PAGE` can still spill messages to page files on disk. Global memory limits protect memory; disk thresholds are a separate protection layer.
 
-### 3.3. Khi nào cần đặt explicit thay vì dùng mặc định?
+### 3.3. When Should You Set Explicit Values Instead of Defaults?
 
-Đặt explicit nếu:
+Set explicit values if:
 
-- Nhiều nhóm cùng sử dụng một broker và phải tránh address A/B chiếm quá nhiều tổng message memory.
-- Hệ thống chạy trong container có ngân sách heap/GC được kiểm soát, cần dự báo tác động của tăng `-Xmx`.
-- Bạn cần một ngưỡng đo/truy vết cố định qua các lần nâng cấp và thay cấu hình JVM.
+- Multiple teams share one broker and you must stop address A/B from monopolizing total message memory.
+- The system runs in containers with tight heap/GC budgets and needs predictable impact from `-Xmx` changes.
+- You want fixed, measurable/traceable thresholds across upgrades and JVM tuning changes.
 
-Mặt trái: đặt global quá thấp có thể khiến **nhiều address bị paging/block/fail đồng loạt**, ngay cả khi dung lượng ổ đĩa còn nhiều. Vì vậy phải đo address memory usage, paging, latency và throughput ở tải đỉnh.
+Trade-off: setting global limits too low can cause **many addresses to page/block/fail simultaneously**, even when plenty of disk space remains. Measure address memory usage, paging, latency, and throughput under peak load.
 
-## 4. Giới hạn riêng từng address: PAGE, BLOCK, FAIL hay DROP?
+## 4. Per-Address Limits: PAGE, BLOCK, FAIL, or DROP?
 
-`max-size-bytes` và `max-size-messages` được cấu hình dưới `<address-settings>` và áp dụng theo wildcard. Cả hai đo **ngưỡng của một address**, không phải quota vật lý chung cho tất cả queue.
+`max-size-bytes` and `max-size-messages` are configured under `<address-settings>` and matched via wildcards. Both measure **one address's thresholds**, not a shared physical quota across all queues.
 
-### 4.1. So sánh chính sách
+### 4.1. Policy Comparison
 
-| `address-full-policy` | Khi address/global chạm ngưỡng | Có giữ lại message mới? | Thường phù hợp khi |
+| `address-full-policy` | When Address / Global Threshold Is Hit | Are New Messages Retained? | Usually Best When |
 |---|---|---|---|
-| **PAGE** | Chuyển message mới sang cơ chế paging để hạn chế memory | Có thể **giữ trên storage**, nếu disk còn chỗ và cấu hình hợp lệ | Công việc cần backlog bền vững, chấp nhận I/O và độ trễ cao hơn |
-| **BLOCK** | Giảm/ngưng cấp credits hoặc chặn producer theo giao thức | Không nhận thêm vượt chính sách cho đến khi có tài nguyên | Ưu tiên backpressure thay vì tăng backlog |
-| **FAIL** | Từ chối message mới và trả lỗi cho client | Message bị từ chối **không được lưu** | Muốn fail-fast; ứng dụng có retry budget và idempotency |
-| **DROP** | Bỏ message mới khi ngưỡng chạm | **Không** | Chỉ khi mất mẫu telemetry/message là chấp nhận được |
+| **PAGE** | Routes new messages through paging to limit memory | Can be **stored on storage**, if disk space and config allow | Work requires durable backlogs and tolerates I/O and higher latency |
+| **BLOCK** | Throttles/stops granting credits or blocks producers per protocol | Stops admitting beyond policy until resources free up | Backpressure is preferred over unbounded backlog growth |
+| **FAIL** | Rejects new messages and returns error to client | Rejected messages **are not stored** | Fail-fast is desired; app has retry budgets and idempotency |
+| **DROP** | Discards new messages once threshold is reached | **No** | Only when dropping telemetry/messages is acceptable |
 
-**Không dùng `DROP` cho đơn hàng, thanh toán hoặc tác vụ bắt buộc**, vì client có thể không nhận được thông báo lỗi tương đương `FAIL`. Với `FAIL`, lỗi có thể xuất hiện khi `send()` hoặc `commit()` tùy client và transaction; ứng dụng cần xử lý trạng thái không chắc chắn khi network timeout.
+**Never use `DROP` for orders, payments, or mandatory tasks**, because clients may receive no error notification comparable to `FAIL`. With `FAIL`, errors can surface at `send()` or `commit()` depending on client and transaction; applications must handle uncertain states on network timeouts.
 
-### 4.2. Ví dụ hai address khác policy
+### 4.2. Example of Two Addresses with Different Policies
 
-Đặt mảnh cấu hình sau **trong section `<address-settings>` hiện có**:
+Place the following fragment **inside the existing `<address-settings>` section**:
 
 ~~~xml
 <address-setting match="lab.flow.page">
@@ -159,30 +159,30 @@ Mặt trái: đặt global quá thấp có thể khiến **nhiều address bị 
 </address-setting>
 ~~~
 
-Trong đó:
+Where:
 
-- `2097152` byte = **2 MiB** message-memory threshold **cho mỗi address**.
-- `10000` là ngưỡng count bổ sung; ngưỡng byte/count nào chạm trước sẽ kích hoạt policy.
-- `page-size-bytes=1048576` là page file khoảng **1 MiB**, **không** giới hạn tổng page files xuống 1 MiB.
-- Hai address có hành vi khác nhau vì `address-full-policy` khác nhau, dù broker global limit là một ngân sách dùng chung.
-- `disk-full-policy=BLOCK` là **chính sách đối với ngưỡng đĩa**, không phải chính sách khi address chạm 2 MiB. Thẻ này được tài liệu Artemis hiện hành hỗ trợ; trên broker cũ cần kiểm tra version trước khi chép vào XML.
+- `2097152` bytes = **2 MiB** message-memory threshold **per address**.
+- `10000` is an additional count threshold; whichever (bytes or count) hits first triggers the policy.
+- `page-size-bytes=1048576` sets each page file to roughly **1 MiB**, **without** capping total page files at 1 MiB.
+- The two addresses behave differently because `address-full-policy` differs, even though the broker global limit is a shared budget.
+- `disk-full-policy=BLOCK` is the **policy for disk thresholds**, not the policy when the address reaches 2 MiB. This tag is supported in current Artemis docs; on older brokers, verify version support before copying into XML.
 
-**Đừng nhầm threshold với hard cap chính xác từng byte.** Core producer có credit/window và message in-flight; AMQP credit đếm theo message, do đó usage thực tế có thể tạm vượt ngưỡng trước khi backpressure được áp dụng. Hãy quan sát broker metrics, không viết một test khẳng định “message thứ 33 phải thất bại” chỉ dựa trên kích thước body.
+**Do not confuse thresholds with byte-exact hard caps.** Core producers hold credits/windows and in-flight messages, while AMQP credits count messages, so actual usage can briefly exceed the threshold before backpressure takes hold. Observe broker metrics instead of writing a test asserting "message #33 must fail" based solely on body size.
 
-### 4.3. Multicast có nhiều queue: một subscriber chậm ảnh hưởng các subscriber khác
+### 4.3. Multicast with Multiple Queues: One Slow Subscriber Affects Others
 
-Một address multicast có thể gắn nhiều subscription queues. Artemis theo dõi message và reference của các queue; nếu **một subscription rất chậm**, message chưa ACK của nó có thể tiếp tục giữ dữ liệu và khiến **cả address** phải paging. Vì vậy:
+A multicast address can bind multiple subscription queues. Artemis tracks messages and queue references; if **one subscription is very slow**, its unACKed messages can retain data and force **the entire address** to page. Therefore:
 
-- `max-size-bytes` tại address **không** cấp một quota độc lập cho từng subscription queue.
-- Một slow subscriber có thể làm tăng I/O paging cho các queue/consumer nhanh dù chúng thường không backlog.
-- Khi cần cô lập tài nguyên và SLA khác nhau, cân nhắc tách address, subscription policies hoặc broker; không chỉ tăng page-size mãi.
+- Address `max-size-bytes` **does not** give each subscription queue an independent quota.
+- One slow subscriber can add paging I/O overhead for fast queues/consumers even when they carry no backlog.
+- When isolating distinct resources and SLAs, consider separate addresses, subscription policies, or separate brokers—do not merely keep raising page size.
 
-### 4.4. Giới hạn riêng phần dữ liệu đã paging
+### 4.4. Bounding Paged Data Independently
 
-Khi chọn `PAGE`, có thể cân nhắc các thiết lập `page-limit-bytes`, `page-limit-messages` và `page-full-policy` ở các version hỗ trợ:
+When using `PAGE`, you can consider `page-limit-bytes`, `page-limit-messages`, and `page-full-policy` on supported versions:
 
 ~~~xml
-<!-- Ví dụ tách riêng, chỉ thêm khi đã kiểm chứng trên broker/version. -->
+<!-- Separate example; add only after verifying on your broker/version. -->
 <address-setting match="lab.flow.page">
     <max-size-bytes>2097152</max-size-bytes>
     <page-size-bytes>1048576</page-size-bytes>
@@ -192,71 +192,71 @@ Khi chọn `PAGE`, có thể cân nhắc các thiết lập `page-limit-bytes`, 
 </address-setting>
 ~~~
 
-Theo tài liệu Artemis, `page-limit-bytes` liên quan tới số page files sau quy đổi theo `page-size-bytes`; nó không đơn giản là “tổng kích thước tất cả file broker không được vượt chính xác 10 MiB”. Đây là **lớp giới hạn riêng cho paging**, không thay thế ngưỡng đĩa toàn broker. Trong lab chính bên dưới **không bật page limit** để quan sát riêng tác động của `PAGE` và `FAIL`.
+Per Artemis docs, `page-limit-bytes` relates to the number of page files converted via `page-size-bytes`; it is not simply "total size of all broker files cannot exceed 10 MiB." This is a **dedicated limit layer for paging**, not a replacement for broker-wide disk thresholds. In the main lab below, **page limits are disabled** so we can observe `PAGE` and `FAIL` cleanly.
 
-## 5. Ngưỡng dung lượng đĩa: đừng xem PAGE là vô hạn
+## 5. Disk Capacity Thresholds: Do Not Treat PAGE as Infinite
 
-### 5.1. `max-disk-usage` và `min-disk-free`
+### 5.1. `max-disk-usage` and `min-disk-free`
 
-Đối với broker persistence dùng filesystem, page files, message journal, bindings và large messages đều cần storage. Artemis có cơ chế quét định kỳ nhằm giảm nguy cơ lấp đầy disk.
+For persistent brokers using the filesystem, page files, message journals, bindings, and large messages all require storage. Artemis runs periodic scans to reduce the risk of filling the disk.
 
-Đặt trong phần `<core>` của `broker.xml`:
+Place inside `<core>` of `broker.xml`:
 
 ~~~xml
 <max-disk-usage>85</max-disk-usage>
 <disk-scan-period>5000</disk-scan-period>
 ~~~
 
-Cấu hình trên hướng đến mục tiêu broker bắt đầu bảo vệ khi disk sử dụng khoảng **85%** theo cách broker giám sát, với thời gian kiểm tra khoảng **5 giây**. Đây là con số minh họa, không phải default hay khuyến nghị cho mọi volume. Với một filesystem dung lượng 500 GiB, mức 85% là khoảng 425 GiB đã dùng; phần trống 75 GiB còn lại là headroom lý thuyết trước khi đi tới đầy 100%.
+This configuration aims for the broker to engage protection around **85%** disk usage as monitored by the broker, checking roughly every **5 seconds**. These numbers are illustrative, not defaults or universal recommendations for every volume. On a 500 GiB filesystem, 85% is roughly 425 GiB used, leaving 75 GiB of theoretical headroom before hitting 100%.
 
-Thay vì phần trăm, phiên bản Artemis hỗ trợ có thể dùng **ngưỡng dung lượng trống tuyệt đối**:
+Instead of a percentage, supported Artemis versions allow an **absolute free-space threshold**:
 
 ~~~xml
-<!-- Chọn một chiến lược ngưỡng đĩa; chỉ dùng trên bản có hỗ trợ. -->
+<!-- Pick one disk threshold strategy; use only on supported versions. -->
 <min-disk-free>20GB</min-disk-free>
 <disk-scan-period>5000</disk-scan-period>
 ~~~
 
-**Nếu cùng cấu hình cả `max-disk-usage` và `min-disk-free`, `min-disk-free` được ưu tiên** theo manual hiện hành. Do đó không nên đặt cả hai rồi suy rằng broker đồng thời áp dụng quy tắc khắt khe hơn của hai ngưỡng. Chọn và kiểm chứng một chính sách rõ ràng.
+**If both `max-disk-usage` and `min-disk-free` are configured, `min-disk-free` takes precedence** according to the current manual. Therefore, avoid configuring both and assuming the broker enforces whichever is stricter. Pick and verify one clear policy.
 
-### 5.2. Ngưỡng đĩa khác ngưỡng address ở đâu?
+### 5.2. How Do Disk Thresholds Differ from Address Thresholds?
 
-Khi `lab.flow.page` đạt 2 MiB:
+When `lab.flow.page` hits 2 MiB:
 
-- Nếu `address-full-policy=PAGE`, Artemis bắt đầu paging; storage tiếp tục tăng nếu producer nhanh hơn consumer.
-- Nếu disk tổng thể chạm `max-disk-usage` hoặc `min-disk-free`, **ngưỡng disk** bắt đầu tác động.
-- Khi `disk-full-policy=BLOCK`, broker chặn producer để bảo vệ storage **kể cả khi address vẫn đang đặt PAGE**.
+- With `address-full-policy=PAGE`, Artemis begins paging; storage keeps growing if producers outpace consumers.
+- If overall disk usage hits `max-disk-usage` or `min-disk-free`, the **disk threshold** engages.
+- With `disk-full-policy=BLOCK`, the broker blocks producers to protect storage **even though the address still uses PAGE**.
 
-Tương tự, `lab.flow.fail` có thể bị FAIL do chạm 2 MiB address; nhưng nếu chưa chạm ngưỡng address mà disk đã vượt mức cho phép, nó sẽ chịu **disk-full-policy=BLOCK**. Hai policy này phục vụ **hai nguyên nhân khác nhau**.
+Similarly, `lab.flow.fail` can FAIL when reaching 2 MiB on the address; yet if the address has not hit its limit while the disk exceeds its threshold, it becomes subject to **`disk-full-policy=BLOCK`**. The two policies address **two distinct causes**.
 
-**Vấn đề recovery:** Khi disk policy BLOCK, bạn cần giảm việc phát message, xử lý backlog đã lưu, tăng dung lượng volume hoặc dọn tài nguyên **theo runbook an toàn**. Không xóa thủ công page/journal files khi broker đang chạy để “giải tỏa” vì có thể phá trạng thái bền vững.
+**Recovery considerations:** When the disk policy triggers BLOCK, you must reduce message publishing, drain stored backlogs, expand volume capacity, or clean up resources **following a safe runbook**. Never manually delete page/journal files while the broker is running to "clear space," as doing so can corrupt durable state.
 
-### 5.3. `disk-full-policy` và khả năng của giao thức
+### 5.3. `disk-full-policy` and Protocol Capabilities
 
-Trong tài liệu Artemis hiện hành, `disk-full-policy` là **address-setting** có ba lựa chọn:
+In current Artemis documentation, `disk-full-policy` is an **address-setting** with three options:
 
-- `BLOCK` (mặc định): tạo backpressure đối với client có hỗ trợ.
-- `FAIL`: từ chối message mới, producer thấy lỗi.
-- `DROP`: bỏ message mới, chỉ hợp lý với dữ liệu mất được.
+- `BLOCK` (default): applies backpressure to clients that support it.
+- `FAIL`: rejects new messages; producers see errors.
+- `DROP`: discards new messages; valid only for droppable data.
 
-**Giao thức không nhất thiết hỗ trợ backpressure giống nhau.** Với client dùng STOMP — giao thức không có credit flow-control tương đương Core/AMQP — broker có thể ném lỗi và đóng kết nối thay vì chờ producer vô thời hạn. Vì vậy không ghi một runbook rằng mọi client chắc chắn sẽ bị “treo đến khi disk còn chỗ”. Hãy test đúng client/protocol/version.
+**Not all protocols support backpressure identically.** For STOMP clients—a protocol lacking Core/AMQP credit flow control—the broker may throw an error and close the connection rather than waiting indefinitely on the producer. Never write a runbook claiming every client will definitely "hang until disk space frees up." Always test your exact client/protocol/version.
 
-### 5.4. Khi nào quét đĩa không cứu được dữ liệu?
+### 5.4. When Periodic Disk Scanning Cannot Save Data
 
-- `disk-scan-period` nghĩa là kiểm tra **định kỳ**, không phải giám sát từng byte ghi. Một spike lớn có thể làm đầy disk trong khoảng giữa hai lần scan.
-- Volume có thể bị chiếm bởi **process khác**, snapshot, WAL, log hoặc filesystem metadata; phần còn trống theo broker phải có dự phòng thực tế.
-- Dữ liệu journal/large-message/paging có thể nằm ở các mount khác nhau; cần kiểm tra filesystem broker **đang giám sát thực tế** theo cấu hình và version.
-- Việc đĩa hết chỗ hoàn toàn vẫn có thể gây shutdown/lỗi storage. Disk threshold là lớp bảo vệ chủ động, **không phải** bảo đảm rằng hardware/volume không bao giờ đầy.
+- `disk-scan-period` means **periodic** checks, not per-byte monitoring. A massive spike can fill the disk between two scans.
+- Volumes can be consumed by **other processes**, snapshots, WALs, logs, or filesystem metadata; broker headroom must leave real margin.
+- Journal/large-message/paging directories may sit on separate mounts; verify which filesystem the broker **actually monitors** for your config and version.
+- Complete disk exhaustion can still cause shutdowns/storage errors. Disk thresholds are a proactive safeguard, **not** a guarantee that hardware/volumes can never fill up.
 
-Trong production, tạo cảnh báo ở ngưỡng **thấp hơn** giới hạn cứng, ví dụ cảnh báo khi còn 20% free nhưng broker mới BLOCK khi còn 15% (phần trăm chỉ minh họa). Nếu sử dụng `min-disk-free`, cảnh báo nên đo dung lượng trống tuyệt đối và **tốc độ tăng disk usage** để dự báo thời gian cạn.
+In production, set alerts **lower** than the hard threshold—for instance, alerting at 20% free while the broker blocks at 15% free (percentages illustrative). When using `min-disk-free`, alerts should track absolute free bytes and **disk growth rate** to forecast time to exhaustion.
 
-## 6. Cấu hình lab hoàn chỉnh về **vị trí** các thiết lập
+## 6. Complete Lab Configuration Showing **Where** Settings Go
 
-Ví dụ dưới là **các mảnh cần đặt vào `ARTEMIS_INSTANCE/etc/broker.xml` đang có**. Không thay cả file; giữ nguyên thẻ gốc, namespace, acceptors, security, journal và các address khác. Chỉ thêm mục chưa tồn tại hoặc sửa mục tương ứng, tránh section trùng.
+The snippets below are **fragments to merge into an existing `ARTEMIS_INSTANCE/etc/broker.xml`**. Do not overwrite the whole file; preserve root tags, namespaces, acceptors, security, journals, and other addresses. Only add missing elements or update matching ones without creating duplicate sections.
 
-### 6.1. Các tham số cấp broker
+### 6.1. Broker-Level Parameters
 
-Đặt trực tiếp bên trong `<core>`:
+Place directly inside `<core>`:
 
 ~~~xml
 <global-max-size>67108864</global-max-size>
@@ -265,11 +265,11 @@ Ví dụ dưới là **các mảnh cần đặt vào `ARTEMIS_INSTANCE/etc/broke
 <disk-scan-period>5000</disk-scan-period>
 ~~~
 
-**Yêu cầu an toàn trước khi thử:** Xác minh filesystem của broker hiện **chưa vượt ngưỡng 85%**. Nếu đã vượt, policy có thể chặn ngay, khiến thử nghiệm address FAIL/PAGE không phản ánh chính sách address. Không tự chọn một ngưỡng thấp hơn mức disk đang dùng trên máy có dữ liệu thật.
+**Pre-test safety check:** Verify that the broker's filesystem is currently **below 85% usage**. If already above it, the disk policy may block immediately, preventing address FAIL/PAGE tests from reflecting address policy behavior. Never set a threshold lower than current disk usage on a host holding real data.
 
-### 6.2. Tạo hai anycast queue
+### 6.2. Creating Two Anycast Queues
 
-Trong section `<addresses>`:
+Inside `<addresses>`:
 
 ~~~xml
 <address name="lab.flow.page">
@@ -289,11 +289,11 @@ Trong section `<addresses>`:
 </address>
 ~~~
 
-Cấu hình anycast giúp đo **một queue nhận một bản message**; tránh có thêm multicast subscriptions khiến address memory/paging khó giải thích. Consumer chưa chạy, queue có thể tích backlog theo policy.
+Anycast ensures **each queue receives one copy of a message**, avoiding extra multicast subscriptions that complicate address memory/paging analysis. Without consumers running, queues can accumulate backlogs per policy.
 
-### 6.3. Áp dụng hai policy riêng
+### 6.3. Applying Two Distinct Policies
 
-Trong section `<address-settings>`:
+Inside `<address-settings>`:
 
 ~~~xml
 <address-setting match="lab.flow.page">
@@ -312,11 +312,11 @@ Trong section `<address-settings>`:
 </address-setting>
 ~~~
 
-Khi broker version cũ chưa hỗ trợ `disk-full-policy`, **đừng sửa tên thẻ theo phỏng đoán**: xem reference đúng release và dùng chính sách disk được hỗ trợ. Cấu hình thử nghiệm ở đây dựa trên tài liệu Artemis 2.57.0.
+If an older broker version does not support `disk-full-policy`, **never guess tag names**: check the reference manual for your exact release and use supported disk policies. These test configs are based on Artemis 2.57.0 documentation.
 
-### 6.4. Quyền truy cập
+### 6.4. Access Permissions
 
-Nếu broker bật security, account producer cần quyền `send` và consumer cần quyền `consume` trên hai address. Ví dụ tại section `<security-settings>` hiện hữu:
+If broker security is enabled, the producer account needs `send` and the consumer needs `consume` on both addresses. Example inside existing `<security-settings>`:
 
 ~~~xml
 <security-setting match="lab.flow.#">
@@ -325,15 +325,15 @@ Nếu broker bật security, account producer cần quyền `send` và consumer 
 </security-setting>
 ~~~
 
-Role phải được khai báo trong cơ chế xác thực của instance. Trong production nên tách quyền producer, consumer và operator, không cấp quyền quản trị/tạo/xóa queue nếu không cần. Sau khi chỉnh cấu hình trong lab, **restart broker rồi kiểm tra startup logs và management** để chắc chắn các setting đã được nạp.
+The role must be declared in your instance's authentication mechanism. In production, separate producer, consumer, and operator roles, and do not grant admin/create/delete queue permissions unnecessarily. After editing lab config, **restart the broker and inspect startup logs and management** to confirm settings loaded.
 
-## 7. Java/JMS thực hành: tạo backlog, quan sát PAGE và FAIL
+## 7. Hands-On Java/JMS: Building Backlogs and Observing PAGE vs. FAIL
 
-### 7.1. Điều kiện
+### 7.1. Prerequisites
 
-Ví dụ dùng Java 17, `jakarta.jms.*` và Artemis Jakarta client tương thích với broker. Phần này chỉ kiểm chứng logic qua **Artemis Core/JMS client**, không giả định ActiveMQ Classic hỗ trợ cùng cấu hình XML.
+Example uses Java 17, `jakarta.jms.*`, and an Artemis Jakarta client compatible with the broker. This section verifies behavior through the **Artemis Core/JMS client**; do not assume ActiveMQ Classic supports identical XML config.
 
-POM tối thiểu:
+Minimal POM:
 
 ~~~xml
 <properties>
@@ -350,14 +350,14 @@ POM tối thiểu:
 </dependencies>
 ~~~
 
-Chọn đúng version client/JDK/broker đang chạy và cấu hình kết nối. Ví dụ sử dụng `tcp://127.0.0.1:61616`; export biến môi trường `ARTEMIS_USER`, `ARTEMIS_PASSWORD` trong môi trường lab.
+Pick matching client/JDK/broker versions and connection settings. The example uses `tcp://127.0.0.1:61616`; export `ARTEMIS_USER` and `ARTEMIS_PASSWORD` in your lab environment.
 
-### 7.2. Chương trình gửi và drain
+### 7.2. Send and Drain Program
 
-Lớp Java dưới có hai mode:
+The Java class supports two modes:
 
-- `send page <runId> <count>` hoặc `send fail <runId> <count>`: gửi tối đa `count` message khoảng 64 KiB body, từng message gửi **persistent** và commit riêng; log mỗi lần commit và dừng nếu broker từ chối.
-- `drain page <runId> <count>` hoặc `drain fail <runId> <count>`: nhận/commit lần lượt message có cùng `runId` để giảm backlog, giúp broker thoát paging/block nếu điều kiện khác cho phép.
+- `send page <runId> <count>` or `send fail <runId> <count>`: sends up to `count` messages of ~64 KiB body, each sent **persistently** and committed individually; logs each commit batch and stops if the broker rejects.
+- `drain page <runId> <count>` or `drain fail <runId> <count>`: receives/commits messages matching `runId` one by one to shrink the backlog, helping the broker leave paging/blocking if other conditions allow.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -384,7 +384,7 @@ public final class FlowLimitsLab {
 
         int count = Integer.parseInt(args[3]);
         if (count < 1 || count > 256) {
-            throw new IllegalArgumentException("count phải từ 1..256");
+            throw new IllegalArgumentException("count must be 1..256");
         }
 
         String user = env("ARTEMIS_USER");
@@ -451,7 +451,7 @@ public final class FlowLimitsLab {
             JMSContext context, Queue queue, String runId, int limit)
             throws Exception {
 
-        // runId chỉ có chữ/số/_/- nên có thể nhúng vào JMS selector.
+        // runId allows only letters/digits/_/- so embedding in JMS selector is safe.
         String selector = "runId = '" + runId + "'";
         JMSConsumer consumer = context.createConsumer(queue, selector);
         int done = 0;
@@ -466,10 +466,10 @@ public final class FlowLimitsLab {
                 try {
                     if (!(message instanceof TextMessage)) {
                         throw new IllegalArgumentException(
-                            "Lab chỉ hỗ trợ TextMessage");
+                            "Lab supports TextMessage only");
                     }
-                    // Production: chỉ ACK sau side effect nghiệp vụ
-                    // idempotent; lab chỉ ghi nhận eventId.
+                    // Production: ACK only after idempotent business side effects;
+                    // lab merely logs eventId.
                     System.out.println(
                         "RECEIVE " +
                         message.getStringProperty("eventId"));
@@ -489,7 +489,7 @@ public final class FlowLimitsLab {
     private static String env(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + key);
+            throw new IllegalStateException("Missing env: " + key);
         }
         return value;
     }
@@ -501,184 +501,184 @@ public final class FlowLimitsLab {
 }
 ~~~
 
-**Vì sao không cố gửi tới khi đầy ổ đĩa?** Lab có ngưỡng `count <= 256` và message body khoảng 64 KiB, tức kích thước payload tối đa trong một lượt có giới hạn. Kích thước lưu thực tế gồm thêm metadata, journal/page overhead và có thể lớn hơn body. Với address `PAGE`, mục tiêu là quan sát **chuyển từ memory sang paging**, không phải kiểm tra giới hạn đĩa bằng cách làm cạn disk.
+**Why not keep sending until the disk fills up?** The lab enforces `count <= 256` and ~64 KiB bodies, bounding total payload per run. Real storage size includes metadata and journal/page overhead and can exceed body size. For `PAGE`, the aim is observing the **transition from memory to paging**, not testing disk thresholds by exhausting a disk.
 
-**Vì sao gửi commit từng message?** Một JMS transaction rất lớn có thể làm phép đo memory/paging khó hiểu do dữ liệu chưa commit và tương tác transaction. Gửi/commit riêng giúp quan sát ngưỡng ở từng bước; mã thật có thể batch transaction theo throughput/SLO.
+**Why commit per message?** A huge JMS transaction complicates memory/paging measurements due to uncommitted data and transaction interactions. Sending/committing individually lets you observe thresholds step-by-step; real code can batch transactions per throughput/SLO requirements.
 
-**Chú ý khi lỗi ở `commit()`:** Nếu kết nối mất đúng lúc broker quyết định commit, producer có thể không biết chắc message đã được lưu. Việc gửi lại nên dùng cùng `eventId` ổn định; consumer phải idempotent. Log `committedBeforeError` chỉ đếm những lần client **đã nhận phản hồi commit thành công**.
+**Note on `commit()` errors:** If the connection drops right as the broker decides to commit, the producer cannot be sure whether the message was persisted. Retries should reuse the same stable `eventId`, and consumers must be idempotent. `committedBeforeError` counts only iterations where the client **received a successful commit response**.
 
-## 8. Trình tự kiểm chứng từng lớp giới hạn
+## 8. Verification Sequence for Each Limit Layer
 
-### 8.1. Ca A — Address PAGE
+### 8.1. Case A — Address PAGE
 
-1. Dùng broker **lab riêng**, xác nhận disk usage thấp hơn ngưỡng `max-disk-usage` và queue `lab.flow.page` rỗng.
-2. Chạy `FlowLimitsLab send page PAGE01 100` (chạy bằng IDE hoặc cấu hình Java của dự án).
-3. Quan sát broker console: address `lab.flow.page` có thể chuyển sang **paging** khi message memory vượt khoảng 2 MiB; file trong paging directory có thể xuất hiện theo cơ chế page store.
-4. Xác nhận sender tiếp tục commit các message trong khi page mode hoạt động, nếu disk/storage còn chỗ và broker không bị giới hạn khác.
-5. Chạy `FlowLimitsLab drain page PAGE01 100`, kiểm tra queue count giảm; sau khi mọi reference cần thiết đã ACK, page files có thể được broker thu hồi theo thời gian.
+1. Use an **isolated lab broker**, confirm disk usage is below `max-disk-usage`, and `lab.flow.page` is empty.
+2. Run `FlowLimitsLab send page PAGE01 100` (via IDE or project Java runner).
+3. Watch the broker console: `lab.flow.page` should transition to **paging** once message memory passes roughly 2 MiB; files in the paging directory should appear per page store mechanics.
+4. Confirm the sender keeps committing messages while paging is active, provided disk/storage has room and no other limit triggers.
+5. Run `FlowLimitsLab drain page PAGE01 100`, verify queue count drops; once all required references are ACKed, page files are gradually reclaimed by the broker over time.
 
-**Điểm cần chứng minh:** `max-size-bytes=2 MiB` là ngưỡng **memory/paging**, không phải trần 2 MiB cho tổng message chưa tiêu thụ. Đừng xóa page files bằng tay; số file/nhịp xóa còn phụ thuộc cấu hình, batch và tốc độ broker.
+**Key point to prove:** `max-size-bytes=2 MiB` is a **memory/paging** threshold, not a 2 MiB ceiling on total unconsumed messages. Never delete page files manually; file count and reclamation cadence depend on config, batching, and broker speed.
 
-### 8.2. Ca B — Address FAIL
+### 8.2. Case B — Address FAIL
 
-1. Bắt đầu với queue `lab.flow.fail` rỗng.
-2. Chạy `FlowLimitsLab send fail FAIL01 100`.
-3. Khi address đạt ngưỡng 2 MiB (hoặc global 64 MiB nếu tải khác có ảnh hưởng), producer có thể thấy lỗi ở `send()`/`commit()`; chương trình log `SEND_FAILED` và không tiếp tục gửi trong lượt này.
-4. Kiểm tra số message **đã được commit thành công** đang chờ trong queue; nhận/drain chúng bằng `FlowLimitsLab drain fail FAIL01 100`.
-5. Nếu chưa thấy lỗi trong 100 message, xác minh threshold/policy đang được áp dụng, payload thực sự có kích thước và không có consumer đang drain; tăng count tối đa tới **256** trong lab đã kiểm soát tài nguyên.
+1. Start with an empty `lab.flow.fail` queue.
+2. Run `FlowLimitsLab send fail FAIL01 100`.
+3. Once the address hits its 2 MiB threshold (or 64 MiB global if other load contributes), the producer can see an error at `send()`/`commit()`; the program logs `SEND_FAILED` and stops sending for this run.
+4. Check how many **successfully committed** messages sit in the queue; receive/drain them with `FlowLimitsLab drain fail FAIL01 100`.
+5. If no error occurs within 100 messages, verify that the threshold/policy is active, payloads actually have size, and no consumer is draining; raise `count` up to **256** in a resource-controlled lab.
 
-Không kỳ vọng lỗi ở **đúng message thứ 33**: phép tính 2 MiB / 64 KiB không tính đến overhead, memory estimate, batching và credits. Nếu client dùng protocol khác, loại lỗi hoặc thời điểm nhận lỗi có thể khác.
+Do not expect the error on **message #33 specifically**: dividing 2 MiB / 64 KiB ignores overhead, memory estimation, batching, and credits. With other client protocols, exception types or failure timing may differ.
 
-### 8.3. Ca C — Global limit
+### 8.3. Case C — Global Limit
 
-Để kiểm chứng global riêng rẽ, không được chỉ nhìn hai address đều có ngưỡng 2 MiB: chúng có thể page/fail **trước khi** tổng message memory đạt 64 MiB.
+To verify global limits independently, do not test only two addresses each capped at 2 MiB: they will page/fail **before** total message memory reaches 64 MiB.
 
-Một phép thử tách biệt cần:
+An isolated test requires:
 
-1. Tạo **môi trường lab khác** hoặc chọn thêm các address với giới hạn riêng đủ cao (không sửa queue production).
-2. Đặt `global-max-size` thấp **nhưng phù hợp với heap/test load**, ví dụ 8 MiB, và address `PAGE` có `max-size-bytes` lớn hơn mức đó.
-3. Phát message tới các address, theo dõi **aggregate address memory usage** và việc policy của address được kích hoạt dù một address riêng chưa đầy.
-4. Xác nhận address mang `FAIL`, `BLOCK` hay `PAGE` có phản ứng theo **policy của chính nó** khi ngưỡng global tác động.
+1. Creating a **separate lab environment** or adding addresses with high individual limits (never modify production queues).
+2. Setting `global-max-size` low **yet appropriate for heap/test load**, such as 8 MiB, while the `PAGE` address has `max-size-bytes` larger than that.
+3. Sending messages across addresses and watching **aggregate address memory usage** trigger address policies even though no individual address is full.
+4. Verifying that addresses set to `FAIL`, `BLOCK`, or `PAGE` react according to **their own policies** when the global threshold triggers.
 
-Đừng đặt `global-max-size` sát 0 trên broker thực đang phục vụ client. Thực hành có thể khiến tất cả address áp dụng policy sớm, dẫn đến nghẽn dịch vụ ngoài ý muốn.
+Never set `global-max-size` near zero on a real broker serving clients. Doing so triggers policies early across all addresses, causing unintended service disruption.
 
-### 8.4. Ca D — Disk threshold, không cần làm đầy đĩa thật
+### 8.4. Case D — Disk Threshold, Without Filling a Real Disk
 
-**Không kiểm thử bằng cách ghi file rác cho đến khi filesystem hết chỗ.** Việc đó có thể gây corruption journal, ảnh hưởng broker khác và dịch vụ host.
+**Never test by writing junk files until the filesystem runs out of space.** That can corrupt journals and impact other brokers and host services.
 
-Một kế hoạch an toàn hơn:
+A safer plan:
 
-1. Sử dụng **instance Artemis riêng trên volume thử nghiệm có quota rõ ràng**, không dùng dữ liệu thật.
-2. Đo disk used/free thực tế và xác nhận mount broker đang dùng.
-3. Đặt `max-disk-usage` hoặc `min-disk-free` phù hợp với volume test để có thể đạt ngưỡng **trước khi disk thật sự cạn**, sau đó reload/restart theo quy trình đã kiểm chứng.
-4. Dùng producer có giới hạn số message; quan sát broker báo disk limit và client **BLOCK/FAIL** theo policy của version/protocol.
-5. Giảm usage bằng **tiêu thụ/ACK message hợp lệ, dọn dữ liệu thông qua broker hoặc mở rộng volume**, không xóa file journal/page thủ công.
-6. Xác minh producer phục hồi sau khi resource được giải phóng và metric trở lại dưới ngưỡng.
+1. Use an **isolated Artemis instance on a test volume with an explicit quota**, holding no real data.
+2. Measure actual disk used/free and confirm which mount the broker monitors.
+3. Set `max-disk-usage` or `min-disk-free` relative to the test volume so the threshold is reached **before physical disk exhaustion**, then reload/restart per verified procedure.
+4. Run a bounded producer; observe broker disk-limit warnings and client **BLOCK/FAIL** per version/protocol policy.
+5. Lower usage via **valid message consumption/ACKs, broker-managed cleanup, or expanding the volume**—never delete journal/page files manually.
+6. Confirm the producer recovers once resources are freed and metrics fall below the threshold.
 
-Nếu không có volume cô lập, **chỉ kiểm tra cấu hình và metric**, không cố kích hoạt disk-full trên laptop/workstation dùng chung. Với chính sách `BLOCK`, client có thể chờ; luôn đặt timeout/quy trình kết thúc test và không để producer treo vô hạn trong pipeline CI.
+If no isolated volume exists, **inspect configuration and metrics only**—never try to trigger disk-full on a shared laptop/workstation. With `BLOCK`, clients can stall indefinitely; always enforce operational timeouts/termination procedures and never let producers hang forever in CI pipelines.
 
-### Bảng kỳ vọng
+### Expected Outcome Table
 
-| Tác nhân kích hoạt | Setting đang xét | Phản ứng đúng cần ghi |
+| Trigger | Setting Under Test | Expected Reaction to Record |
 |---|---|---|
-| Address `lab.flow.page` vượt memory threshold | `max-size-bytes` + `PAGE` | Bắt đầu paging, producer vẫn có thể commit nếu storage còn đủ |
-| Address `lab.flow.fail` vượt memory threshold | `max-size-bytes` + `FAIL` | Producer nhận lỗi, message bị từ chối không được lưu |
-| Tổng message memory/count đạt global threshold | `global-max-*` | Mỗi address chịu `address-full-policy` của mình |
-| Disk usage/free-space vượt ngưỡng | `max-disk-usage` / `min-disk-free` | Áp dụng `disk-full-policy`, không phải tự động bật PAGE |
-| Consumer ACK backlog và giải phóng tài nguyên | Dưới ngưỡng đang có hiệu lực | Broker có thể ngừng paging/block theo trạng thái cập nhật; thời điểm phụ thuộc release/resource |
+| Address `lab.flow.page` exceeds memory threshold | `max-size-bytes` + `PAGE` | Begins paging; producer can keep committing while storage suffices |
+| Address `lab.flow.fail` exceeds memory threshold | `max-size-bytes` + `FAIL` | Producer receives error; rejected messages are not stored |
+| Total message memory/count hits global threshold | `global-max-*` | Each address applies its own `address-full-policy` |
+| Disk usage/free-space crosses threshold | `max-disk-usage` / `min-disk-free` | Applies `disk-full-policy`; does not automatically enable PAGE |
+| Consumers ACK backlog and free resources | Below active thresholds | Broker can stop paging/blocking as state updates; timing depends on resource release |
 
-## 9. Chính sách kết hợp trong production
+## 9. Combining Policies in Production
 
-Một thiết kế thực tế thường có **ba vòng bảo vệ**:
+A practical production design usually has **three rings of defense**:
 
 ~~~text
 Layer 1: Address
-  PAGE cho đơn hàng cần giữ backlog
-  FAIL/BLOCK cho luồng cần backpressure
-  Không dùng DROP cho dữ liệu không được mất
+  PAGE for orders requiring backlog retention
+  FAIL/BLOCK for streams needing backpressure
+  Never use DROP for data that cannot be lost
 
 Layer 2: Global message memory
-  global-max-size và/hoặc global-max-messages
-  Giảm rủi ro nhiều address tích message vượt tổng ngân sách
+  global-max-size and/or global-max-messages
+  Prevents multiple addresses from exhausting total memory budget together
 
 Layer 3: Disk safety
-  max-disk-usage hoặc min-disk-free
-  disk-full-policy theo address
-  Cảnh báo sớm + volume quota + auto-scaling/runbook có kiểm soát
+  max-disk-usage or min-disk-free
+  per-address disk-full-policy
+  Early alerts + volume quotas + controlled autoscaling/runbooks
 ~~~
 
-### 9.1. Backlog có thể tăng mà memory ổn định
+### 9.1. Backlogs Can Grow While Memory Stays Flat
 
-Giả sử producer phát 500 message/s và consumer ACK 300 message/s, với payload trung bình 4 KiB. Backlog tăng khoảng **200 message/s**, tương đương **0,78 MiB/s payload**; sau 10 phút khoảng **469 MiB payload** chưa kể metadata/page/journal overhead.
+Suppose producers emit 500 messages/s and consumers ACK 300 messages/s with 4 KiB average payloads. Backlog grows by **~200 messages/s**, or **0.78 MiB/s of payload**; after 10 minutes that is **~469 MiB of payload**, excluding metadata/page/journal overhead.
 
-Nếu `PAGE` đang bật, broker có thể giữ memory ổn định gần ngưỡng address trong khi disk tiếp tục tăng. Nếu chỉ nhìn heap usage, bạn có thể không nhận ra volume sắp đầy. Do đó luôn theo dõi **queue age, backlog count và disk growth rate** song song.
+With `PAGE` active, the broker keeps memory flat near the address threshold while disk keeps growing. If you watch only heap usage, you can miss an impending disk exhaustion. Always track **queue age, backlog count, and disk growth rate** together.
 
-### 9.2. Ưu tiên cảnh báo theo “thời gian đến khi hết chỗ”
+### 9.2. Prioritize Alerting by "Time to Exhaustion"
 
-Một cảnh báo chỉ kiểm tra “disk còn dưới 85%” có thể quá chậm khi incoming rate tăng mạnh. Nên bổ sung:
+An alert checking only "disk below 85%" can fire too late when ingress spikes. Add:
 
-- **Current disk used/free** cùng ngưỡng broker đang áp dụng.
-- **Tốc độ tăng storage** qua thời gian, ước tính thời gian còn lại.
-- **Paging active** và page-file count/bytes, đặc biệt ở address nhiều multicast subscriptions.
-- **Producer send/commit latency** p95/p99, số lỗi và thời gian bị BLOCK.
-- **Queue oldest-message age**, ready/delivering count, enqueue/dequeue/ACK rate.
-- **Global address-memory usage** so với `global-max-size` và tổng message count so với `global-max-messages`.
-- **Nguồn gây áp lực**: phân address, queue, tenant và loại producer.
+- **Current disk used/free** alongside the active broker threshold.
+- **Storage growth rate** over time to forecast remaining runway.
+- **Paging active** state and page-file count/bytes, especially on addresses with multiple multicast subscriptions.
+- **Producer send/commit latency** p95/p99, error counts, and time spent in BLOCK.
+- **Queue oldest-message age**, ready/delivering counts, and enqueue/dequeue/ACK rates.
+- **Global address-memory usage** vs. `global-max-size` and total message count vs. `global-max-messages`.
+- **Pressure sources**: broken down by address, queue, tenant, and producer type.
 
-### 9.3. Khi producer bị BLOCK cần làm gì?
+### 9.3. What to Do When Producers Are Blocked?
 
-1. **Không** tăng memory/global/disk threshold vô điều kiện chỉ để hết alarm.
-2. Xác định tầng gây nghẽn: address full, global message memory hay disk threshold.
-3. Nếu do slow consumer: kiểm tra downstream DB/API, consumer count, prefetch, retry/DLQ, queue age.
-4. Nếu do disk growth: ưu tiên tiêu thụ hợp lệ, thêm dung lượng hoặc giảm tốc producer; không tự xóa journal/paging.
-5. Nếu do gửi sai message/tenant: chặn tại nguồn và điều tra auth/routing.
-6. Nếu yêu cầu ứng dụng fail-fast thay vì treo, chọn `FAIL` **có chủ đích** cho luồng thích hợp và bảo đảm producer nhận/ghi nhận lỗi, có retry budget và idempotency.
+1. **Never** blindly raise memory/global/disk thresholds just to silence alarms.
+2. Identify which layer is blocking: address full, global message memory, or disk threshold.
+3. If caused by slow consumers: inspect downstream DB/API, consumer count, prefetch, retries/DLQs, and queue age.
+4. If caused by disk growth: prioritize legitimate consumption, add storage capacity, or throttle producers; never delete journal/paging files manually.
+5. If caused by misbehaving producers/tenants: block at the source and investigate auth/routing.
+6. If apps must fail fast instead of hanging, configure `FAIL` **intentionally** on appropriate streams and ensure producers capture/log errors with retry budgets and idempotency.
 
-### 9.4. Timeout và retry ở client
+### 9.4. Client Timeouts and Retries
 
-Khi Core/AMQP producer chịu backpressure, một lệnh `send` hoặc `commit` có thể đợi, tùy client/provider và cách xác nhận. Trong ứng dụng:
+When a Core/AMQP producer experiences backpressure, `send` or `commit` calls may wait depending on client/provider and confirmation mode. In the application:
 
-- Thiết lập **timeout tổng** cho một nghiệp vụ gửi, dùng connection/send/transaction timeout được provider hỗ trợ.
-- Nếu retry sau timeout, giữ **eventId cố định** của cùng message nghiệp vụ; lần send trước có thể đã được broker commit nhưng client chưa biết chắc.
-- Dùng circuit breaker/rate limiter khi broker đạt ngưỡng, tránh hàng nghìn producer cùng retry nóng.
-- Phân biệt **FAIL do policy** với lỗi socket/TLS/auth để đưa ra hành động đúng.
-- Đo success bằng **kết quả send/commit đã xác nhận**, không chỉ bằng số lời gọi hàm.
+- Set an **overall timeout** on send operations using connection/send/transaction timeouts supported by your provider.
+- When retrying after a timeout, preserve a **stable `eventId`** for the same business message; the prior send may already have committed on the broker without the client knowing.
+- Use circuit breakers/rate limiters when the broker hits thresholds, avoiding hot-loop retries from thousands of producers.
+- Distinguish **policy `FAIL`** from socket/TLS/auth errors so the app takes the right action.
+- Measure success by **confirmed send/commit outcomes**, not just method invocation counts.
 
-Không cho phép application âm thầm bỏ lệnh thanh toán chỉ vì policy `DROP`; với message quan trọng, chọn đường gửi và xác nhận có thể quan sát, kiểm chứng end-to-end.
+Never let an application silently drop payment commands because of `DROP`; for critical messages, choose observable, end-to-end verifiable delivery and confirmation paths.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostic Table
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 |---|---|---|
-| Producer bị chặn dù queue riêng còn rất ít message | Global limit đạt, hoặc disk limit đã chạm | Xem global memory/count, disk usage/free và policy của address |
-| Queue có hơn 2 MiB dù `max-size-bytes=2 MiB` | Address đang `PAGE`, không phải hard disk quota; có overhead/in-flight credits | Kiểm tra paging state và total queue message count |
-| Đã tăng `page-size-bytes` mà disk vẫn đầy | Page size chỉ là kích thước từng file | Xem backlog, page-file count, storage growth và disk threshold |
-| Chỉ một slow topic subscriber làm tất cả chậm | Multicast address giữ references và phải paging do subscription chậm | Theo dõi queue/subscription riêng và address memory/paging |
-| Policy `FAIL` mà producer không báo ngay | Async send/transaction/client acknowledgment; config chưa nạp | Kiểm tra `send/commit` outcome, client log, broker setting hiện hành |
-| `max-disk-usage=85` nhưng broker BLOCK ở mức khác | Có `min-disk-free` nên nó được ưu tiên; mount/scan khác | Đọc cấu hình broker chạy, disk scan, đường dẫn dữ liệu |
-| STOMP mất kết nối khi disk đầy thay vì chờ | Giao thức không hỗ trợ cùng cơ chế flow control | Xem broker logs, client protocol và `disk-full-policy` |
-| Tăng `global-max-size` mà lỗi vẫn còn | Giới hạn address hoặc disk đang tác động, không phải global | Kiểm tra tầng có trigger thực tế |
-| Thay `address-full-policy` không thấy tác dụng | Cấu hình trùng/wildcard match khác, reload chưa áp dụng | Console/JMX address settings, startup log và config reload |
-| Tiến trình crash khi disk hết chỗ | Ngưỡng an toàn đặt sai, burst lớn trước kỳ scan hoặc mount khác đầy | Disk metrics/scan period, journal I/O errors, backup/restore plan |
-| Client resend rồi consumer thấy message trùng | Commit outcome không chắc, producer retry | EventId ổn định, idempotent consumer và audit |
-| Page files chưa biến mất ngay sau ACK | Page file có thể còn references, cleanup/depage theo chu kỳ | Kiểm tra tất cả queues/subscriptions, cursor và broker metrics |
+| Producer blocked even though its own queue has very few messages | Global limit reached, or disk limit reached | Check global memory/count, disk usage/free, and address policy |
+| Queue holds over 2 MiB despite `max-size-bytes=2 MiB` | Address is in `PAGE` mode (not a hard disk quota); overhead/in-flight credits also apply | Check paging state and total queue message count |
+| Raised `page-size-bytes` yet disk still fills up | Page size only sizes individual files | Check backlog, page-file count, storage growth, and disk threshold |
+| One slow topic subscriber slows everyone down | Multicast address retains references and pages due to the slow subscription | Monitor individual queues/subscriptions and address memory/paging |
+| `FAIL` policy set yet producer does not error immediately | Async send/transaction/client ack mode; or config not loaded | Check `send/commit` outcome, client logs, and active broker settings |
+| `max-disk-usage=85` yet broker blocks at another level | `min-disk-free` is also set and takes precedence; different mount/scan | Read running broker config, disk scan, and data paths |
+| STOMP disconnects when disk is full instead of waiting | Protocol lacks the same credit flow control mechanism | Check broker logs, client protocol, and `disk-full-policy` |
+| Raised `global-max-size` yet errors persist | Address or disk limit is triggering, not global | Check which layer actually triggered |
+| Changing `address-full-policy` shows no effect | Duplicate config / different wildcard match, reload not applied | Inspect console/JMX address settings, startup logs, and config reload |
+| Process crashes when disk runs out | Safety threshold misconfigured, large burst between scans, or another mount filled | Check disk metrics/scan period, journal I/O errors, backup/restore plan |
+| Client resends and consumer sees duplicates | Uncertain commit outcome, producer retry | Enforce stable `eventId`, idempotent consumers, and auditing |
+| Page files do not vanish immediately after ACKs | Page files may still hold references; cleanup/depage runs periodically | Check all queues/subscriptions, cursors, and broker metrics |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Broker có 20 address; mỗi address được áp `max-size-bytes=10MiB` bằng wildcard. Tổng các address có bị giới hạn **chung** ở 10MiB không? Nên dùng setting nào để giới hạn toàn broker?
-2. Khi `global-max-size` đạt ngưỡng nhưng address A chưa chạm `max-size-bytes`, `address-full-policy=FAIL` của A còn có hiệu lực không?
-3. Vì sao `PAGE` có thể bảo vệ heap nhưng vẫn dẫn tới đầy disk? Lớp cấu hình nào ngăn nguy cơ đó?
-4. Trong hai setting `max-disk-usage=85` và `min-disk-free=20GB`, setting nào được ưu tiên khi cùng có mặt theo Artemis hiện hành?
-5. `page-size-bytes=1MiB` có giới hạn một queue chứa tối đa 1MiB dữ liệu không?
-6. Với hàng đợi lệnh thanh toán, nên dùng `DROP` hay `FAIL/BLOCK/PAGE` khi address đầy? Điều gì cần có ở producer/consumer?
-7. Nếu broker đang ở PAGE nhưng một subscriber multicast không ACK, tại sao các subscriber khác có thể bị tăng latency?
-8. Producer Core và STOMP đều dùng `disk-full-policy=BLOCK`. Có thể khẳng định cả hai sẽ được chặn qua cùng một cơ chế credits không?
-9. Tại sao test `FAIL` không nên yêu cầu “message thứ 33 phải ném exception” dù 2MiB / 64KiB xấp xỉ 32?
-10. Nếu broker restart sau khi đội vận hành vô tình xóa một page file, có thể coi đó là cách an toàn để giải phóng disk không? Nêu nguy cơ và phương án thay thế.
+1. A broker has 20 addresses; each has `max-size-bytes=10MiB` via a wildcard. Are all addresses capped at 10 MiB **combined**? Which setting caps the whole broker?
+2. When `global-max-size` reaches its threshold while Address A has not hit its own `max-size-bytes`, does A's `address-full-policy=FAIL` still apply?
+3. Why can `PAGE` protect heap yet still lead to a full disk? Which configuration layer guards against that risk?
+4. Between `max-disk-usage=85` and `min-disk-free=20GB`, which takes precedence when both are present in current Artemis?
+5. Does `page-size-bytes=1MiB` cap a queue at a maximum of 1 MiB of data?
+6. For a payment-command queue, should you use `DROP` or `FAIL/BLOCK/PAGE` when the address fills? What do producer and consumer need?
+7. If the broker is in `PAGE` mode and one multicast subscriber stops ACKing, why can other subscribers suffer higher latency?
+8. Core and STOMP producers both share `disk-full-policy=BLOCK`. Can we assume both will be blocked via the exact same credit mechanism?
+9. Why shouldn't a `FAIL` test assert "the 33rd message must throw an exception" even though 2 MiB / 64 KiB is roughly 32?
+10. If a broker restarts after operations accidentally deleted a page file, can that be considered a safe way to free disk? State the risks and alternatives.
 
-**Đáp án định hướng:** (1) Không; mỗi address 10MiB, dùng `global-max-size`/`global-max-messages`; (2) Có, broker áp dụng address policy khi global đầy; (3) paging thêm file, phải có disk threshold và kiểm soát backlog; (4) `min-disk-free`; (5) Không, đó là kích thước page file; (6) tránh DROP, thiết kế ACK/retry/idempotency; (7) reference của subscription chậm giữ dữ liệu và làm address paging; (8) không, protocol khác khả năng flow-control; (9) overhead/credits/ước tính memory; (10) không, có thể hỏng dữ liệu broker, dùng tiêu thụ hợp lệ/expand volume và quản trị broker.
+**Reference Answers:** (1) No; each address gets 10 MiB—use `global-max-size`/`global-max-messages`; (2) Yes, the broker applies the address policy when global limits are full; (3) paging writes files—you need disk thresholds and backlog controls; (4) `min-disk-free`; (5) No, that is individual page file size; (6) avoid `DROP`, design ACK/retry/idempotency; (7) slow subscription references retain data and force the address to page; (8) no, protocols differ in flow-control capabilities; (9) overhead, credits, and memory accounting shift the boundary; (10) no, it can corrupt broker data—consume legitimately, expand volumes, and manage via broker tools.
 
-## 12. Checklist triển khai và tài liệu chính thức
+## 12. Deployment Checklist and Official References
 
-Trước khi coi giới hạn đã hoạt động như kỳ vọng, kiểm tra đầy đủ:
+Before considering limits validated, verify every item:
 
-- [ ] Broker/version và client protocol được ghi rõ; XML phù hợp schema phiên bản.
-- [ ] `global-max-size`/`global-max-messages` đặt đúng **cấp `<core>`** và có số liệu giám sát tổng.
-- [ ] `max-size-bytes`/`max-size-messages` cùng `address-full-policy` đặt đúng **address-setting**; wildcard được kiểm tra trên từng address.
-- [ ] Nếu dùng `PAGE`, giám sát disk/page files và có giới hạn/bảo vệ storage riêng.
-- [ ] `max-disk-usage` hoặc `min-disk-free` đặt với đủ headroom và hiểu ưu tiên giữa chúng; `disk-scan-period` thích hợp với tốc độ tăng storage.
-- [ ] `disk-full-policy` thích hợp theo address và giao thức; không dùng `DROP` cho dữ liệu bắt buộc.
-- [ ] Có metric send/commit latency, backpressure, queue age, paging và disk headroom; cảnh báo **trước** threshold cứng.
-- [ ] Có runbook khi BLOCK/FAIL, không xóa file journal/page thủ công.
-- [ ] Có bài thử tải và failure mode trên **instance cô lập**, không gây đầy volume thực.
-- [ ] Producer dùng eventId ổn định và consumer idempotent khi retry sau kết quả commit không chắc chắn.
+- [ ] Broker/version and client protocol documented; XML matches the version's schema.
+- [ ] `global-max-size`/`global-max-messages` placed at the **`<core>` level** with total usage monitoring.
+- [ ] `max-size-bytes`/`max-size-messages` and `address-full-policy` placed in **`address-setting`**; wildcards verified per address.
+- [ ] If using `PAGE`, disk/page files are monitored with dedicated storage limits/protections.
+- [ ] `max-disk-usage` or `min-disk-free` sized with sufficient headroom and precedence understood; `disk-scan-period` matches storage growth speed.
+- [ ] `disk-full-policy` chosen appropriately per address and protocol; `DROP` never used for mandatory data.
+- [ ] Metrics exist for send/commit latency, backpressure, queue age, paging, and disk headroom; alerts fire **before** hard thresholds.
+- [ ] Runbooks exist for BLOCK/FAIL without manual deletion of journal/page files.
+- [ ] Load and failure-mode tests run on an **isolated instance** without filling production volumes.
+- [ ] Producers use stable `eventId`s and consumers are idempotent on retries after ambiguous commits.
 
-**Tài liệu chính thức đối chiếu (Artemis 2.57.0/latest tại thời điểm soạn):**
+**Official Reference Docs (Artemis 2.57.0/latest at time of writing):**
 
-- [Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): ngưỡng address/global, các chính sách và kiểm soát disk.
-- [Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): Core/AMQP producer credits, `BLOCK` và giới hạn overshoot.
-- [Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-full-policy`, `disk-full-policy` và wildcard.
+- [Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): address/global thresholds, policies, and disk controls.
+- [Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): Core/AMQP producer credits, `BLOCK`, and overshoot bounds.
+- [Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-full-policy`, `disk-full-policy`, and wildcards.
 - [Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): `global-max-size`, `global-max-messages`, `max-disk-usage`, `min-disk-free`, `disk-scan-period`.
-- [Artemis — Configuration Reload](https://artemis.apache.org/components/artemis/documentation/latest/config-reload.html): xem setting nào có thể reload thay vì giả định mọi thay đổi XML đều áp dụng tức thì.
+- [Artemis — Configuration Reload](https://artemis.apache.org/components/artemis/documentation/latest/config-reload.html): check which settings support live reload instead of assuming every XML edit applies immediately.
 
-**Kết luận:** Có ba câu hỏi phải luôn trả lời riêng khi điều tiết lưu lượng Artemis: **(1) toàn broker còn ngân sách message memory/count không? (2) address này áp dụng PAGE, BLOCK, FAIL hay DROP khi đầy? (3) volume còn đủ chỗ để journal/paging tiếp tục không?** `global-max-*` bảo vệ tổng tài nguyên message memory, `max-size-*` và `address-full-policy` điều phối từng address, còn `max-disk-usage`/`min-disk-free` cùng `disk-full-policy` bảo vệ storage. Chỉ khi đo được cả ba tầng và hành vi client thì cấu hình mới thực sự có ý nghĩa vận hành.
+**Conclusion:** Three separate questions must always be answered when throttling Artemis traffic: **(1) Does the whole broker still have message memory/count budget? (2) Does this address apply PAGE, BLOCK, FAIL, or DROP when full? (3) Does the volume still have enough free space for journals/paging to continue?** `global-max-*` protects aggregate message memory, `max-size-*` and `address-full-policy` govern individual addresses, and `max-disk-usage`/`min-disk-free` with `disk-full-policy` protect storage. Only when you measure all three layers and client behavior does your configuration become operationally sound.

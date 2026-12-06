@@ -1,35 +1,35 @@
-# Kiểm kê phiên bản framework, container và công nghệ view khi nâng cấp ứng dụng Spring Web Flow cũ
+# Inventorying Framework Versions, Containers, and View Technologies When Upgrading a Legacy Spring Web Flow Application
 
-## 1. Vì sao bước kiểm kê quyết định thành công của việc nâng cấp?
+## 1. Why Does the Inventory Step Determine Upgrade Success?
 
-Trong **Spring Web Flow (SWF)**, một hành trình web nhiều bước được điều khiển bằng **state, event, transition và subflow**. Ứng dụng có thể giữ form qua nhiều request bằng `flowScope`, bind và validate model tại `view-state`, render giao diện qua Spring MVC hoặc JSF, rồi xử lý phục hồi khi execution hết hạn. Các chức năng đó phụ thuộc đồng thời vào **phiên bản thư viện**, **môi trường Servlet** và **công nghệ view**.
+In **Spring Web Flow (SWF)**, a multi-step web journey is controlled by **states, events, transitions, and subflows**. An application can retain form data across multiple requests using `flowScope`, bind and validate models in a `view-state`, render views through Spring MVC or JSF, and handle recovery when an execution expires. These capabilities depend simultaneously on **library versions**, the **Servlet environment**, and the **view technology**.
 
-Đây là khó khăn cốt lõi của việc nâng cấp hệ thống cũ: chỉ tăng phiên bản `spring-webflow` trong file build sẽ không bảo đảm ứng dụng chạy được. Chẳng hạn một WAR dùng Web Flow đời 2.x, Spring Framework 5, `javax.servlet.*`, Tomcat 9 và JSP/Tiles có thể không chạy khi chuyển sang môi trường Spring Framework 6/Jakarta nếu chưa kiểm tra các phần liên quan. Một ứng dụng JSF cũng có thêm các phụ thuộc phiên bản JSF, tích hợp Spring Faces, component library và vòng đời render.
+This is the core challenge of upgrading a legacy system: merely bumping the `spring-webflow` version in the build file will not guarantee that the application runs. For example, a WAR using Web Flow 2.x, Spring Framework 5, `javax.servlet.*`, Tomcat 9, and JSP/Tiles may fail to run when moved to a Spring Framework 6/Jakarta environment without inspecting all related parts. A JSF application also brings additional dependencies on the JSF version, Spring Faces integration, component libraries, and the rendering lifecycle.
 
-**Kiểm kê (inventory) có mục tiêu tạo ảnh chụp chính xác về hệ thống hiện tại, trước khi quyết định mục tiêu nâng cấp.** Bài thuộc chương **Nâng cấp ứng dụng cũ**, hướng dẫn lập danh mục và chứng cứ kỹ thuật cho ba nhóm quan trọng:
+**An inventory aims to produce an accurate snapshot of the current system before deciding on an upgrade target.** This lesson belongs to the **Legacy Application Upgrade** chapter and guides you through cataloging and gathering technical evidence for three critical groups:
 
-1. **Framework:** Java, Spring Web Flow, Spring Framework/MVC, Spring Security, Spring Boot (nếu có), các module phụ trợ.
-2. **Container:** Servlet API, Tomcat/Jetty/Undertow hoặc application server khác, cách đóng gói WAR/JAR, phiên bản Java thực chạy và cấu hình triển khai.
-3. **View:** JSP/JSTL, Tiles, Thymeleaf, FreeMarker, JSF/Facelets và các component/Ajax library có mặt trong từng flow.
+1. **Framework:** Java, Spring Web Flow, Spring Framework/MVC, Spring Security, Spring Boot (if present), and supporting modules.
+2. **Container:** Servlet API, Tomcat/Jetty/Undertow or another application server, WAR/JAR packaging layout, the actual running Java version, and deployment configuration.
+3. **View:** JSP/JSTL, Tiles, Thymeleaf, FreeMarker, JSF/Facelets, and any component/Ajax libraries present in each flow.
 
-Đầu ra không phải một dự đoán “có vẻ đang dùng Spring 5”, mà là **bảng có version cụ thể, nguồn chứng cứ, vị trí triển khai, độ tin cậy và mức rủi ro tương thích**. Chỉ sau đó nhóm mới chọn được lộ trình nâng cấp, quy mô sửa đổi và bộ test cần thiết.
+The output is not a guess like "it looks like it uses Spring 5," but **a table with specific versions, evidence sources, deployment locations, confidence levels, and compatibility risk ratings**. Only then can the team choose the upgrade path, scope of changes, and required test suite.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản **khai báo khi build**, phiên bản **được giải quyết trong dependency graph**, phiên bản **đóng gói** và phiên bản **thực sự chạy**.
-- Thu thập thông tin Web Flow, Spring MVC, Servlet container, JDK, build tool, công nghệ view và những tích hợp có nguy cơ phá vỡ tương thích.
-- Đọc dependency tree/BOM và đối chiếu với WAR hoặc runtime để phát hiện phiên bản trùng, dependency chuyển tiếp hoặc môi trường khác nhau.
-- Lập **compatibility matrix** từ tài liệu của nhà cung cấp và ghi rõ tình trạng hỗ trợ, thay vì tự suy diễn dựa trên số version.
-- Ưu tiên thử nghiệm migration theo bằng chứng và xác định tiêu chí hoàn tất bước kiểm kê.
+- Distinguish between versions **declared at build time**, **resolved in the dependency graph**, **packaged**, and **actually running**.
+- Collect information on Web Flow, Spring MVC, Servlet container, JDK, build tool, view technologies, and integrations that risk breaking compatibility.
+- Read a dependency tree/BOM and cross-check it against the WAR or runtime to detect duplicate versions, transitive dependencies, or environment differences.
+- Build a **compatibility matrix** from vendor documentation and explicitly record support status rather than inferring from version numbers alone.
+- Prioritize migration experiments based on evidence and define completion criteria for the inventory step.
 
-## 2. Hệ thống Spring Web Flow gồm những tầng nào?
+## 2. What Layers Make Up a Spring Web Flow System?
 
 ```mermaid
 flowchart TB
-    U["Trình duyệt: form, cookie, JS, Ajax"] --> P["Proxy / ingress / load balancer"]
-    P --> C["Servlet container: Tomcat, Jetty, Undertow hoặc app server"]
+    U["Browser: form, cookie, JS, Ajax"] --> P["Proxy / ingress / load balancer"]
+    P --> C["Servlet container: Tomcat, Jetty, Undertow, or app server"]
     C --> S["Servlet API, filter chain, DispatcherServlet"]
     S --> W["Spring MVC + Web Flow: FlowHandlerMapping, FlowHandlerAdapter, FlowExecutor"]
     W --> D["Flow definitions XML: state / event / transition / subflow"]
@@ -39,34 +39,34 @@ flowchart TB
     T --> U
 ```
 
-Vì có nhiều tầng, một lỗi upgrade có thể xuất hiện ở nơi khác với phần vừa sửa. Ví dụ:
+Because there are multiple layers, an upgrade error can surface somewhere different from the part just modified. For example:
 
-- Đổi Tomcat 9 sang Tomcat 10.1 làm thay đổi **namespace Servlet từ `javax.servlet` sang `jakarta.servlet`**, ảnh hưởng cả filter, listener, tag library và thư viện liên quan.
-- Đổi Spring Framework 5 lên 6 thay đổi baseline Java/Jakarta và một số tích hợp view; ứng dụng cũ dùng Tiles cần đánh giá hướng thay thế.
-- Giữ cùng Flow XML nhưng đổi `ViewResolver` hoặc phiên bản Thymeleaf có thể làm sai đường dẫn view, tên model attribute hoặc fragment Ajax.
-- Thay phiên bản JSF mà không kiểm kê Spring Faces và component library có thể làm hỏng lifecycle, conversion và validation dù flow definition vẫn parse thành công.
-- Chạy WAR trong container khác với container dùng khi kiểm thử có thể gây lỗi triển khai, session hoặc redirect.
+- Switching from Tomcat 9 to Tomcat 10.1 changes the **Servlet namespace from `javax.servlet` to `jakarta.servlet`**, affecting filters, listeners, tag libraries, and related libraries alike.
+- Upgrading from Spring Framework 5 to 6 changes the Java/Jakarta baseline and several view integrations; legacy applications using Tiles need to evaluate replacement options.
+- Keeping the same Flow XML while changing the `ViewResolver` or Thymeleaf version can break view paths, model attribute names, or Ajax fragments.
+- Changing the JSF version without inventorying Spring Faces and component libraries can break lifecycle, conversion, and validation even though the flow definition still parses successfully.
+- Running a WAR in a different container than the one used during testing can cause deployment, session, or redirect errors.
 
-Bản kiểm kê phải bao phủ **cả dependency graph lẫn môi trường vận hành**. Những thứ “có trong `pom.xml`” chưa chắc là những thứ được load khi ứng dụng hoạt động.
+The inventory must cover **both the dependency graph and the runtime environment**. What is "present in `pom.xml`" is not necessarily what gets loaded when the application runs.
 
-## 3. Những bản baseline quan trọng cần biết trước khi so sánh
+## 3. Key Baselines to Know Before Comparing
 
-Bảng sau ghi **yêu cầu được tài liệu dự án/công nghệ công bố**, giúp người học nhìn thấy vùng chuyển đổi lớn. Đây không phải một ma trận khẳng định mọi tổ hợp đều tương thích; khả năng chạy còn phụ thuộc cụ thể vào phiên bản phụ, component library, Java, server và cấu hình dự án.
+The following table lists **requirements published by project/technology documentation**, helping learners see the major transition boundaries. This is not a matrix claiming all combinations are compatible; actual runtime compatibility depends on specific minor versions, component libraries, Java, server, and project configuration.
 
-| Dòng công nghệ | Baseline hoặc yêu cầu nổi bật | Ý nghĩa khi kiểm kê |
+| Technology Line | Baseline or Notable Requirement | Significance During Inventory |
 |---|---|---|
-| **Spring Web Flow 2.5** | Được phát triển để tích hợp Spring Framework 5; tài liệu 2.5 nêu Java 8+, Servlet 3.1 và JSF 2.2+ nếu dùng JSF. | Nhận diện thế hệ `javax.*` và các phụ thuộc view cũ. |
-| **Spring Web Flow 3.0.x** | Reference guide 3.0.2 nêu Java 17+, Spring Framework 6.0+; hệ Jakarta EE; nếu dùng JSF, tài liệu yêu cầu JSF 4.0+. | Bước nâng cấp cần kiểm tra đồng thời Java, Spring 6 và `jakarta.*`. |
-| **Spring Web Flow 4.0.x** | Reference guide 4.0.1 nêu Java 17+, **Spring Framework 7.0 baseline**, **Servlet 6.1**; nếu dùng JSF, **JSF 4.1+**. | Không chọn Web Flow 4 chỉ vì nó là dòng mới khi runtime/container chưa đạt baseline. |
-| **Apache Tomcat 9.0.x** | Servlet 4.0, JSP 2.3, hệ `javax.servlet.*`. | Thường là nơi chạy những WAR đời Java EE. |
-| **Apache Tomcat 10.1.x** | Jakarta Servlet 6.0, Jakarta Pages (JSP) 3.1. | Đòi hỏi đánh giá namespace Jakarta cho application và dependencies. |
-| **Apache Tomcat 11.0.x** | Jakarta Servlet 6.1, Jakarta Pages 4.0; Java 17+. | Một lựa chọn container phù hợp để nghiên cứu khi nhắm tới baseline Servlet 6.1. |
+| **Spring Web Flow 2.5** | Developed to integrate with Spring Framework 5; 2.5 documentation states Java 8+, Servlet 3.1, and JSF 2.2+ if using JSF. | Identifies the `javax.*` generation and legacy view dependencies. |
+| **Spring Web Flow 3.0.x** | Reference guide 3.0.2 states Java 17+, Spring Framework 6.0+; Jakarta EE ecosystem; if using JSF, documentation requires JSF 4.0+. | Upgrade step requires checking Java, Spring 6, and `jakarta.*` together. |
+| **Spring Web Flow 4.0.x** | Reference guide 4.0.1 states Java 17+, **Spring Framework 7.0 baseline**, **Servlet 6.1**; if using JSF, **JSF 4.1+**. | Do not choose Web Flow 4 just because it is the newest line when runtime/container does not meet the baseline. |
+| **Apache Tomcat 9.0.x** | Servlet 4.0, JSP 2.3, `javax.servlet.*` ecosystem. | Often where Java EE-era WARs run. |
+| **Apache Tomcat 10.1.x** | Jakarta Servlet 6.0, Jakarta Pages (JSP) 3.1. | Requires evaluating the Jakarta namespace for the application and its dependencies. |
+| **Apache Tomcat 11.0.x** | Jakarta Servlet 6.1, Jakarta Pages 4.0; Java 17+. | A suitable container candidate to examine when targeting the Servlet 6.1 baseline. |
 
-**Lưu ý:** “Spring Web Flow 3.0.x hỗ trợ Spring Framework 6.0+” là mô tả baseline trên tài liệu. Nó **không** cho phép kết luận tự động rằng mọi phiên bản Spring Framework mới hơn đều tương thích với mọi bản vá Web Flow 3. Luôn đối chiếu release notes, dependency management, API và bài kiểm thử tương ứng.
+**Note:** "Spring Web Flow 3.0.x supports Spring Framework 6.0+" is a baseline description in the documentation. It does **not** allow automatically concluding that every newer Spring Framework version is compatible with every Web Flow 3 patch release. Always cross-check the corresponding release notes, dependency management, APIs, and tests.
 
-Mục tiêu nâng cấp phải chọn theo **tập hợp khả thi** của toàn stack. Nếu ứng dụng bắt buộc giữ Java 8 hoặc một JSF component library chưa tương thích Jakarta, không thể chỉ thay Web Flow 3/4 rồi kỳ vọng toàn bộ stack hoạt động.
+The upgrade target must be chosen according to the **feasible intersection** of the entire stack. If the application is required to stay on Java 8 or uses a JSF component library that is not yet Jakarta-compatible, you cannot simply swap in Web Flow 3/4 and expect the whole stack to work.
 
-Tham chiếu chính thức:
+Official references:
 
 - [Spring Web Flow 2.5 — What's New](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/whatsnew.html).
 - [Spring Web Flow 3.0.x — Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
@@ -74,67 +74,67 @@ Tham chiếu chính thức:
 - [Apache Tomcat — Which Version](https://tomcat.apache.org/whichversion).
 - [Spring Framework 6 — Upgrade Guide](https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x).
 
-## 4. Kiểm kê theo bốn lớp bằng chứng
+## 4. Inventorying Across Four Layers of Evidence
 
-Không nên ghi mỗi cột `version` đơn lẻ. Với mỗi thành phần, hãy trả lời bốn câu hỏi:
+You should not record just a single `version` column. For each component, answer four questions:
 
-| Lớp bằng chứng | Ví dụ | Ý nghĩa |
+| Evidence Layer | Example | Meaning |
 |---|---|---|
-| **Declared** — cấu hình khai báo | `pom.xml` ghi `spring-webflow:2.5.1.RELEASE`; BOM quản lý `spring-core`. | Phản ánh chủ đích của dự án, nhưng chưa chắc phiên bản cuối cùng. |
-| **Resolved** — dependency được chọn | Maven dependency tree cho thấy `spring-webmvc:5.x`; Gradle resolution chỉ ra xung đột phiên bản. | Cho biết bản build thực sự chọn thư viện nào. |
-| **Packaged** — nội dung artifact | WAR chứa `WEB-INF/lib/spring-webflow-...jar`; server không nhận jar `provided` trong WAR. | Cho biết thứ gì sẽ được bàn giao tới runtime. |
-| **Running** — ở môi trường vận hành | `java -version` của service, startup log Tomcat, container image digest, class thực được load. | Chứng minh ứng dụng đang chạy với cái gì; đây là nguồn then chốt khi chẩn đoán lỗi production. |
+| **Declared** — declared configuration | `pom.xml` specifies `spring-webflow:2.5.1.RELEASE`; BOM manages `spring-core`. | Reflects the project's intent, though not necessarily the final version. |
+| **Resolved** — selected dependency | Maven dependency tree shows `spring-webmvc:5.x`; Gradle resolution reveals a version conflict. | Shows which library the build actually selected. |
+| **Packaged** — artifact contents | WAR contains `WEB-INF/lib/spring-webflow-...jar`; server does not receive `provided` jars in the WAR. | Shows what will be delivered to the runtime. |
+| **Running** — in the operating environment | Service's `java -version`, Tomcat startup log, container image digest, actual loaded class. | Proves what the application is running with; this is the key source when diagnosing production issues. |
 
-Ví dụ Maven khai báo `spring-webmvc` phiên bản 5 trong parent POM, nhưng WAR đưa thư viện khác vào `WEB-INF/lib` hoặc server dùng shared classloader chứa jar cũ. Nếu chỉ đọc `pom.xml`, bảng kiểm kê sẽ sai.
+For example, Maven may declare `spring-webmvc` version 5 in a parent POM, yet the WAR packages a different library in `WEB-INF/lib` or the server uses a shared classloader containing an older jar. Reading only `pom.xml` would make the inventory inaccurate.
 
-**Quy ước độ tin cậy nên dùng:**
+**Recommended confidence levels:**
 
-- **Verified:** có log/runtime hoặc binary artifact thực tế, ghi ngày và environment rõ.
-- **Resolved:** có bản build lock/dependency tree tái lập được nhưng chưa xác minh runtime.
-- **Declared:** mới quan sát cấu hình khai báo.
-- **Unknown:** chưa thu được chứng cứ; phải ghi là chưa biết, không tự điền theo suy luận.
+- **Verified:** backed by actual runtime/logs or binary artifacts, with date and environment clearly recorded.
+- **Resolved:** backed by a reproducible build lock/dependency tree, though not yet verified at runtime.
+- **Declared:** observed only in declared configuration.
+- **Unknown:** no evidence collected yet; must be marked unknown rather than filled in by inference.
 
-Một ứng dụng có nhiều environment phải ghi riêng **local, CI, staging và production** vì có thể triển khai WAR giống nhau nhưng chạy bằng Java hoặc container khác.
+An application with multiple environments must record **local, CI, staging, and production** separately, because the same WAR may be deployed while running on different Java or container versions.
 
-## 5. Kiểm kê framework và dependency graph
+## 5. Inventorying the Framework and Dependency Graph
 
-### 5.1. Cần ghi những gì?
+### 5.1. What Needs to Be Recorded?
 
-Tối thiểu hãy thu thập:
+At a minimum, collect:
 
-1. **JDK:** version, vendor, build, architecture, biến môi trường/cấu hình chỉ định JDK cho build và runtime.
-2. **Build tool:** Maven/Gradle version, Maven Wrapper/Gradle Wrapper, plugin compiler, WAR/Boot plugin, dependency management/BOM.
-3. **Web framework:** `spring-webflow`; `spring-binding`/`spring-faces` nếu có; Spring Framework core, beans, context, web, webmvc, expression; Spring Boot nếu dùng.
-4. **Security:** `spring-security-web`, `spring-security-config`, filter chain, phương thức bảo vệ URL/flow.
-5. **Validation & binding:** Bean Validation API, Hibernate Validator hoặc provider khác, custom `Converter`, `Formatter`, custom `Validator`.
-6. **Persistence:** Hibernate/JPA, transaction manager, driver DB, `HibernateFlowExecutionListener` hoặc quản lý entity/persistence context gắn với flow.
-7. **View dependencies:** JSP/JSTL, Tiles, Thymeleaf, JSF implementation, PrimeFaces hoặc component library, Spring Faces, JS/Ajax bundles.
-8. **Custom integration:** class kế thừa `FlowHandlerAdapter`/`FlowExecutor`, custom `FlowExecutionRepository`, listener, exception handler, expression parser, legacy `FormAction`.
+1. **JDK:** version, vendor, build, architecture, and environment variables/configurations specifying the JDK for build and runtime.
+2. **Build tool:** Maven/Gradle version, Maven Wrapper/Gradle Wrapper, compiler plugin, WAR/Boot plugin, dependency management/BOM.
+3. **Web framework:** `spring-webflow`; `spring-binding`/`spring-faces` if present; Spring Framework core, beans, context, web, webmvc, expression; Spring Boot if used.
+4. **Security:** `spring-security-web`, `spring-security-config`, filter chain, URL/flow protection mechanisms.
+5. **Validation & binding:** Bean Validation API, Hibernate Validator or another provider, custom `Converter`, `Formatter`, custom `Validator`.
+6. **Persistence:** Hibernate/JPA, transaction manager, DB driver, `HibernateFlowExecutionListener`, or entity/persistence context management tied to flows.
+7. **View dependencies:** JSP/JSTL, Tiles, Thymeleaf, JSF implementation, PrimeFaces or component library, Spring Faces, JS/Ajax bundles.
+8. **Custom integration:** classes extending `FlowHandlerAdapter`/`FlowExecutor`, custom `FlowExecutionRepository`, listeners, exception handlers, expression parsers, legacy `FormAction`.
 
-Lưu tên artifact **đầy đủ**. Thư viện có cùng tên hiển thị nhưng khác groupId hoặc servlet namespace có thể không thay thế được cho nhau.
+Record the **full** artifact name. Libraries with the same display name but a different groupId or servlet namespace may not be interchangeable.
 
-### 5.2. Nếu dự án dùng Maven
+### 5.2. If the Project Uses Maven
 
-Các lệnh sau thực hiện tại **thư mục dự án cần kiểm kê** và chỉ là ví dụ dành cho người học, không phải thao tác đã được chạy trên module bài viết:
+The following commands are run in the **target project directory being inventoried** and are examples for learners only, not operations already run on this lesson module:
 
 ```bash
-# Kiểm tra công cụ và Java dùng để build
+# Check the tool and Java used for building
 java -version
 mvn -version
 
-# Tạo effective POM để xem parent, profile, BOM và version cuối cùng
+# Generate effective POM to see parent, profile, BOM, and final versions
 mvn help:effective-pom -Doutput=effective-pom.xml
 
-# Toàn bộ graph, gồm dependency chuyển tiếp và scope
+# Full graph, including transitive dependencies and scope
 mvn dependency:tree -Dverbose -DoutputFile=dependency-tree.txt
 
-# Thu gọn theo họ thư viện khi phân tích (tùy phiên bản Maven plugin)
+# Filter by library family during analysis (depending on Maven plugin version)
 mvn dependency:tree -Dincludes=org.springframework:*,org.springframework.webflow:*
 ```
 
-**Cách đọc:** `effective-pom.xml` phản ánh cấu hình Maven được tổng hợp theo profile đang kích hoạt; `dependency-tree.txt` cho thấy đồ thị resolution. Nếu dự án dùng profile `prod`, cần lặp lại bằng đúng profile đó. Các file xuất ra từ lệnh trong ví dụ phải lưu ở thư mục chứng cứ của dự án kiểm kê thực tế; riêng phạm vi bài học này không sinh file bổ sung.
+**How to read it:** `effective-pom.xml` reflects the Maven configuration aggregated for the active profile; `dependency-tree.txt` shows the resolution graph. If the project uses a `prod` profile, repeat using that exact profile. Files exported by these example commands should be saved in the evidence directory of the actual audited project; within the scope of this lesson, no extra files are generated.
 
-Tìm các từ khóa liên quan trong output:
+Search for relevant keywords in the output:
 
 ```text
 org.springframework.webflow:spring-webflow
@@ -148,90 +148,90 @@ org.thymeleaf:thymeleaf-spring5 / thymeleaf-spring6
 org.apache.tiles:tiles-*
 ```
 
-Những tên như `thymeleaf-spring5` hoặc `thymeleaf-spring6` là dấu hiệu tích hợp với dòng Spring tương ứng, nhưng vẫn phải xác minh version và khả năng tương thích thực tế. Tập hợp hai họ `javax.servlet` và `jakarta.servlet` trong graph cần được điều tra để tránh thư viện cũ lọt vào runtime.
+Names like `thymeleaf-spring5` or `thymeleaf-spring6` indicate integration with the corresponding Spring line, but actual versions and compatibility must still be verified. The presence of both `javax.servlet` and `jakarta.servlet` families in the graph must be investigated to prevent old libraries from leaking into runtime.
 
-### 5.3. Nếu dự án dùng Gradle
+### 5.3. If the Project Uses Gradle
 
 ```bash
-# Ưu tiên wrapper vì đã gắn với dự án
+# Prefer the wrapper as it is pinned to the project
 ./gradlew --version
 
-# Đồ thị dependency của runtime application
+# Dependency graph of the runtime application
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Giải thích ai kéo Spring Web MVC vào graph
+# Explain what pulls Spring Web MVC into the graph
 ./gradlew dependencyInsight --dependency spring-webmvc --configuration runtimeClasspath
 
-# Kiểm tra chính xác dependency Web Flow được chọn
+# Check the exact Web Flow dependency selected
 ./gradlew dependencyInsight --dependency spring-webflow --configuration runtimeClasspath
 ```
 
-Trên Windows PowerShell thường gọi `.\gradlew.bat` thay cho `./gradlew`. Nếu dự án sử dụng cấu hình khác `runtimeClasspath`, ví dụ WAR/Boot plugin có configuration riêng, phải chỉ định configuration thực sự tham gia packaging. Với application server cung cấp thư viện theo scope `provided`, hãy kiểm tra thêm lớp classpath của server.
+On Windows PowerShell, `.\gradlew.bat` is commonly invoked instead of `./gradlew`. If the project uses a configuration other than `runtimeClasspath`—for example, a WAR/Boot plugin with its own configuration—specify the configuration that actually participates in packaging. For application servers providing libraries under `provided` scope, also inspect the server's classpath layer.
 
-Đối với cả Maven lẫn Gradle, luôn ghi **profile/variant**, commit nguồn, lockfile, version BOM và thời điểm chạy lệnh. Dependency graph của lần build này có thể khác lần build khác khi dùng version range hoặc dynamic version.
+For both Maven and Gradle, always record the **profile/variant**, source commit, lockfile, BOM version, and timestamp of the command run. The dependency graph of one build can differ from another when version ranges or dynamic versions are used.
 
-### 5.4. Đừng bỏ qua dependency chuyển tiếp và jar xung đột
+### 5.4. Do Not Overlook Transitive Dependencies and Conflicting Jars
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng WAR"] --> B["spring-webflow"]
+    A["WAR Application"] --> B["spring-webflow"]
     A --> C["spring-webmvc"]
     A --> D["legacy-view-library"]
-    D --> E["Thư viện javax.* đời cũ"]
+    D --> E["Legacy javax.* libraries"]
     C --> F["Spring Framework libs"]
     B --> F
-    E -. "có thể xung đột namespace" .-> F
+    E -. "may conflict on namespace" .-> F
 ```
 
-Tình huống ví dụ: POM khai báo `spring-webflow` đúng phiên bản, nhưng một library giao diện cũ kéo `javax.servlet-api` hoặc phần tích hợp Spring 5 vào WAR dự định chạy Jakarta. Bản kê khai cần chỉ ra **nguồn kéo dependency**, scope, khả năng loại bỏ/thay thế và mức độ kiểm thử cần thiết.
+Example scenario: the POM declares the right version of `spring-webflow`, but a legacy UI library pulls `javax.servlet-api` or a Spring 5 integration into a WAR intended to run on Jakarta. The inventory should identify the **source pulling the dependency**, its scope, options for exclusion/replacement, and the level of testing needed.
 
-Không tự động xóa mọi dependency có chữ `javax`: những gói không chuyển namespace trong cùng đợt hoặc chỉ phục vụ tool/build có thể không liên quan. Cần đối chiếu **API bị dùng khi runtime** và tài liệu migration của từng thư viện.
+Do not automatically delete every dependency containing `javax`: packages that did not change namespaces in the same wave or are only used by tools/build may be unrelated. Cross-check the **APIs actually used at runtime** and each library's migration documentation.
 
-## 6. Kiểm kê Servlet container, Java runtime và cách đóng gói
+## 6. Inventorying the Servlet Container, Java Runtime, and Packaging
 
-### 6.1. Xác định mô hình triển khai
+### 6.1. Identify the Deployment Model
 
-Có ít nhất ba mẫu thường gặp:
+There are at least three common patterns:
 
-| Mô hình | Ví dụ | Nơi cần tìm version |
+| Model | Example | Where to Find the Version |
 |---|---|---|
-| **WAR triển khai lên server ngoài** | WAR vào Tomcat cài sẵn | Server ở staging/production quyết định Servlet API, classloader, cấu hình session và version Java thực chạy. |
-| **Executable JAR với embedded server** | Spring Boot JAR | BOM/starter và nội dung JAR quyết định phần lớn container; runtime vẫn phụ thuộc JDK/image/deployment. |
-| **WAR trên application server doanh nghiệp** | WildFly, WebSphere/Liberty, Payara… | Cần cả version server, Jakarta EE profile, server-provided modules và policy classloading. |
+| **WAR deployed to an external server** | WAR into a pre-installed Tomcat | The staging/production server determines the Servlet API, classloader, session configuration, and actual Java version running. |
+| **Executable JAR with embedded server** | Spring Boot JAR | The BOM/starter and JAR contents determine most of the container; runtime still depends on JDK/image/deployment. |
+| **WAR on an enterprise application server** | WildFly, WebSphere/Liberty, Payara... | Requires server version, Jakarta EE profile, server-provided modules, and classloading policy. |
 
-**Không đồng nhất “Tomcat của máy developer” với Tomcat đang phục vụ production.** Một WAR có thể được kiểm thử trên embedded server ở CI nhưng đưa lên external Tomcat với API và classpath khác.
+**Do not equate "Tomcat on a developer's machine" with the Tomcat serving production.** A WAR may be tested on an embedded server in CI yet deployed to an external Tomcat with a different API and classpath.
 
-### 6.2. Checklist môi trường thực chạy
+### 6.2. Runtime Environment Checklist
 
-Ghi tối thiểu các mục sau:
+Record at least the following items:
 
-- Tên, version và bản vá container; Java vendor, major version và build thực chạy.
-- Loại đóng gói, context path, base image/tag **và digest** nếu triển khai container.
-- Servlet API, JSP/Jakarta Pages, EL, JSF runtime (nếu có) do server cung cấp.
-- Cấu hình `web.xml`, Servlet initializer, `DispatcherServlet` mapping, `FacesServlet` mapping khi dùng JSF.
+- Container name, version, and patch level; Java vendor, major version, and actual running build.
+- Packaging type, context path, base image/tag **and digest** if deployed in containers.
+- Servlet API, JSP/Jakarta Pages, EL, JSF runtime (if any) provided by the server.
+- `web.xml` configuration, Servlet initializer, `DispatcherServlet` mapping, `FacesServlet` mapping when using JSF.
 - Filter chain, session cookie, session timeout, session replication/sticky session, proxy headers.
-- Đường dẫn reverse proxy và redirect URL, HTTPS termination, tên miền và các quy tắc rewrite.
-- Cấu hình thư viện dùng chung của server, module classloader và runtime dependency thực load.
-- Cách reload/rolling deployment và ảnh hưởng tới flow execution đang mở.
+- Reverse proxy paths and redirect URLs, HTTPS termination, domain names, and rewrite rules.
+- Server shared library configuration, module classloader, and actual runtime dependencies loaded.
+- Reload/rolling deployment approach and its impact on open flow executions.
 
-Một hướng thu thập thường gặp:
+A common collection approach:
 
 ```bash
-# Java hiện tại của shell (chưa chắc là Java của service)
+# Current shell Java (not necessarily the service's Java)
 java -version
 
-# Với Apache Tomcat cài trực tiếp: từ thư mục CATALINA_HOME/bin
+# For directly installed Apache Tomcat: from the CATALINA_HOME/bin directory
 ./version.sh
-# Trên Windows dùng version.bat hoặc catalina.bat version
+# On Windows use version.bat or catalina.bat version
 ```
 
-Với Docker/Kubernetes, phải lấy version từ **image digest**, startup log, command/process và biến môi trường của container thật. Không suy luận container version chỉ từ một tag như `latest`, vì tag có thể thay đổi. Với server ngoài Tomcat, dùng command/console do nhà sản xuất hỗ trợ.
+With Docker/Kubernetes, obtain the version from the **image digest**, startup logs, running command/process, and actual container environment variables. Do not infer the container version solely from a tag like `latest`, because tags can change. For servers other than Tomcat, use the vendor-supported commands/consoles.
 
-Nếu chỉ có quyền truy cập WAR và source, ghi container version là **Unknown** cho tới khi lấy được thông tin từ đội vận hành. Không nên ghi đại phiên bản từ môi trường phát triển.
+If you only have access to the WAR and source code, mark the container version as **Unknown** until information is obtained from operations. Do not guess by copying the development environment's version.
 
-### 6.3. Namespace Servlet: bước phân loại quan trọng
+### 6.3. Servlet Namespace: A Critical Classification Step
 
-Ví dụ class Filter đời Java EE:
+Example Java EE-era Filter class:
 
 ```java
 import javax.servlet.Filter;
@@ -239,7 +239,7 @@ import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 ```
 
-Ví dụ tương ứng ở dòng Jakarta EE hiện đại:
+Corresponding example on the modern Jakarta EE line:
 
 ```java
 import jakarta.servlet.Filter;
@@ -247,40 +247,40 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 ```
 
-Đây là **hai kiểu Java khác nhau ở mức binary**, không phải đổi tên gói hiển thị. Nếu một library được compile với `javax.servlet.Filter` nhưng container mong `jakarta.servlet.Filter`, có thể gặp `ClassNotFoundException`, `NoClassDefFoundError` hoặc lỗi type incompatibility.
+These are **two distinct Java types at the binary level**, not a display-only package rename. If a library is compiled against `javax.servlet.Filter` while the container expects `jakarta.servlet.Filter`, you may encounter `ClassNotFoundException`, `NoClassDefFoundError`, or type incompatibility errors.
 
-Khi kiểm kê, tìm namespace tại **mã nguồn, dependency graph và binary**. Có thể phải thay servlet filter, listener, JSP/JSTL library, Bean Validation API, JSF API, JPA và các thư viện khác tương ứng. Công cụ tự chuyển `javax → jakarta` có thể hỗ trợ một phần, nhưng không chứng minh được tương thích hành vi của từng integration.
+During the inventory, search for namespaces across **source code, dependency graph, and binaries**. You may need to replace servlet filters, listeners, JSP/JSTL libraries, Bean Validation API, JSF API, JPA, and other corresponding libraries. Automated `javax → jakarta` migration tools can help partially, but they do not prove behavioral compatibility of every integration.
 
-### 6.4. Container và flow execution
+### 6.4. Container and Flow Execution
 
-Web Flow thường lưu dữ liệu execution qua các request. Vì vậy nâng cấp container còn liên quan tới:
+Web Flow typically stores execution data across requests. Therefore, upgrading the container also touches:
 
-- Cookie/URL session tracking, timeout, session fixation protection.
-- Cơ chế bảo toàn trạng thái trong session và yêu cầu serializable.
-- Các node trong cluster có dùng chung session storage hay sticky routing.
-- Flow execution key, khả năng resume khi người dùng refresh/back/mở nhiều tab.
-- Deploy phiên bản mới khi phiên làm việc cũ còn lưu object/class của phiên bản trước.
+- Cookie/URL session tracking, timeout, and session fixation protection.
+- Mechanisms for preserving state in the session and serializability requirements.
+- Whether cluster nodes use shared session storage or sticky routing.
+- Flow execution keys and the ability to resume when users refresh, hit back, or open multiple tabs.
+- Deploying a new version while older active sessions still hold objects/classes from the previous version.
 
-Bảng inventory cần ghi chính sách vận hành thực tế. Không mặc định rằng serialized flow/session từ phiên bản cũ có thể deserialise sau khi nâng cấp library; hãy lập test cụ thể hoặc chủ động thiết kế chính sách hết hạn/khởi chạy lại flow một cách an toàn.
+The inventory table must record actual operational policies. Do not assume that serialized flows/sessions from an old version can be deserialized after upgrading libraries; create explicit tests or proactively design a safe expiration/re-initialization policy for flows.
 
-## 7. Kiểm kê công nghệ view theo từng flow
+## 7. Inventorying View Technologies Per Flow
 
-### 7.1. Những dấu hiệu cần tìm
+### 7.1. Signals to Look For
 
-| View technology | Dấu hiệu trong dự án | Rủi ro cần xác minh khi nâng cấp |
+| View Technology | Signals in the Project | Upgrade Risks to Verify |
 |---|---|---|
-| **JSP / JSTL / Spring form tags** | `*.jsp`, `<%@ taglib ... %>`, `InternalResourceViewResolver`, `<form:form>` | Servlet/JSP/JSTL API phù hợp namespace, vị trí JSP, form binding, EL và taglib. |
-| **Apache Tiles** | `tiles.xml`, `TilesViewResolver`, `AjaxTilesView`, `tiles-*.jar` | Spring Framework 6 bỏ tích hợp Tiles trước đây; cần xem hướng thay thế layout. |
-| **Thymeleaf** | `*.html`, `ThymeleafViewResolver`, `SpringTemplateEngine`, `thymeleaf-spring*` | Module tích hợp đúng dòng Spring, expression/fragment và cách xử lý form/Ajax. |
-| **JSF / Facelets** | `*.xhtml`, `h:form`, `f:ajax`, `FacesServlet`, `spring-faces` | JSF version, Spring Faces, lifecycle, state saving, component library và namespace Jakarta. |
-| **FreeMarker hoặc view engine khác** | `*.ftl`, view resolver cụ thể | Mức hỗ trợ trong Spring mục tiêu, API và các extension tự viết. |
-| **Front-end JS/Ajax cũ** | `Spring.js`, Dojo, jQuery plugin, HTML fragment renderer | Event submission, fragment ID, CSRF token và khả năng hoạt động trên browser mới. |
+| **JSP / JSTL / Spring form tags** | `*.jsp`, `<%@ taglib ... %>`, `InternalResourceViewResolver`, `<form:form>` | Namespace-matched Servlet/JSP/JSTL APIs, JSP location, form binding, EL, and taglibs. |
+| **Apache Tiles** | `tiles.xml`, `TilesViewResolver`, `AjaxTilesView`, `tiles-*.jar` | Spring Framework 6 removed prior Tiles integration; layout replacement options must be assessed. |
+| **Thymeleaf** | `*.html`, `ThymeleafViewResolver`, `SpringTemplateEngine`, `thymeleaf-spring*` | Integration module matching the Spring line, expressions/fragments, and form/Ajax handling. |
+| **JSF / Facelets** | `*.xhtml`, `h:form`, `f:ajax`, `FacesServlet`, `spring-faces` | JSF version, Spring Faces, lifecycle, state saving, component libraries, and Jakarta namespace. |
+| **FreeMarker or other view engines** | `*.ftl`, specific view resolver | Support level in the target Spring version, APIs, and custom extensions. |
+| **Legacy Front-end JS/Ajax** | `Spring.js`, Dojo, jQuery plugins, HTML fragment renderers | Event submission, fragment IDs, CSRF tokens, and compatibility on modern browsers. |
 
-Tài liệu chuyển đổi Spring Framework 6 nêu việc loại bỏ một số tích hợp Servlet cũ, bao gồm **Tiles** và **FreeMarker JSP support** (khác với regular FreeMarker template views). Vì vậy cần nhận diện chính xác công nghệ hiện tại: không thể coi mọi ứng dụng FreeMarker đều bị loại bỏ như nhau.
+The Spring Framework 6 migration documentation notes the removal of several legacy Servlet integrations, including **Tiles** and **FreeMarker JSP support** (distinct from regular FreeMarker template views). Therefore, it is crucial to identify the exact current technology: not all FreeMarker usages are removed equally.
 
-### 7.2. Ghi view technology **cho từng state**, không chỉ toàn ứng dụng
+### 7.2. Record View Technology **Per State**, Not Just App-Wide
 
-Một ứng dụng có thể dùng JSP cho form, Thymeleaf cho màn xác nhận và JSF cho một flow khác. Những tín hiệu quan trọng nằm ở:
+A single application might use JSP for forms, Thymeleaf for confirmation screens, and JSF for another flow. Important signals appear in:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -289,54 +289,54 @@ Một ứng dụng có thể dùng JSP cho form, Thymeleaf cho màn xác nhận 
 </flow>
 ```
 
-Các tên `view` ở đây chưa cho biết file vật lý. Phải xem **view resolver chain** và cấu hình suffix/prefix. Ví dụ cùng `view="booking/form"` có thể được resolver ánh xạ tới `/WEB-INF/jsp/booking/form.jsp` hoặc template Thymeleaf, tùy cấu hình.
+These `view` names do not reveal the physical files on their own. You must inspect the **view resolver chain** and prefix/suffix configurations. For example, the same `view="booking/form"` can be mapped by a resolver to `/WEB-INF/jsp/booking/form.jsp` or to a Thymeleaf template, depending on configuration.
 
-Với view dựa trên flow relative path, cần ghi **đường dẫn flow definition** và cấu hình resolver vì nó ảnh hưởng tìm template. Với JSF, kiểm tra thêm lifecycle, `FacesServlet`, `JsfFlowHandlerAdapter`, `FlowFacesContextLifecycleListener` và các nguồn JSF resource được phục vụ.
+For views using flow-relative paths, record the **flow definition path** and resolver configuration because they affect template lookup. For JSF, also inspect the lifecycle, `FacesServlet`, `JsfFlowHandlerAdapter`, `FlowFacesContextLifecycleListener`, and how JSF resources are served.
 
-**Mẫu bảng theo flow:**
+**Sample table per flow:**
 
-| Flow ID | State | View logical ID | Template thực tế | Resolver/integration | Ajax/JSF specifics |
+| Flow ID | State | View logical ID | Actual Template | Resolver/integration | Ajax/JSF specifics |
 |---|---|---|---|---|---|
 | `checkout` | `enterDetails` | `checkout/form` | `/WEB-INF/jsp/checkout/form.jsp` | `InternalResourceViewResolver` | Spring form tags |
 | `checkout` | `review` | `checkout/review` | `templates/checkout/review.html` | `ThymeleafViewResolver` | fragment `orderSummary` |
 | `support` | `enterRequest` | `support/request` | `/WEB-INF/views/support/request.xhtml` | JSF + Spring Faces | `h:form`, `f:ajax` |
 
-*Đây là dữ liệu giả định để minh họa cấu trúc bảng, không phải kết quả khảo sát một dự án thực tế.*
+*This is hypothetical data to illustrate the table structure, not the audit result of a real project.*
 
-### 7.3. Các thông tin view bắt buộc phải ghi
+### 7.3. Required View Details to Record
 
-Cho từng công nghệ/flow, ghi rõ:
+For each technology/flow, clearly document:
 
-1. Module và version của renderer và integration (ví dụ JSF API/implementation, Spring Faces, `thymeleaf-spring6`).
-2. Đường dẫn template, tên `ViewResolver`, thứ tự resolver, prefix/suffix và context path.
-3. Quy tắc submit event: `_eventId_next`, `_eventId`, JSF action outcome hoặc thư viện JS tự sinh request.
-4. Cách truyền `flowExecutionUrl`, hidden execution key và CSRF token qua form.
-5. Cơ chế bind/validate: Spring binding/formatter hay JSF lifecycle; các converter và validator tùy biến.
-6. Fragment/Ajax: target element ID, template fragment, JavaScript libraries, resource handler.
-7. Phụ thuộc layout: Tiles definitions, JSP includes, Thymeleaf layouts, Facelets template inheritance.
-8. Khả năng tương thích encoding, locale, date/number formatter và các thông báo lỗi.
+1. Module and version of the renderer and integration (e.g., JSF API/implementation, Spring Faces, `thymeleaf-spring6`).
+2. Template paths, `ViewResolver` names, resolver order, prefixes/suffixes, and context path.
+3. Event submission rules: `_eventId_next`, `_eventId`, JSF action outcomes, or JS libraries generating requests.
+4. How `flowExecutionUrl`, hidden execution keys, and CSRF tokens are passed through forms.
+5. Binding/validation mechanisms: Spring binding/formatters or JSF lifecycle; custom converters and validators.
+6. Fragments/Ajax: target element IDs, template fragments, JavaScript libraries, resource handlers.
+7. Layout dependencies: Tiles definitions, JSP includes, Thymeleaf layouts, Facelets template inheritance.
+8. Encoding compatibility, locale, date/number formatters, and error message handling.
 
-Cùng lúc đó, lập số lượng màn hình theo công nghệ để dự đoán chi phí sửa đổi: ví dụ **18 JSP, 12 Tiles definitions, 5 Facelets pages**. Con số chỉ đáng tin khi đã phân loại *view được flow thực sự sử dụng*, không chỉ đếm mọi file trong repository.
+At the same time, count screens by technology to estimate modification effort: for example, **18 JSPs, 12 Tiles definitions, 5 Facelets pages**. Counts are only reliable after classifying *views actually used by flows*, rather than counting every file in the repository.
 
-## 8. Cấu hình Web Flow phải được đưa vào inventory
+## 8. Web Flow Configuration That Must Be Included in the Inventory
 
-Version framework là cần thiết nhưng chưa đủ. Một dự án có thể dùng extension hoặc cơ chế deprecated ở layer flow.
+Framework versions are necessary but not sufficient. A project may use extensions or deprecated mechanisms at the flow layer.
 
-### 8.1. Các điểm mở rộng thường gặp
+### 8.1. Common Extension Points
 
-| Thành phần | Những gì cần lưu lại |
+| Component | What to Record |
 |---|---|
-| `FlowExecutor` | Số snapshot/execution được giữ; cấu hình repository và conversation manager; listener. |
-| `FlowDefinitionRegistry` | Flow ID, path/pattern, registry hierarchy, builder services. |
-| `FlowHandlerMapping`, `FlowHandlerAdapter` | Mapping URL, thứ tự handler, forwarding/redirect conventions. |
+| `FlowExecutor` | Number of retained snapshots/executions; repository and conversation manager configuration; listeners. |
+| `FlowDefinitionRegistry` | Flow IDs, paths/patterns, registry hierarchy, builder services. |
+| `FlowHandlerMapping`, `FlowHandlerAdapter` | URL mappings, handler ordering, forwarding/redirect conventions. |
 | `FlowBuilderServices` | Expression parser, conversion service, validator, view factory creator. |
-| `FlowExecutionListener` | Security, Hibernate/JPA, audit, exception handling; class tự viết. |
-| `view-state model` và `binder` | Field allowlist, required flags, conversion, validation hints. |
-| `subflow-state` | Input/output mapping, outcome mapping và phạm vi dữ liệu. |
-| `exception-handler` | Exception type, fallback state, cách thông báo và retry. |
+| `FlowExecutionListener` | Security, Hibernate/JPA, auditing, exception handling; custom classes. |
+| `view-state model` and `binder` | Field allowlists, required flags, conversion, validation hints. |
+| `subflow-state` | Input/output mappings, outcome mappings, and data scopes. |
+| `exception-handler` | Exception types, fallback states, notification and retry behavior. |
 | Spring Security integration | Filter chain, method security, CSRF, URL/flow security rules. |
 
-Ví dụ đoạn cấu hình có thể bắt gặp:
+Example configuration snippet you might encounter:
 
 ```xml
 <webflow:flow-executor id="flowExecutor">
@@ -351,61 +351,61 @@ Ví dụ đoạn cấu hình có thể bắt gặp:
 </webflow:flow-registry>
 ```
 
-Đây là đoạn minh họa: khi khảo sát phải kiểm tra `securityFlowExecutionListener` thực sự là bean nào, version thư viện tương ứng, và semantics của cấu hình đang dùng. Một thuộc tính XML vẫn parse được không đồng nghĩa mọi custom class hoặc resolver đều hoạt động như trước.
+This is an illustrative snippet: during the audit, check which actual bean `securityFlowExecutionListener` is, its library version, and the semantics of the configuration in use. An XML attribute that still parses does not mean every custom class or resolver works as before.
 
-### 8.2. Phân biệt binding của Spring MVC và JSF
+### 8.2. Distinguishing Spring MVC Binding from JSF Binding
 
-Với Web Flow tích hợp Spring MVC, việc bind model của `view-state` thường qua data binding do Web Flow điều phối, liên kết tên input với property và validator được cấu hình. Nếu dùng JSF/Facelets, **JSF lifecycle** xử lý component values, conversion và validation; đường đi không hoàn toàn tương đồng.
+In Web Flow integrated with Spring MVC, `view-state` model binding typically goes through data binding orchestrated by Web Flow, connecting input names to configured properties and validators. When using JSF/Facelets, the **JSF lifecycle** handles component values, conversion, and validation; the execution path is not fully identical.
 
-Do đó, bảng inventory cần có cột **“Form lifecycle owner”**:
+Therefore, the inventory table should include a **"Form lifecycle owner"** column:
 
 - `Web Flow + Spring MVC`.
 - `JSF lifecycle + Spring Faces/Web Flow integration`.
-- `Custom component/Ajax layer` có bước trung gian riêng.
+- `Custom component/Ajax layer` with its own intermediate steps.
 
-Không có cột này, nhóm dễ nâng cấp converter/validator sai layer và chỉ phát hiện khi người dùng nhập ngày, số hoặc dữ liệu có lỗi.
+Without this column, teams easily upgrade converters/validators in the wrong layer and only discover issues when users enter dates, numbers, or invalid data.
 
-## 9. Mẫu inventory hoàn chỉnh
+## 9. Complete Inventory Template
 
-### 9.1. Cấu trúc bảng khuyến nghị
+### 9.1. Recommended Table Structure
 
-Dùng một bảng cho **mỗi ứng dụng và môi trường** (hoặc một spreadsheet có cột environment). Cấu trúc mẫu:
+Use one table per **application and environment** (or a spreadsheet with an environment column). Sample structure:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `Application / Environment` | Tên app, prod/staging/CI và môi trường kiểm kê. |
-| `Category` | JDK, build tool, SWF, Spring, container, view, security, persistence, custom plugin… |
-| `Component` | Tên sản phẩm hoặc Maven/Gradle artifact. |
-| `Declared version` | Version trong cấu hình build (có thể trống). |
-| `Resolved version` | Version cuối cùng được dependency resolution chọn. |
-| `Packaged / Running version` | Version trong artifact và lúc chạy, ghi rõ cái nào đã chứng minh. |
+| `Application / Environment` | App name, prod/staging/CI, and the audited environment. |
+| `Category` | JDK, build tool, SWF, Spring, container, view, security, persistence, custom plugin... |
+| `Component` | Product name or Maven/Gradle artifact. |
+| `Declared version` | Version in build configuration (may be blank). |
+| `Resolved version` | Final version chosen by dependency resolution. |
+| `Packaged / Running version` | Version in artifact and at runtime, specifying which has been proven. |
 | `Namespace / API` | `javax.*`, `jakarta.*`, Servlet/JSF/EL API version. |
-| `Evidence` | Log, dependency tree, image digest, path/version file, người xác minh. |
+| `Evidence` | Logs, dependency tree, image digest, file path/version, verifier. |
 | `Confidence` | `Verified`, `Resolved`, `Declared`, `Unknown`. |
-| `Compatibility / Risk` | Mức tương thích với target, vấn đề cần điều tra. |
-| `Owner / Action` | Nhóm chịu trách nhiệm, bước kiểm tra tiếp theo. |
+| `Compatibility / Risk` | Compatibility level with target, issues requiring investigation. |
+| `Owner / Action` | Responsible team, next verification step. |
 
-### 9.2. Ví dụ đã điền cho một ứng dụng giả định
+### 9.2. Filled Example for a Hypothetical Application
 
-Giả sử nhóm sở hữu `booking-portal` dạng WAR, đang phục vụ trên môi trường staging. Bảng dưới đây là **ví dụ học tập**, tuyệt đối không phải kết quả kiểm kê ứng dụng của người đọc:
+Suppose the team owns `booking-portal` packaged as a WAR, currently serving in staging. The table below is an **educational example**, never an inventory result of the reader's application:
 
-| Nhóm | Thành phần và version hiện tại | Bằng chứng giả định | Nhận định |
+| Group | Current Component & Version | Hypothetical Evidence | Assessment |
 |---|---|---|---|
-| Java | Temurin JDK 8u382 | Startup log staging | Chưa đạt baseline SWF 3/4. |
-| Build | Maven 3.6.3, WAR plugin | `mvn -version` và effective POM | Cần xác minh plugin phù hợp JDK mục tiêu. |
-| Web Flow | `spring-webflow:2.5.1.RELEASE` | Dependency tree và WAR | Cần khảo sát Java EE/Jakarta transition. |
-| Spring Framework | `spring-webmvc:5.3.x` | Dependency tree | Dùng baseline Spring 5. |
+| Java | Temurin JDK 8u382 | Staging startup log | Does not meet SWF 3/4 baseline. |
+| Build | Maven 3.6.3, WAR plugin | `mvn -version` and effective POM | Need to verify plugin compatibility with target JDK. |
+| Web Flow | `spring-webflow:2.5.1.RELEASE` | Dependency tree and WAR | Need to examine Java EE/Jakarta transition. |
+| Spring Framework | `spring-webmvc:5.3.x` | Dependency tree | Uses Spring 5 baseline. |
 | Server | Tomcat 9.0.x | Startup log | Servlet 4.0, `javax.servlet.*`. |
-| View | JSP + Tiles 3 | ViewResolver và runtime | Tiles cần phương án thay thế với Spring 6. |
-| Security | Spring Security 5.x | Dependency graph và filter config | Cần xác minh cấu hình nâng cấp và CSRF. |
-| Validation | `javax.validation` + provider cũ | Import/classpath | Cần kiểm tra namespace và provider Jakarta. |
+| View | JSP + Tiles 3 | ViewResolver and runtime | Tiles needs a replacement plan for Spring 6. |
+| Security | Spring Security 5.x | Dependency graph and filter config | Need to verify upgrade configuration and CSRF. |
+| Validation | `javax.validation` + legacy provider | Imports/classpath | Need to check Jakarta namespace and provider. |
 
-Từ bảng, có thể suy ra **vấn đề cần xác minh**, nhưng chưa được kết luận ngay là “chỉ cần nâng JDK, Tomcat và Web Flow là xong”. Còn phải khảo sát view, custom extension, SQL/persistence, session, conversion, authorization và test cho flow đang chạy.
+From this table, you can derive **issues to verify**, but you cannot yet conclude that "just upgrading JDK, Tomcat, and Web Flow is enough." You still must inspect views, custom extensions, SQL/persistence, sessions, conversion, authorization, and tests for active flows.
 
-### 9.3. Ghi nhận một thành phần cụ thể với đầy đủ chứng cứ
+### 9.3. Recording a Specific Component With Full Evidence
 
 ```yaml
-# Bản ghi MINH HỌA của một đợt kiểm kê, không phải metadata bài học.
+# ILLUSTRATIVE record from an inventory pass, not lesson metadata.
 application: booking-portal
 environment: staging
 component: org.springframework.webflow:spring-webflow
@@ -415,177 +415,177 @@ packagedVersion: 2.5.1.RELEASE
 runningVersion: unknown
 namespace: javax-era
 evidence:
-  - "mvn dependency:tree trong build staging"
-  - "WEB-INF/lib trong WAR được triển khai"
+  - "mvn dependency:tree in staging build"
+  - "WEB-INF/lib inside deployed WAR"
 confidence: Resolved
-risk: "Chưa đánh giá tương thích Jakarta và các custom extension"
-action: "Đối chiếu startup classpath trước khi chốt baseline"
+risk: "Jakarta compatibility and custom extensions not yet evaluated"
+action: "Cross-check startup classpath before locking baseline"
 ```
 
-Cần phân biệt chuỗi `unknown` ở `runningVersion` với version `2.5.1.RELEASE` có bằng chứng từ build. Số version có vẻ trùng nhau ở declared/resolved/packaged vẫn chưa chứng minh được runtime nếu server dùng shared library hoặc một image khác.
+Distinguish the `unknown` string in `runningVersion` from the `2.5.1.RELEASE` version backed by build evidence. Matching numbers across declared/resolved/packaged still do not prove runtime if the server uses a shared library or a different image.
 
-## 10. Phương pháp kiểm tra artifact và runtime
+## 10. Methods for Inspecting Artifacts and Runtime
 
-### 10.1. Kiểm tra WAR/JAR được đóng gói
+### 10.1. Inspecting Packaged WAR/JAR Files
 
-Một ứng dụng WAR truyền thống thường có thư viện ở `WEB-INF/lib` và class ở `WEB-INF/classes`. Với ứng dụng Spring Boot executable JAR, cấu trúc có thể đặt dependency tại `BOOT-INF/lib`. Cách kiểm tra phụ thuộc loại artifact:
+A traditional WAR application typically places libraries in `WEB-INF/lib` and classes in `WEB-INF/classes`. In a Spring Boot executable JAR, dependencies may reside under `BOOT-INF/lib`. Inspection commands depend on the artifact type:
 
 ```bash
-# Xem nội dung WAR/JAR, lọc theo thư viện cần kiểm kê
+# List WAR/JAR contents, filtering for libraries to inventory
 jar tf booking.war
 jar tf booking.jar
 
-# Ví dụ xem MANIFEST khi cần thông tin build
+# Example: view MANIFEST when build info is needed
 unzip -p booking.war META-INF/MANIFEST.MF
 ```
 
-`unzip` là công cụ tùy hệ điều hành; trên Windows có thể dùng công cụ ZIP phù hợp hoặc API build. Đừng nhầm tên filename `spring-core-5.3.x.jar` với class thực sự được container chọn nếu shared classloader override thứ tự tải class.
+`unzip` depends on the operating system; on Windows you can use a suitable ZIP tool or build API. Do not confuse a filename like `spring-core-5.3.x.jar` with the class actually chosen by the container if a shared classloader overrides classloading order.
 
-Ngoài thư viện, cần kiểm kê:
+In addition to libraries, inventory:
 
-- `WEB-INF/web.xml` hoặc Servlet initializer.
-- Spring application context XML và Java configuration.
-- Các flow definition `*-flow.xml`, resource bundle, converter/validator bean.
-- Template thực tế và các file layout/fragments đi kèm.
-- Profile, system property, environment variable tác động tới configuration.
+- `WEB-INF/web.xml` or Servlet initializers.
+- Spring application context XML and Java configuration.
+- `*-flow.xml` flow definitions, resource bundles, converter/validator beans.
+- Actual templates and accompanying layout/fragment files.
+- Profiles, system properties, and environment variables affecting configuration.
 
-### 10.2. So sánh startup log với artifact
+### 10.2. Comparing Startup Logs Against Artifacts
 
-Ở staging/production, đối chiếu:
+In staging/production, cross-check:
 
-- Build SHA/version của artifact đã deploy.
-- Java runtime của process; tránh lấy `java -version` của shell rồi coi là version của service.
-- Container startup banner và API level; đối chiếu image digest.
-- Có nạp `FlowDefinitionRegistry`, `FlowExecutor` và `ViewResolver` thành công không.
-- Có `NoClassDefFoundError`, `ClassCastException`, `NoSuchMethodError` hoặc lỗi `BeanCreationException` không.
-- Có cảnh báo duplicate class, missing view, invalid namespace XML hoặc outdated library không.
+- Build SHA/version of the deployed artifact.
+- Java runtime of the process; avoid checking shell `java -version` and assuming it is the service's version.
+- Container startup banner and API level; verify the image digest.
+- Whether `FlowDefinitionRegistry`, `FlowExecutor`, and `ViewResolver` load successfully.
+- Whether `NoClassDefFoundError`, `ClassCastException`, `NoSuchMethodError`, or `BeanCreationException` occurs.
+- Any warnings about duplicate classes, missing views, invalid XML namespaces, or outdated libraries.
 
-Nếu không thể truy cập production, cần ghi rõ giới hạn: chỉ có chứng cứ ở staging. Không “làm tròn” version hay áp dụng dữ liệu staging cho production.
+If production access is unavailable, clearly note the limitation: evidence exists for staging only. Do not "round off" versions or extrapolate staging data to production.
 
-## 11. Phát hiện xung đột và chọn thứ tự điều tra
+## 11. Detecting Conflicts and Prioritizing Investigation
 
-### 11.1. Những dấu hiệu phải gắn cờ
+### 11.1. Signals That Must Be Flagged
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Hành động bước đầu |
+| Signal | Cause to Investigate | Initial Action |
 |---|---|---|
-| `spring-webflow 2.x` cùng Spring Framework 6 | Có thể vượt ra ngoài baseline tích hợp được tài liệu bảo đảm. | Xác minh compatibility support; lên kế hoạch nâng Web Flow cùng Spring. |
-| WAR chứa cả `javax.servlet-api` và `jakarta.servlet-api` | Lẫn dependency từ hai thế hệ namespace. | Tìm nguồn kéo vào, phân biệt compile/runtime scope. |
-| Tomcat 9 nhưng app đã chuyển filter sang `jakarta.servlet.*` | Servlet namespace không phù hợp container. | Chọn container/API phù hợp mục tiêu. |
-| SWF 4 nhưng server không có Servlet 6.1 | Không đạt baseline của Web Flow 4.0. | Đánh giá container mới hoặc chọn target khác. |
-| JSP + Tiles với Spring Framework 6 | Tích hợp Tiles cũ không còn trong Spring 6. | Khảo sát layout replacement và effort migration. |
-| JSF đời cũ + Spring Faces mới | JSF API/lifecycle/component version chưa tương thích. | Kiểm tra JSF baseline và ecosystem library. |
-| Nhiều bản Spring Framework jar | Rủi ro thiếu method hoặc classloader load sai phiên bản. | Xem dependency tree và WAR/server classpath. |
-| Server dùng Java khác CI | Runtime chạy bytecode hoặc API không tương thích. | Đọc Java của process và compiler target. |
-| Dependency có version `+` hoặc `LATEST` | Build không tái lập được. | Cố định version/lockfile và ghi release baseline. |
-| ViewResolver fallback không rõ | Trả sai template khi nhiều công nghệ view cùng hoạt động. | Ghi thứ tự resolver, test logical view ID. |
+| `spring-webflow 2.x` with Spring Framework 6 | May exceed the integration baseline guaranteed by documentation. | Verify compatibility support; plan upgrading Web Flow alongside Spring. |
+| WAR contains both `javax.servlet-api` and `jakarta.servlet-api` | Mixed dependencies from two namespace generations. | Find what pulls them in; distinguish compile/runtime scope. |
+| Tomcat 9 while app already switched filters to `jakarta.servlet.*` | Servlet namespace mismatches the container. | Choose a container/API matching the target. |
+| SWF 4 while server lacks Servlet 6.1 | Fails to meet Web Flow 4.0 baseline. | Evaluate a newer container or select a different target. |
+| JSP + Tiles with Spring Framework 6 | Legacy Tiles integration is no longer in Spring 6. | Assess layout replacement and migration effort. |
+| Legacy JSF + newer Spring Faces | JSF API/lifecycle/component versions are incompatible. | Check JSF baseline and ecosystem libraries. |
+| Multiple Spring Framework jar versions | Risk of missing methods or classloader loading the wrong version. | Inspect dependency tree and WAR/server classpath. |
+| Server uses different Java than CI | Runtime runs incompatible bytecode or APIs. | Read process Java and compiler target. |
+| Dependencies with `+` or `LATEST` versions | Build is non-reproducible. | Pin versions/lockfiles and record release baseline. |
+| Unclear ViewResolver fallback | Wrong template returned when multiple view technologies coexist. | Record resolver order; test logical view IDs. |
 
-Không phải bất kỳ cờ nào cũng khẳng định hệ thống đã lỗi. Chúng là **nghi vấn có chứng cứ** cần giải quyết trước khi chốt lộ trình.
+Not every flag proves the system is broken. They are **evidence-backed questions** that must be resolved before locking the roadmap.
 
-### 11.2. Ưu tiên theo tác động
+### 11.2. Prioritizing by Impact
 
-Để không sa đà liệt kê hàng trăm JAR ít liên quan, dùng quy tắc:
+To avoid getting bogged down listing hundreds of unrelated JARs, use these tiers:
 
-1. **Critical:** Không thể khởi động hoặc không đạt baseline (Java, Spring, Web Flow, Servlet API/container, namespace).
-2. **High:** Giao diện/form, security, JSF/Tiles/Ajax, converter, session persistence không tương thích.
-3. **Medium:** Các dependency nghiệp vụ/integration có phương án thay thế nhưng cần regression test.
-4. **Low:** Thư viện phụ không liên quan đến flow hoặc có chứng cứ không được dùng ở runtime.
+1. **Critical:** Cannot start up or fails baseline requirements (Java, Spring, Web Flow, Servlet API/container, namespace).
+2. **High:** Incompatible UI/forms, security, JSF/Tiles/Ajax, converters, or session persistence.
+3. **Medium:** Business/integration dependencies with replacement paths that still need regression testing.
+4. **Low:** Auxiliary libraries unrelated to flows or proven unused at runtime.
 
-Ưu tiên này chỉ là **khung phân loại**; một dependency được gọi ở bước thanh toán/phê duyệt có thể là Critical cho ứng dụng cụ thể, dù về mặt kỹ thuật nó là một helper nhỏ.
+This priority scheme is only a **classification framework**; a dependency invoked during a payment/approval step can be Critical for a specific application, even if technically it is a small helper.
 
-## 12. Từ inventory sang compatibility matrix
+## 12. From Inventory to Compatibility Matrix
 
-Sau khi xác nhận version hiện tại, bạn có thể tạo ma trận phục vụ quyết định nâng cấp. Chẳng hạn nhóm đang cân nhắc hai target:
+Once current versions are confirmed, you can create a matrix to guide the upgrade decision. For example, suppose the team is considering two targets:
 
-| Điều kiện | Target A: Web Flow 3.0.x | Target B: Web Flow 4.0.x |
+| Condition | Target A: Web Flow 3.0.x | Target B: Web Flow 4.0.x |
 |---|---|---|
 | Java baseline | Java 17+ | Java 17+ |
-| Spring Framework baseline | 6.0+ theo tài liệu 3.0.x | Spring Framework 7.0 |
-| Servlet baseline | Phải tương thích với stack Spring/Jakarta được chọn | Servlet 6.1 theo reference 4.0.x |
-| Một container ứng viên | Tomcat 10.1 có Servlet 6.0; vẫn phải đối chiếu toàn stack | Tomcat 11 có Servlet 6.1; vẫn phải đối chiếu toàn stack |
-| Nếu đang dùng JSF | JSF 4.0+ theo reference 3.0.x | JSF 4.1+ theo reference 4.0.x |
-| Nếu đang dùng Tiles 3 | Cần thay thế tích hợp Tiles của Spring Framework 6 | Cần thay thế tích hợp Tiles cũ và kiểm tra view layer trên Spring 7 |
-| Trọng tâm kiểm thử | Javax→Jakarta, MVC, form, views, session | Tất cả hạng mục liên quan, thêm baseline Spring 7/Servlet 6.1 |
+| Spring Framework baseline | 6.0+ per 3.0.x docs | Spring Framework 7.0 |
+| Servlet baseline | Must be compatible with chosen Spring/Jakarta stack | Servlet 6.1 per 4.0.x reference |
+| A candidate container | Tomcat 10.1 has Servlet 6.0; still must verify full stack | Tomcat 11 has Servlet 6.1; still must verify full stack |
+| If using JSF | JSF 4.0+ per 3.0.x reference | JSF 4.1+ per 4.0.x reference |
+| If using Tiles 3 | Must replace Spring Framework 6 Tiles integration | Must replace legacy Tiles integration and check view layer on Spring 7 |
+| Testing focus | Javax→Jakarta, MVC, forms, views, session | All relevant items, plus Spring 7/Servlet 6.1 baseline |
 
-Đây là **ma trận sàng lọc ban đầu**, không phải chỉ dẫn chốt version production. Nhóm cần kiểm tra release notes cụ thể của từng phiên bản, trạng thái hỗ trợ/bản vá bảo mật và ecosystem library.
+This is an **initial screening matrix**, not an instruction to lock production versions. The team must check specific release notes of each version, support/security-patch status, and ecosystem libraries.
 
-Không nên đổi đồng thời mọi thứ trong một lần mà thiếu đường đo. Một lộ trình kỹ thuật thường gồm:
+You should not change everything at once without a baseline measurement. A typical engineering roadmap includes:
 
-1. **Baseline:** tạo inventory và test luồng hiện tại (happy path, validation error, back/cancel, session timeout).
-2. **Chốt target stack:** chọn phiên bản Java, Spring, Web Flow, container, security và view cùng hỗ trợ nhau.
-3. **Tạo thử nghiệm tối thiểu:** deploy một flow nhỏ trên stack mục tiêu, chạy form postback và redirect.
-4. **Phân loại thay đổi:** dependency/API, web.xml/filter, view/layout, JSF, persistence/session và custom extension.
-5. **Nâng từng nhóm có kiểm chứng:** giữ được test cho hành vi cơ bản, ghi lại kết quả, xử lý failure do version mismatch.
-6. **Chạy thử staging:** kiểm tra hành trình nhiều bước, người dùng đồng thời, lỗi/khôi phục, CSRF, quyền và deploy/rollback.
+1. **Baseline:** create the inventory and tests for current flows (happy path, validation error, back/cancel, session timeout).
+2. **Lock target stack:** select mutually compatible versions of Java, Spring, Web Flow, container, security, and views.
+3. **Run a minimal spike:** deploy a small flow on the target stack, exercising form postback and redirect.
+4. **Categorize changes:** dependencies/APIs, web.xml/filters, views/layouts, JSF, persistence/session, and custom extensions.
+5. **Upgrade incrementally with verification:** keep core behavioral tests passing, record results, resolve failures from version mismatches.
+6. **Staging trial:** test multi-step journeys, concurrent users, errors/recovery, CSRF, authorization, and deploy/rollback.
 
-Bài học này dừng ở việc tạo **đầu vào xác thực cho quyết định nâng cấp**. Phần triển khai migration và refactor cần kế hoạch/tài liệu tiếp theo cho từng stack.
+This lesson stops at producing **verified inputs for the upgrade decision**. Actual migration execution and refactoring require dedicated plans and documentation for each stack.
 
-## 13. Bài thực hành: kiểm kê một ứng dụng Web Flow đời cũ
+## 13. Hands-On Exercise: Inventory a Legacy Web Flow Application
 
-### Bối cảnh
+### Context
 
-Bạn nhận bàn giao một ứng dụng đăng ký dịch vụ có các flow:
+You are taking over a service registration application containing these flows:
 
-- `register`: nhập thông tin → xác thực → hoàn tất.
-- `booking`: chọn lịch → điền form → review → confirm.
-- `support`: gửi yêu cầu → xem kết quả.
+- `register`: enter details → verify → complete.
+- `booking`: pick schedule → fill form → review → confirm.
+- `support`: submit request → view result.
 
-Ứng dụng được mô tả miệng là “Spring cũ”, chạy WAR. Đội vận hành muốn chuyển lên dòng Spring hiện đại, nhưng chưa biết production dùng JDK, Tomcat và JSF/Thymeleaf nào.
+The application was verbally described as "old Spring," packaged as a WAR. Operations wants to move to a modern Spring line, but does not yet know which JDK, Tomcat, and JSF/Thymeleaf versions production is running.
 
-### Nhiệm vụ
+### Tasks
 
-**Phần A — Thu thập:**
+**Part A — Collection:**
 
-1. Đọc cấu hình build và profile thực tế; lấy version Java, Spring Web Flow, Spring MVC, Spring Security, Servlet API và view dependencies.
-2. Lấy dependency tree theo profile production và đánh dấu jar trùng/khác namespace.
-3. Mở WAR thực tế để đối chiếu `WEB-INF/lib` và file XML/Java config.
-4. Lấy runtime Java/container từ startup log hoặc quản trị viên; nếu không có, ghi `Unknown` và nêu người cần xác minh.
-5. Tìm từng `view-state` rồi ánh xạ logical view ID → view template → resolver; phân loại JSP, Tiles, Thymeleaf, JSF.
-6. Ghi các flow-specific integration như `FlowExecutionListener`, JSF adapter, converter/validator và session/repository config.
+1. Read the actual build configuration and profiles; obtain versions of Java, Spring Web Flow, Spring MVC, Spring Security, Servlet API, and view dependencies.
+2. Generate the dependency tree under the production profile and flag duplicate or mixed-namespace jars.
+3. Inspect the actual WAR to cross-check `WEB-INF/lib` and XML/Java config files.
+4. Obtain runtime Java/container details from startup logs or administrators; if unavailable, record `Unknown` and identify who should verify it.
+5. Locate every `view-state` and map logical view ID → view template → resolver; classify JSP, Tiles, Thymeleaf, JSF.
+6. Record flow-specific integrations such as `FlowExecutionListener`, JSF adapters, converters/validators, and session/repository configs.
 
-**Phần B — Phân tích:**
+**Part B — Analysis:**
 
-- Lập inventory theo template ở mục 9, mỗi dòng có ít nhất một bằng chứng hoặc trạng thái `Unknown`.
-- Lập compatibility matrix với ít nhất hai target khả thi.
-- Chọn ba thử nghiệm ưu tiên: **khởi động ứng dụng**, **POST form + validation**, **render view/fragment**.
-- Ghi rõ mọi giả định cần xác minh trước khi nâng cấp.
+- Build an inventory using the template in Section 9, with each row having at least one piece of evidence or an `Unknown` status.
+- Build a compatibility matrix with at least two viable targets.
+- Pick three priority experiments: **application startup**, **POST form + validation**, and **view/fragment rendering**.
+- Document all assumptions that must be verified before upgrading.
 
-**Phần C — Giải thích kết quả:**
+**Part C — Explain the Results:**
 
-Hãy giải thích vì sao một báo cáo chỉ có ba dòng “Spring 5, Tomcat 9, JSP” không đủ để ra quyết định. Đề cập ít nhất dependency graph, Java runtime, Web Flow/Spring MVC integration, view resolver, namespace, session và security.
+Explain why a three-line report saying "Spring 5, Tomcat 9, JSP" is insufficient for decision-making. Address at least the dependency graph, Java runtime, Web Flow/Spring MVC integration, view resolvers, namespaces, sessions, and security.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài thực hành đạt yêu cầu khi có một bảng kiểm kê:
+The exercise is complete when the inventory table:
 
-- Phản ánh đúng **môi trường** đang khảo sát; không trộn production với staging.
-- Phân biệt được **declared, resolved, packaged, running**.
-- Có **flow-to-view mapping** cho các hành trình quan trọng.
-- Chỉ ra điểm không tương thích đã có bằng chứng và những điểm chưa xác định.
-- Gắn **nguồn, người chịu trách nhiệm, hành động tiếp theo** cho từng khoảng trống.
-- Cung cấp được danh sách ca kiểm thử đầu tiên và dependency quyết định target stack.
+- Accurately reflects the **environment** being audited; does not mix production with staging.
+- Distinguishes **declared, resolved, packaged, and running**.
+- Includes **flow-to-view mapping** for key journeys.
+- Identifies proven incompatibilities as well as undetermined items.
+- Assigns **source, owner, and next action** for each gap.
+- Provides a prioritized list of initial test cases and the dependencies that constrain the target stack.
 
-## 14. Checklist ngắn trước khi chốt phạm vi nâng cấp
+## 14. Short Checklist Before Locking Upgrade Scope
 
-| Câu hỏi | Trạng thái cần đạt |
+| Question | Required Status |
 |---|---|
-| Build được tái lập từ commit/profile đã ghi nhận? | Có bằng chứng build tool, JDK và dependency resolution. |
-| Phiên bản Web Flow/Spring/MVC/Security được xác minh? | Ít nhất từ resolved graph + packaged artifact. |
-| Runtime Java và container đã được xác minh? | Có process/startup log hoặc chứng cứ vận hành tương đương. |
-| Servlet/JSP/JSF API và namespace rõ ràng? | Biết lớp nào do app hoặc container cung cấp. |
-| Mỗi view-state có công nghệ render rõ ràng? | Có logical view ID, resolver và template. |
-| Tiles/JSF/Ajax/legacy integration đã được ghi? | Có version, số nơi dùng và cảnh báo tương thích. |
-| Custom Web Flow extension và converter đã được liệt kê? | Có owner và điểm cần kiểm thử. |
-| Có đối chiếu artifact với production không? | Nếu chưa có, ghi rõ khoảng trống và mức độ tin cậy. |
-| Có ma trận target và thứ tự thử nghiệm? | Có điều kiện tiên quyết, không chọn theo số version cao nhất. |
+| Is the build reproducible from the recorded commit/profile? | Evidence of build tool, JDK, and dependency resolution exists. |
+| Are Web Flow/Spring/MVC/Security versions verified? | At least from resolved graph + packaged artifact. |
+| Are runtime Java and container verified? | Process/startup logs or equivalent operational evidence exists. |
+| Are Servlet/JSP/JSF APIs and namespaces clear? | Clear which classes are app-provided vs container-provided. |
+| Does every view-state have a clear rendering technology? | Logical view ID, resolver, and template are recorded. |
+| Are Tiles/JSF/Ajax/legacy integrations recorded? | Version, usage count, and compatibility warnings are captured. |
+| Are custom Web Flow extensions and converters listed? | Owner and test points are identified. |
+| Have artifacts been cross-checked with production? | If not, gaps and confidence levels are explicitly documented. |
+| Are a target matrix and testing order defined? | Prerequisites are defined rather than picking the highest version numbers. |
 
-**Thông điệp quan trọng:** Kiểm kê nâng cấp Spring Web Flow là kiểm kê **một hệ thống web đang hoạt động**, không chỉ là danh sách dependency của Maven/Gradle. Phiên bản framework, Servlet container và công nghệ view liên kết trực tiếp tới cách flow nhận event, bind form, validate, giữ execution và render state. Bảng kiểm kê có chứng cứ giúp chuyển một dự án legacy từ tình trạng “không biết đang chạy cái gì” sang một lộ trình nâng cấp có thể kiểm thử và đánh giá rủi ro.
+**Key takeaway:** Inventorying for a Spring Web Flow upgrade means inventorying **a running web system**, not just a Maven/Gradle dependency list. Framework versions, Servlet containers, and view technologies directly govern how flows receive events, bind forms, validate, maintain executions, and render states. An evidence-backed inventory moves a legacy project from "not knowing what is running" to an upgrade roadmap that can be tested and risk-assessed.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-1. [Spring Web Flow 2.5.1 Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/) — yêu cầu và tích hợp framework/view của dòng cũ.
-2. [Spring Web Flow 3.0.x Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — baseline Java/Spring, JSF integration và cấu hình flow.
-3. [Spring Web Flow 4.0.x Reference Guide](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — baseline Spring 7, Servlet 6.1 và JSF 4.1.
-4. [Spring Framework 6.x Upgrade Guide](https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x) — thay đổi Jakarta, view integrations và các APIs cần rà soát.
-5. [Apache Tomcat — Which Version](https://tomcat.apache.org/whichversion) — đối chiếu các phiên bản Tomcat với Servlet/Pages/EL và Java.
-6. [Apache Tomcat 11 Migration Guide](https://tomcat.apache.org/migration-11.0.html) — chênh lệch khi chuyển lên Servlet 6.1/Java 17.
-7. [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide) — tham khảo nếu ứng dụng dùng Boot, BOM, starter và embedded server.
+1. [Spring Web Flow 2.5.1 Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/) — framework/view requirements and integrations of the legacy line.
+2. [Spring Web Flow 3.0.x Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — Java/Spring baseline, JSF integration, and flow configuration.
+3. [Spring Web Flow 4.0.x Reference Guide](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — Spring 7, Servlet 6.1, and JSF 4.1 baselines.
+4. [Spring Framework 6.x Upgrade Guide](https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x) — Jakarta changes, view integrations, and APIs to review.
+5. [Apache Tomcat — Which Version](https://tomcat.apache.org/whichversion) — matching Tomcat versions to Servlet/Pages/EL and Java.
+6. [Apache Tomcat 11 Migration Guide](https://tomcat.apache.org/migration-11.0.html) — differences when moving to Servlet 6.1/Java 17.
+7. [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide) — reference if the application uses Boot, BOM, starters, and an embedded server.

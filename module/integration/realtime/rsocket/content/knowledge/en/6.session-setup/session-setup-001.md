@@ -1,50 +1,50 @@
-# Trình tự mở kết nối và gửi frame SETUP
+# Connection Opening Sequence and Sending the SETUP Frame
 
-Trước khi client và server trao đổi request-response, stream hoặc channel, hai bên phải thiết lập một phiên RSocket trên transport đã chọn. Với một kết nối mới, client gửi frame `SETUP` để giới thiệu phiên bản giao thức, tham số keepalive, định dạng dữ liệu và thông tin khởi tạo cần thiết. Server kiểm tra frame này rồi chấp nhận hoặc từ chối phiên.
+Before a client and server exchange request-response, stream, or channel interactions, both sides must establish an RSocket session over the chosen transport. For a new connection, the client sends a `SETUP` frame to announce the protocol version, keepalive parameters, data format, and necessary initialization information. The server inspects this frame and then accepts or rejects the session.
 
-`SETUP` là frame ở phạm vi kết nối, có `Stream ID = 0`. Nó không phải một request nghiệp vụ và không tạo một stream thông thường. Khi hiểu đúng trình tự này, lập trình viên có thể phân biệt được lỗi mở socket, lỗi WebSocket handshake, lỗi RSocket setup và lỗi phát sinh sau khi các tương tác đã bắt đầu.
+`SETUP` is a connection-scoped frame with `Stream ID = 0`. It is not a business request and does not create a regular stream. By understanding this sequence properly, developers can distinguish socket opening errors, WebSocket handshake errors, RSocket setup errors, and errors occurring after interactions have already begun.
 
-## 1. Hai bước trước khi ứng dụng gửi request
+## 1. Two Steps Before the Application Sends a Request
 
-Một kết nối RSocket mới thường trải qua hai giai đoạn. Giai đoạn thứ nhất tạo kênh truyền ở tầng mạng. Giai đoạn thứ hai dùng kênh đó để thiết lập phiên RSocket.
+A new RSocket connection typically goes through two phases. The first phase creates the transport channel at the network layer. The second phase uses that channel to establish the RSocket session.
 
 ```mermaid
 flowchart TD
-    A[Client bắt đầu kết nối] --> B{Transport}
+    A[Client initiates connection] --> B{Transport}
     B --> C[TCP connect]
     B --> D[HTTP Upgrade WebSocket]
-    C --> E[Kênh truyền đã mở]
+    C --> E[Transport channel opened]
     D --> E
-    E --> F[Client gửi frame SETUP]
-    F --> G{Server kiểm tra SETUP}
-    G -->|Chấp nhận| H[Phiên RSocket sẵn sàng]
-    G -->|Từ chối| I[ERROR cấp kết nối hoặc đóng transport]
-    H --> J[Client và server trao đổi các tương tác]
+    E --> F[Client sends SETUP frame]
+    F --> G{Server validates SETUP}
+    G -->|Accept| H[RSocket session ready]
+    G -->|Reject| I[Connection-level ERROR or close transport]
+    H --> J[Client and server exchange interactions]
 ```
 
-Với TCP, client mở kết nối tới địa chỉ IP và cổng của server. TCP hoàn thành bắt tay kết nối trước khi RSocket gửi dữ liệu. Với WebSocket, client thực hiện HTTP Upgrade và nhận phản hồi `101 Switching Protocols`; sau đó hai bên mới trao đổi frame RSocket trên kênh WebSocket.
+With TCP, the client opens a connection to the server's IP address and port. TCP completes the connection handshake before RSocket sends data. With WebSocket, the client performs an HTTP Upgrade and receives a `101 Switching Protocols` response; only after that do both sides exchange RSocket frames over the WebSocket channel.
 
-Transport mở thành công chưa có nghĩa phiên RSocket đã sẵn sàng. TCP có thể kết nối được nhưng server vẫn từ chối `SETUP`. Tương tự, WebSocket có thể trả về `101` nhưng frame `SETUP` tiếp theo vẫn có thể không hợp lệ hoặc không được server chấp nhận.
+A successfully opened transport does not mean the RSocket session is ready. TCP may connect, yet the server may still reject `SETUP`. Similarly, WebSocket may return `101`, yet the subsequent `SETUP` frame may still be invalid or rejected by the server.
 
-## 2. Frame SETUP là gì?
+## 2. What Is the SETUP Frame?
 
-`SETUP` là frame đầu tiên client gửi khi tạo một phiên RSocket mới. Frame có type `SETUP` (`0x01`) và `Stream ID = 0`, vì thông tin trong frame áp dụng cho toàn bộ kết nối. Nó cho server biết client muốn sử dụng phiên bản giao thức nào, các tham số keepalive ra sao, cách diễn giải data và metadata như thế nào, đồng thời có thể gửi payload khởi tạo.
+`SETUP` is the first frame the client sends when creating a new RSocket session. The frame has type `SETUP` (`0x01`) and `Stream ID = 0`, because the information in the frame applies to the entire connection. It informs the server which protocol version the client wants to use, what the keepalive parameters are, how data and metadata should be interpreted, and can optionally carry an initialization payload.
 
-Các nhóm thông tin chính trong `SETUP` gồm:
+The main groups of information in `SETUP` include:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Protocol version | Phiên bản major/minor của giao thức mà client sử dụng |
-| Keepalive interval | Khoảng thời gian client đề xuất giữa các frame keepalive |
-| Max lifetime | Thời gian tối đa mà peer có thể chờ trước khi xem kết nối không còn hoạt động theo tham số setup |
-| Flags | Các tùy chọn của phiên, ví dụ lease hoặc resume |
-| Metadata MIME type | Định dạng metadata mà hai bên sẽ diễn giải |
-| Data MIME type | Định dạng phần data của payload |
-| Setup payload | Data và metadata khởi tạo do ứng dụng gửi kèm, nếu có |
+| Protocol version | Major/minor version of the protocol used by the client |
+| Keepalive interval | Interval proposed by the client between keepalive frames |
+| Max lifetime | Maximum duration a peer can wait before considering the connection inactive according to setup parameters |
+| Flags | Session options, such as lease or resume |
+| Metadata MIME type | Format of metadata that both sides will interpret |
+| Data MIME type | Format of the payload's data section |
+| Setup payload | Initialization data and metadata sent by the application, if any |
 
-Frame header chứa Stream ID, frame type và các cờ frame. Phần nội dung của `SETUP` chứa các tham số phiên, các MIME type và payload. Khi resume được bật, phần setup còn có thể chứa thông tin phục vụ nhận diện phiên cần khôi phục.
+The frame header contains the Stream ID, frame type, and frame flags. The body of `SETUP` contains the session parameters, MIME types, and payload. When resume is enabled, the setup section can also contain information for identifying the session to be restored.
 
-Có thể hình dung cấu trúc logic như sau:
+The logical structure can be pictured as follows:
 
 ```text
 +------------------------------------------------------+
@@ -58,106 +58,106 @@ Có thể hình dung cấu trúc logic như sau:
 +------------------------------------------------------+
 | Metadata MIME Type | Data MIME Type                  |
 +------------------------------------------------------+
-| Resume information (nếu được bật)                    |
+| Resume information (if enabled)                      |
 +------------------------------------------------------+
-| Setup Payload: Metadata và Data (nếu có)             |
+| Setup Payload: Metadata and Data (if present)        |
 +------------------------------------------------------+
 ```
 
-Đây là sơ đồ khái niệm để nhận diện các nhóm trường, không phải sơ đồ kích thước byte chính xác. Khi phân tích frame thô, cần dùng đặc tả RSocket tương ứng để đọc độ dài từng trường, bit flag và payload.
+This is a conceptual diagram for identifying field groups, not an exact byte-size layout. When parsing raw frames, consult the corresponding RSocket specification to read each field's length, flag bits, and payload.
 
-## 3. Những thông tin client gửi trong SETUP
+## 3. Information the Client Sends in SETUP
 
-### Phiên bản giao thức
+### Protocol Version
 
-Client đưa phiên bản major và minor vào frame `SETUP`. Server kiểm tra phiên bản đó có tương thích với implementation của mình hay không. Nếu phiên bản hoặc cấu hình không được hỗ trợ, server có thể từ chối thiết lập phiên bằng lỗi cấp kết nối.
+The client places the major and minor version into the `SETUP` frame. The server checks whether that version is compatible with its own implementation. If the version or configuration is not supported, the server can reject session establishment with a connection-level error.
 
-Việc hai bên cùng dùng thư viện RSocket chưa tự đảm bảo chúng tương thích. Cần kiểm tra phiên bản implementation, phiên bản giao thức và các extension mà ứng dụng bật. Khi nâng cấp thư viện, nên kiểm thử kết nối giữa client và server ở đúng các phiên bản sẽ chạy trong môi trường triển khai.
+Using an RSocket library on both sides does not automatically guarantee compatibility. You need to verify the implementation version, protocol version, and extensions enabled by the application. When upgrading libraries, test connections between client and server at the exact versions that will run in the deployment environment.
 
-### Keepalive interval và max lifetime
+### Keepalive Interval and Max Lifetime
 
-Hai tham số này giúp hai bên nhận biết kết nối không còn hoạt động. Keepalive interval xác định chu kỳ gửi frame `KEEPALIVE`; max lifetime đặt giới hạn thời gian chờ theo cơ chế keepalive trước khi xem peer hoặc kết nối đã mất phản hồi.
+These two parameters help both sides detect when a connection is no longer active. The keepalive interval defines the period for sending `KEEPALIVE` frames; max lifetime sets the keepalive wait limit before considering the peer or connection unresponsive.
 
-Giá trị cần phù hợp với idle timeout của firewall, reverse proxy và load balancer trên đường truyền. Nếu hạ tầng đóng kết nối sau 60 giây nhàn rỗi, nhưng client chỉ gửi keepalive sau vài phút, kết nối có thể bị đóng trước heartbeat tiếp theo. Nếu đặt chu kỳ quá ngắn, ứng dụng tạo nhiều lưu lượng nền và công việc xử lý hơn mức cần thiết.
+The values must align with the idle timeouts of firewalls, reverse proxies, and load balancers along the network path. If infrastructure closes connections after 60 seconds of idleness, while the client only sends keepalive every few minutes, the connection may be closed before the next heartbeat. If the interval is set too short, the application generates more background traffic and processing work than necessary.
 
-Keepalive của RSocket là cơ chế ở tầng giao thức. Nó khác với TCP keepalive của hệ điều hành và Ping/Pong của WebSocket. Một hệ thống có thể dùng nhiều cơ chế cùng lúc; cần cấu hình sao cho chúng không xung đột với timeout của hạ tầng.
+RSocket keepalive is a protocol-layer mechanism. It differs from OS-level TCP keepalive and WebSocket Ping/Pong. A system can use multiple mechanisms simultaneously; configure them so they do not conflict with infrastructure timeouts.
 
-### MIME type cho data và metadata
+### MIME Types for Data and Metadata
 
-MIME type cho server biết cách diễn giải phần data và metadata trong payload. Ví dụ, data có thể là JSON (`application/json`), còn metadata có thể dùng composite metadata của RSocket để mang route và thông tin xác thực.
+MIME types tell the server how to interpret the data and metadata parts of a payload. For example, data can be JSON (`application/json`), while metadata can use RSocket composite metadata to carry routes and authentication credentials.
 
-MIME type phải thống nhất giữa client và server. Nếu client gửi JSON nhưng server giải mã theo định dạng khác, kết nối vẫn có thể setup thành công nhưng request sau đó thất bại khi giải mã payload. Đây là lý do nên phân biệt lỗi setup với lỗi xử lý tương tác.
+MIME types must be consistent between client and server. If the client sends JSON while the server decodes using a different format, connection setup can still succeed, but subsequent requests will fail when decoding payloads. This is why setup errors should be distinguished from interaction-processing errors.
 
-### Setup payload
+### Setup Payload
 
-Setup payload là dữ liệu ứng dụng gắn với thời điểm thiết lập phiên. Nó có thể mang thông tin như định danh client, tenant, phiên bản ứng dụng, capability hoặc metadata phục vụ xác thực ban đầu. Server có thể dùng dữ liệu này để kiểm tra chính sách truy cập hoặc khởi tạo trạng thái gắn với kết nối.
+The setup payload is application data attached at session establishment time. It can carry information such as client identifier, tenant, application version, capabilities, or metadata for initial authentication. The server can use this data to check access policies or initialize connection-scoped state.
 
-Setup payload không phải payload của `REQUEST_RESPONSE` hay `REQUEST_STREAM`. Nó được gửi một lần khi mở phiên mới và không đại diện cho một stream nghiệp vụ. Nếu cần gửi nhiều request sau khi kết nối, client phải tạo các tương tác RSocket thông thường.
+The setup payload is not a `REQUEST_RESPONSE` or `REQUEST_STREAM` payload. It is sent once when opening a new session and does not represent a business stream. If multiple requests need to be sent after connecting, the client must initiate standard RSocket interactions.
 
-Không đưa bí mật vào setup payload nếu đường truyền chưa được bảo vệ. Với token hoặc dữ liệu nhạy cảm, cần sử dụng TLS và chính sách xác thực phù hợp; đồng thời tránh ghi nguyên payload vào log.
+Do not place secrets in the setup payload if the transport is unprotected. For tokens or sensitive data, use TLS and an appropriate authentication policy, and avoid logging the raw payload.
 
-### Flags và các khả năng mở rộng
+### Flags and Extension Capabilities
 
-`SETUP` có các flag cho biết client có yêu cầu một số khả năng của phiên hay không. Hai khả năng thường được nhắc đến là lease và resume.
+`SETUP` has flags indicating whether the client requests certain session capabilities. Two commonly referenced capabilities are lease and resume.
 
-- Lease cho phép server kiểm soát số lượng request mà client được phép khởi tạo trong một khoảng thời gian bằng các frame `LEASE`.
-- Resume hỗ trợ khôi phục một phiên đã bị ngắt nếu cả hai phía triển khai và cấu hình cơ chế này. Khi resume được sử dụng, client và server cần quản lý token cùng trạng thái frame để tiếp tục phiên.
+- Lease allows the server to control the number of requests a client is permitted to initiate within a time window using `LEASE` frames.
+- Resume supports restoring a disconnected session if both sides implement and configure this mechanism. When resume is used, the client and server must manage tokens and frame positions to continue the session.
 
-Không nên bật flag chỉ vì thư viện có API tương ứng. Server phải hỗ trợ khả năng đó và ứng dụng phải có chiến lược vận hành, lưu trạng thái và kiểm thử phù hợp.
+Do not enable a flag just because the library exposes an API for it. The server must support that capability, and the application must have appropriate operational, state-persistence, and testing strategies.
 
-## 4. Trình tự gửi SETUP và thời điểm phiên sẵn sàng
+## 4. Sequence for Sending SETUP and When the Session Is Ready
 
-Với một kết nối mới, luồng xử lý khái quát như sau:
+For a new connection, the high-level processing flow is as follows:
 
-1. Client chọn transport và mở kết nối TCP hoặc WebSocket tới server.
-2. Sau khi transport sẵn sàng, client tạo frame `SETUP` với version, keepalive, lifetime, flags, MIME type và setup payload.
-3. Client gửi `SETUP` với `Stream ID = 0` trên kết nối mới.
-4. Server đọc frame, kiểm tra cấu trúc, phiên bản, khả năng được yêu cầu và dữ liệu setup.
-5. Nếu chấp nhận, server hoàn tất việc thiết lập phiên. Hai bên có thể bắt đầu các tương tác RSocket thông thường.
-6. Nếu từ chối, server có thể gửi frame `ERROR` cấp kết nối với `Stream ID = 0` và mã lỗi phù hợp; trong một số tình huống transport cũng có thể bị đóng.
+1. The client chooses a transport and opens a TCP or WebSocket connection to the server.
+2. Once the transport is ready, the client builds a `SETUP` frame with version, keepalive, lifetime, flags, MIME types, and setup payload.
+3. The client sends `SETUP` with `Stream ID = 0` on the new connection.
+4. The server reads the frame and validates the structure, version, requested capabilities, and setup data.
+5. If accepted, the server completes session establishment. Both sides can begin regular RSocket interactions.
+6. If rejected, the server can send a connection-level `ERROR` frame with `Stream ID = 0` and an appropriate error code; in some scenarios, the transport may also be closed.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant T as TCP hoặc WebSocket
+    participant T as TCP or WebSocket
     participant S as RSocket Server
-    C->>T: Mở transport
+    C->>T: Open transport
     T-->>C: Transport connected / WebSocket 101
     C->>S: SETUP (Stream ID = 0)
-    Note over S: Kiểm tra version, flags, MIME type và payload
-    alt Server chấp nhận
-        Note over C,S: Phiên RSocket sẵn sàng
-        C->>S: REQUEST_RESPONSE hoặc REQUEST_STREAM
+    Note over S: Validate version, flags, MIME types, and payload
+    alt Server accepts
+        Note over C,S: RSocket session ready
+        C->>S: REQUEST_RESPONSE or REQUEST_STREAM
         S-->>C: PAYLOAD / COMPLETE
-    else Server từ chối
+    else Server rejects
         S-->>C: ERROR (Stream ID = 0)
-        Note over C,S: Client xử lý lỗi thiết lập phiên
+        Note over C,S: Client handles session setup error
     end
 ```
 
-Một chi tiết quan trọng: giao thức không yêu cầu server gửi một frame `SETUP_ACK` riêng khi chấp nhận setup. `SETUP` là frame mở phiên do client gửi; nếu server từ chối, nó báo lỗi cấp kết nối. API connector của thư viện thường chỉ phát ra đối tượng kết nối sau khi quá trình setup được chấp nhận. Vì vậy, khi dùng API cấp cao, ứng dụng thường quan sát kết quả của thao tác connect thay vì tự đọc một frame xác nhận.
+An important detail: the protocol does not require the server to send a separate `SETUP_ACK` frame when accepting setup. `SETUP` is the session-opening frame sent by the client; if the server rejects it, it reports a connection-level error. Library connector APIs typically emit the connection object only after the setup process has been accepted. Therefore, when using high-level APIs, applications usually observe the result of the connect operation rather than reading an acknowledgment frame directly.
 
-Client chỉ nên gửi request nghiệp vụ sau khi thao tác connect báo thành công. Nếu tự xây dựng tầng protocol hoặc transport, cần bảo đảm `SETUP` đã được xử lý trước khi phát các frame tương tác phụ thuộc vào phiên.
+The client should send business requests only after the connect operation reports success. If building the protocol or transport layer yourself, ensure `SETUP` has been processed before emitting interaction frames that depend on the session.
 
-## 5. Xử lý khi server từ chối SETUP
+## 5. Handling Server Rejection of SETUP
 
-Lỗi setup có phạm vi kết nối vì lúc này phiên RSocket chưa sẵn sàng cho các tương tác thông thường. Một số mã lỗi chuẩn thường gặp:
+Setup errors are connection-scoped because the RSocket session is not yet ready for normal interactions. Some common standard error codes:
 
-| Mã lỗi | Giá trị | Trường hợp điển hình |
+| Error Code | Value | Typical Case |
 |---|---:|---|
-| `INVALID_SETUP` | `0x00000001` | Frame setup sai cấu trúc hoặc giá trị không hợp lệ |
-| `UNSUPPORTED_SETUP` | `0x00000002` | Server không hỗ trợ phiên bản hoặc cấu hình setup được yêu cầu |
-| `REJECTED_SETUP` | `0x00000003` | Server chủ động từ chối thiết lập phiên |
+| `INVALID_SETUP` | `0x00000001` | Setup frame is malformed or contains invalid values |
+| `UNSUPPORTED_SETUP` | `0x00000002` | Server does not support the requested protocol version or setup configuration |
+| `REJECTED_SETUP` | `0x00000003` | Server actively rejects session establishment |
 
-Khi nhận `ERROR` với `Stream ID = 0`, client cần xem kết nối đó là chưa được thiết lập hoặc đã kết thúc. Không nên tiếp tục gửi request trên cùng session. Cần đọc mã lỗi và thông tin chẩn đoán, kiểm tra cấu hình hai đầu rồi tạo kết nối mới khi nguyên nhân đã được xử lý.
+When receiving `ERROR` with `Stream ID = 0`, the client must treat that connection as not established or terminated. Do not continue sending requests on the same session. Read the error code and diagnostic information, verify configuration on both ends, and create a new connection once the root cause has been resolved.
 
-Không nên retry setup vô hạn với cùng một cấu hình sai. Ví dụ, nếu server không hỗ trợ MIME type mà client gửi, retry liên tục không làm cho cấu hình trở nên tương thích. Nếu lỗi là tạm thời, retry nên có giới hạn, backoff và jitter để tránh tạo một đợt kết nối dồn dập.
+Do not retry setup indefinitely with the same invalid configuration. For example, if the server does not support the MIME type sent by the client, repeated retries will not make the configuration compatible. If the error is transient, retries should use a limit, backoff, and jitter to avoid creating a burst of connection attempts.
 
-## 6. Setup payload và xử lý kết nối trong Spring
+## 6. Setup Payload and Connection Handling in Spring
 
-Spring RSocket cung cấp `@ConnectMapping` để xử lý thông tin gửi trong frame `SETUP`. Annotation này phục vụ logic gắn với kết nối, ví dụ kiểm tra client context hoặc khởi tạo trạng thái phiên. Nó khác `@MessageMapping`, vốn xử lý các tương tác RSocket sau khi phiên đã được thiết lập.
+Spring RSocket provides `@ConnectMapping` to handle information sent in the `SETUP` frame. This annotation serves connection-bound logic, such as checking the client context or initializing session state. It differs from `@MessageMapping`, which handles RSocket interactions after the session has been established.
 
-Ví dụ server xử lý route trong metadata của setup:
+Example of a server handling a route in setup metadata:
 
 ```java
 import org.springframework.messaging.handler.annotation.Payload;
@@ -180,9 +180,9 @@ public class SessionController {
 }
 ```
 
-`ClientContext` và `ClientSessionService` là kiểu dữ liệu, service do ứng dụng định nghĩa; ví dụ giả định `initialize` thực hiện kiểm tra đồng bộ. Spring ánh xạ route setup tới phương thức `@ConnectMapping` và chuyển phần data thành đối tượng tương ứng thông qua message conversion. Nếu logic khởi tạo thất bại, ứng dụng cần xử lý lỗi theo chính sách setup của phiên bản Spring đang dùng; không nên nuốt lỗi rồi coi một client chưa được xác thực là đã sẵn sàng.
+`ClientContext` and `ClientSessionService` are application-defined types and services; the example assumes `initialize` performs synchronous validation. Spring maps the setup route to the `@ConnectMapping` method and converts the data portion into the corresponding object via message conversion. If initialization logic fails, the application must handle the error according to the setup policy of the Spring version in use; do not swallow errors and treat an unauthenticated client as ready.
 
-Phía client có thể gửi route và data cho setup bằng `RSocketRequester.Builder`:
+On the client side, you can send a setup route and data using `RSocketRequester.Builder`:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -194,7 +194,7 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .connectTcp("localhost", 7000);
 ```
 
-`setupRoute` và `setupData` tác động tới frame mở phiên. Sau khi `requesterMono` phát ra `RSocketRequester`, client có thể dùng requester đó để gửi các request theo route nghiệp vụ. Ví dụ:
+`setupRoute` and `setupData` affect the session-opening frame. After `requesterMono` emits an `RSocketRequester`, the client can use that requester to send requests to business routes. For example:
 
 ```java
 Mono<AccountSummary> summary = requesterMono.flatMap(requester ->
@@ -204,11 +204,11 @@ Mono<AccountSummary> summary = requesterMono.flatMap(requester ->
 );
 ```
 
-Không nên gọi `block()` trong luồng xử lý reactive của ứng dụng chỉ để lấy requester. Hãy ghép publisher kết nối với pipeline sử dụng nó, hoặc quản lý vòng đời requester ở tầng phù hợp. Các API builder và cách xử lý lỗi trong `@ConnectMapping` có thể khác theo phiên bản Spring; cần dùng tài liệu tương ứng với dependency của dự án.
+Do not call `block()` inside the application's reactive processing flow just to obtain the requester. Chain the connection publisher with the pipeline that uses it, or manage the requester lifecycle at an appropriate layer. Builder APIs and error-handling behavior in `@ConnectMapping` can vary by Spring version; consult the documentation corresponding to the project's dependencies.
 
-## 7. Gửi SETUP trực tiếp bằng RSocket Java
+## 7. Sending SETUP Directly with RSocket Java
 
-Khi không dùng Spring, có thể cấu hình setup payload và các tham số phiên trực tiếp qua `RSocketConnector`. Ví dụ dưới đây minh họa client TCP gửi data setup dạng JSON:
+When not using Spring, you can configure the setup payload and session parameters directly via `RSocketConnector`. The example below illustrates a TCP client sending JSON setup data:
 
 ```java
 import java.time.Duration;
@@ -227,57 +227,57 @@ RSocket socket = RSocketConnector.create()
     .block();
 ```
 
-Ví dụ dùng data setup để minh họa nội dung được gửi một lần khi mở phiên. Trong ứng dụng thực tế, cần chọn MIME type và codec phù hợp với payload hai bên, đồng thời cấu hình metadata MIME type nếu gửi metadata. `block()` chỉ phù hợp trong ví dụ chạy ở luồng khởi tạo đồng bộ; trong pipeline reactive, nên giữ kết quả kết nối dưới dạng `Mono<RSocket>`.
+The example uses setup data to illustrate content sent once when opening a session. In real applications, choose a MIME type and codec suitable for payloads on both sides, and configure the metadata MIME type if sending metadata. `block()` is only appropriate in an example running on a synchronous startup thread; in a reactive pipeline, keep the connection result as a `Mono<RSocket>`.
 
-Khi kết nối thành công, `socket` đại diện cho phiên RSocket đã được thiết lập. Ứng dụng có thể gọi `requestResponse`, `requestStream`, `fireAndForget` hoặc `requestChannel` tùy hợp đồng. Nếu publisher kết nối phát lỗi, cần xử lý lỗi setup hoặc lỗi transport trước khi sử dụng socket.
+When the connection succeeds, `socket` represents the established RSocket session. The application can call `requestResponse`, `requestStream`, `fireAndForget`, or `requestChannel` depending on the contract. If the connection publisher emits an error, handle the setup or transport error before using the socket.
 
-## 8. SETUP khác với request nghiệp vụ và RESUME
+## 8. How SETUP Differs from Business Requests and RESUME
 
-Ba loại thông điệp này có vai trò khác nhau:
+These three message types serve different roles:
 
-| Thông điệp | Phạm vi | Mục đích | Thời điểm |
+| Message | Scope | Purpose | Timing |
 |---|---|---|---|
-| `SETUP` | Kết nối | Khởi tạo một phiên RSocket mới | Frame đầu tiên trên transport mới |
-| `REQUEST_RESPONSE`, `REQUEST_STREAM`, `FNF`, `REQUEST_CHANNEL` | Stream | Thực hiện tương tác nghiệp vụ | Sau khi phiên đã được thiết lập |
-| `RESUME` | Kết nối | Yêu cầu tiếp tục một phiên đã bị gián đoạn nếu resume được hỗ trợ | Khi khôi phục một phiên cũ |
+| `SETUP` | Connection | Initialize a new RSocket session | First frame on a new transport |
+| `REQUEST_RESPONSE`, `REQUEST_STREAM`, `FNF`, `REQUEST_CHANNEL` | Stream | Execute business interactions | After the session has been established |
+| `RESUME` | Connection | Request continuation of an interrupted session if resume is supported | When restoring an existing session |
 
-`SETUP` không được gửi cho mỗi request. Một kết nối RSocket có thể phục vụ nhiều stream độc lập sau một lần setup. Nếu kết nối bị mất và client tạo một phiên hoàn toàn mới, client thực hiện setup lại. Nếu ứng dụng dùng cơ chế resume, quá trình khôi phục dùng frame `RESUME` cùng thông tin phiên đã lưu thay vì coi đó là một setup mới.
+`SETUP` is not sent per request. A single RSocket connection can serve many independent streams after one setup. If the connection is lost and the client creates a brand-new session, the client performs setup again. If the application uses the resume mechanism, recovery uses a `RESUME` frame with stored session information instead of treating it as a new setup.
 
-Setup payload cũng không phải cách gửi thông tin cho từng request. Dữ liệu thay đổi theo nghiệp vụ, như mã đơn hàng hoặc truy vấn tài khoản, nên nằm trong payload của tương tác tương ứng. Setup payload dành cho ngữ cảnh gắn với toàn bộ phiên, ví dụ client identity hoặc tenant context, và server vẫn phải kiểm tra quyền truy cập ở các request theo chính sách của ứng dụng.
+Nor is the setup payload a way to send per-request information. Data that varies by business operation, such as an order ID or account query, belongs in the payload of the corresponding interaction. The setup payload is meant for context bound to the entire session, such as client identity or tenant context, and the server must still enforce access control on individual requests according to application policy.
 
-## 9. Các lỗi thường gặp trong quá trình thiết lập
+## 9. Common Errors During Setup
 
-| Dấu hiệu | Tầng có thể gặp lỗi | Hướng kiểm tra |
+| Symptom | Possible Error Layer | What to Check |
 |---|---|---|
-| TCP connection refused hoặc timeout | Transport TCP | Host, port, server bind, firewall và định tuyến mạng |
-| WebSocket không trả `101` | HTTP/WebSocket | URL, mapping path, Upgrade headers, proxy và TLS certificate |
-| Transport mở được nhưng setup bị từ chối | RSocket SETUP | Protocol version, flags, MIME type, setup payload và chính sách server |
-| Setup thành công nhưng `@ConnectMapping` không chạy | Spring Messaging | Route metadata, annotation, component scan và message conversion |
-| Setup thành công nhưng request sau đó không giải mã được | Payload codec | Data/metadata MIME type và encoder/decoder ở hai phía |
-| Kết nối bị đóng sau một thời gian nhàn rỗi | Keepalive và hạ tầng | Keepalive interval, max lifetime và idle timeout của proxy/load balancer |
+| TCP connection refused or timeout | TCP Transport | Host, port, server bind, firewall, and network routing |
+| WebSocket does not return `101` | HTTP/WebSocket | URL, mapping path, Upgrade headers, proxy, and TLS certificate |
+| Transport opens but setup is rejected | RSocket SETUP | Protocol version, flags, MIME types, setup payload, and server policy |
+| Setup succeeds but `@ConnectMapping` does not run | Spring Messaging | Route metadata, annotations, component scan, and message conversion |
+| Setup succeeds but subsequent requests fail to decode | Payload codec | Data/metadata MIME types and encoder/decoder on both sides |
+| Connection closes after an idle period | Keepalive and infrastructure | Keepalive interval, max lifetime, and proxy/load balancer idle timeout |
 
-Nên chẩn đoán theo thứ tự tầng thấp tới tầng cao:
+Diagnose in order from lower layers to higher layers:
 
-1. Xác nhận server đang lắng nghe đúng transport, host, port và path.
-2. Kiểm tra client mở được TCP hoặc WebSocket handshake hay chưa.
-3. Kiểm tra frame `SETUP`, protocol version, flags và MIME type.
-4. Xác nhận server chấp nhận setup và API connect hoàn tất.
-5. Nếu dùng Spring, kiểm tra `@ConnectMapping` cùng setup route và setup data.
-6. Gửi một request nghiệp vụ đơn giản để kiểm tra route, payload codec và handler.
-7. Kiểm thử keepalive, timeout và hành vi reconnect trong điều kiện mạng thực tế.
+1. Confirm the server is listening on the correct transport, host, port, and path.
+2. Check whether the client can open the TCP connection or complete the WebSocket handshake.
+3. Inspect the `SETUP` frame, protocol version, flags, and MIME types.
+4. Confirm the server accepts setup and the connect API completes.
+5. If using Spring, verify `@ConnectMapping` along with the setup route and setup data.
+6. Send a simple business request to verify the route, payload codec, and handler.
+7. Test keepalive, timeouts, and reconnect behavior under realistic network conditions.
 
-Đừng suy ra setup thành công chỉ từ việc cổng TCP mở hoặc WebSocket trả `101`. Cũng đừng suy ra request nghiệp vụ hoạt động chỉ từ việc setup thành công; hai giai đoạn có cấu hình và lỗi riêng.
+Do not infer that setup succeeded merely because the TCP port opened or WebSocket returned `101`. Nor infer that business requests work merely because setup succeeded; the two phases have separate configurations and failure modes.
 
-## 10. Lưu ý bảo mật khi thiết lập phiên
+## 10. Security Notes When Establishing a Session
 
-Setup payload và metadata có thể chứa thông tin nhận diện client hoặc thông tin xác thực. Nếu truyền qua mạng không tin cậy, cần bật TLS ở transport: TLS cho TCP hoặc `wss://` cho WebSocket. Chứng thư phải được xác minh đúng hostname và cấu hình proxy phải bảo vệ cả chặng mạng sau khi TLS kết thúc nếu dữ liệu tiếp tục đi qua mạng không tin cậy.
+Setup payload and metadata can contain client-identifying information or credentials. When transmitting over untrusted networks, enable TLS on the transport: TLS for TCP or `wss://` for WebSocket. Certificates must be verified against the correct hostname, and proxy configurations must protect any network hop after TLS termination if data continues across untrusted networks.
 
-Server không nên tin một giá trị `tenantId` hoặc `clientId` chỉ vì nó xuất hiện trong setup payload. Những giá trị đó có thể do client tự gửi. Cần xác thực danh tính và kiểm tra quyền truy cập trước khi gắn ngữ cảnh vào session. Với hệ thống đa tenant, phải bảo đảm trạng thái theo kết nối không bị dùng nhầm giữa các client.
+The server should not trust a `tenantId` or `clientId` value merely because it appears in the setup payload. Those values can be self-asserted by the client. Authenticate identity and check access permissions before binding context to the session. In multi-tenant systems, ensure connection-scoped state cannot be cross-used between clients.
 
-Không ghi token, mật khẩu hoặc toàn bộ setup payload vào log. Khi cần chẩn đoán, chỉ ghi các trường không nhạy cảm như loại client, phiên bản ứng dụng, kết quả setup, mã lỗi và correlation ID. Nếu setup bị từ chối, log nên giúp phân biệt lỗi cấu hình với lỗi xác thực mà không tiết lộ thông tin bí mật cho client.
+Do not log tokens, passwords, or entire setup payloads. When diagnostics are needed, log only non-sensitive fields such as client type, application version, setup outcome, error code, and correlation ID. If setup is rejected, logs should help distinguish configuration errors from authentication errors without leaking secret details to the client.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Trình tự mở một phiên RSocket mới gồm mở transport, gửi frame `SETUP` ở `Stream ID = 0`, để server kiểm tra các tham số phiên và chỉ bắt đầu tương tác nghiệp vụ sau khi setup được chấp nhận. `SETUP` mang phiên bản giao thức, keepalive, lifetime, flags, MIME type và setup payload; các thông tin này định hình cách hai bên giao tiếp trên toàn bộ kết nối.
+The sequence for opening a new RSocket session consists of opening the transport, sending a `SETUP` frame at `Stream ID = 0`, letting the server validate session parameters, and starting business interactions only after setup is accepted. `SETUP` carries the protocol version, keepalive, lifetime, flags, MIME types, and setup payload; this information shapes how both sides communicate across the entire connection.
 
-Khi triển khai bằng RSocket Java hoặc Spring, hãy xem setup là giai đoạn khởi tạo phiên riêng biệt. Kiểm tra transport, setup, `@ConnectMapping` và request handler theo đúng thứ tự sẽ giúp xác định lỗi nhanh hơn, đồng thời tránh gửi request khi phiên chưa sẵn sàng hoặc đặt nhầm dữ liệu theo request vào setup payload.
+When implementing with RSocket Java or Spring, treat setup as a distinct session-initialization phase. Verifying transport, setup, `@ConnectMapping`, and request handlers in order helps pinpoint issues faster while avoiding sending requests before the session is ready or misplacing per-request data into the setup payload.

@@ -1,60 +1,60 @@
-# Theo dõi thay đổi bằng watch, wait cùng trạng thái điều kiện
+# Tracking Changes with watch, wait, and Condition Statuses
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, chúng ta học cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát, khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Bài thuộc chương **kubectl và kubeconfig** tập trung vào cách quan sát quá trình Kubernetes đưa tài nguyên từ trạng thái hiện tại đến trạng thái mong muốn.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, we study Kubernetes orchestration from Pods, Deployments, and Services through networking, storage, scheduling, RBAC, and autoscaling; while practicing deploying, updating, monitoring, and troubleshooting workloads by **desired state** and safe operational principles. This lesson in the **kubectl and kubeconfig** chapter focuses on observing how Kubernetes transitions resources from current state to desired state.
 
-Bạn sẽ trả lời được bốn câu hỏi:
+You will be able to answer four questions:
 
-1. Làm cách nào quan sát những lần tài nguyên Kubernetes thay đổi **theo thời gian thực** bằng `kubectl get --watch`?
-2. Làm cách nào **chờ một điều kiện cụ thể** trước khi tiếp tục một thao tác hoặc pipeline bằng `kubectl wait`?
-3. `phase`, `condition`, các cột `STATUS`/`READY` và trạng thái rollout của controller khác nhau ra sao?
-4. Khi một điều kiện không đạt trước thời hạn, phải đọc thông tin nào để xác định lỗi ở scheduler, kubelet, controller, mạng hay storage?
+1. How do you observe Kubernetes resource changes **in real time** using `kubectl get --watch`?
+2. How do you **wait for a specific condition** before continuing an operation or pipeline using `kubectl wait`?
+3. How do `phase`, `condition`, the `STATUS`/`READY` columns, and controller rollout statuses differ?
+4. When a condition is not met before its deadline, what data do you read to isolate failures in the scheduler, kubelet, controller, networking, or storage?
 
-> **Bối cảnh:** Các ví dụ dùng cú pháp lệnh `kubectl` trong shell kiểu Bash và cluster lab có kubeconfig hợp lệ. Cú pháp trích dẫn JSONPath có thể cần điều chỉnh khi dùng PowerShell hoặc Command Prompt. Những giá trị như tên Pod, thời gian sự kiện và số replica trong output chỉ mang tính minh họa.
+> **Context:** Examples use `kubectl` syntax in a Bash-style shell against a lab cluster with a valid kubeconfig. JSONPath quoting may require adjustments in PowerShell or Command Prompt. Values such as Pod names, event timestamps, and replica counts in outputs are illustrative.
 
-## 1. Vì sao cần watch và wait trong Kubernetes?
+## 1. Why are watch and wait needed in Kubernetes?
 
-Kubernetes vận hành theo cơ chế **reconciliation**: người dùng khai báo trạng thái mong muốn qua API; các controller, scheduler và kubelet quan sát rồi thực hiện hành động để tiến gần đến trạng thái đó. Lệnh tạo tài nguyên thành công **không đồng nghĩa** container đã chạy, endpoint đã sẵn sàng hoặc rollout đã hoàn tất.
+Kubernetes operates via **reconciliation**: users declare desired state through the API; controllers, the scheduler, and kubelet observe it and take actions to move toward that state. A resource creation command succeeding **does not mean** containers are running, endpoints are ready, or a rollout has finished.
 
-Ví dụ, bạn thực thi:
+For example, when you run:
 
 ```bash
 kubectl apply -f deployment.yaml
 ```
 
-API server có thể chấp nhận Deployment ngay, trong khi quá trình tạo ReplicaSet, tạo Pod, lập lịch, kéo image, thiết lập mạng, chạy readiness probe và cập nhật trạng thái còn đang diễn ra.
+The API server may accept the Deployment immediately while creating ReplicaSets, creating Pods, scheduling, pulling images, setting up networking, running readiness probes, and updating status are still underway.
 
-Có ba cách nhìn khác nhau:
+There are multiple ways to observe progress:
 
-| Cách quan sát | Lệnh tiêu biểu | Câu hỏi được trả lời |
+| Observation method | Typical command | Question answered |
 | --- | --- | --- |
-| **Snapshot** | `kubectl get pods` | Tài nguyên đang ở trạng thái nào **tại thời điểm truy vấn**? |
-| **Watch** | `kubectl get pods --watch` | Tài nguyên có những **thay đổi nào được API thông báo** sau khi bắt đầu quan sát? |
-| **Wait** | `kubectl wait --for=condition=Ready pod/...` | Một điều kiện được chỉ định đã thỏa **trước thời hạn** hay chưa? |
-| **Rollout status** | `kubectl rollout status deployment/...` | Controller đã hoàn tất quá trình **rollout** của workload hay chưa? |
+| **Snapshot** | `kubectl get pods` | What state are the resources in **at the moment of the query**? |
+| **Watch** | `kubectl get pods --watch` | Which **changes have been reported by the API** after observation started? |
+| **Wait** | `kubectl wait --for=condition=Ready pod/...` | Was a specified condition satisfied **before the timeout**? |
+| **Rollout status** | `kubectl rollout status deployment/...` | Has the controller completed the workload's **rollout**? |
 
-`kubectl get --watch` phù hợp cho **người quan sát hoặc công cụ cần nhận diễn biến**; `kubectl wait` phù hợp cho **cổng đồng bộ có kết quả thành công/thất bại rõ ràng**; còn `kubectl rollout status` hiểu ngữ nghĩa rollout của từng loại controller được hỗ trợ.
+`kubectl get --watch` fits **human observers or tools streaming updates**; `kubectl wait` fits **synchronous gates with clear pass/fail outcomes**; and `kubectl rollout status` understands rollout semantics for supported controller types.
 
 ```mermaid
 flowchart TD
-    A["kubectl apply: ghi trạng thái mong muốn"] --> B["API server lưu đối tượng"]
-    B --> C["Controller tạo/cập nhật tài nguyên liên quan"]
-    C --> D["Scheduler gán node; kubelet khởi chạy Pod"]
-    D --> E["Kubelet và controller cập nhật status/conditions"]
-    B -. "GET một lần" .-> F["kubectl get: snapshot"]
-    E -. "API WATCH" .-> G["kubectl get -w: theo dõi biến đổi"]
-    E -. "Kiểm tra predicate" .-> H["kubectl wait: đạt điều kiện / timeout"]
-    E -. "Tiến độ rollout" .-> I["kubectl rollout status"]
+    A["kubectl apply: write desired state"] --> B["API server stores object"]
+    B --> C["Controller creates/updates related resources"]
+    C --> D["Scheduler assigns node; kubelet starts Pod"]
+    D --> E["Kubelet and controller update status/conditions"]
+    B -. "Single GET" .-> F["kubectl get: snapshot"]
+    E -. "API WATCH" .-> G["kubectl get -w: stream changes"]
+    E -. "Evaluate predicate" .-> H["kubectl wait: condition met / timeout"]
+    E -. "Rollout progress" .-> I["kubectl rollout status"]
 ```
 
-Sơ đồ thể hiện luồng logic; các cập nhật trong thực tế có thể xảy ra nhiều lần, bị trì hoãn hoặc tạm thời thất bại. Một dòng “Running” tại một thời điểm không phải bằng chứng ứng dụng sẽ luôn khỏe sau đó.
+The diagram shows the logical flow; in reality updates can happen multiple times, be delayed, or temporarily fail. A single "Running" line at one point in time is not proof that the app will stay healthy afterward.
 
-## 2. Bắt đầu từ kubeconfig, context và quyền truy cập
+## 2. Starting with kubeconfig, context, and access permissions
 
-`kubectl` lấy thông tin kết nối và danh tính từ **kubeconfig** (thường là `~/.kube/config` hoặc đường dẫn được chỉ định qua `KUBECONFIG`/`--kubeconfig`). Một **context** kết hợp cluster, người dùng/thông tin xác thực và có thể kèm namespace mặc định.
+`kubectl` gets connection details and identity from **kubeconfig** (usually `~/.kube/config` or a path specified via `KUBECONFIG`/`--kubeconfig`). A **context** pairs a cluster, user/credentials, and optionally a default namespace.
 
-Trước khi theo dõi hoặc chờ tài nguyên, xác nhận bạn đang thao tác với đúng cluster:
+Before watching or waiting on resources, confirm you are targeting the right cluster:
 
 ```bash
 kubectl config get-contexts
@@ -63,9 +63,9 @@ kubectl cluster-info
 kubectl get namespaces
 ```
 
-Với nhiều cluster, nên chỉ định rõ `--context` ở các lệnh nhạy cảm hoặc kiểm tra lại context trước khi thao tác. `-n`/`--namespace` đặt phạm vi namespace cho tài nguyên namespaced, còn `-A`/`--all-namespaces` cho phép liệt kê ở nhiều namespace nếu RBAC cho phép. Chúng **không** thay đổi cấu hình context trừ khi bạn chạy lệnh cấu hình tương ứng.
+Across multiple clusters, pass `--context` explicitly on sensitive commands or re-verify the context before acting. `-n`/`--namespace` scopes namespaced resources, while `-A`/`--all-namespaces` lists across multiple namespaces if RBAC allows. Neither changes kubeconfig context settings unless you run config-modifying commands.
 
-Các thao tác cần quyền API thích hợp. Đặc biệt, **đọc một lần** và **theo dõi watch** có thể yêu cầu các quyền khác nhau (`get`, `list`, `watch`):
+Operations require appropriate API permissions. Notably, **one-time reads** and **watches** can require different permissions (`get`, `list`, `watch`):
 
 ```bash
 kubectl auth can-i get pods -n default
@@ -74,20 +74,20 @@ kubectl auth can-i watch pods -n default
 kubectl auth can-i get deployments.apps -n default
 ```
 
-Nếu `kubectl get pods` hoạt động nhưng `kubectl get pods --watch` báo `Forbidden`, hãy kiểm tra quyền `watch` trong RBAC và phạm vi namespace. Không dùng kubeconfig admin để giải quyết nhanh lỗi phân quyền trong vận hành thường xuyên.
+If `kubectl get pods` works yet `kubectl get pods --watch` returns `Forbidden`, check the `watch` verb in RBAC and its namespace scope. Never use an admin kubeconfig as a shortcut around authorization errors in routine operations.
 
-## 3. Đọc trạng thái: spec, status, phase và condition
+## 3. Reading state: spec, status, phase, and condition
 
-Kubernetes thường tách:
+Kubernetes typically separates:
 
-- **`spec`:** trạng thái mong muốn, ví dụ số replica trong Deployment, image, resources và readiness probe.
-- **`status`:** trạng thái được quan sát, thường do controller/kubelet cập nhật.
-- **`status.conditions`:** danh sách các mệnh đề trạng thái có tên và giá trị được công bố bởi thành phần điều khiển.
-- **Cột `STATUS` trong `kubectl get`:** cách trình bày tổng hợp cho con người; không phải lúc nào cũng trùng một trường `status.phase`.
+- **`spec`:** desired state, such as Deployment replica count, image, resources, and readiness probes.
+- **`status`:** observed state, usually updated by controllers/kubelet.
+- **`status.conditions`:** list of named status assertions and values published by control components.
+- **`STATUS` column in `kubectl get`:** a human-oriented summary display; it does not always match a single `status.phase` field.
 
-### 3.1. Condition là gì?
+### 3.1. What is a Condition?
 
-Condition thường có cấu trúc tương tự:
+A condition typically has a structure like:
 
 ```yaml
 status:
@@ -99,29 +99,29 @@ status:
       lastTransitionTime: "2026-01-01T10:00:00Z"
 ```
 
-Đây là **ví dụ rút gọn** để thấy ý nghĩa các field, không phải output bắt buộc của mọi Pod:
+This is a **shortened example** to illustrate fields, not mandatory output of every Pod:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `type` | Tên điều kiện, ví dụ `Ready`, `Available`, `Complete` |
-| `status` | Giá trị chuỗi `"True"`, `"False"` hoặc `"Unknown"` |
-| `reason` | Mã lý do ngắn, giúp phân loại tình huống |
-| `message` | Mô tả chi tiết do thành phần cập nhật condition ghi |
-| `lastTransitionTime` | Lần cuối **giá trị status của condition** chuyển trạng thái, nếu được cung cấp |
-| `observedGeneration` | Có trên **một số** tài nguyên/condition để ghi nhận generation mà controller đã quan sát; không phải field phổ biến trên mọi condition |
+| `type` | Condition name, e.g., `Ready`, `Available`, `Complete` |
+| `status` | String value `"True"`, `"False"`, or `"Unknown"` |
+| `reason` | Short reason code helping classify the state |
+| `message` | Detailed description written by the component updating the condition |
+| `lastTransitionTime` | Last time the **condition's status value** transitioned, if provided |
+| `observedGeneration` | Present on **some** resources/conditions to record which generation the controller observed; not universal across all conditions |
 
-**Không có condition** khác với **condition tồn tại nhưng có `status: "False"`**. Tên condition và cách cập nhật phụ thuộc loại tài nguyên, controller và phiên bản API. Không giả định mọi resource đều có condition `Ready`.
+**Absence of a condition** differs from **a condition present with `status: "False"`**. Condition names and update behavior depend on resource type, controller, and API version. Never assume every resource has a `Ready` condition.
 
-### 3.2. Pod phase khác Pod Ready
+### 3.2. Pod phase vs. Pod Ready
 
-Pod thường có `status.phase` với các giá trị như `Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`. Tuy nhiên:
+A Pod normally has `status.phase` with values such as `Pending`, `Running`, `Succeeded`, `Failed`, or `Unknown`. However:
 
-- `Running` chỉ cho biết Pod đã được gán node và các container đã được tạo; container có thể đang chạy, đang khởi động hoặc khởi động lại.
-- `Ready=True` cho biết Pod thỏa điều kiện sẵn sàng theo các container readiness và các readiness gate được cấu hình; đây là tín hiệu quan trọng để quyết định đưa Pod vào Service endpoint.
-- `CrashLoopBackOff` thường là **reason** hiển thị trong cột `STATUS` của `kubectl get pods`, **không phải** một `Pod phase` chính thức.
-- Pod `Pending` có thể chưa được scheduler gán node; nhưng cũng có thể đã có node và đang chờ image, volume hoặc sandbox.
+- `Running` only indicates the Pod is bound to a node and its containers have been created; a container may still be running, starting up, or restarting.
+- `Ready=True` means the Pod meets readiness criteria across its containers and any configured readiness gates; this is the key signal for adding the Pod to Service endpoints.
+- `CrashLoopBackOff` is usually a **reason** shown in the `STATUS` column of `kubectl get pods`, **not** an official `Pod phase`.
+- A `Pending` Pod may not have a node assigned by the scheduler yet; or it may already have a node and be waiting on images, volumes, or sandbox setup.
 
-Truy vấn một Pod cụ thể:
+Inspect a specific Pod:
 
 ```bash
 kubectl get pod POD_NAME -n NAMESPACE -o wide
@@ -129,69 +129,69 @@ kubectl get pod POD_NAME -n NAMESPACE -o yaml
 kubectl describe pod POD_NAME -n NAMESPACE
 ```
 
-Nếu chỉ cần các điều kiện, có thể dùng JSONPath (ví dụ Bash):
+To print only conditions, use JSONPath (Bash example):
 
 ```bash
 kubectl get pod POD_NAME -n NAMESPACE \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{"\n"}{end}'
 ```
 
-Một Pod có thể có các condition như `PodScheduled`, `Initialized`, `ContainersReady`, `Ready` và một số condition khác tùy tính năng/cấu hình. Phải đọc **`reason`/`message`, Events và containerStatuses** khi muốn biết *vì sao* condition chưa đạt.
+A Pod can have conditions like `PodScheduled`, `Initialized`, `ContainersReady`, `Ready`, and others depending on features/configuration. Read **`reason`/`message`, Events, and `containerStatuses`** whenever you need to know *why* a condition is unmet.
 
-### 3.3. Condition của Deployment, Node, Job
+### 3.3. Conditions of Deployment, Node, and Job
 
-| Tài nguyên | Condition thường dùng | Điều nó nói lên | Không thể suy ra |
+| Resource | Common condition | What it tells you | What cannot be inferred |
 | --- | --- | --- | --- |
-| Pod | `Ready=True` | Pod đáp ứng readiness đã khai báo tại thời điểm quan sát | Ứng dụng không còn lỗi hoặc sẽ luôn đáp ứng SLO |
-| Deployment | `Available=True` | Có đủ số Pod available theo tiêu chí `minReadySeconds`/`maxUnavailable` hiện tại | Bản cập nhật mới nhất đã triển khai xong mọi replica |
-| Deployment | `Progressing=True/False` | Controller đang/đã có tiến triển hoặc ghi nhận tiến trình thất bại theo chính sách | Mọi container đều sẵn sàng tại thời điểm quan sát |
-| Node | `Ready=True` | Kubelet/node báo điều kiện hoạt động phù hợp | Mọi Pod trên node đều healthy hoặc node có đủ resources cho Pod mới |
-| Job | `Complete=True` | Job đạt điều kiện hoàn thành theo controller | Workload dạng Deployment hoặc Service sẵn sàng |
-| Job | `Failed=True` | Job được controller đánh dấu thất bại | Có thể khắc phục bằng chờ thêm vô thời hạn |
+| Pod | `Ready=True` | Pod meets declared readiness at observation time | App is bug-free or will always meet SLOs |
+| Deployment | `Available=True` | Enough Pods are available per current `minReadySeconds`/`maxUnavailable` | Latest update finished rolling out to every replica |
+| Deployment | `Progressing=True/False` | Controller is making progress or recorded progress failure per policy | All containers are ready at observation time |
+| Node | `Ready=True` | Kubelet/node reports healthy operational status | Every Pod on the node is healthy or node has capacity for new Pods |
+| Job | `Complete=True` | Job met completion condition per controller | Related Deployment or Service workloads are ready |
+| Job | `Failed=True` | Controller marked Job as failed | Issue can be resolved by waiting indefinitely |
 
-Ví dụ một Deployment đang rollout có thể vẫn giữ `Available=True` vì các Pod cũ tiếp tục phục vụ, dù replica với image mới chưa sẵn sàng. Vì vậy, **đừng dùng `wait --for=condition=Available` để khẳng định hoàn tất rollout phiên bản mới**.
+For example, a Deployment mid-rollout can still retain `Available=True` because old Pods keep serving, even though replicas with the new image are not ready yet. Therefore, **do not use `wait --for=condition=Available` to claim a new version's rollout is complete**.
 
-### 3.4. Generation và observedGeneration
+### 3.4. Generation and observedGeneration
 
-Nhiều controller nhận thay đổi của `spec` theo `metadata.generation` và cập nhật `status.observedGeneration` khi đã quan sát generation tương ứng. Có thể tham khảo hai giá trị:
+Many controllers track `spec` changes via `metadata.generation` and update `status.observedGeneration` once they observe that generation. Compare both values:
 
 ```bash
 kubectl get deployment DEPLOYMENT_NAME -n NAMESPACE \
   -o jsonpath='{.metadata.generation}{"\t"}{.status.observedGeneration}{"\n"}'
 ```
 
-Nếu `observedGeneration` còn thấp hơn `generation`, phần `status` có thể vẫn phản ánh **spec cũ**. Tuy vậy, ngay cả khi controller đã quan sát generation mới, điều đó **chưa bảo đảm** các replica mới đã available. Đánh giá rollout cần kết hợp kết quả của controller, số replica và tình trạng Pod.
+If `observedGeneration` is still lower than `generation`, `status` may still reflect an **older spec**. Even once the controller observes the new generation, that **does not guarantee** the new replicas are available yet. Assessing a rollout requires combining controller progress, replica counts, and Pod status.
 
-## 4. Theo dõi biến đổi với kubectl get --watch
+## 4. Watching changes with kubectl get --watch
 
-### 4.1. Watch một loại tài nguyên
+### 4.1. Watching a resource type
 
 ```bash
-# Hiển thị danh sách ban đầu, tiếp tục in thay đổi khi có cập nhật
+# Display initial list, then keep printing updates as they occur
 kubectl get pods -n default --watch
 
-# Cách viết ngắn
+# Short form
 kubectl get pods -n default -w -o wide
 
-# Theo dõi các Pod có nhãn app=catalog
+# Watch Pods matching label app=catalog
 kubectl get pods -n default -l app=catalog --watch
 
-# Theo dõi riêng một Deployment
+# Watch a single Deployment
 kubectl get deployment/catalog-api -n default --watch
 
-# Xem sự kiện Event khi chúng xuất hiện/được cập nhật
+# Stream Events as they appear/update
 kubectl get events -n default --watch
 ```
 
-Thông thường, `kubectl get -w` hiển thị trạng thái ban đầu rồi tiếp tục cập nhật cho đến khi bạn nhấn **Ctrl+C** hoặc kết nối kết thúc. Nếu mục tiêu chỉ xem các cập nhật **sau thời điểm bắt đầu watch**, cân nhắc `--watch-only`:
+Normally `kubectl get -w` shows the initial state and continues printing updates until you press **Ctrl+C** or the connection ends. If you only want updates **after watch starts**, consider `--watch-only`:
 
 ```bash
 kubectl get pods -n default --watch-only
 ```
 
-Lưu ý `--watch-only` không trình bày snapshot ban đầu như `--watch`. Nếu đối tượng không có thay đổi mới, bạn có thể không nhận được dòng nào dù nó đang tồn tại.
+Note that `--watch-only` omits the initial snapshot that `--watch` displays. If objects receive no new updates, no lines appear even though objects exist.
 
-Một ví dụ output rút gọn khi Pod được tạo:
+An abbreviated output example when a Pod starts:
 
 ```text
 NAME              READY   STATUS              RESTARTS   AGE
@@ -200,111 +200,111 @@ catalog-demo      0/1     ContainerCreating   0          3s
 catalog-demo      1/1     Running             0          7s
 ```
 
-Các dòng hiển thị là những **ảnh trạng thái** trong quá trình quan sát, không phải một lịch sử đầy đủ và bảo đảm không bỏ sót mọi chuyển trạng thái nội bộ. Ví dụ container có thể khởi động rồi restart rất nhanh; muốn biết nguyên nhân cần đọc `containerStatuses`, Events và log.
+Displayed lines are **state snapshots** during observation, not an exhaustive history guaranteed to capture every internal transition. For example, a container can start and crash quickly; to see why, check `containerStatuses`, Events, and logs.
 
-### 4.2. Watch vận hành như thế nào ở mức Kubernetes API?
+### 4.2. How does Watch work at the Kubernetes API level?
 
-Kubernetes API hỗ trợ thao tác **LIST** và **WATCH**:
+The Kubernetes API supports **LIST** and **WATCH** operations:
 
-1. Client lấy danh sách/snapshot các object theo một phạm vi và selector phù hợp.
-2. Watch nhận các sự kiện thay đổi đối tượng như `ADDED`, `MODIFIED` hoặc `DELETED` gắn với quá trình cập nhật qua API.
-3. `resourceVersion` cho phép client theo dõi tiến trình thay đổi nhất quán theo giao thức API; thư viện client chuẩn thường đảm nhiệm việc kết nối lại và lấy snapshot mới khi cần.
+1. The client fetches an initial list/snapshot of objects matching scope and selectors.
+2. Watch receives object change events such as `ADDED`, `MODIFIED`, or `DELETED` tied to API updates.
+3. `resourceVersion` lets the client track change progression consistently per API protocol; standard client libraries handle reconnecting and re-listing when needed.
 
-Các điểm giới hạn cần nhớ:
+Limitations to remember:
 
-- Watch là **luồng quan sát trạng thái API**, không phải cơ chế message queue lưu sự kiện mãi mãi.
-- Kết nối có thể mất, watch hết hạn, hoặc `resourceVersion` cũ không còn được máy chủ phục vụ. Ví dụ lỗi `410 Gone` yêu cầu client khởi tạo lại việc theo dõi theo đúng giao thức.
-- Không coi thứ tự/độ phân giải dòng output là phép đo chính xác thời gian khởi động container hoặc mọi transition của controller.
-- Khi cần điều tra lịch sử lâu dài, hãy dùng log/audit/metrics/event collection chuyên dụng; Kubernetes Event cũng có vòng đời và có thể bị gộp/hết hạn.
+- Watch is an **API state observation stream**, not a durable message queue storing events forever.
+- Connections can drop, watches time out, or an old `resourceVersion` may no longer be served by the server. For example, `410 Gone` requires the client to re-establish watch via proper re-listing.
+- Do not treat line order or resolution in watch output as an exact measurement of container startup timing or every controller transition.
+- For long-term historical investigation, use dedicated logging/audit/metrics/event collection; Kubernetes Events also have finite lifetimes and can be aggregated/expired.
 
-Trong các script, **watch chỉ để hiển thị tiến trình** sẽ khó xác định điều kiện dừng. Khi cần biết “đã Ready hay chưa?”, `kubectl wait` hoặc `kubectl rollout status` thường phù hợp hơn.
+In scripts, **watch only prints progress** and lacks a built-in exit condition. When you need to know "is it Ready yet?", `kubectl wait` or `kubectl rollout status` is usually more appropriate.
 
-### 4.3. Watch selector không phải liên kết sở hữu
+### 4.3. Watch selectors are not ownership links
 
-Ví dụ `kubectl get pods -l app=catalog -w` quan sát những Pod khớp nhãn `app=catalog` tại namespace được chọn. Những Pod này có thể thuộc nhiều ReplicaSet/Job khác nhau, thậm chí không do Deployment nào sở hữu.
+For example, `kubectl get pods -l app=catalog -w` watches Pods matching label `app=catalog` in the selected namespace. Those Pods might belong to multiple ReplicaSets/Jobs, or no Deployment at all.
 
-Ngược lại, một Pod có nhãn thay đổi và không còn khớp selector có thể biến mất khỏi tập watch, nhưng điều đó **không đồng nghĩa** Pod đã bị xóa khỏi cluster. Cần phân biệt việc không còn khớp selector với sự kiện xóa đối tượng thực sự.
+Conversely, if a Pod's labels change so it no longer matches the selector, it can vanish from the watch output—yet that **does not mean** the Pod was deleted from the cluster. Distinguish no longer matching a selector from an actual object deletion event.
 
-## 5. Chờ điều kiện với kubectl wait
+## 5. Waiting for conditions with kubectl wait
 
-`kubectl wait` kiểm tra điều kiện của một hoặc nhiều tài nguyên và thoát khi điều kiện thỏa hoặc khi hết `--timeout`. Lệnh trả **exit code 0** khi thành công; trường hợp không tìm thấy tài nguyên, lỗi API, thiếu quyền hoặc hết thời gian thường trả **exit code khác 0**.
+`kubectl wait` checks a condition on one or more resources and exits when the condition is met or when `--timeout` expires. It returns **exit code 0** on success; missing resources, API errors, insufficient permissions, or timeouts typically return **a non-zero exit code**.
 
-### 5.1. Các dạng cú pháp phổ biến
+### 5.1. Common syntax patterns
 
 ```bash
-# Chờ một Pod hiện có đạt Ready=True
+# Wait for an existing Pod to reach Ready=True
 kubectl wait --for=condition=Ready pod/catalog-demo \
   -n default --timeout=120s
 
-# Chờ mọi Pod ĐÃ khớp selector tại lúc chạy lệnh đạt Ready
+# Wait for all Pods ALREADY matching selector at command start to reach Ready
 kubectl wait --for=condition=Ready pod \
   -l app=catalog -n default --timeout=120s
 
-# Chờ Deployment đạt condition Available=True
+# Wait for a Deployment to reach condition Available=True
 kubectl wait --for=condition=Available deployment/catalog-api \
   -n default --timeout=180s
 
-# Chờ một Job đánh dấu Complete=True
+# Wait for a Job to be marked Complete=True
 kubectl wait --for=condition=Complete job/report-once \
   -n default --timeout=300s
 
-# Chờ một đối tượng được tạo
+# Wait for an object to be created
 kubectl wait --for=create pod/catalog-demo \
   -n default --timeout=60s
 
-# Chờ một đối tượng biến mất khỏi API
+# Wait for an object to be removed from the API
 kubectl wait --for=delete pod/catalog-demo \
   -n default --timeout=60s
 ```
 
-Tên tài nguyên và namespace trong các ví dụ là **mẫu**; cần thay bằng tài nguyên tồn tại/phù hợp với điều kiện muốn chờ. `--for=create`/`--for=delete` dùng để chờ **sự tồn tại/xóa** của đối tượng; `--for=condition=...` dùng `status.conditions`; `--for=jsonpath=...` dùng giá trị field tùy ý được API trả về.
+Resource names and namespaces in these examples are **samples**; replace them with existing resources matching the condition you want to wait for. `--for=create`/`--for=delete` wait for object **existence/deletion**; `--for=condition=...` inspects `status.conditions`; `--for=jsonpath=...` checks an arbitrary field value returned by the API.
 
-### 5.2. Chờ một field không có condition tương ứng
+### 5.2. Waiting on a field without a corresponding condition
 
-Không phải mọi trạng thái đều nằm trong `status.conditions`. Chẳng hạn, muốn chờ một Pod cụ thể chuyển sang `phase=Running` (chỉ phản ánh phase, **không** thay cho readiness), có thể dùng:
+Not every state lives in `status.conditions`. For example, to wait for a specific Pod to enter `phase=Running` (reflecting only phase, **not** readiness):
 
 ```bash
 kubectl wait pod/catalog-demo -n default \
   --for=jsonpath='{.status.phase}'=Running --timeout=120s
 ```
 
-Tương tự, PVC thường có `status.phase=Bound` chứ không phải condition `Bound` dùng chung:
+Similarly, a PVC normally has `status.phase=Bound` rather than a standard `Bound` condition:
 
 ```bash
 kubectl wait pvc/data-demo -n default \
   --for=jsonpath='{.status.phase}'=Bound --timeout=180s
 ```
 
-Chú ý các khác biệt:
+Note the differences:
 
-- `--for=condition=Ready` là kiểm tra condition có `type=Ready` và `status=True`.
-- `--for=jsonpath='{.status.phase}'=Running` so sánh một field với giá trị mong đợi; chỉ phù hợp nếu bạn biết field đó được API cập nhật và thực sự phản ánh mục tiêu.
-- Một field **tạm thời** khớp có thể thay đổi ngay sau khi lệnh thoát. `wait` không tạo bảo đảm về trạng thái tương lai.
-- Nếu cần nhiều điều kiện độc lập (ví dụ PVC Bound *và* Pod Ready), dùng các bước `wait` riêng rồi xử lý kết quả, không gộp các field tùy ý thành một giả định.
+- `--for=condition=Ready` checks for a condition with `type=Ready` and `status=True`.
+- `--for=jsonpath='{.status.phase}'=Running` compares a field against an expected value; use only when you know the API updates that field and it reflects your goal.
+- A field matching **briefly** can change right after the command exits. `wait` provides no future-state guarantee.
+- If multiple independent conditions are needed (e.g., PVC Bound *and* Pod Ready), run separate `wait` steps and handle results rather than collapsing arbitrary fields into one assumption.
 
-### 5.3. Hai bẫy khi dùng label selector
+### 5.3. Two pitfalls with label selectors
 
-**Bẫy thứ nhất: chưa có đối tượng nào để chọn.** Lệnh sau:
+**First pitfall: no matching objects exist yet.** This command:
 
 ```bash
 kubectl wait --for=condition=Ready pods \
   -l app=catalog -n default --timeout=120s
 ```
 
-không có nghĩa “chờ đến khi một Pod có label `app=catalog` được tạo”. Nếu danh sách lúc đầu không có Pod khớp, lệnh có thể trả lỗi **không có tài nguyên phù hợp**. Hãy chờ tài nguyên gốc được tạo hoặc dùng `--for=create` với tên tài nguyên đã biết trước, rồi mới kiểm tra condition.
+does not mean "wait until a Pod with label `app=catalog` is created." If the initial list finds no matching Pods, the command can fail with **no matching resources found**. Wait for the parent resource to be created or use `--for=create` on a known object name before checking conditions.
 
-**Bẫy thứ hai: đối tượng chọn trước không bao phủ toàn bộ rollout về sau.** Một lệnh `wait` theo selector kiểm tra tập tài nguyên được xác định khi chạy lệnh; nó **không** tự trở thành điều kiện “tất cả các Pod từng xuất hiện trong suốt rollout đều Ready”. Nếu Pod cũ đã Ready và Pod mới chưa được tạo, việc chờ theo selector có thể thành công quá sớm so với mục tiêu rollout.
+**Second pitfall: pre-selected objects do not cover future rollout Pods.** A selector-based `wait` evaluates the set of resources found when the command runs; it does **not** become "every Pod created throughout the rollout is Ready." If old Pods are already Ready while new Pods have not been created yet, selector-based `wait` can succeed prematurely relative to rollout completion.
 
-Khi mục tiêu thực sự là “Deployment đã triển khai revision mới”, ưu tiên:
+When the true goal is "Deployment rolled out the new revision," prefer:
 
 ```bash
 kubectl rollout status deployment/catalog-api \
   -n default --timeout=180s
 ```
 
-### 5.4. Timeout, lỗi và exit code
+### 5.4. Timeouts, errors, and exit codes
 
-Trong automation, luôn đặt `--timeout` rõ ràng phù hợp với loại workload. Không nên thiết kế pipeline đợi vô hạn vì một Pod có thể không bao giờ Ready do thiếu capacity, lỗi image, storage hoặc policy.
+In automation, always set an explicit `--timeout` suited to the workload. Never configure pipelines to wait forever, because a Pod may never become Ready due to insufficient capacity, image errors, storage issues, or policies.
 
 ```bash
 if kubectl wait --for=condition=Ready pod/catalog-demo \
@@ -317,49 +317,49 @@ else
 fi
 ```
 
-Mẫu trên dành cho Bash. Một lần `wait` thất bại không nói chính xác nguyên nhân; cần xem `describe`, Events, logs và các controller liên quan. Timeout của **client** không đồng nghĩa controller đã đánh dấu tài nguyên là `Failed`.
+This snippet is for Bash. A `wait` failure alone does not pinpoint the exact cause; inspect `describe`, Events, logs, and related controllers. A **client** timeout does not mean the controller marked the resource `Failed`.
 
-## 6. Deployment: Available khác hoàn tất rollout
+## 6. Deployment: Available differs from rollout completion
 
-Đây là một trong những trường hợp gây hiểu nhầm phổ biến nhất.
+This is one of the most common sources of confusion.
 
-Khi Deployment được cập nhật, trạng thái có thể gồm:
+When a Deployment is updated, its status fields include:
 
-- `.spec.replicas`: số replica mong muốn.
-- `.status.replicas`: tổng replica mà Deployment báo đang có.
-- `.status.updatedReplicas`: số replica theo Pod template hiện tại.
-- `.status.readyReplicas`: replica Ready.
-- `.status.availableReplicas`: replica đã đáp ứng tiêu chí available, gồm `minReadySeconds` nếu có.
-- `.status.conditions`: thông tin như `Available`, `Progressing` và nguyên nhân liên quan.
+- `.spec.replicas`: desired replica count.
+- `.status.replicas`: total replicas reported by the Deployment.
+- `.status.updatedReplicas`: replicas running the current Pod template.
+- `.status.readyReplicas`: Ready replicas.
+- `.status.availableReplicas`: replicas meeting availability criteria, including `minReadySeconds` if set.
+- `.status.conditions`: details such as `Available`, `Progressing`, and related reasons.
 
-Một Deployment có ba replica cũ vẫn available, trong khi bản mới đang khởi tạo, có thể **đồng thời** có `Available=True` và `updatedReplicas` chưa đạt mục tiêu. Chờ `Available` lúc đó có thể thoát ngay dù bản mới chưa triển khai xong.
+A Deployment with three old replicas still available while the new version is starting can **simultaneously** report `Available=True` while `updatedReplicas` has not met the target. Waiting on `Available` then can exit immediately even though the new release has not finished rolling out.
 
 ```bash
-# Xem tiến độ tổng quát
+# View overall progress
 kubectl get deployment catalog-api -n default -o wide
 
-# Theo dõi các lần status thay đổi
+# Watch status updates over time
 kubectl get deployment catalog-api -n default --watch
 
-# Đọc chi tiết số replica và conditions
+# Read detailed replica counts and conditions
 kubectl describe deployment catalog-api -n default
 kubectl get deployment catalog-api -n default -o yaml
 
-# Chờ rollout theo ngữ nghĩa Deployment
+# Wait for rollout using Deployment semantics
 kubectl rollout status deployment/catalog-api -n default --timeout=180s
 ```
 
-`kubectl rollout status` dùng ngữ nghĩa của rollout để chờ hoàn tất, và có thể báo lỗi nếu Deployment vượt `progressDeadlineSeconds`. Khi có nhiều thay đổi liên tiếp, lệnh mặc định có thể theo dõi revision mới nhất; có thể dùng tùy chọn `--revision` khi pipeline cần ràng buộc vào một revision cụ thể.
+`kubectl rollout status` uses rollout semantics to wait for completion and can fail if the Deployment exceeds `progressDeadlineSeconds`. When multiple updates occur back-to-back, it defaults to tracking the latest revision; pass `--revision` when a pipeline must track a specific revision.
 
-Việc `rollout status` thành công không thay thế smoke test ứng dụng: health của Deployment là tín hiệu quan trọng nhưng không chứng minh đường đi DNS, Service, Ingress, database hoặc hành vi nghiệp vụ đều đúng.
+`rollout status` succeeding does not replace application smoke tests: Deployment health is an important signal, yet does not prove DNS, Services, Ingress, databases, or business logic all work.
 
-## 7. Thực hành: quan sát một Deployment thay đổi
+## 7. Hands-on lab: observing a Deployment change
 
-Thực hành trên **cluster lab** có node nhận workload, CNI và registry image hoạt động. Dùng namespace riêng `watch-lab` để các lệnh không ảnh hưởng workload khác. Cần có quyền tạo namespace/Deployment và đọc/watch tài nguyên trong namespace này.
+Practice on a **lab cluster** with schedulable nodes, working CNI, and image registry access. Use a dedicated namespace `watch-lab` so commands do not affect other workloads. You need permission to create namespaces/Deployments and read/watch resources inside that namespace.
 
-### Bước 1 — Tạo một Deployment có readiness probe
+### Step 1 — Create a Deployment with a readiness probe
 
-Lưu manifest dưới tên `watch-wait-demo.yaml`:
+Save the manifest as `watch-wait-demo.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -400,7 +400,7 @@ spec:
               memory: "128Mi"
 ```
 
-Tạo namespace và áp manifest:
+Create the namespace and apply the manifest:
 
 ```bash
 kubectl create namespace watch-lab
@@ -409,17 +409,17 @@ kubectl get deployment watcher-demo -n watch-lab -o wide
 kubectl get pods -n watch-lab -l app=watcher-demo -o wide
 ```
 
-Pod mới có thể đang `Pending`/`ContainerCreating` trước khi `Running`. Sự hiện diện của `readinessProbe` có nghĩa container phải được kubelet kiểm tra theo cấu hình trước khi Pod có thể được coi là Ready.
+New Pods may show `Pending`/`ContainerCreating` before `Running`. Having a `readinessProbe` means kubelet must verify the configured probe before marking the Pod Ready.
 
-### Bước 2 — Quan sát bằng watch trong hai cửa sổ terminal
+### Step 2 — Observe with watch across two terminals
 
-Mở **Terminal A** (để lệnh chạy và in cập nhật):
+Open **Terminal A** (leave running to print updates):
 
 ```bash
 kubectl get pods -n watch-lab -l app=watcher-demo -w -o wide
 ```
 
-Trong **Terminal B**, chạy:
+In **Terminal B**, run:
 
 ```bash
 kubectl rollout status deployment/watcher-demo \
@@ -427,7 +427,7 @@ kubectl rollout status deployment/watcher-demo \
 kubectl get deployment watcher-demo -n watch-lab -o yaml
 ```
 
-Nếu hai Pod đã Ready trước khi mở Terminal A, bạn có thể chưa thấy quá trình khởi tạo. Để tạo một vòng thay đổi có kiểm soát, chạy thêm trong Terminal B:
+If both Pods became Ready before you opened Terminal A, you might have missed startup transitions. To trigger a controlled update cycle, run in Terminal B:
 
 ```bash
 kubectl rollout restart deployment/watcher-demo -n watch-lab
@@ -435,11 +435,11 @@ kubectl rollout status deployment/watcher-demo \
   -n watch-lab --timeout=180s
 ```
 
-Lệnh `rollout restart` thay đổi Pod template để controller thay Pod theo chiến lược rollout. Quan sát Terminal A: Pod cũ có thể `Terminating`, Pod mới xuất hiện, chạy readiness probe rồi được đưa vào tập Ready. Ngắt watch bằng **Ctrl+C** khi đã xem xong.
+`rollout restart` updates the Pod template so the controller replaces Pods per rollout strategy. Watch Terminal A: old Pods transition to `Terminating`, new Pods appear, pass the readiness probe, and join Ready. Stop watch with **Ctrl+C** once finished.
 
-### Bước 3 — Dùng wait để chờ đúng điều kiện
+### Step 3 — Use wait for the right condition
 
-Trong Terminal B, trước khi thử chờ theo selector, xác nhận Pod đã tồn tại:
+In Terminal B, before waiting by selector, confirm Pods already exist:
 
 ```bash
 kubectl get pods -n watch-lab -l app=watcher-demo
@@ -451,23 +451,23 @@ kubectl wait --for=condition=Available deployment/watcher-demo \
   -n watch-lab --timeout=180s
 ```
 
-So sánh ba kết quả:
+Compare the three outcomes:
 
-- `wait Pod Ready` cho biết **những Pod được lựa chọn** đã đạt condition Ready trong quá trình chờ.
-- `wait Deployment Available` xác nhận điều kiện `Available=True` của Deployment, **không** xác định revision mới nhất đã hoàn tất rollout.
-- `rollout status` đánh giá **tiến độ triển khai revision** của Deployment.
+- `wait Pod Ready` reports that **the selected Pods** reached `Ready` during the wait.
+- `wait Deployment Available` confirms the Deployment's `Available=True` condition, **not** that the latest revision finished rolling out.
+- `rollout status` evaluates the Deployment's **revision rollout progress**.
 
-Đừng kiểm tra duy nhất `status.phase=Running` và kết luận readiness thành công; readiness probe có thể lỗi dù container vẫn đang chạy.
+Never check only `status.phase=Running` and conclude readiness succeeded; readiness probes can fail while the container keeps running.
 
-### Bước 4 — Quan sát riêng điều kiện Ready
+### Step 4 — Inspect the Ready condition directly
 
-Lấy tên Pod:
+Fetch Pod names:
 
 ```bash
 kubectl get pods -n watch-lab -l app=watcher-demo
 ```
 
-Thay `POD_NAME` bằng một tên thực tế trong kết quả:
+Replace `POD_NAME` with an actual name from the output:
 
 ```bash
 kubectl get pod POD_NAME -n watch-lab \
@@ -477,22 +477,22 @@ kubectl describe pod POD_NAME -n watch-lab
 kubectl get events -n watch-lab --sort-by=.metadata.creationTimestamp
 ```
 
-Chú ý `PodScheduled`, `Initialized`, `ContainersReady` và `Ready`; nếu chưa Ready, hãy đọc `Events`, trạng thái container và readiness probe. `reason` không phải lúc nào cũng giải thích toàn bộ nguyên nhân, nhất là khi lỗi xảy ra ở tầng mạng/storage hoặc quyền truy cập.
+Note `PodScheduled`, `Initialized`, `ContainersReady`, and `Ready`; if not Ready, read `Events`, container status, and readiness probe details. `reason` does not always explain the full cause, especially for networking, storage, or access issues.
 
-### Bước 5 — Dọn tài nguyên lab
+### Step 5 — Clean up lab resources
 
 ```bash
 kubectl delete -n watch-lab -f watch-wait-demo.yaml
 kubectl delete namespace watch-lab
 ```
 
-Chỉ xóa namespace khi bạn **đã tạo riêng namespace này cho bài lab** và biết không có tài nguyên cần giữ. Xóa namespace có thể làm mất mọi tài nguyên namespaced bên trong; tuyệt đối không chạy lệnh xóa rộng trên namespace dùng chung.
+Delete the namespace only if you **created it specifically for this lab** and know it contains no resources to preserve. Deleting a namespace removes all namespaced resources inside it; never run broad deletion commands on shared namespaces.
 
-## 8. Kịch bản theo dõi và chẩn đoán thực tế
+## 8. Real-world monitoring and diagnostic scenarios
 
-### 8.1. Pod bị kẹt Pending trước khi có node
+### 8.1. Pod stuck Pending before getting a node
 
-Chạy:
+Run:
 
 ```bash
 kubectl get pod POD_NAME -n NAMESPACE -o wide
@@ -500,13 +500,13 @@ kubectl describe pod POD_NAME -n NAMESPACE
 kubectl get events -n NAMESPACE --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu `spec.nodeName` chưa được gán, tìm sự kiện `FailedScheduling`: requests quá lớn, nodeSelector/affinity không khớp, taint không toleration, ràng buộc topology/volume hoặc không có node đủ điều kiện. `kubectl wait --for=condition=Ready` sẽ **không tự xử lý** các điều kiện đó.
+If `spec.nodeName` is unassigned, look for `FailedScheduling` events: oversized requests, unmatched `nodeSelector`/affinity, missing tolerations for taints, topology/volume constraints, or no eligible nodes. `kubectl wait --for=condition=Ready` will **not resolve** any of those on its own.
 
-Nếu đã có `spec.nodeName` nhưng Pod chưa Ready, xem kubelet, container image, volume, network sandbox, readiness probe và logs.
+If `spec.nodeName` is assigned yet the Pod is not Ready, check kubelet, container image, volumes, network sandbox, readiness probes, and logs.
 
-### 8.2. Pod Running nhưng Ready=False
+### 8.2. Pod Running but Ready=False
 
-`Running` không có nghĩa phục vụ được request. Ví dụ container nghe cổng 8080 nhưng readiness probe kiểm tra cổng 80, hoặc ứng dụng cần chờ kết nối database. Trong trường hợp này:
+`Running` does not mean able to serve requests. For example, the container listens on port 8080 while the readiness probe checks port 80, or the app is waiting to connect to a database. In this case:
 
 ```bash
 kubectl describe pod POD_NAME -n NAMESPACE
@@ -514,11 +514,11 @@ kubectl logs pod/POD_NAME -n NAMESPACE --all-containers=true --tail=100
 kubectl get pod POD_NAME -n NAMESPACE -o yaml
 ```
 
-Kiểm tra `readinessProbe`, các cổng, đường dẫn HTTP, thời gian khởi động và điều kiện phụ thuộc. Không tăng vô hạn `timeout` của lệnh wait để che lỗi cấu hình.
+Check `readinessProbe`, ports, HTTP paths, startup duration, and dependencies. Do not extend wait `--timeout` endlessly to mask a misconfiguration.
 
-### 8.3. Deployment Available nhưng rollout chưa xong
+### 8.3. Deployment Available while rollout is incomplete
 
-Đọc:
+Inspect:
 
 ```bash
 kubectl get deployment DEPLOYMENT_NAME -n NAMESPACE -o wide
@@ -528,11 +528,11 @@ kubectl rollout status deployment/DEPLOYMENT_NAME \
 kubectl get replicasets -n NAMESPACE
 ```
 
-So `updatedReplicas`, `readyReplicas`, `availableReplicas`, `observedGeneration` và Deployment conditions. Kiểm tra sự kiện `ProgressDeadlineExceeded` hoặc các Pod mới chưa lên. Nếu lỗi image, readiness hoặc tài nguyên, giải quyết nguyên nhân gốc trước khi rollout lại.
+Compare `updatedReplicas`, `readyReplicas`, `availableReplicas`, `observedGeneration`, and Deployment conditions. Check for `ProgressDeadlineExceeded` events or failing new Pods. If image, readiness, or resource errors exist, fix the root cause before rolling out again.
 
-### 8.4. Job chờ hoàn thành
+### 8.4. Waiting for a Job to complete
 
-`kubectl wait --for=condition=Complete` chỉ phù hợp cho Job có thể thành công; với workload lỗi hoặc chạy dài, chờ có thể hết thời gian.
+`kubectl wait --for=condition=Complete` only suits Jobs expected to succeed; for failing or long-running workloads, waiting may time out.
 
 ```bash
 kubectl wait --for=condition=Complete job/report-once \
@@ -541,53 +541,53 @@ kubectl describe job report-once -n NAMESPACE
 kubectl get pods -n NAMESPACE -l job-name=report-once
 ```
 
-Nếu Job đã `Failed=True` hoặc Pod liên tục thất bại, đọc nguyên nhân như `backoffLimit`, lỗi image, exit code, quota hoặc active deadline. Trường hợp Job thành công và có chính sách TTL dọn tài nguyên, Job có thể đã bị xóa trước khi lệnh `wait` được chạy; hãy thiết kế pipeline sao cho thời điểm quan sát phù hợp.
+If the Job is `Failed=True` or Pods keep failing, inspect `backoffLimit`, image errors, exit codes, quotas, or active deadlines. If a Job succeeds with a TTL cleanup policy, the Job might be deleted before `wait` runs; design pipeline timing accordingly.
 
-### 8.5. Node Ready không đồng nghĩa mọi workload khỏe
+### 8.5. Node Ready does not mean all workloads are healthy
 
-`kubectl wait --for=condition=Ready node/NODE_NAME --timeout=120s` chỉ chứng minh condition `Ready=True` của node đã đạt tại thời điểm chờ. Pod trên node vẫn có thể không Ready do lỗi image, mount volume hoặc readiness probe, và node có thể không còn tài nguyên để nhận Pod mới. Cần theo dõi thêm `kubectl describe node`, Pod conditions, CPU/memory/disk pressure và các sự kiện liên quan.
+`kubectl wait --for=condition=Ready node/NODE_NAME --timeout=120s` only proves the node's `Ready=True` condition held at that moment. Pods on that node can still be unready due to image errors, volume mounts, or readiness probes, and the node may lack capacity for new Pods. Also check `kubectl describe node`, Pod conditions, CPU/memory/disk pressure, and related events.
 
-## 9. Bảng tra cứu: chọn đúng lệnh cho mục tiêu
+## 9. Quick reference: choosing the right command for the goal
 
-| Bạn muốn biết… | Lệnh thích hợp | Giới hạn cần nhớ |
+| What you want to know… | Appropriate command | Limitations to remember |
 | --- | --- | --- |
-| Pod đang ở đâu, đã Running chưa? | `kubectl get pods -o wide` | Snapshot; `Running` không đảm bảo `Ready` |
-| Pod thay đổi ra sao trong lúc khởi tạo? | `kubectl get pods -w` | Phụ thuộc kết nối watch và không lưu lịch sử đầy đủ |
-| Một Pod cụ thể đã Ready? | `kubectl wait --for=condition=Ready pod/NAME` | Chỉ kiểm tra condition tại thời điểm đạt; Pod phải được tìm thấy |
-| Mọi Pod hiện có khớp label đã Ready? | `kubectl wait --for=condition=Ready pods -l app=...` | Tập Pod được lựa chọn có thể khác tập Pod của rollout về sau |
-| Deployment đủ capacity available? | `kubectl wait --for=condition=Available deploy/NAME` | Không chứng minh revision mới nhất đã xong |
-| Rollout Deployment đã hoàn tất? | `kubectl rollout status deploy/NAME` | Vẫn cần test ứng dụng/đường mạng thực tế |
-| Một Job đã hoàn thành? | `kubectl wait --for=condition=Complete job/NAME` | Cần xem lỗi Job và timeout nếu không đạt |
-| Một PVC đã Bound? | `kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/NAME` | `Bound` là phase, không phải condition chung |
-| Tài nguyên đã bị xóa? | `kubectl wait --for=delete TYPE/NAME` | Chỉ xác nhận vắng mặt trong API ở thời điểm đó |
-| Vì sao chưa Ready? | `kubectl describe`, `get -o yaml`, `logs`, `events` | Cần đối chiếu cả controller và đối tượng con |
+| Where is the Pod, is it Running? | `kubectl get pods -o wide` | Snapshot; `Running` does not guarantee `Ready` |
+| How is the Pod changing during startup? | `kubectl get pods -w` | Depends on watch connection and keeps no full history |
+| Is a specific Pod Ready? | `kubectl wait --for=condition=Ready pod/NAME` | Checks condition at time reached; Pod must already be found |
+| Are all current Pods matching a label Ready? | `kubectl wait --for=condition=Ready pods -l app=...` | Selected Pod set may differ from future rollout Pods |
+| Does the Deployment have enough available capacity? | `kubectl wait --for=condition=Available deploy/NAME` | Does not prove latest revision completed |
+| Did the Deployment rollout finish? | `kubectl rollout status deploy/NAME` | Still requires testing app/network path |
+| Did a Job finish? | `kubectl wait --for=condition=Complete job/NAME` | Inspect Job failures and timeout if unmet |
+| Is a PVC Bound? | `kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/NAME` | `Bound` is a phase, not a standard condition |
+| Was the resource deleted? | `kubectl wait --for=delete TYPE/NAME` | Only confirms absence from API at that time |
+| Why is it not Ready? | `kubectl describe`, `get -o yaml`, `logs`, `events` | Cross-check both controller and child objects |
 
-## 10. Nguyên tắc vận hành an toàn
+## 10. Safe operational principles
 
-1. **Chọn context/namespace rõ ràng.** Kiểm tra `kubectl config current-context` và truyền `-n` trong các lệnh tác động đến workload. Thử lệnh trên cluster lab trước khi đưa vào pipeline production.
-2. **Dùng timeout hữu hạn và bắt exit code.** Thất bại của `wait` hay `rollout status` phải dừng bước triển khai tiếp theo và thu thập dữ liệu chẩn đoán thích hợp.
-3. **Chờ điều kiện khớp với mục tiêu nghiệp vụ.** Pod Ready, Deployment Available, rollout complete, Job Complete và PVC Bound là các mục tiêu khác nhau.
-4. **Không thay watch bằng polling dày đặc.** Polling quá thường xuyên có thể tăng tải API server. Watch giúp nhận cập nhật hiệu quả hơn nhưng vẫn phải xử lý mất kết nối, timeout và tính không bền vững của stream.
-5. **Không coi trạng thái xanh là kiểm thử end-to-end.** Dù Pod Ready hoặc Deployment rollout thành công, vẫn cần smoke test Service/DNS/network/database và giám sát error rate, latency, SLO.
-6. **Đọc Events cùng conditions.** Condition cho biết *điều gì đang đúng/sai*; `reason`/`message`, Events, log và metrics giúp tìm *vì sao*.
-7. **Tôn trọng RBAC và bí mật kubeconfig.** Cấp đúng các quyền `get/list/watch`, tránh chia sẻ `admin.conf`/token và không ghi thông tin xác thực vào log pipeline.
-8. **Nhận biết eventual consistency.** Trạng thái có thể thay đổi ngay sau khi lệnh hoàn tất; script nên thiết kế idempotent, kiểm tra điều kiện tiếp theo và có phương án phục hồi khi cluster biến động.
+1. **Choose context/namespace explicitly.** Verify `kubectl config current-context` and pass `-n` in commands touching workloads. Test on a lab cluster before adding to production pipelines.
+2. **Use finite timeouts and check exit codes.** Failure of `wait` or `rollout status` must halt subsequent deployment steps and collect diagnostics.
+3. **Wait on the condition matching the operational goal.** Pod Ready, Deployment Available, rollout complete, Job Complete, and PVC Bound are distinct goals.
+4. **Do not replace watch with aggressive polling.** Frequent polling increases API server load. Watch delivers updates efficiently, though you must still handle disconnects, timeouts, and non-durable streams.
+5. **Do not equate green status with end-to-end testing.** Even when Pods are Ready or a Deployment rollout completes, run smoke tests for Service/DNS/network/database and monitor error rates, latency, and SLOs.
+6. **Read Events alongside conditions.** Conditions tell *what is true/false*; `reason`/`message`, Events, logs, and metrics reveal *why*.
+7. **Respect RBAC and kubeconfig secrets.** Grant proper `get/list/watch` permissions, avoid sharing `admin.conf`/tokens, and never leak credentials into pipeline logs.
+8. **Account for eventual consistency.** State can change immediately after a command exits; write idempotent scripts, verify downstream conditions, and have recovery procedures when cluster state shifts.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao `kubectl apply` trả thành công mà Pod vẫn `Pending` hoặc `ContainerCreating`?
-2. Khác nhau giữa `kubectl get pods`, `kubectl get pods -w` và `kubectl wait --for=condition=Ready` là gì?
-3. Một Pod có `phase=Running` nhưng `Ready=False` có nên được xem là đã sẵn sàng phục vụ traffic không?
-4. Điều kiện `Available=True` của Deployment có luôn chứng minh revision mới đã rollout xong không? Nên dùng lệnh nào để xác nhận?
-5. Vì sao `kubectl wait pod -l app=...` có thể lỗi ngay khi chưa có Pod hoặc thành công quá sớm khi rollout?
-6. `kubectl get --watch-only` khác `--watch` ở điểm nào?
-7. Khi `kubectl wait` timeout, cần đọc những nguồn nào để phân biệt thiếu node, kéo image lỗi và readiness probe lỗi?
-8. Tại sao cần kiểm tra `metadata.generation` cùng `status.observedGeneration` khi diễn giải trạng thái Deployment mới cập nhật?
+1. Why can `kubectl apply` return success while Pods remain `Pending` or `ContainerCreating`?
+2. What are the differences among `kubectl get pods`, `kubectl get pods -w`, and `kubectl wait --for=condition=Ready`?
+3. Should a Pod with `phase=Running` and `Ready=False` be considered ready to serve traffic?
+4. Does a Deployment's `Available=True` condition always prove the new revision finished rolling out? Which command should you use to confirm?
+5. Why can `kubectl wait pod -l app=...` fail immediately before Pods exist, or succeed prematurely during a rollout?
+6. How does `kubectl get --watch-only` differ from `--watch`?
+7. When `kubectl wait` times out, which sources help distinguish lack of nodes, image pull errors, and readiness probe failures?
+8. Why check `metadata.generation` alongside `status.observedGeneration` when interpreting a recently updated Deployment's status?
 
-**Gợi ý:** (1) controller/scheduler/kubelet hoạt động bất đồng bộ; (2) lần lượt snapshot, luồng thay đổi và chờ predicate; (3) không; (4) không, ưu tiên `rollout status`; (5) selector dựa trên tập được tìm thấy lúc lệnh chạy và không mô tả toàn bộ rollout tương lai; (6) bỏ snapshot ban đầu; (7) `describe`, Events, `get -o yaml`, log và trạng thái controller/node; (8) status có thể vẫn ứng với spec cũ.
+**Hints:** (1) controller/scheduler/kubelet operate asynchronously; (2) snapshot, change stream, and predicate wait respectively; (3) no; (4) no, prefer `rollout status`; (5) selector binds to the set found when invoked and does not cover future rollout Pods; (6) omits initial snapshot; (7) `describe`, Events, `get -o yaml`, logs, and controller/node status; (8) status may still correspond to the previous spec.
 
-## Tổng kết
+## Summary
 
-**`watch` quan sát diễn biến; `wait` xác nhận một điều kiện; `rollout status` chờ tiến trình triển khai của controller.** Ba cơ chế bổ sung cho nhau khi vận hành Kubernetes theo mô hình trạng thái mong muốn. Điều quan trọng là không đồng nhất `Pod phase`, các điều kiện `status.conditions`, cột hiển thị `STATUS` và tiến độ rollout.
+**`watch` observes changes; `wait` confirms a condition; `rollout status` waits for controller rollout progression.** These three mechanisms complement one another when operating Kubernetes under the desired-state model. Crucially, never conflate `Pod phase`, `status.conditions`, the `STATUS` display column, and rollout progress.
 
-Trong triển khai thực tế, hãy xác định **tài nguyên nào**, **điều kiện nào** và **thời hạn nào** là tiêu chí thành công; sau đó dùng `kubectl` để quan sát, chờ và thu thập bằng chứng khi điều kiện không đạt. Kết hợp đúng kubeconfig/context, RBAC, timeout, Events và smoke test giúp tự động hóa triển khai, giám sát và khắc phục sự cố workload trên cluster một cách có kiểm soát.
+In real deployments, define **which resource**, **which condition**, and **which timeout** serve as success criteria; then use `kubectl` to observe, wait, and gather evidence when conditions fail. Combining proper kubeconfig/context, RBAC, timeouts, Events, and smoke tests lets you automate deployment, monitoring, and troubleshooting under control.

@@ -1,182 +1,182 @@
-# Sao lưu trạng thái và chuẩn bị phương án phục hồi trước thay đổi
+# Backing Up State and Preparing Recovery Plans Before Changes
 
-Trước khi nâng cấp Kubernetes, thay CNI, cập nhật admission webhook hoặc thay đổi cấu hình lưu trữ, một câu hỏi quan trọng hơn “đã có file backup chưa?” là: **nếu thay đổi thất bại, ta có thể phục hồi thành phần nào, về thời điểm nào, trong bao lâu và với mức mất dữ liệu bao nhiêu?** Một snapshot etcd có thể cứu trạng thái điều phối nhưng không mang theo byte dữ liệu trong PVC; một bản sao YAML có thể giúp tạo lại Deployment nhưng không nhất thiết tái tạo Secret, khóa mã hóa, CRD và cấu hình mạng. Sao lưu đầy đủ phải đi cùng **phương án khôi phục đã kiểm chứng**.
+Before upgrading Kubernetes, changing CNI, updating admission webhooks, or modifying storage configurations, a more important question than "do we have a backup file?" is: **if the change fails, which components can we recover, to what point in time, within what duration, and with how much data loss?** An etcd snapshot can rescue orchestration state, yet carries zero bytes from inside PVCs; a YAML backup can recreate a Deployment, yet does not necessarily restore Secrets, encryption keys, CRDs, and network configs. Complete backups must be paired with a **verified recovery procedure**.
 
-Đây là bài thuộc chương **Nâng cấp cụm** của module Kubernetes: từ Pod, Deployment, Service, scheduling, RBAC, autoscaling đến triển khai, giám sát và khắc phục sự cố theo nguyên tắc **trạng thái mong muốn**. Ta tập trung vào việc chuẩn bị trước thay đổi, thu bằng chứng về trạng thái hiện tại, chọn cơ chế sao lưu phù hợp với mô hình cluster và diễn tập đường phục hồi để không phải học cách restore ngay giữa sự cố sản xuất.
+This lesson belongs to the **Cluster Upgrades** chapter of the Kubernetes module: from Pods, Deployments, Services, scheduling, RBAC, and autoscaling to deployment, monitoring, and troubleshooting under **desired-state** principles. Here we focus on pre-change preparation, gathering evidence of current state, choosing backup mechanisms matching the cluster model, and rehearsing recovery paths so you never have to learn how to restore in the middle of a production outage.
 
-> **Phạm vi:** Những lệnh đọc và kiểm tra trong bài nhằm giúp lập kế hoạch. Các thao tác restore etcd, thay membership, thay khóa mã hóa, xóa/rebind PVC hoặc dựng lại control plane phải thực hiện theo runbook của nền tảng với quyền và phương án kiểm soát thích hợp. Không áp dụng nguyên xi ví dụ lên cluster sản xuất.
+> **Scope:** the read and inspection commands in this lesson support planning. Operations such as etcd restore, membership changes, encryption key rotation, deleting/rebinding PVCs, or rebuilding a control plane must follow platform runbooks with proper permissions and controls. Do not apply examples verbatim to production clusters.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại dữ liệu cần bảo vệ thành **trạng thái control plane**, **cấu hình khai báo**, **dữ liệu ứng dụng** và **phụ thuộc bên ngoài**.
-2. Giải thích snapshot etcd lưu được gì, không lưu được gì và vì sao một snapshot thành công chưa đủ xác nhận khả năng phục hồi.
-3. Phân biệt backup, replication, high availability (HA), rollback, restore và disaster recovery (DR).
-4. Xác định RPO/RTO và xây dựng kế hoạch backup nhất quán cho workload stateless và stateful.
-5. Chuẩn bị inventory, version/skew, quyền truy cập, khóa mã hóa, lưu trữ backup và tiêu chí go/no-go trước thay đổi.
-6. Mô tả quy trình khôi phục etcd/control plane, dựng lại cluster từ GitOps/IaC và phục hồi PVC/database ở mức vận hành an toàn.
-7. Lập checklist preflight, thực hành kiểm tra bản sao lưu và kịch bản diễn tập phục hồi có thể đo được.
+1. Classify data requiring protection into **control plane state**, **declarative configuration**, **application data**, and **external dependencies**.
+2. Explain what an etcd snapshot captures, what it omits, and why a successful snapshot alone does not confirm recoverability.
+3. Distinguish between backups, replication, high availability (HA), rollbacks, restores, and disaster recovery (DR).
+4. Define RPO/RTO and build a consistent backup plan for stateless and stateful workloads.
+5. Prepare inventories, version/skew checks, access permissions, encryption keys, backup storage, and pre-change go/no-go criteria.
+6. Describe procedures to recover etcd/control plane, rebuild clusters from GitOps/IaC, and restore PVCs/databases safely.
+7. Build a preflight checklist, practice validating backups, and design measurable recovery drills.
 
-## 2. Đầu tiên phải xác định “trạng thái” nào cần sao lưu
+## 2. First Identify Which "State" Needs Backing Up
 
-Kubernetes có nhiều lớp trạng thái. Chúng liên hệ với nhau nhưng có cơ chế khôi phục khác nhau.
+Kubernetes involves multiple layers of state. They interact, yet rely on different recovery mechanisms.
 
-| Lớp | Ví dụ | Nguồn sự thật thường gặp | Phương án bảo vệ chủ yếu |
+| Layer | Examples | Typical Source of Truth | Primary Protection Strategy |
 |---|---|---|---|
-| **Trạng thái API/điều phối** | Deployment, Pod, Service, EndpointSlice, ConfigMap, Secret, Lease, RBAC, CRD và custom resources | etcd phía sau kube-apiserver | Snapshot etcd hoặc backup cấp tài nguyên qua API; phụ thuộc mô hình cluster |
-| **Cấu hình khai báo và quy trình tạo cluster** | Manifest, Helm values/chart, Kustomize overlays, Terraform, kubeadm config, policy, version | Git, registry, IaC state, pipeline và tài liệu vận hành | Version control, artifact pinning, sao lưu state của IaC, khóa/credential và runbook |
-| **Dữ liệu ứng dụng** | Database, queue bền vững, file người dùng, PV/PVC, object storage | Hệ DB/storage riêng; CSI hoặc dịch vụ ngoài | Snapshot volume, backup nhất quán ứng dụng, transaction log, replication và restore drill |
-| **Dịch vụ, bí mật và khóa phụ thuộc** | KMS keys, encryption-at-rest config, CA/certificate, DNS, registry, identity, secret manager | Nhà cung cấp hạ tầng hoặc công cụ tổ chức | Backup/custody theo nền tảng, bản sao đa vùng, kiểm tra quyền khôi phục |
-| **Bằng chứng vận hành** | Thông số cluster, metrics, audit, log thay đổi, SLO, danh sách Node/zone | Monitoring, logging, change management | Giữ lịch sử đủ dài, export bằng chứng cần thiết và ghi nhận thời điểm |
+| **API/orchestration state** | Deployments, Pods, Services, EndpointSlices, ConfigMaps, Secrets, Leases, RBAC, CRDs, and custom resources | etcd behind kube-apiserver | etcd snapshot or API-level resource backup; depends on cluster model |
+| **Declarative configuration and cluster provisioning** | Manifests, Helm values/charts, Kustomize overlays, Terraform, kubeadm config, policies, versions | Git, registries, IaC state, pipelines, and ops docs | Version control, artifact pinning, backing up IaC state, keys/credentials, and runbooks |
+| **Application data** | Databases, persistent queues, user files, PV/PVCs, object storage | Dedicated DB/storage systems; CSI or external services | Volume snapshots, app-consistent backups, transaction logs, replication, and restore drills |
+| **Dependent services, secrets, and keys** | KMS keys, encryption-at-rest config, CAs/certificates, DNS, registries, identity, secret managers | Infrastructure provider or org tooling | Platform backups/custody, multi-region copies, restore permission checks |
+| **Operational evidence** | Cluster metrics, audits, change logs, SLOs, Node/zone inventories | Monitoring, logging, change management | Adequate retention, exporting key evidence, and recording timestamps |
 
-**Snapshot etcd chỉ bảo vệ trạng thái etcd ở thời điểm chụp.** Nó không tự sao lưu container image, dữ liệu nằm trong PV, database bên ngoài, nội dung ổ đĩa Node, DNS của nhà cung cấp hay khóa KMS không nằm trong etcd. Ngược lại, GitOps khai báo được nhiều tài nguyên nhưng không phải lúc nào chứa runtime status, Secret và dữ liệu ứng dụng.
+**An etcd snapshot protects only etcd state at capture time.** It does not back up container images, data inside PVs, external databases, Node disk contents, provider DNS, or KMS keys stored outside etcd. Conversely, GitOps declares many resources, yet does not always hold runtime statuses, Secrets, or application data.
 
-### Sơ đồ các lớp bảo vệ
+### Protection Layers Diagram
 
 ```mermaid
 flowchart TB
-    Change["Thay đổi: upgrade / CNI / policy / storage"] --> Plan["Runbook và mốc phục hồi"]
+    Change["Change: upgrade / CNI / policy / storage"] --> Plan["Runbook and recovery milestones"]
     Plan --> A["Control plane state<br/>etcd snapshot / API backup"]
     Plan --> B["Desired configuration<br/>Git / Helm / IaC state"]
-    Plan --> C["Application data<br/>DB backup / CSI snapshot / log"]
+    Plan --> C["Application data<br/>DB backup / CSI snapshot / logs"]
     Plan --> D["Dependencies & credentials<br/>CA / KMS / registry / DNS"]
-    A --> Test["Restore drill trong môi trường cô lập"]
+    A --> Test["Restore drill in isolated environment"]
     B --> Test
     C --> Test
     D --> Test
-    Test --> Gate["Tiêu chí RPO / RTO / tính toàn vẹn"]
+    Test --> Gate["RPO / RTO / integrity criteria"]
 ```
 
-Một phương án phục hồi chỉ đáng tin khi bốn nhánh chính đã được kiểm tra cùng nhau trong kịch bản có ý nghĩa với hệ thống đang vận hành.
+A recovery plan is trustworthy only when all four main branches are tested together in a scenario meaningful for the live system.
 
-## 3. Phân biệt HA, replication, backup, rollback và restore
+## 3. Distinguishing HA, Replication, Backup, Rollback, and Restore
 
-| Khái niệm | Mục đích | Không giải quyết được điều gì? |
+| Concept | Purpose | What It Does Not Solve |
 |---|---|---|
-| **HA** | Duy trì phục vụ khi một thành phần hỏng, ví dụ control plane và etcd có quorum | Không tự sửa thao tác xóa nhầm hoặc bản triển khai lỗi được nhân rộng |
-| **Replication** | Giữ các bản sao dữ liệu gần nhau, có thể hỗ trợ failover | Có thể sao chép cả dữ liệu bị hỏng, xóa nhầm hoặc thay đổi sai |
-| **Backup** | Giữ một hoặc nhiều điểm dữ liệu có thể phục hồi, thường theo retention | Không bảo đảm restore được nếu chưa thử, không tự chuyển traffic |
-| **Rollback ứng dụng/cấu hình** | Quay về artifact/manifest hoặc phiên bản trước trong giới hạn tương thích | Không nhất thiết rollback schema dữ liệu, API versions hoặc binary control plane |
-| **Restore** | Nạp dữ liệu từ một điểm backup trở lại hệ thống | Có thể làm mất các cập nhật sau điểm backup; phải xét consistency |
-| **DR** | Khôi phục năng lực phục vụ sau sự cố lớn theo RTO/RPO | Cần cả người, quyền, tài liệu, dữ liệu, hạ tầng và định tuyến; backup là một phần |
+| **HA** | Maintain service when a component fails, e.g., control plane and etcd with quorum | Does not undo accidental deletions or replicated bad deployments |
+| **Replication** | Maintain near-sync data copies, potentially supporting failover | Can replicate corrupted data, accidental deletes, or bad changes |
+| **Backup** | Retain one or more recoverable data points, typically under retention | Does not guarantee restore works until tested; does not shift traffic |
+| **App/config rollback** | Revert to a previous artifact/manifest or version within compatibility limits | Does not necessarily roll back data schemas, API versions, or control-plane binaries |
+| **Restore** | Load data from a backup point back into the system | May lose updates occurring after the backup; must consider consistency |
+| **DR** | Recover service capacity after major outage per RTO/RPO | Requires people, permissions, docs, data, infra, and routing; backup is just one piece |
 
-**“Quay về bản Kubernetes cũ” không phải thao tác đảo ngược chắc chắn.** Upgrade có thể thay đổi schema, phiên bản etcd, CRD, CNI hoặc storage state. Hạ version Kubernetes, chỉ thay image control plane hoặc nạp snapshot cũ lên một cluster đang chạy có thể không được hỗ trợ. Khi lập kế hoạch, phải có phương án **roll-forward** (sửa lỗi để tiếp tục) bên cạnh điều kiện cụ thể cho rollback/restore.
+**"Reverting to an older Kubernetes version" is not a guaranteed reversible action.** Upgrades can alter schemas, etcd versions, CRDs, CNI, or storage state. Downgrading Kubernetes, merely swapping control-plane image tags, or loading an old snapshot onto a live cluster may be unsupported. When planning, prepare a **roll-forward** path (fixing forward) alongside explicit conditions for rollback/restore.
 
-## 4. RPO và RTO quyết định lịch sao lưu
+## 4. RPO and RTO Drive Backup Schedules
 
-Hai chỉ tiêu chính:
+Two core metrics:
 
-- **Recovery Point Objective (RPO):** mức dữ liệu có thể chấp nhận mất tính theo thời gian. Ví dụ RPO 15 phút nghĩa là trong kịch bản được thiết kế, có thể phải mất tối đa khoảng dữ liệu phát sinh từ 15 phút gần nhất.
-- **Recovery Time Objective (RTO):** thời gian tối đa mong muốn để phục hồi khả năng phục vụ sau sự cố, bao gồm phát hiện lỗi, ra quyết định, khôi phục hạ tầng, nạp dữ liệu, routing và xác minh.
+- **Recovery Point Objective (RPO):** acceptable data loss measured in time. For example, a 15-minute RPO means that in the designed scenario, at most roughly the last 15 minutes of data may be lost.
+- **Recovery Time Objective (RTO):** maximum desired time to restore service after an outage, including detection, decision-making, infra provisioning/repair, data loading, routing, and verification.
 
-RPO của **cấu hình Kubernetes** có thể khác RPO của **dữ liệu giao dịch**. Snapshot etcd mỗi 24 giờ không đáp ứng mục tiêu khôi phục các đối tượng vừa thay đổi 10 phút trước, và snapshot PV mỗi giờ cũng không chắc đạt RPO 0 cho database đang ghi liên tục.
+The RPO of **Kubernetes configuration** may differ from the RPO of **transactional data**. Taking an etcd snapshot every 24 hours does not meet a goal of recovering objects modified 10 minutes ago, and hourly PV snapshots may still fail to achieve RPO 0 for a continuously writing database.
 
-Ví dụ bảng mục tiêu do doanh nghiệp tự xác định:
+Illustrative enterprise-defined targets table:
 
-| Hạng mục | Mục tiêu giả định | Cách kiểm chứng |
+| Item | Hypothetical Target | Verification Method |
 |---|---|---|
- Khôi phục các đối tượng API sau sự cố control plane | RPO 30 phút, RTO 2 giờ | Restore snapshot kiểm chứng + reconcile workload + đo thời gian |
- Khôi phục database đơn hàng | RPO 5 phút, RTO 1 giờ | Backup nhất quán DB + transaction log/replica + replay/test giao dịch |
- Khôi phục cấu hình GitOps | RPO gần thời điểm merge được lưu, RTO theo pipeline | Rebuild cluster ở staging từ commit/tag được pin |
- Khôi phục khả năng phục vụ HTTP | RTO 45 phút | Test end-to-end qua Service/Ingress, dependency và dữ liệu |
+ API object recovery after control plane failure | RPO 30 min, RTO 2 hr | Restore verified snapshot + reconcile workloads + time trial |
+ Order database recovery | RPO 5 min, RTO 1 hr | Consistent DB backup + transaction logs/replica + replay/transaction test |
+ GitOps config recovery | RPO near saved merge point, RTO per pipeline | Rebuild staging cluster from pinned commit/tag |
+ HTTP serving capability recovery | RTO 45 min | End-to-end test across Service/Ingress, dependencies, and data |
 
-Đây **chỉ là số minh họa**, không phải SLA mặc định của Kubernetes hay etcd. RTO/RPO phải được nghiệp vụ chấp nhận, ghi trong runbook và **đo qua diễn tập**, thay vì suy ra từ thời gian chạy một lệnh `snapshot save`.
+These are **illustrative numbers only**, not default Kubernetes or etcd SLAs. RTO/RPO must be approved by the business, recorded in runbooks, and **measured through drills**, rather than inferred from the runtime of a single `snapshot save` command.
 
-### Công thức suy luận sơ bộ
+### Preliminary Estimation Formula
 
 ```text
-RTO thực tế ≈ thời gian phát hiện
-            + thời gian đánh giá/cho phép hành động
-            + thời gian dựng hoặc sửa hạ tầng
-            + thời gian restore dữ liệu
-            + thời gian xác minh và chuyển traffic
+Actual RTO ≈ detection time
+           + assessment/authorization time
+           + infra rebuild or repair time
+           + data restore time
+           + verification and traffic-shift time
 ```
 
-Những thành phần này có thể chồng lấn, nên phép cộng là mô hình lập kế hoạch bảo thủ; RTO thực tế phải đo bằng diễn tập. Với backup rời rạc, tuổi của điểm phục hồi gần nhất đóng góp vào **mức mất dữ liệu tối đa**, còn các cơ chế log/replication/PITR có thể làm RPO nhỏ hơn khoảng cách hai snapshot.
+These components can overlap, so summing them is a conservative planning model; real RTO must be measured via drills. With discrete backups, the age of the latest recovery point contributes to **maximum data loss**, whereas log shipping/replication/PITR mechanisms can make RPO smaller than the interval between two snapshots.
 
-## 5. Lập inventory trước khi nâng cấp
+## 5. Pre-Upgrade Inventory
 
-Trước khi nghĩ tới restore, ghi lại **trạng thái đã biết là tốt** để so sánh:
+Before thinking about restores, record a **known-good state** for comparison:
 
-1. **Cluster và phiên bản:** provider/self-managed, endpoint API, version API Server/kubelet/kubectl, feature gates, runtime, CNI, CSI, DNS, ingress.
-2. **Control plane:** số API Server, etcd membership/quorum, topology theo AZ, health, dung lượng/độ trễ disk, chứng chỉ và encryption-at-rest configuration.
-3. **Workload:** namespace, controller, replica Available, PDB, HPA, Pod Pending, rollout đang diễn ra, health check/SLO.
-4. **API extensions:** CRD + CR, APIService, admission webhook, cert-manager/operator, policy engine, conversion webhook.
-5. **Dữ liệu:** PVC/PV, StorageClass, VolumeSnapshotClass, volume topology, backup của database/queue, backup log và replication lag.
-6. **Cấu hình nguồn:** commit/tag GitOps, Helm chart/version/values, image digest, IaC state và các tham số cluster.
-7. **Phụ thuộc:** DNS, load balancer, registry, secret manager, KMS key, identity provider, quyền truy cập offsite backup.
-8. **Vận hành:** maintenance window, blast radius, vai trò thực hiện/kiểm tra, kênh liên lạc, go/no-go và phương án phục hồi.
+1. **Cluster and versions:** provider/self-managed, API endpoint, API Server/kubelet/kubectl versions, feature gates, runtime, CNI, CSI, DNS, ingress.
+2. **Control plane:** API Server count, etcd membership/quorum, AZ topology, health, disk space/latency, certificates, and encryption-at-rest configuration.
+3. **Workloads:** namespaces, controllers, Available replicas, PDBs, HPAs, Pending Pods, active rollouts, health checks/SLOs.
+4. **API extensions:** CRDs + CRs, APIServices, admission webhooks, cert-manager/operators, policy engines, conversion webhooks.
+5. **Data:** PVCs/PVs, StorageClasses, VolumeSnapshotClasses, volume topology, DB/queue backups, log backups, and replication lag.
+6. **Configuration sources:** GitOps commits/tags, Helm chart versions/values, image digests, IaC state, and cluster parameters.
+7. **Dependencies:** DNS, load balancers, registries, secret managers, KMS keys, identity providers, offsite backup access.
+8. **Operations:** maintenance window, blast radius, executor/verifier roles, communication channels, go/no-go criteria, and recovery plan.
 
-Một số lệnh **read-only** dùng được khi API còn hoạt động:
+Useful **read-only** commands while the API remains responsive:
 
 ```bash
-# Đảm bảo context đang trỏ đúng cluster.
+# Ensure context points to the right cluster.
 kubectl config current-context
 kubectl version
 kubectl get nodes -o wide
 kubectl get nodes -L topology.kubernetes.io/zone
 
-# Kiểm tra API, sức khỏe workload và ràng buộc gián đoạn.
+# Check API, workload health, and disruption constraints.
 kubectl --request-timeout=10s get --raw='/readyz?verbose'
 kubectl -n demo get deployments,statefulsets,daemonsets
 kubectl -n demo get pods -o wide
 kubectl -n demo get pdb,hpa
 
-# Kiểm tra tầng lưu trữ và các API bổ sung.
+# Check storage layer and API extensions.
 kubectl get storageclasses
 kubectl -n demo get pvc
 kubectl get crd
 kubectl get apiservices
 ```
 
-Đổi `demo` thành namespace thực tế. Với cluster lớn hoặc API đang quá tải, tránh `kubectl get all -A` trong vòng lặp. Output có thể chứa thông tin nhạy cảm; chỉ lưu inventory cần thiết vào kho kiểm soát truy cập. Không lấy ảnh chụp màn hình của một lần `kubectl get` làm bản backup duy nhất.
+Replace `demo` with your actual namespace. On large clusters or under API load, avoid running `kubectl get all -A` in loops. Outputs can contain sensitive details; store only necessary inventory items in access-controlled repositories. Never treat a screenshot of one `kubectl get` call as your sole backup.
 
-## 6. etcd snapshot bảo vệ được điều gì?
+## 6. What Does an etcd Snapshot Protect?
 
-Trong triển khai Kubernetes phổ biến, **etcd là nơi lưu trạng thái API**. Snapshot etcd chứa các key-value đã được commit tính đến revision của snapshot, giúp khôi phục control-plane state về một điểm trước đó.
+In common Kubernetes deployments, **etcd stores API state**. An etcd snapshot captures committed key-values up to the snapshot's revision, enabling restoration of control-plane state to a prior point in time.
 
-Nó có thể chứa:
+It can contain:
 
-- Đối tượng và metadata Kubernetes đã lưu ở etcd, gồm Deployment, StatefulSet, Service, ConfigMap, Secret, RBAC, CRD, custom resources và những status liên quan.
-- Những dữ liệu được ghi hợp lệ bởi controller/operator qua API, không chỉ manifest người dùng tự tạo.
-- Cấu hình nhạy cảm được lưu ở Kubernetes Secret; bảo vệ snapshot tương đương bảo vệ quyền truy cập state của cả cluster.
+- Kubernetes objects and metadata stored in etcd, including Deployments, StatefulSets, Services, ConfigMaps, Secrets, RBAC, CRDs, custom resources, and their statuses.
+- Valid writes made by controllers/operators via the API, not merely user-authored manifests.
+- Sensitive configurations stored in Kubernetes Secrets; protecting a snapshot is equivalent to protecting cluster-wide privileges.
 
-Nó **không** chứa:
+It does **not** contain:
 
-- Dữ liệu thực trong filesystem của PVC/PV, blob/object storage hoặc database bên ngoài.
-- Binary kube-apiserver/kubelet, package, OS, cấu hình network của host và plugin đã cài bằng cơ chế ngoài Kubernetes.
-- Những khóa giải mã/định danh nằm ngoài etcd, ví dụ file cấu hình encryption provider, khóa KMS hoặc IAM credential ở dịch vụ khác.
-- Container image trong registry, các artifact đã phát hành hoặc thông tin DNS/Load Balancer nằm ngoài cluster.
+- Actual filesystem data inside PVCs/PVs, blob/object storage, or external databases.
+- `kube-apiserver`/kubelet binaries, packages, OS, host network configs, and plugins installed outside Kubernetes.
+- Decryption keys/identities outside etcd, such as encryption provider config files, KMS keys, or IAM credentials in external services.
+- Container images in registries, released artifacts, or external DNS/Load Balancer configs.
 
-### Snapshot trực tuyến và sao chép file dữ liệu khác nhau
+### Online Snapshots vs. Copying Data Files
 
-Trong cluster tự quản lý, `etcdctl snapshot save` qua API client là cách phổ biến để tạo snapshot trực tuyến có tính nhất quán theo cơ chế etcd. Lệnh `etcdutl snapshot status` dùng để xem metadata snapshot. Sao chép tùy tiện thư mục dữ liệu đang được etcd ghi hoặc chỉ copy `member/snap/db` không tương đương một bản snapshot trực tuyến đã xác minh; WAL và metadata có thể ảnh hưởng khả năng phục hồi.
+In self-managed clusters, `etcdctl snapshot save` via the client API is the standard way to capture an online snapshot consistent with etcd semantics. `etcdutl snapshot status` inspects snapshot metadata. Arbitrarily copying a live etcd data directory or just copying `member/snap/db` is not equivalent to a verified online snapshot; WAL and metadata inconsistencies can break recovery.
 
-Muốn sao lưu offline từ data directory phải theo đúng tài liệu/phiên bản và điều kiện dừng member. Không dừng nhiều voting members để “sao lưu đồng bộ” khi hành động đó làm mất quorum.
+Offline backups from the data directory must follow version-specific documentation and member-stop conditions. Never stop multiple voting members for a "synchronized backup" if doing so breaks quorum.
 
-## 7. Ví dụ sao lưu etcd ở cluster tự quản lý
+## 7. Self-Managed Cluster etcd Backup Example
 
-Phần này minh họa **quy trình có chủ đích** dành cho người có quyền quản trị etcd. Với managed Kubernetes, nhà cung cấp có thể không công bố endpoint, credential hay hỗ trợ chạy trực tiếp `etcdctl`; xem mục 8.
+This section illustrates an **intentional workflow** for operators holding etcd admin rights. On managed Kubernetes, providers may hide endpoints, credentials, or direct `etcdctl` access; see Section 8.
 
-### 7.1. Chuẩn bị an toàn
+### 7.1. Safe Preparation
 
-Xác nhận trước:
+Verify beforehand:
 
-- Chọn **một endpoint etcd đang hoạt động** với quyền và certificate hợp lệ, có thể truy cập theo chính sách hạ tầng.
-- Phiên bản `etcdctl`/`etcdutl` tương thích phiên bản etcd đang sử dụng.
-- Đã xác minh leader/quorum, không có thành viên lỗi thứ hai làm mất dự phòng; đủ dung lượng trên ổ dùng ghi snapshot.
-- Đã chọn nơi lưu bản sao có mã hóa, phân quyền, retention và bản sao ngoài failure domain; không đặt bản duy nhất trong cùng Node/control plane.
-- Không xuất private key, token hoặc nội dung snapshot qua terminal/chat/ticket; hạn chế lưu command chứa thông tin nhạy cảm trong shell history.
+- Choose **a healthy etcd endpoint** with valid permissions and certificates reachable under infra policy.
+- `etcdctl`/`etcdutl` versions compatible with the running etcd version.
+- Confirmed leader/quorum, no second failing member leaving zero redundancy; sufficient free disk space where the snapshot is written.
+- Encrypted, access-controlled storage destination with retention and a copy outside the failure domain; never store the sole copy on the same control-plane Node.
+- Never print private keys, tokens, or snapshot contents to terminals/chats/tickets; avoid leaking sensitive values in shell history.
 
-### 7.2. Thao tác mẫu
+### 7.2. Sample Procedure
 
-Giả sử file CA/certificate và đường dẫn snapshot đã có sẵn trong một shell tin cậy. **Mọi đường dẫn trong ngoặc nhọn dưới đây là placeholder**, cần thay theo kiến trúc thực tế:
+Assume CA/certificate files and snapshot paths are prepared in a trusted shell. **All bracketed paths below are placeholders** and must reflect real architecture:
 
 ```bash
-# Ví dụ cho môi trường tự quản lý có quyền và TLS phù hợp.
-# ETCDCTL_API=3 có thể cần ở client etcd cũ; với client hiện đại
-# phải đối chiếu tài liệu và phiên bản đang dùng.
+# Example for a self-managed environment with proper permissions and TLS.
+# ETCDCTL_API=3 may be required on older etcd clients; for modern clients
+# consult documentation for the exact version in use.
 
 etcdctl \
   --endpoints=https://<etcd-endpoint>:2379 \
@@ -185,89 +185,89 @@ etcdctl \
   --key=<path-to-client.key> \
   snapshot save <secure-backup-dir>/etcd-before-upgrade.db
 
-# Chỉ đọc metadata của snapshot vừa được tạo.
+# Read metadata only from the newly created snapshot.
 etcdutl snapshot status \
   <secure-backup-dir>/etcd-before-upgrade.db \
   --write-out=table
 ```
 
-**Lưu ý cú pháp:** Dấu `<...>` thể hiện biến cần thay, không phải đường dẫn hợp lệ để copy-paste nguyên trạng. Với một số bản cũ, cú pháp của `etcdutl`/`etcdctl` khác; phải dùng binary tương thích. Nếu snapshot save trả lỗi hoặc file rỗng, dừng và điều tra, không đánh dấu đã có backup.
+**Syntax note:** `<...>` denotes variables to substitute, not literal copy-paste paths. On older releases, `etcdutl`/`etcdctl` syntax differs; use compatible binaries. If `snapshot save` errors or yields an empty file, halt and investigate—do not mark the backup complete.
 
-Lệnh đọc metadata có thể xác nhận `HASH`, `REVISION`, `TOTAL KEYS` và `TOTAL SIZE` (tên cột tùy phiên bản). **Kiểm tra hash/metadata chưa chứng minh restore thành công**; vẫn cần phục hồi thử vào môi trường cô lập.
+Inspecting metadata confirms `HASH`, `REVISION`, `TOTAL KEYS`, and `TOTAL SIZE` (column names vary by version). **Checking hash/metadata does not prove restore succeeds**; you still must test restoring into an isolated environment.
 
-### 7.3. Mỗi bản backup cần một manifest vận hành
+### 7.3. Every Backup Needs an Operational Manifest
 
-Lưu thông tin đi kèm trong hệ thống quản lý backup được kiểm soát, ví dụ:
+Record accompanying metadata in a controlled backup catalog, for example:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
- Backup ID | Mã định danh duy nhất, không ghi đè |
- Cluster ID / môi trường | Mã cluster và region/AZ; tránh nhầm staging/prod |
- Thời điểm | UTC timestamp, múi giờ báo cáo và thời điểm change window |
- Version | Kubernetes và etcd version, loại cluster, cách triển khai etcd |
- Snapshot metadata | Hash, revision, kích thước, kết quả lệnh save/status |
- Vị trí lưu | Kho lưu mã hóa, bản sao offsite, retention/immutability |
- Mối liên hệ dữ liệu | Điểm backup của database/PV, thời điểm application quiesce nếu áp dụng |
- Bảo mật | KMS key ID hoặc key custody reference, quyền restore, không lưu secret giá trị rõ |
- Xác minh | Ngày restore drill gần nhất, người thực hiện, thời gian, kết quả |
- Quy trình | Runbook phiên bản nào và thay đổi nào đang được bảo vệ |
+ Backup ID | Unique identifier, never overwritten |
+ Cluster ID / environment | Cluster ID and region/AZ; prevent staging/prod mix-ups |
+ Timestamp | UTC timestamp, reporting timezone, and change window timestamp |
+ Version | Kubernetes and etcd versions, cluster type, etcd deployment topology |
+ Snapshot metadata | Hash, revision, size, save/status command results |
+ Storage location | Encrypted store, offsite copy, retention/immutability |
+ Data correlation | DB/PV backup points, application quiesce timestamp if applicable |
+ Security | KMS key ID or custody reference, restore permissions, no plaintext secrets |
+ Verification | Date of last restore drill, executor, duration, outcome |
+ Procedure | Which runbook version and which change is being protected |
 
-Giữ đường kiểm toán đầy đủ: ai chụp, dùng snapshot nào, snapshot có được nhân bản sang nơi phục hồi hay không, và đã xác nhận **đọc được từ hệ thống dùng để restore** chưa.
+Maintain a full audit trail: who took it, which snapshot was used, whether it replicated to the restore target, and confirmation that it is **readable from the system performing the restore**.
 
-## 8. Managed Kubernetes và self-managed: quyền kiểm soát khác nhau
+## 8. Managed vs. Self-Managed Kubernetes: Different Control Boundaries
 
-| Nhiệm vụ | Cluster self-managed/kubeadm | Managed Kubernetes |
+| Task | Self-Managed / kubeadm Cluster | Managed Kubernetes |
 |---|---|---|
- Tạo snapshot etcd trực tiếp | Thường do nhóm vận hành cluster thực hiện với credential etcd | Có thể bị ẩn hoàn toàn; dùng cơ chế backup/control-plane recovery được provider hỗ trợ |
- Kiểm soát control plane/etcd version | Tự quản lý nâng cấp, quorum và data directory | Provider quy định đường nâng cấp và cơ chế HA/khôi phục |
- Sao lưu resource/manifest | Tự thiết kế từ GitOps, API backup, IaC | Vẫn cần; provider không nhất thiết bảo vệ toàn bộ YAML/app configuration |
- Sao lưu PVC/DB | Tùy CSI/backend/DB; cần backup riêng | Cũng cần, theo dịch vụ volume/database và cơ chế backup tương ứng |
- Lấy metadata kiểm chứng | Có thể có `etcdctl`, log/metric và snapshot trong quyền quản trị | Dùng console/API/metric/audit của provider, tùy dịch vụ |
- Phục hồi sau hỏng control plane | Runbook thay member/restore/control-plane bootstrap | Quy trình do nhà cung cấp hỗ trợ; có thể phải tạo cluster mới |
+ Creating direct etcd snapshots | Typically executed by cluster ops with etcd credentials | Often completely hidden; use provider-supported backup/control-plane recovery |
+ Controlling control-plane/etcd versions | Self-managed upgrades, quorum, and data directories | Provider dictates upgrade paths and HA/recovery mechanisms |
+ Backing up resources/manifests | Self-designed via GitOps, API backups, IaC | Still required; providers do not necessarily protect all YAML/app configs |
+ Backing up PVCs/DBs | Depends on CSI/backend/DB; requires separate backups | Still required, per volume/database service and matching backup tools |
+ Gathering verification metadata | May use `etcdctl`, logs/metrics, and snapshots under admin access | Use provider console/API/metrics/audit depending on service |
+ Recovering from control-plane failure | Member replacement/restore/control-plane bootstrap runbooks | Provider-supported process; may require provisioning a new cluster |
 
-Không suy đoán “provider đã backup” đồng nghĩa có thể chọn khôi phục về **mọi thời điểm** hoặc tự khôi phục **mọi Secret/PVC**. Cần kiểm tra điều khoản tính năng hiện hữu: phạm vi resource, tần suất, retention, region hỗ trợ, quyền truy cập, thời gian khôi phục, chi phí và các ngoại lệ. Trong môi trường managed, hạ cấp Kubernetes/control plane đôi khi không được hỗ trợ: khi đó đường phục hồi khả thi thường là **tạo cluster mới** rồi khôi phục các lớp cấu hình và dữ liệu đã chuẩn bị.
+Do not assume "the provider backs it up" means you can restore to **any arbitrary point in time** or recover **every Secret/PVC** yourself. Verify current service terms: resource scope, frequency, retention, supported regions, access permissions, recovery time, costs, and exclusions. In managed environments, control-plane downgrades are often unsupported: in that case, the viable recovery path is usually **provisioning a new cluster** and restoring prepared configuration and data layers.
 
-## 9. Backup qua Kubernetes API và GitOps/IaC
+## 9. Backups via the Kubernetes API and GitOps/IaC
 
-Snapshot etcd hỗ trợ phục hồi nguyên trạng của kho trạng thái. **Backup cấp tài nguyên** hoặc GitOps giúp khôi phục chọn lọc, dựng mới một cluster và so sánh drift.
+Etcd snapshots support restoring the state store as a whole. **Resource-level backups** or GitOps support selective recovery, building fresh clusters, and drift comparison.
 
-Nguồn cần được lưu và version hóa:
+Sources to store and version:
 
-- **GitOps/IaC:** commit/tag, Helm chart version, values, Kustomize overlays, Terraform state, provider config, bootstrap parameters và thông tin provenance của image.
-- **Cluster-scoped resources:** Namespace, CRD, ClusterRole/ClusterRoleBinding, StorageClass, PriorityClass, webhook configurations, APIService và cấu hình add-on tương ứng.
-- **Namespace-scoped resources:** Deployment, StatefulSet, DaemonSet, Service, Ingress, NetworkPolicy, Role/RoleBinding, ServiceAccount, ConfigMap, Secret và custom resources.
-- **Resource ordering:** CRD và conversion webhook/operator cần sẵn sàng trước khi nạp CR; StorageClass/CSI phải sẵn sàng trước khi khôi phục PVC; ingress/Service cần backend Ready.
-- **Phiên bản API:** Manifest/CRD đã lưu có thể dùng API version bị loại bỏ trong Kubernetes đích; cần kiểm tra khả năng convert trước khi nâng cấp.
+- **GitOps/IaC:** commits/tags, Helm chart versions, values, Kustomize overlays, Terraform state, provider configs, bootstrap parameters, and image provenance.
+- **Cluster-scoped resources:** Namespaces, CRDs, ClusterRoles/ClusterRoleBindings, StorageClasses, PriorityClasses, webhook configurations, APIServices, and add-on configs.
+- **Namespace-scoped resources:** Deployments, StatefulSets, DaemonSets, Services, Ingresses, NetworkPolicies, Roles/RoleBindings, ServiceAccounts, ConfigMaps, Secrets, and custom resources.
+- **Resource ordering:** CRDs and conversion webhooks/operators must be ready before loading CRs; StorageClasses/CSI must be ready before restoring PVCs; ingress/Services need Ready backends.
+- **API versions:** saved manifests/CRDs may use API versions removed in the target Kubernetes; check conversion compatibility before upgrading.
 
-Không dùng `kubectl get all` như một bản backup đầy đủ. Nó **không liệt kê mọi loại resource**; nhiều RBAC resource, Secret, PVC, CRD hoặc custom resource không nằm trong nhóm “all”. Khi export YAML từ API, cần xử lý các trường chỉ dành cho server như `status`, `resourceVersion`, `uid`, `managedFields` và thông tin ephemeral trước khi áp dụng lại. Việc áp dụng hàng loạt output `kubectl get ... -o yaml` trực tiếp lên cluster mới thường phát sinh lỗi hoặc làm sai desired state.
+Never rely on `kubectl get all` as a full backup. It **does not list every resource type**; many RBAC objects, Secrets, PVCs, CRDs, or custom resources fall outside "all." When exporting YAML from the API, strip server-managed fields such as `status`, `resourceVersion`, `uid`, `managedFields`, and ephemeral fields before re-applying. Applying raw `kubectl get ... -o yaml` dumps onto a new cluster often errors out or corrupts desired state.
 
-### Kubernetes Secret và encryption-at-rest
+### Kubernetes Secrets and Encryption-at-Rest
 
-Giá trị `data` trong Secret thường chỉ là **base64 encoding**, không phải mật mã bảo vệ khi xuất YAML. Ngay cả khi etcd được mã hóa ở trạng thái lưu trữ, bản export qua Kubernetes API có thể chứa giá trị Secret ở dạng có thể giải mã dễ dàng. Đừng ghi toàn bộ Secret ra stdout rồi đưa lên CI logs hoặc Git repository thường.
+`data` values in a Secret are typically only **base64-encoded**, not cryptographically protected when exported as YAML. Even when etcd uses encryption at rest, exports via the Kubernetes API return Secrets in easily decodable form. Never dump Secrets to stdout into CI logs or plain Git repositories.
 
-Nếu restore một snapshot etcd nhưng **thiếu cấu hình/khoá encryption provider** tương ứng, API Server có thể không đọc được dữ liệu đã mã hóa. Việc xoay khóa KMS trong khi backup còn lưu phiên bản cũ cũng cần kế hoạch giữ khả năng giải mã theo retention. Quản lý khoá và backup Secret theo chính sách bí mật của tổ chức, không lưu key ngay cạnh snapshot không được bảo vệ.
+If you restore an etcd snapshot without the matching **encryption provider config/keys**, the API Server will fail to decrypt encrypted data. Rotating KMS keys while older backups remain under retention also requires retaining decryption capability across the retention window. Manage keys and Secret backups under organizational secrets policy; never store keys right beside unprotected snapshots.
 
-### Backup controller/operator state
+### Backing Up Controller/Operator State
 
-Với CRD, CR và operator, backup không chỉ gồm custom resource do người dùng tạo. Operator có thể dùng Secret/ConfigMap riêng, external database, finalizers hoặc remote resources không nằm trong etcd. Dựng lại controller và CR theo thứ tự không đúng có thể gây reconciliation ngoài ý muốn; cần tài liệu restore của từng operator. GitOps là công cụ tái lập desired state, **không bảo đảm sao chép đầy đủ state bên ngoài**.
+For CRDs, CRs, and operators, backups cover more than user-created custom resources. Operators may rely on separate Secrets/ConfigMaps, external databases, finalizers, or remote resources outside etcd. Restoring controllers and CRs in the wrong order can trigger unintended reconciliation; consult each operator's restore docs. GitOps re-establishes desired state, **not external state**.
 
-## 10. PVC, PV và database: nhất quán ứng dụng quan trọng hơn file snapshot
+## 10. PVCs, PVs, and Databases: Application Consistency Matters More Than Snapshot Files
 
-Ứng dụng có trạng thái thường lưu dữ liệu tại PV/PVC, database hoặc hệ thống ngoài cluster. Nâng cấp CSI, StorageClass, Node OS, volume provisioner hay chuyển zone có thể tác động đến chính dữ liệu này.
+Stateful apps store data in PVs/PVCs, databases, or external systems. Upgrading CSI, StorageClasses, Node OS, volume provisioners, or shifting zones can directly impact that data.
 
-### 10.1. Chọn cơ chế phù hợp loại dữ liệu
+### 10.1. Choosing Mechanisms by Data Type
 
-| Loại dữ liệu | Cách bảo vệ điển hình | Kiểm chứng cần làm |
+| Data Type | Typical Protection | Verification Required |
 |---|---|---|
- Database giao dịch | Backup native của DB, transaction log/PITR, replica và restore drill | Schema, bảng/dữ liệu, consistency, quyền, thời điểm khôi phục |
- Persistent filesystem | Snapshot/backup backend storage, bản sao ở failure domain độc lập | Restore volume, mount lại, checksum/file integrity, ứng dụng đọc/ghi được |
- Object storage | Versioning, replication, retention/immutability và backup theo dịch vụ | Recover object cũ, quyền decrypt, metadata |
- StatefulSet dùng PVC | Backup dữ liệu của từng volume + danh tính/manifest StatefulSet | Pod ordinal, PVC mapping, topology, ứng dụng/quorum |
- Queue/message broker | Cơ chế snapshot/replication/offset phù hợp của broker | Không mất hoặc nhân đôi message ngoài mức chấp nhận |
+ Transactional database | Native DB backups, transaction logs/PITR, replicas, and restore drills | Schema, tables/data, consistency, permissions, recovery point |
+ Persistent filesystem | Storage backend snapshots/backups, copies in independent failure domains | Restore volume, remount, checksum/file integrity, app read/write |
+ Object storage | Versioning, replication, retention/immutability, and service backups | Recover older objects, decrypt permissions, metadata |
+ StatefulSet using PVCs | Per-volume data backups + StatefulSet identity/manifests | Pod ordinals, PVC mapping, topology, app/quorum |
+ Queue/message broker | Broker-specific snapshot/replication/offset protection | No message loss or duplication beyond tolerance |
 
-`VolumeSnapshot` là Kubernetes API dành cho snapshot volume thông qua **CSI snapshot support**, nếu cluster có snapshot controller, CRD, `VolumeSnapshotClass` và driver hỗ trợ. Một cluster không cài các thành phần đó hoặc backend không hỗ trợ snapshot sẽ không tự có tính năng này.
+`VolumeSnapshot` is the Kubernetes API for volume snapshots via **CSI snapshot support**, provided the cluster has the snapshot controller, CRDs, `VolumeSnapshotClass`, and a supporting driver. A cluster lacking those components or backend support does not gain this capability automatically.
 
-Ví dụ **manifest minh họa** cho PVC `db-data` ở namespace `demo`, không nên áp dụng trước khi kiểm tra driver/VolumeSnapshotClass và tình trạng database:
+**Illustrative manifest** for PVC `db-data` in namespace `demo`; do not apply before verifying the driver/VolumeSnapshotClass and database state:
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -281,177 +281,177 @@ spec:
     persistentVolumeClaimName: db-data
 ```
 
-Phần `<snapshot-class-name>` là placeholder cần thay bằng tên thực. Snapshot volume ở một thời điểm có thể chỉ **crash-consistent**, không tự bảo đảm transaction hoặc các file dữ liệu được flush theo cách database yêu cầu. Với database nhiều volume hoặc giao dịch phân tán, phải dùng cơ chế **application-consistent** như backup native, quiesce/flush, orchestration của DB hoặc snapshot group được hỗ trợ thực sự.
+`<snapshot-class-name>` is a placeholder to replace with a real name. A point-in-time volume snapshot may be only **crash-consistent**, not guaranteeing transactions or data files were flushed as the database requires. For multi-volume databases or distributed transactions, use **application-consistent** mechanisms such as native backups, quiesce/flush, DB orchestration, or genuinely supported snapshot groups.
 
-### 10.2. Thao tác đọc khi kiểm tra tính sẵn sàng của storage
+### 10.2. Read Commands to Check Storage Readiness
 
 ```bash
 kubectl get storageclasses
 kubectl -n demo get pvc
 kubectl get pv
 
-# Chỉ có kết quả khi các CRD snapshot đã được cài trong cluster.
+# Returns results only when snapshot CRDs are installed in the cluster.
 kubectl get volumesnapshotclasses
 kubectl -n demo get volumesnapshots
 ```
 
-Trạng thái PVC `Bound` không bảo đảm dữ liệu đã được backup. Snapshot có `ReadyToUse=True` cũng chưa chứng minh khôi phục được ứng dụng. Cần test tạo PVC mới từ snapshot hoặc restore theo cơ chế backup đã chọn **trong môi trường cách ly**, chạy kiểm tra dữ liệu và dọn dẹp đúng tài nguyên thử nghiệm.
+A `Bound` PVC does not guarantee data is backed up. A snapshot with `ReadyToUse=True` also does not prove the app can recover. Test provisioning a new PVC from the snapshot or restoring via your backup mechanism **in an isolated environment**, validate data, and clean up test resources properly.
 
-### 10.3. Nhớ topology và reclaim policy
+### 10.3. Remember Topology and Reclaim Policies
 
-Một PV block storage có thể chỉ dùng được trong một AZ; việc restore PV/PVC ở zone khác cần driver/backend hỗ trợ hoặc thao tác chuyển dữ liệu. Access mode `ReadWriteOnce` không biến volume thành storage đa cluster. Khi dọn dẹp PVC/PV thử nghiệm, kiểm tra reclaim policy: `Delete` có thể khiến volume backend bị xóa, còn `Retain` giữ dữ liệu để xử lý thủ công. **Không xóa PVC/PV thật hoặc đổi reclaim policy để thử backup**.
+Block storage PVs may be restricted to a single AZ; restoring a PV/PVC into another zone requires driver/backend support or data transfer. `ReadWriteOnce` access mode does not turn a volume into multi-cluster storage. When cleaning up test PVCs/PVs, check the reclaim policy: `Delete` destroys the backend volume, whereas `Retain` keeps data for manual handling. **Never delete real PVCs/PVs or alter reclaim policies to test backups.**
 
-## 11. Chiến lược phối hợp backup khi một thay đổi ảnh hưởng nhiều lớp
+## 11. Coordinating Backups When Changes Span Multiple Layers
 
-Khi thay control plane, CNI hoặc storage, các lớp thay đổi có thể làm nhau không tương thích. Ví dụ snapshot etcd ở thời điểm `T1` giữ các đối tượng PVC/Pod mới hơn, nhưng backup database gần nhất ở `T0` hoặc snapshot volume từ trước lúc đổi schema. Nếu phục hồi mỗi lớp về một thời điểm tùy tiện, ứng dụng có thể chạy với metadata khác trạng thái dữ liệu.
+When modifying the control plane, CNI, or storage, changes across layers can desynchronize. For example, an etcd snapshot at `T1` holds newer PVC/Pod objects, while the latest database backup is from `T0` or a volume snapshot predates a schema migration. Restoring each layer to an arbitrary timestamp can leave the app running with metadata mismatched against data state.
 
 ```text
-T0: backup ứng dụng/DB có transaction log và restore point kiểm chứng
-T1: snapshot etcd + inventory/Git commit + xác nhận storage backup
-T2: bắt đầu nâng cấp/đổi cấu hình
-T3: lỗi xuất hiện
-T4: quyết định roll-forward, rollback config hay restore được cho phép
-T5: xác minh API, controller, storage, dữ liệu và request nghiệp vụ
+T0: application/DB backup with transaction logs and verified restore point
+T1: etcd snapshot + inventory/Git commit + confirmed storage backup
+T2: begin upgrade/configuration change
+T3: error surfaces
+T4: decide roll-forward, config rollback, or authorized restore
+T5: verify API, controllers, storage, data, and business requests
 ```
 
-Trong hệ thống có dữ liệu ghi liên tục, không nên hứa **atomic snapshot xuyên etcd và DB** nếu không có cơ chế phối hợp chuyên biệt. Hãy xác định **recovery consistency point**, phiên bản schema và cách reconcile giữa Kubernetes state với application state. Có thể cần khóa thay đổi schema, tạm dừng write trong cửa sổ ngắn hoặc dùng PITR để chọn điểm khôi phục phù hợp.
+With continuously writing systems, never promise **atomic snapshots across etcd and DB** without specialized coordination. Define a **recovery consistency point**, schema versions, and how Kubernetes state reconciles with application state. You may need schema freeze windows, brief write pauses, or PITR to align recovery points.
 
-## 12. Lưu bản backup ở đâu để không mất cùng cluster?
+## 12. Where to Store Backups So They Survive Cluster Loss
 
-Một bản snapshot chỉ nằm trên cùng Node/control-plane disk có nguy cơ mất cùng sự cố cần phòng vệ. Backup phải được thiết kế theo rủi ro:
+A snapshot stored solely on the same Node/control-plane disk can be lost in the very outage you are guarding against. Design backup storage around risk:
 
-1. **Độc lập failure domain:** bản sao ở vùng lưu trữ khác Node/AZ; khi có yêu cầu DR region, cần bản sao phù hợp ngoài region và khả năng đọc tại nơi dự phòng.
-2. **Mã hóa:** dữ liệu khi truyền và khi lưu, quản lý khóa riêng, thử quyền decrypt từ môi trường phục hồi.
-3. **Quyền tối thiểu:** chỉ nhóm backup được ghi; quyền restore có kiểm soát; không cho mọi pipeline truy cập plaintext Secret hoặc snapshot etcd.
-4. **Retention:** giữ nhiều mốc thời gian; tính thời gian phát hiện lỗi âm thầm (ví dụ một CRD bị xóa trước khi đội vận hành phát hiện) để chọn thời gian lưu phù hợp.
-5. **Bất biến/ chống xóa:** dùng object lock/immutable backup hoặc cơ chế bảo vệ tương đương khi phù hợp; giữ bản sao ngoài đường IAM của hệ thống có thể bị xâm phạm.
-6. **Integrity:** kiểm tra checksum, kích thước, metadata và khả năng tải xuống/giải mã.
-7. **Khả năng khôi phục:** artifact, binary, CA/KMS và hướng dẫn restore phải có sẵn ngay cả khi API cluster hoặc GitOps chính không hoạt động.
+1. **Failure domain independence:** copies on storage outside the Node/AZ; for cross-region DR requirements, store copies out-of-region and verify readability from the standby site.
+2. **Encryption:** in transit and at rest, separate key management, test decryption permissions from the recovery environment.
+3. **Least privilege:** only backup agents can write; restore access is tightly controlled; never expose plaintext Secrets or etcd snapshots to every pipeline.
+4. **Retention:** keep multiple recovery points; factor in time to detect silent failures (e.g., a CRD deleted days before discovery) when sizing retention.
+5. **Immutability / tamper protection:** use object lock/immutable backups or equivalent controls where appropriate; keep copies outside the IAM blast radius of potentially compromised systems.
+6. **Integrity:** verify checksums, sizes, metadata, and download/decryption ability.
+7. **Recoverability:** artifacts, binaries, CAs/KMS, and restore instructions must remain accessible even if the cluster API or primary GitOps fails.
 
-**Nguyên tắc nhiều bản sao và nhiều failure domain** có thể hữu ích, nhưng số lượng bản sao không thay thế test restore. Backup có mã hóa mà khóa giải mã đã mất cũng tương đương không thể dùng.
+Having **multiple copies across failure domains** helps, yet copy count never replaces restore testing. An encrypted backup whose decryption key is lost is just as unusable as having no backup.
 
-## 13. Chuẩn bị rollback khác với chuẩn bị restore
+## 13. Preparing Rollback vs. Preparing Restore
 
-Trước một change window, xác định rõ **đường quay lại** nào thực sự được hỗ trợ.
+Before a change window, clearly identify which **return path** is genuinely supported.
 
-| Thay đổi | Rollback khả thi thường gặp | Khi nào cần restore hoặc rebuild? |
+| Change | Common Viable Rollback | When Is Restore or Rebuild Needed? |
 |---|---|---|
- Deployment image/config | Quay về image digest/manifest đã biết tốt nếu API/schema tương thích | Khi thay đổi đã ghi dữ liệu hoặc schema không tương thích |
- Helm release / operator | `helm rollback` hoặc manifest pin version trong giới hạn của chart/operator | Nếu CRD, finalizer hoặc state đã bị đổi không thể đảo ngược |
- Admission webhook | Khôi phục cấu hình và backend version đã xác minh | Nếu policy thay đổi làm trạng thái bị mất hoặc API không còn xử lý được |
- Control plane version | Theo **upgrade/downgrade support** của distro/provider, thường ưu tiên sửa/roll-forward | Khi control plane/etcd state hỏng hoặc không còn đường rollback an toàn |
- etcd membership | Sửa/kết nối lại member hoặc thay member khi còn quorum theo runbook | Mất đa số vĩnh viễn, hỏng dữ liệu hoặc cần khôi phục trạng thái |
- Storage/CSI/schema dữ liệu | Phiên bản tương thích và data migration đã có đường quay lại | Khi dữ liệu bị hỏng/xóa hoặc cần khôi phục volume/DB |
+ Deployment image/config | Revert to known-good image digest/manifest if API/schema compatible | When changes wrote incompatible data or schema |
+ Helm release / operator | `helm rollback` or pinned manifest within chart/operator limits | If CRDs, finalizers, or external state changed irreversibly |
+ Admission webhook | Restore verified configuration and backend version | If policy changes caused lost state or broke API processing |
+ Control plane version | Per distro/provider **upgrade/downgrade support**, often favoring fix/roll-forward | If control plane/etcd state is corrupt or no safe rollback exists |
+ etcd membership | Repair/reconnect member or replace failed member while quorum holds per runbook | Permanent majority loss, data corruption, or state recovery required |
+ Storage/CSI/data schema | Compatible versions and reversible data migrations | When data is corrupted/deleted or volume/DB recovery is required |
 
-**Một snapshot trước nâng cấp không cấp phép tự động downgrade Kubernetes.** Khôi phục etcd về revision cũ khi API Server/controllers đã quan sát revision mới có thể làm client watch/informer không đồng bộ. Distro/provider có yêu cầu riêng về **revision bump, marking compaction, version compatibility và bootstrap** khi restore; cần dùng đúng runbook đã thử trên phiên bản mục tiêu.
+**A pre-upgrade snapshot does not automatically authorize a Kubernetes downgrade.** Restoring etcd to an older revision while API Servers/controllers observed newer revisions can desynchronize watch/informer caches. Distros/providers impose specific rules around **revision bumps, compaction marking, version compatibility, and bootstrap** during restore; always use a runbook tested on the target version.
 
-## 14. Phương án phục hồi etcd/control plane: các nhánh quyết định
+## 14. etcd / Control Plane Recovery Paths: Decision Branches
 
 ```mermaid
 flowchart TD
-    A["Thay đổi thất bại / API gặp lỗi"] --> B["Thu bằng chứng: API, etcd,<br/>network, webhook, storage, version"]
-    B --> C{"State etcd còn lành<br/>và còn quorum?"}
-    C -->|"Có"| D["Ưu tiên sửa thành phần lỗi<br/>hoặc roll-forward/rollback được hỗ trợ"]
-    C -->|"Không"| E{"Có thể khôi phục quorum<br/>bằng member/network hiện hữu?"}
-    E -->|"Có"| F["Khôi phục peer, disk, Node,<br/>theo runbook membership"]
-    E -->|"Không hoặc state không cứu được"| G["Kích hoạt DR: snapshot/restore<br/>hoặc dựng cluster mới có kiểm soát"]
-    D --> H["Xác minh API write/read,<br/>reconcile, PVC/DB, SLO"]
+    A["Change failed / API errors"] --> B["Gather evidence: API, etcd,<br/>network, webhook, storage, versions"]
+    B --> C{"etcd state healthy<br/>and quorum intact?"}
+    C -->|"Yes"| D["Prioritize fixing faulty component<br/>or supported roll-forward/rollback"]
+    C -->|"No"| E{"Can quorum be restored<br/>with existing members/network?"}
+    E -->|"Yes"| F["Recover peers, disks, Nodes,<br/>per membership runbook"]
+    E -->|"No or state unrecoverable"| G["Trigger DR: snapshot/restore<br/>or controlled new cluster build"]
+    D --> H["Verify API write/read,<br/>reconciliation, PVC/DB, SLOs"]
     F --> H
-    G --> I["Kiểm tra snapshot, encryption key,<br/>revision, control plane compatibility"]
-    I --> J["Cô lập đường cũ và restore<br/>trong miền được kiểm soát"]
+    G --> I["Verify snapshot, encryption keys,<br/>revisions, control plane compatibility"]
+    I --> J["Isolate old paths and restore<br/>in controlled domain"]
     J --> H
 ```
 
-### 14.1. Khi etcd còn khỏe
+### 14.1. When etcd Remains Healthy
 
-Nếu control plane upgrade lỗi vì admission webhook, certificate, network plugin hoặc cấu hình kube-apiserver nhưng **etcd còn quorum**, có thể sửa thành phần bị lỗi và giữ nguyên state. Đây thường là đường ít làm mất cập nhật hơn so với nạp snapshot cũ.
+If a control plane upgrade fails due to an admission webhook, certificate, network plugin, or kube-apiserver config while **etcd retains quorum**, fix the broken component and preserve existing state. This typically loses far fewer updates than loading an older snapshot.
 
-Đọc metrics/log để tìm nguyên nhân: `/readyz`, API request latency/error, etcd leader/quorum/disk, webhook timeout, scheduler/controller status. Không chọn restore chỉ vì một lệnh `kubectl` timeout.
+Inspect metrics/logs to pinpoint root cause: `/readyz`, API latency/errors, etcd leader/quorum/disk, webhook timeouts, scheduler/controller status. Never jump to an etcd restore just because a `kubectl` command timed out.
 
-### 14.2. Khi một vài member lỗi nhưng còn quorum
+### 14.2. When One Member Fails but Quorum Remains
 
-Ở cluster 3 voting member, mất một member vẫn còn 2/3 và có thể ghi. Ưu tiên phục hồi hoặc thay thế member lỗi **từng bước**, xác minh membership và không tắt member khỏe còn lại. Backup vẫn quan trọng, nhưng restore toàn cụm khi có thể khôi phục member thường tạo rủi ro không cần thiết.
+In a 3-voting-member cluster, losing one member leaves 2/3 and write capability intact. Prioritize recovering or replacing the failed member **one step at a time**, verifying membership without shutting down remaining healthy members. Backups remain vital, yet performing a full cluster restore when member replacement works introduces unnecessary risk.
 
-### 14.3. Khi mất đa số hoặc hỏng trạng thái
+### 14.3. When Majority Is Lost or State Is Corrupted
 
-Nếu không thể khôi phục quorum bằng member hiện hữu, cần kích hoạt DR. Với etcd v3 hiện đại, `etcdutl snapshot restore` là công cụ thường dùng để tạo lại data directory từ snapshot theo tài liệu phiên bản. Một quy trình restore được phê duyệt thường phải giải quyết:
+If quorum cannot be recovered with existing members, activate DR. On modern etcd v3, `etcdutl snapshot restore` is the standard tool to rebuild data directories from a snapshot per version docs. An approved restore procedure generally covers:
 
-- Quyết định snapshot **đúng cluster, thời điểm, version và tính toàn vẹn**.
-- Dừng/độc lập các member/endpoint cũ để không tạo **split-brain**.
-- Chuẩn bị host, TLS, tên member, peer URL, token/initial cluster topology và data directory đúng thiết kế.
-- Bảo đảm API Server có thể giải mã Secret trong snapshot bằng cấu hình encryption/KMS phù hợp.
-- Giải quyết **revision bump và mark-compacted** nếu runbook Kubernetes/etcd yêu cầu để các informer/watch không dựa vào revision đã bị quay lui.
-- Đối chiếu API, controller, webhook/CRD, CSI/PV và ứng dụng sau restore; có thể cần tạo lại những đối tượng phát sinh sau điểm snapshot.
+- Selecting the snapshot matching the **exact cluster, timestamp, version, and integrity**.
+- Stopping/isolating legacy members/endpoints to prevent **split-brain**.
+- Preparing hosts, TLS, member names, peer URLs, initial cluster tokens/topology, and data directories as designed.
+- Ensuring the API Server can decrypt Secrets in the snapshot via matching encryption/KMS config.
+- Handling **revision bumps and mark-compacted** if required by Kubernetes/etcd runbooks so informers/watches do not depend on rolled-back revisions.
+- Reconciling APIs, controllers, webhooks/CRDs, CSI/PVs, and apps post-restore; objects created after the snapshot may need re-creation.
 
-Không dùng thao tác `--force-new-cluster`, xóa data directory hay thay membership theo mẹo ngắn trên internet trong môi trường production. Nếu nền tảng managed, quy trình khôi phục có thể là mở ticket provider hoặc tạo cluster mới từ backup được hỗ trợ.
+Never run `--force-new-cluster`, delete data directories, or hack membership using internet shortcuts in production. On managed platforms, recovery may mean opening a provider support ticket or spinning up a new cluster from supported backups.
 
-## 15. Kiểm thử restore trong môi trường cô lập
+## 15. Testing Restores in an Isolated Environment
 
-**Có snapshot không đồng nghĩa có backup sử dụng được.** Cần diễn tập restore đủ thường xuyên, đặc biệt trước những lần nâng cấp lớn hoặc sau khi thay đổi pipeline backup, KMS, CSI, database.
+**Having a snapshot does not mean having a usable backup.** Rehearse restores regularly, especially before major upgrades or after changing backup pipelines, KMS, CSI, or databases.
 
-Một restore drill có thể gồm:
+A restore drill can include:
 
-1. Tạo môi trường **tách biệt** về cluster identity, network, DNS, namespace và credentials, ngăn workload thử nghiệm gọi nhầm dịch vụ sản xuất hoặc xử lý job thật.
-2. Lấy snapshot từ **kho backup chính thức**, giải mã bằng đúng quyền của đội DR; ghi nhận thời gian tải xuống và hash.
-3. Phục hồi etcd/control plane hoặc dựng cluster từ cấu hình đã pin theo runbook; xác minh leader/quorum, API Server readiness và quyền truy cập.
-4. Nạp CRD/operator/RBAC/manifest theo thứ tự; kiểm tra admission và APIService hoạt động, tránh để controller thử nghiệm thao tác tài nguyên production.
-5. Khôi phục database/PVC/volume từ đúng recovery point; chạy kiểm tra tính toàn vẹn, row count/checksum, migration/schema và quyền truy cập.
-6. Kiểm tra Deployment/StatefulSet đạt Available/Ready, Service/Ingress có endpoint; thử request nghiệp vụ giả lập để xác nhận chứ không dừng ở việc Pod `Running`.
-7. Đo RTO/RPO thực tế, so sánh với mục tiêu; ghi phần thiếu, cập nhật runbook và diễn tập lại sau khi sửa.
-8. Dọn đúng tài nguyên môi trường thử nghiệm, bảo đảm không xóa dữ liệu/backup thật.
+1. Provisioning an **isolated environment** regarding cluster identity, network, DNS, namespaces, and credentials so test workloads cannot call production services or process real jobs.
+2. Pulling the snapshot from the **official backup store** and decrypting it with DR team permissions; log download time and hash.
+3. Restoring etcd/control plane or building a cluster from pinned configs per runbook; verify leader/quorum, API Server readiness, and access.
+4. Loading CRDs/operators/RBAC/manifests in order; verify admission and APIServices work without test controllers mutating production resources.
+5. Restoring databases/PVCs/volumes from the exact recovery point; run integrity checks, row counts/checksums, schema checks, and access checks.
+6. Verifying Deployments/StatefulSets reach Available/Ready, Services/Ingresses have endpoints; execute synthetic business requests rather than stopping at Pod `Running`.
+7. Measuring actual RTO/RPO against targets; document gaps, update runbooks, and re-drill after fixes.
+8. Properly tearing down test environment resources without touching real data/backups.
 
-Một snapshot có thể vượt qua bước kiểm tra hash nhưng thất bại ở bước 3 vì thiếu certificate/KMS, hoặc vượt qua bước 3 nhưng ứng dụng không hoạt động ở bước 5 vì dữ liệu PVC chưa từng được backup.
+A snapshot can pass hash verification yet fail at step 3 due to missing certs/KMS, or pass step 3 yet leave the app broken at step 5 because PVC data was never backed up.
 
-### Bằng chứng tối thiểu sau restore
+### Minimum Post-Restore Evidence
 
-| Nhóm | Xác minh |
+| Group | Verification |
 |---|---|
- Etcd/control plane | Member/quorum/leader, API read và **safe write**, metrics latency/error |
- Kubernetes objects | Namespace, CRD/CR, RBAC, Secret giải mã, webhook, controllers |
- Workload | `spec.replicas`/available replicas, Pod Ready, Service endpoints |
- Storage | PV/PVC Bound đúng, volume mount, database health, dữ liệu kiểm thử |
- Phụ thuộc | KMS/registry/DNS/identity/network từ môi trường phục hồi |
- Ứng dụng | End-to-end success rate, lỗi, latency, nghiệp vụ thử nghiệm |
- Vận hành | Backup ID, restore duration, RPO/RTO thực đo, quyết định và lỗi gặp |
+ Etcd/control plane | Members/quorum/leader, API reads and **safe writes**, latency/error metrics |
+ Kubernetes objects | Namespaces, CRDs/CRs, RBAC, decrypted Secrets, webhooks, controllers |
+ Workloads | `spec.replicas`/available replicas, Pod Ready, Service endpoints |
+ Storage | PVs/PVCs properly Bound, volume mounts, database health, test data |
+ Dependencies | KMS/registries/DNS/identity/network from the recovery environment |
+ Application | End-to-end success rate, errors, latency, synthetic business flows |
+ Operations | Backup ID, restore duration, measured RPO/RTO, decisions, and issues hit |
 
-## 16. Checklist preflight cho một change window
+## 16. Preflight Checklist for a Change Window
 
-Sử dụng checklist này trong ticket/PR triển khai, điền người chịu trách nhiệm và bằng chứng; không đánh dấu đạt dựa trên giả định.
+Use this checklist in change tickets/PRs, filling in owners and evidence; never mark items passed on assumptions.
 
-- [ ] **Phạm vi thay đổi:** thành phần, version trước/sau, API/CRD, CNI/CSI và phụ thuộc được liệt kê.
-- [ ] **Tương thích:** version skew, deprecated APIs, Helm/operator, admission webhook, storage và cluster-autoscaler đã được kiểm tra.
-- [ ] **Sức khỏe nền:** API Server/etcd còn quorum và ổn định; Node Ready, PDB, replica và SLO ở mức chấp nhận.
-- [ ] **Backup state:** snapshot etcd hoặc cơ chế provider tương ứng tồn tại, hash/metadata được xác minh và backup ID đã ghi.
-- [ ] **Backup config:** Git commit/tag, Helm chart/values, IaC state và artifact version có thể truy xuất.
-- [ ] **Backup dữ liệu:** database/PVC/snapshot/log có recovery point rõ, đã thử restore tương thích với thay đổi.
-- [ ] **Bảo mật và khóa:** quyền đọc backup, KMS/decryption keys, certificate, Secret custody và bản sao offsite sẵn sàng.
-- [ ] **Kế hoạch phục hồi:** đã chọn roll-forward/rollback/restore theo điều kiện, ghi hạn chế downgrade và ảnh hưởng dữ liệu.
-- [ ] **Diễn tập:** restore drill gần nhất đủ tương đồng với môi trường đích, RTO/RPO thực tế đạt yêu cầu.
-- [ ] **Change control:** maintenance window, người phê duyệt, on-call, tín hiệu dừng và trách nhiệm quyết định đã rõ.
-- [ ] **Phương án theo dõi:** dashboard API, workload, storage, traffic, alert và synthetic checks sẵn sàng.
-- [ ] **Điểm dừng:** xác định khi nào ngừng rollout và cách bảo toàn trạng thái để đánh giá tiếp.
+- [ ] **Change scope:** components, before/after versions, APIs/CRDs, CNI/CSI, and dependencies listed.
+- [ ] **Compatibility:** version skew, deprecated APIs, Helm/operators, admission webhooks, storage, and cluster-autoscaler checked.
+- [ ] **Baseline health:** API Server/etcd hold quorum and are stable; Nodes Ready, PDBs, replicas, and SLOs acceptable.
+- [ ] **State backup:** etcd snapshot or provider equivalent exists, hash/metadata verified, and backup ID logged.
+- [ ] **Config backup:** Git commits/tags, Helm charts/values, IaC state, and artifact versions retrievable.
+- [ ] **Data backup:** database/PVC/snapshots/logs have clear recovery points and compatibility-tested restores.
+- [ ] **Security and keys:** backup read access, KMS/decryption keys, certificates, Secret custody, and offsite copies ready.
+- [ ] **Recovery plan:** roll-forward/rollback/restore conditions chosen, downgrade limits and data impact documented.
+- [ ] **Rehearsal:** recent restore drill sufficiently mirrors target environment; measured RTO/RPO meet requirements.
+- [ ] **Change control:** maintenance window, approvers, on-call, stop signals, and decision authority clear.
+- [ ] **Monitoring plan:** API, workload, storage, traffic dashboards, alerts, and synthetic checks ready.
+- [ ] **Stop triggers:** defined when to halt rollout and how to preserve state for further triage.
 
-Một trường “No/Unknown” ở quyền decrypt, dữ liệu ứng dụng chưa có bản phục hồi hay quorum đang suy giảm thường là **lý do hoãn thay đổi rủi ro cao**, trừ khi có phương án giảm thiểu được chấp nhận ở đúng cấp trách nhiệm.
+A "No/Unknown" for decryption access, unbacked-up application data, or degraded quorum is normally **grounds to postpone a high-risk change**, unless compensating mitigations are formally accepted at the appropriate authority level.
 
-## 17. Runbook mẫu trước, trong và sau nâng cấp
+## 17. Sample Pre-, During-, and Post-Upgrade Runbook
 
-### Trước nâng cấp (T-1 ngày đến T-0)
+### Pre-Upgrade (T-1 Day to T-0)
 
-1. Thu inventory, cluster version, health, API extensions, storage class và workload baseline; ghi các bất thường đang tồn tại.
-2. Xác nhận kho backup, credential khôi phục và quyền truy cập của người sẽ trực ca. Backup có sẵn nhưng đội DR không truy cập được cũng là blocker.
-3. Chạy lần sao lưu theo kế hoạch: snapshot etcd/provider, dữ liệu DB/PVC, config/manifest và artifact. Ghi thời điểm, revision/hash, backup ID, retention.
-4. Kiểm tra restore drill gần nhất, tiêu chí rollback, compatibility và người quyết định.
-5. Chốt change window; không trộn upgrade control plane với migration DB hoặc đổi CNI/CSI lớn nếu có thể tách thành các giai đoạn độc lập.
+1. Collect inventory, cluster versions, health, API extensions, storage classes, and workload baseline; document existing anomalies.
+2. Verify backup stores, recovery credentials, and on-call personnel access. Having backups that the DR team cannot access is still a blocker.
+3. Run planned backups: etcd/provider snapshot, DB/PVC data, configs/manifests, and artifacts. Record timestamps, revisions/hashes, backup IDs, and retention.
+4. Review the latest restore drill, rollback criteria, compatibility, and decision owners.
+5. Lock the change window; avoid mixing control-plane upgrades with DB migrations or major CNI/CSI swaps if they can be separated into independent stages.
 
-### Trong nâng cấp
+### During Upgrade
 
-1. Chỉ thay đổi **một miền rủi ro mỗi lần** theo thứ tự nâng cấp được distro/provider hỗ trợ.
-2. Theo dõi API Server/etcd health, webhook, scheduler/controller, Pod Ready, storage, ingress và SLO.
-3. Giữ backup và thông tin đầu vào ở kho độc lập, tránh ghi đè snapshot “trước thay đổi” bằng snapshot được tạo sau khi đã phát sinh lỗi.
-4. Nếu lỗi vượt ngưỡng, dừng làn triển khai tiếp theo; phân loại lỗi và chọn roll-forward/rollback có căn cứ. Không kích hoạt restore vì áp lực thời gian khi etcd state vẫn lành.
-5. Nếu cần DR, thực hiện theo runbook đã diễn tập; ghi mốc thời gian và mọi thao tác ảnh hưởng dữ liệu.
+1. Change **one risk domain at a time** in the distro/provider-supported upgrade order.
+2. Monitor API Server/etcd health, webhooks, scheduler/controllers, Pod Ready, storage, ingress, and SLOs.
+3. Keep backups and inputs in an isolated store, avoiding overwriting "pre-change" snapshots with snapshots taken after faults appear.
+4. If errors exceed thresholds, halt the next wave; triage and choose evidence-based roll-forward/rollback. Do not trigger restore under time pressure while etcd state remains healthy.
+5. If DR is required, follow the rehearsed runbook; log timestamps and all data-affecting actions.
 
-### Sau nâng cấp
+### Post-Upgrade
 
 ```bash
 kubectl config current-context
@@ -459,94 +459,94 @@ kubectl version
 kubectl --request-timeout=10s get --raw='/readyz?verbose'
 kubectl get nodes
 
-# Ví dụ namespace demo; thay bằng workload thiết yếu.
+# Example demo namespace; substitute critical workloads.
 kubectl -n demo get deployments,statefulsets
 kubectl -n demo get pods -o wide
 kubectl -n demo get pvc
 kubectl -n demo get events --sort-by=.lastTimestamp
 ```
 
-Tiếp tục xác minh hoạt động tạo/sửa đối tượng **kiểm thử an toàn**, rollout controller, HPA, pod scheduling, Service endpoints, dữ liệu giao dịch và tỷ lệ lỗi người dùng. Khi môi trường đạt tiêu chí ổn định, ghi post-change baseline, cập nhật version/artifact và thiết lập lịch backup mới nếu version/storage path thay đổi.
+Continue verifying **safe test** object creates/updates, controller rollouts, HPAs, pod scheduling, Service endpoints, transactional data, and user error rates. Once stable, capture a post-change baseline, update version/artifact records, and refresh backup schedules if version/storage paths changed.
 
-## 18. Ba tình huống mẫu cần quyết định đường phục hồi
+## 18. Three Sample Scenarios Requiring Recovery Decisions
 
-### Tình huống A — API lỗi sau cập nhật webhook, etcd còn khỏe
+### Scenario A — API Errors After Webhook Update, etcd Still Healthy
 
-**Hiện tượng:** `kubectl get` trả nhanh, một số lệnh `apply` báo timeout khi gọi validating webhook. Metric etcd ổn, quorum còn đủ.
+**Symptom:** `kubectl get` responds fast, yet some `apply` calls time out calling a validating webhook. Etcd metrics look stable with intact quorum.
 
-**Quyết định:** Ưu tiên khôi phục webhook Service, EndpointSlice, TLS hoặc backend; sửa policy theo quy trình. **Không** restore etcd chỉ vì một nhóm thao tác bị admission chặn. Restore snapshot có thể làm mất các thay đổi hợp lệ sau điểm backup mà vẫn không khắc phục được lỗi mạng tới webhook.
+**Decision:** Prioritize restoring the webhook Service, EndpointSlice, TLS, or backend; remediate policy per procedure. **Do not** restore etcd merely because certain operations are blocked by admission. Restoring a snapshot could erase valid changes made after the backup while still failing to fix the network path to the webhook.
 
-**Xác minh:** yêu cầu mutating thành công và policy deny vẫn hoạt động; Deployment/Service đạt trạng thái tốt.
+**Verification:** mutating requests succeed and policy denials still enforce properly; Deployments/Services reach healthy state.
 
-### Tình huống B — nâng cấp control plane thất bại, cụm còn 2/3 etcd
+### Scenario B — Control Plane Upgrade Fails, Cluster Left at 2/3 etcd
 
-**Hiện tượng:** Trong cluster tự quản lý có ba voting member, một member lỗi do disk. Hai member còn lại có leader và ghi được, nhưng nhóm vận hành chuẩn bị reboot thêm một control-plane Node.
+**Symptom:** In a 3-voting-member self-managed cluster, one member fails due to disk issues. The remaining two hold a leader and serve writes, yet operations is about to reboot another control-plane Node.
 
-**Quyết định:** Dừng bảo trì tiếp theo. Nếu reboot làm mất thêm một voting member, cluster có thể mất quorum. Phục hồi/thay thế member lỗi theo runbook trước, kiểm tra backup và quorum, rồi mới tiếp tục nâng cấp từng bước.
+**Decision:** Halt further maintenance. Rebooting and losing another voting member will break quorum. Recover/replace the failed member per runbook first, verify backups and quorum, and only then resume step-by-step upgrades.
 
-**Xác minh:** membership đúng, leader ổn, API write/read tốt, metrics disk/network ổn định và không còn tác vụ reconcile bị kẹt.
+**Verification:** membership accurate, stable leader, healthy API read/write, stable disk/network metrics, and no stuck reconciliation tasks.
 
-### Tình huống C — snapshot etcd tốt nhưng database chưa được backup
+### Scenario C — Good etcd Snapshot, Unbacked-Up Database
 
-**Hiện tượng:** Toàn bộ cluster bị xóa nhầm. Snapshot etcd vừa được kiểm tra hash; Git có đầy đủ Helm values. Tuy nhiên StatefulSet dùng PVC chứa database và chỉ có snapshot volume từ một tuần trước.
+**Symptom:** The entire cluster is accidentally deleted. The latest etcd snapshot passes hash verification; Git has all Helm values. However, a StatefulSet uses a PVC holding a database whose newest volume snapshot is a week old.
 
-**Quyết định:** Không tuyên bố đã đáp ứng RPO của database. Có thể dựng lại Kubernetes state, nhưng **dữ liệu giao dịch mới hơn điểm volume backup có nguy cơ mất**. Cần đánh giá replication, transaction logs, backup native của DB và khả năng khôi phục từ nhà cung cấp, sau đó báo phạm vi dữ liệu chưa cứu được.
+**Decision:** Do not claim database RPO is met. Kubernetes state can be rebuilt, yet **transactions newer than the volume backup risk loss**. Assess replication, transaction logs, native DB backups, and provider recovery options, then report the scope of unrecoverable data.
 
-**Xác minh:** khôi phục dữ liệu về điểm rõ ràng, chạy kiểm tra integrity và nghiệp vụ; ghi RPO/RTO thực tế, sửa chiến lược backup.
+**Verification:** recover data to an explicit point, run integrity and business checks; record actual RPO/RTO and fix backup strategy.
 
-## 19. Lỗi thường gặp khi chuẩn bị backup/restore
+## 19. Common Mistakes When Preparing Backups and Restores
 
-| Hiểu lầm hoặc thao tác | Vấn đề | Cách làm đúng |
+| Misconception or Action | Problem | Right Practice |
 |---|---|---|
- “Đã bật HA etcd nên không cần backup.” | Quorum/replication không bảo vệ xóa nhầm hoặc mất đa số vĩnh viễn | Snapshot có retention và restore drill |
- “`kubectl get all -A -o yaml` là full backup.” | Không bao phủ mọi resource, không chứa PV data và có vấn đề metadata/runtime | GitOps + resource backup toàn diện + backup dữ liệu |
- “File snapshot có dung lượng khác 0 nghĩa là restore được.” | Có thể thiếu key, sai version, file hỏng hoặc quy trình bootstrap không đầy đủ | Kiểm tra metadata, checksum, restore cô lập và ứng dụng |
- “PVC Bound nghĩa là có backup.” | Chỉ phản ánh volume đang được bound, không cho thấy điểm phục hồi | Kiểm tra backup/snapshot/DB restore cụ thể |
- “VolumeSnapshot luôn application-consistent.” | File/transaction có thể đang ghi dở | Backup native DB, quiesce/transaction log hoặc cơ chế consistency |
- “Chỉ cần quay lại image kube-apiserver cũ.” | Version skew, API/CRD/etcd state có thể không tương thích | Theo đường upgrade/rollback được hỗ trợ |
- “Restore snapshot etcd lên cluster đang chạy là rollback an toàn.” | Revision lùi, caches/watch không nhất quán, có thể mất state mới | Runbook restore đầy đủ, cô lập, xử lý revision và kiểm tra |
- “Backup mã hóa là an toàn dù không quản lý khóa.” | Thiếu khóa làm không thể decrypt; quyền quá rộng làm lộ Secret | Quản lý KMS/key custody và diễn tập quyền restore |
- “Backup cùng Node/region là đủ.” | Sự cố cùng failure domain làm mất cả bản backup | Bản sao offsite/cross-region theo yêu cầu DR |
- “Replica DB là backup.” | Có thể nhân bản thao tác xóa hoặc dữ liệu hỏng | Backup lịch sử, PITR, immutability và restore drill |
- “Manifest giống nhau thì cluster phục hồi giống nhau.” | Thiếu CNI/CSI, CRD, operator, registry, secret, KMS, external services | Tái lập toàn bộ dependency và thứ tự restore |
- “Khôi phục xong khi `kubectl get pods` hiện Running.” | Có thể thiếu dữ liệu, readiness, endpoint, traffic | Kiểm tra SLO và luồng nghiệp vụ end-to-end |
+ "HA etcd is enabled so backups aren't needed." | Quorum/replication does not protect against accidental deletes or permanent majority loss | Retained snapshots plus restore drills |
+ "`kubectl get all -A -o yaml` is a full backup." | Misses many resources, contains zero PV data, and has runtime/metadata issues | GitOps + comprehensive resource backups + data backups |
+ "Non-zero snapshot file size means it restores." | May lack keys, mismatch version, be corrupt, or lack bootstrap steps | Verify metadata, checksums, isolated restore, and app validation |
+ "Bound PVC means there is a backup." | Only indicates volume binding, not a recovery point | Verify explicit backup/snapshot/DB restore points |
+ "VolumeSnapshot is always application-consistent." | Files/transactions may be mid-flight | Native DB backups, quiesce/transaction logs, or consistency tooling |
+ "Just revert to the old kube-apiserver image." | Version skew, API/CRD/etcd state may be incompatible | Follow supported upgrade/rollback paths |
+ "Restoring an etcd snapshot onto a live cluster is a safe rollback." | Revision regression, stale watch caches, potential state loss | Complete restore runbook, isolation, revision handling, and verification |
+ "Encrypted backups are safe without key management." | Missing keys prevent decryption; overly broad access leaks Secrets | Manage KMS/key custody and rehearse restore permissions |
+ "Backups in the same Node/region are enough." | Same-domain outages wipe out both primary and backup | Offsite/cross-region copies per DR requirements |
+ "A DB replica is a backup." | Replicates accidental deletes or data corruption | Historical backups, PITR, immutability, and restore drills |
+ "Identical manifests rebuild an identical cluster." | Missing CNI/CSI, CRDs, operators, registries, secrets, KMS, external services | Reconstruct all dependencies and restore ordering |
+ "Recovery is done when `kubectl get pods` shows Running." | May lack data, readiness, endpoints, or traffic | Check SLOs and end-to-end business flows |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**1.** Cluster có ba voting member etcd, mỗi member ở một AZ. Một AZ mất, hai member còn lại liên lạc được. Có cần restore etcd ngay không?  
-**Đáp án:** Chưa. Quorum 2/3 còn đủ; ưu tiên ổn định, khôi phục/thay member mất theo runbook và ngừng bảo trì có thể làm mất thêm member. Snapshot là bảo hiểm cho tình huống xấu hơn.
+**1.** A cluster has three etcd voting members across three AZs. One AZ goes down; the remaining two members communicate normally. Should you restore etcd immediately?  
+**Answer:** No. 2/3 quorum holds; prioritize stability, recover/replace the lost member per runbook, and pause maintenance that could take down another member. Snapshots are insurance for worse failures.
 
-**2.** Đã có snapshot etcd được tạo 5 phút trước nâng cấp nhưng database nằm trên PVC không được snapshot. Những dữ liệu nào có thể khôi phục từ etcd?  
-**Đáp án:** Kubernetes API state trong etcd, gồm object, config và metadata tại điểm backup; **không** gồm dữ liệu file/database trong PVC. RPO của DB chưa được chứng minh.
+**2.** An etcd snapshot was taken 5 minutes before an upgrade, yet a database on a PVC was not snapshotted. Which data can be recovered from etcd?  
+**Answer:** Kubernetes API state in etcd—objects, configs, and metadata at backup time; **not** files/database data inside the PVC. DB RPO remains unproven.
 
-**3.** Một cluster managed không cho truy cập `etcdctl`. Có nghĩa đội vận hành không thể chuẩn bị backup?  
-**Đáp án:** Không. Phải xác định cơ chế provider hỗ trợ, backup cấp resource, GitOps/IaC và backup dữ liệu ứng dụng. Đánh giá RPO/RTO và thử restore theo khả năng thật của nền tảng.
+**3.** A managed cluster denies `etcdctl` access. Does that mean operations cannot prepare backups?  
+**Answer:** No. Identify provider-supported mechanisms, resource-level backups, GitOps/IaC, and application data backups. Evaluate RPO/RTO and test restores within real platform capabilities.
 
-**4.** Vì sao không thể coi việc copy Secret ra YAML rồi commit vào Git thường là phương án backup an toàn?  
-**Đáp án:** Secret `data` thường chỉ base64; có thể giải mã dễ dàng. Cần backup mã hóa, phân quyền chặt và quản lý khóa theo chính sách.
+**4.** Why can't copying Secrets to YAML and committing them to plain Git count as a safe backup?  
+**Answer:** Secret `data` is typically only base64-encoded and trivially decoded. Use encrypted backups, strict access controls, and policy-compliant key management.
 
-**5.** Một snapshot etcd báo hash và revision hợp lệ. Bước nào còn thiếu để khẳng định sử dụng được?  
-**Đáp án:** Thử restore trong môi trường cô lập với version, certificate/KMS, membership và kiểm tra API/controllers/ứng dụng cùng dữ liệu liên quan.
+**5.** An etcd snapshot reports valid hash and revision. What step is still missing to prove usability?  
+**Answer:** Test restoring in an isolated environment with matching versions, certificates/KMS, membership, and verifying API/controllers/applications plus associated data.
 
-**6.** Sau khi upgrade API Server, operator dùng CRD đã bị xóa khỏi phiên bản Kubernetes mới. Có thể chỉ `helm rollback` là chắc chắn khôi phục không?  
-**Đáp án:** Không. Cần kiểm tra API version compatibility, conversion webhook, CRD/operator schema và đường downgrade/roll-forward được hỗ trợ.
+**6.** After an API Server upgrade, an operator uses a CRD removed in the new Kubernetes version. Will `helm rollback` alone guarantee recovery?  
+**Answer:** No. You must check API version compatibility, conversion webhooks, CRD/operator schemas, and supported downgrade/roll-forward paths.
 
-**7.** Tại sao DR có hai cluster ở hai region vẫn có thể thất bại dù backup hoàn chỉnh?  
-**Đáp án:** Có thể thiếu KMS keys, DNS/global routing, registry, identity, quota hoặc quyền restore ở region dự phòng; cần kiểm tra toàn bộ dependency và RTO/RPO thực.
+**7.** Why can a DR plan with two clusters in two regions still fail despite complete backups?  
+**Answer:** Missing KMS keys, DNS/global routing, registries, identity, quotas, or restore permissions in the standby region; test all dependencies and real RTO/RPO.
 
-**8.** Một team chỉ giữ bản backup mới nhất. Một lỗi xóa dữ liệu âm thầm xảy ra ba ngày trước khi phát hiện, bản backup mới đã chứa dữ liệu bị xóa. Thiếu điều gì?  
-**Đáp án:** Retention nhiều điểm, immutability và khả năng tìm recovery point trước khi lỗi xảy ra; replication/snapshot mới nhất không thay thế lịch sử.
+**8.** A team retains only the newest backup. A silent data deletion happens three days before detection, so the newest backup already reflects the deleted data. What is missing?  
+**Answer:** Multi-point retention, immutability, and the ability to pick a recovery point predating the fault; keeping only the latest snapshot/replica does not replace history.
 
-## 21. Ghi nhớ khi vận hành
+## 21. Operational Takeaways
 
-- **Backup Kubernetes gồm nhiều lớp:** etcd/state API, GitOps/IaC, Secret/khóa, PVC/database và phụ thuộc ngoài cluster.
-- **Snapshot được tạo thành công chưa phải chứng minh phục hồi.** Cần có hash/metadata, quyền decrypt và restore drill hoàn chỉnh trong môi trường cô lập.
-- **RTO/RPO là yêu cầu nghiệp vụ**; phải tính cả thời gian phát hiện, ra quyết định, dựng hạ tầng, nạp dữ liệu, xác minh và chuyển traffic.
-- **Quorum/HA không thay thế backup**; replication có thể sao chép cả lỗi. Khi etcd còn lành, ưu tiên sửa thành phần gây lỗi trước khi nghĩ đến nạp state cũ.
-- **Restore etcd có rủi ro revision, version, watch cache và encryption.** Dùng quy trình đúng phiên bản, cô lập member cũ và không tự ý downgrade control plane.
-- **Điểm kết thúc là dịch vụ vận hành được**, từ API Server và controller đến Pod, Service, dữ liệu ứng dụng và SLO; không dừng ở trạng thái Pod Running.
+- **Kubernetes backups span multiple layers:** etcd/API state, GitOps/IaC, Secrets/keys, PVCs/databases, and out-of-cluster dependencies.
+- **A created snapshot is not proof of recovery.** You need hashes/metadata, decryption access, and a full restore drill in isolation.
+- **RTO/RPO are business requirements**; account for detection, decision-making, infra provisioning, data loading, verification, and traffic shifting.
+- **Quorum/HA does not replace backups**; replication can propagate mistakes. While etcd remains healthy, prioritize fixing the broken component before loading old state.
+- **Etcd restores carry revision, version, watch-cache, and encryption risks.** Follow version-specific procedures, isolate old members, and never ad-hoc downgrade the control plane.
+- **The finish line is a functioning service**, from API Server and controllers to Pods, Services, application data, and SLOs—never stop at Pod Running.
 
-### Tham khảo chính thức
+### Official References
 
 - [Kubernetes — Operating etcd clusters](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/)
 - [Kubernetes — Backup an etcd cluster](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster)

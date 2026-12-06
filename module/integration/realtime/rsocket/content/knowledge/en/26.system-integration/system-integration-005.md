@@ -1,30 +1,30 @@
-# Cầu nối tới Kafka hoặc RabbitMQ và ranh giới xác nhận thông điệp
+# Bridging to Kafka or RabbitMQ and Message Acknowledgement Boundaries
 
-RSocket thường là lớp giao tiếp realtime giữa ứng dụng và dịch vụ, trong khi Kafka hoặc RabbitMQ đảm nhiệm việc lưu đệm, phân phối và xử lý thông điệp giữa các hệ thống. Một cầu nối (bridge) kết hợp hai phía: nhận request hoặc stream từ RSocket rồi xuất bản thành message broker; theo chiều ngược lại, bridge tiêu thụ message từ broker và chuyển thành interaction RSocket đến dịch vụ nhận.
+RSocket often serves as the real-time communication layer between applications and services, while Kafka or RabbitMQ handles buffering, distribution, and message processing across systems. A bridge connects both sides: receiving requests or streams from RSocket and publishing them to a message broker; in the opposite direction, the bridge consumes messages from the broker and turns them into RSocket interactions to a receiving service.
 
-Điểm khó nhất không nằm ở việc gọi KafkaTemplate hay RabbitTemplate. Điểm quan trọng là xác định chính xác **ai đang xác nhận điều gì**. RSocket response, Kafka producer acknowledgement, Kafka consumer offset commit, RabbitMQ publisher confirm và RabbitMQ consumer acknowledgement là các tín hiệu ở những ranh giới khác nhau. Nếu trả ACK quá sớm, hệ thống có thể báo thành công trong khi message chưa được broker tiếp nhận hoặc nghiệp vụ chưa được xử lý.
+The hardest part is not calling KafkaTemplate or RabbitTemplate. The critical issue is defining exactly **who is acknowledging what**. An RSocket response, a Kafka producer acknowledgement, a Kafka consumer offset commit, a RabbitMQ publisher confirm, and a RabbitMQ consumer acknowledgement are signals at different boundaries. Returning an ACK too early can cause the system to report success while the broker has not accepted the message or the business logic has not processed it.
 
-Bài học này hướng dẫn thiết kế bridge cho cả Kafka và RabbitMQ, xác định ranh giới ACK theo từng chiều, xử lý retry và duplicate, kiểm soát backpressure, cũng như kiểm thử các tình huống lỗi giữa RSocket và broker.
+This lesson guides you through designing a bridge for both Kafka and RabbitMQ, defining ACK boundaries in each direction, handling retries and duplicates, controlling backpressure, and testing failure scenarios between RSocket and the broker.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả kiến trúc bridge hai chiều giữa RSocket và message broker.
-- Phân biệt RSocket response với broker confirm và consumer acknowledgement.
-- Trả RSocket response sau khi Kafka hoặc RabbitMQ xác nhận publish.
-- Commit Kafka offset sau khi xử lý downstream thành công.
-- ACK RabbitMQ delivery sau khi xử lý downstream thành công.
-- Cấu hình Kafka producer idempotence, acks và consumer offset commits.
-- Dùng RabbitMQ publisher confirms, returns và manual consumer acknowledgements.
-- Thiết kế event envelope có event ID, key và correlation ID.
-- Xử lý retry, dead-letter queue/topic và duplicate bằng idempotency.
-- Hiểu giới hạn của transaction và vì sao bridge không tự có exactly-once end-to-end.
-- Áp dụng backpressure, giới hạn in-flight messages và kiểm thử failure boundaries.
+- Describe a bidirectional bridge architecture between RSocket and message brokers.
+- Distinguish RSocket responses from broker confirms and consumer acknowledgements.
+- Return an RSocket response after Kafka or RabbitMQ confirms publishing.
+- Commit Kafka offsets after downstream processing succeeds.
+- ACK RabbitMQ deliveries after downstream processing succeeds.
+- Configure Kafka producer idempotence, acks, and consumer offset commits.
+- Use RabbitMQ publisher confirms, returns, and manual consumer acknowledgements.
+- Design an event envelope with event ID, key, and correlation ID.
+- Handle retries, dead-letter queues/topics, and duplicates via idempotency.
+- Understand transaction limits and why a bridge does not automatically provide end-to-end exactly-once semantics.
+- Apply backpressure, bound in-flight messages, and test failure boundaries.
 
-## 1. Vị trí của bridge trong kiến trúc
+## 1. Where the Bridge Fits in the Architecture
 
-Bridge là một adapter ở ranh giới giữa giao thức realtime và hệ thống messaging. Nó chuyển đổi envelope, route, serialization và chính sách xác nhận; không nên để controller RSocket tự chứa logic quản lý broker, retry hoặc offset.
+The bridge is an adapter at the boundary between the real-time protocol and the messaging system. It translates envelopes, routes, serialization, and acknowledgement policies; RSocket controllers should not embed broker management, retry, or offset logic directly.
 
 ~~~mermaid
 flowchart LR
@@ -38,39 +38,39 @@ flowchart LR
     S --> X["RSocket service"]
 ~~~
 
-Hai luồng chính:
+Two main flows:
 
-1. **RSocket → broker**: client gửi command hoặc event; bridge xác thực, kiểm tra dữ liệu, xuất bản message và có thể trả receipt sau khi broker xác nhận.
-2. **Broker → RSocket**: bridge nhận message; gọi RSocket service; chỉ xác nhận message broker sau khi downstream hoàn tất theo hợp đồng đã chọn.
+1. **RSocket → broker**: the client sends a command or event; the bridge authenticates, validates the data, publishes the message, and may return a receipt once the broker confirms.
+2. **Broker → RSocket**: the bridge receives a message; invokes the RSocket service; and acknowledges the broker message only after downstream completes according to the chosen contract.
 
-Bridge có thể chạy trong cùng ứng dụng với RSocket server hoặc là một service riêng. Service riêng thường giúp tách tải, quyền truy cập broker và vòng đời consumer khỏi endpoint realtime.
+The bridge can run inside the same application as the RSocket server or as a separate service. A separate service typically helps isolate load, broker credentials, and consumer lifecycles from real-time endpoints.
 
-### 1.1. Chọn interaction model RSocket
+### 1.1. Choosing the RSocket Interaction Model
 
-| Nhu cầu | Interaction phù hợp | Ý nghĩa response |
+| Need | Suitable interaction | Response meaning |
 |---|---|---|
-| Gửi một command và cần biết broker đã nhận | Request-response | Trả receipt sau broker confirm/ack |
-| Gửi event best-effort, không cần receipt | Fire-and-forget | Không có response payload |
-| Gửi một yêu cầu và nhận nhiều kết quả | Request-stream | Mỗi phần tử có semantics riêng |
-| Gửi nhiều command và nhận nhiều kết quả | Request-channel | Hai luồng có thể chạy đồng thời |
+| Send a command and know the broker received it | Request-response | Return receipt after broker confirm/ack |
+| Send a best-effort event without needing a receipt | Fire-and-forget | No response payload |
+| Send one request and receive multiple results | Request-stream | Each item has its own semantics |
+| Send multiple commands and receive multiple results | Request-channel | Both streams can run concurrently |
 
-Nếu client cần biết broker đã nhận message, dùng request-response. Fire-and-forget không có response payload để mang publisher confirmation về client. Không nên mô tả việc gửi FNF là message đã được lưu bền vững.
+If the client needs to know the broker received the message, use request-response. Fire-and-forget has no response payload to carry publisher confirmation back to the client. Do not describe an FNF send as a durably persisted message.
 
-## 2. Ranh giới xác nhận: năm tín hiệu không thể thay thế nhau
+## 2. Acknowledgement Boundaries: Five Non-Interchangeable Signals
 
-Một hệ thống bridge có thể có nhiều ACK liên tiếp. Mỗi ACK chỉ chứng minh một bước cụ thể đã hoàn tất:
+A bridge system can have several consecutive ACKs. Each ACK proves only that one specific step completed:
 
-| Tín hiệu | Bên gửi → bên nhận | Xác nhận điều gì? |
+| Signal | Sender → Receiver | What does it confirm? |
 |---|---|---|
-| RSocket response | Responder → requester | Handler đã trả kết quả theo hợp đồng ứng dụng |
-| Kafka producer acknowledgement | Kafka broker → producer | Record được broker chấp nhận theo cấu hình acks |
-| Kafka offset commit | Consumer → Kafka broker | Consumer group đã lưu vị trí đọc tiếp theo |
-| RabbitMQ publisher confirm | RabbitMQ broker → publisher | Broker đã nhận trách nhiệm với publish |
-| RabbitMQ consumer ACK | Consumer → RabbitMQ broker | Delivery đã được consumer xử lý và có thể được loại khỏi queue |
+| RSocket response | Responder → requester | The handler returned a result per the application contract |
+| Kafka producer acknowledgement | Kafka broker → producer | The record was accepted by the broker per the acks configuration |
+| Kafka offset commit | Consumer → Kafka broker | The consumer group persisted the next position to read |
+| RabbitMQ publisher confirm | RabbitMQ broker → publisher | The broker took responsibility for the publish |
+| RabbitMQ consumer ACK | Consumer → RabbitMQ broker | The delivery was processed by the consumer and can be removed from the queue |
 
-RabbitMQ publisher confirms và consumer acknowledgements là hai cơ chế độc lập. Publisher confirm không biết consumer đã xử lý message hay chưa; consumer ACK cũng không biết publisher đã nhận confirm hay chưa.
+RabbitMQ publisher confirms and consumer acknowledgements are independent mechanisms. Publisher confirm has no knowledge of whether a consumer processed the message; consumer ACK has no knowledge of whether the publisher received a confirm.
 
-### 2.1. Minh họa hai chiều
+### 2.1. Bidirectional Illustration
 
 ~~~mermaid
 sequenceDiagram
@@ -89,21 +89,21 @@ sequenceDiagram
     G-->>B: Consumer ACK / Offset commit
 ~~~
 
-Sơ đồ minh họa hai ranh giới publish và consume. Trong triển khai thực tế, client RSocket ở đầu vào và service RSocket ở đầu ra có thể là hai ứng dụng khác nhau.
+The diagram illustrates the two publish and consume boundaries. In a real deployment, the inbound RSocket client and the outbound RSocket service may be two different applications.
 
-### 2.2. Chọn ý nghĩa của receipt
+### 2.2. Defining What a Receipt Means
 
-Một receipt nên nói rõ mức độ hoàn tất:
+A receipt should clearly state the level of completion:
 
-- ACCEPTED_BY_BRIDGE: bridge đã nhận request và đưa vào pipeline xử lý.
-- PUBLISHED_TO_BROKER: broker đã xác nhận publish theo cấu hình.
-- PROCESSED_BY_CONSUMER: consumer hoặc service đích đã hoàn tất nghiệp vụ.
+- ACCEPTED_BY_BRIDGE: the bridge received the request and enqueued it into its processing pipeline.
+- PUBLISHED_TO_BROKER: the broker confirmed the publish per configuration.
+- PROCESSED_BY_CONSUMER: the consumer or target service completed business processing.
 
-Không dùng một trạng thái chung như SUCCESS cho cả ba mức. Nếu RSocket client cần biết message đã được consumer xử lý, publisher confirm là chưa đủ; cần một response hoặc event kết quả từ consumer.
+Do not use a single generic status such as SUCCESS for all three levels. If the RSocket client needs to know the consumer processed the message, publisher confirm is not enough; a result response or event from the consumer is required.
 
-## 3. Thiết kế event envelope dùng chung
+## 3. Designing a Shared Event Envelope
 
-Kafka và RabbitMQ có cách phân phối khác nhau, nhưng bridge nên chuẩn hóa một envelope ở tầng ứng dụng:
+Kafka and RabbitMQ distribute messages differently, yet the bridge should standardize an envelope at the application layer:
 
 ~~~java
 public record IntegrationEvent<T>(
@@ -118,28 +118,28 @@ public record IntegrationEvent<T>(
 }
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| eventId | ID ổn định để deduplicate khi retry hoặc redelivery |
-| eventType | Tên sự kiện nghiệp vụ |
-| schemaVersion | Phiên bản schema để tương thích tiến/lùi |
-| aggregateKey | Khóa giữ thứ tự theo thực thể nếu broker hỗ trợ |
-| tenantId | Ranh giới dữ liệu và authorization |
-| correlationId | Nối request RSocket với message và trace downstream |
-| occurredAt | Thời điểm nghiệp vụ phát sinh |
-| payload | Dữ liệu nghiệp vụ |
+| eventId | Stable ID to deduplicate on retries or redeliveries |
+| eventType | Business event name |
+| schemaVersion | Schema version for forward/backward compatibility |
+| aggregateKey | Key for preserving entity-level ordering if the broker supports it |
+| tenantId | Data boundary and authorization |
+| correlationId | Links the RSocket request with messages and downstream traces |
+| occurredAt | Time the business event occurred |
+| payload | Business data |
 
-Giữ eventId qua mọi lần retry. Nếu tạo ID mới cho mỗi lần gửi lại, consumer không thể nhận ra hai message là cùng một sự kiện.
+Preserve eventId across all retries. Generating a new ID on each resend prevents consumers from recognizing two messages as the same event.
 
-Không đưa bearer token, secret hoặc toàn bộ security context vào event. Hãy chuyển danh tính đã xác minh thành thông tin nghiệp vụ tối thiểu mà consumer được phép nhận.
+Do not place bearer tokens, secrets, or the full security context inside the event. Convert verified identity into the minimal business attributes the consumer is allowed to receive.
 
-## 4. Chiều RSocket → Kafka
+## 4. RSocket → Kafka Direction
 
-Với Spring for Apache Kafka, KafkaTemplate.send(...) trả về CompletableFuture<SendResult<K,V>>. Future hoàn tất khi producer nhận kết quả gửi theo cấu hình Kafka producer. Có thể chuyển future thành Mono để RSocket handler chỉ trả receipt sau khi publish hoàn tất.
+With Spring for Apache Kafka, KafkaTemplate.send(...) returns CompletableFuture<SendResult<K,V>>. The future completes when the producer receives the send outcome per the Kafka producer configuration. You can wrap the future in a Mono so the RSocket handler returns a receipt only after publishing completes.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Controller
@@ -174,13 +174,13 @@ public class EventPublishController {
 }
 ~~~
 
-Mono.defer trì hoãn lệnh gửi cho đến khi có subscription. Nếu producer future hoàn tất lỗi, Mono phát lỗi và RSocket handler không trả receipt thành công.
+Mono.defer delays the send call until subscription. If the producer future fails, the Mono emits an error and the RSocket handler does not return a successful receipt.
 
-Receipt trên chỉ chứng minh Kafka producer nhận xác nhận publish. Nó không chứng minh consumer đã xử lý record. Nếu cần xác nhận nghiệp vụ cuối cùng, hãy thiết kế một reply topic, một request/reply correlation flow hoặc một RSocket callback riêng.
+The receipt above proves only that the Kafka producer received publish confirmation. It does not prove a consumer processed the record. If final business confirmation is needed, design a reply topic, a request/reply correlation flow, or a separate RSocket callback.
 
-### 4.1. Producer durability và idempotence
+### 4.1. Producer Durability and Idempotence
 
-Ví dụ cấu hình producer:
+Example producer configuration:
 
 ~~~yaml
 spring:
@@ -191,29 +191,29 @@ spring:
         enable.idempotence: true
 ~~~
 
-acks quyết định producer chờ mức xác nhận nào:
+acks controls which confirmation level the producer waits for:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| 0 | Không chờ broker ACK; không biết chắc broker đã nhận record |
-| 1 | Chờ leader ghi record vào local log |
-| all | Chờ các replica in-sync theo cấu hình broker xác nhận |
+| 0 | Does not wait for broker ACK; no certainty the broker received the record |
+| 1 | Waits for the leader to write the record to its local log |
+| all | Waits for in-sync replicas per broker configuration to acknowledge |
 
-enable.idempotence=true giúp Kafka producer tránh ghi lặp do retry ở tầng producer. Idempotence yêu cầu acks=all, retries lớn hơn 0 và giới hạn max.in.flight.requests.per.connection phù hợp. Kafka hiện bật idempotence mặc định nếu không có cấu hình xung đột, nhưng khai báo tường minh giúp chính sách dễ đọc hơn.
+enable.idempotence=true helps the Kafka producer avoid duplicate writes caused by producer-level retries. Idempotence requires acks=all, retries greater than 0, and an appropriate max.in.flight.requests.per.connection limit. Modern Kafka enables idempotence by default when no conflicting settings exist, though declaring it explicitly makes the policy clearer.
 
-Idempotent producer không thay thế eventId của ứng dụng. Nếu client timeout sau khi broker đã ghi record rồi gửi lại request bằng một producer operation mới, bridge cần deduplicate theo event ID hoặc dùng cơ chế idempotency ở consumer.
+An idempotent producer does not replace the application's eventId. If the client times out after the broker wrote the record and resends the request as a new producer operation, the bridge must deduplicate by event ID or rely on consumer-side idempotency.
 
-### 4.2. Fire-and-forget có phù hợp không?
+### 4.2. Does Fire-and-Forget Fit?
 
-Nếu RSocket client gửi fire-and-forget, handler có thể nhận payload và xuất bản message. Tuy nhiên, requester không nhận response payload để biết publisher future thành công hay thất bại. Nếu broker acknowledgement là một phần của hợp đồng nghiệp vụ, request-response phù hợp hơn.
+If the RSocket client sends fire-and-forget, the handler can receive the payload and publish the message. However, the requester receives no response payload to tell whether the publisher future succeeded or failed. If broker acknowledgement is part of the business contract, request-response fits better.
 
-Fire-and-forget có thể dùng cho telemetry best-effort, metric hoặc event mà caller không cần biết kết quả publish. Khi đó cần theo dõi lỗi publish qua log, metric và retry nội bộ; không báo cho caller rằng broker đã lưu message.
+Fire-and-forget can be used for best-effort telemetry, metrics, or events where the caller does not need to know the publish outcome. In that case, track publish failures via logs, metrics, and internal retries; never tell the caller that the broker persisted the message.
 
-## 5. Chiều RSocket → RabbitMQ
+## 5. RSocket → RabbitMQ Direction
 
-RabbitMQ cung cấp publisher confirms để publisher biết broker đã nhận trách nhiệm với message. Với Spring AMQP, RabbitTemplate hỗ trợ CorrelationData chứa future cho kết quả confirm.
+RabbitMQ provides publisher confirms so publishers know the broker took responsibility for a message. With Spring AMQP, RabbitTemplate supports CorrelationData containing a future for the confirm result.
 
-Để nhận cả confirm và thông báo message không định tuyến được, cấu hình:
+To receive both confirms and notifications of unroutable messages, configure:
 
 ~~~java
 CachingConnectionFactory connectionFactory =
@@ -229,9 +229,9 @@ RabbitTemplate rabbitTemplate =
 rabbitTemplate.setMandatory(true);
 ~~~
 
-mandatory=true cho phép broker trả lại message không tìm được queue đích. publisherReturns=true bật returns ở connection factory; ConfirmType.CORRELATED bật publisher confirms có correlation.
+mandatory=true lets the broker return messages that cannot find a destination queue. publisherReturns=true enables returns on the connection factory; ConfirmType.CORRELATED enables correlated publisher confirms.
 
-Ví dụ chuyển confirm thành Mono:
+Example turning confirm into a Mono:
 
 ~~~java
 public Mono<PublishReceipt> publish(
@@ -271,23 +271,23 @@ public Mono<PublishReceipt> publish(
 }
 ~~~
 
-Ví dụ dùng CorrelationData.getFuture() để chờ confirm mà không block thread. Khi bật cả confirms và returns, Spring AMQP bảo đảm thông tin returned message được đặt trước khi future confirm hoàn tất. Vì vậy, hãy kiểm tra cả confirm.isAck() và correlation.getReturned().
+The example uses CorrelationData.getFuture() to wait for confirmation without blocking threads. When both confirms and returns are enabled, Spring AMQP guarantees returned-message info is populated before the confirm future completes. Therefore, check both confirm.isAck() and correlation.getReturned().
 
-Publisher confirm ACK không chứng minh message đã được consumer xử lý. Nó chỉ xác nhận phía broker đã nhận trách nhiệm publish theo semantics của RabbitMQ. Nếu message không định tuyến được và mandatory được bật, publisher cần xử lý return riêng.
+A publisher confirm ACK does not prove a consumer processed the message. It only confirms that the broker took responsibility for publishing per RabbitMQ semantics. If a message is unroutable and mandatory is enabled, the publisher must handle returns separately.
 
-### 5.1. Xử lý publish timeout
+### 5.1. Handling Publish Timeouts
 
-Nếu bridge không nhận confirm trước timeout, kết quả có thể không xác định: broker có thể đã nhận message nhưng confirm bị mất trên đường về. Retry có thể tạo duplicate. Hãy giữ event ID ổn định, lưu correlation ID và làm consumer idempotent.
+If the bridge does not receive a confirm before timeout, the outcome may be unknown: the broker might have accepted the message while the confirm was lost on the way back. Retrying can create duplicates. Keep the event ID stable, store correlation IDs, and make consumers idempotent.
 
-Không coi timeout là bằng chứng chắc chắn rằng broker chưa nhận message. Đây là trạng thái UNKNOWN cần retry an toàn hoặc truy vấn trạng thái theo event ID.
+Do not treat a timeout as proof that the broker never received the message. It is an UNKNOWN state requiring safe retries or status lookup by event ID.
 
-## 6. Chiều Kafka → RSocket và ranh giới offset commit
+## 6. Kafka → RSocket Direction and Offset Commit Boundaries
 
-Kafka consumer quản lý vị trí đọc theo partition. Offset được commit là vị trí tiếp theo consumer sẽ đọc khi khởi động lại. Nếu commit trước khi downstream xử lý xong, process có thể mất message khi crash. Nếu commit sau khi downstream hoàn tất nhưng crash trước khi commit, record có thể được gửi lại.
+Kafka consumers track read position per partition. A committed offset is the next position the consumer will read on restart. If committed before downstream finishes, the process can lose messages on crash. If committed after downstream finishes but a crash happens before committing, the record can be redelivered.
 
-Với Spring Kafka từ phiên bản 3.2, @KafkaListener hỗ trợ return type bất đồng bộ như Mono<?> và CompletableFuture<?>. Container tự chuyển sang manual ack semantics cho async return và xác nhận record khi async result hoàn tất thành công.
+Starting with Spring Kafka 3.2, `@KafkaListener` supports asynchronous return types such as `Mono<?>` and `CompletableFuture<?>`. The container automatically switches to manual ack semantics for async returns and acknowledges the record when the async result completes successfully.
 
-Ví dụ bridge consumer gọi RSocket request-response:
+Example bridge consumer calling RSocket request-response:
 
 ~~~java
 @Component
@@ -314,35 +314,35 @@ public class KafkaToRSocketBridge {
 }
 ~~~
 
-Khi RSocket service trả response thành công, Mono hoàn tất và Spring Kafka có thể ACK/commit offset. Nếu RSocket request lỗi hoặc timeout, Mono phát lỗi; container error handler quyết định retry hoặc recover. Không nuốt lỗi bằng onErrorResume(error -> Mono.empty()) nếu điều đó sẽ khiến container coi message đã xử lý thành công.
+When the RSocket service returns a successful response, the Mono completes and Spring Kafka can ACK/commit the offset. If the RSocket request errors or times out, the Mono emits an error; the container error handler decides whether to retry or recover. Do not swallow errors with onErrorResume(error -> Mono.empty()) if doing so causes the container to treat the message as successfully processed.
 
-Hợp đồng của DeliveryReceipt phải được định nghĩa rõ. Nếu service đích chỉ trả response ngay sau khi nhận request, offset commit chỉ chứng minh service đã nhận. Nếu service trả receipt sau khi ghi bền vững hoặc hoàn tất nghiệp vụ, offset commit có ý nghĩa mạnh hơn.
+The DeliveryReceipt contract must be clearly defined. If the target service returns a response immediately upon receiving the request, the offset commit proves only receipt. If the service returns a receipt after durable persistence or business completion, the offset commit carries a stronger guarantee.
 
-### 6.1. Chọn AckMode và error handler
+### 6.1. Choosing AckMode and Error Handler
 
-Spring Kafka hỗ trợ nhiều chế độ commit:
+Spring Kafka supports several commit modes:
 
-| AckMode | Thời điểm commit |
+| AckMode | Commit timing |
 |---|---|
-| RECORD | Sau khi listener xử lý xong từng record |
-| BATCH | Sau khi xử lý hết records trong một poll |
-| TIME / COUNT | Khi đạt điều kiện thời gian hoặc số lượng |
-| MANUAL | Listener yêu cầu acknowledge; container áp dụng semantics batch |
-| MANUAL_IMMEDIATE | Commit ngay khi acknowledge được gọi trên consumer thread |
+| RECORD | After the listener finishes each individual record |
+| BATCH | After processing all records in a poll |
+| TIME / COUNT | When time or count thresholds are reached |
+| MANUAL | Listener requests acknowledgement; container applies batch semantics |
+| MANUAL_IMMEDIATE | Commits immediately when acknowledge is called on the consumer thread |
 
-Với async listener trả về Mono hoặc CompletableFuture, Spring Kafka tự dùng manual acknowledgement semantics và hoàn tất ACK theo async result. Khi async result lỗi, retry/recovery phụ thuộc container error handler.
+With async listeners returning Mono or CompletableFuture, Spring Kafka automatically uses manual acknowledgement semantics and completes the ACK based on the async result. When the async result fails, retry/recovery depends on the container error handler.
 
-DefaultErrorHandler có thể retry với backoff và gửi record lỗi sang dead-letter topic bằng DeadLetterPublishingRecoverer. Cần chọn chính sách cho poison message: retry hữu hạn, DLT, cảnh báo và quy trình replay. Retry vô hạn có thể chặn partition và gây backlog.
+DefaultErrorHandler can retry with backoff and route failed records to a dead-letter topic using DeadLetterPublishingRecoverer. Define a poison-message policy: bounded retries, DLT, alerting, and a replay process. Infinite retries can block the partition and build a backlog.
 
-Nếu dùng async listener, lưu ý xử lý bất đồng bộ có thể làm side effect của các record trong cùng partition hoàn tất khác thứ tự. Nếu nghiệp vụ phụ thuộc thứ tự theo key, hãy giới hạn concurrency hoặc dùng listener xử lý tuần tự phù hợp.
+When using async listeners, note that asynchronous execution may complete side effects for records in the same partition out of order. If business logic depends on key ordering, bound concurrency or use an appropriately serialized listener.
 
-## 7. Chiều RabbitMQ → RSocket và consumer ACK
+## 7. RabbitMQ → RSocket Direction and Consumer ACK
 
-RabbitMQ consumer acknowledgement xác nhận delivery đã được xử lý. Khi dùng manual ACK, message chưa được ACK có thể được requeue nếu channel hoặc connection đóng. Vì vậy, consumer phải chấp nhận redelivery và xử lý idempotent.
+RabbitMQ consumer acknowledgements confirm that a delivery has been processed. With manual ACK, unacknowledged messages can be requeued if the channel or connection closes. Consumers must therefore tolerate redeliveries and process idempotently.
 
-Spring AMQP cho phép @RabbitListener trả về Mono<?> hoặc CompletableFuture<?>. Khi dùng async return type, listener container phải dùng AcknowledgeMode.MANUAL; container ACK khi async result hoàn tất thành công và NACK khi hoàn tất lỗi theo error policy.
+Spring AMQP allows `@RabbitListener` to return `Mono<?>` or `CompletableFuture<?>`. When using async return types, the listener container must use AcknowledgeMode.MANUAL; the container ACKs when the async result completes successfully and NACKs when it fails per error policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RabbitListener(
@@ -359,68 +359,68 @@ public Mono<Void> forward(
 }
 ~~~
 
-Nếu RSocket service trả response thành công, Mono hoàn tất và container ACK delivery. Nếu request lỗi, container xử lý NACK/requeue hoặc dead-letter theo exception, defaultRequeueRejected và error handler.
+If the RSocket service returns a successful response, the Mono completes and the container ACKs the delivery. If the request errors, the container handles NACK/requeue or dead-lettering based on exceptions, defaultRequeueRejected, and the error handler.
 
-Không tự ACK ngay sau khi nhận message nếu công việc downstream vẫn đang chạy. Nếu ACK trước khi RSocket call hoàn tất rồi process crash, message đã bị loại khỏi queue và không còn cơ chế redelivery.
+Do not ACK immediately upon receiving a message while downstream work is still running. If you ACK before the RSocket call finishes and the process crashes, the message is removed from the queue and redelivery is lost.
 
-### 7.1. Prefetch và giới hạn công việc đang chạy
+### 7.1. Prefetch and Bounding In-Flight Work
 
-RabbitMQ prefetch giới hạn số delivery chưa được ACK mà broker có thể gửi đến consumer. Prefetch quá lớn làm tăng số message đang giữ trong bộ nhớ và số công việc in-flight. Prefetch quá thấp có thể giảm throughput.
+RabbitMQ prefetch limits how many unacknowledged deliveries the broker may push to a consumer. Too large a prefetch increases in-memory messages and in-flight work. Too low a prefetch can reduce throughput.
 
-Chọn prefetch dựa trên:
+Choose prefetch based on:
 
-- Thời gian xử lý RSocket trung bình và p95/p99.
-- Số request đồng thời mà downstream chịu được.
-- Kích thước payload.
-- Số consumer và concurrency.
-- Mức độ cần giữ thứ tự message.
+- Average and p95/p99 RSocket processing duration.
+- Concurrent requests that downstream can sustain.
+- Payload sizes.
+- Number of consumers and concurrency.
+- How strictly message ordering must be preserved.
 
-Với message lớn hoặc cần xử lý tuần tự, giảm prefetch. Không dùng auto-ack cho bridge cần bảo đảm delivery; chế độ này đánh đổi an toàn để tăng throughput.
+For large messages or sequential processing requirements, lower prefetch. Never use auto-ack for bridges requiring delivery guarantees; that mode trades safety for throughput.
 
-## 8. Đặt ranh giới ACK đúng trong hai chiều
+## 8. Placing ACK Boundaries Correctly in Both Directions
 
-Các quy tắc thiết kế quan trọng:
+Key design rules:
 
-| Luồng | Khi nào trả ACK? | ACK chứng minh |
+| Flow | When to return ACK? | What the ACK proves |
 |---|---|---|
-| RSocket → Kafka | Sau khi Kafka producer future thành công | Broker đã xác nhận record |
-| RSocket → RabbitMQ | Sau publisher confirm và kiểm tra return | Broker xác nhận publish, message không bị return |
-| Kafka → RSocket | Sau khi RSocket request-response hoàn tất thành công | Downstream đã hoàn tất theo hợp đồng receipt |
-| RabbitMQ → RSocket | Sau khi RSocket request-response hoàn tất thành công | Downstream đã hoàn tất theo hợp đồng receipt |
+| RSocket → Kafka | After the Kafka producer future succeeds | The broker acknowledged the record |
+| RSocket → RabbitMQ | After publisher confirm and return check | The broker confirmed publish and the message was not returned |
+| Kafka → RSocket | After RSocket request-response succeeds | Downstream completed per the receipt contract |
+| RabbitMQ → RSocket | After RSocket request-response succeeds | Downstream completed per the receipt contract |
 
-Nếu RSocket client chỉ cần bridge nhận command, có thể trả ACCEPTED_BY_BRIDGE trước khi broker publish xong, nhưng phải lưu trạng thái và cung cấp cách tra cứu kết quả. Không gắn nhãn đó là PUBLISHED_TO_BROKER.
+If the RSocket client only needs the bridge to accept the command, you can return ACCEPTED_BY_BRIDGE before broker publishing finishes, provided you persist state and offer a way to query the outcome. Never label that as PUBLISHED_TO_BROKER.
 
-Nếu RSocket response bị mất sau khi broker đã xác nhận publish, client có thể gửi lại. Bridge cần idempotency key để tránh tạo hai event nghiệp vụ giống nhau.
+If the RSocket response is lost after the broker confirmed publishing, the client may resend. The bridge needs an idempotency key to avoid creating duplicate business events.
 
-## 9. Idempotency, duplicate và Inbox pattern
+## 9. Idempotency, Duplicates, and the Inbox Pattern
 
-At-least-once delivery là lựa chọn phổ biến trong hệ thống messaging đáng tin cậy. Điều đó có nghĩa message có thể được giao lại khi consumer crash hoặc ACK/offset commit bị mất. Consumer phải có khả năng nhận duplicate an toàn.
+At-least-once delivery is the common choice in reliable messaging systems. That means messages can be redelivered when a consumer crashes or an ACK/offset commit is lost. Consumers must handle duplicates safely.
 
-Inbox pattern lưu eventId đã xử lý trong cùng transaction với thay đổi nghiệp vụ:
+The Inbox pattern records processed eventIds in the same transaction as the business state change:
 
 ~~~text
 BEGIN TRANSACTION
   INSERT INTO processed_messages(event_id)
-    -- unique constraint trên event_id
+    -- unique constraint on event_id
   APPLY business state change
 COMMIT
 ACK broker / commit offset
 ~~~
 
-Nếu eventId đã tồn tại, consumer bỏ qua side effect trùng lặp nhưng vẫn hoàn tất delivery theo chính sách. Việc ghi inbox và cập nhật trạng thái nghiệp vụ phải cùng transaction của database nếu cần bảo đảm không có một bên thành công còn bên kia thất bại.
+If the eventId already exists, the consumer skips duplicate side effects while still completing the delivery per policy. Writing the inbox record and updating business state must share the same database transaction if you want to prevent one side succeeding while the other fails.
 
-Idempotency cần áp dụng ở cả hai chiều:
+Idempotency is needed in both directions:
 
-- RSocket client retry command sau timeout.
-- Bridge retry publish do không nhận confirm.
-- Kafka hoặc RabbitMQ redeliver message.
-- RSocket service xử lý thành công nhưng bridge crash trước khi commit offset/ACK.
+- RSocket client retries a command after a timeout.
+- Bridge retries publishing after missing a confirm.
+- Kafka or RabbitMQ redelivers a message.
+- RSocket service succeeds, yet the bridge crashes before committing the offset/ACK.
 
-## 10. Outbox pattern khi phát sinh event từ database
+## 10. Outbox Pattern When Emitting Events from a Database
 
-Một lỗi phổ biến là cập nhật database rồi publish broker trong cùng method nhưng không có transaction chung. Nếu database commit thành công và publish thất bại, dữ liệu đã đổi nhưng event bị mất. Nếu publish thành công rồi database rollback, broker có event cho thay đổi chưa xảy ra.
+A common bug is updating the database and publishing to the broker in the same method without a shared transaction. If the database commits and publishing fails, state changed while the event is lost. If publishing succeeds and the database rolls back, the broker holds an event for a change that never occurred.
 
-Outbox pattern ghi thay đổi nghiệp vụ và event vào cùng database transaction:
+The Outbox pattern writes the business change and the event inside the same database transaction:
 
 ~~~mermaid
 flowchart TD
@@ -433,53 +433,53 @@ flowchart TD
     B --> M["Mark outbox row published"]
 ~~~
 
-Publisher đọc các outbox row chưa gửi, xuất bản message và đánh dấu đã gửi sau khi broker confirm. Nếu publisher crash sau khi broker nhận message nhưng trước khi đánh dấu row, nó sẽ publish lại; consumer vẫn cần idempotency.
+A publisher reads unpublished outbox rows, emits the messages, and marks them published after broker confirmation. If the publisher crashes after the broker receives the message but before marking the row, it will publish again; consumers still need idempotency.
 
-Kafka transaction có thể bảo đảm atomicity giữa các record Kafka và offset Kafka trong một consume-transform-produce workflow. Nó không tự tạo transaction phân tán bao trùm RSocket, RabbitMQ hoặc database ngoài Kafka.
+Kafka transactions can guarantee atomicity across Kafka records and Kafka offsets within a consume-transform-produce workflow. They do not automatically create a distributed transaction spanning RSocket, RabbitMQ, or external databases.
 
-## 11. Kafka transaction và giới hạn exactly-once
+## 11. Kafka Transactions and Exactly-Once Limits
 
-Spring Kafka hỗ trợ KafkaTransactionManager, transactional listener container và local transaction của KafkaTemplate. Có thể cấu hình transactionIdPrefix để producer factory tạo transactional producer.
+Spring Kafka supports KafkaTransactionManager, transactional listener containers, and local transactions on KafkaTemplate. You can configure transactionIdPrefix so the producer factory creates transactional producers.
 
-Transaction phù hợp khi:
+Transactions fit when:
 
-- Consumer đọc record từ Kafka.
-- Ứng dụng xử lý và ghi một hoặc nhiều record mới vào Kafka.
-- Offset input được đưa vào cùng Kafka transaction.
-- Khi transaction commit, output records và input offsets được commit cùng nhau.
+- A consumer reads records from Kafka.
+- The application processes them and writes one or more new records to Kafka.
+- Input offsets are included in the same Kafka transaction.
+- On commit, output records and input offsets commit together.
 
-Transaction không bao trùm một RSocket call bên ngoài Kafka. Nếu consumer gọi RSocket service thành công rồi Kafka transaction abort, record có thể được đọc lại và RSocket service có thể nhận request lần nữa. Dùng idempotency key hoặc inbox ở service đích.
+Transactions do not cover an RSocket call outside Kafka. If a consumer calls an RSocket service successfully and the Kafka transaction then aborts, the record may be re-read and the RSocket service may receive the request again. Use an idempotency key or inbox at the target service.
 
-Không tuyên bố bridge có exactly-once end-to-end chỉ vì Kafka producer bật idempotence hoặc transaction. Exactly-once luôn có phạm vi cụ thể và phải được mô tả cùng hệ thống tham gia.
+Do not claim a bridge provides end-to-end exactly-once semantics just because the Kafka producer enables idempotence or transactions. Exactly-once always has a specific scope and must be described alongside all participating systems.
 
-## 12. Retry, dead-letter và lỗi không thể khôi phục
+## 12. Retries, Dead-Lettering, and Unrecoverable Errors
 
-Không phải lỗi nào cũng nên retry giống nhau:
+Not all errors should be retried the same way:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý |
+| Error category | Examples | Handling |
 |---|---|---|
-| Lỗi tạm thời | Broker unavailable, network timeout, rate limit | Retry với exponential backoff và jitter |
-| Lỗi validation | Schema sai, thiếu trường bắt buộc | Không retry vô hạn; đưa DLT/DLQ |
-| Lỗi authorization | Token hết hạn, tenant không được phép | Từ chối và ghi nhận an toàn; không retry mù |
-| Lỗi downstream | RSocket service tạm thời không sẵn sàng | Retry hữu hạn, circuit breaker và backoff |
-| Kết quả không xác định | Timeout sau khi request có thể đã được xử lý | Retry với cùng event ID và idempotency |
+| Transient error | Broker unavailable, network timeout, rate limit | Retry with exponential backoff and jitter |
+| Validation error | Invalid schema, missing required fields | Do not retry infinitely; send to DLT/DLQ |
+| Authorization error | Expired token, unauthorized tenant | Reject and record safely; do not retry blindly |
+| Downstream error | RSocket service temporarily unavailable | Bounded retries, circuit breaker, and backoff |
+| Unknown outcome | Timeout after request may already have executed | Retry with the same event ID and idempotency |
 
-Với Kafka, có thể dùng DefaultErrorHandler và DeadLetterPublishingRecoverer hoặc non-blocking retry topics. Với RabbitMQ, cấu hình dead-letter exchange/queue, TTL hoặc retry queue theo topology. Tránh requeue ngay lập tức không giới hạn vì poison message có thể tạo vòng lặp nóng.
+With Kafka, use DefaultErrorHandler and DeadLetterPublishingRecoverer or non-blocking retry topics. With RabbitMQ, configure dead-letter exchanges/queues, TTL, or retry queues according to topology. Avoid immediate unbounded requeues because poison messages can create a tight loop.
 
-DLT/DLQ cần giữ metadata gốc như event ID, correlation ID, nguồn topic/queue, số lần retry và nguyên nhân lỗi. Cần có quy trình replay có kiểm soát và tránh replay message đã gây side effect một phần.
+DLT/DLQ messages should retain original metadata such as event ID, correlation ID, source topic/queue, retry count, and failure reason. Have a controlled replay procedure and avoid replaying messages that already caused partial side effects.
 
-## 13. Backpressure và giới hạn in-flight
+## 13. Backpressure and In-Flight Bounds
 
-RSocket hỗ trợ Reactive Streams demand qua mạng cho request-stream và channel. Kafka và RabbitMQ có cơ chế điều tiết riêng, nhưng không nên giả định broker tự hiểu demand của RSocket.
+RSocket supports network-level Reactive Streams demand for request-stream and channel. Kafka and RabbitMQ have their own throttling mechanisms, yet you should not assume brokers automatically understand RSocket demand.
 
-Bridge cần nối hai cơ chế bằng giới hạn concurrency:
+The bridge must connect both mechanisms using concurrency bounds:
 
-- Kafka: điều chỉnh listener concurrency, số record mỗi poll, async processing và commit strategy.
-- RabbitMQ: điều chỉnh prefetch, consumer concurrency và manual ACK.
-- RSocket: dùng request-stream/channel, giới hạn số request đang chờ và timeout.
-- Ứng dụng: dùng flatMap với concurrency hữu hạn hoặc concatMap nếu cần thứ tự.
+- Kafka: tune listener concurrency, max records per poll, async processing, and commit strategy.
+- RabbitMQ: tune prefetch, consumer concurrency, and manual ACK.
+- RSocket: use request-stream/channel, bound pending requests, and set timeouts.
+- Application: use flatMap with bounded concurrency or concatMap when ordering is required.
 
-Ví dụ xử lý batch có concurrency giới hạn:
+Example batch processing with bounded concurrency:
 
 ~~~java
 Flux<DeliveryReceipt> forwardBatch(
@@ -494,141 +494,141 @@ Flux<DeliveryReceipt> forwardBatch(
 }
 ~~~
 
-flatMap(..., 16) cho phép tối đa 16 request downstream đồng thời trong pipeline này. Nếu cần giữ thứ tự, dùng concatMap hoặc phân vùng theo aggregate key. Không tăng concurrency vô hạn để cố bắt kịp broker vì điều đó chỉ chuyển backlog từ broker vào heap của bridge hoặc service đích.
+flatMap(..., 16) allows at most 16 concurrent downstream requests in this pipeline. If ordering is required, use concatMap or partition by aggregate key. Do not raise concurrency unboundedly trying to keep up with the broker, as that merely shifts the backlog from the broker into the heap of the bridge or target service.
 
-## 14. Ordering và partition/routing key
+## 14. Ordering and Partition/Routing Keys
 
-Kafka bảo đảm thứ tự trong một partition. Dùng aggregateKey làm record key để các event của cùng một thực thể đi vào cùng partition. RabbitMQ có ordering phụ thuộc queue, consumer concurrency, prefetch, redelivery và cách xử lý; không giả định nhiều consumer vẫn giữ thứ tự xử lý nghiệp vụ.
+Kafka guarantees ordering within a partition. Use aggregateKey as the record key so events for the same entity land in the same partition. RabbitMQ ordering depends on queues, consumer concurrency, prefetch, redeliveries, and processing logic; do not assume multiple consumers preserve business processing order.
 
-RSocket channel cũng có thể xử lý đồng thời nếu handler dùng flatMap. Nếu nghiệp vụ cần thứ tự:
+An RSocket channel can also process concurrently if the handler uses flatMap. If business logic requires ordering:
 
-- Giữ cùng aggregate key hoặc routing key.
-- Giới hạn một luồng xử lý cho cùng key.
-- Dùng concatMap hoặc partitioned executor theo key.
-- Tránh async retry làm event sau hoàn tất trước event trước.
-- Thiết kế sequence number để phát hiện event đến trễ hoặc bị thiếu.
+- Keep the same aggregate key or routing key.
+- Limit processing to a single stream per key.
+- Use concatMap or a key-partitioned executor.
+- Avoid async retries that let a later event finish before an earlier one.
+- Design sequence numbers to detect late or missing events.
 
-## 15. Schema, metadata và tracing
+## 15. Schema, Metadata, and Tracing
 
-Broker message cần mang đủ metadata để trace xuyên qua bridge:
+Broker messages must carry enough metadata to trace across the bridge:
 
-- eventId: định danh bất biến của message.
-- correlationId: nối với RSocket request ban đầu.
-- causationId: event hoặc command đã gây ra event hiện tại.
-- traceparent: W3C trace context nếu hệ thống dùng distributed tracing.
-- contentType và schemaVersion: cách giải mã payload.
-- tenantId: phạm vi dữ liệu đã được xác thực.
+- eventId: immutable identifier of the message.
+- correlationId: links back to the initial RSocket request.
+- causationId: event or command that caused the current event.
+- traceparent: W3C trace context if distributed tracing is used.
+- contentType and schemaVersion: how to decode the payload.
+- tenantId: authenticated data scope.
 
-Không dùng broker header để thay thế schema contract. Hãy quản lý schema tương thích, quy tắc evolution và cách xử lý consumer đọc phiên bản mới hơn hoặc cũ hơn.
+Do not use broker headers to replace a schema contract. Manage schema compatibility, evolution rules, and how consumers handle newer or older versions.
 
-Khi ghi log, dùng event ID, topic/queue, partition/offset hoặc routing key, correlation ID và kết quả ACK. Không log toàn bộ payload nhạy cảm hoặc credential.
+When logging, include event ID, topic/queue, partition/offset or routing key, correlation ID, and ACK outcome. Never log full sensitive payloads or credentials.
 
-## 16. Kiểm thử ranh giới xác nhận
+## 16. Testing Acknowledgement Boundaries
 
-Kiểm thử happy path là chưa đủ. Cần mô phỏng crash hoặc timeout tại từng ranh giới:
+Testing only the happy path is insufficient. Simulate crashes or timeouts at every boundary:
 
-1. RSocket request đến bridge nhưng bridge dừng trước khi publish.
-2. Broker nhận message nhưng producer confirm/ACK bị mất.
-3. Producer confirm thành công nhưng RSocket response bị mất.
-4. Consumer nhận message nhưng dừng trước khi gọi RSocket.
-5. RSocket service xử lý thành công nhưng response bị mất.
-6. Downstream trả lỗi và broker cần retry.
-7. Retry vượt ngưỡng và message được đưa vào DLT/DLQ.
-8. Consumer ACK hoặc Kafka offset commit thất bại.
-9. Message được redeliver và inbox nhận ra event ID đã xử lý.
-10. Nhiều event cùng aggregate key vẫn giữ thứ tự yêu cầu.
-11. Tốc độ broker cao hơn downstream và bridge vẫn giữ giới hạn in-flight.
+1. RSocket request reaches the bridge, but the bridge stops before publishing.
+2. Broker receives the message, but the producer confirm/ACK is lost.
+3. Producer confirm succeeds, but the RSocket response is lost.
+4. Consumer receives the message, but stops before calling RSocket.
+5. RSocket service succeeds, but the response is lost.
+6. Downstream returns an error and the broker needs to retry.
+7. Retries exceed the limit and the message goes to DLT/DLQ.
+8. Consumer ACK or Kafka offset commit fails.
+9. Message is redelivered and the inbox recognizes the already-processed event ID.
+10. Multiple events with the same aggregate key preserve required ordering.
+11. Broker rate exceeds downstream capacity and the bridge maintains in-flight bounds.
 
-### 16.1. Kiểm thử Kafka listener bất đồng bộ
+### 16.1. Testing Asynchronous Kafka Listeners
 
-Spring Kafka cho phép listener trả về Mono. Có thể kiểm tra:
+Spring Kafka allows listeners to return Mono. Verify:
 
-- Khi Mono hoàn tất, offset được acknowledge theo container semantics.
-- Khi Mono phát lỗi, error handler thực hiện retry hoặc recovery.
-- Khi container dừng, các async result đang chạy được quản lý theo shutdown timeout.
-- Side effect downstream là idempotent vì record có thể được giao lại.
+- When the Mono completes, the offset is acknowledged per container semantics.
+- When the Mono errors, the error handler executes retry or recovery.
+- When the container stops, in-flight async results are managed within the shutdown timeout.
+- Downstream side effects are idempotent because records may be redelivered.
 
-### 16.2. Kiểm thử RabbitMQ publisher và consumer
+### 16.2. Testing RabbitMQ Publishers and Consumers
 
-Kiểm tra publisher:
+Test the publisher:
 
-- Confirm ACK khi broker nhận message.
-- Confirm NACK hoặc channel error được truyền thành lỗi.
-- Message không định tuyến được được trả về khi mandatory và returns được bật.
+- Confirm ACK when the broker accepts the message.
+- Confirm NACK or channel errors propagate as errors.
+- Unroutable messages are returned when mandatory and returns are enabled.
 
-Kiểm tra consumer:
+Test the consumer:
 
-- ACK chỉ sau khi downstream RSocket hoàn tất theo hợp đồng.
-- Lỗi tạm thời dẫn đến requeue/retry theo policy.
-- Poison message được dead-letter sau số lần thử cho phép.
-- Channel đóng khi delivery chưa ACK dẫn đến redelivery.
+- ACK occurs only after downstream RSocket completes per contract.
+- Transient failures lead to requeue/retry per policy.
+- Poison messages are dead-lettered after permitted attempts.
+- Channel closure while a delivery is unacked leads to redelivery.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-### Trả RSocket response ngay sau khi gọi send
+### Returning RSocket Response Immediately After Calling send
 
-Lệnh publish thường bất đồng bộ. Trả receipt trước khi producer future hoặc publisher confirm hoàn tất sẽ báo thành công quá sớm.
+Publishing is typically asynchronous. Returning a receipt before the producer future or publisher confirm finishes reports success prematurely.
 
-### Dùng fire-and-forget nhưng yêu cầu broker ACK
+### Using Fire-and-Forget While Expecting a Broker ACK
 
-FNF không trả response payload. Dùng request-response nếu client cần biết broker đã xác nhận publish.
+FNF returns no response payload. Use request-response if the client needs confirmation that the broker acknowledged publishing.
 
-### Nhầm publisher confirm với consumer ACK
+### Confusing Publisher Confirm with Consumer ACK
 
-Publisher confirm chỉ xác nhận broker nhận publish. Consumer ACK mới xác nhận delivery đã được xử lý ở phía consumer.
+Publisher confirm only confirms the broker accepted the publish. Consumer ACK confirms the delivery was processed on the consumer side.
 
-### Commit Kafka offset trước khi downstream hoàn tất
+### Committing Kafka Offsets Before Downstream Completes
 
-Nếu process crash sau commit nhưng trước RSocket xử lý, record có thể bị mất khỏi luồng xử lý. Chỉ commit sau khi hoàn tất theo hợp đồng.
+If the process crashes after committing but before RSocket processes the message, the record can drop out of processing. Commit only after completion per contract.
 
-### ACK RabbitMQ ngay khi nhận delivery
+### ACKing RabbitMQ Immediately Upon Delivery
 
-Nếu ACK trước khi side effect hoàn tất, lỗi downstream có thể làm message bị mất. Dùng manual ACK hoặc async listener completion.
+If you ACK before side effects complete, downstream failures can lose the message. Use manual ACK or async listener completion.
 
-### Nuốt exception rồi trả Mono.empty()
+### Swallowing Exceptions and Returning Mono.empty()
 
-Container có thể coi xử lý thành công và commit/ACK message. Hãy để lỗi đi đến error handler khi cần retry hoặc dead-letter.
+The container may treat processing as successful and commit/ACK the message. Let errors reach the error handler when retries or dead-lettering are required.
 
-### Retry với event ID mới
+### Retrying with a New Event ID
 
-Consumer không thể nhận ra duplicate. Giữ event ID ổn định qua tất cả lần retry.
+Consumers cannot detect duplicates. Keep the event ID stable across all retries.
 
-### Dựa vào exactly-once của một broker cho toàn bộ bridge
+### Relying on One Broker's Exactly-Once for the Entire Bridge
 
-Transaction của Kafka không bao trùm RabbitMQ, database hoặc RSocket service. Dùng outbox/inbox và idempotent consumer ở ranh giới ngoài transaction.
+Kafka transactions do not cover RabbitMQ, databases, or RSocket services. Use outbox/inbox and idempotent consumers at boundaries outside the transaction.
 
-### Buffer không giới hạn
+### Unbounded Buffers
 
-Bridge có thể trở thành điểm tích tụ message khi downstream chậm. Đặt giới hạn concurrency, prefetch, timeout và queue capacity.
+The bridge can accumulate messages when downstream slows down. Bound concurrency, prefetch, timeouts, and queue capacity.
 
-## 18. Checklist thiết kế bridge
+## 18. Bridge Design Checklist
 
-Trước khi triển khai production, hãy xác nhận:
+Before deploying to production, verify:
 
-1. Event envelope có event ID ổn định, key, correlation ID và schema version.
-2. Hợp đồng RSocket phân biệt ACCEPTED_BY_BRIDGE, PUBLISHED_TO_BROKER và PROCESSED_BY_CONSUMER.
-3. RSocket request-response chỉ trả broker receipt sau khi producer confirm/ack hoàn tất.
-4. FNF chỉ dùng khi caller không cần receipt.
-5. Kafka producer dùng acks và idempotence phù hợp với durability cần thiết.
-6. Kafka consumer chỉ commit offset sau khi downstream hoàn tất theo hợp đồng.
-7. RabbitMQ publisher confirms và returns được bật khi cần kiểm tra publish.
-8. RabbitMQ consumer dùng manual/async ACK sau khi xử lý thành công.
-9. Retry có backoff, giới hạn số lần và DLT/DLQ.
-10. Consumer idempotent để chịu redelivery và kết quả không xác định.
-11. Outbox/inbox được dùng khi cần phối hợp database với broker.
-12. Không tuyên bố exactly-once end-to-end nếu transaction không bao trùm mọi hệ thống.
-13. Backpressure và in-flight concurrency có giới hạn.
-14. Ordering theo key được giữ khi nghiệp vụ yêu cầu.
-15. Có kiểm thử crash, timeout, confirm loss, duplicate và retry.
-16. Metrics theo dõi publish confirm latency, consumer lag, unacked deliveries, retry và DLT/DLQ.
+1. The event envelope has a stable event ID, key, correlation ID, and schema version.
+2. The RSocket contract distinguishes ACCEPTED_BY_BRIDGE, PUBLISHED_TO_BROKER, and PROCESSED_BY_CONSUMER.
+3. RSocket request-response returns the broker receipt only after producer confirm/ack completes.
+4. FNF is used only when the caller needs no receipt.
+5. Kafka producer uses acks and idempotence matching required durability.
+6. Kafka consumer commits offsets only after downstream completes per contract.
+7. RabbitMQ publisher confirms and returns are enabled when publish verification is required.
+8. RabbitMQ consumer uses manual/async ACK after successful processing.
+9. Retries have backoff, attempt limits, and DLT/DLQ.
+10. Consumers are idempotent to tolerate redeliveries and unknown outcomes.
+11. Outbox/inbox is used when coordinating databases with brokers.
+12. Exactly-once end-to-end is not claimed if transactions do not span all systems.
+13. Backpressure and in-flight concurrency are bounded.
+14. Key-based ordering is preserved where business logic requires it.
+15. Crashes, timeouts, lost confirms, duplicates, and retries are tested.
+16. Metrics track publish confirm latency, consumer lag, unacked deliveries, retries, and DLT/DLQ.
 
-## 19. Tổng kết
+## 19. Summary
 
-Bridge giữa RSocket và Kafka/RabbitMQ phải xác định rõ ranh giới xác nhận ở từng bước. Với chiều RSocket sang broker, chỉ trả receipt PUBLISHED_TO_BROKER sau khi Kafka producer hoặc RabbitMQ publisher xác nhận publish. Với chiều broker sang RSocket, chỉ commit Kafka offset hoặc ACK RabbitMQ delivery sau khi downstream hoàn tất theo hợp đồng đã chọn.
+A bridge between RSocket and Kafka/RabbitMQ must clearly define acknowledgement boundaries at every step. In the RSocket-to-broker direction, return the PUBLISHED_TO_BROKER receipt only after the Kafka producer or RabbitMQ publisher confirms publishing. In the broker-to-RSocket direction, commit the Kafka offset or ACK the RabbitMQ delivery only after downstream completes per the chosen contract.
 
-Kafka producer ACK, Kafka consumer offset commit, RabbitMQ publisher confirm, RabbitMQ consumer ACK và RSocket response đều có ý nghĩa riêng. Chúng không tạo thành một transaction end-to-end. Để chịu timeout, crash và redelivery, hãy giữ event ID ổn định, xây dựng consumer idempotent, cân nhắc outbox/inbox, giới hạn concurrency và kiểm thử từng failure boundary. Thiết kế như vậy giúp bridge duy trì độ tin cậy mà vẫn tận dụng được giao tiếp realtime của RSocket và khả năng phân phối thông điệp của broker.
+Kafka producer ACK, Kafka consumer offset commit, RabbitMQ publisher confirm, RabbitMQ consumer ACK, and RSocket response each have distinct meanings. They do not form a single end-to-end transaction. To tolerate timeouts, crashes, and redeliveries, keep event IDs stable, build idempotent consumers, consider outbox/inbox, bound concurrency, and test every failure boundary. This design keeps the bridge reliable while leveraging RSocket's real-time communication and the broker's message distribution capabilities.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring for Apache Kafka — Message Listener Containers and Offset Commits](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html)

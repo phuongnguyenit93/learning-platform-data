@@ -1,41 +1,41 @@
-# Đối soát số lượng, thông điệp lặp, thứ tự và độ trễ sau di chuyển
+# Reconciling Counts, Duplicate Messages, Ordering, and Post-Migration Latency
 
-> **Chương:** Di chuyển broker  
-> **Phạm vi:** Xác minh dữ liệu và hành vi nghiệp vụ sau khi chuyển luồng message giữa ActiveMQ Classic và Artemis hoặc giữa hai broker cùng loại. Trọng tâm là đối soát event, phát hiện message thiếu/trùng, kiểm tra thứ tự theo khóa và đo độ trễ sau cutover. Không giả định message ID, queue counters hay thứ tự toàn cục được giữ nguyên sau migration.
+> **Chapter:** Broker Migration  
+> **Scope:** Verifying data integrity and business behavior after shifting message flows between ActiveMQ Classic and Artemis or between two brokers of the same kind. Focuses on event reconciliation, detecting missing/duplicate messages, checking per-key ordering, and measuring post-cutover latency. Never assume message IDs, queue counters, or global ordering remain unchanged after migration.
 
-## 1. Vì sao không thể chỉ so sánh queue size?
+## 1. Why Comparing Queue Sizes Alone Is Not Enough
 
-Sau migration, queue nguồn có 12.000 message và queue đích có 12.000 message chưa chứng minh dữ liệu đã khớp. Hai queue có thể chứa hai tập event khác nhau nhưng cùng số lượng. Ngược lại, queue đích có ít message hơn chưa chắc mất dữ liệu: consumer có thể đã xử lý một phần trong lúc cutover, một số message đã hết hạn hoặc topic subscription có semantics khác.
+After migration, seeing 12,000 messages in the source queue and 12,000 in the target queue does not prove the data matches. The two queues might hold two different sets of events that happen to total the same count. Conversely, fewer messages in the target queue does not automatically mean data loss: consumers may have processed part of the backlog during cutover, some messages may have expired, or topic subscriptions may follow different semantics.
 
-Cần đối soát theo **danh tính nghiệp vụ ổn định của event** và một mốc cutover có thể giải thích.
+You must reconcile by **stable business event identity** against an explainable cutover boundary.
 
-Ví dụ hệ thống Order có producer gửi event vào `orders.events`. Khi chuyển broker:
+Consider an Order system where producers emit events to `orders.events`. During broker migration:
 
-- Một message có thể được copy/replay sang broker mới nên xuất hiện hai lần.
-- Consumer cũ có thể đã nhận nhưng chưa commit; broker mới cũng nhận bản replay.
-- `JMSMessageID` có thể đổi vì provider tạo ID mới khi publish lại.
-- Consumer concurrency thay đổi có thể làm thứ tự xử lý khác trước.
-- Queue mới có thể bắt đầu nhận message ngay trong lúc đang import dữ liệu cũ.
-- Thời gian dừng luồng, replay và backlog làm latency tăng dù số lượng cuối cùng khớp.
+- A message might be copied/replayed to the new broker and appear twice.
+- An old consumer might have received a message without committing, while the new broker also received a replay copy.
+- `JMSMessageID` can change because providers assign fresh IDs on republish.
+- Changed consumer concurrency can alter processing order compared to before.
+- The new queue might start receiving live messages while legacy data is still importing.
+- Pause times, replays, and backlog catch-up raise latency even when final counts match.
 
-Cần kiểm tra ít nhất bốn chiều:
+Check at least four dimensions:
 
-| Chiều đối soát | Câu hỏi | Bằng chứng chính |
+| Reconciliation Dimension | Question | Primary Evidence |
 | --- | --- | --- |
-| **Số lượng/tập event** | Có event nào thiếu hoặc thừa ở đích? | Stable event ID, cutover watermark, source/target manifest |
-| **Duplicate** | Có cùng event được lưu hoặc xử lý nhiều lần? | Event ID, delivery count, idempotency/inbox record |
-| **Thứ tự** | Event theo cùng aggregate/key có bị đảo hoặc đứt sequence? | Ordering key và sequence number do producer gán |
-| **Độ trễ** | Sau cutover, message đến consumer và hoàn tất nghiệp vụ trong bao lâu? | Producer timestamp, receive/process/commit timestamps, p50/p95/p99 |
+| **Count / event set** | Are any events missing or unexpected on target? | Stable event IDs, cutover watermark, source/target manifests |
+| **Duplicates** | Was the same event stored or processed multiple times? | Event IDs, delivery counts, idempotency/inbox records |
+| **Ordering** | Were events for the same aggregate/key inverted or missing sequences? | Producer-assigned ordering keys and sequence numbers |
+| **Latency** | Post-cutover, how long do messages take to reach consumers and complete business work? | Producer timestamps, receive/process/commit timestamps, p50/p95/p99 |
 
-**Nguyên tắc:** queue metrics giúp khoanh vùng; event-level reconciliation mới chứng minh dữ liệu nghiệp vụ khớp.
+**Principle:** queue metrics help narrow down issues; event-level reconciliation is what proves business data matches.
 
-## 2. Xác lập mốc cutover và tập dữ liệu phải đối soát
+## 2. Establishing the Cutover Boundary and Datasets to Reconcile
 
-### 2.1. Chọn một watermark có thể tái lập
+### 2.1. Pick a Reproducible Watermark
 
-Trước khi chuyển, xác định một watermark cho từng producer partition hoặc ordering key. Watermark là sequence cuối cùng đã được producer phát và broker nguồn xác nhận trước thời điểm đóng luồng.
+Before shifting traffic, establish a watermark for each producer partition or ordering key. A watermark is the final sequence emitted by the producer and confirmed by the source broker prior to closing the stream.
 
-Ví dụ:
+Example:
 
 ```text
 producerId       partition   lastCommittedSequence
@@ -45,64 +45,64 @@ orders-api-02    0            501992
 orders-api-02    1            488120
 ```
 
-Không dùng một timestamp wall-clock duy nhất làm watermark nếu producer có nhiều instance, clock skew hoặc retry. Sequence theo producer/partition dễ kiểm tra khoảng trống và trùng hơn.
+Never rely on a single wall-clock timestamp as a watermark across multiple producer instances with potential clock skew or retries. Per-producer/partition sequences make gaps and duplicates far easier to detect.
 
-Quy trình cutover có kiểm soát:
+Controlled cutover flow:
 
-1. Ngừng hoặc chuyển producer ingress theo kế hoạch; ghi lại thời điểm và watermark cuối.
-2. Dừng consumers hoặc chờ các transaction đang mở hoàn tất theo runbook.
-3. Chụp source manifest: event ID, ordering key, sequence, payload hash, destination và trạng thái cần di chuyển.
-4. Phân loại message pending, delivering/in-flight, scheduled, expired và DLQ. Không gộp chúng thành một con số.
-5. Xử lý in-flight: commit/ACK, rollback/redelivery hoặc ghi rõ danh sách unresolved trước khi chuyển.
-6. Import/replay sang broker đích; ghi nhận run ID và kết quả theo từng batch.
-7. Chỉ mở consumer/producer ở đích theo thứ tự đã thống nhất; ghi target manifest và thời điểm bắt đầu xử lý.
-8. Giữ nguồn ở chế độ read-only/fenced cho tới khi đạt acceptance criteria hoặc hết cửa sổ rollback.
+1. Stop or shift producer ingress per plan; record the timestamp and final watermark.
+2. Stop consumers or wait for open transactions to finish per runbook.
+3. Capture the source manifest: event ID, ordering key, sequence, payload hash, destination, and migration-eligible state.
+4. Separate pending, delivering/in-flight, scheduled, expired, and DLQ messages. Never lump them into one number.
+5. Resolve in-flight: commit/ACK, roll back/redeliver, or explicitly log unresolved items before moving.
+6. Import/replay to the target broker; record run IDs and per-batch outcomes.
+7. Enable target consumers/producers strictly in the agreed order; capture the target manifest and processing start time.
+8. Keep the source read-only/fenced until acceptance criteria pass or the rollback window closes.
 
-Nếu không thể dừng producer/consumer, cần một giao thức dual-write/CDC hoặc capture log có sequence/watermark. Không thể tạo snapshot nhất quán chỉ bằng cách đọc queue count trong khi message liên tục được gửi, nhận và ACK.
+If producers/consumers cannot be paused, you need a dual-write/CDC protocol or sequenced capture log with watermarks. You cannot obtain a consistent snapshot merely by polling queue counts while messages are continuously sent, received, and ACKed.
 
-### 2.2. Phân biệt các tập dữ liệu
+### 2.2. Separating Message States
 
-Đối soát phải nói rõ event thuộc trạng thái nào:
+Reconciliation must clearly distinguish what state each event belongs to:
 
-| Tập | Định nghĩa | Kỳ vọng sau migration |
+| Set | Definition | Post-Migration Expectation |
 | --- | --- | --- |
-| **Committed at source** | Producer đã được broker nguồn chấp nhận theo mức bảo đảm đã chọn | Có trong manifest nguồn hoặc có bằng chứng terminal state |
-| **Pending** | Message chưa được consumer xác nhận | Thường phải chuyển/replay nếu thuộc scope |
-| **Delivering/in-flight** | Broker đã dispatch nhưng chưa nhận ACK/commit | Phải resolve hoặc ghi nhận riêng; không coi là pending thông thường |
-| **Acknowledged** | Consumer đã xác nhận | Không replay lại trừ khi business replay có chủ đích |
-| **Scheduled** | Message được lên lịch giao sau | Giữ due time/expiration semantics hoặc lập kế hoạch riêng |
-| **Expired** | Message hết hạn theo policy | Không kỳ vọng replay như message còn hiệu lực |
-| **Dead-letter/quarantine** | Message đã bị đưa sang vùng lỗi | Đối soát riêng; không tự động nhập lại luồng chính |
-| **Filtered/excluded** | Message bị loại theo migration scope đã phê duyệt | Phải có rule và count giải thích được |
+| **Committed at source** | Accepted by source broker under chosen durability guarantees | Present in source manifest or accounted for by terminal state |
+| **Pending** | Not yet acknowledged by a consumer | Normally must migrate/replay if in scope |
+| **Delivering/in-flight** | Dispatched by broker, awaiting ACK/commit | Must be resolved or tracked separately; never treated as plain pending |
+| **Acknowledged** | Confirmed by consumer | Never replay unless an intentional business replay is requested |
+| **Scheduled** | Scheduled for future delivery | Preserve due times/expiration semantics or handle separately |
+| **Expired** | Expired per policy | Not expected to replay as valid live messages |
+| **Dead-letter/quarantine** | Moved to error storage | Reconcile separately; never blindly re-inject into main stream |
+| **Filtered/excluded** | Excluded per approved migration scope | Must have documented rules and explainable counts |
 
-**Không cộng tất cả trạng thái rồi so với queue size.** Một message scheduled có thể chưa xuất hiện trong số liệu pending theo cùng cách trên mọi broker; topic có thể có nhiều bản theo subscription; in-flight có thể được tính riêng. Manifest phải quy định rõ những lớp nào nằm trong scope.
+**Never sum all states and compare against queue size.** Scheduled messages may not count toward pending identically across brokers; topics multiply copies per subscription; in-flight counts may be tracked separately. Your manifest must explicitly state which classes are in scope.
 
-### 2.3. Queue và topic có đơn vị đếm khác nhau
+### 2.3. Queues and Topics Have Different Counting Units
 
-- Với **queue**, một event được route tới queue theo semantics của destination. Nhiều competing consumers chia nhau xử lý message.
-- Với **topic**, mỗi durable subscription thường có queue/backlog riêng. Một publication có thể tạo một bản cho từng durable subscription; không thể lấy tổng queue messages ở broker A rồi so trực tiếp với số event publish ở broker B.
-- Artemis multicast address có các queues gắn với subscription; Classic durable topic subscription cũng có state riêng.
-- Non-durable subscription thường không giữ backlog khi subscriber offline; nếu migration yêu cầu không mất event khi offline, cần xác minh durable/shared subscription semantics.
+- For a **queue**, each event routes to the queue per destination semantics, and competing consumers split processing.
+- For a **topic**, each durable subscription typically holds its own queue/backlog. One publication can generate one copy per durable subscription; you cannot compare total queued messages on broker A directly against total published events on broker B.
+- Artemis multicast addresses hold per-subscription queues; Classic durable topic subscriptions also maintain independent states.
+- Non-durable subscriptions typically drop backlogs while offline; if zero loss across offline gaps is required, verify durable/shared subscription semantics.
 
-Đối với topic, manifest cần khóa định danh gồm `topic/address + subscription identity`, không chỉ tên topic. Nếu có ba durable subscribers, hãy đối soát ba luồng subscription riêng.
+For topics, manifests must key identities by `topic/address + subscription identity`, not topic name alone. With three durable subscribers, reconcile three separate subscription streams.
 
-## 3. Dùng event ID ổn định; không dựa vào JMSMessageID
+## 3. Use Stable Event IDs; Never Rely on JMSMessageID
 
-### 3.1. Các ID có mục đích khác nhau
+### 3.1. Distinct IDs Serve Distinct Purposes
 
-| Trường | Nguồn tạo | Có ổn định qua republish/migration? | Dùng để |
+| Field | Generated By | Stable Across Republish/Migration? | Used For |
 | --- | --- | --- | --- |
-| `JMSMessageID` | JMS provider/broker | **Không đảm bảo**; broker mới có thể tạo ID mới | Điều tra message instance trong một broker |
-| `JMSCorrelationID` | Ứng dụng hoặc caller | Tùy contract; thường đại diện quan hệ request/reply | Ghép các message liên quan |
-| `eventId` | Ứng dụng/producer | **Phải giữ nguyên** qua retry, replay và migration | Deduplicate và đối soát nghiệp vụ |
-| `producerId + partition + sequenceNo` | Producer | Phải ổn định theo stream | Kiểm tra gap, duplicate và ordering |
-| `payloadSha256` | Producer/canonicalizer | Chỉ ổn định nếu bytes/canonicalization giống nhau | Phát hiện payload thay đổi/hỏng |
+| `JMSMessageID` | JMS provider/broker | **Not guaranteed**; new broker may mint a new ID | Tracing a message instance within one broker |
+| `JMSCorrelationID` | Application or caller | Contract-dependent; usually links request/reply | Correlating related messages |
+| `eventId` | Application/producer | **Must remain unchanged** across retries, replays, and migration | Deduplication and business reconciliation |
+| `producerId + partition + sequenceNo` | Producer | Must remain stable within stream | Detecting gaps, duplicates, and ordering |
+| `payloadSha256` | Producer/canonicalizer | Stable only if bytes/canonicalization match | Detecting payload mutation/corruption |
 
-Một event có thể có `JMSMessageID` khác nhau ở source và target nhưng vẫn là cùng event nếu `eventId` giống nhau. Không coi khác `JMSMessageID` là message mới, và cũng không coi hai message cùng `JMSCorrelationID` là duplicate.
+An event can have different `JMSMessageID`s on source and target while remaining the exact same event if `eventId` matches. Never treat a different `JMSMessageID` as a brand-new business event, nor treat two messages sharing `JMSCorrelationID` as duplicates.
 
-### 3.2. Metadata nên gắn vào message
+### 3.2. Metadata to Attach to Messages
 
-Một event envelope nên có tối thiểu:
+A minimal event envelope should include:
 
 ```json
 {
@@ -120,20 +120,20 @@ Một event envelope nên có tối thiểu:
 }
 ```
 
-Nếu không thể thay đổi body schema, đặt metadata đối soát vào JMS properties:
+If body schemas cannot be modified, place reconciliation metadata in JMS properties:
 
-- `eventId`: stable ID duy nhất cho một business event.
-- `producerId`, `partition`, `sequenceNo`: định vị event trong stream.
-- `orderingKey`: khóa cần bảo toàn thứ tự (order ID, account ID…).
-- `eventCreatedAtEpochMs`: thời điểm producer tạo event; dùng để đo age nếu clock được đồng bộ.
-- `payloadSha256`: hash của bytes payload theo một quy tắc canonical rõ ràng.
-- `schemaVersion`: giúp xác định transform/compatibility.
+- `eventId`: unique stable ID for a business event.
+- `producerId`, `partition`, `sequenceNo`: locates the event within its stream.
+- `orderingKey`: key requiring order preservation (order ID, account ID, etc.).
+- `eventCreatedAtEpochMs`: producer creation timestamp; used to measure age if clocks are synced.
+- `payloadSha256`: hash of payload bytes under a clear canonicalization rule.
+- `schemaVersion`: identifies transforms/compatibility.
 
-Không đặt PII hoặc secret vào property chỉ để dễ đối soát; properties có thể xuất hiện trong logs, Console và metrics labels.
+Never put PII or secrets into properties merely for easier reconciliation; properties often show up in logs, consoles, and metric labels.
 
-### 3.3. Java Jakarta JMS: gửi stable identity và hash
+### 3.3. Java Jakarta JMS: Sending Stable Identity and Hash
 
-Ví dụ Java 17+, payload đã serialize thành UTF-8 bytes. Hash phải được tính trên **đúng bytes contract**; nếu JSON được serialize khác thứ tự field, hãy canonicalize trước khi hash.
+Java 17+ example with payload serialized as UTF-8 bytes. Hashes must be computed over **the exact contract bytes**; if JSON field order varies across serializers, canonicalize before hashing.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -182,31 +182,31 @@ public final class MigrationMessageMetadata {
 }
 ```
 
-Đoạn gửi không tự quyết định transaction mode. Nếu session transacted, producer phải commit; chỉ ghi manifest `source_committed` sau khi commit được xác nhận. Nếu commit timeout và outcome không rõ, đánh dấu `commit_unknown`, đối soát event ID trước khi retry.
+This send helper does not manage transaction mode itself. If the session is transacted, the producer must commit; only record `source_committed` in the manifest after commit confirmation. If commit times out with an unknown outcome, mark `commit_unknown` and reconcile `eventId` before retrying.
 
-**Không dùng timestamp làm sequence.** Nhiều producer có thể tạo cùng timestamp hoặc clock bị lệch. Sequence phải được cấp theo producer partition hoặc ordering key có cơ chế đồng bộ.
+**Never use timestamps as sequences.** Concurrent producers can emit identical timestamps, or clocks can skew. Sequences must be issued per producer partition or ordering key with proper coordination.
 
-## 4. Thiết kế manifest đối soát có thể truy vết
+## 4. Designing a Traceable Reconciliation Manifest
 
-### 4.1. Một observation cho mỗi giai đoạn
+### 4.1. One Observation per Stage
 
-Không chỉ lưu “source count = 100, target count = 100”. Hãy ghi lại event observations theo stage:
+Do not merely record "source count = 100, target count = 100". Record event observations across stages:
 
-| Stage | Ví dụ | Ý nghĩa |
+| Stage | Example | Meaning |
 | --- | --- | --- |
-| `source_pending` | Event còn ở queue nguồn tại watermark | Nằm trong scope migration |
-| `source_inflight` | Event đã dispatch nhưng chưa ACK | Cần resolve riêng |
-| `source_dlq` | Event ở DLQ nguồn | Chuyển DLQ theo kế hoạch riêng |
-| `target_imported` | Event đã được ghi ở queue đích | Xác nhận import/replay |
-| `target_delivered` | Consumer đích đã nhận | Chưa đồng nghĩa business commit |
-| `target_processed` | Business result đã commit | Terminal success theo nghiệp vụ |
-| `excluded` | Event bị loại theo rule được duyệt | Giải thích chênh lệch có chủ đích |
+| `source_pending` | Event waiting in source queue at watermark | Within migration scope |
+| `source_inflight` | Dispatched yet unACKed | Must be resolved separately |
+| `source_dlq` | Event in source DLQ | Migrated per separate DLQ plan |
+| `target_imported` | Event written to target queue | Confirms import/replay |
+| `target_delivered` | Received by target consumer | Does not yet mean business commit |
+| `target_processed` | Business result committed | Business terminal success |
+| `excluded` | Excluded per approved rule | Explains intentional differences |
 
-Một observation cần lưu `migrationRunId`, logical destination, broker side, stage, `eventId`, `producerId`, partition, ordering key, sequence, payload hash, timestamp, `JMSMessageID`, `JMSRedelivered` và delivery count nếu provider hỗ trợ.
+Each observation should capture `migrationRunId`, logical destination, broker side, stage, `eventId`, `producerId`, partition, ordering key, sequence, payload hash, timestamp, `JMSMessageID`, `JMSRedelivered`, and delivery count if provider-supported.
 
-`target_delivered` và `target_processed` phải tách riêng. Nếu consumer nhận message nhưng transaction rollback, observation delivery có thể tồn tại nhưng business result chưa được commit. Audit DB độc lập với JMS transaction cũng có thể ghi attempt dù JMS rollback; không gọi attempt đó là processed.
+Keep `target_delivered` and `target_processed` separate. If a consumer receives a message and rolls back, a delivery observation may exist even though business work never committed. An audit DB independent of the JMS transaction may log attempts despite JMS rollbacks; never label those attempts as processed.
 
-### 4.2. Schema PostgreSQL minh họa
+### 4.2. Illustrative PostgreSQL Schema
 
 ```sql
 CREATE TABLE migration_observation (
@@ -246,11 +246,11 @@ CREATE INDEX idx_migration_order
     );
 ```
 
-Bảng lưu **nhiều observations** cho một event ở các stage khác nhau và cả các delivery attempts. Không đặt unique constraint đơn giản trên `event_id`, vì điều đó sẽ xóa mất bằng chứng duplicate. Nếu cần chống ghi trùng một observation do audit retry, thêm `observation_key` idempotent riêng cho mỗi lần đo/stage/attempt.
+This table stores **multiple observations** for an event across stages and delivery attempts. Do not place a naive unique constraint on `event_id` alone, as that would discard evidence of duplicates. To guard against duplicate audit writes during audit retries, add a dedicated idempotent `observation_key` per measurement/stage/attempt.
 
-Trong hệ thống lớn, partition bảng theo `migration_run_id` hoặc thời gian, retention ngắn cho raw observations và lưu aggregate lâu hơn. Hạn chế quyền đọc vì bảng có thể chứa event IDs, correlation IDs và metadata nhạy cảm.
+In large systems, partition the table by `migration_run_id` or time, enforce shorter retention on raw observations, and retain aggregates longer. Restrict read access since the table can contain event IDs, correlation IDs, and sensitive metadata.
 
-### 4.3. Đối soát count theo stage
+### 4.3. Reconciling Counts by Stage
 
 ```sql
 SELECT
@@ -265,9 +265,9 @@ GROUP BY broker_side, stage, logical_destination
 ORDER BY logical_destination, broker_side, stage;
 ```
 
-`observation_rows` có thể lớn hơn `distinct_events` vì một event có nhiều delivery attempts hoặc observation retries. Để đếm số message instance được lưu ở queue, stage phải được ghi **một lần cho mỗi instance tại snapshot**, không phải mỗi lần consumer nhận.
+`observation_rows` may exceed `distinct_events` because an event can have multiple delivery attempts or observation retries. To count stored message instances in a queue, snapshot stages must be recorded **once per stored instance at snapshot time**, not per consumer delivery.
 
-Tạo manifest theo event ID từ source pending:
+Compute missing event IDs from source pending:
 
 ```sql
 WITH source_set AS (
@@ -293,11 +293,11 @@ SELECT event_id
 FROM target_set;
 ```
 
-Kết quả là event IDs có ở source manifest nhưng không có ở target import manifest. Chạy truy vấn ngược `target_set EXCEPT source_set` để phát hiện event ngoài scope hoặc replay trùng run.
+This returns event IDs present in the source manifest yet absent from the target import manifest. Run the reverse query `target_set EXCEPT source_set` to detect out-of-scope events or overlapping replay runs.
 
-Nếu source manifest gồm cả `source_pending` và `source_inflight`, phải resolve hai stage riêng trước khi so. Không đưa event đã acknowledged hoặc expired vào tập expected target trừ khi migration contract nói rõ phải replay chúng.
+If source manifests cover both `source_pending` and `source_inflight`, resolve those two stages separately before comparing. Never include already-acknowledged or expired events in the expected target set unless the migration contract explicitly mandates replaying them.
 
-### 4.4. Phát hiện duplicate trong target
+### 4.4. Detecting Duplicates in Target
 
 ```sql
 SELECT
@@ -313,9 +313,9 @@ HAVING COUNT(*) > 1
 ORDER BY stored_instances DESC;
 ```
 
-Đây là **duplicate message instances** tại snapshot import. Để tìm duplicate business processing, query stage `target_processed` và đảm bảo mỗi event chỉ có một business commit hợp lệ; audit attempts có thể lặp nên cần khóa idempotency ở bảng business/inbox.
+These are **duplicate message instances** at import snapshot. To find duplicate business processing, query stage `target_processed` and ensure each event produces only one valid business commit; audit attempts may repeat, requiring an idempotency key on the business/inbox table.
 
-### 4.5. Phát hiện payload mismatch
+### 4.5. Detecting Payload Mismatches
 
 ```sql
 SELECT
@@ -335,27 +335,27 @@ WHERE s.migration_run_id = 'cutover-2026-11-17'
   AND s.payload_sha256 IS DISTINCT FROM t.payload_sha256;
 ```
 
-Hash khác nhau có thể do payload bị thay đổi, encoding khác hoặc serializer không canonical. Xác minh hash được tính trên cùng representation; không “sửa” hash để làm báo cáo xanh. Nếu migration có transform schema hợp lệ, lưu `source_hash`, `target_hash`, transform version và mapping để kiểm tra theo contract thay vì đòi hash bằng nhau.
+Hash differences can result from payload mutation, encoding changes, or non-canonical serialization. Verify hashes are calculated on identical representations; never "patch" hashes just to make reports green. If migration includes an approved schema transform, record `source_hash`, `target_hash`, transform version, and mapping to validate by contract rather than demanding identical hashes.
 
-## 5. Đối soát message lặp: phân biệt ba loại duplicate
+## 5. Reconciling Duplicate Messages: Distinguishing Three Kinds of Duplicates
 
-Từ “duplicate” thường bị dùng cho ba hiện tượng khác nhau:
+The term "duplicate" often conflates three distinct phenomena:
 
-1. **Duplicate instance:** cùng `eventId` có nhiều bản được lưu ở một queue/target subscription.
-2. **Duplicate delivery:** cùng một message được giao lại nhiều lần do rollback, timeout hoặc connection loss; đây là hành vi at-least-once có thể xảy ra.
-3. **Duplicate business effect:** cùng một event làm side effect nghiệp vụ được commit nhiều lần; đây là lỗi cần ngăn bằng idempotency.
+1. **Duplicate instance:** multiple stored copies carrying the same `eventId` inside one queue/target subscription.
+2. **Duplicate delivery:** the same message redelivered multiple times due to rollbacks, timeouts, or connection drops; normal at-least-once behavior.
+3. **Duplicate business effect:** the same event causing business side effects to commit multiple times; a bug that must be blocked by idempotency.
 
-| Quan sát | Có phải lỗi migration? | Cách xử lý |
+| Observation | Migration Bug? | Remediation |
 | --- | --- | --- |
-| Một eventId, hai JMSMessageID ở target import | Có thể là duplicate instance do replay; phải kiểm tra manifest | Deduplicate theo eventId nếu contract cho phép |
-| Một JMSMessageID, JMSRedelivered=true ở lần giao sau | Thường là redelivery, không phải hai bản lưu | Kiểm tra rollback/ACK và delivery count |
-| Hai lần insert cùng eventId vào business table | Duplicate business effect | Unique constraint/inbox idempotency, đối soát side effect |
-| Cùng eventId nhưng payload hash khác | Data mismatch nghiêm trọng hoặc transform chưa được ghi nhận | Dừng replay, kiểm tra source/target bytes và schema |
-| Một event có mặt ở nhiều durable topic subscriptions | Có thể đúng semantics pub/sub | Đối soát từng subscription identity |
+| One `eventId`, two `JMSMessageID`s at target import | Possible duplicate instance from replay; check manifest | Deduplicate by `eventId` if contract allows |
+| Same `JMSMessageID`, `JMSRedelivered=true` on retry | Typically redelivery, not two stored copies | Inspect rollbacks/ACKs and delivery counts |
+| Two inserts of same `eventId` into business table | Duplicate business effect | Unique constraint/inbox idempotency, reconcile side effects |
+| Same `eventId` with differing payload hashes | Severe data mismatch or unrecorded transform | Halt replay, inspect source/target bytes and schemas |
+| Same `eventId` across multiple durable topic subscriptions | Potentially valid pub/sub semantics | Reconcile per individual subscription identity |
 
-### 5.1. Idempotency ở consumer
+### 5.1. Consumer-Side Idempotency
 
-Ví dụ schema inbox trong PostgreSQL:
+Example PostgreSQL inbox schema:
 
 ```sql
 CREATE TABLE processed_event (
@@ -365,7 +365,7 @@ CREATE TABLE processed_event (
 );
 ```
 
-Trong cùng DB transaction với business update, insert event ID trước khi áp dụng side effect:
+Inside the same DB transaction as the business update, insert `eventId` before applying side effects:
 
 ```sql
 INSERT INTO processed_event(event_id, payload_sha256)
@@ -373,50 +373,50 @@ VALUES (:event_id, :payload_sha256)
 ON CONFLICT (event_id) DO NOTHING;
 ```
 
-Ứng dụng phải kiểm tra số dòng insert:
+The application must inspect the affected row count:
 
-- Insert thành công: event mới, tiếp tục xử lý nghiệp vụ trong cùng DB transaction.
-- Conflict: event đã xử lý; so hash. Nếu hash giống, có thể bỏ qua duplicate delivery; nếu hash khác, ghi incident và không âm thầm bỏ qua.
-- Business update và inbox insert phải commit cùng DB transaction để tránh đánh dấu processed trước khi side effect hoàn tất.
+- Insert succeeded: fresh event; proceed with business updates inside the same DB transaction.
+- Conflict: event already processed; compare hashes. If hashes match, safely skip duplicate delivery; if hashes differ, raise an incident rather than silently ignoring.
+- Business updates and inbox insert must commit in the same DB transaction to avoid marking an event processed before side effects complete.
 
-Local JMS transaction và DB transaction **không tự atomic** với nhau. Nếu cần bảo đảm qua hai resource, dùng XA/JTA hoặc transactional inbox/outbox phù hợp; khi dùng inbox, consumer phải phối hợp ACK/retry sao cho message không mất nếu DB commit thành công nhưng JMS commit thất bại.
+Local JMS transactions and DB transactions are **not automatically atomic** together. Where two-resource atomicity is required, use XA/JTA or transactional inbox/outbox patterns; when using an inbox, coordinate consumer ACK/retries so messages are not lost if DB commits yet JMS commit fails.
 
-## 6. Đối soát thứ tự: chỉ kiểm tra trong phạm vi có ordering contract
+## 6. Reconciling Ordering: Verify Only Where Ordering Is Contracted
 
-### 6.1. Không mặc định có global order
+### 6.1. Do Not Assume Global Ordering
 
-Khi tăng consumer concurrency, dùng prefetch, retry message hoặc chuyển broker, thứ tự quan sát toàn queue có thể thay đổi. Nhiều producers cũng không có một total order tự nhiên.
+Increasing consumer concurrency, using prefetch, retrying messages, or switching brokers can alter queue-wide observed order. Multiple producers also lack a natural total order.
 
-Thường chỉ cần bảo toàn thứ tự theo **ordering key**:
+Usually ordering is only required per **ordering key**:
 
-- `orderId`: các event của cùng đơn hàng.
-- `accountId`: các thay đổi số dư của cùng tài khoản.
-- `aggregateId`: event stream của một aggregate.
-- `partition`: một shard/partition được producer tuần tự hóa.
+- `orderId`: events belonging to the same order.
+- `accountId`: balance changes on the same account.
+- `aggregateId`: an aggregate's event stream.
+- `partition`: a producer-serialized shard/partition.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```text
 order-100:  sequence 1 -> 2 -> 3 -> 4
 order-200:  sequence 1 -> 2 -> 3
 
-Interleaving giữa hai order không quan trọng:
+Interleaving across orders does not matter:
 order-100/1, order-200/1, order-200/2,
 order-100/2, order-100/3, order-200/3, order-100/4
 ```
 
-Ví dụ lỗi nếu contract yêu cầu order theo `orderId`:
+Violation example if the contract requires per-`orderId` order:
 
 ```text
 order-100: 1 -> 3 -> 2 -> 4
                  ^ inversion
 ```
 
-Dùng `sequenceNo` producer cấp cho cùng ordering key; không dùng `JMSMessageID` hoặc timestamp để suy thứ tự.
+Use producer-issued `sequenceNo` for the same ordering key; never rely on `JMSMessageID` or timestamps to infer ordering.
 
-### 6.2. Query phát hiện inversion
+### 6.2. Queries to Detect Inversions
 
-Nếu audit table ghi mỗi lần business processing thành công:
+If an audit table logs every successful business processing step:
 
 ```sql
 WITH ordered_events AS (
@@ -446,7 +446,7 @@ WHERE sequence_no < previous_sequence
 ORDER BY logical_destination, ordering_key, processed_at;
 ```
 
-Query phát hiện gap (chỉ dùng khi sequence được cam kết liên tục cho từng partition/key và không có filter hợp lệ):
+Gap detection query (valid only when sequences are strictly contiguous per partition/key without valid filtering):
 
 ```sql
 WITH ordered_events AS (
@@ -470,33 +470,33 @@ WHERE previous_sequence IS NOT NULL
   AND sequence_no > previous_sequence + 1;
 ```
 
-Nếu event bị filter, expired hoặc chưa tới consumer, gap chưa chắc là mất message. So với source manifest/watermark trước khi kết luận. Với nhiều producers cùng ghi một ordering key, cần một sequencer/partition owner; sequence riêng từng producer không tạo total order chung.
+If events were filtered, expired, or haven't reached consumers yet, a gap does not necessarily mean lost data. Check against source manifests/watermarks before concluding. When multiple producers emit for the same ordering key, you need a shared sequencer/partition owner; per-producer sequences do not create a total order across producers.
 
-### 6.3. Kiểm tra sequence sau cutover
+### 6.3. Post-Cutover Sequence Checks
 
-Với mỗi ordering key/partition, tạo bảng kết quả:
+For each ordering key/partition, produce a summary table:
 
-| Key | Source last sequence | Target max sequence | Missing sequence | Inversion | Kết luận |
+| Key | Source Last Sequence | Target Max Sequence | Missing Sequence | Inversion | Conclusion |
 | --- | ---: | ---: | --- | --- | --- |
-| order-100 | 120 | 120 | Không | Không | PASS |
-| order-200 | 88 | 88 | 86 | Không | Điều tra gap |
-| account-9 | 501 | 501 | Không | Có 500 trước 499 | Điều tra inversion |
+| `order-100` | 120 | 120 | None | None | PASS |
+| `order-200` | 88 | 88 | 86 | None | Investigate gap |
+| `account-9` | 501 | 501 | None | 500 before 499 | Investigate inversion |
 
-Không yêu cầu thứ tự toàn cục giữa các keys nếu business contract không yêu cầu. Nếu nghiệp vụ cần total order, phải giữ một consumer/partition serialization strategy tương ứng; tăng consumer không thể tự tạo ra global ordering.
+Never demand global order across keys if business contracts do not require it. If total order is truly required, maintain an appropriate single-consumer/partition serialization strategy; scaling consumers cannot preserve global ordering.
 
-## 7. Đo độ trễ sau migration
+## 7. Measuring Post-Migration Latency
 
-### 7.1. Tách latency thành các đoạn
+### 7.1. Breaking Latency into Segments
 
-Không chỉ đo “message timestamp đến bây giờ”. Dùng các mốc:
+Do not just measure "message timestamp to now". Track these timestamps:
 
-- `eventCreatedAt`: producer tạo business event.
-- `sourceAcceptedAt` (nếu capture được): source broker xác nhận nhận message.
-- `targetImportedAt`: event đã được ghi vào target.
-- `consumerReceivedAt`: consumer đích nhận message.
-- `businessCommittedAt`: business side effect đã commit.
+- `eventCreatedAt`: producer created the business event.
+- `sourceAcceptedAt` (if captured): source broker confirmed message receipt.
+- `targetImportedAt`: event written to target.
+- `consumerReceivedAt`: target consumer received the message.
+- `businessCommittedAt`: business side effects committed.
 
-Từ đó có thể tính:
+From these, compute:
 
 ```text
 migration_gap = targetImportedAt - sourceAcceptedAt
@@ -505,34 +505,34 @@ handler_time  = businessCommittedAt - consumerReceivedAt
 end_to_end    = businessCommittedAt - eventCreatedAt
 ```
 
-Các mốc phải dùng clock đồng bộ (NTP/PTP) hoặc một timebase đáng tin cậy. Nếu source/target host lệch clock, latency có thể âm hoặc sai; không “clamp về 0” rồi coi số liệu đúng. Với handler duration trong cùng process, dùng `System.nanoTime()`.
+Timestamps must rely on synchronized clocks (NTP/PTP) or a reliable timebase. Clock skew between source/target hosts can produce negative or distorted latencies; never "clamp to 0" and call the metrics valid. For handler duration inside a single process, use `System.nanoTime()`.
 
-### 7.2. Broker timestamp không phải business event time
+### 7.2. Broker Timestamps Are Not Business Event Times
 
-`JMSTimestamp` do provider đặt khi message được gửi theo cấu hình delivery timestamp. Khi replay sang broker mới, timestamp broker có thể thay đổi. Vì thế:
+`JMSTimestamp` is set by the provider upon send per delivery timestamp settings. When replayed to a new broker, broker timestamps can change. Therefore:
 
-- Giữ `eventCreatedAt` do producer tạo trong custom property/body.
-- Lưu `sourceAcceptedAt` và `targetImportedAt` vào audit ngoài message nếu cần so sánh migration gap.
-- Không ghi đè `eventCreatedAt` bằng thời điểm replay.
-- Ghi `replayAt`/`migrationRunId` thành metadata riêng để phân biệt tuổi business event và tuổi bản replay.
+- Preserve producer-created `eventCreatedAt` inside a custom property/body.
+- Store `sourceAcceptedAt` and `targetImportedAt` in external audits if measuring migration gaps.
+- Never overwrite `eventCreatedAt` with replay timestamps.
+- Record `replayAt`/`migrationRunId` separately to distinguish original business event age from replay age.
 
-### 7.3. Percentiles và baseline
+### 7.3. Percentiles and Baselines
 
-Đo ít nhất:
+Measure at minimum:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| End-to-end p50/p95/p99 | Thời gian từ event creation đến business commit |
-| Queue wait p50/p95/p99 | Thời gian target import đến consumer receive |
-| Handler duration p50/p95/p99 | Thời gian consumer xử lý |
-| Oldest message age | Tuổi message chưa xử lý lâu nhất |
-| Migration gap | Thời gian từ source acceptance tới target import |
-| ACK/commit rate | Số message hoàn tất mỗi giây |
-| Redelivery rate | Tỷ lệ delivery attempts không phải lần đầu |
+| End-to-end p50/p95/p99 | Time from event creation to business commit |
+| Queue wait p50/p95/p99 | Time from target import to consumer receive |
+| Handler duration p50/p95/p99 | Consumer processing duration |
+| Oldest message age | Age of the oldest unprocessed message |
+| Migration gap | Time from source acceptance to target import |
+| ACK/commit rate | Completed messages per second |
+| Redelivery rate | Fraction of non-initial delivery attempts |
 
-Không chỉ dùng average; p99 có thể xấu dù average tốt. So sánh với baseline trước migration ở cùng workload, payload size, consumer concurrency, persistence và downstream capacity.
+Never rely solely on averages; p99 can degrade severely even while averages look fine. Compare against pre-migration baselines under equal workloads, payload sizes, consumer concurrency, persistence, and downstream capacity.
 
-Query PostgreSQL tính p95/p99 end-to-end:
+PostgreSQL query for end-to-end p50/p95/p99:
 
 ```sql
 SELECT
@@ -553,11 +553,11 @@ WHERE migration_run_id = 'cutover-2026-11-17'
   AND processed_at IS NOT NULL;
 ```
 
-Loại bỏ các bản ghi thiếu timestamp, kiểm tra clock skew và chỉ so sánh cùng cohort. Một batch replay cũ có thể có end-to-end age lớn dù queue wait trên broker mới rất thấp; báo cáo riêng hai chỉ số này.
+Exclude records missing timestamps, inspect for clock skew, and compare strictly within matching cohorts. An older replayed batch will naturally show high end-to-end age even when target broker queue wait is tiny; report these two metrics separately.
 
-## 8. Java consumer: ghi nhận delivery và business completion đúng nghĩa
+## 8. Java Consumer: Accurately Recording Delivery and Business Completion
 
-Ví dụ sau minh họa cách đọc metadata và đo handler duration. Phần `businessStore.processIdempotently(...)` đại diện một transaction DB có inbox/idempotency; chỉ ghi `target_processed` sau khi business transaction commit.
+The example below illustrates reading metadata and timing handler duration. `businessStore.processIdempotently(...)` represents an inbox/idempotent DB transaction; only record `target_processed` after the business transaction commits.
 
 ```java
 import java.time.Instant;
@@ -599,17 +599,17 @@ public final class ReconciliationListener implements MessageListener {
             boolean redelivered = message.getJMSRedelivered();
             int deliveryCount = message.propertyExists("JMSXDeliveryCount")
                     ? message.getIntProperty("JMSXDeliveryCount")
-                    : -1; // Không suy ra số lần giao chỉ từ cờ redelivered.
+                    : -1; // Never infer delivery count solely from redelivered flag.
 
             Instant receivedAt = Instant.now();
 
-            // Ghi attempt riêng; attempt có thể lặp nếu JMS rollback.
+            // Record attempt separately; attempts can repeat on JMS rollback.
             auditStore.recordDeliveryAttempt(
                     eventId, producerId, orderingKey, sequenceNo,
                     payloadHash, message.getJMSMessageID(),
                     redelivered, deliveryCount, receivedAt);
 
-            // Phải idempotent theo eventId. Method trả về sau DB commit.
+            // Must be idempotent by eventId. Method returns after DB commit.
             businessStore.processIdempotently(
                     eventId, payloadHash, message);
 
@@ -621,122 +621,122 @@ public final class ReconciliationListener implements MessageListener {
             throw new IllegalStateException(
                     "Cannot read JMS metadata", exception);
         } catch (RuntimeException exception) {
-            // Với transacted listener container, exception thoát ra
-            // để container rollback theo cấu hình.
+            // With a transacted listener container, let exception propagate
+            // so the container rolls back per configuration.
             throw exception;
         }
     }
 }
 ```
 
-Đây là listener minh họa cho Spring/JMS container có transaction. Với `AUTO_ACKNOWLEDGE`, exception và redelivery semantics phụ thuộc provider; muốn ACK sau xử lý, cấu hình transacted session/container và kiểm tra rollback behavior.
+This listener illustrates a transacted Spring/JMS container pattern. With `AUTO_ACKNOWLEDGE`, exception and redelivery semantics vary by provider; to ACK strictly after processing, configure a transacted session/container and verify rollback behavior.
 
-`AuditStore` nên ghi attempts tách khỏi business completion. Nếu audit store commit độc lập rồi JMS transaction rollback, cùng event có thể có nhiều attempt rows — điều đó đúng. Nhưng không được ghi business completion trước khi business DB transaction thật sự commit.
+`AuditStore` should record attempts outside the business completion transaction. If the audit store commits independently and the JMS transaction rolls back, an event can legitimately accumulate multiple attempt rows. However, never record business completion prior to the actual business DB transaction commit.
 
-**Lưu ý transaction boundary:** local JMS transaction và DB transaction riêng không tự atomic. Nếu businessStore dùng DB và listener dùng local JMS transaction, failure giữa DB commit và JMS commit có thể tạo redelivery; inbox unique key xử lý duplicate. Nếu cần atomic đa resource, thiết kế XA/JTA và test recovery hoặc dùng outbox/inbox.
+**Transaction boundary note:** local JMS transactions and separate DB transactions are not atomic together. If `businessStore` uses a DB and the listener uses a local JMS transaction, a crash between DB commit and JMS commit causes redelivery; the unique inbox key prevents duplicate work. For true cross-resource atomicity, design XA/JTA with tested recovery or use outbox/inbox patterns.
 
-## 9. Phân biệt metrics broker giữa Classic và Artemis
+## 9. Distinguishing Broker Metrics Between Classic and Artemis
 
-Không map tên counter một-một rồi coi chúng có cùng semantics.
+Do not map counter names 1:1 assuming identical semantics.
 
-| Mục tiêu | ActiveMQ Classic | ActiveMQ Artemis |
+| Goal | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| Message còn chờ trong queue | `QueueSize` | `MessageCount` |
-| Message đã dispatch nhưng chưa ACK | `InFlightCount` | `DeliveringCount` |
-| Consumer hiện tại | `ConsumerCount` | `ConsumerCount` |
-| Message được thêm | `EnqueueCount` | `MessagesAdded` |
-| Message được xác nhận | `DequeueCount` | `MessagesAcknowledged` |
-| Quan sát payload | JMX QueueView/browser hoặc JMS QueueBrowser | Console/Jolokia/QueueControl browse hoặc JMS QueueBrowser |
+| Messages waiting in queue | `QueueSize` | `MessageCount` |
+| Dispatched yet unACKed messages | `InFlightCount` | `DeliveringCount` |
+| Active consumers | `ConsumerCount` | `ConsumerCount` |
+| Messages added | `EnqueueCount` | `MessagesAdded` |
+| Messages acknowledged | `DequeueCount` | `MessagesAcknowledged` |
+| Inspecting payloads | JMX QueueView/browser or JMS `QueueBrowser` | Console/Jolokia/`QueueControl` browse or JMS `QueueBrowser` |
 
-Các counter là tín hiệu điều tra, không thay manifest event. `QueueSize` và `MessageCount` có thể không bao gồm cùng trạng thái scheduled/paged/in-flight theo cách giống nhau. Queue name cũng có thể đổi khi chuyển từ Classic destination sang Artemis address + queue.
+Broker counters are diagnostic signals, not substitutes for event manifests. `QueueSize` and `MessageCount` may account differently for scheduled, paged, or in-flight states. Queue names may also change when moving from Classic destinations to Artemis addresses + queues.
 
-Với **topic**, đo riêng từng durable subscription/queue. Đừng so một topic publication count với tổng số messages trong nhiều subscription queues mà không nhân theo fan-out semantics.
+For **topics**, measure each durable subscription/queue individually. Never compare a single topic publish count to the sum across multiple subscription queues without accounting for fan-out multipliers.
 
-## 10. Tiêu chí chấp nhận sau migration
+## 10. Post-Migration Acceptance Criteria
 
-Acceptance criteria phải được owner nghiệp vụ và vận hành chốt trước cutover. Mẫu dưới đây là cấu trúc, không phải SLA áp dụng cho mọi hệ thống:
+Acceptance criteria must be locked by business and operations owners before cutover. The template below shows structure, not universal SLAs:
 
-| Kiểm tra | Mẫu điều kiện PASS | Nếu FAIL |
+| Check | Sample PASS Condition | On FAIL |
 | --- | --- | --- |
-| Event coverage | Mọi event trong source manifest thuộc scope có target observation hoặc terminal state được giải thích | Dừng mở rộng traffic; tìm event IDs thiếu |
-| Unexpected target events | Không có event ngoài scope, trừ producer đã được mở theo watermark mới | Kiểm tra dual-write, replay overlap, wrong destination |
-| Duplicate stored instances | Không có duplicate ngoài danh sách replay/at-least-once được duyệt | Dừng replay; deduplicate bằng event ID |
-| Business duplicate effects | Unique inbox/business key ngăn side effect lặp | Đối soát và xử lý dữ liệu nghiệp vụ |
-| Payload integrity | Hash khớp, hoặc transform version/mapping được phê duyệt | Dừng consumer với event mismatch |
-| Ordering | Không gap/inversion trong phạm vi ordering contract | Kiểm tra partitioning, message groups, consumer concurrency |
-| Latency | p95/p99 trong ngưỡng SLO đã thống nhất sau warm-up | Giảm ingress, tăng capacity đúng bottleneck |
-| DLQ/expiry | Số lượng và nguyên nhân được giải thích, không có spike ngoài dự kiến | Kiểm tra redelivery policy/schema/consumer |
-| Recovery | Reconnect/restart không làm mất event hoặc tạo business effect trùng | Giữ nguồn fenced, rollback hoặc chạy reconciliation bổ sung |
+| Event coverage | Every in-scope event in source manifest has a target observation or explained terminal state | Halt traffic expansion; locate missing event IDs |
+| Unexpected target events | Zero out-of-scope events except newly opened producer writes past watermark | Check for dual-write, replay overlap, wrong destinations |
+| Duplicate stored instances | Zero duplicates beyond approved replay/at-least-once tolerances | Halt replay; deduplicate by event ID |
+| Business duplicate effects | Unique inbox/business keys prevented repeated side effects | Reconcile and remediate business data |
+| Payload integrity | Hashes match, or transform versions/mappings are approved | Stop consumers on mismatched events |
+| Ordering | Zero gaps/inversions within contracted ordering scopes | Inspect partitioning, message groups, consumer concurrency |
+| Latency | p95/p99 within agreed SLOs post warm-up | Throttle ingress, scale bottlenecked capacity |
+| DLQ/expiry | Counts and causes explained, no unexpected spikes | Inspect redelivery policies/schemas/consumers |
+| Recovery | Reconnects/restarts drop zero events and cause zero duplicate business effects | Keep source fenced, roll back, or run targeted reconciliation |
 
-Không yêu cầu duplicate delivery bằng 0 trong hệ thống at-least-once nếu có rollback/reconnect hợp lệ. Mục tiêu quan trọng là **không có duplicate business effect** và mọi duplicate instance được nhận diện/giải thích.
+Do not demand zero duplicate deliveries in an at-least-once system across valid rollbacks/reconnects. The critical goal is **zero duplicate business effects** and full accounting of any duplicate instances.
 
-### 10.1. Ngưỡng theo giai đoạn
+### 10.1. Phased Gates
 
-Có thể chia acceptance thành:
+Acceptance can be staged into gates:
 
-- **Gate 1 — Import:** source manifest khớp target imported; payload hash hợp lệ; không có unexplained missing IDs.
-- **Gate 2 — Canary processing:** một nhóm event xử lý thành công; ordering theo key và idempotency đạt.
-- **Gate 3 — Traffic ramp:** tăng tỷ lệ traffic theo bước; theo dõi ACK rate, queue age, p95/p99 và DLQ.
-- **Gate 4 — Source retirement:** chỉ bỏ source sau khi backlog/in-flight đã resolve, audit complete và rollback window kết thúc.
+- **Gate 1 — Import:** source manifest matches target imported; payload hashes valid; zero unexplained missing IDs.
+- **Gate 2 — Canary processing:** small batch processes cleanly; per-key ordering and idempotency pass.
+- **Gate 3 — Traffic ramp:** ramp traffic in steps; monitor ACK rates, queue age, p95/p99, and DLQs.
+- **Gate 4 — Source retirement:** retire source only after backlogs/in-flight resolve, audit completes, and rollback window closes.
 
-Nếu Gate 1 chưa đạt, không mở consumer đích cho toàn bộ traffic. Nếu Gate 2/3 phát hiện duplicate hoặc order violation, giảm/đóng traffic và giữ source ở trạng thái có thể đối soát.
+If Gate 1 fails, never open target consumers to full traffic. If Gate 2/3 detects duplicates or ordering violations, throttle/close traffic and keep the source reconcilable.
 
-## 11. Runbook đối soát theo thứ tự
+## 11. Step-by-Step Reconciliation Runbook
 
-1. **Chốt scope:** broker/source/target, destination mapping, durable subscriptions, message classes và migration run ID.
-2. **Chốt watermark:** per producer/partition; ghi source committed, pending, in-flight, DLQ, scheduled, expired.
-3. **Tạo source manifest:** event ID, sequence, ordering key, payload hash và original destination.
-4. **Chuyển dữ liệu:** ghi batch ID, source count, target accepted count, retry/exception và checkpoint.
-5. **Tạo target manifest:** cùng schema observation và stage `target_imported`.
-6. **So set difference:** source minus target tìm missing; target minus source tìm unexpected.
-7. **So duplicate:** duplicate instances ở target; duplicate deliveries; business duplicate effects.
-8. **So payload:** hash hoặc transform mapping cho từng event ID.
-9. **So order:** sequence gaps/inversions theo ordering key/partition.
-10. **So latency:** migration gap, queue wait, handler time, end-to-end p50/p95/p99.
-11. **Chạy canary và traffic ramp:** theo acceptance gates; dừng ngay nếu unexplained loss, payload mismatch hoặc business duplicate.
-12. **Lưu bằng chứng:** query results, manifests, dashboards, change ticket, operator, thời gian và quyết định.
-13. **Retire source:** sau khi business owner xác nhận và rollback window đóng.
+1. **Lock scope:** source/target brokers, destination mappings, durable subscriptions, message classes, and migration run ID.
+2. **Lock watermarks:** per producer/partition; capture source committed, pending, in-flight, DLQ, scheduled, and expired.
+3. **Build source manifest:** event ID, sequence, ordering key, payload hash, and original destination.
+4. **Transfer data:** log batch IDs, source counts, target accepted counts, retries/exceptions, and checkpoints.
+5. **Build target manifest:** same observation schema at stage `target_imported`.
+6. **Compute set differences:** source minus target for missing; target minus source for unexpected.
+7. **Check duplicates:** target duplicate instances; duplicate deliveries; business duplicate effects.
+8. **Check payloads:** hashes or approved transform mappings per event ID.
+9. **Check order:** sequence gaps/inversions per ordering key/partition.
+10. **Check latency:** migration gap, queue wait, handler time, end-to-end p50/p95/p99.
+11. **Run canary and traffic ramp:** enforce acceptance gates; halt immediately on unexplained loss, payload mismatch, or business duplicates.
+12. **Archive evidence:** query results, manifests, dashboards, change tickets, operators, timestamps, and decisions.
+13. **Retire source:** after business owner sign-off and rollback window closure.
 
-## 12. Các sai lầm khiến báo cáo migration sai
+## 12. Mistakes That Skew Migration Reports
 
-- **Chỉ so queue size:** hai queue cùng count nhưng khác event IDs.
-- **Dùng JMSMessageID làm primary key:** broker mới có thể cấp ID mới khi republish.
-- **Coi mọi redelivery là duplicate message:** redelivery là một delivery attempt khác của cùng message.
-- **Coi duplicate instance là duplicate business effect:** consumer idempotent có thể ngăn side effect lặp.
-- **So global order:** nhiều producers/consumers không có global order contract.
-- **Dùng timestamp làm sequence:** clock skew và concurrent producers làm thứ tự sai.
-- **Bỏ qua durable topic subscriptions:** fan-out khiến số message theo queue khác số publication.
-- **Gộp in-flight vào pending:** không biết event đã được giao cho consumer hay chưa.
-- **Đếm ACK như business completion:** ACK có thể xảy ra trước DB commit nếu transaction boundary sai.
-- **Đo latency bằng JMSTimestamp sau replay:** broker timestamp có thể được tạo lại.
-- **Tính average thay p95/p99:** tail latency bị che khuất.
-- **Mở source và target consumers đồng thời không idempotency:** duplicate processing khi overlap.
-- **Xóa source ngay khi target count khớp:** chưa có bằng chứng event-level và rollback window.
+- **Comparing queue sizes only:** two queues with equal counts can hold completely different event IDs.
+- **Using `JMSMessageID` as primary key:** new brokers can mint new IDs on republish.
+- **Treating every redelivery as a duplicate message:** redelivery is another delivery attempt of the same message.
+- **Confusing duplicate instances with duplicate business effects:** idempotent consumers prevent repeated side effects.
+- **Checking global order:** multiple producers/consumers have no global order contract.
+- **Using timestamps as sequences:** clock skew and concurrent producers corrupt order.
+- **Ignoring durable topic subscriptions:** fan-out makes queue counts differ from publish counts.
+- **Lumping in-flight into pending:** hides whether events were already handed to consumers.
+- **Counting ACKs as business completions:** ACKs can fire before DB commits if transaction boundaries are wrong.
+- **Measuring latency via `JMSTimestamp` after replay:** broker timestamps may reset on replay.
+- **Tracking averages instead of p95/p99:** hides tail latency degradation.
+- **Running source and target consumers concurrently without idempotency:** causes duplicate processing during overlaps.
+- **Deleting source as soon as target counts match:** lacks event-level proof and violates the rollback window.
 
-## 13. Checklist hoàn tất đối soát
+## 13. Reconciliation Completion Checklist
 
-- [ ] Đã xác định destination mapping và từng durable topic subscription.
-- [ ] Có migration run ID và watermark per producer/partition.
-- [ ] Source manifest phân biệt pending, in-flight, acknowledged, scheduled, expired và DLQ.
-- [ ] Mỗi business event có stable `eventId`; không phụ thuộc `JMSMessageID`.
-- [ ] Producer/consumer observations có sequence, ordering key và payload hash.
-- [ ] Source minus target và target minus source đã được truy vấn.
-- [ ] Duplicate instance, duplicate delivery và duplicate business effect được báo riêng.
-- [ ] Payload mismatch đã được điều tra hoặc có transform mapping được duyệt.
-- [ ] Ordering được kiểm tra theo key/partition, không áp global order vô căn cứ.
-- [ ] p50/p95/p99 latency tách migration gap, queue wait và handler time.
-- [ ] Clock sync và timestamp source/target đã được kiểm tra.
-- [ ] DLQ, expiry, scheduled và non-durable topic behavior đã được đối soát.
-- [ ] Canary processing và traffic ramp đạt acceptance gates.
-- [ ] Business owner ký xác nhận trước khi retire source.
-- [ ] Evidence, audit và rollback window được lưu theo retention policy.
+- [ ] Destination mappings and individual durable topic subscriptions defined.
+- [ ] Migration run ID and per-producer/partition watermarks established.
+- [ ] Source manifest separates pending, in-flight, acknowledged, scheduled, expired, and DLQ.
+- [ ] Every business event carries a stable `eventId`, independent of `JMSMessageID`.
+- [ ] Producer/consumer observations capture sequence, ordering key, and payload hash.
+- [ ] Source minus target and target minus source queries executed.
+- [ ] Duplicate instances, duplicate deliveries, and duplicate business effects reported separately.
+- [ ] Payload mismatches investigated or covered by approved transform mappings.
+- [ ] Ordering verified per key/partition without imposing unfounded global ordering.
+- [ ] p50/p95/p99 latency broken into migration gap, queue wait, and handler time.
+- [ ] Clock synchronization and source/target timestamps verified.
+- [ ] DLQ, expiry, scheduled, and non-durable topic behaviors reconciled.
+- [ ] Canary processing and traffic ramp pass acceptance gates.
+- [ ] Business owner signed off before retiring source.
+- [ ] Evidence, audits, and rollback window records retained per policy.
 
-## Tài liệu tham khảo
+## References
 
-1. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): message headers/properties, delivery, acknowledgment và durable subscriptions.
-2. [Jakarta Messaging API — Message](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message): `JMSMessageID`, `JMSCorrelationID`, `JMSTimestamp`, `JMSRedelivered` và properties.
-3. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): destination statistics và queue management.
-4. [ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): QueueControl và address/queue metrics.
-5. [ActiveMQ Artemis — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): broker, address, queue và runtime metrics.
-6. [ActiveMQ Artemis — Clustering](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): routing, redistribution và topology behavior.
-7. [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): COUNT(DISTINCT ...) và percentile_cont.
+1. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): message headers/properties, delivery, acknowledgment, and durable subscriptions.
+2. [Jakarta Messaging API — Message](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message): `JMSMessageID`, `JMSCorrelationID`, `JMSTimestamp`, `JMSRedelivered`, and properties.
+3. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): destination statistics and queue management.
+4. [ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): `QueueControl` and address/queue metrics.
+5. [ActiveMQ Artemis — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): broker, address, queue, and runtime metrics.
+6. [ActiveMQ Artemis — Clustering](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): routing, redistribution, and topology behavior.
+7. [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): `COUNT(DISTINCT ...)` and `percentile_cont`.

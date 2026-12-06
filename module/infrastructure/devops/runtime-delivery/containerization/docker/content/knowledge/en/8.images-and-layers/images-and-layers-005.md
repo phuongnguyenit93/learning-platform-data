@@ -1,76 +1,76 @@
-# Đọc lịch sử lớp bằng `docker history`
+# Reading Layer History with `docker history`
 
-## 1. Vì sao cần đọc lịch sử của Docker image?
+## 1. Why Read the History of a Docker Image?
 
-Một Docker image không chỉ là thư mục chứa chương trình. Image còn chứa các **lớp filesystem** và **metadata** mô tả cách chạy ứng dụng: chương trình mặc định, biến môi trường, thư mục làm việc, người dùng và những thông tin cấu hình khác. Khi build image từ Dockerfile, builder ghi lại một phần lịch sử các thao tác đã tạo nên image.
+A Docker image is not just a directory containing a program. An image also contains **filesystem layers** and **metadata** describing how to run the application: default program, environment variables, working directory, user, and other configuration details. When building an image from a Dockerfile, the builder records part of the history of operations that produced the image.
 
-Lệnh **`docker history`** giúp đọc lịch sử này để trả lời những câu hỏi thực tế:
+The **`docker history`** command reads this history to answer practical questions:
 
-- Image được tạo từ những bước nào và bước nào thêm nhiều dữ liệu?
-- Có lệnh `RUN` nào tạo file rồi bị xóa ở bước sau, khiến image vẫn giữ dung lượng không cần thiết?
-- Image có các bản ghi cấu hình như `ENV`, `CMD` hay `ENTRYPOINT` không?
-- Bản image hiện tại có những dấu vết build nào cần kiểm tra khi debug hoặc rà soát bảo mật?
-- Vì sao số dòng trong history không bằng số filesystem layer mà image thực sự chứa?
+- What steps created the image, and which step added significant data?
+- Did a `RUN` command create a file that was deleted in a later step, leaving the image holding unnecessary size?
+- Does the image have configuration records such as `ENV`, `CMD`, or `ENTRYPOINT`?
+- What build traces does the current image have that need checking during debugging or security review?
+- Why does the number of rows in history not equal the number of filesystem layers the image actually contains?
 
-Đây là một kỹ năng nền tảng khi tối ưu Dockerfile, phân tích BuildKit, đánh giá image trước khi push lên registry và điều tra lỗi vận hành. Tuy nhiên, **`docker history` không phải nhật ký build đầy đủ, không cho biết mọi file trong layer và không thay thế công cụ quét bảo mật**.
+This is a foundational skill for optimizing Dockerfiles, analyzing BuildKit builds, evaluating images before pushing to a registry, and investigating operational issues. However, **`docker history` is not a complete build log, does not reveal every file inside a layer, and does not replace security scanning tools**.
 
 ```mermaid
 flowchart TD
-    A["Dockerfile + build context"] --> B["Docker builder (thường là BuildKit)"]
-    B --> C["Image: cấu hình + filesystem layers"]
+    A["Dockerfile + build context"] --> B["Docker builder (usually BuildKit)"]
+    B --> C["Image: config + filesystem layers"]
     C --> D["docker history IMAGE"]
     C --> E["docker image inspect IMAGE"]
     C --> F["docker run IMAGE"]
-    D --> G["Lịch sử các bước / created by / size"]
-    E --> H["Metadata, RootFS diff IDs, cấu hình"]
-    F --> I["Container có tiến trình và writable layer"]
+    D --> G["Step history / created by / size"]
+    E --> H["Metadata, RootFS diff IDs, config"]
+    F --> I["Container with processes and writable layer"]
 ```
 
-## 2. Phân biệt bản ghi lịch sử và filesystem layer
+## 2. Distinguishing History Entries from Filesystem Layers
 
-Trước khi đọc kết quả, cần hiểu hai khái niệm có liên quan nhưng không đồng nhất.
+Before reading the output, you must understand two related but distinct concepts.
 
-**Filesystem layer** là một tập thay đổi filesystem của image: tệp được thêm, thay thế hoặc đánh dấu xóa so với các lớp trước. Các lớp thường được sử dụng theo mô hình chỉ đọc khi tạo container. Container có thể có thêm một lớp ghi riêng; lớp ghi này **không trở thành lịch sử của image gốc**.
+A **filesystem layer** is a set of filesystem changes in an image: files added, replaced, or marked deleted relative to earlier layers. Layers are typically used read-only when creating containers. A container may also have its own writable layer; this writable layer **does not become part of the original image's history**.
 
-**History entry** là một bản ghi về thao tác hoặc chỉ thị khi tạo image. Một số chỉ thị làm thay đổi filesystem; một số chỉ ghi metadata. Ví dụ:
+A **history entry** is a record of an operation or instruction during image creation. Some instructions modify the filesystem; others only record metadata. For example:
 
-| Chỉ thị Dockerfile | Tác động điển hình | Có thể xuất hiện trong history? |
+| Dockerfile Instruction | Typical Impact | Can Appear in History? |
 |---|---|---|
-| `RUN apk add ...` | Cài package, thay đổi filesystem | Có, thường tạo filesystem layer có dữ liệu |
-| `COPY app /app` | Thêm tệp vào image | Có, thường tạo filesystem layer |
-| `ENV APP_MODE=prod` | Thay đổi cấu hình môi trường mặc định | Có, thường có `SIZE=0B` |
-| `CMD ["app"]` | Thay đổi lệnh mặc định | Có, thường có `SIZE=0B` |
-| `ENTRYPOINT ["app"]` | Thay đổi executable khởi động mặc định | Có, thường có `SIZE=0B` |
-| `WORKDIR /app` | Thiết lập thư mục làm việc; có thể cần tạo thư mục | Có; kích thước phụ thuộc hiệu ứng filesystem |
+| `RUN apk add ...` | Installs packages, changes filesystem | Yes, usually creates a filesystem layer with data |
+| `COPY app /app` | Adds files to image | Yes, usually creates a filesystem layer |
+| `ENV APP_MODE=prod` | Changes default environment config | Yes, usually shows `SIZE=0B` |
+| `CMD ["app"]` | Changes default command | Yes, usually shows `SIZE=0B` |
+| `ENTRYPOINT ["app"]` | Changes default startup executable | Yes, usually shows `SIZE=0B` |
+| `WORKDIR /app` | Sets working directory; may need to create directory | Yes; size depends on filesystem effect |
 
-**Không áp dụng quy tắc “mỗi dòng Dockerfile = một filesystem layer có dữ liệu”.** BuildKit, Dockerfile frontend, cách xuất image và nội dung từng bước có thể khiến nhiều history entry có kích thước bằng 0 hoặc không tương ứng với một filesystem diff độc lập. Một `RUN` cũng có thể báo kích thước rất nhỏ nếu cuối bước không để lại thay đổi đáng kể.
+**Do not apply a rule of "one Dockerfile line = one data-bearing filesystem layer."** BuildKit, Dockerfile frontends, image export methods, and step contents can cause many history entries to report size 0 or not correspond to an independent filesystem diff. A `RUN` step can also report a tiny size if the end of the step leaves no significant changes.
 
-Lịch sử image OCI/Docker còn có thể chứa các bản ghi từ **base image**. Vì thế khi xem history của image ứng dụng, ta sẽ gặp các bước xây dựng image nền mà mình không viết trong Dockerfile hiện tại.
+OCI/Docker image history can also include records from the **base image**. Therefore, when viewing an application image's history, you will see base-image build steps that you did not write in your current Dockerfile.
 
-## 3. Cú pháp và các tùy chọn quan trọng
+## 3. Syntax and Important Options
 
 ```text
 docker history [OPTIONS] IMAGE
 ```
 
-Lệnh đầy đủ thường gặp:
+Common full commands:
 
 ```bash
 docker history alpine:3.20
 docker image history alpine:3.20
 ```
 
-`docker image history` là cách gọi qua nhóm lệnh quản lý image. `IMAGE` có thể là tên/tag, image ID hoặc tham chiếu image phù hợp mà daemon Docker hiện tại nhận diện được. Nếu image chưa có trong image store của daemon đang kết nối, cần pull hoặc build image trước.
+`docker image history` is the invocation under the image management subcommand group. `IMAGE` can be a name/tag, image ID, or valid image reference recognized by the current Docker daemon. If the image is not yet in the connected daemon's image store, pull or build it first.
 
-| Tùy chọn | Tác dụng | Khi nào hữu ích? |
+| Option | Effect | When Useful? |
 |---|---|---|
-| `--no-trunc` | Không cắt ngắn các giá trị dài được hiển thị, đặc biệt `CREATED BY` | Đọc lệnh build đầy đủ để điều tra |
-| `--human=false` | Hiển thị các giá trị kích thước theo định dạng máy thay vì đơn vị dễ đọc | Đối chiếu hoặc xử lý kích thước có cấu trúc |
-| `--format` | Tự chọn cột và định dạng kết quả bằng Go template | Lọc thông tin cần đọc trong báo cáo |
-| `--quiet` hoặc `-q` | Chỉ in các giá trị ID của history ở dạng rút gọn | Tác vụ lọc/scripting; lưu ý ID có thể là `<missing>` |
-| `--help` | Hiển thị các tham số Docker CLI hiện hỗ trợ | Kiểm tra trên phiên bản đang dùng |
+| `--no-trunc` | Does not truncate long displayed values, especially `CREATED BY` | Reading full build commands during investigation |
+| `--human=false` | Displays sizes in machine-readable format instead of human-friendly units | Comparing or parsing sizes programmatically |
+| `--format` | Customizes columns and output format using Go templates | Filtering specific information for reports |
+| `--quiet` or `-q` | Prints only abbreviated history IDs | Filtering/scripting tasks; note IDs may be `<missing>` |
+| `--help` | Displays Docker CLI flags supported on your version | Checking your local version |
 
-Ví dụ:
+Examples:
 
 ```bash
 docker history --no-trunc alpine:3.20
@@ -78,13 +78,13 @@ docker history --human=false alpine:3.20
 docker history --format '{{.ID}} | {{.CreatedBy}} | {{.Size}}' alpine:3.20
 ```
 
-Kết quả của `--format` chịu ảnh hưởng bởi các trường template được Docker CLI hỗ trợ trên phiên bản đang dùng. Những trường thường dùng là `.ID`, `.CreatedBy`, `.CreatedSince`, `.CreatedAt`, `.Size` và `.Comment`.
+`--format` output depends on the template fields supported by your Docker CLI version. Commonly used fields are `.ID`, `.CreatedBy`, `.CreatedSince`, `.CreatedAt`, `.Size`, and `.Comment`.
 
-**Lưu ý:** Đừng sao chép giá trị `IMAGE` ở cột kết quả `docker history` và mặc định coi đó là **digest của từng filesystem layer**. Lệnh history được thiết kế để đọc các bản ghi lịch sử; cấu trúc RootFS diff IDs cần xem từ metadata image.
+**Note:** Do not copy an `IMAGE` value from the `docker history` output column and assume it is the **digest of an individual filesystem layer**. The history command is designed to read history entries; RootFS diff IDs must be checked in image metadata.
 
-## 4. Đọc từng cột trong kết quả `docker history`
+## 4. Reading Each Column in `docker history` Output
 
-Ví dụ một kết quả **minh họa**, không phải output đã thực thi:
+An **illustrative** example output, not executed output:
 
 ```text
 IMAGE          CREATED         CREATED BY                         SIZE      COMMENT
@@ -96,23 +96,23 @@ ab12cd34ef56   2 minutes ago   CMD ["cat" "/demo/message.txt"]      0B        bu
 ...
 ```
 
-Không phải mọi Docker Engine/BuildKit sẽ in đúng văn bản, kích thước, thứ tự các bước trung gian hoặc `COMMENT` như ví dụ. Ý nghĩa các cột là:
+Not every Docker Engine/BuildKit version prints the exact same text, sizes, intermediate step ordering, or `COMMENT` as this example. The meaning of each column is:
 
 ### 4.1. `IMAGE`
 
-Hiển thị ID liên quan tới bản ghi lịch sử. Nhiều dòng có thể là `<missing>` vì image format và cơ chế build hiện đại không nhất thiết lưu một **image trung gian có thể tham chiếu được** cho từng bước. `<missing>` **không tự nó có nghĩa image hỏng, thiếu layer hoặc lỗi build**.
+Displays an ID associated with the history entry. Many rows may show `<missing>` because modern image formats and build mechanisms do not necessarily store a **referenceable intermediate image** for every step. `<missing>` **does not by itself mean a broken image, missing layer, or build failure**.
 
-ID xuất hiện ở cột này **không phải** là danh sách `sha256` của các filesystem diff layer. Để xem danh sách diff IDs, sử dụng `docker image inspect` ở phần sau.
+IDs shown in this column are **not** the list of `sha256` digests of filesystem diff layers. To view the diff IDs list, use `docker image inspect` later in this lesson.
 
 ### 4.2. `CREATED`
 
-Mốc tạo bản ghi, thường in tương đối như `2 minutes ago` hoặc `3 weeks ago`. Đây là metadata về quá trình xây dựng image hoặc image nền; nó không chứng minh mã nguồn được commit hoặc release đúng vào thời điểm đó. Với image tái lập hoặc có metadata thời gian cố định, không nên dùng cột này làm nguồn thời gian audit duy nhất.
+Creation timestamp of the entry, usually printed relatively such as `2 minutes ago` or `3 weeks ago`. This is metadata about building the image or base image; it does not prove source code was committed or released at that exact time. For reproducible images or images with clamped timestamps, do not rely on this column as your sole audit timestamp source.
 
 ### 4.3. `CREATED BY`
 
-Cột có giá trị chẩn đoán lớn nhất: cho biết một dạng biểu diễn lệnh/chỉ thị dẫn tới bản ghi lịch sử.
+The most diagnostically valuable column: shows a representation of the command/instruction that produced the history entry.
 
-Ví dụ có thể thấy:
+Examples you may see:
 
 ```text
 RUN /bin/sh -c apk add --no-cache ca-certificates # buildkit
@@ -121,23 +121,23 @@ CMD ["/app/server"]
 ENV APP_ENV=production
 ```
 
-Chuỗi hiển thị là thông tin builder lưu vào history, **không phải bản sao bảo đảm nguyên văn của Dockerfile**. Legacy builder có thể dùng tiền tố `/bin/sh -c #(nop) ...`, còn BuildKit có thể hiển thị hậu tố hoặc comment khác. Các lệnh bị rút gọn ở mặc định, nên khi điều tra hãy dùng `--no-trunc` trước khi kết luận.
+The displayed string is info stored by the builder in history, **not a guaranteed verbatim copy of the Dockerfile**. The legacy builder may use `/bin/sh -c #(nop) ...` prefixes, whereas BuildKit may show different suffixes or comments. Commands are truncated by default, so always use `--no-trunc` when investigating before drawing conclusions.
 
 ### 4.4. `SIZE`
 
-Ước lượng lượng dữ liệu filesystem gắn với bước history như Docker hiển thị. Chỉ thị metadata như `ENV` và `CMD` thường có kích thước 0B. Một `RUN` tạo hoặc sao chép dữ liệu có thể có kích thước lớn hơn.
+Estimated amount of filesystem data associated with the history step as displayed by Docker. Metadata instructions like `ENV` and `CMD` typically show `0B`. A `RUN` that creates or copies data can show a larger size.
 
-Không nên **cộng `SIZE` của tất cả dòng rồi coi đó là số byte thực tế mà image chiếm trên đĩa hoặc dung lượng tải từ registry**, bởi dữ liệu có thể được nén khi phân phối, được chia sẻ giữa image và được Docker lưu theo cấu trúc riêng. Để xem phần dung lượng chia sẻ và có thể thu hồi, dùng `docker system df -v`.
+Do not **sum `SIZE` across all rows and treat that as the actual bytes the image occupies on disk or downloads from a registry**, because data can be compressed during distribution, shared across images, and stored by Docker in its own structure. To see shared and reclaimable space, use `docker system df -v`.
 
 ### 4.5. `COMMENT`
 
-Đây là thông tin bổ sung do cơ chế build hoặc tác giả image cung cấp, nếu có. Các giá trị như `buildkit.dockerfile.v0` chỉ phản ánh metadata của builder/frontend; không khẳng định mọi quy trình build hoặc nguồn gốc của image là an toàn.
+Additional information provided by the build mechanism or image author, if present. Values such as `buildkit.dockerfile.v0` merely reflect builder/frontend metadata; they do not guarantee that the build process or image origin is safe.
 
-## 5. Thực hành xây image để đọc lịch sử
+## 5. Hands-On: Building an Image to Read History
 
-Bài thực hành cố tình tạo rồi xóa một file lớn để quan sát tác động của **nhiều lớp filesystem**. Chỉ dùng file dữ liệu minh họa; không đưa token, mật khẩu hoặc dữ liệu bí mật vào build context.
+This lab intentionally creates and then deletes a large file to observe the effect of **multiple filesystem layers**. Use only illustrative dummy data; never place tokens, passwords, or secret data into the build context.
 
-Chuẩn bị Docker Engine/CLI đang hoạt động và khả năng tải image `alpine:3.20` nếu chưa có sẵn. Tạo thư mục `history-lab` với hai file:
+Ensure a working Docker Engine/CLI and the ability to pull `alpine:3.20` if not already cached. Create a `history-lab` directory with two files:
 
 ```text
 history-lab/
@@ -145,13 +145,13 @@ history-lab/
 └── message.txt
 ```
 
-Nội dung `message.txt`:
+Contents of `message.txt`:
 
 ```text
 Hello from Docker image layers
 ```
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.20
@@ -159,17 +159,17 @@ FROM alpine:3.20
 WORKDIR /demo
 COPY message.txt /demo/message.txt
 
-# Tạo khoảng 1 MiB dữ liệu tạm trong một lớp.
+# Create roughly 1 MiB of temporary data in one layer.
 RUN dd if=/dev/urandom of=/demo/temp.dat bs=1M count=1
 
-# Xóa file đó ở lớp filesystem tiếp theo.
+# Delete that file in the next filesystem layer.
 RUN rm /demo/temp.dat
 
 ENV APP_NAME=history-lab
 CMD ["cat", "/demo/message.txt"]
 ```
 
-Các lệnh được chạy tại thư mục chứa Dockerfile:
+Run these commands inside the directory containing the Dockerfile:
 
 ```bash
 docker build -t demo/history-lab:1 .
@@ -177,33 +177,33 @@ docker run --rm demo/history-lab:1
 docker history demo/history-lab:1
 ```
 
-Kết quả lệnh `docker run` dự kiến:
+Expected output of `docker run`:
 
 ```text
 Hello from Docker image layers
 ```
 
-Sau khi build, kiểm tra trong history theo hướng **trên xuống dưới**, thường là từ bản ghi mới nhất tới các bản ghi cũ hơn của image nền:
+After building, inspect the history from **top to bottom**, generally from newest entries down to older entries from the base image:
 
-1. Dòng `CMD` và `ENV` gần phía trên, chủ yếu là metadata, thường `SIZE=0B`.
-2. Dòng `RUN rm /demo/temp.dat`, có thể có thay đổi filesystem nhỏ do đánh dấu xóa.
-3. Dòng `RUN dd ...`, có thay đổi filesystem khoảng 1 MiB vì đã tạo file.
-4. Dòng `COPY message.txt ...`, thêm nội dung message với kích thước nhỏ.
-5. Dòng `WORKDIR` và các bước còn lại từ `alpine:3.20` nằm thấp hơn; việc tạo thư mục có thể ảnh hưởng filesystem.
+1. `CMD` and `ENV` lines near the top, mainly metadata, usually `SIZE=0B`.
+2. `RUN rm /demo/temp.dat`, possibly with a small filesystem change due to deletion markers.
+3. `RUN dd ...`, showing a filesystem change around 1 MiB from creating the file.
+4. `COPY message.txt ...`, adding the message content with a small size.
+5. `WORKDIR` and remaining steps from `alpine:3.20` lower down; creating a directory may affect the filesystem.
 
-Vị trí và câu chữ cụ thể có thể khác nhau theo Dockerfile frontend, BuildKit và base image. Hãy tìm thông tin **có ý nghĩa**, không cố đối chiếu từng ký tự với output minh họa.
+Exact placement and wording can vary by Dockerfile frontend, BuildKit, and base image. Look for **meaningful information** rather than trying to match illustrative output character for character.
 
-### 5.1. Dùng `--no-trunc` để thấy đầy đủ lệnh
+### 5.1. Using `--no-trunc` to See Full Commands
 
 ```bash
 docker history --no-trunc demo/history-lab:1
 ```
 
-Mặc định bảng history có thể rút gọn `CREATED BY` thành chuỗi kết thúc bằng `...`. `--no-trunc` giúp xem lệnh thực tế rõ hơn, đặc biệt với `RUN` dài hoặc có nhiều thao tác nối bằng `&&`.
+By default, the history table may truncate `CREATED BY` with `...`. `--no-trunc` lets you see actual commands more clearly, especially for long `RUN` steps or commands chained with `&&`.
 
-Điều này **không khôi phục** đoạn Dockerfile đã bị builder chuẩn hóa hoặc bị mất trong quá trình tạo image. Nếu cần kiểm toán đầy đủ, phải kết hợp source Dockerfile, bản ghi CI và provenance build được lưu độc lập.
+This **does not recover** Dockerfile sections normalized away by the builder or lost during image creation. For full auditing, combine the source Dockerfile, CI logs, and independently stored build provenance.
 
-### 5.2. Chỉ hiển thị các trường cần thiết
+### 5.2. Displaying Only Needed Fields
 
 ```bash
 docker history \
@@ -211,17 +211,17 @@ docker history \
   demo/history-lab:1
 ```
 
-Cách format này thuận tiện khi muốn xem nhanh thao tác nào có `SIZE` lớn. Nếu cần phân tích bằng script, có thể chọn output ổn định hơn cho mục đích của mình, nhưng đừng phụ thuộc vào ký tự đặc biệt trong `CREATED BY` để suy ra loại layer.
+This formatting is convenient when you quickly want to see which operations have a large `SIZE`. If parsing by script, pick stable formatting for your needs, but do not rely on special characters inside `CREATED BY` to infer layer types.
 
-Với PowerShell, có thể chạy trên **một dòng**:
+In PowerShell, you can run it on **a single line**:
 
 ```powershell
 docker history --format '{{.CreatedSince}} | {{.Size}} | {{.CreatedBy}}' demo/history-lab:1
 ```
 
-Các ví dụ xuống dòng bằng `\` là cú pháp tiếp dòng của shell POSIX; PowerShell không sử dụng dấu này theo cách tương đương.
+Line-continuation examples using `\` follow POSIX shell syntax; PowerShell does not treat backslash identically.
 
-### 5.3. Quan sát kích thước theo hai cách
+### 5.3. Observing Size Two Ways
 
 ```bash
 docker image ls demo/history-lab
@@ -230,40 +230,40 @@ docker image inspect demo/history-lab:1 \
 docker system df -v
 ```
 
-Đọc `docker image ls`/`image inspect` để biết thông tin image tổng thể; đọc `docker system df -v` khi cần xem dữ liệu **shared**, **unique** hoặc khả năng thu hồi theo cách Docker báo cáo. Kích thước ở `docker history` giúp truy nguyên từng bước, nhưng không phải công cụ đo độc lập mức sử dụng đĩa của tất cả layer.
+Read `docker image ls`/`image inspect` for overall image info; read `docker system df -v` when you need **shared**, **unique**, or reclaimable metrics as reported by Docker. `docker history` sizes help trace individual steps, but are not an independent disk usage meter for all layers.
 
-## 6. Tạo file rồi xóa ở lớp sau: điều gì thực sự xảy ra?
+## 6. Creating a File and Deleting It in a Later Layer: What Actually Happens?
 
-Trong ví dụ, `RUN dd ...` thêm một file dữ liệu vào một layer. `RUN rm ...` ở bước tiếp theo tạo dấu hiệu rằng file không còn hiển thị trong kết quả filesystem cuối cùng. Tuy nhiên, **dữ liệu đã được ghi trong layer trước vẫn thuộc image**.
+In the example, `RUN dd ...` adds a data file to one layer. `RUN rm ...` in the next step marks the file as no longer visible in the final filesystem view. However, **the data written in the earlier layer remains part of the image**.
 
 ```mermaid
 flowchart TB
     B["Base image"]
     C["Layer COPY: message.txt"]
     A["Layer RUN dd: temp.dat (~1 MiB)"]
-    D["Layer RUN rm: đánh dấu xóa temp.dat"]
-    F["Filesystem hợp nhất: không thấy temp.dat"]
+    D["Layer RUN rm: marks temp.dat deleted"]
+    F["Merged filesystem: temp.dat not visible"]
     B --> C --> A --> D --> F
 ```
 
-Ở góc nhìn container, file `/demo/temp.dat` đã biến mất:
+From the container's perspective, `/demo/temp.dat` has disappeared:
 
 ```bash
 docker run --rm demo/history-lab:1 sh -c \
-  'test ! -e /demo/temp.dat && echo "temp.dat da duoc an"'
+  'test ! -e /demo/temp.dat && echo "temp.dat is hidden"'
 ```
 
-Nhưng vì image chứa layer đã tạo file trước đó, thao tác xóa ở layer sau **không thu hồi các byte của layer cũ**. Overlay/union filesystem tạo ra góc nhìn hợp nhất bằng cách áp dụng thêm một dấu xóa (whiteout) hoặc metadata tương ứng. Trong image đã xuất, nội dung của lớp trước vẫn có thể được phân tích bởi công cụ có quyền truy cập vào các lớp image.
+Because the image still contains the layer that created the file earlier, deleting in a later layer **does not reclaim the bytes of the old layer**. An overlay/union filesystem creates the merged view by applying a deletion marker (whiteout) or corresponding metadata. In an exported image, the earlier layer's contents can still be inspected by tools with access to image layers.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- **Tối ưu dung lượng:** Tệp tải về hoặc tạo tạm phải được xóa **trong cùng bước `RUN` mà nó được tạo**, nếu không cần xuất hiện trong image cuối.
-- **Bảo mật:** Đưa secret vào image rồi `RUN rm` ở lớp sau **không bảo đảm secret được loại khỏi image**. Không sao chép secret vào build context/layer; nếu build cần secret, dùng cơ chế secret mount của BuildKit cùng quản lý khóa phù hợp.
-- **Đọc history:** Kích thước của dòng xóa có thể rất nhỏ trong khi kích thước của dòng tạo file vẫn lớn. Đây là dấu hiệu cần điều tra khi image có dung lượng tăng bất thường.
+- **Size optimization:** Downloaded or temporary files must be removed **within the same `RUN` step that created them**, if they are not needed in the final image.
+- **Security:** Putting a secret into an image and running `RUN rm` in a later layer **does not ensure the secret is removed from the image**. Never copy secrets into build context/layers; if a build needs a secret, use BuildKit secret mounts along with proper key management.
+- **Reading history:** The deletion row's size can be tiny while the file-creation row's size remains large. This is a clue to investigate when an image grows unexpectedly.
 
-### 6.1. Thử thiết kế lại bước build
+### 6.1. Redesigning the Build Step
 
-Có thể trình bày lại Dockerfile với việc tạo/xóa file tạm trong **cùng một lệnh `RUN`**:
+You can rewrite the Dockerfile to create and delete the temporary file in **the same `RUN` instruction**:
 
 ```dockerfile
 FROM alpine:3.20
@@ -271,7 +271,7 @@ FROM alpine:3.20
 WORKDIR /demo
 COPY message.txt /demo/message.txt
 
-# Tạo rồi xóa trong cùng một bước, không để file tạm trong kết quả của bước.
+# Create and delete in the same step, leaving no temporary file in the step's output.
 RUN dd if=/dev/urandom of=/demo/temp.dat bs=1M count=1 \
     && rm /demo/temp.dat
 
@@ -279,7 +279,7 @@ ENV APP_NAME=history-lab
 CMD ["cat", "/demo/message.txt"]
 ```
 
-Lưu nội dung trên thành `Dockerfile.small` trong thư mục thực hành rồi build:
+Save this as `Dockerfile.small` in your lab directory and build:
 
 ```bash
 docker build -f Dockerfile.small -t demo/history-lab:small .
@@ -287,15 +287,15 @@ docker history demo/history-lab:small
 docker image ls demo/history-lab
 ```
 
-Ở bước `RUN` này, filesystem cuối bước không còn `temp.dat`, nên builder thường không tạo layer mang 1 MiB dữ liệu đã phát sinh tạm thời. Image cuối có thể nhỏ hơn rõ rệt so với phiên bản `:1`, dù tổng kích thước còn phụ thuộc base image, metadata và kết quả builder.
+In this `RUN` step, the filesystem at the end of the step no longer contains `temp.dat`, so the builder normally does not produce a layer carrying 1 MiB of temporary data. The resulting image can be noticeably smaller than `:1`, though total size still depends on base image, metadata, and builder behavior.
 
-Đối với dự án thật, gộp mọi bước `RUN` thành một dòng khổng lồ không phải chiến lược tối ưu mặc định: còn phải cân nhắc **cache**, khả năng debug và cách phân tách dependency. Quy tắc quan trọng ở đây chỉ là **đừng tạo dữ liệu không cần thiết ở một layer rồi mới xóa trong layer sau**.
+For real projects, collapsing every `RUN` step into one giant line is not a default optimization strategy: you must also weigh **caching**, debuggability, and dependency separation. The key rule here is simply **do not create unnecessary data in one layer only to delete it in a later layer**.
 
-## 7. Vì sao history nhiều dòng nhưng RootFS có ít layer?
+## 7. Why Does History Have Many Rows While RootFS Has Fewer Layers?
 
-Lệnh `docker history` liệt kê các **bản ghi lịch sử**, bao gồm cả chỉ thị metadata. Trong khi đó, cấu hình image có thể cung cấp **danh sách diff IDs của filesystem layer** ở `RootFS.Layers`.
+`docker history` lists **history records**, including metadata instructions. Meanwhile, the image configuration provides **the list of filesystem layer diff IDs** under `RootFS.Layers`.
 
-Thử:
+Try:
 
 ```bash
 docker image inspect demo/history-lab:1 \
@@ -308,32 +308,32 @@ docker image inspect demo/history-lab:1 \
   --format '{{json .RootFS.Layers}}'
 ```
 
-Mỗi giá trị `sha256:...` trong `RootFS.Layers` là **diff ID của nội dung layer chưa nén** theo metadata image, không phải `IMAGE` ID trong từng dòng `docker history` và cũng không nhất thiết trùng với digest của blob đã nén tải từ registry.
+Each `sha256:...` value in `RootFS.Layers` is the **diff ID of the uncompressed layer content** per image metadata—not the `IMAGE` ID in each `docker history` row, and not necessarily equal to the compressed blob digest pulled from a registry.
 
-Ví dụ về cơ chế (không phải kết quả máy đang chạy):
+Conceptual example (not your running machine's output):
 
 ```text
 History entries:  CMD, ENV, RUN rm, RUN dd, COPY, WORKDIR, base...
 RootFS diff IDs:  sha256:AAA..., sha256:BBB..., sha256:CCC..., ...
 ```
 
-Không có quan hệ một-một bắt buộc giữa mọi dòng `history` và `RootFS.Layers`. Trong metadata OCI/Docker, một history entry có thể được đánh dấu **empty layer** (không tạo filesystem diff), vì vậy nó không đóng góp một mục mới vào RootFS layers. Các chỉ thị `ENV`, `CMD` là ví dụ thường gặp.
+There is no mandatory one-to-one mapping between every `history` row and `RootFS.Layers`. In OCI/Docker metadata, a history entry can be marked as an **empty layer** (producing no filesystem diff), so it adds no new entry to RootFS layers. `ENV` and `CMD` are common examples.
 
-### 7.1. Những loại ID/digest cần phân biệt
+### 7.1. Types of IDs/Digests to Distinguish
 
-| Giá trị | Ý nghĩa | Dùng cho việc gì? |
+| Value | Meaning | What Is It Used For? |
 |---|---|---|
-| Tag `demo/history-lab:1` | Tên tham chiếu cục bộ có thể được gắn lại cho image khác | Chạy/build/test thuận tiện |
-| Image ID từ `docker image inspect` | ID định danh cấu hình image hiện tại | Nhận diện image cụ thể ở local daemon |
-| `RootFS.Layers` / diff IDs | Digest của các filesystem layer **chưa nén** | Phân tích nội dung filesystem theo layer |
-| Registry digest `repo@sha256:...` | Digest tham chiếu manifest hoặc image index, tùy tham chiếu | Pin bản phân phối từ registry |
-| `IMAGE` trong `docker history` | Giá trị mà Docker hiển thị cho bản ghi lịch sử; có thể `<missing>` | Nhận diện/đọc history, không dùng thay diff IDs |
+| Tag `demo/history-lab:1` | Local reference name that can be repointed to another image | Convenient building/running/testing |
+| Image ID from `docker image inspect` | ID identifying the current image configuration | Identifying a specific image on the local daemon |
+| `RootFS.Layers` / diff IDs | Digests of **uncompressed** filesystem layers | Analyzing filesystem contents by layer |
+| Registry digest `repo@sha256:...` | Digest referencing a manifest or image index, depending on reference | Pinning a distributed artifact from a registry |
+| `IMAGE` in `docker history` | Value displayed by Docker for the history record; may be `<missing>` | Identifying/reading history; do not substitute for diff IDs |
 
-Với image nhiều nền tảng, tag có thể trỏ tới một image index gồm các manifest theo kiến trúc. History bạn đọc phụ thuộc **image/biến thể đã được daemon chọn hoặc lưu**. Vì vậy khi so sánh kết quả trên Linux amd64 và arm64, hãy xác nhận platform và digest trước khi kết luận hai bản dựng khác nhau.
+With multi-platform images, a tag can point to an image index containing per-architecture manifests. The history you read depends on the **image/variant selected or stored by the daemon**. Therefore, when comparing outputs across Linux amd64 and arm64, verify platform and digest before concluding two builds differ.
 
-## 8. Đọc history để điều tra build và cache
+## 8. Reading History to Investigate Builds and Caching
 
-Giả sử một Dockerfile cài dependency trước khi sao chép phần còn lại của ứng dụng:
+Suppose a Dockerfile installs dependencies before copying the rest of the application:
 
 ```dockerfile
 FROM python:3.13-slim
@@ -346,18 +346,18 @@ COPY . .
 CMD ["python", "app.py"]
 ```
 
-`docker history --no-trunc IMAGE` có thể cho thấy các bước `COPY` và `RUN` trong image cuối. Từ đó bạn nhận diện được bước nào khiến image lớn hơn hoặc có cài package chưa mong muốn.
+`docker history --no-trunc IMAGE` can reveal the `COPY` and `RUN` steps in the final image. From this, you can identify which step increased image size or installed unwanted packages.
 
-Tuy nhiên, **history không chứng minh một bước đã được cache hay chạy lại ở một lần build cụ thể**. Nó mô tả quá trình tạo image đã xuất; muốn kiểm tra cache hit/miss, cần xem log build (ví dụ BuildKit có thể hiển thị `CACHED` trong output).
+However, **history does not prove whether a step was cached or re-executed during a specific build**. It describes how the exported image was constructed; to inspect cache hits/misses, read the build log (for example, BuildKit displays `CACHED` in its output).
 
 ```bash
 docker build --progress=plain -t demo/history-lab:again .
 docker history --no-trunc demo/history-lab:again
 ```
 
-Nếu sửa `message.txt`, bước `COPY` liên quan có thể đổi và các bước phụ thuộc sau đó cần được builder đánh giá lại. Tùy cache hiện có, nội dung, metadata và BuildKit, lịch sử mới có thể khác hoặc có cùng lệnh `CREATED BY` nhưng dữ liệu layer khác nhau. Đừng dùng một mình `CREATED BY` để xác nhận hai image giống nội dung.
+If `message.txt` is edited, the corresponding `COPY` step can change and subsequent dependent steps must be re-evaluated by the builder. Depending on existing cache, content, metadata, and BuildKit, the new history may differ or show identical `CREATED BY` commands while having different layer data. Do not rely on `CREATED BY` alone to verify two images have identical contents.
 
-### 8.1. Đối chiếu hai phiên bản image
+### 8.1. Comparing Two Image Versions
 
 ```bash
 docker history --no-trunc demo/history-lab:1
@@ -366,22 +366,22 @@ docker image inspect --format '{{.Id}}' demo/history-lab:1
 docker image inspect --format '{{.Id}}' demo/history-lab:small
 ```
 
-So sánh các bước liên quan tới file tạm và `SIZE` để tìm nguồn khác biệt. Nếu cần xem sự khác biệt file cụ thể giữa các layer, phải dùng công cụ phân tích filesystem image hoặc kiểm tra artifact có cấu trúc; `docker history` không liệt kê tên mọi file trong diff layer.
+Compare the steps involving the temporary file and `SIZE` to locate the source of the difference. If you need to see exact file differences between layers, use an image filesystem inspection tool or examine structured artifacts; `docker history` does not list every filename inside a diff layer.
 
-## 9. Giới hạn bảo mật của `docker history`
+## 9. Security Limitations of `docker history`
 
-Trong kiểm soát chuỗi cung ứng, history giúp phát hiện **dấu hiệu cần kiểm tra**, ví dụ các lệnh tải script trực tiếp, tải package không khóa phiên bản hoặc thiết lập biến môi trường có tên nhạy cảm.
+In supply-chain controls, history helps spot **red flags worth checking**, such as commands downloading scripts directly, installing unpinned packages, or setting environment variables with sensitive names.
 
-Ví dụ, việc ghi:
+For example, writing:
 
 ```dockerfile
-# Mẫu cần tránh: đưa giá trị nhạy cảm vào metadata của image.
+# Pattern to avoid: putting sensitive values into image metadata.
 ENV API_TOKEN=example-do-not-use
 ```
 
-có thể khiến tên và giá trị biến xuất hiện trong cấu hình image và các công cụ như `docker image inspect`, đồng thời dấu vết liên quan có thể xuất hiện trong `docker history --no-trunc`. Đây là lý do **không đặt secrets vào `ENV`/`ARG` theo cách làm lộ giá trị hoặc vào nội dung các bước build**.
+can expose both the variable name and value in the image configuration and tools like `docker image inspect`, while traces can also appear in `docker history --no-trunc`. That is why **secrets must not be placed into `ENV`/`ARG` in ways that leak values, nor into build step contents**.
 
-Với build cần secret, nên dùng cơ chế secret mount của BuildKit và không ghi nội dung secret vào lớp image, stdout hay log. Một ví dụ mang tính cú pháp:
+When a build requires a secret, use BuildKit's secret mount mechanism and do not write secret contents into image layers, stdout, or logs. A syntactic example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -390,20 +390,20 @@ RUN --mount=type=secret,id=build_token \
     test -s /run/secrets/build_token
 ```
 
-Trong trường hợp này, secret phải được cung cấp cho builder bằng cách phù hợp với chính sách CI/CD, và ứng dụng chỉ kiểm tra file secret có tồn tại. Cơ chế secret mount được thiết kế để **không lưu nội dung secret như một layer của image**, nhưng builder command, nguồn secret hoặc những log do ứng dụng cố ý in ra vẫn cần được kiểm soát.
+In this case, the secret must be supplied to the builder in accordance with CI/CD policy, and the command only checks that the secret file exists and is non-empty. Secret mounts are designed **not to persist secret content as an image layer**, though the build command, secret source, or logs intentionally printed by an application must still be controlled.
 
-Không suy ra quá nhiều từ một lệnh history:
+Do not over-infer from a history command:
 
-- Không thấy lệnh nguy hiểm **không chứng minh** image an toàn.
-- Không thấy secret trong `docker history` **không chứng minh** mọi layer không chứa secret.
-- Không thấy package manager **không chứng minh** image không có dependency dễ bị tấn công; dependency có thể được sao chép vào image.
-- Chuỗi `CREATED BY` không phải bằng chứng đủ để xác minh ai đã build, từ commit nào, tại CI runner nào hoặc với những artifact nào.
+- Seeing no dangerous commands **does not prove** the image is safe.
+- Seeing no secrets in `docker history` **does not prove** no layer contains secrets.
+- Seeing no package manager **does not prove** the image has no vulnerable dependencies; dependencies could have been copied into the image.
+- A `CREATED BY` string is insufficient evidence to verify who built the image, from which commit, on which CI runner, or with which artifacts.
 
-Đánh giá phát hành cần kết hợp kiểm tra source Dockerfile, dependency/SBOM, quét lỗ hổng, provenance/attestation khi có, chính sách ký và pin digest, rồi kiểm tra runtime của container.
+Release evaluation requires combining source Dockerfile review, dependencies/SBOM, vulnerability scanning, provenance/attestation where available, signing policies and digest pinning, plus container runtime checks.
 
-## 10. Trường hợp multi-stage build
+## 10. Multi-Stage Builds
 
-Multi-stage build giúp tách môi trường **build** và môi trường **chạy**. Ví dụ:
+Multi-stage builds separate the **build** environment from the **runtime** environment. Example:
 
 ```dockerfile
 FROM golang:1.23 AS build
@@ -416,26 +416,26 @@ COPY --from=build /out/server /usr/local/bin/server
 ENTRYPOINT ["/usr/local/bin/server"]
 ```
 
-Khi xem `docker history` của **final image**, bạn thường thấy history của stage cuối cùng và base image của stage cuối, gồm bước `COPY --from=build`; không thấy đầy đủ từng bước từ stage `build` trong history final image. Các intermediate stage/cache có thể vẫn tồn tại trong môi trường builder tùy cấu hình, nên không được hiểu việc stage build không xuất hiện trong final history là bằng chứng mọi dữ liệu tạm đã bị xóa khỏi máy build.
+When viewing `docker history` of the **final image**, you typically see the history of the final stage and the final stage's base image, including the `COPY --from=build` step; you do not see every individual step from the `build` stage in the final image's history. Intermediate stages/cache may still exist in the builder environment depending on configuration, so the absence of build-stage steps from final history must not be taken as proof that all temporary data was wiped from the build machine.
 
-Ví dụ này chỉ minh họa mối liên hệ giữa lịch sử và stage cuối. Với môi trường thật, cần chọn image nền phù hợp, khóa phiên bản và kiểm tra khả năng thực thi binary trong final image (dynamic linking, thư viện hệ thống và kiến trúc CPU).
+This example only illustrates the relationship between history and the final stage. In real environments, choose appropriate base images, pin versions, and verify binary executability in the final image (dynamic linking, system libraries, and CPU architecture).
 
-## 11. Xử lý những kết quả history khó hiểu
+## 11. Troubleshooting Confusing History Output
 
-| Dấu hiệu | Giải thích có thể | Bước kiểm tra kế tiếp |
+| Sign | Possible Explanation | Next Verification Step |
 |---|---|---|
-| Nhiều dòng `IMAGE=<missing>` | Builder/image format không lưu intermediate image ID có thể tham chiếu | Đọc `CREATED BY`, đối chiếu `RootFS.Layers`; không kết luận image lỗi |
-| Nhiều dòng `SIZE=0B` | Metadata-only step hoặc diff filesystem rỗng/nhỏ | Xác định loại chỉ thị; đối chiếu image inspect |
-| Dòng `RUN` rất lớn | Cài dependency, tải dữ liệu hoặc tạo artifact trong filesystem layer | Dùng `--no-trunc`, xem Dockerfile và nội dung sản phẩm build |
-| Có `RUN rm` nhưng dung lượng vẫn lớn | Tệp đã tồn tại trong layer trước, bị xóa ở layer sau | Xem lịch sử bước tạo tệp; đưa tạo/xóa vào cùng RUN hoặc dùng multi-stage |
-| `CREATED BY` bị cắt `...` | Chế độ hiển thị mặc định rút gọn | Chạy `docker history --no-trunc IMAGE` |
-| Có các dòng không nằm trong Dockerfile ứng dụng | Kế thừa history của base image | Xác định `FROM` và image nền được chọn |
-| Build lại nhưng số liệu gần như không đổi | Cấu hình/lệnh build tương đương hoặc cache được tái sử dụng | Xem build log, image ID/digest và kết quả artifact |
-| `docker history` không tìm thấy image | Sai tên/tag, dùng nhầm Docker context/daemon hoặc chưa pull image | `docker image ls`, `docker context show`, pull/build đúng endpoint |
-| Hai máy thấy lịch sử khác nhau cho cùng tên tag | Tag đã cập nhật hoặc hai máy chọn biến thể platform khác | Đối chiếu digest, platform, base image và thời điểm pull |
-| Lệnh history không hiện mọi bước CI | CI build và xuất final image theo cơ chế không lưu toàn bộ thông tin này | Xem log CI/provenance và source build; history chỉ là một nguồn bằng chứng |
+| Many `IMAGE=<missing>` rows | Builder/image format does not save referenceable intermediate image IDs | Read `CREATED BY`, compare `RootFS.Layers`; do not conclude the image is broken |
+| Many `SIZE=0B` rows | Metadata-only steps or empty/tiny filesystem diff | Identify instruction type; cross-check `image inspect` |
+| Very large `RUN` row | Package installs, data downloads, or artifacts created in filesystem layer | Use `--no-trunc`, inspect Dockerfile and build outputs |
+| `RUN rm` present yet size stays large | File already existed in an earlier layer and was deleted in a later layer | Check the step that created the file; create/delete in one `RUN` or use multi-stage |
+| `CREATED BY` truncated with `...` | Default table display truncates long commands | Run `docker history --no-trunc IMAGE` |
+| Rows not present in the application Dockerfile | Inherited history from the base image | Check `FROM` and the selected base image |
+| Rebuilt yet metrics barely changed | Equivalent config/build commands or cache reused | Check build logs, image ID/digest, and artifact output |
+| `docker history` cannot find image | Wrong name/tag, wrong Docker context/daemon, or image not pulled | `docker image ls`, `docker context show`, pull/build on the right endpoint |
+| Two machines see different history for same tag | Tag updated or two machines pulled different platform variants | Compare digest, platform, base image, and pull timing |
+| `history` does not show all CI steps | CI built and exported final image without storing all build metadata | Check CI/provenance logs and build source; history is only one source of evidence |
 
-### 11.1. Bộ lệnh chẩn đoán thường dùng
+### 11.1. Common Diagnostic Command Set
 
 ```bash
 docker context show
@@ -448,27 +448,27 @@ docker image inspect demo/history-lab:1 \
 docker system df -v
 ```
 
-Nếu dùng Docker Desktop, các lệnh trên truy vấn image store của **Docker Engine/context đang được chọn**, không nhất thiết trùng với một daemon Docker khác trên máy. Đọc đúng endpoint là điều kiện trước khi so sánh kết quả và đề xuất xóa image/cache.
+When using Docker Desktop, these commands query the image store of the **currently selected Docker Engine/context**, which may differ from another Docker daemon on the machine. Confirming the right endpoint is a prerequisite before comparing outputs or proposing image/cache cleanup.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `docker history IMAGE` cung cấp những thông tin nào? Vì sao không nên xem nó là bản sao đầy đủ của Dockerfile hoặc CI build log?
-2. Vì sao một lệnh `ENV` hoặc `CMD` có thể có `SIZE=0B` nhưng vẫn xuất hiện trong history?
-3. `IMAGE=<missing>` trong một bản ghi history có khẳng định layer bị mất hoặc image lỗi không?
-4. Cần dùng tham số nào để thấy đầy đủ một dòng `CREATED BY` bị rút ngắn?
-5. Nếu một `RUN` tải file 100 MiB và `RUN` sau xóa file đó, vì sao image có thể vẫn giữ lượng dữ liệu đó?
-6. Khi quan sát `RootFS.Layers` trong `docker image inspect`, các giá trị `sha256` này khác gì với ID của image và digest của manifest từ registry?
-7. Tại sao cộng các giá trị `SIZE` trong history không nhất thiết bằng dung lượng đĩa unique của image trên Docker host?
-8. Dùng `docker history` có đủ để xác nhận không có secrets hay dependency có lỗ hổng trong image không?
-9. Với multi-stage Dockerfile, vì sao `docker history` của final image có thể không hiển thị các `RUN` trong build stage?
-10. Muốn biết một bước BuildKit có cache hit hay không, nên xem loại thông tin nào ngoài history?
+1. What information does `docker history IMAGE` provide? Why should it not be treated as a complete copy of the Dockerfile or CI build log?
+2. Why can an `ENV` or `CMD` instruction have `SIZE=0B` yet still appear in history?
+3. Does `IMAGE=<missing>` in a history entry confirm a layer was lost or the image is corrupted?
+4. Which flag must be used to view a truncated `CREATED BY` line in full?
+5. If one `RUN` downloads a 100 MiB file and a later `RUN` deletes it, why can the image still retain that data?
+6. When observing `RootFS.Layers` in `docker image inspect`, how do these `sha256` values differ from the image ID and the registry manifest digest?
+7. Why does summing `SIZE` values in history not necessarily equal the unique disk space occupied by the image on a Docker host?
+8. Is `docker history` sufficient to verify that an image contains no secrets or vulnerable dependencies?
+9. With a multi-stage Dockerfile, why might `docker history` of the final image not show `RUN` steps from the build stage?
+10. To know whether a BuildKit step was a cache hit, what information should you inspect besides history?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-- **Câu 1–2:** History phản ánh các thao tác/metadata được builder lưu; một số dòng chỉ thay cấu hình và không tạo diff filesystem.
-- **Câu 3–4:** `<missing>` có thể bình thường trong image hiện đại. `--no-trunc` hiển thị lệnh dài không bị rút gọn.
-- **Câu 5–6:** Xóa ở lớp sau không thu hồi nội dung lớp trước. Diff IDs nhận diện nội dung filesystem layer chưa nén; image ID và registry digest có phạm vi khác.
-- **Câu 7–8:** Dữ liệu layer có thể được chia sẻ và nén theo từng ngữ cảnh; history không thay công cụ quét, kiểm tra source và provenance.
-- **Câu 9–10:** Final image giữ lịch sử của stage cuối và base liên quan; build log/BuildKit progress là nguồn để xác định các bước cache.
+- **Questions 1–2:** History reflects operations/metadata stored by the builder; some rows only alter configuration and produce no filesystem diff.
+- **Questions 3–4:** `<missing>` can be normal in modern images. `--no-trunc` displays long commands without truncation.
+- **Questions 5–6:** Deleting in a later layer does not reclaim earlier layer contents. Diff IDs identify uncompressed filesystem layer contents; image ID and registry digests have different scopes.
+- **Questions 7–8:** Layer data can be shared and compressed depending on context; history does not replace scanners, source checks, or provenance.
+- **Questions 9–10:** The final image keeps history for the final stage and related base; build logs/BuildKit progress are the source for identifying cached steps.
 
-Biết đọc `docker history` giúp người học giải thích cấu trúc và kích thước Docker image, nhận diện những bước build không hiệu quả và đặt đúng câu hỏi khi kiểm tra chuỗi cung ứng. Kết hợp history với `docker image inspect`, log build và `docker system df -v` sẽ đưa ra kết luận đáng tin cậy hơn về layer, cache và dung lượng.
+Knowing how to read `docker history` helps learners explain Docker image structure and size, spot inefficient build steps, and ask the right questions during supply-chain checks. Combining history with `docker image inspect`, build logs, and `docker system df -v` yields far more reliable conclusions about layers, caching, and disk usage.

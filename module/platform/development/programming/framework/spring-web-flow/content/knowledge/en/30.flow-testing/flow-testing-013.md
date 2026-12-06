@@ -1,42 +1,42 @@
-# Tổ chức đường dẫn kiểm thử cho thành công, lỗi, quay lại và hủy
+# Organizing Test Paths for Success, Error, Back, and Cancel
 
-Một flow có thể xử lý đúng hành trình nhập thông tin rồi xác nhận, nhưng vẫn làm mất dữ liệu khi người dùng quay lại hoặc gửi đơn ngoài ý muốn khi họ bấm hủy. Kiểm thử flow vì thế cần phản ánh các lựa chọn thực tế của người dùng và các kết quả khác nhau của dịch vụ.
+A flow can handle the enter-and-confirm happy path properly yet still lose data when the user goes back or accidentally submit an order when the user clicks cancel. Flow testing therefore needs to reflect realistic user choices and different service outcomes.
 
-Trong chương **Kiểm thử flow** của module **SPRING_WEB_FLOW**, bài này tập trung vào cách tổ chức các đường đi thành một bộ test dễ đọc và dễ bảo trì. Mục tiêu là bảo vệ hợp đồng giữa state, event, transition, dữ liệu trong scope và tác dụng phụ; đồng thời xác định rõ phần nào cần kiểm thử form binding, validation, tích hợp Spring MVC hoặc phục hồi phiên ở tầng khác.
+In the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module, this lesson focuses on organizing execution paths into a readable, maintainable test suite. The goal is to protect contracts across states, events, transitions, scoped data, and side effects, while clarifying which parts require separate testing for form binding, validation, Spring MVC integration, or session recovery.
 
-## 1. Đường dẫn kiểm thử là một kịch bản có hợp đồng
+## 1. A Test Path Is a Scenario with a Contract
 
-Một đường dẫn kiểm thử mô tả điểm xuất phát, tiền điều kiện, chuỗi event và các kết quả có thể quan sát. Nó không phải đường dẫn đến tệp XML hay thư mục chứa test.
+A test path describes a starting point, preconditions, an event sequence, and observable outcomes. It is not a filesystem path to an XML file or test directory.
 
-Ví dụ:
-
-```text
-Xuất phát: flow mới, có bản nháp
-Event:     next → confirm
-Dịch vụ:   kiểm tra hợp lệ; gửi đơn thành công
-Kết quả:   outcome done, output có mã tham chiếu, gửi đơn đúng một lần
-```
-
-Đối với nhánh quay lại:
+Example:
 
 ```text
-Xuất phát: review, có bản nháp đã nhập
-Event:     back
-Kết quả:   về edit, dữ liệu còn nguyên, chưa gửi đơn
+Start:    new flow, draft present
+Event:    next → confirm
+Service:  validation passes; order submitted successfully
+Result:   outcome done, output has reference code, submitted exactly once
 ```
 
-Chỉ kiểm tra state cuối cùng thường chưa đủ. Hai đường đi có thể cùng kết thúc tại `edit` nhưng có ý nghĩa khác nhau: dữ liệu không hợp lệ, dịch vụ từ chối hoặc người dùng chủ động quay lại. Mỗi trường hợp cần assert dữ liệu và tác dụng phụ phù hợp.
+For a backward branch:
 
-Một hợp đồng kiểm thử nên trả lời bốn câu hỏi:
+```text
+Start:    review, entered draft present
+Event:    back
+Result:   returns to edit, data preserved, order not submitted
+```
 
-1. Người dùng hoặc dịch vụ đã tạo ra event nào?
-2. Flow đang ở state nào hoặc đã kết thúc với outcome nào?
-3. Dữ liệu cần tiếp tục có còn đúng không?
-4. Có thao tác nghiệp vụ nào phải được thực hiện hoặc tuyệt đối chưa được thực hiện?
+Checking only the final state is rarely enough. Two different paths might both end up at `edit` yet carry different meanings: invalid data, service rejection, or intentional user backtracking. Each case requires assertions on appropriate data and side effects.
 
-## 2. Vẽ đồ thị trước khi chọn test
+A test contract should answer four questions:
 
-Giả sử flow đặt hàng có cấu trúc sau:
+1. Which event did the user or service generate?
+2. Which state is the flow in, or with which outcome did it end?
+3. Does data needed to continue remain accurate?
+4. Which business operations must have executed, or strictly must not have executed?
+
+## 2. Draw the Graph Before Choosing Tests
+
+Suppose an order flow has this structure:
 
 ```mermaid
 stateDiagram-v2
@@ -57,51 +57,51 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Ở đây, các event có hai nguồn:
+Here, events originate from two sources:
 
-- Người dùng tạo `next`, `confirm`, `back`, `cancel` tại màn hình đang chờ tương tác.
-- Action trả về `valid`, `invalid`, `success`, `rejected`, `unavailable` để engine chọn transition tiếp theo.
+- The user generates `next`, `confirm`, `back`, and `cancel` on interactive screens.
+- Actions return `valid`, `invalid`, `success`, `rejected`, and `unavailable` for the engine to choose the next transition.
 
-Đừng phát `success` trực tiếp tại `review` để kiểm tra thành công. Hành trình thật cần `confirm`, sau đó action `submit` mới tạo ra kết quả `success`. Test phải đi qua phần điều phối mà nó có trách nhiệm bảo vệ.
+Never fire `success` directly at `review` to test completion. The real journey requires `confirm`, and then the `submit` action produces `success`. Tests must traverse the orchestration they are responsible for protecting.
 
-### Phân biệt các loại lỗi
+### Distinguishing Error Categories
 
-| Loại lỗi | Điểm phát hiện | Kết quả cần kiểm tra |
+| Error type | Detection point | What to verify |
 | --- | --- | --- |
-| Binding | Chuyển tham số request sang model | Giá trị bị từ chối được hiển thị lại; chưa gọi thao tác nghiệp vụ |
-| Validation | Kiểm tra dữ liệu nhập hoặc điều kiện trước bước tiếp theo | Ở lại hoặc quay lại form, có phản hồi phù hợp |
-| Từ chối nghiệp vụ | Dịch vụ nhận yêu cầu nhưng kết luận không chấp nhận | Quay về state cho phép sửa, không báo thành công |
-| Sự cố đã phân loại | Lớp action biết dịch vụ chưa tiếp nhận yêu cầu | Đi tới recovery state theo hợp đồng |
-| Kết quả chưa xác định | Timeout khi yêu cầu có thể đã được tiếp nhận | Giữ mã đối chiếu, kiểm tra trạng thái trước khi gửi lại |
-| Exception không dự kiến | Lỗi lập trình hoặc hạ tầng ngoài các trường hợp đã xử lý | Kiểm tra cơ chế xử lý ngoại lệ thực tế, không giả định tự phục hồi |
+| Binding | Converting request parameters to model | Rejected values redisplayed; business operations not invoked |
+| Validation | Checking input data or preconditions before next step | Stay on or return to form with appropriate feedback |
+| Business rejection | Service accepts request and decides not to approve | Return to editable state, do not report success |
+| Classified failure | Action layer knows service did not accept request | Route to recovery state per contract |
+| Uncertain outcome | Timeout where request might have been accepted | Retain tracking reference, check status before retrying |
+| Unexpected exception | Coding or infrastructure bug outside handled cases | Test actual exception-handling mechanism, do not assume auto-recovery |
 
-Ví dụ trong bài chọn `unavailable` với hợp đồng hẹp: dịch vụ xác nhận chưa tiếp nhận yêu cầu và chưa tạo đơn. Nếu hệ thống không có bảo đảm này, đường phục hồi phải chuyển sang kiểm tra trạng thái; không thể dùng lại nhánh cho phép sửa rồi gửi tiếp một cách tùy tiện.
+The example chooses `unavailable` with a narrow contract: the service guarantees it did not accept the request and created no order. If a system lacks this guarantee, the recovery path must switch to status checking rather than arbitrarily letting users edit and resubmit.
 
-## 3. Lập ma trận đường đi và tiêu chí đạt
+## 3. Building a Path Matrix and Pass Criteria
 
-Ma trận giúp tách việc chọn trường hợp kiểm thử khỏi việc viết mã fixture.
+A matrix separates choosing test cases from writing fixture code.
 
-| Mã | Điểm bắt đầu | Event hoặc kết quả được điều khiển | Đích mong đợi | Assert bổ sung |
+| ID | Starting point | Event or controlled result | Expected destination | Additional assertions |
 | --- | --- | --- | --- | --- |
-| P01 | Flow mới | `next`, valid, `confirm`, success | `done` | Có output; gửi đúng một lần |
-| P02 | `edit` | `next`, invalid | `edit` | Có mã lỗi; giữ bản nháp; chưa gửi |
-| P03 | `review` | `confirm`, rejected | `edit` | Mã lỗi nghiệp vụ; không có outcome thành công |
-| P04 | `review` | `confirm`, unavailable | `recovery` | Giữ bản nháp; chưa tự gửi lại |
-| P05 | `review` | `back` | `edit` | Dữ liệu không mất; chưa gửi |
-| P06 | `edit` | `cancel` | `cancelled` | Kết thúc; chưa gửi |
-| P07 | `review` | `cancel` | `cancelled` | Kết thúc; chưa gửi |
-| P08 | `recovery` | `cancel` | `cancelled` | Kết thúc; không gửi thêm |
-| P09 | `recovery` | `back` | `edit` | Giữ bản nháp và khả năng sửa |
-| P10 | Flow mới | invalid → sửa → valid → success | `done` | Lỗi cũ được xóa; dữ liệu mới được dùng |
-| P11 | Flow mới | review → back → sửa → review → success | `done` | Gửi nội dung đã sửa, không dùng dữ liệu xem lại cũ |
+| P01 | New flow | `next`, valid, `confirm`, success | `done` | Output present; submitted once |
+| P02 | `edit` | `next`, invalid | `edit` | Error code present; draft kept; not submitted |
+| P03 | `review` | `confirm`, rejected | `edit` | Business error code; no success outcome |
+| P04 | `review` | `confirm`, unavailable | `recovery` | Draft kept; no automatic retry |
+| P05 | `review` | `back` | `edit` | Data intact; not submitted |
+| P06 | `edit` | `cancel` | `cancelled` | Ended; not submitted |
+| P07 | `review` | `cancel` | `cancelled` | Ended; not submitted |
+| P08 | `recovery` | `cancel` | `cancelled` | Ended; no additional submission |
+| P09 | `recovery` | `back` | `edit` | Draft kept and editable |
+| P10 | New flow | invalid → edit → valid → success | `done` | Old error cleared; new data used |
+| P11 | New flow | review → back → edit → review → success | `done` | Submits edited content, not stale review data |
 
-P01 kiểm tra một hành trình nối từ đầu đến cuối. P02–P09 có thể là test nhánh với state xuất phát và fixture rõ ràng. P10–P11 kiểm tra lịch sử ngắn, nơi kết quả phụ thuộc vào việc trước đó đã có lỗi hoặc đã quay lại sửa.
+P01 tests an end-to-end journey from start to finish. P02–P09 can be branch tests with explicit starting states and fixtures. P10–P11 test short histories where results depend on prior errors or backward edits.
 
-Không cần liệt kê vô hạn mọi chuỗi `back → next → back → next`. Hãy chọn số vòng hữu hạn đủ phát hiện rủi ro cụ thể, chẳng hạn dữ liệu cũ, lỗi không được xóa hoặc action bị gọi lặp. Nếu số lần lặp có ý nghĩa nghiệp vụ, bổ sung trường hợp ở ranh giới đó.
+There is no need to enumerate infinite `back → next → back → next` loops. Pick a finite number of cycles sufficient to expose specific risks such as stale data, uncleared errors, or duplicate action calls. If a specific iteration count has business significance, add a case at that boundary.
 
-## 4. Định nghĩa flow mẫu để đối chiếu với test
+## 4. Sample Flow Definition to Cross-Reference with Tests
 
-XML sau minh họa hợp đồng điều phối trong ma trận. Các view chưa khai báo model/binder; việc kiểm tra dữ liệu được mô phỏng qua action để tập trung vào đường đi. Đây không phải cấu hình hoàn chỉnh cho binding một form sản phẩm.
+The XML below illustrates the orchestration contract in the matrix. Views do not yet declare models/binders; data validation is simulated through actions to focus on paths. This is not a complete production form-binding configuration.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -160,17 +160,17 @@ XML sau minh họa hợp đồng điều phối trong ma trận. Các view chưa
 </flow>
 ```
 
-`errorCode` ở đây là dữ liệu điều phối do ứng dụng quy ước để view chọn phản hồi phù hợp. Nó không phải thuộc tính có sẵn của Web Flow và không tự tạo message trong `MessageContext`. Ứng dụng thật cần ánh xạ sang thông báo được bản địa hóa hoặc thêm message qua action; test giao diện phải kiểm tra phần hiển thị đó.
+Here, `errorCode` is application-defined orchestration data so views can pick an appropriate response. It is not a built-in Web Flow property and does not automatically populate `MessageContext`. A real application must map it to localized messages or add messages via actions; UI tests must verify that display behavior.
 
-`bind="false"` trên event quay lại/hủy thể hiện lựa chọn không cập nhật model từ request khi rời màn hình theo hướng đó. Với view có model, thuộc tính này cũng ngăn quy trình binding và validation tương ứng; `validate="false"` chỉ tắt validation và không tương đương với tắt binding. Tham khảo phần Suppressing Binding của [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
+`bind="false"` on back/cancel events expresses the choice not to update the model from request parameters when leaving the screen in that direction. On views with a model, this attribute also skips the corresponding binding and validation step; `validate="false"` only disables validation and does not disable binding. Refer to Suppressing Binding in the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
 
-Do flow mẫu chưa có model form, test điều phối bên dưới chưa chứng minh hành vi hủy khi trường số đang chứa chuỗi không hợp lệ. Trường hợp ấy phải được kiểm tra thêm với view, model và request binding thật.
+Because the sample flow has no form model yet, the orchestration tests below do not prove cancellation behavior when a numeric field contains an unparseable string. That scenario must be tested separately with a real view, model, and request binding.
 
-## 5. Tổ chức fixture và test double
+## 5. Organizing Fixtures and Test Doubles
 
-Với XML flow, có thể kế thừa `AbstractXmlFlowExecutionTests`, chỉ định tài nguyên flow và đăng ký bean giả. Lớp cơ sở dùng mô hình `junit.framework.TestCase`, nên cần runner tương thích với quy ước test cũ; không mặc định một lớp chỉ dùng JUnit Jupiter sẽ chạy cùng vòng đời này. Xem [API AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+For XML flows, extend `AbstractXmlFlowExecutionTests`, specify the flow resource, and register fake beans. The base class uses the `junit.framework.TestCase` model, requiring a runner compatible with that legacy convention; do not assume a class using JUnit Jupiter alone shares the same lifecycle. See the [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-Ví dụ dưới dùng đường dẫn minh họa của ứng dụng cần kiểm thử. Khi áp dụng, trỏ đến XML sản phẩm để test bảo vệ đúng định nghĩa đang được sử dụng.
+The path below is an illustrative location for the application under test. When applying this, point to the production XML so tests protect the exact definition in use.
 
 ```java
 package com.example.order;
@@ -210,7 +210,7 @@ public class OrderFlowPathsTests extends AbstractXmlFlowExecutionTests {
         resumeFlow(context);
     }
 
-    // Các phương thức test ở các mục tiếp theo đặt trong lớp này.
+    // Place the test methods from the following sections in this class.
 
     public static class OrderDraft {
         private final String reference;
@@ -265,17 +265,17 @@ public class OrderFlowPathsTests extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-Stub điều khiển kết quả nghiệp vụ và ghi nhận tham số đã nhận. `submittedQuantity` là giá trị chụp tại lúc gọi; chỉ giữ tham chiếu `submittedDraft` sẽ không đủ nếu đối tượng đó còn bị sửa về sau.
+The stub controls business outcomes and records received arguments. `submittedQuantity` captures the value at invocation time; keeping only the `submittedDraft` reference is insufficient if that object is mutated later.
 
-Các outcome trong stub không thay thế việc kiểm thử thuật toán validation hoặc xử lý exception của action thật. Chúng cho phép kiểm tra XML điều phối đúng khi nhận từng kết quả đã quy định.
+Stub outcomes do not replace testing validation algorithms or exception handling in real actions. They allow verifying that the XML routes properly when receiving each defined result.
 
-`MockExternalContext.setEventId(...)` cung cấp event cho lượt xử lý; `signal()` tạo context mới cho mỗi lượt để tránh sót event cũ. Tên truyền vào là `confirm`, không phải tên nút HTML `_eventId_confirm`. Tham khảo [API MockExternalContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html).
+`MockExternalContext.setEventId(...)` supplies the event for a processing turn; `signal()` creates a fresh context per turn to avoid stale events. Pass `confirm`, not the HTML button name `_eventId_confirm`. Refer to the [MockExternalContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html).
 
-Helper `givenStateWithDraft(...)` dùng đặt state trực tiếp để kiểm tra nhánh. Nó không bảo vệ `<on-start>` hoặc đường đi trước đó; `setCurrentState(...)` là cơ chế bỏ qua khởi động thông thường để đưa execution đến điểm kiểm thử. Tham khảo [FlowExecutionImpl.setCurrentState](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/impl/FlowExecutionImpl.html). Vì vậy cần giữ các test đi từ đầu như P01 và P10–P11.
+The `givenStateWithDraft(...)` helper sets the state directly for branch testing. It does not protect `<on-start>` or prior paths; `setCurrentState(...)` skips normal startup to position the execution for testing. Refer to [FlowExecutionImpl.setCurrentState](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/impl/FlowExecutionImpl.html). Thus, retain start-to-finish tests like P01 and P10–P11.
 
-## 6. Nhóm thành công: kiểm tra cả outcome và tác dụng phụ
+## 6. Success Group: Verify Both Outcome and Side Effects
 
-P01 đi từ đầu flow, qua kiểm tra hợp lệ rồi xác nhận:
+P01 starts at the beginning of the flow, passes validation, and confirms:
 
 ```java
 public void testValidDraftConfirmEndsWithDone() {
@@ -301,15 +301,15 @@ public void testValidDraftConfirmEndsWithDone() {
 }
 ```
 
-Assert “chưa gửi” tại `review` bảo vệ ranh giới giữa xem lại và xác nhận. Assert outcome phân biệt hoàn tất thành công với kết thúc do hủy. Output là hợp đồng sau khi flow kết thúc; không tiếp tục đọc flow scope như thể session vẫn đang hoạt động.
+Asserting "not submitted yet" at `review` guards the boundary between review and confirmation. Asserting the outcome distinguishes successful completion from cancellation. Outputs represent the post-termination contract; do not keep reading flow scope as if the session were still active.
 
-Các helper kiểm tra state, execution và outcome thuộc [API AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
+State, execution, and outcome assertion helpers belong to the [AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
 
-Một lời gọi stub không chứng minh database đã commit đúng hoặc hệ thống chống gửi trùng khi request bị retry. Những thuộc tính đó cần test ở tầng dịch vụ và tích hợp tương ứng.
+A single stub invocation does not prove the database committed properly or that the system prevents duplicate submissions on retried requests. Those properties require tests at the service and corresponding integration layers.
 
-## 7. Nhóm lỗi: tách dữ liệu không hợp lệ, từ chối và sự cố dịch vụ
+## 7. Error Group: Separate Invalid Data, Rejections, and Service Outages
 
-### P02: dữ liệu không hợp lệ
+### P02: Invalid Data
 
 ```java
 public void testInvalidDraftNextReturnsToEditWithoutSubmitting() {
@@ -325,9 +325,9 @@ public void testInvalidDraftNextReturnsToEditWithoutSubmitting() {
 }
 ```
 
-Test này bảo vệ transition theo kết quả `invalid`. Nó chưa kiểm tra rằng số lượng bằng 0 thực sự bị validator phát hiện. Muốn bảo vệ quy tắc đó, thêm test validator/action thật với dữ liệu sai. Muốn bảo vệ lỗi chuyển đổi chuỗi sang số, thêm test binding với request tương ứng.
+This test guards the transition on the `invalid` result. It does not yet test that quantity 0 is actually caught by the validator. To protect that rule, add tests against the real validator/action with invalid data. To protect string-to-number conversion errors, add binding tests with matching requests.
 
-### P03: dịch vụ từ chối yêu cầu
+### P03: Service Rejects Request
 
 ```java
 public void testRejectedSubmissionReturnsToEditWithDraft() {
@@ -344,9 +344,9 @@ public void testRejectedSubmissionReturnsToEditWithDraft() {
 }
 ```
 
-Không kiểm tra `submitCalls == 0` ở đây: yêu cầu phải được gửi đến action để nhận kết quả từ chối. Nếu muốn chứng minh “không có đơn được tạo”, cần quan sát tầng thực sự tạo đơn trong một test thích hợp; counter gọi action chỉ cho biết action đã được gọi.
+Do not assert `submitCalls == 0` here: the request must reach the action to receive the rejection. To prove "no order was created," observe the layer that actually creates orders in an appropriate test; the action counter only shows the action was called.
 
-### P04: dịch vụ chưa tiếp nhận yêu cầu
+### P04: Service Cannot Accept Request
 
 ```java
 public void testUnavailableSubmissionEntersRecoveryWithoutAutomaticRetry() {
@@ -362,13 +362,13 @@ public void testUnavailableSubmissionEntersRecoveryWithoutAutomaticRetry() {
 }
 ```
 
-Counter bằng 1 kiểm tra flow không tự gọi lại action ngay trong đường xử lý này. Hợp đồng “chưa tạo đơn” phải do tầng action/dịch vụ thực thi và được kiểm thử riêng.
+A count of 1 verifies the flow does not immediately retry the action within this handling path. The "no order created" contract must be enforced by the action/service layer and tested separately.
 
-Nếu action thật bắt một exception đã phân loại rồi trả `unavailable`, cần thêm test action cho ánh xạ đó. Cho stub trả chuỗi không chứng minh cơ chế bắt exception hoạt động. Nếu XML dùng `on-exception`, hãy kích hoạt exception thật của hợp đồng qua test double phù hợp và để engine chạy handler; không thay bằng một event cùng tên rồi coi là tương đương.
+If the real action catches a classified exception and returns `unavailable`, add an action test covering that mapping. Having a stub return a string does not prove exception catching works. If the XML uses `on-exception`, have a test double throw the real contract exception and let the engine run the handler; do not substitute an identically named event and treat them as equivalent.
 
-## 8. Nhóm quay lại: kiểm tra dữ liệu và lịch sử ngắn
+## 8. Back Group: Verify Data and Short Histories
 
-P05 bảo vệ việc rời `review` để sửa:
+P05 protects leaving `review` to make edits:
 
 ```java
 public void testReviewBackKeepsDraftWithoutSubmitting() {
@@ -383,7 +383,7 @@ public void testReviewBackKeepsDraftWithoutSubmitting() {
 }
 ```
 
-P11 kiểm tra rằng lần xác nhận sau khi sửa dùng dữ liệu mới:
+P11 verifies that confirmation after editing uses the updated data:
 
 ```java
 public void testBackThenEditUsesUpdatedQuantityOnConfirm() {
@@ -406,13 +406,13 @@ public void testBackThenEditUsesUpdatedQuantityOnConfirm() {
 }
 ```
 
-Thay đổi `draft` trực tiếp ở test này mô phỏng model sau khi người dùng sửa thành công. Nó kiểm tra việc tái sử dụng model qua các state, chưa kiểm tra binding từ một request HTTP.
+Mutating `draft` directly in this test simulates the model after a successful user edit. It verifies model reuse across states, not HTTP request binding.
 
-Event `back` của flow cũng không đồng nghĩa với nút Back của trình duyệt. Nút trình duyệt có thể liên quan URL execution cũ, snapshot và request được gửi lại; cần kịch bản tích hợp riêng theo cấu hình repository và lịch sử điều hướng.
+The flow's `back` event is also not equivalent to the browser Back button. The browser button can involve old execution URLs, snapshots, and replayed requests; that requires dedicated integration scenarios matching the repository and navigation-history configuration.
 
-## 9. Nhóm hủy: kiểm tra tại từng màn hình cho phép hủy
+## 9. Cancel Group: Test on Every Screen Permitting Cancellation
 
-Hủy ở `edit`, `review` và `recovery` là ba transition khác nhau, dù cùng đi tới `cancelled`. Có thể dùng một helper nhỏ để giữ các test ngắn:
+Cancelling from `edit`, `review`, and `recovery` are three distinct transitions, even though all lead to `cancelled`. Use a small helper to keep the tests concise:
 
 ```java
 private void assertCancelFrom(String state) {
@@ -438,9 +438,9 @@ public void testCancelFromRecovery() {
 }
 ```
 
-Helper trên bắt đầu trực tiếp ở từng màn hình nên counter ban đầu bằng 0. Nó không mô phỏng một lần gửi thất bại trước khi vào `recovery`.
+This helper starts directly on each screen so the initial counter is 0. It does not simulate a failed submission prior to entering `recovery`.
 
-Để bảo vệ lịch sử “đã thử gửi, nhận unavailable rồi hủy”, viết thêm một test chuỗi ngắn. Counter mong đợi khi kết thúc là 1, vì lần thử trước đó đã xảy ra; điều cần chứng minh là thao tác hủy không tạo lần gọi thứ hai.
+To guard the history "tried to submit, got unavailable, then cancelled," write another short sequence test. The expected count at termination is 1 because the prior attempt occurred; what must be proved is that cancelling does not trigger a second call.
 
 ```java
 public void testCancelAfterUnavailableDoesNotSubmitAgain() {
@@ -458,11 +458,11 @@ public void testCancelAfterUnavailableDoesNotSubmitAgain() {
 }
 ```
 
-Kết thúc flow bằng `cancelled` không tự rollback một transaction đã commit và không tự hủy tác vụ ngoài hệ thống. Nếu sản phẩm có đặt giữ chỗ hoặc tài nguyên cần giải phóng, hợp đồng hủy phải quy định cleanup hoặc bù trừ và có assert tương ứng.
+Ending a flow with `cancelled` does not automatically roll back an already-committed transaction or cancel external tasks. If the product reserves inventory or resources that must be released, the cancellation contract must define cleanup or compensation with matching assertions.
 
-## 10. Nhánh lỗi rồi sửa: kiểm tra thông tin cũ được dọn đúng lúc
+## 10. Error-Then-Fix Branch: Verify Stale Info Is Cleared on Time
 
-P10 bắt lỗi dễ bị bỏ sót: dữ liệu đã sửa hợp lệ nhưng thông báo lỗi cũ vẫn bám theo hành trình.
+P10 catches an easily overlooked bug: corrected data is valid, yet stale error info clings to the journey.
 
 ```java
 public void testInvalidThenCorrectedDraftClearsErrorAndCompletes() {
@@ -489,13 +489,13 @@ public void testInvalidThenCorrectedDraftClearsErrorAndCompletes() {
 }
 ```
 
-Với `MessageContext` và binding errors trong ứng dụng thật, vòng đời thông báo khác với một chuỗi `errorCode` do ứng dụng tự quản lý. Cần kiểm tra việc render lại và chuyển màn hình theo cấu hình thực tế, không suy ra chỉ từ test xóa mã lỗi này.
+With `MessageContext` and binding errors in a real application, message lifecycles differ from an application-managed `errorCode` string. Verify re-rendering and screen transitions against actual configuration rather than inferring everything from clearing this error code.
 
-P09 có thể được bổ sung bằng cùng mẫu: bắt đầu tại `recovery`, giữ draft, phát `back`, xác nhận state `edit` và draft còn nguyên. Nếu muốn kiểm tra số lần gọi qua lịch sử, bắt đầu từ `review` và tạo kết quả `unavailable` trước.
+P09 can be added with the same pattern: start at `recovery`, keep the draft, fire `back`, and assert state `edit` with the draft intact. To test call counts across history, start from `review` and produce `unavailable` first.
 
-## 11. Chia lớp và đặt tên theo hành vi cần bảo vệ
+## 11. Splitting Classes and Naming After Behaviors to Protect
 
-Khi số lượng test tăng, có thể tổ chức theo nhóm trách nhiệm:
+As the number of tests grows, organize them by responsibility group:
 
 ```text
 OrderFlowStartupTests
@@ -506,40 +506,40 @@ OrderFlowBackPathsTests
 OrderFlowCancelPathsTests
 ```
 
-Đây là gợi ý tổ chức, không phải yêu cầu tạo đủ sáu lớp cho một flow nhỏ. Một lớp có các test được đặt tên rõ ràng vẫn phù hợp nếu dễ đọc.
+This is an organizational suggestion, not a mandate to create six classes for a small flow. A single class with clearly named tests remains suitable if easy to read.
 
-Tên test nên phản ánh điều kiện, event và kết quả:
+Test names should reflect condition, event, and result:
 
 ```text
 testRejectedSubmissionReturnsToEditWithDraft
- testReviewBackKeepsDraftWithoutSubmitting
- testCancelAfterUnavailableDoesNotSubmitAgain
+testReviewBackKeepsDraftWithoutSubmitting
+testCancelAfterUnavailableDoesNotSubmitAgain
 ```
 
-Không gom tất cả vào một `testAllPaths()` với nhiều khối điều kiện. Mỗi test cần có execution, stub và dữ liệu độc lập để có thể chạy riêng hoặc chạy theo thứ tự bất kỳ.
+Do not lump everything into one `testAllPaths()` with multiple conditional blocks. Each test needs an independent execution, stub, and data so it can run alone or in any order.
 
-Chỉ chia sẻ phần setup cơ học như nạp XML, đăng ký bean hoặc tạo external context. Các lựa chọn quan trọng như `submitOutcome = "rejected"` nên xuất hiện ngay trong test để người đọc thấy nguyên nhân của đường đi.
+Share only mechanical setup such as loading XML, registering beans, or creating external contexts. Key choices like `submitOutcome = "rejected"` should appear directly inside the test so readers see what drives the path.
 
-Một helper “tự đi đến màn hình cần thiết” có thể che nhiều hành vi. Hãy dùng tên chỉ rõ nó đặt state trực tiếp hay chạy từ đầu, và không để helper setup thực hiện luôn thao tác cần được kiểm tra.
+A helper that "automatically navigates to the target screen" can obscure multiple behaviors. Name helpers clearly to show whether they set the state directly or run from the start, and never let setup helpers execute the very operation under test.
 
-## 12. Đánh giá độ bao phủ mà không đếm test máy móc
+## 12. Assessing Coverage Without Mechanically Counting Tests
 
-Code coverage của Java không mô tả đầy đủ transition trong XML. Nhiều test đi qua cùng các action vẫn có thể bỏ sót hoàn toàn một event `cancel` hoặc một nhánh `rejected`.
+Java code coverage does not fully reflect transitions in XML. Many tests hitting the same actions can still completely miss a `cancel` event or a `rejected` branch.
 
-Nên rà soát các điểm sau khi triển khai bộ test:
+Review these checkpoints when building out a test suite:
 
-| Phạm vi | Câu hỏi đánh giá |
+| Scope | Assessment question |
 | --- | --- |
-| Transition | Mỗi event và mỗi outcome quan trọng đã có test chưa? |
-| Điều kiện | Hai kết quả của điều kiện nghiệp vụ quan trọng đã được kích hoạt chưa? |
-| Dữ liệu | Bản nháp, dữ liệu đã sửa và output có được kiểm tra chưa? |
-| Tác dụng phụ | Nhánh nào phải gửi, không gửi hoặc không gửi thêm? |
-| Kết thúc | Phân biệt `done` với `cancelled` bằng outcome chưa? |
-| Lịch sử | Có test cho quay lại rồi sửa, lỗi rồi sửa không? |
-| Binding và view | Có test riêng cho dữ liệu request, lỗi trường và nội dung render không? |
-| Phiên và phục hồi | Có test phù hợp khi execution hết hiệu lực hoặc URL cũ được dùng lại không? |
-| Subflow | Đã kiểm tra input, output và outcome trả về flow cha chưa? |
+| Transitions | Does every key event and outcome have a test? |
+| Conditions | Have both outcomes of key business conditions been triggered? |
+| Data | Have drafts, edited data, and outputs been verified? |
+| Side effects | Which branches must submit, not submit, or not submit again? |
+| Termination | Is `done` distinguished from `cancelled` via outcome? |
+| History | Are there tests for back-then-edit and error-then-fix? |
+| Binding and views | Are there separate tests for request data, field errors, and rendered content? |
+| Sessions and recovery | Are there suitable tests when executions expire or old URLs are reused? |
+| Subflows | Have inputs, outputs, and outcomes returned to the parent flow been tested? |
 
-Với subflow, không cần nhân toàn bộ đường đi của flow con vào mọi test flow cha. Có thể kiểm tra flow con độc lập và dùng test double cho hợp đồng input/output ở flow cha, sau đó giữ một số kịch bản tích hợp cần thiết.
+With subflows, you do not need to multiply every child path across every parent flow test. Test the subflow standalone and use a test double for the input/output contract in parent tests, supplemented by key integration scenarios.
 
-Một bộ test được tổ chức tốt cho biết rõ đường đi nào hỏng, dữ liệu nào sai và tác dụng phụ nào vượt ranh giới. Ma trận đường đi định hướng việc chọn test; fixture minh bạch giúp test đáng tin; các assert về state, dữ liệu, outcome và lời gọi nghiệp vụ giúp kết luận có ý nghĩa.
+A well-organized test suite reveals exactly which path broke, which data is wrong, and which side effect crossed a boundary. A path matrix guides test selection; transparent fixtures make tests trustworthy; assertions on states, data, outcomes, and business calls make conclusions meaningful.

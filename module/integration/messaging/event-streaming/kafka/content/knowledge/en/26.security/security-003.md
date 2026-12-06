@@ -1,12 +1,12 @@
-# Keystore, truststore, chứng chỉ và kiểm tra hostname
+# Keystores, Truststores, Certificates, and Hostname Verification
 
-Kafka dùng TLS để mã hóa kết nối và xác thực danh tính của endpoint trong quá trình handshake. Để cấu hình TLS đúng, cần phân biệt ba việc: **keystore** giữ private key và certificate identity của bên trình chứng chỉ; **truststore** chứa CA hoặc certificate mà bên kết nối tin cậy; **hostname verification** xác nhận certificate thực sự được cấp cho hostname mà client đang kết nối.
+Kafka uses TLS to encrypt connections and authenticate endpoint identities during the handshake. To configure TLS properly, distinguish three things: a **keystore** holds the private key and certificate identity of the party presenting a certificate; a **truststore** contains the CAs or certificates that the connecting party trusts; and **hostname verification** confirms that the certificate was actually issued for the hostname the client is connecting to.
 
-Một kết nối có thể mã hóa thành công nhưng vẫn không an toàn nếu client bỏ qua hostname verification. Ngược lại, certificate có SAN đúng nhưng CA không nằm trong truststore thì handshake vẫn thất bại. Với Kafka cluster, còn phải kiểm tra các địa chỉ broker trong advertised.listeners vì client kết nối tới từng broker sau bước bootstrap ban đầu.
+A connection can be encrypted successfully yet remain insecure if the client skips hostname verification. Conversely, a certificate can have the right SAN, yet the handshake still fails if the CA is missing from the truststore. In a Kafka cluster, you must also check the broker addresses in `advertised.listeners`, because clients connect directly to individual brokers after the initial bootstrap step.
 
-## 1. TLS bảo vệ kết nối Kafka như thế nào?
+## 1. How Does TLS Protect Kafka Connections?
 
-TLS tạo một kênh mã hóa giữa Kafka client và broker. Trong handshake, broker trình certificate chain để client xác minh. Nếu bật mutual TLS (mTLS), client cũng trình certificate để broker xác minh.
+TLS creates an encrypted channel between a Kafka client and a broker. During the handshake, the broker presents its certificate chain for the client to verify. If mutual TLS (mTLS) is enabled, the client also presents a certificate for the broker to verify.
 
 ~~~mermaid
 sequenceDiagram
@@ -26,36 +26,36 @@ sequenceDiagram
     C->>B: Kafka protocol requests over encrypted channel
 ~~~
 
-TLS cung cấp:
+TLS provides:
 
-- **Confidentiality:** mã hóa dữ liệu trên đường truyền.
-- **Integrity:** phát hiện dữ liệu bị thay đổi trong quá trình truyền.
-- **Server authentication:** client xác minh broker qua certificate.
-- **Client authentication (tùy chọn):** broker xác minh client certificate khi dùng mTLS.
+- **Confidentiality:** encrypts data in transit.
+- **Integrity:** detects data tampering in transit.
+- **Server authentication:** the client verifies the broker via its certificate.
+- **Client authentication (optional):** the broker verifies the client certificate when using mTLS.
 
-TLS không tự cấp quyền đọc topic, ghi topic hoặc quản trị cluster. Sau khi xác thực, Kafka vẫn cần authorization/ACL hoặc authorizer phù hợp để kiểm soát hành động.
+TLS does not automatically grant permission to read topics, write topics, or administer the cluster. After authentication, Kafka still requires authorization/ACLs or a suitable authorizer to control actions.
 
-## 2. Keystore và truststore khác nhau thế nào?
+## 2. How Do Keystores and Truststores Differ?
 
-Hai store có vai trò ngược nhau trong xác thực certificate:
+The two stores serve opposite roles in certificate validation:
 
-| Thành phần | Chứa gì? | Được dùng để làm gì? |
+| Component | What does it contain? | What is it used for? |
 |---|---|---|
-| Keystore | Private key và certificate chain của chính endpoint | Chứng minh endpoint sở hữu danh tính trong certificate |
-| Truststore | CA certificate hoặc certificate được tin cậy | Xác minh certificate do peer trình ra |
+| Keystore | The endpoint's own private key and certificate chain | Proves the endpoint owns the identity in the certificate |
+| Truststore | Trusted CA certificates or certificates | Verifies certificates presented by a peer |
 
-Ví dụ khi Kafka client kết nối broker:
+For example, when a Kafka client connects to a broker:
 
-- Broker dùng keystore chứa private key và certificate server.
-- Client dùng truststore chứa CA đã ký certificate server.
-- Nếu bật mTLS, client có keystore riêng chứa private key và client certificate.
-- Broker cần truststore tin cậy CA đã ký client certificate.
+- The broker uses a keystore containing its private key and server certificate.
+- The client uses a truststore containing the CA that signed the server certificate.
+- If mTLS is enabled, the client has its own keystore containing its private key and client certificate.
+- The broker needs a truststore that trusts the CA that signed the client certificate.
 
-Không gửi private key cho peer. Truststore thường chỉ chứa public CA/certificate; keystore là nơi cần bảo vệ private key.
+Never send private keys to peers. Truststores typically hold only public CAs/certificates; keystores are where private keys must be protected.
 
-### Certificate chain
+### Certificate Chain
 
-Một certificate server thường được CA trung gian ký; CA trung gian có thể được CA gốc ký. Server cần trình đủ certificate chain cần thiết để client xây dựng đường tin cậy đến CA mà truststore chấp nhận.
+A server certificate is often signed by an intermediate CA; that intermediate CA may be signed by a root CA. The server must present a complete certificate chain so the client can build a trust path back to a CA accepted by its truststore.
 
 ~~~text
 Kafka client truststore
@@ -65,60 +65,60 @@ Kafka client truststore
                       └── Broker private key (keystore)
 ~~~
 
-Certificate leaf không nhất thiết tự chứa root CA. Khi thiếu intermediate certificate, client có thể báo lỗi không xây dựng được certification path dù root CA đã nằm trong truststore.
+A leaf certificate does not necessarily include the root CA. When the intermediate certificate is missing, the client can report an error stating it cannot build a certification path even though the root CA is already in the truststore.
 
-## 3. JKS, PKCS12 và PEM
+## 3. JKS, PKCS12, and PEM
 
-Kafka chạy trên JVM nên thường gặp các định dạng:
+Because Kafka runs on the JVM, you commonly encounter these formats:
 
-| Định dạng | Đặc điểm | Khi dùng |
+| Format | Characteristics | When to use |
 |---|---|---|
-| JKS | Java KeyStore truyền thống | Hệ thống Java cũ hoặc môi trường đã chuẩn hóa JKS |
-| PKCS12 | Định dạng store tiêu chuẩn, hỗ trợ private key và certificate | Lựa chọn phổ biến cho triển khai Java hiện đại |
-| PEM | Certificate và private key ở dạng văn bản Base64 | Hợp với hệ thống cấp phát certificate dùng OpenSSL/Kubernetes/secret manager |
+| JKS | Traditional Java KeyStore | Legacy Java systems or environments standardized on JKS |
+| PKCS12 | Standard store format supporting private keys and certificates | Common choice for modern Java deployments |
+| PEM | Certificates and private keys in Base64 text format | Fits certificate issuance pipelines using OpenSSL/Kubernetes/secret managers |
 
-PKCS12 thường thuận tiện khi cần chuyển certificate từ công cụ OpenSSL sang JVM. Chọn type rõ ràng để tránh runtime đoán sai định dạng:
+PKCS12 is generally convenient when moving certificates from OpenSSL tooling into the JVM. Specify the type explicitly so the runtime does not misguess the format:
 
 ~~~properties
 ssl.keystore.type=PKCS12
 ssl.truststore.type=PKCS12
 ~~~
 
-Kafka hỗ trợ PEM trong các phiên bản hiện đại, nhưng các property và cách cung cấp key/certificate khác với file JKS/PKCS12. Khả năng hỗ trợ phụ thuộc Kafka version, Java runtime và cấu hình cụ thể; kiểm tra tài liệu đúng phiên bản trước khi chuyển từ store file sang PEM. Không trộn cấu hình PEM inline với đường dẫn keystore/truststore của PKCS12.
+Kafka supports PEM in modern versions, though the properties and how keys/certificates are provided differ from JKS/PKCS12 files. Support depends on Kafka version, Java runtime, and specific configuration; check the documentation for your exact version before switching from store files to PEM. Do not mix inline PEM configuration with PKCS12 keystore/truststore file paths.
 
-### Hai loại password trong keystore
+### Two Passwords in a Keystore
 
-Với keystore file, thường có hai cấu hình:
+For a keystore file, there are typically two settings:
 
-- ssl.keystore.password: password mở keystore.
-- ssl.key.password: password bảo vệ private key entry.
+- `ssl.keystore.password`: password to open the keystore.
+- `ssl.key.password`: password protecting the private key entry.
 
-Hai password có thể giống hoặc khác nhau tùy cách tạo store. Truststore có ssl.truststore.password; truststore không cần private key password vì nó không giữ private key của endpoint.
+These two passwords can be the same or different depending on how the store was created. A truststore has `ssl.truststore.password`; a truststore does not need a private key password because it does not hold the endpoint's private key.
 
-Không commit password hoặc private key vào Git, Docker image hay file cấu hình công khai. Dùng secret manager, Kubernetes Secret hoặc cơ chế quản lý secret phù hợp; giới hạn quyền đọc file key ở user chạy Kafka/client.
+Do not commit passwords or private keys to Git, Docker images, or public configuration files. Use a secret manager, Kubernetes `Secret`, or a suitable secret management mechanism; restrict key file read permissions to the user running Kafka/clients.
 
-## 4. Hostname verification và Subject Alternative Name (SAN)
+## 4. Hostname Verification and Subject Alternative Name (SAN)
 
-Khi client kết nối tới kafka-1.example.com, client cần xác nhận certificate server có SAN khớp với hostname đó. SAN có thể chứa:
+When a client connects to `kafka-1.example.com`, the client needs to verify that the server certificate has a SAN matching that hostname. A SAN can include:
 
-- DNS SAN: ví dụ DNS:kafka-1.example.com.
-- IP SAN: ví dụ IP:10.20.1.15 nếu client kết nối trực tiếp bằng IP.
+- DNS SAN: for example `DNS:kafka-1.example.com`.
+- IP SAN: for example `IP:10.20.1.15` if clients connect directly by IP.
 
-Certificate chỉ có Common Name (CN) mà không có SAN phù hợp không nên được coi là cấu hình hiện đại đáng tin cậy. Đưa mọi DNS name và IP endpoint cần sử dụng vào SAN khi cấp certificate.
+A certificate containing only a Common Name (CN) without an appropriate SAN should not be considered a reliable modern configuration. Include every required DNS name and IP endpoint in the SAN when issuing the certificate.
 
-Kafka Java client bật hostname verification theo mặc định thông qua:
+The Kafka Java client enables hostname verification by default via:
 
 ~~~properties
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-Giữ cấu hình này trong production. Đặt giá trị rỗng sẽ tắt hostname verification, làm client có thể chấp nhận certificate hợp lệ về CA nhưng được cấp cho hostname khác. Đây là cách né lỗi tạm thời, không phải cách sửa certificate.
+Keep this setting in production. Setting it to an empty string disables hostname verification, allowing clients to accept a certificate from a valid CA that was issued for a different hostname. That is a temporary workaround, not a way to fix certificates.
 
-### advertised.listeners ảnh hưởng trực tiếp đến SAN
+### `advertised.listeners` Directly Affects SAN
 
-Client dùng bootstrap server để lấy metadata cluster, sau đó kết nối tới địa chỉ broker được quảng bá trong advertised.listeners. Vì vậy, certificate phải khớp với hostname client thực sự sử dụng cho từng broker, không chỉ bootstrap hostname.
+Clients use the bootstrap server to fetch cluster metadata, then connect to the broker addresses advertised in `advertised.listeners`. Therefore, the certificate must match the hostname the client actually uses for each broker, not just the bootstrap hostname.
 
-Ví dụ:
+For example:
 
 ~~~properties
 listeners=EXTERNAL://0.0.0.0:9094
@@ -126,18 +126,18 @@ advertised.listeners=EXTERNAL://kafka-1.example.com:9094
 listener.security.protocol.map=EXTERNAL:SSL
 ~~~
 
-Nếu bootstrap server là kafka.example.com nhưng metadata trả về broker-1.internal và certificate chỉ có SAN kafka.example.com, client có thể bootstrap thành công rồi thất bại khi kết nối broker. Hãy bảo đảm:
+If the bootstrap server is `kafka.example.com` but metadata returns `broker-1.internal` and the certificate only has SAN `kafka.example.com`, the client can bootstrap successfully and then fail when connecting to the broker. Ensure that:
 
-1. Hostname trong bootstrap server phân giải đúng.
-2. Mỗi broker quảng bá hostname có thể truy cập từ network của client.
-3. Certificate của từng broker có SAN chứa hostname advertised tương ứng.
-4. Load balancer/DNS không làm client xác thực một hostname khác với hostname đã cấp certificate.
+1. Hostnames in the bootstrap server resolve properly.
+2. Each broker advertises a hostname reachable from the client's network.
+3. Each broker's certificate has a SAN containing its corresponding advertised hostname.
+4. Load balancers/DNS do not cause the client to validate a different hostname than the one the certificate was issued for.
 
-## 5. Cấu hình TLS trên Kafka broker
+## 5. Configuring TLS on a Kafka Broker
 
-Broker cần certificate server trong keystore. Nếu broker yêu cầu client certificate hoặc dùng TLS cho inter-broker communication có mTLS, broker cũng cần truststore chứa CA cấp client/broker certificate.
+A broker needs a server certificate in its keystore. If the broker requires client certificates or uses TLS with mTLS for inter-broker communication, it also needs a truststore containing the CA that signed client/broker certificates.
 
-Ví dụ một listener bên ngoài dùng TLS và listener nội bộ dùng TLS:
+Example with an external TLS listener and an internal TLS listener:
 
 ~~~properties
 listeners=INTERNAL://0.0.0.0:9093,EXTERNAL://0.0.0.0:9094
@@ -164,49 +164,49 @@ listener.name.external.ssl.truststore.password=__CLIENT_CA_TRUSTSTORE_PASSWORD__
 listener.name.external.ssl.client.auth=required
 ~~~
 
-Đây là ví dụ minh họa listener-specific properties; thay hostname, file path và secret theo môi trường. Cấu hình ssl.client.auth=required yêu cầu client trình certificate được CA trong truststore tin cậy. Nếu client chỉ xác thực bằng SASL qua TLS, listener không nên bắt buộc client certificate; có thể dùng SASL_SSL và cấu hình SASL riêng.
+This illustrates listener-specific properties; replace hostnames, file paths, and secrets for your environment. Setting `ssl.client.auth=required` requires clients to present a certificate trusted by a CA in the truststore. If clients authenticate only via SASL over TLS, the listener should not mandate client certificates; use `SASL_SSL` and configure SASL separately.
 
-Các giá trị listener-specific có dạng listener.name.<listener-name>.<ssl-property>. Tên listener trong prefix được viết thường. Nếu cấu hình một bộ SSL property chung cho mọi listener, cần chắc chắn các listener có cùng trust boundary và yêu cầu client authentication; tách riêng listener thường dễ kiểm soát hơn.
+Listener-specific settings follow the form `listener.name.<listener-name>.<ssl-property>`. The listener name in the prefix is lowercase. If configuring a single global set of SSL properties for all listeners, be sure the listeners share the same trust boundary and client authentication requirements; separating by listener is usually easier to control.
 
-Với nhiều broker, mỗi broker thường có private key riêng và certificate SAN chứa tên broker đó. Không sao chép cùng một private key server ra toàn cluster nếu không có lý do kiến trúc và quy trình quản lý rủi ro rõ ràng.
+With multiple brokers, each broker typically has its own private key and a certificate whose SAN contains that broker's name. Do not copy the same server private key across the entire cluster without a clear architectural reason and risk-management process.
 
-## 6. Server TLS và mutual TLS (mTLS)
+## 6. Server TLS and Mutual TLS (mTLS)
 
-Có hai kiểu xác thực certificate thường gặp:
+There are two common certificate authentication styles:
 
-### TLS một chiều (server-auth TLS)
+### One-Way TLS (Server-Auth TLS)
 
-- Broker trình server certificate.
-- Client xác minh certificate bằng truststore.
-- Client không cần keystore hoặc client certificate.
-- Dùng khi xác thực user bằng SASL/PLAIN, SCRAM, Kerberos hoặc cơ chế khác trên kênh TLS.
+- The broker presents a server certificate.
+- The client verifies the certificate using its truststore.
+- The client does not need a keystore or client certificate.
+- Used when authenticating users with SASL/PLAIN, SCRAM, Kerberos, or another mechanism over the TLS channel.
 
 ### Mutual TLS
 
-- Broker trình server certificate và client xác minh.
-- Client trình client certificate và broker xác minh qua truststore.
-- Broker có thể lấy principal từ distinguished name (DN) của client certificate.
-- Kafka ACL/authorizer vẫn quyết định principal được phép làm gì.
+- The broker presents a server certificate and the client verifies it.
+- The client presents a client certificate and the broker verifies it against its truststore.
+- The broker can extract the principal from the client certificate's distinguished name (DN).
+- Kafka ACLs/authorizer still determine what the principal is allowed to do.
 
-Broker có thể cấu hình:
+The broker can configure:
 
 ~~~properties
 listener.name.external.ssl.client.auth=required
 ~~~
 
-Các giá trị thường dùng là none, requested và required:
+Common values are `none`, `requested`, and `required`:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| none | Broker không yêu cầu client certificate |
-| requested | Broker yêu cầu certificate nhưng có thể tiếp tục nếu client không gửi |
-| required | Client phải gửi certificate hợp lệ |
+| `none` | Broker does not request a client certificate |
+| `requested` | Broker requests a certificate but can continue if the client sends none |
+| `required` | Client must send a valid certificate |
 
-Khi dùng mTLS, cần bảo đảm truststore của broker tin CA cấp client certificate, và client keystore có certificate chain cùng private key tương ứng. Nếu bật required nhưng client chỉ có truststore, TLS handshake sẽ thất bại vì client không có identity certificate để trình.
+When using mTLS, ensure the broker's truststore trusts the CA signing client certificates, and the client keystore contains the certificate chain and corresponding private key. If `required` is enabled while the client only has a truststore, the TLS handshake fails because the client has no identity certificate to present.
 
-## 7. Cấu hình Kafka client dùng TLS
+## 7. Configuring a Kafka Client to Use TLS
 
-Với server-auth TLS, client chỉ cần truststore để xác minh broker:
+With server-auth TLS, the client only needs a truststore to verify the broker:
 
 ~~~properties
 bootstrap.servers=kafka-1.example.com:9094,kafka-2.example.com:9094
@@ -219,7 +219,7 @@ ssl.truststore.password=__KAFKA_TRUSTSTORE_PASSWORD__
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-Với mTLS, thêm client keystore:
+With mTLS, add the client keystore:
 
 ~~~properties
 ssl.keystore.location=/etc/app/tls/app-client.p12
@@ -228,11 +228,11 @@ ssl.keystore.password=__CLIENT_KEYSTORE_PASSWORD__
 ssl.key.password=__CLIENT_KEY_PASSWORD__
 ~~~
 
-Client keystore phải chứa certificate client và private key. Truststore phải tin cậy CA đã ký certificate broker. Hai store phục vụ hai chiều xác thực khác nhau; không thay truststore bằng keystore hoặc ngược lại.
+The client keystore must hold the client certificate and private key. The truststore must trust the CA that signed the broker certificate. The two stores serve opposite authentication directions; do not swap a truststore for a keystore or vice versa.
 
-### Dùng SASL qua TLS
+### Using SASL over TLS
 
-Nếu xác thực ứng dụng bằng SCRAM, dùng SASL_SSL: TLS mã hóa và xác thực broker, còn SASL xác thực user Kafka. Ví dụ phần cấu hình SASL (secret cần lấy từ secret manager):
+If authenticating applications with SCRAM, use `SASL_SSL`: TLS encrypts and authenticates the broker, while SASL authenticates the Kafka user. Example SASL section (secrets must come from a secret manager):
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -245,11 +245,11 @@ ssl.truststore.password=__KAFKA_TRUSTSTORE_PASSWORD__
 ssl.endpoint.identification.algorithm=https
 ~~~
 
-Không đặt username/password thật trong file được commit. Nếu kết hợp SASL_SSL với mTLS, bổ sung client keystore theo cấu hình mTLS. Khi đó certificate dùng cho TLS client authentication và SASL identity là hai lớp danh tính; cách principal được dùng cho ACL phụ thuộc cơ chế authentication và cấu hình broker.
+Do not put real usernames/passwords in committed files. If combining `SASL_SSL` with mTLS, add the client keystore according to the mTLS configuration. In that case, the certificate used for TLS client authentication and the SASL identity are two identity layers; which principal is used for ACLs depends on the authentication mechanism and broker configuration.
 
-## 8. Cấu hình Spring Boot / Spring Kafka
+## 8. Configuring Spring Boot / Spring Kafka
 
-Spring Kafka sử dụng Kafka client properties. Có thể cấu hình SSL trong application.yml:
+Spring Kafka uses Kafka client properties underneath. You can configure SSL in `application.yml`:
 
 ~~~yaml
 spring:
@@ -265,7 +265,7 @@ spring:
       "[ssl.endpoint.identification.algorithm]": https
 ~~~
 
-Với mTLS, bổ sung:
+For mTLS, add:
 
 ~~~yaml
 spring:
@@ -277,15 +277,15 @@ spring:
       "[ssl.key.password]": __CLIENT_KEY_PASSWORD__
 ~~~
 
-Ví dụ dùng property map của Spring Boot để chuyển tiếp nguyên tên property Kafka. Kiểm tra cách bind YAML và secret placeholder theo phiên bản Spring Boot của dự án; tránh khai báo hai lần cùng một key trong các file profile khác nhau.
+This example uses Spring Boot's property map to forward Kafka property names verbatim. Verify YAML binding and secret placeholders for your project's Spring Boot version; avoid declaring the same key twice across different profile files.
 
-Kafka Connect worker cũng là Kafka client khi truy cập broker. Worker cần TLS cấu hình cho bootstrap/internal topics; connector plugin có thể cần truststore hoặc TLS riêng để kết nối database/API bên ngoài. TLS của Connect-to-Kafka và TLS của connector-to-source/destination là hai kết nối độc lập.
+A Kafka Connect worker is also a Kafka client when accessing brokers. The worker needs TLS configured for bootstrap/internal topics; connector plugins may need separate truststores or TLS configs to connect to external databases/APIs. Connect-to-Kafka TLS and connector-to-source/destination TLS are two independent connections.
 
-## 9. Cấp certificate có SAN đúng
+## 9. Issuing Certificates with Proper SANs
 
-Trong production, dùng CA nội bộ hoặc CA doanh nghiệp được quản lý tập trung. Mỗi broker/client identity cần certificate riêng, thời hạn hợp lý và quy trình thu hồi/rotation. Không dùng certificate tự ký tùy tiện hoặc dùng một certificate wildcard rộng cho mọi thành phần nếu chính sách bảo mật yêu cầu identity riêng.
+In production, use a centrally managed internal or enterprise CA. Each broker/client identity needs its own certificate, a reasonable validity period, and a revocation/rotation process. Do not use arbitrary self-signed certificates or a single broad wildcard certificate for all components when security policy requires distinct identities.
 
-Ví dụ file cấu hình OpenSSL cho CSR broker:
+Example OpenSSL configuration file for a broker CSR:
 
 ~~~ini
 [ req ]
@@ -307,7 +307,7 @@ DNS.2 = broker-1.kafka.local
 IP.1 = 10.20.1.15
 ~~~
 
-Tạo private key và CSR:
+Generate the private key and CSR:
 
 ~~~bash
 openssl req -new -newkey rsa:3072 \
@@ -316,9 +316,9 @@ openssl req -new -newkey rsa:3072 \
   -config broker-1.cnf
 ~~~
 
-Gửi CSR tới CA để ký. CA cần giữ lại SAN và extension phù hợp trong certificate được cấp. Ví dụ trên dùng cùng broker certificate cho vai trò TLS server và client trong inter-broker mTLS nên khai báo cả serverAuth và clientAuth. Nếu certificate chỉ dùng làm server identity, serverAuth thường là EKU cần thiết; client certificate dùng cho mTLS cần clientAuth. Chính sách CA có thể yêu cầu thêm key usage hoặc extension khác.
+Send the CSR to the CA for signing. The CA must preserve the appropriate SANs and extensions in the issued certificate. The example above uses the same broker certificate for both TLS server and client roles in inter-broker mTLS, so both `serverAuth` and `clientAuth` are declared. If a certificate is used solely as a server identity, `serverAuth` is typically the required EKU; client certificates used for mTLS need `clientAuth`. CA policies may require additional key usages or extensions.
 
-Sau khi CA cấp certificate, đóng gói thành PKCS12 (ví dụ dùng certificate chain đã được CA cung cấp):
+Once the CA issues the certificate, package it into PKCS12 (using the certificate chain provided by the CA):
 
 ~~~bash
 openssl pkcs12 -export \
@@ -329,9 +329,9 @@ openssl pkcs12 -export \
   -out broker-1.p12
 ~~~
 
-Lệnh sẽ yêu cầu password để bảo vệ PKCS12 và có thể yêu cầu password private key. Bảo vệ file tạm, CSR và private key trong toàn bộ quá trình. Không gửi private key lên CA; chỉ gửi CSR.
+The command will prompt for a password to protect the PKCS12 file and may prompt for the private key password. Protect temporary files, CSRs, and private keys throughout the process. Never send the private key to the CA; send only the CSR.
 
-### Tạo truststore từ CA
+### Creating a Truststore from a CA
 
 ~~~bash
 keytool -importcert \
@@ -341,11 +341,11 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Nếu chain có intermediate CA, thêm các CA cần thiết vào truststore hoặc bảo đảm peer trình đủ chain để JVM xây dựng trust path. Khi import, xác minh fingerprint certificate từ nguồn tin cậy; không xác nhận certificate chỉ vì lệnh keytool hiển thị prompt.
+If the chain contains intermediate CAs, add the required CAs to the truststore or ensure the peer presents the full chain so the JVM can build a trust path. When importing, verify the certificate fingerprint from a trusted source; do not confirm a certificate simply because `keytool` prompts you.
 
-## 10. Kiểm tra keystore, truststore và SAN
+## 10. Inspecting Keystores, Truststores, and SANs
 
-### Xem nội dung PKCS12
+### Viewing PKCS12 Contents
 
 ~~~bash
 keytool -list -v \
@@ -353,24 +353,24 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Kiểm tra alias, loại entry, certificate chain, issuer, thời hạn và Subject Alternative Name. Keystore server cần có PrivateKeyEntry; truststore CA thường có trusted certificate entries.
+Inspect the alias, entry type, certificate chain, issuer, validity dates, and Subject Alternative Names. A server keystore needs a `PrivateKeyEntry`; a CA truststore typically has trusted certificate entries.
 
-### Kiểm tra certificate file
+### Inspecting a Certificate File
 
 ~~~bash
 openssl x509 -in broker-1.crt -noout \
   -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Certificate chưa hết hạn và chưa tới thời điểm hiệu lực.
-- SAN có DNS/IP mà client thực sự kết nối.
-- Issuer/chain được CA dự kiến ký.
-- EKU phù hợp vai trò serverAuth hoặc clientAuth.
-- Private key khớp certificate.
+- The certificate is neither expired nor before its valid-from date.
+- The SAN contains the DNS/IP addresses clients actually connect to.
+- The issuer/chain was signed by the expected CA.
+- The EKU matches the `serverAuth` or `clientAuth` role.
+- The private key matches the certificate.
 
-### Kiểm tra TLS handshake và hostname
+### Testing TLS Handshake and Hostname
 
 ~~~bash
 openssl s_client \
@@ -380,11 +380,11 @@ openssl s_client \
   -CAfile ca-chain.crt
 ~~~
 
-servername gửi SNI; verify_hostname kiểm tra hostname trên certificate; CAfile cung cấp CA chain được tin cậy cho phép thử. Kết quả Verify return code: 0 (ok) là tín hiệu tốt cho lần kiểm tra TLS này, nhưng vẫn cần kiểm tra Kafka protocol, authentication và ACL.
+`servername` sends SNI; `verify_hostname` checks the hostname on the certificate; `CAfile` supplies the trusted CA chain for the test. A result of `Verify return code: 0 (ok)` is a good sign for this TLS check, though you still need to test the Kafka protocol, authentication, and ACLs.
 
-### Kiểm tra bằng Kafka CLI
+### Testing with the Kafka CLI
 
-Tạo client.properties với truststore và protocol phù hợp, rồi chạy:
+Create `client.properties` with the proper truststore and protocol, then run:
 
 ~~~bash
 kafka-broker-api-versions.sh \
@@ -392,77 +392,77 @@ kafka-broker-api-versions.sh \
   --command-config client.properties
 ~~~
 
-Nếu lệnh truy cập broker thành công, TLS handshake và Kafka protocol đã hoạt động cho endpoint được kiểm tra. Với cluster nhiều broker, tiếp tục xác minh client có thể kết nối các hostname trong metadata của tất cả broker.
+If the command reaches the broker successfully, the TLS handshake and Kafka protocol are working for the tested endpoint. In a multi-broker cluster, continue verifying that clients can connect to all broker hostnames returned in metadata.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Lỗi/triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Error/symptom | Common cause | What to check |
 |---|---|---|
-| PKIX path building failed | Client không tin CA hoặc thiếu intermediate certificate | Kiểm tra truststore, issuer và certificate chain |
-| No subject alternative DNS name matching | Hostname kết nối không nằm trong SAN | So sánh bootstrap/advertised hostname với SAN |
-| No name matching ... found | SAN không khớp DNS name | Cấp lại certificate với SAN đúng |
-| Untrusted certificate | CA không được trust hoặc certificate chain không hợp lệ | Xác minh fingerprint, CA và chain |
-| Keystore was tampered with, or password was incorrect | Sai password hoặc file store hỏng/sai type | Kiểm tra password, file path và PKCS12/JKS type |
-| UnrecoverableKeyException | Sai key password hoặc private key entry không đọc được | Kiểm tra ssl.key.password và alias |
-| bad_certificate / handshake failure với mTLS | Client thiếu certificate, certificate không được tin hoặc EKU sai | Kiểm tra client keystore, broker truststore và clientAuth |
-| Bootstrap thành công nhưng produce/fetch thất bại | Broker advertised hostname khác SAN hoặc network không tới broker đó | Kiểm tra metadata, advertised.listeners, DNS và firewall |
-| Certificate expired / not yet valid | Certificate hết hạn hoặc clock lệch | Kiểm tra thời gian hệ thống và lịch rotation |
-| TLS protocol/cipher mismatch | Client và broker không có protocol/cipher chung | Kiểm tra JVM, ssl.protocol và ssl.enabled.protocols |
+| `PKIX path building failed` | Client does not trust the CA or intermediate certificate is missing | Check truststore, issuer, and certificate chain |
+| `No subject alternative DNS name matching` | Connected hostname is not in the SAN | Compare bootstrap/advertised hostname with SAN |
+| `No name matching ... found` | SAN does not match DNS name | Reissue certificate with the right SAN |
+| `Untrusted certificate` | CA is not trusted or certificate chain is invalid | Verify fingerprint, CA, and chain |
+| `Keystore was tampered with, or password was incorrect` | Wrong password or corrupted store/wrong type | Check password, file path, and PKCS12/JKS type |
+| `UnrecoverableKeyException` | Wrong key password or unreadable private key entry | Check `ssl.key.password` and alias |
+| `bad_certificate` / handshake failure with mTLS | Missing client certificate, untrusted certificate, or wrong EKU | Check client keystore, broker truststore, and `clientAuth` |
+| Bootstrap succeeds but produce/fetch fails | Broker advertised hostname differs from SAN or network cannot reach that broker | Check metadata, `advertised.listeners`, DNS, and firewall |
+| `Certificate expired` / `not yet valid` | Expired certificate or clock skew | Check system time and rotation schedule |
+| TLS protocol/cipher mismatch | Client and broker share no common protocol/cipher | Check JVM, `ssl.protocol`, and `ssl.enabled.protocols` |
 
-Không tắt hostname verification để chữa lỗi SAN. Không import certificate lạ vào truststore chỉ để handshake thành công; trước tiên phải xác minh fingerprint và nguồn cấp certificate.
+Do not disable hostname verification to fix a SAN error. Do not import unfamiliar certificates into a truststore just to make a handshake succeed; verify the fingerprint and issuing authority first.
 
-## 12. Rotation và thu hồi certificate
+## 12. Certificate Rotation and Revocation
 
-Certificate có thời hạn. Rotation cần phối hợp CA, broker, client và thời gian triển khai để tránh gián đoạn.
+Certificates expire. Rotation requires coordinating the CA, brokers, clients, and deployment timing to avoid disruption.
 
-Một quy trình thường dùng:
+A typical workflow:
 
-1. Cấp CA/certificate mới trước khi certificate cũ hết hạn.
-2. Nếu đổi CA, triển khai truststore chứa cả CA cũ và CA mới lên các bên cần xác minh peer.
-3. Cập nhật broker certificate/keystore theo rolling procedure phù hợp.
-4. Cập nhật client certificate nếu dùng mTLS.
-5. Kiểm tra handshake, hostname, ACL principal và log lỗi trên mọi listener.
-6. Sau khi tất cả peer đã chuyển, loại CA cũ khỏi truststore.
-7. Thu hồi certificate cũ theo chính sách CA và lưu audit.
+1. Issue new CAs/certificates before old ones expire.
+2. If changing CAs, deploy truststores containing both old and new CAs to all parties that verify peers.
+3. Update broker certificates/keystores via an appropriate rolling procedure.
+4. Update client certificates if using mTLS.
+5. Verify handshakes, hostnames, ACL principals, and error logs on every listener.
+6. Once all peers have migrated, remove the old CA from truststores.
+7. Revoke old certificates according to CA policy and record an audit entry.
 
-Không xóa CA cũ khỏi truststore trước khi toàn bộ broker/client đã dùng certificate mới. Nếu certificate client xác định principal theo DN, thay certificate hoặc subject DN có thể ảnh hưởng mapping và ACL; cần kiểm tra ssl.principal.mapping.rules và authorization trước khi rotate.
+Do not remove the old CA from truststores before all brokers/clients are using the new certificates. If client certificates derive principals from their DN, changing the certificate or subject DN can affect mapping and ACLs; verify `ssl.principal.mapping.rules` and authorization before rotating.
 
-Khả năng reload SSL material động phụ thuộc Kafka version, loại cấu hình và cách triển khai. Nếu chưa xác nhận dynamic reload được hỗ trợ và hoạt động đúng, dùng rolling restart có kiểm soát; không giả định sửa file keystore trên disk làm broker tự nạp certificate mới.
+Whether SSL material can be reloaded dynamically depends on Kafka version, property type, and deployment method. Unless you have verified that dynamic reload is supported and works properly, use a controlled rolling restart; do not assume modifying a keystore file on disk makes the broker automatically load the new certificate.
 
-## 13. TLS, SASL và ACL là các lớp khác nhau
+## 13. TLS, SASL, and ACLs Are Different Layers
 
-| Cơ chế | Câu hỏi nó trả lời |
+| Mechanism | Question it answers |
 |---|---|
-| TLS | Kết nối có được mã hóa và peer có certificate hợp lệ không? |
-| mTLS | Client có trình certificate identity mà broker tin cậy không? |
-| SASL | Client xác thực bằng username/password, SCRAM, Kerberos hoặc cơ chế SASL nào? |
-| ACL/Authorizer | Principal đã xác thực được phép đọc/ghi topic, group hoặc cluster resource nào? |
+| TLS | Is the connection encrypted and does the peer have a valid certificate? |
+| mTLS | Does the client present an identity certificate trusted by the broker? |
+| SASL | Does the client authenticate using username/password, SCRAM, Kerberos, or another SASL mechanism? |
+| ACL/Authorizer | Which topics, groups, or cluster resources may the authenticated principal read/write? |
 
-Ví dụ:
+Examples:
 
-- SSL: mã hóa và broker authentication bằng certificate.
-- SASL_SSL: TLS bảo vệ đường truyền, SASL xác thực user.
-- SSL với mTLS: TLS bảo vệ đường truyền và broker xác thực client certificate.
-- SASL_SSL + mTLS: dùng cả client certificate và SASL identity; phải xác định rõ principal được authorizer sử dụng.
+- `SSL`: encryption and broker authentication via certificate.
+- `SASL_SSL`: TLS protects transport, SASL authenticates the user.
+- `SSL` with mTLS: TLS protects transport and the broker authenticates the client certificate.
+- `SASL_SSL` + mTLS: uses both a client certificate and SASL identity; you must know clearly which principal the authorizer uses.
 
-Không coi việc TLS handshake thành công là bằng chứng client có quyền đọc topic. Sau khi xác thực, kiểm tra ACL cho topic, consumer group, transactional ID và cluster operation mà ứng dụng cần.
+Do not treat a successful TLS handshake as proof that a client has permission to read a topic. After authentication, verify ACLs for the topics, consumer groups, transactional IDs, and cluster operations the application needs.
 
-## 14. Production checklist
+## 14. Production Checklist
 
-- [ ] Mỗi broker có certificate và private key được quản lý riêng.
-- [ ] Keystore chứa đúng private key và certificate chain; truststore chứa CA được xác minh.
-- [ ] Store type JKS/PKCS12/PEM khớp với cấu hình và Kafka version.
-- [ ] Password được quản lý qua secret manager, không commit vào Git.
-- [ ] SAN chứa mọi DNS/IP mà client thực sự dùng để kết nối broker.
-- [ ] advertised.listeners công bố hostname có thể truy cập và khớp SAN.
-- [ ] Client giữ ssl.endpoint.identification.algorithm=https.
-- [ ] Listener phân biệt rõ server-auth TLS, mTLS và SASL_SSL.
-- [ ] Nếu mTLS, broker trust client CA và client trình certificate hợp lệ.
-- [ ] Inter-broker listener có certificate/trust chain và network phù hợp.
-- [ ] ACL/authorizer giới hạn quyền sau khi client đã xác thực.
-- [ ] Certificate chain, EKU, validity, clock và protocol/cipher được kiểm tra.
-- [ ] Đã kiểm thử bằng keytool/openssl và Kafka CLI trên mọi broker endpoint.
-- [ ] Có lịch rotation, overlap CA, rollback và thu hồi certificate.
-- [ ] Theo dõi handshake failure, certificate expiry và lỗi hostname verification.
+- [ ] Each broker has an individually managed certificate and private key.
+- [ ] Keystores hold the right private key and certificate chain; truststores hold verified CAs.
+- [ ] Store type `JKS`/`PKCS12`/`PEM` matches configuration and Kafka version.
+- [ ] Passwords are managed through a secret manager, never committed to Git.
+- [ ] SANs contain every DNS/IP clients actually use to reach brokers.
+- [ ] `advertised.listeners` advertises reachable hostnames matching SANs.
+- [ ] Clients keep `ssl.endpoint.identification.algorithm=https`.
+- [ ] Listeners clearly distinguish server-auth TLS, mTLS, and `SASL_SSL`.
+- [ ] If mTLS, brokers trust the client CA and clients present valid certificates.
+- [ ] Inter-broker listener has proper certificate/trust chain and network controls.
+- [ ] ACLs/authorizer restrict permissions after clients authenticate.
+- [ ] Certificate chain, EKU, validity, clocks, and protocols/ciphers are verified.
+- [ ] Tested with `keytool`/`openssl` and Kafka CLI across all broker endpoints.
+- [ ] Rotation schedule, CA overlap, rollback, and revocation procedures exist.
+- [ ] Handshake failures, certificate expiry, and hostname verification errors are monitored.
 
-Keystore chứng minh danh tính của endpoint bằng private key và certificate; truststore xác định CA/certificate mà endpoint tin cậy; hostname verification ràng buộc certificate với địa chỉ broker mà client kết nối. Cấu hình ba phần này đúng, kết hợp TLS/mTLS hoặc SASL_SSL và ACL phù hợp, giúp bảo vệ Kafka traffic mà vẫn duy trì xác thực và phân quyền rõ ràng.
+A keystore proves an endpoint's identity using its private key and certificate; a truststore defines which CAs/certificates an endpoint trusts; and hostname verification binds the certificate to the broker address the client connects to. Configuring these three pieces properly, paired with TLS/mTLS or `SASL_SSL` and appropriate ACLs, protects Kafka traffic while maintaining clear authentication and authorization.

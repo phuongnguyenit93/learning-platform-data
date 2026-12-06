@@ -1,23 +1,23 @@
-# Phân biệt database role động với thông tin tài khoản tĩnh trong HashiCorp Vault
+# Distinguishing Dynamic Database Roles from Static Account Credentials in HashiCorp Vault
 
-> **Chương:** Engine mở rộng  
-> **Bài học:** Phân biệt database role động với thông tin tài khoản tĩnh  
-> **Bối cảnh:** `SPRING_VAULT` dùng Spring Vault và `VaultTemplate` để ứng dụng Java truy cập HashiCorp Vault bằng danh tính workload, Vault ACL policy và quy trình quản lý vòng đời token/lease. Bài này tập trung vào **Database Secrets Engine**: hai cách cấp thông tin đăng nhập database là **dynamic role** và **static role**.
+> **Chapter:** Extended Engines  
+> **Lesson:** Distinguishing Dynamic Database Roles from Static Account Credentials  
+> **Context:** `SPRING_VAULT` uses Spring Vault and `VaultTemplate` so Java applications can access HashiCorp Vault with workload identities, Vault ACL policies, and token/lease lifecycle management. This lesson focuses on the **Database Secrets Engine**: the two approaches for issuing database login credentials—**dynamic roles** and **static roles**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ giữa Vault database connection, **Vault role**, **database user/role** và **Vault workload token**.
-2. Phân biệt dynamic credentials (tài khoản tạo theo yêu cầu, có **lease**) với static credentials (tài khoản có sẵn, giữ nguyên tên, Vault **xoay vòng mật khẩu**).
-3. Chọn đúng API và quyền tối thiểu cho từng loại: `database/creds/<role>` và `database/static-creds/<role>`.
-4. Tạo ví dụ PostgreSQL, quan sát lease/TTL, thực hiện renew/revoke hoặc rotate và xác minh tác động lên database.
-5. Tích hợp bằng Java `VaultTemplate`, đánh giá cách kết nối JDBC/DataSource ứng xử khi credential thay đổi.
-6. Thiết kế kiểm thử tích hợp, giám sát lỗi và quy trình đổi mật khẩu không làm ứng dụng mất kết nối ngoài dự kiến.
+1. Explain the relationship between a Vault database connection, a **Vault role**, a **database user/role**, and a **Vault workload token**.
+2. Distinguish dynamic credentials (accounts created on demand with a **lease**) from static credentials (pre-existing accounts that retain their name while Vault **rotates the password**).
+3. Choose the right API and least-privilege permissions for each type: `database/creds/<role>` and `database/static-creds/<role>`.
+4. Build a PostgreSQL example, inspect leases/TTLs, perform renew/revoke or rotate operations, and verify the impact on the database.
+5. Integrate via Java `VaultTemplate`, evaluating how JDBC/DataSource connections behave when credentials change.
+6. Design integration tests, failure monitoring, and password rotation workflows that avoid unexpected application disconnects.
 
-## 2. Bức tranh tổng thể: Vault role không đồng nghĩa database user
+## 2. Big Picture: A Vault Role Is Not a Database User
 
-HashiCorp Vault Database Secrets Engine (mount thường là `database/`) kết nối tới database bằng một tài khoản quản lý được cấp quyền phù hợp. Vault có **role cấu hình** quy định cách tạo/tái sử dụng danh tính database và chính sách thời gian sống của credential.
+The HashiCorp Vault Database Secrets Engine (commonly mounted at `database/`) connects to a database using an appropriately privileged management account. Vault holds **configured roles** that specify how database identities are created or reused and govern credential lifetime policies.
 
 ```mermaid
 flowchart TB
@@ -26,50 +26,50 @@ flowchart TB
     CFG --> PG[("PostgreSQL")]
     VAULT --> DROLE["Dynamic Vault role<br/>database/roles/orders-readonly"]
     VAULT --> SROLE["Static Vault role<br/>database/static-roles/orders-app"]
-    DROLE --> DCREDS["database/creds/orders-readonly<br/>Mỗi request tạo một DB user"]
-    SROLE --> SCREDS["database/static-creds/orders-app<br/>Đọc password hiện hành của DB user cố định"]
+    DROLE --> DCREDS["database/creds/orders-readonly<br/>Each request creates a DB user"]
+    SROLE --> SCREDS["database/static-creds/orders-app<br/>Reads current password of fixed DB user"]
     DCREDS --> PG
     SCREDS --> PG
 ```
 
-Có **bốn khái niệm dễ bị gọi chung là “role”**:
+There are **four concepts easily lumped together as "roles"**:
 
-| Khái niệm | Được quản lý ở đâu? | Chức năng |
+| Concept | Where Is It Managed? | Function |
 | --- | --- | --- |
-| **Vault token / workload identity** | Auth method của Vault (Kubernetes Auth, AppRole, v.v.) | Quyết định ứng dụng có quyền gọi API lấy credential hay không |
-| **Vault dynamic role** | `database/roles/<name>` | Mẫu tạo user database mới, TTL và SQL cấp quyền khi tạo |
-| **Vault static role** | `database/static-roles/<name>` | Gắn một Vault role với **một database username có sẵn** để Vault quản lý/rotate mật khẩu |
-| **Database role/user** | PostgreSQL/MySQL/... | Danh tính đăng nhập trực tiếp database, với quyền SQL thực tế |
+| **Vault token / workload identity** | Vault auth method (Kubernetes Auth, AppRole, etc.) | Determines whether the application is allowed to call the credential API |
+| **Vault dynamic role** | `database/roles/<name>` | Template for creating a new database user, its TTL, and SQL privilege grants on creation |
+| **Vault static role** | `database/static-roles/<name>` | Binds a Vault role to **an existing database username** so Vault manages/rotates its password |
+| **Database role/user** | PostgreSQL/MySQL/... | Identity that logs directly into the database with actual SQL privileges |
 
-Vault ACL `read` trên một endpoint cấp credential **không tự tạo** quyền truy vấn SQL. Quyền SQL được định nghĩa bởi SQL grant/role của database. Ngược lại, database account đã được cấp `SELECT` cũng không có khả năng đọc một Vault secret nếu workload token thiếu ACL.
+A Vault ACL `read` on a credential-issuing endpoint **does not automatically grant** SQL query permissions. SQL permissions are defined by the database's SQL grants/roles. Conversely, a database account granted `SELECT` cannot read a Vault secret if the workload token lacks the Vault ACL.
 
-Trong bài dùng:
+In this lesson we use:
 - Database connection: `orders-pg`.
-- Dynamic Vault role: `orders-readonly` → mỗi lần lấy credential tạo một DB user riêng có quyền đọc.
-- Static Vault role: `orders-app` → Vault quản lý password của DB user PostgreSQL tên `orders_app`.
+- Dynamic Vault role: `orders-readonly` → each credential request creates a separate read-only DB user.
+- Static Vault role: `orders-app` → Vault manages the password of the PostgreSQL DB user named `orders_app`.
 
-## 3. So sánh dynamic role và static role
+## 3. Comparing Dynamic Roles and Static Roles
 
-| Tiêu chí | Dynamic role | Static role |
+| Criterion | Dynamic Role | Static Role |
 | --- | --- | --- |
-| Bản chất | Mẫu sinh **credential mới theo yêu cầu** | Gắn **một Vault role** với **một DB account cố định** |
-| DB username | Thường được Vault tạo mới mỗi lần request | Giữ nguyên, ví dụ `orders_app` |
-| DB password | Mới cho từng credential được cấp | Một password hiện hành; đổi khi rotation |
-| Điều kiện trước khi dùng | Vault cần quyền tạo/cấp và thu hồi DB user | DB account phải **tồn tại trước**, Vault cần quyền đổi password của account |
-| Vault endpoint lấy credential | `GET database/creds/<role>` | `GET database/static-creds/<role>` |
-| Thông tin vòng đời trả về | `lease_id`, `lease_duration`, `renewable` trong metadata Vault response | `ttl`, `rotation_period`/`rotation_schedule`, `last_vault_rotation` trong data; **không cấp dynamic lease riêng cho mỗi lần đọc** |
-| Hết hạn / thu hồi | Lease expire/revoke → Vault cố thu hồi hoặc vô hiệu DB account tương ứng | Đến lịch → Vault đổi mật khẩu **cùng DB account** |
-| Tác động của nhiều client | Mỗi lần cấp có thể là user riêng → dễ quy về instance/lease | Các client đọc cùng static role chia sẻ một database username |
-| Xoay vòng | Cấp credential mới, quản lý lease cũ và chuyển kết nối | Rotate password qua `rotation_period`, `rotation_schedule`, hoặc `rotate-role` |
-| Mức cô lập khi lộ credential | Có thể giới hạn theo instance/lease TTL | Mọi client cùng dùng DB account có thể bị ảnh hưởng |
-| Chi phí vận hành | Tăng số user/role DB, cần plugin thực hiện create/revoke ổn định | Ít DB accounts hơn, nhưng password rotation ảnh hưởng mọi nơi dùng account |
-| Phù hợp | Ứng dụng cloud-native, job tạm thời, cần danh tính riêng | Hệ thống legacy cần username ổn định, giới hạn tạo DB users, tích hợp cũ |
+| Nature | Template generating **new credentials on demand** | Binds **a Vault role** to **a fixed DB account** |
+| DB username | Usually newly created by Vault per request | Remains unchanged, e.g., `orders_app` |
+| DB password | New for each issued credential | One current password; changes upon rotation |
+| Prerequisite | Vault needs permission to create/grant and revoke DB users | The DB account must **exist beforehand**, and Vault needs permission to change its password |
+| Vault endpoint to fetch credentials | `GET database/creds/<role>` | `GET database/static-creds/<role>` |
+| Returned lifecycle metadata | `lease_id`, `lease_duration`, `renewable` in Vault response metadata | `ttl`, `rotation_period`/`rotation_schedule`, `last_vault_rotation` in `data`; **no separate dynamic lease issued per read** |
+| Expiration / revocation | Lease expires/revokes → Vault attempts to revoke or disable the corresponding DB account | On schedule → Vault rotates the password of **the same DB account** |
+| Impact of multiple clients | Each issuance can be a separate user → easy to attribute per instance/lease | Clients reading the same static role share one database username |
+| Rotation | Issue new credentials, manage old lease, and switch connections | Rotate password via `rotation_period`, `rotation_schedule`, or `rotate-role` |
+| Blast radius on leak | Can be bounded per instance/lease TTL | All clients sharing the DB account may be affected |
+| Operational cost | Increases DB user/role count; requires reliable plugin create/revoke execution | Fewer DB accounts, but password rotation affects every consumer of the account |
+| Best suited for | Cloud-native apps, ephemeral jobs, distinct per-workload identity | Legacy systems requiring a fixed username, DB user count limits, legacy integrations |
 
-**Điểm quan trọng nhất:** `ttl` trả về ở `static-creds` là **thời gian còn lại đến lần xoay vòng mật khẩu dự kiến**, không phải TTL của một dynamic lease. Đừng đem giá trị `ttl` này đi gọi `vault lease renew` hoặc `vault lease revoke`. Với dynamic credentials, phải lưu `lease_id` thực sự nếu muốn chủ động renew/revoke.
+**Key takeaway:** the `ttl` returned by `static-creds` is the **remaining time until the next scheduled password rotation**, not the TTL of a dynamic lease. Do not pass this `ttl` value to `vault lease renew` or `vault lease revoke`. For dynamic credentials, store the actual `lease_id` if you need to actively renew or revoke it.
 
-### 3.1. Hai lần gọi cùng một path sẽ như thế nào?
+### 3.1. What Happens Across Two Calls to the Same Path?
 
-Giả sử gọi ngay trước khi rotate và không có thay đổi cấu hình:
+Suppose we call just before rotation with no configuration changes:
 
 ```text
 GET database/creds/orders-readonly
@@ -79,21 +79,21 @@ GET database/creds/orders-readonly
   → user v-orders-def, password P2, lease L2
 
 GET database/static-creds/orders-app
-  → user orders_app, password PS, ttl ~ còn 20h
+  → user orders_app, password PS, ttl ~ 20h remaining
 
 GET database/static-creds/orders-app
-  → user orders_app, password PS, ttl ~ còn 19h59m
+  → user orders_app, password PS, ttl ~ 19h59m remaining
 
-[Vault rotate static role orders-app]
+[Vault rotates static role orders-app]
 GET database/static-creds/orders-app
   → user orders_app, password PS2, ttl ~ 24h
 ```
 
-Đây là **minh họa**; tên dynamic user/password/lease là giá trị sinh tại runtime, không phải các chuỗi được bảo đảm. Hai lần đọc dynamic path tạo ra **hai credential** và **hai lease** riêng. Hai lần đọc static path trả lại cùng credential hiện hành cho đến khi password được rotate.
+This is **illustrative**; dynamic usernames/passwords/leases are generated at runtime, not guaranteed string formats. Two reads of the dynamic path create **two separate credentials** and **two separate leases**. Two reads of the static path return the same current credential until the password is rotated.
 
-## 4. Vòng đời: lease của dynamic và lịch password của static
+## 4. Lifecycles: Dynamic Leases vs. Static Password Schedules
 
-### 4.1. Dynamic role: credential mang lease
+### 4.1. Dynamic Role: Lease-Backed Credentials
 
 ```mermaid
 sequenceDiagram
@@ -103,22 +103,22 @@ sequenceDiagram
     App->>Vault: GET database/creds/orders-readonly
     Vault->>DB: CREATE ROLE + GRANT
     Vault-->>App: DB username, password, lease_id, TTL
-    App->>DB: Kết nối bằng credential mới
-    opt Được renew và chưa chạm max TTL
+    App->>DB: Connect with new credential
+    opt Renewable and under max TTL
         App->>Vault: Renew lease
-        Vault-->>App: TTL mới (theo policy)
+        Vault-->>App: Updated TTL (per policy)
     end
-    App->>Vault: Revoke lease / lease hết hạn
-    Vault->>DB: Thu hồi hoặc vô hiệu user
-    Note over App,DB: Phải chuyển datasource trước khi credential cũ mất hiệu lực
+    App->>Vault: Revoke lease / lease expires
+    Vault->>DB: Revoke or disable user
+    Note over App,DB: Must switch DataSource before old credential becomes invalid
 ```
 
-- Lease có `lease_id`, `lease_duration` và cờ `renewable` (có thể khác nhau tùy plugin/config). `default_ttl` và `max_ttl` của Vault dynamic role cùng giới hạn mount/system xác định thời gian tối đa; token phát hành lease hết hạn/revoke cũng có thể dẫn đến thu hồi lease.
-- Renew **không có nghĩa credential sống vô hạn**. Khi đến max TTL, cần xin credential mới và chuyển kết nối.
-- Revoke lease yêu cầu Vault gọi plugin/SQL để thu hồi quyền của DB user; nếu Vault mất kết nối DB, thu hồi có thể thất bại và cần giám sát đối soát. Không giả định toàn bộ DB user sẽ bị xóa tức thì khi có sự cố kết nối.
-- Việc đọc `database/creds/…` liên tục như polling là **không phù hợp**: mỗi lần đọc có thể tạo thêm tài khoản và lease; nên lấy theo nhu cầu có quản lý vòng đời.
+- A lease carries `lease_id`, `lease_duration`, and a `renewable` flag (which may vary by plugin/config). The Vault dynamic role's `default_ttl` and `max_ttl` along with mount/system limits cap maximum duration; expiration or revocation of the issuing token can also trigger lease revocation.
+- Renewing **does not mean the credential lives forever**. Upon reaching max TTL, you must request a new credential and switch connections.
+- Lease revocation requires Vault to invoke the plugin/SQL to revoke the DB user's privileges; if Vault loses connectivity to the DB, revocation can fail and requires monitoring and reconciliation. Do not assume every DB user is deleted instantaneously during connectivity failures.
+- Continuously reading `database/creds/…` as a polling mechanism is **inappropriate**: each read can create an additional account and lease; acquire them on demand with proper lifecycle management.
 
-### 4.2. Static role: username bền vững, password được xoay vòng
+### 4.2. Static Role: Persistent Username, Rotated Password
 
 ```mermaid
 sequenceDiagram
@@ -126,99 +126,99 @@ sequenceDiagram
     participant Vault as Vault
     participant DB as PostgreSQL
     participant App as Java workload
-    DBA->>DB: Tạo sẵn user orders_app
-    DBA->>Vault: Cấu hình database/static-roles/orders-app
-    Vault->>DB: Rotate password lúc onboarding (mặc định)
+    DBA->>DB: Pre-create user orders_app
+    DBA->>Vault: Configure database/static-roles/orders-app
+    Vault->>DB: Rotate password on onboarding (default)
     App->>Vault: GET database/static-creds/orders-app
-    Vault-->>App: orders_app + password hiện hành + rotation TTL
-    App->>DB: Kết nối bằng password đó
-    Note over Vault: Đến lịch hoặc rotate-role thủ công
+    Vault-->>App: orders_app + current password + rotation TTL
+    App->>DB: Connect using that password
+    Note over Vault: On schedule or manual rotate-role
     Vault->>DB: ALTER USER orders_app PASSWORD ...
-    App->>Vault: Đọc lại static-creds
-    Vault-->>App: Cùng username + password mới
-    Note over App,DB: Cập nhật pool; kết nối mới dùng password mới
+    App->>Vault: Re-read static-creds
+    Vault-->>App: Same username + new password
+    Note over App,DB: Refresh pool; new connections use the new password
 ```
 
-- Static account tồn tại **trước** khi đăng ký với Vault; tạo một static Vault role **không tương đương tạo DB user**.
-- **Mặc định** Vault xoay mật khẩu ngay lúc onboarding static role. Điều này có thể khiến các client cũ mất khả năng tạo kết nối mới bằng mật khẩu cũ. Cần phối hợp cutover, hoặc dùng cơ chế trì hoãn/khởi tạo có kiểm soát nếu edition và phiên bản hỗ trợ.
-- `rotation_period` là chu kỳ định kỳ; `rotation_schedule` là lịch cron và có thể kèm `rotation_window`. Hai chế độ **không dùng đồng thời**.
-- `ttl` của static credential biểu diễn thời gian còn lại đến thời điểm rotate; **không phải lease có thể renew/revoke từng request**.
-- Khi xóa định nghĩa static Vault role, user PostgreSQL bên ngoài **không tự bị xóa**; cần quy trình xử lý riêng.
-- Đừng lấy account quản lý của Vault trong `database/config/…` rồi đưa vào static role. Việc đổi password account quản lý mà Vault không đồng bộ đúng cách có thể phá vỡ toàn bộ role trong connection đó. Dùng API rotate root riêng khi cần quản lý root credential.
+- A static account exists **before** registering it with Vault; creating a static Vault role **is not equivalent to creating a DB user**.
+- **By default**, Vault rotates the password immediately when onboarding a static role. This can prevent legacy clients from opening new connections with the old password. Coordinate cutover, or use controlled delay/import mechanisms if supported by your Vault edition and version.
+- `rotation_period` defines a recurring interval; `rotation_schedule` uses a cron schedule and can pair with `rotation_window`. The two modes **cannot be used simultaneously**.
+- A static credential's `ttl` represents the time remaining until rotation; **it is not a per-request renewable/revocable lease**.
+- Deleting a static Vault role definition **does not automatically delete** the external PostgreSQL user; handle cleanup via a separate process.
+- Never place Vault's own management account from `database/config/…` into a static role. Changing the management account's password without proper synchronization in Vault can break all roles on that connection. Use the dedicated root rotation API when managing the root credential.
 
-## 5. Tình huống thiết kế thực tế
+## 5. Real-World Design Scenarios
 
-**Tình huống A — Dịch vụ báo cáo:** mỗi pod `report-worker` chỉ chạy một job và có quyền `SELECT` hạn chế. Muốn truy vết truy cập từng instance, thời gian sống ngắn và thu hồi khi job kết thúc. → **Dynamic role**.
+**Scenario A — Reporting service:** each `report-worker` pod runs a single job with restricted `SELECT` privileges. You want per-instance traceability, short lifetimes, and revocation when the job finishes. → **Dynamic role**.
 
-**Tình huống B — Ứng dụng kế toán legacy:** hệ thống yêu cầu username `ledger_app` cố định vì cấu hình JDBC, firewall rule hoặc cơ chế phân quyền đã gắn cứng với account này. DBA muốn Vault tự đổi password hằng ngày. → **Static role**.
+**Scenario B — Legacy accounting application:** the system requires a fixed username `ledger_app` because JDBC configs, firewall rules, or authorization mechanisms are tied to that account. The DBA wants Vault to rotate the password daily. → **Static role**.
 
-**Tình huống C — Ứng dụng Java với connection pool chạy hàng tuần:** có thể dùng dynamic role, nhưng phải triển khai lease lifecycle và thay credential trong DataSource trước khi hết hạn; nếu chưa có cơ chế chuyển pool an toàn, static role cũng cần một cơ chế refresh password và quản lý kết nối mới khi rotate. **Không có loại role nào tự động sửa tất cả JDBC connection pool của ứng dụng.**
+**Scenario C — Java application with a connection pool running for weeks:** you can use a dynamic role, provided you implement the lease lifecycle and swap credentials in the DataSource before expiration; if you do not yet have a safe pool-switching mechanism, a static role still requires a password refresh flow and new connection management upon rotation. **Neither role type automatically fixes all application JDBC connection pools.**
 
-### 5.1. Quy tắc lựa chọn nhanh
+### 5.1. Quick Selection Rules
 
-1. Có thể tạo, cấp quyền và thu hồi user DB mới an toàn không? Nếu có và muốn mỗi workload có danh tính riêng, ưu tiên dynamic role.
-2. Hệ thống bắt buộc giữ DB username cố định hoặc DB hạn chế số user? Cân nhắc static role.
-3. Có khả năng quản lý lease, xử lý max TTL và thay connection pool? Nếu chưa, phải bổ sung trước khi đưa dynamic role vào production.
-4. Có khả năng đồng bộ password rotation cho **mọi** client chia sẻ static account? Nếu chưa, phải thiết kế lại hoặc tách account.
-5. Muốn chứng minh ai đã truy cập DB bằng username? Dynamic giúp cô lập tốt hơn; static thường cần thêm audit của ứng dụng/Vault để truy được client.
+1. Can you safely create, grant privileges to, and revoke new DB users? If yes and you want per-workload identity, prefer a dynamic role.
+2. Does the system require a fixed DB username or limit user count? Consider a static role.
+3. Can you manage leases, handle max TTL, and swap connection pools? If not, implement that before deploying dynamic roles to production.
+4. Can you synchronize password rotation across **all** clients sharing a static account? If not, redesign or split accounts.
+5. Do you need to prove who accessed the DB by username? Dynamic roles provide better isolation; static roles typically require correlating app/Vault audit logs to identify the client.
 
-## 6. Thực hành PostgreSQL: chuẩn bị Database Secrets Engine
+## 6. PostgreSQL Practice: Preparing the Database Secrets Engine
 
-Các ví dụ giả định PostgreSQL đã chạy, Vault CLI đã xác thực và database secrets engine được mount tại `database/`. Thực hiện trong môi trường **dev/lab** bằng credential giả; DBA chuẩn bị riêng account quản lý có quyền tối thiểu để tạo user, cấp membership, đổi mật khẩu và thu hồi theo yêu cầu của plugin.
+These examples assume PostgreSQL is running, the Vault CLI is authenticated, and the database secrets engine is mounted at `database/`. Run in a **dev/lab** environment with dummy credentials; the DBA provisions a separate management account with minimal privileges to create users, grant memberships, change passwords, and revoke accounts as required by the plugin.
 
-### 6.1. Chuẩn bị quyền SQL tại PostgreSQL
+### 6.1. Preparing SQL Privileges in PostgreSQL
 
-DBA tạo **nhóm quyền** cho ứng dụng đọc để nhiều dynamic account có thể được cấp quyền nhất quán:
+The DBA creates a **privilege group** for read-only applications so multiple dynamic accounts can be granted consistent permissions:
 
 ```sql
--- Chạy bởi DBA trong database "orders" (chỉ là ví dụ lab).
+-- Run by a DBA in the "orders" database (lab example only).
 CREATE ROLE orders_reader NOLOGIN;
 GRANT USAGE ON SCHEMA public TO orders_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO orders_reader;
 
--- Nếu muốn áp dụng cho các bảng sinh trong tương lai,
--- DBA cần cấu hình ALTER DEFAULT PRIVILEGES cho đúng owner/schema.
+-- To apply to tables created in the future,
+-- the DBA must configure ALTER DEFAULT PRIVILEGES for the appropriate owner/schema.
 ```
 
-Quyền của `orders_reader` chỉ bao phủ các đối tượng mà các lệnh GRANT thực sự áp dụng. Người vận hành cần kiểm tra owner, schema khác, row-level security và quyền truy cập bảng mới; một câu `GRANT SELECT ON ALL TABLES` không tự bảo đảm sẽ có quyền với các bảng được tạo trong tương lai.
+`orders_reader`'s privileges only cover objects to which the GRANT statements actually apply. Operators must check owners, other schemas, row-level security, and access to newly created tables; a single `GRANT SELECT ON ALL TABLES` does not automatically guarantee access to future tables.
 
-Tạo user cố định dùng cho ví dụ static role:
+Create the fixed user for the static role example:
 
 ```sql
--- User này tồn tại trước khi đăng ký static role trong Vault.
+-- This user exists before registering the static role in Vault.
 CREATE ROLE orders_app LOGIN;
 GRANT orders_reader TO orders_app;
 ```
 
-Tài khoản `orders_app` ban đầu chưa có mật khẩu đăng nhập trong ví dụ này; Vault sẽ đặt password khi onboarding theo hành vi mặc định. Nếu đang migrate account đang dùng thực tế, cần kế hoạch cutover vì Vault có thể **đổi password ngay khi đăng ký**.
+In this example, `orders_app` initially has no login password; Vault will set the password on onboarding per default behavior. If migrating a live account currently in use, plan a cutover because Vault may **rotate the password immediately upon registration**.
 
-### 6.2. Bật engine và cấu hình kết nối
+### 6.2. Enabling the Engine and Configuring the Connection
 
 ```bash
-# Chỉ chạy nếu chưa có mount database/:
+# Run only if the database/ mount does not already exist:
 vault secrets enable database
 
-# Tham số minh họa. Thay host, chứng chỉ TLS và credential
-# theo cấu hình PostgreSQL / Vault thực tế.
+# Illustrative parameters. Replace host, TLS certificates, and credentials
+# according to your actual PostgreSQL / Vault configuration.
 vault write database/config/orders-pg \
   plugin_name=postgresql-database-plugin \
   allowed_roles=orders-readonly,orders-app \
   connection_url='postgresql://{{username}}:{{password}}@db.example.internal:5432/orders?sslmode=verify-full' \
   username='vault_db_manager' \
-  password='<mat-khau-quan-ly-tu-kho-an-toan>'
+  password='<management-password-from-secure-store>'
 ```
 
-`vault_db_manager` là **account mà Vault sử dụng để thao tác quản lý users trong PostgreSQL**, không phải dynamic user cấp cho ứng dụng hoặc static account `orders_app`. Account này cần đặc quyền SQL phù hợp với plugin, được giới hạn tới môi trường/database cần quản lý. `sslmode=verify-full` cần chứng chỉ/CA và hostname đúng trong môi trường triển khai; không tắt kiểm tra chứng chỉ để “sửa” lỗi kết nối production.
+`vault_db_manager` is the **account Vault uses to manage users inside PostgreSQL**, not a dynamic user issued to apps or the static account `orders_app`. This account needs the SQL privileges required by the plugin, scoped to the target environment/database. `sslmode=verify-full` requires valid certificates/CA and hostname in your deployment environment; never disable certificate verification to "fix" production connection issues.
 
-Đoạn CLI mang tính minh họa: truyền password literal trên dòng lệnh có thể làm lộ credential qua history/process list. Quy trình thực tế phải dùng cơ chế inject credential an toàn (automation/IaC được bảo vệ, API/client có quản lý bí mật), đồng thời hạn chế truy cập vào cấu hình database và audit log của Vault.
+The CLI snippet is illustrative: passing a literal password on the command line can expose credentials via shell history or process lists. Real workflows must use secure credential injection (protected automation/IaC, secret-managed APIs/clients) and restrict access to database configs and Vault audit logs.
 
-`allowed_roles` là danh sách role Vault được phép dùng connection này; không để `*` khi không có yêu cầu. Kiểm tra mount/path và tên role đúng trước khi đưa workload vào hoạt động.
+`allowed_roles` lists Vault roles permitted to use this connection; avoid `*` unless required. Verify the mount/path and role names before putting workloads into service.
 
-## 7. Tạo **dynamic role**: mỗi lần đọc cấp một database user mới
+## 7. Creating a **Dynamic Role**: Issuing a New Database User on Each Read
 
-### 7.1. Định nghĩa SQL khởi tạo
+### 7.1. Defining Creation SQL
 
-Trong môi trường lab, chuẩn bị một file SQL đầu vào cho Vault CLI tên `create-orders-readonly.sql`:
+In a lab environment, prepare a SQL input file for the Vault CLI named `create-orders-readonly.sql`:
 
 ```sql
 CREATE ROLE "{{name}}" WITH LOGIN PASSWORD '{{password}}'
@@ -226,9 +226,9 @@ CREATE ROLE "{{name}}" WITH LOGIN PASSWORD '{{password}}'
 GRANT orders_reader TO "{{name}}";
 ```
 
-Các placeholder như `{{name}}`, `{{password}}` và `{{expiration}}` được Vault PostgreSQL plugin thay bằng dữ liệu sinh ra. `orders_reader` là DB role đã tạo ở bước trước. Không để workload quyết định SQL template; nội dung này là cấu hình nhạy cảm do người vận hành/DBA kiểm soát.
+Placeholders such as `{{name}}`, `{{password}}`, and `{{expiration}}` are substituted by the Vault PostgreSQL plugin with generated values. `orders_reader` is the DB role created in the previous step. Never allow workloads to dictate the SQL template; this content is sensitive configuration controlled by operators/DBAs.
 
-### 7.2. Đăng ký dynamic role
+### 7.2. Registering the Dynamic Role
 
 ```bash
 vault write database/roles/orders-readonly \
@@ -237,20 +237,20 @@ vault write database/roles/orders-readonly \
   default_ttl=1h \
   max_ttl=24h
 
-# Chỉ admin được đọc metadata role:
+# Only admins should be allowed to read role metadata:
 vault read database/roles/orders-readonly
 ```
 
-`default_ttl=1h` là TTL yêu cầu mặc định cho credential mới; `max_ttl=24h` giới hạn khả năng gia hạn tùy các giới hạn thực tế khác của Vault. Tùy DB/plugin, có thể cần thêm `revocation_statements`, `renew_statements` hoặc `rollback_statements`; kiểm chứng SQL và hành vi revoke trước khi triển khai.
+`default_ttl=1h` is the default requested TTL for new credentials; `max_ttl=24h` caps renewal subject to other Vault limits. Depending on the DB/plugin, you may also need `revocation_statements`, `renew_statements`, or `rollback_statements`; verify the SQL and revocation behavior before deploying.
 
-### 7.3. Lấy credential động và kiểm tra lease
+### 7.3. Fetching Dynamic Credentials and Inspecting the Lease
 
 ```bash
-# Gọi bằng token workload có ACL read tại path này.
+# Call with a workload token that has read ACL on this path.
 vault read database/creds/orders-readonly
 ```
 
-Dạng kết quả minh họa, **không phải credential thật**:
+Illustrative output format, **not real credentials**:
 
 ```text
 Key                Value
@@ -259,118 +259,118 @@ lease_id           database/creds/orders-readonly/...
 lease_duration     1h
 lease_renewable    true
 username           v-orders-readonly-abc123
-password           <mat-khau-duoc-tao>
+password           <generated-password>
 ```
 
-Ở dạng JSON API, `username` và `password` nằm trong `data`; `lease_id`, `lease_duration`, `renewable` là metadata ở lớp response bên ngoài. Gọi `vault read database/creds/orders-readonly` lần thứ hai thường tạo DB user khác với lease khác. Vì vậy **không polling endpoint này để kiểm tra sức khỏe**.
+In the JSON API, `username` and `password` sit inside `data`; `lease_id`, `lease_duration`, and `renewable` are outer response metadata. Calling `vault read database/creds/orders-readonly` a second time usually creates a different DB user with a different lease. Therefore, **never poll this endpoint for health checks**.
 
-### 7.4. Renew, revoke và giới hạn lease
+### 7.4. Renewing, Revoking, and Lease Limits
 
 ```bash
-# Dùng lease_id THỰC được cấp bởi thao tác read.
-vault lease lookup <lease-id-thuc-te>
+# Use the ACTUAL lease_id returned by the read operation.
+vault lease lookup <actual-lease-id>
 
-# Gia hạn chỉ khi lease renewable và policy/TTL cho phép:
-vault lease renew <lease-id-thuc-te>
+# Renew only if the lease is renewable and policy/TTL allow:
+vault lease renew <actual-lease-id>
 
-# Thu hồi sớm một credential trong môi trường lab:
-vault lease revoke <lease-id-thuc-te>
+# Revoke a credential early in a lab environment:
+vault lease revoke <actual-lease-id>
 ```
 
-`vault lease revoke` không phải lệnh xóa Vault dynamic role. Nó yêu cầu thu hồi **một lease/DB credential đã cấp**. Còn lệnh xóa role definition là thao tác quản trị riêng trên `database/roles/orders-readonly`; việc xóa định nghĩa role không thay thế quy trình thu hồi những credential đang tồn tại.
+`vault lease revoke` does not delete the Vault dynamic role. It revokes **an issued lease/DB credential**. Deleting the role definition is a separate administrative operation on `database/roles/orders-readonly`; deleting the role definition does not replace revoking existing issued credentials.
 
-Nếu plugin/SQL revoke thành công, user bị vô hiệu hoặc thu hồi quyền phù hợp. Tùy DB và transaction/connection đang mở, ứng dụng phải được kiểm thử thực tế về cách kết nối hiện hữu phản ứng; **không** giả định tất cả phiên JDBC lập tức bị cắt ở đúng thời điểm Vault trả ACK.
+If plugin/SQL revocation succeeds, the user is disabled or its privileges are revoked accordingly. Depending on the DB and open transactions/connections, the application must be tested against real DB behavior for how existing connections react; **do not** assume all JDBC sessions are immediately severed the moment Vault returns an ACK.
 
-**Lưu ý bảo mật:** token dùng để đọc credentials có thể tự hết hạn, và các lease liên quan có thể bị thu hồi khi token chủ bị revoke. Lease duration và token duration phải được thiết kế cùng nhau; không kéo dài token bằng cách hardcode credential vào file cấu hình.
+**Security note:** the token used to read credentials can expire on its own, and associated leases can be revoked when the parent token is revoked. Lease duration and token duration must be designed together; never extend token life by hardcoding credentials into config files.
 
-## 8. Tạo **static role**: quản lý mật khẩu của database user đã có
+## 8. Creating a **Static Role**: Managing an Existing Database User's Password
 
-### 8.1. Định nghĩa câu lệnh đổi mật khẩu
+### 8.1. Defining Rotation SQL
 
-Chuẩn bị file SQL tên `rotate-orders-app.sql` trong môi trường lab:
+Prepare a SQL file named `rotate-orders-app.sql` in your lab environment:
 
 ```sql
 ALTER ROLE "{{name}}" WITH PASSWORD '{{password}}';
 ```
 
-Ở đây `{{name}}` sẽ ứng với **username hiện có** (`orders_app`), không phải một username mới sinh ra. Vault cần đủ quyền `ALTER ROLE` phù hợp. Tránh dùng root/superuser database cho static role của ứng dụng.
+Here `{{name}}` maps to the **existing username** (`orders_app`), not a newly generated username. Vault needs appropriate `ALTER ROLE` privileges. Avoid using root/superuser database accounts for application static roles.
 
-### 8.2. Đăng ký và quan sát
+### 8.2. Registering and Inspecting
 
 ```bash
-# Thực hiện bằng token quản trị được ủy quyền.
+# Run with an authorized admin token.
 vault write database/static-roles/orders-app \
   db_name=orders-pg \
   username=orders_app \
   rotation_statements=@rotate-orders-app.sql \
   rotation_period=24h
 
-# Metadata cấu hình (không phải mật khẩu):
+# Configuration metadata (not the password):
 vault read database/static-roles/orders-app
 
-# Lấy credential hiện tại bằng token workload được phép:
+# Fetch the current credential using an authorized workload token:
 vault read database/static-creds/orders-app
 ```
 
-Ví dụ kết quả `static-creds` (đã ẩn mật khẩu):
+Example `static-creds` output (password redacted):
 
 ```text
 Key                  Value
 ---                  -----
 username             orders_app
-password             <mat-khau-hien-hanh>
+password             <current-password>
 last_vault_rotation  2026-11-25T03:00:00Z
 rotation_period      24h
 ttl                  23h59m
 ```
 
-Trong HTTP JSON, `ttl` thường là số giây còn lại, có thể khác cách định dạng CLI. Trong ví dụ này:
+In HTTP JSON, `ttl` is typically the remaining number of seconds, which may differ in formatting from the CLI. In this example:
 
-- `username` **giữ nguyên** khi đọc lại.
-- `password` giữ nguyên cho tới khi Vault thực hiện rotation thành công.
-- `ttl` biểu thị thời gian tới lịch rotation; **không phải lease của lần đọc**, không có `lease_id` tương ứng để renew/revoke riêng.
-- Mặc định lần đăng ký static role có thể **đổi mật khẩu ngay**, nên đừng onboard trực tiếp production khi các client cũ vẫn dùng mật khẩu trước đó.
+- `username` **stays the same** across reads.
+- `password` stays the same until Vault performs a successful rotation.
+- `ttl` indicates the time until the scheduled rotation; **it is not a per-read lease**, and there is no corresponding `lease_id` to renew or revoke individually.
+- By default, registering a static role may **rotate the password immediately**, so do not onboard directly in production while legacy clients are still using the previous password.
 
-### 8.3. Xoay vòng thủ công và theo lịch
+### 8.3. Manual and Scheduled Rotation
 
 ```bash
-# Rotate password của đúng static role, có thể ảnh hưởng ứng dụng đang dùng:
+# Rotate the password for this specific static role; may impact active apps:
 vault write -f database/rotate-role/orders-app
 
-# Đọc lại sau khi rotate, xác nhận password mới và thời gian xoay vòng:
+# Re-read after rotation to verify the new password and rotation timestamp:
 vault read database/static-creds/orders-app
 ```
 
-Ngoài `rotation_period=24h`, có thể cấu hình `rotation_schedule` kiểu cron (chẳng hạn `0 0 * * SAT`); tùy thời điểm phiên bản Vault, lịch được diễn giải theo quy ước timezone trong tài liệu của phiên bản đó. `rotation_window` (nếu dùng schedule) giới hạn thời gian được phép xoay vòng. **Không** đặt đồng thời `rotation_period` và `rotation_schedule`.
+Besides `rotation_period=24h`, you can configure a cron-style `rotation_schedule` (such as `0 0 * * SAT`); depending on your Vault version, the schedule is interpreted according to the timezone rules documented for that version. `rotation_window` (when using a schedule) limits the window during which rotation is permitted. **Do not** set `rotation_period` and `rotation_schedule` simultaneously.
 
-Các cách trì hoãn vòng rotate ban đầu hoặc nạp password ban đầu (`skip_import_rotation`, v.v.) phụ thuộc tính năng/edition Vault cụ thể. Nếu cần migration mềm cho account đang vận hành, hãy kiểm tra tài liệu phiên bản triển khai và thử quy trình trên hệ thống staging trước khi cutover.
+Options to delay the initial rotation or import an initial password (`skip_import_rotation`, etc.) depend on the specific Vault version/edition. If you need a smooth migration for an active account, consult the documentation for your deployed version and test the procedure on staging before cutover.
 
-**Phân biệt hai API rotation:**
+**Distinguishing the two rotation APIs:**
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `POST database/rotate-role/orders-app` | Rotate password cho **static application account** được quản lý bởi Vault role |
-| `POST database/rotate-root/orders-pg` | Rotate password cho **account quản lý của Vault** trong cấu hình connection, do đội vận hành kiểm soát |
+| `POST database/rotate-role/orders-app` | Rotates the password for the **static application account** managed by the Vault role |
+| `POST database/rotate-root/orders-pg` | Rotates the password for **Vault's own management account** in the connection config, controlled by operations |
 
-Không đưa account quản lý Vault vào static role để “tiện” rotate. Khi account quản lý mất khả năng đăng nhập, Vault sẽ khó tạo, thu hồi hoặc rotate tất cả credential khác gắn với database connection này.
+Do not put Vault's management account into a static role just for "convenient" rotation. If the management account loses login access, Vault will fail to create, revoke, or rotate all other credentials tied to that database connection.
 
-### 8.4. Tình huống lỗi rotation
+### 8.4. Rotation Failure Scenario
 
-Giả sử `orders_app` được dùng bởi ba pod cùng một thời điểm. Vault rotate password lúc 02:00:
+Suppose `orders_app` is used by three pods simultaneously. Vault rotates the password at 02:00:
 
-1. Pod A vẫn giữ password cũ trong JDBC pool.
-2. Pod B đọc lại `static-creds` và nhận password mới.
-3. Pod A mở connection mới bằng password cũ và bị authentication failure.
-4. Kết nối cũ có thể còn sống tùy driver/database, nhưng không nên dựa vào điều này để bảo đảm liên tục dịch vụ.
-5. Cần cập nhật mọi client, làm mới pool một cách có kiểm soát và giám sát lỗi đăng nhập.
+1. Pod A still holds the old password in its JDBC pool.
+2. Pod B re-reads `static-creds` and receives the new password.
+3. Pod A opens a new connection using the old password and gets an authentication failure.
+4. Existing connections may stay alive depending on the driver/database, but you should not rely on that for service continuity.
+5. Every client must be updated, pools refreshed in a controlled manner, and login failures monitored.
 
-Đây là vấn đề **đồng bộ client khi đổi password**, không phải lỗi Vault static role. Lịch rotation phải phù hợp với cách ứng dụng làm mới cấu hình JDBC/DataSource.
+This is a **client synchronization problem during password rotation**, not a bug in Vault static roles. The rotation schedule must align with how applications refresh their JDBC/DataSource configuration.
 
-## 9. Policy và xác thực theo workload
+## 9. Policies and Workload Authentication
 
-Vault policy kiểm soát **ai được gọi endpoint**, còn SQL role kiểm soát **credential trả về được làm gì trong database**. Không cấp quyền quản trị engine cho workload chỉ cần lấy username/password.
+Vault policies control **who can call an endpoint**, while SQL roles control **what the returned credential can do in the database**. Never grant engine administrative privileges to a workload that only needs to retrieve a username/password.
 
-### 9.1. Workload dùng dynamic credentials
+### 9.1. Workload Using Dynamic Credentials
 
 Policy `orders-report-worker.hcl`:
 
@@ -380,9 +380,9 @@ path "database/creds/orders-readonly" {
 }
 ```
 
-Mỗi lần workload dùng token này gọi `GET /v1/database/creds/orders-readonly`, Vault tạo credential theo dynamic role tương ứng. Workload không cần quyền `database/roles/...`, `database/config/...` hoặc danh sách mọi role.
+Each time the workload uses this token to call `GET /v1/database/creds/orders-readonly`, Vault generates a credential using the corresponding dynamic role. The workload does not need permissions on `database/roles/...`, `database/config/...`, or to list all roles.
 
-### 9.2. Workload dùng static credentials
+### 9.2. Workload Using Static Credentials
 
 Policy `orders-legacy-app.hcl`:
 
@@ -392,32 +392,32 @@ path "database/static-creds/orders-app" {
 }
 ```
 
-Bất kỳ workload token nào có quyền `read` trên static path này đều có thể lấy **password hiện hành của cùng DB account**. Do đó phải kiểm soát identity và số người/service được phép đọc, tránh chia sẻ account quá rộng.
+Any workload token with `read` on this static path can retrieve the **current password of the same DB account**. Therefore, strictly control identities and the number of people/services permitted to read it, avoiding overly broad account sharing.
 
-### 9.3. Tách quyền quản trị
+### 9.3. Separating Administrative Permissions
 
-Ví dụ policy minh họa cho người vận hành quản lý **đúng hai Vault role**:
+Illustrative policy for an operator managing **only these two Vault roles**:
 
 ```hcl
-# Điều chỉnh mẫu tạo dynamic user và TTL.
+# Adjust dynamic user template and TTL.
 path "database/roles/orders-readonly" {
   capabilities = ["create", "read", "update"]
 }
 
-# Điều chỉnh static role, username và lịch rotate.
+# Adjust static role, username, and rotation schedule.
 path "database/static-roles/orders-app" {
   capabilities = ["create", "read", "update"]
 }
 
-# Cho phép chủ động xoay mật khẩu static role.
+# Allow manually triggering password rotation for the static role.
 path "database/rotate-role/orders-app" {
   capabilities = ["update"]
 }
 ```
 
-Đây chỉ là ví dụ giới hạn phạm vi; các quyền tạo/sửa connection, rotate root, xóa role, quản lý mount và lease revoke hàng loạt cần được cấp riêng theo quy trình vận hành. Các policy ở trên **không** bao gồm quyền đọc credentials: quản trị role có thể tách khỏi người sử dụng account.
+This is only a scoped example; permissions to create/edit connections, rotate root credentials, delete roles, manage mounts, and bulk-revoke leases must be granted separately under operational procedures. The policies above **do not** include credential read capabilities: role administration can be separated from account consumers.
 
-Lưu policy vào Vault (thực hiện bởi người vận hành có quyền):
+Save the policies in Vault (executed by an authorized operator):
 
 ```bash
 vault policy write orders-report-worker orders-report-worker.hcl
@@ -425,24 +425,24 @@ vault policy write orders-legacy-app orders-legacy-app.hcl
 vault policy write orders-db-operator orders-db-operator.hcl
 ```
 
-Ánh xạ policy với Kubernetes Auth, AppRole hoặc danh tính workload thực. Kiểm tra token/capability bằng chính role runtime. Một token có thể mang nhiều policy, và quyền thường được hợp nhất; **thêm policy hẹp không thu hẹp policy rộng đã gắn sẵn**.
+Map these policies to Kubernetes Auth, AppRole, or real workload identities. Verify token capabilities using the actual runtime role. A token can hold multiple policies whose permissions are generally unioned; **adding a narrow policy does not shrink an already-attached broad policy**.
 
-### 9.4. Ma trận phân quyền kỳ vọng
+### 9.4. Expected Authorization Matrix
 
 | Endpoint | `report-worker` | `legacy-app` | `db-operator` |
 | --- | :---: | :---: | :---: |
-| `GET database/creds/orders-readonly` | Được | Chặn | Chặn |
-| `GET database/static-creds/orders-app` | Chặn | Được | Chặn |
-| `POST database/roles/orders-readonly` | Chặn | Chặn | Được |
-| `POST database/static-roles/orders-app` | Chặn | Chặn | Được |
-| `POST database/rotate-role/orders-app` | Chặn | Chặn | Được |
-| `POST database/rotate-root/orders-pg` | Chặn | Chặn | Chặn |
+| `GET database/creds/orders-readonly` | Allowed | Denied | Denied |
+| `GET database/static-creds/orders-app` | Denied | Allowed | Denied |
+| `POST database/roles/orders-readonly` | Denied | Denied | Allowed |
+| `POST database/static-roles/orders-app` | Denied | Denied | Allowed |
+| `POST database/rotate-role/orders-app` | Denied | Denied | Allowed |
+| `POST database/rotate-root/orders-pg` | Denied | Denied | Denied |
 
-Ma trận phản ánh **ba policy ví dụ độc lập**, không bao gồm các policy hệ thống khác. Để kiểm thử, cần tạo token theo từng workload role và xác nhận cả **trường hợp được phép** lẫn **HTTP 403 khi thiếu quyền**.
+This matrix reflects **three independent example policies**, excluding any system policies. To test, issue tokens for each workload role and verify both **allowed calls** and **HTTP 403 when permissions are lacking**.
 
-## 10. Gọi Database Secrets Engine từ Spring Vault bằng `VaultTemplate`
+## 10. Calling the Database Secrets Engine from Spring Vault Using `VaultTemplate`
 
-Ứng dụng Spring Boot/Java có thể gọi trực tiếp path đã cấp quyền. Ví dụ dùng Java 17+ và bean `VaultTemplate` đã được cấu hình endpoint HTTPS cùng cơ chế xác thực workload. Không cấu hình Vault token trong code.
+Spring Boot/Java applications can call permitted paths directly. The example uses Java 17+ and a `VaultTemplate` bean already configured with an HTTPS endpoint and workload authentication. Never configure Vault tokens in source code.
 
 ```java
 import java.util.Map;
@@ -519,50 +519,50 @@ public class DatabaseCredentialsClient {
 }
 ```
 
-**Cách hiểu kết quả Java:**
+**Understanding the Java output:**
 
-- `issueDynamicReadonlyCredential()` gọi `database/creds/...` và **cấp credential mới mỗi lần thực hiện**. Không gọi phương thức này trước mỗi SQL query, cho mỗi HTTP request hoặc mỗi lần health check.
-- `DynamicCredential.leaseId()` dành cho quản lý vòng đời credential; không ghi nguyên username/password/lease vào log. Lease ID là metadata nhạy cảm vận hành, cần giới hạn truy cập.
-- `readStaticOrdersCredential()` đọc mật khẩu hiện hành của tài khoản `orders_app`; `secondsToRotation` là TTL lịch rotate, **không** biến nó thành dynamic lease ID.
-- Hai phương thức cần **hai policy khác nhau**. Một workload chỉ có quyền dynamic path không thể tự đọc static path; nếu có cả hai quyền, đó phải là lựa chọn có chủ ý của policy.
-- Trong môi trường thật, validate cẩn thận kiểu dữ liệu/phiên bản response và dùng error handler không làm lộ password. `VaultTemplate` có thể ném exception khi thiếu quyền, connection lỗi hoặc Vault trả lỗi.
+- `issueDynamicReadonlyCredential()` calls `database/creds/...` and **issues a new credential on every call**. Never invoke this method before every SQL query, on every HTTP request, or on every health check.
+- `DynamicCredential.leaseId()` is for credential lifecycle management; never write raw usernames/passwords/leases into logs. Lease IDs are operationally sensitive metadata and require restricted access.
+- `readStaticOrdersCredential()` reads the current password of `orders_app`; `secondsToRotation` is the rotation schedule TTL—**do not** treat it as a dynamic lease ID.
+- The two methods require **two separate policies**. A workload with access only to the dynamic path cannot read the static path; if both permissions exist, that must be an intentional policy choice.
+- In real environments, validate data types/response versions carefully and use an error handler that never exposes passwords. `VaultTemplate` can throw exceptions on missing permissions, connection failures, or Vault errors.
 
-### 10.1. Vì sao lấy credential xong chưa đủ cho JDBC pool?
+### 10.1. Why Simply Fetching Credentials Is Not Enough for a JDBC Pool
 
-Giả sử đọc credential động và cấu hình một `DataSource` lúc startup. Ban đầu các connection sử dụng user động v1. Khi max TTL kết thúc, Vault có thể thu hồi v1; nếu ứng dụng **chỉ lưu user/password ban đầu**, pool sẽ không tự chuyển sang v2.
+Suppose you read a dynamic credential and configure a `DataSource` at startup. Initially, connections use dynamic user v1. When max TTL ends, Vault can revoke v1; if the application **only retains the initial user/password**, the pool will not automatically switch to v2.
 
-Với static role, username không đổi nhưng password có thể đổi theo lịch, cũng khiến connection mới dùng password cũ thất bại.
+With a static role, the username stays the same, but the password can rotate on schedule, which also causes new connections using the old password to fail.
 
-Quy trình cần thiết:
+Required workflow:
 
 ```mermaid
 flowchart LR
-    A["Vault cấp credential"] --> B["Ứng dụng lưu trong bộ nhớ"]
+    A["Vault issues credential"] --> B["Application holds in memory"]
     B --> C["DataSource / connection pool"]
-    C --> D{"Lease hết hạn<br/>hoặc password rotate?"}
-    D -- "Chưa" --> C
-    D -- "Sắp/đã" --> E["Lấy credential còn hiệu lực"]
-    E --> F["Cập nhật cấu hình pool<br/>và tạo connection mới"]
-    F --> G["Cho connection cũ kết thúc<br/>theo chính sách cutover"]
+    C --> D{"Lease expired<br/>or password rotated?"}
+    D -- "No" --> C
+    D -- "Approaching/Done" --> E["Fetch valid credential"]
+    E --> F["Update pool config<br/>and open new connections"]
+    F --> G["Let old connections finish<br/>per cutover policy"]
     G --> C
 ```
 
-**Một chiến lược tốt cho dynamic credentials:**
+**A sound strategy for dynamic credentials:**
 
-1. Yêu cầu Vault cấp credential một lần cho lifecycle của workload.
-2. Quản lý lease và gia hạn trước TTL nếu được phép.
-3. Khi gần max TTL hoặc cần rotate, lấy credential mới và kiểm tra đăng nhập.
-4. Cập nhật/đổi pool để connection mới dùng credential mới; cho request đang chạy hoàn thành theo chính sách.
-5. Revoke credential cũ sau cutover thành công (hoặc xử lý khi lease tự hết hạn).
-6. Quan sát kết nối lỗi và số credential còn tồn tại trong database.
+1. Request credentials from Vault once per workload lifecycle.
+2. Track the lease and renew before TTL if allowed.
+3. When approaching max TTL or needing rotation, fetch new credentials and verify login.
+4. Update/swap the pool so new connections use the new credentials; allow in-flight requests to finish per policy.
+5. Revoke old credentials after a successful cutover (or handle automatic lease expiration).
+6. Monitor connection errors and active credential counts in the database.
 
-**Một chiến lược tốt cho static credentials:** theo dõi TTL rotation, chuẩn bị refresh/đổi pool của tất cả client dùng `orders_app`. Không nên để N client độc lập giả định password bất biến hoặc chỉ đọc static credential lúc khởi động.
+**A sound strategy for static credentials:** monitor rotation TTL and prepare to refresh/swap pools across all clients using `orders_app`. Never let N independent clients assume the password is immutable or read static credentials only at startup.
 
-### 10.2. Spring Vault lease management và Spring Cloud Vault
+### 10.2. Spring Vault Lease Management and Spring Cloud Vault
 
-Spring Vault cung cấp **`SecretLeaseContainer`**, cùng các cơ chế quản lý vòng đời secret như `ManagedSecret` trong phiên bản hỗ trợ, để theo dõi lease, gia hạn và phát sự kiện khi credential được thay. Với dynamic credentials, nên dùng cơ chế managed lifecycle thay vì tự đặt thread polling `database/creds/...`. Các event như lease renewed, expired hoặc rotated cần được ứng dụng kết nối với việc cập nhật JDBC pool.
+Spring Vault provides **`SecretLeaseContainer`**, along with secret lifecycle mechanisms such as `ManagedSecret` in supported versions, to track leases, renew them, and emit events when credentials change. For dynamic credentials, prefer managed lifecycle mechanisms rather than spawning custom threads polling `database/creds/...`. Events such as lease renewed, expired, or rotated should be wired by the application to update the JDBC pool.
 
-Trong Spring Cloud Vault, có thể bật database backend để nạp dynamic credential vào cấu hình Spring:
+In Spring Cloud Vault, you can enable the database backend to inject dynamic credentials into Spring configuration:
 
 ```yaml
 spring:
@@ -576,89 +576,89 @@ spring:
         password-property: spring.datasource.password
 ```
 
-Đoạn cấu hình phụ thuộc phiên bản Spring Cloud Vault và các dependency tương ứng; đây là ví dụ về **dynamic database backend**. Đối với static role, endpoint lấy dữ liệu là `static-creds/…`, nên không giả định cấu hình dynamic ở trên tự chuyển sang static role khi chỉ thay `role`.
+This configuration depends on your Spring Cloud Vault version and corresponding dependencies; it illustrates the **dynamic database backend**. For static roles, the endpoint is `static-creds/…`, so do not assume the dynamic config above automatically switches to static roles merely by changing `role`.
 
-Tài liệu của một số phiên bản Spring Cloud Vault cũng nêu giới hạn: khi credential động đạt **max TTL**, framework không tự cấu hình lại `DataSource` bằng credential mới trong mọi trường hợp. Vì vậy phải **kiểm chứng end-to-end** trên đúng phiên bản Spring Vault/Spring Cloud Vault, driver JDBC và pool (ví dụ HikariCP) thực tế.
+Documentation for some Spring Cloud Vault versions also notes a limitation: when dynamic credentials reach **max TTL**, the framework does not automatically reconfigure `DataSource` with new credentials in all cases. Therefore, **verify end-to-end** on your exact Java, Spring Vault/Spring Cloud Vault, JDBC driver, and pool (e.g., HikariCP) versions.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Handle Them
 
-| Triệu chứng | Khả năng xảy ra | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| HTTP 403 khi lấy `database/creds/...` | Token workload thiếu `read` trên role/path đúng | Kiểm tra role xác thực, mount path, ACL hiệu lực; không dùng root token để “sửa” |
-| HTTP 404 / role không tồn tại | Nhầm tên Vault role hoặc nhầm `creds` và `static-creds` | Kiểm tra `database/roles/...` so với `database/static-roles/...` và path runtime |
-| Dynamic read báo DB permission lỗi | Account quản lý Vault không có quyền CREATE/GRANT, hoặc SQL template sai | DBA kiểm tra grant, query, PostgreSQL logs, database plugin |
-| Nhiều dynamic users không cần thiết | Ứng dụng đọc `database/creds` mỗi request/health check | Quản lý credential theo lifecycle; renew/rotate có kiểm soát |
-| Sau max TTL pool bắt đầu lỗi login | User động đã bị thu hồi, `DataSource` vẫn dùng credentials cũ | Triển khai pool rotation trước max TTL và health check bằng kết nối mới |
-| Static role tạo xong ứng dụng cũ mất login | Password bị rotate ngay khi onboarding | Thử staging, lập kế hoạch cutover, kiểm tra tùy chọn onboarding hỗ trợ |
-| Static role vẫn cùng username nhưng password khác | Đây là hành vi rotation bình thường | Lấy password mới, cập nhật pool, giảm thời gian dùng credential cũ |
-| Static role rotation thất bại | Vault không thể `ALTER USER`, DB down hoặc SQL template sai | Kiểm tra rotation errors, độ trễ và cửa sổ retry; phối hợp DBA |
-| Revoke dynamic lease không xóa được user | DB tạm lỗi hoặc revocation SQL/plugin có vấn đề | Theo dõi lỗi, đối soát users/leases và xử lý manual theo runbook |
-| Static credential có `ttl` nhưng không có `lease_id` | `ttl` là thời gian tới rotation | Không gọi lease renew; dùng cơ chế đọc lại và đồng bộ client |
-| SQL vẫn truy vấn bằng quyền quá cao | GRANT hoặc database role sai, dù Vault ACL đúng | Kiểm thử quyền DB trực tiếp bằng credential được cấp |
-| Vault 5xx/timeout | Kết nối/tình trạng Vault/backend | Retry giới hạn cho lỗi tạm thời, theo dõi availability; không fallback password hardcode |
+| HTTP 403 fetching `database/creds/...` | Workload token lacks `read` on the right role/path | Check auth role, mount path, effective ACLs; never use a root token as a "fix" |
+| HTTP 404 / role does not exist | Wrong Vault role name or mixing up `creds` vs `static-creds` | Check `database/roles/...` vs `database/static-roles/...` and runtime path |
+| Dynamic read reports DB permission error | Vault management account lacks CREATE/GRANT privileges, or bad SQL template | DBA checks grants, query, PostgreSQL logs, and database plugin |
+| Too many unnecessary dynamic users | App reads `database/creds` per request/health check | Manage credentials per lifecycle; renew/rotate in a controlled way |
+| Pool starts failing logins after max TTL | Dynamic user revoked while `DataSource` still uses old credentials | Implement pool rotation before max TTL and health check with new connections |
+| Legacy app loses login right after static role creation | Password rotated immediately on onboarding | Test on staging, plan cutover, check supported onboarding options |
+| Static role keeps same username but password changed | Normal rotation behavior | Fetch new password, update pool, minimize retention of old credentials |
+| Static role rotation fails | Vault cannot run `ALTER USER`, DB down, or invalid SQL template | Monitor rotation errors, latency, and retry windows; coordinate with DBA |
+| Revoking dynamic lease fails to drop user | Temporary DB error or faulty revocation SQL/plugin | Track errors, reconcile users/leases, and resolve manually per runbook |
+| Static credential has `ttl` but no `lease_id` | `ttl` is time until rotation | Do not call lease renew; use re-read and client synchronization |
+| SQL still runs with overly broad privileges | Wrong GRANT or database role even though Vault ACL is right | Test DB privileges directly using issued credentials |
+| Vault 5xx/timeout | Connectivity or Vault/backend health issue | Bounded retries for transient errors, monitor availability; never fall back to hardcoded passwords |
 
-**Không dùng fallback “Vault lỗi thì lấy password cũ đã commit vào Git”**. Luồng an toàn phải thất bại có kiểm soát và quan sát được. Không in password vào exception, trace, metric label, debug SQL log hoặc ticket hỗ trợ.
+**Never implement a fallback like "if Vault fails, use an old password committed to Git."** Secure flows must fail gracefully and observably. Never print passwords into exceptions, traces, metric labels, debug SQL logs, or support tickets.
 
-Các chỉ số vận hành hữu ích: tỷ lệ cấp dynamic credential thất bại, số lease đang hoạt động, thời gian tới max TTL, tỷ lệ revoke lỗi, số user DB tồn dư, thời gian đổi pool, login failure khi static rotation, số lần rotate thất bại, Vault 403/5xx và độ trễ API.
+Useful operational metrics: dynamic credential issuance failure rate, active leases, time to max TTL, revocation failure rate, orphaned DB user count, pool swap duration, static rotation login failures, failed rotations, Vault 403/5xx counts, and API latency.
 
-## 12. Bài thực hành và tiêu chí đánh giá
+## 12. Practice Exercise and Evaluation Criteria
 
-**Đề bài:** Hệ thống đơn hàng có worker tạo báo cáo (`report-worker`) và một ứng dụng cũ (`legacy-app`). Cả hai chỉ cần đọc bảng `orders`. Worker chạy theo job; legacy app phải dùng tên database account cố định.
+**Problem Statement:** An order system has a reporting worker (`report-worker`) and a legacy application (`legacy-app`). Both only need to read the `orders` table. The worker runs as jobs; the legacy app must use a fixed database account name.
 
-**Phần A — Chuẩn bị**
+**Part A — Preparation**
 
-1. Tạo role quyền SQL `orders_reader` và tài khoản cố định `orders_app` trong PostgreSQL lab.
-2. Mount `database/`, cấu hình `orders-pg` bằng `postgresql-database-plugin`, giới hạn `allowed_roles`.
-3. Xác minh credential quản lý của Vault có quyền cần thiết và kết nối TLS đúng.
+1. Create the SQL privilege role `orders_reader` and the fixed account `orders_app` in lab PostgreSQL.
+2. Mount `database/`, configure `orders-pg` using `postgresql-database-plugin`, and restrict `allowed_roles`.
+3. Verify that Vault's management credential has the required privileges and valid TLS connectivity.
 
-**Phần B — Dynamic role**
+**Part B — Dynamic Role**
 
-1. Tạo `database/roles/orders-readonly` với SQL `CREATE ROLE` và `GRANT orders_reader`, TTL 1 giờ, max TTL 24 giờ.
-2. Đăng nhập bằng token `report-worker`, gọi `vault read database/creds/orders-readonly` **hai lần**.
-3. So sánh hai username, hai `lease_id`; kiểm tra tài khoản tồn tại trong PostgreSQL và chỉ có quyền đọc.
-4. Renew một lease nếu được phép; revoke lease còn lại và quan sát DB account bị vô hiệu/thu hồi.
-5. Dùng token `report-worker` thử đọc `database/static-creds/orders-app` và xác nhận bị 403.
+1. Create `database/roles/orders-readonly` with `CREATE ROLE` and `GRANT orders_reader` SQL, 1h TTL, and 24h max TTL.
+2. Log in with the `report-worker` token and call `vault read database/creds/orders-readonly` **twice**.
+3. Compare the two usernames and two `lease_id` values; verify the accounts exist in PostgreSQL with read-only permissions.
+4. Renew one lease if permitted; revoke the remaining lease and observe the DB account being disabled/revoked.
+5. Using the `report-worker` token, try reading `database/static-creds/orders-app` and confirm HTTP 403.
 
-**Phần C — Static role**
+**Part C — Static Role**
 
-1. Tạo `database/static-roles/orders-app` ánh xạ username `orders_app`, thiết lập `rotation_period=24h`.
-2. Đăng nhập bằng token `legacy-app`, đọc `static-creds` **hai lần**, xác minh username/password không đổi khi chưa rotate.
-3. Dùng token operator gọi `database/rotate-role/orders-app`; đọc lại static-creds và xác minh password mới nhưng username giữ nguyên.
-4. Kiểm tra PostgreSQL đã nhận password mới; chứng minh password cũ không dùng để tạo kết nối mới.
-5. Dùng token `legacy-app` thử đọc dynamic path và xác nhận bị 403.
+1. Create `database/static-roles/orders-app` mapping username `orders_app` with `rotation_period=24h`.
+2. Log in with the `legacy-app` token, read `static-creds` **twice**, and verify username/password remain unchanged before rotation.
+3. With an operator token, call `database/rotate-role/orders-app`; re-read `static-creds` and verify the password changed while the username remained identical.
+4. Verify PostgreSQL accepted the new password; prove the old password can no longer open new connections.
+5. Using the `legacy-app` token, try reading the dynamic path and confirm HTTP 403.
 
-**Phần D — Java và vòng đời**
+**Part D — Java and Lifecycle**
 
-1. Gọi `DatabaseCredentialsClient` với workload token tương ứng.
-2. Dùng dynamic credential để tạo JDBC connection và chạy một truy vấn `SELECT` hợp lệ; thử `INSERT/UPDATE` và xác minh bị từ chối nếu SQL policy cấm.
-3. Chạy tình huống credential thay đổi trong khi connection pool đang sống; quan sát connection mới, exception và quy trình refresh.
-4. Đảm bảo logs không lộ password, token hay dữ liệu database nhạy cảm.
-5. Thử lỗi DB không sẵn sàng khi Vault cấp/revoke/rotate, ghi nhận thông báo/metrics và phương án phục hồi.
+1. Call `DatabaseCredentialsClient` using the respective workload tokens.
+2. Use a dynamic credential to open a JDBC connection and execute a valid `SELECT` query; attempt `INSERT/UPDATE` and verify it is rejected if prohibited by SQL policy.
+3. Run a scenario where credentials change while the connection pool is live; observe new connections, exceptions, and the refresh procedure.
+4. Ensure logs expose no passwords, tokens, or sensitive database data.
+5. Simulate DB unavailability during Vault issuance/revocation/rotation, and record logs/metrics and recovery steps.
 
-**Tiêu chí hoàn thành:** dynamic role cấp credential mới kèm lease cho mỗi lần yêu cầu; static role giữ username và xoay password; ACL Vault tách biệt, quyền SQL đúng mức đọc; pool xử lý credential thay đổi theo kế hoạch; test thu hồi/rotation có bằng chứng ở cả Vault và PostgreSQL.
+**Completion Criteria:** the dynamic role issues a fresh credential with a lease per request; the static role preserves the username and rotates the password; Vault ACLs are isolated and SQL privileges are strictly read-only; the pool handles credential changes as planned; revocation/rotation tests show evidence in both Vault and PostgreSQL.
 
-## 13. Checklist áp dụng production
+## 13. Production Adoption Checklist
 
-- [ ] Xác định role là dynamic hay static dựa trên **yêu cầu username và vòng đời account**, không chỉ dựa vào nhãn “secret”.
-- [ ] Vault connection dùng tài khoản quản lý riêng, quyền SQL tối thiểu; TLS xác minh chứng chỉ.
-- [ ] `allowed_roles` giới hạn chính xác, dynamic creation/revocation SQL đã kiểm thử.
-- [ ] Dynamic role có `default_ttl`, `max_ttl` và kế hoạch renew, rotate, revoke, DB user cleanup.
-- [ ] Static role dùng **account đã tồn tại**; onboarding/initial rotation có cutover được duyệt.
-- [ ] Static role có lịch rotation phù hợp và client/pool được thiết kế để đổi password.
-- [ ] Không dùng API `lease renew/revoke` cho `static-creds.ttl`; phân biệt rotation TTL với lease duration.
-- [ ] Vault ACL `read` đúng path và DB GRANT đúng bảng/schema; kiểm thử cả trường hợp bị từ chối.
-- [ ] Workload token đến từ Kubernetes Auth/AppRole hoặc cơ chế phù hợp, có TTL/renewal riêng và không hardcode.
-- [ ] Có giám sát số DB user tạm, lỗi revoke, lỗi rotate, Vault 403/5xx, timeout và JDBC authentication failures.
-- [ ] Không in username/password/lease ID nhạy cảm trong log, không lưu password dài hạn trong repo.
-- [ ] Đã kiểm tra end-to-end cơ chế cập nhật DataSource trên đúng phiên bản Java, Spring Vault và JDBC driver.
+- [ ] Decide between dynamic and static roles based on **username and account lifecycle requirements**, not just the label "secret".
+- [ ] Vault connection uses a dedicated management account with least-privilege SQL permissions; TLS verifies certificates.
+- [ ] `allowed_roles` is strictly scoped, and dynamic creation/revocation SQL has been tested.
+- [ ] Dynamic role defines `default_ttl`, `max_ttl`, and a plan for renewal, rotation, revocation, and DB user cleanup.
+- [ ] Static role uses **an existing account**; onboarding/initial rotation has an approved cutover plan.
+- [ ] Static role has an appropriate rotation schedule, and clients/pools are designed to refresh passwords.
+- [ ] Do not call `lease renew/revoke` APIs for `static-creds.ttl`; distinguish rotation TTL from lease duration.
+- [ ] Vault ACL `read` matches the exact path and DB GRANT matches the exact tables/schemas; negative cases tested.
+- [ ] Workload tokens come from Kubernetes Auth/AppRole or an appropriate mechanism with independent TTL/renewal and no hardcoding.
+- [ ] Monitoring covers temporary DB user counts, revocation errors, rotation errors, Vault 403/5xx, timeouts, and JDBC authentication failures.
+- [ ] No sensitive usernames/passwords/lease IDs printed in logs, and no long-lived passwords stored in repositories.
+- [ ] DataSource refresh behavior verified end-to-end on the exact Java, Spring Vault, and JDBC driver versions.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [HashiCorp Vault — Database Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/databases)
 - [HashiCorp Vault — Database Secrets Engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/databases)
 - [HashiCorp Vault — PostgreSQL Database Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql)
 - [HashiCorp Vault — Dynamic Secrets for Database Credential Management](https://developer.hashicorp.com/vault/tutorials/db-credentials/database-secrets)
 - [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
-- [Spring Vault — Credentials Rotation và SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
+- [Spring Vault — Credentials Rotation and SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Vault — VaultResponse Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html)
 - [Spring Cloud Vault — Secret Backends: Database](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html)

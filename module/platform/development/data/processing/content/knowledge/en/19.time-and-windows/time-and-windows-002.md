@@ -1,55 +1,55 @@
-# Chọn dấu thời gian phù hợp với ý nghĩa nghiệp vụ
+# Choosing the Timestamp Matching Business Semantics
 
-## 1. Vì sao dấu thời gian không chỉ là một trường `timestamp`?
+## 1. Why Is a Timestamp Not Just a Single `timestamp` Field?
 
-Trong module **DATA_PROCESSING**, dữ liệu có thể được đọc từ collection, tệp, truy vấn hoặc nguồn sự kiện; sau đó chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc các hệ thống batch, streaming và xử lý phân tán. Nhiều bước cần một dấu thời gian: phân loại giao dịch theo ngày, tìm bản ghi mới nhất, xác định cửa sổ 5 phút, đo độ trễ xử lý, join dữ liệu tham chiếu theo hiệu lực hoặc xây dựng báo cáo kiểm toán.
+In the **DATA_PROCESSING** module, data can be read from collections, files, queries, or event streams; then normalized, filtered, transformed, joined, grouped, and aggregated using Java Collections, the Stream API, or batch, streaming, and distributed systems. Many steps require a timestamp: classifying transactions by day, finding the latest record, determining a 5-minute window, measuring processing lag, joining reference data by effective period, or building audit reports.
 
-Vấn đề là một bản ghi thường có **nhiều thời điểm hợp lệ nhưng khác ý nghĩa**. Ví dụ một khoản thanh toán xảy ra lúc 23:59 theo giờ Việt Nam, tới broker lúc 00:01 ngày hôm sau và được một worker xử lý lúc 00:05. Nếu dùng thời điểm worker xử lý để tính doanh thu theo ngày, khoản tiền sẽ bị đẩy sang ngày hôm sau mặc dù nó phát sinh trước nửa đêm.
+The problem is that a record often carries **multiple valid timestamps with different meanings**. For example, a payment occurs at 23:59 Vietnam time, arrives at the broker at 00:01 the next day, and is processed by a worker at 00:05. If the worker's processing time is used to compute daily revenue, the amount is pushed into the next day even though it occurred before midnight.
 
-**Chọn timestamp đúng nghĩa nghiệp vụ** là chọn sự kiện thời gian trả lời đúng câu hỏi:
+**Choosing the timestamp matching business semantics** means selecting the time point that answers the right question:
 
-- *Giao dịch thực tế xảy ra khi nào?* — thời điểm phát sinh (event time).
-- *Hệ thống nhận được dữ liệu khi nào?* — thời điểm thu nhận (ingestion/received time).
-- *Pipeline thực hiện phép tính khi nào?* — thời điểm xử lý (processing time).
-- *Thay đổi được nguồn xác nhận/commit khi nào?* — thời điểm giao dịch nguồn (commit/recorded time).
-- *Quy tắc, giá hoặc trạng thái có hiệu lực từ khi nào?* — thời điểm hiệu lực (effective/valid time).
-- *Khoản tiền thuộc ngày kinh doanh nào?* — ngày nghiệp vụ theo múi giờ và quy tắc cutoff.
+- *When did the transaction actually happen?* — occurrence time (event time).
+- *When did the system receive the data?* — intake time (ingestion/received time).
+- *When did the pipeline execute the calculation?* — processing time.
+- *When was the change confirmed/committed by the source?* — source transaction time (commit/recorded time).
+- *Since when has the rule, price, or state been in effect?* — effective/valid time.
+- *Which business day does the amount belong to?* — business date according to timezone and cutoff rules.
 
-Nếu tất cả các khái niệm này bị gộp vào một trường `timestamp`, việc xử lý có thể **chạy không lỗi nhưng sai báo cáo, sai thứ tự, sai cửa sổ hoặc sai lịch sử**.
+If all of these concepts are collapsed into a single `timestamp` field, processing may **run without errors yet produce wrong reports, wrong ordering, wrong windows, or wrong history**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt event time, ingestion time, processing time, source commit time, valid/effective time và business date.
-2. Chọn trường thời gian đúng cho các bài toán **báo cáo, giám sát, CDC, temporal join, dedup và streaming window**.
-3. Sử dụng Java 17 `java.time`: `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDate`, `Duration`, `Clock`.
-4. Chuẩn hóa timestamp và đơn vị epoch/precision mà không làm mất thông tin về offset hoặc múi giờ nguồn khi cần.
-5. Xử lý đúng ranh giới ngày, timezone, quy tắc cutoff và chuyển giờ mùa hè (DST).
-6. Thiết kế event-time window, watermark, allowed lateness, correction/retraction và state TTL phù hợp.
-7. Kiểm chứng bằng ví dụ Java Collections/Stream API, đối soát batch/streaming và ma trận test các tình huống biên.
+1. Distinguish event time, ingestion time, processing time, source commit time, valid/effective time, and business date.
+2. Select the right time field for **reporting, monitoring, CDC, temporal joins, deduplication, and streaming windows**.
+3. Use Java 17 `java.time`: `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDate`, `Duration`, `Clock`.
+4. Normalize timestamps and epoch units/precision without losing source offset or timezone information when needed.
+5. Properly handle day boundaries, timezones, cutoff rules, and Daylight Saving Time (DST) transitions.
+6. Design event-time windows, watermarks, allowed lateness, corrections/retractions, and appropriate state TTL.
+7. Verify with Java Collections/Stream API examples, batch/streaming reconciliation, and boundary test matrices.
 
-## 2. Phân loại các dấu thời gian thường gặp
+## 2. Classification of Common Timestamps
 
-| Thuật ngữ | Ý nghĩa | Ai tạo hoặc biết rõ? | Trường ví dụ |
+| Term | Meaning | Who generates or knows it accurately? | Example fields |
 | --- | --- | --- | --- |
-| **Event time** | Lúc sự kiện nghiệp vụ thực sự xảy ra theo hợp đồng nguồn | Producer/thiết bị/hệ thống phát sinh | `occurredAt`, `paidAt`, `measurementAt` |
-| **Ingestion/received time** | Lúc một thành phần nhận bản ghi vào hệ thống | Gateway, broker, ingest worker | `receivedAt`, `ingestedAt` |
-| **Processing time** | Lúc operator/worker thực hiện một hành động xử lý | Runtime xử lý | `processedAt`, đồng hồ worker |
-| **Source commit time** | Lúc thay đổi được giao dịch nguồn xác nhận | Database/CDC source | `committedAt`, metadata CDC |
-| **Source log position** | Vị trí thay đổi trong log, có thể dùng để quyết định thứ tự trong miền nguồn | Database/broker | LSN, binlog position, topic-partition-offset |
-| **Valid/effective time** | Lúc một quy tắc/giá/thuộc tính có hiệu lực trong nghiệp vụ | Hợp đồng nghiệp vụ hoặc hệ master data | `validFrom`, `effectiveFrom`, `validTo` |
-| **Recorded/system time** | Lúc một phiên bản dữ liệu được ghi nhận vào hệ quản lý lịch sử | Hệ lưu trữ/audit | `recordedAt`, `systemFrom` |
-| **Business date** | Ngày/kỳ kinh doanh chứa giao dịch theo zone và cutoff | Hàm nghiệp vụ có version | `businessDate` |
-| **Observed time** | Lúc dữ liệu được hệ theo dõi/đọc thấy trong một ngữ cảnh | Observer/monitor | `observedAt` |
+| **Event time** | When the business event actually happened per source contract | Producer / device / originating system | `occurredAt`, `paidAt`, `measurementAt` |
+| **Ingestion/received time** | When a component receives the record into the system | Gateway, broker, ingest worker | `receivedAt`, `ingestedAt` |
+| **Processing time** | When an operator/worker performs a processing step | Processing runtime | `processedAt`, worker clock |
+| **Source commit time** | When the change was confirmed by a source transaction | Database / CDC source | `committedAt`, CDC metadata |
+| **Source log position** | Position of the change in the log, usable to decide ordering within source domain | Database / broker | LSN, binlog position, topic-partition-offset |
+| **Valid/effective time** | When a rule/price/attribute takes effect in the business domain | Business contract or master-data system | `validFrom`, `effectiveFrom`, `validTo` |
+| **Recorded/system time** | When a data version was recorded in the history-management system | Storage / audit system | `recordedAt`, `systemFrom` |
+| **Business date** | Business day/period containing the transaction per zone and cutoff | Versioned business function | `businessDate` |
+| **Observed time** | When data is observed/read by a monitoring system in a given context | Observer / monitor | `observedAt` |
 
-**Source log position không phải timestamp**; nó thường quan trọng hơn timestamp khi phải phát lại CDC theo thứ tự commit. Trong một nguồn phân vùng, offset chỉ có thứ tự bên trong **partition** tương ứng; không được so trực tiếp offset của hai partition rồi kết luận sự kiện nào mới hơn trên toàn hệ thống.
+**Source log position is not a timestamp**; it is often more important than timestamps when replaying CDC in commit order. In a partitioned source, offsets are ordered only within their **respective partition**; you must not directly compare offsets from two partitions to conclude which event is globally newer.
 
-Một số nguồn chỉ cung cấp một hoặc hai trường trên. Khi đó phải ghi rõ **giả định và độ tin cậy**, không tự coi `createdAt`, `updatedAt` hay thời điểm đọc dữ liệu là event time.
+Some sources provide only one or two of the fields above. In that case, document **assumptions and reliability**, rather than blindly treating `createdAt`, `updatedAt`, or read time as event time.
 
-### 2.1. Một sự kiện có thể có nhiều thời gian
+### 2.1. An Event Can Have Multiple Times
 
-Giả sử thanh toán `e-1`:
+Suppose payment `e-1`:
 
 ~~~json
 {
@@ -66,100 +66,100 @@ Giả sử thanh toán `e-1`:
 }
 ~~~
 
-Thời điểm phát sinh UTC `16:50` tương ứng **23:50 ngày 29/11/2026** tại Việt Nam. Thời điểm xử lý UTC `17:15` tương ứng **00:15 ngày 30/11/2026**.
+UTC occurrence `16:50` corresponds to **23:50 on 29/11/2026** in Vietnam. UTC processing time `17:15` corresponds to **00:15 on 30/11/2026**.
 
-Nếu báo cáo “doanh thu theo ngày khách thanh toán” chọn `processedAt`, bản ghi có thể vào **30/11**; nếu chọn `occurredAt` và zone Việt Nam, nó thuộc **29/11**. Hai kết quả đều tính được, nhưng chỉ một kết quả khớp định nghĩa nghiệp vụ giả định ở đây.
+If the report "revenue by customer payment date" selects `processedAt`, the record falls into **30/11**; if it selects `occurredAt` and the Vietnam zone, it belongs to **29/11**. Both results are computable, but only one matches the assumed business definition here.
 
-`sourceCommitAt` có thể đến sau `occurredAt`, trước hoặc sau `receivedAt` tùy hệ thống và đường truyền; không mặc định mọi đồng hồ đồng bộ tuyệt đối.
+`sourceCommitAt` may come after `occurredAt`, and before or after `receivedAt` depending on systems and network paths; never assume all clocks are perfectly synchronized.
 
-## 3. Chọn dấu thời gian bằng câu hỏi nghiệp vụ
+## 3. Choosing the Timestamp Using Business Questions
 
-Bảng quyết định dưới đây là điểm xuất phát, không thay thế hợp đồng của hệ thống:
+The decision table below is a starting point and does not replace your system's contract:
 
-| Nhiệm vụ | Thời điểm nên cân nhắc | Vì sao |
+| Task | Time to consider | Why |
 | --- | --- | --- |
-| Doanh thu theo lúc khách thanh toán | `paidAt/occurredAt` được nguồn xác thực | Gắn với thời điểm phát sinh giao dịch |
-| Báo cáo kế toán theo ngày ghi sổ | `postedAt` hoặc ngày hạch toán đã được phê duyệt | Ngày kế toán có thể khác lúc khách thực hiện |
-| Đơn hàng theo ngày đặt | `orderCreatedAt` theo hợp đồng | Không bị ngày xử lý lại làm đổi kỳ |
-| Tồn kho “được ghi nhận vào hệ lúc nào” | `recordedAt` hoặc commit timestamp | Trả lời lịch sử hệ thống biết gì khi nào |
-| Bảng giá có hiệu lực tại lúc bán | `sale.occurredAt` so với `price.validFrom/validTo` | Chọn đúng phiên bản giá theo thời gian hiệu lực |
-| Tìm thay đổi mới nhất của một hàng CDC | Source revision/commit sequence/log position | Event time có thể cũ trong một correction mới |
-| Đo thời gian giao hàng | `deliveredAt - shippedAt` | Đo hai mốc nghiệp vụ nhất quán |
-| Đo độ trễ nguồn → ingest | `receivedAt - occurredAt` | Có thể ảnh hưởng bởi lệch đồng hồ nguồn |
-| Đo thời gian xử lý trong worker | Monotonic elapsed timer | Tránh lệch khi đồng hồ hệ thống được điều chỉnh |
-| Báo cáo cửa sổ 5 phút theo sự kiện | Event time + window semantics | Late event vẫn thuộc cửa sổ phát sinh |
-| Rate limit/timeout kỹ thuật | Processing/monotonic time | Dựa vào tiến trình hiện tại thay vì thời gian sự kiện |
-| Audit “lúc nào sửa bản ghi” | `sourceCommittedAt` + log position/version | Gắn với thứ tự ghi nhận có thẩm quyền |
-| Phân tích hiệu lực hợp đồng | `effectiveFrom/effectiveTo` | Không đồng nhất ngày tạo bản ghi với ngày có hiệu lực |
+| Revenue by when customer paid | Source-verified `paidAt/occurredAt` | Tied to when the transaction occurred |
+| Accounting report by posting date | `postedAt` or approved accounting date | Accounting date may differ from when customer acted |
+| Orders by order date | `orderCreatedAt` per contract | Does not shift periods when reprocessed |
+| Inventory "when was it recorded in system" | `recordedAt` or commit timestamp | Answers what the system knew and when |
+| Price list effective at sale time | `sale.occurredAt` vs `price.validFrom/validTo` | Picks the right price version by effective time |
+| Finding latest change to a CDC row | Source revision / commit sequence / log position | Event time can be old in a new correction |
+| Measuring delivery duration | `deliveredAt - shippedAt` | Measures two consistent business milestones |
+| Measuring source → ingest lag | `receivedAt - occurredAt` | May be affected by source clock skew |
+| Measuring processing duration inside worker | Monotonic elapsed timer | Avoids drift when system clock is adjusted |
+| 5-minute event window report | Event time + window semantics | Late events still belong to occurrence window |
+| Technical rate limit / timeout | Processing / monotonic time | Based on current execution rather than event time |
+| Audit "when record was modified" | `sourceCommittedAt` + log position/version | Tied to authoritative recording order |
+| Contract validity analysis | `effectiveFrom/effectiveTo` | Does not equate record creation date with effective date |
 
-**Ví dụ về payment:** “ngày khách bấm trả tiền”, “ngày cổng thanh toán xác nhận” và “ngày kế toán ghi sổ” có thể khác nhau. Trước khi tạo `businessDate`, người triển khai phải chọn rõ **mốc nào có thẩm quyền**; một trường `eventTime` chung không thể tự trả lời cả ba câu hỏi.
+**Payment example:** "date customer clicked pay," "date payment gateway confirmed," and "date accounting posted" can differ. Before generating `businessDate`, implementers must explicitly pick **which milestone is authoritative**; a generic `eventTime` field cannot answer all three questions by itself.
 
-### 3.1. Hợp đồng timestamp cần trả lời gì?
+### 3.1. What Should a Timestamp Contract Answer?
 
-Mỗi trường thời gian nên nêu:
+Each time field should state:
 
-- **Định nghĩa nghiệp vụ:** sự kiện nào tạo ra thời điểm này?
-- **Nguồn sự thật:** producer, DB, gateway hay clock của worker?
-- **Kiểu dữ liệu:** instant toàn cục, ngày lịch, thời gian địa phương hoặc khoảng thời gian?
-- **Đơn vị/độ chính xác:** ISO-8601 UTC, epoch millis, micros, nanos; precision tối đa.
-- **Timezone/offset:** lưu timezone vùng hay chỉ offset? Có cần giữ zone gốc?
-- **Null và fallback:** thiếu timestamp có bị reject, quarantine hay dùng thời điểm nhận với cờ chất lượng?
-- **Tính bất biến:** correction có được thay thời điểm không và phải phát version/retraction thế nào?
-- **Thứ tự:** trường có được dùng để so phiên bản hay chỉ mô tả sự kiện?
-- **Phạm vi dùng:** ngày nghiệp vụ, cửa sổ, TTL, SLA, join hay kiểm toán?
-- **Policy/version:** thay timezone, cutoff hoặc parser có cần backfill không?
+- **Business definition:** which action generates this timestamp?
+- **Source of truth:** producer, DB, gateway, or worker clock?
+- **Data type:** global instant, calendar date, local time, or duration?
+- **Units/precision:** ISO-8601 UTC, epoch millis, micros, nanos; maximum precision.
+- **Timezone/offset:** store zone ID or just offset? Must original zone be preserved?
+- **Null and fallback:** is a missing timestamp rejected, quarantined, or defaulted to receipt time with a quality flag?
+- **Immutability:** can corrections alter the timestamp, and how must versions/retractions be emitted?
+- **Ordering:** may the field be used to compare versions, or does it only describe the event?
+- **Usage scope:** business date, windows, TTL, SLAs, joins, or auditing?
+- **Policy/version:** does changing timezone, cutoff, or parser require backfill?
 
-Nếu source không cung cấp event time đáng tin cậy, có thể dùng ingestion time làm **proxy** cho một báo cáo đã được định nghĩa là báo cáo theo thời điểm nhận; nhưng phải ghi rõ giới hạn chứ không đặt tên `occurredAt` cho thời gian đo tại gateway.
+If a source provides no reliable event time, ingestion time may be used as a **proxy** for a report explicitly defined as receipt-time reporting; however, document the limitation rather than naming gateway-measured time `occurredAt`.
 
-## 4. Tình huống xuyên suốt: giao dịch qua ranh giới ngày Việt Nam
+## 4. Running Scenario: Transactions Crossing Vietnam Day Boundary
 
-Giả sử bốn sự kiện USD đã qua validate và dedup, và hợp đồng yêu cầu báo cáo theo **thời điểm giao dịch phát sinh**, với ngày kinh doanh bắt đầu lúc 00:00 tại `Asia/Ho_Chi_Minh`.
+Suppose four USD events have passed validation and deduplication, and the contract requires reporting by **transaction occurrence time**, with the business day starting at 00:00 in `Asia/Ho_Chi_Minh`.
 
-| eventId | occurredAt (UTC) | receivedAt (UTC) | Amount (USD) | Business date VN |
+| eventId | occurredAt (UTC) | receivedAt (UTC) | Amount (USD) | VN Business date |
 | --- | --- | --- | ---: | --- |
 | `e-1` | 29/11 16:50:00 | 29/11 16:50:03 | 10.00 | 29/11 |
 | `e-2` | 29/11 16:59:59 | 29/11 17:00:20 | 20.00 | 29/11 |
 | `e-3` | 29/11 17:00:01 | 29/11 17:00:04 | 5.00 | 30/11 |
 | `e-4` | 29/11 16:58:00 | 29/11 17:12:00 | 7.00 | 29/11 |
 
-Tất cả thời điểm trong bảng đều thuộc năm **2026**. Vì Việt Nam ở UTC+07:00, mốc **17:00:00Z ngày 29/11/2026** là **00:00:00 ngày 30/11/2026** theo giờ Việt Nam.
+All timestamps in the table are in **2026**. Since Vietnam is at UTC+07:00, **17:00:00Z on 29/11/2026** is **00:00:00 on 30/11/2026** Vietnam time.
 
-Kết quả đúng theo hợp đồng event time:
+Correct result under the event-time contract:
 
-| Ngày kinh doanh | eventId | Count | Tổng USD |
+| Business date | eventId | Count | Total USD |
 | --- | --- | ---: | ---: |
 | 29/11/2026 | e-1, e-2, e-4 | 3 | **37.00** |
 | 30/11/2026 | e-3 | 1 | **5.00** |
-| **Toàn bộ** | | **4** | **42.00** |
+| **Total** | | **4** | **42.00** |
 
-Nếu nhóm theo `receivedAt`, `e-2` và `e-4` có thể bị chuyển sang ngày **30/11**, dù giao dịch đã phát sinh ngày 29/11. Đây là sai lệch nghiệp vụ chứ không phải lỗi cộng tiền.
+If grouped by `receivedAt`, `e-2` and `e-4` would shift to **30/11**, even though the transactions occurred on 29/11. That is a business discrepancy, not an arithmetic bug.
 
-### 4.1. Bản ghi e-4 đến muộn bao nhiêu?
+### 4.1. How Late Did Record e-4 Arrive?
 
-`e-4` phát sinh lúc 16:58:00Z và được nhận lúc 17:12:00Z, có độ trễ nguồn→nhận **14 phút** theo hai đồng hồ được cung cấp. Nhưng trong hệ thống streaming, **“late event” theo cửa sổ** không thể kết luận chỉ từ số phút delay: nó phụ thuộc **watermark hiện hành, allowed lateness và cách operator đóng cửa sổ**.
+`e-4` occurred at 16:58:00Z and was received at 17:12:00Z, yielding a source→receipt lag of **14 minutes** according to the two provided clocks. However, in a streaming system, whether a record is a **window "late event"** cannot be concluded from minutes of delay alone: it depends on **the current watermark, allowed lateness, and how operators close windows**.
 
-Nếu watermark của hệ thống đã vượt mốc kết thúc cửa sổ chứa `e-4`, bản ghi này có thể cần đi theo đường correction/side output, dù bản thân nó hợp lệ.
+If the system's watermark has already passed the end of the window containing `e-4`, this record may need to go through a correction/side-output path, even though the record itself is valid.
 
-## 5. Chọn kiểu `java.time` đúng với bản chất dữ liệu
+## 5. Choosing the Right `java.time` Type for the Data's Nature
 
-Java 17 cung cấp nhiều kiểu có ý nghĩa khác nhau. Không chọn `LocalDateTime` chỉ vì trông giống `yyyy-MM-dd HH:mm:ss`.
+Java 17 provides several types with distinct meanings. Do not choose `LocalDateTime` merely because a string looks like `yyyy-MM-dd HH:mm:ss`.
 
-| Kiểu Java | Biểu diễn | Khi phù hợp | Điều không tự biết |
+| Java Type | Representation | When appropriate | What it does not inherently know |
 | --- | --- | --- | --- |
-| `Instant` | Một thời điểm trên timeline UTC | Event/ingest/commit timestamp đã xác định | Timezone hiển thị hay ngày nghiệp vụ |
-| `OffsetDateTime` | Ngày giờ + offset như `+07:00` | Nguồn cần giữ offset đã khai báo | Quy tắc lịch sử/tương lai của một vùng timezone |
-| `ZonedDateTime` | Ngày giờ + `ZoneId` + offset theo quy tắc vùng | Hiển thị và phép tính lịch theo `Asia/Ho_Chi_Minh`, `Europe/Paris` | Ngữ nghĩa nghiệp vụ nếu chưa có quy tắc |
-| `LocalDateTime` | Ngày và giờ **không có zone/offset** | Lịch biểu địa phương chưa gắn mốc timeline | Một instant duy nhất, nhất là khi DST |
-| `LocalDate` | Ngày lịch không có giờ | Ngày kinh doanh/kỳ báo cáo | Instant bắt đầu ngày nếu chưa có zone/cutoff |
-| `LocalTime` | Giờ-phút-giây không có ngày | Giờ bắt đầu ca/cutoff | Một thời điểm toàn cục |
-| `Duration` | Thời lượng theo giây/nanos | Latency, elapsed, window 5 phút | Tháng/năm lịch |
-| `Period` | Số năm, tháng, ngày theo lịch | Kỳ hạn “thêm một tháng” | Thời lượng giây cố định |
-| `ZoneId` | Vùng timezone với quy tắc offset theo ngày | Chuyển instant thành ngày/giờ địa phương | Chính sách thời gian nghiệp vụ |
-| `Clock` | Nguồn thời gian có thể inject | Ghi `processedAt` và test xác định | Event time đã xảy ra ở producer |
+| `Instant` | A point on the UTC timeline | Determined event/ingest/commit timestamps | Display timezone or business date |
+| `OffsetDateTime` | Date-time + offset such as `+07:00` | Source requires keeping declared offset | Historical/future rules of a timezone region |
+| `ZonedDateTime` | Date-time + `ZoneId` + offset per region rules | Display and calendar math in `Asia/Ho_Chi_Minh`, `Europe/Paris` | Business semantics without explicit rules |
+| `LocalDateTime` | Date and time **without zone/offset** | Local schedules not yet bound to timeline | A unique instant, especially under DST |
+| `LocalDate` | Calendar date without time | Business date / reporting period | Start instant of day without zone/cutoff |
+| `LocalTime` | Hour-minute-second without date | Shift start / cutoff time | A global instant |
+| `Duration` | Amount of time in seconds/nanos | Latency, elapsed time, 5-minute window | Calendar months/years |
+| `Period` | Years, months, days by calendar | Terms like "add one month" | Fixed second duration |
+| `ZoneId` | Timezone region with date-based offset rules | Converting instants to local date/time | Business time policy |
+| `Clock` | Injectable time source | Recording `processedAt` and deterministic tests | Producer-side event time |
 
-**Khuyến nghị:** nếu nguồn nói rõ một **thời điểm đã xảy ra**, chuẩn hóa để xử lý bằng `Instant`; giữ **original timestamp, offset/zone và chất lượng nguồn** khi có yêu cầu audit hoặc tái hiện. Nếu nguồn chỉ cho biết “ca mở lúc 08:00 mỗi ngày ở Paris”, đó là `LocalTime + ZoneId + lịch áp dụng`, không phải một `Instant` cố định.
+**Recommendation:** if the source specifies an **instant that already occurred**, normalize to `Instant` for processing; keep **original timestamp, offset/zone, and source quality** when auditing or reproduction is required. If the source only states "shifts open at 08:00 daily in Paris," that is `LocalTime + ZoneId + applicable calendar`, not a fixed `Instant`.
 
-### 5.1. Ví dụ chuyển Instant sang ngày kinh doanh
+### 5.1. Example: Converting Instant to Business Date
 
 ~~~java
 import java.time.Instant;
@@ -181,22 +181,22 @@ System.out.println(another.atZone(zone).toLocalDate());
 // 2026-11-30
 ~~~
 
-Hai event có UTC date giống nhau vẫn có thể thuộc **hai ngày kinh doanh khác nhau** ở Việt Nam.
+Two events with the same UTC date can still belong to **two different business dates** in Vietnam.
 
-### 5.2. Vì sao `LocalDateTime` không tự là timestamp?
+### 5.2. Why `LocalDateTime` Is Not a Timestamp by Itself
 
-`LocalDateTime.parse("2026-11-29T01:30:00")` chỉ mô tả mặt đồng hồ và ngày; không có offset hay `ZoneId` nên chưa xác định một điểm duy nhất trên timeline. Khi ghép với vùng có DST, cùng local time có thể:
+`LocalDateTime.parse("2026-11-29T01:30:00")` describes only a wall clock and calendar date; without an offset or `ZoneId`, it does not pinpoint a unique moment on the timeline. When paired with a DST-observing zone, the same local time can:
 
-- **Không tồn tại** nếu đồng hồ nhảy tiến.
-- **Xuất hiện hai lần** nếu đồng hồ lùi.
+- **Not exist** if the clock springs forward.
+- **Occur twice** if the clock falls back.
 
-Nếu dữ liệu được truyền là ISO-8601 có `Z` hoặc offset, hãy parse thành `Instant`/`OffsetDateTime` phù hợp, không bỏ offset rồi coi phần local là UTC.
+If data is transmitted as ISO-8601 with `Z` or an offset, parse it into `Instant`/`OffsetDateTime` appropriately instead of stripping the offset and treating the local part as UTC.
 
-## 6. Timezone, offset và giờ mùa hè (DST)
+## 6. Timezone, Offset, and Daylight Saving Time (DST)
 
-**Offset** là độ lệch UTC tại một thời điểm, ví dụ `+07:00`. **ZoneId** là tên vùng có tập quy tắc offset thay đổi theo lịch sử và có thể thay đổi trong tương lai. Dùng `ZoneOffset.ofHours(7)` phù hợp khi hợp đồng cam kết offset cố định; dùng `ZoneId.of("Asia/Ho_Chi_Minh")` phù hợp khi muốn diễn đạt **múi giờ của địa bàn**.
+An **offset** is the UTC difference at a point in time, such as `+07:00`. A **ZoneId** is a region name with offset rules that vary across history and may change in the future. `ZoneOffset.ofHours(7)` fits when a contract guarantees a fixed offset; `ZoneId.of("Asia/Ho_Chi_Minh")` fits when expressing **a geographical region's timezone**.
 
-Các vùng khác có DST. Ví dụ ở `America/New_York`, ngày **08/03/2026** có khoảng `02:30` địa phương không tồn tại khi đồng hồ nhảy tới 03:00. Ngày **01/11/2026** có `01:30` địa phương xuất hiện hai lần với hai offset.
+Other regions observe DST. For instance, in `America/New_York`, on **08/03/2026**, local `02:30` does not exist because the clock jumps ahead to 03:00. On **01/11/2026**, local `01:30` occurs twice with two different offsets.
 
 ~~~java
 import java.time.LocalDateTime;
@@ -212,43 +212,43 @@ LocalDateTime springGap =
     LocalDateTime.parse("2026-03-08T02:30:00");
 List<ZoneOffset> gapOffsets =
     rules.getValidOffsets(springGap);
-System.out.println(gapOffsets.size()); // 0: local time không tồn tại
+System.out.println(gapOffsets.size()); // 0: local time does not exist
 
 LocalDateTime fallOverlap =
     LocalDateTime.parse("2026-11-01T01:30:00");
 List<ZoneOffset> overlapOffsets =
     rules.getValidOffsets(fallOverlap);
-System.out.println(overlapOffsets.size()); // 2: local time mơ hồ
+System.out.println(overlapOffsets.size()); // 2: local time is ambiguous
 ~~~
 
-Đây là minh họa quy tắc timezone đã biết; trong hệ thống thực tế phải dùng tzdb của môi trường triển khai và cập nhật nó theo chính sách.
+This demonstrates known timezone rules; real systems must use the deployment environment's tzdb and keep it updated per policy.
 
-### 6.1. Quy tắc xử lý thời điểm mơ hồ
+### 6.1. Rules for Handling Ambiguous Times
 
-Nếu dữ liệu nguồn chỉ có `LocalDateTime` tại một vùng có DST, hãy quy định:
+If source data only provides `LocalDateTime` in a DST-observing zone, specify:
 
-- Với **gap**, từ chối, chuyển tới thời điểm hợp lệ tiếp theo hoặc dùng quy tắc nguồn rõ ràng.
-- Với **overlap**, chọn offset cụ thể theo dữ liệu nguồn hoặc chính sách có chứng cứ.
-- Khi không đủ thông tin để xác định một instant, ghi trạng thái `AMBIGUOUS_TIME` thay vì chọn bừa.
-- Với lịch mở cửa/cutoff định kỳ, có quy tắc cho lần chuyển DST và kiểm thử.
+- For a **gap**, reject, shift to the next valid time, or apply explicit source rules.
+- For an **overlap**, pick a specific offset based on source data or an evidenced policy.
+- When information is insufficient to determine a single instant, record status `AMBIGUOUS_TIME` rather than guessing arbitrarily.
+- For recurring open/cutoff schedules, define rules for DST transitions and write tests.
 
-`LocalDateTime.atZone(zone)` có quy tắc mặc định để xử lý gap/overlap; đó là hành vi của API, **không mặc nhiên là quyết định nghiệp vụ đúng**.
+`LocalDateTime.atZone(zone)` has default behavior for gaps/overlaps; that is an API behavior, **not automatically the right business decision**.
 
-### 6.2. Ngày không luôn dài 24 giờ
+### 6.2. A Day Is Not Always 24 Hours Long
 
-Một **ngày lịch** ở vùng có DST có thể dài 23 hoặc 25 giờ. Vì vậy:
+A **calendar day** in a DST zone can be 23 or 25 hours long. Therefore:
 
-- “Cửa sổ 24 giờ kể từ instant X” có nghĩa là `Duration.ofHours(24)`.
-- “Cả ngày 01/11 tại New York” có nghĩa `[startOfDay(day,zone),startOfDay(nextDay,zone))` và có thể dài 25 giờ.
-- “Tháng sau cùng ngày lịch” cần `Period`/phép toán lịch, không phải `30 × 24` giờ.
+- "A 24-hour window starting from instant X" means `Duration.ofHours(24)`.
+- "All of 01/11 in New York" means `[startOfDay(day,zone),startOfDay(nextDay,zone))`, which can span 25 hours.
+- "Same calendar day next month" requires `Period`/calendar math, not `30 × 24` hours.
 
-Không dùng `eventTime.truncatedTo(DAYS)` theo UTC để suy ngày kinh doanh ở mọi vùng.
+Do not use `eventTime.truncatedTo(DAYS)` in UTC to infer business dates across all regions.
 
-## 7. Ngày nghiệp vụ và giờ chốt (business cutoff)
+## 7. Business Date and Business Cutoff
 
-Nhiều doanh nghiệp không chốt ngày vào 00:00. Ví dụ ca vận hành bắt đầu **06:00**; giao dịch lúc 02:00 ngày 30/11 theo giờ địa phương có thể vẫn thuộc **ngày nghiệp vụ 29/11**.
+Many businesses do not close their day at 00:00. For example, an operational shift starts at **06:00**; a transaction at 02:00 local time on 30/11 may still belong to **business day 29/11**.
 
-Hàm đơn giản khi cutoff là một `LocalTime` cố định trong zone:
+A simple function when cutoff is a fixed `LocalTime` in a zone:
 
 ~~~java
 import java.time.Instant;
@@ -267,7 +267,7 @@ static LocalDate businessDate(
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 ZoneId vietnam = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -277,7 +277,7 @@ Instant at0200Local =
     Instant.parse("2026-11-29T19:00:00Z");
 System.out.println(
     businessDate(at0200Local, vietnam, start));
-// 2026-11-29, dù local calendar date là 2026-11-30
+// 2026-11-29, even though local calendar date is 2026-11-30
 
 Instant at0700Local =
     Instant.parse("2026-11-30T00:00:00Z");
@@ -286,39 +286,39 @@ System.out.println(
 // 2026-11-30
 ~~~
 
-**Chú ý:** hàm minh họa giả định cutoff dạng giờ địa phương được phép áp dụng nhất quán. Nếu cutoff rơi vào giờ thiếu/trùng do DST, nếu lịch kinh doanh thay đổi theo ngày lễ hoặc nếu có lịch ca riêng cho từng cửa hàng, cần một **business calendar** và chính sách rõ ràng hơn.
+**Note:** this illustrative function assumes a local-time cutoff can be applied uniformly. If the cutoff falls inside a DST gap/overlap, if business schedules change on holidays, or if stores have individual shift schedules, a **business calendar** and clearer policy are needed.
 
-### 7.1. Ngày nghiệp vụ khác ngày ghi sổ
+### 7.1. Business Date Differs from Posting Date
 
-Một giao dịch phát sinh ngày 29/11 có thể được ghi sổ ngày 30/11 theo quy định kế toán hoặc lịch đóng sổ. Nếu báo cáo là “doanh thu theo ngày ghi sổ”, phải dùng **posting date** có thẩm quyền, không tự tính từ `occurredAt` bằng timezone.
+A transaction occurring on 29/11 might be posted on 30/11 under accounting regulations or closing schedules. If a report states "revenue by posting date," you must use the authoritative **posting date**, not compute it from `occurredAt` via a timezone.
 
-Nên đặt tên trường có ý nghĩa:
+Name fields meaningfully:
 
 ~~~text
-occurredAt        : instant của giao dịch nghiệp vụ
-postedAt          : instant ghi sổ, nếu có
-businessDate      : ngày doanh thu theo quy tắc nghiệp vụ
-accountingDate    : ngày hạch toán chính thức
-receivedAt        : instant hệ ingest nhận
-processedAt       : instant worker xử lý
-businessTimePolicyVersion : phiên bản zone/cutoff/calendar
+occurredAt        : instant of the business transaction
+postedAt          : posting instant, if present
+businessDate      : revenue date per business rules
+accountingDate    : official accounting date
+receivedAt        : instant received by ingestion system
+processedAt       : instant processed by worker
+businessTimePolicyVersion : zone/cutoff/calendar version
 ~~~
 
-## 8. Chuẩn hóa timestamp, epoch unit và độ chính xác
+## 8. Timestamp Normalization, Epoch Units, and Precision
 
-Nhiều nguồn gửi timestamp dưới dạng số nguyên, nhưng **số nguyên không tự mang đơn vị**.
+Many sources transmit timestamps as integers, yet **integers do not carry their own units**.
 
-| Biểu diễn | Ý nghĩa | Chú ý |
+| Representation | Meaning | Note |
 | --- | --- | --- |
-| `2026-11-29T17:00:00Z` | ISO-8601 UTC instant | Rõ ràng trên timeline |
-| `2026-11-30T00:00:00+07:00` | ISO-8601 với offset | Cùng instant như dòng trên |
-| Epoch seconds | Số giây từ Unix epoch | Khác milliseconds đúng hệ số 1.000 |
-| Epoch milliseconds | Số mili-giây từ Unix epoch | Dùng `Instant.ofEpochMilli` |
-| Epoch microseconds | Số micro-giây từ Unix epoch | Cần tách giây/phần dư đúng |
-| Epoch nanoseconds | Số nano-giây từ Unix epoch | `long` nano toàn epoch có miền năm hạn chế |
-| Local datetime không zone | Lịch địa phương chưa chỉ rõ zone | Không phải instant duy nhất |
+| `2026-11-29T17:00:00Z` | ISO-8601 UTC instant | Unambiguous on timeline |
+| `2026-11-30T00:00:00+07:00` | ISO-8601 with offset | Same instant as row above |
+| Epoch seconds | Seconds since Unix epoch | Differs from milliseconds by a factor of 1,000 |
+| Epoch milliseconds | Milliseconds since Unix epoch | Use `Instant.ofEpochMilli` |
+| Epoch microseconds | Microseconds since Unix epoch | Must split seconds/remainder properly |
+| Epoch nanoseconds | Nanoseconds since Unix epoch | `long` nanos over the full epoch has a limited year range |
+| Local datetime without zone | Local calendar time without specified zone | Not a unique instant |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -329,14 +329,14 @@ Instant millisInterpretation = Instant.ofEpochMilli(raw);
 
 System.out.println(secondsInterpretation);
 System.out.println(millisInterpretation);
-// Khác nhau rất lớn vì khác đơn vị.
+// Vastly different due to different units.
 ~~~
 
-**Không đoán đơn vị từ độ dài chuỗi** làm hợp đồng lâu dài: giá trị nhỏ, giá trị âm, timestamp lịch sử và các hệ khác có thể phá heuristic. Đơn vị phải nằm trong schema/tên trường/metadata nguồn.
+**Do not guess units from string/digit length** as a long-term contract: small values, negative values, historical timestamps, and other systems can break such heuristics. Units must reside in the schema, field name, or source metadata.
 
-### 8.1. Chuyển epoch microseconds, kể cả trước 1970
+### 8.1. Converting Epoch Microseconds, Including Pre-1970
 
-Phép chia thường `/ 1_000_000` có hành vi làm tròn về 0 khi số âm. Với timestamp trước epoch, cần phân rã bằng `floorDiv/floorMod`:
+Standard division `/ 1_000_000` rounds toward zero for negative numbers. For pre-epoch timestamps, decompose using `floorDiv/floorMod`:
 
 ~~~java
 import java.time.Instant;
@@ -351,28 +351,28 @@ System.out.println(fromEpochMicros(-1L));
 // 1969-12-31T23:59:59.999999Z
 ~~~
 
-Khi chuyển precision từ nanos → millis, cần xác định **truncate hay round** và ảnh hưởng tới thứ tự, join, dedup, phạm vi cửa sổ. Hai sự kiện cách nhau vài microsecond có thể rơi vào cùng millisecond sau làm tròn; không mặc định dùng timestamp đã giảm precision làm unique key.
+When converting precision from nanos → millis, specify **truncation vs. rounding** and its impact on ordering, joins, deduplication, and window ranges. Two events microseconds apart can land in the same millisecond after rounding; never assume a reduced-precision timestamp is a unique key.
 
-### 8.2. Tính chất của đồng hồ nguồn
+### 8.2. Properties of Source Clocks
 
-Ngay cả timestamp ISO-8601 hoàn chỉnh cũng có thể **sai thực tế** nếu producer đồng hồ lệch, thiết bị offline hay người dùng sửa giờ thủ công. Cần:
+Even a well-formed ISO-8601 timestamp can be **factually wrong** if a producer's clock drifts, a device is offline, or a user manually edits the time. You should:
 
-- Kiểm tra timestamp xa bất thường so với `receivedAt`.
-- Xác định ngưỡng lỗi tương lai/quá khứ theo nguồn.
-- Lưu chất lượng nguồn, clock synchronization status nếu có.
-- Không âm thầm thay mọi `occurredAt` “kỳ lạ” bằng `Instant.now()` rồi vẫn gọi đó là event time.
+- Check for timestamps unusually far from `receivedAt`.
+- Define future/past error thresholds per source.
+- Store source quality and clock synchronization status if available.
+- Never silently replace every "weird" `occurredAt` with `Instant.now()` and still call it event time.
 
-## 9. Ví dụ Java 17: nhóm theo event time, không theo thời điểm nhận
+## 9. Java 17 Example: Grouping by Event Time, Not Receipt Time
 
-Ví dụ đầy đủ dưới đây có thể chạy trên **Java 17+**. Nó dùng `Instant` cho cả hai dấu thời gian, `ZoneId` để chọn ngày nghiệp vụ và `BigDecimal` để tổng hợp chính xác theo currency.
+The complete example below runs on **Java 17+**. It uses `Instant` for both timestamps, `ZoneId` to determine business date, and `BigDecimal` to aggregate accurately by currency.
 
-Hợp đồng:
+Contract:
 
-- Các sự kiện đã được validate và dedup theo `eventId` ở bước trước.
-- `amount` không âm, scale 2 và chỉ hỗ trợ USD trong ví dụ.
-- Business day bắt đầu 00:00 ở `Asia/Ho_Chi_Minh`.
-- `receivedAt` chỉ phục vụ theo dõi độ trễ, **không quyết định nhóm doanh thu**.
-- Dùng `Clock.fixed` để minh họa thời điểm worker quan sát, không gắn nó vào khóa nghiệp vụ.
+- Events have already been validated and deduplicated by `eventId` in a prior step.
+- `amount` is non-negative, scale 2, and only USD is supported in the example.
+- Business day starts at 00:00 in `Asia/Ho_Chi_Minh`.
+- `receivedAt` is only for monitoring lag and **does not determine revenue grouping**.
+- Uses `Clock.fixed` to illustrate when the worker observed the data without tying it to business keys.
 
 ~~~java
 import java.math.BigDecimal;
@@ -492,50 +492,50 @@ public class BusinessTimestampExample {
             ZoneOffset.UTC);
         System.out.println(testingClock.instant());
         // 2026-11-29T17:15:00Z: worker processing time,
-        // không dùng để đổi businessDate.
+        // not used to alter businessDate.
     }
 }
 ~~~
 
-### 9.1. Điểm cần nắm từ ví dụ
+### 9.1. Key Takeaways from the Example
 
-- `Instant` lưu điểm trên timeline, không tự quyết định ngày báo cáo.
-- `ZoneId` được truyền rõ ràng từ hợp đồng, không lấy `ZoneId.systemDefault()`.
-- `BusinessKey` chứa **ngày nghiệp vụ + currency** để tránh cộng lẫn tiền tệ.
-- `Collectors.toMap` hợp nhất count/sum theo ngày mà không giữ danh sách bản ghi trong mỗi nhóm.
-- `Math.addExact` phát hiện tràn `long` trong count; `BigDecimal` giữ phép cộng thập phân.
-- `Duration.between(occurredAt,receivedAt)` đo trễ được ghi nhận nhưng **không phải bộ đánh dấu late event của framework**.
-- `Clock.fixed` giúp test có thể tái lập; không lạm dụng nó làm nguồn `occurredAt`.
-- Ví dụ có `List` nhỏ và giả định dedup đã xong; production phải có cursor/partition/state/checkpoint và chính sách lỗi dữ liệu.
+- `Instant` stores a point on the timeline and does not decide the reporting date by itself.
+- `ZoneId` is passed explicitly from the contract instead of calling `ZoneId.systemDefault()`.
+- `BusinessKey` includes **business date + currency** to avoid mixing currencies.
+- `Collectors.toMap` merges daily count/sum without retaining a list of records per group.
+- `Math.addExact` detects `long` overflow in counts; `BigDecimal` keeps decimal addition exact.
+- `Duration.between(occurredAt,receivedAt)` measures observed delay, but **is not a framework's late-event classifier**.
+- `Clock.fixed` enables reproducible tests; do not abuse it as a source of `occurredAt`.
+- The example uses a small `List` and assumes deduplication is already complete; production needs cursors/partitions/state/checkpoints and a data error policy.
 
-### 9.2. Nếu nhóm theo receivedAt thì sai khác thế nào?
+### 9.2. How Do Results Differ If Grouped by receivedAt?
 
-Với dữ liệu trên, ngày VN của `receivedAt`:
+With the data above, the Vietnam dates of `receivedAt` are:
 
-- e-1 thuộc 29/11.
-- e-2 thuộc 30/11.
-- e-3 thuộc 30/11.
-- e-4 thuộc 30/11.
+- e-1 belongs to 29/11.
+- e-2 belongs to 30/11.
+- e-3 belongs to 30/11.
+- e-4 belongs to 30/11.
 
-Khi nhóm theo nhận dữ liệu, kết quả thành **29/11: 10.00 USD**, **30/11: 32.00 USD** — vẫn cộng đúng tổng 42.00 nhưng sai phân bổ ngày nghiệp vụ. Kiểm thử chỉ so **grand total** không đủ phát hiện lỗi chọn timestamp; cần đối soát theo **ngày, cửa sổ, đơn vị và tập sự kiện**.
+When grouped by receipt time, the output becomes **29/11: 10.00 USD**, **30/11: 32.00 USD** — the grand total of 42.00 still matches, yet daily attribution is wrong. Tests that compare only the **grand total** cannot catch wrong-timestamp bugs; you must reconcile by **date, window, currency unit, and event set**.
 
-## 10. Xử lý cửa sổ theo event time
+## 10. Event-Time Windowing
 
-Cửa sổ thời gian (*window*) cho phép tổng hợp các sự kiện trong một phạm vi. Chọn timestamp sai có thể khiến cả phép toán window sai ngay cả khi hàm `SUM` đúng.
+A *window* aggregates events within a bounded range. Picking the wrong timestamp makes the entire window calculation wrong even if `SUM` is right.
 
-### 10.1. Tumbling window 5 phút
+### 10.1. 5-Minute Tumbling Window
 
-Một cửa sổ nửa mở:
+A half-open window:
 
 \[
 W = [start,\ end)
 \]
 
-bao gồm instant `start` và loại instant đúng bằng `end`.
+includes instant `start` and excludes the instant equal to `end`.
 
-Ví dụ cửa sổ `[16:55:00Z, 17:00:00Z)` chứa e-2 lúc 16:59:59Z và e-4 lúc 16:58Z. e-3 lúc 17:00:01Z thuộc cửa sổ tiếp theo. Nếu chọn `receivedAt`, e-2 và e-4 chuyển sang những window khác.
+For example, window `[16:55:00Z, 17:00:00Z)` contains e-2 at 16:59:59Z and e-4 at 16:58Z. e-3 at 17:00:01Z belongs to the next window. If `receivedAt` were chosen, e-2 and e-4 would move into other windows.
 
-Với tumbling window cố định có độ dài 300 giây, một cách xác định windowStart UTC:
+For a fixed 300-second tumbling window, one way to determine UTC `windowStart`:
 
 ~~~java
 import java.time.Instant;
@@ -556,64 +556,64 @@ System.out.println(fiveMinuteWindowStart(
 // 2026-11-29T17:00:00Z
 ~~~
 
-Đây là **cửa sổ cố định căn theo UTC epoch**, không phải cửa sổ theo giờ mở cửa/giờ hành chính ở từng timezone. Với window ngày theo lịch hoặc session/hopping windows, cần thuật toán tương ứng. `Math.floorDiv` xử lý timestamp trước epoch đúng hơn phép chia nguyên làm tròn về 0.
+These are **fixed windows aligned to the UTC epoch**, not windows aligned to local opening or business hours in each timezone. For calendar-day windows or session/hopping windows, use the corresponding algorithm. `Math.floorDiv` handles pre-epoch timestamps better than integer division truncating toward zero.
 
-### 10.2. Các loại cửa sổ
+### 10.2. Window Types
 
-| Loại | Tập sự kiện | Đặc tính |
+| Type | Event set | Characteristics |
 | --- | --- | --- |
-| **Tumbling** | Những khoảng liên tiếp không chồng lấp | Mỗi event thông thường thuộc một window |
-| **Hopping/sliding** | Khoảng chồng lấp theo size/slide | Một event có thể thuộc nhiều window |
-| **Session** | Nhóm event theo khoảng cách inactivity | Có thể hợp nhất/tách session khi có late event |
-| **Calendar/day** | Theo ngày/tháng kinh doanh của một vùng | Chú ý DST, cutoff, ngày lễ |
-| **Processing-time** | Theo thời điểm worker xử lý | Đơn giản nhưng không tái lập kết quả theo event time |
+| **Tumbling** | Contiguous, non-overlapping intervals | Each event typically belongs to one window |
+| **Hopping/sliding** | Overlapping intervals by size/slide | One event can belong to multiple windows |
+| **Session** | Groups events by inactivity gap | Sessions can merge/split when late events arrive |
+| **Calendar/day** | By business day/month in a zone | Watch out for DST, cutoffs, holidays |
+| **Processing-time** | By worker processing time | Simple, but results are not reproducible under event time |
 
-Với hopping window, một record có thể được gán vào nhiều cửa sổ. Khi đối soát, tổng các `count(window,key)` có thể lớn hơn số event gốc; phải tính theo **số lần gán window**, không nhầm thành duplicate.
+With hopping windows, a record may be assigned to multiple windows. During reconciliation, the sum of `count(window,key)` can exceed the original event count; check against **window assignments**, rather than mistaking them for duplicates.
 
-### 10.3. Không dùng micro-batch làm ranh giới event-time
+### 10.3. Do Not Use Micro-Batches as Event-Time Boundaries
 
-Một micro-batch gom các message được **nhận** từ 17:00 đến 17:01 có thể bao gồm e-2 xảy ra trước 17:00 và e-3 xảy ra sau 17:00. Một batch có thể chứa **nhiều event-time windows**, và một event-time window có thể được cập nhật bởi **nhiều micro-batch**.
+A micro-batch collecting messages **received** from 17:00 to 17:01 can include e-2 (occurred before 17:00) and e-3 (occurred after 17:00). One batch can span **multiple event-time windows**, and one event-time window can be updated across **multiple micro-batches**.
 
-Phần xử lý Stream API `groupingBy` trên một batch không thay thế keyed window state của hệ thống streaming liên tục.
+Calling Stream API `groupingBy` over a batch does not replace keyed window state in a continuous streaming system.
 
-## 11. Watermark, allowed lateness và sự kiện đến muộn
+## 11. Watermarks, Allowed Lateness, and Late Events
 
-**Event time** trả lời thời điểm phát sinh; **watermark** là cơ chế/ước lượng tiến độ của luồng dùng để quyết định khi nào có thể kết thúc một window theo chính sách. Watermark **không phải một trường timestamp nghiệp vụ** của từng record.
+**Event time** answers when the event occurred; a **watermark** is a progress mechanism/estimate used to decide when a window can be closed by policy. A watermark **is not a business timestamp field** on individual records.
 
-Một hệ streaming thường phát watermark dựa trên thời điểm sự kiện đã quan sát, độ trễ cho phép và trạng thái partition. Một watermark tiến lên không bảo đảm rằng không bao giờ có sự kiện cũ nữa; nó là **cam kết/giả định xử lý theo framework và cấu hình**.
+A streaming system typically advances watermarks based on observed event times, allowable out-of-orderness, and partition states. An advancing watermark does not guarantee no older event will ever arrive again; it is a **framework and configuration-dependent processing assumption/commitment**.
 
-### 11.1. Ví dụ late event e-4
+### 11.1. Late-Event Example: e-4
 
-e-4 xảy ra lúc 16:58Z, nhưng nhận lúc 17:12Z. Nó thuộc cửa sổ `[16:55Z,17:00Z)`.
+e-4 occurred at 16:58Z, yet arrived at 17:12Z. It belongs to window `[16:55Z,17:00Z)`.
 
-- Nếu watermark chưa đi qua ngưỡng kết thúc theo framework, có thể thêm nó vào state window.
-- Nếu window đã phát kết quả tạm và sink hỗ trợ cập nhật, có thể phát **correction/upsert/retraction** theo chính sách.
-- Nếu window đã bị xóa state và nguồn không còn khả năng phục hồi, cần side output hoặc recompute theo quy trình.
-- Nếu hợp đồng bỏ những event quá muộn, phải có metric và ghi nhận dữ liệu bị loại; không xuất số liệu như đầy đủ nếu nó không đầy đủ.
+- If the watermark has not passed the framework's closing threshold, it can be added to the window state.
+- If the window has already emitted a provisional result and the sink supports updates, a **correction/upsert/retraction** can be emitted per policy.
+- If the window's state has already been purged and the source cannot re-supply context, side output or scheduled recomputation is required.
+- If the contract drops overly late events, record metrics and log dropped records; do not publish figures as complete if they are incomplete.
 
-**Allowed lateness** có cách diễn giải khác nhau giữa các nền tảng và cần đọc contract thực tế; không tự tính “receivedAt − occurredAt vượt N phút ⇒ luôn drop” cho mọi framework.
+**Allowed lateness** is interpreted differently across platforms, so consult your engine's actual contract; do not assume "receivedAt − occurredAt exceeds N minutes ⇒ always drop" across all frameworks.
 
-### 11.2. State TTL không đồng nghĩa window đã đúng hoàn toàn
+### 11.2. State TTL Does Not Imply the Window Is Completely Correct
 
-TTL thường giúp giải phóng state theo key/window, nhưng nếu xóa trước khi late correction hoặc replay horizon kết thúc, kết quả có thể bị thiếu hay double count. Cần liên kết:
+TTL helps free state by key/window, but if evicted before late corrections or the replay horizon ends, results can suffer missing data or double counting. You must align:
 
-- Event-time watermark và allowed lateness.
-- State TTL, retention của broker, checkpoint/changelog.
-- Hợp đồng correction và retraction của sink.
-- Thời hạn chấp nhận sửa dữ liệu đã đóng kỳ.
-- Dedup horizon riêng với window state.
+- Event-time watermarks and allowed lateness.
+- State TTL, broker retention, and checkpoints/changelogs.
+- Sink correction and retraction contracts.
+- The cutoff deadline for accepting edits to closed periods.
+- A deduplication horizon separate from window state.
 
-Không dùng `Instant.now()` khi replay để quyết định khóa window của sự kiện lịch sử; nó sẽ đổi phân nhóm giữa các lần chạy.
+Do not call `Instant.now()` during replay to determine window keys for historical events; it will shift groupings between runs.
 
-### 11.3. Thứ tự theo event time không nhất thiết là thứ tự update
+### 11.3. Event-Time Order Is Not Necessarily Update Order
 
-Một CDC UPDATE được commit hôm nay có thể **sửa eventTime của đơn hàng hôm qua**. Nếu chọn “bản mới nhất” bằng `max(eventTime)`, update mới nhưng event time cũ có thể bị bỏ. Khi phải chọn state mới nhất của entity, cần dùng **source revision/commit order** trong miền được bảo đảm; khi tổng hợp doanh thu theo ngày, cần dùng **event time/effective business time** của trạng thái đã được chấp nhận.
+A CDC UPDATE committed today may **modify the eventTime of yesterday's order**. Picking the "latest record" via `max(eventTime)` can discard a newer update whose event time is older. To pick an entity's latest state, use **source revision/commit order** within the guaranteed domain; to aggregate daily revenue, use the **event time/effective business time** of the accepted state.
 
-Đây là hai phép so sánh độc lập: **chọn phiên bản đúng** và **phân bổ vào kỳ đúng**.
+These are two independent comparisons: **selecting the right version** and **allocating to the right period**.
 
-## 12. Dấu thời gian trong CDC, INSERT/UPDATE/DELETE và correction
+## 12. Timestamps in CDC, INSERT/UPDATE/DELETE, and Corrections
 
-Trong xử lý tăng dần, một sự kiện thay đổi có thể chứa:
+In incremental processing, a change event might look like:
 
 ~~~text
 entityId = order-17
@@ -624,42 +624,42 @@ before.occurredAt = 2026-11-29T16:59:59Z
 after.occurredAt  = 2026-11-29T17:00:01Z
 ~~~
 
-Dù UPDATE được commit ngày 30/11 UTC, nó sửa thời gian nghiệp vụ từ trước nửa đêm ở Việt Nam sang sau nửa đêm ở Việt Nam.
+Although the UPDATE committed on 30/11 UTC, it shifts the business time from before midnight in Vietnam to after midnight in Vietnam.
 
-Nếu đơn hàng thuộc một nhóm doanh thu theo `(customerId,currency,businessDate)`:
+If the order belongs to a revenue group keyed by `(customerId,currency,businessDate)`:
 
-1. Dùng **revision/commit order** để chấp nhận UPDATE có thẩm quyền.
-2. Rút đóng góp theo `businessDate(before.occurredAt)`.
-3. Thêm đóng góp theo `businessDate(after.occurredAt)`.
-4. Ghi correction/outbox và checkpoint an toàn.
-5. Nếu kỳ cũ đã công bố, thực hiện retraction hoặc phiên bản báo cáo mới theo policy.
+1. Use **revision/commit order** to accept the authoritative UPDATE.
+2. Retract the contribution from `businessDate(before.occurredAt)`.
+3. Add the contribution to `businessDate(after.occurredAt)`.
+4. Write the correction/outbox and checkpoint safely.
+5. If the old period was already published, perform a retraction or emit a new report version per policy.
 
-Không lấy `sourceCommitAt` làm `businessDate` trừ khi báo cáo **được định nghĩa là doanh thu theo ngày commit/ghi sổ**. Với DELETE, có thể cần `before` hoặc state cũ để biết phải rút khỏi cửa sổ/nhóm nào; chỉ có `deletedAt` không nhất thiết đủ.
+Do not use `sourceCommitAt` as `businessDate` unless the report **is defined as revenue by commit/posting date**. For DELETE, you may need `before` or prior state to know which window/group to retract from; `deletedAt` alone is not necessarily enough.
 
-### 12.1. Thời gian giao dịch nguồn và vị trí log
+### 12.1. Source Transaction Time and Log Position
 
-Nếu cần khôi phục thứ tự thay đổi khi hai bản ghi có `sourceCommitAt` giống nhau, phải có **source revision, transaction sequence hoặc log position** phù hợp. Timestamp có thể có precision hữu hạn và nhiều transaction có thể cùng thời gian; so timestamp đơn thuần không đủ làm total order.
+If you need to reconstruct change order when two records share the same `sourceCommitAt`, you must have an appropriate **source revision, transaction sequence, or log position**. Timestamps have finite precision and multiple transactions can share the same timestamp; comparing timestamps alone does not yield a total order.
 
-Với các partition log khác nhau, đừng tự xếp một thứ tự toàn cục chỉ bằng offset. Nếu cần nhất quán liên bảng, phải xử lý transaction boundary/snapshot source theo khả năng hệ CDC.
+Across different log partitions, do not construct a global order solely from offsets. If cross-table consistency is needed, handle transaction boundaries/source snapshots according to your CDC system's capabilities.
 
-## 13. Thời gian hiệu lực và temporal join
+## 13. Valid Time and Temporal Joins
 
-Một bảng giá có thể chứa nhiều phiên bản:
+A price table may contain multiple versions:
 
 | productId | price (USD) | validFrom (UTC) | validTo (UTC) |
 | --- | ---: | --- | --- |
 | p-1 | 10.00 | 2026-11-01T00:00Z | 2026-11-29T17:00Z |
 | p-1 | 12.00 | 2026-11-29T17:00Z | 2026-12-15T00:00Z |
 
-Một giao dịch của p-1 xảy ra lúc `2026-11-29T16:59:59Z` nên áp dụng giá **10.00** theo hợp đồng ví dụ; giao dịch xảy ra lúc `17:00:00Z` nên áp dụng **12.00**. Giao dịch tới pipeline lúc nào không làm đổi thời điểm giá có hiệu lực.
+A transaction for p-1 occurring at `2026-11-29T16:59:59Z` should apply price **10.00** under the example contract; one occurring at `17:00:00Z` should apply **12.00**. When the transaction arrives at the pipeline does not change when the price was effective.
 
-Điều kiện join thời gian:
+Temporal join condition:
 
 \[
 validFrom \le occurredAt < validTo.
 \]
 
-Có thể triển khai với `Instant`:
+Can be implemented with `Instant`:
 
 ~~~java
 import java.time.Instant;
@@ -671,31 +671,31 @@ static boolean validAt(
 }
 ~~~
 
-Phải có chính sách khi:
+Policies are required when:
 
-- Không có phiên bản hiệu lực: reject/quarantine/fallback rõ ràng.
-- Hai phiên bản cùng có hiệu lực: báo lỗi dữ liệu tham chiếu hoặc tie-break theo hợp đồng.
-- `validTo` mở: dùng null/giá trị sentinel được định nghĩa cẩn thận, không tự suy.
-- Giá cũ được correction sau này: chọn theo *valid time* và *recorded/system time* khi cần tái hiện báo cáo lịch sử.
+- No effective version exists: explicit reject/quarantine/fallback.
+- Two versions are simultaneously effective: flag reference-data error or tie-break per contract.
+- `validTo` is open-ended: use null or a carefully defined sentinel, never guess.
+- Historical prices are corrected later: select by *valid time* and *recorded/system time* when reproducing historical reports.
 
-### 13.1. Bitemporal: hiệu lực khi nào và hệ thống biết khi nào?
+### 13.1. Bitemporal: When Was It Effective vs. When Did the System Know?
 
-Dữ liệu **bitemporal** có hai chiều:
+**Bitemporal** data has two dimensions:
 
-- **Valid time:** giá có hiệu lực cho giao dịch lúc nào?
-- **System/recorded time:** hệ thống ghi nhận phiên bản giá này vào lúc nào?
+- **Valid time:** when was the price effective for transactions?
+- **System/recorded time:** when did the system record this price version?
 
-Câu hỏi “giá hiện biết là đúng tại ngày 29/11?” khác “ngày 29/11, hệ thống tin giá nào là đúng?”. Để trả lời cả hai, cần lưu hiệu lực và lịch sử ghi nhận, không chỉ `updatedAt` mới nhất.
+The question "what price do we now know was correct on 29/11?" differs from "on 29/11, what price did the system believe was correct?". Answering both requires storing effective intervals and recording history, not just the latest `updatedAt`.
 
-Một run báo cáo được tái tạo có thể phải dùng **reference snapshot cũ** để giải thích kết quả trước đây, hoặc dùng reference được sửa để tính bản correction mới. Đây là quyết định RunSpec/policy, không phải một phép join đơn thuần.
+A reproduced report run may need an **old reference snapshot** to explain past figures, or a corrected reference to compute a new correction. That is a RunSpec/policy decision, not a simple join.
 
-## 14. Batch: snapshot, replay và ngày báo cáo không được đổi
+## 14. Batch: Snapshots, Replay, and Immutable Reporting Dates
 
-Batch thường đọc tập dữ liệu hữu hạn và có thể chạy lại khi lỗi. Nếu mỗi lần retry dùng `Instant.now()` để tính ngày, cùng một bản ghi có thể được gán vào ngày khác giữa attempt 1 và attempt 2.
+Batch jobs typically read finite datasets and may retry on failure. If each retry calls `Instant.now()` to compute dates, the same record can be assigned to different days between attempt 1 and attempt 2.
 
-### 14.1. Khóa yếu tố ảnh hưởng kết quả
+### 14.1. Pinning Factors That Affect Results
 
-Một lần chạy nên lưu:
+A run should persist:
 
 ~~~text
 jobId = daily-revenue
@@ -710,46 +710,46 @@ referenceSnapshot = pricing-s11
 outputVersion = report-v1
 ~~~
 
-Để retry **cùng run**, giữ các yếu tố ảnh hưởng tới phân nhóm và cửa sổ. Thay zone từ UTC sang Việt Nam, thay `occurredAt` bằng `receivedAt` hoặc thay cutoff từ 00:00 sang 06:00 là **thay đổi ý nghĩa kết quả**; thông thường cần run mới, so sánh và công bố phiên bản mới.
+To retry the **same run**, keep every factor that affects grouping and windowing fixed. Changing zone from UTC to Vietnam, swapping `occurredAt` for `receivedAt`, or changing cutoff from 00:00 to 06:00 **changes the meaning of the result**; normally this requires a new run, comparison, and publishing a new version.
 
-### 14.2. BusinessDate không nên gắn theo tên file nếu file chỉ đại diện ngày ingest
+### 14.2. Do Not Derive BusinessDate from Filenames That Represent Ingest Dates
 
-File `events_received_2026-11-30.csv` có thể chứa giao dịch phát sinh 29/11 và đến muộn. Không được gán tất cả record trong file này vào `businessDate=2026-11-30` nếu báo cáo dùng event time. Tên file hoặc ingest partition chỉ phản ánh phạm vi vận chuyển; businessDate phải tính từ trường có thẩm quyền và policy.
+A file named `events_received_2026-11-30.csv` can contain late transactions that occurred on 29/11. Do not assign every record in this file to `businessDate=2026-11-30` if the report uses event time. Filenames or ingest partitions reflect transport scope only; `businessDate` must be derived from the authoritative field and policy.
 
-### 14.3. Hợp đồng tái lập
+### 14.3. Reproducibility Contract
 
-Lưu raw timestamp và phiên bản parser/zone/cutoff, đối soát kết quả ở cùng source snapshot. Với các vùng có DST, nên ghi **policy version và thông tin tzdb/runtime khi cần tái hiện lịch sử** vì quy tắc timezone có thể được cập nhật. Nếu full backfill theo quy tắc mới, phân biệt replacement snapshot với incremental delta để không cộng hai lần.
+Store raw timestamps and parser/zone/cutoff versions, and reconcile results against the same source snapshot. For DST regions, record the **policy version and tzdb/runtime info when historical reproduction is needed**, since timezone rules can be updated. When doing a full backfill under new rules, distinguish replacement snapshots from incremental deltas to avoid double-counting.
 
-## 15. Streaming: processing time dùng ở đâu?
+## 15. Streaming: Where Is Processing Time Used?
 
-**Processing time không vô dụng.** Nó phù hợp cho quyết định kỹ thuật cần dựa vào đồng hồ của worker:
+**Processing time is not useless.** It is appropriate for technical decisions that must rely on the worker's clock:
 
-- Flush một buffer sau `maxWait` kể từ khi phần tử đầu tiên vào.
-- Đặt timeout cho lời gọi HTTP/database.
-- Giám sát queueing latency và throughput.
-- Đánh giá consumer lag khi có mốc nguồn phù hợp.
-- Cấp lease kỹ thuật theo cơ chế thời gian của hệ phân tán.
-- Theo dõi tuổi của checkpoint, khoảng cách từ lần xử lý cuối.
+- Flushing a buffer after `maxWait` from when the first element enters.
+- Setting timeouts for HTTP/database calls.
+- Monitoring queueing latency and throughput.
+- Assessing consumer lag alongside appropriate source markers.
+- Granting technical leases via a distributed system's time mechanism.
+- Tracking checkpoint age or time since last processed event.
 
-Nhưng với **SLA theo thời điểm khách thanh toán** hoặc báo cáo event-time, processing time không nên thay thế `occurredAt`. Khi worker restart hoặc backpressure, cùng event được xử lý ở thời điểm khác; báo cáo nhóm theo processing time vì vậy có thể thay đổi.
+However, for **SLAs based on customer payment time** or event-time reporting, processing time must not replace `occurredAt`. When workers restart or face backpressure, the same event is processed at a different time; reports grouped by processing time will shift accordingly.
 
-### 15.1. Dùng monotonic clock để đo khoảng thời gian xử lý
+### 15.1. Using a Monotonic Clock to Measure Processing Intervals
 
-Trong một JVM, `System.nanoTime()` phù hợp để đo **khoảng thời gian** tương đối, thay vì lấy hiệu hai lần `Instant.now()` khi wall clock bị NTP điều chỉnh.
+Within a single JVM, `System.nanoTime()` is suitable for measuring relative **elapsed durations**, rather than subtracting two `Instant.now()` calls when wall clocks may be adjusted by NTP.
 
 ~~~java
 long started = System.nanoTime();
 try {
-    // Thực hiện một thao tác cần đo.
+    // Perform an operation to be measured.
 } finally {
     long elapsedNanos = System.nanoTime() - started;
     System.out.println(elapsedNanos);
 }
 ~~~
 
-`nanoTime()` không phải Unix epoch timestamp và không được lưu như `occurredAt`, `processedAt` hay dùng để so trực tiếp giữa hai JVM. Chỉ hiệu của các giá trị được lấy trong cùng phạm vi đo mới có ý nghĩa thời lượng; với các khoảng thời gian rất dài vẫn phải xét overflow và giả định của API.
+`nanoTime()` is not a Unix epoch timestamp and must not be stored as `occurredAt`, `processedAt`, or compared across two JVMs. Only differences between values captured within the same measurement scope carry duration meaning; for very long intervals, API assumptions and overflow must still be considered.
 
-### 15.2. Phân biệt các loại độ trễ
+### 15.2. Distinguishing Latency Types
 
 ~~~text
 source_to_ingest = receivedAt - occurredAt
@@ -758,151 +758,151 @@ end_to_end = committedAtSink - occurredAt
 processing_duration = monotonic end - monotonic start
 ~~~
 
-Các chênh lệch dựa trên timestamp từ **nhiều hệ** có thể âm nếu đồng hồ không đồng bộ hoặc nguồn cung cấp event time trong tương lai. Không ép mọi latency âm thành 0 rồi coi không có lỗi; cần metric clock skew/data quality riêng.
+Differences based on timestamps from **multiple systems** can be negative if clocks are unsynchronized or sources emit future event times. Do not clamp negative latencies to 0 and pretend there is no error; maintain separate clock-skew/data-quality metrics.
 
-Với processing duration, không ghi hệ số `Duration` theo đơn vị giây nếu thực chất đang lưu nanos/millis; mọi metric phải công bố đơn vị.
+For processing duration, do not label a `Duration` metric in seconds if it actually records nanos/millis; every metric must publish its unit.
 
-## 16. Các lỗi thực hành thường gặp
+## 16. Common Practical Mistakes
 
-**Dùng `LocalDateTime.now()` cho event time.** Nó đo lúc worker xử lý, phụ thuộc zone mặc định và không tái lập báo cáo khi retry.
+**Using `LocalDateTime.now()` for event time.** It measures when the worker ran, depends on default zone, and prevents reproducible reports on retry.
 
-**Nhóm theo UTC calendar date khi hợp đồng dùng ngày Việt Nam.** Các sự kiện UTC 16:59:59 và 17:00:01 cùng ngày UTC nhưng rơi vào hai ngày VN khác nhau.
+**Grouping by UTC calendar date when the contract uses Vietnam dates.** UTC events at 16:59:59 and 17:00:01 share the same UTC day yet fall on two different Vietnam dates.
 
-**Coi receivedAt là occurredAt.** Dữ liệu đến muộn bị chuyển sang ngày/cửa sổ mới, làm méo phân phối thời gian.
+**Treating `receivedAt` as `occurredAt`.** Delayed data shifts into a newer day/window, distorting temporal distribution.
 
-**Dùng `MAX(eventTime)` để chọn UPDATE mới nhất.** Một bản sửa mới có thể thay dữ liệu của event time cũ; cần revision/commit order.
+**Using `MAX(eventTime)` to choose the latest UPDATE.** A newer correction can alter data with an older event time; use revision/commit order.
 
-**Tự bỏ offset rồi parse `LocalDateTime`.** Mất thời điểm timeline thực và gặp lỗi DST/zone.
+**Stripping offsets and parsing `LocalDateTime`.** Loses the actual timeline instant and triggers DST/zone bugs.
 
-**Đọc epoch seconds thành milliseconds.** Cùng số nguyên nhưng khác thời điểm hàng chục năm.
+**Reading epoch seconds as milliseconds.** Same integer, decades apart in time.
 
-**Hạ precision im lặng.** Hai event khác nanos có thể cùng millis và bị nhầm trùng hoặc đảo thứ tự.
+**Silently reducing precision.** Two events nanoseconds apart collide in the same millisecond and appear duplicated or reordered.
 
-**Tính ngày theo `ZoneId.systemDefault()`.** Worker ở hai môi trường có zone khác nhau tạo kết quả khác.
+**Computing dates using `ZoneId.systemDefault()`.** Workers in environments with different default zones produce different outputs.
 
-**Giả định mọi ngày đều có đúng 24 giờ.** Sai ở vùng có DST và các lịch timezone khác.
+**Assuming every day has exactly 24 hours.** Fails in DST regions and non-UTC calendars.
 
-**Dùng `Duration.ofDays(1)` cho mọi ngày kinh doanh.** Một ngày theo lịch local có thể không dài đúng 24 giờ; cần startOfDay theo zone/cutoff.
+**Using `Duration.ofDays(1)` for every business day.** A local calendar day may not span 24 hours; use `startOfDay` with zone/cutoff.
 
-**Coi watermark là dữ liệu chắc chắn không còn late event.** Event muộn vẫn có thể đến; phải có đường correction/side output.
+**Treating watermarks as guarantees no late events remain.** Late events can still arrive; correction/side-output paths are mandatory.
 
-**Dùng TTL như chính sách late event.** State xóa sớm có thể làm mất dữ liệu hoặc làm replay bị tính lại.
+**Using TTL as a late-event policy.** Early eviction loses state or causes replays to be recounted.
 
-**Chỉ so grand total.** Cộng tiền vẫn đúng tổng nhưng sai ngày hoặc window; cần đối soát theo khóa thời gian.
+**Checking only the grand total.** Sums can still balance while daily or window allocations are wrong; reconcile by time key.
 
-**Không version hóa business clock policy.** Thay cutoff/timezone nhưng không backfill có thể tạo báo cáo không nhất quán.
+**Not versioning business clock policy.** Changing cutoff or timezone without backfilling yields inconsistent reports.
 
-## 17. Ma trận kiểm thử cho lựa chọn dấu thời gian
+## 17. Test Matrix for Timestamp Selection
 
-| Test | Điều kiện | Kết quả kỳ vọng |
+| Test | Condition | Expected outcome |
 | --- | --- | --- |
-| T01 | Event có timestamp UTC và receivedAt khác | BusinessDate lấy từ trường đã công bố |
-| T02 | `2026-11-29T16:59:59Z` ở VN | BusinessDate = 29/11 |
-| T03 | `2026-11-29T17:00:01Z` ở VN | BusinessDate = 30/11 |
-| T04 | Sự kiện e-4 đến muộn 14 phút | Gắn event-date 29/11, late handling theo watermark |
-| T05 | Bốn event mẫu | Theo occurredAt: ngày 29 tổng 37.00, ngày 30 tổng 5.00 |
-| T06 | Nhóm nhầm theo receivedAt | Test phát hiện phân bổ 10.00/32.00 khác kết quả đúng |
-| T07 | Business cutoff 06:00 địa phương | 02:00 ngày 30 thuộc businessDate 29 |
-| T08 | Event đúng tại cutoff | Thuộc ngày mới khi hợp đồng dùng khoảng `[cutoff, nextCutoff)` |
-| T09 | Một `LocalDateTime` ở DST gap | Phát hiện 0 valid offsets/áp dụng chính sách |
-| T10 | Một `LocalDateTime` ở DST overlap | Phát hiện 2 valid offsets/không tự chọn bừa |
-| T11 | Cả ngày New York trong kỳ DST | Xác định phạm vi bằng startOfDay(zone), không 24h cố định |
-| T12 | ISO timestamp `Z` so với `+07:00` tương đương | Parse ra cùng `Instant` |
-| T13 | Epoch seconds bị parse thành millis | Có validation units/schema phát hiện lỗi |
-| T14 | Epoch micros = -1 | Kết quả `1969-12-31T23:59:59.999999Z` |
-| T15 | Hạ precision nanos → millis | Quy tắc truncation/rounding rõ, không dùng làm ID khi không đủ |
-| T16 | Timestamp null hoặc không parse được | Reject/quarantine theo policy, không lấy `now()` ngầm |
-| T17 | Event time ở tương lai do clock skew | Có kiểm tra range/chất lượng nguồn |
-| T18 | CDC sửa occurredAt của entity | Retract nhóm cũ và apply nhóm mới |
-| T19 | UPDATE mới nhưng eventTime cũ | Chọn phiên bản theo revision, không theo max eventTime |
-| T20 | Hai thay đổi cùng commit timestamp | Dùng source sequence/position nếu cần thứ tự |
-| T21 | Temporal price join tại ranh giới validTo/validFrom | Ranh giới `[validFrom,validTo)` chính xác |
-| T22 | Bảng giá có hai phiên bản chồng lấp | Báo conflict hoặc xử lý rule có thẩm quyền |
-| T23 | Hopping window | Đối soát theo số assignment, không so với unique input count |
-| T24 | Late event sau khi window đóng | Correction/side output theo contract, không mất im lặng |
-| T25 | Restart/replay với cùng input và RunSpec | Ngày nhóm/window không đổi |
-| T26 | Thay timezone/cutoff | Tạo policy version/run mới, test báo cáo trước/sau |
-| T27 | Hai worker có timezone hệ mặc định khác | Kết quả vẫn giống nhau vì `ZoneId` được truyền rõ |
-| T28 | `System.nanoTime()` dùng làm epoch timestamp | Test/code review từ chối sai đơn vị và ý nghĩa |
-| T29 | Input có nhiều currency | Không cộng tiền khác loại trong cùng tổng |
-| T30 | Source snapshot và stream live có overlap | Dedup và đối soát tránh nhân đôi event theo ngày |
+| T01 | Event has different UTC timestamp and `receivedAt` | `BusinessDate` comes from the declared field |
+| T02 | `2026-11-29T16:59:59Z` in VN | BusinessDate = 29/11 |
+| T03 | `2026-11-29T17:00:01Z` in VN | BusinessDate = 30/11 |
+| T04 | Event e-4 arrives 14 minutes late | Assigned event-date 29/11; late handling follows watermark |
+| T05 | Four sample events | By `occurredAt`: day 29 sums 37.00, day 30 sums 5.00 |
+| T06 | Erroneously grouped by `receivedAt` | Test catches 10.00/32.00 split differing from truth |
+| T07 | Local business cutoff 06:00 | 02:00 on day 30 belongs to `businessDate` 29 |
+| T08 | Event exactly at cutoff | Belongs to new day when contract uses `[cutoff, nextCutoff)` |
+| T09 | A `LocalDateTime` in a DST gap | Detects 0 valid offsets / applies policy |
+| T10 | A `LocalDateTime` in a DST overlap | Detects 2 valid offsets / does not guess arbitrarily |
+| T11 | Full day in New York during DST | Range determined by `startOfDay(zone)`, not fixed 24h |
+| T12 | ISO timestamp `Z` vs equivalent `+07:00` | Parses to the exact same `Instant` |
+| T13 | Epoch seconds parsed as millis | Unit/schema validation catches the error |
+| T14 | Epoch micros = -1 | Result `1969-12-31T23:59:59.999999Z` |
+| T15 | Precision reduction nanos → millis | Clear truncation/rounding rule; not used as ID if insufficient |
+| T16 | Null or unparseable timestamp | Reject/quarantine per policy, no silent `now()` fallback |
+| T17 | Future event time due to clock skew | Range/source-quality check catches it |
+| T18 | CDC modifies entity's `occurredAt` | Retract old group and apply new group |
+| T19 | Newer UPDATE with older `eventTime` | Selects version by revision, not max `eventTime` |
+| T20 | Two changes share commit timestamp | Uses source sequence/position when ordering is needed |
+| T21 | Temporal price join at `validTo`/`validFrom` boundary | `[validFrom,validTo)` boundary is exact |
+| T22 | Price table has two overlapping versions | Flags conflict or applies authoritative rule |
+| T23 | Hopping window | Reconciles by assignment count, not unique input count |
+| T24 | Late event after window closes | Correction/side output per contract, no silent loss |
+| T25 | Restart/replay with same input and RunSpec | Grouping date / windows remain unchanged |
+| T26 | Timezone/cutoff change | Creates new policy version/run; tests before/after reports |
+| T27 | Two workers have different system default timezones | Identical results because `ZoneId` is passed explicitly |
+| T28 | `System.nanoTime()` used as epoch timestamp | Test/code review rejects wrong unit and meaning |
+| T29 | Multi-currency input | Does not sum different currencies together |
+| T30 | Source snapshot and live stream overlap | Dedup and reconciliation avoid double-counting by day |
 
-### 17.1. Bất biến đối soát
+### 17.1. Reconciliation Invariants
 
-Nếu mỗi sự kiện hợp lệ sau dedup thuộc **đúng một businessDate** và một currency:
+If each valid deduplicated event belongs to **exactly one businessDate** and one currency:
 
 \[
 N_{\text{validUnique}}
 = \sum_{day,currency} count(day,currency).
 \]
 
-Với cùng currency:
+Within the same currency:
 
 \[
 \sum_{event \in ValidUnique} amount(event)
 = \sum_{day} total(day,currency).
 \]
 
-Hai bất biến có thể vẫn đúng dù chọn nhầm timestamp cho từng ngày. Vì vậy phải thêm **đối soát phân bổ theo ngày/window**, các event sát ranh giới và các late corrections.
+Both invariants can still hold even if the wrong timestamp was chosen for daily allocation. Therefore, add **daily/window allocation reconciliation**, boundary events, and late corrections.
 
-Nếu event thuộc nhiều hopping windows thì `sum(count)` phải so với **số lần gán event-window**. Nếu có refund/correction, phải định nghĩa dấu tiền và phạm vi active snapshot tương ứng.
+If an event belongs to multiple hopping windows, `sum(count)` must match **event-window assignments**. If refunds/corrections exist, define signed amounts and the corresponding active snapshot scope.
 
-## 18. Bài tập vận dụng: thanh toán, bảng giá và ngày ghi sổ
+## 18. Practice Exercise: Payments, Price Lists, and Posting Dates
 
-Một hệ thống thương mại có:
+A commercial system has:
 
-- Topic thanh toán gồm `eventId`, `paidAt`, `receivedAt`, `postedAt`, `customerId`, `amount`, `currency`.
-- CDC đơn hàng gồm revision, source commit position và `before/after`.
-- Bảng giá có `validFrom/validTo` và lịch sử các lần correction.
-- Dashboard hiển thị doanh thu theo **ngày khách thanh toán** và báo cáo kế toán theo **ngày ghi sổ**.
-- Một nguồn trong nước dùng `Asia/Ho_Chi_Minh`; một nguồn quốc tế dùng vùng có DST.
-- Sự kiện có thể tới muộn 20 phút, worker có thể restart và backfill chạy song song.
+- A payment topic containing `eventId`, `paidAt`, `receivedAt`, `postedAt`, `customerId`, `amount`, `currency`.
+- Order CDC containing revision, source commit position, and `before/after`.
+- A price table with `validFrom/validTo` and correction history.
+- A dashboard showing revenue by **customer payment date** and an accounting report by **posting date**.
+- A domestic source using `Asia/Ho_Chi_Minh` and an international source using a DST-observing zone.
+- Events can arrive 20 minutes late, workers can restart, and backfills run concurrently.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập data contract cho từng timestamp; chỉ rõ nguồn, kiểu Java, đơn vị, timezone, null policy và độ tin cậy.
-2. Chọn mốc thời gian cho hai loại báo cáo, giải thích vì sao chúng khác nhau khi thanh toán sát nửa đêm.
-3. Xây dựng `businessDate(Instant,ZoneId,cutoff)`; bổ sung logic DST/calendar policy.
-4. Nhóm doanh thu bằng `Collectors.toMap` hoặc `groupingBy` với `BigDecimal`, giữ currency trong key.
-5. Tính độ trễ source-to-ingest và ingest-to-process, nêu ảnh hưởng clock skew.
-6. Chọn window event-time 5 phút và giải thích late event vào cửa sổ đã đóng.
-7. Thiết kế temporal join bảng giá theo `paidAt` và `validFrom/validTo`.
-8. Sử dụng revision/commit sequence của CDC để chọn state mới nhất, không dùng `MAX(paidAt)`.
-9. Khi UPDATE sửa thời điểm từ ngày cũ sang ngày mới, thiết kế retraction và idempotent sink.
-10. Thử replay cùng snapshot sau khi đổi timezone runtime: kết quả phải ổn định nhờ RunSpec.
-11. Lập dashboard cho late events, watermark lag, timestamp parse errors, clock skew và mismatch theo ngày.
-12. Đề xuất kế hoạch backfill/version hóa khi doanh nghiệp thay cutoff từ 00:00 thành 06:00.
+1. Write a data contract for every timestamp; specify source, Java type, units, timezone, null policy, and reliability.
+2. Choose timestamps for both reports and explain why they diverge for payments near midnight.
+3. Implement `businessDate(Instant,ZoneId,cutoff)`; add DST/calendar policy logic.
+4. Group revenue using `Collectors.toMap` or `groupingBy` with `BigDecimal`, keeping currency in the key.
+5. Compute source-to-ingest and ingest-to-process delays, stating the effect of clock skew.
+6. Choose a 5-minute event-time window and explain late events entering closed windows.
+7. Design a temporal join to the price table on `paidAt` and `validFrom/validTo`.
+8. Use CDC revision/commit sequence to pick the latest state instead of `MAX(paidAt)`.
+9. When an UPDATE shifts time from an old date to a new date, design retraction and an idempotent sink.
+10. Test replaying the same snapshot after changing the runtime timezone: results must remain stable thanks to RunSpec.
+11. Design a dashboard for late events, watermark lag, timestamp parse errors, clock skew, and daily mismatches.
+12. Propose a backfill/versioning plan when the business changes cutoff from 00:00 to 06:00.
 
-**Gợi ý lời giải:** dùng `Instant` cho thời điểm có mốc timeline, `ZoneId` và business calendar để tính ngày, `LocalDate` cho ngày ghi sổ nếu nguồn cung cấp trực tiếp. Khi join, dùng effective time của bảng giá, còn khi quyết định UPDATE nào mới nhất dùng source revision/sequence. Đối soát theo snapshot, currency, ngày và cửa sổ; lưu raw timestamp cùng phiên bản chính sách để tái tạo.
+**Solution hints:** use `Instant` for timeline instants, `ZoneId` and a business calendar to compute dates, and `LocalDate` for posting dates if supplied directly by the source. For joins, use the price table's effective time; for deciding which UPDATE is latest, use source revision/sequence. Reconcile by snapshot, currency, date, and window; store raw timestamps alongside policy versions for reproducibility.
 
-### 18.1. Bài tập Java nhỏ
+### 18.1. Mini Java Exercise
 
-Dùng `BusinessTimestampExample`:
+Using `BusinessTimestampExample`:
 
-1. Thêm `e-5` xảy ra `2026-11-29T16:59:59.999Z`, amount `2.50`: ngày 29 tăng thành 39.50 USD.
-2. Thêm bản `e-5` trùng và thực hiện dedup trước khi group: tổng không tăng lần thứ hai.
-3. Tính windowStart của e-2/e-4; giải thích vì sao đều thuộc `[16:55Z,17:00Z)`.
-4. Tính tổng theo `receivedAt` rồi so với `occurredAt` để phát hiện sai ngày.
-5. Đổi business cutoff từ 00:00 sang 06:00 và kiểm tra chuyển nhóm; lưu `policyVersion`.
-6. Viết test cho DST gap/overlap bằng `ZoneRules.getValidOffsets`.
-7. Giả lập correction thay `occurredAt` của e-3 sang 16:59Z; thiết kế rút/đưa vào nhóm đúng một lần.
+1. Add `e-5` occurring at `2026-11-29T16:59:59.999Z`, amount `2.50`: day 29 increases to 39.50 USD.
+2. Add a duplicate `e-5` and deduplicate before grouping: the total does not increase a second time.
+3. Compute `windowStart` for e-2/e-4; explain why both fall in `[16:55Z,17:00Z)`.
+4. Compute totals by `receivedAt` and compare with `occurredAt` to detect day misalignment.
+5. Change business cutoff from 00:00 to 06:00 and verify group shifts; record `policyVersion`.
+6. Write tests for DST gap/overlap using `ZoneRules.getValidOffsets`.
+7. Simulate a correction moving e-3's `occurredAt` to 16:59Z; design retract/re-add so each group is updated once.
 
-## 19. Checklist trước khi đưa timestamp vào production
+## 19. Production Readiness Checklist for Timestamps
 
-- [ ] Mỗi trường thời gian có **ý nghĩa nghiệp vụ**, nguồn sự thật và đơn vị/precision rõ ràng.
-- [ ] Đã tách event, ingestion, processing, source commit, effective và business date khi cần.
-- [ ] Không dùng `LocalDateTime` không zone để biểu diễn một instant đã xảy ra.
-- [ ] Có `ZoneId`, cutoff, business calendar và policy version được xác định rõ.
-- [ ] Timestamp số có schema units: seconds, millis, micros hoặc nanos; không dựa heuristic độ dài.
-- [ ] Parser kiểm tra null, invalid, clock skew, khoảng giá trị và độ chính xác.
-- [ ] Có test ranh giới ngày, cutoff, DST gap/overlap, event time sát cửa sổ.
-- [ ] Cửa sổ định nghĩa rõ event time hay processing time, kiểu tumbling/hopping/session/calendar.
-- [ ] Watermark, allowed lateness, state TTL và correction được thiết kế nhất quán.
-- [ ] CDC chọn revision/commit order theo phạm vi nguồn, không chỉ max event time.
-- [ ] Temporal join dùng valid time/reference snapshot phù hợp, xử lý overlap/gap.
-- [ ] Batch retry/replay giữ snapshot, timezone/cutoff/policy version, không dùng wall clock tùy tiện.
-- [ ] Đã tách business result khỏi metric kỹ thuật và processing timer.
-- [ ] Có đối soát theo ngày/window/currency, không chỉ grand total.
-- [ ] Có quan sát watermark lag, late-event volume, source clock skew, timestamp parse errors và correction counts.
+- [ ] Each time field has a clear **business meaning**, source of truth, and unit/precision.
+- [ ] Event, ingestion, processing, source commit, effective, and business dates are separated as needed.
+- [ ] No zoneless `LocalDateTime` is used to represent an instant that occurred.
+- [ ] `ZoneId`, cutoff, business calendar, and policy version are explicitly defined.
+- [ ] Numeric timestamps have schema units: seconds, millis, micros, or nanos; no digit-length heuristics.
+- [ ] Parsers check null, invalid format, clock skew, valid range, and precision.
+- [ ] Tests cover date boundaries, cutoffs, DST gaps/overlaps, and events near window edges.
+- [ ] Windows clearly define event time vs. processing time, and tumbling/hopping/session/calendar type.
+- [ ] Watermark, allowed lateness, state TTL, and corrections are designed consistently.
+- [ ] CDC selects revision/commit order within source scope, not just max event time.
+- [ ] Temporal joins use valid time / appropriate reference snapshots and handle overlaps/gaps.
+- [ ] Batch retries/replays pin snapshot and timezone/cutoff/policy versions rather than arbitrary wall clock.
+- [ ] Business results are separated from technical metrics and processing timers.
+- [ ] Reconciliation checks by date/window/currency, not just grand total.
+- [ ] Monitoring covers watermark lag, late-event volume, source clock skew, timestamp parse errors, and correction counts.
 
-**Kết luận:** Trong DATA_PROCESSING, chọn dấu thời gian đúng là chọn **ngữ nghĩa nghiệp vụ** chứ không phải chỉ parse được một chuỗi ngày giờ. `occurredAt` phục vụ phân tích thời điểm phát sinh, `receivedAt` và `processedAt` phục vụ quan sát vận hành, source revision/commit order phục vụ xử lý thay đổi, `validFrom/validTo` phục vụ temporal join, còn `businessDate` cần timezone và cutoff có phiên bản. Kết hợp Java `java.time`, Collections và Stream API với event-time windows, watermark, checkpoint, correction và đối soát giúp pipeline batch, streaming và phân tán nhất quán, có thể tái lập và đúng theo câu hỏi nghiệp vụ.
+**Conclusion:** In DATA_PROCESSING, choosing the right timestamp means choosing the **business semantics**, not just parsing a date-time string. `occurredAt` serves occurrence-time analysis, `receivedAt` and `processedAt` serve operational observability, source revision/commit order serves change processing, `validFrom/validTo` serves temporal joins, and `businessDate` requires versioned timezone and cutoff rules. Combining Java `java.time`, Collections, and Stream API with event-time windows, watermarks, checkpoints, corrections, and reconciliation yields batch, streaming, and distributed pipelines that are consistent, reproducible, and faithful to the business question.

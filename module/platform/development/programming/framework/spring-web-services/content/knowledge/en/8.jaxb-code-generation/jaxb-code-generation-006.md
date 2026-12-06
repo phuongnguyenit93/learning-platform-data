@@ -1,35 +1,35 @@
-# ObjectFactory, JAXBElement và phần tử toàn cục
+# ObjectFactory, JAXBElement, and Global Elements
 
-## 1. Vì sao sinh Java từ XSD lại xuất hiện ObjectFactory và JAXBElement?
+## 1. Why Do ObjectFactory and JAXBElement Appear When Generating Java from XSD?
 
-Khi phát triển SOAP theo hướng **contract-first** với Spring Web Services (Spring-WS), ta thường thiết kế XSD/WSDL trước rồi dùng JAXB/XJC sinh các lớp Java. Ngoài những lớp quen thuộc như `GetOrderRequestType` hoặc `OrderSummaryType`, mã sinh ra thường có `ObjectFactory`, `package-info.java` và các phương thức trả về `JAXBElement<T>`.
+When developing **contract-first** SOAP services with Spring Web Services (Spring-WS), teams typically design the XSD/WSDL first and then use JAXB/XJC to generate Java classes. Alongside familiar classes like `GetOrderRequestType` or `OrderSummaryType`, the generated output usually includes `ObjectFactory`, `package-info.java`, and methods returning `JAXBElement<T>`.
 
-Người mới dễ nghĩ rằng `JAXBElement<T>` chỉ là một wrapper thừa, có thể bỏ đi để truyền trực tiếp `T`. Trong nhiều trường hợp, làm vậy sẽ khiến marshaller không biết **tên element gốc**, hoặc làm mất khả năng phân biệt những element **có cùng Java type nhưng khác QName**.
+Newcomers often think `JAXBElement<T>` is just redundant boilerplate that can be stripped away to pass `T` directly. In many cases, doing so leaves the marshaller without a **root element name**, or destroys the ability to distinguish elements that **share the same Java type yet have different QNames**.
 
-Hãy tách hai khái niệm ngay từ đầu:
+Separate two concepts right from the start:
 
-- **XML Schema type** mô tả dữ liệu có cấu trúc và kiểu gì. JAXB thường ánh xạ named complex type thành một **Java class**.
-- **XML element declaration** mô tả phần tử tên gì, thuộc namespace nào, sử dụng type nào và có các đặc điểm như nillable, default hay phạm vi khai báo. JAXB có thể biểu diễn một element declaration bằng `@XmlRootElement` hoặc `@XmlElementDecl` cùng `JAXBElement<T>`.
+- **XML Schema type** describes what structure and data types exist. JAXB usually maps a named complex type to a **Java class**.
+- **XML element declaration** describes an element's name, namespace, type, and properties such as nillable, default, or scope. JAXB can represent an element declaration via `@XmlRootElement` or via `@XmlElementDecl` with `JAXBElement<T>`.
 
-Một object Java có thể chứa đủ field của request nhưng vẫn **thiếu thông tin để marshal thành phần tử XML chính xác**. Phần tử gốc bên trong SOAP Body cần một QName, không chỉ một kiểu Java.
+A Java object can contain every request field and still **lack the information needed to marshal into the exact XML element**. The root element inside a SOAP Body requires a QName, not just a Java class.
 
-Bài thuộc chương **Sinh mã JAXB** của module **SPRING_WEB_SERVICES**. Bạn sẽ học cách đọc kết quả XJC, hiểu nhiệm vụ của `ObjectFactory`, tạo và nhận `JAXBElement`, dùng binding trong `@Endpoint` và SOAP client, đồng thời kiểm thử hợp đồng XSD/WSDL để bảo đảm tích hợp ổn định.
+This lesson belongs to the **JAXB Code Generation** chapter of the **SPRING_WEB_SERVICES** module. You will learn how to read XJC output, understand the role of `ObjectFactory`, create and consume `JAXBElement`, use bindings inside `@Endpoint` and SOAP clients, and test the XSD/WSDL contract for reliable integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **global element**, **named complex type** và **QName**.
-2. Giải thích vì sao một số lớp sinh ra có `@XmlRootElement` còn một số cần `ObjectFactory.create...(...)`.
-3. Sử dụng `JAXBElement<T>` đúng với `@XmlElementDecl`, hiểu `name`, `declaredType`, `scope`, `value` và `nil`.
-4. Marshal/unmarshal một SOAP payload và kiểm tra QName trước khi xử lý nghiệp vụ.
-5. Ánh xạ binding sinh ra sang domain model mà không sửa trực tiếp generated code.
-6. Chẩn đoán những lỗi như “missing `@XmlRootElement`”, sai namespace và sai `JAXBContext`.
-7. Kiểm thử cả JAXB binding lẫn endpoint/client Spring-WS theo cách **contract-first**.
+1. Distinguish **global element**, **named complex type**, and **QName**.
+2. Explain why some generated classes have `@XmlRootElement` while others require `ObjectFactory.create...(...)`.
+3. Use `JAXBElement<T>` properly with `@XmlElementDecl`, understanding `name`, `declaredType`, `scope`, `value`, and `nil`.
+4. Marshal/unmarshal a SOAP payload and verify its QName before running business logic.
+5. Map generated bindings into domain models without directly modifying generated code.
+6. Diagnose errors such as "missing `@XmlRootElement`", wrong namespaces, and misconfigured `JAXBContext`.
+7. Test both JAXB bindings and Spring-WS endpoints/clients in a **contract-first** style.
 
-## 2. Khác biệt giữa global element và named complex type
+## 2. Differences Between a Global Element and a Named Complex Type
 
-### 2.1. Global element có danh tính XML riêng
+### 2.1. Global Elements Have Their Own XML Identity
 
-Xét XSD `orders-v1.xsd`:
+Consider `orders-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -63,7 +63,7 @@ Xét XSD `orders-v1.xsd`:
 </xs:schema>
 ~~~
 
-Schema này khai báo **hai phần tử toàn cục dùng cùng một named complex type**:
+This schema declares **two global elements using the same named complex type**:
 
 ~~~text
 Global element QName: {urn:example:orders:v1}GetOrderRequest
@@ -72,9 +72,9 @@ Global element QName: {urn:example:orders:v1}CheckOrderRequest
 Named type QName:      {urn:example:orders:v1}GetOrderRequestType
 ~~~
 
-Hai global elements có cấu trúc giống nhau nhưng **không phải cùng một tên XML**.
+The two global elements share identical structure, yet they **do not share the same XML name**.
 
-Ví dụ thứ nhất:
+First example:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -82,7 +82,7 @@ Ví dụ thứ nhất:
 </ord:GetOrderRequest>
 ~~~
 
-Ví dụ thứ hai:
+Second example:
 
 ~~~xml
 <ord:CheckOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -90,11 +90,11 @@ Ví dụ thứ hai:
 </ord:CheckOrderRequest>
 ~~~
 
-Cả hai có thể chứa cùng một object Java với field `orderId`. Nhưng một SOAP operation chờ `GetOrderRequest` sẽ không tự coi `CheckOrderRequest` là cùng root element. **Kiểu dữ liệu giống nhau không làm QName giống nhau.**
+Both can hold the same Java object with an `orderId` field. Yet a SOAP operation expecting `GetOrderRequest` will not automatically treat `CheckOrderRequest` as the same root element. **Identical data types do not make QNames identical.**
 
-### 2.2. Thế nào là global element?
+### 2.2. What Is a Global Element?
 
-Trong XSD, global element declaration là `xs:element` được khai báo **trực tiếp bên dưới `xs:schema`**:
+In XSD, a global element declaration is an `xs:element` declared **directly beneath `xs:schema`**:
 
 ~~~xml
 <xs:schema ...>
@@ -103,9 +103,9 @@ Trong XSD, global element declaration là `xs:element` được khai báo **tr�
 </xs:schema>
 ~~~
 
-Một global element có QName thuộc `targetNamespace` của schema. Nó có thể được WSDL tham chiếu để mô tả root element trong SOAP Body.
+A global element has a QName in the schema's `targetNamespace`. WSDL can reference it directly to describe the root element inside the SOAP Body.
 
-Ngược lại, `orderId` ở bên trong `xs:sequence` là một **local element declaration**:
+By contrast, `orderId` inside `xs:sequence` is a **local element declaration**:
 
 ~~~xml
 <xs:complexType name="GetOrderRequestType">
@@ -115,33 +115,33 @@ Ngược lại, `orderId` ở bên trong `xs:sequence` là một **local element
 </xs:complexType>
 ~~~
 
-Với `elementFormDefault="qualified"`, local element `orderId` cũng có namespace trong XML instance, nhưng nó không tự trở thành một global element để các message WSDL tham chiếu độc lập.
+With `elementFormDefault="qualified"`, the local element `orderId` also carries a namespace in XML instances, yet it does not become a global element that WSDL messages can reference independently.
 
-### 2.3. Type QName và element QName phục vụ các vai trò khác nhau
+### 2.3. Type QNames and Element QNames Serve Different Roles
 
-| Đối tượng | QName ví dụ | Vai trò |
+| Item | Example QName | Role |
 |---|---|---|
-| Named XSD type | `{urn:example:orders:v1}GetOrderRequestType` | Cấu trúc dữ liệu gồm `orderId` |
-| Global request element | `{urn:example:orders:v1}GetOrderRequest` | Phần tử gốc của request |
-| Global element khác dùng cùng type | `{urn:example:orders:v1}CheckOrderRequest` | Phần tử gốc mang ý nghĩa khác |
-| Global response element | `{urn:example:orders:v1}GetOrderResponse` | Phần tử gốc của response |
+| Named XSD type | `{urn:example:orders:v1}GetOrderRequestType` | Data structure containing `orderId` |
+| Global request element | `{urn:example:orders:v1}GetOrderRequest` | Request root element |
+| Another global element using the same type | `{urn:example:orders:v1}CheckOrderRequest` | Root element with a different meaning |
+| Global response element | `{urn:example:orders:v1}GetOrderResponse` | Response root element |
 
-Phần **namespace URI + local name** quyết định QName. Prefix `ord`, `o` hay default namespace chỉ là cách viết XML; prefix khác nhau nhưng trỏ cùng URI sẽ tạo cùng QName.
+The **namespace URI + local name** determines the QName. Prefixes like `ord`, `o`, or a default namespace are merely XML syntax; different prefixes bound to the same URI yield the exact same QName.
 
-## 3. Từ XSD đến Java: nhìn vào kết quả XJC
+## 3. From XSD to Java: Inspecting XJC Output
 
-XJC là công cụ sinh JAXB binding từ XML Schema. Công cụ và cách gọi phụ thuộc phiên bản Jakarta/Javax, Maven/Gradle và môi trường build, nhưng nguyên lý ánh xạ giữ nguyên.
+XJC is the tool that generates JAXB bindings from XML Schema. Exact tools and invocations depend on Jakarta/Javax versions, Maven/Gradle, and the build environment, while the mapping principles stay the same.
 
-Một lệnh XJC mang tính minh họa:
+An illustrative XJC command:
 
 ~~~bash
-# Giả định đã cài XJC phù hợp và thư mục đầu ra tồn tại
+# Assume a compatible XJC is installed and the output directory exists
 xjc -d generated-sources \
     -p com.example.integration.orders.v1 \
     src/main/resources/xsd/orders-v1.xsd
 ~~~
 
-Từ XSD ví dụ, một bộ binding có thể gồm:
+From the sample XSD, a generated binding set might contain:
 
 ~~~text
 com/example/integration/orders/v1/
@@ -151,13 +151,13 @@ com/example/integration/orders/v1/
 └── package-info.java
 ~~~
 
-**Đây là dạng cấu trúc minh họa**, không phải cam kết chính xác từng file/method của mọi phiên bản XJC. Kết quả có thể khác khi dùng custom binding, external binding file hoặc XSD có anonymous complex type.
+**This layout is illustrative**, not a guarantee of exact files or methods across every XJC version. Output can differ when using custom bindings, external binding files, or XSDs with anonymous complex types.
 
-Trong dự án Spring-WS hiện đại dùng Jakarta JAXB, import thường là `jakarta.xml.bind.*`. Dự án cũ dùng Java EE/JAXB có thể dùng `javax.xml.bind.*`. Cần chọn đúng phiên bản API/runtime và XJC; không tự trộn hai hệ package.
+In modern Spring-WS projects using Jakarta JAXB, imports are typically `jakarta.xml.bind.*`. Older Java EE/JAXB projects may use `javax.xml.bind.*`. Choose compatible API/runtime and XJC versions; never mix the two package families.
 
-### 3.1. Lớp Java biểu diễn named complex type
+### 3.1. Java Class Representing a Named Complex Type
 
-Một kết quả sinh mã điển hình:
+Typical generated output:
 
 ~~~java
 package com.example.integration.orders.v1;
@@ -187,20 +187,20 @@ public class GetOrderRequestType {
 }
 ~~~
 
-Lớp này biểu diễn dữ liệu của **type**. Trong tình huống đang xét, XJC có thể **không gắn `@XmlRootElement`** vào `GetOrderRequestType`, bởi cùng một type được sử dụng bởi cả `GetOrderRequest` và `CheckOrderRequest`. Không có một tên root duy nhất để gắn cứng vào class.
+This class models the **type's** data. In this scenario, XJC may **omit `@XmlRootElement`** on `GetOrderRequestType`, because both `GetOrderRequest` and `CheckOrderRequest` use that same type. There is no single root name to hardcode onto the class.
 
-Nếu viết:
+If you write:
 
 ~~~java
 GetOrderRequestType request = new GetOrderRequestType();
 request.setOrderId("ORD-1001");
 ~~~
 
-object đã có dữ liệu, nhưng chưa chỉ ra người gọi muốn root XML `GetOrderRequest` hay `CheckOrderRequest`. Đây là lúc **ObjectFactory và JAXBElement** trở nên cần thiết.
+the object holds data, yet it has not specified whether the caller wants XML root `GetOrderRequest` or `CheckOrderRequest`. This is where **ObjectFactory and JAXBElement** become essential.
 
-### 3.2. package-info.java nắm thông tin package-level XML
+### 3.2. package-info.java Holds Package-Level XML Metadata
 
-XJC thường sinh `package-info.java` có metadata namespace:
+XJC typically generates `package-info.java` with namespace metadata:
 
 ~~~java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -211,16 +211,16 @@ XJC thường sinh `package-info.java` có metadata namespace:
 package com.example.integration.orders.v1;
 ~~~
 
-Namespace XML không cần trùng với tên package Java. Package là cách tổ chức code; QName là giao diện tích hợp công khai. Thay đổi package binding có thể thực hiện bằng cấu hình XJC nếu vẫn bảo toàn đúng namespace và các annotation liên quan.
+The XML namespace does not need to match the Java package name. Packages organize Java code; QNames form the public integration interface. Package bindings can be changed through XJC configuration as long as namespaces and annotations remain intact.
 
-## 4. ObjectFactory là gì?
+## 4. What Is ObjectFactory?
 
-`ObjectFactory` do XJC sinh ra là một **registry/factory thuộc JAXB binding package**, thường có annotation `@XmlRegistry`. Nó có thể cung cấp hai nhóm phương thức:
+`ObjectFactory` generated by XJC is a **registry/factory in the JAXB binding package**, usually annotated with `@XmlRegistry`. It provides two groups of methods:
 
-1. Tạo instance của các lớp Java tương ứng với XSD complex type.
-2. Tạo `JAXBElement<T>` chứa QName và metadata của một XML element declaration.
+1. Creating instances of Java classes matching XSD complex types.
+2. Creating `JAXBElement<T>` wrappers carrying the QName and metadata of an XML element declaration.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~java
 package com.example.integration.orders.v1;
@@ -309,54 +309,54 @@ public class ObjectFactory {
 }
 ~~~
 
-Tên constant và chi tiết constructor có thể khác trong file thật do XJC sinh. Điều cần hiểu là **cặp phương thức**:
+Constant names and constructor details may vary in actual XJC-generated files. The key takeaway is the **pair of methods**:
 
 ~~~java
-createGetOrderRequestType()          // tạo object chứa dữ liệu
-createGetOrderRequest(requestType)    // tạo XML element mang QName đúng
+createGetOrderRequestType()          // creates the data-holding object
+createGetOrderRequest(requestType)    // creates the XML element carrying the right QName
 ~~~
 
-Đừng nhầm `ObjectFactory` JAXB với `org.springframework.beans.factory.ObjectFactory`, là interface factory/provider cho Spring bean. Hai loại cùng tên nhưng thuộc các hệ API và mục đích hoàn toàn khác nhau.
+Do not confuse JAXB's `ObjectFactory` with `org.springframework.beans.factory.ObjectFactory`, which is a Spring bean provider interface. Both share a name yet belong to entirely different APIs and purposes.
 
-### 4.1. @XmlRegistry giúp JAXB phát hiện những khai báo nào?
+### 4.1. Which Declarations Does @XmlRegistry Help JAXB Discover?
 
-`@XmlRegistry` đánh dấu class chứa các phương thức factory phục vụ JAXB. Còn `@XmlElementDecl` là metadata liên kết **QName của element declaration** với phương thức tạo `JAXBElement`.
+`@XmlRegistry` marks a class holding factory methods for JAXB. `@XmlElementDecl` attaches metadata linking an **element declaration QName** to a `JAXBElement` factory method.
 
-Khi tạo JAXBContext theo package chứa `ObjectFactory`, runtime có thể dùng các khai báo này để biết:
+When creating a `JAXBContext` for a package containing `ObjectFactory`, the runtime uses these declarations to discover that:
 
-- Element toàn cục `{urn:example:orders:v1}GetOrderRequest` tồn tại.
-- Giá trị bên trong thuộc declared type `GetOrderRequestType`.
-- Element `CheckOrderRequest` tuy có cùng declared type nhưng là một khai báo khác.
-- Những scoped element declarations nếu có sẽ chỉ có hiệu lực trong phạm vi kiểu tương ứng.
+- Global element `{urn:example:orders:v1}GetOrderRequest` exists.
+- Its inner value has declared type `GetOrderRequestType`.
+- `CheckOrderRequest` shares the same declared type yet is a distinct declaration.
+- Any scoped element declarations apply only within their respective enclosing types.
 
-Đó là lý do khi cấu hình JAXBContext hoặc Spring `Jaxb2Marshaller`, chọn đúng context path của binding package thường quan trọng hơn chỉ đưa một lớp dữ liệu lẻ vào.
+That is why, when configuring `JAXBContext` or Spring's `Jaxb2Marshaller`, passing the binding package's context path is usually more important than registering a single data class in isolation.
 
-### 4.2. Vì sao không sửa trực tiếp ObjectFactory được sinh ra?
+### 4.2. Why Must You Never Directly Edit Generated ObjectFactory Files?
 
-Các file generated có thể được tạo lại mỗi lần XSD hoặc cấu hình XJC thay đổi. Nếu chỉnh tay `@XmlElementDecl` hoặc QName trong đó, lần build tiếp theo có thể ghi đè sửa đổi hoặc khiến file Java và XSD không còn nhất quán.
+Generated files are recreated whenever the XSD or XJC configuration changes. If you edit `@XmlElementDecl` or QNames by hand, the next build will overwrite your changes or desynchronize Java code from the XSD.
 
-Thay vào đó:
+Instead:
 
-- Chỉnh **XSD** nếu thay đổi contract là có chủ đích.
-- Chỉnh **binding customization** và cấu hình XJC nếu cần thay đổi cách sinh Java.
-- Viết **adapter/mapper riêng** để chuyển giữa JAXB binding và domain model.
-- Giữ generated code trong ranh giới tích hợp, tránh đưa nó thành domain API ở mọi tầng.
+- Edit the **XSD** when a contract change is intentional.
+- Edit **binding customizations** and XJC config to alter how Java is generated.
+- Write **dedicated adapters/mappers** to convert between JAXB bindings and domain models.
+- Keep generated code at the integration boundary rather than exposing it as domain API across every layer.
 
-## 5. JAXBElement<T> biểu diễn những thông tin gì?
+## 5. What Information Does JAXBElement<T> Represent?
 
-`JAXBElement<T>` là kiểu Java biểu diễn một XML element declaration và giá trị của nó. Không nên coi nó là “một hộp chứa T” đơn thuần.
+`JAXBElement<T>` is the Java type representing an XML element declaration and its value. Do not view it as just "a wrapper around `T`".
 
-Một `JAXBElement<GetOrderRequestType>` chứa các thông tin chính:
+A `JAXBElement<GetOrderRequestType>` holds these core details:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Member | Example | Meaning |
 |---|---|---|
-| `getName()` | `{urn:example:orders:v1}GetOrderRequest` | QName của element |
-| `getDeclaredType()` | `GetOrderRequestType.class` | Kiểu khai báo của element |
-| `getScope()` | Global scope | Phạm vi khai báo element |
-| `getValue()` | Object `GetOrderRequestType` | Dữ liệu của element |
-| `isNil()` | true/false | Trạng thái nil biểu diễn bởi JAXB |
+| `getName()` | `{urn:example:orders:v1}GetOrderRequest` | Element QName |
+| `getDeclaredType()` | `GetOrderRequestType.class` | Declared type of the element |
+| `getScope()` | Global scope | Element declaration scope |
+| `getValue()` | `GetOrderRequestType` object | Element payload data |
+| `isNil()` | true/false | Nil state represented by JAXB |
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectFactory factory = new ObjectFactory();
@@ -377,32 +377,32 @@ System.out.println(root.getValue().getOrderId());
 // ORD-1001
 ~~~
 
-Nếu dùng cùng object `data` nhưng gọi phương thức factory khác:
+If you reuse `data` with a different factory method:
 
 ~~~java
 JAXBElement<GetOrderRequestType> other =
     factory.createCheckOrderRequest(data);
 ~~~
 
-thì:
+then:
 
 ~~~java
 root.getValue() == other.getValue()  // true
 root.getName().equals(other.getName()) // false
 ~~~
 
-**Cùng một Java object có thể xuất hiện dưới hai root element khác nhau**, nhờ wrapper chứa QName riêng.
+**The exact same Java object can appear under two different root elements**, thanks to wrappers carrying distinct QNames.
 
-### 5.1. QName là danh tính của element
+### 5.1. QName Is the Element's Identity
 
-QName có hai phần quyết định việc so khớp:
+A QName has two parts used for matching:
 
 ~~~java
 QName requestName =
     new QName("urn:example:orders:v1", "GetOrderRequest");
 ~~~
 
-Prefix là thông tin trình bày có thể được XML writer chọn. Hai XML sau có cùng element QName:
+Prefixes are formatting choices picked by the XML writer. These two XML snippets share the same element QName:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1"/>
@@ -412,25 +412,25 @@ Prefix là thông tin trình bày có thể được XML writer chọn. Hai XML 
 <x:GetOrderRequest xmlns:x="urn:example:orders:v1"/>
 ~~~
 
-JAXB thường có thể thay prefix trong quá trình marshal mà vẫn tạo XML đúng contract. Trong kiểm thử, so QName và schema thay vì so chuỗi prefix.
+JAXB may emit different prefixes during marshalling while still producing valid contract XML. In tests, compare QNames and validate schemas instead of matching raw prefix strings.
 
-### 5.2. Declared type khác runtime type
+### 5.2. Declared Type Differs from Runtime Type
 
-`getDeclaredType()` cho biết kiểu được khai báo cho element. Trong trường hợp đa hình được hỗ trợ, runtime value có thể là một kiểu phái sinh hợp lệ. XML có thể cần `xsi:type` hoặc cơ chế XSD tương ứng để diễn đạt type cụ thể.
+`getDeclaredType()` gives the element's declared schema type. Where polymorphism is supported, the runtime value may be a valid subtype, and XML may require `xsi:type` or matching XSD constructs to express the concrete type.
 
-Do đó:
+Thus:
 
-- QName trả lời “đây là element nào?”.
-- Declared type trả lời “element được khai báo với type nào?”.
-- Runtime value trả lời “đang có object dữ liệu nào?”.
+- QName answers "which element is this?".
+- Declared type answers "which type was declared for the element?".
+- Runtime value answers "which data object is currently held?".
 
-Không dùng duy nhất `value.getClass()` để suy ra QName hoặc WSDL operation.
+Never use `value.getClass()` alone to infer the QName or WSDL operation.
 
-### 5.3. Scope: global và local element declaration
+### 5.3. Scope: Global vs. Local Element Declarations
 
-Một element có thể được khai báo toàn cục trong schema, hoặc được khai báo cục bộ trong một complex type. `@XmlElementDecl` có thể chỉ định `scope` đối với local element.
+An element may be declared globally in the schema or locally inside a complex type. `@XmlElementDecl` can specify `scope` for local elements.
 
-Ví dụ metadata minh họa:
+Illustrative metadata:
 
 ~~~java
 @XmlElementDecl(
@@ -440,7 +440,7 @@ Ví dụ metadata minh họa:
 )
 public JAXBElement<String> createUpdateOrderRequestTypeDeliveryNote(
         String value) {
-    // Phương thức cụ thể do XJC sinh có thể khác.
+    // Exact method generated by XJC may differ.
     return new JAXBElement<>(
         DELIVERY_NOTE_QNAME,
         String.class,
@@ -450,13 +450,13 @@ public JAXBElement<String> createUpdateOrderRequestTypeDeliveryNote(
 }
 ~~~
 
-Một scoped element `deliveryNote` không đồng nghĩa với global element có local name giống hệt. Scope giúp JAXB liên kết declaration ở đúng nơi khi parse hoặc serialize.
+A scoped `deliveryNote` element is not equivalent to a global element with the exact same local name. Scope lets JAXB bind the declaration to the right context during parsing and serialization.
 
-## 6. @XmlRootElement và @XmlElementDecl: hai cách biểu diễn XML root
+## 6. @XmlRootElement vs. @XmlElementDecl: Two Ways to Represent an XML Root
 
-### 6.1. Khi class có @XmlRootElement
+### 6.1. When a Class Has @XmlRootElement
 
-Với một global element dùng **anonymous complex type**:
+For a global element with an **anonymous complex type**:
 
 ~~~xml
 <xs:element name="PingRequest">
@@ -468,7 +468,7 @@ Với một global element dùng **anonymous complex type**:
 </xs:element>
 ~~~
 
-XJC thường có thể sinh một class mang trực tiếp root metadata:
+XJC can usually generate a class carrying root metadata directly:
 
 ~~~java
 @XmlRootElement(
@@ -476,11 +476,11 @@ XJC thường có thể sinh một class mang trực tiếp root metadata:
     namespace = "urn:example:orders:v1"
 )
 public class PingRequest {
-    // Field, getter/setter và JAXB metadata.
+    // Fields, getters/setters, and JAXB metadata.
 }
 ~~~
 
-Khi class đã có `@XmlRootElement` phù hợp, có thể marshal trực tiếp instance của nó:
+When the class has an appropriate `@XmlRootElement`, you can marshal an instance directly:
 
 ~~~java
 PingRequest ping = new PingRequest();
@@ -489,9 +489,9 @@ ping.setMessage("hello");
 marshaller.marshal(ping, System.out);
 ~~~
 
-### 6.2. Khi named complex type có nhiều global element sử dụng
+### 6.2. When Multiple Global Elements Share a Named Complex Type
 
-Với XSD ở phần đầu:
+In the initial XSD:
 
 ~~~xml
 <xs:complexType name="GetOrderRequestType">...</xs:complexType>
@@ -503,29 +503,29 @@ Với XSD ở phần đầu:
             type="ord:GetOrderRequestType"/>
 ~~~
 
-không có một root name duy nhất cho `GetOrderRequestType`. XJC thường dùng `@XmlElementDecl` và `JAXBElement<GetOrderRequestType>` thay vì gắn một `@XmlRootElement` duy nhất vào class type.
+there is no single unique root name for `GetOrderRequestType`. XJC typically generates `@XmlElementDecl` and `JAXBElement<GetOrderRequestType>` instead of pinning one `@XmlRootElement` onto the type class.
 
-Đây là kết quả hợp lý về mặt XML, không phải lỗi code generation.
+This is logically sound XML design, not a codegen bug.
 
-| Tình huống | Cách binding thường gặp |
+| Scenario | Common Binding Style |
 |---|---|
-| Global element có anonymous complex type | Class mang `@XmlRootElement` |
-| Global element dùng named complex type | Named type class + `ObjectFactory`/`JAXBElement` |
-| Nhiều global elements dùng một named type | Cần phân biệt QName; `JAXBElement` là lựa chọn tự nhiên |
-| Local element có scope/nil/element reference phức tạp | Có thể dùng `@XmlElementRef` và `JAXBElement` |
-| Custom JAXB binding | Kết quả có thể thay đổi theo customization và generator |
+| Global element with anonymous complex type | Class annotated with `@XmlRootElement` |
+| Global element using a named complex type | Named type class + `ObjectFactory`/`JAXBElement` |
+| Multiple global elements sharing one named type | QNames must be distinguished; `JAXBElement` is the natural choice |
+| Local element with complex scope/nil/element ref | Often uses `@XmlElementRef` and `JAXBElement` |
+| Custom JAXB bindings | Output may change per customization and generator |
 
-**Cẩn thận:** Đây là xu hướng thông dụng của XJC, không phải quy tắc “mọi global element luôn sinh JAXBElement” hoặc “mọi anonymous type luôn có @XmlRootElement”. Hãy đọc code sinh ra thay vì đoán.
+**Caution:** These are typical XJC tendencies, not an absolute rule that "every global element always produces `JAXBElement`" or "every anonymous type always gets `@XmlRootElement`". Always inspect the generated code rather than guessing.
 
-### 6.3. Có nên thêm @XmlRootElement thủ công cho dễ marshal?
+### 6.3. Should You Manually Add @XmlRootElement for Easier Marshalling?
 
-Không nên tự chỉnh generated class chỉ để né việc dùng `ObjectFactory`. Trong trường hợp hai global elements dùng chung type, thêm root name cứng vào class có thể khiến code luôn marshal cùng một tên, làm mất ý nghĩa của element declaration khác.
+Never edit generated classes manually just to avoid using `ObjectFactory`. When two global elements share a type, hardcoding a root name onto the class forces code to always marshal the same element name, breaking the other element declaration.
 
-Cách đúng thường là tạo đúng wrapper qua factory, rồi dùng marshaller nhận `JAXBElement`.
+The proper solution is to create the wrapper via the factory and pass `JAXBElement` to the marshaller.
 
-## 7. Thực hành marshal thành XML có đúng root element
+## 7. Practical Marshalling into XML with the Right Root Element
 
-Giả sử package binding là `com.example.integration.orders.v1` và có `ObjectFactory` như phần trước.
+Assume the binding package is `com.example.integration.orders.v1` with `ObjectFactory` as shown earlier.
 
 ~~~java
 import java.io.StringWriter;
@@ -567,7 +567,7 @@ public class MarshalExample {
 }
 ~~~
 
-Ví dụ output (prefix/format có thể thay đổi theo JAXB implementation):
+Sample output (prefix/formatting may vary by JAXB implementation):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -576,38 +576,38 @@ Ví dụ output (prefix/format có thể thay đổi theo JAXB implementation):
 </ns2:GetOrderRequest>
 ~~~
 
-Điều cần kiểm tra là:
+What to verify:
 
 ~~~text
-Root QName = {urn:example:orders:v1}GetOrderRequest
+Root QName  = {urn:example:orders:v1}GetOrderRequest
 Child QName = {urn:example:orders:v1}orderId
-Value      = ORD-1001
+Value       = ORD-1001
 ~~~
 
-Không nên coi prefix `ns2` là lỗi: prefix không phải một phần của QName. Cũng không nên dùng exact string comparison để yêu cầu namespace declaration hoặc thứ tự thuộc tính giống từng byte nếu contract không quy định.
+Do not treat the `ns2` prefix as a bug: prefixes are not part of QNames. Likewise, avoid exact byte-for-byte string assertions requiring specific namespace declarations or attribute ordering unless specified by the contract.
 
-### 7.1. Nếu marshal trực tiếp GetOrderRequestType thì sao?
+### 7.1. What Happens If You Marshal GetOrderRequestType Directly?
 
-Ví dụ:
+Example:
 
 ~~~java
 GetOrderRequestType request = new GetOrderRequestType();
 request.setOrderId("ORD-1001");
 
-// Có thể phát sinh MarshalException nếu class không có root mapping:
+// Throws MarshalException if the class has no root mapping:
 marshaller.marshal(request, System.out);
 ~~~
 
-Một lỗi thường gặp có thông điệp tương tự:
+A common error looks like:
 
 ~~~text
 unable to marshal type "...GetOrderRequestType"
 as an element because it is missing an @XmlRootElement annotation
 ~~~
 
-**Nguyên nhân:** `GetOrderRequestType` là một JAXB type class mà runtime không biết phải dùng root QName nào khi marshal trực tiếp.
+**Cause:** `GetOrderRequestType` is a JAXB type class, so the runtime does not know which root QName to use when marshalling it directly.
 
-**Cách khắc phục:** Tạo `JAXBElement` từ đúng phương thức factory:
+**Fix:** Wrap it in a `JAXBElement` via the right factory method:
 
 ~~~java
 JAXBElement<GetOrderRequestType> root =
@@ -616,11 +616,11 @@ JAXBElement<GetOrderRequestType> root =
 marshaller.marshal(root, System.out);
 ~~~
 
-Đừng giải quyết bằng cách tự ý sửa XSD hoặc bỏ qua namespace. Chỉ thay contract khi có thay đổi nghiệp vụ/hợp đồng được phê duyệt.
+Never work around this by arbitrarily changing the XSD or dropping namespaces. Only modify contracts through approved business/contract updates.
 
-## 8. Unmarshal: phải nhận ra cả root QName lẫn value
+## 8. Unmarshalling: Checking Both Root QName and Value
 
-Giả sử nhận XML:
+Suppose we receive this XML:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -628,7 +628,7 @@ Giả sử nhận XML:
 </ord:GetOrderRequest>
 ~~~
 
-Có thể giải mã bằng JAXBContext của package:
+We can decode it using the package `JAXBContext`:
 
 ~~~java
 import java.io.StringReader;
@@ -662,7 +662,7 @@ public class UnmarshalExample {
 
         if (!(decoded instanceof JAXBElement<?> element)) {
             throw new IllegalArgumentException(
-                "Kết quả không phải JAXBElement"
+                "Result is not a JAXBElement"
             );
         }
 
@@ -673,14 +673,14 @@ public class UnmarshalExample {
 
         if (!expected.equals(element.getName())) {
             throw new IllegalArgumentException(
-                "Sai root QName: " + element.getName()
+                "Wrong root QName: " + element.getName()
             );
         }
 
         Object value = element.getValue();
         if (!(value instanceof GetOrderRequestType request)) {
             throw new IllegalArgumentException(
-                "Sai type cho GetOrderRequest"
+                "Wrong type for GetOrderRequest"
             );
         }
 
@@ -689,13 +689,13 @@ public class UnmarshalExample {
 }
 ~~~
 
-Đoạn mã dùng pattern matching for `instanceof` của Java hiện đại; có thể thay bằng cast thông thường nếu dự án dùng Java cũ.
+This snippet uses modern Java pattern matching for `instanceof`; replace with traditional casts if targeting older Java versions.
 
-Trong tình huống XSD ví dụ, với package context nhận diện `@XmlElementDecl`, kết quả thường là `JAXBElement<GetOrderRequestType>`. Nếu schema và binding thực tế dùng class có `@XmlRootElement`, `Unmarshaller.unmarshal(...)` có thể trả chính instance class. Do vậy, kiểm tra kết quả theo binding thực sự được sinh ra.
+In the sample XSD scenario, with a package context recognizing `@XmlElementDecl`, the result is normally `JAXBElement<GetOrderRequestType>`. If a real schema and binding use an `@XmlRootElement` class, `Unmarshaller.unmarshal(...)` may return the class instance directly. Check the result against your actual generated bindings.
 
-### 8.1. Vì sao cần kiểm tra QName?
+### 8.1. Why Check the QName?
 
-Nếu SOAP Body gửi:
+If the SOAP Body sends:
 
 ~~~xml
 <ord:CheckOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -703,13 +703,13 @@ Nếu SOAP Body gửi:
 </ord:CheckOrderRequest>
 ~~~
 
-JAXB có thể giải mã giá trị thành **cùng class `GetOrderRequestType`** nhưng wrapper mang `CheckOrderRequest`. Nếu nghiệp vụ chỉ cast `getValue()` rồi bỏ qua `getName()`, một operation có thể nhận nhầm thông điệp của operation khác.
+JAXB can still decode the value into the **same `GetOrderRequestType` class**, wrapped under `CheckOrderRequest`. If application code only casts `getValue()` and ignores `getName()`, one operation could mistakenly accept another operation's message.
 
-Trong Spring-WS, `@PayloadRoot` thường xử lý bước định tuyến bằng QName. Tuy nhiên, khi tự viết SOAP client, XML adapter hoặc endpoint dùng raw JAXB/unmarshaller, vẫn nên xác nhận QName theo contract.
+In Spring-WS, `@PayloadRoot` normally handles routing by QName. However, when writing custom SOAP clients, XML adapters, or endpoints using raw JAXB/unmarshallers, verify the QName against the contract.
 
-### 8.2. Unmarshal với declared type không tự xác thực root
+### 8.2. Unmarshalling with a Declared Type Does Not Automatically Validate the Root
 
-JAXB còn hỗ trợ cách:
+JAXB also supports:
 
 ~~~java
 JAXBElement<GetOrderRequestType> parsed =
@@ -719,13 +719,13 @@ JAXBElement<GetOrderRequestType> parsed =
     );
 ~~~
 
-Overload này hữu ích khi caller biết declared type nhưng XML root không có element declaration đã đăng ký. Kết quả trả về vẫn mang QName từ XML. Tuy nhiên, **chọn declared type không phải kiểm tra rằng root QName được công bố trong XSD**. Cần kiểm tra `parsed.getName()` và cấu hình schema validation nếu muốn từ chối XML sai hợp đồng.
+This overload is useful when the caller knows the declared type even if the XML root lacks a registered element declaration. The returned wrapper still carries the XML's root QName. However, **supplying a declared type does not validate that the root QName is declared in the XSD**. Check `parsed.getName()` and enable schema validation if you need to reject off-contract XML.
 
-## 9. JAXBElement và sự khác biệt giữa absent, nil, empty
+## 9. JAXBElement and the Distinction Between Absent, Nil, and Empty
 
-Một lý do khác khiến JAXB sử dụng `JAXBElement` là cần biểu diễn những trạng thái XML mà một field Java đơn giản không giữ đủ thông tin.
+Another reason JAXB uses `JAXBElement` is to represent XML states that a single plain Java field cannot capture.
 
-Xét element:
+Consider the element:
 
 ~~~xml
 <xs:element name="deliveryNote"
@@ -734,15 +734,15 @@ Xét element:
             nillable="true"/>
 ~~~
 
-Trong một complex type, các trường hợp sau có thể khác nhau về ngữ nghĩa:
+Inside a complex type, the following cases can carry distinct semantics:
 
-**Không xuất hiện:**
+**Absent:**
 
 ~~~xml
-<!-- Không có deliveryNote trong request -->
+<!-- No deliveryNote in the request -->
 ~~~
 
-**Xuất hiện với nil:**
+**Present with nil:**
 
 ~~~xml
 <ord:deliveryNote
@@ -751,43 +751,43 @@ Trong một complex type, các trường hợp sau có thể khác nhau về ng�
     xsi:nil="true"/>
 ~~~
 
-**Xuất hiện với chuỗi rỗng:**
+**Present with empty string:**
 
 ~~~xml
 <ord:deliveryNote xmlns:ord="urn:example:orders:v1"/>
 ~~~
 
-**Xuất hiện với dữ liệu:**
+**Present with data:**
 
 ~~~xml
 <ord:deliveryNote xmlns:ord="urn:example:orders:v1">
-    Giao hàng trong giờ hành chính
+    Deliver during business hours
 </ord:deliveryNote>
 ~~~
 
-Tùy XSD và cách sinh binding, một property có thể là `JAXBElement<String>` với `@XmlElementRef`, cho phép phân biệt:
+Depending on the XSD and binding style, a property may be generated as `JAXBElement<String>` with `@XmlElementRef`, enabling you to distinguish:
 
-- **Property không có wrapper**: element không xuất hiện, theo binding hiện tại.
-- **Có wrapper và `isNil()`**: element có trạng thái nil.
-- **Có wrapper, không nil, value = `""`**: element hiện diện với chuỗi rỗng.
-- **Có wrapper và value thường**: element có dữ liệu.
+- **Property has no wrapper**: the element was omitted, under that binding.
+- **Wrapper present and `isNil()`**: the element is nil.
+- **Wrapper present, not nil, value = `""`**: the element is present with an empty string.
+- **Wrapper present with normal value**: the element has content.
 
-Nhưng `JAXBElement.isNil()` không được suy diễn chỉ từ giá trị Java `null` mà không xem cách unmarshal đã xử lý XML. Một `JAXBElement` có thể chứa value `null` hoặc được đánh dấu nil, trong khi một field `String` đơn giản có thể gộp absent và nil thành `null`. **Hãy xác nhận trạng thái trên file XML mẫu với đúng binding/runtime**.
+However, `JAXBElement.isNil()` must not be inferred solely from a Java `null` without checking how the unmarshaller handled the XML. A `JAXBElement` can hold a `null` value or be flagged nil, whereas a plain `String` field collapses absent and nil into `null`. **Verify states using sample XML files with your exact binding and runtime.**
 
-Đây là yếu tố quan trọng khi triển khai update operation:
+This becomes critical when implementing update operations:
 
-| Trạng thái XML | Ý nghĩa nghiệp vụ có thể quy định |
+| XML State | Possible Business Meaning |
 |---|---|
-| Vắng mặt | Không thay đổi dữ liệu |
-| `xsi:nil="true"` | Xóa dữ liệu |
-| Element rỗng | Đặt chuỗi rỗng |
-| Có text | Đặt giá trị mới |
+| Absent | Leave existing value unchanged |
+| `xsi:nil="true"` | Clear the field |
+| Empty element | Set to empty string |
+| Text content | Set new value |
 
-XSD/JAXB không tự áp đặt quy ước nghiệp vụ này. Endpoint/mapper phải diễn giải nhất quán với tài liệu contract-first.
+XSD/JAXB does not impose this business convention automatically. Endpoints and mappers must interpret states consistently with the contract-first specification.
 
-## 10. ObjectFactory trong Spring-WS endpoint
+## 10. ObjectFactory in a Spring-WS Endpoint
 
-Spring-WS thường định tuyến message dựa trên QName của root payload. Với XSD ở phần đầu, một endpoint có thể dùng binding class và `JAXBElement` như sau:
+Spring-WS typically routes messages by the QName of the root payload. With the earlier XSD, an endpoint can use the generated binding classes and `JAXBElement` like this:
 
 ~~~java
 import jakarta.xml.bind.JAXBElement;
@@ -836,23 +836,23 @@ public class GetOrderEndpoint {
 }
 ~~~
 
-Ví dụ giả định ứng dụng đã cấu hình JAXB payload processors/marshaller tương thích và `OrderApplicationService` có phương thức `findStatus(String)`. Spring-WS có thể hỗ trợ `JAXBElement` qua các method argument/return value processors phù hợp; cấu hình thực tế phụ thuộc phiên bản framework và cách sử dụng JAXB. Nếu endpoint dùng `@XmlRootElement` class hoặc `@RequestPayload Source`, chữ ký sẽ khác.
+This example assumes the application has configured compatible JAXB payload processors/marshallers and that `OrderApplicationService` exposes `findStatus(String)`. Spring-WS supports `JAXBElement` through appropriate method argument/return value processors; actual configuration depends on the framework version and JAXB setup. If an endpoint uses `@XmlRootElement` classes or `@RequestPayload Source`, the signature will differ.
 
-Điều quan trọng:
+Key points:
 
-1. `@PayloadRoot` định tuyến theo QName `{urn:example:orders:v1}GetOrderRequest`.
-2. JAXB unmarshal request XML sang object hoặc JAXBElement theo binding.
-3. Nghiệp vụ xử lý dữ liệu trong `GetOrderRequestType`.
-4. `ObjectFactory.createGetOrderResponse(...)` gắn đúng root QName cho response.
-5. Spring-WS marshal thành SOAP Body và đưa vào SOAP Envelope tương ứng phiên bản SOAP.
+1. `@PayloadRoot` routes by QName `{urn:example:orders:v1}GetOrderRequest`.
+2. JAXB unmarshals the request XML into an object or `JAXBElement` per binding.
+3. Business logic processes data from `GetOrderRequestType`.
+4. `ObjectFactory.createGetOrderResponse(...)` attaches the proper root QName to the response.
+5. Spring-WS marshals it into the SOAP Body and wraps it in a SOAP Envelope matching the SOAP version.
 
-Nếu chỉ trả `GetOrderResponseType` nhưng class không có `@XmlRootElement` phù hợp, response có thể thất bại khi marshalling. Factory giúp tránh lỗi đó.
+Returning `GetOrderResponseType` directly when the class lacks `@XmlRootElement` can fail marshalling. The factory prevents that error.
 
-### 10.1. Vì sao không truyền nguyên JAXBElement sâu vào domain?
+### 10.1. Why Not Pass Raw JAXBElement Deep into the Domain?
 
-`JAXBElement` mang metadata của XML contract: QName, scope và nil. Domain service thường chỉ cần các khái niệm nghiệp vụ như `OrderId`, `OrderStatus` hoặc lệnh truy vấn đơn hàng.
+`JAXBElement` carries XML contract metadata: QName, scope, and nil flags. Domain services normally care only about business concepts such as `OrderId`, `OrderStatus`, or order lookup commands.
 
-Một cách tổ chức rõ ràng:
+A clean separation:
 
 ~~~text
 SOAP XML (GetOrderRequest element)
@@ -872,13 +872,13 @@ ObjectFactory.createGetOrderResponse(...)
 SOAP XML (GetOrderResponse element)
 ~~~
 
-Giữ JAXB generated code ở tầng tích hợp giúp thay đổi nội bộ mà không ảnh hưởng đến QName hoặc WSDL đã công bố.
+Keeping JAXB-generated code inside the integration layer lets internal domain models evolve without affecting published QNames or WSDLs.
 
-## 11. Dùng JAXBElement với Spring WebServiceTemplate
+## 11. Using JAXBElement with Spring WebServiceTemplate
 
-SOAP client Spring-WS thường dùng `WebServiceTemplate` cùng `Jaxb2Marshaller`.
+Spring-WS SOAP clients typically use `WebServiceTemplate` together with `Jaxb2Marshaller`.
 
-Một bean JAXB marshaller:
+A JAXB marshaller bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -901,9 +901,9 @@ public class SoapClientBindingConfig {
 }
 ~~~
 
-Context path trỏ đến package có JAXB generated classes và `ObjectFactory`. Nếu dùng các package binding khác nhau, cấu hình context path/packages/classes cần phù hợp với toàn bộ namespace/type được sử dụng.
+The context path points to the package containing the JAXB-generated classes and `ObjectFactory`. If multiple binding packages are used, configure context paths/packages/classes to cover all required namespaces and types.
 
-Một SOAP client minh họa:
+An illustrative SOAP client:
 
 ~~~java
 import jakarta.xml.bind.JAXBElement;
@@ -945,13 +945,13 @@ public class OrderSoapClient {
 
         if (!(raw instanceof JAXBElement<?> root)) {
             throw new IllegalStateException(
-                "Phản hồi không phải JAXBElement"
+                "Response is not a JAXBElement"
             );
         }
 
         if (!(root.getValue() instanceof GetOrderResponseType value)) {
             throw new IllegalStateException(
-                "Kiểu phản hồi không đúng hợp đồng"
+                "Response type does not match contract"
             );
         }
 
@@ -960,11 +960,11 @@ public class OrderSoapClient {
 }
 ~~~
 
-Ví dụ dùng `SoapActionCallback` trong bối cảnh **SOAP 1.1** và giả định action URI, URL, message factory, TLS và JAXB marshaller đã được cấu hình nhất quán với WSDL. Với SOAP 1.2, media type và cơ chế action khác; không sao chép máy móc SOAPAction header kiểu 1.1. Client production nên kiểm tra cả **root QName** của response trước khi xử lý và có chính sách xử lý SOAP Fault, timeout và bảo mật.
+This example uses `SoapActionCallback` in a **SOAP 1.1** context and assumes the action URI, URL, message factory, TLS, and JAXB marshaller are configured consistently with the WSDL. In SOAP 1.2, media types and action mechanisms differ; never blindly copy SOAP 1.1 `SOAPAction` headers. Production clients should also check the response's **root QName** before processing and define SOAP Fault, timeout, and security policies.
 
-### 11.1. Không tự tạo tên response dựa trên tên Java class
+### 11.1. Never Derive Response Names from Java Class Names
 
-Nếu response class là `GetOrderResponseType` mà global element là `GetOrderResponse`, cách đúng là sử dụng factory:
+If the response class is `GetOrderResponseType` while the global element is `GetOrderResponse`, the right approach is to use the factory:
 
 ~~~java
 GetOrderResponseType response =
@@ -974,11 +974,11 @@ JAXBElement<GetOrderResponseType> root =
     factory.createGetOrderResponse(response);
 ~~~
 
-Không nên suy ra tên root bằng cách bỏ hậu tố `Type` bằng chuỗi trong runtime. Trong một contract khác, element có thể tên khác class hoàn toàn hoặc có namespace khác.
+Never compute root names by stripping a `Type` suffix via string manipulation at runtime. In another contract, the element name might be completely unrelated to the class name or reside in another namespace.
 
-## 12. ObjectFactory và WSDL: điều gì là nguồn sự thật?
+## 12. ObjectFactory and WSDL: Which Is the Source of Truth?
 
-Giả sử WSDL document/literal tham chiếu đến:
+Suppose a document/literal WSDL references:
 
 ~~~xml
 <wsdl:message name="GetOrderInput"
@@ -991,7 +991,7 @@ Giả sử WSDL document/literal tham chiếu đến:
 </wsdl:message>
 ~~~
 
-Trong contract-first:
+In contract-first design:
 
 ~~~mermaid
 flowchart TD
@@ -1004,49 +1004,49 @@ flowchart TD
     F --> G
 ~~~
 
-WSDL và XSD quyết định **element nào thuộc contract**. XJC sinh Java để phục vụ contract đó. `ObjectFactory` không phải nơi tự nghĩ ra SOAP operation mới hoặc đổi namespace cho thuận tiện.
+WSDL and XSD decide **which elements belong to the contract**. XJC generates Java to implement that contract. `ObjectFactory` is not a place to invent new SOAP operations or change namespaces for convenience.
 
-Nếu đổi global element `GetOrderRequest` thành `FindOrderRequest`, XJC có thể sinh phương thức factory mới và WSDL cũng có thể thay message/operation. Đó là **thay đổi hợp đồng**, có thể phá vỡ generated client cũ. Nếu chỉ đổi package hoặc class Java ở phía server nhưng giữ QName, schema và hành vi SOAP, có thể giữ tương thích thông qua binding/mapping.
+Renaming the global element `GetOrderRequest` to `FindOrderRequest` causes XJC to generate a new factory method and WSDL to change its message/operation. That is a **contract change** capable of breaking older generated clients. Changing only the Java package or class name on the server while keeping QNames, schemas, and SOAP behavior intact preserves compatibility via bindings/mappings.
 
-## 13. Các lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| MarshalException: missing `@XmlRootElement` | Đang marshal named type instance thay vì XML root | Dùng phương thức `ObjectFactory.create...(...)` để tạo đúng `JAXBElement` |
-| Unmarshal báo “unexpected element” | Root QName không khớp khai báo JAXBContext/XSD | Đối chiếu URI namespace và local name; kiểm tra ObjectFactory/XmlElementDecl |
-| Cùng type nhưng request tới sai operation | Bỏ qua `JAXBElement.getName()` | Kiểm tra QName hoặc dùng Spring-WS `@PayloadRoot` chính xác |
-| JAXBContext không biết global element | Chỉ đăng ký một type class, bỏ package/ObjectFactory declaration | Dùng context path hoặc cấu hình binding đăng ký đầy đủ |
-| Prefix XML khác mẫu nên test thất bại | So raw string thay vì QName | So QName và schema validation |
-| `JAXBElement` chứa nil nhưng mapper coi như chuỗi rỗng | Không phân biệt nil/empty/absent | Kiểm thử `isNil()`, presence và value theo binding |
-| Response được tạo nhưng SOAP Body rỗng/sai root | Response không được marshal với element QName đúng | Trả object có `@XmlRootElement` phù hợp hoặc `JAXBElement` từ factory |
-| Đổi XSD nhưng generated classes cũ | XJC chưa chạy lại hoặc cache build | Đồng bộ schema và binding generation; kiểm tra artifact dùng đúng version |
-| Jakarta JAXB runtime không nhận `javax` annotations | Trộn API/runtime hai thế hệ | Dùng dependencies/XJC tương thích với stack Spring |
-| Client cũ không đọc được XML mới | Đổi global element QName hoặc type/namespace | Version contract và kiểm thử từ WSDL đã phát hành |
+| `MarshalException`: missing `@XmlRootElement` | Marshalling a named type instance instead of an XML root | Call `ObjectFactory.create...(...)` to create the right `JAXBElement` |
+| Unmarshal reports "unexpected element" | Root QName does not match `JAXBContext`/XSD declarations | Compare namespace URI and local name; inspect `ObjectFactory`/`XmlElementDecl` |
+| Same type hits wrong operation | Ignoring `JAXBElement.getName()` | Verify QName or use Spring-WS `@PayloadRoot` properly |
+| `JAXBContext` does not recognize global element | Registered only a single type class, omitting package/`ObjectFactory` declarations | Use context path or binding config registering full declarations |
+| Test fails because XML prefix differs from sample | Comparing raw strings instead of QNames | Compare QNames and run schema validation |
+| `JAXBElement` carries nil, yet mapper treats it as empty string | Not distinguishing nil/empty/absent | Check `isNil()`, presence, and value per binding |
+| Response created, yet SOAP Body is empty/wrong root | Response not marshalled with proper element QName | Return an `@XmlRootElement` object or a `JAXBElement` from factory |
+| XSD updated, yet generated classes are stale | XJC did not rerun or build cache used | Synchronize schema and binding generation; verify artifact version |
+| Jakarta JAXB runtime ignores `javax` annotations | Mixed two generations of API/runtime | Align dependencies/XJC with your Spring stack |
+| Legacy client cannot read new XML | Global element QName or type/namespace changed | Version the contract and test against published WSDLs |
 
-### 13.1. “Unexpected element” không nhất thiết do dữ liệu sai
+### 13.1. "Unexpected Element" Does Not Always Mean Bad Field Data
 
-Giả sử client có khai báo:
+Suppose a client reports:
 
 ~~~text
 Expected: {urn:example:orders:v1}GetOrderResponse
 Actual:   {urn:example:orders:v2}GetOrderResponse
 ~~~
 
-Hai local names giống nhau nhưng namespace khác. JAXB có lý do để từ chối; code generated từ XSD v1 không tự tương thích với QName v2. Không nên khắc phục bằng cách bỏ kiểm tra namespace; cần đối chiếu phiên bản WSDL/XSD và kế hoạch migration.
+Both local names match, yet the namespaces differ. JAXB rightly rejects it; code generated from XSD v1 is not automatically compatible with v2 QNames. Do not fix this by disabling namespace checks; check WSDL/XSD versions and the migration plan.
 
-### 13.2. Đừng bắt mọi exception từ JAXB và trả HTTP 200
+### 13.2. Never Catch All JAXB Exceptions and Return HTTP 200
 
-Trong dịch vụ SOAP, payload không hợp schema hoặc không thể unmarshal nên được xử lý theo cơ chế SOAP Fault thích hợp và contract của dịch vụ. Trả một XML thành công giả có thể khiến client không nhận ra lỗi.
+In a SOAP service, payloads that fail schema validation or unmarshalling must be handled through proper SOAP Fault mechanisms in line with the service contract. Returning a fake success XML can hide failures from the client.
 
-Việc `ObjectFactory` tạo được Java object không chứng minh object đã hợp XSD: field `orderId` có thể vẫn null. Cần schema validation khi nhận/gửi thông điệp và kiểm tra nghiệp vụ riêng.
+The fact that `ObjectFactory` can instantiate a Java object does not prove the object satisfies the XSD: `orderId` could still be `null`. Enable schema validation on incoming/outgoing messages alongside dedicated business validation.
 
-## 14. Kiểm thử contract-first cho ObjectFactory/JAXBElement
+## 14. Contract-First Testing for ObjectFactory/JAXBElement
 
-Các ca kiểm thử có giá trị nhất là những ca xác nhận **QName** và **ngữ nghĩa của XML**, không chỉ field Java.
+The highest-value tests verify **QNames** and **XML semantics**, not merely Java field values.
 
-### 14.1. Kiểm thử hai global elements dùng cùng type
+### 14.1. Testing Two Global Elements Sharing One Type
 
-Với `GetOrderRequestType`, tạo hai wrapper:
+For `GetOrderRequestType`, create two wrappers:
 
 ~~~java
 ObjectFactory f = new ObjectFactory();
@@ -1066,27 +1066,27 @@ assert a.getValue() == b.getValue();
 assert a.getDeclaredType().equals(b.getDeclaredType());
 ~~~
 
-Test này chứng minh type/value và element QName là những khái niệm khác nhau.
+This test proves that type/value and element QName are distinct concepts.
 
-### 14.2. Kiểm thử marshal/unmarshal round-trip
+### 14.2. Testing Round-Trip Marshalling/Unmarshalling
 
-Một test tích hợp đơn giản:
+A simple integration test:
 
-1. Tạo `GetOrderRequestType` và wrap bằng `createGetOrderRequest`.
-2. Marshal thành XML.
-3. Parse XML theo namespace-aware XML parser/schema validator.
-4. Assert root QName là `{urn:example:orders:v1}GetOrderRequest`.
-5. Unmarshal và assert `JAXBElement.getName()`, `getDeclaredType()`, `getValue().getOrderId()`.
-6. Dùng wrapper `createCheckOrderRequest` và xác nhận QName root đã đổi.
+1. Create `GetOrderRequestType` and wrap it via `createGetOrderRequest`.
+2. Marshal to XML.
+3. Parse XML using a namespace-aware XML parser/schema validator.
+4. Assert the root QName is `{urn:example:orders:v1}GetOrderRequest`.
+5. Unmarshal and assert `JAXBElement.getName()`, `getDeclaredType()`, and `getValue().getOrderId()`.
+6. Repeat using `createCheckOrderRequest` and verify the root QName changed.
 
-Không bắt buộc hai XML round-trip phải giống nhau từng byte: prefix namespace, whitespace và cách trình bày có thể thay đổi hợp lệ.
+Round-tripped XML does not need to match byte-for-byte: namespace prefixes, whitespace, and formatting may legitimately vary.
 
-### 14.3. Kiểm thử trường hợp absent/nil/empty
+### 14.3. Testing Absent/Nil/Empty Cases
 
-Nếu một property trong schema có `minOccurs="0" nillable="true"`, tạo ba payload:
+If a schema property has `minOccurs="0" nillable="true"`, build three payloads:
 
 ~~~xml
-<!-- A: Không có deliveryNote -->
+<!-- A: Absent deliveryNote -->
 ~~~
 
 ~~~xml
@@ -1100,11 +1100,11 @@ Nếu một property trong schema có `minOccurs="0" nillable="true"`, tạo ba 
 <ord:deliveryNote xmlns:ord="urn:example:orders:v1"/>
 ~~~
 
-Kiểm tra output của XJC/JAXB có phân biệt những trường hợp mà nghiệp vụ cần hay không. Nếu binding chỉ còn một `String` nullable, cần điều chỉnh cách binding/mapper hoặc kiểm tra XML ban đầu để không làm mất ngữ nghĩa.
+Verify whether XJC/JAXB output preserves the distinctions required by business logic. If the binding collapses to a single nullable `String`, adjust the binding/mapper or inspect the raw XML so semantics are not lost.
 
-### 14.4. Gắn XML Schema để kiểm tra cấu trúc
+### 14.4. Attaching an XML Schema to Validate Structure
 
-JAXB có thể marshal/unmarshal object nhưng không có nghĩa mọi facet hay occurrence của XSD luôn được thực thi. Với trường hợp cần validation khi dùng JAXB trực tiếp, có thể gắn `Schema` vào marshaller/unmarshaller theo API tương ứng:
+JAXB can marshal/unmarshal objects without enforcing every XSD facet or occurrence constraint. When validation is needed with direct JAXB usage, attach a `Schema` to the marshaller/unmarshaller using the corresponding API:
 
 ~~~java
 import java.io.File;
@@ -1127,26 +1127,26 @@ Unmarshaller unmarshaller = context.createUnmarshaller();
 unmarshaller.setSchema(schema);
 ~~~
 
-Đoạn này chỉ minh họa cách đăng ký schema. Trong dịch vụ thực tế nên nạp schema từ tài nguyên đã đóng gói, cấu hình import/include resolver và kiểm soát truy cập external entities/schema để tránh tải tài nguyên không tin cậy. Trên Spring-WS, `PayloadValidatingInterceptor` là một lựa chọn kiểm tra SOAP payload ở tầng endpoint.
+This snippet illustrates registering a schema. In production services, load schemas from packaged resources, configure an import/include resolver, and restrict external entity/schema access to avoid fetching untrusted resources. In Spring-WS, `PayloadValidatingInterceptor` is an option for validating SOAP payloads at the endpoint layer.
 
-### 14.5. Kiểm thử với SOAP client độc lập
+### 14.5. Testing with Independent SOAP Clients
 
-Đối tác có thể dùng .NET/WCF, một ESB hoặc JAX-WS khác JAXB binding của server. Do đó cần kiểm tra:
+Partners may use .NET/WCF, an ESB, or a JAX-WS client different from the server's JAXB binding. Verify:
 
-- WSDL message part tham chiếu đúng global element QName.
-- Client sinh từ WSDL có thể tạo `GetOrderRequest` đúng namespace.
-- Response được gửi dưới root `GetOrderResponse`, không phải tên type Java.
-- SOAP Fault/HTTP binding đúng phiên bản và hợp đồng.
-- Schema validation bắt các trường hợp thiếu field bắt buộc, sai kiểu hoặc sai QName.
-- Header WS-Security, chữ ký và chứng chỉ (nếu có) không bị ảnh hưởng bởi việc sinh hoặc thay đổi payload.
+- WSDL message parts reference the right global element QNames.
+- A client generated from the WSDL produces `GetOrderRequest` with the right namespace.
+- Responses are sent under the `GetOrderResponse` root, not a Java type name.
+- SOAP Fault/HTTP bindings match the version and contract.
+- Schema validation catches missing required fields, wrong types, and wrong QNames.
+- WS-Security headers, signatures, and certificates (if any) are unaffected by payload generation or changes.
 
-**Kiểm thử chỉ hai phía dùng chung generated classes có thể bỏ lỡ lỗi tương thích** nếu cả hai vô tình cùng cập nhật QName. Hãy giữ fixture XML/WSDL của các bản đã phát hành để chạy regression.
+**Testing only with two sides sharing generated classes can miss compatibility bugs** if both accidentally updated a QName together. Retain XML/WSDL fixtures from published versions for regression runs.
 
-## 15. Những lựa chọn thiết kế nên ghi nhớ
+## 15. Design Choices Worth Remembering
 
-### 15.1. Coi global element là thông điệp, named type là cấu trúc
+### 15.1. Treat Global Elements as Messages and Named Types as Structures
 
-Khi đặt tên XSD:
+When naming in XSD:
 
 ~~~text
 Element: GetOrderRequest
@@ -1156,38 +1156,38 @@ Element: GetOrderResponse
 Type:    GetOrderResponseType
 ~~~
 
-Cách tách này giúp QName của message được biểu diễn rõ trong WSDL, đồng thời type có thể được tái sử dụng khi cần. Tuy nhiên, không phải mọi schema đều phải tạo hai tên cho mỗi request; anonymous type cũng là một lựa chọn hợp lệ khi không cần tái sử dụng.
+This separation keeps message QNames explicit in WSDL while allowing types to be reused where needed. Still, not every schema must define two names for every request; anonymous types remain completely valid when reuse is unnecessary.
 
-### 15.2. Ưu tiên ObjectFactory do XJC sinh ra
+### 15.2. Prefer XJC-Generated ObjectFactory Methods
 
-Có thể tự tạo `new JAXBElement<>(qName, type, value)`, nhưng nếu XJC đã cung cấp phương thức factory đúng declaration, dùng factory giúp tránh lỗi chính tả namespace, local name và scope.
+You can manually construct `new JAXBElement<>(qName, type, value)`, yet when XJC already generated a factory method matching the declaration, using the factory prevents typos in namespaces, local names, and scopes.
 
-Ví dụ:
+Example:
 
 ~~~java
 JAXBElement<GetOrderRequestType> request =
     new ObjectFactory().createGetOrderRequest(data);
 ~~~
 
-được ưu tiên hơn việc viết lại QName trong nhiều lớp client/server. Nếu cần đóng gói truy cập factory, hãy viết adapter mỏng trong tầng tích hợp.
+is preferable to repeating raw QNames across multiple client/server classes. If you want to encapsulate factory calls, write a thin adapter in the integration layer.
 
-### 15.3. Đừng cho Java method name quyết định SOAP contract
+### 15.3. Never Let Java Method Names Dictate the SOAP Contract
 
-Một endpoint có thể đổi method `getOrder()` thành `loadOrder()` mà giữ `@PayloadRoot`, XSD/WSDL và response QName như cũ. Ngược lại, đổi global element hoặc namespace là thay đổi giao diện XML mà bên ngoài có thể thấy ngay.
+An endpoint can rename `getOrder()` to `loadOrder()` while preserving `@PayloadRoot`, XSD/WSDL, and the response QName. Conversely, renaming a global element or namespace alters the external XML interface immediately.
 
-### 15.4. JAXB binding không thay thế XSD/WSDL validation
+### 15.4. JAXB Bindings Do Not Replace XSD/WSDL Validation
 
-`@XmlElement(required=true)`, `@XmlElementDecl`, `@XmlRootElement` và `ObjectFactory` hỗ trợ ánh xạ XML–Java. Chúng không tự bảo đảm mọi trạng thái Java được tạo ra đều thỏa `minOccurs`, `pattern`, `fractionDigits`, `xs:choice` hay quy tắc nghiệp vụ.
+`@XmlElement(required=true)`, `@XmlElementDecl`, `@XmlRootElement`, and `ObjectFactory` support XML-to-Java mapping. They do not guarantee every constructed Java state satisfies `minOccurs`, `pattern`, `fractionDigits`, `xs:choice`, or business rules.
 
-### 15.5. Hãy hiểu rõ version JAXB của dự án
+### 15.5. Know Your Project's JAXB Version
 
-Spring-WS trong hệ Jakarta thường dùng `jakarta.xml.bind`, trong khi ví dụ lịch sử Java EE dùng `javax.xml.bind`. `QName` vẫn thuộc `javax.xml.namespace.QName`, vì đây là API XML namespace của Java SE, không phải lớp JAXB cần chuyển sang Jakarta.
+Spring-WS on Jakarta stacks uses `jakarta.xml.bind`, while historical Java EE examples use `javax.xml.bind`. `QName` stays in `javax.xml.namespace.QName` because it belongs to the Java SE XML namespace API, not a JAXB class needing migration to Jakarta.
 
-Khi gặp lỗi classpath hoặc runtime, kiểm tra API, implementation, XJC và phiên bản Spring-WS trước khi đổ lỗi cho schema.
+When encountering classpath or runtime errors, verify API, implementation, XJC, and Spring-WS versions before blaming the schema.
 
-## 16. Bài thực hành tự làm
+## 16. Self-Guided Practical Exercise
 
-Bạn có XSD với:
+Given an XSD with:
 
 ~~~xml
 <xs:complexType name="IdentifierType">
@@ -1203,43 +1203,42 @@ Bạn có XSD với:
             type="tns:IdentifierType"/>
 ~~~
 
-Giả sử `tns` đã được khai báo cho targetNamespace của schema.
+Assume `tns` is bound to the schema's `targetNamespace`.
 
-Hãy làm các việc sau:
+Complete the following steps:
 
-1. Giải thích vì sao một class `IdentifierType` không xác định duy nhất tên SOAP request.
-2. Dự đoán các phương thức mà `ObjectFactory` có thể sinh cho hai global elements.
-3. Tạo một `IdentifierType` với `id="C-102"`, lần lượt wrap thành `FindCustomerRequest` và `FindSupplierRequest`.
-4. Marshal cả hai wrapper; xác nhận root QName khác nhau dù field bên trong giống nhau.
-5. Unmarshal hai XML và kiểm tra `getName()` trước khi xử lý.
-6. Tạo hai Spring-WS endpoint handlers có `@PayloadRoot` khác localPart hoặc tách version/namespace phù hợp; xác nhận mỗi message đến đúng handler.
-7. Bật XSD validation, gửi request thiếu `id` và kiểm tra lỗi SOAP.
-8. Nếu sau này đổi namespace từ v1 sang v2, mô tả kế hoạch sinh lại binding và giữ tương thích cho client v1.
+1. Explain why an `IdentifierType` class alone cannot uniquely identify the SOAP request name.
+2. Predict which methods `ObjectFactory` will generate for the two global elements.
+3. Instantiate `IdentifierType` with `id="C-102"`, then wrap it successively as `FindCustomerRequest` and `FindSupplierRequest`.
+4. Marshal both wrappers; confirm the root QNames differ even though the inner field is identical.
+5. Unmarshal both XML payloads and check `getName()` before processing.
+6. Create two Spring-WS endpoint handlers with distinct `@PayloadRoot` `localPart`s (or split versions/namespaces appropriately); confirm each message routes to the right handler.
+7. Enable XSD validation, send a request missing `id`, and inspect the SOAP Fault.
+8. If you later migrate the namespace from v1 to v2, outline your plan to regenerate bindings and preserve compatibility for v1 clients.
 
-**Tiêu chí đạt:** Bạn có thể chỉ ra từ XSD đâu là type, đâu là element, JAXB lấy QName từ đâu và tại sao `JAXBElement` là cần thiết trong trường hợp nhiều element cùng type.
+**Success criteria:** You can identify from an XSD what is a type vs. an element, where JAXB obtains QNames, and why `JAXBElement` is necessary when multiple elements share one type.
 
-## 17. Checklist khi làm việc với generated JAXB code
+## 17. Checklist When Working with Generated JAXB Code
 
-- [ ] XSD có global elements cho những message mà WSDL cần tham chiếu.
-- [ ] Đã hiểu sự khác nhau giữa element QName và named type QName.
-- [ ] Đã xem `ObjectFactory`, `@XmlElementDecl` và `package-info.java` do XJC sinh.
-- [ ] Đã xác định class nào có `@XmlRootElement`, class nào cần `JAXBElement`.
-- [ ] Khi marshal, đã chọn phương thức `ObjectFactory.create...(...)` đúng element.
-- [ ] Khi unmarshal, đã kiểm tra root QName và kiểu dữ liệu thực tế nếu cần.
-- [ ] Đã kiểm thử nil/absent/empty đối với các element optional/nillable.
-- [ ] `Jaxb2Marshaller`/JAXBContext nạp đầy đủ binding package và declarations.
-- [ ] Spring-WS endpoint/client dùng đúng QName, SOAP binding, action và XSD đã công bố.
-- [ ] Không sửa trực tiếp generated files; mọi customization có thể tái sinh.
-- [ ] Có validation và interoperability test với client độc lập.
+- [ ] XSD defines global elements for all messages referenced by WSDL.
+- [ ] Team understands the difference between element QNames and named type QNames.
+- [ ] Inspected `ObjectFactory`, `@XmlElementDecl`, and `package-info.java` generated by XJC.
+- [ ] Identified which classes carry `@XmlRootElement` and which require `JAXBElement`.
+- [ ] When marshalling, selected the `ObjectFactory.create...(...)` method matching the right element.
+- [ ] When unmarshalling, verified the root QName and actual data type as needed.
+- [ ] Tested nil/absent/empty states for optional/nillable elements.
+- [ ] `Jaxb2Marshaller`/`JAXBContext` loads all required binding packages and declarations.
+- [ ] Spring-WS endpoints/clients use the published QNames, SOAP bindings, actions, and XSDs.
+- [ ] Never edited generated files directly; all customizations regenerate cleanly.
+- [ ] Validation and interoperability tests exist against independent clients.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Named complex type** mô tả dữ liệu, còn **global element** có QName xác định root XML trong SOAP Body.
-- **ObjectFactory** do XJC sinh cung cấp cả phương thức tạo Java type instance và phương thức tạo element wrapper dựa trên `@XmlElementDecl`.
-- **JAXBElement<T>** gắn `value` với QName, declared type, scope và nil; nó cần thiết khi một Java type có thể xuất hiện dưới nhiều tên element.
-- **@XmlRootElement** và **@XmlElementDecl** là hai cách JAXB diễn đạt root/element declaration; cách sinh phụ thuộc cấu trúc XSD và binding customization.
-- **Spring-WS @PayloadRoot** định tuyến dựa trên QName payload, còn `ObjectFactory` bảo đảm response/client tạo đúng element XML.
-- **Contract-first** nghĩa là XSD/WSDL là nguồn sự thật cho hợp đồng công khai; generated Java binding chỉ là cầu nối để ứng dụng xử lý dữ liệu.
+- A **named complex type** describes data structure, whereas a **global element** carries the QName defining the XML root inside the SOAP Body.
+- XJC-generated **ObjectFactory** provides both Java type constructors and element wrapper methods backed by `@XmlElementDecl`.
+- **JAXBElement<T>** pairs `value` with QName, declared type, scope, and nil; it is required whenever one Java type can appear under multiple element names.
+- **@XmlRootElement** and **@XmlElementDecl** are two ways JAXB represents root/element declarations; which one is generated depends on XSD structure and binding customizations.
+- **Spring-WS `@PayloadRoot`** routes on the payload QName, while `ObjectFactory` ensures responses and clients emit the exact XML element.
+- **Contract-first** means XSD/WSDL is the source of truth for the public contract; generated Java bindings are merely the bridge allowing the application to handle data.
 
-**Câu hỏi tự kiểm tra:** XSD khai báo hai global elements `GetOrderRequest` và `CheckOrderRequest` cùng sử dụng `GetOrderRequestType`. Vì sao chỉ marshal một instance `GetOrderRequestType` có thể thất bại, trong khi `ObjectFactory.createGetOrderRequest(instance)` marshal thành công? Hãy giải thích cụ thể vai trò của QName, `@XmlElementDecl`, `JAXBElement` và cách Spring-WS lựa chọn endpoint.
-
+**Self-check question:** An XSD declares two global elements `GetOrderRequest` and `CheckOrderRequest`, both using `GetOrderRequestType`. Why can marshalling a raw `GetOrderRequestType` instance fail, whereas `ObjectFactory.createGetOrderRequest(instance)` succeeds? Explain specifically the roles of QName, `@XmlElementDecl`, `JAXBElement`, and how Spring-WS selects an endpoint.

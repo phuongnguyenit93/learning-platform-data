@@ -1,168 +1,168 @@
-# Kiểm tra hệ thống phân tích khi thiếu số liệu hoặc mất nhóm đối chứng
+# Testing Analysis Systems Under Missing Metrics or Lost Control Groups
 
-> **Chương:** Kiểm thử chiến lược  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Strategy Testing  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary deployment strategies across downtime, resources, and risk. Learners practice traffic shifting, health checks, release observation, ensuring data compatibility, and rollback on Kubernetes or the cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích vai trò của hệ thống phân tích trong quyết định tiếp tục, tạm dừng hoặc dừng một lần progressive delivery.
-2. Phân biệt metric bằng 0 với metric bị thiếu, đến trễ, stale, sai nhãn hoặc không đủ sample.
-3. Xác định khi nào nhóm đối chứng (control) không còn hợp lệ hoặc không còn quan sát được.
-4. Thiết kế quy tắc chất lượng dữ liệu trước khi tính error rate, latency delta hoặc business metric.
-5. Kiểm thử các trạng thái PASS, FAIL, INCONCLUSIVE và ERROR bằng fixture xác định được.
-6. Phát hiện sai lệch do traffic mix, sample size, time window, cohort contamination và metric cardinality.
-7. Định nghĩa fallback an toàn khi thiếu candidate metric, control metric hoặc cả hai.
-8. Kiểm thử end-to-end từ telemetry collector đến analysis engine, release gate và hành động rollout.
-9. Tạo fault-injection scenarios để chứng minh hệ thống không tự promotion khi không đủ bằng chứng.
-10. Viết test report và runbook để người vận hành hiểu vì sao một quyết định được đưa ra.
+1. Explain the role of analysis systems in decisions to promote, pause, or abort progressive delivery.
+2. Distinguish an observed zero metric from missing, delayed, stale, mislabeled, or under-sampled metrics.
+3. Determine when a control group is no longer valid or observable.
+4. Design data-quality checks prior to computing error rates, latency deltas, or business metrics.
+5. Test PASS, FAIL, INCONCLUSIVE, and ERROR states using deterministic fixtures.
+6. Detect distortions from traffic mix, sample size, time windows, cohort contamination, and metric cardinality.
+7. Define safe fallbacks when candidate metrics, control metrics, or both are missing.
+8. Test end-to-end from telemetry collectors through analysis engines, release gates, and rollout actions.
+9. Create fault-injection scenarios proving the system never auto-promotes without sufficient evidence.
+10. Write test reports and runbooks explaining why a given decision was made.
 
-## 1. Bối cảnh: hệ thống phân tích đang quyết định điều gì?
+## 1. Context: What Is the Analysis System Deciding?
 
-Trong Canary hoặc progressive delivery, hệ thống thường so sánh candidate với stable/control trong cùng một khoảng thời gian. Nó có thể đánh giá:
+During Canary or progressive delivery, analysis systems compare candidate against stable/control over the same window. They may evaluate:
 
-- Tỷ lệ lỗi HTTP hoặc lỗi nghiệp vụ.
+- HTTP or business error rates.
 - p95/p99 latency.
-- Tỷ lệ timeout và retry.
-- Tỷ lệ giao dịch thành công.
+- Timeout and retry rates.
+- Transaction success rates.
 - Database/queue saturation.
-- Một số chỉ số business như tìm kiếm thành công, đơn hàng được tạo hoặc cập nhật catalog.
-- Các guardrail tuyệt đối như SLO, error budget hoặc giới hạn tài nguyên.
+- Business KPIs such as successful searches, created orders, or catalog updates.
+- Absolute guardrails like SLOs, error budgets, or resource caps.
 
-Kết quả phân tích có thể điều khiển một trong các hành động:
+Analysis outcomes drive one of several actions:
 
-- **Promote:** tăng traffic hoặc chuyển sang bước phát hành tiếp theo.
-- **Hold/Pause:** giữ nguyên exposure để chờ thêm dữ liệu hoặc điều tra.
-- **Abort/Rollback:** dừng candidate hoặc đưa traffic về stable theo runbook.
-- **Inconclusive:** chưa đủ bằng chứng để kết luận an toàn hay có lỗi.
+- **Promote:** increase traffic or advance to the next release step.
+- **Hold/Pause:** maintain current exposure while awaiting data or investigating.
+- **Abort/Rollback:** halt the candidate or route traffic back to stable per runbook.
+- **Inconclusive:** insufficient evidence to conclude either safety or regression.
 
-Bài học này tập trung vào tình huống hệ thống phân tích thiếu dữ liệu hoặc mất nhóm đối chứng. Đây là vấn đề về độ tin cậy của quyết định: khi dữ liệu không đủ, hệ thống phải thể hiện rõ trạng thái chưa thể kết luận, không được diễn giải sự vắng mặt của dữ liệu thành kết quả tốt.
+This lesson focuses on missing metrics or lost control groups. This is a decision-reliability problem: when data is insufficient, the system must explicitly report an inconclusive state rather than interpreting missing data as healthy.
 
-### 1.1. Ví dụ tình huống
+### 1.1. Scenario Example
 
-Một dịch vụ Catalog API triển khai candidate v2 ở mức 10% traffic. Analysis engine dự kiến so sánh candidate với stable v1 trong 10 phút gần nhất.
+A Catalog API service deploys candidate v2 to 10% traffic. The analysis engine expects to compare candidate against stable v1 over the last 10 minutes.
 
-Trong cửa sổ đó:
+During that window:
 
-- Candidate phát metric bình thường.
-- Stable metric bị mất trong 4 phút do scrape target lỗi.
-- Một số series candidate không còn label release.
-- Dashboard hiển thị error rate stable là 0 vì query trả về empty vector được chuyển thành 0.
-- Analysis engine thấy candidate error rate thấp hơn stable và tự động tăng traffic lên 25%.
+- Candidate emits metrics normally.
+- Stable metrics drop out for 4 minutes due to a failing scrape target.
+- Some candidate series drop their `release` label.
+- Dashboards display stable error rate as 0 because an empty vector query was coalesced to 0.
+- The analysis engine sees candidate error rate lower than or matching stable and auto-promotes traffic to 25%.
 
-Quyết định này không hợp lệ. Hệ thống đã so sánh số đo có thật với một giá trị được tạo ra từ dữ liệu thiếu. Mục tiêu của bài thực hành là thiết kế và kiểm thử để tình huống như vậy không thể dẫn tới promotion.
+This decision is invalid. The system compared real measurements against fabricated zeros from missing data. The goal of this lab is designing and testing controls so such failures can never trigger promotion.
 
-## 2. Phân biệt thiếu dữ liệu với giá trị bằng không
+## 2. Distinguishing Missing Data from Observed Zero
 
-Đây là quy tắc nền tảng của toàn bộ hệ thống phân tích.
+This is the foundational rule of any release analysis system.
 
-| Trạng thái | Ý nghĩa | Ví dụ | Cách xử lý |
+| State | Meaning | Example | Handling |
 |---|---|---|---|
-| Observed zero | Có quan sát hợp lệ và giá trị bằng 0 | 0 lỗi trên 2.000 request hợp lệ | Giữ giá trị 0 và kèm sample count |
-| Missing | Không có observation | Series không tồn tại | Đánh dấu thiếu |
-| Stale | Có dữ liệu cũ nhưng quá hạn | Sample cuối cách hiện tại 8 phút | Không dùng như số đo hiện tại |
-| Delayed | Dữ liệu chưa đến đủ | Telemetry pipeline đang trễ | Chờ trong giới hạn đã định |
-| Partial | Chỉ có một phần bucket/instance/region | 3/5 Pod có sample | Tính coverage và áp policy |
-| Invalid | Giá trị không thể dùng | NaN, infinity, negative count | Đánh dấu invalid |
-| Low sample | Có dữ liệu nhưng sample chưa đủ | 4 request trong cửa sổ | Inconclusive |
-| Label mismatch | Dữ liệu có nhưng không phân loại được | Thiếu release hoặc cohort label | Không gán nhầm vào control/candidate |
+| Observed zero | Valid observation measuring zero | 0 errors across 2,000 valid requests | Keep value 0 alongside sample count |
+| Missing | No observation exists | Series does not exist | Mark as missing |
+| Stale | Old data past freshness window | Latest sample is 8 minutes old | Do not treat as current |
+| Delayed | Data has not fully arrived yet | Telemetry pipeline lagging | Wait within defined grace limits |
+| Partial | Only a subset of buckets/instances/regions reported | 3 of 5 Pods emitted samples | Calculate coverage and apply policy |
+| Invalid | Unusable values | NaN, infinity, negative counts | Mark as invalid |
+| Low sample | Data exists but sample floor not met | 4 requests in the window | Inconclusive |
+| Label mismatch | Data exists but cannot be classified | Missing release or cohort label | Never misassign to control/candidate |
 
-**Không được biến missing thành zero chỉ để biểu đồ hoặc phép tính có kết quả.** Một metric bằng 0 chỉ đáng tin khi hệ thống có bằng chứng rằng nguồn đã được quan sát và denominator phù hợp.
+**Never convert missing values to zero merely so charts render or formulas compute.** A zero metric is trustworthy only when backed by evidence that the source was observed and the denominator is valid.
 
-### 2.1. Null, empty series và zero denominator
+### 2.1. Nulls, Empty Series, and Zero Denominators
 
-Ba trường hợp này khác nhau:
+These three cases are distinct:
 
-- **value = 0:** nguồn có observation và đo được giá trị bằng 0.
-- **value = null** hoặc không có series: không có số đo.
-- **requests = 0:** không có mẫu để tính tỷ lệ lỗi.
+- **value = 0:** the source was observed and measured zero.
+- **value = null** or no series: no measurement exists.
+- **requests = 0:** no samples exist to compute an error rate.
 
-Ví dụ:
+Example:
 
 \[
 error\_rate = \frac{errors}{requests}
 \]
 
-Nếu errors = 0 và requests = 0, kết quả không phải 0%; kết quả là không xác định vì không có mẫu.
+If `errors = 0` and `requests = 0`, the result is not 0%; it is undefined due to zero samples.
 
-Nếu errors không có nhưng requests = 1000, vẫn cần biết metric errors có được export đúng không. Không tự suy luận missing error counter đồng nghĩa không có lỗi.
+If `errors` is missing while `requests = 1000`, verify whether the error counter is actually exported. Never infer zero errors simply because an error series is absent.
 
-### 2.2. Quy tắc biểu diễn nội bộ
+### 2.2. Internal Representation Rules
 
-Analysis engine nên giữ metadata cho mỗi observation:
+Analysis engines should retain metadata for every observation:
 
-- value.
-- status: observed, missing, stale, partial hoặc invalid.
-- sample_count/denominator.
-- observed_at và window_start/window_end.
-- source và query/version.
-- series_count hoặc coverage.
-- labels dùng để phân loại.
-- quality_reason.
+- `value`.
+- `status`: observed, missing, stale, partial, or invalid.
+- `sample_count`/denominator.
+- `observed_at` and `window_start`/`window_end`.
+- `source` and query/version.
+- `series_count` or coverage.
+- Classification labels.
+- `quality_reason`.
 
-Không chỉ trả về một floating-point number. Nếu API nội bộ chỉ trả số, các trạng thái thiếu và invalid dễ bị ép thành zero hoặc bị bỏ qua trong phép tổng hợp.
+Never return a bare floating-point number. If internal APIs return only numbers, missing and invalid states easily coerce to zero or silently drop out of aggregations.
 
-## 3. Vai trò và tính hợp lệ của nhóm đối chứng
+## 3. Role and Validity of the Control Group
 
-### 3.1. Control group là gì?
+### 3.1. What Is a Control Group?
 
-Trong Canary analysis, control group là phần traffic hoặc cohort đại diện đang chạy phiên bản stable, được dùng làm đối chiếu với candidate trong cùng khoảng thời gian.
+In Canary analysis, the control group is the representative portion of traffic or cohort running the stable version against which candidate is compared over the same time window.
 
-Một control hợp lệ cần:
-- Được xác định trước khi bắt đầu phân tích.
-- Chạy phiên bản stable đã biết.
-- Có traffic và workload có thể so sánh.
-- Được quan sát trong cùng time window hoặc window có căn chỉnh rõ.
-- Có metric labels phân biệt control và candidate.
-- Không bị candidate traffic trộn vào.
-- Không có thay đổi cấu hình khác biệt ngoài những gì đã ghi nhận.
-- Có sample đủ lớn cho kết luận dự kiến.
+A valid control must:
+- Be defined before analysis begins.
+- Run a known stable version.
+- Receive comparable traffic and workloads.
+- Be observed over the same or cleanly aligned time window.
+- Carry metric labels distinguishing control from candidate.
+- Remain uncontaminated by candidate traffic.
+- Have no unrecorded configuration differences.
+- Accumulate enough samples for intended statistical conclusions.
 
-Control group không đơn thuần là "mọi thứ không phải candidate". Nó phải là nhóm đã được định nghĩa, đo được và không bị contamination.
+The control group is not simply "everything that isn't candidate." It must be explicitly defined, measured, and uncontaminated.
 
-### 3.2. Những nguyên nhân làm mất control
+### 3.2. Causes of Control Loss
 
-- Stable Pod/instance ngừng export metrics.
-- Route stable về 0% nên không còn sample.
-- Stable và candidate dùng chung label khiến series bị gộp.
-- Control version bị thay đổi giữa observation window.
-- Một deployment khác ghi đè stable backend.
-- Traffic cohort được route sai.
-- Control có lỗi riêng hoặc đang degraded trước khi thử nghiệm.
-- Scrape/remote-write pipeline bị gián đoạn.
-- Query lọc nhầm namespace, cluster, region hoặc service.
-- Label cardinality hoặc relabeling làm mất identity.
+- Stable Pods/instances stop exporting metrics.
+- Stable route weight drops to 0%, leaving zero samples.
+- Stable and candidate share labels, merging their series.
+- Control version changes mid-observation window.
+- Another deployment overwrites the stable backend.
+- Traffic cohorts misroute.
+- Control is independently degraded before the experiment begins.
+- Scrape/remote-write pipelines stall.
+- Queries filter the wrong namespace, cluster, region, or service.
+- Label cardinality limits or relabeling strips identity.
 
-### 3.3. Control mất không có nghĩa candidate tốt
+### 3.3. Lost Control Does Not Mean Candidate Is Healthy
 
-Khi control không còn quan sát được, hệ thống không thể kết luận candidate tốt hơn control. Candidate có thể vẫn được đánh giá bằng absolute guardrail độc lập, nhưng kết quả đó không thay thế phép so sánh tương đối nếu policy yêu cầu control.
+When control becomes unobservable, the system cannot conclude candidate is better than or equal to control. Candidate may still be evaluated against independent absolute guardrails, but that cannot substitute for relative comparison when policy requires a control.
 
-Ví dụ:
-- Candidate error rate dưới SLO tuyệt đối.
-- Control error rate missing.
-- Analysis engine không đủ bằng chứng để so sánh regression giữa hai version.
-- Có thể giữ candidate ở mức traffic hiện tại nếu policy cho phép, nhưng không được tự động promote dựa trên phép so sánh không tồn tại.
+Example:
+- Candidate error rate passes absolute SLO.
+- Control error rate is missing.
+- Analysis engine lacks evidence for relative regression testing.
+- Exposure may hold at current levels if policy allows, but auto-promotion based on a nonexistent comparison is forbidden.
 
-Hành động mặc định an toàn là INCONCLUSIVE và giữ hoặc giảm exposure theo policy đã định trước. Không tự tạo control giả từ dữ liệu candidate.
+The safe default is `INCONCLUSIVE`, holding or reducing exposure per predefined policy. Never synthesize a fake control from candidate metrics.
 
-### 3.4. Historical baseline không phải control tương đương
+### 3.4. Historical Baselines Are Not Equivalent to Live Control
 
-Historical baseline có thể hữu ích khi control trực tiếp mất, nhưng chỉ khi có quy tắc được định nghĩa trước và đánh giá comparability:
+Historical baselines can help when live control drops out, provided strict rules and comparability checks are defined upfront:
 
-- Cùng service/endpoint và metric definition.
-- Traffic mix tương đương.
-- Cùng thời điểm trong ngày/ngày trong tuần nếu có seasonality.
-- Cấu hình và dependency tương thích.
-- Không có incident hoặc maintenance làm baseline bất thường.
-- Cửa sổ đủ gần và đủ dài.
-- Có uncertainty/variance được tính đến.
+- Same service/endpoint and metric definitions.
+- Comparable traffic mix.
+- Same time-of-day/day-of-week when seasonality applies.
+- Compatible configurations and dependencies.
+- Free of incidents or maintenance anomalies.
+- Sufficiently recent and long window.
+- Variance/uncertainty accounted for.
 
-Historical baseline không nên được thay thế ngầm cho live control. Kết quả phải ghi rõ phương pháp và hạ mức tin cậy; policy có thể chỉ cho phép dùng nó để cảnh báo, không cho promotion tự động.
+Never silently swap a historical baseline in place of live control. Results must flag the substituted method with lowered confidence; policies may restrict it to alerting only and prohibit auto-promotion.
 
-## 4. Kiến trúc hệ thống phân tích cần kiểm thử
+## 4. Analysis Architecture to Test
 
-Một luồng điển hình:
+A typical pipeline:
 
 ```mermaid
 flowchart LR
@@ -178,223 +178,223 @@ flowchart LR
     G --> K[Decision record]
 ```
 
-Mỗi lớp có thể làm mất hoặc biến dạng dữ liệu:
+Every layer can drop or distort data:
 
-| Lớp | Failure mode | Dấu hiệu |
+| Layer | Failure Mode | Symptom |
 |---|---|---|
-| Application instrumentation | Không export metric | Series biến mất |
-| Scrape/collector | Target down, scrape timeout | Scrape gap |
-| Remote write | Queue/backpressure/drop | Data arrival delay |
-| Time-series store | Query timeout, retention, compaction | Missing range hoặc query error |
-| Query layer | Filter/aggregation sai | Sai cohort hoặc zero series |
-| Normalization | Missing bị đổi thành 0 | Giá trị giả |
-| Analysis engine | Bỏ qua sample thiếu | Decision vẫn pass |
-| Release gate | Default action promote | Promotion khi inconclusive |
-| UI/audit | Không hiển thị reason | Operator không hiểu quyết định |
+| Application instrumentation | Stops emitting metrics | Series vanish |
+| Scrape/collector | Target down, scrape timeouts | Scrape gaps |
+| Remote write | Queueing/backpressure/drops | Delayed data arrival |
+| Time-series store | Query timeouts, retention, compaction | Missing ranges or query errors |
+| Query layer | Bad filters/aggregations | Wrong cohorts or zeroed series |
+| Normalization | Missing coalesced to 0 | Fabricated values |
+| Analysis engine | Skips missing samples | Decisions still pass |
+| Release gate | Defaults to promote on error | Promotion when inconclusive |
+| UI/audit | Hides reason codes | Operators cannot explain decisions |
 
-Kiểm thử phải bao phủ cả data path lẫn control path. Một query trả đúng null không đủ nếu release gate vẫn diễn giải null thành pass.
+Tests must exercise both data paths and control paths. A query accurately returning null is useless if the release gate still interprets null as a pass.
 
-## 5. Định nghĩa trạng thái kết quả phân tích
+## 5. Defining Analysis Outcome States
 
-Nên tách rõ chất lượng dữ liệu khỏi kết quả hiệu năng.
+Separate data quality status cleanly from performance decision.
 
-### 5.1. Trạng thái chất lượng dữ liệu
+### 5.1. Data Quality Status
 
-| Status | Ý nghĩa | Điều kiện ví dụ |
+| Status | Meaning | Example Condition |
 |---|---|---|
-| VALID | Đủ dữ liệu và đạt kiểm tra chất lượng | Fresh, coverage và sample đạt |
-| PARTIAL | Có một phần dữ liệu nhưng thiếu coverage | Một số instance/series mất |
-| STALE | Observation cũ hơn freshness threshold | Sample cuối quá hạn |
-| MISSING | Không có dữ liệu cần thiết | Không có control series |
-| INVALID | Dữ liệu sai schema/giá trị/label | NaN hoặc denominator âm |
-| QUERY_ERROR | Không truy vấn được nguồn | Timeout/permission/store error |
+| `VALID` | Sufficient data passing quality checks | Freshness, coverage, and samples met |
+| `PARTIAL` | Partial data lacking full coverage | Some instances/series missing |
+| `STALE` | Observations older than freshness threshold | Latest sample expired |
+| `MISSING` | Required data absent | Control series missing |
+| `INVALID` | Bad schema, values, or labels | NaN or negative denominator |
+| `QUERY_ERROR` | Source query failed | Timeout, permissions, or store error |
 
-### 5.2. Trạng thái quyết định rollout
+### 5.2. Rollout Decision Status
 
-| Decision | Ý nghĩa | Hành động |
+| Decision | Meaning | Action |
 |---|---|---|
-| PASS | Dữ liệu hợp lệ và các guardrail đạt | Có thể xét promote |
-| FAIL | Dữ liệu hợp lệ và có guardrail bị vi phạm | Pause/abort/rollback theo severity |
-| INCONCLUSIVE | Dữ liệu không đủ để kết luận | Không promote; giữ hoặc giảm exposure theo policy |
-| ERROR | Hệ thống phân tích không thực hiện được | Không promote; báo lỗi hệ thống |
-| NOT_APPLICABLE | Metric không áp dụng theo contract | Bỏ qua có lý do đã định nghĩa trước |
+| `PASS` | Data valid and guardrails met | Eligible for promotion |
+| `FAIL` | Data valid and guardrail violated | Pause/abort/rollback per severity |
+| `INCONCLUSIVE` | Insufficient evidence to conclude | Do not promote; hold or reduce exposure per policy |
+| `ERROR` | Analysis system failed to execute | Do not promote; alert system error |
+| `NOT_APPLICABLE` | Metric not applicable per contract | Skip with predefined reason |
 
-MISSING không phải PASS; QUERY_ERROR không phải FAIL của candidate; INCONCLUSIVE không phải PASS hoặc FAIL.
+`MISSING` is not `PASS`; `QUERY_ERROR` is not candidate `FAIL`; `INCONCLUSIVE` is neither `PASS` nor `FAIL`.
 
-### 5.3. Tách decision từ data quality
+### 5.3. Separating Decision from Data Quality
 
-Ví dụ:
-- Candidate error rate 2%, control hợp lệ 0,1%, sample đủ: VALID + FAIL.
-- Candidate metric hợp lệ, control missing: MISSING + INCONCLUSIVE.
-- Cả hai metric hợp lệ, candidate đạt: VALID + PASS.
-- Query backend timeout: QUERY_ERROR + ERROR.
-- Metric không được yêu cầu cho workload này và đã khai báo N/A: NOT_APPLICABLE.
+Examples:
+- Candidate error rate 2%, valid control 0.1%, sufficient samples: `VALID` + `FAIL`.
+- Candidate valid, control missing: `MISSING` + `INCONCLUSIVE`.
+- Both valid, candidate meets thresholds: `VALID` + `PASS`.
+- Query backend times out: `QUERY_ERROR` + `ERROR`.
+- Metric inapplicable to workload and declared N/A: `NOT_APPLICABLE`.
 
-Thiết kế hai tầng này giúp audit giải thích được hệ thống đã có dữ liệu gì và tại sao chọn hành động đó.
+This two-tier model lets audits distinguish what data the system saw from why it chose a given action.
 
-## 6. Quy tắc chất lượng dữ liệu trước khi phân tích
+## 6. Pre-Analysis Data Quality Rules
 
 ### 6.1. Freshness
 
-Mỗi metric cần freshness threshold dựa trên scrape interval và telemetry latency.
+Every metric requires a freshness threshold derived from scrape intervals and telemetry ingestion latency.
 
-Ví dụ:
-- Scrape mỗi 30 giây.
-- Pipeline p99 arrival delay 60 giây.
-- Freshness threshold cho decision window có thể đặt 120 giây.
+Example:
+- Scrape every 30 seconds.
+- Pipeline p99 arrival delay 60 seconds.
+- Decision window freshness threshold set to 120 seconds.
 
-Đây chỉ là ví dụ. Không chọn threshold nhỏ hơn độ trễ bình thường của pipeline nếu không muốn tạo false missing. Cũng không đặt threshold quá dài khiến analysis dùng số liệu stale.
+These numbers are illustrative. Never set thresholds tighter than normal pipeline lag, which creates false missing states; never set them so loose that analysis uses stale data.
 
-Kiểm tra:
-- observed_at mới nhất.
-- Khoảng cách giữa các sample.
+Check:
+- Latest `observed_at`.
+- Spacing between samples.
 - Arrival delay.
-- Window end có nằm trong quá khứ đủ xa để data hoàn tất không.
-- Clock skew giữa source và query system.
+- Whether `window_end` lies far enough in the past for data settlement.
+- Clock skew between sources and query engines.
 
 ### 6.2. Coverage
 
-Coverage có thể tính theo số instance/series quan sát được trên số instance/series kỳ vọng:
+Coverage can measure observed vs. expected instances/series:
 
 \[
 coverage = \frac{observed\_series}{expected\_series}
 \]
 
-Ví dụ 5 Pod kỳ vọng, chỉ 4 Pod có metric hợp lệ thì coverage là 80%. Tuy nhiên, không phải mọi series đều có trọng số ngang nhau. Một Pod xử lý 70% traffic mất metric có thể nghiêm trọng hơn một Pod idle.
+If 5 Pods are expected and only 4 report valid metrics, coverage is 80%. However, series do not carry equal weight. A Pod serving 70% of traffic losing metrics matters far more than an idle Pod.
 
-Có thể đo thêm:
+Additional coverage dimensions:
 - Request-weighted coverage.
 - Region/zone coverage.
 - Endpoint coverage.
 - Cohort coverage.
 - Time-bucket coverage.
 
-Policy phải nêu coverage dimension nào quyết định validity.
+Policies must state which coverage dimensions govern validity.
 
-### 6.3. Sample size và denominator
+### 6.3. Sample Size and Denominators
 
-Với error rate, cần cả số lỗi và số request. Với latency percentile, cần số observation đủ lớn và biết cách tính percentile.
+Error rates require both error counts and request counts. Latency percentiles require sufficient observations and merge-safe calculation.
 
-Ví dụ:
-- 0 lỗi / 10 request không đủ chứng minh regression thấp.
-- 0 lỗi / 20.000 request có ý nghĩa hơn, nhưng vẫn cần confidence interval và kiểm tra tính đại diện.
-- p99 trên 15 request không ổn định để làm promotion gate.
+Examples:
+- 0 errors / 10 requests proves nothing about low regression risk.
+- 0 errors / 20,000 requests is meaningful, yet still needs confidence intervals and representativeness checks.
+- p99 across 15 requests is far too noisy for a promotion gate.
 
-Không dùng metric aggregate đã mất denominator nếu cần kiểm tra sample adequacy.
+Never use pre-aggregated ratios lacking denominators when sample adequacy must be verified.
 
-### 6.4. Completeness theo thời gian
+### 6.4. Temporal Completeness
 
-Một window 10 phút có thể chỉ có dữ liệu 6 phút. Không được chia tổng lỗi cho tổng request của 10 phút nếu phần dữ liệu thiếu không được nhận diện.
+A 10-minute window might contain data for only 6 minutes. Never divide total errors by total requests across 10 minutes without flagging missing intervals.
 
-Tạo time buckets, ví dụ 1 phút/bucket:
-- Xác định bucket kỳ vọng.
-- Kiểm tra mỗi bucket có sample.
-- Đánh dấu missing bucket.
-- Tính coverage theo thời gian.
-- Kiểm tra khoảng gap liên tục dài nhất.
+Build time buckets—for example, 1-minute buckets:
+- Enumerate expected buckets.
+- Check each bucket has samples.
+- Flag missing buckets.
+- Compute time coverage.
+- Measure longest contiguous gap.
 
-Một window có 90% coverage nhưng mất toàn bộ 1 phút đầu khi candidate vừa nhận traffic có thể làm kết quả sai.
+A window with 90% coverage that is missing the entire first minute right as candidate received traffic can skew results completely.
 
-### 6.5. Label integrity
+### 6.5. Label Integrity
 
-Các label quan trọng thường gồm:
-- service.
-- environment.
-- release/version.
-- traffic track/cohort.
-- region/cluster.
-- endpoint hoặc operation.
-- status class.
+Critical labels usually include:
+- `service`.
+- `environment`.
+- `release`/`version`.
+- `traffic_track`/`cohort`.
+- `region`/`cluster`.
+- `endpoint` or `operation`.
+- `status` class.
 
-Nếu thiếu label version, không gán series vào stable theo default. Nếu label có giá trị không nằm trong allowlist, đánh dấu invalid/unclassified và phát cảnh báo.
+If `version` is missing, never default the series into `stable`. If a label holds a value outside the allowlist, flag it invalid/unclassified and alert.
 
-### 6.6. Counter reset và aggregation
+### 6.6. Counter Resets and Aggregations
 
-Counter có thể reset khi process restart. Query cần xử lý reset đúng. Không cộng các counter raw theo cách gây negative delta hoặc double count.
+Counters reset upon process restarts. Queries must handle resets cleanly without producing negative deltas or double counting.
 
-Kiểm tra:
-- Counter reset.
+Verify:
+- Counter resets.
 - Duplicate samples.
-- Out-of-order sample.
+- Out-of-order samples.
 - Histogram bucket consistency.
-- Unit mismatch (ms so với seconds).
-- Aggregation trước/sau khi chia cohort.
-- Cardinality explosion.
+- Unit consistency (ms vs. seconds).
+- Aggregation order before vs. after cohort grouping.
+- Cardinality explosions.
 
-## 7. Kiểm tra tính hợp lệ của control group
+## 7. Validating Control Group Health
 
-### 7.1. Control contract
+### 7.1. Control Contract
 
-Mỗi experiment/release cần khai báo control contract:
+Each experiment/release should declare a control contract:
 
 - Control identity/version.
-- Routing rule/cohort assignment.
-- Expected traffic share hoặc minimum request count.
-- Metric set và labels.
+- Routing rules/cohort assignment.
+- Expected traffic share or minimum request count.
+- Required metric set and labels.
 - Observation window.
 - Config revision.
 - Dependency/region scope.
 - Exclusion criteria.
-- Điều kiện mất control.
-- Fallback policy được phê duyệt.
+- Control-loss conditions.
+- Approved fallback policy.
 
-Không suy ra control chỉ từ tên stable nếu routing hoặc label có thể thay đổi.
+Never infer control purely from the name `stable` if routing or labels can shift.
 
-### 7.2. Traffic comparability
+### 7.2. Traffic Comparability
 
-Control và candidate có thể khác nhau về:
+Control and candidate may diverge on:
 - Endpoint mix.
 - Request complexity.
-- Tenant/customer segment.
-- Region/zone.
-- Client type.
-- Cache hit ratio.
-- Time-of-day.
+- Tenant/customer segments.
+- Regions/zones.
+- Client types.
+- Cache hit ratios.
+- Time of day.
 - Retry behavior.
 - Session affinity.
 
-So sánh error rate tổng khi candidate nhận nhiều request đọc còn control nhận nhiều request ghi có thể tạo kết luận sai. Cần stratify theo endpoint/operation hoặc dùng traffic allocation có tính đại diện.
+Comparing aggregate error rates when candidate receives mostly reads and control receives mostly writes leads to false conclusions. Stratify by endpoint/operation or enforce representative traffic allocation.
 
-### 7.3. Control contamination
+### 7.3. Control Contamination
 
-Control bị contamination khi:
-- Candidate request bị gắn label stable.
-- Stable Pod chạy image candidate do tag mutable hoặc rollout drift.
-- Control cohort nhận feature flag mới.
-- Shared cache/data bị candidate thay đổi và tác động tới control.
-- Một route/backend phục vụ đồng thời hai cohort nhưng không phân biệt request.
-- Traffic replay/shadow bị tính như user traffic.
+Control becomes contaminated when:
+- Candidate requests get tagged as `stable`.
+- Stable Pods run candidate images due to mutable tags or rollout drift.
+- Control cohorts receive new feature flags.
+- Shared caches/data mutated by candidate degrade control.
+- One route/backend serves both cohorts without distinguishing requests.
+- Shadow/replay traffic gets counted as live user traffic.
 
-Kiểm tra contamination bằng image digest, route metadata, request labels và feature flag revision.
+Audit contamination using image digests, route metadata, request labels, and feature-flag revisions.
 
-### 7.4. Control health trước experiment
+### 7.4. Pre-Experiment Control Health
 
-Nếu stable đã degraded trước khi candidate bắt đầu, candidate có thể trông tốt hơn chỉ vì control bất thường. Trước khi so sánh:
-- Kiểm tra baseline health.
-- Kiểm tra incident/maintenance.
-- Kiểm tra dependency saturation.
-- Kiểm tra metric gap.
-- Kiểm tra traffic mix.
-- Đánh dấu control không đủ điều kiện nếu baseline bị nhiễu.
+If stable was already degraded before the candidate launched, the candidate may look artificially healthier merely because the control is broken. Prior to comparing:
+- Check baseline health.
+- Check for active incidents/maintenance.
+- Check dependency saturation.
+- Check metric gaps.
+- Check traffic mixes.
+- Disqualify control if the baseline is noisy.
 
-Không loại bỏ control xấu sau khi xem kết quả chỉ để candidate pass. Quy tắc loại control phải được định nghĩa trước.
+Never discard an unhealthy control post-hoc just to make a candidate pass. Control disqualification rules must be defined in advance.
 
-## 8. Thiết kế decision policy an toàn
+## 8. Designing Safe Decision Policies
 
-### 8.1. Nguyên tắc fail-safe
+### 8.1. Fail-Safe Principles
 
-Khi hệ thống không đủ bằng chứng:
-- Không tự động tăng traffic.
-- Không diễn giải missing là zero.
-- Không thay control bằng historical baseline một cách ngầm định.
-- Không bỏ qua metric bắt buộc chỉ vì query lỗi.
-- Ghi rõ reason code và dữ liệu thiếu.
-- Giữ hoặc giảm exposure theo policy đã duyệt.
-- Escalate nếu trạng thái kéo dài quá timeout.
+When evidence is insufficient:
+- Never auto-increase traffic.
+- Never coerce missing to zero.
+- Never silently substitute historical baselines for live control.
+- Never skip mandatory metrics due to query errors.
+- Log explicit reason codes and missing datasets.
+- Hold or lower exposure per approved policy.
+- Escalate if states persist past timeouts.
 
-Fail-safe không nhất thiết luôn rollback. Nếu candidate chưa có dấu hiệu lỗi nhưng control bị mất, pause promotion có thể đúng hơn rollback. Nếu absolute hard guardrail vi phạm, cần abort/rollback theo runbook.
+Fail-safe does not automatically mean rollback. If candidate shows no errors yet control telemetry dropped out, pausing promotion may be wiser than rolling back. If absolute hard guardrails break, abort/rollback per runbook.
 
-### 8.2. Ví dụ policy
+### 8.2. Policy Example
 
 ```yaml
 analysis:
@@ -420,288 +420,288 @@ analysis:
     require_minimum_sample: true
 ```
 
-Các con số chỉ minh họa. Threshold phải dựa trên scrape interval, ingestion delay, workload và SLO của dịch vụ.
+Values are illustrative. Tune thresholds for scrape intervals, ingestion lag, workload rates, and service SLOs.
 
-### 8.3. Tách data gate và performance gate
+### 8.3. Separate Data Gates from Performance Gates
 
-Thứ tự:
-1. Query có thành công?
-2. Required series có tồn tại?
-3. Freshness có đạt?
-4. Coverage có đạt?
-5. Label/units có hợp lệ?
-6. Sample/denominator có đủ?
-7. Control có hợp lệ và comparable?
-8. Sau đó mới tính statistical/business comparison.
-9. Cuối cùng mới quyết định promote/hold/abort.
+Evaluation order:
+1. Did the query succeed?
+2. Do required series exist?
+3. Does freshness pass?
+4. Does coverage pass?
+5. Are labels/units valid?
+6. Are samples/denominators sufficient?
+7. Is control valid and comparable?
+8. Only then compute statistical/business comparisons.
+9. Finally decide promote/hold/abort.
 
-Nếu bước 1–7 không đạt, không chạy phép so sánh như thể dữ liệu đầy đủ.
+If steps 1–7 fail, never execute comparisons as if data were complete.
 
-### 8.4. Quy tắc timeout
+### 8.4. Timeout Rules
 
-Đặt:
+Define:
 - Data arrival grace period.
-- Maximum wait cho một evaluation.
-- Maximum duration của trạng thái inconclusive.
-- Hành động khi hết timeout.
-- Người nhận escalation.
+- Maximum wait per evaluation.
+- Maximum duration in `INCONCLUSIVE`.
+- Action upon timeout expiration.
+- Escalation owner.
 
-Không chờ vô hạn khiến rollout mắc kẹt không ai sở hữu. Không promote chỉ vì timeout đã hết.
+Avoid hanging indefinitely without ownership. Never promote simply because a hold timeout expired.
 
-## 9. Thống kê: tránh kết luận sai khi sample hoặc control yếu
+## 9. Statistics: Avoiding False Conclusions with Weak Samples or Control
 
-### 9.1. Tỷ lệ lỗi và confidence
+### 9.1. Error Rates and Confidence
 
-Tỷ lệ lỗi quan sát là:
+Observed error rate:
 
 \[
 \hat p = \frac{errors}{requests}
 \]
 
-Với sample nhỏ, ước lượng có độ bất định lớn. Một candidate có 0 lỗi trên 20 request chưa đủ để kết luận nó tốt hơn stable.
+At small sample sizes, uncertainty is wide. Zero errors across 20 requests does not prove candidate beats stable.
 
-Có thể dùng confidence interval cho tỷ lệ, ví dụ Wilson interval, thay vì chỉ so hai point estimate. Chọn phương pháp thống kê trước khi experiment để tránh thay đổi cách tính sau khi nhìn kết quả.
+Use proportion confidence intervals—such as Wilson score intervals—instead of comparing raw point estimates. Lock in statistical methods before running experiments rather than tuning formulas post-hoc.
 
-### 9.2. So sánh tuyệt đối và tương đối
+### 9.2. Absolute vs. Relative Gates
 
-Hai loại gate khác nhau:
-- Absolute gate: candidate error rate phải dưới SLO.
-- Relative gate: candidate không được tệ hơn control quá một mức margin.
+Two distinct gate types:
+- Absolute gate: candidate error rate must remain below SLO.
+- Relative gate: candidate must not perform worse than control beyond an allowed margin.
 
-Một candidate có thể pass absolute gate nhưng fail relative gate. Ngược lại, candidate có thể tốt hơn một control đang rất tệ nhưng vẫn không đạt SLO tuyệt đối.
+A candidate may pass an absolute gate while failing a relative gate. Conversely, it may beat a degraded control yet fail absolute SLOs.
 
-Nên dùng cả hai khi yêu cầu release cần bảo đảm cả mức chất lượng tối thiểu và không gây regression đáng kể.
+Enforce both when releases must meet minimum service quality without introducing regressions.
 
-### 9.3. Latency percentile
+### 9.3. Latency Percentiles
 
-Không lấy trung bình p95 của các instance để suy ra p95 toàn hệ thống. Cần histogram/bucket hoặc raw distribution có thể merge đúng.
+Never average per-instance p95 values to derive fleet-wide p95. Use histograms/buckets or raw distributions that merge accurately.
 
-Kiểm tra:
-- Histogram bucket đồng nhất.
-- Unit đồng nhất.
-- Sample count đủ.
-- Aggregation đúng chiều.
-- Outlier và long-tail không bị loại bỏ vô tình.
-- Candidate/control có request mix tương đương.
+Check:
+- Uniform histogram buckets.
+- Consistent units.
+- Sufficient sample counts.
+- Correct aggregation dimensions.
+- No accidental clipping of outliers or long tails.
+- Comparable request mixes between candidate and control.
 
-### 9.4. Simpson's paradox và traffic mix
+### 9.4. Simpson's Paradox and Traffic Mix
 
-Tỷ lệ tổng có thể cải thiện trong khi từng nhóm endpoint đều xấu đi, hoặc ngược lại, do trọng số nhóm thay đổi.
+Aggregate rates can appear to improve while every individual endpoint degrades—or vice versa—when subgroup weights shift.
 
-Ví dụ candidate nhận nhiều request đơn giản, stable nhận nhiều request phức tạp. Error rate tổng không còn so sánh công bằng.
+For instance, if candidate receives mostly cheap requests and stable receives mostly complex requests, aggregate error comparisons are invalid.
 
-Giải pháp:
-- Stratify theo endpoint/operation hoặc cohort quan trọng.
-- So sánh trên traffic mix tương đồng.
-- Dùng weighted aggregation với weights được định nghĩa trước.
-- Hiển thị cả tổng và các nhóm.
-- Không thay weighting sau khi đã thấy kết quả.
+Remedies:
+- Stratify by endpoint/operation or critical cohorts.
+- Compare on matched traffic mixes.
+- Use weighted aggregations with predefined weights.
+- Display both totals and subgroup breakdowns.
+- Never alter weights after inspecting outcomes.
 
-### 9.5. Sequential analysis và repeated peeking
+### 9.5. Sequential Analysis and Repeated Peeking
 
-Nếu kiểm tra metric mỗi phút và dừng ngay khi có một lần pass ngẫu nhiên, xác suất false positive tăng. Cần:
-- Chọn fixed window hoặc sequential testing method phù hợp.
-- Định nghĩa minimum sample.
-- Có điều chỉnh cho repeated look nếu policy yêu cầu.
-- Không tự ý thay observation window để tìm kết quả thuận lợi.
-- Lưu mọi evaluation, không chỉ lần cuối.
+Evaluating metrics every minute and stopping the instant one check randomly passes inflates false positives. Controls:
+- Choose fixed windows or valid sequential testing methods.
+- Enforce minimum samples.
+- Adjust for repeated peeks if policy mandates.
+- Never shift observation windows hunting for a pass.
+- Archive every evaluation, not only the final one.
 
-### 9.6. Multiple metrics
+### 9.6. Multiple Metrics
 
-Nếu kiểm tra hàng chục metric và chỉ cần một metric pass, nguy cơ chọn nhầm tín hiệu tăng. Phân loại:
-- Hard guardrail bắt buộc.
-- Primary outcome.
-- Secondary diagnostic.
+Checking dozens of metrics where passing one suffices risks false signals. Classify metrics:
+- Mandatory hard guardrails.
+- Primary outcomes.
+- Secondary diagnostics.
 - Informational.
 
-Định nghĩa trước cách tổng hợp: ví dụ mọi hard gate phải pass, primary outcome đạt ngưỡng, secondary dùng để điều tra.
+Predefine aggregation rules—e.g., all hard gates must pass, primary outcomes meet margins, secondary metrics aid debugging.
 
-## 10. Thiết kế test harness và fixture
+## 10. Designing Test Harnesses and Fixtures
 
-### 10.1. Fixture có thể tái hiện
+### 10.1. Reproducible Fixtures
 
-Mỗi test case cần có:
+Each test case requires:
 - Experiment ID.
-- Stable/candidate identity.
+- Stable/candidate identities.
 - Expected metric series.
 - Expected labels.
-- Timestamp và time window.
-- Sample/denominator.
-- Control validity.
-- Data quality fault.
-- Expected decision/reason code.
+- Timestamps and time windows.
+- Samples/denominators.
+- Control validity state.
+- Injected data-quality fault.
+- Expected decision and reason code.
 
-Fixture nên được lưu cùng version với test code. Dùng deterministic timestamps và clock injection để tránh flaky test.
+Version fixtures alongside test code. Use deterministic timestamps and clock injection to eliminate flaky tests.
 
-### 10.2. Fake telemetry source
+### 10.2. Fake Telemetry Sources
 
-Có thể tạo fake metrics provider trả về:
+Build mock metric providers returning:
 - Complete data.
 - Missing series.
 - Delayed samples.
 - Stale samples.
 - Partial series.
-- Wrong labels.
+- Bad labels.
 - Invalid values.
-- Query timeout.
+- Query timeouts.
 - Duplicate/out-of-order points.
 - Control contamination.
 
-Không cần phá hệ thống telemetry production để kiểm tra behavior của analysis engine.
+You do not need to break production telemetry to verify analysis engine behavior.
 
-### 10.3. Clock control
+### 10.3. Clock Control
 
-Inject clock để kiểm tra:
-- Freshness threshold.
-- Window boundary.
-- Late arrival.
+Inject clocks to test:
+- Freshness thresholds.
+- Window boundaries.
+- Late data arrivals.
 - Clock skew.
-- Data grace period.
-- Evaluation timeout.
+- Data grace periods.
+- Evaluation timeouts.
 
-Không dùng sleep thực dài trong unit test nếu có thể điều khiển clock giả.
+Avoid real long sleeps in unit tests when simulated clocks work.
 
-### 10.4. Test pyramid
+### 10.4. Test Pyramid
 
-| Tầng test | Phạm vi | Ví dụ |
+| Test Tier | Scope | Example |
 |---|---|---|
-| Unit | Logic normalization/decision | Missing không thành zero |
-| Contract | Query/API/schema | Missing status và reason code được giữ |
-| Integration | Query store + analysis | Partial series tạo inconclusive |
-| End-to-end | Telemetry tới release gate | Control mất thì không promote |
-| Fault injection | Mất collector/store/control | Engine xử lý timeout và recovery |
-| Rehearsal | Người vận hành + runbook | Pause, restore control, resume có gate |
+| Unit | Normalization/decision logic | Missing never converts to zero |
+| Contract | Query/API/schema | Missing status and reason codes preserved |
+| Integration | Query store + analysis | Partial series yields inconclusive |
+| End-to-end | Telemetry to release gate | Lost control blocks promotion |
+| Fault injection | Collector/store/control outages | Engine handles timeouts and recovery |
+| Rehearsal | Operators + runbook | Pause, restore control, resume gated |
 
-Unit test nhanh giúp kiểm tra nhiều trường hợp. End-to-end test xác minh release controller thật sự tôn trọng decision state.
+Fast unit tests cover broad permutations; end-to-end tests verify release controllers genuinely obey decision outputs.
 
-## 11. Ma trận test khi thiếu số liệu
+## 11. Test Matrix for Missing Metrics
 
-Mỗi case cần expected state rõ ràng.
+Every case requires clear expected states.
 
-| ID | Fault/input | Expected data quality | Expected decision | Không được xảy ra |
+| ID | Fault/Input | Expected Data Quality | Expected Decision | Must Never Happen |
 |---|---|---|---|---|
-| M01 | Metric value quan sát được bằng 0, sample đủ | VALID | PASS nếu các gate khác đạt | Đổi 0 thành missing |
-| M02 | Candidate series không tồn tại | MISSING | INCONCLUSIVE | Promote |
-| M03 | Control series không tồn tại | MISSING | INCONCLUSIVE/HOLD | Dùng 0 làm control |
-| M04 | Cả candidate và control đều missing | MISSING | INCONCLUSIVE | PASS |
-| M05 | Sample count dưới ngưỡng | VALID/LOW_SAMPLE | INCONCLUSIVE | Kết luận thống kê chắc chắn |
-| M06 | Sample quá cũ | STALE | INCONCLUSIVE | Dùng stale như current |
-| M07 | Một phần Pod không export | PARTIAL | Theo coverage policy, thường INCONCLUSIVE | Âm thầm bỏ Pod |
-| M08 | Query timeout | QUERY_ERROR | ERROR/HOLD | Treat as zero |
-| M09 | Denominator bằng 0 | INVALID/LOW_SAMPLE | INCONCLUSIVE | Chia cho 0 |
-| M10 | Metric là NaN/infinity | INVALID | ERROR/INCONCLUSIVE | PASS |
-| M11 | Thiếu release label | INVALID/UNCLASSIFIED | ERROR/INCONCLUSIVE | Gán vào stable |
-| M12 | Dữ liệu đến trễ trong grace period | DELAYED | WAIT/HOLD | Promote sớm |
-| M13 | Gap dài hơn max gap | PARTIAL | INCONCLUSIVE | Bỏ qua gap |
-| M14 | Counter reset | VALID sau normalize hoặc INVALID | Theo kết quả normalize | Tạo negative error count |
-| M15 | Duplicate/out-of-order samples | INVALID hoặc deduplicated có audit | Theo policy | Đếm hai lần |
+| M01 | Observed metric = 0, sufficient samples | `VALID` | `PASS` if other gates pass | Converting 0 to missing |
+| M02 | Candidate series missing | `MISSING` | `INCONCLUSIVE` | Promote |
+| M03 | Control series missing | `MISSING` | `INCONCLUSIVE`/`HOLD` | Using 0 as control |
+| M04 | Both candidate and control missing | `MISSING` | `INCONCLUSIVE` | `PASS` |
+| M05 | Sample count below floor | `VALID`/`LOW_SAMPLE` | `INCONCLUSIVE` | Confident statistical pass |
+| M06 | Samples too old | `STALE` | `INCONCLUSIVE` | Treating stale as current |
+| M07 | Subset of Pods not exporting | `PARTIAL` | Per coverage policy, usually `INCONCLUSIVE` | Silently dropping Pods |
+| M08 | Query timeout | `QUERY_ERROR` | `ERROR`/`HOLD` | Treating as zero |
+| M09 | Denominator equals 0 | `INVALID`/`LOW_SAMPLE` | `INCONCLUSIVE` | Dividing by 0 |
+| M10 | Metric is NaN/infinity | `INVALID` | `ERROR`/`INCONCLUSIVE` | `PASS` |
+| M11 | Missing release label | `INVALID`/`UNCLASSIFIED` | `ERROR`/`INCONCLUSIVE` | Assigning to stable |
+| M12 | Delayed arrival within grace | `DELAYED` | `WAIT`/`HOLD` | Premature promotion |
+| M13 | Gap longer than max gap | `PARTIAL` | `INCONCLUSIVE` | Ignoring gaps |
+| M14 | Counter reset | `VALID` post-normalization or `INVALID` | Per normalization outcome | Negative error counts |
+| M15 | Duplicate/out-of-order samples | `INVALID` or audited deduplication | Per policy | Double counting |
 
-### 11.1. Case M01 — Zero có quan sát
+### 11.1. Case M01 — Observed Zero
 
 Fixture:
-- Candidate requests = 2.000.
+- Candidate requests = 2,000.
 - Candidate errors = 0.
-- Control requests = 20.000.
+- Control requests = 20,000.
 - Control errors = 12.
-- Freshness/coverage đạt.
+- Freshness/coverage satisfied.
 
-Kỳ vọng:
+Expected:
 - Candidate error rate = 0.
-- Candidate sample count = 2.000.
-- Data quality = VALID.
-- Chỉ PASS nếu mọi hard/relative gate khác đạt.
+- Candidate sample count = 2,000.
+- Data quality = `VALID`.
+- `PASS` only if all other hard/relative gates pass.
 
-### 11.2. Case M02 — Candidate metric mất
-
-Fixture:
-- Control đầy đủ.
-- Candidate request count tồn tại nhưng error series bị mất.
-
-Kỳ vọng:
-- Candidate metric set không đầy đủ.
-- Analysis không giả định error = 0.
-- Decision INCONCLUSIVE.
-- Không tăng traffic.
-
-### 11.3. Case M03 — Control group mất
+### 11.2. Case M02 — Missing Candidate Metric
 
 Fixture:
-- Candidate đủ sample và đạt absolute SLO.
-- Stable/control không có series hợp lệ.
+- Control complete.
+- Candidate request count present, but error series missing.
 
-Kỳ vọng:
-- Không tính relative delta.
-- Ghi reason CONTROL_MISSING.
-- Không tự thay control bằng 0 hoặc candidate baseline.
-- Decision INCONCLUSIVE/HOLD theo policy.
+Expected:
+- Candidate metric set incomplete.
+- Analysis refuses to assume `errors = 0`.
+- Decision `INCONCLUSIVE`.
+- Traffic does not increase.
 
-### 11.4. Case M04 — Data arrival trễ
-
-Fixture:
-- Window kết thúc tại T.
-- Một số sample của control đến trễ 45 giây.
-- Grace period là 60 giây.
-
-Kỳ vọng:
-- Evaluation chờ hoặc retry trong grace period.
-- Không kết luận trước khi đủ data hoặc grace period hết.
-- Nếu hết grace mà vẫn thiếu, INCONCLUSIVE.
-
-### 11.5. Case M05 — Partial coverage
+### 11.3. Case M03 — Control Group Lost
 
 Fixture:
-- 10 series kỳ vọng.
-- 8 series hợp lệ.
-- 2 series mất, trong đó một series xử lý nhiều traffic.
+- Candidate meets sample floor and absolute SLO.
+- Stable/control lacks valid series.
 
-Kỳ vọng:
-- Coverage tổng là 80%.
-- Request-weighted coverage có thể thấp hơn.
-- Nếu policy yêu cầu tối thiểu 95%, kết quả INCONCLUSIVE.
-- Không chỉ tính trung bình các series còn lại rồi pass.
+Expected:
+- Relative delta not computed.
+- Reason `CONTROL_MISSING` recorded.
+- Control never replaced with 0 or candidate baseline.
+- Decision `INCONCLUSIVE`/`HOLD` per policy.
 
-## 12. Ma trận test khi mất hoặc nhiễm nhóm đối chứng
+### 11.4. Case M04 — Delayed Data Arrival
 
-| ID | Tình huống | Expected control status | Expected decision |
+Fixture:
+- Window ends at `T`.
+- Some control samples arrive 45 seconds late.
+- Grace period is 60 seconds.
+
+Expected:
+- Evaluation waits or retries within grace period.
+- Refuses to conclude before data arrives or grace expires.
+- If still missing after grace expires, `INCONCLUSIVE`.
+
+### 11.5. Case M05 — Partial Coverage
+
+Fixture:
+- 10 series expected.
+- 8 series valid.
+- 2 series missing, one handling heavy traffic.
+
+Expected:
+- Total coverage is 80%.
+- Request-weighted coverage is lower.
+- If policy requires >= 95%, outcome is `INCONCLUSIVE`.
+- Never averages remaining series and passes.
+
+## 12. Test Matrix for Lost or Contaminated Control Groups
+
+| ID | Scenario | Expected Control Status | Expected Decision |
 |---|---|---|---|
-| C01 | Stable healthy và đủ sample | VALID | So sánh bình thường |
-| C02 | Stable scrape target down | MISSING/PARTIAL | INCONCLUSIVE |
-| C03 | Stable route weight về 0 | LOW_SAMPLE/MISSING | INCONCLUSIVE |
-| C04 | Stable label bị gán nhầm candidate | CONTAMINATED | INCONCLUSIVE |
-| C05 | Stable image digest thay đổi giữa window | VERSION_DRIFT | INCONCLUSIVE |
-| C06 | Stable degraded trước experiment | BASELINE_INVALID | INCONCLUSIVE hoặc dùng fallback được duyệt |
-| C07 | Stable traffic mix khác candidate | NON_COMPARABLE | Không dùng relative gate |
-| C08 | Control config revision đổi giữa window | CONFIG_DRIFT | INCONCLUSIVE |
-| C09 | Candidate request bị tính vào control | CONTAMINATED | INCONCLUSIVE |
-| C10 | Control phục hồi sau gap | RECOVERING | Chờ cửa sổ mới đủ dữ liệu |
+| C01 | Stable healthy with sufficient samples | `VALID` | Normal comparison |
+| C02 | Stable scrape target down | `MISSING`/`PARTIAL` | `INCONCLUSIVE` |
+| C03 | Stable route weight dropped to 0 | `LOW_SAMPLE`/`MISSING` | `INCONCLUSIVE` |
+| C04 | Stable label mistakenly applied to candidate | `CONTAMINATED` | `INCONCLUSIVE` |
+| C05 | Stable image digest changed mid-window | `VERSION_DRIFT` | `INCONCLUSIVE` |
+| C06 | Stable degraded pre-experiment | `BASELINE_INVALID` | `INCONCLUSIVE` or approved fallback |
+| C07 | Stable traffic mix differs from candidate | `NON_COMPARABLE` | Disable relative gate |
+| C08 | Control config revision changed mid-window | `CONFIG_DRIFT` | `INCONCLUSIVE` |
+| C09 | Candidate requests counted into control | `CONTAMINATED` | `INCONCLUSIVE` |
+| C10 | Control recovers after gap | `RECOVERING` | Await fresh complete window |
 
-### 12.1. Case C03 — Control không còn traffic
+### 12.1. Case C03 — Control Receives Zero Traffic
 
-Khi route chuyển 100% sang candidate, control không còn request. Đây không phải lỗi telemetry nếu routing được chủ động thay đổi; đó là điều kiện không còn control sample.
+When routing shifts 100% to candidate, control stops receiving requests. This is not a telemetry bug if routing shifted intentionally; it means control samples no longer exist.
 
-Kỳ vọng:
-- Analysis đánh dấu control sample thấp/missing.
-- Relative comparison không còn hợp lệ.
-- Absolute guardrails vẫn có thể tiếp tục quan sát candidate.
-- Policy không được giả định stable metrics vẫn đại diện cho cùng thời điểm nếu control không còn traffic.
+Expected:
+- Analysis marks control low-sample/missing.
+- Relative comparisons become invalid.
+- Absolute guardrails may continue monitoring candidate.
+- Policy never pretends stale stable metrics represent current conditions once control receives zero traffic.
 
-### 12.2. Case C05 — Stable version drift
+### 12.2. Case C05 — Stable Version Drift
 
-Nếu stable Pod bị thay image giữa observation window, dữ liệu control có thể trộn hai version. Cần:
-- Tách series theo digest/version.
-- Chỉ sử dụng segment có identity đúng.
-- Nếu không đủ sample cho segment hợp lệ, đánh dấu inconclusive.
-- Ghi route/deployment event làm bằng chứng.
+If stable Pods swap images mid-observation window, control mixes two versions. Controls:
+- Split series by digest/version.
+- Use only segments with verified identity.
+- If valid segments lack sufficient samples, mark inconclusive.
+- Log route/deployment events as evidence.
 
-### 12.3. Case C09 — Cohort contamination
+### 12.3. Case C09 — Cohort Contamination
 
-Nếu candidate request mang label track=stable, control bị nhiễm. Không sửa nhãn trong query bằng suy đoán. Cần tìm nguồn lỗi tại gateway/instrumentation, khôi phục identity và chạy lại window mới.
+If candidate requests carry `track=stable`, control is contaminated. Do not guess label corrections in queries. Trace the bug to gateway/instrumentation, restore identity, and run a fresh window.
 
-## 13. Kiểm thử release gate và hành vi promotion
+## 13. Testing Release Gates and Promotion Behavior
 
-### 13.1. Decision mapping
+### 13.1. Decision Mapping
 
-Ví dụ mapping:
+Example mapping:
 
 ```yaml
 decision_mapping:
@@ -719,22 +719,22 @@ decision_mapping:
     action: hold_and_alert
 ```
 
-Hành động cụ thể phụ thuộc release policy. Điểm bắt buộc là INCONCLUSIVE, ERROR và DATA_INVALID không được map thành promote.
+Exact actions depend on release policies. Crucially, `INCONCLUSIVE`, `ERROR`, and `DATA_INVALID` must never map to promotion.
 
-### 13.2. Test promotion guard
+### 13.2. Testing Promotion Guards
 
-Kiểm thử:
-- Gate nhận PASS → có thể cho phép bước tiếp theo.
-- Gate nhận FAIL → không tăng traffic.
-- Gate nhận INCONCLUSIVE → giữ exposure hoặc áp fallback đã duyệt.
-- Gate nhận ERROR → không promotion và alert owner.
-- Gate không trả kết quả trước timeout → controller không tự coi là pass.
-- Controller restart → không mất decision state hoặc tự promote do default.
-- Retry evaluation → không thực thi hành động nhiều lần ngoài idempotency contract.
+Verify:
+- Gate receives `PASS` → permits advancing next step.
+- Gate receives `FAIL` → blocks traffic increase.
+- Gate receives `INCONCLUSIVE` → holds exposure or applies approved fallback.
+- Gate receives `ERROR` → blocks promotion and alerts owners.
+- Gate times out without returning → controller never defaults to pass.
+- Controller restarts → preserves decision state without auto-promoting on default.
+- Retried evaluations → never apply actions twice outside idempotency contracts.
 
-### 13.3. Test state transition
+### 13.3. Testing State Transitions
 
-Một release state machine có thể là:
+Sample release state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -752,103 +752,103 @@ stateDiagram-v2
     Held --> Aborted: timeout or operator decision
 ```
 
-Không chuyển từ Held sang Promoted chỉ vì thời gian chờ đã hết. Cần một evaluation mới với dữ liệu hợp lệ hoặc một override có thẩm quyền và audit.
+Never transition from `Held` to `Promoted` simply because a wait timer expired. Require a fresh valid evaluation or an authorized, audited override.
 
-### 13.4. Idempotency và duplicate evaluation
+### 13.4. Idempotency and Duplicate Evaluations
 
-Một evaluation có thể được retry do timeout hoặc controller restart. Kiểm tra:
-- Decision ID duy nhất.
-- Window ID và metric snapshot/version.
-- Hành động promotion có idempotency key.
-- Không tăng weight hai lần cho cùng một decision.
-- Audit log ghi attempt và final state.
+Evaluations may retry after timeouts or controller restarts. Verify:
+- Unique decision IDs.
+- Window IDs and metric snapshots/versions.
+- Promotion actions carry idempotency keys.
+- Weights never increment twice for the same decision.
+- Audit logs capture attempts and final states.
 
-## 14. Fallback khi thiếu control
+## 14. Fallbacks When Control Is Missing
 
-Fallback phải được định nghĩa trước, không được chọn sau khi nhìn thấy kết quả.
+Fallbacks must be defined upfront, never picked after viewing results.
 
-### 14.1. Các lựa chọn
+### 14.1. Options
 
-1. **Hold current exposure:** giữ traffic ở mức hiện tại, không promote.
-2. **Reduce exposure:** đưa candidate về mức thấp hơn nếu risk policy yêu cầu.
-3. **Use absolute gates only:** chỉ tiếp tục quan sát các SLO tuyệt đối, không tuyên bố đã so sánh với control.
-4. **Use approved historical baseline:** chỉ khi comparability và policy cho phép.
-5. **Restart observation window:** khôi phục control, đợi đủ sample mới.
-6. **Abort experiment:** nếu control không thể phục hồi hoặc experiment không còn hợp lệ.
+1. **Hold current exposure:** freeze traffic at current levels; do not promote.
+2. **Reduce exposure:** scale candidate down if risk policy demands.
+3. **Use absolute gates only:** monitor absolute SLOs without claiming comparative validation against control.
+4. **Use approved historical baseline:** only when comparability and policy permit.
+5. **Restart observation window:** restore control and await fresh samples.
+6. **Abort experiment:** if control cannot recover or the experiment is invalidated.
 
-### 14.2. Chọn fallback theo mức rủi ro
+### 14.2. Selecting Fallbacks by Risk
 
-| Tình trạng | Hành động thường phù hợp |
+| Condition | Typically Appropriate Action |
 |---|---|
-| Candidate khỏe, control metric bị trễ ngắn | Chờ trong grace period |
-| Control mất hoàn toàn, candidate chưa có lỗi | Hold, không promote |
-| Control bị contamination | Loại window, sửa instrumentation, chạy lại |
-| Candidate vi phạm absolute hard gate | Abort/rollback theo runbook |
-| Control degraded trước thử nghiệm | Dừng relative comparison, điều tra baseline |
-| Control không thể phục hồi | Abort hoặc dùng fallback được phê duyệt |
-| Chỉ còn absolute SLO đáng tin | Tiếp tục quan sát nếu policy cho phép, không gọi là comparative pass |
+| Candidate healthy, control metrics briefly delayed | Wait within grace period |
+| Control completely lost, candidate error-free | Hold, do not promote |
+| Control contaminated | Discard window, fix instrumentation, re-run |
+| Candidate breaches absolute hard gate | Abort/rollback per runbook |
+| Control degraded prior to experiment | Stop relative comparison, investigate baseline |
+| Control unrecoverable | Abort or invoke approved fallback |
+| Only absolute SLOs trustworthy | Continue observing if policy allows; never label comparative pass |
 
-### 14.3. Không dùng synthetic control như live control
+### 14.3. Never Use Synthetic Probes as Live Control
 
-Synthetic probe có thể kiểm tra endpoint và absolute health, nhưng không tự đại diện cho traffic mix hoặc hành vi người dùng của control. Không gắn synthetic probe vào control group để làm đủ sample nếu mục tiêu là so sánh user traffic.
+Synthetic probes validate endpoints and absolute health, but do not represent real user traffic mixes or behaviors. Never merge synthetic probes into the control group to pad sample sizes when comparing live user traffic.
 
-## 15. Observability cho chính hệ thống phân tích
+## 15. Observability for the Analysis System Itself
 
-Cần quan sát cả dịch vụ được triển khai lẫn hệ thống đưa ra quyết định.
+Observe both the deployed service and the decision engine.
 
-Theo dõi:
-- Evaluation count theo decision state.
-- Missing/stale/partial series count.
-- Query latency và timeout.
+Monitor:
+- Evaluation counts by decision state.
+- Missing/stale/partial series counts.
+- Query latencies and timeouts.
 - Data arrival lag.
-- Time coverage và series coverage.
-- Sample count theo group.
+- Time coverage and series coverage.
+- Sample counts per group.
 - Control validity status.
-- Number of inconclusive evaluations.
-- Gate hold duration.
-- Promotion blocked due to data quality.
-- Manual override count.
-- Analysis engine version và policy revision.
+- Count of inconclusive evaluations.
+- Gate hold durations.
+- Promotions blocked due to data quality.
+- Manual override counts.
+- Analysis engine version and policy revision.
 
-### 15.1. Decision audit record
+### 15.1. Decision Audit Records
 
-Mỗi lần đánh giá cần lưu:
+Store per evaluation:
 - Experiment/release ID.
 - Window start/end.
-- Stable/candidate identity và digest.
-- Control/candidate sample count.
-- Metric values và units.
+- Stable/candidate identities and digests.
+- Control/candidate sample counts.
+- Metric values and units.
 - Freshness/coverage.
 - Query revision.
 - Data quality status/reason.
 - Statistical method/version.
 - Policy revision.
-- Decision và action.
+- Decision and action.
 - Timestamp.
-- Người hoặc controller thực thi.
+- Executing actor or controller.
 
-Không chỉ lưu kết quả cuối như PASS. Cần lưu đủ bằng chứng để tái dựng tại sao hệ thống ra quyết định đó.
+Never store only the final status like `PASS`. Store enough evidence to reconstruct why the system reached that conclusion.
 
 ### 15.2. Dashboard
 
-Dashboard nên có các panel riêng:
-- Candidate và control request volume.
-- Error rate và latency theo group.
+Dashboards should have dedicated panels for:
+- Candidate and control request volumes.
+- Error rates and latencies by group.
 - Metric freshness.
 - Missing series/coverage.
-- Sample count.
+- Sample counts.
 - Control identity/version.
 - Evaluation decision timeline.
 - Gate action history.
-- Query errors và ingestion lag.
+- Query errors and ingestion lag.
 
-Nếu chỉ hiển thị một đèn xanh/đỏ, operator không thể phân biệt candidate fail với hệ thống phân tích bị mù.
+Showing only a single red/green indicator prevents operators from distinguishing a failing candidate from a blinded analysis system.
 
-## 16. Ví dụ query và normalization
+## 16. Query and Normalization Examples
 
-Tên metric dưới đây chỉ là ví dụ; cần điều chỉnh theo instrumentation.
+Metric names below are illustrative; adapt to your instrumentation.
 
-### 16.1. Request rate theo release
+### 16.1. Request Rate by Release
 
 ```promql
 sum by (release, track) (
@@ -856,9 +856,9 @@ sum by (release, track) (
 )
 ```
 
-Query này chỉ hữu ích nếu release và track được gắn chính xác. Nếu một series thiếu label, không được tự gán vào stable.
+This query works only if `release` and `track` are accurately labeled. If a series lacks labels, never auto-assign it to `stable`.
 
-### 16.2. Error rate theo group
+### 16.2. Error Rate by Group
 
 ```promql
 sum by (release, track) (
@@ -870,13 +870,13 @@ sum by (release, track) (
 )
 ```
 
-Trong thực tế cần xử lý trường hợp denominator không tồn tại hoặc bằng 0. Không dùng OR vector(0) cho metric bắt buộc nếu điều đó biến missing thành zero.
+In production, explicitly handle missing or zero denominators. Never append `OR vector(0)` on mandatory metrics if that turns missing series into zeros.
 
-### 16.3. Kiểm tra freshness
+### 16.3. Freshness Checks
 
-Có thể dùng timestamp sample cuối hoặc metadata từ collector để tính age. Query chính xác phụ thuộc time-series backend. Điều quan trọng là freshness phải được tính ở lớp analysis/data quality, không suy ra từ giá trị metric.
+Use the latest sample timestamp or collector metadata to compute age. Exact queries depend on the time-series backend, but freshness must be computed at the analysis/data-quality layer rather than inferred from metric values.
 
-### 16.4. Normalize không làm mất missing
+### 16.4. Normalization Without Dropping Missing Status
 
 Pseudocode:
 
@@ -904,224 +904,223 @@ if result.sample_count < minimum_sample:
 return status=VALID, value=result.value, sample_count=result.sample_count
 ```
 
-Không nên dùng logic:
+Avoid logic like:
 
 ```text
 value = query(metric) or 0
 ```
 
-Vì câu lệnh này có thể che giấu lỗi query hoặc dữ liệu không tồn tại.
+That pattern masks query failures and missing telemetry.
 
-## 17. Test report và tiêu chí nghiệm thu
+## 17. Test Reports and Acceptance Criteria
 
-Một test report cần ghi:
+Test reports should record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Test ID | Mã case |
+| Test ID | Case identifier |
 | Analysis engine | Version/build |
-| Policy revision | Version policy |
+| Policy revision | Policy version |
 | Fixture | Dataset/telemetry fixture |
 | Fault injected | Missing/stale/control loss... |
-| Expected quality | VALID/MISSING/... |
-| Actual quality | Trạng thái thực tế |
-| Expected decision | PASS/FAIL/INCONCLUSIVE/ERROR |
-| Actual decision | Kết quả thực tế |
+| Expected quality | `VALID`/`MISSING`/... |
+| Actual quality | Observed state |
+| Expected decision | `PASS`/`FAIL`/`INCONCLUSIVE`/`ERROR` |
+| Actual decision | Observed result |
 | Gate action | Promote/Hold/Abort |
-| Evidence | Query output, logs, trace, audit |
-| Result | PASS/FAIL |
-| Defect | ID và mức độ nếu có |
+| Evidence | Query outputs, logs, traces, audit |
+| Result | `PASS`/`FAIL` |
+| Defect | ID and severity if any |
 
-### 17.1. Tiêu chí nghiệm thu
+### 17.1. Acceptance Criteria
 
-Hệ thống đạt yêu cầu khi:
-- Missing không bị biến thành zero.
-- Zero hợp lệ có denominator và sample metadata.
-- Stale và delayed được phân biệt.
-- Coverage được tính theo dimension đã khai báo.
-- Control identity/version được xác minh.
-- Control contamination bị phát hiện.
-- Low sample không tạo comparative pass.
-- Query error không được coi là candidate failure hoặc pass.
-- INCONCLUSIVE không kích hoạt promotion.
-- Decision và reason code được audit.
-- Sau khi data phục hồi, hệ thống dùng window mới hợp lệ.
-- Retry/controller restart không tạo duplicate promotion.
-- Operator có thể hiểu vì sao gate đang hold.
+The system passes when:
+- Missing never converts to zero.
+- Valid zeros retain denominators and sample metadata.
+- Stale and delayed are distinguished.
+- Coverage is computed along declared dimensions.
+- Control identity/version is verified.
+- Control contamination is caught.
+- Low samples never produce comparative passes.
+- Query errors are treated as neither candidate failure nor pass.
+- `INCONCLUSIVE` never triggers promotion.
+- Decisions and reason codes are audited.
+- Once telemetry recovers, a fresh valid window is used.
+- Retries/controller restarts never cause duplicate promotions.
+- Operators can clearly see why a gate is holding.
 
-### 17.2. Defect severity
+### 17.2. Defect Severity
 
-- **Critical:** missing/control loss vẫn có thể tự động promote; decision sai có thể đưa release lỗi tới toàn bộ traffic.
-- **High:** label contamination hoặc stale data không được phát hiện; gate có thể kết luận sai.
-- **Medium:** dashboard/reason code thiếu khiến điều tra chậm nhưng gate vẫn fail-safe.
-- **Low:** lỗi trình bày hoặc thông tin phụ không ảnh hưởng quyết định.
+- **Critical:** missing metrics or lost control can still auto-promote; bad decisions can push faulty releases to 100% traffic.
+- **High:** label contamination or stale data goes undetected; gates can draw wrong conclusions.
+- **Medium:** missing dashboard details or reason codes slow investigation while gates remain fail-safe.
+- **Low:** cosmetic or secondary metadata issues not impacting decisions.
 
-Critical và High phải được xử lý trước khi bật auto-promotion cho workload liên quan.
+Critical and High defects must be resolved before enabling auto-promotion for any workload.
 
-## 18. Runbook khi thiếu số liệu hoặc mất control
+## 18. Runbook for Missing Metrics or Lost Control
 
-### 18.1. Phát hiện
+### 18.1. Detection
 
-Kích hoạt runbook khi:
-- Required metric missing/stale.
-- Control sample dưới minimum.
-- Control identity/version không xác minh được.
-- Query timeout hoặc ingestion lag vượt threshold.
-- Evaluation trả INCONCLUSIVE/ERROR liên tiếp.
-- Gate hold lâu hơn maximum hold duration.
+Trigger the runbook when:
+- Required metrics go missing/stale.
+- Control samples drop below minimum.
+- Control identity/version cannot be verified.
+- Query timeouts or ingestion lag breach thresholds.
+- Consecutive evaluations return `INCONCLUSIVE`/`ERROR`.
+- Gate hold exceeds maximum hold duration.
 
-### 18.2. Hành động ban đầu
+### 18.2. Initial Actions
 
-1. Giữ hoặc dừng bước promotion hiện tại.
-2. Ghi release ID, policy revision và evaluation ID.
-3. Xác định metric/group nào thiếu.
-4. Kiểm tra collector, scrape target, remote write và store.
-5. Kiểm tra route, stable identity và control traffic.
-6. Kiểm tra labels, query filters và time window.
-7. Không sửa dữ liệu lịch sử để làm evaluation pass.
-8. Thông báo owner nếu quá timeout.
+1. Hold or pause the current promotion step.
+2. Record release ID, policy revision, and evaluation ID.
+3. Identify which metrics/groups are missing.
+4. Inspect collectors, scrape targets, remote write, and stores.
+5. Verify routes, stable identity, and control traffic.
+6. Check labels, query filters, and time windows.
+7. Never alter historical data to force an evaluation pass.
+8. Escalate to owners upon timeout.
 
-### 18.3. Khôi phục
+### 18.3. Recovery
 
-1. Sửa nguồn telemetry hoặc routing/instrumentation.
-2. Xác minh metric mới đến đủ và có đúng labels.
-3. Chờ window mới có coverage và sample đạt.
-4. Chạy lại analysis với evaluation ID mới.
-5. So sánh kết quả mới với audit của lần thiếu dữ liệu.
-6. Chỉ resume promotion khi decision hợp lệ và release owner cho phép.
+1. Repair the telemetry source, routing, or instrumentation.
+2. Confirm new metrics arrive cleanly with accurate labels.
+3. Wait for a fresh window meeting coverage and sample requirements.
+4. Re-run analysis under a new evaluation ID.
+5. Compare new results against the missing-data audit trail.
+6. Resume promotion only once valid decisions pass and release owners approve.
 
-Không trộn sample trước và sau khi sửa instrumentation nếu identity hoặc semantics đã thay đổi.
+Never splice samples from before and after an instrumentation fix if identities or semantics changed.
 
-## 19. Bài tập thực hành
+## 19. Lab Exercises
 
-### Bài 1 — Missing bị hiểu nhầm thành zero
+### Exercise 1 — Missing Coerced to Zero
 
-**Thiết lập:** Analysis query trả empty series khi stable scrape target down. Một normalization function thay empty bằng 0.
+**Setup:** Analysis query returns an empty series when a stable scrape target goes down. A normalization function converts empty to 0.
 
-**Yêu cầu:**
-1. Tạo fixture không có stable error series.
-2. Chạy normalization và quan sát kết quả.
-3. Viết test chứng minh missing phải giữ status riêng.
-4. Sửa policy/test harness trong lab.
-5. Chứng minh release gate không promote.
+**Tasks:**
+1. Create a fixture lacking stable error series.
+2. Run normalization and observe results.
+3. Write tests proving missing must retain a distinct status.
+4. Patch the lab policy/test harness.
+5. Prove the release gate refuses to promote.
 
-### Bài 2 — Control group mất traffic
+### Exercise 2 — Control Group Loses Traffic
 
-**Thiết lập:** Candidate nhận 100% traffic, stable không còn request trong cửa sổ phân tích.
+**Setup:** Candidate receives 100% of traffic, leaving stable with zero requests in the window.
 
-**Yêu cầu:**
-1. Tạo route event và metric fixture.
-2. Xác định control sample count.
-3. Kiểm tra relative analysis không còn hợp lệ.
-4. Giữ absolute SLO gate nếu được cấu hình.
-5. Chứng minh trạng thái là INCONCLUSIVE/HOLD, không comparative PASS.
+**Tasks:**
+1. Build route event and metric fixtures.
+2. Inspect control sample count.
+3. Verify relative analysis becomes invalid.
+4. Keep absolute SLO gates if configured.
+5. Prove status resolves to `INCONCLUSIVE`/`HOLD` rather than comparative `PASS`.
 
-### Bài 3 — Telemetry đến trễ
+### Exercise 3 — Delayed Telemetry Arrival
 
-**Thiết lập:** Remote-write queue làm metric control đến muộn hơn candidate.
+**Setup:** Remote-write queueing delays control metrics behind candidate metrics.
 
-**Yêu cầu:**
+**Tasks:**
 1. Inject arrival delay.
-2. Kiểm tra grace period.
-3. Xác minh analysis chờ đúng giới hạn.
-4. Khi hết grace, xác minh INCONCLUSIVE.
-5. Khi data đầy đủ, chạy evaluation mới.
+2. Test the grace period.
+3. Verify analysis waits accurately up to the limit.
+4. Upon grace expiration, verify `INCONCLUSIVE`.
+5. Once data settles, run a fresh evaluation.
 
-### Bài 4 — Control bị contamination
+### Exercise 4 — Contaminated Control
 
-**Thiết lập:** Gateway gắn nhãn candidate request thành stable.
+**Setup:** Gateway tags candidate requests as `stable`.
 
-**Yêu cầu:**
-1. Tạo fixture với release digest không khớp track label.
-2. Kiểm tra identity validation.
-3. Xác minh control status thành CONTAMINATED/INVALID.
-4. Kiểm tra gate hold và phát cảnh báo.
-5. Sửa routing/label và chạy window mới.
+**Tasks:**
+1. Build fixtures where release digests mismatch track labels.
+2. Test identity validation.
+3. Verify control status becomes `CONTAMINATED`/`INVALID`.
+4. Confirm gate holds and fires an alert.
+5. Fix routing/labels and evaluate a fresh window.
 
-### Bài 5 — Sample size quá nhỏ
+### Exercise 5 — Sample Size Too Small
 
-**Thiết lập:** Candidate có 0 lỗi trên 12 request, control có 300 request.
+**Setup:** Candidate shows 0 errors over 12 requests; control has 300 requests.
 
-**Yêu cầu:**
-1. Tính error rate quan sát.
-2. Đánh giá sample adequacy.
-3. Không kết luận candidate tốt hơn.
-4. Xác định minimum sample/window.
-5. Chạy lại với traffic đủ đại diện.
+**Tasks:**
+1. Calculate observed error rate.
+2. Evaluate sample adequacy.
+3. Refuse to conclude candidate is better.
+4. Determine minimum sample/window.
+5. Re-run with representative traffic.
 
-### Bài 6 — Analysis engine restart giữa evaluation
+### Exercise 6 — Analysis Engine Restarts Mid-Evaluation
 
-**Thiết lập:** Engine restart sau khi ghi decision nhưng trước khi controller nhận action.
+**Setup:** Engine restarts after persisting a decision but before the controller receives the action.
 
-**Yêu cầu:**
-1. Tạo evaluation ID và state transition.
-2. Restart engine/controller trong lab.
-3. Kiểm tra idempotency.
-4. Chứng minh một decision không tạo hai lần promotion.
-5. Kiểm tra audit trail có đầy đủ attempt và final state.
+**Tasks:**
+1. Generate evaluation IDs and state transitions.
+2. Restart the engine/controller in the lab.
+3. Verify idempotency.
+4. Prove one decision never produces two promotions.
+5. Confirm audit trails capture all attempts and final states.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Biến missing thành zero.** Làm candidate có vẻ tốt hơn; giữ missing status riêng.
-2. **Chỉ kiểm tra giá trị mà bỏ sample count.** 0/5 bị hiểu như 0/50.000; lưu denominator và minimum sample.
-3. **Dùng control từ tag stable mà không xác minh digest.** Stable có thể đã drift; xác minh runtime identity.
-4. **Coi control mất traffic là control khỏe.** Không có request thì không có so sánh; đánh dấu low sample/missing.
-5. **Dùng historical baseline ngầm định.** Baseline khác traffic/time/config; yêu cầu comparability và policy rõ.
-6. **Bỏ qua partial coverage.** Một số Pod/region mất metric có thể che lỗi; tính coverage theo tải và scope.
-7. **Chỉ xem coverage tổng.** Gap đúng thời điểm candidate bắt đầu có thể làm kết quả sai; kiểm tra từng time bucket.
-8. **Bỏ qua label mismatch.** Series bị gộp nhầm stable/candidate; validate labels và digest.
-9. **So sánh traffic mix khác nhau.** Endpoint/tenant distribution gây bias; stratify hoặc chuẩn hóa trước.
-10. **Lấy trung bình percentile của instance.** Kết quả không phải percentile toàn hệ thống; merge histogram/distribution đúng.
-11. **Promote khi query timeout.** Hệ thống thiếu bằng chứng nhưng gate vẫn mở; map error sang hold.
-12. **Dùng một lần pass trong nhiều lần peek.** Tăng false positive; định nghĩa sequential/fixed-window method.
-13. **Thay threshold sau khi nhìn kết quả.** Tạo bias; version hóa policy trước experiment.
-14. **Bỏ qua control contamination.** Candidate traffic bị tính vào stable; kiểm tra route và cohort identity.
-15. **Không phân biệt FAIL với INCONCLUSIVE.** Lỗi dữ liệu bị xem là lỗi candidate hoặc ngược lại; tách data quality và performance decision.
-16. **Chờ vô hạn khi thiếu dữ liệu.** Release mắc kẹt; đặt timeout, owner và escalation.
-17. **Tự động rollback khi control mất.** Có thể không có bằng chứng candidate lỗi; chọn hold/reduce exposure theo risk policy.
-18. **Tự động giữ candidate vô thời hạn.** Exposure không được kiểm soát; đặt maximum hold duration.
-19. **Không kiểm thử controller restart/retry.** Duplicate promotion hoặc mất state; dùng decision ID và idempotency.
-20. **Chỉ kiểm thử analysis engine, không kiểm thử release gate.** Engine trả inconclusive nhưng controller vẫn promote; chạy end-to-end.
-21. **Không lưu query/policy revision.** Không thể tái dựng kết quả; ghi audit metadata.
-22. **Sửa nhãn hoặc backfill lịch sử để làm pass.** Làm sai evidence; sửa nguồn và chạy window mới.
+1. **Turning missing into zero.** Makes candidates look artificially clean; preserve missing states.
+2. **Checking values while ignoring sample counts.** Treats 0/5 like 0/50,000; enforce denominators and sample floors.
+3. **Trusting `stable` tags without checking digests.** Stable may have drifted; verify runtime identities.
+4. **Treating zero-traffic control as healthy.** Zero requests means zero comparison; flag low-sample/missing.
+5. **Silently substituting historical baselines.** Baselines differ in traffic/time/config; enforce comparability and explicit policy.
+6. **Ignoring partial coverage.** Missing Pods/regions can hide faults; compute weighted and scoped coverage.
+7. **Checking only overall coverage.** Gaps right when candidate starts skew results; inspect per-time-bucket coverage.
+8. **Ignoring label mismatches.** Merges stable/candidate inadvertently; validate labels and digests.
+9. **Comparing skewed traffic mixes.** Endpoint/tenant imbalances bias totals; stratify or normalize first.
+10. **Averaging instance percentiles.** Produces invalid fleet percentiles; merge histograms/distributions properly.
+11. **Promoting on query timeouts.** System lacks proof yet gates open; map errors to hold.
+12. **Promoting on a single lucky peek.** Inflates false positives; enforce sequential or fixed-window rules.
+13. **Adjusting thresholds after viewing results.** Introduces bias; version policies before experiments.
+14. **Ignoring control contamination.** Candidate traffic leaks into stable; audit routes and cohort identities.
+15. **Conflating `FAIL` with `INCONCLUSIVE`.** Blames data outages on candidates or vice versa; separate data quality from performance decisions.
+16. **Waiting indefinitely on missing data.** Releases hang in limbo; enforce timeouts, owners, and escalation.
+17. **Auto-rolling back on lost control.** May lack evidence of candidate failure; hold/reduce exposure per risk policy.
+18. **Holding candidates indefinitely.** Exposure stays unmonitored; cap maximum hold durations.
+19. **Skipping controller restart/retry tests.** Causes duplicate promotions or lost states; use decision IDs and idempotency.
+20. **Testing only the analysis engine without the release gate.** Engine returns inconclusive yet controller promotes; test end-to-end.
+21. **Omitting query/policy revisions.** Prevents reconstructing decisions; log audit metadata.
+22. **Editing labels or backfilling historical metrics to force passes.** Falsifies evidence; fix upstream sources and run new windows.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Metric bằng 0 khác metric bị thiếu thế nào?
+**Q1.** How does a zero metric differ from a missing metric?
 
-*Gợi ý trả lời:* Zero là observation hợp lệ với sample/denominator được biết. Missing là không có observation và không thể suy ra giá trị bằng 0.
+*Answer guide:* Zero is a valid observation with known samples/denominators. Missing means zero observation exists and cannot be assumed equal to 0.
 
-**Câu 2.** Vì sao control group cần được xác minh bằng version/digest và traffic identity?
+**Q2.** Why must control groups be verified by version/digest and traffic identity?
 
-*Gợi ý trả lời:* Nhãn stable có thể sai hoặc trộn nhiều version/cohort. Control chỉ có ý nghĩa khi biết đúng workload nào tạo ra dữ liệu.
+*Answer guide:* `stable` labels can be wrong or mix multiple versions/cohorts. Control is meaningful only when you know the exact workload generating the data.
 
-**Câu 3.** Khi control mất nhưng candidate đạt absolute SLO, có được comparative promotion không?
+**Q3.** When control drops out while candidate meets absolute SLOs, is comparative promotion allowed?
 
-*Gợi ý trả lời:* Không nếu policy yêu cầu control. Có thể tiếp tục absolute monitoring nếu đã được phê duyệt, nhưng phải ghi rõ không có kết luận so sánh.
+*Answer guide:* No, if policy requires a control. Absolute monitoring may continue if approved, but results must state no comparative conclusion was reached.
 
-**Câu 4.** INCONCLUSIVE khác FAIL như thế nào?
+**Q4.** How does `INCONCLUSIVE` differ from `FAIL`?
 
-*Gợi ý trả lời:* FAIL nghĩa là dữ liệu hợp lệ cho thấy guardrail bị vi phạm. INCONCLUSIVE nghĩa là thiếu hoặc không đủ dữ liệu để kết luận.
+*Answer guide:* `FAIL` means valid data proves a guardrail broke. `INCONCLUSIVE` means missing or insufficient data prevents a conclusion.
 
-**Câu 5.** Tại sao coverage tổng 95% vẫn có thể không đủ?
+**Q5.** Why might 95% overall coverage still be insufficient?
 
-*Gợi ý trả lời:* 5% bị thiếu có thể tập trung vào Pod/region/endpoint xử lý phần lớn traffic hoặc đúng thời điểm quan trọng. Cần kiểm tra weighted coverage và time buckets.
+*Answer guide:* The missing 5% might be the exact Pods/regions/endpoints serving most traffic or critical rollout minutes. Inspect weighted coverage and time buckets.
 
-**Câu 6.** Khi nào historical baseline có thể được dùng?
+**Q6.** When may a historical baseline be used?
 
-*Gợi ý trả lời:* Khi comparability được xác minh, phương pháp đã định nghĩa trước và policy cho phép. Nó không tự động tương đương live control.
+*Answer guide:* When comparability is verified, methods are predefined, and policy allows it. It is not automatically equivalent to live control.
 
-**Câu 7.** Vì sao phải kiểm thử release controller cùng analysis engine?
+**Q7.** Why test the release controller alongside the analysis engine?
 
-*Gợi ý trả lời:* Vì controller có thể map sai trạng thái, default promote khi timeout hoặc thực thi duplicate action sau restart.
+*Answer guide:* Controllers can mis-map states, default to promote on timeouts, or execute duplicate actions after restarts.
 
-**Câu 8.** Sau khi telemetry được khôi phục, có nên nối sample cũ và mới ngay không?
+**Q8.** Once telemetry recovers, should old and new samples be stitched together immediately?
 
-*Gợi ý trả lời:* Chỉ khi identity, labels, semantics và window vẫn nhất quán. Thông thường nên tạo evaluation window mới để tránh trộn dữ liệu trước/sau sự cố.
+*Answer guide:* Only if identities, labels, semantics, and windows stayed consistent. Usually, start a clean evaluation window to avoid mixing pre- and post-outage data.
 
-## Kết luận
+## Conclusion
 
-Hệ thống phân tích chỉ đáng tin khi biết lúc nào dữ liệu đủ tốt để đưa ra quyết định và lúc nào cần từ chối kết luận. Missing không phải zero; stale không phải current; partial coverage không tự động đại diện cho toàn bộ traffic; control mất hoặc bị contamination làm phép so sánh tương đối mất hiệu lực.
+An analysis system is trustworthy only when it knows both when data suffices for a decision and when it must withhold judgment. Missing is not zero; stale is not current; partial coverage does not automatically represent all traffic; lost or contaminated control invalidates relative comparisons.
 
-Hãy kiểm tra freshness, coverage, sample, denominator, label integrity và control validity trước khi tính chênh lệch. Tách PASS, FAIL, INCONCLUSIVE và ERROR; bảo đảm release gate không promote khi thiếu bằng chứng. Kiểm thử từ telemetry đến controller bằng fixture xác định, fault injection, audit record và runbook phục hồi. Khi dữ liệu trở lại, tạo evaluation mới có đủ sample và control hợp lệ rồi mới tiếp tục promotion.
-
+Check freshness, coverage, sample counts, denominators, label integrity, and control validity before computing deltas. Separate `PASS`, `FAIL`, `INCONCLUSIVE`, and `ERROR`; ensure release gates never promote on insufficient evidence. Test end-to-end from telemetry to controllers using deterministic fixtures, fault injection, audit logs, and recovery runbooks. Once data returns, launch a fresh window with adequate samples and valid control before resuming promotion.

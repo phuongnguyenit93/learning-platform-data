@@ -1,40 +1,40 @@
-# Cấu hình HTTP proxy cho kết nối ra ngoài
+# Configuring an HTTP Proxy for Outbound Connections
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Nexus Repository thường chạy trong mạng doanh nghiệp không được phép kết nối Internet trực tiếp. Khi developer tải dependency từ Maven Central, npm registry hoặc PyPI qua repository proxy/group của Nexus, request ra upstream được thực hiện bởi **máy chủ Nexus**. Nếu firewall chỉ cho phép Internet qua proxy tập trung, Nexus cần được cấu hình outbound HTTP/HTTPS proxy để tải metadata và artifact từ remote repository.
+Nexus Repository frequently runs on corporate networks that prohibit direct Internet access. When developers download dependencies from Maven Central, the npm registry, or PyPI via a Nexus proxy/group repository, the upstream requests are made by the **Nexus server**. If the firewall only allows Internet access through a centralized proxy, Nexus must be configured with an outbound HTTP/HTTPS proxy to fetch metadata and artifacts from remote repositories.
 
-Cấu hình đúng giúp Nexus kết nối upstream theo chính sách mạng, dùng xác thực proxy khi cần, bỏ qua proxy cho host nội bộ, tin cậy chứng thư TLS của proxy inspection và có log để điều tra. Cấu hình sai thường biểu hiện thành timeout, 407 Proxy Authentication Required, 403, DNS failure hoặc lỗi PKIX certificate.
+Proper configuration lets Nexus reach upstreams in compliance with network policy, authenticate to the proxy when required, bypass the proxy for internal hosts, trust TLS certificates from an inspection proxy, and emit logs for troubleshooting. Misconfiguration commonly surfaces as timeouts, `407 Proxy Authentication Required`, `403`, DNS failures, or `PKIX` certificate errors.
 
-Bài thuộc chương **Mạng và TLS** trong module vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong build/release. Sau bài học, bạn có thể:
+This lesson belongs to the **Networking and TLS** chapter of the Sonatype Nexus Repository operations module for managing and distributing artifacts in build/release pipelines. After this lesson, you will be able to:
 
-- Phân biệt outbound proxy của Nexus với reverse proxy phía trước Nexus, proxy của Maven/npm client và proxy của hệ điều hành.
-- Xác định luồng request từ consumer qua Nexus group/proxy tới upstream.
-- Cấu hình riêng HTTP proxy, HTTPS proxy, host/port và proxy authentication trong Nexus UI.
-- Khai báo host bypass proxy và hiểu rủi ro wildcard.
-- Dùng HTTP Configuration REST API để đọc/cập nhật outbound settings trên bản self-hosted hỗ trợ API.
-- Cấu hình proxy có TLS inspection và thêm CA proxy vào trust store phù hợp.
-- Kiểm tra DNS, route, firewall, CONNECT, authentication, timeout và redirect allowlist.
-- Dùng outbound-request.log và logger chẩn đoán để tìm remote request gây lỗi.
-- Kiểm thử proxy bằng repository proxy thực tế và xây runbook vận hành/rollback.
-- Tránh lộ proxy credential và áp dụng least privilege cho người quản trị settings.
+- Distinguish Nexus's outbound proxy from a reverse proxy in front of Nexus, Maven/npm client proxies, and OS-level proxies.
+- Trace request flows from consumers through Nexus group/proxy repositories to upstreams.
+- Separately configure HTTP proxy, HTTPS proxy, host/port, and proxy authentication in the Nexus UI.
+- Declare proxy-bypass hosts and understand wildcard risks.
+- Use the HTTP Configuration REST API to read/update outbound settings on supported self-hosted editions.
+- Configure proxies with TLS inspection and add the proxy CA to the appropriate trust store.
+- Verify DNS, routing, firewalls, `CONNECT`, authentication, timeouts, and redirect allowlists.
+- Use `outbound-request.log` and diagnostic loggers to pinpoint failing remote requests.
+- Test proxy settings using real proxy repositories and build operational/rollback runbooks.
+- Prevent proxy credential leaks and apply least privilege for settings administrators.
 
-> **Phạm vi:** Sonatype Nexus Repository 3.x self-hosted. Menu, REST API, security realm và chi tiết xác thực proxy tùy phiên bản/edition. Theo tài liệu Sonatype hiện hành, outbound HTTP settings nằm ở Settings → HTTP; REST API HTTP Configuration áp dụng cho Self-Hosted. Các hostname, tài khoản và địa chỉ trong ví dụ là giá trị giả định. Không ghi credential thật vào bài, Git hoặc log.
+> **Scope:** Sonatype Nexus Repository 3.x self-hosted. Menus, REST APIs, security realms, and proxy authentication details depend on version/edition. Per current Sonatype documentation, outbound HTTP settings are under Settings → HTTP; the HTTP Configuration REST API applies to Self-Hosted. Hostnames, accounts, and addresses in examples are illustrative. Never store real credentials in lessons, Git, or logs.
 
-## 1. Phân biệt các loại proxy trong kiến trúc
+## 1. Distinguishing Proxy Types in the Architecture
 
-Từ “proxy” được dùng ở nhiều vị trí. Cần xác định đúng thành phần đang mở kết nối trước khi thay đổi cấu hình.
+The word "proxy" is used in multiple places. Identify the exact component initiating the connection before modifying settings.
 
-| Loại proxy | Vị trí | Ai sử dụng? | Mục đích |
+| Proxy type | Location | Used by | Purpose |
 |---|---|---|---|
-| **Nexus outbound HTTP/HTTPS proxy** | Giữa Nexus server và Internet/upstream | Tiến trình Nexus | Cho Nexus truy cập remote repository qua cổng mạng được kiểm soát |
-| **Reverse proxy** | Phía trước Nexus (Nginx, Apache, load balancer) | Developer/CI truy cập Nexus | Công bố URL, TLS inbound, routing, load balancing |
-| **Client proxy** | Trên máy developer hoặc CI runner | Maven, Gradle, npm, pip, Docker client | Cho client đi tới Nexus hoặc Internet |
-| **OS/JVM proxy** | Môi trường máy chủ/container | Các ứng dụng hoặc thư viện tùy cấu hình | Proxy cho một số tiến trình; không mặc định thay thế HTTP settings của Nexus |
+| **Nexus outbound HTTP/HTTPS proxy** | Between Nexus server and Internet/upstreams | Nexus process | Enables Nexus to reach remote repositories through controlled egress |
+| **Reverse proxy** | In front of Nexus (Nginx, Apache, load balancer) | Developers/CI accessing Nexus | Publishes URLs, inbound TLS, routing, load balancing |
+| **Client proxy** | On developer machines or CI runners | Maven, Gradle, npm, pip, Docker clients | Lets clients reach Nexus or the Internet |
+| **OS/JVM proxy** | Server/container environment | Applications or libraries depending on config | Proxies certain processes; does not automatically replace Nexus HTTP settings |
 
-**Bài này cấu hình outbound proxy do Nexus dùng.** Cấu hình reverse proxy inbound không thay đổi outbound route của Nexus. Cấu hình HTTP_PROXY trên laptop cũng không chứng minh tiến trình Nexus đã dùng proxy.
+**This lesson configures the outbound proxy used by Nexus.** Configuring an inbound reverse proxy does not change Nexus's outbound route. Setting `HTTP_PROXY` on a laptop also does not prove the Nexus process uses a proxy.
 
-### 1.1. Luồng request qua Nexus
+### 1.1. Request Flow Through Nexus
 
 ~~~mermaid
 flowchart LR
@@ -49,9 +49,9 @@ flowchart LR
     Nexus --> Client
 ~~~
 
-Khi artifact đã nằm trong cache, Nexus có thể phục vụ consumer mà không fetch upstream cho request đó. Khi cache miss hoặc cần cập nhật metadata, Nexus proxy repository mới cần đi ra ngoài. Một lần curl từ laptop thành công không chứng minh server Nexus có cùng route, credential, DNS hay CA trust.
+When an artifact is already cached, Nexus can serve consumers without fetching upstream for that request. Only on a cache miss or metadata refresh does a Nexus proxy repository go outbound. A successful `curl` from a laptop does not prove the Nexus server shares the same route, credentials, DNS, or CA trust.
 
-### 1.2. Ví dụ mạng
+### 1.2. Network Example
 
 ~~~text
 Developer / CI
@@ -76,105 +76,105 @@ Remote repositories
     - pypi.org / index.crates.io
 ~~~
 
-Các host upstream minh họa. Firewall/network team phải cung cấp danh sách domain, port, DNS resolver và phương thức proxy thực tế. Không suy ra allowlist production từ ví dụ.
+Upstream hosts are illustrative. The firewall/network team must provide actual domains, ports, DNS resolvers, and proxy methods. Never infer production allowlists from examples.
 
-## 2. Chuẩn bị thông tin trước khi cấu hình
+## 2. Gathering Information Before Configuration
 
-Thu thập các thông tin sau từ network/security team:
+Collect the following details from the network/security team:
 
-| Thông tin | Ví dụ minh họa | Cần xác minh |
+| Item | Illustrative example | What to verify |
 |---|---|---|
-| Proxy hostname | proxy.corp.example.org | DNS phân giải từ máy/container Nexus |
-| Proxy port | 8080 | TCP listener và firewall |
-| Proxy protocol | HTTP hoặc HTTPS proxy | Proxy endpoint hỗ trợ loại nào |
-| Authentication | Không auth, Basic hoặc NTLM | Scheme, username, domain/host |
-| Non-proxy hosts | nexus.internal.example.org, *.corp.example.org | Host thực sự cần kết nối trực tiếp |
-| Upstream destinations | Maven Central, npm, PyPI | FQDN, port, redirects/CDN |
-| TLS inspection | Có hoặc không | CA chain cần tin cậy |
-| CONNECT policy | Tunnel tới 443 | Proxy có hỗ trợ HTTPS tunnel |
-| Logging/retention | Proxy access log, Nexus outbound log | Owner và thời gian giữ log |
+| Proxy hostname | `proxy.corp.example.org` | DNS resolution from the Nexus host/container |
+| Proxy port | `8080` | TCP listener and firewall |
+| Proxy protocol | HTTP or HTTPS proxy | Which protocol the proxy endpoint supports |
+| Authentication | None, Basic, or NTLM | Scheme, username, domain/host |
+| Non-proxy hosts | `nexus.internal.example.org`, `*.corp.example.org` | Hosts that genuinely require direct connections |
+| Upstream destinations | Maven Central, npm, PyPI | FQDNs, ports, redirects/CDNs |
+| TLS inspection | Yes or No | CA chain requiring trust |
+| CONNECT policy | Tunnel to 443 | Whether the proxy supports HTTPS tunneling |
+| Logging/retention | Proxy access log, Nexus outbound log | Owner and retention period |
 
-### 2.1. Xác định proxy host và port
+### 2.1. Defining Proxy Host and Port
 
-Trường Host của Nexus nhận hostname hoặc địa chỉ IP, không điền URL đầy đủ:
+Nexus's Host field accepts a hostname or IP address, not a full URL:
 
 ~~~text
 Host: proxy.corp.example.org
 Port: 8080
 ~~~
 
-Không nhập http://proxy.corp.example.org:8080/ vào trường Host nếu UI yêu cầu host riêng. Protocol và port được cấu hình riêng.
+Do not enter `http://proxy.corp.example.org:8080/` into the Host field if the UI expects only a host. Protocol and port are configured separately.
 
-Không dùng localhost trừ khi proxy thực sự chạy trong cùng network namespace với Nexus. Trong container/Kubernetes, localhost thường chỉ chính container/pod Nexus.
+Do not use `localhost` unless the proxy actually runs in the same network namespace as Nexus. In containers/Kubernetes, `localhost` usually refers to the Nexus container/pod itself.
 
-### 2.2. Quyền quản trị
+### 2.2. Administrative Permissions
 
-Tài liệu Sonatype nêu người dùng cần privilege nx-settings để xem/chỉnh HTTP settings. REST API có quyền riêng nexus:settings:read và nexus:settings:update. Chuẩn bị tài khoản quản trị tối thiểu, lưu cấu hình hiện tại vào change record trước khi đổi egress route. (Sonatype: https://help.sonatype.com/en/http-request-and-proxy-settings.html; https://help.sonatype.com/en/http-configuration-api.html)
+Sonatype documentation states users need the `nx-settings` privilege to view/edit HTTP settings. The REST API has dedicated permissions `nexus:settings:read` and `nexus:settings:update`. Prepare a least-privilege admin account and record current settings in a change record before altering egress routes. (Sonatype: https://help.sonatype.com/en/http-request-and-proxy-settings.html; https://help.sonatype.com/en/http-configuration-api.html)
 
-## 3. Cấu hình outbound proxy trong Nexus UI
+## 3. Configuring the Outbound Proxy in the Nexus UI
 
-### 3.1. Mở HTTP settings
+### 3.1. Opening HTTP Settings
 
-1. Đăng nhập bằng tài khoản có quyền nx-settings.
-2. Mở **Settings → HTTP** (một số UI/phiên bản hiển thị dưới Server Administration/System).
-3. Xem phần **Proxy Settings**.
-4. Ghi lại trạng thái và giá trị hiện tại trước khi sửa.
-5. Cấu hình HTTP, HTTPS, authentication và host bypass theo thông tin network team.
-6. Save rồi chạy kiểm thử bằng repository proxy.
+1. Log in with an account holding `nx-settings`.
+2. Open **Settings → HTTP** (some UIs/versions place this under Server Administration/System).
+3. Review the **Proxy Settings** section.
+4. Record the current status and values before making edits.
+5. Configure HTTP, HTTPS, authentication, and bypass hosts per network team inputs.
+6. Save and test with a proxy repository.
 
-Tên/nhóm trường có thể khác giữa Nexus One UI và Classic UI; sử dụng tài liệu đúng phiên bản đang cài.
+Field names/groupings may vary between Nexus One UI and Classic UI; consult documentation for your exact installed version.
 
-### 3.2. Cấu hình HTTP proxy
+### 3.2. Configuring the HTTP Proxy
 
-Trong HTTP Configuration:
+Under HTTP Configuration:
 
-- Chọn **Enable HTTP Proxy**.
-- Nhập IP hoặc DNS name vào **HTTP Proxy Host** (không phải URL).
-- Nhập **HTTP Proxy Port**.
-- Nếu proxy yêu cầu xác thực, bật **Enable HTTP Authentication** và cung cấp credential.
+- Check **Enable HTTP Proxy**.
+- Enter the IP or DNS name in **HTTP Proxy Host** (not a URL).
+- Enter **HTTP Proxy Port**.
+- If the proxy requires authentication, enable **Enable HTTP Authentication** and supply credentials.
 
-Ví dụ:
+Example:
 
-| Field | Giá trị minh họa |
+| Field | Illustrative value |
 |---|---|
-| Enable HTTP Proxy | Bật |
-| HTTP Proxy Host | proxy.corp.example.org |
-| HTTP Proxy Port | 8080 |
-| Enable HTTP Authentication | Theo policy |
-| Username / Password | Lấy từ secret vault |
-| NTLM Host / Domain | Chỉ dùng khi proxy yêu cầu NTLM |
+| Enable HTTP Proxy | Enabled |
+| HTTP Proxy Host | `proxy.corp.example.org` |
+| HTTP Proxy Port | `8080` |
+| Enable HTTP Authentication | Per policy |
+| Username / Password | Retrieved from secret vault |
+| NTLM Host / Domain | Only if the proxy requires NTLM |
 
-Một HTTP proxy thường nhận request HTTP trực tiếp và có thể xử lý HTTPS bằng CONNECT tunnel. Khả năng cụ thể phụ thuộc proxy server và policy doanh nghiệp.
+An HTTP proxy typically handles plain HTTP requests directly and can handle HTTPS via a `CONNECT` tunnel. Exact capabilities depend on the proxy server and corporate policy.
 
-### 3.3. Cấu hình HTTPS proxy
+### 3.3. Configuring the HTTPS Proxy
 
-Nếu môi trường có HTTPS proxy endpoint riêng:
+If your environment provides a dedicated HTTPS proxy endpoint:
 
-- Chọn **Enable HTTPS Proxy**.
-- Nhập HTTPS Proxy Host và port.
-- Nếu endpoint yêu cầu auth, bật Enable HTTPS Authentication và nhập thông tin.
-- Xác nhận proxy endpoint có TLS certificate hợp lệ và Nexus tin cậy CA cấp chứng thư đó.
+- Check **Enable HTTPS Proxy**.
+- Enter the HTTPS Proxy Host and port.
+- If the endpoint requires auth, enable Enable HTTPS Authentication and enter details.
+- Verify the proxy endpoint has a valid TLS certificate and Nexus trusts the issuing CA.
 
-HTTP proxy và HTTPS proxy có thể là hai máy chủ/port khác nhau. Sonatype cho phép cấu hình riêng; trường Host là IP/DNS, không phải URL. (https://help.sonatype.com/en/http-request-and-proxy-settings.html)
+HTTP proxy and HTTPS proxy can be two different servers/ports. Sonatype allows configuring them independently; the Host field takes an IP/DNS name, not a URL. (https://help.sonatype.com/en/http-request-and-proxy-settings.html)
 
-### 3.4. Proxy authentication
+### 3.4. Proxy Authentication
 
-Tùy proxy và Nexus version, tài liệu Sonatype mô tả xác thực bằng username/password hoặc NTLM hostname/domain. Không giả định mọi proxy hỗ trợ cùng cơ chế:
+Depending on the proxy and Nexus version, Sonatype documents authentication via username/password or NTLM hostname/domain. Do not assume all proxies support the same mechanism:
 
-- **No authentication:** chỉ dùng nếu network team xác nhận proxy cho phép nguồn Nexus.
-- **Basic:** dùng username/password; bảo vệ credential bằng TLS trên mạng không tin cậy.
-- **NTLM:** cần đúng username, host và domain.
-- **Proxy policy theo IP:** có thể không cần credential ứng dụng nhưng phải allowlist IP egress Nexus.
+- **No authentication:** use only if the network team confirms the proxy allows Nexus's source IP.
+- **Basic:** uses username/password; protect credentials with TLS over untrusted networks.
+- **NTLM:** requires exact username, host, and domain.
+- **IP-based proxy policy:** may not require app credentials, but requires allowlisting Nexus's egress IP.
 
-Không dùng tài khoản cá nhân làm proxy credential cho server chạy lâu dài. Tạo service identity có owner, quyền tối thiểu, expiry/rotation và audit.
+Do not use personal accounts as proxy credentials for long-running servers. Provision a service identity with an owner, least privilege, expiry/rotation, and auditing.
 
-## 4. Cấu hình host bypass proxy
+## 4. Configuring Proxy-Bypass Hosts
 
-### 4.1. Non-proxy hosts
+### 4.1. Non-Proxy Hosts
 
-Trường **Hosts to exclude from HTTP/HTTPS Proxy** cho phép Nexus kết nối trực tiếp tới host được khai báo. Request này bỏ qua proxy.
+The **Hosts to exclude from HTTP/HTTPS Proxy** field lets Nexus connect directly to declared hosts. Those requests bypass the proxy.
 
-Ví dụ:
+Example:
 
 ~~~text
 nexus-metadata.internal.example.org
@@ -182,56 +182,56 @@ nexus-metadata.internal.example.org
 mirror.infra.example.net
 ~~~
 
-Sonatype cho phép thêm hostname và dùng ký tự wildcard *; ví dụ *.example.com. Xác nhận cách match của phiên bản thực tế và kiểm thử hostname gốc lẫn subdomain. (https://help.sonatype.com/en/http-request-and-proxy-settings.html)
+Sonatype supports adding hostnames and using the `*` wildcard, such as `*.example.com`. Verify exact matching behavior on your running version and test both apex hostnames and subdomains. (https://help.sonatype.com/en/http-request-and-proxy-settings.html)
 
-### 4.2. Khi nào nên bypass?
+### 4.2. When Should You Bypass?
 
-Có thể bypass cho internal mirror, host quản trị nội bộ hoặc endpoint monitoring đã được phê duyệt. Không bypass host công cộng chỉ để “sửa nhanh” lỗi proxy.
+You may bypass for internal mirrors, internal management hosts, or approved monitoring endpoints. Never bypass public hosts simply as a "quick fix" for proxy errors.
 
-Nếu đưa * hoặc suffix quá rộng vào non-proxy list, request có thể bỏ qua kiểm soát egress và firewall logging. Áp dụng allowlist nhỏ, có owner và review định kỳ.
+Adding `*` or overly broad suffixes to the non-proxy list allows requests to evade egress controls and firewall logging. Keep a small allowlist with an owner and periodic reviews.
 
-### 4.3. Kiểm tra host bypass
+### 4.3. Verifying Bypass Hosts
 
-| Host | Kỳ vọng | Bằng chứng |
+| Host | Expectation | Evidence |
 |---|---|---|
-| repo.maven.apache.org | Qua proxy | Proxy access log có request |
-| registry.npmjs.org | Qua proxy | Proxy access log có request |
-| mirror.infra.example.net | Direct nếu approved | Nexus outbound log và network flow |
-| unknown-public.example | Theo default route/policy | Không tự thêm bypass |
+| `repo.maven.apache.org` | Via proxy | Request appears in proxy access logs |
+| `registry.npmjs.org` | Via proxy | Request appears in proxy access logs |
+| `mirror.infra.example.net` | Direct if approved | Nexus outbound log and network flow |
+| `unknown-public.example` | Per default route/policy | Never add ad-hoc bypasses |
 
-Một request thành công nhưng không xuất hiện trong proxy log có thể do cache hit, non-proxy rule hoặc route khác. Dùng outbound-request log và proxy access log cùng thời điểm để phân biệt.
+A successful request absent from proxy logs could be due to a cache hit, a non-proxy rule, or an alternate route. Correlate `outbound-request.log` and proxy access logs by timestamp to tell them apart.
 
-## 5. Timeout, retry và User-Agent
+## 5. Timeouts, Retries, and User-Agent
 
-HTTP settings ngoài proxy còn kiểm soát request tới remote repositories. Theo tài liệu HTTP settings hiện hành của Sonatype, UI nêu các mặc định:
+Beyond proxies, HTTP settings govern requests to remote repositories. Per Sonatype's current HTTP settings UI documentation, defaults are:
 
-| Setting | Giá trị mặc định trong UI docs | Ý nghĩa |
+| Setting | Default value in UI docs | Meaning |
 |---|---:|---|
-| Connection/Socket Retry Attempts | 2 | Số lần Nexus tự retry request thất bại |
-| Connection/Socket Timeout | 20 giây | Chờ thiết lập kết nối ban đầu |
-| Request Timeout | 20 giây | Chờ response sau khi kết nối |
-| Keep Alive Duration | 30 giây | Giữ kết nối để tái sử dụng |
-| Buffer Size | 8 KB | Kích thước buffer đọc/ghi |
+| Connection/Socket Retry Attempts | 2 | Number of times Nexus retries failed requests |
+| Connection/Socket Timeout | 20 seconds | Wait time to establish initial connection |
+| Request Timeout | 20 seconds | Wait time for a response after connecting |
+| Keep Alive Duration | 30 seconds | Duration to keep idle connections for reuse |
+| Buffer Size | 8 KB | Read/write buffer size |
 
-HTTP Configuration API docs hiện hành có thể liệt kê default connection/socket timeout khác với trang UI; hãy đọc effective settings của instance thay vì hardcode giá trị tài liệu. (https://help.sonatype.com/en/http-request-and-proxy-settings.html; https://help.sonatype.com/en/http-configuration-api.html)
+Current HTTP Configuration API docs may list different default connection/socket timeouts than the UI page; read your instance's effective settings rather than hardcoding documented numbers. (https://help.sonatype.com/en/http-request-and-proxy-settings.html; https://help.sonatype.com/en/http-configuration-api.html)
 
-### 5.1. Timeout không chữa firewall deny
+### 5.1. Timeouts Do Not Fix Firewall Denies
 
-Tăng timeout chỉ hữu ích nếu remote/proxy phản hồi chậm nhưng có thể truy cập. Nếu DNS sai, proxy port đóng, route không tồn tại hoặc firewall drop request, tăng timeout chỉ làm chậm lỗi.
+Raising timeouts helps only when a remote/proxy is reachable yet slow to respond. If DNS is wrong, the proxy port is closed, no route exists, or a firewall drops packets, raising timeouts merely delays the failure.
 
-### 5.2. Retry không thay thế xử lý lỗi
+### 5.2. Retries Do Not Replace Error Handling
 
-Nexus tự retry một số lỗi I/O. Một số lỗi như UnknownHostException, ConnectException, SSLException hoặc NoRouteToHostException có thể không được retry cùng cơ chế. Xem log trước khi tăng retries; retry nhiều lần với lỗi cấu hình cố định chỉ tạo thêm lưu lượng và thời gian chờ.
+Nexus automatically retries certain I/O errors. Errors like `UnknownHostException`, `ConnectException`, `SSLException`, or `NoRouteToHostException` may not be retried under the same mechanism. Check logs before raising retry counts; retrying repeatedly against fixed misconfigurations only creates extra traffic and wait time.
 
-### 5.3. User-Agent customization
+### 5.3. User-Agent Customization
 
-Một số firewall/proxy yêu cầu hoặc phân loại request theo User-Agent. Nexus có setting append chuỗi tùy chỉnh vào User-Agent. Dùng giá trị ngắn, không chứa secret, ký tự điều khiển hoặc thông tin nhạy cảm. Trao đổi với network team trước khi thay đổi.
+Some firewalls/proxies require or classify requests by `User-Agent`. Nexus includes a setting to append a custom string to `User-Agent`. Use a short value without secrets, control characters, or sensitive metadata. Coordinate with the network team before changing it.
 
 ## 6. HTTP Configuration REST API
 
-Với Nexus Repository **Self-Hosted**, Sonatype cung cấp HTTP Configuration API quản lý outbound HTTP settings. Đây là API cấu hình outbound, không phải repository component API.
+For Nexus Repository **Self-Hosted**, Sonatype provides the HTTP Configuration API to manage outbound HTTP settings. This is an outbound configuration API, not a repository component API.
 
-### 6.1. Đọc cấu hình hiện tại
+### 6.1. Reading Current Configuration
 
 Endpoint:
 
@@ -239,7 +239,7 @@ Endpoint:
 GET /service/rest/v1/http
 ~~~
 
-Quyền cần có là nexus:settings:read. Ví dụ:
+Requires the `nexus:settings:read` privilege. Example:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -248,9 +248,9 @@ curl --fail --silent --show-error \
   "https://nexus.example.org/service/rest/v1/http"
 ~~~
 
-Password fields trong response được redacted. Không coi giá trị redacted là credential cần gửi lại; quản lý secret qua vault và schema của instance.
+Password fields in the response are redacted. Never treat redacted placeholders as actual credentials to submit back; manage secrets via a vault and your instance schema.
 
-### 6.2. Cập nhật cấu hình
+### 6.2. Updating Configuration
 
 Endpoint:
 
@@ -259,7 +259,7 @@ PUT /service/rest/v1/http
 Content-Type: application/json
 ~~~
 
-Quyền cần có là nexus:settings:update. Body API có các phần nonProxyHosts, userAgent, timeout, retries, httpProxy và httpsProxy. Payload minh họa:
+Requires `nexus:settings:update`. The API body contains `nonProxyHosts`, `userAgent`, `timeout`, `retries`, `httpProxy`, and `httpsProxy`. Illustrative payload:
 
 ~~~json
 {
@@ -297,29 +297,29 @@ Quyền cần có là nexus:settings:update. Body API có các phần nonProxyHo
 }
 ~~~
 
-Đây là payload minh họa theo schema tài liệu; field bắt buộc, empty/null và credential cần xác nhận với OpenAPI của instance. Trước khi PUT:
+This is an illustrative payload based on documented schemas; confirm required fields, empty/null handling, and credentials against your instance's OpenAPI spec. Before sending `PUT`:
 
-1. GET cấu hình hiện tại.
-2. Lưu bản cấu hình đã redacted vào change record.
-3. Chuẩn bị payload đầy đủ theo schema.
-4. Xác nhận timeout/retry/non-proxy values cần được giữ.
-5. Inject password từ secret manager trong môi trường automation an toàn.
-6. PUT trong change window rồi GET lại để xác nhận.
-7. Kiểm thử outbound request và ghi kết quả.
+1. `GET` the current configuration.
+2. Save the redacted configuration in the change record.
+3. Prepare the full payload matching the schema.
+4. Confirm existing timeout/retry/non-proxy values that must be preserved.
+5. Inject passwords from a secret manager in a secure automation environment.
+6. Execute `PUT` inside a change window, then `GET` again to verify.
+7. Test an outbound request and record results.
 
-Không PUT payload rút gọn nếu API yêu cầu toàn bộ model; có thể làm mất non-proxy host, timeout hoặc User-Agent đang dùng. Không lưu body có password vào Git, ticket hoặc log.
+Do not `PUT` a partial payload if the API expects the full model; doing so can wipe out existing non-proxy hosts, timeouts, or `User-Agent` values. Never commit payloads containing passwords to Git, tickets, or logs.
 
-### 6.3. Xóa HTTP settings
+### 6.3. Deleting HTTP Settings
 
-Tài liệu API có endpoint DELETE để xóa outbound HTTP settings và yêu cầu nexus:settings:update. Thao tác này có thể làm Nexus không còn đi qua proxy; không dùng làm cách reset thử nghiệm production. Nếu rollback, khôi phục cấu hình trước theo change record rồi xác minh kết nối upstream. (Sonatype: https://help.sonatype.com/en/http-configuration-api.html)
+The API documentation includes a `DELETE` endpoint to clear outbound HTTP settings, requiring `nexus:settings:update`. This stops Nexus from routing through the proxy; do not use it as a casual production reset test. For rollback, restore the previous configuration from the change record and verify upstream connectivity. (Sonatype: https://help.sonatype.com/en/http-configuration-api.html)
 
-## 7. TLS inspection và trust certificate của proxy
+## 7. TLS Inspection and Proxy Certificate Trust
 
-### 7.1. Vì sao HTTPS lỗi PKIX sau khi bật proxy?
+### 7.1. Why Do HTTPS Requests Fail with PKIX After Enabling a Proxy?
 
-Một số enterprise proxy thực hiện TLS inspection: proxy kết thúc TLS tới client và tạo lại certificate cho hostname upstream bằng CA nội bộ. Nexus nhìn thấy certificate do proxy ký, không phải chain công khai ban đầu của remote host.
+Some enterprise proxies perform TLS inspection: the proxy terminates TLS toward the client and re-issues a certificate for the upstream hostname signed by an internal CA. Nexus sees the proxy-signed certificate rather than the remote host's original public chain.
 
-Nexus Repository mặc định tin các CA trong JVM cacerts; nếu CA proxy không có trong trust store Nexus sử dụng, request có thể lỗi:
+By default, Nexus Repository trusts CAs in JVM `cacerts`; if the proxy CA is absent from the trust store Nexus uses, requests can fail with:
 
 ~~~text
 PKIX path building failed
@@ -327,13 +327,13 @@ SunCertPathBuilderException:
 unable to find valid certification path to requested target
 ~~~
 
-Sonatype Support cập nhật hướng dẫn trường hợp này ngày 24-03-2026 và đề xuất tin cậy CA của proxy theo trust store thay vì liên tục thêm từng leaf certificate upstream. (https://support.sonatype.com/hc/en-us/articles/23899141705363-Repository-How-to-trust-the-SSL-certificate-issued-by-the-HTTP-proxy-server-in-Nexus-Repository-3)
+Sonatype Support updated guidance for this case on 2026-03-24, recommending trusting the proxy's CA via the trust store rather than repeatedly adding individual upstream leaf certificates. (https://support.sonatype.com/hc/en-us/articles/23899141705363-Repository-How-to-trust-the-SSL-certificate-issued-by-the-HTTP-proxy-server-in-Nexus-Repository-3)
 
-### 7.2. Lấy và xác minh CA certificate
+### 7.2. Obtaining and Verifying the CA Certificate
 
-Network/security team phải cung cấp CA certificate chính thức của TLS inspection proxy qua kênh được xác thực. Không lấy certificate bất kỳ từ kết nối rồi tin nó mà không xác minh issuer/fingerprint.
+The network/security team must supply the TLS inspection proxy's official CA certificate through an authenticated channel. Never grab an arbitrary certificate off a failing connection and trust it without verifying issuer/fingerprint.
 
-Hướng dẫn Sonatype minh họa dùng keytool qua proxy để in certificate chain:
+Sonatype's guide demonstrates using `keytool` via the proxy to print the certificate chain:
 
 ~~~bash
 keytool \
@@ -343,50 +343,50 @@ keytool \
   -sslserver repo.maven.apache.org:443
 ~~~
 
-Kết quả có thể chứa nhiều certificate. Xác minh certificate proxy CA với network/security team, đối chiếu fingerprint và issuer trước khi import. Phân biệt proxy CA với leaf certificate của repo.maven.apache.org.
+The output may contain multiple certificates. Verify the proxy CA certificate with the network/security team, matching fingerprint and issuer before importing. Distinguish the proxy CA from the leaf certificate of `repo.maven.apache.org`.
 
-### 7.3. Thêm CA vào Nexus trust store
+### 7.3. Adding the CA to the Nexus Trust Store
 
-Theo hướng dẫn Sonatype:
+Per Sonatype guidance:
 
-1. Mở **Server Administration → Security → SSL Certificates**.
-2. Chọn **Add Certificate**.
-3. Chọn **Paste PEM** hoặc chức năng import của phiên bản.
-4. Paste PEM certificate đã xác minh.
-5. Chọn **Load Certificate**.
-6. Kiểm tra Issuer/Subject và nội dung.
-7. Chỉ khi đúng CA đã phê duyệt mới chọn **Add Certificate to Truststore**.
-8. Thử lại proxy repository qua HTTPS.
+1. Open **Server Administration → Security → SSL Certificates**.
+2. Click **Add Certificate**.
+3. Choose **Paste PEM** or your version's import action.
+4. Paste the verified PEM certificate.
+5. Click **Load Certificate**.
+6. Review Issuer/Subject and details.
+7. Only when confirmed as the approved CA, click **Add Certificate to Truststore**.
+8. Re-test the HTTPS proxy repository.
 
-Không import certificate chỉ vì copy từ log lỗi; đây là thay đổi trust boundary. Nếu doanh nghiệp xoay CA định kỳ, cần lịch rotation, overlap, audit và quy trình gỡ CA cũ.
+Never import a certificate simply copied from an error log; this modifies a trust boundary. If the enterprise rotates CAs periodically, maintain a rotation schedule, overlap period, audit trail, and old CA removal procedure.
 
-### 7.4. Nếu proxy không TLS inspection
+### 7.4. If the Proxy Does Not Perform TLS Inspection
 
-Khi proxy chỉ tunnel HTTPS bằng CONNECT, Nexus xác thực certificate upstream theo trust chain bình thường. Không cần import CA proxy chỉ vì đã dùng HTTP proxy. Xác định proxy đang tunnel hay terminate/re-sign TLS trước khi thay trust store.
+When a proxy only tunnels HTTPS via `CONNECT`, Nexus validates the upstream certificate through its normal trust chain. You do not need to import a proxy CA simply because an HTTP proxy is in use. Determine whether the proxy tunnels or terminates/re-signs TLS before modifying the trust store.
 
-Không tắt SSL validation hoặc chuyển remote URL sang HTTP để né PKIX.
+Never disable SSL validation or switch remote URLs to HTTP to work around PKIX errors.
 
-## 8. DNS, firewall và CONNECT
+## 8. DNS, Firewalls, and CONNECT
 
-### 8.1. Kiểm tra từ đúng network namespace
+### 8.1. Checking from the Exact Network Namespace
 
-Kiểm tra trên máy/container/pod đang chạy Nexus, không chỉ trên laptop:
+Test from the actual machine/container/pod running Nexus, not solely from a laptop:
 
-- DNS phân giải proxy hostname.
-- TCP tới proxy host/port thành công.
-- Route tới proxy và upstream được policy cho phép.
-- Firewall outbound của subnet/NAT IP Nexus được mở.
-- Proxy cho phép nguồn Nexus và destination FQDN cần thiết.
-- HTTPS proxy hỗ trợ CONNECT tới port 443 nếu dùng tunnel.
+- DNS resolves the proxy hostname.
+- TCP connects to the proxy host/port.
+- Routing to the proxy and upstreams is permitted by policy.
+- Outbound firewall rules for Nexus's subnet/NAT IP are open.
+- The proxy permits Nexus's source and required destination FQDNs.
+- HTTPS proxying supports `CONNECT` to port 443 if tunneling is used.
 
-Ví dụ Linux:
+Linux example:
 
 ~~~bash
 getent hosts proxy.corp.example.org
 nc -vz proxy.corp.example.org 8080
 ~~~
 
-Kiểm tra HTTP proxy bằng curl:
+Test HTTP proxy connectivity with `curl`:
 
 ~~~bash
 curl -I \
@@ -394,29 +394,29 @@ curl -I \
   https://repo.maven.apache.org/maven2/
 ~~~
 
-Nếu proxy cần auth, sử dụng credential an toàn cho phép thử. Không dùng -k để bỏ certificate validation.
+If the proxy requires authentication, supply authorized test credentials securely. Never pass `-k` to skip certificate validation.
 
-### 8.2. CONNECT và whitelist
+### 8.2. CONNECT and Allowlists
 
-Khi client truy cập HTTPS qua HTTP proxy, client thường gửi CONNECT để tạo tunnel. Proxy/firewall phải cho phép destination host:port. Repository có thể redirect sang CDN hoặc hostname khác; cần đọc outbound request log và proxy log để bổ sung allowlist đúng đích.
+When a client accesses HTTPS via an HTTP proxy, it typically issues `CONNECT` to establish a tunnel. Proxies/firewalls must permit the destination `host:port`. Repositories can redirect to CDNs or secondary hostnames; inspect outbound request logs and proxy logs to allowlist the exact destinations needed.
 
-Không chỉ whitelist hostname ban đầu nếu redirect sang hostname khác. Không mở *.com hoặc * để giải quyết redirect; yêu cầu network team cung cấp FQDN đã quan sát và phê duyệt.
+Do not allowlist only the initial hostname if redirects lead elsewhere. Conversely, do not open `*.com` or `*` to handle redirects; ask the network team to approve observed FQDNs.
 
-### 8.3. Kiểm tra proxy policy và egress IP
+### 8.3. Checking Proxy Policy and Egress IP
 
-Nếu proxy chỉ allowlist IP nguồn, kiểm tra IP thực tế Nexus dùng khi outbound, NAT gateway và node failover. Trong HA/Kubernetes, từng node/pod có thể đi qua route/NAT khác nhau. Một node thành công không chứng minh mọi node có cùng egress policy.
+If the proxy allowlists by source IP, verify the actual egress IP Nexus uses, including NAT gateways and node failover paths. In HA/Kubernetes, individual nodes/pods may traverse different routes/NATs. Success from one node does not guarantee all nodes share the same egress policy.
 
-## 9. Kiểm thử end-to-end bằng Nexus proxy repository
+## 9. End-to-End Testing with a Nexus Proxy Repository
 
-Kiểm tra cấu hình không dừng ở UI Save. Cần tạo request thực tế đi qua proxy.
+Verification does not stop at UI Save. You must trigger live requests through the proxy.
 
-### 9.1. Chuẩn bị repository proxy thử nghiệm
+### 9.1. Preparing a Test Proxy Repository
 
-Dùng proxy repository đã cấu hình remote URL đúng format, ví dụ Maven Central proxy. Xác nhận repository online, remote URL chính xác, HTTP request settings riêng không override global ngoài dự kiến, cache test có thể làm cache miss và role người kiểm thử có read.
+Use a proxy repository with a valid remote URL for its format, such as a Maven Central proxy. Confirm the repository is online, the remote URL is exact, per-repository HTTP request settings do not unexpectedly override globals, the test cache can trigger a cache miss, and the tester role has read access.
 
-### 9.2. Kiểm thử cache miss
+### 9.2. Cache Miss Testing
 
-Chọn artifact/version chưa có trong proxy cache hoặc dùng test coordinate riêng. Từ client tải qua Nexus:
+Pick an artifact/version absent from the proxy cache or use a dedicated test coordinate. Fetch through Nexus from a client:
 
 ~~~bash
 mvn -U dependency:get \
@@ -424,166 +424,166 @@ mvn -U dependency:get \
   -DremoteRepositories=nexus-test::default::https://nexus.example.org/repository/maven-central-proxy/
 ~~~
 
-Ví dụ coordinate và lệnh minh họa; dùng repository ID/URL phù hợp môi trường. Đối chiếu:
+Coordinates and commands are illustrative; adapt repository IDs/URLs to your environment. Correlate:
 
-1. Client request đến Nexus.
-2. Nexus outbound-request.log có URL upstream.
-3. Enterprise proxy access log có request từ egress IP Nexus.
-4. Nexus trả artifact cho client.
-5. Lần tải thứ hai có thể là cache hit nên không phát sinh outbound request.
+1. Client request arrives at Nexus.
+2. Nexus `outbound-request.log` logs the upstream URL.
+3. Enterprise proxy access log records the request from Nexus's egress IP.
+4. Nexus returns the artifact to the client.
+5. A second fetch may be a cache hit and emit no outbound request.
 
-Cached artifact có thể khiến kiểm thử thành công dù outbound proxy đang sai. Phải xác định chắc request có cache miss và quan sát outbound log.
+Cached artifacts can make tests pass even when outbound proxying is broken. Always confirm a genuine cache miss and inspect outbound logs.
 
-### 9.3. Kiểm thử HTTPS và authentication
+### 9.3. Testing HTTPS and Authentication
 
-Kiểm tra riêng upstream HTTP, upstream HTTPS, proxy auth, host bypass, redirect/CDN và TLS inspection/CA trust. Ghi status, latency, bytes, request ID/thread ID và thời điểm để đối chiếu log.
+Test upstream HTTP, upstream HTTPS, proxy auth, bypass hosts, redirects/CDNs, and TLS inspection/CA trust separately. Record status, latency, bytes, request/thread IDs, and timestamps for log correlation.
 
-## 10. Chẩn đoán outbound request
+## 10. Diagnosing Outbound Requests
 
 ### 10.1. outbound-request.log
 
-Sonatype ghi nhận từ Nexus Repository **3.59.0**, file outbound-request.log được dùng để theo dõi outbound HTTP requests. Log ghi method, URL, status code, bytes gửi/nhận, response time và thread context. Theo hướng dẫn Sonatype, log xoay vòng hằng ngày và mặc định giữ 90 ngày compressed logs. Đây là log quan trọng để nối inbound request với outbound request của proxy repository. (https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3)
+Sonatype documents that starting in Nexus Repository **3.59.0**, `outbound-request.log` tracks outbound HTTP requests. It logs method, URL, status code, bytes sent/received, response time, and thread context. Per Sonatype guidance, the log rotates daily and retains 90 days of compressed logs by default. This is the primary log for linking inbound requests to proxy repository outbound requests. (https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3)
 
-Ví dụ mẫu:
+Sample entries:
 
 ~~~text
 [time] - "GET https://repo.maven.apache.org/maven2/... HTTP/1.1" 200 ...
 [time] - "GET https://repo.maven.apache.org/maven2/... HTTP/1.1" 407 ...
 ~~~
 
-407 thường là tín hiệu proxy authentication. 3xx cho biết redirect; 403 có thể đến từ proxy policy hoặc upstream. Xem proxy access log để xác định nơi tạo response.
+`407` usually signals proxy authentication issues. `3xx` indicates redirects; `403` can come from proxy policy or upstream. Check proxy access logs to see which hop generated the response.
 
-### 10.2. Logger outbound chi tiết
+### 10.2. Detailed Outbound Logger
 
-Có thể bật logger org.sonatype.nexus.httpclient.outbound ở DEBUG thông qua Logging Configuration để xem request/response summary. Tài liệu Sonatype từ 3.59.0 ưu tiên outbound-request.log cho tracing cơ bản; chỉ bật DEBUG ngắn hạn khi cần thêm dữ liệu.
+You can set the `org.sonatype.nexus.httpclient.outbound` logger to `DEBUG` via Logging Configuration to inspect request/response summaries. Sonatype documentation from 3.59.0 onward favors `outbound-request.log` for basic tracing; enable `DEBUG` only briefly when deeper detail is needed.
 
-Nếu bật detailed header logging, kiểm tra nguy cơ log header nhạy cảm như Authorization/cookies/proxy auth. Hạn chế thời gian, quyền đọc log và retention. Trả logger về INFO sau điều tra. (Sonatype: https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3)
+If enabling detailed header logging, evaluate the risk of logging sensitive headers such as `Authorization`/cookies/proxy auth. Restrict duration, log read permissions, and retention. Return the logger to `INFO` after troubleshooting. (Sonatype: https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3)
 
-### 10.3. Ghép inbound và outbound
+### 10.3. Correlating Inbound and Outbound
 
-Dùng timestamp/thread ID/URL để nối request.log hoặc inbound log, outbound-request.log, proxy access log, firewall/NAT flow log và upstream response. Nếu inbound GET group không có outbound request, có thể artifact được phục vụ từ hosted/cache hoặc request bị từ chối trước fetch. Nếu có outbound URL nhưng proxy log không có, kiểm tra non-proxy hosts, routing và node egress.
+Use timestamps/thread IDs/URLs to link `request.log` or inbound logs, `outbound-request.log`, proxy access logs, firewall/NAT flow logs, and upstream responses. If an inbound group GET produces no outbound request, the artifact may have been served from hosted/cache or rejected prior to fetching. If an outbound URL appears in Nexus logs yet is absent from proxy logs, check non-proxy hosts, routing, and node egress.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| 407 Proxy Authentication Required | Credential/NTLM sai hoặc proxy yêu cầu auth khác | Xác minh secret, domain/host và scheme |
-| 403 từ proxy | User/IP/URL không allowlist, policy chặn CONNECT | Đọc proxy access/security log |
-| UnknownHostException cho proxy | DNS không phân giải hostname | Kiểm tra DNS từ container/pod Nexus |
-| Connection refused | Port sai, proxy listener down hoặc firewall reject | Kiểm tra TCP host/port |
-| Connect timed out | Firewall drop, route/NAT hoặc proxy quá tải | Kiểm tra route, firewall flow, proxy load |
-| NoRouteToHostException | Mạng không có route hoặc router/firewall chặn | Kiểm tra subnet, gateway, egress |
-| PKIX path building failed | Nexus không tin CA proxy TLS inspection/upstream | Xác minh CA và import truststore |
-| HTTP 502/504 | Proxy không kết nối upstream hoặc timeout | Kiểm tra DNS, route, proxy health |
-| Redirect 3xx rồi fail | Host redirect/CDN chưa allowlist hoặc TLS khác | Xem outbound URL chain |
-| Maven proxy không tải nhưng UI online | Cache hit, credential/HTTP setting riêng, upstream path | Kiểm thử cache miss và outbound log |
-| Một số node lỗi, node khác tốt | Egress IP, DNS, CA trust hoặc config khác nhau | So từng node/pod và proxy/firewall log |
-| Bypass host vẫn đi qua proxy | Pattern không match hoặc URL dùng alias khác | Kiểm tra hostname thực trong outbound log |
-| Request chậm rồi timeout | Socket/request timeout thấp hoặc proxy/upstream chậm | Phân biệt connect time và response time |
+| `407 Proxy Authentication Required` | Wrong credentials/NTLM or proxy requires another auth scheme | Verify secret, domain/host, and auth scheme |
+| `403` from proxy | User/IP/URL not allowlisted, policy blocks `CONNECT` | Inspect proxy access/security logs |
+| `UnknownHostException` for proxy | DNS failed to resolve proxy hostname | Check DNS from Nexus container/pod |
+| `Connection refused` | Wrong port, proxy listener down, or firewall reject | Check TCP host/port |
+| `Connect timed out` | Firewall drop, routing/NAT, or overloaded proxy | Check routing, firewall flows, proxy load |
+| `NoRouteToHostException` | Network lacks route or router/firewall blocks | Check subnet, gateway, egress |
+| `PKIX path building failed` | Nexus does not trust TLS inspection/upstream CA | Verify CA and import into truststore |
+| `HTTP 502/504` | Proxy cannot reach upstream or timed out | Check DNS, routing, proxy health |
+| `3xx` redirect then failure | Redirect/CDN host not allowlisted or different TLS | Inspect outbound URL chain |
+| Maven proxy fails download while UI shows online | Cache hit, per-repo HTTP override, or upstream path | Run cache miss test and check outbound log |
+| Some nodes fail, others succeed | Divergent egress IP, DNS, CA trust, or configs | Compare nodes/pods and proxy/firewall logs |
+| Bypass host still hits proxy | Pattern mismatch or URL uses an alias | Check actual hostname in outbound log |
+| Slow request then timeout | Low socket/request timeout or slow proxy/upstream | Separate connect time from response time |
 
-### 11.1. Phân biệt 407, 403 và 502
+### 11.1. Distinguishing 407, 403, and 502
 
-- **407:** proxy yêu cầu xác thực hoặc credential không hợp lệ.
-- **403:** proxy hoặc upstream từ chối theo policy/identity. Kiểm tra response header/body và log nơi phát sinh.
-- **502/504:** proxy gateway không lấy được response hợp lệ từ upstream hoặc chờ quá timeout.
+- **407:** proxy requires authentication or credentials are invalid.
+- **403:** proxy or upstream denies based on policy/identity. Inspect response headers/body and logs to see where it originated.
+- **502/504:** proxy gateway could not get a valid upstream response or exceeded timeout.
 
-Không xử lý cả ba bằng cách tăng timeout hoặc mở firewall rộng. Xác định response do proxy hay upstream tạo trước.
+Never treat all three by blindly raising timeouts or opening firewalls broadly. First pinpoint whether the proxy or upstream generated the response.
 
-### 11.2. PKIX và certificate chain
+### 11.2. PKIX and Certificate Chains
 
-Khi có TLS inspection, xác minh CA proxy. Nếu không có inspection, kiểm tra certificate chain upstream, hostname/SAN, expiry và JVM trust store. Không import leaf certificate tùy tiện và không tắt trust validation.
+When TLS inspection is present, verify the proxy CA. Without inspection, check the upstream certificate chain, hostname/SAN, expiry, and JVM trust store. Never import arbitrary leaf certificates or disable trust validation.
 
-### 11.3. Proxy chạy được nhưng repository vẫn offline
+### 11.3. Proxy Works Yet Repository Stays Offline
 
-Có thể remote repository bị block, remote URL sai hoặc lỗi nằm ở credential/format-specific HTTP settings chứ không phải global proxy. Kiểm tra trạng thái proxy repository, URL, block outbound option, authentication của remote và outbound-request.log.
+The remote repository may be blocked, the remote URL wrong, or the failure caused by remote credentials/format-specific HTTP settings rather than the global proxy. Check proxy repository status, URL, outbound blocking options, remote authentication, and `outbound-request.log`.
 
-## 12. Vận hành an toàn và quản lý thay đổi
+## 12. Safe Operations and Change Management
 
-### 12.1. Bảo vệ proxy credential
+### 12.1. Protecting Proxy Credentials
 
-- Dùng service account riêng cho Nexus outbound proxy.
-- Lưu password/token trong secret manager hoặc cơ chế cấu hình được bảo vệ.
-- Không commit JSON payload có password vào Git.
-- Không ghi Authorization/proxy credential vào log.
-- Cấp quyền sửa HTTP settings chỉ cho platform/network admin.
-- Rotate credential theo lịch và sau incident.
-- Kiểm thử credential mới trước khi revoke credential cũ nếu cần chuyển đổi không gián đoạn.
+- Use a dedicated service account for the Nexus outbound proxy.
+- Store passwords/tokens in a secret manager or protected config mechanism.
+- Never commit JSON payloads containing passwords to Git.
+- Never log `Authorization`/proxy credentials.
+- Grant HTTP settings edit permissions only to platform/network admins.
+- Rotate credentials on schedule and after incidents.
+- Test new credentials before revoking old ones when zero-downtime cutover is needed.
 
-### 12.2. Least privilege cho egress
+### 12.2. Least Privilege for Egress
 
-Outbound proxy tạo đường ra Internet tập trung cho Nexus; proxy policy cần giới hạn IP/NAT identity, FQDN/port upstream, CONNECT destinations, user/service được phép, TLS inspection/CA và logging/alert. Không mở toàn bộ Internet chỉ vì Nexus cần lấy dependency; xây allowlist theo format/upstream thực sự dùng.
+An outbound proxy centralizes Nexus's path to the Internet; proxy policies should restrict source IP/NAT identity, upstream FQDNs/ports, `CONNECT` destinations, allowed users/services, TLS inspection/CAs, and logging/alerting. Never open the entire Internet simply because Nexus fetches dependencies; construct allowlists around formats and upstreams actually in use.
 
 ### 12.3. Rollback
 
-1. Ngừng thay đổi tiếp theo và giữ log.
-2. Xác định request nào lỗi, từ node nào, response do proxy hay upstream.
-3. Nếu cần, khôi phục outbound settings trước change.
-4. Xác minh DNS/firewall/auth/CA trước khi thử lại.
-5. Chạy cache miss test và kiểm tra proxy/outbound log.
-6. Ghi nguyên nhân, scope, remediation và owner.
+1. Halt further changes and preserve logs.
+2. Identify which requests fail, from which node, and whether responses originate at the proxy or upstream.
+3. If needed, restore the pre-change outbound settings.
+4. Verify DNS/firewalls/auth/CA before retrying.
+5. Run a cache-miss test and verify proxy/outbound logs.
+6. Document root cause, scope, remediation, and owner.
 
-Không xóa cache/blob store để chữa lỗi mạng. Cache hit có thể che lỗi tạm thời; cần xác minh cache miss sau rollback.
+Never wipe caches or blob stores to fix network failures. Cache hits can temporarily mask issues; always verify with a cache miss after rollback.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Cấu hình outbound HTTP proxy
+### Exercise 1 — Configure an Outbound HTTP Proxy
 
-Network team cung cấp proxy proxy.corp.example.org:8080, yêu cầu Basic authentication:
+The network team provides `proxy.corp.example.org:8080` requiring Basic authentication:
 
-1. Xác nhận DNS/TCP từ host/pod Nexus.
-2. Cấu hình HTTP Proxy trong Settings → HTTP.
-3. Điền credential service account từ secret store.
-4. Save và xác minh settings.
-5. Thực hiện cache miss tới Maven proxy và kiểm tra outbound/proxy logs.
+1. Confirm DNS/TCP from the Nexus host/pod.
+2. Configure the HTTP Proxy under Settings → HTTP.
+3. Populate service account credentials from the secret store.
+4. Save and verify settings.
+5. Perform a cache-miss fetch against a Maven proxy and inspect outbound/proxy logs.
 
-**Kết quả:** Nexus gửi request qua proxy, xác thực thành công và artifact được phục vụ qua repository URL.
+**Outcome:** Nexus routes requests through the proxy, authenticates successfully, and serves the artifact via the repository URL.
 
-### Bài 2 — Cấu hình HTTPS proxy và non-proxy host
+### Exercise 2 — Configure an HTTPS Proxy and Non-Proxy Host
 
-Cấu hình HTTPS proxy riêng, thêm mirror.infra.example.net vào bypass. Kiểm thử một host public qua proxy và một host nội bộ direct. Lưu bằng chứng network/proxy log.
+Configure a separate HTTPS proxy and add `mirror.infra.example.net` to the bypass list. Test one public host through the proxy and one internal host directly. Save network/proxy log evidence.
 
-### Bài 3 — Sửa lỗi 407
+### Exercise 3 — Fix a 407 Error
 
-Một Maven proxy trả 407 sau khi bật outbound proxy. Xác định credential thiếu/sai hay dùng sai NTLM domain. Phân biệt proxy authentication với remote repository HTTP authentication.
+A Maven proxy returns 407 after enabling the outbound proxy. Determine whether credentials are missing/wrong or an NTLM domain is misconfigured. Distinguish proxy authentication from remote repository HTTP authentication.
 
-### Bài 4 — Sửa lỗi PKIX do TLS inspection
+### Exercise 4 — Fix PKIX Caused by TLS Inspection
 
-Proxy thực hiện TLS inspection và Nexus báo PKIX path building failed. Lập quy trình nhận CA từ security team, xác minh fingerprint/issuer, import Nexus SSL Truststore và kiểm tra HTTPS. Giải thích vì sao không dùng curl -k hoặc tắt certificate validation.
+The proxy performs TLS inspection and Nexus fails with `PKIX path building failed`. Establish a procedure to obtain the CA from security, verify fingerprint/issuer, import into the Nexus SSL Truststore, and verify HTTPS. Explain why `curl -k` or disabling certificate validation is unacceptable.
 
-### Bài 5 — Điều tra redirect 302
+### Exercise 5 — Investigate a 302 Redirect
 
-Proxy log cho thấy Nexus truy cập repo.maven.apache.org, nhận redirect sang CDN rồi bị 403. Dùng outbound-request.log để tìm URL redirect, trao đổi allowlist, test lại và lưu bằng chứng.
+Proxy logs show Nexus reaching `repo.maven.apache.org`, receiving a redirect to a CDN, and then getting `403`. Use `outbound-request.log` to identify the redirect URL, coordinate allowlisting, re-test, and archive evidence.
 
-### Bài 6 — HTTP Configuration API
+### Exercise 6 — HTTP Configuration API
 
-Dùng GET /service/rest/v1/http lưu cấu hình hiện tại; soạn PUT payload có proxy, timeout, retry và nonProxyHosts; kiểm tra password redaction; cập nhật trên staging; GET lại và test. Nêu rủi ro nếu PUT payload bỏ sót field hiện có.
+Use `GET /service/rest/v1/http` to capture current settings; draft a `PUT` payload with proxy, timeout, retries, and `nonProxyHosts`; verify password redaction; apply in staging; `GET` again and test. State the risk of omitting existing fields in a `PUT` payload.
 
-## 14. Checklist nghiệm thu
+## 14. Acceptance Checklist
 
-- [ ] Đã phân biệt outbound proxy, reverse proxy và client proxy.
-- [ ] Proxy hostname/port và protocol được network team xác nhận.
-- [ ] DNS/TCP/route/firewall từ đúng node/pod Nexus đã kiểm tra.
-- [ ] HTTP và HTTPS proxy được cấu hình theo kiến trúc thực tế.
-- [ ] Proxy authentication dùng service credential/NTLM đúng yêu cầu.
-- [ ] Non-proxy hosts là allowlist nhỏ, có owner và review.
-- [ ] Không dùng wildcard bypass quá rộng.
-- [ ] Timeout/retry phù hợp; không dùng timeout để che firewall deny.
-- [ ] User-Agent chỉ thêm khi firewall/proxy yêu cầu.
-- [ ] REST API GET/PUT có quyền settings phù hợp và payload đầy đủ.
-- [ ] Password không lưu Git/ticket/log và được redaction khi read-back.
-- [ ] TLS inspection CA nhận qua kênh tin cậy, xác minh fingerprint/issuer rồi mới import.
-- [ ] Không tắt certificate validation hoặc chuyển HTTP để né lỗi TLS.
-- [ ] Cache miss test chứng minh request thực sự đi qua proxy.
-- [ ] Outbound-request.log và proxy access log được đối chiếu.
-- [ ] Redirect/CDN host đã được kiểm tra và allowlist có kiểm soát.
-- [ ] Có runbook 407/403/502/504, DNS, route, PKIX và node-specific failure.
-- [ ] Có rollback, credential rotation và owner rõ ràng.
+- [ ] Distinguished outbound proxy, reverse proxy, and client proxy.
+- [ ] Proxy hostname/port and protocol confirmed by the network team.
+- [ ] DNS/TCP/routing/firewall verified from the actual Nexus node/pod.
+- [ ] HTTP and HTTPS proxies configured per actual architecture.
+- [ ] Proxy authentication uses service credentials/NTLM as required.
+- [ ] Non-proxy hosts form a minimal allowlist with an owner and review cycle.
+- [ ] Overly broad wildcard bypasses are avoided.
+- [ ] Timeouts/retries are appropriate; timeouts are not used to mask firewall denies.
+- [ ] `User-Agent` customized only when required by firewall/proxy.
+- [ ] REST API `GET`/`PUT` uses proper settings privileges and complete payloads.
+- [ ] Passwords are absent from Git/tickets/logs and redacted on read-back.
+- [ ] TLS inspection CA received via trusted channel and fingerprint/issuer verified before import.
+- [ ] Certificate validation is never disabled and remote URLs are not downgraded to HTTP.
+- [ ] Cache-miss test proves traffic actually traverses the proxy.
+- [ ] `outbound-request.log` and proxy access logs are correlated.
+- [ ] Redirect/CDN hosts checked and allowlisted under change control.
+- [ ] Runbook covers 407/403/502/504, DNS, routing, PKIX, and node-specific failures.
+- [ ] Rollback, credential rotation, and clear ownership are defined.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html): HTTP/HTTPS proxy, authentication, bypass hosts, timeout/retry và User-Agent.
-2. [Sonatype — HTTP Configuration API](https://help.sonatype.com/en/http-configuration-api.html): GET/PUT/DELETE outbound settings và quyền nexus:settings:read/update.
-3. [Sonatype Support — Trust the SSL certificate issued by the HTTP proxy server](https://support.sonatype.com/hc/en-us/articles/23899141705363-Repository-How-to-trust-the-SSL-certificate-issued-by-the-HTTP-proxy-server-in-Nexus-Repository-3): TLS inspection CA và SSL trust store.
-4. [Sonatype Support — Debug outbound HTTP requests in Repository 3](https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3): outbound-request.log, logger và tracing redirect.
+1. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html): HTTP/HTTPS proxies, authentication, bypass hosts, timeouts/retries, and User-Agent.
+2. [Sonatype — HTTP Configuration API](https://help.sonatype.com/en/http-configuration-api.html): `GET`/`PUT`/`DELETE` outbound settings and `nexus:settings:read`/`update` permissions.
+3. [Sonatype Support — Trust the SSL certificate issued by the HTTP proxy server](https://support.sonatype.com/hc/en-us/articles/23899141705363-Repository-How-to-trust-the-SSL-certificate-issued-by-the-HTTP-proxy-server-in-Nexus-Repository-3): TLS inspection CAs and SSL trust store.
+4. [Sonatype Support — Debug outbound HTTP requests in Repository 3](https://support.sonatype.com/hc/en-us/articles/115015441707-How-to-Debug-Outbound-HTTP-Requests-in-Repository-3): `outbound-request.log`, loggers, and redirect tracing.
 5. [Sonatype Support — NXRM 3 in restricted/firewalled networks](https://support.sonatype.com/hc/en-us/articles/360049884673-Considerations-For-NXRM-3-Inside-Air-Gapped-Restricted-Firewalled-and-DMZ-Networks): egress/network considerations.
-6. [Sonatype — Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html): initial setup gồm outbound HTTP/HTTPS proxy.
+6. [Sonatype — Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html): initial setup including outbound HTTP/HTTPS proxy.

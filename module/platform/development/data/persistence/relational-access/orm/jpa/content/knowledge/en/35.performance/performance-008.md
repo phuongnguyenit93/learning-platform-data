@@ -1,10 +1,10 @@
-# Phân biệt gom thao tác ghi của provider và bảo đảm của chuẩn JPA
+# Distinguishing Provider Write Batching from JPA Standard Guarantees
 
-Khi cần nhập hàng nghìn bản ghi bằng Jakarta Persistence (JPA), lập trình viên thường hỏi: “Nếu gọi `persist()` 1.000 lần thì ORM có gửi 1.000 câu `INSERT` hay tự gom chúng thành một batch?”. Câu trả lời không thể suy ra chỉ từ tên API JPA.
+When importing thousands of records with Jakarta Persistence (JPA), developers often ask: "If I call `persist()` 1,000 times, will the ORM send 1,000 `INSERT` statements or automatically group them into one batch?" The answer cannot be inferred from the JPA API name alone.
 
-**JPA định nghĩa cách quản lý entity, persistence context, đồng bộ thay đổi và tham gia giao dịch; JPA không bắt buộc một provider phải gom các thao tác ghi thành JDBC batch, cũng không cam kết số round trip đến database.**
+**JPA defines how entities are managed, how the persistence context works, how changes are synchronized, and how transactions are joined; JPA does not require a provider to group write operations into JDBC batches, nor does it guarantee the number of round trips to the database.**
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
@@ -16,37 +16,37 @@ for (int i = 0; i < 1_000; i++) {
 em.getTransaction().commit();
 ```
 
-Code trên biểu đạt ý định tạo 1.000 entities trong một transaction. Nó **không tự chứng minh** rằng provider sẽ gửi 1.000 separate network round trips, 20 batches, một multi-row `INSERT`, hay một hình thức ghi cụ thể khác.
+The code above expresses the intent to create 1,000 entities within one transaction. It **does not prove by itself** that the provider will send 1,000 separate network round trips, 20 batches, one multi-row `INSERT`, or any other specific write form.
 
-Ngược lại, bật một property như:
+Conversely, enabling a property such as:
 
 ```properties
 hibernate.jdbc.batch_size=50
 ```
 
-là yêu cầu tối ưu hóa cho **Hibernate**, không phải một tùy chọn bắt buộc của đặc tả Jakarta Persistence. Hiệu quả thực tế còn phụ thuộc chiến lược sinh khóa, SQL shape, ordering, JDBC driver, dialect, transaction và database.
+is an optimization request for **Hibernate**, not a mandatory option in the Jakarta Persistence specification. Actual effectiveness also depends on key generation strategy, SQL shape, ordering, JDBC driver, dialect, transaction, and database.
 
-Bài này thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Hiệu năng**, với đề bài trực tiếp **“Phân biệt gom thao tác ghi của provider và bảo đảm của chuẩn JPA”**.
+This lesson belongs to the topic **Data Persistence Relational Access ORM JPA**, chapter **Performance**, with the direct subject **"Distinguishing Provider Write Batching from JPA Standard Guarantees"**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `persist`, dirty checking, `flush`, `commit`, một JDBC batch và một transaction.
-- Nêu chính xác đâu là bảo đảm thuộc JPA, đâu là tối ưu triển khai của provider.
-- Hiểu vì sao `hibernate.jdbc.batch_size`, `order_inserts`, `order_updates` có thể cải thiện hoặc không cải thiện workload.
-- Phân biệt `IDENTITY`, `SEQUENCE`, khóa tự cấp và ảnh hưởng lên khả năng gom `INSERT`.
-- Thiết kế vòng lặp `flush`/`clear` phù hợp về memory và transaction semantics.
-- Nhận biết các trở ngại: quan hệ khóa ngoại, nhiều SQL shapes, optimistic locking, cascade, dynamic insert/update và native bulk DML.
-- Đo đúng JDBC batch executions, prepared statements, SQL rows và transaction outcomes.
-- Kiểm thử **tính đúng đắn** tách biệt với kiểm thử **hiệu năng đặc thù provider**.
-- Tránh kết luận sai từ số câu SQL log hoặc annotation như `@BatchSize`.
+- Distinguish `persist`, dirty checking, `flush`, `commit`, a JDBC batch, and a transaction.
+- State accurately what is a JPA guarantee and what is a provider implementation optimization.
+- Understand why `hibernate.jdbc.batch_size`, `order_inserts`, and `order_updates` may or may not improve a workload.
+- Distinguish `IDENTITY`, `SEQUENCE`, application-assigned keys, and their impact on `INSERT` batching.
+- Design a `flush`/`clear` loop suitable for memory and transaction semantics.
+- Recognize obstacles: foreign-key relationships, multiple SQL shapes, optimistic locking, cascades, dynamic insert/update, and native bulk DML.
+- Properly measure JDBC batch executions, prepared statements, SQL rows, and transaction outcomes.
+- Test **correctness** separately from testing **provider-specific performance**.
+- Avoid drawing wrong conclusions from SQL log line counts or annotations such as `@BatchSize`.
 
-**Thông điệp trung tâm:** *Một transaction, một lần `flush`, một lời gọi `saveAll` và một JDBC batch là bốn khái niệm khác nhau. Hành vi ghi đúng được JPA và database giao dịch ràng buộc; cách gom SQL là quyết định tối ưu của provider/driver, phải cấu hình và đo.*
+**Core message:** *A transaction, a `flush`, a `saveAll` call, and a JDBC batch are four different concepts. Write correctness is governed by JPA and database transactions; how SQL is batched is an optimization decision of the provider/driver that must be configured and measured.*
 
 ---
 
-## 1. Năm tầng của một thao tác ghi
+## 1. Five Layers of a Write Operation
 
-Một thao tác ghi trong ứng dụng JPA thường đi qua các tầng:
+A write operation in a JPA application typically passes through these layers:
 
 ```text
 Application code
@@ -65,7 +65,7 @@ Flush / SQL generation
 JDBC
     |
     | prepareStatement / addBatch / executeBatch
-    | hoặc executeUpdate riêng lẻ
+    | or individual executeUpdate
     v
 Database transaction
     |
@@ -74,69 +74,69 @@ Database transaction
 Committed data
 ```
 
-Không phải mọi bước ở tầng trên tương ứng một bước duy nhất ở tầng dưới.
+Not every step in an upper layer corresponds one-to-one with a single step in a lower layer.
 
-### 1.1. `persist()` là thao tác JPA, không phải lời hứa một `INSERT` tức thì
+### 1.1. `persist()` Is a JPA Operation, Not a Promise of an Immediate `INSERT`
 
 ```java
 em.persist(entity);
 ```
 
-Khi thành công theo semantics JPA, lời gọi đưa entity mới vào trạng thái managed và khiến entity đủ điều kiện được ghi trong đơn vị công việc.
+When it succeeds under JPA semantics, the call puts the new entity into the managed state and makes it eligible to be written within the unit of work.
 
-Tuy nhiên, provider có thể:
+However, the provider may:
 
-- Trì hoãn SQL INSERT đến flush.
-- Gửi INSERT sớm vì cần generated ID hoặc ràng buộc triển khai khác.
-- Tạo thêm câu SQL cho sequence/identifier generation.
-- Sắp xếp pending inserts để đáp ứng khóa ngoại.
-- Gom SQL thành batches khi điều kiện cho phép.
+- Defer the SQL `INSERT` until flush.
+- Send the `INSERT` early because it needs a generated ID or due to another implementation constraint.
+- Generate extra SQL statements for sequence/identifier generation.
+- Order pending inserts to satisfy foreign keys.
+- Group SQL into batches when conditions permit.
 
-Không dự đoán số SQL chỉ từ số lần `persist()`.
+Do not predict SQL count solely from the number of `persist()` calls.
 
-### 1.2. Dirty checking không đồng nghĩa một UPDATE cho mọi setter
+### 1.2. Dirty Checking Does Not Mean One `UPDATE` per Setter
 
 ```java
 order.setStatus(OrderStatus.CONFIRMED);
 order.setNote("Checked");
 ```
 
-Nhiều setters trên **cùng managed entity** có thể được tổng hợp thành một SQL `UPDATE` khi flush.
+Multiple setters on the **same managed entity** can be consolidated into one SQL `UPDATE` at flush time.
 
-Nếu giá trị cuối không khác snapshot theo cơ chế dirty checking, provider có thể không phát `UPDATE`.
+If the final values do not differ from the snapshot per the dirty-checking mechanism, the provider may omit the `UPDATE` altogether.
 
-Điều này khác với **JDBC batching**: dirty checking giảm số operations cần ghi, còn batching gom nhiều SQL operations đã được tạo ra để thực thi hiệu quả hơn.
+This differs from **JDBC batching**: dirty checking reduces the number of operations that need to be written, whereas batching groups multiple already-generated SQL operations to execute them more efficiently.
 
-### 1.3. `flush()` đồng bộ persistence context, không commit
+### 1.3. `flush()` Synchronizes the Persistence Context; It Does Not Commit
 
 ```java
 em.flush();
 ```
 
-Flush đồng bộ pending changes xuống database theo transaction context.
+Flush synchronizes pending changes down to the database within the transaction context.
 
-Nó **không** bảo đảm:
+It does **not** guarantee:
 
-- Dữ liệu đã commit.
-- Chỉ có đúng một câu SQL.
-- Có đúng một JDBC batch.
-- Một thứ tự INSERT/UPDATE/DELETE cố định.
-- Network đã chỉ đi một round trip.
-- Exception không thể xuất hiện ở commit.
+- Data is committed.
+- Exactly one SQL statement was issued.
+- Exactly one JDBC batch occurred.
+- A fixed `INSERT`/`UPDATE`/`DELETE` order.
+- Only one network round trip occurred.
+- Exceptions cannot still arise at commit.
 
-### 1.4. `commit()` kết thúc transaction, không phải `flush()`
+### 1.4. `commit()` Ends the Transaction; It Is Not `flush()`
 
 ```java
 em.getTransaction().commit();
 ```
 
-Khi thành công, transaction hoàn tất theo bảo đảm của DB/JPA transaction handling. Provider có thể flush pending changes trước khi commit.
+When successful, the transaction completes under DB/JPA transaction handling guarantees. The provider may flush pending changes before commit.
 
-Một transaction có thể chứa nhiều flushes. Một flush có thể có nhiều batches. Một batch có thể chỉ chứa một loại SQL và chưa commit.
+One transaction can contain multiple flushes. One flush can contain multiple batches. One batch can contain only a single SQL statement type and still remain uncommitted.
 
-### 1.5. JDBC batch là cơ chế của tầng JDBC
+### 1.5. JDBC Batch Is a JDBC-Layer Mechanism
 
-Một ví dụ JDBC trực tiếp:
+A direct JDBC example:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -156,37 +156,37 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Code gọi `addBatch()` nhiều lần và `executeBatch()` để driver xử lý nhóm statements.
+The code calls `addBatch()` repeatedly and `executeBatch()` so the driver processes the group of statements.
 
-JPA **không yêu cầu** provider phải thực hiện chuỗi gọi JDBC này cho bất kỳ số lần `persist()` nào.
+JPA **does not require** a provider to execute this JDBC call sequence for any given number of `persist()` calls.
 
 ---
 
-## 2. Bảng so sánh các khái niệm thường bị đánh đồng
+## 2. Comparison Table of Commonly Conflated Concepts
 
-| Khái niệm | Đơn vị | Điều khẳng định được | Không khẳng định được |
+| Concept | Unit | What Can Be Asserted | What Cannot Be Asserted |
 | --- | --- | --- | --- |
-| `persist(entity)` | Entity lifecycle operation | Đưa entity mới vào management theo semantics JPA | Một INSERT ngay |
-| Dirty checking | Managed entity state | Theo dõi thay đổi để đồng bộ | Mỗi setter là một UPDATE |
-| `flush()` | Persistence context synchronization | Đồng bộ pending changes đến DB | Transaction đã commit |
-| `commit()` | Transaction | Hoàn tất giao dịch thành công hoặc báo lỗi | Một JDBC batch duy nhất |
-| JDBC `addBatch()` | Statement parameters/commands | Thêm operation vào JDBC batch | Đã gửi SQL/commit |
-| JDBC `executeBatch()` | Driver batch execution | Yêu cầu thực thi batch | Bao nhiêu network round trips bên dưới driver |
-| ORM SQL ordering | Provider optimization | Có thể gom statements tương đồng | Giữ source-code call order |
-| `saveAll()` | Spring Data repository API | Xử lý tập entities theo implementation | Sử dụng JDBC batching |
-| JPQL bulk `UPDATE` | Query-level mutation | Có thể cập nhật nhiều rows bằng một query | Lifecycle/dirty checking cho từng entity |
+| `persist(entity)` | Entity lifecycle operation | Puts new entity under management per JPA semantics | An immediate `INSERT` |
+| Dirty checking | Managed entity state | Tracks changes for synchronization | Each setter triggers an `UPDATE` |
+| `flush()` | Persistence context synchronization | Synchronizes pending changes to DB | Transaction is committed |
+| `commit()` | Transaction | Completes transaction successfully or reports failure | A single JDBC batch |
+| JDBC `addBatch()` | Statement parameters/commands | Adds operation to JDBC batch | SQL already sent/committed |
+| JDBC `executeBatch()` | Driver batch execution | Requests batch execution | Exact network round trips underneath driver |
+| ORM SQL ordering | Provider optimization | May group similar statements | Preserves source-code call order |
+| `saveAll()` | Spring Data repository API | Processes entity collection per implementation | Uses JDBC batching |
+| JPQL bulk `UPDATE` | Query-level mutation | May update many rows in one query | Per-entity lifecycle/dirty checking |
 
-**Đếm entities, SQL statements, prepared statements, JDBC batch executions, database rows và transactions là những số đo khác nhau.**
+**Counting entities, SQL statements, prepared statements, JDBC batch executions, database rows, and transactions measures different things.**
 
 ---
 
-## 3. Những bảo đảm của Jakarta Persistence
+## 3. Guarantees of Jakarta Persistence
 
-JPA có những hợp đồng chuẩn rất có giá trị, nhưng chúng không phải một performance specification buộc provider gửi SQL theo cách cố định.
+JPA provides valuable standard contracts, yet they are not a performance specification forcing a provider to emit SQL in a fixed pattern.
 
-### 3.1. Persistence context và entity states
+### 3.1. Persistence Context and Entity States
 
-Các entity thường đi qua:
+Entities typically transition through:
 
 ```text
 new / transient
@@ -202,9 +202,9 @@ removed
 managed --detach/clear/close--> detached
 ```
 
-Provider chịu trách nhiệm quản lý identity, thay đổi của managed entities và đồng bộ phù hợp với transaction.
+The provider is responsible for managing identity, changes on managed entities, and transaction-consistent synchronization.
 
-Một managed entity có thể được sửa nhiều lần trước flush:
+A managed entity can be modified multiple times before flush:
 
 ```java
 Order order = em.find(Order.class, id);
@@ -212,24 +212,24 @@ order.setStatus(OrderStatus.PROCESSING);
 order.setStatus(OrderStatus.CONFIRMED);
 ```
 
-Nếu chỉ có trạng thái cuối được đồng bộ thành SQL, đó là tác dụng của unit-of-work/dirty checking; **không chứng minh JDBC batching**.
+If only the final state is synchronized as SQL, that is the effect of unit-of-work/dirty checking; **it does not prove JDBC batching**.
 
-### 3.2. Flush mode
+### 3.2. Flush Mode
 
-JPA định nghĩa:
+JPA defines:
 
 ```java
 FlushModeType.AUTO
 FlushModeType.COMMIT
 ```
 
-Với `AUTO`, provider có trách nhiệm bảo đảm các thay đổi thuộc persistence context có thể ảnh hưởng kết quả query được thể hiện phù hợp theo semantics của flush mode; provider có thể thực hiện flush trước query.
+With `AUTO`, the provider is responsible for ensuring persistence-context changes that could affect query results are reflected appropriately per flush-mode semantics; the provider may flush before executing a query.
 
-Với `COMMIT`, thời điểm đồng bộ thay đổi với query trước commit có semantics khác và không nên dựa vào việc query luôn nhìn thấy pending changes như `AUTO`.
+With `COMMIT`, the timing of synchronizing changes relative to pre-commit queries has different semantics and should not be assumed to expose pending changes to queries the same way as `AUTO`.
 
-**Flush mode không phải batch size.**
+**Flush mode is not batch size.**
 
-### 3.3. Flush có thể xảy ra nhiều lần
+### 3.3. Flush Can Happen Multiple Times
 
 ```java
 em.persist(a);
@@ -241,11 +241,11 @@ em.flush();
 em.getTransaction().commit();
 ```
 
-Có hai explicit flushes trong cùng transaction. Cấu hình JDBC batching không thể gom hai statements vào một JDBC batch nếu chúng đã bị thực thi ở các flush boundaries tách biệt.
+There are two explicit flushes inside the same transaction. JDBC batching configuration cannot combine two statements into one JDBC batch if they were already executed at separate flush boundaries.
 
-### 3.4. Không có chuẩn JPA cho `hibernate.jdbc.batch_size`
+### 3.4. There Is No JPA Standard for `hibernate.jdbc.batch_size`
 
-Không có lời hứa portable rằng:
+There is no portable promise that:
 
 ```java
 for (...) {
@@ -253,32 +253,32 @@ for (...) {
 }
 ```
 
-sẽ trở thành một batch cố định 20, 50 hay 100 operations.
+will turn into a fixed batch of 20, 50, or 100 operations.
 
-Các properties như `hibernate.jdbc.batch_size` hoặc `hibernate.order_inserts` thuộc Hibernate và có thể không tồn tại hoặc có cách viết khác trong EclipseLink/OpenJPA/provider khác.
+Properties like `hibernate.jdbc.batch_size` or `hibernate.order_inserts` belong to Hibernate and may not exist or may have different syntax in EclipseLink, OpenJPA, or another provider.
 
-### 3.5. Không có thứ tự SQL tuyệt đối theo thứ tự gọi Java
+### 3.5. There Is No Strict SQL Ordering Matching Java Call Order
 
 ```java
 em.persist(child);
 em.persist(parent);
 ```
 
-không chứng minh provider sẽ gửi INSERT child trước parent. Provider phải đồng bộ phù hợp với mapping, foreign-key constraints và lifecycle semantics, nhưng có thể sắp xếp/gom SQL theo kế hoạch riêng.
+does not prove the provider will send the child `INSERT` before the parent. The provider must synchronize in accordance with mappings, foreign-key constraints, and lifecycle semantics, and may order/group SQL according to its own plan.
 
-**Thứ tự mà application gọi setters/persist không phải hợp đồng portable về thứ tự SQL log.**
+**The order in which an application calls setters/`persist` is not a portable contract for SQL log order.**
 
-### 3.6. Giao dịch vẫn phải đúng khi batching tắt
+### 3.6. Transactions Must Still Be Correct When Batching Is Disabled
 
-Nếu provider không batch, ứng dụng vẫn phải đúng về entity relationships, constraints, rollback và committed state.
+If the provider does not batch, the application must still remain correct regarding entity relationships, constraints, rollback, and committed state.
 
-**Batching là tối ưu tùy chọn, không được trở thành điều kiện để business invariants hoạt động đúng.**
+**Batching is an optional optimization; it must never become a prerequisite for business invariants to hold.**
 
 ---
 
-## 4. Mô hình minh họa: ghi nhiều bản đọc cảm biến
+## 4. Illustrative Model: Writing Many Sensor Readings
 
-Dùng entity ít quan hệ để phân tích batch INSERT không bị nhiễu bởi cascade/foreign keys.
+Use an entity with minimal relationships to analyze `INSERT` batching without interference from cascades or foreign keys.
 
 ```java
 package com.example.metrics.domain;
@@ -348,7 +348,7 @@ public class SensorReading {
 }
 ```
 
-Schema PostgreSQL mang tính minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE SEQUENCE sensor_reading_seq
@@ -363,17 +363,17 @@ CREATE TABLE sensor_readings (
 );
 ```
 
-**Lưu ý:** sequence increment/optimizer/allocation phải nhất quán với Hibernate version/configuration/migration đang dùng. Ví dụ đặt `INCREMENT BY 50` nhằm minh họa cấu hình liên quan; không áp dụng tùy tiện vào một sequence đã tồn tại hoặc đang được nhiều applications dùng.
+**Note:** Sequence increment/optimizer/allocation must match the Hibernate version, configuration, and migration in use. Setting `INCREMENT BY 50` in the example illustrates the related configuration; do not apply it arbitrarily to an existing sequence or one shared across applications.
 
-### 4.1. Vì sao chọn SEQUENCE cho ví dụ?
+### 4.1. Why Choose SEQUENCE for This Example?
 
-Khi provider có thể lấy/gán identifiers trước khi gửi INSERT, nó thường thuận tiện hơn để gom nhiều INSERT cùng SQL shape.
+When a provider can obtain/assign identifiers before sending `INSERT`, it is usually more convenient to group multiple `INSERT` statements sharing the same SQL shape.
 
-`SEQUENCE` cũng **không tự bảo đảm batching**: cần cấu hình provider, driver, đủ mutations trong cùng flush window và không có yếu tố phá nhóm.
+`SEQUENCE` also **does not guarantee batching by itself**: you still need provider configuration, driver support, enough mutations in the same flush window, and no grouping-breaking factors.
 
-### 4.2. Mục tiêu là ghi nhiều rows nhưng vẫn đúng transaction
+### 4.2. The Goal Is Writing Many Rows Correctly Under Transactions
 
-Ví dụ tạo 1.000 readings trong một transaction:
+Example creating 1,000 readings in one transaction:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -402,38 +402,38 @@ try {
 }
 ```
 
-Kết quả nghiệp vụ mong muốn là 1.000 rows committed khi transaction thành công, **không phải “chính xác 20 JDBC batches” theo chuẩn JPA**.
+The desired business outcome is 1,000 rows committed when the transaction succeeds, **not "exactly 20 JDBC batches" under a JPA standard**.
 
 ---
 
-# Phần I — Provider thực hiện gom ghi thế nào?
+# Part I — How Does a Provider Implement Write Batching?
 
-## 5. Hibernate JDBC batching
+## 5. Hibernate JDBC Batching
 
-Hibernate có cấu hình phổ biến:
+Hibernate has a common setting:
 
 ```properties
 hibernate.jdbc.batch_size=50
 ```
 
-Giá trị dương cho phép Hibernate xem xét gom nhiều statement operations thành JDBC batches theo provider implementation.
+A positive value allows Hibernate to consider grouping multiple statement operations into JDBC batches per its provider implementation.
 
-**Giá trị 50 không có nghĩa Hibernate luôn gom đúng 50 rows trong mọi lần thực thi.**
+**A value of 50 does not mean Hibernate always groups exactly 50 rows in every execution.**
 
-Batch có thể nhỏ hơn khi:
+A batch may be smaller when:
 
-- Chỉ còn 17 pending INSERTs ở cuối.
-- SQL shape thay đổi.
-- Entity type thay đổi.
-- Có flush boundary khác.
-- Database/generated-key strategy buộc thực thi sớm.
-- Dependencies hoặc ordering buộc tách nhóm.
-- Driver/provider/dialect không hỗ trợ đầy đủ một trường hợp.
-- Dynamic SQL/optimistic locks làm thay đổi grouping.
+- Only 17 pending `INSERT`s remain at the end.
+- SQL shape changes.
+- Entity type changes.
+- Another flush boundary intervenes.
+- Database/generated-key strategy forces early execution.
+- Dependencies or ordering require splitting groups.
+- Driver/provider/dialect does not fully support a case.
+- Dynamic SQL/optimistic locks alter grouping.
 
-### 5.1. Các cấu hình liên quan
+### 5.1. Related Settings
 
-Trong Hibernate, ví dụ:
+In Hibernate, for example:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -441,13 +441,13 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Các properties trên là Hibernate-specific. Tên/cách hỗ trợ nên được đối chiếu với **phiên bản Hibernate đang dùng** trước khi đưa vào production.
+These properties are Hibernate-specific. Exact names and support should be verified against **the Hibernate version in use** before deploying to production.
 
-`order_inserts` và `order_updates` cho phép Hibernate **xem xét sắp xếp mutation statements** theo hướng cải thiện grouping. Không bảo đảm một thứ tự tuyệt đối và có thể gây thêm CPU/memory overhead.
+`order_inserts` and `order_updates` allow Hibernate to **consider reordering mutation statements** to improve grouping. No strict order is guaranteed, and reordering can incur extra CPU/memory overhead.
 
-### 5.2. Ví dụ gom cùng SQL shape
+### 5.2. Example of Grouping the Same SQL Shape
 
-Giả sử Hibernate cần thực thi:
+Suppose Hibernate needs to execute:
 
 ```sql
 INSERT INTO sensor_readings
@@ -455,11 +455,11 @@ INSERT INTO sensor_readings
 VALUES (?, ?, ?, ?)
 ```
 
-1.000 lần với các parameter sets khác nhau.
+1,000 times with different parameter sets.
 
-Khi JDBC batching hoạt động, cùng một prepared statement shape có thể nhận nhiều parameter sets qua `addBatch`, rồi được thực thi bằng `executeBatch`.
+When JDBC batching is active, the same prepared statement shape can receive multiple parameter sets via `addBatch`, then execute via `executeBatch`.
 
-Điều này khác với một SQL:
+This differs from a SQL statement like:
 
 ```sql
 INSERT INTO sensor_readings (...) VALUES
@@ -468,28 +468,28 @@ INSERT INTO sensor_readings (...) VALUES
     (...);
 ```
 
-Một JDBC batch **không nhất thiết** được log dưới dạng một SQL multi-row INSERT. JDBC driver có thể dùng protocol batching, rewrite statements hoặc gửi nhiều operations theo cách khác.
+A JDBC batch is **not necessarily** logged as a single multi-row SQL `INSERT`. The JDBC driver may use protocol batching, rewrite statements, or send multiple operations differently.
 
-### 5.3. Kích thước batch là lựa chọn workload-specific
+### 5.3. Batch Size Is a Workload-Specific Choice
 
-Một điểm bắt đầu như 20–50 operations thường được dùng trong thực tế, nhưng **không có một kích thước tối ưu cho mọi ứng dụng**.
+A starting point such as 20–50 operations is common in practice, yet **no single size is optimal for every application**.
 
-Batch lớn quá có thể:
+Overly large batches can:
 
-- Tăng memory cho pending statements/parameters.
-- Gây transaction kéo dài và lock retention.
-- Tăng nguy cơ packet/message size limits ở driver/DB.
-- Làm error attribution trong batch khó hơn.
-- Tăng tail latency khi database contention.
-- Giảm hiệu quả nếu phần lớn SQL shapes khác nhau.
+- Increase memory for pending statements/parameters.
+- Prolong transactions and lock retention.
+- Risk hitting driver/DB packet or message size limits.
+- Make error attribution within a batch harder.
+- Increase tail latency under database contention.
+- Lose effectiveness if most SQL shapes differ.
 
-Hãy benchmark trên số rows, độ rộng row, network RTT, DB capacity và SLO thực.
+Benchmark with realistic row counts, row widths, network RTT, DB capacity, and SLOs.
 
 ---
 
-## 6. `order_inserts` và `order_updates` giải quyết điều gì?
+## 6. What Do `order_inserts` and `order_updates` Solve?
 
-Giả sử trong cùng persistence context có:
+Suppose the same persistence context holds:
 
 ```text
 INSERT Order A
@@ -500,7 +500,7 @@ INSERT Order C
 INSERT Reading C
 ```
 
-Nếu provider thực thi xen kẽ nhiều SQL shapes, mỗi group có thể ngắn. Khi ordering hợp lệ, có thể trở thành:
+If the provider executes interleaved SQL shapes, each group may stay tiny. When ordering is valid, it can become:
 
 ```text
 INSERT Order A
@@ -512,41 +512,41 @@ INSERT Reading B
 INSERT Reading C
 ```
 
-Khi đó batching cho từng prepared statement dễ hơn.
+Batching per prepared statement then becomes easier.
 
-### 6.1. Sắp xếp SQL là optimization, không phải nghiệp vụ
+### 6.1. SQL Ordering Is an Optimization, Not Business Logic
 
-Không được dựa vào log thứ tự để biểu đạt:
+Do not rely on log order to express:
 
-> “Order A phải được tạo trước Reading A vì Java đã gọi persist(Order A) trước.”
+> "Order A must be created before Reading A because Java called `persist(Order A)` first."
 
-Nếu business cần causal ordering, phải biểu diễn bằng relationships, constraints, application workflow và transaction semantics phù hợp.
+If business logic requires causal ordering, express it with appropriate relationships, constraints, application workflows, and transaction semantics.
 
-### 6.2. Thứ tự ảnh hưởng deadlocks
+### 6.2. Ordering Affects Deadlocks
 
-Ordering nhất quán theo identifiers có thể **giảm** deadlock trong một số workloads. Nhưng reordering cũng có chi phí và không loại bỏ mọi deadlock.
+Consistent ordering by identifiers can **reduce** deadlocks in some workloads. However, reordering also has costs and does not eliminate all deadlocks.
 
-Đo:
+Measure:
 
-- Batch size thực tế.
+- Actual batch sizes.
 - Throughput/latency.
 - Deadlock rate.
 - Lock wait time.
 - CPU/memory overhead.
 
-### 6.3. Relationship dependencies có quyền ưu tiên
+### 6.3. Relationship Dependencies Take Precedence
 
-Nếu `OrderLine` có foreign key tới `PurchaseOrder`, SQL phải tuân thủ ràng buộc. Provider không thể tùy ý gửi mọi child INSERT trước parent khi database đang kiểm tra FK ngay.
+If `OrderLine` has a foreign key to `PurchaseOrder`, SQL must respect the constraint. A provider cannot arbitrarily emit all child `INSERT`s before the parent when the database checks FKs immediately.
 
-Ordering optimization vẫn phải tôn trọng dependencies và database constraints.
+Ordering optimizations must still obey dependencies and database constraints.
 
 ---
 
-## 7. Khóa sinh tự động ảnh hưởng batching
+## 7. Auto-Generated Keys Affect Batching
 
-Đây là một nguyên nhân phổ biến khiến “đã bật batch size 50 nhưng log vẫn có INSERT lẻ”.
+This is a common reason why "batch size is set to 50 yet logs show single `INSERT`s."
 
-JPA hỗ trợ các lựa chọn identifier generation, trong đó có:
+JPA supports identifier generation options including:
 
 ```java
 GenerationType.IDENTITY
@@ -555,11 +555,11 @@ GenerationType.TABLE
 GenerationType.AUTO
 ```
 
-Tác động thực tế phụ thuộc provider và database.
+Actual impact depends on the provider and database.
 
-### 7.1. IDENTITY thường làm khó gom INSERT trong Hibernate
+### 7.1. IDENTITY Often Makes INSERT Batching Harder in Hibernate
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -567,13 +567,13 @@ Ví dụ:
 private Long id;
 ```
 
-Với nhiều cấu hình Hibernate, INSERT phải được thực thi sớm để lấy database-generated identity value; vì vậy Hibernate có thể không batch các entity INSERT dùng `IDENTITY` theo cách như SEQUENCE-based writes.
+In many Hibernate configurations, the `INSERT` must run early to fetch the database-generated identity value; thus Hibernate may not batch `IDENTITY`-based entity `INSERT`s the way it batches `SEQUENCE`-based writes.
 
-**Không biến kết luận này thành quy luật bắt buộc của chuẩn JPA hoặc mọi Hibernate version/driver.** Điều cần nhớ là generated ID requirements ảnh hưởng trực tiếp đến khả năng trì hoãn SQL và gom statements.
+**Do not turn this into a universal rule of the JPA standard or every Hibernate version/driver.** The key point is that generated-ID requirements directly affect SQL deferral and statement batching.
 
-### 7.2. SEQUENCE có thể cho ID trước INSERT
+### 7.2. SEQUENCE Can Provide IDs Before INSERT
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -589,39 +589,39 @@ Ví dụ:
 private Long id;
 ```
 
-Nếu provider/DB hỗ trợ sequence và allocation strategy phù hợp, entity có thể nhận ID trước khi INSERT row.
+If the provider/DB supports sequences and an appropriate allocation strategy, the entity can receive an ID before inserting the row.
 
-### 7.3. `allocationSize` không phải JDBC batch size
+### 7.3. `allocationSize` Is Not JDBC Batch Size
 
 ```java
 allocationSize = 50
 ```
 
-liên quan chiến lược cấp phát identifier values của sequence generator, **không** có nghĩa một `executeBatch()` sẽ chứa 50 INSERTs.
+concerns the sequence generator's identifier allocation strategy; it does **not** mean one `executeBatch()` will contain 50 `INSERT`s.
 
-Hai con số có thể tình cờ bằng nhau nhưng giải quyết **hai vấn đề độc lập**.
+The two numbers may happen to match while solving **two independent concerns**.
 
-### 7.4. TABLE generator không tự tối ưu INSERT batching
+### 7.4. TABLE Generator Does Not Automatically Optimize INSERT Batching
 
-`GenerationType.TABLE` có thể dùng bảng đặc biệt để cấp identifiers. Nó có contention/SQL overhead riêng tùy provider/configuration và không phải bảo đảm batch inserts hiệu quả.
+`GenerationType.TABLE` can use a dedicated table to allocate identifiers. It introduces its own contention/SQL overhead depending on provider/configuration and is not a guarantee of efficient batch inserts.
 
-### 7.5. AUTO không có cùng hành vi trên mọi database
+### 7.5. AUTO Does Not Behave Identically Across Every Database
 
-`GenerationType.AUTO` giao lựa chọn chiến lược cho provider/dialect. PostgreSQL có sequence support, MySQL thường có identity-style options; đừng giả định cùng code AUTO sẽ có batch behavior giống nhau.
+`GenerationType.AUTO` delegates strategy selection to the provider/dialect. PostgreSQL has sequence support, whereas MySQL commonly has identity-style options; do not assume identical `AUTO` code yields identical batching behavior.
 
-### 7.6. Khóa tự cấp từ application
+### 7.6. Application-Assigned Keys
 
-Một entity dùng ID do ứng dụng sinh trước có thể giảm nhu cầu SELECT/INSERT trước chỉ để lấy key. Tuy nhiên, tự cấp UUID/snowflake/key cũng có tradeoffs về index locality, kích thước index và tính đúng của uniqueness.
+An entity using an application-preassigned ID can avoid needing an earlier `SELECT`/`INSERT` solely to obtain a key. Yet self-assigned UUID/snowflake/keys also carry trade-offs regarding index locality, index size, and uniqueness correctness.
 
-Không đổi identifier strategy chỉ vì một benchmark nhỏ mà chưa xem migration và operational impact.
+Do not swap identifier strategies solely for a small benchmark without checking migration and operational impacts.
 
 ---
 
-## 8. Khi nào SQL được tạo trong vòng lặp?
+## 8. When Is SQL Generated in a Loop?
 
-Hai đoạn code có thể có hiệu năng khác nhau:
+Two code snippets can perform quite differently:
 
-**Vòng lặp không gọi flush thủ công:**
+**Loop without manual flush:**
 
 ```java
 for (int i = 0; i < count; i++) {
@@ -633,7 +633,7 @@ for (int i = 0; i < count; i++) {
 em.flush();
 ```
 
-**Flush sau từng entity:**
+**Flush after every entity:**
 
 ```java
 for (int i = 0; i < count; i++) {
@@ -644,30 +644,30 @@ for (int i = 0; i < count; i++) {
 }
 ```
 
-Trong đoạn thứ hai, mỗi flush có thể buộc provider thực thi pending statement sớm, làm mất cơ hội gom nhiều INSERTs trong một batch window.
+In the second snippet, every flush can force the provider to execute the pending statement early, losing the opportunity to batch multiple `INSERT`s within one flush window.
 
-### 8.1. `flush` trong vòng lặp không đồng nghĩa “nhanh hơn”
+### 8.1. `flush` Inside a Loop Does Not Mean "Faster"
 
-Có thể cần flush sớm để:
+You might need an early flush to:
 
-- Phát hiện constraint violation trước một bước nghiệp vụ tiếp theo.
-- Đồng bộ SQL trước truy vấn có phụ thuộc.
-- Quản lý memory theo chunk.
-- Đáp ứng khóa ngoại/identifier flows cụ thể.
+- Detect a constraint violation before a subsequent business step.
+- Synchronize SQL ahead of a dependent query.
+- Manage memory per chunk.
+- Satisfy specific foreign-key/identifier flows.
 
-Nhưng flush sau mỗi record thường bất lợi cho batching và có thể tăng round trips.
+However, flushing after every record is generally detrimental to batching and can increase round trips.
 
-### 8.2. Không gọi `flush` chỉ để bảo đảm đã commit
+### 8.2. Do Not Call `flush` Thinking It Guarantees Commit
 
-Flush vẫn nằm trong transaction. Nếu transaction rollback, SQL đã flush cũng không trở thành committed data.
+Flush remains inside the transaction. If the transaction rolls back, flushed SQL never becomes committed data.
 
 ---
 
-## 9. `flush()` và `clear()` theo chunk
+## 9. `flush()` and `clear()` per Chunk
 
-Khi nhập nhiều entities, persistence context giữ nhiều managed instances/snapshots. Nếu giữ hàng trăm nghìn objects đến cuối transaction, memory và dirty checking overhead có thể tăng.
+When importing many entities, the persistence context retains many managed instances/snapshots. Holding hundreds of thousands of objects until transaction end can inflate memory and dirty-checking overhead.
 
-Một pattern Hibernate/JPA thường thấy là flush và clear theo chunk.
+A common Hibernate/JPA pattern is chunked flush and clear.
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -690,7 +690,7 @@ try {
         }
     }
 
-    // Đồng bộ phần dư chưa được flush.
+    // Synchronize the remaining unflushed remainder.
     em.flush();
 
     em.getTransaction().commit();
@@ -706,32 +706,32 @@ try {
 }
 ```
 
-### 9.1. `chunkSize` và JDBC `batch_size` là hai tham số riêng
+### 9.1. `chunkSize` and JDBC `batch_size` Are Two Separate Parameters
 
-Có thể chọn cả hai là 50 để dễ hình dung, nhưng:
+Both may be set to 50 for illustration, yet:
 
-- `chunkSize` kiểm soát application flush/clear boundary và managed-entity memory.
-- `hibernate.jdbc.batch_size` kiểm soát provider-side JDBC batching opportunities.
+- `chunkSize` controls application flush/clear boundaries and managed-entity memory.
+- `hibernate.jdbc.batch_size` controls provider-side JDBC batching opportunities.
 
-Không nên tự đồng nhất hai giá trị trong logic hoặc test.
+Do not treat the two values as identical in logic or tests.
 
-### 9.2. `clear()` detach toàn bộ managed entities
+### 9.2. `clear()` Detaches All Managed Entities
 
-Sau:
+After:
 
 ```java
 em.clear();
 ```
 
-những entity references được giữ bên ngoài sẽ trở thành detached. Việc sửa fields sau đó **không tự được đồng bộ** qua context như trước.
+entity references held outside become detached. Mutating their fields afterward **is not automatically synchronized** via the context as before.
 
-Nếu vòng lặp có quan hệ với entities còn cần dùng, `clear()` có thể phá cách code dựa vào `em.contains(...)`, lazy access hoặc cascades tiếp theo.
+If the loop interacts with entities still needed later, `clear()` can break code relying on `em.contains(...)`, lazy access, or subsequent cascades.
 
-### 9.3. Flush/clear không chia nhỏ transaction
+### 9.3. Flush/Clear Does Not Split the Transaction
 
-Code ở trên vẫn có **một transaction lớn**. Nếu record thứ 9.999 gây lỗi và transaction rollback, toàn bộ 10.000 rows chưa commit có thể rollback.
+The code above still uses **one large transaction**. If record 9,999 throws an error and the transaction rolls back, all 10,000 uncommitted rows can roll back.
 
-Sơ đồ:
+Diagram:
 
 ```text
 BEGIN
@@ -741,14 +741,14 @@ BEGIN
   persist 50 -> flush/clear
 COMMIT
 
-Một transaction duy nhất.
+A single transaction.
 ```
 
-**Flush/clear chunking** không đồng nghĩa **commit chunking**.
+**Flush/clear chunking** does not equal **commit chunking**.
 
-### 9.4. Commit theo nhiều chunks là một quyết định khác
+### 9.4. Committing per Chunk Is a Separate Decision
 
-Nếu muốn mỗi 500 records commit độc lập, cần transaction boundaries riêng:
+If you want every 500 records to commit independently, you need separate transaction boundaries:
 
 ```text
 Transaction A: rows 1..500 -> commit
@@ -756,13 +756,13 @@ Transaction B: rows 501..1000 -> commit
 ...
 ```
 
-Khi một chunk thất bại, các chunks trước đó đã commit. Không còn all-or-nothing cho toàn import; cần business contract, checkpoint, idempotency và retry policy riêng.
+When one chunk fails, earlier chunks are already committed. The entire import is no longer all-or-nothing; it requires its own business contract, checkpoints, idempotency, and retry policy.
 
 ---
 
-## 10. Spring Data JPA `saveAll` không bảo đảm JDBC batching
+## 10. Spring Data JPA `saveAll` Does Not Guarantee JDBC Batching
 
-Một repository:
+A repository:
 
 ```java
 public interface SensorReadingRepository
@@ -770,40 +770,40 @@ public interface SensorReadingRepository
 }
 ```
 
-Ứng dụng:
+Usage:
 
 ```java
 List<SensorReading> items = ...;
 repository.saveAll(items);
 ```
 
-`saveAll` là **API xử lý nhiều entities**, không phải chuẩn JPA JDBC batching guarantee.
+`saveAll` is a **multi-entity processing API**, not a JPA standard JDBC batching guarantee.
 
-Spring Data JPA thường xử lý các entities qua persistence operations như `save`; khả năng Hibernate gom SQL phụ thuộc setup dưới repository.
+Spring Data JPA typically processes entities via persistence operations like `save`; whether Hibernate batches SQL depends on the setup beneath the repository.
 
-### 10.1. Một `saveAll` có thể vẫn có nhiều INSERT executions
+### 10.1. One `saveAll` Can Still Cause Many `INSERT` Executions
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
 - `hibernate.jdbc.batch_size`.
-- Key generation: `IDENTITY` hay `SEQUENCE`.
+- Key generation: `IDENTITY` vs. `SEQUENCE`.
 - Transaction boundaries.
 - SQL shape.
 - Cascades and associations.
 - Provider/dialect.
 - Driver settings.
 
-### 10.2. `saveAllAndFlush` cũng không phải “batch all”
+### 10.2. `saveAllAndFlush` Is Also Not "Batch All"
 
 ```java
 repository.saveAllAndFlush(items);
 ```
 
-Nó đẩy việc flush ở thời điểm khác, **không tự hứa batch size hoặc number of network calls**.
+Triggers flushing at a different moment, **without promising batch size or number of network calls**.
 
-### 10.3. Outer transaction quan trọng
+### 10.3. Outer Transaction Matters
 
-Khi import:
+When importing:
 
 ```java
 @Transactional
@@ -813,29 +813,29 @@ public void importData(List<ReadingInput> inputs) {
 }
 ```
 
-Toàn bộ import có thể chia sẻ transaction/context của service. Nếu gọi repository từng record mà không có outer transaction, các transaction boundaries có thể khác và cơ hội batching kém hơn.
+The whole import can share the service's transaction/context. Calling the repository record-by-record without an outer transaction changes transaction boundaries and reduces batching opportunities.
 
-Đừng ngộ nhận `@Transactional` biến nhiều repository methods thành một prepared statement duy nhất; nó chỉ điều phối transaction boundary.
+Do not mistakenly think `@Transactional` turns multiple repository methods into a single prepared statement; it only coordinates the transaction boundary.
 
-### 10.4. Spring proxy self-invocation
+### 10.4. Spring Proxy Self-Invocation
 
-Trong Spring proxy-based mode:
+In Spring proxy-based mode:
 
 ```java
 this.importData(inputs);
 ```
 
-có thể bỏ qua `@Transactional` advice của method gọi nội bộ. Nếu transaction boundary không như mong muốn, behavior batching/flush cũng thay đổi.
+can bypass `@Transactional` advice on the internally invoked method. If the transaction boundary is not what you expect, batching/flushing behavior also changes.
 
-Hãy kiểm tra service thực sự chạy qua proxy hoặc dùng transaction orchestration phù hợp.
+Verify that the service actually executes through its proxy or use appropriate transaction orchestration.
 
 ---
 
-## 11. Insert batching khác update batching
+## 11. Insert Batching Differs from Update Batching
 
 ### 11.1. Batch INSERT
 
-Có nhiều new entities:
+Many new entities:
 
 ```java
 for (ReadingInput input : inputs) {
@@ -847,39 +847,39 @@ for (ReadingInput input : inputs) {
 }
 ```
 
-Provider có thể gom những INSERT cùng SQL shape.
+The provider can batch `INSERT`s having the same SQL shape.
 
 ### 11.2. Batch UPDATE
 
-Có nhiều managed entities được tải và sửa:
+Many managed entities loaded and modified:
 
 ```java
 for (Long id : readingIds) {
     SensorReading reading =
         em.find(SensorReading.class, id);
 
-    // Giả sử entity có domain method điều chỉnh dữ liệu.
+    // Assume entity has a domain method adjusting data.
     reading.correctValue(newValue);
 }
 ```
 
-Provider dirty checking có thể tạo nhiều UPDATE statements và gom chúng nếu đủ điều kiện.
+Provider dirty checking can generate multiple `UPDATE` statements and batch them when conditions allow.
 
-Đoạn này mô tả tình huống với một domain method bổ sung; entity `SensorReading` ở phần 4 có immutable-style API và không định nghĩa `correctValue`. Trong dự án thật, khai báo method hoặc dùng một entity mutable riêng phù hợp.
+This snippet illustrates a scenario with an extra domain method; the `SensorReading` entity in Section 4 has an immutable-style API and does not define `correctValue`. In a real project, declare the method or use an appropriate mutable entity.
 
-### 11.3. N lần SELECT trước UPDATE là chi phí riêng
+### 11.3. N `SELECT`s Before `UPDATE` Are a Separate Cost
 
-Nếu vòng lặp trên N IDs gọi `em.find()` N lần, bạn có thể tiết kiệm phần UPDATE bằng JDBC batching nhưng vẫn phát N SELECTs khi các IDs chưa nằm trong L1/L2.
+If looping over N IDs calls `em.find()` N times, you might optimize the `UPDATE`s via JDBC batching while still issuing N `SELECT`s whenever IDs are absent from L1/L2.
 
-Khi tối ưu, cần đo cả:
+When optimizing, measure all of:
 
-- SELECT count/rows.
-- UPDATE batch executions.
+- `SELECT` count/rows.
+- `UPDATE` batch executions.
 - Entity hydration overhead.
 - Database lock contention.
 - Total latency.
 
-### 11.4. Bulk JPQL UPDATE là một cơ chế khác
+### 11.4. Bulk JPQL UPDATE Is a Different Mechanism
 
 ```java
 int affected = em.createQuery(
@@ -894,37 +894,37 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Một bulk JPQL UPDATE có thể ảnh hưởng nhiều rows bằng **một SQL UPDATE**, nhưng không tương đương batch nhiều managed entity UPDATEs.
+A bulk JPQL `UPDATE` can affect many rows with **one SQL `UPDATE`**, which is not equivalent to batching many managed-entity `UPDATE`s.
 
-Bulk DML thường bypass normal entity dirty checking/lifecycle callbacks cho từng row và có thể khiến entities đã managed trong L1 stale. Cần xem versioning, audit, cache invalidation và transaction correctness.
+Bulk DML typically bypasses per-row normal entity dirty checking/lifecycle callbacks and can render managed entities in L1 stale. Check versioning, auditing, cache invalidation, and transaction correctness.
 
-### 11.5. Đừng dùng bulk để né business invariants
+### 11.5. Do Not Use Bulk DML to Sidestep Business Invariants
 
-Nếu mỗi entity update cần domain validation/callbacks hoặc optimistic version check, đổi toàn bộ sang bulk SQL có thể làm thay đổi tính đúng đắn. Performance gain phải được đánh giá cùng correctness.
+If each entity update requires domain validation/callbacks or optimistic version checks, switching wholesale to bulk SQL can alter correctness. Performance gains must be evaluated alongside correctness.
 
 ---
 
-## 12. Batch DELETE và quan hệ khóa ngoại
+## 12. Batch DELETE and Foreign-Key Relationships
 
-Nhiều `em.remove(entity)` có thể tạo nhiều DELETE statements. Provider có thể gom nếu SQL shapes và dependencies cho phép.
+Multiple `em.remove(entity)` calls can emit multiple `DELETE` statements. The provider can batch them if SQL shapes and dependencies permit.
 
-Tuy nhiên, deletion liên quan:
+However, deletion involves:
 
-- Foreign key constraints.
-- Cascades `REMOVE`.
+- Foreign-key constraints.
+- `REMOVE` cascades.
 - Orphan removal.
 - Join tables.
-- Child rows cần xóa trước parent.
+- Child rows needing deletion before parents.
 - Entity lifecycle callbacks.
-- Versioned DELETE semantics.
+- Versioned `DELETE` semantics.
 
-### 12.1. Một remove có thể sinh nhiều SQL
+### 12.1. One Remove Can Generate Multiple SQL Statements
 
 ```java
 em.remove(order);
 ```
 
-với một aggregate có children có thể cần:
+on an aggregate with children may require:
 
 ```text
 DELETE order_lines ...
@@ -932,13 +932,13 @@ DELETE order_tags ...
 DELETE orders ...
 ```
 
-Không thể suy từ `remove` một entity rằng JDBC chỉ thực thi một DELETE.
+Do not infer from removing one entity that JDBC executes only one `DELETE`.
 
-### 12.2. SQL ordering phải tuân thủ dependencies
+### 12.2. SQL Ordering Must Respect Dependencies
 
-Provider có thể phải xử lý child rows/association tables trước parent để thỏa foreign key. Điều này giới hạn khả năng gom tất cả DELETEs theo một thứ tự tùy ý.
+The provider may have to handle child rows/association tables before the parent to satisfy foreign keys. This limits arbitrarily batching all `DELETE`s in a single order.
 
-### 12.3. Bulk DELETE khác entity remove
+### 12.3. Bulk DELETE Differs from Entity Remove
 
 ```java
 em.createQuery(
@@ -948,13 +948,13 @@ em.createQuery(
 .executeUpdate();
 ```
 
-Bulk DELETE không có cùng per-entity lifecycle/cascade semantics như gọi `em.remove()` trên từng managed entity. Cần hiểu database cascading, JPA cascades, orphan removal, versioning và L1 state trước khi dùng.
+Bulk `DELETE` lacks the same per-entity lifecycle/cascade semantics as calling `em.remove()` on each managed entity. Understand database cascading, JPA cascades, orphan removal, versioning, and L1 state before using it.
 
 ---
 
-## 13. Relationship/cascade và batching
+## 13. Relationships/Cascades and Batching
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -968,42 +968,42 @@ class PurchaseOrder {
 }
 ```
 
-Mỗi order có 10 lines. Nếu tạo 100 orders, thực tế có thể có:
+Each order has 10 lines. Creating 100 orders can actually produce:
 
 ```text
 100 INSERT purchase_orders
 1000 INSERT order_lines
 ```
 
-chưa kể IDs, join tables hoặc additional mapped tables.
+not counting IDs, join tables, or additional mapped tables.
 
-### 13.1. Một `persist(order)` không đồng nghĩa một INSERT
+### 13.1. One `persist(order)` Does Not Equal One INSERT
 
-Cascade có thể làm provider persist nhiều child entities.
+Cascades can cause the provider to persist many child entities.
 
-### 13.2. Dependency ảnh hưởng ordering
+### 13.2. Dependencies Affect Ordering
 
-`OrderLine` có FK `order_id`. Khi provider chưa biết parent ID hoặc database yêu cầu parent tồn tại, thứ tự SQL có thể cần được điều phối.
+`OrderLine` has FK `order_id`. When the provider does not yet know the parent ID or the database requires the parent to exist first, SQL order may have to be coordinated.
 
-### 13.3. `IDENTITY` ở parent có thể ảnh hưởng children
+### 13.3. `IDENTITY` on the Parent Can Affect Children
 
-Nếu parent ID phải lấy từ INSERT sớm, batching opportunities có thể thấp hơn so với preallocated identifiers.
+If the parent ID must come from an early `INSERT`, batching opportunities can be lower than with preallocated identifiers.
 
-### 13.4. Cẩn thận khi `clear` trong aggregate processing
+### 13.4. Be Careful When Calling `clear` During Aggregate Processing
 
-Sau flush/clear, parent/children bị detached. Các domain methods như `order.addLine(...)` trên detached graph sẽ không tự động tạo managed child INSERT trừ khi có thao tác reattach/persist phù hợp.
+After flush/clear, parent and children become detached. Domain methods like `order.addLine(...)` on a detached graph will not automatically generate managed child `INSERT`s without appropriate reattachment/persist calls.
 
-### 13.5. Quan hệ cần được giữ đúng cả khi tắt batching
+### 13.5. Relationships Must Remain Correct Even with Batching Off
 
-Đừng phụ thuộc vào một optimization SQL order để tình cờ tránh foreign key violation. Mapping và transaction design phải đúng bất kể provider có reordering hay không.
+Do not rely on an SQL ordering optimization to accidentally avoid a foreign-key violation. Mappings and transaction design must be valid regardless of whether the provider reorders statements.
 
 ---
 
-## 14. Dynamic INSERT/UPDATE có thể làm SQL shapes khác nhau
+## 14. Dynamic INSERT/UPDATE Can Produce Different SQL Shapes
 
-JDBC batch thường gom tốt khi các operations có cùng prepared SQL form.
+JDBC batching works best when operations share the exact same prepared SQL form.
 
-Giả sử hai entities cùng type nhưng Hibernate tạo các SQL khác nhau:
+Suppose two entities of the same type cause Hibernate to emit different SQL:
 
 ```sql
 INSERT INTO products (id, sku, name)
@@ -1013,34 +1013,34 @@ INSERT INTO products (id, sku, name, description)
 VALUES (?, ?, ?, ?);
 ```
 
-Nếu SQL text khác nhau, chúng không thể dùng **cùng prepared statement batch** theo cách đơn giản.
+When SQL text differs, they cannot straightforwardly use the **same prepared statement batch**.
 
 ### 14.1. Hibernate `@DynamicInsert`
 
-Hibernate có extension `@DynamicInsert` trong một số tình huống, khiến column set của INSERT phụ thuộc những giá trị không null/semantics dynamic generation. Điều này có thể tạo nhiều SQL shapes và làm giảm cơ hội batching.
+Hibernate offers the `@DynamicInsert` extension in certain scenarios, making the `INSERT` column set depend on non-null values/dynamic generation semantics. This can produce many SQL shapes and reduce batching opportunities.
 
 ### 14.2. Hibernate `@DynamicUpdate`
 
-`@DynamicUpdate` có thể tạo UPDATE chỉ cho các cột dirty, khiến SQL forms thay đổi giữa các entities. Nó có thể giảm số bytes/cột cập nhật nhưng cũng có tradeoff về prepared-statement reuse và batching.
+`@DynamicUpdate` can emit `UPDATE`s containing only dirty columns, causing SQL forms to vary across entities. It can reduce updated bytes/columns while trading off prepared-statement reuse and batching.
 
-### 14.3. Không tuyên bố dynamic SQL luôn chậm
+### 14.3. Do Not Claim Dynamic SQL Is Always Slow
 
-Với rows rộng và chỉ ít cột thay đổi, dynamic update có thể có lợi. Cần benchmark end-to-end theo workload cụ thể.
+With wide rows and few changing columns, dynamic update can be beneficial. Benchmark end-to-end on the specific workload.
 
 ---
 
-## 15. Optimistic locking và JDBC batch update counts
+## 15. Optimistic Locking and JDBC Batch Update Counts
 
-JPA `@Version` kiểm soát optimistic concurrency:
+JPA `@Version` enforces optimistic concurrency:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi UPDATE, provider thường cần biết row đã được cập nhật đúng theo version hay chưa.
+During `UPDATE`, the provider typically needs to verify the row updated cleanly against the expected version.
 
-Ví dụ SQL dạng khái niệm:
+Conceptual SQL example:
 
 ```sql
 UPDATE inventory_items
@@ -1048,70 +1048,70 @@ SET quantity = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu affected row count là 0, provider có thể phát hiện optimistic conflict.
+If the affected row count is 0, the provider can detect an optimistic conflict.
 
-### 15.1. Batch UPDATE cần kết quả phù hợp
+### 15.1. Batch UPDATE Needs Compatible Results
 
-Một JDBC driver có thể trả batch update counts với các giá trị như `SUCCESS_NO_INFO` hoặc những semantics riêng. Provider phải xử lý đúng optimistic locking theo khả năng của driver/dialect.
+A JDBC driver may return batch update counts containing values like `SUCCESS_NO_INFO` or driver-specific semantics. The provider must enforce optimistic locking properly within driver/dialect capabilities.
 
-Vì vậy batching trên versioned entities có thể được provider/version điều chỉnh hoặc hạn chế. Không giả định tất cả versioned updates được gom hệt non-versioned updates.
+Consequently, batching on versioned entities may be adjusted or restricted by provider/version. Do not assume all versioned updates batch identically to non-versioned updates.
 
-### 15.2. Không tắt optimistic locking để tăng throughput
+### 15.2. Do Not Disable Optimistic Locking to Boost Throughput
 
-Nếu nghiệp vụ cần phát hiện concurrent updates, việc bỏ `@Version` chỉ để tăng batch rate có thể gây lost updates.
+If business logic needs concurrent-update detection, removing `@Version` just to boost batch rates can cause lost updates.
 
-### 15.3. Rollback cả transaction khi một entity conflict
+### 15.3. Roll Back the Entire Transaction When One Entity Conflicts
 
-Khi một batch có optimistic conflict/SQL violation, transaction có thể phải rollback. Dù một số SQL trong batch đã được thực thi trong transaction, chúng chưa nhất thiết committed.
+When a batch hits an optimistic conflict or SQL violation, the transaction may have to roll back. Even though some SQL statements in the batch executed within the transaction, they are not necessarily committed.
 
-Phục hồi đúng là rollback failed attempt, context mới, reload state và quyết định retry/merge nghiệp vụ; không tiếp tục flush với context đã lỗi.
+Proper recovery means rolling back the failed attempt, using a fresh context, reloading state, and applying business retry/merge decisions; do not keep flushing on a broken context.
 
-### 15.4. Không dùng `rowCount == batchSize` làm invariant portable
+### 15.4. Do Not Use `rowCount == batchSize` as a Portable Invariant
 
-Một số drivers trả counts không cho thông tin chi tiết từng operation, và provider có chiến lược khác nhau. Cần test optimistic behavior, không chỉ số đếm.
+Some drivers return counts lacking per-operation detail, and providers vary in strategy. Test competing-transaction conflict behavior, not just raw counts.
 
 ---
 
-## 16. SQL batching không thay thế transaction isolation
+## 16. SQL Batching Does Not Replace Transaction Isolation
 
-Hai giao dịch cùng update/insert business key vẫn có thể cạnh tranh, dù batching bật.
+Two transactions updating/inserting the same business key can still contend even with batching enabled.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A: batch INSERT 50 order codes
 Transaction B: batch INSERT 50 order codes
 
-Một key xuất hiện ở cả hai batches
+One key appears in both batches
 ```
 
-Database UNIQUE constraint phải bảo vệ invariant. Batching không tự giải quyết:
+Database `UNIQUE` constraints must protect the invariant. Batching does not by itself resolve:
 
 - Duplicate business keys.
 - Race conditions.
 - Optimistic conflicts.
-- Foreign key references.
+- Foreign-key references.
 - Deadlocks.
 - Serialization failures.
 - Read/write isolation.
 
-### 16.1. Một batch có thể thất bại giữa chừng
+### 16.1. A Batch Can Fail Mid-Way
 
-JDBC `BatchUpdateException` có thể kèm update counts cho một số operations. Không coi những counts đó là committed result khi transaction chưa commit.
+JDBC `BatchUpdateException` can include update counts for certain operations. Never treat those counts as committed results while the transaction has not committed.
 
-### 16.2. Batching và idempotency
+### 16.2. Batching and Idempotency
 
-Nếu một import transaction bị mất kết nối ở commit, ứng dụng có thể không biết database đã commit hay chưa. Retry cùng dữ liệu có thể tạo duplicates hoặc conflicts.
+If an import transaction loses its connection at commit, the application may not know whether the database committed. Retrying the same payload can cause duplicates or conflicts.
 
-Giải pháp là business idempotency keys, UNIQUE constraints, reconciliation hoặc staging workflows chứ không phải tăng `batch_size`.
+The solution lies in business idempotency keys, `UNIQUE` constraints, reconciliation, or staging workflows—not increasing `batch_size`.
 
 ---
 
-# Phần II — Đo lường đúng
+# Part II — Proper Measurement
 
-## 17. Không đếm `persist` calls rồi gọi đó là số SQL
+## 17. Do Not Count `persist` Calls and Call That SQL Count
 
-Ví dụ:
+Example:
 
 ```java
 for (int i = 0; i < 100; i++) {
@@ -1119,23 +1119,23 @@ for (int i = 0; i < 100; i++) {
 }
 ```
 
-Bộ đếm Java nhận 100 calls. Nhưng:
+The Java counter sees 100 calls. Yet:
 
-- Có thể chưa phát INSERT ngay.
-- Có thể phát SELECT sequence operations.
-- Có thể flush khi commit.
-- Provider có thể batch prepared statements.
-- Có thể có nhiều SQL per entity vì mapping.
-- Có thể thiếu INSERT nếu business code throw trước flush.
-- Có thể rollback toàn transaction.
+- No `INSERT` may have been sent yet.
+- Sequence `SELECT` operations may be emitted.
+- Flushing may wait until commit.
+- The provider may batch prepared statements.
+- Mappings may produce multiple SQL statements per entity.
+- Business code may throw before flush, sending zero `INSERT`s.
+- The whole transaction may roll back.
 
-**100 `persist` calls không tương đương 100 JDBC executions hoặc 100 committed rows.**
+**100 `persist` calls do not equal 100 JDBC executions or 100 committed rows.**
 
 ---
 
-## 18. Hibernate Statistics không trực tiếp bằng số JDBC batch executions
+## 18. Hibernate Statistics Do Not Directly Equal JDBC Batch Execution Counts
 
-Hibernate có API:
+Hibernate provides an API:
 
 ```java
 SessionFactory sessionFactory =
@@ -1148,7 +1148,7 @@ statistics.setStatisticsEnabled(true);
 statistics.clear();
 ```
 
-Một số counters thông dụng:
+Common counters:
 
 ```java
 long inserts =
@@ -1164,29 +1164,29 @@ long prepared =
     statistics.getPrepareStatementCount();
 ```
 
-Đây là **Hibernate-specific API**.
+This is a **Hibernate-specific API**.
 
-### 18.1. Entity counters đếm events ở cấp entity
+### 18.1. Entity Counters Measure Entity-Level Events
 
-Nếu `getEntityInsertCount()` tăng 1.000, điều này cho biết Hibernate ghi nhận các insert events, **không đồng nghĩa đã gọi `executeBatch()` 1.000 lần hoặc chỉ một lần**.
+If `getEntityInsertCount()` rises by 1,000, that shows Hibernate recorded entity insert events; **it does not mean `executeBatch()` was called 1,000 times or once**.
 
-### 18.2. Prepared statement count không phải batch count
+### 18.2. Prepared Statement Count Is Not Batch Count
 
-`getPrepareStatementCount()` đếm prepared statements theo semantics Hibernate statistics. Nó không phải số `executeBatch()` và càng không phải số network round trips.
+`getPrepareStatementCount()` counts prepared statements under Hibernate statistics semantics. It is not the count of `executeBatch()` calls and certainly not network round trips.
 
-Một prepared statement có thể được tái sử dụng cho nhiều parameter sets.
+A single prepared statement can be reused across many parameter sets.
 
-### 18.3. Stats cần cô lập
+### 18.3. Statistics Require Isolation
 
-`Statistics` thường ở scope `SessionFactory`. Nếu parallel tests/background requests cùng dùng factory, counters bị nhiễu.
+`Statistics` is typically scoped at `SessionFactory`. Concurrent tests or background requests sharing the factory pollute counters.
 
-Cần đo trong một cửa sổ cô lập; `statistics.clear()` chỉ reset counters, không tự truncate tables/close connections/clear DB caches.
+Measure within an isolated window; `statistics.clear()` only resets counters—it does not truncate tables, close connections, or clear DB caches.
 
 ---
 
-## 19. SQL logs vẫn hiển thị nhiều INSERT khi batching hoạt động
+## 19. SQL Logs Still Display Multiple INSERTs When Batching Works
 
-Nếu Hibernate log:
+If Hibernate logs:
 
 ```sql
 insert into sensor_readings (...) values (?, ?, ?, ?)
@@ -1194,11 +1194,11 @@ insert into sensor_readings (...) values (?, ?, ?, ?)
 insert into sensor_readings (...) values (?, ?, ?, ?)
 ```
 
-không thể kết luận ba network round trips.
+you cannot conclude three network round trips occurred.
 
-Provider có thể log SQL form theo mỗi ORM operation, trong khi JDBC driver gom executions qua `addBatch`/`executeBatch`.
+The provider may log the SQL form per ORM operation while the JDBC driver groups executions via `addBatch`/`executeBatch`.
 
-### 19.1. Log SQL và executed JDBC calls là hai lớp
+### 19.1. SQL Log and Executed JDBC Calls Are Two Layers
 
 ```text
 ORM generated SQL text:
@@ -1214,36 +1214,36 @@ JDBC:
   executeBatch()
 ```
 
-Đây là sơ đồ khái niệm, không hứa provider luôn gọi JDBC theo đúng số bước trên.
+This is a conceptual diagram; it does not promise every provider calls JDBC in these exact steps.
 
-### 19.2. Driver có thể rewrite batching
+### 19.2. The Driver Can Rewrite Batches
 
-Một số JDBC drivers có tối ưu rewrite batches thành multi-row forms hoặc wire-protocol operations. Cấu hình/behavior tùy driver.
+Some JDBC drivers optimize by rewriting batches into multi-row SQL or wire-protocol operations. Behavior depends on driver configuration.
 
-Vì vậy ngay cả số lần `executeBatch()` cũng **không nhất thiết bằng** số physical network round trips.
+Therefore even the `executeBatch()` call count **does not necessarily equal** physical network round trips.
 
 ---
 
-## 20. Dùng JDBC-level instrumentation để thấy batching
+## 20. Use JDBC-Level Instrumentation to Observe Batching
 
-Để kiểm tra một Hibernate/JDBC configuration có batch thật:
+To verify whether a Hibernate/JDBC configuration actually batches:
 
-- Dùng DataSource proxy/wrapper hoặc JDBC observer có khả năng đếm `addBatch` và `executeBatch`.
-- Ghi batch size distributions.
-- Phân biệt SELECT/INSERT/UPDATE/DELETE.
-- Đếm số DB rows affected.
-- Quan sát SQL errors, retries và transaction outcomes.
-- Bổ sung DB-side metrics và latency.
+- Use a `DataSource` proxy/wrapper or JDBC observer capable of recording `addBatch` and `executeBatch`.
+- Record batch-size distributions.
+- Distinguish `SELECT`/`INSERT`/`UPDATE`/`DELETE`.
+- Count affected DB rows.
+- Track SQL errors, retries, and transaction outcomes.
+- Supplement with DB-side metrics and latency.
 
-### 20.1. Không coi StatementInspector là JDBC batch counter
+### 20.1. Do Not Treat `StatementInspector` as a JDBC Batch Counter
 
-Hibernate `StatementInspector` quan sát SQL được provider chuẩn bị/điều chỉnh ở tầng ORM, không phải công cụ bảo đảm đếm chính xác `executeBatch` tại JDBC boundary.
+Hibernate's `StatementInspector` observes SQL prepared/adjusted by the provider at the ORM layer, not a guaranteed exact counter of `executeBatch` at the JDBC boundary.
 
-Nó hữu ích để xem query shape, nhưng **không đủ để chứng minh batch count hoặc wire round trips**.
+It helps inspect query shapes, yet **is insufficient to prove batch counts or wire round trips**.
 
-### 20.2. DataSource proxy phải được đặt đúng nơi
+### 20.2. Place the DataSource Proxy in the Right Position
 
-Sơ đồ:
+Diagram:
 
 ```text
 Hibernate
@@ -1261,113 +1261,113 @@ JDBC Driver
 Database
 ```
 
-Nếu một test query chạy qua một DataSource khác proxy đang quan sát, số đếm sẽ sai. Cần đảm bảo ứng dụng thật dùng instrumentation DataSource.
+If a test query runs against a different `DataSource` than the observed proxy, counts will be wrong. Ensure the real application uses the instrumented `DataSource`.
 
-### 20.3. Đơn vị đo cần ghi rõ
+### 20.3. Be Explicit About Units of Measurement
 
-| Metric | Có thể nói gì? | Không thể tự nói gì? |
+| Metric | What It Can Tell You | What It Cannot Prove Alone |
 | --- | --- | --- |
-| Entities persisted | Java intent count | Số INSERT/round trips |
+| Entities persisted | Java intent count | Number of `INSERT`s/round trips |
 | Hibernate entity insert count | ORM entity insert events | JDBC batch executions |
-| JDBC addBatch calls | Parameter sets được thêm | Commit/success |
-| JDBC executeBatch calls | Driver batch API invocations | Physical network RTT chắc chắn |
-| JDBC executeUpdate calls | Executions ngoài batch | Rows committed |
-| DB rows inserted | Rows affected/observed | Số round trips |
+| JDBC `addBatch` calls | Parameter sets added | Commit/success |
+| JDBC `executeBatch` calls | Driver batch API invocations | Exact physical network RTT |
+| JDBC `executeUpdate` calls | Non-batched executions | Rows committed |
+| DB rows inserted | Rows affected/observed | Number of round trips |
 | Transaction commits | Committed transaction count | Batch size |
-| p95 latency | User-facing performance | Cache/batch đã hoạt động |
-| DB lock wait | Contention | Tính đúng của dữ liệu |
+| p95 latency | User-facing performance | Whether cache/batching worked |
+| DB lock wait | Contention | Data correctness |
 
 ---
 
-## 21. Bảng báo cáo thí nghiệm đúng cách
+## 21. Properly Reporting Experiment Results
 
-Giả sử chạy 10.000 sensor readings, nên ghi:
+Suppose running 10,000 sensor readings; record:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Provider | Hibernate 6.x |
-| Database | PostgreSQL phiên bản mục tiêu |
-| Driver | PostgreSQL JDBC version đã ghi nhận |
-| ID generation | SEQUENCE allocationSize 50 |
-| Entity mapping | Không cascade/collection |
-| Transaction | Một RESOURCE_LOCAL transaction |
+| Database | Target PostgreSQL version |
+| Driver | Recorded PostgreSQL JDBC version |
+| ID generation | SEQUENCE `allocationSize` 50 |
+| Entity mapping | No cascades/collections |
+| Transaction | One `RESOURCE_LOCAL` transaction |
 | JDBC batch config | 50 |
 | Insert ordering | Enabled |
 | Flush chunk | 50 |
-| Entity input | 10.000 |
-| JDBC batch executions | **Số đo thực tế** |
-| Batch sizes observed | **Distribution thực tế** |
-| INSERT count | **Số đo thực tế** |
-| Rows committed | 10.000 nếu success |
-| Total duration | **Số đo thực tế** |
-| Memory/GC | **Số đo thực tế** |
-| SQL errors | 0 hoặc lỗi cụ thể |
+| Entity input | 10,000 |
+| JDBC batch executions | **Actual measured value** |
+| Batch sizes observed | **Actual distribution** |
+| INSERT count | **Actual measured value** |
+| Rows committed | 10,000 if succeeded |
+| Total duration | **Actual measured value** |
+| Memory/GC | **Actual measured value** |
+| SQL errors | 0 or specific error |
 
-Đừng điền giả số batch executions chỉ vì `10000 / 50 = 200`. Đó là **một ước lượng lý tưởng**, không phải kết quả đo.
+Never fabricate batch execution counts just because `10000 / 50 = 200`. That is **an ideal estimate**, not a measured result.
 
 ---
 
-## 22. So sánh cấu hình bật/tắt batching
+## 22. Comparing Batching Enabled vs. Disabled
 
-Một benchmark hữu ích có ít nhất hai cấu hình:
+A useful benchmark compares at least two configurations:
 
-**Case A — không batch:**
+**Case A — batching off:**
 
 ```properties
 hibernate.jdbc.batch_size=0
 ```
 
-**Case B — batch enabled:**
+**Case B — batching enabled:**
 
 ```properties
 hibernate.jdbc.batch_size=50
 hibernate.order_inserts=true
 ```
 
-Các property là Hibernate-specific. Kết quả phụ thuộc provider version và batchability của entity mapping.
+These properties are Hibernate-specific. Results depend on provider version and entity mapping batchability.
 
-Giữ các yếu tố khác tương đương:
+Keep all other factors equal:
 
-- Cùng database và schema.
-- Cùng entity model.
-- Cùng ID generator.
-- Cùng lượng rows và kích thước payload.
-- Cùng transaction boundaries.
-- Cùng connection pool settings.
-- Cùng indexes/constraints.
-- Cùng machine/network conditions.
-- Cùng warm-up/caching conditions.
+- Same database and schema.
+- Same entity model.
+- Same ID generator.
+- Same row count and payload size.
+- Same transaction boundaries.
+- Same connection pool settings.
+- Same indexes/constraints.
+- Same machine/network conditions.
+- Same warm-up/caching conditions.
 
-### 22.1. Không chỉ nhìn thời gian của một lần chạy
+### 22.1. Do Not Look at a Single Run's Timing
 
-Lần đầu có thể gồm JVM JIT, connection pool startup, DB buffer/cache warm-up, query plan compilation. Chạy nhiều iterations và xem distribution thay vì kết luận từ 1 lần.
+The first run may include JVM JIT, connection pool startup, DB buffer/cache warm-up, and query plan compilation. Run multiple iterations and examine distributions instead of concluding from one run.
 
-### 22.2. Throughput và p95 latency có thể đi ngược chiều
+### 22.2. Throughput and p95 Latency Can Trade Off
 
-Một batch lớn có thể tăng records/second nhưng làm một request chờ lâu hơn. Chọn theo SLO: bulk ingestion hay online create API có mục tiêu khác nhau.
+A large batch can raise records/second while making an individual request wait longer. Choose according to SLOs: bulk ingestion and online create APIs have different targets.
 
-### 22.3. Đếm cả rows/s và resource usage
+### 22.3. Track Both Rows/s and Resource Usage
 
-Báo cáo:
+Report:
 
 - Rows committed/s.
 - Time to commit N rows.
 - JDBC batch execution count.
-- Lock wait and deadlocks.
+- Lock waits and deadlocks.
 - Connection occupancy.
 - Heap/GC.
 - DB CPU/I/O/network.
 - SQL errors/retry counts.
 
-“SQL log ít dòng hơn” không phải benchmark.
+"Fewer lines in the SQL log" is not a benchmark.
 
 ---
 
-# Phần III — Tính đúng đắn và transaction
+# Part III — Correctness and Transactions
 
-## 23. Thứ tự của SQL không phải thứ tự của business events
+## 23. SQL Order Is Not Business Event Order
 
-Nếu gọi:
+If you call:
 
 ```java
 em.persist(orderA);
@@ -1375,32 +1375,32 @@ em.persist(orderB);
 em.persist(orderC);
 ```
 
-provider có thể trì hoãn/gom INSERTs. Business logic không được suy ra thứ tự phát sinh event ngoài DB từ thứ tự JDBC executions.
+the provider may defer/group `INSERT`s. Business logic must never infer external event emission ordering from JDBC execution ordering.
 
-### 23.1. Trigger có thể quan sát SQL execution order
+### 23.1. Triggers Can Observe SQL Execution Order
 
-Nếu database trigger phụ thuộc thứ tự INSERT, provider SQL ordering có thể ảnh hưởng hành vi cụ thể. Đó là lý do càng phải:
+If a database trigger depends on `INSERT` ordering, provider SQL ordering can influence concrete behavior. That is even more reason to:
 
-- Thiết kế logic trigger không phụ thuộc thứ tự không được hứa.
-- Có ràng buộc dữ liệu rõ.
-- Test trên provider/database mục tiêu.
-- Tránh dùng order_inserts như một cơ chế business sequencing.
+- Design trigger logic without depending on unguaranteed order.
+- Enforce clear data constraints.
+- Test on the target provider/database.
+- Avoid using `order_inserts` as a business sequencing mechanism.
 
-### 23.2. Timestamps không nên suy từ SQL ordering
+### 23.2. Timestamps Should Not Be Inferred from SQL Ordering
 
-Một entity có `createdAt` được set ở Java trước flush. Các SQL statements có thể được thực thi theo thứ tự khác. Timestamp/business order nên được định nghĩa bằng dữ liệu/domain contract, không bằng thứ tự log của provider.
+An entity has `createdAt` set in Java before flush. SQL statements may execute in a different sequence. Timestamps/business ordering should be defined via data/domain contracts, not provider log order.
 
-### 23.3. Generated IDs không nhất thiết bằng thứ tự nghiệp vụ
+### 23.3. Generated IDs Do Not Necessarily Match Business Order
 
-Sequence values có thể có gaps do caching/rollback, và thứ tự cấp ID không nhất thiết bằng thứ tự commit.
+Sequence values can have gaps due to caching/rollback, and ID assignment order does not guarantee commit order.
 
-Không dùng `id` tăng dần làm bằng chứng thứ tự hoàn tất transaction nếu business yêu cầu một sequencing contract mạnh.
+Do not treat ascending `id` as proof of transaction completion order if business rules demand a strict sequencing contract.
 
 ---
 
-## 24. Error trong JDBC batch không đồng nghĩa nửa transaction đã commit
+## 24. Errors in a JDBC Batch Do Not Mean Half the Transaction Committed
 
-Nếu một statement trong batch bị unique violation:
+If one statement in a batch hits a unique constraint violation:
 
 ```text
 BEGIN
@@ -1412,19 +1412,19 @@ BEGIN
   ROLLBACK
 ```
 
-Database có thể đã thực thi một số statement operations trước khi exception, nhưng nếu chúng thuộc cùng transaction chưa commit và transaction rollback, những thay đổi đó không trở thành committed state.
+The database may have executed earlier statements prior to the exception, yet if they belong to the same uncommitted transaction and the transaction rolls back, those changes do not become committed state.
 
-### 24.1. BatchUpdateException update counts có giới hạn
+### 24.1. `BatchUpdateException` Update Counts Have Limits
 
-JDBC `BatchUpdateException` có thể cung cấp `getUpdateCounts()` hoặc related metadata. Với driver, một số entries có thể là `SUCCESS_NO_INFO` hoặc `EXECUTE_FAILED`.
+JDBC `BatchUpdateException` can provide `getUpdateCounts()` or related metadata. Depending on the driver, entries may be `SUCCESS_NO_INFO` or `EXECUTE_FAILED`.
 
-Không dùng update counts đơn lẻ để kết luận **rows committed**.
+Do not rely on update counts alone to conclude **committed rows**.
 
-### 24.2. Không tiếp tục dùng failed EntityManager/transaction
+### 24.2. Never Continue Using a Failed EntityManager/Transaction
 
-Sau Hibernate/JPA flush error, transaction có thể rollback-only hoặc database transaction aborted.
+After a Hibernate/JPA flush error, the transaction may be marked rollback-only or the database transaction aborted.
 
-Không viết:
+Do not write:
 
 ```java
 try {
@@ -1435,44 +1435,44 @@ try {
 }
 ```
 
-trong cùng context lỗi.
+inside the same broken context.
 
-Rollback/discard context, rồi chọn transaction/chunk retry policy phù hợp.
+Roll back/discard the context, then apply an appropriate transaction/chunk retry policy.
 
-### 24.3. Per-row skip cần thiết kế từ đầu
+### 24.3. Per-Row Skipping Must Be Designed Up Front
 
-Nếu nghiệp vụ cần “bỏ qua 10 rows lỗi, nhập 990 rows đúng”, có thể:
+If business rules require "skip 10 bad rows, import 990 valid rows," you can:
 
-- Validate trước khi ghi.
-- Dùng staging table và error-reporting.
-- Chia transactions thành chunks/records.
-- Dùng database-specific conflict handling có semantics rõ.
-- Dùng savepoint/nested tx chỉ khi provider/driver hỗ trợ và đã test.
+- Validate before writing.
+- Use a staging table with error reporting.
+- Split transactions into smaller chunks/records.
+- Use database-specific conflict handling with clear semantics.
+- Use savepoints/nested transactions only when supported and tested on your provider/driver.
 
-Không biến việc catch một flush exception thành “partial success” mơ hồ.
-
----
-
-## 25. Commit một batch không luôn có nghĩa mọi external effects đã thành công
-
-Transaction database có thể commit nhưng email, message broker, search index hoặc API khác chưa nhận thay đổi.
-
-Nếu batch import cần publish 1.000 events, gửi event trực tiếp trong entity callbacks có thể làm event đi trước commit. Nếu commit rollback, side effects không tự rollback.
-
-Các lựa chọn:
-
-- Ghi audit nội bộ trong cùng transaction.
-- Transactional outbox ghi event intent cùng business rows.
-- Worker gửi event sau commit với retry/idempotency.
-- Kết hợp CDC nếu kiến trúc phù hợp.
-
-Batching JDBC không cung cấp distributed atomicity với hệ thống ngoài.
+Do not turn catching a flush exception into ambiguous "partial success."
 
 ---
 
-## 26. Hibernate `@BatchSize` không phải write batching
+## 25. Committing a Batch Does Not Always Mean External Effects Succeeded
 
-Một nguồn nhầm lẫn phổ biến:
+The database transaction may commit while an email, message broker, search index, or external API has not yet received the change.
+
+If a batch import needs to publish 1,000 events, firing events directly inside entity callbacks can emit events before commit. If commit rolls back, external side effects do not roll back automatically.
+
+Options:
+
+- Write internal audit records in the same transaction.
+- Use a transactional outbox recording event intent alongside business rows.
+- Have a worker publish events post-commit with retries/idempotency.
+- Combine with CDC if architecturally suitable.
+
+JDBC batching provides no distributed atomicity with external systems.
+
+---
+
+## 26. Hibernate `@BatchSize` Is Not Write Batching
+
+A common point of confusion:
 
 ```java
 @org.hibernate.annotations.BatchSize(size = 20)
@@ -1480,35 +1480,35 @@ Một nguồn nhầm lẫn phổ biến:
 private List<OrderLine> lines;
 ```
 
-Trong Hibernate, `@BatchSize` chủ yếu gắn với **batch fetching** — giảm số SELECT khi load entities/collections lười (LAZY) theo nhóm.
+In Hibernate, `@BatchSize` primarily relates to **batch fetching**—reducing the number of `SELECT` statements when loading lazy (`LAZY`) entities/collections in groups.
 
-Nó **không phải** cấu hình rằng 20 INSERT/UPDATE sẽ được gom thành một JDBC write batch.
+It does **not** configure 20 `INSERT`/`UPDATE` statements to be grouped into one JDBC write batch.
 
-### 26.1. Đọc vs ghi
+### 26.1. Read vs. Write
 
-| Công cụ | Chủ đích |
+| Tool | Primary Purpose |
 | --- | --- |
-| Hibernate `@BatchSize` | Batch fetch khi đọc |
-| `hibernate.default_batch_fetch_size` | Fetch batching default |
-| `JOIN FETCH` | Fetch plan của query |
-| JPA EntityGraph | Kiểm soát fetching theo graph |
+| Hibernate `@BatchSize` | Batch fetch on reads |
+| `hibernate.default_batch_fetch_size` | Default fetch batching |
+| `JOIN FETCH` | Query fetch plan |
+| JPA `EntityGraph` | Graph-based fetch control |
 | `hibernate.jdbc.batch_size` | JDBC write batching |
 | `hibernate.order_inserts` | SQL insert ordering optimization |
 | `hibernate.order_updates` | SQL update ordering optimization |
 
-Không trả lời câu hỏi “cách tăng tốc 10.000 INSERT” bằng cách chỉ thêm `@BatchSize` lên collection.
+Never answer "how do I speed up 10,000 INSERTs?" simply by putting `@BatchSize` on a collection.
 
-### 26.2. N+1 SELECT khác N INSERT
+### 26.2. N+1 `SELECT`s Differ from N `INSERT`s
 
-Nếu một request đọc 100 orders rồi truy cập lazy children, có thể phát N+1 SELECT. Fix liên quan fetch plan/batch fetching. Nếu request tạo 1000 rows, write batching giải quyết loại chi phí khác.
+If a request reads 100 orders and touches lazy children, N+1 `SELECT`s can arise; the fix involves fetch plans/batch fetching. If a request creates 1,000 rows, write batching addresses a different cost.
 
 ---
 
-# Phần IV — Kiểm thử minh họa
+# Part IV — Illustrative Tests
 
-## 27. Test portable: kiểm tra committed rows, không assert batch count
+## 27. Portable Test: Verify Committed Rows, Do Not Assert Batch Count
 
-Một integration test **theo hợp đồng JPA** nên xác nhận dữ liệu đúng:
+An integration test **targeting the JPA contract** should verify data correctness:
 
 ```java
 @Test
@@ -1565,35 +1565,35 @@ void persistingManyReadingsCommitsExpectedRows() {
 }
 ```
 
-Đây là test chức năng. Nó **không assert Hibernate đã gọi `executeBatch` đúng ba lần**.
+This is a functional test. It **does not assert that Hibernate called `executeBatch` exactly three times**.
 
-### 27.1. Tại sao không assert SQL execution count trong test portable?
+### 27.1. Why Not Assert SQL Execution Count in a Portable Test?
 
-JPA không quy định số SQL statements, JDBC batch sizes hoặc network round trips. Test portable không nên thất bại chỉ vì provider thay implementation mà vẫn bảo đảm dữ liệu đúng.
+JPA does not specify SQL statement counts, JDBC batch sizes, or network round trips. Portable tests should not break merely because a provider changes implementation while keeping data accurate.
 
-### 27.2. Kiểm tra dữ liệu thực, không chỉ count
+### 27.2. Verify Actual Data, Not Just Count
 
-Nếu use case yêu cầu mọi `readingValue` từ 0 đến 119, test tốt hơn còn verify các values và mapping. `COUNT` chỉ là assertion đầu tiên.
+If the use case requires all `readingValue`s from 0 to 119, a stronger test verifies values and mappings as well. `COUNT` is only a baseline assertion.
 
-### 27.3. Transaction phải được commit trước verify
+### 27.3. The Transaction Must Commit Before Verification
 
-Đừng dùng cùng EntityManager của transaction đang chưa commit để kết luận rows đã committed. Đóng transaction tạo dữ liệu rồi query ở context mới.
+Never query the same uncommitted EntityManager to conclude rows committed. Close the write transaction and verify in a new context.
 
 ---
 
-## 28. Test provider-specific: instrument JDBC batching
+## 28. Provider-Specific Test: Instrumenting JDBC Batching
 
-Nếu muốn khẳng định Hibernate configuration thực sự batch:
+To confirm a Hibernate configuration actually batches:
 
-1. Tạo DataSource proxy/wrapper có thể ghi `addBatch`, `executeBatch`.
-2. Khởi động JPA provider với `hibernate.jdbc.batch_size=50`.
-3. Chạy 120 INSERT cùng SQL shape trong một transaction.
-4. Đo actual batch executions và batch-size distribution.
-5. Assert một mục tiêu **có điều kiện theo provider/driver version**, không dùng assertion portable JPA.
-6. Verify 120 rows committed trong DB.
-7. Ghi rõ DB/driver/dialect/ID generator/flush plan.
+1. Create a `DataSource` proxy/wrapper recording `addBatch` and `executeBatch`.
+2. Boot the JPA provider with `hibernate.jdbc.batch_size=50`.
+3. Execute 120 `INSERT`s of the same SQL shape in one transaction.
+4. Measure actual batch executions and batch-size distributions.
+5. Assert a **provider/driver-version-conditional target**, not a portable JPA assertion.
+6. Verify 120 committed rows in the DB.
+7. Document DB/driver/dialect/ID generator/flush plan.
 
-### 28.1. Test harness khái niệm
+### 28.1. Conceptual Test Harness
 
 ```java
 record BatchObservation(
@@ -1604,9 +1604,9 @@ record BatchObservation(
 }
 ```
 
-Đây chỉ là DTO nhận dữ liệu từ instrumentation, **không phải bộ đếm có sẵn của Jakarta Persistence**.
+This is only a DTO holding instrumented measurements, **not a built-in Jakarta Persistence counter**.
 
-Một test có thể có assertions dạng:
+A test could make assertions like:
 
 ```java
 assertEquals(120, rowsCommitted);
@@ -1614,60 +1614,60 @@ assertTrue(observation.addBatchCalls() > 0);
 assertTrue(observation.executeBatchCalls() > 0);
 ```
 
-Khi không có JDBC proxy được cấu hình, **không gọi** các assertions trên. Trong provider/driver khác, `addBatch` có thể không phải chiến lược tối ưu được dùng; tiêu chí phải được định nghĩa theo stack mục tiêu.
+When no JDBC proxy is configured, **do not invoke** those assertions. With a different provider/driver, `addBatch` might not be the optimization strategy used; assertions must fit the target stack.
 
-### 28.2. Không tự tính `ceil(120/50)` làm số đo
+### 28.2. Do Not Compute `ceil(120/50)` as a Fact
 
-Về lý tưởng, 120 operations chia theo batch size 50 có thể thành nhóm 50, 50, 20. Nhưng SQL shape, flush windows, generated IDs và driver decisions có thể làm kết quả khác.
+Ideally, 120 operations with batch size 50 might form groups of 50, 50, 20. Yet SQL shapes, flush windows, generated IDs, and driver choices can alter results.
 
-Một assertion “chính xác 3 executeBatch” chỉ phù hợp khi test harness/provider config được đặc tả và behavior đã được xác định, không phải một điều kiện chuẩn JPA.
-
----
-
-## 29. Test tình huống IDENTITY vs SEQUENCE
-
-Để so sánh:
-
-- Tạo hai entity mappings tương đương về dữ liệu nhưng khác ID strategy.
-- Dùng cùng database/driver/provider version.
-- Cùng transaction/row count.
-- Cùng JDBC batch setting.
-- Instrument `executeBatch` và SQL.
-- Verify rows committed.
-- Đo throughput và memory.
-
-### 29.1. Không tự đổi ID strategy của bảng production để thử
-
-Đổi từ IDENTITY sang SEQUENCE có thể cần:
-
-- Schema migration.
-- Xử lý sequence hiện tại.
-- Kiểm tra key allocation giữa nhiều app instances.
-- Đổi insert ordering và generated key handling.
-- Tính toán lộ trình rollback migration.
-
-Benchmark trên test schema riêng trước.
-
-### 29.2. SEQUENCE cũng có chi phí
-
-Provider có thể gọi sequence để lấy ID, dù dùng allocation optimization. Tách số sequence fetches và INSERT batch executions khi báo cáo.
+An assertion like "exactly 3 `executeBatch` calls" only belongs in a test where harness and provider settings are pinned and behavior is confirmed—not as a JPA standard condition.
 
 ---
 
-## 30. Test flush/clear chunking
+## 29. Testing `IDENTITY` vs. `SEQUENCE`
 
-Kịch bản:
+To compare fairly:
 
-1. Tạo 125 readings.
+- Create two data-equivalent entity mappings differing only in ID strategy.
+- Use the same database/driver/provider version.
+- Use the same transaction/row count.
+- Use the same JDBC batch setting.
+- Instrument `executeBatch` and SQL.
+- Verify committed rows.
+- Measure throughput and memory.
+
+### 29.1. Do Not Alter a Production Table's ID Strategy Just to Experiment
+
+Switching from `IDENTITY` to `SEQUENCE` can involve:
+
+- Schema migrations.
+- Handling current sequence values.
+- Checking key allocation across multiple app instances.
+- Changing insert ordering and generated-key handling.
+- Planning a migration rollback path.
+
+Benchmark on a dedicated test schema first.
+
+### 29.2. `SEQUENCE` Also Has Costs
+
+The provider may still invoke the sequence to obtain IDs even with allocation optimization. Report sequence fetches and `INSERT` batch executions separately.
+
+---
+
+## 30. Testing `flush/clear` Chunking
+
+Scenario:
+
+1. Create 125 readings.
 2. Chunk size = 50.
-3. `flush/clear` ở 50, 100, cuối 125.
+3. `flush/clear` at 50, 100, and end 125.
 4. Commit.
-5. Query từ EntityManager mới.
-6. Assert đúng 125 rows và values.
+5. Query from a fresh EntityManager.
+6. Assert exactly 125 rows and values.
 
-### 30.1. Test Java object detached state
+### 30.1. Test Detached Java Object State
 
-Sau `clear()`:
+After `clear()`:
 
 ```java
 SensorReading first = ...;
@@ -1678,435 +1678,435 @@ em.clear();
 assertFalse(em.contains(first));
 ```
 
-Object `first` detached. Dù bạn vẫn giữ Java reference, thay đổi field trên nó sau clear không tự được dirty-check trong context hiện tại.
+The object `first` is detached. Even if you still hold the Java reference, mutating its fields after `clear` is not dirty-checked in the current context.
 
-### 30.2. Test rollback cuối transaction
+### 30.2. Test Rollback at Transaction End
 
-Dù đã flush nhiều chunks, nếu có exception buộc toàn transaction rollback thì DB phải không giữ những rows từ transaction đó.
+Even after flushing multiple chunks, if an exception forces the whole transaction to roll back, the DB must retain none of the rows from that transaction.
 
-Không nhầm `flush/clear` với chunk commits.
+Do not confuse `flush/clear` with chunk commits.
 
-### 30.3. Test per-chunk commit là một contract khác
+### 30.3. Testing Per-Chunk Commits Is a Different Contract
 
-Nếu 3 chunks được commit ở 3 transactions, chunk 1 và 2 có thể vẫn tồn tại khi chunk 3 thất bại. Test cần kiểm tra checkpoint/resume và idempotency, không mong all-or-nothing cho toàn batch.
-
----
-
-## 31. Test optimistic locking khi batch updates
-
-Một test provider-specific cần:
-
-- Entities có `@Version`.
-- Hai transactions đọc cùng entity version.
-- Transaction A update và commit.
-- Transaction B có stale version, cố flush/commit.
-- Assert optimistic conflict theo provider.
-- Verify database state từ context mới.
-- Không để batching che/version bypass conflict.
-
-Đây là bài kiểm tra **correctness của optimistic locking** có hoặc không có batching.
-
-### 31.1. Không đếm updated rows thay cho optimistic guarantee
-
-Driver may report batch counts khác nhau; provider phải thực thi version checks phù hợp. Dùng test competing transactions để chứng minh state không bị ghi đè sai.
-
-### 31.2. Nếu conflict xảy ra
-
-Rollback/discard failed persistence context; muốn retry thì reload entity trong new transaction. Không tiếp tục `flush` cùng context đã lỗi.
+If 3 chunks commit in 3 transactions, chunks 1 and 2 can remain committed when chunk 3 fails. Tests must verify checkpoint/resume and idempotency rather than expecting batch-wide all-or-nothing.
 
 ---
 
-## 32. SQL constraints và failure attribution trong batch
+## 31. Testing Optimistic Locking During Batch Updates
 
-Khi 100 records được batch và record số 73 trùng unique key:
+A provider-specific test should cover:
 
-- Exception có thể là JDBC `BatchUpdateException`/provider wrapper.
-- Driver có thể có `getUpdateCounts()`, `getNextException()`.
-- Hibernate có thể bọc trong `ConstraintViolationException`.
-- Transaction có thể rollback-only.
-- Việc tìm record lỗi có thể không đơn giản như khi insert từng row.
+- Entities having `@Version`.
+- Two transactions reading the same entity version.
+- Transaction A updates and commits.
+- Transaction B holds the stale version and tries to flush/commit.
+- Assert optimistic conflict per provider.
+- Verify database state from a fresh context.
+- Never allow batching to hide or bypass version conflicts.
 
-### 32.1. Chia chunk vì operational recovery
+This verifies **optimistic locking correctness** with or without batching.
 
-Nếu yêu cầu báo lỗi chính xác từng row, có thể import qua staging table hoặc chunks có error tracking.
+### 31.1. Do Not Count Updated Rows as a Substitute for Optimistic Guarantees
 
-### 32.2. Không chạy SQL chẩn đoán trong failed transaction
+Drivers may report batch counts differently; the provider must still enforce version checks properly. Use competing-transaction tests to prove state cannot be silently overwritten.
 
-Ở PostgreSQL, sau SQL error transaction có thể aborted. Phải rollback trước khi query kiểm tra tiếp, hoặc dùng context/transaction mới.
+### 31.2. When a Conflict Occurs
 
-### 32.3. Nói rõ contract partial success
+Roll back/discard the failed persistence context; to retry, reload entities in a new transaction. Never continue flushing a broken context.
 
-Một import có thể chọn:
+---
 
-- All-or-nothing toàn file.
-- Commit theo chunk.
-- Per-row independent operations.
-- Conflict-ignore theo chính sách.
+## 32. SQL Constraints and Failure Attribution in a Batch
+
+When 100 records are batched and record 73 violates a unique key:
+
+- The exception may be a JDBC `BatchUpdateException`/provider wrapper.
+- The driver may expose `getUpdateCounts()` and `getNextException()`.
+- Hibernate may wrap it in `ConstraintViolationException`.
+- The transaction may be rollback-only.
+- Pinpointing the failing record may not be as straightforward as single-row inserts.
+
+### 32.1. Split Chunks for Operational Recovery
+
+If per-row error reporting is required, import via a staging table or chunks with error tracking.
+
+### 32.2. Never Run Diagnostic SQL Inside a Failed Transaction
+
+In PostgreSQL, after a SQL error a transaction enters an aborted state. Roll back before querying further, or use a fresh context/transaction.
+
+### 32.3. State the Partial-Success Contract Explicitly
+
+An import can pick:
+
+- Whole-file all-or-nothing.
+- Commit per chunk.
+- Independent per-row operations.
+- Policy-driven conflict ignoring.
 - Staging + validation + publish.
 
-JDBC batching không quyết định thay những lựa chọn nghiệp vụ đó.
+JDBC batching does not decide those business contracts for you.
 
 ---
 
-# Phần V — Tình huống vận hành
+# Part V — Operational Scenarios
 
-## 33. Khi bật batch mà throughput không cải thiện
+## 33. When Enabling Batching Fails to Improve Throughput
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Quan sát | Nguyên nhân khả dĩ | Điều tra |
+| Observation | Possible Cause | Investigation |
 | --- | --- | --- |
-| Batch size 50 nhưng không có batch JDBC | IDENTITY/driver/config không hiệu lực | Kiểm tra ID strategy, JDBC instrumentation |
-| Batch executions nhỏ | SQL shape xen kẽ | order_inserts, dynamic SQL |
-| Ghi chậm dù batch hoạt động | Index/constraint/IO/locks | DB execution metrics |
-| Heap tăng mạnh | L1 giữ quá nhiều managed entities | Chunk flush/clear |
-| Nhiều SELECT trong insert flow | Sequence/lookup/validation/associations | SQL breakdown |
-| `saveAll` vẫn rất chậm | Transaction boundaries hoặc generated IDs | Service transaction/driver |
-| Batch tốt nhưng commit rất lâu | Transaction lớn, WAL/constraints/locks | DB wait/commit latency |
-| Batch update vẫn N SELECT | Load từng entity theo ID | Fetch plan/DTO/bulk alternative |
-| `@BatchSize` không giảm INSERT | Annotation dành cho fetch | Dùng write batching settings |
-| SQL log vẫn thấy N INSERT | Logs hiển thị ORM statements | Đếm JDBC executeBatch |
-| Versioned updates không batch như kỳ vọng | Driver/provider version row-count handling | Test versioned behavior |
-| Deadlocks tăng khi batch lớn | Lock duration/ordering | Đo lock wait, giảm chunk/batch |
+| Batch size 50 yet no JDBC batches | `IDENTITY`/driver/config inactive | Check ID strategy, JDBC instrumentation |
+| Small batch executions | Interleaved SQL shapes | `order_inserts`, dynamic SQL |
+| Writes slow despite active batching | Indexes/constraints/I/O/locks | DB execution metrics |
+| Heap climbs sharply | L1 holding too many managed entities | Chunked flush/clear |
+| Many `SELECT`s during insert flow | Sequences/lookups/validation/associations | SQL breakdown |
+| `saveAll` still very slow | Transaction boundaries or generated IDs | Service transaction/driver |
+| Good batching yet slow commit | Huge transaction, WAL/constraints/locks | DB wait/commit latency |
+| Batch update still issues N `SELECT`s | Loading entities one by one by ID | Fetch plan/DTO/bulk alternative |
+| `@BatchSize` fails to cut `INSERT`s | Annotation is for fetching | Use write batching settings |
+| SQL log still shows N `INSERT`s | Logs print ORM statements | Count JDBC `executeBatch` |
+| Versioned updates do not batch as hoped | Driver/provider version row-count handling | Test versioned behavior |
+| Deadlocks rise with larger batches | Lock duration/ordering | Measure lock waits, shrink chunk/batch |
 
-### 33.1. Hệ số lớn nhất có thể không nằm ở batching
+### 33.1. The Biggest Factor Might Not Be Batching
 
-Ví dụ workload 10.000 rows có 20 indexes và nhiều triggers, database vẫn phải bảo trì tất cả indexes/triggers dù JDBC batching giảm protocol overhead.
+For instance, a 10,000-row workload hitting a table with 20 indexes and multiple triggers still forces the database to maintain all indexes/triggers even if JDBC batching cuts protocol overhead.
 
-Batching không loại chi phí CPU/IO per row ở database.
+Batching does not eliminate per-row CPU/I/O costs on the database.
 
-### 33.2. Database connection pool không tự batch
+### 33.2. Database Connection Pools Do Not Batch Automatically
 
-Tăng HikariCP pool size không có nghĩa mỗi connection sẽ gom nhiều INSERTs. Pool size giải quyết concurrency/connection reuse, không phải JDBC batch construction.
+Increasing HikariCP pool size does not make each connection group more `INSERT`s. Pool size addresses concurrency/connection reuse, not JDBC batch construction.
 
-### 33.3. Driver rewrite options là layer khác
+### 33.3. Driver Rewrite Options Are a Separate Layer
 
-Một số drivers cung cấp parameter để rewrite batched INSERTs; cần đối chiếu tài liệu driver version. Bật option không thuộc JPA guarantee và có thể ảnh hưởng SQL shape/returning/generated key behavior.
-
----
-
-## 34. Khi nào cân nhắc JDBC/native bulk thay vì entity persistence?
-
-JPA entity persistence phù hợp khi:
-
-- Cần lifecycle/cascade/managed relationships.
-- Cần dirty checking.
-- Cần optimistic locking theo entity.
-- Cần domain methods/validation.
-- Số records vừa phải hoặc batching đã đủ.
-
-JDBC/native bulk thích hợp hơn khi:
-
-- Ingestion rất lớn và mapping overhead chiếm ưu thế.
-- Không cần per-entity callbacks.
-- Dữ liệu có schema ổn định.
-- Muốn dùng database-specific multi-row INSERT/COPY/bulk loader.
-- Có thể kiểm soát transaction, idempotency và error handling riêng.
-
-### 34.1. PostgreSQL COPY là cơ chế khác
-
-`COPY` có thể hiệu quả cho bulk data loading nhưng **không phải JPA `persist` batching**. Nó có constraints/transaction semantics riêng và cần test domain rules.
-
-### 34.2. Native SQL không mặc định an toàn hơn
-
-Native bulk operations có thể:
-
-- Bypass entity lifecycle.
-- Làm stale persistence context.
-- Bỏ qua application domain validation.
-- Cần handle versioning/caching thủ công.
-- Gắn chặt database dialect.
-
-Chỉ đổi approach khi đã xác định bottleneck và correctness implications.
+Some drivers offer parameters to rewrite batched `INSERT`s; check your driver version's documentation. Enabling them is not a JPA guarantee and can affect SQL shape, returning clauses, or generated-key behavior.
 
 ---
 
-## 35. Bảng phân biệt chuẩn JPA, Hibernate và database
+## 34. When to Consider JDBC/Native Bulk Instead of Entity Persistence?
 
-| Vấn đề | JPA standard | Hibernate/provider | JDBC/DB |
+JPA entity persistence fits when:
+
+- Lifecycle/cascades/managed relationships are needed.
+- Dirty checking is needed.
+- Per-entity optimistic locking is needed.
+- Domain methods/validation are needed.
+- Record volume is moderate or batching suffices.
+
+JDBC/native bulk fits better when:
+
+- Ingestion is massive and mapping overhead dominates.
+- Per-entity callbacks are unnecessary.
+- Schema is stable.
+- Database-specific multi-row `INSERT`/`COPY`/bulk loaders are desired.
+- Transactions, idempotency, and error handling can be managed directly.
+
+### 34.1. PostgreSQL `COPY` Is a Different Mechanism
+
+`COPY` can be highly effective for bulk data loading, yet **it is not JPA `persist` batching**. It has its own constraint/transaction semantics and requires testing domain rules.
+
+### 34.2. Native SQL Is Not Automatically Safer
+
+Native bulk operations can:
+
+- Bypass the entity lifecycle.
+- Make the persistence context stale.
+- Skip application domain validation.
+- Require manual versioning/caching handling.
+- Tie code tightly to database dialects.
+
+Switch approaches only after identifying the bottleneck and assessing correctness implications.
+
+---
+
+## 35. Distinction Table: JPA Standard, Hibernate, and Database
+
+| Concern | JPA Standard | Hibernate / Provider | JDBC / DB |
 | --- | --- | --- | --- |
-| Entity lifecycle `persist/remove` | Có hợp đồng | Implement | N/A |
-| Dirty checking managed state | Có semantics | Thuật toán triển khai | SQL |
-| `flush()` | Có API và semantics | Chọn SQL generation/order | Thực thi trong transaction |
-| `FlushModeType.AUTO/COMMIT` | Có | Chiến lược cụ thể | N/A |
-| Transaction commit/rollback | JPA/JTA integration | Phối hợp resource | Database ACID |
-| Batch size setting | **Không bắt buộc** | `hibernate.jdbc.batch_size` | JDBC supports batching API |
-| Reorder INSERT/UPDATE | **Không hứa thứ tự SQL** | order_inserts/order_updates | Thứ tự driver/DB |
-| Identity/sequence generation | Mapping API | Chọn optimizer/SQL | IDENTITY/SEQUENCE support |
-| JDBC `addBatch/executeBatch` | Không expose trực tiếp | Có thể gọi | JDBC API |
-| Physical network RTT | Không hứa | Phụ thuộc thực thi | Driver/protocol/network |
-| Multi-row INSERT rewrite | Không hứa | Có thể phụ thuộc | Driver/dialect |
-| Unique/FK/CHECK enforcement | Mapping metadata | Có thể generate DDL | DB ràng buộc thật |
-| Optimistic locking | Có contract | Version check implementation | UPDATE counts/constraints |
-| SQL log format | Không quy định | Provider logging | Driver/DB logs |
-| `@BatchSize` | Không phải JPA standard | Batch fetching | SELECT optimization |
+| Entity lifecycle `persist/remove` | Standardized contract | Implementation | N/A |
+| Managed state dirty checking | Standardized semantics | Implementation algorithm | SQL |
+| `flush()` | API and semantics | Chooses SQL generation/order | Executes in transaction |
+| `FlushModeType.AUTO/COMMIT` | Standardized | Specific strategy | N/A |
+| Transaction commit/rollback | JPA/JTA integration | Resource coordination | Database ACID |
+| Batch size setting | **Not mandated** | `hibernate.jdbc.batch_size` | JDBC supports batching API |
+| Reordering `INSERT`/`UPDATE` | **No SQL order promise** | `order_inserts`/`order_updates` | Driver/DB order |
+| Identity/sequence generation | Mapping API | Chooses optimizer/SQL | `IDENTITY`/`SEQUENCE` support |
+| JDBC `addBatch/executeBatch` | Not exposed directly | May invoke | JDBC API |
+| Physical network RTT | Not promised | Depends on execution | Driver/protocol/network |
+| Multi-row `INSERT` rewrite | Not promised | May depend on driver | Driver/dialect |
+| `UNIQUE`/FK/`CHECK` enforcement | Mapping metadata | May generate DDL | DB enforces constraints |
+| Optimistic locking | Standardized contract | Version check implementation | Update counts/constraints |
+| SQL log format | Not specified | Provider logging | Driver/DB logs |
+| `@BatchSize` | Not a JPA standard | Batch fetching | `SELECT` optimization |
 
-**Không được ghi một provider-specific benchmark thành “JPA specification guarantees X batches”.**
+**Never report a provider-specific benchmark as "the JPA specification guarantees X batches."**
 
 ---
 
-# Phần VI — Bài tập thực hành và lời giải
+# Part VI — Practice Exercises and Solutions
 
-## 36. Các tình huống
+## 36. Scenarios
 
-### Bài 1. Một nghìn lần persist có nghĩa một nghìn INSERT ngay?
+### Exercise 1. Does calling `persist` a thousand times mean a thousand immediate `INSERT`s?
 
-**Đáp án:** Không. Provider có thể trì hoãn SQL, gửi sớm vì ID generation hoặc tạo nhiều SQL per entity. JPA không cam kết thời điểm/chính xác số statements.
+**Answer:** No. The provider may defer SQL, send it early for ID generation, or generate multiple SQL statements per entity. JPA makes no guarantees on exact timing or statement counts.
 
-### Bài 2. `flush()` có commit không?
+### Exercise 2. Does `flush()` commit?
 
-**Đáp án:** Không. Flush đồng bộ pending changes trong transaction; rollback có thể hủy chúng.
+**Answer:** No. Flush synchronizes pending changes within the transaction; rollback can undo them.
 
-### Bài 3. `hibernate.jdbc.batch_size=50` có phải thuộc JPA không?
+### Exercise 3. Is `hibernate.jdbc.batch_size=50` part of JPA?
 
-**Đáp án:** Không. Đây là Hibernate-specific configuration.
+**Answer:** No. It is a Hibernate-specific configuration.
 
-### Bài 4. `saveAll(1_000 items)` có bảo đảm batch JDBC không?
+### Exercise 4. Does `saveAll(1_000 items)` guarantee a JDBC batch?
 
-**Đáp án:** Không. Spring Data API xử lý nhiều entities; batching tùy provider/driver/ID strategy.
+**Answer:** No. It is a Spring Data API processing multiple entities; batching depends on provider, driver, and ID strategy.
 
-### Bài 5. `saveAllAndFlush` có phải một transaction commit không?
+### Exercise 5. Is `saveAllAndFlush` a transaction commit?
 
-**Đáp án:** Không. Flush không đồng nghĩa commit.
+**Answer:** No. Flush does not equal commit.
 
-### Bài 6. Dùng IDENTITY khiến batch INSERT không hoạt động
+### Exercise 6. Using `IDENTITY` stops `INSERT` batching from working
 
-**Đáp án:** Với nhiều cấu hình Hibernate, IDENTITY buộc INSERT sớm để lấy ID và hạn chế batching. Kiểm tra provider/version, không coi đó là luật portable JPA.
+**Answer:** Under many Hibernate configurations, `IDENTITY` forces early `INSERT` to get the ID and restricts batching. Check your provider/version instead of treating it as a portable JPA law.
 
-### Bài 7. `allocationSize=50` có nghĩa JDBC batch 50?
+### Exercise 7. Does `allocationSize=50` mean JDBC batch size 50?
 
-**Đáp án:** Không. Allocation là tối ưu identifier generation.
+**Answer:** No. Allocation optimizes identifier generation.
 
-### Bài 8. SQL log hiển thị 100 INSERT lines
+### Exercise 8. SQL log displays 100 `INSERT` lines
 
-**Đáp án:** Không thể kết luận 100 network round trips. Dùng JDBC instrumentation để đo `addBatch/executeBatch`.
+**Answer:** You cannot conclude 100 network round trips occurred. Use JDBC instrumentation to measure `addBatch`/`executeBatch`.
 
-### Bài 9. Hibernate Statistics EntityInsertCount=1000
+### Exercise 9. Hibernate Statistics `EntityInsertCount=1000`
 
-**Đáp án:** Không đồng nghĩa có 1.000 JDBC executions.
+**Answer:** Does not mean 1,000 JDBC executions occurred.
 
-### Bài 10. Một JDBC executeBatch có chắc một network RTT không?
+### Exercise 10. Does one JDBC `executeBatch` guarantee one network RTT?
 
-**Đáp án:** Không. Driver/protocol có thể thực thi khác nhau.
+**Answer:** No. Drivers/protocols may execute differently.
 
-### Bài 11. Gọi flush sau từng persist
+### Exercise 11. Calling `flush` after each `persist`
 
-**Đáp án:** Có thể phá cơ hội batching vì mỗi flush buộc đồng bộ sớm.
+**Answer:** Can break batching opportunities because every flush forces early synchronization.
 
-### Bài 12. Flush/clear mỗi 50 rows
+### Exercise 12. Calling flush/clear every 50 rows
 
-**Đáp án:** Giúp kiểm soát persistence context memory và flush windows; không tạo 50-row transactions.
+**Answer:** Bounds persistence-context memory and flush windows; does not create 50-row transactions.
 
-### Bài 13. Record cuối bị lỗi sau 10 lần flush trong cùng transaction
+### Exercise 13. The final record fails after 10 flushes in the same transaction
 
-**Đáp án:** Nếu rollback toàn transaction, các rows đã flush vẫn chưa committed và có thể bị rollback.
+**Answer:** If the entire transaction rolls back, previously flushed rows were still uncommitted and can roll back.
 
-### Bài 14. Bật `@BatchSize(size=20)` trên collection
+### Exercise 14. Enabling `@BatchSize(size=20)` on a collection
 
-**Đáp án:** Đó là batch fetching, không phải JDBC write batching.
+**Answer:** That is batch fetching, not JDBC write batching.
 
-### Bài 15. DynamicUpdate làm SQL shapes khác nhau
+### Exercise 15. `DynamicUpdate` produces varying SQL shapes
 
-**Đáp án:** Có thể giảm grouping opportunities; đánh giá tradeoff giữa ít cột cập nhật và prepared statement reuse.
+**Answer:** Can reduce grouping opportunities; weigh fewer updated columns against prepared-statement reuse.
 
-### Bài 16. Order có 20 OrderLines, gọi persist một lần
+### Exercise 16. An Order has 20 OrderLines; calling `persist` once
 
-**Đáp án:** Cascade có thể tạo nhiều entity INSERTs và SQL dependencies.
+**Answer:** Cascades can generate many entity `INSERT`s and SQL dependencies.
 
-### Bài 17. Hibernate reorder INSERTs
+### Exercise 17. Hibernate reorders `INSERT`s
 
-**Đáp án:** Không dựa vào SQL log order để biểu đạt business event sequence; provider có quyền tối ưu trong giới hạn correctness.
+**Answer:** Never rely on SQL log order to express business event sequence; the provider is allowed to optimize within correctness constraints.
 
-### Bài 18. Bật order_updates để giảm deadlock?
+### Exercise 18. Enable `order_updates` to reduce deadlocks?
 
-**Đáp án:** Có thể giúp trong một số workloads nhờ lock ordering, nhưng không loại mọi deadlock và cần đo tradeoffs.
+**Answer:** Can help in some workloads via consistent lock ordering, yet does not eliminate all deadlocks and requires trade-off measurement.
 
-### Bài 19. Batch UPDATE versioned entities
+### Exercise 19. Batch `UPDATE` on versioned entities
 
-**Đáp án:** Provider phải bảo toàn optimistic locking semantics; batch support/row counts phụ thuộc driver/provider.
+**Answer:** The provider must preserve optimistic locking semantics; batch support/row counts depend on driver/provider.
 
-### Bài 20. Một entity không dirty
+### Exercise 20. An entity is not dirty
 
-**Đáp án:** Provider có thể không cần UPDATE; dirty checking không giống JDBC batching.
+**Answer:** The provider may skip issuing an `UPDATE`; dirty checking is distinct from JDBC batching.
 
-### Bài 21. Gọi em.find cho từng ID rồi update
+### Exercise 21. Calling `em.find` for each ID then updating
 
-**Đáp án:** Batch UPDATE có thể vẫn phải trả chi phí nhiều SELECTs; cần đo đầy đủ.
+**Answer:** Batch `UPDATE` may still pay the cost of many `SELECT`s; measure end-to-end.
 
-### Bài 22. Dùng bulk JPQL UPDATE để thay updates từng entity
+### Exercise 22. Using bulk JPQL `UPDATE` instead of per-entity updates
 
-**Đáp án:** Có thể tạo ít SQL hơn nhưng bypass lifecycle/dirty checking và có thể làm L1 stale.
+**Answer:** Can emit less SQL, yet bypasses lifecycle/dirty checking and can leave L1 stale.
 
-### Bài 23. Batch DELETE có FK dependencies
+### Exercise 23. Batch `DELETE` with FK dependencies
 
-**Đáp án:** SQL order phải đáp ứng constraints; không gom tùy ý mọi deletes.
+**Answer:** SQL ordering must satisfy constraints; deletes cannot be grouped arbitrarily.
 
-### Bài 24. Một JDBC batch gặp unique violation
+### Exercise 24. A JDBC batch hits a unique constraint violation
 
-**Đáp án:** Không dùng partial update counts làm rows committed. Rollback/close failed context và chọn chunk retry/error handling policy.
+**Answer:** Do not treat partial update counts as committed rows. Roll back/close the broken context and follow a chunk retry/error-handling policy.
 
-### Bài 25. Chunk commit từng 500 records
+### Exercise 25. Commit chunks of 500 records each
 
-**Đáp án:** Có partial success across chunks. Khác với flush/clear chunks trong một transaction.
+**Answer:** Exhibits partial success across chunks. Different from flush/clear chunks within one transaction.
 
-### Bài 26. Test portable assert đúng ba JDBC batches
+### Exercise 26. A portable test asserts exactly three JDBC batches
 
-**Đáp án:** Sai phạm vi. JPA không đảm bảo batch count; assertion đó chỉ phù hợp provider-specific test được cấu hình rõ.
+**Answer:** Out of scope. JPA does not guarantee batch counts; that assertion belongs only in a strictly configured provider-specific test.
 
-### Bài 27. PostgreSQL COPY có phải JPA batching?
+### Exercise 27. Is PostgreSQL `COPY` JPA batching?
 
-**Đáp án:** Không. Đó là DB-specific bulk import path.
+**Answer:** No. It is a DB-specific bulk import path.
 
-### Bài 28. Transaction bị rollback sau nhiều flushes
+### Exercise 28. A transaction rolls back after multiple flushes
 
-**Đáp án:** Database không giữ committed rows của transaction rollback; Java objects có thể vẫn mang state đã mutate.
+**Answer:** The database holds no committed rows from the rolled-back transaction; Java objects may still hold mutated in-memory state.
 
-### Bài 29. `GenerationType.AUTO` trên nhiều databases
+### Exercise 29. `GenerationType.AUTO` across multiple databases
 
-**Đáp án:** Provider/dialect có thể chọn key strategy khác, làm batchability khác nhau.
+**Answer:** Provider/dialect can select different key strategies, changing batchability.
 
-### Bài 30. Batch size tăng nhưng p95 latency tệ hơn
+### Exercise 30. Batch size increases yet p95 latency worsens
 
-**Đáp án:** Lớn hơn không luôn tốt hơn; đo transaction length, locks, memory, JDBC/DB timings.
+**Answer:** Larger is not always better; measure transaction length, locks, memory, and JDBC/DB timings.
 
-### Bài 31. JDBC driver rewrite batch thành multi-row SQL
+### Exercise 31. JDBC driver rewrites batch into multi-row SQL
 
-**Đáp án:** Driver optimization, không phải JPA contract. Test trên driver/version đang dùng.
+**Answer:** Driver optimization, not a JPA contract. Test on the driver/version in use.
 
-### Bài 32. Một câu UPDATE ảnh hưởng 1000 rows
+### Exercise 32. One `UPDATE` statement affects 1,000 rows
 
-**Đáp án:** Đó có thể là bulk SQL, không đồng nghĩa 1000 JPA managed entity UPDATEs được JDBC batch.
+**Answer:** That may be bulk SQL, not 1,000 JPA managed-entity `UPDATE`s batched over JDBC.
 
-### Bài 33. Email gửi trong @PostPersist của batch import
+### Exercise 33. Email sent inside `@PostPersist` during batch import
 
-**Đáp án:** Có thể gửi trước DB commit; rollback không thu hồi email. Dùng transaction-aware design/outbox.
+**Answer:** May fire before DB commit; rollback does not retract emails. Use transaction-aware design/outbox.
 
-### Bài 34. Retry batch sau commit mất kết nối
+### Exercise 34. Retrying a batch after connection loss at commit
 
-**Đáp án:** Commit outcome có thể unknown. Dùng idempotency/reconciliation, không retry mù.
+**Answer:** Commit outcome may be unknown. Use idempotency/reconciliation, not blind retries.
 
-### Bài 35. Có nên tăng connection pool để thay batching?
+### Exercise 35. Increase connection pool to replace batching?
 
-**Đáp án:** Không. Pool điều phối connections/concurrency, batching gom operations ở JDBC layer.
+**Answer:** No. Pools manage connections/concurrency; batching groups operations at the JDBC layer.
 
 ---
 
-## 37. Checklist trước khi kết luận “JPA đã batch ghi”
+## 37. Checklist Before Concluding "JPA Batched Writes"
 
-1. Có phân biệt `persist`, flush, commit và JDBC batch chưa?
-2. Provider thực tế là Hibernate/EclipseLink/khác?
-3. Provider/version/dialect đã được ghi lại?
-4. Cấu hình batch size có thật sự có hiệu lực?
-5. ID generation dùng IDENTITY, SEQUENCE hay AUTO?
-6. Sequence allocation/optimizer có khớp DB migration?
-7. Có đúng một transaction bao các operations muốn batch?
-8. Có flush quá thường xuyên không?
-9. `clear()` có làm detach entities còn cần dùng không?
-10. Memory của L1 có tăng mất kiểm soát?
-11. Có nhiều SQL shapes khác nhau không?
-12. Có dùng DynamicInsert/DynamicUpdate ảnh hưởng grouping không?
-13. Có nhiều entity types xen kẽ không?
-14. `order_inserts`/`order_updates` có phù hợp không?
-15. Có foreign key/cascade dependencies không?
-16. Generated IDs có buộc SQL sớm không?
-17. Versioned updates có được provider/driver hỗ trợ batch đúng?
-18. Hibernate `@BatchSize` có bị hiểu nhầm là write batching không?
-19. `saveAll` có bị coi là JDBC batch guarantee không?
-20. Có instrumentation thấy `addBatch/executeBatch` thực tế không?
-21. SQL logs có bị coi là network round trip count không?
-22. Hibernate statistics có bị đọc nhầm thành JDBC batch count không?
-23. Có đo rows committed sau commit bằng context mới không?
-24. Có test rollback khi batch gặp constraint failure không?
-25. Có test optimistic locking khi batching bật không?
-26. Có phân biệt flush chunks và commit chunks không?
-27. Có kế hoạch partial success/error reporting cho import?
-28. Có idempotency nếu retry transaction không?
-29. Có đo throughput, p95, memory và lock waits cùng nhau không?
-30. Có benchmark với đúng JDBC driver/DB engine production không?
-31. Có tránh dựa vào SQL execution order cho nghiệp vụ không?
-32. Có kiểm soát events/audit/side effects bên ngoài transaction không?
-33. Có đánh giá phương án bulk JPQL/JDBC/COPY và correctness implications không?
-34. Có ghi rõ đâu là JPA contract và đâu là provider behavior không?
+1. Have you distinguished `persist`, flush, commit, and JDBC batches?
+2. Is the actual provider Hibernate, EclipseLink, or another?
+3. Are provider, version, and dialect documented?
+4. Is the batch size setting actually taking effect?
+5. Does ID generation use `IDENTITY`, `SEQUENCE`, or `AUTO`?
+6. Does sequence allocation/optimizer match DB migrations?
+7. Does a single transaction span the operations intended to batch?
+8. Are you flushing too frequently?
+9. Does `clear()` detach entities still needed afterward?
+10. Is L1 memory growing unchecked?
+11. Are there many different SQL shapes?
+12. Are `DynamicInsert`/`DynamicUpdate` affecting grouping?
+13. Are multiple entity types interleaved?
+14. Are `order_inserts`/`order_updates` appropriate?
+15. Are there foreign-key/cascade dependencies?
+16. Do generated IDs force early SQL?
+17. Do provider and driver properly support batching versioned updates?
+18. Is Hibernate `@BatchSize` being mistaken for write batching?
+19. Is `saveAll` being treated as a JDBC batch guarantee?
+20. Does instrumentation show actual `addBatch`/`executeBatch` calls?
+21. Are SQL logs being mistaken for network round-trip counts?
+22. Are Hibernate statistics being misread as JDBC batch counts?
+23. Did you verify committed rows post-commit from a fresh context?
+24. Did you test rollback when a batch hits a constraint failure?
+25. Did you test optimistic locking with batching enabled?
+26. Did you distinguish flush chunks from commit chunks?
+27. Is there a partial-success/error-reporting plan for imports?
+28. Is idempotency handled if transactions are retried?
+29. Are throughput, p95, memory, and lock waits measured together?
+30. Did you benchmark against the real production JDBC driver/DB engine?
+31. Did you avoid relying on SQL execution order for business rules?
+32. Are events/audits/external side effects controlled relative to transactions?
+33. Did you evaluate bulk JPQL/JDBC/`COPY` options and their correctness implications?
+34. Did you document clearly what is a JPA contract vs. provider behavior?
 
 ---
 
-## 38. Sơ đồ lựa chọn chiến lược ghi
+## 38. Write Strategy Selection Flowchart
 
 ```text
-                Cần ghi nhiều records
+                Need to write many records
                          |
                          v
-             Cần per-entity lifecycle/
-             cascade/optimistic checks?
+             Need per-entity lifecycle/
+             cascades/optimistic checks?
                   /             \
-                Có               Không hoặc ít
+                Yes              No or minimal
                 |                     |
                 v                     v
-            JPA entity          Cân nhắc bulk JPQL,
+            JPA entity          Consider bulk JPQL,
             persistence         JDBC/native/COPY
                 |                     |
                 v                     v
-       Kiểm tra key strategy    Kiểm tra transaction,
+       Check key strategy       Check transaction,
        SEQUENCE / IDENTITY      cache/lifecycle semantics
                 |
                 v
        Provider batching supported?
            /              \
-         Có                Không
+         Yes               No
          |                   |
          v                   v
-   Configure provider     Chọn ID strategy/
-   + JDBC instrumentation  approach khác nếu cần
+   Configure provider     Choose another ID strategy/
+   + JDBC instrumentation approach if needed
          |
          v
-   Flush/clear theo chunk hợp lý
+   Flush/clear in reasonable chunks
          |
          v
-   Đo JDBC batch executions,
+   Measure JDBC batch executions,
    rows committed, latency/locks/memory
          |
          v
    Correctness + performance verified
 ```
 
-**Mục tiêu cuối cùng không phải đạt một con số JDBC batches đẹp, mà là ghi dữ liệu đúng, có hiệu năng tốt và có thể phục hồi khi gặp lỗi.**
+**The ultimate goal is not a pretty JDBC batch count, but writing data accurately, with strong performance, and recovering cleanly from failures.**
 
 ---
 
-## 39. Tổng kết
+## 39. Summary
 
-Có hai lớp hợp đồng cần tách biệt.
+Two contract layers must be kept distinct.
 
-**Lớp 1 — chuẩn Jakarta Persistence:**
+**Layer 1 — Jakarta Persistence standard:**
 
-- `persist()` đưa entity vào lifecycle được quản lý.
-- Dirty checking theo dõi thay đổi managed state.
-- `flush()` đồng bộ pending changes.
-- Transaction `commit()`/`rollback()` xác định outcome.
-- Mapping, relationships, cascades và optimistic locking có semantics chuẩn.
-- JPA **không hứa SQL count, SQL execution order hay JDBC batch size cụ thể**.
+- `persist()` places an entity into the managed lifecycle.
+- Dirty checking tracks changes on managed state.
+- `flush()` synchronizes pending changes.
+- Transaction `commit()`/`rollback()` decides outcome.
+- Mappings, relationships, cascades, and optimistic locking follow standard semantics.
+- JPA **does not promise specific SQL counts, SQL execution order, or JDBC batch sizes**.
 
-**Lớp 2 — provider/JDBC/driver optimization:**
+**Layer 2 — provider/JDBC/driver optimization:**
 
-- Hibernate có thể dùng `hibernate.jdbc.batch_size`, `order_inserts` và `order_updates`.
-- Generated key strategy, SQL shape và flush windows ảnh hưởng khả năng gom statements.
-- JDBC `addBatch()`/`executeBatch()` là API khác với EntityManager operations.
-- JDBC driver có thể tối ưu protocol/rewrite SQL.
-- Kết quả performance cần đo trên database và driver mục tiêu.
+- Hibernate can use `hibernate.jdbc.batch_size`, `order_inserts`, and `order_updates`.
+- Generated-key strategy, SQL shape, and flush windows affect statement grouping.
+- JDBC `addBatch()`/`executeBatch()` is a separate API from `EntityManager` operations.
+- JDBC drivers may apply protocol optimizations or SQL rewriting.
+- Performance results must be measured on the target database and driver.
 
-Những nguyên tắc quan trọng nhất:
+Most important principles:
 
-1. **Một transaction không bằng một batch**.
-2. **Một `flush` không bằng một `commit`**.
-3. **Một `saveAll` không bảo đảm JDBC batching**.
-4. **`allocationSize` không phải `batch_size`**.
-5. **`@BatchSize` của Hibernate chủ yếu liên quan batch fetching, không phải write batching**.
-6. **SQL log hiển thị N INSERTs không chứng minh N network round trips**.
-7. **`IDENTITY` có thể hạn chế batching INSERT trong Hibernate; `SEQUENCE` thường thuận lợi hơn khi phù hợp**.
-8. **`flush/clear` theo chunk có thể kiểm soát memory, nhưng không chia transaction nếu chỉ có một commit**.
-9. **Optimistic locking, constraints và cascades phải đúng khi batching bật hoặc tắt**.
-10. **Chỉ instrumentation ở JDBC/driver/DB mới cho bằng chứng về batching thực tế; không suy từ JPA API calls**.
-11. **Retry sau batch failure phải dùng transaction/context mới và chính sách idempotency rõ ràng**.
-12. **Benchmark phải đo rows committed, throughput, latency và resource usage cùng nhau**.
+1. **A transaction is not a batch**.
+2. **A `flush` is not a `commit`**.
+3. **`saveAll` does not guarantee JDBC batching**.
+4. **`allocationSize` is not `batch_size`**.
+5. **Hibernate `@BatchSize` primarily concerns batch fetching, not write batching**.
+6. **SQL logs showing N `INSERT`s do not prove N network round trips**.
+7. **`IDENTITY` can limit `INSERT` batching in Hibernate; `SEQUENCE` is often more favorable when suitable**.
+8. **Chunked `flush/clear` controls memory, yet does not split a transaction when there is only one commit**.
+9. **Optimistic locking, constraints, and cascades must stay correct whether batching is on or off**.
+10. **Only instrumentation at the JDBC/driver/DB layer provides evidence of actual batching; never infer it from JPA API calls**.
+11. **Retrying after a batch failure must use a fresh transaction/context and a clear idempotency policy**.
+12. **Benchmarks must measure rows committed, throughput, latency, and resource usage together**.
 
-**Gom thao tác ghi là một quyết định tối ưu của provider và JDBC driver; bảo đảm của JPA nằm ở cách entity state được quản lý và đồng bộ đúng với giao dịch. Hiểu rõ ranh giới này giúp tối ưu hiệu năng mà không vô tình biến một hành vi riêng của Hibernate thành lời hứa của chuẩn JPA.**
+**Write batching is an optimization choice of the provider and JDBC driver; JPA's guarantee lies in how entity state is managed and synchronized accurately with transactions. Understanding this boundary lets you optimize performance without accidentally turning Hibernate-specific behavior into a promise of the JPA standard.**

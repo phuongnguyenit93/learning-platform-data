@@ -1,35 +1,35 @@
-# Phân biệt hoàn tác cấu hình với khôi phục dữ liệu và tài nguyên đã bị hủy
+# Distinguishing Configuration Rollback from Restoring Data and Destroyed Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc đưa cấu hình Terraform về phiên bản trước với việc phục hồi dữ liệu hoặc tài nguyên đã bị xóa.
-- Giải thích state, mã Terraform, snapshot và bản sao lưu dữ liệu bảo vệ những thứ khác nhau.
-- Chọn quy trình khôi phục phù hợp khi thay đổi cấu hình gây lỗi, resource bị thay thế, resource bị destroy hoặc dữ liệu bị hỏng.
-- Lập kế hoạch phục hồi có kiểm soát, gồm xác minh điểm khôi phục, tạo tài nguyên đích, phục hồi dữ liệu và chuyển lưu lượng.
-- Thiết kế RPO, RTO, chính sách lưu giữ và kiểm thử restore để giảm thời gian gián đoạn và nguy cơ mất dữ liệu.
+- Distinguish reverting Terraform configuration to a previous version from recovering deleted data or resources.
+- Explain how state, Terraform code, snapshots, and data backups protect different things.
+- Choose the appropriate recovery workflow when configuration changes fail, resources are replaced, resources are destroyed, or data is corrupted.
+- Plan a controlled recovery, including verifying recovery points, creating target resources, restoring data, and shifting traffic.
+- Design RPO, RTO, retention policies, and restore testing to reduce downtime and data loss risk.
 
-## Bốn thứ cần phân biệt
+## Four Things to Distinguish
 
-Trong một hệ thống được quản lý bằng Terraform, “rollback” và “restore” thường được dùng thay thế nhau trong giao tiếp hằng ngày. Tuy nhiên, chúng mô tả các hành động khác nhau. Trước khi xử lý sự cố, cần xác định chính xác thứ cần khôi phục.
+In a Terraform-managed system, "rollback" and "restore" are often used interchangeably in daily conversation. However, they describe different actions. Before responding to an incident, identify the exact thing that needs recovery.
 
-| Thành phần | Nó lưu giữ điều gì? | Nó giúp khôi phục điều gì? | Nó không tự khôi phục điều gì? |
+| Component | What does it preserve? | What does it help recover? | What does it not automatically recover? |
 |---|---|---|---|
-| Mã Terraform và cấu hình liên quan | Khai báo mong muốn, module, biến, phiên bản provider và quy trình triển khai | Phiên bản cấu hình đã được review; có thể lập kế hoạch đưa hạ tầng về cấu hình đó | Dữ liệu đã bị xóa hoặc nội dung bên trong database/volume |
-| Terraform state | Liên kết giữa resource address và ID/thuộc tính Terraform đã ghi nhận | Khả năng tiếp tục quản lý đúng các đối tượng từ xa | Máy chủ, bucket, database hoặc dữ liệu đã bị xóa |
-| Backup/snapshot dữ liệu | Nội dung dữ liệu tại một thời điểm hoặc chuỗi thay đổi có thể phục hồi | Dữ liệu database, file, volume hoặc object theo khả năng của hệ thống backup | Mã Terraform và toàn bộ quan hệ quản lý hạ tầng |
-| Bản sao lưu cấu hình vận hành | Manifest, Helm values, policy, cấu hình ứng dụng, tài liệu và thông tin cần thiết để tái tạo môi trường | Cấu hình dịch vụ và quy trình triển khai đã được lưu | Dữ liệu runtime nếu không có backup dữ liệu riêng |
+| Terraform code and related config | Desired declarations, modules, variables, provider versions, and deployment workflows | Reviewed configuration versions; can plan returning infrastructure to that configuration | Deleted data or contents inside databases/volumes |
+| Terraform state | Links between resource addresses and Terraform-recorded IDs/attributes | Ability to continue managing the right remote objects | Deleted servers, buckets, databases, or data |
+| Data backups/snapshots | Data contents at a point in time or recoverable change stream | Database data, files, volumes, or objects per backup system capabilities | Terraform code and overall infrastructure management relationships |
+| Operational config backups | Manifests, Helm values, policies, app configs, docs, and info needed to recreate environments | Saved service configurations and deployment procedures | Runtime data without a separate data backup |
 
-Một bản state cũ không phải snapshot của ổ đĩa. Một commit Git cũ không chứa các bản ghi database. Một snapshot database cũng không chứa cấu hình mạng, IAM hay module Terraform. Khôi phục hệ thống hoàn chỉnh thường cần phối hợp nhiều nguồn này.
+An old state is not a disk snapshot. An old Git commit does not contain database records. Nor does a database snapshot contain network configurations, IAM, or Terraform modules. Complete system recovery typically requires coordinating multiple sources.
 
-## Hoàn tác cấu hình Terraform là gì?
+## What Is Rolling Back Terraform Configuration?
 
-Terraform mô tả trạng thái mong muốn của hạ tầng. Khi cấu hình trong Git thay đổi, `terraform plan` so sánh cấu hình đó với state và trạng thái từ xa mà provider quan sát được, rồi đề xuất các thao tác cần thiết.
+Terraform describes the desired state of infrastructure. When configuration in Git changes, `terraform plan` compares that configuration against state and the remote state observed by providers, then proposes necessary operations.
 
-Giả sử một máy ảo đang dùng loại `small`. Một commit thay đổi loại máy thành `large` và lần apply đã thành công. Nếu thay đổi này gây vấn đề, nhóm vận hành có thể revert commit trong Git để cấu hình quay lại `small`, sau đó tạo plan mới. Nếu provider hỗ trợ cập nhật thuộc tính đó tại chỗ, plan có thể đề xuất update. Nếu thay đổi loại máy yêu cầu thay thế resource, plan có thể đề xuất destroy/create hoặc create/destroy theo lifecycle và khả năng provider.
+Suppose a VM uses machine type `small`. A commit changes the machine type to `large`, and the apply succeeds. If that change causes issues, the operations team can revert the commit in Git to return configuration to `small`, then generate a new plan. If the provider supports updating that attribute in place, the plan may propose an update. If changing machine type requires replacing the resource, the plan may propose destroy/create or create/destroy depending on lifecycle rules and provider behavior.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```hcl
 resource "example_compute_instance" "app" {
@@ -38,97 +38,97 @@ resource "example_compute_instance" "app" {
 }
 ```
 
-Khi revert cấu hình, Terraform cố gắng làm cho resource được quản lý phù hợp với khai báo mới. Nó không tua ngược mọi sự kiện đã xảy ra trong máy ảo. Các file đã ghi, giao dịch database, message đã gửi, thay đổi DNS đã được cache hoặc thao tác của người dùng vẫn có thể tồn tại.
+When reverting configuration, Terraform tries to make managed resources match the new declaration. It does not rewind every event that occurred inside the VM. Written files, database transactions, sent messages, cached DNS changes, or user actions may still persist.
 
-Do đó, hoàn tác cấu hình thường phù hợp khi lỗi nằm ở tham số hạ tầng hoặc cấu hình dịch vụ và resource vẫn còn dữ liệu cần giữ. Trước khi apply plan revert, cần xác định thuộc tính nào được cập nhật tại chỗ và thuộc tính nào buộc thay thế resource.
+Therefore, configuration rollback is typically suitable when the error lies in infrastructure parameters or service settings and the resource still holds data that must be kept. Before applying a revert plan, determine which attributes update in place and which force resource replacement.
 
-## Khôi phục dữ liệu và tài nguyên đã bị hủy là gì?
+## What Is Restoring Data and Destroyed Resources?
 
-Khôi phục dữ liệu nghĩa là lấy nội dung từ một nguồn backup hoặc cơ chế phục hồi đã được thiết kế trước đó, rồi đưa nội dung đó vào một đích có thể sử dụng. Nguồn có thể là snapshot volume, bản backup database, point-in-time recovery, object versioning, bản sao lưu file hoặc bản sao ở vùng khác.
+Restoring data means retrieving content from a pre-designed backup source or recovery mechanism and placing that content into a usable target. Sources may include volume snapshots, database backups, point-in-time recovery, object versioning, file backups, or cross-region copies.
 
-Khôi phục tài nguyên nghĩa là tạo lại hoặc phục hồi đối tượng hạ tầng cần thiết để workload hoạt động. Đối tượng mới có thể có ID, địa chỉ IP, endpoint hoặc metadata khác với đối tượng đã bị hủy. Với dịch vụ dữ liệu được quản lý, thao tác restore từ snapshot thường tạo ra một instance mới; cần cập nhật tham chiếu, DNS, secret hoặc cấu hình ứng dụng để chuyển sang instance mới.
+Restoring resources means recreating or recovering the infrastructure objects needed for workloads to run. A new object may have a different ID, IP address, endpoint, or metadata from the destroyed object. For managed data services, restoring from a snapshot typically creates a new instance; references, DNS, secrets, or application configurations must be updated to point to the new instance.
 
-Ví dụ, nếu một database bị xóa, revert commit Terraform có thể khiến Terraform đề xuất tạo một database mới theo cấu hình. Database mới thường rỗng. Để khôi phục các bản ghi, cần chọn snapshot hoặc điểm phục hồi phù hợp, thực hiện restore theo cơ chế của nhà cung cấp, xác minh dữ liệu rồi mới chuyển ứng dụng sang endpoint đã phục hồi.
+For example, if a database is deleted, reverting a Terraform commit may prompt Terraform to propose creating a new database per configuration. That new database is usually empty. To recover records, select the appropriate snapshot or recovery point, execute restore via the provider's mechanism, verify the data, and only then point the application to the recovered endpoint.
 
-Nếu tài nguyên không có backup, snapshot hoặc cơ chế phục hồi khác, Terraform không thể tái tạo dữ liệu đã mất chỉ từ HCL hay state. Việc tạo lại resource chỉ tái tạo vỏ hạ tầng theo cấu hình.
+If a resource lacks backups, snapshots, or another recovery mechanism, Terraform cannot recreate lost data solely from HCL or state. Recreating the resource only rebuilds the infrastructure shell per configuration.
 
-## Phân loại tình huống trước khi hành động
+## Classifying the Scenario Before Acting
 
-| Tình huống | Hành động thường phù hợp | Điều phải xác minh trước |
+| Scenario | Usually appropriate action | What must be verified first |
 |---|---|---|
-| Cấu hình mới gây lỗi, resource vẫn còn | Revert cấu hình, tạo plan và apply có kiểm soát | Plan có yêu cầu thay thế resource hay thay đổi dữ liệu không |
-| Một thuộc tính bị đổi sai nhưng provider hỗ trợ update tại chỗ | Sửa cấu hình về giá trị đúng và apply | Tác động phụ thuộc, thời gian gián đoạn và khả năng đảo ngược |
-| Resource bị thay thế trong một lần apply | Xác định resource cũ còn tồn tại không; kiểm tra backup và dữ liệu trên resource mới | ID cũ/mới, lifecycle ordering, bản backup gần nhất và trạng thái workload |
-| Resource bị destroy ngoài ý muốn | Tạo lại hoặc restore resource từ snapshot/backup, sau đó đồng bộ Terraform | Tài nguyên đã thực sự bị xóa chưa, có soft-delete/recovery window không |
-| Dữ liệu bị xóa hoặc hỏng nhưng resource vẫn tồn tại | Point-in-time recovery, restore snapshot hoặc phục hồi có chọn lọc | Thời điểm dữ liệu bắt đầu hỏng và khả năng giữ các giao dịch hợp lệ sau điểm backup |
-| Terraform state bị hỏng hoặc mất | Khôi phục đúng phiên bản state hoặc import các resource hiện hữu | Backend, lineage, serial, lock và tập tài nguyên thực tế |
-| Cả vùng triển khai không còn hoạt động | Dựng môi trường thay thế và phục hồi dữ liệu từ bản sao ngoài vùng lỗi | Khả năng truy cập backup, khóa mã hóa, DNS, danh tính và phụ thuộc liên vùng |
+| New config causes errors, resource still exists | Revert config, generate plan, and apply under control | Does the plan require replacing the resource or altering data? |
+| One attribute changed incorrectly but provider supports in-place update | Fix configuration to right value and apply | Dependency impact, outage duration, and reversibility |
+| Resource replaced during an apply | Check if old resource still exists; check backups and data on new resource | Old/new IDs, lifecycle ordering, latest backup, and workload status |
+| Resource destroyed accidentally | Recreate or restore resource from snapshot/backup, then sync Terraform | Has the resource actually been deleted, or is there a soft-delete/recovery window? |
+| Data deleted or corrupted while resource still exists | Point-in-time recovery, snapshot restore, or selective recovery | When data corruption began and ability to preserve valid post-backup transactions |
+| Terraform state corrupted or lost | Restore exact state version or import existing resources | Backend, `lineage`, `serial`, lock, and actual resource set |
+| Entire deployment region unavailable | Stand up replacement environment and restore data from out-of-region copies | Backup accessibility, encryption keys, DNS, identity, and cross-region dependencies |
 
-Một sự cố có thể thuộc nhiều hàng. Chẳng hạn, một lần apply thay thế database có thể đồng thời làm thay đổi endpoint và khiến ứng dụng ghi dữ liệu vào instance mới. Cần xác định cả trạng thái hạ tầng lẫn tính toàn vẹn dữ liệu.
+A single incident can span multiple rows. For instance, an apply that replaces a database can simultaneously change its endpoint and cause the application to write data into the new instance. Both infrastructure status and data integrity must be assessed.
 
-## RPO và RTO định hình cách phục hồi
+## RPO and RTO Shape Recovery Strategy
 
-Hai mục tiêu thường dùng để thiết kế backup và recovery:
+Two objectives are commonly used to design backup and recovery:
 
-- **RPO (Recovery Point Objective)** là lượng dữ liệu tối đa tổ chức chấp nhận mất, thường biểu diễn bằng thời gian. RPO 15 phút có nghĩa là khi phục hồi, mục tiêu là không mất quá khoảng 15 phút thay đổi dữ liệu trước thời điểm sự cố, nếu cơ chế backup đáp ứng được.
-- **RTO (Recovery Time Objective)** là khoảng thời gian mục tiêu để đưa dịch vụ trở lại mức hoạt động chấp nhận được. RTO 2 giờ có nghĩa là quy trình phục hồi cần hoàn tất trong khoảng thời gian đó.
+- **RPO (Recovery Point Objective)** is the maximum data loss an organization accepts, usually expressed in time. A 15-minute RPO means the goal upon recovery is to lose no more than roughly 15 minutes of data changes prior to the incident, provided the backup mechanism supports it.
+- **RTO (Recovery Time Objective)** is the target duration to bring a service back to an acceptable operating level. A 2-hour RTO means the recovery process must finish within that timeframe.
 
-RPO nhỏ thường đòi hỏi backup thường xuyên, transaction log, replication hoặc point-in-time recovery. RTO nhỏ thường đòi hỏi tự động hóa, tài nguyên dự phòng, runbook rõ ràng và diễn tập. Replication có thể sao chép cả thao tác xóa hoặc dữ liệu hỏng; vì vậy replication không thay thế backup có lịch sử và điểm phục hồi độc lập.
+Low RPO typically demands frequent backups, transaction logs, replication, or point-in-time recovery. Low RTO typically demands automation, standby resources, clear runbooks, and drills. Replication can copy deletions or corrupted data as well; therefore, replication does not replace backups with historical retention and independent recovery points.
 
-<text weight="semibold">Ví dụ về mục tiêu phục hồi</text>
+<text weight="semibold">Examples of recovery objectives</text>
 
-| Dịch vụ | RPO minh họa | RTO minh họa | Cơ chế có thể cân nhắc |
+| Service | Illustrative RPO | Illustrative RTO | Mechanisms to consider |
 |---|---:|---:|---|
-| Database giao dịch | 5–15 phút | 1 giờ | Backup tự động, transaction log và point-in-time recovery |
-| File dùng chung | 4 giờ | 4 giờ | Snapshot định kỳ, versioning và bản sao ở vùng khác |
-| Môi trường kiểm thử có thể tái tạo | 24 giờ | 1 ngày | Terraform từ Git, image chuẩn và dữ liệu mẫu |
+| Transactional database | 5–15 minutes | 1 hour | Automated backups, transaction logs, and point-in-time recovery |
+| Shared files | 4 hours | 4 hours | Periodic snapshots, versioning, and cross-region copies |
+| Recreatable test environment | 24 hours | 1 day | Terraform from Git, golden images, and sample data |
 
-Các con số trên chỉ minh họa cách diễn đạt mục tiêu. Nhóm dịch vụ cần xác định RPO/RTO theo yêu cầu nghiệp vụ, chi phí, khả năng kỹ thuật và thời gian thực tế đã đo qua diễn tập.
+The numbers above merely illustrate how targets are expressed. Service teams must define RPO/RTO based on business requirements, cost, technical feasibility, and actual durations measured during drills.
 
-## Thiết kế backup cho dữ liệu và hạ tầng
+## Designing Backups for Data and Infrastructure
 
-### Database
+### Databases
 
-Chọn cơ chế phù hợp với engine và dịch vụ đang dùng: backup đầy đủ, incremental backup, transaction log hoặc point-in-time recovery. Kiểm tra backup có nhất quán với transaction hay không, thời gian giữ bản backup, giới hạn phục hồi và cách khôi phục khóa mã hóa.
+Choose mechanisms suited to the engine and service in use: full backups, incremental backups, transaction logs, or point-in-time recovery. Verify whether backups are transactionally consistent, backup retention durations, restore limits, and how encryption keys are recovered.
 
-Với database đang chạy, snapshot ở mức storage có thể chỉ đảm bảo nhất quán theo kiểu crash-consistent tùy dịch vụ. Nếu ứng dụng yêu cầu nhất quán giao dịch, cần cơ chế backup-aware của database hoặc dịch vụ được quản lý. Khi restore, kiểm tra schema, quyền, extension, phiên bản engine, collation và khả năng tương thích ứng dụng.
+For running databases, storage-level snapshots may guarantee only crash-consistent consistency depending on the service. If the application requires transactional consistency, use a database backup-aware mechanism or managed service feature. When restoring, verify schema, permissions, extensions, engine version, collation, and application compatibility.
 
-### Volume và hệ thống file
+### Volumes and File Systems
 
-Snapshot volume thường ghi lại trạng thái block tại một thời điểm. Với hệ thống có nhiều volume hoặc ứng dụng ghi đồng thời, cần cơ chế quiesce hoặc snapshot nhóm để tránh phục hồi các volume ở những thời điểm không tương thích. Kiểm tra filesystem, mount options, encryption key và thứ tự gắn volume trước khi khởi động workload.
+Volume snapshots typically record block state at a point in time. For systems with multiple volumes or concurrent application writes, use quiesce mechanisms or group snapshots to avoid restoring volumes at incompatible timestamps. Check filesystem, mount options, encryption keys, and volume attachment order before starting the workload.
 
-### Object storage
+### Object Storage
 
-Versioning, retention policy, object lock hoặc bản sao chéo vùng có thể giúp phục hồi object bị ghi đè hay xóa. Phải hiểu chính sách lifecycle và quyền xóa version: versioning không bảo vệ nếu mọi version đều bị xóa bởi danh tính có quyền phù hợp. Kiểm tra khả năng phục hồi metadata, ACL, tag và khóa mã hóa cùng nội dung object.
+Versioning, retention policies, object lock, or cross-region copies can help recover overwritten or deleted objects. Understand lifecycle policies and version deletion permissions: versioning does not protect if all versions are deleted by an identity with sufficient permissions. Verify recovery of metadata, ACLs, tags, and encryption keys alongside object content.
 
-### Image và cấu hình triển khai
+### Images and Deployment Configurations
 
-Lưu image đã phát hành theo digest hoặc phiên bản bất biến; giữ lại image cũ đủ lâu cho thời gian rollback. Lưu manifest, Helm chart, values, cấu hình policy và phiên bản module trong Git hoặc kho artifact có kiểm soát. Bảo vệ secret trong secret manager và có kế hoạch phục hồi khóa; không lưu secret thô vào repository.
+Store released images by digest or immutable version; retain old images long enough for rollback windows. Store manifests, Helm charts, values, policy configs, and module versions in Git or controlled artifact repositories. Protect secrets in a secret manager and maintain a key recovery plan; never store raw secrets in repositories.
 
-### Terraform state và backend
+### Terraform State and Backends
 
-State cần được bảo vệ riêng với backup dữ liệu ứng dụng. Dùng remote backend có kiểm soát truy cập, mã hóa, khóa khi hỗ trợ và versioning hoặc cơ chế snapshot phù hợp. Giới hạn quyền đọc state vì state có thể chứa giá trị nhạy cảm. Ghi lại cách khôi phục state và kiểm thử trong môi trường an toàn.
+State must be protected separately from application data backups. Use a remote backend with access control, encryption, locking where supported, and versioning or an appropriate snapshot mechanism. Restrict state read permissions since state can hold sensitive values. Document state recovery procedures and test them in a safe environment.
 
-## Vai trò của Terraform trong quy trình recovery
+## Terraform's Role in the Recovery Workflow
 
-Terraform có thể tạo lại hạ tầng đích, nhưng cần tách rõ bước dựng resource với bước phục hồi nội dung dữ liệu.
+Terraform can recreate target infrastructure, but the step of standing up resources must be separated from restoring data contents.
 
-Một quy trình thường gặp:
+A common workflow:
 
-1. Khôi phục cấu hình hạ tầng từ phiên bản Git đã review hoặc từ cấu hình DR đã chuẩn bị.
-2. Chạy `terraform plan` để xác định resource cần tạo lại và các thay đổi phụ thuộc.
-3. Tạo resource đích theo cấu hình, có thể là database instance, volume, bucket hoặc máy chủ mới.
-4. Dùng cơ chế backup của dịch vụ để restore dữ liệu vào resource đích.
-5. Xác minh tính toàn vẹn dữ liệu và cấu hình bảo mật.
-6. Cập nhật endpoint, DNS, secret hoặc output mà ứng dụng sử dụng.
-7. Kiểm thử ứng dụng và chuyển lưu lượng theo kế hoạch.
-8. Sau khi xác nhận ổn định, cập nhật tài liệu, backup policy và trạng thái vận hành.
+1. Restore infrastructure configuration from a reviewed Git version or prepared DR configuration.
+2. Run `terraform plan` to identify resources needing recreation and dependent changes.
+3. Create target resources per configuration, such as a new database instance, volume, bucket, or server.
+4. Use the service's backup mechanism to restore data into the target resource.
+5. Verify data integrity and security configuration.
+6. Update endpoints, DNS, secrets, or outputs used by the application.
+7. Test the application and shift traffic according to plan.
+8. Once stability is confirmed, update documentation, backup policies, and operational status.
 
-Trong một số dịch vụ, thao tác restore tạo resource mới từ một recovery point. Khi đó, cần quyết định Terraform sẽ quản lý resource mới bằng cách nào: cập nhật cấu hình để tạo đúng resource, dùng data source nếu resource do quy trình khác sở hữu, hoặc import resource đã được tạo thủ công theo quy trình được kiểm soát. Không để Terraform và công cụ phục hồi cùng tạo hoặc sửa một đối tượng mà không có ranh giới sở hữu.
+In some services, restoring creates a new resource from a recovery point. You must then decide how Terraform will manage the new resource: update configuration to create the right resource, use a data source if another process owns the resource, or import the manually recovered resource through a controlled workflow. Never let Terraform and a recovery tool simultaneously create or modify the same object without clear ownership boundaries.
 
-### Ví dụ cấu hình bảo vệ database
+### Database Protection Configuration Example
 
-Ví dụ HCL sau minh họa một dịch vụ database giả định. Tên resource và thuộc tính mang tính khái niệm; provider thực tế có thể dùng schema và tên khác.
+The HCL example below illustrates a hypothetical database service. Resource names and attributes are conceptual; real providers may use different schemas and names.
 
 ```hcl
 resource "example_database" "orders" {
@@ -143,124 +143,124 @@ resource "example_database" "orders" {
 }
 ```
 
-Các thiết lập trên minh họa hai lớp bảo vệ khác nhau. `deletion_protect` đại diện cho cơ chế bảo vệ xóa ở phía dịch vụ nếu provider hỗ trợ; `prevent_destroy` là guard trong Terraform khi resource vẫn còn trong cấu hình. Tên và khả năng thực tế phụ thuộc provider.
+The settings above illustrate two different layers of protection. `deletion_protect` represents service-side deletion protection if supported by the provider; `prevent_destroy` is a Terraform guard while the resource remains in configuration. Actual names and capabilities depend on the provider.
 
-`prevent_destroy` không phải backup và không bảo đảm resource không thể bị xóa bằng mọi con đường. Nếu block resource bị xóa khỏi cấu hình, lifecycle rule trong block đó cũng không còn để chặn kế hoạch destroy. Người có quyền trên console hoặc API vẫn có thể xóa resource nếu không có cơ chế bảo vệ phía dịch vụ. Vì vậy, phải kết hợp backup, deletion protection, IAM, review plan và diễn tập restore.
+`prevent_destroy` is not a backup and does not guarantee a resource cannot be deleted through any path. If the resource block is removed from configuration, the lifecycle rule in that block no longer exists to block a destroy plan. Users with console or API access can still delete the resource without service-side protection. Therefore, combine backups, deletion protection, IAM, plan reviews, and restore drills.
 
-### Tránh nhầm state recovery với data recovery
+### Avoid Confusing State Recovery with Data Recovery
 
-Nếu backend state bị lỗi, khôi phục state đúng phiên bản có thể giúp Terraform nhận lại liên kết với resource. Nhưng thao tác này không phục hồi database, file hay volume đã bị xóa. Ngược lại, restore database từ snapshot không tự cập nhật Terraform state hoặc cấu hình endpoint.
+If the state backend fails, restoring the right state version helps Terraform re-establish links to resources. However, that operation does not recover deleted databases, files, or volumes. Conversely, restoring a database from a snapshot does not automatically update Terraform state or endpoint configurations.
 
-Khi phục hồi state, cần đóng băng các lần apply, xác định backend/workspace, kiểm tra lineage và serial, sao lưu bản state hiện tại rồi so sánh với lịch sử backend. Một state cũ có thể không chứa resource được tạo sau thời điểm backup. Nếu ghi đè state cũ mà không đối chiếu, Terraform có thể mất binding tới tài nguyên đang tồn tại và đề xuất tạo trùng. Chỉ sử dụng quy trình state recovery đã được kiểm chứng; không chỉnh sửa JSON state bằng tay như cách sửa lỗi thông thường.
+When restoring state, freeze applies, verify backend/workspace, check `lineage` and `serial`, back up the current state, and compare against backend history. An older state may omit resources created after the backup timestamp. Overwriting with an older state without reconciliation can cause Terraform to lose bindings to existing resources and propose creating duplicates. Only use verified state recovery procedures; never edit state JSON by hand as a routine fix.
 
-## Runbook: resource có dữ liệu bị destroy ngoài ý muốn
+## Runbook: Data-Bearing Resource Accidentally Destroyed
 
-Giả sử một database production bị xóa sau một lần apply nhầm. Runbook có thể thực hiện như sau.
+Suppose a production database is deleted after a mistaken apply. A runbook can proceed as follows.
 
-### 1. Ngăn sự cố lan rộng
+### 1. Contain the Incident
 
-- Dừng pipeline hoặc lịch tự động có thể tiếp tục thay đổi cùng môi trường.
-- Xác nhận không còn apply khác đang chạy và giữ nguyên state/backend hiện tại.
-- Ghi nhận thời điểm, commit, plan artifact, người thực hiện, resource address, ID và request ID của thao tác xóa.
-- Hạn chế thao tác thủ công lên các tài nguyên còn lại cho đến khi xác định phụ thuộc.
+- Stop pipelines or automated schedules that could keep modifying the same environment.
+- Confirm no other applies are running and preserve the current state/backend intact.
+- Record timestamp, commit, plan artifact, operator, resource address, ID, and request ID of the delete operation.
+- Limit manual edits on remaining resources until dependencies are mapped.
 
-### 2. Xác định khả năng phục hồi
+### 2. Determine Recoverability
 
-- Kiểm tra dịch vụ có soft-delete, recycle bin hoặc recovery window không.
-- Tìm backup/snapshot gần nhất và xác định thời điểm dữ liệu bắt đầu bị ảnh hưởng.
-- Xác minh backup còn truy cập được, khóa mã hóa còn khả dụng và tài khoản phục hồi có quyền cần thiết.
-- Xác định RPO/RTO áp dụng và chọn điểm phục hồi phù hợp.
+- Check whether the service has soft-delete, a recycle bin, or a recovery window.
+- Locate the latest backup/snapshot and determine when data became affected.
+- Verify the backup is accessible, encryption keys are usable, and the recovery account has needed permissions.
+- Identify applicable RPO/RTO and select an appropriate recovery point.
 
-### 3. Dựng đích phục hồi
+### 3. Build the Recovery Target
 
-- Revert cấu hình nếu commit gây xóa resource là nguyên nhân và cấu hình cũ vẫn phù hợp.
-- Lập plan để tạo resource đích hoặc thực hiện restore theo cơ chế dịch vụ.
-- Review tên, vùng, mạng, IAM, encryption, dung lượng, phiên bản engine và chính sách bảo vệ xóa.
-- Nếu restore tạo một resource ID mới, ghi nhận ID và endpoint mới.
+- Revert configuration if the commit causing resource deletion was the root cause and the prior configuration remains suitable.
+- Generate a plan to create the target resource or perform a service-native restore.
+- Review name, region, network, IAM, encryption, capacity, engine version, and deletion protection policy.
+- If restoring creates a new resource ID, record the new ID and endpoint.
 
-### 4. Phục hồi và kiểm tra dữ liệu
+### 4. Restore and Verify Data
 
-- Restore snapshot hoặc point-in-time backup vào resource đích.
-- Kiểm tra log phục hồi, schema, số lượng bản ghi, checksum hoặc kiểm tra toàn vẹn phù hợp.
-- Chạy kiểm thử đọc/ghi với tài khoản ứng dụng trong môi trường kiểm soát.
-- Xác định phần dữ liệu phát sinh sau điểm backup có thể cần đối soát hoặc tái nhập.
+- Restore the snapshot or point-in-time backup into the target resource.
+- Inspect recovery logs, schema, record counts, checksums, or appropriate integrity checks.
+- Run read/write tests using application credentials in a controlled environment.
+- Identify post-backup data that may need reconciliation or re-entry.
 
-### 5. Chuyển dịch vụ trở lại hoạt động
+### 5. Return Service to Operation
 
-- Cập nhật secret, endpoint, DNS hoặc cấu hình kết nối theo quy trình.
-- Kiểm tra kết nối, quyền truy cập, latency và health check.
-- Chuyển lưu lượng từng bước nếu kiến trúc hỗ trợ; theo dõi lỗi và hiệu năng.
-- Giữ resource cũ hoặc bản backup liên quan trong thời gian đối soát nếu chính sách cho phép.
+- Update secrets, endpoints, DNS, or connection configs per procedure.
+- Verify connectivity, access permissions, latency, and health checks.
+- Shift traffic gradually if architecture supports it; monitor errors and performance.
+- Retain the old resource or related backups during reconciliation if policy permits.
 
-### 6. Đồng bộ Terraform và đóng sự cố
+### 6. Sync Terraform and Close Incident
 
-- Xác nhận resource được Terraform quản lý đúng bằng cấu hình, state hoặc import theo quy trình.
-- Chạy plan để chắc chắn không có thao tác destroy/replace ngoài dự kiến.
-- Ghi lại thời gian phục hồi thực tế, lượng dữ liệu mất, nguyên nhân và các bước cần cải thiện.
-- Cập nhật runbook, alert, quyền phê duyệt và bài diễn tập tiếp theo.
+- Confirm the resource is properly managed by Terraform via configuration, state, or procedural import.
+- Run `plan` to ensure no unexpected destroy/replace actions remain.
+- Record actual recovery time, data loss amount, root cause, and areas for improvement.
+- Update runbooks, alerts, approval gates, and upcoming drills.
 
-## Ví dụ: revert cấu hình và restore database là hai việc khác nhau
+## Example: Reverting Config and Restoring a Database Are Two Separate Tasks
 
-Một thay đổi Terraform cập nhật tham số storage của database. Provider yêu cầu thay thế instance thay vì cập nhật tại chỗ. Trong quá trình apply, instance cũ bị xóa và instance mới được tạo. Ứng dụng bắt đầu kết nối đến endpoint mới nhưng database trống.
+A Terraform change updates a database's storage parameter. The provider requires replacing the instance instead of updating in place. During apply, the old instance is deleted and a new instance is created. The application starts connecting to the new endpoint, but the database is empty.
 
-Nhóm vận hành revert commit để đưa tham số storage về cấu hình cũ. Plan cho thấy Terraform sẽ điều chỉnh instance theo cấu hình đã revert, nhưng điều đó không tự đưa các bản ghi cũ trở lại. Nhóm cần xác định snapshot hoặc point-in-time recovery trước khi sự cố, restore dữ liệu vào một database phù hợp, xác minh dữ liệu và cập nhật endpoint cho ứng dụng.
+The operations team reverts the commit to restore the storage parameter to the old configuration. The plan shows Terraform will adjust the instance to the reverted configuration, but that does not bring back the old records. The team must locate a snapshot or point-in-time recovery prior to the incident, restore data into an appropriate database, verify the data, and update the application endpoint.
 
-Nếu snapshot restore tạo ra database với ID mới, cấu hình Terraform cần phản ánh đúng đối tượng mới. Có thể cập nhật resource theo quy trình tạo mới hoặc import nếu resource được phục hồi bên ngoài Terraform. Sau đó chạy plan và kiểm tra các thay đổi dự kiến. Chỉ khi dữ liệu, quyền và kết nối đã được xác minh mới chuyển ứng dụng sang database phục hồi.
+If snapshot restoration creates a database with a new ID, Terraform configuration must reflect the new object. The resource can be updated under a recreation workflow or imported if recovered outside Terraform. Then run `plan` and inspect proposed changes. Only when data, permissions, and connectivity are verified should the application be switched to the recovered database.
 
-Ví dụ này cho thấy có thể cần cả ba thao tác: revert cấu hình, restore dữ liệu và đồng bộ Terraform state. Mỗi thao tác giải quyết một phần khác nhau của sự cố.
+This example illustrates that all three actions may be required: reverting configuration, restoring data, and synchronizing Terraform state. Each action solves a different part of the incident.
 
-## Chính sách backup có thể kiểm chứng
+## A Verifiable Backup Policy
 
-Một chính sách backup có ích cần trả lời được các câu hỏi sau:
+A useful backup policy must answer the following questions:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| Phạm vi | Database, volume, object, file, cấu hình, image và state nào cần bảo vệ? |
-| Lịch chạy | Backup toàn phần, incremental, log hoặc snapshot chạy với tần suất nào? |
-| RPO | Có thể mất tối đa bao nhiêu dữ liệu theo từng dịch vụ? |
-| RTO | Dịch vụ cần hoạt động trở lại trong bao lâu? |
-| Lưu giữ | Giữ bao nhiêu bản, trong bao lâu và theo quy định nào? |
-| Vị trí | Backup có nằm ngoài vùng lỗi hoặc tài khoản vận hành chính không? |
-| Bảo mật | Dữ liệu được mã hóa bằng khóa nào, ai có quyền đọc, xóa hoặc restore? |
-| Tính bất biến | Có chống xóa hoặc sửa backup bởi tài khoản bị xâm nhập không? |
-| Kiểm thử | Ai thực hiện restore thử, tần suất bao lâu và lưu bằng chứng ở đâu? |
-| Phụ thuộc | Có cần DNS, IAM, KMS, network, image hoặc artifact nào để phục hồi không? |
+| Scope | Which databases, volumes, objects, files, configs, images, and states require protection? |
+| Schedule | At what frequency do full backups, incremental backups, logs, or snapshots run? |
+| RPO | What is the maximum acceptable data loss per service? |
+| RTO | How quickly must the service return to operation? |
+| Retention | How many copies are kept, for how long, and under which regulations? |
+| Location | Are backups stored outside the primary failure domain or operational account? |
+| Security | Which keys encrypt the data, and who has read, delete, or restore permissions? |
+| Immutability | Are backups protected against deletion or alteration by a compromised account? |
+| Testing | Who executes test restores, how frequently, and where is evidence stored? |
+| Dependencies | Are any DNS, IAM, KMS, network, image, or artifact dependencies needed for recovery? |
 
-Áp dụng nguyên tắc 3-2-1 như một điểm khởi đầu: có nhiều bản sao, lưu trên nhiều loại hoặc miền lưu trữ độc lập, và có ít nhất một bản ở vị trí khác. Với môi trường quan trọng, cân nhắc thêm bản sao bất biến/offline và tách quyền quản trị backup khỏi quyền quản trị workload. Số lượng bản sao không thay thế việc kiểm tra restore.
+Apply the 3-2-1 rule as a starting point: keep multiple copies, store across multiple independent media or storage domains, and keep at least one copy at a different location. For critical environments, also consider immutable/offline copies and separating backup administrative permissions from workload administrative permissions. Copy count does not replace restore testing.
 
-Backup thành công chỉ cho biết tác vụ ghi backup hoàn tất theo tín hiệu của hệ thống. Nó chưa chứng minh ứng dụng có thể sử dụng dữ liệu sau khi phục hồi. Hãy diễn tập restore định kỳ, đo RTO thực tế, xác minh RPO thực tế và ghi lại các phụ thuộc bị thiếu.
+A successful backup merely signals that the backup write job finished according to the system. It does not prove the application can use the data after restoration. Conduct restore drills periodically, measure actual RTO, verify actual RPO, and document missing dependencies.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**“Revert commit sẽ khôi phục dữ liệu.”** Revert chỉ đưa mã cấu hình về phiên bản trước. Dữ liệu cần được phục hồi từ backup hoặc cơ chế riêng.
+**"Reverting the commit will restore the data."** Reverting only returns configuration code to an earlier version. Data must be recovered from backups or dedicated mechanisms.
 
-**“Terraform state là bản backup của toàn bộ hạ tầng.”** State lưu binding và thuộc tính Terraform quản lý. Nó không chứa bản sao có thể boot của máy ảo hoặc nội dung database.
+**"Terraform state is a backup of the entire infrastructure."** State stores bindings and Terraform-managed attributes. It does not contain bootable copies of VMs or database contents.
 
-**“Tạo lại database là khôi phục database cũ.”** Resource mới thường bắt đầu rỗng. Cần restore nội dung và kiểm tra tính nhất quán.
+**"Recreating the database restores the old database."** A new resource typically starts empty. Contents must be restored and consistency verified.
 
-**“Replication thay thế backup.”** Replication có thể truyền cả thao tác xóa hoặc dữ liệu bị hỏng. Cần lịch sử backup và điểm phục hồi độc lập.
+**"Replication replaces backups."** Replication can propagate deletions or corrupted data. Backup history and independent recovery points are required.
 
-**“prevent_destroy bảo vệ dữ liệu trong mọi trường hợp.”** Đây là guard trong kế hoạch Terraform khi block còn hiện diện; nó không thay thế IAM, deletion protection phía dịch vụ và backup.
+**"prevent_destroy protects data in every situation."** This is a Terraform plan guard while the block remains present; it does not replace IAM, service-side deletion protection, and backups.
 
-**“Snapshot nào cũng nhất quán ứng dụng.”** Snapshot có thể chỉ nhất quán ở mức crash. Database hoặc ứng dụng nhiều volume có thể cần cơ chế quiesce hay backup-aware.
+**"Every snapshot is application-consistent."** Snapshots may be crash-consistent only. Databases or multi-volume applications may require quiesce or backup-aware mechanisms.
 
-**“Backup thành công nghĩa là restore chắc chắn thành công.”** Backup có thể thiếu khóa, quyền, metadata, phiên bản engine hoặc phụ thuộc mạng. Cần kiểm thử phục hồi thực tế.
+**"Backup succeeded means restore will definitely succeed."** Backups can lack keys, permissions, metadata, engine versions, or network dependencies. Actual recovery testing is required.
 
-## Checklist trước khi xác nhận phục hồi
+## Checklist Before Confirming Recovery
 
-- [ ] Đã phân loại rõ việc cần làm: revert cấu hình, phục hồi state, tạo lại resource hay restore dữ liệu.
-- [ ] Đã xác định resource address, ID cũ/mới, workspace, backend và vùng triển khai.
-- [ ] Đã dừng các pipeline có thể tiếp tục thay đổi môi trường và xác minh lock.
-- [ ] Đã xác định điểm backup, RPO/RTO và khả năng truy cập khóa mã hóa.
-- [ ] Đã kiểm tra plan trước khi tạo hoặc thay thế resource.
-- [ ] Đã restore vào đích phù hợp và kiểm tra tính toàn vẹn dữ liệu.
-- [ ] Đã cập nhật endpoint, DNS, secret và quyền truy cập cần thiết.
-- [ ] Đã chạy kiểm thử ứng dụng và xác nhận health/metrics trước khi chuyển lưu lượng.
-- [ ] Đã xác minh Terraform state quản lý đúng tài nguyên và plan không đề xuất xóa ngoài dự kiến.
-- [ ] Đã ghi nhận RPO/RTO thực tế, nguyên nhân và bằng chứng diễn tập.
+- [ ] Clearly classified required actions: config revert, state recovery, resource recreation, or data restore.
+- [ ] Identified resource address, old/new IDs, workspace, backend, and deployment region.
+- [ ] Stopped pipelines able to continue modifying the environment and verified locks.
+- [ ] Identified backup point, RPO/RTO, and encryption key accessibility.
+- [ ] Inspected `plan` before creating or replacing resources.
+- [ ] Restored into the appropriate target and verified data integrity.
+- [ ] Updated endpoints, DNS, secrets, and required access permissions.
+- [ ] Ran application tests and confirmed health/metrics before shifting traffic.
+- [ ] Verified Terraform state manages the right resources and `plan` proposes no unexpected deletions.
+- [ ] Recorded actual RPO/RTO, root cause, and drill evidence.
 
-## Kết luận
+## Conclusion
 
-Hoàn tác cấu hình Terraform đưa khai báo hạ tầng về một phiên bản mong muốn và cho Terraform lập kế hoạch điều chỉnh resource. Khôi phục dữ liệu hoặc tài nguyên đã bị hủy cần nguồn backup, snapshot hoặc cơ chế phục hồi riêng. State giúp Terraform tiếp tục quản lý đối tượng, còn Git lưu lịch sử cấu hình; cả hai đều không thay thế backup dữ liệu.
+Rolling back Terraform configuration returns infrastructure declarations to a desired version and lets Terraform plan resource adjustments. Restoring data or destroyed resources requires separate backup sources, snapshots, or recovery mechanisms. State helps Terraform continue managing objects, while Git preserves configuration history; neither replaces data backups.
 
-Khi thiết kế recovery, hãy xác định đúng thứ cần phục hồi, chọn điểm khôi phục theo RPO, tổ chức các bước theo RTO và kiểm tra dữ liệu trước khi chuyển dịch vụ trở lại hoạt động. Backup chỉ có giá trị vận hành khi quy trình restore đã được thử nghiệm và có thể thực hiện bởi người trực sự cố.
+When designing recovery, identify the exact target to restore, choose recovery points per RPO, organize steps per RTO, and validate data before returning the service to operation. Backups carry operational value only when restore procedures have been tested and can be executed by on-call responders.

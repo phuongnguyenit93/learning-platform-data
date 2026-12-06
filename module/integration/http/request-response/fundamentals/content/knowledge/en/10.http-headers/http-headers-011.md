@@ -1,24 +1,24 @@
-# Phân biệt trường chuyển tiếp đầu cuối với trường theo từng kết nối
+# Distinguishing End-to-End Forwarded Fields from Per-Connection Fields
 
-Một HTTP request có thể đi qua nhiều tầng trước khi đến ứng dụng: trình duyệt → CDN → reverse proxy → API gateway → origin server. Response cũng có thể đi qua các tầng đó theo chiều ngược lại. Ở mỗi tầng, hệ thống có thể kết thúc kết nối HTTP hiện tại và tạo một kết nối mới. Do đó, **không phải mọi trường HTTP được nhận đều nên được chuyển tiếp nguyên vẹn**.
+An HTTP request may traverse many layers before reaching an application: browser → CDN → reverse proxy → API gateway → origin server. Responses may also return along those same layers in reverse. At each layer, systems can terminate the current HTTP connection and establish a new one. Therefore, **not every received HTTP field should be forwarded verbatim**.
 
-Trong bài này, ta phân biệt hai phạm vi thường được gọi là **end-to-end** (*mang ngữ nghĩa qua nhiều chặng*) và **hop-by-hop / connection-specific** (*chỉ liên quan đến một chặng hoặc kết nối hiện tại*). Điểm quan trọng là đây không phải hai chiếc hộp mà mọi tên header đều được đặt cố định mãi mãi. Một intermediary có thể xử lý, biến đổi, thêm hoặc bỏ một field khi **vai trò và quy tắc HTTP** cho phép. Chỉ nhìn tên header rồi quyết định “copy tất cả” hay “xóa tất cả” đều dễ gây lỗi.
+In this lesson, we distinguish two scopes commonly called **end-to-end** (*carrying semantics across multiple hops*) and **hop-by-hop / connection-specific** (*relevant only to a single hop or current connection*). Crucially, these are not two rigid boxes where every header name sits permanently unchanged. An intermediary can process, transform, add, or strip a field when **HTTP roles and rules** permit. Looking only at a header name and deciding “copy everything” or “delete everything” easily causes bugs.
 
-Bài thuộc chương **Trường HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình request–response qua URL, method, status, header, body, phiên bản giao thức và kết nối, kiến thức về phạm vi trường giúp chúng ta hiểu proxy, caching, redirect, content negotiation, message framing và nguyên nhân của các lỗi truyền tải.
+This lesson belongs to the **HTTP Headers** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Across the request–response journey through URLs, methods, statuses, headers, bodies, protocol versions, and connections, understanding field scope helps explain proxies, caching, redirects, content negotiation, message framing, and causes of transport errors.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt *message*, *hop*, *connection*, *end-to-end semantics* và *connection-specific information*.
-- Giải thích tại sao một proxy phải xử lý `Connection` của HTTP/1.1 và mọi tên trường được liệt kê trong đó.
-- Phân loại theo **ngữ nghĩa** các trường như `Accept`, `Authorization`, `Cookie`, `Cache-Control`, `Content-Type`, `ETag` so với `Connection`, `Keep-Alive`, `Upgrade`, `TE` và `Transfer-Encoding`.
-- Phân biệt **lọc field của hop** với **chuyển đổi message/framing**, đặc biệt `Content-Length` và chunked.
-- Hiểu cách HTTP/2 và HTTP/3 thay thế các field connection-specific kiểu HTTP/1.1 bằng cơ chế điều khiển kết nối/stream riêng.
-- Phân tích tình huống qua proxy/CDN có biến đổi URI, content, authentication, cache, hoặc thêm `Via`/`Forwarded`.
-- Viết một đoạn Java minh họa việc phân loại header an toàn ở mức ý tưởng, nhận diện những việc parser/gateway thực tế phải làm thêm.
+- Distinguish *message*, *hop*, *connection*, *end-to-end semantics*, and *connection-specific information*.
+- Explain why a proxy must process HTTP/1.1 `Connection` and every field name listed in it.
+- Classify by **semantics** fields like `Accept`, `Authorization`, `Cookie`, `Cache-Control`, `Content-Type`, and `ETag` versus `Connection`, `Keep-Alive`, `Upgrade`, `TE`, and `Transfer-Encoding`.
+- Distinguish **hop field filtering** from **message/framing translation**, especially `Content-Length` and chunked coding.
+- Understand how HTTP/2 and HTTP/3 replace HTTP/1.1 connection-specific fields with their own connection/stream controls.
+- Analyze scenarios passing through proxies/CDNs that modify URIs, content, authentication, caching, or add `Via`/`Forwarded`.
+- Write a conceptual Java snippet demonstrating safe header classification while recognizing the extra steps real parsers/gateways must perform.
 
-## 1. Phạm vi của một trường HTTP: ba câu hỏi khác nhau
+## 1. Scope of an HTTP Field: Three Distinct Questions
 
-Hãy bắt đầu với một luồng đi qua ba kết nối:
+Let's start with a flow crossing three connections:
 
 ~~~mermaid
 flowchart LR
@@ -30,15 +30,15 @@ flowchart LR
     E --> C
 ~~~
 
-Request có thể vẫn được xem là “yêu cầu GET cùng một tài nguyên” về mặt ứng dụng, nhưng **các byte và field được truyền trên từng hop không nhất thiết giống nhau**.
+The request may still be viewed as “a GET request for the same resource” at the application level, yet **the bytes and fields transmitted on each hop need not be identical**.
 
-Với mỗi header field, hỏi:
+For each header field, ask:
 
-1. **Ai phải hiểu ngữ nghĩa này?** Client, origin, cache, proxy xác thực, hay hai endpoint của một kết nối?
-2. **Intermediary được phép làm gì?** Chuyển nguyên giá trị, phân tích rồi tạo lại, biến đổi representation, thêm thông tin của chính mình, hay bắt buộc loại trước khi forward?
-3. **Đang dùng phiên bản nào?** HTTP/1.1 dùng `Connection` và quy tắc framing bằng byte; HTTP/2/3 dùng field block và frame/stream riêng.
+1. **Who must understand these semantics?** Client, origin, cache, authenticating proxy, or the two endpoints of a single connection?
+2. **What is an intermediary allowed to do?** Relay the value unchanged, parse and regenerate, transform the representation, add its own metadata, or strip it before forwarding?
+3. **Which protocol version is in use?** HTTP/1.1 uses `Connection` and byte-level framing rules; HTTP/2/3 use field blocks and their own frames/streams.
 
-Ví dụ trong request:
+Example in a request:
 
 ~~~http
 GET /catalog HTTP/1.1
@@ -50,32 +50,32 @@ X-Edge-Trace: edge-123
 
 ~~~
 
-- `Accept` nói client muốn nhận JSON. Đó là **ngữ nghĩa về lựa chọn biểu diễn**, thường vẫn cần thiết ở origin hoặc bộ phận thực hiện content negotiation.
-- `Authorization` mang credentials cho tài nguyên; gateway có thể thực hiện xác thực thay origin **theo kiến trúc được ủy quyền**, nhưng nó không phải một trường dành riêng cho kết nối.
-- `Connection` và `X-Edge-Trace` được nó nêu chỉ có hiệu lực ở **hop nhận request hiện tại**.
-- `Host` xác định authority của request HTTP/1.1 và phải được xử lý đúng quy tắc định tuyến. Nó không thể bị loại vô điều kiện như một trace field; gateway có thể phải tạo lại authority cho hop tiếp theo.
+- `Accept` states the client wants JSON. That is **representation-selection semantics**, generally still needed at the origin or whichever component handles content negotiation.
+- `Authorization` carries credentials for the resource; a gateway may authenticate on the origin's behalf **under an authorized architecture**, yet it is not a connection-only field.
+- `Connection` and `X-Edge-Trace` listed by it take effect only on **the current incoming request hop**.
+- `Host` identifies the HTTP/1.1 request authority and must be handled per routing rules. It cannot be stripped unconditionally like a trace field; the gateway may need to regenerate authority for the next hop.
 
-**Phân biệt phạm vi không thay thế phân biệt chiều request/response.** `Accept` thường nằm trong request nhưng mang ngữ nghĩa end-to-end; `ETag` thường nằm trong response và cũng phục vụ các request có điều kiện qua cache. Cả request và response HTTP/1.1 đều có thể chứa `Connection`, nhưng mỗi giá trị áp dụng **riêng cho kết nối tương ứng**.
+**Distinguishing scope does not replace distinguishing request/response direction.** `Accept` normally sits in requests yet carries end-to-end semantics; `ETag` normally sits in responses and also serves conditional requests through caches. Both HTTP/1.1 requests and responses can carry `Connection`, yet each value applies **only to its respective connection**.
 
-## 2. Khái niệm end-to-end: giữ **ngữ nghĩa**, không đồng nghĩa sao chép byte
+## 2. The End-to-End Concept: Preserving **Semantics**, Not Copying Bytes
 
-Khi gọi một trường có vai trò **end-to-end**, ta muốn nói thông tin của nó có ý nghĩa đối với đích xử lý thông điệp hoặc các thành phần được giao chức năng xử lý HTTP ở nhiều hop. Đây là một mô hình tư duy hữu ích, **không phải quy tắc tổng quát rằng mọi proxy phải forward từng byte của mọi field như cũ**.
+When calling a field **end-to-end**, we mean its information is meaningful to the message-processing target or components assigned HTTP processing duties across multiple hops. This is a helpful mental model, **not a universal rule that every proxy must forward every byte of every field untouched**.
 
-Một vài nhóm điển hình:
+Typical groups:
 
-| Trường | Vai trò vượt qua một hop | Intermediary cần lưu ý |
+| Field | Role Crossing Multiple Hops | What Intermediaries Must Watch |
 |---|---|---|
-| `Accept`, `Accept-Language`, `Accept-Encoding` | Mô tả khả năng/ưu tiên nhận biểu diễn của client | Proxy/content negotiation có thể tham gia lựa chọn biến thể |
-| `Content-Type` | Media type của content đang được gửi | Nếu proxy thực sự biến đổi nội dung, metadata có thể phải cập nhật |
-| `Content-Encoding` | Content coding của biểu diễn, như gzip | Không bỏ `gzip` nếu content vẫn đang gzip |
-| `Content-Language` | Ngôn ngữ của biểu diễn | Nếu biến đổi/ngôn ngữ nội dung thay đổi, metadata có thể không còn đúng |
-| `Authorization` | Credentials cho HTTP authentication của tài nguyên | Proxy xác thực được ủy quyền có thể xử lý; phải bảo vệ token và ranh giới tin cậy |
-| `Cookie` / `Set-Cookie` | Cookie request / chỉ dẫn cookie response | Có quy tắc riêng; `Set-Cookie` không được gộp như danh sách bằng dấu phẩy |
-| `Cache-Control`, `Vary` | Chính sách lưu/tái sử dụng và lựa chọn cache | Cache trung gian **cần đọc và tuân thủ**, không chỉ forward |
-| `ETag`, `Last-Modified` | Validator và metadata phục vụ request có điều kiện | Khi biến đổi biểu diễn, phải xét lại validator |
-| `Location` | URI tham chiếu trong response, theo ngữ nghĩa status | Gateway có thể rewrite theo cấu hình tin cậy; không dùng giá trị không kiểm tra |
+| `Accept`, `Accept-Language`, `Accept-Encoding` | Describes client's representation capabilities/preferences | Proxy/content negotiation may participate in variant selection |
+| `Content-Type` | Media type of content being sent | If proxy transforms content, metadata may need updating |
+| `Content-Encoding` | Representation content coding, e.g., gzip | Do not strip `gzip` while content remains gzipped |
+| `Content-Language` | Language of the representation | If content is transformed/translated, metadata may become stale |
+| `Authorization` | Credentials for HTTP authentication of the resource | Authorized auth proxy may handle; must protect tokens and trust boundaries |
+| `Cookie` / `Set-Cookie` | Request cookies / response cookie instructions | Follow distinct rules; `Set-Cookie` must not be comma-joined as a list |
+| `Cache-Control`, `Vary` | Storage/reuse policy and cache selection | Intermediary caches **must read and obey**, not merely forward |
+| `ETag`, `Last-Modified` | Validators and metadata for conditional requests | When transforming representations, re-evaluate validators |
+| `Location` | URI reference in responses, per status semantics | Gateways may rewrite per trusted config; never use unvalidated values |
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ~~~http
 GET /guides HTTP/1.1
@@ -85,13 +85,13 @@ Accept-Encoding: gzip
 
 ~~~
 
-Một CDN có thể lấy biểu diễn đã lưu và trả trực tiếp mà không forward request tới origin. Điều này **không phá vỡ ngữ nghĩa end-to-end** của `Accept-Language` và `Accept-Encoding`; CDN đang đóng vai trò cache chọn response phù hợp theo `Vary` và caching semantics.
+A CDN can retrieve a stored representation and respond directly without forwarding the request to the origin. This **does not violate the end-to-end semantics** of `Accept-Language` and `Accept-Encoding`; the CDN is acting as a cache selecting a matching response per `Vary` and caching semantics.
 
-Vì vậy, phát biểu “một field end-to-end **phải tới tận origin trên wire**” là quá đơn giản. Nếu CDN trả response hợp lệ từ cache thì origin không hề nhận request đó. Điều phải giữ là **ngữ nghĩa HTTP và tính đúng đắn của response** tại client.
+Therefore, saying “an end-to-end field **must reach the origin on the wire**” is overly simplistic. When a CDN serves a valid response from cache, the origin never receives that request at all. What must be preserved is **HTTP semantics and response correctness** at the client.
 
-### 2.1. Copy header không bảo đảm giữ ngữ nghĩa
+### 2.1. Copying Headers Does Not Guarantee Preserving Semantics
 
-Một proxy giải nén gzip từ origin:
+A proxy decompresses gzip from an origin:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -101,15 +101,15 @@ Content-Length: 80
 ETag: "items-gzip-v3"
 ~~~
 
-Giả sử sau khi giải nén, nội dung JSON là 200 byte. Nếu proxy gửi **JSON thô** cho client nhưng vẫn giữ `Content-Encoding: gzip` và `Content-Length: 80`, client sẽ giải nén sai và framing có thể không khớp.
+Suppose after decompression, the JSON content is 200 bytes. If the proxy sends **raw JSON** to the client while leaving `Content-Encoding: gzip` and `Content-Length: 80` intact, the client will fail decompression and framing will mismatch.
 
-Proxy muốn biến đổi content phải xét lại các field liên quan: `Content-Encoding`, `Content-Length`, `ETag`, `Content-Range` khi có range, `Vary`/cache metadata và các trường integrity nếu dùng. Mức độ được phép biến đổi còn phụ thuộc chính sách HTTP, yêu cầu bảo toàn nội dung và các chỉ thị như `Cache-Control: no-transform`.
+A proxy that transforms content must re-evaluate related fields: `Content-Encoding`, `Content-Length`, `ETag`, `Content-Range` when ranges apply, `Vary`/cache metadata, and integrity fields if used. How much transformation is permitted also depends on HTTP policy, content-preservation rules, and directives such as `Cache-Control: no-transform`.
 
-**Bài học:** End-to-end nói về **mục đích và tính nhất quán ngữ nghĩa**, không phải cấm mọi phép biến đổi.
+**Lesson:** End-to-end concerns **purpose and semantic consistency**, not prohibiting all transformations.
 
-## 3. Khái niệm hop-by-hop: chỉ dành cho kết nối hiện tại
+## 3. The Hop-by-Hop Concept: Strictly for the Current Connection
 
-Trên HTTP/1.1, một field hoặc tùy chọn **connection-specific** chỉ phục vụ một kết nối giữa hai HTTP peers. Khi có proxy trung gian, điều đó không tự được chuyển thành tùy chọn của kết nối mới.
+In HTTP/1.1, a **connection-specific** field or option serves only one connection between two HTTP peers. When an intermediary proxy is present, it does not automatically carry over as an option on the new connection.
 
 ~~~mermaid
 sequenceDiagram
@@ -117,41 +117,41 @@ sequenceDiagram
     participant P as Proxy
     participant O as Origin
     C->>P: GET + Connection: X-Hop-Only
-    Note over P: Parse Connection, loại X-Hop-Only
-    P->>O: GET không có field X-Hop-Only
+    Note over P: Parse Connection, strip X-Hop-Only
+    P->>O: GET without X-Hop-Only field
     O-->>P: 200 OK
     P-->>C: 200 OK
 ~~~
 
-Trong ví dụ, field `X-Hop-Only` có thể phục vụ tracing giữa client và proxy nhưng **không có ý nghĩa hợp lệ để tự copy** sang proxy–origin. Nếu origin có nhu cầu trace của chính hop B, proxy có thể tạo **metadata mới** theo một hợp đồng độc lập.
+In the example, `X-Hop-Only` might serve tracing between client and proxy, yet **has no valid meaning if copied automatically** to proxy–origin. If the origin needs tracing for hop B itself, the proxy can generate **new metadata** under an independent contract.
 
-### 3.1. Connection-specific khác với “chỉ xuất hiện ở HTTP/1.1”
+### 3.1. Connection-Specific Differs from “Only Appears in HTTP/1.1”
 
-Một số field có mặt ở HTTP/1.1 nhưng mang ngữ nghĩa của representation, ví dụ `Content-Type`. Một số field có thể xuất hiện ở HTTP/2/3 và vẫn nói về truyền tải, như `Content-Length` trong ngữ cảnh hợp lệ. Do đó:
+Some fields appear in HTTP/1.1 while carrying representation semantics, such as `Content-Type`. Some fields can appear in HTTP/2/3 while still addressing transport, such as `Content-Length` in valid contexts. Therefore:
 
-- **Phiên bản giao thức** cho biết field nào được phép trên wire.
-- **Ngữ nghĩa field** cho biết điều gì cần được giữ/diễn giải.
-- **Vai trò intermediary** quyết định cách xử lý trước khi forward.
+- **Protocol version** dictates which fields are permitted on the wire.
+- **Field semantics** dictate what must be preserved/interpreted.
+- **Intermediary role** dictates how to process before forwarding.
 
-Ba câu hỏi này phải được đặt độc lập, không chỉ dùng danh sách tên cố định “H1 headers” và “H2 headers”.
+These three questions must be asked independently rather than relying on fixed lists of “H1 headers” and “H2 headers”.
 
-### 3.2. Các field thường liên quan một hop
+### 3.2. Fields Commonly Tied to a Single Hop
 
-| Field/tùy chọn | Ý nghĩa phổ biến trong HTTP/1.x | Hành vi khi forwarding |
+| Field/Option | Common Meaning in HTTP/1.x | Forwarding Behavior |
 |---|---|---|
-| `Connection` | Danh sách connection options, tên các field chỉ dành cho hop | Không forward nguyên trường nhận được; phải xử lý các tên nó nêu |
-| `Connection: close` | Kết nối không được tái sử dụng sau khi hoàn tất response/message theo quy tắc | Không có nghĩa kết nối kế tiếp cũng phải đóng |
-| `Keep-Alive` | Tham số duy trì kết nối trong các cơ chế triển khai HTTP/1.x | Không chuyển nguyên qua proxy; không dùng cho HTTP/2/3 |
-| `Proxy-Connection` | Di sản phi chuẩn ở một số client/proxy cũ | Không sử dụng như cơ chế chuẩn; gateway cần xử lý an toàn |
-| `Upgrade` | Đề nghị đổi protocol trên kết nối hiện tại | Chỉ dùng qua handshake hợp lệ; không copy vào H2/H3 |
-| `TE` | Request biểu thị khả năng transfer-coding/trailer theo ngữ cảnh hop | HTTP/1.1: xử lý cùng `Connection`; HTTP/2/3 có ngoại lệ giới hạn |
-| `Transfer-Encoding` | Transfer coding của message HTTP/1.1, như `chunked` | Phải xử lý framing và tạo lại cho hop đầu ra |
+| `Connection` | List of connection options, names of hop-only fields | Never forward the received field verbatim; must process named fields |
+| `Connection: close` | Connection must not be reused after completing message/response per rules | Does not mean the next connection must also close |
+| `Keep-Alive` | Connection-retention parameters in HTTP/1.x implementations | Do not forward verbatim through proxies; invalid in HTTP/2/3 |
+| `Proxy-Connection` | Non-standard legacy from some older clients/proxies | Do not use as a standard mechanism; gateways must handle safely |
+| `Upgrade` | Proposes switching protocols on the current connection | Use only via valid handshake; never copy into H2/H3 |
+| `TE` | Request expressing transfer-coding/trailer capability in hop context | HTTP/1.1: handle alongside `Connection`; HTTP/2/3 has a limited exception |
+| `Transfer-Encoding` | HTTP/1.1 message transfer coding, such as `chunked` | Must process framing and regenerate for outgoing hop |
 
-**`Trailer` không phải từ đồng nghĩa với `TE` hoặc `Connection`.** Nó nêu tên những field có thể xuất hiện trong trailer section theo quy tắc message; intermediary phải xử lý riêng trailer và những giới hạn liên quan, không tự coi mọi field nói về trailer là connection-specific.
+**`Trailer` is not a synonym for `TE` or `Connection`.** It names fields that may appear in the trailer section per message rules; intermediaries must handle trailers and their restrictions separately rather than assuming every trailer-related field is connection-specific.
 
-## 4. Quy tắc `Connection` trong HTTP/1.1
+## 4. `Connection` Rules in HTTP/1.1
 
-`Connection` là một **danh sách token** (connection options):
+`Connection` is a **list of tokens** (connection options):
 
 ~~~http
 Connection: keep-alive, X-Trace-Hop
@@ -159,26 +159,26 @@ X-Trace-Hop: edge-17
 Accept: application/json
 ~~~
 
-Trong đó:
+Here:
 
-- `keep-alive` là một tùy chọn kết nối có ngữ nghĩa/lịch sử tương ứng.
-- `X-Trace-Hop` là **tên field** mà sender đánh dấu thuộc hop này.
-- `Accept` không được liệt kê, nên không phải field bị loại theo `Connection`.
+- `keep-alive` is a connection option with corresponding legacy/semantic meaning.
+- `X-Trace-Hop` is a **field name** marked by the sender as belonging to this hop.
+- `Accept` is not listed, so it is not stripped under `Connection`.
 
-### 4.1. Các bước intermediary phải thực hiện
+### 4.1. Steps an Intermediary Must Take
 
-Với một HTTP/1.1 message hợp lệ, intermediary chuyển tiếp message phải:
+For a valid HTTP/1.1 message, a forwarding intermediary must:
 
-1. **Parse toàn bộ `Connection`**, bao gồm nhiều field lines nếu có; field name không phân biệt hoa–thường.
-2. **Xác định connection options**, gồm các tên field xuất hiện trong danh sách.
-3. **Loại từng trường được `Connection` nêu tên** khỏi message sẽ được forward.
-4. **Loại chính `Connection` nhận được** trước khi chuyển message sang hop kế tiếp.
-5. **Loại hoặc xử lý các field connection-specific khác** theo quy tắc của chúng, kể cả khi sender cũ không liệt kê đúng.
-6. **Tạo lại tùy chọn/framing mới** cho kết nối đầu ra, nếu cần và nếu phiên bản giao thức cho phép.
+1. **Parse all `Connection` headers**, including multiple field lines if present; field names are case-insensitive.
+2. **Identify connection options**, including field names appearing in the list.
+3. **Strip each field named by `Connection`** from the message to be forwarded.
+4. **Strip the received `Connection` header itself** before passing the message to the next hop.
+5. **Strip or handle other connection-specific fields** per their rules, even if a legacy sender failed to list them properly.
+6. **Regenerate new options/framing** for the outgoing connection, if needed and permitted by the protocol version.
 
-Đây là quy tắc ở **ranh giới hop**, không phải “xóa header ở origin sau khi đã xử lý xong”. Nếu proxy forward trước khi lọc, dữ liệu dành cho một kết nối đã lọt vào kết nối khác.
+This is a rule at the **hop boundary**, not “delete headers at the origin after processing”. If a proxy forwards before filtering, data meant for one connection has already leaked onto another.
 
-### 4.2. Ví dụ trước/sau khi forward
+### 4.2. Before/After Forwarding Example
 
 **Client → proxy:**
 
@@ -193,7 +193,7 @@ User-Agent: StudyClient/1.0
 
 ~~~
 
-**Proxy → origin, một kết quả có thể hợp lệ:**
+**Proxy → origin, one potentially valid outcome:**
 
 ~~~http
 GET /catalog HTTP/1.1
@@ -204,25 +204,25 @@ User-Agent: StudyClient/1.0
 
 ~~~
 
-Các điểm cần nhìn:
+Key points to notice:
 
-- `Connection` và `X-Edge-ID` **không còn** ở hop sau.
-- `Accept` còn để origin hiểu kiểu biểu diễn muốn nhận.
-- `Cache-Control` được giữ ngữ nghĩa yêu cầu cache; proxy có thể đã xử lý chỉ thị khi quyết định cache/revalidation.
-- `Host` trong ví dụ được giữ vì target authority logic không đổi. Trong thực tế, proxy có thể sinh lại `Host` hoặc `:authority` phù hợp với upstream và quy tắc request target.
+- `Connection` and `X-Edge-ID` are **gone** on the subsequent hop.
+- `Accept` remains so the origin understands the desired representation type.
+- `Cache-Control` preserves cache request semantics; the proxy may also have processed the directive when making cache/revalidation decisions.
+- `Host` in the example is preserved because the logical target authority did not change. In practice, a proxy may need to regenerate `Host` or `:authority` matching upstream and request-target rules.
 
-**Không coi đây là phép biến đổi duy nhất mà mọi proxy đều phải tạo.** Nếu proxy là cache, nó có thể trả response mà không forward. Nếu là gateway/chuyển giao thức, có thể cần chuyển lại request target, scheme, authority và framing.
+**Do not treat this as the only transformation every proxy must produce.** If the proxy is a cache, it may return a response without forwarding at all. If it is a protocol gateway, it may need to translate request target, scheme, authority, and framing.
 
-### 4.3. Tên token và tên field không phân biệt chữ hoa–thường
+### 4.3. Token Names and Field Names Are Case-Insensitive
 
 ~~~http
 Connection: x-hop-info
 X-Hop-Info: temporary
 ~~~
 
-Trường `X-Hop-Info` vẫn được nêu bởi option `x-hop-info`. Proxy không được bỏ sót chỉ vì chuỗi viết hoa khác. Đồng thời, proxy cũng không được hạ lowercase **mọi giá trị của mọi field**: `ETag`, token, boundary và nhiều dữ liệu opaque có ngữ nghĩa phân biệt ký tự.
+The field `X-Hop-Info` is still designated by the option `x-hop-info`. A proxy must not miss it just because capitalization differs. At the same time, the proxy must not lowercase **values of every field**: `ETag`, tokens, boundaries, and many opaque values carry case-sensitive semantics.
 
-### 4.4. Nhiều dòng Connection
+### 4.4. Multiple Connection Lines
 
 ~~~http
 Connection: keep-alive
@@ -231,11 +231,11 @@ TE: trailers
 X-Hop-Info: temporary
 ~~~
 
-`Connection` có ngữ pháp list; intermediary phải xét **tất cả option**, không chỉ field line đầu tiên. Ví dụ này nêu `X-Hop-Info` và `TE`; proxy phải xử lý cả hai như chỉ dẫn của hop nhận.
+`Connection` has list grammar; an intermediary must consider **all options**, not only the first field line. This example lists `X-Hop-Info` and `TE`; the proxy must handle both as instructions for the incoming hop.
 
-Không áp dụng quy tắc tách bằng dấu phẩy này cho mọi field. Chẳng hạn `Set-Cookie` không phải danh sách comma-separated thông thường, và `Expires=Wed, ...` chứa dấu phẩy thuộc giá trị ngày.
+Do not apply this comma-splitting rule to every field. For example, `Set-Cookie` is not an ordinary comma-separated list, and `Expires=Wed, ...` contains a comma inside the date value.
 
-### 4.5. Không tự biến field end-to-end thành hop-by-hop
+### 4.5. Do Not Arbitrarily Turn End-to-End Fields into Hop-by-Hop
 
 ~~~http
 GET /private HTTP/1.1
@@ -245,15 +245,15 @@ Authorization: Bearer REDACTED_TOKEN
 
 ~~~
 
-Đây là **request bất thường/sai chuẩn về mục đích của Connection option**. `Authorization` mang credentials cho tài nguyên đích; sender không được lợi dụng `Connection` để tuyên bố nó chỉ có nghĩa ở hop hiện tại. Nếu proxy và origin xử lý khác nhau, việc xác thực có thể bị sai lệch.
+This is an **abnormal/non-compliant request with respect to Connection option purpose**. `Authorization` carries credentials for the target resource; senders must not abuse `Connection` to claim it is meaningful only on the current hop. If proxy and origin handle it differently, authentication can become inconsistent.
 
-Một gateway an toàn nên **phát hiện và từ chối đầu vào sai/mâu thuẫn** theo chính sách, thay vì nghĩ rằng chỉ cần loại credentials khỏi hop sau là đủ. Tuy nhiên, khi xử lý một message có `Connection`, intermediary vẫn phải tuân thủ nghĩa vụ lọc các field được nêu nếu nó quyết định forward; không được cố giữ một field được nêu như thể `Connection` không tồn tại.
+A secure gateway should **detect and reject invalid/conflicting input** per policy, rather than assuming stripping credentials before the next hop is enough. Still, when handling a message with `Connection`, an intermediary must follow its duty to filter listed fields if it chooses to forward; it cannot leave a designated field intact as though `Connection` were absent.
 
-## 5. Vì sao “hop-by-hop” không có nghĩa “cứ bỏ header, giữ nguyên body”?
+## 5. Why “Hop-by-Hop” Does Not Mean “Drop Headers, Keep Body Untouched”
 
-Các trường connection-specific có thể ảnh hưởng tới **cách byte HTTP/1.1 được đóng khung**. Nếu chỉ lọc header mà không biến đổi framing, bạn có thể làm sai content và thậm chí tạo nguy cơ bảo mật.
+Connection-specific fields can affect **how HTTP/1.1 bytes are framed**. If you filter headers without transforming framing, you can corrupt content and even introduce security vulnerabilities.
 
-### 5.1. Content-Length xác định độ dài trong ngữ cảnh hợp lệ
+### 5.1. Content-Length Determines Length in Valid Contexts
 
 ~~~http
 HTTP/1.1 200 OK
@@ -263,11 +263,11 @@ Content-Length: 5
 hello
 ~~~
 
-Trong response thông thường này, content dài **5 byte ASCII**. `Content-Length` không phải một trường cần xóa vì nó “liên quan vận chuyển”. Nó có ngữ nghĩa xác định độ dài content và ảnh hưởng cách recipient tìm ranh giới message trong HTTP/1.1.
+In this normal response, content is **5 ASCII bytes**. `Content-Length` is not a field to delete merely because it “relates to transport”. It defines content length and governs how the recipient finds message boundaries in HTTP/1.1.
 
-Nếu proxy giữ nguyên body `hello` và có thể truyền response bằng framing có `Content-Length: 5` hợp lệ, giá trị ấy có thể được giữ. Nếu proxy chuyển đổi content, ranh giới/framing phải được tái tạo phù hợp. Với method/status không có content như `204 No Content`, `304 Not Modified` hoặc response cho `HEAD`, phải áp dụng quy tắc riêng; **không suy rằng cứ có Content-Length là có body**.
+If a proxy keeps the body `hello` intact and can transmit the response with valid `Content-Length: 5` framing, that value can be kept. If the proxy transforms the content, boundaries/framing must be regenerated appropriately. For bodyless methods/statuses such as `204 No Content`, `304 Not Modified`, or `HEAD` responses, special rules apply; **never assume seeing Content-Length guarantees a body**.
 
-### 5.2. Transfer-Encoding ở HTTP/1.1
+### 5.2. Transfer-Encoding in HTTP/1.1
 
 ~~~http
 HTTP/1.1 200 OK
@@ -280,16 +280,16 @@ hello
 
 ~~~
 
-Đây là **biểu diễn văn bản** cho message chunked. Trên wire HTTP/1.1, các dòng được phân cách bằng CRLF; body logic sau khi dechunk là năm byte `hello`, **không gồm `5`, `0` và các CRLF framing**.
+This is a **textual illustration** of a chunked message. On the HTTP/1.1 wire, lines are delimited by CRLF; the logical body after dechunking is the five bytes `hello`, **excluding `5`, `0`, and framing CRLFs**.
 
-Nếu gateway chuyển message này sang hop không dùng chunked:
+If a gateway forwards this message onto a hop not using chunked:
 
-- Nó phải **parse/dechunk** ở hop nhận.
-- Nó phải tạo **body content đúng** ở hop gửi.
-- Nó phải tạo framing hợp lệ cho phiên bản đầu ra, chẳng hạn `Content-Length: 5` nếu áp dụng HTTP/1.1 với độ dài đã biết, hoặc DATA frames nếu HTTP/2/3.
-- Nó không được đơn giản xóa `Transfer-Encoding` mà vẫn gửi các dòng kích thước chunk như dữ liệu ứng dụng.
+- It must **parse/dechunk** on the incoming hop.
+- It must construct the **exact content body** on the outgoing hop.
+- It must emit valid framing for the outgoing version, such as `Content-Length: 5` if HTTP/1.1 with known length, or DATA frames if HTTP/2/3.
+- It must never simply delete `Transfer-Encoding` while leaving chunk-size lines as application data.
 
-### 5.3. Content-Encoding là một lớp khác
+### 5.3. Content-Encoding Is Another Layer
 
 ~~~http
 HTTP/1.1 200 OK
@@ -298,15 +298,15 @@ Content-Encoding: gzip
 Transfer-Encoding: chunked
 ~~~
 
-Ở đây:
+Here:
 
-1. `Content-Type: application/json` nói biểu diễn là JSON.
-2. `Content-Encoding: gzip` nói JSON bytes đã được mã hóa gzip, phải giải nén để đọc JSON.
-3. `Transfer-Encoding: chunked` nói **message HTTP/1.1 được truyền theo chunked** trên hop hiện tại.
+1. `Content-Type: application/json` says the representation is JSON.
+2. `Content-Encoding: gzip` says the JSON bytes are gzip-encoded and must be decompressed to read JSON.
+3. `Transfer-Encoding: chunked` says the **HTTP/1.1 message is transmitted chunked** on the current hop.
 
-Nếu proxy chỉ **dechunk**, nó vẫn phải giữ metadata gzip vì byte content còn đang nén. Nếu proxy được phép **giải nén gzip**, nó phải cập nhật `Content-Encoding` và mọi metadata liên quan. **Transfer coding và content coding không thể đổi tên hoặc xóa thay nhau.**
+If a proxy only **dechunks**, it must still keep the gzip metadata because content bytes remain compressed. If the proxy is allowed to **decompress gzip**, it must update `Content-Encoding` and all related metadata. **Transfer coding and content coding cannot be renamed or deleted interchangeably.**
 
-### 5.4. Trường hợp nguy hiểm: cả Transfer-Encoding lẫn Content-Length
+### 5.4. Dangerous Case: Both Transfer-Encoding and Content-Length
 
 ~~~http
 POST /upload HTTP/1.1
@@ -320,26 +320,26 @@ hello
 
 ~~~
 
-Sender không được tạo HTTP/1.1 message mang đồng thời `Transfer-Encoding` và `Content-Length`. Đây là dấu hiệu framing mơ hồ, có thể được khai thác nếu front proxy và origin hiểu ranh giới message khác nhau.
+Senders must not generate HTTP/1.1 messages carrying both `Transfer-Encoding` and `Content-Length`. This signals ambiguous framing that can be exploited if a front proxy and origin interpret message boundaries differently.
 
-Theo HTTP/1.1, khi cả hai xuất hiện, `Transfer-Encoding` được ưu tiên về framing; nhưng **không có nghĩa có thể chấp nhận bình thường và forward y nguyên**. Intermediary xử lý trường hợp này phải tuân thủ quy tắc loại `Content-Length` nhận được, dechunk/tái đóng khung phù hợp và có thể **từ chối** request để giảm nguy cơ request smuggling. Một gateway vững chắc thường từ chối thông điệp xung đột/thù địch trước khi tiếp tục.
+Under HTTP/1.1, when both appear, `Transfer-Encoding` takes framing precedence; yet **this does not mean accepting normally and forwarding as-is**. An intermediary handling this case must follow rules to strip the received `Content-Length`, dechunk/reframe properly, and may **reject** the request to mitigate request smuggling. A robust gateway normally rejects conflicting/hostile messages before proceeding.
 
-## 6. Các tình huống qua proxy: không chỉ có lọc header
+## 6. Proxy Scenarios: Beyond Filtering Headers
 
-### 6.1. Forward proxy, reverse proxy và gateway khác nhau
+### 6.1. Forward Proxy, Reverse Proxy, and Gateway Differ
 
-| Vai trò | Điểm trung gian làm gì? | Ví dụ tác động lên field |
+| Role | What Does the Intermediary Do? | Example Impact on Fields |
 |---|---|---|
-| **Forward proxy** | Client chủ động gửi request qua proxy để tới một đích khác | Xử lý absolute-form request target, tạo lại `Host` khi forward, lọc connection-specific fields |
-| **Reverse proxy** | Nhận request như một điểm công khai đại diện cho origin | Chọn upstream, có thể rewrite authority, thêm metadata proxy, lọc các tùy chọn hop |
-| **Gateway** | Đóng vai trò chuyển giao thức/giao diện giữa các hệ thống | Chuyển HTTP/1.1 ↔ HTTP/2/3, tạo framing và field block hợp lệ |
-| **Cache/CDN** | Có thể trả một response đã lưu hoặc lấy từ origin | Diễn giải `Cache-Control`, `Vary`, `Age` và validators; không nhất thiết forward request |
+| **Forward proxy** | Client explicitly routes requests through proxy to reach another target | Handles absolute-form request targets, regenerates `Host` when forwarding, filters connection-specific fields |
+| **Reverse proxy** | Accepts requests as a public endpoint representing an origin | Chooses upstream, may rewrite authority, adds proxy metadata, filters hop options |
+| **Gateway** | Translates protocols/interfaces between systems | Translates HTTP/1.1 ↔ HTTP/2/3, builds valid framing and field blocks |
+| **Cache/CDN** | May serve stored responses or fetch from origin | Interprets `Cache-Control`, `Vary`, `Age`, and validators; need not forward requests |
 
-Không nên viết logic “mọi proxy đều phải chuyển tất cả end-to-end fields đến origin” nếu proxy đang trả response từ cache hoặc đã được ủy quyền xử lý xác thực. Cần xác định **vai trò hợp lệ** trước.
+Do not write logic claiming “every proxy must forward all end-to-end fields to the origin” when a proxy is serving from cache or authorized to handle authentication. Determine the **valid role** first.
 
-### 6.2. Forward proxy và absolute-form
+### 6.2. Forward Proxy and Absolute-Form
 
-Client gửi qua forward proxy HTTP/1.1:
+Client sends through an HTTP/1.1 forward proxy:
 
 ~~~http
 GET http://api.example:8080/items HTTP/1.1
@@ -348,7 +348,7 @@ Accept: application/json
 
 ~~~
 
-Đây là ví dụ cố ý chứa **Host không khớp request-target**. Khi nhận absolute-form request-target, proxy phải xác định authority từ **URI tuyệt đối** và tạo lại `Host` phù hợp khi forward, thay vì tin giá trị `Host` mâu thuẫn. Một thông điệp forwarded sau xử lý có thể có:
+This example intentionally contains a **`Host` mismatching the request-target**. Upon receiving an absolute-form request-target, the proxy must determine authority from the **absolute URI**, ignore the conflicting `Host`, and generate an appropriate `Host` when forwarding. A forwarded message after processing might look like:
 
 ~~~http
 GET /items HTTP/1.1
@@ -357,9 +357,9 @@ Accept: application/json
 
 ~~~
 
-Đây là **chuyển đổi thông tin đích**, không phải dấu hiệu `Host` thuộc danh sách hop-by-hop giống `Connection`. `Host` vẫn quan trọng cho authority của hop gửi mới.
+This is **translating target information**, not evidence that `Host` belongs in the hop-by-hop list like `Connection`. `Host` remains crucial for the authority of the outgoing hop.
 
-### 6.3. CDN trả response thay origin
+### 6.3. CDN Serving a Response Instead of Origin
 
 Client:
 
@@ -371,7 +371,7 @@ Accept-Encoding: gzip
 
 ~~~
 
-CDN có bản HTML tiếng Việt nén gzip đã lưu, với:
+The CDN has a cached gzip-compressed Vietnamese HTML copy with:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -383,46 +383,46 @@ Cache-Control: public, max-age=120
 Age: 15
 ~~~
 
-Đây chỉ là các field minh họa. CDN cần áp dụng quy tắc cache để kiểm tra freshness, `Vary`, validator và quyền tái sử dụng. Khi đáp ứng hợp lệ từ cache, **request không tới origin**, nhưng client vẫn nhận biểu diễn có ngữ nghĩa thích hợp.
+These are illustrative fields only. The CDN must apply caching rules to check freshness, `Vary`, validators, and reuse rights. When validly satisfied from cache, **the request does not reach the origin**, yet the client still receives a semantically proper representation.
 
-### 6.4. Proxy biến đổi nội dung
+### 6.4. Proxy Transforming Content
 
-Giả sử proxy thay đổi HTML để chèn banner (chỉ khi chính sách cho phép). Ngoài byte nội dung, nó phải đánh giá tác động lên:
+Suppose a proxy modifies HTML to inject a banner (only when policy permits). Beyond content bytes, it must assess impacts on:
 
-- `Content-Length` hoặc framing mới.
-- `Content-Encoding` nếu trước đó nén gzip/Brotli hoặc proxy thay coding.
-- `ETag` mạnh, `Last-Modified`, các điều kiện cache/validator.
-- `Content-Range` nếu response liên quan range requests.
-- Integrity/digest fields hoặc chữ ký thông điệp, nếu có.
-- `Cache-Control: no-transform` khi áp dụng và các hạn chế bảo toàn representation.
+- New `Content-Length` or framing.
+- `Content-Encoding` if previously gzip/Brotli compressed or if the proxy alters codings.
+- Strong `ETag`, `Last-Modified`, and cache/validator conditions.
+- `Content-Range` if the response involves range requests.
+- Integrity/digest fields or message signatures, if present.
+- `Cache-Control: no-transform` when applicable and representation-preservation constraints.
 
-**Không đổi body mà để metadata cũ**. Cũng không thể suy “proxy thấy field end-to-end thì tuyệt đối không được transform”: quyền transform phụ thuộc chuẩn và hợp đồng.
+**Never alter a body while leaving stale metadata intact.** Nor can you claim “if a proxy sees end-to-end fields it may never transform anything”: transformation rights depend on standards and contracts.
 
-## 7. `Via` và `Forwarded`: thông tin **về** proxy không phải `Connection`
+## 7. `Via` and `Forwarded`: Information **About** Proxies Is Not `Connection`
 
-Đây là chỗ nhiều người nhầm: field do proxy thêm không đồng nghĩa field chỉ có ý nghĩa trên kết nối hiện tại.
+This is a common point of confusion: a field added by a proxy is not automatically meaningful only on the current connection.
 
-### 7.1. Via: nhận diện các intermediary tham gia chuỗi HTTP
+### 7.1. Via: Identifying Intermediaries Participating in the HTTP Chain
 
-Một proxy có thể thêm thông tin về bản thân vào `Via` theo quy tắc HTTP. Ví dụ:
+A proxy may append information about itself to `Via` per HTTP rules. Example:
 
 ~~~http
 Via: 1.1 edge-proxy
 ~~~
 
-Nếu qua nhiều proxy, `Via` có thể cho thấy chuỗi các HTTP recipients/intermediaries. Mục đích là **thông tin về việc chuyển tiếp**, phục vụ chẩn đoán và ngăn vòng lặp. Nó **không phải** một field connection-specific cần xóa chỉ vì chứa từ “proxy”.
+Across multiple proxies, `Via` shows the chain of HTTP recipients/intermediaries. Its purpose is **forwarding information** for diagnostics and loop prevention. It is **not** a connection-specific field to be deleted merely because it contains the word “proxy”.
 
-`Via` có ngữ pháp và nghĩa vụ của intermediary theo HTTP Semantics. Khi vận hành, đừng dựa vào một token `Via` tự khai báo như chứng cứ xác thực danh tính proxy; hãy kết hợp cấu hình network/trust.
+`Via` has its own grammar and intermediary obligations under HTTP Semantics. In operations, do not rely on a self-declared `Via` token as verified proof of proxy identity; combine with network/trust configuration.
 
-### 7.2. Forwarded và X-Forwarded-*: mô tả đích/client gốc
+### 7.2. Forwarded and X-Forwarded-*: Describing Original Client/Target
 
-Một reverse proxy có thể sử dụng:
+A reverse proxy may use:
 
 ~~~http
 Forwarded: for=192.0.2.10;proto=https;host=api.example
 ~~~
 
-Hoặc các trường thực tế ngoài chuẩn như:
+Or de facto non-standard fields such as:
 
 ~~~http
 X-Forwarded-For: 192.0.2.10
@@ -430,29 +430,29 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: api.example
 ~~~
 
-Các giá trị minh họa nói rằng proxy tuyên bố có thông tin về client/protocol/host ở hop trước. Nhưng **client bên ngoài cũng có thể tự gửi các field cùng tên**. Một ứng dụng chỉ nên tin chúng khi:
+These illustrative values mean the proxy claims information about the client/protocol/host on an earlier hop. However, **external clients can also send fields with those exact names**. An application should trust them only when:
 
-1. Request đến từ proxy nằm trong **trust boundary** đã cấu hình.
-2. Proxy biên đã **loại hoặc chuẩn hóa** giá trị do client không tin cậy gửi.
-3. Chuỗi nhiều hop được diễn giải theo một thuật toán đã thống nhất, không lấy tùy tiện mục đầu/cuối.
-4. Host, scheme và địa chỉ liên quan tiếp tục được kiểm tra theo policy đích.
+1. The request arrives from a proxy inside a configured **trust boundary**.
+2. Edge proxies **strip or overwrite** values sent by untrusted clients.
+3. Multi-hop chains are interpreted with an agreed algorithm, not by arbitrarily grabbing the first/last entry.
+4. Hosts, schemes, and addresses are further validated against target policies.
 
-Không dùng `Forwarded` hoặc `X-Forwarded-Host` chưa xác thực để tạo URL đặt lại mật khẩu, `Location` redirect, tenant routing hoặc kiểm soát truy cập.
+Never use unvalidated `Forwarded` or `X-Forwarded-Host` to build password-reset URLs, `Location` redirects, tenant routing, or access controls.
 
-### 7.3. Vì sao `Via` và `Forwarded` khác `Connection`?
+### 7.3. Why Do `Via` and `Forwarded` Differ from `Connection`?
 
-| Field | Mục tiêu | Phạm vi quyết định |
+| Field | Purpose | Decision Scope |
 |---|---|---|
-| `Connection` | Tùy chọn của kết nối HTTP/1.x hiện tại | Bắt buộc xử lý/loại tại hop boundary |
-| `Via` | Thông tin về những HTTP intermediary đã tham gia chuyển tiếp | Có thể được thêm/cập nhật qua các hop theo chuẩn |
-| `Forwarded` | Thông tin do proxy khai báo về client/host/protocol trước đó | Chỉ đáng tin theo cấu hình proxy và chính sách kiểm chứng |
-| `X-Forwarded-*` | Quy ước triển khai để truyền thông tin gốc | Không tự chuẩn hóa hay đáng tin vì có tiền tố “Forwarded” |
+| `Connection` | Options for the current HTTP/1.x connection | Must be processed/stripped at the hop boundary |
+| `Via` | Information about HTTP intermediaries that participated in forwarding | May be appended/updated across hops per standard |
+| `Forwarded` | Proxy-declared info about prior client/host/protocol | Trustworthy only per proxy configuration and verification policy |
+| `X-Forwarded-*` | Implementation conventions for passing original context | Not automatically standardized or trustworthy just for having “Forwarded” |
 
-**Một field chứa thông tin “theo từng hop” trong ý nghĩa nghiệp vụ không có nghĩa nó là connection option theo `Connection`.** Phải xét quy định riêng của field và trách nhiệm của intermediary.
+**A field carrying “per-hop” information in a business sense does not make it a connection option under `Connection`.** You must examine the field's own rules and the intermediary's responsibilities.
 
-## 8. Bảo mật credentials khi đi qua nhiều hop
+## 8. Credential Security Across Multiple Hops
 
-### 8.1. `Authorization` là credentials của tài nguyên, không mặc định hop-only
+### 8.1. `Authorization` Holds Resource Credentials, Not Hop-Only by Default
 
 ~~~http
 GET /account HTTP/1.1
@@ -461,21 +461,21 @@ Authorization: Bearer REDACTED_TOKEN
 
 ~~~
 
-Một reverse proxy có thể:
+A reverse proxy can:
 
-- Forward token tới origin qua kết nối bảo vệ, nếu kiến trúc yêu cầu origin xác thực.
-- **Xác thực token tại edge** và truyền một khẳng định danh tính qua cơ chế **được bảo vệ, được ủy quyền** tới backend.
-- Từ chối request ngay tại edge nếu không hợp lệ.
+- Forward the token to the origin over a protected connection, if architecture requires origin authentication.
+- **Validate the token at the edge** and pass an identity assertion over a **protected, authorized** channel to the backend.
+- Reject the request directly at the edge if invalid.
 
-Trong mọi lựa chọn, phải có ranh giới tin cậy rõ. Nếu edge bỏ `Authorization` nhưng backend vẫn dùng một header `X-User-ID` do client có thể tự tạo, việc phân quyền rất nguy hiểm. Ngược lại, chuyển nguyên Bearer token qua nhiều hop không tin cậy hoặc log token cũng là rủi ro.
+In every option, a clear trust boundary is essential. If the edge strips `Authorization` while the backend trusts an `X-User-ID` header that clients can forge, authorization breaks dangerously. Conversely, relaying raw Bearer tokens through untrusted hops or logging tokens is also risky.
 
-### 8.2. `Proxy-Authorization` thuộc xác thực proxy
+### 8.2. `Proxy-Authorization` Belongs to Proxy Authentication
 
-Ở kiến trúc có forward proxy, `Proxy-Authorization` dành cho **proxy cần xác thực**, còn `Authorization` dành cho **origin**. Chúng có quy tắc khác nhau; proxy không được vô tình làm lộ credentials của proxy tới origin hoặc proxy khác không được phép.
+In forward-proxy architectures, `Proxy-Authorization` is meant for the **authenticating proxy**, whereas `Authorization` is meant for the **origin**. They have different rules; proxies must not accidentally leak proxy credentials to origins or unauthorized proxies.
 
-Không gộp hai trường vào danh sách cứng “bỏ hết mọi trường bắt đầu Proxy-”. Cần tuân thủ ngữ nghĩa authentication và cấu hình chính sách cho từng hop.
+Do not lump both fields into a crude rule “drop every field starting with Proxy-”. Follow authentication semantics and per-hop policy configurations.
 
-### 8.3. `Cookie` và `Set-Cookie` không phải trường chỉ dành cho kết nối
+### 8.3. `Cookie` and `Set-Cookie` Are Not Connection-Only Fields
 
 ~~~http
 Cookie: sid=REDACTED; theme=dark
@@ -486,13 +486,13 @@ Set-Cookie: sid=REDACTED; Secure; HttpOnly; SameSite=Lax; Path=/
 Set-Cookie: theme=dark; Path=/
 ~~~
 
-Cookie có thể được client tự gửi theo scope và cookie policy, và `Set-Cookie` có thể được server gửi để cập nhật trạng thái lưu của user agent. Chúng **không được loại chỉ vì qua một proxy**, nhưng gateway/cache vẫn phải bảo vệ dữ liệu cá nhân và các trường này theo hợp đồng.
+Cookies can be sent automatically by clients per scope and cookie policy, and `Set-Cookie` can be sent by servers to update user-agent storage state. They **must not be stripped simply for traversing a proxy**, yet gateways/caches must still protect personal data and these fields per contract.
 
-Đặc biệt, **không gộp nhiều dòng `Set-Cookie` thành một danh sách ngăn cách bằng dấu phẩy**. Cú pháp `Expires` thậm chí có dấu phẩy trong ngày; cách “join mọi header trùng tên” là không an toàn.
+Specifically, **never merge multiple `Set-Cookie` lines into one comma-delimited list**. `Expires` syntax even contains commas in dates; “join all same-named headers” is unsafe.
 
-### 8.4. Redirect tạo một request mới, không phải forward cùng hop
+### 8.4. Redirects Create a New Request, Not Same-Hop Forwarding
 
-Nếu server trả:
+If the server returns:
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -501,15 +501,15 @@ Content-Length: 0
 
 ~~~
 
-Client có thể xem xét tạo request mới theo redirect policy; **đây không phải cùng một message được proxy chuyển từ hop này sang hop kia**. Nếu origin mới khác, không tự chuyển `Authorization`, cookie hay body chứa secrets sang đích mới. `307` yêu cầu giữ method nếu tự follow, nhưng không cấp quyền chia sẻ credentials.
+The client may choose to create a new request per redirect policy; **this is not the same message being forwarded by a proxy from one hop to the next**. If the new origin differs, do not automatically send `Authorization`, cookies, or sensitive bodies to the new target. `307` requires preserving the method if auto-followed, yet grants no authorization to share credentials.
 
-Phân biệt **forwarding qua intermediary** và **redirect tạo request mới** giúp tránh rò token khi debug hành trình nhiều bước.
+Distinguishing **intermediary forwarding** from **redirect creating a new request** helps prevent token leaks when debugging multi-step journeys.
 
-## 9. Cache, Vary, Age và Date: intermediary **xử lý** ngữ nghĩa end-to-end
+## 9. Cache, Vary, Age, and Date: Intermediaries **Process** End-to-End Semantics
 
-Một cache không chỉ là đường ống chép byte. Nó là thành phần HTTP có trách nhiệm xem các chỉ thị lưu và lựa chọn response.
+A cache is not just a byte-copying pipe. It is an HTTP component responsible for interpreting storage directives and response selection.
 
-### 9.1. Cache-Control không điều khiển kết nối TCP
+### 9.1. Cache-Control Does Not Control TCP Connections
 
 ~~~http
 HTTP/1.1 200 OK
@@ -520,35 +520,35 @@ Content-Type: text/html
 Content-Encoding: gzip
 ~~~
 
-- `Cache-Control` nói cách response được lưu/tái sử dụng theo quy tắc cache.
-- `Vary` nói request field nào đã ảnh hưởng lựa chọn biểu diễn.
-- `ETag` là validator để request có điều kiện.
-- `Content-Encoding` mô tả byte của biểu diễn.
+- `Cache-Control` states how the response may be stored/reused per caching rules.
+- `Vary` states which request fields influenced representation selection.
+- `ETag` is the validator for conditional requests.
+- `Content-Encoding` describes the representation's bytes.
 
-Không field nào trong bốn field trên là `Connection: keep-alive`. `max-age=120` không bảo đảm socket tồn tại 120 giây.
+None of these four fields is `Connection: keep-alive`. `max-age=120` does not keep a socket open for 120 seconds.
 
-### 9.2. CDN có thể thêm hoặc cập nhật Age
+### 9.2. CDNs Can Add or Update Age
 
-Response qua cache có thể có:
+A response served via a cache may carry:
 
 ~~~http
 Age: 25
 Via: 1.1 edge-proxy
 ~~~
 
-`Age` biểu thị tuổi ước tính của response theo HTTP caching, còn `Via` nêu intermediary. Việc giá trị thay đổi qua các hop không khiến chúng thành connection-specific headers: chúng phục vụ **ngữ nghĩa cache và thông tin chuyển tiếp**.
+`Age` represents the estimated age of the response under HTTP caching, while `Via` names the intermediary. Changing values across hops does not make them connection-specific headers: they serve **caching semantics and forwarding visibility**.
 
-### 9.3. Request có Authorization cần quy tắc shared cache riêng
+### 9.3. Requests with Authorization Require Special Shared-Cache Rules
 
-Shared cache không được tùy ý tái sử dụng response của request có `Authorization`; HTTP Caching định nghĩa các điều kiện ngoại lệ cho phép khi response có những chỉ thị cụ thể. Với dữ liệu người dùng nhạy cảm, API nên thiết lập chính sách rõ ràng, ví dụ:
+Shared caches must not freely reuse responses to requests containing `Authorization`; HTTP Caching defines narrow permitted exceptions when responses carry specific directives. For sensitive user data, APIs should declare an explicit policy, e.g.:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-Với request có `Cookie` hoặc response `Set-Cookie`, cũng không mặc định mọi cache bị cấm lưu; phải áp dụng quy tắc cache và tránh trộn dữ liệu giữa các principal. **`Vary: Cookie` không thay thế authentication, authorization hoặc cache policy an toàn.**
+With `Cookie` requests or `Set-Cookie` responses, caching is also not universally forbidden by default; apply caching rules and prevent cross-principal data mixing. **`Vary: Cookie` does not replace authentication, authorization, or safe caching policies.**
 
-### 9.4. 304 Not Modified không mang content nhưng vẫn có field hữu ích
+### 9.4. 304 Not Modified Carries No Content Yet Still Has Useful Fields
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -558,25 +558,25 @@ Vary: Accept-Encoding
 
 ~~~
 
-`304` xác nhận điều kiện cache và không chứa response content. Những header trên vẫn có ý nghĩa để cache cập nhật metadata của biểu diễn đã lưu. Vì vậy, không đánh giá một field là hop-by-hop chỉ vì message hiện tại không có body.
+`304` confirms cache conditions and carries no response content. These headers remain meaningful so caches can update metadata on stored representations. Therefore, never judge a field as hop-by-hop simply because the current message lacks a body.
 
-## 10. HTTP/2 và HTTP/3: điều khiển kết nối không còn là `Connection`
+## 10. HTTP/2 and HTTP/3: Connection Control Is No Longer `Connection`
 
-HTTP/2 và HTTP/3 giữ ngữ nghĩa của nhiều HTTP fields, nhưng **field block và stream framing khác HTTP/1.1**.
+HTTP/2 and HTTP/3 preserve the semantics of many HTTP fields, yet **field blocks and stream framing differ from HTTP/1.1**.
 
-| Chủ đề | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Topic | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Start-line | Request line / status line | Pseudo-header `:method`, `:path`, `:status`... | Pseudo-header tương ứng |
-| Tên field | So sánh case-insensitive; wire có thể viết hoa | Phải truyền lowercase | Phải truyền lowercase |
-| `Connection` | Xác định connection options | **Bị cấm** | **Bị cấm** |
-| `Keep-Alive`, `Proxy-Connection`, `Upgrade` | Có ngữ nghĩa/lịch sử trong HTTP/1.x | **Bị cấm** kiểu H1 | **Bị cấm** kiểu H1 |
-| `Transfer-Encoding` | Có thể dùng chunked | **Bị cấm** | **Bị cấm** |
-| `TE` | Dùng theo ngữ nghĩa H1, phải lưu ý `Connection` | Chỉ cho phép trong **request** với giá trị `trailers` | Ngoại lệ request `trailers` tương ứng |
-| `Content-Length` | Có ngữ nghĩa độ dài và framing theo trường hợp | Có thể mang khi phù hợp, phải khớp content bytes | Tương tự |
-| `Content-Encoding` | Có thể mô tả gzip/br | Vẫn là representation metadata | Vẫn là representation metadata |
-| Điều khiển kết nối | Kết nối persistent/close, upgrade, framing H1 | Stream, frame, `GOAWAY`... | Stream và cơ chế QUIC, `GOAWAY`... |
+| Start-line | Request line / status line | Pseudo-headers `:method`, `:path`, `:status`... | Corresponding pseudo-headers |
+| Field names | Case-insensitive comparison; wire may use uppercase | Must transmit lowercase | Must transmit lowercase |
+| `Connection` | Specifies connection options | **Forbidden** | **Forbidden** |
+| `Keep-Alive`, `Proxy-Connection`, `Upgrade` | Semantic/historical roles in HTTP/1.x | H1-style **forbidden** | H1-style **forbidden** |
+| `Transfer-Encoding` | Can use chunked | **Forbidden** | **Forbidden** |
+| `TE` | Used per H1 semantics, watch `Connection` | Allowed only in **requests** with value `trailers` | Corresponding `trailers` request exception |
+| `Content-Length` | Length and framing semantics per case | Can carry when appropriate; must match content bytes | Same |
+| `Content-Encoding` | Can describe gzip/br | Still representation metadata | Still representation metadata |
+| Connection control | Persistent/close, upgrade, H1 framing | Streams, frames, `GOAWAY`... | Streams and QUIC mechanisms, `GOAWAY`... |
 
-### 10.1. Ví dụ field block HTTP/2 hợp lệ
+### 10.1. Valid HTTP/2 Field Block Example
 
 ~~~text
 :method: GET
@@ -587,9 +587,9 @@ accept: application/json
 te: trailers
 ~~~
 
-Đây là **field block logic** do công cụ có thể hiển thị, không phải mã hóa byte thực của HTTP/2. `te: trailers` là **ngoại lệ** cho trường `TE` trong request H2; không có `connection: TE` ở đây.
+This is a **logical field block** as tools may display it, not raw HTTP/2 byte encoding. `te: trailers` is the **exception** for the `TE` field in H2 requests; there is no `connection: TE` here.
 
-### 10.2. Ví dụ không hợp lệ ở HTTP/2/3
+### 10.2. Invalid Example in HTTP/2/3
 
 ~~~text
 :method: GET
@@ -600,25 +600,25 @@ connection: keep-alive
 transfer-encoding: chunked
 ~~~
 
-Hai field `connection` và `transfer-encoding` bị cấm trong HTTP/2/3. Recipient/gateway không được nhận chúng như một cách tối ưu giữ kết nối hoặc chunking của HTTP/1.1. Đây là message malformed theo các quy tắc liên quan; không “fix” bằng cách đơn giản đọc chúng như trên HTTP/1.1.
+Both `connection` and `transfer-encoding` are forbidden in HTTP/2/3. Recipients/gateways must not accept them as an optimization for connection reuse or HTTP/1.1 chunking. This is a malformed message under the respective rules; never “fix” it by simply reading them as in HTTP/1.1.
 
-### 10.3. Gateway chuyển đổi phiên bản phải làm gì?
+### 10.3. What Must a Version-Translating Gateway Do?
 
-Ví dụ client ↔ edge dùng HTTP/2, edge ↔ origin dùng HTTP/1.1:
+Suppose client ↔ edge uses HTTP/2, and edge ↔ origin uses HTTP/1.1:
 
-1. Đọc pseudo-header H2 (`:method`, `:scheme`, `:authority`, `:path`), xác định target và tạo request-target/`Host` cho H1 đúng cú pháp.
-2. Chuyển các field mang ngữ nghĩa ứng dụng/biểu diễn khi phù hợp.
-3. Loại những field connection-specific không hợp lệ cho phiên bản đích.
-4. Chuyển body từ DATA frames sang framing H1 hợp lệ (hoặc ngược lại).
-5. Kiểm tra `Content-Length` nếu có và các điều kiện không có content.
-6. Xử lý trailer theo khả năng của hai phía, không nhập nhằng với header quyết định framing.
-7. Quản lý lifecycle riêng của kết nối H2 và H1, không suy `Connection: close` ở upstream tức phải đóng ngay kết nối client H2.
+1. Read H2 pseudo-headers (`:method`, `:scheme`, `:authority`, `:path`), determine target, and generate syntactically valid H1 request-target/`Host`.
+2. Relay fields carrying application/representation semantics when appropriate.
+3. Strip connection-specific fields invalid in the target version.
+4. Translate body from DATA frames to valid H1 framing (or vice versa).
+5. Check `Content-Length` if present and handle bodyless conditions.
+6. Handle trailers according to both peers' capabilities, without confusing them with framing-control headers.
+7. Manage separate lifecycles of H2 and H1 connections; never assume `Connection: close` upstream means immediately closing the H2 client connection.
 
-Đây là lý do một proxy chuyển đổi HTTP **phải hiểu giao thức**, không thể thực hiện bằng việc thay chuỗi `HTTP/1.1` thành `HTTP/2` và copy trường.
+This is why an HTTP-translating proxy **must understand the protocol**, rather than simply replacing the string `HTTP/1.1` with `HTTP/2` and copying fields.
 
-## 11. Sự cố bảo mật: xử lý header khác nhau giữa các tầng
+## 11. Security Incidents: Different Header Parsing Across Layers
 
-### 11.1. Request smuggling do parsing không nhất quán
+### 11.1. Request Smuggling from Inconsistent Parsing
 
 ~~~http
 POST /submit HTTP/1.1
@@ -632,53 +632,53 @@ hello
 
 ~~~
 
-Nếu edge proxy xác định kết thúc request theo chunked, nhưng origin dùng `Content-Length` khác, dữ liệu dư hoặc thiếu có thể được ghép vào request tiếp theo. Đây là mô hình tổng quát của **HTTP request smuggling**.
+If the edge proxy determines request end via chunked while the origin uses a different `Content-Length`, leftover or missing bytes can be spliced into the next request. This is the general model of **HTTP request smuggling**.
 
-Phòng vệ:
+Defenses:
 
-- Parser nghiêm ngặt ở mọi hop; từ chối framing mâu thuẫn.
-- Không forward cả hai cách framing.
-- Kiểm tra trùng/mâu thuẫn `Content-Length` và `Transfer-Encoding`.
-- Dechunk/đóng khung lại khi đổi hop; không giữ byte transfer coding cũ như content.
-- Kiểm thử sự nhất quán giữa CDN, ingress, gateway và origin khi nâng cấp.
+- Strict parsers at every hop; reject conflicting framing.
+- Never forward both framing indicators.
+- Check for duplicate/conflicting `Content-Length` and `Transfer-Encoding`.
+- Dechunk/reframe when changing hops; never pass old transfer-coding bytes as content.
+- Test consistency across CDN, ingress, gateway, and origin during upgrades.
 
-### 11.2. Abuse của Connection option để bỏ credentials
+### 11.2. Abusing Connection Options to Drop Credentials
 
 ~~~http
 Connection: Authorization
 Authorization: Bearer REDACTED_TOKEN
 ~~~
 
-Như đã phân tích, đây không phải cách hợp lệ để kiểm soát token. Nếu tầng A xác thực bằng `Authorization` rồi tầng B bỏ trường ấy trước khi forward nhưng tầng C lại tin một header nhận dạng khác, có thể sinh ra bất đồng kiểm soát truy cập.
+As analyzed, this is not a valid way to control tokens. If layer A authenticates using `Authorization` and layer B strips that field before forwarding while layer C trusts another identity header, access-control discrepancies can arise.
 
-**Giảm thiểu:** xác thực thông điệp theo một mô hình rõ; chỉ tin metadata danh tính do proxy được ủy quyền tạo trên kết nối bảo vệ; từ chối input bất thường; không để attacker tự kiểm soát quy tắc lọc credentials.
+**Mitigation:** authenticate messages under one clear model; trust identity metadata only when generated by an authorized proxy over a protected channel; reject abnormal input; never let attackers control credential-filtering rules.
 
-### 11.3. Host và Forwarded bị lợi dụng để đổi target
+### 11.3. Host and Forwarded Exploited to Alter Targets
 
-Nếu reverse proxy tạo URL tuyệt đối từ `Host` hoặc `X-Forwarded-Host` chưa xác thực, attacker có thể tác động `Location`, link reset password hoặc lựa chọn tenant. Cách giảm rủi ro:
+If a reverse proxy constructs absolute URLs from unvalidated `Host` or `X-Forwarded-Host`, attackers can manipulate `Location`, password-reset links, or tenant selection. Risk reduction:
 
-- Allowlist authority hợp lệ theo ứng dụng/tenant.
-- Proxy biên chuẩn hóa các forwarded fields từ nguồn tin cậy.
-- Cấu hình public base URL cho luồng nhạy cảm.
-- Kiểm tra host/scheme/port khi resolve redirect.
+- Allowlist valid authorities per app/tenant.
+- Edge proxies normalize forwarded fields from trusted sources.
+- Configure public base URLs for sensitive flows.
+- Validate host/scheme/port when resolving redirects.
 
-Đây là **trust boundary**, không phải chỉ đơn giản gắn nhãn `Host` là end-to-end rồi cho qua.
+This is a **trust boundary**, not merely labeling `Host` as end-to-end and letting it pass through.
 
-### 11.4. Header injection và giá trị trùng
+### 11.4. Header Injection and Duplicate Values
 
-Tên field HTTP **không phân biệt chữ hoa–thường**, nhưng cú pháp và khả năng gộp giá trị khác nhau:
+HTTP field names are **case-insensitive**, yet value syntax and combinability vary:
 
-- `Connection` là danh sách token; phải đọc mọi giá trị phù hợp.
-- `Set-Cookie` là ngoại lệ, không gộp thành một danh sách dấu phẩy.
-- `Host` trong HTTP/1.1 phải có đúng một dòng hợp lệ.
-- `Content-Length` trùng/mâu thuẫn cần xử lý theo quy tắc framing, không chỉ chọn đại dòng đầu/cuối.
-- `Authorization` và các field opaque không được bị chuẩn hóa giá trị tùy tiện.
+- `Connection` is a token list; all valid values must be read.
+- `Set-Cookie` is an exception; never fold into a comma-separated list.
+- `Host` in HTTP/1.1 must have exactly one valid line.
+- Duplicate/conflicting `Content-Length` must be handled under framing rules, not by arbitrarily picking first/last.
+- `Authorization` and opaque fields must not have values normalized arbitrarily.
 
-Sự khác nhau giữa parser của proxy và origin có thể gây lỗi cả về bảo mật lẫn tương thích. Với input không hợp lệ, ưu tiên **từ chối rõ ràng**, không sửa ngầm theo một thứ tự không được chuẩn hóa.
+Differences between proxy and origin parsers cause both security and compatibility bugs. For invalid inputs, prefer **explicit rejection** over silent fixes in non-standard order.
 
-## 12. Thực hành Java 11+: mô phỏng kế hoạch lọc field khi forward
+## 12. Java 11+ Practice: Simulating a Field-Filtering Plan When Forwarding
 
-Ví dụ sau minh họa cách một thành phần **đã có dữ liệu header được parse** có thể thu thập các tên được `Connection` liệt kê. Nó không kết nối mạng, không sửa byte HTTP và **không phải proxy hoàn chỉnh**.
+The example below illustrates how a component **already holding parsed header data** can collect names listed by `Connection`. It makes no network calls, modifies no HTTP bytes, and **is not a complete proxy**.
 
 ~~~java
 import java.net.http.HttpHeaders;
@@ -691,7 +691,7 @@ import java.util.Map;
 import java.util.Set;
 
 public class HeaderForwardingScopeDemo {
-    // Những tên field connection-specific cần xử lý riêng ở HTTP/1.1.
+    // Connection-specific field names requiring special handling in HTTP/1.1.
     private static final Set<String> HOP_NAMES = Set.of(
         "connection", "keep-alive", "proxy-connection",
         "te", "transfer-encoding", "upgrade"
@@ -700,7 +700,7 @@ public class HeaderForwardingScopeDemo {
     static Set<String> namesToProcess(HttpHeaders headers) {
         Set<String> names = new LinkedHashSet<>(HOP_NAMES);
 
-        // Chỉ dùng split(",") ở đây vì Connection là danh sách token.
+        // Using split(",") here only because Connection is a token list.
         for (String line : headers.allValues("Connection")) {
             Arrays.stream(line.split(","))
                 .map(String::trim)
@@ -740,24 +740,24 @@ public class HeaderForwardingScopeDemo {
 }
 ~~~
 
-Kết quả về mặt ý tưởng:
+Conceptual output:
 
-- `Connection` và `X-Hop-Trace` được đánh dấu phải **xử lý/loại ở hop boundary**.
-- `Accept`, `Content-Type` và `Cache-Control` **không** bị loại chỉ vì đi qua proxy.
-- Danh sách `HOP_NAMES` nhận diện những field cần xử lý theo quy tắc H1, nhưng **không đủ** để xác định cách tạo một HTTP request/response mới.
+- `Connection` and `X-Hop-Trace` are marked to be **processed/stripped at the hop boundary**.
+- `Accept`, `Content-Type`, and `Cache-Control` are **not** stripped merely for passing through a proxy.
+- `HOP_NAMES` identifies fields requiring H1-rule handling, yet **is insufficient** to decide how to build a complete new HTTP request/response.
 
-### 12.1. Giới hạn của ví dụ
+### 12.1. Limitations of the Example
 
-1. `HttpHeaders.of` chỉ dựng các giá trị ở mức API; nó **không xác nhận wire message hợp lệ**.
-2. Dùng `String.split(",")` chỉ để **minh họa ngữ pháp danh sách token của Connection**; parser production cần xác thực token, giá trị rỗng, giới hạn byte và các trường không hợp lệ.
-3. `namesToProcess` **không** được dùng để tự động loại `Host` hoặc `Authorization` nếu chúng bị attacker đưa vào `Connection`; message như vậy cần validation/rejection theo policy và chuẩn.
-4. Nó không thực hiện framing conversion: `Transfer-Encoding: chunked` cần dechunk/reframe, không chỉ xóa dòng header.
-5. Nó không xử lý `Set-Cookie`, trailer, forwarded fields, signature/integrity, authentication hoặc cache. Mỗi loại có quy tắc riêng.
-6. Trên HTTP/2/3, field `Connection` và các connection-specific fields kiểu H1 bị cấm; **không chạy mô hình lọc H1 như thể chúng là H2 fields hợp lệ**.
+1. `HttpHeaders.of` only constructs API-level values; it **does not validate wire messages**.
+2. Using `String.split(",")` only **illustrates `Connection`'s token-list grammar**; production parsers must validate tokens, empty values, byte limits, and invalid fields.
+3. `namesToProcess` must **never** be used to silently strip `Host` or `Authorization` if an attacker places them inside `Connection`; such messages require security validation/rejection per policy and standard.
+4. It performs no framing conversion: `Transfer-Encoding: chunked` requires dechunking/reframing, not just deleting the header line.
+5. It does not handle `Set-Cookie`, trailers, forwarded fields, signatures/integrity, authentication, or caching. Each has its own rules.
+6. Over HTTP/2/3, `Connection` and H1 connection-specific fields are forbidden; **never run an H1 filter model as though they were valid H2 fields**.
 
-### 12.2. Java HttpClient có tự quản lý kết nối
+### 12.2. Java HttpClient Manages Connections Automatically
 
-Một request Java hiện đại thường chỉ nêu dữ liệu ứng dụng:
+A modern Java request normally supplies only application data:
 
 ~~~java
 import java.net.URI;
@@ -770,44 +770,44 @@ HttpRequest req = HttpRequest.newBuilder(
     .build();
 ~~~
 
-JDK HTTP client quản lý framing, pooling và nhiều connection-specific headers theo hợp đồng API. Không nên tự thêm `Connection: keep-alive` hay `Transfer-Encoding: chunked` vào request thông thường để tối ưu hiệu năng; chúng có thể bị thư viện hạn chế và còn phụ thuộc phiên bản đã thương lượng.
+The JDK HTTP client manages framing, pooling, and many connection-specific headers per its API contract. Avoid manually adding `Connection: keep-alive` or `Transfer-Encoding: chunked` to ordinary requests to optimize performance; they may be restricted by the library and depend on the negotiated version.
 
-## 13. Quy trình debug qua nhiều hop
+## 13. Debugging Across Multiple Hops
 
-Một lỗi “header biến mất” chỉ có thể phân tích đúng sau khi xác định **header nào**, **hướng nào** và **hop nào**.
+A “missing header” bug can only be diagnosed properly after identifying **which header**, **which direction**, and **which hop**.
 
-### 13.1. Các bước điều tra
+### 13.1. Investigation Steps
 
-1. **Đánh dấu đường đi**: browser → CDN → gateway → origin; response đi ngược qua các tầng nào?
-2. **Ghi phiên bản mỗi hop**: HTTP/1.1, HTTP/2, HTTP/3; có downgrade/upgrade ở gateway không?
-3. **Xác định trường và ngữ nghĩa**: target/authority, authentication, representation, cache, connection, trailer.
-4. **Kiểm tra `Connection` chỉ trên H1**: mọi option và field được nêu đã được loại đúng trước khi forward chưa?
-5. **Kiểm tra framing**: `Content-Length`, `Transfer-Encoding`, chunked, body bytes; có tái đóng khung khi đổi phiên bản không?
-6. **Kiểm tra biến đổi**: proxy có giải nén, rewrite Location, cache, thay authority hoặc gắn forwarded fields không?
-7. **Kiểm tra trust**: `Authorization`, `Cookie`, `Forwarded`, `X-Forwarded-*` có đúng nguồn và phạm vi không?
-8. **Kiểm tra trạng thái/cache**: status code, `Vary`, `ETag`, `Cache-Control`, `Age`; có trả từ cache thay vì origin không?
-9. **Đối chiếu hai phía của từng hop**, không chỉ nhìn một bản access log. Che token/session ID trong bản ghi.
+1. **Map the path**: browser → CDN → gateway → origin; which layers does the response traverse in reverse?
+2. **Record each hop's version**: HTTP/1.1, HTTP/2, HTTP/3; is there a downgrade/upgrade at the gateway?
+3. **Identify the field and its semantics**: target/authority, authentication, representation, cache, connection, trailer.
+4. **Check `Connection` on H1 only**: were all options and named fields stripped properly before forwarding?
+5. **Check framing**: `Content-Length`, `Transfer-Encoding`, chunked, body bytes; was reframing performed across version translation?
+6. **Check transformations**: did a proxy decompress, rewrite Location, serve from cache, change authority, or attach forwarded fields?
+7. **Check trust**: do `Authorization`, `Cookie`, `Forwarded`, and `X-Forwarded-*` come from valid sources and scopes?
+8. **Check status/cache**: status code, `Vary`, `ETag`, `Cache-Control`, `Age`; was it served from cache instead of origin?
+9. **Compare both sides of each hop**, rather than looking at a single access log. Redact tokens/session IDs in records.
 
-### 13.2. Bảng triệu chứng
+### 13.2. Symptom Table
 
-| Triệu chứng | Điều cần kiểm tra | Cách hiểu thường đúng |
+| Symptom | What to Check | Usually Correct Explanation |
 |---|---|---|
-| `X-Hop-Trace` không xuất hiện ở origin | `Connection: X-Hop-Trace` từ client | Proxy làm đúng khi bỏ field chỉ dành cho hop |
-| `Accept-Encoding` biến mất ở origin | Proxy/content negotiation/recompression policy | Không mặc định field này là hop-by-hop; cần xác định vì sao bị đổi |
-| Client nhận byte chunk-size như text | `Transfer-Encoding` ở H1 và framing conversion | Proxy bỏ header nhưng không dechunk body |
-| H2 stream bị lỗi malformed message | `connection`, `keep-alive`, `transfer-encoding` | Field connection-specific H1 đã lọt vào H2 |
-| `Content-Length` không khớp body | Biến đổi/nén/dechunk ở proxy | Framing/metadata không được tái tạo |
-| Request nhận `400` ở edge | `Host` trùng, framing xung đột, Connection options không hợp lệ | Gateway từ chối input sai là hành vi mong đợi |
-| Token hợp lệ nhưng origin từ chối | `Authorization`, auth termination policy | Edge có thể đã xác thực hoặc bỏ token; cần thống nhất mô hình trust |
-| Client nhận dữ liệu của user khác | Shared cache, `Authorization`, `Cookie`, `Cache-Control` | Sai policy cache/authorization, không phải lỗi keep-alive |
-| `X-Forwarded-Host` chứa domain lạ | Trusted proxy chain, client-injected fields | Không được tin forwarded fields chưa được biên chuẩn hóa |
-| Response gzip lỗi JSON parser | `Content-Encoding` và body thực qua các hop | Proxy biến đổi body nhưng giữ metadata không phù hợp |
-| `Via` thay đổi giữa các lần gọi | Chuỗi intermediary/caching | Via là thông tin chuyển tiếp, không giống Connection |
-| HTTP/1.1 liên tục đóng socket | `Connection: close`, framing, idle timeout | Không đồng nghĩa user bị logout hoặc cookie hết hạn |
+| `X-Hop-Trace` missing at origin | `Connection: X-Hop-Trace` from client | Proxy behaved properly by stripping hop-only field |
+| `Accept-Encoding` disappeared before origin | Proxy/content negotiation/recompression policy | Never assume this field is hop-by-hop; determine why it was changed |
+| Client sees chunk-size bytes as text | `Transfer-Encoding` in H1 and framing conversion | Proxy stripped header without dechunking body |
+| H2 stream fails with malformed message | `connection`, `keep-alive`, `transfer-encoding` | H1 connection-specific field leaked into H2 |
+| `Content-Length` mismatches body | Proxy body transform/compression/dechunking | Framing/metadata was not regenerated |
+| Request gets `400` at edge | Duplicate `Host`, conflicting framing, invalid Connection options | Gateway rejecting malformed input is expected behavior |
+| Valid token yet origin rejects | `Authorization`, auth termination policy | Edge may have authenticated or stripped token; align trust model |
+| Client receives another user's data | Shared cache, `Authorization`, `Cookie`, `Cache-Control` | Cache/authorization policy bug, not a keep-alive issue |
+| `X-Forwarded-Host` has unexpected domain | Trusted proxy chain, client-injected fields | Never trust forwarded fields not normalized at the edge |
+| Gzip response fails JSON parser | `Content-Encoding` and actual bytes across hops | Proxy transformed body while leaving mismatched metadata |
+| `Via` changes between calls | Intermediary/caching chain | `Via` is forwarding info, not like `Connection` |
+| HTTP/1.1 keeps closing sockets | `Connection: close`, framing, idle timeouts | Does not mean user logged out or cookies expired |
 
-### 13.3. Ví dụ transcript qua hai hop
+### 13.3. Two-Hop Transcript Example
 
-**Hop A — request client gửi:**
+**Hop A — request sent by client:**
 
 ~~~http
 GET /data HTTP/1.1
@@ -819,7 +819,7 @@ Accept-Encoding: gzip
 
 ~~~
 
-**Hop B — proxy gửi origin:**
+**Hop B — proxy sending to origin:**
 
 ~~~http
 GET /data HTTP/1.1
@@ -830,11 +830,11 @@ Via: 1.1 edge-proxy
 
 ~~~
 
-Điểm đáng chú ý là `X-Hop-ID` bị loại, nhưng `Via` được thêm theo ngữ nghĩa riêng của intermediary. `Accept-Encoding` vẫn cần để origin có thể chọn biến thể gzip khi phù hợp. Nếu response từ origin được cache tại proxy, luồng request sau có thể không đến origin; vẫn phải đúng cache semantics.
+Notably, `X-Hop-ID` is stripped, while `Via` is added per intermediary semantics. `Accept-Encoding` remains needed so the origin can pick a gzip variant if appropriate. If the origin's response is cached at the proxy, later requests might not hit the origin; caching semantics must still hold.
 
-## 14. Bài tập thực hành có lời giải
+## 14. Practice Exercises with Solutions
 
-### Bài A — Field nào bị loại khi forward?
+### Exercise A — Which Field Is Removed When Forwarding?
 
 ~~~http
 GET /items HTTP/1.1
@@ -845,43 +845,43 @@ Accept: application/json
 
 ~~~
 
-**Hỏi:** Proxy forward sang origin có giữ `X-Local-Debug` không? `Accept` thì sao?
+**Question:** Does the proxy keep `X-Local-Debug` when forwarding to origin? What about `Accept`?
 
-**Lời giải:** Phải bỏ `Connection` và `X-Local-Debug`; `Accept` vẫn mang ngữ nghĩa client chấp nhận JSON nên không bị bỏ chỉ vì đi qua một hop.
+**Solution:** It must strip `Connection` and `X-Local-Debug`; `Accept` still carries the client's JSON preference so it is not stripped just for passing through a hop.
 
-### Bài B — Không phân biệt hoa–thường
+### Exercise B — Case Insensitivity
 
 ~~~http
 Connection: x-edge-flag
 X-Edge-Flag: 1
 ~~~
 
-**Hỏi:** Hai tên có khớp không?
+**Question:** Do the two names match?
 
-**Lời giải:** Có. HTTP field names và connection option token được so sánh không phân biệt chữ hoa–thường. Proxy phải xử lý `X-Edge-Flag` như field được Connection nêu.
+**Solution:** Yes. HTTP field names and connection option tokens are compared case-insensitively. The proxy must treat `X-Edge-Flag` as a field designated by Connection.
 
-### Bài C — Nhầm End-to-end với copy mọi byte
+### Exercise C — Confusing End-to-End with Copying Every Byte
 
-Proxy nhận response gzip, giải nén và gửi JSON thô nhưng giữ:
+A proxy receives a gzip response, decompresses it, and sends raw JSON while keeping:
 
 ~~~http
 Content-Encoding: gzip
 Content-Length: 70
 ~~~
 
-**Hỏi:** Cách làm này đúng không?
+**Question:** Is this implementation correct?
 
-**Lời giải:** Sai. `Content-Encoding` và độ dài content phải khớp byte mà client thực nhận. Proxy có thể cần sửa metadata/framing, validator và các điều kiện cache khi biến đổi; không được giữ nguyên các field khiến thông điệp mâu thuẫn.
+**Solution:** Wrong. `Content-Encoding` and content length must match the bytes the client actually receives. Proxies may need to update metadata/framing, validators, and cache conditions when transforming; never leave fields causing a contradictory message.
 
-### Bài D — Connection: close qua proxy
+### Exercise D — Connection: close Through a Proxy
 
-Client gửi request HTTP/1.1 với `Connection: close` tới proxy; proxy kết nối origin bằng một pool persistent.
+An HTTP/1.1 client sends `Connection: close` to a proxy; the proxy connects to the origin using a persistent pool.
 
-**Hỏi:** Có bắt buộc proxy cũng gửi `Connection: close` tới origin?
+**Question:** Must the proxy also send `Connection: close` to the origin?
 
-**Lời giải:** Không. `close` liên quan kết nối client–proxy. Proxy quản lý kết nối upstream độc lập và tạo connection options phù hợp cho hop của nó.
+**Solution:** No. `close` applies to the client–proxy connection. The proxy manages upstream connections independently and emits connection options suitable for its own hop.
 
-### Bài E — HTTP/2 nhận Connection
+### Exercise E — HTTP/2 Receiving Connection
 
 ~~~text
 :method: GET
@@ -891,11 +891,11 @@ Client gửi request HTTP/1.1 với `Connection: close` tới proxy; proxy kết
 connection: keep-alive
 ~~~
 
-**Hỏi:** Có hợp lệ không?
+**Question:** Is this valid?
 
-**Lời giải:** Không. HTTP/2 cấm `Connection` và connection-specific fields kiểu H1. Endpoint cần dùng cơ chế frame/stream riêng, không dùng `Connection: keep-alive`.
+**Solution:** No. HTTP/2 forbids `Connection` and H1-style connection-specific fields. Endpoints must use native frame/stream mechanisms, not `Connection: keep-alive`.
 
-### Bài F — Ngoại lệ TE ở HTTP/2
+### Exercise F — TE Exception in HTTP/2
 
 ~~~text
 :method: GET
@@ -905,27 +905,27 @@ connection: keep-alive
 te: trailers
 ~~~
 
-**Hỏi:** Có cần thêm `connection: TE` như HTTP/1.1 không?
+**Question:** Must `connection: TE` be added as in HTTP/1.1?
 
-**Lời giải:** Không. `TE: trailers` là ngoại lệ trong HTTP/2 request. `Connection` bị cấm; nếu thêm thì message không hợp lệ.
+**Solution:** No. `TE: trailers` is an exception in HTTP/2 requests. `Connection` is forbidden; adding it makes the message invalid.
 
-### Bài G — TE khác Accept-Encoding
+### Exercise G — TE Differs from Accept-Encoding
 
-Request có `TE: trailers` và `Accept-Encoding: gzip`.
+A request has `TE: trailers` and `Accept-Encoding: gzip`.
 
-**Hỏi:** Trường nào cho biết client có thể nhận content gzip?
+**Question:** Which field indicates the client can receive gzip content?
 
-**Lời giải:** `Accept-Encoding`. `TE` phục vụ transfer/trailer theo ngữ cảnh kết nối; không thay `Accept-Encoding`.
+**Solution:** `Accept-Encoding`. `TE` serves transfer/trailers in connection context; it does not replace `Accept-Encoding`.
 
-### Bài H — Chuyển chunked sang HTTP/2
+### Exercise H — Translating Chunked to HTTP/2
 
-Proxy nhận response H1 chunked, xóa `Transfer-Encoding` rồi gửi toàn bộ dòng `5`, `hello`, `0` vào một H2 DATA frame.
+A proxy receives an H1 chunked response, deletes `Transfer-Encoding`, and places the full lines `5`, `hello`, `0` into an H2 DATA frame.
 
-**Hỏi:** Điều này đúng không?
+**Question:** Is this right?
 
-**Lời giải:** Sai. Proxy phải dechunk và chỉ gửi **byte content** (trong ví dụ là `hello`) qua H2 DATA frames, tạo field block hợp lệ của H2. Chunk markers của H1 không phải application content.
+**Solution:** Wrong. The proxy must dechunk and send only **content bytes** (`hello` in this example) via H2 DATA frames, constructing a valid H2 field block. H1 chunk markers are not application content.
 
-### Bài I — Transfer-Encoding và Content-Length cùng có mặt
+### Exercise I — Transfer-Encoding and Content-Length Together
 
 ~~~http
 POST /submit HTTP/1.1
@@ -934,62 +934,62 @@ Transfer-Encoding: chunked
 Content-Length: 120
 ~~~
 
-**Hỏi:** Có được chọn đại Content-Length để không cần giải mã chunked không?
+**Question:** Can we arbitrarily pick Content-Length to avoid decoding chunked?
 
-**Lời giải:** Không. Sender không được tạo message có cả hai. Gateway nên từ chối input mâu thuẫn hoặc xử lý theo quy tắc framing rất nghiêm ngặt; không forward với hai cách hiểu khác nhau vì nguy cơ request smuggling.
+**Solution:** No. Senders must not create messages containing both. Gateways should reject conflicting input or enforce strict framing rules; never forward with two differing interpretations due to request smuggling risk.
 
-### Bài J — Via có phải Connection-specific?
+### Exercise J — Is Via Connection-Specific?
 
 ~~~http
 Via: 1.1 edge-proxy
 ~~~
 
-**Hỏi:** Vì thông tin được thêm bởi proxy, có phải xóa nó ở hop kế tiếp như `Connection` không?
+**Question:** Since this information was added by a proxy, must it be deleted at the next hop like `Connection`?
 
-**Lời giải:** Không. `Via` mang thông tin về chuỗi intermediary và có quy tắc riêng; nó không tự trở thành một field connection-specific chỉ vì proxy tạo ra.
+**Solution:** No. `Via` carries information about the intermediary chain and has its own rules; it does not become connection-specific just because a proxy generated it.
 
-### Bài K — Forwarded có tự đáng tin?
+### Exercise K — Is Forwarded Automatically Trustworthy?
 
-Client bên ngoài gửi:
+An external client sends:
 
 ~~~http
 X-Forwarded-Host: admin.example
 ~~~
 
-**Hỏi:** Backend có thể dùng ngay giá trị này để cấp quyền vào tenant admin không?
+**Question:** Can the backend immediately use this value to grant access to the admin tenant?
 
-**Lời giải:** Không. Field có thể bị client giả mạo. Chỉ tin những giá trị đã được proxy tin cậy chuẩn hóa, cùng kiểm tra authority/tenant và authentication/authorization độc lập.
+**Solution:** No. The field can be spoofed by the client. Only trust values normalized by a trusted proxy, paired with authority/tenant validation and independent authentication/authorization.
 
-### Bài L — Cache không forward request
+### Exercise L — Cache Does Not Forward Request
 
-CDN phục vụ một bản đã cache hợp lệ theo `Vary: Accept-Language` mà không gọi origin.
+A CDN serves a valid cached copy per `Vary: Accept-Language` without calling the origin.
 
-**Hỏi:** Có vi phạm việc `Accept-Language` có ngữ nghĩa end-to-end không?
+**Question:** Does this violate `Accept-Language` having end-to-end semantics?
 
-**Lời giải:** Không. Cache được phép trả một response hợp lệ theo HTTP Caching mà không chuyển tiếp request, miễn là đã xét đúng `Vary`, freshness, authorization và các điều kiện liên quan.
+**Solution:** No. A cache is permitted to return a valid response under HTTP Caching without forwarding the request, provided `Vary`, freshness, authorization, and related conditions are properly checked.
 
-### Bài M — Cookie và Set-Cookie
+### Exercise M — Cookie and Set-Cookie
 
-Response từ origin có hai dòng:
+An origin response contains two lines:
 
 ~~~http
 Set-Cookie: sid=REDACTED; Secure; HttpOnly
 Set-Cookie: theme=dark; Path=/
 ~~~
 
-**Hỏi:** Gateway có thể gộp thành một dòng bằng dấu phẩy để “tối ưu” không?
+**Question:** Can the gateway merge them into one line with a comma to “optimize”?
 
-**Lời giải:** Không. `Set-Cookie` có quy tắc cú pháp riêng; gộp comma-separated có thể làm hỏng cookie. Giữ riêng từng giá trị theo giao thức và API thư viện.
+**Solution:** No. `Set-Cookie` has special syntax rules; comma-separated merging can break cookies. Keep each value separate per protocol and library APIs.
 
-### Bài N — Authorization được proxy kiểm tra
+### Exercise N — Authorization Checked by Proxy
 
-Edge proxy xác thực Bearer token và không forward nguyên token tới origin, thay vào đó gửi danh tính trong một kênh upstream được kiểm soát.
+An edge proxy validates a Bearer token and does not forward the raw token to origin, instead passing identity over a controlled upstream channel.
 
-**Hỏi:** Điều này có tự vi phạm “end-to-end field” không?
+**Question:** Does this automatically violate “end-to-end field”?
 
-**Lời giải:** Không tự động. Proxy có thể được ủy quyền làm authentication service, nhưng phải có **hợp đồng tin cậy và bảo mật** giữa proxy–origin, không để client tự giả metadata danh tính. Nếu origin cần kiểm tra token trực tiếp, không được bỏ token mà không thay bằng cơ chế được thiết kế rõ ràng.
+**Solution:** Not automatically. A proxy can be delegated as an authentication service, provided there is a **trusted and secure contract** between proxy and origin preventing clients from spoofing identity metadata. If the origin needs to verify the token directly, do not drop the token without replacing it via a clearly designed mechanism.
 
-### Bài O — Đóng connection có xóa phiên đăng nhập?
+### Exercise O — Does Closing a Connection Clear Login Sessions?
 
 ~~~http
 HTTP/1.1 200 OK
@@ -999,51 +999,51 @@ Content-Length: 2
 OK
 ~~~
 
-**Hỏi:** Client có phải xóa cookie/session sau response?
+**Question:** Must the client delete cookies/sessions after this response?
 
-**Lời giải:** Không. `Connection: close` chỉ nói về lifetime kết nối H1 hiện tại. Cookie/session và quyền đăng nhập do cơ chế ứng dụng và các trường như `Set-Cookie` quản lý.
+**Solution:** No. `Connection: close` only governs the current H1 connection lifetime. Cookies/sessions and login state are managed by application mechanisms and fields such as `Set-Cookie`.
 
-## 15. Checklist và nguồn tham khảo
+## 15. Checklist and Reference Sources
 
-Khi phân biệt trường chuyển tiếp đầu cuối với trường theo từng kết nối, hãy nhớ **ba lớp trách nhiệm**:
+When distinguishing end-to-end forwarded fields from per-connection fields, remember **three layers of responsibility**:
 
 ~~~text
 1. MESSAGE SEMANTICS
    method, status, Accept, Content-Type, Authorization,
    Cookie, Cache-Control, ETag, Location...
-   => Giữ đúng ý nghĩa theo vai trò của intermediary.
+   => Preserve true meaning per the intermediary's role.
 
 2. HOP / CONNECTION CONTROL
    HTTP/1.1: Connection options, Keep-Alive, Upgrade,
    TE, Transfer-Encoding...
-   => Xử lý / loại ở hop boundary, tái tạo nếu cần.
+   => Process / strip at hop boundary, regenerate if needed.
 
 3. FRAMING / PROTOCOL CONVERSION
    Content-Length, chunked, HTTP/2 DATA frames, HTTP/3 streams
-   => Chuyển đổi byte và ranh giới đúng giao thức.
+   => Translate bytes and boundaries per protocol.
 ~~~
 
-Checklist ngắn:
+Short checklist:
 
-1. **Đúng phạm vi:** Trường này có ý nghĩa với tài nguyên/biểu diễn hay chỉ kết nối giữa hai HTTP peers?
-2. **Đúng phiên bản:** HTTP/1.1 có thể mang `Connection`; HTTP/2/3 cấm các trường connection-specific kiểu H1.
-3. **Đúng bước lọc:** Intermediary đã parse tất cả `Connection` và bỏ các field được nêu cùng chính `Connection` chưa?
-4. **Đúng byte:** Có dechunk/reframe khi chuyển hop và sửa metadata nếu biến đổi body không?
-5. **Đúng tin cậy:** `Authorization`, `Cookie`, `Forwarded`, `X-Forwarded-*` có được xử lý theo chính sách và nguồn đáng tin không?
-6. **Đúng cache:** `Cache-Control`, `Vary`, `Age`, `ETag` có được diễn giải thay vì chỉ sao chép/bỏ đi không?
-7. **Đúng thời điểm:** Đừng nhầm đóng kết nối với logout hay retry, và đừng nhầm redirect là proxy forwarding.
+1. **Right scope:** Does this field carry meaning for the resource/representation or only the connection between two HTTP peers?
+2. **Right version:** HTTP/1.1 can carry `Connection`; HTTP/2/3 forbid H1-style connection-specific fields.
+3. **Right filtering step:** Did the intermediary parse all `Connection` headers and strip listed fields plus `Connection` itself?
+4. **Right bytes:** Were chunked bodies dechunked/reframed across hops, and metadata updated if bodies were transformed?
+5. **Right trust:** Are `Authorization`, `Cookie`, `Forwarded`, and `X-Forwarded-*` handled per policy and trusted sources?
+6. **Right caching:** Are `Cache-Control`, `Vary`, `Age`, and `ETag` interpreted rather than blindly copied or dropped?
+7. **Right timing:** Do not confuse closing a connection with logout or retry, and do not confuse redirect with proxy forwarding.
 
-**Kết luận:** Thông tin end-to-end cần được giữ **ngữ nghĩa đúng** qua hệ thống HTTP, nhưng không nhất thiết được copy y nguyên qua mọi proxy. Thông tin connection-specific chỉ thuộc **kết nối hiện tại**, nên phải được xử lý tại ranh giới từng hop. Một gateway tốt không chỉ lọc tên field mà còn hiểu framing, phiên bản giao thức, cache và ranh giới bảo mật.
+**Conclusion:** End-to-end information must preserve **accurate semantics** across the HTTP system, yet need not be copied byte-for-byte through every proxy. Connection-specific information belongs solely to **the current connection**, so it must be handled at each hop boundary. A well-built gateway not only filters field names, but also understands framing, protocol versions, caching, and security boundaries.
 
-### Nguồn quy phạm và đọc thêm
+### Normative Sources and Further Reading
 
-- [RFC 9110 — HTTP Semantics, mục 7.6: Message Forwarding](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6): trách nhiệm của intermediary và việc chuyển tiếp message.
-- [RFC 9110 — mục 7.6.1: Connection](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1): connection options, loại các trường được nêu và giới hạn sử dụng.
-- [RFC 9110 — mục 6: Message Abstraction](https://www.rfc-editor.org/rfc/rfc9110.html#section-6): cấu trúc message, content và trailer fields.
-- [RFC 9110 — mục 8: Representation Data and Metadata](https://www.rfc-editor.org/rfc/rfc9110.html#section-8): `Content-Type`, `Content-Encoding` và validators.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Transfer-Encoding`, `Content-Length`, persistent connections và an toàn khi parse.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): connection-specific header restrictions, `TE: trailers`, field blocks, DATA frames và streams.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): QUIC streams, field sections và quy tắc về connection-specific fields.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, `Age`, validators và cách cache chọn response.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): cú pháp và mô hình thông tin do proxy chuyển tiếp.
-- [RFC 6455 — WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): ví dụ kết nối HTTP/1.1 sử dụng `Upgrade`.
+- [RFC 9110 — HTTP Semantics, Section 7.6: Message Forwarding](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6): intermediary responsibilities and message forwarding.
+- [RFC 9110 — Section 7.6.1: Connection](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1): connection options, stripping named fields, and usage limits.
+- [RFC 9110 — Section 6: Message Abstraction](https://www.rfc-editor.org/rfc/rfc9110.html#section-6): message structure, content, and trailer fields.
+- [RFC 9110 — Section 8: Representation Data and Metadata](https://www.rfc-editor.org/rfc/rfc9110.html#section-8): `Content-Type`, `Content-Encoding`, and validators.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Transfer-Encoding`, `Content-Length`, persistent connections, and parsing safety.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): connection-specific header restrictions, `TE: trailers`, field blocks, DATA frames, and streams.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): QUIC streams, field sections, and connection-specific field rules.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, `Age`, validators, and cache response selection.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): syntax and model for proxy-forwarded information.
+- [RFC 6455 — WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): example HTTP/1.1 connection using `Upgrade`.

@@ -1,121 +1,121 @@
-# Chuẩn bị phiên bản quay lui, bản sao lưu và phương án bảo vệ dữ liệu
+# Preparing Rollback Versions, Backups, and Data Protection Plans
 
-Một bản phát hành chỉ sẵn sàng khi đội triển khai biết cách phục hồi nếu phiên bản mới gây lỗi. Việc giữ lại image cũ hoặc chạy `kubectl rollout undo` có thể đưa mã ứng dụng về phiên bản trước, nhưng không tự khôi phục dữ liệu đã bị thay đổi, cấu hình đã bị ghi đè hay thông điệp đã được xử lý. Vì vậy, chuẩn bị rollback phải bao gồm cả phiên bản ứng dụng, cấu hình, schema dữ liệu, bản sao lưu và quy trình xác minh sau phục hồi.
+A release is only ready when the deployment team knows how to recover if the new version causes failures. Keeping an old image or running `kubectl rollout undo` can revert application code to the previous version, but it does not automatically restore altered data, overwritten configuration, or already-processed messages. Therefore, rollback preparation must cover the application version, configuration, data schemas, backups, and a post-recovery verification procedure.
 
-Bài học này thuộc chương **Chuẩn bị triển khai** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Nội dung tập trung vào cách xác định điều kiện quay lui, giữ lại các thành phần cần thiết của bản phát hành trước, thiết kế backup phù hợp với từng loại dữ liệu và thực hành khôi phục trên Kubernetes hoặc nền tảng cloud. Mục tiêu là để người vận hành có thể lựa chọn giữa rollback ứng dụng, khôi phục dữ liệu hoặc sửa tiến (roll forward) dựa trên bằng chứng.
+This lesson belongs to the **Deployment Preparation** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. It focuses on defining rollback conditions, retaining necessary components of the previous release, designing backups suited to each data type, and practicing recovery on Kubernetes or cloud platforms. The goal is for operators to choose between application rollback, data restore, or roll forward based on evidence.
 
-## 1. Phân biệt rollback, restore và roll forward
+## 1. Distinguishing Rollback, Restore, and Roll Forward
 
-Ba thao tác này giải quyết những tình huống khác nhau:
+These three actions address different scenarios:
 
-| Thao tác | Ý nghĩa | Ví dụ | Giới hạn cần nhớ |
+| Action | Meaning | Example | Limitation to Remember |
 | --- | --- | --- | --- |
-| **Rollback ứng dụng** | Đưa mã, image hoặc cấu hình triển khai về phiên bản đã biết là ổn định | Đưa Deployment từ `checkout-api:v42` về `checkout-api:v41` | Không tự đảo ngược các giao dịch hoặc migration đã chạy |
-| **Restore dữ liệu** | Khôi phục dữ liệu từ backup, snapshot hoặc bản ghi giao dịch tại một thời điểm | Phục hồi database về thời điểm trước khi migration làm hỏng dữ liệu | Có thể mất các giao dịch phát sinh sau điểm khôi phục; cần đánh giá tính nhất quán và thời gian dừng ghi |
-| **Roll forward** | Phát hành bản sửa mới để xử lý lỗi trong khi giữ dữ liệu hiện tại | Triển khai `v43` sửa lỗi đọc cột mới | Cần kiểm soát thay đổi và xác minh dữ liệu hiện tại vẫn hợp lệ |
+| **Application rollback** | Revert code, image, or deployment configuration to a known-stable version | Revert Deployment from `checkout-api:v42` back to `checkout-api:v41` | Does not automatically reverse executed transactions or migrations |
+| **Data restore** | Recover data from a backup, snapshot, or transaction log at a specific point in time | Restore database to before a migration corrupted data | May lose transactions occurring after the restore point; requires assessing consistency and write-pause duration |
+| **Roll forward** | Release a new fix to resolve the issue while keeping current data | Deploy `v43` fixing a bug reading a new column | Requires controlled change management and verifying current data remains valid |
 
-Không phải sự cố nào cũng nên restore database. Nếu lỗi chỉ nằm ở mã ứng dụng và schema vẫn tương thích, rollback ứng dụng thường ít ảnh hưởng hơn. Nếu dữ liệu đã bị ghi sai hoặc xóa, chỉ đổi image không khôi phục được dữ liệu. Nếu phiên bản cũ không đọc được schema mới, rollback mã có thể làm lỗi lan rộng; khi đó cần roll forward hoặc một kế hoạch phục hồi dữ liệu đã được kiểm chứng.
+Not every incident calls for a database restore. If the bug lies strictly in application code and the schema remains compatible, an application rollback usually has far less impact. If data was written incorrectly or deleted, swapping images alone will not restore the data. If the old version cannot read the new schema, rolling back code can widen the failure; in that case, you need a roll forward or a verified data recovery plan.
 
-Hãy trả lời ba câu hỏi trước khi chọn hành động: thành phần nào bị lỗi, dữ liệu nào đã thay đổi và phiên bản dự kiến quay lại có đọc/ghi an toàn với dữ liệu hiện tại hay không?
+Answer three questions before choosing an action: which component failed, what data changed, and can the target revert version safely read and write the current data?
 
-## 2. Đặt mục tiêu phục hồi: RTO và RPO
+## 2. Setting Recovery Objectives: RTO and RPO
 
-Kế hoạch backup cần bắt đầu từ mức tổn thất mà dịch vụ có thể chấp nhận, thay vì chọn một lịch sao lưu theo thói quen.
+Backup planning should start from the loss a service can tolerate, rather than picking a backup schedule out of habit.
 
-- **RTO (Recovery Time Objective)** là khoảng thời gian tối đa mục tiêu để khôi phục dịch vụ sau sự cố. RTO 30 phút nghĩa là quy trình phục hồi cần đưa dịch vụ về trạng thái hoạt động trong khoảng thời gian mục tiêu đó.
-- **RPO (Recovery Point Objective)** là lượng dữ liệu tối đa có thể chấp nhận mất, thường được biểu đạt bằng khoảng thời gian. RPO 5 phút nghĩa là điểm dữ liệu phục hồi không được cũ hơn quá 5 phút so với thời điểm sự cố, trong phạm vi giả định của kế hoạch.
+- **RTO (Recovery Time Objective)** is the target maximum duration to restore a service after an incident. A 30-minute RTO means the recovery workflow must bring the service back to operation within that target timeframe.
+- **RPO (Recovery Point Objective)** is the maximum acceptable data loss, typically expressed as a time interval. A 5-minute RPO means the recovery point must be no older than 5 minutes prior to the incident, within the assumptions of the plan.
 
-Ví dụ, một API tra cứu nội dung có thể chấp nhận RPO vài giờ, trong khi hệ thống ghi đơn hàng thường cần RPO rất thấp và quy trình khôi phục có đối soát giao dịch. Mục tiêu thực tế phải được thống nhất với chủ dịch vụ và yêu cầu nghiệp vụ; không có một giá trị RTO/RPO phù hợp cho mọi hệ thống.
+For example, a content lookup API might tolerate an RPO of several hours, whereas an order-recording system typically requires a very low RPO and a recovery workflow with transaction reconciliation. Realistic targets must be agreed upon with the service owner and business requirements; no single RTO/RPO fits every system.
 
-| Câu hỏi lập kế hoạch | Cần xác định | Ảnh hưởng đến thiết kế |
+| Planning Question | What Must Be Defined | Design Impact |
 | --- | --- | --- |
-| Dịch vụ phải hoạt động lại khi nào? | RTO theo mức độ nghiêm trọng | Chọn backup, replica, standby hoặc phương án phục hồi phù hợp |
-| Có thể mất bao nhiêu dữ liệu? | RPO và loại giao dịch được bảo vệ | Chọn tần suất backup, log shipping hoặc point-in-time recovery (PITR) |
-| Phải phục hồi những gì? | Database, object, file, volume, queue, cấu hình và secret | Xác định phạm vi backup và thứ tự khôi phục |
-| Ai quyết định và thực hiện? | Chủ dịch vụ, người trực, người phê duyệt thao tác dữ liệu | Ghi rõ trách nhiệm, quyền truy cập và kênh liên lạc |
-| Làm sao biết đã phục hồi đúng? | Kiểm tra kỹ thuật và nghiệp vụ | Định nghĩa truy vấn đối soát, smoke test và tiêu chí mở lại traffic |
+| When must the service operate again? | RTO by severity level | Choice of backups, replicas, standby, or recovery method |
+| How much data can be lost? | RPO and protected transaction types | Backup frequency, log shipping, or point-in-time recovery (PITR) |
+| What must be recovered? | Databases, objects, files, volumes, queues, configurations, and secrets | Defines backup scope and recovery ordering |
+| Who decides and executes? | Service owner, on-call, data-operation approver | Documents responsibilities, access rights, and comms channels |
+| How do we know recovery succeeded? | Technical and business checks | Defines reconciliation queries, smoke tests, and traffic reopening criteria |
 
-RTO và RPO là mục tiêu cần đo qua diễn tập. Thời gian tạo backup không phải thời gian phục hồi; một snapshot có thể được tạo nhanh nhưng việc dựng hạ tầng, nạp dữ liệu, chạy migration và kiểm tra nghiệp vụ có thể kéo dài hơn nhiều.
+RTO and RPO are objectives that must be measured through drills. Backup creation time is not recovery time; a snapshot may take moments to create, while provisioning infrastructure, loading data, running migrations, and validating business logic can take far longer.
 
-## 3. Giữ lại đầy đủ phiên bản có thể triển khai lại
+## 3. Retaining All Components Needed to Redeploy
 
-Muốn quay lại một release, đội vận hành cần tái tạo được tổ hợp đã chạy trước đó. Chỉ lưu tên tag như `latest` hoặc `stable` là chưa đủ vì tag có thể bị trỏ sang image khác.
+To revert to a previous release, the operations team must be able to reproduce the exact combination that ran previously. Saving only a tag name like `latest` or `stable` is insufficient because tags can be repointed to another image.
 
-Với mỗi release, nên lưu một bản ghi có thể truy vết gồm:
+For each release, retain a traceable record including:
 
-- Image hoặc artifact bất biến, ưu tiên định danh bằng digest thay vì chỉ dựa vào tag có thể thay đổi.
-- Manifest Kubernetes, Helm chart và giá trị cấu hình đã dùng; ghi nhận phiên bản chart và tham số triển khai.
-- Tham chiếu tới phiên bản ConfigMap, Secret hoặc secret manager đang áp dụng. Không đưa giá trị secret thô vào log hay hồ sơ release.
-- Phiên bản schema, migration đã chạy, feature flag và hợp đồng API có liên quan.
-- Phiên bản của thành phần phụ thuộc quan trọng như worker, job định kỳ, gateway hoặc consumer hàng đợi.
-- Thời điểm phát hành, commit/build ID, người thực hiện và kết quả kiểm tra sau phát hành.
+- Immutable image or artifact, preferably identified by digest rather than a mutable tag alone.
+- Kubernetes manifests, Helm charts, and configuration values used; record the chart version and deployment parameters.
+- References to the active ConfigMap, Secret, or secret manager version. Never put raw secret values into logs or release records.
+- Schema version, applied migrations, feature flags, and relevant API contracts.
+- Versions of critical supporting components such as workers, scheduled jobs, gateways, or queue consumers.
+- Release timestamp, commit/build ID, operator, and post-release check results.
 
-Ví dụ, một bản ghi release có thể trỏ tới `checkout-api@sha256:...`, Helm chart `checkout-4.8.2`, bộ cấu hình `checkout-config-41` và migration `2026_11_add_delivery_address`. Khi cần rollback, người vận hành biết chính xác image và cấu hình nào cần khôi phục, đồng thời biết schema hiện tại đã đi tới đâu.
+For example, a release record might point to `checkout-api@sha256:...`, Helm chart `checkout-4.8.2`, configuration bundle `checkout-config-41`, and migration `2026_11_add_delivery_address`. When rolling back, operators know the exact image and configuration to restore, as well as how far the current schema has progressed.
 
-Artifact cũ phải còn được lưu trong registry và có quyền truy cập khi xảy ra sự cố. Chính sách dọn image, chart hoặc cấu hình cần tính đến khoảng thời gian rollback được cho phép. Nên thử triển khai lại artifact đã lưu trên môi trường phục hồi để phát hiện sớm image bị xóa, secret hết hạn hoặc manifest không còn phù hợp với cluster hiện tại.
+Old artifacts must remain stored in the registry and accessible during an incident. Retention and cleanup policies for images, charts, and configurations must account for the permitted rollback window. Practice redeploying saved artifacts in a recovery environment to catch deleted images, expired secrets, or manifests no longer supported by the current cluster early.
 
-## 4. Thiết kế migration để bản cũ và bản mới cùng tồn tại an toàn
+## 4. Designing Migrations So Old and New Versions Coexist Safely
 
-Trong Rolling Update, Blue-Green và Canary, hai phiên bản ứng dụng có thể cùng chạy trong một khoảng thời gian. Chúng thường dùng chung database, cache hoặc message broker. Vì vậy, migration cần duy trì khả năng tương thích trong suốt cửa sổ phát hành và rollback.
+In Rolling Update, Blue-Green, and Canary deployments, two application versions may run simultaneously for a period. They commonly share the same database, cache, or message broker. Therefore, migrations must preserve compatibility throughout the release and rollback window.
 
-Một phương pháp phổ biến là **expand → migrate → contract**:
+A common approach is **expand → migrate → contract**:
 
-1. **Expand:** Thêm cấu trúc mới theo cách tương thích ngược. Ví dụ, thêm cột `delivery_address` nhưng vẫn giữ `shipping_address`.
-2. **Migrate:** Triển khai ứng dụng có thể đọc dữ liệu cũ và mới, ghi theo quy tắc chuyển tiếp đã thống nhất, sau đó backfill dữ liệu và kiểm tra tính nhất quán.
-3. **Contract:** Chỉ xóa cột hoặc API cũ sau khi không còn phiên bản hay consumer nào phụ thuộc vào chúng và cửa sổ rollback đã kết thúc. Thường nên thực hiện bước này trong một release riêng.
+1. **Expand:** Add new structures in a backward-compatible way. For example, add a `delivery_address` column while keeping `shipping_address`.
+2. **Migrate:** Deploy an application capable of reading both old and new data, writing according to an agreed transition rule, then backfill data and verify consistency.
+3. **Contract:** Drop old columns or APIs only after no versions or consumers depend on them and the rollback window has closed. Typically perform this in a separate release.
 
 ```text
 Schema A
   |
   v
-Schema A + B  <---- ứng dụng cũ vẫn hoạt động
+Schema A + B  <---- old application continues working
   |
   v
-Backfill và xác minh dữ liệu
+Backfill and verify data
   |
   v
-Ứng dụng mới chỉ còn dùng B
+New application uses only B
   |
   v
-Hết cửa sổ rollback, xác nhận không còn consumer cũ
+Rollback window closed, confirm no old consumers remain
   |
   v
-Schema B (loại bỏ A trong một thay đổi có kiểm soát)
+Schema B (remove A in a controlled change)
 ```
 
-Không mặc định rằng migration có lệnh `down` là có thể đảo ngược an toàn. Một lệnh `DROP COLUMN`, chuẩn hóa dữ liệu mất thông tin hoặc thay đổi định dạng không tương thích có thể không phục hồi được chỉ bằng migration ngược. Trước thay đổi phá hủy, cần có backup phù hợp, kiểm tra khả năng restore và xác định ai có quyền quyết định thực hiện.
+Never assume that a migration with a `down` script can be reversed safely. A `DROP COLUMN`, lossy data normalization, or incompatible format change may be impossible to undo via a reverse migration alone. Before destructive changes, ensure appropriate backups exist, verify restore capability, and establish who holds authority to proceed.
 
-Ngoài database quan hệ, hãy kiểm tra các hợp đồng dữ liệu khác:
+Beyond relational databases, verify other data contracts:
 
-- **Message queue:** Consumer cũ có đọc được message do producer mới phát ra không? Cần quản lý version schema, retry, dead-letter queue và khả năng xử lý lặp.
-- **Cache:** Thay đổi cache key hoặc cấu trúc value có làm phiên bản cũ đọc sai không? Có thể dùng namespace theo version hoặc chiến lược làm mới cache có kiểm soát.
-- **Object/file:** Thay đổi tên, đường dẫn hoặc định dạng file có giữ khả năng đọc của phiên bản trước không?
-- **API và event:** Consumer đang triển khai có tương thích với field mới, field bị bỏ hoặc enum mới không?
-- **Session và kết nối:** Phiên bản cũ có xử lý được session hoặc token được phiên bản mới tạo ra không?
+- **Message queues:** Can old consumers read messages emitted by new producers? Manage schema versions, retries, dead-letter queues, and idempotent handling.
+- **Caches:** Do changes to cache keys or value structures cause old versions to misread entries? Use versioned namespaces or a controlled cache refresh strategy.
+- **Objects/files:** Do changes to filenames, paths, or file formats preserve readability for the previous version?
+- **APIs and events:** Are deployed consumers compatible with added fields, removed fields, or new enum values?
+- **Sessions and connections:** Can the old version handle sessions or tokens issued by the new version?
 
-## 5. Chọn phương pháp backup theo loại dữ liệu
+## 5. Choosing Backup Methods by Data Type
 
-Không có một lệnh backup duy nhất bảo vệ mọi thành phần của hệ thống. Mỗi loại dữ liệu có đặc điểm nhất quán và cách phục hồi riêng.
+No single backup command protects every component of a system. Each data type has distinct consistency characteristics and recovery workflows.
 
-| Thành phần | Phương pháp thường dùng | Điểm cần xác minh |
+| Component | Common Method | What to Verify |
 | --- | --- | --- |
-| Database quan hệ | Backup native đầy đủ/kết hợp incremental, transaction log và PITR nếu hệ quản trị hỗ trợ | Có khôi phục được tới thời điểm cần thiết, giữ được ràng buộc và transaction không? |
-| Database NoSQL | Công cụ backup nhất quán theo cơ chế của hệ quản trị, snapshot hoặc export có kiểm soát | Có giữ được index, metadata, replica/shard và thứ tự ghi cần thiết không? |
-| Persistent Volume | Snapshot qua CSI hoặc công cụ backup có hỗ trợ volume | Snapshot có nhất quán với ứng dụng/database đang ghi không? Driver có hỗ trợ restore không? |
-| Object storage | Versioning, replication và backup độc lập theo yêu cầu | Có phục hồi được object bị ghi đè/xóa và metadata cần thiết không? |
-| File và cấu hình | Lưu phiên bản trong hệ thống quản lý cấu hình hoặc backup mã hóa | Có tái tạo được quyền truy cập và đúng phiên bản không? |
-| Queue/event log | Retention đủ dài, replication hoặc lưu trữ event theo yêu cầu | Có thể replay an toàn, tránh mất hoặc xử lý lặp message không? |
-| Kubernetes resources | Lưu manifest/chart trong version control; công cụ backup cluster khi cần | Có khôi phục được resource, CRD, quyền, tham chiếu và phụ thuộc không? |
+| Relational database | Native full/incremental backups, transaction logs, and PITR if supported by the DBMS | Can it restore to the exact target point while preserving constraints and transactions? |
+| NoSQL database | DBMS-native consistent backup tools, snapshots, or controlled exports | Does it preserve indexes, metadata, replicas/shards, and required write ordering? |
+| Persistent Volume | Snapshots via CSI or volume-aware backup tools | Is the snapshot consistent with active app/DB writes? Does the driver support restore? |
+| Object storage | Versioning, replication, and independent backups as required | Can overwritten/deleted objects and required metadata be recovered? |
+| Files and configs | Versioned in configuration management or encrypted backups | Can access permissions and exact versions be reproduced? |
+| Queues/event logs | Sufficient retention, replication, or event archiving as required | Can events be replayed safely without losing or duplicating processing? |
+| Kubernetes resources | Store manifests/charts in version control; cluster backup tools when needed | Can resources, CRDs, permissions, references, and dependencies be restored? |
 
-Với database, backup nhất quán cần tuân theo hướng dẫn của hệ quản trị. Sao chép file dữ liệu khi process đang ghi có thể tạo bản sao không hợp lệ nếu không dùng cơ chế snapshot/backup được hỗ trợ. Với hệ thống phân tán, cần xác định điểm nhất quán giữa database, object và queue; khôi phục từng thành phần về các thời điểm khác nhau có thể làm mất liên kết nghiệp vụ.
+For databases, consistent backups must follow DBMS vendor guidance. Copying data files while a process is actively writing can yield invalid copies unless supported snapshot/backup mechanisms are used. In distributed systems, establish consistency boundaries across databases, objects, and queues; restoring components to mismatched points in time can break business integrity.
 
-**Snapshot không mặc nhiên là backup độc lập.** Snapshot trên cùng storage hoặc cùng tài khoản cloud có thể bị ảnh hưởng bởi lỗi, xóa nhầm hoặc sự cố bảo mật của nguồn. Với dữ liệu quan trọng, cân nhắc bản sao độc lập ở tài khoản, vùng hoặc miền lỗi khác theo yêu cầu phục hồi và chi phí.
+**Snapshots are not automatically independent backups.** Snapshots on the same storage backend or cloud account can be lost to storage failures, accidental deletion, or security incidents affecting the source. For critical data, consider independent copies in separate accounts, regions, or fault domains based on recovery needs and cost.
 
-### Backup volume trên Kubernetes
+### Volume Backups on Kubernetes
 
-Kubernetes có thể sử dụng CSI `VolumeSnapshot` để yêu cầu snapshot một PersistentVolumeClaim khi storage driver hỗ trợ. Khả năng này phụ thuộc CSI driver, snapshot controller/CRD, loại volume và cấu hình của nền tảng. Không phải mọi cluster hoặc mọi storage class đều hỗ trợ cùng một hành vi.
+Kubernetes can use CSI `VolumeSnapshot` to request a snapshot of a PersistentVolumeClaim when supported by the storage driver. This capability depends on the CSI driver, snapshot controller/CRDs, volume type, and platform configuration. Not every cluster or storage class supports the same behavior.
 
-Ví dụ manifest dưới đây minh họa một snapshot. `volumeSnapshotClassName` phải được thay bằng class có thật trong cluster; PVC phải tồn tại trong cùng namespace với VolumeSnapshot:
+The manifest below illustrates a snapshot. `volumeSnapshotClassName` must be replaced with an actual class in the cluster, and the PVC must exist in the same namespace as the VolumeSnapshot:
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -129,81 +129,81 @@ spec:
     persistentVolumeClaimName: checkout-data
 ```
 
-Kiểm tra trạng thái yêu cầu và snapshot:
+Check the request and snapshot status:
 
 ```bash
 kubectl get volumesnapshot -n checkout
 kubectl describe volumesnapshot checkout-data-before-release -n checkout
 ```
 
-Trạng thái snapshot đã sẵn sàng chỉ cho biết thao tác snapshot được storage provider chấp nhận. Nó chưa chứng minh database có thể mở dữ liệu đó hoặc ứng dụng khôi phục đúng. Với database đang hoạt động, dùng cơ chế backup nhất quán của database hoặc phối hợp quiesce/freeze theo hướng dẫn của nhà cung cấp trước khi snapshot. Luôn kiểm tra quy trình tạo PVC mới từ snapshot và xác minh dữ liệu trong môi trường cô lập.
+A ready snapshot status only indicates that the storage provider accepted the snapshot operation. It does not prove the database can open that data or the application recovers cleanly. For active databases, use the database's consistent backup mechanism or coordinate quiesce/freeze per vendor documentation before snapshotting. Always test creating a new PVC from the snapshot and verify the data in an isolated environment.
 
-Các công cụ backup Kubernetes như Velero có thể sao lưu tài nguyên cluster và, tùy cấu hình/plugin/provider, cả persistent volume. Cần kiểm tra chính xác những resource, namespace, CRD, volume và secret nào được đưa vào backup. Backup manifest không thay thế backup native cho database; backup volume cũng không tự bảo đảm khôi phục được toàn bộ dịch vụ.
+Kubernetes backup tools like Velero can back up cluster resources and—depending on configuration, plugins, and provider—persistent volumes. Verify exactly which resources, namespaces, CRDs, volumes, and secrets are included in backups. Manifest backups do not replace native database backups; volume backups alone do not guarantee full service recovery.
 
-## 6. Bảo vệ backup khỏi mất mát và truy cập trái phép
+## 6. Protecting Backups Against Loss and Unauthorized Access
 
-Backup thường chứa dữ liệu nhạy cảm và quyền truy cập rộng. Nếu tài khoản vận hành production có thể xóa mọi bản backup, một lỗi cấu hình hoặc tài khoản bị chiếm quyền có thể làm mất cả dữ liệu gốc lẫn bản sao.
+Backups often hold sensitive data and broad access scope. If production operations accounts can delete every backup, a misconfiguration or compromised account could destroy both live data and its copies.
 
-Một chính sách bảo vệ nên xét các lớp sau:
+A protection policy should address these layers:
 
-- **Mã hóa:** Mã hóa khi truyền và khi lưu trữ; quản lý khóa riêng, giới hạn quyền giải mã và có quy trình xoay vòng khóa.
-- **Phân quyền tối thiểu:** Tài khoản ứng dụng không cần quyền xóa backup. Tách quyền tạo, đọc, khôi phục và xóa; ghi audit cho thao tác nhạy cảm.
-- **Bản sao bất biến:** Dùng object lock, immutable backup hoặc cơ chế chống xóa/ghi đè trong thời hạn được phê duyệt nếu nền tảng hỗ trợ.
-- **Tách miền lỗi:** Cân nhắc tài khoản, project, subscription hoặc region riêng để giảm ảnh hưởng từ sự cố ở môi trường nguồn.
-- **Retention:** Xác định thời gian giữ theo yêu cầu nghiệp vụ, pháp lý, chi phí và khả năng phục hồi; tự động dọn bản hết hạn theo chính sách.
-- **Bảo vệ thông tin xác thực:** Không ghi password, token hay secret vào log, tên file hoặc tài liệu vận hành. Đảm bảo khóa cần để giải mã backup cũng có phương án truy cập khẩn cấp được kiểm soát.
-- **Giám sát:** Cảnh báo backup thất bại, dung lượng bất thường, job quá hạn, thay đổi retention hoặc hành vi xóa hàng loạt.
+- **Encryption:** Encrypt in transit and at rest; manage keys separately, restrict decryption rights, and maintain a key rotation workflow.
+- **Least privilege:** Application accounts do not need backup-deletion rights. Separate create, read, restore, and delete permissions; audit sensitive actions.
+- **Immutable copies:** Use object lock, immutable backups, or write-once retention protections for approved periods where supported by the platform.
+- **Fault-domain isolation:** Consider separate accounts, projects, subscriptions, or regions to limit blast radius from source-environment incidents.
+- **Retention:** Define retention windows based on business, legal, cost, and recovery needs; automate expiration cleanup per policy.
+- **Credential protection:** Never write passwords, tokens, or secrets into logs, filenames, or runbooks. Ensure decryption keys also have a controlled emergency access procedure.
+- **Monitoring:** Alert on failed backups, abnormal sizes, overdue jobs, retention policy changes, or bulk deletions.
 
-Chính sách retention phải tính cả thời gian phát hiện lỗi tiềm ẩn. Nếu dữ liệu sai chỉ được phát hiện sau nhiều ngày, một bản backup gần nhất có thể đã chứa dữ liệu lỗi. Nhiều mốc phục hồi (ngắn hạn, dài hạn) và PITR có thể giúp chọn thời điểm trước khi lỗi bắt đầu, tùy khả năng nền tảng.
+Retention policies must account for latent defect detection time. If data corruption goes unnoticed for days, the most recent backup may already contain corrupted data. Multiple recovery tiers (short-term, long-term) and PITR help select a point prior to corruption, depending on platform capabilities.
 
-## 7. Kiểm thử restore: chứng minh backup dùng được
+## 7. Restore Testing: Proving Backups Actually Work
 
-Một job báo `Completed` chỉ chứng minh công cụ hoàn tất thao tác theo định nghĩa của nó. Đội vận hành cần khôi phục thử để xác minh bản backup có thể sử dụng, quyền truy cập còn hiệu lực và dữ liệu đáp ứng yêu cầu ứng dụng.
+A job reporting `Completed` only proves the tool finished its defined execution. Operators must run test restores to confirm backups are usable, access permissions remain valid, and data meets application expectations.
 
-Quy trình kiểm thử restore có thể gồm:
+A restore test workflow may include:
 
-1. Chọn một backup đại diện và ghi lại thời điểm, nguồn, phạm vi, phiên bản công cụ và mã định danh bản backup.
-2. Tạo môi trường cô lập, giới hạn kết nối tới production và cấp quyền theo nguyên tắc tối thiểu.
-3. Khôi phục database/volume/object theo đúng thứ tự phụ thuộc đã ghi trong runbook.
-4. Kiểm tra tính toàn vẹn: mở database, kiểm tra schema, index, constraint, số bản ghi và các truy vấn đối soát quan trọng.
-5. Khởi động phiên bản ứng dụng tương thích với dữ liệu vừa phục hồi; chạy smoke test cho các luồng đọc/ghi quan trọng.
-6. Đo thời gian từ lúc bắt đầu phục hồi tới khi dịch vụ sẵn sàng; so sánh điểm dữ liệu phục hồi với RPO.
-7. Ghi lại lỗi, thời gian, bước thủ công và cập nhật runbook để lần sau có thể lặp lại.
+1. Select a representative backup and record its timestamp, source, scope, tool version, and backup ID.
+2. Provision an isolated environment, restrict connections to production, and grant least-privilege permissions.
+3. Restore databases/volumes/objects in the exact dependency order documented in the runbook.
+4. Check integrity: open the database, verify schemas, indexes, constraints, row counts, and key reconciliation queries.
+5. Start an application version compatible with the restored data; run smoke tests across critical read/write flows.
+6. Measure elapsed time from restore start to service readiness; compare the restored data point against RPO.
+7. Log errors, timings, and manual steps, and update the runbook so the procedure is repeatable.
 
-Không kết nối môi trường restore thử nghiệm với hệ thống gửi email, thanh toán, webhook hoặc queue production nếu chưa có kiểm soát. Dữ liệu thật có thể kích hoạt tác dụng phụ ngoài ý muốn. Dùng endpoint giả lập, sandbox hoặc chặn outbound theo thiết kế thử nghiệm.
+Never connect a test-restore environment to production emailers, payment gateways, webhooks, or queues without controls. Live data can trigger unintended external side effects. Use mock endpoints, sandboxes, or outbound blocks designed into the test setup.
 
-Lịch diễn tập phụ thuộc mức độ quan trọng và tốc độ thay đổi hệ thống. Sau khi đổi database engine, storage class, encryption key, công cụ backup hoặc cấu trúc dữ liệu, cần kiểm tra lại đường restore liên quan. Một backup chưa từng được restore chỉ là giả định về khả năng phục hồi.
+Drill frequency depends on service criticality and rate of system change. After changing database engines, storage classes, encryption keys, backup tools, or data structures, re-test the affected restore paths. An untested backup is only an assumption of recoverability.
 
-## 8. Lập runbook rollback và phục hồi dữ liệu
+## 8. Building Rollback and Data Recovery Runbooks
 
-Runbook cần đủ rõ để người trực có thể thực hiện dưới áp lực sự cố. Mỗi thao tác phải chỉ ra điều kiện bắt đầu, người chịu trách nhiệm, lệnh/công cụ, tín hiệu xác minh và điểm dừng nếu kết quả không như mong đợi.
+A runbook must be clear enough for on-call staff to execute under incident stress. Every step must specify start preconditions, responsible owner, commands/tools, verification signals, and stop points if results deviate from expectations.
 
-### Trước khi phát hành
+### Before Release
 
-- Xác nhận release hiện tại và release trước đó có artifact bất biến, manifest và cấu hình tương ứng.
-- Kiểm tra trạng thái backup gần nhất, phạm vi dữ liệu, thời điểm, retention và kết quả restore gần đây.
-- Đọc kế hoạch migration; xác định thay đổi nào tương thích ngược, thay đổi nào phá hủy và khi nào được phép contract.
-- Kiểm tra quyền truy cập registry, secret manager, backup store và cluster trong tình huống khẩn cấp.
-- Ghi ngưỡng dừng phát hành, người ra quyết định, người thực hiện rollback và kênh thông báo nội bộ.
-- Chọn phương án phục hồi cho database, queue, object và volume; ước lượng RTO/RPO dự kiến.
+- Confirm current and previous releases have matching immutable artifacts, manifests, and configurations.
+- Check the latest backup's status, data scope, timestamp, retention, and recent restore test results.
+- Review the migration plan; identify which changes are backward-compatible, which are destructive, and when contraction is permitted.
+- Verify emergency access to the registry, secret manager, backup store, and cluster.
+- Document release stop thresholds, decision maker, rollback operator, and internal notification channels.
+- Select recovery methods for databases, queues, objects, and volumes; estimate expected RTO/RPO.
 
-### Khi phát hiện lỗi
+### When Failures Are Detected
 
-1. **Giới hạn ảnh hưởng:** Dừng tăng traffic/canary, tạm dừng rollout hoặc tắt feature flag có liên quan nếu việc đó an toàn.
-2. **Thu thập bằng chứng:** Ghi release ID, thời điểm, lỗi, metric, log, trace và các thay đổi dữ liệu đã xảy ra.
-3. **Đánh giá phạm vi:** Xác định lỗi nằm ở code, cấu hình, hạ tầng, schema hay dữ liệu; kiểm tra tác vụ nền và consumer.
-4. **Chọn hành động:** Rollback ứng dụng nếu phiên bản cũ tương thích; roll forward nếu dữ liệu/schema hiện tại không an toàn cho bản cũ; restore dữ liệu khi có hỏng/mất dữ liệu và đã xác định điểm phục hồi.
-5. **Kiểm soát ghi dữ liệu:** Nếu cần restore, xác định cách tạm dừng ghi, bảo toàn giao dịch mới và đối soát phần dữ liệu phát sinh sau điểm backup.
-6. **Xác minh:** Kiểm tra health, request thực, dữ liệu, queue, kết nối và các luồng nghiệp vụ trước khi mở lại traffic.
-7. **Ghi nhận:** Lưu quyết định, người phê duyệt, thời gian phục hồi, dữ liệu có thể mất và các việc cần làm sau sự cố.
+1. **Limit blast radius:** Halt traffic/canary increases, pause the rollout, or toggle relevant feature flags off if safe.
+2. **Preserve evidence:** Record release ID, timestamps, errors, metrics, logs, traces, and data changes that occurred.
+3. **Assess scope:** Determine whether the fault lies in code, configuration, infrastructure, schema, or data; check background tasks and consumers.
+4. **Choose action:** Roll back the application if the old version is compatible; roll forward if current data/schema is unsafe for the old version; restore data when corruption/loss occurred and a clean restore point is identified.
+5. **Control writes:** If restoring, decide how to pause writes, preserve new transactions, and reconcile data generated after the backup point.
+6. **Verify:** Check health, live requests, data, queues, connectivity, and business flows before reopening traffic.
+7. **Document:** Record the decision, approver, recovery duration, any potential data loss, and post-incident follow-ups.
 
-Restore database production là thao tác có ảnh hưởng lớn. Runbook phải chỉ rõ điều kiện phê duyệt và cách bảo toàn dữ liệu mới phát sinh. Không chạy lệnh restore chỉ vì một dashboard đỏ nếu chưa hiểu điểm khôi phục và hậu quả đối với giao dịch hợp lệ.
+Restoring a production database is a high-impact operation. The runbook must state approval criteria and how newly arrived valid data will be preserved. Never run a restore command solely because a dashboard turns red without understanding the restore point and consequences for valid transactions.
 
-## 9. Thực hành rollback và kiểm tra backup trên Kubernetes
+## 9. Hands-On Lab: Rollback and Backup Verification on Kubernetes
 
-**Bối cảnh:** `checkout-api` đang chạy release `v41`. Nhóm chuẩn bị phát hành `v42`, có thay đổi ứng dụng và thêm một cột database tương thích ngược. Môi trường thực hành có Deployment, Service, database và quy trình backup đã cấu hình.
+**Scenario:** `checkout-api` is running release `v41`. The team prepares to release `v42`, containing application changes and a backward-compatible database column addition. The lab environment includes a Deployment, Service, database, and configured backup workflow.
 
-### Phần A — Ghi nhận release hiện tại
+### Part A — Record the Current Release
 
 ```bash
 kubectl rollout history deployment/checkout-api -n checkout
@@ -211,19 +211,19 @@ kubectl get deployment checkout-api -n checkout -o yaml
 kubectl get pods -n checkout -l app=checkout-api
 ```
 
-Lưu lại image digest, manifest/chart, cấu hình tham chiếu và migration version của `v41`. Xác nhận artifact `v41` vẫn có thể tải từ registry và secret/configuration cần thiết còn khả dụng.
+Save the image digest, manifest/chart, referenced configuration, and migration version of `v41`. Confirm the `v41` artifact remains pullable from the registry and required secrets/configurations remain available.
 
-### Phần B — Tạo và kiểm tra điểm phục hồi
+### Part B — Create and Verify a Recovery Point
 
-1. Chạy backup database bằng công cụ native của hệ quản trị theo hướng dẫn môi trường.
-2. Nếu ứng dụng dùng PersistentVolume, tạo snapshot bằng CSI khi driver hỗ trợ và theo đúng quy trình đảm bảo nhất quán.
-3. Kiểm tra job backup, mã định danh, timestamp, phạm vi và vị trí lưu.
-4. Restore vào môi trường cô lập; kiểm tra schema, số bản ghi và truy vấn đọc/ghi mẫu.
-5. Ghi thời gian restore và điểm dữ liệu phục hồi để so sánh với RTO/RPO.
+1. Run a database backup using the DBMS's native tool according to environment guidance.
+2. If the application uses a PersistentVolume, create a CSI snapshot when supported by the driver and following consistency procedures.
+3. Verify the backup job, identifier, timestamp, scope, and storage location.
+4. Restore into an isolated environment; check schema, row counts, and sample read/write queries.
+5. Record restore duration and recovery point timestamp to compare against RTO/RPO.
 
-### Phần C — Phát hành và rollback ứng dụng
+### Part C — Release and Roll Back the Application
 
-Triển khai `v42` theo chiến lược đã chọn. Theo dõi rollout và kiểm tra các luồng đọc/ghi. Nếu bài thực hành phát hiện lỗi ứng dụng và xác nhận `v41` vẫn tương thích với schema hiện tại, có thể quay lại revision trước:
+Deploy `v42` using the chosen strategy. Monitor the rollout and test read/write flows. If the lab detects an application bug and confirms `v41` remains compatible with the current schema, revert to the previous revision:
 
 ```bash
 kubectl rollout undo deployment/checkout-api -n checkout
@@ -231,55 +231,55 @@ kubectl rollout status deployment/checkout-api -n checkout
 kubectl get pods -n checkout -l app=checkout-api
 ```
 
-Nếu cần chọn revision cụ thể, kiểm tra `kubectl rollout history` trước rồi mới dùng `--to-revision`. Không giả định revision số giống nhau giữa các môi trường.
+If targeting a specific revision, inspect `kubectl rollout history` first before using `--to-revision`. Never assume revision numbers match across environments.
 
-Sau rollback, kiểm tra image thực tế, request tới Service, log lỗi, độ trễ và thao tác tạo/đọc đơn. Xác minh database không bị thay đổi theo cách làm `v41` đọc sai.
+Post-rollback, verify the running image, Service requests, error logs, latency, and order create/read operations. Confirm the database was not altered in a way that causes `v41` to misread data.
 
-### Phần D — Diễn tập phục hồi dữ liệu
+### Part D — Data Recovery Drill
 
-Trong môi trường thử nghiệm, tạo một bản ghi kiểm tra rồi mô phỏng lỗi dữ liệu có kiểm soát. Thực hiện restore vào một database hoặc namespace cô lập, sau đó so sánh với dữ liệu mong đợi. Đo thời gian phục hồi, xác định các giao dịch sau điểm backup và ghi rõ chúng được giữ, phát lại hay phải đối soát thủ công.
+In a test environment, insert a test record and simulate controlled data corruption. Execute a restore into an isolated database or namespace, then compare against expected data. Measure recovery duration, identify transactions occurring after the backup point, and document whether they are retained, replayed, or manually reconciled.
 
-Không thử nghiệm xóa hoặc ghi đè dữ liệu production. Nếu môi trường không có backup database/CSI đã cấu hình, ghi nhận phần đó là chưa được kiểm chứng; không coi việc tạo một YAML VolumeSnapshot là bằng chứng đã có bản backup dùng được.
+Never test deleting or overwriting production data. If the environment lacks configured database/CSI backups, record that portion as unverified; never treat creating a `VolumeSnapshot` YAML file as proof of a usable backup.
 
-## 10. Bảng quyết định khi có sự cố
+## 10. Incident Decision Table
 
-| Tình huống quan sát | Hành động ưu tiên để đánh giá | Kiểm tra bắt buộc trước khi hoàn tất |
+| Observed Situation | Primary Action to Evaluate | Mandatory Checks Before Completing |
 | --- | --- | --- |
-| Code mới lỗi, schema vẫn tương thích ngược | Dừng rollout và rollback ứng dụng | Bản cũ Ready, request nghiệp vụ thành công, dữ liệu mới vẫn đọc được |
-| Cấu hình mới gây lỗi | Khôi phục phiên bản cấu hình đã lưu hoặc roll forward cấu hình sửa | Secret/config đúng version, không lộ thông tin nhạy cảm, ứng dụng nạp lại cấu hình |
-| Migration thêm cấu trúc tương thích ngược nhưng code mới lỗi | Có thể rollback code nếu kiểm tra tương thích đạt | Không xóa cấu trúc mới nếu chưa cần; xác minh ghi/đọc của cả hai phiên bản |
-| Migration xóa hoặc biến đổi dữ liệu không thể đảo ngược | Đánh giá roll forward hoặc restore có kiểm soát | Điểm phục hồi, giao dịch sau backup, RPO, đối soát và phê duyệt |
-| Backup job thất bại hoặc không có bản restore được | Dừng thay đổi phá hủy và xử lý rủi ro backup | Tạo backup hợp lệ, kiểm tra restore trước khi tiếp tục |
-| Queue có message không tương thích hoặc bị xử lý lặp | Dừng consumer/producer liên quan theo runbook; xử lý replay có kiểm soát | Schema message, dead-letter queue, idempotency và số lượng message |
+| New code buggy, schema remains backward-compatible | Halt rollout and roll back application | Old version Ready, business requests succeed, new data remains readable |
+| New configuration causes errors | Restore saved config version or roll forward fixed config | Secrets/config at right version, no sensitive leaks, app reloaded config |
+| Migration added backward-compatible structures, but new code failed | Code rollback feasible if compatibility tests pass | Avoid dropping new structures prematurely; verify reads/writes from both versions |
+| Migration deleted or irreversibly transformed data | Evaluate roll forward or controlled restore | Recovery point, post-backup transactions, RPO, reconciliation, and approval |
+| Backup job failed or no restorable backup exists | Halt destructive changes and address backup risk | Create valid backup and test restore before continuing |
+| Queue contains incompatible or duplicate-processed messages | Stop affected consumers/producers per runbook; run controlled replay | Message schemas, dead-letter queues, idempotency, and message counts |
 
-Không chọn restore chỉ vì nó có vẻ đưa hệ thống về “trạng thái cũ”. Nếu có giao dịch hợp lệ phát sinh sau thời điểm backup, restore có thể làm mất chúng. Đôi khi cách ít rủi ro hơn là giữ dữ liệu hiện tại và triển khai bản sửa tương thích.
+Never choose restore just because it seems to reset the system to an "old state." If valid transactions occurred after the backup timestamp, restoring can wipe them out. Often the lower-risk path is preserving current data and deploying a compatible fix.
 
-## 11. Mẫu hồ sơ backup và rollback cho một release
+## 11. Backup and Rollback Record Template for a Release
 
-| Hạng mục | Giá trị cần ghi |
+| Item | Value to Record |
 | --- | --- |
-| Dịch vụ / môi trường | Tên dịch vụ, cluster/project, namespace và môi trường |
-| Release hiện tại / trước đó | Build ID, image digest, chart/manifest và thời điểm phát hành |
-| Migration | Danh sách migration, trạng thái, tính tương thích và thay đổi phá hủy nếu có |
-| Backup dữ liệu | Mã backup/snapshot, loại dữ liệu, timestamp, phạm vi và vị trí lưu |
-| Mục tiêu phục hồi | RTO, RPO và người phê duyệt |
-| Restore gần nhất | Thời điểm diễn tập, thời gian hoàn thành, kiểm tra đã đạt/chưa đạt |
-| Điều kiện rollback | Metric/ngưỡng kích hoạt, phiên bản đích và người chịu trách nhiệm |
-| Điều kiện restore | Điểm phục hồi, cách dừng ghi, xử lý giao dịch mới và kế hoạch đối soát |
-| Kết quả sau phục hồi | Health, request nghiệp vụ, tính toàn vẹn dữ liệu, queue và thời điểm mở lại traffic |
+| Service / environment | Service name, cluster/project, namespace, and environment |
+| Current / previous release | Build ID, image digest, chart/manifest, and release timestamp |
+| Migrations | Migration list, status, compatibility, and any destructive changes |
+| Data backups | Backup/snapshot ID, data type, timestamp, scope, and storage location |
+| Recovery objectives | RTO, RPO, and approver |
+| Latest restore test | Drill timestamp, completion duration, passed/failed checks |
+| Rollback conditions | Trigger metrics/thresholds, target version, and accountable owner |
+| Restore conditions | Restore point, write-pause method, new transaction handling, and reconciliation plan |
+| Post-recovery results | Health, business requests, data integrity, queues, and traffic reopening timestamp |
 
-Hồ sơ này nên gắn với release hoặc change record để người trực tìm được ngay trong lúc xử lý sự cố. Không ghi giá trị secret hoặc thông tin xác thực vào hồ sơ.
+Attach this record to the release or change record so on-call responders can locate it immediately during an incident. Never record secret values or credentials in the record.
 
-## 12. Tiêu chí hoàn thành thực hành
+## 12. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Phân biệt rollback ứng dụng, restore dữ liệu và roll forward; giải thích được vì sao đổi image không hoàn tác dữ liệu.
-2. Nêu RTO/RPO phù hợp với kịch bản đã chọn và chỉ ra cách đo sau diễn tập.
-3. Truy xuất đúng artifact, manifest, cấu hình và migration của phiên bản trước.
-4. Chọn được phương pháp backup cho database, volume và dữ liệu liên quan; nêu rõ điều kiện hỗ trợ của nền tảng.
-5. Khôi phục thử trong môi trường cô lập và xác minh bằng kiểm tra kỹ thuật lẫn nghiệp vụ.
-6. Thực hiện rollback ứng dụng khi tương thích dữ liệu cho phép, hoặc giải thích vì sao cần roll forward/restore trong tình huống khác.
-7. Ghi lại kết quả, giới hạn đã kiểm chứng, RTO/RPO thực tế và bước runbook cần cải thiện.
+1. Distinguish application rollback, data restore, and roll forward; explain why swapping images does not undo data changes.
+2. State appropriate RTO/RPO for the chosen scenario and explain how to measure them during a drill.
+3. Retrieve the exact artifact, manifests, configuration, and migrations of the previous version.
+4. Select backup methods for databases, volumes, and related data; state platform support prerequisites.
+5. Run a test restore in an isolated environment and verify with both technical and business checks.
+6. Perform an application rollback when data compatibility permits, or explain why roll forward/restore is needed otherwise.
+7. Document results, verified limitations, actual RTO/RPO, and runbook steps requiring improvement.
 
-Một release có thể quay lui khi đội vận hành còn đủ artifact, cấu hình, quyền truy cập và dữ liệu tương thích để phục hồi. Khả năng đó chỉ được chứng minh sau khi quy trình rollback và restore đã được diễn tập, đo thời gian và xác minh kết quả nghiệp vụ.
+A release is truly rollback-capable when operations still possesses the artifacts, configurations, access permissions, and compatible data required to recover. That capability is only proven once rollback and restore procedures have been rehearsed, timed, and verified against business outcomes.

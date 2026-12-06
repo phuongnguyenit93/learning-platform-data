@@ -1,69 +1,69 @@
-# Kết hợp Terraform với Helm hoặc GitOps mà không tranh chấp quyền sở hữu
+# Combining Terraform with Helm or GitOps Without Ownership Conflicts
 
-Terraform, Helm và GitOps đều có thể tham gia triển khai Kubernetes, nhưng mỗi công cụ quản lý trạng thái theo một cách khác nhau. Terraform lưu trạng thái tài nguyên trong state; Helm theo dõi release và revision của chart; GitOps controller liên tục đối chiếu trạng thái cluster với cấu hình trong Git. Nếu nhiều công cụ cùng quản lý một Kubernetes object hoặc cùng một ứng dụng, chúng có thể ghi đè cấu hình, tạo drift liên tục hoặc xóa tài nguyên mà công cụ khác vẫn nghĩ là đang tồn tại.
+Terraform, Helm, and GitOps can all participate in Kubernetes deployments, yet each tool manages state differently. Terraform records resource state in its state file; Helm tracks chart releases and revisions; a GitOps controller continuously reconciles cluster state with configuration in Git. If multiple tools manage the same Kubernetes object or the same application, they can overwrite configurations, create continuous drift, or delete resources that another tool still expects to exist.
 
-Muốn phối hợp an toàn, nhóm cần xác định rõ ranh giới sở hữu. Terraform thường quản lý hạ tầng nền như cluster, network, node pool, IAM và các thành phần bootstrap. Helm có thể quản lý một release khi Terraform là chủ sở hữu lifecycle của release đó. Hoặc GitOps controller có thể quản lý chart và manifest của ứng dụng sau khi được bootstrap. Với mỗi object và mỗi release, chỉ nên có một cơ chế chịu trách nhiệm khai báo và cập nhật trạng thái mong muốn.
+To coordinate safely, the team must establish clear ownership boundaries. Terraform typically manages foundational infrastructure such as clusters, networking, node pools, IAM, and bootstrap components. Helm can manage a release when Terraform owns that release's lifecycle. Alternatively, a GitOps controller can manage application charts and manifests after being bootstrapped. For every object and every release, only one mechanism should be responsible for declaring and updating desired state.
 
-Bài này trình bày cách chọn mô hình Terraform kết hợp Helm hoặc GitOps, phân chia quyền sở hữu theo lớp, bootstrap controller, bàn giao cho GitOps, quản lý namespace và CRD, kiểm soát drift, xử lý nâng cấp và teardown. Ví dụ dùng Terraform Helm provider và Argo CD để minh họa; cùng nguyên tắc áp dụng cho Flux và các GitOps controller khác.
+This lesson explains how to choose a Terraform model combined with Helm or GitOps, divide ownership by layer, bootstrap controllers, hand off to GitOps, manage namespaces and CRDs, control drift, and handle upgrades and teardowns. Examples use the Terraform Helm provider and Argo CD for illustration; the same principles apply to Flux and other GitOps controllers.
 
-## 1. Hiểu ba cơ chế quản lý khác nhau
+## 1. Understanding the Three Different Management Mechanisms
 
-Terraform là công cụ quản lý hạ tầng theo trạng thái. Provider đọc cấu hình, so sánh với state và API của nền tảng để tạo plan. Terraform không tự liên tục reconcile cluster sau khi apply; một lần thay đổi ngoài Terraform có thể chỉ được phát hiện ở lần refresh/plan tiếp theo.
+Terraform is a stateful infrastructure management tool. Providers read configuration and compare it against state and platform APIs to generate a plan. Terraform does not continuously reconcile the cluster on its own after apply; an out-of-band change may only be detected on the next refresh/plan run.
 
-Helm là package manager cho Kubernetes. Một Helm release có tên, namespace, chart, values và revision. Helm lưu metadata release trong cluster và dùng metadata đó để nâng cấp hoặc rollback release. Khi Terraform dùng Helm provider, Terraform quản lý vòng đời release thông qua provider và lưu thông tin release trong Terraform state.
+Helm is a package manager for Kubernetes. A Helm release has a name, namespace, chart, values, and revision. Helm stores release metadata inside the cluster and uses that metadata to upgrade or roll back releases. When Terraform uses the Helm provider, Terraform manages the release lifecycle via the provider and stores release information in Terraform state.
 
-GitOps controller như Argo CD hoặc Flux liên tục đọc cấu hình từ Git/OCI source, so sánh với tài nguyên trong cluster và reconcile theo chính sách. Controller có thể tự sửa drift, tự đồng bộ thay đổi mới và prune tài nguyên không còn trong source nếu bật cấu hình tương ứng.
+A GitOps controller such as Argo CD or Flux continuously reads configuration from a Git/OCI source, compares it with resources in the cluster, and reconciles according to policy. The controller can self-heal drift, auto-sync new changes, and prune resources no longer present in the source if configured to do so.
 
-| Cơ chế | Nguồn trạng thái mong muốn | Cách theo dõi trạng thái |
+| Mechanism | Source of Desired State | How State Is Tracked |
 | --- | --- | --- |
-| Terraform | HCL và input variables | Terraform state, refresh và plan/apply |
-| Helm | Chart, values và release revision | Helm release metadata trong cluster |
-| GitOps | Git/OCI repository và controller policy | Sync/health status và reconciliation history |
+| Terraform | HCL and input variables | Terraform state, refresh, and plan/apply |
+| Helm | Chart, values, and release revision | Helm release metadata inside the cluster |
+| GitOps | Git/OCI repository and controller policy | Sync/health status and reconciliation history |
 
-Các cơ chế có thể cùng tồn tại trong một cluster, nhưng phải phân công phạm vi. Một cluster có thể do Terraform tạo, một số platform release do Terraform + Helm quản lý, còn ứng dụng nghiệp vụ do Argo CD quản lý.
+These mechanisms can coexist within one cluster, but their scopes must be partitioned. A cluster may be created by Terraform, certain platform releases managed by Terraform + Helm, and business applications managed by Argo CD.
 
-## 2. Quy tắc cốt lõi: một object, một chủ sở hữu
+## 2. Core Rule: One Object, One Owner
 
-Tranh chấp xảy ra khi hai công cụ cùng coi một Kubernetes object là tài nguyên do mình quản lý. Ví dụ:
+Contention occurs when two tools both treat a Kubernetes object as a resource under their management. Examples:
 
-- Terraform tạo Deployment trong namespace payments.
-- Argo CD cũng khai báo Deployment cùng tên và namespace từ Git.
-- Helm release do Terraform cài một chart, trong khi một Argo CD Application cũng cài chart đó.
-- Terraform quản lý ConfigMap mà chart hoặc GitOps controller cũng cập nhật.
-- Hai Terraform state độc lập cùng khai báo một resource address từ xa.
+- Terraform creates a Deployment in the `payments` namespace.
+- Argo CD also declares a Deployment with the same name and namespace from Git.
+- A Terraform Helm release installs a chart, while an Argo CD Application also installs that chart.
+- Terraform manages a ConfigMap that a chart or GitOps controller also updates.
+- Two independent Terraform states declare the same remote resource address.
 
-Khi đó, công cụ này có thể thay đổi object mà công cụ kia vẫn cho là trạng thái mong muốn. Terraform có thể báo diff hoặc ghi đè ở lần apply; GitOps có thể liên tục reconcile ngược lại; Helm upgrade có thể thay manifest do GitOps đang quản lý.
+When that happens, one tool can alter an object whose desired state the other tool still claims. Terraform may report diffs or overwrite on apply; GitOps may continuously reconcile it back; a Helm upgrade may replace manifests managed by GitOps.
 
-Hãy lập ownership inventory trước khi triển khai:
+Build an ownership inventory before deploying:
 
-| Phạm vi | Owner đề xuất | Công cụ còn lại |
+| Scope | Recommended Owner | Other Tools |
 | --- | --- | --- |
-| VPC, subnet, firewall, IAM, cluster và node pool | Terraform cloud provider | Không quản lý cùng resource |
-| Namespace platform hoặc ứng dụng | Chọn Terraform hoặc GitOps cho từng namespace | Chỉ tham chiếu, không khai báo lại |
-| GitOps controller và thành phần bootstrap | Terraform + Helm trong giai đoạn bootstrap | GitOps quản lý ứng dụng sau khi bàn giao |
-| Một platform chart độc lập | Terraform + Helm hoặc GitOps | Không dùng cả hai cho cùng release |
-| Ứng dụng nghiệp vụ | GitOps | Terraform chỉ quản lý hạ tầng phụ trợ ngoài object ứng dụng |
-| CRD và custom resources | Chỉ định owner theo từng nhóm API | Tránh hai nguồn cùng cập nhật cùng object |
+| VPC, subnets, firewalls, IAM, cluster, and node pools | Terraform cloud provider | Do not manage the same resources |
+| Platform or application namespaces | Pick Terraform or GitOps per namespace | Reference only; do not re-declare |
+| GitOps controller and bootstrap components | Terraform + Helm during bootstrap phase | GitOps manages applications after handoff |
+| An independent platform chart | Terraform + Helm or GitOps | Do not use both for the same release |
+| Business applications | GitOps | Terraform only manages supporting infrastructure outside app objects |
+| CRDs and custom resources | Assign owner per API group | Avoid two sources updating the same object |
 
-Ownership được xác định theo object cụ thể, không chỉ theo namespace hoặc tên ứng dụng. Nếu nhiều team dùng chung namespace, cần quy ước rõ ai quản lý từng Deployment, Service, Secret và ConfigMap.
+Ownership is defined per specific object, not merely per namespace or application name. If multiple teams share a namespace, establish clear conventions on who manages each Deployment, Service, Secret, and ConfigMap.
 
-## 3. Chọn mô hình phối hợp phù hợp
+## 3. Choosing the Right Coordination Model
 
-Có ba mô hình thường gặp:
+Three models are commonly used:
 
-| Mô hình | Terraform quản lý | Helm/GitOps quản lý | Phù hợp khi |
+| Model | Terraform Manages | Helm/GitOps Manages | Suitable When |
 | --- | --- | --- | --- |
-| Terraform + Helm | Cluster và các Helm release được khai báo trong HCL | Helm release được Terraform gọi | Số release ít, quy trình thay đổi tập trung ở Terraform |
-| Terraform bootstrap + GitOps | Cluster, node pool, IAM, GitOps controller và cấu hình bootstrap | GitOps quản lý platform app và workload | Muốn reconciliation liên tục và review ứng dụng qua Git |
-| Mô hình kết hợp có phân vùng | Hạ tầng nền và một số release platform riêng | GitOps quản lý workload được phân công | Nền tảng có nhiều nhóm và ranh giới ownership rõ |
+| Terraform + Helm | Cluster and Helm releases declared in HCL | Helm releases invoked by Terraform | Few releases, change workflow centralized in Terraform |
+| Terraform bootstrap + GitOps | Cluster, node pools, IAM, GitOps controller, and bootstrap config | GitOps manages platform apps and workloads | Continuous reconciliation and application reviews via Git are desired |
+| Partitioned hybrid model | Foundational infrastructure and specific platform releases | GitOps manages assigned workloads | Platform has multiple teams with clear ownership boundaries |
 
-Không chọn mô hình chỉ dựa trên công cụ quen thuộc. Hãy xem ai chịu trách nhiệm cập nhật chart, ai review manifest, ai xử lý drift, ai có quyền truy cập cluster và cách rollback được thực hiện.
+Do not choose a model based only on tool familiarity. Consider who is responsible for updating charts, who reviews manifests, who handles drift, who holds cluster access, and how rollbacks are executed.
 
-## 4. Mô hình Terraform quản lý Helm release
+## 4. Model: Terraform Managing Helm Releases
 
-Trong mô hình này, Terraform sử dụng Helm provider để cài và nâng cấp từng release. Terraform state ghi nhận release; thay đổi chart version hoặc values đi qua pull request Terraform.
+In this model, Terraform uses the Helm provider to install and upgrade each release. Terraform state records the release; chart version or values changes go through Terraform pull requests.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -89,9 +89,9 @@ resource "helm_release" "metrics_agent" {
   namespace  = "observability"
 
   create_namespace = true
-  atomic            = true
-  wait              = true
-  timeout           = 600
+  atomic           = true
+  wait             = true
+  timeout          = 600
 
   values = [
     yamlencode({
@@ -101,29 +101,29 @@ resource "helm_release" "metrics_agent" {
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc. Trong dự án thật, thay repository mẫu bằng registry đã được phê duyệt, pin chart version, pin Helm provider qua lock file và bảo vệ kubeconfig/credential. Values cần nằm trong repository và được review cùng thay đổi.
+This is a structural illustration. In a real project, replace the sample repository with an approved registry, pin the chart version, pin the Helm provider via the lock file, and protect kubeconfig/credentials. Values should live in version control and be reviewed alongside changes.
 
-Thuộc tính `create_namespace = true` giúp Helm tạo namespace khi cài release, nhưng không tạo một resource namespace riêng trong Terraform state. Nếu cần Terraform quản lý rõ vòng đời namespace, hãy khai báo resource `kubernetes_namespace_v1` riêng, tham chiếu tên namespace từ release và đặt `create_namespace = false`. Nếu namespace do GitOps sở hữu, để GitOps tạo và quản lý nó.
+The `create_namespace = true` attribute lets Helm create the namespace when installing the release, yet it does not create a separate namespace resource in Terraform state. If you need Terraform to explicitly manage the namespace lifecycle, declare a dedicated `kubernetes_namespace_v1` resource, reference the namespace name in the release, and set `create_namespace = false`. If GitOps owns the namespace, let GitOps create and manage it.
 
-Khi dùng mô hình này, không tạo Argo CD Application hoặc Flux HelmRelease để quản lý cùng chart release. Nếu GitOps cần quản lý ứng dụng, hãy chuyển owner theo một quy trình bàn giao có chủ đích.
+When using this model, do not create an Argo CD Application or Flux HelmRelease to manage the same chart release. If GitOps needs to manage the application, transfer ownership through an intentional handoff process.
 
-## 5. Khi nào nên để GitOps quản lý Helm chart?
+## 5. When Should GitOps Manage Helm Charts?
 
-GitOps phù hợp khi nhóm muốn thay đổi ứng dụng qua repository, có reconciliation liên tục và cần lịch sử đồng bộ độc lập với lần chạy Terraform.
+GitOps fits when teams want application changes flowing through a repository, continuous reconciliation, and a sync history independent of Terraform runs.
 
-Trong mô hình Argo CD:
+In the Argo CD model:
 
-- Terraform tạo cluster và các quyền cần thiết.
-- Terraform có thể cài Argo CD controller bằng một Helm release bootstrap.
-- Argo CD đọc repository cấu hình platform/application.
-- Argo CD tạo và quản lý chart hoặc manifest thuộc phạm vi được giao.
-- Team ứng dụng review pull request GitOps thay vì sửa trực tiếp cluster.
+- Terraform creates the cluster and required permissions.
+- Terraform can install the Argo CD controller via a bootstrap Helm release.
+- Argo CD reads the platform/application configuration repository.
+- Argo CD creates and manages charts or manifests within its assigned scope.
+- Application teams review GitOps pull requests rather than modifying the cluster directly.
 
-Với Flux, mô hình tương tự có thể dùng GitRepository, Kustomization và HelmRelease. Dù controller khác nhau, nguyên tắc ownership vẫn giống nhau: Terraform không tiếp tục khai báo những object mà controller đang reconcile.
+With Flux, a similar model uses GitRepository, Kustomization, and HelmRelease. Regardless of the controller, the ownership principle remains identical: Terraform stops declaring objects that the controller is reconciling.
 
-## 6. Tách Terraform root module theo vòng đời
+## 6. Splitting Terraform Root Modules by Lifecycle
 
-Một cách tổ chức hữu ích là tách hạ tầng nền và cấu hình trong cluster thành các root module hoặc pipeline riêng:
+A helpful organization separates foundational infrastructure and in-cluster configuration into distinct root modules or pipelines:
 
 ```text
 platform/
@@ -143,19 +143,19 @@ platform/
         platform/
 ```
 
-Ví dụ:
+For example:
 
-- infrastructure/cluster quản lý network, cluster, node group và IAM.
-- bootstrap/gitops-controller cài controller ban đầu và cấp thông tin kết nối.
-- gitops/clusters/production là repository hoặc thư mục mà controller theo dõi.
+- `infrastructure/cluster` manages networking, cluster, node groups, and IAM.
+- `bootstrap/gitops-controller` installs the initial controller and supplies connection details.
+- `gitops/clusters/production` is the repository or directory watched by the controller.
 
-Các root module có state riêng giúp phân định lifecycle và quyền. Không chia nhỏ chỉ để tạo thêm state; mỗi ranh giới cần có owner, dependency, backend, quyền truy cập và quy trình destroy rõ ràng.
+Root modules with separate states help clarify lifecycles and permissions. Do not split purely to create more states; every boundary needs clear owners, dependencies, backend, access controls, and destroy procedures.
 
-## 7. Bootstrap GitOps controller bằng Terraform
+## 7. Bootstrapping the GitOps Controller with Terraform
 
-Khi cluster chưa có controller, Terraform có thể tạo cluster trước rồi cài Argo CD hoặc Flux bằng Helm provider. Đây là bước bootstrap: Terraform tạo thành phần giúp GitOps bắt đầu hoạt động.
+When a cluster has no controller yet, Terraform can create the cluster first and then install Argo CD or Flux via the Helm provider. This is the bootstrap step: Terraform deploys the component that enables GitOps to begin operating.
 
-Ví dụ cài Argo CD:
+Example installing Argo CD:
 
 ```hcl
 resource "helm_release" "argocd" {
@@ -166,38 +166,38 @@ resource "helm_release" "argocd" {
   namespace  = "argocd"
 
   create_namespace = true
-  atomic            = true
-  wait              = true
-  timeout           = 900
+  atomic           = true
+  wait             = true
+  timeout          = 900
 }
 ```
 
-Terraform sở hữu Helm release argocd trong ví dụ này. Sau khi controller hoạt động, Argo CD có thể quản lý các Application và workload khác. Không tạo một Argo CD Application để cài lại chính release argocd nếu release bootstrap vẫn do Terraform sở hữu.
+Terraform owns the `argocd` Helm release in this example. Once the controller is active, Argo CD can manage other Applications and workloads. Do not create an Argo CD Application to reinstall the `argocd` release itself while the bootstrap release remains owned by Terraform.
 
-Với cluster mới, bảo đảm API server sẵn sàng và provider có thể xác thực trước khi Helm release chạy. depends_on có thể biểu đạt phụ thuộc tài nguyên Terraform, nhưng không thay thế readiness check của Kubernetes API hoặc kiểm tra controller đã healthy.
+For new clusters, ensure the API server is ready and the provider can authenticate before the Helm release runs. `depends_on` can express Terraform resource dependencies, but it does not replace Kubernetes API readiness checks or verifying the controller is healthy.
 
-## 8. Bàn giao quyền sở hữu từ Terraform sang GitOps
+## 8. Handing Off Ownership from Terraform to GitOps
 
-Một số tổ chức muốn ban đầu cài chart bằng Terraform, sau đó để GitOps quản lý. Handover phải có kế hoạch vì cả hai công cụ có thể cùng ghi tài nguyên trong giai đoạn chuyển tiếp.
+Some organizations want to install a chart initially with Terraform and later hand management over to GitOps. Handover must be planned because both tools could write to resources during the transition.
 
-Quy trình bàn giao an toàn:
+Safe handoff procedure:
 
-1. Xác định release và toàn bộ Kubernetes object do release tạo.
-2. Chuẩn bị manifest/Helm source trong GitOps repository với cấu hình tương đương.
-3. Tắt auto-sync hoặc prune tạm thời trong giai đoạn kiểm tra nếu cần.
-4. So sánh rendered manifest và object đang chạy.
-5. Chọn thời điểm chuyển owner và quy trình import/adopt phù hợp với controller.
-6. Ngừng Terraform quản lý release theo cách không uninstall tài nguyên ngoài ý muốn.
-7. Xác nhận GitOps nhận diện resource, sync/health ổn định và không tạo thay đổi không mong muốn.
-8. Cập nhật ownership inventory và tài liệu vận hành.
+1. Identify the release and all Kubernetes objects created by the release.
+2. Prepare equivalent manifests/Helm sources in the GitOps repository matching the current configuration.
+3. Temporarily disable auto-sync or prune during validation if necessary.
+4. Compare rendered manifests against currently running objects.
+5. Choose the ownership transition window and an import/adopt procedure suited to the controller.
+6. Remove Terraform's management of the release in a way that does not unintentionally uninstall resources.
+7. Confirm GitOps recognizes the resources, sync/health stabilize, and no unwanted changes are proposed.
+8. Update the ownership inventory and operational documentation.
 
-Không đơn giản xóa helm_release khỏi HCL rồi apply nếu thao tác đó khiến provider uninstall release. Cũng không để Terraform và GitOps cùng reconcile trong thời gian dài. Với Helm provider, cần xem xét lifecycle, state và cơ chế uninstall/retain của version provider đang dùng trước khi chọn cách chuyển giao.
+Do not simply delete `helm_release` from HCL and apply if doing so causes the provider to uninstall the release. Likewise, do not let Terraform and GitOps reconcile concurrently for prolonged periods. With the Helm provider, review lifecycle, state, and uninstall/retain behavior of your active provider version before choosing the transfer method.
 
-Nếu không có quy trình adopt được kiểm chứng cho loại resource hoặc controller, hãy lập kế hoạch migration riêng trong môi trường thử nghiệm trước khi chuyển production.
+If there is no proven adoption workflow for a resource type or controller, plan a dedicated migration in a test environment before transitioning production.
 
-## 9. Không để Terraform và GitOps cùng quản lý một Helm release
+## 9. Do Not Let Terraform and GitOps Manage the Same Helm Release
 
-Hai mô hình sau cần được xem là hai lựa chọn owner:
+The two patterns below should be treated as mutually exclusive owner choices:
 
 **Terraform owner**
 
@@ -229,26 +229,26 @@ spec:
     namespace: payments
 ```
 
-Đây là hai ví dụ lựa chọn. Nếu Argo CD Application quản lý chart payments, Terraform không nên đồng thời khai báo helm_release.payments. Nếu Terraform quản lý release, GitOps không nên quản lý cùng chart hoặc các object con của release đó.
+These are two alternative choices. If an Argo CD Application manages the `payments` chart, Terraform should not simultaneously declare `helm_release.payments`. If Terraform manages the release, GitOps should not manage the same chart or the child objects of that release.
 
-Trong ví dụ, `targetRevision: main` theo dõi đầu branch và có thể thay đổi khi có commit mới. Đây là lựa chọn hợp lý cho continuous delivery nếu branch được bảo vệ và mọi commit đi qua review. Khi cần tái hiện một lần phát hành chính xác, có thể dùng tag phát hành bất biến hoặc commit SHA đã được phê duyệt; ghi revision thực tế vào evidence của lần sync.
+In the example, `targetRevision: main` tracks the branch head and changes whenever new commits arrive. This is reasonable for continuous delivery if the branch is protected and every commit goes through review. When exact release reproducibility is required, use immutable release tags or approved commit SHAs; record the actual revision in sync evidence.
 
-## 10. Phân quyền namespace rõ ràng
+## 10. Clear Namespace Ownership
 
-Namespace là một Kubernetes object và cũng là ranh giới tổ chức thường dùng cho RBAC, quota và network policy. Hãy chọn owner:
+A Namespace is both a Kubernetes object and an organizational boundary commonly used for RBAC, quotas, and network policies. Pick an owner:
 
-- Terraform tạo namespace nền như argocd hoặc observability.
-- Hoặc GitOps tạo namespace của ứng dụng và quản lý toàn bộ policy đi kèm.
-- Nếu namespace do Terraform tạo, GitOps chỉ triển khai workload bên trong; không khai báo lại namespace cùng tên trong repository.
-- Nếu GitOps sở hữu namespace, Terraform chỉ tham chiếu tên/ID khi cần cấu hình hạ tầng liên quan.
+- Terraform creates foundational namespaces such as `argocd` or `observability`.
+- Or GitOps creates application namespaces and manages all accompanying policies.
+- If a namespace is created by Terraform, GitOps only deploys workloads inside it; do not re-declare the same namespace in the repository.
+- If GitOps owns the namespace, Terraform only references its name/ID when configuring related infrastructure.
 
-Không nên dùng create_namespace = true trong nhiều Helm release cùng trỏ vào một namespace nếu không rõ ai chịu trách nhiệm vòng đời namespace. Việc uninstall một release không nên làm mất namespace hoặc dữ liệu dùng chung.
+Avoid setting `create_namespace = true` across multiple Helm releases targeting the same namespace unless namespace lifecycle responsibility is clear. Uninstalling one release must not drop a shared namespace or shared data.
 
-## 11. Quản lý CRD và custom resources
+## 11. Managing CRDs and Custom Resources
 
-CRD định nghĩa một loại API mới; custom resource (CR) là object sử dụng API đó. Nhiều operator chart cài CRD và controller, sau đó các nhóm khác tạo CR để cấu hình operator.
+A CRD defines a new API type; a custom resource (CR) is an object using that API. Many operator charts install CRDs and a controller, after which teams create CRs to configure the operator.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -264,255 +264,255 @@ spec:
     kind: ExternalSecret
 ```
 
-Nếu Terraform/Helm cài operator và GitOps tạo CR, hãy xác định thứ tự:
+If Terraform/Helm installs the operator and GitOps creates CRs, establish ordering:
 
-1. CRD được cài và API server đăng ký API.
-2. Controller/operator được khởi chạy và healthy.
-3. GitOps mới sync custom resources.
+1. CRDs are installed and the API server registers the API.
+2. The controller/operator starts and becomes healthy.
+3. GitOps syncs custom resources afterward.
 
-Không để Terraform và GitOps cùng quản lý một CRD. Việc nâng cấp hoặc xóa CRD có thể ảnh hưởng tất cả custom resources thuộc loại đó. Trước khi xóa CRD, phải kiểm kê CR, backup dữ liệu cần thiết và hiểu hành vi cascade của Kubernetes.
+Do not let Terraform and GitOps co-manage a CRD. Upgrading or deleting a CRD can impact every custom resource of that kind. Before deleting a CRD, inventory CRs, back up necessary data, and understand Kubernetes cascade deletion behavior.
 
-Một số chart không tự nâng cấp CRD khi Helm upgrade. Đọc tài liệu chart và quy trình nâng cấp CRD; không giả định đổi chart version là CRD đã được cập nhật.
+Some charts do not automatically upgrade CRDs during a Helm upgrade. Read chart documentation and CRD upgrade procedures; do not assume bumping the chart version updates CRDs.
 
-## 12. Xử lý thứ tự phụ thuộc giữa Terraform và GitOps
+## 12. Handling Dependency Order Between Terraform and GitOps
 
-Terraform có thể bảo đảm thứ tự giữa các resource trong cùng graph bằng reference hoặc depends_on. Tuy nhiên, GitOps reconciliation là hoạt động bất đồng bộ sau khi apply kết thúc.
+Terraform can guarantee ordering among resources in the same graph via references or `depends_on`. However, GitOps reconciliation happens asynchronously after apply finishes.
 
-Ví dụ chuỗi:
+Example sequence:
 
 ```mermaid
 flowchart TD
-  A[Terraform tạo network và cluster] --> B[Kiểm tra Kubernetes API ready]
-  B --> C[Terraform cài GitOps controller]
-  C --> D[Kiểm tra controller healthy]
-  D --> E[Controller đọc Git repository]
-  E --> F[Sync CRD và platform operator]
-  F --> G[Sync ứng dụng phụ thuộc CRD]
-  G --> H[Health và sync verification]
+  A[Terraform creates network and cluster] --> B[Verify Kubernetes API ready]
+  B --> C[Terraform installs GitOps controller]
+  C --> D[Verify controller healthy]
+  D --> E[Controller reads Git repository]
+  E --> F[Sync CRDs and platform operators]
+  F --> G[Sync applications depending on CRDs]
+  G --> H[Health and sync verification]
 ```
 
-Không chỉ dựa vào thứ tự resource Terraform để kết luận ứng dụng đã sẵn sàng. Pipeline cần đợi trạng thái controller và workload theo health criteria rõ ràng.
+Do not rely solely on Terraform resource ordering to conclude an application is ready. The pipeline must wait for controller and workload status against explicit health criteria.
 
-Nếu một lần apply tạo cluster và controller ngay lập tức, provider có thể gặp lỗi khi API chưa sẵn sàng. Với môi trường lớn, tách thành các giai đoạn hoặc pipeline để có điểm kiểm tra rõ ràng.
+If a single apply creates both the cluster and the controller immediately, the provider may error if the API is not ready. For large environments, split into stages or pipelines to provide clear checkpoints.
 
-## 13. Tránh tranh chấp values và manifest
+## 13. Avoiding Contention over Values and Manifests
 
-Chart values có thể đặt replica count, image, resource requests, service type, ingress, annotation và nhiều thuộc tính khác. Nếu Terraform truyền values cho Helm release trong khi GitOps quản lý cùng chart, mỗi lần sync có thể thay giá trị theo nguồn khác.
+Chart values can configure replica counts, images, resource requests, service types, ingresses, annotations, and many other attributes. If Terraform passes values to a Helm release while GitOps manages the same chart, each sync can overwrite attributes from a different source.
 
-Với Helm owner là Terraform:
+When Terraform owns Helm:
 
-- Đặt values trong file version control.
-- Pin chart version.
-- Review diff values cùng HCL.
-- Không sửa trực tiếp release bằng lệnh Helm ngoài pipeline.
-- Ghi rõ các giá trị do môi trường cung cấp và cách bảo vệ secret.
+- Store values in version-controlled files.
+- Pin chart versions.
+- Review values diffs alongside HCL.
+- Do not modify releases directly with `helm` CLI commands outside the pipeline.
+- Explicitly document environment-supplied values and how secrets are protected.
 
-Với GitOps owner:
+When GitOps owns:
 
-- Lưu values trong repository GitOps.
-- Dùng commit hoặc tag có review.
-- Tránh thay trực tiếp bằng kubectl edit hoặc helm upgrade.
-- Dùng sealed/encrypted secret hoặc secret manager integration theo chuẩn tổ chức.
+- Store values in the GitOps repository.
+- Use reviewed commits or tags.
+- Avoid direct edits via `kubectl edit` or `helm upgrade`.
+- Use sealed/encrypted secrets or secret manager integrations per organizational standards.
 
-Không dùng hai file values ở hai hệ thống khác nhau để điều khiển cùng một release.
+Never use two values files across two different systems to drive the same release.
 
-## 14. Quản lý secret trong Helm và GitOps
+## 14. Managing Secrets in Helm and GitOps
 
-Helm values, Kubernetes Secret và Terraform state đều có thể chứa dữ liệu nhạy cảm. Thuộc tính sensitive trong Terraform chủ yếu che giá trị trong một số đầu ra; nó không tự xóa giá trị khỏi state.
+Helm values, Kubernetes Secrets, and Terraform state can all contain sensitive data. The `sensitive` attribute in Terraform primarily masks values in certain outputs; it does not remove values from state.
 
-Nguyên tắc:
+Principles:
 
-- Không commit plaintext secret vào HCL, values YAML hoặc GitOps repository.
-- Dùng secret manager và workload identity khi có thể.
-- Nếu cần mã hóa secret trong Git, dùng cơ chế được tổ chức phê duyệt và quản lý key riêng.
-- Hạn chế quyền đọc Terraform state và Helm release metadata.
-- Không in secret trong CI logs hoặc rendered manifest artifact.
-- Xác định rõ controller nào được phép đọc secret và namespace nào được phép dùng.
+- Do not commit plaintext secrets into HCL, YAML values, or GitOps repositories.
+- Use a secret manager and workload identity whenever possible.
+- If secrets must be encrypted in Git, use an organization-approved mechanism with separate key management.
+- Restrict read permissions on Terraform state and Helm release metadata.
+- Do not print secrets in CI logs or rendered manifest artifacts.
+- Explicitly define which controllers may read secrets and which namespaces may use them.
 
-Nếu Terraform tạo một Secret để GitOps đọc, Terraform là owner của Secret đó. Nếu External Secrets Operator tạo Secret từ secret manager, GitOps nên quản lý ExternalSecret/SecretStore và operator tạo Secret theo thiết kế. Không để Terraform đồng thời khai báo cùng Secret.
+If Terraform creates a Secret for GitOps to read, Terraform owns that Secret. If External Secrets Operator creates a Secret from a secret manager, GitOps should manage the ExternalSecret/SecretStore and the operator creates the Secret by design. Do not let Terraform simultaneously declare the same Secret.
 
-## 15. Quản lý RBAC và quyền controller
+## 15. Managing RBAC and Controller Permissions
 
-GitOps controller thường cần quyền đọc Git, đọc Kubernetes API và tạo/cập nhật object trong một hoặc nhiều namespace. Quyền cluster-admin toàn cluster làm tăng tác động nếu repository hoặc controller bị xâm phạm.
+GitOps controllers typically need permission to read Git, read the Kubernetes API, and create/update objects in one or more namespaces. Cluster-wide `cluster-admin` permissions expand blast radius if a repository or controller is compromised.
 
-Nên:
+Recommendations:
 
-- Tách controller theo trust boundary nếu cần.
-- Giới hạn destination namespace và cluster.
-- Dùng RBAC tối thiểu theo resource/API group.
-- Tách quyền sync production khỏi quyền phát triển.
-- Bảo vệ repository credentials và webhook secrets.
-- Ghi audit log cho thay đổi Application, source và sync operation.
-- Review quyền của Helm chart cài controller.
+- Isolate controllers by trust boundary if needed.
+- Restrict destination namespaces and clusters.
+- Use least-privilege RBAC per resource/API group.
+- Separate production sync permissions from development permissions.
+- Protect repository credentials and webhook secrets.
+- Audit log changes to Applications, sources, and sync operations.
+- Review RBAC permissions generated by the controller's Helm chart.
 
-Terraform quản lý IAM hoặc cloud identity dùng để kết nối cluster; GitOps controller sử dụng service account/RBAC trong cluster. Đây là hai lớp quyền khác nhau, cần được ghi nhận riêng.
+Terraform manages IAM or cloud identities used to connect to the cluster; the GitOps controller uses an in-cluster service account/RBAC. These are two distinct permission layers and should be tracked separately.
 
-## 16. Kiểm soát drift theo owner
+## 16. Controlling Drift by Owner
 
-Drift cần được xử lý theo hệ thống đang sở hữu object:
+Drift should be resolved in the system that owns the object:
 
-| Object owner | Nơi phát hiện drift | Cách xử lý |
+| Object Owner | Where Drift Is Detected | How to Handle |
 | --- | --- | --- |
-| Terraform | Terraform refresh/plan | Review diff và apply HCL đã duyệt |
-| Terraform + Helm provider | Terraform plan và Helm release state | Cập nhật chart/values qua HCL |
-| Argo CD | Application sync status và diff | Sửa Git source hoặc xử lý thay đổi ngoài ý muốn |
-| Flux | Kustomization/HelmRelease status | Sửa Git source và để controller reconcile |
+| Terraform | Terraform refresh/plan | Review diff and apply approved HCL |
+| Terraform + Helm provider | Terraform plan and Helm release state | Update chart/values through HCL |
+| Argo CD | Application sync status and diff | Fix Git source or address unintended manual change |
+| Flux | Kustomization/HelmRelease status | Fix Git source and let controller reconcile |
 
-Nếu GitOps tự sửa object do người vận hành thay trực tiếp, đó là hành vi reconciliation theo thiết kế. Nếu Terraform cũng theo dõi cùng object, hai hệ thống có thể tạo vòng lặp. Cách xử lý là sửa ownership boundary, không chỉ thêm ignore_changes để che diff.
+If GitOps automatically fixes an object manually altered by an operator, that is reconciliation working as designed. If Terraform also tracks the same object, the two systems can create a loop. The fix is correcting ownership boundaries, not merely adding `ignore_changes` to hide diffs.
 
-## 17. Không dùng ignore_changes để che xung đột ownership
+## 17. Do Not Use `ignore_changes` to Mask Ownership Conflicts
 
-Terraform lifecycle.ignore_changes có thể hữu ích khi một thuộc tính được một hệ thống bên ngoài quản lý có chủ đích và ranh giới đó được tài liệu hóa. Tuy nhiên, dùng nó để bỏ qua hàng loạt thuộc tính mà GitOps đang thay đổi có thể che drift và làm reviewer mất khả năng biết Terraform còn quản lý gì.
+Terraform's `lifecycle.ignore_changes` can be useful when an attribute is intentionally managed by an external system and that boundary is documented. However, using it broadly to ignore attributes modified by GitOps hides drift and prevents reviewers from knowing what Terraform still manages.
 
-Trước khi thêm ignore rule, trả lời:
+Before adding an ignore rule, answer:
 
-- Thuộc tính nào Terraform thực sự sở hữu?
-- Hệ thống nào được phép thay đổi thuộc tính bị bỏ qua?
-- Ai review thay đổi đó?
-- Làm sao phát hiện giá trị vượt policy?
-- Có thể chuyển hẳn object sang một owner duy nhất không?
+- Which attributes does Terraform genuinely own?
+- Which system is allowed to modify the ignored attribute?
+- Who reviews that change?
+- How are out-of-policy values detected?
+- Can the entire object simply move to a single owner?
 
-Nếu hai công cụ cùng quản lý cùng object, hãy giải quyết ownership trước. Ignore rule không chuyển ownership trong state hoặc controller.
+If two tools co-manage the same object, resolve ownership first. An ignore rule does not transfer ownership in state or in the controller.
 
-## 18. Nâng cấp chart và controller có kiểm soát
+## 18. Controlled Upgrades of Charts and Controllers
 
-Nâng cấp Helm chart có thể thay đổi Deployment, Service, RBAC, CRD, webhook hoặc default values. Quy trình nên gồm:
+Upgrading a Helm chart can alter Deployments, Services, RBAC, CRDs, webhooks, or default values. The workflow should include:
 
-1. Đọc release notes và migration guide.
-2. Kiểm tra thay đổi chart version và dependency chart.
-3. So sánh values mặc định và values override.
-4. Xác định CRD có thay đổi hay không.
-5. Kiểm tra compatibility với Kubernetes version.
-6. Chạy test trong cluster thử nghiệm.
-7. Review rendered manifest và policy result.
-8. Rollout theo môi trường hoặc nhóm nhỏ.
-9. Kiểm tra health, sync status và logs.
-10. Ghi lại chart version, commit và kết quả.
+1. Read release notes and migration guides.
+2. Check chart version changes and chart dependencies.
+3. Compare default values and values overrides.
+4. Determine whether CRDs change.
+5. Verify compatibility with the Kubernetes version.
+6. Test in a staging/test cluster.
+7. Review rendered manifests and policy checks.
+8. Roll out by environment or small batch.
+9. Verify health, sync status, and logs.
+10. Record chart version, commit, and outcome.
 
-Nếu Terraform sở hữu release, nâng cấp qua HCL/plan/apply. Nếu GitOps sở hữu, cập nhật chart version trong repository GitOps. Không cập nhật cùng chart ở cả hai nơi.
+If Terraform owns the release, upgrade via HCL/plan/apply. If GitOps owns it, update the chart version in the GitOps repository. Never update the same chart in both places.
 
-## 19. Xử lý rollback
+## 19. Handling Rollbacks
 
-Rollback phụ thuộc owner:
+Rollbacks depend on the owner:
 
-- Terraform + Helm: có thể rollback qua Terraform bằng cách đưa chart version/values về bản đã được duyệt, hoặc dùng Helm rollback chỉ khi quy trình state và Terraform được đồng bộ sau đó.
-- Argo CD/Flux: revert commit Git hoặc pin về revision/chart version trước đó để controller reconcile.
-- Cluster infrastructure: rollback theo provider resource và state, đánh giá tác động tới node, network và workload.
+- Terraform + Helm: roll back via Terraform by reverting the chart version/values to an approved version, or use `helm rollback` only if state and Terraform are synchronized afterward.
+- Argo CD/Flux: revert the Git commit or pin back to the prior revision/chart version so the controller reconciles.
+- Cluster infrastructure: roll back per provider resource and state, evaluating impact on nodes, networking, and workloads.
 
-Không dùng helm rollback thủ công cho release do Terraform quản lý mà không có quy trình đồng bộ state. Không sửa trực tiếp resource do GitOps quản lý rồi kỳ vọng thay đổi tồn tại sau lần reconcile tiếp theo.
+Do not run manual `helm rollback` on a Terraform-managed release without a state synchronization procedure. Do not manually edit a GitOps-managed resource expecting the edit to survive the next reconciliation.
 
-Rollback không phải lúc nào cũng khôi phục được dữ liệu. Database migration, persistent volume và CRD schema cần kế hoạch backup/restore riêng.
+Rollbacks do not always restore data. Database migrations, persistent volumes, and CRD schemas require separate backup/restore plans.
 
-## 20. Teardown theo thứ tự ngược của dependency
+## 20. Teardown in Reverse Dependency Order
 
-Destroy cluster khi GitOps controller vẫn quản lý workload có thể làm pipeline mất khả năng dọn dẹp hoặc tạo trạng thái không rõ ràng. Trước khi xóa:
+Destroying a cluster while a GitOps controller still manages workloads can prevent the pipeline from cleaning up or create ambiguous states. Before deleting:
 
-1. Dừng thay đổi mới và xác định phạm vi teardown.
-2. Dọn workload do GitOps quản lý hoặc suspend reconciliation theo quy trình.
-3. Xác nhận persistent data và backup đã được xử lý.
-4. Gỡ platform operator và custom resources theo thứ tự phụ thuộc.
-5. Gỡ GitOps controller nếu không còn workload cần quản lý.
-6. Gỡ bootstrap Helm release theo owner.
-7. Sau cùng mới destroy cluster, node pool và network nếu được phê duyệt.
+1. Freeze new changes and define teardown scope.
+2. Clean up GitOps-managed workloads or suspend reconciliation per procedure.
+3. Verify persistent data and backups have been handled.
+4. Remove platform operators and custom resources in dependency order.
+5. Remove the GitOps controller once no workloads need management.
+6. Remove bootstrap Helm releases per owner.
+7. Lastly, destroy the cluster, node pools, and networking if approved.
 
-Đặc biệt cẩn trọng với CRD: xóa CRD có thể làm mất tất cả custom resource cùng loại. Không giả định uninstall Helm chart luôn giữ hoặc luôn xóa CRD; hành vi phụ thuộc chart và cách đóng gói.
+Be especially careful with CRDs: deleting a CRD can wipe all custom resources of that kind. Do not assume uninstalling a Helm chart always retains or always deletes CRDs; behavior depends on the chart and how it is packaged.
 
-## 21. Tổ chức pipeline triển khai
+## 21. Organizing the Deployment Pipeline
 
-Một pipeline có thể chia thành các giai đoạn:
+A pipeline can be divided into stages:
 
-| Giai đoạn | Công việc | Bằng chứng cần có |
+| Stage | Tasks | Required Evidence |
 | --- | --- | --- |
-| Infrastructure | Plan/apply network, IAM, cluster, node pool | Terraform plan, approval, state reference |
-| Bootstrap | Cài GitOps controller và cấu hình truy cập Git | Helm release version, controller health |
-| GitOps sync | Controller đồng bộ platform/app từ repository | Commit SHA, sync/health status |
-| Verification | Kiểm tra workload, CRD, service và policy | Test result, event, health check |
-| Teardown/rollback | Thực hiện theo ownership và dependency | Change record, backup, operation log |
+| Infrastructure | Plan/apply network, IAM, cluster, node pools | Terraform plan, approval, state reference |
+| Bootstrap | Install GitOps controller and configure Git access | Helm release version, controller health |
+| GitOps sync | Controller syncs platform/apps from repository | Commit SHA, sync/health status |
+| Verification | Verify workloads, CRDs, services, and policies | Test results, events, health checks |
+| Teardown/rollback | Execute per ownership and dependencies | Change record, backups, operation logs |
 
-Pipeline cần đợi readiness giữa các giai đoạn. Một lệnh Terraform apply hoàn tất không có nghĩa GitOps đã sync xong mọi ứng dụng.
+The pipeline must wait for readiness between stages. A completed `terraform apply` does not mean GitOps has finished syncing every application.
 
-## 22. Kiểm tra trước khi đưa ứng dụng vào GitOps
+## 22. Checks Before Onboarding an Application into GitOps
 
-Trước khi tạo Argo CD Application hoặc Flux Kustomization/HelmRelease, kiểm tra:
+Before creating an Argo CD Application or Flux Kustomization/HelmRelease, check:
 
-- Namespace và owner của namespace đã rõ.
-- Chart/repository source được tin cậy và version/revision được pin.
-- Không có Terraform Helm release quản lý cùng chart.
-- Không có Terraform Kubernetes resource trùng với manifest trong Git.
-- CRD và controller dependency đã sẵn sàng.
-- Service account/RBAC có quyền tối thiểu.
-- Secret source đã được xác định.
-- Sync, prune và self-heal policy phù hợp với mức rủi ro.
-- Health check và rollback path đã được thử.
+- Namespace and namespace owner are clear.
+- Chart/repository source is trusted and version/revision is pinned.
+- No Terraform Helm release manages the same chart.
+- No Terraform Kubernetes resource duplicates manifests in Git.
+- CRDs and controller dependencies are ready.
+- Service account/RBAC has least privilege.
+- Secret sources are defined.
+- Sync, prune, and self-heal policies match the risk level.
+- Health checks and rollback paths have been tested.
 
-Đặc biệt, bật prune có thể xóa object không còn trong Git source. Trước khi bật, xác minh repository chứa đầy đủ object mà controller được quyền quản lý và không có object dùng chung ngoài phạm vi.
+In particular, enabling `prune` can delete objects missing from the Git source. Before enabling it, verify the repository contains every object the controller is authorized to manage and no shared out-of-scope objects.
 
-## 23. Ví dụ ownership inventory
+## 23. Example Ownership Inventory
 
-Một inventory ngắn có thể giúp team review trước khi apply:
+A concise inventory helps teams review before applying:
 
-| Resource hoặc release | Owner | Source of truth | Ghi chú |
+| Resource or Release | Owner | Source of Truth | Notes |
 | --- | --- | --- | --- |
-| Managed Kubernetes cluster | Terraform | HCL và Terraform state | Cloud provider |
-| Node group | Terraform | HCL và Terraform state | Capacity và instance type |
-| Namespace argocd | Terraform bootstrap | HCL/Helm release | Không khai báo lại trong GitOps |
-| Argo CD controller | Terraform + Helm | Helm chart version và values | Bootstrap owner |
-| Namespace payments | GitOps | Git repository | Argo CD tạo và quản lý |
-| Deployment payments-api | GitOps | Git repository | Không có Terraform resource trùng |
-| ExternalSecret payments-db | GitOps | Git repository | Operator tạo Kubernetes Secret |
-| Secret payments-db | External Secrets Operator | Secret manager | Không khai báo trong Terraform |
+| Managed Kubernetes cluster | Terraform | HCL and Terraform state | Cloud provider |
+| Node group | Terraform | HCL and Terraform state | Capacity and instance types |
+| Namespace `argocd` | Terraform bootstrap | HCL/Helm release | Do not re-declare in GitOps |
+| Argo CD controller | Terraform + Helm | Helm chart version and values | Bootstrap owner |
+| Namespace `payments` | GitOps | Git repository | Argo CD creates and manages |
+| Deployment `payments-api` | GitOps | Git repository | No duplicate Terraform resource |
+| ExternalSecret `payments-db` | GitOps | Git repository | Operator creates Kubernetes Secret |
+| Secret `payments-db` | External Secrets Operator | Secret manager | Do not declare in Terraform |
 
-Inventory là tài liệu vận hành cần cập nhật khi ownership thay đổi. Nó không thay thế state hoặc controller status, nhưng giúp nhóm biết nơi cần sửa khi có drift.
+The inventory is an operational document that must be updated whenever ownership changes. It does not replace state or controller status, yet it helps teams know where to fix drift.
 
-## 24. Các lỗi thường gặp
+## 24. Common Pitfalls
 
-**Terraform và Argo CD cùng cài một chart.** Cả hai có thể cập nhật resource do cùng chart tạo. Chọn một owner cho release.
+**Terraform and Argo CD both installing the same chart.** Both can update resources created by the chart. Pick one owner for the release.
 
-**Terraform xóa Helm release bootstrap khi GitOps đã phụ thuộc vào nó.** Controller có thể ngừng reconcile. Xác định thứ tự teardown và ownership trước khi destroy.
+**Terraform deleting the bootstrap Helm release while GitOps depends on it.** The controller can stop reconciling. Establish teardown order and ownership before destroy.
 
-**Tạo namespace ở nhiều nơi.** Terraform, Helm và GitOps có thể cùng tạo hoặc xóa namespace. Chỉ định một owner.
+**Creating namespaces in multiple places.** Terraform, Helm, and GitOps can all create or delete namespaces. Assign a single owner.
 
-**Tạo CR trước khi CRD sẵn sàng.** API server chưa nhận API mới hoặc operator chưa hoạt động. Tách giai đoạn và kiểm tra readiness.
+**Creating CRs before CRDs are ready.** The API server does not yet recognize the new API, or the operator is not running yet. Separate stages and verify readiness.
 
-**Bật prune mà không kiểm tra phạm vi.** GitOps có thể xóa object không còn trong repository. Review source và destination trước khi bật.
+**Enabling prune without verifying scope.** GitOps can delete objects absent from the repository. Review source and destination before enabling.
 
-**Dùng ignore_changes để che drift.** Vấn đề ownership vẫn tồn tại và diff quan trọng bị ẩn. Sửa ranh giới quản lý.
+**Using `ignore_changes` to mask drift.** The ownership problem remains and important diffs are hidden. Fix the management boundary.
 
-**Dùng Helm CLI để sửa release do Terraform quản lý.** Terraform state có thể không phản ánh thay đổi. Thực hiện qua owner đã chọn hoặc có quy trình đồng bộ rõ ràng.
+**Using Helm CLI to modify a Terraform-managed release.** Terraform state may not reflect the change. Apply changes through the designated owner or follow a clear sync workflow.
 
-**Cho rằng Terraform apply đồng nghĩa ứng dụng đã healthy.** GitOps sync và workload readiness diễn ra bất đồng bộ. Thêm bước verification.
+**Assuming `terraform apply` means applications are healthy.** GitOps sync and workload readiness happen asynchronously. Add a verification step.
 
-## 25. Checklist trước khi triển khai
+## 25. Pre-Deployment Checklist
 
-- [ ] Có ownership inventory cho cluster, namespace, release và object.
-- [ ] Mỗi Kubernetes object chỉ có một owner khai báo.
-- [ ] Terraform quản lý hạ tầng nền và bootstrap đúng phạm vi.
-- [ ] Mỗi Helm release do Terraform quản lý có chart version và values được pin.
-- [ ] GitOps không cài lại Helm release do Terraform sở hữu.
-- [ ] GitOps repository không khai báo object do Terraform quản lý.
-- [ ] Namespace có owner và lifecycle rõ ràng.
-- [ ] CRD được cài trước custom resources và có kế hoạch nâng cấp.
-- [ ] Secret có nguồn và quyền truy cập rõ ràng.
-- [ ] Controller RBAC theo least privilege.
-- [ ] Sync/prune/self-heal policy đã được review.
-- [ ] Drift được xử lý tại hệ thống sở hữu object.
-- [ ] Rollback và teardown theo thứ tự dependency.
-- [ ] Pipeline có readiness check giữa Terraform và GitOps.
-- [ ] Có log, commit, version và approval để truy vết thay đổi.
+- [ ] Ownership inventory exists for cluster, namespaces, releases, and objects.
+- [ ] Every Kubernetes object has a single declarative owner.
+- [ ] Terraform manages foundational infrastructure and bootstrap within proper scope.
+- [ ] Every Terraform-managed Helm release has chart version and values pinned.
+- [ ] GitOps does not reinstall Helm releases owned by Terraform.
+- [ ] GitOps repository does not declare objects managed by Terraform.
+- [ ] Namespaces have clear owners and lifecycles.
+- [ ] CRDs are installed prior to custom resources and have an upgrade plan.
+- [ ] Secrets have clear sources and access controls.
+- [ ] Controller RBAC follows least privilege.
+- [ ] Sync/prune/self-heal policies have been reviewed.
+- [ ] Drift is resolved in the system owning the object.
+- [ ] Rollback and teardown follow dependency order.
+- [ ] Pipeline includes readiness checks between Terraform and GitOps.
+- [ ] Logs, commits, versions, and approvals exist for change traceability.
 
-## 26. Tự kiểm tra mức độ hiểu bài
+## 26. Self-Check Questions
 
-1. Terraform, Helm và GitOps khác nhau ở cách lưu và reconcile trạng thái như thế nào?
-2. Vì sao một Kubernetes object không nên có hai owner khai báo?
-3. Khi nào Terraform nên quản lý Helm release?
-4. Khi nào nên để Argo CD hoặc Flux quản lý chart?
-5. Terraform có thể bootstrap GitOps controller theo cách nào?
-6. Quy trình bàn giao Helm release sang GitOps cần kiểm tra gì?
-7. Vì sao namespace và CRD cần ownership riêng?
-8. Thứ tự CRD, operator và custom resource nên được tổ chức ra sao?
-9. Vì sao Terraform depends_on không chứng minh GitOps workload đã healthy?
-10. Drift nên được sửa ở Terraform hay GitOps?
-11. Vì sao ignore_changes không giải quyết được tranh chấp ownership?
-12. Teardown cluster cần diễn ra theo thứ tự nào để tránh bỏ lại resource hoặc mất dữ liệu?
+1. How do Terraform, Helm, and GitOps differ in how they store and reconcile state?
+2. Why should a Kubernetes object not have two declarative owners?
+3. When should Terraform manage a Helm release?
+4. When should Argo CD or Flux manage a chart?
+5. How can Terraform bootstrap a GitOps controller?
+6. What should be checked when handing off a Helm release to GitOps?
+7. Why do namespaces and CRDs require dedicated ownership?
+8. How should the order of CRDs, operators, and custom resources be organized?
+9. Why does Terraform `depends_on` not prove that GitOps workloads are healthy?
+10. Should drift be fixed in Terraform or GitOps?
+11. Why does `ignore_changes` fail to resolve ownership contention?
+12. In what order should cluster teardown proceed to avoid leaving orphaned resources or losing data?
 
-Khi trả lời được các câu hỏi này, người học có thể phân chia trách nhiệm giữa Terraform, Helm và GitOps, bootstrap controller có kiểm soát, tránh hai hệ thống cùng reconcile một object và vận hành nâng cấp, rollback, drift cũng như teardown theo đúng owner.
+When you can answer these questions, you can divide responsibilities between Terraform, Helm, and GitOps, bootstrap controllers in a controlled manner, prevent two systems from reconciling the same object, and execute upgrades, rollbacks, drift handling, and teardowns through the rightful owner.

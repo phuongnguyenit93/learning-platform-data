@@ -1,36 +1,36 @@
-# Thực nghiệm quorum queue khi leader dừng và khi mất đa số
+# Quorum Queue Experiment on Leader Stop and Loss of Majority
 
-## 1. Mục tiêu và kết quả cần chứng minh
+## 1. Objective and Results to Prove
 
-Trong RabbitMQ, **quorum queue** dùng thuật toán đồng thuận Raft để sao chép trạng thái queue giữa nhiều node. Mỗi queue có một **leader** tiếp nhận và điều phối thay đổi trạng thái; các **follower** lưu bản sao. Leader có thể thay đổi sau sự cố. Quorum queue 3 thành viên cần ít nhất **2 thành viên còn hoạt động và có thể liên lạc** để tiếp tục xác nhận các thay đổi.
+In RabbitMQ, a **quorum queue** uses the Raft consensus algorithm to replicate queue state across multiple nodes. Each queue has a **leader** that receives and coordinates state changes; **followers** store replicas. The leader can change after a failure. A 3-member quorum queue needs at least **2 active and reachable members** to continue confirming changes.
 
-Sau bài thực hành, bạn có thể:
+After this hands-on lab, you will be able to:
 
-1. Dựng một RabbitMQ cluster 3 node, khai báo quorum queue 3 thành viên và xác định leader/follower.
-2. Dùng Java AMQP client gửi thông điệp persistent và đợi **publisher confirm**; dùng **manual consumer acknowledgement** để kiểm tra dữ liệu.
-3. Chủ động dừng node đang giữ leader, quan sát leader được bầu lại và tiếp tục gửi thông điệp qua node còn sống.
-4. Dừng thêm một node để làm mất đa số, quan sát thông điệp mới không thể nhận được publisher confirm thành công, rồi khôi phục và đối soát dữ liệu.
-5. Phân biệt **cluster còn một node chạy** với **quorum queue còn đủ đa số**, đồng thời hiểu giới hạn của thử nghiệm dừng container so với network partition thực sự.
+1. Set up a 3-node RabbitMQ cluster, declare a 3-member quorum queue, and identify the leader/followers.
+2. Use a Java AMQP client to send persistent messages and wait for **publisher confirms**; use **manual consumer acknowledgement** to verify the data.
+3. Intentionally stop the node holding the leader, observe a new leader being elected, and continue sending messages through a surviving node.
+4. Stop one more node to lose majority, observe that new messages cannot receive a successful publisher confirm, then recover and reconcile the data.
+5. Distinguish between **a cluster with one running node** and **a quorum queue with majority**, while also understanding the limits of container-stop tests compared to real network partitions.
 
-> Phạm vi: đây là **lab cục bộ** sử dụng Docker Compose, RabbitMQ 4.1 và Java 17+. Các mật khẩu và cookie minh họa chỉ dùng trong lab. Không chạy các lệnh dừng node, xóa volume hoặc thay đổi cluster này trên hệ thống production.
+> Scope: this is a **local lab** using Docker Compose, RabbitMQ 4.1, and Java 17+. The sample passwords and cookie are for lab use only. Do not run commands that stop nodes, delete volumes, or modify the cluster like this on production systems.
 
-### Dự đoán trước khi chạy
+### Predictions Before Running
 
-Với số thành viên `N = 3`, đa số cần thiết là `floor(N / 2) + 1 = 2`.
+With `N = 3` members, the required majority is `floor(N / 2) + 1 = 2`.
 
-| Tình huống | Thành viên queue còn hoạt động | Kỳ vọng về leader và ghi dữ liệu |
+| Scenario | Active queue members | Expectation for leader and writes |
 | --- | ---: | --- |
-| Bình thường | 3/3 | Có leader; publisher được xác nhận sau khi ghi được commit vào đa số. |
-| Dừng một follower | 2/3 | Leader cũ vẫn có thể hoạt động; vẫn xác nhận publish. |
-| Dừng leader | 2/3 | Có gián đoạn ngắn để bầu leader mới; sau bầu cử có thể tiếp tục xác nhận publish. |
-| Dừng thêm một node | 1/3 | Không có đa số; queue không thể commit thông điệp mới để xác nhận thành công. |
-| Khởi động lại một node | 2/3 | Khôi phục đa số; bầu/khôi phục leader và tiếp tục xử lý. |
+| Normal | 3/3 | Leader exists; publisher receives confirm after commit to majority. |
+| Stop one follower | 2/3 | Existing leader can continue operating; publish confirms still succeed. |
+| Stop leader | 2/3 | Short interruption while electing a new leader; after election, publish confirms can continue. |
+| Stop one more node | 1/3 | No majority; queue cannot commit new messages to confirm success. |
+| Restart one node | 2/3 | Majority restored; leader elected/restored and processing resumes. |
 
-**Điểm mấu chốt:** thông điệp đã được publisher confirm trước sự cố được bảo vệ theo đảm bảo của quorum queue, với điều kiện đa số thành viên không bị mất vĩnh viễn. Thông điệp **chưa** nhận confirm có trạng thái *chưa xác định* từ phía publisher: không kết luận chắc chắn rằng nó đã được lưu hoặc đã bị mất.
+**Key point:** messages that received a publisher confirm before a failure are protected according to quorum queue guarantees, provided a majority of members is not permanently lost. A message that has **not** received a confirm has an *uncertain* status from the publisher's perspective: do not assume with certainty that it was stored or lost.
 
-## 2. Chuẩn bị môi trường và sơ đồ
+## 2. Environment Setup and Diagram
 
-Cần Docker Engine/Docker Desktop có `docker compose`, Java JDK 17+ và Maven 3.9+; nên cấp tối thiểu khoảng 4 GB RAM cho Docker. Trên Windows, chạy các lệnh trong **PowerShell**; trên Linux/macOS chạy trong terminal. Kiểm tra công cụ:
+You need Docker Engine/Docker Desktop with `docker compose`, Java JDK 17+, and Maven 3.9+; allocate at least around 4 GB of RAM for Docker. On Windows, run commands in **PowerShell**; on Linux/macOS run them in the terminal. Verify tools:
 
 ```bash
 docker version
@@ -39,7 +39,7 @@ java -version
 mvn -version
 ```
 
-Tạo thư mục thử nghiệm riêng, ví dụ `quorum-failover-lab`, rồi tạo file `compose.yaml` trong thư mục đó. Không cần thao tác vào source code của RabbitMQ.
+Create a separate lab directory, for example `quorum-failover-lab`, then create `compose.yaml` inside that directory. You do not need to touch RabbitMQ source code.
 
 ```yaml
 services:
@@ -89,21 +89,21 @@ volumes:
   rmq3-data:
 ```
 
-Mọi container đều nhận AMQP trên cổng nội bộ `5672`. Máy cá nhân truy cập lần lượt qua `localhost:5672`, `localhost:5673`, `localhost:5674`. Giao diện quản trị mở ở `http://localhost:15672` với `lab/lab123` khi `rmq1` đang chạy.
+All containers listen for AMQP on internal port `5672`. Your local machine accesses them via `localhost:5672`, `localhost:5673`, and `localhost:5674`, respectively. The management UI opens at `http://localhost:15672` with `lab/lab123` while `rmq1` is running.
 
 ```mermaid
 flowchart LR
     P["Java publisher / consumer"] --> A["rmq1 · host 5672"]
     P --> B["rmq2 · host 5673"]
     P --> C["rmq3 · host 5674"]
-    A <-->|"Raft: sao chép log"| B
-    B <-->|"Raft: sao chép log"| C
-    A <-->|"Raft: sao chép log"| C
+    A <-->|"Raft: log replication"| B
+    B <-->|"Raft: log replication"| C
+    A <-->|"Raft: log replication"| C
 ```
 
-Docker Compose tạo mạng nội bộ để các node liên lạc bằng hostname `rmq1`, `rmq2`, `rmq3`. Ba node dùng **cùng một Erlang cookie**, nhưng **dữ liệu/volume riêng**. Việc các container chạy song song **chưa** đồng nghĩa chúng đã thuộc cùng một RabbitMQ cluster.
+Docker Compose creates an internal network so nodes communicate by hostnames `rmq1`, `rmq2`, and `rmq3`. The three nodes share **the same Erlang cookie**, while keeping **separate data/volumes**. Running containers side by side does **not** automatically mean they belong to the same RabbitMQ cluster.
 
-### Khởi động và tạo cluster
+### Start and Form the Cluster
 
 ```bash
 docker compose up -d
@@ -113,9 +113,9 @@ docker compose exec -T rmq2 rabbitmq-diagnostics -q ping
 docker compose exec -T rmq3 rabbitmq-diagnostics -q ping
 ```
 
-Chỉ chuyển bước khi cả ba lệnh `ping` thành công. Khi mới khởi động lần đầu, node có thể cần thêm thời gian để sẵn sàng; nếu `ping` thất bại, xem `docker compose logs --tail 80 rmq1` hoặc log của node tương ứng rồi thử lại.
+Proceed to the next step only when all three `ping` commands succeed. On first startup, nodes may take longer to become ready; if `ping` fails, check `docker compose logs --tail 80 rmq1` or the log of the corresponding node and try again.
 
-Trên **các node mới tinh chưa có dữ liệu cần giữ**, cho `rmq2` và `rmq3` gia nhập cluster của `rmq1`:
+On **fresh nodes with no data to preserve**, join `rmq2` and `rmq3` to `rmq1`'s cluster:
 
 ```bash
 docker compose exec -T rmq2 rabbitmqctl join_cluster rabbit@rmq1
@@ -123,11 +123,11 @@ docker compose exec -T rmq3 rabbitmqctl join_cluster rabbit@rmq1
 docker compose exec -T rmq1 rabbitmqctl cluster_status
 ```
 
-Trong RabbitMQ 4.1, `join_cluster` tự chuẩn bị node để gia nhập; không cần chuỗi `stop_app/reset/start_app` cũ. **Lưu ý:** `join_cluster` làm mất dữ liệu cục bộ của node gia nhập, vì vậy chỉ dùng ở bước dựng lab mới. Đầu ra `cluster_status` cần thể hiện cả `rabbit@rmq1`, `rabbit@rmq2`, `rabbit@rmq3` trong nhóm **Running Nodes**. Nếu chỉ thấy một node, dừng tại đây và sửa cluster trước khi khai báo quorum queue.
+In RabbitMQ 4.1, `join_cluster` automatically prepares the joining node; the old `stop_app/reset/start_app` sequence is unnecessary. **Note:** `join_cluster` wipes local data on the joining node, so only use it when initially building a fresh lab. The `cluster_status` output must show `rabbit@rmq1`, `rabbit@rmq2`, and `rabbit@rmq3` under **Running Nodes**. If you see only one node, stop here and fix the cluster before declaring the quorum queue.
 
-## 3. Tạo Java publisher có confirm và consumer có ack
+## 3. Build a Java Publisher with Confirms and Consumer with Ack
 
-Trong thư mục lab, tạo `pom.xml` và `src/main/java/lab/QuorumLab.java`. Chương trình dùng RabbitMQ Java Client thuần để người học quan sát trực tiếp xác nhận từ broker; về nguyên tắc, Spring AMQP cũng phải bật publisher confirms và consumer acknowledgements tương ứng.
+In the lab directory, create `pom.xml` and `src/main/java/lab/QuorumLab.java`. The program uses the raw RabbitMQ Java Client so learners observe broker acknowledgements directly; in principle, Spring AMQP must also enable publisher confirms and consumer acknowledgements accordingly.
 
 `pom.xml`:
 
@@ -187,7 +187,7 @@ public final class QuorumLab {
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
             throw new IllegalArgumentException(
-                "Cach dung: init|send|drain <host-port> [message-id]");
+                "Usage: init|send|drain <host-port> [message-id]");
         }
 
         String action = args[0];
@@ -201,7 +201,7 @@ public final class QuorumLab {
         factory.setHandshakeTimeout(5_000);
         factory.setChannelRpcTimeout(5_000);
         factory.setRequestedHeartbeat(10);
-        // Moi lan chay la mot phep do doc lap, khong tu reconnect.
+        // Each run is an independent measurement; disable auto-reconnect.
         factory.setAutomaticRecoveryEnabled(false);
 
         try (Connection connection = factory.newConnection();
@@ -219,7 +219,7 @@ public final class QuorumLab {
                 }
                 case "send" -> {
                     if (args.length != 3) {
-                        throw new IllegalArgumentException("send can message-id");
+                        throw new IllegalArgumentException("send requires message-id");
                     }
                     channel.confirmSelect();
                     publishAndConfirm(channel, args[2]);
@@ -232,13 +232,13 @@ public final class QuorumLab {
                         String body = new String(
                             delivery.getBody(), StandardCharsets.UTF_8);
                         System.out.println("RECEIVED id=" + id + " body=" + body);
-                        // Chi ack sau khi da xu ly/thuc hien ghi nhan du lieu.
+                        // Ack only after processing/recording the data.
                         channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
                         count++;
                     }
                     System.out.println("DRAINED count=" + count);
                 }
-                default -> throw new IllegalArgumentException("Action khong hop le: " + action);
+                default -> throw new IllegalArgumentException("Invalid action: " + action);
             }
         }
     }
@@ -258,21 +258,21 @@ public final class QuorumLab {
             .build();
         byte[] body = ("order=" + id).getBytes(StandardCharsets.UTF_8);
 
-        // Default exchange route theo ten queue; mandatory bao loi neu khong route.
+        // Default exchange routes by queue name; mandatory reports unroutable errors.
         channel.basicPublish("", QUEUE, true, properties, body);
-        // Co han 7 giay: mat quorum thi timeout/nack/loi la ket qua can ghi nhan.
+        // 7-second deadline: when quorum is lost, timeout/nack/error is the expected observation.
         channel.waitForConfirmsOrDie(7_000);
         if (returned.get()) {
-            throw new IllegalStateException("Thong diep khong duoc route: " + id);
+            throw new IllegalStateException("Message was not routed: " + id);
         }
         System.out.println("CONFIRMED id=" + id);
     }
 }
 ```
 
-Chương trình có ba thao tác: `init` khai báo queue và gửi ba thông điệp ban đầu; `send` gửi một ID do người học chỉ định; `drain` đọc các thông điệp còn trong queue rồi `basicAck` **sau khi** in/ghi nhận kết quả. Với `send`, `basicPublish` chỉ là thao tác gửi yêu cầu; **chỉ dòng `CONFIRMED` sau `waitForConfirmsOrDie` thành công** mới chứng minh publisher đã nhận xác nhận. `mandatory=true` cùng `BASIC.RETURN` giúp phát hiện thông điệp không được route đến queue.
+The program has three actions: `init` declares the queue and sends three initial messages; `send` sends a user-specified ID; `drain` reads remaining messages from the queue and calls `basicAck` **after** printing/recording the result. With `send`, `basicPublish` only dispatches the request; **only the `CONFIRMED` line after `waitForConfirmsOrDie` succeeds** proves the publisher received confirmation. `mandatory=true` combined with `BASIC.RETURN` detects unroutable messages.
 
-Biên dịch và chạy baseline khi **cả ba node còn sống**:
+Compile and run the baseline while **all three nodes are alive**:
 
 ```bash
 mvn -q -DskipTests package
@@ -281,18 +281,18 @@ docker compose exec -T rmq1 rabbitmq-queues quorum_status --vhost / lab.quorum.o
 docker compose exec -T rmq1 rabbitmqctl list_queues name type messages_ready messages_unacknowledged
 ```
 
-Kết quả mong đợi: có ba dòng `CONFIRMED id=before-01/02/03`, queue `lab.quorum.orders` có type `quorum`, ba thành viên và một leader. `messages_ready` thông thường là `3` vì chưa có consumer nhận; thông số thống kê có thể chậm cập nhật ngắn hạn. Ghi lại **leader thực tế** từ `quorum_status` thay vì suy đoán từ tên container. Với cấu hình mặc định `client-local` và queue được tạo qua `rmq1`, leader ban đầu thường là `rabbit@rmq1`.
+Expected output: three `CONFIRMED id=before-01/02/03` lines, queue `lab.quorum.orders` has type `quorum`, three members, and one leader. `messages_ready` is normally `3` because no consumer has consumed them yet; statistic metrics may have brief update lag. Record the **actual leader** from `quorum_status` rather than guessing from container names. With the default `client-local` policy and the queue created via `rmq1`, the initial leader is usually `rabbit@rmq1`.
 
-Nếu leader không nằm ở `rmq1`, hãy tạo lại môi trường lab sạch hoặc **đổi tên node và cổng kết nối** trong các bước dừng leader theo đúng kết quả `quorum_status`. Tuyệt đối không tuyên bố đã thử lỗi leader nếu node dừng thực tế chỉ là follower.
+If the leader is not on `rmq1`, recreate a clean lab environment or **adjust the node name and connection port** in the leader-stop steps to match the actual `quorum_status` output. Never claim to have tested a leader failure if the stopped node was actually only a follower.
 
-## 4. Thí nghiệm A — dừng leader, vẫn còn đa số
+## 4. Experiment A — Stop Leader, Majority Still Intact
 
-**Điều kiện đầu vào:** cluster có 3 node đang chạy, `quorum_status` cho thấy queue có 3 member và leader là `rabbit@rmq1`. Nếu leader nằm ở node khác, thay `rmq1` bằng node đó và chọn một cổng AMQP thuộc **node còn sống**.
+**Preconditions:** 3-node cluster running, `quorum_status` shows the queue has 3 members and leader is `rabbit@rmq1`. If the leader is on another node, replace `rmq1` with that node and pick an AMQP port belonging to a **surviving node**.
 
-1. Ghi lại đầu ra `quorum_status`, thời điểm bắt đầu và ba ID đã `CONFIRMED`.
-2. Dừng container đang giữ leader (trong ví dụ là `rmq1`). Đây là mô phỏng **node failure**, không phải network partition thuần túy.
-3. Đợi các thành viên sống phát hiện mất leader và bầu leader mới; xem `quorum_status` từ một node còn sống.
-4. Gửi thông điệp mới qua một node sống, chờ publisher confirm.
+1. Record the `quorum_status` output, start timestamp, and the three `CONFIRMED` IDs.
+2. Stop the container holding the leader (`rmq1` in this example). This simulates a **node failure**, not a pure network partition.
+3. Wait for the surviving members to detect the lost leader and elect a new one; inspect `quorum_status` from a surviving node.
+4. Send a new message through a surviving node and wait for publisher confirm.
 
 ```bash
 docker compose stop rmq1
@@ -302,9 +302,9 @@ mvn -q exec:java -Dexec.mainClass=lab.QuorumLab -Dexec.args="send 5673 after-lea
 docker compose exec -T rmq2 rabbitmqctl list_queues name type messages_ready messages_unacknowledged
 ```
 
-**Quan sát mong đợi:** `rabbit@rmq2` hoặc `rabbit@rmq3` trở thành leader; node còn lại là follower. Sau khi bầu leader thành công, `send 5673 ...` in `CONFIRMED id=after-leader-stop-01`. Khoảng gián đoạn lúc bầu leader có thể làm request tạm thời thất bại hoặc bị timeout; thử lại **với ID mới** sau khi xác minh leader đã ổn định. Client đang kết nối trực tiếp tới `rmq1:5672` bị ngắt và cần kết nối lại tới một node sống; quorum queue không tự sửa TCP connection cho client.
+**Expected observations:** `rabbit@rmq2` or `rabbit@rmq3` becomes the leader; the remaining surviving node is a follower. After leader election completes, `send 5673 ...` prints `CONFIRMED id=after-leader-stop-01`. The brief interruption during leader election may cause a temporary request failure or timeout; retry **with a new ID** after verifying the leader has stabilized. Clients directly connected to `rmq1:5672` get disconnected and must reconnect to a surviving node; quorum queues do not automatically repair client TCP connections.
 
-Lúc này **khôi phục leader cũ** để tạo lại tiền đề 3/3 cho thí nghiệm tiếp theo:
+Now **recover the old leader** to restore the 3/3 baseline for the next experiment:
 
 ```bash
 docker compose start rmq1
@@ -312,11 +312,11 @@ docker compose exec -T rmq2 rabbitmqctl cluster_status
 docker compose exec -T rmq2 rabbitmq-queues quorum_status --vhost / lab.quorum.orders
 ```
 
-Đợi đến khi `quorum_status` cho biết cả ba thành viên trở lại trực tuyến. Thành viên vừa trở lại sẽ bắt kịp phần log còn thiếu; leader **không bắt buộc** phải chuyển lại về `rmq1`. Đừng mặc định cứ node cũ chạy lại là nó được bầu leader.
+Wait until `quorum_status` indicates all three members are back online. The returning member catches up on missing log entries; the leader **does not have to** move back to `rmq1`. Never assume a restarted old node automatically becomes leader again.
 
-## 5. Thí nghiệm B — mất đa số 2/3 thành viên
+## 5. Experiment B — Lose Majority (2/3 Members Down)
 
-**Điều kiện đầu vào:** cả ba member của queue đã online trở lại. Ta cố ý giữ `rmq3` sống và dừng **cả** `rmq1` lẫn `rmq2`. Như vậy queue chỉ còn `1/3` thành viên: dù node còn lại có thể nhận kết nối TCP/AMQP, nó **không có quyền tự mình commit thông điệp mới**.
+**Preconditions:** all three queue members are back online. We intentionally keep `rmq3` running and stop **both** `rmq1` and `rmq2`. Thus the queue has only `1/3` members: although the remaining node can accept TCP/AMQP connections, it **has no authority to commit new messages on its own**.
 
 ```bash
 docker compose stop rmq1 rmq2
@@ -325,9 +325,9 @@ docker compose logs --tail 60 rmq3
 mvn -q exec:java -Dexec.mainClass=lab.QuorumLab -Dexec.args="send 5674 while-minority-01"
 ```
 
-Ở lệnh `send`, **kết quả đúng là không có xác nhận thành công**. Tùy thời điểm và trạng thái kết nối, ứng dụng có thể nhận `basic.nack`, timeout khi chờ confirm, lỗi channel/connection hoặc thông báo broker không sẵn sàng. **Không lấy thành công của TCP connect, `basicPublish` trả về hay trạng thái container `Up` làm bằng chứng một message đã được commit.** Với timeout 7 giây của đoạn code, có thể quan sát lỗi; việc timeout không đủ để kết luận message chắc chắn đã bị loại bỏ.
+For this `send` command, **the correct result is no successful confirmation**. Depending on timing and connection state, the application may receive `basic.nack`, timeout waiting for confirm, a channel/connection error, or a broker-unavailable notice. **Never treat a successful TCP connect, `basicPublish` returning, or container status `Up` as proof that a message was committed.** With the code's 7-second timeout, you can observe an error; timing out is not sufficient to conclude the message was definitely discarded.
 
-Không xóa queue, dùng `forget_cluster_node`, `force_boot`, `reset` hoặc thay quorum membership để “sửa” việc mất đa số. Các thao tác đó làm thay đổi bài toán đồng thuận hoặc có nguy cơ mất dữ liệu. Thí nghiệm này chỉ yêu cầu **phục hồi một thành viên cũ**:
+Do not delete the queue or run `forget_cluster_node`, `force_boot`, `reset`, or alter quorum membership to "fix" the loss of majority. Those actions alter the consensus problem or risk data loss. This experiment only requires **recovering a previous member**:
 
 ```bash
 docker compose start rmq2
@@ -337,18 +337,18 @@ docker compose start rmq1
 docker compose exec -T rmq2 rabbitmq-queues quorum_status --vhost / lab.quorum.orders
 ```
 
-Cho các node vừa khởi động thời gian bầu leader/cập nhật Raft; nếu lệnh quản trị bị timeout ngay sau `start`, kiểm tra lại khi node sẵn sàng. Khi đạt `2/3`, kết quả mong đợi là `CONFIRMED id=after-majority-restore-01`; sau khi `rmq1` trở lại sẽ có đủ `3/3` member trực tuyến.
+Give the restarted nodes time for leader election/Raft catch-up; if administrative commands time out immediately after `start`, re-check once the node is ready. At `2/3`, the expected result is `CONFIRMED id=after-majority-restore-01`; once `rmq1` returns, all `3/3` members are online.
 
-### Đọc và đối soát thông điệp sau phục hồi
+### Read and Reconcile Messages After Recovery
 
-Chỉ đọc khi quorum đã ổn định. Dùng một node đang chạy (ví dụ `rmq2` trên host port `5673`):
+Read only after quorum has stabilized. Use a running node (for example, `rmq2` on host port `5673`):
 
 ```bash
 mvn -q exec:java -Dexec.mainClass=lab.QuorumLab -Dexec.args="drain 5673"
 docker compose exec -T rmq2 rabbitmqctl list_queues name type messages_ready messages_unacknowledged
 ```
 
-Các ID **bắt buộc tìm thấy**, miễn là các lần publish tương ứng đã hiện `CONFIRMED` và chưa có consumer khác xử lý:
+IDs **that must be found**, provided their corresponding publish calls printed `CONFIRMED` and no other consumer processed them:
 
 ```text
 before-01
@@ -358,67 +358,67 @@ after-leader-stop-01
 after-majority-restore-01
 ```
 
-`while-minority-01` là trường hợp **chưa được confirm**: việc có hoặc không nhìn thấy nó sau phục hồi **không phải** phép kiểm chứng thông điệp đã được xác nhận. Trong sản phẩm thực, producer phải lưu trạng thái publish, dùng message ID/idempotency key và thiết kế retry an toàn vì khi kết nối đứt, một thông điệp chưa confirm vẫn có khả năng đã được ghi. Consumer `basicAck` sau khi xử lý cũng giúp tránh mất dữ liệu do ack sớm; thiết kế idempotent là cần thiết vì delivery có thể lặp lại.
+`while-minority-01` is the **unconfirmed** case: whether it appears or not after recovery is **not** a verification of confirmed-message durability. In real production systems, producers must persist publish state, use a message ID/idempotency key, and design safe retries because if a connection drops, an unconfirmed message might still have been persisted. Calling consumer `basicAck` after processing prevents data loss from premature acks; idempotent design is necessary because deliveries can repeat.
 
-## 6. Phiếu quan sát và tiêu chí đạt
+## 6. Observation Sheet and Passing Criteria
 
-Điền thông tin thực tế thay vì điền kết quả dự kiến:
+Record actual observed values instead of copying expected outcomes:
 
-| Mốc | Node chạy | Leader đọc từ `quorum_status` | Publisher confirm | Thông điệp liên quan |
+| Checkpoint | Running nodes | Leader from `quorum_status` | Publisher confirm | Related messages |
 | --- | --- | --- | --- | --- |
-| T0 — trước lỗi | `rmq1, rmq2, rmq3` | `_____` | Thành công | `before-01..03` |
-| T1 — dừng leader | `rmq2, rmq3` | `_____` | Thành công sau bầu lại | `after-leader-stop-01` |
-| T2 — phục hồi 3/3 | `rmq1, rmq2, rmq3` | `_____` | Không gửi mới | Kiểm tra thành viên |
-| T3 — mất đa số | `rmq3` | Không có leader đủ quorum | Không có confirm thành công | `while-minority-01` |
-| T4 — phục hồi 2/3 | `rmq2, rmq3` | `_____` | Thành công sau ổn định | `after-majority-restore-01` |
-| T5 — phục hồi 3/3 | `rmq1, rmq2, rmq3` | `_____` | Đối soát khi `drain` | Các ID đã confirm |
+| T0 — before fault | `rmq1, rmq2, rmq3` | `_____` | Succeeded | `before-01..03` |
+| T1 — leader stopped | `rmq2, rmq3` | `_____` | Succeeded after re-election | `after-leader-stop-01` |
+| T2 — 3/3 restored | `rmq1, rmq2, rmq3` | `_____` | None sent | Membership verification |
+| T3 — majority lost | `rmq3` | No leader with quorum | No successful confirm | `while-minority-01` |
+| T4 — 2/3 restored | `rmq2, rmq3` | `_____` | Succeeded after stabilization | `after-majority-restore-01` |
+| T5 — 3/3 restored | `rmq1, rmq2, rmq3` | `_____` | Reconciled during `drain` | Confirmed IDs |
 
-Một bài lab đạt yêu cầu khi có đủ bằng chứng sau: (a) cluster từng có 3 node và queue thuộc loại quorum với 3 member; (b) có dấu vết **leader thay đổi** sau khi node leader dừng; (c) trong giai đoạn 2/3, ứng dụng nhận publisher confirm thành công; (d) trong giai đoạn 1/3, không nhận xác nhận ghi thành công; (e) sau khôi phục, các message đã confirm còn đọc được bằng manual ack. Lưu ảnh/sao chép log console chứa node, thời điểm, ID và kết quả, không chỉ chụp số lượng message.
+A lab passes when all of the following evidence is present: (a) the cluster had 3 nodes and the queue was type `quorum` with 3 members; (b) there is evidence of a **leader change** after the leader node stopped; (c) during the 2/3 phase, the application received a successful publisher confirm; (d) during the 1/3 phase, no successful write confirm was received; (e) after recovery, all confirmed messages remain readable via manual ack. Save screenshots or copy console logs containing node names, timestamps, IDs, and outcomes—not just message counts.
 
-### Phân tích kết quả: câu hỏi tự kiểm tra
+### Result Analysis: Self-Check Questions
 
-1. Vì sao dừng **một** node trong nhóm 3 thành viên vẫn có thể bầu leader, còn dừng **hai** node thì không? Viết phép tính majority.
-2. Nếu node dừng là follower, có phải luôn phải bầu leader mới không? Vì sao?
-3. Vì sao `basicPublish()` chạy xong mà chưa có publisher confirm thì không đủ bằng chứng dữ liệu đã an toàn?
-4. Sau khi leader cũ khởi động lại, tại sao nó có thể tiếp tục làm follower?
-5. Nếu producer retry khi không biết kết quả của một lần publish trước, consumer phải phòng tránh điều gì?
-6. Kết quả nào trong lab mô phỏng **node mất nguồn**, và tại sao nó chưa thay thế được kiểm thử **chia cắt mạng**?
+1. Why can stopping **one** node in a 3-member group still elect a leader, whereas stopping **two** cannot? Write out the majority calculation.
+2. If the stopped node is a follower, must a new leader always be elected? Why or why not?
+3. Why is completing `basicPublish()` without a publisher confirm insufficient proof that data is safe?
+4. After the old leader restarts, why can it remain a follower?
+5. If a producer retries when the outcome of an earlier publish is unknown, what must the consumer guard against?
+6. Which result in the lab simulates a **node power loss**, and why does it not replace **network partition** testing?
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh/xử lý trong lab |
+| Symptom | Common cause | Verification / handling in lab |
 | --- | --- | --- |
-| `join_cluster` lỗi, `cluster_status` chỉ có 1 node | Các node chưa sẵn sàng, sai hostname/cookie hoặc volume cũ | Kiểm tra `rabbitmq-diagnostics -q ping`, hostname, cùng Erlang cookie và `docker compose logs`; chỉ dựng lại volume nếu đây là lab và chấp nhận mất dữ liệu lab. |
-| `queueDeclare` không tạo được 3 thành viên | Chưa có cluster đủ 3 node hoặc cấu hình queue sai | Kiểm tra `cluster_status` trước khi `init`; xem `quorum_status`, type `quorum` và group size 3. |
-| Dừng `rmq1` xong publisher không kết nối được | Vẫn dùng cổng `5672` của node đã dừng | Chuyển sang `5673` hoặc `5674`; quan sát leader thực tế trước khi đánh giá failover. |
-| Gửi ngay sau khi dừng leader bị timeout | Leader election chưa hoàn thành | Kiểm tra trạng thái leader từ node sống, rồi thử lại với **ID mới**; ghi nhận thời gian gián đoạn. |
-| `while-minority-01` không timeout theo đúng một kiểu lỗi | Kênh hoặc node có thể từ chối hoặc treo RPC trước bước confirm | Ghi rõ loại lỗi và mốc thời gian; tiêu chí là **không có publisher confirm thành công**. |
-| Sau khôi phục, số message khác dự tính | Có publish chưa confirm, consumer khác hoặc đã `drain` trước | Đối soát theo `messageId` với danh sách **đã confirm**, không suy luận chỉ từ `messages_ready`. |
+| `join_cluster` fails, `cluster_status` shows only 1 node | Nodes not ready yet, wrong hostname/cookie, or stale volume | Check `rabbitmq-diagnostics -q ping`, hostnames, matching Erlang cookie, and `docker compose logs`; recreate volumes only in a disposable lab. |
+| `queueDeclare` does not create 3 members | Cluster does not yet have 3 nodes or queue arguments are wrong | Check `cluster_status` before `init`; inspect `quorum_status`, type `quorum`, and group size 3. |
+| After stopping `rmq1`, publisher cannot connect | Still connecting to port `5672` of the stopped node | Switch to `5673` or `5674`; inspect the actual leader before evaluating failover. |
+| Sending immediately after leader stop times out | Leader election has not finished yet | Check leader state from a surviving node, then retry with a **new ID**; record the interruption duration. |
+| `while-minority-01` does not time out with one uniform error type | Channel or node may reject or hang RPC before the confirm stage | Record the exact error type and timestamp; the criterion is **no successful publisher confirm**. |
+| After recovery, message count differs from expectations | Unconfirmed publish, another consumer, or prior `drain` ran | Reconcile by `messageId` against the **confirmed** list rather than inferring from `messages_ready` alone. |
 
-### Dọn môi trường
+### Cleanup
 
-Khi đã lưu xong bằng chứng, dừng môi trường lab:
+Once you have saved your evidence, stop the lab environment:
 
 ```bash
 docker compose down
 ```
 
-Lệnh trên giữ lại named volumes để có thể khảo sát tiếp. **Chỉ khi chủ động muốn xóa toàn bộ dữ liệu thử nghiệm** mới chạy:
+This command preserves named volumes for further inspection. **Only when you intentionally want to delete all test data**, run:
 
 ```bash
 docker compose down -v
 ```
 
-## 8. Mở rộng thử nghiệm
+## 8. Extending the Experiment
 
-Khi đã nắm vững hai kịch bản chính, thử lặp lại thí nghiệm A với **follower** (leader không đổi), hoặc tạo một quorum queue **5 thành viên** và tính ngưỡng `3/5`: hai node có thể dừng, nhưng node thứ ba dừng sẽ làm mất đa số. Một bước nâng cao khác là mô phỏng network partition bằng công cụ mạng có kiểm soát; khi đó phải xác định rõ **phía nào có đa số**, vì một node vẫn `Up` không đồng nghĩa quorum queue của nó có quyền commit.
+Once you master the two main scenarios, repeat Experiment A with a **follower** (leader stays unchanged), or create a **5-member** quorum queue and calculate the `3/5` threshold: two nodes can stop, while stopping a third loses majority. An advanced step is simulating a network partition with controlled network tooling; in that case, identify **which side holds majority**, because an `Up` node does not mean its quorum queue has authority to commit.
 
-Trong vận hành thật, đo thêm thời gian bầu leader, độ trễ publisher confirm, số lần reconnect, unacked deliveries và tỷ lệ redelivery. Thiết kế client nên kết nối lại qua nhiều địa chỉ broker hoặc endpoint cân bằng tải phù hợp, dùng publisher confirms, acknowledgement thủ công và xử lý thông điệp theo kiểu idempotent.
+In real operations, additionally measure leader election duration, publisher confirm latency, reconnect counts, unacked deliveries, and redelivery rates. Client design should reconnect across multiple broker addresses or an appropriate load-balanced endpoint, use publisher confirms, manual acknowledgements, and idempotent message processing.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): membership, majority, leader election, data safety, publisher confirms.
-- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): `join_cluster`, node naming và yêu cầu cùng Erlang cookie.
-- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): hành vi khi leader biến mất và ảnh hưởng của mất kết nối.
-- [rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status` và các lệnh quản trị quorum queue.
+- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): `join_cluster`, node naming, and shared Erlang cookie requirement.
+- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): behavior when a leader disappears and effects of connectivity loss.
+- [rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status` and quorum queue administrative commands.
 - [RabbitMQ Java Client API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/): `confirmSelect`, `waitForConfirmsOrDie`, `basicGet`, `basicAck`.

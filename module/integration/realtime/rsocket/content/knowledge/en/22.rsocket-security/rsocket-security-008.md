@@ -1,63 +1,63 @@
-# Bảo vệ riêng yêu cầu ngược từ máy chủ về phía kết nối
+# Protecting Reverse Requests from Server to Client Connections
 
-## Bối cảnh: máy chủ cũng có thể gọi ngược về client
+## Context: The Server Can Also Call Back to the Client
 
-RSocket là giao thức hai chiều. Sau khi kết nối được thiết lập, hai peer đều có thể vừa gửi request vừa xử lý request từ phía bên kia. Vì vậy, một ứng dụng thường được gọi là client vẫn có thể đóng vai trò responder và nhận yêu cầu do máy chủ khởi tạo.
+RSocket is a bidirectional protocol. Once a connection is established, both peers can send requests and handle requests from the other side. Therefore, an application commonly referred to as a client can still act as a responder and receive requests initiated by the server.
 
-Ví dụ, một dịch vụ quản lý thiết bị giữ kết nối RSocket tới các gateway. Khi cần đồng bộ cấu hình hoặc yêu cầu gateway chụp trạng thái, máy chủ dùng requester gắn với kết nối để gửi request ngược về gateway. Gateway nhận request qua responder cục bộ và thực thi hành động trên thiết bị.
+For example, a device management service maintains RSocket connections to gateways. When needing to sync configuration or instruct a gateway to snapshot its status, the server uses the connection's requester to send a reverse request back to the gateway. The gateway receives the request through its local responder and executes the action on the device.
 
-Luồng này tạo ra một ranh giới bảo mật riêng:
+This flow creates a distinct security boundary:
 
-- Ở chiều thông thường, client gửi request tới server; server xác thực và phân quyền request đến.
-- Ở chiều ngược, server gửi request tới client; client phải xác thực danh tính server và kiểm tra server có được phép gọi route đó hay không.
+- In the normal direction, the client sends requests to the server; the server authenticates and authorizes incoming requests.
+- In the reverse direction, the server sends requests to the client; the client must authenticate the server's identity and verify whether the server is permitted to call that route.
 
-Cấu hình bảo vệ các route phía server không tự động bảo vệ responder phía client. Nếu client chấp nhận request ngược mà không kiểm tra danh tính peer, bất kỳ thành phần nào có thể gửi request qua kết nối hoặc chiếm quyền kết nối đều có thể kích hoạt handler nhạy cảm.
+Security configurations protecting server-side routes do not automatically protect client-side responders. If a client accepts reverse requests without verifying the peer's identity, any component capable of sending requests over the connection or hijacking the connection can trigger sensitive handlers.
 
-Bài học này tập trung vào cách đăng ký responder phía client, đặt interceptor bảo mật đúng tại điểm nhận request ngược, xác thực server bằng token hoặc danh tính transport, phân quyền theo route và kiểm thử các trường hợp bị từ chối.
+This lesson focuses on registering client-side responders, placing the security interceptor accurately at the point receiving reverse requests, authenticating the server via tokens or transport identity, authorizing by route, and testing rejection scenarios.
 
-## 1. Hiểu đúng hướng của request trong RSocket
+## 1. Understanding Request Direction in RSocket
 
-Trong HTTP truyền thống, client thường gửi request và server trả response. RSocket giữ kết nối hai chiều và cho phép mỗi peer khởi tạo request sau khi SETUP hoàn tất. Vì vậy, từ “client” và “server” chỉ mô tả vai trò lúc thiết lập kết nối hoặc vai trò triển khai; chúng không quyết định cố định bên nào được gửi request.
+In traditional HTTP, the client sends requests and the server returns responses. RSocket keeps a bidirectional connection and allows either peer to initiate requests after `SETUP` completes. Thus, the terms "client" and "server" only describe connection-initiation roles or deployment roles; they do not permanently dictate which side may send requests.
 
-Ví dụ kết nối giữa máy chủ quản lý và gateway:
+Example connection between a management server and a gateway:
 
 ~~~mermaid
 sequenceDiagram
     participant G as Gateway (client)
-    participant S as Server quản lý
-    G->>S: SETUP + thông tin xác thực gateway
-    Note over G,S: Kết nối RSocket được thiết lập
+    participant S as Management Server
+    G->>S: SETUP + gateway credentials
+    Note over G,S: RSocket connection established
     G->>S: REQUEST_RESPONSE gateway.status
-    S-->>G: PAYLOAD trạng thái
+    S-->>G: PAYLOAD status
     S->>G: REQUEST_RESPONSE gateway.apply-config
-    Note over G: Gateway xác thực server và kiểm tra quyền route
-    G-->>S: PAYLOAD kết quả áp dụng
+    Note over G: Gateway authenticates server and checks route permissions
+    G-->>S: PAYLOAD apply result
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Gateway là requester khi gửi gateway.status.
-- Server là responder cho request gateway.status.
-- Server trở thành requester khi gọi gateway.apply-config.
-- Gateway trở thành responder cho request ngược gateway.apply-config.
+- The gateway is the requester when sending `gateway.status`.
+- The server is the responder for the `gateway.status` request.
+- The server becomes the requester when calling `gateway.apply-config`.
+- The gateway becomes the responder for the reverse `gateway.apply-config` request.
 
-Mỗi interaction có một requester và một responder cụ thể. Hai vai trò này đổi theo hướng của request, không phải theo tên client/server.
+Each interaction has a specific requester and responder. These two roles flip according to request direction, not according to the names client or server.
 
-### Ba lớp cần phân biệt
+### Three Layers to Distinguish
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 |---|---|---|
-| Kết nối | Peer nào đã thiết lập session? | Gateway kết nối tới server |
-| Xác thực | Ai đang gửi request hiện tại? | Dịch vụ device-orchestrator |
-| Phân quyền | Peer đó được gọi route nào? | Chỉ được gọi gateway.refresh và gateway.apply-config |
+| Connection | Which peer established the session? | Gateway connects to server |
+| Authentication | Who is sending the current request? | Service `device-orchestrator` |
+| Authorization | Which routes is that peer allowed to call? | Only allowed to call `gateway.refresh` and `gateway.apply-config` |
 
-Xác thực gateway trong SETUP giúp server biết gateway nào đang kết nối. Điều đó không tự chứng minh với gateway rằng request ngược thực sự do server đáng tin cậy gửi. Gateway cần một cơ chế xác thực server độc lập.
+Authenticating the gateway in `SETUP` lets the server know which gateway is connecting. It does not inherently prove to the gateway that a reverse request genuinely came from a trusted server. The gateway needs an independent server authentication mechanism.
 
-## 2. Xác định đúng điểm nhận request ngược
+## 2. Identifying the Exact Reverse Request Entry Point
 
-Phía client cần có responder để xử lý request do server gửi. Spring Framework cho phép dùng RSocketMessageHandler với các phương thức @MessageMapping để tạo responder phía client.
+The client side needs a responder to handle requests sent by the server. Spring Framework lets you use `RSocketMessageHandler` with `@MessageMapping` methods to build a client-side responder.
 
-Ví dụ handler:
+Example handler:
 
 ~~~java
 class GatewayReverseHandler {
@@ -80,9 +80,9 @@ class GatewayReverseHandler {
 }
 ~~~
 
-Các route này là API mà gateway công bố cho server gọi ngược. Chỉ đăng ký những route cần thiết; không tạo một handler tổng quát có thể thực thi lệnh tùy ý.
+These routes form the API the gateway exposes for server callbacks. Register only required routes; never create a generic handler capable of executing arbitrary commands.
 
-Tạo responder và gắn vào RSocketRequester.Builder:
+Create the responder and attach it to `RSocketRequester.Builder`:
 
 ~~~java
 SocketAcceptor clientResponder =
@@ -99,53 +99,53 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp(serverHost, serverPort);
 ~~~
 
-RSocketMessageHandler.responder(...) tạo một SocketAcceptor từ các handler có annotation. RSocketConnector.acceptor(...) đăng ký responder cục bộ để xử lý request đến từ peer. RSocketRequester.Builder.rsocketConnector(...) mở điểm cấu hình connector cấp thấp.
+`RSocketMessageHandler.responder(...)` creates a `SocketAcceptor` from annotated handlers. `RSocketConnector.acceptor(...)` registers the local responder to handle incoming requests from the peer. `RSocketRequester.Builder.rsocketConnector(...)` exposes the low-level connector configuration point.
 
-Đoạn code trên chỉ đăng ký responder. Nó chưa áp dụng xác thực hoặc phân quyền cho các request ngược. Phần bảo mật cần được gắn vào chính acceptor của connector, nơi gateway nhận request từ server.
+The code above only registers the responder. It does not yet enforce authentication or authorization on reverse requests. Security must be attached directly to the connector's acceptor, where the gateway receives requests from the server.
 
-### Vì sao không chỉ bảo vệ controller phía server?
+### Why Protecting Only Server Controllers Is Not Enough
 
-Spring Security RSocket thường được gắn vào RSocketServer để bảo vệ các request đến server. Cấu hình đó kiểm soát chiều client gọi server. Request ngược được xử lý bởi responder phía client, nằm trong RSocketConnector của gateway.
+Spring Security RSocket is typically attached to `RSocketServer` to protect incoming requests to the server. That configuration governs client-to-server calls. Reverse requests are handled by the client-side responder inside the gateway's `RSocketConnector`.
 
-Do đó, cần có interceptor bảo mật tại connector phía gateway. Nếu chỉ cấu hình RSocketSecurity cho server mà không gắn policy vào client responder, route ngược vẫn có thể không được bảo vệ theo chính sách mà gateway mong muốn.
+Consequently, a security interceptor is needed on the gateway's connector. Configuring `RSocketSecurity` solely on the server without attaching a policy to the client responder leaves reverse routes unprotected against the gateway's intended policy.
 
-## 3. Xác thực server riêng với xác thực client trong SETUP
+## 3. Authenticating the Server Separately from Client SETUP Auth
 
-RSocket dùng frame SETUP do bên khởi tạo kết nối gửi để thương lượng MIME type và các tham số session. Trong mô hình gateway kết nối tới server, thông tin xác thực trong SETUP thường giúp server xác thực gateway.
+RSocket uses the `SETUP` frame sent by the connection initiator to negotiate MIME types and session parameters. In a gateway-to-server model, authentication metadata in `SETUP` typically allows the server to authenticate the gateway.
 
-Điều này tạo ra hai danh tính riêng:
+This creates two distinct identities:
 
-- **Danh tính gateway:** được server xác thực khi gateway kết nối.
-- **Danh tính server:** phải được gateway xác thực trước khi gateway thực thi request ngược.
+- **Gateway identity:** authenticated by the server when the gateway connects.
+- **Server identity:** must be authenticated by the gateway before the gateway executes reverse requests.
 
-Không nên lấy clientId trong payload hoặc thông tin gateway gửi lên SETUP rồi xem đó là bằng chứng danh tính server. Đó là thông tin do phía khởi tạo kết nối cung cấp.
+Do not take a `clientId` in payloads or information the gateway sent in `SETUP` and treat it as proof of the server's identity. That data was provided by the connection initiator.
 
-Có hai cách phổ biến để xác thực peer gửi request ngược:
+There are two common ways to authenticate the peer sending reverse requests:
 
-### Cách A: xác thực server bằng token ở từng request
+### Option A: Authenticating the Server via Per-Request Tokens
 
-Server gắn một bearer token do hệ thống cấp quyền phát hành vào metadata của từng request ngược. Gateway xác minh chữ ký, issuer, audience và thời hạn token trước khi phân quyền route.
+The server attaches a bearer token issued by the authorization system to the metadata of each reverse request. The gateway verifies the token's signature, issuer, audience, and expiration before authorizing the route.
 
-Cách này phù hợp khi:
+This fits when:
 
-- Một kết nối được dùng chung cho nhiều service hoặc nhiều tenant.
-- Quyền của server có thể thay đổi theo từng request.
-- Cần thu hồi hoặc xoay token mà không phải đóng toàn bộ kết nối.
-- Mỗi route cần một scope riêng.
+- One connection is shared across multiple services or tenants.
+- Server permissions can vary per request.
+- Tokens need to be revoked or rotated without closing the entire connection.
+- Each route requires a separate scope.
 
-### Cách B: xác thực server ở tầng transport
+### Option B: Authenticating the Server at the Transport Layer
 
-Có thể dùng TLS hai chiều (mTLS) để gateway kiểm tra chứng thư của server và server kiểm tra chứng thư gateway. Sau handshake, ứng dụng cần ánh xạ danh tính chứng thư đã được xác minh vào ngữ cảnh bảo mật của connection hoặc request.
+Mutual TLS (mTLS) allows the gateway to verify the server's certificate while the server verifies the gateway's certificate. After the handshake, the application maps the verified certificate identity into the connection or request security context.
 
-mTLS xác thực peer ở tầng transport và mã hóa dữ liệu trên đường truyền. Nó không tự quyết định server được phép gọi mọi route của gateway. Gateway vẫn cần policy phân quyền ở tầng ứng dụng.
+mTLS authenticates the peer at the transport layer and encrypts data in transit. It does not automatically grant the server permission to call every route on the gateway. The gateway still needs application-layer authorization policies.
 
-Trong nhiều hệ thống, mTLS và token theo request được kết hợp: mTLS bảo vệ kết nối và xác thực service ở tầng transport; token mang scope hoặc ngữ cảnh quyền cụ thể cho từng request.
+In many systems, mTLS and per-request tokens are combined: mTLS secures the connection and authenticates services at the transport layer; tokens carry specific scopes or permission contexts for each request.
 
-## 4. Gửi token trong metadata của request ngược
+## 4. Sending Tokens in Reverse Request Metadata
 
-Spring RSocket hỗ trợ bearer token qua metadata extension. Server có thể gửi token dưới dạng metadata của từng request.
+Spring RSocket supports bearer tokens via metadata extensions. The server can send a token as metadata on each request.
 
-Ví dụ server gửi lệnh cấu hình tới gateway:
+Example of the server sending a configuration command to the gateway:
 
 ~~~java
 private static final MimeType BEARER_AUTH_MIME =
@@ -166,15 +166,15 @@ Mono<CommandAck> sendConfig(
 }
 ~~~
 
-gatewayRequester là requester đại diện cho kết nối tới gateway. Server có thể lấy requester này trong @ConnectMapping hoặc @MessageMapping của Spring và quản lý nó theo vòng đời connection.
+`gatewayRequester` is the requester representing the connection to the gateway. The server can obtain this requester in Spring's `@ConnectMapping` or `@MessageMapping` and manage it across the connection lifecycle.
 
-Token trong ví dụ phải là token do issuer đáng tin cậy cấp cho service server. Token cần có audience hướng tới gateway hoặc nhóm gateway tương ứng. Không dùng token người dùng cuối nếu gateway cần xác thực danh tính service gửi lệnh.
+The token in the example must be issued to the server service by a trusted issuer. The token needs an audience targeting the gateway or corresponding gateway group. Do not use an end-user token if the gateway needs to authenticate the service identity issuing the command.
 
-Metadata được mã hóa theo MIME type của authentication extension. Nếu dùng composite metadata, token có thể đi cùng route và các metadata entry khác trên cùng request.
+Metadata is encoded with the authentication extension MIME type. When using composite metadata, the token can travel alongside the route and other metadata entries on the same request.
 
-### Token phải đại diện cho đúng service
+### The Token Must Represent the Right Service
 
-Ví dụ claim JWT có thể chứa:
+Example JWT claims might contain:
 
 ~~~json
 {
@@ -186,21 +186,21 @@ Ví dụ claim JWT có thể chứa:
 }
 ~~~
 
-Gateway cần kiểm tra ít nhất:
+The gateway must verify at least:
 
-- Chữ ký token hợp lệ theo key của issuer tin cậy.
-- iss đúng issuer đã cấu hình.
-- aud bao gồm ứng dụng hoặc nhóm gateway nhận request.
-- exp chưa hết hạn và nbf đã có hiệu lực nếu được sử dụng.
-- Scope hoặc authority đủ cho route đang gọi.
+- Token signature is valid against a trusted issuer key.
+- `iss` matches the configured issuer.
+- `aud` includes the receiving gateway application or group.
+- `exp` is unexpired and `nbf` is effective if present.
+- Scopes or authorities suffice for the called route.
 
-JWT hợp lệ về chữ ký nhưng có audience sai vẫn phải bị từ chối. Không chỉ kiểm tra rằng token có thể decode được.
+A JWT with a valid signature yet wrong audience must still be rejected. Never check only that the token can be decoded.
 
-## 5. Cấu hình Spring Security cho responder phía client
+## 5. Configuring Spring Security for the Client-Side Responder
 
-Spring Security cung cấp RSocketSecurity để cấu hình xác thực và phân quyền payload. Với JWT, jwt() đăng ký cơ chế chuyển bearer metadata thành Authentication bằng BearerPayloadExchangeConverter. Gateway có thể dùng cùng cơ chế đó cho request ngược bằng cách gắn interceptor vào connector.
+Spring Security provides `RSocketSecurity` to configure payload authentication and authorization. With JWT, `jwt()` registers the mechanism converting bearer metadata into `Authentication` via `BearerPayloadExchangeConverter`. The gateway can apply the same mechanism to reverse requests by attaching the interceptor to its connector.
 
-Ví dụ policy dành riêng cho các route gateway nhận từ server:
+Example policy dedicated to routes the gateway receives from the server:
 
 ~~~java
 @Configuration
@@ -213,19 +213,19 @@ class GatewayReverseSecurityConfiguration {
 
         security
             .authorizePayload(authorize -> authorize
-                // SETUP do gateway gửi khi kết nối tới server.
+                // SETUP sent by the gateway when connecting to the server.
                 .setup().permitAll()
 
-                // Chỉ service có scope tương ứng được gọi route này.
+                // Only services with the matching scope can call these routes.
                 .route("gateway.refresh")
                     .hasAuthority("SCOPE_gateway:refresh")
                 .route("gateway.apply-config")
                     .hasAuthority("SCOPE_gateway:apply-config")
 
-                // Từ chối request mới không có route được cho phép.
+                // Reject new requests without an allowed route.
                 .anyRequest().denyAll()
 
-                // Các payload tiếp diễn của interaction đã được mở.
+                // Continuing payloads of an already opened interaction.
                 .anyExchange().permitAll()
             )
             .jwt(Customizer.withDefaults());
@@ -236,9 +236,9 @@ class GatewayReverseSecurityConfiguration {
 }
 ~~~
 
-Cấu hình trên giả định JWT authority converter ánh xạ các scope thành authority có tiền tố SCOPE_. Nếu hệ thống sử dụng quy tắc claim hoặc tiền tố khác, hãy cấu hình converter và tên authority tương ứng.
+This configuration assumes the JWT authority converter maps scopes into `SCOPE_`-prefixed authorities. If the system uses different claim rules or prefixes, configure the converter and authority names accordingly.
 
-ReactiveJwtDecoder cũng cần được cấu hình để xác minh token:
+`ReactiveJwtDecoder` must also be configured to verify tokens:
 
 ~~~java
 @Bean
@@ -249,26 +249,26 @@ ReactiveJwtDecoder jwtDecoder() {
 }
 ~~~
 
-Trong hệ thống thực tế, cần thêm validator cho audience gateway-control và các quy tắc claim riêng của tổ chức. Không chỉ dựa vào issuer nếu token có thể được phát hành cho nhiều resource server khác nhau.
+In real systems, add validators for the `gateway-control` audience and organization-specific claim rules. Do not rely solely on the issuer if tokens can be issued for multiple different resource servers.
 
-Ví dụ JWT cần Spring Security RSocket và OAuth 2.0 Resource Server/JWT support. Trong dự án Spring Boot, có thể dùng spring-security-rsocket cùng spring-boot-starter-oauth2-resource-server; để Spring Boot quản lý phiên bản dependency theo BOM của dự án.
+The JWT example requires Spring Security RSocket and OAuth 2.0 Resource Server/JWT support. In Spring Boot projects, use `spring-security-rsocket` together with `spring-boot-starter-oauth2-resource-server`; let Spring Boot manage dependency versions via the project BOM.
 
-### Vì sao có cả anyRequest() và anyExchange()?
+### Why Are Both anyRequest() and anyExchange() Present?
 
-Một request-stream hoặc request-channel bắt đầu bằng frame request chứa route và metadata. Các payload tiếp theo của cùng interaction có thể không lặp lại metadata route.
+A request-stream or request-channel starts with a request frame containing route and metadata. Subsequent payloads in the same interaction may not repeat routing metadata.
 
-- anyRequest() áp dụng cho request mở đầu. Các route không khớp quy tắc cụ thể bị từ chối.
-- anyExchange() áp dụng cho những exchange còn lại, bao gồm payload tiếp diễn của interaction đã được mở.
+- `anyRequest()` applies to opening requests. Routes not matching specific rules are rejected.
+- `anyExchange()` applies to remaining exchanges, including continuing payloads of an already opened interaction.
 
-Vì vậy, policy trên cho phép payload tiếp diễn sau khi request mở đầu đã được xác thực và phân quyền. Nếu ứng dụng không sử dụng stream hoặc channel ngược, có thể thiết kế policy đơn giản hơn, nhưng vẫn cần từ chối request mới không có route được phép.
+Thus, the policy above allows continuing payloads once the opening request has been authenticated and authorized. If the application does not use reverse streams or channels, a simpler policy can be designed, while still rejecting new requests lacking permitted routes.
 
-Trong cấu hình minh họa, anyExchange().permitAll() cũng cho phép các exchange không phải request, trong đó có metadata push. Nếu ứng dụng dùng METADATA_PUSH để thay đổi trạng thái hoặc quyền của connection, cần bổ sung PayloadInterceptor riêng để kiểm tra loại metadata, principal và nội dung trước khi xử lý; không dựa vào rule route của request.
+In the illustrative configuration, `anyExchange().permitAll()` also permits non-request exchanges, including metadata push. If the application uses `METADATA_PUSH` to alter session state or connection permissions, add a dedicated `PayloadInterceptor` to inspect metadata type, principal, and contents before handling; do not rely on request route rules.
 
-Thứ tự rule rất quan trọng: rule route cụ thể phải đứng trước rule tổng quát. Spring Security sử dụng rule đầu tiên khớp với payload.
+Rule order matters greatly: specific route rules must precede general rules. Spring Security applies the first rule matching the payload.
 
-## 6. Gắn interceptor vào client-side RSocketConnector
+## 6. Attaching the Interceptor to the Client-Side RSocketConnector
 
-Khai báo PayloadSocketAcceptorInterceptor chưa đủ. Interceptor cần được gắn vào connector của gateway để bảo vệ responder đang xử lý request đến.
+Declaring `PayloadSocketAcceptorInterceptor` is not enough. The interceptor must be attached to the gateway's connector to protect the responder processing incoming requests.
 
 ~~~java
 @Configuration
@@ -300,15 +300,15 @@ class GatewayRSocketClientConfiguration {
 }
 ~~~
 
-Điểm quan trọng là forSocketAcceptor(...) được đăng ký trên RSocketConnector phía gateway. Đây là nơi connector nhận SETUP và tạo responder xử lý request từ server.
+The key detail is `forSocketAcceptor(...)` registered on the gateway's `RSocketConnector`. That is where the connector handles `SETUP` and creates the responder handling requests from the server.
 
-SecuritySocketAcceptorInterceptor bọc PayloadSocketAcceptorInterceptor để áp dụng security context và policy vào acceptor. Trong ứng dụng chỉ có client responder, cần tạo và gắn interceptor này rõ ràng. Auto-configuration RSocket Security của Spring Boot chủ yếu đăng ký interceptor cho RSocket server do ứng dụng mở; không nên giả định nó tự gắn policy vào mọi client-side responder.
+`SecuritySocketAcceptorInterceptor` wraps `PayloadSocketAcceptorInterceptor` to enforce security context and policy on the acceptor. In applications having only a client responder, create and attach this interceptor explicitly. Spring Boot's RSocket Security auto-configuration primarily registers the interceptor for RSocket servers opened by the application; do not assume it automatically applies policies to every client-side responder.
 
-Nếu ứng dụng vừa mở server endpoint vừa kết nối tới server khác, hãy xác định riêng policy cho từng acceptor. Không dùng chung một cấu hình rộng cho hai hướng nếu quyền của các route và danh tính peer khác nhau.
+If an application both opens a server endpoint and connects to another server, define separate policies for each acceptor. Never reuse a single broad configuration across both directions if route permissions and peer identities differ.
 
-## 7. Lấy danh tính đã xác thực trong handler
+## 7. Retrieving the Authenticated Identity in the Handler
 
-Sau khi interceptor xác thực JWT, handler có thể lấy Authentication từ Reactor Security Context để ghi audit hoặc áp dụng thêm quy tắc nghiệp vụ.
+After the interceptor verifies the JWT, the handler can retrieve `Authentication` from the Reactor Security Context for auditing or further business checks.
 
 ~~~java
 class GatewayReverseHandler {
@@ -333,24 +333,24 @@ class GatewayReverseHandler {
 }
 ~~~
 
-authentication.getName() ở đây đại diện cho service đã được xác thực từ bearer token. Không lấy tên service từ trường requestedBy trong payload rồi dùng làm danh tính. Payload chỉ chứa dữ liệu nghiệp vụ; danh tính phải đến từ security context do cơ chế xác thực tạo ra.
+`authentication.getName()` here represents the service authenticated via the bearer token. Never read a `requestedBy` field from the payload and treat it as the identity. Payloads carry only business data; identity must come from the security context produced by the authentication mechanism.
 
-Có thể ghi audit gồm:
+Audits can record:
 
-- Principal/service name đã xác thực.
-- Route được gọi.
-- Device hoặc tenant đích.
-- Operation ID và correlation ID.
-- Kết quả cho phép hoặc từ chối.
-- Thời điểm và thời lượng xử lý.
+- Authenticated principal/service name.
+- Invoked route.
+- Target device or tenant.
+- Operation ID and correlation ID.
+- Allow or deny decision.
+- Timestamp and processing duration.
 
-Không ghi nguyên token hoặc secret vào log.
+Never write raw tokens or secrets to logs.
 
-## 8. Server lấy requester của kết nối và gọi ngược về client
+## 8. Server Capturing the Connection Requester and Calling Back to the Client
 
-Phía server cần giữ requester đại diện cho kết nối gateway. Spring cho phép nhận RSocketRequester trong phương thức @ConnectMapping hoặc @MessageMapping.
+The server side needs to retain the requester representing a gateway connection. Spring allows accepting `RSocketRequester` inside `@ConnectMapping` or `@MessageMapping` methods.
 
-Ví dụ đăng ký kết nối:
+Example connection registration:
 
 ~~~java
 @Controller
@@ -365,7 +365,7 @@ class GatewayConnectionController {
     @ConnectMapping
     Mono<Void> connected(RSocketRequester requester,
                          @Payload GatewayHello hello) {
-        // clientPrincipal phải lấy từ xác thực connection ở server.
+        // clientPrincipal must come from connection authentication on the server.
         return registry.register(
             authenticatedGatewayId(),
             requester
@@ -374,9 +374,9 @@ class GatewayConnectionController {
 }
 ~~~
 
-authenticatedGatewayId() trong ví dụ là placeholder cho principal được server xác thực từ connection context. Không dùng hello.gatewayId() làm khóa tin cậy nếu chưa đối chiếu nó với danh tính đã xác thực.
+`authenticatedGatewayId()` in this example is a placeholder for the principal authenticated by the server from the connection context. Never trust `hello.gatewayId()` as a registry key without matching it against the verified identity.
 
-Sau khi connection đã được đăng ký và @ConnectMapping hoàn tất, service có thể lấy requester và gửi lệnh ngược:
+Once the connection is registered and `@ConnectMapping` finishes, services can retrieve the requester and send reverse commands:
 
 ~~~java
 Mono<CommandAck> requestGatewayRefresh(
@@ -392,46 +392,46 @@ Mono<CommandAck> requestGatewayRefresh(
 }
 ~~~
 
-Không nên khởi chạy request ngược đồng bộ ngay trong lúc đang xử lý SETUP nếu luồng xử lý cần connection hoàn tất trước. Hãy lưu requester sau khi xác thực và khởi chạy công việc sau khi quá trình thiết lập connection hoàn thành.
+Do not synchronously fire reverse requests right inside `SETUP` processing if the flow requires the connection to complete first. Store the requester after authentication and initiate work once connection establishment finishes.
 
-Khi connection đóng, registry phải loại bỏ requester tương ứng. Không giữ requester cũ rồi tiếp tục gửi command tới một session đã hết hiệu lực.
+When the connection closes, the registry must remove the corresponding requester. Never keep stale requesters and send commands to an expired session.
 
-## 9. Bảo vệ từng route theo quyền tối thiểu
+## 9. Protecting Each Route with Least Privilege
 
-Không phải mọi request ngược đều có mức rủi ro giống nhau. Một route yêu cầu làm mới trạng thái có thể ít nhạy cảm hơn route cập nhật firmware hoặc mở khóa thiết bị.
+Not every reverse request carries the same risk level. A route requesting a status refresh is typically less sensitive than a route updating firmware or unlocking a device.
 
-Nên thiết kế authority theo hành động:
+Design authorities per action:
 
-| Route | Authority đề xuất | Tác động |
+| Route | Suggested Authority | Impact |
 |---|---|---|
-| gateway.refresh | SCOPE_gateway:refresh | Yêu cầu gateway đồng bộ trạng thái |
-| gateway.apply-config | SCOPE_gateway:apply-config | Thay đổi cấu hình thiết bị |
-| gateway.restart | SCOPE_gateway:restart | Khởi động lại gateway |
-| gateway.unlock | SCOPE_gateway:unlock | Thao tác điều khiển nhạy cảm |
+| `gateway.refresh` | `SCOPE_gateway:refresh` | Requests gateway to sync status |
+| `gateway.apply-config` | `SCOPE_gateway:apply-config` | Modifies device configuration |
+| `gateway.restart` | `SCOPE_gateway:restart` | Restarts the gateway |
+| `gateway.unlock` | `SCOPE_gateway:unlock` | Sensitive control action |
 
-Một service chỉ cần đồng bộ trạng thái không nên được cấp quyền restart hoặc unlock. Token nên chứa đúng scope mà service cần, có thời hạn ngắn và audience rõ ràng.
+A service that only syncs status should not receive restart or unlock permissions. Tokens should contain only the exact scopes the service requires, with short lifetimes and explicit audiences.
 
-### Kiểm tra quyền ở cả route và nghiệp vụ
+### Checking Both Route and Business Permissions
 
-Route authorization xác định peer có được phép gọi chức năng đó hay không. Service nghiệp vụ vẫn cần kiểm tra điều kiện cụ thể:
+Route authorization decides whether the peer can call the operation. The business service still needs to verify specific conditions:
 
-- Gateway có thuộc tenant hoặc nhóm mà service được quản lý không?
-- Lệnh có hợp lệ với trạng thái hiện tại của thiết bị không?
-- Người dùng hoặc quy trình nghiệp vụ có phê duyệt thao tác nhạy cảm không?
-- Operation ID đã được xử lý chưa?
-- Lệnh có hết hạn hoặc vượt giới hạn tốc độ không?
+- Does the gateway belong to a tenant or group the service is allowed to manage?
+- Is the command valid for the device's current state?
+- Did a user or business workflow approve the sensitive action?
+- Has the Operation ID already been processed?
+- Has the command expired or exceeded rate limits?
 
-Có quyền gọi gateway.apply-config không đồng nghĩa mọi cấu hình đều hợp lệ. Route security và business validation là hai lớp bổ sung.
+Having permission to call `gateway.apply-config` does not mean every configuration payload is valid. Route security and business validation are complementary layers.
 
-## 10. Xử lý request-stream và request-channel ngược
+## 10. Handling Reverse Request-Stream and Request-Channel
 
-Một request ngược có thể là request-response, request-stream hoặc request-channel. Quy tắc xác thực ban đầu vẫn cần áp dụng trước khi handler được chạy.
+A reverse request can be request-response, request-stream, or request-channel. Initial authentication rules still apply before any handler runs.
 
-Với request-stream, server mở stream và gateway phát nhiều response. Gateway nên xác thực route và token ở request mở đầu. Các payload response tiếp theo thuộc cùng interaction và tuân theo vòng đời stream đó.
+With request-stream, the server opens a stream and the gateway emits multiple responses. The gateway should authenticate the route and token on the opening request. Subsequent response payloads belong to that same interaction and follow that stream's lifecycle.
 
-Với request-channel, hai phía có thể gửi payload trong cả hai hướng. Cần xác thực và phân quyền request mở đầu; nếu channel mang các lệnh có mức nhạy cảm khác nhau trên từng payload, hãy bổ sung kiểm tra nghiệp vụ trên từng phần tử thay vì dựa hoàn toàn vào route mở đầu.
+With request-channel, both sides can send payloads in both directions. Authenticate and authorize the opening request; if the channel carries commands of varying sensitivity across payloads, add business-level checks on each element rather than relying solely on the opening route.
 
-Ví dụ channel nhận batch command:
+Example channel receiving a batch of commands:
 
 ~~~java
 @MessageMapping("gateway.command-channel")
@@ -442,48 +442,48 @@ Flux<CommandAck> commands(@Payload Flux<GatewayCommand> input) {
 }
 ~~~
 
-Nếu route này được cho phép, mọi command trong channel vẫn cần được kiểm tra loại lệnh, phạm vi thiết bị, sequence, idempotency key và quyền thực hiện. Không nên coi việc channel đã được xác thực một lần là cho phép mọi payload bất kỳ.
+Even when this route is authorized, every command in the channel still requires checks for command type, device scope, sequence, idempotency key, and execution rights. Do not treat single-time channel authentication as carte blanche for arbitrary payloads.
 
-## 11. Các ranh giới bảo mật cần chú ý
+## 11. Security Boundaries to Watch
 
-### SETUP credentials không phải danh tính server
+### SETUP Credentials Are Not Server Identity
 
-Trong kết nối gateway tới server, metadata authentication trong SETUP thường là gateway gửi credential cho server. Nó không xác thực ngược server cho gateway. Muốn xác thực server, dùng token do server trình bày trên từng request ngược hoặc xác thực transport bằng mTLS.
+In a gateway-to-server connection, authentication metadata in `SETUP` is usually the gateway sending credentials to the server. It does not authenticate the server to the gateway. To authenticate the server, use tokens presented by the server on each reverse request or transport authentication via mTLS.
 
-### HTTP Security không tự bảo vệ RSocket responder
+### HTTP Security Does Not Automatically Protect RSocket Responders
 
-Một SecurityWebFilterChain cho HTTP không tự áp dụng cho các request RSocket trên kết nối TCP hoặc WebSocket. RSocket cần interceptor riêng gắn vào SocketAcceptor hoặc connector. Nếu dùng WebSocket transport, đừng giả định các route RSocket tự động được bảo vệ chỉ vì endpoint handshake đi qua hạ tầng HTTP.
+An HTTP `SecurityWebFilterChain` does not apply to RSocket requests over TCP or WebSocket connections. RSocket needs its own interceptor attached to the `SocketAcceptor` or connector. When using WebSocket transport, never assume RSocket routes are automatically protected just because the handshake endpoint passes through HTTP infrastructure.
 
-### Metadata Push không phải request có route
+### Metadata Push Is Not a Routed Request
 
-METADATA_PUSH là thông báo metadata ở phạm vi connection, không phải một request route thông thường. Rule route(...) không thay thế policy cho metadata push. Nếu ứng dụng sử dụng metadata push để thay đổi trạng thái phiên, hãy xác thực nguồn gửi và kiểm tra loại metadata bằng interceptor hoặc logic chuyên biệt. Trong policy mẫu, exchange không phải request được cho phép để các payload tiếp diễn của stream/channel hoạt động; vì vậy phải bổ sung kiểm tra riêng nếu metadata push có tác động bảo mật.
+`METADATA_PUSH` is a connection-scoped metadata notification, not a standard routed request. `route(...)` rules do not replace a policy for metadata push. If the application uses metadata push to change session state, authenticate the sender and inspect metadata types with a dedicated interceptor or logic. In the sample policy, non-request exchanges are permitted so continuing stream/channel payloads work; therefore, add explicit checks if metadata push has security impact.
 
-### Không tin route hoặc identity do payload khai báo
+### Never Trust Payload-Declared Routes or Identities
 
-Route được dùng để chọn handler và phân quyền, nhưng payload vẫn có thể chứa tenantId, deviceId hoặc requestedBy giả mạo. Hãy kiểm tra các giá trị này có thuộc phạm vi của principal đã xác thực hay không.
+Routes select handlers and drive authorization, yet payloads can still contain spoofed `tenantId`, `deviceId`, or `requestedBy` values. Verify these values fall within the authenticated principal's scope.
 
-### Chống phát lại và request trùng
+### Preventing Replay and Duplicate Requests
 
-JWT hợp lệ có thể được dùng lại trong thời hạn hiệu lực. Với lệnh có tác dụng phụ, bổ sung operation ID hoặc idempotency key, timestamp/nonce nếu cần, và kiểm tra trạng thái đã thực hiện. Không dùng token làm mã định danh duy nhất cho từng lệnh.
+A valid JWT can be replayed within its validity window. For commands with side effects, include an operation ID or idempotency key—plus timestamp/nonce if needed—and track execution state. Never treat a token as a unique per-command identifier.
 
-## 12. Kiểm thử bảo vệ request ngược
+## 12. Testing Reverse Request Protection
 
-Nên kiểm thử trên đúng client-side responder, không chỉ kiểm tra policy ở server.
+Test directly against the client-side responder, not just server-side policies.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Server gửi token hợp lệ và có scope cho route | Handler được gọi |
-| Token hết hạn | Request bị từ chối trước khi chạy handler |
-| Chữ ký token không hợp lệ | Request bị từ chối |
-| Issuer hoặc audience không đúng | Request bị từ chối |
-| Token hợp lệ nhưng thiếu authority | Request bị từ chối |
-| Route không nằm trong allow-list | Request bị từ chối |
-| Request không có bearer metadata | Request bị từ chối |
-| Server gọi route được phép nhưng payload sai nghiệp vụ | Service từ chối theo validation |
-| Connection đóng | Requester bị loại khỏi registry |
-| Một connection khác gọi route | Policy được đánh giá theo danh tính của connection đó |
+| Server sends valid token with route scope | Handler is invoked |
+| Expired token | Request rejected before handler runs |
+| Invalid token signature | Request rejected |
+| Wrong issuer or audience | Request rejected |
+| Valid token lacking authority | Request rejected |
+| Route not in allowlist | Request rejected |
+| Request without bearer metadata | Request rejected |
+| Server calls permitted route with invalid business payload | Service rejects per validation |
+| Connection closes | Requester removed from registry |
+| Another connection calls route | Policy evaluated under that connection's identity |
 
-Ví dụ integration test với StepVerifier có thể kiểm tra route được phép và route bị từ chối:
+Example integration test using `StepVerifier` to check permitted and denied routes:
 
 ~~~java
 @Test
@@ -511,49 +511,49 @@ void rejectsReverseRequestWithoutRequiredScope() {
 }
 ~~~
 
-Hai test trên cần một RSocket server test có kết nối tới client responder đã gắn interceptor. validRefreshToken và refreshOnlyToken cần được ký bởi test issuer và chứa các claim khác nhau. Test thứ hai xác nhận token đã xác thực nhưng thiếu quyền vẫn không được thực thi.
+These two tests require a test RSocket server connected to a client responder wired with the interceptor. `validRefreshToken` and `refreshOnlyToken` must be signed by the test issuer with different claims. The second test confirms an authenticated token lacking the required permission still cannot execute.
 
-Ngoài ra, hãy dùng spy hoặc counter để xác nhận service handler không bị gọi trong trường hợp bị từ chối. Chỉ kiểm tra client nhận lỗi là chưa đủ nếu có khả năng handler đã chạy trước khi lỗi được trả về.
+Additionally, use spies or counters to confirm the service handler is never invoked in rejected cases. Checking only that the client receives an error is insufficient if the handler might have executed before the error returned.
 
-### Kiểm thử khi kết nối bị thay thế
+### Testing When Connections Are Replaced
 
-Khi gateway reconnect, requester mới phải được gắn cùng policy bảo mật. Kiểm thử rằng:
+When a gateway reconnects, the new requester must be wired with the exact same security policy. Verify that:
 
-- Mỗi kết nối mới đều có client responder và security interceptor.
-- Token cũ hết hạn không được chấp nhận sau reconnect.
-- Requester cũ bị xóa khỏi registry khi connection đóng.
-- Không có đường code tạo requester phụ mà bỏ qua interceptor.
-- Token của một gateway không thể dùng để gọi route của gateway khác nếu audience hoặc scope không phù hợp.
+- Every new connection attaches the client responder and security interceptor.
+- Old expired tokens are rejected after reconnect.
+- Stale requesters are removed from the registry when connections close.
+- No alternate code path creates an auxiliary requester bypassing the interceptor.
+- One gateway's token cannot invoke another gateway's routes if audience or scope mismatches.
 
-## 13. Những lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-| Cách làm | Rủi ro | Cách xử lý |
+| Practice | Risk | Resolution |
 |---|---|---|
-| Chỉ bảo vệ RSocket server | Request ngược tới client không có policy tương ứng | Gắn interceptor vào client-side connector |
-| Nghĩ SETUP credential của client xác thực server | Chấp nhận nhầm danh tính peer | Xác thực server bằng token riêng hoặc mTLS |
-| Chỉ kiểm tra JWT có chữ ký | Token sai audience vẫn được dùng | Kiểm tra issuer, audience, thời hạn và scope |
-| Cho phép mọi route sau khi kết nối | Server có thể gọi chức năng ngoài nhu cầu | Allow-list route và quyền tối thiểu |
-| Dùng một authority cho mọi lệnh | Quyền điều khiển quá rộng | Tách scope theo hành động |
-| Tin clientId hoặc requestedBy trong payload | Có thể giả mạo tenant hoặc người gửi | Dùng Authentication đã xác thực |
-| Gắn interceptor vào server nhưng quên connector | Chiều server gọi client không được bảo vệ | Đăng ký forSocketAcceptor trên RSocketConnector |
-| Dùng HTTP filter chain thay cho RSocket security | Route RSocket có thể không được kiểm tra | Dùng PayloadSocketAcceptorInterceptor |
-| Cho rằng metadata push được route matcher bảo vệ | Thông báo connection-level không có route | Viết policy riêng cho METADATA_PUSH |
-| Không xóa requester khi connection đóng | Server gửi vào session cũ | Quản lý registry theo lifecycle connection |
-| Không kiểm tra quyền trên từng command trong channel | Một route hợp lệ có thể mang lệnh không hợp lệ | Validate từng payload theo nghiệp vụ |
-| Không kiểm thử handler có thực thi hay không | Có thể lọt tác dụng phụ dù client thấy lỗi | Dùng spy/counter để xác nhận từ chối trước handler |
+| Protecting only the RSocket server | Reverse requests to the client lack equivalent policy | Attach the interceptor to the client-side connector |
+| Assuming client `SETUP` credentials authenticate the server | Mistakenly trusting peer identity | Authenticate the server with separate tokens or mTLS |
+| Checking only JWT signature | Wrong-audience tokens still accepted | Validate issuer, audience, expiry, and scopes |
+| Permitting all routes after connecting | Server can invoke unintended operations | Allowlist routes and enforce least privilege |
+| Using one authority for all commands | Overly broad control privileges | Split scopes by action |
+| Trusting `clientId` or `requestedBy` in payloads | Tenant or sender spoofing | Use verified `Authentication` |
+| Attaching interceptor to server while forgetting connector | Server-to-client direction left unprotected | Register `forSocketAcceptor` on `RSocketConnector` |
+| Using HTTP filter chain instead of RSocket security | RSocket routes may go unchecked | Use `PayloadSocketAcceptorInterceptor` |
+| Assuming route matchers protect metadata push | Connection-level notifications have no route | Write dedicated policies for `METADATA_PUSH` |
+| Not removing requester on connection close | Server sends to stale sessions | Manage registry alongside connection lifecycle |
+| Skipping per-command permission checks in channels | Valid route can carry unauthorized commands | Validate every payload per business rules |
+| Not verifying whether the handler executed | Side effects may leak despite client errors | Use spies/counters to confirm rejection before handler |
 
-## Kết luận
+## Conclusion
 
-RSocket cho phép server chủ động gửi request về client sau khi connection đã được thiết lập. Khi đó client trở thành responder và phải bảo vệ các route mà nó công bố. Chính sách bảo vệ route phía server không tự động áp dụng cho responder phía client.
+RSocket allows servers to proactively send requests back to clients after a connection is established. In that direction, the client becomes the responder and must protect the routes it exposes. Server-side route protection policies do not automatically apply to client-side responders.
 
-Hãy đăng ký client responder bằng RSocketMessageHandler và RSocketConnector, gắn SocketAcceptorInterceptor vào connector, xác thực danh tính server bằng bearer token theo request hoặc danh tính transport đáng tin cậy, rồi phân quyền theo route và scope tối thiểu. Đừng nhầm credential trong SETUP do client gửi với danh tính server; kiểm tra cả audience, issuer, expiry, route, payload nghiệp vụ và vòng đời requester.
+Register the client responder using `RSocketMessageHandler` and `RSocketConnector`, attach `SocketAcceptorInterceptor` to the connector, authenticate the server's identity via per-request bearer tokens or trusted transport identity, and authorize by route and least-privilege scopes. Never confuse client-sent `SETUP` credentials with server identity; validate audience, issuer, expiry, routes, business payloads, and requester lifecycles.
 
-Khi bảo vệ riêng chiều request ngược, mỗi kết nối chỉ nên thực thi các lệnh mà peer đã được xác thực và được cấp quyền rõ ràng. Điều này giúp tránh việc một server hoặc service có kết nối hợp lệ trở thành nguồn gửi lệnh không giới hạn tới client.
+When the reverse request direction is independently protected, each connection will execute only commands that an authenticated peer is explicitly authorized to send. This prevents a server or connected service from becoming an unrestricted command channel to clients.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework RSocket — Client Responders và Server Requester](https://docs.spring.io/spring-framework/reference/rsocket.html)
-- [Spring Security — RSocket Authentication và Authorization](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
+- [Spring Framework RSocket — Client Responders and Server Requester](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Security — RSocket Authentication and Authorization](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [RSocketMessageHandler API](https://docs.spring.io/spring-framework/docs/6.2.18/javadoc-api/org/springframework/messaging/rsocket/annotation/support/RSocketMessageHandler.html)
 - [RSocketRequester.Builder API](https://docs.spring.io/spring-framework/docs/6.2.6/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.Builder.html)
 - [RSocketConnector API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)

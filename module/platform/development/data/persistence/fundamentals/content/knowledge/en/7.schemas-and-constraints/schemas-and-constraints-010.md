@@ -1,32 +1,32 @@
-# Bảo toàn bất biến trải trên nhiều trường hoặc bản ghi
+# Enforcing Invariants Spanning Multiple Fields or Records
 
-Một hệ thống bán hàng ghi một hóa đơn có `total_amount = 150.000` nhưng tổng các dòng hàng chỉ là `140.000`. Một dịch vụ khác kiểm tra “còn một sản phẩm trong kho”, rồi hai yêu cầu cùng đặt thành công. Hệ thống đặt phòng cũng có thể chấp nhận hai lịch trùng nhau vì cả hai transaction đã nhìn thấy phòng còn trống lúc bắt đầu.
+A sales system records an invoice with `total_amount = 150.000` while the sum of its lines is only `140.000`. Another service checks "one item left in stock," and two requests both place successful orders. A room-booking system accepts two overlapping reservations because both transactions saw the room free at start time.
 
-Các thao tác này có thể đều **hợp lệ về kiểu dữ liệu** và mỗi câu lệnh SQL riêng lẻ có thể thành công. Vấn đề nằm ở **bất biến (invariant)**: quy tắc phải đúng với *toàn bộ trạng thái dữ liệu được chấp nhận*, đôi khi liên quan nhiều cột, nhiều hàng hoặc nhiều bảng và phải tiếp tục đúng dưới tải đồng thời.
+Each operation may be **valid by data type**, and each individual SQL statement may succeed. The issue lies in **invariants**: rules that must hold across *the entire accepted data state*, sometimes spanning multiple columns, rows, or tables, and continuing to hold under concurrent load.
 
-Bài này thuộc chương **Lược đồ và ràng buộc** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module giúp người học hiểu lưu trữ dữ liệu bền vững trong Java: từ mô hình dữ liệu, schema, truy vấn/chỉ mục đến transaction, isolation, concurrency; thiết kế ranh giới persistence, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Trọng tâm của bài là cách **phát biểu bất biến**, chọn cơ chế bảo vệ tương ứng và **kiểm thử dưới tình huống cạnh tranh**, thay vì chỉ xác nhận một đoạn validation Java hoạt động khi chạy tuần tự.
+This lesson belongs to the **Schemas and Constraints** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module helps learners master durable persistence in Java: from data models, schemas, and queries/indexes to transactions, isolation, and concurrency; designing persistence boundaries, handling connection errors, evolving schemas, security, backup, and performance optimization. This lesson focuses on **stating invariants**, selecting matching enforcement mechanisms, and **testing under contention**, rather than merely verifying that a Java validation check works sequentially.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt bất biến **một trường**, **nhiều trường trên cùng hàng**, **nhiều hàng**, **nhiều bảng** và **xuyên dịch vụ**.
-- Dùng `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY` và những cơ chế chuyên biệt đúng phạm vi, hiểu giới hạn của từng loại.
-- Nhận ra lỗi *check-then-act*, lost update và write skew; chọn update có điều kiện, khóa hoặc cô lập `SERIALIZABLE` với retry phù hợp.
-- Thiết kế transaction và lớp Java/JDBC bảo toàn bất biến khi ghi nhiều bản ghi.
-- Lập kế hoạch áp dụng ràng buộc cho dữ liệu cũ và xây phép thử nghiệm thu với database thật.
+- Distinguish invariants spanning **one field**, **multiple fields on one row**, **multiple rows**, **multiple tables**, and **multiple services**.
+- Apply `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY`, and specialized mechanisms within their proper scopes while understanding each one's limits.
+- Spot *check-then-act*, lost update, and write skew bugs; choose conditional updates, locks, or `SERIALIZABLE` isolation with proper retries.
+- Design transactions and Java/JDBC layers that preserve invariants across multi-record writes.
+- Plan constraint rollouts for legacy data and build acceptance tests against a real database.
 
-## 1. Bất biến là gì và áp dụng tại thời điểm nào?
+## 1. What Is an Invariant and When Is It Enforced?
 
-Bất biến là điều kiện về dữ liệu phải được giữ đúng theo hợp đồng nghiệp vụ. Ví dụ:
+An invariant is a data condition that must stay true under the business contract. For example:
 
-- Giá và số lượng của một dòng đơn không âm.
-- Khi hóa đơn ở trạng thái `PAID`, phải có thời điểm thanh toán hợp lệ.
-- Mã khách chỉ được dùng một lần **trong cùng tenant**.
-- Đơn hàng không tham chiếu khách của tenant khác.
-- Số tồn kho còn có thể đặt không được âm.
-- Hai lịch đặt phòng đã xác nhận không được chồng lấp cho cùng phòng.
-- Tổng các dòng bút toán của một chứng từ đã hạch toán phải cân bằng.
+- Prices and quantities on an order line are non-negative.
+- When an invoice is `PAID`, it must carry a valid payment timestamp.
+- A customer code can be used at most once **within the same tenant**.
+- Orders never reference customers from another tenant.
+- Available inventory cannot drop below zero.
+- Two confirmed room bookings cannot overlap for the same room.
+- Debit and credit totals on a posted accounting journal must balance.
 
-Có thể mô hình hóa trạng thái lưu trữ là `S` và bất biến là điều kiện `I(S)`. Một giao dịch được chấp nhận phải đưa hệ thống từ trạng thái hợp lệ sang trạng thái hợp lệ:
+Think of storage state as `S` and the invariant as condition `I(S)`. An accepted transaction must move the system from a valid state to a valid state:
 
 ```text
 I(S_before) = true
@@ -36,46 +36,46 @@ I(S_before) = true
 I(S_after_commit) = true
 ```
 
-Điều này **không** có nghĩa mọi trạng thái trung gian trong transaction phải thỏa mọi bất biến. Ví dụ chuyển tiền có thể cập nhật hai tài khoản hoặc nhiều bút toán lần lượt, sau đó mới hoàn tất kiểm tra trước commit. **Khả năng trì hoãn kiểm tra** phụ thuộc loại ràng buộc, database và thiết kế giao dịch.
+This does **not** mean every intermediate state inside the transaction must satisfy every invariant. For example, a funds transfer may update two accounts or multiple ledger lines sequentially, finishing verification before commit. **Deferrability of checks** depends on constraint type, database engine, and transaction design.
 
-Phải phân biệt:
+Distinguish clearly:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Validation của đầu vào** | Request có đúng hình dạng và thuộc miền cho phép? | Số lượng gửi lên là số nguyên dương |
-| **Bất biến dữ liệu** | Trạng thái đã chấp nhận có thể vi phạm một quy tắc không? | Tổng hàng đặt không vượt tồn kho khả dụng |
-| **Ràng buộc của DB** | Engine kiểm tra được quy tắc nào tại nơi ghi? | `CHECK(quantity > 0)`, khóa ngoại, unique |
-| **Ranh giới transaction** | Những thay đổi nào thành công/rollback cùng nhau? | Ghi reservation và trừ tồn kho |
-| **Cô lập đồng thời** | Hai transaction có thể cùng quan sát điều kiện cũ rồi gây sai không? | Cùng thấy còn một phòng |
-| **Nhất quán xuyên hệ thống** | Ngoài DB chính, cache/broker/dịch vụ khác hội tụ thế nào? | Tạo đơn xong mới đồng bộ chỉ mục |
+| **Input validation** | Does the request match expected shape and allowed values? | Submitted quantity is a positive integer |
+| **Data invariant** | Can accepted state ever violate a rule? | Total ordered quantity never exceeds available stock |
+| **DB constraint** | Which rules does the engine check at write time? | `CHECK(quantity > 0)`, foreign keys, unique |
+| **Transaction boundary** | Which changes succeed or roll back together? | Writing reservation and deducting stock |
+| **Concurrency isolation** | Can two transactions observe stale conditions and cause errors? | Both seeing one room available |
+| **Cross-system consistency** | Outside the main DB, how do caches/brokers/services converge? | Creating an order then syncing a search index |
 
-Validation của Java quan trọng để trả lỗi thân thiện, nhưng **không thay thế ràng buộc nguyên tử ở phía nguồn ghi**. Một câu `SELECT` xác nhận dữ liệu hợp lệ lúc 10:00:00 không tự đảm bảo nó vẫn hợp lệ khi câu `INSERT` thực hiện sau đó.
+Java validation is important for friendly error responses, yet **does not replace atomic constraints at the write source**. A `SELECT` confirming valid data at 10:00:00 does not guarantee it remains valid when `INSERT` executes moments later.
 
-## 2. Phân loại bất biến theo phạm vi
+## 2. Classifying Invariants by Scope
 
-| Phạm vi | Ví dụ | Cơ chế thường phù hợp |
+| Scope | Examples | Usually Suitable Mechanisms |
 | --- | --- | --- |
-| **Một cột** | `quantity > 0`, `price IS NOT NULL` | Kiểu cột, `NOT NULL`, `CHECK` |
-| **Nhiều cột một hàng** | `end_at > start_at`; hóa đơn `PAID` phải có `paid_at` | `CHECK`, generated column, validation |
-| **Nhiều hàng cùng bảng** | Mã khách duy nhất trong tenant; không có hai lịch trùng | `UNIQUE`/unique index, exclusion constraint, transaction/locking |
-| **Hai bảng có quan hệ** | Đơn thuộc khách hợp lệ cùng tenant | `FOREIGN KEY`, khóa ghép, kiểm soát quyền |
-| **Tổng hợp nhiều hàng/bảng** | Tổng hóa đơn bằng tổng dòng; tổng bút toán cân bằng | Thiết kế tránh lặp, transaction + khóa/trigger hoặc `SERIALIZABLE` |
-| **Nhiều database/dịch vụ** | Không giao hàng khi chưa thu tiền; hệ thống tồn kho và đơn tách biệt | Owner rõ, idempotency, workflow/outbox/đối soát; chấp nhận và kiểm soát trạng thái trung gian |
+| **Single column** | `quantity > 0`, `price IS NOT NULL` | Column types, `NOT NULL`, `CHECK` |
+| **Multiple columns, one row** | `end_at > start_at`; `PAID` invoice requires `paid_at` | `CHECK`, generated columns, validation |
+| **Multiple rows, one table** | Customer code unique per tenant; no overlapping schedules | `UNIQUE`/unique index, exclusion constraint, transaction/locking |
+| **Two related tables** | Order belongs to a valid customer in same tenant | `FOREIGN KEY`, composite keys, authorization checks |
+| **Aggregates across rows/tables** | Invoice total equals sum of lines; journal entries balance | Avoid duplication in model, transaction + lock/trigger, or `SERIALIZABLE` |
+| **Multiple databases/services** | No shipping before payment; separate inventory and order systems | Clear owner, idempotency, workflow/outbox/reconciliation; controlled intermediate states |
 
-**Quy tắc lựa chọn:** ưu tiên biểu diễn bất biến bằng **constraint khai báo** khi database hỗ trợ chính xác. Với quy tắc vượt phạm vi constraint, chọn một giao thức ghi mà **mọi writer** phải tuân thủ, bảo vệ bằng transaction và kiểm tra dưới đồng thời. Không hứa rằng `CHECK` có thể tra cứu an toàn tùy ý sang các bảng khác.
+**Selection rule:** prefer expressing invariants as **declarative constraints** when the database enforces them accurately. For rules beyond constraint scope, establish a write protocol that **all writers** obey, protect it with transactions, and test under concurrency. Never promise that `CHECK` can safely inspect arbitrary other tables.
 
-## 3. Bất biến liên trường trong cùng một hàng
+## 3. Cross-Field Invariants Within a Single Row
 
-Xét một hóa đơn có số tiền hàng, giảm giá, thuế, tổng, trạng thái và thời điểm phát hành/thanh toán.
+Consider an invoice having subtotal, discount, tax, total, status, and issued/paid timestamps.
 
-Hợp đồng ví dụ:
+Sample contract:
 
-1. Các số tiền đã lưu không âm; giảm giá không vượt tiền hàng.
+1. Stored monetary amounts are non-negative; discount cannot exceed subtotal.
 2. `total_amount = subtotal_amount - discount_amount + tax_amount`.
-3. `DRAFT` chưa có ngày phát hành/thanh toán; `ISSUED` đã phát hành nhưng chưa thanh toán; `PAID` có ngày thanh toán không trước ngày phát hành.
-4. Mọi giá trị liên quan không được `NULL`.
+3. `DRAFT` has neither issued nor paid timestamps; `ISSUED` has issued timestamp without paid timestamp; `PAID` has paid timestamp no earlier than issued timestamp.
+4. All monetary fields are non-`NULL`.
 
-### 3.1. DDL minh họa trên PostgreSQL
+### 3.1. Illustrative DDL in PostgreSQL
 
 ```sql
 CREATE TABLE invoice (
@@ -119,20 +119,20 @@ CREATE TABLE invoice (
 );
 ```
 
-Các `CHECK` trên có thể kiểm tra nhiều cột **của cùng một hàng**. Một request đặt `status='PAID'` mà không có `paid_at` sẽ bị từ chối, kể cả khi ứng dụng quên validation.
+These `CHECK` constraints can inspect multiple columns **on the same row**. A request setting `status='PAID'` without `paid_at` is rejected even if the application skipped validation.
 
-Lưu ý:
+Notes:
 
-- `NOT NULL` cần được khai báo rõ. Trong SQL, biểu thức `CHECK` có kết quả **TRUE hoặc UNKNOWN** thường được coi là không vi phạm; `NULL` có thể khiến một biểu thức boolean thành `UNKNOWN` nếu không kiểm soát.
-- `NUMERIC(19,2)` biểu diễn số thập phân chính xác trong miền được hỗ trợ, nhưng ứng dụng vẫn phải quy định tiền tệ, đơn vị, quy tắc rounding và kiểm tra việc ép scale.
-- `total_amount` ở đây cố ý được lưu cùng các thành phần để minh họa bất biến liên trường. Có thể chọn **generated column** hoặc **tính lại khi đọc** để giảm cơ hội lệch, nếu phù hợp với khả năng engine và nhu cầu truy vấn.
-- `CHECK` không thay thế logic chuyển trạng thái hợp lệ theo lịch sử. Ví dụ `PAID → DRAFT` có thể tạo một hàng hợp lệ theo cấu trúc nhưng vi phạm quy tắc vòng đời; điều đó cần transaction/điều kiện cập nhật hoặc chính sách domain bổ sung.
+- `NOT NULL` must be declared explicitly. In SQL, a `CHECK` expression returning **TRUE or UNKNOWN** is typically treated as passing; `NULL` can turn boolean expressions into `UNKNOWN` if unchecked.
+- `NUMERIC(19,2)` represents exact decimals within the supported domain, yet the application must still specify currency, units, rounding rules, and scale checks.
+- `total_amount` is intentionally stored alongside its components here to demonstrate a cross-field invariant. You could choose a **generated column** or **recompute on read** to reduce drift risk, depending on engine capabilities and query needs.
+- `CHECK` does not enforce valid historical state transitions. For instance, `PAID → DRAFT` could still yield a structurally valid row while violating lifecycle rules; that requires transactions/conditional updates or additional domain policies.
 
-### 3.2. Vì sao kiểm tra trạng thái cuối chưa đủ cho workflow?
+### 3.2. Why Final-State Checks Are Not Enough for Workflows
 
-Giả sử nghiệp vụ cấm sửa hóa đơn sau khi đã thanh toán. Nếu chỉ dựa trên `ck_invoice_status_dates`, ứng dụng vẫn có thể cập nhật tổng tiền của hóa đơn `PAID` sang giá trị khác rồi lưu thành công, miễn là công thức tiền còn đúng.
+Suppose business rules forbid editing an invoice once paid. Relying solely on `ck_invoice_status_dates`, an application could still update a `PAID` invoice's amounts to different numbers and save successfully as long as the arithmetic formula holds.
 
-Một cách bảo vệ đường ghi là cập nhật có điều kiện:
+One way to guard the write path is a conditional update:
 
 ```sql
 UPDATE invoice
@@ -145,13 +145,13 @@ WHERE tenant_id = :tenant_id
   AND :new_discount <= subtotal_amount;
 ```
 
-Đây là cú pháp *named parameters* của một số thư viện; JDBC thuần dùng `?`. Ứng dụng phải kiểm tra số hàng ảnh hưởng và xử lý trường hợp 0 hàng (không có hóa đơn, trạng thái khác hoặc điều kiện không thỏa). Nếu nhiều code path có quyền sửa hóa đơn, tất cả phải tuân thủ quy tắc, hoặc đặt thêm cơ chế cưỡng chế tại database như trigger/quyền ghi thích hợp.
+This uses *named parameter* syntax from certain libraries; plain JDBC uses `?`. The application must inspect the affected row count and handle 0 rows (missing invoice, wrong status, or unsatisfied condition). If multiple code paths can update invoices, all must follow the rule, or enforce it in the database via triggers/privileges.
 
-**Bất biến trạng thái** thường kết hợp điều kiện trên **trạng thái hiện tại** và **trạng thái kế tiếp**, khác với chỉ kiểm tra hình dạng một hàng.
+**State invariants** typically combine conditions on both the **current state** and the **next state**, unlike simple single-row shape checks.
 
-## 4. Ràng buộc duy nhất trải trên nhiều hàng
+## 4. Uniqueness Constraints Spanning Multiple Rows
 
-Ví dụ: trong cùng tenant, không có hai khách hàng cùng `customer_code`.
+Example: within a tenant, no two customers share the same `customer_code`.
 
 ```sql
 CREATE TABLE customer (
@@ -168,16 +168,16 @@ CREATE TABLE customer (
 );
 ```
 
-`UNIQUE(tenant_id, customer_code)` bảo vệ quy tắc **trải trên nhiều hàng** khi hai transaction đồng thời tạo mã trùng, điều mà `SELECT` kiểm tra trước thường không thể bảo đảm.
+`UNIQUE(tenant_id, customer_code)` enforces a rule **spanning multiple rows** when two transactions concurrently create matching codes, which a pre-check `SELECT` typically cannot guarantee.
 
-Cần định nghĩa **phạm vi và cách so khớp**:
+Define **scope and matching behavior**:
 
-- `UNIQUE(customer_code)` toàn cục có thể sai nếu các tenant được phép dùng cùng mã.
-- Nếu `customer_code` được phép `NULL`, hành vi của ràng buộc unique đối với nhiều `NULL` khác với suy nghĩ “mọi hàng đều duy nhất”. Ở PostgreSQL, mặc định `NULL` không được xem là bằng nhau trong unique; PostgreSQL 15+ hỗ trợ lựa chọn `NULLS NOT DISTINCT`. Với mã bắt buộc, khai báo `NOT NULL` rõ ràng.
-- `"kh-001"` và `"KH-001"` có được xem như nhau không phụ thuộc hợp đồng chuẩn hóa, collation hoặc index trên biểu thức. Không để Java và DB áp dụng hai quy tắc khác nhau rồi hy vọng unique đúng ý.
-- Nếu cho phép tái sử dụng mã sau khi xóa mềm, unique trên *mọi bản ghi* và unique trên *bản ghi hoạt động* là hai chính sách khác nhau. PostgreSQL có **partial unique index** cho trường hợp sau, nhưng cần cân nhắc lịch sử và phục hồi.
+- Global `UNIQUE(customer_code)` is wrong if separate tenants may use identical codes.
+- If `customer_code` allows `NULL`, unique behavior across multiple `NULL`s differs from "all rows unique." In PostgreSQL by default, `NULL`s are not treated as equal in unique checks; PostgreSQL 15+ supports `NULLS NOT DISTINCT`. For required codes, declare `NOT NULL` explicitly.
+- Whether `"kh-001"` and `"KH-001"` match depends on normalization contracts, collations, or expression indexes. Never let Java and the DB apply conflicting rules and hope uniqueness behaves as intended.
+- If code reuse after soft delete is permitted, uniqueness across *all records* vs. *active records* are distinct policies. PostgreSQL offers **partial unique indexes** for the latter, requiring careful handling of history and restores.
 
-### Kiểm tra trước rồi ghi: race condition
+### Check-Then-Write: Race Condition
 
 ```mermaid
 sequenceDiagram
@@ -185,21 +185,21 @@ sequenceDiagram
     participant B as Transaction B
     participant DB as Database
     A->>DB: SELECT code KH-001
-    DB-->>A: Chưa thấy
+    DB-->>A: Not found
     B->>DB: SELECT code KH-001
-    DB-->>B: Chưa thấy
+    DB-->>B: Not found
     A->>DB: INSERT KH-001
     B->>DB: INSERT KH-001
-    Note over DB: Unique constraint quyết định xung đột tại nguồn
+    Note over DB: Unique constraint resolves conflict at source
 ```
 
-Nếu không có ràng buộc nguyên tử, cả hai có thể ghi thành công. Với `UNIQUE`, database phải ngăn trạng thái cuối có hai hàng trùng theo hợp đồng; transaction nào chờ hay bị từ chối phụ thuộc engine/isolation.
+Without an atomic constraint, both writes can succeed. With `UNIQUE`, the database prevents ending with two violating duplicate rows per contract; which transaction waits or fails depends on the engine and isolation level.
 
-Đừng coi mã lỗi vi phạm unique là lỗi kết nối có thể retry vô điều kiện. Cũng không được tự động suy ra một duplicate key nghĩa là **chính request này đã từng thành công**. Đó là vấn đề riêng của idempotency.
+Never treat unique-violation error codes as transient connection errors safe for unconditional retries. Nor should you assume a duplicate key means **this exact request already succeeded**—that is the separate concern of idempotency.
 
-## 5. Ràng buộc quan hệ trải trên nhiều bảng
+## 5. Relational Constraints Spanning Multiple Tables
 
-Giả sử đơn hàng phải thuộc một khách đã tồn tại **trong chính tenant của đơn**.
+Suppose an order must belong to an existing customer **within the order's own tenant**.
 
 ```sql
 CREATE TABLE sales_order (
@@ -217,27 +217,27 @@ CREATE TABLE sales_order (
 );
 ```
 
-Ở đây:
+Here:
 
-- `PRIMARY KEY (tenant_id, order_id)` giữ danh tính đơn hàng trong tenant.
-- `FOREIGN KEY (tenant_id, customer_id)` kiểm tra **cả quan hệ và phạm vi tenant**.
-- Nếu chỉ có `customer_id` làm FK và một cột tenant riêng trên order, FK đó **không tự kiểm tra** hai tenant bằng nhau.
-- `ON DELETE RESTRICT` chọn chính sách chặn xóa khách còn đơn; trường hợp muốn lưu lịch sử, vô hiệu hóa hoặc xóa mềm cần được quyết định riêng.
-- FK không phải authorization. API vẫn phải kiểm tra người dùng có quyền đối với tenant và customer đó.
+- `PRIMARY KEY (tenant_id, order_id)` maintains order identity within a tenant.
+- `FOREIGN KEY (tenant_id, customer_id)` checks **both the relationship and tenant scope**.
+- If only `customer_id` were the FK alongside a separate tenant column on the order, that FK **would not verify** both tenant IDs match.
+- `ON DELETE RESTRICT` enforces a policy blocking deletion of customers who still have orders; preserving history, deactivation, or soft deletes must be decided separately.
+- An FK is not authorization. The API must still verify the caller has access to that tenant and customer.
 
-FK bảo vệ việc một bản ghi trỏ tới bản ghi hợp lệ; nó **không** tự bảo vệ tổng tiền đơn hàng bằng tổng các dòng, hay trạng thái giao hàng phù hợp thanh toán từ dịch vụ khác.
+FKs guarantee a record points to a valid target record; they **do not** enforce that an order total equals the sum of its lines, or that shipping status aligns with payments in another service.
 
-## 6. Bất biến tổng hợp nhiều dòng: hóa đơn và các dòng hàng
+## 6. Multi-Row Aggregate Invariants: Invoices and Order Lines
 
-Một bất biến quan trọng:
+An important invariant:
 
 ```text
 invoice.subtotal_amount
   = SUM(invoice_line.line_total)
-    cho mọi dòng của invoice đó
+    across all lines of that invoice
 ```
 
-Giả sử mọi dòng có `quantity > 0`, `unit_price >= 0`, và làm tròn từng dòng về 2 chữ số thập phân theo quy tắc ví dụ.
+Assume all lines have `quantity > 0`, `unit_price >= 0`, and round each line to 2 decimal places per the example policy.
 
 ```sql
 CREATE TABLE invoice_line (
@@ -262,11 +262,11 @@ CREATE TABLE invoice_line (
 );
 ```
 
-`CHECK` có thể đảm bảo **mỗi dòng tính đúng**, nhưng **không thể tự đảm bảo** tổng các dòng bằng `invoice.subtotal_amount`. Một `CHECK` của hàng `invoice` trong PostgreSQL không thể đơn giản chứa `SELECT SUM(...) FROM invoice_line` để kiểm tra bảng khác. Ngay cả khi dùng hàm tự viết đọc bảng khác trong `CHECK`, đó không phải cách bảo vệ toàn vẹn liên dòng đáng tin cậy với mọi thay đổi và đồng thời.
+`CHECK` ensures **each line is computed accurately**, yet **cannot automatically verify** that the sum of lines equals `invoice.subtotal_amount`. A `CHECK` on `invoice` in PostgreSQL cannot simply embed `SELECT SUM(...) FROM invoice_line` to check another table. Even calling a custom function reading another table inside `CHECK` is not a reliable cross-row integrity safeguard under edits and concurrency.
 
-### 6.1. Chiến lược A — không lưu tổng bị trùng lặp
+### 6.1. Strategy A — Do Not Store Redundant Totals
 
-Nếu không cần lưu `subtotal_amount` trên header, tính từ dòng hàng khi đọc:
+If `subtotal_amount` does not need to be persisted on the header, compute it from lines on read:
 
 ```sql
 SELECT COALESCE(SUM(line_total), 0) AS subtotal_amount
@@ -275,22 +275,22 @@ WHERE tenant_id = :tenant_id
   AND invoice_id = :invoice_id;
 ```
 
-Ưu điểm: giảm số nơi cần đồng bộ cùng một thông tin. Đổi lại, tổng cần được tính khi đọc hoặc duy trì ở một read model có hợp đồng trễ; các truy vấn phức tạp có thể tốn chi phí.
+Advantage: fewer places to synchronize the same fact. Trade-off: totals are computed on read or maintained in a read model with a staleness contract; complex queries can add cost.
 
-Nếu một báo cáo đọc header và lines bằng **nhiều câu lệnh ở những thời điểm khác nhau**, tổng và danh sách có thể không cùng snapshot. Tùy yêu cầu, cần transaction đọc với isolation thích hợp hoặc một truy vấn snapshot nhất quán.
+If a report reads headers and lines in **separate statements at different times**, totals and line lists may come from different snapshots. Depending on requirements, use a read transaction at an appropriate isolation level or a single consistent snapshot query.
 
-### 6.2. Chiến lược B — lưu tổng và cập nhật trong cùng transaction
+### 6.2. Strategy B — Persist Totals and Update in the Same Transaction
 
-Nếu nghiệp vụ hoặc hiệu năng yêu cầu lưu tổng trên header, tất cả đường thêm/sửa/xóa dòng hàng phải cập nhật header **cùng một transaction**. Một giao thức đơn giản:
+If business rules or performance require storing totals on headers, every path adding/editing/deleting lines must update the header **in the same transaction**. A straightforward protocol:
 
-1. Khóa hàng `invoice` tương ứng (ví dụ `SELECT ... FOR UPDATE`).
-2. Kiểm tra trạng thái hóa đơn có cho sửa dòng không.
-3. Thêm/sửa/xóa `invoice_line` theo quy tắc.
-4. Tính lại tổng các dòng từ trạng thái phù hợp trong transaction.
-5. Cập nhật `invoice.subtotal_amount` và `total_amount`, giữ `ck_invoice_money`.
-6. Commit hoặc rollback toàn bộ.
+1. Lock the corresponding `invoice` row (e.g., `SELECT ... FOR UPDATE`).
+2. Check whether invoice status permits line edits.
+3. Insert/update/delete `invoice_line` rows per rules.
+4. Recompute line sums from the consistent in-transaction state.
+5. Update `invoice.subtotal_amount` and `total_amount`, preserving `ck_invoice_money`.
+6. Commit or roll back together.
 
-Ví dụ ý tưởng PostgreSQL khi chỉnh các dòng của *một* hóa đơn:
+Conceptual PostgreSQL example when modifying lines of *one* invoice:
 
 ```sql
 BEGIN;
@@ -301,8 +301,8 @@ WHERE tenant_id = :tenant_id
   AND invoice_id = :invoice_id
 FOR UPDATE;
 
--- Từ kết quả: chỉ tiếp tục nếu hóa đơn tồn tại và đang DRAFT.
--- INSERT / UPDATE / DELETE các invoice_line của hóa đơn.
+-- From result: proceed only if invoice exists and is DRAFT.
+-- INSERT / UPDATE / DELETE the invoice's invoice_line rows.
 
 UPDATE invoice AS i
 SET subtotal_amount = lines.subtotal,
@@ -320,51 +320,51 @@ WHERE i.tenant_id = :tenant_id
 COMMIT;
 ```
 
-Đây là **quy trình minh họa**, không phải script thực thi nguyên vẹn: các câu `:...` cần bind parameters, bước chỉnh dòng được viết riêng, phải kiểm tra kết quả khóa/trạng thái và số hàng cập nhật, và phải bảo đảm *mọi* writer tuân thủ quy tắc khóa. Với PostgreSQL ở `READ COMMITTED`, các lệnh chạy sau khi lấy khóa sẽ thấy snapshot phù hợp theo quy tắc isolation; nếu đổi isolation, cần kiểm tra lại behavior và xử lý lỗi serialization.
+This is an **illustrative workflow**, not a ready-to-run script: `:...` placeholders need parameter binding, line mutation statements are omitted, lock/status outcomes and affected row counts must be checked, and *every* writer must obey the locking protocol. In PostgreSQL `READ COMMITTED`, statements running after acquiring the lock see the updated snapshot per isolation rules; under other isolation levels, verify behavior and handle serialization errors.
 
-**Rủi ro lớn:** một job import trực tiếp vào `invoice_line` mà bỏ qua việc khóa/cập nhật header có thể phá bất biến. Nếu yêu cầu là “không thể phá ngay cả khi có nhiều đường ghi”, nên cân nhắc **trigger/constraint trigger**, quyền ghi qua stored procedure duy nhất hoặc mô hình khác đặt ràng buộc ở nguồn DB. Các cơ chế đó vẫn cần được thiết kế đúng đồng thời và kiểm thử, không phải phép màu tự động.
+**Major risk:** an import job writing straight to `invoice_line` while skipping header locking/updating breaks the invariant. If the requirement is "impossible to break even across multiple write paths," consider **triggers/constraint triggers**, restricting writes to stored procedures, or another DB-enforced model. Those mechanisms still require proper concurrency design and testing—they are not automatic magic.
 
-### 6.3. Chiến lược C — trạng thái phê duyệt/phát hành
+### 6.3. Strategy C — Approval / Issuance Gate
 
-Một lựa chọn khác là cho phép hóa đơn `DRAFT` chưa cân bằng ở một số bước nội bộ, nhưng bắt buộc **đúng tổng và quy tắc liên quan trước khi chuyển sang `ISSUED`**. Khi phát hành:
+Another option allows `DRAFT` invoices to be temporarily out of sync during intermediate steps while enforcing **accurate totals and rules before transitioning to `ISSUED`**. Upon issuance:
 
-- Khóa hóa đơn và đảm bảo không còn đường ghi dòng đồng thời ngoài giao thức.
-- Kiểm tra có đủ dòng, tính đúng subtotal/discount/tax, xác nhận invariant.
-- Thực hiện chuyển trạng thái và ghi nhận phiên bản trong cùng transaction.
-- Cấm chỉnh các dòng của hóa đơn đã phát hành, hoặc buộc qua quy trình điều chỉnh có lịch sử.
+- Lock the invoice and ensure no concurrent line writes bypass the protocol.
+- Verify lines exist, compute subtotal/discount/tax, and confirm invariants.
+- Transition status and record version inside the same transaction.
+- Forbid line edits on issued invoices, or require audited adjustment/credit workflows.
 
-Hợp đồng phải chỉ rõ bất biến áp dụng **mọi trạng thái** hay chỉ **trạng thái cuối đã công bố**. Câu “tổng luôn đúng” và “tổng đúng khi phát hành” là hai yêu cầu khác nhau.
+The contract must state clearly whether the invariant holds in **every state** or only once **published/finalized**. "Total is always right" and "total is right at issuance" are two different requirements.
 
-## 7. Bất biến về tồn kho và nhiều giao dịch cạnh tranh
+## 7. Inventory Invariants and Competing Transactions
 
-Giả sử nguồn tồn kho lưu `available` và yêu cầu:
+Suppose inventory stores `available` and requires:
 
 ```text
 available >= 0
-Mỗi reservation thành công phải trừ đúng quantity khỏi available.
-Không có hai reservation đồng thời cùng dùng một đơn vị hàng cuối cùng.
+Each successful reservation must deduct its exact quantity from available.
+No two concurrent reservations may consume the same last unit of stock.
 ```
 
-### 7.1. Cách không an toàn: đọc rồi quyết định ngoài DB
+### 7.1. Unsafe Approach: Read Then Decide Outside the DB
 
 ```text
-Ban đầu: available = 1
+Initially: available = 1
 
 Transaction A: SELECT available → 1
 Transaction B: SELECT available → 1
-A: kiểm tra Java "1 >= 1" → đúng
-B: kiểm tra Java "1 >= 1" → đúng
-A: ghi reservation và cập nhật stock theo giá trị cũ
-B: ghi reservation và cập nhật stock theo giá trị cũ
+A: Java checks "1 >= 1" → true
+B: Java checks "1 >= 1" → true
+A: writes reservation and updates stock using stale value
+B: writes reservation and updates stock using stale value
 
-=> Có thể bán vượt hoặc bị mất cập nhật, tùy cách viết.
+=> Can oversell or lose updates, depending on SQL written.
 ```
 
-Chỉ đặt `CHECK(available >= 0)` có thể ngăn số tồn âm, nhưng **không đủ nếu ứng dụng cập nhật available từ giá trị đã đọc cũ** hoặc không gắn việc trừ tồn với ghi reservation. Chẳng hạn hai luồng đều ghi `available = 0` có thể không vi phạm CHECK nhưng lại có **hai reservation** cho cùng đơn vị tồn.
+Adding `CHECK(available >= 0)` prevents negative counts, yet **is insufficient if the application writes `available` from stale reads** or fails to pair stock deduction with reservation writes. For instance, two threads both setting `available = 0` pass CHECK while creating **two reservations** for one unit of stock.
 
-### 7.2. Ghi có điều kiện nguyên tử
+### 7.2. Atomic Conditional Writes
 
-Một cấu trúc đơn giản:
+A simple schema:
 
 ```sql
 CREATE TABLE stock (
@@ -380,7 +380,7 @@ CREATE TABLE reservation (
 );
 ```
 
-Thay vì tách kiểm tra số tồn và cập nhật:
+Instead of separating stock checks from updates:
 
 ```sql
 UPDATE stock
@@ -389,13 +389,13 @@ WHERE sku = :sku
   AND available >= :qty;
 ```
 
-Đây là **một thao tác ghi có điều kiện**. Với transaction/locking mà PostgreSQL áp dụng cho `UPDATE` trên cùng hàng, các yêu cầu cạnh tranh sẽ không cùng trừ dựa trên giá trị cũ một cách vô kiểm soát. Ứng dụng phải kiểm tra số hàng được cập nhật: 1 là cập nhật có hiệu lực **trong transaction hiện tại**; 0 là không thỏa điều kiện hoặc không có SKU.
+This is **one conditional write**. Under PostgreSQL's transaction/locking rules for row `UPDATE`s, competing requests cannot subtract blindly from stale values. The application must inspect the updated row count: `1` means the deduction took effect **in the current transaction**; `0` means insufficient stock or missing SKU.
 
-Nhưng **chưa đủ**: phải tạo `reservation` trong *cùng transaction* với lệnh trừ tồn. Nếu insert reservation thất bại mà stock đã commit thì xuất hiện mất cân đối. Ngược lại, nếu insert thành công nhưng stock không trừ được, reservation đó cũng phải rollback.
+Even that is **not enough alone**: `reservation` must be inserted in the *same transaction* as the stock deduction. If inserting the reservation fails after stock committed, inventory goes out of balance. Conversely, if the reservation succeeds without deducting stock, that reservation must roll back too.
 
-### 7.3. Ví dụ Java/JDBC: một ranh giới transaction
+### 7.3. Java/JDBC Example: Single Transaction Boundary
 
-Đoạn mã sau dùng PostgreSQL/JDBC, minh họa cập nhật có điều kiện và thêm reservation trong cùng connection/transaction. **Nó cố ý không tự trả kết quả thành công cho request_key gửi lặp**: trường hợp retry cần một tầng tra cứu/idempotency ledger có hợp đồng riêng. Ví dụ tập trung vào bất biến tồn kho.
+The following PostgreSQL/JDBC code demonstrates conditional update and reservation insertion on the same connection/transaction. **It intentionally does not return prior success for repeated `request_key`s**: retry handling needs an idempotency lookup/ledger with its own contract. This example focuses on the inventory invariant.
 
 ```java
 import java.sql.Connection;
@@ -456,7 +456,7 @@ final class ReservationService {
                 return true;
             } catch (SQLException failure) {
                 if (commitStarted) {
-                    // Mất kết nối khi COMMIT có thể để lại kết quả chưa rõ.
+                    // Connection loss during COMMIT can leave outcome uncertain.
                     throw new CommitOutcomeUnknownException(failure);
                 }
                 try {
@@ -478,21 +478,21 @@ final class ReservationService {
 }
 ```
 
-**Giới hạn cần hiểu trước khi áp dụng:**
+**Limitations to understand before applying:**
 
-- `request_key` được unique để ngăn trùng *bản ghi reservation*, nhưng phương thức trên **chưa thực hiện trọn vẹn idempotency**. Retry một thao tác đã thành công có thể đụng unique hoặc trả `false` do tồn kho mới không đủ. Production phải có cơ chế đọc kết quả theo `request_key` và đối chiếu payload trước khi quyết định trả kết quả cũ hay tạo lại.
-- Nếu lỗi xảy ra trong lúc `commit()`, kết quả có thể chưa xác định; **không retry mù** vì có thể trừ tồn thêm lần nữa. Đối soát bằng khóa yêu cầu ổn định ở nguồn ghi có thẩm quyền.
-- Nếu `close()` của connection/pool thất bại sau commit đã xác nhận, tầng xử lý lỗi cũng phải phân biệt lỗi cleanup và kết quả commit. Ví dụ không phải một transaction framework hoàn chỉnh.
-- Với lỗi `SERIALIZATION_FAILURE`/deadlock, retry cần bao bọc **cả transaction** theo chính sách giới hạn số lần, backoff và idempotency, không lặp riêng một câu SQL tùy ý.
-- `CHECK(available >= 0)` là lớp phòng vệ bổ sung cho các đường ghi khác; mọi cách cập nhật tồn kho phải tuân thủ cùng quy tắc nghiệp vụ.
+- `request_key` is unique to prevent duplicate *reservation records*, yet this method **does not implement complete idempotency**. Retrying an already succeeded operation can hit unique conflict or return `false` if remaining stock dropped. Production needs a lookup by `request_key` and payload comparison before returning prior results or re-attempting.
+- If an error happens during `commit()`, the outcome may be uncertain; **never retry blindly** or you could deduct stock twice. Reconcile via a stable request key against the authoritative write store.
+- If pool `close()` fails after a confirmed commit, error handling must distinguish cleanup failures from commit outcomes. This example is not a complete transaction framework.
+- For `SERIALIZATION_FAILURE`/deadlock errors, retries must wrap the **entire transaction** with retry limits, backoff, and idempotency—not an isolated SQL statement.
+- `CHECK(available >= 0)` serves as backup defense across other write paths; all inventory updates must obey the same business rules.
 
-Bảo toàn bất biến không chỉ là “transaction có commit”; cần kiểm tra **các hành động gắn với nhau đều được thực hiện hoặc cùng rollback** và không có code path lách giao thức.
+Preserving invariants is more than "did the transaction commit"; verify **coupled actions all succeed or roll back together** and no code path bypasses the protocol.
 
-## 8. Write skew: khi mỗi hàng đều hợp lệ nhưng tập hợp lại sai
+## 8. Write Skew: When Every Row Looks Valid Yet the Set Is Wrong
 
-Hãy xét lịch trực của một đội có hai bác sĩ A và B. Bất biến là **luôn có ít nhất một bác sĩ trực**.
+Consider an on-call schedule for a team with two doctors, A and B. The invariant is **at least one doctor is always on call**.
 
-Ban đầu cả A và B đều trực:
+Initially both A and B are on call:
 
 ```text
 doctor_id   on_call
@@ -500,12 +500,12 @@ A           true
 B           true
 ```
 
-Hai transaction song song:
+Two concurrent transactions:
 
-1. T1 đọc thấy hai người đang trực, quyết định cho A nghỉ, cập nhật hàng A.
-2. T2 cũng đọc thấy hai người đang trực, quyết định cho B nghỉ, cập nhật hàng B.
-3. Mỗi transaction sửa **một hàng khác nhau**; mỗi hàng riêng lẻ đều hợp lệ.
-4. Nếu mức cô lập cho phép *write skew*, cả hai có thể commit và không còn ai trực.
+1. T1 reads that two doctors are on call, decides A can go off-call, and updates row A.
+2. T2 also reads that two doctors are on call, decides B can go off-call, and updates row B.
+3. Each transaction updates a **different row**; each individual row remains valid.
+4. If the isolation level allows *write skew*, both can commit, leaving zero doctors on call.
 
 ```mermaid
 sequenceDiagram
@@ -518,49 +518,49 @@ sequenceDiagram
     T2->>DB: UPDATE doctor B SET on_call=false
     T1->>DB: COMMIT
     T2->>DB: COMMIT
-    Note over DB: Tổng người trực = 0, bất biến liên dòng bị phá
+    Note over DB: Total on-call = 0, cross-row invariant broken
 ```
 
-Sơ đồ là **kịch bản có thể xảy ra trong cấu hình cô lập cho phép**, không phải tuyên bố mọi database đều cho hai transaction commit như vậy. PostgreSQL `REPEATABLE READ` theo snapshot isolation có thể cho phép write skew; `SERIALIZABLE` sử dụng cơ chế phát hiện để ngăn lịch sử không tương đương tuần tự, nhưng ứng dụng phải xử lý transaction bị hủy/retry.
+This diagram shows a **scenario possible under permissive isolation configurations**, not a claim that every database lets both commit. PostgreSQL `REPEATABLE READ` (snapshot isolation) can permit write skew; `SERIALIZABLE` detects non-serializable histories and aborts one transaction, requiring the application to catch and retry.
 
-### Hai hướng bảo vệ
+### Two Protection Approaches
 
-**Hướng A — khóa một hàng đại diện cho tập cần bảo vệ**
+**Approach A — Lock a row representing the protected set**
 
-Giả sử có bảng `duty_team(team_id, ...)`. Mọi transaction muốn sửa trạng thái trực của bác sĩ thuộc đội phải:
+Suppose there is a `duty_team(team_id, ...)` table. Any transaction modifying a doctor's on-call status in that team must:
 
-1. `SELECT ... FROM duty_team WHERE team_id = ? FOR UPDATE` để lấy khóa cùng một hàng team.
-2. Sau khi khóa được cấp, **đọc lại** số người trực trong transaction ở mức cô lập phù hợp (ví dụ PostgreSQL `READ COMMITTED`).
-3. Thực hiện thay đổi nếu sau thay đổi vẫn còn ít nhất một người trực.
-4. Commit/rollback; mọi đường ghi phải tuân thủ quy ước khóa.
+1. Run `SELECT ... FROM duty_team WHERE team_id = ? FOR UPDATE` to lock the shared team row.
+2. After acquiring the lock, **re-read** the on-call count inside the transaction under an appropriate isolation level (e.g., PostgreSQL `READ COMMITTED`).
+3. Apply the change only if at least one doctor remains on call afterward.
+4. Commit or roll back; every write path must obey this locking convention.
 
-Nếu một writer bỏ qua khóa chung, bảo đảm có thể bị phá. Nếu dùng isolation khác, cần phân tích snapshot/serialization thay vì mặc định khóa parent tự làm mọi query nhìn thấy dữ liệu mới.
+If any writer skips the shared lock, the guarantee breaks. Under other isolation levels, analyze snapshot/serialization semantics rather than assuming locking a parent automatically refreshes query snapshots.
 
-**Hướng B — dùng `SERIALIZABLE` và retry toàn transaction**
+**Approach B — Use `SERIALIZABLE` and retry the entire transaction**
 
-Với engine thực hiện serializable isolation đúng hợp đồng, DB có thể phát hiện lịch sử nguy hiểm và hủy một transaction. Application phải bắt lỗi serialization, **retry toàn bộ ca sử dụng** có giới hạn, đồng thời đảm bảo side effect ngoài DB không bị gửi trùng. Chỉ gắn nhãn `@Transactional(isolation = SERIALIZABLE)` không có nghĩa không còn lỗi: cần thử trên engine thật và xử lý retry.
+With an engine enforcing true serializable isolation, the DB detects dangerous dependency cycles and aborts one transaction. The application must catch serialization failures, perform bounded **retries of the full use case**, and prevent duplicating external side effects. Simply annotating `@Transactional(isolation = SERIALIZABLE)` does not eliminate errors: test on the real engine and implement retries.
 
-Lựa chọn nào phù hợp phụ thuộc số lượng bản ghi, tần suất tranh chấp, chi phí khóa, đường ghi và yêu cầu latency.
+Which option fits best depends on record counts, contention frequency, lock overhead, write paths, and latency goals.
 
-## 9. Ràng buộc không chồng lấp theo khoảng thời gian
+## 9. Non-Overlapping Time Interval Constraints
 
-Một quy tắc “không có hai lịch đã xác nhận trùng nhau cho cùng phòng” cũng là bất biến **giữa nhiều hàng**.
+The rule "no two confirmed bookings overlap for the same room" is also an invariant **across multiple rows**.
 
-Cách đơn giản nhưng sai:
+Simple but broken approach:
 
 ```text
-SELECT xem phòng có lịch trùng hay chưa
-→ nếu không thấy thì INSERT lịch mới
+SELECT whether the room has any overlapping booking
+→ if none found, INSERT new booking
 ```
 
-Hai giao dịch có thể cùng nhìn thấy phòng trống trước khi một trong hai insert. `CHECK(start_at < end_at)` chỉ bảo vệ **một lịch hợp lệ**, không tự cấm hai lịch chồng nhau.
+Two transactions can both observe the room free before either inserts. `CHECK(start_at < end_at)` only validates **one individual booking**, not overlapping intervals across rows.
 
-### Ví dụ PostgreSQL với exclusion constraint
+### PostgreSQL Example with Exclusion Constraints
 
-PostgreSQL có thể diễn đạt điều kiện này ở mức database bằng kiểu khoảng thời gian và GiST:
+PostgreSQL expresses this at the database level using range types and GiST:
 
 ```sql
--- Cần quyền/cấu hình phù hợp để cài extension.
+-- Requires appropriate privileges/config to install the extension.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE TABLE room_booking (
@@ -583,133 +583,133 @@ CREATE TABLE room_booking (
 );
 ```
 
-Giải thích:
+Explanation:
 
-- `[)` nghĩa là **bao gồm đầu, loại trừ cuối**. Lịch kết thúc 10:00 và lịch kế tiếp bắt đầu 10:00 được phép tiếp giáp.
-- `&&` kiểm tra hai khoảng thời gian có giao nhau.
-- `EXCLUDE` ngăn hai hàng `CONFIRMED` cùng `room_id` có khoảng thời gian giao nhau, dưới khả năng ràng buộc của PostgreSQL.
-- Hàng `DRAFT` và `CANCELLED` không tham gia điều kiện của constraint ví dụ; chuyển từ `DRAFT` sang `CONFIRMED` cũng phải vượt qua kiểm tra.
-- Với đa tenant, cần thêm scope tương ứng (như `tenant_id`) vào thiết kế, không coi `room_id` luôn duy nhất toàn hệ thống.
-- Độ lệch múi giờ, DST, quy tắc thời gian check-in/check-out và khoảng bảo trì phải được định nghĩa ngoài cú pháp SQL.
+- `[)` means **inclusive start, exclusive end**. A booking ending at 10:00 and the next starting at 10:00 may sit back-to-back.
+- `&&` checks whether two intervals overlap.
+- `EXCLUDE` prevents two `CONFIRMED` rows with the same `room_id` from having overlapping ranges, under PostgreSQL's constraint semantics.
+- `DRAFT` and `CANCELLED` rows are excluded from this example constraint's predicate; transitioning from `DRAFT` to `CONFIRMED` must also pass the check.
+- In multi-tenant systems, include the appropriate scope (such as `tenant_id`), never assuming `room_id` is globally unique.
+- Time zone offsets, DST, check-in/check-out buffers, and maintenance windows must be defined outside SQL syntax.
 
-Exclusion constraint là **tính năng riêng PostgreSQL**, không phải cú pháp SQL phổ dụng. Nếu engine không có cơ chế tương đương, cân nhắc locking theo tài nguyên, reservation slot có unique, hoặc transaction serializable và phép thử concurrent bookings.
+Exclusion constraints are a **PostgreSQL-specific feature**, not universal SQL syntax. If your engine lacks an equivalent, consider resource locking, unique time-slot reservations, or serializable transactions with concurrent booking tests.
 
-## 10. Bất biến nhiều bảng và transaction: chọn nơi bảo vệ
+## 10. Multi-Table Invariants and Transactions: Choosing Where to Enforce
 
-Không phải quy tắc nào cũng có thể viết thành `CHECK` hoặc `FOREIGN KEY`:
+Not every rule can be written as a `CHECK` or `FOREIGN KEY`:
 
-- Tổng debit bằng tổng credit trong một bút toán đã hạch toán.
-- Tổng số thành viên đang hoạt động của một nhóm không vượt giới hạn gói.
-- Đơn hàng chỉ được chuyển sang `FULFILLED` khi mọi dòng hàng hợp lệ và tồn kho đã được giữ chỗ.
-- Một lịch tổng thể phải có ít nhất một người trực, dù các hàng trực phân tán.
+- Total debits equal total credits in a posted accounting journal.
+- Active member count in a group does not exceed plan limits.
+- An order transitions to `FULFILLED` only when all lines are valid and stock is reserved.
+- A schedule always has at least one person on duty across distributed rows.
 
-Có ba hướng thiết kế thường gặp:
+Common design approaches:
 
-| Hướng | Ý tưởng | Rủi ro/điều kiện |
+| Approach | Idea | Risks / Prerequisites |
 | --- | --- | --- |
-| **Đổi mô hình để bất biến thành một hàng** | Ví dụ counter của nhóm nằm trên một hàng được update có điều kiện | Cần đồng bộ counter với bản ghi thành viên trong cùng transaction; nguy cơ hotspot |
-| **Giao thức transaction + lock** | Tất cả writer khóa cùng aggregate root, kiểm tra và ghi | Mọi đường ghi phải tuân thủ, bao gồm batch/import và migration |
-| **Trigger/procedure/constraint trigger** | Đưa logic vào DB để kiểm tra/cập nhật khi DML xảy ra | Dễ sai nếu không hiểu thứ tự trigger, concurrency, bulk write, deadlock; cần test thật |
-| **`SERIALIZABLE` với retry** | DB phát hiện lịch sử gây vi phạm | Có thể abort/retry; phải đọc và kiểm tra đủ predicate cần bảo vệ |
-| **State machine/finalization** | Cho phép dữ liệu draft trung gian, chỉ công bố khi bất biến đạt | Cần khóa/ngăn mọi thay đổi sau khi final hoặc quy trình sửa có kiểm soát |
+| **Restructure model into a single-row invariant** | E.g., group counter on one row updated conditionally | Counter must stay in sync with member rows in the same transaction; hotspot risk |
+| **Transaction + locking protocol** | All writers lock the same aggregate root, verify, and write | Every write path must comply, including batches/imports and migrations |
+| **Trigger / procedure / constraint trigger** | Put enforcement in DB on DML | Easy to get wrong without understanding trigger order, concurrency, bulk writes, deadlocks; needs real tests |
+| **`SERIALIZABLE` with retries** | DB detects violating schedules | Can abort/retry; must read and verify all predicates needing protection |
+| **State machine / finalization** | Allow intermediate drafts; publish only when invariants hold | Must lock/prevent post-finalization edits or require audited adjustment workflows |
 
-### 10.1. Ví dụ: chứng từ kế toán cân bằng
+### 10.1. Example: Balanced Accounting Journal
 
-Một bút toán có nhiều `journal_line` với `debit`, `credit`. Bất biến phát biểu:
+A journal entry has multiple `journal_line` rows with `debit` and `credit`. The invariant states:
 
 ```text
-Với mọi journal đã POSTED:
+For every POSTED journal:
     SUM(debit_amount) = SUM(credit_amount)
-    và số dòng, đơn vị tiền, tài khoản phải hợp lệ.
+    and line count, currency, and accounts are valid.
 ```
 
-Mỗi dòng có thể thỏa `CHECK(debit_amount >= 0 AND credit_amount >= 0)`. Nhưng việc tổng debit bằng tổng credit **không phải một điều kiện trên cùng hàng**.
+Each line can satisfy `CHECK(debit_amount >= 0 AND credit_amount >= 0)`. However, total debits equaling total credits is **not a single-row condition**.
 
-Một phương án là:
+One approach:
 
-1. Khi journal ở trạng thái `DRAFT`, cho phép ghi dòng với transaction rõ ràng.
-2. Khi `POST`, khóa hàng `journal`, kiểm tra đầy đủ các dòng và tổng.
-3. Chuyển trạng thái sang `POSTED` trong cùng transaction.
-4. Cấm thay đổi dòng của journal đã `POSTED`, kể cả khi có thao tác trực tiếp từ batch/import.
-5. Nếu phát hiện sai sau khi posted, dùng bút toán điều chỉnh/reversal có audit thay vì sửa âm thầm lịch sử.
+1. While the journal is `DRAFT`, allow line edits in explicit transactions.
+2. On `POST`, lock the `journal` row and validate all lines and sums.
+3. Transition status to `POSTED` in the same transaction.
+4. Block mutations to `POSTED` journal lines, including direct batch/import writes.
+5. If an error is found post-posting, issue an audited adjustment/reversal entry rather than silently rewriting history.
 
-Các quy tắc liên quan **phải được cưỡng chế tại mọi đường ghi**. Nếu một trigger chỉ kiểm tra lúc `POST` nhưng sau đó có quyền insert dòng mới vào journal đã posted, invariant vẫn có thể bị phá. Quyền DB, procedure và trigger có thể bổ sung lớp phòng vệ khi yêu cầu nghiêm ngặt.
+Related rules **must be enforced across all write paths**. If a trigger only checks at `POST` time while allowing subsequent inserts into an already posted journal, the invariant can still break. DB permissions, procedures, and triggers can add defense where requirements are strict.
 
-### 10.2. Constraint trigger và `DEFERRABLE`
+### 10.2. Constraint Triggers and `DEFERRABLE`
 
-Trong PostgreSQL, một số constraint như `FOREIGN KEY`, `UNIQUE` và `EXCLUDE` có các khả năng trì hoãn kiểm tra tùy loại và khai báo; `CHECK` thông thường **không phải deferrable**. PostgreSQL cũng có **constraint trigger** có thể khai báo `DEFERRABLE` và kiểm tra ở cuối transaction theo điều kiện được thiết kế.
+In PostgreSQL, certain constraints like `FOREIGN KEY`, `UNIQUE`, and `EXCLUDE` support deferrability depending on type and declaration; ordinary `CHECK` constraints are **not deferrable**. PostgreSQL also supports **constraint triggers**, which can be declared `DEFERRABLE` to run at transaction end under designed conditions.
 
-Tuy nhiên, **đợi đến cuối transaction không tự giải quyết race**: hai transaction song song có thể cùng kiểm tra một tập bản ghi trước khi nhìn thấy thay đổi của nhau. Nếu dùng trigger kiểm tra tổng, phải xem cơ chế khóa hoặc isolation đủ mạnh và cách xử lý serialization failure. Một trigger đọc `SUM(...)` mà không bảo vệ predicate/tập hàng cần kiểm soát có thể vẫn cho phép write skew.
+However, **waiting until transaction end does not automatically eliminate races**: two parallel transactions can inspect a set of rows before seeing each other's changes. If a trigger computes `SUM(...)` without protecting the controlled predicate/row set, write skew can still occur.
 
-Với transaction có giai đoạn tạm thời không hợp lệ, hãy phân biệt rõ ràng:
+For transactions with temporarily invalid intermediate stages, clarify explicitly:
 
-- Trạng thái trung gian nào được phép trong transaction?
-- Ai có quyền chuyển sang trạng thái công bố?
-- Check nào kiểm ở từng statement, check nào được trì hoãn?
-- Transaction đồng thời nào có thể thay đổi dữ liệu liên quan?
-- Khi rollback hoặc failover, invariant được bảo vệ tại đâu?
+- Which intermediate states are allowed inside the transaction?
+- Who is authorized to transition to the published state?
+- Which checks run per statement vs. deferred?
+- Which concurrent transactions can modify related data?
+- On rollback or failover, where is the invariant protected?
 
-## 11. Cô lập giao dịch không đồng nghĩa một chính sách chung
+## 11. Transaction Isolation Is Not a Single Universal Policy
 
-Tên mức cô lập quen thuộc như `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` không đủ để suy ra mọi engine có hành vi giống nhau đối với predicate, khóa và snapshot.
+Familiar isolation names like `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` do not imply identical behavior across engines regarding predicates, locks, and snapshots.
 
-| Tình huống | Rủi ro | Cách xử lý thường cần cân nhắc |
+| Situation | Risk | Handling Options to Consider |
 | --- | --- | --- |
-| **Lost update** | Hai transaction đọc cùng giá trị cũ rồi ghi đè | Cập nhật nguyên tử, optimistic version, lock |
-| **Write skew** | Hai transaction sửa các hàng khác nhau nhưng vi phạm invariant tập hợp | Khóa aggregate chung hoặc serializable với retry |
-| **Phantom/predicate race** | Kiểm tra “không có lịch trùng”, rồi hàng mới xuất hiện | Exclusion/unique hoặc locking/serializable có hợp đồng |
-| **Stale read** | Đọc từ replica/cache chưa cập nhật | Dùng nguồn có thẩm quyền hoặc hợp đồng freshness phù hợp |
-| **Deadlock** | Các transaction khóa tài nguyên theo thứ tự khác nhau | Quy ước thứ tự khóa, timeout và retry toàn transaction |
-| **Serialization failure** | DB hủy một transaction để duy trì tính tuần tự | Retry có giới hạn và idempotency, không bỏ qua lỗi |
-| **Unknown commit outcome** | Mất kết nối sau khi gửi COMMIT | Đối soát qua ID yêu cầu; không tự coi rollback |
+| **Lost update** | Two transactions read the same old value and overwrite | Atomic updates, optimistic versions, locks |
+| **Write skew** | Two transactions edit different rows, breaking a set invariant | Lock shared aggregate or serializable with retries |
+| **Phantom / predicate race** | Check "no conflicting schedule," then a new row appears | Exclusion/unique or contracted locking/serializable |
+| **Stale read** | Reading from lagging replica/cache | Read from authoritative source or enforce freshness contract |
+| **Deadlock** | Transactions lock resources in opposite orders | Consistent lock ordering, timeouts, full-transaction retry |
+| **Serialization failure** | DB aborts a transaction to preserve serializability | Bounded retries and idempotency; never swallow errors |
+| **Unknown commit outcome** | Connection drops after sending COMMIT | Reconcile via request ID; never assume rollback |
 
-**Cách chọn cơ chế:**
+**How to choose:**
 
-- Nếu bất biến được DB biểu diễn trực tiếp (`UNIQUE`, `FK`, `EXCLUDE`), ưu tiên cơ chế đó.
-- Với invariant cần đọc/tính tổng, xét **đổi mô hình** hoặc **khóa một aggregate root** để giảm phạm vi tranh chấp.
-- Nếu nhiều transaction cần bảo vệ predicate phức tạp, cân nhắc `SERIALIZABLE` và viết retry đúng.
-- Nếu nhiều vùng/partition/DB cùng ghi, một transaction local không tự bảo vệ invariant toàn cục.
+- When the DB expresses the invariant directly (`UNIQUE`, `FK`, `EXCLUDE`), prefer declarative constraints.
+- For invariants needing reads/sums, consider **remodeling** or **locking an aggregate root** to contain contention.
+- When transactions must protect complex predicates, consider `SERIALIZABLE` with proper retry loops.
+- Across multiple regions/partitions/DBs writing independently, a local transaction cannot guarantee global invariants.
 
-Hãy kiểm tra behavior với **engine, isolation và cấu hình thực tế**, không chỉ bằng unit test sử dụng mock DAO.
+Test behavior against the **actual engine, isolation level, and configuration**, not just unit tests with mock DAOs.
 
-## 12. Khi một bất biến trải qua nhiều database hoặc dịch vụ
+## 12. When an Invariant Spans Multiple Databases or Services
 
-Ví dụ:
+For example:
 
-- Dịch vụ đặt hàng sở hữu đơn.
-- Dịch vụ kho sở hữu lượng hàng còn lại.
-- Dịch vụ thanh toán sở hữu giao dịch thanh toán.
+- Ordering service owns orders.
+- Inventory service owns remaining stock.
+- Payment service owns payment transactions.
 
-Yêu cầu “đơn đã giao phải có thanh toán hợp lệ và tồn kho đã được đặt trước” không thể được một `CHECK` trong một database đơn lẻ tự chứng minh khi trạng thái có thẩm quyền nằm tại các dịch vụ độc lập.
+The rule "a shipped order must have valid payment and reserved stock" cannot be proven by a `CHECK` inside one database when authoritative states live across independent services.
 
-Một luồng có thể mô tả bằng trạng thái rõ ràng:
+A workflow can be modeled with explicit states:
 
 ```mermaid
 flowchart TD
-    A["Order CREATED"] --> B["Yêu cầu giữ tồn kho"]
-    B --> C{"Kho xác nhận giữ chỗ?"}
-    C -->|Không| F["Order REJECTED / CANCELLED"]
-    C -->|Có| D["Order RESERVED"]
-    D --> E["Yêu cầu thanh toán"]
-    E --> G{"Thanh toán thành công?"}
-    G -->|Không| H["Giải phóng tồn kho / đền bù"]
-    G -->|Có| I["Order PAID"]
-    I --> J["Kiểm tra điều kiện trước FULFILLED"]
+    A["Order CREATED"] --> B["Request stock reservation"]
+    B --> C{"Inventory confirmed hold?"}
+    C -->|No| F["Order REJECTED / CANCELLED"]
+    C -->|Yes| D["Order RESERVED"]
+    D --> E["Request payment"]
+    E --> G{"Payment succeeded?"}
+    G -->|No| H["Release inventory / compensate"]
+    G -->|Yes| I["Order PAID"]
+    I --> J["Verify conditions before FULFILLED"]
     H --> F
 ```
 
-Tại đây cần phân biệt:
+Here distinguish:
 
-- **Bất biến cứng tại nguồn:** dịch vụ kho không cho available âm trong giao dịch của chính nó; dịch vụ thanh toán không ghi trùng một giao dịch theo khóa idempotency.
-- **Điều kiện liên dịch vụ:** thứ tự các bước, state machine, sự kiện, retry, timeout, bù trừ và đối soát phải được định nghĩa.
-- **Trạng thái trung gian được phép:** đơn ở `RESERVED` nhưng chưa `PAID` là trạng thái hợp lệ nếu workflow thiết kế như vậy, không được gọi chung là dữ liệu hỏng.
-- **Công bố kết quả:** chỉ chuyển `FULFILLED` khi đã kiểm tra bằng chứng từ các nguồn có thẩm quyền theo hợp đồng.
+- **Hard invariants at each source:** inventory never permits negative `available` within its own transactions; payments never record duplicate transactions for the same idempotency key.
+- **Cross-service conditions:** step ordering, state machines, events, retries, timeouts, compensation, and reconciliation must be defined.
+- **Allowed intermediate states:** an order in `RESERVED` but not yet `PAID` is a valid workflow state, not corrupted data.
+- **Publishing outcomes:** transition to `FULFILLED` only after verifying evidence from authoritative sources per contract.
 
-Transactional outbox, inbox/idempotent consumer hoặc saga có thể giúp đảm bảo truyền thay đổi và xử lý lỗi; **không biến nhiều database tự động thành một ACID transaction**. Nếu yêu cầu toàn cục không bao giờ được vi phạm, cần cân nhắc một điểm điều phối/nguồn ghi duy nhất hoặc giao thức đồng thuận/transaction phân tán thích hợp với chi phí và giới hạn được công nhận.
+Transactional outbox, inbox/idempotent consumers, and sagas help deliver changes and handle failures; **they do not turn multiple databases into a single ACID transaction**. If a global rule must never be violated even briefly, consider consolidating onto a single coordinator/write source or using distributed consensus/transactions while accepting their costs and limits.
 
-## 13. Thiết kế ranh giới Java: không giấu invariant trong một setter
+## 13. Designing the Java Boundary: Do Not Hide Invariants Inside a Setter
 
-Một quy tắc liên trường có thể được thể hiện trong domain để trả lỗi sớm:
+Cross-field rules can be expressed in the domain for early errors:
 
 ```java
 import java.math.BigDecimal;
@@ -740,102 +740,102 @@ record InvoiceAmounts(
 }
 ```
 
-Nhưng một `record` Java chỉ xác minh dữ liệu **trong tiến trình đang thực thi**. Nó không tự ngăn:
+Yet a Java `record` only validates data **inside the running process**. It cannot stop:
 
-- SQL trực tiếp từ công cụ quản trị.
-- Một phiên bản ứng dụng cũ có validation khác.
-- Batch/ETL bỏ qua application service.
-- Hai request đồng thời tranh chấp trên cùng tập bản ghi.
-- Sự kiện từ kho khác đến trễ và cập nhật lại dữ liệu dẫn xuất.
+- Direct SQL from an admin tool.
+- An older app version with different validation.
+- Batch/ETL jobs bypassing the application service.
+- Two concurrent requests contending over the same records.
+- Late events from another store overwriting derived data.
 
-Vì vậy cần phân lớp:
+Hence layer defenses properly:
 
-| Lớp | Trách nhiệm | Hạn chế |
+| Layer | Responsibility | Limitation |
 | --- | --- | --- |
-| **Domain/validation** | Diễn đạt quy tắc dễ hiểu, trả lỗi sớm | Không bảo vệ các đường ghi ngoài ứng dụng |
-| **Application service** | Điều phối nghiệp vụ, transaction, authorization, retry | Phải tuân thủ đúng isolation và giao thức khóa |
-| **Repository/JDBC/JPA** | Truy cập các hàng cần thiết, cập nhật có điều kiện, quản lý mapping | Framework không tự bảo đảm invariant liên dòng |
-| **Database schema** | Cưỡng chế `NOT NULL`, `CHECK`, `UNIQUE`, `FK` và các constraint khả dụng | Không phải mọi invariant đều diễn đạt khai báo được |
-| **Vận hành/đối soát** | Kiểm tra sai lệch dữ liệu cũ, lỗi import/migration/replica | Không tự phòng ngừa mọi lỗi tại thời điểm ghi |
+| **Domain / validation** | Clear rule expression, fast failure | Cannot guard non-app write paths |
+| **Application service** | Workflow coordination, transactions, authorization, retries | Must follow isolation and locking protocols |
+| **Repository / JDBC / JPA** | Targeted row access, conditional updates, mapping | Frameworks do not enforce cross-row invariants automatically |
+| **Database schema** | Enforces `NOT NULL`, `CHECK`, `UNIQUE`, `FK`, and available constraints | Not all invariants can be stated declaratively |
+| **Operations / reconciliation** | Audits historical drift, import/migration/replica errors | Does not prevent all write-time bugs by itself |
 
-`@Transactional` hữu ích để xác định một ranh giới transaction được framework quản lý, nhưng cần kiểm tra **lời gọi có thực sự đi qua transaction proxy**, transaction có bao trùm các câu lệnh cần thiết không, và **hệ thống nào thực sự tham gia**. Một lời gọi HTTP sang dịch vụ khác không tự trở thành thành phần của transaction DB địa phương.
+`@Transactional` is useful for demarcating framework-managed transaction boundaries, though you must verify **calls actually cross the transaction proxy**, the transaction spans all required SQL statements, and **which systems truly participate**. An HTTP call to another service does not join the local DB transaction.
 
-## 14. Xử lý lỗi constraint chính xác và an toàn
+## 14. Handling Constraint Errors Accurately and Safely
 
-Database trả lỗi constraint là một phần của hợp đồng. Với PostgreSQL thường gặp:
+Database constraint rejections are part of the contract. Common PostgreSQL SQLSTATE codes:
 
-| SQLSTATE | Loại lỗi | Gợi ý xử lý |
+| SQLSTATE | Error Type | Handling Hint |
 | --- | --- | --- |
-| `23505` | Unique violation | Phân biệt constraint name, trả lỗi nghiệp vụ phù hợp hoặc đối soát idempotency |
-| `23503` | Foreign key violation | Không tìm thấy quan hệ hợp lệ hoặc thao tác xóa/sửa bị chặn; không tự diễn giải thiếu quyền |
-| `23514` | Check violation | Giá trị không đáp ứng invariant trên hàng |
-| `23P01` | Exclusion violation | Lịch/tài nguyên có xung đột theo exclusion constraint |
-| `40001` | Serialization failure | Retry **toàn transaction** khi ca sử dụng cho phép, có giới hạn |
-| `40P01` | Deadlock detected | Retry toàn transaction với chính sách phù hợp |
-| Lỗi khi `COMMIT`/mất kết nối | Outcome có thể chưa rõ | Đối soát bằng định danh ổn định trước khi retry |
+| `23505` | Unique violation | Distinguish constraint name; return domain conflict or reconcile idempotency |
+| `23503` | Foreign key violation | Missing valid relation or blocked delete/update; do not confuse with missing permission |
+| `23514` | Check violation | Value violates row invariant |
+| `23P01` | Exclusion violation | Schedule/resource conflict per exclusion constraint |
+| `40001` | Serialization failure | Retry **entire transaction** within limits when use case allows |
+| `40P01` | Deadlock detected | Retry entire transaction under appropriate policy |
+| Error on `COMMIT` / connection loss | Outcome uncertain | Reconcile using stable request ID before retrying |
 
-Không dùng một `catch(SQLException)` để trả chung “mã đã tồn tại”; lỗi `23505` cũng cần phân biệt **ràng buộc nào** bị vi phạm. Không công khai stack trace, tên bảng nhạy cảm hoặc dữ liệu người dùng khác trong HTTP response.
+Never use one `catch(SQLException)` returning a generic "code already exists"; even `23505` must distinguish **which constraint** failed. Never expose stack traces, sensitive table names, or another user's data in HTTP responses.
 
-Nếu xử lý retry, phải tách lỗi **xung đột nghiệp vụ đã xác định** khỏi lỗi **transient kỹ thuật**, và bảo đảm không lặp side effect như gửi email/thu tiền. Với outcome commit chưa rõ, sử dụng request key và truy vấn nguồn có thẩm quyền để xác định đã có kết quả hay chưa; đọc từ replica chậm có thể dẫn đến kết luận sai.
+When implementing retries, separate **deterministic business conflicts** from **transient technical errors**, and avoid repeating side effects like sending emails or charging cards. On unknown commit outcomes, query the authoritative source by request key to determine whether it succeeded; reading from a lagging replica can mislead.
 
-## 15. Áp dụng bất biến lên dữ liệu cũ và tiến hóa schema
+## 15. Applying Invariants to Legacy Data and Schema Evolution
 
-Khi thêm constraint vào bảng đã có hàng triệu dòng, câu hỏi không chỉ là “DDL có chạy được không” mà là **dữ liệu lịch sử đã đạt invariant chưa**, ứng dụng cũ có tiếp tục ghi sai không, và migration có tạo khóa/bottleneck ở production không.
+When adding a constraint to a table with millions of rows, the question is not just "will the DDL run?" but **does historical data satisfy the invariant**, will older app instances keep writing invalid rows, and will the migration create production locks or bottlenecks?
 
-Một tiến trình có thể gồm:
+A structured rollout:
 
-1. **Phát biểu invariant chính xác:** định nghĩa scope, xử lý `NULL`, các trạng thái được phép, phiên bản schema và owner.
-2. **Khảo sát dữ liệu cũ:** truy vấn tìm hàng không hợp lệ, duplicate key, orphan FK, tổng hóa đơn lệch và khoảng lịch trùng.
-3. **Thống nhất chính sách sửa:** từ chối, backfill, gộp bản ghi, giữ lịch sử hay đưa sang trạng thái chờ xử lý; không xóa mù dữ liệu.
-4. **Triển khai code tương thích:** đảm bảo mọi đường ghi mới tuân thủ quy tắc trước khi siết constraint, hoặc dùng chế độ áp dụng dần được engine hỗ trợ.
-5. **Thêm/kiểm tra ràng buộc:** chọn phương án giảm locking thích hợp, đánh giá kích thước index và thời gian migration.
-6. **Xác minh trên DB thật:** chạy các ca biên, đồng thời, rollback, failover và thao tác từ phiên bản ứng dụng cũ/mới.
-7. **Quan sát và đối soát:** theo dõi số vi phạm phát hiện, lỗi constraint mới, retry, deadlock và thời gian truy vấn.
-8. **Dọn đường ghi lỗi thời:** chỉ bỏ logic/column cũ sau khi phụ thuộc đã chuyển và có đường rollback phù hợp.
+1. **State the exact invariant:** define scope, `NULL` behavior, allowed states, schema version, and owner.
+2. **Survey legacy data:** query for invalid rows, duplicate keys, orphan FKs, mismatched invoice totals, and overlapping schedules.
+3. **Agree on remediation policy:** reject, backfill, merge records, preserve history, or quarantine; never delete data blindly.
+4. **Deploy compatible code:** ensure all new write paths obey the rule before tightening constraints, or use phased enforcement supported by the engine.
+5. **Add/validate constraints:** pick lock-reducing approaches, assess index sizes, and estimate migration duration.
+6. **Verify on a real DB:** test edge cases, concurrency, rollbacks, failovers, and mixed old/new app versions.
+7. **Observe and reconcile:** track discovered violations, new constraint errors, retries, deadlocks, and query times.
+8. **Clean up legacy write paths:** remove old logic/columns only after dependencies migrate and rollback options are verified.
 
-### Một số lưu ý PostgreSQL
+### PostgreSQL Notes
 
-- `NOT VALID`/`VALIDATE CONSTRAINT` có thể hữu ích khi áp dụng **CHECK** hoặc **FOREIGN KEY** cho dữ liệu đang tồn tại; cần hiểu điều kiện kiểm tra đối với **ghi mới** và **hàng cũ** của từng trạng thái.
-- Không thể áp dụng mọi loại constraint bằng cùng cú pháp `NOT VALID`. Đặc biệt, thêm `UNIQUE` thường cần kiểm tra/trị duplicate và chiến lược index thích hợp.
-- `CREATE UNIQUE INDEX CONCURRENTLY` giúp giảm một số dạng chặn ghi nhưng có điều kiện vận hành, có thể thất bại nếu dữ liệu trùng hoặc thay đổi cạnh tranh; không được chạy tùy ý bên trong transaction block.
-- Constraint trigger, exclusion và thay đổi kiểu cột có đặc tính locking, hiệu năng và khả năng rollback riêng.
+- `NOT VALID`/`VALIDATE CONSTRAINT` can help when rolling out **CHECK** or **FOREIGN KEY** constraints on existing data; understand what each phase checks for **new writes** versus **legacy rows**.
+- Not all constraint types share `NOT VALID` syntax. Adding `UNIQUE` typically requires resolving duplicates and choosing an appropriate index rollout strategy.
+- `CREATE UNIQUE INDEX CONCURRENTLY` reduces some write blocking yet carries operational constraints, can fail on duplicates or concurrent edits, and cannot run freely inside a transaction block.
+- Constraint triggers, exclusions, and column-type changes each have distinct locking, performance, and rollback characteristics.
 
-**Chuyển đổi schema là một phần của bài toán bảo toàn bất biến**. Một ràng buộc đúng cho dữ liệu mới nhưng vẫn còn hàng cũ vi phạm, hoặc một ứng dụng cũ ghi ngược quy tắc, là trạng thái phải được quản trị minh bạch thay vì tuyên bố “đã có constraint”.
+**Schema evolution is part of preserving invariants**. A constraint valid for new rows while legacy rows still violate it—or an old application still writing against the rules—must be managed transparently rather than declaring "we have a constraint."
 
-## 16. Kiểm thử: phải chủ động tạo cạnh tranh
+## 16. Testing: Actively Induce Contention
 
-Unit test gọi validation với `quantity = -1` chỉ chứng minh kiểm tra đầu vào, không chứng minh một invariant liên dòng.
+Unit tests calling validation with `quantity = -1` prove input checks, not multi-row invariants.
 
-| Ca thử | Cách tạo tình huống | Điều kiện đạt |
+| Test Case | How to Set Up | Pass Criteria |
 | --- | --- | --- |
-| **Liên trường hợp lệ** | `subtotal=100, discount=10, tax=5, total=95` | Insert/commit thành công |
-| **Liên trường sai** | `total=94` cùng các thành phần trên | DB từ chối bằng check phù hợp |
-| **Trạng thái/giờ không khớp** | `status=PAID` nhưng `paid_at=NULL` | Bị từ chối kể cả khi bỏ validation Java |
-| **Unique đồng thời** | Hai transaction insert cùng `(tenant, customer_code)` | Không thể commit hai bản trùng |
-| **Khóa ngoại đa tenant** | Order tenant A trỏ khách tenant B | Bị từ chối |
-| **Thêm/sửa/xóa dòng hóa đơn** | Nhiều writer sửa cùng invoice | Tổng header khớp dòng sau mọi commit thành công |
-| **Writer bỏ qua giao thức** | Batch trực tiếp vào `invoice_line` | Bị chặn bằng quyền/trigger hoặc được phát hiện là lỗ hổng cần sửa |
-| **Trừ tồn kho cạnh tranh** | 100 request cùng đặt 1 món khi còn 10 | Không hơn 10 reservation thành công, không có stock âm, số lần trừ khớp |
-| **Retry sau timeout** | Gửi cùng request key hai lần | Không trừ kho hai lần; kết quả được đối soát đúng |
-| **Write skew** | Hai transaction cho hai bác sĩ nghỉ | Không kết thúc với 0 người trực |
-| **Lịch chồng lấp** | Hai transaction xác nhận cùng phòng, giờ giao nhau | Tối đa một lịch được xác nhận trong khoảng xung đột |
-| **Lịch tiếp giáp** | Một lịch kết thúc lúc lịch tiếp theo bắt đầu | Được chấp nhận nếu hợp đồng dùng `[)` |
-| **Serialization/deadlock** | Cố ý tạo cạnh tranh gây abort | Retry có giới hạn, không nhân đôi side effect |
-| **Migration có dữ liệu bẩn** | Nạp duplicate/orphan rồi thêm constraint | Phát hiện, phân loại, không mất dữ liệu âm thầm |
-| **Restore/đối soát** | Khôi phục DB và đối chiếu tổng/khóa ngoại | Bất biến được kiểm tra, sai lệch được xử lý |
+| **Valid cross-field row** | `subtotal=100, discount=10, tax=5, total=95` | Insert/commit succeeds |
+| **Invalid cross-field row** | `total=94` with the same components | DB rejects via check constraint |
+| **Status / timestamp mismatch** | `status=PAID` with `paid_at=NULL` | Rejected even when Java validation is bypassed |
+| **Concurrent uniqueness** | Two transactions insert same `(tenant, customer_code)` | Two duplicates cannot both commit |
+| **Multi-tenant FK** | Tenant A order pointing to Tenant B customer | Rejected |
+| **Add/edit/delete invoice lines** | Concurrent writers editing same invoice | Header total matches lines after every committed change |
+| **Writer bypassing protocol** | Batch writing straight to `invoice_line` | Blocked via permissions/trigger or flagged as a gap to fix |
+| **Concurrent stock deduction** | 100 requests buying 1 unit when stock is 10 | No more than 10 reservations succeed, no negative stock, deductions match |
+| **Retry after timeout** | Send same request key twice | Stock not deducted twice; outcome reconciled cleanly |
+| **Write skew** | Two transactions taking both doctors off-call | Never ends with 0 on-call doctors |
+| **Overlapping schedules** | Two transactions confirming overlapping times in one room | At most one booking confirmed in the conflicting window |
+| **Adjacent schedules** | One booking ends when the next starts | Accepted under `[)` contract |
+| **Serialization / deadlock** | Intentionally induce contention aborts | Bounded retries succeed without duplicating side effects |
+| **Migration with dirty data** | Seed duplicates/orphans then add constraint | Detected, classified, zero silent data loss |
+| **Restore / reconciliation** | Restore DB and verify totals/FKs | Invariants checked; discrepancies resolved |
 
-Các thử nghiệm cạnh tranh phải chạy trên **database engine và isolation level thực**, với nhiều connection/transaction **thật**. Mock repository hoặc in-memory DB có thể khác về locking, unique semantics và anomaly.
+Concurrency tests must run against a **real database engine and isolation level** with **real multiple connections/transactions**. Mock repositories or in-memory DBs can differ in locking, unique semantics, and anomalies.
 
-### Một lịch kiểm thử hai transaction
+### A Two-Transaction Test Schedule
 
-Để kiểm tra viết lệch (write skew), tạo hai connection A và B, đặt isolation theo cấu hình đang dùng:
+To test write skew, open two connections A and B at the configured isolation level:
 
 ```text
 A: BEGIN
 B: BEGIN
 
-A: SELECT số người đang trực → 2
-B: SELECT số người đang trực → 2
+A: SELECT on-call count → 2
+B: SELECT on-call count → 2
 
 A: UPDATE doctor_A SET on_call = false
 B: UPDATE doctor_B SET on_call = false
@@ -843,58 +843,58 @@ B: UPDATE doctor_B SET on_call = false
 A: COMMIT
 B: COMMIT
 
-ASSERT số người trực >= 1
+ASSERT on-call count >= 1
 ```
 
-Nếu cả hai commit và phép assert thất bại, thiết kế chưa bảo vệ invariant trong kịch bản này. Sau khi bổ sung khóa parent hoặc `SERIALIZABLE` + retry, chạy lại, đồng thời kiểm tra đường ghi tương tự từ batch/admin.
+If both commit and the assertion fails, the design does not protect the invariant in this scenario. After adding parent locking or `SERIALIZABLE` + retry, rerun it and also check batch/admin write paths.
 
-Đối với test tồn kho, không chỉ assert `available >= 0`: cần đối chiếu **số reservation được chấp nhận**, lượng đã trừ và kết quả của các request retry. Một trạng thái không âm nhưng tạo quá nhiều đơn cũng là sai nghiệp vụ.
+For inventory tests, do not assert only `available >= 0`: also reconcile **accepted reservations**, deducted quantities, and retried request outcomes. Non-negative stock coupled with over-confirmed orders is still a business failure.
 
-## 17. Checklist review một bất biến nhiều trường hoặc bản ghi
+## 17. Checklist for Reviewing a Multi-Field or Multi-Record Invariant
 
-Trước khi triển khai, trả lời đủ các câu hỏi:
+Before implementation, answer every question:
 
-- **Bất biến là một mệnh đề chính xác nào?** Có phép tính, phạm vi tenant, đơn vị, trạng thái và xử lý `NULL` rõ ràng?
-- **Được phép sai ở trạng thái nào?** Không bao giờ sau commit, hay chỉ khi đơn đã `ISSUED/POSTED`?
-- **Nguồn có thẩm quyền nằm ở đâu?** Một database, một aggregate hay nhiều dịch vụ?
-- **Constraint khai báo nào bảo vệ được trực tiếp?** `NOT NULL`, `CHECK`, `UNIQUE`, `FK`, `EXCLUDE`?
-- **Có dữ liệu dẫn xuất trùng lặp không?** Có thể bỏ cột tổng hoặc dùng generated column không?
-- **Phải khóa/đọc những hàng nào?** Có predicate trên tập hàng và nguy cơ write skew không?
-- **Có bao nhiêu đường ghi?** API, job, migration, manual SQL, message consumer có cùng quy tắc?
-- **Lúc xảy ra race hệ thống làm gì?** Chờ, báo unique conflict, rollback hay serialization failure?
-- **Lúc commit mất phản hồi thì sao?** Có idempotency/đối soát ở nguồn không?
-- **Có hệ thống ngoài transaction không?** Trạng thái trung gian, bù trừ và hội tụ được định nghĩa?
-- **Dữ liệu cũ có đạt quy tắc mới không?** Kế hoạch backfill và kiểm chứng?
-- **Phép thử nào chứng minh điều đó?** Có multi-connection, case lỗi biên, restore và đo hiệu năng?
+- **What is the exact invariant statement?** Are formulas, tenant scope, units, states, and `NULL` handling clear?
+- **In which states may it temporarily not hold?** Never after commit, or only once `ISSUED/POSTED`?
+- **Where is the authoritative source?** One database, one aggregate, or multiple services?
+- **Which declarative constraints enforce parts directly?** `NOT NULL`, `CHECK`, `UNIQUE`, `FK`, `EXCLUDE`?
+- **Is there redundant derived data?** Can a total column be omitted or replaced by a generated column?
+- **Which rows must be locked or read?** Are there set-level predicates vulnerable to write skew?
+- **How many write paths exist?** Do APIs, jobs, migrations, manual SQL, and consumers share one protocol?
+- **What happens during races?** Wait, unique conflict, rollback, or serialization failure?
+- **What if commit loses the response?** Is there idempotency/reconciliation at the source?
+- **Are external systems outside the transaction?** Are intermediate states, compensation, and convergence defined?
+- **Does legacy data satisfy the new rule?** What is the backfill and verification plan?
+- **Which tests prove it?** Multi-connection tests, boundary errors, restore checks, and performance measurements?
 
-## 18. Bài tập áp dụng
+## 18. Practice Exercises
 
-**Bài tập 1 — liên trường.** Một bảng `subscription` có `start_at`, `end_at` (có thể null nếu chưa xác định ngày kết thúc), `state` và `cancelled_at`. Hãy đề xuất các `NOT NULL`/`CHECK` để `end_at` nếu có phải sau `start_at`, và trạng thái `CANCELLED` có `cancelled_at` hợp lệ. Vì sao phải xét semantics của `NULL`?
+**Exercise 1 — Cross-field.** A `subscription` table has `start_at`, `end_at` (nullable if open-ended), `state`, and `cancelled_at`. Propose `NOT NULL`/`CHECK` constraints so `end_at`, if present, follows `start_at`, and `CANCELLED` state has a valid `cancelled_at`. Why must `NULL` semantics be checked?
 
-*Gợi ý:* `start_at NOT NULL`, `CHECK(end_at IS NULL OR end_at > start_at)` và điều kiện trạng thái/`cancelled_at` rõ. Nếu bỏ các ràng buộc null cần thiết, `UNKNOWN` trong CHECK có thể cho dữ liệu chưa được kiểm tra như ý.
+*Hint:* `start_at NOT NULL`, `CHECK(end_at IS NULL OR end_at > start_at)`, plus explicit state/`cancelled_at` rules. Omitting required null checks lets `UNKNOWN` in CHECK pass unvalidated states.
 
-**Bài tập 2 — tổng hóa đơn.** Header lưu `subtotal=100`, nhưng lines có tổng 90. Vì sao `CHECK (subtotal >= 0)` chưa đủ? Hãy chọn một trong ba chiến lược: không lưu tổng, transaction khóa header, hoặc kiểm tra tại bước phát hành; phân tích điểm có thể bị vượt qua.
+**Exercise 2 — Invoice totals.** Header stores `subtotal=100`, yet lines sum to 90. Why is `CHECK (subtotal >= 0)` insufficient? Choose among three strategies—no stored total, transaction locking header, or checking at issuance—and analyze how each could be bypassed.
 
-*Gợi ý:* Quy tắc phụ thuộc nhiều hàng. Nếu lưu tổng, mọi đường sửa line phải đồng bộ header/khóa, hoặc DB phải cưỡng chế bằng cơ chế thích hợp. Nếu chỉ kiểm ở bước phát hành, phải cấm sửa line sau phát hành.
+*Hint:* The rule spans multiple rows. If storing totals, every line-edit path must sync/lock the header, or the DB must enforce it appropriately. If checking only at issuance, post-issuance line edits must be blocked.
 
-**Bài tập 3 — tồn kho.** Kho còn 1, hai request đồng thời đều đọc `available=1`. Tại sao chỉ dùng `CHECK(available >= 0)` không đảm bảo chỉ một reservation thành công khi ứng dụng ghi lại `available=0` dựa trên giá trị cũ?
+**Exercise 3 — Inventory.** Stock is 1; two concurrent requests both read `available=1`. Why does `CHECK(available >= 0)` fail to ensure only one reservation succeeds if the app writes `available=0` from stale reads?
 
-*Gợi ý:* Có thể xảy ra lost update; cả hai reservation cùng ghi dù tồn kho không âm. Dùng update có điều kiện nguyên tử và insert reservation trong một transaction, đối soát retry theo request key.
+*Hint:* Lost updates can occur; both reservations record despite non-negative stock. Use atomic conditional updates paired with reservation insertion in one transaction, reconciling retries by request key.
 
-**Bài tập 4 — lịch phòng.** Hai phòng có thể đặt cùng giờ; nhưng một phòng không được có hai booking `CONFIRMED` chồng lấp. Hãy thiết kế phạm vi constraint và giải thích vì sao lịch 09:00–10:00 với 10:00–11:00 có thể hợp lệ.
+**Exercise 4 — Room schedules.** Two rooms can be booked simultaneously; one room cannot have two overlapping `CONFIRMED` bookings. Design constraint scope and explain why 09:00–10:00 and 10:00–11:00 can both be valid.
 
-*Gợi ý:* Điều kiện theo `room_id` (và tenant nếu cần), khoảng `[start,end)`. PostgreSQL có thể dùng `EXCLUDE USING gist`; engine khác cần thiết kế thay thế.
+*Hint:* Scope by `room_id` (and tenant if needed), interval `[start,end)`. PostgreSQL supports `EXCLUDE USING gist`; other engines need alternative locking/serialization designs.
 
-**Bài tập 5 — write skew.** Hai bác sĩ cùng trực và mỗi người có thể nghỉ nếu còn người khác. Vì sao snapshot isolation có thể cho cả hai nghỉ dù mỗi người chỉ sửa một hàng? Nêu hai cơ chế bảo vệ.
+**Exercise 5 — Write skew.** Two doctors are on call and either may go off-call if the other remains. Why can snapshot isolation let both go off-call even though each updates a different row? Name two protections.
 
-*Gợi ý:* Mỗi transaction đọc tập hai người rồi sửa một hàng khác; không có xung đột ghi trên cùng hàng. Khóa một hàng team chung và kiểm tra lại, hoặc dùng serializable + retry toàn transaction.
+*Hint:* Each reads the pair and updates a disjoint row; no write-write conflict occurs on the same row. Lock a shared team row and re-check, or use serializable isolation + full-transaction retries.
 
-**Bài tập 6 — dữ liệu phân tán.** Đơn hàng, tồn kho và thanh toán thuộc ba dịch vụ có database riêng. Có thể giải quyết quy tắc “chỉ giao hàng khi đã thu tiền và giữ tồn” bằng một `CHECK` của DB đơn hàng không?
+**Exercise 6 — Distributed data.** Orders, inventory, and payments reside in three services with separate databases. Can the rule "ship only after payment is collected and stock reserved" be enforced by a `CHECK` in the order DB?
 
-*Gợi ý:* Không, vì dữ liệu có thẩm quyền nằm ngoài transaction của DB đó. Cần owner, trạng thái nghiệp vụ, kiểm tra xác nhận từ các hệ, idempotency, workflow và đối soát, với hợp đồng về trạng thái trung gian.
+*Hint:* No, because authoritative data lives outside that DB's transactions. Define ownership, business states, source confirmations, idempotency, workflows, and reconciliation with contracts for intermediate states.
 
-**Thực hành có kiểm soát:** Tạo các bảng `invoice`/`invoice_line`, `customer`/`sales_order`, `stock`/`reservation` trong một PostgreSQL thử nghiệm. Viết service JDBC cho hai luồng: chỉnh dòng hóa đơn và đặt hàng. Chạy các nhóm request đồng thời, cố ý bỏ qua một bước, mô phỏng timeout trước/sau COMMIT, thử constraint violation rồi rollback. Lập báo cáo gồm **bất biến, vị trí cưỡng chế, đường ghi, isolation, tình huống race, kết quả sau commit và cơ chế đối soát**. Đây là bằng chứng thực tế tốt hơn việc chỉ nhìn vào annotation validation.
+**Supervised lab:** Create `invoice`/`invoice_line`, `customer`/`sales_order`, and `stock`/`reservation` in a test PostgreSQL instance. Write JDBC services for two flows: editing invoice lines and placing orders. Run concurrent request batches, intentionally skip steps, simulate timeouts before/after COMMIT, trigger constraint violations and rollbacks. Produce a report detailing **invariant, enforcement point, write paths, isolation, race cases, post-commit state, and reconciliation**. Real DB evidence beats relying on validation annotations alone.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bất biến trải trên nhiều trường hoặc bản ghi là quy tắc về trạng thái tổng thể, không chỉ về tính hợp lệ của từng giá trị đầu vào.** `CHECK` bảo vệ tốt quan hệ trên một hàng; `UNIQUE` và `FOREIGN KEY` bảo vệ duy nhất và liên kết; cơ chế đặc thù như exclusion constraint bảo vệ các trường hợp nhiều hàng nhất định. Với tổng hợp và điều kiện phụ thuộc nhiều bản ghi, phải thiết kế transaction, locking hoặc isolation có thể chứng minh, đảm bảo mọi writer tuân thủ, và xử lý lỗi/retry đúng. Đối với nhiều dịch vụ, bất biến được bảo vệ bằng quyền sở hữu dữ liệu cùng workflow được kiểm chứng. **Chỉ coi thiết kế là đạt khi nó chịu được đồng thời và có bằng chứng từ database thực**, không phải khi một câu `SELECT` hoặc một unit test chạy tuần tự trả kết quả đúng.
+**Invariants spanning multiple fields or records govern overall state validity, not merely individual input values.** `CHECK` handles single-row relationships well; `UNIQUE` and `FOREIGN KEY` protect uniqueness and links; specialized tools like exclusion constraints handle specific multi-row cases. For aggregates and multi-record rules, design provable transactions, locking, or isolation, enforce compliance across all writers, and handle errors/retries cleanly. Across multiple services, invariants rely on clear data ownership and verified workflows. **Consider a design complete only when it survives concurrency with proof from a real database**, not when a sequential `SELECT` or unit test passes.

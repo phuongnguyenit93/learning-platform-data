@@ -1,23 +1,23 @@
-# CustomResourceDefinition và cách bổ sung loại tài nguyên mới
+# CustomResourceDefinition and How to Add New Resource Types
 
-## Mục tiêu
+## Objectives
 
-Kubernetes cung cấp các loại tài nguyên quen thuộc như `Pod`, `Deployment`, `Service`, `ConfigMap` và `HorizontalPodAutoscaler`. Tuy nhiên, nhiều hệ thống cần mô tả **khái niệm riêng của miền nghiệp vụ** — chẳng hạn một ứng dụng nội bộ đã cấu hình sẵn, một yêu cầu cấp database hay một dịch vụ theo tiêu chuẩn của tổ chức. **CustomResourceDefinition (CRD)** cho phép mở rộng Kubernetes API bằng một **loại tài nguyên mới** có tên, cấu trúc dữ liệu và phiên bản được khai báo.
+Kubernetes provides familiar resource types such as `Pod`, `Deployment`, `Service`, `ConfigMap`, and `HorizontalPodAutoscaler`. However, many systems need to describe **domain-specific concepts** — for example, a preconfigured internal application, a database provisioning request, or an organization-standard service. **CustomResourceDefinition (CRD)** allows extending the Kubernetes API with a **new resource type** whose name, data structure, and version are declared.
 
-Bài này thuộc chương **Mở rộng Kubernetes**, gắn với phạm vi module điều phối và vận hành an toàn Kubernetes: từ trạng thái mong muốn, RBAC, scheduling, networking và storage đến triển khai, giám sát và khắc phục sự cố workload.
+This lesson belongs to the **Extending Kubernetes** chapter, tied to the Kubernetes orchestration and safe operations module: from desired state, RBAC, scheduling, networking, and storage to deploying, monitoring, and troubleshooting workloads.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa **CRD**, **Custom Resource (CR)**, **kube-apiserver**, **etcd** và **controller/operator**.
-- Thiết kế `group`, `version`, `kind`, `plural`, `scope` và OpenAPI schema cho một loại tài nguyên.
-- Tạo, kiểm tra, cập nhật và xóa CRD/CR trong môi trường lab được cấp quyền.
-- Dùng `spec` và `status` đúng vai trò; hiểu `status subresource`, `metadata.generation` và `observedGeneration`.
-- Nhận biết yêu cầu về schema validation, defaulting, RBAC, versioning/conversion và an toàn vòng đời dữ liệu.
-- Phân biệt **“API đã chấp nhận resource”** với **“controller đã thực hiện trạng thái mong muốn”**.
+- Explain the relationship between **CRD**, **Custom Resource (CR)**, **kube-apiserver**, **etcd**, and **controller/operator**.
+- Design `group`, `version`, `kind`, `plural`, `scope`, and the OpenAPI schema for a resource type.
+- Create, inspect, update, and delete CRDs/CRs in an authorized lab environment.
+- Use `spec` and `status` in their proper roles; understand `status subresource`, `metadata.generation`, and `observedGeneration`.
+- Recognize requirements around schema validation, defaulting, RBAC, versioning/conversion, and data lifecycle safety.
+- Distinguish **“the API has accepted the resource”** from **“the controller has realized the desired state”**.
 
-## 1. Tại sao phải mở rộng Kubernetes API?
+## 1. Why Extend the Kubernetes API?
 
-Giả sử nhóm nền tảng muốn người phát triển khai báo:
+Suppose a platform team wants developers to declare:
 
 ```yaml
 apiVersion: platform.example.com/v1alpha1
@@ -25,67 +25,67 @@ kind: Widget
 metadata:
   name: greeting
 spec:
-  message: "Xin chào Kubernetes"
+  message: "Hello Kubernetes"
   replicas: 2
 ```
 
-Họ mong hệ thống đọc tài nguyên `Widget` rồi tạo Deployment/Service phù hợp với các quy tắc chuẩn của công ty. Kubernetes mặc định **không có Kind `Widget`**. Nếu gửi YAML trên khi chưa đăng ký loại tài nguyên, API server không biết phải xử lý đối tượng theo API nào.
+They expect the system to read the `Widget` resource and create a Deployment/Service compliant with company standards. By default, Kubernetes **does not have Kind `Widget`**. If you submit the YAML above without registering the resource type, the API server does not know which API to use to process the object.
 
-CRD giải quyết bước đầu: đăng ký với API server rằng trong API group `platform.example.com` có Kind `Widget`, được truy cập qua một resource dạng `widgets` và có schema xác định.
+CRD solves the first step: registering with the API server that in the API group `platform.example.com` there is a Kind `Widget`, accessed via a resource named `widgets` with a defined schema.
 
-**Nhưng CRD tự nó không tạo Deployment, Pod hoặc Service.** Muốn có hành vi tự động, cần một **controller/operator** theo dõi các `Widget` và đưa trạng thái thực tế về `spec` đã khai báo.
+**However, a CRD by itself does not create Deployments, Pods, or Services.** To get automated behavior, you need a **controller/operator** that watches `Widget` objects and drives the actual state toward the declared `spec`.
 
 ```mermaid
 flowchart LR
-    U["Người dùng / GitOps<br/>Widget YAML"] --> A["kube-apiserver"]
-    C["CRD: định nghĩa<br/>Widget API và schema"] --> A
-    A <-->|"lưu và đọc<br/>Custom Resource"| D["etcd"]
+    U["User / GitOps<br/>Widget YAML"] --> A["kube-apiserver"]
+    C["CRD: defines<br/>Widget API and schema"] --> A
+    A <-->|"stores and reads<br/>Custom Resource"| D["etcd"]
     A <-->|"watch / GET / PATCH"| O["Widget Controller"]
-    O -->|"Tạo / cập nhật"| W["Deployment / Service / ConfigMap"]
+    O -->|"Create / update"| W["Deployment / Service / ConfigMap"]
     W -->|"Pod, networking, storage"| N["Kubernetes workload"]
-    O -->|"Cập nhật status"| A
+    O -->|"Update status"| A
 ```
 
-Tư duy quan trọng là **API tùy biến + reconciliation**:
+The key mindset is **custom API + reconciliation**:
 
-- CRD khai báo *hình dạng và cách truy cập đối tượng*.
-- Custom Resource là *một bản ghi cụ thể* thuộc loại đó.
-- Controller có thể diễn giải bản ghi và thực thi *hành vi vận hành*.
-- Etcd lưu dữ liệu đối tượng qua API server; nó không tự thực thi nghiệp vụ.
+- A CRD declares *the shape and how to access an object*.
+- A Custom Resource is *a specific record* of that type.
+- A Controller can interpret the record and execute *operational behavior*.
+- Etcd stores object data via the API server; it does not execute business logic itself.
 
-Đây là sự mở rộng mô hình **desired state** quen thuộc của Deployment sang loại tài nguyên riêng.
+This is an extension of the familiar **desired state** model of Deployment to custom resource types.
 
-## 2. Phân biệt các thành phần
+## 2. Distinguishing the Components
 
-| Thành phần | Ví dụ | Chức năng |
+| Component | Example | Function |
 | --- | --- | --- |
-| **CRD** | `widgets.platform.example.com` | Định nghĩa kiểu `Widget`, versions, scope, schema, subresources |
-| **Custom Resource (CR)** | `Widget/greeting` | Một đối tượng có `metadata`, `spec` và có thể có `status` |
-| **Controller** | Một Pod chạy chương trình `widget-controller` | Watch `Widget`, tạo/sửa tài nguyên liên quan và cập nhật trạng thái |
-| **Operator** | Controller + kiến thức vận hành chuyên biệt | Tự động hóa lifecycle của hệ thống phức tạp, chẳng hạn database |
-| **Admission webhook** | Webhook kiểm tra/cấp giá trị | Tùy biến hoặc xác thực request khi đối tượng đi qua API |
-| **Conversion webhook** | Chuyển `v1alpha1` sang `v1` | Hỗ trợ các hình dạng API khác nhau khi có nhiều phiên bản |
-| **RBAC** | Quyền `get/list/watch/widgets` | Kiểm soát ai được đọc, tạo, cập nhật CR hoặc quản lý CRD |
+| **CRD** | `widgets.platform.example.com` | Defines the `Widget` type, versions, scope, schema, subresources |
+| **Custom Resource (CR)** | `Widget/greeting` | An object with `metadata`, `spec`, and optionally `status` |
+| **Controller** | A Pod running the `widget-controller` program | Watches `Widget`, creates/modifies related resources, and updates status |
+| **Operator** | Controller + specialized operational knowledge | Automates the lifecycle of complex systems, such as databases |
+| **Admission webhook** | Validating/mutating webhook | Customizes or validates requests as objects pass through the API |
+| **Conversion webhook** | Converts `v1alpha1` to `v1` | Supports different API shapes when multiple versions exist |
+| **RBAC** | `get/list/watch/widgets` permissions | Controls who can read, create, update CRs, or manage CRDs |
 
-Không phải mọi CRD đều cần controller; CRD có thể chỉ chứa dữ liệu khai báo cho công cụ bên ngoài đọc. Tuy nhiên, **không thể kỳ vọng hành vi tự động chỉ vì đã thêm CRD**.
+Not every CRD needs a controller; a CRD can simply hold declarative data for external tools to read. However, **you cannot expect automated behavior just because you added a CRD**.
 
-Không nên nhầm `CustomResourceDefinition` với một file YAML chứa `kind: CustomResource`. Tên loại tài nguyên tùy biến là Kind do CRD chỉ định, ví dụ `kind: Widget`.
+Do not confuse `CustomResourceDefinition` with a YAML file containing `kind: CustomResource`. The custom resource type name is the Kind specified by the CRD, for example `kind: Widget`.
 
-### CRD khác ConfigMap ở điểm nào?
+### How Does a CRD Differ from a ConfigMap?
 
-`ConfigMap` phù hợp với cấu hình dạng key/value hoặc file cho ứng dụng. CRD thích hợp khi bạn cần **API có cấu trúc riêng**:
+`ConfigMap` is suitable for key/value or file-based configuration for applications. A CRD is appropriate when you need a **custom structured API**:
 
-- Có Kind và API group riêng, quản lý bằng `kubectl get widgets`.
-- Có trường bắt buộc, kiểu dữ liệu, giới hạn và validation.
-- Có thể version API, cung cấp `status`, `scale`, printer columns.
-- Phân quyền chi tiết cho chính loại tài nguyên qua RBAC.
-- Có thể kết hợp controller, admission và hệ sinh thái Kubernetes.
+- Has its own Kind and API group, managed with `kubectl get widgets`.
+- Has required fields, data types, constraints, and validation.
+- Can version the API, and provide `status`, `scale`, and printer columns.
+- Granular access control for that specific resource type via RBAC.
+- Can integrate controllers, admission, and the Kubernetes ecosystem.
 
-Ngược lại, CRD tạo thêm trách nhiệm dài hạn về tương thích phiên bản, controller, backup, quan sát và dữ liệu. Không nên dùng CRD chỉ vì muốn có một nơi lưu vài chuỗi cấu hình đơn giản.
+Conversely, a CRD introduces long-term responsibilities around version compatibility, controllers, backups, observability, and data. Do not use a CRD just because you want a place to store a few simple configuration strings.
 
-## 3. Cấu trúc tên và đường đi API
+## 3. Naming Structure and API Path
 
-Một CRD được nhận diện bằng tên `<plural>.<group>`:
+A CRD is identified by the name `<plural>.<group>`:
 
 ```text
 CRD name:  widgets.platform.example.com
@@ -96,37 +96,37 @@ Plural:    widgets
 Scope:     Namespaced
 ```
 
-API server thường cung cấp tài nguyên qua đường dẫn:
+The API server typically exposes the resource at the path:
 
 ```text
 /apis/platform.example.com/v1alpha1/namespaces/<namespace>/widgets
 /apis/platform.example.com/v1alpha1/namespaces/<namespace>/widgets/<name>
 ```
 
-Bảng các trường quan trọng của CRD:
+Table of important CRD fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `metadata.name` | Tên CRD theo `plural.group` | `widgets.platform.example.com` |
-| `spec.group` | API group do tổ chức sở hữu | `platform.example.com` |
-| `spec.names.kind` | Kind viết trong YAML của CR | `Widget` |
-| `spec.names.plural` | Tên collection trong REST API | `widgets` |
-| `spec.names.singular` | Dạng số ít | `widget` |
-| `spec.names.shortNames` | Alias dùng với `kubectl`, nếu khai báo | `wgt` |
-| `spec.scope` | Phạm vi `Namespaced` hoặc `Cluster` | `Namespaced` |
-| `spec.versions[]` | Phiên bản có schema và cờ `served`/`storage` | `v1alpha1` |
-| `spec.versions[].schema` | OpenAPI v3 structural schema của CR | `spec.message` kiểu string |
-| `spec.versions[].subresources` | Bật `status` hoặc `scale` nếu phù hợp | `status: {}` |
+| `metadata.name` | CRD name following `plural.group` | `widgets.platform.example.com` |
+| `spec.group` | API group owned by the organization | `platform.example.com` |
+| `spec.names.kind` | Kind written in the CR's YAML | `Widget` |
+| `spec.names.plural` | Collection name in the REST API | `widgets` |
+| `spec.names.singular` | Singular form | `widget` |
+| `spec.names.shortNames` | Alias used with `kubectl`, if declared | `wgt` |
+| `spec.scope` | `Namespaced` or `Cluster` scope | `Namespaced` |
+| `spec.versions[]` | Versions with schema and `served`/`storage` flags | `v1alpha1` |
+| `spec.versions[].schema` | OpenAPI v3 structural schema of the CR | `spec.message` of type string |
+| `spec.versions[].subresources` | Enables `status` or `scale` if appropriate | `status: {}` |
 
-Tên `platform.example.com` dùng trong bài là **miền ví dụ**, không phải API group dùng chung cho production. Khi triển khai thực tế, hãy chọn DNS subdomain mà nhóm nền tảng được phép quản lý; tránh trùng group/resource với sản phẩm/operator khác trong cluster.
+The name `platform.example.com` used in this lesson is an **example domain**, not a shared API group for production. In real deployments, choose a DNS subdomain that the platform team is authorized to manage; avoid group/resource collisions with other products or operators in the cluster.
 
-`Namespaced` nghĩa là CR có namespace và có thể áp dụng các quy tắc namespace/RBAC tương ứng. `Cluster` nghĩa là CR có phạm vi toàn cluster, không có namespace. **Bản thân CRD là tài nguyên cluster-scoped** trong cả hai trường hợp.
+`Namespaced` means the CR belongs to a namespace and corresponding namespace/RBAC rules can apply. `Cluster` means the CR is cluster-wide and has no namespace. **The CRD itself is a cluster-scoped resource** in both cases.
 
-## 4. Một CRD hoàn chỉnh: định nghĩa loại `Widget`
+## 4. A Complete CRD: Defining the `Widget` Type
 
-Ví dụ sau dùng `apiextensions.k8s.io/v1`, loại API ổn định của Kubernetes cho CRD. Lưu ý đây là **ví dụ dùng trong lab được cấp quyền**, không nên áp dụng nguyên xi lên cluster chung khi tên API group chưa được phê duyệt.
+The following example uses `apiextensions.k8s.io/v1`, Kubernetes' stable API for CRDs. Note that this is an **example for use in an authorized lab**, and should not be applied verbatim to a shared cluster if the API group name has not been approved.
 
-Lưu nội dung thành `widget-crd.yaml`:
+Save the contents as `widget-crd.yaml`:
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -186,23 +186,23 @@ spec:
           jsonPath: .spec.replicas
 ```
 
-### 4.1. Giải thích các phần quyết định
+### 4.1. Explaining the Key Parts
 
-**`apiVersion` của CRD** là `apiextensions.k8s.io/v1`; đây là API dùng để **đăng ký loại tài nguyên**. Nó khác với `apiVersion: platform.example.com/v1alpha1` của các đối tượng `Widget` được tạo sau này.
+**The CRD's `apiVersion`** is `apiextensions.k8s.io/v1`; this is the API used to **register the resource type**. It differs from `apiVersion: platform.example.com/v1alpha1` of the `Widget` objects created later.
 
-**`served: true`** cho biết API version `v1alpha1` được phục vụ qua API server. **`storage: true`** đánh dấu phiên bản lưu trữ của loại tài nguyên. Một CRD có thể khai báo nhiều version served, nhưng chỉ có **một phiên bản storage** được chọn tại một thời điểm.
+**`served: true`** indicates that API version `v1alpha1` is served via the API server. **`storage: true`** marks the storage version of the resource type. A CRD can declare multiple served versions, but only **one storage version** is selected at a time.
 
-**`openAPIV3Schema`** định nghĩa dạng dữ liệu: `spec.message` phải là chuỗi không rỗng, `spec.replicas` là số nguyên từ 1 đến 5 và có default bằng 1. Giá trị được kiểm tra khi API nhận yêu cầu; cụ thể về defaulting và trường không khai báo có thể phụ thuộc quá trình xử lý và cách các object cũ được lưu.
+**`openAPIV3Schema`** defines the data shape: `spec.message` must be a non-empty string, `spec.replicas` is an integer from 1 to 5 with a default of 1. Values are validated when the API receives a request; specifics of defaulting and undeclared fields may depend on processing and how legacy objects are stored.
 
-**`subresources.status: {}`** cho phép sử dụng đường API `/status` độc lập với cập nhật `spec`. Đây là mẫu quan trọng khi controller muốn ghi trạng thái mà không chạm vào mong muốn của người dùng.
+**`subresources.status: {}`** enables the `/status` API path independent of `spec` updates. This is an important pattern when a controller wants to write status without touching user intent.
 
-**`additionalPrinterColumns`** ảnh hưởng kết quả `kubectl get widgets`. Nó **không thay thế schema** và không tạo điều kiện `phase` tự động.
+**`additionalPrinterColumns`** affects `kubectl get widgets` output. It **does not replace the schema** and does not automatically populate the `phase` condition.
 
-### 4.2. Structural schema và xử lý trường không biết
+### 4.2. Structural Schema and Handling Unknown Fields
 
-`apiextensions.k8s.io/v1` yêu cầu schema có tính **structural** cho các version. Việc khai báo `type` rõ ràng trên các object và trường con giúp API server validation/pruning an toàn.
+`apiextensions.k8s.io/v1` requires schemas to be **structural** for all versions. Explicitly declaring `type` on objects and child fields helps the API server perform validation/pruning safely.
 
-Ví dụ người dùng gửi CR có trường:
+For example, suppose a user submits a CR with the field:
 
 ```yaml
 spec:
@@ -210,15 +210,15 @@ spec:
   replcias: 2
 ```
 
-Trường `replcias` bị gõ sai. Tùy chế độ kiểm tra request phía client/server và schema, nó có thể bị báo lỗi strict validation hoặc bị **prune** nếu là trường không được khai báo. Kết quả là `spec.replicas` có thể nhận default 1 thay vì giá trị người dùng nghĩ đã gửi.
+The field `replcias` is misspelled. Depending on client/server request validation mode and the schema, it may fail strict validation or be **pruned** as an undeclared field. As a result, `spec.replicas` may receive the default of 1 instead of the value the user thought they sent.
 
-Không dùng “cứ cho phép mọi trường” để né việc thiết kế schema. Khi thực sự cần giữ cấu trúc mở, Kubernetes có cơ chế `x-kubernetes-preserve-unknown-fields` ở phạm vi phù hợp, nhưng nó làm giảm khả năng validation và cần được đánh giá riêng.
+Do not use "allow any field" to avoid designing the schema. When an open structure is genuinely needed, Kubernetes provides `x-kubernetes-preserve-unknown-fields` within an appropriate scope, but it reduces validation capabilities and needs separate evaluation.
 
-## 5. Tạo Custom Resource sau khi đăng ký CRD
+## 5. Creating a Custom Resource After Registering a CRD
 
-Khi CRD được cài và condition `Established=True`, API server có thể nhận đối tượng có `kind: Widget`.
+Once the CRD is installed and its condition is `Established=True`, the API server can accept objects with `kind: Widget`.
 
-Ví dụ CR, lưu thành `widget.yaml`:
+Example CR, saved as `widget.yaml`:
 
 ```yaml
 apiVersion: platform.example.com/v1alpha1
@@ -231,94 +231,94 @@ spec:
   replicas: 2
 ```
 
-Mối quan hệ có thể hình dung:
+The relationship can be visualized as:
 
 ```mermaid
 flowchart TD
-    D["CRD<br/>widgets.platform.example.com"] --> K["Đăng ký Kind Widget<br/>group/version/scope/schema"]
-    K --> A["API server nhận Widget/greeting"]
-    A --> S["Validate/default và lưu CR"]
-    S --> O{"Có controller Widget?"}
-    O -- "Không" --> X["CR tồn tại trong API;<br/>không tự sinh Deployment"]
-    O -- "Có" --> R["Controller đọc spec,<br/>tạo/sửa workload và ghi status"]
+    D["CRD<br/>widgets.platform.example.com"] --> K["Registers Kind Widget<br/>group/version/scope/schema"]
+    K --> A["API server receives Widget/greeting"]
+    A --> S["Validate/default and store CR"]
+    S --> O{"Is there a Widget controller?"}
+    O -- "No" --> X["CR exists in API;<br/>does not auto-generate Deployment"]
+    O -- "Yes" --> R["Controller reads spec,<br/>creates/updates workload and writes status"]
 ```
 
-Sau khi tạo `Widget/greeting`, Kubernetes có thể lưu và trả về `spec`, `metadata`; **`status` có thể vẫn rỗng** nếu chưa có controller hoặc công cụ được phân quyền cập nhật. Điều này hoàn toàn bình thường.
+After creating `Widget/greeting`, Kubernetes can store and return `spec` and `metadata`; **`status` may remain empty** if there is no controller or authorized tool updating it. This is completely normal.
 
-### 5.1. Vì sao một Custom Resource không tự chạy gì?
+### 5.1. Why Doesn't a Custom Resource Run Anything on Its Own?
 
-Đối tượng `Widget` chỉ mô tả:
+The `Widget` object only describes:
 
-- `spec.message` và `spec.replicas` là dữ liệu mong muốn.
-- `metadata` là định danh, labels, annotations và trường hệ thống.
-- `status` là nơi controller có thể báo tiến độ xử lý.
+- `spec.message` and `spec.replicas` as desired data.
+- `metadata` as identity, labels, annotations, and system fields.
+- `status` as the place where a controller can report processing progress.
 
-Không có cơ chế Kubernetes tích hợp nào hiểu rằng `Widget.spec.replicas=2` phải tạo đúng hai Pod. Chính **controller của Widget** cần định nghĩa ý nghĩa “hai replica”, cách tạo Deployment, cách xử lý lỗi và cách cập nhật trạng thái.
+There is no built-in Kubernetes mechanism that knows `Widget.spec.replicas=2` must create two Pods. The **Widget controller itself** must define what "two replicas" means, how to create a Deployment, how to handle errors, and how to update status.
 
-Nếu chưa cài controller, `kubectl get widget greeting` thành công **chỉ chứng minh phần API registration/storage hoạt động**, không chứng minh nghiệp vụ đã được thực thi.
+If no controller is installed yet, a successful `kubectl get widget greeting` **only proves that API registration/storage works**, not that the business logic has been executed.
 
-## 6. Mô hình reconcile khi xây controller/operator
+## 6. The Reconcile Model When Building a Controller/Operator
 
-Controller quan sát Custom Resource và các tài nguyên liên quan, rồi liên tục điều chỉnh trạng thái hiện tại để đạt `spec` mong muốn:
+A controller observes the Custom Resource and related resources, then continuously adjusts the current state to reach the desired `spec`:
 
 ```mermaid
 flowchart TD
-    A["Widget được tạo / cập nhật"] --> Q["Watch / workqueue"]
+    A["Widget is created / updated"] --> Q["Watch / workqueue"]
     Q --> B["Reconcile Widget"]
-    B --> C{"Widget còn tồn tại?"}
-    C -- "Không" --> Z["Dọn tài nguyên theo ownerRef<br/>hoặc quy trình cleanup"]
-    C -- "Có" --> D["Đọc spec + trạng thái workload"]
-    D --> E["Create/Patch Deployment hoặc Service<br/>theo trạng thái mong muốn"]
-    E --> F["Quan sát Pod / workload Ready"]
-    F --> G["Cập nhật Widget /status<br/>conditions, observedGeneration"]
-    G --> H{"Đã hội tụ?"}
-    H -- "Chưa" --> Q
-    H -- "Rồi" --> I["Chờ event tiếp theo;<br/>tiếp tục xử lý thay đổi"]
+    B --> C{"Does Widget still exist?"}
+    C -- "No" --> Z["Clean up resources via ownerRef<br/>or cleanup workflow"]
+    C -- "Yes" --> D["Read spec + workload status"]
+    D --> E["Create/Patch Deployment or Service<br/>according to desired state"]
+    E --> F["Observe Pod / workload Ready"]
+    F --> G["Update Widget /status<br/>conditions, observedGeneration"]
+    G --> H{"Converged?"}
+    H -- "Not yet" --> Q
+    H -- "Yes" --> I["Wait for next event;<br/>continue handling changes"]
 ```
 
-Pseudo-code minh họa (không phải controller có thể chạy ngay):
+Illustrative pseudocode (not a runnable controller out of the box):
 
 ```text
 reconcile(widgetName, namespace):
     widget = GET Widget
-    if widget không tồn tại:
+    if widget does not exist:
         return
 
-    if widget đang được xóa và có finalizer:
-        kiểm tra và dọn tài nguyên bên ngoài theo quy trình an toàn
-        chỉ gỡ finalizer sau khi cleanup thành công
+    if widget is being deleted and has finalizer:
+        check and clean up external resources safely
+        remove finalizer only after cleanup succeeds
         return
 
     desired = widget.spec
-    actual = GET workload liên quan
+    actual = GET related workload
 
-    CREATE hoặc PATCH workload để phản ánh desired
-    quan sát trạng thái workload, retry khi lỗi tạm thời
+    CREATE or PATCH workload to reflect desired
+    observe workload status, retry on transient errors
     UPDATE Widget/status:
         observedGeneration = widget.metadata.generation
-        phase = Pending/Ready/Failed theo kết quả thật
+        phase = Pending/Ready/Failed based on actual result
 ```
 
-Các yêu cầu quan trọng khi thiết kế controller:
+Important requirements when designing a controller:
 
-| Thuộc tính | Tại sao cần |
+| Property | Why It Is Needed |
 | --- | --- |
-| **Idempotent reconcile** | Event/watch có thể lặp; chạy lại không nên tạo nhiều resource trùng lặp |
-| **Không dựa vào một event duy nhất** | Watch có thể reconnect, cache cập nhật trễ; luôn đọc lại trạng thái cần thiết |
-| **Retry/backoff** | API 429, lỗi mạng, webhook hoặc dependency có thể tạm thời thất bại |
-| **Chỉ ghi trạng thái đã quan sát** | Không đánh dấu `Ready` khi workload chưa Ready hoặc dependency chưa kiểm tra |
-| **Owner reference / finalizer** | Quản lý vòng đời tài nguyên phụ thuộc và cleanup an toàn |
-| **RBAC tối thiểu** | Controller chỉ cần quyền trên CR và các loại workload mà nó quản lý |
-| **Metrics/log/events** | Theo dõi reconcile latency, queue depth, error rate, trạng thái triển khai |
-| **Concurrency và leader election** | Tránh cập nhật xung đột khi có nhiều replica controller |
+| **Idempotent reconcile** | Events/watches can repeat; re-running must not create duplicate resources |
+| **Do not rely on a single event** | Watches can reconnect, caches can lag; always re-read necessary state |
+| **Retry/backoff** | API 429s, network errors, webhooks, or dependencies can fail transiently |
+| **Write only observed status** | Do not mark `Ready` before the workload is Ready or dependencies are verified |
+| **Owner reference / finalizer** | Manage dependent resource lifecycles and safe cleanup |
+| **Least-privilege RBAC** | The controller only needs permissions on the CR and the workload types it manages |
+| **Metrics/logs/events** | Track reconcile latency, queue depth, error rate, and deployment status |
+| **Concurrency and leader election** | Avoid conflicting updates when running multiple controller replicas |
 
-Một controller thực tế thường dùng thư viện Kubernetes như `client-go` hoặc `controller-runtime`, nhưng CRD **không buộc** phải dùng một framework hoặc ngôn ngữ cụ thể.
+A real controller typically uses Kubernetes libraries such as `client-go` or `controller-runtime`, but CRDs **do not force** the use of a specific framework or language.
 
-### 6.1. Vai trò của `metadata.generation` và `status.observedGeneration`
+### 6.1. Role of `metadata.generation` and `status.observedGeneration`
 
-Khi `spec` của CR thay đổi, `metadata.generation` thường tăng. Controller có thể đặt `status.observedGeneration` bằng generation **đã xử lý**.
+When a CR's `spec` changes, `metadata.generation` typically increments. The controller can set `status.observedGeneration` to the generation it **has processed**.
 
-Ví dụ:
+For example:
 
 ```yaml
 metadata:
@@ -330,19 +330,19 @@ status:
   phase: Pending
 ```
 
-Ở đây, API chứa spec thế hệ 3, nhưng controller mới báo đã xử lý thế hệ 2. Điều đó gợi ý trạng thái chưa phản ánh yêu cầu mới. **`observedGeneration` không tự xuất hiện** chỉ nhờ CRD định nghĩa schema; controller phải cập nhật đúng.
+Here, the API holds generation 3 of the spec, but the controller has only reported processing generation 2. That indicates the status does not yet reflect the new request. **`observedGeneration` does not appear automatically** just because the CRD defines the schema; the controller must update it properly.
 
-Nên thiết kế `status.conditions` (với type, status, reason, message và observedGeneration tùy nhu cầu) để hiển thị lý do chưa sẵn sàng, thay vì chỉ một chuỗi `phase`. Các công cụ chờ như `kubectl wait` sẽ hữu ích khi controller thật sự viết conditions tương ứng.
+You should design `status.conditions` (with type, status, reason, message, and observedGeneration as needed) to show why something is not ready, rather than relying solely on a single `phase` string. Waiting tools such as `kubectl wait` become useful when the controller actually writes the corresponding conditions.
 
-### 6.2. Status subresource ngăn ghi đè spec như thế nào?
+### 6.2. How Does the Status Subresource Prevent Overwriting Spec?
 
-Khi bật `subresources.status`:
+When `subresources.status` is enabled:
 
-- Cập nhật đối tượng CR thông thường chủ yếu thay đổi spec/metadata; cập nhật status được quản lý qua đường `/status`.
-- Controller có thể PATCH/UPDATE `widgets/status` để cập nhật trạng thái riêng.
-- RBAC có thể cấp quyền `update`/`patch` trên `widgets/status` mà không cấp quyền sửa `spec`.
+- Normal updates to the CR object primarily modify spec/metadata; status updates are managed through the `/status` path.
+- The controller can PATCH/UPDATE `widgets/status` to update status independently.
+- RBAC can grant `update`/`patch` permissions on `widgets/status` without granting permission to modify `spec`.
 
-Ví dụ Role cho controller (rút gọn):
+Example Role for a controller (abbreviated):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -362,17 +362,17 @@ rules:
     verbs: ["get", "list", "watch", "create", "patch", "update"]
 ```
 
-Đây là phần **Role**, chưa phải RoleBinding hoặc một controller hoàn chỉnh. Trong môi trường thật, gán Role cho ServiceAccount cụ thể bằng RoleBinding, thu hẹp tài nguyên/quyền khi có thể và thiết kế quyền bổ sung nếu controller còn quản lý Service, ConfigMap hay tài nguyên khác.
+This is only the **Role** part, not a RoleBinding or a complete controller. In a real environment, bind the Role to a specific ServiceAccount with a RoleBinding, narrow resources/permissions where possible, and design additional permissions if the controller also manages Services, ConfigMaps, or other resources.
 
-## 7. RBAC và bảo vệ API tùy biến
+## 7. RBAC and Protecting Custom APIs
 
-Quản trị CRD và thao tác CR là hai lớp phân quyền khác nhau.
+Administering CRDs and operating on CRs are two separate permission layers.
 
-**Cài hoặc sửa CRD:** tác động tới schema/API của **toàn cluster**, nên thường cần quyền cluster-admin hoặc quyền `customresourcedefinitions.apiextensions.k8s.io` được cấp tường minh.
+**Installing or modifying a CRD:** impacts the **cluster-wide** schema/API, so it typically requires cluster-admin or explicitly granted permissions on `customresourcedefinitions.apiextensions.k8s.io`.
 
-**Tạo hoặc đọc CR:** đối tượng của CRD `Namespaced` có thể được kiểm soát qua Role/RoleBinding trong namespace, ví dụ resource `widgets` và API group `platform.example.com`.
+**Creating or reading CRs:** objects of a `Namespaced` CRD can be controlled via Role/RoleBinding in a namespace, for example resource `widgets` and API group `platform.example.com`.
 
-Kiểm tra quyền trước khi lab:
+Check permissions before the lab:
 
 ```bash
 kubectl auth can-i create customresourcedefinitions.apiextensions.k8s.io
@@ -380,9 +380,9 @@ kubectl auth can-i create widgets.platform.example.com -n crd-lab
 kubectl auth can-i list widgets.platform.example.com -n crd-lab
 ```
 
-Trước khi CRD được tạo, phép kiểm tra đối với `widgets` có thể không cho kết quả hữu ích do resource chưa được API discovery nhận biết; xem lại sau khi CRD Established.
+Before the CRD is created, checks against `widgets` may not give useful results because the resource is not yet known to API discovery; check again after the CRD is Established.
 
-Ví dụ Role **chỉ đọc CR**:
+Example **read-only CR** Role:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -396,15 +396,15 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Người dùng có quyền `get/list/watch` trên CR **không tự động có quyền** chỉnh CRD hoặc sửa `/status`. Controller cũng phải có các quyền API cụ thể để tạo hoặc cập nhật các tài nguyên mà nó quản lý.
+A user with `get/list/watch` on CRs **does not automatically have permission** to edit the CRD or modify `/status`. The controller must also have explicit API permissions to create or update the resources it manages.
 
-**Rủi ro bảo mật:** Custom Resource có thể chứa dữ liệu cấu hình nhạy cảm. RBAC, admission và chính sách mã hóa/bảo vệ dữ liệu etcd cần được đánh giá. Không dùng CR như nơi lưu plaintext password/token nếu ứng dụng có thể tham chiếu Secret hoặc hệ thống quản lý bí mật phù hợp.
+**Security risk:** Custom Resources may contain sensitive configuration data. RBAC, admission, and etcd data encryption/protection policies must be evaluated. Do not use CRs as a place to store plaintext passwords/tokens if the application can reference a Secret or an appropriate secrets management system.
 
-## 8. Validation, defaulting và các kiểu mở rộng
+## 8. Validation, Defaulting, and Extension Mechanisms
 
-### 8.1. OpenAPI validation
+### 8.1. OpenAPI Validation
 
-Ở CRD `Widget` ví dụ, `spec.message` là bắt buộc và `spec.replicas` phải trong khoảng 1–5. Một request sau sẽ không hợp lệ:
+In the example `Widget` CRD, `spec.message` is required and `spec.replicas` must be between 1 and 5. The following request will be invalid:
 
 ```yaml
 apiVersion: platform.example.com/v1alpha1
@@ -417,43 +417,43 @@ spec:
   replicas: 9
 ```
 
-Kube-apiserver có thể từ chối request do `minLength: 1` và `maximum: 5`; lỗi thường nêu rõ đường dẫn trường vi phạm. Đây là **validation ở biên API**, không cần controller tự viết kiểm tra mọi trường căn bản.
+Kube-apiserver can reject the request due to `minLength: 1` and `maximum: 5`; errors usually state the violating field path clearly. This is **validation at the API boundary**, so the controller does not have to write basic checks for every field itself.
 
-Tuy vậy, validation CRD không tự kiểm tra được mọi điều kiện vận hành. Ví dụ “đã có đủ CPU để chạy replicas” hay “database bên ngoài truy cập được” là kiểm tra phụ thuộc trạng thái bên ngoài và thường thuộc controller/admission chuyên biệt.
+However, CRD validation cannot automatically verify all operational conditions. For example, "is there enough CPU to run replicas?" or "is the external database reachable?" are checks that depend on external state and typically belong to a controller or specialized admission logic.
 
 ### 8.2. Defaulting
 
-Với schema `replicas.default: 1`, CR không khai báo `replicas` có thể được hệ thống áp default khi request được xử lý. Nên coi default là một phần của **API contract**, kiểm thử hành vi khi đọc/ghi và khi cập nhật schema.
+With `replicas.default: 1` in the schema, a CR that omits `replicas` can have the default applied by the system when the request is processed. Treat defaults as part of the **API contract**, and test read/write behavior as well as schema updates.
 
-Nếu sau này đổi default từ 1 thành 3, không nên giả định mọi đối tượng đã lưu sẽ được viết lại thành `replicas: 3`. Giá trị mặc định hiển thị hoặc được áp qua API không nhất thiết là quá trình migration dữ liệu lưu trữ.
+If you later change the default from 1 to 3, do not assume every already-stored object will be rewritten to `replicas: 3`. Default values displayed or applied via the API are not automatically a migration of stored data.
 
-### 8.3. CEL và admission webhook
+### 8.3. CEL and Admission Webhooks
 
-Ngoài OpenAPI type/range validation, CRD trên các phiên bản Kubernetes hỗ trợ có thể dùng **CEL validation rules** qua `x-kubernetes-validations` để biểu đạt điều kiện giữa các trường hoặc điều kiện động trong phạm vi CEL cung cấp.
+Beyond OpenAPI type/range validation, CRDs on supported Kubernetes versions can use **CEL validation rules** via `x-kubernetes-validations` to express cross-field or dynamic conditions within the scope CEL provides.
 
-Khi cần quyết định dựa trên dữ liệu bên ngoài hoặc mutation phức tạp, có thể triển khai admission webhook. Nhưng webhook mang thêm độ trễ và điểm lỗi trên đường API request. Cần quan sát latency, timeout, TLS, fail-open/fail-closed policy và HA của chính webhook.
+When decisions depend on external data or complex mutations, you can deploy an admission webhook. However, webhooks add latency and a failure point on the API request path. You must monitor latency, timeouts, TLS, fail-open/fail-closed policies, and HA of the webhook itself.
 
-Không chọn webhook chỉ để làm những việc OpenAPI schema có thể biểu đạt đơn giản; schema có thể dễ vận hành và ít phụ thuộc hơn.
+Do not choose a webhook just to do things an OpenAPI schema can express simply; schemas can be easier to operate and have fewer dependencies.
 
-### 8.4. Printer columns và scale subresource
+### 8.4. Printer Columns and Scale Subresource
 
-**Printer columns** giúp `kubectl get` hiển thị thông tin quan trọng của CR như `.spec.replicas` hoặc `.status.phase`.
+**Printer columns** help `kubectl get` display important CR information such as `.spec.replicas` or `.status.phase`.
 
-**Scale subresource** là tính năng *tùy chọn* nếu CR đại diện cho workload có số replica và controller hiểu cách scale. CRD có thể ánh xạ các trường của CR sang API `/scale`. Điều này hữu ích để tích hợp công cụ như HPA, nhưng **khai báo `scale` không tự tạo Pod hoặc tự cài HPA/controller**.
+**Scale subresource** is an *optional* feature if a CR represents a workload with a replica count and the controller knows how to scale. The CRD can map CR fields to the `/scale` API. This is useful for integrating tools like HPA, but **declaring `scale` does not automatically create Pods or install HPA/a controller**.
 
-Để hỗ trợ scale đúng, controller phải diễn giải số replicas, cập nhật status phù hợp và bảo đảm tính nhất quán giữa CR, workload và lượng replica thực tế. Không bật `scale` trong CRD demo vì bài lab không có controller.
+To support scaling properly, the controller must interpret the replica count, update status appropriately, and maintain consistency between the CR, the workload, and the actual replica count. Do not enable `scale` in the demo CRD because the lab has no controller.
 
-## 9. Versioning: khi API tùy biến cần tiến hóa
+## 9. Versioning: When a Custom API Needs to Evolve
 
-Tên `v1alpha1`, `v1beta1`, `v1` là một phần của hợp đồng API của CRD. Khi thay đổi schema, cần xác định:
+Names like `v1alpha1`, `v1beta1`, and `v1` are part of a CRD's API contract. When changing the schema, determine:
 
-- Phiên bản nào được **served** để client có thể GET/CREATE/UPDATE?
-- Phiên bản nào là **storage** để dữ liệu được lưu?
-- Dữ liệu cũ có chuyển đổi được sang shape mới không?
-- Có client/operator/GitOps manifest nào vẫn dùng version cũ?
-- Khi đổi storage version, đã có kế hoạch xử lý những object còn lưu dưới dạng cũ chưa?
+- Which versions are **served** so clients can GET/CREATE/UPDATE?
+- Which version is **storage** for persisting data?
+- Can old data be converted to the new shape?
+- Are any clients, operators, or GitOps manifests still using the old version?
+- When changing the storage version, is there a plan to handle objects still stored in the old format?
 
-Ví dụ khai báo đa phiên bản rút gọn (không phải CRD đầy đủ):
+Abbreviated multi-version declaration example (not a complete CRD):
 
 ```yaml
 spec:
@@ -484,68 +484,68 @@ spec:
                   type: string
 ```
 
-Đoạn trên **chỉ minh họa cờ version**; khi cập nhật CRD thực tế, phải bảo đảm toàn bộ metadata/`names`/schema/`conversion` đáp ứng yêu cầu API và không làm hỏng object đang tồn tại.
+The snippet above **only illustrates version flags**; when updating an actual CRD, ensure all metadata/`names`/schema/`conversion` meet API requirements and do not break existing objects.
 
-### 9.1. Conversion strategy
+### 9.1. Conversion Strategy
 
-Khi có nhiều API versions, Kubernetes phải có cách chuyển request/response qua các version. Các trường hợp thường gặp:
+When there are multiple API versions, Kubernetes must have a way to convert requests/responses across versions. Common cases:
 
-| Cách chuyển | Phù hợp khi |
+| Conversion Strategy | Appropriate When |
 | --- | --- |
-| `conversion.strategy: None` | Các version có cấu trúc dữ liệu tương thích; conversion chủ yếu thay đổi `apiVersion` và không biến đổi ý nghĩa field |
-| `conversion.strategy: Webhook` | Version mới/old có hình dạng khác nhau; cần logic chuyển đổi dữ liệu có chủ đích |
+| `conversion.strategy: None` | Versions have compatible data structures; conversion mainly changes `apiVersion` without altering field semantics |
+| `conversion.strategy: Webhook` | New/old versions have different shapes; explicit data transformation logic is needed |
 
-Đừng dùng `None` khi đổi tên field hoặc ý nghĩa dữ liệu không tương thích rồi kỳ vọng Kubernetes tự chuyển schema phức tạp. Conversion webhook cũng phải được triển khai HA, bảo vệ TLS và kiểm thử round-trip; webhook lỗi có thể làm request đọc/ghi CR thất bại.
+Do not use `None` when renaming fields or when data semantics are incompatible and expect Kubernetes to convert complex schemas automatically. A conversion webhook must also be deployed with HA, protected by TLS, and round-trip tested; a broken webhook can cause CR read/write requests to fail.
 
-### 9.2. Storage version và migration
+### 9.2. Storage Version and Migration
 
-Chuyển cờ `storage: true` sang version mới **không có nghĩa** toàn bộ CR đã tồn tại trong etcd tự động được viết lại sang format mới ngay lập tức. Việc quản lý `status.storedVersions` của CRD, conversion và migration cần kế hoạch riêng, kiểm thử và backup.
+Switching `storage: true` to a new version **does not mean** all existing CRs in etcd are immediately rewritten to the new format. Managing the CRD's `status.storedVersions`, conversion, and migration requires its own plan, testing, and backups.
 
-Không sửa thủ công `storedVersions` để “sạch dữ liệu” nếu chưa biết tất cả object cũ đã được chuyển đổi an toàn. Không xóa version đang được client dùng khi chưa hoàn thành giai đoạn tương thích.
+Do not manually edit `storedVersions` to "clean up data" without knowing that all old objects have been safely converted. Do not remove a version still in use by clients before completing the compatibility phase.
 
-### 9.3. Quy tắc tương thích thực tế
+### 9.3. Practical Compatibility Rules
 
-1. Ưu tiên thay đổi tương thích ngược nếu có thể.
-2. Thêm trường tùy chọn có default/documentation rõ ràng trước khi bắt buộc hóa.
-3. Không đổi ý nghĩa trường cũ trong cùng API version theo cách client không dự đoán được.
-4. Kiểm tra schema validation, conversion round-trip và logic reconcile cho cả object cũ lẫn mới.
-5. Theo dõi clients, manifests GitOps, controller versions và trạng thái storage.
-6. Có kế hoạch rollback: CRD/controller không giống một Deployment có thể tùy ý rollback image là xong.
+1. Prefer backward-compatible changes whenever possible.
+2. Add optional fields with clear defaults/documentation before making them required.
+3. Do not change the meaning of existing fields within the same API version in ways clients cannot anticipate.
+4. Test schema validation, conversion round-trips, and reconcile logic for both old and new objects.
+5. Track clients, GitOps manifests, controller versions, and storage status.
+6. Have a rollback plan: a CRD/controller is not like a Deployment where you can arbitrarily roll back an image and be done.
 
-## 10. Vòng đời CRD và an toàn dữ liệu
+## 10. CRD Lifecycle and Data Safety
 
-### 10.1. Cập nhật CRD có ảnh hưởng toàn cluster
+### 10.1. Updating a CRD Has Cluster-Wide Impact
 
-CRD là API cluster-scoped. Thay schema có thể ảnh hưởng mọi namespace đang dùng loại tài nguyên đó. Validation mới chặt hơn có thể khiến việc cập nhật **CR cũ** bị từ chối, dù CR đó từng hợp lệ; controller/client có thể gặp lỗi reconcile.
+A CRD is a cluster-scoped API. Changing the schema can affect every namespace using that resource type. Stricter new validation may cause updates to **existing CRs** to be rejected even though those CRs were previously valid; controllers/clients may encounter reconcile errors.
 
-Cần thử nghiệm thay đổi bằng môi trường staging, có backup và theo dõi lỗi API của resource mới.
+Changes must be tested in a staging environment, backed up, and monitored for API errors on the updated resource.
 
-### 10.2. Xóa CRD không giống xóa một object đơn lẻ
+### 10.2. Deleting a CRD Is Not Like Deleting a Single Object
 
-**Xóa CRD có thể xóa toàn bộ Custom Resources thuộc loại đó khỏi cluster**, bao gồm ở mọi namespace (đối với CRD Namespaced). Vì vậy đây là thao tác phá hủy dữ liệu và API.
+**Deleting a CRD can delete all Custom Resources of that type from the cluster**, across every namespace (for Namespaced CRDs). Therefore, it is a destructive operation for both data and API.
 
-Các hậu quả cần lưu ý:
+Consequences to keep in mind:
 
-- Client/controller sử dụng Kind đó sẽ không còn truy cập được API tương ứng.
-- Dữ liệu CR có thể bị xóa; việc khôi phục có thể cần backup/snapshot và quy trình tương thích version.
-- Controller có thể đã tạo tài nguyên khác hoặc phụ thuộc bên ngoài; xóa CRD không bảo đảm những tài nguyên đó được dọn đúng mong đợi.
-- Finalizer có thể khiến một số thao tác xóa bị treo nếu controller cleanup không hoạt động; không gỡ finalizer một cách tùy tiện.
+- Clients/controllers using that Kind will no longer be able to access the corresponding API.
+- CR data may be deleted; recovery may require backups/snapshots and version-compatible procedures.
+- A controller may have created other resources or external dependencies; deleting the CRD does not guarantee those resources are cleaned up as expected.
+- Finalizers can cause some deletion operations to hang if the cleanup controller is not running; do not remove finalizers arbitrarily.
 
-**Không dùng `kubectl delete crd ...` trên cluster production chỉ để “dọn lab”.** Bài thực hành phải dùng cluster chuyên dụng và quyền sở hữu được xác nhận.
+**Do not run `kubectl delete crd ...` on a production cluster just to "clean up a lab".** Hands-on labs must use a dedicated cluster with verified ownership.
 
-### 10.3. Finalizer và owner reference
+### 10.3. Finalizers and Owner References
 
-Nếu controller cần xóa tài nguyên bên ngoài Kubernetes, nó có thể thêm **finalizer** vào CR. Khi CR bị xóa, API server đánh dấu `deletionTimestamp`, controller thực hiện cleanup rồi mới gỡ finalizer.
+If a controller needs to delete resources outside Kubernetes, it can add a **finalizer** to the CR. When the CR is deleted, the API server sets `deletionTimestamp`, and the controller performs cleanup before removing the finalizer.
 
-`ownerReferences` phù hợp cho một số tài nguyên phụ thuộc trong Kubernetes để garbage collector dọn chúng theo quan hệ sở hữu hợp lệ. Cần tuân thủ hạn chế namespace/scope của owner references. Đối với dịch vụ bên ngoài như database cloud, owner reference không đủ; thường cần finalizer và quy trình phục hồi nếu cleanup thất bại.
+`ownerReferences` are suitable for certain dependent resources inside Kubernetes so the garbage collector cleans them up according to valid ownership relationships. Namespace/scope restrictions of owner references must be respected. For external services such as cloud databases, owner references are not sufficient; a finalizer and a recovery procedure in case cleanup fails are usually needed.
 
-Finalizer bảo vệ tính toàn vẹn nhưng cũng có thể chặn xóa vô thời hạn nếu controller hỏng. Khi xử lý sự cố, đọc nguyên nhân và hậu quả trước khi can thiệp.
+Finalizers protect integrity, but they can also block deletion indefinitely if the controller fails. When troubleshooting, understand the cause and consequences before intervening.
 
-## 11. Bài thực hành: đăng ký và quan sát một Kind mới
+## 11. Hands-On Lab: Registering and Observing a New Kind
 
-> **Phạm vi:** Chỉ chạy các lệnh tạo/xóa CRD trên cluster lab riêng được cho phép. CRD là tài nguyên **toàn cluster**; việc cài/xóa tác động ra ngoài một namespace. Trong môi trường dùng chung hoặc thiếu quyền admin, chỉ thực hiện phần **quan sát** và không cài CRD mới.
+> **Scope:** Only run CRD creation/deletion commands on a dedicated, authorized lab cluster. A CRD is a **cluster-wide** resource; installing/deleting it affects beyond a single namespace. In shared environments or without admin privileges, perform only the **observation** parts and do not install new CRDs.
 
-### 11.1. Kiểm tra trước khi tạo tài nguyên
+### 11.1. Pre-Creation Checks
 
 ```bash
 kubectl config current-context
@@ -553,20 +553,20 @@ kubectl cluster-info
 
 kubectl auth can-i create customresourcedefinitions.apiextensions.k8s.io
 
-# Kiểm tra tránh trùng tên CRD (NotFound là kết quả mong đợi trong lab mới)
+# Check to avoid CRD name collisions (NotFound is expected in a fresh lab)
 kubectl get crd widgets.platform.example.com
 ```
 
-Nếu `widgets.platform.example.com` đã tồn tại, **không ghi đè** vì đó có thể là API của hệ thống khác. Hãy chọn môi trường lab biệt lập hoặc một tên được cấp quyền sở hữu, đồng thời sửa nhất quán `metadata.name`, `spec.group` và `apiVersion` của CR ví dụ.
+If `widgets.platform.example.com` already exists, **do not overwrite it** because it may be the API of another system. Choose an isolated lab environment or a name you are authorized to own, and consistently update `metadata.name`, `spec.group`, and `apiVersion` of the example CR.
 
-### 11.2. Cài CRD (thao tác thay đổi cluster trong lab)
+### 11.2. Installing the CRD (Cluster-Modifying Operation in Lab)
 
-Từ file `widget-crd.yaml` đã lưu ở mục 4:
+Using the `widget-crd.yaml` file saved in section 4:
 
 ```bash
 kubectl apply -f widget-crd.yaml
 
-# Chờ API registration hoàn thành
+# Wait for API registration to complete
 kubectl wait --for=condition=Established \
   crd/widgets.platform.example.com --timeout=60s
 
@@ -574,16 +574,16 @@ kubectl get crd widgets.platform.example.com -o wide
 kubectl describe crd widgets.platform.example.com
 ```
 
-Nếu chưa `Established`, xem conditions:
+If it is not yet `Established`, inspect conditions:
 
 ```bash
 kubectl get crd widgets.platform.example.com \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
 ```
 
-`NamesAccepted=False` có thể liên quan xung đột tên; `Established=False` cần xem validation/API registration. Lệnh `apply` thành công **không thay thế kiểm tra condition**.
+`NamesAccepted=False` may indicate a naming conflict; `Established=False` requires checking validation/API registration. A successful `apply` command **does not replace checking conditions**.
 
-### 11.3. Xem API discovery
+### 11.3. Inspecting API Discovery
 
 ```bash
 kubectl api-resources --api-group=platform.example.com
@@ -594,14 +594,14 @@ kubectl explain widget \
 kubectl get --raw='/apis/platform.example.com/v1alpha1'
 ```
 
-Dự kiến có resource `widgets`, Kind `Widget`, scope Namespaced. `kubectl explain` có thể hiển thị schema và trường như `spec.message`/`spec.replicas`. Nếu `kubectl` dùng discovery cache cũ, chờ API registration/refresh trước khi kết luận lỗi.
+You should see resource `widgets`, Kind `Widget`, scope Namespaced. `kubectl explain` can display the schema and fields such as `spec.message`/`spec.replicas`. If `kubectl` uses a stale discovery cache, wait for API registration/refresh before concluding there is an error.
 
-### 11.4. Tạo namespace và một CR hợp lệ
+### 11.4. Creating a Namespace and a Valid CR
 
 ```bash
 kubectl create namespace crd-lab
 
-# widget.yaml ở mục 5 khai báo namespace: crd-lab
+# widget.yaml from section 5 declares namespace: crd-lab
 kubectl apply -f widget.yaml
 
 kubectl get widgets -n crd-lab
@@ -609,24 +609,24 @@ kubectl get widget greeting -n crd-lab -o yaml
 kubectl describe widget greeting -n crd-lab
 ```
 
-Kỳ vọng thấy CR `greeting` với `spec.message` và `spec.replicas`. Cột `PHASE` có thể trống vì **không có controller nào cập nhật `status.phase`**. Việc chưa tạo Deployment/Pod là đúng với phạm vi lab.
+You should see CR `greeting` with `spec.message` and `spec.replicas`. The `PHASE` column may be empty because **no controller is updating `status.phase`**. Not having any Deployment/Pod created is expected within the scope of this lab.
 
-### 11.5. Xem kiểm tra schema mà không ghi object không hợp lệ
+### 11.5. Testing Schema Validation Without Writing an Invalid Object
 
-Lưu nội dung CR `invalid` ở mục 8.1 thành `widget-invalid.yaml`. Có thể sử dụng dry-run phía server:
+Save the `invalid` CR content from section 8.1 as `widget-invalid.yaml`. You can use server-side dry-run:
 
 ```bash
 kubectl apply --dry-run=server -f widget-invalid.yaml
 ```
 
-Dự kiến request bị từ chối do `message` rỗng và `replicas` vượt giới hạn. `--dry-run=server` kiểm tra request thông qua API server mà không lưu CR mới, nhưng **vẫn có thể kích hoạt những bước admission/validation phù hợp**; chỉ chạy trên cluster lab và xác nhận môi trường an toàn.
+The request is expected to be rejected due to empty `message` and `replicas` exceeding the limit. `--dry-run=server` validates the request through the API server without persisting a new CR, though **it can still trigger applicable admission/validation steps**; only run this on a lab cluster and confirm the environment is safe.
 
-Thử một CR hợp lệ không khai báo `replicas` để quan sát defaulting qua dry-run, sau đó so response và object đã tạo nếu cần. Không dùng defaulting như cách tránh validation tên trường bị gõ sai.
+Try a valid CR that omits `replicas` to observe defaulting via dry-run, then compare the response and created object if needed. Do not use defaulting as a way to ignore validation of misspelled field names.
 
-### 11.6. Thử thay đổi spec và quan sát generation
+### 11.6. Modifying Spec and Observing Generation
 
 ```bash
-# Cập nhật trường hợp lệ, ví dụ message mới
+# Update a valid field, e.g. a new message
 kubectl patch widget greeting -n crd-lab \
   --type=merge -p '{"spec":{"message":"Widget updated"}}'
 
@@ -634,92 +634,92 @@ kubectl get widget greeting -n crd-lab \
   -o jsonpath='{.metadata.generation}{" generation; phase="}{.status.phase}{"\n"}'
 ```
 
-Dự kiến generation có thể tăng sau khi cập nhật `spec`. **Đừng kỳ vọng `observedGeneration` cập nhật**: CRD demo không triển khai controller, nên status sẽ không tự hội tụ.
+`generation` is expected to increment after updating `spec`. **Do not expect `observedGeneration` to update**: the demo CRD does not deploy a controller, so status will not converge automatically.
 
-### 11.7. Dọn dẹp đúng phạm vi và nhận thức hậu quả
+### 11.7. Scoped Cleanup and Understanding Consequences
 
-Chỉ khi chắc chắn đây là CRD bạn vừa tạo trên cluster lab riêng:
+Only when you are certain this is the CRD you just created on a dedicated lab cluster:
 
 ```bash
-# Xóa Custom Resource lab trước
+# Delete the lab Custom Resource first
 kubectl delete widget greeting -n crd-lab
 
-# Xóa namespace lab nếu không có dữ liệu/tài nguyên khác cần giữ
+# Delete the lab namespace if no other data/resources need to be kept
 kubectl delete namespace crd-lab
 
-# Xóa CRD CHỈ ở cluster lab riêng, sau khi xác minh quyền sở hữu
+# Delete the CRD ONLY on a dedicated lab cluster, after verifying ownership
 kubectl delete crd widgets.platform.example.com
 ```
 
-**Thứ tự có chủ đích:** xóa CR trước, xác minh namespace không chứa tài nguyên cần giữ, rồi mới cân nhắc xóa CRD toàn cluster. Đừng chạy lệnh cuối nếu CRD đã tồn tại trước bài lab hoặc được dùng bởi workload khác.
+**Intentional order:** delete the CR first, verify the namespace contains no resources that must be kept, and only then consider deleting the cluster-wide CRD. Do not run the last command if the CRD existed before the lab or is used by other workloads.
 
-## 12. Chẩn đoán khi CRD hoặc Custom Resource không hoạt động
+## 12. Diagnosing When a CRD or Custom Resource Does Not Work
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common Cause | Checks |
 | --- | --- | --- |
-| `no matches for kind "Widget" in version ...` | CRD chưa cài/chưa Established, group/version/Kind sai, discovery chưa cập nhật | `kubectl get crd`, `kubectl api-resources`, `kubectl describe crd` |
-| `unknown field` hoặc field biến mất | Schema không khai báo, strict validation hoặc field pruning | `openAPIV3Schema`, YAML CR, phản hồi API |
-| `field is invalid` | Kiểu dữ liệu, required, enum, range hoặc CEL validation không hợp lệ | Lỗi chi tiết API, schema CRD |
-| `Forbidden` khi tạo CRD | Tài khoản thiếu quyền cluster-scoped | `kubectl auth can-i create customresourcedefinitions...` |
-| `Forbidden` khi tạo CR | Role/RoleBinding chưa cấp đúng group/resource/namespace | RBAC `widgets` trong `platform.example.com` |
-| CR được tạo nhưng không có Pod/Service | Không có controller hoặc controller chưa xử lý | Controller Deployment, log, Role, Event |
-| CR status trống | Chưa có controller/status writer hoặc chưa bật subresource đúng | CRD `subresources.status`, quyền `widgets/status`, controller |
-| CR stuck Terminating | Finalizer chưa được controller hoàn tất, cleanup thất bại | `metadata.finalizers`, `deletionTimestamp`, log controller |
-| Sau upgrade version, GET/UPDATE lỗi | Conversion webhook, schema/version incompatibility, storedVersions | CRD versions/conversion/conditions, webhook logs |
-| API request chậm khi áp CR | Admission/conversion webhook chậm hoặc API/etcd quá tải | API latency, webhook Service/EndpointSlice, controller metrics |
-| Controller tạo nhiều workload trùng lặp | Reconcile không idempotent, owner refs/định danh thiếu ổn định | Logic controller, labels, ownerReferences, events |
+| `no matches for kind "Widget" in version ...` | CRD not installed/not Established, wrong group/version/Kind, stale discovery | `kubectl get crd`, `kubectl api-resources`, `kubectl describe crd` |
+| `unknown field` or field disappears | Field undeclared in schema, strict validation, or field pruning | `openAPIV3Schema`, CR YAML, API response |
+| `field is invalid` | Invalid type, required, enum, range, or CEL validation | Detailed API error, CRD schema |
+| `Forbidden` when creating CRD | Account lacks cluster-scoped permissions | `kubectl auth can-i create customresourcedefinitions...` |
+| `Forbidden` when creating CR | Role/RoleBinding does not grant the right group/resource/namespace | RBAC for `widgets` in `platform.example.com` |
+| CR created but no Pod/Service | No controller or controller has not processed it | Controller Deployment, logs, Role, Events |
+| CR status is empty | No controller/status writer or subresource not enabled properly | CRD `subresources.status`, `widgets/status` permissions, controller |
+| CR stuck Terminating | Finalizer not completed by controller, cleanup failed | `metadata.finalizers`, `deletionTimestamp`, controller logs |
+| After version upgrade, GET/UPDATE fails | Conversion webhook, schema/version incompatibility, storedVersions | CRD versions/conversion/conditions, webhook logs |
+| Slow API requests when applying CR | Slow admission/conversion webhook or overloaded API/etcd | API latency, webhook Service/EndpointSlice, controller metrics |
+| Controller creates duplicate workloads | Non-idempotent reconcile, unstable owner refs/identifiers | Controller logic, labels, ownerReferences, events |
 
-### Quy trình chẩn đoán ngắn
+### Short Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["Không dùng được Custom Resource"] --> B{"CRD có tồn tại<br/>và Established?"}
-    B -- "Không" --> C["Kiểm tra schema/name/<br/>quyền cài đặt CRD"]
-    B -- "Có" --> D{"API group/version/kind<br/>và scope đúng?"}
-    D -- "Không" --> E["Sửa YAML CR và namespace"]
-    D -- "Có" --> F{"CR được API chấp nhận?"}
-    F -- "Không" --> G["Kiểm tra validation, RBAC,<br/>admission/conversion webhook"]
-    F -- "Có" --> H{"Có controller xử lý không?"}
-    H -- "Không" --> I["CR chỉ được lưu;<br/>chưa có tự động hóa"]
-    H -- "Có" --> J["Xem reconcile logs, RBAC,<br/>status conditions và workload"]
+    A["Cannot use Custom Resource"] --> B{"Does CRD exist<br/>and is Established?"}
+    B -- "No" --> C["Check schema/name/<br/>CRD install permissions"]
+    B -- "Yes" --> D{"Are API group/version/kind<br/>and scope correct?"}
+    D -- "No" --> E["Fix CR YAML and namespace"]
+    D -- "Yes" --> F{"Is CR accepted by API?"}
+    F -- "No" --> G["Check validation, RBAC,<br/>admission/conversion webhook"]
+    F -- "Yes" --> H{"Is a controller handling it?"}
+    H -- "No" --> I["CR is only stored;<br/>no automation yet"]
+    H -- "Yes" --> J["Inspect reconcile logs, RBAC,<br/>status conditions, and workload"]
 ```
 
-Mấu chốt là khoanh vùng **registration → API validation/storage → controller reconciliation → workload readiness**. Không lẫn `CR được nhận qua API` với `operator đã tạo được tài nguyên vận hành`.
+The key is isolating **registration → API validation/storage → controller reconciliation → workload readiness**. Do not confuse `CR accepted by the API` with `operator has created operational resources`.
 
-## 13. Chọn CRD hay API Aggregation?
+## 13. Choosing CRD or API Aggregation?
 
-Kubernetes có hai hướng mở rộng API phổ biến:
+Kubernetes has two common API extension approaches:
 
-| Tiêu chí | CRD | API Aggregation |
+| Criterion | CRD | API Aggregation |
 | --- | --- | --- |
-| Đăng ký loại API mới | Tạo `CustomResourceDefinition` | Đăng ký `APIService` trỏ tới API server mở rộng |
-| Lưu trữ object | Kube-apiserver xử lý và lưu qua hệ thống storage chính | API server mở rộng có thể tự xử lý/storage |
-| Schema/CRUD cơ bản | Kubernetes cung cấp cho CRD | Triển khai API server tùy biến chịu trách nhiệm |
-| Độ phức tạp vận hành | Thấp hơn cho object API dạng khai báo | Cao hơn; cần vận hành API server riêng |
-| Logic request/response phức tạp | Có thể cần controller, webhook và các giới hạn CRD API | Có quyền kiểm soát hành vi API sâu hơn |
+| Registering new API type | Create a `CustomResourceDefinition` | Register an `APIService` pointing to an extension API server |
+| Object storage | Kube-apiserver handles and stores via main storage system | Extension API server can handle storage itself |
+| Basic schema/CRUD | Provided by Kubernetes for CRD | Custom API server implementation is responsible |
+| Operational complexity | Lower for declarative object APIs | Higher; requires operating a separate API server |
+| Complex request/response logic | May require controllers, webhooks, and CRD API limits | Deeper control over API behavior |
 
-Phần lớn use case khai báo một loại tài nguyên cấu trúc mới phù hợp với **CRD + controller**. API Aggregation hữu ích khi cần triển khai API server chuyên biệt với hành vi mà CRD không biểu đạt phù hợp. Cả hai đều đòi hỏi quan sát, phân quyền và kế hoạch tương thích phiên bản.
+Most use cases declaring a new structured resource type fit **CRD + controller**. API Aggregation is useful when you need a specialized API server with behavior that CRDs cannot adequately express. Both require observability, access control, and version compatibility planning.
 
-## 14. Checklist thiết kế một CRD sẵn sàng vận hành
+## 14. Production-Ready CRD Design Checklist
 
-| Câu hỏi | Tiêu chí chấp nhận |
+| Question | Acceptance Criterion |
 | --- | --- |
-| API group/tên có thuộc quyền quản lý? | Không xung đột, naming thống nhất |
-| Scope đúng? | Namespaced hoặc Cluster phù hợp ranh giới sở hữu |
-| Schema đủ chặt? | Types, required, range, enum, default và unknown field policy rõ ràng |
-| `spec` và `status` tách biệt? | `status` do controller ghi, phản ánh trạng thái thực |
-| Có cần controller không? | Nếu có, reconcile idempotent, retry, owner refs/finalizer an toàn |
-| Phân quyền hợp lý? | Cấp RBAC tối thiểu cho CR, `/status` và workload liên quan |
-| Có phụ thuộc webhook không? | HA, TLS, timeout, failure behavior và metrics được kiểm tra |
-| Có chiến lược API versions? | Served/storage/conversion/migration/backward compatibility |
-| Có an toàn dữ liệu? | Backup CR và phụ thuộc, không lưu secrets sai chỗ |
-| Có giám sát không? | CRD Established, controller health, queue/retries, status conditions |
-| Xóa/rollback như thế nào? | Biết hậu quả khi xóa CRD, finalizer, CR và dữ liệu ngoài cluster |
-| Đã thử trên staging? | Apply/validation/upgrade/downgrade/cleanup được kiểm tra |
+| Is the API group/name under managed authority? | No collisions, consistent naming |
+| Is the scope right? | Namespaced or Cluster matching ownership boundaries |
+| Is the schema strict enough? | Clear types, required, range, enum, default, and unknown field policy |
+| Are `spec` and `status` separated? | `status` written by controller, reflecting actual state |
+| Is a controller needed? | If so, idempotent reconcile, retries, safe owner refs/finalizers |
+| Are permissions appropriate? | Least-privilege RBAC for CR, `/status`, and related workloads |
+| Are there webhook dependencies? | HA, TLS, timeouts, failure behavior, and metrics tested |
+| Is there an API versioning strategy? | Served/storage/conversion/migration/backward compatibility |
+| Is data safety ensured? | CR and dependency backups, no secrets stored improperly |
+| Is monitoring in place? | CRD Established, controller health, queue/retries, status conditions |
+| How are deletion/rollback handled? | Know consequences of deleting CRD, finalizers, CRs, and external data |
+| Tested in staging? | Apply/validation/upgrade/downgrade/cleanup verified |
 
-Một CRD tốt phải là một **hợp đồng API ổn định, có thể quan sát và vận hành**, không chỉ là YAML mà `kubectl apply` chấp nhận. Khi thiết kế cùng controller theo desired state, CRD giúp Kubernetes quản lý được khái niệm riêng của tổ chức nhưng cũng đưa trách nhiệm schema/versioning và an toàn dữ liệu vào vòng đời cluster.
+A good CRD must be a **stable, observable, and operable API contract**, not just YAML that `kubectl apply` accepts. When designed alongside a desired-state controller, CRDs let Kubernetes manage an organization's custom concepts while also bringing schema/versioning and data safety responsibilities into the cluster lifecycle.
 
-### Tài liệu Kubernetes chính thức
+### Official Kubernetes Documentation
 
 - [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/)
 - [CustomResourceDefinition — Extend the Kubernetes API](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/)

@@ -1,22 +1,22 @@
-# Distributed tracing và xác định phụ thuộc gây chậm
+# Distributed Tracing and Identifying Slow Dependencies
 
-Một REST API trả `200 OK` sau 1,4 giây. Trong log của controller, đoạn xử lý nghiệp vụ chỉ mất 35 ms. Chậm ở đâu: load balancer, pool kết nối, một HTTP service khác, câu truy vấn SQL, retry hay thời gian chờ hàng đợi? Nếu chỉ nhìn log tại một instance Java/Spring, ta có thể tối ưu sai chỗ. **Distributed tracing (truy vết phân tán)** cung cấp cách nối các thao tác thuộc **cùng một yêu cầu xuyên qua nhiều dịch vụ**, từ đó xác định **đường thực thi quyết định độ trễ** và phụ thuộc cần điều tra.
+A REST API returns `200 OK` after 1.4 seconds. In the controller log, business logic took only 35 ms. Where did the rest of the time go: the load balancer, a connection pool, another HTTP service, a SQL query, retries, or queue wait time? Looking only at logs on a single Java/Spring instance can lead you to optimize the wrong component. **Distributed tracing** connects operations belonging to **the same request across multiple services**, revealing the **critical execution path** and which dependency to investigate.
 
-Bài này thuộc chương **Quan sát hệ thống** của module `INTEGRATION_API_REST`: học thiết kế, vận hành và kiểm thử REST API dựa trên resource, HTTP, Java/Spring và các hợp đồng dữ liệu rõ ràng. Trọng tâm không phải cài một giao diện đẹp, mà là dùng dấu vết có ý nghĩa để trả lời: *Yêu cầu nào chậm? Chậm trong đoạn nào? Vì sao? Có thể chứng minh bằng những tín hiệu nào?*
+This lesson belongs to the **Observability** chapter of module `INTEGRATION_API_REST`: learning to design, operate, and test REST APIs built on resources, HTTP, Java/Spring, and clear data contracts. The focus is not installing a pretty dashboard, but using meaningful traces to answer: *Which request was slow? Which segment stalled? Why? Which signals corroborate it?*
 
-**Kết quả học tập:** người học phân biệt trace/span/log/metric; truyền context qua HTTP và xử lý bất đồng bộ; instrument ứng dụng Spring bằng OpenTelemetry; đọc waterfall để tìm critical path; kết hợp latency, lỗi và tải; thiết kế sampling, bảo mật dữ liệu và bài test cho distributed tracing.
+**Learning outcomes:** learners distinguish traces, spans, logs, and metrics; propagate context over HTTP and across async boundaries; instrument Spring applications with OpenTelemetry; read waterfalls to find the critical path; correlate latency, errors, and load; and design sampling, data protection, and tests for distributed tracing.
 
-## 1. Ba trụ cột quan sát giải quyết ba câu hỏi khác nhau
+## 1. Three Observability Pillars Answer Three Different Questions
 
-| Tín hiệu | Câu hỏi chính | Ví dụ | Giới hạn |
+| Signal | Primary Question | Example | Limitation |
 | --- | --- | --- | --- |
-| **Metrics** | *Có vấn đề bao nhiêu, trong thời gian nào?* | p95 latency của `POST /v1/orders` tăng từ 250 ms lên 1,2 s; tỷ lệ 5xx | Không chỉ ra chính xác một request đã đi qua đâu |
-| **Logs** | *Một thành phần đã ghi nhận sự kiện gì?* | `inventory reservation timed out`, `connection pool exhausted` | Khó nối log ở nhiều dịch vụ nếu thiếu trace context |
-| **Traces** | *Một yêu cầu đi qua những bước/phụ thuộc nào?* | Gateway → Orders → Inventory → PostgreSQL; span inventory chiếm 800 ms | Một trace đơn lẻ không đại diện toàn bộ traffic, có thể bị sampling hoặc thiếu span |
+| **Metrics** | *How severe is the issue, and over what window?* | `POST /v1/orders` p95 latency jumped from 250 ms to 1.2 s; 5xx rate | Does not pinpoint the exact path of one request |
+| **Logs** | *What event did a specific component record?* | `inventory reservation timed out`, `connection pool exhausted` | Hard to correlate across services without trace context |
+| **Traces** | *Which steps and dependencies did a request traverse?* | Gateway → Orders → Inventory → PostgreSQL; inventory span took 800 ms | A single trace is not representative of all traffic, and may be sampled or missing spans |
 
-Trong vận hành, thường bắt đầu từ **metric cảnh báo SLO** (ví dụ tỷ lệ request trên 1 giây), mở một **trace đại diện**, sau đó truy log của những span/phụ thuộc bất thường để xác minh nguyên nhân. Không thay hệ thống metric bằng việc tự tính p95 từ vài trace được sampling: tập trace có thể bị thiên lệch.
+In operations, you typically start from an **SLO metric alert** (e.g., share of requests exceeding 1 second), open a **representative trace**, and then inspect logs for anomalous spans or dependencies to confirm the cause. Never replace metrics by estimating p95 from a handful of sampled traces: trace samples can be heavily biased.
 
-Ví dụ symptom:
+Example symptom:
 
 ~~~text
 http.server.request.duration (route=/v1/orders, p95): 1.4 s
@@ -24,11 +24,11 @@ http.server.request.duration (route=/v1/orders, p50): 0.18 s
 error rate (5xx): 0.2%
 ~~~
 
-Phần lớn request vẫn nhanh nhưng nhóm đuôi chậm rất rõ. Trước khi đọc trace, hãy phân nhóm theo **route template**, HTTP method, status, vùng triển khai, phiên bản release và dependency. Không dùng path có ID động như `/v1/orders/ord-123` làm metric label; nó làm bùng nổ cardinality.
+Most requests are fast while the tail is clearly degraded. Before inspecting individual traces, slice metrics by **route template**, HTTP method, status, deployment region, release version, and dependency. Never use dynamic paths with IDs like `/v1/orders/ord-123` as metric labels; that causes cardinality explosion.
 
-## 2. Trace, span, parent-child và context
+## 2. Traces, Spans, Parent–Child Links, and Context
 
-Một **trace** biểu diễn một hành trình logic của request/operation. Trace có **trace ID** (thường biểu diễn bằng 32 ký tự hex cho 16 byte). Mỗi **span** là một đơn vị công việc có thời điểm bắt đầu/kết thúc, một **span ID** riêng (thường 16 ký tự hex cho 8 byte), tên operation, attributes, events, status và quan hệ tới span khác.
+A **trace** represents the logical journey of a request or operation and carries a **trace ID** (typically 32 hex characters representing 16 bytes). Each **span** is a unit of work with start/end timestamps, a unique **span ID** (typically 16 hex characters for 8 bytes), operation name, attributes, events, status, and relationships to other spans.
 
 ~~~mermaid
 flowchart TD
@@ -43,17 +43,17 @@ flowchart TD
     O --> W["Span: INSERT orders (JDBC)"]
 ~~~
 
-Trong ví dụ trên:
+In the diagram above:
 
-- Mọi span của **cùng một trace** chia sẻ trace ID, nhưng có span ID khác nhau.
-- Span `orders-api HTTP server` là parent của những span do quá trình xử lý request tạo ra tại service Orders.
-- Một outbound HTTP client span và inbound server span ở Inventory mô tả hai phía của **cùng lần gọi**. Việc nối parent-child phụ thuộc context được truyền qua network.
-- Span cha có thể bao trùm nhiều span con; các span con có thể **chồng thời gian** do chạy song song. **Không cộng đơn giản duration của mọi span con** để suy ra request mất bao lâu.
-- Một span có thể chứa attributes như `http.request.method=POST` hoặc `http.route=/v1/orders`, events đánh dấu retry, exception; attribute/event nào thực tế xuất hiện phụ thuộc instrumentation và phiên bản semantic conventions.
+- All spans in the **same trace** share a trace ID while having distinct span IDs.
+- The `orders-api HTTP server` span is the parent of spans created while Orders handles the request.
+- An outbound HTTP client span in Orders and inbound server span in Inventory represent two sides of **the same call**; parent–child linkage relies on context propagated over the network.
+- A parent span can enclose many child spans, and child spans may **overlap in time** when running concurrently. **Never sum all child span durations** to infer total request duration.
+- Spans may hold attributes such as `http.request.method=POST` or `http.route=/v1/orders`, plus events marking retries or exceptions; exact names depend on your instrumentation and semantic convention version.
 
-### Span khác log như thế nào?
+### How Do Spans Differ from Logs?
 
-Đây là ví dụ dữ liệu **minh họa**, không phải một chuẩn JSON bắt buộc của exporter:
+This is an **illustrative** representation, not a mandatory JSON format for all exporters:
 
 ~~~json
 {
@@ -72,7 +72,7 @@ Trong ví dụ trên:
 }
 ~~~
 
-Một log cùng ngữ cảnh có thể là:
+A correlated log entry might look like:
 
 ~~~json
 {
@@ -87,17 +87,17 @@ Một log cùng ngữ cảnh có thể là:
 }
 ~~~
 
-Traces cho ta **cấu trúc và thời gian**; logs cung cấp bối cảnh chi tiết không nhất thiết phù hợp làm span attribute; metrics cho thấy quy mô và xu hướng. Hãy đảm bảo correlation bằng trace ID/span ID, nhưng **không dùng trace ID làm bằng chứng xác thực hoặc quyền truy cập**.
+Traces reveal **structure and timing**; logs supply rich contextual details unsuitable for span attributes; metrics show scale and trends. Correlate across signals via trace ID and span ID, but **never treat a trace ID as proof of authentication or authorization**.
 
-## 3. W3C Trace Context: nối hành trình qua HTTP
+## 3. W3C Trace Context: Stitching the Journey Across HTTP
 
-Khi `orders-api` gọi `inventory-api`, trace context phải đi qua HTTP request. Chuẩn W3C Trace Context định nghĩa:
+When `orders-api` calls `inventory-api`, trace context travels with the HTTP request. The W3C Trace Context standard defines:
 
-- `traceparent` chứa version, trace ID, parent span ID và trace flags.
-- `tracestate` cho phép lưu thông tin vendor-specific có cấu trúc, có giới hạn kích thước/số entry.
-- `baggage` là một chuẩn khác dùng để truyền các key-value metadata theo ngữ cảnh; **không** dùng để gửi bí mật, token hay thông tin cá nhân.
+- `traceparent`: carries version, trace ID, parent span ID, and trace flags.
+- `tracestate`: stores structured vendor-specific metadata under entry and size limits.
+- `baggage`: a separate standard for propagating contextual key–value metadata; **never** use it for secrets, tokens, or personal data.
 
-Ví dụ một request đã được instrument:
+Example instrumented request:
 
 ~~~http
 GET /v1/inventory/BOOK-42 HTTP/1.1
@@ -106,7 +106,7 @@ traceparent: 00-8c1f8e4e312f4cc3be553e2511c6db25-d71dbd6c211a1c08-01
 tracestate: vendor=sample-state
 ~~~
 
-Giải mã phần `traceparent`:
+Decoding `traceparent`:
 
 ~~~text
 00   - 8c1f8e4e312f4cc3be553e2511c6db25 - d71dbd6c211a1c08 - 01
@@ -115,63 +115,63 @@ version│                                  parent span ID      trace flags
        trace ID
 ~~~
 
-`01` ở ví dụ biểu thị cờ sampled trong trace flags. **Cờ sampled không phải cam kết toàn bộ span chắc chắn được lưu ở backend**: collector/exporter vẫn có thể lọc hoặc làm rơi dữ liệu khi quá tải. Một header tự sinh bằng tay trong Postman có thể mang trace ID tùy chọn, nhưng không chứng minh hệ thống đã xuất trace.
+Here `01` indicates the sampled bit in trace flags. **The sampled flag does not guarantee every span is stored in the backend**: collectors and exporters can still drop or filter data under overload. A handcrafted Postman header can carry an arbitrary trace ID, yet proves nothing about whether the system exported a trace.
 
-### Điều cần đúng tại ranh giới service
+### What Must Be Right at Service Boundaries
 
-1. **Inbound:** framework/extractor lấy parent context từ request, tạo server span. Nếu không có parent hợp lệ, service bắt đầu trace mới theo sampling policy.
-2. **Outbound:** instrumentation lấy context hiện hành, tạo client span, chèn `traceparent` (và những header truyền ngữ cảnh đã bật) vào HTTP request.
-3. **Receiver:** service đích extract context và tạo server span liên kết.
-4. **Async boundary:** khi đưa việc sang thread pool hoặc message broker, phải truyền context có chủ đích. `ThreadLocal` không tự đi cùng task sang thread khác.
-5. **Trust boundary:** headers từ client Internet là dữ liệu không đáng tin; validator/propagator phải xử lý giá trị sai và giới hạn metadata. Không ghi raw `baggage` vào log, không cho client quyết định tenant, vai trò hoặc cấp độ quyền bằng baggage.
+1. **Inbound:** the framework/extractor reads parent context from the request and starts a server span. Without a valid parent, the service starts a new trace per its sampling policy.
+2. **Outbound:** instrumentation reads the active context, starts a client span, and injects `traceparent` (plus enabled propagation headers) onto the HTTP request.
+3. **Receiver:** the target service extracts context and creates a linked server span.
+4. **Async boundaries:** when dispatching work to a thread pool or message broker, propagate context deliberately. `ThreadLocal` does not follow tasks onto another thread automatically.
+5. **Trust boundaries:** headers from Internet clients are untrusted input; validators/propagators must handle malformed values and cap metadata. Never log raw `baggage`, and never let clients assert tenant, role, or privilege via baggage.
 
-Nếu gateway không truyền header, nếu một client HTTP được tạo ngoài cơ chế instrument, hoặc nếu context bị mất ở `CompletableFuture`/executor, trace có thể bị **tách thành hai trace độc lập**. Đây là lỗi khả năng quan sát, không nhất thiết là lỗi nghiệp vụ; nhưng nó khiến chẩn đoán sai.
+If a gateway drops headers, an HTTP client is constructed outside instrumentation, or context is lost across `CompletableFuture`/executors, a single request splits into **two disconnected traces**. That is an observability defect rather than necessarily a business bug—yet it causes misdiagnosis.
 
-## 4. Đặt span đúng chỗ và đặt tên sao cho truy vấn được
+## 4. Placing and Naming Spans So They Stay Queryable
 
-Với `POST /v1/orders`, có ba cấp span có ích:
+For `POST /v1/orders`, three span tiers are useful:
 
-| Cấp | Ví dụ tên / thông tin | Lý do |
+| Tier | Example Name / Info | Rationale |
 | --- | --- | --- |
-| Entry HTTP server | `POST /v1/orders`, `http.route=/v1/orders`, status, duration | Theo dõi latency endpoint và SLO |
-| Client/DB tự động | `GET inventory-api`, câu lệnh SQL được chuẩn hóa, host dịch vụ | Tìm dependency và xác định chỗ chờ network/DB |
-| Business span thủ công | `orders.reserve-stock`, `orders.validate-policy` | Phân biệt thời gian nghiệp vụ với framework |
+| Entry HTTP server | `POST /v1/orders`, `http.route=/v1/orders`, status, duration | Track endpoint latency and SLOs |
+| Automatic client/DB | `GET inventory-api`, normalized SQL statements, service host | Identify dependencies and network/DB waits |
+| Manual business span | `orders.reserve-stock`, `orders.validate-policy` | Separate domain work from framework overhead |
 
-**Tên span và attributes phải có cardinality thấp**. Tên nên là operation ổn định: `orders.reserve-stock`, không phải `orders.reserve-stock-BUYER-98123`. Lưu route template `/v1/orders/{id}` thay vì path cụ thể có UUID. Hạn chế attributes theo API/sensitivity budget; không gắn email, bearer token, địa chỉ, thẻ thanh toán, raw SQL parameter, session cookie hay full JSON body.
+**Span names and attributes must remain low-cardinality.** Use stable operation names (`orders.reserve-stock`, never `orders.reserve-stock-BUYER-98123`). Record route templates `/v1/orders/{id}` rather than concrete paths with UUIDs. Respect API and sensitivity budgets on attributes: exclude emails, bearer tokens, addresses, payment cards, raw SQL parameters, session cookies, and full JSON bodies.
 
-Những span có ích phải thể hiện **thời gian chờ**, không chỉ thời gian CPU:
+Useful spans capture **waiting time**, not only CPU execution:
 
-- HTTP client call (bao gồm chờ pool/connection nếu instrumentation đo được), server xử lý request, retries và backoff.
-- JDBC transaction/query, chờ lấy connection từ pool, lock contention và số lần query.
-- Queue publish, queue consumer, **queue age** (enqueue → start processing) và thời gian thực thi job.
-- Cache lookup, cache miss rồi fallback DB, semaphore/concurrency admission.
+- HTTP client calls (including connection-pool acquisition wait if instrumented), server request handling, retries, and backoffs.
+- JDBC transactions/queries, connection-pool acquisition waits, lock contention, and query counts.
+- Queue publishes, consumer runs, **queue age** (enqueue → start processing), and job execution time.
+- Cache lookups, cache misses falling back to DB, and semaphore/concurrency admission waits.
 
-Không tự tạo hàng trăm span cho mỗi vòng lặp nhỏ nếu chúng không giúp ra quyết định. Khi cần xem từng dòng hàng, aggregate số lượng và thời gian thành một span/event có giới hạn; tránh chi phí instrumentation lớn hơn lợi ích.
+Avoid creating hundreds of spans inside tight loops unless they drive concrete decisions. For line-item processing, summarize counts and durations on a single bounded span or event so instrumentation overhead does not outweigh value.
 
-### 4.1. Khi nào đánh dấu span lỗi?
+### 4.1. When to Mark a Span as Error
 
-**HTTP status và span status không phải một thứ.** Một request 404 hợp lệ do resource không tồn tại có thể là kết quả nghiệp vụ được dự kiến, không nhất thiết lỗi hệ thống. Các instrumentation thường áp quy tắc semantic conventions cho server/client span; khi tạo span thủ công hãy chọn `StatusCode.ERROR` khi thao tác **thực sự thất bại theo mục đích** của span, kèm exception đã được lọc.
+**HTTP status and span status are not identical.** A legitimate `404` for a nonexistent resource can be an expected domain outcome rather than a system failure. Auto-instrumentation applies semantic convention rules to server/client spans; for manual spans, set `StatusCode.ERROR` when the operation **genuinely failed its intended purpose**, recording sanitized exception details.
 
-Ví dụ client nhận 429 rate limit: ghi `http.response.status_code=429`; để metric phân biệt từ chối chủ động với 5xx. Với timeout đến DB hoặc downstream, ghi timeout type, dependency và trạng thái lỗi; không ghi connection string có mật khẩu hay nội dung nhạy cảm.
+For example, on a `429` rate-limit response, record `http.response.status_code=429` so metrics distinguish deliberate shedding from `5xx`. For DB or downstream timeouts, record timeout kind, dependency, and error state—never connection strings with passwords or sensitive payloads.
 
-## 5. Đọc waterfall: xác định dependency nằm trên critical path
+## 5. Reading a Waterfall: Finding Dependencies on the Critical Path
 
-Hãy xem một trace của `POST /v1/orders` có thời lượng end-to-end **740 ms**. Các mốc dưới đây là giả lập và lấy cùng một trục thời gian để dễ tính:
+Examine a trace of `POST /v1/orders` with end-to-end duration **740 ms**. Timestamps below are synthetic and aligned on one clock for clarity:
 
-| Span/hoạt động | Bắt đầu (ms) | Kết thúc (ms) | Duration |
+| Span / Activity | Start (ms) | End (ms) | Duration |
 | --- | ---: | ---: | ---: |
 | Gateway HTTP inbound | 0 | 740 | **740 ms** |
 | Orders API server | 20 | 726 | 706 ms |
 | Load customer (JDBC) | 50 | 100 | 50 ms |
 | Inventory HTTP client | 120 | 540 | **420 ms** |
-| Pricing HTTP client (song song) | 125 | 200 | 75 ms |
-| Payment HTTP client (sau inventory) | 550 | 680 | **130 ms** |
+| Pricing HTTP client (parallel) | 125 | 200 | 75 ms |
+| Payment HTTP client (after inventory) | 550 | 680 | **130 ms** |
 | Save order (JDBC) | 687 | 710 | 23 ms |
 
-Hình dung dưới dạng thanh thời gian:
+Timeline visualization:
 
 ~~~text
-Thời gian (ms)     0      100      200      300      400      500      600      700 740
+Time (ms)          0      100      200      300      400      500      600      700 740
 Gateway            [===================================================================]
 Orders API           [================================================================]
 DB customer              [====]
@@ -181,37 +181,37 @@ Payment HTTP                                                               [====
 DB save                                                                                    [==]
 ~~~
 
-**Sai lầm phổ biến:** cộng `50 + 420 + 75 + 130 + 23 = 698 ms` rồi tuyên bố “đó là toàn bộ thời gian xử lý”. Pricing chạy **song song** với inventory, nên 75 ms pricing có thể **không làm tăng thời gian end-to-end** ở lần chạy này. Ngoài ra còn có thời gian giữa spans, việc ở gateway và logic chưa instrument. Duration của span cha cũng bao gồm khoảng thời gian của span con.
+**Common mistake:** adding `50 + 420 + 75 + 130 + 23 = 698 ms` and claiming "that is the total work." Pricing ran **in parallel** with Inventory, so its 75 ms **did not add to end-to-end latency** on this run. Conversely, gaps between spans, gateway overhead, and uninstrumented logic also matter, and parent span durations encompass child spans.
 
-**Critical path** là chuỗi công việc/ràng buộc phụ thuộc quyết định thời điểm hoàn tất. Trong ví dụ: đọc khách hàng → đợi Inventory → gọi Payment → ghi Order là đường tuần tự chính. Nếu giảm Pricing từ 75 ms còn 10 ms nhưng Pricing đã hoàn tất trước Inventory, tổng latency có thể **gần như không đổi**. Nếu giảm Inventory 420 ms xuống 150 ms mà không xuất hiện nghẽn khác, request có tiềm năng giảm đáng kể.
+The **critical path** is the chain of dependent work determining final completion time. Here: load customer → wait for Inventory → call Payment → save Order forms the main sequential chain. Cutting Pricing from 75 ms to 10 ms yields **almost zero improvement** since Pricing already finishes before Inventory. Cutting Inventory from 420 ms to 150 ms without hitting another bottleneck offers major latency savings.
 
-Tuy nhiên, không được kết luận *Inventory server xử lý 420 ms* chỉ từ **HTTP client span 420 ms**. Client span có thể bao gồm:
+Even then, never conclude *Inventory server took 420 ms* from a **420 ms HTTP client span** alone. A client span can break down into:
 
 ~~~text
 Inventory HTTP client: 120 .. 540 = 420 ms
-    Chờ connection pool:           120 .. 420 = 300 ms
-    DNS/connect/TLS hoặc network:  420 .. 455 =  35 ms
-    Inventory server span:         455 .. 535 =  80 ms
-    Đọc response / overhead:       535 .. 540 =   5 ms
+    Connection pool wait:           120 .. 420 = 300 ms
+    DNS/connect/TLS or network:     420 .. 455 =  35 ms
+    Inventory server span:          455 .. 535 =  80 ms
+    Response read / overhead:       535 .. 540 =   5 ms
 ~~~
 
-**Chẩn đoán đúng:** Server Inventory chỉ dùng 80 ms; điểm nghẽn chính là **chờ lấy connection trong Orders** (300 ms). Tăng tài nguyên Inventory có thể không cải thiện gì. Cần kiểm tra pool metrics (active/idle/pending), reuse kết nối, concurrency, timeout, số kết nối bị giữ lâu và retry. Đây là tình huống minh họa; trên hệ thống thực, các pha DNS/network/pool chỉ hiện riêng nếu có instrumentation hỗ trợ.
+**Accurate diagnosis:** Inventory server spent only 80 ms; the real bottleneck was **waiting on Orders' connection pool** (300 ms). Scaling Inventory CPU may accomplish nothing. Inspect pool metrics (active/idle/pending), connection reuse, concurrency, timeouts, long-held connections, and retries. This breakdown is illustrative; in real systems, DNS/network/pool phases appear separately only when instrumented.
 
-**Đồng hồ giữa các máy:** So sánh absolute start/end giữa các service cần lưu ý clock skew, network timing và sai số instrumentation. Duration đo bằng đồng hồ phù hợp trong cùng process thường đáng tin hơn việc trừ hai timestamp từ hai host không đồng bộ. Nếu UI vẽ span con bắt đầu trước span cha, trước tiên kiểm tra context/clock sync thay vì suy ra “du hành thời gian”.
+**Cross-host clocks:** when comparing absolute start/end timestamps across services, account for clock skew, network transit, and instrumentation overhead. Durations measured by a monotonic clock within one process are usually more trustworthy than subtracting timestamps from two unsynchronized hosts. If a UI renders a child span starting before its parent, inspect context/clock sync before assuming "time travel."
 
-### 5.1. Checklist đọc trace khi API chậm
+### 5.1. Checklist for Reading Traces on a Slow API
 
-1. Chọn endpoint, môi trường, release và cohort có latency p95/p99 cao từ metrics; lấy một số trace **chậm và nhanh** để so sánh.
-2. Xác định root/server span, tổng duration, các span con có thời điểm và cấu trúc parent-child.
-3. Tìm **những span nằm trên đường tới thời điểm hoàn tất**, không chỉ span có duration lớn nhất.
-4. Tách client-side latency khỏi server-side latency của cùng dependency; tìm khoảng trống do pool, queue, backoff, connection, TLS hoặc thiếu instrumentation.
-5. Đọc attributes/status/events: retry count, timeout, database system, route group, cache hit, sampling và deployment version.
-6. Đối chiếu với histogram, pool/queue metrics, log có cùng trace ID; loại trừ hot shard/tenant hoặc một release cụ thể.
-7. Thử thay đổi có kiểm soát rồi đo lại **p95/p99, tỷ lệ lỗi và throughput**; đừng chỉ nhìn một waterfall đẹp hơn.
+1. Pick an endpoint, environment, release, and cohort with elevated p95/p99 from metrics; pull several **slow and fast** traces to compare.
+2. Identify the root/server span, total duration, child timestamps, and parent–child hierarchy.
+3. Trace **the spans along the path to completion**, not merely the single longest span.
+4. Separate client-side latency from server-side latency of the same dependency; inspect gaps caused by pools, queues, backoff, connections, TLS, or missing instrumentation.
+5. Check attributes, statuses, and events: retry counts, timeouts, database system, route group, cache hits, sampling, and deployment version.
+6. Cross-check against histograms, pool/queue metrics, and logs matching the trace ID; rule out a hot shard/tenant or specific release.
+7. Apply one controlled change and re-measure **p95/p99, error rate, and throughput** rather than stopping at a prettier waterfall.
 
-## 6. Một trường hợp điều tra thực tế: N+1, retry và độ trễ đuôi
+## 6. Real Investigation Case: N+1 Queries, Retries, and Tail Latency
 
-Giả sử `GET /v1/orders?page=0&size=50` có p50 = 120 ms, p95 = 1.100 ms. Trace chậm cho thấy:
+Suppose `GET /v1/orders?page=0&size=50` has p50 = 120 ms and p95 = 1,100 ms. A slow trace shows:
 
 ~~~text
 GET /v1/orders              1,100 ms
@@ -220,13 +220,13 @@ GET /v1/orders              1,100 ms
   load order details          840 ms
     SELECT detail WHERE id=1   14 ms
     SELECT detail WHERE id=2   16 ms
-    ... (50 lần gần nối tiếp)
+    ... (50 nearly sequential calls)
   serialize response           28 ms
 ~~~
 
-Ở đây lỗi thiết kế có thể là **N+1 query**: service đọc 50 đơn, sau đó truy vấn detail của từng đơn, tạo 51 query thay vì lấy dữ liệu theo lô. Trace cho thấy nhiều span JDBC lặp lại; xác minh bằng số câu SQL, request scope và DB metrics. Cải tiến có thể là batch query, `JOIN` có kiểm soát, projection phù hợp, hoặc thay đổi DTO để không tải quan hệ không cần thiết.
+Here the flaw may be an **N+1 query**: the service fetches 50 orders and then queries details one by one, issuing 51 queries instead of a batch load. Traces expose repeated JDBC spans; verify with SQL counts, request scope, and DB metrics. Fixes include batch queries, controlled `JOIN`s, tailored projections, or trimmed DTOs that avoid unnecessary relation fetches.
 
-Một kiểu chậm khác là retry:
+Another common slowdown is retries:
 
 ~~~text
 orders → inventory (client) 900 ms
@@ -238,22 +238,22 @@ orders → inventory (client) 900 ms
     overhead:   20 ms
 ~~~
 
-Traces cần hiển thị số attempt hoặc events có giới hạn. Nếu chỉ instrument wrapper của retry thành một span 900 ms mà bỏ chi tiết, ta có thể đổ lỗi nhầm cho “Inventory xử lý chậm” dù nhiều lần lỗi và backoff mới là nguyên nhân. Sửa bằng deadline end-to-end, timeout phù hợp, retry budget, exponential backoff có jitter và circuit breaker; **không** retry POST không idempotent một cách mù quáng.
+Traces should expose individual attempts or bounded events. If a retry wrapper emits a single 900 ms span hiding attempt details, you might wrongly blame "slow Inventory processing" when repeated failures and backoff caused the delay. Address with end-to-end deadlines, appropriate timeouts, retry budgets, exponential backoff with jitter, and circuit breakers; **never** blindly retry non-idempotent POSTs.
 
-**Phân biệt lỗi và tốc độ:** rate limit 429 hoặc admission control 503 có thể **giảm** thời gian phục vụ số request bị từ chối trong khi trải nghiệm người dùng vẫn xấu. Khi điều tra, xem cả tỷ lệ accepted/rejected và số request thành công hoàn tất trong SLO, không chỉ p95 latency của 2xx.
+**Distinguish errors from speed:** `429` rate limits or `503` admission control can **lower** response times for rejected requests while user experience degrades. Always evaluate accepted/rejected ratios and successful SLO completions alongside 2xx p95 latency.
 
-## 7. Instrument Spring Boot/Java bằng OpenTelemetry
+## 7. Instrumenting Spring Boot/Java with OpenTelemetry
 
-**OpenTelemetry (OTel)** cung cấp API, SDK, instrumentation và chuẩn xuất dữ liệu qua OTLP. Có hai hướng triển khai phổ biến với Spring:
+**OpenTelemetry (OTel)** provides APIs, SDKs, instrumentation, and the OTLP export standard. Two common approaches exist in Spring:
 
-- **OpenTelemetry Java agent**: gắn agent ở JVM startup để tự instrument nhiều thư viện Spring MVC, HTTP client, JDBC, messaging được hỗ trợ. Phù hợp để thấy trace xuyên service nhanh mà không sửa nhiều code.
-- **Micrometer Tracing trong Spring Boot Actuator**: Spring tích hợp observation/tracing và có thể bridge sang OTel/OTLP. Phù hợp khi muốn quản lý instrumentation trong ứng dụng theo cấu hình Spring.
+- **OpenTelemetry Java agent**: attach the agent at JVM startup to auto-instrument supported Spring MVC, HTTP client, JDBC, and messaging libraries. Great for quick cross-service visibility with minimal code changes.
+- **Micrometer Tracing in Spring Boot Actuator**: Spring's built-in observation/tracing bridged to OTel/OTLP. Fits teams preferring Spring-managed instrumentation and configuration.
 
-**Không bật hai cơ chế instrument cùng một HTTP request một cách thiếu kiểm soát**: Java agent và Micrometer bridge có thể tạo span trùng hoặc làm phức tạp propagation nếu cấu hình chồng chéo. Chọn kiến trúc rõ ràng, kiểm tra span thực tế và tài liệu tương ứng với phiên bản Spring Boot/agent.
+**Never enable both mechanisms carelessly on the same HTTP request**: running the Java agent alongside the Micrometer bridge can emit duplicate spans or break propagation if configurations overlap. Pick one clear architecture and verify real spans against your Spring Boot/agent version docs.
 
-### 7.1. Ví dụ tự động với Java agent và OTLP
+### 7.1. Automatic Setup Example with Java Agent and OTLP
 
-Ví dụ môi trường staging, container có `opentelemetry-javaagent.jar` và OpenTelemetry Collector nội bộ. Đây là lệnh **minh họa trên shell Linux**, không phải nội dung cần chạy trong thư mục bài học:
+Staging container example with `opentelemetry-javaagent.jar` and an internal OpenTelemetry Collector. These are **illustrative Linux shell commands**, not commands to execute inside a lesson directory:
 
 ~~~bash
 export OTEL_SERVICE_NAME=orders-api
@@ -267,11 +267,11 @@ export OTEL_TRACES_SAMPLER_ARG=0.10
 java -javaagent:/opt/opentelemetry-javaagent.jar -jar orders-api.jar
 ~~~
 
-Với OTLP qua HTTP/protobuf, `OTEL_EXPORTER_OTLP_ENDPOINT` trong ví dụ là **base endpoint**; exporter ghép đường dẫn tín hiệu như `/v1/traces`. Nếu dùng biến endpoint riêng cho traces thì kiểm tra cú pháp đường dẫn theo exporter đang chạy. Với OTLP/gRPC thường dùng port 4317 thay vì 4318. Không nhầm hai giao thức, đồng thời cấu hình TLS và xác thực giữa ứng dụng–collector trong production.
+With OTLP over HTTP/protobuf, `OTEL_EXPORTER_OTLP_ENDPOINT` here is the **base endpoint**; the exporter appends signal paths such as `/v1/traces`. If using a trace-specific endpoint variable, check exact path rules for your exporter. OTLP/gRPC commonly uses port 4317 rather than 4318. Do not mix protocols, and configure TLS and authentication between apps and collectors in production.
 
-Chạy tương tự cho `inventory-api`, `payment-api` và các worker. Dùng tên `service.name` ổn định, phân biệt bằng thuộc tính môi trường/phiên bản thay vì tạo tên mới cho mỗi pod. Gắn `service.version` hoặc metadata deploy để so sánh trước và sau release.
+Configure `inventory-api`, `payment-api`, and workers similarly. Keep `service.name` stable and distinguish pods or environments via resource attributes rather than creating a new service name per pod. Attach `service.version` or deploy metadata to compare before and after releases.
 
-Hành trình điển hình:
+Typical trace flow:
 
 ~~~mermaid
 flowchart LR
@@ -287,11 +287,11 @@ flowchart LR
     COL --> B[(Trace backend)]
 ~~~
 
-**Collector** thường nhận, lọc, batch, giới hạn và xuất trace tới backend truy vấn; nó không tự sửa lỗi nghiệp vụ hoặc đảm bảo không mất span trong mọi sự cố. Dùng queue/retry/bộ nhớ có giới hạn và theo dõi tình trạng export. Không xuất thẳng dữ liệu có PII ra dịch vụ không được phê duyệt.
+The **Collector** receives, filters, batches, bounds, and exports traces to the query backend; it neither fixes domain bugs nor guarantees zero span loss during outages. Configure bounded queues, retries, and memory limits and monitor export health. Never forward PII directly to unapproved external services.
 
-### 7.2. Nếu dùng Spring Boot Actuator + Micrometer Tracing
+### 7.2. Using Spring Boot Actuator + Micrometer Tracing
 
-Ví dụ cấu hình tổng quát cho những phiên bản Boot 3.x hỗ trợ Micrometer Tracing/OTLP (xác nhận tên property theo phiên bản thực tế):
+General configuration example for Boot 3.x versions supporting Micrometer Tracing/OTLP (confirm exact property names for your version):
 
 ~~~yaml
 management:
@@ -303,11 +303,11 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ~~~
 
-Ứng dụng cần dependencies tương ứng, ví dụ Actuator, Micrometer Tracing bridge OTel và OTLP exporter; YAML **không tự cài dependency**. Khác với base endpoint ở Java agent phía trên, cấu hình `management.otlp.tracing.endpoint` của Spring thường là **URL đầy đủ cho traces**. Chỉ dùng một chiến lược export/propagation thống nhất, kiểm tra backend nhận đúng trace của ứng dụng trước khi tăng sampling.
+The app still requires the right dependencies—such as Actuator, Micrometer Tracing OTel bridge, and OTLP exporter; YAML **does not install dependencies automatically**. Unlike the Java agent's base endpoint above, Spring's `management.otlp.tracing.endpoint` is typically the **full URL for traces**. Stick to one export/propagation strategy and verify traces arrive in the backend before raising sampling.
 
-### 7.3. Thêm business span thủ công bằng OTel API
+### 7.3. Adding Manual Business Spans via the OTel API
 
-Auto-instrumentation không biết đoạn nghiệp vụ “giữ tồn kho” bắt đầu/kết thúc ở đâu. Với OpenTelemetry API, có thể tạo span có tên cố định:
+Auto-instrumentation does not know where "reserve inventory" begins or ends. Using the OpenTelemetry API, create a span with a fixed name:
 
 ~~~java
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -346,15 +346,15 @@ interface InventoryClient {
 }
 ~~~
 
-`Tracer` phải được nối với một OTel SDK/provider đã cấu hình (ví dụ agent hoặc dependency injection phù hợp); nếu chỉ thêm API mà không cài SDK/exporter thì không tự xuất trace. `Scope` giúp span thành current context cho lời gọi con trên cùng thread; `finally` bảo đảm end span ngay cả khi lỗi. Giữ **exception recording** có kiểm soát: exception message có thể chứa dữ liệu người dùng, nên scrub bằng processor/filter hoặc tránh gắn thông tin nhạy cảm.
+`Tracer` must be backed by a configured OTel SDK/provider (via the agent or dependency injection); adding only the API without an SDK/exporter exports nothing. `Scope` binds the span as the current context for downstream calls on the same thread; `finally` guarantees the span ends even on failure. Keep **exception recording** controlled: exception messages can contain user data, so scrub them via processors/filters or avoid putting sensitive values in exception strings.
 
-Không đưa giá trị `sku`, email, access token hay JSON body vào span name. Nếu cần phân tích theo loại hàng, dùng nhóm đã được duyệt và cardinality thấp, không dùng ID sản phẩm có hàng triệu giá trị làm metric label.
+Never include `sku`, email, access tokens, or JSON bodies in span names. If analyzing by product category, use an approved low-cardinality group rather than millions of product IDs as metric labels.
 
-## 8. Truyền trace qua thread pool, message broker và background job
+## 8. Propagating Traces Across Thread Pools, Message Brokers, and Background Jobs
 
-### 8.1. Thread pool và `CompletableFuture`
+### 8.1. Thread Pools and `CompletableFuture`
 
-Trong xử lý request bất đồng bộ, context không tự truyền qua mọi executor. Ví dụ chuyển đúng context đã capture sang task:
+In async processing, context does not travel automatically across arbitrary executors. Example capturing and restoring context around a task:
 
 ~~~java
 import io.opentelemetry.context.Context;
@@ -373,11 +373,11 @@ public CompletableFuture<Void> runAsyncWithTrace(
 }
 ~~~
 
-Nếu không có context propagation, span tạo bên trong `task` có thể thành trace mới. Nếu task kéo dài sau khi HTTP request kết thúc, cần chọn quan hệ phù hợp (parent-child hoặc span **link**) và lifecycle độc lập; đừng giữ span server request mở chỉ để đợi một job hàng phút.
+Without context propagation, spans created inside `task` become disconnected root traces. If the task outlives the HTTP request, choose an appropriate link model (parent–child vs. span **link**) and independent lifecycle; never keep the HTTP server span open waiting for a minutes-long background job.
 
-### 8.2. Message broker
+### 8.2. Message Brokers
 
-Với Kafka/RabbitMQ hoặc queue tương đương, publisher cần inject propagation context vào **message headers**; consumer extract context khi xử lý. Instrumentation tự động của thư viện có thể làm việc này. Nếu tự triển khai adapter:
+With Kafka, RabbitMQ, or similar queues, publishers inject propagation context into **message headers** and consumers extract it on receipt. Library auto-instrumentation often handles this. When writing an adapter manually:
 
 ~~~java
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -396,58 +396,58 @@ propagator.inject(
     (carrier, key, value) -> carrier.put(key, value)
 );
 
-// Chuyển messageHeaders vào broker headers bằng adapter phù hợp.
+// Copy messageHeaders into broker headers using an appropriate adapter.
 ~~~
 
-Ở consumer, dùng extractor theo định dạng message header và khôi phục context trước khi tạo consumer/business span. Không mặc định mọi broker dùng key-value String thuần: Kafka headers là byte arrays, một số broker có nhiều giá trị cho cùng key; adapter phải chuyển đổi đúng và bảo vệ trước kích thước header bất thường.
+On the consumer side, use a matching header extractor and activate context before creating consumer/business spans. Never assume every broker uses plain String–String maps: Kafka headers are byte arrays and some brokers permit multi-valued headers; adapters must convert cleanly and guard against oversized headers.
 
-**Parent-child không phải lúc nào cũng đúng.** Một HTTP request nhận job rồi trả `202 Accepted`; worker có thể chạy sau nhiều phút. Worker có thể ghi parent context đã được truyền, hoặc dùng **span links** tới producer/operation khi có nhiều message/batch hoặc execution độc lập; chọn cách trình bày phản ánh quan hệ nhân quả mà không giả tạo một request HTTP kéo dài hàng phút.
+**Parent–child is not always right.** An HTTP request may enqueue a job and return `202 Accepted`, with a worker running many minutes later. Workers can either link via propagated parent context or use **span links** back to producer operations when handling batches or independent lifecycles—representing causality accurately without pretending an HTTP request lasted minutes.
 
-Với queue, cần thêm metric `enqueue timestamp → consumer start` để đo **queue latency**. Span duration của consumer thường chỉ đo lúc worker thực sự chạy, nên một job chờ 20 phút trong queue có thể trông “chỉ mất 50 ms” nếu không đo thời gian chờ.
+For queues, add an `enqueue timestamp → consumer start` metric to track **queue latency**. Consumer span durations usually measure only active worker execution, so a job sitting in a queue for 20 minutes can appear to "take only 50 ms" unless wait time is measured.
 
-## 9. Sampling, chi phí và giới hạn của trace
+## 9. Sampling, Cost, and Trace Limitations
 
-Ở 10.000 request/giây, nếu mỗi request tạo 15 spans, hệ thống có thể tạo **150.000 spans/giây** trước sampling. Xuất tất cả có thể tốn network, CPU, lưu trữ và chi phí truy vấn. Cần chính sách lấy mẫu:
+At 10,000 requests/second with 15 spans per request, the system generates **150,000 spans/second** before sampling. Exporting all of them strains network, CPU, storage, and query cost. Choose a sampling strategy:
 
-| Cách | Cách quyết định | Ưu điểm | Điểm cần thận trọng |
+| Strategy | Decision Timing | Pros | Caveats |
 | --- | --- | --- | --- |
-| **Head sampling** | Quyết định khi trace bắt đầu, trước khi biết độ trễ/lỗi cuối | Giảm overhead sớm, triển khai đơn giản | Có thể bỏ qua trace hiếm mà quan trọng |
-| **Parent-based sampling** | Tôn trọng quyết định sampling của parent trong phạm vi được chọn | Giúp trace xuyên dịch vụ nhất quán hơn | Context ngoại lai không đáng tin, tail backend vẫn có thể drop |
-| **Tail sampling** | Collector đợi đủ thông tin trong một khoảng rồi chọn theo lỗi/latency/thuộc tính | Ưu tiên trace chậm, lỗi hiếm | Phải tiếp nhận/buffer dữ liệu trước khi quyết định; tốn memory và state |
-| **Always-on cho môi trường nhỏ** | Thu tất cả | Dễ debug | Không phù hợp traffic lớn/PII nếu chưa quản trị |
+| **Head sampling** | Decided when trace starts, before final latency/errors are known | Cuts overhead early; simple to run | May drop rare but critical traces |
+| **Parent-based sampling** | Respects parent's sampling decision within trusted scope | Keeps cross-service traces consistent | External context is untrusted; backends may still drop |
+| **Tail sampling** | Collector buffers briefly and selects by error, latency, or attribute | Retains slow traces and rare failures | Must ingest/buffer spans first; high memory and state cost |
+| **Always-on in small envs** | Captures everything | Easy debugging | Unsuitable for high traffic or ungoverned PII |
 
-Một hệ thống có thể chọn sampling 10% cho traffic bình thường, ưu tiên trace 5xx hoặc chậm theo rule ở collector. Nhưng **tail sampling không thể khôi phục span đã bị head sampler loại bỏ từ ứng dụng**. Muốn collector quyết định từ dấu vết đầy đủ, upstream phải gửi đủ dữ liệu theo thiết kế đã được kiểm soát; còn head sampling sẽ giảm dữ liệu ngay từ nguồn.
+A system might head-sample 10% of normal traffic while prioritizing 5xx or slow traces at the collector. Remember: **tail sampling cannot recover spans already dropped by head samplers at the app**. To let the collector decide on complete traces, upstream services must send full candidate spans within controlled budgets; head sampling discards spans at the source.
 
-**Cảnh báo dữ liệu sai lệch:** Nếu giữ lại phần lớn trace chậm/lỗi và ít trace nhanh, histogram tính từ số trace lưu sẽ bị thiên lệch. Dùng metrics ở source để tính SLO, p95/p99 và error budget; traces giúp tìm nguyên nhân, không phải tự động là tập mẫu thống kê ngẫu nhiên.
+**Bias warning:** keeping most slow/error traces while dropping fast ones skews any histogram computed from stored traces. Always derive SLOs, p95/p99, and error budgets from source metrics; use traces for root-cause analysis, not as an unbiased statistical sample.
 
-### Bảo vệ thông tin và độ tin cậy
+### Protecting Information and Reliability
 
-- Mặc định không log body, header `Authorization`, cookie, OTP, địa chỉ, email, token, SQL parameters hoặc mật khẩu trong spans. Áp chính sách lọc tại instrumenter và collector, kiểm thử đường lỗi cũng không rò dữ liệu.
-- `traceparent` do người dùng gửi có thể giả mạo. Trace ID chỉ dùng correlation; không làm session ID, audit identity, access control hay idempotency key.
-- Không tin `baggage` do external caller cung cấp để định danh tenant/role; xác thực mọi quyết định nghiệp vụ bằng principal hoặc dữ liệu server.
-- Giới hạn attribute/value length, số events, baggage size và số span theo request. Hạn chế high-cardinality trong metrics và backend truy vấn trace.
-- Bật TLS/authentication cho đường xuất OTLP, phân quyền người xem traces, retention và masking theo dữ liệu cần bảo vệ.
-- Theo dõi số spans bị drop, collector queue, exporter error, ingestion latency, tỷ lệ trace thiếu service và chênh lệch sampled/exported. “Không thấy span” không đồng nghĩa “service không được gọi”.
+- Never include request/response bodies, `Authorization` headers, cookies, OTPs, addresses, emails, tokens, SQL parameters, or passwords in spans by default. Filter at both instrumentation and collector layers and verify error paths do not leak either.
+- Client-supplied `traceparent` can be spoofed. Trace IDs serve correlation only—never session identity, audit proof, access control, or idempotency keys.
+- Never trust `baggage` from external callers for tenant or role identity; authenticate every business decision from server-verified principals and data.
+- Cap attribute/value lengths, event counts, baggage size, and spans per request. Avoid high-cardinality dimensions in metrics and trace indexes.
+- Enforce TLS and authentication on OTLP export paths, plus viewer RBAC, retention, and masking for sensitive fields.
+- Monitor dropped spans, collector queues, exporter errors, ingestion lag, traces missing services, and sampled vs. exported ratios. "No span visible" does not mean "the service was never called."
 
-## 10. Kết hợp tracing với HTTP semantics và REST API
+## 10. Combining Tracing with HTTP Semantics and REST APIs
 
-Traces hữu dụng hơn khi REST API có **route/resource và status rõ ràng**:
+Traces become far more actionable when REST APIs use **clear routes/resources and HTTP statuses**:
 
-| Dạng triệu chứng | Thông tin cần xem trong trace | Hướng hành động |
+| Symptom | What to Inspect in Traces | Direction of Action |
 | --- | --- | --- |
-| `GET /v1/orders/{id}` p99 cao | DB lookup, cache miss, N+1, lock wait | Index, query plan, cache/projection |
-| `POST /v1/orders` 5xx do inventory | HTTP dependency, timeout, retry, downstream status | Timeout budget, circuit breaker, resilience |
-| 429 tăng sau release | Rate limiter span, route, policy, tenant tier *đã chuẩn hóa* | Điều chỉnh admission, client retry/backoff; không chỉ tăng quota |
-| 503/504 tại gateway | Gateway span, request có tới service không, pool/tài nguyên | Phân biệt queue tại ingress với worker timeout |
-| `202 Accepted` nhưng job xong chậm | Publish latency, queue age, consumer span, job state | Điều tra backlog và concurrency worker |
-| GET sau POST thấy dữ liệu cũ | Write span, outbox, projection lag, cache | Kiểm tra eventual consistency và read-your-writes |
-| API chậm chỉ khi request lớn | Parser/validation, payload bytes/depth, DB cost | Giới hạn request, hiệu chỉnh schema/batch |
+| High `GET /v1/orders/{id}` p99 | DB lookup, cache misses, N+1 queries, lock waits | Indexes, query plans, caching/projections |
+| `POST /v1/orders` 5xx from inventory | HTTP dependency span, timeouts, retries, downstream status | Timeout budgets, circuit breakers, resilience |
+| 429 surge after a release | Rate-limiter span, route, policy, *normalized* tenant tier | Tune admission and client retry/backoff—don't blindly raise quotas |
+| 503/504 at gateway | Gateway span, whether request reached service, pools/resources | Separate ingress queueing from worker timeouts |
+| `202 Accepted` but slow job finish | Publish latency, queue age, consumer span, job state | Investigate queue backlog and worker concurrency |
+| Stale data on GET after POST | Write span, outbox, projection lag, cache | Inspect eventual consistency and read-your-writes |
+| Slow only on large requests | Parser/validation, payload bytes/depth, DB cost | Bound request sizes and optimize schemas/batches |
 
-**Có thể không có trace đầy đủ ngay khi người dùng báo sự cố.** Hỏi thời gian UTC, route template, request ID/trace ID (nếu đã công bố an toàn), status, deployment version. Dùng log correlation và metrics để khoanh vùng; không yêu cầu người dùng gửi access token hoặc nội dung bí mật chỉ để tìm trace.
+**Complete traces may not exist when users report incidents.** Ask for UTC timestamp, route template, safe request/trace ID (if exposed), status, and release version. Use correlated logs and metrics to narrow scope—never ask users to send access tokens or secret payloads just to locate a trace.
 
-### Liên kết trace với log trong Spring
+### Linking Traces with Logs in Spring
 
-Spring Boot khi cấu hình Micrometer Tracing có thể thêm trace/span IDs vào logging correlation; với OTel agent, cấu hình log correlation tùy logging framework và agent/instrumentation. Có thể chuẩn hóa JSON log:
+When configured with Micrometer Tracing, Spring Boot can populate trace/span IDs for log correlation; with the OTel Java agent, log correlation depends on your logging framework and agent instrumentation. A normalized JSON log might look like:
 
 ~~~json
 {
@@ -462,15 +462,15 @@ Spring Boot khi cấu hình Micrometer Tracing có thể thêm trace/span IDs v�
 }
 ~~~
 
-Trace và log phải cùng ID dưới cùng context; nếu log của thread pool bị thiếu trace ID, xem lại context propagation hoặc MDC. Đừng giả định một task bất đồng bộ luôn thừa kế thread-local logging context. Với metrics, ví dụ histogram `http.server.request.duration` theo route/status và exemplar liên kết tới trace tương ứng sẽ giúp đi từ cảnh báo tail-latency sang waterfall cụ thể; khả năng exemplar tùy exporter và backend.
+Traces and logs must agree on IDs within the same context; if worker-pool logs lack trace IDs, inspect context propagation or MDC wiring rather than assuming async tasks inherit thread-local logging state. For metrics, pairing an `http.server.request.duration` histogram (by route/status) with trace **exemplars** lets responders jump directly from a tail-latency alert to a concrete waterfall, subject to exporter and backend support.
 
-## 11. Kiểm thử distributed tracing: không chỉ xem dashboard
+## 11. Testing Distributed Tracing: Don't Just Glance at Dashboards
 
-Để kiểm thử, sử dụng một ứng dụng có ít nhất **Orders → Inventory** qua HTTP và một đường async/queue; gửi cả request thành công, 4xx, 5xx, timeout và retry. Dữ liệu quan sát được có thể được export vào một collector/backend trong môi trường test, hoặc dùng in-memory exporter của OTel SDK cho unit/integration test nơi phù hợp.
+To test thoroughly, run at least **Orders → Inventory** over HTTP plus an async/queue flow, exercising successes, 4xx, 5xx, timeouts, and retries. Export telemetry to a test collector/backend or use the OTel SDK's in-memory exporter in unit/integration tests where appropriate.
 
-### 11.1. Test HTTP propagation
+### 11.1. Testing HTTP Propagation
 
-Gửi request với traceparent hợp lệ:
+Send a request with a valid `traceparent`:
 
 ~~~bash
 curl -i -X POST "http://localhost:8080/v1/orders" \
@@ -479,22 +479,22 @@ curl -i -X POST "http://localhost:8080/v1/orders" \
   -d '{"items":[{"sku":"BOOK-42","quantity":1}]}'
 ~~~
 
-`curl` chỉ gửi header; để thấy trace, ứng dụng và backend **phải được instrument và cấu hình exporter**. API cần schema/auth phù hợp; ví dụ body ở trên có thể không đạt hợp đồng thực tế. Quan sát inbound server span của Orders và outbound Inventory: cùng trace ID, span ID riêng, parent-child hợp lý; kiểm tra response status mà không phụ thuộc việc API có trả trace ID cho client.
+`curl` only transmits the header; seeing traces requires **instrumenting the app and configuring an exporter**. The API also needs valid schema/auth (the sample body above may not match your production contract). Inspect Orders' inbound server span and outbound Inventory call: same trace ID, distinct span IDs, valid parent–child link, and check response status regardless of whether the API echoes trace IDs to callers.
 
-Kiểm thử thêm:
+Additional test cases:
 
-1. **Không có `traceparent`:** server tạo trace theo policy; không báo lỗi nghiệp vụ chỉ vì thiếu tracing.
-2. **Header sai định dạng:** propagator bỏ qua/tạo context mới an toàn, không trả 500 vì parsing trace header.
-3. **Đường nhiều nút:** load balancer chuyển giữa instance A/B; trace context không bị đổi trong cùng hành trình.
-4. **Thread pool:** span trong async task có parent/link phù hợp; logs trong task có trace ID tương ứng khi cần.
-5. **HTTP outbound:** client instrumentation có truyền `traceparent` đúng tới dependency; không tự phản chiếu header bất kỳ sang domain không đáng tin.
-6. **Message queue:** producer–consumer có quan hệ trace/link; queue age được đo riêng; delivery lặp không bị nhầm với một request duy nhất.
-7. **Lỗi và retries:** có client span/attempt hoặc event đủ để thấy retry budget, timeout, backoff; không lộ message của exception nhạy cảm.
-8. **Sampling và exporter down:** API vẫn trả nghiệp vụ đúng; instrumentation/exporter không giữ request mãi khi collector chậm.
+1. **Missing `traceparent`:** server starts a trace per policy without failing business logic.
+2. **Malformed header:** propagator ignores/replaces safely without returning 500 from header parsing.
+3. **Multi-node routing:** load balancer routes across instances A/B without breaking trace context mid-journey.
+4. **Thread pools:** spans inside async tasks have proper parents/links and logs carry the corresponding trace ID where expected.
+5. **Outbound HTTP:** client instrumentation sends `traceparent` to dependencies without leaking internal headers to untrusted domains.
+6. **Message queues:** producer–consumer traces or links connect, queue age is measured separately, and redeliveries are not mistaken for single requests.
+7. **Errors and retries:** client spans/attempts or events expose retry budgets, timeouts, and backoff without leaking sensitive exception messages.
+8. **Sampling and exporter outages:** the API still fulfills business requests; instrumentation/exporters never block requests indefinitely when the collector stalls.
 
-### 11.2. Ví dụ unit test bằng in-memory span exporter
+### 11.2. Unit Test Example with an In-Memory Span Exporter
 
-Trích đoạn JUnit với OTel SDK test utilities; giả sử đã có dependency `opentelemetry-sdk-testing` cùng phiên bản với SDK dùng trong dự án. Mục tiêu là kiểm tra một business span **được tạo, có tên và không chứa PII**, không chứng minh HTTP propagation (cần integration test riêng).
+JUnit snippet using OTel SDK test utilities (assuming `opentelemetry-sdk-testing` matching your SDK version). It verifies a business span **is created, named properly, and leaks no PII**; HTTP propagation still requires separate integration tests.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -534,48 +534,46 @@ void businessSpanContainsNoCustomerEmail() {
 }
 ~~~
 
-Test trên chỉ chứng minh một mẫu span không chứa chuỗi email; production cần kiểm tra nhiều đường exception, header, payload, queue message và các processor/exporter khác nhau. Không viết test cứng rằng mọi span đều phải có mặt khi sampling < 100%; trong môi trường test có thể dùng sampler `always_on` hoặc provider test riêng để có kết quả ổn định.
+This test only proves one sample span lacks a specific email string; production verification must cover exception paths, headers, payloads, queue messages, and active processors/exporters. Never assert every span exists when sampling < 100%; use an `always_on` sampler or dedicated test provider in tests for deterministic results.
 
-### 11.3. Test bằng fault injection
+### 11.3. Testing with Fault Injection
 
-| Sự cố đưa vào | Trace nên cho thấy | Metric/log đối chứng |
+| Injected Fault | What the Trace Should Show | Corroborating Metric / Log |
 | --- | --- | --- |
-| Delay Inventory 800 ms | Client span và server span liên quan, đường critical path dài ra | p95 orders tăng; Inventory latency tăng |
-| Pool HTTP có 1 connection và 20 request song song | Client span chờ lâu trước server span | Pending-acquire, active pool, timeout |
-| 50 query N+1 | Nhiều JDBC span trong cùng request | DB query count, connection metrics |
-| Inventory trả 503 hai lần rồi 200 | Retry attempts, backoff/deadline | 503 upstream, retry counter |
-| Worker queue bị dừng 60 giây | Consumer start trễ so với enqueue | Queue age/depth tăng |
-| Collector/exporter không khả dụng | Có metric dropped/export failed; API không treo lâu | Exporter errors, memory/queue |
+| 800 ms Inventory delay | Linked client and server spans, lengthened critical path | Orders p95 rises; Inventory latency rises |
+| HTTP pool of 1 connection with 20 parallel requests | Long client-span gap before server span | Pending-acquire, active pool, timeouts |
+| 50 N+1 queries | Repeated JDBC spans within one request | DB query count, connection metrics |
+| Inventory returns 503 twice then 200 | Retry attempts, backoff/deadline | Upstream 503s, retry counter |
+| Queue worker paused for 60 s | Delayed consumer start vs. enqueue | Queue age/depth rises |
+| Collector/exporter unavailable | Dropped/export-failed metrics; API stays responsive | Exporter errors, memory/queue |
 
-Giữ fault injection trong môi trường kiểm soát, có deadline/giới hạn tải; không gây gián đoạn production để chỉ thu một trace.
+Keep fault injection in controlled environments with strict deadlines and load caps; never disrupt production just to capture a trace.
 
-## 12. Quy trình điều tra và quyết định tối ưu
+## 12. Investigation Workflow and Optimization Decisions
 
-Một playbook ngắn khi nghe “REST API chậm”:
+A short playbook when someone reports "the REST API is slow":
 
 ~~~text
-1. Xác định triệu chứng: route/method, thời gian, môi trường, release,
+1. Pinpoint symptoms: route/method, time window, environment, release,
    p50/p95/p99, error rate, request rate, 429/503.
-2. Lấy trace chậm + trace bình thường cùng cohort.
-3. Tìm critical path, HTTP client/server spans và các khoảng trống.
-4. Đối chiếu pool/queue/DB/cache/retry metrics và log theo trace_id.
-5. Lập giả thuyết nguyên nhân (ví dụ acquire connection mất 300 ms).
-6. Chỉnh một biến có kiểm soát; tránh che triệu chứng bằng timeout dài hơn.
-7. So lại SLO, p95/p99, throughput, errors và chi phí; rollback nếu xấu hơn.
+2. Pull slow traces + normal traces from the same cohort.
+3. Locate the critical path, HTTP client/server spans, and gaps.
+4. Correlate pool/queue/DB/cache/retry metrics and logs by trace_id.
+5. Form a root-cause hypothesis (e.g., 300 ms spent acquiring a connection).
+6. Change one controlled variable; avoid hiding symptoms with bigger timeouts.
+7. Re-check SLOs, p95/p99, throughput, errors, and cost; roll back if worse.
 ~~~
 
-**Một trace không xác nhận quan hệ nhân quả.** Ví dụ span SQL mất 300 ms có thể là hậu quả của hệ thống quá tải do retry storm chứ không phải nguyên nhân đầu tiên. Dùng xu hướng metric, sự thay đổi deploy, pool state, tải vào và test có kiểm soát để xác nhận. Nếu tất cả spans đều có vẻ nhanh nhưng request end-to-end chậm, phải tìm phần **không instrument**: ingress queue, TLS, app thread queue, proxy buffering, trình duyệt/network phía client hoặc gap do mất context.
+**A single trace does not prove causality.** A 300 ms SQL span might be a symptom of overload from a retry storm rather than the original trigger. Confirm with metric trends, deploy history, pool state, incoming load, and controlled tests. If every span looks fast yet end-to-end requests are slow, inspect **uninstrumented layers**: ingress queues, TLS, app thread queues, proxy buffering, client network/browser time, or gaps from lost context.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Tính critical path.** Một API có chuỗi: auth 20 ms → gọi Inventory 250 ms **song song** với Pricing 80 ms → đợi cả hai → gọi Payment 140 ms → lưu DB 30 ms. Bỏ qua overhead. (a) Tổng latency gần đúng là bao nhiêu? (b) Nếu tối ưu Pricing còn 10 ms, latency giảm bao nhiêu? (c) Nếu tối ưu Inventory còn 90 ms, latency còn bao nhiêu? (d) Nếu Pricing tăng lên 310 ms, đường critical path đổi như thế nào?
+**Exercise 1 — Computing the critical path.** An API executes: auth 20 ms → Inventory 250 ms **in parallel** with Pricing 80 ms → wait for both → Payment 140 ms → DB save 30 ms. Ignore overhead. (a) What is the approximate total latency? (b) If Pricing is optimized to 10 ms, how much does latency drop? (c) If Inventory is optimized to 90 ms, what is the new total latency? (d) If Pricing degrades to 310 ms, how does the critical path shift?
 
-**Bài 2 — Tìm đúng phụ thuộc.** Trace `POST /v1/orders` mất 900 ms. Span HTTP client gọi Inventory dài 600 ms, nhưng server Inventory chỉ dài 90 ms, và metric `pendingAcquire` của HTTP pool tăng cao. Hãy nêu ít nhất ba giả thuyết cần đo bổ sung và đề xuất giải pháp **không đơn giản là tăng CPU cho Inventory**.
+**Exercise 2 — Finding the right bottleneck.** A trace for `POST /v1/orders` takes 900 ms. The HTTP client span calling Inventory takes 600 ms, yet the Inventory server span is only 90 ms, and HTTP pool `pendingAcquire` metrics spike. List at least three hypotheses to measure next and propose fixes **beyond simply adding CPU to Inventory**.
 
-**Bài 3 — Thiết kế instrumentation.** Vẽ trace cho Gateway → Orders → Inventory → PostgreSQL, có thêm task `CompletableFuture` và event `OrderCreated` sang worker. Chỉ ra nơi inject/extract `traceparent`, cách chọn parent/link cho job async, tên span ổn định và attributes được phép dùng. Chọn 5 dữ liệu nhạy cảm cần tuyệt đối tránh đưa vào trace.
+**Exercise 3 — Designing instrumentation.** Sketch a trace for Gateway → Orders → Inventory → PostgreSQL, plus a `CompletableFuture` task and an `OrderCreated` event to a worker. Mark where `traceparent` is injected/extracted, how to choose parent vs. link for async jobs, stable span names, and allowed attributes. List 5 sensitive data items to strictly exclude from traces.
 
-**Bài 4 — SLO và sampling.** Một service chạy 5.000 request/s, mỗi request 12 spans. (a) Tính số spans/s khi thu 100%. (b) Ước lượng nếu head sampling độc lập 10% theo trace (giả sử các service cùng theo quyết định parent) thì còn bao nhiêu spans/s? (c) Vì sao không tính p99 từ tập trace được tail-sample ưu tiên lỗi/chậm?
+**Exercise 4 — SLOs and sampling.** A service handles 5,000 req/s with 12 spans per request. (a) Compute spans/s at 100% capture. (b) Estimate spans/s under 10% trace-level head sampling (assuming downstream services honor the parent decision). (c) Why should you not compute p99 from tail-sampled traces biased toward errors and slow calls?
 
-**Bài 5 — Kiểm thử sự cố.** Tạo integration test có HTTP client gọi một stub Inventory, cho stub trả 503 hai lần rồi 200. Kiểm tra response API, timeout/retry budget và trace gồm các attempt hoặc events tương ứng. Lặp lại khi collector tắt: API vẫn hoạt động trong giới hạn tài nguyên, trace export có metric lỗi, và không có access token trong attributes.
-
-**Gợi ý đáp án:** Bài 1: (a) `20 + max(250,80) + 140 + 30 = 440 ms`; (b) khoảng `0 ms` do Inventory vẫn lâu hơn; (c) `20 + max(90,80) + 140 + 30 = 280 ms`; (d) Pricing trở thành nhánh chặn, tổng `20 + 310 + 140 + 30 = 500 ms`. Bài 2: xem pool acquisition, DNS/TLS/network và số lần retry, so với server span và pending metrics. Bài 3: HTTP client inject, HTTP server extract; queue producer/consumer mang context/link; tên span không chứa user ID, payload hoặc token. Bài 4: (a) `60.000 spans/s`, (b) khoảng `6.000 spans/s` nếu sampling đồng nhất và bỏ qua overhead, (c) tập mẫu thiên lệch. Bài 5: xác minh cả chức năng lẫn khả năng quan sát và tình huống telemetry backend bị lỗi, không đánh đồng “traces không thấy” với “request không xảy ra”.
+**Exercise 5 — Fault testing.** Build an integration test with an HTTP client calling an Inventory stub configured to return 503 twice and then 200. Verify the API response, timeout/retry budget, and trace containing the individual attempts or retry events.

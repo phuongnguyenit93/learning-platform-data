@@ -1,21 +1,21 @@
-# Kết nối thất bại: sai cổng, transport, đường dẫn hoặc chứng chỉ
+# Connection Failures: Wrong Port, Transport, Path, or Certificate
 
-Khi client RSocket không kết nối được tới server, lỗi có thể xuất hiện ở nhiều lớp: DNS không phân giải được host, TCP không mở được cổng, client dùng sai transport, WebSocket gọi sai path, proxy không cho phép nâng cấp kết nối, hoặc TLS từ chối chứng chỉ. Cũng có trường hợp TCP/WebSocket đã kết nối nhưng RSocket `SETUP` thất bại do client và server không thống nhất cấu hình.
+When an RSocket client cannot connect to the server, the error can occur at several layers: DNS fails to resolve the host, TCP cannot open the port, the client uses the wrong transport, WebSocket calls the wrong path, a proxy blocks connection upgrades, or TLS rejects the certificate. There are also cases where TCP/WebSocket connects, but RSocket `SETUP` fails because the client and server do not agree on configuration.
 
-Hãy chẩn đoán từ ngoài vào trong theo thứ tự:
+Diagnose from the outside in, in order:
 
-1. **Host và DNS**: hostname có phân giải tới đúng địa chỉ không?
-2. **Cổng và network**: server có lắng nghe đúng cổng, firewall và proxy có cho phép kết nối không?
-3. **Transport**: endpoint đang dùng TCP hay WebSocket, client có chọn đúng loại không?
-4. **Đường dẫn và HTTP upgrade**: nếu dùng WebSocket, path có khớp `mapping-path` và handshake có trả `101 Switching Protocols` không?
-5. **TLS/chứng chỉ**: scheme, certificate chain, hostname/SAN, thời hạn, truststore và mTLS có hợp lệ không?
-6. **RSocket SETUP**: sau khi transport mở, server có chấp nhận frame `SETUP` không?
+1. **Host and DNS**: Does the hostname resolve to the right address?
+2. **Port and network**: Is the server listening on the right port, and do firewalls and proxies allow the connection?
+3. **Transport**: Is the endpoint using TCP or WebSocket, and has the client chosen the matching type?
+4. **Path and HTTP upgrade**: If using WebSocket, does the path match `mapping-path`, and does the handshake return `101 Switching Protocols`?
+5. **TLS/certificates**: Are the scheme, certificate chain, hostname/SAN, validity period, truststore, and mTLS valid?
+6. **RSocket SETUP**: After the transport opens, does the server accept the `SETUP` frame?
 
-Không nên bắt đầu bằng cách đổi đồng thời cổng, path và chứng chỉ. Mỗi lần chỉ kiểm tra một lớp, ghi lại kết quả và giữ nguyên bằng chứng lỗi để tìm đúng nguyên nhân.
+Do not start by changing the port, path, and certificate all at once. Check one layer at a time, record the result, and preserve the error evidence to pinpoint the root cause.
 
-## 1. Hiểu các lớp kết nối
+## 1. Understand the Connection Layers
 
-RSocket chạy trên một byte-stream transport như TCP hoặc WebSocket. Hai loại transport có cách mở kết nối khác nhau:
+RSocket runs over a byte-stream transport such as TCP or WebSocket. The two transports open connections differently:
 
 ```text
 RSocket over TCP
@@ -27,26 +27,26 @@ Client ── DNS/TCP/TLS ──> HTTP endpoint/path
        ── RSocket SETUP ──> Ready
 ```
 
-Với TCP, client kết nối trực tiếp tới host và port của RSocket server. Không có HTTP URL path hoặc HTTP Upgrade.
+With TCP, the client connects directly to the host and port of the RSocket server. There is no HTTP URL path or HTTP Upgrade.
 
-Với WebSocket, client mở một HTTP(S) request tới endpoint đã cấu hình. Sau khi server nâng cấp thành WebSocket, các frame RSocket mới được trao đổi trên kết nối đó.
+With WebSocket, the client opens an HTTP(S) request to the configured endpoint. After the server upgrades to WebSocket, RSocket frames are exchanged over that connection.
 
-Vì vậy, kết nối TCP thành công chưa chắc RSocket `SETUP` thành công; HTTP `101` cũng chưa chứng minh RSocket `SETUP` đã được server chấp nhận.
+Therefore, a successful TCP connection does not guarantee RSocket `SETUP` succeeds; an HTTP `101` does not prove RSocket `SETUP` has been accepted by the server either.
 
-## 2. Xác định chính xác endpoint của server
+## 2. Identify the Exact Server Endpoint
 
-Trước khi kiểm tra mạng, hãy lấy bốn thông tin từ cấu hình triển khai:
+Before testing the network, gather four pieces of information from the deployment configuration:
 
-- Hostname hoặc IP mà client cần truy cập.
-- Port thực sự đang listen sau khi triển khai, bao gồm port mapping hoặc Kubernetes Service.
-- Transport là TCP hay WebSocket.
-- Nếu là WebSocket: scheme (`ws`/`wss`) và path.
+- The hostname or IP address the client needs to reach.
+- The actual listening port after deployment, including port mappings or Kubernetes Services.
+- Whether the transport is TCP or WebSocket.
+- If WebSocket: the scheme (`ws`/`wss`) and path.
 
-Hai kiểu cấu hình Spring Boot thường gặp có endpoint khác nhau.
+Two common Spring Boot configuration styles have different endpoints.
 
-### Server RSocket TCP độc lập
+### Standalone RSocket TCP Server
 
-Với server độc lập, RSocket lắng nghe trên cổng riêng:
+With a standalone server, RSocket listens on its own port:
 
 ```yaml
 spring:
@@ -56,18 +56,18 @@ spring:
       port: 7000
 ```
 
-Client phải kết nối tới cổng `7000`:
+The client must connect to port `7000`:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
     .tcp("rsocket.internal.example", 7000);
 ```
 
-`server.port` của Spring Boot Web không quyết định cổng TCP RSocket độc lập này. Nếu ứng dụng cũng cung cấp REST API, cổng HTTP và cổng RSocket có thể khác nhau.
+Spring Boot Web's `server.port` does not determine this standalone RSocket TCP port. If the application also serves a REST API, the HTTP port and RSocket port may differ.
 
-### RSocket WebSocket được gắn vào WebFlux server
+### RSocket WebSocket Mounted on a WebFlux Server
 
-Với ứng dụng WebFlux dùng Reactor Netty, Spring Boot có thể gắn RSocket vào HTTP server hiện có:
+In a WebFlux application using Reactor Netty, Spring Boot can mount RSocket onto the existing HTTP server:
 
 ```yaml
 server:
@@ -80,7 +80,7 @@ spring:
       mapping-path: /rsocket
 ```
 
-Client kết nối tới WebSocket endpoint trên cổng web server:
+The client connects to the WebSocket endpoint on the web server port:
 
 ```java
 URI endpoint = URI.create("http://api.example.com:8080/rsocket");
@@ -89,57 +89,57 @@ RSocketRequester requester = RSocketRequester.builder()
     .websocket(endpoint);
 ```
 
-Ở cấu hình này, `server.port` là cổng HTTP/WebSocket. `spring.rsocket.server.mapping-path` là path dành cho WebSocket handshake; nó không phải route của từng request RSocket. Cách gắn vào web server được Spring Boot hỗ trợ cho WebFlux với Reactor Netty.
+In this configuration, `server.port` is the HTTP/WebSocket port. `spring.rsocket.server.mapping-path` is the path for the WebSocket handshake; it is not the route of individual RSocket requests. Mounting onto the web server is supported by Spring Boot for WebFlux with Reactor Netty.
 
-Trong ví dụ Java, `RSocketRequester.Builder.websocket(URI)` dùng URI HTTP/HTTPS như cách Spring Framework minh họa (`http://` cho kết nối không TLS, `https://` cho TLS). Ở URL WebSocket hiển thị cho browser hoặc công cụ WebSocket thông thường, hai trường hợp tương ứng thường được viết là `ws://` và `wss://`.
+In the Java example, `RSocketRequester.Builder.websocket(URI)` uses an HTTP/HTTPS URI as shown in Spring Framework documentation (`http://` for non-TLS connections, `https://` for TLS). In WebSocket URLs shown to browsers or general WebSocket tools, the two corresponding cases are typically written as `ws://` and `wss://`.
 
-### Server WebSocket độc lập
+### Standalone WebSocket Server
 
-Spring Boot cũng hỗ trợ khởi chạy RSocket WebSocket server độc lập. Khi đó, hãy xác định rõ port của RSocket server và endpoint WebSocket mà server thực sự expose; không suy ra port từ `server.port` của HTTP server khác. Kiểm tra cấu hình transport và mapping path theo phiên bản Spring Boot đang dùng.
+Spring Boot also supports starting a standalone RSocket WebSocket server. In that case, clearly identify the RSocket server's port and the WebSocket endpoint the server actually exposes; do not infer the port from another HTTP server's `server.port`. Verify the transport and mapping path configuration according to the Spring Boot version in use.
 
-## 3. Lập bảng endpoint trước khi chạy kiểm tra
+## 3. Build an Endpoint Table Before Running Checks
 
-| Kiểu triển khai | Endpoint client | Cấu hình server cần đối chiếu |
+| Deployment type | Client endpoint | Server configuration to verify |
 |---|---|---|
 | RSocket TCP | `host:7000` | `spring.rsocket.server.transport=tcp`, `spring.rsocket.server.port=7000` |
-| RSocket TCP có TLS | `host:7001` hoặc port TLS đã chọn | TCP transport phải bật TLS; client cũng phải dùng TLS và trust đúng CA |
-| WebSocket trên WebFlux | `ws://host:8080/rsocket` | `server.port=8080`, `transport=websocket`, `mapping-path=/rsocket` |
-| WebSocket bảo vệ bằng TLS | `wss://host:8443/rsocket` | HTTPS web server có TLS, WebSocket mapping path khớp |
-| Sau reverse proxy/ingress | Host và port công khai cùng path sau rewrite | Proxy chuyển đúng upstream port và giữ WebSocket Upgrade headers |
+| RSocket TCP with TLS | `host:7001` or chosen TLS port | TCP transport must enable TLS; client must also use TLS and trust the right CA |
+| WebSocket on WebFlux | `ws://host:8080/rsocket` | `server.port=8080`, `transport=websocket`, `mapping-path=/rsocket` |
+| TLS-protected WebSocket | `wss://host:8443/rsocket` | HTTPS web server with TLS, matching WebSocket mapping path |
+| Behind reverse proxy/ingress | Public host and port with path after rewrite | Proxy forwards to the right upstream port and preserves WebSocket Upgrade headers |
 
-Hãy ghi cả endpoint nội bộ và endpoint công khai. Ví dụ ứng dụng có thể listen ở `0.0.0.0:8080/rsocket`, nhưng client bên ngoài truy cập `wss://realtime.example.com/socket` vì ingress rewrite `/socket` thành `/rsocket`.
+Record both the internal and public endpoints. For example, the application might listen on `0.0.0.0:8080/rsocket`, while external clients access `wss://realtime.example.com/socket` because ingress rewrites `/socket` to `/rsocket`.
 
-## 4. Kiểm tra DNS và hostname
+## 4. Check DNS and Hostname
 
-Nếu hostname không phân giải hoặc phân giải sai IP, mọi bước kiểm tra port/TLS tiếp theo đều có thể gây hiểu nhầm.
+If the hostname fails to resolve or resolves to the wrong IP, every subsequent port/TLS check can be misleading.
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Resolve-DnsName rsocket.internal.example
 nslookup rsocket.internal.example
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 dig +short rsocket.internal.example
 getent hosts rsocket.internal.example
 ```
 
-Kiểm tra:
+Verify:
 
-- DNS record có trỏ tới IP hoặc load balancer đúng môi trường không?
-- Client có dùng nhầm hostname staging/production không?
-- DNS cache hoặc `/etc/hosts` có giữ địa chỉ cũ không?
-- Trong Kubernetes, service name có đúng namespace và cluster domain không?
-- Client chạy trong container có dùng DNS resolver khác máy phát triển không?
+- Does the DNS record point to the IP or load balancer of the right environment?
+- Is the client mistakenly using a staging/production hostname?
+- Does DNS cache or `/etc/hosts` hold an old address?
+- In Kubernetes, does the service name match the right namespace and cluster domain?
+- Does a client running in a container use a different DNS resolver than the development machine?
 
-Nếu kết nối bằng IP hoạt động nhưng bằng hostname thất bại, kiểm tra DNS và cả chứng chỉ: TLS certificate thường xác minh hostname trong SAN, không chỉ địa chỉ IP đã phân giải.
+If connecting by IP works while connecting by hostname fails, check both DNS and the certificate: TLS certificates usually verify the hostname in the SAN, not just the resolved IP address.
 
-## 5. Kiểm tra cổng TCP và firewall
+## 5. Check TCP Port and Firewall
 
-### Từ máy client
+### From the Client Machine
 
 Windows PowerShell:
 
@@ -147,15 +147,15 @@ Windows PowerShell:
 Test-NetConnection rsocket.internal.example -Port 7000 -InformationLevel Detailed
 ```
 
-Linux/macOS nếu có netcat:
+Linux/macOS if netcat is available:
 
 ```bash
 nc -vz rsocket.internal.example 7000
 ```
 
-Kết quả `TcpTestSucceeded: True` hoặc `succeeded` chỉ chứng minh TCP handshake tới được endpoint. Nó chưa kiểm tra RSocket `SETUP`, WebSocket path hoặc certificate chain ở tầng ứng dụng.
+A result of `TcpTestSucceeded: True` or `succeeded` only proves the TCP handshake reached the endpoint. It does not check RSocket `SETUP`, the WebSocket path, or the certificate chain at the application layer.
 
-### Trên máy server
+### On the Server Machine
 
 Linux:
 
@@ -171,50 +171,50 @@ Get-NetTCPConnection -State Listen |
   Format-Table LocalAddress, LocalPort, OwningProcess
 ```
 
-Xác minh server đang listen đúng port và đúng interface. Nếu server chỉ bind `127.0.0.1`, client từ máy khác hoặc container khác sẽ không truy cập được. Trong môi trường container, cần kiểm tra cả port publish và service `targetPort`.
+Verify that the server is listening on the right port and interface. If the server only binds to `127.0.0.1`, clients from other machines or containers will not be able to reach it. In container environments, check both published ports and the service `targetPort`.
 
-### Phân biệt các lỗi network
+### Distinguishing Network Errors
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra tiếp |
+| Symptom | Common possibilities | Next check |
 |---|---|---|
-| `Connection refused` | Không có process listen, sai port, service chưa ready hoặc proxy từ chối | `ss`/`Get-NetTCPConnection`, service port, container mapping |
-| `Connection timed out` | Firewall drop, route mạng, security group, NetworkPolicy hoặc endpoint không phản hồi | DNS, route, firewall, ingress, network policy |
-| `UnknownHostException` | DNS/hostname sai hoặc resolver lỗi | `Resolve-DnsName`, `dig`, service discovery |
-| `No route to host` | Không có đường mạng hoặc firewall trả lỗi unreachable | Route table, subnet, VPN, NetworkPolicy |
-| Kết nối rồi bị reset | Sai protocol/port, proxy đóng socket, server restart hoặc TLS/SETUP bị từ chối | Log server, transport, TLS và RSocket setup |
+| `Connection refused` | No listening process, wrong port, service not ready, or proxy rejected | `ss`/`Get-NetTCPConnection`, service port, container mapping |
+| `Connection timed out` | Firewall drop, network route, security group, NetworkPolicy, or unresponsive endpoint | DNS, route, firewall, ingress, network policy |
+| `UnknownHostException` | Wrong DNS/hostname or resolver failure | `Resolve-DnsName`, `dig`, service discovery |
+| `No route to host` | No network path or firewall returning unreachable | Route table, subnet, VPN, NetworkPolicy |
+| Connected then reset | Wrong protocol/port, proxy closing socket, server restart, or TLS/SETUP rejected | Server logs, transport, TLS, and RSocket setup |
 
-## 6. Phân biệt TCP và WebSocket bị chọn nhầm
+## 6. Distinguish Mismatched TCP and WebSocket
 
-TCP và WebSocket không thể thay thế trực tiếp cho nhau chỉ bằng cách đổi port.
+TCP and WebSocket are not directly interchangeable simply by changing the port.
 
-| Client | Server | Kết quả thường thấy |
+| Client | Server | Typical outcome |
 |---|---|---|
-| TCP RSocket | TCP RSocket | Có thể tiếp tục tới RSocket `SETUP` |
-| WebSocket RSocket | WebSocket endpoint | Có HTTP Upgrade rồi RSocket `SETUP` |
-| TCP RSocket | HTTP/WebSocket port | TCP có thể mở nhưng byte RSocket bị HTTP server/proxy hiểu sai hoặc bị đóng |
-| WebSocket RSocket | TCP RSocket port | HTTP handshake thất bại hoặc nhận dữ liệu không phải HTTP response |
-| TLS client | Plain TCP endpoint | TLS handshake thất bại, có thể báo `wrong version number` hoặc lỗi record |
-| Plain client | TLS endpoint | Server thường đóng kết nối hoặc báo lỗi handshake |
+| TCP RSocket | TCP RSocket | Can proceed to RSocket `SETUP` |
+| WebSocket RSocket | WebSocket endpoint | HTTP Upgrade followed by RSocket `SETUP` |
+| TCP RSocket | HTTP/WebSocket port | TCP may open, but RSocket bytes are misinterpreted or closed by the HTTP server/proxy |
+| WebSocket RSocket | TCP RSocket port | HTTP handshake fails or receives non-HTTP response data |
+| TLS client | Plain TCP endpoint | TLS handshake fails, possibly reporting `wrong version number` or record error |
+| Plain client | TLS endpoint | Server usually closes the connection or reports a handshake error |
 
-Không kết luận transport đúng chỉ từ việc `Test-NetConnection` thành công. Đối chiếu `transport` phía server với phương thức client:
+Do not conclude the transport is correct just because `Test-NetConnection` succeeds. Match the server's `transport` with the client method:
 
 ```java
-// Server TCP: client dùng TCP
+// TCP server: client uses TCP
 RSocketRequester tcpRequester = RSocketRequester.builder()
     .tcp("rsocket.internal.example", 7000);
 
-// Server WebSocket: client dùng WebSocket URI
+// WebSocket server: client uses WebSocket URI
 RSocketRequester wsRequester = RSocketRequester.builder()
     .websocket(URI.create("https://api.example.com:8080/rsocket"));
 ```
 
-Đừng gọi `.tcp(...)` vào cổng HTTP chỉ vì cổng đó đang mở. Tương tự, không gọi `.websocket(...)` vào cổng RSocket TCP.
+Do not call `.tcp(...)` against an HTTP port just because that port is open. Likewise, do not call `.websocket(...)` against an RSocket TCP port.
 
-## 7. Chẩn đoán sai đường dẫn WebSocket
+## 7. Diagnose Wrong WebSocket Path
 
-Path của WebSocket endpoint là một phần của HTTP handshake. Với Spring Boot WebFlux, path được khai báo bởi `spring.rsocket.server.mapping-path`.
+The WebSocket endpoint path is part of the HTTP handshake. With Spring Boot WebFlux, the path is declared by `spring.rsocket.server.mapping-path`.
 
-Ví dụ server:
+Server example:
 
 ```yaml
 spring:
@@ -224,25 +224,25 @@ spring:
       mapping-path: /rsocket
 ```
 
-Client phải dùng path đó sau khi tính các rewrite của ingress/proxy:
+The client must use that path after accounting for ingress/proxy rewrites:
 
 ```java
 URI endpoint = URI.create("https://realtime.example.com/rsocket");
 RSocketRequester requester = RSocketRequester.builder().websocket(endpoint);
 ```
 
-Các trường hợp sai phổ biến:
+Common mistakes:
 
-- Client gọi `/` trong khi server đăng ký `/rsocket`.
-- Client gọi `/rsocket/` nhưng proxy hoặc server chỉ map `/rsocket` và không normalize dấu `/` cuối.
-- Ingress strip prefix nhưng upstream lại mong path đầy đủ, hoặc rewrite hai lần.
-- Proxy chuyển tới HTTP API port thay vì port WebSocket/RSocket.
-- Client gọi endpoint REST như `/api/rsocket` trong khi mapping path là `/rsocket`.
-- Proxy không chuyển tiếp `Upgrade` và `Connection` headers.
+- Client calls `/` while the server registers `/rsocket`.
+- Client calls `/rsocket/`, but the proxy or server only maps `/rsocket` and does not normalize trailing `/`.
+- Ingress strips a prefix while upstream expects the full path, or rewrites twice.
+- Proxy routes to the HTTP API port instead of the WebSocket/RSocket port.
+- Client calls a REST endpoint such as `/api/rsocket` while the mapping path is `/rsocket`.
+- Proxy does not forward `Upgrade` and `Connection` headers.
 
-### Kiểm tra WebSocket Upgrade
+### Check WebSocket Upgrade
 
-Có thể kiểm tra HTTP handshake bằng `curl`:
+You can test the HTTP handshake using `curl`:
 
 ```bash
 curl -i --http1.1 --max-time 5 \
@@ -254,50 +254,50 @@ curl -i --http1.1 --max-time 5 \
   https://realtime.example.com/rsocket
 ```
 
-Nếu endpoint cho phép origin đó và path đúng, handshake WebSocket thường trả `101 Switching Protocols`. Kết quả khác cần được diễn giải theo status:
+If the endpoint allows that origin and the path is right, the WebSocket handshake typically returns `101 Switching Protocols`. Other outcomes should be interpreted by status:
 
-| HTTP status | Khả năng cần kiểm tra |
+| HTTP status | Possibilities to check |
 |---|---|
-| `101` | Upgrade đã thành công; tiếp tục kiểm tra RSocket `SETUP` bằng RSocket client |
-| `301`/`302` | Redirect, canonical host hoặc HTTP-to-HTTPS; WebSocket client có thể không theo redirect như HTTP browser |
-| `400` | Handshake header sai, proxy không hỗ trợ upgrade hoặc request không đúng định dạng |
-| `401`/`403` | Xác thực, quyền hoặc origin policy từ chối handshake |
-| `404` | Sai path, mapping path hoặc rewrite của proxy |
-| `426` | Server/proxy yêu cầu protocol upgrade nhưng request không được xử lý đúng |
-| `502`/`503`/`504` | Gateway không kết nối được upstream, upstream chưa sẵn sàng hoặc timeout |
+| `101` | Upgrade succeeded; proceed to test RSocket `SETUP` with an RSocket client |
+| `301`/`302` | Redirect, canonical host, or HTTP-to-HTTPS; WebSocket clients may not follow redirects like HTTP browsers |
+| `400` | Invalid handshake headers, proxy does not support upgrade, or malformed request |
+| `401`/`403` | Authentication, authorization, or origin policy rejected the handshake |
+| `404` | Wrong path, mapping path, or proxy rewrite |
+| `426` | Server/proxy requires protocol upgrade, but the request was not handled properly |
+| `502`/`503`/`504` | Gateway cannot reach upstream, upstream is not ready, or timeout |
 
-`curl` kiểm tra HTTP upgrade, không gửi RSocket `SETUP` frame. Một WebSocket handshake trả `101` nhưng RSocket client vẫn lỗi có thể là lỗi sau handshake: server không nhận được frame đúng, SETUP bị từ chối hoặc cấu hình RSocket không tương thích.
+`curl` tests the HTTP upgrade; it does not send an RSocket `SETUP` frame. A WebSocket handshake returning `101` while the RSocket client still fails can be a post-handshake issue: the server did not receive valid frames, SETUP was rejected, or RSocket configuration is incompatible.
 
-## 8. Kiểm tra proxy, ingress và load balancer
+## 8. Check Proxies, Ingress, and Load Balancers
 
-Nếu kết nối trực tiếp tới server thành công nhưng endpoint công khai thất bại, tập trung vào proxy/ingress:
+If direct connections to the server succeed while the public endpoint fails, focus on the proxy/ingress:
 
-- Upstream host và port có trỏ đúng service không?
-- HTTP version có hỗ trợ WebSocket Upgrade không?
-- `Upgrade: websocket` và `Connection: Upgrade` có được chuyển tiếp không?
-- Path rewrite có khớp `mapping-path` không?
-- Idle timeout có ngắn hơn keepalive hoặc thời gian sống stream không?
-- Load balancer có phân phối kết nối lâu dài tới backend khỏe mạnh không?
-- Có policy chặn WebSocket hoặc giới hạn thời gian kết nối không?
-- Proxy có kết thúc TLS ở edge hay chuyển TLS tới upstream?
+- Do the upstream host and port point to the right service?
+- Does the HTTP version support WebSocket Upgrade?
+- Are `Upgrade: websocket` and `Connection: Upgrade` forwarded?
+- Does the path rewrite match `mapping-path`?
+- Is the idle timeout shorter than the keepalive or stream lifetime?
+- Does the load balancer distribute long-lived connections to healthy backends?
+- Is there a policy blocking WebSocket or limiting connection duration?
+- Does the proxy terminate TLS at the edge or forward TLS to upstream?
 
-Một số proxy kết thúc TLS tại edge rồi dùng plain HTTP/WebSocket tới upstream. Khi đó client dùng `wss://` ở phía ngoài nhưng backend có thể nhận kết nối WebSocket không TLS. Điều này hợp lệ nếu kiến trúc được cấu hình chủ ý; không yêu cầu backend phải dùng TLS chỉ vì client dùng `wss` ở edge.
+Some proxies terminate TLS at the edge and use plain HTTP/WebSocket to upstream. In that setup, clients use `wss://` externally while the backend may receive non-TLS WebSocket connections. This is valid if the architecture is intentionally configured that way; do not require the backend to use TLS just because clients use `wss` at the edge.
 
-Với TCP RSocket, HTTP ingress thông thường không thể tự động proxy như WebSocket. Cần TCP load balancer hoặc gateway hỗ trợ TCP passthrough/proxy và cấu hình đúng port/protocol.
+With TCP RSocket, standard HTTP ingress cannot automatically proxy connections like WebSocket. You need a TCP load balancer or gateway supporting TCP passthrough/proxy configured with the right port and protocol.
 
-## 9. Phân biệt TLS lỗi với RSocket lỗi
+## 9. Separate TLS Errors from RSocket Errors
 
-TLS xảy ra trước khi RSocket `SETUP` được trao đổi. Nếu TLS handshake chưa hoàn tất, server chưa thể xử lý RSocket request. Hãy xác định endpoint đang dùng TLS ở đâu:
+TLS happens before RSocket `SETUP` is exchanged. If the TLS handshake has not completed, the server cannot process RSocket requests yet. Determine where the endpoint uses TLS:
 
-- `wss://` dùng TLS cho HTTP/WebSocket handshake và dữ liệu WebSocket.
-- RSocket TCP có TLS cần TLS được bật trực tiếp trên TCP transport.
-- Với RSocket server độc lập do Spring Boot quản lý, có thể cấu hình TLS bằng `spring.rsocket.server.ssl.*`.
-- TCP thường dùng không tự có TLS chỉ vì port là `443` hoặc `7001`.
-- Reverse proxy có thể kết thúc TLS ở edge và chuyển plain traffic tới upstream theo kiến trúc mạng riêng.
+- `wss://` uses TLS for the HTTP/WebSocket handshake and WebSocket data.
+- RSocket TCP with TLS requires TLS enabled directly on the TCP transport.
+- For a standalone RSocket server managed by Spring Boot, TLS can be configured with `spring.rsocket.server.ssl.*`.
+- Plain TCP does not automatically have TLS just because the port is `443` or `7001`.
+- A reverse proxy may terminate TLS at the edge and forward plain traffic to upstream according to a separate network architecture.
 
-### TLS cho WebSocket gắn vào HTTPS WebFlux server
+### TLS for WebSocket Mounted on an HTTPS WebFlux Server
 
-Ví dụ Spring Boot web server phục vụ HTTPS và RSocket WebSocket:
+Example of a Spring Boot web server serving HTTPS and RSocket WebSocket:
 
 ```yaml
 server:
@@ -316,18 +316,18 @@ spring:
       mapping-path: /rsocket
 ```
 
-Client dùng `wss://`:
+Client uses `wss://`:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
     .websocket(URI.create("https://realtime.example.com:8443/rsocket"));
 ```
 
-`server.ssl.*` cấu hình TLS cho web server. Nó không tự bật TLS cho một RSocket TCP server độc lập đang listen ở port khác.
+`server.ssl.*` configures TLS for the web server. It does not automatically enable TLS for a standalone RSocket TCP server listening on another port.
 
-### TLS cho RSocket TCP độc lập
+### TLS for Standalone RSocket TCP
 
-Với server RSocket độc lập do Spring Boot quản lý, dùng namespace `spring.rsocket.server.ssl.*`; `server.ssl.*` thuộc web server và không thay thế cấu hình này:
+For a standalone RSocket server managed by Spring Boot, use the `spring.rsocket.server.ssl.*` namespace; `server.ssl.*` belongs to the web server and does not replace this configuration:
 
 ```yaml
 spring:
@@ -343,11 +343,11 @@ spring:
         key-alias: rsocket
 ```
 
-Nếu bật mTLS, cấu hình thêm `client-auth` và trust store theo chính sách của server. Client phải tin CA ký certificate server; khi server yêu cầu client certificate, client cũng phải trình certificate phù hợp.
+If enabling mTLS, also configure `client-auth` and a trust store according to the server's policy. The client must trust the CA that signed the server certificate; when the server requires a client certificate, the client must also present an appropriate certificate.
 
-Ở cấu hình thấp hơn hoặc khi cần tùy chỉnh Reactor Netty, TLS được bật trực tiếp trên TCP transport. Reactor Netty hỗ trợ `TcpServer.secure(...)` và `TcpClient.secure(...)`; RSocket Java dùng các transport tương ứng để bọc kết nối TCP.
+At a lower level or when customizing Reactor Netty, TLS is enabled directly on the TCP transport. Reactor Netty supports `TcpServer.secure(...)` and `TcpClient.secure(...)`; RSocket Java uses the corresponding transports to wrap TCP connections.
 
-Ví dụ kiểm tra TLS TCP từ client bằng Reactor Netty:
+Example checking TCP TLS from a client using Reactor Netty:
 
 ```java
 import io.rsocket.transport.netty.client.TcpClientTransport;
@@ -360,16 +360,16 @@ TcpClient client = TcpClient.create()
     .secure(spec -> spec.sslContext(TcpSslContextSpec.forClient()));
 ```
 
-`forClient()` dùng trust mặc định của TLS provider/JVM. Nếu server dùng CA nội bộ, hãy cấu hình trust store hoặc `SslContext` tin CA đó; không tắt certificate/hostname verification để bỏ qua lỗi.
+`forClient()` uses the default trust of the TLS provider/JVM. If the server uses an internal CA, configure a trust store or `SslContext` that trusts that CA; do not disable certificate or hostname verification to bypass errors.
 
-Đưa TCP client đã bật TLS vào RSocket requester:
+Pass the TLS-enabled TCP client to the RSocket requester:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
     .transport(TcpClientTransport.create(client));
 ```
 
-Phía server cũng phải bật TLS trên TCP transport. Ví dụ với Reactor Netty và RSocket Java:
+The server side must also enable TLS on the TCP transport. Example with Reactor Netty and RSocket Java:
 
 ```java
 import io.rsocket.core.RSocketServer;
@@ -389,22 +389,22 @@ RSocketServer.create(acceptor)
     .block();
 ```
 
-Các biến `certificateFile`, `privateKeyFile` và `acceptor` là cấu hình/đối tượng do ứng dụng cung cấp. Hai peer phải thống nhất CA, hostname/SNI và chính sách mTLS nếu bật xác thực hai chiều.
+`certificateFile`, `privateKeyFile`, and `acceptor` are application-provided configuration/objects. Both peers must agree on the CA, hostname/SNI, and mTLS policy if mutual authentication is enabled.
 
-## 10. Kiểm tra certificate chain, SAN và thời hạn
+## 10. Check Certificate Chain, SAN, and Expiration
 
-Các lỗi certificate thường gặp:
+Common certificate errors:
 
-- Certificate đã hết hạn hoặc chưa tới `Not Before`.
-- Certificate không chứa hostname client đang gọi trong Subject Alternative Name (SAN).
-- Server không gửi intermediate certificate cần thiết.
-- Client không tin CA nội bộ đã ký certificate.
-- SNI gửi hostname khác nên server trả certificate của virtual host khác.
-- Certificate/key trên server không khớp.
-- TLS version hoặc cipher suite không giao nhau.
-- mTLS yêu cầu client certificate nhưng client không gửi hoặc certificate không được server tin.
+- The certificate is expired or not yet valid (`Not Before`).
+- The certificate does not contain the hostname the client is calling in its Subject Alternative Name (SAN).
+- The server does not send the required intermediate certificates.
+- The client does not trust the internal CA that signed the certificate.
+- SNI sends a different hostname, causing the server to return a certificate for another virtual host.
+- The certificate and private key on the server do not match.
+- TLS versions or cipher suites do not intersect.
+- mTLS requires a client certificate, but the client does not send one or the server does not trust it.
 
-### Kiểm tra certificate từ xa
+### Inspect Remote Certificates
 
 ```bash
 openssl s_client \
@@ -415,73 +415,73 @@ openssl s_client \
   -showcerts
 ```
 
-Nếu dùng CA nội bộ, thêm `-CAfile /path/to/internal-ca.pem`. Với HTTPS/WebSocket, thay port bằng cổng HTTPS thực tế. Đọc phần `Verify return code` và kiểm tra server có gửi đầy đủ intermediate certificate không.
+If using an internal CA, add `-CAfile /path/to/internal-ca.pem`. For HTTPS/WebSocket, replace the port with the actual HTTPS port. Read `Verify return code` and verify whether the server sends the complete intermediate certificate chain.
 
-Nếu đã tải certificate ra file:
+If you have saved the certificate to a file:
 
 ```bash
 openssl x509 -in server.crt -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Hostname trong URL phải khớp SAN. Nếu client gọi IP, certificate cần có IP SAN tương ứng; SAN DNS không tự khớp với IP.
+The hostname in the URL must match the SAN. If the client calls an IP address, the certificate needs a matching IP SAN; a DNS SAN does not automatically match an IP address.
 
-### Kiểm tra truststore Java
+### Check the Java Truststore
 
 ```bash
 keytool -list -v -keystore client-truststore.p12 -storetype PKCS12
 ```
 
-Xác nhận CA hoặc certificate cần thiết có trong truststore mà ứng dụng thực sự dùng. Đừng nhầm truststore với keystore: truststore chứa CA/certificate được tin cậy; keystore của server thường chứa private key và certificate chain của server.
+Confirm that the required CA or certificate is present in the truststore the application actually uses. Do not confuse the truststore with the keystore: the truststore holds trusted CAs/certificates; the server's keystore typically holds the server's private key and certificate chain.
 
-## 11. SNI, hostname verification và mTLS
+## 11. SNI, Hostname Verification, and mTLS
 
-TLS client thường gửi Server Name Indication (SNI) để server chọn certificate đúng hostname. Nếu kết nối bằng IP hoặc qua proxy mà SNI không đúng, server có thể trả certificate không khớp hostname.
+TLS clients typically send Server Name Indication (SNI) so the server selects the certificate matching the hostname. If connecting by IP or through a proxy without the right SNI, the server may return a certificate that does not match the hostname.
 
-Không tắt hostname verification để “sửa nhanh” lỗi certificate. Hãy dùng hostname nằm trong SAN, cấu hình SNI đúng và cấp certificate hợp lệ.
+Do not disable hostname verification as a "quick fix" for certificate errors. Use a hostname included in the SAN, configure SNI properly, and issue a valid certificate.
 
-Với mutual TLS (mTLS), cần xác minh cả hai chiều:
+With mutual TLS (mTLS), verify both directions:
 
-- Client tin CA ký certificate của server.
-- Server tin CA ký certificate của client.
-- Client gửi certificate phù hợp khi server yêu cầu.
-- Certificate client có EKU/key usage phù hợp và còn hạn.
-- Proxy có kết thúc TLS hay passthrough; mTLS đang được xác thực ở edge hay backend?
+- The client trusts the CA that signed the server's certificate.
+- The server trusts the CA that signed the client's certificate.
+- The client sends an appropriate certificate when requested by the server.
+- The client certificate has valid EKU/key usage and has not expired.
+- Does the proxy terminate TLS or pass it through; is mTLS authenticated at the edge or the backend?
 
-Nếu chỉ một môi trường lỗi, so sánh truststore, keystore, certificate chain, SNI, hostname và secret mount giữa các môi trường. Đảm bảo pod/process đã nạp certificate mới sau khi rotate.
+If only one environment fails, compare truststores, keystores, certificate chains, SNI, hostnames, and secret mounts across environments. Ensure pods/processes have loaded the new certificate after rotation.
 
-## 12. Bật log TLS có kiểm soát
+## 12. Enable Controlled TLS Logging
 
-Khi cần điều tra TLS bằng JSSE/JDK provider, có thể bật debug trong môi trường test:
+When investigating TLS with the JSSE/JDK provider, you can enable debug logging in a test environment:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake,trustmanager -jar app.jar
 ```
 
-Log có thể rất lớn và chứa thông tin handshake. Tắt sau khi điều tra. Nếu Reactor Netty đang dùng Netty OpenSSL provider, JSSE debug có thể không hiển thị toàn bộ handshake; dùng log của Reactor Netty/Netty và kiểm tra provider thực tế.
+Logs can become very large and contain handshake details. Disable it after investigating. If Reactor Netty uses the Netty OpenSSL provider, JSSE debug may not show the full handshake; use Reactor Netty/Netty logs and check the actual provider in use.
 
-Không bật chế độ trust-all hoặc tắt xác minh hostname trong production. Những cấu hình đó che lỗi chứng chỉ và làm mất bảo vệ xác thực server.
+Do not enable trust-all mode or disable hostname verification in production. Those settings mask certificate errors and remove server authentication protection.
 
-## 13. Kiểm tra RSocket SETUP sau khi transport đã mở
+## 13. Check RSocket SETUP After the Transport Opens
 
-Khi TCP đã kết nối hoặc WebSocket trả `101`, client vẫn phải gửi frame `SETUP`. Server có thể từ chối setup do:
+Once TCP connects or WebSocket returns `101`, the client still has to send the `SETUP` frame. The server may reject setup due to:
 
-- Data MIME type hoặc metadata MIME type không được hỗ trợ.
-- Authentication/connection-level metadata không hợp lệ.
-- Protocol version hoặc extension không tương thích.
-- Server đang đóng hoặc chưa sẵn sàng nhận setup.
-- Client gửi RSocket frame tới endpoint chỉ hỗ trợ HTTP/WebSocket nhưng chưa thiết lập RSocket đúng cách.
+- Unsupported data MIME type or metadata MIME type.
+- Invalid authentication/connection-level metadata.
+- Incompatible protocol version or extensions.
+- Server shutting down or not ready to accept setup.
+- Client sending RSocket frames to an endpoint that only supports HTTP/WebSocket without establishing RSocket properly.
 
-Phân biệt lỗi setup với lỗi route:
+Distinguish setup errors from route errors:
 
-- `SETUP` thất bại: chưa có phiên RSocket sẵn sàng; mọi request tiếp theo không thể chạy bình thường.
-- Route không tồn tại: kết nối và setup có thể đã thành công, nhưng một request cụ thể không tìm được handler.
-- Payload decode lỗi: phiên vẫn có thể hoạt động, nhưng request lỗi do MIME type/codec/schema.
+- `SETUP` fails: no RSocket session is ready; no subsequent requests can run normally.
+- Route does not exist: connection and setup may have succeeded, but a specific request cannot find a handler.
+- Payload decode fails: the session may still work, but the request fails due to MIME type/codec/schema.
 
-Không đổi `@MessageMapping` hoặc route khi TCP/HTTP handshake chưa thành công. Route RSocket nằm trong metadata của từng request, không phải port hoặc WebSocket path.
+Do not change `@MessageMapping` or routes when the TCP/HTTP handshake has not succeeded yet. An RSocket route resides in per-request metadata, not in the port or WebSocket path.
 
-## 14. Thử kết nối bằng RSocketRequester
+## 14. Test Connectivity with RSocketRequester
 
-Tạo một probe request đơn giản để xác minh toàn bộ đường đi sau khi transport đã được chọn:
+Create a simple probe request to verify the full path once the transport is chosen:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -494,7 +494,7 @@ Mono<HealthReply> probe = requester
     .timeout(Duration.ofSeconds(3));
 ```
 
-Server cần có handler tương ứng:
+The server needs a corresponding handler:
 
 ```java
 @Controller
@@ -507,118 +507,118 @@ class HealthController {
 }
 ```
 
-Probe phải dùng đúng transport/endpoint đang điều tra. Một probe TCP không kiểm tra được WebSocket ingress; một probe nội bộ không kiểm tra được certificate hoặc rewrite ở public endpoint.
+The probe must use the exact transport/endpoint under investigation. A TCP probe cannot test WebSocket ingress; an internal probe cannot verify certificates or rewrites on a public endpoint.
 
-Nếu `.tcp(...)` hoặc `.websocket(...)` chỉ tạo requester mà chưa phát request, connection có thể được thiết lập lazy ở lần tương tác đầu tiên. Hãy subscribe/await probe và đọc lỗi terminal; đừng chỉ kiểm tra rằng object requester đã được tạo.
+If `.tcp(...)` or `.websocket(...)` only creates a requester without sending a request, the connection may be established lazily on the first interaction. Subscribe/await the probe and inspect the terminal error; do not just check that the requester object was created.
 
-## 15. Ma trận triệu chứng và nguyên nhân
+## 15. Symptom and Cause Matrix
 
-| Triệu chứng/log | Lớp lỗi có khả năng | Cách kiểm tra ưu tiên |
+| Symptom/log | Likely error layer | Priority check |
 |---|---|---|
-| `UnknownHostException` | DNS | Resolve hostname từ đúng runtime/container |
-| `Connection refused` | Port/listener/service | Kiểm tra port, bind address, service targetPort |
-| `ConnectTimeoutException` | Firewall/route/network | Test TCP từ đúng subnet, kiểm tra NetworkPolicy/security group |
-| `Connection reset by peer` | Sai protocol, proxy hoặc server đóng | Xác nhận TCP vs WebSocket, port và server logs |
-| HTTP `404` khi mở WebSocket | Path/rewrite | So sánh URL path với `mapping-path` và ingress rewrite |
-| HTTP `401`/`403` | Auth/origin policy | Kiểm tra cookie/token, handshake filter và Origin allowlist |
-| HTTP `502`/`504` | Proxy/upstream | Kiểm tra upstream service, health, timeout và port |
-| `WebSocketHandshakeException` | HTTP Upgrade/path/proxy | Xem HTTP status và response headers |
-| `NotSslRecordException` hoặc `wrong version number` | TLS/plaintext mismatch | Kiểm tra scheme và TLS listener của port |
-| `SSLHandshakeException: PKIX path building failed` | Trust chain | Kiểm tra CA/intermediate và truststore |
-| `No subject alternative DNS name matching ...` | SAN/hostname mismatch | Dùng hostname hợp lệ hoặc cấp lại certificate có SAN đúng |
-| `certificate_expired` | Certificate hết hạn | Kiểm tra dates, secret rotation và clock |
-| `bad_certificate`/`certificate_required` | mTLS | Kiểm tra client certificate và trust phía server |
-| RSocket setup rejected | SETUP/MIME/auth/protocol | Kiểm tra server log và setup metadata/config |
-| Connect được nhưng request báo route không tồn tại | Route/handler | Kiểm tra `@MessageMapping` và route metadata sau khi setup thành công |
+| `UnknownHostException` | DNS | Resolve hostname from the actual runtime/container |
+| `Connection refused` | Port/listener/service | Check port, bind address, service targetPort |
+| `ConnectTimeoutException` | Firewall/route/network | Test TCP from the right subnet, check NetworkPolicy/security group |
+| `Connection reset by peer` | Wrong protocol, proxy, or server closing | Verify TCP vs WebSocket, port, and server logs |
+| HTTP `404` when opening WebSocket | Path/rewrite | Compare URL path with `mapping-path` and ingress rewrite |
+| HTTP `401`/`403` | Auth/origin policy | Check cookie/token, handshake filter, and Origin allowlist |
+| HTTP `502`/`504` | Proxy/upstream | Check upstream service, health, timeout, and port |
+| `WebSocketHandshakeException` | HTTP Upgrade/path/proxy | Inspect HTTP status and response headers |
+| `NotSslRecordException` or `wrong version number` | TLS/plaintext mismatch | Check scheme and TLS listener on the port |
+| `SSLHandshakeException: PKIX path building failed` | Trust chain | Check CA/intermediate and truststore |
+| `No subject alternative DNS name matching ...` | SAN/hostname mismatch | Use valid hostname or reissue certificate with proper SAN |
+| `certificate_expired` | Expired certificate | Check dates, secret rotation, and clock |
+| `bad_certificate`/`certificate_required` | mTLS | Check client certificate and server trust |
+| RSocket setup rejected | SETUP/MIME/auth/protocol | Check server logs and setup metadata/config |
+| Connected, but request reports route not found | Route/handler | Check `@MessageMapping` and route metadata after setup succeeds |
 
-Tên exception có thể khác theo phiên bản Reactor Netty, Netty, JDK hoặc proxy. Hãy đọc nguyên nhân gốc (`Caused by`) và HTTP status/TLS alert thay vì chỉ dựa vào exception ngoài cùng.
+Exception names may vary across Reactor Netty, Netty, JDK, or proxy versions. Read the root cause (`Caused by`) and HTTP status/TLS alert instead of relying solely on the outer exception.
 
-## 16. Cây quyết định chẩn đoán
+## 16. Diagnostic Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Client không kết nối được] --> B{DNS phân giải đúng?}
-    B -->|Không| C[Sửa hostname / DNS / service discovery]
-    B -->|Có| D{TCP port mở?}
-    D -->|Không| E[Kiểm tra listener, firewall, route, port mapping]
-    D -->|Có| F{Transport có khớp?}
-    F -->|Không| G[Chọn TCP hoặc WebSocket đúng endpoint]
-    F -->|Có| H{WebSocket?}
-    H -->|Có| I{HTTP Upgrade trả 101?}
-    I -->|Không| J[Kiểm tra path, proxy, Origin, Upgrade headers]
-    I -->|Có| K[Tạo RSocket SETUP]
-    H -->|Không: TCP| L{TLS được yêu cầu?}
-    L -->|Có| M{TLS handshake thành công?}
-    L -->|Không| K
-    M -->|Không| N[Kiểm tra scheme, CA, SAN, expiry, SNI, mTLS]
-    M -->|Có| K
-    K --> O{SETUP được chấp nhận?}
-    O -->|Không| P[Kiểm tra MIME type, auth metadata, protocol và server log]
-    O -->|Có| Q{Request route chạy được?}
-    Q -->|Không| R[Kiểm tra route, handler và codec]
-    Q -->|Có| S[Kết nối hoạt động]
+    A[Client cannot connect] --> B{DNS resolves correctly?}
+    B -->|No| C[Fix hostname / DNS / service discovery]
+    B -->|Yes| D{TCP port open?}
+    D -->|No| E[Check listener, firewall, route, port mapping]
+    D -->|Yes| F{Transport matches?}
+    F -->|No| G[Choose TCP or WebSocket matching endpoint]
+    F -->|Yes| H{WebSocket?}
+    H -->|Yes| I{HTTP Upgrade returns 101?}
+    I -->|No| J[Check path, proxy, Origin, Upgrade headers]
+    I -->|Yes| K[Perform RSocket SETUP]
+    H -->|No: TCP| L{TLS required?}
+    L -->|Yes| M{TLS handshake succeeds?}
+    L -->|No| K
+    M -->|No| N[Check scheme, CA, SAN, expiry, SNI, mTLS]
+    M -->|Yes| K
+    K --> O{SETUP accepted?}
+    O -->|No| P[Check MIME type, auth metadata, protocol, and server logs]
+    O -->|Yes| Q{Request route runs?}
+    Q -->|No| R[Check route, handler, and codec]
+    Q -->|Yes| S[Connection works]
 ```
 
-## 17. Quy trình điều tra từ hai phía
+## 17. Two-Sided Investigation Process
 
-Để tránh sửa sai phía, thu thập bằng chứng từ client và server cùng thời điểm:
+To avoid fixing the wrong side, collect evidence from both the client and server at the same time:
 
-**Phía client**
+**Client side**
 
-- Endpoint thực tế sau khi resolve config/environment variable.
-- Transport, scheme, host, port và WebSocket path.
-- Thời điểm lỗi, exception gốc, HTTP status hoặc TLS alert.
-- DNS result và TCP connectivity từ đúng container/process.
-- Truststore, keystore, SNI và client certificate nếu dùng TLS/mTLS.
+- Actual endpoint after resolving configuration/environment variables.
+- Transport, scheme, host, port, and WebSocket path.
+- Failure timestamp, root exception, HTTP status, or TLS alert.
+- DNS result and TCP connectivity from the exact container/process.
+- Truststore, keystore, SNI, and client certificate if using TLS/mTLS.
 
-**Phía server**
+**Server side**
 
-- Port/interface đang listen và transport đã khởi tạo.
-- Spring Boot profile/config đang active.
-- WebFlux server có gắn RSocket WebSocket mapping không.
-- Access log/proxy log cho HTTP Upgrade và status.
-- TLS certificate đang được serve, chain và ngày hết hạn.
-- RSocket server log về `SETUP` rejection hoặc protocol error.
-- Health/readiness của pod/instance và service endpoint.
+- Listening port/interface and initialized transport.
+- Active Spring Boot profile/config.
+- Whether the WebFlux server mounts RSocket WebSocket mapping.
+- Access/proxy logs for HTTP Upgrade and status.
+- TLS certificate being served, chain, and expiration date.
+- RSocket server logs for `SETUP` rejection or protocol errors.
+- Pod/instance health/readiness and service endpoints.
 
-Đồng bộ thời gian giữa client, proxy và server để ghép log. Không gửi private key, token, password hoặc toàn bộ truststore vào ticket/log; chỉ chia sẻ fingerprint, issuer, subject, dates và lỗi đã loại bỏ bí mật.
+Synchronize clocks between client, proxy, and server to correlate logs. Do not paste private keys, tokens, passwords, or entire truststores into tickets/logs; share only fingerprints, issuer, subject, dates, and redacted errors.
 
-## 18. Các lỗi cấu hình Spring Boot thường gặp
+## 18. Common Spring Boot Configuration Mistakes
 
-| Cấu hình | Sai lầm | Kết quả |
+| Configuration | Mistake | Outcome |
 |---|---|---|
-| `spring.rsocket.server.port` | Dùng nhầm `server.port` cho TCP RSocket độc lập | Client gọi cổng HTTP thay vì cổng RSocket |
-| `server.port` | Nghĩ rằng đây là port RSocket TCP | WebSocket/HTTP mở được nhưng TCP client không vào đúng listener |
-| `transport` | Server là WebSocket nhưng client dùng `.tcp(...)` | Transport/protocol mismatch |
-| `mapping-path` | Path cấu hình khác URL client | WebSocket handshake trả 404 hoặc bị proxy từ chối |
-| `mapping-path` | Nghĩ đây là route `@MessageMapping` | Kết nối được nhưng request route không tìm thấy handler |
-| `server.ssl.*` | Nghĩ rằng nó bật TLS cho TCP RSocket độc lập | TCP endpoint vẫn plaintext hoặc cấu hình TLS sai lớp |
-| `spring.rsocket.server.ssl.*` | Cấu hình TLS RSocket nhưng client lại gọi nhầm port/transport | TLS có thể đúng nhưng kết nối vẫn thất bại do endpoint mismatch |
-| Certificate | Cấp cert cho hostname khác endpoint client gọi | Hostname verification thất bại |
-| Truststore | Import leaf certificate sai nơi hoặc không có intermediate CA | PKIX path building failed |
-| Proxy | Không forward Upgrade headers hoặc timeout quá ngắn | Handshake lỗi hoặc kết nối đóng sau một thời gian |
+| `spring.rsocket.server.port` | Confusing `server.port` with standalone RSocket TCP | Client calls the HTTP port instead of the RSocket port |
+| `server.port` | Assuming this is the RSocket TCP port | WebSocket/HTTP opens, but TCP clients hit the wrong listener |
+| `transport` | Server is WebSocket while client uses `.tcp(...)` | Transport/protocol mismatch |
+| `mapping-path` | Configured path differs from client URL | WebSocket handshake returns 404 or is rejected by proxy |
+| `mapping-path` | Thinking this is an `@MessageMapping` route | Connection works, but request route finds no handler |
+| `server.ssl.*` | Assuming it enables TLS for standalone RSocket TCP | TCP endpoint remains plaintext or TLS is configured on the wrong layer |
+| `spring.rsocket.server.ssl.*` | RSocket TLS configured, but client calls wrong port/transport | TLS may be valid, yet connection still fails due to endpoint mismatch |
+| Certificate | Issued for a different hostname than the endpoint client calls | Hostname verification fails |
+| Truststore | Leaf certificate imported into the wrong place or missing intermediate CA | PKIX path building failed |
+| Proxy | Not forwarding Upgrade headers or timeout too short | Handshake fails or connection closes after a while |
 
-Sau khi thay đổi config, xác nhận đúng profile đang chạy và container/pod đã được rollout. Đọc config từ môi trường thực tế, không chỉ kiểm tra file `application.yml` trong source.
+After changing configuration, confirm the right profile is active and containers/pods have rolled out. Read configuration from the live runtime environment rather than only inspecting `application.yml` in source control.
 
-## 19. Checklist trước khi kết luận sự cố
+## 19. Pre-Closure Incident Checklist
 
-- [ ] Hostname phân giải tới địa chỉ đúng từ môi trường client thực tế.
-- [ ] Server đang listen đúng port và interface.
-- [ ] Firewall, security group, NetworkPolicy, service port và targetPort cho phép traffic.
-- [ ] Client và server cùng dùng TCP hoặc WebSocket.
-- [ ] Nếu WebSocket, URL path khớp `mapping-path` sau proxy rewrite.
-- [ ] WebSocket handshake có trả `101 Switching Protocols`.
-- [ ] Client dùng `ws://`/`wss://` phù hợp với TLS termination.
-- [ ] Certificate còn hạn, chain đầy đủ và SAN khớp hostname.
-- [ ] SNI và truststore đúng; mTLS có client certificate nếu cần.
-- [ ] TLS được cấu hình ở đúng lớp: web server hay TCP transport.
-- [ ] TCP RSocket độc lập dùng `spring.rsocket.server.ssl.*` hoặc TLS custom trên TCP transport.
-- [ ] RSocket `SETUP` được server chấp nhận.
-- [ ] Request route và codec chỉ được kiểm tra sau khi setup thành công.
-- [ ] Client probe thực hiện request thật và đọc kết quả/lỗi terminal.
-- [ ] Client/server/proxy logs được ghép theo cùng thời điểm.
+- [ ] Hostname resolves to the right address from the actual client environment.
+- [ ] Server is listening on the right port and interface.
+- [ ] Firewall, security group, NetworkPolicy, service port, and targetPort allow traffic.
+- [ ] Client and server both use TCP or both use WebSocket.
+- [ ] If WebSocket, URL path matches `mapping-path` after proxy rewrites.
+- [ ] WebSocket handshake returns `101 Switching Protocols`.
+- [ ] Client uses `ws://`/`wss://` appropriate for TLS termination.
+- [ ] Certificate is valid, chain is complete, and SAN matches hostname.
+- [ ] SNI and truststore are correct; mTLS includes a client certificate if required.
+- [ ] TLS is configured at the right layer: web server or TCP transport.
+- [ ] Standalone TCP RSocket uses `spring.rsocket.server.ssl.*` or custom TLS on the TCP transport.
+- [ ] RSocket `SETUP` is accepted by the server.
+- [ ] Request routes and codecs are only investigated after setup succeeds.
+- [ ] Client probe executes a real request and reads the terminal result/error.
+- [ ] Client/server/proxy logs are correlated over the same timeframe.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — RSocket server auto-configuration](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 - [Spring Boot — RSocket application properties](https://docs.spring.io/spring-boot/appendix/application-properties/)

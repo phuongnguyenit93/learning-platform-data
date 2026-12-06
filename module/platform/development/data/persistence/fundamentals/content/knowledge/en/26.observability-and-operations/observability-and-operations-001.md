@@ -1,37 +1,37 @@
-# Theo dõi độ trễ, lỗi và thông lượng thao tác dữ liệu
+# Monitoring Data Operation Latency, Errors, and Throughput
 
-Một ứng dụng Java có thể báo rằng truy vấn SQL chỉ mất 8 ms, nhưng người dùng vẫn đợi 2 giây để tạo đơn hàng. Có thể request đã chờ connection pool 1,5 giây, một transaction khác đang giữ khóa, hoặc lỗi commit xuất hiện sau khi method repository trả về. Nếu chỉ ghi log câu SQL chậm, nhóm vận hành có thể tối ưu nhầm tầng, trong khi nguyên nhân là cạn connection, deadlock, tăng tải đột biến hoặc replica bị trễ.
+A Java application may report that an SQL query took only 8 ms, yet the user still waits 2 seconds to create an order. The request may have waited 1.5 seconds for the connection pool, another transaction may have been holding a lock, or a commit error may have occurred after the repository method returned. If you only log slow SQL statements, the operations team may optimize the wrong layer, while the actual cause is connection exhaustion, deadlock, a sudden load spike, or replica lag.
 
-**Quan sát thao tác dữ liệu (persistence observability)** là khả năng hiểu *điều gì xảy ra, ở đâu, khi nào và ảnh hưởng ra sao* thông qua **metrics, logs, traces** cùng ngữ cảnh nghiệp vụ đã được kiểm soát. Ba trục quan trọng là:
+**Persistence observability** is the ability to understand *what happened, where, when, and with what impact* through **metrics, logs, and traces** alongside controlled business context. The three core pillars are:
 
-- **Độ trễ (*latency*):** mỗi thao tác mất bao lâu, gồm những giai đoạn chờ và xử lý nào?
-- **Lỗi (*errors*):** bao nhiêu thao tác thất bại, thất bại loại gì, có được retry không và kết quả commit đã biết chắc chưa?
-- **Thông lượng (*throughput*):** có bao nhiêu thao tác đến, được chấp nhận, hoàn tất và commit trong một đơn vị thời gian?
+- **Latency:** how long each operation takes, including which waiting and processing phases occur.
+- **Errors:** how many operations fail, what types of failures occur, whether they are retried, and whether the commit outcome is known with certainty.
+- **Throughput:** how many operations arrive, are accepted, complete, and commit per unit of time.
 
-Bài học thuộc chương **Quan sát và vận hành** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Mô-đun giúp hiểu lưu trữ bền vững từ mô hình dữ liệu, schema, truy vấn và chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời; đồng thời thiết kế ranh giới persistence cho Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Trọng tâm ở đây là **định nghĩa và đo đúng các tín hiệu vận hành**, phân tích sự cố bằng bằng chứng, thiết lập SLO/cảnh báo và tránh làm rò rỉ dữ liệu nhạy cảm trong telemetry.
+This lesson belongs to the **Observability and Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module covers durable storage from data models, schemas, queries, and indexes to transactions, isolation, and concurrency control; as well as designing persistence boundaries for Java, handling connection errors, schema evolution, security, backups, and performance. The focus here is on **defining and accurately measuring operational signals**, analyzing incidents with evidence, establishing SLOs/alerts, and avoiding sensitive data leaks in telemetry.
 
-Ví dụ sử dụng Java 17+, Spring Boot/Micrometer, OpenTelemetry ở mức khái niệm và PostgreSQL. Tên metric, cấu hình và sự hiện diện của các view PostgreSQL phụ thuộc phiên bản, dependency và cách triển khai. Các ngưỡng trong bài là **giá trị minh họa**, phải hiệu chỉnh bằng yêu cầu của hệ thống và tải thực tế.
+Examples use Java 17+, Spring Boot/Micrometer, conceptual OpenTelemetry, and PostgreSQL. Metric names, configuration, and the availability of PostgreSQL views depend on version, dependencies, and deployment setup. Thresholds in this lesson are **illustrative values** and must be calibrated against system requirements and actual workload.
 
-## 1. Chọn đơn vị đo trước khi vẽ biểu đồ
+## 1. Choose the Unit of Work Before Drawing Charts
 
-Một hệ thống có thể có nhiều đơn vị công việc khác nhau:
+A system can have several distinct units of work:
 
-| Đơn vị | Một lần được tính khi nào? | Dùng để trả lời |
+| Unit | When is one occurrence counted? | Used to answer |
 |---|---|---|
-| **HTTP request** | API nhận và kết thúc một request | Người dùng cảm nhận latency/error thế nào? |
-| **Use-case / business operation** | Một thao tác như `checkout` hoàn tất hoặc thất bại | Nghiệp vụ thành công, từ chối hay chưa xác định? |
-| **Database transaction** | Một transaction bắt đầu, commit hoặc rollback | Chi phí và tỷ lệ kết thúc giao dịch ra sao? |
-| **SQL statement/query attempt** | Gọi một lần thực thi SQL cụ thể | Truy vấn nào chậm, lỗi hoặc chạy quá nhiều lần? |
-| **Connection acquisition** | Mượn connection từ pool | Có đang đợi connection trước khi gửi SQL không? |
-| **Background job / batch** | Một batch đọc/ghi hoặc một lần chạy job | Năng suất, backlog, tiến độ và khả năng hồi phục? |
+| **HTTP request** | The API receives and finishes a request | How do users experience latency/errors? |
+| **Use-case / business operation** | An operation such as `checkout` completes or fails | Did the business operation succeed, get rejected, or remain unknown? |
+| **Database transaction** | A transaction starts, commits, or rolls back | What is the cost and completion breakdown of transactions? |
+| **SQL statement/query attempt** | A specific SQL execution call is made | Which queries are slow, failing, or running too frequently? |
+| **Connection acquisition** | Borrowing a connection from the pool | Are requests waiting for a connection before sending SQL? |
+| **Background job / batch** | A read/write batch or a job execution | What are the throughput, backlog, progress, and recoverability? |
 
-**Không được coi các mẫu số trên là như nhau.** Một HTTP request có thể gọi 12 câu SQL trong một transaction; một batch có thể ghi 1.000 hàng trong một statement; một thao tác nghiệp vụ retry ba lần có thể tạo ba SQL attempts nhưng chỉ một kết quả nghiệp vụ. Nếu tính lỗi SQL trên tổng request, hoặc dùng TPS của database làm số đơn hàng mỗi giây, biểu đồ sẽ sai ý nghĩa.
+**Do not treat these denominators as interchangeable.** One HTTP request can execute 12 SQL statements inside a single transaction; one batch can write 1,000 rows in a single statement; a business operation retried three times can generate three SQL attempts but only one business outcome. Calculating SQL error rate over total requests, or using database TPS as orders per second, produces misleading charts.
 
-Trong vận hành, nên duy trì hai góc nhìn bổ sung: **góc nhìn người dùng** (request/use-case SLI) và **góc nhìn dependency** (pool, database, statement, lock, replication). Cả hai cần dùng định nghĩa ổn định qua các release.
+In operations, maintain two complementary perspectives: the **user perspective** (request/use-case SLIs) and the **dependency perspective** (pool, database, statement, lock, replication). Both must use stable definitions across releases.
 
-### 1.1. RED kết hợp với dấu hiệu bão hòa
+### 1.1. RED Combined with Saturation Signals
 
-Mô hình **RED** thường được dùng cho service: **Rate** (tốc độ), **Errors** (lỗi) và **Duration** (thời gian). Với database, cần thêm góc nhìn **USE** của tài nguyên: **Utilization**, **Saturation** và **Errors**. Khi p99 tăng, việc biết CPU/IO có bão hòa hay connection pool đang chờ sẽ quan trọng hơn chỉ thấy "API chậm".
+The **RED** model is commonly used for services: **Rate**, **Errors**, and **Duration**. For databases, add the **USE** perspective for resources: **Utilization**, **Saturation**, and **Errors**. When p99 increases, knowing whether CPU/I/O is saturated or the connection pool has waiting threads matters far more than simply seeing "API is slow".
 
 ```mermaid
 flowchart LR
@@ -45,24 +45,24 @@ flowchart LR
     R -.-> M4[End-to-end latency + errors + rate]
 ```
 
-Sơ đồ biểu diễn các điểm đo logic. Một transaction có thể gồm nhiều SQL và nhiều lần lấy dữ liệu; **mốc thời gian của chúng có thể lồng nhau**, nên không cộng mọi timer thành tổng thời gian request một cách máy móc.
+The diagram illustrates logical measurement points. A single transaction may contain multiple SQL statements and multiple data fetches; **their timelines can overlap or nest**, so do not mechanically sum every timer into total request duration.
 
-## 2. Định nghĩa độ trễ và đo đúng ranh giới
+## 2. Define Latency and Measure the Right Boundaries
 
-Với một request đồng bộ thường gặp, có thể tách các thành phần thời gian như sau:
+For a typical synchronous request, time components can be broken down as follows:
 
 ```text
 Client request
-  ├── Chờ thread / queue / admission control
-  ├── Chạy business validation
-  ├── Chờ connection trong HikariCP
-  ├── Gửi SQL, chờ network + database execute/lock/I/O
-  ├── Đọc ResultSet, ánh xạ object hoặc entity
-  ├── Flush/COMMIT/ROLLBACK nếu có transaction
-  └── Trả response
+  ├── Waiting on thread / queue / admission control
+  ├── Running business validation
+  ├── Waiting for connection in HikariCP
+  ├── Sending SQL, waiting on network + database execute/lock/I/O
+  ├── Reading ResultSet, mapping objects or entities
+  ├── Flush/COMMIT/ROLLBACK if transactional
+  └── Returning response
 ```
 
-Một công thức gần đúng, khi các giai đoạn **tuần tự và không trùng nhau**, là:
+An approximate formula, when phases are **sequential and non-overlapping**, is:
 
 \[
 T_{\mathrm{request}} = T_{\mathrm{queue}} + T_{\mathrm{app}} +
@@ -70,155 +70,155 @@ T_{\mathrm{acquire}} + T_{\mathrm{db}} + T_{\mathrm{commit}} +
 T_{\mathrm{response}}
 \]
 
-Nếu có bước async, parallel fan-out, retry, nested transaction hoặc ORM tự phát SQL ở `flush`, các khoảng có thể chồng nhau hoặc xảy ra sau lời gọi đang đo. Khi ấy **distributed tracing và span timeline** thường đáng tin hơn việc cộng các đồng hồ từ nhiều layer.
+When there are async steps, parallel fan-out, retries, nested transactions, or ORM-generated SQL at `flush`, intervals can overlap or happen after the measured call. In such cases, **distributed tracing and span timelines** are usually more reliable than adding timers across layers.
 
-### 2.1. Các timer cần phân biệt
+### 2.1. Timers to Distinguish
 
-| Timer | Bắt đầu → kết thúc | Điểm dễ đo sai |
+| Timer | Start → end | Common measurement pitfalls |
 |---|---|---|
-| Request/use-case latency | Nhận yêu cầu → trả kết quả ở ranh giới xác định | Chỉ đo controller body và bỏ qua serialization/commit |
-| Pool acquisition latency | Bắt đầu `getConnection` → mượn được hoặc timeout | Không phải query execution latency |
-| Connection hold time | Khi pool cấp connection → trả connection | Bao gồm mapping, chờ lock hoặc thao tác vô tình giữ connection |
-| SQL attempt duration | Bắt đầu thực thi statement → driver trả kết quả/lỗi theo phạm vi instrument | Có thể bao gồm network, fetch hoặc không bao toàn bộ đọc result set tùy instrumentation |
-| Transaction duration | Bắt đầu transaction → commit/rollback xong | Dùng `@Timed` trên target method có thể **không** bao gồm commit của proxy |
-| Lock wait | Khi chờ khóa → được cấp hoặc timeout | DB view có thể chỉ cho ảnh chụp trạng thái, không phải latency lịch sử |
-| End-to-end data freshness | Data commit ở nguồn → đọc/tiêu thụ được ở đích | Không trùng với latency SQL hoặc HTTP request |
+| Request/use-case latency | Request received → result returned at a defined boundary | Measuring only the controller body and omitting serialization/commit |
+| Pool acquisition latency | `getConnection` called → connection borrowed or timed out | Not query execution latency |
+| Connection hold time | Pool lends connection → connection returned | Includes mapping, lock wait, or non-DB work unintentionally holding the connection |
+| SQL attempt duration | Statement execution begins → driver returns result/error per instrumentation scope | May include network/fetch or omit full result set consumption depending on instrumentation |
+| Transaction duration | Transaction begins → commit/rollback completes | Putting `@Timed` on the target method may **exclude** the proxy's commit phase |
+| Lock wait | Waiting for lock → lock granted or timed out | DB views may only show a state snapshot, not historical latency |
+| End-to-end data freshness | Data committed at source → readable/consumable at destination | Does not equal SQL or HTTP request latency |
 
-Ví dụ một API có p95 400 ms, trong khi SQL statement p95 chỉ 25 ms. Điều này **không chứng minh DB không liên quan**: request có thể chờ pool, ORM load quá nhiều bản ghi sau query, transaction chờ commit hoặc có N+1 với nhiều query đều nhanh riêng lẻ.
+For example, an API has a p95 of 400 ms while SQL statement p95 is only 25 ms. This **does not prove the DB is uninvolved**: requests may be waiting on the pool, the ORM may be loading too many records after the query, transactions may be waiting on commit, or an N+1 pattern may be running many individually fast queries.
 
-### 2.2. p50, p95, p99 và tail latency
+### 2.2. p50, p95, p99, and Tail Latency
 
-**p95 = 200 ms** nghĩa là khoảng 95% quan sát nằm ở hoặc dưới 200 ms theo cách ước lượng phân vị của hệ đo; **không** có nghĩa mọi request đều không quá 200 ms. Khi p50 thấp nhưng p99 cao, một nhóm nhỏ user có thể gặp timeout dù biểu đồ average trông tốt.
+**p95 = 200 ms** means roughly 95% of observations fall at or below 200 ms according to the measurement system's quantile estimation; it does **not** mean every request stays under 200 ms. When p50 is low but p99 is high, a small subset of users can hit timeouts even while average charts look healthy.
 
-| Thống kê | Hữu ích cho | Hạn chế |
+| Statistic | Useful for | Limitations |
 |---|---|---|
-| Mean / average | Tổng mức tiêu thụ thời gian và so sánh chung | Bị kéo lệch bởi vài trường hợp rất chậm; che phân bố |
-| Median / p50 | Trải nghiệm điển hình | Không nói nhiều về tail latency |
-| p95 / p99 | Phát hiện phần đuôi ảnh hưởng SLO | Cần đủ số mẫu, bucket/algorithm đúng và cửa sổ đo hợp lý |
-| Max | Tìm sự kiện rất chậm để điều tra | Nhạy với ngoại lệ đơn lẻ và cách reset window |
-| Histogram buckets | Tính phân vị qua nhiều instance và cửa sổ | Độ chính xác giới hạn bởi bucket đã cấu hình |
+| Mean / average | Total time consumption and general comparison | Skewed by a few very slow outliers; hides distribution |
+| Median / p50 | Typical user experience | Says little about tail latency |
+| p95 / p99 | Detecting the tail affecting SLOs | Requires sufficient samples, proper buckets/algorithm, and an appropriate window |
+| Max | Finding extreme slow events to investigate | Sensitive to single outliers and window resets |
+| Histogram buckets | Computing quantiles across multiple instances and windows | Accuracy is bounded by configured bucket boundaries |
 
-**Không lấy trung bình p95 của từng pod để thành p95 toàn hệ.** Phân vị không cộng gộp tuyến tính. Với Prometheus, nên thu thập **histogram buckets** của cùng metric/bucket cấu hình rồi `sum by (le, ...)` trước khi tính `histogram_quantile`; client-side percentile không thể tổng hợp đúng theo cách cộng thông thường.
+**Do not average per-pod p95 values to get a cluster-wide p95.** Percentiles are not linearly additive. With Prometheus, collect **histogram buckets** with matching metric/bucket definitions and aggregate using `sum by (le, ...)` before calling `histogram_quantile`; client-side percentiles cannot be aggregated accurately by simple averaging.
 
-## 3. Định nghĩa lỗi theo tính chất nghiệp vụ và kỹ thuật
+## 3. Define Errors by Business and Technical Nature
 
-Không phải mọi kết quả không thành công đều là lỗi hạ tầng. Một API đặt hàng có thể từ chối vì hàng không đủ: đây là **kết quả nghiệp vụ hợp lệ** nếu đã được thiết kế và trả về đúng. Trong khi đó, timeout lấy connection, deadlock hoặc lỗi xác thực với DB thường là lỗi kỹ thuật. Cần tách chúng để không đánh đồng "người dùng yêu cầu sai" với "persistence đang hỏng".
+Not every unsuccessful outcome is an infrastructure failure. An order API rejecting a request due to insufficient stock is a **valid business outcome** if designed and returned properly. In contrast, connection acquisition timeouts, deadlocks, or DB authentication errors are technical errors. Separate them so "invalid user request" is not conflated with "persistence is broken".
 
-| Loại kết quả | Ví dụ | Cách quan sát |
+| Outcome category | Example | How to observe |
 |---|---|---|
-| `success` | Transaction commit xong, trả `orderId` | Thao tác nghiệp vụ thành công; latency và throughput |
-| `business_rejected` | Không đủ tồn kho, bản ghi không tồn tại, vi phạm quy tắc đã dự kiến | Counter riêng; không tự tính là DB outage |
-| `technical_error` | Connection timeout, disk I/O, driver/DB lỗi | Tỷ lệ lỗi kỹ thuật, loại dependency và SQLSTATE ổn định |
-| `retryable_failure` | Deadlock/serialization failure có khả năng thử lại | Số attempts, tỷ lệ thành công sau retry, retry budget |
-| `commit_unknown` | Mất kết nối khi `COMMIT`, caller không biết DB đã commit chưa | Kênh đối soát theo operation ID; không đánh đồng với rollback |
-| `cancelled` / `timed_out` | Request bị huỷ, deadline kết thúc | Ghi rõ phase nào, có còn transaction hoặc tác dụng DB không |
+| `success` | Transaction commits and returns `orderId` | Successful business operation; track latency and throughput |
+| `business_rejected` | Insufficient inventory, record not found, expected rule violation | Separate counter; do not automatically treat as DB outage |
+| `technical_error` | Connection timeout, disk I/O, driver/DB error | Technical error rate, dependency type, and stable SQLSTATE |
+| `retryable_failure` | Deadlock/serialization failure eligible for retry | Attempt count, recovery rate after retry, retry budget |
+| `commit_unknown` | Connection lost during `COMMIT`, caller does not know if DB committed | Reconciliation channel keyed by operation ID; do not equate with rollback |
+| `cancelled` / `timed_out` | Request cancelled, deadline expired | Record which phase failed and whether a transaction or DB side effect may persist |
 
-**Cách đếm lỗi phụ thuộc SLI đã định nghĩa**: nếu SLO của API yêu cầu tỷ lệ trả đúng kết quả nghiệp vụ, một `409` thiếu tồn có thể là phản hồi hợp lệ, trong khi HTTP 5xx, lỗi commit không rõ hoặc từ chối do quá tải làm giảm SLI. Không đưa toàn bộ HTTP 4xx vào numerator của lỗi kỹ thuật một cách vô điều kiện; cũng không loại bỏ tất cả timeout như thể chúng là lỗi người dùng.
+**Error counting depends on the defined SLI**: if an API SLO measures the rate of returning correct business outcomes, a `409` for out-of-stock can be a valid response, whereas HTTP 5xx, unknown commit outcomes, or overload rejections count against the SLI. Do not unconditionally put all HTTP 4xx in the technical-error numerator, and do not discard all timeouts as user errors.
 
-### 3.1. SQLSTATE giúp phân loại ổn định hơn chuỗi exception
+### 3.1. SQLSTATE Classifies Errors More Stably Than Exception Strings
 
-PostgreSQL báo lỗi qua **SQLSTATE** gồm năm ký tự. Trong Java/JDBC, thường có thể lấy qua `SQLException.getSQLState()` từ cause chain; Spring có hệ phân loại `DataAccessException`, nhưng **không mọi exception Spring đều giữ SQLSTATE ở cùng vị trí cause**. Không parse nội dung exception message tiếng Anh để làm logic retry.
+PostgreSQL reports errors using a five-character **SQLSTATE**. In Java/JDBC, you can usually extract it via `SQLException.getSQLState()` from the cause chain; Spring provides the `DataAccessException` hierarchy, though **not every Spring exception preserves SQLSTATE at the same cause depth**. Never parse English exception message strings for retry logic.
 
-| SQLSTATE / class | Ý nghĩa điển hình | Hành động gợi ý |
+| SQLSTATE / class | Typical meaning | Recommended action |
 |---|---|---|
-| `40001` | `serialization_failure` | Có thể retry **toàn transaction** với backoff/jitter nếu nghiệp vụ idempotent |
-| `40P01` | `deadlock_detected` | Retry có giới hạn và điều tra thứ tự khóa/hotspot |
-| `23505` | `unique_violation` | Xác minh trùng nghiệp vụ/idempotency; không retry vô điều kiện |
-| `23503` | `foreign_key_violation` | Kiểm tra dữ liệu, quan hệ và thứ tự ghi |
-| `57014` | `query_canceled` | Xác định nguyên nhân timeout, cancel thủ công hoặc DB policy |
-| `53300` | `too_many_connections` | Kiểm tra DB connection budget, pool/autoscaling và admission control |
-| Class `08` | Connection exception | Kiểm tra hạ tầng; nếu lỗi xảy ra lúc commit, **có thể không biết outcome** |
-| `25P02` | Transaction hiện đã ở trạng thái aborted | Rollback transaction hỏng, không tiếp tục gửi SQL như vẫn bình thường |
+| `40001` | `serialization_failure` | Can retry the **entire transaction** with backoff/jitter if business logic is idempotent |
+| `40P01` | `deadlock_detected` | Bounded retry and investigate lock ordering/hotspots |
+| `23505` | `unique_violation` | Verify business duplicate/idempotency; do not retry blindly |
+| `23503` | `foreign_key_violation` | Check data integrity, relationships, and write ordering |
+| `57014` | `query_canceled` | Identify cause: timeout, manual cancel, or DB policy |
+| `53300` | `too_many_connections` | Check DB connection budget, pool/autoscaling, and admission control |
+| Class `08` | Connection exception | Check infrastructure; if failure occurs during commit, **outcome may be unknown** |
+| `25P02` | Current transaction is aborted | Roll back the failed transaction; do not continue sending SQL as normal |
 
-Một lỗi SQLSTATE có thể là **triệu chứng**, không đủ để kết luận nguyên nhân. Ví dụ `57014` có thể do `statement_timeout` hoặc người vận hành hủy câu lệnh; cần thêm timeout settings, trace và log sự kiện. Cũng cần thống kê `retry_exhausted` và `recovered_after_retry` thay vì chỉ đếm exception từng attempt rồi kết luận tỷ lệ người dùng bị lỗi tương đương.
+An SQLSTATE can be a **symptom**, insufficient on its own to prove root cause. For example, `57014` may come from `statement_timeout` or an operator canceling the query; you also need timeout settings, traces, and event logs. Also track `retry_exhausted` and `recovered_after_retry` instead of counting per-attempt exceptions and assuming user failure rate is just as high.
 
-### 3.2. Commit outcome chưa biết là trạng thái cần theo dõi riêng
+### 3.2. Unknown Commit Outcome Requires Dedicated Tracking
 
-Khi mạng đứt trong lúc `COMMIT`, ứng dụng có thể nhận exception nhưng DB đã commit hoặc chưa commit. Đếm sự cố này chỉ là `rollback` rồi retry với một ID hoàn toàn mới có thể tạo bản ghi/thanh toán trùng. Với nghiệp vụ quan trọng, dùng **operation ID ổn định, unique constraint, tra cứu nguồn ghi có thẩm quyền và quy trình đối soát**, sau đó mới quyết định retry an toàn.
+When the network drops during `COMMIT`, the application may receive an exception even though the DB either committed or did not. Counting this incident simply as `rollback` and retrying with a brand-new ID can create duplicate records or double payments. For critical operations, use a **stable operation ID, unique constraints, authoritative source lookup, and a reconciliation workflow** before deciding whether a retry is safe.
 
-Metric `commit_unknown` nên đi kèm cảnh báo nếu backlog đối soát tăng. Không dùng một lượt `SELECT` trên read replica đang lag để kết luận commit không xảy ra. Cần đo cả **thời gian hoàn tất đối soát** vì khách hàng có thể nhận kết quả tạm thời, không chỉ lỗi ngay tại thời điểm disconnect.
+The `commit_unknown` metric should trigger alerts if the reconciliation backlog grows. Never run a single `SELECT` against a lagging read replica to conclude a commit did not happen. Measure **time to reconciliation completion** as well, since customers may receive a pending status rather than an immediate error at disconnect time.
 
-## 4. Thông lượng: đo tốc độ đến và tốc độ hoàn tất
+## 4. Throughput: Measuring Arrival Rate and Completion Rate
 
-**Throughput** thường được biểu diễn bằng request/s, operation/s, transaction/s, query/s hoặc rows/s. Đơn vị nào cũng hợp lệ nếu diễn giải chính xác. Nhưng cần phân biệt:
+**Throughput** is typically expressed as requests/s, operations/s, transactions/s, queries/s, or rows/s. Any unit is valid if interpreted accurately. However, distinguish:
 
-- **Offered rate:** số yêu cầu **đến** trong một khoảng thời gian, kể cả yêu cầu đang đợi, bị từ chối hoặc timeout.
-- **Accepted rate:** số yêu cầu hệ thống nhận để xử lý sau admission control.
-- **Completed rate:** số yêu cầu kết thúc (có thể gồm success và failure); nếu chỉ đếm success phải nói rõ.
-- **Committed transaction rate:** số transaction được xác nhận commit; không tương đương mặc định với số request thành công.
-- **Write volume:** hàng/giây, byte/giây và WAL byte/giây; hai giao dịch có thể tạo lượng công việc rất khác nhau.
+- **Offered rate:** requests **arriving** during an interval, including those waiting, rejected, or timing out.
+- **Accepted rate:** requests admitted for processing after admission control.
+- **Completed rate:** requests finishing (may include successes and failures); if counting only successes, state so explicitly.
+- **Committed transaction rate:** transactions confirmed committed; not identical by default to successful HTTP requests.
+- **Write volume:** rows/s, bytes/s, and WAL bytes/s; two transactions can generate vastly different amounts of work.
 
-Tốc độ của một counter tăng dần được ước tính từ chênh lệch theo thời gian:
+The rate of a monotonically increasing counter is estimated from its delta over time:
 
 \[
 \operatorname{rate}\approx\frac{\operatorname{counter}(t_2)-\operatorname{counter}(t_1)}{t_2-t_1}
 \]
 
-Giả sử counter `orders_completed_total` tăng từ 120.000 lên 129.000 trong 60 giây, tốc độ trung bình là **150 đơn hoàn tất/giây** trong khoảng đó. Nếu có thêm 3.000 đơn đang chờ xử lý, không thể kết luận hệ thống đang phục vụ tất cả tải đến chỉ từ con số 150.
+Suppose counter `orders_completed_total` rises from 120,000 to 129,000 in 60 seconds; the average rate is **150 completed orders/s** over that interval. If another 3,000 orders are waiting in queue, you cannot conclude from 150 alone that the system is keeping up with all incoming load.
 
-### 4.1. Queue và áp lực khi throughput không theo kịp
+### 4.1. Queues and Backpressure When Throughput Falls Behind
 
 ```text
-Yêu cầu đến:             800 operations/s
-Hoàn tất:                650 operations/s
-Tăng hàng đợi (xấp xỉ):  150 operations/s
+Incoming requests:       800 operations/s
+Completed:               650 operations/s
+Queue growth (approx.):  150 operations/s
 
-Nếu kéo dài 120 giây và không có cơ chế từ chối:
-Backlog tăng khoảng 18.000 operations.
+If sustained for 120 seconds with no rejection mechanism:
+Backlog grows by ~18,000 operations.
 ```
 
-Ở hệ thống có retry, drop, cancellation, batch và nhiều hàng đợi, cần đo từng luồng để công thức không bị cộng sai; với một queue đơn giản, **dòng vào − dòng ra** là tín hiệu nguy cơ tích backlog. Nếu hàng đợi tăng liên tục, độ trễ cuối cùng cũng tăng dù SQL latency riêng lẻ chưa đổi.
+In systems with retries, drops, cancellations, batching, and multiple queues, measure each stream separately so totals are not misadded; for a simple queue, **inflow − outflow** signals backlog buildup risk. If queues grow continuously, latency will eventually rise even if individual SQL latency has not changed.
 
-### 4.2. Định luật Little và số tác vụ đang hoạt động
+### 4.2. Little's Law and Concurrent In-Flight Work
 
-Trong hệ ổn định, với một định nghĩa công việc nhất quán:
+In a stable system, with a consistent definition of work:
 
 \[
 L=\lambda W
 \]
 
-Trong đó `L` là số công việc trung bình ở trong hệ, `λ` là throughput trung bình và `W` là thời gian trung bình mỗi công việc ở trong cùng ranh giới đó. Nếu 200 giao dịch DB/giây giữ connection trung bình 50 ms (`0,05` giây), trung bình khoảng `200 × 0,05 = 10` connection được mượn để xử lý. **Không suy ra pool size tối ưu từ con số trung bình này**, vì burst, p99 duration và contention có thể đòi hỏi nhiều concurrency hơn; đồng thời tăng pool quá mức có thể gây bão hòa DB.
+Where `L` is the average number of items in the system, `λ` is the average throughput, and `W` is the average time each item spends within that same boundary. If 200 DB transactions/s hold a connection for an average of 50 ms (`0.05` seconds), roughly `200 × 0.05 = 10` connections are borrowed on average. **Do not derive optimal pool size directly from this average**, because bursts, p99 duration, and contention may require more concurrency—while over-sizing the pool can saturate the DB.
 
-Một dashboard hiệu quả cần đặt **rate cạnh latency, errors và saturation**. Khi throughput giữ nguyên nhưng pool pending và p99 tăng, hệ có thể đang gần giới hạn. Khi throughput giảm cùng lúc lỗi và offered load tăng, đó có thể là dấu hiệu admission control hoặc backend không theo kịp, không phải nhu cầu tự nhiên giảm.
+An effective dashboard places **rate alongside latency, errors, and saturation**. When throughput stays flat while pool pending and p99 rise, the system may be approaching a limit. When throughput drops while errors and offered load rise, it likely indicates admission control or backend saturation rather than a natural dip in demand.
 
-## 5. Xác lập SLI, SLO và error budget cho persistence
+## 5. Establishing SLIs, SLOs, and Error Budgets for Persistence
 
-**SLI (Service Level Indicator)** là phép đo định nghĩa rõ kết quả mong muốn; **SLO (Service Level Objective)** là mục tiêu theo cửa sổ thời gian. Có thể đặt SLO cho cả API nghiệp vụ và dependency DB, nhưng không nên thay thế SLO người dùng bằng một dashboard CPU.
+An **SLI (Service Level Indicator)** is a clearly defined measurement of desired behavior; an **SLO (Service Level Objective)** is the target over a time window. You can set SLOs for both business APIs and DB dependencies, but never replace a user-facing SLO with a CPU dashboard.
 
-| SLI minh họa | Cách tính / ngưỡng | Cảnh báo về cách hiểu |
+| Illustrative SLI | Calculation / definition | Interpretation caveat |
 |---|---|---|
-| Tỷ lệ hoàn tất nghiệp vụ đúng | Số nghiệp vụ hợp lệ hoàn tất đúng / tổng nghiệp vụ hợp lệ theo hợp đồng | Cần loại trừ yêu cầu không hợp lệ theo chính sách nhất quán |
-| Availability của thao tác ghi | Số ghi hợp lệ được xác nhận thành công / số lần ghi hợp lệ được yêu cầu | Commit outcome chưa rõ phải có quy tắc đối soát |
-| Latency p95 của `create_order` | p95 trên các operation attempts theo ranh giới đã chọn | Không đồng nghĩa p95 trên mỗi SQL statement |
-| DB acquisition latency | p95/p99 thời gian chờ lấy connection | Không phản ánh toàn bộ thời gian transaction |
-| Replica data freshness | Độ trễ từ commit nguồn tới dữ liệu được áp dụng/đọc tại replica | Cần đo bằng mốc log/version đáng tin, không chỉ thời gian hệ thống im lặng |
-| Batch completion lag | Tuổi công việc chưa xử lý lâu nhất hoặc backlog age | Throughput cao chưa chắc backlog đang giảm |
+| Valid business completion rate | Valid operations completed accurately / total valid operations per contract | Invalid requests must be excluded consistently per policy |
+| Write availability | Valid writes confirmed successful / valid writes requested | Unknown commit outcomes must have reconciliation rules |
+| `create_order` p95 latency | p95 across operation attempts at the chosen boundary | Does not equal p95 per SQL statement |
+| DB acquisition latency | p95/p99 wait time to borrow a connection | Does not reflect full transaction duration |
+| Replica data freshness | Delay from source commit to data applied/readable on replica | Must be measured with reliable log/version markers, not just system idle time |
+| Batch completion lag | Age of oldest unprocessed item or backlog age | High throughput does not guarantee backlog is shrinking |
 
-Ví dụ một SLO yêu cầu **99,9%** thao tác ghi hợp lệ có kết quả thành công trong cửa sổ 30 ngày. Với **1.000.000** thao tác thuộc mẫu số đã thống nhất, error budget minh họa là:
+For example, an SLO requires **99.9%** of valid write operations to succeed over a 30-day window. With **1,000,000** operations in the agreed denominator, the illustrative error budget is:
 
 \[
-(1-0{,}999)\times 1.000.000=1.000\ \text{lần không đạt mục tiêu}
+(1-0.999)\times 1{,}000{,}000=1{,}000\ \text{failed targets allowed}
 \]
 
-**Không chuyển 99,9% request success thành "database được phép downtime 43,2 phút" nếu hệ có nhiều loại hoạt động và tải không đều**; tỷ lệ theo request và tỷ lệ theo thời gian là hai mẫu số khác nhau. SLO độ trễ cũng cần xác định rõ trường hợp timeout, cancellation và exception không có kết quả timer bình thường có được tính vào numerator hay denominator.
+**Do not convert 99.9% request success into "the database is allowed 43.2 minutes of downtime" when workloads vary and traffic is uneven**; request-based ratios and time-based ratios use different denominators. Latency SLOs must also specify whether timeouts, cancellations, and exceptions without normal timer results count in the numerator or denominator.
 
-### 5.1. SLI ở hai ranh giới khác nhau có thể cho kết luận khác
+### 5.1. SLIs at Different Boundaries Can Yield Different Conclusions
 
-Giả sử một request tạo đơn retry tối đa hai lần. Attempt đầu gặp deadlock và rollback; attempt thứ hai commit thành công trong deadline. Khi đó:
+Suppose an order-creation request retries up to two times. The first attempt hits a deadlock and rolls back; the second attempt commits within the deadline. Then:
 
-- **SQL attempt error rate** ghi nhận một lần deadlock trong hai attempts.
-- **Business operation success rate** ghi nhận **một thao tác thành công** nếu caller nhận xác nhận hợp lệ.
-- **Business latency** bao gồm cả attempt đầu, backoff và attempt hai; có thể vượt SLO dù kết quả cuối thành công.
+- **SQL attempt error rate** records one deadlock out of two attempts.
+- **Business operation success rate** records **one successful operation** if the caller receives a valid confirmation.
+- **Business latency** includes the first attempt, backoff, and second attempt; it may exceed the SLO even though the final outcome succeeded.
 
-Đừng loại bỏ metrics của retry chỉ vì API thành công; số retries tăng có thể báo sớm lock contention. Nhưng cũng đừng cộng các retry exception vào số người dùng thất bại rồi tạo báo động sai.
+Do not discard retry metrics just because the API succeeded; rising retries can provide early warning of lock contention. Conversely, do not add retry exceptions into user-facing failures and trigger false alarms.
 
-## 6. Thu thập metrics từ Java bằng Micrometer
+## 6. Collecting Metrics from Java with Micrometer
 
-Trong Spring Boot, **Micrometer** thường được sử dụng để quản lý meter/registry và xuất metrics thông qua hệ giám sát phù hợp (ví dụ Prometheus qua Actuator khi dependency và endpoint được cấu hình). Tên metric/label phải **ổn định, có số giá trị hữu hạn và bám vào loại thao tác**, không dựa trên ID của từng user hoặc từng câu SQL có tham số.
+In Spring Boot, **Micrometer** is commonly used to manage meters/registries and export metrics to a monitoring system (such as Prometheus via Actuator when dependencies and endpoints are configured). Metric and label names must be **stable, bounded in cardinality, and tied to operation types**, not per-user IDs or parameterized SQL strings.
 
-### 6.1. Instrument timer ở ngoài proxy transaction
+### 6.1. Instrument Timers Outside the Transaction Proxy
 
-Ví dụ giản lược, trong đó `OrderWorkflow` gọi bean `TransactionalOrderWriter` **qua Spring proxy**, nên khi method ghi tự mở transaction mới, lời gọi bên ngoài chỉ hoàn thành sau khi transaction interceptor đã commit/rollback:
+In this simplified example, `OrderWorkflow` calls bean `TransactionalOrderWriter` **through a Spring proxy**, so when the write method starts a new transaction, the outer call completes only after the transaction interceptor commits or rolls back:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -235,12 +235,12 @@ public class OrderWorkflow {
         this.registry = registry;
     }
 
-    // Không gắn @Transactional ở đây: đo bên ngoài transaction proxy của writer.
+    // Do not annotate with @Transactional here: measure outside the writer's transaction proxy.
     public void createOrder(long orderId) {
         Timer.Sample sample = Timer.start(registry);
         String outcome = "success";
         try {
-            writer.persist(orderId); // Commit/rollback trước khi proxy trả về.
+            writer.persist(orderId); // Commits/rolls back before proxy returns.
         } catch (RuntimeException | Error failure) {
             outcome = "failure";
             throw failure;
@@ -276,31 +276,31 @@ public class TransactionalOrderWriter {
 }
 ```
 
-Các đoạn code là **hai file Java khác nhau** trong package của dự án, với bảng minh họa `orders(id BIGINT PRIMARY KEY, status TEXT NOT NULL)`. Cần cấu hình transaction manager đúng `DataSource` và bảo đảm lời gọi vào `TransactionalOrderWriter` thực sự đi qua bean/proxy của Spring. Nếu caller bên ngoài **đã mở transaction lớn hơn**, `persist` có thể chỉ tham gia transaction đó; timer của `OrderWorkflow` **không** bao gồm commit ở ranh giới ngoài. Vì vậy metric được đặt tên là **workflow duration**, không khẳng định luôn đo toàn bộ physical transaction duration.
+These snippets represent **two separate Java files** in the project package, with an illustrative table `orders(id BIGINT PRIMARY KEY, status TEXT NOT NULL)`. Ensure the transaction manager is wired to the right `DataSource` and calls to `TransactionalOrderWriter` actually pass through the Spring bean/proxy. If an outer caller **already opened a broader transaction**, `persist` may join it; `OrderWorkflow`'s timer will **not** include the outer commit. Thus the metric is named **workflow duration**, without claiming it always measures full physical transaction duration.
 
-Khối `catch (RuntimeException | Error)` chỉ phân loại coarse outcome `failure`; production nên phân biệt `business_rejected`, `technical_error`, `commit_unknown` ở ranh giới có thông tin đủ tin cậy. Nếu method trả status trung gian `PENDING_RECONCILIATION` thay vì ném exception, timer này coi method bình thường là success **theo code**, còn SLI nghiệp vụ phải xem trạng thái cuối; không lấy tag `success` làm bằng chứng thanh toán chắc chắn hoàn tất.
+The `catch (RuntimeException | Error)` block only records a coarse `failure` outcome; production code should distinguish `business_rejected`, `technical_error`, and `commit_unknown` at a boundary with sufficient context. If the method returns an intermediate status `PENDING_RECONCILIATION` rather than throwing an exception, this timer counts normal return as code-level `success`, while the business SLI must inspect the final state; do not treat `outcome="success"` as proof a payment completed.
 
-**Vì sao đo ở phía ngoài?** Với proxy-based `@Transactional` thông thường, thân method target có thể đã trả về nhưng DB chưa commit xong. `@Timed` hoặc timer đặt **bên trong** thân method có thể bỏ sót lỗi unique/deferred constraint ở flush/commit và thời gian commit. Nếu cần đo đúng transaction boundary, đặt instrumentation ở layer bao ngoài transaction interceptor hoặc dùng transaction instrumentation có hợp đồng rõ, và kiểm chứng thứ tự AOP advice trong ứng dụng thật.
+**Why measure from the outside?** With standard proxy-based `@Transactional`, the target method body may return before the DB finishes committing. `@Timed` or a timer placed **inside** the method body can miss unique/deferred constraint failures at flush/commit and omit commit time. To measure true transaction boundaries, place instrumentation outside the transaction interceptor or use transaction instrumentation with an explicit contract, and verify AOP advice ordering in the real application.
 
-### 6.2. Timer đã có count; đừng đếm trùng vô ý
+### 6.2. Timers Already Include Count; Avoid Accidental Double Counting
 
-Trong Micrometer, `Timer` thường ghi **số lần** (`count`) và tổng thời gian (`totalTime`) cùng distribution khi được cấu hình. Nếu lại tăng một `Counter` cho cùng nghĩa "operation attempts", cần tài liệu định nghĩa để không nhầm hai nguồn là hai workload. Counter riêng hữu ích cho các sự kiện **không mang duration**, như retry scheduled, reconciliation pending hoặc queue rejected, nếu tag low-cardinality.
+In Micrometer, a `Timer` normally records **count** (`count`) and total time (`totalTime`) along with a distribution when configured. If you also increment a separate `Counter` for the same "operation attempts" concept, document the definition so the two series are not mistaken for separate workloads. Dedicated counters are useful for **durationless events**, such as retry scheduled, reconciliation pending, or queue rejected, using low-cardinality tags.
 
-Tránh tags như `order_id`, `customer_id`, email, toàn bộ SQL text, URL chứa token hoặc exception message. Một metric có hàng triệu tag values tạo **cardinality explosion**, tăng chi phí bộ nhớ, lưu trữ và thời gian truy vấn; thông tin nhận diện chi tiết nên ở log/trace được bảo vệ thay vì metrics series.
+Avoid tags like `order_id`, `customer_id`, email, full SQL text, URLs containing tokens, or exception messages. A metric with millions of tag values causes **cardinality explosion**, increasing memory, storage, and query cost; detailed identifying context belongs in protected logs and traces rather than metric series.
 
-## 7. Prometheus: biểu diễn tốc độ, tỷ lệ lỗi và p95 đúng cách
+## 7. Prometheus: Expressing Rate, Error Ratio, and p95 Correctly
 
-Khi Micrometer xuất timer qua một registry tương thích Prometheus, metric minh họa `persistence.workflow.duration` có thể được chuẩn hóa thành các series như `persistence_workflow_duration_seconds_count`, `_sum` và các `_bucket` **nếu histogram được phát hành**. Tên thực tế còn phụ thuộc Micrometer version, naming convention và cấu hình export; cần xem `/actuator/prometheus` trong môi trường thử trước khi viết dashboard.
+When Micrometer exports a timer through a Prometheus-compatible registry, the illustrative `persistence.workflow.duration` metric may be normalized into series such as `persistence_workflow_duration_seconds_count`, `_sum`, and `_bucket` **if histograms are enabled**. Actual names depend on Micrometer version, naming conventions, and exporter settings; inspect `/actuator/prometheus` in a test environment before writing dashboards.
 
-Ví dụ các truy vấn **PromQL với classic histogram** trên metric minh họa:
+Example **PromQL queries for classic histograms** on the illustrative metric:
 
 ```promql
-# Số operations hoàn tất mỗi giây, gộp qua các instance.
+# Completed operations per second, summed across instances.
 sum(rate(persistence_workflow_duration_seconds_count{
   operation="create_order"
 }[5m]))
 
-# Tỷ lệ outcome=failure trong cùng ranh giới workflow.
+# Failure ratio within the same workflow boundary.
 sum(rate(persistence_workflow_duration_seconds_count{
   operation="create_order", outcome="failure"
 }[5m]))
@@ -309,7 +309,7 @@ sum(rate(persistence_workflow_duration_seconds_count{
   operation="create_order"
 }[5m]))
 
-# p95 workflow latency từ classic histogram buckets.
+# p95 workflow latency from classic histogram buckets.
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -320,53 +320,53 @@ histogram_quantile(
 )
 ```
 
-Chú ý:
+Notes:
 
-1. Các dòng comment `#` được hỗ trợ trong ví dụ PromQL trình bày riêng từng biểu thức; khi tạo một panel thật, **đưa từng truy vấn vào panel/series riêng**, không sao chép cả ba biểu thức nối tiếp như một truy vấn duy nhất.
-2. `histogram_quantile` trên classic histogram cần giữ nhãn bucket `le` khi tổng hợp. Với **native histogram** hoặc hệ backend khác, cú pháp có thể khác.
-3. Kết quả p95 là **ước lượng theo bucket**, cần chọn buckets đủ mịn quanh SLO. Histogram không được bật sẽ không có các series `_bucket` tương ứng.
-4. Nếu mẫu số tỷ lệ lỗi bằng 0 vì **không có traffic**, kết quả tỷ lệ không có nghĩa là "hệ thống khỏe 100%". Dashboard nên hiển thị `no data` và cân nhắc metric liveness riêng.
-5. Nếu các instance dùng định nghĩa labels/buckets khác nhau, biểu đồ gộp có thể sai. Cần quản trị metric contract như quản trị API schema.
+1. `#` comments are valid when presenting each PromQL expression individually; when building a real panel, **place each query into its own panel/series**, rather than pasting all three expressions sequentially as a single query.
+2. `histogram_quantile` on classic histograms must preserve the `le` bucket label when aggregating. For **native histograms** or other backends, syntax may differ.
+3. p95 is a **bucket-based estimate**, so choose buckets fine enough around the SLO. Without histograms enabled, `_bucket` series will not exist.
+4. If the error-ratio denominator is 0 because there is **no traffic**, an undefined ratio does not mean "100% healthy". Dashboards should show `no data` and consider a separate liveness metric.
+5. If instances use differing label or bucket definitions, aggregated charts can be wrong. Govern metric contracts just like API schemas.
 
-### 7.1. Rate và percentile phải có cửa sổ thích hợp
+### 7.1. Rates and Percentiles Require Appropriate Windows
 
-Một cửa sổ quá ngắn, ví dụ 10 giây với chỉ một vài request, khiến p99 thiếu ý nghĩa thống kê và dễ báo động giả. Cửa sổ quá dài có thể che sự cố mới phát sinh. Thường kết hợp **cửa sổ ngắn để phát hiện nhanh** và **cửa sổ dài để xác nhận bền vững**, kèm traffic tối thiểu và phân tách operation quan trọng.
+A window that is too short, such as 10 seconds with only a few requests, makes p99 statistically meaningless and triggers false alerts. A window that is too long can mask newly emerging incidents. Typically combine a **short window for fast detection** and a **long window for sustained confirmation**, paired with minimum traffic thresholds and separation of critical operations.
 
-**Lưu ý counters có thể reset** khi process restart. `rate()` trong Prometheus có cơ chế xử lý counter reset theo mô hình của nó; không tự tính `(new - old)/delta` rồi kết luận throughput âm khi counter đặt lại. Cần có metric process uptime/restart để giải thích những đoạn dữ liệu bị gián đoạn.
+**Remember that counters reset** on process restarts. Prometheus `rate()` handles counter resets according to its model; never manually compute `(new - old)/delta` and conclude negative throughput when a counter resets. Track process uptime/restart metrics to explain data discontinuities.
 
-## 8. Quan sát connection pool và timeout ở Java
+## 8. Observing Connection Pools and Timeouts in Java
 
-HikariCP thường cung cấp các metrics như active/idle/pending connections, thời gian chờ mượn connection và thời gian sử dụng connection khi được tích hợp Micrometer. Tên series phụ thuộc phiên bản và cấu hình binder; với Spring Boot/Actuator cần xác minh binder đã được bật và metric thật có mặt.
+HikariCP typically exposes metrics such as active/idle/pending connections, connection acquire time, and connection usage time when integrated with Micrometer. Exact series names depend on version and binder configuration; in Spring Boot/Actuator, verify the binder is enabled and real metrics are present.
 
-| Số đo | Dấu hiệu cần chú ý | Không nên kết luận vội |
+| Measurement | Signal to watch | Do not jump to conclusions |
 |---|---|---|
-| Active connections | Tiệm cận max pool liên tục | Không có nghĩa DB đang dùng hết CPU; có thể chờ lock/network |
-| Idle connections | Thường xuyên bằng 0 cùng lúc pending tăng | Không tự chứng minh phải tăng pool nếu DB đã bão hòa |
-| Pending threads / acquire queue | Người gọi chờ connection, timeout tăng | Cần xác định transaction hold time và instance count |
-| Acquire p95/p99 | Pool trở thành phần đáng kể của request latency | Không phải SQL latency; không nhầm với commit time |
-| Connection usage/hold duration | Giữ connection lâu, có thể do N+1, stream chưa đóng hoặc HTTP trong transaction | Phải xem ngữ cảnh thread/transaction, không chỉ kích thước pool |
-| Connection creation/failure | Reconnect storm, mạng không ổn, failover | Thêm connection có thể làm DB trầm trọng hơn |
+| Active connections | Continuously near max pool | Does not mean DB CPU is maxed; may be waiting on locks/network |
+| Idle connections | Frequently 0 while pending rises | Does not automatically prove pool size should increase if DB is saturated |
+| Pending threads / acquire queue | Callers waiting for connections, timeouts rising | Must examine transaction hold time and instance count |
+| Acquire p95/p99 | Pool is a major share of request latency | Not SQL latency; do not confuse with commit time |
+| Connection usage/hold duration | Connections held too long, e.g., N+1, unclosed streams, or HTTP calls in transactions | Must inspect thread/transaction context, not just pool size |
+| Connection creation/failure | Reconnect storms, unstable network, failover | Adding connections can worsen DB pressure |
 
-Ví dụ một cụm có **12 instance Java**, mỗi instance cấu hình `maximumPoolSize = 20`. Tổng **tối đa lý thuyết 240 DB connections** từ nhóm ứng dụng này, chưa kể worker, migration, admin và các phiên bản đang rolling deploy. PostgreSQL `max_connections` có thể thấp hơn tổng đó; ngay cả khi cao hơn, 240 backend đồng thời vẫn có thể làm latency xấu đi do CPU/memory/context switching. Vì vậy, **ngân sách connection phải được tính trên toàn cụm**, không chỉ mỗi pod.
+For example, a cluster has **12 Java instances**, each configured with `maximumPoolSize = 20`. That yields a **theoretical maximum of 240 DB connections** from this app group alone, before counting workers, migrations, admin sessions, and rolling deploy surge pods. PostgreSQL `max_connections` may be lower than that sum; even if higher, 240 concurrent backends can still degrade latency through CPU/memory/context switching. Therefore, **connection budgets must be calculated cluster-wide**, not per pod.
 
-### 8.1. Những timeout khác nhau phải có metric riêng
+### 8.1. Different Timeouts Need Separate Metrics
 
-| Timeout | Nó giới hạn điều gì? | Biểu hiện cần theo dõi |
+| Timeout | What does it bound? | Behavior to monitor |
 |---|---|---|
-| Pool `connectionTimeout` | Thời gian tối đa đợi mượn connection | Pool acquisition timeout, pending tăng |
-| JDBC `setQueryTimeout` | Thời gian statement được driver/DB thực thi theo hỗ trợ | Query cancel/timeout; không giới hạn toàn bộ HTTP request |
-| PostgreSQL `statement_timeout` | Thời gian statement theo chính sách DB | SQLSTATE `57014` có thể xuất hiện |
-| PostgreSQL `lock_timeout` | Thời gian chờ lấy lock của statement | Lỗi lock timeout, có thể SQLSTATE `55P03` tùy trường hợp |
-| Application/request deadline | Thời gian xử lý từ góc nhìn request/use-case | Request có thể đã timeout trước khi DB hủy xong |
-| Transaction timeout | Thời gian transaction theo manager/provider | Không tự áp dụng giống nhau lên mọi thao tác mạng ngoài DB |
+| Pool `connectionTimeout` | Max wait time to borrow a connection | Pool acquisition timeouts, rising pending threads |
+| JDBC `setQueryTimeout` | Statement execution duration per driver/DB support | Query cancel/timeout; does not bound full HTTP request |
+| PostgreSQL `statement_timeout` | Statement duration per DB policy | SQLSTATE `57014` may appear |
+| PostgreSQL `lock_timeout` | Statement lock wait duration | Lock timeout error, possibly SQLSTATE `55P03` depending on case |
+| Application/request deadline | Processing time from request/use-case view | Request may time out before DB finishes canceling |
+| Transaction timeout | Transaction duration per manager/provider | Does not automatically apply uniformly to external network calls |
 
-Khi một request bị timeout, không nên ghi chung `timeout=true` rồi mặc định nguyên nhân là SQL chậm. Cần ít nhất **phase**, loại exception và ngữ cảnh trace. Thay đổi timeout chỉ để che lỗi có thể kéo dài thời gian giữ connection và khiến pool bão hòa nhanh hơn.
+When a request times out, never log a generic `timeout=true` and assume slow SQL. Capture at least the **phase**, exception type, and trace context. Increasing timeouts merely to hide errors can prolong connection hold times and saturate the pool faster.
 
-## 9. PostgreSQL: tìm bằng chứng từ thống kê database
+## 9. PostgreSQL: Finding Evidence from Database Statistics
 
-Các view `pg_stat_*` cung cấp số liệu thực thi và trạng thái, nhưng **không tự lưu đầy đủ lịch sử p95 SQL**. Nên scrape thống kê thành time series, kết hợp tracing ứng dụng và dashboard của OS/cloud để có CPU, disk latency, IOPS và network.
+The `pg_stat_*` views provide execution and state metrics, but **do not retain full historical SQL p95 distributions**. Scrape statistics into time series and combine them with application tracing and OS/cloud dashboards for CPU, disk latency, IOPS, and network.
 
-### 9.1. Đếm transaction, rollback và deadlock
+### 9.1. Counting Transactions, Rollbacks, and Deadlocks
 
 ```sql
 SELECT datname,
@@ -381,9 +381,9 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-`xact_commit`, `xact_rollback` và `deadlocks` là **counter tích lũy kể từ `stats_reset`**. Muốn biết số commit/s cần lấy chênh lệch giữa hai lần đo hoặc dùng rate trên hệ metrics. `xact_commit` là **database transaction count**, không phải số order hay HTTP request. Cache hit `blks_hit / (blks_hit + blks_read)` có ích nhưng không chứng minh mọi truy vấn nhanh; buffer hit không loại trừ tranh khóa, CPU quá tải hoặc disk WAL chậm.
+`xact_commit`, `xact_rollback`, and `deadlocks` are **cumulative counters since `stats_reset`**. To get commits/s, take deltas between samples or compute rates in your metrics system. `xact_commit` is the **database transaction count**, not orders or HTTP requests. Cache hit ratio `blks_hit / (blks_hit + blks_read)` is informative, but does not prove queries are fast; buffer hits do not rule out lock contention, CPU saturation, or slow WAL disk writes.
 
-### 9.2. Session hiện tại, chờ khóa và transaction dài
+### 9.2. Current Sessions, Lock Waits, and Long Transactions
 
 ```sql
 SELECT state,
@@ -396,7 +396,7 @@ GROUP BY state, wait_event_type, wait_event
 ORDER BY sessions DESC;
 ```
 
-Nếu nhiều session có `wait_event_type = 'Lock'`, có thể có contention hoặc một transaction giữ khóa lâu. Nếu nhiều session `idle in transaction`, ứng dụng có thể giữ connection/snapshot không cần thiết, ảnh hưởng lock hoặc vacuum. Để tìm transaction lâu theo mốc DB đang biết:
+If many sessions show `wait_event_type = 'Lock'`, there may be contention or a transaction holding locks for too long. If many sessions are `idle in transaction`, the application may be holding connections/snapshots unnecessarily, impacting locks or vacuum. To find long-running transactions using the DB clock:
 
 ```sql
 SELECT pid,
@@ -412,11 +412,11 @@ ORDER BY xact_start
 LIMIT 20;
 ```
 
-Đây là **ảnh chụp hiện tại**, không cho biết mọi lock wait từng xảy ra. Đừng chạy `pg_terminate_backend` chỉ vì transaction age lớn: có thể đó là migration, backup hoặc một công việc quan trọng. Trước khi hủy session cần quy trình điều tra, đánh giá hậu quả rollback và người có quyền ra quyết định.
+This is a **point-in-time snapshot**, not a record of every lock wait that occurred. Never run `pg_terminate_backend` solely because `transaction_age` is large: it could be a migration, backup, or critical job. Terminating a session requires an investigation workflow, rollback impact assessment, and authorized approval.
 
-### 9.3. Truy vấn gây tổng chi phí lớn với `pg_stat_statements`
+### 9.3. High Total-Cost Queries with `pg_stat_statements`
 
-Khi extension đã được cài và cấu hình `shared_preload_libraries` phù hợp (đồng thời có quyền đọc), một truy vấn ví dụ:
+When the extension is installed and configured in `shared_preload_libraries` (with read privileges granted), an example query is:
 
 ```sql
 SELECT queryid,
@@ -430,11 +430,11 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-Kết quả giúp nhận diện các **query shapes** có tổng thời gian thực thi cao. Nó **không đo thời gian chờ connection trong HikariCP** hoặc toàn bộ thời gian render API. Các trường có thể thay đổi theo phiên bản PostgreSQL/extension và quyền; `query` có thể chứa thông tin nhạy cảm hoặc literal trong một số trường hợp nên phải hạn chế quyền và cách xuất log/metrics.
+Results help identify **query shapes** with high cumulative execution time. It **does not measure HikariCP connection wait time** or full API rendering time. Columns vary by PostgreSQL/extension version and permissions; `query` can contain sensitive info or literals in some cases, so restrict access and how logs/metrics are exported.
 
-Xem `EXPLAIN (ANALYZE, BUFFERS)` với dữ liệu đại diện để hiểu kế hoạch, index scan, row estimates và block reads. **`EXPLAIN ANALYZE` thực thi SQL thật**; không chạy vô ý trên câu `UPDATE/DELETE` hoặc truy vấn lớn ở production. Sử dụng transaction rollback khi phù hợp cũng không loại bỏ mọi tác dụng phụ ngoài DB hay mọi chi phí của câu lệnh.
+Inspect `EXPLAIN (ANALYZE, BUFFERS)` on representative data to understand query plans, index scans, row estimates, and block reads. **`EXPLAIN ANALYZE` actually executes the SQL**; do not run it carelessly on `UPDATE/DELETE` or heavy queries in production. Wrapping in a transaction rollback when appropriate still does not eliminate all external side effects or statement execution cost.
 
-### 9.4. Replication lag và WAL cũng là tín hiệu chất lượng dữ liệu
+### 9.4. Replication Lag and WAL Are Also Data Quality Signals
 
 ```sql
 SELECT application_name, state, sync_state,
@@ -443,13 +443,13 @@ SELECT application_name, state, sync_state,
 FROM pg_stat_replication;
 ```
 
-Các trường trên xuất hiện theo điều kiện replica/replication phù hợp; độ trễ thời gian có semantics riêng và có thể `NULL` khi không có tín hiệu gần đây. Không suy ra "replica mới nhất" chỉ vì `replay_lag` ngắn hoặc bằng `NULL`. Nếu ứng dụng cần *read-your-writes*, phải thiết kế routing đọc primary hoặc so sánh vị trí WAL/version theo cơ chế được hỗ trợ; **SQL response latency tốt nhưng dữ liệu stale vẫn là sự cố chất lượng**.
+These fields appear when replicas/replication are active; lag intervals have specific semantics and can be `NULL` without recent activity. Do not conclude "replica is up to date" just because `replay_lag` is small or `NULL`. If the application needs *read-your-writes*, design primary read routing or compare WAL/version positions using a supported mechanism; **fast SQL response latency with stale data is still a quality incident**.
 
-Ngoài PostgreSQL views, theo dõi disk/WAL occupancy, I/O queue, CPU, network, replication slot retention, archive backlog và backup restore readiness. Nhiều lỗi hiệu năng xuất hiện ở storage hoặc hạ tầng chứ không nằm trong thời gian CPU của SQL statement.
+Beyond PostgreSQL views, monitor disk/WAL usage, I/O queues, CPU, network, replication slot retention, archive backlog, and backup restore readiness. Many performance issues originate in storage or infrastructure rather than SQL statement CPU time.
 
-## 10. Kết hợp distributed tracing và structured logging
+## 10. Combining Distributed Tracing and Structured Logging
 
-**Metrics** cho biết phạm vi và xu hướng của sự cố, **traces** cho biết đường đi và các khoảng chờ của một yêu cầu cụ thể, còn **logs** lưu dấu sự kiện và thông tin lỗi để điều tra. Ba loại dữ liệu không thay thế nhau; một hệ thống đầy đủ cần liên kết được chúng mà vẫn giữ giới hạn bảo mật và chi phí.
+**Metrics** show the scope and trend of an issue, **traces** show the execution path and wait intervals of a specific request, and **logs** capture event records and error details for investigation. The three signals do not replace each other; a complete system correlates them while maintaining security and cost boundaries.
 
 ```mermaid
 sequenceDiagram
@@ -470,11 +470,11 @@ sequenceDiagram
     API-->>Broker: outbox dispatcher publishes later
 ```
 
-**Không xem bước publish ở dispatcher là phần đồng bộ của request** nếu nó xảy ra sau commit, trong một worker riêng. Cần liên kết thông qua một operation/correlation ID có phạm vi và quyền truy cập phù hợp, nhưng trạng thái giao message và consumer là **giao dịch/thời điểm khác**. `trace_id` có thể kết nối log/traces của các service khi propagation được thiết lập; không được tự suy ra mọi batch/queue đều sẽ nối được thành một trace duy nhất.
+**Do not treat the dispatcher publish step as synchronous with the request** if it happens post-commit in a separate worker. Link them through a properly scoped and access-controlled operation/correlation ID, recognizing that message delivery and consumer processing belong to a **different transaction and point in time**. A `trace_id` can link logs/traces across services when propagation is configured; never assume every batch or queue automatically stitches into one trace.
 
-### 10.1. Span và attributes có ranh giới rõ
+### 10.1. Spans and Attributes with Clear Boundaries
 
-Trong OpenTelemetry hoặc một hệ tracing tương tự, có thể tổ chức:
+In OpenTelemetry or a similar tracing system, spans can be structured as:
 
 ```text
 HTTP POST /orders [server span]
@@ -483,16 +483,16 @@ HTTP POST /orders [server span]
        ├── db.connection.acquire [client/internal span]
        ├── db.sql UPDATE inventory [client span]
        ├── db.sql INSERT orders [client span]
-       └── transaction.commit [internal/client span nếu đo được]
+       └── transaction.commit [internal/client span if measurable]
 ```
 
-Đây là mô hình minh họa, **không hứa mọi driver/instrumentation tự tạo đủ các span**. Kiểm tra cơ chế instrumentation cụ thể; không tạo span commit giả nếu không có hook hoặc chứng cứ đáng tin. Một số auto-instrumentation ghi thời gian `executeQuery` nhưng không ghi toàn bộ thời gian deserialize, mapping hoặc flush ORM, nên tránh suy đoán từ tên span.
+This is an illustrative model, **not a guarantee that every driver/instrumentation produces all these spans automatically**. Verify your exact instrumentation; do not fabricate fake commit spans without hooks or reliable evidence. Some auto-instrumentation records `executeQuery` duration without capturing full deserialization, mapping, or ORM flush time, so avoid guessing from span names alone.
 
-Attributes nên **low-cardinality** khi dùng để nhóm metrics: `service`, `environment`, `db.system`, `operation` (`create_order`, `load_customer`), `outcome`, `error.category`. Chỉ đưa tên bảng hoặc normalized query shape nếu chính sách cho phép và số lượng có kiểm soát. Với tracing, một operation ID hoặc tenant ID có thể hữu ích cho điều tra nhưng phải được bảo vệ, giới hạn retention/truy cập và **không tự sao chép thành Prometheus label**.
+Attributes used for metric grouping must stay **low-cardinality**: `service`, `environment`, `db.system`, `operation` (`create_order`, `load_customer`), `outcome`, `error.category`. Include table names or normalized query shapes only if policy permits and cardinality stays controlled. In traces, an operation ID or tenant ID can aid debugging, but must be protected with retention/access limits and **never copied directly into Prometheus labels**.
 
-### 10.2. Structured logs: bám vào sự kiện, không dump toàn bộ SQL
+### 10.2. Structured Logs: Stick to Events, Do Not Dump Full SQL
 
-Ví dụ một sự kiện lỗi phù hợp với JSON structured logging:
+Example error event suitable for JSON structured logging:
 
 ```json
 {
@@ -509,192 +509,188 @@ Ví dụ một sự kiện lỗi phù hợp với JSON structured logging:
 }
 ```
 
-Giá trị trên là **dữ liệu giả** minh họa. Không lưu mật khẩu kết nối, session cookie, raw token, thông tin thẻ, email hay payload đầy đủ trong log/trace. Tránh log SQL với tham số chứa thông tin cá nhân; nếu bật log slow query, ưu tiên prepared-statement template hoặc fingerprint được kiểm soát, kèm cơ chế che dữ liệu. Cần hạn chế quyền xem log, thời hạn lưu, quyền xóa và tuyến truyền log như mọi dữ liệu có thể nhạy cảm khác.
+Values above are **synthetic illustrative data**. Never store connection passwords, session cookies, raw tokens, card details, emails, or full payloads in logs/traces. Avoid logging SQL with parameters containing personal data; if slow query logging is enabled, prefer prepared-statement templates or controlled fingerprints with data masking. Restrict log viewing access, retention periods, deletion permissions, and log transport channels just like any other potentially sensitive data.
 
-### 10.3. Sampling và tình huống mất span
+### 10.3. Sampling and Missing Spans
 
-Thu thập mọi trace ở tốc độ rất cao có thể tốn storage/network lớn. Có thể dùng sampling phù hợp, ưu tiên lưu các trace có lỗi/độ trễ cao theo khả năng hệ thống. Nhưng **không dùng tỷ lệ lỗi từ số trace được sample** để đại diện traffic nếu sampling lệch theo lỗi, hoặc chưa có hiệu chỉnh trọng số. **SLI/SLO nên dựa vào counters/histograms có cơ chế thu thập ổn định**, traces hỗ trợ chẩn đoán nguyên nhân.
+Collecting every trace at very high throughput incurs heavy storage/network cost. You can apply appropriate sampling, prioritizing error or high-latency traces where supported. However, **never calculate overall error rates from sampled trace counts** if sampling is biased toward errors or unadjusted for weights. **SLIs/SLOs should rely on reliably collected counters/histograms**, while traces assist root-cause diagnosis.
 
-Nếu request đi qua `@Async`, queue, executor hoặc thread khác, kiểm tra context propagation; trace bị đứt không nhất thiết do dependency không được gọi. Với R2DBC/reactive, context có thể được truyền theo reactive execution model thay vì ThreadLocal JDBC; không áp dụng giả định truyền MDC/transaction context trên mọi publisher.
+If a request crosses `@Async`, queues, executors, or different threads, check context propagation; a broken trace does not necessarily mean a dependency was never called. With R2DBC/reactive stacks, context propagates via the reactive execution model rather than JDBC `ThreadLocal`; do not assume MDC/transaction context propagates automatically across arbitrary publishers.
 
-## 11. Dashboard vận hành: nối triệu chứng với nguyên nhân
+## 11. Operational Dashboards: Connecting Symptoms to Causes
 
-Dashboard nên có thứ tự từ **triệu chứng người dùng** tới **dependency** và **tài nguyên**, thay vì tạo một trang gồm nhiều đồ thị mà không biết phải hành động thế nào.
+Dashboards should flow from **user symptoms** to **dependencies** and **resources**, instead of presenting a wall of graphs with no clear action path.
 
-| Nhóm dashboard | Panel quan trọng | Câu hỏi vận hành |
+| Dashboard group | Key panels | Operational question |
 |---|---|---|
-| **Business/API** | Offered/completed rate, success/error rate, p95/p99 theo operation | Người dùng đang gặp lỗi hay chậm ở tính năng nào? |
-| **Database workflow** | Transaction duration, retry, commit unknown, rollback counts | Lỗi nằm ở thực thi, commit hay đối soát? |
-| **JDBC pool** | Active/idle/pending, acquire p95/p99, connection timeout | Có đang đợi lấy connection hoặc giữ connection quá lâu? |
-| **SQL/database** | Top query fingerprints, wait events, locks, deadlocks, active sessions | Câu SQL hay loại contention nào đang giới hạn xử lý? |
-| **Infrastructure** | CPU, I/O latency, disk queue, WAL bytes, memory, network | DB bị giới hạn bởi tài nguyên vật lý nào? |
-| **Replication/async** | Replica lag, outbox backlog age, consumer failure/retry | Dữ liệu đã commit có được nhìn thấy/xử lý đúng hạn không? |
-| **Change annotations** | Deploy, migration, index build, failover, feature flag | Mốc sự cố có trùng thay đổi hệ thống không? |
+| **Business/API** | Offered/completed rate, success/error rate, p95/p99 by operation | Which feature is failing or slow for users? |
+| **Database workflow** | Transaction duration, retries, commit unknown, rollback counts | Is the failure in execution, commit, or reconciliation? |
+| **JDBC pool** | Active/idle/pending, acquire p95/p99, connection timeouts | Are requests waiting for connections or holding them too long? |
+| **SQL/database** | Top query fingerprints, wait events, locks, deadlocks, active sessions | Which SQL or contention type is limiting throughput? |
+| **Infrastructure** | CPU, I/O latency, disk queue, WAL bytes, memory, network | Which physical resource constrains the DB? |
+| **Replication/async** | Replica lag, outbox backlog age, consumer failure/retry | Is committed data visible and processed on time? |
+| **Change annotations** | Deploys, migrations, index builds, failovers, feature flags | Does the incident align with a system change? |
 
-Với hệ multi-tenant hoặc sharding, dashboard cần lọc theo **shard/cluster/region** ở mức số lượng series có kiểm soát. Không gắn từng `tenant_id` vào tất cả metrics nếu có hàng trăm nghìn tenant; có thể đo riêng một số nhóm tổng hợp hoặc dùng log/traces có truy cập kiểm soát cho điều tra tenant cụ thể. Cần định nghĩa rõ chỉ số trung bình toàn cụm để không che một shard đang bị nóng.
+In multi-tenant or sharded systems, dashboards should filter by **shard/cluster/region** with controlled series counts. Do not attach `tenant_id` to all metrics if you have hundreds of thousands of tenants; aggregate by cohorts or use access-controlled logs/traces for tenant-specific debugging. Clearly define cluster-wide averages so they do not mask a single hot shard.
 
-### 11.1. Một dấu hiệu điển hình: p99 tăng nhưng SQL mean không tăng
+### 11.1. A Classic Signature: p99 Rises While SQL Mean Stays Flat
 
-Giả sử:
+Suppose:
 
 ```text
-create_order p99:             120 ms -> 1.800 ms
+create_order p99:             120 ms -> 1,800 ms
 SQL mean execution:            18 ms ->    20 ms
 Hikari pending:                 0    ->    60
-Hikari acquire p99:              5 ms -> 1.500 ms
+Hikari acquire p99:              5 ms -> 1,500 ms
 DB active sessions:             12   ->    12
 ```
 
-Kết quả gợi ý **bottleneck trước khi SQL chạy**, ví dụ số request tăng, connection giữ quá lâu ở một code path khác hoặc pool size không khớp concurrency. Chưa thể kết luận DB không liên quan: cần kiểm tra connection usage, transaction dài, N+1, code giữ connection trong lúc gọi HTTP và tình trạng DB wait. **Tăng pool ngay** có thể chuyển hàng chờ xuống PostgreSQL và làm hệ chậm hơn nếu DB đã bão hòa.
+This points to a **bottleneck before SQL runs**, such as increased request concurrency, connections held too long on another code path, or pool sizing mismatch. You still cannot rule out the DB: inspect connection usage, long transactions, N+1 queries, HTTP calls inside transactions, and DB wait states. **Increasing the pool immediately** can shift the queue straight into PostgreSQL and slow the entire system further if the DB is already saturated.
 
-## 12. Cảnh báo theo SLO, burn rate và khả năng hành động
+## 12. SLO-Based Alerting, Burn Rate, and Actionability
 
-Một cảnh báo tốt phải trả lời được: **điều gì ảnh hưởng người dùng, mức độ nghiêm trọng, nguồn bằng chứng nào và người trực cần làm gì**. Không nên chỉ đặt hàng trăm cảnh báo `CPU > 80%` không có ngữ cảnh workload; CPU cao nhưng SLO vẫn tốt có thể là sử dụng tài nguyên bình thường, còn pool pending tăng với CPU thấp có thể là sự cố nghiêm trọng.
+A good alert answers: **what impacts users, how severe is it, where is the evidence, and what should the on-call engineer do**. Avoid creating hundreds of `CPU > 80%` alerts without workload context; high CPU with healthy SLOs can be normal utilization, whereas rising pool pending with low CPU can be a severe outage.
 
-### 12.1. Error-budget burn rate
+### 12.1. Error-Budget Burn Rate
 
-Với SLO thành công `99,9%`, tỷ lệ lỗi được phép về mặt số lượng là `0,1% = 0,001`. Một cách định nghĩa **burn rate** là:
+With a `99.9%` success SLO, the allowed failure ratio is `0.1% = 0.001`. One definition of **burn rate** is:
 
 \[
-\text{burn rate}=\frac{\text{tỷ lệ lỗi quan sát được}}{1-\text{mục tiêu thành công}}
+\text{burn rate}=\frac{\text{observed error ratio}}{1-\text{success target}}
 \]
 
-Nếu tỷ lệ lỗi kỹ thuật trên nhóm yêu cầu hợp lệ là **2%** trong cửa sổ đo, burn rate minh họa là `0,02 / 0,001 = 20`. Với cùng traffic mix, error budget đang bị tiêu thụ **nhanh hơn 20 lần** tốc độ tương ứng với mục tiêu. Đây là cách đánh giá mức độ khẩn cấp; không thay thế việc kiểm tra sample size, traffic biến động và cửa sổ SLO thật.
+If the technical error ratio on valid requests is **2%** during the window, the illustrative burn rate is `0.02 / 0.001 = 20`. At that traffic mix, the error budget is being consumed **20 times faster** than the rate corresponding to the objective. This helps gauge urgency, though it does not replace checking sample size, traffic fluctuations, and actual SLO windows.
 
-Nên cân nhắc **multi-window alerts**: cửa sổ ngắn để thấy sự cố cấp tính, cửa sổ dài để xác nhận xu hướng, cùng ngưỡng tỷ lệ lỗi và lượng traffic tối thiểu. Một spike 2 lỗi trên 3 request ở một endpoint ít dùng không nên có cùng mức pager với hàng nghìn giao dịch ghi bị lỗi, dù tỷ lệ phần trăm có thể cao hơn.
+Consider **multi-window alerts**: a short window to detect acute incidents and a long window to confirm sustained impact, combined with error-ratio thresholds and minimum traffic gates. A spike of 2 errors out of 3 requests on a low-traffic endpoint should not trigger the same pager severity as thousands of failed write transactions, even though the percentage is higher.
 
-### 12.2. Cảnh báo nguyên nhân nên bổ trợ cảnh báo triệu chứng
+### 12.2. Cause Alerts Should Complement Symptom Alerts
 
-| Cảnh báo | Khi nào hữu ích | Hướng hành động |
+| Alert | When useful | Action path |
 |---|---|---|
-| Use-case success SLO burn cao | Có khách hàng bị ảnh hưởng | Xác định operation, phiên bản và dependency gây lỗi |
-| p99 của thao tác ghi vượt mục tiêu kéo dài | Chậm gây timeout dù chưa có 5xx | Xem pool acquire, SQL spans, lock wait, commit latency |
-| Pool acquisition timeout tăng | Không mượn được connection | Kiểm tra transaction hold time, max pool, tổng session và DB pressure |
-| Deadlock/serialization retry tăng | Tranh chấp dữ liệu cao | Tìm hot keys, thứ tự khóa, transaction duration, retry budget |
-| `commit_unknown` tồn đọng | Rủi ro ghi trùng/thiếu khi xử lý lại | Kích hoạt đối soát theo operation ID, không retry mù |
-| Outbox backlog age vượt SLO | Dữ liệu đã commit nhưng downstream chưa cập nhật | Kiểm tra dispatcher, broker và dedup consumer |
-| Replica lag ảnh hưởng read SLO | API có thể trả dữ liệu stale | Route đọc primary khi cần, xử lý nguyên nhân lag |
-| WAL/disk time-to-full ngắn | Nguy cơ DB ngừng ghi, RPO/RTO bị ảnh hưởng | Kiểm tra WAL archiver, slot và storage; không xóa WAL bằng tay |
+| High use-case success SLO burn | Customers are impacted | Identify failing operation, release version, and dependency |
+| Write p99 persistently over target | Slowness causes timeouts even without 5xx | Inspect pool acquire, SQL spans, lock waits, commit latency |
+| Pool acquisition timeouts rising | Connections cannot be borrowed | Check transaction hold time, max pool, total sessions, DB pressure |
+| Deadlock/serialization retries rising | High data contention | Find hot keys, lock ordering, transaction duration, retry budget |
+| `commit_unknown` backlog | Risk of duplicate/missing writes on retry | Trigger reconciliation by operation ID; do not retry blindly |
+| Outbox backlog age exceeding SLO | Data committed but downstream not updated | Check dispatcher, broker, and consumer deduplication |
+| Replica lag impacting read SLO | API may return stale data | Route reads to primary where needed; resolve lag cause |
+| Short WAL/disk time-to-full | Risk of DB stopping writes or breaching RPO/RTO | Inspect WAL archiver, slots, and storage; never delete WAL manually |
 
-Ngưỡng cần được đo từ baseline và mức tải thiết kế: ví dụ alarm acquisition p99 trên 200 ms chỉ có ý nghĩa nếu endpoint SLO và pool policy cho thấy 200 ms là ngưỡng xấu. Kèm link dashboard, sample trace, runbook và đầu mối chịu trách nhiệm; tránh một cảnh báo không có người nhận hoặc chỉ dẫn.
+Thresholds must be calibrated from baselines and design load: e.g., an alert on acquisition p99 > 200 ms only makes sense if endpoint SLOs and pool policies show 200 ms is problematic. Include dashboard links, sample traces, runbooks, and an owning team; avoid unowned or unactionable alerts.
 
-## 13. Runbook điều tra khi latency hoặc error rate tăng
+## 13. Investigation Runbook for Rising Latency or Error Rates
 
-Khi nhận cảnh báo persistence, cần phân biệt **triệu chứng, vị trí nghẽn và tác động đến tính đúng đắn dữ liệu**. Một quy trình tối thiểu:
+When receiving a persistence alert, separate **symptoms, bottleneck location, and data correctness impact**. A minimum workflow:
 
-1. **Xác minh ảnh hưởng người dùng:** operation nào lỗi/chậm, bắt đầu lúc nào, bao nhiêu request, có mất xác nhận commit hoặc backlog đối soát không? Tránh coi dashboard metric no-data là tỷ lệ lỗi bằng 0.
-2. **So sánh offered load và completed throughput:** request tăng đột biến, retries khuếch đại tải hay số hoàn tất giảm vì dependency không theo kịp?
-3. **Xem timeline ở ranh giới Java:** request p95/p99, pool acquisition, connection usage, SQL spans, transaction completion. Tìm dấu hiệu phần thời gian nào thực sự tăng.
-4. **Xem PostgreSQL và hạ tầng:** active sessions, `wait_event_type`, lock owners, `pg_stat_statements`, deadlock/rollback rate, CPU/IO, WAL, replica lag và disk.
-5. **Đối chiếu thời điểm thay đổi:** deploy, migration, index build, feature flag, autoscale, failover, backup, batch job hoặc lưu lượng không bình thường.
-6. **Giảm tải có kiểm soát khi cần:** dừng/tạm giới hạn báo cáo nặng, đặt queue hữu hạn, hạn chế retry storm và ưu tiên nghiệp vụ quan trọng. Không bỏ constraint, tắt durable commit hoặc tăng pool mù quáng.
-7. **Xử lý dữ liệu chưa rõ kết quả:** trường hợp mất kết nối lúc commit cần dùng operation ID, đối soát nguồn ghi, bảo đảm idempotency; không tái gửi một lệnh thanh toán hay ghi không idempotent chỉ vì API báo timeout.
-8. **Kiểm tra phục hồi thật:** sau khi rollback code/tối ưu query, quan sát p95/p99, error rate, pool pending, lock wait, retry và backlog **trở về mức ổn định**, không chỉ thấy CPU giảm.
-9. **Lưu bằng chứng và bài học:** trace IDs, mốc sự cố, dashboard links, thay đổi đã thử, mức ảnh hưởng và cải tiến metric/runbook cần thêm.
+1. **Confirm user impact:** which operation is failing/slow, when did it start, how many requests are affected, and are there unconfirmed commits or reconciliation backlogs? Never treat missing dashboard metrics (`no data`) as a 0% error rate.
+2. **Compare offered load vs. completed throughput:** did incoming requests spike, are retries amplifying load, or did completions drop because a dependency fell behind?
+3. **Inspect the timeline at the Java boundary:** request p95/p99, pool acquisition, connection usage, SQL spans, transaction completion. Identify which component actually grew.
+4. **Inspect PostgreSQL and infrastructure:** active sessions, `wait_event_type`, lock owners, `pg_stat_statements`, deadlock/rollback rates, CPU/IO, WAL, replica lag, and disk.
+5. **Correlate with change events:** deploys, migrations, index builds, feature flags, autoscale events, failovers, backups, batch jobs, or abnormal traffic.
+6. **Apply controlled load shedding if needed:** pause or throttle heavy reports, enforce bounded queues, curb retry storms, and prioritize critical operations. Never drop constraints, disable durable commits, or blindly enlarge the pool.
+7. **Handle uncertain outcomes:** for disconnects during commit, reconcile via operation IDs against the authoritative write source and ensure idempotency; never resend a payment or non-idempotent write solely because an API timed out.
+8. **Verify genuine recovery:** after rolling back code or tuning queries, confirm p95/p99, error rates, pool pending, lock waits, retries, and backlogs **return to steady state**, not just that CPU dropped.
+9. **Record evidence and lessons:** trace IDs, incident timestamps, dashboard links, attempted changes, impact scope, and metric/runbook improvements.
 
 ```mermaid
 flowchart TD
-    A[Alert: p99 data operation tăng] --> B{Pool acquire p99 tăng?}
-    B -->|Có| C[Kiểm tra pending, hold time, connection budget]
-    B -->|Không| D{DB wait / lock cao?}
-    D -->|Có| E[Tìm lock owner, transaction dài, hot row]
-    D -->|Không| F[Kiểm tra query plan, I/O, WAL, network, commit]
-    C --> G[Giảm tải và khắc phục nguyên nhân giữ connection]
-    E --> H[Giảm contention, điều chỉnh transaction và retry]
-    F --> I[Tối ưu dependency theo bằng chứng]
-    G --> J[Đo lại latency, errors, rate, backlog]
+    A[Alert: data operation p99 rising] --> B{Pool acquire p99 rising?}
+    B -->|Yes| C[Check pending, hold time, connection budget]
+    B -->|No| D{DB waits / locks high?}
+    D -->|Yes| E[Find lock owner, long transactions, hot rows]
+    D -->|No| F[Check query plan, I/O, WAL, network, commit]
+    C --> G[Shed load and fix connection hold causes]
+    E --> H[Reduce contention, adjust transactions and retries]
+    F --> I[Optimize dependency based on evidence]
+    G --> J[Re-measure latency, errors, rate, backlog]
     H --> J
     I --> J
 ```
 
-### 13.1. Không để thao tác cứu hệ thống tạo sự cố dữ liệu
+### 13.1. Do Not Let Mitigation Create a Data Incident
 
-- Dừng một session PostgreSQL có thể làm rollback transaction đang chạy; không tự `pg_terminate_backend` theo tuổi transaction nếu chưa có quyền và đánh giá tác động.
-- Tăng `max_connections`/pool có thể nâng concurrency trên một backend đã bão hòa, khiến lock wait hoặc IO queue tăng thêm.
-- Retry lỗi serialization/deadlock phải bắt đầu **transaction mới**, giới hạn attempts/backoff, và nghiệp vụ ngoài DB phải được thiết kế idempotent.
-- Failover trong lúc lỗi kết nối phải dùng fencing và routing đúng primary; không để hai node cùng nhận ghi.
-- Đọc kết quả từ replica có lag không đủ để kết luận transaction chưa commit hay đơn hàng chưa tồn tại.
+- Terminating a PostgreSQL session rolls back its active transaction; never run `pg_terminate_backend` based on transaction age alone without authorization and impact assessment.
+- Increasing `max_connections` or pool sizes can raise concurrency against an already saturated backend, worsening lock waits or I/O queues.
+- Retrying serialization/deadlock errors must start a **new transaction**, bound attempts/backoff, and keep external business actions idempotent.
+- Failover during connection errors must use proper fencing and primary routing; never allow two nodes to accept writes simultaneously.
+- Reading from a lagging replica is insufficient to prove a transaction never committed or an order does not exist.
 
-Runbook tốt là runbook có thể thực hiện trong điều kiện căng thẳng mà **không đánh đổi tính nhất quán hoặc khả năng phục hồi dữ liệu** lấy vài mili giây latency tạm thời.
+A good runbook is executable under stress without **trading data consistency or recoverability** for a few milliseconds of temporary latency relief.
 
-## 14. Kiểm thử hệ thống quan sát như một phần của tính năng
+## 14. Testing Observability as a First-Class Feature
 
-Metrics và traces cũng có bug: một timer dừng trước commit, counter tăng hai lần, tag chứa ID tạo hàng triệu series, hoặc trường SQLSTATE biến mất sau khi nâng JDBC driver. Vì vậy nên có **integration tests cho telemetry contract** bên cạnh test nghiệp vụ.
+Metrics and traces can also have bugs: a timer stops before commit, a counter increments twice, a tag includes an ID creating millions of series, or SQLSTATE vanishes after a JDBC driver upgrade. Maintain **integration tests for telemetry contracts** alongside business tests.
 
-| Kịch bản thử | Thao tác | Kỳ vọng về telemetry |
+| Test scenario | Action | Expected telemetry |
 |---|---|---|
-| Thành công | Gọi service tạo order và commit | Một workflow sample success, duration không âm, trace tương ứng nếu được sample |
-| Constraint violation | Tạo order trùng ID | Failure được phân loại, không log tham số nhạy cảm, SLI dựa trên policy |
-| Deadlock/serialization | Gây tranh chấp có điều khiển trên DB test | SQLSTATE thích hợp được ghi nhận, retries và kết quả cuối được đếm tách |
-| Connection pool cạn | Mượn hết connection, yêu cầu mới đợi/timeout | Acquire latency/pending tăng và lỗi nằm ở pool, không giả thành slow SQL |
-| Transaction bị đánh dấu rollback-only | Inner `REQUIRED` lỗi, outer vẫn cố commit | Kết quả rollback/`UnexpectedRollbackException` không bị gắn nhầm success |
-| Commit mất kết nối | Mô phỏng lỗi kết nối ở thời điểm commit phù hợp | Outcome được đánh dấu **chưa rõ**, kích hoạt tra cứu/đối soát |
-| SQL chậm/khóa chờ | Giữ lock bằng connection khác | Request latency và DB wait tăng, trace không bị cắt sai mốc |
-| Tăng tải với retry | Cho offered rate vượt completed capacity | Queue/backlog/pending và retry metrics cho thấy saturation |
-| Replica bị lag | Tạm giảm apply/replay trong môi trường test | Freshness SLI tăng dù query duration có thể vẫn thấp |
-| Process restart | Khởi động lại instance giữa hai lần scrape | Dashboard xử lý counter reset, không sinh throughput âm giả |
-| Truyền trace qua queue | Worker nhận message với context được phép | Có tương quan phù hợp, không suy diễn mất connection DB giữa threads |
-| Thông tin nhạy cảm | Gửi dữ liệu có token/email/ID trong payload test | Metric labels/log mặc định không phơi lộ secrets hoặc SQL parameters |
+| Success | Call service to create order and commit | One `success` workflow sample, non-negative duration, trace present if sampled |
+| Constraint violation | Create order with duplicate ID | Failure classified properly, no sensitive params logged, SLI follows policy |
+| Deadlock/serialization | Trigger controlled contention on test DB | Appropriate SQLSTATE recorded, retries and final outcome counted separately |
+| Pool exhaustion | Exhaust all connections; new request waits/times out | Acquire latency/pending rise and error attributed to pool, not mislabeled slow SQL |
+| Transaction marked rollback-only | Inner `REQUIRED` fails, outer attempts commit | Rollback/`UnexpectedRollbackException` outcome is not mislabeled `success` |
+| Commit connection loss | Simulate connection failure at commit boundary | Outcome marked **unknown**, triggers lookup/reconciliation |
+| Slow SQL / lock wait | Hold lock via another connection | Request latency and DB wait rise; trace spans remain aligned to real boundaries |
+| Overload with retries | Drive offered rate above completion capacity | Queues/backlog/pending and retry metrics show saturation |
+| Replica lag | Artificially slow apply/replay in test env | Freshness SLI rises even while query duration remains low |
+| Process restart | Restart instance between scrapes | Dashboards handle counter resets without negative throughput spikes |
+| Trace propagation across queue | Worker processes message with permitted context | Properly correlated without falsely implying shared DB connection across threads |
+| Sensitive data | Send test payload with tokens/emails/IDs | Default metric labels and logs do not leak secrets or SQL parameters |
 
-### 14.1. Tránh test chỉ bằng mock repository
+### 14.1. Avoid Testing Only with Mocked Repositories
 
-Mock có thể xác nhận method Java được gọi nhưng không chứng minh pool pending, khóa DB hay transaction commit được đo đúng. Với các trường hợp SQLSTATE, rollback và latency commit, cần **PostgreSQL thật trong integration environment** và transaction manager/driver tương tự production. Tránh dùng test bao ngoài bằng `@Transactional` rồi rollback ở cuối khiến lỗi chỉ xuất hiện khi commit thực tế bị che khuất.
+Mocks verify Java method calls, but cannot prove pool pending, DB locks, or transaction commits are measured accurately. For SQLSTATE handling, rollbacks, and commit latency, use a **real PostgreSQL instance in an integration environment** with production-like transaction manager and driver behavior. Avoid wrapping tests in `@Transactional` that auto-rolls back at the end, as this masks errors that only occur on real commit.
 
-Đối với race condition, dùng barrier/latch để kiểm soát lịch tác vụ; không dựa vào `Thread.sleep` tùy ý. Khi thử failover, kill connection hoặc làm chậm database, **không chạy fault injection phá hoại trên production**. Đo tác động trên dữ liệu thử và giới hạn số request, duration và concurrent connections của test.
+For race conditions, use barriers/latches to control scheduling deterministically rather than arbitrary `Thread.sleep` calls. When testing failover, connection kills, or DB slowdowns, **never run destructive fault injection in production**. Measure impact on test data and bound request volume, duration, and concurrent connections.
 
-### 14.2. Kiểm tra khả năng dùng dashboard khi metrics bị thiếu
+### 14.2. Verify Dashboards Handle Missing Metrics
 
-Một hệ giám sát phải cho biết khi **không thu thập được metrics**: exporter hỏng, target ngừng scrape, Prometheus quá tải hoặc thiếu quyền. Dashboard không nên hiển thị giá trị 0 thay cho mẫu không được thu thập; 0 lỗi/giây có thể nghĩa là không có traffic, hệ ngừng hoạt động hoặc exporter biến mất.
+Monitoring must alert when **metrics stop arriving**: broken exporters, stopped scrape targets, overloaded Prometheus, or missing permissions. Dashboards should not render `0` for missing data; `0 errors/s` can mean zero traffic, a dead system, or a vanished exporter.
 
-Kiểm thử cả cảnh báo **missing telemetry** và health của pipeline, nhưng tránh cho cùng một incident sinh hàng nghìn pager từ mọi panel. Lưu logs/metrics/traces trong failure domain phù hợp để còn điều tra khi database chính bị mất.
+Test **missing telemetry** alerts and pipeline health too, while avoiding alert storms where a single outage triggers thousands of pages across every panel. Store logs/metrics/traces in an independent failure domain so investigations remain possible even when the primary database is down.
 
-## 15. Tình huống tổng hợp: API đặt hàng đột ngột chậm
+## 15. End-to-End Scenario: Order API Suddenly Slows Down
 
-Một service Spring Boot nhận yêu cầu đặt hàng qua HTTP, dùng HikariCP và PostgreSQL. Sau một release, nhóm vận hành thấy p99 tăng từ 180 ms lên 2 giây. Thống kê minh họa trong 5 phút:
+A Spring Boot service handles HTTP order creation using HikariCP and PostgreSQL. After a release, operators see p99 jump from 180 ms to 2 seconds. Illustrative 5-minute summary:
 
-| Tín hiệu | Trước release | Sau release | Gợi ý |
+| Signal | Before release | After release | Hint |
 |---|---:|---:|---|
-| Offered request rate | 300 req/s | 310 req/s | Tải đến gần như không đổi |
-| Completed success rate | 298 req/s | 245 req/s | Hệ bắt đầu xử lý không kịp, có lỗi/backlog |
-| Workflow p99 | 180 ms | 2.000 ms | Người dùng gặp tail latency lớn |
-| Hikari acquisition p99 | 8 ms | 1.400 ms | Chờ connection là phần lớn của độ trễ |
-| SQL statement p95 | 22 ms | 26 ms | Từng statement không chậm nhiều theo số đo này |
-| Active connections | 10/20 | 20/20 | Pool chạm giới hạn |
-| Pending acquisition | 0 | 48 | Có hàng đợi mượn connection |
-| `idle in transaction` | 0 | 12 | Nghi ngờ transaction giữ kết nối khi không chạy SQL |
+| Offered request rate | 300 req/s | 310 req/s | Incoming load is nearly unchanged |
+| Completed success rate | 298 req/s | 245 req/s | System is falling behind; errors/backlog growing |
+| Workflow p99 | 180 ms | 2,000 ms | Users experience high tail latency |
+| Hikari acquisition p99 | 8 ms | 1,400 ms | Waiting for connections dominates latency |
+| SQL statement p95 | 22 ms | 26 ms | Individual statements are not much slower by this metric |
+| Active connections | 10/20 | 20/20 | Pool is saturated |
+| Pending acquisition | 0 | 48 | Requests are queuing for connections |
+| `idle in transaction` | 0 | 12 | Suspect transactions holding connections without running SQL |
 
-**Đọc dữ liệu theo thứ tự hợp lý:**
+**Reading the evidence in logical order:**
 
-1. 310 req/s đến nhưng chỉ 245 req/s success không tự cho biết 65 req/s đang đợi: một phần có thể error/rejected. Đo thêm completed failures, cancel và queue depth để đối chiếu.
-2. `acquisition p99 = 1.400 ms` giải thích phần lớn workflow p99 2 giây, nhưng **không được trừ hai p99 để suy ra p99 SQL** vì phân vị ở hai tập quan sát khác nhau không cộng/trừ theo từng request.
-3. Active pool 20/20 và pending 48 cho thấy pool bị nghẽn. `idle in transaction` tăng khiến cần xem transaction nào giữ connection và vì sao, thay vì tăng pool ngay.
-4. Trace của một số request cho thấy phiên bản mới bọc `checkout` trong `@Transactional` rồi gọi HTTP inventory service mất 1,2 giây **trong khi transaction vẫn mở**. Đây là một giả thuyết đã được hỗ trợ bởi spans/transaction timing, không suy ra chắc chắn chỉ từ `idle in transaction`.
-5. Nhóm phát triển sửa ranh giới nghiệp vụ: giữ local DB transaction ngắn; tách HTTP call, dùng trạng thái trung gian, idempotency và outbox nếu cần phối hợp nhất quán. Không bỏ atomicity giữa cập nhật tồn kho, đơn hàng và outbox chỉ để nhanh hơn.
-6. Sau fix, lặp lại load test và xem workflow p99, acquisition, transaction duration, errors, WAL và backlog. **Kết luận sự cố chỉ khi chỉ số người dùng và dữ liệu trở lại ổn định**, không phải chỉ khi SQL mean giảm.
+1. Seeing 310 req/s arrive vs. 245 req/s succeed does not automatically mean 65 req/s are queued: some may be errors or rejections. Check completed failures, cancellations, and queue depth to reconcile.
+2. `acquisition p99 = 1,400 ms` explains most of the 2-second workflow p99, though **you cannot subtract two p99s to derive SQL p99**, because quantiles from separate distributions do not add or subtract per request.
+3. Pool active 20/20 and pending 48 show pool contention. Rising `idle in transaction` points to investigating which transactions are holding connections and why, instead of enlarging the pool immediately.
+4. Traces from affected requests show the new release wraps `checkout` in `@Transactional` and makes an external HTTP inventory service call taking 1.2 seconds **while the transaction remains open**. This is a hypothesis supported by spans and transaction timing, not deduced solely from `idle in transaction`.
+5. Developers fix the business boundary: keep local DB transactions short; move HTTP calls outside using intermediate states, idempotency, and outbox if consistent coordination is needed. Do not sacrifice atomicity between inventory updates, orders, and outbox merely for speed.
+6. After the fix, repeat the load test and verify workflow p99, acquisition, transaction duration, errors, WAL, and backlog. **Close the incident only when user-facing metrics and data state return to normal**, not merely when SQL mean drops.
 
-### 15.1. Nếu thay vào đó DB chờ khóa thì sao?
+### 15.1. What If the DB Was Waiting on Locks Instead?
 
-Một tín hiệu khác có thể là pool acquire bình thường nhưng `wait_event_type = 'Lock'` và SQL attempt duration tăng; trace cho thấy nhiều transaction cùng cập nhật một hàng "tồn kho tổng". Khi đó sửa pool không giải quyết được hotspot. Cần đánh giá atomic conditional update, thứ tự khóa, transaction ngắn hơn, thiết kế phân phối tranh chấp và retry `40001`/`40P01` có giới hạn. **Hai sự cố cùng tạo p99 cao nhưng có cách khắc phục khác nhau**; đó chính là giá trị của quan sát nhiều lớp.
+Another incident might show normal pool acquisition, while `wait_event_type = 'Lock'` and SQL attempt duration spike; traces reveal many transactions updating the same "global inventory" row. Here, tuning the pool will not fix the hotspot. Evaluate atomic conditional updates, lock ordering, shorter transactions, contention-sharding designs, and bounded retries for `40001`/`40P01`. **Two incidents can produce identical p99 spikes with completely different fixes**—which is the core value of multi-layer observability.
 
-## 16. Checklist đưa telemetry persistence vào vận hành
+## 16. Checklist for Operationalizing Persistence Telemetry
 
-1. **Đã thống nhất đơn vị đo chưa?** Request, use-case, SQL attempt, transaction và batch có tên/denominator riêng không?
-2. **Latency được đo ở đúng ranh giới chưa?** Pool wait, SQL, fetch, transaction commit và request end-to-end có được phân biệt?
-3. **Có xem p95/p99 bằng histogram gộp đúng không?** Không lấy trung bình p95 từ các instance hoặc che tail latency bằng average?
-4. **Lỗi đã được phân loại chưa?** Business reject, technical error, retry success, rollback-only và commit unknown có tách biệt?
-5. **Có tính throughput đến/hoàn tất và backlog không?** Một biểu đồ QPS thành công có đủ để phát hiện hệ không theo kịp offered load không?
-6. **SLI/SLO đã rõ đối tượng, mẫu số và cửa sổ chưa?** Có chính sách với timeout, retry và thiếu telemetry không?
-7. **Java metrics có low-cardinality tags chưa?** Không đưa customer ID, email, raw SQL hoặc exception message vào series?
-8. **HikariCP và DB được quan sát đồng thời chưa?** Pool pending/acquisition, `pg_stat_activity`, lock wait, top query shapes, IO/WAL và replica lag có thể nối nguyên nhân không?
-9. **Tracing/log correlation có thật sự hoạt động không?** Qua service/queue/async; chính sách sampling và quyền xem dữ liệu có phù hợp?
-10. **Cảnh báo có actionable không?** Có error budget, traffic tối thiểu, runbook, owner và dấu hiệu missing metrics?
-11. **Khi commit chưa rõ có đường đối soát không?** Có operation ID, nguồn authoritative, unique constraint và retry an toàn?
-12. **Đã thử sự cố thực tế chưa?** Pool starvation, lock contention, SQLSTATE, process restart, commit failure, replication lag, outbox backlog và failover trong test?
-13. **Telemetry có bảo vệ dữ liệu và vận hành được không?** TLS, quyền truy cập, retention, redaction, chi phí lưu metrics/logs/traces và khả năng quan sát khi production bị lỗi?
-14. **Có kiểm chứng sau thay đổi không?** Khi deploy, đổi index, migration hoặc pool sizing, dashboard và SLO có so sánh lại với baseline cùng workload?
+1. **Are units of measurement aligned?** Do requests, use cases, SQL attempts, transactions, and batches have distinct names and denominators?
+2. **Is latency measured at the right boundaries?** Are pool wait, SQL, fetch, transaction commit, and end-to-end request duration clearly separated?
+3. **Are p95/p99 computed via properly aggregated histograms?** Are you avoiding averaging per-instance p95s or hiding tail latency behind means?
+4. **Are errors properly classified?** Are business rejections, technical errors, retry successes, rollback-only, and commit-unknown outcomes separated?
+5. **Are offered/completed throughput and backlogs tracked?** Is a successful-QPS chart paired with signals showing whether the system keeps up with incoming load?
+6. **Do SLIs/SLOs specify targets, denominators, and windows?** Are policies defined for timeouts, retries, and missing telemetry?
+7. **Do Java metrics use low-cardinality tags?** Are customer IDs, emails, raw SQL, and exception messages kept out of metric series?
+8. **Are HikariCP and the DB observed together?** Can pool pending/acquisition, `pg_stat_activity`, lock waits, top query shapes, I/O/WAL, and replica lag be correlated?
+9. **Does trace/log correlation actually work?** Across services, queues, and async boundaries, with appropriate sampling and access controls?
+10. **Are alerts actionable?** Do they incorporate error budgets, minimum traffic, runbooks, owners, and missing-metrics detection?
+11. **Is there a reconciliation path for uncertain commits?** Do you have operation IDs, authoritative lookups, unique constraints, and safe retries?
+12. **Have realistic failure modes been tested?** Pool starvation, lock contention, SQLSTATEs, process restarts, commit failures, replication lag, outbox backlogs, and failovers in test environments?
+13. **Does telemetry protect data and stay operable?** TLS, access controls, retention, redaction, storage cost, and availability when production databases fail?
+14. **Are changes verified post-rollout?** After deploys, index changes, migrations, or pool sizing, are dashboards and SLOs compared against baselines under equivalent load?
 
-**Kết luận:** Theo dõi persistence hiệu quả là **đo đúng độ trễ, lỗi và thông lượng theo từng ranh giới**, rồi liên hệ chúng với connection pool, SQL, transaction, lock, WAL, replication và nhu cầu nghiệp vụ. Metrics giúp thấy xu hướng và cảnh báo; traces/logs giúp tìm chuỗi sự kiện; SQLSTATE và bằng chứng DB giúp phân loại nguyên nhân. Với Java và PostgreSQL, điều quan trọng không phải tạo thật nhiều biểu đồ mà là có **SLI/SLO rõ ràng, telemetry an toàn, cảnh báo có hành động, runbook được thử nghiệm và khả năng đối soát dữ liệu khi kết quả commit chưa xác định**.
-
-
-
-
+**Conclusion:** Effective persistence observability means **measuring latency, errors, and throughput accurately at each boundary**, then correlating them with connection pools, SQL, transactions, locks, WAL, replication, and business contracts. Metrics reveal trends and drive alerts; traces and logs expose execution chains; SQLSTATEs and DB evidence classify root causes. For Java and PostgreSQL, success is not about creating the most charts, but maintaining **clear SLIs/SLOs, safe telemetry, actionable alerts, tested runbooks, and reliable data reconciliation when commit outcomes are uncertain**.

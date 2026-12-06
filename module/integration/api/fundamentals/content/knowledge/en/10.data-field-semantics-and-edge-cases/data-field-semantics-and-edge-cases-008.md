@@ -1,29 +1,29 @@
-# Quy ước thứ tự danh sách và ý nghĩa của tập hợp không có thứ tự
+# List Ordering Conventions and Unordered Set Semantics
 
-Khi một API trả về một mảng JSON, client nhìn thấy các phần tử theo một thứ tự cụ thể. Nhưng **thứ tự xuất hiện trên đường truyền có phải là ý nghĩa nghiệp vụ mà API cam kết hay không?** Câu hỏi này quan trọng hơn vẻ ngoài của nó. Nếu một hệ thống coi vai trò người dùng là một **tập hợp không có thứ tự**, còn hệ thống nhận lại coi phần tử đầu tiên là vai trò “ưu tiên nhất”, hai bên sẽ hiểu sai cùng một payload. Ngược lại, nếu thứ tự các bước phê duyệt là bắt buộc mà client tự sắp xếp theo tên, quy trình có thể bị thực hiện sai.
+When an API returns a JSON array, the client observes elements in a specific order. Yet **is the order on the wire a business meaning that the API guarantees?** This question matters more than it looks. If one system treats user roles as an **unordered set**, while the receiving system treats the first element as the “highest-priority” role, both sides misread the same payload. Conversely, if approval step order is mandatory and a client sorts steps alphabetically, the workflow can execute wrongly.
 
-Bài học thuộc chương **Ngữ nghĩa của trường dữ liệu và các trường hợp biên** trong module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu là thiết kế API như một hợp đồng giao tiếp rõ ràng giữa các hệ thống, từ biểu diễn dữ liệu, HTTP và schema đến độ tin cậy, tương thích, hiệu năng và bảo mật. Ở đây chúng ta tập trung vào **thứ tự của danh sách, ngữ nghĩa tập hợp không có thứ tự, phần tử trùng, tính ổn định của kết quả và ảnh hưởng tới phân trang, cập nhật, cache và tích hợp**.
+This lesson belongs to the **Data Field Semantics and Edge Cases** chapter in module `INTEGRATION_API_FUNDAMENTALS`. The goal is to design APIs as clear communication contracts between systems, spanning data representation, HTTP, and schemas through reliability, compatibility, performance, and security. Here we focus on **list ordering, unordered set semantics, duplicates, result stability, and impacts on pagination, updates, caching, and integration**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **sequence/list có thứ tự**, **set không có thứ tự**, **multiset/bag** và **map keyed by ID**.
-- Nhận biết khi nào một mảng JSON có **thứ tự có ý nghĩa** và khi nào chỉ dùng mảng để vận chuyển tập hợp.
-- Quy định cách sắp xếp kết quả có thứ tự, tie-breaker, phân trang và giới hạn tính ổn định.
-- Mô tả quy tắc trùng lặp, `null`, mảng rỗng và schema kiểm chứng được.
-- Chọn cách cập nhật, kiểm thử và quản lý thay đổi tương thích mà không dựa vào thứ tự tình cờ.
+- Distinguish **ordered sequence/list**, **unordered set**, **multiset/bag**, and **map keyed by ID**.
+- Recognize when a JSON array carries **meaningful order** and when an array is merely a transport container for a set.
+- Specify sorting criteria, tie-breakers, pagination, and stability guarantees for ordered results.
+- Document duplicate rules, `null`, empty arrays, and verifiable schemas.
+- Choose update patterns, testing strategies, and backward-compatible changes without relying on incidental ordering.
 
-## 1. Bốn cấu trúc rất dễ bị gọi chung là “danh sách”
+## 1. Four Structures Easily Lumped Together as “Lists”
 
-Trong lời nói hằng ngày, “danh sách” có thể chỉ nhiều kiểu dữ liệu khác nhau. Trong hợp đồng API, cần xác định **điều gì làm hai giá trị được coi là giống nhau** và **thứ tự có thuộc ý nghĩa hay không**.
+In everyday speech, “list” can refer to several distinct data types. In an API contract, define **what makes two values equal** and **whether order carries meaning**.
 
-| Mô hình | Thứ tự có ý nghĩa? | Cho trùng lặp? | Ví dụ |
+| Model | Is Order Meaningful? | Duplicates Allowed? | Examples |
 |---|---|---|---|
-| **Sequence / ordered list** | **Có**; vị trí được xem là dữ liệu | Có thể có, tùy contract | Các bước của workflow, playlist, thứ hạng tìm kiếm |
-| **Set** | **Không**; chỉ quan tâm phần tử thuộc tập | **Không** theo định nghĩa tập hợp | Vai trò người dùng, mã tag duy nhất |
-| **Multiset / bag** | **Không**; quan tâm số lần xuất hiện | **Có**; số lượng lặp có ý nghĩa | Danh sách phiếu ghi nhận cùng loại sự kiện chưa gom nhóm |
-| **Map / keyed collection** | Không có thứ tự nội tại; truy cập theo khóa | Khóa không trùng | Trạng thái tồn kho theo `warehouseId` |
+| **Sequence / ordered list** | **Yes**; position is data | Possibly, per contract | Workflow steps, playlists, search rankings |
+| **Set** | **No**; only set membership matters | **No**, by set definition | User roles, unique tags |
+| **Multiset / bag** | **No**; multiplicity matters | **Yes**; repeat count is meaningful | Unaggregated event scan entries |
+| **Map / keyed collection** | No intrinsic order; accessed by key | Keys unique | Inventory counts keyed by `warehouseId` |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -41,24 +41,24 @@ Ví dụ:
 }
 ```
 
-Có thể diễn giải:
+Interpretation:
 
-- `approvalSteps` là **sequence**: `manager → finance → director` không tương đương đổi thành `director → finance → manager`.
-- `roleIds` là **set**: `["editor","viewer"]` và `["viewer","editor"]` biểu diễn cùng tập vai trò, nếu contract nói rõ thứ tự không có nghĩa.
-- `pickedItems` có thể là **multiset**: xuất hiện `SKU-51` hai lần là có ý nghĩa, nếu nghiệp vụ thực sự đếm số lần; nhiều hệ thống sẽ mô hình tốt hơn bằng `{"sku":"SKU-51","quantity":2}`.
-- `availableByWarehouse` là **map**: truy cập theo `HN-01`; thứ tự tên thuộc tính của object không được dùng để xếp hạng kho.
+- `approvalSteps` is a **sequence**: `manager → finance → director` is not equivalent to `director → finance → manager`.
+- `roleIds` is a **set**: `["editor","viewer"]` and `["viewer","editor"]` represent the same role set, provided the contract states order is insignificant.
+- `pickedItems` could be a **multiset**: `SKU-51` appearing twice is meaningful if business logic counts occurrences; many systems model this better as `{"sku":"SKU-51","quantity":2}`.
+- `availableByWarehouse` is a **map**: accessed by `HN-01`; object property order must not be used to rank warehouses.
 
-**Không suy ra từ kiểu JSON rằng “mảng nào cũng là sequence nghiệp vụ”.** JSON array giữ thứ tự phần tử ở mức biểu diễn, nhưng nhà cung cấp API có thể chủ động sử dụng array để biểu diễn một set. Điều phải xác định bằng hợp đồng là **consumer được phép phụ thuộc vào thứ tự đó hay không**.
+**Do not infer from JSON types that “every array is a business sequence”.** A JSON array preserves element order at representation level, yet an API provider may deliberately use an array to carry a set. What the contract must state is **whether consumers may rely on that order**.
 
-## 2. Phân biệt thứ tự trong JSON với thứ tự theo nghiệp vụ
+## 2. Distinguishing JSON-Level Order from Business-Level Order
 
-Theo mô hình dữ liệu JSON:
+Under the JSON data model:
 
-- **Array** là dãy các giá trị có thứ tự; vị trí phần tử được biểu diễn và giữ trong một văn bản JSON hợp lệ.
-- **Object** là tập các cặp tên–giá trị; thứ tự tên thuộc tính **không mang ý nghĩa** trong mô hình dữ liệu JSON.
-- **Ngữ nghĩa nghiệp vụ** của một trường, ví dụ `roleIds`, là quyết định thêm của hợp đồng API. JSON không có kiểu `set` dựng sẵn.
+- **Array** is an ordered sequence of values; element positions are represented and preserved in a valid JSON document.
+- **Object** is an unordered collection of name–value pairs; property order **carries no meaning** in the JSON data model.
+- **Business semantics** of a field, such as `roleIds`, are an additional API contract decision. JSON has no built-in `set` type.
 
-Hai payload:
+Two payloads:
 
 ```json
 {"roleIds":["viewer","editor"]}
@@ -68,9 +68,9 @@ Hai payload:
 {"roleIds":["editor","viewer"]}
 ```
 
-khác nhau về **chuỗi byte** và thứ tự phần tử trong JSON array. Nhưng nếu `roleIds` được định nghĩa là set theo định danh vai trò, chúng **tương đương về mặt nghiệp vụ**: cùng hai role, không có role trùng.
+differ in **byte sequence** and JSON array element order. Yet if `roleIds` is defined as a set of role identifiers, they are **business-equivalent**: the same two roles, no duplicates.
 
-Ngược lại:
+Conversely:
 
 ```json
 {"steps":["validate","charge","ship"]}
@@ -80,40 +80,40 @@ Ngược lại:
 {"steps":["ship","charge","validate"]}
 ```
 
-không tương đương nếu `steps` là **chuỗi thực hiện có thứ tự**. Client đảo vị trí có thể làm thay đổi quy trình. Nếu contract chỉ bảo “`steps` là array of string”, thông tin này **chưa đủ** để biết thứ tự có bắt buộc hay không.
+are not equivalent if `steps` is an **ordered execution sequence**. A client reversing positions alters the workflow. If the contract merely says “`steps` is an array of strings”, that information is **insufficient** to tell whether order is mandatory.
 
-### Thứ tự vô tình xuất hiện không phải thứ tự được cam kết
+### Incidental Order Is Not Guaranteed Order
 
-Một API có thể hôm nay trả tag theo thứ tự được thêm vào database, nhưng ngày mai:
+An API might return tags today in database insertion order, yet tomorrow:
 
-- Thay đổi cách truy vấn hoặc index.
-- Thêm cache hoặc chạy xử lý song song.
-- Chuyển từ một tập hợp nội bộ sang kiểu dữ liệu khác.
-- Phân vùng database, hợp nhất kết quả từ nhiều service.
+- Change the query or index.
+- Introduce caching or parallel processing.
+- Switch from one internal collection type to another.
+- Shard databases or merge results from multiple services.
 
-Thứ tự các phần tử có thể đổi mặc dù **các phần tử thành viên không đổi**. Nếu contract ghi rõ “unordered set”, việc đổi thứ tự biểu diễn **không làm đổi tập hợp theo nghiệp vụ**. Tuy vậy, thay đổi byte response vẫn có thể tác động cache/ETag, chữ ký và client viết sai, nên nhà cung cấp có thể chọn thứ tự ổn định khi xuất dữ liệu để giảm nhiễu.
+Element order can change even though **set membership has not changed**. If the contract clearly specifies “unordered set”, changing representation order **does not change the business set**. Still, response byte changes can affect caches/ETags, signatures, and poorly written clients, so providers may emit a deterministic order to reduce noise.
 
-## 3. Khi nào thứ tự phải là một phần của hợp đồng?
+## 3. When Must Order Be Part of the Contract?
 
-Hãy hỏi: **Nếu hoán đổi hai phần tử, ý nghĩa nghiệp vụ hoặc kết quả xử lý có thay đổi không?**
+Ask: **If two elements are swapped, does business meaning or processing outcome change?**
 
-| Trường hợp | Thứ tự nên có nghĩa? | Vì sao |
+| Case | Should Order Be Meaningful? | Why |
 |---|---|---|
-| Các bước phê duyệt theo trình tự | Có | Bước trước có thể là điều kiện của bước sau |
-| Kết quả tìm kiếm xếp theo độ phù hợp | Có | Vị trí là tín hiệu xếp hạng |
-| Giao dịch trong sao kê theo thời gian | Có nếu API cam kết | Consumer cần biết trình tự xử lý/hiển thị |
-| Danh sách vai trò của một user | Thường không | Quyền là tập vai trò, không phải “role đầu tiên thắng” |
-| Tag gắn vào sản phẩm | Thường không | Ý nghĩa là membership của tag |
-| Ảnh trong gallery có ảnh đại diện đầu tiên | Có nếu vị trí đầu có nghĩa | Vị trí thay đổi cách hiển thị |
-| Các địa chỉ được lưu mà không có ưu tiên | Thường không | Nếu có ưu tiên, nên có trường ưu tiên riêng |
-| Thành viên của một nhóm | Thường không | Danh tính thành viên mới quan trọng |
-| Các điểm trên tuyến đường | Có | Đảo vị trí có thể đổi tuyến |
-| Danh sách các loại tiền tệ được hỗ trợ | Thường không | Là tập giá trị |
-| Các sự kiện trong log | Phụ thuộc | Nếu là timeline, cần thứ tự có tiêu chí xác định; nếu là batch tổng hợp, có thể không |
+| Sequential approval steps | Yes | Earlier steps can precondition later steps |
+| Relevance-ranked search results | Yes | Position is a ranking signal |
+| Chronological ledger/statement transactions | Yes if promised by API | Consumers need processing/display sequence |
+| User's assigned roles | Usually no | Permissions are a set of roles, not “first role wins” |
+| Tags attached to a product | Usually no | Meaning is tag membership |
+| Gallery photos where first photo is cover | Yes if position 0 carries meaning | Position alters presentation |
+| Saved addresses without priority | Usually no | If priority exists, use an explicit priority field |
+| Members of a group | Usually no | Member identity is what matters |
+| Waypoints on a route | Yes | Swapping points alters the route |
+| Supported currencies list | Usually no | A set of values |
+| Log events | Depends | Timeline needs deterministic sort criteria; aggregate batch may not |
 
-**Điểm then chốt:** thứ tự không nên là “đầu tiên theo may mắn”. Nếu phần tử đầu được coi là giá trị mặc định/ưu tiên, hãy nêu quy tắc đó trong hợp đồng hoặc dùng trường rõ ràng như `isPrimary`, `priority` hay `position`.
+**Key point:** order should never mean “first by luck”. If the first element acts as default/primary, state that rule in the contract or use an explicit field such as `isPrimary`, `priority`, or `position`.
 
-Ví dụ một gallery có thứ tự:
+Example of an ordered gallery:
 
 ```json
 {
@@ -125,41 +125,41 @@ Ví dụ một gallery có thứ tự:
 }
 ```
 
-Nếu `images` được định nghĩa “thứ tự array chính là thứ tự hiển thị”, `position` có thể là thông tin dư; nhưng có thể hữu ích để chỉnh sửa/reorder hoặc đồng bộ. Nếu có cả hai, **phải chốt nguồn sự thật**: server ưu tiên `position` hay vị trí trong array, và phải làm gì khi chúng mâu thuẫn.
+If `images` is defined so that “array order equals display order”, `position` might be redundant; yet it can help with editing/reordering or syncing. If both exist, **establish the source of truth**: does the server prioritize `position` or array index, and what happens if they conflict?
 
-## 4. Mô tả trường có thứ tự và trường không có thứ tự một cách kiểm chứng được
+## 4. Describing Ordered and Unordered Fields Testably
 
-Một contract chỉ ghi kiểu dữ liệu là chưa đủ.
+A contract stating only the data type is insufficient.
 
-**Ví dụ mô tả chưa đủ:**
+**Insufficient description:**
 
 > `roleIds`: Array of strings.
 
-**Ví dụ mô tả có thể kiểm thử:**
+**Testable description:**
 
-> `roleIds` là tập các định danh vai trò phân biệt chữ hoa/thường theo quy định của hệ thống. Không có ý nghĩa thứ tự; mỗi vai trò xuất hiện tối đa một lần. Server có thể trả các role theo bất kỳ thứ tự nào. Consumer không được dùng vị trí để suy ra mức ưu tiên. Giá trị rỗng `[]` nghĩa là không có role được gán.
+> `roleIds` is a set of case-sensitive system role identifiers. Order carries no meaning; each role appears at most once. The server may return roles in any order. Consumers must not infer priority from array position. An empty array `[]` means no roles are assigned.
 
-**Ví dụ mô tả cho trường có thứ tự:**
+**Description for an ordered field:**
 
-> `approvalSteps` là dãy bước phê duyệt có thứ tự. Phần tử ở index 0 được thực hiện trước phần tử ở index 1; thứ tự là một phần của nghiệp vụ. Không tự sắp xếp lại; bước trùng nhau chỉ được phép khi hợp đồng cho phép.
+> `approvalSteps` is an ordered sequence of approval steps. Index 0 executes before index 1; order is part of the business logic. Do not re-sort; duplicate steps are permitted only when explicitly allowed by contract.
 
-Bảng contract ngắn theo từng field:
+Concise per-field contract table:
 
-| Field | Kiểu biểu diễn | Ngữ nghĩa | Duplicate | Quy tắc thứ tự |
+| Field | Wire Type | Semantics | Duplicates | Ordering Rule |
 |---|---|---|---|---|
-| `roleIds` | JSON array of string | Set định danh role | Không | Không cam kết |
-| `approvalSteps` | JSON array of object | Sequence | Tùy từng bước | Index tăng là thứ tự chạy |
-| `tags` | JSON array of string | Set tag | Không sau chuẩn hóa | Không cam kết |
-| `searchResults` | JSON array of resource | Ranked sequence | Không trùng `id` trong một trang | Score giảm dần, tie-breaker xác định |
-| `lineItems` | JSON array of item | Tùy nghiệp vụ | Phải định nghĩa theo `lineId` / `sku` | Có thể là thứ tự hiển thị hoặc không có nghĩa |
+| `roleIds` | JSON array of string | Role ID set | No | Not guaranteed |
+| `approvalSteps` | JSON array of object | Sequence | Per step rules | Ascending index is execution order |
+| `tags` | JSON array of string | Tag set | No after normalization | Not guaranteed |
+| `searchResults` | JSON array of resource | Ranked sequence | No duplicate `id` per page | Descending score, deterministic tie-breaker |
+| `lineItems` | JSON array of item | Per business rules | Define by `lineId` / `sku` | May be display order or unordered |
 
-Cần tài liệu hóa thêm cách so sánh phần tử: `roleIds` dùng chuỗi định danh phân biệt hay không phân biệt chữ hoa? `tags` có chuẩn hóa Unicode/khoảng trắng trước khi so sánh không? Nếu không định nghĩa, client A và server B có thể xử lý `"VIP"` và `"vip"` khác nhau.
+Also document element equality: does `roleIds` compare strings case-sensitively or case-insensitively? Does `tags` normalize Unicode or whitespace before comparison? Without definitions, client A and server B may treat `"VIP"` and `"vip"` differently.
 
-## 5. Set không có thứ tự khác với danh sách xếp ngẫu nhiên
+## 5. Unordered Set Differs from Randomly Shuffled List
 
-**Không có thứ tự theo hợp đồng** nghĩa là **vị trí không mang thông tin**. Nó không có nghĩa server phải xáo trộn mảng mỗi lần trả. Server có thể xuất set theo thứ tự tăng của định danh để giữ output ổn định.
+**Unordered by contract** means **position carries no information**. It does not require the server to shuffle the array on every response. The server may output sets in ascending ID order to keep output stable.
 
-Ví dụ hợp lệ của cùng một set:
+Valid examples of the same set:
 
 ```json
 {"tagIds":["new","featured","sale"]}
@@ -169,44 +169,44 @@ Ví dụ hợp lệ của cùng một set:
 {"tagIds":["sale","new","featured"]}
 ```
 
-Nếu contract mô tả tag là set, hai payload cùng membership. Nếu API thường xuất theo thứ tự chữ cái nhưng **không cam kết**, client vẫn không được coi phần tử đầu là tag “chính”.
+If the contract describes tags as a set, both payloads have identical membership. Even if the API usually emits them alphabetically without **guaranteeing it**, clients still must not treat the first element as the “primary” tag.
 
-### Vì sao vẫn nên có thứ tự tuần tự ổn định khi xuất set?
+### Why Emit a Deterministic Serialization Order for Sets Anyway?
 
-Một thứ tự được chọn nhất quán (ví dụ sort theo ID) có thể giúp:
+Choosing a consistent output order (such as sorting by ID) can help:
 
-- Response và log dễ so sánh khi debug.
-- Giảm thay đổi byte không cần thiết khi cache/ETag dựa trên representation.
-- Giữ các bản snapshot test dễ đọc.
-- Tránh các thông báo thay đổi giao diện không có ý nghĩa với người dùng.
+- Make responses and logs easier to diff during debugging.
+- Reduce unnecessary byte changes when caches/ETags depend on representation bytes.
+- Keep snapshot tests readable.
+- Avoid meaningless UI churn notifications for users.
 
-Nhưng có ranh giới:
+Yet there is a boundary:
 
-- **Ổn định để vận hành** khác với **cam kết thứ tự nghiệp vụ**.
-- Nếu người tiêu thụ yêu cầu thứ tự có nghĩa, cần **nâng yêu cầu thành một trường hoặc quy tắc sorting có hợp đồng**.
-- Thứ tự xuất ra cho mục đích kỹ thuật không được âm thầm trở thành “ưu tiên” trong logic client.
+- **Operational stability** differs from a **business ordering commitment**.
+- If consumers genuinely require meaningful order, **promote that requirement into an explicit field or contracted sort rule**.
+- Output ordering adopted for technical convenience must never quietly turn into “priority” in client logic.
 
-**Đề xuất thực tế:** với set không có thứ tự, chọn serialization ổn định khi chi phí hợp lý nhưng mô tả rõ “order not significant”; khi cần thứ tự nghiệp vụ, đưa quy tắc đó vào contract và test.
+**Practical recommendation:** for unordered sets, use deterministic serialization when affordable while documenting “order not significant”; when business order matters, codify the rule in the contract and tests.
 
-## 6. Tính trùng lặp: set, multiset và danh sách có thứ tự
+## 6. Duplicates: Sets, Multisets, and Ordered Lists
 
-Hai câu hỏi độc lập là **thứ tự có nghĩa không** và **phần tử trùng có nghĩa không**.
+Two independent questions are **whether order is meaningful** and **whether duplicate elements are meaningful**.
 
-Giả sử:
+Suppose:
 
 ```json
 {"skuIds":["SKU-51","SKU-72","SKU-51"]}
 ```
 
-Có ít nhất ba cách diễn giải:
+There are at least three interpretations:
 
-1. **Set:** trùng `SKU-51` là không hợp lệ hoặc phải được loại; ý nghĩa chỉ là `{SKU-51, SKU-72}`.
-2. **Multiset:** `SKU-51` có số lần xuất hiện 2; đảo thứ tự không đổi ý nghĩa, nhưng bỏ một lần thì thay đổi.
-3. **Sequence:** cả ba vị trí có nghĩa; di chuyển hay xóa một vị trí có thể thay đổi kết quả.
+1. **Set:** duplicate `SKU-51` is invalid or deduplicated; meaning is simply `{SKU-51, SKU-72}`.
+2. **Multiset:** `SKU-51` has multiplicity 2; reordering does not change meaning, while dropping one occurrence does.
+3. **Sequence:** all three positions are meaningful; moving or removing one position can change outcomes.
 
-**Không được “dedup tất cả các array để làm sạch dữ liệu”.** Nếu phần tử trùng biểu thị số lượng vật lý hoặc các bước lặp hợp lệ, tự loại trùng có thể phá nghiệp vụ.
+**Never “deduplicate all arrays to clean up data”.** If duplicates represent physical quantities or valid repeated steps, stripping duplicates corrupts business logic.
 
-Trong nhiều API bán hàng, mô hình số lượng rõ hơn là:
+In many commerce APIs, a clearer quantity model is:
 
 ```json
 {
@@ -217,24 +217,24 @@ Trong nhiều API bán hàng, mô hình số lượng rõ hơn là:
 }
 ```
 
-Dạng này giúp định nghĩa một dòng theo `sku` hoặc `lineId`; tuy vậy phải nói rõ **một SKU có được xuất hiện ở hai dòng** khi giá/khuyến mãi khác nhau hay không. Dựa vào `sku` để dedup khi nghiệp vụ cần phân biệt `lineId` cũng có thể sai.
+This defines each line by `sku` or `lineId`; still, clarify **whether the same SKU can appear on two lines** when prices or promotions differ. Deduplicating by `sku` when business logic distinguishes `lineId` would also be wrong.
 
-### Định nghĩa "trùng" ở cấp phần tử
+### Defining “Duplicate” at Element Level
 
-Với mảng các object:
+For arrays of objects:
 
 ```json
 [
   {"id":"role-A","label":"Editor"},
-  {"id":"role-A","label":"Người chỉnh sửa"}
+  {"id":"role-A","label":"Content Editor"}
 ]
 ```
 
-Hai object **không giống hệt nhau về cấu trúc JSON**, nhưng lại có cùng định danh `id`. Nếu contract yêu cầu mỗi role ID chỉ xuất hiện một lần, đây là duplicate nghiệp vụ. Một công cụ JSON Schema dùng `uniqueItems: true` **không đủ** để bảo đảm mọi `id` là duy nhất; nó kiểm tra tính duy nhất của toàn bộ giá trị item theo cơ chế schema, không phải unique-by-property. Cần validation riêng hoặc thiết kế dữ liệu theo khóa phù hợp.
+The two objects **are not JSON-structurally identical**, yet share the same `id`. If the contract requires each role ID to appear once, this is a business duplicate. A JSON Schema validator using `uniqueItems: true` **is not enough** to ensure unique `id`s; it checks uniqueness of the entire item value under schema equality, not unique-by-property. Add dedicated validation or a keyed data structure.
 
-## 7. Quy tắc thứ tự của kết quả tìm kiếm và danh sách tài nguyên
+## 7. Ordering Rules for Search Results and Resource Collections
 
-Các endpoint collection thường trả mảng:
+Collection endpoints commonly return arrays:
 
 ```http
 GET /v1/orders?status=confirmed HTTP/1.1
@@ -250,28 +250,28 @@ Accept: application/json
 }
 ```
 
-Nếu contract **không nói gì về thứ tự**, không được giả định `ord_12` mới nhất luôn đứng đầu. Nhiều database không cam kết thứ tự hàng trả về khi câu truy vấn **không có `ORDER BY` rõ ràng**; index, kế hoạch truy vấn, parallel execution và dữ liệu thay đổi có thể làm kết quả đổi thứ tự.
+If the contract **says nothing about order**, do not assume newest `ord_12` always comes first. Many databases do not guarantee row order without an **explicit `ORDER BY`**; indexes, query plans, parallel execution, and data updates can reorder rows.
 
-### Chọn thứ tự có ý nghĩa để trả về
+### Choose a Meaningful Return Order
 
-Ví dụ API công bố:
+Example published API convention:
 
 ```http
 GET /v1/orders?sort=-createdAt,id&limit=20 HTTP/1.1
 Accept: application/json
 ```
 
-Với quy ước do API tự định nghĩa:
+Under the API's own convention:
 
-- `sort=-createdAt`: sắp xếp theo thời điểm tạo **giảm dần**.
-- `id`: tie-breaker **tăng dần** khi `createdAt` bằng nhau.
-- `limit=20`: mỗi trang tối đa 20 đơn; không liên quan đến thứ tự nghiệp vụ nội bộ của từng đơn.
+- `sort=-createdAt`: sort by creation instant **descending**.
+- `id`: **ascending** tie-breaker when `createdAt` values match.
+- `limit=20`: at most 20 orders per page; unrelated to internal business ordering of an order.
 
-Đây là cú pháp query minh họa, không phải cú pháp sort bắt buộc của HTTP. Cần công bố chính xác tên field được phép, ý nghĩa dấu `-`, chiều mặc định, giới hạn trang và lỗi khi sort field không hỗ trợ.
+This is an illustrative query syntax, not a mandatory HTTP sort syntax. Publish exact allowed field names, the meaning of `-`, default direction, page limits, and errors for unsupported sort fields.
 
-### Vì sao cần tie-breaker duy nhất?
+### Why Is a Unique Tie-Breaker Needed?
 
-Giả sử ba đơn cùng `createdAt`:
+Suppose three orders share the same `createdAt`:
 
 | ID | createdAt |
 |---|---|
@@ -279,9 +279,9 @@ Giả sử ba đơn cùng `createdAt`:
 | `ord_13` | `2026-11-20T09:00:00Z` |
 | `ord_14` | `2026-11-20T09:00:00Z` |
 
-Nếu chỉ sort theo `createdAt DESC`, ba đơn nằm trong **cùng nhóm giá trị khóa sắp xếp**, và thứ tự tương đối giữa chúng không được xác định. Khi phân trang, hệ thống có thể hiển thị trùng hoặc bỏ sót item khi thứ tự không ổn định.
+Sorting only by `createdAt DESC` puts all three orders into the **same sort-key equivalence group**, leaving their relative order undefined. Across pages, unstable ordering can duplicate or skip items.
 
-Thêm `id ASC` nếu `id` là định danh duy nhất sẽ tạo **total order** nhất quán theo các khóa đã chọn:
+Adding `id ASC` when `id` is a unique identifier establishes a **total order** across the chosen keys:
 
 ```sql
 SELECT id, created_at, status
@@ -291,31 +291,31 @@ ORDER BY created_at DESC, id ASC
 LIMIT 20;
 ```
 
-Khi dùng `createdAt`, cần xác định timestamp có độ chính xác bao nhiêu, múi giờ nào, null xử lý ra sao. Nếu dùng tên/giá làm khóa sort, cần xác định **collation**, phân biệt hoa/thường, locale, đơn vị tiền tệ và null placement. Không nên để việc đổi database collation làm thay đổi thứ tự công khai một cách bất ngờ.
+When sorting by `createdAt`, specify timestamp precision, timezone, and `null` handling. When sorting by names or prices, specify **collation**, case sensitivity, locale, currency, and `null` placement. Never let a database collation change silently alter public API ordering.
 
-## 8. Phân trang làm quy tắc thứ tự trở nên bắt buộc
+## 8. Pagination Makes Ordering Rules Mandatory
 
-Pagination không chỉ là chia mảng theo vị trí. Khi dữ liệu có thể thay đổi giữa các request, **thứ tự thiếu ổn định sẽ khiến client không thể ghép trang một cách đáng tin cậy**.
+Pagination is not merely slicing an array by offset. When underlying data can change between requests, **unstable ordering prevents clients from stitching pages reliably**.
 
-### Offset pagination
+### Offset Pagination
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders?sort=-createdAt,id&limit=2&offset=0 HTTP/1.1
 ```
 
-Rồi:
+Then:
 
 ```http
 GET /v1/orders?sort=-createdAt,id&limit=2&offset=2 HTTP/1.1
 ```
 
-Thứ tự xác định giúp phân trang có nghĩa tại mỗi thời điểm đọc. Tuy nhiên, nếu có đơn mới được thêm vào đầu danh sách giữa hai request, **offset của các đơn cũ dịch chuyển**; client vẫn có thể thấy trùng hoặc bỏ sót. Sort ổn định **không tự cung cấp snapshot** xuyên nhiều request.
+Deterministic ordering makes pagination meaningful at each read point. However, if a new order is inserted at the front of the list between requests, **offsets of older orders shift**; clients can still observe duplicates or gaps. Stable sorting **does not automatically provide a cross-request snapshot**.
 
-### Cursor/keyset pagination
+### Cursor/Keyset Pagination
 
-Một API có thể cung cấp cursor:
+An API can issue cursors:
 
 ```http
 GET /v1/orders?sort=-createdAt,id&limit=2 HTTP/1.1
@@ -332,57 +332,57 @@ Accept: application/json
 }
 ```
 
-Trang tiếp theo:
+Next page:
 
 ```http
 GET /v1/orders?sort=-createdAt,id&limit=2&cursor=opaque-cursor-page-2 HTTP/1.1
 ```
 
-Cursor nên được coi là **opaque token**; client không nên phân tích hay tự chế từ `id` và timestamp nếu contract không cho phép. Server có thể mã hóa trong cursor bộ khóa sort cuối cùng, filter, quyền và các thông tin cần để tiếp tục. Nếu sort theo `createdAt DESC, id ASC` thì câu điều kiện keyset cần phản ánh **cả hai khóa và hai chiều so sánh**.
+Cursors should be treated as **opaque tokens**; clients must not parse or forge them from `id` and timestamps unless allowed by contract. The server can encode the last sort-key tuple, filters, permissions, and continuation state inside the cursor. If sorting by `createdAt DESC, id ASC`, the keyset predicate must reflect **both keys and both comparison directions**.
 
-Cursor/keyset thường giảm vấn đề dịch chuyển offset đối với dữ liệu thêm mới ở đầu, nhưng **không tự tạo một ảnh chụp bất biến**: record bị xóa, sửa sort key hoặc thay đổi quyền lọc vẫn có thể ảnh hưởng kết quả. Nếu nghiệp vụ yêu cầu “duyệt đúng toàn bộ tập tại một thời điểm”, cần **snapshot/version token** hoặc chiến lược tương đương.
+Cursor/keyset pagination usually avoids offset drift from new inserts at the head, yet **does not automatically create an immutable snapshot**: deleted records, modified sort keys, or changing permissions can still affect results. If business logic requires “traversing the exact set at a single point in time”, provide a **snapshot/version token** or equivalent strategy.
 
-### Các điều khoản pagination cần chốt
+### Pagination Clauses to Lock Down
 
-| Vấn đề | Điều contract cần ghi |
+| Topic | What the Contract Must State |
 |---|---|
-| Thứ tự mặc định | Có default không; field và chiều nào? |
-| Tie-breaker | Khóa duy nhất nào bảo đảm total order? |
-| Cursor | Opaque, gắn filter/sort, hết hạn, invalid xử lý ra sao? |
-| Dữ liệu thay đổi | Có snapshot hay chỉ nhất quán theo từng request? |
-| Filter thay đổi | Có được tái sử dụng cursor của filter khác không? |
-| Permission | Cursor có gắn tenant/người dùng/quyền không? |
-| Giới hạn kích thước | `limit` tối đa, lỗi khi vượt |
-| Tổng số phần tử | `totalCount` là snapshot, ước lượng hay giá trị tại thời điểm trả? |
+| Default order | Is there a default; which fields and directions? |
+| Tie-breaker | Which unique key guarantees a total order? |
+| Cursor | Opaque, bound to filter/sort, expiration, invalid-cursor handling? |
+| Mutating data | Snapshot guarantee or per-request consistency only? |
+| Changed filters | May a cursor from a different filter be reused? |
+| Permissions | Is the cursor bound to tenant/user/permissions? |
+| Size limits | Maximum `limit`, error when exceeded |
+| Total count | Is `totalCount` a snapshot, estimate, or point-in-read count? |
 
-**Không nên diễn giải “array trả đúng thứ tự trong một response” thành “toàn bộ tập dữ liệu luôn được chia trang nhất quán”.**
+**Do not extrapolate “array sorted within one response” into “the entire dataset paginates consistently”.**
 
-## 9. Những trường hợp biên: mảng rỗng, null, thiếu trường, đối tượng trùng
+## 9. Edge Cases: Empty Arrays, `null`, Missing Fields, Duplicate Objects
 
-Thứ tự chỉ có nghĩa khi có phần tử, nhưng cách biểu diễn **không có phần tử** cũng là hợp đồng.
+Order only applies when elements exist, yet how **no elements** is represented is also part of the contract.
 
-| Biểu diễn | Có thể mang ý nghĩa gì? | Rủi ro khi không thỏa thuận |
+| Representation | Possible Meaning | Risk Without Agreement |
 |---|---|---|
-| `"roleIds":[]` | Tập role rỗng đã được biết | Rõ nhất khi không có role |
-| `"roleIds":null` | Trường chưa biết, chưa tải, hoặc xóa theo policy riêng | Bị hiểu nhầm thành set rỗng |
-| Không có field `roleIds` | Không được chọn/không có trong representation; trong PATCH có thể là “không thay đổi” | Client tự hiểu là rỗng |
-| `"roleIds":["viewer"]` | Set có một phần tử | Thứ tự không có vấn đề |
-| `"roleIds":["viewer","viewer"]` | Duplicate nếu field là set | Server/client xử lý khác nhau |
-| `"roleIds":["viewer","editor"]` | Set hai phần tử | Không nên lấy item 0 làm mặc định |
+| `"roleIds":[]` | Known empty role set | Clear when user has no roles |
+| `"roleIds":null` | Unknown, unloaded, or clear under custom policy | Mistaken for an empty set |
+| Field `roleIds` absent | Omitted/excluded from representation; in PATCH may mean “no change” | Client assumes empty |
+| `"roleIds":["viewer"]` | Single-element set | Order is moot |
+| `"roleIds":["viewer","viewer"]` | Duplicate if field is a set | Server and client handle differently |
+| `"roleIds":["viewer","editor"]` | Two-element set | Never treat index 0 as default |
 
-Với **response full representation**, nếu contract hứa luôn trả `roleIds` là array thì hãy trả `[]` khi không có role; đừng đổi ngẫu nhiên giữa missing/null/`[]`. Với **PATCH**, trường bị bỏ qua có thể nghĩa là “giữ nguyên”, còn `null` trong JSON Merge Patch thường có nghĩa xóa property. Client cần đọc đúng format của thao tác, không áp dụng quy tắc response sang patch một cách máy móc.
+In a **full representation response**, if the contract promises `roleIds` is always an array, return `[]` when there are no roles; never alternate unpredictably among missing, `null`, and `[]`. In **PATCH**, an omitted field can mean “keep unchanged”, whereas `null` in JSON Merge Patch normally means remove the property. Clients must follow each operation's format rather than mechanically applying response rules to patches.
 
-Tương tự, với sequence có thứ tự:
+Similarly, for an ordered sequence:
 
 ```json
 {"approvalSteps":[]}
 ```
 
-thường có nghĩa không có bước nào trong chuỗi, nhưng có được phép hoàn tất ngay không là **quy tắc nghiệp vụ**. Cần định nghĩa `minItems` nếu bắt buộc ít nhất một bước.
+usually means zero steps in the sequence, yet whether immediate completion is allowed is a **business rule**. Set `minItems` if at least one step is mandatory.
 
-## 10. Schema có thể ràng buộc gì, và không thể ràng buộc gì?
+## 10. What Can Schemas Enforce, and What Can They Not?
 
-Một JSON Schema cho set role đơn giản:
+A simple JSON Schema for a role set:
 
 ```json
 {
@@ -400,18 +400,18 @@ Một JSON Schema cho set role đơn giản:
 }
 ```
 
-Ở đây:
+Here:
 
-- `type: "array"` yêu cầu JSON array.
-- `uniqueItems: true` yêu cầu **không có hai item trùng bằng nhau theo tiêu chí JSON Schema**.
-- `maxItems` kiểm soát kích thước.
-- `required` đảm bảo field phải hiện diện trong object.
+- `type: "array"` requires a JSON array.
+- `uniqueItems: true` requires **no two items to be equal under JSON Schema equality**.
+- `maxItems` bounds size.
+- `required` ensures the field is present in the object.
 
-**JSON Schema không có một tùy chọn chuẩn đơn giản tên “unordered: true”** tự thay đổi mô hình JSON array thành set hoặc khiến mọi client bỏ qua thứ tự. Ngữ nghĩa này cần **mô tả bằng văn bản, extension có thỏa thuận, code validation và contract tests**.
+**JSON Schema has no simple standard option named “unordered: true”** that turns a JSON array into a set or tells every client to ignore order. Those semantics require **prose documentation, agreed extensions, application validation, and contract tests**.
 
-### Cần unique-by-field cho object array?
+### Need Unique-by-Field for Object Arrays?
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -422,13 +422,13 @@ Ví dụ:
 }
 ```
 
-Dù đặt `uniqueItems: true` trên array object, hai object khác nhau nên cơ chế này **không tự chặn trùng `userId`**. Nếu miền nghiệp vụ coi `userId` là khóa duy nhất, server phải kiểm tra uniqueness của `userId` riêng hoặc thiết kế một keyed resource.
+Even with `uniqueItems: true` on the object array, the two objects differ, so it **does not block duplicate `userId`s**. If the business domain treats `userId` as unique, the server must validate `userId` uniqueness explicitly or design a keyed resource.
 
-Với list có thứ tự, schema có thể kiểm tra item structure, số lượng, nhưng **không tự xác minh quy tắc sort theo `createdAt DESC, id ASC`**. Đây là bất biến liên phần tử, cần kiểm thử ở tầng API/ứng dụng.
+For ordered lists, schemas can validate item structure and count, yet **cannot verify sorting rules like `createdAt DESC, id ASC`**. Those are cross-element invariants that must be tested at API/application level.
 
-### OpenAPI nên ghi semantics ngay ở field
+### OpenAPI Should Document Semantics Directly on the Field
 
-Ví dụ trích đoạn YAML minh họa:
+Illustrative YAML snippet:
 
 ```yaml
 components:
@@ -449,17 +449,17 @@ components:
             type: string
 ```
 
-Thao tác tạo/cập nhật cũng phải ghi hành vi khi gặp duplicate: **từ chối toàn bộ request** hoặc **chuẩn hóa loại trùng**. Không để các client tự suy đoán vì một server im lặng loại duplicate có thể che lỗi dữ liệu nguồn.
+Create/update operations must also state duplicate handling: **reject the entire request** or **normalize by deduplicating**. Never leave clients guessing, because a server silently stripping duplicates can mask source data bugs.
 
-## 11. Cập nhật tập hợp không có thứ tự: đừng dùng vị trí như định danh
+## 11. Updating Unordered Sets: Do Not Use Position as an Identifier
 
-Một lỗi thường gặp là chọn phần tử trong set qua index của array. Ví dụ server trả:
+A common bug is addressing set elements by array index. Suppose the server returns:
 
 ```json
 {"roleIds":["viewer","editor"]}
 ```
 
-Client muốn xóa `editor` và gửi JSON Patch:
+The client wants to remove `editor` and sends JSON Patch:
 
 ```http
 PATCH /v1/users/u17 HTTP/1.1
@@ -470,26 +470,26 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-Request này **xóa phần tử tại index 1**, không nhất thiết xóa role `editor`. Nếu server thay đổi thứ tự xuất set trước khi client PATCH, thao tác có thể xóa nhầm `viewer`. JSON Patch dùng **JSON Pointer theo vị trí**, không phải “xóa phần tử bằng ID”.
+This request **removes the element at index 1**, not necessarily the `editor` role. If the server reordered the set output before the client's PATCH, this can accidentally delete `viewer`. JSON Patch uses **positional JSON Pointers**, not “delete element by ID”.
 
-### Cách biểu diễn thao tác theo membership
+### Modeling Membership Operations by Identity
 
-Nếu role là resource liên kết được quản lý riêng, một API có thể chọn:
+If roles are managed as linked sub-resources, an API may choose:
 
 ```http
 PUT /v1/users/u17/roles/editor HTTP/1.1
 If-None-Match: *
 ```
 
-để gán role khi chưa có liên kết, và:
+to assign a role when absent, and:
 
 ```http
 DELETE /v1/users/u17/roles/editor HTTP/1.1
 ```
 
-để gỡ role theo **định danh**, không phụ thuộc vị trí. Đây là **một thiết kế URI** có thể phù hợp, không phải cách duy nhất. Quyền gán/gỡ role vẫn phải được server kiểm tra; việc dùng PUT/DELETE không tự cấp quyền, và `If-None-Match: *` chỉ phù hợp nếu contract định nghĩa target resource rõ ràng.
+to revoke a role by **identifier**, independent of array position. This is **one potentially suitable URI design**, not the only way. Role assignment/removal permissions must still be checked by the server; using PUT/DELETE does not grant authorization, and `If-None-Match: *` applies only when target resource semantics are clearly defined.
 
-Hoặc API có thể dùng PATCH **thay toàn bộ tập** dựa trên ETag:
+Alternatively, an API can use PATCH to **replace the whole set** protected by ETag:
 
 ```http
 PATCH /v1/users/u17 HTTP/1.1
@@ -499,17 +499,17 @@ If-Match: "user-rev-9"
 {"roleIds":["viewer"]}
 ```
 
-Client cần đọc đầy đủ tập hiện hành, sửa tập rồi gửi lại, kèm precondition để tránh ghi đè cập nhật đồng thời. **Nếu công bố merge-patch**, mảng mới **thay thế toàn bộ mảng cũ**, không merge từng thành viên.
+The client reads the full current set, edits it, and submits it back with a precondition to prevent overwriting concurrent edits. **Under merge-patch**, the new array **replaces the entire old array** rather than merging individual elements.
 
-### Một thao tác membership nên có tính idempotent theo nghiệp vụ
+### Membership Operations Should Be Business-Idempotent
 
-Gán role `editor` hai lần không nên tạo hai liên kết nếu `roleIds` là set. Gỡ role đã không có không nên vô tình gỡ role khác. Hợp đồng có thể chọn response khác nhau giữa lần đầu và lần sau nhưng **hiệu ứng membership cuối cùng** phải được định nghĩa nhất quán.
+Assigning role `editor` twice should not create two links if `roleIds` is a set. Removing an already absent role should not accidentally remove another role. The contract can return different responses on first vs. subsequent calls, yet the **final membership effect** must be consistent.
 
-## 12. Thay đổi thứ tự danh sách có thứ tự: dùng ID hoặc position rõ nghĩa
+## 12. Reordering Ordered Lists: Use Explicit IDs or Positions
 
-Với sequence, thay đổi thứ tự là **thao tác nghiệp vụ có thật**. Có nhiều cách công bố:
+For sequences, reordering is a **real business operation**. Several patterns exist:
 
-### Gửi toàn bộ thứ tự mới
+### Submit the Full New Order
 
 ```http
 PUT /v1/workflows/wf-7/steps-order HTTP/1.1
@@ -521,16 +521,16 @@ If-Match: "workflow-rev-12"
 }
 ```
 
-Đây là resource `steps-order` do API ví dụ định nghĩa, đại diện cho **thứ tự hiện hành của các bước**. Client gửi đầy đủ ID theo thứ tự mới; server cần kiểm tra:
+This `steps-order` resource defined by the example API represents the **current ordering of steps**. The client submits the full list of IDs in the new order; the server must verify:
 
-- Mỗi ID tồn tại, thuộc workflow và caller có quyền thao tác.
-- Không thêm, thiếu hoặc trùng ID nếu quy tắc yêu cầu hoán vị chính xác tập hiện hành.
-- Thứ tự mới không vi phạm dependency (ví dụ không xuất bản trước phê duyệt).
-- `If-Match` được đánh giá cho **resource đích** theo contract; nếu ETag của workflow cha được dùng, phải thiết kế URI/precondition cho nhất quán.
+- Every ID exists, belongs to the workflow, and the caller is authorized.
+- No extra, missing, or duplicate IDs if rules require an exact permutation of current steps.
+- The new order satisfies dependencies (e.g., cannot publish before approval).
+- `If-Match` is evaluated against the **target resource** per contract; if the parent workflow's ETag is used, keep URI/precondition semantics consistent.
 
-### Gửi lệnh di chuyển tương đối
+### Send a Relative Move Command
 
-Một API khác có thể dùng:
+Another API might use:
 
 ```http
 POST /v1/workflows/wf-7/step-moves HTTP/1.1
@@ -544,21 +544,21 @@ Idempotency-Key: move-step-req-19
 }
 ```
 
-Đây là lệnh nghiệp vụ “di chuyển approve đến trước publish”, không phụ thuộc vào index có thể thay đổi khi có bước mới. Tuy vậy cần định nghĩa khi `beforeStepId` không tồn tại, khi thứ tự đã giống yêu cầu và khi hai người sửa đồng thời.
+This expresses the business command “move approve before publish”, independent of numeric indexes that shift when steps are inserted. Still, define behavior when `beforeStepId` does not exist, when the order already matches, and when concurrent edits occur.
 
-**Không có phương án đúng tuyệt đối**: nếu danh sách nhỏ và cần thay toàn bộ, PUT replacement có thể đơn giản; nếu danh sách lớn và nhiều chỉnh sửa cạnh tranh, các thao tác theo ID/position hoặc cơ chế reordering chuyên biệt có thể tốt hơn.
+**No single option is universally best**: for small lists replaced wholesale, PUT replacement is simple; for large lists under frequent concurrent edits, ID/position-based commands or dedicated reordering endpoints may work better.
 
-## 13. Equality, hashing, chữ ký và cache: “tương đương” ở tầng nào?
+## 13. Equality, Hashing, Signatures, and Caching: “Equivalent” at Which Layer?
 
-Một API có thể coi hai set cùng membership là **tương đương nghiệp vụ**, nhưng vẫn có khác biệt về:
+An API may treat two sets with the same membership as **business-equivalent**, yet differences still arise at other layers:
 
-- **Byte equality:** hai JSON string với thứ tự array khác nhau có bytes khác nhau.
-- **Structural equality:** parser JSON phân biệt phần tử array theo vị trí.
-- **Domain equality:** một trường được định nghĩa là set có thể coi hoán vị là tương đương.
-- **ETag/cache:** strong ETag phản ánh representation theo ngữ nghĩa của validator; khi bytes response thay đổi do thứ tự array, không thể tùy tiện giữ nguyên strong ETag nếu các representation khác nhau.
-- **Chữ ký số/hash:** ký trực tiếp bytes JSON phụ thuộc cách serialize, thứ tự object property, khoảng trắng và thứ tự array; **không tự có canonicalization**.
+- **Byte equality:** two JSON strings with different array order have different bytes.
+- **Structural equality:** JSON parsers distinguish array elements by position.
+- **Domain equality:** a field defined as a set can treat permutations as equivalent.
+- **ETag/cache:** strong ETags reflect representation bytes per validator semantics; when response bytes change due to array order, you cannot arbitrarily keep the same strong ETag across differing representations.
+- **Digital signatures/hashes:** signing raw JSON bytes depends on serialization, object key order, whitespace, and array order; **there is no automatic canonicalization**.
 
-Ví dụ:
+Example:
 
 ```json
 {"tagIds":["new","sale"]}
@@ -568,55 +568,55 @@ Ví dụ:
 {"tagIds":["sale","new"]}
 ```
 
-Hai tài liệu có thể biểu thị **cùng một set tag**, nhưng digest của raw bytes thường khác. Nếu hệ thống dùng hash để phát hiện thay đổi nghiệp vụ, cần:
+Both documents represent the **same tag set**, yet their raw-byte digests differ. If a system uses hashing to detect business changes, it must:
 
-1. **Chuẩn hóa thành viên của set** theo định nghĩa equality rõ ràng.
-2. **Sắp xếp bằng comparator xác định** trước khi tính digest nghiệp vụ nếu cần.
-3. **Không thay đổi thứ tự của những array vốn có nghĩa thứ tự**.
-4. Phân biệt hash nghiệp vụ với strong ETag hoặc chữ ký trên **representation bytes**.
-5. Nếu ký JSON qua nhiều hệ thống, chọn một **chuẩn canonicalization và quy trình ký được thống nhất**, không giả định “JSON.stringify hai phía sẽ cho cùng bytes”.
+1. **Normalize set members** under an explicit equality definition.
+2. **Sort using a deterministic comparator** before computing a business digest if needed.
+3. **Never alter the order of arrays whose order carries meaning**.
+4. Distinguish business digests from strong ETags or signatures over **representation bytes**.
+5. If signing JSON across multiple systems, agree on a **canonicalization standard and signing procedure**, never assuming “`JSON.stringify` on both sides produces identical bytes”.
 
-**Quan trọng:** Tự sắp xếp **mọi** array trước khi hash sẽ phá nội dung của `approvalSteps`. Chuẩn hóa cần có **tri thức schema và ngữ nghĩa từng field**, không chỉ biết dữ liệu là JSON.
+**Crucial:** Blindly sorting **every** array before hashing corrupts `approvalSteps`. Canonicalization requires **awareness of schemas and per-field semantics**, not merely knowing the payload is JSON.
 
-### Cache và ETag trong thực tế
+### Caching and ETags in Practice
 
-Nếu server lấy một tập tag từ database theo thứ tự không ổn định, response bytes có thể thay đổi dù membership không đổi, khiến ETag mạnh đổi không cần thiết và cache miss. Xuất set theo thứ tự ổn định có thể giảm vấn đề này. Nhưng client vẫn phải tôn trọng mô tả trường là **unordered**.
+If the server fetches a tag set from a database in non-deterministic order, response bytes can fluctuate without membership changes, causing strong ETags to churn and caches to miss. Emitting sets in a deterministic order reduces this issue. Even so, clients must continue respecting the field's **unordered** contract.
 
-Nếu tài nguyên thực sự có thứ tự, thay đổi thứ tự là thay đổi nội dung có ý nghĩa: cache và consumer phải thấy phiên bản mới đúng cách.
+When a resource is genuinely ordered, changing order is a meaningful content change: caches and consumers must observe the new version properly.
 
-## 14. Tương thích khi bổ sung hoặc thay đổi quy tắc thứ tự
+## 14. Compatibility When Adding or Changing Ordering Rules
 
-Thay đổi từ “không có thứ tự” sang “có thứ tự xếp hạng” có thể là **thay đổi hợp đồng đáng kể** vì consumer cũ có thể tự sort để hiển thị. Ngược lại, bỏ cam kết thứ tự cũ có thể phá phân trang và logic xử lý của client.
+Switching from “unordered” to “ranked” can be a **significant contract change** if old consumers sort items themselves for display. Conversely, dropping an existing sort guarantee breaks pagination and client logic.
 
-| Thay đổi | Tác động tiềm năng | Cách tiếp cận |
+| Change | Potential Impact | Approach |
 |---|---|---|
-| Server đổi thứ tự xuất của set đã công bố unordered | Không đổi ngữ nghĩa membership nhưng có thể làm lộ client phụ thuộc sai | Có thể làm; cần theo dõi consumer và kiểm thử |
-| Kết quả tìm kiếm đổi từ score giảm dần sang createdAt giảm dần | Thay đổi thứ tự có nghĩa | Xem là thay đổi hành vi công khai; tài liệu/version nếu cần |
-| Thêm tie-breaker ID vào sort đã công bố | Có thể làm ổn định hơn nhưng thay đổi thứ tự tie trước đây | Kiểm thử tương thích, công bố quy tắc |
-| Bắt đầu loại duplicate mà trước đây cho phép | Có thể mất số lượng hợp lệ | Làm rõ set/multiset, migration và validation |
-| Thay `[]` bằng `null` | Phá parser và semantics của giá trị rỗng | Tránh nếu hợp đồng không cho phép |
-| Đổi `roleIds` từ array sang object keyed | Thay đổi wire schema | Cần version/migration |
-| Thêm trường `position` | Thường có thể mở rộng nếu client chấp nhận field mới | Quy định nguồn sự thật và hành vi với client cũ |
-| Đổi default sort của collection | Có thể làm hỏng UI, cursor và kỳ vọng người dùng | Cân nhắc query sort tường minh, migration/version |
+| Server changes output order of a declared unordered set | Does not change membership semantics, yet exposes wrongly dependent clients | Permissible; monitor consumers and test |
+| Search results change from descending score to descending `createdAt` | Alters meaningful ordering | Treat as public behavior change; document/version if needed |
+| Add ID tie-breaker to a published sort | Improves stability, yet changes prior tie order | Test compatibility, publish rule |
+| Begin rejecting duplicates previously allowed | May drop valid multiplicities | Clarify set/multiset, migrate and validate |
+| Replace `[]` with `null` | Breaks parsers and empty-value semantics | Avoid unless contract permits |
+| Change `roleIds` from array to keyed object | Breaks wire schema | Requires version/migration |
+| Add `position` field | Often extensible if clients ignore unknown fields | Define source of truth and legacy-client behavior |
+| Change collection's default sort | Can break UI, cursors, and user expectations | Consider explicit sort queries, migration/versioning |
 
-**Không coi thay đổi thứ tự chỉ là “trình bày” khi client dựa vào nó để phân trang, tính thứ hạng hoặc thực hiện workflow**. Mặt khác, nếu contract thật sự nêu “unordered set”, client cần chịu được các hoán vị hợp lệ.
+**Do not dismiss an ordering change as “purely cosmetic” when clients rely on it for pagination, ranking, or workflow execution.** Conversely, if a contract explicitly states “unordered set”, clients must tolerate valid permutations.
 
-## 15. Vận hành và hiệu năng: ORDER BY không miễn phí
+## 15. Operations and Performance: `ORDER BY` Is Not Free
 
-Sắp xếp có chi phí. Một endpoint collection với hàng triệu bản ghi có thể:
+Sorting has a cost. A collection endpoint with millions of records may:
 
-- Cần index phù hợp với filter và sort.
-- Phải sort trên database/worker nếu không có index.
-- Tốn bộ nhớ và CPU khi tập dữ liệu lớn.
-- Phải gộp nhiều shard, mỗi shard trả một phần có thứ tự.
-- Tăng chi phí nếu dùng collation phức tạp hoặc nhiều khóa sort.
+- Need indexes tailored to both filters and sort keys.
+- Sort in database memory/disk or worker processes if unindexed.
+- Consume significant memory and CPU on large datasets.
+- Merge-sort across multiple shards, each returning a sorted slice.
+- Incur extra cost with complex collations or multi-key sorts.
 
-Điều đó không có nghĩa nên trả dữ liệu “không thứ tự” trong một API phân trang rồi để consumer tự giải quyết. Nếu sản phẩm cần thứ tự ổn định, **đó là yêu cầu hợp đồng cần được cân nhắc trong thiết kế lưu trữ và hiệu năng**.
+That does not mean returning “unsorted” data in a paginated API and pushing the burden onto consumers. If the product requires deterministic ordering, **that is a contract requirement that must be factored into storage and performance design**.
 
-Một chiến lược thường gặp:
+A common strategy:
 
 ```sql
--- Chỉ là ví dụ SQL; index và điều kiện tùy DB/schema.
+-- Illustrative SQL only; indexes and predicates depend on DB/schema.
 SELECT id, created_at
 FROM orders
 WHERE tenant_id = :tenant_id
@@ -625,54 +625,54 @@ ORDER BY created_at DESC, id ASC
 LIMIT :limit;
 ```
 
-Nếu truy vấn dùng nhiều tenant, thứ tự không được làm rò rỉ thông tin từ tenant khác; bộ lọc quyền phải được áp dụng trước khi đưa dữ liệu ra. Server cần giới hạn sort field được phép để tránh injection và chi phí truy vấn không kiểm soát; **không nối trực tiếp tên cột do client gửi vào SQL mà không qua allowlist**.
+In multi-tenant queries, ordering must never leak information from other tenants; authorization filters must execute before data leaves. The server must restrict permitted sort fields via an **allowlist** to prevent injection and unbounded query cost; **never concatenate client-supplied column names directly into SQL**.
 
-### Bảo mật ngoài chuyện thứ tự
+### Security Beyond Ordering
 
-- **Danh sách thành viên/quyền:** một array không có thứ tự không được dùng để suy ra “role đứng đầu có quyền cao nhất”. Chính sách quyền phải đánh giá theo logic rõ ràng.
-- **Sort field nhạy cảm:** không cho sort theo giá trị mà người dùng không được phép biết nếu thứ tự kết quả có thể tiết lộ thông tin.
-- **Cursor:** không để lộ token chứa dữ liệu hoặc khóa bí mật; ràng buộc với filter/quyền và kiểm tra khi nhận.
-- **Duplicate flood:** giới hạn kích thước và số phần tử trùng trong request nếu xử lý set có chi phí cao.
-- **Concurrent updates:** không cho thay mảng theo index khi dữ liệu có thể bị thay bởi tác nhân khác mà không có precondition.
+- **Membership/permission lists:** an unordered array must never imply “the first role has highest privilege”. Evaluate permission policies via explicit logic.
+- **Sensitive sort fields:** disallow sorting by values the caller is unauthorized to view if result order could leak hidden information.
+- **Cursors:** never expose raw data or secret keys in tokens; bind cursors to filters/permissions and validate on receipt.
+- **Duplicate floods:** limit array size and duplicates in requests if set processing is expensive.
+- **Concurrent updates:** never modify arrays by index when another actor can mutate the list without preconditions.
 
-## 16. Quy trình thiết kế một field dạng collection
+## 16. Workflow for Designing a Collection Field
 
 ```mermaid
 flowchart TD
-  A["Field biểu diễn nhiều giá trị"] --> B{"Vị trí phần tử<br/>có nghĩa nghiệp vụ?"}
-  B -->|Có| C["Sequence có thứ tự"]
-  B -->|Không| D{"Số lần lặp của<br/>cùng phần tử có nghĩa?"}
-  D -->|Có| E["Multiset / bag"]
-  D -->|Không| F["Set không có thứ tự"]
-  C --> G["Quy định order, tie-breaker,<br/>cách reorder, index/ID"]
-  E --> H["Quy định equality, multiplicity,<br/>cách biểu diễn quantity"]
-  F --> I["Quy định equality, uniqueness,<br/>không phụ thuộc index"]
-  G --> J["Thiết kế schema, API update,<br/>pagination, concurrency"]
+  A["Field representing multiple values"] --> B{"Does element position<br/>carry business meaning?"}
+  B -->|Yes| C["Ordered sequence"]
+  B -->|No| D{"Does repeat count of<br/>identical elements matter?"}
+  D -->|Yes| E["Multiset / bag"]
+  D -->|No| F["Unordered set"]
+  C --> G["Specify order, tie-breaker,<br/>reordering, index/ID"]
+  E --> H["Specify equality, multiplicity,<br/>quantity representation"]
+  F --> I["Specify equality, uniqueness,<br/>index independence"]
+  G --> J["Design schema, update API,<br/>pagination, concurrency"]
   H --> J
   I --> J
-  J --> K["Kiểm thử permutation, duplicate,<br/>empty/null, lỗi mạng và compatibility"]
+  J --> K["Test permutations, duplicates,<br/>empty/null, network errors, compatibility"]
 ```
 
-### Những câu hỏi cần chốt với chủ sở hữu nghiệp vụ
+### Questions to Lock Down with Business Owners
 
-1. Nếu đổi thứ tự phần tử, kết quả nghiệp vụ có thay đổi không?
-2. Nếu cùng phần tử xuất hiện hai lần, có hai hiệu ứng hay một?
-3. Thế nào là “cùng phần tử”: cả object, `id`, chuỗi sau chuẩn hóa hay một composite key?
-4. Client có thể tự sort để hiển thị hay buộc giữ thứ tự server?
-5. API trả thứ tự theo rule cố định, theo sort parameter hay không cam kết?
-6. Nếu kết quả phân trang, khóa sort có **tie-breaker duy nhất** và xử lý dữ liệu thay đổi không?
-7. Nếu cần sửa/xóa một phần tử, có dùng **ID** thay vì index không?
-8. Missing, null, `[]` và duplicate có ngữ nghĩa gì?
-9. Thay đổi sort/default/duplicate policy có phá consumer hiện tại không?
-10. Có cần thứ tự ổn định để cache/signature/debug, và mục tiêu đó khác ngữ nghĩa nghiệp vụ như thế nào?
+1. If two elements trade places, does the business outcome change?
+2. If the same element appears twice, does it have two effects or one?
+3. What defines “the same element”: entire object, `id`, normalized string, or composite key?
+4. Can clients sort for display, or must they preserve server order?
+5. Does the API return a fixed order, a parameterized sort order, or no guaranteed order?
+6. If paginated, do sort keys have a **unique tie-breaker** and handle live mutations?
+7. When editing or deleting an element, is **ID** used instead of index?
+8. What do missing, `null`, `[]`, and duplicates mean?
+9. Will changing sort/default/duplicate policies break existing consumers?
+10. Is deterministic serialization needed for caching/signatures/debugging, and how does it differ from business order guarantees?
 
-## 17. Kiểm thử contract cho ordered list và unordered set
+## 17. Contract Testing for Ordered Lists and Unordered Sets
 
-Với set, test không chỉ so mảng bằng thứ tự; với list có thứ tự, test phải khẳng định đúng thứ tự.
+For sets, tests must not compare arrays by position alone; for ordered lists, tests must assert the exact order.
 
-### Test tương đương của set
+### Testing Set Equivalence
 
-Giả sử `tagIds` là set. Hai response:
+Suppose `tagIds` is a set. Two responses:
 
 ```json
 {"tagIds":["new","sale"]}
@@ -682,30 +682,30 @@ Giả sử `tagIds` là set. Hai response:
 {"tagIds":["sale","new"]}
 ```
 
-phải được test là **tương đương về membership**. Client không được hiển thị khác nhau vì `tagIds[0]` được coi là tag chính.
+must be tested as **membership-equivalent**. Clients must not render differently by treating `tagIds[0]` as the main tag.
 
-Với ordered list, cùng hai mảng nhưng thứ tự đảo **không** tương đương nếu contract định nghĩa index mang nghĩa.
+For ordered lists, the same two arrays in swapped order are **not** equivalent if the contract defines index as meaningful.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Set có cùng phần tử nhưng đảo thứ tự | Consumer xử lý tương đương |
-| Set nhận duplicate | Từ chối hoặc chuẩn hóa theo policy đã công bố |
-| Set object có trùng khóa `id` nhưng khác field phụ | Validation bắt đúng duplicate nghiệp vụ |
-| Sequence đảo phần tử | Kết quả xử lý/thứ tự hiển thị thay đổi theo contract |
-| Sequence có duplicate | Đúng policy, không tự dedup vô điều kiện |
-| Collection sort trùng timestamp | Tie-breaker cho total order |
-| Offset pagination khi có insert mới | Test hiểu giới hạn nhất quán; không hứa snapshot nếu không có |
-| Cursor với filter/sort khác | Từ chối hoặc reset theo contract |
-| PATCH set theo index sau khi response reorder | Không xóa nhầm phần tử; ưu tiên update theo ID |
-| JSON Merge Patch thay mảng | Thay toàn bộ mảng, không “merge phần tử” |
-| `null`, absent, `[]` | Phân biệt đúng theo contract |
-| ETag khi reorder set nhưng membership không đổi | Không sinh false change nếu thiết kế serializer ổn định; validator đúng representation |
-| Client cũ nhận thứ tự set khác | Không phụ thuộc order |
-| Default sort được đổi | Kiểm thử ảnh hưởng phân trang/consumer và migration |
+| Set with identical elements in swapped order | Consumer handles equivalently |
+| Set receives duplicate | Rejected or normalized per published policy |
+| Object set with duplicate `id` key but different secondary fields | Validation catches business duplicate |
+| Sequence with swapped elements | Processing outcome / display order changes per contract |
+| Sequence with duplicates | Follows policy; never unconditionally deduplicated |
+| Sorted collection with timestamp ties | Tie-breaker ensures total order |
+| Offset pagination under concurrent inserts | Tests understand consistency limits; do not promise snapshots unless supported |
+| Cursor with mismatched filter/sort | Rejected or reset per contract |
+| PATCH set by index after response reorders | Does not delete wrong element; prefer ID-based updates |
+| JSON Merge Patch replaces array | Replaces entire array rather than “merging elements” |
+| `null`, absent, `[]` | Distinguished properly per contract |
+| ETag when set reorders without membership change | Avoids false churn with deterministic serializer; validator matches representation |
+| Legacy client receives different set order | Does not depend on order |
+| Default sort changed | Tests pagination/consumer impact and migration |
 
-### Ví dụ pseudocode test
+### Pseudocode Test Example
 
 ```typescript
 function sameUnorderedSet<T>(
@@ -716,7 +716,7 @@ function sameUnorderedSet<T>(
   const leftKeys = left.map(getKey);
   const rightKeys = right.map(getKey);
 
-  // Chỉ dùng khi contract cấm duplicate theo khóa.
+  // Use only when contract forbids duplicates by key.
   if (new Set(leftKeys).size !== leftKeys.length) return false;
   if (new Set(rightKeys).size !== rightKeys.length) return false;
 
@@ -726,63 +726,63 @@ function sameUnorderedSet<T>(
 }
 ```
 
-Đây là kiểm tra cho **set có khóa unique**, không phù hợp multiset vì multiset cần so cả số lần xuất hiện. Đồng thời, `getKey` phải phản ánh đúng định nghĩa equality (ví dụ role ID đã chuẩn hóa theo contract). Không dùng `JSON.stringify(item)` làm khóa nghiệp vụ nếu equality được xác định bởi `id`.
+This checks a **unique-keyed set**, unsuitable for multisets where occurrence counts matter. Also, `getKey` must mirror the exact equality definition (e.g., normalized role ID per contract). Never use `JSON.stringify(item)` as the business key when equality is defined by `id`.
 
-Một test thứ tự đơn giản cho sequence có thể so sánh `stepIds` theo từng index và kiểm tra server từ chối những hoán vị vi phạm dependency, thay vì chuyển sang kiểm tra dạng set.
+A straightforward ordering test for sequences compares `stepIds` index-by-index and verifies the server rejects permutations violating dependencies, rather than falling back to set comparison.
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-Với mỗi tình huống, hãy phân loại collection, chỉ ra order/duplicate semantics và điều nên ghi vào contract.
+For each scenario, classify the collection, identify order/duplicate semantics, and note what belongs in the contract.
 
-**Câu 1.** API trả `roleIds: ["viewer","editor"]`. Sau một lần triển khai mới, thứ tự thành `["editor","viewer"]` nhưng membership không đổi. Khi nào đây là thay đổi hợp đồng?
+**Question 1.** An API returns `roleIds: ["viewer","editor"]`. After a deployment, the order becomes `["editor","viewer"]` with unchanged membership. When is this a contract change?
 
-**Câu 2.** Một hệ thống phê duyệt có `steps: ["manager","finance","director"]`. Client sort bảng chữ cái trước khi gửi lại. Có an toàn không?
+**Question 2.** An approval workflow has `steps: ["manager","finance","director"]`. A client sorts them alphabetically before sending back. Is that safe?
 
-**Câu 3.** API phân trang đơn hàng theo `createdAt DESC`, nhiều đơn có cùng timestamp. Client thỉnh thoảng thấy đơn trùng giữa hai trang. Thiếu điều khoản gì? Nếu dữ liệu thêm mới liên tục, chỉ thêm tie-breaker có giải quyết hết không?
+**Question 3.** An API paginates orders by `createdAt DESC`, and multiple orders share the same timestamp. Clients occasionally see duplicate orders across two pages. What clause is missing? If new orders arrive continuously, does adding a tie-breaker solve everything?
 
-**Câu 4.** Một array `members` chứa hai object khác nhau nhưng cùng `userId`. Schema đặt `uniqueItems: true`. Server có chắc chặn được duplicate user không?
+**Question 4.** A `members` array contains two different objects sharing the same `userId`. The schema sets `uniqueItems: true`. Will the server definitely block duplicate users?
 
-**Câu 5.** API cho phép xóa role bằng JSON Patch index `/roleIds/0` trong khi `roleIds` là unordered set. Rủi ro và phương án thay thế?
+**Question 5.** An API lets clients delete a role via JSON Patch index `/roleIds/0` even though `roleIds` is an unordered set. What are the risks and alternatives?
 
-**Câu 6.** Hai representation `{"tagIds":["a","b"]}` và `{"tagIds":["b","a"]}` có cùng nghiệp vụ. Có thể ký trực tiếp hai chuỗi JSON và mặc định chữ ký giống nhau không?
+**Question 6.** Both `{"tagIds":["a","b"]}` and `{"tagIds":["b","a"]}` represent the same business data. Can you sign both raw JSON strings directly and expect identical signatures?
 
-**Câu 7.** Trong full GET response, `roleIds` hôm nay trả `[]`, ngày mai trả `null`. Khi nào đây là thay đổi nguy hiểm?
+**Question 7.** In a full GET response, `roleIds` returns `[]` today and `null` tomorrow. When is this a dangerous change?
 
-**Câu 8.** Trong đơn hàng, `lineItems` có hai dòng cùng `sku` nhưng khác `discountCode` và `lineId`. Client dedup theo `sku` để “làm sạch”. Điều gì sai?
+**Question 8.** On an order, `lineItems` has two lines with the same `sku` but different `discountCode` and `lineId`. A client deduplicates by `sku` to “clean up”. What goes wrong?
 
-**Câu 9.** API search trả kết quả xếp hạng với score. Sau thay đổi thuật toán, hai item đổi vị trí nhưng cùng tập ID. Có thể nói “không thay đổi vì set giống nhau” không?
+**Question 9.** A search API returns ranked results with scores. After an algorithm update, two items swap positions while keeping the same ID set. Can we claim “no change since the set is identical”?
 
-**Câu 10.** Một hệ thống muốn thay thứ tự 100 bước workflow bằng mảng ID mới. Cần kiểm tra những gì ngoài việc mảng chứa string hợp lệ?
+**Question 10.** A system wants to replace the order of 100 workflow steps using a new array of IDs. What must be validated beyond checking that the array contains valid strings?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Nếu `roleIds` được công bố là **unordered set**, đây không đổi membership theo nghiệp vụ; client không nên dựa vào vị trí. Nếu contract trước đó cam kết thứ tự hoặc client có cơ sở hợp lệ để dựa vào, thay đổi có thể phá tương thích và cần kế hoạch migration.
-2. **Không.** `steps` là sequence; đảo thứ tự có thể thay đổi thứ tự thực thi. Client phải giữ order hoặc dùng một endpoint reorder có guard rõ ràng.
-3. Cần **tie-breaker duy nhất**, ví dụ `id ASC`, để tạo total order. Nhưng **không**: khi dữ liệu thay đổi giữa các trang, offset vẫn có thể trùng/bỏ sót; đánh giá cursor/keyset và snapshot theo yêu cầu.
-4. **Không.** `uniqueItems` so toàn bộ item theo JSON Schema; hai object khác nhau có thể cùng `userId`. Cần unique-by-`userId` ở tầng nghiệp vụ.
-5. Có thể **xóa nhầm role** vì vị trí không mang nghĩa. Cân nhắc DELETE theo role ID, thao tác membership theo khóa hoặc replace toàn set với ETag.
-6. **Không.** Raw bytes và thứ tự array khác nhau. Cần thống nhất canonicalization có hiểu field unordered, hoặc ký representation đúng theo hợp đồng; không sort nhầm các sequence có nghĩa.
-7. Nguy hiểm khi client hiểu `[]` = tập rỗng đã biết, còn `null` = chưa biết/không áp dụng hoặc không được phép theo schema. Dùng ngữ nghĩa nhất quán; không đổi tùy tiện.
-8. **Sai equality key.** Mỗi `lineId` có thể đại diện dòng nghiệp vụ riêng; gộp theo `sku` có thể làm mất khuyến mãi, giá và số lượng. Cần theo định nghĩa của contract.
-9. **Không.** Kết quả search là **ranked sequence**, thứ tự là dữ liệu có ý nghĩa. Cùng membership không có nghĩa cùng kết quả xếp hạng.
-10. Kiểm tra ID tồn tại, thuộc workflow, quyền, số lượng đủ, không trùng/thiếu, dependency hợp lệ, optimistic concurrency, hành vi retry và audit.
+1. If `roleIds` is published as an **unordered set**, business membership did not change; clients should not rely on position. If the prior contract guaranteed order or clients had valid grounds to rely on it, the change can break compatibility and needs a migration plan.
+2. **No.** `steps` is a sequence; reordering alters execution order. Clients must preserve order or call a guarded reorder endpoint.
+3. A **unique tie-breaker**, e.g., `id ASC`, is needed for a total order. Yet **no**: if data changes between pages, offset pagination can still duplicate/skip; consider cursor/keyset and snapshots per requirements.
+4. **No.** `uniqueItems` compares whole items under JSON Schema; two differing objects can share `userId`. Enforce unique-by-`userId` at the business layer.
+5. It can **delete the wrong role** because position has no meaning. Consider DELETE by role ID, keyed membership operations, or conditional full-set replacement with ETag.
+6. **No.** Raw bytes and array order differ. Agree on canonicalization aware of unordered fields, or sign representations per contract; never accidentally sort meaningful sequences.
+7. Dangerous when clients read `[]` as a known empty set and `null` as unknown/not applicable or schema-invalid. Keep semantics consistent; never swap arbitrarily.
+8. **Wrong equality key.** Each `lineId` can represent a distinct business line; merging by `sku` can lose discounts, prices, and quantities. Follow the contract's definition.
+9. **No.** Search results are a **ranked sequence** where order is meaningful data. Same membership does not mean same ranking output.
+10. Verify IDs exist, belong to the workflow, caller authorization, exact count, no duplicates/omissions, valid dependencies, optimistic concurrency, retry behavior, and auditing.
 
-## 19. Checklist cuối bài
+## 19. Final Checklist
 
-- [ ] Trường dạng array được xác định rõ là **ordered sequence**, **unordered set** hay **multiset**.
-- [ ] Contract không dựa vào việc “JSON array có thứ tự” để tự suy ra ngữ nghĩa nghiệp vụ.
-- [ ] Có định nghĩa **equality key**, duplicate policy và cách chuẩn hóa định danh.
-- [ ] Với ordered list, biết index/`position` có nghĩa gì, thứ tự mặc định và thao tác reorder.
-- [ ] Với unordered set, consumer không dùng vị trí làm ID hoặc mức ưu tiên.
-- [ ] Nếu cần serialization ổn định, phân biệt mục đích vận hành với cam kết order nghiệp vụ.
-- [ ] Collection có sort rõ, tie-breaker duy nhất và quy tắc null/collation/timestamp.
-- [ ] Pagination định nghĩa cursor/offset, snapshot hay eventual changes và quyền truy cập.
-- [ ] `[]`, `null` và field vắng mặt có ngữ nghĩa riêng, được test.
-- [ ] Schema có `uniqueItems` khi phù hợp, nhưng validation unique-by-field vẫn được làm riêng.
-- [ ] Cập nhật set theo ID hoặc thay toàn bộ có điều kiện; tránh JSON Patch index trên set.
-- [ ] Xử lý hash/signature/cache đúng byte representation và domain equality.
-- [ ] Không thay sort/default/duplicate policy công khai mà bỏ qua compatibility.
-- [ ] Có test cho permutation, duplicate, tie, pagination, concurrent update và client cũ.
-- [ ] Đã cân nhắc chi phí ORDER BY/index, giới hạn dữ liệu và rò rỉ thông tin qua sorting.
+- [ ] Array fields are explicitly classified as **ordered sequence**, **unordered set**, or **multiset**.
+- [ ] Contracts do not rely on “JSON arrays have order” to infer business semantics.
+- [ ] **Equality keys**, duplicate policies, and identifier normalization are defined.
+- [ ] For ordered lists, index/`position` meaning, default order, and reorder operations are specified.
+- [ ] For unordered sets, consumers never use array position as an ID or priority.
+- [ ] If deterministic serialization is used, operational convenience is distinguished from business ordering guarantees.
+- [ ] Collections specify sort criteria, unique tie-breakers, and `null`/collation/timestamp rules.
+- [ ] Pagination specifies cursor/offset, snapshot vs. live changes, and access control.
+- [ ] `[]`, `null`, and absent fields have distinct documented semantics and tests.
+- [ ] Schemas use `uniqueItems` where appropriate, alongside dedicated unique-by-field validation.
+- [ ] Set updates address items by ID or conditional full replacement; avoid positional JSON Patch on sets.
+- [ ] Hashing/signing/caching account properly for byte representation vs. domain equality.
+- [ ] Public sort/default/duplicate policies are never changed without assessing compatibility.
+- [ ] Tests cover permutations, duplicates, ties, pagination, concurrent updates, and older clients.
+- [ ] `ORDER BY`/indexing costs, payload limits, and information leakage via sorting are addressed.
 
-**Kết luận:** Quy ước thứ tự là **một phần của hợp đồng dữ liệu**, không phải chi tiết trình bày ngẫu nhiên. Mảng JSON giữ thứ tự ở mức biểu diễn, nhưng API vẫn có thể dùng nó để chuyên chở một set không có thứ tự hoặc một multiset. Cần mô tả rõ liệu vị trí, số lần lặp và định danh có mang ý nghĩa hay không. Với collection được sắp xếp, hãy công bố tiêu chí, tie-breaker và giới hạn phân trang; với set, hãy xử lý theo membership thay vì index. Những quyết định đó giúp client không hiểu sai dữ liệu, tránh lỗi cập nhật, giảm sự cố tương thích và giữ hệ thống tích hợp đáng tin cậy khi quy mô và cách triển khai thay đổi.
+**Conclusion:** Ordering conventions are **part of the data contract**, not incidental formatting details. JSON arrays preserve order at representation level, yet APIs can use them to carry unordered sets or multisets. State clearly whether position, multiplicity, and identity carry meaning. For sorted collections, publish criteria, tie-breakers, and pagination boundaries; for sets, operate by membership rather than index. These decisions prevent client misinterpretation, update bugs, and compatibility incidents, keeping integrations reliable as scale and implementations evolve.

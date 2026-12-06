@@ -1,60 +1,60 @@
-# Cài đặt Compose CLI plugin và kiểm tra bằng `docker compose version`
+# Installing the Compose CLI Plugin and Verifying with `docker compose version`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Docker Engine, Docker CLI và Docker Compose CLI plugin.
-- Chọn cách cài Compose phù hợp với Windows, macOS hoặc bản phân phối Linux đang sử dụng.
-- Kiểm tra Docker đã nhận diện Compose bằng lệnh `docker compose version`, biết đọc kết quả và xác định khi nào việc cài đặt thành công.
-- Xử lý các lỗi phổ biến: thiếu plugin, thiếu kho gói Docker, sai kiến trúc tệp thực thi hoặc Docker Engine chưa chạy.
+- Distinguish between Docker Engine, Docker CLI, and the Docker Compose CLI plugin.
+- Choose the appropriate Compose installation method for Windows, macOS, or your Linux distribution.
+- Verify that Docker recognizes Compose using `docker compose version`, read the output, and determine when the installation is successful.
+- Troubleshoot common errors: missing plugin, missing Docker package repository, wrong executable architecture, or Docker Engine not running.
 
-Đây là bước chuẩn bị cho module **DEVOPS_DOCKER_COMPOSE**. Trong module này, bạn sẽ dùng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; sau đó dựng stack phát triển/kiểm thử có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và các sự cố vận hành. Vì mọi thao tác tiếp theo đều dùng `docker compose ...`, việc xác minh đúng CLI ngay từ đầu giúp tránh nhầm lẫn khi thực hành.
+This is the preparation step for the **DEVOPS_DOCKER_COMPOSE** module. In this module, you will use Docker Compose to declare and run multi-container applications with services, networks, volumes, environment variables, and healthchecks; then build reproducible development/testing stacks and handle dependencies, secrets, persistent data, and operational issues. Because every subsequent operation uses `docker compose ...`, verifying the right CLI from the start prevents confusion during hands-on work.
 
-## 1. Hiểu thành phần cần cài
+## 1. Understanding the Components to Install
 
-| Thành phần | Vai trò | Cách kiểm tra thường dùng |
+| Component | Role | Common verification command |
 | --- | --- | --- |
-| **Docker Engine** | Chạy và quản lý container, image, network, volume qua Docker daemon. | `docker info` (cần kết nối được daemon). |
-| **Docker CLI** | Chương trình `docker` mà bạn gõ trong terminal để giao tiếp với Docker Engine. | `docker --version`. |
-| **Docker Compose CLI plugin** | Bổ sung nhóm lệnh `docker compose` vào Docker CLI để quản lý ứng dụng gồm nhiều service mô tả trong `compose.yaml`. | `docker compose version`. |
-| **Docker Desktop** | Bộ cài cho máy trạm Windows, macOS và Linux; đã bao gồm Docker CLI, Engine và Compose. | Khởi động Docker Desktop, rồi chạy các lệnh kiểm tra tương ứng. |
+| **Docker Engine** | Runs and manages containers, images, networks, and volumes via the Docker daemon. | `docker info` (requires a daemon connection). |
+| **Docker CLI** | The `docker` program you type in the terminal to communicate with Docker Engine. | `docker --version`. |
+| **Docker Compose CLI plugin** | Adds the `docker compose` command group to the Docker CLI to manage multi-service applications described in `compose.yaml`. | `docker compose version`. |
+| **Docker Desktop** | Installer for Windows, macOS, and Linux workstations; already includes Docker CLI, Engine, and Compose. | Start Docker Desktop, then run the corresponding verification commands. |
 
-Compose hiện đại được gọi qua **hai từ tách nhau**:
+Modern Compose is invoked using **two separate words**:
 
 ```bash
 docker compose version
 ```
 
-Lệnh `docker-compose` (có dấu gạch nối) có thể trỏ đến bản standalone cũ hoặc cơ chế tương thích của một số bản cài. Việc `docker-compose --version` chạy được **không đủ chứng minh** Docker CLI đã nhận plugin `compose`. Trong khóa học này, hãy dùng cú pháp `docker compose`.
+The `docker-compose` command (with a hyphen) may point to an older standalone version or a compatibility mechanism in some installations. Having `docker-compose --version` work is **not enough to prove** that the Docker CLI recognizes the `compose` plugin. In this course, use the `docker compose` syntax.
 
-Một điểm quan trọng: **`docker compose version` kiểm tra CLI/plugin và thường không cần Docker daemon đang chạy**. Ngược lại, muốn tạo hoặc chạy container bằng `docker compose up`, bạn cần Docker Engine đang hoạt động và tài khoản hiện tại có quyền truy cập daemon.
+An important point: **`docker compose version` checks the CLI/plugin and typically does not require a running Docker daemon**. By contrast, to create or run containers with `docker compose up`, you need a running Docker Engine and an account with permission to access the daemon.
 
-## 2. Kiểm tra môi trường trước khi cài
+## 2. Checking the Environment Before Installing
 
-Mở terminal phù hợp: PowerShell/Windows Terminal trên Windows, Terminal trên macOS, hoặc terminal Bash trên Linux.
+Open the appropriate terminal: PowerShell/Windows Terminal on Windows, Terminal on macOS, or Bash terminal on Linux.
 
 ```bash
 docker --version
 docker compose version
 ```
 
-Diễn giải kết quả:
+Interpreting the output:
 
-1. Nếu cả hai lệnh đều trả về phiên bản hợp lệ, Compose CLI plugin đã sẵn sàng; bạn có thể chuyển sang phần **5. Xác minh và kiểm tra thực tế**.
-2. Nếu `docker` không được nhận diện, bạn cần cài Docker CLI hoặc Docker Desktop trước.
-3. Nếu `docker --version` chạy được nhưng `docker compose version` báo không có lệnh `compose`, hãy cài hoặc sửa Compose CLI plugin bằng một trong các cách bên dưới.
+1. If both commands return valid versions, the Compose CLI plugin is ready; you can proceed to section **5. Verification and Practical Testing**.
+2. If `docker` is not recognized, you need to install Docker CLI or Docker Desktop first.
+3. If `docker --version` works but `docker compose version` reports that the `compose` command does not exist, install or fix the Compose CLI plugin using one of the methods below.
 
-Các lệnh trong ví dụ không yêu cầu một số phiên bản Compose cố định: phiên bản hiển thị phụ thuộc thời điểm và kênh cài đặt. Với máy học tập cá nhân, ưu tiên bản ổn định được phân phối chính thức; với CI hoặc môi trường nhóm, có thể thống nhất phiên bản theo chính sách dự án.
+The commands in these examples do not require a fixed Compose version number: the displayed version depends on the release timing and installation channel. For personal learning machines, prefer the officially distributed stable version; for CI or team environments, standardize the version according to project policy.
 
-## 3. Windows và macOS: dùng Docker Desktop
+## 3. Windows and macOS: Using Docker Desktop
 
-**Docker Desktop đã đi kèm Compose**, vì vậy thông thường bạn **không phải tải riêng tệp thực thi Compose** trên Windows hoặc macOS.
+**Docker Desktop already bundles Compose**, so you normally **do not have to download a separate Compose executable** on Windows or macOS.
 
-1. Truy cập [trang cài Docker Desktop chính thức](https://docs.docker.com/desktop/), chọn bộ cài tương ứng hệ điều hành và kiến trúc máy.
-2. Cài đặt theo trình hướng dẫn. Trên Windows, làm theo yêu cầu về WSL 2/ảo hóa nếu bộ cài thông báo; trên macOS, chọn đúng bản cho Apple silicon hoặc Intel.
-3. **Khởi động Docker Desktop** và chờ ứng dụng thông báo Docker Engine đã sẵn sàng.
-4. Mở một **terminal mới** để nhận đúng biến môi trường và đường dẫn lệnh, rồi chạy:
+1. Visit the [official Docker Desktop installation page](https://docs.docker.com/desktop/) and select the installer for your OS and machine architecture.
+2. Run the installation wizard. On Windows, follow any WSL 2/virtualization requirements prompted by the installer; on macOS, choose the correct build for Apple silicon or Intel.
+3. **Start Docker Desktop** and wait until the application reports that Docker Engine is ready.
+4. Open a **new terminal** to pick up the updated environment variables and command path, then run:
 
 ```powershell
 docker --version
@@ -62,59 +62,59 @@ docker compose version
 docker info
 ```
 
-`docker compose version` xác nhận plugin được nhận diện. `docker info` kiểm tra thêm việc CLI kết nối được Docker Engine để chuẩn bị chạy ứng dụng nhiều container.
+`docker compose version` confirms the plugin is recognized. `docker info` additionally verifies that the CLI can connect to Docker Engine in preparation for running multi-container applications.
 
-Nếu Windows đang sử dụng WSL 2, hãy phân biệt nơi chạy lệnh: PowerShell trên Windows và terminal của bản phân phối Linux trong WSL là **hai môi trường shell khác nhau**. Khi muốn chạy Docker từ WSL, kiểm tra Docker Desktop đã bật tính năng tích hợp WSL cho bản phân phối đó theo [hướng dẫn Docker Desktop WSL](https://docs.docker.com/desktop/features/wsl/).
+If Windows uses WSL 2, distinguish where commands run: PowerShell on Windows and the Linux distribution's terminal inside WSL are **two different shell environments**. When running Docker from WSL, verify that Docker Desktop has WSL integration enabled for that distribution per the [Docker Desktop WSL guide](https://docs.docker.com/desktop/features/wsl/).
 
-Trên Linux desktop, Docker Desktop cũng là một lựa chọn có sẵn Compose. Tuy nhiên, với Linux server hoặc máy ảo chỉ có terminal, cách cài bằng package bên dưới thường phù hợp hơn.
+On Linux desktop, Docker Desktop is also an option that includes Compose. However, for Linux servers or terminal-only VMs, the package-based installation below is usually more appropriate.
 
-## 4. Linux: cài Docker Compose CLI plugin bằng package
+## 4. Linux: Installing the Docker Compose CLI Plugin via Package
 
-Phần này dành cho Linux đã có **Docker Engine và Docker CLI**. Nếu chưa cài hai thành phần đó, thực hiện theo [hướng dẫn cài Docker Engine cho bản phân phối của bạn](https://docs.docker.com/engine/install/) trước. Các gói `docker-compose-plugin` dưới đây được cung cấp qua **kho package chính thức của Docker**; nếu máy chỉ có kho mặc định của hệ điều hành, lệnh cài có thể báo không tìm thấy gói.
+This section is for Linux systems that already have **Docker Engine and Docker CLI**. If those two components are not installed yet, follow the [Docker Engine installation guide for your distribution](https://docs.docker.com/engine/install/) first. The `docker-compose-plugin` packages below are provided through **Docker's official package repository**; if the machine only has the OS default repositories, the install command may report that the package cannot be found.
 
-### 4.1. Ubuntu và Debian
+### 4.1. Ubuntu and Debian
 
-Sau khi đã cấu hình kho Docker phù hợp với bản phân phối:
+After configuring the Docker repository for your distribution:
 
 ```bash
 sudo apt-get update
 sudo apt-get install docker-compose-plugin
 ```
 
-Kiểm tra ngay sau khi cài:
+Verify immediately after installation:
 
 ```bash
 docker compose version
 ```
 
-Không cần chạy `sudo` với `docker compose version` trong trường hợp thông thường. Việc cài package bằng `sudo` và việc chạy plugin bằng tài khoản người dùng là hai thao tác khác nhau.
+Under normal circumstances, `sudo` is not required for `docker compose version`. Installing the package with `sudo` and running the plugin as a regular user are two separate operations.
 
-### 4.2. Fedora, RHEL và các bản phân phối dựa trên RPM
+### 4.2. Fedora, RHEL, and RPM-Based Distributions
 
-Sau khi cấu hình kho Docker chính thức cho bản phân phối:
+After configuring the official Docker repository for your distribution:
 
 ```bash
 sudo dnf install docker-compose-plugin
 docker compose version
 ```
 
-Trên hệ thống sử dụng `yum` thay vì `dnf`, có thể dùng:
+On systems using `yum` instead of `dnf`, you can use:
 
 ```bash
 sudo yum install docker-compose-plugin
 docker compose version
 ```
 
-Tên trình quản lý gói và việc thiết lập repository phụ thuộc hệ điều hành; không nên thay lệnh của Ubuntu/Debian bằng lệnh RPM hoặc ngược lại.
+Package manager names and repository setup depend on the operating system; do not substitute Ubuntu/Debian commands with RPM commands or vice versa.
 
-### 4.3. Khi cần cài thủ công trên Linux
+### 4.3. When Manual Installation on Linux Is Needed
 
-Nếu máy không dùng được repository Docker, có thể cài plugin vào thư mục mà Docker CLI tìm kiếm. Cách này đòi hỏi tự quản lý việc cập nhật, nên ưu tiên **package** nếu có thể.
+If a machine cannot use the Docker repository, you can install the plugin into the directory searched by the Docker CLI. This approach requires managing updates manually, so prefer **packages** whenever possible.
 
-Ví dụ cho **Linux x86_64**, sử dụng một phiên bản cụ thể được chọn từ [Docker Compose Releases](https://github.com/docker/compose/releases):
+Example for **Linux x86_64**, using a specific version chosen from [Docker Compose Releases](https://github.com/docker/compose/releases):
 
 ```bash
-# Thay vX.Y.Z bằng một tag release có thật, ví dụ v5.6.0.
+# Replace vX.Y.Z with an actual release tag, for example v5.6.0.
 COMPOSE_VERSION="vX.Y.Z"
 DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
 mkdir -p "$DOCKER_CONFIG/cli-plugins"
@@ -127,42 +127,42 @@ chmod +x "$DOCKER_CONFIG/cli-plugins/docker-compose"
 docker compose version
 ```
 
-Lưu ý khi thực hiện:
+Notes when performing this:
 
-- **Phải thay** `vX.Y.Z` bằng tag release tồn tại trước khi chạy; chuỗi này là ký hiệu minh họa, không phải phiên bản dùng được. Kiểm tra nguồn tải và checksum/chữ ký phát hành khi chính sách môi trường yêu cầu.
-- Kiểm tra kiến trúc bằng `uname -m`. Với máy ARM64, chọn đúng tài sản phát hành tương ứng, chẳng hạn `docker-compose-linux-aarch64`; không dùng binary x86_64 cho ARM64.
-- Đường dẫn `$HOME/.docker/cli-plugins/docker-compose` chỉ cài cho người dùng hiện tại (nếu không đặt `DOCKER_CONFIG` khác). Để cài dùng chung trên Linux, tài liệu Docker hướng dẫn dùng thư mục `/usr/local/lib/docker/cli-plugins` với quyền phù hợp.
-- Sau này cần tự cập nhật tệp binary khi nâng cấp Compose; bản cài thủ công không tự cập nhật qua `apt`, `dnf` hay Docker Desktop.
+- **You must replace** `vX.Y.Z` with an existing release tag before running; this string is a placeholder, not a usable version. Verify the download source and release checksum/signature when required by environment policy.
+- Check the architecture using `uname -m`. For ARM64 machines, select the matching release asset, such as `docker-compose-linux-aarch64`; do not use an x86_64 binary on ARM64.
+- The path `$HOME/.docker/cli-plugins/docker-compose` installs only for the current user (unless `DOCKER_CONFIG` is set differently). For a shared system-wide installation on Linux, Docker documentation recommends `/usr/local/lib/docker/cli-plugins` with appropriate permissions.
+- Later, you will need to update the binary manually when upgrading Compose; manual installations do not auto-update through `apt`, `dnf`, or Docker Desktop.
 
-Không đặt plugin Compose vào đường dẫn `/usr/local/bin/docker-compose` rồi mặc định cho rằng `docker compose` sẽ hoạt động: đường dẫn này thường gắn với cách cài **standalone**, không phải cách Docker CLI nhận plugin.
+Do not place the Compose plugin at `/usr/local/bin/docker-compose` and assume `docker compose` will work: that path is typically associated with a **standalone** installation, not how the Docker CLI discovers plugins.
 
-## 5. Xác minh và kiểm tra thực tế
+## 5. Verification and Practical Testing
 
-### 5.1. Bằng chứng cài đặt thành công
+### 5.1. Evidence of Successful Installation
 
-Trong terminal đang sử dụng để thực hành, chạy:
+In the terminal you use for practice, run:
 
 ```bash
 docker compose version
 ```
 
-Ví dụ kết quả (chỉ minh họa định dạng, số phiên bản thực tế có thể khác):
+Example output (format illustration only; actual version numbers may differ):
 
 ```text
 Docker Compose version v5.x.y
 ```
 
-Nếu lệnh hoàn tất với mã thoát `0` và in ra thông tin phiên bản Compose, **Docker CLI đã nhận diện và có thể gọi Compose plugin**. Bạn không cần một kết quả phiên bản trùng khớp với ví dụ để đạt mục tiêu bài học.
+If the command exits with code `0` and prints the Compose version information, **the Docker CLI recognizes and can invoke the Compose plugin**. You do not need the exact version number shown in the example to meet the lesson objective.
 
-Bạn cũng có thể xem nhóm lệnh và các tùy chọn:
+You can also view the command group and options:
 
 ```bash
 docker compose --help
 ```
 
-Điều này giúp xác nhận terminal đang sử dụng đúng cú pháp `docker compose` và thấy các lệnh sau này như `config`, `up`, `ps`, `logs`, `down`.
+This confirms the terminal is using the `docker compose` syntax and shows upcoming commands such as `config`, `up`, `ps`, `logs`, and `down`.
 
-### 5.2. Phân biệt kiểm tra plugin với kiểm tra daemon
+### 5.2. Distinguishing Plugin Checks from Daemon Checks
 
 ```bash
 docker --version
@@ -170,17 +170,17 @@ docker compose version
 docker info
 ```
 
-| Lệnh | Kiểm tra điều gì? | Cần daemon đang chạy? |
+| Command | What does it check? | Requires running daemon? |
 | --- | --- | --- |
-| `docker --version` | Docker CLI có thể chạy. | Không. |
-| `docker compose version` | Docker CLI tìm và thực thi được Compose plugin. | Thông thường không. |
-| `docker info` | CLI giao tiếp được Docker Engine/context hiện tại. | Có. |
+| `docker --version` | Docker CLI can run. | No. |
+| `docker compose version` | Docker CLI finds and executes the Compose plugin. | Usually no. |
+| `docker info` | CLI can communicate with the current Docker Engine/context. | Yes. |
 
-Vì vậy, nếu `docker compose version` chạy đúng nhưng `docker info` trả về `Cannot connect to the Docker daemon`, **bài kiểm tra cài Compose đã đạt**, song hệ thống **chưa sẵn sàng chạy container**. Hãy khởi động Docker Desktop hoặc kiểm tra dịch vụ Docker Engine trên Linux.
+Therefore, if `docker compose version` succeeds while `docker info` returns `Cannot connect to the Docker daemon`, **the Compose installation check has passed**, though the system is **not yet ready to run containers**. Start Docker Desktop or inspect the Docker Engine service on Linux.
 
-### 5.3. Thử đọc một tệp Compose tối giản (tùy chọn)
+### 5.3. Testing with a Minimal Compose File (Optional)
 
-Tạo thư mục thử nghiệm riêng, rồi tạo tệp `compose.yaml` có nội dung:
+Create a dedicated test directory, then create a `compose.yaml` file with:
 
 ```yaml
 services:
@@ -190,13 +190,13 @@ services:
       - "8080:80"
 ```
 
-Mở terminal tại đúng thư mục đó và chạy:
+Open a terminal in that exact directory and run:
 
 ```bash
 docker compose config
 ```
 
-Lệnh trên đọc và chuẩn hóa cấu hình, giúp kiểm tra CLI có thể xử lý tệp Compose mà **chưa cần khởi chạy container**. Khi Docker Engine đã sẵn sàng, nếu muốn kiểm tra sâu hơn, bạn có thể chạy:
+This command parses and normalizes the configuration, verifying that the CLI can process a Compose file **without starting any containers**. Once Docker Engine is ready, if you want to test further, you can run:
 
 ```bash
 docker compose up -d
@@ -204,47 +204,47 @@ docker compose ps
 docker compose down
 ```
 
-`up -d` cần quyền truy cập Docker Engine, có thể tải image từ mạng và yêu cầu cổng `8080` chưa bị ứng dụng khác chiếm. Lệnh `down` dọn container và network do stack thử nghiệm tạo. Không cần chạy phần mở rộng này để chứng minh **Compose CLI plugin đã được cài đặt**.
+`up -d` requires access to Docker Engine, may pull the image over the network, and requires port `8080` to be free of other applications. The `down` command cleans up the container and network created by the test stack. You do not need to run this optional extension to prove that **the Compose CLI plugin is installed**.
 
-## 6. Xử lý sự cố thường gặp
+## 6. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể gặp | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | How to check and resolve |
 | --- | --- | --- |
-| `docker: 'compose' is not a docker command` hoặc thông báo `compose` không được nhận diện | Chưa cài plugin; Docker CLI chưa thấy plugin; terminal dùng Docker CLI khác dự kiến. | Chạy `docker --version`; cài plugin đúng cách; mở terminal mới; kiểm tra vị trí cài plugin hoặc Docker Desktop. |
-| `docker: command not found` (Linux/macOS), hoặc PowerShell báo không nhận `docker` | Docker CLI chưa cài hoặc chưa có trong `PATH`. | Cài Docker CLI/Docker Desktop; khởi động lại terminal; kiểm tra đường dẫn thực thi của `docker`. |
-| `Unable to locate package docker-compose-plugin` hoặc `No match for argument` | Chưa cấu hình kho Docker chính thức hoặc metadata gói chưa cập nhật. | Cấu hình Docker repository đúng bản phân phối; chạy cập nhật chỉ mục gói rồi cài lại. |
-| `permission denied` khi thực thi plugin cài thủ công | Tệp thiếu quyền thực thi hoặc bị hạn chế truy cập. | Kiểm tra quyền tệp; dùng `chmod +x` cho binary trong `cli-plugins`; xác minh vị trí và quyền sở hữu. |
-| `exec format error` khi dùng plugin cài thủ công | Tải sai binary cho kiến trúc/hệ điều hành. | Chạy `uname -m`, tải đúng release asset và cài lại. |
-| `docker compose version` chạy được nhưng `docker compose up` báo không kết nối Docker daemon | Engine chưa chạy, sai Docker context hoặc tài khoản không có quyền truy cập socket. | Kiểm tra `docker info`, `docker context ls`; khởi động Docker Desktop/Engine và xử lý quyền truy cập Docker theo hướng dẫn quản trị máy. |
-| `docker-compose --version` chạy được nhưng `docker compose version` thất bại | Có standalone/alias nhưng Docker CLI chưa nhận Compose plugin. | Cài đúng Compose CLI plugin; xác minh lại bằng cú pháp hai từ `docker compose version`. |
+| `docker: 'compose' is not a docker command` or message that `compose` is not recognized | Plugin not installed; Docker CLI does not see the plugin; terminal is using a different Docker CLI than expected. | Run `docker --version`; install the plugin properly; open a new terminal; check plugin location or Docker Desktop. |
+| `docker: command not found` (Linux/macOS), or PowerShell reports `docker` is not recognized | Docker CLI is not installed or not in `PATH`. | Install Docker CLI/Docker Desktop; restart terminal; check the `docker` executable path. |
+| `Unable to locate package docker-compose-plugin` or `No match for argument` | Official Docker repository not configured or package metadata not updated. | Configure the Docker repository for your distribution; update the package index and reinstall. |
+| `permission denied` when running a manually installed plugin | File lacks execute permission or access is restricted. | Check file permissions; run `chmod +x` on the binary in `cli-plugins`; verify location and ownership. |
+| `exec format error` when using a manually installed plugin | Downloaded binary for the wrong architecture/OS. | Run `uname -m`, download the matching release asset, and reinstall. |
+| `docker compose version` works but `docker compose up` reports no connection to Docker daemon | Engine is not running, wrong Docker context, or account lacks socket permissions. | Check `docker info`, `docker context ls`; start Docker Desktop/Engine and resolve Docker access permissions per machine administration guidelines. |
+| `docker-compose --version` works but `docker compose version` fails | Standalone binary/alias exists, but Docker CLI does not see the Compose plugin. | Install the Compose CLI plugin properly; re-verify using the two-word syntax `docker compose version`. |
 
-Trên Linux, nếu cài thủ công theo tài khoản người dùng, lệnh `sudo docker compose version` có thể thấy bộ plugin **khác** so với `docker compose version`, bởi `sudo` thường dùng thư mục cấu hình của root. Hãy xác minh trong cùng tài khoản và terminal mà bạn dự định sử dụng.
+On Linux, if installed manually under a user account, `sudo docker compose version` may see a **different** plugin set than `docker compose version`, because `sudo` typically uses root's configuration directory. Verify using the exact same user account and terminal you intend to use.
 
-Nếu nghi ngờ có nhiều bản Compose cùng tồn tại, trên một số bản Docker CLI có thể xem đường dẫn plugin đang được nhận diện bằng:
+If you suspect multiple Compose versions coexist, on some Docker CLI versions you can inspect the recognized plugin path with:
 
 ```bash
 docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}'
 ```
 
-Lệnh này truy vấn thông tin Docker và có thể không hoạt động khi không kết nối được daemon; hãy dùng `docker compose version` làm tiêu chí chính của bài học.
+This command queries Docker information and may not work when disconnected from the daemon; use `docker compose version` as the primary criterion for this lesson.
 
-## 7. Bài thực hành tự kiểm tra
+## 7. Self-Check Practice
 
-**Tình huống:** Nhóm DevOps chuẩn bị máy phát triển để chạy stack gồm API, cơ sở dữ liệu và dịch vụ phụ trợ bằng một tệp `compose.yaml`. Trước khi nhận source code dự án, bạn cần xác nhận máy có Compose CLI plugin phù hợp.
+**Scenario:** The DevOps team is preparing a development machine to run a stack with an API, database, and supporting services using a `compose.yaml` file. Before receiving the project source code, you need to confirm the machine has an appropriate Compose CLI plugin.
 
-1. Xác định hệ điều hành và hình thức cài đặt thích hợp: Docker Desktop, package Docker trên Linux, hoặc cài thủ công khi thực sự cần.
-2. Chạy `docker --version` và ghi lại kết quả.
-3. Chạy `docker compose version`; ghi lại **lệnh chính xác**, **phiên bản hiển thị** và việc lệnh thành công hay thất bại.
-4. Chạy `docker info` để xác định **thêm** khả năng kết nối Docker Engine; phân biệt kết quả này với kết quả cài plugin.
-5. Nếu muốn, tạo `compose.yaml` ví dụ ở phần 5.3 và kiểm tra cú pháp bằng `docker compose config`.
+1. Identify your operating system and appropriate installation method: Docker Desktop, Linux Docker package, or manual installation only if truly required.
+2. Run `docker --version` and record the output.
+3. Run `docker compose version`; record the **exact command**, **displayed version**, and whether it succeeded or failed.
+4. Run `docker info` to **additionally** verify Docker Engine connectivity; distinguish this result from the plugin installation result.
+5. Optionally, create the sample `compose.yaml` from section 5.3 and validate syntax with `docker compose config`.
 
-**Tiêu chí hoàn thành:** Bạn gọi được `docker compose version` và nhận dòng phiên bản Compose hợp lệ. Nếu chưa kết nối được daemon, hãy ghi nhận riêng sự cố Engine; không coi đó là bằng chứng cài plugin thất bại.
+**Completion criteria:** You can invoke `docker compose version` and receive a valid Compose version line. If the daemon cannot be reached yet, record the Engine issue separately; do not treat it as evidence that plugin installation failed.
 
-**Câu hỏi củng cố:** Vì sao lệnh `docker --version` thành công chưa chứng minh Compose đã được cài? Vì sao `docker compose version` có thể thành công trong khi `docker compose up` thất bại? Trả lời bằng cách chỉ rõ thành phần mà từng lệnh kiểm tra.
+**Review questions:** Why does `docker --version` succeeding not prove that Compose is installed? Why can `docker compose version` succeed while `docker compose up` fails? Answer by specifying the exact component each command checks.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Overview of installing Docker Compose](https://docs.docker.com/compose/install/): lựa chọn cài theo hệ điều hành và phân biệt plugin với standalone.
-- [Docker Docs — Install the Docker Compose plugin](https://docs.docker.com/compose/install/linux/): cách cài package và thủ công trên Linux, cùng lệnh xác minh.
-- [Docker Docs — Install Docker Engine](https://docs.docker.com/engine/install/): thiết lập Docker Engine, Docker CLI và repository chính thức theo bản phân phối.
-- [Docker Compose — GitHub Releases](https://github.com/docker/compose/releases): tra cứu phiên bản và binary phát hành chính thức nếu bắt buộc cài thủ công.
+- [Docker Docs — Overview of installing Docker Compose](https://docs.docker.com/compose/install/): choosing an installation method by OS and distinguishing plugin vs. standalone.
+- [Docker Docs — Install the Docker Compose plugin](https://docs.docker.com/compose/install/linux/): package and manual installation on Linux, plus verification commands.
+- [Docker Docs — Install Docker Engine](https://docs.docker.com/engine/install/): setting up Docker Engine, Docker CLI, and official repositories per distribution.
+- [Docker Compose — GitHub Releases](https://github.com/docker/compose/releases): looking up official versions and release binaries when manual installation is unavoidable.

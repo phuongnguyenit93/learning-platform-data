@@ -1,31 +1,31 @@
-# Dùng DTO cho dữ liệu nhận vào và dữ liệu trả ra
+# Using DTOs for Inbound and Outbound Data
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Bảo mật dữ liệu
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge group:** Data Security
 
-Một entity JPA được thiết kế để mô tả và quản lý dữ liệu được lưu trữ, còn dữ liệu mà ứng dụng **cho phép client gửi vào hoặc nhận về** là một hợp đồng hoàn toàn khác. Nếu API nhận thẳng entity hoặc serialize entity làm response, các thuộc tính nội bộ như **ownerId**, **role**, **passwordHash**, **internalCost**, **deleted**, **version**, **audit metadata** và các quan hệ lazy có thể vô tình trở thành một phần của API công khai. Đây là nguồn gốc của nhiều lỗi bảo mật: **mass assignment/overposting**, rò rỉ dữ liệu cá nhân, lộ internal identifiers, thay đổi field mà người dùng không có quyền, serialize graph quá rộng và truy vấn ngoài ý muốn.
+A JPA entity is designed to describe and manage persisted data, whereas the data an application **allows clients to send in or receive back** is an entirely different contract. If an API accepts entities directly or serializes entities as responses, internal attributes such as **ownerId**, **role**, **passwordHash**, **internalCost**, **deleted**, **version**, **audit metadata**, and lazy associations can unintentionally become part of the public API. That is the root cause of many security flaws: **mass assignment/overposting**, personal data leaks, internal identifier exposure, modifying fields without permission, overly broad graph serialization, and unintended queries.
 
-**Data Transfer Object (DTO)** là một cấu trúc dữ liệu dành riêng cho một ranh giới giao tiếp. Trong một ứng dụng JPA, thông thường nên dùng ít nhất hai nhóm DTO:
+A **Data Transfer Object (DTO)** is a data structure dedicated to a communication boundary. In a JPA application, it is usually best to use at least two groups of DTOs:
 
-- **Input DTO:** chỉ nhận những field mà caller được phép cung cấp cho một use case cụ thể, ví dụ CreateProductRequest và UpdateProductPriceRequest.
-- **Output DTO:** chỉ xuất những field mà caller được phép nhìn thấy, ví dụ ProductPublicResponse và ProductAdminResponse.
+- **Input DTOs:** accept only the fields the caller is permitted to supply for a specific use case, such as `CreateProductRequest` and `UpdateProductPriceRequest`.
+- **Output DTOs:** emit only the fields the caller is permitted to see, such as `ProductPublicResponse` and `ProductAdminResponse`.
 
-Một API tạo sản phẩm nên nhận:
+An API to create a product should accept:
 
 ~~~json
 {
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "sku": "KB-001",
   "price": 1290000.00
 }
 ~~~
 
-chứ không nhận toàn bộ object lưu trữ:
+rather than the entire storage object:
 
 ~~~json
 {
   "id": 9001,
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "sku": "KB-001",
   "price": 1290000.00,
   "internalCost": 650000.00,
@@ -37,28 +37,28 @@ chứ không nhận toàn bộ object lưu trữ:
 }
 ~~~
 
-Ngay cả khi client cố gửi những field nhạy cảm này, API không được biến chúng thành quyền ghi entity một cách tự động. Một thiết kế tốt sử dụng **DTO allowlist + domain methods + authorization + database constraints** ở những tầng tương ứng.
+Even if a client tries to send these sensitive fields, the API must never automatically turn them into entity write permissions. A solid design pairs **DTO allowlists + domain methods + authorization + database constraints** across their respective layers.
 
-Bài học này trình bày **vì sao không để JPA entity là API contract**, cách thiết kế và ánh xạ input/output DTO, kiểm tra dữ liệu, phòng overposting và lộ dữ liệu, xử lý quan hệ lazy/projection, multi-tenancy, partial update, concurrency, mapping tools, hiệu năng, testing và những sai lầm thường gặp.
+This lesson covers **why JPA entities must not be API contracts**, how to design and map input/output DTOs, data validation, preventing overposting and data leaks, handling lazy associations/projections, multi-tenancy, partial updates, concurrency, mapping tools, performance, testing, and common mistakes.
 
-## 1. Đặt đúng vai trò: Entity, DTO và Domain
+## 1. Assign the right roles: Entity, DTO, and Domain
 
-### 1.1. Entity JPA phục vụ persistence
+### 1.1. JPA entities serve persistence
 
-Entity có thể chứa:
-- Mapping bảng/cột bằng @Entity, @Table, @Column;
-- @Id, @GeneratedValue và @Version;
-- Các quan hệ @ManyToOne, @OneToMany, @ManyToMany;
-- Lazy proxy và collections;
-- Các field kỹ thuật: deletedAt, createdBy, internalStatus;
-- Invariants và domain methods;
-- Metadata liên quan audit, indexing hoặc schema.
+Entities may contain:
+- Table/column mappings via `@Entity`, `@Table`, `@Column`;
+- `@Id`, `@GeneratedValue`, and `@Version`;
+- `@ManyToOne`, `@OneToMany`, `@ManyToMany` relationships;
+- Lazy proxies and collections;
+- Technical fields: `deletedAt`, `createdBy`, `internalStatus`;
+- Invariants and domain methods;
+- Metadata for auditing, indexing, or schema.
 
-Những đặc điểm này có giá trị trong persistence layer nhưng **không có nghĩa client cần thấy hoặc có quyền sửa chúng**.
+These characteristics are valuable in the persistence layer, yet **do not mean clients need to see or be allowed to modify them**.
 
-### 1.2. DTO phục vụ use case và contract
+### 1.2. DTOs serve use cases and contracts
 
-Ví dụ các DTO khác nhau cho một entity Product:
+Example of different DTOs for one `Product` entity:
 
 ~~~text
                    Product entity
@@ -72,11 +72,11 @@ Ví dụ các DTO khác nhau cho một entity Product:
                                                   API → admin
 ~~~
 
-Dù cùng truy cập Product, mỗi DTO có scope riêng. Tên field, kiểu dữ liệu, validation và mức chi tiết có thể khác theo quyền và use case.
+Even though they access the same `Product`, each DTO has its own scope. Field names, data types, validation, and detail level can vary by permission and use case.
 
-### 1.3. DTO không nhất thiết là một class mutable
+### 1.3. DTOs do not have to be mutable classes
 
-Với Java 17+, có thể dùng record:
+With Java 17+, records can be used:
 
 ~~~java
 public record CreateProductRequest(
@@ -86,36 +86,36 @@ public record CreateProductRequest(
 ) {}
 ~~~
 
-Với frameworks có khả năng binding records, record gọn và giúp DTO có state bất biến ở mức reference. Tuy nhiên:
-- Record không tự bảo đảm dữ liệu hợp lệ;
-- Nested objects/collections vẫn có thể mutable;
-- Record không tự authorize caller;
-- Không dùng record làm nơi chứa passwords/plain secrets vô thời hạn chỉ vì immutable.
+With frameworks capable of binding records, records are concise and keep DTO state immutable at the reference level. However:
+- A record does not automatically guarantee data validity;
+- Nested objects/collections can still be mutable;
+- A record does not automatically authorize callers;
+- Never keep passwords/plain secrets indefinitely in records just because they are immutable.
 
-Với các phiên bản Java/framework cũ, DTO có thể là class với fields/getters/setters/constructors.
+In older Java/framework versions, DTOs can be classes with fields/getters/setters/constructors.
 
-### 1.4. Tại sao entity và DTO thay đổi theo nhịp khác nhau?
+### 1.4. Why do entities and DTOs evolve at different paces?
 
-Schema thêm field **internalRiskScore** không có nghĩa API công khai nên thêm field đó. Ngược lại API đổi tên trường **displayPrice** có thể chỉ là thay đổi presentation, không cần rename database column **price**.
+Adding `internalRiskScore` to the schema does not mean the public API should expose it. Conversely, renaming an API field `displayPrice` may be purely a presentation change without renaming database column `price`.
 
-Tách entity và DTO giúp:
-- Tránh leak field mới mặc nhiên;
-- Version API độc lập schema;
-- Củng cố quyền đọc/ghi theo use case;
-- Giảm việc serialize lazy relations;
-- Dễ viết validation/error contracts;
-- Dễ tối ưu query projections;
-- Dễ review bảo mật khi thêm fields.
+Separating entities and DTOs helps:
+- Prevent leaking new fields by default;
+- Version the API independently of schema;
+- Enforce read/write permissions per use case;
+- Reduce serialization of lazy relations;
+- Simplify validation/error contracts;
+- Optimize query projections;
+- Ease security reviews when fields are added.
 
-### 1.5. DTO không phải một phép mã hóa dữ liệu
+### 1.5. A DTO is not encryption
 
-DTO là **định nghĩa rõ dữ liệu đi qua boundary**, không tự mã hóa, băm, che giấu hay phân quyền. Nếu DTO chứa passwordHash hoặc dữ liệu người khác, việc dùng record không ngăn rò rỉ. Bảo mật đến từ **việc chọn đúng fields, xác thực quyền, kiểm tra context và không tiết lộ thông tin ngoài phạm vi**.
+A DTO is an **explicit definition of data crossing a boundary**, not automatic encryption, hashing, masking, or authorization. If a DTO contains `passwordHash` or someone else's data, using a record does not stop leaks. Security comes from **picking the right fields, verifying permissions, checking context, and withholding out-of-scope data**.
 
-## 2. Mô hình ví dụ: Product trong một hệ thống nhiều tenant
+## 2. Running example model: Product in a multi-tenant system
 
-Để minh họa, dùng một hệ thống catalog có dữ liệu khách hàng, giá bán công khai và một số thông tin chỉ dành cho nhân viên quản lý.
+For illustration, consider a catalog system holding customer data, public selling prices, and information restricted to management staff.
 
-### 2.1. Entity Product
+### 2.1. Product entity
 
 ~~~java
 package com.example.catalog.persistence;
@@ -226,7 +226,7 @@ public class Product {
     public void activate(Instant now) {
         if (sellingPrice.signum() <= 0) {
             throw new IllegalStateException(
-                "Sản phẩm cần giá dương để kích hoạt"
+                "Product needs a positive price to activate"
             );
         }
         this.status = ProductStatus.ACTIVE;
@@ -257,11 +257,11 @@ public enum ProductStatus {
 }
 ~~~
 
-Đây là entity minh họa. Trong hệ thống thực tế, cần hoàn thiện transaction policy, audit handling, precision/scale, unique constraints, domain lifecycle và schema migration. Điểm bảo mật là **tenantId**, **internalCost**, **deleted**, **version** và các thông tin trạng thái nội bộ không phải tất cả đều thuộc API public.
+This is an illustrative entity. Real systems still need complete transaction policies, audit handling, precision/scale, unique constraints, domain lifecycles, and schema migrations. The security point is that **tenantId**, **internalCost**, **deleted**, **version**, and internal status details do not all belong on the public API.
 
-### 2.2. Database constraints vẫn cần
+### 2.2. Database constraints are still needed
 
-Ví dụ DDL PostgreSQL về mặt ý tưởng:
+Conceptual PostgreSQL DDL example:
 
 ~~~sql
 CREATE TABLE products (
@@ -288,28 +288,28 @@ CREATE TABLE products (
 );
 ~~~
 
-SQL column names trong ví dụ phải khớp effective JPA naming strategy hoặc @Column mappings; DDL cần migrations thực tế và các yêu cầu phiên bản DB/provider.
+SQL column names in the example must match the effective JPA naming strategy or `@Column` mappings; DDL requires real migrations and DB/provider version specifics.
 
-**DTO validation không thay database NOT NULL/CHECK/UNIQUE/FK**, đặc biệt khi có SQL jobs hoặc writers ngoài JPA.
+**DTO validation does not replace database NOT NULL/CHECK/UNIQUE/FK**, especially when SQL jobs or writers outside JPA exist.
 
-### 2.3. Các lớp DTO cần thiết
+### 2.3. Required DTO classes
 
-Có thể tách:
-- **CreateProductRequest:** name, sku, sellingPrice.
-- **UpdateProductPriceRequest:** sellingPrice.
-- **ProductPublicResponse:** id, name, sku, sellingPrice.
-- **ProductManagementResponse:** id, name, sku, sellingPrice, status, updatedAt, version.
-- **ProductCostResponse:** internalCost, chỉ có ở use case dành cho role được phép.
+We can split into:
+- **CreateProductRequest:** `name`, `sku`, `sellingPrice`.
+- **UpdateProductPriceRequest:** `sellingPrice`.
+- **ProductPublicResponse:** `id`, `name`, `sku`, `sellingPrice`.
+- **ProductManagementResponse:** `id`, `name`, `sku`, `sellingPrice`, `status`, `updatedAt`, `version`.
+- **ProductCostResponse:** `internalCost`, present only in a use case for authorized roles.
 
-Không cần một DTO “FullProductDto” chung chứa tất cả fields rồi hy vọng mỗi controller tự nhớ ẩn những gì không nên hiện.
+Do not create a single shared “FullProductDto” containing all fields and hope every controller remembers to hide what should stay private.
 
-## 3. Mối đe dọa lớn nhất khi nhận entity: mass assignment/overposting
+## 3. Biggest threat when accepting entities: mass assignment/overposting
 
-**Mass assignment** xảy ra khi application tự động bind nhiều fields từ input bên ngoài lên object lưu trữ mà không kiểm soát allowlist. Trong nhiều trường hợp đây là nguyên nhân dẫn đến **Broken Object Property Level Authorization**.
+**Mass assignment** happens when an application automatically binds multiple fields from external input onto a storage object without allowlist control. In many cases this causes **Broken Object Property Level Authorization**.
 
-### 3.1. API nhận thẳng entity
+### 3.1. API accepting an entity directly
 
-Một controller nguy hiểm:
+A dangerous controller:
 
 ~~~java
 @PostMapping("/products")
@@ -318,11 +318,11 @@ public Product create(@RequestBody Product product) {
 }
 ~~~
 
-Client có thể thử gửi:
+Clients can try sending:
 
 ~~~json
 {
-  "name": "Bàn phím",
+  "name": "Keyboard",
   "sku": "KB-001",
   "sellingPrice": 1000,
   "internalCost": 0,
@@ -333,25 +333,25 @@ Client có thể thử gửi:
 }
 ~~~
 
-Ngay cả khi một số fields bị JPA đánh dấu insertable=false/updatable=false, vẫn **không được coi đó là lớp authorization**. Binding object, domain callbacks, cascade và đường ghi khác vẫn có thể gây side effects hoặc thay đổi state không mong muốn.
+Even if some fields are marked `insertable=false`/`updatable=false` by JPA, that **must not be treated as an authorization layer**. Object binding, domain callbacks, cascades, and other write paths can still cause side effects or unintended state changes.
 
-### 3.2. @Column(updatable=false) không thay input DTO
+### 3.2. `@Column(updatable=false)` does not replace an input DTO
 
 ~~~java
 @Column(updatable = false)
 private String tenantId;
 ~~~
 
-Cấu hình này nói về việc provider có đưa cột vào SQL UPDATE hay không; nó không:
-- Xác thực tenant từ user;
-- Chặn client set field trong Java object;
-- Bảo vệ INSERT nếu insertable vẫn true;
-- Ngăn endpoint khác xử lý field sai;
-- Kiểm tra caller có quyền sửa Product hay không.
+This setting controls whether the provider includes the column in SQL UPDATEs; it does not:
+- Authenticate the tenant from the user;
+- Prevent the client from setting the field on the Java object;
+- Protect INSERTs if `insertable` remains true;
+- Stop other endpoints from mishandling the field;
+- Check whether the caller may edit the Product.
 
-**Authorization phải là quyết định nghiệp vụ/server-side**, không giao cho một cờ persistence mapping.
+**Authorization must be a server-side business decision**, not delegated to a persistence mapping flag.
 
-### 3.3. Cách an toàn: DTO allowlist
+### 3.3. Safe way: DTO allowlist
 
 ~~~java
 public record CreateProductRequest(
@@ -361,33 +361,33 @@ public record CreateProductRequest(
 ) {}
 ~~~
 
-Chỉ ba fields được mô tả cho create use case. **tenantId** được lấy từ authenticated context, **internalCost** từ một workflow quản lý riêng hoặc policy, **status** do domain quyết định và **version** do JPA quản lý.
+Only three fields are declared for the create use case. **`tenantId`** comes from the authenticated context, **`internalCost`** from a separate management workflow or policy, **`status`** is decided by the domain, and **`version`** is managed by JPA.
 
-### 3.4. Không dùng BeanUtils.copyProperties một cách rộng
+### 3.4. Do not use `BeanUtils.copyProperties` broadly
 
-Nguy hiểm:
+Dangerous:
 
 ~~~java
 BeanUtils.copyProperties(request, managedProduct);
 ~~~
 
-nếu request DTO chung chứa nhiều fields và tool copy theo property name. Trong code khác, một mapper tự động có thể copy **ownerId**, **approved**, **deleted** hoặc associations nếu mapping rules không được kiểm soát.
+if a generic request DTO holds many fields and the tool copies by property name. Elsewhere in code, an automatic mapper could copy **`ownerId`**, **`approved`**, **`deleted`**, or associations if mapping rules are uncontrolled.
 
-Ngay cả khi request hiện không có field nhạy cảm, việc **thêm property mới sau này** có thể vô tình thay đổi behavior của một “copy all” mapper.
+Even when the request currently lacks sensitive fields, **adding a new property later** can silently alter the behavior of a “copy all” mapper.
 
-### 3.5. Allowlist thay vì denylist
+### 3.5. Allowlist instead of denylist
 
-Denylist: “Copy tất cả trừ passwordHash, tenantId, internalCost”. Khi entity thêm field mới **bankAccount**, developer có thể quên bổ sung denylist.
+Denylist: “Copy everything except `passwordHash`, `tenantId`, `internalCost`.” When the entity adds a new field `bankAccount`, a developer may forget to update the denylist.
 
-Allowlist: “Create chỉ dùng name, sku, sellingPrice”. Field mới mặc định **không đi qua API**, cho đến khi có quyết định thiết kế và review.
+Allowlist: “Create uses only `name`, `sku`, `sellingPrice`.” New fields **never cross the API** by default until explicitly designed and reviewed.
 
-### 3.6. Không thể chỉ bỏ field khỏi HTML form
+### 3.6. Never simply omit fields from an HTML form
 
-Nếu frontend không hiển thị status hoặc ownerTenantId, client vẫn có thể tự gửi JSON tùy ý. Server phải xác định **allowed fields** độc lập UI.
+Even if the frontend does not display `status` or `ownerTenantId`, clients can craft arbitrary JSON payloads. The server must enforce **allowed fields** independently of the UI.
 
-### 3.7. Không suy quyền từ client-supplied role
+### 3.7. Do not derive permissions from a client-supplied role
 
-Không nên nhận:
+Never accept:
 
 ~~~json
 {
@@ -396,11 +396,11 @@ Không nên nhận:
 }
 ~~~
 
-rồi dùng hai fields đó như thông tin ủy quyền. Role/tenant hiệu lực phải đến từ authentication/authorization context được server tin cậy và kiểm tra theo chính sách.
+and treat those two fields as authorization. Effective role/tenant must come from a server-trusted authentication/authorization context verified against policy.
 
-## 4. Lộ dữ liệu khi trả JPA entity trực tiếp
+## 4. Data leaks when returning JPA entities directly
 
-### 4.1. Response trả entity có thể thêm fields theo thời gian
+### 4.1. Entity-returning responses can grow fields over time
 
 ~~~java
 @GetMapping("/products/{id}")
@@ -409,55 +409,55 @@ public Product get(@PathVariable Long id) {
 }
 ~~~
 
-Ban đầu Product chỉ có id/name/price. Sau sáu tháng, entity thêm:
-- internalCost;
-- vendorDiscount;
-- supplierAccount;
-- auditInternalNote.
+Initially `Product` had only `id`/`name`/`price`. Six months later, the entity adds:
+- `internalCost`;
+- `vendorDiscount`;
+- `supplierAccount`;
+- `auditInternalNote`.
 
-Nếu serializer tự nhận các getters mới, **response có thể bị mở rộng ngoài ý muốn** mà không ai sửa controller. Đây là rủi ro data exposure.
+If the serializer picks up the new getters automatically, **the response expands unintentionally** without anyone touching the controller. That is a data exposure risk.
 
-### 4.2. @JsonIgnore chỉ là mitigation ở serialization layer
+### 4.2. `@JsonIgnore` is only a serialization-layer mitigation
 
-Có thể gắn:
+You can add:
 
 ~~~java
 @JsonIgnore
 private BigDecimal internalCost;
 ~~~
 
-nhưng điều đó:
-- Gắn entity vào một serializer;
-- Không định nghĩa nhiều view rõ ràng (public/admin/internal);
-- Có thể tạo khác biệt giữa JSON serializer và event serialization khác;
-- Không bảo vệ input binding nếu không có policy riêng;
-- Dễ bị ảnh hưởng bởi refactor/annotations/mixins.
+yet that:
+- Couples the entity to one serializer;
+- Fails to define distinct clear views (public/admin/internal);
+- Can diverge between the JSON serializer and other event serializers;
+- Does not protect input binding without separate policies;
+- Is fragile under refactors/annotations/mixins.
 
-**DTO response explicit** thường là ranh giới dễ review hơn.
+**Explicit response DTOs** are usually a far clearer boundary to review.
 
-### 4.3. Serialization có thể kích hoạt truy vấn lazy
+### 4.3. Serialization can trigger lazy queries
 
-Nếu Product có Category và OrderLines lazy, serializer duyệt getters có thể:
-- Phát thêm SQL không dự đoán;
-- Gây N+1;
-- Truy cập collections chứa dữ liệu nhạy cảm;
-- Ném LazyInitializationException sau transaction;
-- Tạo vòng tham chiếu vô hạn trong quan hệ hai chiều.
+If `Product` has lazy `Category` and `OrderLines`, a serializer walking getters can:
+- Issue unpredictable extra SQL;
+- Cause N+1 queries;
+- Access collections holding sensitive data;
+- Throw `LazyInitializationException` after the transaction;
+- Create infinite reference loops in bidirectional relations.
 
-DTO mapping/projection chọn chính xác những fields cần trả và tải dữ liệu trước lúc response.
+DTO mapping/projection selects the exact fields to return and fetches data before the response phase.
 
-### 4.4. “Đã load entity” không đồng nghĩa “được phép trả tất cả”
+### 4.4. “Entity loaded” does not mean “permitted to return everything”
 
-Repository có quyền đọc row để áp business logic, nhưng người dùng API có thể chỉ được xem một vài fields. Phải áp **property-level visibility policy**; DTO giúp giới hạn projection, còn authorization bảo đảm caller được truy cập row/operation.
+A repository may read a row to run business logic while the API caller is allowed to see only a few fields. Enforce **property-level visibility policies**; DTOs restrict the projection, while authorization ensures the caller may access the row/operation.
 
-### 4.5. Một ví dụ về các response scopes
+### 4.5. Example of response scopes
 
 Public:
 
 ~~~json
 {
   "id": 42,
-  "name": "Bàn phím",
+  "name": "Keyboard",
   "sku": "KB-001",
   "sellingPrice": 1290000.00
 }
@@ -468,7 +468,7 @@ Management:
 ~~~json
 {
   "id": 42,
-  "name": "Bàn phím",
+  "name": "Keyboard",
   "sku": "KB-001",
   "sellingPrice": 1290000.00,
   "status": "DRAFT",
@@ -477,7 +477,7 @@ Management:
 }
 ~~~
 
-Cost review (chỉ khi được phép):
+Cost review (only when authorized):
 
 ~~~json
 {
@@ -487,13 +487,13 @@ Cost review (chỉ khi được phép):
 }
 ~~~
 
-Các DTO trên thể hiện ba hợp đồng khác nhau. Một token chỉ được phép xem giá bán không tự được quyền xem internalCost vì cùng một Product ID.
+These DTOs represent three separate contracts. A token permitted to view selling price does not automatically gain permission to view `internalCost` just because it shares the same Product ID.
 
-## 5. Thiết kế Input DTO theo từng hành động
+## 5. Designing Input DTOs per action
 
-Không nên dùng một request DTO duy nhất cho tất cả thao tác tạo, đổi giá, đổi trạng thái, xóa và xem Product. Mỗi use case có **quyền ghi, validation và workflow khác nhau**.
+Do not use a single request DTO for creating, repricing, changing status, deleting, and viewing a Product. Each use case has **distinct write permissions, validation, and workflows**.
 
-### 5.1. CreateProductRequest
+### 5.1. `CreateProductRequest`
 
 ~~~java
 package com.example.catalog.api.dto;
@@ -518,16 +518,16 @@ public record CreateProductRequest(
 ) {}
 ~~~
 
-Ý nghĩa:
-- Client chỉ gửi được name, sku, sellingPrice theo contract DTO.
-- Không nhận **id**, **tenantId**, **internalCost**, **status**, **deleted**, **version**.
-- @PositiveOrZero không tự cấm null, vì vậy cần @NotNull khi giá bắt buộc.
-- @NotBlank cấm null, chuỗi rỗng và toàn khoảng trắng.
-- @Digits giúp kiểm soát phần thập phân nhưng cần đồng bộ database precision/scale và chính sách làm tròn tiền.
+Meaning:
+- Clients can supply only `name`, `sku`, `sellingPrice` per DTO contract.
+- Excludes **`id`**, **`tenantId`**, **`internalCost`**, **`status`**, **`deleted`**, **`version`**.
+- `@PositiveOrZero` does not forbid null on its own, so `@NotNull` is needed when price is required.
+- `@NotBlank` forbids null, empty strings, and whitespace-only strings.
+- `@Digits` constrains fractional digits, yet must align with database precision/scale and monetary rounding policies.
 
-Validation phải phản ánh yêu cầu thật; ví dụ price bằng 0 có thể chỉ hợp lệ ở trạng thái DRAFT, trong khi ACTIVE đòi giá dương.
+Validation must reflect real requirements; for example, price 0 may be valid in `DRAFT`, while `ACTIVE` requires a positive price.
 
-### 5.2. UpdateProductPriceRequest
+### 5.2. `UpdateProductPriceRequest`
 
 ~~~java
 public record UpdateProductPriceRequest(
@@ -538,9 +538,9 @@ public record UpdateProductPriceRequest(
 ) {}
 ~~~
 
-DTO không chứa name, sku, internalCost hoặc status. Một endpoint chỉ dùng DTO này sẽ có đường ghi hẹp: **đổi giá bán**.
+The DTO omits `name`, `sku`, `internalCost`, and `status`. An endpoint using only this DTO keeps a narrow write path: **changing selling price**.
 
-### 5.3. RenameProductRequest
+### 5.3. `RenameProductRequest`
 
 ~~~java
 public record RenameProductRequest(
@@ -550,28 +550,28 @@ public record RenameProductRequest(
 ) {}
 ~~~
 
-Tách DTO theo command giúp audit rõ, giảm vô tình reset giá và đơn giản hóa permission checks.
+Splitting DTOs by command clarifies audits, prevents accidental price resets, and simplifies permission checks.
 
-### 5.4. Activation là hành động, không phải chỉnh một enum tùy ý
+### 5.4. Activation is an action, not editing an arbitrary enum
 
-Có thể thiết kế:
+Design:
 
 ~~~text
 POST /products/{id}/activate
 ~~~
 
-Client yêu cầu activate, còn server kiểm tra:
-1. Caller được quyền activate;
-2. Product thuộc tenant được phép;
-3. Trạng thái hiện tại phù hợp;
-4. Giá hiện tại dương;
-5. Workflow phê duyệt nếu có.
+The client requests activation, while the server checks:
+1. Caller has permission to activate;
+2. Product belongs to the permitted tenant;
+3. Current state is eligible;
+4. Current price is positive;
+5. Approval workflow if any.
 
-Sau đó service gọi domain method **product.activate(now)**. Không cần nhận raw status="ACTIVE" rồi copy thẳng vào entity.
+Then the service calls domain method **`product.activate(now)`**. There is no need to accept raw `status="ACTIVE"` and copy it straight onto the entity.
 
-### 5.5. Field ID tham chiếu cũng cần authorization
+### 5.5. Reference ID fields also need authorization
 
-Một field hợp lệ theo cấu trúc:
+A structurally valid field:
 
 ~~~json
 {
@@ -579,18 +579,18 @@ Một field hợp lệ theo cấu trúc:
 }
 ~~~
 
-có thể vẫn trái quyền nếu Category#500 thuộc tenant khác. @NotNull/@Positive không xác nhận Category có thuộc tenant của caller hay không. Application service phải load/reference Category theo đúng tenant và visibility policy.
+can still be unauthorized if Category#500 belongs to another tenant. `@NotNull`/`@Positive` do not verify whether Category belongs to the caller's tenant. The application service must load/reference Category under the proper tenant and visibility policy.
 
-### 5.6. DTO riêng cho internal jobs
+### 5.6. Dedicated DTOs for internal jobs
 
-Một hệ thống có thể dùng:
-- CreateProductRequest cho public API;
-- ImportProductCommand cho ETL;
-- AdminCorrectProductRequest cho quản trị.
+A system may use:
+- `CreateProductRequest` for the public API;
+- `ImportProductCommand` for ETL;
+- `AdminCorrectProductRequest` for administration.
 
-Internal jobs cũng phải validate dữ liệu và authorization/scope khi phù hợp; “internal” không có nghĩa mọi payload đều đáng tin.
+Internal jobs must also validate data and enforce authorization/scope where appropriate; “internal” does not mean every payload is trustworthy.
 
-## 6. Thiết kế Output DTO theo đối tượng nhận
+## 6. Designing Output DTOs by audience
 
 ### 6.1. Public response
 
@@ -607,7 +607,7 @@ public record ProductPublicResponse(
 ) {}
 ~~~
 
-DTO không chứa internalCost, tenantId, deleted hoặc version.
+This DTO omits `internalCost`, `tenantId`, `deleted`, and `version`.
 
 ### 6.2. Management response
 
@@ -626,9 +626,9 @@ public record ProductManagementResponse(
 ) {}
 ~~~
 
-ManagementResponse chỉ được trả sau kiểm tra quyền quản lý. Version có thể hỗ trợ optimistic concurrency contract, nhưng client không được tùy ý ghi đè field version của JPA.
+`ManagementResponse` is returned only after verifying management permission. `version` can support an optimistic concurrency contract, yet clients must never arbitrarily overwrite JPA's version field.
 
-### 6.3. Response giá vốn
+### 6.3. Cost response
 
 ~~~java
 public record ProductCostResponse(
@@ -637,23 +637,23 @@ public record ProductCostResponse(
 ) {}
 ~~~
 
-Endpoint này cần permission riêng như PRODUCT_COST_READ. Không chỉ vì DTO tồn tại mà mọi caller đều được nhận giá vốn.
+This endpoint requires a dedicated permission such as `PRODUCT_COST_READ`. The mere existence of a DTO does not grant every caller access to internal costs.
 
-### 6.4. Nguyên tắc data minimization
+### 6.4. Data minimization principle
 
-Không đưa passwordHash, API key digest, reset token, refresh token, private keys hoặc dữ liệu cá nhân không liên quan vào DTO chỉ vì chúng có mặt trong entity. Admin cũng không cần mặc nhiên xem những dữ liệu có thể gây rủi ro.
+Never put `passwordHash`, API key digests, reset tokens, refresh tokens, private keys, or unrelated personal data into DTOs just because they sit on the entity. Even admins do not automatically need to see high-risk fields.
 
-### 6.5. Không phải cứ có DTO là đã an toàn
+### 6.5. Having a DTO does not make things safe on its own
 
-Nếu ProductPublicResponse được tạo từ Product của tenant khác thì vẫn là rò rỉ dữ liệu. Cần phối hợp:
+If `ProductPublicResponse` is built from another tenant's `Product`, it is still a data leak. Combine:
 - Authentication;
 - Object-level authorization;
 - Property-level authorization;
 - Tenant/resource scoping;
 - Explicit response mapping;
-- Tests cho cả allowed/denied callers.
+- Tests for both allowed and denied callers.
 
-## 7. Mapping tường minh để giới hạn field
+## 7. Explicit mapping to restrict fields
 
 ### 7.1. Entity → public response
 
@@ -675,7 +675,7 @@ public final class ProductPublicMapper {
 }
 ~~~
 
-Đây là **allowlist explicit**. Nếu entity thêm getInternalCost(), response không tự xuất field mới.
+This is an **explicit allowlist**. If the entity adds `getInternalCost()`, the response does not emit the new field automatically.
 
 ### 7.2. Entity → management response
 
@@ -700,7 +700,7 @@ public final class ProductManagementMapper {
 }
 ~~~
 
-Mapper không phải authorization engine. Chỉ gọi mapper này ở use case đã được phép trả thông tin quản lý.
+A mapper is not an authorization engine. Call this mapper only inside use cases already authorized to return management information.
 
 ### 7.3. Input DTO → domain action
 
@@ -722,9 +722,9 @@ public Product createProduct(
 }
 ~~~
 
-TenantId lấy từ authenticated context đã kiểm chứng. InternalCost đến từ server-side policy/internal source được phép, không từ public JSON.
+`TenantId` comes from a verified authenticated context. `InternalCost` comes from an authorized server-side policy/internal source, not public JSON.
 
-### 7.4. Update managed entity bằng domain method
+### 7.4. Updating a managed entity via domain method
 
 ~~~java
 Product product = repository
@@ -739,11 +739,11 @@ product.changeSellingPrice(
 );
 ~~~
 
-Cách này thay đổi đúng một thuộc tính của **managed entity**. Không tạo detached Product có ID do client gửi rồi merge toàn bộ các fields chỉ để cập nhật một giá trị.
+This mutates the exact single attribute on a **managed entity**. Never build a detached `Product` from a client-supplied ID and merge all fields just to update one value.
 
-### 7.5. Version và concurrency contract
+### 7.5. Version and concurrency contract
 
-Một ứng dụng có thể đọc current version rồi kiểm tra expected version từ client:
+An application can read the current version and compare it with the client's expected version:
 
 ~~~java
 if (!Objects.equals(
@@ -754,21 +754,21 @@ if (!Objects.equals(
 }
 ~~~
 
-Kiểm tra sớm này **không thay** optimistic locking ở JPA flush/commit vì trạng thái có thể thay đổi đồng thời sau lúc check. Expected version là concurrency precondition, không phải quyền sửa JPA version column.
+This early check **does not replace** optimistic locking at JPA flush/commit because state can change concurrently right after the check. Expected version is a concurrency precondition, not permission to edit the JPA version column.
 
-### 7.6. Tránh blanket property copying
+### 7.6. Avoid blanket property copying
 
 ~~~java
 BeanUtils.copyProperties(request, managedProduct);
 ~~~
 
-có thể làm các fields ngoài use case bị ghi nếu request class mở rộng về sau. Với MapStruct hoặc framework mapping khác, phải thiết kế allowlist/update method rõ; không dựa vào một exclude-list dễ quên khi thêm field mới.
+can cause fields outside the use case to be written if the request class grows later. With MapStruct or other mapping frameworks, design explicit allowlists/update methods; never rely on an exclude-list easily forgotten when adding fields.
 
-## 8. Controller: nhận DTO, validate, gọi service, trả DTO
+## 8. Controller: accept DTO, validate, call service, return DTO
 
-Ví dụ dùng Spring Boot 3, Spring Web và Jakarta Validation. Các class/service được giải thích tiếp theo; import tương ứng theo package thực tế.
+Example using Spring Boot 3, Spring Web, and Jakarta Validation. Referenced classes/services are explained below; adjust imports to your real packages.
 
-### 8.1. POST và GET
+### 8.1. POST and GET
 
 ~~~java
 @RestController
@@ -801,33 +801,33 @@ public class ProductController {
 }
 ~~~
 
-Hai nguyên tắc:
-- Không nhận **@RequestBody Product entity**.
-- Không trả trực tiếp **Product entity** từ controller.
+Two principles:
+- Never accept **`@RequestBody Product` entity**.
+- Never return **`Product` entity** directly from the controller.
 
-### 8.2. @Valid thực hiện điều gì?
+### 8.2. What does `@Valid` do?
 
-Khi Jakarta Bean Validation được tích hợp:
-1. Spring bind JSON vào CreateProductRequest;
-2. Chạy constraints của DTO;
-3. Nếu vi phạm, xử lý request binding/validation error;
-4. Nếu hợp lệ, gọi service.
+When Jakarta Bean Validation is integrated:
+1. Spring binds JSON into `CreateProductRequest`;
+2. Evaluates the DTO's constraints;
+3. On violation, triggers request binding/validation error handling;
+4. If valid, calls the service.
 
-Nhưng **@Valid không xác thực quyền tạo Product**, không tự chọn tenant và không ngăn race UNIQUE từ transaction khác. DTO và validation chỉ là hai lớp của một kiến trúc bảo mật.
+However, **`@Valid` does not authorize creating a Product**, does not pick the tenant automatically, and does not prevent concurrent `UNIQUE` races from other transactions. DTOs and validation are only two layers of a security architecture.
 
-### 8.3. Error response cũng không được lộ entity
+### 8.3. Error responses must also not leak entities
 
-Controller success path trả DTO nhưng exception handler lại serialize Throwable/SQL parameters vẫn có thể làm lộ dữ liệu. Error handler chỉ nên trả **mã lỗi, mô tả an toàn và correlation ID**, không serialize entity hoặc stack trace công khai.
+If the success path returns DTOs while the exception handler serializes `Throwable`/SQL parameters, data still leaks. Error handlers should return only **error codes, safe descriptions, and correlation IDs**, never publicly serializing entities or stack traces.
 
-### 8.4. API version có thể độc lập database schema
+### 8.4. API versions can evolve independently of database schema
 
-API v1 dùng sellingPrice, API v2 thêm currency hoặc priceBreakdown. Không cần đổi JPA entity property hoặc SQL column mỗi khi response representation thay đổi. Tách DTO giúp API contract thay đổi có chủ đích.
+API v1 uses `sellingPrice`, while API v2 adds `currency` or `priceBreakdown`. There is no need to rename JPA entity properties or SQL columns whenever response representations change. Separating DTOs lets API contracts evolve intentionally.
 
-## 9. Application service: authorization trước khi query/ghi
+## 9. Application service: authorize before querying/writing
 
-DTO **không thay thế authorization**. Service phải kiểm tra caller, tenant, resource ownership và operation.
+DTOs **do not replace authorization**. The service must verify caller, tenant, resource ownership, and operation.
 
-### 9.1. CreateProductService minh họa
+### 9.1. Illustrative `CreateProductService`
 
 ~~~java
 @Service
@@ -878,21 +878,21 @@ public class CreateProductService {
 }
 ~~~
 
-**TenantContext**, **InternalCostPolicy** và repository là dependencies do ứng dụng định nghĩa; đoạn code minh họa ranh giới, không phải project compile-ready nếu thiếu implementations.
+**`TenantContext`**, **`InternalCostPolicy`**, and the repository are application-defined dependencies; the snippet illustrates boundaries rather than a compile-ready project without implementations.
 
-**Lưu ý transaction:** Với Spring @Transactional thông thường, commit xảy ra sau thân method. Nếu UNIQUE constraint fail tại commit, exception phải được xử lý ở outer boundary. Không coi việc method body return là bằng chứng commit thành công.
+**Transaction note:** With standard Spring `@Transactional`, commit happens after the method body returns. If a `UNIQUE` constraint fails at commit, the exception must be handled at the outer boundary. Never treat the method body returning as proof the commit succeeded.
 
-### 9.2. TenantContext phải đáng tin
+### 9.2. `TenantContext` must be trustworthy
 
-Tenant context có thể lấy từ:
-- Principal đã xác thực;
-- Token claims sau kiểm tra chữ ký, issuer, audience và expiry;
-- Session được kiểm chứng;
-- Internal service identity đã authenticate.
+Tenant context can derive from:
+- Authenticated principal;
+- Token claims after verifying signature, issuer, audience, and expiry;
+- Verified session;
+- Authenticated internal service identity.
 
-**Không lấy raw tenantId từ JSON** làm cơ sở ghi vào tenant tùy ý.
+**Never take raw `tenantId` from JSON** as a basis to write to an arbitrary tenant.
 
-### 9.3. Truy vấn có tenant scope
+### 9.3. Tenant-scoped queries
 
 ~~~java
 public interface ProductJpaRepository
@@ -905,45 +905,45 @@ public interface ProductJpaRepository
 }
 ~~~
 
-Một service đọc cần:
-- Kiểm tra quyền PRODUCT_READ;
-- Xác định tenant được phép;
-- Query theo ID, tenantId và điều kiện deleted=false;
-- Map sang public DTO;
-- Trả not-found/forbidden theo security policy mà không lộ tenant khác.
+A read service must:
+- Check `PRODUCT_READ` permission;
+- Resolve the permitted tenant;
+- Query by ID, `tenantId`, and `deleted=false`;
+- Map to public DTO;
+- Return not-found/forbidden per security policy without leaking other tenants.
 
-Không gọi findById(id) rồi serialize object trước khi kiểm tra ownership.
+Never call `findById(id)` and serialize the object before verifying ownership.
 
-### 9.4. Object-level authorization, IDOR và BOLA
+### 9.4. Object-level authorization, IDOR, and BOLA
 
-Nếu Product#42 thuộc Tenant A và Product#43 thuộc Tenant B, user A chỉ thay URL từ 42 thành 43 không được nhận dữ liệu B. Đây là **Broken Object Level Authorization**, không chỉ là vấn đề serializer.
+If Product#42 belongs to Tenant A and Product#43 belongs to Tenant B, user A changing the URL from 42 to 43 must never receive B's data. This is **Broken Object Level Authorization**, not just a serializer concern.
 
-DTO giới hạn fields nhưng không chặn truy cập nhầm object. Query-scoping và authorization phải chặn truy cập sai ngay cả khi response chỉ có ID và name.
+DTOs restrict fields, yet do not block accessing the wrong object. Query scoping and authorization must stop unauthorized access even when the response contains only ID and name.
 
 ### 9.5. Property-level authorization
 
-Một người có PRODUCT_READ có thể được xem sellingPrice nhưng không có PRODUCT_COST_READ. Người có PRODUCT_PRICE_UPDATE không tự được sửa internalCost hoặc status.
+Someone with `PRODUCT_READ` may view `sellingPrice` without having `PRODUCT_COST_READ`. Someone with `PRODUCT_PRICE_UPDATE` does not automatically get to edit `internalCost` or `status`.
 
-Thiết kế phối hợp:
-- Endpoint có permission riêng;
-- Request DTO chứa đúng writable fields;
-- Output DTO chứa đúng readable fields;
-- Service kiểm tra quyền theo resource;
-- Positive và negative authorization tests.
+Coordinated design:
+- Separate permissions per endpoint;
+- Request DTO contains exact writable fields;
+- Output DTO contains exact readable fields;
+- Service verifies permission per resource;
+- Positive and negative authorization tests.
 
-### 9.6. Được xem object không đồng nghĩa được phép mọi thao tác
+### 9.6. Viewing an object does not permit all operations
 
-Một user được xem Product của tenant mình nhưng không có quyền xóa. **Row-level access** và **action-level permission** đều quan trọng.
+A user permitted to view their tenant's Product may lack permission to delete it. Both **row-level access** and **action-level permissions** matter.
 
-### 9.7. Phân biệt 403 và 404
+### 9.7. Distinguishing 403 and 404
 
-Khi đối tượng tồn tại nhưng caller không được phép xem, API có thể trả 403 hoặc 404 để tránh lộ sự tồn tại theo security policy. Không tiết lộ “sản phẩm 43 thuộc Tenant B” cho caller không có quyền biết.
+When an object exists yet the caller is barred from seeing it, the API may return 403 or 404 to hide existence per security policy. Never tell unauthorized callers “Product 43 with SKU X belongs to Tenant B”.
 
-## 10. Update DTO: chỉ sửa field được phép
+## 10. Update DTOs: edit only permitted fields
 
-### 10.1. Nhận entity trong PUT/PATCH là rủi ro
+### 10.1. Accepting an entity in PUT/PATCH is risky
 
-Nguy hiểm:
+Dangerous:
 
 ~~~java
 @PutMapping("/{id}")
@@ -956,15 +956,15 @@ public Product update(
 }
 ~~~
 
-Rủi ro:
-- Client kiểm soát fields không được phép;
-- Fields không được gửi có thể thành null/default;
-- Merge detached entity có thể ghi đè state;
-- Tenant/owner/status có thể bị thao túng;
-- Associations có thể bị thay qua nested objects;
-- Optimistic locking bị xử lý sai.
+Risks:
+- Client controls unauthorized fields;
+- Omitted fields may turn into null/defaults;
+- Merging a detached entity can overwrite state;
+- Tenant/owner/status can be tampered with;
+- Associations can be altered via nested objects;
+- Optimistic locking gets mishandled.
 
-### 10.2. Update một field trong transaction
+### 10.2. Updating one field inside a transaction
 
 ~~~java
 @Transactional
@@ -989,30 +989,30 @@ public ProductPublicResponse updatePrice(
 }
 ~~~
 
-Product là managed entity. JPA dirty checking đồng bộ thay đổi theo transaction/flush policy; không cần tạo entity detached mới từ JSON rồi merge.
+`Product` is a managed entity. JPA dirty checking syncs changes per transaction/flush policy; there is no need to construct a detached entity from JSON and merge.
 
-### 10.3. Đổi trạng thái phải qua domain transition
+### 10.3. Status changes must go through domain transitions
 
-Nếu status cần workflow phê duyệt, không gọi setStatus(request.status()) từ raw input. Dùng activate(), archive(), restore() với authorization và business invariants.
+If `status` requires an approval workflow, never call `setStatus(request.status())` from raw input. Use `activate()`, `archive()`, `restore()` with authorization and business invariants.
 
-### 10.4. Input DTO hẹp hỗ trợ audit
+### 10.4. Narrow input DTOs support auditing
 
-Endpoint chỉ đổi sellingPrice có thể audit:
-- Operation PRODUCT_PRICE_UPDATE;
+An endpoint changing only `sellingPrice` can audit:
+- Operation `PRODUCT_PRICE_UPDATE`;
 - Product ID;
-- Actor ID từ authenticated context;
-- Old/new price nếu policy cho phép;
-- Timestamp và request ID.
+- Actor ID from authenticated context;
+- Old/new price if policy allows;
+- Timestamp and request ID.
 
-Không cần ghi toàn bộ Product entity hoặc raw request khác.
+No need to log the entire `Product` entity or unrelated raw request fields.
 
-### 10.5. Không merge nested graph do client gửi
+### 10.5. Never merge client-sent nested graphs
 
-Nguy hiểm:
+Dangerous:
 
 ~~~json
 {
-  "name": "Sản phẩm",
+  "name": "Product",
   "category": {
     "id": 8,
     "tenantId": "another-tenant",
@@ -1021,15 +1021,15 @@ Nguy hiểm:
 }
 ~~~
 
-Thay vào đó, DTO nhận categoryId. Service load Category bằng ID và authorized tenant rồi gán managed association theo policy.
+Instead, the DTO takes `categoryId`. The service loads `Category` by ID and authorized tenant, then assigns the managed association per policy.
 
-## 11. PATCH: phân biệt field vắng mặt, null và giá trị
+## 11. PATCH: distinguishing absent fields, null, and values
 
-Một bài toán của partial update: **không gửi field** khác với **gửi null để xóa field**, và cũng khác **gửi giá trị mới**.
+A partial update problem: **omitting a field** differs from **sending null to clear a field**, and also differs from **sending a new value**.
 
-### 11.1. Ba payload khác nhau
+### 11.1. Three distinct payloads
 
-Không gửi name:
+Omitting `name`:
 
 ~~~json
 {
@@ -1037,7 +1037,7 @@ Không gửi name:
 }
 ~~~
 
-Gửi name null:
+Sending `name` as null:
 
 ~~~json
 {
@@ -1045,15 +1045,15 @@ Gửi name null:
 }
 ~~~
 
-Gửi name mới:
+Sending a new `name`:
 
 ~~~json
 {
-  "name": "Bàn phím mới"
+  "name": "New Keyboard"
 }
 ~~~
 
-Nếu dùng record:
+If using a record:
 
 ~~~java
 public record PatchProductRequest(
@@ -1062,16 +1062,16 @@ public record PatchProductRequest(
 ) {}
 ~~~
 
-thì binding JSON thông thường có thể tạo Java null cho cả **field vắng mặt** và **explicit null**. DTO record như trên không tự giữ presence information.
+standard JSON binding may produce Java `null` for both an **absent field** and an **explicit null**. Such a DTO record does not preserve presence information automatically.
 
-### 11.2. Null là không đổi hay xóa?
+### 11.2. Does null mean unchanged or clear?
 
-Nếu Product có optional description:
-- Field absent: giữ nguyên;
-- description=null: xóa description;
-- description có string: thay description.
+If Product has an optional `description`:
+- Field absent: keep unchanged;
+- `description=null`: clear description;
+- `description` has string: replace description.
 
-Một mapper:
+A mapper:
 
 ~~~java
 if (request.description() != null) {
@@ -1079,22 +1079,22 @@ if (request.description() != null) {
 }
 ~~~
 
-không hỗ trợ xóa description bằng null. Không nhất thiết sai, nhưng phải đúng với API contract.
+does not support clearing `description` via null. That is not automatically wrong, yet must match the API contract.
 
-### 11.3. Các cách biểu diễn presence
+### 11.3. Ways to represent presence
 
-Có thể dùng:
-- **JSON Merge Patch** theo RFC 7396;
-- **JSON Patch** theo RFC 6902;
-- Wrapper biểu diễn absent/null/value;
-- DTO có flag clearDescription;
-- Endpoint hành động riêng cho xóa description.
+Options include:
+- **JSON Merge Patch** per RFC 7396;
+- **JSON Patch** per RFC 6902;
+- Wrapper representing absent/null/value;
+- DTO with a `clearDescription` flag;
+- Dedicated action endpoint to clear description.
 
-Cần chọn semantics dễ hiểu, validation rõ và có thể test.
+Pick semantics that are clear, easy to validate, and testable.
 
 ### 11.4. JSON Merge Patch
 
-JSON Merge Patch thường xem member absent là giữ nguyên, member null là xóa member trong document:
+JSON Merge Patch treats absent members as untouched and null members as removed from the document:
 
 ~~~json
 {
@@ -1102,19 +1102,19 @@ JSON Merge Patch thường xem member absent là giữ nguyên, member null là 
 }
 ~~~
 
-Khi chuyển sang JPA entity phải:
-1. Kiểm tra content type/parser;
-2. Giới hạn writable paths;
-3. Authorization theo operation/property;
-4. Validate trạng thái cuối;
-5. Gọi domain methods;
-6. Không reflection-copy mọi fields từ patch lên entity.
+When translating onto a JPA entity:
+1. Check content type/parser;
+2. Restrict writable paths;
+3. Authorize per operation/property;
+4. Validate final state;
+5. Invoke domain methods;
+6. Never reflection-copy arbitrary fields from patch onto entity.
 
-Một patch tới tenantId/status/internalCost không được ghi chỉ vì JSON syntax hợp lệ.
+A patch targeting `tenantId`/`status`/`internalCost` must never apply just because the JSON syntax is valid.
 
-### 11.5. JSON Patch cần path allowlist
+### 11.5. JSON Patch requires a path allowlist
 
-Hợp lệ theo một use case:
+Valid for one use case:
 
 ~~~json
 [
@@ -1126,7 +1126,7 @@ Hợp lệ theo một use case:
 ]
 ~~~
 
-Không được phép:
+Forbidden:
 
 ~~~json
 [
@@ -1143,76 +1143,76 @@ Không được phép:
 ]
 ~~~
 
-Allowed patch paths là **allowlist về quyền ghi**, không phải khả năng tùy ý của patch engine.
+Allowed patch paths are a **write-permission allowlist**, not whatever the patch engine happens to support.
 
-### 11.6. Validate toàn state sau patch
+### 11.6. Validate whole state after patching
 
-Giá 0 có thể thỏa @PositiveOrZero nhưng sai khi Product đang ACTIVE và domain yêu cầu giá dương. Kiểm tra domain invariants trên **trạng thái tổng thể**, không chỉ DTO field.
+Price 0 may satisfy `@PositiveOrZero` yet be invalid when Product is `ACTIVE` and the domain requires a positive price. Check domain invariants against the **overall state**, not only DTO fields.
 
-### 11.7. PUT cũng không cho phép ghi internal fields
+### 11.7. PUT also must not write internal fields
 
-PUT thường là replacement theo public API contract, nhưng chỉ gồm **writable public properties**. HTTP method PUT không trao quyền sửa tenantId, version hoặc internalCost.
+PUT is typically replacement per public API contract, covering only **writable public properties**. HTTP PUT grants no right to overwrite `tenantId`, `version`, or `internalCost`.
 
-## 12. Bảo vệ khỏi mass assignment qua JSON deserialization
+## 12. Protecting against mass assignment during JSON deserialization
 
-### 12.1. Không tin frontend
+### 12.1. Do not trust the frontend
 
-Frontend ẩn field role hoặc tenantId không ngăn client tự gửi JSON chứa những fields ấy. Server phải nhận loại DTO xác định, chỉ dùng fields allowlisted và kiểm tra authorization.
+The frontend hiding `role` or `tenantId` does not stop clients from crafting JSON with those fields. The server must bind to a specific DTO type, use allowlisted fields only, and check authorization.
 
-### 12.2. Unknown JSON properties: reject hay ignore?
+### 12.2. Unknown JSON properties: reject or ignore?
 
-Client gửi:
+Client sends:
 
 ~~~json
 {
-  "name": "Bàn phím",
+  "name": "Keyboard",
   "sku": "KB-001",
   "sellingPrice": 1000,
   "approved": true
 }
 ~~~
 
-Hai policy:
-- **Reject unknown fields:** trả lỗi, dễ phát hiện misuse/thăm dò;
-- **Ignore unknown fields:** hỗ trợ forward compatibility trong một số APIs.
+Two policies:
+- **Reject unknown fields:** return an error, making misuse/probing easy to spot;
+- **Ignore unknown fields:** supports forward compatibility in some APIs.
 
-Dù chọn cách nào, approved không được tự trở thành writable entity property. Thiết lập JSON mapper/framework policy có chủ đích và kiểm thử thực tế.
+Either way, `approved` must never become a writable entity property automatically. Configure the JSON mapper/framework policy deliberately and test it.
 
-### 12.3. Jackson annotations không thay DTO
+### 12.3. Jackson annotations do not replace DTOs
 
-Ví dụ @JsonIgnore, @JsonProperty(access = READ_ONLY), @JsonView và @JsonIgnoreProperties có thể giúp kiểm soát serialization/binding, nhưng:
-- Gắn persistence entity vào một serializer;
-- Khó quản lý nhiều audiences khác nhau;
-- Không bảo vệ các writers ngoài JSON;
-- Dễ bị ảnh hưởng bởi cấu hình/mixins/refactors;
-- Không thay object/property authorization.
+`@JsonIgnore`, `@JsonProperty(access = READ_ONLY)`, `@JsonView`, and `@JsonIgnoreProperties` can help control serialization/binding, yet:
+- Couple persistence entities to a serializer;
+- Scale poorly across multiple audiences;
+- Fail to protect writers outside JSON;
+- Break easily under config/mixins/refactors;
+- Do not replace object/property authorization.
 
-DTO explicit thường dễ review hơn khi có fields nhạy cảm.
+Explicit DTOs are usually easier to review when sensitive fields exist.
 
-### 12.4. Denylist dễ thiếu field mới
+### 12.4. Denylists easily miss new fields
 
-Exclude-list “copy tất cả trừ passwordHash/tenantId” có thể bỏ sót newSecurityFlag, approvedBy, bankAccount được thêm về sau. Allowlist ở mapper khiến field mới **chưa được xuất/ghi** cho đến khi được quyết định.
+An exclude-list “copy all except `passwordHash`/`tenantId`” can miss `newSecurityFlag`, `approvedBy`, or `bankAccount` added later. An allowlist on the mapper keeps new fields **unexposed and non-writable** until explicitly decided.
 
-### 12.5. Giới hạn độ lớn request và nested graph
+### 12.5. Limit request size and nested graph depth
 
-Client có thể gửi hàng chục nghìn nested objects, arrays hoặc chuỗi quá dài, tạo resource exhaustion qua parsing, validation, cascade và SQL. Cần:
-- Request body size limit;
-- Max collection size;
-- Max nesting depth khi parser hỗ trợ;
-- Bean Validation @Size;
+Clients can send tens of thousands of nested objects, arrays, or huge strings, exhausting resources during parsing, validation, cascades, and SQL. Enforce:
+- Request body size limits;
+- Max collection sizes;
+- Max nesting depth if supported by the parser;
+- Bean Validation `@Size`;
 - Business batch limits;
 - Rate limiting/quotas;
-- Không deserialize trực tiếp recursive JPA graph.
+- Never deserialize recursive JPA graphs directly.
 
-### 12.6. Negative test overposting
+### 12.6. Negative overposting test
 
-Một HTTP test nên thử gửi fields id, tenantId, internalCost, status, deleted, version và nested associations trái quyền. Sau request, kiểm tra database bằng context đáng tin và xác nhận các fields bảo mật **không bị thay đổi**; response không được lộ chúng.
+An HTTP test should attempt sending `id`, `tenantId`, `internalCost`, `status`, `deleted`, `version`, and unauthorized nested associations. After the request, inspect the database via a trusted context to confirm security fields **did not change** and responses do not leak them.
 
-### 12.7. DTO admin vẫn cần quyền riêng
+### 12.7. Admin DTOs still require separate permissions
 
-AdminUpdateProductRequest có internalCost không có nghĩa bất cứ ai truy cập /admin đều được sửa. Service phải xác thực permission và ghi audit theo business policy.
+`AdminUpdateProductRequest` having `internalCost` does not mean anyone reaching `/admin` may edit it. The service must verify permissions and record audits per business policy.
 
-## 13. Validation của Input DTO: cần nhưng không đủ
+## 13. Input DTO validation: necessary, not sufficient
 
 ### 13.1. Jakarta Bean Validation
 
@@ -1233,51 +1233,51 @@ public record ProductInput(
 ) {}
 ~~~
 
-Tại HTTP boundary có thể dùng @Valid; ở application/internal pipeline có thể dùng Validator:
+At the HTTP boundary use `@Valid`; in application/internal pipelines use `Validator`:
 
 ~~~java
 Set<ConstraintViolation<ProductInput>> errors =
     validator.validate(input);
 ~~~
 
-Validator.validate trả **tập violations**; không tự xác định caller có quyền tạo Product.
+`Validator.validate` returns a **set of violations**; it does not verify whether the caller is allowed to create a Product.
 
-### 13.2. Chọn constraints đúng ngữ nghĩa
+### 13.2. Choose semantically accurate constraints
 
-| Yêu cầu | Bean Validation thường dùng | Lưu ý |
+| Requirement | Common Bean Validation | Note |
 |---|---|---|
-| Không null | @NotNull | Không cấm chuỗi rỗng |
-| Chuỗi không trắng | @NotBlank | Phù hợp tên/SKU |
-| Độ dài text/collection | @Size | Nên có limits ở server |
-| Số không âm | @PositiveOrZero | Thêm @NotNull khi bắt buộc |
-| Số lớn hơn 0 | @Positive | Null vẫn cần @NotNull |
-| Số nguyên trong khoảng | @Min/@Max | Kiểm tra kiểu dữ liệu |
-| BigDecimal digits | @Digits | Không tự định nghĩa rounding |
-| Pattern ký tự | @Pattern | Không thay authorization |
-| Nested DTO | @Valid ở nested property | Kiểm soát graph size |
-| Email syntax | @Email | Không chứng minh email ownership |
-| Rule giữa nhiều fields | Class-level/domain invariant | Validate state tổng thể |
+| Non-null | `@NotNull` | Does not forbid empty strings |
+| Non-whitespace string | `@NotBlank` | Fits names/SKUs |
+| Text/collection length | `@Size` | Keep server-side bounds |
+| Non-negative number | `@PositiveOrZero` | Add `@NotNull` when required |
+| Greater than 0 | `@Positive` | Still needs `@NotNull` against null |
+| Integer range | `@Min`/`@Max` | Check data type |
+| `BigDecimal` digits | `@Digits` | Does not define rounding |
+| Character pattern | `@Pattern` | Does not replace authorization |
+| Nested DTO | `@Valid` on nested property | Control graph size |
+| Email syntax | `@Email` | Does not prove email ownership |
+| Cross-field rule | Class-level/domain invariant | Validate holistic state |
 
-### 13.3. Cấu trúc hợp lệ vẫn có thể sai quyền
+### 13.3. Valid structure can still violate permissions
 
-categoryId=123 là số dương nhưng Category#123 có thể thuộc tenant khác. Validation không có nhiệm vụ xác minh authorization. Application phải query reference theo scope được phép.
+`categoryId=123` is a positive number yet Category#123 may belong to another tenant. Validation is not tasked with verifying authorization. The application must query the reference within the permitted scope.
 
-### 13.4. Database constraints vẫn cần
+### 13.4. Database constraints are still required
 
-DTO @NotNull/@PositiveOrZero không thay SQL NOT NULL/CHECK. Một writer JDBC/ETL hoặc migration có thể bypass Java validation. UNIQUE constraint ở DB bảo vệ concurrent duplicate SKU.
+DTO `@NotNull`/`@PositiveOrZero` do not replace SQL `NOT NULL`/`CHECK`. A JDBC/ETL writer or migration can bypass Java validation. A DB `UNIQUE` constraint prevents concurrent duplicate SKUs.
 
-### 13.5. Normalization có policy riêng
+### 13.5. Normalization requires its own policy
 
-Với SKU:
-- Có trim không?
-- Có chuyển uppercase không?
-- Unicode normalization nào?
-- Database collation có phân biệt hoa thường không?
-- Có chặn control characters hoặc quá dài không?
+For SKU:
+- Trim?
+- Uppercase?
+- Which Unicode normalization?
+- Is DB collation case-sensitive?
+- Block control characters or excessive length?
 
-Input DTO validation, domain normalization và DB unique indexes phải thống nhất. Đừng để một endpoint uppercase SKU nhưng batch import lại lưu lowercase và tạo business duplicates.
+Input DTO validation, domain normalization, and DB unique indexes must align. Never let one endpoint uppercase SKU while a batch import stores lowercase, creating business duplicates.
 
-### 13.6. Các tầng validation
+### 13.6. Validation layers
 
 ~~~text
 HTTP JSON / queue message
@@ -1292,7 +1292,7 @@ Application authorization
 Domain invariants / methods
            |
            v
-JPA Bean Validation callbacks (nếu cấu hình)
+JPA Bean Validation callbacks (if configured)
            |
            v
 Database constraints
@@ -1301,21 +1301,21 @@ Database constraints
 COMMIT
 ~~~
 
-Mỗi tầng có phạm vi riêng. Nếu một tầng từ chối dữ liệu, transaction outcome và exception phải được xử lý theo policy.
+Each layer has its own scope. If a layer rejects data, transaction outcomes and exceptions must be handled per policy.
 
-### 13.7. Không serialize invalidValue bừa bãi
+### 13.7. Do not serialize `invalidValue` indiscriminately
 
-Jakarta ConstraintViolation có thể chứa invalidValue. Với password, token hoặc PII, log/response raw violation có thể lộ dữ liệu. Trả field name, error code và message an toàn.
+Jakarta `ConstraintViolation` can carry `invalidValue`. For passwords, tokens, or PII, logging/returning raw violations can expose data. Return field name, error code, and a safe message.
 
-### 13.8. Create, Update và Activate có thể dùng DTO riêng
+### 13.8. Create, Update, and Activate can use separate DTOs
 
-Validation groups có thể dùng, nhưng DTO theo use case bộc lộ những field nào được phép ghi và thường dễ review hơn một input class rất lớn.
+Validation groups can be used, yet per-use-case DTOs expose exactly which fields are writable and are usually easier to review than one massive input class.
 
-## 14. DTO lồng nhau và quan hệ JPA
+## 14. Nested DTOs and JPA relationships
 
-### 14.1. Entity graph không phải JSON graph
+### 14.1. Entity graph is not a JSON graph
 
-Giả sử Product có:
+Suppose Product has:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1326,7 +1326,7 @@ private Category category;
 private List<ProductImage> images;
 ~~~
 
-Trả entity có thể khiến serializer duyệt Category, rồi Category.products, rồi Product..., gây recursive serialization, N+1 hoặc lộ dữ liệu không cần thiết.
+Returning the entity can make a serializer traverse `Category`, then `Category.products`, then `Product`..., causing recursive serialization, N+1 queries, or leaking unintended data.
 
 ### 14.2. Nested output DTO
 
@@ -1351,9 +1351,9 @@ public record ProductImageResponse(
 ) {}
 ~~~
 
-Chỉ đưa fields cần thiết. Nếu Category có internalNote hoặc supplier contract, nested DTO không mặc nhiên expose chúng.
+Include only necessary fields. If Category has `internalNote` or supplier contracts, nested DTOs do not expose them by default.
 
-### 14.3. Nested input không cần nested entity
+### 14.3. Nested input does not require a nested entity
 
 ~~~java
 public record CreateProductWithCategoryRequest(
@@ -1365,29 +1365,29 @@ public record CreateProductWithCategoryRequest(
 ~~~
 
 Service:
-1. Lấy authorized tenant;
-2. Query Category theo ID và tenant scope;
-3. Xác nhận Category active/được phép dùng;
-4. Tạo Product và gán Category qua domain method;
-5. Persist trong transaction.
+1. Resolve authorized tenant;
+2. Query `Category` by ID and tenant scope;
+3. Confirm `Category` is active/usable;
+4. Create `Product` and assign `Category` via domain method;
+5. Persist inside transaction.
 
-Không deserialize Category với owner/status do client gửi rồi merge.
+Never deserialize a `Category` with client-supplied owner/status and merge it.
 
-### 14.4. Chống IDOR ở mọi nested reference
+### 14.4. Prevent IDOR on every nested reference
 
-categoryId, supplierId, imageId, warehouseId và assignedUserId đều có thể là indirect object references. Kiểm tra quyền và tenant của **mọi relation được thêm, thay, xóa**.
+`categoryId`, `supplierId`, `imageId`, `warehouseId`, and `assignedUserId` can all be indirect object references. Check permissions and tenant on **every relation added, replaced, or removed**.
 
-### 14.5. Tránh serialize quan hệ vòng
+### 14.5. Avoid circular serialization
 
-A có B, B có A. DTO có thể cho A chứa BBriefResponse, còn BBriefResponse chỉ chứa id/name hoặc không chứa collection A. Không cần serialize toàn bộ persistence graph.
+A has B, B has A. The DTO can let A carry `BBriefResponse`, while `BBriefResponse` holds only `id`/`name` without a collection of A. Never serialize the full persistence graph.
 
-### 14.6. LazyInitializationException là dấu hiệu boundary chưa rõ
+### 14.6. `LazyInitializationException` signals unclear boundaries
 
-Nếu controller trả entity và transaction đã đóng, serializer truy cập lazy relation có thể lỗi. Bật Open Session in View không phải giải pháp mặc định: nó có thể che N+1 và để view layer truy cập DB ngoài kiểm soát.
+If a controller returns an entity after the transaction closes, a serializer hitting a lazy relation can fail. Enabling Open Session in View is not the default fix: it hides N+1 queries and lets the view layer hit the DB uncontrollably.
 
-Nên query đúng data, map sang DTO trong boundary phù hợp và không để JSON serializer tùy ý duyệt entity graph.
+Query the exact data, map to DTOs inside the right boundary, and never let JSON serializers walk entity graphs arbitrarily.
 
-### 14.7. Mapper cũng có thể tạo N+1
+### 14.7. Mappers can also trigger N+1
 
 ~~~java
 new ProductDetailResponse(
@@ -1399,26 +1399,26 @@ new ProductDetailResponse(
 );
 ~~~
 
-Khi Category/Images lazy, các getters có thể tạo nhiều SELECT. DTO mapping giúp giới hạn output nhưng **không tự tối ưu SQL**. Phải thiết kế fetch plan hoặc projection theo response shape.
+When `Category`/`Images` are lazy, getters can trigger extra SELECTs. DTO mapping bounds output, yet **does not optimize SQL automatically**. Design fetch plans or projections matching the response shape.
 
-### 14.8. Pagination của nested collections
+### 14.8. Paginating nested collections
 
-Product có 10.000 images thì không nên đưa tất cả vào một response mặc định. Có thể tạo endpoint phân trang images hoặc giới hạn rõ số items.
+If a Product has 10,000 images, do not dump all of them into a default response. Provide a paginated images endpoint or enforce clear item caps.
 
-### 14.9. URL output cũng cần policy
+### 14.9. Output URLs also need a policy
 
-Nếu ProductImage.url được tạo từ input:
-- Kiểm tra scheme/host khi cần;
-- Không trả token dài hạn/internal storage URL không phù hợp;
-- Nếu ký URL tạm thời, đặt TTL/scope;
-- Tránh log secret trong query string;
-- Không server-side fetch URL user-supplied tùy ý khi chưa có SSRF protections.
+If `ProductImage.url` originates from input:
+- Validate scheme/host as needed;
+- Never return long-lived tokens/internal storage URLs improperly;
+- If signing temporary URLs, set TTL/scope;
+- Avoid logging secrets in query strings;
+- Never server-side fetch user-supplied URLs without SSRF protections.
 
-DTO giúp chọn field, nhưng không tự kiểm tra URL hoặc quyền truy cập nội dung.
+DTOs pick fields; they do not validate URLs or content access rights automatically.
 
-## 15. Projection trực tiếp: đọc đúng fields cần trả
+## 15. Direct projections: reading only the fields to return
 
-Với danh sách nhiều Products, nạp entity đầy đủ rồi map DTO có thể lãng phí. JPA có thể dùng **constructor projection** chỉ chọn những fields phục vụ response.
+For lists of many Products, hydrating full entities before mapping to DTOs can be wasteful. JPA can use **constructor projections** selecting only response fields.
 
 ### 15.1. JPQL constructor projection
 
@@ -1453,17 +1453,17 @@ List<ProductListItemResponse> items =
     .getResultList();
 ~~~
 
-Đây là JPQL constructor expression; package/class/constructor types phải khớp. JPQL dùng **JPA property names**, không phải SQL column names.
+This is a JPQL constructor expression; package/class/constructor parameter types must match. JPQL uses **JPA property names**, not SQL column names.
 
-### 15.2. Projection không tự xác thực quyền
+### 15.2. Projections do not authenticate permissions automatically
 
-Nếu query bỏ tenant predicate, DTO chỉ chứa id/name/price vẫn có thể lộ dữ liệu tenant khác. **Scope ở query và authorization là bắt buộc**.
+If the query omits the tenant predicate, a DTO containing only `id`/`name`/`price` still leaks another tenant's data. **Query scoping and authorization remain mandatory.**
 
-### 15.3. Chỉ chọn những fields cần dùng
+### 15.3. Select only required fields
 
-Projection trên chỉ lấy id/name/sellingPrice, không nạp internalCost và lazy graph. Điều này thường giảm lượng dữ liệu chuyển qua JDBC và công mapping/serialization. Tuy nhiên DB có thể đọc physical pages/indexes theo execution plan; không suy rằng database tuyệt đối không chạm dữ liệu nhạy cảm ở storage.
+The projection above fetches only `id`/`name`/`sellingPrice`, skipping `internalCost` and lazy graphs. This reduces JDBC data transfer and mapping/serialization work. Still, the DB may read physical pages/indexes per execution plan; do not claim the database never touches sensitive storage data.
 
-### 15.4. CriteriaBuilder.construct
+### 15.4. `CriteriaBuilder.construct`
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1491,7 +1491,7 @@ List<ProductListItemResponse> items =
       .getResultList();
 ~~~
 
-Root.get nhận **persistent attribute names**; tên SQL physical column thuộc mapping metadata.
+`Root.get` takes **persistent attribute names**; physical SQL column names belong to mapping metadata.
 
 ### 15.5. Spring Data interface projections
 
@@ -1503,9 +1503,9 @@ public interface ProductSummaryView {
 }
 ~~~
 
-Spring Data có thể dùng interface/DTO projections tùy repository/query method. Nested projections có thể phát thêm joins hoặc data loading nên phải kiểm tra SQL.
+Spring Data supports interface/DTO projections depending on repository/query methods. Nested projections can trigger extra joins or data loading, so inspect the generated SQL.
 
-### 15.6. Page response
+### 15.6. Page responses
 
 ~~~java
 public record PageResponse<T>(
@@ -1516,34 +1516,34 @@ public record PageResponse<T>(
 ) {}
 ~~~
 
-Nếu cần total, count query phải áp **cùng tenant/visibility predicates**. Không nạp all Products rồi filter client-side; vừa tốn bộ nhớ vừa dễ lộ dữ liệu sai scope.
+If returning `total`, the count query must apply the **same tenant/visibility predicates**. Never load all Products and filter client-side; that wastes memory and risks out-of-scope leaks.
 
-### 15.7. Sort/filter allowlist
+### 15.7. Sort/filter allowlists
 
-Public API chỉ hỗ trợ sort key như name, sellingPrice, createdAt. Không ghép raw user input vào SQL identifier hoặc JPQL expression. Dùng whitelist mapping và kiểm tra field visibility; sort theo internalCost có thể tiết lộ thông tin gián tiếp dù output không chứa cost.
+Public APIs should support only sort keys such as `name`, `sellingPrice`, `createdAt`. Never concatenate raw user input into SQL identifiers or JPQL expressions. Use whitelist mappings and check field visibility; sorting by `internalCost` can leak information indirectly even when cost is absent from output.
 
-### 15.8. Khi nào load entity, khi nào projection?
+### 15.8. When to load entities vs. projections?
 
-| Use case | Entity load rồi map | DTO projection |
+| Use case | Load entity then map | DTO projection |
 |---|---|---|
-| Update có business methods | Phù hợp | Không đủ state để update |
-| Cần JPA dirty checking | Có | Không |
-| Public product list | Có thể dư dữ liệu | Thường phù hợp |
-| Complex domain invariants | Entity có domain behavior | DTO chỉ là dữ liệu |
-| Query report | Có thể tốn memory | Thường tốt hơn |
-| Read-only response | Có thể dùng | Giảm footprint |
-| Authorization | Vẫn bắt buộc | Vẫn bắt buộc |
-| Lazy relations | Cần fetch plan | Chọn fields rõ |
+| Updates with business methods | Suitable | Lacks state for updates |
+| Needs JPA dirty checking | Yes | No |
+| Public product list | Can be excessive | Usually suitable |
+| Complex domain invariants | Entity holds behavior | DTO is data only |
+| Query reports | Memory-heavy | Usually better |
+| Read-only responses | Usable | Lower footprint |
+| Authorization | Still mandatory | Still mandatory |
+| Lazy relations | Needs fetch plan | Explicit field selection |
 
-Không dùng DTO constructor projection làm entity cho em.persist/em.merge chỉ vì nó có ID; DTO không phải managed entity.
+Never use a DTO constructor projection as an entity for `em.persist`/`em.merge` just because it holds an ID; a DTO is not a managed entity.
 
-## 16. MapStruct và mapping framework: tự động hóa có kiểm soát
+## 16. MapStruct and mapping frameworks: controlled automation
 
-Khi DTO nhiều fields hoặc một project có nhiều endpoints, mapping thủ công có thể dài. **MapStruct** có thể tạo mapper compile-time từ interface; nhưng cần thiết kế allowlist và authorization như khi viết code bằng tay.
+When DTOs have many fields or a project has numerous endpoints, manual mapping gets verbose. **MapStruct** generates compile-time mappers from interfaces, yet still requires allowlists and authorization just like hand-written code.
 
-### 16.1. Output mapper với explicit fields
+### 16.1. Output mapper with explicit fields
 
-Một MapStruct interface minh họa:
+Illustrative MapStruct interface:
 
 ~~~java
 import org.mapstruct.BeanMapping;
@@ -1569,31 +1569,31 @@ public interface ProductApiMapper {
 }
 ~~~
 
-Ý nghĩa:
-- Chỉ fields được liệt kê mới được mapping trong method này;
-- Không tự đưa internalCost vào ProductPublicResponse;
-- componentModel spring để dùng mapper như Spring bean khi cấu hình processor đúng;
-- ReportingPolicy.ERROR giúp phát hiện một số unmapped target, nhưng **ignoreByDefault** cố ý cho phép bỏ qua fields không liệt kê trong method; không nên tuyên bố cùng lúc rằng mọi field mới sẽ tự gây compile error với cấu hình này.
+Meaning:
+- Only listed fields are mapped in this method;
+- Does not pull `internalCost` into `ProductPublicResponse`;
+- `componentModel = "spring"` registers the mapper as a Spring bean when annotation processing is configured;
+- `ReportingPolicy.ERROR` catches some unmapped targets, yet **`ignoreByDefault` intentionally ignores unlisted fields in the method**; do not simultaneously claim every new field will automatically trigger a compile error under this configuration.
 
-### 16.2. Không để mapper tự kiểm tra authorization
+### 16.2. Do not let mappers check authorization
 
-Mapper chỉ chuyển dữ liệu theo mappings. Nó không biết principal, permissions, tenant policy trừ khi app cung cấp context; kể cả có context, authorization ở service/read boundary phải rõ ràng. Tránh nghĩ “toAdmin DTO” tự bảo vệ endpoint.
+Mappers only transfer data per mapping rules. They know nothing about principals, permissions, or tenant policy unless provided context; even then, authorization at the service/read boundary must stay explicit. Avoid assuming “toAdmin DTO” protects an endpoint by itself.
 
-### 16.3. Input mapping nên dùng domain methods
+### 16.3. Input mappings should use domain methods
 
-Product entity minh họa có constructor và methods giữ invariants, không có public setters cho internal fields. Đây là lợi thế: request mapper khó tự ghi state bảo mật nếu API entity được thiết kế hẹp.
+The illustrative `Product` entity uses constructors and invariant-enforcing methods without public setters for internal fields. That is an advantage: request mappers struggle to overwrite security state accidentally when the entity API is narrow.
 
-Với UpdateProductPriceRequest, service gọi:
+For `UpdateProductPriceRequest`, the service calls:
 
 ~~~java
 product.changeSellingPrice(request.sellingPrice());
 ~~~
 
-đơn giản và minh bạch hơn tạo một auto-update method copy các properties tùy ý vào managed Product.
+which is simpler and clearer than an auto-update method copying arbitrary properties onto a managed `Product`.
 
-### 16.4. Nếu dùng @MappingTarget
+### 16.4. If using `@MappingTarget`
 
-MapStruct có khả năng update một object đích hiện có, ví dụ:
+MapStruct can update an existing target object, e.g.:
 
 ~~~java
 void updateEntity(
@@ -1602,39 +1602,39 @@ void updateEntity(
 );
 ~~~
 
-Nhưng nếu Product có setters rộng, method này có thể mở đường ghi ngoài ý muốn. Cần:
-- Liệt kê mappings explicit;
-- Không map id, tenantId, status, deleted, internalCost;
-- Kiểm tra null strategy;
-- Chọn domain methods khi workflow có invariants;
-- Viết negative tests cho overposting;
-- Không dùng update mapping thay authorization.
+Yet if `Product` exposes broad setters, this method opens unintended write paths. Ensure:
+- Mappings are explicitly listed;
+- `id`, `tenantId`, `status`, `deleted`, `internalCost` are excluded;
+- Null strategies are checked;
+- Domain methods are chosen for invariant-heavy workflows;
+- Negative overposting tests are written;
+- Update mappings never replace authorization.
 
-### 16.5. NullValuePropertyMappingStrategy không phải quyền ghi
+### 16.5. `NullValuePropertyMappingStrategy` is not write permission
 
-Một mapper có option ignore null có thể dùng cho partial updates. Nhưng ignore null không phân biệt absent với explicit null trong JSON theo mọi DTO. Nó không ngăn client cố sửa property không được phép nếu target mappings được mở rộng sai.
+A mapper option ignoring nulls can support partial updates. Yet ignoring nulls does not distinguish absent vs. explicit null in JSON across all DTOs. Nor does it block clients from editing forbidden properties if target mappings are misconfigured.
 
-### 16.6. Tránh mapping recursion
+### 16.6. Avoid mapping recursion
 
-Nếu entity hai chiều Category.products/Product.category, auto mapper có thể đệ quy vô hạn hoặc kích hoạt nhiều lazy queries. Response DTO nên dùng nested brief projection, IDs hoặc explicit graph depth. **Không map toàn entity graph mặc định**.
+With bidirectional `Category.products`/`Product.category`, auto-mappers can recurse infinitely or trigger many lazy queries. Response DTOs should use nested brief projections, IDs, or explicit graph depths. **Never map the entire entity graph by default.**
 
-### 16.7. DTO classes và compiler warnings
+### 16.7. DTO classes and compiler warnings
 
-Compile-time mapper giúp phát hiện type mismatch và một số thiếu mappings, nhưng:
-- Security rules không tự được compiler kiểm chứng;
-- Cấu hình reporting/ignore có thể bỏ warnings;
-- Optional fields/normalization cần tests;
-- API contract thay đổi phải review.
+Compile-time mappers catch type mismatches and some missing mappings, yet:
+- Security rules are not verified by the compiler;
+- Reporting/ignore settings can suppress warnings;
+- Optional fields/normalization require tests;
+- API contract changes require review.
 
-MapStruct là **công cụ giảm boilerplate**, không phải một authorization framework.
+MapStruct is a **boilerplate-reduction tool**, not an authorization framework.
 
-## 17. Dữ liệu nhạy cảm, PII và DTO response
+## 17. Sensitive data, PII, and response DTOs
 
-### 17.1. Password và credential fields
+### 17.1. Password and credential fields
 
-Một User entity có thể chứa passwordHash, resetTokenHash hoặc MFA state. **Không bao giờ** trả password hash vì “đã hash nên an toàn” — hash vẫn là dữ liệu nhạy cảm và có thể tạo cơ hội brute force/offline attacks nếu bị lộ.
+A `User` entity may contain `passwordHash`, `resetTokenHash`, or MFA state. **Never** return password hashes thinking “it's hashed so it's safe”—hashes remain sensitive and enable offline brute-force attacks if leaked.
 
-### 17.2. DTO tạo tài khoản cần riêng
+### 17.2. Dedicated account registration DTOs
 
 ~~~java
 public record RegisterUserRequest(
@@ -1650,54 +1650,54 @@ public record UserProfileResponse(
 ) {}
 ~~~
 
-Trong service, validate password policy, xử lý password bằng password hasher phù hợp, không ghi plaintext vào DB/log. Sau khi đăng ký, chỉ trả profile DTO. Cần xác minh email ownership bằng workflow riêng; @Email chỉ kiểm tra cú pháp tương đối.
+In the service, validate password policies, hash passwords appropriately, and never store plaintext in DB/logs. After registration, return only the profile DTO. Verify email ownership via a separate workflow; `@Email` only checks basic syntax.
 
-### 17.3. Không giữ plaintext secret trong events
+### 17.3. Never keep plaintext secrets in events
 
-Một event như UserCreated không nên chứa password plaintext. Audit logs, tracing, error messages và queue payload phải có data minimization tương tự HTTP response.
+An event such as `UserCreated` must never hold plaintext passwords. Audit logs, tracing, error messages, and queue payloads need the same data minimization as HTTP responses.
 
-### 17.4. Redaction và masking
+### 17.4. Redaction and masking
 
-Nếu một support DTO cần hiển thị một phần số điện thoại hoặc account number, tạo field maskedPhone/maskedAccount với policy rõ. Không đưa full value vào DTO rồi trông đợi frontend che bằng CSS.
+If a support DTO needs to show a partial phone or account number, expose `maskedPhone`/`maskedAccount` with an explicit masking policy. Never return the full value in the DTO expecting the frontend to hide it with CSS.
 
-### 17.5. Trường public hôm nay có thể thành sensitive ngày mai
+### 17.5. Today's public field can become sensitive tomorrow
 
-Một business field có thể thay đổi classification theo vùng pháp lý, tenant hoặc sản phẩm. DTO theo audience giúp review khi thay policy mà không phải sửa mọi nơi có Entity getter.
+A business field's classification can change by jurisdiction, tenant, or product. Audience-specific DTOs make policy updates reviewable without modifying every site touching entity getters.
 
-### 17.6. Encryption không thay authorization
+### 17.6. Encryption does not replace authorization
 
-Database field được encrypt-at-rest không có nghĩa mọi endpoint được quyền trả plaintext sau decryption. DTO mapping phải chọn fields phù hợp và service phải xác minh quyền đọc.
+An encrypted-at-rest database field does not mean every endpoint may return decrypted plaintext. DTO mappings must pick appropriate fields and services must verify read permissions.
 
-### 17.7. Logging request/response body
+### 17.7. Logging request/response bodies
 
-Middleware log toàn bộ HTTP JSON có thể ghi password, address, phone, financial fields dù controller dùng DTO an toàn. Cần:
-- Redaction/field allowlist;
+Middleware logging raw HTTP JSON can record passwords, addresses, phones, and financial fields even when controllers use safe DTOs. Apply:
+- Redaction/field allowlists;
 - Content-type/body limits;
-- Log level và retention;
-- Tránh log secrets trong URLs;
-- Phân quyền truy cập logs;
-- Không serialize Throwable/entity trong error logs thiếu kiểm soát.
+- Log levels and retention;
+- Avoiding secrets in URLs;
+- Log access permissions;
+- Avoiding uncontrolled `Throwable`/entity serialization in error logs.
 
-### 17.8. Data minimization cả ở database query
+### 17.8. Data minimization at the database query too
 
-Nếu API công khai chỉ cần id, name, sellingPrice, một DTO projection giúp tránh lấy internalCost từ DB vào application memory không cần thiết. Điều này bổ sung cho security policy, đồng thời có thể cải thiện performance.
+If a public API needs only `id`, `name`, `sellingPrice`, a DTO projection avoids pulling `internalCost` from the DB into application memory unnecessarily. This complements security policy while also improving performance.
 
-## 18. Concurrency, @Version và DTO
+## 18. Concurrency, `@Version`, and DTOs
 
-DTO giúp quyết định client được gửi thông tin gì; nó cũng giúp định nghĩa **precondition** khi nhiều người sửa cùng một Product.
+DTOs control what clients may submit; they also help define **preconditions** when multiple users edit the same Product.
 
-### 18.1. @Version trên entity
+### 18.1. `@Version` on the entity
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-JPA dùng version field để hỗ trợ optimistic locking cho managed entity updates. Khi transaction sửa entity từ stale version, provider có thể ném OptimisticLockException ở flush/commit.
+JPA uses the version field for optimistic locking on managed entity updates. When a transaction updates an entity from a stale version, the provider throws `OptimisticLockException` at flush/commit.
 
-**Version là metadata quản lý concurrency**, không phải một field mà client được set vào entity tùy ý bằng mass assignment.
+**Version is concurrency metadata**, not a field clients may assign arbitrarily via mass assignment.
 
-### 18.2. Output có thể chứa version công khai cho use case phù hợp
+### 18.2. Outputs may expose version publicly for appropriate use cases
 
 ~~~java
 public record ProductEditResponse(
@@ -1708,11 +1708,11 @@ public record ProductEditResponse(
 ) {}
 ~~~
 
-Chỉ endpoint chỉnh sửa được phép mới cần version nếu UI dùng optimistic conflict detection. API public read-only không nhất thiết có version.
+Only authorized edit endpoints need `version` if the UI uses optimistic conflict detection. Public read-only APIs do not necessarily need `version`.
 
-### 18.3. Input nên biểu diễn expected version
+### 18.3. Inputs should express expected version
 
-Một update request:
+An update request:
 
 ~~~java
 public record UpdateProductPriceRequestWithVersion(
@@ -1721,35 +1721,35 @@ public record UpdateProductPriceRequestWithVersion(
 ) {}
 ~~~
 
-Service có thể kiểm tra expectedVersion bằng JPA managed entity hiện tại, rồi gọi domain method. **Không copy expectedVersion vào entity.version**.
+The service checks `expectedVersion` against the current managed JPA entity, then calls the domain method. **Never copy `expectedVersion` into `entity.version`.**
 
-### 18.4. HTTP If-Match
+### 18.4. HTTP `If-Match`
 
-Một API có thể dùng ETag/If-Match thay vì đưa version trong JSON body:
-- GET trả ETag đại diện version;
-- PUT/PATCH yêu cầu If-Match;
-- Nếu không khớp, server trả 412 Precondition Failed theo HTTP semantics;
-- Nếu conflict xuất hiện ở JPA flush, transaction rollback và response phù hợp.
+An API can use `ETag`/`If-Match` instead of putting version in the JSON body:
+- GET returns an ETag representing version;
+- PUT/PATCH requires `If-Match`;
+- On mismatch, the server returns `412 Precondition Failed` per HTTP semantics;
+- If conflict occurs at JPA flush, the transaction rolls back with an appropriate response.
 
-ETag có thể là opaque token thay vì lộ raw database version. Policy phải thống nhất giữa cache/HTTP/JPA concurrency.
+An ETag can be an opaque token instead of exposing raw DB version numbers. Policy must align across caching, HTTP, and JPA concurrency.
 
-### 18.5. Không retry stale detached DTO bằng merge vô điều kiện
+### 18.5. Never retry stale detached DTOs by unconditional merge
 
-Nếu client sửa name ở version 5, trong lúc đó admin đã đổi price ở version 6, tự tạo entity detached từ DTO rồi merge có thể ghi đè price cũ thành giá không mong muốn. Với input DTO hẹp, service nạp current entity và chỉ áp field được phép, đồng thời kiểm tra version/intent.
+If a client edits `name` at version 5 while an admin changed `price` at version 6, building a detached entity from the DTO and merging can revert `price` to the stale value. With narrow input DTOs, the service loads the current entity and applies only the permitted field while verifying version/intent.
 
-### 18.6. DTO không loại bỏ race UNIQUE
+### 18.6. DTOs do not eliminate `UNIQUE` races
 
-Hai CreateProductRequest đều hợp lệ và đều muốn SKU KB-001. Cả hai có thể qua validation và pre-check, nhưng database UNIQUE vẫn quyết định một transaction thất bại. Cần map constraint violation thành business conflict phù hợp; không thử giải quyết concurrency bằng DTO validation.
+Two `CreateProductRequest`s can both be valid and want SKU `KB-001`. Both may pass validation and pre-checks, yet the database `UNIQUE` constraint causes one transaction to fail. Map constraint violations to an appropriate business conflict; never try solving concurrency with DTO validation.
 
-### 18.7. Khi domain invariant phụ thuộc nhiều fields
+### 18.7. When domain invariants span multiple fields
 
-Ví dụ Product ACTIVE phải có sellingPrice > 0. Một price update DTO chỉ có sellingPrice, nhưng service cần kiểm tra **current status** để tránh cập nhật ACTIVE về 0. Validation field riêng không đủ; domain method phải bảo vệ invariant.
+For instance, an `ACTIVE` Product must have `sellingPrice > 0`. A price-update DTO carries only `sellingPrice`, so the service must check **current status** to avoid updating an `ACTIVE` product to 0. Single-field validation is insufficient; domain methods must enforce invariants.
 
-## 19. Response lỗi: không lộ thông tin persistence
+## 19. Error responses: never expose persistence details
 
-### 19.1. Không trả JPA exception raw
+### 19.1. Do not return raw JPA exceptions
 
-Nguy hiểm nếu API trả:
+Dangerous if the API returns:
 
 ~~~json
 {
@@ -1760,9 +1760,9 @@ Nguy hiểm nếu API trả:
 }
 ~~~
 
-Response có thể lộ tên bảng/cột, tenant identity, SQL và giá trị đã tồn tại. Client thường không cần những chi tiết đó.
+Responses can leak table/column names, tenant identities, SQL, and existing values. Clients rarely need those details.
 
-### 19.2. Error DTO ổn định
+### 19.2. Stable Error DTO
 
 ~~~java
 public record ApiError(
@@ -1779,67 +1779,67 @@ public record FieldErrorDto(
 ) {}
 ~~~
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
   "code": "PRODUCT_SKU_CONFLICT",
-  "message": "Mã sản phẩm không thể sử dụng.",
+  "message": "Product SKU cannot be used.",
   "requestId": "req-7f4c",
   "fields": [
     {
       "field": "sku",
       "code": "CONFLICT",
-      "message": "Mã sản phẩm đã được sử dụng."
+      "message": "Product SKU is already in use."
     }
   ]
 }
 ~~~
 
-Chỉ dùng thông điệp cụ thể nếu security policy cho phép tiết lộ sự tồn tại của SKU trong scope caller. Trong một số use case, response chung sẽ thích hợp hơn để tránh enumeration.
+Use specific messages only when security policy permits disclosing SKU existence within the caller's scope. In some use cases, generic responses are better to avoid enumeration.
 
-### 19.3. DTO validation error
+### 19.3. DTO validation errors
 
-Khi @NotBlank name fail, handler có thể trả:
-- code=VALIDATION_FAILED;
-- field=name;
-- message an toàn;
-- requestId.
+When `@NotBlank` on `name` fails, the handler can return:
+- `code=VALIDATION_FAILED`;
+- `field=name`;
+- safe `message`;
+- `requestId`.
 
-Không return nguyên BindingResult/ConstraintViolation objects vì chúng có thể chứa rejected values hoặc nội bộ serializer state.
+Never return raw `BindingResult`/`ConstraintViolation` objects, as they can expose rejected values or internal serializer state.
 
-### 19.4. SQL constraint error không luôn do user
+### 19.4. SQL constraint errors are not always caused by users
 
-DB CHECK/NOT NULL violation có thể là bug server hoặc schema drift. Không map mọi DataIntegrityViolationException thành HTTP 400. Phân loại theo constraint/operation/context; lỗi không rõ phải log nội bộ và trả response an toàn.
+DB `CHECK`/`NOT NULL` violations can indicate server bugs or schema drift. Never map every `DataIntegrityViolationException` to HTTP 400. Classify by constraint/operation/context; unexpected errors must be logged internally and return a safe response.
 
-### 19.5. Authorization failure và not-found
+### 19.5. Authorization failures and not-found
 
-Nếu Product thuộc tenant khác, không trả:
-- tenantId của chủ sở hữu;
-- Tên Product;
+If a Product belongs to another tenant, never return:
+- Owner's `tenantId`;
+- Product name;
 - Cost;
-- “Bạn không được xem sản phẩm có SKU X ở tenant Y”.
+- “You may not view product with SKU X in tenant Y”.
 
-Chọn 403/404 theo policy, bảo đảm response không biến thành kênh dò sự tồn tại tài nguyên.
+Pick 403/404 per policy, ensuring responses never become a resource-existence oracle.
 
-### 19.6. Không leak persistence errors qua log-level response
+### 19.6. Never leak persistence errors via log-style responses
 
-Một global exception handler không nên làm:
+A global exception handler must never do:
 
 ~~~java
 return ResponseEntity.status(500)
     .body(exception.toString());
 ~~~
 
-Thay bằng ApiError generic cùng correlation ID. Stack traces và SQLState chỉ nằm trong logs được phân quyền và đã kiểm soát dữ liệu nhạy cảm.
+Return a generic `ApiError` with a correlation ID. Stack traces and SQLStates belong only in access-controlled, sensitive-data-scrubbed internal logs.
 
-### 19.7. DTO error cũng có API version
+### 19.7. Error DTOs are also part of API versioning
 
-Error codes ổn định hơn raw messages có thể dịch ngôn ngữ. Client nên dựa vào code/field được công bố, không parse English exception messages từ Hibernate/DB.
+Error codes are more stable than raw messages that may be localized. Clients should rely on published codes/fields, not parse English exception messages from Hibernate/DB.
 
-## 20. Đầu vào DTO trong các use case có quan hệ quyền phức tạp
+## 20. Input DTOs in use cases with complex permission relationships
 
-### 20.1. Thêm Product vào Category
+### 20.1. Assigning a Product to a Category
 
 ~~~java
 public record AssignProductCategoryRequest(
@@ -1847,18 +1847,18 @@ public record AssignProductCategoryRequest(
 ) {}
 ~~~
 
-Service cần xác minh:
-- Caller có PRODUCT_CATEGORY_EDIT cho Product;
-- Product thuộc authorized tenant;
-- Category thuộc tenant/scope cho phép;
-- Category active;
-- Quan hệ hợp lệ;
-- Không tạo cross-tenant FK;
-- Audit nếu cần.
+The service must verify:
+- Caller has `PRODUCT_CATEGORY_EDIT` on the Product;
+- Product belongs to the authorized tenant;
+- Category belongs to the permitted tenant/scope;
+- Category is active;
+- Relationship is valid;
+- No cross-tenant FK is created;
+- Audit if required.
 
-### 20.2. Chuyển quyền sở hữu là command đặc biệt
+### 20.2. Ownership transfer is a special command
 
-Một input:
+An input:
 
 ~~~json
 {
@@ -1866,48 +1866,48 @@ Một input:
 }
 ~~~
 
-không nên được nhận trong generic UpdateProductRequest. Nếu business cho phép transfer ownership, nên có use case riêng với:
+must not be accepted in a generic `UpdateProductRequest`. If the business supports ownership transfers, build a dedicated use case with:
 - High-privilege authorization;
 - Source/target tenant checks;
-- Audit;
-- Reference/cascade policy;
+- Auditing;
+- Reference/cascade policies;
 - Transaction consistency;
 - Explicit transfer command.
 
-### 20.3. Hành động xóa/khôi phục
+### 20.3. Delete/restore actions
 
-Field deleted không được phép sửa tùy ý từ public JSON. Xóa và restore thường cần:
-- Endpoint action;
-- Permission riêng;
-- Soft delete policy;
+`deleted` must not be modified arbitrarily via public JSON. Deleting and restoring usually require:
+- Dedicated action endpoints;
+- Dedicated permissions;
+- Soft-delete policy;
 - Retention/legal hold checks;
-- Audit;
+- Auditing;
 - Versioning/concurrency;
-- Không cho người dùng thông thường tự set deleted=false.
+- Never letting regular users set `deleted=false`.
 
-### 20.4. Approve/reject workflow
+### 20.4. Approve/reject workflows
 
-Nếu Product cần moderation, field approvedBy hoặc status không thuộc DTO create/update chung. Chỉ moderation service được gán approver từ authenticated principal và ghi thời gian server.
+If a Product requires moderation, `approvedBy` or `status` do not belong in generic create/update DTOs. Only the moderation service assigns the approver from the authenticated principal and records server timestamps.
 
-### 20.5. Reference IDs phải chống race
+### 20.5. Reference IDs must guard against races
 
-Khi client gửi categoryId hợp lệ, Category có thể bị xóa hoặc disable trước transaction commit. Authorization/service pre-check cần kết hợp database FK, transaction isolation hoặc state checks tùy nghiệp vụ. DTO không bảo đảm reference còn hợp lệ tại thời điểm commit.
+When a client sends a valid `categoryId`, the Category might be deleted or disabled before transaction commit. Authorization/service pre-checks must pair with DB FKs, transaction isolation, or state checks per business rules. DTOs do not guarantee a reference stays valid through commit.
 
-## 21. DTO trong event và message boundaries
+## 21. DTOs across event and message boundaries
 
-HTTP không phải ranh giới duy nhất. Nếu publish JPA entity trực tiếp lên Kafka/RabbitMQ hoặc serialize trong outbox, có thể lộ fields nhạy cảm và ràng buộc consumers vào persistence model.
+HTTP is not the only boundary. Publishing a JPA entity directly to Kafka/RabbitMQ or serializing it in an outbox can leak sensitive fields and couple consumers to the persistence model.
 
-### 21.1. Không publish entity trực tiếp
+### 21.1. Never publish entities directly
 
-Nguy hiểm:
+Dangerous:
 
 ~~~java
 eventPublisher.publish(product);
 ~~~
 
-nếu event serializer tự duyệt toàn entity. Khi entity thêm internalCost hoặc newSecretField, message payload có thể tự mở rộng. Lazy relations cũng có thể phát query hoặc fail.
+if the event serializer walks the whole entity. When the entity adds `internalCost` or `newSecretField`, message payloads expand automatically. Lazy relations can also trigger queries or fail.
 
-### 21.2. Event DTO rõ contract
+### 21.2. Explicit event DTO contracts
 
 ~~~java
 public record ProductCreatedEventV1(
@@ -1919,29 +1919,29 @@ public record ProductCreatedEventV1(
 ) {}
 ~~~
 
-Chỉ đưa fields consumer được phép dùng; trong một số hệ, SKU cũng có thể nhạy cảm và phải xem theo trust boundary.
+Include only fields consumers are authorized to use; in some systems, even SKU may be sensitive depending on the trust boundary.
 
-### 21.3. Internal event không tự an toàn
+### 21.3. Internal events are not automatically safe
 
-Một internal consumer có thể chạy ở môi trường khác, có retention lâu hơn, được truy cập bởi nhiều services. **Internal** không đồng nghĩa private. Cần event schema review, permission, encryption/trust policy và data minimization.
+An internal consumer may run in another environment, retain logs longer, or be readable by many services. **Internal** does not mean private. Require event schema reviews, permissions, encryption/trust policies, and data minimization.
 
-### 21.4. Outbox và transaction boundary
+### 21.4. Outbox and transaction boundaries
 
-Nếu tạo Product rồi publish event trước database commit, event có thể xuất hiện dù transaction rollback. Một **transactional outbox** ghi event DTO/record vào cùng DB transaction; publisher đọc outbox sau commit và gửi đi. Cần idempotent consumers vì delivery có thể lặp.
+If you create a Product and publish an event before database commit, the event can escape even if the transaction rolls back. A **transactional outbox** writes the event DTO/record in the same DB transaction; a publisher reads the outbox after commit and dispatches. Consumers must be idempotent since delivery can duplicate.
 
-### 21.5. Không để event consumer merge raw entity
+### 21.5. Never let event consumers merge raw entities
 
-Một consumer nhận ProductUpdatedEvent rồi hydrate thành Product JPA entity detached và merge có thể overwrite fields không nằm trong event. Nên xử lý **command/event fields allowlisted** và domain transitions với version/idempotency.
+A consumer receiving `ProductUpdatedEvent` and hydrating a detached `Product` JPA entity to merge can overwrite fields absent from the event. Apply **allowlisted command/event fields** and domain transitions with versioning/idempotency.
 
 ### 21.6. Event versioning
 
-ProductCreatedEventV1 có thể giữ nguyên trong khi database Product schema thay đổi. Nếu consumer cần field mới, dùng backward-compatible evolution hoặc event V2 theo policy. Tách event DTO khỏi entity giúp giảm coupling.
+`ProductCreatedEventV1` can stay stable while the `Product` database schema changes. When consumers need new fields, use backward-compatible evolution or a V2 event per policy. Decoupling event DTOs from entities reduces coupling.
 
-## 22. DTO và ranh giới bảo mật giữa microservices
+## 22. DTOs and security boundaries between microservices
 
-### 22.1. Service-to-service request cũng không nên nhận entity
+### 22.1. Service-to-service requests should also avoid entities
 
-Một service khác gửi:
+Another service sending:
 
 ~~~json
 {
@@ -1950,38 +1950,38 @@ Một service khác gửi:
 }
 ~~~
 
-không có nghĩa nó được phép thay giá vốn. Service nhận phải xác thực caller identity/scope và chỉ chấp nhận commands được cho phép. DTO phù hợp với trust boundary của nội bộ.
+does not automatically earn permission to alter internal costs. The receiving service must authenticate caller identity/scope and accept only permitted commands. Use DTOs tailored to the internal trust boundary.
 
-### 22.2. Không tái sử dụng JPA entity như shared library schema
+### 22.2. Do not reuse a JPA entity as a shared library schema
 
-Nếu nhiều microservices dùng chung Product entity class:
-- Thay đổi @Column/mapping kéo theo releases;
-- Lazy proxies hoặc ORM dependencies bị lộ;
-- JSON representation phụ thuộc internal persistence fields;
-- Consumer có thể hiểu nhầm version/status;
-- Security review trở nên khó.
+If multiple microservices share a `Product` entity class:
+- `@Column`/mapping changes force coordinated releases;
+- Lazy proxies or ORM dependencies leak across services;
+- JSON representations depend on internal persistence fields;
+- Consumers misinterpret `version`/`status`;
+- Security reviews become difficult.
 
-Shared API schema/DTO contract hoặc event schema thường phù hợp hơn là chia sẻ ORM entity giữa bounded contexts.
+Shared API schemas/DTO contracts or event schemas fit bounded contexts far better than sharing ORM entities.
 
-### 22.3. Không để tenant metadata do upstream tự khai tùy ý
+### 22.3. Do not let upstreams declare arbitrary tenant metadata
 
-Nếu upstream gửi tenantId, downstream phải xác định nó có được tin trong context hay không; thường cần delegated identity/scopes, mTLS/service auth hoặc signed claims. Việc có trường tenantId trong internal DTO không tự cấp quyền tenant.
+If an upstream sends `tenantId`, the downstream must determine whether it is trusted in that context; typically this requires delegated identity/scopes, mTLS/service auth, or signed claims. Having `tenantId` in an internal DTO does not grant tenant authority automatically.
 
-### 22.4. Contract tests cần đi cùng authorization tests
+### 22.4. Contract tests must accompany authorization tests
 
-Một JSON schema test có thể xác nhận fields/types, nhưng không chứng minh caller A không thể nhận cost field của tenant B. Cần negative authorization test trên service boundary.
+A JSON schema test verifies fields/types, yet does not prove caller A cannot receive tenant B's cost field. Write negative authorization tests at the service boundary.
 
-### 22.5. DTO không thay transport security
+### 22.5. DTOs do not replace transport security
 
-HTTPS/mTLS, authentication, network policies, encryption at rest và audit vẫn cần khi threat model yêu cầu. DTO giới hạn payload, không thay toàn bộ hệ thống bảo mật.
+HTTPS/mTLS, authentication, network policies, encryption at rest, and auditing remain required per threat model. DTOs constrain payloads; they do not replace the rest of the security stack.
 
-## 23. Kiểm thử đơn vị: DTO, validation và mapper
+## 23. Unit tests: DTOs, validation, and mappers
 
-DTO security có thể và cần được kiểm chứng. Không nên chỉ nhìn thấy record/class DTO rồi kết luận chắc chắn không lộ dữ liệu.
+DTO security can and must be verified. Never assume a record/class DTO leaks nothing merely by looking at it.
 
-### 23.1. Validate CreateProductRequest
+### 23.1. Validating `CreateProductRequest`
 
-Ví dụ JUnit 5 với Jakarta Validator:
+JUnit 5 example with Jakarta Validator:
 
 ~~~java
 import jakarta.validation.*;
@@ -2022,9 +2022,9 @@ class CreateProductRequestValidationTest {
 }
 ~~~
 
-Test cần Jakarta Bean Validation provider đúng dependency. Đây là DTO unit test, không chứng minh SQL CHECK hoặc tenant authorization.
+The test requires a Jakarta Bean Validation provider dependency. This is a DTO unit test—it does not verify SQL `CHECK` or tenant authorization.
 
-### 23.2. Null khác zero
+### 23.2. Null vs. zero
 
 ~~~java
 @Test
@@ -2042,16 +2042,16 @@ void nullAndZeroHaveDifferentOutcomes() {
 }
 ~~~
 
-Đoạn này giả định validator là fixture đã khởi tạo. @PositiveOrZero cho phép zero; domain ACTIVE có thể yêu cầu giá > 0.
+This snippet assumes `validator` is an initialized fixture. `@PositiveOrZero` permits zero; an `ACTIVE` domain rule may require price > 0.
 
-### 23.3. Test manual mapper
+### 23.3. Testing manual mappers
 
 ~~~java
 @Test
 void publicMapperExposesOnlyWhitelistedFields() {
     Product product = new Product(
         "tenant-a",
-        "Bàn phím",
+        "Keyboard",
         "KB-001",
         new BigDecimal("1000.00"),
         new BigDecimal("650.00"),
@@ -2069,9 +2069,9 @@ void publicMapperExposesOnlyWhitelistedFields() {
 }
 ~~~
 
-Test bảo đảm mapper trả đúng giá bán. Để xác nhận **không lộ field** qua JSON, cần test serializer thực tế.
+The test checks the mapper returns the right selling price. To confirm **internal fields do not leak** through JSON, test the real serializer.
 
-### 23.4. Test JSON output shape
+### 23.4. Testing JSON output shape
 
 ~~~java
 @Test
@@ -2079,7 +2079,7 @@ void publicJsonHidesInternalFields() throws Exception {
     ProductPublicResponse dto =
         new ProductPublicResponse(
             42L,
-            "Bàn phím",
+            "Keyboard",
             "KB-001",
             new BigDecimal("1000.00")
         );
@@ -2093,26 +2093,26 @@ void publicJsonHidesInternalFields() throws Exception {
 }
 ~~~
 
-Dùng **ObjectMapper được cấu hình như production**, vì naming strategy, mixins hoặc serialization modules có thể khiến output khác.
+Use an **`ObjectMapper` configured like production**, as naming strategies, mixins, or serialization modules can alter output.
 
-### 23.5. Test mapping không trigger lazy graph
+### 23.5. Testing that mapping does not trigger lazy graphs
 
-Public mapper chỉ cần ID/name/sku/sellingPrice, không cần Category/images. Có thể test bằng Hibernate SQL statistics/JDBC proxy để đo queries và bảo đảm mapper không truy cập graph ngoài ý muốn. Không suy việc gọi getter không gây SQL nếu mapping/fetch behavior chưa được xác nhận.
+The public mapper needs only ID/name/sku/sellingPrice, not `Category`/`images`. Use Hibernate SQL statistics/JDBC proxies in tests to count queries and verify the mapper avoids unintended graph traversal. Never assume calling a getter issues no SQL unless mapping/fetch behavior is verified.
 
-### 23.6. Test expectedVersion là precondition
+### 23.6. Testing `expectedVersion` as a precondition
 
-Nếu client gửi expectedVersion=4 trong khi DB version=5, service trả conflict. Không bao giờ gán entity.version=4 từ DTO để “qua validation”; @Version thuộc cơ chế concurrency JPA.
+If the client sends `expectedVersion=4` while DB version is 5, the service returns a conflict. Never assign `entity.version=4` from the DTO to “pass validation”; `@Version` belongs to JPA concurrency mechanics.
 
-## 24. HTTP tests: overposting, IDOR và response leakage
+## 24. HTTP tests: overposting, IDOR, and response leakage
 
-### 24.1. Request có fields ngoài DTO
+### 24.1. Request carrying fields outside the DTO
 
 ~~~java
 @Test
 void extraInternalFieldsAreNotWritable() throws Exception {
     String body = """
         {
-          "name": "Bàn phím",
+          "name": "Keyboard",
           "sku": "KB-001",
           "sellingPrice": 1000,
           "internalCost": 0,
@@ -2132,18 +2132,18 @@ void extraInternalFieldsAreNotWritable() throws Exception {
 }
 ~~~
 
-Expected 4xx chỉ phù hợp nếu API chọn **reject unknown fields**. Với policy ignore, test nên kỳ vọng response thành công và kiểm tra DB không ghi internal fields. **Mục tiêu bảo mật là không để field ngoài allowlist bị ghi**, không phải một HTTP status cố định.
+Expecting 4xx only fits if the API chooses **reject unknown fields**. With an ignore policy, the test expects success and checks the DB did not record internal fields. **The security goal is preventing out-of-allowlist fields from being written**, not a specific HTTP status code.
 
-### 24.2. Test tenant không lấy từ JSON
+### 24.2. Test that tenant is not taken from JSON
 
-Authenticated user thuộc tenant-a, JSON cố gửi tenantId=tenant-b. Sau request:
-- Nếu reject unknown → request fail;
-- Nếu ignore unknown → stored Product phải thuộc tenant-a;
-- Không bao giờ được lưu tenant-b do client khai.
+Authenticated user belongs to `tenant-a`; JSON sends `tenantId=tenant-b`. After the request:
+- If rejecting unknown → request fails;
+- If ignoring unknown → stored Product must belong to `tenant-a`;
+- Never store client-declared `tenant-b`.
 
-Kiểm tra bằng trusted query/EntityManager sau commit, không chỉ xem response.
+Verify via a trusted query/EntityManager after commit, not merely the response.
 
-### 24.3. Public GET không leak
+### 24.3. Public GET does not leak
 
 ~~~java
 mockMvc.perform(get("/products/42"))
@@ -2154,575 +2154,575 @@ mockMvc.perform(get("/products/42"))
     .andExpect(jsonPath("$.deleted").doesNotExist());
 ~~~
 
-Fixture phải có Product#42 thuộc caller và quyền đọc. Ngoài positive test còn cần negative tests.
+The fixture must have Product#42 owned by the caller with read permission. Besides positive tests, negative tests are required.
 
-### 24.4. Test permission đọc giá vốn
+### 24.4. Testing cost-read permissions
 
-- User có PRODUCT_READ nhưng thiếu PRODUCT_COST_READ → cost endpoint không được trả internalCost;
-- User có PRODUCT_COST_READ đúng tenant → có thể nhận cost response;
-- Public endpoint không trả cost ngay cả cho admin nếu public contract chỉ gồm fields tối thiểu.
+- User with `PRODUCT_READ` lacking `PRODUCT_COST_READ` → cost endpoint must not return `internalCost`;
+- User with `PRODUCT_COST_READ` in the right tenant → receives cost response;
+- Public endpoint never returns cost even to admins if the public contract includes only minimal fields.
 
-### 24.5. Test object-level authorization
+### 24.5. Testing object-level authorization
 
-Tạo Product#42 tenant-a và Product#43 tenant-b. User A:
-- GET 42 thành công;
-- GET 43 bị từ chối/che giấu;
-- PATCH 43 không sửa DB;
-- Không có error detail tiết lộ tenant-b hoặc giá vốn.
+Seed Product#42 in `tenant-a` and Product#43 in `tenant-b`. User A:
+- `GET 42` succeeds;
+- `GET 43` is denied/hidden;
+- `PATCH 43` makes no DB change;
+- Error details never disclose `tenant-b` or cost.
 
-### 24.6. Test nested reference thuộc tenant khác
+### 24.6. Testing cross-tenant nested references
 
-Gửi categoryId thuộc tenant-b trong CreateProductRequest của tenant-a. Service phải reject hoặc che giấu theo policy. Một foreign key đơn giản chỉ chứng minh reference tồn tại, không tự kiểm tra cross-tenant rule.
+Send a `categoryId` belonging to `tenant-b` inside `tenant-a`'s `CreateProductRequest`. The service must reject or hide per policy. A simple foreign key only proves the reference exists, not cross-tenant rules.
 
-### 24.7. Test PATCH allowlist
+### 24.7. Testing PATCH allowlists
 
-JSON Patch thay /sellingPrice được phép cho authorized caller; patch /tenantId, /internalCost hoặc /deleted không được ghi. Test phải kiểm tra database state sau request.
+JSON Patch modifying `/sellingPrice` succeeds for authorized callers; patching `/tenantId`, `/internalCost`, or `/deleted` must not write. Inspect DB state after the request.
 
-### 24.8. Test absent/null/value
+### 24.8. Testing absent/null/value
 
-Với optional description:
-- Không gửi description → giữ nguyên;
-- description=null → xóa nếu contract cho phép;
-- description có string → thay mới.
+For optional `description`:
+- Omit `description` → preserved;
+- `description=null` → cleared if contract allows;
+- `description` with string → replaced.
 
-Nếu một DTO nullable đơn giản không biểu diễn được absent vs null, test sẽ giúp phát hiện vấn đề contract.
+If a simple nullable DTO cannot preserve absent vs. null, tests expose the contract defect.
 
-### 24.9. Test payload size/depth limits
+### 24.9. Testing payload size/depth limits
 
-Gửi nested collection rất lớn hoặc JSON cực sâu; API phải từ chối có kiểm soát chứ không cascade/persist khối dữ liệu vượt chính sách.
+Send huge nested collections or deeply nested JSON; the API must reject cleanly instead of cascading/persisting policy-violating data volumes.
 
-### 24.10. Error response không lộ SQL
+### 24.10. Error responses must not leak SQL
 
-Gây validation/UNIQUE error. Assert public response không chứa raw SQL, stack trace, Hibernate exception class, internal tenant ID, rejected password hoặc token.
+Trigger validation/`UNIQUE` errors. Assert public responses contain no raw SQL, stack traces, Hibernate exception class names, internal tenant IDs, rejected passwords, or tokens.
 
-## 25. Integration tests JPA và database
+## 25. JPA and database integration tests
 
-### 25.1. Database thực và migrations thật
+### 25.1. Real database and real migrations
 
-Nên kiểm thử trên PostgreSQL/Testcontainers hoặc DB gần production với migrations:
-- NOT NULL;
-- CHECK selling_price >= 0;
-- UNIQUE(tenant_id,sku);
+Test against PostgreSQL/Testcontainers or a production-like DB with migrations:
+- `NOT NULL`;
+- `CHECK selling_price >= 0`;
+- `UNIQUE(tenant_id, sku)`;
 - Foreign keys;
 - Optimistic locking.
 
-Không chỉ dựa vào H2 auto-generated schema.
+Do not rely solely on H2 auto-generated schemas.
 
-### 25.2. Test DTO validation không thay CHECK
+### 25.2. Test that DTO validation does not replace CHECK
 
-Dùng JDBC INSERT price âm vào database test. SQL CHECK phải từ chối ngay cả khi không có Java DTO validation.
+Run a JDBC `INSERT` with negative price into the test database. SQL `CHECK` must reject it even without Java DTO validation.
 
 ### 25.3. Concurrent duplicate SKU
 
-Hai CreateProductRequest trong cùng tenant có thể đều qua validation và pre-check. UNIQUE database phải ngăn duplicate; service/handler map conflict thành response ổn định, không lộ constraint name/raw SQL.
+Two `CreateProductRequest`s in the same tenant may both pass validation and pre-checks. Database `UNIQUE` must stop duplicates; service/handler maps the conflict to a stable response without exposing constraint names/raw SQL.
 
-### 25.4. Test update giữ internal fields
+### 25.4. Test updates preserve internal fields
 
-Tạo Product internalCost=650, status=DRAFT, tenantId=tenant-a. Gọi price update sellingPrice=1200 rồi kiểm tra DB:
-- Price mới đúng;
-- InternalCost vẫn 650;
-- TenantId vẫn tenant-a;
-- Status vẫn DRAFT;
-- JPA version được quản lý theo expected behavior.
+Create Product with `internalCost=650`, `status=DRAFT`, `tenantId=tenant-a`. Call price update `sellingPrice=1200`, then inspect the DB:
+- New price is correct;
+- `internalCost` remains 650;
+- `tenantId` remains `tenant-a`;
+- `status` remains `DRAFT`;
+- JPA version behaves as expected.
 
-Đây là regression test cho blanket copy và detached merge nguy hiểm.
+This is a regression test against blanket copying and dangerous detached merges.
 
 ### 25.5. Optimistic conflict
 
-Dùng hai EntityManagers/transactions độc lập, B commit @Version trước khi A flush. Assert A nhận conflict và dữ liệu B không bị ghi đè.
+Use two independent EntityManagers/transactions; B commits `@Version` before A flushes. Assert A gets a conflict and B's data is not overwritten.
 
-### 25.6. Projection phải scope theo tenant
+### 25.6. Projections must be tenant-scoped
 
-Database chứa Product tenant-a và tenant-b. Query ProductListItemResponse cho tenant-a chỉ trả rows được phép, deleted=false và status policy. Count query phải dùng cùng tenant/visibility predicates.
+Database holds Products for `tenant-a` and `tenant-b`. Querying `ProductListItemResponse` for `tenant-a` returns only authorized rows matching `deleted=false` and status policy. Count query must share identical tenant/visibility predicates.
 
-### 25.7. N+1 và lazy fetch
+### 25.7. N+1 and lazy fetching
 
-Bật provider SQL statistics trong test để biết DTO mapping có phát thêm SELECT do Category/images hay không. Không assert một raw SQL string tuyệt đối qua mọi dialect.
+Enable provider SQL statistics in tests to see whether DTO mapping fires extra SELECTs for `Category`/`images`. Do not assert exact raw SQL strings across dialects.
 
-### 25.8. Cache response có security scope
+### 25.8. Response caches need security scope
 
-Nếu cache ProductManagementResponse, cache key/authorization phải phân biệt tenant, audience và permission. Không trả cached admin response cho public caller chỉ vì cùng Product ID.
+If caching `ProductManagementResponse`, cache keys/authorization must distinguish tenant, audience, and permissions. Never serve a cached admin response to a public caller just because Product ID matches.
 
-### 25.9. Transaction boundary
+### 25.9. Transaction boundaries
 
-Nếu service trả DTO trước khi @Transactional proxy commit, lỗi UNIQUE ở commit phải được handler bắt tại outer boundary. Test bằng request thật, không chỉ assert service method body return.
+If a service builds a DTO before the `@Transactional` proxy commits, a `UNIQUE` error at commit must be caught by the outer-boundary handler. Test via real requests, not just asserting the service method body returns.
 
-### 25.10. Outbox và event DTO
+### 25.10. Outbox and event DTOs
 
-Khi create rollback, không có ProductCreated event committed trong outbox. Message consumers dùng event DTO, không serialize toàn entity.
+When create rolls back, zero `ProductCreated` events are committed in the outbox. Message consumers use event DTOs rather than serializing whole entities.
 
-### 25.11. Schema mới không tự lộ field
+### 25.11. New schema fields do not leak automatically
 
-Thêm internalRiskScore vào Product entity. Public JSON snapshot/regression test vẫn không có field này nếu DTO không thay đổi. Đây là kiểm chứng trực tiếp lợi ích tách entity và API.
+Add `internalRiskScore` to the `Product` entity. Public JSON snapshot/regression tests must still lack that field if the DTO did not change. This directly proves the benefit of decoupling entities from APIs.
 
-## 26. Quy tắc kiến trúc để không để entity đi qua boundary
+## 26. Architectural rules to keep entities inside boundaries
 
-Một nhóm guardrails có thể được thực thi bằng code review, static analysis hoặc architecture tests.
+Guardrails can be enforced via code reviews, static analysis, or architecture tests.
 
-### 26.1. Controller không dùng JPA Entity làm public request/response
+### 26.1. Controllers never use JPA entities as public request/response types
 
-Trong API package:
-- Không có @RequestBody trên entity JPA;
-- Không trả entity JPA trực tiếp;
-- Không expose lazy proxy từ controller;
-- Không trả repository.findAll() như JSON mà không scope/DTO.
+In the API package:
+- No `@RequestBody` on JPA entities;
+- Never return JPA entities directly;
+- Never expose lazy proxies from controllers;
+- Never return `repository.findAll()` directly as JSON without scope/DTOs.
 
-Một số hệ có serializer/binding policy riêng, nhưng DTO explicit thường dễ review hơn.
+Some systems have custom serializer/binding policies, yet explicit DTOs are usually easier to review.
 
-### 26.2. Java getter không phải quyền đọc HTTP
+### 26.2. Java getters are not HTTP read permissions
 
-Entity.getInternalCost() có thể dùng trong domain/internal report; việc getter public không có nghĩa caller API được xem giá vốn. Authorization và response DTO quyết định dữ liệu được trả.
+`Entity.getInternalCost()` may be used by domain/internal reports; a public getter does not mean API callers may view costs. Authorization and response DTOs govern what is returned.
 
-### 26.3. Tổ chức code theo ownership
+### 26.3. Organize code by ownership
 
-Một cách phân tách:
-- API sở hữu request/response DTOs;
-- Application sở hữu commands/services;
-- Domain giữ invariants;
-- Persistence adapter sở hữu JPA mapping/repository;
-- Mapper nằm ở boundary rõ.
+One separation model:
+- API owns request/response DTOs;
+- Application owns commands/services;
+- Domain holds invariants;
+- Persistence adapter owns JPA mappings/repositories;
+- Mappers sit at clear boundaries.
 
-Không phải mọi dự án phải có cùng package names; điều quan trọng là **trách nhiệm không bị trộn**.
+Not every project needs identical package names; what matters is **responsibilities stay unmixed**.
 
-### 26.4. DTO cho từng audience
+### 26.4. Audience-specific DTOs
 
-Không dùng một FullProductDto với boolean includeSensitiveFields tràn khắp controllers nếu security policy dễ nhầm. Chọn ProductPublicResponse, ProductManagementResponse và ProductCostResponse với permissions rõ.
+Avoid a `FullProductDto` with an `includeSensitiveFields` boolean passing through controllers where security policies easily blur. Prefer `ProductPublicResponse`, `ProductManagementResponse`, and `ProductCostResponse` with clear permissions.
 
-### 26.5. Không tự thêm Serializable cho mọi DTO
+### 26.5. Do not blindly add `Serializable` to every DTO
 
-DTO dùng cho HTTP JSON không mặc nhiên cần Java Serializable. Nếu dùng Java serialization, phải xét deserialization risks, class compatibility và schema evolution; tên “DTO” không tự là lý do dùng Serializable.
+HTTP JSON DTOs do not automatically need Java `Serializable`. If Java serialization is used, evaluate deserialization risks, class compatibility, and schema evolution; the name “DTO” alone is no reason to implement `Serializable`.
 
 ### 26.6. API contract testing
 
-OpenAPI/JSON Schema có thể sinh từ DTO để:
-- Xác nhận fields/types;
-- Phát hiện breaking changes;
-- Review fields mới;
-- Bảo đảm internalCost không tự xuất trong public contract;
-- Giữ API version độc lập database schema.
+OpenAPI/JSON Schema generated from DTOs can:
+- Verify fields/types;
+- Catch breaking changes;
+- Review newly added fields;
+- Ensure `internalCost` never slips into public contracts;
+- Keep API versions decoupled from database schemas.
 
-Schema contract test không thay authorization test; một payload đúng schema vẫn có thể lộ dữ liệu sai tenant.
+Schema contract tests do not replace authorization tests; a schema-valid payload can still leak another tenant's data.
 
-### 26.7. Bộ security regression
+### 26.7. Security regression suite
 
-Nên kiểm tra overposting, excessive response fields, BOLA/IDOR, property-level permission, cross-tenant references, PATCH paths, unknown JSON fields, error leakage, cache scope, tenant-filtered projections và event DTO minimization.
+Check overposting, excessive response fields, BOLA/IDOR, property-level permissions, cross-tenant references, PATCH paths, unknown JSON fields, error leakage, cache scoping, tenant-filtered projections, and event DTO minimization.
 
-## 27. Anti-pattern và hướng xử lý
+## 27. Anti-patterns and fixes
 
-| Anti-pattern | Rủi ro | Thay bằng |
+| Anti-pattern | Risk | Replace with |
 |---|---|---|
-| @RequestBody Product entity | Mass assignment | Input DTO allowlist |
-| Trả trực tiếp entity từ GET | Lộ field nội bộ | Output DTO explicit |
-| Repository.findAll rồi serialize | Lộ rows khác tenant | Scoped query + DTO |
-| Chỉ @JsonIgnore trên entity | Serialization coupling | DTO theo audience |
-| Một DTO chứa mọi entity property | Ranh giới giả | DTO theo use case |
-| Một response dùng chung admin/public | Expose dữ liệu vượt quyền | Public/Management/Cost DTO |
-| Copy toàn DTO vào managed entity | Ghi nhầm internal fields | Domain methods + allowlist |
-| BeanUtils.copyProperties không kiểm soát | Overposting sau khi thêm field | Explicit field mapping |
-| Auto mapper map mọi property | Field mới tự writable | Allowlist + tests |
-| Nhận tenantId từ raw JSON | Cross-tenant corruption | Authenticated tenant context |
-| Dùng @Column(updatable=false) làm quyền | Không authorize caller | Service authorization |
-| Coi @Valid đã bảo mật | BOLA vẫn tồn tại | Resource/property checks |
-| findById không scope theo tenant | IDOR | Query tenant-aware |
-| Client set role/status/approvedBy | Privilege escalation | Server-side workflow |
-| Client ghi @Version | Sai optimistic semantics | Expected-version precondition |
-| Merge detached DTO entity | Lost update/internal field overwrite | Managed entity + domain method |
-| PATCH mọi JSON path | Sửa tenantId/deleted | Path allowlist |
-| PATCH null không phân biệt absent | Thay đổi semantics | Presence-aware model |
-| Nested entity từ client | Cross-tenant association | ID + scoped lookup |
-| Serialize lazy graph | N+1/recursion/leak | DTO/projection/fetch plan |
-| Bật OSIV chỉ để serialize | Layering mờ, query ngoài ý muốn | Map trong transaction |
-| @JsonView coi như authorization | Wrong view/scope | Service permission |
-| Trả raw SQL error | Lộ schema/PII | Safe ApiError DTO |
-| Log invalidValue | Lộ password/token | Redaction và field codes |
-| Publish entity như event | Coupling và data leakage | Versioned event DTO |
-| Projection không tenant filter | Data exposure | Authorized predicates |
-| Cache chỉ theo Product ID | Cross-tenant/audience leakage | Scoped cache keys |
-| Public sort theo internalCost | Lộ thông tin gián tiếp | Sort/filter allowlist |
-| Thay field entity tự mở API | Breaking changes/leak | Explicit DTO version |
-| Dùng UUID thay authorization | IDOR vẫn có thể xảy ra | Ownership checks |
-| Chỉ test happy path | Bỏ sót regressions | Negative authorization tests |
+| `@RequestBody Product` entity | Mass assignment | Input DTO allowlist |
+| Returning entity directly from GET | Leaks internal fields | Explicit output DTO |
+| `Repository.findAll` serialized | Leaks other tenants' rows | Scoped query + DTO |
+| Relying only on `@JsonIgnore` on entity | Serialization coupling | Audience-specific DTOs |
+| One DTO holding all entity properties | Fake boundary | Use-case-specific DTOs |
+| One response shared by admin/public | Exposes fields beyond role | Public/Management/Cost DTOs |
+| Copy whole DTO onto managed entity | Overwrites internal fields | Domain methods + allowlists |
+| Uncontrolled `BeanUtils.copyProperties` | Overposting when fields added | Explicit field mapping |
+| Auto-mapper mapping all properties | New fields auto-writable | Allowlist + tests |
+| Accepting `tenantId` from raw JSON | Cross-tenant corruption | Authenticated tenant context |
+| Using `@Column(updatable=false)` as auth | Does not authorize caller | Service authorization |
+| Treating `@Valid` as security | BOLA still exists | Resource/property checks |
+| Unscoped `findById` without tenant | IDOR | Tenant-aware query |
+| Client sets `role`/`status`/`approvedBy` | Privilege escalation | Server-side workflow |
+| Client writes `@Version` | Broken optimistic semantics | Expected-version precondition |
+| Merging detached DTO entity | Lost updates/internal overwrites | Managed entity + domain method |
+| PATCHing arbitrary JSON paths | Modifies `tenantId`/`deleted` | Path allowlist |
+| PATCH null indistinguishable from absent | Alters semantics | Presence-aware model |
+| Nested entity from client | Cross-tenant association | ID + scoped lookup |
+| Serializing lazy graph | N+1/recursion/leak | DTO/projection/fetch plan |
+| Enabling OSIV just to serialize | Blurred layers, surprise queries | Map inside transaction |
+| Treating `@JsonView` as authorization | Wrong view/scope | Service permissions |
+| Returning raw SQL errors | Leaks schema/PII | Safe `ApiError` DTO |
+| Logging `invalidValue` | Leaks passwords/tokens | Redaction and field codes |
+| Publishing entities as events | Coupling and data leaks | Versioned event DTO |
+| Projection without tenant filter | Data exposure | Authorized predicates |
+| Caching only by Product ID | Cross-tenant/audience leaks | Scoped cache keys |
+| Public sorting by `internalCost` | Indirect data leak | Sort/filter allowlist |
+| Entity changes auto-alter API | Breaking changes/leaks | Explicit DTO versions |
+| Using UUID instead of authorization | IDOR still possible | Ownership checks |
+| Testing only happy paths | Misses regressions | Negative authorization tests |
 
-Dù ID khó đoán, nó có thể bị lộ qua links, logs hoặc các luồng nghiệp vụ khác. **Không bao giờ lấy “ID không đoán được” làm biện pháp duy nhất bảo vệ object.**
+Even when IDs are hard to guess, they can leak through links, logs, or other workflows. **Never rely on “unguessable IDs” as the sole object protection.**
 
-## 28. Bảng so sánh các cách tạo DTO
+## 28. Comparison of DTO creation approaches
 
-| Cách | Ưu điểm | Hạn chế | Phù hợp |
+| Approach | Pros | Limitations | Best fit |
 |---|---|---|---|
-| Manual mapper | Explicit allowlist, dễ đọc | Boilerplate | API bảo mật |
-| JPQL constructor | Chỉ đọc selected fields | Constructor/query coupling | Public lists |
-| Criteria construct | Dynamic queries | Dài dòng | Dynamic reports |
-| Spring Data interface projection | Ít code | Nested queries cần kiểm tra | Simple read endpoints |
-| MapStruct explicit | Compile-time mapping | Cần config allowlist | Nhiều DTOs |
-| Reflection property copy | Viết nhanh | Overposting | Tránh ở boundary nhạy cảm |
-| Entity + @JsonIgnore | Legacy mitigation | Serializer coupling | Hỗ trợ tạm thời |
-| Entity + @JsonView | Multiple views | Policy phức tạp | Chỉ nếu kiểm soát chặt |
-| Generic PATCH mapper | Linh hoạt | Paths, tri-state và auth khó | Chỉ với allowlist |
-| Versioned event DTO | Contract rõ ràng | Phải quản lý evolution | Async messaging |
+| Manual mapper | Explicit allowlist, readable | Boilerplate | Security-sensitive APIs |
+| JPQL constructor | Selects only chosen fields | Constructor/query coupling | Public lists |
+| Criteria construct | Dynamic queries | Verbose | Dynamic reports |
+| Spring Data interface projection | Minimal code | Nested queries need checking | Simple read endpoints |
+| Explicit MapStruct | Compile-time mapping | Needs allowlist config | Many DTOs |
+| Reflection property copy | Quick to write | Overposting | Avoid at sensitive boundaries |
+| Entity + `@JsonIgnore` | Legacy mitigation | Serializer coupling | Temporary support |
+| Entity + `@JsonView` | Multiple views | Complex policies | Only with strict controls |
+| Generic PATCH mapper | Flexible | Paths, tri-state, auth tricky | Only with allowlists |
+| Versioned event DTO | Clear contract | Must manage evolution | Async messaging |
 
-### 28.1. Chọn theo threat model
+### 28.1. Choose by threat model
 
-Nếu entity chứa nhiều fields nhạy cảm, response public rất nhỏ, manual mapper hoặc DTO projection dễ review. Nếu có hàng chục screens, MapStruct explicit có thể giảm boilerplate. **Ít code nhất không đồng nghĩa an toàn nhất**.
+If an entity has many sensitive fields and public responses are small, manual mappers or DTO projections are easy to review. With dozens of screens, explicit MapStruct reduces boilerplate. **Least code does not equal safest.**
 
-### 28.2. Chọn theo workload
+### 28.2. Choose by workload
 
-Với list nhiều Products, DTO projection giảm entity graph loading. Nhưng nếu update có domain invariants, nạp managed entity và gọi domain methods vẫn phù hợp. DTO projection là dữ liệu, không phải entity để merge.
+For large Product lists, DTO projections cut entity-graph loading. When updates enforce domain invariants, loading managed entities and invoking domain methods fits best. A DTO projection is data, not an entity to merge.
 
-### 28.3. Chọn theo audience và ownership
+### 28.3. Choose by audience and ownership
 
-Một công cụ mapping tốt vẫn không tự quyết định role nào được đọc internalCost. Service và authorization policy phải sở hữu quyết định, mapper chỉ thực thi danh sách fields đã chọn.
+Even the best mapping tool does not decide which role may read `internalCost`. Services and authorization policies own those decisions; mappers simply execute the chosen field list.
 
-## 29. Bài tập thực hành
+## 29. Practice exercises
 
-Các bài tập yêu cầu giải thích **field nào được phép nhận, field nào được phép trả, authorization ở đâu, mapping đến entity ra sao và kiểm thử thế nào**. Không chỉ viết một class có hậu tố Dto.
+The exercises require explaining **which fields are accepted, which are returned, where authorization sits, how mapping reaches the entity, and how to test**—not merely writing a class ending in `Dto`.
 
-### Bài 1. Phân biệt Entity và DTO
+### Exercise 1. Distinguish Entity and DTO
 
-Cho Product entity có id, tenantId, name, sku, sellingPrice, internalCost, status, deleted và version. Hãy thiết kế CreateProductRequest và ProductPublicResponse. Giải thích vì sao hai DTO không giống Product entity.
+Given a `Product` entity with `id`, `tenantId`, `name`, `sku`, `sellingPrice`, `internalCost`, `status`, `deleted`, and `version`, design `CreateProductRequest` and `ProductPublicResponse`. Explain why these two DTOs differ from `Product`.
 
-### Bài 2. Mass assignment
+### Exercise 2. Mass assignment
 
-Controller nhận @RequestBody Product, client gửi status=ACTIVE, deleted=false, tenantId=tenant-victim. Mô tả các rủi ro. Thay controller bằng CreateProductRequest allowlist và server-side tenant context.
+Controller accepts `@RequestBody Product`; client sends `status=ACTIVE`, `deleted=false`, `tenantId=tenant-victim`. Describe the risks. Replace the controller with a `CreateProductRequest` allowlist and server-side tenant context.
 
-### Bài 3. @Column(updatable=false)
+### Exercise 3. `@Column(updatable=false)`
 
-Entity có @Column(updatable=false) trên tenantId. Có thể coi đó là biện pháp authorization để client gửi tenantId tùy ý không? Giải thích cả INSERT và những xử lý Java trước UPDATE.
+Entity has `@Column(updatable=false)` on `tenantId`. Can it serve as authorization allowing clients to send arbitrary `tenantId`? Explain both INSERT and Java-side handling prior to UPDATE.
 
-### Bài 4. @JsonIgnore vs DTO
+### Exercise 4. `@JsonIgnore` vs. DTO
 
-Một team gắn @JsonIgnore cho internalCost nhưng trả Product entity. Khi entity thêm supplierBankAccount, rủi ro gì xuất hiện? Thiết kế explicit ProductPublicResponse.
+A team puts `@JsonIgnore` on `internalCost` while returning the `Product` entity. When `supplierBankAccount` is added to the entity, what risk appears? Design an explicit `ProductPublicResponse`.
 
-### Bài 5. Public và admin views
+### Exercise 5. Public and admin views
 
-Public user được thấy id, name, sellingPrice; admin được thấy status, version; finance được thấy internalCost. Viết ba DTO types và nêu quyền tương ứng cần kiểm tra.
+Public users may see `id`, `name`, `sellingPrice`; admins may see `status`, `version`; finance may see `internalCost`. Write three DTO types and state the corresponding permissions to check.
 
-### Bài 6. @NotNull, @NotBlank và @PositiveOrZero
+### Exercise 6. `@NotNull`, `@NotBlank`, and `@PositiveOrZero`
 
-CreateProductRequest có name, sku, sellingPrice. Chọn constraints phù hợp. Input name="   ", price=-10 và price=null được xử lý khác nhau thế nào?
+`CreateProductRequest` has `name`, `sku`, `sellingPrice`. Choose matching constraints. How are inputs `name="   "`, `price=-10`, and `price=null` handled differently?
 
-### Bài 7. Validation không phải authorization
+### Exercise 7. Validation is not authorization
 
-Client gửi categoryId=123 hợp lệ về số, nhưng Category thuộc tenant khác. Vì sao @NotNull/@Positive không giải quyết? Viết pseudocode service query Category theo authenticated tenant.
+Client sends numerically valid `categoryId=123`, yet Category belongs to another tenant. Why do `@NotNull`/`@Positive` not solve this? Write service pseudocode querying Category by authenticated tenant.
 
-### Bài 8. Không lấy tenant từ client
+### Exercise 8. Never take tenant from client
 
-User thuộc tenant-a gửi JSON tenantId=tenant-b. Nếu parser ignore unknown field, Product mới phải có tenantId nào? Nếu parser reject unknown field, expected response là gì? Kiểm chứng bằng test database.
+A `tenant-a` user sends JSON `tenantId=tenant-b`. If the parser ignores unknown fields, which `tenantId` must the new Product carry? If it rejects unknown fields, what response is expected? Verify with a database test.
 
-### Bài 9. Update một field
+### Exercise 9. Updating one field
 
-Một endpoint chỉ đổi sellingPrice. Thiết kế UpdateProductPriceRequest và service nạp managed Product theo ID+tenant rồi gọi changeSellingPrice. Vì sao không merge Product detached chứa mọi fields?
+An endpoint updates only `sellingPrice`. Design `UpdateProductPriceRequest` and a service loading the managed `Product` by ID+tenant and calling `changeSellingPrice`. Why not merge a detached `Product` containing all fields?
 
-### Bài 10. Ghi đè entity qua merge
+### Exercise 10. Entity overwrites via merge
 
-Client gửi Product ID=42, name mới nhưng không có internalCost/status. Repository.save có thể merge detached state. Những field nào có nguy cơ bị thay bằng null/default? Cách tránh?
+Client sends `Product` ID=42 with a new `name` and no `internalCost`/`status`. `Repository.save` may merge detached state. Which fields risk becoming null/default? How do you avoid this?
 
-### Bài 11. Thêm field mới vào entity
+### Exercise 11. Adding a new field to an entity
 
-Sau deploy, Product thêm internalRiskScore. Nếu controller trả entity, có thể xảy ra chuyện gì khi serializer nhìn thấy getter mới? Nếu controller trả ProductPublicResponse explicit, response thay đổi không?
+After deployment, `Product` adds `internalRiskScore`. If the controller returns the entity, what happens when the serializer sees the new getter? If the controller returns an explicit `ProductPublicResponse`, does the response change?
 
-### Bài 12. Từ create đến activate
+### Exercise 12. From create to activate
 
-DRAFT cho phép price=0, ACTIVE yêu cầu price>0. Thiết kế CreateProductRequest, endpoint activate và domain method. Vì sao không nhận status=ACTIVE trong generic create request?
+`DRAFT` allows `price=0`, `ACTIVE` requires `price>0`. Design `CreateProductRequest`, an `activate` endpoint, and a domain method. Why disallow `status=ACTIVE` in the generic create request?
 
-### Bài 13. Đổi tên sản phẩm
+### Exercise 13. Renaming a product
 
-Viết RenameProductRequest chỉ có name và service update. Nếu client gửi thêm deleted=true, phải xử lý theo unknown field policy mà không cho sửa deleted.
+Write `RenameProductRequest` containing only `name` and its update service. If a client also sends `deleted=true`, handle it per unknown-field policy without allowing `deleted` to be modified.
 
-### Bài 14. Nested category entity
+### Exercise 14. Nested category entity
 
-Một request JSON chứa category:{id,tenantId,approved}. Vì sao không nên deserialize thành managed Category rồi merge? Thiết kế DTO chỉ nhận categoryId và checks cần có.
+A JSON request includes `category:{id,tenantId,approved}`. Why shouldn't you deserialize into a managed `Category` and merge? Design a DTO taking only `categoryId` and list required checks.
 
-### Bài 15. Nested output Category
+### Exercise 15. Nested Category output
 
-Product có Category với internalSupplierNotes. Thiết kế CategoryBriefResponse chỉ có id/name. Tại sao không nhúng Category entity trực tiếp vào ProductDetailResponse?
+`Product` has a `Category` with `internalSupplierNotes`. Design `CategoryBriefResponse` with only `id`/`name`. Why not embed the `Category` entity directly inside `ProductDetailResponse`?
 
-### Bài 16. Vòng tham chiếu JPA
+### Exercise 16. JPA circular references
 
-Category.products và Product.category là quan hệ hai chiều. Nếu serializer duyệt entities, có thể gây vòng/SQL nào? Thiết kế nested DTO loại bỏ cycle.
+`Category.products` and `Product.category` form a bidirectional relation. If a serializer traverses entities, what cycles/SQL occur? Design nested DTOs eliminating the cycle.
 
-### Bài 17. LazyInitializationException
+### Exercise 17. `LazyInitializationException`
 
-Controller trả Product entity sau transaction, serializer gọi getImages(). Nêu những lỗi có thể xảy ra. Sửa bằng fetch plan/projection/DTO mapping có kiểm soát.
+Controller returns `Product` entity after transaction closes; serializer calls `getImages()`. List potential failures. Fix via controlled fetch plans/projections/DTO mapping.
 
-### Bài 18. N+1 trong DTO mapper
+### Exercise 18. N+1 in DTO mappers
 
-Mapper gọi getCategory().getName() cho 1.000 Products. SQL count có thể tăng như thế nào? Đề xuất projection hoặc batch fetching và cách đo.
+A mapper calls `getCategory().getName()` across 1,000 Products. How can SQL query counts grow? Propose projections or batch fetching and how to measure.
 
-### Bài 19. JPQL constructor DTO
+### Exercise 19. JPQL constructor DTO
 
-Viết JPQL select new ProductListItemResponse(p.id,p.name,p.sellingPrice) có tenant/deleted/status filters. Vì sao query không nên select p.internalCost?
+Write JPQL `select new ProductListItemResponse(p.id,p.name,p.sellingPrice)` with tenant/deleted/status filters. Why shouldn't the query select `p.internalCost`?
 
-### Bài 20. Criteria DTO projection
+### Exercise 20. Criteria DTO projection
 
-Dùng CriteriaBuilder.construct để tạo ProductListItemResponse. Tại sao root.get("sellingPrice") là property Java chứ không phải SQL column selling_price?
+Use `CriteriaBuilder.construct` to build `ProductListItemResponse`. Why is `root.get("sellingPrice")` the Java property rather than SQL column `selling_price`?
 
-### Bài 21. Interface projection
+### Exercise 21. Interface projections
 
-Tạo Spring Data interface với getId/getName/getSellingPrice. Nếu thêm nested Category projection, những vấn đề JOIN/lazy nào cần test?
+Create a Spring Data interface with `getId`/`getName`/`getSellingPrice`. If adding a nested Category projection, which JOIN/lazy issues must be tested?
 
-### Bài 22. Sort/filter leak
+### Exercise 22. Sort/filter leaks
 
-Public API không trả internalCost nhưng cho sort=internalCost. Việc này có thể làm lộ thông tin gián tiếp không? Thiết kế sort key allowlist.
+A public API hides `internalCost` yet allows `sort=internalCost`. Can this leak information indirectly? Design a sort-key allowlist.
 
-### Bài 23. Pagination tenant scope
+### Exercise 23. Pagination tenant scope
 
-Data query có tenantId predicate, count query không có. API trả total count của tất cả tenants. Đây có phải data leak không? Sửa query consistency.
+The data query has a `tenantId` predicate, while the count query lacks it. The API returns the total count across all tenants. Is that a data leak? Fix query consistency.
 
-### Bài 24. Product IDOR
+### Exercise 24. Product IDOR
 
-User tenant-a thay URL từ Product#42 sang Product#43 của tenant-b. DTO công khai chỉ có name/price. Đã an toàn chưa? Thiết kế test 403/404 và DB unchanged.
+A `tenant-a` user changes the URL from Product#42 to `tenant-b`'s Product#43. The public DTO has only `name`/`price`. Is this safe? Design a 403/404 and DB-unchanged test.
 
-### Bài 25. Property-level permission
+### Exercise 25. Property-level permission
 
-User được PRODUCT_READ nhưng không có PRODUCT_COST_READ. Thiết kế hai endpoints khác nhau và kiểm tra caller không thể lấy cost qua bất kỳ response/error path nào.
+User has `PRODUCT_READ` but lacks `PRODUCT_COST_READ`. Design two separate endpoints and test that the caller cannot extract cost through any response or error path.
 
-### Bài 26. JSON unknown fields
+### Exercise 26. Unknown JSON fields
 
-Một CreateProductRequest nhận JSON có approved=true. So sánh reject unknown và ignore unknown policies. Trong cả hai trường hợp, điều gì tuyệt đối không được xảy ra ở database?
+A `CreateProductRequest` receives JSON containing `approved=true`. Compare reject-unknown and ignore-unknown policies. In both cases, what must never happen in the database?
 
-### Bài 27. PATCH absent và null
+### Exercise 27. PATCH absent and null
 
-Product.description hiện là "mô tả cũ". Gửi PATCH {} và PATCH {"description":null}. Viết expected behavior nếu API dùng JSON Merge Patch semantics. Plain nullable record có giữ được khác biệt không?
+`Product.description` is currently `"old description"`. Send `PATCH {}` and `PATCH {"description":null}`. State expected behavior under JSON Merge Patch semantics. Can a plain nullable record preserve the difference?
 
-### Bài 28. JSON Patch path allowlist
+### Exercise 28. JSON Patch path allowlist
 
-Client gửi replace /sellingPrice, /tenantId, /deleted. Operation nào có thể được phép ở public endpoint đổi giá? Thiết kế path validation và service.
+Client sends replace operations for `/sellingPrice`, `/tenantId`, and `/deleted`. Which operation is permissible on a public price-change endpoint? Design path validation and service logic.
 
-### Bài 29. Domain invariant sau PATCH
+### Exercise 29. Domain invariant after PATCH
 
-Product ACTIVE có price=100. Client PATCH sellingPrice=0. @PositiveOrZero vẫn pass. Domain cần chặn ở đâu, và response nên biểu diễn lỗi thế nào?
+An `ACTIVE` Product has `price=100`. Client PATCHes `sellingPrice=0`. `@PositiveOrZero` passes. Where must the domain block this, and how should the response represent the error?
 
-### Bài 30. Version và ETag
+### Exercise 30. Version and ETag
 
-Product hiện version=8, client gửi expectedVersion=7. Nên ghi entity.version=7 hay trả precondition/conflict? Giải thích vai trò @Version ở flush/commit.
+Product is at `version=8`; client sends `expectedVersion=7`. Should you write `entity.version=7` or return a precondition/conflict error? Explain `@Version`'s role at flush/commit.
 
-### Bài 31. Concurrent duplicate SKU
+### Exercise 31. Concurrent duplicate SKU
 
-Hai requests cùng SKU đều qua DTO validation và existsBySku pre-check. Vì sao DB UNIQUE vẫn bắt buộc? Thiết kế error DTO an toàn khi lỗi xảy ra tại commit.
+Two requests with the same SKU both pass DTO validation and `existsBySku` pre-checks. Why is DB `UNIQUE` still mandatory? Design a safe error DTO when the error surfaces at commit.
 
-### Bài 32. Mã lỗi và SQL leakage
+### Exercise 32. Error codes and SQL leakage
 
-Hibernate exception chứa table name, constraint và SKU. API nên trả những fields nào trong ApiError? Những gì chỉ nên nằm trong logs bảo mật?
+A Hibernate exception contains table name, constraint, and SKU. Which fields should the API return in `ApiError`? What belongs strictly in secured logs?
 
-### Bài 33. Bean Validation invalidValue
+### Exercise 33. Bean Validation `invalidValue`
 
-Request chứa password/token sai định dạng. Error handler serialize ConstraintViolation object gồm invalidValue. Rủi ro gì? Thiết kế FieldErrorDto với field/code/message.
+A request contains a malformed password/token. The error handler serializes the `ConstraintViolation` object including `invalidValue`. What is the risk? Design `FieldErrorDto` with `field`/`code`/`message`.
 
-### Bài 34. RegisterUserRequest và UserProfileResponse
+### Exercise 34. `RegisterUserRequest` and `UserProfileResponse`
 
-User entity có passwordHash và resetTokenHash. Thiết kế DTO đăng ký và DTO trả profile. Tại sao ngay cả admin API không nên mặc nhiên trả passwordHash?
+A User entity has `passwordHash` and `resetTokenHash`. Design the registration DTO and profile response DTO. Why shouldn't even admin APIs return `passwordHash` by default?
 
-### Bài 35. Password policy
+### Exercise 35. Password policy
 
-Client gửi password plaintext trong RegisterUserRequest. Service phải làm gì trước lưu? Vì sao không thể dựa vào DTO record immutable để bảo vệ plaintext trong logs/memory?
+Client sends plaintext password in `RegisterUserRequest`. What must the service do before saving? Why can't you rely on an immutable record DTO to protect plaintext in logs/memory?
 
-### Bài 36. MapStruct allowlist
+### Exercise 36. MapStruct allowlist
 
-Viết interface ProductApiMapper dùng @BeanMapping(ignoreByDefault=true) và chỉ map id/name/sku/sellingPrice. Nếu Product thêm internalCost mới, output có tự lộ không?
+Write interface `ProductApiMapper` using `@BeanMapping(ignoreByDefault=true)` mapping only `id`/`name`/`sku`/`sellingPrice`. If `Product` adds a new `internalCost`, does the output leak it automatically?
 
-### Bài 37. MapStruct @MappingTarget
+### Exercise 37. MapStruct `@MappingTarget`
 
-Một mapper cập nhật entity từ generic ProductUpdateDto. Nêu rủi ro id/tenantId/status bị ghi. Đề xuất tách domain methods hoặc explicit mappings.
+A mapper updates an entity from a generic `ProductUpdateDto`. List risks of `id`/`tenantId`/`status` getting overwritten. Propose separate domain methods or explicit mappings.
 
-### Bài 38. Client gửi URL
+### Exercise 38. Client-supplied URLs
 
-ProductImageRequest chứa imageUrl. Nếu server tải URL do user cung cấp, cần bảo vệ những gì (SSRF, scheme/host, network restrictions)? DTO tự kiểm tra được hay cần policy/service?
+`ProductImageRequest` contains `imageUrl`. If the server fetches a user-supplied URL, what protections are needed (SSRF, scheme/host, network restrictions)? Can the DTO verify these alone or are policy/service checks needed?
 
-### Bài 39. DTO trong event
+### Exercise 39. DTOs in events
 
-Một service publish toàn bộ Product entity lên Kafka. Khi thêm internalCost hoặc token field, consumer có thể nhận gì? Thiết kế ProductCreatedEventV1 chỉ có fields cần thiết.
+A service publishes the entire `Product` entity to Kafka. When `internalCost` or a token field is added, what might consumers receive? Design `ProductCreatedEventV1` with only required fields.
 
-### Bài 40. Outbox và transaction
+### Exercise 40. Outbox and transactions
 
-Service persist Product, publish event, sau đó DB UNIQUE lỗi và rollback. Consumer thấy event như thế nào? Đề xuất outbox ghi event DTO cùng transaction và idempotent consumer.
+Service persists `Product`, publishes an event, and then a DB `UNIQUE` error triggers rollback. What does the consumer see? Propose writing an event DTO to an outbox in the same transaction with idempotent consumers.
 
-### Bài 41. Cache cross-tenant
+### Exercise 41. Cross-tenant caching
 
-Product#42 của tenant-a có Public DTO và Admin DTO. Cache chỉ dùng key 42 có thể tạo lỗi gì? Đề xuất cache scoping theo tenant/audience/permission/version.
+Product#42 of `tenant-a` has both a Public DTO and an Admin DTO. What bugs can a cache keyed only by `42` cause? Propose cache scoping by tenant/audience/permission/version.
 
-### Bài 42. Schema evolution
+### Exercise 42. Schema evolution
 
-JPA entity đổi tên internal column và thêm một field mới. API public không cần thay đổi. Giải thích cách DTO tách API contract khỏi schema migrations.
+The JPA entity renames an internal column and adds a new field. The public API needs no changes. Explain how DTOs decouple API contracts from schema migrations.
 
-### Bài 43. Error path lộ entity
+### Exercise 43. Error path leaking entities
 
-Success GET trả DTO an toàn, nhưng catch block trả exception.getMessage chứa SQL/internal field. Viết safe error response và test không có raw SQL/stack trace.
+Success GET returns a safe DTO, yet a catch block returns `exception.getMessage` containing SQL/internal fields. Write a safe error response and a test ensuring no raw SQL/stack traces appear.
 
-### Bài 44. Test chống overposting
+### Exercise 44. Testing against overposting
 
-Dùng MockMvc gửi tenantId=tenant-victim, internalCost=0, status=ACTIVE vào CreateProductRequest. Trình bày hai expected outcomes khi parser reject hoặc ignore unknown; test DB states trong cả hai trường hợp.
+Use MockMvc to send `tenantId=tenant-victim`, `internalCost=0`, `status=ACTIVE` into `CreateProductRequest`. Present both expected outcomes when the parser rejects vs. ignores unknown fields; verify DB states in both cases.
 
-### Bài 45. Thiết kế API Product hoàn chỉnh
+### Exercise 45. Complete Product API design
 
-Thiết kế hệ thống với:
-1. CreateProductRequest;
-2. UpdateProductPriceRequest;
-3. RenameProductRequest;
-4. ProductPublicResponse;
-5. ProductManagementResponse;
-6. ProductCostResponse;
-7. Entity Product có @Version, tenantId, internalCost;
-8. Service authorization trên tenant/object/action;
-9. DTO mapper allowlist hoặc projection;
-10. PATCH semantics absent/null/value;
-11. Database UNIQUE/CHECK/FK;
-12. Error DTO an toàn;
+Design a system with:
+1. `CreateProductRequest`;
+2. `UpdateProductPriceRequest`;
+3. `RenameProductRequest`;
+4. `ProductPublicResponse`;
+5. `ProductManagementResponse`;
+6. `ProductCostResponse`;
+7. `Product` entity with `@Version`, `tenantId`, `internalCost`;
+8. Service authorization across tenant/object/action;
+9. DTO allowlist mapper or projection;
+10. PATCH absent/null/value semantics;
+11. Database `UNIQUE`/`CHECK`/`FK`;
+12. Safe error DTO;
 13. Auditing/outbox event DTO;
 14. HTTP/unit/integration security tests.
 
-Yêu cầu giải thích **vì sao mỗi DTO chỉ có những fields đã chọn**, không chỉ liệt kê class signatures.
+Explain **why each DTO contains only its chosen fields**, rather than merely listing class signatures.
 
-## 30. Checklist thiết kế DTO an toàn trong ứng dụng JPA
+## 30. Checklist for designing safe DTOs in JPA applications
 
-### 30.1. Chọn đúng mô hình và dữ liệu
+### 30.1. Choosing the right models and data
 
-1. **Entity có đang bị dùng trực tiếp làm @RequestBody không?**
-2. **Entity có đang bị trả trực tiếp từ controller không?**
-3. **Có tách input DTO và output DTO theo mục đích không?**
-4. **Có DTO riêng cho public/admin/finance nếu audience khác không?**
-5. **Fields trong mỗi DTO có được chọn theo nhu cầu thật không?**
-6. **Có tránh dùng một FullEntityDto chứa mọi property không?**
-7. **Có nhận ra DTO là API contract, không phải JPA managed entity không?**
-8. **Có tránh đưa entity associations/proxies trực tiếp vào DTO không?**
-9. **Có explicit schema/versioning cho external events không?**
-10. **Khi entity thêm field nhạy cảm, DTO có mặc nhiên không đổi không?**
+1. **Is an entity being used directly as `@RequestBody`?**
+2. **Is an entity being returned directly from a controller?**
+3. **Are input DTOs and output DTOs separated by purpose?**
+4. **Are there distinct DTOs for public/admin/finance when audiences differ?**
+5. **Are fields in each DTO chosen strictly by actual need?**
+6. **Is a single `FullEntityDto` holding all properties avoided?**
+7. **Is it clear that a DTO is an API contract, not a JPA managed entity?**
+8. **Are entity associations/proxies kept out of DTOs?**
+9. **Are there explicit schemas/versioning for external events?**
+10. **When the entity adds a sensitive field, do DTOs remain unchanged by default?**
 
-### 30.2. Input và mass assignment
+### 30.2. Input and mass assignment
 
-11. **Request DTO có bỏ id/tenantId/internalCost/role/deleted/version khi client không được ghi không?**
-12. **TenantId có đến từ authenticated context thay vì JSON không?**
-13. **Actor/approvedBy có lấy từ server identity thay vì request không?**
-14. **Có dùng allowlist mapping thay vì blanket property copy không?**
-15. **Nếu dùng MapStruct, các mappings được kiểm soát rõ không?**
-16. **Có tránh merge detached entity từ raw request chỉ để update một field không?**
-17. **Có load managed entity trước khi gọi domain method không?**
-18. **Có tách endpoints cho đổi giá, đổi tên, activate và delete không?**
-19. **Unknown JSON property policy có được định nghĩa/test không?**
-20. **Frontend ẩn field có bị coi nhầm là security control không?**
-21. **Có hạn chế nested object/array sizes để chống resource exhaustion không?**
-22. **Có tránh gửi nested entity graph từ client rồi cascade/merge không?**
+11. **Do request DTOs omit `id`/`tenantId`/`internalCost`/`role`/`deleted`/`version` when clients may not write them?**
+12. **Does `tenantId` come from the authenticated context instead of JSON?**
+13. **Are `actor`/`approvedBy` derived from server identity instead of requests?**
+14. **Are allowlist mappings used instead of blanket property copying?**
+15. **If using MapStruct, are mappings explicitly controlled?**
+16. **Is merging detached entities from raw requests avoided when updating single fields?**
+17. **Are managed entities loaded before invoking domain methods?**
+18. **Are endpoints split for repricing, renaming, activating, and deleting?**
+19. **Is the unknown JSON property policy defined and tested?**
+20. **Are frontend-hidden fields never mistaken for security controls?**
+21. **Are nested object/array sizes bounded against resource exhaustion?**
+22. **Is accepting client-sent nested entity graphs to cascade/merge avoided?**
 
-### 30.3. Authorization theo object, property, relationship
+### 30.3. Object, property, and relationship authorization
 
-23. **Có xác thực principal/caller cho mỗi endpoint không?**
-24. **Có kiểm tra permission trên từng operation không?**
-25. **Có check ownership/tenant trước khi trả object không?**
-26. **Repository query có tenant/soft-delete/visibility predicates không?**
-27. **Có chống IDOR khi caller tự thay path ID không?**
-28. **Có permission riêng cho internalCost hay dữ liệu nhạy cảm không?**
-29. **Có tránh expose tồn tại tài nguyên tenant khác qua lỗi không?**
-30. **Khi nhận categoryId/supplierId, có scope lookup theo tenant không?**
-31. **Có kiểm tra quyền đối với mọi nested reference được thay đổi không?**
-32. **Có chính sách chuyển ownership/tenant như use case riêng không?**
-33. **Có tránh dùng annotation @Column(updatable=false) thay authorization không?**
-34. **Có xét concurrent changes giữa pre-check và commit không?**
+23. **Is caller/principal authenticated on every endpoint?**
+24. **Are permissions checked per operation?**
+25. **Are ownership/tenant checks run before returning objects?**
+26. **Do repository queries include tenant/soft-delete/visibility predicates?**
+27. **Is IDOR prevented when callers tamper with path IDs?**
+28. **Is there a separate permission for `internalCost` or sensitive data?**
+29. **Do errors avoid disclosing the existence of other tenants' resources?**
+30. **When receiving `categoryId`/`supplierId`, are lookups scoped by tenant?**
+31. **Are permissions checked for every modified nested reference?**
+32. **Are ownership/tenant transfers designed as dedicated use cases?**
+33. **Is relying on `@Column(updatable=false)` in place of authorization avoided?**
+34. **Are concurrent changes between pre-checks and commit accounted for?**
 
-### 30.4. Validation và domain rules
+### 30.4. Validation and domain rules
 
-35. **Có dùng @Valid hoặc Validator cho request DTO thích hợp không?**
-36. **Có dùng @NotBlank, @NotNull, @PositiveOrZero, @Digits đúng không?**
-37. **Có kết hợp Bean Validation với database constraints không?**
-38. **Có định nghĩa normalization SKU/email và DB collation không?**
-39. **Có kiểm tra cross-field/cross-state invariants sau update không?**
-40. **Có phân biệt validation với access control không?**
-41. **Có tránh log invalidValue/secret trong validation error không?**
-42. **Có chọn money scale/rounding policy rõ ràng không?**
-43. **Có ràng buộc kích thước request/collections/nesting không?**
-44. **Có kiểm tra category/reference thuộc tenant trước khi gán association không?**
+35. **Are `@Valid` or `Validator` applied properly to request DTOs?**
+36. **Are `@NotBlank`, `@NotNull`, `@PositiveOrZero`, `@Digits` used accurately?**
+37. **Is Bean Validation paired with database constraints?**
+38. **Are SKU/email normalization and DB collation aligned?**
+39. **Are cross-field/cross-state invariants checked after updates?**
+40. **Is validation distinguished from access control?**
+41. **Is logging `invalidValue`/secrets in validation errors avoided?**
+42. **Are monetary scale/rounding policies clearly defined?**
+43. **Are request/collection/nesting sizes bounded?**
+44. **Are categories/references verified within the tenant before attaching associations?**
 
-### 30.5. Output, serialization và hiệu năng
+### 30.5. Output, serialization, and performance
 
-45. **Output DTO có liệt kê explicit readable fields không?**
-46. **Có không trả passwordHash/resetTokenHash/API secrets không?**
-47. **Có tránh serialize managed JPA entity graph không?**
-48. **Có tránh circular references ở nested DTOs không?**
-49. **Có query/fetch plan phù hợp với response shape không?**
-50. **Có đo N+1 khi mapper truy cập lazy relations không?**
-51. **Có dùng DTO projection cho list/report khi phù hợp không?**
-52. **DTO projection query có tenant/visibility predicate không?**
-53. **Count query của pagination có cùng security scope không?**
-54. **Có whitelist public sort/filter keys không?**
-55. **Có phân trang/giới hạn nested collections không?**
-56. **Có kiểm tra output serialization bằng ObjectMapper production không?**
-57. **Có tránh dùng Open Session in View chỉ để khắc phục trả entity không?**
+45. **Do output DTOs explicitly list readable fields?**
+46. **Are `passwordHash`/`resetTokenHash`/API secrets excluded from responses?**
+47. **Is serializing managed JPA entity graphs avoided?**
+48. **Are circular references avoided in nested DTOs?**
+49. **Do queries/fetch plans match response shapes?**
+50. **Are N+1 queries measured when mappers access lazy relations?**
+51. **Are DTO projections used for lists/reports when appropriate?**
+52. **Do DTO projection queries carry tenant/visibility predicates?**
+53. **Do pagination count queries share the same security scope?**
+54. **Are public sort/filter keys whitelisted?**
+55. **Are nested collections paginated/bounded?**
+56. **Is output serialization tested with the production `ObjectMapper`?**
+57. **Is enabling Open Session in View just to serialize returned entities avoided?**
 
-### 30.6. PATCH, PUT và concurrency
+### 30.6. PATCH, PUT, and concurrency
 
-58. **Có quy định PATCH semantics absent/null/value rõ không?**
-59. **Plain nullable DTO có làm mất presence information không?**
-60. **JSON Patch paths có allowlist không?**
-61. **JSON Merge Patch có chặn internal fields không?**
-62. **PUT chỉ replace writable fields chứ không phải toàn entity không?**
-63. **ExpectedVersion/If-Match có được xử lý như precondition không?**
-64. **Có tránh client gán trực tiếp JPA @Version không?**
-65. **Có xử lý OptimisticLockException ở flush/commit không?**
-66. **Có tránh retry stale detached snapshot vô điều kiện không?**
-67. **Có database UNIQUE cho business keys để chống race không?**
+58. **Are PATCH absent/null/value semantics clearly specified?**
+59. **Avoid losing presence info via plain nullable DTOs?**
+60. **Are JSON Patch paths allowlisted?**
+61. **Does JSON Merge Patch block internal fields?**
+62. **Does PUT replace only writable fields rather than the entire entity?**
+63. **Are `expectedVersion`/`If-Match` treated as preconditions?**
+64. **Is letting clients assign JPA `@Version` directly prevented?**
+65. **Are `OptimisticLockException`s handled at flush/commit?**
+66. **Are unconditional retries of stale detached snapshots avoided?**
+67. **Do business keys have database `UNIQUE` constraints against races?**
 
-### 30.7. Errors, audit và dữ liệu nhạy cảm
+### 30.7. Errors, auditing, and sensitive data
 
-68. **Error response có stable code/field/requestId không?**
-69. **Có tránh public response chứa raw SQL/stack trace/provider class không?**
-70. **Có phân loại constraint error theo context thay vì trả 400 cho mọi lỗi không?**
-71. **Có redaction cho HTTP logs, validation values và tracing không?**
-72. **Có audit những thay đổi nhạy cảm theo actor server-side không?**
-73. **Có tránh publish event trước commit hoặc dùng outbox không?**
-74. **Event payload có version và data minimization không?**
-75. **Có bảo vệ URLs/tokens trong nested response không?**
-76. **Có security policy cho stored/cached DTOs không?**
-77. **Cache key có tenant, audience và permission scope khi cần không?**
+68. **Do error responses have stable codes/fields/`requestId`?**
+69. **Are raw SQL/stack traces/provider classes kept out of public responses?**
+70. **Are constraint errors classified by context instead of returning 400 for everything?**
+71. **Are HTTP logs, validation values, and traces redacted?**
+72. **Are sensitive changes audited with server-side actor identity?**
+73. **Are events kept from publishing pre-commit or routed via an outbox?**
+74. **Do event payloads have versioning and data minimization?**
+75. **Are URLs/tokens in nested responses protected?**
+76. **Do stored/cached DTOs have security policies?**
+77. **Do cache keys include tenant, audience, and permission scope where needed?**
 
-### 30.8. Kiểm thử và vận hành
+### 30.8. Testing and operations
 
-78. **Có unit tests Bean Validation và mapper fields không?**
-79. **Có JSON serialization test cho public DTO không?**
-80. **Có HTTP overposting tests với extra fields không?**
-81. **Có negative IDOR tests với hai tenants không?**
-82. **Có property-level permission tests cho internalCost không?**
-83. **Có PATCH absent/null/path tests không?**
-84. **Có nested reference cross-tenant tests không?**
-85. **Có JPA integration test bảo đảm fields ngoài DTO không bị sửa không?**
-86. **Có test concurrency UNIQUE và @Version không?**
-87. **Có DB migration tests cho NOT NULL/CHECK/FK/UNIQUE không?**
-88. **Có tests cho pagination count/filter scope không?**
-89. **Có query count/N+1 tests khi cần không?**
-90. **Có kiểm tra error JSON không lộ SQL/PII không?**
-91. **Có tests cho event/outbox không chứa entity secrets không?**
-92. **Có test cache hit không leak management DTO sang public caller không?**
-93. **Có review breaking API changes khi entity/refactor không?**
-94. **Có giới hạn request bodies và nested graph depth không?**
-95. **Có một nơi ownership rõ cho authorization/data visibility decisions không?**
+78. **Are there unit tests for Bean Validation and mapper fields?**
+79. **Are there JSON serialization tests for public DTOs?**
+80. **Are there HTTP overposting tests with extra fields?**
+81. **Are there negative IDOR tests across two tenants?**
+82. **Are there property-level permission tests for `internalCost`?**
+83. **Are there PATCH absent/null/path tests?**
+84. **Are there cross-tenant nested reference tests?**
+85. **Are there JPA integration tests ensuring fields outside DTOs stay untouched?**
+86. **Are there concurrency tests for `UNIQUE` and `@Version`?**
+87. **Are there DB migration tests for `NOT NULL`/`CHECK`/`FK`/`UNIQUE`?**
+88. **Are there pagination count/filter scope tests?**
+89. **Are there query count/N+1 tests where needed?**
+90. **Are error JSON responses verified not to leak SQL/PII?**
+91. **Are events/outbox verified not to carry entity secrets?**
+92. **Are cache hits tested not to leak management DTOs to public callers?**
+93. **Are breaking API changes reviewed during entity refactors?**
+94. **Are request bodies and nested graph depths bounded?**
+95. **Is ownership of authorization/data-visibility decisions clearly located?**
 
-## 31. Cây quyết định sử dụng Input/Output DTO
+## 31. Decision tree for using Input/Output DTOs
 
 ~~~text
-              Một API JPA cần đọc hoặc ghi dữ liệu
+              A JPA API needs to read or write data
                             |
                             v
-                 Input từ client hay output?
+                 Input from client or output?
                         /          \
                       Input        Output
                         |             |
                         v             v
-              Chọn use case    Chọn audience
-              cụ thể           public/admin/finance
+              Pick specific      Pick audience
+              use case           public/admin/finance
                         |             |
                         v             v
-              Request DTO       Response DTO
-              writable fields   readable fields
+              Request DTO        Response DTO
+              writable fields    readable fields
                         |             |
                         v             v
-              Bind + validate   Authorized query
+              Bind + validate    Authorized query
                         |             |
                         v             v
-              Authentication    Tenant/row scope
+              Authentication     Tenant/row scope
               + authorization           |
                         |               v
                         v        DTO projection
-             Load managed        hoặc entity→mapper
-             entity đúng tenant         |
+             Load managed        or entity→mapper
+             entity right tenant        |
                         |               v
-                        v        Không serialize
+                        v        Never serialize
              Domain methods       raw JPA entity
                         |               |
                         +-------+-------+
@@ -2737,39 +2737,39 @@ Yêu cầu giải thích **vì sao mỗi DTO chỉ có những fields đã chọ
                        Security regression tests
 ~~~
 
-## 32. Bảng tra cứu nhanh theo tình huống
+## 32. Quick reference table by scenario
 
-| Tình huống | Input DTO | Output DTO | Lưu ý bảo mật |
+| Scenario | Input DTO | Output DTO | Security notes |
 |---|---|---|---|
-| Tạo Product | CreateProductRequest | ProductPublicResponse | Tenant server-side |
-| Đổi giá bán | UpdateProductPriceRequest | ProductPublicResponse | Permission đổi giá |
-| Đổi tên | RenameProductRequest | ProductPublicResponse | Chỉ name writable |
-| Kích hoạt Product | Action request hoặc body nhỏ | ProductManagementResponse | Domain transition/permission |
-| Xem list public | Không cần | ProductListItemResponse | Tenant/status filters |
-| Xem detail public | Không cần | ProductDetailResponse | Nested brief DTO |
-| Xem giá vốn | Không cần | ProductCostResponse | PRODUCT_COST_READ |
-| Admin điều chỉnh | Admin request theo command | Management DTO | Audit và role |
-| Gán Category | Category ID request | Product detail DTO | Cross-tenant reference check |
-| Đăng ký user | RegisterUserRequest | UserProfileResponse | Không trả passwordHash |
-| Đổi mật khẩu | ChangePasswordRequest | Empty/success response | Không log secret |
+| Create Product | `CreateProductRequest` | `ProductPublicResponse` | Server-side tenant |
+| Change selling price | `UpdateProductPriceRequest` | `ProductPublicResponse` | Price-change permission |
+| Rename | `RenameProductRequest` | `ProductPublicResponse` | Only `name` writable |
+| Activate Product | Action request or small body | `ProductManagementResponse` | Domain transition/permission |
+| Public list | Not needed | `ProductListItemResponse` | Tenant/status filters |
+| Public detail | Not needed | `ProductDetailResponse` | Nested brief DTO |
+| View cost | Not needed | `ProductCostResponse` | `PRODUCT_COST_READ` |
+| Admin adjustment | Command-specific admin request | Management DTO | Audit and role |
+| Assign Category | Category ID request | Product detail DTO | Cross-tenant reference check |
+| Register user | `RegisterUserRequest` | `UserProfileResponse` | Never return `passwordHash` |
+| Change password | `ChangePasswordRequest` | Empty/success response | Never log secrets |
 | PATCH description | Presence-aware patch DTO | Product detail DTO | Absent/null semantics |
-| Concurrency update | Expected version/If-Match | Version/ETag nếu cần | JPA @Version |
-| Async publish | Command/event data | ProductCreatedEventV1 | Không publish entity |
+| Concurrent update | Expected version/`If-Match` | Version/ETag if needed | JPA `@Version` |
+| Async publish | Command/event data | `ProductCreatedEventV1` | Never publish entities |
 | Report/export | Filters DTO | Dedicated export DTO | Row/field authorization |
-| Error | Không áp dụng | ApiError | Không lộ SQL/PII |
+| Error | N/A | `ApiError` | Never leak SQL/PII |
 
-## 33. Tổng kết
+## 33. Summary
 
-**Dùng DTO cho dữ liệu nhận vào và dữ liệu trả ra** là một biện pháp thiết kế quan trọng khi xây dựng API với JPA, đặc biệt đối với các entity có nhiều fields nội bộ, quan hệ phức tạp hoặc dữ liệu đa tenant.
+**Using DTOs for inbound and outbound data** is an essential design practice when building JPA APIs, especially for entities with many internal fields, complex relationships, or multi-tenant data.
 
-### 33.1. Bốn ranh giới cần nhớ
+### 33.1. Four boundaries to remember
 
-1. **Input boundary:** Chỉ nhận fields client được phép cung cấp. Create/Update/PATCH dùng DTO phù hợp với từng use case, không bind nguyên Product entity và không copy mọi field vào managed state.
-2. **Authorization boundary:** Xác thực caller, kiểm tra tenant/resource/action/property permissions. DTO không tự ngăn IDOR/BOLA và không thay domain rules.
-3. **Persistence boundary:** Entity JPA, @Version, relationships, dirty checking, database constraints và transaction lifecycle vẫn có trách nhiệm riêng; input DTO không tự thay UNIQUE/FK/CHECK hoặc optimistic locking.
-4. **Output boundary:** Chỉ trả readable fields qua explicit response DTO/projection. Không serialize entity graph hoặc sensitive fields theo mặc định.
+1. **Input boundary:** Accept only fields the client is allowed to supply. Create/Update/PATCH use DTOs tailored to each use case; never bind the whole `Product` entity or copy all fields onto managed state.
+2. **Authorization boundary:** Authenticate callers and check tenant/resource/action/property permissions. DTOs do not prevent IDOR/BOLA automatically and do not replace domain rules.
+3. **Persistence boundary:** JPA entities, `@Version`, relationships, dirty checking, database constraints, and transaction lifecycles still carry their own responsibilities; input DTOs do not replace `UNIQUE`/`FK`/`CHECK` or optimistic locking.
+4. **Output boundary:** Return only readable fields via explicit response DTOs/projections. Never serialize entity graphs or sensitive fields by default.
 
-### 33.2. Ví dụ ngắn
+### 33.2. Short example
 
 Input:
 
@@ -2816,9 +2816,9 @@ return new ProductPublicResponse(
 );
 ~~~
 
-Những fields như tenantId, internalCost, status, deleted hoặc @Version không được client sửa chỉ vì chúng tồn tại trong entity. Nếu API quản trị cần xem hoặc thao tác chúng, phải có **DTO/use case và authorization riêng**.
+Fields such as `tenantId`, `internalCost`, `status`, `deleted`, or `@Version` must never be editable by clients merely because they exist on the entity. If an administrative API needs to view or manipulate them, provide a **separate DTO/use case and authorization**.
 
-### 33.3. DTO không phải lớp bảo mật duy nhất
+### 33.3. DTOs are not the only security layer
 
 ~~~text
 JSON/Request
@@ -2848,27 +2848,6 @@ Output DTO allowlist
 Safe JSON/API response
 ~~~
 
-Nếu thiếu authorization, DTO vẫn có thể lộ dữ liệu của người khác. Nếu thiếu domain rules, DTO hợp lệ có thể tạo trạng thái nghiệp vụ sai. Nếu thiếu database constraints, SQL writers ngoài JPA có thể làm hỏng dữ liệu. Nếu thiếu tests, một refactor hoặc mapper config mới có thể đưa field nhạy cảm trở lại response.
+Without authorization, a DTO can still leak someone else's data. Without domain rules, a valid DTO can still produce an invalid business state. Without database constraints, SQL writers outside JPA can corrupt data. Without tests, a refactor or new mapper config can slip sensitive fields back into responses.
 
-**Nguyên tắc cuối cùng:** **Entity mô tả dữ liệu được lưu và vòng đời persistence; Input DTO mô tả dữ liệu caller được phép yêu cầu thay đổi; Output DTO mô tả dữ liệu caller được phép nhận.** Ba hợp đồng này nên được thiết kế rõ ràng, phối hợp authorization, domain validation, JPA/SQL constraints và kiểm thử bảo mật để tránh overposting, dữ liệu bị lộ và phụ thuộc không cần thiết vào ORM internals.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+**Final principle:** **Entities describe stored data and persistence lifecycles; Input DTOs describe what callers are allowed to ask to change; Output DTOs describe what callers are allowed to receive.** These three contracts should be designed explicitly alongside authorization, domain validation, JPA/SQL constraints, and security testing to prevent overposting, data leaks, and unnecessary coupling to ORM internals.

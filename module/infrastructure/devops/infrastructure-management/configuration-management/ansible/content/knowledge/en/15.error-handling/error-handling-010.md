@@ -1,152 +1,152 @@
-# Thiết kế bù trừ và quay lui thay vì giả định playbook là giao dịch
+# Designing Compensation and Rollback Instead of Assuming Playbooks Are Transactions
 
-## 1. Vì sao playbook không tự động là một giao dịch?
+## 1. Why isn't a playbook automatically a transaction?
 
-Một lần triển khai thường gồm nhiều thay đổi: sao lưu file cấu hình, ghi phiên bản mới, kiểm tra cú pháp, reload dịch vụ và xác minh health endpoint. Nếu bước cuối thất bại, các task trước có thể **đã tạo side effect** trên máy đích. Ansible không tự động đưa mọi tài nguyên về trạng thái ban đầu như một transaction manager.
+A deployment typically involves multiple changes: backing up a config file, writing the new version, checking syntax, reloading the service, and verifying a health endpoint. If the final step fails, earlier tasks may **already have created side effects** on the target host. Ansible does not automatically revert all resources back to their initial state like a transaction manager.
 
-Trong mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, người học tự động hóa cấu hình hạ tầng qua inventory, kết nối, playbook, module, biến Jinja2, roles/collections, Vault và kiểm tra thay đổi trước khi chạy. Khi các bước này tác động tới nhiều máy hoặc hệ thống bên ngoài, cần một chính sách phục hồi có thể kiểm chứng.
+In module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, learners automate infrastructure configuration through inventories, connections, playbooks, modules, Jinja2 variables, roles/collections, Vault, and pre-run change checks. When these steps affect multiple machines or external systems, you need a verifiable recovery policy.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Rollback (quay lui):** đưa thành phần về phiên bản hoặc trạng thái trước đó, ví dụ khôi phục file cấu hình từ bản sao.
-- **Compensation (bù trừ):** thực hiện một hành động mới để đảo ngược hoặc giảm tác động nghiệp vụ đã xảy ra, ví dụ thu hồi quyền vừa cấp hoặc gửi yêu cầu hoàn tiền.
+- **Rollback:** returning a component to its previous version or state, such as restoring a configuration file from a backup copy.
+- **Compensation:** executing a new action to reverse or mitigate business side effects that already occurred, such as revoking newly granted permissions or issuing a refund request.
 
-Một playbook có thể phối hợp checkpoint, `block/rescue/always`, backup và task xác minh để thực hiện bù trừ. Nhưng đó vẫn là một **quy trình điều phối có trạng thái**, không phải transaction nguyên tử trên toàn bộ host, service và hệ thống bên ngoài.
+A playbook can coordinate checkpoints, `block/rescue/always`, backups, and verification tasks to perform compensation. Even so, it remains a **stateful orchestration workflow**, not an atomic transaction spanning all hosts, services, and external systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao playbook nhiều task không mặc định có tính nguyên tử.
-2. Xác định checkpoint, trạng thái trước thay đổi và điều kiện kích hoạt rollback.
-3. Dùng `block`, `rescue`, `always` để xử lý lỗi có chủ đích.
-4. Backup, triển khai, validate và khôi phục file cấu hình.
-5. Giữ trạng thái thất bại sau khi rollback thành công để báo cáo không sai lệch.
-6. Thiết kế rollout nhiều host có giới hạn phạm vi, tiêu chí dừng và đường phục hồi.
-7. Nhận diện các side effect không thể tự động hoàn tác như migration dữ liệu hoặc email đã gửi.
+1. Explain why multi-task playbooks are not atomic by default.
+2. Identify checkpoints, pre-change state, and rollback triggers.
+3. Use `block`, `rescue`, and `always` for intentional error handling.
+4. Back up, deploy, validate, and restore configuration files.
+5. Preserve a failed status after a successful rollback so reports are not misleading.
+6. Design multi-host rollouts with bounded scope, stop criteria, and recovery paths.
+7. Recognize non-reversible side effects such as data migrations or sent emails.
 
-## 2. Transaction và quy trình bù trừ khác nhau thế nào?
+## 2. How do transactions and compensation workflows differ?
 
-Trong cơ sở dữ liệu, transaction có thể cung cấp các thuộc tính ACID: atomicity, consistency, isolation và durability. Với transaction nguyên tử, thay đổi được commit hoặc có thể rollback theo cơ chế của hệ thống giao dịch.
+In databases, transactions can provide ACID properties: atomicity, consistency, isolation, and durability. With an atomic transaction, changes either commit together or roll back via the transaction engine.
 
-Playbook Ansible thường gọi nhiều module và dịch vụ qua các kết nối khác nhau. Mỗi task có thể hoàn tất độc lập và tạo side effect ngay trên managed node hoặc hệ thống bên ngoài. Nếu task sau thất bại, Ansible không có một nhật ký giao dịch chung để tự hoàn tác mọi thay đổi trước đó.
+An Ansible playbook invokes multiple modules and services across different connections. Each task can complete independently and leave immediate side effects on managed nodes or external systems. If a later task fails, Ansible has no shared transaction log to undo all prior modifications automatically.
 
-| Tiêu chí | Transaction do hệ thống quản lý | Playbook Ansible nhiều task |
+| Criterion | System-managed transaction | Multi-task Ansible playbook |
 | --- | --- | --- |
-| Atomicity | Có thể bảo đảm trong phạm vi transaction | Không mặc định; task trước có thể đã lưu thay đổi |
-| Consistency | Được kiểm soát bởi ràng buộc và logic giao dịch | Phụ thuộc validator, health check và chính sách playbook |
-| Isolation | Có cơ chế cô lập theo hệ thống giao dịch | Host hoặc dịch vụ khác có thể thấy trạng thái trung gian |
-| Durability | Do transaction engine quản lý | Phụ thuộc module, filesystem và hệ thống đích |
-| Rollback | Có thể do transaction engine thực hiện | Phải thiết kế backup và hành động phục hồi |
+| Atomicity | Can be guaranteed within transaction scope | Not by default; earlier tasks may have persisted changes |
+| Consistency | Enforced by transaction constraints and logic | Depends on validators, health checks, and playbook policy |
+| Isolation | Isolation mechanisms provided by transaction engine | Other hosts or services may observe intermediate states |
+| Durability | Managed by transaction engine | Depends on modules, filesystems, and target systems |
+| Rollback | Can be executed by transaction engine | Must explicitly design backups and recovery actions |
 
-Ví dụ:
+Example:
 
 ```text
-1. Tạo thư mục release
-2. Sao lưu cấu hình hiện tại
-3. Ghi file cấu hình mới
-4. Kiểm tra cú pháp
-5. Reload dịch vụ
-6. Gọi health endpoint
+1. Create release directory
+2. Back up current configuration
+3. Write new configuration file
+4. Check syntax
+5. Reload service
+6. Call health endpoint
 ```
 
-Nếu bước 5 thất bại, file mới có thể đã tồn tại trên đĩa. Nếu bước 6 thất bại, service có thể đã nạp cấu hình mới nhưng ứng dụng không phục vụ đúng. Ansible không tự hiểu rằng cần khôi phục file cũ, reload lại phiên bản cũ và xác minh hệ thống.
+If step 5 fails, the new file may already sit on disk. If step 6 fails, the service may already have loaded the new config yet fail to serve properly. Ansible does not automatically know to restore the old file, reload the old version, and re-verify the system.
 
-Một quy trình phục hồi phải trả lời được:
+A recovery workflow must answer:
 
-- **Đã thay đổi những gì?** File, package, service, quyền, dữ liệu hay tài nguyên bên ngoài.
-- **Trạng thái trước đó là gì?** Có backup, version ID hoặc snapshot không?
-- **Điều kiện kích hoạt là gì?** Validator thất bại, health check không đạt hay vượt ngưỡng lỗi?
-- **Thứ tự bù trừ thế nào?** Ví dụ khôi phục file trước rồi reload service.
-- **Nếu rollback cũng thất bại thì sao?** Giữ log, checkpoint và chuyển sang phục hồi thủ công.
+- **What changed?** Files, packages, services, permissions, data, or external resources.
+- **What was the prior state?** Are backups, version IDs, or snapshots available?
+- **What triggers recovery?** Failed validator, failing health check, or exceeded error threshold?
+- **In what order must compensation run?** For example, restore file first, then reload service.
+- **What if rollback also fails?** Preserve logs, checkpoints, and escalate to manual recovery.
 
-## 3. Chọn rollback hay compensation
+## 3. Choosing rollback or compensation
 
-Không phải mọi tác động đều có thể đảo ngược bằng cách sao chép file cũ.
+Not every side effect can be reversed by copying an old file back.
 
-| Tài nguyên/thay đổi | Chiến lược phù hợp | Giới hạn |
+| Resource/change | Appropriate strategy | Limitations |
 | --- | --- | --- |
-| File cấu hình | Backup, validate file mới, phục hồi bản cũ | Phải bảo toàn owner, mode, ACL, SELinux context khi cần |
-| Package | Ghi nhận phiên bản cũ rồi cài lại nếu repository còn gói đó | Dependency hoặc migration kèm theo có thể không đảo ngược |
-| Service | Khôi phục cấu hình rồi reload/restart | Session đang chạy và side effect không tự được phục hồi |
-| Release ứng dụng | Chuyển current pointer hoặc traffic về release cũ | Phải giữ release cũ và kiểm tra compatibility |
-| Database schema | Migration bù trừ/forward fix hoặc restore có kiểm soát | Downgrade có thể làm mất dữ liệu |
-| Tài khoản/quyền | Thu hồi quyền hoặc xóa tài khoản được tạo trong lần chạy | Không thu hồi được hành động đã được quyền đó thực hiện |
-| API bên ngoài | Gửi lệnh đối ứng có ID/idempotency key | Đối tác có thể timeout hoặc đã xử lý request |
-| Email/thông báo | Gửi thông báo đính chính | Không thu hồi được thư đã được đọc |
+| Configuration file | Back up, validate new file, restore old version | Must preserve owner, mode, ACLs, SELinux context when needed |
+| Package | Record old version and reinstall if repo retains that package | Accompanying dependencies or migrations may be irreversible |
+| Service | Restore config then reload/restart | Active sessions and side effects are not automatically recovered |
+| Application release | Switch current pointer or traffic back to old release | Must retain old release and check compatibility |
+| Database schema | Compensating/forward-fix migration or controlled restore | Downgrading can cause data loss |
+| Accounts/permissions | Revoke permissions or delete accounts created during run | Cannot undo actions already performed using that access |
+| External API | Send counter-request with ID/idempotency key | Partner may time out or already have processed the request |
+| Email/notification | Send correction notice | Cannot unsend an already-read message |
 
-**Rollback** đưa một thành phần về phiên bản trước; **compensation** xử lý tác động nghiệp vụ đã phát sinh. Ví dụ có thể rollback file cấu hình thanh toán nhưng khoản tiền đã gửi sang cổng thanh toán cần quy trình hoàn tiền riêng.
+**Rollback** returns a component to a prior version; **compensation** addresses business effects that already occurred. For instance, you can roll back a payment config file, whereas a charge already sent to a payment gateway requires a separate refund workflow.
 
-Nếu không thể xác định trạng thái trước đó hoặc không có hành động bù trừ hợp lệ, cần xem đây là rủi ro triển khai và bổ sung checkpoint/phương án vận hành trước khi chạy.
+If prior state cannot be captured or no valid compensation action exists, treat that as a deployment risk and add checkpoints or operational procedures before running.
 
-## 4. Thiết kế checkpoint trước thay đổi
+## 4. Designing pre-change checkpoints
 
-Checkpoint là bằng chứng về trạng thái hệ thống trước khi bước tiếp theo bắt đầu. Tùy loại tài nguyên, checkpoint có thể là:
+A checkpoint is evidence of system state prior to starting the next step. Depending on the resource, a checkpoint can be:
 
-- Bản sao file cấu hình cùng metadata và checksum.
-- Release ID hoặc image digest đang hoạt động.
-- Phiên bản package và dependency.
-- Snapshot database đã được xác minh khả năng restore.
-- Membership trong load balancer.
-- ID của request API, tài khoản hoặc quyền vừa tạo.
+- A copy of the configuration file with metadata and checksum.
+- The active release ID or image digest.
+- Package and dependency versions.
+- A database snapshot with verified restore capability.
+- Load balancer pool membership.
+- The ID of a newly created API resource, account, or permission grant.
 
-Checkpoint hữu ích phải được tạo **trước side effect**, truy xuất được trong nhánh rescue và gắn với host/release/run cụ thể. Không chỉ ghi “đã backup”; cần biết file nằm đâu, checksum nào và ai có quyền đọc.
+Useful checkpoints must be created **before side effects**, accessible inside `rescue`, and tied to a specific host/release/run. Never merely log "backed up"; record where the file lives, its checksum, and who has read access.
 
-Với file cấu hình Linux, quy trình checkpoint thường gồm:
+For Linux configuration files, a checkpoint flow typically includes:
 
-1. Dùng `stat` xác minh file nguồn tồn tại và là file thường.
-2. Tạo thư mục backup có quyền hạn chế.
-3. Sao chép file hiện tại vào đường dẫn riêng cho lần triển khai.
-4. Chỉ sau khi backup thành công mới triển khai file mới.
-5. Nếu bước sau thất bại, khôi phục bản checkpoint và kiểm tra lại dịch vụ.
+1. Use `stat` to confirm the source file exists and is a regular file.
+2. Create a backup directory with restricted permissions.
+3. Copy the current file to a run-specific path.
+4. Deploy the new file only after backup succeeds.
+5. If later steps fail, restore the checkpoint and re-verify the service.
 
-Đường dẫn backup nên chứa deployment ID hoặc release ID do pipeline cung cấp để các lần chạy không ghi đè cùng một bản. Nếu file là symlink, ACL hoặc có SELinux context, cần quyết định rõ thuộc tính nào phải bảo toàn.
+Backup paths should incorporate a pipeline-supplied deployment ID or release ID so consecutive runs do not overwrite one another. If the file is a symlink, has ACLs, or carries SELinux contexts, decide explicitly which attributes must be preserved.
 
-## 5. block, rescue và always
+## 5. block, rescue, and always
 
-Ansible hỗ trợ nhóm task trong `block` với các nhánh:
+Ansible lets you group tasks in a `block` with branches:
 
-- `block`: công việc bình thường.
-- `rescue`: chạy khi một task trong block trả trạng thái `failed`.
-- `always`: các task dọn dẹp hoặc ghi nhận sau block/rescue theo luồng xử lý của Ansible.
+- `block`: normal work.
+- `rescue`: runs when a task inside `block` returns `failed`.
+- `always`: cleanup or logging tasks running after `block`/`rescue` per Ansible's execution flow.
 
 ```yaml
 ---
-- name: Triển khai ứng dụng có nhánh phục hồi
+- name: Deploy application with recovery branch
   hosts: app
   tasks:
-    - name: Thay đổi cấu hình ứng dụng
+    - name: Change application configuration
       block:
-        - name: Thực hiện các bước triển khai
+        - name: Execute deployment steps
           ansible.builtin.debug:
-            msg: "Triển khai phiên bản mới"
+            msg: "Deploy new version"
       rescue:
-        - name: Xử lý khi một bước thất bại
+        - name: Handle when a step fails
           ansible.builtin.debug:
-            msg: "Thực hiện rollback hoặc compensation"
+            msg: "Execute rollback or compensation"
       always:
-        - name: Ghi nhận kết thúc quy trình
+        - name: Record workflow completion
           ansible.builtin.debug:
-            msg: "Đã kết thúc trên {{ inventory_hostname }}"
+            msg: "Completed on {{ inventory_hostname }}"
 ```
 
-Đây là skeleton minh họa, chưa phải quy trình rollback hoàn chỉnh.
+This is an illustrative skeleton, not a complete rollback workflow.
 
-`rescue` chỉ được kích hoạt khi task trong block trả trạng thái `failed`. Nó **không xử lý mọi loại lỗi**:
+`rescue` triggers only when a task inside `block` returns `failed`. It **does not handle every error type**:
 
-- Lỗi cú pháp hoặc định nghĩa task/playbook không kích hoạt rescue như lỗi module trong lúc chạy.
-- Host `UNREACHABLE` không kích hoạt nhánh `rescue`/`always` theo cơ chế block thông thường.
-- Task bị `skipped` không kích hoạt rescue.
+- Syntax errors or invalid task/playbook definitions do not trigger `rescue` like runtime module failures.
+- `UNREACHABLE` hosts do not trigger `rescue`/`always` via normal block semantics.
+- `skipped` tasks do not trigger `rescue`.
 
-Nếu task trong block thất bại nhưng tất cả task rescue thành công, Ansible coi lỗi đã được xử lý cho luồng điều khiển và có thể tiếp tục play. Tuy nhiên, recap vẫn ghi nhận rescued failure. Nếu mục tiêu triển khai phải bị đánh dấu thất bại dù rollback thành công, cần chủ động gọi `ansible.builtin.fail` ở cuối rescue.
+If a task in `block` fails yet all `rescue` tasks succeed, Ansible treats the failure as handled for control flow and can continue the play. Even so, the recap still records the rescued failure. If the deployment must count as failed even after successful rollback, explicitly call `ansible.builtin.fail` at the end of `rescue`.
 
-Rollback thành công chỉ chứng minh hệ thống đã được đưa về trạng thái an toàn theo thiết kế; nó không có nghĩa mục tiêu triển khai ban đầu đã thành công.
+A successful rollback only proves the system returned to a safe designed state; it does not mean the original deployment objective succeeded.
 
-## 6. Ví dụ: backup, triển khai, validate và rollback cấu hình
+## 6. Example: back up, deploy, validate, and roll back configuration
 
-Ví dụ sau giả định file `/etc/nginx/conf.d/site.conf` đã tồn tại trên Linux; Nginx và lệnh `nginx -t` đã được cài. Tài khoản Ansible có quyền đọc/ghi file và reload dịch vụ. Biến `deployment_id` phải do pipeline cung cấp và được xác thực để không chứa đường dẫn tùy ý.
+The following example assumes `/etc/nginx/conf.d/site.conf` already exists on Linux, with Nginx and `nginx -t` installed. The Ansible user has permissions to read/write the file and reload the service. The `deployment_id` variable must be supplied by the pipeline and validated against arbitrary path traversal.
 
 ```yaml
 ---
-- name: Triển khai Nginx có checkpoint và rollback cấu hình
+- name: Deploy Nginx with checkpoint and configuration rollback
   hosts: web
   become: true
   serial: 1
@@ -156,20 +156,20 @@ Ví dụ sau giả định file `/etc/nginx/conf.d/site.conf` đã tồn tại t
     backup_path: "{{ backup_root }}/{{ deployment_id }}/site.conf"
 
   tasks:
-    - name: Xác nhận file cấu hình hiện tại tồn tại
+    - name: Verify existing configuration file exists
       ansible.builtin.stat:
         path: "{{ nginx_config_path }}"
         follow: false
       register: nginx_config_stat
 
-    - name: Dừng nếu file hiện tại không phải file thường
+    - name: Stop if existing file is not a regular file
       ansible.builtin.assert:
         that:
           - nginx_config_stat.stat.exists | default(false)
           - nginx_config_stat.stat.isreg | default(false)
-        fail_msg: "Không có file cấu hình hiện tại để tạo checkpoint"
+        fail_msg: "No existing configuration file available to checkpoint"
 
-    - name: Tạo thư mục checkpoint cho lần triển khai
+    - name: Create checkpoint directory for this deployment
       ansible.builtin.file:
         path: "{{ backup_path | dirname }}"
         state: directory
@@ -177,7 +177,7 @@ Ví dụ sau giả định file `/etc/nginx/conf.d/site.conf` đã tồn tại t
         group: root
         mode: '0700'
 
-    - name: Sao lưu cấu hình hiện tại trên managed node
+    - name: Back up current configuration on managed node
       ansible.builtin.copy:
         src: "{{ nginx_config_path }}"
         dest: "{{ backup_path }}"
@@ -186,9 +186,9 @@ Ví dụ sau giả định file `/etc/nginx/conf.d/site.conf` đã tồn tại t
         group: root
         mode: '0600'
 
-    - name: Triển khai và xác minh cấu hình mới
+    - name: Deploy and verify new configuration
       block:
-        - name: Ghi file cấu hình Nginx mới
+        - name: Write new Nginx configuration file
           ansible.builtin.template:
             src: templates/site.conf.j2
             dest: "{{ nginx_config_path }}"
@@ -196,24 +196,24 @@ Ví dụ sau giả định file `/etc/nginx/conf.d/site.conf` đã tồn tại t
             group: root
             mode: '0644'
 
-        - name: Kiểm tra cú pháp cấu hình mới
+        - name: Validate syntax of new configuration
           ansible.builtin.command:
             cmd: nginx -t
           changed_when: false
 
-        - name: Reload Nginx sau khi validator thành công
+        - name: Reload Nginx after validator passes
           ansible.builtin.service:
             name: nginx
             state: reloaded
 
-        - name: Xác minh endpoint sau reload
+        - name: Verify endpoint after reload
           ansible.builtin.uri:
             url: http://127.0.0.1/health
             status_code: 200
             return_content: false
 
       rescue:
-        - name: Khôi phục file cấu hình từ checkpoint
+        - name: Restore configuration file from checkpoint
           ansible.builtin.copy:
             src: "{{ backup_path }}"
             dest: "{{ nginx_config_path }}"
@@ -222,168 +222,168 @@ Ví dụ sau giả định file `/etc/nginx/conf.d/site.conf` đã tồn tại t
             group: root
             mode: '0644'
 
-        - name: Kiểm tra cú pháp cấu hình đã khôi phục
+        - name: Validate syntax of restored configuration
           ansible.builtin.command:
             cmd: nginx -t
           changed_when: false
 
-        - name: Reload Nginx với cấu hình cũ
+        - name: Reload Nginx with previous configuration
           ansible.builtin.service:
             name: nginx
             state: reloaded
 
-        - name: Báo triển khai thất bại dù rollback đã hoàn tất
+        - name: Report deployment failure even after rollback completed
           ansible.builtin.fail:
             msg: >-
-              Triển khai thất bại tại task {{ ansible_failed_task.name }}.
-              Cấu hình cũ đã được khôi phục và xác minh.
-              Nguyên nhân: {{ ansible_failed_result.msg | default('không có chi tiết') }}
+              Deployment failed at task {{ ansible_failed_task.name }}.
+              Previous configuration was restored and verified.
+              Cause: {{ ansible_failed_result.msg | default('no details') }}
 
       always:
-        - name: Ghi nhận vị trí checkpoint
+        - name: Record checkpoint location
           ansible.builtin.debug:
-            msg: "Checkpoint của {{ inventory_hostname }}: {{ backup_path }}"
+            msg: "Checkpoint for {{ inventory_hostname }}: {{ backup_path }}"
 ```
 
-**Cách đọc ví dụ:**
+**Reading the example:**
 
-1. `stat` và `assert` xác nhận file thường tồn tại trước khi tạo bản sao.
-2. `copy` với `remote_src: true` sao lưu file **nội bộ trên managed node**, không tải về control node.
-3. `template` triển khai file mới.
-4. `nginx -t` kiểm tra cú pháp trước reload. `changed_when: false` vì đây là lệnh kiểm tra.
-5. Sau reload, `uri` kiểm tra endpoint trên loopback của managed node.
-6. Nếu một task trong block thất bại, rescue khôi phục checkpoint, validate lại, reload cấu hình cũ rồi gọi `fail` để giữ trạng thái thất bại của lần triển khai.
-7. `always` ghi lại vị trí backup; không xóa checkpoint vì cần dùng cho điều tra hoặc phục hồi tiếp.
+1. `stat` and `assert` verify a regular file exists before backing it up.
+2. `copy` with `remote_src: true` backs up the file **locally on the managed node**, without downloading it to the control node.
+3. `template` deploys the new file.
+4. `nginx -t` validates syntax before reload. `changed_when: false` applies because this is a check command.
+5. After reload, `uri` queries the endpoint on the managed node's loopback.
+6. If any task inside `block` fails, `rescue` restores the checkpoint, re-validates, reloads the old configuration, and calls `fail` to preserve the deployment's failed status.
+7. `always` logs the backup path; it does not delete the checkpoint because it may be needed for investigation or further recovery.
 
-Ví dụ này phù hợp cho một file Linux đã tồn tại. Nếu file được tạo mới, rollback cần xóa file mới và khôi phục trạng thái “không tồn tại”. Nếu file nguồn là symlink, có ACL hoặc SELinux context, phải bổ sung cách bảo toàn thuộc tính theo chính sách. Nếu rescue copy, validate hoặc reload cũng thất bại, hệ thống chưa được xác nhận phục hồi và cần giữ backup để điều tra.
+This example suits an existing Linux file. If the file is newly created, rollback should delete the new file and restore the "absent" state. If the source file is a symlink, has ACLs, or SELinux contexts, preserve those attributes according to policy. If the rescue copy, validation, or reload also fails, recovery is unconfirmed and the backup must be kept for investigation.
 
-Endpoint `/health` chỉ là ví dụ; cần thay bằng health check thực tế. Nên có retry/backoff trước khi kết luận ứng dụng không khỏe để tránh rollback do lỗi tạm thời.
+`/health` is merely an example; substitute your real health check. Use retries/backoff before concluding the application is unhealthy to avoid rolling back on transient glitches.
 
-## 7. Ghi nhận lỗi sau khi rollback
+## 7. Recording failure details after rollback
 
-Trong rescue, Ansible cung cấp hai biến đặc biệt:
+Inside `rescue`, Ansible exposes two special variables:
 
-| Biến | Nội dung |
+| Variable | Contents |
 | --- | --- |
-| `ansible_failed_task` | Task trả trạng thái failed và kích hoạt rescue |
-| `ansible_failed_result` | Kết quả trả về của task đó, tương tự dữ liệu từ register |
+| `ansible_failed_task` | Task that returned `failed` and triggered rescue |
+| `ansible_failed_result` | Return result of that task, similar to `register` data |
 
 ```yaml
 rescue:
-  - name: Ghi nhận task gây lỗi
+  - name: Record failing task
     ansible.builtin.debug:
       msg:
         failed_task: "{{ ansible_failed_task.name }}"
-        failure_message: "{{ ansible_failed_result.msg | default('không có chi tiết') }}"
+        failure_message: "{{ ansible_failed_result.msg | default('no details') }}"
 ```
 
-Chỉ ghi các trường được phép chia sẻ; kết quả module có thể chứa đường dẫn nội bộ, tham số hoặc dữ liệu nhạy cảm. Không gửi password/token vào log hoặc hệ thống ticket.
+Log only fields permitted to be shared; module results can contain internal paths, arguments, or sensitive data. Never send passwords/tokens to logs or ticketing systems.
 
-Sau khi rescue thành công, Ansible có thể tiếp tục play như thể lỗi block đã được xử lý. Nếu pipeline phải báo deployment failed, kết thúc rescue bằng `ansible.builtin.fail`. Nếu chính sách coi rollback là trạng thái phục hồi chấp nhận được và muốn play tiếp tục, hãy ghi metric/trạng thái riêng để phân biệt “deploy thành công” và “đã rollback”.
+After `rescue` finishes cleanly, Ansible can continue the play as though the block error were resolved. If the pipeline must report deployment failure, end `rescue` with `ansible.builtin.fail`. If policy treats rollback as an acceptable recovered state and lets the play continue, emit separate metrics/statuses distinguishing "deployment succeeded" from "rolled back."
 
-## 8. always và cleanup
+## 8. always and cleanup
 
-`always` phù hợp cho việc dọn file tạm, giải phóng lock, ghi thời điểm kết thúc hoặc gỡ maintenance marker khi điều kiện cho phép.
+`always` suits removing temporary files, releasing locks, recording end timestamps, or clearing maintenance markers when conditions permit.
 
 ```yaml
 tasks:
-  - name: Chạy validator với file tạm
+  - name: Run validator with temporary file
     block:
-      - name: Tạo file tạm
+      - name: Create temporary file
         ansible.builtin.tempfile:
           state: file
           suffix: .conf
         register: validator_temp
 
-      - name: Kiểm tra file tạm
+      - name: Check temporary file
         ansible.builtin.command:
           cmd: "/usr/local/bin/config-check {{ validator_temp.path }}"
         changed_when: false
 
     always:
-      - name: Xóa file tạm nếu đã tạo
+      - name: Remove temporary file if created
         ansible.builtin.file:
           path: "{{ validator_temp.path }}"
           state: absent
         when: validator_temp is defined and validator_temp.path is defined
 ```
 
-Đây là trích đoạn; validator phải tồn tại trên managed node. `always` không bảo đảm chạy trong mọi lỗi: unreachable host hoặc lỗi định nghĩa task không kích hoạt nhánh always theo cơ chế block thông thường. Không xóa checkpoint trong always nếu nó còn cần cho rollback lần hai hoặc điều tra. Phân biệt **temporary artifact** với **recovery checkpoint** và áp dụng retention riêng.
+This is a snippet; the validator must exist on the managed node. `always` is not guaranteed to run on every failure: unreachable hosts or invalid task definitions do not trigger `always` via standard block semantics. Do not delete checkpoints in `always` if they are still needed for a second rollback or investigation. Distinguish **temporary artifacts** from **recovery checkpoints** and apply separate retention rules.
 
-## 9. Nhiều host: bù trừ không phải rollback toàn cụm nguyên tử
+## 9. Multiple hosts: compensation is not an atomic cluster-wide rollback
 
-Giả sử play chạy trên ba host:
+Suppose a play runs across three hosts:
 
 ```text
-web01: deploy thành công
-web02: deploy thất bại, rollback thành công
-web03: chưa bắt đầu
+web01: deploy succeeded
+web02: deploy failed, rollback succeeded
+web03: not started yet
 ```
 
-Lúc này cụm không đồng nhất: `web01` dùng phiên bản mới, `web02` dùng phiên bản cũ, `web03` chưa thay đổi. Ansible không tự đảo ngược `web01` chỉ vì `web02` thất bại.
+At this point the cluster is heterogeneous: `web01` runs the new version, `web02` runs the old version, and `web03` is untouched. Ansible does not automatically revert `web01` simply because `web02` failed.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu rollout theo batch"] --> B["Cập nhật web01"]
+    A["Start batched rollout"] --> B["Update web01"]
     B --> C{"Health check web01"}
-    C -->|"Đạt"| D["Ghi nhận web01 phiên bản mới"]
-    C -->|"Không đạt"| E["Rollback web01"]
-    D --> F["Cập nhật web02"]
+    C -->|"Pass"| D["Record web01 on new version"]
+    C -->|"Fail"| E["Roll back web01"]
+    D --> F["Update web02"]
     F --> G{"Health check web02"}
-    G -->|"Đạt"| H["Ghi nhận web02 phiên bản mới"]
-    G -->|"Không đạt"| I["Rollback web02"]
-    I --> J["Dừng rollout và đánh giá cụm"]
-    H --> K["Tiếp tục batch kế tiếp"]
+    G -->|"Pass"| H["Record web02 on new version"]
+    G -->|"Fail"| I["Roll back web02"]
+    I --> J["Stop rollout and assess cluster"]
+    H --> K["Continue to next batch"]
 ```
 
-Các chiến lược có thể cân nhắc:
+Strategies to consider:
 
-| Chiến lược | Khi một host lỗi | Phù hợp khi |
+| Strategy | When a host fails | Suitable when |
 | --- | --- | --- |
-| Roll-forward | Giữ host đã lên bản mới, sửa lỗi ở host còn lại rồi tiếp tục | Phiên bản tương thích ngược |
-| Rollback theo host | Host lỗi quay lại bản cũ; host tốt giữ bản mới | Chấp nhận trạng thái hỗn hợp tạm thời |
-| Rollback toàn đợt | Đưa các host đã lên bản mới về bản cũ | Cần giữ cụm đồng nhất và rollback đã được kiểm thử |
-| Dừng và giữ trạng thái | Không tiếp tục host mới; thu thập bằng chứng và chuyển người vận hành | Nguyên nhân chưa rõ hoặc rollback có rủi ro |
+| Roll-forward | Keep updated hosts on new version, fix failing host and continue | Versions are backward-compatible |
+| Per-host rollback | Failed host reverts to old version; healthy hosts keep new version | Temporary mixed versions are acceptable |
+| Full-batch rollback | Revert all updated hosts back to old version | Cluster uniformity is mandatory and rollback is tested |
+| Stop and hold state | Do not touch remaining hosts; collect evidence and escalate | Root cause unclear or rollback carries risk |
 
-`serial` giới hạn số host trong một batch; nó không tự rollback các batch trước. `any_errors_fatal: true` có thể dừng play trên các host còn lại khi lỗi nghiêm trọng, nhưng cũng không tự khôi phục host đã triển khai thành công.
+`serial` limits hosts per batch; it does not roll back earlier batches automatically. `any_errors_fatal: true` can stop the play on remaining hosts on critical failure, yet it also does not revert already-updated hosts.
 
 ```yaml
 ---
-- name: Triển khai từng máy và dừng khi gặp lỗi
+- name: Deploy one machine at a time and stop on failure
   hosts: web
   serial: 1
   any_errors_fatal: true
   tasks:
-    - name: Triển khai và xác minh phiên bản
+    - name: Deploy and verify version
       block:
-        - name: Gọi task triển khai thực tế
+        - name: Invoke actual deployment task
           ansible.builtin.debug:
-            msg: "Thay bằng thao tác triển khai đã kiểm thử"
+            msg: "Replace with tested deployment actions"
 
-        - name: Xác minh health check
+        - name: Verify health check
           ansible.builtin.assert:
             that:
               - deployment_health_ok | default(false) | bool
       rescue:
-        - name: Chạy quy trình rollback của host hiện tại
+        - name: Run recovery workflow for current host
           ansible.builtin.debug:
-            msg: "Thay bằng các task phục hồi thực tế"
+            msg: "Replace with actual recovery tasks"
 
-        - name: Giữ trạng thái thất bại để dừng rollout
+        - name: Preserve failed status to stop rollout
           ansible.builtin.fail:
-            msg: "Host không đạt health check; dừng rollout"
+            msg: "Host failed health check; stopping rollout"
 ```
 
-Skeleton này không thực hiện cài đặt hay rollback; thay task `debug` bằng hành động đã kiểm thử. `fail` ở cuối rescue giữ lỗi triển khai để không tiếp tục như thể mục tiêu đã thành công.
+This skeleton neither installs software nor rolls back; replace `debug` tasks with tested actions. `fail` at the end of `rescue` preserves the deployment failure so execution does not continue as if the goal succeeded.
 
-## 10. Compensation cho API và tác động dữ liệu
+## 10. Compensation for APIs and data side effects
 
-Một số thao tác không thể khôi phục bằng cách copy file, ví dụ API tạo cloud resource, cấp quyền IAM, gửi job vào queue hoặc chạy database migration.
+Some actions cannot be restored by copying files, such as API calls creating cloud resources, granting IAM permissions, enqueueing jobs, or running database migrations.
 
-Nếu task tạo resource qua API, ghi nhận ID trả về:
+If a task creates a resource via an API, capture the returned ID:
 
 ```yaml
-- name: Tạo resource thử nghiệm qua API
+- name: Create test resource via API
   ansible.builtin.uri:
     url: "{{ api_base_url }}/resources"
     method: POST
@@ -393,15 +393,15 @@ Nếu task tạo resource qua API, ghi nhận ID trả về:
     status_code: 201
   register: create_resource_result
 
-- name: Lưu ID để dùng cho compensation
+- name: Store ID for compensation
   ansible.builtin.set_fact:
     created_resource_id: "{{ create_resource_result.json.id }}"
 ```
 
-Ví dụ giả định API trả JSON có `id`, endpoint hỗ trợ POST và xác thực được cấu hình an toàn. Khi cần bù trừ, chỉ xóa resource do lần chạy này tạo:
+This example assumes the API returns JSON containing `id`, supports POST, and uses secure authentication. When compensating, delete only the resource created by this run:
 
 ```yaml
-- name: Xóa resource vừa tạo nếu cần compensation
+- name: Delete newly created resource if compensation needed
   ansible.builtin.uri:
     url: "{{ api_base_url }}/resources/{{ created_resource_id }}"
     method: DELETE
@@ -413,133 +413,133 @@ Ví dụ giả định API trả JSON có `id`, endpoint hỗ trợ POST và xá
   when: created_resource_id is defined
 ```
 
-`404` được chấp nhận để thao tác xóa có thể lặp lại trong API phù hợp. API thật có thể trả mã khác; đọc hợp đồng API trước khi dùng. Không xóa tài nguyên chỉ dựa vào tên nếu chưa xác minh quyền sở hữu. Với timeout sau POST, resource có thể đã được tạo dù Ansible không nhận response; cần idempotency key hoặc bước truy vấn đối soát trước khi gửi lại.
+`404` is accepted so deletion can be retried cleanly on compliant APIs. Real APIs may return other codes; read the API contract first. Never delete resources by name alone without verifying ownership. When a POST times out, the resource may already have been created even though Ansible received no response; use idempotency keys or lookup reconciliation before retrying.
 
-### Database migration
+### Database migrations
 
-Migration dữ liệu cần chiến lược riêng:
+Data migrations require dedicated strategies:
 
-- **Expand-contract:** thêm schema tương thích cũ, triển khai ứng dụng hỗ trợ cả hai phiên bản, chuyển dữ liệu/traffic, rồi mới xóa phần cũ trong giai đoạn riêng.
-- **Forward fix:** sửa lỗi bằng migration mới thay vì cố downgrade schema.
-- **Backup/restore:** chỉ dùng khi đã xác minh tính nhất quán, thời điểm snapshot và khả năng phục hồi; restore có thể làm mất ghi nhận hợp lệ sau snapshot.
+- **Expand-contract:** add backward-compatible schema changes, deploy app supporting both versions, migrate data/traffic, then drop old elements in a later phase.
+- **Forward fix:** resolve defects with a new migration instead of attempting schema downgrades.
+- **Backup/restore:** use only when consistency, snapshot point-in-time, and restore capability are verified; restoring can lose valid writes made after the snapshot.
 
-Không đặt một lệnh `DROP COLUMN` hoặc restore database vào rescue như một thao tác hoàn tác chung. Nếu migration đã ghi dữ liệu mới, việc khôi phục phải đánh giá mất mát dữ liệu và giao dịch đang diễn ra.
+Never place `DROP COLUMN` or a database restore inside `rescue` as a generic undo step. Once a migration writes new data, recovery must account for data loss and active transactions.
 
-## 11. Handler và rollback
+## 11. Handlers and rollback
 
-Task triển khai template có thể notify handler reload. Nếu task sau đó thất bại trước điểm flush, handler mặc định có thể chưa chạy trên host đó. File trên đĩa đã đổi nhưng service vẫn dùng trạng thái cũ.
+A task deploying a template can notify a reload handler. If a subsequent task fails before flushing, handlers may remain unexecuted on that host by default. The file on disk changed while the service still runs with old state.
 
-Một cấu trúc rõ ràng:
+A clean structure:
 
-1. Validate nội dung mới bằng tham số `validate` của template hoặc task validator trước khi notify.
-2. Dùng `meta: flush_handlers` tại checkpoint cần thiết để áp dụng thay đổi rồi mới health check.
-3. Nếu health check thất bại, rollback file cũ và reload lần nữa.
-4. Nếu host unreachable, chuyển sang recovery ngoài băng.
+1. Validate new content with `template`'s `validate` parameter or a validator task before notifying.
+2. Use `meta: flush_handlers` at a defined checkpoint to apply changes before running health checks.
+3. If health checks fail, roll back the old file and reload again.
+4. If the host is unreachable, fall back to out-of-band recovery.
 
 ```yaml
 tasks:
-  - name: Triển khai file cấu hình đã qua validator
+  - name: Deploy validated configuration file
     ansible.builtin.template:
       src: app.conf.j2
       dest: /etc/app/app.conf
       validate: "/usr/local/bin/app-config-check %s"
     notify: reload app service
 
-  - name: Flush handler để dịch vụ nạp cấu hình
+  - name: Flush handlers so service loads configuration
     ansible.builtin.meta: flush_handlers
 
-  - name: Xác minh health endpoint sau reload
+  - name: Verify health endpoint after reload
     ansible.builtin.uri:
       url: http://127.0.0.1:8080/health
       status_code: 200
 ```
 
-`validate` chạy trình kiểm tra trên file tạm trước khi module ghi đè file đích. Lệnh validator và placeholder `%s` phải phù hợp ứng dụng; đây không phải shell pipeline tổng quát. Nếu health check thất bại, nhánh xử lý lỗi cần khôi phục backup và notify/reload cấu hình cũ có chủ đích.
+`validate` runs the checker on a temporary file before overwriting the destination. The validator command and `%s` placeholder must fit the application; this is not a general-purpose shell pipeline. If the health check fails, the error-handling branch should restore the backup and explicitly notify/reload the previous configuration.
 
-## 12. Idempotency của bước bù trừ
+## 12. Idempotency of compensation steps
 
-Một quy trình bù trừ tốt cần chịu được tình huống được gọi lại, ví dụ orchestration timeout hoặc người vận hành chạy lại playbook.
+A solid compensation flow must tolerate retries—for instance, if orchestration times out or an operator re-runs the playbook.
 
-| Bước bù trừ | Thiết kế dễ lặp | Rủi ro |
+| Compensation step | Repeatable design | Risk |
 | --- | --- | --- |
-| Khôi phục file | Copy checkpoint đã xác định về đúng đích | Backup bị ghi đè hoặc sai release ID |
-| Xóa resource | Xóa theo ID đã ghi nhận, chấp nhận trạng thái absent nếu API cho phép | Xóa nhầm resource do lần chạy khác tạo |
-| Thu hồi quyền | Đặt trạng thái absent/revoke theo principal và resource cụ thể | Thu hồi quyền dùng chung của người khác |
-| Chuyển traffic | Chọn release ID cụ thể và xác minh routing | Chuyển sang release không tương thích |
-| Restore database | Theo runbook có snapshot và checkpoint | Mất dữ liệu phát sinh sau snapshot |
+| Restore file | Copy identified checkpoint to exact destination | Backup overwritten or wrong release ID |
+| Delete resource | Delete by recorded ID, accept absent status if API permits | Accidentally deleting a resource from another run |
+| Revoke permissions | Set absent/revoke for exact principal and resource | Revoking shared permissions needed elsewhere |
+| Shift traffic | Select explicit release ID and verify routing | Switching to an incompatible release |
+| Restore database | Follow runbook with verified snapshot and checkpoint | Losing data committed after snapshot |
 
-Lưu trạng thái theo deployment ID, release ID hoặc transaction ID để compensation chỉ tác động lên tài nguyên của lần chạy đó. Tránh dựa vào tên hiển thị hoặc timestamp không được xác thực.
+Track state by deployment ID, release ID, or transaction ID so compensation affects only resources belonging to that run. Avoid relying on unvalidated display names or timestamps.
 
-## 13. Các lỗi và giới hạn
+## 13. Common failures and limitations
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Task trước đổi file, task sau fail | Ansible không tự rollback side effect | Tạo checkpoint và rescue |
-| Rescue thành công nhưng pipeline xanh | Ansible coi lỗi block đã được xử lý | Gọi `fail` sau rollback nếu deployment phải thất bại |
-| Rescue không chạy | Lỗi parse/definition, unreachable hoặc task không trả failed | Phân loại lỗi và có recovery ngoài băng |
-| Always không chạy | Lỗi không đi qua block handler, ví dụ unreachable | Không phụ thuộc only-on-host cleanup cho bảo đảm tuyệt đối |
-| Rollback copy thành công nhưng service lỗi | Chưa reload hoặc cấu hình cũ cũng không hợp lệ | Validate, reload, health check và cảnh báo |
-| Backup không tồn tại | Checkpoint thất bại hoặc chưa được tạo | Không triển khai khi checkpoint bắt buộc chưa sẵn sàng |
-| Rollback thất bại | Quyền, disk, file, service hoặc kết nối không khả dụng | Giữ backup/log, dừng rollout và chuyển phục hồi |
-| Host A mới, host B cũ | Rollout nhiều host không nguyên tử | Chọn roll-forward, rollback theo host hoặc toàn đợt |
-| Handler không chạy sau task fail | Handler pending thường không chạy trên failed host | Tổ chức flush/force có đánh giá hoặc rollback tường minh |
-| Compensation tạo tác động trùng | Operation không idempotent hoặc thiếu ID | Lưu idempotency key và kết quả từng bước |
+| Earlier task changed file, later task failed | Ansible does not auto-roll back side effects | Create checkpoints and use `rescue` |
+| Rescue succeeded yet pipeline stayed green | Ansible treats handled block errors as resolved | Call `fail` after rollback if deployment must fail |
+| Rescue did not run | Parse/definition error, unreachable host, or task did not return `failed` | Classify errors and maintain out-of-band recovery |
+| Always did not run | Failure bypassed block handler, e.g., unreachable | Never depend solely on on-host cleanup for hard guarantees |
+| Rollback copy succeeded yet service stays broken | Service not reloaded or old config also invalid | Validate, reload, health check, and alert |
+| Backup missing | Checkpoint failed or was never created | Do not deploy when mandatory checkpoints are unavailable |
+| Rollback failed | Permissions, disk, file, service, or connection unavailable | Retain backup/logs, stop rollout, escalate recovery |
+| Host A on new version, Host B on old version | Multi-host rollout is not atomic | Choose roll-forward, per-host rollback, or full-batch rollback |
+| Handler skipped after task failure | Pending handlers normally skip on failed hosts | Use explicit flush/force safely or explicit rollback |
+| Compensation created duplicate effects | Non-idempotent operation or missing ID | Store idempotency keys and step outcomes |
 
-Bốn điều rescue không thể thay thế:
+Four things rescue cannot replace:
 
-1. **Kết nối ngoài băng:** host unreachable thì Ansible không thể copy/restore qua kết nối đã mất.
-2. **Backup có thể khôi phục:** file checkpoint không chứng minh database hoặc application state đã được backup.
-3. **Tương thích phiên bản:** khôi phục file cũ không bảo đảm phiên bản cũ tương thích với dữ liệu hiện tại.
-4. **Quan sát sau phục hồi:** cần health check và trạng thái để xác nhận hệ thống thực sự phục vụ trở lại.
+1. **Out-of-band access:** if a host is unreachable, Ansible cannot copy/restore over a lost connection.
+2. **Restorable backups:** a file checkpoint does not prove databases or application states are backed up.
+3. **Version compatibility:** restoring an old config file does not guarantee the old version works with current data.
+4. **Post-recovery observation:** health checks and state verification are required to confirm service restoration.
 
-## 14. Kiểm tra trước khi áp dụng
+## 14. Pre-deployment checks
 
 ```bash
-# Kiểm tra cú pháp
+# Syntax check
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 
-# Xác nhận host trong phạm vi
+# Confirm hosts in scope
 ansible-playbook -i inventory.ini deploy.yml --list-hosts
 
-# Mô phỏng thay đổi nếu các module hỗ trợ
+# Simulate changes if modules support it
 ansible-playbook -i inventory.ini deploy.yml --check --diff
 
-# Thử trên một host đã được cấp quyền
+# Test on one authorized host
 ansible-playbook -i inventory.ini deploy.yml --limit web01
 ```
 
-`--check` không chứng minh nhánh rescue, API compensation hay rollback sẽ thành công. Một số module không hỗ trợ đầy đủ check mode; task phụ thuộc kết quả task trước có thể không có dữ liệu để đánh giá. `--diff` có thể lộ nội dung cấu hình, nên cần kiểm soát output và quyền đọc log.
+`--check` does not prove `rescue` branches, API compensation, or rollbacks will succeed. Some modules lack full check-mode support; tasks depending on earlier task outputs may lack data to evaluate. `--diff` can reveal configuration contents, so control output and log access.
 
-Sau thử nghiệm, xác minh:
+After testing, verify:
 
-- File mới/phục hồi có đúng owner, group, mode và context không.
-- Validator có thành công không.
-- Dịch vụ có active/running không.
-- Health endpoint và các phụ thuộc có hoạt động không.
-- Checkpoint đúng deployment ID và còn đọc được không.
-- Báo cáo phân biệt deploy thành công, rollback thành công và rollback thất bại không.
+- New/restored files have proper owner, group, mode, and context.
+- Validators pass.
+- Services are active/running.
+- Health endpoints and dependencies work properly.
+- Checkpoints match the deployment ID and remain readable.
+- Reports distinguish deployment success, rollback success, and rollback failure.
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-Thực hành trên VM Linux hoặc môi trường lab được cấp quyền. Không mô phỏng rollback dữ liệu production bằng lệnh phá hủy.
+Practice on Linux VMs or an authorized lab environment. Never simulate production data rollbacks with destructive commands.
 
-1. **Phân tích transaction:** liệt kê sáu task của một deployment và xác định task tạo side effect.
-2. **Checkpoint:** sao chép file cấu hình test vào thư mục backup riêng có quyền hạn chế; kiểm tra checksum.
-3. **Rollback:** thay file test bằng template cố ý sai, kích hoạt validator, khôi phục backup và kiểm tra nội dung cũ.
-4. **Giữ lỗi:** kết thúc rescue bằng `ansible.builtin.fail`; phân biệt deployment failed với rollback completed.
-5. **Cleanup:** tạo file tạm trong block và dùng always xóa file; thử cả success và failure.
-6. **Unreachable:** giải thích vì sao rescue không khôi phục được máy mất kết nối và thiết kế đường console ngoài băng.
-7. **Nhiều host:** dùng `serial: 1` trên hai VM lab; làm health check host thứ hai thất bại, ghi lại trạng thái từng host.
-8. **Compensation API:** tạo resource, ghi ID, xóa theo ID khi bước sau thất bại; xử lý trường hợp API timeout nhưng resource có thể đã tạo.
-9. **Database:** chọn migration giả định và thiết kế expand-contract hoặc forward fix; nêu rủi ro restore snapshot sau khi có dữ liệu mới.
+1. **Transaction analysis:** list six tasks in a deployment and identify which ones produce side effects.
+2. **Checkpoint:** copy a test config file into a private backup directory with restricted permissions; verify its checksum.
+3. **Rollback:** replace the test file with an intentionally invalid template, trigger the validator, restore the backup, and verify original content.
+4. **Preserve failure:** end `rescue` with `ansible.builtin.fail`; distinguish deployment failed from rollback completed.
+5. **Cleanup:** create a temporary file inside `block` and delete it in `always`; test both success and failure paths.
+6. **Unreachable:** explain why `rescue` cannot recover a disconnected machine and design an out-of-band console path.
+7. **Multiple hosts:** use `serial: 1` across two lab VMs; make the second host's health check fail and record each host's state.
+8. **API compensation:** create a resource, record its ID, delete by ID when a later step fails; handle timeouts where the resource may already exist.
+9. **Database:** pick a hypothetical migration and design an expand-contract or forward-fix plan; state risks of restoring a snapshot after new writes occur.
 
-**Tiêu chí hoàn thành:** bạn giải thích được vì sao playbook không phải transaction, tạo checkpoint trước thay đổi, khôi phục được file bằng rescue nhưng vẫn giữ trạng thái deployment failed, và nhận diện được các tác động nhiều host/hệ thống ngoài cần compensation riêng.
+**Completion criteria:** you can explain why playbooks are not transactions, create pre-change checkpoints, restore files via `rescue` while preserving failed deployment status, and identify multi-host or external side effects needing dedicated compensation.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Ansible — Blocks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`, `rescue`, `always`, `ansible_failed_task` và `ansible_failed_result`.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): task failed, unreachable host, `force_handlers`, `failed_when` và `changed_when`.
-- [Ansible — Strategies and rolling updates](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `serial`, batch và điều phối trên nhiều host.
-- [Ansible — ansible.builtin.copy](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/copy_module.html): sao chép file, `remote_src` và thuộc tính file.
-- [Ansible — ansible.builtin.template](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): render cấu hình và tham số `validate`.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn mô phỏng và kiểm tra diff trước triển khai.
+- [Ansible — Blocks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`, `rescue`, `always`, `ansible_failed_task`, and `ansible_failed_result`.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): failed tasks, unreachable hosts, `force_handlers`, `failed_when`, and `changed_when`.
+- [Ansible — Strategies and rolling updates](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `serial`, batches, and multi-host orchestration.
+- [Ansible — ansible.builtin.copy](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/copy_module.html): copying files, `remote_src`, and file attributes.
+- [Ansible — ansible.builtin.template](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): rendering configurations and the `validate` parameter.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation limits and inspecting diffs before deployment.

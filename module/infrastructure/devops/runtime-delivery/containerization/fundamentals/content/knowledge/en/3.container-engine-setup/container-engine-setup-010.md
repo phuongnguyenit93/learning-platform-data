@@ -1,47 +1,47 @@
-# Kiểm tra kết nối registry bằng một image tối giản
+# Testing Registry Connectivity with a Minimal Image
 
-Trước khi triển khai ứng dụng, cần xác nhận container engine có thể truy cập registry, tải image và khởi chạy container. Một lỗi pull image có thể xuất phát từ nhiều lớp khác nhau: engine chưa chạy, DNS không phân giải được, kết nối HTTPS bị chặn, chứng chỉ TLS không hợp lệ, xác thực thất bại, tài khoản thiếu quyền hoặc registry không có image được yêu cầu. Kiểm tra bằng một image nhỏ và quen thuộc giúp khoanh vùng vấn đề trước khi đưa ứng dụng thật vào quy trình triển khai.
+Before deploying applications, verify that the container engine can reach the registry, pull an image, and launch a container. An image pull failure can originate from many layers: the engine is not running, DNS cannot resolve, HTTPS connectivity is blocked, TLS certificates are invalid, authentication fails, the account lacks permissions, or the registry does not have the requested image. Testing with a small, familiar image helps isolate the issue before bringing real applications into the deployment workflow.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào thao tác kiểm tra đường đi từ container engine đến registry bằng image tối giản **hello-world**. Qua đó, người học phân biệt được lỗi kết nối registry với lỗi tạo container và biết cách kiểm tra xác thực, quyền truy cập, kiến trúc image cùng các thông báo lỗi thường gặp.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on verifying the path from container engine to registry using the minimal **hello-world** image. Through this, learners distinguish registry connectivity errors from container creation errors and learn how to inspect authentication, access permissions, image architecture, and common error messages.
 
-## 1. Phép kiểm tra cần xác nhận điều gì?
+## 1. What Should This Check Confirm?
 
-Một lệnh pull thành công cần nhiều thành phần phối hợp:
+A successful pull requires several components to work together:
 
-1. **Container engine hoạt động:** Docker CLI phải giao tiếp được với Docker Engine; với Podman, lệnh CLI phải có thể sử dụng môi trường container tương ứng.
-2. **Tên registry được phân giải:** DNS phải tìm được địa chỉ IP của registry và các host liên quan mà registry sử dụng.
-3. **Kết nối mạng và TLS hoạt động:** máy chạy engine cần truy cập được cổng HTTPS, thường là 443, và xác minh được chứng chỉ máy chủ.
-4. **API registry phản hồi:** endpoint registry có thể trả về phản hồi HTTP hợp lệ.
-5. **Xác thực và phân quyền phù hợp:** registry chấp nhận danh tính hoặc quyền truy cập công khai cho repository cần tải.
-6. **Image phù hợp với môi trường:** repository, tag hoặc digest tồn tại và image hỗ trợ kiến trúc của máy đích.
-7. **Máy có đủ tài nguyên:** engine có thể lưu các layer và tạo container.
+1. **Container engine is active:** Docker CLI must communicate with Docker Engine; with Podman, the CLI must be able to use the corresponding container environment.
+2. **Registry hostname resolves:** DNS must find the IP address of the registry and any associated hosts the registry uses.
+3. **Network and TLS connectivity work:** the machine running the engine must reach the HTTPS port, usually 443, and verify the server certificate.
+4. **Registry API responds:** the registry endpoint can return a valid HTTP response.
+5. **Authentication and authorization match:** the registry accepts the identity or public access permissions for the repository being pulled.
+6. **Image matches the environment:** the repository, tag, or digest exists and the image supports the target machine's architecture.
+7. **Machine has sufficient resources:** the engine can store layers and create containers.
 
-Lệnh pull kiểm tra phần giao tiếp giữa engine và registry. Lệnh run tiếp tục xác nhận engine có thể tạo và khởi chạy container từ image đã tải. Hai kết quả này giúp phân biệt lỗi phân phối image với lỗi ở bước chạy container.
+The pull command tests communication between the engine and the registry. The run command further confirms that the engine can create and start a container from the downloaded image. These two results help separate image distribution errors from errors in the container execution step.
 
-## 2. Chọn image tối giản để kiểm tra
+## 2. Choosing a Minimal Image for Testing
 
-Image **hello-world** trên Docker Hub phù hợp cho phép kiểm tra đầu tiên vì image nhỏ, có mục đích rõ ràng và không cần cấu hình ứng dụng. Khi chạy, container in một thông báo xác nhận engine đã khởi chạy image rồi kết thúc.
+The **hello-world** image on Docker Hub is ideal for an initial test because it is small, single-purpose, and needs no application configuration. When run, the container prints a message confirming the engine launched the image and then exits.
 
-Tên image đầy đủ là:
+The full image reference is:
 
 ~~~text
 docker.io/library/hello-world:latest
 ~~~
 
-Trong đó:
+Where:
 
-- **docker.io** là hostname registry Docker Hub.
-- **library** là namespace dành cho các official image phổ biến.
-- **hello-world** là repository của image.
-- **latest** là tag được yêu cầu. Tag này có thể được cập nhật theo thời gian.
+- **docker.io** is the Docker Hub registry hostname.
+- **library** is the namespace for popular official images.
+- **hello-world** is the image repository.
+- **latest** is the requested tag. This tag may be updated over time.
 
-Với một bài kiểm tra kết nối, tag **latest** tiện lợi vì dễ sử dụng. Trong quy trình build và phát hành cần tái lập, nên ghi nhận digest cụ thể thay vì dựa vào tag có thể thay đổi.
+For a connectivity check, the **latest** tag is convenient because it is simple to use. In build and release workflows requiring reproducibility, record the specific digest rather than relying on a mutable tag.
 
-## 3. Kiểm tra container engine trước khi truy cập registry
+## 3. Checking the Container Engine Before Accessing the Registry
 
-Trước hết, xác nhận CLI có thể giao tiếp với engine.
+First, confirm the CLI can communicate with the engine.
 
-Với Docker:
+With Docker:
 
 ~~~bash
 docker version
@@ -49,221 +49,221 @@ docker info
 docker context show
 ~~~
 
-Lệnh **docker version** hiển thị thông tin client và server. Nếu chỉ thấy phần client hoặc gặp lỗi không kết nối được server, hãy kiểm tra Docker Engine hoặc Docker Desktop đã khởi động chưa, người dùng có quyền truy cập engine không và Docker context có trỏ đến đúng endpoint không.
+**docker version** displays client and server details. If only the client section appears or a server connection error occurs, verify that Docker Engine or Docker Desktop is started, the user has permission to access the engine, and the Docker context points to the right endpoint.
 
-Lệnh **docker info** cung cấp thông tin daemon, hệ điều hành, kiến trúc, cấu hình proxy, storage driver và một số giới hạn. **docker context show** cho biết context đang được chọn. Nếu CLI kết nối tới một Docker Engine từ xa, các kiểm tra mạng tiếp theo cần được thực hiện trong môi trường của engine từ xa; kiểm tra từ máy đang mở terminal chưa chắc phản ánh cùng đường mạng.
+**docker info** provides daemon details, OS, architecture, proxy configuration, storage driver, and certain limits. **docker context show** displays the currently selected context. If the CLI connects to a remote Docker Engine, subsequent network checks must be performed inside the remote engine's environment; testing from the machine running the terminal may not reflect the same network path.
 
-Với Podman, có thể kiểm tra:
+With Podman, you can check:
 
 ~~~bash
 podman version
 podman info
 ~~~
 
-Podman thường chạy theo mô hình không cần daemon trung tâm. Tuy vậy, lệnh pull vẫn cần môi trường chạy của Podman có thể phân giải DNS, kết nối registry và lưu image.
+Podman typically runs without a central daemon. Even so, `pull` still requires Podman's runtime environment to resolve DNS, connect to the registry, and store images.
 
-## 4. Kiểm tra DNS, HTTPS và endpoint registry
+## 4. Checking DNS, HTTPS, and the Registry Endpoint
 
-Trước khi pull image, có thể kiểm tra endpoint registry từ máy hoặc môi trường đang chạy engine. Với Docker Hub:
+Before pulling an image, you can probe the registry endpoint from the machine or environment running the engine. For Docker Hub:
 
 ~~~bash
 curl -i https://registry-1.docker.io/v2/
 ~~~
 
-Một registry có thể trả về **200 OK** nếu endpoint cho phép truy cập trực tiếp, hoặc **401 Unauthorized** kèm header **WWW-Authenticate** nếu cần xác thực. Với endpoint Docker Hub, phản hồi 401 là tình huống bình thường: nó cho thấy kết nối HTTPS tới API registry đã tới được dịch vụ và registry đang yêu cầu client lấy thông tin xác thực phù hợp.
+A registry may return **200 OK** if the endpoint permits direct access, or **401 Unauthorized** with a **WWW-Authenticate** header if authentication is required. For Docker Hub's endpoint, a 401 response is normal: it shows that the HTTPS connection reached the registry API service and the registry is asking the client to obtain an appropriate authentication token.
 
-Với registry riêng, thay hostname bằng địa chỉ thực tế:
+For a private registry, replace the hostname with your actual address:
 
 ~~~bash
 curl -i https://registry.example.com/v2/
 ~~~
 
-Đọc cả mã trạng thái lẫn header phản hồi. Một số tín hiệu hữu ích:
+Inspect both the status code and response headers. Useful signals include:
 
-- **200 hoặc 401:** endpoint đã phản hồi qua HTTP. Với 401, cần tiếp tục xử lý challenge xác thực.
-- **Could not resolve host:** DNS không phân giải được hostname.
-- **Connection timed out hoặc connection refused:** đường mạng, firewall, proxy hoặc dịch vụ registry có thể không truy cập được.
-- **Certificate verify failed hoặc x509 error:** client không xác minh được chứng chỉ TLS, có thể do chứng chỉ hết hạn, hostname không khớp hoặc thiếu CA tin cậy.
-- **407 Proxy Authentication Required:** proxy yêu cầu xác thực riêng.
-- **404:** đường dẫn hoặc cấu hình reverse proxy có thể không chuyển tiếp đúng API registry.
-- **5xx:** registry, reverse proxy hoặc dịch vụ lưu trữ phía sau đang gặp lỗi.
+- **200 or 401:** the endpoint responded over HTTP. On 401, proceed through the authentication challenge.
+- **Could not resolve host:** DNS cannot resolve the hostname.
+- **Connection timed out or connection refused:** network path, firewall, proxy, or registry service may be unreachable.
+- **Certificate verify failed or x509 error:** client cannot verify the TLS certificate, possibly due to expiration, hostname mismatch, or a missing trusted CA.
+- **407 Proxy Authentication Required:** proxy requires separate authentication.
+- **404:** path or reverse proxy configuration may not forward the registry API properly.
+- **5xx:** the registry, reverse proxy, or backend storage service is encountering an error.
 
-Trên Windows PowerShell, có thể kiểm tra DNS và cổng TCP:
+In Windows PowerShell, you can test DNS and TCP port connectivity:
 
 ~~~powershell
 Resolve-DnsName registry.example.com
 Test-NetConnection registry.example.com -Port 443
 ~~~
 
-Những phép kiểm tra trên xác nhận đường đi từ môi trường thực hiện lệnh. Nếu Docker Engine nằm trong VM, WSL hoặc một máy từ xa, cần kiểm tra proxy, DNS và firewall ở chính môi trường engine. Một lệnh curl chạy được trên máy host không bảo đảm daemon cũng có cùng cấu hình mạng.
+These checks verify the path from the environment running the command. If Docker Engine resides inside a VM, WSL, or a remote host, verify proxy, DNS, and firewall settings inside that engine environment. A `curl` command succeeding on the host does not guarantee the daemon shares the same network configuration.
 
-## 5. Pull image tối giản từ registry
+## 5. Pulling the Minimal Image from the Registry
 
-Khi engine đã hoạt động và endpoint registry có thể truy cập, yêu cầu tải image:
+Once the engine is running and the registry endpoint is reachable, pull the image:
 
 ~~~bash
 docker pull docker.io/library/hello-world:latest
 ~~~
 
-Kết quả thành công thường hiển thị các layer đã tải hoặc đã có sẵn, sau đó báo image đã được tải hoặc đã cập nhật. Lệnh pull cần truy vấn registry để phân giải tag thành manifest. Nếu layer đã có trong cache cục bộ, engine có thể không tải lại bytes của layer đó.
+A successful result typically lists layers downloaded or already present, then reports the image was downloaded or is up to date. `pull` queries the registry to resolve the tag into a manifest. If layers already exist in the local cache, the engine may skip re-downloading those layer bytes.
 
-Để buộc thao tác chạy yêu cầu kiểm tra image từ registry trước khi tạo container, có thể dùng:
+To force a run operation to check the image against the registry before creating the container, you can use:
 
 ~~~bash
 docker run --pull=always --rm docker.io/library/hello-world:latest
 ~~~
 
-Tùy phiên bản engine, cú pháp **--pull=always** có thể không được hỗ trợ. Khi đó, chạy riêng lệnh **docker pull** trước rồi mới chạy container.
+Depending on engine version, `--pull=always` may not be supported. In that case, run `docker pull` separately before running the container.
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman pull docker.io/library/hello-world:latest
 podman run --rm docker.io/library/hello-world:latest
 ~~~
 
-Nếu pull thành công, engine đã có thể liên lạc với registry, lấy manifest và nhận các blob cần thiết cho image. Nếu lệnh báo image đã tồn tại, hãy nhớ rằng cache có thể giúp bỏ qua tải layer; dùng lệnh pull tường minh hoặc chính sách pull luôn để kiểm tra lại registry.
+If the pull succeeds, the engine contacted the registry, retrieved the manifest, and fetched the necessary blobs. If it reports the image already exists, remember that caching can skip downloading layers; use an explicit pull or an always-pull policy to re-verify registry access.
 
-## 6. Khởi chạy container và đọc kết quả
+## 6. Running the Container and Reading the Output
 
-Sau khi tải image, khởi chạy:
+After pulling the image, run it:
 
 ~~~bash
 docker run --rm docker.io/library/hello-world:latest
 ~~~
 
-Container in thông báo chào mừng rồi kết thúc. Đây là hành vi được thiết kế của image **hello-world**, không phải dấu hiệu container bị lỗi. Tham số **--rm** yêu cầu engine xóa container sau khi tiến trình kết thúc; image vẫn được lưu cục bộ.
+The container prints a welcome message and exits. This is the intended behavior of **hello-world**, not a sign of container failure. The **--rm** flag instructs the engine to delete the container after the process exits; the image remains stored locally.
 
-Có thể kiểm tra image và metadata bằng:
+You can inspect the image and its metadata with:
 
 ~~~bash
 docker image ls hello-world
 docker image inspect docker.io/library/hello-world:latest
 ~~~
 
-Lệnh **docker image ls** cho biết image có trong kho cục bộ. **docker image inspect** hiển thị cấu hình, ID, kiến trúc, hệ điều hành và các RepoDigest mà engine ghi nhận. Nếu cần lưu bằng chứng cho một lần kiểm tra, hãy ghi lại thời điểm, registry, repository, tag hoặc digest, kiến trúc máy và kết quả pull/run.
+**docker image ls** confirms the image is in the local store. **docker image inspect** displays configuration, ID, architecture, OS, and RepoDigests recorded by the engine. If you need to record evidence for a check, log the timestamp, registry, repository, tag or digest, machine architecture, and pull/run outcome.
 
-Một lần chạy thành công xác nhận engine đã tạo và khởi chạy container từ image. Image **hello-world** không cần gọi API bên ngoài trong lúc chạy, vì vậy kết quả này không chứng minh mọi kết nối outbound từ mạng container đều hoạt động.
+A successful run confirms the engine created and started a container from the image. **hello-world** does not make external API calls at runtime, so this result does not prove all outbound connectivity from container networks works.
 
-## 7. Kiểm tra registry riêng có xác thực
+## 7. Testing an Authenticated Private Registry
 
-Với image công khai trên Docker Hub, có thể pull mà không cần đăng nhập trong nhiều trường hợp. Registry riêng thường yêu cầu client xác thực trước khi truy cập repository.
+Public images on Docker Hub can often be pulled without logging in. Private registries usually require clients to authenticate before accessing repositories.
 
-Đăng nhập bằng Docker:
+Log in with Docker:
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-CLI sẽ yêu cầu thông tin xác thực theo cách tương tác. Trong pipeline tự động, dùng token hoặc credential được cấp riêng và truyền mật khẩu qua standard input:
+The CLI prompts for credentials interactively. In automated pipelines, use a dedicated token or credential and pass the password via standard input:
 
 ~~~bash
 printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" \
   --username "$REGISTRY_USER" --password-stdin
 ~~~
 
-Các biến môi trường cần được lấy từ secret store của pipeline. Không đặt mật khẩu trực tiếp trong câu lệnh, Dockerfile, file cấu hình được commit hoặc log build. Tài khoản kiểm tra nên chỉ có quyền **pull** đối với repository cần xác minh.
+Environment variables should be retrieved from the pipeline's secret store. Never embed passwords directly in command lines, Dockerfiles, committed config files, or build logs. Test accounts should have only **pull** permission on the repository being verified.
 
-Sau khi đăng nhập, pull image từ repository riêng:
+After logging in, pull the image from the private repository:
 
 ~~~bash
 docker pull registry.example.com/team/hello-world:1.0
 ~~~
 
-Nếu đăng nhập thành công nhưng pull trả về **denied** hoặc **insufficient_scope**, tài khoản có thể đã được xác thực nhưng chưa được cấp quyền đọc repository. Cần kiểm tra scope và ACL của repository. Khi kết thúc bài kiểm tra trên máy dùng chung, có thể đăng xuất:
+If login succeeds but pulling returns **denied** or **insufficient_scope**, the account is authenticated but lacks read permission on that repository. Check repository scopes and ACLs. When finishing tests on a shared machine, log out:
 
 ~~~bash
 docker logout registry.example.com
 ~~~
 
-Với Podman, các lệnh tương ứng là **podman login**, **podman pull** và **podman logout**.
+With Podman, the equivalent commands are **podman login**, **podman pull**, and **podman logout**.
 
-## 8. Phân biệt các lớp kết nối khi chẩn đoán
+## 8. Separating Connection Layers During Diagnosis
 
-Không phải mọi lỗi pull đều là lỗi mạng. Hãy xác định bước đầu tiên thất bại:
+Not every pull error is a network error. Identify the first step that fails:
 
-| Lớp kiểm tra | Dấu hiệu thành công | Ví dụ lỗi | Hướng xử lý |
+| Check layer | Success indicator | Error example | Action |
 |---|---|---|---|
-| CLI và engine | **docker version** có cả client/server; **docker info** trả thông tin | Cannot connect to the Docker daemon | Khởi động engine, kiểm tra quyền và context |
-| DNS | Hostname registry phân giải được | Could not resolve host | Kiểm tra DNS, VPN, search domain và cấu hình resolver |
-| TCP và TLS | Kết nối HTTPS tới registry hoàn tất | Timeout, refused, x509 | Kiểm tra firewall, proxy, cổng 443, CA và chứng chỉ |
-| Registry API | **/v2/** trả 200 hoặc challenge 401 | 404, 5xx hoặc phản hồi proxy | Kiểm tra URL, reverse proxy và trạng thái registry |
-| Xác thực | Client lấy được token hợp lệ | unauthorized, token invalid | Kiểm tra credential, realm, thời hạn token và đồng hồ hệ thống |
-| Phân quyền | Repository cho phép thao tác pull | denied, insufficient_scope | Cấp quyền pull đúng repository |
-| Repository và reference | Manifest của tag/digest được tìm thấy | manifest unknown, name unknown | Kiểm tra tên registry, namespace, repository và tag |
-| Kiến trúc | Manifest có nền tảng tương thích | no matching manifest | Chọn image hỗ trợ kiến trúc hoặc chỉ định nền tảng phù hợp |
-| Lưu trữ cục bộ | Layer được ghi vào image store | no space left on device | Giải phóng dung lượng hoặc tăng dung lượng lưu trữ engine |
+| CLI and engine | **docker version** shows client/server; **docker info** returns details | Cannot connect to the Docker daemon | Start engine, check permissions and context |
+| DNS | Registry hostname resolves | Could not resolve host | Check DNS, VPN, search domain, and resolver config |
+| TCP and TLS | HTTPS connection to registry completes | Timeout, refused, x509 | Check firewall, proxy, port 443, CA, and certificates |
+| Registry API | **/v2/** returns 200 or 401 challenge | 404, 5xx, or proxy error | Check URL, reverse proxy, and registry status |
+| Authentication | Client obtains a valid token | unauthorized, token invalid | Check credentials, realm, token expiry, and system clock |
+| Authorization | Repository allows pull | denied, insufficient_scope | Grant pull permission on the target repository |
+| Repository and reference | Manifest for tag/digest is found | manifest unknown, name unknown | Check registry name, namespace, repository, and tag |
+| Architecture | Manifest has a compatible platform | no matching manifest | Choose an image supporting the architecture or specify matching platform |
+| Local storage | Layers are written to image store | no space left on device | Free disk space or expand engine storage capacity |
 
-Một cách tiếp cận hiệu quả là xử lý từ lớp thấp lên lớp cao. Trước tiên kiểm tra engine, sau đó DNS/TLS, endpoint API, xác thực, quyền và cuối cùng là manifest, kiến trúc cùng lưu trữ. Cách làm này tránh thay đổi credential khi nguyên nhân thực tế là DNS hoặc chứng chỉ.
+An effective approach is troubleshooting from lower layers upward: first check the engine, then DNS/TLS, API endpoint, authentication, permissions, and finally manifest, architecture, and storage. This avoids changing credentials when the real culprit is DNS or a certificate.
 
-## 9. Các lỗi phổ biến và cách khắc phục
+## 9. Common Errors and Fixes
 
-**Không kết nối được Docker Engine.** Lỗi này xuất hiện trước khi client gọi registry. Kiểm tra Docker Desktop hoặc dịch vụ Docker đã chạy, context đang chọn và quyền truy cập socket/pipe. Nếu dùng engine từ xa, kiểm tra kết nối đến endpoint từ xa.
+**Cannot connect to Docker Engine.** This occurs before the client calls the registry. Verify Docker Desktop or the Docker service is running, check the active context, and inspect socket/pipe permissions. If using a remote engine, test connectivity to the remote endpoint.
 
-**Không phân giải được hostname.** Kiểm tra hostname registry được viết đúng, DNS của môi trường engine, VPN và cấu hình proxy. Với registry nội bộ, có thể cần kết nối mạng công ty hoặc DNS nội bộ.
+**Could not resolve hostname.** Verify the registry hostname spelling, engine environment DNS, VPN, and proxy settings. Internal registries may require corporate network or internal DNS access.
 
-**Lỗi chứng chỉ TLS.** Kiểm tra ngày giờ hệ thống, thời hạn chứng chỉ, hostname trong SAN và chuỗi CA. Nếu tổ chức dùng CA nội bộ hoặc proxy kiểm tra TLS, cần cài CA tin cậy theo hướng dẫn của nền tảng. Không tắt xác minh TLS để né lỗi trong môi trường thật.
+**TLS certificate error.** Check system date and time, certificate expiration, hostname in SANs, and the CA chain. If your organization uses an internal CA or TLS-inspecting proxy, install the trusted CA according to platform guidelines. Never disable TLS verification to bypass errors in real environments.
 
-**401 Unauthorized.** Registry chưa nhận được thông tin xác thực phù hợp. Đọc header **WWW-Authenticate**, đăng nhập vào đúng hostname và để client yêu cầu token có scope cần thiết. Token có thể hết hạn hoặc được cấp cho một service khác.
+**401 Unauthorized.** The registry has not received valid credentials. Inspect the **WWW-Authenticate** header, log in to the exact hostname, and ensure the client requests a token with the required scope. Tokens may be expired or issued for a different service.
 
-**403 Forbidden hoặc denied.** Danh tính có thể đã được xác thực nhưng không có quyền pull repository. Kiểm tra namespace, quyền của service account và chính sách repository.
+**403 Forbidden or denied.** The identity may be authenticated yet lack permission to pull the repository. Check namespace, service account permissions, and repository policies.
 
-**429 Too Many Requests hoặc thông báo rate limit.** Registry giới hạn số request hoặc lượt pull. Dùng credential được cấp, giảm pull lặp lại, tận dụng cache phù hợp và retry theo thời gian chờ mà registry chỉ định.
+**429 Too Many Requests or rate limit message.** The registry limits request or pull rates. Use issued credentials, reduce redundant pulls, leverage appropriate caches, and retry per registry-specified wait times.
 
-**manifest unknown hoặc repository not found.** Xác nhận đường dẫn repository, namespace, tag và registry. Một số registry không tiết lộ repository riêng chưa được cấp quyền và có thể trả 404 thay cho thông báo quyền chi tiết.
+**manifest unknown or repository not found.** Confirm the repository path, namespace, tag, and registry. Some registries conceal unauthorized private repositories and return 404 instead of detailed permission errors.
 
-**no matching manifest for the requested platform.** Kết nối registry có thể vẫn hoạt động; image không có manifest phù hợp với hệ điều hành hoặc kiến trúc engine đang chạy. Kiểm tra kiến trúc bằng **docker info** hoặc metadata image, rồi chọn bản build phù hợp.
+**no matching manifest for the requested platform.** Registry connectivity may be fine; the image lacks a manifest for the OS or architecture the engine is running. Check architecture via **docker info** or image metadata, and choose a matching build.
 
-**no space left on device.** Engine đã có thể tải dữ liệu nhưng không còn dung lượng lưu image hoặc layer tạm. Kiểm tra dung lượng filesystem và image không còn sử dụng trước khi dọn dẹp.
+**no space left on device.** The engine could download data but ran out of space to store images or temporary layers. Check filesystem capacity and unused images before cleaning up.
 
-## 10. Những điểm dễ nhầm khi kiểm tra kết nối
+## 10. Common Pitfalls When Testing Connectivity
 
-**Pull image và mạng của container là hai phép kiểm tra khác nhau.** Khi pull, tiến trình engine truy cập registry để lấy image. Khi container chạy, nó sử dụng network namespace và cấu hình mạng của container. Pull thành công không chứng minh ứng dụng trong container gọi được database, DNS hoặc API bên ngoài.
+**Image pulling and container networking are two different tests.** During a pull, the engine process accesses the registry to fetch the image. When a container runs, it uses the container's network namespace and network configuration. A successful pull does not prove an application inside the container can reach external databases, DNS, or APIs.
 
-**Đăng nhập thành công không chứng minh có quyền pull mọi repository.** Token có thể chỉ chứa một scope hoặc một nhóm repository. Hãy thực hiện pull trên đúng repository cần triển khai để xác minh quyền thực tế.
+**Successful login does not prove pull permission for every repository.** A token may cover only one scope or repository group. Pull from the exact repository required for deployment to verify actual permissions.
 
-**Image đã có trong cache không có nghĩa registry hiện đang truy cập được.** Một container có thể chạy từ image cục bộ dù registry đang mất kết nối. Muốn kiểm tra registry, cần thực hiện pull tường minh hoặc yêu cầu engine luôn kiểm tra image trước khi chạy.
+**An image already in cache does not mean the registry is currently reachable.** A container can run from a cached local image even when the registry is offline. To test registry connectivity, run an explicit pull or force the engine to check the image before running.
 
-**Kiểm tra từ máy host có thể khác môi trường của engine.** Docker Desktop có thể chạy engine trong VM; Docker context có thể trỏ đến một host từ xa. DNS, proxy, CA và firewall phải được kiểm tra trong đúng môi trường thực hiện pull.
+**Testing from the host may differ from the engine's environment.** Docker Desktop may run the engine inside a VM; Docker context may point to a remote host. DNS, proxy, CA, and firewall must be verified in the exact environment performing the pull.
 
-**Tag không phải định danh bất biến.** Tag như **latest** có thể trỏ đến nội dung khác theo thời gian. Khi cần đối chiếu kết quả kiểm thử hoặc triển khai, ghi lại digest mà engine nhận được.
+**Tags are not immutable identifiers.** Tags like **latest** can point to different content over time. When recording test or deployment results, capture the digest received by the engine.
 
-## 11. Quy trình kiểm tra nhanh có thể lặp lại
+## 11. Quick Repeatable Verification Procedure
 
-Với Docker Engine đã được cài đặt, quy trình cơ bản gồm:
+With Docker Engine installed, the basic procedure is:
 
 ~~~bash
-# 1. Kiểm tra client và engine
+# 1. Check client and engine
 docker version
 docker info
 
-# 2. Kiểm tra endpoint registry
+# 2. Check registry endpoint
 curl -i https://registry-1.docker.io/v2/
 
-# 3. Pull image tối giản
+# 3. Pull minimal image
 docker pull docker.io/library/hello-world:latest
 
-# 4. Chạy container và quan sát thông báo
+# 4. Run container and observe output
 docker run --rm docker.io/library/hello-world:latest
 
-# 5. Ghi nhận metadata image
+# 5. Record image metadata
 docker image inspect docker.io/library/hello-world:latest
 ~~~
 
-Nếu registry yêu cầu đăng nhập, thêm bước **docker login** trước khi pull. Với registry riêng, thay endpoint và image reference bằng hostname, repository và tag được cấp. Lưu lại kết quả từng bước để biết chính xác lỗi xuất hiện ở lớp nào.
+If the registry requires login, add a **docker login** step before pulling. For a private registry, substitute the provided hostname, repository, and tag. Record the result of each step to pinpoint which layer any failure occurs in.
 
-## 12. Checklist hoàn tất
+## 12. Completion Checklist
 
-Một lần kiểm tra registry có thể xem là đạt khi:
+A registry connectivity check passes when:
 
-- CLI giao tiếp được với container engine đúng context.
-- Môi trường chạy engine phân giải được hostname registry và kết nối HTTPS.
-- Endpoint API trả phản hồi hợp lệ; challenge xác thực được hiểu đúng.
-- Tài khoản có quyền pull image từ repository mục tiêu nếu repository yêu cầu xác thực.
-- Image tối giản được pull thành công và digest/metadata có thể kiểm tra.
-- Container từ image đó được tạo và chạy, sau đó kết thúc theo thiết kế.
-- Kết quả được ghi nhận cùng hostname, repository, tag/digest, kiến trúc và thời điểm kiểm tra.
+- The CLI communicates with the container engine in the right context.
+- The engine runtime environment resolves the registry hostname and connects over HTTPS.
+- The API endpoint returns a valid response; authentication challenges are understood.
+- The account has pull permission on the target repository if authentication is required.
+- The minimal image pulls successfully and its digest/metadata can be inspected.
+- A container from that image is created, runs, and exits as designed.
+- Results are recorded with hostname, repository, tag/digest, architecture, and test timestamp.
 
-## Kết luận
+## Conclusion
 
-Image tối giản **hello-world** cung cấp phép thử nhanh để xác nhận container engine có thể liên lạc với registry, tải manifest và layer, rồi khởi chạy container. Để tìm nguyên nhân khi thất bại, cần kiểm tra theo từng lớp: engine, DNS, HTTPS/TLS, API registry, xác thực, quyền repository, manifest, kiến trúc và dung lượng lưu trữ. Khi ghi nhận digest cùng kết quả pull/run và thực hiện kiểm tra trong đúng môi trường của engine, nhóm vận hành có thể xác định chính xác đường phân phối image đã sẵn sàng cho bước triển khai tiếp theo hay chưa.
+The minimal **hello-world** image provides a quick test to verify that the container engine can contact a registry, fetch manifests and layers, and launch a container. To diagnose failures, check layer by layer: engine, DNS, HTTPS/TLS, registry API, authentication, repository permissions, manifest, architecture, and storage capacity. Recording digests alongside pull/run results and running checks in the engine's actual environment lets operations teams determine accurately whether the image delivery path is ready for subsequent deployment steps.

@@ -1,39 +1,39 @@
-# Kiểm thử CRUD và số hàng bị ảnh hưởng
+# Testing CRUD and Affected Row Counts
 
-Trong MyBatis, một lệnh insert, update hoặc delete thường trả về số hàng bị ảnh hưởng qua giá trị `int` của phương thức mapper. Con số này hữu ích, nhưng không đủ để chứng minh thao tác đúng: câu SQL có thể tác động đúng một dòng nhưng sai cột, sai bản ghi hoặc chưa được commit.
+In MyBatis, an insert, update, or delete statement typically returns the affected row count as an `int` from the mapper method. That number is useful, but not sufficient to prove the operation was right: a SQL statement can affect exactly one row yet touch the wrong column, the wrong record, or remain uncommitted.
 
-Kiểm thử CRUD nên kết hợp hai loại bằng chứng: **kết quả của lời gọi mapper** và **trạng thái dữ liệu mà database thực sự giữ**. Với update hoặc delete có phạm vi, cần thêm bằng chứng rằng các bản ghi ngoài đích không bị thay đổi.
+CRUD tests should combine two kinds of evidence: **the mapper return value** and **the actual data state held by the database**. For scoped updates or deletes, add evidence that out-of-scope records were left untouched.
 
-## 1. Hiểu đúng các kết quả trả về
+## 1. Understand return values accurately
 
-| Thao tác hoặc kết quả | Ý nghĩa cần phân biệt |
+| Operation or outcome | Distinction to keep clear |
 |---|---|
-| `insert(...)` trả `int` | Row count của lệnh theo cơ chế thực thi và driver |
-| Property `id` được điền | Generated key, không phải giá trị `int` trả về của mapper |
-| `select` trả object | Kết quả đọc và ánh xạ, không phải row count của DML |
-| `update(...)` trả `0` | Không có tác động được báo theo semantics driver; cần hiểu điều kiện và loại update |
-| `delete(...)` trả `1` | Có một dòng được báo ở mức lệnh đó; chưa mô tả mọi tác động cascade/trigger |
-| `commit()` | Ranh giới lưu thay đổi của transaction |
-| Kết quả batch | Có thời điểm và dạng kết quả khác với từng lần gọi mapper thông thường |
+| `insert(...)` returning `int` | Statement row count per execution mode and driver |
+| Populated `id` property | Generated key, not the `int` returned by the mapper |
+| `select` returning object | Read and mapped result, not a DML row count |
+| `update(...)` returning `0` | No impact reported per driver semantics; must understand predicates and update kind |
+| `delete(...)` returning `1` | One row reported at that statement level; does not describe cascade/trigger side effects |
+| `commit()` | Transaction persistence boundary |
+| Batch results | Different timing and shape from single mapper calls |
 
-Mapper có thể dùng kiểu trả về khác như `long`, `boolean` hoặc `void` trong các trường hợp MyBatis hỗ trợ. Với kiểm tra cardinality chính xác của lệnh ghi thông thường, `int` thường rõ ý định hơn `boolean`: `true` không cho biết lệnh đã tác động một hay nhiều dòng.
+Mappers can use other return types like `long`, `boolean`, or `void` where MyBatis supports them. To check exact cardinality on normal write statements, `int` usually conveys intent more clearly than `boolean`: `true` does not distinguish whether one or multiple rows were affected.
 
-Không đặt tên biến `newId` cho giá trị trả về của một mapper insert trả `int`.
+Never name a variable `newId` for the `int` returned by an insert mapper.
 
-## 2. Điều kiện của môi trường kiểm thử
+## 2. Test environment conditions
 
-Các ví dụ dưới đây giả định:
+The examples below assume:
 
-- Có database PostgreSQL cô lập, do kiểm thử sở hữu.
-- Schema đã được tạo từ migration hoặc fixture đã xác định.
-- `SqlSessionFactory` thực sự nạp mapper XML trong bài.
-- Không mock mapper hoặc JDBC.
-- Những test CRUD thông thường dùng transaction riêng và rollback sau mỗi test.
-- Test commit được tách với ranh giới rõ, không bị một transaction của framework bao ngoài.
+- An isolated PostgreSQL database owned by the test.
+- Schema created from defined migrations or fixtures.
+- `SqlSessionFactory` actually loads the mapper XML shown.
+- No mocking of mappers or JDBC.
+- Routine CRUD tests use a dedicated transaction and roll back after each test.
+- Commit tests are separated with explicit boundaries, not wrapped in an outer framework transaction.
 
-Nếu ứng dụng dùng database khác, cần kiểm tra lại cú pháp và semantics row count trên đúng database/driver. Một kết quả trên database thay thế không chứng minh mọi đặc tính tương đương.
+If the application uses another database, re-verify syntax and row-count semantics on that exact database and driver. A result on a substitute database does not prove equivalent behavior.
 
-## 3. Bảng minh họa
+## 3. Illustrative table
 
 ```sql
 CREATE TABLE inventory_item (
@@ -47,18 +47,18 @@ CREATE TABLE inventory_item (
 );
 ```
 
-Các cột giúp kiểm tra những hợp đồng cụ thể:
+These columns test concrete contracts:
 
 - `id`: generated key.
-- `tenant_id`: phạm vi truy cập.
-- `sku`: dữ liệu nhận diện nghiệp vụ và constraint.
-- `quantity`: giá trị cập nhật.
-- `note`: trường có thể `NULL`.
-- `version`: điều kiện optimistic locking.
+- `tenant_id`: access scope.
+- `sku`: business identifier and uniqueness constraint.
+- `quantity`: updated value.
+- `note`: nullable field.
+- `version`: optimistic locking condition.
 
-Model `InventoryItemRow` có các property `Long id`, `long tenantId`, `String sku`, `int quantity`, `String note`, `int version` cùng getter/setter tương ứng. Nó là đối tượng lưu trữ trong ví dụ, không phải một response API mặc định.
+Model `InventoryItemRow` has properties `Long id`, `long tenantId`, `String sku`, `int quantity`, `String note`, `int version` with matching getters/setters. It is a persistence row object for the example, not a default API response.
 
-## 4. Mapper CRUD có hợp đồng rõ
+## 4. CRUD mapper with explicit contracts
 
 ```java
 package com.example.inventory.persistence;
@@ -88,7 +88,7 @@ public interface InventoryItemMapper {
 }
 ```
 
-XML trong namespace `com.example.inventory.persistence.InventoryItemMapper`:
+XML in namespace `com.example.inventory.persistence.InventoryItemMapper`:
 
 ```xml
 <resultMap id="itemMap"
@@ -140,28 +140,28 @@ XML trong namespace `com.example.inventory.persistence.InventoryItemMapper`:
 </delete>
 ```
 
-Các điều kiện tenant và ID không phải điều kiện tùy chọn. Update luôn tăng version khi khớp, giúp hợp đồng thành công rõ hơn một phép gán lại cùng giá trị.
+Tenant and ID conditions are mandatory, not optional. Update always increments version on match, making the success contract clearer than assigning the same value again.
 
-## 5. Tổ chức test độc lập thay vì một chuỗi CRUD dài
+## 5. Structure independent tests instead of one long CRUD chain
 
-Không nên để các test phụ thuộc thứ tự:
+Avoid order-dependent test chains:
 
 ```text
 Test 1 insert
-   -> Test 2 dùng ID từ test 1
+   -> Test 2 uses ID from Test 1
    -> Test 3 update
    -> Test 4 delete
 ```
 
-Khi một test chạy riêng hoặc thứ tự thay đổi, cả nhóm có thể lỗi vì fixture không tồn tại. Thay vào đó, mỗi test tự tạo dữ liệu cần thiết rồi kiểm tra một hợp đồng chính.
+When a single test runs alone or execution order changes, the whole group can fail due to missing fixtures. Instead, each test sets up the data it needs and checks one primary contract.
 
-Có thể dùng fixture JDBC trực tiếp để seed dữ liệu cho test read/update/delete. Nhờ vậy, lỗi trong mapper insert không làm mọi test khác chỉ thất bại ở bước chuẩn bị.
+You can use direct JDBC fixtures to seed data for read/update/delete tests. That way, a bug in the insert mapper does not cause every other test to fail during setup.
 
-Fixture cần nhỏ, có SKU riêng như `"test-" + UUID.randomUUID()` và không dùng ID cố định giả định sequence luôn bắt đầu từ 1.
+Fixtures should be small, use unique SKUs like `"test-" + UUID.randomUUID()`, and avoid hardcoded IDs assuming sequences always start at 1.
 
-## 6. Quản lý session và rollback cho mỗi test
+## 6. Manage sessions and rollback per test
 
-Với JUnit 5 và `factory` đã được fixture cấp:
+With JUnit 5 and `factory` provided by the fixture:
 
 ```java
 private SqlSession session;
@@ -185,13 +185,13 @@ void closeSession() {
 }
 ```
 
-`SqlSession` thuộc `org.apache.ibatis.session`; annotation thuộc JUnit 5. Đối số `false` chọn session không auto-commit trong cách dùng trực tiếp này.
+`SqlSession` is in `org.apache.ibatis.session`; annotations are from JUnit 5. Argument `false` selects a non-auto-commit session in direct MyBatis usage.
 
-`rollback(true)` hữu ích khi fixture dùng JDBC trực tiếp trên connection của session, vì không phải mọi thao tác JDBC đó đều được MyBatis ghi nhận giống một lời gọi mapper làm bẩn session. Không đóng connection lấy từ `session.getConnection()` bên trong helper; session đang sở hữu vòng đời của nó.
+`rollback(true)` helps when fixtures run raw JDBC on the session's connection, because not every direct JDBC operation marks the MyBatis session as dirty the way a mapper write call does. Never close the connection obtained from `session.getConnection()` inside a helper; the session owns its lifecycle.
 
-Mẫu này kiểm tra trạng thái trong transaction và dọn fixture bằng rollback. Nó chưa thay cho một test commit thật.
+This pattern verifies state inside a transaction and cleans up fixtures via rollback. It does not replace a real commit test.
 
-## 7. Seed bằng JDBC để giảm phụ thuộc giữa các test
+## 7. Seed via JDBC to decouple tests
 
 ```java
 static long seedItem(
@@ -228,11 +228,11 @@ static long seedItem(
 }
 ```
 
-Các kiểu JDBC thuộc `java.sql`; assertion thuộc JUnit. Cơ chế generated key của fixture cũng cần được hỗ trợ bởi driver mục tiêu.
+JDBC types belong to `java.sql`; assertions are from JUnit. The fixture's generated-key mechanism must also be supported by the target driver.
 
-Đây là code hạ tầng kiểm thử, không phải lời khuyên thay mapper bằng JDBC trong ứng dụng. Nó tạo dữ liệu đầu vào độc lập để test mapper tập trung vào thao tác đang kiểm tra.
+This is test-infrastructure code, not advice to replace mappers with JDBC in the application. It prepares independent input data so each mapper test focuses on the operation under test.
 
-## 8. Test CREATE: row count và generated key là hai assertion
+## 8. CREATE test: row count and generated key are two separate assertions
 
 ```java
 @Test
@@ -258,13 +258,13 @@ void insertMustStoreValuesAndPopulateKey() throws SQLException {
 }
 ```
 
-Hàm `assertStoredQuantity` ở phần sau đọc dữ liệu bằng JDBC để xác nhận quantity và default version. Có thể bổ sung các field khác theo rủi ro cần bảo vệ.
+`assertStoredQuantity`, shown below, reads via JDBC to verify quantity and default version. Additional fields can be checked depending on the risks to cover.
 
-Không assert `affected == item.getId()`. Row count và key có thể tình cờ cùng bằng 1 ở lần chạy đầu nhưng không có quan hệ ngữ nghĩa như vậy.
+Do not assert `affected == item.getId()`. Row count and key may both equal 1 on a first run by coincidence, but they have no such semantic relationship.
 
-Không chỉ assert ID khác null: key đã được cấp chưa chứng minh mọi cột được ghi đúng hoặc transaction đã commit.
+Do not only assert that ID is non-null: a populated key does not prove every column was written properly or that the transaction committed.
 
-## 9. Test READ: xác nhận mapping và phạm vi
+## 9. READ test: verify mapping and scope
 
 ```java
 @Test
@@ -292,13 +292,13 @@ void findByIdMustMapTheRightRow() throws SQLException {
 }
 ```
 
-Test này có dữ liệu từ JDBC nhưng đọc bằng mapper thật, nên có thể phát hiện alias hoặc property trong `resultMap` bị sai.
+This test seeds via JDBC but reads via the real mapper, so it catches wrong column aliases or properties in `resultMap`.
 
-Nếu chỉ assert `loaded != null`, các field quan trọng vẫn có thể bị để ở giá trị mặc định. Với `int quantity`, mapping thiếu có thể cho giá trị `0`; fixture dùng một giá trị khác 0 giúp phát hiện rõ hơn.
+If you only assert `loaded != null`, important fields can still remain at default values. For `int quantity`, a missing mapping can leave `0`; using a non-zero fixture value makes misses obvious.
 
-Nên có cả dữ liệu `NULL` và không `NULL` khi field đó có ngữ nghĩa cần bảo vệ.
+Include both `NULL` and non-`NULL` test data when a field's nullability carries meaning.
 
-## 10. Test UPDATE: thành công, sai phạm vi và version cũ
+## 10. UPDATE test: success, wrong scope, and stale version
 
 ```java
 @Test
@@ -339,15 +339,15 @@ void updateMustRespectTenantAndVersion() throws SQLException {
 }
 ```
 
-Các assertion tạo ba bằng chứng khác nhau:
+These assertions establish three distinct proofs:
 
-- Sai tenant không ghi dữ liệu.
-- Đúng version thay đổi quantity và tăng version.
-- Version cũ không ghi đè dữ liệu mới.
+- Wrong tenant writes no data.
+- Matching version updates quantity and increments version.
+- Stale version does not overwrite newer data.
 
-Bản ghi `otherId` giúp phát hiện một update quá rộng. Nếu chỉ có một bản ghi trong bảng, SQL thiếu điều kiện ID vẫn có thể trả row count bằng 1 và làm test tưởng đúng.
+The `otherId` record catches an overly broad update. If the table only has one row, SQL missing an ID predicate could still return row count 1 and trick the test into passing.
 
-## 11. Test DELETE: một lần thành công, lần sau không còn đích
+## 11. DELETE test: succeeds once, target gone afterward
 
 ```java
 @Test
@@ -378,11 +378,11 @@ void deleteMustRemoveOnlyTheTarget() throws SQLException {
 }
 ```
 
-Lần xóa lặp lại tạo một trường hợp “đích không tồn tại” đáng tin mà không cần đoán một ID trống. Cách API xử lý xóa lặp lại là một quyết định riêng: có thể idempotent hoặc trả lỗi theo hợp đồng.
+Deleting again produces a reliable "missing target" case without guessing an unused ID. How the API treats repeated deletes is a separate design choice: it can be idempotent or return an error per contract.
 
-Mapper trả `0` chưa tự phân biệt được “không tồn tại” với “không thuộc tenant”. Việc có cần phân biệt hay không còn liên quan quyền tiết lộ thông tin và thiết kế service.
+The mapper returning `0` does not distinguish "does not exist" from "belongs to another tenant". Whether to distinguish them also involves information-disclosure rules and service design.
 
-## 12. Helper đọc trạng thái trực tiếp từ database
+## 12. Helpers to read state directly from the database
 
 ```java
 static void assertStoredQuantity(
@@ -429,33 +429,33 @@ static void assertMissing(
 }
 ```
 
-Đọc trên cùng connection thấy trạng thái trong transaction hiện tại. Cách này tránh phụ thuộc vào cache kết quả mapper cho assertion trạng thái, nhưng chưa chứng minh dữ liệu đã được commit và có thể được transaction khác quan sát.
+Reading on the same connection observes state within the current transaction. This avoids relying on mapper result caching for state assertions, but does not yet prove the data committed and is visible to another transaction.
 
-## 13. Cần một test riêng cho commit và rollback
+## 13. Dedicated tests are needed for commit and rollback
 
-Với commit:
+For commit:
 
 ```text
 Session A: insert -> assert row count -> commit -> close
-Session B: đọc lại -> assert dữ liệu tồn tại
+Session B: read back -> assert data exists
 ```
 
-Với rollback:
+For rollback:
 
 ```text
-Session A: insert -> key có thể đã được cấp -> rollback -> close
-Session B: đọc lại -> assert dữ liệu không tồn tại
+Session A: insert -> key may have been assigned -> rollback -> close
+Session B: read back -> assert data does not exist
 ```
 
-Dùng session hoặc JDBC connection độc lập theo ranh giới cần kiểm tra. Nếu mapper có cache cấp hai, kiểm soát cache để lần đọc thực sự chứng minh trạng thái database theo mục tiêu.
+Use an independent session or JDBC connection matching the boundary under test. If the mapper enables second-level caching, control the cache so the read actually proves database state as intended.
 
-Không bọc một test commit trong transaction của framework mà không hiểu cách transaction đó ảnh hưởng lời gọi. Với MyBatis-Spring, mapper và transaction manager phải được tích hợp đúng; với cách dùng trực tiếp trong bài, session tự quản lý JDBC transaction.
+Do not wrap a commit test in a framework transaction without understanding how that transaction affects calls. With MyBatis-Spring, mappers and the transaction manager must integrate properly; with direct usage shown here, sessions manage JDBC transactions themselves.
 
-Dữ liệu đã commit không bị một `@AfterEach` rollback trên session khác xóa đi. Fixture phải có cách dọn dữ liệu hoặc hủy database do test sở hữu.
+Committed data will not be removed by an `@AfterEach` rollback on a different session. The fixture must have a cleanup strategy or destroy the test-owned database.
 
-## 14. Update giữ nguyên giá trị: không hard-code một kỳ vọng chung
+## 14. Updates keeping the same value: do not hardcode a universal expectation
 
-Xét một lệnh khác:
+Consider another statement:
 
 ```sql
 UPDATE inventory_item
@@ -463,36 +463,36 @@ SET note = ?
 WHERE tenant_id = ? AND id = ?
 ```
 
-Nếu `note` mới giống giá trị hiện tại, row count có thể chịu semantics “dòng khớp” hoặc “dòng thực sự thay đổi” tùy database/driver và cấu hình.
+If the new `note` matches the existing value, row counts can follow "matched rows" or "actually changed rows" semantics depending on database/driver and connection settings.
 
-Vì vậy:
+Therefore:
 
-- Để kiểm tra update cơ bản, dùng giá trị mới khác giá trị cũ.
-- Nếu ứng dụng phụ thuộc vào no-op update, kiểm thử đúng môi trường và ghi rõ hợp đồng.
-- Không suy ra rằng `0` luôn nghĩa là bản ghi không tồn tại.
-- Không thay đổi kết nối chỉ để làm một assertion theo giả định chung trở nên xanh.
+- For basic update tests, use a new value distinct from the old one.
+- If the application depends on no-op update counts, test on the exact target environment and document the contract.
+- Never assume `0` always means the row does not exist.
+- Never alter connection flags solely to make an assumption-based assertion turn green.
 
-Update có optimistic locking trong ví dụ tăng version, nên ngay cả quantity giữ nguyên thì thao tác khớp vẫn có một thay đổi version. Đó là hợp đồng của statement này, không phải quy tắc cho mọi update.
+Optimistic-locking updates in this article's example increment version, so even when quantity stays the same, a matched operation still produces a version change. That is a contract of this statement, not a rule for every update.
 
-## 15. Constraint, lỗi SQL và row count
+## 15. Constraints, SQL errors, and row counts
 
-Khi database từ chối vì unique, check, foreign key hoặc `NOT NULL`, mapper thường kết thúc bằng exception, không trả về một row count bình thường để bạn assert bằng 0.
+When the database rejects an operation due to unique, check, foreign-key, or `NOT NULL` constraints, the mapper normally terminates with an exception rather than returning a normal row count for you to assert against 0.
 
-Kiểm thử nên xác nhận:
+Tests should verify:
 
-- Đúng loại lỗi ở ranh giới đang dùng, chẳng hạn MyBatis trực tiếp hoặc exception đã được Spring dịch.
-- Transaction được rollback hoặc xử lý theo thiết kế.
-- Không có dữ liệu từng phần còn lại ngoài hợp đồng.
+- The expected error type at the active boundary, such as direct MyBatis or Spring-translated exceptions.
+- The transaction rolls back or is handled per design.
+- No partial data remains outside the contract.
 
-Không bắt mọi exception rồi trả `0` trong helper test. Điều đó làm lỗi cú pháp, thiếu bảng hoặc lỗi kết nối trông giống một trường hợp “không tìm thấy đích”.
+Do not catch all exceptions and return `0` in a test helper. Doing so makes syntax errors, missing tables, or connection failures look like a "target not found" outcome.
 
-Với database như PostgreSQL, sau một lỗi statement, phải xử lý trạng thái transaction phù hợp trước khi chạy truy vấn tiếp. Đọc tiếp trong transaction đã lỗi có thể tạo một lỗi khác không phản ánh mapper đang kiểm thử.
+On databases like PostgreSQL, after a statement error, you must handle the transaction state properly before running further queries. Continuing to read inside an aborted transaction can throw a secondary error unrelated to the mapper under test.
 
-## 16. Batch có kết quả ở thời điểm khác
+## 16. Batches produce results at a different time
 
-Với `ExecutorType.BATCH`, không áp dụng trực tiếp quy tắc “mỗi lần gọi mapper insert phải trả 1” như chế độ thực thi thông thường. Lệnh có thể được tích lũy để thực thi khi flush.
+With `ExecutorType.BATCH`, do not directly apply the rule "each insert mapper call must return 1" as in normal execution mode. Statements can be queued and executed on flush.
 
-Mẫu luồng:
+Flow pattern:
 
 ```java
 try (SqlSession batchSession = factory.openSession(
@@ -507,62 +507,62 @@ try (SqlSession batchSession = factory.openSession(
 
     List<BatchResult> results = batchSession.flushStatements();
 
-    // Kiểm tra updateCounts theo khả năng driver,
-    // rồi xác nhận trạng thái dữ liệu thực tế.
+    // Inspect updateCounts per driver capability,
+    // then verify actual database state.
 
     batchSession.rollback(true);
 }
 ```
 
-`BatchResult` thuộc `org.apache.ibatis.executor`; `ExecutorType` thuộc `org.apache.ibatis.session`.
+`BatchResult` is in `org.apache.ibatis.executor`; `ExecutorType` is in `org.apache.ibatis.session`.
 
-Kết quả JDBC có thể gồm `Statement.SUCCESS_NO_INFO`, biểu thị thực thi thành công nhưng không có số dòng chính xác, hoặc lỗi được phản ánh qua exception/kết quả theo cơ chế tương ứng. Không cộng các giá trị đặc biệt đó như những số dòng thông thường.
+JDBC results may contain `Statement.SUCCESS_NO_INFO`, indicating successful execution without an exact row count, or failures surfaced via exceptions/results per the corresponding mechanism. Do not sum those sentinel values as ordinary row counts.
 
-Nếu hợp đồng cần số dòng chính xác, phải dùng cách kiểm chứng đáp ứng yêu cầu đó trên driver mục tiêu. Flush cũng không đồng nghĩa commit; vẫn cần kiểm tra ranh giới transaction.
+If the contract requires exact row counts, verify using a mechanism that meets that requirement on the target driver. Flushing also does not mean committing; transaction boundaries still need verification.
 
-## 17. Cascade, trigger và lệnh nhiều dòng
+## 17. Cascades, triggers, and multi-row statements
 
-Một delete trả 1 có thể đồng thời làm các dòng con bị xóa qua cascade. Row count của mapper không nên được diễn giải là “toàn database chỉ thay đổi một dòng”.
+A delete returning 1 can simultaneously cascade-delete child rows. The mapper's row count should not be interpreted as "only one row changed across the entire database".
 
-Nếu hành vi liên quan nằm trong hợp đồng, kiểm thử thêm:
+When related behavior is part of the contract, also test:
 
-- Dòng con nào phải bị xóa hoặc được giữ.
-- Audit record hoặc dữ liệu dẫn xuất nào được tạo.
-- Constraint nào phải ngăn thao tác.
-- Dữ liệu ngoài phạm vi không bị ảnh hưởng.
+- Which child rows must be deleted or preserved.
+- Which audit records or derived data must be created.
+- Which constraints must block the operation.
+- Out-of-scope data remains unaffected.
 
-Với lệnh nhiều dòng, seed một tập có đích và một tập ngoài đích rồi assert cả hai. Chỉ kiểm tra số lượng không chứng minh đúng danh tính các dòng đã bị tác động.
+For multi-row statements, seed both an in-target set and an out-of-target set, then assert on both. Checking only the count does not prove the identity of the affected rows.
 
-Nếu yêu cầu tất cả ID phải được cập nhật hoặc không cập nhật gì, kiểm tra số dòng trong transaction và rollback trước commit khi không đạt. Cần xử lý ID trùng, ID thiếu và semantics driver đúng với hợp đồng đã chọn.
+If the requirement is all-or-nothing across a list of IDs, check the row count inside the transaction and roll back before commit when short. Duplicate IDs, missing IDs, and driver semantics must be handled in line with the chosen contract.
 
-## 18. Ma trận kiểm thử CRUD có thể dùng khi review mapper
+## 18. CRUD test matrix for mapper code reviews
 
-| Nhóm | Trường hợp | Assertion quan trọng |
+| Group | Case | Key assertions |
 |---|---|---|
-| Create | Dữ liệu hợp lệ | Row count, key, cột được lưu và default |
-| Create | Null hoặc constraint không hợp lệ | Exception và trạng thái sau rollback |
-| Read | Có bản ghi | Mapping đầy đủ các field quan trọng |
-| Read | Không có đích hoặc sai tenant | Kết quả đúng hợp đồng, không lộ dữ liệu |
-| Update | Giá trị mới, đúng version | Một dòng, đúng cột, version mới |
-| Update | Version cũ hoặc sai phạm vi | Không ghi đè, dữ liệu giữ nguyên |
-| Update | No-op | Đúng semantics database/driver đã xác định |
-| Delete | Có đích | Đúng dòng biến mất, dòng khác còn |
-| Delete | Gọi lặp lại | Row count và lỗi/response đúng hợp đồng |
-| Transaction | Commit/rollback | Quan sát qua ranh giới đọc phù hợp |
-| Batch | Flush và lỗi một phần | Kết quả, trạng thái và transaction đúng |
-| Quan hệ | Cascade hoặc constraint | Dữ liệu liên quan đúng hợp đồng |
+| Create | Valid data | Row count, key, stored columns, and defaults |
+| Create | Invalid null or constraint | Exception and post-rollback state |
+| Read | Row exists | Complete mapping of important fields |
+| Read | Missing target or wrong tenant | Contract-compliant result, no data leak |
+| Update | New value, right version | One row, right column, incremented version |
+| Update | Stale version or wrong scope | No overwrite, data preserved |
+| Update | No-op | Matches documented database/driver semantics |
+| Delete | Target exists | Right row disappears, other rows remain |
+| Delete | Repeated call | Row count and error/response match contract |
+| Transaction | Commit/rollback | Observed across appropriate read boundaries |
+| Batch | Flush and partial failure | Results, state, and transaction are right |
+| Relations | Cascade or constraints | Related data matches contract |
 
-Không cần viết mọi tổ hợp nếu chúng không xuất hiện trong mapper. Chọn kiểm thử bảo vệ điều kiện, mapping và ranh giới thực sự có rủi ro.
+You do not need every combination if it does not exist in the mapper. Pick tests that guard the conditions, mappings, and boundaries that carry real risk.
 
-## 19. Những assertion dễ gây hiểu nhầm
+## 19. Assertions that easily mislead
 
-- `affected > 0` khi hợp đồng chỉ cho phép đúng một dòng.
-- `id != null` rồi coi insert đã commit.
-- Chỉ có một dòng fixture nên SQL thiếu `WHERE` vẫn vượt test.
-- Read lại bằng cùng mapper và cache rồi không biết có round-trip thật hay không.
-- Assert update no-op bằng một con số áp dụng cho mọi database.
-- Coi exception của constraint là một row count bằng 0.
-- Cộng trực tiếp update count đặc biệt của JDBC batch.
-- Kiểm tra “đã xóa” nhưng không kiểm tra bản ghi ngoài đích.
+- `affected > 0` when the contract permits only one row.
+- `id != null` treated as proof the insert committed.
+- A single-row fixture allowing SQL missing a `WHERE` clause to pass.
+- Reading back through the same mapper and cache without knowing whether a real round-trip occurred.
+- Asserting no-op update counts with a single number assumed across all databases.
+- Treating a constraint exception as equivalent to a row count of 0.
+- Summing special JDBC batch update counts directly.
+- Checking "deleted" without checking out-of-target records.
 
-Kiểm thử CRUD có giá trị khi con số và trạng thái cùng kể một câu chuyện: lệnh đã tác động đúng bao nhiêu dòng, đúng dữ liệu nào, giữ nguyên những gì và được lưu hay rollback ở ranh giới nào. MyBatis giữ SQL tường minh; bài kiểm thử nên làm các hợp đồng đó tường minh tương tự.
+CRUD tests are valuable when numbers and state tell a consistent story: exactly how many rows the statement affected, which data changed, what remained untouched, and at which boundary changes persisted or rolled back. MyBatis keeps SQL explicit; tests should make those contracts equally explicit.

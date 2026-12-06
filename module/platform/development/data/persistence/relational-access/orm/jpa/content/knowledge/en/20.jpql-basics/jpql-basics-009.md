@@ -1,10 +1,10 @@
-# Phân biệt `INNER JOIN` và `LEFT JOIN` trong truy vấn đối tượng với JPQL
+# Distinguishing `INNER JOIN` and `LEFT JOIN` in JPQL Object Queries
 
-## 1. Vấn đề: truy vấn quan hệ đối tượng không chỉ là nối hai bảng
+## 1. The Problem: Object-Relationship Querying Is More Than Joining Two Tables
 
-Trong mô hình **Data Persistence / Relational Access / ORM / JPA**, dữ liệu được lưu ở các bảng quan hệ nhưng mã Java làm việc với **entity** và các thuộc tính quan hệ giữa entity. **JPQL** (*Jakarta Persistence Query Language*) cho phép truy vấn theo tên entity, tên thuộc tính Java và đường dẫn quan hệ thay vì viết trực tiếp tên bảng/cột SQL.
+In the **Data Persistence / Relational Access / ORM / JPA** model, data is stored in relational tables, while Java code works with **entities** and relationship attributes between entities. **JPQL** (*Jakarta Persistence Query Language*) allows querying by entity names, Java attribute names, and relationship paths rather than writing SQL table and column names directly.
 
-Giả sử ứng dụng bán hàng có các entity:
+Suppose a sales application has these entities:
 
 ```text
 Customer
@@ -25,40 +25,40 @@ PurchaseOrder
         Customer
 ```
 
-Yêu cầu A: **Liệt kê những khách hàng đã có ít nhất một đơn hàng.**
+Requirement A: **List customers who have at least one order.**
 
-Yêu cầu B: **Liệt kê tất cả khách hàng, kể cả những người chưa từng đặt hàng.**
+Requirement B: **List all customers, including those who have never placed an order.**
 
-Hai yêu cầu chỉ khác vài chữ, nhưng cách join phù hợp là khác nhau:
+The two requirements differ by only a few words, yet call for different joins:
 
 ```sql
--- A: chỉ lấy khách hàng có order.
+-- A: only customers with orders.
 SELECT DISTINCT c
 FROM Customer c
 INNER JOIN c.orders o
 
--- B: giữ cả khách hàng chưa có order.
+-- B: keep customers without orders too.
 SELECT DISTINCT c
 FROM Customer c
 LEFT JOIN c.orders o
 ```
 
-Đoạn trên dùng cú pháp **JPQL**, dù khối code được trình bày để dễ so sánh với SQL; các tên `Customer`, `PurchaseOrder`, `orders` là **tên trong mô hình entity**, không nhất thiết trùng tên bảng SQL.
+The snippet above uses **JPQL** syntax, even though the code block is formatted for easy comparison with SQL; names like `Customer`, `PurchaseOrder`, and `orders` are **entity-model names**, not necessarily identical to SQL table names.
 
-Điểm quyết định:
+Key takeaways:
 
-- **`INNER JOIN`**: chỉ giữ những kết hợp có một phần tử quan hệ phù hợp ở phía được join.
-- **`LEFT JOIN`**: giữ mọi bản ghi ở phía bên trái; nếu không có đối tượng phù hợp ở phía bên phải, các biểu thức thuộc về alias phải nhận giá trị **`NULL`** trong kết quả truy vấn.
-- Tuy nhiên, một điều kiện trong **`WHERE`** áp lên alias phải có thể làm các hàng được bảo toàn bởi LEFT JOIN bị loại bỏ.
-- Khi join một **collection**, một entity ở bên trái có thể xuất hiện **nhiều lần trong các hàng kết hợp**. `DISTINCT`, `GROUP BY`, `COUNT` và phân trang đều cần được suy nghĩ cẩn thận.
+- **`INNER JOIN`**: keeps only combinations that have a matching related element on the joined side.
+- **`LEFT JOIN`**: keeps every record on the left side; when no matching object exists on the right side, expressions referencing the right alias evaluate to **`NULL`** in the query result.
+- However, a condition in **`WHERE`** applied to the right alias can cause rows preserved by `LEFT JOIN` to be eliminated.
+- When joining a **collection**, an entity on the left can appear **multiple times across joined rows**. `DISTINCT`, `GROUP BY`, `COUNT`, and pagination all require careful thought.
 
-Bài học này xây dựng một ví dụ có dữ liệu cố định, đi từ cú pháp cơ bản tới các tình huống thực tế như lọc đơn theo trạng thái, tìm khách hàng không có đơn, thống kê số đơn, fetch join, truy vấn Criteria và tránh lỗi hiệu năng.
+This lesson builds a fixed-data example and progresses from basic syntax to real-world scenarios such as filtering orders by status, finding customers without orders, counting orders, fetch joins, Criteria queries, and avoiding performance pitfalls.
 
 ---
 
-## 2. Dữ liệu mẫu để quan sát sự khác biệt
+## 2. Sample Data to Observe the Difference
 
-Ta có bốn khách hàng:
+We have four customers:
 
 | `Customer.id` | `Customer.name` |
 |---:|---|
@@ -67,7 +67,7 @@ Ta có bốn khách hàng:
 | 3 | Chi |
 | 4 | Dũng |
 
-Và bốn đơn hàng:
+And four orders:
 
 | `PurchaseOrder.id` | `customer_id` | `status` | `total` |
 |---:|---:|---|---:|
@@ -76,7 +76,7 @@ Và bốn đơn hàng:
 | 103 | 3 | CANCELLED | 70000 |
 | 104 | 4 | PAID | 250000 |
 
-Đồ thị dữ liệu:
+Data graph:
 
 ```text
 Customer#1 An
@@ -84,7 +84,7 @@ Customer#1 An
   +-- PurchaseOrder#102 [DRAFT]
 
 Customer#2 Bình
-  +-- (không có đơn)
+  +-- (no orders)
 
 Customer#3 Chi
   +-- PurchaseOrder#103 [CANCELLED]
@@ -93,9 +93,9 @@ Customer#4 Dũng
   +-- PurchaseOrder#104 [PAID]
 ```
 
-**Bình không có order**. Đây chính là bản ghi giúp nhìn thấy khác biệt giữa INNER JOIN và LEFT JOIN.
+**Bình has no orders**. This is the exact record that highlights the difference between `INNER JOIN` and `LEFT JOIN`.
 
-Nếu chỉ nhìn hai bảng từ góc độ SQL:
+Looking at the two tables from an SQL perspective:
 
 ```text
 customers                     purchase_orders
@@ -109,13 +109,13 @@ customers                     purchase_orders
 +----+------+                 +-----+-------------+-----------+
 ```
 
-Số hàng bên trái là 4, số hàng bên phải là 4. Nhưng kết quả JOIN **không chỉ phụ thuộc số hàng của mỗi bảng**; nó phụ thuộc vào các cặp bản ghi thỏa mãn điều kiện nối.
+The left side has 4 rows, and the right side has 4 rows. Yet a `JOIN` result **does not depend only on the row count of each table**; it depends on the pairs of records satisfying the join condition.
 
 ---
 
-## 3. Mô hình entity dùng trong toàn bài
+## 3. Entity Model Used Throughout the Lesson
 
-### 3.1. Enum trạng thái đơn hàng
+### 3.1. Order Status Enum
 
 ```java
 package com.example.jpql;
@@ -127,9 +127,9 @@ public enum OrderStatus {
 }
 ```
 
-Dùng `@Enumerated(EnumType.STRING)` để ánh xạ enum theo tên, tránh lệ thuộc thứ tự khai báo của các hằng enum.
+Use `@Enumerated(EnumType.STRING)` to map the enum by name, avoiding dependence on enum constant declaration order.
 
-### 3.2. Entity `Customer`
+### 3.2. `Customer` Entity
 
 ```java
 package com.example.jpql;
@@ -158,7 +158,7 @@ public class Customer {
     private List<PurchaseOrder> orders = new ArrayList<>();
 
     protected Customer() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Customer(String name) {
@@ -199,15 +199,15 @@ public class Customer {
 }
 ```
 
-Điểm cần nắm:
+Key points:
 
-- Entity name mặc định là `Customer`.
-- Thuộc tính `orders` là **collection-valued relationship**.
-- `mappedBy = "customer"` nói rằng trường `PurchaseOrder.customer` là owning side của quan hệ.
-- `cascade = PERSIST` chỉ dùng để đơn giản hóa dữ liệu demo khi tạo customer và các order mới; bài học này không yêu cầu `CascadeType.ALL`.
-- `getOrders()` trả một view chỉ đọc để code bên ngoài không tùy tiện phá tính nhất quán giữa hai phía của quan hệ.
+- The default entity name is `Customer`.
+- Attribute `orders` is a **collection-valued relationship**.
+- `mappedBy = "customer"` states that `PurchaseOrder.customer` is the owning side of the relationship.
+- `cascade = PERSIST` is only used to simplify creating demo data with new customers and orders; this lesson does not require `CascadeType.ALL`.
+- `getOrders()` returns an unmodifiable view so external code cannot accidentally break bidirectional consistency.
 
-### 3.3. Entity `PurchaseOrder`
+### 3.3. `PurchaseOrder` Entity
 
 ```java
 package com.example.jpql;
@@ -241,7 +241,7 @@ public class PurchaseOrder {
     private Customer customer;
 
     protected PurchaseOrder() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public PurchaseOrder(OrderStatus status, BigDecimal total) {
@@ -276,7 +276,7 @@ public class PurchaseOrder {
 }
 ```
 
-Quan hệ từ phía order:
+Relationship from the order side:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -284,9 +284,9 @@ Quan hệ từ phía order:
 private Customer customer;
 ```
 
-Cột `customer_id` nằm ở **bảng order**, tham chiếu khóa chính của bảng customer. Trong ví dụ, mọi order phải có customer.
+The `customer_id` column sits in the **orders table**, referencing the primary key of the customers table. In this example, every order must have a customer.
 
-### 3.4. DDL tham khảo
+### 3.4. Reference DDL
 
 ```sql
 CREATE TABLE customers (
@@ -306,26 +306,26 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-DDL chỉ minh họa một dialect có cú pháp identity phù hợp. Tên cột SQL là `customer_id`; trong JPQL, ta dùng **`o.customer` hoặc `c.orders`** để mô tả association, không viết trực tiếp điều kiện `c.id = o.customer_id` nếu đang truy vấn qua entity relationship.
+The DDL illustrates one dialect with suitable identity syntax. The SQL column name is `customer_id`; in JPQL, we use **`o.customer` or `c.orders`** to describe the association, rather than writing `c.id = o.customer_id` directly when querying through entity relationships.
 
 ---
 
-## 4. Cú pháp JOIN cơ bản trong JPQL
+## 4. Basic JOIN Syntax in JPQL
 
-Một truy vấn JPQL thường bắt đầu bằng:
+A JPQL query typically begins with:
 
 ```sql
 SELECT c
 FROM Customer c
 ```
 
-Trong đó:
+Where:
 
-- `Customer` là tên entity.
-- `c` là identification variable/alias cho entity `Customer`.
-- `c.orders` là một **relationship path expression** từ customer đến collection đơn hàng.
+- `Customer` is the entity name.
+- `c` is the identification variable/alias for entity `Customer`.
+- `c.orders` is a **relationship path expression** from customer to its orders collection.
 
-Có thể mở rộng bằng:
+It can be expanded with:
 
 ```sql
 SELECT c, o
@@ -333,13 +333,13 @@ FROM Customer c
 JOIN c.orders o
 ```
 
-Ở đây:
+Here:
 
-- `JOIN c.orders` yêu cầu nối qua association đã khai báo trên `Customer`.
-- `o` là alias của từng `PurchaseOrder` được join.
-- `SELECT c, o` trả về **cặp giá trị** cho từng kết hợp phù hợp, không chỉ customer.
+- `JOIN c.orders` requests joining along the association declared on `Customer`.
+- `o` is the alias for each joined `PurchaseOrder`.
+- `SELECT c, o` returns **value pairs** for each matching combination, not just the customer.
 
-Hai cách diễn đạt INNER JOIN:
+Two ways to express `INNER JOIN`:
 
 ```sql
 FROM Customer c JOIN c.orders o
@@ -349,27 +349,27 @@ FROM Customer c JOIN c.orders o
 FROM Customer c INNER JOIN c.orders o
 ```
 
-Chúng có ý nghĩa INNER JOIN tương đương; từ `INNER` có thể được viết tường minh để dễ đọc.
+They have identical `INNER JOIN` semantics; `INNER` can be written explicitly for readability.
 
-LEFT JOIN:
+`LEFT JOIN`:
 
 ```sql
 FROM Customer c LEFT JOIN c.orders o
 ```
 
-hoặc:
+or:
 
 ```sql
 FROM Customer c LEFT OUTER JOIN c.orders o
 ```
 
-`LEFT JOIN` và `LEFT OUTER JOIN` thể hiện cùng ý nghĩa left outer join.
+`LEFT JOIN` and `LEFT OUTER JOIN` express the exact same left outer join semantics.
 
-**JPQL sử dụng tên entity/thuộc tính Java, không bắt buộc dùng tên bảng SQL.** Provider chuyển truy vấn JPQL thành SQL phù hợp metadata quan hệ và dialect.
+**JPQL uses Java entity and attribute names, not SQL table names.** The provider translates the JPQL query into SQL matching the relational metadata and dialect.
 
-## 5. `INNER JOIN`: chỉ giữ customer có ít nhất một order
+## 5. `INNER JOIN`: Keeping Only Customers with at Least One Order
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT c.id, c.name, o.id
@@ -378,7 +378,7 @@ INNER JOIN c.orders o
 ORDER BY c.id, o.id
 ```
 
-Kết quả từ dữ liệu mẫu:
+Result on the sample data:
 
 | `c.id` | `c.name` | `o.id` |
 |---:|---|---:|
@@ -387,25 +387,25 @@ Kết quả từ dữ liệu mẫu:
 | 3 | Chi | 103 |
 | 4 | Dũng | 104 |
 
-**Không có Bình** vì `Customer#2` không có phần tử nào trong `orders` để tạo một cặp kết hợp.
+**Bình is absent** because `Customer#2` has no elements in `orders` to form a joined pair.
 
-Từ góc nhìn phép quan hệ:
+From a relational perspective:
 
 ```text
 c          o
 ---------  ----------------------
 An         Order 101
 An         Order 102
-Bình       không có phần tử để nối -> loại khỏi kết quả
+Bình       no element to join -> excluded from result
 Chi        Order 103
 Dũng       Order 104
 ```
 
-### 5.1. INNER JOIN không đồng nghĩa “một customer xuất hiện một lần”
+### 5.1. `INNER JOIN` Does Not Mean "Each Customer Appears Once"
 
-`An` có hai order nên xuất hiện **hai lần trong các hàng kết hợp**. `INNER JOIN` không tự gom thành một customer duy nhất.
+`An` has two orders, so An appears **twice in the joined rows**. `INNER JOIN` does not automatically collapse into one unique customer.
 
-Nếu mục tiêu là danh sách customer **không trùng**:
+If the goal is a **deduplicated** list of customers:
 
 ```sql
 SELECT DISTINCT c
@@ -414,7 +414,7 @@ JOIN c.orders o
 ORDER BY c.id
 ```
 
-Kết quả entity logic:
+Logical entity result:
 
 ```text
 Customer#1 An
@@ -422,23 +422,23 @@ Customer#3 Chi
 Customer#4 Dũng
 ```
 
-`DISTINCT` giúp diễn đạt rõ yêu cầu loại bỏ kết quả trùng. Tùy JPQL/provider, việc giảm trùng ở SQL hoặc ở bước xây danh sách entity có thể được triển khai khác nhau; không nên suy ra số SQL rows chỉ từ số entity trong danh sách.
+`DISTINCT` clearly expresses the requirement to remove duplicate results. Depending on JPQL/provider, deduplication may occur in SQL or when building the entity list; do not infer the SQL row count solely from the number of entities in the returned list.
 
-### 5.2. Dùng INNER JOIN khi nào?
+### 5.2. When to Use `INNER JOIN`?
 
-Các tình huống thông dụng:
+Common scenarios:
 
-- Lấy khách hàng **đã từng đặt đơn**.
-- Lấy đơn hàng **có ít nhất một dòng chi tiết**.
-- Lấy người dùng **có role phù hợp**.
-- Lấy sản phẩm **có bản ghi đánh giá**.
-- Chỉ lấy những bản ghi có một association cần thiết trong kết quả.
+- Fetch customers **who have placed orders**.
+- Fetch orders **with at least one line item**.
+- Fetch users **with a matching role**.
+- Fetch products **with review records**.
+- Fetch only records having a required association in the result.
 
-Nhưng khi chỉ cần kiểm tra tồn tại, `EXISTS` cũng là một lựa chọn tốt; xem phần 14 để tránh join nhân bản nhiều rows không cần thiết.
+However, when you only need to check existence, `EXISTS` is also a strong option; see section 14 to avoid joins that multiply rows unnecessarily.
 
-## 6. `LEFT JOIN`: giữ cả customer không có order
+## 6. `LEFT JOIN`: Keeping Customers Without Orders
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT c.id, c.name, o.id
@@ -447,7 +447,7 @@ LEFT JOIN c.orders o
 ORDER BY c.id, o.id
 ```
 
-Kết quả:
+Result:
 
 | `c.id` | `c.name` | `o.id` |
 |---:|---|---:|
@@ -457,7 +457,7 @@ Kết quả:
 | 3 | Chi | 103 |
 | 4 | Dũng | 104 |
 
-Khác biệt duy nhất so với ví dụ INNER là **Bình vẫn được giữ**. Khi không có order, alias `o` không biểu diễn một entity thực tế, và projection `o.id` trả về `null`.
+The only difference from the `INNER` example is that **Bình is retained**. With no order, alias `o` represents no actual entity, and the `o.id` projection returns `null`.
 
 ```text
 LEFT JOIN:
@@ -466,78 +466,78 @@ Customer         Order
 --------------------------
 An               101
 An               102
-Bình             NULL  <-- được bảo toàn
+Bình             NULL  <-- preserved
 Chi              103
 Dũng             104
 ```
 
-### 6.1. LEFT JOIN không ép mỗi customer đúng một hàng
+### 6.1. `LEFT JOIN` Does Not Force One Row per Customer
 
-`LEFT JOIN` giữ mọi customer, nhưng nếu customer có **nhiều order** thì mỗi order vẫn tạo một hàng kết hợp. Với ví dụ:
+`LEFT JOIN` preserves every customer, yet if a customer has **multiple orders**, each order still creates a joined row. In the example:
 
-- 1 An → 2 hàng.
-- 1 Bình → 1 hàng với `o = null`.
-- 1 Chi → 1 hàng.
-- 1 Dũng → 1 hàng.
+- 1 An -> 2 rows.
+- 1 Bình -> 1 row with `o = null`.
+- 1 Chi -> 1 row.
+- 1 Dũng -> 1 row.
 
-Tổng cộng **5 hàng** chứ không phải 4. Nếu dùng `SELECT DISTINCT c`, tập entity customer còn 4 phần tử.
+Total **5 rows**, not 4. With `SELECT DISTINCT c`, the customer entity set has 4 elements.
 
-### 6.2. Từ trái sang phải là lựa chọn có chủ đích
+### 6.2. Left-to-Right Direction Is an Intentional Choice
 
-`FROM Customer c LEFT JOIN c.orders o` nghĩa là **bảo toàn Customer**.
+`FROM Customer c LEFT JOIN c.orders o` means **preserve Customer**.
 
-Không nên suy luận rằng chỉ đảo alias là đủ:
+Do not assume simply swapping aliases suffices:
 
 ```sql
 FROM PurchaseOrder o LEFT JOIN o.customer c
 ```
 
-Truy vấn này bảo toàn **PurchaseOrder**, không bảo toàn Customer. Một customer không có order vẫn không xuất hiện vì chính nó không nằm ở phía bên trái của truy vấn.
+That query preserves **`PurchaseOrder`**, not `Customer`. A customer without orders still does not appear because `Customer` is not on the left side of the query.
 
-Trong mô hình hiện tại `PurchaseOrder.customer` bắt buộc có giá trị, nên với quan hệ này `LEFT JOIN` và `INNER JOIN` có thể cho cùng tập order nếu database thực sự bảo vệ FK/NOT NULL. Nếu quan hệ `customer` là tùy chọn, LEFT JOIN sẽ giữ cả order chưa gắn customer, còn INNER JOIN loại chúng.
+In the current model `PurchaseOrder.customer` is mandatory, so for that relationship `LEFT JOIN` and `INNER JOIN` yield the same set of orders when the database enforces FK/NOT NULL. If the `customer` relationship were optional, `LEFT JOIN` would retain orders without a customer whereas `INNER JOIN` would drop them.
 
-### 6.3. Khi nào cần LEFT JOIN?
+### 6.3. When Is `LEFT JOIN` Needed?
 
-Các yêu cầu điển hình:
+Typical requirements:
 
-- Danh sách **mọi khách hàng** và đơn gần đây nếu có.
-- Danh sách **mọi phòng ban**, kèm nhân viên nếu có.
-- Danh sách **mọi khóa học**, kể cả khóa chưa có học viên.
-- Báo cáo **mọi sản phẩm**, kể cả sản phẩm chưa được đánh giá.
-- Tìm những entity **chưa có** một quan hệ được tạo.
-- Hiển thị dashboard với số lượng bằng 0 khi không có phần tử liên quan.
+- List **all customers** along with recent orders if any.
+- List **all departments**, with employees if any.
+- List **all courses**, including courses with no enrolled students.
+- Report **all products**, including unreviewed products.
+- Find entities **missing** a relationship.
+- Display dashboards showing a count of `0` when no related items exist.
 
-## 7. So sánh nhanh hai loại JOIN
+## 7. Quick Comparison of the Two JOIN Types
 
-| Tiêu chí | `INNER JOIN` | `LEFT JOIN` |
+| Criterion | `INNER JOIN` | `LEFT JOIN` |
 |---|---|---|
-| Có giữ parent không có child? | **Không.** | **Có.** |
-| Khi một parent có 3 child | Thường tạo 3 kết hợp. | Thường tạo 3 kết hợp. |
-| Khi một parent có 0 child | Tạo 0 kết hợp. | Tạo 1 hàng với alias child `null`. |
-| Mục tiêu thường gặp | Chỉ những entity có association phù hợp. | Giữ toàn bộ nguồn, kể cả association thiếu. |
-| Có thể đếm child = 0 qua `COUNT(child)`? | Parent không có child bị loại khỏi tập. | Có thể hiển thị parent với count = 0. |
-| Có nguy cơ trùng parent trong kết quả? | Có, khi join collection. | Có, khi join collection. |
-| Bị ảnh hưởng bởi `WHERE` trên alias child? | Có. | Có; `WHERE` có thể làm mất hàng được bảo toàn. |
-| Có quyết định fetch LAZY/EAGER? | Không. | Không. |
+| Keeps parents without children? | **No.** | **Yes.** |
+| When a parent has 3 children | Usually produces 3 pairs. | Usually produces 3 pairs. |
+| When a parent has 0 children | Produces 0 pairs. | Produces 1 row with child alias `null`. |
+| Common intent | Only entities with matching associations. | Keep full source, even with missing associations. |
+| Can count 0 children via `COUNT(child)`? | Parents without children are excluded. | Can show parent with count = 0. |
+| Risk of duplicate parents in result? | Yes, when joining collections. | Yes, when joining collections. |
+| Affected by `WHERE` on child alias? | Yes. | Yes; `WHERE` can drop preserved rows. |
+| Controls `LAZY`/`EAGER` fetching? | No. | No. |
 
-Một cách nhớ:
+A way to remember:
 
 ```text
-INNER JOIN: "Cần có đối tượng ở cả hai phía."
+INNER JOIN: "Objects must exist on both sides."
 
-LEFT JOIN:  "Giữ mọi đối tượng phía trái;
-             phía phải có thì nối, không có thì NULL."
+LEFT JOIN:  "Keep all objects on the left;
+             join the right if present, otherwise NULL."
 ```
 
-Tuy nhiên, khi thêm điều kiện lọc vào truy vấn, phải suy nghĩ **điều kiện đó được áp tại bước JOIN hay tại bước WHERE**.
+However, when adding filter conditions to the query, consider whether **the condition is applied at the JOIN step or at the WHERE step**.
 
 ---
 
-## 8. Bẫy quan trọng nhất: `LEFT JOIN` cộng `WHERE` có thể mất khách hàng không có order
+## 8. The Biggest Trap: `LEFT JOIN` Plus `WHERE` Can Drop Customers Without Orders
 
-Xét yêu cầu: **Hiển thị tất cả khách hàng và các đơn đã thanh toán, nếu có**.
+Consider the requirement: **Display all customers and their paid orders, if any**.
 
-Một truy vấn rất dễ được viết:
+An intuitive query to write:
 
 ```sql
 SELECT c.name, o.id
@@ -547,22 +547,22 @@ WHERE o.status = :status
 ORDER BY c.id, o.id
 ```
 
-với:
+with:
 
 ```java
 .setParameter("status", OrderStatus.PAID)
 ```
 
-Kết quả:
+Result:
 
 | Customer | Order |
 |---|---|
 | An | 101 |
 | Dũng | 104 |
 
-**Bình bị loại, và Chi cũng bị loại.** Vì sao?
+**Bình is dropped, and Chi is also dropped.** Why?
 
-Sau LEFT JOIN, ta có các kết hợp:
+After `LEFT JOIN`, we have these pairs:
 
 ```text
 An   -> 101 [PAID]
@@ -572,25 +572,25 @@ Chi  -> 103 [CANCELLED]
 Dũng -> 104 [PAID]
 ```
 
-Khi `WHERE o.status = PAID` được áp dụng:
+When `WHERE o.status = PAID` runs:
 
-- An + 101: đúng → giữ.
-- An + 102: sai → bỏ.
-- Bình + NULL: biểu thức so sánh với NULL không phải TRUE → bỏ.
-- Chi + 103: sai → bỏ.
-- Dũng + 104: đúng → giữ.
+- An + 101: true -> kept.
+- An + 102: false -> dropped.
+- Bình + NULL: comparison with NULL is not TRUE -> dropped.
+- Chi + 103: false -> dropped.
+- Dũng + 104: true -> kept.
 
-Như vậy, dù cú pháp viết `LEFT JOIN`, **điều kiện WHERE bắt buộc alias phía phải phải có status PAID** khiến các customer không có đơn PAID bị loại.
+Thus, even though the syntax says `LEFT JOIN`, **a `WHERE` condition requiring the right alias to have status `PAID`** drops customers who have no `PAID` orders.
 
-### 8.1. Kết luận về `WHERE`
+### 8.1. Conclusion on `WHERE`
 
-`WHERE` chỉ giữ những hàng mà điều kiện là **TRUE** theo logic ba giá trị SQL/JPQL. Biểu thức với `NULL` thường có thể cho `UNKNOWN`, và kết quả đó không được giữ.
+`WHERE` only retains rows where the condition evaluates to **TRUE** under SQL/JPQL three-valued logic. Expressions involving `NULL` often evaluate to `UNKNOWN`, and those rows are not kept.
 
-**Không phải cứ thấy từ khóa LEFT JOIN thì mọi parent luôn hiện diện trong kết quả cuối cùng.** Cần xem toàn bộ `WHERE`, `HAVING` và các phép nối khác.
+**Seeing the `LEFT JOIN` keyword does not guarantee every parent remains in the final result.** Inspect the entire `WHERE`, `HAVING`, and subsequent joins.
 
-## 9. `ON`: giới hạn child được join mà vẫn giữ parent
+## 9. `ON`: Restricting Joined Children While Keeping Parents
 
-Để giữ tất cả customer nhưng chỉ nối các order PAID, dùng `ON` trong association join:
+To keep all customers while joining only `PAID` orders, use `ON` in the association join:
 
 ```sql
 SELECT c.id, c.name, o.id
@@ -599,7 +599,7 @@ LEFT JOIN c.orders o ON o.status = :status
 ORDER BY c.id, o.id
 ```
 
-Giả sử tham số `:status = OrderStatus.PAID`, kết quả:
+With parameter `:status = OrderStatus.PAID`, the result is:
 
 | `c.id` | `c.name` | `o.id` |
 |---:|---|---:|
@@ -608,56 +608,56 @@ Giả sử tham số `:status = OrderStatus.PAID`, kết quả:
 | 3 | Chi | `null` |
 | 4 | Dũng | 104 |
 
-**Đây mới là kết quả theo yêu cầu.**
+**This is the result matching the requirement.**
 
-Giải thích:
+Explanation:
 
-- Với An, có Order#101 thỏa `PAID` nên nối vào; Order#102 không thỏa nên không xuất hiện.
-- Với Bình, không có order nào thỏa; LEFT JOIN vẫn giữ customer với `o = null`.
-- Với Chi, có order nhưng order đó không thỏa `PAID`; LEFT JOIN vẫn giữ customer với `o = null`.
-- Với Dũng, Order#104 thỏa nên nối vào.
+- For An, `Order#101` matches `PAID` and is joined; `Order#102` does not match and is omitted.
+- For Bình, no order matches; `LEFT JOIN` retains the customer with `o = null`.
+- For Chi, an order exists, yet it does not match `PAID`; `LEFT JOIN` retains the customer with `o = null`.
+- For Dũng, `Order#104` matches and is joined.
 
-### 9.1. `ON` và `WHERE` tác động ở hai giai đoạn khác nhau
+### 9.1. `ON` and `WHERE` Act at Two Different Stages
 
 ```text
 FROM Customer c
 LEFT JOIN c.orders o ON o.status = PAID
         |
         v
-Ghép customer với những order thỏa điều kiện JOIN.
-Nếu không có order thỏa, vẫn giữ customer với o = NULL.
+Pairs customers with orders matching the JOIN condition.
+If no order matches, keeps customer with o = NULL.
         |
         v
-WHERE (nếu có)
+WHERE (if present)
         |
         v
-Lọc các hàng kết hợp đã hình thành.
+Filters the already-formed joined rows.
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Truy vấn | Bình (không có order) | Chi (chỉ có CANCELLED) |
+| Query | Bình (no orders) | Chi (only CANCELLED) |
 |---|---|---|
-| `LEFT JOIN c.orders o` | Giữ với o = null. | Giữ với order 103. |
-| `LEFT JOIN c.orders o WHERE o.status = PAID` | Bỏ. | Bỏ. |
-| `LEFT JOIN c.orders o ON o.status = PAID` | Giữ với o = null. | Giữ với o = null. |
-| `INNER JOIN c.orders o ON o.status = PAID` | Bỏ. | Bỏ. |
+| `LEFT JOIN c.orders o` | Kept with `o = null`. | Kept with order 103. |
+| `LEFT JOIN c.orders o WHERE o.status = PAID` | Dropped. | Dropped. |
+| `LEFT JOIN c.orders o ON o.status = PAID` | Kept with `o = null`. | Kept with `o = null`. |
+| `INNER JOIN c.orders o ON o.status = PAID` | Dropped. | Dropped. |
 
-### 9.2. `ON` là phần cú pháp của JPQL hiện đại
+### 9.2. `ON` Is Part of Modern JPQL Syntax
 
-`ON` cho association join được hỗ trợ từ JPA 2.1 và tồn tại trong Jakarta Persistence. Nếu codebase dùng một provider quá cũ hoặc một ngôn ngữ truy vấn có khác biệt cú pháp, cần kiểm tra phiên bản được hỗ trợ.
+`ON` for association joins has been supported since JPA 2.1 and is part of Jakarta Persistence. If a codebase uses a very old provider or a query dialect with syntax differences, check your supported version.
 
-Trong JPQL, điều kiện join được xây dựng **từ relationship path**:
+In JPQL, the join condition is built **on top of a relationship path**:
 
 ```sql
 LEFT JOIN c.orders o ON o.status = :status
 ```
 
-Không cần tự viết lại điều kiện FK `c.id = o.customer_id`; provider biết cách nối qua metadata `@OneToMany`/`@ManyToOne`.
+You do not need to rewrite the FK condition `c.id = o.customer_id`; the provider knows how to join via `@OneToMany`/`@ManyToOne` metadata.
 
-### 9.3. `ON` không sửa được mọi điều kiện phía sau
+### 9.3. `ON` Cannot Fix Subsequent Filtering Conditions
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT c
@@ -666,11 +666,11 @@ LEFT JOIN c.orders o ON o.status = :status
 WHERE o.total > :minimum
 ```
 
-vẫn loại các parent không có order PAID, vì `WHERE o.total > :minimum` yêu cầu một child phù hợp. Nếu muốn parent vẫn xuất hiện với thống kê thỏa điều kiện, hãy đưa predicate phù hợp vào `ON` và dùng projection/aggregate đúng mục tiêu.
+still drops parents without `PAID` orders, because `WHERE o.total > :minimum` requires a matching child. If parents must still appear with conditional metrics, place the appropriate predicates in `ON` and use a fitting projection/aggregate.
 
-## 10. Vì sao `WHERE o.status = :status OR o IS NULL` chưa hẳn đúng?
+## 10. Why `WHERE o.status = :status OR o IS NULL` Is Still Wrong
 
-Một mẹo hay gặp:
+A common trick:
 
 ```sql
 SELECT c
@@ -679,27 +679,27 @@ LEFT JOIN c.orders o
 WHERE o.status = :status OR o IS NULL
 ```
 
-Thoạt nhìn có vẻ đã giữ lại các hàng không có order. Nhưng hãy kiểm tra **Chi**:
+At first glance it appears to preserve rows without orders. Now check **Chi**:
 
-- Chi có Order#103.
-- LEFT JOIN **không tạo** hàng `(Chi, null)`, vì đã có một order phù hợp điều kiện nối cơ bản.
-- Hàng thực tế là `(Chi, Order#103)`.
-- `o.status = PAID` sai; `o IS NULL` cũng sai.
-- **Chi vẫn bị loại**, dù yêu cầu là giữ mọi customer kể cả không có order PAID.
+- Chi has `Order#103`.
+- `LEFT JOIN` **does not generate** `(Chi, null)`, because an order already matched the base join condition.
+- The actual row is `(Chi, Order#103)`.
+- `o.status = PAID` is false; `o IS NULL` is also false.
+- **Chi is still dropped**, even though the requirement is to keep every customer regardless of whether they have `PAID` orders.
 
-Mẹo `OR o IS NULL` chỉ cứu được parent **không có bất kỳ child nào trong phép nối ban đầu**; nó không cứu parent **có child nhưng không child nào thỏa bộ lọc**.
+The `OR o IS NULL` trick only rescues parents **with zero children in the initial join**; it fails for parents **who have children, none of which satisfy the filter**.
 
-Đây là lý do dùng:
+That is why you use:
 
 ```sql
 LEFT JOIN c.orders o ON o.status = :status
 ```
 
-khi mục tiêu là *giữ mọi customer, chỉ nối child theo điều kiện*.
+when the goal is *keep every customer, join only matching children*.
 
-## 11. INNER JOIN với `ON` có khác gì đưa điều kiện vào `WHERE`?
+## 11. Does `ON` Differ from `WHERE` with `INNER JOIN`?
 
-Với INNER JOIN trên association:
+For `INNER JOIN` on an association:
 
 ```sql
 SELECT c, o
@@ -707,7 +707,7 @@ FROM Customer c
 INNER JOIN c.orders o ON o.status = :status
 ```
 
-và:
+and:
 
 ```sql
 SELECT c, o
@@ -716,11 +716,11 @@ INNER JOIN c.orders o
 WHERE o.status = :status
 ```
 
-thường tương đương về **tập kết quả** nếu chỉ xét cùng một predicate và không có thêm thành phần ảnh hưởng khác. Vì INNER JOIN vốn chỉ giữ các cặp thỏa.
+are usually equivalent in **result set** when looking at the same predicate with no other interacting clauses, because `INNER JOIN` already retains only matching pairs.
 
-Ngược lại, với **LEFT JOIN**, vị trí predicate quyết định liệu các parent không có child thỏa có được bảo toàn hay không. Đây là sự khác biệt quan trọng nhất khi lựa chọn `ON` hay `WHERE`.
+By contrast, with **`LEFT JOIN`**, predicate placement determines whether parents without matching children are preserved. That is the single biggest difference when choosing between `ON` and `WHERE`.
 
-### 11.1. Ví dụ thêm điều kiện lọc parent
+### 11.1. Example Adding a Parent Filter
 
 ```sql
 SELECT c.name, o.id
@@ -729,27 +729,27 @@ LEFT JOIN c.orders o ON o.status = :paid
 WHERE c.name LIKE :prefix
 ```
 
-Ở đây:
+Here:
 
-- `ON o.status = :paid` lọc child nhưng giữ parent.
-- `WHERE c.name LIKE :prefix` lọc **chính parent** theo tên.
+- `ON o.status = :paid` filters children while keeping parents.
+- `WHERE c.name LIKE :prefix` filters **the parent itself** by name.
 
-Nếu `:prefix = 'A%'`, chỉ An được giữ; đó là yêu cầu lọc parent có chủ đích, không phải lỗi LEFT JOIN.
+If `:prefix = 'A%'`, only An is retained; that is an intentional parent filter, not a `LEFT JOIN` bug.
 
-## 12. `INNER JOIN` mặc định và implicit join khi điều hướng quan hệ
+## 12. Default `INNER JOIN` and Implicit Joins When Navigating Relationships
 
-Không phải mọi join trong JPQL đều được viết bằng từ khóa `JOIN`.
+Not every join in JPQL uses the `JOIN` keyword.
 
-Xét một đơn hàng có thuộc tính:
+Consider an order with attribute:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private SalesAgent assignedAgent;
 ```
 
-`assignedAgent` có thể bằng `null` nếu chưa phân công nhân viên.
+`assignedAgent` can be `null` if no agent is assigned yet.
 
-Một truy vấn như:
+A query like:
 
 ```sql
 SELECT o
@@ -757,9 +757,9 @@ FROM PurchaseOrder o
 WHERE o.assignedAgent.name = :agentName
 ```
 
-đi qua **single-valued association** `assignedAgent` để lấy `name`. Theo semantics path navigation của JPQL, dạng điều hướng association này có thể dẫn tới **implicit join với inner-join semantics**, làm các order không có agent bị loại.
+traverses the **single-valued association** `assignedAgent` to read `name`. Under JPQL path navigation semantics, this association traversal can produce an **implicit join with inner-join semantics**, excluding orders without an agent.
 
-Để diễn đạt rõ hơn:
+To state it explicitly:
 
 ```sql
 SELECT o
@@ -768,7 +768,7 @@ JOIN o.assignedAgent a
 WHERE a.name = :agentName
 ```
 
-Nếu cần **giữ các order chưa được phân công**, viết LEFT JOIN tường minh:
+If you need to **keep unassigned orders**, write an explicit `LEFT JOIN`:
 
 ```sql
 SELECT o.id, a.name
@@ -777,26 +777,26 @@ LEFT JOIN o.assignedAgent a
 ORDER BY o.id
 ```
 
-Khi `assignedAgent = null`, `a.name` là `null`, order vẫn hiện diện.
+When `assignedAgent = null`, `a.name` is `null` and the order still appears.
 
-### 12.1. Phân biệt association path với basic/embedded path
+### 12.1. Distinguishing Association Paths from Basic/Embedded Paths
 
-- `o.assignedAgent.name`: đi qua **entity association**; có thể tạo implicit join.
-- `o.total`: thuộc tính basic, không cần join entity.
-- `c.address.city` nếu `address` là `@Embedded`: path truy cập field nhúng trong cùng entity mapping, không mặc nhiên là join entity khác.
+- `o.assignedAgent.name`: traverses an **entity association**; can produce an implicit join.
+- `o.total`: basic attribute; no entity join needed.
+- `c.address.city` if `address` is `@Embedded`: path accessing embedded fields within the same entity mapping, not automatically a join to another entity.
 
-Không nên giải thích mọi dấu chấm trong JPQL là một INNER JOIN.
+Do not interpret every dot in JPQL as an `INNER JOIN`.
 
-### 12.2. Collection-valued path cần alias khi truy cập phần tử
+### 12.2. Collection-Valued Paths Require an Alias to Access Elements
 
-Đường dẫn `c.orders` biểu diễn cả collection. Không thể lấy thuộc tính `status` của một tập hợp bằng kiểu cú pháp chung:
+The path `c.orders` represents the entire collection. You cannot read a `status` attribute directly from a collection:
 
 ```sql
--- Không phải cách viết hợp lệ cho collection:
+-- Invalid syntax for a collection:
 SELECT c FROM Customer c WHERE c.orders.status = :status
 ```
 
-Thay bằng:
+Replace with:
 
 ```sql
 SELECT DISTINCT c
@@ -805,13 +805,13 @@ JOIN c.orders o
 WHERE o.status = :status
 ```
 
-Alias `o` biểu diễn **một phần tử** của collection trong từng hàng kết hợp, nên `o.status` có nghĩa rõ ràng.
+Alias `o` represents **one element** of the collection in each joined row, giving `o.status` clear meaning.
 
 ---
 
-## 13. Truy vấn danh sách entity và nguy cơ kết quả lặp
+## 13. Entity List Queries and Risk of Duplicate Results
 
-### 13.1. Chọn parent từ phép join collection
+### 13.1. Selecting Parents from a Collection Join
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -825,9 +825,9 @@ List<Customer> customers = em.createQuery(
 ).getResultList();
 ```
 
-Về phép nối logic, An xuất hiện hai lần vì có hai order. Tùy provider và dạng truy vấn, danh sách entity kết quả có thể được xử lý trùng khác nhau; **không nên dựa vào việc provider tự khử trùng** để biểu diễn yêu cầu nghiệp vụ.
+In terms of logical joins, An appears twice because An has two orders. Depending on the provider and query shape, duplicate entity references in the result list may be handled differently; **do not rely on the provider automatically deduplicating** to satisfy a business requirement.
 
-Khi muốn mỗi customer xuất hiện đúng một lần:
+When each customer must appear exactly once:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -841,9 +841,9 @@ List<Customer> customers = em.createQuery(
 ).getResultList();
 ```
 
-### 13.2. `DISTINCT` trên tuple không giống `DISTINCT` trên entity
+### 13.2. `DISTINCT` on Tuples vs. `DISTINCT` on Entities
 
-So sánh:
+Compare:
 
 ```sql
 SELECT DISTINCT c
@@ -851,7 +851,7 @@ FROM Customer c
 JOIN c.orders o
 ```
 
-và:
+and:
 
 ```sql
 SELECT DISTINCT c.id, o.id
@@ -859,11 +859,11 @@ FROM Customer c
 JOIN c.orders o
 ```
 
-Ở câu thứ nhất, hai kết hợp của An cùng hướng tới **một entity Customer** nên muốn khử trùng Customer.
+In the first query, An's two joined rows point to **the same `Customer` entity**, so `DISTINCT` deduplicates the `Customer`.
 
-Ở câu thứ hai, hai tuple `(1,101)` và `(1,102)` **khác nhau**, nên cả hai vẫn được giữ. `DISTINCT` ở projection áp dụng cho **toàn bộ kết quả được chọn**, không chỉ một cột theo suy đoán.
+In the second query, the two tuples `(1,101)` and `(1,102)` **differ**, so both are kept. `DISTINCT` in a projection applies to **the entire selected row**, not to just one column by guesswork.
 
-### 13.3. `SELECT c, o` trả về cái gì trong Java?
+### 13.3. What Does `SELECT c, o` Return in Java?
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -887,11 +887,11 @@ for (Object[] row : rows) {
 }
 ```
 
-Với Bình, `row[0]` là một `Customer`; `row[1]` là `null`. Code phải xử lý trường hợp vắng child; nếu gọi `order.getId()` trực tiếp sẽ ném `NullPointerException`.
+For Bình, `row[0]` is a `Customer`; `row[1]` is `null`. Code must handle missing children; calling `order.getId()` directly would throw `NullPointerException`.
 
-### 13.4. DTO giúp biểu diễn kết quả ổn định
+### 13.4. DTOs Provide Stable Result Representations
 
-Thay vì trả entity graph ra API, có thể dùng DTO:
+Instead of returning entity graphs to an API, you can use a DTO:
 
 ```java
 package com.example.jpql;
@@ -921,15 +921,15 @@ List<CustomerOrderRow> rows = em.createQuery(
 ).getResultList();
 ```
 
-Constructor phải có kiểu tham số phù hợp với các biểu thức được chọn. Với LEFT JOIN, `orderId` của customer không có order có thể là `null`; sử dụng `Long` thay vì primitive `long`.
+The constructor parameter types must match the selected expressions. With `LEFT JOIN`, `orderId` for a customer without orders can be `null`; use `Long` instead of primitive `long`.
 
 ---
 
-## 14. Tìm customer không có order: LEFT JOIN + `IS NULL`
+## 14. Finding Customers Without Orders: `LEFT JOIN` + `IS NULL`
 
-Yêu cầu: **Khách hàng chưa có đơn hàng nào**.
+Requirement: **Customers who have no orders yet**.
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT c
@@ -939,18 +939,18 @@ WHERE o.id IS NULL
 ORDER BY c.id
 ```
 
-Kết quả từ dữ liệu mẫu: **Bình**.
+Result from sample data: **Bình**.
 
-Giải thích:
+Explanation:
 
-- Nếu customer có ít nhất một order, LEFT JOIN tạo các hàng với `o.id` khác null.
-- Nếu customer không có order, LEFT JOIN tạo một hàng với `o = null`, do đó `o.id IS NULL` đúng.
+- If a customer has at least one order, `LEFT JOIN` produces rows with non-null `o.id`.
+- If a customer has no orders, `LEFT JOIN` produces one row with `o = null`, so `o.id IS NULL` is true.
 
-**Chú ý:** ví dụ giả định `PurchaseOrder.id` là khóa chính không null theo mapping. Nếu kiểm tra một field child vốn có thể null, điều kiện `o.someNullableField IS NULL` có thể giữ cả child thật với field null, gây sai ý nghĩa “không có child”.
+**Caution:** the example assumes `PurchaseOrder.id` is a non-null primary key per mapping. If you test a child field that can legitimately be null, `o.someNullableField IS NULL` could match an actual child whose field happens to be null, breaking the "no child" meaning.
 
-### 14.1. Cách viết bằng `IS EMPTY`
+### 14.1. Writing with `IS EMPTY`
 
-JPQL có cú pháp kiểm tra collection:
+JPQL has collection-checking syntax:
 
 ```sql
 SELECT c
@@ -959,11 +959,11 @@ WHERE c.orders IS EMPTY
 ORDER BY c.id
 ```
 
-Cách này thường ngắn gọn hơn nếu mục tiêu chỉ là kiểm tra **collection rỗng**, không cần projection dữ liệu order.
+This is usually more concise when the goal is simply checking for an **empty collection**, without projecting order fields.
 
-### 14.2. Cách viết bằng `NOT EXISTS`
+### 14.2. Writing with `NOT EXISTS`
 
-Một lựa chọn khác:
+Another option:
 
 ```sql
 SELECT c
@@ -976,11 +976,11 @@ WHERE NOT EXISTS (
 ORDER BY c.id
 ```
 
-`NOT EXISTS` có thể phù hợp khi yêu cầu phủ định phức tạp hoặc khi muốn tránh nhân bản row của parent. Cách SQL thực thi và hiệu năng cần đo theo dữ liệu, index và query plan; không có kết luận chung rằng `LEFT JOIN ... IS NULL` luôn nhanh hơn `NOT EXISTS` hoặc ngược lại.
+`NOT EXISTS` fits well when negation requirements are complex or when you want to avoid multiplying parent rows. Actual SQL execution and performance must be measured against data, indexes, and query plans; there is no universal rule that `LEFT JOIN ... IS NULL` is always faster than `NOT EXISTS` or vice versa.
 
-### 14.3. Tìm customer không có order PAID
+### 14.3. Finding Customers Without Any `PAID` Orders
 
-Yêu cầu khác với “không có bất kỳ order nào”:
+A different requirement from "no orders at all":
 
 ```sql
 SELECT c
@@ -990,16 +990,16 @@ WHERE o.id IS NULL
 ORDER BY c.id
 ```
 
-Với `:paid = PAID`, kết quả:
+With `:paid = PAID`, the result is:
 
 ```text
-Bình: không có order
-Chi: chỉ có order CANCELLED
+Bình: no orders
+Chi: only a CANCELLED order
 ```
 
-An và Dũng bị loại vì đã có order PAID.
+An and Dũng are excluded because they have `PAID` orders.
 
-Cũng có thể viết bằng correlated NOT EXISTS:
+This can also be written using correlated `NOT EXISTS`:
 
 ```sql
 SELECT c
@@ -1013,13 +1013,13 @@ WHERE NOT EXISTS (
 ORDER BY c.id
 ```
 
-Đây là một ví dụ quan trọng: khi phủ định một loại child cụ thể, phải đặt điều kiện `status` **trong tập child cần xem xét**, không chỉ thêm `OR o IS NULL` vào WHERE một cách máy móc.
+This is a key example: when negating a specific child category, place the `status` condition **inside the child scope being evaluated**, rather than mechanically appending `OR o IS NULL` in `WHERE`.
 
-## 15. `EXISTS` khi chỉ cần biết association có tồn tại
+## 15. `EXISTS` When You Only Need to Know an Association Exists
 
-Yêu cầu: **Chỉ lấy customer có ít nhất một order PAID**.
+Requirement: **Fetch only customers with at least one `PAID` order**.
 
-Cách INNER JOIN:
+`INNER JOIN` approach:
 
 ```sql
 SELECT DISTINCT c
@@ -1028,7 +1028,7 @@ JOIN c.orders o
 WHERE o.status = :paid
 ```
 
-Cách `EXISTS`:
+`EXISTS` approach:
 
 ```sql
 SELECT c
@@ -1041,19 +1041,19 @@ WHERE EXISTS (
 )
 ```
 
-Cả hai biểu diễn yêu cầu từ dữ liệu mẫu: An và Dũng.
+Both express the requirement over the sample data: An and Dũng.
 
-`EXISTS` thể hiện trực tiếp câu hỏi “có tồn tại ít nhất một order hay không?”. Nó không cần tạo nhiều kết hợp ở projection parent rồi khử trùng. Database optimizer có thể chuyển truy vấn thành semi-join hoặc chiến lược khác tùy dialect và chỉ số.
+`EXISTS` directly expresses the question "does at least one order exist?" without creating duplicate parent rows to deduplicate afterwards. The database optimizer may turn the query into a semi-join or another strategy depending on dialect and indexes.
 
-Khi chỉ cần một giá trị boolean “có hay không”, đừng tự động dùng `JOIN FETCH` để tải cả collection; làm vậy có thể tốn bộ nhớ mà không giúp trả lời yêu cầu.
+When only a boolean "exists or not" check is needed, do not automatically use `JOIN FETCH` to load the whole collection; that wastes memory without helping answer the question.
 
 ---
 
-## 16. Đếm order cho mọi customer: LEFT JOIN + `COUNT` + `GROUP BY`
+## 16. Counting Orders for Every Customer: `LEFT JOIN` + `COUNT` + `GROUP BY`
 
-Yêu cầu báo cáo:
+Reporting requirement:
 
-> Hiển thị tên mọi khách hàng và số đơn họ đã đặt, kể cả khách hàng có **0 đơn**.
+> Display every customer's name and the number of orders they have placed, including customers with **0 orders**.
 
 JPQL:
 
@@ -1065,7 +1065,7 @@ GROUP BY c.id, c.name
 ORDER BY c.id
 ```
 
-Kết quả:
+Result:
 
 | Customer | `COUNT(o)` |
 |---|---:|
@@ -1074,11 +1074,11 @@ Kết quả:
 | Chi | 1 |
 | Dũng | 1 |
 
-### 16.1. Vì sao `COUNT(o)` trả 0 cho Bình?
+### 16.1. Why Does `COUNT(o)` Return `0` for Bình?
 
-LEFT JOIN giữ một hàng kết hợp `(Bình, null)`, nhưng `COUNT(o)` **không đếm giá trị null**. Do đó số order của Bình là 0.
+`LEFT JOIN` keeps the joined row `(Bình, null)`, yet `COUNT(o)` **does not count null values**. Thus Bình's order count is `0`.
 
-Cẩn thận với:
+Watch out for:
 
 ```sql
 SELECT c.id, COUNT(c)
@@ -1087,15 +1087,15 @@ LEFT JOIN c.orders o
 GROUP BY c.id
 ```
 
-`COUNT(c)` đếm biểu thức `c` không-null trong các hàng kết hợp. Bình vẫn có **một hàng** được bảo toàn, nên `COUNT(c)` của Bình là 1, **không phải số đơn**.
+`COUNT(c)` counts non-null `c` expressions in the joined rows. Bình has **one** preserved row, so `COUNT(c)` for Bình is `1`, **not the order count**.
 
-Tương tự ở SQL:
+Similarly in SQL:
 
-- `COUNT(*)` đếm **hàng kết quả**, kể cả hàng đã được bảo toàn với child null.
-- `COUNT(child.id)` đếm các child thực sự có giá trị ID.
-- `COUNT(DISTINCT child.id)` hữu ích khi một phép join khác khiến cùng child xuất hiện lặp.
+- `COUNT(*)` counts **result rows**, including rows preserved with a null child.
+- `COUNT(child.id)` counts actual children having a non-null ID.
+- `COUNT(DISTINCT child.id)` is useful when another join causes the same child to repeat.
 
-### 16.2. Constructor DTO cho kết quả đếm
+### 16.2. Constructor DTO for Count Results
 
 ```java
 package com.example.jpql;
@@ -1107,7 +1107,7 @@ public record CustomerOrderCount(
 ) {}
 ```
 
-Truy vấn:
+Query:
 
 ```java
 List<CustomerOrderCount> counts = em.createQuery(
@@ -1126,9 +1126,9 @@ List<CustomerOrderCount> counts = em.createQuery(
 ).getResultList();
 ```
 
-Kết quả của JPQL `COUNT` có kiểu `Long`. DTO nhận `Long orderCount` là lựa chọn phù hợp.
+JPQL `COUNT` returns `Long`, so a DTO field of type `Long orderCount` matches properly.
 
-### 16.3. Nếu dùng INNER JOIN để đếm thì sao?
+### 16.3. What If You Used `INNER JOIN` to Count?
 
 ```sql
 SELECT c.id, c.name, COUNT(o)
@@ -1138,17 +1138,17 @@ GROUP BY c.id, c.name
 ORDER BY c.id
 ```
 
-Kết quả sẽ **không có Bình**. Vì trước khi `GROUP BY` thực hiện, INNER JOIN đã loại customer không có order. Không có group để hiển thị count 0.
+The result will **exclude Bình**. Before `GROUP BY` executes, `INNER JOIN` has already dropped customers without orders. There is no group left to show a count of `0`.
 
-**Muốn báo cáo bao gồm số 0, LEFT JOIN thường là lựa chọn trực tiếp nhất.**
+**When a report must include zero counts, `LEFT JOIN` is usually the most direct choice.**
 
-## 17. Đếm chỉ order PAID nhưng vẫn giữ mọi customer
+## 17. Counting Only `PAID` Orders While Keeping Every Customer
 
-Yêu cầu:
+Requirement:
 
-> Mỗi khách hàng có bao nhiêu đơn PAID, kể cả khi số lượng bằng 0?
+> How many `PAID` orders does each customer have, including when the count is 0?
 
-Cách rõ nghĩa:
+Clear expression:
 
 ```sql
 SELECT c.id, c.name, COUNT(o)
@@ -1158,19 +1158,19 @@ GROUP BY c.id, c.name
 ORDER BY c.id
 ```
 
-Với `:paid = OrderStatus.PAID`:
+With `:paid = OrderStatus.PAID`:
 
-| Customer | Số đơn PAID |
+| Customer | `PAID` Order Count |
 |---|---:|
 | An | 1 |
 | Bình | 0 |
 | Chi | 0 |
 | Dũng | 1 |
 
-**Đừng chuyển predicate PAID xuống WHERE**:
+**Do not move the `PAID` predicate down into `WHERE`**:
 
 ```sql
--- Không phù hợp nếu muốn giữ những customer có 0 order PAID:
+-- Wrong if you want to retain customers with 0 PAID orders:
 SELECT c.id, c.name, COUNT(o)
 FROM Customer c
 LEFT JOIN c.orders o
@@ -1178,9 +1178,9 @@ WHERE o.status = :paid
 GROUP BY c.id, c.name
 ```
 
-Câu trên loại Bình và Chi trước khi nhóm nên không có hàng đếm 0 cho họ.
+That query drops Bình and Chi before grouping, so there is no row to count `0` for them.
 
-### 17.1. Tổng tiền các đơn PAID
+### 17.1. Total Amount of `PAID` Orders
 
 ```sql
 SELECT c.id, c.name, SUM(o.total)
@@ -1190,7 +1190,7 @@ GROUP BY c.id, c.name
 ORDER BY c.id
 ```
 
-Khác với `COUNT`, khi không có giá trị `o.total` nào để cộng, `SUM(o.total)` thường trả **null**, không phải 0. Có thể diễn đạt mong muốn bằng `COALESCE`:
+Unlike `COUNT`, when there are no `o.total` values to sum, `SUM(o.total)` usually returns **null**, not `0`. You can express the desired fallback with `COALESCE`:
 
 ```sql
 SELECT c.id, c.name, COALESCE(SUM(o.total), 0)
@@ -1200,9 +1200,9 @@ GROUP BY c.id, c.name
 ORDER BY c.id
 ```
 
-Khi dùng DTO với `BigDecimal`, cần bảo đảm kiểu literal số trong `COALESCE` được provider/database xử lý tương thích; với ứng dụng yêu cầu portability cao, kiểm tra kiểu kết quả của expression trong provider đang dùng hoặc xử lý `null` thành `BigDecimal.ZERO` ở tầng DTO.
+When using a DTO with `BigDecimal`, make sure the numeric literal type in `COALESCE` is handled compatibly by your provider/database; for highly portable applications, verify expression return types in your provider or convert `null` to `BigDecimal.ZERO` in the DTO layer.
 
-### 17.2. Số parent có child và số child là hai chỉ số khác nhau
+### 17.2. Parents with Children vs. Child Count Are Two Different Metrics
 
 ```sql
 SELECT COUNT(DISTINCT c)
@@ -1210,9 +1210,9 @@ FROM Customer c
 JOIN c.orders o
 ```
 
-đếm **số khách hàng có ít nhất một order**, tức 3 trong dữ liệu mẫu.
+counts **customers with at least one order**, which is `3` in the sample data.
 
-Trong khi:
+Whereas:
 
 ```sql
 SELECT COUNT(o)
@@ -1220,21 +1220,21 @@ FROM Customer c
 JOIN c.orders o
 ```
 
-đếm **số order được join**, tức 4.
+counts **joined orders**, which is `4`.
 
-Chọn phép đếm theo **đại lượng nghiệp vụ thật sự**; không chọn theo số dòng JPQL nhìn có vẻ ngắn hơn.
+Pick the counting expression matching the **actual business metric**, not whichever JPQL looks shorter.
 
 ---
 
-## 18. `JOIN` thường và `JOIN FETCH` là hai mục đích khác nhau
+## 18. Regular `JOIN` and `JOIN FETCH` Serve Different Purposes
 
-Một câu hỏi thường gặp:
+A frequent question:
 
-> Tôi đã viết `JOIN c.orders o` rồi, vậy `customer.getOrders()` chắc chắn đã được tải chưa?
+> I already wrote `JOIN c.orders o`, so is `customer.getOrders()` guaranteed to be loaded?
 
-**Không nên giả định như vậy.**
+**Do not assume so.**
 
-### 18.1. JOIN thông thường dùng để tạo kết hợp cho truy vấn
+### 18.1. Regular `JOIN` Combines Data for Querying
 
 ```sql
 SELECT DISTINCT c
@@ -1243,11 +1243,11 @@ JOIN c.orders o
 WHERE o.status = :paid
 ```
 
-Join ở đây phục vụ việc **lọc customer** theo order. JPQL không yêu cầu một join thường phải khởi tạo đầy đủ thuộc tính collection `c.orders` của entity được trả về.
+The join here serves to **filter customers** by order. JPQL does not require a regular join to fully initialize the `c.orders` collection attribute on returned entities.
 
-Nếu `orders` có `fetch = LAZY`, collection vẫn có thể được tải về sau tùy provider, persistence context và nhu cầu truy cập.
+If `orders` has `fetch = LAZY`, the collection may still load later depending on provider, persistence context, and access.
 
-### 18.2. `JOIN FETCH` yêu cầu tải association cùng entity nguồn
+### 18.2. `JOIN FETCH` Requests Loading the Association with the Root Entity
 
 ```sql
 SELECT DISTINCT c
@@ -1255,7 +1255,7 @@ FROM Customer c
 JOIN FETCH c.orders
 ```
 
-Đây là **inner fetch join**: truy vấn nhắm tới việc lấy customer **cùng orders**. Vì là INNER JOIN, customer không có order — Bình — có thể bị loại khỏi kết quả.
+This is an **inner fetch join**: the query fetches customers **together with their orders**. Being an `INNER JOIN`, customers without orders — Bình — may be excluded from the result.
 
 `LEFT JOIN FETCH`:
 
@@ -1265,57 +1265,57 @@ FROM Customer c
 LEFT JOIN FETCH c.orders
 ```
 
-là **left fetch join**: có thể trả về cả Bình và yêu cầu nạp collection order của những customer kết quả.
+is a **left fetch join**: it can return Bình as well and requests loading the `orders` collection of the resulting customers.
 
-### 18.3. So sánh bốn kiểu diễn đạt
+### 18.3. Comparing the Four Expressions
 
-| JPQL | Giữ customer không có order? | Có yêu cầu fetch collection? |
+| JPQL | Keeps Customers Without Orders? | Requests Fetching Collection? |
 |---|---|---|
-| `JOIN c.orders o` | Không. | Không. |
-| `LEFT JOIN c.orders o` | Có. | Không. |
-| `JOIN FETCH c.orders` | Không. | Có. |
-| `LEFT JOIN FETCH c.orders` | Có. | Có. |
+| `JOIN c.orders o` | No. | No. |
+| `LEFT JOIN c.orders o` | Yes. | No. |
+| `JOIN FETCH c.orders` | No. | Yes. |
+| `LEFT JOIN FETCH c.orders` | Yes. | Yes. |
 
-Fetch strategy của entity mapping và quyết định provider có thể còn tác động tới SQL phụ, nhưng khác biệt về **mục đích truy vấn** vẫn là như vậy.
+Entity mapping fetch strategies and provider decisions can still influence secondary SQL, yet the difference in **query intent** remains as shown.
 
-### 18.4. Fetch join không nên bị dùng để lọc nội dung collection một cách tùy tiện
+### 18.4. Fetch Join Should Not Be Used to Arbitrarily Filter Collection Contents
 
-Một ý tưởng dễ gây nhầm:
+A misleading idea:
 
 ```sql
--- Không phải kiểu JPQL fetch join portable nên sao chép tùy ý:
+-- Not a portable JPQL fetch join pattern to copy blindly:
 SELECT c
 FROM Customer c
 LEFT JOIN FETCH c.orders o
 WHERE o.status = :paid
 ```
 
-Trong JPQL chuẩn, fetch join có những hạn chế về identification variable của phía được fetch; alias và điều kiện lọc phần tử trực tiếp trên fetch join không phải mô hình portable để tạo “collection chỉ chứa các order PAID”. Một số provider có extension, nhưng hành vi có thể dẫn đến **collection bị nạp thiếu một phần** mà code tưởng là toàn bộ.
+In standard JPQL, fetch joins restrict identification variables on the fetched side; aliasing and directly filtering elements on a fetch join is not a portable pattern for producing a "collection containing only PAID orders." Some providers offer extensions, yet doing so can lead to a **partially populated collection** that code mistakes for complete.
 
-Nếu cần **lọc customer** theo order PAID nhưng vẫn load **toàn bộ** orders:
+If you need to **filter customers** by `PAID` orders while still loading **all** orders:
 
-- Dùng truy vấn xác định customer ID phù hợp.
-- Sau đó fetch collection cần thiết cho các ID đó, hoặc dùng entity graph/batch fetching phù hợp.
-- Nếu chỉ cần order PAID trong API, dùng DTO projection từ join có predicate thay vì cố tạo entity collection không đầy đủ.
+- Use a query to determine the matching customer IDs.
+- Then fetch the needed collection for those IDs, or use an appropriate entity graph/batch fetching.
+- If the API only needs `PAID` orders, use a DTO projection from a regular join with a predicate instead of constructing an incomplete entity collection.
 
-### 18.5. `JOIN FETCH` có thể làm số hàng SQL tăng
+### 18.5. `JOIN FETCH` Can Increase SQL Row Count
 
-An có hai đơn, do đó SQL join để fetch collection có thể trả hai hàng cho An. Provider phải tập hợp chúng thành entity Customer và collection tương ứng.
+An has two orders, so the SQL join for a collection fetch can return two rows for An. The provider must assemble them into the `Customer` entity and its collection.
 
-Hệ quả:
+Consequences:
 
-- Kết quả SQL có thể lớn hơn số Customer.
-- Khi fetch nhiều collection 1–N cùng lúc, số hàng có thể **nhân bội**.
-- Có thể làm tiêu tốn memory và thời gian truyền dữ liệu.
-- `DISTINCT` không luôn giúp giảm toàn bộ số hàng SQL khi các cột child khác nhau.
+- SQL result count can exceed the `Customer` count.
+- When fetch joining multiple 1–N collections simultaneously, row counts can **multiply**.
+- Can consume substantial memory and network transfer time.
+- `DISTINCT` does not always eliminate all duplicate SQL rows when child columns differ.
 
-`JOIN FETCH` là công cụ tối ưu theo **nhu cầu đọc cụ thể**, không phải lựa chọn mặc định mọi lúc.
+`JOIN FETCH` is an optimization tool tailored to **specific read needs**, not a universal default.
 
-## 19. Phân trang với JOIN và JOIN FETCH
+## 19. Pagination with `JOIN` and `JOIN FETCH`
 
-### 19.1. Một vấn đề cơ bản: phân trang theo row hay theo parent?
+### 19.1. A Fundamental Issue: Paginating by Row vs. by Parent
 
-Giả sử truy vấn:
+Suppose a query:
 
 ```sql
 SELECT c
@@ -1324,7 +1324,7 @@ LEFT JOIN c.orders o
 ORDER BY c.id
 ```
 
-được áp `setMaxResults(2)`. Về mặt phép join, An xuất hiện ở hai hàng đầu tiên:
+has `setMaxResults(2)` applied. On the joined rows, An occupies the first two rows:
 
 ```text
 (An, 101)
@@ -1334,11 +1334,11 @@ ORDER BY c.id
 (Dũng, 104)
 ```
 
-Nếu giới hạn ở tầng SQL row trước khi khử trùng entity, một trang có thể chỉ thể hiện An chứ không phải hai customer. Provider/JPA có thể xử lý các chi tiết phân trang và khử trùng khác nhau tùy truy vấn, nhưng **không nên suy luận phân trang collection join tương đương phân trang tập parent**.
+If row-limiting happens at the SQL row level before entity deduplication, a page might contain only An rather than two customers. Providers/JPA can handle pagination and deduplication details differently across queries, so **never assume paginating a collection join equates to paginating the parent set**.
 
-### 19.2. Collection fetch join và pagination đặc biệt cần cẩn thận
+### 19.2. Collection Fetch Join and Pagination Require Extra Care
 
-Một truy vấn dạng:
+A query like:
 
 ```java
 em.createQuery(
@@ -1355,11 +1355,11 @@ em.createQuery(
 .getResultList();
 ```
 
-có thể dẫn tới kết quả phân trang không như mong đợi, provider xử lý trong bộ nhớ hoặc cảnh báo, vì mỗi customer có thể tạo nhiều SQL rows.
+can yield unexpected pagination results, force in-memory provider pagination, or trigger warnings, because each customer can generate multiple SQL rows.
 
-### 19.3. Chiến lược hai bước thường dễ kiểm soát hơn
+### 19.3. Two-Step Strategy Is Usually Easier to Control
 
-**Bước 1:** Chọn trang customer theo ID, không fetch join collection:
+**Step 1:** Select the page of customer IDs without fetch joining the collection:
 
 ```java
 List<Long> pageIds = em.createQuery(
@@ -1375,7 +1375,7 @@ List<Long> pageIds = em.createQuery(
 .getResultList();
 ```
 
-**Bước 2:** Tải những customer đó cùng collection:
+**Step 2:** Load those customers along with their collection:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -1391,22 +1391,22 @@ List<Customer> customers = em.createQuery(
 .getResultList();
 ```
 
-Cần lưu ý:
+Keep in mind:
 
-- Nếu `pageIds` rỗng, trả empty result, không tự tạo `IN ()` vì một số database không hỗ trợ cú pháp đó.
-- Truy vấn `IN :ids` không bảo đảm giữ nguyên thứ tự của danh sách ID đầu vào. Sắp xếp lại theo `pageIds` hoặc thêm `ORDER BY` phù hợp.
-- Nếu các transaction khác thay dữ liệu giữa hai query, kết quả có thể không phản ánh một snapshot tuyệt đối nhất quán; chọn isolation/transaction phù hợp yêu cầu.
-- Nếu trang quá lớn, cân nhắc giới hạn kích thước `IN` và batch fetching.
+- If `pageIds` is empty, return an empty result instead of running an empty `IN ()` query, which some databases reject.
+- `IN :ids` does not guarantee preserving the input ID list order. Re-sort by `pageIds` or add an appropriate `ORDER BY`.
+- If concurrent transactions modify data between the two queries, results may not reflect a strictly consistent snapshot; choose isolation/transactions to match requirements.
+- If pages are large, consider `IN` parameter limits and batch fetching.
 
-### 19.4. Khi chỉ cần thống kê, đừng fetch cả graph
+### 19.4. When Only Statistics Are Needed, Do Not Fetch the Whole Graph
 
-Nếu màn hình chỉ cần số đơn, truy vấn `COUNT(o) GROUP BY c` thường nhẹ hơn tải hàng nghìn `PurchaseOrder` rồi gọi `customer.getOrders().size()` ở Java. Phải chọn giữa **entity graph** và **projection** theo dữ liệu thực sự cần hiển thị.
+If a screen only needs order counts, `COUNT(o) GROUP BY c` is usually much lighter than loading thousands of `PurchaseOrder` entities and calling `customer.getOrders().size()` in Java. Choose between an **entity graph** and a **projection** based on the data actually displayed.
 
 ---
 
-## 20. N+1 queries: JOIN lọc dữ liệu không nhất thiết đã giải quyết vấn đề
+## 20. N+1 Queries: Filtering JOINs Do Not Automatically Solve It
 
-Giả sử:
+Suppose:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -1419,7 +1419,7 @@ for (Customer c : customers) {
 }
 ```
 
-Với `orders` LAZY, provider có thể phát:
+With `LAZY` `orders`, the provider may issue:
 
 ```sql
 SELECT * FROM customers; -- 1 query
@@ -1428,12 +1428,12 @@ SELECT * FROM purchase_orders WHERE customer_id = 1;
 SELECT * FROM purchase_orders WHERE customer_id = 2;
 SELECT * FROM purchase_orders WHERE customer_id = 3;
 SELECT * FROM purchase_orders WHERE customer_id = 4;
--- Có thể thành N query bổ sung.
+-- Can become N additional queries.
 ```
 
-Đây là một dạng **N+1 query problem**.
+This is an example of the **N+1 query problem**.
 
-Một ý tưởng chỉ thay bằng:
+Simply changing to:
 
 ```sql
 SELECT DISTINCT c
@@ -1441,35 +1441,35 @@ FROM Customer c
 LEFT JOIN c.orders o
 ```
 
-không có `FETCH` thì **không đảm bảo collection được khởi tạo**. Để tải orders một cách có chủ đích, dùng `LEFT JOIN FETCH`, entity graph, batch fetching hoặc một DTO query tùy mục tiêu.
+without `FETCH` **does not guarantee the collection is initialized**. To load orders intentionally, use `LEFT JOIN FETCH`, entity graphs, batch fetching, or a DTO query depending on your goal.
 
-### 20.1. `LEFT JOIN FETCH` không phải lúc nào cũng tối ưu hơn
+### 20.1. `LEFT JOIN FETCH` Is Not Always Faster
 
-Khi mỗi customer có hàng trăm order:
+When each customer has hundreds of orders:
 
-- Một SQL fetch join có thể trả nhiều rows.
-- Cần bộ nhớ lớn để tái tạo object graph.
-- Không phù hợp với một API chỉ muốn hiển thị tên và tổng số order.
-- Có thể gây khó khăn với phân trang.
+- A single SQL fetch join can return huge numbers of rows.
+- Reconstructing the object graph consumes substantial memory.
+- Unsuitable for an API that only displays names and total order counts.
+- Can complicate pagination.
 
-Đôi khi một aggregate query với LEFT JOIN + COUNT, hoặc hai query có batch fetch, là lựa chọn tốt hơn.
+Sometimes an aggregate query with `LEFT JOIN + COUNT`, or two queries with batch fetching, is a better choice.
 
-### 20.2. Mục tiêu phải được phát biểu trước truy vấn
+### 20.2. State the Goal Before Choosing the Query
 
-| Mục tiêu | Loại truy vấn gợi ý |
+| Goal | Suggested Query Style |
 |---|---|
-| Lọc customer có order | `INNER JOIN` + `DISTINCT`, hoặc `EXISTS`. |
-| Giữ mọi customer, kèm order ID nếu có | `LEFT JOIN` + DTO tuple. |
-| Đếm order, gồm customer có 0 | `LEFT JOIN` + `COUNT(o)` + `GROUP BY`. |
-| Trả entity Customer đã tải orders | `LEFT JOIN FETCH` nếu cần cả customer không có order. |
-| Chọn 20 customer trên một trang, có orders | Phân trang ID trước, fetch associations sau. |
-| Kiểm tra không có order PAID | `NOT EXISTS` hoặc `LEFT JOIN ... ON ... WHERE o.id IS NULL`. |
+| Filter customers who have orders | `INNER JOIN` + `DISTINCT`, or `EXISTS`. |
+| Keep all customers, with order IDs if any | `LEFT JOIN` + DTO/tuple. |
+| Count orders, including customers with 0 | `LEFT JOIN` + `COUNT(o)` + `GROUP BY`. |
+| Return `Customer` entities with orders loaded | `LEFT JOIN FETCH` if empty customers are also needed. |
+| Pick 20 customers for a page, with orders | Paginate IDs first, fetch associations afterwards. |
+| Check for zero `PAID` orders | `NOT EXISTS` or `LEFT JOIN ... ON ... WHERE o.id IS NULL`. |
 
-## 21. Criteria API: `JoinType.INNER` và `JoinType.LEFT`
+## 21. Criteria API: `JoinType.INNER` and `JoinType.LEFT`
 
-JPQL có thể được xây dựng bằng Criteria API để tạo truy vấn động. Khác biệt INNER/LEFT vẫn giữ nguyên.
+JPQL queries can be built using the Criteria API for dynamic queries. The `INNER`/`LEFT` distinction remains identical.
 
-### 21.1. Criteria INNER JOIN
+### 21.1. Criteria `INNER JOIN`
 
 ```java
 import jakarta.persistence.criteria.*;
@@ -1495,7 +1495,7 @@ List<Customer> customers =
         em.createQuery(query).getResultList();
 ```
 
-Tương đương về ý nghĩa với:
+Semantically equivalent to:
 
 ```sql
 SELECT DISTINCT c
@@ -1504,9 +1504,9 @@ INNER JOIN c.orders o
 WHERE o.status = :paid
 ```
 
-Nếu một customer không có order PAID, customer đó không nằm trong kết quả.
+If a customer has no `PAID` order, that customer is omitted from results.
 
-### 21.2. Criteria LEFT JOIN và đếm orders
+### 21.2. Criteria `LEFT JOIN` and Counting Orders
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1543,11 +1543,11 @@ for (Tuple row : rows) {
 }
 ```
 
-Ý nghĩa giống JPQL LEFT JOIN + COUNT. Để có số đếm 0, `cb.count(order)` đếm các giá trị order không-null, không phải số hàng sau join.
+Same meaning as JPQL `LEFT JOIN + COUNT`. To produce a `0` count, `cb.count(order)` counts non-null orders rather than post-join rows.
 
-### 21.3. Criteria `Join.on(...)` thay cho predicate WHERE ở join ngoài
+### 21.3. Criteria `Join.on(...)` Instead of a WHERE Predicate on Outer Joins
 
-Muốn giữ mọi customer nhưng chỉ join order PAID:
+To keep every customer while joining only `PAID` orders:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1572,9 +1572,9 @@ query.groupBy(customer.get("id"));
 List<Tuple> counts = em.createQuery(query).getResultList();
 ```
 
-`order.on(...)` gắn predicate vào **join condition**, giúp giữ customer không có order thỏa.
+`order.on(...)` attaches the predicate to the **join condition**, preserving customers without matching orders.
 
-Nếu thay bằng:
+If replaced with:
 
 ```java
 query.where(
@@ -1582,26 +1582,26 @@ query.where(
 );
 ```
 
-thì đó là **WHERE predicate**, có nguy cơ loại các customer có 0 order PAID như đã phân tích.
+that becomes a **`WHERE` predicate**, dropping customers with 0 `PAID` orders as analyzed earlier.
 
-### 21.4. Cẩn thận khi dùng Criteria `fetch()`
+### 21.4. Caution When Using Criteria `fetch()`
 
-Criteria API cũng có:
+The Criteria API also has:
 
 ```java
 customer.fetch("orders", JoinType.LEFT);
 ```
 
-Khác với `customer.join(...)`:
+Unlike `customer.join(...)`:
 
-- `fetch` yêu cầu tải association.
-- `join` tạo đường dẫn join cho predicate/projection.
-- Không nên ép kiểu `Fetch` sang `Join` để dùng alias/filter nếu điều đó phụ thuộc provider.
-- Với collection fetch join, vẫn có rủi ro trùng parent rows và pagination như JPQL.
+- `fetch` requests loading the association.
+- `join` creates a join path for predicates/projections.
+- Do not cast `Fetch` to `Join` to use aliases/filters if that depends on provider internals.
+- With collection fetch joins, the same parent-row duplication and pagination risks apply as in JPQL.
 
-## 22. Nối nhiều quan hệ liên tiếp: đặt đúng LEFT ở mỗi tầng
+## 22. Chaining Multiple Relationships: Put `LEFT` at Every Level
 
-Xét một mô hình mở rộng:
+Consider an extended model:
 
 ```text
 Customer
@@ -1613,7 +1613,7 @@ Customer
                 +-- product
 ```
 
-Một truy vấn:
+A query:
 
 ```sql
 SELECT c, o, l
@@ -1622,9 +1622,9 @@ LEFT JOIN c.orders o
 INNER JOIN o.lines l
 ```
 
-có thể **không giữ được customer không có order**, vì sau LEFT JOIN đầu tiên, alias `o` của Bình là null; INNER JOIN tiếp theo yêu cầu `o.lines` có phần tử phù hợp.
+may **fail to keep customers without orders**, because after the first `LEFT JOIN`, Bình's `o` alias is null; the subsequent `INNER JOIN` requires `o.lines` to have matching elements.
 
-Để giữ những parent thiếu association ở các tầng:
+To retain parents missing associations at any level:
 
 ```sql
 SELECT c, o, l
@@ -1633,30 +1633,30 @@ LEFT JOIN c.orders o
 LEFT JOIN o.lines l
 ```
 
-Khi đó:
+Then:
 
-- Customer không có order vẫn có thể được giữ với `o = null` và `l = null`.
-- Order không có line vẫn có thể được giữ với `l = null`.
-- Order có nhiều line tạo thêm nhiều rows.
+- Customers without orders are kept with `o = null` and `l = null`.
+- Orders without lines are kept with `l = null`.
+- Orders with multiple lines produce multiple rows.
 
-### 22.1. Một INNER JOIN phía sau có thể phá hiệu ứng giữ null trước đó
+### 22.1. A Downstream `INNER JOIN` Can Undo an Upstream Left Join
 
-Đây là bẫy khi query có nhiều lớp:
+This is a trap in multi-level queries:
 
 ```text
 Customer --LEFT--> Order --INNER--> Line
 ```
 
-Không thể chỉ đọc từ khóa LEFT đầu tiên rồi kết luận “mọi customer chắc chắn được giữ”. Phải xem **toàn chuỗi join**, điều kiện `ON`/`WHERE` và sự tồn tại của quan hệ ở mỗi bước.
+You cannot simply read the first `LEFT` keyword and assume "all customers are definitely preserved." Inspect **the entire join chain**, `ON`/`WHERE` conditions, and relationship presence at each hop.
 
-### 22.2. Nhiều collection có thể nhân bội hàng
+### 22.2. Multiple Collections Can Multiply Rows
 
-Nếu một customer có:
+If a customer has:
 
 - 3 orders.
-- 4 addresses trong một collection độc lập.
+- 4 addresses in an independent collection.
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT c, o, a
@@ -1665,27 +1665,27 @@ LEFT JOIN c.orders o
 LEFT JOIN c.addresses a
 ```
 
-có thể tạo **3 × 4 = 12 kết hợp** cho customer đó khi cả hai collection đều có nhiều phần tử.
+can produce **3 × 4 = 12 combinations** for that customer when both collections have multiple elements.
 
-Hậu quả:
+Consequences:
 
-- `COUNT(o)` có thể đếm order bị lặp theo số address.
-- `COUNT(a)` có thể đếm address bị lặp theo số order.
-- `SUM(o.total)` có thể bị nhân bội.
-- Fetch join nhiều collections có thể tăng mạnh số rows.
+- `COUNT(o)` can overcount orders by the number of addresses.
+- `COUNT(a)` can overcount addresses by the number of orders.
+- `SUM(o.total)` can be multiplied.
+- Fetch joining multiple collections can cause massive row growth.
 
-Giải pháp tùy use case:
+Solutions depending on use case:
 
-- Đếm `COUNT(DISTINCT o)` khi phù hợp.
-- Dùng query riêng cho từng collection.
-- Dùng subquery/aggregation đúng grain dữ liệu.
-- Chỉ fetch associations thật sự cần thiết.
+- Count `COUNT(DISTINCT o)` when appropriate.
+- Run separate queries per collection.
+- Use subqueries/aggregations at the right data grain.
+- Fetch only associations genuinely needed.
 
-**Không cho rằng `LEFT JOIN` là cách an toàn để nối càng nhiều collection càng tốt.**
+**Do not assume `LEFT JOIN` is a safe way to join as many collections as desired.**
 
-## 23. INNER/LEFT JOIN với `@ManyToMany` và `@ElementCollection`
+## 23. `INNER`/`LEFT JOIN` with `@ManyToMany` and `@ElementCollection`
 
-### 23.1. Ví dụ người dùng và vai trò
+### 23.1. Users and Roles Example
 
 ```java
 @ManyToMany
@@ -1697,7 +1697,7 @@ Giải pháp tùy use case:
 private Set<Role> roles = new HashSet<>();
 ```
 
-Để tìm user có role nào đó:
+To find users having a specific role:
 
 ```sql
 SELECT DISTINCT u
@@ -1706,7 +1706,7 @@ JOIN u.roles r
 WHERE r.name = :roleName
 ```
 
-Để liệt kê **mọi user** và số role:
+To list **all users** and their role counts:
 
 ```sql
 SELECT u.id, COUNT(r)
@@ -1715,11 +1715,11 @@ LEFT JOIN u.roles r
 GROUP BY u.id
 ```
 
-Dù quan hệ dùng join table SQL, JPQL vẫn tham chiếu **`u.roles`**; provider tự nối qua bảng liên kết.
+Even though the relationship uses an SQL join table, JPQL still references **`u.roles`**; the provider joins through the link table automatically.
 
-### 23.2. Ví dụ `@ElementCollection`
+### 23.2. `@ElementCollection` Example
 
-Một customer có nhiều email phụ:
+A customer has multiple secondary emails:
 
 ```java
 @ElementCollection
@@ -1739,9 +1739,9 @@ FROM Customer c
 LEFT JOIN c.otherEmails e
 ```
 
-Với customer không có email phụ, `e` có thể là null trong một hàng được bảo toàn. `e` là **giá trị cơ bản** `String`, không phải entity có `id`.
+For customers without secondary emails, `e` can be null in a preserved row. `e` is a **basic `String` value**, not an entity with an `id`.
 
-Cũng có thể join collection embeddable:
+You can also join an embeddable collection:
 
 ```java
 @ElementCollection
@@ -1755,11 +1755,11 @@ JOIN c.addresses a
 WHERE a.city = :city
 ```
 
-Alias `a` là phần tử embeddable và `a.city` là thuộc tính của nó. Cần phân biệt JOIN element collection với JOIN giữa các entity có identity độc lập.
+Alias `a` is an embeddable element and `a.city` is its attribute. Distinguish joining an element collection from joining independent entities with identity.
 
-### 23.3. `Map` với key/value
+### 23.3. `Map` with Keys and Values
 
-Giả sử:
+Suppose:
 
 ```java
 @ElementCollection
@@ -1769,7 +1769,7 @@ Giả sử:
 private Map<String, String> labels = new HashMap<>();
 ```
 
-JPQL có thể join vào map:
+JPQL can join the map:
 
 ```sql
 SELECT c.id, KEY(m), VALUE(m)
@@ -1777,19 +1777,19 @@ FROM Customer c
 LEFT JOIN c.labels m
 ```
 
-Trong đó:
+Where:
 
-- `KEY(m)` truy cập Map key.
-- `VALUE(m)` truy cập Map value.
-- Với customer không có map entry, biểu thức thuộc alias join có thể null.
+- `KEY(m)` accesses the Map key.
+- `VALUE(m)` accesses the Map value.
+- For customers with no map entries, expressions on the join alias can be null.
 
-Không thể suy ra kết quả Map có thứ tự ổn định chỉ vì query có LEFT JOIN; nếu cần thứ tự, dùng `ORDER BY` tường minh trên key/value phù hợp.
+You cannot assume Map results have stable order just because the query uses `LEFT JOIN`; if ordering is needed, add an explicit `ORDER BY` on the appropriate key/value.
 
-## 24. INNER/LEFT JOIN khi mối quan hệ đơn trị có thể null
+## 24. `INNER`/`LEFT JOIN` When a Single-Valued Relationship Is Nullable
 
-Không phải mọi association là collection.
+Not every association is a collection.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1804,9 +1804,9 @@ public class SupportTicket {
 }
 ```
 
-Nếu ticket chưa có agent, `assignee` bằng null.
+If a ticket has no agent yet, `assignee` is null.
 
-### 24.1. INNER JOIN
+### 24.1. `INNER JOIN`
 
 ```sql
 SELECT t.id, a.name
@@ -1814,9 +1814,9 @@ FROM SupportTicket t
 INNER JOIN t.assignee a
 ```
 
-Chỉ lấy ticket đã có assignee phù hợp. Ticket chưa được phân công sẽ bị loại.
+Retrieves only tickets with a matching assignee. Unassigned tickets are dropped.
 
-### 24.2. LEFT JOIN
+### 24.2. `LEFT JOIN`
 
 ```sql
 SELECT t.id, a.name
@@ -1824,31 +1824,31 @@ FROM SupportTicket t
 LEFT JOIN t.assignee a
 ```
 
-Lấy mọi ticket, kể cả ticket chưa có agent; các ticket đó trả `a.name = null`.
+Retrieves all tickets, including unassigned ones; those tickets return `a.name = null`.
 
-Ở đây, vì `assignee` là **single-valued association**, mỗi ticket tối đa có một agent, nên JOIN không tự nhân bản ticket theo collection này. Điều đó khác với `Customer.orders` một-nhiều.
+Here, because `assignee` is a **single-valued association**, each ticket has at most one agent, so `JOIN` does not multiply tickets across a collection. This differs from one-to-many `Customer.orders`.
 
-### 24.3. Khi FK bắt buộc, INNER và LEFT có thể giống kết quả
+### 24.3. When FK Is Mandatory, INNER and LEFT Can Yield the Same Result
 
-Nếu `@ManyToOne(optional = false)` đi cùng FK `NOT NULL` và dữ liệu thỏa toàn vẹn tham chiếu, mỗi order đều có customer. Trong trường hợp đó:
+If `@ManyToOne(optional = false)` is paired with a `NOT NULL` FK and data obeys referential integrity, every order has a customer. In that case:
 
 ```sql
 FROM PurchaseOrder o JOIN o.customer c
 ```
 
-và:
+and:
 
 ```sql
 FROM PurchaseOrder o LEFT JOIN o.customer c
 ```
 
-có thể cho tập order giống nhau. Nhưng đây là hệ quả của **constraint và dữ liệu**, không phải hai loại JOIN luôn đồng nghĩa.
+may yield the same set of orders. However, that is a consequence of **constraints and data**, not because the two `JOIN` types are always synonymous.
 
 ---
 
-## 25. `JOIN ... ON` không dùng để thay thế tùy tiện relationship mapping
+## 25. `JOIN ... ON` Does Not Arbitrarily Replace Relationship Mapping
 
-Trong SQL thuần, ta quen viết:
+In raw SQL, we are used to writing:
 
 ```sql
 SELECT c.*, o.*
@@ -1857,7 +1857,7 @@ LEFT JOIN purchase_orders o
   ON o.customer_id = c.id;
 ```
 
-Trong JPQL khi có association:
+In JPQL when an association exists:
 
 ```sql
 SELECT c, o
@@ -1865,31 +1865,31 @@ FROM Customer c
 LEFT JOIN c.orders o
 ```
 
-Provider đã biết điều kiện join từ `mappedBy`, `@JoinColumn` và mapping. `ON` trong JPQL thường bổ sung **điều kiện hạn chế join**:
+The provider already knows the join condition from `mappedBy`, `@JoinColumn`, and the mapping. `ON` in JPQL typically adds **extra join restrictions**:
 
 ```sql
 LEFT JOIN c.orders o ON o.status = :paid
 ```
 
-chứ không cần lặp lại FK.
+without repeating the FK condition.
 
-### 25.1. Nếu hai entity không có association thì sao?
+### 25.1. What If Two Entities Have No Association?
 
-Ví dụ `Customer` và `ExternalEvent` không được liên kết bằng relationship field. Không thể tùy tiện giả định mọi JPQL version/provider đều chấp nhận cú pháp SQL-style:
+Suppose `Customer` and `ExternalEvent` are not linked by a relationship field. You should not blindly assume every JPQL version/provider accepts SQL-style syntax:
 
 ```sql
--- Không nên coi đây là portable JPQL cho mọi phiên bản:
+-- Do not treat this as portable JPQL across all versions:
 FROM Customer c LEFT JOIN ExternalEvent e ON e.customerCode = c.code
 ```
 
-Khả năng entity/range joins không dựa trên association phụ thuộc phiên bản Jakarta Persistence và provider. Với mức portability cơ bản, có thể:
+Support for unrelated entity/range joins depends on the Jakarta Persistence version and provider. For baseline portability, you can:
 
-- Khai báo association mapping nếu đó là quan hệ domain thực sự.
-- Dùng nhiều range variables với điều kiện WHERE cho một **inner/cross join** tương đương khi phù hợp.
-- Dùng native SQL, database view hoặc DTO/query riêng khi thật sự cần outer join giữa những nguồn không có association.
-- Kiểm tra chính xác khả năng của phiên bản JPQL/provider đang dùng.
+- Declare an association mapping if it represents a true domain relationship.
+- Use multiple range variables with a `WHERE` condition for an equivalent **inner/cross join** when suitable.
+- Use native SQL, a database view, or separate DTO queries when an outer join between unassociated sources is genuinely needed.
+- Verify the exact capabilities of your JPQL/provider version.
 
-Ví dụ điều kiện kết hợp nhiều root:
+Example combining multiple roots:
 
 ```sql
 SELECT c, e
@@ -1897,9 +1897,9 @@ FROM Customer c, ExternalEvent e
 WHERE e.customerCode = c.code
 ```
 
-Cách này có ý nghĩa giống một cross join được lọc thành các cặp phù hợp; nó **không bảo toàn customer không có event** như LEFT JOIN.
+This behaves like a cross join filtered down to matching pairs; it **does not preserve customers without events** like a `LEFT JOIN`.
 
-### 25.2. Entity name không phải table name
+### 25.2. Entity Name Is Not Table Name
 
 ```java
 @Entity(name = "Buyer")
@@ -1909,7 +1909,7 @@ public class Customer {
 }
 ```
 
-Khi đó query dùng entity name `Buyer`:
+Then the query uses entity name `Buyer`:
 
 ```sql
 SELECT b
@@ -1917,43 +1917,43 @@ FROM Buyer b
 LEFT JOIN b.orders o
 ```
 
-chứ không dùng `FROM customers` nếu đó chỉ là tên bảng SQL. Tương tự, `b.orders` là tên thuộc tính Java, không phải `purchase_orders`.
+not `FROM customers` if that is only the SQL table name. Similarly, `b.orders` is the Java attribute name, not `purchase_orders`.
 
-## 26. Null semantics: tại sao một so sánh tưởng đơn giản có thể loại hàng?
+## 26. Null Semantics: Why a Seemingly Simple Comparison Can Drop Rows
 
-SQL và JPQL có khái niệm **NULL** biểu diễn thiếu giá trị và dùng logic ba giá trị trong predicate:
+SQL and JPQL have **`NULL`** to represent missing values and use three-valued logic in predicates:
 
 - TRUE.
 - FALSE.
 - UNKNOWN.
 
-Khi LEFT JOIN không tìm được child, những biểu thức truy cập alias child thường là null. Biểu thức:
+When `LEFT JOIN` finds no child, expressions accessing the child alias are typically null. The expression:
 
 ```sql
 o.status = :paid
 ```
 
-trên hàng `o = null` không phải TRUE, mà là UNKNOWN trong ngữ nghĩa so sánh với null. Điều kiện `WHERE` chỉ giữ TRUE.
+on a row with `o = null` does not evaluate to TRUE, but to UNKNOWN under null comparison semantics. `WHERE` keeps only TRUE.
 
-### 26.1. `IS NULL` khác `= NULL`
+### 26.1. `IS NULL` vs. `= NULL`
 
-Đúng:
+Correct:
 
 ```sql
 WHERE o.id IS NULL
 ```
 
-Không nên viết:
+Do not write:
 
 ```sql
 WHERE o.id = NULL
 ```
 
-vì `= NULL` không kiểm tra giá trị thiếu theo logic SQL/JPQL như mong muốn.
+because `= NULL` does not check for missing values in SQL/JPQL logic as intended.
 
-### 26.2. `COALESCE` trong projection
+### 26.2. `COALESCE` in Projections
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT c.name, COALESCE(o.status, :fallback)
@@ -1961,34 +1961,34 @@ FROM Customer c
 LEFT JOIN c.orders o
 ```
 
-Với Bình, có thể sử dụng giá trị fallback trong projection. Khi dùng enum, phải bảo đảm type của `:fallback` và expression tương thích với provider.
+For Bình, the fallback value can be used in the projection. With enums, ensure `:fallback` and expression types are compatible with the provider.
 
-Nhưng:
+However:
 
 ```sql
 WHERE COALESCE(o.status, :fallback) = :paid
 ```
 
-là một **predicate lọc kết quả**, và có thể tiếp tục thay đổi parent nào được giữ. `COALESCE` không tự biến mọi LEFT JOIN + WHERE thành logic “giữ tất cả”.
+is a **filtering predicate**, and can still alter which parents are retained. `COALESCE` does not automatically turn every `LEFT JOIN + WHERE` into "keep everything."
 
-### 26.3. `NULL` của field child khác `NULL` do không có child
+### 26.3. A `NULL` Child Field vs. `NULL` Due to No Child
 
-Một order có thật có thể có field tùy chọn null. Khi truy vấn:
+An actual order might have an optional field that is null. When querying:
 
 ```sql
 WHERE o.optionalNote IS NULL
 ```
 
-kết quả có thể chứa:
+the result can include:
 
-1. Customer không có order, nên alias `o` null.
-2. Customer có order nhưng `optionalNote` null.
+1. Customers with no orders (so alias `o` is null).
+2. Customers with an order whose `optionalNote` is null.
 
-Nếu mục tiêu là “không có order”, kiểm tra khóa chính không-null của child `o.id IS NULL` hoặc dùng `IS EMPTY`/`NOT EXISTS`. Không kiểm tra một field tùy chọn bất kỳ.
+If the goal is "no orders," check the non-null child primary key `o.id IS NULL`, or use `IS EMPTY`/`NOT EXISTS`. Do not check an arbitrary optional field.
 
-## 27. `ORDER BY` trên thuộc tính child cũng cần nghĩ tới null và trùng hàng
+## 27. `ORDER BY` on Child Attributes Must Also Account for Nulls and Duplicates
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT c.name, o.id
@@ -1997,23 +1997,23 @@ LEFT JOIN c.orders o
 ORDER BY c.name, o.id
 ```
 
-là một cách để kết quả dễ kiểm tra. Tuy nhiên, SQL dialect khác nhau có thể sắp xếp `NULL` trước hoặc sau theo quy tắc mặc định.
+is easy to inspect. However, different SQL dialects may sort `NULL` first or last by default.
 
-Nếu ứng dụng cần thứ tự nhất quán, phải định nghĩa đủ tiêu chí sắp xếp phù hợp và kiểm tra mức hỗ trợ của database/provider; không dựa vào thứ tự trả hàng ngẫu nhiên.
+If the application requires consistent ordering, specify sufficient sort criteria and verify database/provider behavior; do not rely on incidental row return order.
 
-### 27.1. `ORDER BY o.id` có thể lặp customer
+### 27.1. `ORDER BY o.id` Can Conflict with Unique Customer Lists
 
-Dù `SELECT DISTINCT c`, việc sắp xếp theo thuộc tính `o.id` khi một customer có nhiều order có thể tạo xung đột về ngữ nghĩa: customer An có hai giá trị `o.id`, vậy thứ tự duy nhất của An nên theo order nào?
+Even with `SELECT DISTINCT c`, sorting by `o.id` when a customer has multiple orders creates a semantic conflict: customer An has two `o.id` values, so which order should define An's single position?
 
-Với danh sách **customer duy nhất**, nên chọn tiêu chí sắp xếp thuộc customer (`c.id`, `c.name`) hoặc một aggregate xác định rõ (`MAX(o.createdAt)` nếu mô hình có timestamp). Không tùy tiện `ORDER BY` một field child đa trị để sắp xếp parent.
+For a list of **unique customers**, pick sort criteria belonging to `Customer` (`c.id`, `c.name`) or a well-defined aggregate (`MAX(o.createdAt)` if timestamps exist). Do not arbitrarily `ORDER BY` a multi-valued child field when sorting parents.
 
-## 28. Truy vấn nhiều điều kiện: thứ tự tư duy giúp tránh lỗi
+## 28. Multi-Condition Queries: Thinking Order Prevents Bugs
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-> Trả mọi khách hàng có tên bắt đầu bằng “A”, kèm các order PAID có tổng tiền trên 200000, nếu có.
+> Return all customers whose name starts with "A", along with their `PAID` orders having total over 200000, if any.
 
-Một cách diễn đạt:
+One expression:
 
 ```sql
 SELECT c.name, o.id, o.total
@@ -2025,7 +2025,7 @@ WHERE c.name LIKE :prefix
 ORDER BY c.id, o.id
 ```
 
-Tham số:
+Parameters:
 
 ```java
 .setParameter("paid", OrderStatus.PAID)
@@ -2033,92 +2033,92 @@ Tham số:
 .setParameter("prefix", "A%")
 ```
 
-Diễn giải từng bước:
+Step-by-step interpretation:
 
-1. `FROM Customer c` tạo tập customer gốc.
-2. `LEFT JOIN c.orders o ON ...` chỉ nối những order **vừa PAID vừa đủ tổng tiền**.
-3. Customer không có order thỏa vẫn có một hàng với `o = null`.
-4. `WHERE c.name LIKE :prefix` lọc danh sách customer theo yêu cầu tên.
-5. `ORDER BY` định nghĩa thứ tự kết quả.
+1. `FROM Customer c` establishes the root customer set.
+2. `LEFT JOIN c.orders o ON ...` joins only orders that are **both `PAID` and above the minimum total**.
+3. Customers without matching orders still produce a row with `o = null`.
+4. `WHERE c.name LIKE :prefix` filters the customer list by name.
+5. `ORDER BY` defines result order.
 
-Nếu chuyển `o.total > :minimum` vào WHERE, những customer không có order đủ điều kiện sẽ bị loại, không còn đúng yêu cầu *kèm order nếu có*.
+If `o.total > :minimum` were moved into `WHERE`, customers without qualifying orders would be dropped, violating *along with orders if any*.
 
-### 28.1. Hỏi hai câu trước khi viết predicate
+### 28.1. Ask Two Questions Before Writing a Predicate
 
-- Predicate này lọc **parent nào được phép xuất hiện**? Nếu có, nó thường thuộc `WHERE`.
-- Hay predicate này chỉ xác định **child nào được nối, còn parent vẫn phải xuất hiện**? Nếu có, nó thường thuộc `ON` của LEFT JOIN.
+- Does this predicate filter **which parents are allowed to appear**? If yes, it usually belongs in `WHERE`.
+- Or does this predicate only decide **which children are joined while keeping the parent**? If yes, it usually belongs in `ON` of a `LEFT JOIN`.
 
-Cách phân biệt này không bao phủ mọi truy vấn phức tạp, nhưng giúp tránh phần lớn lỗi JOIN khi xây dashboard/report.
+This distinction does not cover every complex query, yet prevents most `JOIN` bugs when building dashboards and reports.
 
 ---
 
-## 29. Hiệu năng: loại JOIN ảnh hưởng nhưng không quyết định toàn bộ tốc độ
+## 29. Performance: Join Type Affects Speed, Not Everything
 
-Không có quy tắc phổ quát rằng `INNER JOIN` luôn nhanh hơn `LEFT JOIN` trong mọi database, hoặc ngược lại. Query optimizer có thể:
+There is no universal rule that `INNER JOIN` is always faster than `LEFT JOIN` in every database, or vice versa. The query optimizer can:
 
-- Chọn hash join, nested loop hoặc merge join.
-- Đảo thứ tự thao tác trong giới hạn semantics cho phép.
-- Loại bỏ join không cần thiết.
-- Biến đổi một LEFT JOIN thành INNER JOIN khi predicate WHERE bảo đảm không thể giữ row null.
-- Dùng index scan hoặc full scan tùy kích thước dữ liệu.
+- Choose hash join, nested loop, or merge join.
+- Reorder operations within semantic constraints.
+- Eliminate redundant joins.
+- Rewrite a `LEFT JOIN` into an `INNER JOIN` when a `WHERE` predicate guarantees null rows cannot survive.
+- Use index scans or full scans depending on data size.
 
-Vì vậy, chọn INNER/LEFT trước hết theo **kết quả nghiệp vụ**, sau đó đo và tối ưu bằng query plan thực tế.
+Therefore, choose `INNER`/`LEFT` primarily for **correct business results**, then measure and optimize using real query plans.
 
-### 29.1. Index cho foreign key
+### 29.1. Foreign-Key Indexes
 
-Trong mô hình khách hàng–đơn hàng, đường join thường qua:
+In the customer–order model, joins commonly traverse:
 
 ```sql
 purchase_orders.customer_id = customers.id
 ```
 
-Index trên `purchase_orders.customer_id` thường có ích khi lấy orders theo customer:
+An index on `purchase_orders.customer_id` typically helps when fetching orders by customer:
 
 ```sql
 CREATE INDEX ix_orders_customer_id
 ON purchase_orders(customer_id);
 ```
 
-Không phải mọi RDBMS tự tạo index cho foreign key; cần kiểm tra schema. Nếu đã có composite index bắt đầu bằng `customer_id`, thêm index trùng lặp có thể không cần thiết.
+Not every RDBMS automatically indexes foreign keys; verify the schema. If a composite index starting with `customer_id` already exists, a redundant single-column index may be unnecessary.
 
-### 29.2. Index cho bộ lọc child
+### 29.2. Indexes for Child Filters
 
-Nếu thường truy vấn:
+If you frequently run:
 
 ```sql
 LEFT JOIN c.orders o ON o.status = :paid
 ```
 
-ở mức SQL, có thể đánh giá index kết hợp như:
+at the SQL level, you can evaluate a composite index such as:
 
 ```sql
 CREATE INDEX ix_orders_customer_status
 ON purchase_orders(customer_id, status);
 ```
 
-Nhưng lựa chọn thứ tự cột index phụ thuộc query pattern, độ chọn lọc, nhóm dữ liệu và database optimizer. Không tự kết luận index ghép này luôn tốt hơn index theo `status` hoặc theo `customer_id`.
+However, index column order depends on query patterns, selectivity, data distribution, and the database optimizer. Never assume this composite index always outperforms indexes on `status` or `customer_id` alone.
 
-### 29.3. Phân biệt SQL rows và Java entity objects
+### 29.3. Distinguishing SQL Rows from Java Entity Objects
 
-Một query LEFT JOIN có thể trả hàng nghìn SQL rows cho vài chục parent. Khi projection trả entity, persistence context thường giữ **một managed object cho một entity identity**. Điều đó không làm chi phí truyền/hydrate xử lý các hàng JOIN biến mất.
+A `LEFT JOIN` query may return thousands of SQL rows for a few dozen parents. When projecting entities, the persistence context typically keeps **one managed object per entity identity**. That does not erase the network/hydration cost of processing those joined rows.
 
-Đối với API danh sách nhiều dữ liệu:
+For high-volume list APIs:
 
-- Chỉ select những field cần dùng bằng DTO projection.
-- Tránh fetch join collection không liên quan.
-- Tránh join nhiều collections độc lập.
-- Xem query plan thực tế và thời gian thực thi.
-- Kiểm soát giới hạn trang và kích thước response.
+- Select only needed fields using DTO projections.
+- Avoid fetch joining unrelated collections.
+- Avoid joining multiple independent collections.
+- Inspect actual query plans and execution times.
+- Enforce page limits and response size bounds.
 
-### 29.4. Kiểm soát N+1 riêng với việc chọn INNER/LEFT
+### 29.4. Manage N+1 Separately from Choosing INNER/LEFT
 
-Một query JPQL dùng `JOIN` để lọc có thể vẫn gặp N+1 khi code sau đó truy cập collection LAZY. Ngược lại, fetch join có thể loại N+1 ở use case cụ thể nhưng tạo vấn đề số SQL rows lớn. Cần tối ưu theo workload, không chỉ tìm một từ khóa JOIN “tốt nhất”.
+A JPQL query using `JOIN` for filtering can still suffer N+1 when code later accesses a `LAZY` collection. Conversely, fetch joins can eliminate N+1 for a specific use case while creating SQL row explosion. Optimize for the actual workload rather than searching for a "best" `JOIN` keyword.
 
-## 30. Một ví dụ thực hành với dữ liệu cố định
+## 30. Practical Example with Fixed Data
 
-### 30.1. Tạo dữ liệu bằng JPA
+### 30.1. Creating Data with JPA
 
-Giả sử `EntityManagerFactory emf` đã cấu hình cho persistence unit dùng resource-local transaction và entity `Customer`, `PurchaseOrder`.
+Suppose `EntityManagerFactory emf` is configured for a persistence unit using resource-local transactions and entities `Customer` and `PurchaseOrder`.
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2138,7 +2138,7 @@ try {
     ));
 
     Customer binh = new Customer("Bình");
-    // Không có order.
+    // No orders.
 
     Customer chi = new Customer("Chi");
     chi.addOrder(new PurchaseOrder(
@@ -2168,9 +2168,9 @@ try {
 }
 ```
 
-Các ID trong database sẽ do generator cấp và **không nhất thiết là 1,2,3,4**. Những ID được dùng ở phần đầu bài chỉ là dữ liệu bảng minh họa dễ theo dõi.
+Database IDs will be assigned by the generator and **are not necessarily 1, 2, 3, 4**. The IDs used at the start of the lesson are purely illustrative table data for easy tracking.
 
-### 30.2. Chạy truy vấn INNER JOIN
+### 30.2. Running the `INNER JOIN` Query
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2194,7 +2194,7 @@ try {
 }
 ```
 
-Kỳ vọng tên:
+Expected names:
 
 ```text
 An
@@ -2202,7 +2202,7 @@ Chi
 Dũng
 ```
 
-### 30.3. Chạy truy vấn LEFT JOIN
+### 30.3. Running the `LEFT JOIN` Query
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2226,7 +2226,7 @@ try {
 }
 ```
 
-Kỳ vọng tên:
+Expected names:
 
 ```text
 An
@@ -2235,7 +2235,7 @@ Chi
 Dũng
 ```
 
-### 30.4. Chạy phép đếm PAID bằng ON
+### 30.4. Running the `PAID` Count Using `ON`
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2265,7 +2265,7 @@ try {
 }
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 An: 1
@@ -2274,15 +2274,15 @@ Chi: 0
 Dũng: 1
 ```
 
-Cần chú ý các ví dụ test/seed trong hệ thống thật phải có cơ chế dọn dữ liệu, tránh phụ thuộc thứ tự identity được cấp, và dùng database/schema test cô lập.
+Note that test/seed code in real systems must clean up data, avoid depending on generated identity order, and use isolated test databases/schemas.
 
-## 31. Integration tests: kiểm tra cả trường hợp không có quan hệ
+## 31. Integration Tests: Verify Cases Without Relationships Too
 
-Một truy vấn JOIN không nên chỉ được test trên dữ liệu có đầy đủ child, vì khi đó INNER và LEFT đôi khi cho cùng kết quả nên lỗi bị che khuất.
+A `JOIN` query should never be tested only on data where every parent has children, because `INNER` and `LEFT` can produce identical results there and hide bugs.
 
-### 31.1. Test INNER JOIN loại customer không có order
+### 31.1. Test `INNER JOIN` Excludes Customers Without Orders
 
-Với fixture như phần 30:
+With the fixture from section 30:
 
 ```java
 @Test
@@ -2304,7 +2304,7 @@ void innerJoinReturnsOnlyCustomersWithOrders() {
 }
 ```
 
-### 31.2. Test LEFT JOIN giữ customer không có order
+### 31.2. Test `LEFT JOIN` Keeps Customers Without Orders
 
 ```java
 @Test
@@ -2326,7 +2326,7 @@ void leftJoinKeepsCustomersWithoutOrders() {
 }
 ```
 
-### 31.3. Test ON giữ customer không có order PAID
+### 31.3. Test `ON` Keeps Customers Without `PAID` Orders
 
 ```java
 @Test
@@ -2357,95 +2357,95 @@ void leftJoinOnConditionKeepsZeroPaidCount() {
 }
 ```
 
-Các test dùng JUnit 5 `@Test` và `Assertions.assertEquals`; cùng `List`, `Map`, `LinkedHashMap` trong `java.util`.
+These tests use JUnit 5 `@Test` and `Assertions.assertEquals`, along with `List`, `Map`, and `LinkedHashMap` from `java.util`.
 
-**Điều quan trọng ở fixture:** có cả customer **không có order** (Bình) và customer **có order nhưng không có order PAID** (Chi). Nếu thiếu Chi, một truy vấn sai kiểu `LEFT JOIN ... WHERE o.status = PAID OR o IS NULL` có thể vẫn vượt test.
+**Crucial fixture detail:** include both a customer **with no orders** (Bình) and a customer **with orders, none of which are `PAID`** (Chi). Without Chi, a buggy query like `LEFT JOIN ... WHERE o.status = PAID OR o IS NULL` might still pass the test.
 
-### 31.4. Test các edge case khác
+### 31.4. Test Other Edge Cases
 
-Khi domain có nhiều association, nên kiểm tra:
+When a domain has multiple associations, verify:
 
-- Parent có 0, 1 và nhiều child.
-- Child có trạng thái khác điều kiện `ON`.
-- Quan hệ single-valued có `null`.
-- Nhiều quan hệ liên tiếp, trong đó association giữa chặng là null.
-- Join hai collection tạo row multiplication.
-- Thống kê `COUNT` bằng 0.
-- Truy vấn phân trang không bị lặp parent ngoài mong đợi.
-- Kết quả DTO cho alias child null không gây NPE.
-- Join fetch có thật đáp ứng nhu cầu tải collection, không dựa vào việc provider tự động load ở một tình huống tình cờ.
+- Parents with 0, 1, and multiple children.
+- Children whose status does not match the `ON` condition.
+- Single-valued relationships equal to `null`.
+- Multi-hop joins where an intermediate association is null.
+- Joining two collections causing row multiplication.
+- Aggregate `COUNT` returning `0`.
+- Paginated queries not duplicating parents unexpectedly.
+- DTO results for null child aliases not throwing NPE.
+- Fetch joins genuinely loading collections rather than relying on incidental lazy loading.
 
-## 32. Các lỗi thường gặp khi dùng INNER/LEFT JOIN
+## 32. Common Mistakes When Using `INNER`/`LEFT JOIN`
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Customer chưa có order biến mất | Dùng INNER JOIN thay vì LEFT JOIN. | Dùng LEFT JOIN nếu muốn giữ mọi customer. |
-| Đã dùng LEFT JOIN nhưng customer chưa có order vẫn biến mất | `WHERE o.status = ...` loại các hàng có o = null. | Đưa bộ lọc child vào `ON` nếu phải giữ parent. |
-| Thêm `OR o IS NULL` vẫn mất customer chỉ có order CANCELLED | LEFT JOIN không sinh hàng null khi đã có child không khớp điều kiện WHERE. | Dùng `LEFT JOIN ... ON status=...` hoặc `NOT EXISTS`. |
-| Customer bị lặp nhiều lần | Join từ một parent tới nhiều child tạo nhiều hàng. | Dùng `DISTINCT c` nếu muốn parent duy nhất hoặc dùng aggregate phù hợp. |
-| `DISTINCT c.id, o.id` vẫn có nhiều hàng cho một customer | DISTINCT xét toàn tuple, các order ID khác nhau. | Chọn đúng projection; chỉ `DISTINCT c` nếu cần entity duy nhất. |
-| Báo cáo đếm order của customer trống thành 1 | Dùng `COUNT(c)` hoặc `COUNT(*)` sau LEFT JOIN. | Dùng `COUNT(o)` hoặc `COUNT(o.id)`. |
-| Báo cáo mất các customer có 0 đơn PAID | Lọc `o.status` trong WHERE trước GROUP BY. | Dùng predicate ở `ON` của LEFT JOIN. |
-| `SUM` không trả 0 cho customer không có order | SQL aggregate SUM trên tập toàn null trả null. | Dùng `COALESCE` hoặc xử lý null ở DTO. |
-| `c.orders.status` không hợp lệ | `orders` là collection, không phải single-valued object. | `JOIN c.orders o` rồi dùng `o.status`. |
-| JPQL báo không nhận diện `purchase_orders` | Dùng tên bảng SQL thay entity name. | Dùng `PurchaseOrder` và property path Java. |
-| JPQL báo không nhận diện `customer_id` | Dùng tên FK column SQL trong JPQL path. | Dùng `o.customer` hoặc `c.orders`. |
-| `SELECT c, o` gây NPE khi đọc order | Alias phía phải có thể null trong LEFT JOIN. | Xử lý null ở Java/DTO. |
-| Join để lọc nhưng truy cập collection vẫn phát N+1 | JOIN thường không buộc fetch association. | Dùng fetch join/entity graph/batch/DTO tùy use case. |
-| INNER FETCH JOIN làm mất customer chưa có order | INNER JOIN semantics vẫn áp dụng với fetch. | Dùng `LEFT JOIN FETCH` nếu cần giữ customer trống. |
-| Dùng alias/predicate trên fetch join làm collection thiếu dữ liệu | Fetch join chuẩn có hạn chế; provider extension có thể load collection không đầy đủ. | Tách query lọc và query fetch; DTO nếu chỉ cần child đã lọc. |
-| Phân trang join fetch trả ít parent hơn pageSize | JOIN collection nhân SQL rows, giới hạn row và entity khác nhau. | Phân trang parent ID rồi fetch trong bước hai. |
-| Kết quả count/sum lớn bất thường | Join nhiều collections làm nhân bội kết hợp. | DISTINCT đúng chỗ, subquery, aggregate riêng hoặc query riêng. |
-| Một INNER JOIN ở tầng sau làm mất parent của LEFT JOIN trước | Path tiếp theo yêu cầu object phía trước phải tồn tại. | Dùng LEFT JOIN xuyên suốt những association cần bảo toàn. |
-| Lọc entity có association null bằng path traversal làm mất hàng | Implicit join có inner semantics. | Dùng LEFT JOIN tường minh khi cần giữ null. |
-| `WHERE child.field IS NULL` chọn cả row có child | Field đó có thể null dù child tồn tại. | Kiểm tra child ID không-null hoặc dùng `NOT EXISTS`/`IS EMPTY`. |
-| Chỉ đổi INNER sang LEFT mà báo cáo vẫn sai | Sai grain, predicate hoặc projection/aggregation. | Phân tích hàng trung gian trước khi GROUP BY, WHERE và DISTINCT. |
-| JPQL custom ON không chạy ở provider cũ | Phiên bản JPQL/provider không hỗ trợ cú pháp mong muốn. | Kiểm tra phiên bản, dùng subquery/portable mapping hoặc native SQL. |
-| Query chạy chậm khi LEFT JOIN nhiều child | Graph lớn, thiếu index, fetch không cần thiết. | Dùng projection, index FK, phân trang đúng grain và đo execution plan. |
+| Customers without orders disappear | Used `INNER JOIN` instead of `LEFT JOIN`. | Use `LEFT JOIN` to retain all customers. |
+| Used `LEFT JOIN` yet customers without orders still disappear | `WHERE o.status = ...` drops rows with `o = null`. | Move child filter into `ON` when parents must stay. |
+| Added `OR o IS NULL` yet customer with only `CANCELLED` order disappears | `LEFT JOIN` does not emit a null row when a non-matching child exists. | Use `LEFT JOIN ... ON status=...` or `NOT EXISTS`. |
+| Same customer repeats multiple times | One-to-many join creates one row per child. | Use `DISTINCT c` for unique parents or aggregate appropriately. |
+| `DISTINCT c.id, o.id` still has multiple rows per customer | `DISTINCT` applies to the whole tuple; order IDs differ. | Pick the right projection; use `DISTINCT c` for unique entities. |
+| Order count for empty customer shows 1 | Used `COUNT(c)` or `COUNT(*)` after `LEFT JOIN`. | Use `COUNT(o)` or `COUNT(o.id)`. |
+| Report drops customers with 0 `PAID` orders | Filtered `o.status` in `WHERE` before `GROUP BY`. | Move predicate to `ON` of `LEFT JOIN`. |
+| `SUM` does not return 0 for empty customer | SQL `SUM` over all nulls returns null. | Use `COALESCE` or handle null in DTO. |
+| `c.orders.status` is invalid | `orders` is a collection, not a single-valued object. | `JOIN c.orders o` then use `o.status`. |
+| JPQL rejects `purchase_orders` | Used SQL table name instead of entity name. | Use `PurchaseOrder` and Java property paths. |
+| JPQL rejects `customer_id` | Used SQL FK column name in JPQL path. | Use `o.customer` or `c.orders`. |
+| `SELECT c, o` throws NPE reading order | Right-hand alias can be null in `LEFT JOIN`. | Handle null in Java/DTO. |
+| Joined to filter, yet accessing collection triggers N+1 | Regular `JOIN` does not force association fetching. | Use fetch join/entity graph/batch/DTO per use case. |
+| `INNER FETCH JOIN` drops customers without orders | Inner join semantics still apply to fetch. | Use `LEFT JOIN FETCH` if empty customers must remain. |
+| Alias/predicate on fetch join leaves collection incomplete | Standard fetch join has restrictions; provider extensions can partially load collections. | Separate filter and fetch queries; use DTO if only filtered children are needed. |
+| Paginating fetch join returns fewer parents than `pageSize` | Collection `JOIN` multiplies SQL rows; row limit != entity limit. | Paginate parent IDs first, then fetch in step two. |
+| Abnormally large count/sum results | Joining multiple collections multiplies combinations. | Place `DISTINCT` carefully, use subqueries, or separate aggregates. |
+| Downstream `INNER JOIN` drops parents kept by upstream `LEFT JOIN` | Later path requires earlier object to exist. | Use `LEFT JOIN` consistently along every preserved hop. |
+| Filtering nullable association via path traversal drops rows | Implicit join has inner semantics. | Use explicit `LEFT JOIN` when nulls must be kept. |
+| `WHERE child.field IS NULL` selects rows that do have a child | That field can be null even when the child exists. | Check non-null child ID or use `NOT EXISTS`/`IS EMPTY`. |
+| Switching `INNER` to `LEFT` still gives wrong report | Wrong grain, predicate, or projection/aggregation. | Analyze intermediate rows before `GROUP BY`, `WHERE`, and `DISTINCT`. |
+| Custom JPQL `ON` fails on older provider | JPQL/provider version lacks desired syntax. | Check version, use subqueries/portable mappings, or native SQL. |
+| Query slow when `LEFT JOIN`ing many children | Large graph, missing indexes, unnecessary fetching. | Use projections, FK indexes, right-grain pagination, and inspect execution plans. |
 
-## 33. Quy trình chọn loại JOIN trong một use case
+## 33. Workflow for Choosing a JOIN Type in a Use Case
 
-Trước khi viết JPQL, trả lời lần lượt:
+Before writing JPQL, answer in order:
 
-**Bước 1 — Entity nào là tập gốc?**
+**Step 1 — Which entity is the root set?**
 
-Ví dụ `Customer` là tập gốc nếu cần liệt kê mọi khách hàng. `PurchaseOrder` là tập gốc nếu cần liệt kê mọi đơn hàng.
+For example, `Customer` is the root if listing all customers. `PurchaseOrder` is the root if listing all orders.
 
-**Bước 2 — Có phải giữ entity gốc ngay cả khi quan hệ trống không?**
+**Step 2 — Must root entities be retained even when the relationship is empty?**
 
-- Không → `INNER JOIN` có thể phù hợp.
-- Có → bắt đầu với `LEFT JOIN`.
+- No -> `INNER JOIN` may fit.
+- Yes -> start with `LEFT JOIN`.
 
-**Bước 3 — Predicate đang lọc parent hay child được nối?**
+**Step 3 — Does the predicate filter the parent or the joined child?**
 
-- Lọc parent → thường `WHERE c...`.
-- Chỉ chọn những child liên quan nhưng vẫn giữ parent → thường `ON o...` khi LEFT JOIN.
+- Filter parent -> usually `WHERE c...`.
+- Select only matching children while still keeping the parent -> usually `ON o...` on `LEFT JOIN`.
 
-**Bước 4 — Kết quả là entity, tuple hay thống kê?**
+**Step 4 — Is the result an entity, tuple, or summary?**
 
-- Parent duy nhất → `SELECT DISTINCT c` hoặc `EXISTS`.
-- Parent-child rows → `SELECT c, o` / DTO.
-- Đếm → `COUNT(child)` và `GROUP BY`.
-- Kiểm tra không tồn tại → `IS EMPTY` hoặc `NOT EXISTS`.
+- Unique parent -> `SELECT DISTINCT c` or `EXISTS`.
+- Parent-child rows -> `SELECT c, o` / DTO.
+- Counts -> `COUNT(child)` and `GROUP BY`.
+- Non-existence check -> `IS EMPTY` or `NOT EXISTS`.
 
-**Bước 5 — Có cần nạp collection vào entity không?**
+**Step 5 — Does the collection need to be loaded into the entity?**
 
-- Chỉ lọc/đếm → JOIN thường hoặc subquery.
-- Cần entity graph đầy đủ → `JOIN FETCH`/entity graph theo use case.
+- Only filtering/counting -> regular `JOIN` or subquery.
+- Need full entity graph -> `JOIN FETCH`/entity graph per use case.
 
-**Bước 6 — Có phân trang hoặc join nhiều collections không?**
+**Step 6 — Is pagination or joining multiple collections involved?**
 
-Nếu có, phân tích row multiplication. Không mặc định `setMaxResults` trên collection join fetch sẽ phân trang parent chính xác.
+If yes, analyze row multiplication. Do not assume `setMaxResults` on a collection fetch join paginates parents accurately.
 
-**Bước 7 — Kiểm thử với quan hệ trống và child không thỏa điều kiện.**
+**Step 7 — Test with empty relationships and non-matching children.**
 
-Hai trường hợp này là test quan trọng nhất để phân biệt LEFT JOIN đúng và một phép lọc vô tình biến nó thành INNER JOIN.
+These two cases are the most critical tests to distinguish a proper `LEFT JOIN` from a filter that accidentally turns it into an `INNER JOIN`.
 
-## 34. Bài tập ngắn có lời giải
+## 34. Short Exercises with Solutions
 
-### Bài 1: Chỉ lấy khách hàng đã có đơn hàng
+### Exercise 1: Fetch Only Customers Who Have Orders
 
-**Yêu cầu:** không lấy Bình; mỗi customer một lần.
+**Requirement:** exclude Bình; each customer once.
 
 ```sql
 SELECT DISTINCT c
@@ -2453,9 +2453,9 @@ FROM Customer c
 INNER JOIN c.orders o
 ```
 
-Kết quả: An, Chi, Dũng.
+Result: An, Chi, Dũng.
 
-### Bài 2: Lấy mọi customer và mọi order, kể cả customer trống
+### Exercise 2: Fetch All Customers and All Orders, Including Empty Customers
 
 ```sql
 SELECT c, o
@@ -2464,9 +2464,9 @@ LEFT JOIN c.orders o
 ORDER BY c.id, o.id
 ```
 
-Kết quả: 5 hàng kết hợp, có `(Bình, null)`.
+Result: 5 joined rows, including `(Bình, null)`.
 
-### Bài 3: Mọi customer và chỉ order PAID nếu có
+### Exercise 3: All Customers and Only `PAID` Orders If Any
 
 ```sql
 SELECT c, o
@@ -2475,9 +2475,9 @@ LEFT JOIN c.orders o ON o.status = :paid
 ORDER BY c.id, o.id
 ```
 
-Với `PAID`: An–101, Bình–null, Chi–null, Dũng–104.
+With `PAID`: An–101, Bình–null, Chi–null, Dũng–104.
 
-### Bài 4: Chỉ customer có order PAID
+### Exercise 4: Only Customers with `PAID` Orders
 
 ```sql
 SELECT DISTINCT c
@@ -2486,9 +2486,9 @@ JOIN c.orders o
 WHERE o.status = :paid
 ```
 
-Kết quả: An, Dũng.
+Result: An, Dũng.
 
-### Bài 5: Customer chưa từng có order
+### Exercise 5: Customers Who Have Never Placed an Order
 
 ```sql
 SELECT c
@@ -2496,9 +2496,9 @@ FROM Customer c
 WHERE c.orders IS EMPTY
 ```
 
-Kết quả: Bình.
+Result: Bình.
 
-### Bài 6: Customer chưa có **bất kỳ order PAID** nào
+### Exercise 6: Customers with **No `PAID` Orders** at All
 
 ```sql
 SELECT c
@@ -2511,9 +2511,9 @@ WHERE NOT EXISTS (
 )
 ```
 
-Kết quả: Bình, Chi.
+Result: Bình, Chi.
 
-### Bài 7: Đếm order cho mọi customer
+### Exercise 7: Count Orders for Every Customer
 
 ```sql
 SELECT c.name, COUNT(o)
@@ -2522,9 +2522,9 @@ LEFT JOIN c.orders o
 GROUP BY c.id, c.name
 ```
 
-Kết quả: An 2, Bình 0, Chi 1, Dũng 1.
+Result: An 2, Bình 0, Chi 1, Dũng 1.
 
-### Bài 8: Đếm order PAID cho mọi customer
+### Exercise 8: Count `PAID` Orders for Every Customer
 
 ```sql
 SELECT c.name, COUNT(o)
@@ -2533,9 +2533,9 @@ LEFT JOIN c.orders o ON o.status = :paid
 GROUP BY c.id, c.name
 ```
 
-Kết quả: An 1, Bình 0, Chi 0, Dũng 1.
+Result: An 1, Bình 0, Chi 0, Dũng 1.
 
-### Bài 9: Tải customer cùng toàn bộ orders, vẫn giữ customer trống
+### Exercise 9: Load Customers with All Orders, Keeping Empty Customers
 
 ```sql
 SELECT DISTINCT c
@@ -2543,11 +2543,11 @@ FROM Customer c
 LEFT JOIN FETCH c.orders
 ```
 
-Chọn `LEFT JOIN FETCH` vì mục tiêu là **nạp collection** và vẫn có customer không có order. Tránh dùng trực tiếp cho trang dữ liệu lớn mà chưa phân tích pagination.
+Choose `LEFT JOIN FETCH` because the goal is **loading the collection** while keeping customers without orders. Avoid using directly on large pages without analyzing pagination.
 
-### Bài 10: Ticket chưa có nhân viên xử lý
+### Exercise 10: Unassigned Support Tickets
 
-Giả sử `SupportTicket.assignee` là association tùy chọn.
+Suppose `SupportTicket.assignee` is an optional association.
 
 ```sql
 SELECT t
@@ -2556,142 +2556,142 @@ LEFT JOIN t.assignee a
 WHERE a.id IS NULL
 ```
 
-Chỉ lấy ticket chưa có assignee. Có thể dùng phép kiểm tra path trực tiếp `t.assignee IS NULL` khi provider/JPQL mapping hỗ trợ theo loại association; điểm chính vẫn là **không dùng INNER JOIN** nếu cần tìm quan hệ vắng mặt.
+Retrieves only tickets without an assignee. You can also use a direct path check `t.assignee IS NULL` when supported by your provider/JPQL mapping; the main point remains **not using `INNER JOIN`** when searching for an absent relationship.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**1. `JOIN` không ghi `INNER` hay `LEFT` có nghĩa gì?**
+**1. What does `JOIN` without `INNER` or `LEFT` mean?**
 
-Trong JPQL association join, `JOIN` không có từ chỉ loại là **inner join**.
+In JPQL association joins, `JOIN` without a modifier means **inner join**.
 
-**2. `LEFT JOIN` có luôn cho một hàng trên mỗi parent không?**
+**2. Does `LEFT JOIN` always produce one row per parent?**
 
-Không. Nó giữ mỗi parent ít nhất một hàng khi không có child phù hợp, nhưng parent có nhiều child có thể tạo nhiều hàng kết hợp.
+No. It keeps at least one row per parent when no child matches, yet parents with multiple children produce multiple joined rows.
 
-**3. Vì sao Bình không xuất hiện với `INNER JOIN c.orders`?**
+**3. Why does Bình not appear with `INNER JOIN c.orders`?**
 
-Vì Bình không có order, nên không có cặp customer–order nào thỏa quan hệ để giữ lại.
+Because Bình has no orders, so there is no matching customer–order pair to retain.
 
-**4. Với `LEFT JOIN c.orders o`, alias `o` là gì khi customer không có order?**
+**4. In `LEFT JOIN c.orders o`, what is alias `o` when a customer has no orders?**
 
-Nó biểu diễn phía phải không tồn tại trong hàng được bảo toàn; các biểu thức như `o.id` cho giá trị null.
+It represents an absent right-hand side in the preserved row; expressions like `o.id` evaluate to null.
 
-**5. Vì sao `WHERE o.status = PAID` có thể khiến LEFT JOIN mất Bình?**
+**5. Why can `WHERE o.status = PAID` make `LEFT JOIN` lose Bình?**
 
-Vì so sánh thuộc tính của alias null không cho TRUE, nên WHERE loại hàng được bảo toàn.
+Because comparing an attribute of a null alias does not evaluate to TRUE, so `WHERE` drops the preserved row.
 
-**6. Sửa thế nào để mọi customer vẫn xuất hiện và chỉ nối order PAID?**
+**6. How do you fix it so every customer appears while joining only `PAID` orders?**
 
 `LEFT JOIN c.orders o ON o.status = :paid`.
 
-**7. Vì sao thêm `OR o IS NULL` vào WHERE vẫn không giữ Chi?**
+**7. Why does adding `OR o IS NULL` in `WHERE` still fail to keep Chi?**
 
-Vì Chi có order CANCELLED nên LEFT JOIN tạo hàng có `o` không null, nhưng không thỏa PAID; không có hàng null thay thế.
+Because Chi has a `CANCELLED` order, so `LEFT JOIN` creates a row where `o` is non-null, which fails `PAID`; no null-padded fallback row is generated.
 
-**8. INNER JOIN và LEFT JOIN có làm Hibernate/JPA provider luôn fetch collection không?**
+**8. Do `INNER JOIN` and `LEFT JOIN` always make Hibernate/JPA providers fetch the collection?**
 
-Không. JOIN thường phục vụ truy vấn; cần `JOIN FETCH` hoặc fetch plan tương ứng khi thực sự muốn nạp association.
+No. Regular `JOIN`s serve querying; `JOIN FETCH` or an equivalent fetch plan is needed to actually load the association.
 
-**9. Muốn fetch orders và giữ Bình, dùng `JOIN FETCH` hay `LEFT JOIN FETCH`?**
+**9. To fetch orders while keeping Bình, use `JOIN FETCH` or `LEFT JOIN FETCH`?**
 
-Dùng `LEFT JOIN FETCH c.orders`.
+Use `LEFT JOIN FETCH c.orders`.
 
-**10. Vì sao `COUNT(c)` có thể trả 1 cho Bình khi LEFT JOIN?**
+**10. Why can `COUNT(c)` return `1` for Bình in a `LEFT JOIN`?**
 
-Vì hàng chứa customer Bình vẫn tồn tại dù alias order null; `COUNT(c)` đếm customer không-null, không phải số order.
+Because Bình's customer row still exists even though the order alias is null; `COUNT(c)` counts non-null customers, not orders.
 
-**11. Dùng biểu thức nào để đếm số order chính xác khi left join?**
+**11. Which expression counts orders accurately in a left join?**
 
-`COUNT(o)` hoặc `COUNT(o.id)`, và `GROUP BY` theo parent.
+`COUNT(o)` or `COUNT(o.id)`, with `GROUP BY` on the parent.
 
-**12. `SELECT DISTINCT c, o` có bảo đảm mỗi customer chỉ xuất hiện một lần không?**
+**12. Does `SELECT DISTINCT c, o` guarantee each customer appears once?**
 
-Không. Hai tuple có cùng customer nhưng khác order vẫn khác nhau. Nếu muốn parent duy nhất, chọn projection parent và khử trùng đúng mục tiêu.
+No. Two tuples with the same customer and different orders are still distinct. For unique parents, project the parent and deduplicate accordingly.
 
-**13. Khi join hai collections độc lập, điều gì có thể xảy ra?**
+**13. When joining two independent collections, what can happen?**
 
-Row multiplication: số kết hợp có thể bằng tích số phần tử giữa hai collection của cùng parent, làm méo COUNT/SUM và tăng chi phí.
+Row multiplication: the number of combinations can equal the product of both collection sizes for the same parent, skewing `COUNT`/`SUM` and increasing overhead.
 
-**14. `c.orders.status` là cú pháp phù hợp để lọc status không?**
+**14. Is `c.orders.status` valid syntax to filter status?**
 
-Không, vì `orders` là collection-valued relationship. Cần `JOIN c.orders o` rồi truy cập `o.status`.
+No, because `orders` is a collection-valued relationship. You need `JOIN c.orders o` and then `o.status`.
 
-**15. Khi nào `NOT EXISTS` có thể phù hợp hơn JOIN?**
+**15. When might `NOT EXISTS` be more appropriate than `JOIN`?**
 
-Khi chỉ muốn kiểm tra có hoặc không có child thỏa điều kiện, không cần dữ liệu child trong projection.
+When you only need to test whether matching children exist or not, without needing child data in the projection.
 
-**16. `JOIN c.orders o` có phải JOIN bảng `purchase_orders` theo tên SQL không?**
+**16. Does `JOIN c.orders o` join the `purchase_orders` table by SQL name?**
 
-JPQL join qua **association property `orders`** trong metadata JPA; provider quyết định tên bảng/cột SQL thực tế.
+JPQL joins via the **`orders` association property** in JPA metadata; the provider determines actual SQL table and column names.
 
-**17. Một INNER JOIN ở tầng sau có thể làm mất parent đã được LEFT JOIN bảo toàn trước đó không?**
+**17. Can a downstream `INNER JOIN` drop parents previously kept by an upstream `LEFT JOIN`?**
 
-Có. Ví dụ `LEFT JOIN c.orders o JOIN o.lines l` có thể loại parent không có order hoặc order không có line.
+Yes. For instance, `LEFT JOIN c.orders o JOIN o.lines l` can exclude parents without orders or orders without lines.
 
-**18. Có nên dùng collection JOIN FETCH rồi phân trang trực tiếp không?**
+**18. Should you use a collection `JOIN FETCH` and paginate directly?**
 
-Cần rất thận trọng; join làm nhân số SQL rows, có thể khiến pagination không tương ứng số parent. Thường phân trang parent ID rồi fetch riêng.
+Be very careful; joining multiplies SQL rows, which can prevent pagination from matching parent count. Usually paginate parent IDs first, then fetch separately.
 
-## 36. Tổng kết
+## 36. Summary
 
-**`INNER JOIN` và `LEFT JOIN` trong JPQL khác nhau ở việc có bảo toàn entity bên trái khi association không có phần tử phù hợp hay không.**
+**`INNER JOIN` and `LEFT JOIN` in JPQL differ in whether the left-hand entity is preserved when the association has no matching elements.**
 
-Hai mẫu cơ bản:
+Two fundamental templates:
 
 ```sql
--- Chỉ những khách hàng có order:
+-- Only customers with orders:
 SELECT DISTINCT c
 FROM Customer c
 INNER JOIN c.orders o
 ```
 
 ```sql
--- Tất cả khách hàng, kể cả chưa có order:
+-- All customers, including those without orders:
 SELECT DISTINCT c
 FROM Customer c
 LEFT JOIN c.orders o
 ```
 
-Khi có điều kiện ở phía child, nhớ phân biệt:
+When there is a condition on the child side, remember to distinguish:
 
 ```sql
--- Chỉ khách hàng có order PAID:
+-- Only customers with PAID orders:
 SELECT DISTINCT c
 FROM Customer c
 LEFT JOIN c.orders o
 WHERE o.status = :paid
 ```
 
-với:
+versus:
 
 ```sql
--- Giữ mọi khách hàng, chỉ nối order PAID nếu có:
+-- Keep all customers, join PAID orders if any:
 SELECT c, o
 FROM Customer c
 LEFT JOIN c.orders o ON o.status = :paid
 ```
 
-Đây là **sự khác biệt dễ gây lỗi nhất** trong các báo cáo cần giữ parent với số đếm bằng 0.
+This is **the most common error-prone distinction** in reports that must retain parents with zero counts.
 
-Những nguyên tắc nên nhớ:
+Principles to remember:
 
-1. **INNER JOIN loại parent không có child phù hợp; LEFT JOIN giữ parent đó với alias child null.**
-2. **WHERE trên alias child có thể loại hàng null**, khiến LEFT JOIN không còn giữ tất cả parent trong kết quả cuối.
-3. **ON giới hạn child được nối nhưng giữ parent** khi dùng LEFT JOIN.
-4. **Join collection có thể tạo nhiều rows cho một parent**; chọn `DISTINCT`, `COUNT(child)`, `GROUP BY` hoặc `EXISTS` theo đúng yêu cầu.
-5. **JOIN và JOIN FETCH khác mục đích**. Fetch join yêu cầu nạp association, nhưng phải cẩn trọng khi phân trang và join nhiều collections.
-6. **JPQL join theo entity association**, không phải tên bảng SQL; implicit join khi đi qua association cũng có thể mang inner semantics.
-7. **Kiểm thử parent không có child và parent chỉ có child không thỏa filter**. Đây là hai trường hợp giúp xác nhận ý nghĩa của LEFT JOIN + ON/WHERE.
+1. **`INNER JOIN` drops parents without matching children; `LEFT JOIN` keeps those parents with a null child alias.**
+2. **`WHERE` on a child alias can filter out null rows**, preventing `LEFT JOIN` from retaining all parents in the final output.
+3. **`ON` restricts joined children while preserving parents** when using `LEFT JOIN`.
+4. **Collection joins can produce multiple rows per parent**; choose `DISTINCT`, `COUNT(child)`, `GROUP BY`, or `EXISTS` according to exact requirements.
+5. **`JOIN` and `JOIN FETCH` have different purposes**. Fetch joins load associations, yet require care around pagination and multiple collections.
+6. **JPQL joins along entity associations**, not SQL table names; implicit joins during association traversal can also carry inner semantics.
+7. **Test parents without children and parents whose children all fail the filter**. These two cases validate `LEFT JOIN + ON/WHERE` semantics.
 
-Câu hỏi cốt lõi trước khi chọn:
+Core question before choosing:
 
-> **Nếu một entity phía trái không có đối tượng quan hệ thỏa điều kiện, yêu cầu nghiệp vụ có muốn nó vẫn xuất hiện không?**
+> **If an entity on the left has no related object matching the condition, does the business requirement still want it to appear?**
 
-Nếu câu trả lời là **không**, hãy nghĩ đến `INNER JOIN` hoặc `EXISTS`. Nếu câu trả lời là **có**, hãy nghĩ đến **`LEFT JOIN`**, và đặc biệt kiểm tra các predicate `ON`/`WHERE` để không làm mất những bản ghi cần giữ.
+If the answer is **no**, think `INNER JOIN` or `EXISTS`. If the answer is **yes**, think **`LEFT JOIN`**, and carefully check `ON`/`WHERE` predicates so you do not lose the records you meant to keep.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả chính thức](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence — Official Specification](https://jakarta.ee/specifications/persistence/)
 - [Jakarta Persistence 3.1 — Query Language](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html#query-language)
 - [Jakarta Persistence API — `EntityManager`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitymanager)
 - [Jakarta Persistence API — `JoinType`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/criteria/jointype)

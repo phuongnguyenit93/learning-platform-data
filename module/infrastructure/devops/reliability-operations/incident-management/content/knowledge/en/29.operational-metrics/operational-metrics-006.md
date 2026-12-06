@@ -1,312 +1,312 @@
-# Sử dụng phân bố và phân vị thay vì chỉ nhìn giá trị trung bình
+# Using Distributions and Percentiles Instead of Looking Only at Averages
 
-Giá trị trung bình giúp tóm tắt một tập dữ liệu, nhưng thường che khuất những trải nghiệm tệ nhất mà người dùng hoặc hệ thống phải chịu. Một service có latency trung bình thấp vẫn có thể có một nhóm request chậm nhiều giây; queue có thời gian chờ trung bình chấp nhận được nhưng một số job bị mắc kẹt rất lâu; thời gian xử lý incident trung bình giảm nhưng các incident nghiêm trọng vẫn kéo dài. Khi vận hành dịch vụ, cần nhìn cả phân bố, các phân vị và số lượng quan sát để hiểu độ biến thiên, tail và nhóm bị ảnh hưởng.
+Averages summarize a dataset, yet they frequently conceal the worst experiences endured by users or systems. A service with low average latency can still have a slice of requests taking many seconds; a queue with an acceptable average wait time can still have stuck jobs languishing for hours; average incident handling time can drop while severe outages still drag on. In service operations, you must examine distributions, percentiles, and observation counts to understand variability, tails, and impacted groups.
 
-Bài thuộc chương **Đo lường vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn sử dụng phân bố và phân vị thay vì chỉ nhìn giá trị trung bình khi đo lường vận hành và ứng phó incident. Nội dung gồm mean, median, p50/p90/p95/p99; histogram và bucket; tail latency; sample size và độ tin cậy; phân nhóm theo service/route/region/tenant; lỗi khi tổng hợp quantile; SLI/SLO và alerting; phân bố của queue/job/incident-response durations; instrumentation, PromQL/SQL, dashboard, kiểm thử và diễn giải số liệu trong incident.
+This lesson belongs to the **Operational Metrics** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It teaches how to use distributions and percentiles rather than averages alone when measuring operations and incident response. Topics include mean, median, p50/p90/p95/p99; histograms and buckets; tail latency; sample size and reliability; grouping by service/route/region/tenant; quantile aggregation mistakes; SLIs/SLOs and alerting; distributions of queue/job/incident-response durations; instrumentation, PromQL/SQL, dashboards, testing, and interpreting metrics during incidents.
 
-> **Nguyên tắc:** Một con số trung bình không mô tả được mọi trải nghiệm. Hãy xem phân bố, phân vị, sample count, time window và từng nhóm có ý nghĩa. Tính quantile trên tập quan sát phù hợp hoặc histogram đã tổng hợp đúng; không lấy trung bình các quantile riêng lẻ. Luôn ghi rõ đơn vị, mẫu số, nguồn dữ liệu và giới hạn đo lường.
+> **Principle:** One average figure cannot describe every experience. Inspect distributions, percentiles, sample counts, time windows, and meaningful cohorts. Compute quantiles over appropriate observation sets or properly aggregated histograms; never average precomputed quantiles. Always state units, denominators, data sources, and measurement limits.
 
-Các số liệu, ngưỡng và truy vấn trong bài là ví dụ đào tạo. Chúng không thay thế SLI/SLO, metric definition, alert policy, telemetry architecture hay incident process của tổ chức. Chọn percentile và window theo hành vi workload, volume và mục tiêu dịch vụ thực tế.
+Figures, thresholds, and queries in this lesson are training examples. They do not replace your organization's SLIs/SLOs, metric definitions, alert policies, telemetry architecture, or incident processes. Select percentiles and windows suited to actual workload behavior, traffic volume, and service objectives.
 
-## 1. Vì sao chỉ nhìn trung bình là chưa đủ?
+## 1. Why Looking Only at Averages Is Not Enough
 
-Mean là tổng các giá trị chia cho số quan sát. Nó hữu ích để biết mức tiêu thụ hoặc xu hướng tổng thể, nhưng nhạy với giá trị cực lớn và không cho biết các quan sát phân bố ra sao.
+The mean is the sum of all values divided by the observation count. It helps summarize overall consumption or aggregate trends, yet is sensitive to extreme values and reveals nothing about how observations are distributed.
 
-Ví dụ, một API có 100 request trong một cửa sổ:
+For example, an API handles 100 requests in a window:
 
-- 92 request hoàn thành trong 100 ms;
-- 5 request hoàn thành trong 200 ms;
-- 3 request hoàn thành trong 5.000 ms.
+- 92 requests finish in 100 ms;
+- 5 requests finish in 200 ms;
+- 3 requests finish in 5,000 ms.
 
-Latency trung bình là 252 ms. Nếu dashboard chỉ hiển thị mean, người xem có thể kết luận API đang ở khoảng 252 ms. Nhưng 92% request chỉ mất 100 ms, trong khi 3% request mất tới 5 giây. Một nhóm người dùng đang có trải nghiệm rất tệ mà mean không chỉ ra rõ.
+Mean latency is 252 ms. If a dashboard only displays the mean, viewers may assume the API runs around 252 ms. Yet 92% of requests actually take 100 ms while 3% take 5 seconds—a group of users is having a terrible experience that the mean fails to highlight.
 
-Mean vẫn có giá trị cho capacity planning, tổng workload hoặc chi phí trung bình. Nó không nên là chỉ số duy nhất để đánh giá latency, queue wait, job duration hay incident response.
+Mean remains valuable for capacity planning, total workload, or average cost. It should not be the sole indicator for latency, queue wait, job duration, or incident response.
 
-## 2. Phân bố là gì?
+## 2. What Is a Distribution?
 
-Phân bố mô tả các giá trị xuất hiện với tần suất hoặc xác suất như thế nào. Thay vì chỉ hỏi “latency trung bình là bao nhiêu?”, ta hỏi:
+A distribution describes how frequently or with what probability values occur. Instead of asking only "What is the average latency?", ask:
 
-- Có bao nhiêu request trong mỗi khoảng latency?
-- Phần lớn request nằm trong vùng nào?
-- Đuôi phân bố kéo dài tới đâu?
-- Có nhiều nhóm hoặc mode khác nhau không?
-- Phân bố thay đổi thế nào theo thời gian hoặc theo region?
+- How many requests fall into each latency range?
+- Where do most requests cluster?
+- How far does the distribution tail stretch?
+- Are there distinct groups or modes?
+- How does the distribution shift over time or across regions?
 
-Các hình dạng thường gặp:
+Common shapes:
 
-| Hình dạng | Đặc điểm | Ví dụ vận hành |
+| Shape | Characteristics | Operational Example |
 |---|---|---|
-| **Gần đối xứng** | Giá trị tập trung quanh trung tâm, hai phía tương đối cân | Thời gian xử lý một tác vụ đồng nhất |
-| **Lệch phải** | Nhiều giá trị nhỏ, một số giá trị rất lớn | API latency, queue wait |
-| **Hai đỉnh/nhiều đỉnh** | Có nhiều nhóm hành vi khác nhau | Cache hit và cache miss |
-| **Có đuôi dài** | Một số ít quan sát cực chậm/kéo dài | Slow query, retry, stuck job |
-| **Bimodal theo cohort** | Hai nhóm có hiệu năng khác nhau | Một region khỏe, một region suy giảm |
+| **Nearly symmetric** | Values cluster around the center, balanced on both sides | Processing time for a uniform task |
+| **Right-skewed** | Many small values, a few very large values | API latency, queue wait |
+| **Bimodal / multimodal** | Multiple distinct behavioral clusters | Cache hits vs. cache misses |
+| **Heavy/long tail** | A small set of extremely slow/long observations | Slow queries, retries, stuck jobs |
+| **Bimodal by cohort** | Two groups with different performance | One healthy region, one degraded region |
 
-Phân bố giúp phát hiện cấu trúc dữ liệu mà một giá trị trung tâm không thể hiện.
+Distributions reveal underlying data structure that a single central number hides.
 
-## 3. Mean, median và percentile
+## 3. Mean, Median, and Percentiles
 
-| Chỉ số | Ý nghĩa | Khi hữu ích |
+| Metric | Meaning | When Useful |
 |---|---|---|
-| **Mean** | Trung bình cộng | Tổng hợp mức tiêu thụ hoặc xu hướng tổng thể |
-| **Median / p50** | 50% quan sát ở dưới hoặc bằng giá trị này theo định nghĩa quantile | Mô tả trải nghiệm điển hình, ít nhạy với outlier |
-| **p90** | Ngưỡng mà khoảng 90% quan sát nằm ở dưới hoặc bằng | Theo dõi nhóm chậm hơn phần lớn |
-| **p95** | Ngưỡng mà khoảng 95% quan sát nằm ở dưới hoặc bằng | Theo dõi tail phổ biến trong SLI latency |
-| **p99** | Ngưỡng mà khoảng 99% quan sát nằm ở dưới hoặc bằng | Theo dõi tail nặng hơn, cần volume đủ lớn |
-| **Min / Max** | Giá trị nhỏ nhất/lớn nhất trong mẫu | Kiểm tra biên, nhưng nhạy với một quan sát bất thường |
+| **Mean** | Arithmetic average | Summarizing total consumption or overall trend |
+| **Median / p50** | 50% of observations are at or below this value per quantile definition | Describing typical experience, insensitive to outliers |
+| **p90** | Threshold below which ~90% of observations lie | Tracking the slower segment relative to the majority |
+| **p95** | Threshold below which ~95% of observations lie | Common tail tracking for latency SLIs |
+| **p99** | Threshold below which ~99% of observations lie | Tracking heavier tails; requires sufficient volume |
+| **Min / Max** | Smallest/largest values in the sample | Checking extremes, though sensitive to one outlier |
 
-Median không phải mean. p95 không có nghĩa 95% request có cùng latency; nó là một ngưỡng phân vị của tập quan sát trong một cửa sổ và một nhóm xác định.
+Median is not mean. p95 does not mean 95% of requests share the same latency; it is a percentile threshold over a set of observations in a defined window and cohort.
 
-Không có percentile “tốt nhất” cho mọi metric. Chọn phân vị dựa trên user journey, SLO, volume, cost và khả năng hành động.
+There is no universally "best" percentile for every metric. Pick percentiles based on user journeys, SLOs, traffic volume, cost, and actionability.
 
-## 4. Ví dụ tính phân vị từ một tập quan sát
+## 4. Percentile Calculation Example from Observations
 
-Giả sử có 100 request được sắp xếp tăng dần theo latency:
+Suppose 100 requests are sorted in ascending order of latency:
 
-| Vị trí trong mẫu đã sắp xếp | Số request | Latency |
+| Position in Sorted Sample | Request Count | Latency |
 |---|---:|---:|
 | 1–92 | 92 | 100 ms |
 | 93–97 | 5 | 200 ms |
-| 98–100 | 3 | 5.000 ms |
+| 98–100 | 3 | 5,000 ms |
 
-Với quy ước nearest-rank dùng trong ví dụ:
+Using the nearest-rank convention in this example:
 
-- p50 là quan sát thứ 50: 100 ms;
-- p90 là quan sát thứ 90: 100 ms;
-- p95 là quan sát thứ 95: 200 ms;
-- p99 là quan sát thứ 99: 5.000 ms;
-- Mean là 252 ms.
+- p50 is the 50th observation: 100 ms;
+- p90 is the 90th observation: 100 ms;
+- p95 is the 95th observation: 200 ms;
+- p99 is the 99th observation: 5,000 ms;
+- Mean is 252 ms.
 
-Mean cho thấy 252 ms, nhưng p50 là 100 ms và p99 là 5.000 ms. Nhìn p50 cùng p99 giúp nhận ra phần lớn request nhanh trong khi tail vẫn rất chậm.
+The mean reads 252 ms, while p50 is 100 ms and p99 is 5,000 ms. Viewing p50 alongside p99 shows that most requests are fast while the tail is severely slow.
 
-Các hệ thống có thể dùng phương pháp nội suy quantile khác nhau, vì vậy p95 tính từ cùng dữ liệu có thể chênh nhẹ giữa công cụ. Khi so sánh, phải biết định nghĩa quantile và cách công cụ ước lượng.
+Different systems use different quantile interpolation methods, so p95 from identical data can vary slightly across tools. When comparing, know the quantile definition and estimator used.
 
-## 5. Histogram giúp nhìn tần suất theo khoảng
+## 5. Histograms Reveal Frequency by Interval
 
-Histogram chia miền giá trị thành các bucket và đếm số quan sát trong mỗi bucket. Ví dụ latency bucket:
+Histograms partition the value range into buckets and count observations per bucket. Example latency buckets:
 
-| Bucket | Số request |
+| Bucket | Request Count |
 |---|---:|
 | 0–100 ms | 92 |
 | 100–250 ms | 5 |
-| 250–1.000 ms | 0 |
-| 1.000–5.000 ms | 0 |
-| 5.000 ms trở lên | 3 |
+| 250–1,000 ms | 0 |
+| 1,000–5,000 ms | 0 |
+| 5,000 ms and above | 3 |
 
-Histogram cho thấy phần lớn request tập trung ở bucket đầu tiên, nhưng có một nhóm ở đuôi rất chậm.
+The histogram clearly shows most requests in the first bucket plus a cluster out in the very slow tail.
 
-### 5.1. Chọn bucket boundaries
+### 5.1. Choosing Bucket Boundaries
 
-Bucket nên:
+Buckets should:
 
-- Bao phủ vùng latency quan trọng và tail quan sát được;
-- Có độ phân giải đủ gần SLO thresholds;
-- Không quá thưa ở vùng cần phân tích;
-- Không tạo quá nhiều series gây cardinality cao;
-- Giữ cùng schema khi cần merge histogram giữa instance/region.
+- Cover critical latency ranges and observable tails;
+- Provide fine resolution near SLO thresholds;
+- Avoid being overly sparse where analysis matters;
+- Avoid creating excessive time series and cardinality explosion;
+- Maintain identical schemas if histograms must merge across instances/regions.
 
-Nếu bucket quá rộng quanh ngưỡng SLO, quantile ước lượng sẽ thiếu chính xác. Nếu upper bound lớn nhất quá thấp, tail có thể bị dồn vào bucket vô hạn và khó định lượng.
+Buckets that are too wide around an SLO threshold reduce quantile accuracy. A highest finite upper bound that is too low dumps the tail into the infinity bucket, making it hard to quantify.
 
-### 5.2. Histogram cumulative và non-cumulative
+### 5.2. Cumulative vs. Non-Cumulative Histograms
 
-Một số hệ thống lưu số quan sát riêng trong từng bucket; một số lưu cumulative count, nghĩa là bucket có upper bound X chứa mọi quan sát nhỏ hơn hoặc bằng X. Cần hiểu semantics của metric trước khi tính quantile hoặc cộng dữ liệu.
+Some systems store per-bucket counts; others store cumulative counts, where a bucket with upper bound X includes all observations ≤ X. Understand the metric's semantics before computing quantiles or summing counts.
 
-## 6. Cách hiểu percentile chính xác
+## 6. Interpreting Percentiles Accurately
 
-Percentile là giá trị mà một tỷ lệ nhất định của tập quan sát nằm ở dưới hoặc bằng nó, theo quy ước tính quantile của công cụ.
+A percentile is a value at or below which a specified percentage of observations falls, according to the tool's quantile convention.
 
-Nếu p95 latency là 800 ms trong cửa sổ 5 phút cho route checkout ở region A, có thể diễn đạt: khoảng 95% request trong tập đo đó có latency không vượt quá khoảng 800 ms. Câu này phải đi kèm:
+If p95 latency is 800 ms in a 5-minute window for the checkout route in Region A, you can say: roughly 95% of requests in that measured set had latency not exceeding ~800 ms. Always include:
 
-- Route và service;
-- Region/tenant scope nếu có;
+- Route and service;
+- Region/tenant scope if applicable;
 - Time window;
 - Eligible request population;
-- Số lượng quan sát;
-- Quantile method hoặc công cụ ước lượng;
-- Tình trạng sampling/telemetry.
+- Observation count;
+- Quantile method or estimator;
+- Sampling/telemetry status.
 
-Không diễn giải p95 của route A thành p95 của toàn bộ service nếu chưa tổng hợp đúng population.
+Never interpret Route A's p95 as the entire service's p95 without properly aggregating the population.
 
-## 7. Tail latency và tác động tới người dùng
+## 7. Tail Latency and User Impact
 
-Tail latency là phần đuôi chậm của phân bố, thường được quan tâm qua p95, p99 hoặc ngưỡng cao hơn tùy volume. Tail có thể đến từ:
+Tail latency is the slow end of the distribution, commonly tracked at p95, p99, or higher depending on volume. Tails can stem from:
 
-- Cache miss hoặc cold start;
-- Database lock, slow query hoặc connection pool exhaustion;
-- Dependency timeout/retry;
+- Cache misses or cold starts;
+- Database locks, slow queries, or connection pool exhaustion;
+- Dependency timeouts/retries;
 - Queue contention;
-- Garbage collection hoặc noisy neighbor;
-- Network retransmission;
-- Một nhóm tenant có workload khác biệt;
-- Một số instance/zone bị suy giảm;
-- Fan-out request: một request phải chờ nhiều dependency.
+- Garbage collection or noisy neighbors;
+- Network retransmissions;
+- A subset of tenants with distinct workloads;
+- Degraded instances/zones;
+- Fan-out requests: one request waiting on multiple dependencies.
 
-Với request fan-out, một dependency chậm có thể kéo dài toàn bộ request. Mean của từng dependency không nhất thiết dự đoán được tail end-to-end. Cần đo cả critical journey và các span/dependency liên quan.
+In fan-out architectures, a single slow dependency stretches the entire request. Mean latencies of individual dependencies rarely predict end-to-end tails. Measure both critical journeys and underlying spans/dependencies.
 
-## 8. Phân nhóm trước khi kết luận
+## 8. Segment Before Concluding
 
-Một percentile tổng hợp có thể che khuất nhóm bị ảnh hưởng. Phân tích theo các chiều phù hợp:
+An aggregate percentile can hide an impacted subgroup. Slice along relevant dimensions:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Service/component | Component nào có tail tăng? |
-| Route/API | Endpoint nào chậm? |
-| Region/zone | Có một vùng bị suy giảm riêng không? |
-| Tenant/cohort | Có nhóm workload hoặc khách hàng chịu tác động khác biệt? |
-| Outcome | Request thành công, lỗi, timeout hay bị hủy? |
-| Cache state | Hit/miss có phân bố khác nhau? |
-| Dependency | Database/provider nào tạo tail? |
-| Deployment version | Phiên bản mới có phân bố khác baseline? |
-| Workload class | Interactive và background có đang bị trộn? |
+| Service/component | Which component shows an elevated tail? |
+| Route/API | Which endpoint is slow? |
+| Region/zone | Is one zone/region degrading independently? |
+| Tenant/cohort | Does a specific workload or customer group suffer disproportionately? |
+| Outcome | Did requests succeed, fail, time out, or get canceled? |
+| Cache state | Do hits and misses follow different distributions? |
+| Dependency | Which database/provider drives the tail? |
+| Deployment version | Does the new version differ from baseline? |
+| Workload class | Are interactive and background requests mixed together? |
 
-Không tạo label theo user ID, email, request ID hoặc giá trị không giới hạn. Dùng nhóm có cardinality được kiểm soát và bảo đảm privacy.
+Never attach unbounded labels like user ID, email, or request ID. Use bounded, privacy-safe dimensions.
 
-## 9. Lỗi thường gặp khi tổng hợp percentile
+## 9. Common Mistakes When Aggregating Percentiles
 
-### 9.1. Không lấy trung bình p95 của các instance
+### 9.1. Never Average Instance p95s
 
-Giả sử instance A có p95 100 ms với 10.000 request, instance B có p95 2.000 ms với 100 request. Trung bình hai p95 là 1.050 ms, nhưng con số đó không phải p95 của toàn hệ thống.
+Suppose Instance A has p95 = 100 ms over 10,000 requests, and Instance B has p95 = 2,000 ms over 100 requests. Averaging both p95s yields 1,050 ms—which is not the system-wide p95.
 
-Để tính quantile toàn hệ thống, cần tổng hợp các quan sát hoặc histogram bucket counts của cùng population trước rồi mới tính quantile.
+To compute a global quantile, sum observations or compatible histogram bucket counts across the target population first, then compute the quantile.
 
-### 9.2. Không lấy trung bình p99 theo từng phút để ra p99 cả giờ
+### 9.2. Never Average Per-Minute p99s for an Hourly p99
 
-Percentile không có tính chất cộng/trung bình đơn giản. Trung bình p99 của 12 cửa sổ 5 phút không bằng p99 của toàn bộ giờ. Nếu cần quantile cả giờ, phải có histogram/count phù hợp cho toàn bộ giờ hoặc dữ liệu quan sát gốc.
+Percentiles are not additive or linearly averageable. The mean of twelve 5-minute p99 values does not equal the hourly p99. For an hourly quantile, aggregate histograms/counts across the full hour or query raw observations.
 
-### 9.3. Không trộn population khác nhau
+### 9.3. Never Mix Different Populations
 
-Không cộng histogram của request latency với job duration, hoặc trộn route interactive và background nếu ý nghĩa SLI khác nhau. Kiểm tra đơn vị, bucket boundaries, labels và eligibility trước khi merge.
+Do not merge request latency histograms with background job durations, or mix interactive routes with batch endpoints when SLI semantics differ. Verify units, bucket boundaries, labels, and eligibility before merging.
 
-### 9.4. Summary quantile không nhất thiết merge được
+### 9.4. Precomputed Summary Quantiles Often Cannot Merge
 
-Một số instrumentation xuất sẵn p50/p95/p99 cho từng instance. Các quantile summary này thường không đủ thông tin để tính quantile chính xác trên toàn cụm. Histogram bucket counts hoặc raw observations phù hợp hơn cho aggregation.
+Some instrumentation exports precomputed p50/p95/p99 per instance. Those summary quantiles usually lack the information needed to calculate accurate cluster-wide quantiles. Histogram bucket counts or raw observations are far better suited for aggregation.
 
-## 10. Sample size và độ ổn định của percentile
+## 10. Sample Size and Percentile Stability
 
-Percentile cao cần đủ quan sát. Với 100 request, p99 chỉ được xác định bởi vùng rất nhỏ của mẫu; một hoặc hai request có thể làm nó thay đổi mạnh. Với 10 request, p99 không mô tả tail một cách đáng tin cậy.
+High percentiles need sufficient observations. With 100 requests, p99 is driven by just the top 1–2 requests, making it volatile. With 10 requests, p99 cannot reliably characterize the tail.
 
-Khi báo percentile, kèm sample count và cảnh báo khi volume thấp. Có thể dùng cửa sổ dài hơn, gộp nhiều mẫu tương thích hoặc hiển thị “insufficient samples” theo policy. Không tự động coi p99 thấp khi chỉ có rất ít request là bằng chứng service khỏe.
+When reporting percentiles, include sample count and warn on low volume. Consider longer windows, combining compatible samples, or displaying "insufficient samples" per policy. Never treat low p99 on a handful of requests as proof of a healthy service.
 
-### 10.1. Confidence và uncertainty
+### 10.1. Confidence and Uncertainty
 
-Percentile từ sample là ước lượng. Độ không chắc chắn phụ thuộc sample size, sampling method, workload variation và quantile estimator. Khi cần so sánh chặt, dùng confidence interval hoặc bootstrap phù hợp; không trình bày một con số lẻ như chân lý tuyệt đối.
+Sample percentiles are estimates. Uncertainty depends on sample size, sampling method, workload variance, and quantile estimator. For rigorous comparisons, use confidence intervals or bootstrapping rather than treating a bare point number as absolute truth.
 
-### 10.2. Zero traffic không phải latency bằng zero
+### 10.2. Zero Traffic Does Not Mean Zero Latency
 
-Nếu không có request trong cửa sổ, percentile có thể không tồn tại. Dashboard nên hiển thị no data/insufficient samples, đồng thời dùng synthetic checks hoặc traffic signals để xác minh service.
+With zero requests in a window, percentiles do not exist. Dashboards should show "no data" / "insufficient samples" alongside synthetic checks or traffic signals to confirm service health.
 
-## 11. Time window và độ phân giải
+## 11. Time Windows and Resolution
 
-Cửa sổ ngắn phản ứng nhanh nhưng có ít sample và biến động cao. Cửa sổ dài ổn định hơn nhưng có thể làm chậm phát hiện incident hoặc che một spike ngắn.
+Short windows react quickly but have small sample sizes and high variance. Long windows are smoother yet delay incident detection or wash out brief spikes.
 
-| Cửa sổ | Điểm mạnh | Giới hạn |
+| Window | Strengths | Limitations |
 |---|---|---|
-| 1 phút | Nhạy với thay đổi nhanh | Volume thấp, nhiễu |
-| 5 phút | Hữu ích cho triage realtime | Có thể làm mờ spike ngắn |
-| 15–30 phút | Xu hướng gần hạn | Phát hiện chậm hơn |
-| 1 giờ | So sánh theo giờ và tải | Che biến động ngắn |
-| 1 ngày/tuần | Baseline và seasonality | Không phù hợp alert khẩn cấp |
+| 1 minute | Sensitive to rapid shifts | Low volume, noisy |
+| 5 minutes | Useful for real-time triage | Can blur brief spikes |
+| 15–30 minutes | Short-term trends | Slower detection |
+| 1 hour | Hourly load comparisons | Masks short fluctuations |
+| 1 day/week | Baselines and seasonality | Unsuitable for urgent alerting |
 
-Dùng nhiều cửa sổ khi cần: một cửa sổ ngắn để phát hiện, một cửa sổ dài hơn để xác nhận xu hướng. Ghi rõ timezone và cách align window.
+Combine windows when needed: a short window to detect, a longer window to confirm trends. Document timezone and window alignment.
 
-## 12. Percentile trong SLI và SLO
+## 12. Percentiles in SLIs and SLOs
 
-Latency SLI có thể được biểu diễn bằng percentile, ví dụ p95 dưới ngưỡng trong một cửa sổ. Một cách khác là tỷ lệ good events: số request đạt latency threshold chia cho tổng request đủ điều kiện.
+Latency SLIs can be stated via percentiles (e.g., p95 below threshold over a window) or as a good-event ratio: requests meeting the latency threshold divided by total eligible requests.
 
-Ví dụ:
+Example:
 
-- Tổng request đủ điều kiện: 100.000;
-- Request hoàn thành trong 500 ms: 99.200;
-- Good-event ratio: 99,2%.
+- Total eligible requests: 100,000;
+- Requests completing within 500 ms: 99,200;
+- Good-event ratio: 99.2%.
 
-Cách good-event ratio thường dễ tổng hợp theo bucket threshold và gắn với error budget. Percentile vẫn hữu ích để mô tả tail và chẩn đoán. SLO cần xác định rõ population, threshold, exclusions, window và cách xử lý timeout/error.
+Good-event ratios aggregate cleanly from threshold buckets and map directly to error budgets. Percentiles remain essential for inspecting tails and diagnosing bottlenecks. SLOs must explicitly define population, thresholds, exclusions, windows, and timeout/error handling.
 
-### 12.1. Đừng chỉ đặt SLO cho p50
+### 12.1. Never Set SLOs Only on p50
 
-p50 thường phản ánh trải nghiệm trung vị, nhưng không bảo vệ nhóm tail. Có thể theo dõi nhiều phân vị hoặc một latency threshold ratio cho các journey quan trọng.
+p50 reflects median experience and leaves the tail unprotected. Monitor multiple percentiles or a latency threshold ratio for critical journeys.
 
-### 12.2. SLO theo từng journey
+### 12.2. Per-Journey SLOs
 
-Login, search, checkout và report generation có đặc tính khác nhau. Không nên dùng một latency threshold chung nếu user expectation và workload khác nhau. Xác định SLI theo journey và service contract.
+Login, search, checkout, and report generation behave differently. Avoid sharing one generic latency threshold when user expectations and workloads diverge. Define SLIs per journey and service contract.
 
-## 13. Alerting dựa trên phân vị
+## 13. Percentile-Based Alerting
 
-Alert có thể kết hợp:
+Alerts can combine:
 
-- p95/p99 vượt ngưỡng;
-- Tỷ lệ request vượt latency threshold;
-- Error/timeout ratio;
-- Traffic và sample count;
-- Saturation/queue age;
-- Business journey synthetic;
-- SLO burn rate hoặc error budget consumption.
+- p95/p99 breaching a threshold;
+- fraction of requests exceeding a latency threshold;
+- error/timeout ratio;
+- traffic and sample count;
+- saturation/queue age;
+- business-journey synthetic checks;
+- SLO burn rate or error budget consumption.
 
-Một p99 tăng trong cửa sổ volume thấp có thể là nhiễu; p95 tăng cùng error rate, queue age và synthetic failure là tín hiệu mạnh hơn.
+An elevated p99 during low volume may be noise; p95 climbing alongside error rate, queue age, and synthetic failures is a much stronger signal.
 
-### 13.1. Alert cần có hành động
+### 13.1. Alerts Must Be Actionable
 
-Alert nên nêu metric, percentile, value, threshold, scope, time window, sample count, baseline và runbook. Tránh alert chỉ ghi “latency high” mà không cho biết route/region nào và người trực cần làm gì.
+Include metric, percentile, value, threshold, scope, time window, sample count, baseline, and runbook link. Avoid bare "latency high" pages lacking route/region context or clear next steps.
 
-### 13.2. Tránh percentile flapping
+### 13.2. Avoid Percentile Flapping
 
-Dùng duration/for clause, hysteresis hoặc multi-window confirmation theo policy. Đừng trì hoãn alert quá lâu khi critical journey đã lỗi. Tối ưu theo risk và SLO, không theo mong muốn giảm alert count đơn thuần.
+Apply `for`/pending clauses, hysteresis, or multi-window confirmation per policy—without delaying critical-journey pages too long. Tune for risk and SLOs rather than merely minimizing alert counts.
 
-## 14. Phân bố của queue, job và batch duration
+## 14. Distributions of Queue, Job, and Batch Durations
 
-Percentile không chỉ dành cho HTTP latency.
+Percentiles are not just for HTTP latency.
 
-| Metric | Phân vị giúp trả lời |
+| Metric | What Percentiles Answer |
 |---|---|
-| Queue wait time | 95% job bắt đầu xử lý trong bao lâu? |
-| Queue age | Phần backlog cũ nhất đang ở mức nào? |
-| Job duration | Nhóm job chậm nhất kéo dài bao lâu? |
-| Database query duration | Tail query nào đang giữ connection/lock? |
-| Deployment duration | Các lần rollout dài bất thường ra sao? |
-| Incident acknowledge time | Tail thời gian acknowledge có vượt policy? |
-| Mitigation time | Incident nào cần thời gian giảm thiểu dài? |
-| Recovery duration | Tail phục hồi theo severity/service ra sao? |
+| Queue wait time | How quickly do 95% of jobs begin processing? |
+| Queue age | How old is the oldest backlogged item right now? |
+| Job duration | How long do the slowest jobs take? |
+| Database query duration | Which tail queries hold connections/locks? |
+| Deployment duration | How bad are unusually long rollouts? |
+| Incident acknowledge time | Are acknowledgement tails breaching policy? |
+| Mitigation time | Which incidents take longest to mitigate? |
+| Recovery duration | How does the recovery tail look by severity/service? |
 
-Với queue, percentile của thời gian chờ của job đã hoàn tất có thể bỏ sót job đang mắc kẹt. Theo dõi cả oldest age của item hiện còn trong queue và backlog count.
+For queues, wait-time percentiles of *completed* jobs miss stuck items still sitting in the queue. Always pair them with oldest pending item age and backlog count.
 
-## 15. Phân bố thời gian xử lý incident
+## 15. Distributions of Incident Handling Times
 
-Thời gian acknowledge, mitigation, recovery và resolution thường có phân bố lệch phải. Một số incident kéo dài nhiều ngày có thể làm mean tăng mạnh.
+Acknowledge, mitigation, recovery, and resolution times are typically right-skewed. A few multi-day incidents dramatically pull up the mean.
 
-Khi báo cáo theo tháng/quý:
+In monthly/quarterly reports:
 
-- Dùng median và p75/p90 để mô tả điển hình và tail;
-- Kèm số incident;
-- Phân nhóm theo severity, service, incident type và giờ trực;
-- Xác định start/end timestamp nhất quán;
-- Phân biệt active duration và elapsed calendar time;
-- Ghi incident còn mở/censored thay vì bỏ khỏi dữ liệu;
-- Tránh kết luận hiệu suất team chỉ từ percentile thô.
+- Use median and p75/p90 to show typical vs. tail behavior;
+- Include incident counts;
+- Group by severity, service, incident type, and shift;
+- Use consistent start/end timestamps;
+- Separate active work duration from elapsed calendar time;
+- Report open/censored incidents rather than omitting them;
+- Avoid judging team performance solely from raw percentiles.
 
-Incident sample thường nhỏ và khác nhau về mức độ phức tạp. Percentile giúp nhìn phân bố nhưng không thay thế phân tích nguyên nhân, workload mix và qualitative review.
+Incident sample sizes are often small with varying complexity. Percentiles summarize shape, not root causes, workload mix, or qualitative context.
 
-## 16. Instrumentation: thu thập histogram đúng cách
+## 16. Instrumentation: Collecting Histograms Properly
 
-### 16.1. Đo ở nơi phản ánh user experience
+### 16.1. Measure Where User Experience Happens
 
-Đo latency tại ingress/client journey hoặc span end-to-end phù hợp SLI. Server-side handler duration không bao gồm network/client wait; dependency span không phản ánh toàn bộ request. Ghi rõ metric đo ở lớp nào.
+Measure latency at ingress/client journeys or end-to-end spans matching the SLI. Server-side handler duration omits network/client waits; downstream spans miss the full request. Document which layer is measured.
 
-### 16.2. Dùng histogram cho aggregation
+### 16.2. Use Histograms for Aggregation
 
-Histogram bucket counts có thể được cộng giữa instance khi cùng metric semantics và bucket schema. Tính quantile sau khi cộng count theo bucket và giữ các label cần phân tích.
+Histogram bucket counts sum cleanly across instances when metric semantics and bucket schemas match. Sum bucket counts while keeping target breakdown labels, then compute quantiles.
 
-Nếu dùng summary quantile per-instance, không cộng hoặc lấy trung bình quantile để tạo quantile cluster. Nếu cần global percentile, chọn instrumentation hỗ trợ aggregation phù hợp.
+Never sum or average per-instance summary quantiles for cluster quantiles. Choose instrumentation supporting global aggregation.
 
-### 16.3. Chọn metric name và unit nhất quán
+### 16.3. Keep Metric Names and Units Consistent
 
-Ví dụ latency tính bằng seconds, không trộn milliseconds và seconds trong cùng metric. Tên metric, labels và bucket boundaries cần được quản lý như contract. Thay đổi bucket schema cần đánh giá dashboard/alert và compatibility.
+For instance, use seconds consistently rather than mixing milliseconds and seconds. Manage metric names, labels, and bucket boundaries as a contract. Coordinate dashboard/alert compatibility whenever changing bucket schemas.
 
-### 16.4. Giới hạn cardinality
+### 16.4. Bound Cardinality
 
-Không gắn raw user ID, request ID, transaction ID hoặc URL path có dynamic parameter thành label. Dùng route template, service, region, status class và cohort có kiểm soát.
+Never attach raw user IDs, request IDs, transaction IDs, or dynamic URL paths as labels. Use route templates, service, region, status class, and bounded cohorts.
 
-## 17. Ví dụ PromQL với histogram
+## 17. PromQL Histogram Examples
 
-Với classic histogram có metric bucket:
+For classic histograms with bucket metrics:
 
 ```promql
 histogram_quantile(
@@ -317,7 +317,7 @@ histogram_quantile(
 )
 ```
 
-Ví dụ p99 theo service và region:
+Example p99 by service and region:
 
 ```promql
 histogram_quantile(
@@ -328,7 +328,7 @@ histogram_quantile(
 )
 ```
 
-Tỷ lệ request vượt ngưỡng 500 ms có thể được tính từ bucket count nếu bucket boundary phù hợp:
+Fraction of requests exceeding 500 ms using a matching bucket boundary:
 
 ```promql
 1 -
@@ -339,11 +339,11 @@ Tỷ lệ request vượt ngưỡng 500 ms có thể được tính từ bucket 
 )
 ```
 
-Các truy vấn giả định metric, labels và bucket boundary tồn tại như mô tả. Cần kiểm tra semantics, units, scrape interval và cardinality trong hệ thống thực. Với Prometheus classic histogram, giữ label `le` khi tổng hợp bucket; bỏ label này sẽ không còn đủ dữ liệu để tính histogram quantile.
+These queries assume metric names, labels, and bucket boundaries exist as shown. Verify semantics, units, scrape intervals, and cardinality in your actual system. With classic Prometheus histograms, always preserve the `le` label when summing buckets; dropping `le` makes quantile calculation impossible.
 
-## 18. Ví dụ SQL tính percentile
+## 18. SQL Percentile Examples
 
-Với hệ quản trị hỗ trợ ordered-set aggregate:
+In databases supporting ordered-set aggregates:
 
 ```sql
 SELECT
@@ -360,84 +360,84 @@ WHERE observed_at >= :window_start
 GROUP BY service, route;
 ```
 
-Tên hàm và cú pháp có thể khác theo database. Xác định rõ request eligibility, timeout/error handling, sampling và timezone trước khi so sánh kết quả.
+Function names and syntax vary across databases. Clarify request eligibility, timeout/error inclusion, sampling, and timezones before comparing outputs.
 
-## 19. Dashboard trình bày phân bố
+## 19. Distribution Dashboards
 
-Một dashboard hữu ích có thể gồm:
+A useful dashboard includes:
 
-- Mean, median, p90, p95 và p99 cùng đơn vị;
-- Histogram/heatmap theo thời gian;
-- Sample count và traffic rate;
-- Error/timeout ratio;
-- SLO threshold và good-event ratio;
-- Breakdown theo route/region/tenant cohort;
+- Mean, median, p90, p95, and p99 with units;
+- Histograms/heatmaps over time;
+- Sample counts and traffic rates;
+- Error/timeout ratios;
+- SLO thresholds and good-event ratios;
+- Breakdowns by route/region/tenant cohort;
 - Deployment/change annotations;
-- Dependency latency;
-- Queue age/backlog nếu liên quan;
-- Last telemetry timestamp và missing-data indicator.
+- Dependency latencies;
+- Queue age/backlog where relevant;
+- Last telemetry timestamp and missing-data indicators.
 
-### 19.1. Heatmap
+### 19.1. Heatmaps
 
-Heatmap hiển thị mật độ quan sát theo thời gian và latency bucket, giúp thấy tail mở rộng hoặc một nhóm chậm mới xuất hiện. Dùng color scale và axes rõ; không dùng màu làm tín hiệu duy nhất, cần legend và đơn vị.
+Heatmaps plot observation density across time and latency buckets, exposing widening tails or newly emerging slow modes. Use clear color scales and axes; never rely on color alone—include legends and units.
 
-### 19.2. Không đặt quá nhiều panel
+### 19.2. Avoid Panel Overload
 
-Bắt đầu từ user journey và metric cần ra quyết định. Cho phép drill-down từ service → route → region → dependency. Dashboard phải hỗ trợ câu hỏi triage, không chỉ trưng bày nhiều con số.
+Start from user journeys and decision-making metrics. Support drill-down from service → route → region → dependency. Dashboards should answer triage questions rather than merely displaying walls of numbers.
 
-## 20. So sánh baseline và phát hiện thay đổi phân bố
+## 20. Comparing Baselines and Spotting Distribution Shifts
 
-So sánh hiện tại với baseline có cùng workload/time-of-day/region khi có thể. Các dấu hiệu đáng chú ý:
+Compare current observations to baselines with matching workload, time of day, and region when possible. Key signals:
 
-- p50 giữ nguyên nhưng p99 tăng: tail degradation;
-- p50 và p95 cùng tăng: phần lớn population chậm hơn;
-- p95 tăng ở một region: regional issue;
-- Histogram xuất hiện mode mới: workload/cohort mới hoặc cache state khác;
-- Error ratio tăng trong khi latency của success-only requests giảm: survivorship bias có thể xảy ra;
-- Queue age tăng dù job duration không đổi: consumer throughput hoặc arrival rate thay đổi.
+- p50 flat while p99 climbs: tail degradation;
+- p50 and p95 climb together: broad slowdown across most of the population;
+- p95 spikes in one region: regional issue;
+- Histogram grows a new mode: new workload/cohort or altered cache behavior;
+- Error ratio rises while success-only latency drops: likely survivorship bias;
+- Queue age climbs while job duration is flat: drop in consumer throughput or spike in arrival rate.
 
-Không so sánh hai cửa sổ có volume hoặc workload mix rất khác mà không ghi chú.
+Never compare two windows with sharply different volumes or workload mixes without annotation.
 
-## 21. Lỗi đo lường và thiên lệch dữ liệu
+## 21. Measurement Errors and Data Biases
 
-### 21.1. Sampling không đại diện
+### 21.1. Non-Representative Sampling
 
-Trace sampling có thể bỏ qua request chậm hoặc lỗi. Nếu chỉ đo percentile từ sampled traces, kết quả có thể không đại diện cho toàn bộ traffic. Dùng metrics/histograms không sampling cho SLI khi phù hợp; ghi rõ sampling strategy.
+Trace sampling can skew toward or omit slow/failing requests. Percentiles computed solely from sampled traces may misrepresent real traffic. Use unsampled metrics/histograms for SLIs when appropriate, and document the sampling strategy.
 
-### 21.2. Survivorship bias
+### 21.2. Survivorship Bias
 
-Nếu chỉ tính request thành công, các request timeout hoặc lỗi nặng có thể bị loại khỏi latency distribution. Báo riêng outcome và đảm bảo denominator của SLI phản ánh population cần đo.
+Measuring latency only on successful requests omits timed-out or failing requests from the latency distribution. Report outcomes separately and ensure the SLI denominator includes the full target population.
 
-### 21.3. Coordinated omission
+### 21.3. Coordinated Omission
 
-Một load generator chỉ gửi request mới sau khi request trước hoàn tất có thể gửi ít tải hơn trong lúc service chậm, làm thiếu các quan sát đáng lẽ xảy ra. Dùng workload model phù hợp và công cụ load test có khả năng xử lý/correct coordinated omission.
+A load generator that waits for each request to finish before sending the next slows down when the service stalls, under-recording slow observations. Use proper workload models and load generators that account for/correct coordinated omission.
 
-### 21.4. Clock và timestamp
+### 21.4. Clocks and Timestamps
 
-Client/server clock lệch có thể làm duration hoặc ordering sai. Đo duration bằng monotonic clock trong process khi phù hợp; dùng timestamp đồng bộ và ghi timezone cho event timeline.
+Skewed client/server clocks corrupt durations and ordering. Measure intra-process durations with monotonic clocks; use synchronized clocks with explicit timezones for event timelines.
 
-### 21.5. Missing data
+### 21.5. Missing Data
 
-Collector outage hoặc scrape gap có thể khiến histogram trống hoặc bị thấp giả. Hiển thị telemetry health và no-data state; không coi missing samples là zero latency.
+Collector outages or scrape gaps can yield empty histograms or falsely low counts. Display telemetry health and no-data states; never treat missing samples as zero latency.
 
-## 22. Dùng phân bố trong incident triage
+## 22. Using Distributions in Incident Triage
 
-Một trình tự phân tích có thể là:
+Suggested triage sequence:
 
-1. Xác nhận metric definition, unit, time window và sample count;
-2. Xem mean và p50 để hiểu phần trung tâm;
-3. Xem p95/p99 và histogram để xác định tail;
-4. Breakdown theo route, region, tenant cohort và outcome;
-5. So sánh trước/sau deployment hoặc thay đổi dependency;
-6. Kiểm tra error/timeout ratio và saturation;
-7. Liên kết trace/log mẫu với bucket chậm;
-8. Xác định nhóm bị ảnh hưởng và business journey;
-9. Ghi facts, unknowns, owner và next checkpoint;
-10. Theo dõi phân bố sau mitigation để xác minh hiệu quả.
+1. Confirm metric definition, unit, time window, and sample count;
+2. Inspect mean and p50 for the central tendency;
+3. Inspect p95/p99 and histograms to characterize the tail;
+4. Break down by route, region, tenant cohort, and outcome;
+5. Compare before/after deployments or dependency changes;
+6. Check error/timeout ratios and saturation;
+7. Correlate sample traces/logs from slow buckets;
+8. Identify affected cohorts and business journeys;
+9. Record facts, unknowns, owners, and next checkpoint;
+10. Track post-mitigation distributions to verify effectiveness.
 
-Không vội kết luận root cause từ một percentile tăng. Percentile là tín hiệu định lượng, cần kết hợp trace, logs, change history và domain evidence.
+Never jump to a root-cause conclusion from one percentile spike alone. Percentiles are quantitative signals to combine with traces, logs, change history, and domain evidence.
 
-## 23. Mẫu báo cáo metric trong incident
+## 23. Incident Metric Update Template
 
 ```markdown
 # Operational Metric Update
@@ -475,147 +475,147 @@ Không vội kết luận root cause từ một percentile tăng. Percentile là
 - Next checkpoint:
 ```
 
-Mẫu giúp người nhận phân biệt giá trị trung tâm, tail, độ lớn mẫu và phạm vi tác động.
+This template helps readers separate central tendency, tail, sample size, and impact scope.
 
-## 24. Kiểm thử metric và dashboard
+## 24. Testing Metrics and Dashboards
 
-Trước khi dùng metric cho alert/SLO:
+Before relying on a metric for alerts or SLOs:
 
-- Kiểm tra đơn vị và metric semantics;
-- So sánh histogram count với request count;
-- Xác nhận bucket boundaries và quantile calculation;
-- Kiểm tra aggregation giữa instance/region;
-- Kiểm tra low-volume/no-traffic behavior;
-- Thử timeout/error/cancelled requests;
-- Kiểm tra telemetry gap và stale data;
-- So sánh sampled trace với unsampled request metrics;
-- Kiểm tra cardinality và label stability;
-- Xác minh dashboard/alert trong một controlled test.
+- Verify units and metric semantics;
+- Reconcile histogram counts against total request counts;
+- Validate bucket boundaries and quantile calculations;
+- Test aggregation across instances/regions;
+- Verify low-volume and zero-traffic behavior;
+- Test timeouts, errors, and canceled requests;
+- Test telemetry gaps and stale data;
+- Compare sampled traces against unsampled request metrics;
+- Verify label cardinality and stability;
+- Validate dashboards/alerts in a controlled test.
 
-Khi đổi bucket schema hoặc instrumentation, version metric contract và cập nhật consumer/dashboard/alert cùng kế hoạch.
+When modifying bucket schemas or instrumentation, version the metric contract and coordinate consumer/dashboard/alert updates.
 
-## 25. Metrics đánh giá chất lượng đo lường
+## 25. Measurement Quality Metrics
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| **Histogram coverage** | Tỷ lệ service/journey có histogram phù hợp | Theo criticality |
-| **Sample completeness** | Mức khớp giữa request count và histogram count | Phát hiện mất telemetry |
-| **Tail visibility** | Có quan sát đủ ở vùng p95/p99 không | Xét sample size và bucket |
-| **Aggregation correctness** | Quantile được tính từ population/histogram đúng | Kiểm tra query review |
-| **Low-volume handling** | Dashboard biểu diễn insufficient samples đúng | Tránh false green |
-| **Telemetry freshness** | Độ trễ sample mới nhất | Phát hiện collector/scrape outage |
-| **SLO good-event ratio** | Tỷ lệ request đạt latency threshold | Theo journey và window |
-| **Breakdown coverage** | Có phân tích theo route/region/cohort cần thiết | Kiểm soát cardinality |
-| **Alert actionability** | Alert có scope, sample count và runbook | Đo qua incident review |
-| **Metric contract drift** | Thay đổi unit/labels/buckets không đồng bộ | Quản lý versioning |
+| **Histogram coverage** | Share of services/journeys with proper histograms | Prioritize by criticality |
+| **Sample completeness** | Match between request count and histogram count | Catch telemetry loss |
+| **Tail visibility** | Sufficient visibility around p95/p99 | Check sample size and buckets |
+| **Aggregation correctness** | Quantiles computed from proper populations/histograms | Enforce via query reviews |
+| **Low-volume handling** | Dashboards label insufficient samples accurately | Prevent false greens |
+| **Telemetry freshness** | Lag of newest sample | Catch collector/scrape outages |
+| **SLO good-event ratio** | Share of requests meeting latency threshold | Per journey and window |
+| **Breakdown coverage** | Required route/region/cohort slicing exists | Control cardinality |
+| **Alert actionability** | Alerts include scope, sample count, and runbook | Measure via incident reviews |
+| **Metric contract drift** | Uncoordinated unit/label/bucket changes | Enforce versioning |
 
-Không tối ưu dashboard bằng cách thêm percentile cho mọi metric. Chọn những phân bố có thể dẫn tới quyết định vận hành cụ thể.
+Never bloat dashboards by adding percentiles to every single metric. Select distributions that drive concrete operational decisions.
 
-## 26. Tám tình huống luyện tập
+## 26. Eight Practice Scenarios
 
-### Tình huống A — Mean ổn định, p99 tăng mạnh
+### Scenario A — Mean Flat, p99 Spikes
 
-**Quan sát:** Mean API latency gần như không đổi, p99 tăng từ 700 ms lên 4 giây.
+**Observation:** Mean API latency barely moves; p99 jumps from 700 ms to 4 seconds.
 
-**Xử lý:** Kiểm tra histogram, sample count, route/region breakdown, timeout và dependency traces. Xác định cohort bị ảnh hưởng trước khi kết luận.
+**Action:** Inspect histograms, sample count, route/region breakdowns, timeouts, and dependency traces. Pinpoint the affected cohort before concluding.
 
-### Tình huống B — p95 giữa hai region bị trung bình hóa
+### Scenario B — Averaging p95 Across Two Regions
 
-**Quan sát:** Region A p95 100 ms, region B p95 2 giây; dashboard hiển thị 1,05 giây bằng phép average.
+**Observation:** Region A p95 is 100 ms, Region B p95 is 2 seconds; the dashboard displays 1.05 seconds by averaging them.
 
-**Xử lý:** Loại bỏ cách tổng hợp sai; cộng histogram bucket counts tương thích rồi tính global quantile, đồng thời giữ breakdown theo region.
+**Action:** Remove the invalid aggregation; sum compatible histogram bucket counts first, then compute global quantiles while preserving regional breakdowns.
 
-### Tình huống C — p99 nhảy khi traffic thấp
+### Scenario C — p99 Jumps During Low Traffic
 
-**Quan sát:** Chỉ có 12 request trong cửa sổ; một request chậm làm p99 tăng mạnh.
+**Observation:** Only 12 requests arrived in the window; one slow request spikes p99.
 
-**Xử lý:** Hiển thị sample count/insufficient samples, mở rộng window hoặc dùng synthetic check; không tự động page chỉ dựa trên một percentile thiếu ổn định.
+**Action:** Show sample count/insufficient samples, widen the window, or use synthetic checks; do not page solely on an unstable small-sample percentile.
 
-### Tình huống D — Histogram không thấy tail
+### Scenario D — Histogram Hides the Tail
 
-**Quan sát:** p99 luôn nằm ở bucket trên cùng có upper bound quá thấp.
+**Observation:** p99 always lands in the top bucket because the highest upper bound is too low.
 
-**Xử lý:** Thiết kế lại bucket boundaries để bao phủ tail và ngưỡng SLO; kiểm tra chi phí cardinality và version metric.
+**Action:** Redesign bucket boundaries to span the tail and SLO thresholds; review cardinality cost and version the metric.
 
-### Tình huống E — Success-only latency trông tốt hơn trong outage
+### Scenario E — Success-Only Latency Looks Faster During an Outage
 
-**Quan sát:** Request chậm bị timeout và không được đưa vào latency histogram; p95 success giảm trong khi error rate tăng.
+**Observation:** Slow requests time out and drop out of the latency histogram; success p95 drops while error rate surges.
 
-**Xử lý:** Báo outcome/timeout riêng, xác định denominator đúng và không dùng success-only percentile để tuyên bố recovery.
+**Action:** Report outcomes/timeouts separately, fix the denominator, and never use success-only percentiles to declare recovery.
 
-### Tình huống F — Mean queue wait thấp nhưng có job mắc kẹt
+### Scenario F — Low Mean Queue Wait Despite Stuck Jobs
 
-**Quan sát:** Mean wait 2 phút, một nhóm job đã chờ 4 giờ.
+**Observation:** Mean wait is 2 minutes, yet a batch of jobs has waited 4 hours.
 
-**Xử lý:** Xem p95/p99, oldest queue age, backlog theo job class và consumer partition; giao owner cho nhóm stuck jobs.
+**Action:** Check p95/p99, oldest queue age, backlog by job class, and consumer partitions; assign an owner to the stuck jobs.
 
-### Tình huống G — p95 theo instance bị average
+### Scenario G — Averaging Per-Instance p95s
 
-**Quan sát:** Dashboard lấy trung bình p95 của 20 pods.
+**Observation:** Dashboard averages p95 across 20 pods.
 
-**Xử lý:** Chuyển sang histogram aggregation với cùng bucket schema trước khi tính quantile; kiểm tra instance/route labels.
+**Action:** Switch to histogram aggregation with shared bucket schemas before computing quantiles; inspect instance/route labels.
 
-### Tình huống H — p99 tốt nhưng user journey vẫn chậm
+### Scenario H — Good p99 While User Journey Remains Slow
 
-**Quan sát:** Handler p99 thấp, nhưng checkout end-to-end chậm do frontend/dependency fan-out.
+**Observation:** Handler p99 is low, yet end-to-end checkout lags due to frontend/dependency fan-out.
 
-**Xử lý:** Đo end-to-end journey và từng span; xác định latency ở lớp client/network/dependency thay vì chỉ nhìn handler.
+**Action:** Measure end-to-end journeys and individual spans; locate client/network/dependency latency instead of looking solely at handlers.
 
-## 27. Diễn tập và postmortem
+## 27. Drills and Postmortems
 
-### 27.1. Sáu bài tabletop
+### 27.1. Six Tabletop Exercises
 
-**Bài tập A — Mean che tail.** Nhóm phân tích dataset có mean ổn định nhưng p99 tăng, xác định cohort và evidence cần bổ sung.
+**Exercise A — Mean Hides the Tail.** The team analyzes a dataset with flat mean and rising p99, identifying cohorts and needed evidence.
 
-**Bài tập B — Aggregation sai.** Nhóm nhận p95/p99 theo instance và sửa cách tổng hợp bằng histogram buckets.
+**Exercise B — Broken Aggregation.** The team inherits per-instance p95/p99s and fixes aggregation using histogram buckets.
 
-**Bài tập C — Low sample count.** Nhóm quyết định cách hiển thị percentile, window và alert khi traffic thấp.
+**Exercise C — Low Sample Count.** The team decides how to display percentiles, windows, and alerts under low traffic.
 
-**Bài tập D — Queue tail.** Nhóm phân biệt job duration, queue wait và oldest age để tìm stuck work.
+**Exercise D — Queue Tail.** The team separates job duration, queue wait, and oldest age to locate stuck work.
 
-**Bài tập E — SLO và alert.** Nhóm định nghĩa good-event ratio, latency threshold, sample requirements và multi-window alert.
+**Exercise E — SLOs and Alerts.** The team defines good-event ratio, latency threshold, minimum sample rules, and multi-window alerts.
 
-**Bài tập F — Metric outage.** Nhóm phát hiện telemetry stale/missing và dùng nguồn độc lập để xác minh service.
+**Exercise F — Metric Outage.** The team detects stale/missing telemetry and verifies service health from independent sources.
 
-### 27.2. Câu hỏi postmortem
+### 27.2. Postmortem Questions
 
-- Metric có đúng lớp và đúng user journey cần đo?
-- Mean có đang che tail hoặc cohort degradation?
-- Percentile có sample count và time window?
-- Quantile method và bucket schema có được ghi?
-- Có lấy average của per-instance/per-window percentiles không?
-- Error/timeout/cancelled requests có bị loại khỏi denominator?
-- Có phân nhóm route, region, tenant/workload class phù hợp?
-- Dashboard có no-data và telemetry freshness?
-- Alert có đủ scope và actionable runbook?
-- Queue metrics có oldest age bên cạnh mean wait?
-- Incident duration có phân nhóm severity và sample count?
-- Có kiểm thử coordinated omission/sampling bias?
-- Metric contract có owner và version?
+- Did the metric measure the right layer and user journey?
+- Did a mean mask tail or cohort degradation?
+- Did percentiles include sample counts and time windows?
+- Were quantile methods and bucket schemas documented?
+- Were per-instance or per-window percentiles averaged?
+- Were errors/timeouts/canceled requests excluded from the denominator?
+- Were breakdowns by route, region, and tenant/workload class appropriate?
+- Did dashboards show no-data states and telemetry freshness?
+- Did alerts include scope and actionable runbooks?
+- Did queue metrics show oldest age alongside mean wait?
+- Did incident durations include severity breakdowns and sample counts?
+- Were coordinated omission or sampling biases tested?
+- Did metric contracts have owners and versions?
 
-Hành động cải tiến nên có owner, deadline và acceptance criteria: histogram instrumentation, bucket design, query correction, dashboard breakdown, SLO definition, alert thresholds, telemetry health, load test methodology và metric contract governance. Tập trung cải tiến cách đo và diễn giải, không quy lỗi cho cá nhân.
+Improvement actions need owners, deadlines, and acceptance criteria: histogram instrumentation, bucket design, query fixes, dashboard breakdowns, SLO definitions, alert thresholds, telemetry health, load test methods, and metric contract governance. Focus on improving measurement and interpretation rather than blaming individuals.
 
-## 28. Checklist sử dụng phân bố và phân vị
+## 28. Checklist for Using Distributions and Percentiles
 
-- [ ] Metric có định nghĩa, đơn vị, scope và owner rõ.
-- [ ] Mean được xem cùng median và các percentile phù hợp.
-- [ ] Histogram/bucket thể hiện vùng SLO và tail.
-- [ ] Sample count và time window luôn hiển thị.
-- [ ] Low-volume/no-traffic được đánh dấu insufficient/no data.
-- [ ] Percentile method và histogram semantics được hiểu rõ.
-- [ ] Không average các percentile theo instance hoặc time window.
-- [ ] Histogram chỉ merge khi semantics và bucket boundaries tương thích.
-- [ ] Phân tích theo route, region, tenant cohort và outcome khi cần.
-- [ ] Request, session, transaction và job được phân biệt.
-- [ ] Timeout/error/cancelled request được xử lý đúng trong SLI.
-- [ ] Telemetry freshness, sampling và missing data được theo dõi.
-- [ ] Queue có oldest age/backlog, không chỉ mean wait.
-- [ ] Incident duration có median/tail và sample count.
-- [ ] SLO dùng population, threshold, exclusions và window rõ.
-- [ ] Alert kết hợp percentile với volume, error và saturation phù hợp.
-- [ ] Dashboard có histogram/heatmap và drill-down có kiểm soát.
-- [ ] Query được kiểm tra bằng dataset mẫu và aggregation tests.
-- [ ] Metric contract có version và review khi thay đổi.
-- [ ] Findings từ incident/game day có owner và được verify.
+- [ ] Metrics have clear definitions, units, scope, and owners.
+- [ ] Mean is reviewed alongside median and appropriate percentiles.
+- [ ] Histograms/buckets resolve the SLO zone and tail.
+- [ ] Sample counts and time windows are always displayed.
+- [ ] Low-volume/no-traffic states are labeled insufficient/no data.
+- [ ] Percentile estimators and histogram semantics are understood.
+- [ ] Percentiles are never averaged across instances or time windows.
+- [ ] Histograms are only merged when semantics and bucket boundaries match.
+- [ ] Broken down by route, region, tenant cohort, and outcome as needed.
+- [ ] Requests, sessions, transactions, and jobs are kept distinct.
+- [ ] Timeouts/errors/canceled requests are handled properly in SLIs.
+- [ ] Telemetry freshness, sampling, and missing data are monitored.
+- [ ] Queues track oldest age/backlog, not just mean wait.
+- [ ] Incident durations show medians/tails and sample counts.
+- [ ] SLOs define explicit populations, thresholds, exclusions, and windows.
+- [ ] Alerts combine percentiles with volume, errors, and saturation properly.
+- [ ] Dashboards provide histograms/heatmaps and controlled drill-down.
+- [ ] Queries are validated with sample datasets and aggregation tests.
+- [ ] Metric contracts are versioned and reviewed on change.
+- [ ] Findings from incidents/Game Days have owners and verification.
 
-**Ghi nhớ:** Mean cho biết mức trung bình, nhưng phân bố và percentile cho thấy trải nghiệm của các nhóm khác nhau và phần tail có thể bị che khuất. Hãy xem p50/p95/p99 cùng histogram, sample count, time window và breakdown phù hợp. Khi tổng hợp, cộng dữ liệu histogram tương thích trước khi tính quantile; không average percentile riêng lẻ. Dùng các chỉ số này cùng error, saturation, business journey và telemetry health để đưa ra quyết định vận hành có bằng chứng.
+**Remember:** Means describe overall averages, whereas distributions and percentiles expose disparate cohort experiences and hidden tails. Examine p50/p95/p99 alongside histograms, sample counts, time windows, and relevant breakdowns. When aggregating, sum compatible histogram data before computing quantiles; never average precomputed percentiles. Combine these with error rates, saturation, business journeys, and telemetry health to make evidence-backed operational decisions.

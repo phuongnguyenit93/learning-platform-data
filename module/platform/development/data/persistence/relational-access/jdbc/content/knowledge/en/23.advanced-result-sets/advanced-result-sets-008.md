@@ -1,74 +1,74 @@
-# Kiểm tra điều kiện để tập kết quả được phép cập nhật
+# Checking Conditions for a Result Set to Be Updatable
 
-Trong JDBC, một `ResultSet` không chỉ dùng để đọc hàng bằng `next()` và `getXxx()`. Nếu JDBC driver, câu truy vấn và cơ sở dữ liệu cho phép, ứng dụng còn có thể **cập nhật hàng hiện tại trực tiếp qua ResultSet** bằng `updateString(...)`, `updateInt(...)`, `updateRow()`, hoặc thậm chí thêm/xóa hàng qua `insertRow()` và `deleteRow()`.
+In JDBC, a `ResultSet` is not only for reading rows with `next()` and `getXxx()`. When permitted by the JDBC driver, query, and database, an application can also **update the current row directly through the ResultSet** using `updateString(...)`, `updateInt(...)`, and `updateRow()`, or even insert and delete rows via `insertRow()` and `deleteRow()`.
 
-Tuy nhiên, một tập kết quả trả về từ `SELECT` **không đương nhiên được phép cập nhật**. Kể cả khi chương trình yêu cầu `ResultSet.CONCUR_UPDATABLE`, driver có thể không hỗ trợ kiểu cursor đó, câu `SELECT` có thể không ánh xạ được một-một tới hàng gốc, hoặc tài khoản CSDL không có quyền ghi. Muốn dùng chức năng này an toàn, ứng dụng phải **kiểm tra khả năng, yêu cầu đúng chế độ, xác nhận chế độ thực tế và xử lý lỗi khi cập nhật**.
+However, a result set returned from a `SELECT` is **not automatically updatable**. Even if the program requests `ResultSet.CONCUR_UPDATABLE`, the driver may not support that cursor type, the `SELECT` query may not map one-to-one to underlying rows, or the DB account may lack write privileges. To use this feature safely, the application must **check capabilities, request the proper mode, confirm the actual mode granted, and handle update errors**.
 
-Bài học thuộc chương **ResultSet nâng cao** của module **JDBC**. Nội dung kết hợp `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, metadata, SQL tham số hóa, transaction, `commit()/rollback()` và kiểm soát đồng thời khi sử dụng tập kết quả cập nhật được (*updatable ResultSet*).
+This lesson belongs to the **Advanced ResultSets** chapter of the **JDBC** module. It combines `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, metadata, parameterized SQL, transactions, `commit()/rollback()`, and concurrency control when using an *updatable ResultSet*.
 
-## 1. “Tập kết quả cập nhật được” là gì?
+## 1. What Is an "Updatable Result Set"?
 
-Trong JDBC, thuộc tính *concurrency* của ResultSet được biểu diễn bằng các hằng:
+In JDBC, ResultSet *concurrency* is represented by two constants:
 
-- `ResultSet.CONCUR_READ_ONLY`: tập kết quả chỉ cho phép **đọc**; không được dùng các thao tác cập nhật hàng thông qua cursor này.
-- `ResultSet.CONCUR_UPDATABLE`: tập kết quả có khả năng được cập nhật thông qua các phương thức cursor mà driver hỗ trợ.
+- `ResultSet.CONCUR_READ_ONLY`: the result set only permits **reading**; row-update operations cannot be used through this cursor.
+- `ResultSet.CONCUR_UPDATABLE`: the result set can potentially be updated through cursor methods supported by the driver.
 
-Chữ “concurrency” trong tên hằng **không phải mức cô lập giao dịch**. Nó cho biết ResultSet có thể sửa dữ liệu qua cursor hay không, chứ không bảo đảm đã khóa hàng, tránh mọi lost update hay tự động commit thay đổi.
+The word "concurrency" in the constant name **is not a transaction isolation level**. It indicates whether the ResultSet can modify data through the cursor, not that rows are locked, all lost updates are prevented, or changes are automatically committed.
 
-Ví dụ, với ResultSet có thể cập nhật:
+For example, with an updatable ResultSet:
 
 ```java
-// rs đã trỏ đến một hàng hợp lệ và là ResultSet CONCUR_UPDATABLE.
-rs.updateString("display_name", "Tên mới"); // Đặt giá trị mới vào hàng hiện tại.
-rs.updateRow();                             // Yêu cầu ghi thay đổi xuống DBMS.
+// rs already points to a valid row and is a CONCUR_UPDATABLE ResultSet.
+rs.updateString("display_name", "New Name"); // Sets new value on the current row.
+rs.updateRow();                              // Requests writing changes to the DBMS.
 ```
 
-Hai lệnh trên khác với:
+Compare those two calls with:
 
 ```java
-// PreparedStatement cập nhật tường minh, không cần ResultSet updatable.
+// Explicit PreparedStatement update, no updatable ResultSet needed.
 PreparedStatement ps = connection.prepareStatement(
         "UPDATE customer_profile SET display_name = ? WHERE id = ?");
-ps.setString(1, "Tên mới");
+ps.setString(1, "New Name");
 ps.setLong(2, 42L);
 int changed = ps.executeUpdate();
 ```
 
-Cả hai cách có thể dẫn tới một thao tác `UPDATE` ở cơ sở dữ liệu; cách thứ nhất nhờ driver chuyển đổi các cập nhật cursor thành thao tác ghi, cách thứ hai cho ứng dụng kiểm soát trực tiếp câu SQL và điều kiện cập nhật.
+Both approaches can result in an `UPDATE` at the database; the first relies on the driver translating cursor updates into write operations, while the second gives the application direct control over the SQL statement and update conditions.
 
-**Phân biệt:** `ResultSet.updateString(...)` chỉ thay giá trị dự kiến của một cột trong hàng hiện tại. Để gửi thay đổi xuống DBMS, thông thường cần gọi **`ResultSet.updateRow()`**. Nếu transaction đang tắt auto-commit, vẫn cần `Connection.commit()` để xác nhận thay đổi.
+**Distinction:** `ResultSet.updateString(...)` only changes the pending value of one column in the current row. To send the change to the DBMS, you generally must call **`ResultSet.updateRow()`**. If the transaction has auto-commit turned off, `Connection.commit()` is still needed to confirm the change.
 
-## 2. Bốn nhóm điều kiện phải kiểm tra
+## 2. Four Groups of Conditions to Check
 
-Không tồn tại một câu lệnh JDBC duy nhất bảo đảm rằng **mọi câu SELECT đều cập nhật được**. Hãy kiểm tra theo các lớp:
+No single JDBC call guarantees that **every SELECT statement is updatable**. Check in layers:
 
-| Lớp điều kiện | Câu hỏi | Công cụ kiểm tra |
+| Condition layer | Question | Inspection tool |
 |---|---|---|
-| 1. **Khả năng driver/DBMS** | Driver có hỗ trợ ResultSet theo kiểu và concurrency mong muốn không? | `DatabaseMetaData.supportsResultSetType(...)`, `supportsResultSetConcurrency(...)`. |
-| 2. **Cấu hình statement và ResultSet** | Có yêu cầu `CONCUR_UPDATABLE` đúng lúc tạo `Statement/PreparedStatement`? Driver thực sự trả về chế độ nào? | Overload `prepareStatement(sql, type, concurrency)`; `ResultSet.getConcurrency()`. |
-| 3. **Hình dạng truy vấn và hàng dữ liệu** | Mỗi hàng ResultSet có xác định rõ hàng nguồn cần cập nhật không? Cột định sửa có thể ghi được không? | Câu `SELECT` đơn giản, khóa định danh hàng, `ResultSetMetaData.isWritable(...)` và kiểm thử thực tế. |
-| 4. **Quyền, transaction và xung đột** | Tài khoản DB có quyền `UPDATE`? Giao dịch còn hợp lệ? Hàng có bị thay đổi bởi transaction khác không? | Quyền DBMS, `SQLException`, `commit()/rollback()`, kiểm tra đồng thời. |
+| 1. **Driver/DBMS capability** | Does the driver support a ResultSet with the desired type and concurrency? | `DatabaseMetaData.supportsResultSetType(...)`, `supportsResultSetConcurrency(...)`. |
+| 2. **Statement and ResultSet configuration** | Was `CONCUR_UPDATABLE` requested when creating `Statement/PreparedStatement`? What mode did the driver actually return? | `prepareStatement(sql, type, concurrency)` overload; `ResultSet.getConcurrency()`. |
+| 3. **Query shape and row data** | Does each ResultSet row unambiguously identify the source row to update? Is the target column writable? | Simple `SELECT`, row-identifying key, `ResultSetMetaData.isWritable(...)`, and practical testing. |
+| 4. **Privileges, transactions, and conflicts** | Does the DB account have `UPDATE` privilege? Is the transaction valid? Was the row modified by another transaction? | DBMS privileges, `SQLException`, `commit()/rollback()`, concurrency tests. |
 
 ```mermaid
 flowchart TD
-    A["Muốn sửa hàng qua ResultSet"] --> B{"Driver hỗ trợ type + CONCUR_UPDATABLE?"}
-    B -->|Không| F["Dùng PreparedStatement UPDATE tường minh"]
-    B -->|Có| C["Tạo statement yêu cầu CONCUR_UPDATABLE"]
-    C --> D{"ResultSet.getConcurrency() xác nhận UPDATABLE?"}
-    D -->|Không| F
-    D -->|Có| E{"SELECT ánh xạ được hàng nguồn, có quyền ghi?"}
-    E -->|Không hoặc lỗi| F
-    E -->|Có| G["updateXxx() rồi updateRow()"]
-    G --> H{"Thành công và không có xung đột?"}
-    H -->|Có| I["commit nếu quản lý transaction"]
-    H -->|Không| J["rollback, xử lý lỗi và xung đột"]
+    A["Want to edit a row via ResultSet"] --> B{"Driver supports type + CONCUR_UPDATABLE?"}
+    B -->|No| F["Use explicit PreparedStatement UPDATE"]
+    B -->|Yes| C["Create statement requesting CONCUR_UPDATABLE"]
+    C --> D{"ResultSet.getConcurrency() confirms UPDATABLE?"}
+    D -->|No| F
+    D -->|Yes| E{"SELECT maps source row, write privilege granted?"}
+    E -->|No or error| F
+    E -->|Yes| G["updateXxx() then updateRow()"]
+    G --> H{"Succeeded without conflicts?"}
+    H -->|Yes| I["commit if managing transaction"]
+    H -->|No| J["rollback, handle error and conflict"]
 ```
 
-Các kiểm tra metadata phản ánh khả năng **theo công bố của driver**, không thay thế bước thực thi/kiểm thử với chính câu SQL và quyền truy cập thật.
+Metadata checks reflect **driver-advertised capabilities**, and do not replace executing/testing with the exact SQL statement and real access privileges.
 
-## 3. `TYPE_*` và `CONCUR_*`: hai đặc tính độc lập
+## 3. `TYPE_*` and `CONCUR_*`: Two Independent Properties
 
-Khi tạo `PreparedStatement`, có thể yêu cầu dạng:
+When creating a `PreparedStatement`, you can request:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -78,25 +78,25 @@ PreparedStatement ps = connection.prepareStatement(
 );
 ```
 
-Hai tham số cấu hình hai chiều khác nhau:
+These two parameters configure two separate dimensions:
 
-| Nhóm | Hằng JDBC | Ý nghĩa chính |
+| Group | JDBC constant | Core meaning |
 |---|---|---|
-| Loại di chuyển cursor | `TYPE_FORWARD_ONLY` | Di chuyển về phía trước, thường bằng `next()`. |
-| Loại di chuyển cursor | `TYPE_SCROLL_INSENSITIVE` | Có thể di chuyển tới/lùi theo các thao tác được hỗ trợ; ResultSet không nhất thiết phản ánh thay đổi do bên khác thực hiện sau khi mở. |
-| Loại di chuyển cursor | `TYPE_SCROLL_SENSITIVE` | Có khả năng nhạy với một số thay đổi bên ngoài, tùy driver/DBMS. |
-| Khả năng chỉnh sửa | `CONCUR_READ_ONLY` | Chỉ đọc qua ResultSet. |
-| Khả năng chỉnh sửa | `CONCUR_UPDATABLE` | Có thể sửa dữ liệu qua các `updateXxx/updateRow` khi những điều kiện khác đáp ứng. |
+| Cursor movement type | `TYPE_FORWARD_ONLY` | Moves forward, usually via `next()`. |
+| Cursor movement type | `TYPE_SCROLL_INSENSITIVE` | Can move forward/backward via supported operations; ResultSet does not necessarily reflect external changes made after opening. |
+| Cursor movement type | `TYPE_SCROLL_SENSITIVE` | Potentially sensitive to some external changes, depending on driver/DBMS. |
+| Editability | `CONCUR_READ_ONLY` | Read-only through the ResultSet. |
+| Editability | `CONCUR_UPDATABLE` | Can edit data via `updateXxx/updateRow` when other conditions are met. |
 
-**Khả năng cuộn (scrollability) không đồng nghĩa khả năng cập nhật (updatability).** Có ResultSet cuộn được nhưng chỉ đọc; cũng có hệ hỗ trợ ResultSet chỉ đi tới mà vẫn cập nhật được hàng hiện tại. Một driver có thể hỗ trợ `TYPE_SCROLL_INSENSITIVE` và `CONCUR_UPDATABLE` riêng lẻ nhưng không hỗ trợ **cặp kết hợp đó**.
+**Scrollability does not imply updatability.** A ResultSet can be scrollable yet read-only; conversely, some systems support a forward-only ResultSet that can still update the current row. A driver might support `TYPE_SCROLL_INSENSITIVE` and `CONCUR_UPDATABLE` individually while not supporting **that specific combination**.
 
-Các giá trị thông thường khi gọi `connection.prepareStatement(sql)` mà không truyền thêm tham số là `TYPE_FORWARD_ONLY` và `CONCUR_READ_ONLY`. Muốn sửa bằng cursor, hãy yêu cầu rõ `CONCUR_UPDATABLE`, thay vì giả định statement mặc định đã cho phép.
+The typical defaults when calling `connection.prepareStatement(sql)` with no extra arguments are `TYPE_FORWARD_ONLY` and `CONCUR_READ_ONLY`. To edit through a cursor, explicitly request `CONCUR_UPDATABLE` instead of assuming the default statement allows it.
 
-**Đừng suy từ tên hằng rằng ResultSet sẽ phát hiện hoặc giải quyết mọi xung đột ghi.** Độ cô lập, khóa và chính sách phát hiện xung đột phụ thuộc hệ quản trị, driver, transaction và chính dạng truy vấn.
+**Do not infer from constant names that ResultSet will detect or resolve all write conflicts.** Isolation level, locking, and conflict-detection policy depend on the DBMS, driver, transaction, and the query itself.
 
-## 4. Kiểm tra driver bằng `DatabaseMetaData`
+## 4. Checking the Driver with `DatabaseMetaData`
 
-Trước khi tạo ResultSet cập nhật được, hỏi driver hỗ trợ cặp tính năng cần dùng hay không. Ví dụ dưới đây dùng `DataSource` đã được cấu hình:
+Before creating an updatable ResultSet, ask the driver whether it supports the needed feature pair. The example below uses a configured `DataSource`:
 
 ```java
 import java.sql.Connection;
@@ -135,13 +135,13 @@ public final class UpdatableCapabilityProbe {
 }
 ```
 
-Đây là phép dò **khả năng chung**. Ví dụ driver báo hỗ trợ `TYPE_SCROLL_INSENSITIVE + CONCUR_UPDATABLE`, nhưng câu `SELECT SUM(total)` vẫn có thể không cập nhật được vì một hàng kết quả không ánh xạ tới một hàng vật lý duy nhất.
+This is a **general capability probe**. For instance, the driver might report support for `TYPE_SCROLL_INSENSITIVE + CONCUR_UPDATABLE`, yet `SELECT SUM(total)` still cannot be updated because one result row does not map to a single physical row.
 
-Một số driver có thể không hỗ trợ một phương thức, hoặc báo khả năng chưa phản ánh đầy đủ các giới hạn của câu SQL. Với hệ thống cần tính di động, hãy xem thông tin metadata là **điều kiện sàng lọc ban đầu**, rồi kiểm tra chế độ trả về và chạy thử một cập nhật trong môi trường test.
+Some drivers may not support a method or may advertise capabilities without reflecting every SQL restriction. For portable systems, treat metadata as an **initial screening condition**, then check the returned mode and test an actual update in a test environment.
 
-### `getResultSetConcurrency()` ở statement và `getConcurrency()` ở kết quả
+### `getResultSetConcurrency()` on Statement vs. `getConcurrency()` on ResultSet
 
-Sau khi tạo statement, có thể gọi:
+After creating the statement, you can call:
 
 ```java
 int requestedType = ResultSet.TYPE_SCROLL_INSENSITIVE;
@@ -153,19 +153,19 @@ try (PreparedStatement ps = connection.prepareStatement(
     System.out.println(ps.getResultSetType());
     System.out.println(ps.getResultSetConcurrency());
 
-    // Sau khi bind tham số và executeQuery(), kiểm tra ResultSet thực tế.
+    // After binding parameters and executeQuery(), inspect the actual ResultSet.
 }
 ```
 
-`Statement.getResultSetConcurrency()` cho biết concurrency của các ResultSet do statement tạo ra, còn `ResultSet.getConcurrency()` phản ánh chế độ của chính ResultSet. Khi cần quyết định có được phép gọi `updateRow()` hay không, hãy **xác nhận ResultSet đã nhận** và vẫn xử lý `SQLException` khi câu UPDATE thật bị từ chối.
+`Statement.getResultSetConcurrency()` indicates the concurrency of ResultSets created by that statement, whereas `ResultSet.getConcurrency()` reflects the mode of the ResultSet itself. When deciding whether `updateRow()` may be called, **verify the received ResultSet** and still handle `SQLException` if the actual UPDATE is rejected.
 
-Một số driver có thể **hạ cấp** yêu cầu không hỗ trợ sang chế độ ít tính năng hơn và phát `SQLWarning`, hoặc từ chối bằng `SQLException`. Không nên cho rằng không thấy ngoại lệ khi `prepareStatement(...)` là đủ để kết luận tập kết quả có thể cập nhật.
+Some drivers may **downgrade** an unsupported request to a less capable mode and emit an `SQLWarning`, or reject it with `SQLException`. Do not assume that the absence of an exception in `prepareStatement(...)` suffices to conclude the result set is updatable.
 
-## 5. Điều kiện SQL thường giúp ResultSet được phép cập nhật
+## 5. SQL Conditions That Usually Help Make a ResultSet Updatable
 
-Không có một tập quy tắc SQL chung bắt buộc cho mọi DBMS/driver. Tuy nhiên, loại truy vấn thường dễ được hỗ trợ là **SELECT đơn giản từ một bảng cơ sở**, chỉ lấy các cột có thể ghi và có thông tin đủ để nhận diện hàng nguồn.
+There is no single mandatory SQL rule set across every DBMS/driver. However, the query type most commonly supported is a **simple SELECT from a single base table**, selecting writable columns and enough information to identify the source row.
 
-Giả sử bảng kiểm thử:
+Suppose the test table is:
 
 ```sql
 CREATE TABLE customer_profile (
@@ -178,12 +178,12 @@ CREATE TABLE customer_profile (
 INSERT INTO customer_profile
     (id, display_name, loyalty_points, version)
 VALUES
-    (42, 'Khách hàng 42', 10, 0);
+    (42, 'Customer 42', 10, 0);
 ```
 
-Tùy DBMS, cú pháp DDL, định dạng Unicode và ràng buộc có thể cần điều chỉnh. Bảng trên nên sử dụng engine có hỗ trợ transaction.
+Depending on the DBMS, DDL syntax, Unicode formats, and constraints may need adjustments. This table should use a transaction-capable engine.
 
-Truy vấn có cơ hội được driver hỗ trợ cập nhật:
+A query likely to be supported for updates by the driver:
 
 ```sql
 SELECT id, display_name, loyalty_points, version
@@ -191,35 +191,35 @@ FROM customer_profile
 WHERE id = ?;
 ```
 
-Lý do:
+Reasons:
 
-- Chỉ đọc từ **một bảng có thật**, không tạo ra hàng bằng tổng hợp hay nối nhiều nguồn.
-- Bao gồm **khóa chính `id`** để có thể nhận diện hàng cần sửa.
-- Mỗi cột được chọn là một cột trực tiếp của bảng, không phải biểu thức như `loyalty_points + 1`.
-- Không sử dụng `DISTINCT`, `GROUP BY`, phép gom nhóm, `UNION` hoặc tạo hàng tổng hợp.
+- Reads from only **one real table**, without synthesizing rows via aggregation or joining multiple sources.
+- Includes the **primary key `id`** so the row to edit can be identified.
+- Every selected column is a direct table column, not an expression like `loyalty_points + 1`.
+- Does not use `DISTINCT`, `GROUP BY`, grouping operations, `UNION`, or aggregate row generation.
 
-Nhiều driver yêu cầu phải chọn đủ cột khóa chính; nếu không thấy khóa định danh, driver có thể không xác định được điều kiện `WHERE` tương ứng khi gọi `updateRow()`.
+Many drivers require all primary-key columns to be selected; without an identifying key, the driver may not be able to construct the corresponding `WHERE` clause when `updateRow()` is called.
 
-### Những truy vấn dễ bị từ chối
+### Queries Likely to Be Rejected
 
-| Dạng SELECT | Vì sao thường không cập nhật được qua ResultSet? |
+| SELECT shape | Why it is usually not updatable through a ResultSet? |
 |---|---|
-| `SELECT COUNT(*) ...` hoặc `SUM(...)` | Một hàng tổng hợp đại diện cho nhiều hàng nguồn, không có một hàng duy nhất để ghi ngược. |
-| `SELECT DISTINCT ...` | Việc loại trùng có thể làm mất nhận diện từng hàng nguồn. |
-| `SELECT ... GROUP BY ...` / `HAVING ...` | Hàng kết quả thuộc nhóm, không phải một hàng vật lý. |
-| `SELECT ... JOIN ...` | Hàng kết quả có thể chứa cột từ nhiều bảng; driver không luôn xác định được đối tượng nhận cập nhật. |
-| `UNION` / `UNION ALL` | Kết quả ghép từ các truy vấn khác nhau, khó xác định hàng nguồn cho thao tác ghi. |
-| `SELECT loyalty_points + 10 AS score ...` | `score` là biểu thức tính toán, không phải cột có thể cập nhật trực tiếp. |
-| `SELECT ... FROM view` | Khả năng cập nhật phụ thuộc view, trigger và DBMS. |
-| Truy vấn thiếu khóa chính hoặc khóa định danh | Driver có thể không biết hàng vật lý nào tương ứng với hàng đang đọc. |
+| `SELECT COUNT(*) ...` or `SUM(...)` | One aggregate row represents multiple source rows, with no single row to write back to. |
+| `SELECT DISTINCT ...` | Deduplication can lose the identity of individual source rows. |
+| `SELECT ... GROUP BY ...` / `HAVING ...` | Result rows represent groups, not physical rows. |
+| `SELECT ... JOIN ...` | Result rows may include columns from multiple tables; the driver cannot always determine the target object to update. |
+| `UNION` / `UNION ALL` | Results combine separate queries, making source-row identification for writes difficult. |
+| `SELECT loyalty_points + 10 AS score ...` | `score` is a computed expression, not a directly updatable column. |
+| `SELECT ... FROM view` | Updatability depends on the view, triggers, and DBMS. |
+| Query missing primary key or row identifier | The driver may not know which physical row corresponds to the row being read. |
 
-Các yếu tố như `ORDER BY`, `LIMIT/OFFSET`, alias, subquery, computed/generated column và cursor của routine **cũng có thể** ảnh hưởng khả năng cập nhật theo driver. Không đưa ra kết luận tuyệt đối rằng mọi truy vấn có `ORDER BY` đều không cập nhật được hoặc mọi view đều chỉ đọc: một số DBMS hỗ trợ các trường hợp đặc biệt.
+Factors such as `ORDER BY`, `LIMIT/OFFSET`, aliases, subqueries, computed/generated columns, and stored-routine cursors **can also** affect updatability depending on the driver. Do not make absolute claims that every query with `ORDER BY` is non-updatable or every view is read-only: some DBMSs support special cases.
 
-**Nguyên tắc an toàn:** khi cần một ResultSet updatable có tính di động, hãy bắt đầu từ `SELECT` đơn giản với khóa chính, trên một bảng, rồi xác minh bằng thử nghiệm. Khi truy vấn cần `JOIN` hoặc tính toán phức tạp, **PreparedStatement `UPDATE ... WHERE ...` tường minh** thường dễ hiểu và kiểm soát hơn.
+**Safe rule:** when you need a portable updatable ResultSet, start from a simple `SELECT` with a primary key on a single table, and verify by testing. When a query needs `JOIN` or complex calculations, an explicit **PreparedStatement `UPDATE ... WHERE ...`** is usually easier to understand and control.
 
-## 6. Xem khả năng ghi của từng cột bằng ResultSetMetaData
+## 6. Inspecting Per-Column Writability with ResultSetMetaData
 
-Ngay cả với `ResultSet.CONCUR_UPDATABLE`, không nên mặc định **mọi cột** đều sửa được. JDBC có các phương thức metadata:
+Even with `ResultSet.CONCUR_UPDATABLE`, do not assume **every column** is editable. JDBC provides metadata methods:
 
 ```java
 ResultSetMetaData md = rs.getMetaData();
@@ -236,24 +236,24 @@ for (int column = 1; column <= md.getColumnCount(); column++) {
 }
 ```
 
-| Phương thức | Ý nghĩa khái quát |
+| Method | General meaning |
 |---|---|
-| `isReadOnly(column)` | Driver đánh giá cột là chỉ đọc. |
-| `isWritable(column)` | Driver đánh giá cột **có thể** được ghi. |
-| `isDefinitelyWritable(column)` | Driver xác nhận cột chắc chắn ghi được theo metadata nó cung cấp. |
+| `isReadOnly(column)` | The driver evaluates the column as read-only. |
+| `isWritable(column)` | The driver evaluates that the column **may** be writable. |
+| `isDefinitelyWritable(column)` | The driver confirms the column is definitely writable based on the metadata it has. |
 
-Các giá trị này **không thay thế** `ResultSet.getConcurrency()` và không phải giấy phép vượt qua quyền của người dùng DB. Ví dụ:
+These values **do not replace** `ResultSet.getConcurrency()` and are not a license to bypass DB user privileges. For example:
 
-- Một cột biểu thức hoặc cột được sinh tự động có thể chỉ đọc dù ResultSet thuộc loại updatable.
-- Driver có thể trả thông tin thận trọng hoặc không đầy đủ; `isDefinitelyWritable(...) == false` không tự chứng minh mọi lệnh cập nhật đều phải thất bại.
-- Cột `id` là khóa chính về mặt schema nhưng `isWritable(...)` không phải lời khuyên nghiệp vụ rằng nên đổi khóa chính; việc đổi khóa có thể bị ràng buộc khóa ngoại hoặc chính sách ứng dụng cấm.
-- Thiếu quyền `UPDATE`, trigger từ chối ghi, ràng buộc `NOT NULL/CHECK` và xung đột transaction vẫn có thể khiến `updateRow()` thất bại.
+- An expression or auto-generated column may be read-only even when the ResultSet is updatable.
+- Drivers may return conservative or incomplete metadata; `isDefinitelyWritable(...) == false` does not automatically prove every update must fail.
+- `id` is a primary key in the schema, yet `isWritable(...)` is not business advice to mutate primary keys; changing keys may be blocked by foreign keys or application rules.
+- Lacking `UPDATE` privileges, trigger rejections, `NOT NULL/CHECK` constraints, and transaction conflicts can still cause `updateRow()` to fail.
 
-Dùng metadata để **cảnh báo và thiết kế giao diện**, còn quy tắc cuối cùng phải dựa vào quyền thực tế và thử nghiệm thao tác cập nhật trên CSDL/driver của ứng dụng.
+Use metadata for **warnings and UI design**, while final rules must rely on actual privileges and testing update operations on your application's DB/driver.
 
-## 7. Ví dụ hoàn chỉnh: kiểm tra rồi mới cập nhật ResultSet
+## 7. Complete Example: Checking Before Updating a ResultSet
 
-Giả sử `DataSource` đã được cấu hình trỏ tới CSDL kiểm thử chứa bảng `customer_profile`. Ví dụ Java sau yêu cầu `TYPE_SCROLL_INSENSITIVE + CONCUR_UPDATABLE`, kiểm tra khả năng driver, kiểm tra ResultSet thực tế rồi sửa một hàng. Nếu driver không đáp ứng, phương thức **ném lỗi có chủ đích** thay vì âm thầm tiếp tục ở chế độ chỉ đọc.
+Suppose `DataSource` is configured to point to a test DB containing the `customer_profile` table. The Java example below requests `TYPE_SCROLL_INSENSITIVE + CONCUR_UPDATABLE`, checks driver capabilities, checks the actual ResultSet, and edits a row. If the driver does not comply, the method **intentionally fails** rather than silently continuing in read-only mode.
 
 ```java
 import java.sql.Connection;
@@ -274,7 +274,7 @@ public final class UpdatableCustomerRepository {
             String newName
     ) throws SQLException {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên mới không hợp lệ");
+            throw new IllegalArgumentException("Invalid new name");
         }
 
         String selectSql = "SELECT id, display_name, loyalty_points, version "
@@ -287,7 +287,7 @@ public final class UpdatableCustomerRepository {
             DatabaseMetaData db = connection.getMetaData();
             if (!db.supportsResultSetConcurrency(cursorType, concurrency)) {
                 throw new SQLFeatureNotSupportedException(
-                        "Driver không hỗ trợ ResultSet updatable với cursor đã chọn");
+                        "Driver does not support updatable ResultSet with chosen cursor");
             }
 
             connection.setAutoCommit(false);
@@ -299,27 +299,27 @@ public final class UpdatableCustomerRepository {
                     ps.setLong(1, customerId);
 
                     try (ResultSet rs = ps.executeQuery()) {
-                        // Quan trọng: xác nhận chế độ ResultSet nhận được.
+                        // Important: verify the received ResultSet mode.
                         if (rs.getConcurrency() != ResultSet.CONCUR_UPDATABLE) {
                             throw new SQLFeatureNotSupportedException(
-                                    "Truy vấn này không trả ResultSet cập nhật được");
+                                    "This query did not return an updatable ResultSet");
                         }
 
                         if (!rs.next()) {
-                            // Không có hàng: không có dữ liệu cần sửa.
+                            // No row: no data to modify.
                             connection.rollback();
                             return false;
                         }
 
-                        // Thay đổi cột trong hàng hiện tại của ResultSet.
+                        // Modify column in the current row of the ResultSet.
                         rs.updateString("display_name", newName);
 
-                        // Ghi thay đổi từ cursor xuống DBMS.
+                        // Write change from cursor to DBMS.
                         rs.updateRow();
                     }
                 }
 
-                // Với autoCommit=false, vẫn cần xác nhận transaction.
+                // With autoCommit=false, still need to commit the transaction.
                 connection.commit();
                 return true;
 
@@ -336,111 +336,111 @@ public final class UpdatableCustomerRepository {
 }
 ```
 
-`String.isBlank()` yêu cầu Java 11 trở lên; nếu dùng Java 8, có thể thay điều kiện bằng `newName.trim().isEmpty()` sau khi kiểm tra `null`.
+`String.isBlank()` requires Java 11 or later; if using Java 8, replace that check with `newName.trim().isEmpty()` after checking `null`.
 
-### Đọc đúng kết quả của ví dụ
+### Reading the Example's Output Properly
 
-Nếu có hàng `id = 42` và driver hỗ trợ updatable ResultSet với truy vấn trên, `rename(dataSource, 42L, "Mai")` sẽ:
+If row `id = 42` exists and the driver supports an updatable ResultSet for the query above, `rename(dataSource, 42L, "Mai")` will:
 
-1. Lấy một `Connection` từ `DataSource`.
-2. Kiểm tra driver có hỗ trợ cặp cursor/concurrency cần dùng.
-3. Tắt auto-commit để chủ động kết thúc giao dịch.
-4. Tạo `PreparedStatement` với SQL tham số hóa và yêu cầu `CONCUR_UPDATABLE`.
-5. Dùng `getConcurrency()` để tránh gọi updater trên ResultSet chỉ đọc.
-6. Di chuyển tới hàng cần cập nhật bằng `next()`.
-7. Gọi `updateString(...)` rồi **`updateRow()`**.
-8. Đóng `ResultSet` và statement, sau đó `connection.commit()`.
-9. Nếu có lỗi, thử `rollback()` và lưu lỗi rollback dưới dạng suppressed.
+1. Obtain a `Connection` from `DataSource`.
+2. Check whether the driver supports the required cursor/concurrency pair.
+3. Disable auto-commit to explicitly end the transaction.
+4. Create a `PreparedStatement` with parameterized SQL and request `CONCUR_UPDATABLE`.
+5. Use `getConcurrency()` to avoid calling updater methods on a read-only ResultSet.
+6. Move to the row to update with `next()`.
+7. Call `updateString(...)` followed by **`updateRow()`**.
+8. Close the `ResultSet` and statement, then `connection.commit()`.
+9. On error, attempt `rollback()` and attach any rollback exception as suppressed.
 
-**Không tồn tại hàng** thì phương thức trả `false` và không gọi `updateRow()`. Nếu driver không hỗ trợ, phương thức báo `SQLFeatureNotSupportedException`; ứng dụng có thể lựa chọn cách ghi khác, nhưng không nên tự coi yêu cầu cập nhật đã thành công.
+If **no row exists**, the method returns `false` and never calls `updateRow()`. If the driver does not support it, the method throws `SQLFeatureNotSupportedException`; the application may choose another write path, rather than pretending the update succeeded.
 
-**Lưu ý với ví dụ:** cột `version` chỉ có ý nghĩa khi toàn hệ thống có quy tắc sử dụng nó. Mẫu `updateRow()` ở trên **không tự tăng `version`**, nên không có cơ chế optimistic locking theo cột phiên bản. Nếu hệ thống đã dùng version để chống ghi đè, hãy thống nhất cập nhật version ở DB (ví dụ trigger) hoặc ưu tiên câu `UPDATE ... WHERE version = ?` minh họa ở phần sau; không trộn hai chính sách một cách vô thức.
+**Example note:** the `version` column is only meaningful when the entire system follows a rule for using it. The `updateRow()` pattern above **does not automatically increment `version`**, so it provides no version-based optimistic locking. If the system uses `version` to prevent overwrites, either enforce version increments in the DB (e.g., a trigger) or prefer the `UPDATE ... WHERE version = ?` statement shown later; do not unconsciously mix two policies.
 
-### Một số driver hạ cấp ResultSet
+### Some Drivers Downgrade the ResultSet
 
-Thậm chí khi `supportsResultSetConcurrency(...)` trả `true`, driver vẫn có thể cho một truy vấn cụ thể ở `CONCUR_READ_ONLY` nếu projection không đáp ứng điều kiện hoặc nếu triển khai hỗ trợ hạn chế. Vì vậy, kiểm tra:
+Even when `supportsResultSetConcurrency(...)` returns `true`, a driver can still deliver a specific query as `CONCUR_READ_ONLY` if the projection fails requirements or if implementation support is limited. Therefore, check:
 
 ```java
 if (rs.getConcurrency() != ResultSet.CONCUR_UPDATABLE) {
-    throw new SQLException("ResultSet được trả về ở chế độ chỉ đọc");
+    throw new SQLException("ResultSet was returned in read-only mode");
 }
 ```
 
-Chỉ kiểm tra `ps.getResultSetConcurrency()` **trước khi executeQuery()** có thể chưa phản ánh đầy đủ sự phù hợp của câu truy vấn với database; hãy kiểm tra thêm đối tượng `ResultSet` thực tế.
+Checking `ps.getResultSetConcurrency()` **before executeQuery()** alone may not fully reflect whether the query matches database rules; also check the actual `ResultSet` object.
 
-## 8. `updateXxx()` khác `updateRow()` và `commit()`
+## 8. `updateXxx()` vs. `updateRow()` and `commit()`
 
-Ba bước có ý nghĩa khác nhau:
+Three steps have distinct meanings:
 
-| Lệnh | Vai trò |
+| Call | Role |
 |---|---|
-| `rs.updateString("display_name", value)` | Thay đổi giá trị dự kiến của cột trong hàng **hiện tại** của ResultSet. |
-| `rs.updateRow()` | Yêu cầu đồng bộ những thay đổi dự kiến của hàng hiện tại với DBMS; có thể ném lỗi. |
-| `connection.commit()` | Xác nhận các thay đổi còn chưa commit thuộc transaction hiện tại của kết nối. |
+| `rs.updateString("display_name", value)` | Changes the pending column value in the **current** row of the ResultSet. |
+| `rs.updateRow()` | Requests synchronizing the pending changes of the current row with the DBMS; may throw an error. |
+| `connection.commit()` | Commits all uncommitted changes belonging to the connection's current transaction. |
 
-Không nên cho rằng `rs.updateString(...)` đã lưu dữ liệu xuống CSDL nếu chưa `updateRow()`. Nếu ứng dụng rời khỏi hàng hoặc đóng ResultSet khi chưa cập nhật, những giá trị chờ áp dụng không được xem là thao tác đã commit.
+Do not assume `rs.updateString(...)` has saved data to the DB before `updateRow()`. If the application moves off the row or closes the ResultSet without updating, pending values are not treated as committed operations.
 
-### Hủy thay đổi chưa ghi: `cancelRowUpdates()`
+### Discarding Unwritten Changes: `cancelRowUpdates()`
 
-Nếu đã gọi các updater trên hàng hiện tại nhưng quyết định không cập nhật:
+If updater methods were called on the current row but you decide not to update:
 
 ```java
-// rs đang ở hàng hợp lệ, có khả năng cập nhật.
-rs.updateString("display_name", "Tên nháp");
+// rs is on a valid, updatable row.
+rs.updateString("display_name", "Draft Name");
 
-// Từ chối thay đổi trước khi gọi updateRow().
+// Discard change before calling updateRow().
 rs.cancelRowUpdates();
 ```
 
-`cancelRowUpdates()` hủy thay đổi chờ áp dụng trên hàng hiện tại, **không** hoàn tác dữ liệu đã được ghi bằng `updateRow()` hoặc đã commit. Muốn hoàn tác thao tác DB chưa commit, dùng `connection.rollback()` trong transaction phù hợp.
+`cancelRowUpdates()` discards pending changes on the current row; it **does not** undo data already sent by `updateRow()` or committed. To undo uncommitted DB operations, use `connection.rollback()` inside the appropriate transaction.
 
-### Đọc lại hàng sau cập nhật: `refreshRow()`
+### Re-Reading a Row After Updating: `refreshRow()`
 
-Với cursor/driver hỗ trợ, `rs.refreshRow()` yêu cầu làm mới giá trị của hàng hiện tại từ cơ sở dữ liệu. Đây không phải lệnh commit hoặc bảo đảm vượt qua isolation; tùy driver và trạng thái transaction, giá trị đọc lại có thể chịu ảnh hưởng snapshot/cursor.
+With a supporting cursor/driver, `rs.refreshRow()` requests refreshing the current row's values from the database. It is neither a commit command nor a guarantee to bypass isolation; depending on the driver and transaction state, re-read values may still be affected by snapshot/cursor rules.
 
 ```java
-// Sau khi rs.updateRow() thành công, nếu driver hỗ trợ:
+// After rs.updateRow() succeeds, if supported by driver:
 rs.refreshRow();
 String current = rs.getString("display_name");
 ```
 
-`refreshRow()` không phải giải pháp đồng bộ toàn hệ thống, và có thể không được hỗ trợ. Muốn kiểm tra dữ liệu đã commit, nên mở một transaction đọc mới với isolation phù hợp và truy vấn lại.
+`refreshRow()` is not a system-wide synchronization solution and may be unsupported. To verify committed data, open a new read transaction at an appropriate isolation level and re-query.
 
-## 9. Quyền cập nhật và ràng buộc vẫn có hiệu lực
+## 9. Update Privileges and Constraints Remain in Force
 
-ResultSet updatable không bỏ qua các chính sách bảo vệ của DBMS. Một vài tình huống:
+An updatable ResultSet does not bypass DBMS protections. Several situations:
 
-- Người dùng DB có quyền `SELECT` nhưng không có `UPDATE` đối với bảng hoặc cột cần sửa.
-- `display_name` có `NOT NULL`, ứng dụng cố dùng `updateNull("display_name")`.
-- Trigger từ chối một giá trị mới hoặc tự thay đổi một số cột.
-- Hàng bị xóa bởi transaction khác trước khi lệnh cập nhật được áp dụng.
-- Bảng bị khóa hoặc có deadlock, lock timeout hoặc serialization failure.
+- The DB user has `SELECT` privilege but lacks `UPDATE` privilege on the target table or column.
+- `display_name` is `NOT NULL`, and the application tries `updateNull("display_name")`.
+- A trigger rejects a new value or modifies certain columns itself.
+- The row was deleted by another transaction before the update is applied.
+- The table is locked, or there is a deadlock, lock timeout, or serialization failure.
 
-Trong mọi trường hợp, `rs.getConcurrency() == CONCUR_UPDATABLE` **không hứa rằng mỗi `updateRow()` sẽ thành công**. Driver/DBMS có thể ném `SQLException` tại `updateRow()` hoặc `commit()`. Ứng dụng cần quản lý transaction và lưu `SQLState`, mã lỗi DBMS (`getErrorCode()`) khi chẩn đoán.
+In all cases, `rs.getConcurrency() == CONCUR_UPDATABLE` **does not promise that every `updateRow()` will succeed**. The driver/DBMS may throw `SQLException` at `updateRow()` or `commit()`. The application must manage transactions and record `SQLState` and DBMS error codes (`getErrorCode()`) for diagnostics.
 
-### Khóa chính và các cột phải ghi
+### Primary Keys and Writable Columns
 
-Trong `SELECT`, có khóa chính giúp driver nhận diện hàng, nhưng điều đó không đồng nghĩa được phép sửa khóa chính. Với đa số nghiệp vụ, nên giữ `id` ổn định và chỉ cập nhật những cột được cho phép.
+In a `SELECT`, including the primary key helps the driver identify rows, yet that does not mean mutating the primary key is allowed. For most business cases, keep `id` immutable and update only permitted columns.
 
-Ví dụ, một bảng có cột sinh tự động hoặc cột tính toán có thể trả giá trị trong `SELECT` nhưng driver không cho cập nhật cột đó. Hãy đánh giá `ResultSetMetaData` và thiết kế DAO chỉ sửa những cột được phép theo quy tắc nghiệp vụ.
+For instance, a table with auto-generated or computed columns may return values in `SELECT` while the driver prohibits updating those columns. Inspect `ResultSetMetaData` and design DAOs to modify only columns permitted by business rules.
 
-Nếu dữ liệu có thể bị nhiều ứng dụng ghi đồng thời, cần xác định điều kiện xung đột và isolation; không nên để logic chống lost update chỉ dựa vào việc ResultSet được gắn nhãn `CONCUR_UPDATABLE`.
+If data can be written concurrently by multiple applications, define conflict conditions and isolation levels; do not let lost-update protection rest solely on a ResultSet being labeled `CONCUR_UPDATABLE`.
 
-## 10. Thêm hoặc xóa hàng qua ResultSet: các điều kiện bổ sung
+## 10. Inserting or Deleting Rows via ResultSet: Additional Conditions
 
-Một số ResultSet updatable còn cho phép chèn/xóa hàng mà không phải tạo câu `INSERT/DELETE` riêng. Những thao tác này cũng phụ thuộc khả năng của driver, hình dạng truy vấn, ràng buộc DBMS và quyền truy cập.
+Some updatable ResultSets also allow inserting/deleting rows without writing separate `INSERT/DELETE` statements. These operations likewise depend on driver capabilities, query shape, DBMS constraints, and privileges.
 
-### Thêm hàng với `moveToInsertRow()` và `insertRow()`
+### Inserting a Row with `moveToInsertRow()` and `insertRow()`
 
 ```java
-// Giả định rs là ResultSet CONCUR_UPDATABLE, còn mở,
-// lấy từ SELECT id, display_name, loyalty_points, version
-// FROM customer_profile (trên driver hỗ trợ insertRow).
+// Assumes rs is an open CONCUR_UPDATABLE ResultSet
+// from SELECT id, display_name, loyalty_points, version
+// FROM customer_profile (on a driver supporting insertRow).
 
 rs.moveToInsertRow();
 
 rs.updateLong("id", 1001L);
-rs.updateString("display_name", "Khách mới");
+rs.updateString("display_name", "New Customer");
 rs.updateInt("loyalty_points", 0);
 rs.updateInt("version", 0);
 
@@ -448,31 +448,31 @@ rs.insertRow();
 rs.moveToCurrentRow();
 ```
 
-`moveToInsertRow()` chuyển cursor tới hàng đệm dành cho việc chèn, `insertRow()` yêu cầu thêm dữ liệu, còn `moveToCurrentRow()` quay lại vị trí cursor trước đó. Với bảng có cột bắt buộc không có giá trị mặc định, ứng dụng phải cung cấp giá trị hợp lệ; khóa chính trùng sẽ bị DBMS từ chối.
+`moveToInsertRow()` moves the cursor to a buffer row dedicated to insertion, `insertRow()` requests adding the record, and `moveToCurrentRow()` returns to the previous cursor position. For tables with required columns lacking defaults, the application must supply valid values; duplicate primary keys will be rejected by the DBMS.
 
-Không phải driver nào hỗ trợ updatable ResultSet cũng hỗ trợ mọi dạng chèn, đặc biệt với SQL phức tạp hoặc cursor đặc biệt. Kiểm tra bằng thử nghiệm và xử lý `SQLException`.
+Not every driver supporting updatable ResultSets supports every kind of insert, especially with complex SQL or special cursors. Verify by testing and handle `SQLException`.
 
-### Xóa hàng hiện tại bằng `deleteRow()`
+### Deleting the Current Row with `deleteRow()`
 
 ```java
-// rs đang trỏ đến một hàng hợp lệ của ResultSet updatable.
-rs.deleteRow(); // Yêu cầu xóa hàng hiện tại.
+// rs points to a valid row of an updatable ResultSet.
+rs.deleteRow(); // Requests deleting the current row.
 ```
 
-Sau khi xóa, vị trí cursor và hành vi đọc lại hàng đã xóa có thể phụ thuộc loại ResultSet/driver. Không tiếp tục xử lý như thể hàng đó chắc chắn còn hợp lệ; hãy di chuyển cursor theo API được hỗ trợ và xem hợp đồng của driver.
+After deletion, cursor position and behavior when re-reading deleted rows can depend on ResultSet type and driver. Do not continue treating the row as definitely valid; move the cursor via supported APIs and consult the driver contract.
 
-Các API như `rowUpdated()`, `rowInserted()` và `rowDeleted()` có thể cung cấp tín hiệu trạng thái nếu driver hỗ trợ; đừng coi chúng là một cơ chế kiểm toán có thể thay thế truy vấn xác nhận, transaction và kiểm tra DB.
+APIs such as `rowUpdated()`, `rowInserted()`, and `rowDeleted()` can provide status signals if supported by the driver; do not treat them as an auditing mechanism replacing verification queries, transactions, and DB checks.
 
-**Lưu ý quyền:** khả năng `UPDATE` không bảo đảm ứng dụng có quyền `INSERT` hoặc `DELETE`. Những quyền này thường được DBMS cấp riêng.
+**Privilege note:** `UPDATE` capability does not guarantee the application holds `INSERT` or `DELETE` privileges. These privileges are typically granted separately by the DBMS.
 
-## 11. `SELECT ... FOR UPDATE` không đồng nghĩa ResultSet updatable
+## 11. `SELECT ... FOR UPDATE` Does Not Mean an Updatable ResultSet
 
-Hai cách dùng từ “update” này có thể dẫn tới nhầm lẫn:
+These two uses of the word "update" can cause confusion:
 
-1. **`SELECT ... FOR UPDATE`** là cú pháp SQL của một số DBMS nhằm yêu cầu khóa hàng hoặc cơ chế điều phối cập nhật trong transaction. Hành vi cụ thể tùy hệ quản trị.
-2. **`ResultSet.CONCUR_UPDATABLE`** là yêu cầu của API JDBC về khả năng sửa giá trị của hàng thông qua các phương thức `ResultSet.updateXxx(...)` và `updateRow()`.
+1. **`SELECT ... FOR UPDATE`** is SQL syntax in some DBMSs requesting row locks or update coordination inside a transaction. Exact behavior depends on the DBMS.
+2. **`ResultSet.CONCUR_UPDATABLE`** is a JDBC API request for the ability to modify row values through `ResultSet.updateXxx(...)` and `updateRow()`.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, display_name
@@ -481,22 +481,22 @@ WHERE id = ?
 FOR UPDATE;
 ```
 
-Truy vấn trên có thể khóa hàng để ứng dụng dùng **một câu `UPDATE` tường minh sau đó**, nhưng **không tự biến ResultSet mặc định `CONCUR_READ_ONLY` thành `CONCUR_UPDATABLE`**.
+This query can lock the row so the application can execute an **explicit `UPDATE` statement afterward**, yet it **does not automatically turn the default `CONCUR_READ_ONLY` ResultSet into `CONCUR_UPDATABLE`**.
 
-Ngược lại, một ResultSet updatable không hứa rằng tất cả hàng đã bị khóa với đúng ngữ nghĩa của `FOR UPDATE`. Khóa, khả năng nhìn thấy cập nhật đồng thời và cách xử lý xung đột thuộc DBMS, isolation và triển khai driver.
+Conversely, an updatable ResultSet does not promise that all rows are locked with exact `FOR UPDATE` semantics. Locking, visibility of concurrent updates, and conflict handling belong to the DBMS, isolation level, and driver implementation.
 
-Khi cần thao tác đọc–kiểm tra–ghi nhiều bước, hãy chọn chiến lược transaction/lock phù hợp; khi chỉ cần cập nhật theo một điều kiện nghiệp vụ, câu `UPDATE ... WHERE ...` trực tiếp thường đơn giản hơn cả hai phương án dựa trên cursor.
+When multi-step read–check–write is needed, choose an appropriate transaction/locking strategy; when updating based on a single business condition, a direct `UPDATE ... WHERE ...` statement is often simpler than both cursor-based options.
 
-## 12. Cạnh tranh cập nhật và optimistic locking
+## 12. Concurrent Updates and Optimistic Locking
 
-Giả sử hai nhân viên đều mở hồ sơ có `version = 5`:
+Suppose two employees open a profile with `version = 5`:
 
-- Người A thay đổi tên từ giá trị cũ thành `"Mai"`.
-- Người B cũng đã đọc version 5 và thay đổi thành `"Lan"`.
+- Person A changes the name from the old value to `"Mai"`.
+- Person B also read version 5 and changes it to `"Lan"`.
 
-Nếu hai thao tác ghi không có kiểm tra xung đột, thay đổi sau có thể ghi đè thay đổi trước. `CONCUR_UPDATABLE` không tự quy định một chính sách optimistic lock thống nhất giữa mọi driver.
+If both writes lack conflict checks, the later write may overwrite the earlier one. `CONCUR_UPDATABLE` does not define a uniform optimistic-lock policy across all drivers.
 
-Khi muốn kiểm soát rõ ràng, nên dùng SQL tham số hóa với cột phiên bản:
+When explicit control is desired, use parameterized SQL with a version column:
 
 ```sql
 UPDATE customer_profile
@@ -504,7 +504,7 @@ SET display_name = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Đoạn JDBC mẫu:
+Sample JDBC snippet:
 
 ```java
 public static boolean renameIfUnchanged(
@@ -527,161 +527,161 @@ public static boolean renameIfUnchanged(
 
         int affected = ps.executeUpdate();
 
-        // 0: hàng không tồn tại hoặc version đã thay đổi.
+        // 0: row does not exist or version has changed.
         return affected == 1;
     }
 }
 ```
 
-Đây là ví dụ dùng **auto-commit theo cấu hình hiện có của connection** và một câu `UPDATE` đơn lẻ. Với tầng ứng dụng tắt auto-commit hoặc nghiệp vụ nhiều bước, phải kết thúc transaction đúng cách trước khi coi kết quả đã xác nhận.
+This example uses **the connection's current auto-commit configuration** and a single `UPDATE` statement. In application layers where auto-commit is off or multi-step business flows are used, the transaction must be completed properly before considering the result confirmed.
 
-Ưu điểm của cách này:
+Advantages of this approach:
 
-- Điều kiện `WHERE version = ?` thể hiện tường minh luật chống ghi đè.
-- `executeUpdate()` cho biết ngay có hàng nào khớp điều kiện phiên bản không.
-- Hành vi không phụ thuộc vào việc JDBC driver có hỗ trợ ResultSet updatable.
-- SQL có thể được điều chỉnh để xử lý phân quyền, điều kiện bổ sung hoặc yêu cầu kiểm soát cập nhật.
+- The `WHERE version = ?` condition explicitly expresses the anti-overwrite rule.
+- `executeUpdate()` immediately tells you whether a row matched the version condition.
+- Behavior does not depend on whether the JDBC driver supports updatable ResultSets.
+- SQL can be tailored for authorization checks, extra conditions, or update controls.
 
-Nếu nhiều đường ghi cùng tồn tại (API cursor, DAO `UPDATE`, job nền), **tất cả** phải tuân thủ quy tắc version hoặc có trigger/ràng buộc hỗ trợ. Một đường ghi không tăng version có thể làm logic optimistic locking thiếu hiệu lực.
+If multiple write paths coexist (cursor APIs, DAO `UPDATE`s, background jobs), **all of them** must obey the version rule or have supporting triggers/constraints. A single write path failing to increment `version` can undermine optimistic locking.
 
-## 13. Các giới hạn liên quan tới transaction và vòng đời cursor
+## 13. Limitations Related to Transactions and Cursor Lifecycle
 
-### Giao dịch gắn với `Connection`, không gắn với ResultSet
+### Transactions Belong to `Connection`, Not to ResultSet
 
-Một `ResultSet` do `PreparedStatement` tạo ra sử dụng chính `Connection` của statement đó. `rs.updateRow()` tham gia transaction hiện tại của kết nối theo cách DBMS/driver thực thi.
+A `ResultSet` created by `PreparedStatement` uses that statement's `Connection`. `rs.updateRow()` participates in the connection's current transaction according to how the DBMS/driver executes it.
 
-Nếu `autoCommit = false`:
+If `autoCommit = false`:
 
-- Có thể cập nhật nhiều hàng bằng `updateRow()` trong cùng transaction.
-- Chỉ `connection.commit()` mới yêu cầu xác nhận toàn bộ thao tác còn chưa commit.
-- Nếu một thao tác thất bại, `connection.rollback()` có thể yêu cầu hủy những thay đổi chưa xác nhận trên DBMS/engine hỗ trợ transaction.
+- Multiple rows can be updated via `updateRow()` within the same transaction.
+- Only `connection.commit()` requests committing all pending uncommitted operations.
+- If an operation fails, `connection.rollback()` can request discarding uncommitted changes on transaction-capable DBMSs/engines.
 
-Nếu auto-commit đang bật, các thay đổi có thể được xác nhận sau khi thao tác hoàn tất theo quy tắc JDBC/driver, làm mất khả năng rollback nhóm thao tác như một đơn vị. Đừng mặc định chỉ cần giữ một ResultSet mở là đủ để tạo giao dịch nguyên tử nhiều bước.
+If auto-commit is enabled, changes may be committed as each operation completes per JDBC/driver rules, losing the ability to roll back a group of operations as one unit. Do not assume merely keeping a ResultSet open creates an atomic multi-step transaction.
 
-### Cursor có thể không còn hợp lệ sau commit hoặc rollback
+### Cursors May Become Invalid After Commit or Rollback
 
-JDBC có khái niệm *result set holdability*, ví dụ `CLOSE_CURSORS_AT_COMMIT` và `HOLD_CURSORS_OVER_COMMIT`. Chế độ này và khả năng hỗ trợ phụ thuộc driver/DBMS. Một số cursor đóng khi transaction kết thúc; một số được giữ lại theo cấu hình.
+JDBC defines *result set holdability*, such as `CLOSE_CURSORS_AT_COMMIT` and `HOLD_CURSORS_OVER_COMMIT`. This mode and its support depend on the driver/DBMS. Some cursors close when a transaction ends; others remain open per configuration.
 
-Vì vậy:
+Therefore:
 
-- Không nên thiết kế vòng lặp cập nhật nhiều hàng mà **commit giữa từng hàng** rồi mặc định cursor vẫn di chuyển được.
-- Nên đóng ResultSet sau khi xử lý xong, rồi commit/rollback; hoặc kiểm chứng holdability nếu thật sự cần cursor sống qua commit.
-- Với xử lý số lượng hàng lớn, đánh giá thời gian giữ khóa, bộ nhớ và hiệu năng; không giữ ResultSet và transaction mở khi thực hiện thao tác ngoài DB kéo dài.
+- Do not design a multi-row update loop that **commits after every row** while assuming the cursor can definitely continue moving.
+- Prefer closing the ResultSet once processing finishes, then committing/rolling back; or verify holdability if you truly need a cursor to survive commits.
+- When processing large row counts, evaluate lock hold times, memory, and performance; do not keep a ResultSet and transaction open during lengthy non-DB operations.
 
-### Trạng thái kết quả commit có thể không rõ
+### Commit Outcomes Can Be Indeterminate
 
-Nếu `commit()` ném `SQLException` do mất kết nối, đôi khi ứng dụng không biết chắc DBMS đã xác nhận trước khi phản hồi bị mất hay chưa. Đừng retry một thao tác có tác dụng phụ dựa trên giả định “có ngoại lệ nghĩa là chưa ghi gì”. Với nghiệp vụ quan trọng, dùng mã yêu cầu duy nhất, idempotency và đối soát kết quả trước khi thực hiện lại.
+If `commit()` throws `SQLException` due to a lost connection, the application sometimes cannot tell whether the DBMS committed before the response was lost. Do not retry an operation with side effects under the assumption that "an exception means nothing was written." For critical business workflows, use unique request IDs, idempotency, and outcome reconciliation before retrying.
 
-## 14. Bảng lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Nhầm lẫn | Hậu quả | Cách làm đúng |
+| Misconception | Consequence | Right approach |
 |---|---|---|
-| `PreparedStatement` mặc định tạo ResultSet updatable | Gặp `SQLException` khi gọi `updateRow()`. | Yêu cầu `CONCUR_UPDATABLE` khi tạo statement. |
-| Driver hỗ trợ `TYPE_SCROLL_INSENSITIVE` là đủ | Loại cursor có thể hỗ trợ nhưng cặp concurrency không hỗ trợ. | Kiểm tra `supportsResultSetConcurrency(type, CONCUR_UPDATABLE)`. |
-| Chỉ dựa vào metadata mà không kiểm tra ResultSet thật | Driver có thể hạ cấp một truy vấn cụ thể xuống read-only. | Kiểm tra `rs.getConcurrency()` và xử lý lỗi khi cập nhật. |
-| Mọi `SELECT` đều cập nhật được | Aggregate, JOIN hoặc projection không có hàng nguồn duy nhất. | Chọn truy vấn một bảng với khóa định danh; hoặc dùng `UPDATE` tường minh. |
-| `updateString(...)` đã lưu dữ liệu | Thay đổi chỉ đang chờ trên hàng của cursor. | Gọi `updateRow()`; sau đó commit nếu quản lý transaction. |
-| `cancelRowUpdates()` là rollback | Không hoàn tác thay đổi đã gửi bởi `updateRow()`. | Dùng rollback ở `Connection` khi chưa commit. |
-| `CONCUR_UPDATABLE` bảo vệ khỏi mọi lost update | Chính sách đồng thời phụ thuộc driver/DBMS. | Dùng isolation và optimistic/pessimistic locking theo yêu cầu. |
-| Dùng `SELECT ... FOR UPDATE` là tự có ResultSet updatable | Khóa hàng SQL khác với API cursor write. | Kiểm tra hai cơ chế độc lập. |
-| Cột expression/aggregate sửa được như cột thật | Không xác định hàng nguồn hoặc cột ghi. | Đọc metadata cột, dùng SQL UPDATE cho nguồn cụ thể. |
-| Có `SELECT` nghĩa là cũng có `UPDATE` | Quyền DBMS phân biệt đọc và ghi. | Kiểm tra quyền, constraint và lỗi thực thi. |
-| `updateRow()` thành công nghĩa là transaction đã commit | Auto-commit tắt thì thay đổi vẫn chưa xác nhận. | Gọi `connection.commit()` sau khi toàn bộ bước thành công. |
-| Commit ngay trong vòng lặp và vẫn dùng cursor | Cursor có thể đóng hoặc mất trạng thái. | Hiểu holdability; ưu tiên một ranh giới transaction rõ ràng. |
-| Trộn cập nhật cursor với DAO dùng cột `version` | Có thể bypass cơ chế phát hiện xung đột. | Thống nhất chính sách cập nhật hoặc dùng SQL có `WHERE version`. |
+| `PreparedStatement` creates an updatable ResultSet by default | Throws `SQLException` when calling `updateRow()`. | Request `CONCUR_UPDATABLE` when creating the statement. |
+| Driver supporting `TYPE_SCROLL_INSENSITIVE` is enough | Cursor type may be supported while the concurrency pairing is not. | Check `supportsResultSetConcurrency(type, CONCUR_UPDATABLE)`. |
+| Relying on metadata alone without checking the actual ResultSet | Driver may downgrade a specific query to read-only. | Check `rs.getConcurrency()` and handle errors on update. |
+| Every `SELECT` is updatable | Aggregates, JOINs, or projections lack a unique source row. | Use a single-table query with identifying key; or use explicit `UPDATE`. |
+| `updateString(...)` already saved the data | Changes are only pending on the cursor's current row. | Call `updateRow()`; then commit if managing transactions. |
+| `cancelRowUpdates()` is a rollback | Does not undo changes already sent by `updateRow()`. | Use rollback on `Connection` when uncommitted. |
+| `CONCUR_UPDATABLE` protects against all lost updates | Concurrency policy depends on driver/DBMS. | Use appropriate isolation and optimistic/pessimistic locking per requirements. |
+| Using `SELECT ... FOR UPDATE` automatically yields an updatable ResultSet | SQL row locking differs from cursor write APIs. | Check both mechanisms independently. |
+| Expression/aggregate columns can be edited like real columns | Cannot identify source row or writable column. | Inspect column metadata; use SQL UPDATE on the concrete source. |
+| Having `SELECT` implies also having `UPDATE` | DBMS privileges separate reads and writes. | Verify privileges, constraints, and execution errors. |
+| `updateRow()` succeeding means the transaction is committed | With auto-commit off, changes remain uncommitted. | Call `connection.commit()` after all steps succeed. |
+| Committing inside the loop while still using the cursor | Cursor may close or lose state. | Understand holdability; prefer clear transaction boundaries. |
+| Mixing cursor updates with DAOs using a `version` column | May bypass conflict-detection logic. | Standardize update policies or use SQL with `WHERE version`. |
 
-## 15. Thực hành kiểm chứng trên CSDL thật
+## 15. Hands-On Verification on a Real Database
 
-Hãy dùng bảng `customer_profile` trong **môi trường kiểm thử**. Khả năng ResultSet updatable có thể khác giữa PostgreSQL, MySQL, SQL Server, Oracle và các driver tương ứng; việc ghi nhận hành vi quan trọng hơn việc suy đoán.
+Use the `customer_profile` table in a **test environment**. Updatable ResultSet capabilities can differ across PostgreSQL, MySQL, SQL Server, Oracle, and their drivers; recording observed behavior is more valuable than guessing.
 
-### Thí nghiệm A — Xác minh hỗ trợ và chế độ thực tế
+### Experiment A — Verifying Support and Actual Mode
 
-1. Chạy `UpdatableCapabilityProbe.printSupport(...)`, ghi kết quả ba loại cursor.
-2. Nếu driver báo hỗ trợ một cặp `type + CONCUR_UPDATABLE`, tạo `PreparedStatement` với cặp đó.
-3. Chạy `SELECT id, display_name, loyalty_points, version FROM customer_profile WHERE id = ?`.
-4. In `ps.getResultSetConcurrency()` và `rs.getConcurrency()`; không tự mặc định chúng luôn khớp yêu cầu.
-5. Nếu ResultSet thực sự updatable, sửa `display_name` bằng `updateString(...)` và `updateRow()`, commit rồi mở transaction đọc mới để kiểm tra.
+1. Run `UpdatableCapabilityProbe.printSupport(...)` and record results for all three cursor types.
+2. If the driver reports support for a `type + CONCUR_UPDATABLE` pair, create a `PreparedStatement` with that pair.
+3. Run `SELECT id, display_name, loyalty_points, version FROM customer_profile WHERE id = ?`.
+4. Print `ps.getResultSetConcurrency()` and `rs.getConcurrency()`; do not assume they always match what was requested.
+5. If the ResultSet is truly updatable, edit `display_name` with `updateString(...)` and `updateRow()`, commit, and then open a new read transaction to verify.
 
-### Thí nghiệm B — Thay đổi projection
+### Experiment B — Changing Projections
 
-Lần lượt thử ba truy vấn:
+Try three queries in turn:
 
 ```sql
--- 1. Một bảng, có khóa chính:
+-- 1. Single table, with primary key:
 SELECT id, display_name, loyalty_points, version FROM customer_profile;
 
--- 2. Thiếu khóa định danh:
+-- 2. Missing identifying key:
 SELECT display_name, loyalty_points FROM customer_profile;
 
--- 3. Có biểu thức:
+-- 3. With an expression:
 SELECT id, loyalty_points + 10 AS projected_points
 FROM customer_profile;
 ```
 
-Đối với từng truy vấn, ghi `getConcurrency()`, `getColumnCount()`, kết quả `isWritable(...)` và phản hồi khi thử sửa một cột thích hợp trên dữ liệu test. Không ép mọi driver phải đưa ra cùng kết quả: mục tiêu là tìm **điều kiện thực tế của driver đang dùng**.
+For each query, record `getConcurrency()`, `getColumnCount()`, `isWritable(...)` results, and the response when attempting to edit an appropriate column on test data. Do not force every driver to produce the same output: the goal is discovering the **actual conditions of the driver in use**.
 
-### Thí nghiệm C — SELECT có JOIN và aggregate
+### Experiment C — SELECT with JOIN and Aggregates
 
-Nếu có bảng đơn hàng liên quan, thử một `JOIN` hai bảng. Sau đó chạy `SELECT COUNT(*) AS total FROM customer_profile`. Ghi lại ResultSet có bị hạ cấp xuống read-only hay từ chối tạo không. Với truy vấn aggregate, không có một hàng vật lý cụ thể để cập nhật trực tiếp, vì vậy nên dùng SQL DML trên bảng nguồn nếu nghiệp vụ cần ghi.
+If a related orders table exists, test a two-table `JOIN`. Then run `SELECT COUNT(*) AS total FROM customer_profile`. Record whether the ResultSet is downgraded to read-only or rejected on creation. With aggregate queries, there is no single physical row to update directly, so use SQL DML on the source table when business logic requires writing.
 
-### Thí nghiệm D — Quyền UPDATE
+### Experiment D — UPDATE Privileges
 
-Cấu hình một tài khoản DB thử nghiệm chỉ có quyền `SELECT` trên bảng. Kiểm tra rằng đọc `ResultSet` có thể thành công trong khi `updateRow()` bị từ chối; nếu driver kiểm tra quyền sớm, thông báo có thể xuất hiện từ thời điểm mở cursor. Ghi lại `SQLState` và mã lỗi được trả về.
+Configure a test DB account with only `SELECT` privilege on the table. Verify that reading the `ResultSet` can succeed while `updateRow()` is rejected; if the driver checks privileges early, the error may appear as early as opening the cursor. Record the `SQLState` and returned error code.
 
-### Thí nghiệm E — Hủy thay đổi trước khi ghi
+### Experiment E — Discarding Changes Before Writing
 
-Mở cursor updatable, gọi `updateString("display_name", "Tên tạm")` rồi `cancelRowUpdates()`. Đóng ResultSet và kiểm tra rằng chưa có một `UPDATE` được xác nhận cho giá trị tạm đó. So sánh với tình huống có `updateRow()` rồi `rollback()` trên kết nối đã tắt auto-commit.
+Open an updatable cursor, call `updateString("display_name", "Temp Name")`, then `cancelRowUpdates()`. Close the ResultSet and verify no `UPDATE` was committed for that temporary value. Compare with calling `updateRow()` then `rollback()` on a connection with auto-commit disabled.
 
-### Thí nghiệm F — Hai transaction cạnh tranh
+### Experiment F — Two Competing Transactions
 
-Mở hai kết nối trên DB thử nghiệm, cả hai đọc cùng hồ sơ. Cho một kết nối cập nhật và commit, sau đó thử cập nhật qua ResultSet của kết nối còn lại. Quan sát driver/DBMS có báo xung đột, chờ khóa hay ghi đè. Lặp lại với `UPDATE ... WHERE version = ?` và so sánh kết quả `executeUpdate()` để hiểu cách ứng dụng **phát hiện** cạnh tranh cập nhật.
+Open two connections on the test DB, both reading the same profile. Have one connection update and commit, then attempt to update via the other connection's ResultSet. Observe whether the driver/DBMS reports a conflict, waits on a lock, or overwrites. Repeat with `UPDATE ... WHERE version = ?` and compare `executeUpdate()` results to see how the application **detects** concurrent write contention.
 
-Chỉ tạo dữ liệu và xung đột có chủ ý trong môi trường test; tránh chạy thí nghiệm khóa lâu trên CSDL dùng chung.
+Only generate deliberate data mutations and conflicts in a test environment; avoid running long lock experiments on shared databases.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Vì sao `CONCUR_UPDATABLE` không đủ để kết luận mọi SELECT đều sửa được?**
+**1. Why is `CONCUR_UPDATABLE` not enough to conclude every SELECT can be edited?**
 
-Vì driver có thể không hỗ trợ cặp loại cursor/concurrency, câu `SELECT` có thể không ánh xạ rõ tới hàng nguồn, hoặc DBMS từ chối do quyền, constraint hay xung đột transaction.
+Because the driver may not support the cursor-type/concurrency pair, the `SELECT` may not map clearly to source rows, or the DBMS may reject it due to privileges, constraints, or transaction conflicts.
 
-**2. `supportsResultSetConcurrency(...)` trả `true` có bảo đảm `updateRow()` luôn thành công không?**
+**2. Does `supportsResultSetConcurrency(...)` returning `true` guarantee `updateRow()` will always succeed?**
 
-Không. Đây là thông báo khả năng chung của driver. Cần xác nhận ResultSet thực tế và vẫn xử lý `SQLException` tại thao tác ghi.
+No. That reports general driver capability. You must confirm the actual ResultSet and still handle `SQLException` at write time.
 
-**3. `TYPE_SCROLL_INSENSITIVE` và `CONCUR_UPDATABLE` khác nhau thế nào?**
+**3. How do `TYPE_SCROLL_INSENSITIVE` and `CONCUR_UPDATABLE` differ?**
 
-`TYPE_SCROLL_INSENSITIVE` mô tả kiểu di chuyển/nhạy thay đổi của cursor; `CONCUR_UPDATABLE` mô tả khả năng thay đổi hàng qua ResultSet. Hai thuộc tính độc lập.
+`TYPE_SCROLL_INSENSITIVE` describes cursor movement and sensitivity to changes; `CONCUR_UPDATABLE` describes the ability to modify rows via the ResultSet. They are independent attributes.
 
-**4. Vì sao nhiều driver cần khóa chính xuất hiện trong projection?**
+**4. Why do many drivers require the primary key to appear in the projection?**
 
-Driver cần biết hàng của ResultSet tương ứng với bản ghi nguồn nào để tạo thao tác cập nhật chính xác. Cách sử dụng khóa và cơ chế định danh cụ thể phụ thuộc DBMS/driver.
+The driver needs to know which source record corresponds to a ResultSet row to construct accurate update operations. Exact key usage and identification mechanisms depend on the DBMS/driver.
 
-**5. Gọi `rs.updateString("display_name", "Mai")` có đủ để lưu dữ liệu không?**
+**5. Is calling `rs.updateString("display_name", "Mai")` enough to persist data?**
 
-Không. Thông thường cần gọi `rs.updateRow()`, và nếu kết nối đang có transaction với auto-commit tắt thì cần `connection.commit()`.
+No. You generally must call `rs.updateRow()`, and if the connection is in a transaction with auto-commit disabled, `connection.commit()` is also required.
 
-**6. `cancelRowUpdates()` có thay `rollback()` được không?**
+**6. Can `cancelRowUpdates()` replace `rollback()`?**
 
-Không. Nó chỉ hủy giá trị đang chờ áp dụng trên hàng ResultSet; rollback là thao tác kết thúc transaction chưa commit của `Connection`.
+No. It only discards pending values on the ResultSet row; rollback ends an uncommitted transaction on the `Connection`.
 
-**7. `SELECT ... FOR UPDATE` có làm ResultSet mặc định thành updatable không?**
+**7. Does `SELECT ... FOR UPDATE` make the default ResultSet updatable?**
 
-Không. SQL locking và JDBC cursor updatability là hai cơ chế khác nhau.
+No. SQL locking and JDBC cursor updatability are two different mechanisms.
 
-**8. Khi nào nên chọn `PreparedStatement UPDATE` thay vì updatable ResultSet?**
+**8. When should `PreparedStatement UPDATE` be preferred over an updatable ResultSet?**
 
-Khi cần SQL phức tạp, kiểm tra version/điều kiện nghiệp vụ rõ ràng, cần chạy nhất quán qua nhiều driver hoặc driver không hỗ trợ cursor updatable.
+When complex SQL is needed, when explicit version/business conditions must be checked, when consistent behavior across drivers is required, or when the driver does not support updatable cursors.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-- Đã xác định đúng **ResultSet type** và **concurrency**, không nhầm scrollability với updatability?
-- Đã kiểm tra `DatabaseMetaData.supportsResultSetConcurrency(type, CONCUR_UPDATABLE)` và **`rs.getConcurrency()` sau thực thi**?
-- Câu `SELECT` có đơn giản, ánh xạ mỗi hàng về một hàng gốc, chọn khóa định danh theo yêu cầu driver, tránh aggregate/JOIN không hỗ trợ?
-- Các cột muốn sửa có phải cột ghi được; đã kiểm tra metadata, quyền DB và ràng buộc dữ liệu?
-- Mã có gọi `updateRow()` sau `updateXxx()`, không hiểu nhầm `cancelRowUpdates()` và `refreshRow()` là commit/rollback?
-- Transaction được quản lý bằng **cùng một `Connection`** và có `commit()/rollback()` rõ ràng khi auto-commit tắt?
-- Đã thử quyền read-only, projection thiếu khóa, truy vấn aggregate, lỗi transaction và cạnh tranh ghi trên **đúng DBMS/driver phiên bản triển khai**?
-- Nếu nghiệp vụ cần chống lost update, có version check hoặc chiến lược isolation/locking tường minh, không chỉ dựa vào `CONCUR_UPDATABLE`?
-- Khi driver không hỗ trợ hoặc câu SQL không updatable, có phương án chuyển sang `PreparedStatement UPDATE ... WHERE ...` với SQL tham số hóa?
+- Have **ResultSet type** and **concurrency** been properly determined, without confusing scrollability with updatability?
+- Were `DatabaseMetaData.supportsResultSetConcurrency(type, CONCUR_UPDATABLE)` and **`rs.getConcurrency()` after execution** checked?
+- Is the `SELECT` query simple, mapping each row to a single source row, selecting identifying keys per driver requirements, and avoiding unsupported aggregates/JOINs?
+- Are the columns to be edited writable; have metadata, DB privileges, and data constraints been checked?
+- Does the code call `updateRow()` after `updateXxx()`, without mistaking `cancelRowUpdates()` or `refreshRow()` for commit/rollback?
+- Are transactions managed using the **same `Connection`** with explicit `commit()/rollback()` when auto-commit is off?
+- Have read-only privileges, missing-key projections, aggregate queries, transaction errors, and write contention been tested on the **exact deployed DBMS/driver version**?
+- If the business logic requires preventing lost updates, is there an explicit version check or isolation/locking strategy rather than relying solely on `CONCUR_UPDATABLE`?
+- When the driver does not support it or the SQL is not updatable, is there a fallback to `PreparedStatement UPDATE ... WHERE ...` with parameterized SQL?
 
-**Ghi nhớ:** `ResultSet.CONCUR_UPDATABLE` là **khả năng cập nhật qua cursor**, không phải một bảo đảm mọi truy vấn đều được phép sửa hay mọi giao dịch đều an toàn đồng thời. Hãy kiểm tra **driver → kiểu statement → ResultSet thực tế → cấu trúc SELECT → quyền và transaction**. Khi đủ điều kiện, dùng `updateXxx()` rồi `updateRow()` và kết thúc transaction đúng cách. Khi các điều kiện không được đáp ứng hoặc cần kiểm soát logic đồng thời rõ ràng, chọn câu `UPDATE` tham số hóa bằng `PreparedStatement`.
+**Key takeaway:** `ResultSet.CONCUR_UPDATABLE` is **cursor-based updatability**, not a guarantee that every query can be edited or that every transaction is concurrency-safe. Check **driver → statement mode → actual ResultSet → SELECT structure → privileges and transactions**. When conditions are met, use `updateXxx()` followed by `updateRow()` and close the transaction properly. When conditions are not met or clear concurrency control is needed, choose a parameterized `UPDATE` statement via `PreparedStatement`.

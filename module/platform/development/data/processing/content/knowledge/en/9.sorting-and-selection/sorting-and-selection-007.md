@@ -1,22 +1,22 @@
-# Chọn top K mà không sắp xếp toàn bộ khi phù hợp
+# Selecting Top K Without Full Sorting When Appropriate
 
-> **Chương:** Sắp xếp và lựa chọn  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán và giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi, kiểm chứng kết quả.
+> **Chapter:** Sorting and Selection  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines across normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **sắp xếp toàn bộ** với **chỉ lựa chọn K phần tử tốt nhất (top K)**; xác định khi nào hai cách cho cùng kết quả nghiệp vụ.
-2. So sánh thời gian và bộ nhớ của `sort + limit`, heap kích thước K và quickselect theo kích thước đầu vào `N`, giá trị `K` và yêu cầu thứ tự đầu ra.
-3. Cài đặt thuật toán top K bằng `PriorityQueue` trong Java 17, định nghĩa comparator có tiêu chí phụ để giải quyết trường hợp bằng điểm.
-4. Xử lý đúng các trường hợp `K = 0`, `K > N`, giá trị bằng nhau, dữ liệu trùng, dữ liệu không hợp lệ và kết quả cần thứ tự xác định.
-5. Phân tích vị trí của top K trong pipeline có lọc, biến đổi, join, nhóm, tổng hợp và cửa sổ thời gian.
-6. Giải thích cách mở rộng sang xử lý theo dòng/lô, streaming liên tục hoặc phân tán, đồng thời kiểm chứng tính đúng và đo lợi ích thực tế.
+1. Distinguish **full sorting** from **selecting only the top K best elements (top K)**; identify when both yield the same business outcome.
+2. Compare time and memory costs of `sort + limit`, a K-sized heap, and quickselect based on input size `N`, value `K`, and output ordering requirements.
+3. Implement a top-K algorithm with `PriorityQueue` in Java 17, defining a comparator with a secondary criterion to resolve tied scores.
+4. Handle `K = 0`, `K > N`, equal values, duplicate data, invalid data, and outputs requiring deterministic order.
+5. Analyze where top K sits in a pipeline alongside filtering, transformation, joining, grouping, aggregation, and time windows.
+6. Explain how to scale to sequential/batch, continuous streaming, or distributed execution while verifying correctness and measuring practical gains.
 
-## 2. Bài toán top K: cần chọn K phần tử, không phải luôn cần xếp hạng cả N
+## 2. The Top-K Problem: Select K Elements Without Always Ranking All N
 
-Giả sử một hệ thống có 10 triệu giao dịch đã được chuẩn hóa và cần hiển thị **100 đơn hàng giá trị cao nhất**. Cách trực tiếp là sắp xếp mọi giao dịch theo số tiền giảm dần rồi lấy 100 hàng đầu:
+Suppose a system has 10 million normalized transactions and needs to display the **100 highest-value orders**. The direct way is to sort every transaction by descending amount and take the first 100 rows:
 
 ```java
 List<Order> largest = orders.stream()
@@ -25,13 +25,13 @@ List<Order> largest = orders.stream()
     .toList();
 ```
 
-Cách này rõ ràng và đúng trong nhiều trường hợp. Nhưng nếu số bản ghi rất lớn, việc sắp xếp toàn bộ có thể tiêu tốn nhiều bộ nhớ và CPU dù chỉ sử dụng một phần rất nhỏ ở đầu danh sách.
+This is clear and right in many cases. Yet when record counts are very high, full sorting consumes substantial memory and CPU even though only a tiny slice at the top of the list is used.
 
-**Top K** là bài toán lựa chọn K phần tử đứng đầu theo một thứ tự đã xác định. Một thuật toán thích hợp chỉ cần giữ những ứng viên hiện đang lọt top K; các phần tử chắc chắn không thể thắng sẽ bị loại khỏi bộ nhớ. Để thực hiện chính xác, phải biết **“tốt hơn” được định nghĩa ra sao**, chứ không chỉ có giá trị `K`.
+**Top K** is the problem of selecting the leading K elements under a defined order. A suitable algorithm retains only candidates currently qualifying for the top K; elements guaranteed not to make the cut are discarded from memory. To execute this accurately, you must know **how "better" is defined**, not just the number `K`.
 
-Ví dụ, với dữ liệu đã chuẩn hóa:
+For example, given normalized data:
 
-| Mã đơn | Điểm ưu tiên |
+| Order ID | Priority score |
 |---|---:|
 | `o-01` | 91 |
 | `o-02` | 98 |
@@ -40,92 +40,92 @@ Ví dụ, với dữ liệu đã chuẩn hóa:
 | `o-05` | 90 |
 | `o-06` | 72 |
 
-Nếu chọn **K = 3** theo điểm giảm dần, khi bằng điểm chọn mã đơn **tăng dần**, kết quả là:
+If selecting **K = 3** by descending score, breaking ties by **ascending** order ID, the result is:
 
-| Hạng | Mã đơn | Điểm |
+| Rank | Order ID | Score |
 |---|---|---:|
 | 1 | `o-02` | 98 |
 | 2 | `o-04` | 98 |
 | 3 | `o-01` | 91 |
 
-Chỉ yêu cầu ba bản ghi tốt nhất thì không cần xây dựng toàn bộ bảng xếp hạng sáu bản ghi; với hàng triệu bản ghi và K nhỏ, khác biệt về chi phí có thể lớn.
+Needing only the three best records does not require constructing a full ranking of all six records; with millions of records and small K, the cost difference can be substantial.
 
-## 3. Chốt hợp đồng trước khi chọn thuật toán
+## 3. Finalize the Contract Before Choosing an Algorithm
 
-Một yêu cầu “lấy top 10” thường chưa đủ để code chính xác:
+A requirement like "get the top 10" is rarely enough to code accurately:
 
-| Câu hỏi | Ví dụ quy tắc cần xác định |
+| Question | Example rule to specify |
 |---|---|
-| Xếp hạng theo trường nào? | `score` giảm dần, hoặc `amount` giảm dần |
-| Điểm được tạo lúc nào? | Điểm gốc ở source hay điểm sau enrich/join/tổng hợp? |
-| Khi bằng điểm thì sao? | Chọn `orderId` tăng dần; cần thứ tự toàn phần |
-| Top K bản ghi hay K **đối tượng duy nhất**? | Một giao dịch có nhiều lần cập nhật; dedup theo `orderId` trước khi xếp hạng? |
-| Kết quả cần xếp thứ tự không? | Danh sách từ tốt nhất đến kém nhất; hoặc chỉ cần tập K phần tử |
-| Có tính cả người đồng hạng tại ngưỡng K? | Chính xác K hàng hay “top K with ties” có thể hơn K hàng |
-| Điều kiện lọc hợp lệ là gì? | Chỉ đơn `PAID`, số tiền dương, trong một ngày nghiệp vụ |
-| Phạm vi tính top K? | Toàn bộ dữ liệu, theo vùng, theo khách hàng, theo cửa sổ một giờ |
-| Cập nhật và đến trễ? | Giao dịch đổi trạng thái; điểm thay đổi; event time khác ingestion time |
+| Which field determines rank? | `score` descending, or `amount` descending |
+| When is the score computed? | Raw score from source or post-enrich/join/aggregation score? |
+| What happens on tied scores? | Pick `orderId` ascending; require a total order |
+| Top K records or K **unique entities**? | An order has multiple updates; deduplicate by `orderId` before ranking? |
+| Must output be sorted? | Ordered list from best to worst, or just the set of K elements |
+| Include ties at the K threshold? | Exactly K rows or "top K with ties" (possibly > K rows) |
+| What are the validity filters? | Only `PAID` orders, positive amount, within one business day |
+| What is the top-K scope? | Global dataset, per region, per customer, per 1-hour window |
+| Updates and late arrivals? | Order changes status; score updates; event time differs from ingestion time |
 
-**Ví dụ trên chọn đúng K bản ghi**, thứ tự tổng được tạo bằng `score DESC, orderId ASC`, và giả định mỗi `orderId` là duy nhất trong tập ứng viên. Nếu yêu cầu giữ tất cả hàng đồng hạng theo điểm, giải pháp heap K phần tử sẽ cần điều chỉnh vì số hàng đầu ra có thể lớn hơn K.
+**The example above selects exactly K records**, forms a total order via `score DESC, orderId ASC`, and assumes each `orderId` is unique in the candidate set. If the requirement is to retain every row tied on score, a K-element heap solution needs adjustment because output row count can exceed K.
 
-Hợp đồng này còn là cơ sở kiểm chứng. “Đúng K phần tử” và “mọi phần tử có điểm tối thiểu ngang phần tử thứ K” là hai đầu ra khác nhau.
+This contract also serves as the verification baseline. "Exactly K elements" and "all elements scoring at least as high as the Kth element" are two different outputs.
 
-## 4. Chi phí của ba hướng giải quyết
+## 4. Cost of Three Approaches
 
-Gọi `N` là số bản ghi cần xét, `K` là số phần tử muốn lấy (giả sử `0 < K \le N`). Các độ phức tạp dưới đây mô tả trường hợp phổ biến khi phép so sánh có chi phí gần hằng số:
+Let `N` be the number of records evaluated and `K` be the number of elements to select (assuming `0 < K ≤ N`). The complexities below describe common cases where comparison cost is near constant:
 
-| Phương án | Ý tưởng | Thời gian | Bộ nhớ phụ điển hình | Đầu ra |
+| Approach | Idea | Time | Typical auxiliary memory | Output |
 |---|---|---|---|---|
-| **Full sort rồi lấy K** | Sắp xếp tất cả N phần tử | `O(N log N)` | Có thể tới `O(N)` với `Stream.sorted`/copy | K phần tử đã có thứ tự |
-| **Heap kích thước K** | Chỉ giữ K ứng viên tốt nhất | `O(N log K)`, thêm `O(K log K)` nếu sắp K kết quả | `O(K)` | Có thể trả ra K phần tử đã sắp |
-| **Quickselect / partition** | Đưa phần tử thứ K về vị trí phân chia | Trung bình `O(N)`, trường hợp xấu `O(N²)` với chọn pivot đơn giản; thêm `O(K log K)` nếu sắp phần đã chọn | Thường thao tác trên mảng chứa N phần tử; thuật toán in-place có thể dùng ít bộ nhớ phụ | K phần tử chưa chắc có thứ tự |
+| **Full sort then take K** | Sort all N elements | `O(N log N)` | Up to `O(N)` with `Stream.sorted`/copy | K sorted elements |
+| **K-sized heap** | Keep only the K best candidates | `O(N log K)`, plus `O(K log K)` if sorting the K results | `O(K)` | Can emit K sorted elements |
+| **Quickselect / partition** | Partition the Kth element into place | `O(N)` average, `O(N²)` worst case with naive pivot; plus `O(K log K)` if sorting selected items | Usually operates on an N-element array; in-place uses little extra memory | K elements, not necessarily sorted |
 
-Trong Java, `stream().sorted(comparator).limit(k)` vẫn phải thực hiện thao tác sắp xếp của `sorted` trên luồng hữu hạn trước khi chọn giới hạn; `limit` ở cuối không biến `sorted` thành một heap top K. Hệ quản trị CSDL hoặc engine dữ liệu có optimizer riêng có thể dùng thuật toán top K cho `ORDER BY ... LIMIT`, nhưng cần xem kế hoạch thực thi thực tế.
+In Java, `stream().sorted(comparator).limit(k)` still runs `sorted` on the finite stream before applying the limit; a trailing `limit` does not turn `sorted` into a top-K heap. Database engines or data frameworks with query optimizers may apply a top-N sort plan for `ORDER BY ... LIMIT`, though you should inspect the actual execution plan.
 
-**Heap là lựa chọn tự nhiên khi K nhỏ so với N, dữ liệu đến tuần tự và chỉ cần ứng viên tốt nhất.** Khi K xấp xỉ N hoặc toàn bộ kết quả phải có thứ tự, full sort có thể đơn giản và hiệu quả hơn trong thực tế. Quickselect thích hợp nếu dữ liệu đã nằm trong một mảng có thể sửa, chỉ cần chọn nhanh một ngưỡng và chấp nhận cách quản lý pivot/partition; nó không tiết kiệm bộ nhớ chứa nguồn nếu toàn bộ đầu vào vẫn phải nằm trong RAM.
+**A heap is the natural choice when K is small relative to N, data arrives sequentially, and only the best candidates are needed.** When K approaches N or the entire output must be ordered, full sorting can be simpler and faster in practice. Quickselect fits when data already resides in a mutable array, only a threshold selection is needed quickly, and pivot/partition handling is acceptable; it does not save source storage memory if the entire input must still fit in RAM.
 
-### Không nhầm bộ nhớ đọc với bộ nhớ thuật toán
+### Do Not Confuse Input Storage Memory with Algorithm Memory
 
-Nếu sử dụng `List<Order> orders` chứa sẵn N phần tử, heap thêm `O(K)` bộ nhớ nhưng **List nguồn vẫn dùng `O(N)`**. Để toàn bộ luồng thật sự không giữ N bản ghi cùng lúc, phải đọc từ file, cursor hay stream theo từng phần tử và cập nhật heap ngay khi có bản ghi.
+If you hold a `List<Order> orders` already containing N elements, a heap adds `O(K)` memory while the **source `List` still consumes `O(N)`**. To avoid holding all N records simultaneously, read from a file, cursor, or stream one element at a time and update the heap on the fly.
 
-## 5. Tại sao dùng min-heap để lấy top K lớn nhất?
+## 5. Why Use a Min-Heap for Top K Largest?
 
-Đối với top K **điểm cao nhất**, ta cần nhận biết thật nhanh **ứng viên kém nhất trong top K hiện tại**. Khi có bản ghi mới:
+For top K **highest scores**, you need to identify the **worst candidate currently in the top K** immediately. When a new record arrives:
 
-- Nếu heap có ít hơn K phần tử: thêm ngay.
-- Nếu heap đủ K và bản ghi mới **không tốt hơn** phần tử kém nhất: bỏ bản ghi mới.
-- Nếu bản ghi mới **tốt hơn** phần tử kém nhất: loại phần tử kém nhất rồi thêm bản ghi mới.
+- If the heap has fewer than K elements: add it right away.
+- If the heap already has K and the new record is **not better** than the worst element: discard the new record.
+- If the new record is **better** than the worst element: evict the worst element and add the new record.
 
-`PriorityQueue` của Java là heap ưu tiên và `peek()` trả phần tử **nhỏ nhất theo comparator của hàng đợi**. Do đó ta định nghĩa comparator của heap sao cho **ứng viên kém nhất** đứng đầu.
+Java's `PriorityQueue` is a min-heap whose `peek()` returns the **smallest element under the queue's comparator**. Therefore, define the heap's comparator so the **worst candidate** sits at the head.
 
 ```mermaid
 flowchart TD
-    A["Nhận một ứng viên đã chuẩn hóa"] --> B{"K = 0?"}
-    B -->|Có| Z["Kết quả rỗng"]
-    B -->|Không| C{"Heap có dưới K phần tử?"}
-    C -->|Có| D["offer(ứng viên)"]
-    C -->|Không| E{"Ứng viên tốt hơn peek()?"}
-    E -->|Không| F["Bỏ ứng viên"]
-    E -->|Có| G["poll() ứng viên kém nhất"]
-    G --> H["offer(ứng viên mới)"]
-    D --> I["Đọc ứng viên tiếp theo"]
+    A["Receive normalized candidate"] --> B{"K = 0?"}
+    B -->|Yes| Z["Empty result"]
+    B -->|No| C{"Heap has fewer than K items?"}
+    C -->|Yes| D["offer(candidate)"]
+    C -->|No| E{"Candidate better than peek()?"}
+    E -->|No| F["Discard candidate"]
+    E -->|Yes| G["poll() worst candidate"]
+    G --> H["offer(new candidate)"]
+    D --> I["Read next candidate"]
     F --> I
     H --> I
-    I -->|Hết nguồn| J["Sắp xếp tối đa K phần tử để trả kết quả"]
+    I -->|End of source| J["Sort up to K items for output"]
 ```
 
-Bất biến cốt lõi sau khi đã đọc `i` bản ghi: **heap chứa `min(K, i)` phần tử tốt nhất trong `i` bản ghi đó**, theo comparator đã thống nhất. Nếu heap chưa đủ K, thêm phần tử mới. Nếu đã đủ K, thay phần tử kém nhất chỉ khi ứng viên mới tốt hơn. Bằng quy nạp, bất biến đúng sau mọi lần đọc và sau cùng heap giữ top K chính xác.
+Core invariant after reading `i` records: **the heap holds the `min(K, i)` best elements among those `i` records**, under the agreed comparator. When the heap has under K items, add the new item. When full, replace the worst item only when the new candidate beats it. By induction, the invariant holds after every read, leaving the exact top K in the heap at the end.
 
-Phép `peek()` là `O(1)`; `offer()` và `poll()` là `O(log K)`. Khi K = 1, thuật toán về thực chất chỉ giữ một giá trị tốt nhất, nên có thể chạy tuyến tính theo N.
+`peek()` is `O(1)`; `offer()` and `poll()` are `O(log K)`. When K = 1, the algorithm essentially tracks a single best value, running in linear time over N.
 
-## 6. Ví dụ Java 17 đầy đủ: chọn top K theo điểm và mã định danh
+## 6. Complete Java 17 Example: Top K by Score and Identifier
 
-Chương trình dưới đây định nghĩa **thứ tự tốt nhất trước**:
+The program below defines **best-first order**:
 
-1. Điểm `score` **giảm dần**.
-2. Nếu bằng điểm, `orderId` **tăng dần**.
+1. Score `score` **descending**.
+2. On equal scores, `orderId` **ascending**.
 
-Nhờ hai tiêu chí, mỗi bản ghi có ID duy nhất có vị trí xác định, bất kể thứ tự đọc nguồn. Để heap giữ phần tử kém nhất ở `peek()`, ta đảo ngược comparator xếp hạng.
+Thanks to both criteria, every record with a unique ID has a deterministic position regardless of source read order. To keep the worst element at the heap's `peek()`, we reverse the ranking comparator.
 
 ```java
 import java.util.ArrayList;
@@ -137,7 +137,7 @@ import java.util.PriorityQueue;
 public class TopKHeapExample {
     record Candidate(String orderId, long score) {}
 
-    // Số âm nghĩa là a đứng TRƯỚC b trong bảng xếp hạng.
+    // Negative means a comes BEFORE b in the leaderboard.
     private static final Comparator<Candidate> BEST_FIRST =
         Comparator.comparingLong(Candidate::score)
             .reversed()
@@ -146,13 +146,13 @@ public class TopKHeapExample {
     static List<Candidate> topK(Iterable<Candidate> source, int k) {
         Objects.requireNonNull(source, "source");
         if (k < 0) {
-            throw new IllegalArgumentException("k phải >= 0");
+            throw new IllegalArgumentException("k must be >= 0");
         }
         if (k == 0) {
             return List.of();
         }
 
-        // peek() là ứng viên KÉM NHẤT trong top K hiện tại.
+        // peek() is the WORST candidate in the current top K.
         PriorityQueue<Candidate> worstFirst =
             new PriorityQueue<>(BEST_FIRST.reversed());
 
@@ -169,7 +169,7 @@ public class TopKHeapExample {
             }
         }
 
-        // Heap không tự xuất ra danh sách có thứ tự bảng xếp hạng.
+        // A heap does not yield a leaderboard-sorted list on its own.
         List<Candidate> result = new ArrayList<>(worstFirst);
         result.sort(BEST_FIRST);
         return List.copyOf(result);
@@ -189,7 +189,7 @@ public class TopKHeapExample {
         result.forEach(c ->
             System.out.println(c.orderId() + ": " + c.score()));
 
-        // Full sort làm mốc kiểm chứng trên một tập dữ liệu nhỏ.
+        // Full sort as verification oracle on a small dataset.
         List<Candidate> reference = source.stream()
             .sorted(BEST_FIRST)
             .limit(3)
@@ -202,7 +202,7 @@ public class TopKHeapExample {
 }
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 o-02: 98
@@ -211,28 +211,28 @@ o-01: 91
 Matches full sort: true
 ```
 
-### Vì sao comparator phải thống nhất?
+### Why Must the Comparator Be Consistent?
 
-Nếu heap chỉ so sánh `score` và bỏ qua `orderId`, hai đơn cùng điểm có thể được giữ hoặc loại tùy thứ tự dữ liệu đến. Khi dữ liệu chạy phân tán hoặc replay, thứ tự đến có thể khác. Comparator tốt nhất trước tạo kết quả ổn định khi các ID duy nhất, và comparator của heap là **`BEST_FIRST.reversed()`** để `peek()` chính là phần tử kém nhất.
+If the heap compares only `score` and ignores `orderId`, two tied orders may be kept or evicted depending on arrival order. Under distributed execution or replay, arrival order can vary. A best-first comparator produces stable results when IDs are unique, and the heap's comparator is **`BEST_FIRST.reversed()`** so `peek()` is the worst element.
 
-Không nên so số nguyên bằng phép trừ `(int)(b.score() - a.score())` vì có thể tràn số, đặc biệt khi giá trị là `long`. Dùng `Comparator.comparingLong` hoặc `Long.compare`. Với tiền tệ dạng `BigDecimal`, hãy so bằng `BigDecimal.compareTo` và thêm khóa phụ; xác định cùng đơn vị tiền, precision và chính sách làm tròn trước khi xếp.
+Never compare integers with subtraction `(int)(b.score() - a.score())` due to overflow risk, especially with `long` values. Use `Comparator.comparingLong` or `Long.compare`. For `BigDecimal` currency values, compare with `BigDecimal.compareTo` and add a secondary key; ensure uniform currency, precision, and rounding rules before ranking.
 
-### Ý nghĩa của các trường hợp biên
+### Edge-Case Semantics
 
-- `k < 0`: từ chối yêu cầu không hợp lệ.
-- `k = 0`: trả danh sách rỗng.
-- `0 < N < k`: trả toàn bộ N phần tử đã sắp; không bịa thêm bản ghi.
-- `k = 1`: giữ một ứng viên tốt nhất, bộ nhớ gần hằng số.
-- `k > N`: heap sẽ có N phần tử, bộ nhớ thực tế `O(min(K,N))`.
-- `k` rất lớn: ví dụ dùng `new PriorityQueue<>()` không yêu cầu cấp phát trước một mảng kích thước `k`; dù vậy, nếu K lớn, bộ nhớ vẫn tăng theo số phần tử được giữ.
-- Hai bản ghi có cùng `orderId`: **hợp đồng ví dụ giả định ID duy nhất**; nếu không, cần dedup/version hóa hoặc thêm một trường định danh bất biến để tạo thứ tự toàn phần.
+- `k < 0`: reject invalid request.
+- `k = 0`: return empty list.
+- `0 < N < k`: return all N sorted elements; never fabricate records.
+- `k = 1`: keep one best candidate, near-constant memory.
+- `k > N`: heap holds N elements, actual memory `O(min(K,N))`.
+- Very large `k`: `new PriorityQueue<>()` does not preallocate a `k`-sized backing array here; nevertheless, if K is large, memory still grows with retained elements.
+- Two records with the same `orderId`: **the example contract assumes unique IDs**; otherwise, deduplicate/version or add an immutable identifier field to enforce a total order.
 
-## 7. Kích thước bộ nhớ khi đọc tuần tự và dùng Stream API
+## 7. Memory Footprint When Streaming Sequentially and Using the Stream API
 
-Hàm `topK(Iterable<Candidate>, k)` ở trên xử lý từng phần tử của `Iterable`; không nhất thiết phải có sẵn `List`. Nếu nguồn là một file lớn, có thể đọc từng dòng, parse thành `Candidate` và cập nhật heap mà không tích lũy toàn bộ dữ liệu. Với Java Stream, `Files.lines` cũng đọc dần nhưng phải đóng bằng `try-with-resources`:
+`topK(Iterable<Candidate>, k)` processes each element from an `Iterable`; a prebuilt `List` is not required. For a large file, read line by line, parse into `Candidate`, and update the heap without accumulating the full dataset. With Java Streams, `Files.lines` also streams lazily, though it must be closed via `try-with-resources`:
 
 ```java
-// Phác thảo tích hợp; parseCandidate phải thực thi hợp đồng nguồn.
+// Integration sketch; parseCandidate must enforce the source contract.
 try (var lines = Files.lines(path, StandardCharsets.UTF_8)) {
     List<Candidate> result = TopKHeapExample.topK(
         () -> lines.map(MyParser::parseCandidate).iterator(),
@@ -241,79 +241,79 @@ try (var lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Đoạn trên minh họa chuyển `Stream` thành `Iterable` trong một lần duyệt; `path`, `k` và `MyParser.parseCandidate` là các thành phần do ứng dụng cung cấp. Trong thực tế, ưu tiên tổ chức riêng lớp đọc nguồn/parse để quản lý ngoại lệ, đóng tài nguyên và số dòng lỗi. Chỉ dùng `Iterable` **một lần** đối với một luồng đọc hữu hạn; không tái sử dụng `Stream` đã tiêu thụ.
+This snippet illustrates wrapping a `Stream` as a single-pass `Iterable`; `path`, `k`, and `MyParser.parseCandidate` are application-provided. In production, organize a dedicated reader/parser layer to manage exceptions, resource closing, and malformed line counts. Use such an `Iterable` **once** over a finite stream; never reuse a consumed `Stream`.
 
-Nếu muốn code ít lớp hơn, có thể duyệt `BufferedReader.readLine()` trong vòng lặp và thực hiện trực tiếp ba bước `peek/poll/offer`. Điều quan trọng là **không gọi `collect(toList())` trên toàn bộ nguồn trước khi đưa vào heap** nếu mục tiêu là giới hạn bộ nhớ.
+If fewer classes are preferred, loop over `BufferedReader.readLine()` directly and execute the three `peek/poll/offer` steps inline. What matters is **never calling `collect(toList())` over the entire source before feeding the heap** if memory bounding is the goal.
 
-`Stream.sorted` là một *stateful intermediate operation*, vì phải biết các phần tử cần sắp. `Stream.limit` đặt **sau** `sorted` không bảo đảm giới hạn lượng dữ liệu đang được giữ. Với Java Stream song song, việc dùng một `PriorityQueue` mutable chung trong `forEach` sẽ không an toàn; ví dụ heap ở mục trước giả định **duyệt tuần tự**.
+`Stream.sorted` is a *stateful intermediate operation* because it must inspect elements to determine order. Putting `Stream.limit` **after** `sorted` does not guarantee bounding buffered elements. On parallel Java Streams, mutating a shared `PriorityQueue` inside `forEach` is unsafe; the heap example in the previous section assumes **sequential iteration**.
 
-**Bộ nhớ của pipeline vẫn có thể tăng ở công đoạn khác.** Nếu trước top K có `groupingBy(customerId)`, bản đồ tổng hợp có thể giữ hàng triệu nhóm. Heap chỉ giới hạn kích thước **bộ chọn**, không tự xử lý mọi trạng thái của pipeline.
+**Pipeline memory can still grow at other stages.** If `groupingBy(customerId)` precedes top K, the aggregation map may hold millions of groups. A heap bounds only the **selector**, not every upstream pipeline state.
 
-## 8. Top K so với lọc, chuẩn hóa và biến đổi
+## 8. Top K vs. Filtering, Normalization, and Transformation
 
-Một top K chỉ chính xác khi **được tính trên đúng tập ứng viên và đúng giá trị xếp hạng**. Thứ tự stage quan trọng:
+Top K is accurate only when **evaluated on the right candidate set and final ranking values**. Stage order matters:
 
 ```mermaid
 flowchart LR
     A[(Source)] --> B["Parse / Validate"]
-    B --> C["Chuẩn hóa & loại trùng theo hợp đồng"]
-    C --> D["Lọc tập ứng viên"]
-    D --> E["Tính điểm / enrich nếu cần"]
+    B --> C["Normalize & deduplicate per contract"]
+    C --> D["Filter candidate set"]
+    D --> E["Score / enrich if needed"]
     E --> F["Top K"]
-    F --> G[(Sink kết quả)]
-    B -->|Sai| X[(Sink lỗi)]
+    F --> G[(Result sink)]
+    B -->|Invalid| X[(Error sink)]
 ```
 
-### Phải lọc trước top K nếu định nghĩa là “top K trong tập hợp lệ”
+### Filter Before Top K When Defined as "Top K of Valid Records"
 
-Xét dữ liệu có hai đơn:
+Consider two orders:
 
-| Đơn | Trạng thái | Điểm |
+| Order | Status | Score |
 |---|---|---:|
 | `o-01` | CANCELLED | 100 |
 | `o-02` | PAID | 90 |
 
-Nếu yêu cầu **top 1 đơn PAID**, thì `filter(PAID) → topK(1)` cho `o-02`. Trái lại, `topK(1) → filter(PAID)` cho danh sách rỗng. Đây là hai bài toán khác nhau.
+If the requirement is **top 1 PAID order**, `filter(PAID) → topK(1)` yields `o-02`. Conversely, `topK(1) → filter(PAID)` yields an empty list. Those are two different questions.
 
-Lưu ý tách biệt **validation** và **filter nghiệp vụ**: một đơn `CANCELLED` có dữ liệu sai định dạng vẫn có thể cần được ghi nhận vào sink lỗi theo hợp đồng. Tối ưu lọc sớm phải bảo toàn các nhánh lỗi/audit đã được yêu cầu.
+Remember to separate **validation** from **business filtering**: a `CANCELLED` order with malformed fields may still need routing to an error sink per contract. Early filtering optimizations must preserve required error/audit branches.
 
-### Phải tính xong điểm trước khi top K theo điểm đó
+### Finish Computing Scores Before Taking Top K on Those Scores
 
-Nếu điểm `finalScore` phụ thuộc vào `baseScore`, số lần mua hoặc cấp khách hàng nhận sau join, top K theo `baseScore` **không tương đương** top K theo `finalScore`. Chỉ được chọn sớm theo điểm nguồn nếu có chứng minh rằng phép biến đổi **giữ nguyên thứ tự xếp hạng** (order preserving) và ràng buộc tie-break vẫn được giữ.
+If `finalScore` depends on `baseScore`, purchase count, or customer tier joined later, top K by `baseScore` is **not equivalent** to top K by `finalScore`. Select early on raw scores only if you can prove the transformation is **order-preserving** and tie-breaking constraints remain intact.
 
-Ví dụ, nhân tất cả điểm không âm với cùng một hằng số dương giữ thứ tự; cộng một phần thưởng khác nhau theo khách hàng thì không. Nếu chuyển từ `double` sang `BigDecimal` hoặc làm tròn ở các mốc khác nhau, hai điểm trước đây khác nhau có thể trở thành bằng nhau, nên cần xét cả điều kiện đồng hạng.
+For example, multiplying non-negative scores by the same positive constant preserves order; adding per-customer bonuses does not. Converting from `double` to `BigDecimal` or rounding at different points can also turn previously distinct scores into ties, requiring tie checks.
 
-### Khi cần top K đơn duy nhất
+### When You Need Top K Unique Orders
 
-Nếu nguồn có nhiều phiên bản của cùng `orderId`, không thể chỉ giữ K event có điểm cao nhất rồi lọc trùng ở cuối: một đơn có thể chiếm nhiều vị trí trong heap và làm mất các đơn khác. Quy tắc đúng có thể là:
+If the source emits multiple versions of the same `orderId`, you cannot keep the K highest-scoring events and deduplicate at the end: a single order can occupy multiple slots in the heap and crowd out other orders. The right rule may be:
 
 ```text
-Source → chọn bản ghi hiệu lực mới nhất theo orderId → top K đơn duy nhất
+Source → select latest valid record per orderId → top K unique orders
 ```
 
-Để giữ **phiên bản mới nhất**, cần version hoặc timestamp có thứ tự và chính sách dữ liệu trễ. Với nguồn rất lớn, bước dedup có thể phải dùng state store/disk thay vì giữ tất cả ID trong RAM.
+Retaining the **latest version** requires an ordered version or timestamp plus a late-data policy. For very large sources, deduplication may require a disk-backed state store rather than keeping all IDs in RAM.
 
-## 9. Top K sau groupBy/aggregate: chọn sau khi biết tổng
+## 9. Top K After `groupBy`/Aggregate: Select After Knowing Totals
 
-Giả sử yêu cầu “10 khách hàng có **tổng doanh thu** cao nhất trong tháng”. Nếu lọc top 10 giao dịch lớn nhất trước khi nhóm theo khách hàng, rất có thể bỏ qua nhiều giao dịch nhỏ nhưng cộng lại tạo tổng cao nhất.
+Suppose the requirement is "the 10 customers with the highest **total revenue** this month." Picking the top 10 largest individual transactions before grouping by customer can miss customers with many small transactions summing to the highest total.
 
-Ví dụ:
+Example:
 
-| Khách hàng | Các giao dịch | Tổng |
+| Customer | Transactions | Total |
 |---|---|---:|
 | A | 60, 60 | 120 |
 | B | 100 | 100 |
 
-Top 1 **giao dịch** là giao dịch 100 của B; top 1 **khách hàng theo tổng** lại là A với 120.
+Top 1 **transaction** is B's 100; top 1 **customer by total** is A with 120.
 
-Pipeline đúng:
+Right pipeline:
 
 ```text
 Source → validate → filter PAID → groupBy(customerId)
        → sum(amount) → topK(customerTotal, K) → sink
 ```
 
-Trong Java, bản đơn giản có thể tổng hợp trước bằng `Map` rồi đưa các entry vào top K:
+In Java, a straightforward version aggregates in a `Map` first, then feeds entries into top K:
 
 ```java
 record CustomerTotal(String customerId, BigDecimal amount) {}
@@ -331,34 +331,34 @@ Map<String, BigDecimal> totals = paidOrders.stream()
         )
     ));
 
-// Từ totals.entrySet() có thể dùng một heap kích thước K
-// với comparator bestFirst để chọn K nhóm có tổng cao nhất.
+// From totals.entrySet(), a K-sized heap with comparator bestFirst
+// can select the K groups with the highest totals.
 ```
 
-Đoạn minh họa giả định `Order` có `customerId()` và `amount()`, sử dụng `import java.math.BigDecimal;`, `import java.util.Map;`, `import java.util.Comparator;` và `import java.util.stream.Collectors;`. Bộ nhớ của `totals` phụ thuộc số khách hàng phân biệt, cho dù heap kết quả chỉ cần K phần tử. Nếu số nhóm rất lớn, có thể cần partial aggregation, spill-to-disk hoặc engine phân tán.
+This snippet assumes `Order` has `customerId()` and `amount()`, with `import java.math.BigDecimal;`, `import java.util.Map;`, `import java.util.Comparator;`, and `import java.util.stream.Collectors;`. Memory for `totals` scales with distinct customer count even though the result heap holds only K elements. If group count is huge, use partial aggregation, disk spill, or a distributed engine.
 
-Khi top K tính theo từng **nhóm** (ví dụ top 3 sản phẩm của mỗi vùng), mỗi nhóm cần bộ chọn riêng. Bộ nhớ tối đa cho các heap có thể xấp xỉ `O(G × K)` với G nhóm, chưa kể bản đồ khóa/trạng thái. Nếu G lớn hoặc cửa sổ nhiều, giới hạn state, TTL và chiến lược lưu trữ trở nên quan trọng.
+When computing top K **per group** (e.g., top 3 products per region), each group needs its own selector. Peak heap memory is roughly `O(G × K)` for G groups, excluding the key/state map. When G is large or windows are numerous, state bounds, TTL, and storage strategy become crucial.
 
-## 10. Đồng hạng: “đúng K” và “top K with ties” khác nhau
+## 10. Ties: "Exact K" and "Top K with Ties" Differ
 
-Với điểm `[100, 90, 90, 80]` và `K = 2`:
+Given scores `[100, 90, 90, 80]` and `K = 2`:
 
-- **Đúng K:** trả 2 bản ghi; cần tie-break để quyết định một trong hai bản ghi có điểm 90.
-- **Giữ mọi đồng hạng tại điểm thứ K:** trả 3 bản ghi gồm 100 và cả hai bản ghi 90.
+- **Exact K:** returns 2 records; needs a tie-breaker to pick one of the two 90-point records.
+- **Keep all ties at the Kth score:** returns 3 records: 100 and both 90s.
 
-Heap giữ tối đa K phần tử là giải pháp trực tiếp cho yêu cầu đầu tiên. Nếu cần `with ties`, phải biết **ngưỡng điểm ở vị trí K** rồi chọn toàn bộ bản ghi có điểm bằng hoặc tốt hơn ngưỡng đó; có thể cần lần quét thứ hai, hoặc thêm bộ nhớ/trạng thái để giữ các phần tử đồng hạng.
+A heap bounded to K elements directly solves the first requirement. For `with ties`, you must know the **threshold score at position K** and then select every record scoring equal to or better than that threshold; this may require a second scan or extra state to buffer tied candidates.
 
-Với nguồn stream không thể đọc lại, số bản ghi đồng hạng có thể rất lớn, thậm chí gần N. Khi đó yêu cầu “giữ tất cả đồng hạng” không còn có bảo đảm bộ nhớ `O(K)`. Phải chốt định nghĩa với bên tiêu thụ trước khi chọn cách triển khai.
+On non-replayable streams, tied record counts can be huge—even approaching N. Thus, "keep all ties" no longer carries an `O(K)` memory guarantee. Confirm the exact definition with consumers before choosing an implementation.
 
-Nếu dữ liệu sử dụng `double`, cần định nghĩa thứ tự cho `NaN`, `Infinity`, `-0.0` và giá trị thiếu. Các giá trị này có thể khiến thứ tự gây bất ngờ. Với các điểm/tiền không chấp nhận đặc biệt, nên từ chối hoặc chuẩn hóa trước top K; với tiền, `BigDecimal` cùng tiền tệ là lựa chọn thường phù hợp hơn.
+If data uses `double`, define ordering for `NaN`, `Infinity`, `-0.0`, and missing values, as they can cause surprising orderings. Reject or normalize invalid special scores/amounts before top K; for money, `BigDecimal` in a single currency is usually preferable.
 
-## 11. Top K trên dữ liệu phân tán: local top K và global top K
+## 11. Distributed Top K: Local Top K and Global Top K
 
-Nếu N bản ghi nằm ở nhiều partition, một chiến lược có thể là:
+When N records span multiple partitions, a viable strategy is:
 
-1. Mỗi worker chọn **local top K** theo **cùng một thứ tự toàn phần**.
-2. Chuyển tối đa K ứng viên từ mỗi worker tới bước hợp nhất.
-3. Từ hợp của các ứng viên local, chọn **global top K** theo cùng comparator.
+1. Each worker picks its **local top K** using the **same total order**.
+2. Transfer at most K candidates from each worker to a merge step.
+3. From the union of local candidates, pick the **global top K** using the same comparator.
 
 ```mermaid
 flowchart LR
@@ -372,126 +372,126 @@ flowchart LR
     G --> S[(Sink)]
 ```
 
-**Vì sao đúng trong trường hợp này?** Nếu một bản ghi X nằm ngoài top K của partition chứa nó, tại chính partition ấy đã có ít nhất K bản ghi đứng trước X theo thứ tự toàn phần. Vì vậy X không thể lọt top K của toàn bộ nguồn. Chỉ các ứng viên local top K mới cần được xem ở bước toàn cục.
+**Why does this work here?** If a record X falls outside its partition's top K, that partition already holds at least K records preceding X under the total order. Thus X cannot enter the global top K. Only local top-K candidates need inspection at the global step.
 
-Chứng minh này giả định mỗi phần tử được xếp hạng **độc lập và đã có điểm cuối cùng**, không có yêu cầu dedup toàn cục, không có cập nhật hay phép tổng hợp cần ghép nhiều partition trước khi xếp hạng. Với top K **khách hàng theo tổng doanh thu**, phải tính/ghép tổng doanh thu cho mỗi khách hàng trên tất cả partition trước khi chọn global top K; local top K các giao dịch hoặc local top K theo tổng chưa hợp nhất không nhất thiết đủ.
+This proof assumes each element is ranked **independently with its final score**, with no global deduplication, no updates, and no cross-partition aggregation needed before ranking. For top K **customers by total revenue**, sum revenue per customer across all partitions before selecting global top K; local top K of transactions or unmerged partial totals will not always suffice.
 
-Tie-break nhất quán đặc biệt quan trọng: nếu các worker tự chọn theo “phần tử đến trước”, kết quả có thể khác nhau theo thứ tự phân vùng và retry. Chọn khóa thứ cấp bất biến giúp kết quả tái lập được.
+Consistent tie-breaking is vital: if workers pick by "first arrived," outputs vary with partitioning and retries. Using an immutable secondary key keeps results reproducible.
 
-Về bộ nhớ, mỗi worker chỉ cần `O(K)` cho heap chọn top K trên tập đã xử lý của mình. Bước hợp nhất có thể duy trì thêm một heap kích thước K, thay vì nhất thiết lưu `P × K` ứng viên cùng lúc, nếu đọc các ứng viên tuần tự. Tuy nhiên, đọc/serialize dữ liệu và shuffle vẫn có chi phí.
+In memory terms, each worker uses only `O(K)` for its local selection heap. The merge step can maintain a single K-sized heap rather than buffering all `P × K` candidates simultaneously if reading candidates sequentially. Reading/serializing data and network shuffles still carry cost.
 
-## 12. Streaming: cửa sổ thời gian, cập nhật và rút lại kết quả
+## 12. Streaming: Time Windows, Updates, and Retractions
 
-Với một **stream liên tục không có điểm kết thúc**, câu hỏi “top 10 của mọi sự kiện từ trước đến nay” khác với “top 10 trong 5 phút gần nhất”:
+On a **continuous unbounded stream**, "top 10 of all events ever seen" differs from "top 10 in the last 5 minutes":
 
-| Dạng yêu cầu | Cần lưu trạng thái gì? | Lưu ý |
+| Requirement pattern | What state must be stored? | Notes |
 |---|---|---|
-| Top K trên toàn bộ các event đã thấy, event bất biến | Heap K ứng viên | Có thể cập nhật khi event tốt hơn tới, nhưng kết quả thay đổi theo thời gian |
-| Top K trong **tumbling window** 5 phút | Heap/ứng viên theo từng cửa sổ | Watermark, event time và late data quyết định lúc chốt cửa sổ |
-| Top K trong **sliding window** 5 phút gần nhất | Cần biết cả ứng viên có thể quay lại top khi bản ghi cũ hết hạn | Heap chỉ giữ K ứng viên thường không đủ khi phần tử hết hiệu lực |
-| Top K theo điểm có thể **cập nhật/xóa** | Duy trì phiên bản hiệu lực và các ứng viên thay thế | Cần retraction, keyed state hoặc cấu trúc chỉ mục hỗ trợ cập nhật |
-| Top K theo tổng nhóm trong một window | State tổng theo khóa và bộ chọn top K cập nhật | Không thể chỉ tính top K từ từng event |
+| Top K over all events seen so far, immutable events | Heap of K candidates | Updates whenever a better event arrives, so output evolves over time |
+| Top K within a 5-minute **tumbling window** | Per-window heap/candidates | Watermarks, event time, and late data govern window finalization |
+| Top K within a **sliding window** of the last 5 minutes | Must know candidates that can re-enter top K as old items expire | A K-only heap is usually insufficient when winners expire |
+| Top K over scores subject to **updates/deletes** | Maintain active versions and replacement candidates | Requires retractions, keyed state, or updatable ordered indexes |
+| Top K by grouped totals within a window | Per-key sum state and an updating top-K selector | Cannot compute top K directly from raw events |
 
-### Tại sao heap K chưa đủ cho sliding window có hết hạn?
+### Why Is a K-Heap Insufficient for Expiring Sliding Windows?
 
-Giả sử top 1 của 5 phút gần nhất đang là A điểm 100; trước đó còn B điểm 90, nhưng B đã bị loại khỏi heap K = 1. Khi A hết hạn, **B phải trở thành top 1** nếu B vẫn nằm trong cửa sổ. Heap chỉ giữ A không biết B nữa. Phải lưu hoặc có cách truy xuất những ứng viên đủ điều kiện còn hiệu lực, đồng thời quản lý thời gian hết hạn.
+Suppose top 1 over the last 5 minutes is currently A (score 100); earlier came B (score 90), which was evicted from the `K = 1` heap. When A expires, **B must become top 1** if B is still inside the window. A heap holding only A no longer knows B exists. You must retain or retrieve eligible active candidates alongside expiration tracking.
 
-### Event time và late events
+### Event Time and Late Events
 
-Nếu cửa sổ dựa trên `eventTime`, dữ liệu có thể đến **trễ** hoặc **sai thứ tự**. Cần quy định timezone của cửa sổ ngày/giờ, watermark, mức trễ chấp nhận và liệu sink có cho phép **cập nhật kết quả top K đã phát** hay không. Khi một giao dịch đến trễ nhưng vẫn trong thời hạn chấp nhận, bảng xếp hạng của cửa sổ trước có thể thay đổi.
+When windows use `eventTime`, data can arrive **late** or **out of order**. Specify window timezone, watermarks, allowed lateness, and whether the sink allows **updating already-emitted top-K results**. When a late transaction arrives within allowed lateness, an earlier window's leaderboard can change.
 
-Đối với sink chỉ hỗ trợ append, việc phát lại toàn bộ top K theo mỗi event có thể tạo nhiều hàng trùng. Nên định nghĩa output là snapshot theo `windowId + rank`, upsert theo `windowId + entityId`, hay changelog có retraction; mỗi phương án có ngữ nghĩa và khóa ghi riêng. Exactly-once từ nguồn đến sink cần checkpoint/transaction hoặc idempotency phù hợp, không tự có nhờ heap.
+For append-only sinks, re-emitting the entire top K on every event creates duplicate rows. Define outputs as snapshots keyed by `windowId + rank`, upserts by `windowId + entityId`, or a retraction changelog—each with distinct semantics and write keys. End-to-end exactly-once requires checkpointing/transactions or idempotency, not just a heap.
 
-### Backpressure và giới hạn trạng thái
+### Backpressure and State Limits
 
-Top K thường giảm lượng dữ liệu gửi **sau** bộ chọn, nhưng bộ chọn vẫn phải đọc và so sánh mọi ứng viên. Nếu nguồn tăng tốc nhanh hơn khả năng parse/filter hoặc nếu một stage trước top K bị nghẽn, hàng đợi có thể tăng. Thiết kế queue/batch có giới hạn và giám sát `input_rate`, `processing_latency`, `queue_depth`, `state_size`, `watermark_lag`, `late_event_count`.
+Top K reduces data volume **after** the selector, yet the selector still reads and compares every candidate. If source rate spikes above parse/filter capacity or a downstream stage stalls, queues grow. Design bounded queues/batches and monitor `input_rate`, `processing_latency`, `queue_depth`, `state_size`, `watermark_lag`, and `late_event_count`.
 
-## 13. Chọn giải pháp trong các tình huống thực tế
+## 13. Choosing a Solution in Practical Scenarios
 
-| Tình huống | Phương án khởi đầu | Lý do |
+| Scenario | Starting approach | Rationale |
 |---|---|---|
-| 100 phần tử, cần hiển thị toàn bộ theo thứ tự | Full sort | Đơn giản; chi phí nhỏ |
-| 10 triệu phần tử, chỉ cần top 50, đọc tuần tự | Heap K | Bộ nhớ bộ chọn theo K, mỗi bản ghi xét một lần |
-| Mảng trong RAM, chỉ cần phân biệt K phần tử lớn nhất, chưa cần thứ tự | Quickselect/partition | Trung bình tuyến tính, nhưng chỉnh sửa mảng và có rủi ro pivot |
-| SQL có index phù hợp với `ORDER BY score DESC LIMIT 50` | Để optimizer lựa chọn và xem `EXPLAIN` | Có thể tận dụng index/top-N sort mà ứng dụng không cần tự sort |
-| Top 10 khách hàng theo tổng doanh thu | Aggregate theo khách trước rồi top K | Phải biết tổng của mỗi khách |
-| Top 5 đơn theo từng vùng | Heap riêng theo vùng | Tách state theo group; xét số nhóm và giới hạn memory |
-| Top 10 sự kiện trong sliding window | Cấu trúc state hỗ trợ hết hạn/cập nhật | Heap K đơn giản không đủ khi winner hết hạn |
-| Top K từ nhiều partition độc lập, điểm đã hoàn chỉnh | Local top K → global top K | Giảm ứng viên truyền qua mạng |
+| 100 items, need full ordered display | Full sort | Simple; negligible cost |
+| 10 million items, need only top 50, sequential read | Heap K | Selector memory scales with K; single pass per record |
+| In-RAM array, only need top K items without full order | Quickselect/partition | Linear average time, though mutates array and carries pivot risk |
+| SQL with an index matching `ORDER BY score DESC LIMIT 50` | Let optimizer choose and inspect `EXPLAIN` | Can leverage index/top-N sort without app-level sorting |
+| Top 10 customers by total revenue | Aggregate per customer first, then top K | Must know each customer's total |
+| Top 5 orders per region | Separate heap per region | Isolate state per group; check group count and memory budget |
+| Top 10 events in a sliding window | State structure supporting expiration/updates | Plain K-heap fails when winners expire |
+| Top K across independent partitions, scores finalized | Local top K → global top K | Cuts candidate network transfer |
 
-Trong hệ dữ liệu có thể spill ra đĩa, phép sort ngoài bộ nhớ vẫn có thể đúng và vận hành ổn định với N lớn; quyết định giữa sort và heap cần xét cả chi phí I/O, độ phức tạp triển khai và yêu cầu thứ tự/tái xử lý.
+In systems that spill to disk, external sorting remains correct and operationally sound for large N; choosing between sort and heap involves weighing I/O cost, implementation complexity, and ordering/reprocessing requirements.
 
-## 14. Kiểm chứng kết quả và đo hiệu năng
+## 14. Verifying Results and Measuring Performance
 
-Trước khi triển khai tối ưu trên nguồn lớn, dùng **full sort trên dữ liệu nhỏ** làm oracle để so sánh thuật toán heap. Với comparator đã xác định, kiểm tra danh sách bằng nhau theo thứ tự và số phần tử:
+Before deploying optimizations on large sources, use a **full sort on small datasets** as an oracle to compare against the heap algorithm. Under the same comparator, assert equal element lists in order and count:
 
 ```java
 static List<Candidate> referenceTopK(
         List<Candidate> source, int k,
         Comparator<Candidate> bestFirst) {
     if (k < 0) {
-        throw new IllegalArgumentException("k phải >= 0");
+        throw new IllegalArgumentException("k must be >= 0");
     }
     return source.stream().sorted(bestFirst).limit(k).toList();
 }
 ```
 
-Tạo dữ liệu có điểm bằng nhau, ID khác nhau và thay đổi thứ tự đọc; kết quả top K vẫn phải giống nhau nếu ID duy nhất và comparator là một thứ tự toàn phần. Một ma trận kiểm chứng:
+Generate datasets with tied scores, distinct IDs, and permuted read orders; top-K outputs must remain identical when IDs are unique and the comparator forms a total order. Verification matrix:
 
-| Ca thử | Điều phải chứng minh |
+| Test case | What to prove |
 |---|---|
-| N = 0, K = 0 hoặc K > 0 | Kết quả rỗng, không lỗi |
-| K = 0, N bất kỳ | Kết quả rỗng |
-| K = 1 | Chọn đúng giá trị tốt nhất và tie-break |
-| K = N và K > N | Trả đúng tất cả bản ghi, theo thứ tự |
-| K nhỏ với N lớn | Heap không giữ hơn K phần tử |
-| Nhiều bản ghi bằng điểm | Chọn theo khóa phụ, không phụ thuộc thứ tự đọc |
-| Bản ghi thiếu khóa phụ / điểm sai định dạng | Theo hợp đồng: reject/quarantine trước top K |
-| ID trùng hoặc event cập nhật | Dedup/version chính xác trước top K nếu chọn theo thực thể |
-| Filter trước/sau top K | Xác nhận chỉ kế hoạch theo đúng tập ứng viên được phép |
-| Top K theo tổng nhóm | Tính aggregate trước, so với full sort trên kết quả nhóm |
-| Partition khác nhau | Global top K khớp full sort khi các giả định local/global đúng |
-| Stream đến trễ hoặc cửa sổ hết hạn | Kết quả cập nhật và state theo chính sách thời gian |
+| N = 0, K = 0 or K > 0 | Empty result, no errors |
+| K = 0, any N | Empty result |
+| K = 1 | Picks exact best item and tie-breaker |
+| K = N and K > N | Returns all records in exact order |
+| Small K with large N | Heap never holds more than K elements |
+| Many tied scores | Selected by secondary key, independent of read order |
+| Missing secondary key / malformed score | Follows contract: reject/quarantine before top K |
+| Duplicate IDs or update events | Proper deduplication/versioning before top K when ranking entities |
+| Filter before vs. after top K | Confirms plan respects the intended eligible set |
+| Top K by group totals | Aggregates first, matches full sort on grouped results |
+| Multiple partitions | Global top K matches full sort when local/global assumptions hold |
+| Late stream events or window expiration | Results update and state cleans up per time policy |
 
-**Không chỉ so tổng điểm của K phần tử.** Hai danh sách khác nhau có thể cùng tổng nhưng chứa sai bản ghi. So cả ID, điểm, số hàng, thứ tự và các thông tin phụ thuộc hợp đồng. Nếu đầu ra phải bảo toàn các sink lỗi/audit, hãy kiểm tra những đầu ra đó riêng.
+**Do not compare only the sum of scores of the K elements.** Two different lists can have the same sum while holding the wrong records. Compare IDs, scores, row counts, order, and contract metadata. If error/audit sinks must be preserved, test those outputs separately.
 
-Đo hiệu năng trên cùng dữ liệu và cùng comparator với ít nhất:
+Benchmark on the same data and comparator measuring at least:
 
-- `N`, `K`, tỷ lệ `K/N` và thời gian từ lúc bắt đầu đến khi có kết quả hoàn chỉnh.
-- Số phép so sánh, thời gian CPU, peak heap, GC, số byte đọc và mức tiêu thụ state.
-- Số bản ghi qua validate/filter/aggregate/top K và số bản ghi được gửi sink.
-- Với phân tán: dữ liệu shuffle, độ lệch partition và thời gian hợp nhất.
-- Với streaming: tần suất cập nhật bảng xếp hạng, trạng thái theo window, độ trễ event-time và số kết quả bị rút lại.
+- `N`, `K`, ratio `K/N`, and end-to-end wall-clock time to complete results.
+- Comparison count, CPU time, peak heap, GC activity, bytes read, and state consumption.
+- Record counts passing validate/filter/aggregate/top K and emitted to sinks.
+- For distributed runs: shuffle bytes, partition skew, and merge duration.
+- For streaming: leaderboard update frequency, per-window state size, event-time lag, and retraction count.
 
-Đo ở các mức `K = 1`, `K = 10`, `K = 100` và `K` gần `N` để thấy thời điểm heap mất lợi thế trước full sort. Không kết luận chỉ từ ví dụ dữ liệu vài phần tử hoặc chỉ dựa vào phân tích độ phức tạp.
+Measure at `K = 1`, `K = 10`, `K = 100`, and `K` near `N` to observe where a heap loses its advantage over full sorting. Never draw conclusions solely from tiny examples or asymptotic notation alone.
 
-## 15. Quy trình thiết kế top K trong pipeline
+## 15. Top-K Design Workflow in a Pipeline
 
-1. **Xác định đối tượng cần xếp:** event, đơn hàng duy nhất, khách hàng đã tổng hợp hay nhóm theo ngày/vùng.
-2. **Chốt thứ tự đầy đủ:** tiêu chí chính, chiều tăng/giảm, tie-break, xử lý thiếu dữ liệu, đơn vị đo và chính sách đồng hạng.
-3. **Đặt đúng vị trí:** parse/normalize → validate → lọc tập ứng viên → dedup/join/aggregate khi cần → top K → sink; chỉ đảo stage sau khi đã chứng minh tương đương.
-4. **Chọn thuật toán:** sort cho tập nhỏ/kết quả đầy đủ, heap khi K nhỏ và có thể duyệt tuần tự, partition/quickselect khi có mảng sửa được và chỉ cần K ứng viên.
-5. **Xác định trạng thái:** có nhiều nhóm/window không, có update/delete/late data không, có cần đọc lại ứng viên đã bỏ không.
-6. **Thiết kế output:** K bản ghi có thứ tự, snapshot/changelog, khóa upsert, checkpoint và quy tắc replay/idempotency.
-7. **Kiểm chứng với oracle:** full sort trên dữ liệu nhỏ, các ca biên K, tie, duplicate, phân vùng, lỗi và sự kiện đến muộn.
-8. **Đo hiệu năng:** peak heap, CPU, shuffle, độ trễ, thông lượng và sức chịu tải sink trước khi triển khai rộng.
+1. **Define the ranked entity:** raw event, unique order, aggregated customer, or daily/regional group.
+2. **Pin the full ordering:** primary criterion, direction, tie-breaker, missing-data handling, units, and tie policy.
+3. **Place it accurately:** parse/normalize → validate → filter eligible set → deduplicate/join/aggregate as needed → top K → sink; reorder stages only after proving equivalence.
+4. **Pick the algorithm:** full sort for small sets or complete order, heap when K is small and data streams sequentially, partition/quickselect on a mutable array needing only K candidates.
+5. **Define state:** multiple groups/windows, updates/deletes/late data, and whether evicted candidates must ever be recovered.
+6. **Design output:** ordered K records, snapshot/changelog, upsert keys, checkpoints, and replay/idempotency rules.
+7. **Verify against an oracle:** full sort on small sets, boundary cases for K, ties, duplicates, partitions, errors, and late events.
+8. **Benchmark:** peak heap, CPU, shuffle, latency, throughput, and sink capacity before broad rollout.
 
-Đầu ra của bước thiết kế nên có sơ đồ luồng, hợp đồng comparator, quy tắc đồng hạng, lựa chọn thuật toán, ranh giới trạng thái và bộ test đối chứng.
+Design deliverables should include a dataflow diagram, comparator contract, tie rules, algorithm choice, state boundaries, and a verification suite.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-**Bài 1 — Phân tích K và comparator.** Cho dữ liệu `[(A, 80), (B, 95), (C, 95), (D, 90)]`, chọn K = 2 theo điểm giảm dần rồi mã tăng dần. Hãy mô phỏng nội dung heap sau từng phần tử, xác định phần tử `peek()` và đối chiếu với full sort. Điều gì xảy ra nếu chỉ so điểm mà không có tie-break?
+**Exercise 1 — Analyzing K and Comparators.** Given `[(A, 80), (B, 95), (C, 95), (D, 90)]`, select K = 2 by descending score then ascending code. Trace the heap contents after each element, identify `peek()`, and compare with a full sort. What happens if only score is compared without a tie-breaker?
 
-**Bài 2 — So sánh ba thuật toán.** N = 5.000.000 và K = 100; ước lượng mức tăng bộ nhớ dành cho dữ liệu chọn của full sort, heap K và quickselect trên mảng. Đưa ra các giả định về nơi chứa nguồn, rồi giải thích khi nào so sánh chỉ bằng `O(N log K)` có thể gây hiểu sai hiệu năng thực tế.
+**Exercise 2 — Comparing Three Algorithms.** With N = 5,000,000 and K = 100, estimate selection memory overhead for full sort, a K-heap, and quickselect on an array. State assumptions about where the source resides, then explain when quoting only `O(N log K)` can mislead expectations of real-world performance.
 
-**Bài 3 — Top K theo doanh thu khách hàng.** Khách A có 100 giao dịch 10.000 VND; khách B có 1 giao dịch 500.000 VND. Hãy chỉ ra vì sao chọn top 1 giao dịch trước aggregate sai với yêu cầu top 1 khách hàng theo tổng doanh thu, rồi thiết kế pipeline đúng bằng Java Collections và Stream API.
+**Exercise 3 — Top K by Customer Revenue.** Customer A has 100 transactions of 10,000 VND; customer B has 1 transaction of 500,000 VND. Show why selecting top 1 transaction before aggregating disagrees with "top 1 customer by total revenue," then design the proper pipeline using Java Collections and the Stream API.
 
-**Bài 4 — Top K có cập nhật.** Một nguồn sự kiện gửi các phiên bản trạng thái và số tiền cho cùng đơn hàng. Hãy mô tả cách dedup theo `orderId` và phiên bản, chọn top 10 đơn đang `PAID`, đồng thời xử lý event trễ và trường hợp một đơn rời top 10 sau hoàn tiền. Heap K đơn giản cần bổ sung những gì?
+**Exercise 4 — Top K with Updates.** An event source emits status and amount versions for the same order. Describe how to deduplicate by `orderId` and version, select the top 10 `PAID` orders, handle late events, and handle an order dropping out of the top 10 after a refund. What must a plain K-heap add?
 
-**Bài 5 — Top K phân tán.** Có ba partition độc lập, mỗi partition có 1 triệu đơn hàng với điểm xếp hạng đã biết. Hãy chứng minh local top 20 rồi global top 20 là đủ nếu chỉ xếp hạng các đơn độc lập theo comparator toàn phần. Nêu phản ví dụ khi đối tượng xếp hạng chuyển thành **khách hàng theo tổng doanh thu** trên nhiều partition.
+**Exercise 5 — Distributed Top K.** Three independent partitions each hold 1 million orders with known ranking scores. Prove that local top 20 followed by global top 20 suffices when ranking independent orders under a total comparator. Give a counterexample when the ranked entity changes to **customers by total revenue** across partitions.
 
-**Bài 6 — Đo và kiểm chứng Java.** Mở rộng `TopKHeapExample` để sinh dữ liệu cố định có nhiều điểm trùng, thử nhiều giá trị K từ 0 đến N+1, đảo thứ tự nguồn và so mọi kết quả với `sorted(BEST_FIRST).limit(k)`. Ghi thời gian và peak heap ở các kích thước N/K khác nhau; giải thích tại sao bài đo phải thực hiện cùng dữ liệu và điều kiện hệ thống.
+**Exercise 6 — Benchmarking and Verification in Java.** Extend `TopKHeapExample` to generate deterministic data with many duplicate scores, test K from 0 to N+1, reverse input order, and assert every result matches `sorted(BEST_FIRST).limit(k)`. Record runtime and peak heap across varying N/K sizes; explain why benchmarks must run under identical data and system conditions.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Khi chỉ cần K phần tử tốt nhất và K nhỏ so với N, heap kích thước K thường giúp tránh sắp xếp toàn bộ** với thời gian khoảng `O(N log K)` và bộ nhớ bộ chọn `O(K)`. Tính đúng phụ thuộc vào thứ tự xếp hạng có tiêu chí phụ, tập ứng viên hợp lệ và vị trí của top K trong pipeline. Phải tính xong điểm và tổng hợp theo đúng đối tượng trước khi chọn; với streaming hoặc dữ liệu cập nhật, cần thêm quản lý cửa sổ, hết hạn, state và khôi phục.
+**When only the K best elements are needed and K is small relative to N, a K-sized heap usually avoids full sorting** with roughly `O(N log K)` time and `O(K)` selector memory. Correctness depends on a total order with tie-breakers, a valid candidate set, and placing top K at the right pipeline stage. Finish computing scores and entity-level aggregations before selecting; in streaming or mutable datasets, add window management, expiration, state, and recovery.

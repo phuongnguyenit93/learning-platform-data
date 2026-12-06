@@ -1,54 +1,54 @@
-# Nút Back, Forward và việc tiếp tục từ snapshot cũ
+# Back, Forward Buttons, and Resuming from an Old Snapshot
 
-> **Chương:** Lịch sử trình duyệt  
-> **Bối cảnh:** Spring Web Flow (SWF) điều phối các hành trình web nhiều bước bằng state, event, transition, subflow và flow execution. Bài học giải thích chuyện gì xảy ra khi người dùng dùng lịch sử trình duyệt để quay về một màn hình cũ rồi tiếp tục thao tác.
+> **Chapter:** Browser History  
+> **Context:** Spring Web Flow (SWF) orchestrates multi-step web journeys using states, events, transitions, subflows, and flow executions. This lesson explains what happens when a user uses browser history to go back to an old screen and then continues interacting.
 
-## 1. Tình huống: người dùng quay lại nhưng máy chủ đã đi tiếp
+## 1. Scenario: the user goes back, but the server has moved forward
 
-Một quy trình đặt vé gồm ba trang:
+A ticket booking process consists of three pages:
 
-1. **passenger**: nhập thông tin hành khách.
-2. **seat**: chọn chỗ.
-3. **review**: xem lại thông tin và nhấn xác nhận.
+1. **passenger**: enter passenger information.
+2. **seat**: select a seat.
+3. **review**: review the information and click confirm.
 
-Người dùng đã tới `review`, sau đó nhấn **Back** trên trình duyệt để quay lại `seat`. Trang chọn chỗ xuất hiện như trước. Câu hỏi là: **flow trên máy chủ hiện vẫn ở review, hay đã trở lại seat?**
+The user has reached `review`, then clicks **Back** in the browser to return to `seat`. The seat selection page appears as before. The question is: **is the flow on the server still at review, or has it returned to seat?**
 
-Không thể trả lời chỉ bằng việc quan sát trang trình duyệt. Back có thể hiển thị một trang đã lưu trong lịch sử hoặc bộ nhớ đệm của trình duyệt. Để xử lý một request mới, Spring Web Flow còn cần biết **flow execution** và **snapshot/continuation** mà request đang tham chiếu, nếu cơ chế lưu execution cho phép khôi phục snapshot đó.
+This cannot be answered merely by observing the browser page. Back may display a page stored in browser history or cache. To process a new request, Spring Web Flow also needs to know the **flow execution** and **snapshot/continuation** that the request references, if the execution storage mechanism allows restoring that snapshot.
 
-Đây là điểm dễ gây lỗi: người dùng tưởng mình đã quay về một bước, nhưng request sau đó có thể dùng một ngữ cảnh cũ, đã hết hạn, hoặc không còn phù hợp với dữ liệu nghiệp vụ hiện tại.
+This is a common source of bugs: the user thinks they have gone back a step, but the subsequent request may use an old context, an expired one, or one that is no longer consistent with the current business data.
 
-## 2. Ba loại lịch sử cần phân biệt
+## 2. Three types of history to distinguish
 
-| Thành phần | Ai quản lý? | Chứa gì? | Có tự hoàn tác nghiệp vụ không? |
+| Component | Who manages it? | What does it contain? | Does it automatically undo business operations? |
 | --- | --- | --- | --- |
-| **Browser history** | Trình duyệt | Các mục lịch sử điều hướng, URL và trạng thái trang có thể được cache | Không |
-| **Flow execution** | Spring Web Flow | State hiện tại, dữ liệu theo scope, ngữ cảnh điều hướng của một lần chạy | Không |
-| **Execution snapshot/continuation** | Cơ chế repository của Web Flow, tùy cấu hình | Một trạng thái execution được lưu tại một thời điểm để có thể tiếp tục | Không |
+| **Browser history** | The browser | Navigation history entries, URLs, and potentially cached page state | No |
+| **Flow execution** | Spring Web Flow | Current state, scoped data, navigation context of a single run | No |
+| **Execution snapshot/continuation** | Web Flow's repository mechanism, depending on configuration | An execution state saved at a point in time so it can be resumed | No |
 
-Một **flow definition** có thể dùng cho nhiều execution. Mỗi execution lại có thể có nhiều snapshot nếu repository hỗ trợ và còn giữ chúng. Còn lịch sử của trình duyệt là lịch sử **các lần điều hướng HTTP**, không phải nhật ký transaction database.
+One **flow definition** can be used for multiple executions. Each execution can also have multiple snapshots if the repository supports and retains them. Meanwhile, browser history is a history of **HTTP navigations**, not a database transaction log.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Tab đang mở:
-  Trang passenger  ->  Trang seat  ->  Trang review
-                      [Back]          [Hiện tại]
+Open tab:
+  Page passenger  ->  Page seat  ->  Page review
+                     [Back]         [Current]
 
-Trong Web Flow:
+In Web Flow:
   Execution E, snapshot S1: passenger
   Execution E, snapshot S2: seat
   Execution E, snapshot S3: review
 ~~~
 
-Sơ đồ này minh họa một repository giữ được nhiều snapshot. Không phải mọi cấu hình đều giữ S1, S2 và S3. Một số execution key cũ có thể không còn khôi phục được.
+This diagram illustrates a repository capable of retaining multiple snapshots. Not every configuration retains S1, S2, and S3. Some old execution keys may no longer be restorable.
 
-**Kết luận nền tảng:** Back/Forward của trình duyệt thay đổi lịch sử và tài liệu đang hiển thị. Chúng **không tự gửi event** `back` hoặc `forward` vào Spring Web Flow.
+**Foundational conclusion:** Browser Back/Forward changes history and the displayed document. They **do not automatically send** a `back` or `forward` event to Spring Web Flow.
 
-## 3. Cách một request tiếp tục flow execution
+## 3. How a request resumes a flow execution
 
-Ứng dụng Spring MVC tích hợp Spring Web Flow thường định tuyến request của flow thông qua **FlowHandlerMapping**, **FlowHandlerAdapter** và **FlowExecutor**. Executor tạo hoặc khôi phục execution rồi xử lý event tương ứng với state hiện tại.
+A Spring MVC application integrated with Spring Web Flow typically routes flow requests through **FlowHandlerMapping**, **FlowHandlerAdapter**, and **FlowExecutor**. The executor creates or restores an execution and then processes the event corresponding to the current state.
 
-Ví dụ, request từ form ở trang chọn chỗ có thể có dạng:
+For example, a request from the form on the seat selection page might look like:
 
 ~~~http
 POST /booking?execution=e1s2 HTTP/1.1
@@ -57,54 +57,54 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&seatCode=12A
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `/booking` là endpoint của flow.
-- `execution=e1s2` là **khóa minh họa** để Web Flow định vị execution/snapshot, không phải ID do ứng dụng tự tạo.
-- `_eventId=next` báo sự kiện mà người dùng đã phát ra.
-- `seatCode=12A` là dữ liệu form cần binding, validation trước khi được chấp nhận.
+- `/booking` is the flow endpoint.
+- `execution=e1s2` is an **illustrative key** for Web Flow to locate the execution/snapshot, not an application-generated ID.
+- `_eventId=next` indicates the event triggered by the user.
+- `seatCode=12A` is the form data requiring binding and validation before being accepted.
 
-Ký hiệu thường thấy như `e1s2` cho phép hình dung conversation/execution và snapshot, nhưng **không nên phân tích chuỗi khóa để tự suy diễn thứ tự bước**. Giá trị thực tế, nơi đặt khóa trong URL/form và việc snapshot có thay đổi ở mỗi request đều phụ thuộc Web Flow và cấu hình.
+Common notation such as `e1s2` helps visualize the conversation/execution and snapshot, but **you should not parse the key string to infer step order**. The actual value, where the key is placed in the URL/form, and whether the snapshot changes on every request all depend on Web Flow and its configuration.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant M as Spring MVC
     participant E as FlowExecutor
     participant R as Execution Repository
-    U->>B: Nhấn Next ở trang seat
+    U->>B: Click Next on seat page
     B->>M: POST execution key + event + seatCode
-    M->>E: Tiếp tục flow booking
-    E->>R: Tra cứu/khôi phục execution
-    R-->>E: State seat và dữ liệu đã lưu
+    M->>E: Resume booking flow
+    E->>R: Look up/restore execution
+    R-->>E: Seat state and saved data
     E->>E: Binding, validation, transition next
-    E->>R: Lưu state/snapshot theo cấu hình
-    E-->>M: View/redirect cho review
+    E->>R: Save state/snapshot per configuration
+    E-->>M: View/redirect for review
     M-->>B: HTTP response
-    B-->>U: Trang review
+    B-->>U: Review page
 ~~~
 
-Khi xử lý request, Web Flow phải đánh giá event **trong state được khôi phục**, không được tin rằng tên trang đang mở trên trình duyệt luôn phản ánh state mới nhất trên server.
+When processing a request, Web Flow must evaluate the event **in the restored state**, and must not assume that the page name open in the browser always reflects the latest state on the server.
 
-## 4. Back/Forward khác với nút Back/Next trong flow
+## 4. Browser Back/Forward differs from the Back/Next buttons in a flow
 
-Hai nút có chữ “Back” có thể mang ý nghĩa hoàn toàn khác nhau.
+Two buttons labeled "Back" can carry completely different meanings.
 
-### 4.1. Back của trình duyệt
+### 4.1. Browser Back
 
-Nút Back trên thanh công cụ của trình duyệt đi đến **mục lịch sử trước đó**. Hành vi phụ thuộc loại navigation, HTTP cache, Back/Forward Cache (bfcache), redirect và các đặc điểm của trình duyệt:
+The Back button on the browser toolbar goes to the **previous history entry**. Behavior depends on navigation type, HTTP cache, Back/Forward Cache (bfcache), redirects, and browser-specific characteristics:
 
-- Trình duyệt có thể hiển thị ngay một trang được lưu trong bfcache.
-- Trình duyệt có thể phát GET để tải lại trang.
-- Trình duyệt có thể cảnh báo khi phải gửi lại POST.
-- Một trang cũ có thể giữ **URL chứa execution key cũ** hoặc form với action/hidden field từ lần render trước.
+- The browser may immediately display a page stored in bfcache.
+- The browser may issue a GET to reload the page.
+- The browser may warn when a POST must be resubmitted.
+- An old page may retain **a URL containing an old execution key** or a form with an action/hidden field from the previous render.
 
-Chỉ khi có request mới gửi tới server, Web Flow mới có cơ hội khôi phục execution và xử lý event. Việc trang cũ được hiện ra trên màn hình **chưa đủ** để xác nhận trạng thái flow đã thay đổi.
+Only when a new request is sent to the server does Web Flow have the opportunity to restore the execution and process the event. The fact that an old page appears on the screen is **not enough** to confirm that the flow state has changed.
 
-### 4.2. Nút Back của ứng dụng
+### 4.2. Application Back button
 
-Nút Back do flow định nghĩa thường gửi event rõ ràng, ví dụ `back`:
+A Back button defined by the flow usually sends an explicit event, such as `back`:
 
 ~~~xml
 <view-state id="seat" view="booking/seat" model="booking">
@@ -113,111 +113,111 @@ Nút Back do flow định nghĩa thường gửi event rõ ràng, ví dụ `back
 </view-state>
 ~~~
 
-Khi flow đang ở `seat` và nhận event `back` hợp lệ, transition đi đến `passenger`. Nút này hoạt động theo **bản đồ state** của ứng dụng, kể cả khi lịch sử trình duyệt có nhiều trang không liên quan.
+When the flow is in `seat` and receives a valid `back` event, the transition goes to `passenger`. This button operates according to the application's **state map**, even if browser history contains many unrelated pages.
 
-Một form minh họa cách phát sự kiện:
+An illustrative form showing how events are emitted:
 
 ~~~html
-<!-- action và execution key thật phải được render từ ngữ cảnh Web Flow hiện tại. -->
-<form method="post" action="/booking?execution=EXECUTION_KEY_HIEN_TAI">
-  <button type="submit" name="_eventId_back">Quay lại bước trước</button>
-  <button type="submit" name="_eventId_next">Tiếp tục</button>
+<!-- The actual action and execution key must be rendered from the current Web Flow context. -->
+<form method="post" action="/booking?execution=CURRENT_EXECUTION_KEY">
+  <button type="submit" name="_eventId_back">Go back to previous step</button>
+  <button type="submit" name="_eventId_next">Continue</button>
 </form>
 ~~~
 
-Ví dụ dùng placeholder để biểu diễn ý tưởng, **không phải template hoàn chỉnh**. Trong sản phẩm thật, dùng URL hiện thời do Web Flow cung cấp và CSRF token theo Spring Security.
+The example uses placeholders to express the idea, **not a complete template**. In a real product, use the current URL provided by Web Flow and a CSRF token according to Spring Security.
 
-| Hành động | Điều gì quyết định trang tiếp theo? | Có chắc cập nhật flow execution không? |
+| Action | What determines the next page? | Is it guaranteed to update the flow execution? |
 | --- | --- | --- |
-| Trình duyệt Back | Lịch sử điều hướng của trình duyệt | Không; còn tùy việc có request tới server hay không |
-| Trình duyệt Forward | Mục lịch sử kế tiếp | Không; cùng giới hạn như Back |
-| Nút Back trong flow | Transition `on="back"` của state hiện hành | Có, khi request và execution hợp lệ |
-| Nút Next trong flow | Transition `on="next"`, binding/validation và điều kiện | Có nếu transition được chấp nhận |
+| Browser Back | The browser's navigation history | No; it depends on whether a request reaches the server |
+| Browser Forward | The next history entry | No; same limitation as Back |
+| Flow Back button | The `on="back"` transition of the current state | Yes, when the request and execution are valid |
+| Flow Next button | The `on="next"` transition, binding/validation, and conditions | Yes, if the transition is accepted |
 
-Đừng gắn `window.history.back()` với ý nghĩa nghiệp vụ “đi về state trước”. Đó chỉ là thao tác lịch sử trình duyệt.
+Do not equate `window.history.back()` with the business meaning of "go to the previous state." That is only a browser history operation.
 
-## 5. Snapshot là gì và khi nào một snapshot cũ còn dùng được?
+## 5. What is a snapshot and when is an old snapshot still usable?
 
-Một snapshot hay continuation biểu diễn trạng thái của **một flow execution tại một thời điểm**: state đang hoạt động, dữ liệu scope và ngữ cảnh cần thiết để tiếp tục. Nếu repository còn giữ snapshot đó, một request tham chiếu đến khóa cũ có thể khôi phục chính trạng thái ấy.
+A snapshot or continuation represents the state of **a flow execution at a point in time**: the active state, scoped data, and context needed to resume. If the repository still retains that snapshot, a request referencing the old key can restore that exact state.
 
-Ví dụ về diễn tiến:
+Example progression:
 
 ~~~mermaid
 flowchart LR
     A["S1: passenger"] -->|"next"| B["S2: seat"]
     B -->|"next"| C["S3: review"]
-    C -.->|"Browser Back: hiện lại trang seat"| V["Trang seat cũ"]
-    V -.->|"submit với key S2"| R{"Repository còn S2?"}
-    R -->|"Có"| Y["Khôi phục S2 rồi xử lý event"]
-    R -->|"Không"| N["Không thể tiếp tục từ S2"]
+    C -.->|"Browser Back: redisplays seat page"| V["Old seat page"]
+    V -.->|"submit with key S2"| R{"Does repository still have S2?"}
+    R -->|"Yes"| Y["Restore S2 then process event"]
+    R -->|"No"| N["Cannot resume from S2"]
 ~~~
 
-Đây là **hai khả năng**, không phải một hành vi duy nhất trong mọi ứng dụng.
+These are **two possibilities**, not a single behavior across all applications.
 
-Nếu snapshot S2 còn hợp lệ, request có thể tiếp tục từ state `seat` ở thời điểm S2. Nếu snapshot đã bị loại bỏ, execution kết thúc, session hết hạn hoặc khóa không hợp lệ, Web Flow có thể báo lỗi không tìm thấy/không thể tiếp tục execution. Tên exception, cách render trang lỗi và chính sách phục hồi phụ thuộc phiên bản và cấu hình.
+If snapshot S2 is still valid, the request can resume from the `seat` state at time S2. If the snapshot has been evicted, the execution has ended, the session has expired, or the key is invalid, Web Flow may report an error that the execution cannot be found/resumed. Exception names, error page rendering, and recovery policies depend on the version and configuration.
 
-### 5.1. Snapshot không phải bản sao thời gian của database
+### 5.1. A snapshot is not a point-in-time copy of the database
 
-Giả sử S2 chứa `seatCode=12A`, nhưng người khác đã đặt chỗ 12A trước khi người dùng nhấn Next từ trang cũ. Khôi phục S2 **không khôi phục ghế 12A về trạng thái còn trống** trong database.
+Suppose S2 contains `seatCode=12A`, but someone else booked seat 12A before the user clicked Next from the old page. Restoring S2 **does not restore seat 12A to an available state** in the database.
 
-Một service đặt vé phải kiểm tra lại tồn kho/chỗ ngồi ngay lúc ghi dữ liệu. Nếu thao tác cuối đã được commit từ một request trước, việc khôi phục S2 cũng **không rollback** tác vụ đó.
+A booking service must recheck inventory/seat availability right at write time. If the final operation was already committed from a previous request, restoring S2 also **does not roll back** that operation.
 
-**Snapshot giữ trạng thái của flow, không phải transaction lịch sử của hệ thống.**
+**A snapshot preserves the state of the flow, not the system's transaction history.**
 
-### 5.2. Snapshot cũ có thể tạo nhánh mới
+### 5.2. An old snapshot can create a new branch
 
-Một người có thể:
+A user can:
 
-1. Chọn ghế 12A → đến review với snapshot S3.
-2. Back về trang chọn ghế mang khóa S2.
-3. Chọn ghế 12B → submit và tạo snapshot khác, ví dụ S4.
+1. Select seat 12A → reach review with snapshot S3.
+2. Go Back to the seat selection page carrying key S2.
+3. Select seat 12B → submit and create another snapshot, e.g., S4.
 
-S3 và S4 có thể đại diện cho hai nhánh từ một mốc cũ nếu cơ chế repository cho phép. Lịch sử trình duyệt có thể còn trang review hiển thị 12A; trang này **không nên được xem là nguồn sự thật** cho lựa chọn hiện thời.
+S3 and S4 can represent two branches from an earlier point if the repository mechanism permits it. Browser history may still have the review page showing 12A; this page **should not be treated as the source of truth** for the current selection.
 
-Không nên giả định “snapshot có số lớn hơn là đúng” hoặc “chỉ snapshot mới nhất được chấp nhận”. Cần dựa vào contract của repository đã cấu hình và các quy tắc nhất quán ở tầng nghiệp vụ.
+Do not assume "a snapshot with a higher number is correct" or "only the latest snapshot is accepted." You must rely on the contract of the configured repository and consistency rules at the business layer.
 
-## 6. Hiểu đúng tình huống Back rồi Forward
+## 6. Understanding the Back-then-Forward scenario correctly
 
-Giả sử trình duyệt có lịch sử:
+Suppose the browser has the history:
 
 ~~~text
 [Passenger K1] -> [Seat K2] -> [Review K3]
                                      ^
-                                    hiện tại
+                                  current
 ~~~
 
-Người dùng nhấn Back để xem Seat K2, rồi Forward để trở lại Review K3:
+The user clicks Back to view Seat K2, then Forward to return to Review K3:
 
 ~~~text
 Back:     [Passenger K1] -> [Seat K2] <- [Review K3]
                                   ^
-                                 đang xem
+                               viewing
 
 Forward:  [Passenger K1] -> [Seat K2] -> [Review K3]
                                                ^
-                                              đang xem
+                                            viewing
 ~~~
 
-Nếu hai trang được trả từ cache, **có thể chưa xảy ra request nào đến server**. Nếu trình duyệt tải lại, request có thể mang K2 hoặc K3, và kết quả tùy repository còn giữ snapshot tương ứng hay không.
+If both pages are served from cache, **no request may have reached the server at all**. If the browser reloads, the request may carry K2 or K3, and the outcome depends on whether the repository still retains the corresponding snapshot.
 
-Vì vậy, khi người dùng vừa Forward về Review K3:
+Therefore, when the user has just clicked Forward back to Review K3:
 
-- Dữ liệu hiển thị có thể là dữ liệu cũ.
-- Giá, số chỗ hoặc quyền xác nhận có thể đã thay đổi.
-- Snapshot K3 có thể không còn tồn tại.
-- Một nhánh khác của flow có thể đã hoàn thành nghiệp vụ.
+- The displayed data may be stale.
+- Prices, seat availability, or confirmation permissions may have changed.
+- Snapshot K3 may no longer exist.
+- Another branch of the flow may have already completed the business transaction.
 
-Không nên dùng việc hiện lại một trang review làm bằng chứng người dùng có thể `confirm` an toàn. Tại bước xác nhận, service cần kiểm tra lại mọi điều kiện trọng yếu.
+Do not use the reappearance of a review page as proof that the user can safely `confirm`. At the confirmation step, the service must reverify all critical conditions.
 
-### 6.1. Vì sao Forward đôi khi không còn mục để đi tới?
+### 6.1. Why does Forward sometimes have no entry left to go to?
 
-Lịch sử trình duyệt là một danh sách điều hướng. Khi đang ở mục cũ rồi thực hiện **một điều hướng mới**, trình duyệt thường loại phần lịch sử Forward không còn nằm trên nhánh mới. Đây là hành vi của trình duyệt, **không nhất thiết liên quan tới việc repository đã xóa snapshot tương ứng**.
+Browser history is a navigation list. When at an older entry and performing **a new navigation**, the browser typically discards the Forward history that is no longer on the new branch. This is browser behavior, **not necessarily related to whether the repository has deleted the corresponding snapshot**.
 
-Một trang cũ vẫn có thể tồn tại ở cache, bookmark hoặc tab khác. Vì vậy, “Forward đã biến mất” cũng không chứng minh execution cũ không thể được gửi lại.
+An old page can still exist in cache, bookmarks, or another tab. Therefore, "Forward has disappeared" also does not prove that an old execution cannot be resubmitted.
 
-## 7. Chuyển state qua event và lịch sử trình duyệt: ví dụ XML
+## 7. State transitions via events and browser history: XML example
 
-Xét flow `booking` dưới đây. Nó nhấn mạnh các event `next`, `back`, `edit`, `confirm`, `cancel`. Các thành phần Java, view và tích hợp MVC không được trình bày đầy đủ.
+Consider the `booking` flow below. It highlights the events `next`, `back`, `edit`, `confirm`, and `cancel`. Java components, views, and MVC integration are not shown in full.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,162 +264,162 @@ Xét flow `booking` dưới đây. Nó nhấn mạnh các event `next`, `back`, 
 </flow>
 ~~~
 
-**Cách áp dụng ví dụ:**
+**How to apply the example:**
 
-- Nếu người dùng muốn quay từ `seat` về `passenger`, nút Back trong ứng dụng nên gửi event `back`. Flow dùng transition được khai báo để cập nhật state.
-- Nếu người dùng muốn sửa từ `review`, event `edit` dẫn đến `seat`; đây là một đường đi hợp lệ trong định nghĩa flow.
-- Nếu người dùng nhấn Back của trình duyệt, không có gì bảo đảm event `back` hoặc `edit` được gửi.
-- `reserveOnce` là tên service minh họa cho thao tác có khả năng chống gọi lặp. Ví dụ giả định service/adaptor trả các outcome `success` hoặc `unavailable` tương ứng; khi triển khai phải cấu hình outcome và exception cụ thể.
+- If the user wants to go back from `seat` to `passenger`, the Back button in the application should send the `back` event. The flow uses the declared transition to update the state.
+- If the user wants to edit from `review`, the `edit` event leads to `seat`; this is a valid path in the flow definition.
+- If the user clicks browser Back, there is no guarantee that the `back` or `edit` event is sent.
+- `reserveOnce` is an illustrative service name for an operation capable of preventing duplicate calls. The example assumes the service/adapter returns outcomes `success` or `unavailable` respectively; during implementation, specific outcomes and exceptions must be configured.
 
-Lưu ý: `bind="false"` giúp bỏ qua binding khi thao tác chỉ điều hướng, nhưng **cũng có nghĩa dữ liệu mới gõ vào form chưa submit có thể không được lưu**. Nếu sản phẩm cần giữ cả thay đổi chưa xác nhận khi nhấn Back, hãy thiết kế binding và validation phù hợp, không gắn `bind="false"` một cách máy móc.
+Note: `bind="false"` skips binding when the action is purely navigational, but **it also means newly typed unsubmitted form data may not be saved**. If the product needs to preserve unconfirmed changes when clicking Back, design appropriate binding and validation rather than mechanically adding `bind="false"`.
 
-## 8. Khi nào nên dùng event Back thay vì History Back?
+## 8. When should you use a Back event instead of History Back?
 
-Đối với một wizard nghiệp vụ có thứ tự, **nút Back của ứng dụng có event và transition rõ ràng thường dễ kiểm soát hơn**. Đặc biệt khi:
+For an ordered business wizard, **an application Back button with an explicit event and transition is usually easier to control**. Especially when:
 
-- Các bước có rẽ nhánh; “bước trước” theo nghiệp vụ có thể không phải trang HTTP trước đó.
-- Có bước action-state hoặc decision-state không render trang.
-- Người dùng có thể mở tab khác, truy cập URL trực tiếp hoặc đi qua redirect.
-- Cần giữ bản nháp và quyết định có bind dữ liệu của form hiện tại hay không.
-- Cần test đường `next → back → next` nhất quán với flow definition.
+- Steps have branches; the business "previous step" may not be the previous HTTP page.
+- There are action-states or decision-states that do not render a page.
+- The user might open another tab, access a URL directly, or pass through redirects.
+- You need to keep a draft and decide whether to bind data from the current form.
+- You need to test the `next → back → next` path consistently with the flow definition.
 
-Tuy nhiên, người dùng vẫn sẽ sử dụng nút Back/Forward của trình duyệt. Ứng dụng cần **xử lý được** các request và màn hình cũ, thay vì kỳ vọng tất cả người dùng chỉ bấm nút điều hướng do mình cung cấp.
+However, users will still use the browser's Back/Forward buttons. The application needs to **handle** old requests and screens rather than expecting all users to only click the navigation buttons you provide.
 
-### 8.1. Không đồng bộ hai loại Back bằng cách phát event mù
+### 8.1. Do not synchronize the two types of Back by blindly firing events
 
-Ví dụ, lắng nghe sự kiện trình duyệt quay về trang cũ rồi **tự động gửi event `back`** có thể làm flow lùi thêm một bước ngoài ý muốn. Trình duyệt có thể đã khôi phục một snapshot cũ, hoặc chỉ hiển thị trang cache mà flow server vẫn ở state mới.
+For example, listening for the browser returning to an old page and then **automatically sending a `back` event** can move the flow back an extra unintended step. The browser may have restored an old snapshot, or merely displayed a cached page while the server flow is still in the new state.
 
-Thay vì tự động nhân đôi hành động, hãy thiết kế đường phục hồi trang cũ theo execution key, kiểm tra state phù hợp khi submit và hướng người dùng về trạng thái hợp lệ nếu khóa không còn dùng được.
+Instead of automatically duplicating actions, design a recovery path for old pages by execution key, check the appropriate state on submit, and guide the user to a valid state if the key is no longer usable.
 
-## 9. Bản nháp flowScope có giống dữ liệu đã lưu không?
+## 9. Is a flowScope draft the same as persisted data?
 
-Giữa các bước của flow, `flowScope` thường giữ dữ liệu bản nháp như tên, email, ghế đã chọn. Trong một snapshot cũ, `flowScope.booking.seatCode` có thể là `12A`; trong nhánh mới, nó là `12B`.
+Between flow steps, `flowScope` typically holds draft data such as name, email, and selected seat. In an old snapshot, `flowScope.booking.seatCode` might be `12A`; in a new branch, it is `12B`.
 
-Điều này khác hẳn một **đặt vé bền vững** đã commit trong database:
+This is completely different from a **durable booking** committed in the database:
 
-| Dữ liệu | Nơi quản lý điển hình | Tác động khi khôi phục snapshot cũ |
+| Data | Typical management location | Impact when restoring an old snapshot |
 | --- | --- | --- |
-| Bản nháp đang nhập | `flowScope` | Có thể trở về giá trị trong snapshot nếu repository hỗ trợ |
-| Thông báo hiển thị tại view | `flashScope`/`viewScope` | Phụ thuộc vòng đời scope và snapshot |
-| Danh sách ghế trống hiện tại | Service/database | Không tự quay về trạng thái quá khứ |
-| Vé đã đặt thành công | Database/giao dịch bên ngoài | Không tự bị hủy hay tạo lại chỉ vì Back |
-| Session đăng nhập | Spring Security/session | Phụ thuộc phiên và chính sách xác thực hiện tại |
+| Draft being entered | `flowScope` | Can revert to the value in the snapshot if the repository supports it |
+| Messages displayed in the view | `flashScope`/`viewScope` | Depends on scope lifecycle and snapshot |
+| Current available seat list | Service/database | Does not automatically revert to a past state |
+| Successfully booked ticket | Database/external transaction | Not automatically canceled or recreated just because of Back |
+| Login session | Spring Security/session | Depends on the current session and authentication policy |
 
-**Không lưu toàn bộ entity đang attached với JPA, JDBC connection hoặc dữ liệu lớn vào flowScope.** Dùng DTO nhỏ gọn, ID và các lựa chọn cần thiết; trước commit, tra cứu lại dữ liệu nguồn và xác minh bất biến nghiệp vụ.
+**Do not store whole attached JPA entities, JDBC connections, or large data in flowScope.** Use compact DTOs, IDs, and necessary selections; before commit, re-fetch source data and verify business invariants.
 
-### 9.1. Điều kiện nghiệp vụ thay đổi sau khi snapshot được tạo
+### 9.1. Business conditions change after the snapshot was created
 
-Giả sử người dùng có snapshot cũ với giá vé 1.200.000 đồng. Sau đó giá thay đổi. Nếu họ confirm từ một trang cũ, hệ thống phải dùng **chính sách giá hiện hành hoặc giá đã được khóa theo hợp đồng được lưu bền vững**. Không mặc định lấy số hiển thị từ HTML hoặc bản nháp snapshot làm giá được thanh toán.
+Suppose a user has an old snapshot with a ticket price of 1,200,000 VND. Later, the price changes. If they confirm from an old page, the system must use the **current pricing policy or a durably stored contractually locked price**. Do not default to taking the number displayed in HTML or the snapshot draft as the price to be paid.
 
-Tương tự, kiểm tra quyền truy cập, số ghế còn lại, hạn mức đặt và dữ liệu người dùng phải được xác nhận lại ở điểm ghi.
+Similarly, access permissions, remaining seat counts, booking quotas, and user data must be revalidated at the write point.
 
-## 10. Repository lưu snapshot quyết định điều gì?
+## 10. What does the snapshot storage repository determine?
 
-Trong Spring Web Flow, **FlowExecutionRepository** quản lý việc lưu, lấy lại và tiếp tục flow execution. Cấu hình repository/snapshot ảnh hưởng đến:
+In Spring Web Flow, **FlowExecutionRepository** manages saving, retrieving, and resuming flow executions. Repository/snapshot configuration affects:
 
-1. Liệu có thể tiếp tục bằng **khóa cũ** hay chỉ bằng trạng thái hiện hành.
-2. Có bao nhiêu snapshot được giữ cho mỗi execution.
-3. Cách hệ thống giới hạn số execution/conversation trong một phiên.
-4. Hành vi khi execution bị kết thúc, timeout hoặc khóa không hợp lệ.
-5. Chi phí bộ nhớ, tuần tự hóa và đồng thời khi nhiều flow cùng tồn tại.
+1. Whether execution can resume using an **old key** or only the current state.
+2. How many snapshots are retained per execution.
+3. How the system limits the number of executions/conversations in a session.
+4. Behavior when an execution ends, times out, or has an invalid key.
+5. Memory, serialization, and concurrency overhead when multiple flows coexist.
 
-Một repository có cơ chế **continuation** có thể lưu các snapshot lịch sử để hỗ trợ Back/Forward. Nhưng dung lượng không vô hạn: snapshot cũ có thể bị loại khi vượt giới hạn. Các loại repository và giá trị mặc định thay đổi theo phiên bản/cấu hình; **không nên dựa vào một con số mặc định chưa được kiểm tra**.
+A repository with a **continuation** mechanism can store historical snapshots to support Back/Forward. However, capacity is not infinite: old snapshots can be evicted when limits are exceeded. Repository types and default values vary by version/configuration; **do not rely on an unverified default number**.
 
-### 10.1. Phải kiểm thử đúng cấu hình đang triển khai
+### 10.1. Must test with the exact deployed configuration
 
-Nếu môi trường phát triển dùng một repository hỗ trợ nhiều snapshot nhưng production cấu hình khác, hành vi Back có thể khác. Hãy xác nhận:
+If the development environment uses a repository supporting multiple snapshots while production is configured differently, Back behavior may differ. Verify:
 
-- Repository và chính sách snapshot thực tế.
-- Cơ chế lưu session, replication hoặc session affinity trong môi trường nhiều node.
-- Thời gian timeout và giới hạn lưu execution.
-- Hành vi khi người dùng logout hoặc đổi quyền.
-- Cơ chế khóa/đồng thời khi hai request cùng tiếp tục một execution.
+- The actual repository and snapshot policy.
+- Session storage, replication, or session affinity mechanisms in a multi-node environment.
+- Timeout durations and execution storage limits.
+- Behavior when the user logs out or changes permissions.
+- Locking/concurrency mechanisms when two requests simultaneously resume the same execution.
 
-Một test chỉ thao tác next ở một tab chưa đủ để xác nhận trải nghiệm với snapshot cũ.
+A test that only clicks next in a single tab is not enough to verify the experience with old snapshots.
 
-## 11. Post/Redirect/Get và việc trang cũ xuất hiện trong lịch sử
+## 11. Post/Redirect/Get and old pages appearing in history
 
-Trong mô hình **Post/Redirect/Get (PRG)**, sau một POST xử lý form, server redirect sang một GET hiển thị trang kế tiếp. Nhờ đó, việc refresh GET thường tránh cảnh báo gửi lại POST ngay lập tức.
+In the **Post/Redirect/Get (PRG)** pattern, after a POST processes a form, the server redirects to a GET displaying the next page. As a result, refreshing the GET usually avoids an immediate POST resubmission warning.
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
     participant F as FlowExecutor
     B->>F: POST next (snapshot S1)
-    F->>F: Binding, validate, state mới
-    F-->>B: Redirect tới URL execution mới
-    B->>F: GET URL được redirect
-    F-->>B: HTML view mới
+    F->>F: Binding, validate, new state
+    F-->>B: Redirect to new execution URL
+    B->>F: GET redirected URL
+    F-->>B: New HTML view
 ~~~
 
-Spring Web Flow có cơ chế điều hướng/redirect khi flow tạm dừng ở view-state, nhưng việc sử dụng redirect và URL cụ thể phải được kiểm tra theo cấu hình.
+Spring Web Flow has navigation/redirect mechanisms when a flow pauses in a view-state, but the specific use of redirects and URLs must be verified according to configuration.
 
-**PRG cải thiện lịch sử trình duyệt; nó không biến snapshot cũ thành an toàn và không chống ghi trùng.** Hai POST song song hoặc retry sau timeout vẫn có thể gọi thao tác nghiệp vụ nhiều lần.
+**PRG improves browser history; it does not make old snapshots safe and does not prevent duplicate writes.** Two parallel POSTs or a retry after timeout can still invoke the business operation multiple times.
 
-### 11.1. Cache, bfcache và các trang có dữ liệu nhạy cảm
+### 11.1. Cache, bfcache, and pages with sensitive data
 
-Browser Back/Forward Cache có thể khôi phục toàn bộ trạng thái trang ngay trên trình duyệt, kể cả giá trị input trong một số trường hợp. Với dữ liệu nhạy cảm, ứng dụng cần chính sách cache phù hợp và không giả định một trang cũ được khôi phục là đã được xác thực lại.
+Browser Back/Forward Cache can restore the entire page state directly in the browser, including input values in some cases. For sensitive data, the application needs appropriate cache policies and must not assume a restored old page has been re-authenticated.
 
-Các header cache và hành vi bfcache khác nhau giữa trình duyệt/phiên bản; phải kiểm thử trên các trình duyệt mục tiêu. Dù HTML cũ còn hiển thị, API hoặc action phía server vẫn phải yêu cầu xác thực và phân quyền hiện hành.
+Cache headers and bfcache behavior differ across browsers/versions; you must test on target browsers. Even if old HTML remains visible, server-side APIs or actions must still require current authentication and authorization.
 
-## 12. Submit từ snapshot cũ: ba kết quả cần thiết kế
+## 12. Submitting from an old snapshot: three outcomes to design for
 
-Hãy xét người dùng nhấn Back để về trang `seat` cũ rồi gửi `next`.
+Consider a user clicking Back to return to an old `seat` page and then submitting `next`.
 
-| Tình huống | Điều có thể xảy ra | Thiết kế ứng dụng nên làm |
+| Scenario | What can happen | What the application design should do |
 | --- | --- | --- |
-| **Snapshot vẫn được giữ** | Web Flow khôi phục `seat`, bind seatCode mới, chọn transition `next` | Kiểm tra dữ liệu theo state và xác nhận điều kiện nghiệp vụ khi ghi |
-| **Snapshot đã bị loại hoặc execution không còn** | Request không thể tiếp tục flow cũ | Hiển thị thông báo hết hạn/trang không thể tiếp tục; cho bắt đầu lại hoặc phục hồi bản nháp bền vững |
-| **Snapshot còn nhưng dữ liệu nghiệp vụ đã thay đổi** | Form cũ có thể vượt qua vài kiểm tra hình thức | Service đối chiếu dữ liệu mới nhất, trả lỗi có thể sửa hoặc yêu cầu người dùng xác nhận lại |
+| **Snapshot is still retained** | Web Flow restores `seat`, binds the new seatCode, chooses the `next` transition | Validate data according to the state and verify business conditions on write |
+| **Snapshot was evicted or execution is gone** | The request cannot resume the old flow | Display an expiration/cannot-continue message; allow restarting or recovering a durable draft |
+| **Snapshot remains but business data changed** | The old form may pass a few syntactic checks | The service reconciles against the latest data, returns fixable errors, or asks the user to reconfirm |
 
-Không nên âm thầm lấy request submit cũ rồi **tạo execution mới ở bước cuối**, vì như vậy làm mất các điều kiện và quyền mà flow cũ đã thiết lập.
+Do not silently take an old submit request and **create a new execution at the final step**, because doing so loses the conditions and permissions established by the old flow.
 
-### 12.1. Tại sao không chỉ so sánh khóa “mới nhất”?
+### 12.1. Why not just compare for the "latest" key?
 
-Snapshot cũ có thể được sử dụng hợp lệ để sửa một bước trong flow, tùy repository. Chặn mọi khóa cũ có thể làm hỏng trải nghiệm Back/Forward. Ngược lại, cho phép mọi khóa cũ là nguy hiểm nếu dữ liệu nghiệp vụ thay đổi.
+An old snapshot can validly be used to edit a step in the flow, depending on the repository. Blocking every old key can break the Back/Forward experience. Conversely, allowing every old key is dangerous if business data changes.
 
-Hướng giải quyết thường là: **để repository quyết định snapshot có thể khôi phục hay không**, còn service kiểm soát dữ liệu bền vững và các bất biến nghiệp vụ. Nếu sản phẩm yêu cầu một workflow chỉ cho phép “phiên bản mới nhất”, thiết kế token/version nghiệp vụ có nguồn lưu bền vững và kiểm tra rõ ràng ở service.
+The typical solution is: **let the repository decide whether a snapshot can be restored**, while the service enforces durable data and business invariants. If the product requires a workflow that allows only the "latest version," design a durably stored business token/version and check it explicitly in the service.
 
-### 12.2. Thông báo phục hồi thân thiện
+### 12.2. Friendly recovery messages
 
-Thay vì hiển thị exception nội bộ hoặc đưa người dùng về trang trắng, một luồng lỗi có thể hiển thị:
+Instead of displaying an internal exception or sending the user to a blank page, an error flow can display:
 
-> Phiên thực hiện thao tác này đã hết hiệu lực. Bạn có thể bắt đầu lại hoặc tiếp tục từ bản nháp gần nhất nếu đã lưu.
+> The session for this operation has expired. You can start over or continue from the most recent draft if saved.
 
-Chỉ cung cấp tùy chọn “tiếp tục từ bản nháp” khi thực sự có cơ chế lưu bản nháp bền vững và xác minh được người dùng có quyền truy cập bản nháp đó.
+Only offer the "continue from draft" option when there is genuinely a durable draft storage mechanism and it is verified that the user has permission to access that draft.
 
-## 13. Đừng để Back làm lặp lại giao dịch đã commit
+## 13. Do not let Back repeat a committed transaction
 
-Rủi ro quan trọng nhất của snapshot cũ là **tái thực hiện tác dụng phụ**. Một người hoàn tất đặt vé rồi quay lại trang review cũ có thể gửi `confirm` lần nữa. Flow có thể không cho tiếp tục một execution đã kết thúc, nhưng **không được chỉ trông cậy vào điều đó** để bảo vệ nghiệp vụ.
+The most critical risk of old snapshots is **re-executing side effects**. A user who completes a booking and then goes back to the old review page may submit `confirm` again. The flow may refuse to resume a finished execution, but **you must not rely solely on that** to protect the business logic.
 
-Thiết kế một service đặt vé **idempotent** theo mã yêu cầu (request ID) duy nhất:
+Design an **idempotent** booking service keyed by a unique request ID:
 
 ~~~text
 reserveOnce(requestId, bookingDraft):
-  xác thực và phân quyền người gọi
-  bắt đầu transaction
-  tìm booking đã có với requestId
-  nếu đã tồn tại:
-      trả booking hiện có / kết quả đã xử lý
-  kiểm tra giá, hạn mức, ghế trống và dữ liệu hiện hành
-  tạo booking mới gắn requestId
+  authenticate and authorize caller
+  begin transaction
+  find existing booking with requestId
+  if already exists:
+      return existing booking / processed result
+  verify price, quota, seat availability, and current data
+  create new booking attached to requestId
   commit
-  trả booking mới
+  return new booking
 ~~~
 
-Mã giả trình bày nguyên tắc. Cần thêm **unique constraint** trên requestId (đúng phạm vi người dùng/tác vụ), kiểm soát cạnh tranh và xử lý xung đột transaction: một truy vấn “chưa tồn tại” rồi mới INSERT chưa đủ để ngăn hai request đồng thời.
+The pseudocode illustrates the principle. You must add a **unique constraint** on requestId (properly scoped to user/operation), concurrency control, and transaction conflict handling: a query checking "does not exist yet" followed by an INSERT is not enough to prevent two concurrent requests.
 
-Mã requestId phải được tạo theo nghiệp vụ và có vòng đời phù hợp; không nên dùng **execution key** như idempotency key bởi snapshot hoặc lần execution có thể thay đổi mà vẫn gắn với cùng một ý định đặt chỗ.
+The requestId must be generated per business intent and have an appropriate lifecycle; do not use the **execution key** as an idempotency key because the snapshot or execution instance may change while still tied to the same booking intent.
 
-### 13.1. Hủy flow không tự hủy booking
+### 13.1. Canceling a flow does not automatically cancel a booking
 
-Nếu người dùng đã commit booking và sau đó Back để nhấn Cancel trên trang cũ, transition `cancel` **chỉ kết thúc/điều hướng flow**. Để hủy booking thật sự cần một nghiệp vụ `cancelBooking` riêng, có kiểm tra quyền, trạng thái và chính sách hoàn tiền.
+If a user has already committed a booking and then goes Back to click Cancel on an old page, the `cancel` transition **only ends/navigates the flow**. Actually canceling a booking requires a separate `cancelBooking` business operation that checks permissions, status, and refund policies.
 
-Đối với nhiều bước đã tạo tài nguyên bền vững, cơ chế hoàn tác cần được thiết kế ở tầng service/transaction/saga, không trông đợi snapshot hoặc nút Back có khả năng “quay ngược thời gian”.
+For multiple steps that have already created durable resources, undo mechanisms must be designed at the service/transaction/saga layer, without expecting snapshots or the Back button to have the ability to "turn back time."
 
-## 14. Hai tab cùng một flow execution
+## 14. Two tabs sharing the same flow execution
 
-Một người có thể mở hai tab bằng cách nhân bản cùng trang review. Nếu cả hai tab dùng **cùng execution key**, chúng có thể cùng tham chiếu một snapshot. Tab A nhấn Confirm; tab B vẫn hiện review cũ rồi cũng nhấn Confirm.
+A user can open two tabs by duplicating the same review page. If both tabs use the **same execution key**, they may reference the same snapshot. Tab A clicks Confirm; tab B still displays the old review and then also clicks Confirm.
 
 ~~~mermaid
 flowchart TD
@@ -427,32 +427,32 @@ flowchart TD
     E --> B["Tab B: Confirm"]
     A --> S["Service reserveOnce"]
     B --> S
-    S --> D[("Unique requestId trong DB")]
-    D --> R["Tối đa một booking cho cùng ý định"]
+    S --> D[("Unique requestId in DB")]
+    D --> R["At most one booking for the same intent"]
 ~~~
 
-Web Flow/repository có cơ chế đồng thời riêng theo cấu hình, nhưng không thể thay thế ràng buộc unique và transaction khi hai request cùng thực hiện một nghiệp vụ.
+Web Flow/repositories have their own concurrency mechanisms depending on configuration, but they cannot replace unique constraints and transactions when two requests execute a business operation together.
 
-Khác với hai tab có **hai flow execution độc lập**, việc cùng dùng một execution có thể tạo xung đột khi khôi phục snapshot và xử lý event. Cần kiểm thử trường hợp này để quyết định hiển thị kết quả đã có, cảnh báo trang lỗi thời hay mời làm mới.
+Unlike two tabs having **two independent flow executions**, sharing one execution can create conflicts when restoring snapshots and processing events. You must test this case to decide whether to display the existing result, warn of a stale page, or invite a refresh.
 
-## 15. Kiểm thử Browser Back/Forward và snapshot cũ
+## 15. Testing Browser Back/Forward and old snapshots
 
-Kiểm thử nên kết hợp **flow-level test** với **integration/browser test**. Test flow bằng cách gửi event thường không mô phỏng được toàn bộ lịch sử và cache của trình duyệt.
+Testing should combine **flow-level tests** with **integration/browser tests**. Flow tests that send events typically do not simulate the browser's full history and cache.
 
-| Kịch bản | Thao tác | Kết quả mong muốn |
+| Scenario | Action | Expected outcome |
 | --- | --- | --- |
-| Back trong flow | Ở `seat`, gửi event `back` | Chuyển sang `passenger` và giữ bản nháp phù hợp |
-| Back của trình duyệt | Tới `review`, nhấn Browser Back | Có thể thấy `seat` cũ; không tự giả định server đã lùi state |
-| Forward của trình duyệt | Sau Back, nhấn Forward | Không tự xác nhận nghiệp vụ; dữ liệu cũ được xử lý an toàn |
-| Submit khóa cũ còn hợp lệ | Từ trang `seat` cũ, gửi `next` | Tùy repository, khôi phục state đúng rồi validation lại |
-| Snapshot đã bị loại | Dùng khóa rất cũ sau khi vượt giới hạn snapshot | Thông báo không thể tiếp tục, không phát sinh side effect |
-| Session đã hết hạn | Gửi form cũ sau timeout | Yêu cầu bắt đầu lại hoặc phục hồi bản nháp đúng quyền |
-| Back sau completed | Hoàn tất rồi quay lại review cũ và confirm | Không tạo booking thứ hai |
-| Hai tab một execution | Cả hai submit confirm gần như đồng thời | Một ý định không tạo hai booking |
-| Dữ liệu ngoài thay đổi | Ghế đã bị người khác giữ trước | Service báo không còn chỗ, cho chọn lại |
-| CSRF/auth thay đổi | Logout, rồi submit form cũ | Từ chối hành động theo chính sách bảo mật hiện hành |
+| Back inside the flow | At `seat`, send `back` event | Transitions to `passenger` and preserves the draft appropriately |
+| Browser Back | Reach `review`, click Browser Back | May see old `seat`; do not assume the server rolled back state |
+| Browser Forward | After Back, click Forward | Does not auto-confirm business action; stale data is handled safely |
+| Submit valid old key | From old `seat` page, send `next` | Depending on repository, restores the right state then revalidates |
+| Snapshot evicted | Use a very old key after exceeding snapshot limit | Reports inability to continue, produces no side effects |
+| Session expired | Submit old form after timeout | Prompts to start over or recover draft with proper authorization |
+| Back after completed | Finish then return to old review and confirm | Does not create a second booking |
+| Two tabs one execution | Both submit confirm nearly simultaneously | One intent does not create two bookings |
+| External data changed | Seat was already taken by someone else | Service reports no seat available, lets user choose again |
+| CSRF/auth changed | Log out, then submit old form | Rejects action per current security policy |
 
-### 15.1. Test flow transition (mã giả)
+### 15.1. Flow transition test (pseudocode)
 
 ~~~text
 execution = startFlow("booking")
@@ -466,39 +466,39 @@ assertState(execution, "passenger")
 assertFlowData(execution, "booking.email", validPassenger.email)
 ~~~
 
-Đây là **pseudocode**, không phải API Java có thể biên dịch nguyên văn. Nó kiểm tra event `back` của flow, **chưa chứng minh Browser Back hoạt động đúng**.
+This is **pseudocode**, not Java API code that compiles verbatim. It tests the flow's `back` event; **it does not yet prove Browser Back works properly**.
 
-### 15.2. Test trình duyệt thật
+### 15.2. Real browser testing
 
-Với Playwright, Selenium hoặc công cụ kiểm thử browser được dự án sử dụng, cần:
+With Playwright, Selenium, or whichever browser testing tool the project uses, you need to:
 
-1. Mở flow và đi qua các bước đến review.
-2. Ghi nhận URL hiện tại và trạng thái render, không hardcode execution key.
-3. Dùng thao tác **Back/Forward thật** của browser.
-4. Submit từ trang cũ và kiểm tra phản hồi theo cấu hình repository.
-5. Lặp lại với cache/bfcache, timeout, logout, nhiều tab và dữ liệu database thay đổi.
-6. Xác minh số bản ghi thực tế sau double-submit/Back-confirm.
+1. Open the flow and step through to review.
+2. Record the current URL and rendered state without hardcoding execution keys.
+3. Use real browser **Back/Forward** actions.
+4. Submit from the old page and check the response according to the repository configuration.
+5. Repeat with cache/bfcache, timeout, logout, multiple tabs, and changed database data.
+6. Verify the actual record count after double-submit/Back-confirm.
 
-**Kết quả “hiện đúng giao diện” và “không ghi dữ liệu trùng” phải được kiểm tra riêng.**
+**"Displays the right UI" and "does not write duplicate data" must be verified separately.**
 
-## 16. Checklist thiết kế luồng tương tác hỗ trợ lịch sử trình duyệt
+## 16. Design checklist for interactive flows supporting browser history
 
-Trước khi đưa một flow nhiều bước vào môi trường thực tế, trả lời được các câu hỏi:
+Before releasing a multi-step flow to production, be able to answer these questions:
 
-1. Mỗi view-state có event `back`/`edit` rõ ràng không? Đường đi quay lại có đúng quy trình nghiệp vụ không?
-2. Event `back` có cần giữ dữ liệu mới nhập hay nên bỏ qua binding?
-3. Repository hiện dùng có hỗ trợ snapshot/continuation không, giới hạn là bao nhiêu và timeout thế nào?
-4. Browser Back/Forward có thể trả về cache hay phát GET/POST nào? Có trường hợp form giữ khóa cũ không?
-5. Khi snapshot không thể khôi phục, người dùng được báo gì và đi tiếp thế nào?
-6. Có dữ liệu nghiệp vụ nào có thể đổi giữa lúc render và confirm? Service có kiểm tra lại không?
-7. Action ghi có idempotency key riêng và unique constraint phù hợp không?
-8. Khi người dùng logout hoặc mất quyền, form cũ có còn thực hiện thao tác được không?
-9. Khi session hết hạn, có bản nháp bền vững cho phép phục hồi đúng quyền hay không?
-10. Đã kiểm thử trên browser mục tiêu và trong cấu hình repository/session tương đương production chưa?
+1. Does every view-state have clear `back`/`edit` events? Do return paths match the business process?
+2. Should the `back` event preserve newly entered data or skip binding?
+3. Does the repository in use support snapshots/continuations, what is the limit, and what is the timeout?
+4. What cache returns or GET/POST requests might Browser Back/Forward trigger? Are there cases where a form keeps an old key?
+5. When a snapshot cannot be restored, what is the user told and how do they proceed?
+6. Can any business data change between render and confirm? Does the service recheck it?
+7. Do write actions have a dedicated idempotency key and appropriate unique constraint?
+8. When a user logs out or loses permissions, can an old form still perform operations?
+9. When a session expires, is there a durable draft allowing recovery with proper authorization?
+10. Has it been tested on target browsers and with a repository/session configuration equivalent to production?
 
-## 17. Bài thực hành: một trang cũ, hai kết quả khác nhau
+## 17. Practice exercise: one old page, two different outcomes
 
-Cho flow `hotelReservation`:
+Given the `hotelReservation` flow:
 
 ~~~mermaid
 flowchart LR
@@ -511,30 +511,30 @@ flowchart LR
     V -->|edit| R
 ~~~
 
-Người dùng chọn phòng A ở trang room, đến review rồi nhấn Browser Back. Trang room cũ xuất hiện.
+The user selects room A on the room page, reaches review, and then clicks Browser Back. The old room page appears.
 
-**Bài tập:**
+**Exercises:**
 
-1. Mô tả chính xác những gì Browser Back đã làm trên trình duyệt và những gì **chưa thể kết luận** về flow execution trên server.
-2. Giả định repository **còn snapshot** của room. Nếu người dùng chọn phòng B và nhấn Next từ form cũ, vẽ nhánh execution mới và chỉ ra dữ liệu nào được cập nhật.
-3. Giả định snapshot room đã bị loại. Nêu thông báo phù hợp và cách người dùng có thể bắt đầu lại hoặc khôi phục bản nháp.
-4. Nếu người dùng Forward trở lại review phòng A rồi nhấn Confirm, cần kiểm tra lại những điều kiện nào?
-5. Sau khi đặt phòng thành công, người dùng Back và gửi Confirm lần nữa. Thiết kế requestId/unique constraint để không tạo hai reservation.
-6. Kiểm thử trường hợp hai tab cùng dùng một execution key. Tách kiểm thử điều hướng và kiểm thử số bản ghi thực tế.
-7. Giải thích tại sao event `edit` trong flow an toàn về mặt mô hình hóa đường đi nhưng vẫn chưa đủ để bảo vệ giá phòng và tình trạng phòng trống.
+1. Describe precisely what Browser Back did in the browser and what **cannot yet be concluded** about the flow execution on the server.
+2. Assume the repository **still has the snapshot** of room. If the user selects room B and clicks Next from the old form, draw the new execution branch and indicate which data is updated.
+3. Assume the room snapshot has been evicted. State an appropriate message and how the user can restart or recover a draft.
+4. If the user clicks Forward back to the review of room A and then clicks Confirm, what conditions need to be rechecked?
+5. After booking successfully, the user goes Back and submits Confirm again. Design a requestId/unique constraint so two reservations are not created.
+6. Test the case of two tabs using the same execution key. Separate navigation testing from actual database record count testing.
+7. Explain why the `edit` event in the flow is safe in terms of modeling paths yet still insufficient to protect room rates and room availability.
 
-**Gợi ý:** Hãy lập bảng gồm bốn cột: `Browser page`, `Execution key`, `State được repository khôi phục`, `Trạng thái nghiệp vụ trong database`. Với mỗi hành động, ghi rõ điều gì biết chắc và điều gì còn phụ thuộc cấu hình.
+**Hint:** Create a four-column table: `Browser page`, `Execution key`, `State restored by repository`, `Business state in database`. For each action, clearly note what is known for sure and what still depends on configuration.
 
-## 18. Câu hỏi tự kiểm tra và tổng kết
+## 18. Self-check questions and summary
 
-**Tự kiểm tra:**
+**Self-check:**
 
-1. Vì sao Browser Back không đồng nghĩa với việc phát event `back`?
-2. Điều kiện nào khiến một khóa execution cũ có thể khôi phục được, và điều kiện nào khiến nó bị từ chối?
-3. Snapshot cũ chứa `seatCode=12A` có khôi phục ghế 12A về trạng thái còn trống trong database không?
-4. Vì sao sau khi quay Back rồi tạo nhánh mới, trang Forward cũ có thể không còn đáng tin?
-5. PRG giúp tránh vấn đề nào, và vì sao vẫn phải có idempotency khi confirm?
-6. Khi người dùng đã thanh toán rồi nhấn Cancel từ trang cũ, chuyện gì phải do service nghiệp vụ xử lý?
-7. Test event `back` bằng FlowExecutor đã đủ thay thế kiểm thử Browser Back/Forward chưa?
+1. Why is Browser Back not synonymous with firing a `back` event?
+2. What conditions allow an old execution key to be restored, and what conditions cause it to be rejected?
+3. Does an old snapshot containing `seatCode=12A` restore seat 12A to available in the database?
+4. Why might an old Forward page no longer be trustworthy after going Back and creating a new branch?
+5. What problem does PRG help avoid, and why is idempotency still required at confirm?
+6. When a user has already paid and then clicks Cancel from an old page, what must be handled by the business service?
+7. Is testing the `back` event with FlowExecutor sufficient to replace Browser Back/Forward testing?
 
-Nút **Back/Forward** điều khiển **lịch sử trang của trình duyệt**, trong khi **state/event/transition** điều khiển **hành trình nghiệp vụ của Web Flow**. Một request gửi từ trang cũ có thể tiếp tục từ snapshot trước đó nếu repository còn hỗ trợ, hoặc phải được xử lý như một request không thể phục hồi. Ở cả hai trường hợp, **scope và snapshot chỉ bảo quản ngữ cảnh flow**; tính hợp lệ của dữ liệu, quyền thực hiện, transaction và idempotency phải được kiểm tra tại tầng service/database.
+**Back/Forward** buttons control **browser page history**, whereas **states/events/transitions** control **the Web Flow business journey**. A request sent from an old page may resume from a previous snapshot if the repository still supports it, or it must be handled as an unrecoverable request. In both cases, **scopes and snapshots only preserve flow context**; data validity, execution permissions, transactions, and idempotency must be enforced at the service/database layer.

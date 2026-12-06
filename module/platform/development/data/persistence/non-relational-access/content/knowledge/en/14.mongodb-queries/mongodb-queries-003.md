@@ -1,22 +1,22 @@
-# Projection, sort, limit và phân trang theo khóa
+# Projection, Sort, Limit, and Keyset Pagination
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Xây dựng truy vấn MongoDB có **filter, projection, sort và limit** với đúng ngữ nghĩa của từng thành phần.
-- Phân biệt việc giảm số trường trả về (*projection*) với giới hạn số document trả về (*limit*), tránh vô tình lộ dữ liệu không được phép.
-- Thiết kế thứ tự sắp xếp **xác định** bằng trường sắp xếp chính và khóa phân biệt duy nhất.
-- Giải thích tại sao `skip`/offset dễ chậm khi trang sâu và có thể dịch trang khi dữ liệu thay đổi.
-- Viết điều kiện **keyset/seek pagination** cho nhiều trường với chiều sắp xếp hỗn hợp và tạo cursor an toàn.
-- Hiện thực API truy vấn bằng **MongoDB Java Sync Driver** và kiểm tra compound index bằng `explain("executionStats")`.
-- Kiểm thử dữ liệu có cùng timestamp, document được tạo/xóa giữa các trang, cursor sai, tenant khác và kết quả không còn nhất quán.
+- Build MongoDB queries combining **filter, projection, sort, and limit** with the exact semantics of each component.
+- Distinguish reducing returned fields (*projection*) from bounding returned document count (*limit*), avoiding accidental leakage of unauthorized data.
+- Design **deterministic** sort orders using primary sort fields and a unique tie-breaker.
+- Explain why `skip`/offset slows down on deep pages and can shift pages when data changes.
+- Write **keyset/seek pagination** predicates across multiple fields with mixed sort directions and generate safe cursors.
+- Implement query APIs with the **MongoDB Java Sync Driver** and verify compound indexes using `explain("executionStats")`.
+- Test equal timestamps, documents created/deleted between pages, invalid cursors, other tenants, and non-snapshot result changes.
 
-## 1. Bối cảnh của bài học
+## 1. Context of the Lesson
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java truy cập nhiều mô hình NoSQL: document qua MongoDB, key-value qua Redis, wide-column qua Cassandra và graph qua Neo4j. Bài học trong chương **Truy vấn MongoDB** tập trung vào những thao tác đọc một tập document theo điều kiện và trả kết quả qua API.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java accesses multiple NoSQL models: document via MongoDB, key-value via Redis, wide-column via Cassandra, and graph via Neo4j. This lesson in the **MongoDB Queries** chapter focuses on reading a set of documents matching conditions and returning paginated results through an API.
 
-Giả sử hệ thống bán hàng lưu đơn trong collection `orders`:
+Suppose a sales system stores orders in the `orders` collection:
 
 ~~~javascript
 {
@@ -28,19 +28,19 @@ Giả sử hệ thống bán hàng lưu đơn trong collection `orders`:
   createdAt: ISODate("2026-11-29T08:30:00.000Z"),
   totalAmountMinor: NumberLong(780000),
   shippingAddress: {
-    recipient: "Khách hàng A",
-    line1: "Địa chỉ giao hàng"
+    recipient: "Customer A",
+    line1: "Shipping Address"
   },
-  internalNote: "Cần kiểm tra thủ công",
+  internalNote: "Requires manual review",
   version: NumberLong(7)
 }
 ~~~
 
-API cần đáp ứng yêu cầu:
+The API must satisfy the requirement:
 
-> Liệt kê **20 đơn `PAID` mới nhất của tenant đang đăng nhập**, có thể chuyển sang trang tiếp theo, chỉ trả ID, mã đơn, thời gian tạo và số tiền.
+> List the **20 newest `PAID` orders of the logged-in tenant**, allow advancing to the next page, and return only ID, order number, creation time, and amount.
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~json
 {
@@ -57,27 +57,27 @@ API cần đáp ứng yêu cầu:
 }
 ~~~
 
-Không nên giải quyết bằng `find()` không filter, lấy toàn bộ collection về Java, sort trong bộ nhớ và cắt 20 phần tử. MongoDB phải thực hiện **lọc, sắp xếp và giới hạn** ở server với index phù hợp; Java chỉ giải mã phần dữ liệu cần thiết.
+Do not solve this by running `find()` unfiltered, fetching the whole collection into Java, sorting in memory, and slicing 20 items. MongoDB must perform **filtering, sorting, and limiting** server-side with an appropriate index; Java only decodes the data actually needed.
 
-### 1.1. Mẫu truy vấn (*query pattern*) cần ghi rõ
+### 1.1. Query Pattern to Specify Explicitly
 
 ~~~text
 Operation: orders.listPaid
-Scope: tenantId từ security context
+Scope: tenantId from security context
 Filter: tenantId = ? AND status = PAID
 Sort: createdAt DESC, _id ASC
 Projection: _id, orderNo, createdAt, totalAmountMinor
-Page size: 1..100, mặc định 20
+Page size: 1..100, default 20
 Cursor: last createdAt + last _id + filter binding
-Consistency: danh sách có thể thay đổi giữa các request
-Auth: không cho caller tự chọn tenantId của người khác
+Consistency: list may change between requests
+Auth: do not allow caller to pick another tenantId
 ~~~
 
-Thiết kế trên quyết định loại index, format cursor và cả độ chính xác của phân trang. Nếu chỉ nói “sort mới nhất” nhưng không xác định cách xử lý hai đơn có cùng `createdAt`, thứ tự có thể không ổn định.
+This design dictates index selection, cursor format, and pagination correctness. Simply saying "sort newest first" without specifying how ties on `createdAt` are resolved leads to nondeterministic ordering.
 
-## 2. Các bước của một truy vấn MongoDB
+## 2. Stages of a MongoDB Query
 
-### 2.1. `find`: xác định tập document ứng viên
+### 2.1. `find`: Identifying Candidate Documents
 
 ~~~javascript
 db.orders.find({
@@ -86,23 +86,23 @@ db.orders.find({
 });
 ~~~
 
-Filter là điều kiện **ở phía server**. Với multi-tenant, `tenantId` phải lấy từ ngữ cảnh được xác thực, không tin giá trị bất kỳ trong query parameter của client.
+Filters execute **on the server**. In multi-tenant systems, `tenantId` must come from the authenticated context—never trust an arbitrary value from a client query parameter.
 
-Các toán tử cần biết:
+Key operators to know:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 | --- | --- | --- |
-| Bằng giá trị | So khớp trường | `{status: "PAID"}` |
-| `$in` | Thuộc tập giá trị | `{status: {$in:["PAID","SHIPPED"]}}` |
-| `$gte`, `$gt` | Lớn hơn hoặc bằng, lớn hơn | `{createdAt: {$gte: ISODate(...)}}` |
-| `$lte`, `$lt` | Nhỏ hơn hoặc bằng, nhỏ hơn | `{createdAt: {$lt: ISODate(...)}}` |
-| `$and` | Kết hợp điều kiện | `{$and:[{tenantId:"shop-a"},{status:"PAID"}]}` |
-| `$or` | Một trong các nhánh điều kiện | Dùng cho cursor nhiều trường |
-| `$exists` | Có hoặc thiếu trường | `{deletedAt: {$exists:false}}` |
+| Equality | Matches field value | `{status: "PAID"}` |
+| `$in` | Belongs to value set | `{status: {$in:["PAID","SHIPPED"]}}` |
+| `$gte`, `$gt` | Greater than or equal, greater than | `{createdAt: {$gte: ISODate(...)}}` |
+| `$lte`, `$lt` | Less than or equal, less than | `{createdAt: {$lt: ISODate(...)}}` |
+| `$and` | Combines conditions | `{$and:[{tenantId:"shop-a"},{status:"PAID"}]}` |
+| `$or` | Any branch matches | Used for multi-field cursors |
+| `$exists` | Field present or missing | `{deletedAt: {$exists:false}}` |
 
-Không tự ghép JSON query từ chuỗi do người dùng nhập nếu có thể dùng builder và whitelist trường được truy vấn. Phân biệt rõ **lọc** với **projection**: loại một trường khỏi kết quả không khiến document chứa trường đó bị loại khỏi tập tìm kiếm.
+Never assemble JSON queries from raw user strings when builders and field allowlists can be used. Clearly separate **filtering** from **projection**: excluding a field from the projection does not exclude documents containing that field from search matches.
 
-### 2.2. `projection`: chọn trường cần trả
+### 2.2. `projection`: Selecting Fields to Return
 
 ~~~javascript
 db.orders.find(
@@ -116,11 +116,11 @@ db.orders.find(
 );
 ~~~
 
-Kết quả **không chứa** `shippingAddress`, `internalNote`, `customerId` hoặc `version` vì projection chỉ giữ những trường được nêu.
+The output **omits** `shippingAddress`, `internalNote`, `customerId`, and `version` because the projection retains only the listed fields.
 
-Projection là cách hạn chế lượng dữ liệu trả về, **không thay thế phân quyền**. Người dùng cần được phép xem document ngay từ đầu, và những field nhạy cảm không nên được truy vấn/trả về vô điều kiện ở đường API công khai.
+Projection limits returned data volume; it **does not replace authorization**. The user must be authorized to read those documents in the first place, and sensitive fields should never be queried or returned unconditionally on public API paths.
 
-### 2.3. `sort`: xác định thứ tự
+### 2.3. `sort`: Defining Order
 
 ~~~javascript
 db.orders.find({
@@ -131,14 +131,14 @@ db.orders.find({
 });
 ~~~
 
-- `1` là chiều tăng dần (*ascending*).
-- `-1` là chiều giảm dần (*descending*).
-- `createdAt: -1` trả đơn mới nhất trước.
-- `_id: 1` là **tie-breaker** khi nhiều document có cùng thời gian tạo.
+- `1` means ascending.
+- `-1` means descending.
+- `createdAt: -1` puts the newest orders first.
+- `_id: 1` acts as a **tie-breaker** when multiple documents share the same creation time.
 
-Thứ tự của các trường trong sort là quan trọng. Nếu đổi thành `{_id:1,createdAt:-1}`, hệ sẽ ưu tiên ID trước thời gian, không còn là danh sách mới nhất.
+Field order in `sort` matters. Reversing it to `{_id:1,createdAt:-1}` prioritizes ID ahead of timestamp, no longer yielding a newest-first list.
 
-### 2.4. `limit`: giới hạn số document trả về
+### 2.4. `limit`: Bounding Returned Documents
 
 ~~~javascript
 db.orders.find({
@@ -148,11 +148,11 @@ db.orders.find({
 }).limit(20);
 ~~~
 
-`limit(20)` giới hạn tối đa 20 document. Nó không đảm bảo có đủ 20 kết quả; tenant có thể chỉ có 8 đơn `PAID`.
+`limit(20)` caps results at up to 20 documents. It does not guarantee 20 results exist; the tenant might only have 8 `PAID` orders.
 
-**Không sort mà chỉ limit** sẽ không bảo đảm “20 đơn mới nhất”. Một kết quả có vẻ đúng trên tập nhỏ không có nghĩa nó ổn định khi planner thay đổi hoặc collection có thêm dữ liệu.
+Calling **`limit` without `sort`** does not guarantee "the 20 newest orders". An order that appears right on a small dataset is not guaranteed to remain stable when the query planner changes or the collection grows.
 
-### 2.5. Ghép bốn thành phần
+### 2.5. Combining All Four Components
 
 ~~~javascript
 db.orders.find(
@@ -172,23 +172,23 @@ db.orders.find(
 }).limit(20);
 ~~~
 
-Đây là câu truy vấn nền của bài. MongoDB có thể tối ưu thứ tự xử lý vật lý bằng query planner, nhưng **ngữ nghĩa kết quả** là: tập document khớp filter, trả các trường theo projection, sắp xếp và giới hạn.
+This is the baseline query for the lesson. MongoDB may physically optimize execution order via the query planner, but the **result semantics** are: the set of documents matching the filter, projected to the specified fields, sorted, and limited.
 
-## 3. Projection: nhỏ hơn, an toàn hơn, nhưng phải hiểu rõ luật
+## 3. Projection: Smaller and Safer, but Rules Must Be Understood
 
-### 3.1. Inclusion và exclusion
+### 3.1. Inclusion and Exclusion
 
 Inclusion projection:
 
 ~~~javascript
-// _id được bao gồm mặc định nếu không chỉ định loại bỏ.
+// _id is included by default unless explicitly excluded.
 db.orders.find(
   { tenantId: "shop-a" },
   { orderNo: 1, status: 1 }
 );
 ~~~
 
-Nếu không muốn `_id`:
+If `_id` is not wanted:
 
 ~~~javascript
 db.orders.find(
@@ -206,21 +206,21 @@ db.orders.find(
 );
 ~~~
 
-**Không trộn inclusion và exclusion cho các field thông thường trong cùng projection.** Ngoại lệ quen thuộc là `_id: 0` có thể dùng cùng các field inclusion. Các toán tử đặc biệt có luật riêng và phải xem tài liệu theo phiên bản.
+**Do not mix inclusion and exclusion for regular fields in the same projection.** The well-known exception is `_id: 0` alongside included fields. Special projection operators have their own rules and should be checked in version-specific documentation.
 
-| Projection | Hiểu đúng |
+| Projection | Accurate interpretation |
 | --- | --- |
-| `{orderNo:1,status:1}` | Chỉ các field này và `_id` |
-| `{_id:0,orderNo:1}` | Chỉ `orderNo`, không có `_id` |
-| `{internalNote:0}` | Mọi field khác, trừ `internalNote` |
-| `{orderNo:1,internalNote:0}` | Không phải tổ hợp inclusion/exclusion hợp lệ thông thường |
-| `{}` | Không giới hạn field theo projection; trả document đầy đủ |
+| `{orderNo:1,status:1}` | Only these fields plus `_id` |
+| `{_id:0,orderNo:1}` | Only `orderNo`, without `_id` |
+| `{internalNote:0}` | All other fields except `internalNote` |
+| `{orderNo:1,internalNote:0}` | Not a valid standard inclusion/exclusion combination |
+| `{}` | No projection field restriction; returns full document |
 
-**Khuyến nghị cho public API:** ưu tiên whitelist inclusion projection. Exclusion có thể vô tình lộ một field mới khi schema phát triển mà danh sách loại trừ chưa được cập nhật.
+**Recommendation for public APIs:** Prefer allowlist inclusion projections. Exclusion projections can accidentally leak newly added schema fields if the exclusion list is not updated.
 
-### 3.2. Nested field và array
+### 3.2. Nested Fields and Arrays
 
-Document có:
+Document contains:
 
 ~~~javascript
 {
@@ -233,7 +233,7 @@ Document có:
 }
 ~~~
 
-Chỉ lấy một nested field:
+Select only one nested field:
 
 ~~~javascript
 db.orders.find(
@@ -242,9 +242,9 @@ db.orders.find(
 );
 ~~~
 
-Kết quả vẫn giữ cấu trúc object con, nhưng chỉ chứa `customer.displayName` theo đường dẫn projection. Nếu cần đặt tên phẳng hoặc tính toán field, có thể dùng aggregation `$project` với khả năng biểu thức phù hợp.
+The result retains the nested object structure, containing only `customer.displayName` along the projected path. To flatten field names or compute values, use aggregation `$project` with supported expressions.
 
-Giới hạn phần tử array:
+Limiting array elements:
 
 ~~~javascript
 db.orders.find(
@@ -253,35 +253,35 @@ db.orders.find(
 );
 ~~~
 
-`$slice` ở projection giới hạn phần tử array trong **document được trả về**. Nó **không** giới hạn số document của query. Muốn tối đa 20 document, vẫn cần `limit(20)`.
+`$slice` in a projection limits array elements inside each **returned document**. It **does not** limit the number of documents returned by the query. To get at most 20 documents, `limit(20)` is still required.
 
-### 3.3. Covered query và chi phí đọc document
+### 3.3. Covered Queries and Document Fetch Cost
 
-Một index có thể chứa đủ field cho điều kiện, sort và projection, cho phép một số truy vấn lấy kết quả từ index mà không fetch toàn document (*covered query*). Nhưng:
+An index can contain all fields needed by the filter, sort, and projection, allowing certain queries to be served purely from the index without fetching full documents (*covered query*). However:
 
-- Không phải thêm mọi field vào index luôn tốt: index lớn hơn làm tăng chi phí ghi, RAM/disk và công việc bảo trì.
-- Query với array, collation, điều kiện đặc biệt hoặc projection ngoài index có thể vẫn cần FETCH.
-- Với document nhỏ và page size 20, fetch vài document có thể rẻ hơn duy trì một index rất rộng.
+- Adding every field to an index is not always beneficial: larger indexes increase write cost, RAM/disk usage, and maintenance overhead.
+- Queries involving arrays, collations, special predicates, or projections outside the index may still require `FETCH`.
+- For small documents and a page size of 20, fetching a few documents can be cheaper than maintaining a very wide index.
 
-Vì vậy hãy **đo `totalDocsExamined`, `totalKeysExamined`, `nReturned`** trước khi tối ưu bằng cách tăng field trong index.
+Therefore, **measure `totalDocsExamined`, `totalKeysExamined`, and `nReturned`** before optimizing by adding more fields to an index.
 
-### 3.4. Projection không phải cơ chế bảo mật duy nhất
+### 3.4. Projection Is Not the Sole Security Mechanism
 
-Giả sử user chỉ được xem các đơn của `shop-a`, một inclusion projection chọn đúng bốn trường vẫn sai nếu filter cho phép lấy document của `shop-b`.
+Suppose a user is only allowed to view `shop-a` orders; an inclusion projection selecting the exact four fields is still broken if the filter allows reading `shop-b` documents.
 
-Thiết kế bảo vệ cần kết hợp:
+Defense in depth requires combining:
 
-1. Xác định tenant từ token/security context đáng tin cậy.
-2. Bắt buộc đưa tenant vào filter.
-3. Chỉ cho phép các trường/sort/filter được định nghĩa trong API.
-4. Mapper trả DTO riêng, không serialize raw `Document`.
-5. Kiểm soát log, trace, debug query và audit.
+1. Extracting the tenant from a trusted token/security context.
+2. Enforcing the tenant predicate in the filter.
+3. Allowing only API-defined fields, sorts, and filters.
+4. Mapping to a dedicated DTO instead of serializing raw `Document` objects.
+5. Controlling logs, traces, debug queries, and audits.
 
-## 4. Sort phải ổn định mới phân trang đúng
+## 4. Sort Must Be Deterministic for Correct Pagination
 
-### 4.1. Một timestamp không nhất thiết là duy nhất
+### 4.1. A Timestamp Is Not Necessarily Unique
 
-Giả sử:
+Suppose:
 
 | `_id` | `createdAt` (UTC) |
 | --- | --- |
@@ -290,9 +290,9 @@ Giả sử:
 | `o-101` | 08:30:00.000 |
 | `o-104` | 08:29:00.000 |
 
-Chỉ sort `{createdAt:-1}` không định nghĩa rõ thứ tự giữa `o-101`, `o-102` và `o-103`. MongoDB không cam kết giữ thứ tự ổn định giữa các document có cùng sort key qua nhiều lần truy vấn.
+Sorting solely by `{createdAt:-1}` leaves the order among `o-101`, `o-102`, and `o-103` undefined. MongoDB does not guarantee consistent ordering across repeated queries for documents sharing the same sort key.
 
-Thêm `_id:1`:
+Adding `_id:1`:
 
 ~~~text
 Sort: createdAt DESC, _id ASC
@@ -303,35 +303,35 @@ Sort: createdAt DESC, _id ASC
 08:29:00.000  o-104
 ~~~
 
-Với `_id` duy nhất, mỗi document có một vị trí xác định **khi giá trị filter và sort không đổi**. Điều này thiết yếu cho keyset pagination.
+Because `_id` is unique, every document has a deterministic position **as long as filter and sort values do not change**. This is essential for keyset pagination.
 
-### 4.2. Tie-breaker phải đồng nhất kiểu dữ liệu
+### 4.2. Tie-Breaker Must Have Consistent Data Types
 
-Nếu `_id` được lưu dưới dạng `ObjectId`, thứ tự dùng so sánh BSON `ObjectId`. Nếu lưu string, dùng so sánh string theo collation phù hợp. Không lấy `ObjectId.toHexString()` làm cursor rồi dùng filter trên string nếu field thực tế là BSON `ObjectId`.
+If `_id` is stored as `ObjectId`, ordering follows BSON `ObjectId` comparison. If stored as string, ordering follows string comparison under the applicable collation. Never take `ObjectId.toHexString()` as a cursor and filter against a string if the stored field is actually a BSON `ObjectId`.
 
-Ví dụ xuyên suốt ở đây dùng `_id` là **string** để code Java dễ đọc. Trong dự án thực, phải chọn và nhất quán codec `_id` giữa write, sort, cursor và filter.
+Examples throughout this lesson use **string** `_id` values so the Java code stays concise. In production projects, pick and keep a consistent `_id` codec across writes, sorts, cursors, and filters.
 
-### 4.3. Trường sort nên được giữ ổn định
+### 4.3. Sort Fields Should Be Immutable
 
-Nếu `createdAt` có thể sửa, một document đã xuất hiện ở trang đầu có thể chuyển sang vị trí sau cursor và xuất hiện lại; một document chưa xuất hiện có thể chuyển lên trước cursor và bị bỏ qua.
+If `createdAt` is mutable, a document shown on the first page could move past the cursor and reappear later; an unseen document could move ahead of the cursor and be skipped.
 
-Để phân trang theo lịch sử tạo:
+For creation-history pagination:
 
-- `createdAt` do server đặt khi tạo và xem là **immutable**.
-- `_id` duy nhất và bất biến.
-- Nếu sort theo `updatedAt` hoặc một điểm số thay đổi liên tục, chấp nhận semantics danh sách động hoặc chọn cơ chế snapshot/materialization khác.
+- `createdAt` is set server-side on creation and treated as **immutable**.
+- `_id` is unique and immutable.
+- If sorting by `updatedAt` or a continuously changing score, accept dynamic-list semantics or pick a snapshot/materialization strategy.
 
-### 4.4. Collation và sort chuỗi
+### 4.4. Collation and String Sorting
 
-Sort trên `orderNo`, tên người dùng hoặc mô tả có thể chịu ảnh hưởng bởi collation. Query collation không tương thích với collation của index có thể làm sort không dùng index như kỳ vọng.
+Sorting on `orderNo`, user names, or descriptions can depend on collation. A query collation incompatible with the index collation can prevent the sort from using the index as expected.
 
-Đối với cursor, so sánh giá trị phải dùng **cùng collation và kiểu BSON** với sort. Nếu không, một token tạo theo thứ tự A nhưng tìm trang kế theo thứ tự B có thể gây thiếu hoặc lặp phần tử.
+For cursors, value comparisons must use **the same collation and BSON type** as the sort. Otherwise, a token built under ordering A and queried on the next page under ordering B can drop or repeat items.
 
-## 5. `skip`/offset so với keyset/seek pagination
+## 5. `skip`/Offset vs. Keyset/Seek Pagination
 
-### 5.1. Offset pagination
+### 5.1. Offset Pagination
 
-Ví dụ yêu cầu page 101, mỗi page 20:
+Example requesting page 101, 20 per page:
 
 ~~~javascript
 db.orders.find({
@@ -341,27 +341,27 @@ db.orders.find({
 }).skip(2000).limit(20);
 ~~~
 
-Offset dễ hiểu nhưng có hai nhược điểm:
+Offset is easy to grasp, yet has two drawbacks:
 
-**Chi phí trang sâu:** server thường phải đi qua một số lượng kết quả tương ứng với phần bị skip trước khi lấy page. Có index không khiến `skip(200000)` trở thành phép nhảy miễn phí tới đúng vị trí logic.
+**Deep-page cost:** The server typically has to step through a number of results proportional to the skipped portion before returning the page. Having an index does not make `skip(200000)` a free jump straight to the logical offset.
 
-**Dịch trang khi dữ liệu thay đổi:** nếu một đơn mới được chèn ở đầu danh sách giữa page 1 và page 2, offset của các document phía sau thay đổi. Client có thể thấy trùng hoặc bỏ sót phần tử qua hai request.
+**Page drift when data changes:** If a new order is inserted at the top of the list between page 1 and page 2, subsequent documents' offsets shift. Clients can observe duplicates or skipped items across two requests.
 
-`skip` vẫn phù hợp với danh sách nhỏ, công cụ nội bộ, pagination giới hạn độ sâu hoặc use case thực sự cần truy cập số trang cụ thể. Nhưng với timeline dài, feed và API dữ liệu lớn, keyset thường hợp lý hơn.
+`skip` still fits small lists, internal tools, depth-limited pagination, or use cases truly needing random page-number jumps. But for long timelines, feeds, and large-data APIs, keyset pagination is usually preferable.
 
-### 5.2. Keyset pagination lấy mốc từ phần tử cuối
+### 5.2. Keyset Pagination Anchors on the Last Returned Item
 
-Thay vì nói “bỏ qua 2000 document”, client nói:
+Instead of saying "skip 2000 documents", the client says:
 
-> Cho tôi tối đa 20 đơn **đứng sau** `(createdAt, _id)` của phần tử cuối trang trước, theo cùng thứ tự.
+> Give me up to 20 orders **after** `(createdAt, _id)` of the last element from the previous page, in the same order.
 
-Với sort:
+With sort:
 
 ~~~javascript
 { createdAt: -1, _id: 1 }
 ~~~
 
-Nếu cursor ở `createdAt = T`, `_id = I`, phần tử **sau cursor** thỏa:
+If the cursor is at `createdAt = T`, `_id = I`, an element **after the cursor** satisfies:
 
 \[
 (createdAt < T)
@@ -369,14 +369,14 @@ Nếu cursor ở `createdAt = T`, `_id = I`, phần tử **sau cursor** thỏa:
 (createdAt = T \land \_id > I)
 \]
 
-Lý do:
+Why:
 
-- `createdAt` giảm dần: thời gian cũ hơn có giá trị **nhỏ hơn** `T`.
-- Nếu cùng thời gian: `_id` tăng dần nên ID **lớn hơn** `I` nằm phía sau.
+- `createdAt` is descending: older timestamps have values **less than** `T`.
+- On equal timestamps: `_id` is ascending, so IDs **greater than** `I` come later.
 
-### 5.3. Query trang đầu và trang sau
+### 5.3. First Page and Subsequent Page Queries
 
-Trang đầu:
+First page:
 
 ~~~javascript
 db.orders.find({
@@ -388,16 +388,16 @@ db.orders.find({
 }).limit(21);
 ~~~
 
-Tại sao `limit(21)` khi page size là 20? Đọc thêm **một phần tử sentinel** để biết còn trang kế tiếp. Nếu nhận 21, trả 20 item và tạo `nextCursor` từ **item thứ 20**, không phải item thứ 21.
+Why `limit(21)` when page size is 20? Read **one extra sentinel element** to know whether a next page exists. If 21 are returned, return 20 items and build `nextCursor` from **the 20th item**, not the 21st.
 
-Giả sử item cuối được trả:
+Suppose the last returned item has:
 
 ~~~text
 createdAt = 2026-11-29T08:00:00.000Z
 _id       = o-105
 ~~~
 
-Trang sau:
+Next page:
 
 ~~~javascript
 db.orders.find({
@@ -421,36 +421,36 @@ db.orders.find({
 }).limit(21);
 ~~~
 
-Điều kiện `$or` là phép so sánh từ điển cho hai trường có chiều sort khác nhau. Nếu chỉ dùng `{createdAt: {$lt:T}}`, mọi document cùng timestamp với cursor nhưng có `_id` lớn hơn sẽ bị **bỏ qua**.
+The `$or` predicate implements lexicographic comparison across two fields with opposite sort directions. Using only `{createdAt: {$lt:T}}` would **skip** every document sharing the cursor's timestamp that has a greater `_id`.
 
-### 5.4. Một ví dụ dữ liệu nhỏ
+### 5.4. A Small Data Walkthrough
 
 ~~~text
-Thứ tự: createdAt DESC, _id ASC     pageSize = 2
+Order: createdAt DESC, _id ASC     pageSize = 2
 
 T = 10:00    o-001
-T = 10:00    o-002      <- item cuối trang 1
+T = 10:00    o-002      <- last item of page 1
 T = 10:00    o-003
 T = 09:59    o-004
 T = 09:59    o-005
 
-Trang 1: o-001, o-002
-Cursor:  (10:00, o-002)
+Page 1: o-001, o-002
+Cursor: (10:00, o-002)
 
-Trang 2 lọc:
+Page 2 filter:
   createdAt < 10:00
   OR (createdAt = 10:00 AND _id > o-002)
 
-Trang 2: o-003, o-004
-Cursor:  (09:59, o-004)
-Trang 3: o-005
+Page 2: o-003, o-004
+Cursor: (09:59, o-004)
+Page 3: o-005
 ~~~
 
-Thứ tự phần tử không phụ thuộc vào index có được tạo hay không về mặt logic; index ảnh hưởng **hiệu năng**. Tuy nhiên, nếu query không có sort phù hợp hoặc cursor không so sánh đúng kiểu, pagination sẽ không đúng.
+Logically, item order does not depend on whether an index exists; indexes govern **performance**. However, if the query lacks the matching sort or the cursor compares with the wrong type, pagination breaks.
 
-### 5.5. Khóa phân trang không nhất thiết chỉ là `_id`
+### 5.5. The Pagination Key Is Not Always Just `_id`
 
-Nếu API sort duy nhất theo `_id`:
+If the API sorts solely by `_id`:
 
 ~~~javascript
 db.orders.find({
@@ -459,15 +459,15 @@ db.orders.find({
 }).sort({ _id: 1 }).limit(21);
 ~~~
 
-Đây cũng là keyset pagination. Nhưng nó không tương đương “mới nhất trước” nếu ID không được sinh theo đúng thứ tự thời gian yêu cầu. `ObjectId` chứa thông tin thời gian tạo tương đối, song không nên dựa vào đó để thay một trường thời gian nghiệp vụ có semantics riêng, nhất là khi ID đến từ nhiều nguồn.
+This is also keyset pagination. Yet it does not mean "newest first" unless IDs are generated strictly in the required chronological order. `ObjectId` embeds an approximate creation timestamp, but it should not substitute for a business timestamp field with its own semantics, especially when IDs arrive from multiple sources.
 
-**Tên gọi “phân trang theo khóa” không có nghĩa cứ thêm `WHERE _id > lastId` vào mọi query.** Predicate phải phản ánh **toàn bộ sort key**.
+**Calling it "keyset pagination" does not mean blindly appending `WHERE _id > lastId` to every query.** The predicate must mirror the **entire sort key**.
 
-## 6. Thiết kế compound index cho filter và sort
+## 6. Designing Compound Indexes for Filter and Sort
 
-### 6.1. Index ứng viên
+### 6.1. Candidate Index
 
-Cho:
+Given:
 
 ~~~javascript
 db.orders.find({
@@ -475,7 +475,7 @@ db.orders.find({
 }).sort({ createdAt: -1, _id: 1 }).limit(20);
 ~~~
 
-Một index ứng viên tốt:
+A strong candidate index:
 
 ~~~javascript
 db.orders.createIndex(
@@ -489,24 +489,24 @@ db.orders.createIndex(
 );
 ~~~
 
-Hai trường đầu là **equality filters**; hai trường sau khớp thứ tự sort. MongoDB có thể dùng vùng key thuộc `(tenantId, status)` rồi đi theo `(createdAt DESC, _id ASC)`.
+The first two fields are **equality filters**; the trailing two match the sort order. MongoDB can seek to the key range for `(tenantId, status)` and traverse in `(createdAt DESC, _id ASC)` order.
 
-**Lưu ý:** một secondary index không phải lúc nào cũng tự có `_id` như một thành phần sort có thể sử dụng trong trường hợp tổng quát; nếu muốn khai thác `_id` như tie-breaker để sort ổn định, hãy thiết kế chỉ mục tương ứng và đo plan.
+**Note:** A secondary index does not automatically carry `_id` as a generally usable sort component; when relying on `_id` as a tie-breaker for deterministic sorting, include it explicitly in the index design and inspect the plan.
 
-### 6.2. Thứ tự field trong index không tùy ý
+### 6.2. Field Order in an Index Is Not Arbitrary
 
-| Index | Mức độ phù hợp với query đang xét |
+| Index | Suitability for the query under study |
 | --- | --- |
-| `{tenantId:1,status:1,createdAt:-1,_id:1}` | Ứng viên chính cho filter + sort |
-| `{status:1,tenantId:1,createdAt:-1,_id:1}` | Có thể phục vụ hai equality filter cụ thể; đánh giá thêm query khác và prefix usage |
-| `{tenantId:1,createdAt:-1,_id:1,status:1}` | Có thể ưu tiên thứ tự theo tenant, nhưng status không ở equality prefix nên có thể quét nhiều key hơn |
-| `{createdAt:-1}` | Không định tuyến/sàng lọc tenant+status đủ tốt khi tập lớn |
-| `{tenantId:1,status:1}` | Lọc được nhưng có thể cần sort riêng |
-| `{tenantId:1,status:1,createdAt:1,_id:-1}` | Có thể đọc index theo chiều ngược để hỗ trợ sort đối hướng tương ứng; cần kiểm tra plan thực tế |
+| `{tenantId:1,status:1,createdAt:-1,_id:1}` | Primary candidate for filter + sort |
+| `{status:1,tenantId:1,createdAt:-1,_id:1}` | Can serve these two exact equality filters; evaluate other queries and prefix reuse |
+| `{tenantId:1,createdAt:-1,_id:1,status:1}` | Prioritizes tenant order, but status is not in the equality prefix so it can scan more keys |
+| `{createdAt:-1}` | Does not narrow tenant+status well on large collections |
+| `{tenantId:1,status:1}` | Filters well, yet may require a separate sort |
+| `{tenantId:1,status:1,createdAt:1,_id:-1}` | Can traverse index backward to support the exact opposite sort direction; verify real plan |
 
-Quy tắc **Equality–Sort–Range (ESR)** là điểm khởi đầu hữu ích, không phải định luật tuyệt đối: độ chọn lọc, điều kiện range, các index khác, phiên bản optimizer và thống kê dữ liệu vẫn ảnh hưởng kế hoạch.
+The **Equality–Sort–Range (ESR)** guideline is a helpful starting point, not an absolute law: selectivity, range predicates, other indexes, optimizer version, and data statistics all affect the chosen plan.
 
-### 6.3. Có thể dùng `explain` để kiểm tra
+### 6.3. Using `explain` to Verify
 
 ~~~javascript
 db.orders.find({
@@ -519,21 +519,21 @@ db.orders.find({
 }).limit(21).explain("executionStats");
 ~~~
 
-Cần chú ý:
+Inspect:
 
-- `winningPlan`: dùng index nào? Có `IXSCAN`, `FETCH`, `SORT`, `COLLSCAN` hay plan shape khác?
-- `totalKeysExamined`: đã đi qua bao nhiêu index key?
-- `totalDocsExamined`: fetch bao nhiêu document?
-- `nReturned`: trả bao nhiêu phần tử?
-- `executionTimeMillis`: kết quả trong phép thử, không thay cho p95/p99 của API thực.
+- `winningPlan`: Which index is chosen? Is there `IXSCAN`, `FETCH`, `SORT`, `COLLSCAN`, or another plan shape?
+- `totalKeysExamined`: How many index keys were traversed?
+- `totalDocsExamined`: How many documents were fetched?
+- `nReturned`: How many items were returned?
+- `executionTimeMillis`: Timing for this test run, not a substitute for production API p95/p99.
 
-Một truy vấn trả 20 document nhưng quét 500.000 keys đáng quan tâm. Một truy vấn trả 20 document và examine 20–30 keys thường là tín hiệu tốt, nhưng phải xem tổng workload và độ phân bố theo tenant.
+A query returning 20 documents while scanning 500,000 keys warrants investigation. A query returning 20 documents while examining 20–30 keys is generally a good sign, though total workload and per-tenant distribution still matter.
 
-Stage hiển thị có thể khác theo phiên bản MongoDB hoặc query execution engine. Không lấy sự xuất hiện của chữ `IXSCAN` làm tiêu chí duy nhất: **index scan vẫn có thể rất đắt** nếu vùng key phải duyệt quá lớn.
+Displayed stage shapes vary across MongoDB versions and query execution engines. Never treat the mere presence of `IXSCAN` as sufficient proof: **an index scan can still be very expensive** if the scanned key range is huge.
 
-### 6.4. Partial index và soft delete
+### 6.4. Partial Indexes and Soft Deletes
 
-Nếu API **luôn** chỉ liệt kê đơn chưa xóa:
+If the API **always** lists only non-deleted orders:
 
 ~~~javascript
 db.orders.find({
@@ -545,7 +545,7 @@ db.orders.find({
 });
 ~~~
 
-Một partial index có thể hữu ích khi phần lớn đơn đã bị xóa logic:
+A partial index can help when most orders are soft-deleted:
 
 ~~~javascript
 db.orders.createIndex(
@@ -557,27 +557,27 @@ db.orders.createIndex(
 );
 ~~~
 
-Query phải mang predicate khiến tập kết quả nằm trong tập document mà partial index chứa, nếu không optimizer không thể dùng index đó một cách an toàn. Ví dụ chuẩn hóa `deleted:false` khác với coi trường `deleted` vắng mặt là active. Phải quy định schema và giữ đúng semantics filter.
+The query must include predicates ensuring its result set is a subset of the documents covered by the partial index; otherwise, the optimizer cannot safely use that index. For example, normalizing `deleted:false` differs from treating a missing `deleted` field as active. Standardize the schema and keep filter semantics aligned.
 
-**Không** tạo partial index chỉ dựa vào một predicate rồi quên rằng API khác cũng có thể cần tìm đơn đã xóa.
+Do **not** create a partial index for one predicate and forget that other APIs may also need to look up deleted orders.
 
-### 6.5. Sharding và scatter–gather
+### 6.5. Sharding and Scatter–Gather
 
-Trong cluster sharded, index nói trên giúp truy cập **trên shard**, nhưng khả năng query chỉ chạm một shard còn phụ thuộc shard key và filter. Nếu filter không hỗ trợ targeted routing, router có thể phải gửi query tới nhiều shard rồi merge kết quả.
+In a sharded cluster, the index above aids access **within each shard**, while whether a query hits only one shard depends on the shard key and filter. If the filter does not allow targeted routing, the router may have to fan out to multiple shards and merge results.
 
-Đo cả:
+Measure all of:
 
-1. Số shard query chạm.
-2. Số key/document được xét trên mỗi shard.
-3. Chi phí merge và sort toàn cluster.
+1. How many shards the query touches.
+2. Keys/documents examined per shard.
+3. Cluster-wide merge and sort cost.
 
-Đừng khẳng định “có compound index nên luôn chỉ truy vấn một shard”.
+Never assert "having a compound index guarantees querying only one shard".
 
-## 7. Java Sync Driver: triển khai danh sách có cursor
+## 7. Java Sync Driver: Implementing Cursor-Based Listing
 
-### 7.1. Các kiểu dữ liệu ở application layer
+### 7.1. Application-Layer Types
 
-Ví dụ dùng Java 17, MongoDB Sync Driver và `org.bson.Document`:
+Example using Java 17, MongoDB Sync Driver, and `org.bson.Document`:
 
 ~~~java
 import java.time.Instant;
@@ -626,9 +626,9 @@ record OrderPage(
         boolean hasMore) {}
 ~~~
 
-`OrderCursor` trong code là cấu trúc **nội bộ đã được kiểm tra**. Không nên cho client tự gửi một JSON cursor rồi tin `tenantId`, `status` hoặc các điều kiện của nó là hợp lệ.
+`OrderCursor` in code is a **validated internal structure**. Never let clients submit a raw JSON cursor and trust its `tenantId`, `status`, or conditions as valid.
 
-### 7.2. Dựng filter và sort bằng driver
+### 7.2. Building Filters and Sorts with the Driver
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -672,7 +672,7 @@ final class MongoOrderQueryAdapter {
                 Sorts.descending("createdAt"),
                 Sorts.ascending("_id"));
 
-        // Đọc 1 phần tử sentinel để biết còn trang tiếp theo.
+        // Read 1 sentinel element to check if a next page exists.
         List<Document> documents = orders.find(filter)
                 .projection(projection)
                 .sort(sort)
@@ -714,51 +714,51 @@ final class MongoOrderQueryAdapter {
 }
 ~~~
 
-Các giả định của ví dụ:
+Assumptions of the example:
 
-- `_id` của collection dùng **BSON string**, không phải `ObjectId`.
-- `createdAt` lưu BSON Date với độ chính xác **mili giây** và có mặt ở mọi document cần phân trang.
-- `totalAmountMinor` là số nguyên có thể map an toàn sang `long`; tiền được lưu bằng đơn vị nhỏ nhất, không dùng `double` cho nghiệp vụ tài chính.
-- `tenantId`, `status`, `createdAt` có schema thống nhất; query không nhận operator tùy ý từ client.
-- Các field thiếu/sai kiểu được coi là **lỗi dữ liệu** và cần log/giám sát, không âm thầm bỏ qua document làm thay đổi ranh giới trang.
+- Collection `_id` uses **BSON string**, not `ObjectId`.
+- `createdAt` is stored as a BSON Date with **millisecond** precision and is present on every paginated document.
+- `totalAmountMinor` is an integer safely mappable to `long`; money is stored in minor units, never `double` for financial logic.
+- `tenantId`, `status`, and `createdAt` follow a uniform schema; queries do not accept arbitrary operators from clients.
+- Missing or wrong-typed fields are treated as **data corruption** to log and alert on, rather than silently skipping documents and shifting page boundaries.
 
-`List.copyOf(mapped)` tạo snapshot bất biến của page ở tầng ứng dụng. Nó **không** có nghĩa MongoDB tạo snapshot nhất quán xuyên các lần request tiếp theo.
+`List.copyOf(mapped)` creates an immutable snapshot of the page in the application layer. It does **not** mean MongoDB provides a consistent snapshot across subsequent HTTP requests.
 
-### 7.3. Tại sao sentinel không được trả cho client?
+### 7.3. Why Must the Sentinel Not Be Returned to the Client?
 
-Giả sử page size 3, query trả 4 document:
+Suppose page size is 3 and the query returns 4 documents:
 
 ~~~text
-MongoDB trả:     A, B, C, D
-API trả items:   A, B, C
+MongoDB returns: A, B, C, D
+API returns:     A, B, C
 nextCursor:      cursor(C)
 hasMore:         true
 ~~~
 
-`D` chỉ chứng minh có dữ liệu tiếp theo; nó phải được trả ở **trang sau**, không được dùng làm cursor của trang hiện tại. Nếu cursor từ `D`, `D` sẽ bị bỏ qua.
+`D` only proves more data follows; it must be returned on **the next page**, never used as the current page's cursor. Building the cursor from `D` would skip `D`.
 
-Khi query trả đúng 3 document, không thể biết chắc có phần tử thứ tư nếu không đọc thêm. Vì vậy `limit(pageSize + 1)` là mẫu phổ biến. Với `pageSize` được chặn ở 100, giới hạn truy vấn tối đa là 101, tránh cấp phát quá nhiều bộ nhớ.
+When a query returns exactly 3 documents, you cannot tell whether a fourth exists without reading one extra item. That is why `limit(pageSize + 1)` is a standard pattern. With `pageSize` capped at 100, the query fetches at most 101 documents, avoiding excessive memory allocation.
 
-### 7.4. Xử lý lỗi ở boundary
+### 7.4. Error Handling at the Boundary
 
-Nên tách:
+Separate:
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 | --- | --- |
-| `items=[]`, query thành công | Không có phần tử khớp filter của trang hiện tại |
-| `MongoTimeoutException` | Chưa đọc được kết quả; không biến thành page rỗng |
-| `MongoException` do hạ tầng | `DEPENDENCY_UNAVAILABLE` hoặc nhóm tương ứng |
-| `_id`/`createdAt` sai kiểu | `BAD_STORED_DATA`, không giả thành hết trang |
-| Cursor sai chữ ký | `INVALID_CURSOR`, không truy vấn database |
-| Cursor thuộc tenant/status khác | `INVALID_CURSOR` theo contract |
+| `items=[]`, query succeeded | No items matched the filter for the current page |
+| `MongoTimeoutException` | Result unread; do not turn into an empty page |
+| Infrastructure `MongoException` | `DEPENDENCY_UNAVAILABLE` or equivalent category |
+| Wrong-typed `_id`/`createdAt` | `BAD_STORED_DATA`, do not pretend pagination ended |
+| Invalid cursor signature | `INVALID_CURSOR`, do not query the database |
+| Cursor from another tenant/status | `INVALID_CURSOR` per contract |
 
-Đặc biệt, **trang rỗng sau một cursor không khẳng định cả collection không có đơn hàng**; nó chỉ nghĩa không còn document nào nằm sau mốc đó theo filter/sort tại thời điểm đọc.
+In particular, **an empty page after a cursor does not assert the whole collection has no orders**; it only means no more documents lie past that cursor under the filter/sort at read time.
 
-## 8. Cursor là một hợp đồng, không chỉ hai giá trị
+## 8. A Cursor Is a Contract, Not Just Two Values
 
-### 8.1. Cursor cần mang những gì?
+### 8.1. What Should a Cursor Carry?
 
-Một payload logic:
+A logical payload:
 
 ~~~json
 {
@@ -772,21 +772,21 @@ Một payload logic:
 }
 ~~~
 
-Các timestamp trên chỉ minh họa schema cursor. Khi triển khai, thời điểm được lấy từ **last returned document** và thời hạn token được tạo từ thời gian server. Không tự sử dụng timestamp minh họa trong chương trình.
+These timestamps only illustrate the cursor schema. In implementation, the timestamp comes from the **last returned document** and token expiry is computed from server time. Never hardcode illustrative timestamps in code.
 
-Những trường cần thiết:
+Necessary fields:
 
-- **Format/schema version:** có cách chuyển đổi hoặc từ chối cursor cũ khi API đổi cách sort.
-- **Sort keys:** `createdAt` và `_id` chính xác theo kiểu BSON.
-- **Filter binding:** tenant, status và những điều kiện khác mà API cho phép.
-- **Page size:** có thể gắn để người dùng không dùng token của query khác.
-- **Expiry:** ngăn token được tái dùng quá lâu khi dữ liệu và cấu trúc API đã thay đổi.
+- **Format/schema version:** allows migrating or rejecting old cursors when the API changes sorting.
+- **Sort keys:** `createdAt` and `_id` preserving exact BSON types.
+- **Filter binding:** tenant, status, and any other API-supported conditions.
+- **Page size:** can be bound so callers do not reuse tokens across mismatched queries.
+- **Expiry:** prevents tokens from being reused long after data and API structures have evolved.
 
-Nếu service có nhiều sort mode, token cần chứa **sort mode** và mọi thành phần của sort key. Nếu API cho phép lọc khoảng thời gian, cursor cũng phải gắn với khoảng đó; tốt hơn dùng **filter fingerprint chuẩn hóa** thay vì ghi tất cả dữ liệu nhạy cảm vào token.
+If the service supports multiple sort modes, the token must include the **sort mode** and every component of the sort key. If the API supports date-range filters, bind the cursor to that range too; prefer a **canonical filter fingerprint** over embedding sensitive values in tokens.
 
-### 8.2. Opaque cursor cần chống sửa đổi
+### 8.2. Opaque Cursors Must Resist Tampering
 
-Nếu API trả thẳng JSON cursor để client tự sửa `_id`, `status`, `tenantId`, service có thể nhận request không thuộc truy vấn ban đầu. Vì vậy có thể **mã hóa Base64URL và ký HMAC** (hoặc lưu cursor server-side). Base64 **không phải mã hóa bảo mật**: payload vẫn có thể đọc được nếu giải mã, nên không đưa bí mật/PII nhạy cảm vào token.
+If an API returns raw JSON cursors that clients can edit (`_id`, `status`, `tenantId`), the service could execute requests outside the original query. Instead, **Base64URL-encode and HMAC-sign** the cursor (or store cursors server-side). Base64 is **not encryption**: anyone decoding it can read the payload, so never put secrets or sensitive PII inside tokens.
 
 ~~~text
 Server:
@@ -795,18 +795,18 @@ Server:
   token = base64url(payloadBytes) + "." + base64url(signature)
 
 Client:
-  gửi lại token nguyên vẹn
+  sends token back verbatim
 
 Server:
-  parse cấu trúc token
-  verify chữ ký bằng constant-time comparison
+  parse token structure
+  verify signature using constant-time comparison
   validate expiry, formatVersion, tenant/filter/sort/pageSize
-  dựng predicate seek
+  build seek predicate
 ~~~
 
-**Không tin trường tenant trong cursor thay cho tenant của session.** Sau khi verify token, server phải so khớp nó với tenant từ security context. Một token hợp lệ về chữ ký nhưng của tenant khác vẫn phải bị từ chối.
+**Never trust the tenant field inside a cursor over the session tenant.** After verifying the token, the server must match it against the tenant from the security context. A validly signed token belonging to another tenant must still be rejected.
 
-### 8.3. Ví dụ Java ký và kiểm tra token
+### 8.3. Java Example Signing and Verifying Tokens
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -902,13 +902,13 @@ final class SignedCursorCodec {
 }
 ~~~
 
-Đây là ví dụ học thuật với Jackson. Trong production cần quản lý khóa qua secret manager/KMS, xoay vòng khóa bằng key ID, giới hạn kích thước/token, xử lý lỗi codec nhất quán, giới hạn thời gian sống và bảo vệ log khỏi chứa token nhạy cảm. Token ký HMAC có **tính toàn vẹn**, không có **tính bí mật**.
+This is an instructional example using Jackson. In production, manage keys through a secret manager/KMS, rotate keys using a key ID, bound token size, handle codec errors uniformly, enforce short lifetimes, and keep sensitive tokens out of logs. HMAC-signed tokens provide **integrity**, not **confidentiality**.
 
-Hàm `decode` chỉ kiểm tra tenant/status/pageSize; nếu query thực tế có thêm filter hay sort mode, **bắt buộc bổ sung validation tương ứng**. Không được sử dụng code như thể nó hỗ trợ mọi filter động.
+`decode` here only checks tenant/status/pageSize; if real queries have additional filters or sort modes, **you must add corresponding validation**. Do not treat this snippet as supporting arbitrary dynamic filters.
 
-### 8.4. Chuyển cursor payload thành filter BSON
+### 8.4. Converting Cursor Payload to a BSON Filter
 
-Sau khi xác thực token:
+After verifying the token:
 
 ~~~java
 import java.time.Instant;
@@ -920,37 +920,37 @@ static OrderCursor toCursor(CursorPayload payload) {
 }
 ~~~
 
-Với MongoDB Date, giữ đúng **mili giây**. Nếu service encode với microsecond/nanosecond rồi decode làm tròn, so sánh equality ở trường `createdAt` có thể không khớp document thực. Cần giữ nguyên độ chính xác mà database lưu.
+For MongoDB Date, preserve exact **millisecond** precision. Encoding microseconds/nanoseconds and rounding during decode can break equality comparisons on `createdAt` against stored documents. Always preserve the exact precision stored by the database.
 
-## 9. Những giới hạn khi dữ liệu thay đổi giữa các trang
+## 9. Limitations When Data Changes Between Pages
 
-### 9.1. Keyset không mặc định là snapshot nhất quán
+### 9.1. Keyset Is Not a Consistent Snapshot by Default
 
-Keyset pagination khắc phục nhiều vấn đề của offset nhưng **không đóng băng collection**. Giả sử:
+Keyset pagination solves many offset issues, yet **does not freeze the collection**. Suppose:
 
 ~~~text
-Page 1 lúc 10:00:  A, B, C
-Cursor lấy từ C
+Page 1 at 10:00:   A, B, C
+Cursor taken from C
 
-10:01 có đơn X mới hơn A
-Page 2 sau C:     D, E, F
+At 10:01 order X arrives newer than A
+Page 2 after C:    D, E, F
 ~~~
 
-`X` xuất hiện **trước cursor**, nên không có trong lượt duyệt bắt đầu từ page 1. Điều đó thường **đúng với semantics feed đang cuộn tiếp**, nhưng không phải snapshot đầy đủ của collection tại 10:01.
+`X` appeared **ahead of the cursor**, so it does not appear in a traversal started at page 1. That is usually **expected for a scrolling feed**, yet it is not a complete snapshot of the collection at 10:01.
 
-Trong thực tế:
+In practice:
 
-- Document **mới chèn trước cursor** có thể không xuất hiện trong các page sau.
-- Document **bị xóa** có thể biến mất trước khi page kế đọc.
-- Document đổi **trạng thái filter** có thể gia nhập hoặc rời tập kết quả.
-- Document đổi **sort key** có thể xuất hiện trùng hoặc bị bỏ qua.
-- Replica/caches khác nhau có thể trả kết quả không cùng độ mới.
+- Documents **newly inserted ahead of the cursor** will not appear on later pages.
+- **Deleted** documents can vanish before the next page is read.
+- Documents changing **filter status** can enter or leave the result set.
+- Documents changing **sort keys** can appear twice or be skipped.
+- Different replicas/caches can return results of differing freshness.
 
-Vì vậy keyset bảo đảm **vị trí theo thứ tự khóa**, không mặc nhiên bảo đảm một snapshot xuyên nhiều request HTTP.
+Thus keyset guarantees **key-ordered positioning**, not a snapshot across multiple HTTP requests.
 
-### 9.2. Muốn giới hạn danh sách theo một thời điểm?
+### 9.2. Need to Bound a List to a Point in Time?
 
-Một cách thường dùng với feed là cố định **upper bound** của `createdAt` ở trang đầu:
+A common feed technique fixes an **upper bound** on `createdAt` on the first page:
 
 ~~~javascript
 {
@@ -960,31 +960,31 @@ Một cách thường dùng với feed là cố định **upper bound** của `c
 }
 ~~~
 
-Giữ `upperBound` trong cursor giúp không nhận **những bản ghi có createdAt mới hơn mốc**. Nhưng đó **không phải snapshot consistency**:
+Carrying `upperBound` in the cursor prevents receiving **records with `createdAt` newer than the cutoff**. Still, this **is not snapshot consistency**:
 
-- Một document được backfill với `createdAt` cũ vẫn có thể xuất hiện.
-- Document hiện có có thể đổi `status` hoặc bị xóa.
-- Một replica có thể chưa áp dụng dữ liệu tại mốc đó.
+- A backfilled document with an older `createdAt` can still show up.
+- Existing documents can change `status` or be deleted.
+- A replica may not yet have applied writes up to that timestamp.
 
-Nếu nghiệp vụ đòi một danh sách **chính xác tại cùng một snapshot**, phải thiết kế đường đọc/transaction/session hoặc lưu tập kết quả tại thời điểm chốt theo khả năng backend và ngân sách vận hành. Không giữ transaction MongoDB mở xuyên nhiều lần lật trang HTTP trong thời gian dài mà không đánh giá tài nguyên và timeout.
+If business rules require an **exact point-in-time snapshot list**, design a read path/transaction/session or persist a frozen result set at cutoff according to backend capabilities and operational budget. Never hold a MongoDB transaction open across long sequences of user HTTP page turns without evaluating resources and timeouts.
 
-### 9.3. Trường hợp sort theo `updatedAt`
+### 9.3. Sorting by `updatedAt`
 
-Nếu sort `{updatedAt:-1,_id:1}`, mỗi lần sửa document có thể chuyển nó lên đầu danh sách. Khi client đang ở cursor cũ, document này có thể bị **bỏ qua trong lượt cuộn hiện tại**.
+When sorting `{updatedAt:-1,_id:1}`, every document update can jump it back to the top of the list. For a client holding an older cursor, that document can be **skipped during the current scroll**.
 
-Với dashboard cần phản ánh cập nhật nhanh, có thể chấp nhận và cung cấp nút “tải mới”. Với báo cáo cần không thiếu record, cân nhắc **time window cố định, snapshot hoặc event log** thay vì dùng cursor trên `updatedAt` động như một cam kết exactly-once.
+For dashboards needing quick updates, this may be acceptable with a "Refresh" button. For reports that must not miss records, consider a **fixed time window, snapshot, or event log** instead of relying on a dynamic `updatedAt` cursor as an exactly-once guarantee.
 
-## 10. Các biến thể phân trang cần nhận diện
+## 10. Pagination Variants to Recognize
 
-### 10.1. Phân trang tiến và lùi
+### 10.1. Forward and Backward Pagination
 
-Với sort gốc:
+Original sort:
 
 ~~~javascript
 { createdAt: -1, _id: 1 }
 ~~~
 
-**Trang tiếp theo (sau cursor):**
+**Next page (after cursor):**
 
 ~~~javascript
 {
@@ -995,7 +995,7 @@ Với sort gốc:
 }
 ~~~
 
-**Trang trước đó (trước cursor):**
+**Previous page (before cursor):**
 
 ~~~javascript
 {
@@ -1006,19 +1006,19 @@ Với sort gốc:
 }
 ~~~
 
-Để lấy **những phần tử gần cursor nhất ở phía trước**, có thể truy vấn theo thứ tự **đảo ngược**:
+To fetch **the elements closest ahead of the cursor**, query in **reversed** order:
 
 ~~~javascript
 { createdAt: 1, _id: -1 }
 ~~~
 
-Sau khi lấy đủ `pageSize`, đảo thứ tự danh sách ở ứng dụng trước khi trả để khớp thứ tự hiển thị gốc. Cursor trang trước cần lấy từ **item đầu tiên của trang hiện tại**, không tự dùng last item như hướng forward.
+After fetching `pageSize` items, reverse the list in the application to match the original display order. The previous-page cursor must come from the **first item of the current page**, never the last item as in forward pagination.
 
-Chức năng backward pagination cần thiết kế kỹ `hasPrevious/hasNext`, boundary và việc người dùng có thể thay filter giữa các request. Không chỉ đổi dấu `$lt` thành `$gt` ở một field rồi giữ các dấu khác như cũ.
+Backward pagination requires careful handling of `hasPrevious/hasNext`, boundaries, and filter changes across requests. Never just flip `$lt` to `$gt` on one field while leaving the remaining comparisons unchanged.
 
-### 10.2. Nhiều trạng thái hoặc điều kiện range
+### 10.2. Multiple Statuses or Range Conditions
 
-Giả sử filter là:
+Suppose the filter is:
 
 ~~~javascript
 {
@@ -1028,21 +1028,21 @@ Giả sử filter là:
 }
 ~~~
 
-Để phân trang theo `createdAt DESC, _id ASC`, điều kiện cursor phải được nối bằng `$and` với filter ban đầu và giữ nguyên khoảng `[from, until)`. Cursor payload cần gắn với cả danh sách status và range đã chuẩn hóa, không chỉ `"PAID"`.
+To paginate by `createdAt DESC, _id ASC`, combine the cursor predicate with `$and` alongside the original filter while preserving `[from, until)`. The cursor payload must bind both the status list and normalized range, not just `"PAID"`.
 
-Khi có hai trạng thái, index `(tenantId,status,createdAt,_id)` có thể yêu cầu nhiều vùng key rồi hợp nhất/sort; không mặc định có đúng cùng plan với một status bằng duy nhất. Cần đo `explain` riêng cho mẫu query mới.
+With two statuses, `(tenantId,status,createdAt,_id)` may scan multiple key ranges and merge/sort; do not assume the exact same plan as a single status equality. Run `explain` separately for this query shape.
 
-### 10.3. Phân trang theo score hoặc text relevance
+### 10.3. Paginating by Score or Text Relevance
 
-Với Atlas Search hoặc hệ search chuyên biệt, kết quả có thể được sắp xếp theo **score** và tie-breaker. Không thể dùng công thức `createdAt < T` cho một thứ tự không liên quan thời gian. Cursor phải tuân theo cơ chế của search engine hoặc chứa đúng toàn bộ sort keys và semantics của score.
+With Atlas Search or a dedicated search engine, results may sort by **score** plus tie-breaker. You cannot apply `createdAt < T` to an ordering unrelated to time. Cursors must follow the search engine's pagination token mechanism or carry all sort keys and score semantics.
 
-Với sort theo giá tiền tăng dần:
+For ascending price order:
 
 ~~~javascript
 { totalAmountMinor: 1, _id: 1 }
 ~~~
 
-Điều kiện sau cursor là:
+After-cursor predicate:
 
 ~~~javascript
 {
@@ -1053,11 +1053,11 @@ Với sort theo giá tiền tăng dần:
 }
 ~~~
 
-**Mỗi sort mode là một hợp đồng phân trang riêng.** Không dùng chung cursor giữa danh sách sort theo tiền và danh sách sort theo thời gian.
+**Each sort mode is its own pagination contract.** Never reuse cursors between a price-sorted list and a time-sorted list.
 
-### 10.4. Aggregation pipeline
+### 10.4. Aggregation Pipelines
 
-Khi cần tính toán projection, MongoDB có aggregation:
+When computed projections are needed, MongoDB offers aggregation:
 
 ~~~javascript
 db.orders.aggregate([
@@ -1074,13 +1074,13 @@ db.orders.aggregate([
 ]);
 ~~~
 
-Lợi điểm là có thể tạo trường tính toán trong `$project`. Nhưng vị trí stage có thể ảnh hưởng plan và kết quả: nếu `$project` bỏ `createdAt` trước `$sort`, bạn phải xem lại cách sort hoạt động; nếu `$limit` trước `$sort`, query chỉ sort tập đã bị cắt và có thể **không trả 21 đơn mới nhất toàn tập**. Optimizer có thể tối ưu các stage, nhưng không nên dựa vào giả định sai về thứ tự ngữ nghĩa.
+The benefit is computing fields inside `$project`. Yet stage ordering affects both query plans and correctness: if `$project` drops `createdAt` before `$sort`, verify how sorting works; if `$limit` appears before `$sort`, the query sorts only the truncated subset and may **fail to return the 21 newest orders overall**. The optimizer can coalesce or reorder stages, but never rely on wrong assumptions about semantic stage order.
 
-## 11. Giới hạn số lượng, count và chi phí mạng
+## 11. Result Bounds, Counting, and Network Cost
 
-### 11.1. `batchSize` không phải `limit`
+### 11.1. `batchSize` Is Not `limit`
 
-MongoDB cursor có thể tải document theo các batch. `batchSize` ảnh hưởng cách truyền dữ liệu qua các lần lấy batch, còn `limit` giới hạn số lượng document tối đa mà query trả về.
+A MongoDB cursor fetches documents in batches. `batchSize` governs how results are streamed across batch fetches, whereas `limit` caps the maximum number of documents returned by the query.
 
 ~~~java
 orders.find(filter)
@@ -1089,13 +1089,13 @@ orders.find(filter)
         .batchSize(21);
 ~~~
 
-Đặt `batchSize(21)` không thay thế `limit(21)`; nếu thiếu limit, cursor vẫn có thể đọc tiếp nhiều batch. Ngược lại, batch size quá nhỏ có thể tăng round-trip khi cần trả một page.
+Setting `batchSize(21)` does not replace `limit(21)`; without `limit`, the cursor keeps reading more batches. Conversely, an overly small batch size increases round-trips needed for one page.
 
-Không nên giữ cursor mở lâu qua nhiều request HTTP nếu không có lý do và chính sách timeout/cleanup tương ứng.
+Never hold a cursor open across multiple HTTP requests without explicit justification and timeout/cleanup policies.
 
-### 11.2. `countDocuments` khác `estimatedDocumentCount`
+### 11.2. `countDocuments` vs. `estimatedDocumentCount`
 
-Nếu UI đòi `"total": 128930`, hệ có thể phải thực hiện một thao tác đếm bổ sung:
+If the UI insists on `"total": 128930`, the system may have to execute an extra count operation:
 
 ~~~javascript
 db.orders.countDocuments({
@@ -1104,9 +1104,9 @@ db.orders.countDocuments({
 });
 ~~~
 
-`countDocuments` đếm tập khớp filter theo semantics của API MongoDB; có chi phí nhất định. `estimatedDocumentCount()` dựa trên metadata ước tính **tổng collection**, không thay thế phép đếm có filter theo tenant/status.
+`countDocuments` counts documents matching the filter per MongoDB API semantics and carries real execution cost. `estimatedDocumentCount()` reads collection metadata to estimate **the entire collection**, and cannot replace filtered counts by tenant/status.
 
-Với API keyset, nhiều khi chỉ cần:
+With keyset APIs, often all that is needed is:
 
 ~~~json
 {
@@ -1116,13 +1116,13 @@ Với API keyset, nhiều khi chỉ cần:
 }
 ~~~
 
-và không cần tổng số trang. Thêm tổng count cho mọi request có thể tăng đáng kể tải mà không mang lại lợi ích cho người dùng.
+without total page counts. Running a count on every page request can significantly increase database load with little user benefit.
 
-### 11.3. Page size là hợp đồng tài nguyên
+### 11.3. Page Size Is a Resource Contract
 
-Một request `limit=1000000` có thể gây quá tải dù index tốt. Hạn chế `pageSize`, projection size và timeout. Khi có multi-tenant, một tenant có hàng triệu bản ghi cũng cần SLO phân trang xác định.
+A request with `limit=1000000` can overload the system even with a good index. Bound `pageSize`, projection payload, and timeouts. In multi-tenant systems, a single tenant with millions of records still needs defined pagination SLOs.
 
-Đặt default hợp lý và hard cap:
+Set a sensible default and hard cap:
 
 ~~~text
 pageSize:
@@ -1131,79 +1131,79 @@ pageSize:
   max = 100
 ~~~
 
-Các ngưỡng chỉ là ví dụ; điều chỉnh theo kích thước document, p95 latency, mạng và tải thực tế.
+These thresholds are examples; tune them to document sizes, p95 latency, network conditions, and real traffic.
 
-## 12. Hiệu năng, phân quyền và lỗi thường gặp
+## 12. Performance, Authorization, and Common Pitfalls
 
-### 12.1. Ma trận sai lầm
+### 12.1. Pitfall Matrix
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Có `limit` nhưng không có `sort` | Trang không có thứ tự xác định | Định nghĩa sort ổn định |
-| Chỉ sort `createdAt` | Timestamp trùng làm thứ tự không xác định | Thêm tie-breaker duy nhất |
-| Dùng `$lt` trên timestamp nhưng quên ID | Bỏ sót document có timestamp trùng | Predicate từ điển hai trường |
-| Sort theo `{createdAt:-1,_id:1}` nhưng query cursor theo `_id` đơn | Đường phân trang sai thứ tự | Seek trên đầy đủ sort key |
-| Dùng `skip` rất lớn | Công việc duyệt phần bị bỏ qua tăng | Chuyển sang keyset nếu phù hợp |
-| Dùng `Projections.exclude("internalNote")` cho public API | Field mới có thể bị lộ | Whitelist inclusion + DTO |
-| Trả raw `Document` cho client | Rò schema, field nội bộ, kiểu BSON | Map sang DTO |
-| Không ràng buộc cursor với tenant/status | Có thể truy vấn khác scope | Ký token và validate filter |
-| Cursor Base64 không có HMAC | Client có thể sửa offset/ID/filter | Ký hoặc giữ cursor server-side |
-| Tạo cursor từ sentinel thứ 21 | Bỏ sót phần tử thứ 21 | Dùng item thứ 20 |
-| Encode timestamp làm tròn sai | Predicate bằng timestamp không khớp | Giữ đúng precision BSON Date |
-| Index chỉ trên `status` | Không tối ưu filter tenant và sort | Compound index + explain |
-| Có index nhưng không đo scan | Scan vẫn lớn | `keysExamined/docsExamined`, p95/p99 |
-| Đổi `status` giữa hai trang | Kết quả không còn snapshot | Công bố semantics, dùng snapshot khi thực sự cần |
-| Chặn user qua projection nhưng bỏ tenant filter | Rò dữ liệu tenant khác | Auth scope trong filter |
-| Catch timeout rồi trả `items=[]` | Client tưởng hết danh sách | Trả lỗi đọc, có thể retry hợp lệ |
+| `limit` without `sort` | Nondeterministic page order | Define a deterministic sort |
+| Sorting only by `createdAt` | Tied timestamps cause unstable order | Add a unique tie-breaker |
+| `$lt` on timestamp without ID | Skips documents sharing the timestamp | Two-field lexicographic predicate |
+| Sorting `{createdAt:-1,_id:1}` but querying cursor on `_id` alone | Out-of-order pagination | Seek on the full sort key |
+| Very large `skip` | Work to traverse skipped items grows | Switch to keyset when appropriate |
+| `Projections.exclude("internalNote")` on public API | Newly added fields can leak | Allowlist inclusion + DTO |
+| Returning raw `Document` to clients | Leaks schema, internal fields, BSON types | Map to DTO |
+| Cursor not bound to tenant/status | Cross-scope data access risk | Sign token and validate filter |
+| Unauthenticated Base64 cursor | Clients can tamper with offset/ID/filter | Sign or store cursor server-side |
+| Building cursor from 21st sentinel | Skips the 21st item | Build from the 20th item |
+| Rounding timestamp during encoding | Timestamp equality predicate fails to match | Preserve exact BSON Date precision |
+| Single-field index on `status` | Fails to optimize tenant filter and sort | Compound index + `explain` |
+| Index exists without measuring scans | Scans remain large | Measure `keysExamined/docsExamined`, p95/p99 |
+| Changing `status` between pages | List is not a snapshot | Document semantics; use snapshots only when truly required |
+| Hiding data via projection while omitting tenant filter | Cross-tenant data leak | Enforce auth scope in filter |
+| Catching timeout and returning `items=[]` | Client thinks list ended | Propagate read error; allow safe retry |
 
-### 12.2. Những metric hữu ích
+### 12.2. Useful Metrics
 
-- `orders_list_duration_seconds`: p50/p95/p99 latency theo query shape.
-- `orders_list_page_size`: phân bố số item thực trả.
-- `orders_list_cursor_invalid_total`: token lỗi chữ ký, hết hạn hoặc sai filter.
-- `mongo_keys_examined_per_returned`: độ hiệu quả quét index.
-- `mongo_docs_examined_per_returned`: số document fetch cho một kết quả.
-- `mongo_query_timeout_total`: đọc không hoàn tất.
-- `mongo_stale_read_indicators`: nếu ứng dụng có version/độ mới đo được.
+- `orders_list_duration_seconds`: p50/p95/p99 latency per query shape.
+- `orders_list_page_size`: distribution of returned item counts.
+- `orders_list_cursor_invalid_total`: invalid signature, expired, or mismatched filter tokens.
+- `mongo_keys_examined_per_returned`: index scan efficiency.
+- `mongo_docs_examined_per_returned`: documents fetched per returned item.
+- `mongo_query_timeout_total`: incomplete reads.
+- `mongo_stale_read_indicators`: if the application has measurable version/freshness signals.
 
-Không dùng raw `_id`, `tenantId` hoặc token làm **metric label** vì cardinality cao và có thể lộ dữ liệu. Log có thể lưu request ID và query name, không ghi cursor có chứa thông tin nhạy cảm.
+Never use raw `_id`, `tenantId`, or tokens as **metric labels** due to high cardinality and data exposure. Logs may include request IDs and query names, never cursors containing sensitive values.
 
-### 12.3. Quy trình kiểm tra production
+### 12.3. Production Verification Process
 
-1. Liệt kê query pattern và phân bố số đơn theo tenant/status.
-2. Xác nhận kiểu BSON của `_id`, `createdAt`, amount và field soft delete.
-3. Tạo index ứng viên theo filter/sort và đo explain trên dữ liệu tương đương production.
-4. Đo page đầu, page sâu, tenant rất lớn, status phổ biến và status hiếm.
-5. Kiểm tra query page sau với `$or`, xác minh không có sort in-memory không mong muốn.
-6. Chạy benchmark có dữ liệu mới được tạo/xóa trong lúc lật trang.
-7. Đo latency API **bao gồm driver, decode, mapping, network**, không chỉ `executionTimeMillis` của explain.
-8. Giới hạn pageSize, token size, timeout và điều kiện filter do client kiểm soát.
-9. Đặt cảnh báo khi tỷ lệ scan tăng mạnh sau deploy/index migration.
-10. Khi thay sort hoặc API contract, tăng cursor schema version để từ chối token cũ không còn tương thích.
+1. Catalog query patterns and order distribution per tenant/status.
+2. Confirm BSON types of `_id`, `createdAt`, amounts, and soft-delete fields.
+3. Build candidate indexes matching filters/sorts and inspect `explain` on production-sized data.
+4. Measure first pages, deep pages, huge tenants, common statuses, and rare statuses.
+5. Inspect next-page `$or` queries to confirm no unexpected in-memory sorts occur.
+6. Run benchmarks while new documents are concurrently created/deleted during pagination.
+7. Measure API latency **including driver, decoding, mapping, and network**, not just `explain` `executionTimeMillis`.
+8. Cap page size, token size, timeouts, and client-controlled filter conditions.
+9. Alert if scan ratios spike after deployments or index migrations.
+10. When changing sort orders or API contracts, bump cursor schema version to reject incompatible old tokens.
 
-## 13. Kiểm thử logic phân trang
+## 13. Testing Pagination Logic
 
-### 13.1. Các trường hợp bắt buộc
+### 13.1. Mandatory Test Cases
 
-| Test case | Input | Kỳ vọng |
+| Test case | Input | Expected |
 | --- | --- | --- |
-| Ít hơn một trang | 5 document, pageSize=20 | 5 items, `hasMore=false` |
-| Bằng một trang | 20 document, pageSize=20 | 20 items, `hasMore=false` |
-| Hơn một trang | 21 document, pageSize=20 | 20 items, `hasMore=true`; trang 2 có item 21 |
-| Timestamp trùng nhau | 30 document cùng `createdAt` | Không bỏ/lặp trong dữ liệu bất biến |
-| Hai tenant | Trộn `shop-a`, `shop-b` | Không trả đơn tenant khác |
-| Cursor sai status | Dùng cursor `PAID` cho query `SHIPPED` | `INVALID_CURSOR` |
-| Cursor sửa một byte | Chữ ký HMAC không đúng | Bị từ chối trước khi query |
-| Cursor hết hạn | `expiresAt` cũ | Bị từ chối |
-| `pageSize=10000` | Vượt max | Validation error |
-| Mất field `createdAt` | Dữ liệu sai schema | Lỗi dữ liệu/kiểm soát, không âm thầm skip |
-| Insert document mới ở trước cursor | Giữa page 1 và 2 | Không tự xuất hiện trong page sau |
-| Delete document chưa đến lượt | Giữa các page | Document biến mất theo semantics danh sách động |
-| Query timeout | Không nhận đủ dữ liệu | Không biến thành page rỗng |
+| Less than one page | 5 documents, pageSize=20 | 5 items, `hasMore=false` |
+| Exactly one page | 20 documents, pageSize=20 | 20 items, `hasMore=false` |
+| More than one page | 21 documents, pageSize=20 | 20 items, `hasMore=true`; page 2 has item 21 |
+| Duplicate timestamps | 30 documents with same `createdAt` | No skips/duplicates on immutable data |
+| Two tenants | Mix `shop-a`, `shop-b` | Never return other tenant's orders |
+| Wrong-status cursor | `PAID` cursor sent to `SHIPPED` query | `INVALID_CURSOR` |
+| One-byte tampered cursor | Invalid HMAC signature | Rejected before querying DB |
+| Expired cursor | Past `expiresAt` | Rejected |
+| `pageSize=10000` | Exceeds max | Validation error |
+| Missing `createdAt` | Schema violation | Controlled data error, never silent skip |
+| Insert ahead of cursor | Between page 1 and 2 | Does not appear in later pages |
+| Delete upcoming document | Between pages | Document disappears per dynamic list semantics |
+| Query timeout | Incomplete read | Never becomes an empty page |
 
-### 13.2. Kiểm thử từ đầu đến cuối với bộ dữ liệu cố định
+### 13.2. End-to-End Testing on a Fixed Dataset
 
-Chuẩn bị một collection test độc lập, cùng tenant và status:
+Prepare an isolated test collection with identical tenant and status:
 
 ~~~text
 createdAt = 12:00 -> id a, b, c, d
@@ -1211,7 +1211,7 @@ createdAt = 11:59 -> id e, f
 createdAt = 11:58 -> id g
 ~~~
 
-Khi pageSize=3:
+When `pageSize=3`:
 
 ~~~text
 Page 1 = a, b, c
@@ -1219,7 +1219,7 @@ Page 2 = d, e, f
 Page 3 = g
 ~~~
 
-Đảm bảo:
+Assert:
 
 ~~~text
 Concatenate(all pages) == Full query sorted results
@@ -1229,42 +1229,42 @@ Every page has at most pageSize elements
 Cursor advances monotonically by sort keys
 ~~~
 
-Đây là kiểm thử **tính đúng đắn dưới dữ liệu bất biến**. Với dữ liệu thay đổi đồng thời, yêu cầu phải mô tả rõ hành vi được chấp nhận thay vì assert một snapshot không được đảm bảo.
+This verifies **correctness under immutable data**. Under concurrent mutations, requirements must explicitly define acceptable behavior instead of asserting an unguaranteed snapshot.
 
-### 13.3. Kiểm thử trực tiếp bộ dựng predicate
+### 13.3. Testing the Predicate Builder Directly
 
-Cho cursor:
+Given cursor:
 
 ~~~text
 T = 10:00, I = "b"
 ~~~
 
-Các document:
+Documents:
 
-| createdAt | `_id` | Có nằm sau cursor? |
+| createdAt | `_id` | After cursor? |
 | --- | --- | --- |
-| 10:01 | `"z"` | Không |
-| 10:00 | `"a"` | Không |
-| 10:00 | `"b"` | Không |
-| 10:00 | `"c"` | Có |
-| 09:59 | `"a"` | Có |
+| 10:01 | `"z"` | No |
+| 10:00 | `"a"` | No |
+| 10:00 | `"b"` | No |
+| 10:00 | `"c"` | Yes |
+| 09:59 | `"a"` | Yes |
 
-Nếu adapter trả `"a"` ở timestamp 10:00 hoặc loại `"c"`, công thức `$or` hoặc chiều so sánh đang sai.
+If the adapter returns `"a"` at 10:00 or omits `"c"`, the `$or` formula or comparison operators are wrong.
 
-### 13.4. Property-based testing
+### 13.4. Property-Based Testing
 
-Có thể sinh ngẫu nhiên hàng trăm document với:
+Randomly generate hundreds of documents with:
 
-- Nhiều timestamp trùng nhau.
-- `_id` duy nhất.
-- Nhiều tenant và status.
-- `pageSize` 1 đến 100.
+- Many duplicate timestamps.
+- Unique `_id` values.
+- Multiple tenants and statuses.
+- `pageSize` from 1 to 100.
 
-So sánh các trang ghép lại với kết quả chuẩn trong bộ dữ liệu cố định. Property-based test là phần bổ sung tốt cho integration test MongoDB thực; mock không thể xác nhận query planner, index bounds, BSON type ordering hoặc hành vi giữa các replica.
+Compare concatenated pages against the reference sorted result on the fixed dataset. Property-based tests complement real MongoDB integration tests; mocks cannot validate query planners, index bounds, BSON type ordering, or replica behavior.
 
-## 14. Bài tập tình huống: lịch sử thiết bị IoT
+## 14. Case Study Exercise: IoT Device History
 
-Một ứng dụng Java lưu hồ sơ thiết bị ở MongoDB:
+A Java application stores device profiles in MongoDB:
 
 ~~~javascript
 {
@@ -1275,21 +1275,21 @@ Một ứng dụng Java lưu hồ sơ thiết bị ở MongoDB:
   installedAt: ISODate("2026-09-15T09:00:00Z"),
   lastSeenAt: ISODate("2026-11-29T08:00:00Z"),
   critical: true,
-  maintenanceNote: "Kiểm tra định kỳ",
+  maintenanceNote: "Routine inspection",
   secretToken: "not-for-public-api"
 }
 ~~~
 
-API yêu cầu:
+API requirements:
 
-1. Liệt kê thiết bị `ACTIVE` của một nhà máy, cũ nhất theo `installedAt` trước, 30 thiết bị mỗi trang.
-2. Chỉ trả `_id`, `siteId`, `status`, `installedAt`; không trả `secretToken` và `maintenanceNote`.
-3. Có thể phân trang khi 10 thiết bị có cùng `installedAt`.
-4. Tenant được lấy từ token xác thực.
-5. Môi trường có hơn một triệu thiết bị và người dùng liên tục thêm/xóa thiết bị.
-6. Nếu cần hiển thị tổng số thiết bị ở mỗi site, đánh giá có nên đếm mỗi request hay dùng projection riêng.
+1. List `ACTIVE` devices for a factory, oldest `installedAt` first, 30 devices per page.
+2. Return only `_id`, `siteId`, `status`, `installedAt`; omit `secretToken` and `maintenanceNote`.
+3. Paginate cleanly even when 10 devices share the exact same `installedAt`.
+4. Tenant comes from the authentication token.
+5. Collection holds over one million devices with continuous additions and deletions.
+6. If total device counts per site must also be shown, evaluate whether to count on every request or use a separate projection.
 
-### 14.1. Bài làm đề xuất
+### 14.1. Proposed Solution
 
 **Filter:**
 
@@ -1309,7 +1309,7 @@ API yêu cầu:
 { _id: 1, siteId: 1, status: 1, installedAt: 1 }
 ~~~
 
-**Index ứng viên:**
+**Candidate index:**
 
 ~~~javascript
 db.devices.createIndex(
@@ -1318,7 +1318,7 @@ db.devices.createIndex(
 );
 ~~~
 
-**Cursor page sau:** từ `(installedAt=T, _id=I)` với cả hai trường sort tăng dần:
+**Next-page cursor:** from `(installedAt=T, _id=I)` with both sort fields ascending:
 
 ~~~javascript
 {
@@ -1329,52 +1329,52 @@ db.devices.createIndex(
 }
 ~~~
 
-**Limit:** đọc 31 phần tử, trả 30; tạo token từ item 30. **Không** lấy `_id` từ sentinel thứ 31.
+**Limit:** read 31 items, return 30; build token from the 30th item. Do **not** take `_id` from the 31st sentinel.
 
-**Phân quyền:** tenant do application cung cấp, cursor đã ký và ràng buộc với tenant/status/chiều sort; không cho client sửa index hint hoặc sort field tùy ý.
+**Authorization:** tenant supplied by the application; signed cursor bound to tenant, status, and sort direction; clients cannot override index hints or arbitrary sort fields.
 
-**Tổng số:** nếu chỉ hiển thị trang danh sách, có thể không cần `countDocuments`. Nếu báo cáo tổng theo site phải cập nhật liên tục, cân nhắc query có index hoặc projection/bảng tổng hợp được đồng bộ với chính sách độ mới đã công bố. **Không** dùng `estimatedDocumentCount()` làm count có filter theo tenant/site.
+**Total count:** if only listing pages, `countDocuments` may be unnecessary. If per-site totals must stay continuously updated, consider an indexed query or a summary projection/table synchronized with published freshness guarantees. Never use `estimatedDocumentCount()` as a tenant/site-filtered count.
 
-### 14.2. Câu hỏi vận dụng
+### 14.2. Review Questions
 
-1. Nếu không thêm `_id` vào sort, chuyện gì xảy ra khi 10 thiết bị có cùng `installedAt`?
-2. Vì sao projection inclusion được ưu tiên hơn exclusion cho API public?
-3. Đối với sort tăng dần `(installedAt, _id)`, vì sao predicate trang sau dùng `$gt` cho cả hai nhánh?
-4. Vì sao index chỉ trên `status` không đủ tối ưu cho một tenant có rất nhiều thiết bị?
-5. Tại sao thêm một thiết bị mới giữa hai request không thể luôn đảm bảo danh sách phân trang là snapshot?
-6. Một cursor hợp lệ được dùng cho tenant khác có nên được chấp nhận không?
-7. Vì sao `batchSize(31)` không thay cho `limit(31)`?
-8. Với bộ dữ liệu một triệu document, cần xem những số liệu nào từ `explain` và API latency?
+1. Without `_id` in the sort, what happens when 10 devices share the same `installedAt`?
+2. Why is inclusion projection preferred over exclusion for public APIs?
+3. For ascending sort `(installedAt, _id)`, why does the next-page predicate use `$gt` in both branches?
+4. Why is a single-field index on `status` insufficient for a tenant with huge device counts?
+5. Why can inserting a new device between two requests prevent paginated results from acting as a snapshot?
+6. Should a valid cursor issued to one tenant be accepted for another tenant?
+7. Why does `batchSize(31)` not substitute for `limit(31)`?
+8. On a one-million-document dataset, which `explain` and API latency metrics must be inspected?
 
-### 14.3. Đáp án gợi ý
+### 14.3. Suggested Answers
 
-- **Câu 1:** các document cùng sort key có thứ tự không được xác định, có nguy cơ bỏ/lặp khi phân trang.
-- **Câu 2:** whitelist field giúp tránh rò dữ liệu khi có field mới trong document.
-- **Câu 3:** sau cursor trong thứ tự tăng dần nghĩa giá trị lớn hơn `T`, hoặc cùng `T` thì ID lớn hơn `I`.
-- **Câu 4:** cần lọc tenant và tận dụng thứ tự `installedAt`; index ghép là ứng viên phù hợp hơn, nhưng phải đo.
-- **Câu 5:** keyset xác định mốc vị trí, không tự đóng băng dữ liệu hoặc trạng thái filter giữa hai request.
-- **Câu 6:** không. So khớp tenant từ security context với filter binding của cursor sau khi kiểm tra chữ ký.
-- **Câu 7:** `batchSize` điều chỉnh từng đợt tải, không giới hạn tổng số document.
-- **Câu 8:** `totalKeysExamined`, `totalDocsExamined`, `nReturned`, plan có sort hay không, p95/p99 latency, phân bố tenant lớn và chi phí index.
+- **Q1:** Documents sharing the sort key have undefined order, risking skipped or duplicated items across pages.
+- **Q2:** Field allowlisting prevents data leaks when new fields are added to documents.
+- **Q3:** Coming after a cursor in ascending order means having a value greater than `T`, or equal `T` with ID greater than `I`.
+- **Q4:** Both tenant filtering and `installedAt` ordering are needed; a compound index is a much stronger candidate, though it must be measured.
+- **Q5:** Keyset establishes a position anchor; it does not freeze data or filter state across requests.
+- **Q6:** No. Match the security context's tenant against the cursor's filter binding after signature verification.
+- **Q7:** `batchSize` tunes per-batch fetch size, not the total document limit.
+- **Q8:** `totalKeysExamined`, `totalDocsExamined`, `nReturned`, whether the plan contains a sort stage, p95/p99 latency, large-tenant distribution, and index overhead.
 
-## 15. Checklist thiết kế truy vấn MongoDB có phân trang
+## 15. Checklist for Designing Paginated MongoDB Queries
 
-1. **Mô tả filter và tenant scope** như một query pattern ổn định.
-2. **Whitelist field trả về** bằng projection và map sang DTO.
-3. **Định nghĩa sort tường minh** với tie-breaker duy nhất.
-4. **Giữ đúng kiểu BSON** của sort keys trong filter và cursor.
-5. **Dùng `limit(pageSize+1)`** khi cần xác định `hasMore`.
-6. **Tạo cursor từ item cuối được trả**, không từ sentinel.
-7. **Dựng predicate từ điển** theo tất cả trường và chiều sort.
-8. **Ký và validate cursor** gồm tenant, filter, sort, page size, version và expiry phù hợp.
-9. **Không coi keyset là snapshot**; công bố cách xử lý dữ liệu thay đổi giữa các trang.
-10. **Ưu tiên compound index** phục vụ equality filter + sort và đo `explain`.
-11. **Đo trang sâu và tenant lớn**, không chỉ benchmark page đầu trên collection nhỏ.
-12. **Giới hạn page size, timeout, độ dài token**, xử lý malformed cursor trước khi gửi query.
-13. **Không trả page rỗng khi timeout**; giữ riêng lỗi hạ tầng và hết kết quả.
-14. **Đo count riêng** nếu UI thực sự cần tổng số bản ghi.
-15. **Kiểm thử timestamps trùng**, data type, null/missing, delete/insert giữa các trang và multi-tenant.
+1. **Specify the filter and tenant scope** as a stable query pattern.
+2. **Allowlist returned fields** via projection and map to DTOs.
+3. **Define explicit sorting** with a unique tie-breaker.
+4. **Preserve exact BSON types** of sort keys in filters and cursors.
+5. **Use `limit(pageSize+1)`** when determining `hasMore`.
+6. **Build the cursor from the last returned item**, never from the sentinel.
+7. **Construct the lexicographic predicate** across all sort fields and directions.
+8. **Sign and validate cursors** including tenant, filter, sort, page size, version, and expiry.
+9. **Never treat keyset as a snapshot**; document how mutations between pages behave.
+10. **Prefer compound indexes** serving equality filters + sort, and verify with `explain`.
+11. **Measure deep pages and large tenants**, not just page 1 on small collections.
+12. **Bound page size, timeouts, and token length**; reject malformed cursors before querying.
+13. **Never return an empty page on timeout**; keep infrastructure failures separate from empty results.
+14. **Evaluate count separately** if the UI truly requires total record counts.
+15. **Test tied timestamps**, data types, null/missing fields, inserts/deletes between pages, and multi-tenant isolation.
 
-## Kết luận
+## Conclusion
 
-Trong MongoDB, **projection** quyết định trường nào được trả, **sort** định nghĩa thứ tự, **limit** chặn lượng document mỗi lượt và **keyset pagination** tiếp tục từ giá trị khóa cuối trang trước. Bốn thành phần phải được thiết kế **cùng nhau**: filter có tenant, sort có tie-breaker, cursor mang đầy đủ sort keys, predicate dùng đúng chiều so sánh và compound index phục vụ cả lọc lẫn sắp xếp. Khi dùng Java Sync Driver, nên viết query bằng builder, map document sang DTO, ký và kiểm tra cursor, đọc thêm một sentinel để xác định `hasMore`, đồng thời đo `explain` và p95/p99. Keyset giúp tránh nhược điểm offset sâu nhưng **không tự cung cấp snapshot nhất quán** khi dữ liệu thay đổi; hãy đặt hợp đồng độ mới phù hợp với nhu cầu nghiệp vụ và kiểm thử bằng dữ liệu có timestamp trùng, tenant khác, lỗi và cập nhật đồng thời.
+In MongoDB, **projection** decides which fields are returned, **sort** defines order, **limit** bounds documents per fetch, and **keyset pagination** resumes from the last key values of the previous page. All four must be designed **together**: tenant-scoped filters, tie-broken sorts, cursors carrying full sort keys, direction-matched predicates, and compound indexes supporting both filtering and sorting. With the Java Sync Driver, build queries using builders, map documents to DTOs, sign and validate cursors, read one sentinel item to determine `hasMore`, and measure both `explain` and p95/p99 latency. Keyset avoids deep-offset penalties yet **does not automatically provide a consistent snapshot** under concurrent changes; define freshness guarantees matching business needs and test thoroughly against tied timestamps, multiple tenants, failures, and concurrent writes.

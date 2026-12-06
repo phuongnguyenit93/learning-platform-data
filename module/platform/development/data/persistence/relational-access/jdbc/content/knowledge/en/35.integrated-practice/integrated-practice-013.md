@@ -1,48 +1,48 @@
-# Nghiệm thu ứng dụng JDBC bằng kiểm thử tính đúng, bảo mật và hiệu năng
+# Accepting a JDBC Application via Correctness, Security, and Performance Testing
 
-Trong chương **Thực hành tổng hợp**, hoàn thành một ứng dụng JDBC không chỉ là viết được câu `SELECT`, `INSERT` và `UPDATE`. Một chức năng có thể chạy đúng khi thử thủ công nhưng vẫn mất dữ liệu khi hai request chạy đồng thời, cho phép xem bản ghi của tenant khác, giữ kết nối quá lâu hoặc vượt giới hạn độ trễ khi có tải. Vì vậy, bước cuối của bài thực hành là **nghiệm thu bằng bằng chứng kiểm thử**, không phải xác nhận “chạy trên máy tôi”.
+In the **Integrated Practice** chapter, finishing a JDBC application is more than writing `SELECT`, `INSERT`, and `UPDATE` statements. A feature can pass manual testing yet lose data under concurrent requests, expose another tenant's records, hold connections too long, or breach latency budgets under load. Therefore, the final step is **acceptance backed by test evidence**, never “it works on my machine.”
 
-JDBC cung cấp các API chuẩn như `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` để làm việc với cơ sở dữ liệu quan hệ. Để nghiệm thu ứng dụng đã dùng các API này, cần kết hợp ba trục: **tính đúng** (dữ liệu, transaction và cạnh tranh), **bảo mật** (quyền, tenant, truy vấn tham số hóa, bí mật) và **hiệu năng/vận hành** (thông lượng, độ trễ, pool, số hàng và tài nguyên). Ba trục phải cùng đạt: ứng dụng phản hồi rất nhanh nhưng ghi sai số lượng tồn kho vẫn là ứng dụng không đạt.
+JDBC offers standard APIs—`DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`—for working with relational databases. Accepting an application built on these APIs requires validating three pillars together: **correctness** (data integrity, transactions, concurrency), **security** (authorization, tenant isolation, parameterized queries, secret hygiene), and **performance/operations** (throughput, latency, pooling, row caps, resource budgets). All three must pass: an ultra-fast service that corrupts inventory counts still fails acceptance.
 
-Bài này xây dựng một kế hoạch nghiệm thu hoàn chỉnh cho dịch vụ **đặt hàng và trừ tồn kho**, rồi chuyển yêu cầu thành các kiểm thử JDBC/JUnit 5, kiểm thử đồng thời, kiểm thử quyền truy cập, kịch bản đo tải và một cổng quyết định phát hành. DDL minh họa dùng PostgreSQL; khi chọn DB khác phải thay cú pháp và xác nhận lại các giả định về transaction, kiểu dữ liệu, generated keys và ràng buộc.
+This lesson builds a complete acceptance plan for an **order-placement and inventory-deduction** service, translating requirements into JDBC/JUnit 5 tests, concurrency tests, access-control tests, load-test scenarios, and a release decision gate. Illustrative DDL uses PostgreSQL; for other DBs, adapt syntax and re-verify transaction, type, generated-key, and constraint assumptions.
 
-## 1. Nghiệm thu là kiểm tra hợp đồng có thể chứng minh được
+## 1. Acceptance means proving a verifiable contract
 
-Ví dụ nghiệp vụ: người dùng thuộc một tenant yêu cầu mua một lượng hàng tồn kho. Một lần đặt thành công phải:
+Business scenario: a user belonging to a tenant requests to buy inventory. A successful placement must:
 
-1. Trừ đúng số lượng khỏi hàng tồn của **đúng tenant và SKU**.
-2. Tạo **một** bản ghi đơn hàng có ID duy nhất.
-3. Ghi **một** bản ghi audit cho thao tác tạo đơn.
-4. Thực hiện ba bước trong **cùng transaction**: tất cả được commit hoặc tất cả rollback.
-5. Không cho tồn kho xuống dưới 0 khi nhiều request đặt cùng lúc.
-6. Không cho trùng `request_key` trong cùng tenant; xử lý rõ khi request được gửi lại.
-7. Không cho request của tenant A đọc/sửa dữ liệu tenant B.
-8. Đạt các giới hạn tốc độ và tài nguyên được thống nhất trước khi chạy đo tải.
+1. Deduct the exact quantity from **the right tenant and SKU**.
+2. Insert **one** order record with a unique ID.
+3. Insert **one** audit record for creating the order.
+4. Run all three steps inside **one transaction**: all commit together or all roll back together.
+5. Never allow inventory to go negative when multiple requests compete simultaneously.
+6. Never allow duplicate `request_key`s within the same tenant, handling retries explicitly.
+7. Never allow tenant A's requests to read or modify tenant B's data.
+8. Meet throughput and resource budgets agreed upon before running load tests.
 
-Những yêu cầu này trở thành **bất biến** mà test phải xác minh bằng dữ liệu thật. Ví dụ, `executeUpdate() == 1` ở câu trừ tồn kho chưa chứng minh toàn bộ đơn hàng đúng: cần kiểm tra hàng đơn/audit sau commit và kiểm tra rollback khi bước tiếp theo thất bại.
+These requirements become **invariants** that tests verify against real data. For example, `executeUpdate() == 1` on stock deduction does not prove the whole order succeeded: verify the order/audit rows after commit, and verify full rollback if a later step fails.
 
-### Ba lớp bằng chứng
+### Three evidence pillars
 
-| Lớp nghiệm thu | Bằng chứng cần lưu | Phương pháp chính |
+| Acceptance pillar | Evidence to capture | Primary method |
 | --- | --- | --- |
-| **Tính đúng** | Các assertion về dữ liệu, số hàng, rollback, cạnh tranh và xử lý lỗi | JUnit 5 + JDBC integration/contract tests |
-| **Bảo mật** | Positive/negative tests quyền, tenant isolation, injection, secret/log hygiene | Test bằng credential runtime thực và kiểm tra cấu hình |
-| **Hiệu năng** | p50/p95/p99, throughput, tỉ lệ lỗi, connection wait/hold, CPU/GC/DB waits | Benchmark có tải xác định và dashboard |
+| **Correctness** | Assertions on rows, counts, rollback, concurrency, and error handling | JUnit 5 + JDBC integration/contract tests |
+| **Security** | Positive/negative authz tests, tenant isolation, injection, secret/log hygiene | Tests with real runtime credentials + config audits |
+| **Performance** | p50/p95/p99, throughput, error rate, connection wait/hold, CPU/GC/DB waits | Defined load benchmarks and dashboards |
 
-Nghiệm thu **không** đồng nghĩa đo tất cả mọi thứ ở mọi lần chạy CI. Có thể chạy kiểm thử tính đúng và bảo mật trên mỗi thay đổi; đo tải sâu trên nhánh phát hành hoặc theo lịch. Nhưng trước khi phát hành, mọi tiêu chí bắt buộc phải có bằng chứng ở môi trường tương ứng.
+Acceptance **does not** require running everything on every single CI commit. Correctness and security checks can run per change, with deep load tests on release branches or schedules. Yet before shipping, every mandatory criterion needs verified evidence in a representative environment.
 
-## 2. Kiến trúc tham chiếu và ranh giới tài nguyên
+## 2. Reference architecture and resource boundaries
 
-Một luồng yêu cầu nên phân biệt rõ trách nhiệm:
+A request flow should separate responsibilities clearly:
 
 ```text
 HTTP / Job / CLI
        |
        v
-Authentication + Authorization  ---> xác định trustedTenantId
+Authentication + Authorization  ---> establishes trustedTenantId
        |
        v
-OrderService (đơn vị nghiệp vụ)
+OrderService (business unit)
        |
        +--> DataSource.getConnection()
        |      |
@@ -53,19 +53,19 @@ OrderService (đơn vị nghiệp vụ)
        |      +--> commit / rollback
        |
        v
-DTO / trạng thái nghiệp vụ / mã lỗi công khai
+DTO / business status / public error code
 
-Quan sát ngoài luồng:
-Pool metrics + SQL/DB metrics + tracing có lấy mẫu
+Out-of-band observability:
+Pool metrics + SQL/DB metrics + sampled tracing
 ```
 
-Trong ví dụ JDBC thuần, **service sở hữu transaction và connection** nên chịu trách nhiệm `commit()`, `rollback()` và `close()`. Các `PreparedStatement`/`ResultSet` được đóng ngay sau khi sử dụng. Nếu triển khai bằng Spring `@Transactional`/`JdbcTemplate` thì **framework sở hữu transaction**; không sao chép lệnh `commit()`/`close()` thủ công của ví dụ này vào DAO Spring-managed.
+In plain JDBC, **the service owns the transaction and connection**, handling `commit()`, `rollback()`, and `close()`. `PreparedStatement`/`ResultSet` close immediately after use. When using Spring `@Transactional`/`JdbcTemplate`, **the framework owns the transaction**; never copy this manual `commit()`/`close()` logic into Spring-managed DAOs.
 
-Ở mọi tầng, dữ liệu tenant được xác thực ở server. Tham số có tên `trustedTenantId` trong code **không có nghĩa tự động đáng tin** nếu giá trị của nó thực sự lấy thẳng từ request.
+Across every layer, tenant identity must be verified server-side. Naming a parameter `trustedTenantId` in code **does not magically make it trustworthy** if its value came raw from an unverified request field.
 
-## 3. Thiết kế bảng với ràng buộc ở DB
+## 3. Table design with DB-enforced constraints
 
-DDL PostgreSQL sau là một **fixture tham chiếu**, được chạy bởi tài khoản migration trong database thử nghiệm cô lập:
+The PostgreSQL DDL below serves as a **reference fixture**, executed by a migration account in an isolated test database:
 
 ```sql
 CREATE SCHEMA app;
@@ -96,40 +96,40 @@ CREATE TABLE app.order_audit (
 );
 ```
 
-Những ràng buộc này bổ sung cho validation ở Java:
+These constraints reinforce Java validation:
 
-- `CHECK(available >= 0)` ngăn số lượng tồn kho âm do lỗi ghi dữ liệu; nhưng test vẫn phải xác nhận **câu UPDATE có điều kiện** xử lý tranh chấp.
-- `PRIMARY KEY(tenant_id, sku)` bảo đảm một hàng tồn kho cho mỗi sản phẩm của từng tenant.
-- `UNIQUE(tenant_id, request_key)` ngăn hai đơn trùng mã yêu cầu trong cùng tenant. Nó **không tự biến thao tác thành idempotent**: xử lý retry phải có hợp đồng riêng.
-- Khóa ngoại ghép bảo đảm đơn tham chiếu sản phẩm thuộc cùng tenant.
-- `order_audit.order_id` vừa là khóa chính vừa là khóa ngoại, giúp giữ một audit tạo đơn cho mỗi đơn ở ví dụ này.
+- `CHECK(available >= 0)` stops negative inventory from corrupt writes, while tests must still confirm the **conditional UPDATE** handles contention properly.
+- `PRIMARY KEY(tenant_id, sku)` ensures one inventory row per tenant and product.
+- `UNIQUE(tenant_id, request_key)` blocks two orders sharing a request key in one tenant. It **does not automatically make retries idempotent**: retry handling needs its own contract.
+- Composite foreign keys ensure orders reference products belonging to the same tenant.
+- `order_audit.order_id` is both primary key and foreign key, keeping one creation audit entry per order in this example.
 
-Đừng coi index/constraint là phần tùy chọn của test: nếu môi trường thử nghiệm thiếu constraint mà production có, kết quả không phản ánh đúng nghiệp vụ. Ngược lại, nếu DDL khác nhau giữa các DB, cần chạy bộ **kiểm thử hợp đồng tương đương** trên từng nền.
+Never treat indexes/constraints as optional in testing: if test environments omit constraints present in production, test results diverge from reality. Conversely, if DDL differs across supported DBs, run an **equivalent contract test suite** on each target.
 
-## 4. Viết tiêu chí nghiệm thu có mã và phương pháp xác minh
+## 4. Writing numbered acceptance criteria and verification methods
 
-Một ma trận truy vết giúp tránh tình trạng viết nhiều test nhưng bỏ sót rủi ro quan trọng:
+A traceability matrix prevents writing many tests while missing high-impact risks:
 
-| Mã | Tiêu chí nghiệm thu | Bằng chứng bắt buộc |
+| ID | Acceptance criterion | Required evidence |
 | --- | --- | --- |
-| **C01** | Đặt hàng thành công trừ đúng tồn, tạo đúng một đơn và một audit | Integration test đọc lại cả ba bảng |
-| **C02** | Tồn không đủ thì không tạo đơn/audit và không làm âm tồn | Test nhánh không đủ hàng |
-| **C03** | Bước ghi audit lỗi thì bước trừ tồn và tạo đơn đều rollback | Fault-injection test trong transaction |
-| **C04** | Hai yêu cầu đồng thời không bán vượt số tồn | Test hai connection/thread có đồng bộ và timeout |
-| **C05** | Hai `request_key` giống nhau trong tenant không tạo hai đơn | Unique constraint test và chính sách retry |
-| **C06** | Dữ liệu của tenant khác không được đọc/sửa thông qua API | Authorization/tenant isolation test |
-| **S01** | Đầu vào không thể thay đổi cú pháp SQL của repository | Tham số hóa `PreparedStatement` + injection regression |
-| **S02** | Tài khoản runtime không có quyền xóa bảng/DDL hay đọc cột cấm | Negative permission tests trên DB |
-| **S03** | Credential/PII không xuất hiện trong log/trace/artifact | Kiểm tra cấu hình và test logging |
-| **P01** | Độ trễ/throughput đạt tải mục tiêu đã được phê duyệt | Load report kèm p95/p99, error rate |
-| **P02** | Pool không cạn, không có kết nối bị giữ vô lý sau tải | Active/idle/pending/hold dashboard |
-| **P03** | CPU, heap, GC, session và DB waits trong ngân sách | Metric theo từng thành phần và so baseline |
+| **C01** | Successful order deducts exact stock, creates one order and one audit | Integration test querying all three tables back |
+| **C02** | Insufficient stock creates no order/audit and never goes negative | Test insufficient-stock branch |
+| **C03** | Audit insert failure rolls back stock deduction and order creation | Fault-injection test inside transaction |
+| **C04** | Concurrent requests never oversell available stock | Synchronized two-connection/thread test with timeouts |
+| **C05** | Duplicate `request_key` in same tenant never creates two orders | Unique constraint test and retry policy verification |
+| **C06** | Another tenant's data cannot be read or modified via API | Authorization / tenant-isolation tests |
+| **S01** | Inputs cannot alter repository SQL syntax | `PreparedStatement` binding + injection regression tests |
+| **S02** | Runtime DB account lacks DDL/drop privileges or restricted column reads | Negative privilege tests against DB |
+| **S03** | Credentials/PII never appear in logs, traces, or artifacts | Config audit and logging tests |
+| **P01** | Latency/throughput meet approved target load | Load report with p95/p99 and error rates |
+| **P02** | Pool never exhausts; no lingering held connections post-load | Active/idle/pending/hold dashboards |
+| **P03** | CPU, heap, GC, DB sessions, and waits remain within budget | Per-component metrics vs. baseline |
 
-**Không đặt số SLA trước rồi tìm cách làm benchmark xanh.** Các ngưỡng phải được chốt cùng yêu cầu sản phẩm, khả năng DB và điều kiện hạ tầng. Kết quả `PASS` chỉ có ý nghĩa khi tiêu chí và phương pháp thử đã được xác định **trước khi nhìn kết quả**.
+**Never set SLA targets retroactively to turn a benchmark green.** Thresholds must be agreed alongside product requirements, DB capacity, and infrastructure specs. A `PASS` means something only when criteria and methodology were fixed **before looking at results**.
 
-## 5. Triển khai transaction JDBC thuần làm đối tượng nghiệm thu
+## 5. Plain JDBC transaction implementation under acceptance
 
-Ví dụ Java sau cho thấy một đơn vị công việc ba bước. Nó dùng `DataSource` thay vì tạo connection bằng `DriverManager` tại mỗi request, tất cả giá trị được bind qua `PreparedStatement` và các statement được đóng trước khi trả connection về pool.
+The Java snippet below executes the three-step unit of work. It borrows from `DataSource` instead of calling `DriverManager` per request, binds all parameters via `PreparedStatement`, and closes statements before returning the connection to the pool.
 
 ```java
 import java.sql.Connection;
@@ -150,7 +150,7 @@ public final class OrderService {
     public static final class OutOfStockException
             extends RuntimeException {
         public OutOfStockException() {
-            super("Không có đủ hàng hoặc SKU không khả dụng");
+            super("Insufficient stock or unavailable SKU");
         }
     }
 
@@ -159,15 +159,15 @@ public final class OrderService {
             throws SQLException {
         if (quantity <= 0 || requestKey == null
                 || requestKey.isBlank() || requestKey.length() > 80) {
-            throw new IllegalArgumentException("Dữ liệu đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order data");
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Phương thức tự sở hữu transaction; không gọi bên trong
-            // transaction do Spring/JTA hoặc tầng khác quản lý.
+            // Method owns its transaction; do not call inside a
+            // Spring/JTA or externally managed transaction.
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu connection ở autoCommit=true");
+                        "Example requires initial autoCommit=true");
             }
             connection.setAutoCommit(false);
             boolean transactionEnded = false;
@@ -205,15 +205,15 @@ public final class OrderService {
                     ps.setInt(4, quantity);
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                                "INSERT đơn phải tạo đúng một hàng");
+                                "Order INSERT must create exactly one row");
                     }
                     try (ResultSet keys = ps.getGeneratedKeys()) {
                         if (!keys.next()) {
-                            throw new SQLException("Thiếu generated key");
+                            throw new SQLException("Missing generated key");
                         }
                         orderId = keys.getLong(1);
                         if (keys.wasNull()) {
-                            throw new SQLException("Generated key là NULL");
+                            throw new SQLException("Generated key was NULL");
                         }
                     }
                 }
@@ -227,7 +227,7 @@ public final class OrderService {
                     ps.setString(2, "CREATED");
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                                "INSERT audit phải tạo đúng một hàng");
+                                "Audit INSERT must create exactly one row");
                     }
                 }
 
@@ -245,8 +245,8 @@ public final class OrderService {
                 }
                 throw failure;
             } finally {
-                // Không đổi autoCommit khi rollback thất bại:
-                // có thể commit ngoài ý muốn khi trạng thái chưa rõ.
+                // Do not toggle autoCommit when rollback failed:
+                // could commit unintentionally while state is unclear.
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
                 }
@@ -256,44 +256,44 @@ public final class OrderService {
 }
 ```
 
-Đây là mẫu học tập **Java 15+** (SQL text block) và giả định `DataSource` cấp connection ở `autoCommit=true`. Khi dùng một transaction manager như Spring, phải chuyển quyền commit/rollback sang manager; không dùng nguyên xi code này. `RETURN_GENERATED_KEYS` có thể hoạt động khác nhau theo driver, nên phải kiểm thử với DB đích. Một số DB có thể yêu cầu chỉ rõ cột khóa hoặc dùng cú pháp `RETURNING` riêng.
+This is a **Java 15+** teaching sample (SQL text blocks) assuming `DataSource` supplies connections with `autoCommit=true`. Under a transaction manager like Spring, transfer commit/rollback ownership to the manager rather than copying this code verbatim. `RETURN_GENERATED_KEYS` behavior varies by driver and must be tested on the target DB; some DBs need explicit key columns or dialect-specific `RETURNING` clauses.
 
-**Điều phải nghiệm thu thay vì tự suy đoán:**
+**What must be verified through acceptance rather than assumed:**
 
-- Cả ba câu lệnh có thực sự chạy trên **cùng connection/transaction** không?
-- Nếu audit không chèn được, stock và order có được rollback không?
-- Khi hai request cùng trừ hàng, câu `UPDATE ... available >= ?` và ràng buộc DB có ngăn số âm không?
-- Nếu `commit()` thất bại do mất kết nối, kết quả có thể **không xác định**; không retry mù quáng một request tạo đơn. Cần cơ chế idempotency và kiểm tra trạng thái.
-- Lỗi khi reset connection hoặc `close()` có thể làm lời gọi trả lỗi dù commit đã thành công. Vì thế API retry và quan sát trạng thái DB phải có phương án cho **kết quả commit không rõ ràng**, không chỉ cho lỗi SQL trước commit.
+- Do all three statements actually share the **same connection/transaction**?
+- If the audit insert fails, do both stock and order roll back?
+- When two requests compete for stock, do `UPDATE ... available >= ?` and DB constraints prevent negative balances?
+- If `commit()` drops connectivity, the outcome can be **indeterminate**; never blindly retry order creation. Require idempotency keys and status lookups.
+- Failures during connection reset or `close()` can make the call throw even after commit succeeded. Retry and DB-state inspection policies must account for **ambiguous commit outcomes**, not just pre-commit SQL errors.
 
-Không gọi hệ thống thanh toán ngoài DB ngay trong transaction này. Nếu cần phối hợp nhiều hệ thống, áp dụng quy trình có idempotency/outbox hoặc saga được thiết kế và kiểm thử riêng.
+Never call external payment gateways inside this DB transaction. Cross-system coordination requires tested idempotency/outbox or saga patterns.
 
-## 6. Chuẩn bị môi trường thử nghiệm có thể tái hiện
+## 6. Preparing a reproducible test environment
 
-Tạo **database/schema riêng cho kiểm thử**, không trỏ tới production. Từng tầng dùng credential đúng vai trò: migration tạo schema, runtime thao tác nghiệp vụ, read-only kiểm tra quyền đọc. Nếu dùng container DB, chốt phiên bản image, driver JDBC và cấu hình server; một DB in-memory không nhất thiết mô phỏng ràng buộc, locking hoặc transaction của PostgreSQL.
+Set up an **isolated test database/schema**, never pointing at production. Separate credentials per role: migration identity creates schemas, runtime identity executes business operations, and read-only checks read privileges. When using DB containers, pin image versions, JDBC drivers, and server configs; an in-memory DB rarely reproduces PostgreSQL's constraints, locking, or transaction semantics.
 
-Một cấu hình test cần ghi rõ:
+Every test configuration should document:
 
-| Thành phần | Điều cần cố định hoặc ghi lại |
+| Element | What to pin or record |
 | --- | --- |
-| Java/driver | Phiên bản Java, JDBC driver, cấu hình fetch/batch/timezone |
-| Database | Sản phẩm, phiên bản, engine, isolation, collation, timezone |
-| Schema | Migration version, ràng buộc, index và quyền của runtime role |
-| Connection pool | Implementation, max/min, acquisition timeout, leak detection |
-| Fixture | Tenant/SKU riêng, số tồn ban đầu, request key, dữ liệu Unicode/decimal |
-| Thời gian | Đồng hồ test được cố định hoặc dữ liệu ngày giờ khai báo tường minh |
-| Tài nguyên | CPU, RAM, DB instance, khoảng cách mạng app–DB |
-| Quan sát | Các metric và sampling đang bật trong lúc test |
+| Java / driver | Java version, JDBC driver version, fetch/batch/timezone settings |
+| Database | Product, version, storage engine, isolation, collation, timezone |
+| Schema | Migration version, constraints, indexes, runtime role grants |
+| Connection pool | Implementation, max/min size, acquisition timeout, leak detection |
+| Fixture | Distinct tenant/SKU, initial stock, request keys, Unicode/decimal cases |
+| Time | Fixed test clock or explicit timestamp inputs |
+| Hardware | CPU, RAM, DB instance class, app–DB network topology |
+| Observability | Active metrics and sampling configuration during the run |
 
-Mỗi test tạo dữ liệu riêng và dọn sạch theo **quyền sở hữu fixture**, không `DELETE FROM` toàn bảng nếu test khác đang sử dụng cùng DB. Với transaction nhiều connection, dữ liệu chuẩn bị cần được commit để connection đang test nhìn thấy. Nếu test cố ý gây lỗi constraint trong PostgreSQL transaction, phải rollback hoặc dùng savepoint trước khi chạy câu SQL khác.
+Each test creates and cleans up its own data under **fixture ownership**, never issuing whole-table `DELETE`s if tests share a DB. For multi-connection concurrency tests, commit seed data so test connections can observe it. When a test deliberately triggers a constraint error inside a PostgreSQL transaction, roll back or use a savepoint before running further SQL.
 
-Không chạy benchmark hoặc negative tests bằng credential có quyền quản trị. Nếu cần chuẩn bị schema/fixture, tách bước setup bằng migration identity khỏi bước chạy repository bằng runtime identity.
+Never run benchmarks or negative tests using admin credentials. Separate schema/fixture setup (migration identity) from repository execution (runtime identity).
 
-## 7. Kiểm thử tính đúng: quan sát dữ liệu sau commit và rollback
+## 7. Correctness testing: observing data after commit and rollback
 
-Chỉ test giá trị trả về của `place(...)` là chưa đủ. Sau khi service kết thúc, mở **connection mới** để xác nhận trạng thái mà một request độc lập thực sự nhìn thấy.
+Checking only `place(...)`'s return value is insufficient. Once the service returns, open a **fresh connection** to inspect what an independent caller actually observes.
 
-Ví dụ JUnit 5 dưới đây minh họa những assertion cốt lõi. `TestFixture` là helper test **do dự án triển khai** để tạo tenant/SKU duy nhất, seed inventory đã commit và cleanup trong database test. `TestInfrastructure.dataSource()` cũng là factory test do dự án cung cấp, không phải API Java/JUnit chuẩn.
+The JUnit 5 snippet below illustrates core assertions. `TestFixture` is a **project-supplied test helper** creating unique tenant/SKU pairs, committing seed stock, and cleaning up in the test DB. `TestInfrastructure.dataSource()` is likewise a project-provided test factory, not a standard Java/JUnit API.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -388,45 +388,45 @@ class OrderServiceIT {
 }
 ```
 
-Các helper `TestFixture`/`TestInfrastructure` cần được cài đặt trong test project, dùng đúng DB thử nghiệm, tạo khóa fixture riêng và **dọn dữ liệu kể cả khi assertion thất bại**. Đoạn trên không giả vờ là file Java độc lập chạy được khi chưa triển khai các helper đó. Lợi ích của cách tổ chức là giữ phần assertion dễ đọc mà vẫn xác minh bằng SQL thật sau commit.
+`TestFixture` and `TestInfrastructure` must be implemented in your test project against the test DB, generating isolated fixture keys and **cleaning up even when assertions fail**. This snippet does not purport to compile standalone before implementing those helpers. Its benefit is keeping assertions clear while proving behavior with real post-commit SQL.
 
-### Test rollback khi bước cuối thất bại
+### Testing rollback when the final step fails
 
-Để chứng minh **C03**, dùng một điểm tiêm lỗi **chỉ có trong môi trường test** làm câu `INSERT order_audit` ném lỗi, hoặc cấu hình test double tại ranh giới statement có kiểm soát. Không xóa bảng/thay schema production để tạo lỗi. Quy trình:
+To prove **C03**, inject a **test-environment-only fault** causing `INSERT order_audit` to fail, or configure a controlled test double at the statement boundary. Never drop tables or alter production schemas to force errors. Flow:
 
-1. Seed inventory = 10 và chụp trạng thái ban đầu.
-2. Bắt đầu `place(...)`; câu `UPDATE inventory` và `INSERT purchase_order` đã chạy.
-3. Tiêm lỗi tại bước audit trước `commit()`.
-4. Assert thao tác thất bại; mở connection độc lập và thấy tồn vẫn = 10, không có order/audit của `request_key`.
-5. Xác nhận connection được trả về pool, không còn transaction treo; lặp lại với lỗi ở từng bước nếu muốn tăng độ phủ.
+1. Seed inventory = 10 and record initial state.
+2. Enter `place(...)`; `UPDATE inventory` and `INSERT purchase_order` execute.
+3. Inject failure at the audit step before `commit()`.
+4. Assert the operation failed; open an independent connection and verify inventory is still 10 with zero orders or audit rows for `request_key`.
+5. Confirm the connection returned to the pool with no open transaction; repeat across steps for fuller coverage.
 
-**Không dùng một test chỉ rollback do JUnit tự bọc bên ngoài** để kết luận service biết rollback. Nếu test framework mở transaction bao quanh mà service không thực sự sở hữu transaction riêng, kết quả có thể che lỗi service tự commit. Test transaction nên chạy qua đúng ranh giới thực tế và kiểm tra trạng thái **từ connection khác sau khi service kết thúc**.
+**Never rely on JUnit's outer auto-rollback wrapper alone** to conclude that the service rolls back properly. If a test framework wraps the call in an outer transaction while the service fails to manage its own boundary, the wrapper hides self-committing bugs. Transaction tests should exercise real boundaries and verify post-state **from a separate connection after the service exits**.
 
-## 8. Kiểm thử cạnh tranh và idempotency
+## 8. Concurrency and idempotency testing
 
-### Cùng trừ một hàng tồn kho
+### Concurrent deductions on the same inventory row
 
-Giả sử inventory có `available=3`. Hai request đồng thời, mỗi request đặt 2 sản phẩm:
+Suppose inventory has `available=3`. Two concurrent requests each order 2 units:
 
 ```text
-Ban đầu: available = 3
+Initial: available = 3
 
 Thread A: UPDATE ... available >= 2
 Thread B: UPDATE ... available >= 2
 
-Kết quả hợp lệ:
-  một transaction commit đơn 2 sản phẩm
-  transaction còn lại thất bại vì không đủ tồn
-  available cuối = 1
-  đúng 1 order, đúng 1 audit
+Valid outcome:
+  one transaction commits an order for 2 units
+  the other fails due to insufficient stock
+  final available = 1
+  exactly 1 order, exactly 1 audit
 
-Kết quả không được chấp nhận:
-  cả hai đều thành công -> available=-1 hoặc tạo 2 đơn vượt tồn
+Unacceptable outcome:
+  both succeed -> available=-1 or 2 orders exceeding stock
 ```
 
-Điều kiện `available >= ?` nằm trong **chính câu `UPDATE`**, nên DB có thể kiểm tra và thay đổi cùng một thao tác được bảo vệ bởi cơ chế concurrency/locking. Tuy nhiên, không chỉ dựa trên lập luận này: chạy test với **hai connection thực và DB đích**. Xác minh số transaction thành công, tồn cuối, đơn/audit và các lỗi khác (timeout/deadlock) theo hợp đồng được phê duyệt.
+Because `available >= ?` sits inside the **`UPDATE` statement itself**, the DB evaluates and modifies the row atomically under its concurrency/locking model. Even so, never stop at reasoning: run tests with **two real connections against the target DB**, verifying committed count, final stock, order/audit rows, and any expected errors (timeouts/deadlocks) per contract.
 
-Một mô hình test có kiểm soát:
+Controlled concurrency test skeleton:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -442,7 +442,7 @@ try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
     Future<Boolean> a = pool.submit(() -> {
         ready.countDown();
         if (!start.await(5, TimeUnit.SECONDS)) {
-            throw new IllegalStateException("Test chưa bắt đầu");
+            throw new IllegalStateException("Test did not start");
         }
         try {
             service.place(tenant, sku, 2, "concurrent-a");
@@ -454,7 +454,7 @@ try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
     Future<Boolean> b = pool.submit(() -> {
         ready.countDown();
         if (!start.await(5, TimeUnit.SECONDS)) {
-            throw new IllegalStateException("Test chưa bắt đầu");
+            throw new IllegalStateException("Test did not start");
         }
         try {
             service.place(tenant, sku, 2, "concurrent-b");
@@ -464,41 +464,41 @@ try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
         }
     });
     if (!ready.await(5, TimeUnit.SECONDS)) {
-        throw new IllegalStateException("Hai worker chưa sẵn sàng");
+        throw new IllegalStateException("Workers were not ready");
     }
     start.countDown();
     boolean first = a.get(10, TimeUnit.SECONDS);
     boolean second = b.get(10, TimeUnit.SECONDS);
     if (first == second) {
-        throw new AssertionError("Phải có đúng 1 yêu cầu thành công");
+        throw new AssertionError("Expected exactly 1 request to succeed");
     }
-} // Java 19+: ExecutorService hỗ trợ AutoCloseable.
+} // Java 19+: ExecutorService implements AutoCloseable.
 ```
 
-Đoạn này **nằm trong test fixture** đã có `service`, `tenant` và `sku` (được seed tồn 3); sau test phải truy vấn DB và assert tồn = 1, số order/audit = 1. Với Java cũ hơn, dùng `ExecutorService.shutdown()`/`awaitTermination()` trong `finally` thay cho `try-with-resources`. Khi test bị lỗi, phải bảo đảm latch được mở hoặc tác vụ bị hủy để không treo CI; `Future.get(timeout)` chỉ giới hạn thời gian chờ của test, không tự dừng mọi SQL đang chạy. Dùng query/network timeout đã kiểm chứng cho DB test.
+This snippet lives **inside a test fixture** providing `service`, `tenant`, and `sku` (seeded with stock 3); afterward, query the DB asserting stock = 1 and order/audit counts = 1. On older Java versions, use `ExecutorService.shutdown()`/`awaitTermination()` in `finally` instead of `try-with-resources`. On failure, release latches or cancel tasks so CI never hangs; `Future.get(timeout)` bounds only test wait time, not underlying SQL execution, so pair it with verified DB query/network timeouts.
 
-### Request được gửi lại sau khi mạng lỗi
+### Retried requests after network errors
 
-`UNIQUE(tenant_id, request_key)` ngăn tạo hai đơn cùng khóa yêu cầu, nhưng `OrderService.place(...)` ở phần 5 **chưa có chính sách idempotency hoàn chỉnh**: lần gửi lại cùng khóa sẽ gặp unique violation và phải rollback phép trừ tồn lần hai. Không được tự coi mọi lỗi unique là “đơn cũ đã thành công”.
+`UNIQUE(tenant_id, request_key)` blocks creating two orders with the same key, yet `OrderService.place(...)` in Section 5 **does not yet implement a full idempotency policy**: resending the same key triggers a unique violation and rolls back the second stock deduction. Never assume every unique error means “the previous order succeeded.”
 
-Một hợp đồng idempotency hoàn chỉnh cần ghi rõ:
+A complete idempotency contract specifies:
 
-- `request_key` chỉ có hiệu lực trong phạm vi tenant và thao tác nào?
-- Khi key trùng với **cùng payload**, server trả lại kết quả cũ hay báo conflict?
-- Khi key trùng nhưng **payload khác**, phải từ chối, không âm thầm trả một đơn không tương ứng.
-- Nếu `commit()` không rõ kết quả, có thể tra cứu theo `(tenant_id, request_key)` và xác minh payload/trạng thái bằng giao dịch mới không?
-- Có thể tồn tại side effect ngoài DB nào chưa được chống lặp?
+- Within what tenant and operation scope is `request_key` valid?
+- When the key matches an existing **identical payload**, does the server return the old result or report a conflict?
+- When the key matches but the **payload differs**, reject rather than silently returning an unrelated order.
+- When `commit()` outcome is unknown, can a new transaction look up `(tenant_id, request_key)` and verify payload/status?
+- What non-DB side effects still lack deduplication?
 
-Để nghiệm thu C05, ít nhất thử hai lần gọi cùng key, xác nhận tồn chỉ bị trừ **một lần** và chỉ có **một order**. Trả ID cũ hay lỗi conflict là **chính sách API**, phải được chốt rõ; test không được tự quyết định thay sản phẩm.
+To satisfy C05, test at least two calls with the same key, verifying stock drops **once** and only **one order** exists. Whether retries return the existing ID or a conflict is an **API policy** decision—tests should enforce the agreed contract, not invent product semantics.
 
-## 9. Nghiệm thu bảo mật: quyền, tenant và truy vấn tham số hóa
+## 9. Security acceptance: privileges, tenant isolation, and parameterized SQL
 
-### 9.1. Kiểm tra theo nguyên tắc quyền tối thiểu
+### 9.1. Least-privilege verification
 
-Tài khoản `DataSource` của service thông thường **không nên** là tài khoản tạo schema, chủ sở hữu mọi bảng hoặc superuser. Với PostgreSQL, migration identity có thể tạo một role runtime chỉ có quyền trên các đối tượng cần thiết:
+The service's runtime `DataSource` account **must not** own schemas, hold DDL privileges, or run as superuser. On PostgreSQL, the migration identity can grant narrow permissions to a runtime role:
 
 ```sql
--- Minh họa phạm vi quyền; chạy bởi admin/migration identity.
+-- Illustrative privilege scope; executed by admin/migration identity.
 CREATE ROLE app_order_runtime NOLOGIN;
 
 GRANT USAGE ON SCHEMA app TO app_order_runtime;
@@ -511,17 +511,17 @@ GRANT INSERT, SELECT ON TABLE app.purchase_order
 GRANT INSERT, SELECT ON TABLE app.order_audit
     TO app_order_runtime;
 
--- Role đăng nhập, membership, quyền CONNECT và cơ chế bí mật
--- được cấu hình riêng theo môi trường.
+-- Login role, membership, CONNECT privilege, and secrets
+-- are configured separately per environment.
 ```
 
-Đây là **định hướng quyền**, không phải script sản xuất hoàn chỉnh: câu `UPDATE app.inventory ... WHERE tenant_id=? AND sku=? AND available>=?` cần quyền đọc các cột ở predicate; generated keys có thể có yêu cầu quyền/sequence đặc thù theo DB và cách tạo ID. Nếu ứng dụng cần đọc/order list hoặc sửa trạng thái, ma trận quyền phải bổ sung đúng cột/thao tác. Kiểm tra quyền hiệu dụng còn đến từ role membership, `PUBLIC` và quyền sở hữu; những lệnh `GRANT` này không tự thu hồi đặc quyền đã có.
+This is a **privilege guideline**, not a complete production script: `UPDATE app.inventory ... WHERE tenant_id=? AND sku=? AND available>=?` requires `SELECT` on predicate columns, and generated keys may need specific sequence/ID permissions depending on DB and identity setup. If the app lists orders or edits status, extend column/operation grants accordingly. Effective privileges also depend on role memberships, `PUBLIC`, and ownership; `GRANT` alone never revokes pre-existing privileges.
 
-**Negative tests cần có:** đăng nhập bằng đúng credential runtime rồi thử `DELETE FROM app.purchase_order`, `CREATE TABLE app.some_table` và đọc dữ liệu/cột không được cấp quyền trong **database test**. Các thao tác phải bị từ chối **vì quyền**, không chỉ vì SQL sai hoặc không có hàng khớp. Đừng chạy negative test trên production.
+**Required negative tests:** connect using the exact runtime credentials in the **test database** and attempt `DELETE FROM app.purchase_order`, `CREATE TABLE app.some_table`, and reading ungranted columns/tables. Operations must fail **due to insufficient privileges**, not syntax mistakes or missing rows. Never run negative tests against production.
 
-### 9.2. Phòng SQL injection và truy cập chéo tenant
+### 9.2. Preventing SQL injection and cross-tenant access
 
-Cú pháp SQL được code quyết định, các giá trị từ client chỉ nằm ở vị trí tham số `?`. Ví dụ truy vấn trạng thái đơn:
+Code fixes the SQL structure, placing client values strictly in `?` parameters. Example order-status lookup:
 
 ```java
 String sql = """
@@ -535,62 +535,62 @@ try (Connection connection = dataSource.getConnection();
     ps.setLong(1, trustedTenantId);
     ps.setLong(2, orderId);
     try (ResultSet rs = ps.executeQuery()) {
-        // Không có hàng tương ứng: không tự suy đoán đơn của tenant khác.
+        // No matching row: never guess another tenant's order.
         if (rs.next()) {
-            // Ánh xạ thành DTO không chứa cột nhạy cảm ngoài nhu cầu.
+            // Map to DTO omitting unnecessary sensitive columns.
         }
     }
 }
 ```
 
-Đây là **đoạn mã minh họa nằm trong repository**, sử dụng các biến `dataSource`, `trustedTenantId`, `orderId` đã khai báo ở ngữ cảnh gọi. Test bảo mật gồm:
+This **illustrative repository snippet** assumes `dataSource`, `trustedTenantId`, and `orderId` are supplied by the caller context. Security tests include:
 
-1. Người dùng tenant A đọc một đơn của A → thành công.
-2. Người dùng tenant A đọc ID đơn thuộc B → không thấy/không được phép theo chính sách, **không lộ dữ liệu B**.
-3. Tham số chứa ký tự đặc biệt hoặc chuỗi giống SQL được lưu/truy vấn **như dữ liệu nguyên văn**, không làm thay đổi cấu trúc câu SQL.
-4. Người dùng không có quyền sửa tồn kho không thể gọi API thay đổi nó chỉ bằng cách đổi `tenantId`, `sku` hoặc `orderId` trong request.
-5. Dữ liệu từ request không được chèn trực tiếp vào tên bảng, tên cột hay `ORDER BY`; các phần đó phải chọn từ allowlist do server định nghĩa.
+1. Tenant A user reads an order belonging to A → succeeds.
+2. Tenant A user queries an order ID belonging to B → returns not found / forbidden per policy, **leaking zero data from B**.
+3. Parameters with special characters or SQL-like strings are stored/queried **verbatim as data**, never altering SQL structure.
+4. Users lacking inventory-edit permissions cannot modify stock simply by tampering with `tenantId`, `sku`, or `orderId` in requests.
+5. Client inputs never flow into table names, column names, or `ORDER BY` clauses; select those strictly from server-side allowlists.
 
-Một điều kiện `WHERE tenant_id = ?` là **cần nhưng chưa đủ** nếu chính `tenantId` lấy từ tham số client mà không được xác thực. Với yêu cầu cách ly tenant nghiêm ngặt, cân nhắc RLS hoặc mô hình credential/schema riêng cùng các kiểm thử bảo vệ DB; không coi một biến session tự đặt là nguồn danh tính an toàn khi tài khoản runtime có thể tự sửa nó.
+`WHERE tenant_id = ?` is **necessary yet insufficient** if `tenantId` itself comes unverified from the client. For strict multi-tenant isolation, consider Row-Level Security (RLS) or separate credentials/schemas alongside DB-level tests; never trust a session variable for identity if the runtime role can overwrite it freely.
 
-### 9.3. Bí mật và dữ liệu nhạy cảm trong quan sát
+### 9.3. Secrets and sensitive data in observability
 
-Không đưa password hoặc JDBC URL chứa credential vào source, artifact kiểm thử, log SQL hoặc trace. Dùng secret manager/biến môi trường được bảo vệ và cấu hình xác minh TLS phù hợp driver. Với metric, dùng nhãn như `operation=place_order`, `outcome=success/conflict/error`, không dùng `email`, `request_key` hoặc `tenantId` làm nhãn: chúng vừa tăng cardinality vừa có thể lộ dữ liệu.
+Keep passwords and credential-bearing JDBC URLs out of source code, test artifacts, SQL logs, and traces. Use secret managers or protected environment variables, and enable proper TLS verification in the driver. Use low-cardinality metric labels (`operation=place_order`, `outcome=success/conflict/error`)—never `email`, `request_key`, or `tenantId`, which inflate cardinality and risk exposing data.
 
-Kiểm thử logging nên sử dụng chuỗi nhạy cảm **giả lập**, sau đó kiểm tra log/trace được phép truy cập không chứa giá trị đó. Khi lỗi SQL xảy ra, ghi tên thao tác, mã `SQLState`/vendor code và correlation ID an toàn, **không trả nguyên `SQLException.getMessage()` ra HTTP client**.
+Log tests should use **synthetic sensitive strings** and verify authorized logs/traces omit them. On SQL failures, record operation name, `SQLState`/vendor code, and a safe correlation ID—**never return raw `SQLException.getMessage()` to HTTP clients**.
 
-## 10. Nghiệm thu hiệu năng: định nghĩa tải và ngưỡng trước khi chạy
+## 10. Performance acceptance: define workload and thresholds before running
 
-Để benchmark có ý nghĩa, phải ghi rõ *đơn vị tải* (request đặt hàng hay chỉ một câu SQL), tỷ lệ đọc/ghi, số tenant/SKU, kích thước bảng, số lượng concurrent users và cấu hình DB/pool. Một test chỉ gọi `SELECT 1` không đại diện cho nghiệp vụ cập nhật tồn, insert đơn và audit trong transaction.
+Meaningful benchmarks specify the *load unit* (full order placement vs. one SQL query), read/write mix, tenant/SKU cardinality, table sizes, concurrent users, and DB/pool settings. A test running `SELECT 1` does not represent updating inventory plus inserting orders and audits in a transaction.
 
-Ví dụ **ngưỡng minh họa**, phải được dự án phê duyệt chứ không áp dụng mặc định:
+Illustrative **example thresholds** (must be approved by project stakeholders rather than applied blindly):
 
-| Chỉ số | Điều kiện kiểm tra mẫu | Ngưỡng ví dụ |
+| Metric | Sample test condition | Example threshold |
 | --- | --- | --- |
-| Throughput hoàn tất | 50 yêu cầu/s trong 15 phút sau warm-up | Không giảm dưới mức tải yêu cầu |
-| Latency p95 | Từ khi nhận request đến khi trả kết quả | ≤ 250 ms |
-| Latency p99 | Cùng workload và khoảng đo | ≤ 600 ms |
-| Tỷ lệ lỗi kỹ thuật | Timeout/5xx/SQL lỗi ngoài trường hợp nghiệp vụ dự kiến | ≤ 0,1% |
-| Thời gian chờ lấy connection p95 | Mượn từ pool | ≤ 50 ms |
-| Pool pending | Số request chờ mượn connection | Không tăng liên tục trong tải ổn định |
-| Đúng dữ liệu dưới tải | Stock/order/audit và duplicate request | Không sai lệch bất biến C01–C05 |
-| CPU, GC, bộ nhớ, DB waits | Hệ thống app và DB | Không vượt ngân sách tài nguyên đã phê duyệt |
+| Completed throughput | 50 req/s for 15 minutes post warm-up | Sustains target load without drop |
+| Latency p95 | Request receipt to response | ≤ 250 ms |
+| Latency p99 | Same workload and window | ≤ 600 ms |
+| Technical error rate | Timeouts/5xx/SQL errors outside expected business rejections | ≤ 0.1% |
+| Pool borrow wait p95 | Borrowing from pool | ≤ 50 ms |
+| Pool pending | Threads waiting for connections | Does not climb unboundedly under steady load |
+| Data correctness under load | Stock/order/audit and duplicate keys | Zero violations of C01–C05 |
+| CPU, GC, memory, DB waits | App and DB hosts | Within approved resource budgets |
 
-Các chỉ số phải dựa vào **số mẫu hợp lệ**; p99 từ vài chục request không đại diện cho tải production. Tỷ lệ lỗi kỹ thuật phải phân biệt với lỗi nghiệp vụ có chủ đích như “không đủ tồn”: nếu mọi request hết hàng đều bị tính thành 5xx, kết luận về độ tin cậy bị sai; nếu toàn bộ SQLException bị loại khỏi báo cáo, kết luận cũng sai.
+Metrics require **adequate sample sizes**; p99 over a few dozen requests does not predict production. Separate technical error rates from intentional business rejections like “out of stock”: counting every out-of-stock as a 5xx distorts reliability stats, while stripping all `SQLException`s from reports hides real failures.
 
-### Không thể nghiệm thu tốc độ nếu môi trường không đại diện
+### Benchmarks fail acceptance if the environment is unrepresentative
 
-- DB chứa đủ dữ liệu để query plan, index và unique check phản ánh kích thước dự kiến.
-- Ứng dụng và DB đặt ở vùng mạng/hạ tầng tương tự deployment thực.
-- Pool size và giới hạn session DB không bị chỉnh riêng để “làm đẹp” benchmark.
-- Có warm-up và ghi rõ trạng thái cache/JIT trước khi đo.
-- Chạy độc lập các mức tải nhỏ, mục tiêu và vượt mục tiêu có kiểm soát để tìm điểm bắt đầu bão hòa.
-- Đảm bảo công cụ phát tải **không trở thành nút thắt**: CPU/RAM/network phía load generator cũng cần quan sát.
-- Đo kết quả SQL cuối sau chạy để chắc chắn công cụ đo không tạo sai lệch dữ liệu hoặc vô tình bỏ thao tác.
+- DB holds enough rows so query plans, indexes, and unique checks reflect expected data scale.
+- App and DB run on network/infra topologies comparable to production.
+- Pool sizes and DB session limits are not artificially tuned just to “game” the benchmark.
+- Warm-up runs occur and cache/JIT states are recorded before measuring.
+- Run controlled tests below, at, and above target load to locate the saturation point.
+- Ensure the **load generator itself is not the bottleneck**: monitor its CPU, RAM, and network.
+- Verify final DB state via SQL post-run to confirm the generator neither corrupted data nor silently skipped calls.
 
-## 11. Chẩn đoán độ trễ theo JDBC, DB và code Java
+## 11. Diagnosing latency across JDBC, DB, and Java
 
-Nếu p95 tăng, chia nhỏ thời gian thay vì đoán phải tăng pool:
+When p95 climbs, decompose latency instead of guessing pool sizes:
 
 ```text
 request_total
@@ -598,134 +598,134 @@ request_total
  +-- authentication / validation / authorization
  +-- DataSource.getConnection() --> pool acquisition wait
  +-- prepare/bind / executeUpdate()
- |        +--> DB plan, index, lock wait, WAL/log, I/O
+ |        +--> DB plan, indexes, lock waits, WAL/log, I/O
  |        +--> network RTT / driver protocol
  +-- getGeneratedKeys() / fetch
  +-- commit / cleanup / Connection.close()
- +-- serialize/send response
+ +-- serialize / send response
 ```
 
-Gợi ý thu thập:
+Diagnostic signals to collect:
 
-| Tín hiệu | Dùng để trả lời |
+| Signal | Question it answers |
 | --- | --- |
-| SQL `EXPLAIN`/query plan, actual rows | UPDATE/SELECT có quét quá nhiều hàng hoặc thiếu index? |
-| Lock waits/transaction duration | Hai request cùng SKU có tranh chấp làm tăng hold time? |
-| Pool active/idle/pending | Request đang chờ mượn hay đang giữ connection? |
-| Acquisition/hold duration | Pool thiếu connection hay transaction giữ lâu? |
-| SQL executions/request | Có N+1, truy vấn phụ hoặc retry vô hạn? |
-| JVM CPU/allocations/GC | Có mapping/serialization gây áp lực bộ nhớ? |
-| RTT và bytes truyền | Latency mạng hoặc payload lớn có đáng kể? |
-| SQLState, timeout/deadlock count | Lỗi có tăng theo mức concurrency không? |
+| SQL `EXPLAIN` / query plan, actual rows | Are UPDATEs/SELECTs scanning too many rows or missing indexes? |
+| Lock waits / transaction duration | Is hot-SKU contention stretching hold times? |
+| Pool active/idle/pending | Are requests waiting to borrow or holding connections? |
+| Acquisition / hold duration | Is the pool undersized or are transactions slow? |
+| SQL executions per request | Are there N+1 queries, extra lookups, or runaway retries? |
+| JVM CPU / allocations / GC | Are mapping or serialization causing memory stalls? |
+| RTT and bytes transferred | Are network latency or large payloads significant? |
+| SQLState, timeout/deadlock counts | Do errors rise with concurrency? |
 
-`PreparedStatement.setFetchSize(...)` là **gợi ý fetch**, không thay thế `LIMIT`/phân trang hoặc giải quyết tự động pool starvation. Đối với luồng BLOB/CLOB, giữ `ResultSet` và connection hợp lệ khi đọc; việc streaming giảm heap có thể làm **tăng thời gian giữ connection**, cần đưa vào phép đo.
+`PreparedStatement.setFetchSize(...)` is a **fetch hint**, not a substitute for `LIMIT`/pagination or a cure for pool starvation. For BLOB/CLOB streaming, keeping `ResultSet` and connections open while reading reduces heap yet can **increase connection hold time**—include that in measurements.
 
-Không ghi stack trace của mọi lần mượn connection hoặc log toàn bộ SQL/row để “thu đủ dữ liệu”: telemetry có thể làm benchmark chậm thêm và làm lộ thông tin. Bắt đầu bằng metric tổng hợp ít nhãn, trace theo mẫu, rồi bật leak detection có thời hạn khi cần. Một cảnh báo connection bị giữ quá ngưỡng **không tự chứng minh leak thật**.
+Avoid logging stack traces on every borrow or dumping full SQL/rows to “get complete data”: heavy telemetry slows benchmarks and risks leaking data. Start with low-cardinality aggregate metrics and sampled traces, enabling time-boxed leak detection only when investigating. A long-held alert alone **does not prove an actual leak**.
 
-## 12. Kiểm thử lỗi chủ động và khôi phục
+## 12. Active fault and recovery testing
 
-Một hệ thống đạt trong trường hợp bình thường nhưng không khôi phục được sau lỗi vẫn chưa được nghiệm thu. Tạo kịch bản có kiểm soát **chỉ trên môi trường test**:
+A system that passes only happy paths without recovering from failures is not ready for acceptance. Run controlled scenarios **in test environments only**:
 
-| Kịch bản | Cách kiểm | Kết quả tối thiểu |
+| Scenario | How to test | Minimum expected outcome |
 | --- | --- | --- |
-| `INSERT order` vi phạm unique | Dùng cùng `request_key` hai lần | Không tạo hai đơn; tồn không bị trừ hai lần |
-| Audit statement lỗi sau khi trừ tồn | Fault injection tại bước audit | Trả lỗi; toàn bộ transaction rollback |
-| Hết connection pool | Giới hạn pool trong test và tạo tải đồng thời | Timeout được phân loại, không treo vô hạn |
-| Query hoặc lock wait vượt timeout | Hai transaction tranh cùng SKU | Lỗi được xử lý, không giữ transaction mãi |
-| DB tạm mất kết nối | Dùng network fault có kiểm soát | Không giả định commit chắc chắn thất bại; có cách đối soát |
-| Lỗi `ResultSet` hoặc mapping | Dữ liệu biên `NULL`, Unicode, kiểu số | Tài nguyên vẫn đóng; lỗi không bị đổi thành “không thấy” |
-| Thread bị cancel | Hủy task khi đang chờ/đọc DB | Có timeout/cleanup theo driver; không để pool bị giữ mãi |
-| Thay đổi driver/DB | Chạy lại contract suite | Không làm đổi ngữ nghĩa khóa sinh, transaction, SQLState |
+| `INSERT order` unique violation | Submit same `request_key` twice | Zero duplicate orders; stock deducted once |
+| Audit statement fails post-debit | Fault injection at audit step | Error returned; whole transaction rolls back |
+| Pool exhaustion | Cap test pool small and drive concurrent load | Timeouts classified cleanly; no infinite hangs |
+| Query or lock wait timeout | Two transactions contend on same SKU | Error handled; transaction doesn't linger |
+| Temporary DB disconnect | Controlled network fault | Never assumes commit failed; reconciliation available |
+| `ResultSet` or mapping error | Boundary `NULL`, Unicode, numeric types | Resources closed; errors not masked as “not found” |
+| Thread cancelled | Cancel task mid-query/read | Driver timeout/cleanup runs; pool handles not held forever |
+| Driver/DB upgrade | Re-run contract suite | Generated keys, transactions, and SQLStates remain intact |
 
-### Retry không được tạo thêm side effect
+### Retries must not trigger duplicate side effects
 
-Với lỗi deadlock/serialization, có thể retry **toàn bộ transaction** khi thao tác thực sự idempotent hoặc có cơ chế chống trùng và sau khi rollback/đọc lại dữ liệu. Không thử lại một câu `INSERT` đơn lẻ sau lỗi commit không rõ trạng thái rồi coi đó là an toàn.
+On deadlocks or serialization failures, retry the **entire transaction** only when idempotent or duplicate-protected, after rolling back and reloading fresh state. Never retry a lone `INSERT` after an ambiguous commit error assuming it is safe.
 
-Phân loại ngoại lệ JDBC phải được kiểm thử với đúng driver/DB: SQLState lớp `23` bao gồm nhiều vi phạm ràng buộc, không phải tất cả đều “trùng khóa”; mã constraint cụ thể có thể khác. Nếu dùng PostgreSQL, sau lỗi SQL trong transaction thủ công thường phải rollback trước khi tiếp tục. Không bắt mọi `SQLException` để trả HTTP 404 hoặc thành công.
+Test JDBC exception translation against the real driver/DB: SQLState class `23` covers multiple constraint violations, not just duplicate keys; exact constraint codes vary. On PostgreSQL, after a SQL error inside a manual transaction you typically must roll back before issuing further statements. Never catch all `SQLException`s and turn them into HTTP 404 or success.
 
-## 13. Tổ chức CI/CD thành các cổng nghiệm thu
+## 13. Organizing CI/CD into acceptance gates
 
-Một chiến lược hiệu quả là tách kiểm thử nhanh khỏi phép đo tốn nhiều tài nguyên, nhưng giữ cùng hợp đồng nghiệp vụ:
+Separate fast checks from resource-intensive tests while keeping the same business contract:
 
 ```text
 Pull request
   |
   +--> Compile + unit tests (mapping/validation)
-  +--> JDBC integration tests (C01-C05, transaction)
+  +--> JDBC integration tests (C01-C05, transactions)
   +--> Security negative tests (S01-S03)
   +--> Static checks + dependency/security review
   |
   v
 Release candidate
   |
-  +--> Contract tests trên DB/driver/version đích
-  +--> Concurrency & fault injection tests
-  +--> Load tests + profile app/DB/pool
+  +--> Contract tests on target DB/driver/version
+  +--> Concurrency & fault-injection tests
+  +--> Load tests + app/DB/pool profiling
   +--> Backup/restore + rollback rehearsal
   |
   v
-GO / NO-GO có bằng chứng và người phê duyệt
+GO / NO-GO with evidence and sign-off
 ```
 
-Mỗi test có **mã tiêu chí** trong tên hoặc metadata, để khi fail có thể truy ngược tới yêu cầu. Ví dụ:
+Tag test names or metadata with **criterion IDs** so failures trace directly back to requirements:
 
-| Giai đoạn | Khi nào fail phải chặn? | Artifact cần giữ |
+| Stage | When failure must block | Artifacts to retain |
 | --- | --- | --- |
-| Unit/validation | Bất biến nghiệp vụ hoặc validation sai | Test report |
-| Integration/transaction | C01–C05 sai, rollback không nguyên tử | JUnit report, schema/driver version |
-| Security | Đọc chéo tenant, quyền runtime vượt yêu cầu, injection | Báo cáo quyền và negative tests |
-| Performance | Vượt SLA hoặc tài nguyên mục tiêu, dữ liệu lệch dưới tải | Load report, dashboard, query plan |
-| Operations | Không có cách đối soát/khôi phục hoặc không thể rollback | Runbook, kết quả diễn tập |
+| Unit / validation | Broken invariants or validation | Test report |
+| Integration / transaction | C01–C05 failure, non-atomic rollback | JUnit report, schema/driver version |
+| Security | Cross-tenant read, excess runtime privilege, injection | Privilege audit and negative test reports |
+| Performance | Breached SLA/resource budgets or data corruption under load | Load report, dashboards, query plans |
+| Operations | Missing reconciliation/recovery or failed rollback drill | Runbook, drill results |
 
-Đừng “sửa” pipeline bằng cách `@Disabled` một test bắt buộc hoặc thay số SLA sau khi thấy kết quả không đạt. Một ngoại lệ nghiệm thu cần ghi rõ **ai chấp thuận, rủi ro, thời hạn và kế hoạch xử lý**, và chỉ áp dụng nếu không vi phạm bất biến bảo mật/tính đúng tối thiểu.
+Never “fix” a red pipeline by adding `@Disabled` to a mandatory test or relaxing SLAs after seeing bad numbers. Any acceptance waiver must document **approver, risk, expiration, and remediation plan**, and must never waive baseline security or correctness invariants.
 
-## 14. Mẫu biên bản nghiệm thu có thể điền
+## 14. Fillable acceptance sign-off template
 
-| Mục | Thông tin phải điền |
+| Section | Required information |
 | --- | --- |
-| Phiên bản | Commit/build, Java, driver JDBC, DB engine/version, migration |
-| Phạm vi | Những API và workload nào đã được kiểm |
-| Môi trường | App/DB resources, vùng mạng, pool config, dataset size |
-| Tính đúng | C01–C05: PASS/FAIL, link report, lỗi chưa giải quyết |
-| Bảo mật | S01–S03: PASS/FAIL, credential/role và tenant tests |
-| Hiệu năng | P01–P03: p95/p99, throughput, error rate, waits, CPU/GC |
-| Kiểm tra dữ liệu | Tổng hàng, tồn kho, audit, ràng buộc, đối soát cuối tải |
-| Phục hồi | Backup/restore, rollback, cách xử lý commit không rõ |
-| Rủi ro còn lại | Mức độ, người chịu trách nhiệm, hạn xử lý |
-| Quyết định | GO hoặc NO-GO, người phê duyệt và thời điểm |
+| Build / versions | Commit/build ID, Java, JDBC driver, DB engine/version, migration version |
+| Scope | Which APIs and workloads were tested |
+| Environment | App/DB specs, network zone, pool config, dataset size |
+| Correctness | C01–C05: PASS/FAIL, report links, open defects |
+| Security | S01–S03: PASS/FAIL, credential/role and tenant isolation tests |
+| Performance | P01–P03: p95/p99, throughput, error rate, waits, CPU/GC |
+| Data verification | Row counts, stock, audit, constraints, post-load reconciliation |
+| Recovery | Backup/restore, rollback, ambiguous-commit handling |
+| Residual risks | Severity, owner, remediation deadline |
+| Decision | GO or NO-GO, approver, and timestamp |
 
-Một ví dụ kết luận hợp lệ là: “C01–C05 và S01–S03 đều PASS trên PostgreSQL phiên bản đã chốt; P01–P03 đạt ngưỡng khi chạy tải theo workload ghi trong báo cáo; không có blocker chưa xử lý; phép diễn tập khôi phục thành công”. Nếu một điều kiện chưa được đo, ghi **NOT TESTED** thay vì tự suy ra PASS.
+A valid sign-off reads: “C01–C05 and S01–S03 PASSED on pinned PostgreSQL version; P01–P03 met thresholds under the documented benchmark workload; zero open blockers; recovery drill succeeded.” If a check has not run yet, mark **NOT TESTED**—never infer PASS.
 
-**Không phát hành** nếu kiểm thử chứng minh mất tính nguyên tử, bán vượt tồn, đọc chéo tenant, lộ credential hoặc dữ liệu bị sai. Vấn đề hiệu năng cần được xử lý theo ngưỡng đã phê duyệt và chiến lược rollout an toàn; không dùng tăng pool vô hạn để che truy vấn chậm/rò rỉ.
+**Block release** if testing reveals broken atomicity, oversold stock, cross-tenant data access, leaked credentials, or corrupted data. Address performance gaps against approved thresholds with safe rollout plans rather than inflating pool size endlessly to mask slow queries or leaks.
 
-## 15. Bài tập thực hành nâng cao
+## 15. Advanced practice exercises
 
-Sử dụng schema `inventory`, `purchase_order` và `order_audit` ở phần 3:
+Using `inventory`, `purchase_order`, and `order_audit` from Section 3:
 
-1. **Viết fixture:** tạo mỗi test một tenant/SKU và request key riêng. Tách migration identity với runtime identity, dọn dữ liệu an toàn sau test.
-2. **Kiểm tra transaction:** tạo đơn thành công và xác nhận tồn giảm, một order, một audit; sau đó tiêm lỗi audit và xác minh rollback cả ba bước.
-3. **Kiểm tra đồng thời:** hai request cùng đặt 2 sản phẩm khi tồn 3, dùng hai connection và đồng bộ thời điểm bắt đầu; kiểm tra đúng một thành công và tồn cuối bằng 1.
-4. **Kiểm tra retry:** gửi cùng `request_key` hai lần. Viết hợp đồng idempotency rõ: trả ID cũ cho cùng payload hay trả conflict; xác minh không trừ tồn lần hai.
-5. **Kiểm tra tenant:** tạo đơn cùng SKU logic ở hai tenant, thử đọc ID và sửa tồn của tenant khác bằng một danh tính không đủ quyền.
-6. **Kiểm tra injection:** truyền chuỗi đặc biệt như dữ liệu của `request_key`, bảo đảm SQL không đổi cấu trúc và dữ liệu được lưu nguyên vẹn.
-7. **Kiểm tra quyền DB:** tài khoản runtime thực hiện CRUD cần thiết nhưng bị từ chối `DELETE`/DDL không được cấp; phân loại đúng lý do bị từ chối.
-8. **Kiểm tra số/Unicode/time:** nếu mở rộng schema có giá tiền và thời điểm, dùng `BigDecimal`, Unicode tiếng Việt/emoji và `java.time` để test round-trip trên driver thật.
-9. **Đo tải:** chốt workflow, tỷ lệ request, kích thước dataset, concurrency, thời gian warm-up/test và ngân sách SLA; chạy ba mức tải rồi ghi p95/p99/throughput.
-10. **Phân tích tài nguyên:** đối chiếu pool wait/hold với DB lock waits khi nhiều request tranh cùng SKU; thử tăng số SKU để xem phân bố tranh chấp thay đổi.
-11. **Giả lập lỗi vận hành:** thử timeout mượn connection, deadlock hoặc ngắt mạng có kiểm soát; xác minh không có retry nguy hiểm và có cách đối soát giao dịch.
-12. **Nộp biên bản:** map từng assertion, negative test và phép đo tới C/S/P; kết luận GO/NO-GO cùng đường dẫn bằng chứng và rủi ro còn lại.
+1. **Write isolated fixtures:** give every test a unique tenant/SKU and request key. Separate migration identity from runtime identity and clean up safely.
+2. **Test transactions:** place a valid order and verify stock deduction, order row, and audit row; then inject an audit failure and prove all three roll back.
+3. **Test concurrency:** have two requests order 2 units each when stock is 3, using two connections synchronized at start; confirm one succeeds and final stock is 1.
+4. **Test retries:** submit the same `request_key` twice. Define an explicit idempotency contract (return existing ID vs. conflict) and prove stock is never deducted twice.
+5. **Test tenant isolation:** create orders with identical logical SKUs in two tenants, then attempt reading IDs and deducting stock across tenants with an unauthorized identity.
+6. **Test injection:** pass special SQL-like strings in `request_key`, proving SQL structure stays intact and values store verbatim.
+7. **Test DB privileges:** verify the runtime account executes required CRUD yet gets rejected on `DELETE`/ungranted DDL; classify the rejection reason properly.
+8. **Test decimals/Unicode/time:** if extending the schema with prices and timestamps, test `BigDecimal`, Vietnamese/emoji Unicode, and `java.time` round-trips on the real driver.
+9. **Run load tests:** lock workflow, request mix, dataset size, concurrency, warm-up/run durations, and SLA budgets; test three load levels and record p95/p99/throughput.
+10. **Analyze resources:** correlate pool wait/hold times with DB lock waits under hot-SKU contention; increase SKU cardinality and observe how contention shifts.
+11. **Simulate operational faults:** test pool borrow timeouts, deadlocks, and controlled disconnects; confirm zero dangerous retries and working transaction reconciliation.
+12. **Submit sign-off:** map every assertion, negative test, and measurement to C/S/P; record GO/NO-GO with evidence links and residual risks.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Vì sao `executeUpdate()==1` ở một statement chưa đủ chứng minh đơn hàng đã commit đúng?
-- Tại sao test rollback cần đọc lại bằng connection khác sau khi service kết thúc?
-- Vì sao `UNIQUE(tenant_id, request_key)` không tự bảo đảm thao tác retry có idempotency hoàn chỉnh?
-- Hai request cập nhật cùng SKU cần được kiểm thử thế nào để không nhầm test tuần tự với test concurrency?
-- Một repository dùng `WHERE tenant_id = ?` có an toàn nếu tenantId do client tùy ý gửi không?
-- Một tài khoản JDBC chỉ có quyền `SELECT`/`INSERT` đúng nhu cầu giúp giảm hậu quả của lỗi gì?
-- Khi p99 tăng, vì sao không nên lập tức tăng maximum pool size?
-- Vì sao load test phải đồng thời kiểm tra **dữ liệu cuối** chứ không chỉ đo số request/giây?
-- Nếu `commit()` báo lỗi mất mạng, có thể khẳng định transaction chưa commit không?
-- Một test bảo mật hoặc tính đúng bắt buộc chưa chạy có được ghi PASS trong biên bản không?
+- Why isn't `executeUpdate()==1` on one statement enough to prove an order committed properly?
+- Why must rollback tests re-read via a fresh connection after the service finishes?
+- Why doesn't `UNIQUE(tenant_id, request_key)` by itself provide complete retry idempotency?
+- How should two requests updating the same SKU be tested so you don't accidentally run a sequential test instead of a concurrent test?
+- Is `WHERE tenant_id = ?` in a repository safe if `tenantId` comes straight from an unverified client parameter?
+- What blast radius does limiting a JDBC account to just the necessary `SELECT`/`INSERT` privileges reduce?
+- When p99 latency climbs, why shouldn't you immediately raise `maximumPoolSize`?
+- Why must load tests verify **final data consistency** in addition to measuring requests/second?
+- If `commit()` throws a network-loss exception, can you assert the transaction did not commit?
+- Should a mandatory security or correctness test that hasn't run yet be marked PASS on the sign-off report?
 
-**Ghi nhớ:** Nghiệm thu JDBC là quá trình **chứng minh** ứng dụng đúng và an toàn dưới cả tải bình thường lẫn lỗi. Hãy xuất phát từ các bất biến dữ liệu, kiểm tra CRUD/transaction/concurrency bằng DB thật; chạy kiểm thử quyền tối thiểu, tenant isolation và SQL tham số hóa; đo p95/p99, throughput, tỉ lệ lỗi và tài nguyên pool/DB theo điều kiện tái hiện được. Một bản phát hành chỉ nên được chấp thuận khi **tính đúng, bảo mật và hiệu năng** đều có bằng chứng đạt tiêu chí đã thống nhất, với phương án rollback và xử lý giao dịch không rõ kết quả.
+**Remember:** JDBC acceptance is the process of **proving** an application is correct and secure under both normal load and failure. Start from data invariants, test CRUD/transactions/concurrency on a real DB, verify least privilege, tenant isolation, and parameterized SQL, and measure p95/p99, throughput, error rates, and pool/DB resources under reproducible conditions. Approve a release only when **correctness, security, and performance** all show evidence meeting agreed criteria, backed by rollback and ambiguous-transaction recovery plans.

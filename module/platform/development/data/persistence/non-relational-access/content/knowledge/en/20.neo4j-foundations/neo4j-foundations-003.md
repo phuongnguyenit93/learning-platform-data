@@ -1,27 +1,27 @@
-# Mẫu truy vấn đường đi và lựa chọn điểm bắt đầu có chỉ mục
+# Path Query Patterns and Selecting Indexed Starting Points
 
-## 1. Bài toán: đi qua graph nhưng phải biết bắt đầu từ đâu
+## 1. The Problem: Traversing a Graph Requires Knowing Where to Start
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java học cách làm việc với các mô hình lưu trữ NoSQL: MongoDB cho document, Redis cho key-value, Cassandra cho wide-column và **Neo4j cho graph**. Bài học trong chương **Neo4j căn bản** tập trung vào hai kỹ năng gắn liền nhau:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications learn to work with NoSQL storage models: MongoDB for documents, Redis for key-value, Cassandra for wide-column, and **Neo4j for graphs**. This lesson in the **Neo4j Foundations** chapter focuses on two closely linked skills:
 
-1. Viết các **mẫu đường đi** (*path patterns*) đúng ý nghĩa nghiệp vụ bằng Cypher.
-2. Chọn **điểm bắt đầu có tính chọn lọc cao, được hỗ trợ bởi chỉ mục**, rồi mới mở rộng quan hệ trên graph.
+1. Writing **path patterns** in Cypher that match business semantics.
+2. Selecting a **highly selective, index-backed starting point** before expanding relationships across the graph.
 
-Giả sử nền tảng nội dung có hàng triệu người dùng, bài viết và chủ đề. API cần trả lời:
+Suppose a content platform has millions of users, articles, and topics. An API needs to answer:
 
-- “Người dùng `u-42` đang theo dõi những tác giả nào?”
-- “Các bài viết về `java` do những người tôi theo dõi xuất bản là gì?”
-- “Người dùng nào cách tôi nhiều nhất ba quan hệ `FOLLOWS`?”
-- “Có đường giới thiệu ngắn nhất giữa hai tài khoản không?”
+- "Which authors does user `u-42` follow?"
+- "What articles tagged `java` were published by people I follow?"
+- "Which users are within at most three `FOLLOWS` relationships of me?"
+- "Is there a shortest referral path between two accounts?"
 
-Một câu lệnh Cypher có thể rất ngắn:
+A Cypher statement can look deceptively short:
 
 ```cypher
 MATCH p = (a:User)-[:FOLLOWS*1..3]->(b:User)
 RETURN p;
 ```
 
-Nhưng nếu không chỉ ra `a` là ai, truy vấn có thể bắt đầu từ **rất nhiều User nodes** và mở rộng số đường đi theo bậc quan hệ. Thêm `LIMIT 10` ở cuối **không bảo đảm** hệ thống chỉ duyệt mười đường đi. Cách viết phù hợp hơn bắt đầu từ một người dùng xác định:
+However, without specifying who `a` is, the query can start from **vast numbers of User nodes** and expand paths across degrees. Appending `LIMIT 10` at the end **does not guarantee** the engine traverses only ten paths. A better query starts from a specific user:
 
 ```cypher
 MATCH (a:User {tenantId: $tenantId, userId: $userId})
@@ -32,24 +32,24 @@ ORDER BY hopCount ASC, reachableUser ASC
 LIMIT $limit;
 ```
 
-Nếu có **composite index/uniqueness constraint** trên `User(tenantId, userId)`, Neo4j có thể dùng nó để tìm nhanh một nút gốc, sau đó mở rộng các cạnh theo mẫu. Tuy nhiên, **planner quyết định kế hoạch thực thi**; muốn khẳng định đã dùng index phải kiểm tra `EXPLAIN`/`PROFILE`.
+If a **composite index/uniqueness constraint** exists on `User(tenantId, userId)`, Neo4j can use it to quickly locate the single root node and expand edges along the pattern. Still, **the planner chooses the execution plan**; confirming index usage requires inspecting `EXPLAIN`/`PROFILE`.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc và viết mẫu `(node)-[:TYPE]->(node)`, chuỗi nhiều hop, đường đi có biến và bộ lọc.
-2. Phân biệt đường đi cố định, độ dài biến thiên, tìm đường ngắn nhất và truy vấn kết quả duy nhất.
-3. Hiểu **node index seek**, độ chọn lọc của điểm neo (*anchor*) và chi phí mở rộng quan hệ (*graph traversal*).
-4. Thiết kế constraint/index hỗ trợ `MATCH` bằng khóa nghiệp vụ thay vì quét toàn graph.
-5. Giới hạn độ sâu, hướng, loại quan hệ, tenant và số kết quả để tránh path explosion.
-6. Dùng `EXPLAIN` và `PROFILE` để kiểm tra plan, cardinality, DB hits và operator tốn kém.
-7. Thực hiện query tham số hóa bằng Neo4j Java Driver, đọc kết quả, quản lý transaction và kiểm thử.
-8. Chọn graph traversal khi phù hợp, thay vì cố biến Redis/Cassandra/MongoDB thành graph engine.
+1. Read and write `(node)-[:TYPE]->(node)` patterns, multi-hop chains, path variables, and filters.
+2. Distinguish fixed-length paths, variable-length paths, shortest path searches, and distinct-endpoint queries.
+3. Understand **node index seek**, **anchor selectivity**, and **graph traversal** expansion cost.
+4. Design constraints/indexes that support `MATCH` by business key instead of scanning the graph.
+5. Bound depth, direction, relationship types, tenant scope, and output size to prevent path explosion.
+6. Use `EXPLAIN` and `PROFILE` to examine plans, cardinality, DB hits, and costly operators.
+7. Execute parameterized queries with the Neo4j Java Driver, consume results, manage transactions, and write tests.
+8. Choose graph traversal when appropriate instead of trying to turn Redis, Cassandra, or MongoDB into a graph engine.
 
-## 2. Mô hình đồ thị thực hành
+## 2. Practice Graph Model
 
-Graph được tạo từ **node** có label/property và **relationship** có type, hướng và property. Ví dụ:
+A graph consists of **nodes** with labels/properties and **relationships** with types, directions, and properties. Example:
 
 ```mermaid
 flowchart LR
@@ -62,22 +62,22 @@ flowchart LR
     P2 -->|TAGGED_WITH| T
 ```
 
-Giả định schema:
+Assumed schema:
 
-| Đối tượng | Các thuộc tính minh họa | Ý nghĩa |
+| Element | Illustrative Properties | Meaning |
 |---|---|---|
-| `(:User)` | `tenantId`, `userId`, `displayName`, `status` | Người dùng thuộc tenant |
-| `(:Article)` | `tenantId`, `articleId`, `title`, `publishedAt` | Bài viết |
-| `(:Topic)` | `tenantId`, `slug` | Chủ đề có định danh |
-| `[:FOLLOWS]` | `since`, `active` | User theo dõi một User khác |
-| `[:AUTHORED]` | `createdAt` | User là tác giả Article |
-| `[:TAGGED_WITH]` | Có thể không cần property | Article thuộc Topic |
+| `(:User)` | `tenantId`, `userId`, `displayName`, `status` | Tenant-scoped user |
+| `(:Article)` | `tenantId`, `articleId`, `title`, `publishedAt` | Published article |
+| `(:Topic)` | `tenantId`, `slug` | Identified topic |
+| `[:FOLLOWS]` | `since`, `active` | User follows another User |
+| `[:AUTHORED]` | `createdAt` | User authored Article |
+| `[:TAGGED_WITH]` | Properties optional | Article belongs to Topic |
 
-Một User có thể có nhiều quan hệ FOLLOWS; một Article có thể có nhiều Topic. Quyết định hướng quan hệ cần được ghi rõ: `(follower)-[:FOLLOWS]->(followed)`, không đảo chiều trong query chỉ vì thấy kết quả trống.
+One User can have many `FOLLOWS` relationships; one Article can belong to many Topics. Direction conventions must be stated explicitly: `(follower)-[:FOLLOWS]->(followed)`; never reverse direction in a query merely because results came back empty.
 
-### 2.1. Tạo constraint cho khóa nghiệp vụ
+### 2.1. Creating Constraints for Business Keys
 
-Neo4j có uniqueness constraint và range/text/point/full-text/vector index theo những khả năng/phiên bản tương ứng. Đối với lookup bằng khóa xác định, một composite uniqueness constraint thường là nền tảng:
+Neo4j provides uniqueness constraints and range/text/point/full-text/vector indexes depending on capabilities and versions. For deterministic key lookups, a composite uniqueness constraint is typically the foundation:
 
 ```cypher
 CREATE CONSTRAINT user_identity IF NOT EXISTS
@@ -93,13 +93,13 @@ FOR (t:Topic)
 REQUIRE (t.tenantId, t.slug) IS UNIQUE;
 ```
 
-Với Neo4j 5.x và tính năng được hỗ trợ, uniqueness constraint tạo index backing phù hợp để tìm nút theo các property khóa. **Uniqueness không đồng nghĩa mọi property bắt buộc phải có mặt**: nếu nghiệp vụ cần property tồn tại trên mọi node, hãy dùng validation tại application và cân nhắc key/existence constraint theo edition/phiên bản được cấp phép.
+In Neo4j 5.x and supported configurations, a uniqueness constraint creates an underlying backing index suitable for looking up nodes by key properties. **Uniqueness does not imply every property must be present**: if business rules require properties on all nodes, validate in the application and consider key/existence constraints where supported by your edition and version.
 
-Đừng tạo thêm một index trùng chính xác với backing index của constraint mà không có lý do vận hành. Cần xác minh khả năng, edition, số lượng dữ liệu và quy trình tạo index của deployment thực tế.
+Do not create an additional index duplicating a constraint's backing index without an operational reason. Verify capabilities, edition, data volume, and index build procedures for your actual deployment.
 
-### 2.2. Seed dữ liệu nhỏ để chạy ví dụ
+### 2.2. Seeding a Small Dataset for Examples
 
-Các query bên dưới minh họa dữ liệu một tenant. Chạy trên database học tập, không chạy seed trùng vào production:
+The queries below illustrate single-tenant sample data. Run them in a learning database, never repeatedly against production:
 
 ```cypher
 MERGE (u42:User {tenantId: 't-7', userId: 'u-42'})
@@ -116,15 +116,15 @@ MERGE (u42)-[:FOLLOWS]->(u73)
 MERGE (u51)-[:FOLLOWS]->(u90);
 ```
 
-Tiếp tục thêm Article/Topic:
+Next, add Articles and Topic:
 
 ```cypher
 MATCH (u51:User {tenantId: 't-7', userId: 'u-51'})
 MATCH (u73:User {tenantId: 't-7', userId: 'u-73'})
 MERGE (p1:Article {tenantId: 't-7', articleId: 'a-1'})
-SET p1.title = 'Neo4j cho Java', p1.publishedAt = datetime('2026-11-28T09:00:00Z')
+SET p1.title = 'Neo4j for Java', p1.publishedAt = datetime('2026-11-28T09:00:00Z')
 MERGE (p2:Article {tenantId: 't-7', articleId: 'a-2'})
-SET p2.title = 'Redis thực hành', p2.publishedAt = datetime('2026-11-29T09:00:00Z')
+SET p2.title = 'Redis in Practice', p2.publishedAt = datetime('2026-11-29T09:00:00Z')
 MERGE (topic:Topic {tenantId: 't-7', slug: 'java'})
 MERGE (u51)-[:AUTHORED]->(p1)
 MERGE (u73)-[:AUTHORED]->(p2)
@@ -132,13 +132,13 @@ MERGE (p1)-[:TAGGED_WITH]->(topic)
 MERGE (p2)-[:TAGGED_WITH]->(topic);
 ```
 
-Các cú pháp `MERGE` minh họa **đường tạo dữ liệu ở graph học tập**. Trong production, nếu không có uniqueness constraint thích hợp, `MERGE` có thể tạo duplicate node dưới concurrency. Nếu relationship có identity/property riêng, phải xác định tính duy nhất của relationship theo nghiệp vụ; không mặc nhiên xem một pattern MERGE phức tạp là bộ khóa toàn hệ.
+These `MERGE` statements demonstrate **seeding data in a learning graph**. In production, without proper uniqueness constraints, `MERGE` can still produce duplicate nodes under concurrency. If a relationship has its own identity or properties, define relationship uniqueness per business rules; never treat a complex `MERGE` pattern as an automatic system-wide key.
 
-## 3. Cú pháp mẫu đường đi trong Cypher
+## 3. Path Pattern Syntax in Cypher
 
-Cypher mô tả các **mẫu node và relationship**. Query engine tìm những giá trị đồ thị khớp mẫu, rồi thực hiện lọc, gom nhóm, sắp xếp và trả kết quả.
+Cypher describes **node and relationship patterns**. The query engine finds graph values matching the pattern, then filters, groups, sorts, and returns results.
 
-### 3.1. Một hop: đọc quan hệ có hướng
+### 3.1. One Hop: Reading Directed Relationships
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -148,9 +148,9 @@ RETURN author.userId AS authorId, author.displayName AS name
 ORDER BY authorId;
 ```
 
-Mẫu `(me)-[:FOLLOWS]->(author)` có nghĩa **me theo dõi author**, không phải author theo dõi me.
+The pattern `(me)-[:FOLLOWS]->(author)` means **me follows author**, not author follows me.
 
-Đảo hướng:
+Reversed direction:
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -159,7 +159,7 @@ WHERE follower.tenantId = $tenantId
 RETURN follower.userId AS followerId;
 ```
 
-### 3.2. Quan hệ không quan tâm hướng
+### 3.2. Direction-Agnostic Matching
 
 ```cypher
 MATCH (a:User {tenantId: $tenantId, userId: $userId})
@@ -168,9 +168,9 @@ WHERE neighbor.tenantId = $tenantId
 RETURN DISTINCT neighbor.userId AS neighborId;
 ```
 
-Không có mũi tên `->` hay `<-`, query khớp FOLLOWS theo cả hai hướng. Điều này **không làm quan hệ trong graph trở thành vô hướng**; chỉ là yêu cầu match của truy vấn. Nếu có nhiều relationships hoặc hai hướng cùng tồn tại, có thể gặp nhiều rows cho một neighbor; `DISTINCT` loại duplicate ở projection được chọn.
+Without `->` or `<-`, the query matches `FOLLOWS` in both directions. This **does not make the stored relationship undirected**; it only relaxes the query's match requirement. If multiple relationships or both directions exist, multiple rows may match one neighbor; `DISTINCT` removes duplicates in the selected projection.
 
-### 3.3. Hai hoặc nhiều hop cố định
+### 3.3. Two or More Fixed Hops
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -181,11 +181,11 @@ WHERE friend.tenantId = $tenantId
 RETURN DISTINCT candidate.userId AS candidateId;
 ```
 
-Đây là **hai hop**, không phải “bạn bè” theo nghĩa quan hệ đối xứng; nó tìm người được người tôi theo dõi tiếp tục theo dõi. Nếu một candidate được hai friend dẫn đến, query ban đầu tạo **hai path matches**. `DISTINCT` giúp chỉ trả một ID.
+This is a **two-hop traversal**, not symmetric "friends"; it finds users followed by the people I follow. If a candidate is reached via two friends, the raw query generates **two path matches**. `DISTINCT` returns each ID once.
 
-### 3.4. Mẫu nhiều loại quan hệ
+### 3.4. Multi-Type Relationship Patterns
 
-Muốn từ User qua Article đến Topic:
+Traversing from User through Article to Topic:
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -200,9 +200,9 @@ RETURN DISTINCT article.articleId AS id, article.title AS title
 ORDER BY id;
 ```
 
-Các mối quan hệ được match **đúng thứ tự và hướng**. Đây là pattern graph đặc trưng mà một SQL join hay truy vấn bằng ID có thể mô phỏng, nhưng Neo4j cung cấp ngôn ngữ trực tiếp cho đường nối giữa các node.
+Relationships are matched in **the specified order and direction**. This is the canonical graph pattern that SQL joins or ID lookups can simulate, while Neo4j provides a direct syntax for paths connecting nodes.
 
-### 3.5. Đặt tên một path
+### 3.5. Naming a Path
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -215,34 +215,34 @@ ORDER BY hops, candidateId
 LIMIT $limit;
 ```
 
-`path` là một giá trị đường đi gồm node và relationship được match. Các hàm liên quan:
+`path` is a path value containing the matched nodes and relationships. Related functions:
 
-| Biểu thức | Trả về | Lưu ý |
+| Expression | Returns | Notes |
 |---|---|---|
-| `length(path)` | Số relationship trong path | **Không phải** số node; path 3 hop có 4 node |
-| `nodes(path)` | List các node theo path | Có thể có node lặp trong một số kiểu path |
-| `relationships(path)` | List relationship theo path | Phụ thuộc pattern/traversal |
-| `[n IN nodes(path) \| n.userId]` | Danh sách business IDs của node | Đừng trả toàn bộ node nếu API chỉ cần ID |
-| `all(n IN nodes(path) WHERE ...)` | Điều kiện mọi node trên path | Quan trọng với tenant/security, nhưng không đảm bảo được push down sớm |
-| `none(r IN relationships(path) WHERE ...)` | Điều kiện không relationship nào thỏa predicate | Dùng khi cần loại quan hệ vô hiệu |
+| `length(path)` | Number of relationships in path | **Not** node count; a 3-hop path has 4 nodes |
+| `nodes(path)` | List of nodes along path | Nodes may repeat in certain path forms |
+| `relationships(path)` | List of relationships along path | Depends on pattern/traversal |
+| `[n IN nodes(path) \| n.userId]` | List of node business IDs | Do not return full nodes if the API only needs IDs |
+| `all(n IN nodes(path) WHERE ...)` | Condition on every node in path | Important for tenant/security, though early pushdown is not guaranteed |
+| `none(r IN relationships(path) WHERE ...)` | Condition that no relationship satisfies predicate | Useful for excluding inactive relationships |
 
-Truy vấn đường đi trả **path matches**, không tự trả duy nhất mỗi endpoint. Một endpoint có thể có nhiều path khác nhau, kể cả khác độ dài.
+Path queries return **path matches**, not automatically one row per unique endpoint. One endpoint can have many distinct paths, even of different lengths.
 
-## 4. Lựa chọn điểm bắt đầu có chỉ mục
+## 4. Choosing an Indexed Starting Point
 
-Với cùng một graph, khác biệt lớn về hiệu năng thường nằm ở **tập node ban đầu**. Nếu Neo4j phải xét 10 triệu User nodes rồi mở rộng từng người, số đường đi ứng viên có thể rất lớn. Nếu query tìm đúng một User bằng khóa duy nhất trước, bước traversal bắt đầu từ **một anchor nhỏ**.
+On the same graph, major performance differences often come from **the initial node set**. If Neo4j must examine 10 million User nodes and expand each one, candidate paths grow huge. If the query locates a single User via a unique key first, traversal starts from **a tiny anchor**.
 
-### 4.1. Anti-pattern: không ràng buộc nút xuất phát
+### 4.1. Anti-Pattern: Unconstrained Starting Node
 
 ```cypher
-// Phản mẫu cho API gợi ý của MỘT người dùng.
+// Anti-pattern for a single-user recommendation API.
 MATCH p = (u:User)-[:FOLLOWS*1..3]->(candidate:User)
 WHERE candidate.status = 'ACTIVE'
 RETURN candidate.userId
 LIMIT 20;
 ```
 
-Query trên không chỉ rõ `u`; nó mô tả **mọi User là nguồn xuất phát**. Nếu mục tiêu API chỉ là gợi ý cho người dùng `u-42`, hãy bổ sung điều kiện vào **điểm neo**.
+The query above leaves `u` unconstrained; it describes **every User as a starting node**. If the API's goal is recommendations for user `u-42`, add predicates to **the anchor**.
 
 ```cypher
 MATCH (source:User {tenantId: $tenantId, userId: $userId})
@@ -256,11 +256,11 @@ ORDER BY minHops ASC, candidateId ASC
 LIMIT $limit;
 ```
 
-Neo4j có thể dùng unique backing index của `User(tenantId, userId)` để tìm một source. **Không bảo đảm tuyệt đối planner luôn bắt đầu theo thứ tự câu lệnh trong văn bản.** Cypher là ngôn ngữ khai báo; query planner chọn join order, access methods và traversal operators dựa trên metadata, thống kê, biểu thức và khả năng tối ưu.
+Neo4j can use the unique backing index of `User(tenantId, userId)` to locate a single source. **There is no absolute guarantee the planner always starts in textual statement order.** Cypher is declarative; the query planner selects join orders, access methods, and traversal operators based on metadata, statistics, expressions, and optimizer capabilities.
 
-### 4.2. Cách chỉ mục phục vụ node lookup
+### 4.2. How Indexes Serve Node Lookups
 
-Ví dụ constraint:
+Constraint example:
 
 ```cypher
 CREATE CONSTRAINT user_identity IF NOT EXISTS
@@ -268,36 +268,36 @@ FOR (u:User)
 REQUIRE (u.tenantId, u.userId) IS UNIQUE;
 ```
 
-Lookup bằng **đầy đủ các thành phần khóa**:
+Lookup using **all key components**:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
 RETURN u.displayName;
 ```
 
-Một plan phù hợp có thể chứa operator kiểu `NodeUniqueIndexSeek` hoặc các loại index seek tương ứng. Để chứng minh cần chạy `EXPLAIN`/`PROFILE` trên server đang sử dụng, vì tên operator và cách planner chọn access path có thể khác theo phiên bản.
+An appropriate plan may include an operator like `NodeUniqueIndexSeek` or equivalent index seek. Confirm by running `EXPLAIN`/`PROFILE` on your target server, as operator names and access path choices vary across versions.
 
-Nếu chỉ lọc `u.status = 'ACTIVE'`, thống kê và index hiện tại có thể khiến planner dùng `NodeByLabelScan` hoặc một index khác. Nếu phần lớn User đều ACTIVE, lọc status có **độ chọn lọc thấp**; nó không thay thế lookup ID chính xác.
+If you filter only by `u.status = 'ACTIVE'`, current statistics and indexes may lead the planner to choose `NodeByLabelScan` or a different index. When most users are `ACTIVE`, status filtering has **low selectivity**; it does not substitute for exact ID lookups.
 
-### 4.3. Độ chọn lọc (*selectivity*) quan trọng hơn việc “có index”
+### 4.3. Selectivity Matters More Than Merely "Having an Index"
 
-| Predicate | Độ chọn lọc có thể có | Cách nghĩ về index |
+| Predicate | Potential Selectivity | How to Think About Indexing |
 |---|---|---|
-| `tenantId = 't-7' AND userId = 'u-42'` | Rất cao nếu unique theo cặp | Điểm neo tốt cho request cá nhân |
-| `tenantId = 't-7'` | Tùy số User của tenant | Tenant lớn vẫn có thể sinh rất nhiều node |
-| `status = 'ACTIVE'` | Thường thấp nếu 95% active | Có index chưa chắc đáng dùng |
-| `articleId = 'a-1'` kèm tenant | Rất cao nếu unique | Điểm neo tốt cho bài viết cụ thể |
-| `topic.slug = 'java'` kèm tenant | Cao ở mức node Topic | Tìm Topic nhanh nhưng cạnh TAGGED_WITH có thể rất nhiều |
-| `publishedAt >= $from` | Tùy khoảng thời gian | Index/range seek có thể hữu ích cho truy vấn gần đây |
-| `displayName CONTAINS 'an'` | Phụ thuộc index và kiểu predicate | Không mặc định dùng được equality/range index theo cách mong muốn |
+| `tenantId = 't-7' AND userId = 'u-42'` | Very high when pair is unique | Strong anchor for per-user requests |
+| `tenantId = 't-7'` | Depends on tenant User count | Large tenants still yield many nodes |
+| `status = 'ACTIVE'` | Usually low if 95% active | Having an index does not guarantee it helps |
+| `articleId = 'a-1'` with tenant | Very high when unique | Strong anchor for a specific article |
+| `topic.slug = 'java'` with tenant | High at Topic node level | Finding Topic is fast, yet `TAGGED_WITH` edges may be huge |
+| `publishedAt >= $from` | Depends on time window | Index/range seek helpful for recent queries |
+| `displayName CONTAINS 'an'` | Depends on index and predicate type | Cannot assume equality/range indexes apply as expected |
 
-**Một index lookup rẻ không bảo đảm toàn truy vấn rẻ**. Ví dụ chỉ có một `Topic('java')`, nhưng Topic đó liên kết với năm triệu bài viết. Bắt đầu từ Topic bằng index rất nhanh; **mở rộng 5 triệu TAGGED_WITH relationships** vẫn tốn kém. Khi đó có thể tốt hơn nếu bắt đầu từ một User có 10 bài viết rồi lọc Topic.
+**A cheap index lookup does not make the whole query cheap**. For example, there is only one `Topic('java')`, yet it connects to five million articles. Starting at Topic via index is fast; **expanding five million `TAGGED_WITH` relationships** remains costly. In that case, starting from a User with 10 articles and then filtering by Topic can be far better.
 
-### 4.4. Chọn neo từ đầu nào?
+### 4.4. Which End Should Anchor the Query?
 
-Truy vấn “các bài viết về Java do người tôi theo dõi viết” có ít nhất hai tập anchor hợp lý:
+"Java articles written by people I follow" has at least two natural anchor choices:
 
-**Phương án A — từ người dùng cụ thể:**
+**Option A — starting from the specific user:**
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -311,7 +311,7 @@ WHERE author.tenantId = $tenantId
 RETURN DISTINCT article.articleId AS articleId;
 ```
 
-**Phương án B — từ chủ đề cụ thể:**
+**Option B — starting from the specific topic:**
 
 ```cypher
 MATCH (topic:Topic {tenantId: $tenantId, slug: $topicSlug})
@@ -325,18 +325,18 @@ WHERE me.tenantId = $tenantId
 RETURN DISTINCT article.articleId AS articleId;
 ```
 
-Hai mẫu có cùng ý tưởng kết quả nhưng điều kiện lựa chọn có thể khác:
+Both patterns share the same logical intent, yet selectivity differs:
 
-- User theo dõi 5 author, mỗi author có 10 bài → mở rộng từ User thường nhỏ.
-- User theo dõi 200.000 author nhưng Topic chỉ có 20 bài → có thể mở rộng từ Topic tốt hơn.
-- Topic 'java' có hàng triệu bài → index Topic không tự khiến traversal từ Topic tốt.
-- Nếu một phía có tính chọn lọc rất cao, có thể neo **hai đầu** và để planner chọn chiến lược kết nối.
+- User follows 5 authors, each with 10 articles → expanding from User is small.
+- User follows 200,000 authors while Topic has only 20 articles → expanding from Topic may be better.
+- Topic `'java'` has millions of articles → a Topic index alone does not make Topic traversal cheap.
+- When both sides are highly selective, you can anchor **both ends** and let the planner choose the join strategy.
 
-Đừng kết luận phương án nào tối ưu chỉ từ vị trí dòng `MATCH`. **Cypher planner có thể reorder patterns**. So sánh plan, cardinalities, query parameters và tải thật trước khi quyết định query hint.
+Do not conclude which option is optimal solely from `MATCH` clause order. **The Cypher planner can reorder patterns**. Compare plans, cardinalities, query parameters, and realistic load before reaching for query hints.
 
-### 4.5. INDEX HINT chỉ nên là công cụ cuối
+### 4.5. Index Hints Should Be a Last Resort
 
-Cypher có syntax gợi ý index theo khả năng phiên bản, ví dụ:
+Cypher provides index-hint syntax per version capability, for example:
 
 ```cypher
 MATCH (u:User)
@@ -346,13 +346,13 @@ WHERE u.tenantId = $tenantId
 RETURN u.userId;
 ```
 
-Hint yêu cầu planner xem xét một cách dùng index có điều kiện; **không tạo index**, không làm dữ liệu có chọn lọc hơn và có thể khiến query lỗi/plan xấu nếu index không tồn tại hoặc thay đổi. Ưu tiên sửa schema/index/stats và predicate trước, chỉ dùng hint sau khi `EXPLAIN`/`PROFILE` chứng minh planner cần được hướng dẫn và đã kiểm thử phiên bản Neo4j cụ thể.
+A hint asks the planner to consider a specific index usage conditionally; **it does not create an index**, does not make data more selective, and can cause errors or bad plans if the index is absent or changes. Fix schema, indexes, statistics, and predicates first; use hints only after `EXPLAIN`/`PROFILE` proves the planner needs guidance and test against your specific Neo4j version.
 
-## 5. Điều kiện nào thực sự dùng được index?
+## 5. Which Predicates Actually Use Indexes?
 
-Index trên node property hỗ trợ **tìm node xuất phát** hoặc giới hạn tập node ứng viên. Không có một “index đường đi ba hop” tự động bảo đảm mọi traversal ba hop là O(1).
+Node property indexes help **locate starting nodes** or narrow candidate sets. There is no automatic "three-hop path index" guaranteeing O(1) cost for arbitrary three-hop traversals.
 
-### 5.1. Equality và composite predicate
+### 5.1. Equality and Composite Predicates
 
 ```cypher
 MATCH (u:User)
@@ -361,11 +361,11 @@ WHERE u.tenantId = $tenantId
 RETURN u;
 ```
 
-Với unique backing index trên cả hai property, đây là pattern lookup rõ ràng. Một query chỉ cung cấp `userId` mà thiếu tenant có thể không khai thác composite index theo cách tương đương, đồng thời vi phạm phân quyền nếu userId chỉ unique trong tenant.
+With a unique backing index on both properties, this is a clear lookup pattern. A query supplying only `userId` without tenant may fail to exploit the composite index similarly, while also violating authorization if `userId` is unique only within a tenant.
 
-Đừng thay `tenantId` bằng một String hardcode trong Java; truyền bằng parameter và kiểm tra nó lấy từ principal đã xác thực.
+Never hardcode `tenantId` as a String in Java; pass it as a parameter and verify it comes from the authenticated principal.
 
-### 5.2. Range theo ngày hoặc số
+### 5.2. Date or Numeric Ranges
 
 ```cypher
 CREATE INDEX article_published IF NOT EXISTS
@@ -373,7 +373,7 @@ FOR (a:Article)
 ON (a.tenantId, a.publishedAt);
 ```
 
-Truy vấn:
+Query:
 
 ```cypher
 MATCH (a:Article)
@@ -385,20 +385,20 @@ ORDER BY a.publishedAt DESC
 LIMIT $limit;
 ```
 
-Một range index có thể hỗ trợ các điều kiện phù hợp theo phiên bản. Tuy nhiên, nếu query vừa phải xét quan hệ `AUTHORED`/`TAGGED_WITH`, planner vẫn cần kết nối node được index với traversal. Hãy xem plan có dùng `NodeIndexSeekByRange`/operator tương đương và có bước sort tốn kém hay không.
+A range index can support matching predicates per version. Still, if the query also traverses `AUTHORED`/`TAGGED_WITH`, the planner must connect indexed nodes with traversal. Inspect the plan for `NodeIndexSeekByRange`/equivalent operators and costly sorting steps.
 
-### 5.3. Tách hàm tính toán khỏi thuộc tính được lọc khi có thể
+### 5.3. Keep Computed Functions Off Indexed Properties When Possible
 
-Ví dụ:
+Example:
 
 ```cypher
-// Có thể khó tận dụng index trên a.publishedAt hơn.
+// Harder to leverage an index on a.publishedAt directly.
 MATCH (a:Article)
 WHERE date(a.publishedAt) = date($day)
 RETURN a.articleId;
 ```
 
-Nếu muốn bài viết trong một ngày, có thể chuyển điều kiện thành **khoảng thời gian** được tính trước ở application:
+To fetch articles within one day, rewrite the condition as a **time interval** computed beforehand in the application:
 
 ```cypher
 MATCH (a:Article)
@@ -408,21 +408,21 @@ WHERE a.tenantId = $tenantId
 RETURN a.articleId;
 ```
 
-Ở đây `$startDateTime`/`$endDateTime` phải được driver truyền đúng kiểu Neo4j temporal tương thích với property (ví dụ `ZonedDateTime`), không tự đổi một timestamp sang String có thứ tự lexicographic khác. Lựa chọn này giúp predicate bám trực tiếp vào property có index; **kiểm tra kế hoạch** vì không phải mọi hàm đều khiến index bị bỏ qua trong mọi phiên bản.
+Here `$startDateTime`/`$endDateTime` must be passed via the driver as Neo4j-compatible temporal types (e.g., `ZonedDateTime`), not converted to Strings with differing lexicographic order. This keeps the predicate directly on the indexed property; **check the execution plan**, as not every function prevents index use in every version.
 
-### 5.4. Index không tự bảo vệ quan hệ chéo tenant
+### 5.4. Indexes Do Not Automatically Prevent Cross-Tenant Relationships
 
-Constraint `User(tenantId, userId)` đảm bảo lookup theo tenant, nhưng graph vẫn có thể chứa:
+The `User(tenantId, userId)` constraint secures tenant-scoped lookups, yet the graph could still contain:
 
 ```text
 (:User {tenantId:'t-7'})-[:FOLLOWS]->(:User {tenantId:'t-8'})
 ```
 
-Nếu policy không cho cross-tenant relationship, code ghi phải từ chối tạo quan hệ như vậy. Query đọc cũng phải enforce tenant cho các node trung gian/đích khi cần; **index trên node đầu không biến toàn path thành cùng tenant**.
+If policy forbids cross-tenant relationships, write paths must reject creating them. Read queries must also enforce tenant checks on intermediate and target nodes when needed; **indexing the start node does not make the whole path single-tenant**.
 
-## 6. Đường đi độ dài cố định và độ dài biến thiên
+## 6. Fixed-Length and Variable-Length Paths
 
-### 6.1. Một hop có cardinality dễ dự đoán hơn
+### 6.1. One Hop Has More Predictable Cardinality
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -433,9 +433,9 @@ ORDER BY followedId
 LIMIT $limit;
 ```
 
-Nếu `u` có 50 quan hệ FOLLOWS, bước mở rộng đầu ra sẽ có số rows theo các quan hệ khớp, trước khi lọc/loại duplicate. Truy vấn có giới hạn một hop thường dễ tối ưu và quan sát hơn truy vấn nhiều hop không giới hạn.
+If `u` has 50 `FOLLOWS` edges, the initial expansion produces rows proportional to matching edges before filtering/deduplication. Bounded one-hop queries are generally far easier to tune and observe than unbounded multi-hop queries.
 
-### 6.2. Hai hoặc ba hop cố định
+### 6.2. Two or Three Fixed Hops
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -447,9 +447,9 @@ ORDER BY pathCount DESC, id
 LIMIT $limit;
 ```
 
-`pathCount` đo **số đường đi hai hop** từ user gốc đến b trong phạm vi dữ liệu khớp, không phải số “bạn bè duy nhất” hay số người tin cậy tuyệt đối. Nếu có duplicate relationships hoặc nhiều đường khác nhau, count tăng theo những matches đó.
+`pathCount` measures **the number of two-hop paths** from the root user to b within matched data, not the count of "unique friends" or an absolute trust score. Parallel edges or multiple routes increase this count.
 
-### 6.3. Đường đi độ dài biến thiên, có giới hạn
+### 6.3. Variable-Length Paths with Bounds
 
 ```cypher
 MATCH (start:User {tenantId: $tenantId, userId: $userId})
@@ -461,25 +461,25 @@ ORDER BY hops ASC, id ASC
 LIMIT $limit;
 ```
 
-Trong syntax Cypher `*1..3` của variable-length relationships:
+In Cypher variable-length syntax `*1..3`:
 
-- `1` là số hop nhỏ nhất, `3` là lớn nhất.
-- `*0..3` có thể gồm đường dài 0 (source trùng target) nếu những điều kiện khác cho phép.
-- `*1..` là **không có upper bound tường minh**, nguy hiểm khi graph lớn hoặc nhiều cycle.
-- Hướng `->` vẫn có hiệu lực trên mọi relationship trong pattern.
-- Có thể có nhiều paths cùng endpoint, kể cả path dài 2 và 3.
+- `1` is the minimum hop count, `3` is the maximum.
+- `*0..3` includes length-0 paths (source equals target) if other predicates allow.
+- `*1..` has **no explicit upper bound**, dangerous in large graphs or graphs with cycles.
+- Direction `->` applies to every relationship along the pattern.
+- Multiple paths can reach the same endpoint, including paths of length 2 and 3.
 
-Neo4j/Cypher có quy tắc path uniqueness ở mức relationship trong một pattern match; với kiểu variable-length cơ bản, **không mặc nhiên cấm node xuất hiện lại** trong cùng path. Tùy version và loại quantified path pattern, chi tiết uniqueness có thể khác; khi nghiệp vụ cấm quay lại node cũ, phải đặt ràng buộc phù hợp, không suy từ `*1..3`.
+Neo4j/Cypher enforces relationship-level path uniqueness within a pattern match; in basic variable-length patterns, **it does not forbid revisiting a node** in the same path. Depending on version and quantified path patterns, uniqueness details may differ; if business rules forbid revisiting nodes, add explicit constraints rather than assuming `*1..3` prevents it.
 
-### 6.4. Vòng lặp và rủi ro nổ số path
+### 6.4. Cycles and Path Explosion Risk
 
-Một graph có cycles:
+A graph with cycles:
 
 ```text
 u-42 -> u-51 -> u-90 -> u-42
 ```
 
-Truy vấn `*1..3` vẫn có thể đi đến node gốc sau ba hop theo một đường không lặp relationship. Nếu không muốn trả source:
+A `*1..3` query can return to the root node after three hops without repeating any relationship. To exclude the source:
 
 ```cypher
 MATCH (start:User {tenantId: $tenantId, userId: $userId})
@@ -489,9 +489,9 @@ WHERE other.userId <> $userId
 RETURN DISTINCT other.userId AS id;
 ```
 
-Điều kiện endpoint **không ngăn** path đi qua một node rồi quay lại nó ở giữa đường. Nếu yêu cầu mỗi node xuất hiện tối đa một lần, cần áp ràng buộc cho toàn `nodes(p)`, hoặc dùng kiểu pattern/path selection được hỗ trợ với semantics đó.
+An endpoint filter **does not prevent** a path from passing through a node and returning to it mid-path. If every node may appear at most once, apply constraints across all `nodes(p)`, or use a supported pattern/path-selection mode with those semantics.
 
-Một ví dụ mô tả điều kiện kiểm tra node duy nhất:
+An example expressing node-uniqueness checking:
 
 ```cypher
 MATCH (start:User {tenantId: $tenantId, userId: $userId})
@@ -503,9 +503,9 @@ RETURN p
 LIMIT $limit;
 ```
 
-Đây là **post-filter** trên path đã được sinh và có thể tốn CPU/memory; không phải cơ chế prune các path trước khi expand trong mọi plan. Khi traversal sâu, hãy tìm hiểu quantified path patterns, inline predicates hoặc graph algorithms được phiên bản Neo4j hỗ trợ để giới hạn **trong quá trình mở rộng**, thay vì đợi sinh hàng triệu paths rồi mới lọc.
+This is a **post-filter** on already-generated paths and can consume substantial CPU and memory; it does not prune paths during expansion in all plans. For deeper traversals, evaluate quantified path patterns, inline predicates, or graph algorithms supported by your Neo4j version to prune **during expansion** rather than generating millions of paths first.
 
-### 6.5. LIMIT không thay độ sâu tối đa
+### 6.5. LIMIT Does Not Replace a Maximum Depth Bound
 
 ```cypher
 MATCH p = (u:User)-[:FOLLOWS*]->(v:User)
@@ -513,24 +513,24 @@ RETURN p
 LIMIT 10;
 ```
 
-Đây là phản mẫu điển hình: không có anchor, không có upper bound, không giới hạn loại User/tenant, và có thể phải duyệt một không gian đường đi khổng lồ dù chỉ trả 10 paths. Thậm chí với anchor tốt, **bậc quan hệ trung bình** có thể khiến số path tăng nhanh theo số hop.
+This is a classic anti-pattern: no anchor, no upper bound, no User/tenant filtering, and potentially a huge search space just to return 10 paths. Even with a good anchor, **average branching degree** causes path counts to grow rapidly with hop count.
 
-Ước lượng thô: nếu mỗi node có trung bình 50 cạnh theo hướng đang xét, số walk ứng viên sau 3 hop có thể cỡ `50³ = 125.000` trước khi dedup/filter; sau 5 hop có thể tới `50⁵ = 312.500.000`. Đây là minh họa **bậc tăng trưởng**, không phải công thức số path chính xác vì graph có cycle, degree skew, điều kiện và uniqueness.
+Rough estimate: if each node averages 50 outgoing edges, candidate walks after 3 hops reach roughly `50³ = 125,000` before deduplication/filtering; after 5 hops, `50⁵ = 312,500,000`. This illustrates **growth order**, not an exact path formula, since graphs have cycles, degree skew, predicates, and uniqueness rules.
 
-**Quy tắc API:** luôn có giới hạn hops và giới hạn tài nguyên, ưu tiên anchor qua unique index, phân quyền path, kết quả tối thiểu và timeout/retry budget rõ ràng.
+**API rule:** always bound hops and resources, anchor via unique indexes, authorize paths, return minimal projections, and enforce explicit timeout/retry budgets.
 
-## 7. Tìm đường đi ngắn nhất: kết quả đúng không tự đồng nghĩa chi phí thấp
+## 7. Shortest Path Search: Correct Results Do Not Guarantee Low Cost
 
-Không phải mọi query đường đi đều có cùng mục tiêu:
+Not every path query has the same objective:
 
-- **Liệt kê các path phù hợp:** muốn biết các chuỗi quan hệ cụ thể.
-- **Lấy các endpoint có thể tới:** chỉ cần biết node đích nào reachable.
-- **Tìm ít hop nhất:** cần đường đi có số relationship nhỏ nhất.
-- **Tìm chi phí nhỏ nhất:** mỗi cạnh có trọng số khác nhau; số hop không tương đương tổng trọng số.
+- **List matching paths:** inspect specific relationship chains.
+- **Find reachable endpoints:** determine which target nodes can be reached.
+- **Minimum hops:** find a path with the fewest relationships.
+- **Minimum cost:** edges have varying weights; fewest hops does not equal minimum total weight.
 
-### 7.1. shortestPath theo số hop
+### 7.1. shortestPath by Hop Count
 
-Giả sử cần tìm đường liên kết ngắn nhất giữa hai User trong cùng tenant:
+Suppose you need the shortest connection between two Users in the same tenant:
 
 ```cypher
 MATCH (source:User {tenantId: $tenantId, userId: $fromUserId})
@@ -541,68 +541,68 @@ RETURN length(p) AS hops,
        [n IN nodes(p) | n.userId] AS route;
 ```
 
-Mẫu không chỉ định hướng `-[:FOLLOWS]-`, nên xem quan hệ FOLLOWS theo **hai hướng**. Nếu business muốn chuỗi theo dõi một chiều, phải dùng `-[:FOLLOWS]->`. `*..6` giới hạn số hop tối đa 6.
+The undirected pattern `-[:FOLLOWS]-` treats `FOLLOWS` in **either direction**. If business rules require a directed following chain, use `-[:FOLLOWS]->`. `*..6` caps hops at 6.
 
-Với `shortestPath`, kết quả là một shortest path theo số hop được engine tìm trong tập pattern hợp lệ. Nếu có nhiều shortest paths cùng độ dài, đừng hứa đường được trả luôn giống nhau qua mọi dữ liệu, engine plan hoặc phiên bản. API cần ổn định tuyệt đối nên định nghĩa tie-breaker hoặc cơ chế chọn đường được hỗ trợ.
+With `shortestPath`, the result is one hop-shortest path found by the engine matching the valid pattern. When multiple shortest paths share the same length, do not promise the exact same path will always be returned across data changes, plans, or versions. APIs needing strict determinism must define a tie-breaker or supported selection mechanism.
 
-### 7.2. Hai điểm đầu/cuối nên có index
+### 7.2. Both Endpoints Should Be Indexed
 
-Ở query trên, cả source và target đều có predicate `tenantId + userId` với unique backing index. Đây là cơ hội để planner tìm **hai endpoint cụ thể** rồi đánh giá path giữa chúng.
+In the query above, both source and target specify `tenantId + userId` backed by unique indexes. This lets the planner locate **two specific endpoints** and search between them.
 
-Ngược lại:
+Conversely:
 
 ```cypher
-// Phản mẫu nếu muốn đường giữa HAI user xác định.
+// Anti-pattern when looking for a path between TWO specific users.
 MATCH p = shortestPath((a:User)-[:FOLLOWS*]-(b:User))
 RETURN p
 LIMIT 1;
 ```
 
-Query này thiếu điều kiện giới hạn cả hai endpoint; nó có thể có không gian tìm kiếm rất lớn và semantics không phù hợp với API. Cần giới hạn độ sâu và xác định đầu/cuối.
+This query fails to constrain either endpoint; its search space can be massive and its semantics mismatch the API. Always bound depth and specify endpoints.
 
-### 7.3. Điều kiện trên toàn path có thể làm tìm shortest path khó hơn
+### 7.3. Whole-Path Predicates Can Complicate Shortest Path Search
 
-Khi bổ sung điều kiện như:
+When adding conditions like:
 
 ```cypher
 WHERE all(n IN nodes(p) WHERE n.tenantId = $tenantId)
   AND all(r IN relationships(p) WHERE r.active = true)
 ```
 
-query planner phải xét xem predicate nào có thể được kiểm tra **trong lúc tìm đường**, predicate nào chỉ kiểm tra khi đã có path. Một số cấu hình shortest-path có thể phải sử dụng chiến lược tìm kiếm tốn kém hơn hoặc fallback khi điều kiện không thể được xử lý hiệu quả.
+the planner must evaluate which predicates can be checked **during path search** versus only after a path is constructed. Certain shortest-path configurations may fall back to costlier strategies when predicates cannot be pushed down effectively.
 
-**Điểm bảo mật:** không loại bỏ tenant/authorization checks để “ép shortest path chạy nhanh”. Nếu chi phí quá cao, cần thay đổi mô hình lưu/quan hệ, dùng inline predicates/path search syntax phù hợp phiên bản, hoặc giới hạn search/reject request. Không trả path xuyên tenant rồi chỉ ẩn ID trong response; graph traversal đó vẫn có thể tiết lộ khả năng kết nối.
+**Security point:** never remove tenant/authorization checks to "make shortest path fast". If cost is too high, adjust the storage/relationship model, use version-appropriate inline predicates/path-search syntax, or bound/reject the search. Never traverse across tenants and merely hide IDs in the response; the traversal itself still leaks connectivity.
 
-### 7.4. Một shortest path và tất cả shortest paths khác nhau
+### 7.4. One Shortest Path vs. All Shortest Paths
 
-Cypher có những cơ chế như `shortestPath` và `allShortestPaths` (cùng các cú pháp path-selection mới ở phiên bản tương ứng). Nếu có một nghìn shortest paths cùng độ dài giữa hai node, trả **tất cả** có thể tốn bộ nhớ/network đáng kể. Cần xác định đúng nhu cầu:
+Cypher offers mechanisms such as `shortestPath` and `allShortestPaths` (along with newer path-selection syntax in respective versions). If a thousand shortest paths of equal length exist between two nodes, returning **all** of them can consume significant memory and network bandwidth. Match the requirement accurately:
 
-| Yêu cầu | Dạng giải pháp cần xem xét |
+| Requirement | Candidate Approach |
 |---|---|
-| Chỉ cần một tuyến ít hop | Một shortest path với upper bound |
-| Cần biết độ dài tối thiểu | Trả `length(p)`, không nhất thiết trả toàn path |
-| Cần mọi tuyến ít hop | All-shortest-path query kèm tài nguyên/kết quả có giới hạn |
-| Cần tuyến có **tổng trọng số nhỏ nhất** | Thuật toán weighted shortest path phù hợp, không chỉ `shortestPath` theo hop |
-| Cần top-k tuyến có ràng buộc phức tạp | Xác định rõ thuật toán, path uniqueness, bound và cost |
+| Need one fewest-hop route | Single shortest path with upper bound |
+| Need only minimum distance | Return `length(p)`, not necessarily the entire path |
+| Need all fewest-hop routes | All-shortest-path query with bounded resources/output |
+| Need **lowest total weight** route | Weighted shortest path algorithm, not hop-based `shortestPath` |
+| Need top-k routes with complex constraints | Explicitly specify algorithm, path uniqueness, bounds, and cost |
 
-### 7.5. Đường “ít hop” không phải “rẻ nhất”
+### 7.5. "Fewest Hops" Is Not "Cheapest"
 
-Ví dụ graph vận chuyển:
+Shipping graph example:
 
 ```text
 A --cost:100--> B
 A --cost:10--> C --cost:10--> B
 ```
 
-Ít hop nhất từ A đến B là một cạnh, chi phí 100. Đường hai cạnh qua C có tổng chi phí 20. Nếu yêu cầu **đường chi phí thấp nhất**, phải sử dụng thuật toán trọng số, chẳng hạn khả năng phù hợp của **Neo4j Graph Data Science (GDS)**/Dijkstra khi được cài đặt và có quyền sử dụng, hoặc một cơ chế khác có semantics tương ứng.
+The fewest hops from A to B is one edge, costing 100. The two-edge route via C has a total cost of 20. If **lowest-cost path** is required, use a weighted algorithm, such as appropriate capabilities of **Neo4j Graph Data Science (GDS)**/Dijkstra when installed and authorized, or an equivalent mechanism with weighted semantics.
 
-**GDS không phải tính năng có thể giả định tồn tại trong mọi Neo4j deployment.** Nó có cấu hình, graph projection, version, memory và quyền riêng. Không viết `shortestPath` theo hop rồi đặt nhãn kết quả “tuyến rẻ nhất”.
+**GDS cannot be assumed present in every Neo4j deployment.** It requires its own configuration, graph projections, version compatibility, memory, and permissions. Never run hop-based `shortestPath` and label the result "cheapest route".
 
-## 8. Giới hạn tập đường đi và loại bỏ duplicate đúng chỗ
+## 8. Bounding Path Sets and Deduplicating at the Right Place
 
-Truy vấn traversal có thể tạo **nhiều hàng cho cùng một node đích**. Điều này ảnh hưởng cả tính đúng và chi phí.
+Traversal queries can generate **multiple rows for the same destination node**, affecting both correctness and cost.
 
-### 8.1. DISTINCT endpoint khác DISTINCT path
+### 8.1. DISTINCT Endpoints vs. DISTINCT Paths
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -611,9 +611,9 @@ WHERE all(n IN nodes(p) WHERE n.tenantId = $tenantId)
 RETURN DISTINCT other.userId AS id;
 ```
 
-Trả một row cho mỗi ID khác nhau, dù có nhiều paths tới cùng endpoint.
+Returns one row per distinct ID, even when many paths reach the same endpoint.
 
-Trong khi đó:
+Whereas:
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -622,9 +622,9 @@ WHERE all(n IN nodes(p) WHERE n.tenantId = $tenantId)
 RETURN DISTINCT p;
 ```
 
-trả các **path values khác nhau**, không có nghĩa mỗi endpoint duy nhất. Đừng dùng `DISTINCT p` khi API chỉ cần các ID gợi ý; nó có thể giữ nhiều cấu trúc path trong bộ nhớ.
+returns **distinct path values**, not unique endpoints. Do not use `DISTINCT p` when the API only needs suggested IDs; it retains large path structures in memory.
 
-### 8.2. Tính số hop tối thiểu cho từng endpoint
+### 8.2. Computing Minimum Hops per Endpoint
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -637,9 +637,9 @@ ORDER BY hops ASC, id ASC
 LIMIT $limit;
 ```
 
-`min(length(p))` giúp gom các đường đi tới cùng endpoint thành số hop tối thiểu **trong tập path đã match**. Dù kết quả gọn, engine vẫn có thể phải tìm và group **rất nhiều paths** trước khi `LIMIT`; không được coi aggregation là thuật toán BFS tối ưu cho mọi graph.
+`min(length(p))` aggregates paths reaching the same endpoint to the minimum hop count **among matched paths**. Even though the output is compact, the engine may still discover and group **many paths** before `LIMIT`; do not treat aggregation as an optimal BFS algorithm on every graph.
 
-### 8.3. Đếm đường đi hay đếm node?
+### 8.3. Counting Paths or Counting Nodes?
 
 ```cypher
 MATCH (start:User {tenantId: $tenantId, userId: $userId})
@@ -649,11 +649,11 @@ RETURN count(p) AS numberOfPaths,
        count(DISTINCT other) AS uniqueEndpoints;
 ```
 
-Hai giá trị có thể khác nhau rất lớn: hai friend có thể cùng theo dõi một người, tạo hai paths nhưng một endpoint.
+These two counts can differ sharply: two friends following the same person create two paths yet one endpoint.
 
-### 8.4. Một số bộ lọc nên nằm gần bước mở rộng
+### 8.4. Placing Selective Filters Near Expansion
 
-Nếu relationship chỉ có hiệu lực khi `active = true`, mẫu hai hop có thể ràng buộc trực tiếp property của relationship:
+If a relationship is valid only when `active = true`, a two-hop pattern can constrain relationship properties directly:
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -664,11 +664,11 @@ WHERE a.tenantId = $tenantId
 RETURN DISTINCT b.userId;
 ```
 
-So với match mọi relationship rồi lọc, đây là cách biểu đạt rõ nghiệp vụ. **Không khẳng định Neo4j luôn push down filter sớm**; hãy dùng `PROFILE` để quan sát số candidate relationships/rows trước và sau filter.
+Compared to matching every relationship and filtering later, this expresses business intent clearly. **Do not assume Neo4j always pushes filters down early**; inspect `PROFILE` to observe candidate relationships and rows before and after filtering.
 
-### 8.5. Thuộc tính relationship và tenant isolation
+### 8.5. Relationship Properties and Tenant Isolation
 
-Nếu relationship có `active/since/weight`, query có thể sử dụng:
+If relationships carry `active/since/weight`, queries can filter them:
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -679,13 +679,13 @@ WHERE author.tenantId = $tenantId
 RETURN author.userId AS authorId, r.since AS followedSince;
 ```
 
-Đừng mặc định index trên relationship property sẽ được dùng **khi mở rộng từ node đã biết**; plan có thể chọn traversal qua adjacency rồi filter relationship. Nếu yêu cầu là tìm mọi relationships theo một property rất chọn lọc, Neo4j có khả năng relationship property indexes theo phiên bản, nhưng cần xem plan và hướng truy vấn thực tế.
+Do not assume a relationship property index will be used **when expanding from a known node**; the plan may traverse adjacency lists and filter relationships inline. When a workload searches across all relationships by a highly selective property, Neo4j supports relationship property indexes depending on version, though actual plans and query directions must be verified.
 
-## 9. Đọc execution plan bằng EXPLAIN và PROFILE
+## 9. Reading Execution Plans with EXPLAIN and PROFILE
 
-Đối với truy vấn graph, **chỉ mục tốt trên node gốc** và **số nhánh mở rộng hợp lý** là hai mục tiêu khác nhau. Cypher query planner đưa ra execution plan với các operators nối tiếp/ghép nhau.
+For graph queries, **a good index on the root node** and **bounded expansion breadth** are two separate concerns. The Cypher query planner produces an execution plan made of pipelined/composed operators.
 
-### 9.1. EXPLAIN không thực thi query
+### 9.1. EXPLAIN Does Not Execute the Query
 
 ```cypher
 EXPLAIN
@@ -695,9 +695,9 @@ WHERE v.tenantId = $tenantId
 RETURN v.userId;
 ```
 
-`EXPLAIN` cho biết kế hoạch được dự kiến (operators, estimated rows, access path) **không thực thi truy vấn dữ liệu**. Phù hợp để so sánh cách Neo4j dự định thực hiện các mẫu và index.
+`EXPLAIN` shows the planned execution (operators, estimated rows, access paths) **without running the query against data**. It is suitable for comparing how Neo4j plans patterns and index usage.
 
-### 9.2. PROFILE thực thi và thu thập số liệu
+### 9.2. PROFILE Executes and Collects Metrics
 
 ```cypher
 PROFILE
@@ -708,29 +708,29 @@ RETURN DISTINCT v.userId
 LIMIT $limit;
 ```
 
-`PROFILE` **thực thi query** và bổ sung các số liệu như DB hits, rows/cardinality thực tế và operators tùy runtime/phiên bản. Nếu `PROFILE` một lệnh `CREATE`/`DELETE`, dữ liệu có thể bị thay đổi; chỉ chạy read query được cấp quyền trong môi trường phù hợp, giới hạn tài nguyên của truy vấn nặng.
+`PROFILE` **executes the query** and adds actual metrics such as DB hits, actual rows/cardinality, and operators depending on runtime/version. Running `PROFILE` on a `CREATE`/`DELETE` statement modifies data; run it only on authorized read queries in safe environments with bounded resources.
 
-### 9.3. Những operator nên nhận diện
+### 9.3. Operators to Recognize
 
-| Operator/nhóm operator (tên có thể khác theo phiên bản) | Gợi ý ý nghĩa | Câu hỏi kiểm tra |
+| Operator / Group (names vary by version) | Likely Meaning | Diagnostic Question |
 |---|---|---|
-| `NodeUniqueIndexSeek` | Lookup bằng unique-backed index | Đã tìm đúng anchor duy nhất chưa? |
-| `NodeIndexSeek`/`NodeIndexSeekByRange` | Lookup/range filter bằng index | Predicate có dùng được index thích hợp không? |
-| `NodeByLabelScan`/`AllNodesScan` | Duyệt node theo label/tất cả | Vì sao phải quét nhiều node thay vì index seek? |
-| `Expand(All)` | Mở rộng relationship đến node mới | Mỗi row đầu vào tạo bao nhiêu rows đầu ra? |
-| `Expand(Into)` | Kiểm tra quan hệ giữa các node đã biết | Có thể neo cả hai đầu rồi kiểm tra edge không? |
-| `VarLengthExpand(...)` | Mở rộng relationship độ dài biến thiên | Upper bound và branching factor đã đủ nhỏ chưa? |
-| `Filter` | Loại rows không đạt điều kiện | Filter xuất hiện muộn sau bao nhiêu rows? |
-| `CartesianProduct` | Ghép các tập không có quan hệ join | Có vô tình tạo tích Descartes không? |
-| `Sort`/`Top` | Sắp xếp/giữ top kết quả | Có cần sort toàn bộ tập rất lớn không? |
-| `Eager`/`Aggregation` | Materialize/group dữ liệu trong một số plan | Có dùng nhiều memory hoặc đợi upstream xong không? |
-| `ProduceResults` | Trả kết quả ra client | Output nhỏ có che giấu nhiều intermediate rows không? |
+| `NodeUniqueIndexSeek` | Lookup via unique-backed index | Did it locate the exact unique anchor? |
+| `NodeIndexSeek`/`NodeIndexSeekByRange` | Index lookup or range scan | Can predicates exploit the right index? |
+| `NodeByLabelScan`/`AllNodesScan` | Scan nodes by label or all nodes | Why scan many nodes instead of an index seek? |
+| `Expand(All)` | Traverse relationships to new nodes | How many output rows per input row? |
+| `Expand(Into)` | Check relationships between already-bound nodes | Can both ends be anchored first to test edges? |
+| `VarLengthExpand(...)` | Variable-length relationship expansion | Are upper bound and branching factor small enough? |
+| `Filter` | Drop rows failing predicates | Is filtering happening late after many rows? |
+| `CartesianProduct` | Combine sets without join predicates | Was an unintended cross product introduced? |
+| `Sort`/`Top` | Sort or keep top results | Is it sorting an excessively large set? |
+| `Eager`/`Aggregation` | Materialize/group rows in some plans | Is it consuming high memory or blocking upstream? |
+| `ProduceResults` | Return results to client | Does a small output hide huge intermediate rows? |
 
-Mỗi runtime Neo4j có thể hiển thị operators khác, chẳng hạn parallel runtimes hoặc pipeline variants. Mục tiêu là **đọc luồng rows**, không thuộc lòng một tập tên cố định.
+Different Neo4j runtimes display different operators, such as parallel runtimes or pipelined variants. The goal is **reading row flow**, not memorizing a fixed set of names.
 
-### 9.4. Ví dụ đánh giá plan định tính
+### 9.4. Qualitative Plan Review Example
 
-Một plan phù hợp có thể trông như:
+A healthy plan might resemble:
 
 ```text
 ProduceResults
@@ -741,32 +741,32 @@ ProduceResults
           NodeUniqueIndexSeek(User tenantId+userId)
 ```
 
-Nhìn thấy `NodeUniqueIndexSeek` là tích cực, nhưng nếu `VarLengthExpand` tạo 5 triệu rows rồi `Distinct` trả 20, query vẫn có thể chậm. Cần kiểm tra **DB hits**, rows từng bước, memory và thời gian tổng.
+Seeing `NodeUniqueIndexSeek` is encouraging, yet if `VarLengthExpand` generates 5 million rows before `Distinct` reduces them to 20, the query can still be slow. Examine **DB hits**, per-step row counts, memory, and total time.
 
-Ngược lại, một query chỉ có vài trăm node có thể chạy tốt với `NodeByLabelScan`; tạo index cho mọi property chưa chắc cải thiện tổng latency. Quyết định tối ưu hóa phải dựa trên **workload và dữ liệu thực**, không phải quy tắc “plan có scan là luôn sai”.
+Conversely, a query over a few hundred nodes may perform fine with `NodeByLabelScan`; indexing every property will not necessarily lower overall latency. Optimization decisions must rest on **real workloads and data**, not a dogma that "any scan in a plan is wrong".
 
-### 9.5. Làm sao giảm cardinality?
+### 9.5. How to Reduce Cardinality
 
-Ưu tiên theo thứ tự thực tế:
+Prioritize in practical order:
 
-1. **Anchor:** lookup node có business key hoặc predicate rất chọn lọc.
-2. **Hướng:** chỉ traverse đúng chiều relationship mà nghiệp vụ cần.
-3. **Loại relationship:** dùng `:FOLLOWS` thay vì match bất kỳ relationship.
-4. **Hop bound:** giữ `*1..3` thay vì `*` không giới hạn.
-5. **Filter:** giới hạn tenant, trạng thái, thời gian, relationship property bằng predicate có cơ hội áp sớm.
-6. **Projection:** chỉ trả ID/field cần thiết, không trả nguyên `p` nếu UI chỉ cần endpoint.
-7. **Aggregation:** tránh `collect(p)` không giới hạn hoặc trả toàn bộ graph dưới dạng JSON.
-8. **Rethink query:** nếu phải đi 8–10 hop trên graph rất lớn, xem xét precompute, cache/read model hoặc một thuật toán graph chuyên dụng.
+1. **Anchor:** look up nodes using unique business keys or highly selective predicates.
+2. **Direction:** traverse only the relationship direction required by business rules.
+3. **Relationship type:** specify `:FOLLOWS` instead of matching any relationship.
+4. **Hop bound:** enforce `*1..3` rather than unbounded `*`.
+5. **Filter:** constrain tenant, status, time, and relationship properties with predicates eligible for early evaluation.
+6. **Projection:** return only needed IDs/fields; avoid returning full `p` when UI needs only endpoints.
+7. **Aggregation:** avoid unbounded `collect(p)` or returning entire subgraphs as JSON.
+8. **Rethink the query:** if 8–10 hops on a large graph are genuinely needed, consider precomputation, caches/read models, or dedicated graph algorithms.
 
-**Không loại bỏ điều kiện phân quyền để đạt hiệu năng**. Nếu filter bảo mật không được áp sớm, thiết kế lại mô hình graph và đường truy cập phù hợp, không trả dữ liệu xuyên tenant rồi lọc ở frontend.
+**Never drop authorization filters for performance.** If security filters cannot be pushed down early, redesign the graph model and access paths rather than returning cross-tenant data and filtering in the frontend.
 
-## 10. Sắp xếp, phân trang và tính ổn định của kết quả đường đi
+## 10. Sorting, Pagination, and Stability of Path Results
 
-API hiếm khi nên trả hàng triệu path values. Kể cả khi chỉ trả endpoint, cần xác định rõ **thứ tự** và **điều gì xảy ra khi graph thay đổi giữa các trang**.
+APIs should rarely return millions of path values. Even when returning only endpoints, define **ordering** and **what happens when the graph mutates between pages**.
 
-### 10.1. ORDER BY trên khóa ổn định
+### 10.1. ORDER BY on a Stable Key
 
-Nếu yêu cầu “gợi ý người dùng theo số hop tăng dần”, query:
+For "recommended users ordered by ascending hop count":
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -779,11 +779,11 @@ ORDER BY minHops ASC, candidateId ASC
 LIMIT $limit;
 ```
 
-`candidateId` là **tie-breaker** khi nhiều candidates cùng số hop. Nếu `userId` chỉ unique trong một tenant, query đã cố định tenant; trong một tập nhiều tenant, thứ tự và uniqueness phải gồm tenant key.
+`candidateId` serves as a **tie-breaker** when multiple candidates share the same hop distance. Even though `userId` is unique only per tenant, the query pins a single tenant; in multi-tenant result sets, sorting and uniqueness must include the tenant key.
 
-Không chỉ `ORDER BY minHops` rồi giả định những hàng có cùng số hop sẽ luôn xuất hiện cùng thứ tự. Một plan khác, index khác hoặc dữ liệu mới có thể đổi thứ tự trong nhóm tie.
+Do not write only `ORDER BY minHops` and assume tied rows will always appear in the same order. Different plans, indexes, or new data can alter tie order.
 
-### 10.2. SKIP/LIMIT có giới hạn nhưng bị dịch trang
+### 10.2. SKIP/LIMIT Is Bounded Yet Prone to Page Drift
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -795,17 +795,17 @@ SKIP $offset
 LIMIT $limit;
 ```
 
-`SKIP`/`LIMIT` phù hợp cho dataset nhỏ hoặc màn hình tương tác đơn giản, nhưng:
+`SKIP`/`LIMIT` suits small datasets or simple interactive views, yet:
 
-- Deep offset có thể buộc engine xử lý/bỏ qua nhiều rows.
-- Trong lúc client đọc trang 1 rồi trang 2, quan hệ FOLLOWS có thể được thêm/xóa.
-- Một candidate mới đứng trước ranh giới trang có thể khiến trang sau **lặp** hoặc **bỏ sót** candidate.
+- Deep offsets force the engine to process and discard many rows.
+- Between a client reading page 1 and page 2, `FOLLOWS` edges can be added or removed.
+- A new candidate inserted before the page boundary can cause the next page to **duplicate** or **skip** items.
 
-**ORDER BY ổn định chỉ tạo thứ tự xác định cho một snapshot truy vấn**, không tự cố định một phiên bản graph xuyên nhiều request HTTP.
+**Stable `ORDER BY` makes ordering deterministic for one query snapshot**, not a frozen graph version across multiple HTTP requests.
 
-### 10.3. Keyset pagination cho đầu ra đã được sắp xếp
+### 10.3. Keyset Pagination for Sorted Outputs
 
-Khi danh sách endpoint được sắp theo khóa ổn định, một chiến lược là giữ tuple cuối của trang trước:
+When endpoints are ordered by a stable key, one strategy tracks the last tuple of the previous page:
 
 ```cypher
 MATCH (me:User {tenantId: $tenantId, userId: $userId})
@@ -821,63 +821,63 @@ ORDER BY hops ASC, id ASC
 LIMIT $pageSize;
 ```
 
-Ở trang đầu, `afterHops` có thể null; các trang tiếp theo truyền tuple `(hops, id)` đã được trả. Cần validate cursor thuộc **cùng tenant/source/filter**, giới hạn `pageSize` và bảo vệ cursor khỏi bị chỉnh sửa. Tuy nhiên:
+On the first page, `afterHops` can be null; subsequent pages pass the last returned `(hops, id)` tuple. Validate that the cursor belongs to **the same tenant/source/filter**, bound `pageSize`, and protect the cursor from tampering. Even then:
 
-- Một relationship mới có thể làm `hops` của candidate thay đổi giữa các trang.
-- Node/relationship bị xóa có thể làm endpoint biến mất.
-- Query vẫn có thể phải sinh và aggregate nhiều paths trước khi áp dụng keyset trên kết quả.
-- Keyset làm rõ vị trí theo **thứ tự**, không tạo snapshot bất biến qua nhiều request.
+- A new relationship can alter a candidate's `hops` between pages.
+- Deleted nodes/relationships can make an endpoint disappear.
+- The query may still generate and aggregate many paths before applying the keyset filter.
+- Keysets mark position by **sort order**, not an immutable snapshot across requests.
 
-Nếu sản phẩm cần một tập kết quả cố định để export/report, nên cân nhắc **materialize danh sách/cursor trên server với thời hạn phù hợp**, hoặc một cơ chế snapshot/versioning được thiết kế rõ. Không mở transaction Neo4j kéo dài qua nhiều phút chỉ để giữ một HTTP pagination session.
+If a product requires a fixed result set for exports/reports, consider **materializing the list/cursor server-side with an appropriate TTL**, or an explicit snapshot/versioning mechanism. Never hold a Neo4j transaction open for minutes just to serve an HTTP pagination session.
 
-### 10.4. Path value không phải hợp đồng API lý tưởng
+### 10.4. Path Values Are Not Ideal API Contracts
 
-Trả:
+Returning:
 
 ```cypher
 RETURN p
 ```
 
-có thể gửi nhiều node/relationship properties, bao gồm trường nội bộ hoặc nhạy cảm. Với API công khai, thường nên trả:
+may serialize numerous node and relationship properties, including internal or sensitive fields. Public APIs should normally return:
 
 ```cypher
 RETURN [n IN nodes(p) | n.userId] AS userIds,
        length(p) AS hopCount
 ```
 
-hoặc chỉ `candidateId/hopCount`. Projection càng nhỏ, dữ liệu qua mạng và công việc deserialize trong Java càng ít. Nhưng projection nhỏ **không cứu được** traversal tạo hàng triệu rows trung gian; cần phối hợp tối ưu cả query plan.
+or simply `candidateId/hopCount`. Smaller projections reduce network transfer and Java deserialization overhead. However, a small projection **cannot rescue** a traversal creating millions of intermediate rows; optimize the query plan as well.
 
-## 11. Dùng Neo4j Java Driver để truy vấn từ anchor có index
+## 11. Using the Neo4j Java Driver to Query from Indexed Anchors
 
-Neo4j Java Driver (ví dụ dòng 5.x có các API tương ứng) cung cấp `Driver`, `Session`, transaction functions và parameterized Cypher. Driver giao tiếp theo protocol **Bolt** với topology được cấu hình; ứng dụng thường quản lý **một Driver lâu dài** và tạo Session ngắn hạn theo unit of work.
+The Neo4j Java Driver (e.g., 5.x series) provides `Driver`, `Session`, transaction functions, and parameterized Cypher. The driver communicates over **Bolt** with configured routing; applications typically maintain **one long-lived Driver** and create short-lived Sessions per unit of work.
 
-### 11.1. Cài đặt và vòng đời
+### 11.1. Setup and Lifecycle
 
-Một ứng dụng Spring Boot có thể được framework quản lý Driver, nhưng ở mức Java Driver thuần, mô hình logic:
+In Spring Boot, the framework can manage the Driver bean, while in plain Java Driver usage the lifecycle pattern is:
 
 ```java
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.Driver;
 import org.neo4j.driver.GraphDatabase;
 
-// URI, username, secret phải lấy từ cấu hình an toàn,
-// không hardcode trong source hoặc log.
+// URI, username, and secret must come from secure configuration,
+// never hardcoded in source or printed in logs.
 Driver driver = GraphDatabase.driver(
     neo4jUri, AuthTokens.basic(neo4jUsername, neo4jSecret));
 
-// Tại shutdown của ứng dụng:
+// On application shutdown:
 driver.close();
 ```
 
-Những biến cấu hình đã được đưa vào code từ môi trường được cấp quyền. Không tạo một `Driver` mới cho từng query. `Driver` có pooling/thread-safety theo contract của driver; còn `Session` là ngữ cảnh làm việc **không nên dùng đồng thời từ nhiều thread**.
+Configuration values should be injected from authorized environments. Never create a new `Driver` per query. `Driver` provides pooling and thread-safety per driver contract; `Session` is a work context that **must not be used concurrently across threads**.
 
-### 11.2. Java record cho kết quả gọn
+### 11.2. Java Record for Compact Results
 
 ```java
 record ReachableUser(String userId, long hops) {}
 ```
 
-Một service trả danh sách người dùng cách tối đa ba hop, giữ anchor theo index:
+A service returning users within at most three hops, anchored by index:
 
 ```java
 import java.util.List;
@@ -929,7 +929,7 @@ final class UserGraphQueries {
                         "userId", userId,
                         "limit", limit));
 
-                // Tiêu thụ Result trong cùng transaction callback.
+                // Consume Result inside the transaction callback.
                 return result.list(record ->
                     new ReachableUser(
                         record.get("id").asString(),
@@ -940,18 +940,18 @@ final class UserGraphQueries {
 }
 ```
 
-**Tại sao cách này đáng học?**
+**Why is this approach sound?**
 
-- `SessionConfig.forDatabase(databaseName)` chỉ rõ database thay vì phụ thuộc cấu hình mặc định khi có nhiều database.
-- `executeRead` dùng transaction function cho read query; driver có thể retry callback khi transient error theo cơ chế của nó.
-- `tx.run(query, Map.of(...))` truyền **parameters**, không nối chuỗi user input vào Cypher.
-- Result được **tiêu thụ bên trong transaction callback** qua `result.list(...)`; tránh trả một `Result` còn lazy rồi đóng Session trước khi caller đọc.
-- Trả DTO gồm hai trường, không trả node/path raw và không expose properties ngoài hợp đồng.
-- Query vẫn có upper bound ba hop, filter tenant, giới hạn số rows output và tie-breaker.
+- `SessionConfig.forDatabase(databaseName)` targets the database explicitly rather than relying on defaults when multiple databases exist.
+- `executeRead` uses a read transaction function; the driver can retry the callback on transient errors per its retry policy.
+- `tx.run(query, Map.of(...))` passes **parameters** instead of concatenating user input into Cypher.
+- Results are **consumed inside the transaction callback** via `result.list(...)`, avoiding returning a lazy `Result` after closing the Session.
+- Returns a two-field DTO rather than raw nodes/paths exposing uncontracted properties.
+- Enforces a three-hop upper bound, tenant filter, row limit, and tie-breaker.
 
-Đây là ví dụ **đọc**. Phải kiểm tra quyền tenant/user ở tầng service trước khi gọi, vì chỉ nhìn tên tenant trong query không tự chứng minh caller được phép truy cập dữ liệu đó.
+This is a **read** example. Tenant/user authorization must still be checked at the service layer before calling, because a tenant parameter in a query does not prove the caller is authorized to view that data.
 
-### 11.3. Đọc path khi thực sự cần tuyến
+### 11.3. Reading Paths When Routes Are Needed
 
 ```java
 import org.neo4j.driver.Record;
@@ -970,20 +970,20 @@ static List<String> userSequence(Record record) {
 }
 ```
 
-Ví dụ yêu cầu query `RETURN p AS path` và mọi node trong path có property `userId`. **Không áp dụng mù** cho path chứa Article/Topic; nếu có loại node khác, cần xử lý label/property hoặc xây projection riêng ngay trong Cypher.
+This assumes the query runs `RETURN p AS path` and every node along the path carries `userId`. **Do not apply blindly** to paths containing Articles or Topics; if mixed node labels appear, inspect labels/properties or build the projection directly in Cypher.
 
-### 11.4. Transaction callback có thể được gọi lại
+### 11.4. Transaction Callbacks Can Be Re-Executed
 
-Read transaction function có thể được driver retry khi gặp lỗi tạm thời phù hợp. Do đó:
+Read transaction functions may be retried by the driver on eligible transient errors. Therefore:
 
-- Callback nên **thuần theo mục đích đọc**, không gửi email, ghi analytics không idempotent hoặc tạo external side effect.
-- Không dùng `executeRead` rồi chạy `CREATE/DELETE` chỉ vì code vẫn biên dịch; chọn read/write transaction function theo đúng loại thao tác.
-- Nếu sử dụng streaming, reactive hoặc async APIs, phải quản lý result/session lifecycle theo **kiểu API được chọn**, không trộn blocking và reactive một cách ngẫu nhiên.
-- Không coi một HTTP timeout là bằng chứng query server chưa chạy hoặc một write transaction chưa commit.
+- Keep callbacks **purely read-oriented**; do not send emails, write non-idempotent analytics, or trigger external side effects.
+- Do not invoke `executeRead` and run `CREATE`/`DELETE` just because the code compiles; pick read vs. write transaction functions to match the operation.
+- When using streaming, reactive, or async APIs, manage result/session lifecycles according to **the chosen API model**, without mixing blocking and reactive patterns haphazardly.
+- Do not treat an HTTP timeout as proof the server never ran the query or that a write transaction rolled back.
 
-### 11.5. Giới hạn thời gian transaction
+### 11.5. Limiting Transaction Duration
 
-Khi query có nguy cơ traversal tốn kém, Java driver có thể truyền transaction config theo API được hỗ trợ:
+When queries risk costly traversals, the Java driver accepts transaction timeouts through supported APIs:
 
 ```java
 import java.time.Duration;
@@ -993,42 +993,42 @@ TransactionConfig config = TransactionConfig.builder()
     .withTimeout(Duration.ofSeconds(3))
     .build();
 
-// Ví dụ gọi transaction function với timeout ở mức transaction:
+// Example invoking a transaction function with a transaction-level timeout:
 // session.executeRead(tx -> { ... }, config);
 ```
 
-Timeout là **hàng rào tài nguyên**, không phải giấy phép chạy query không giới hạn. Cũng cần giới hạn hops, output, đồng thời phía application có overall request budget, concurrency control và rate limiting. Một query quá phức tạp có thể vẫn tiêu tốn nhiều tài nguyên trước khi timeout được áp dụng.
+Timeouts are **resource guardrails**, not a license to run unbounded queries. Also constrain hop counts, output size, overall request budgets, concurrency, and rate limits. An overly complex query can still burn significant resources before the timeout takes effect.
 
-## 12. Parameterization, Cypher plan cache và dynamic query
+## 12. Parameterization, Cypher Plan Cache, and Dynamic Queries
 
-Neo4j dùng query planner và có thể tái sử dụng kế hoạch phù hợp. Query được tham số hóa thường có lợi:
+Neo4j uses a query planner and can reuse cached plans effectively. Parameterized queries generally provide clear benefits:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
 RETURN u.displayName;
 ```
 
-Java truyền `tenantId/userId` qua parameters. **Không** tạo chuỗi:
+Java passes `tenantId/userId` via parameters. **Do not** concatenate strings:
 
 ```java
-// PHẢN MẪU: userId có thể chứa Cypher syntax.
+// ANTI-PATTERN: userId could contain Cypher syntax.
 String query = "MATCH (u:User {userId: '" + userId +
     "'}) RETURN u";
 ```
 
-Việc nối chuỗi gây nguy cơ injection, khó tái sử dụng query plan và làm input validation phức tạp.
+String concatenation creates injection risks, undermines plan reuse, and complicates input validation.
 
-### 12.1. Không parameterize label/type bằng cách thay tên biến thông thường
+### 12.1. Do Not Parameterize Labels/Types Like Ordinary Property Values
 
-Các biểu diễn dynamic label/relationship type phụ thuộc phiên bản Cypher/Neo4j. Đừng giả định:
+Dynamic label and relationship type representations depend on Cypher/Neo4j versions. Do not assume:
 
 ```cypher
-// Không phải pattern parameter substitution truyền thống.
+// Not a standard value-parameter substitution pattern.
 MATCH (n:$label)-[:$type]->(m)
 RETURN m;
 ```
 
-có thể chạy như `$userId` bình thường. Với một API chỉ hỗ trợ vài loại path được phép, cách đơn giản và an toàn là **chọn từ một tập query templates đã được kiểm soát**:
+works like `$userId`. For an API supporting a few permitted path shapes, a simple and safe approach is **selecting from a controlled set of query templates**:
 
 ```java
 enum TraversalKind {
@@ -1054,29 +1054,29 @@ static String queryFor(TraversalKind kind) {
 }
 ```
 
-Nếu Neo4j phiên bản đang dùng hỗ trợ dynamic labels/types syntax đặc thù, cần kiểm tra tài liệu và plan của phiên bản đó. Dù có dynamic syntax, vẫn phải **allowlist giá trị** theo quyền người gọi; một query engine không tự thực thi authorization ở tầng nghiệp vụ.
+If your Neo4j version supports specialized dynamic label/type syntax, consult that version's documentation and verify its plans. Even with dynamic syntax, **allowlist values** against caller permissions; the query engine does not enforce business authorization automatically.
 
-### 12.2. Hop count do người dùng cung cấp
+### 12.2. User-Supplied Hop Counts
 
-Không đưa trực tiếp một số `maxHops` do user nhập vào raw Cypher syntax bằng nối chuỗi:
+Never splice a user-supplied `maxHops` directly into raw Cypher syntax:
 
 ```java
-// KHÔNG làm khi maxHops đến từ input chưa kiểm soát.
+// DO NOT do this when maxHops comes from untrusted input.
 String query = "MATCH p=(u)-[:FOLLOWS*1.." +
     maxHops + "]->(v) RETURN p";
 ```
 
-Các phiên bản Cypher có khả năng biểu diễn variable-length/quantified patterns khác nhau. Trong một API căn bản, có thể chọn vài query templates với bounds cố định như `1..2`, `1..3`; kiểm tra `maxHops` theo allowlist 1–3 hoặc 1–4 và giới hạn query timeout. Không nhận con số 500 để “tìm tối đa 500 hop” chỉ vì Java parse được integer.
+Cypher versions differ in expressing variable-length/quantified patterns. In a foundational API, select from a few query templates with fixed bounds such as `1..2` or `1..3`; allowlist `maxHops` to 1–3 or 1–4 and bound query timeouts. Never accept `500` to "search up to 500 hops" merely because Java parses the integer.
 
-### 12.3. Database name, URI và ACL không phải parameter Cypher
+### 12.3. Database Names, URIs, and ACLs Are Not Cypher Parameters
 
-Session database routing, Bolt URI, credentials và tenant authorization nằm **ngoài** parameter map của Cypher. Không lấy database name tùy ý từ query parameter HTTP nếu điều đó cho phép người dùng chọn database ngoài phạm vi được cấp. Sử dụng connection identity, role/privilege và application-level authorization để ngăn cross-tenant access.
+Session database routing, Bolt URIs, credentials, and tenant authorization live **outside** the Cypher parameter map. Never accept an arbitrary database name from an HTTP query parameter if doing so lets users access unauthorized databases. Use connection identity, roles/privileges, and application authorization to block cross-tenant access.
 
-## 13. Supernode, degree skew và mô hình hóa hướng truy vấn
+## 13. Supernodes, Degree Skew, and Modeling Traversal Direction
 
-Không phải mọi node có cùng loại đều có bậc quan hệ tương đương. Một user bình thường có 20 người theo dõi, còn tài khoản nổi tiếng có 10 triệu follower. Tính chất này gọi là **degree skew** và ảnh hưởng lớn tới traversal.
+Not all nodes of the same label have similar degrees. An ordinary user may have 20 followers, while a prominent account has 10 million followers. This property is called **degree skew** and heavily affects traversal.
 
-### 13.1. Từ neo được index tới supernode
+### 13.1. From an Indexed Anchor to a Supernode
 
 ```cypher
 MATCH (celebrity:User {tenantId: $tenantId, userId: $celebrityId})
@@ -1086,9 +1086,9 @@ RETURN follower.userId
 LIMIT 20;
 ```
 
-Constraint/index giúp tìm celebrity nhanh, nhưng để liệt kê follower có thể phải xét **rất nhiều quan hệ inbound**. `LIMIT` có thể giúp giới hạn output trong một số execution plans, nhưng không chứng minh toàn bộ query chi phí nhỏ nếu cần thêm sort/filter hoặc planner lựa chọn phương án khác.
+A constraint/index finds the celebrity quickly, yet listing followers can touch **vast numbers of inbound relationships**. `LIMIT` may bound output in some execution plans, yet does not guarantee low total cost if sorting/filtering is needed or the planner chooses another path.
 
-Nếu API cần “20 follower mới nhất”, phải có dữ liệu thời gian và cách sắp xếp:
+If the API wants "20 most recent followers", timestamps and sorting are needed:
 
 ```cypher
 MATCH (celebrity:User {tenantId: $tenantId, userId: $celebrityId})
@@ -1100,40 +1100,40 @@ ORDER BY since DESC, followerId ASC
 LIMIT $limit;
 ```
 
-Nếu celebrity có hàng triệu inbound relationships, thao tác sort trên những quan hệ mở rộng có thể tốn kém. **Một index của User.tenantId/userId không tự tạo thứ tự theo follow.since trên adjacency list.** Có thể cần read model chuyên dụng cho followers mới nhất, bucket theo thời gian hoặc truy vấn từ một điểm neo khác, tùy workload.
+If the celebrity has millions of inbound relationships, sorting expanded edges becomes expensive. **An index on `User.tenantId/userId` does not sort adjacency lists by `follow.since`.** Depending on the workload, you may need a dedicated recent-followers read model, time-bucketed nodes, or a query starting from a different anchor.
 
-### 13.2. Hướng quan hệ là một phần của thiết kế
+### 13.2. Relationship Direction Is Part of the Design
 
-Với `(:User)-[:FOLLOWS]->(:User)`:
+With `(:User)-[:FOLLOWS]->(:User)`:
 
-- “Tôi đang theo dõi ai?” → mở rộng **outgoing** từ tôi.
-- “Ai theo dõi tôi?” → mở rộng **incoming** vào tôi.
-- “Kết nối bất kỳ chiều?” → mẫu không hướng, có thể mở rộng nhiều hơn.
+- "Whom am I following?" → expand **outgoing** from me.
+- "Who follows me?" → expand **incoming** into me.
+- "Connected in either direction?" → undirected pattern, potentially expanding much more.
 
-Không bỏ hướng để “query tổng quát hơn” nếu business chỉ cần một chiều. Việc dùng `-[:FOLLOWS]-` có thể tăng không gian match đáng kể và thay đổi semantics.
+Do not drop direction to make a "more general query" if business logic needs only one direction. Using `-[:FOLLOWS]-` can widen the match space substantially and alter semantics.
 
-### 13.3. Cắt nhỏ quan hệ có thực sự giúp không?
+### 13.3. Does Splitting Relationships into Buckets Actually Help?
 
-Có thể mô hình hóa nhiều mối quan hệ qua node trung gian hoặc bucket:
+High-fan-out links can be modeled through intermediate nodes or buckets:
 
 ```text
 (:User)-[:OWNS_FOLLOW_BUCKET]->(:FollowBucket)
 (:FollowBucket)-[:CONTAINS]->(:User)
 ```
 
-Nhưng điều đó **tăng số hop** và có thể làm query phức tạp hơn. Không phải cứ gặp supernode là phải thêm bucket. Hãy đo:
+However, this **increases hop count** and complicates queries. Do not add buckets reflexively on every supernode. Measure first:
 
-1. Các query nào thực sự chậm (inbound, outbound, filter theo time?).
-2. Bậc quan hệ phân bố thế nào (p50, p95, p99, max).
-3. Có yêu cầu sắp xếp/pagination ổn định không?
-4. Có thể dùng read model/materialized view riêng thay vì thay graph model cốt lõi không?
-5. Mức đồng bộ dữ liệu dẫn xuất có thể chấp nhận là bao lâu?
+1. Which queries are actually slow (inbound, outbound, time-filtered?).
+2. How degrees are distributed (p50, p95, p99, max).
+3. Whether stable sorting/pagination is required.
+4. Whether a separate read model/materialized view works better than changing the core graph model.
+5. How much freshness lag is acceptable for derived data.
 
-Điểm neo có chỉ mục **là điều kiện cần trong nhiều query**, nhưng đối với supernode, phải quản lý cả **số lượng quan hệ được expand**.
+An indexed anchor **is necessary in many queries**, yet for supernodes you must also manage **how many relationships are expanded**.
 
-### 13.4. Cartesian product không chủ ý
+### 13.4. Unintended Cartesian Products
 
-Một câu query:
+A query:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId})
@@ -1142,9 +1142,9 @@ RETURN u.userId, t.slug
 LIMIT 20;
 ```
 
-Nếu không có quan hệ/join predicate ràng buộc hai tập, logic là **tích Descartes** các User và Topic trong tenant. Với 100.000 User và 1.000 Topic, tập ứng viên có thể lên tới 100 triệu cặp trước khi áp các bước khác.
+Without a connecting relationship or join predicate, this logically forms a **Cartesian product** of Users and Topics within the tenant. With 100,000 Users and 1,000 Topics, the candidate space reaches 100 million pairs before downstream steps.
 
-Nếu mục tiêu là bài viết của người dùng được gắn topic, viết relationship pattern rõ:
+If the intent is articles written by a user tagged with a topic, write the explicit relationship pattern:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -1154,11 +1154,11 @@ WHERE a.tenantId = $tenantId AND t.tenantId = $tenantId
 RETURN a.articleId AS articleId, t.slug AS topic;
 ```
 
-Một số truy vấn có Cartesian product có chủ đích (ví dụ tìm tất cả kết hợp của một tập nhỏ), nhưng trong traversal API thường phải kiểm tra vì nó có thể biểu thị **quên điều kiện nối**.
+Some queries intentionally use Cartesian products (e.g., combining two tiny sets), yet in traversal APIs they usually signal **a missing join condition**.
 
-### 13.5. OPTIONAL MATCH không phải INNER JOIN
+### 13.5. OPTIONAL MATCH Is Not INNER JOIN
 
-Một user không có bài viết vẫn có thể cần được trả trong API profile:
+A user with no articles may still need to appear in a profile API:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -1168,26 +1168,26 @@ RETURN u.userId AS userId,
        count(a) AS articleCount;
 ```
 
-`OPTIONAL MATCH` giữ row của u khi không có Article phù hợp, các biến tùy chọn có thể null. Nếu thêm filter `a.publishedAt > ...` ở một `WHERE` khác sau OPTIONAL theo cách loại toàn bộ row null, bạn có thể vô tình làm optional match cư xử giống inner join.
+`OPTIONAL MATCH` preserves u's row when no matching Article exists, leaving optional variables null. If you add `a.publishedAt > ...` in a later `WHERE` clause after `OPTIONAL MATCH` in a way that discards null rows, you accidentally turn the optional match into an inner join.
 
-Với OPTIONAL MATCH, phải xem **WHERE được gắn với MATCH nào**, cách xử lý null và aggregation. Dùng nó khi thật sự muốn giữ entity gốc khi không có đường nối.
+With `OPTIONAL MATCH`, track **which `MATCH` a `WHERE` binds to**, null behavior, and aggregation. Use it when you genuinely want to preserve root entities lacking links.
 
-## 14. Bảo vệ tenant, dữ liệu cá nhân và tải truy vấn
+## 14. Protecting Tenants, Personal Data, and Query Load
 
-Graph query có khả năng truy cập quan hệ nhiều bước, nên ranh giới bảo mật không chỉ là một filter ở node đầu.
+Graph queries can traverse multi-hop relationships, so security boundaries cannot live only as a filter on the starting node.
 
-### 14.1. Tenant-safe traversal cần nhiều lớp
+### 14.1. Tenant-Safe Traversal Requires Multiple Layers
 
-Một thiết kế nhiều tenant nên:
+A multi-tenant design should:
 
-1. **Xác thực** caller và suy ra tenant từ identity đã được tin cậy.
-2. **Ủy quyền** cho loại traversal và resource gốc.
-3. **Giới hạn các nodes/relationships** được phép xuất hiện trong path.
-4. **Thiết kế đường ghi** không tạo cross-tenant edges sai policy.
-5. **Phòng ngừa tài nguyên** với hop bounds, limit, timeout và concurrency/rate limiting.
-6. **Giới hạn projection** tránh trả properties không thuộc hợp đồng API.
+1. **Authenticate** the caller and derive the tenant from trusted identity.
+2. **Authorize** the traversal type and root resource.
+3. **Restrict nodes/relationships** allowed to appear in paths.
+4. **Guard write paths** so forbidden cross-tenant edges are never created.
+5. **Protect resources** with hop bounds, limits, timeouts, and concurrency/rate limits.
+6. **Project minimally** to avoid returning properties outside the API contract.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -1197,75 +1197,75 @@ RETURN DISTINCT other.userId AS id
 LIMIT $limit;
 ```
 
-Điều kiện `all(...)` là một hàng rào logic, **không nhất thiết có nghĩa engine chỉ mở rộng các node trong tenant** trước khi filter. Một graph chứa nhiều edges cross-tenant có thể gây cả vấn đề hiệu năng và bảo mật. Cần enforce invariant khi tạo relationship, không coi post-filter là toàn bộ giải pháp.
+The `all(...)` predicate is a logical barrier, **not a guarantee the engine expands only intra-tenant nodes** before filtering. A graph polluted with cross-tenant edges creates both performance and security problems. Enforce the invariant when creating relationships rather than relying purely on post-filters.
 
-### 14.2. Relationship có thể tiết lộ thông tin dù node bị che
+### 14.2. Relationships Can Leak Information Even When Nodes Are Masked
 
-Giả sử User của tenant A có edge nối đến một node nhạy cảm thuộc tenant B. Nếu API cho phép hỏi “có kết nối nào tới user X không?” mà không kiểm tra quyền ở endpoint, việc trả true/false hoặc thời gian phản hồi cũng có thể tiết lộ cấu trúc graph. **Không chỉ ẩn `displayName` và cho rằng an toàn**.
+Suppose a tenant A User has an edge to a sensitive node in tenant B. If an API lets callers ask "is there a connection to user X?" without checking endpoint permissions, returning true/false—or even response timing—can reveal graph structure. **Do not merely hide `displayName` and call it safe**.
 
-Query cần quyết định tập nodes/edges hợp lệ và kiểm tra ở API/business layer. Neo4j có cơ chế role/privilege/access control theo edition; phải cấu hình đúng nhưng không thay thế chính sách authorization ứng dụng ở các thao tác nghiệp vụ.
+Queries must constrain valid nodes/edges, paired with API/business-layer authorization. Neo4j offers role/privilege access control depending on edition; configure it properly without replacing application-level business authorization.
 
-### 14.3. Chặn query depth và output do client yêu cầu
+### 14.3. Blocking Arbitrary Client-Requested Depth and Output Size
 
-Một API kiểu:
+An API like:
 
 ```text
 GET /graph/reachable?userId=u-42&maxHops=1000&limit=1000000
 ```
 
-không nên được phép tự do thực thi. Những rào chắn cần có:
+must never execute unchecked. Guardrails should include:
 
-- `maxHops` chỉ cho phép một tập nhỏ được xét hiệu năng, ví dụ 1–3.
-- `limit` giới hạn cứng, ví dụ tối đa 100 candidates trong API tương ứng.
-- Transaction/request timeout và giới hạn số request đồng thời.
-- Rate limit per principal/tenant, đặc biệt đối với user gần supernode.
-- Circuit breaking khi Neo4j cluster bị quá tải, không retry storm.
-- Audit logical query type, không log toàn bộ properties, raw path hoặc token.
+- `maxHops` restricted to a small benchmarked set, e.g., 1–3.
+- Hard cap on `limit`, e.g., at most 100 candidates in the relevant API.
+- Transaction/request timeouts and concurrent query limits.
+- Rate limits per principal/tenant, especially near supernodes.
+- Circuit breaking when the Neo4j cluster is overloaded, avoiding retry storms.
+- Auditing logical query types without logging full properties, raw paths, or tokens.
 
-Các số trên là **minh họa**; ngân sách thật phải đo theo graph size, p95/p99 degree và SLA. Nếu sản phẩm có yêu cầu phân tích graph sâu, nên có workflow/batch analytics riêng thay vì bật 1000 hop trong request đồng bộ.
+These numbers are **illustrative**; real budgets must be measured against graph size, p95/p99 degree, and SLAs. If deep graph analysis is required, use dedicated batch/analytics workflows rather than allowing 1,000-hop synchronous HTTP requests.
 
-### 14.4. Đừng tạo index bừa bãi
+### 14.4. Do Not Create Indexes Indiscriminately
 
-Index tiêu tốn disk/memory và cần cập nhật khi node properties thay đổi. Nếu một workload chỉ truy cập Article qua `AUTHORED` từ User có unique key, một index phụ trên `Article.title` chưa chắc giúp. Xác định trước **predicate dùng để neo hoặc lọc lớn**, rồi tạo index/constraint phù hợp.
+Indexes consume disk/memory and must be maintained on property writes. If a workload accesses Articles exclusively via `AUTHORED` from uniquely indexed Users, a secondary index on `Article.title` may not help. Identify **predicates used as anchors or heavy filters** first, then add targeted indexes/constraints.
 
-Việc thêm composite index có thể thay plan của query khác; kiểm tra `EXPLAIN`/`PROFILE` trước và sau trong môi trường dữ liệu đại diện. Với dữ liệu lớn, tạo index có chi phí vận hành, cần theo dõi thời gian population và trạng thái online.
+Adding a composite index can change plans for unrelated queries; check `EXPLAIN`/`PROFILE` before and after on representative data. On large datasets, index population carries operational cost and requires tracking population time and online status.
 
-## 15. Khi nào chọn Neo4j traversal thay vì truy cập các kho khác?
+## 15. When to Choose Neo4j Traversal Over Other Stores
 
-Trong kiến trúc nhiều kho của module, mỗi hệ giải quyết một nhóm truy cập tốt hơn:
+In the module's polyglot architecture, each store excels at a different access group:
 
-| Truy vấn/nghiệp vụ | Kho thường đáng cân nhắc | Lý do |
+| Query / Use Case | Store Worth Considering | Why |
 |---|---|---|
-| Tìm các User ở cách tối đa ba quan hệ FOLLOWS | **Neo4j** | Relationship traversal và path patterns là mô hình trực tiếp |
-| Tìm con đường kết nối ngắn nhất giữa hai tài khoản | **Neo4j** | Graph traversal; cân nhắc độ sâu/thuật toán |
-| Lấy hồ sơ Product theo ID, lọc nhiều thuộc tính document | **MongoDB** | Document và index/filter phù hợp |
-| Cache danh sách gợi ý đã tính trước theo user | **Redis** | Key-value/read model với TTL và invalidation |
-| Lưu event theo customer và khoảng thời gian khối lượng lớn | **Cassandra** | Partition/clustering cho access pattern có throughput cao |
-| Quan hệ user–order đa hop và phân tích nhóm | **Neo4j** | Path matching/graph model chuyên biệt |
+| Find Users within at most 3 `FOLLOWS` hops | **Neo4j** | Relationship traversal and path patterns fit directly |
+| Find shortest connection path between two accounts | **Neo4j** | Graph traversal; weigh depth and algorithm |
+| Fetch Product profile by ID and filter document attributes | **MongoDB** | Document model and rich indexes/filters fit well |
+| Cache precomputed recommendations per user | **Redis** | Key-value/read model with TTL and invalidation |
+| Store high-volume events by customer and time range | **Cassandra** | Partition/clustering keys fit high-throughput access |
+| Multi-hop user–order links and cohort analysis | **Neo4j** | Purpose-built path matching and graph model |
 
-Điều này không có nghĩa graph database luôn nhanh hơn MongoDB cho mọi phép nối, hay Redis không thể giữ danh sách friends. Chọn theo **query thực tế, kích thước dữ liệu, consistency, update frequency và chi phí vận hành**.
+This does not mean a graph database beats MongoDB for every join, nor that Redis cannot hold friend lists. Choose based on **actual queries, data volume, consistency, update frequency, and operational cost**.
 
-### 15.1. Graph projection và source of truth
+### 15.1. Graph Projections and Sources of Truth
 
-Giả sử Order chính được lưu trong MongoDB; Neo4j chỉ giữ:
+Suppose authoritative Orders live in MongoDB while Neo4j stores only:
 
 ```text
 (:User)-[:PLACED]->(:Order)-[:CONTAINS]->(:Product)
 ```
 
-MongoDB transaction lưu Order và outbox event. Consumer đọc event rồi tạo/cập nhật graph Neo4j. Khi đó:
+A MongoDB transaction stores the Order and an outbox event. Consumers read events and update Neo4j. In this setup:
 
-- Neo4j là **projection/read model**, có thể trễ sau MongoDB commit.
-- Truy vấn neo theo `Order(tenantId,orderId)` cần constraint/index phù hợp.
-- Event có event ID/revision, consumer phải chịu được duplicate/out-of-order delivery.
-- Khi graph thiếu edge hoặc lag, API không được lặng lẽ coi đó là bằng chứng “Order chưa tồn tại”.
-- Phải có cách **rebuild/reconciliation** projection từ nguồn có thẩm quyền.
+- Neo4j is a **projection/read model** and can lag behind MongoDB commits.
+- Anchoring on `Order(tenantId,orderId)` requires an appropriate constraint/index.
+- Events carry event IDs/revisions; consumers must tolerate duplicate and out-of-order delivery.
+- When the graph lacks an edge due to lag, the API must not silently treat that as proof "Order does not exist".
+- You must support **rebuilding/reconciling** the projection from the authoritative source.
 
-Không có transaction ACID tự động bao trùm MongoDB, Redis, Cassandra và Neo4j chỉ vì service Java gọi cả bốn driver trong một method.
+No automatic ACID transaction spans MongoDB, Redis, Cassandra, and Neo4j merely because a Java service holds all four drivers in one method.
 
-### 15.2. Cập nhật cạnh có idempotency
+### 15.2. Idempotent Edge Updates
 
-Một mẫu tạo edge có thể là:
+An edge-creation pattern:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -1275,21 +1275,21 @@ ON CREATE SET r.createdAt = datetime()
 RETURN r.createdAt AS createdAt;
 ```
 
-Mẫu `MERGE` có thể giúp tránh tạo edge lặp khi **cùng pattern được xử lý tuần tự trong điều kiện phù hợp**, nhưng không phải giấy bảo đảm exactly-once cho mọi concurrency và mọi side effect. Khi event redelivery có thể xảy ra đồng thời, nên có ràng buộc định danh/transaction strategy phù hợp, chẳng hạn một bookmark identity riêng hoặc constraint được phiên bản Neo4j hỗ trợ, kết hợp idempotency trong ứng dụng.
+`MERGE` helps avoid duplicate edges when **the same pattern executes sequentially under proper conditions**, yet is not an exactly-once guarantee across arbitrary concurrency and side effects. When concurrent redelivery can occur, pair appropriate identity/transaction strategies—such as a dedicated bookmark identity or version-supported constraints—with application idempotency.
 
-### 15.3. Kết quả graph thay đổi liên tục
+### 15.3. Mutating Graphs Mean Shifting Results
 
-User thêm/bỏ FOLLOWS trong khi recommendation job đang chạy; một path ở Neo4j có thể biến mất trước khi API gọi service khác. Đây là hệ quả của graph **mutable**. Nếu business cần quyết định có giá trị pháp lý/tài chính, đừng xác nhận chỉ dựa trên một traversal snapshot cũ; phải thực hiện kiểm tra bất biến ở nguồn có thẩm quyền và ranh giới transaction phù hợp.
+Users add/remove `FOLLOWS` while recommendation jobs run; a path seen in Neo4j can vanish before the API calls another service. This follows from a **mutable** graph. When business decisions have legal or financial weight, never validate solely against a stale traversal snapshot; verify invariants at the authoritative source within proper transaction boundaries.
 
-Với recommendation/feed, eventual consistency có thể chấp nhận. Với quyền truy cập, xác thực hoặc thanh toán, phải đặc tả mức nhất quán và refresh/revocation policy rõ ràng.
+For recommendations/feeds, eventual consistency is often fine. For permissions, authentication, or payments, specify consistency guarantees and refresh/revocation policies explicitly.
 
-## 16. Kiểm thử Cypher path patterns và điểm neo có chỉ mục
+## 16. Testing Cypher Path Patterns and Indexed Anchors
 
-Một integration test không nên chỉ assert số dòng Java trả về. Nó cần kiểm tra **đường đi đúng hướng, đúng độ sâu, đúng tenant**, index đã tồn tại, hành vi với cycle/duplicate path và độ ổn định dưới cardinality lớn.
+An integration test should do more than assert the number of rows Java returns. It must verify **path direction, depth, tenant isolation**, active indexes, cycle/duplicate-path behavior, and stability under high cardinality.
 
-### 16.1. Test chức năng trên graph nhỏ
+### 16.1. Functional Tests on a Small Graph
 
-Với dữ liệu seed ở mục 2:
+Using the seed data from Section 2:
 
 ```text
 u-42 -> u-51 -> u-90
@@ -1308,19 +1308,19 @@ RETURN target.userId AS id, min(length(p)) AS hops
 ORDER BY hops ASC, id ASC;
 ```
 
-Kỳ vọng trên graph seed chưa có relationship mới:
+Expected output on the seeded graph before adding edges:
 
-| ID | Số hop tối thiểu |
+| ID | Minimum Hops |
 |---|---:|
 | `u-51` | 1 |
 | `u-73` | 1 |
 | `u-90` | 2 |
 
-Nếu query trả `u-90` ở hop 1, có thể dữ liệu test có quan hệ trực tiếp ngoài seed. Nếu trả `u-42`, cần xem lại điều kiện exclude source/chu kỳ. **Không dùng database dùng chung có dữ liệu biến động để assert graph cố định**.
+If the query returns `u-90` at 1 hop, test data may contain an extra direct edge. If it returns `u-42`, inspect source-exclusion and cycle filters. **Never assert fixed graph outputs against a shared, mutating database**.
 
-### 16.2. Tạo cycle để kiểm tra path semantics
+### 16.2. Introducing a Cycle to Test Path Semantics
 
-Trong database test riêng:
+In an isolated test database:
 
 ```cypher
 MATCH (u90:User {tenantId: 't-7', userId: 'u-90'})
@@ -1328,26 +1328,26 @@ MATCH (u42:User {tenantId: 't-7', userId: 'u-42'})
 MERGE (u90)-[:FOLLOWS]->(u42);
 ```
 
-Giờ path `u-42 → u-51 → u-90 → u-42` tồn tại. Kiểm tra:
+Now the path `u-42 → u-51 → u-90 → u-42` exists. Check:
 
-1. `*1..3` có thể match path quay về source không?
-2. Condition `target.userId <> 'u-42'` có loại source khỏi output không?
-3. Điều kiện node không lặp (nếu có) ảnh hưởng kết quả thế nào?
-4. `count(p)` và `count(DISTINCT target)` còn bằng nhau không?
-5. Nếu thay `->` bằng quan hệ vô hướng, có phát sinh thêm path/chi phí không?
+1. Can `*1..3` match a path returning to the source?
+2. Does `target.userId <> 'u-42'` exclude the source from output?
+3. How does a node-uniqueness condition (if added) change results?
+4. Do `count(p)` and `count(DISTINCT target)` still match?
+5. If `->` is replaced with an undirected relationship, do extra paths and costs appear?
 
-Đừng seed cycle vào production. Khi test cleanup, nếu có nhiều người sử dụng chung test database, dùng tenant/test IDs riêng hoặc reset một database/fixture dành riêng.
+Do not seed cycles into production. When cleaning up tests in a shared test database, isolate by tenant/test IDs or reset a dedicated test database/fixture.
 
-### 16.3. Kiểm chứng index thực sự online
+### 16.3. Verifying Indexes Are Actually Online
 
-Sau khi tạo constraints:
+After creating constraints:
 
 ```cypher
 SHOW CONSTRAINTS;
 SHOW INDEXES;
 ```
 
-Kiểm tra index backing constraint đã sẵn sàng theo phiên bản, rồi dùng:
+Verify the constraint backing index is ready per your version, then run:
 
 ```cypher
 EXPLAIN
@@ -1355,43 +1355,43 @@ MATCH (u:User {tenantId: $tenantId, userId: $userId})
 RETURN u;
 ```
 
-Một plan tốt thường có index seek cho khóa này. Nếu thấy LabelScan trong khi dataset lớn và index đã tạo, kiểm tra:
+A healthy plan typically shows an index seek for this key. If you see a `LabelScan` on a large dataset despite having created the index, check:
 
-- Property và label có đúng tên/case không?
-- Giá trị parameter có đúng kiểu không?
-- Predicate có bao phủ composite key cần thiết không?
-- Index đã online/chạy population xong chưa?
-- Có sự khác biệt về statistics/cardinality hoặc engine/version không?
+- Do label and property names match exactly (including case)?
+- Are parameter types aligned with indexed values?
+- Does the predicate cover the required composite key?
+- Has the index finished populating and come online?
+- Are statistics, cardinality, or engine/version behaviors affecting plan choice?
 
-Kế hoạch trên dataset nhỏ có thể khác production. Không kết luận index “không hiệu quả” chỉ từ database test chứa 4 User.
+Plans on tiny datasets can differ from production. Never declare an index "ineffective" based on a test database containing 4 Users.
 
-### 16.4. Ma trận kiểm thử nâng cao
+### 16.4. Advanced Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Source user có composite key hợp lệ | Lookup đúng một node trong tenant |
-| Source không tồn tại | Query trả rỗng, không quét/đoán User khác |
-| Hai tenants cùng có `userId = 'u-42'` | Lookup với tenant không trộn dữ liệu |
-| Có relationship cross-tenant do dữ liệu lỗi | API không trả path đi qua tenant khác |
-| Quan hệ theo dõi bị đảo chiều | Query một hop không trả người theo dõi ngược |
-| Một endpoint có hai paths | `DISTINCT endpoint`/`min(length(p))` trả đúng số kết quả |
-| Cycle ba hop | Không rơi vào loop vô hạn; policy node uniqueness đúng |
-| Path 0 hop | `*0..3` có hành vi đúng hợp đồng, tránh tự gợi ý chính source |
-| Tăng maxHops từ 2 lên 3 | Đo cardinality/DB hits tăng và áp giới hạn hợp lý |
-| Source là supernode | Query không vượt timeout/bộ nhớ; p99 nằm trong SLA hoặc bị từ chối an toàn |
-| Topic rất phổ biến nhưng user ít follows | So sánh planner anchor ở User và Topic |
-| Topic ít phổ biến, user rất nhiều follows | So sánh plan/chi phí với các phân bố cardinality khác |
-| Hai endpoints có unique index | Tìm shortest path không bắt đầu từ toàn label |
-| Có nhiều shortest paths bằng độ dài | Không phụ thuộc path được chọn nếu business không định nghĩa tie-break |
-| Thêm/xóa FOLLOWS giữa trang 1 và 2 | Hiểu và test nguy cơ duplicate/skip |
-| Reader gặp transient database failure | Java transaction function xử lý theo retry policy, không side effect |
-| Query result lớn | Driver tiêu thụ/stream có giới hạn, session lifecycle đúng |
-| Thêm index khi có tải ghi | Đo ảnh hưởng write latency, disk và plan |
-| Thử injection qua `userId`/`slug` | Query parameters giữ input là giá trị, không thành Cypher syntax |
+| Valid composite-key source user | Looks up exactly one node in the tenant |
+| Missing source user | Returns empty without scanning/guessing other Users |
+| Two tenants sharing `userId = 'u-42'` | Tenant lookup never mixes data |
+| Corrupt cross-tenant relationship in data | API never returns paths traversing another tenant |
+| Reversed follow relationship | One-hop query does not return reverse followers |
+| Multiple paths to one endpoint | `DISTINCT endpoint` / `min(length(p))` returns right counts |
+| Three-hop cycle | No infinite loop; node-uniqueness policy upheld |
+| Zero-hop path | `*0..3` matches contract without self-recommending source |
+| Raising `maxHops` from 2 to 3 | Measure cardinality/DB hits growth and enforce bounds |
+| Supernode source | Query stays within timeout/memory or is safely rejected |
+| Popular topic, user follows few | Compare planner anchoring at User vs. Topic |
+| Niche topic, user follows many | Compare plans/costs under flipped cardinalities |
+| Both endpoints uniquely indexed | Shortest path avoids full-label scans |
+| Multiple equal-length shortest paths | Code does not rely on arbitrary tie choice unless defined |
+| `FOLLOWS` added/removed between pages 1 and 2 | Understand and test duplicate/skip drift |
+| Reader encounters transient DB failure | Java transaction function retries safely without side effects |
+| Large query result | Driver consumes/streams boundedly; session lifecycle intact |
+| Adding an index under write load | Measure write latency, disk, and plan impact |
+| Injection attempt in `userId`/`slug` | Parameters keep input as data, never Cypher syntax |
 
-### 16.5. Test Java Driver ở mức service
+### 16.5. Testing the Java Driver at the Service Layer
 
-Có thể viết test với JUnit 5, Neo4j instance riêng và service `UserGraphQueries` ở mục 11:
+Using JUnit 5, a dedicated Neo4j instance, and `UserGraphQueries` from Section 11:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1401,8 +1401,8 @@ import java.util.List;
 class UserGraphQueriesTest {
     private final UserGraphQueries queries;
 
-    // Fixture khởi tạo Neo4j Driver, database và graph seed riêng
-    // trong phần setup của test integration thực tế.
+    // Fixture initializes Neo4j Driver, database, and isolated seed graph
+    // in actual integration test setup.
     UserGraphQueriesTest(UserGraphQueries queries) {
         this.queries = queries;
     }
@@ -1420,85 +1420,85 @@ class UserGraphQueriesTest {
 }
 ```
 
-Đây là **khung minh họa ý định test**, không phải một test tự chạy hoàn chỉnh: constructor có dependency `UserGraphQueries` phải được fixture/test framework cung cấp, và dữ liệu seed phải được tạo trong database test sạch. Nếu dùng JUnit 5 không cấu hình dependency injection, một test class có constructor tham số như trên sẽ không được khởi tạo tự động. Có thể đặt setup bằng `@BeforeEach`/factory phù hợp hoặc dùng Spring Boot integration test với dependency injection; **không dùng đoạn khung này nguyên xi mà bỏ qua fixture**.
+This is an **illustrative test skeleton**, not a standalone runnable test: the `UserGraphQueries` constructor dependency must be supplied by a fixture or test framework, and seed data must exist in a clean test database. Standard JUnit 5 without registered parameter resolvers will not instantiate a test class taking a constructor argument automatically. Set up via `@BeforeEach`/factories or Spring Boot integration test injection; **do not copy this skeleton verbatim without its fixture**.
 
-Một cấu hình test production-grade nên bổ sung:
+A production-grade test setup should include:
 
-- Neo4j test instance/Neo4j Test Harness hoặc Testcontainers có version tương thích.
-- Constraint/index creation trong migration setup.
-- Seed và cleanup có transaction, mỗi test độc lập.
-- Assertion về *khóa business và thứ tự* khi API yêu cầu kết quả ổn định.
-- Test `EXPLAIN/PROFILE` với dữ liệu lớn đại diện thay vì assert cứng tên operator nhỏ lẻ qua mọi version.
+- A version-matched Neo4j test instance, Neo4j Test Harness, or Testcontainers.
+- Constraint/index creation in migration setup.
+- Transactional seeding and cleanup keeping tests independent.
+- Assertions on *business keys and ordering* where deterministic output is required.
+- `EXPLAIN/PROFILE` checks on representative large datasets rather than brittle assertions on minor operator names across versions.
 
-### 16.6. Benchmark thực tế phải thay đổi phân bố degree
+### 16.6. Realistic Benchmarks Must Vary Degree Distributions
 
-Ít nhất ba dataset:
+Test at least three datasets:
 
-1. **Sparse graph:** 100.000 User, mỗi User theo dõi 2–5 người.
-2. **Medium graph:** 100.000 User, trung bình 30–50 follows, có cycles.
-3. **Skewed graph:** đa số User có vài follow, 0,1% User có hàng trăm nghìn inbound links.
+1. **Sparse graph:** 100,000 Users, each following 2–5 people.
+2. **Medium graph:** 100,000 Users, averaging 30–50 follows, with cycles.
+3. **Skewed graph:** most Users have a few follows, while 0.1% have hundreds of thousands of inbound links.
 
-Cho mỗi dataset, so sánh:
+For each dataset, compare:
 
-- Query không anchor và query anchor bằng indexed `tenantId + userId`.
-- Một hop, hai hop, ba hop.
-- Có/không có `status`/`tenant` filter.
-- `RETURN p` và `RETURN candidateId,min(hops)`.
-- Query từ User và query từ Topic ở các phân bố phổ biến khác nhau.
-- Shortest path từ hai endpoints được index và các điểm có degree khác nhau.
+- Unanchored queries vs. queries anchored by indexed `tenantId + userId`.
+- One hop, two hops, three hops.
+- With and without `status`/`tenant` filters.
+- `RETURN p` vs. `RETURN candidateId, min(hops)`.
+- Anchoring from User vs. Topic across popularity distributions.
+- Shortest path between two indexed endpoints vs. varying degrees.
 
-Đo **latency p50/p95/p99, DB hits, rows trung gian, heap/page cache, CPU và bytes trả về**. Không chỉ đo số milliseconds của lần query thứ hai đã warm cache; chạy cả workload song song và tình huống page cache chưa nóng nếu phù hợp.
+Measure **p50/p95/p99 latency, DB hits, intermediate rows, heap/page cache, CPU, and bytes returned**. Never benchmark only a second cache-warmed query; test concurrent workloads and cold page cache scenarios where relevant.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Nhận định hoặc cách làm sai | Hậu quả | Hướng sửa |
+| Mistake or Misconception | Consequence | Remedy |
 |---|---|---|
-| “Có index trên User nên mọi truy vấn ba hop đều nhanh” | Expansions vẫn có thể sinh hàng triệu paths | Đo degree, bound hops và PROFILE cardinality |
-| “Viết MATCH đầu tiên là Neo4j phải bắt đầu từ đó” | Planner có thể reorder access paths | Kiểm tra EXPLAIN/PROFILE, tối ưu predicate và indexes |
-| “Cùng tenantId ở source nên toàn path cùng tenant” | Có thể đi qua cross-tenant relationships | Kiểm tra nodes/edges trên path và enforce ở write side |
-| “Có LIMIT 10 thì engine chỉ cần xét 10 paths” | Sort/aggregation/filter có thể cần rất nhiều intermediate rows | Giới hạn traversal ngay từ đầu, tối ưu theo plan |
-| “* không giới hạn luôn ổn trên graph có cycle” | Path explosion, timeout, memory pressure | Giới hạn hop và loại quan hệ |
-| “DISTINCT p trả mỗi endpoint một lần” | Nhiều paths khác nhau vẫn cùng endpoint | `DISTINCT endpointId` hoặc `min(length(p))` theo mục tiêu |
-| “ORDER BY hops là thứ tự ổn định tuyệt đối” | Tie không xác định khi nhiều node cùng hop | Thêm business key tie-breaker |
-| “SKIP/LIMIT cho snapshot xuyên nhiều HTTP request” | Graph thay đổi làm lặp/bỏ sót kết quả | Keyset/cursor có scope hoặc materialized snapshot |
-| “shortestPath luôn tìm tổng trọng số nhỏ nhất” | Ít hop khác chi phí nhỏ nhất | Dùng thuật toán weighted path phù hợp |
-| “Tìm Topic bằng index nên expand từ Topic luôn tốt” | Topic phổ biến có hàng triệu bài | So sánh anchor selectivity và fan-out |
-| “Không chỉ định hướng sẽ cho cùng kết quả với có hướng” | Quan hệ có thể bị traverse hai chiều | Dùng đúng hướng theo nghiệp vụ |
-| “OPTIONAL MATCH và MATCH giống nhau” | Có thể làm mất user không có article | Hiểu null semantics/WHERE placement |
-| “Cypher String nối từ user input dễ viết hơn parameters” | Query injection/plan cache kém | Dùng parameters, allowlist labels/types |
-| “Result có thể trả ra sau khi đóng Session” | Lazy result chưa được consume | Materialize hoặc stream đúng lifecycle |
-| “Session có thể chia sẻ giữa mọi HTTP threads” | Vượt hợp đồng concurrency của driver | Một Session ngắn hạn theo unit of work |
-| “executeRead callback chỉ chạy một lần” | Driver có thể retry khi lỗi transient | Giữ callback thuần, không side effect |
-| “Index đảm bảo uniqueness trên mọi tenant nếu chỉ có index thường” | Có thể tạo duplicate business IDs | Uniqueness constraint theo tenant+ID |
-| “MERGE luôn chặn duplicate edge trong mọi cạnh tranh” | Concurrency và pattern identity có thể gây duplicate | Constraint/transaction/idempotency phù hợp |
-| “Trả node/path raw an toàn vì frontend sẽ lọc” | Lộ properties/quan hệ không được phép | Authorization và projection tại backend |
-| “Neo4j transaction tự cập nhật Redis, Cassandra, MongoDB” | Cross-store inconsistency | Source of truth, outbox, idempotent consumers |
+| "Users are indexed, so all 3-hop queries are fast" | Expansions can still generate millions of paths | Measure degree, bound hops, `PROFILE` cardinality |
+| "Writing `MATCH` first forces Neo4j to start there" | Planner can reorder access paths | Inspect `EXPLAIN/PROFILE`, refine predicates/indexes |
+| "Source has `tenantId`, so the whole path is single-tenant" | Can traverse cross-tenant edges | Filter nodes/edges on path and enforce on write side |
+| "`LIMIT 10` means the engine inspects only 10 paths" | Sort/aggregation/filters can process huge intermediate rows | Bound traversal early, optimize plan |
+| "Unbounded `*` is safe on cyclic graphs" | Path explosion, timeouts, memory pressure | Bound hops and relationship types |
+| "`DISTINCT p` returns each endpoint once" | Multiple distinct paths reach the same endpoint | `DISTINCT endpointId` or `min(length(p))` as needed |
+| "`ORDER BY hops` guarantees total stability" | Arbitrary tie order among equal-hop nodes | Add business-key tie-breaker |
+| "`SKIP/LIMIT` gives a consistent snapshot across HTTP requests" | Graph mutations duplicate/skip items | Scoped keyset/cursor or materialized snapshot |
+| "`shortestPath` always minimizes total edge weight" | Fewest hops differs from lowest cost | Use an appropriate weighted path algorithm |
+| "Topic is indexed, so expanding from Topic is always best" | Popular topics link millions of articles | Compare anchor selectivity and fan-out |
+| "Omitting direction gives the same result as directed" | Traverses relationships in both directions | Specify the business-required direction |
+| "`OPTIONAL MATCH` behaves just like `MATCH`" | Can drop users without articles | Understand null semantics/`WHERE` placement |
+| "Concatenating user input into Cypher strings is easier" | Injection risk and poor plan caching | Parameterize values; allowlist labels/types |
+| "Returning lazy `Result` after closing `Session` works" | Unconsumed lazy result fails | Materialize or stream within lifecycle |
+| "One `Session` can be shared across all HTTP threads" | Violates driver concurrency contract | Short-lived `Session` per unit of work |
+| "`executeRead` callbacks run only once" | Driver retries on transient errors | Keep callbacks pure with no side effects |
+| "A regular index guarantees tenant uniqueness" | Duplicate business IDs can arise | Tenant+ID uniqueness constraint |
+| "`MERGE` blocks duplicate edges under all races" | Concurrency and pattern identity can create duplicates | Proper constraints/transactions/idempotency |
+| "Returning raw nodes/paths is safe if frontend filters" | Leaks unauthorized properties/links | Authorize and project on the backend |
+| "Neo4j transactions atomically update Redis/Cassandra/MongoDB" | Cross-store inconsistency | Source of truth, outbox, idempotent consumers |
 
-## 18. Checklist thiết kế truy vấn đường đi
+## 18. Path Query Design Checklist
 
-Trước khi đưa một traversal query vào API production, hãy kiểm tra:
+Before shipping a traversal query to production:
 
-1. **Câu hỏi nghiệp vụ:** cần endpoint, một path, mọi paths, shortest hop hay minimum weighted cost?
-2. **Anchor:** có xác định source/target từ business key được index không?
-3. **Index:** unique constraint/range index có đúng label/property/cặp khóa và đã online chưa?
-4. **Hướng và type:** chỉ đi những relationship đúng semantics hay đang dùng pattern quá rộng?
-5. **Hop bound:** giới hạn trên đã được định nghĩa/benchmark chưa?
-6. **Tenant/authorization:** mọi node trung gian và endpoint có tuân thủ chính sách không?
-7. **Cardinality:** supernodes, cycles, degree skew và duplicate paths đã được tính đến chưa?
-8. **Projection:** kết quả chỉ chứa field cần thiết, không trả raw path/properties nhạy cảm?
-9. **Order/pagination:** có tie-breaker và hợp đồng dữ liệu thay đổi giữa trang không?
-10. **Plan:** đã xem EXPLAIN/PROFILE trên dataset đại diện, đo rows, DB hits, Sort/Expand chưa?
-11. **Java lifecycle:** Driver tái sử dụng, Session ngắn hạn, Result được consume và callback an toàn khi retry?
-12. **Resource budget:** limit, timeout, concurrent query cap, monitoring p95/p99 đã có chưa?
-13. **Read model:** nếu query quá sâu/quá nặng, có hướng precompute, cache hoặc GDS phù hợp?
-14. **Consistency:** graph là nguồn chuẩn hay projection có thể trễ từ MongoDB/Cassandra?
-15. **Tests:** có test missing source, cross tenant, cycle, duplicate paths, supernode và injection chưa?
+1. **Business question:** do you need endpoints, one path, all paths, shortest hops, or minimum weighted cost?
+2. **Anchor:** are source/target located via indexed business keys?
+3. **Indexes:** are unique constraints/range indexes defined on the right label/property tuples and online?
+4. **Direction and type:** are you traversing only valid relationship semantics rather than overly broad patterns?
+5. **Hop bound:** is an upper bound defined and benchmarked?
+6. **Tenant/authorization:** do all intermediate nodes and endpoints satisfy security policies?
+7. **Cardinality:** are supernodes, cycles, degree skew, and duplicate paths accounted for?
+8. **Projection:** do results return only needed fields, omitting raw paths and sensitive properties?
+9. **Ordering/pagination:** are tie-breakers present and concurrent-mutation semantics clear?
+10. **Plan:** have `EXPLAIN`/`PROFILE` been inspected on representative data for rows, DB hits, and Sort/Expand?
+11. **Java lifecycle:** long-lived Driver, short-lived Session, consumed Result, retry-safe callbacks?
+12. **Resource budget:** limits, timeouts, concurrency caps, and p95/p99 monitoring in place?
+13. **Read model:** if traversals are too deep or heavy, is precomputation, caching, or GDS appropriate?
+14. **Consistency:** is the graph authoritative or a potentially lagging projection from MongoDB/Cassandra?
+15. **Tests:** are missing sources, cross-tenant links, cycles, duplicate paths, supernodes, and injection tested?
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài tập 1 — Viết mẫu truy vấn từ một điểm neo
+### Exercise 1 — Writing an Indexed-Anchor Query Pattern
 
-Cho graph:
+Given the graph:
 
 ```text
 (:User {tenantId, userId})
@@ -1510,62 +1510,62 @@ Cho graph:
 (:Topic {tenantId, slug})
 ```
 
-Yêu cầu trả tối đa 20 bài viết được viết bởi người `u-42` theo dõi, thuộc Topic `java`.
+Return at most 20 articles written by people `u-42` follows, tagged with Topic `java`.
 
-1. Viết query neo từ `User(tenantId,userId)`.
-2. Chỉ rõ hướng `FOLLOWS`, `AUTHORED` và `TAGGED_WITH`.
-3. Giới hạn tenant trên các node trung gian và endpoint.
-4. Trả `articleId`, `title`, `publishedAt`, không trả path raw.
-5. Sắp xếp theo `publishedAt DESC` và dùng `articleId` làm tie-breaker.
-6. Xác định index/constraint tối thiểu cho điểm neo; giải thích vì sao một Index Topic không chắc giúp hơn.
+1. Write a query anchored at `User(tenantId,userId)`.
+2. Specify explicit directions for `FOLLOWS`, `AUTHORED`, and `TAGGED_WITH`.
+3. Enforce tenant scope on intermediate nodes and endpoints.
+4. Return `articleId`, `title`, and `publishedAt`, avoiding raw paths.
+5. Sort by `publishedAt DESC` with `articleId` as tie-breaker.
+6. Identify minimum constraints/indexes for the anchor; explain why a Topic index might not outperform a User anchor.
 
-### Bài tập 2 — Hai nguồn anchor cạnh tranh
+### Exercise 2 — Two Competing Anchor Candidates
 
-Một dataset có:
+Dataset:
 
 ```text
 Tenant A:
-  User u-42 theo dõi 10 tác giả.
-  Topic java được gắn vào 2.000.000 Article.
+  User u-42 follows 10 authors.
+  Topic java is attached to 2,000,000 Articles.
 
 Tenant B:
-  User u-99 theo dõi 200.000 tác giả.
-  Topic niche được gắn vào 12 Article.
+  User u-99 follows 200,000 authors.
+  Topic niche is attached to 12 Articles.
 ```
 
-Hãy:
+Tasks:
 
-1. Đề xuất hai Cypher queries cùng semantics nhưng một query biểu diễn từ User, một từ Topic.
-2. Dự đoán điểm neo có lợi hơn cho mỗi tenant và giải thích giả định.
-3. Dùng `EXPLAIN` để xem planner chọn index nào.
-4. Dùng `PROFILE` trên dữ liệu đại diện để đo DB hits/rows/latency.
-5. Giải thích vì sao thứ tự dòng `MATCH` trong code không buộc Neo4j sử dụng anchor bạn muốn.
+1. Propose two semantically equivalent Cypher queries—one written from User, one from Topic.
+2. Predict which anchor wins for each tenant and state your assumptions.
+3. Run `EXPLAIN` to see which index the planner selects.
+4. Run `PROFILE` on representative data to measure DB hits/rows/latency.
+5. Explain why `MATCH` statement order does not force Neo4j to pick your preferred anchor.
 
-### Bài tập 3 — Path explosion và cycle
+### Exercise 3 — Path Explosion and Cycles
 
-Graph có bậc outgoing FOLLOWS trung bình 40 và một số User có 100.000 follower.
+The graph has an average outgoing `FOLLOWS` degree of 40 and some Users have 100,000 followers.
 
-1. Ước lượng sơ bộ số walk ứng viên ở 2, 3 và 4 hop nếu bỏ qua overlaps.
-2. So sánh `[:FOLLOWS*1..3]` với `[:FOLLOWS*]`.
-3. Thêm một cycle có thể quay về User gốc; query loại source khỏi output.
-4. Phân biệt **node xuất hiện lặp** với **relationship xuất hiện lặp** theo pattern semantics.
-5. Tạo query `RETURN count(p), count(DISTINCT endpoint)` và giải thích kết quả.
-6. Nêu cách giới hạn tài nguyên nếu User gốc là supernode.
+1. Roughly estimate candidate walks at 2, 3, and 4 hops ignoring overlaps.
+2. Compare `[:FOLLOWS*1..3]` with `[:FOLLOWS*]`.
+3. Add a cycle returning to the root User; make the query exclude the source from output.
+4. Distinguish **node repetition** from **relationship repetition** in pattern semantics.
+5. Write `RETURN count(p), count(DISTINCT endpoint)` and explain the difference.
+6. Propose resource limits when the root User is a supernode.
 
-### Bài tập 4 — Shortest path và độ dài đường
+### Exercise 4 — Shortest Path and Path Length
 
-Hai User `u-42` và `u-90` có một đường gồm 2 hop; đồng thời tồn tại một đường khác gồm 3 hop.
+Users `u-42` and `u-90` have a 2-hop path and also a 3-hop path.
 
-1. Viết query tìm một shortest path với upper bound 6.
-2. Giải thích vì sao `length(p)` trả số relationship.
-3. Điều gì xảy ra nếu có hai shortest paths dài 2?
-4. Nếu relationships có property `cost` là trọng số dương, vì sao ít hop nhất chưa chắc chi phí nhỏ nhất?
-5. Khi nào nên cân nhắc GDS/weighted shortest-path algorithm?
-6. Nếu có đường cross-tenant ngắn hơn, API có được phép chọn nó không? Đề xuất policy và kiểm thử.
+1. Write a query finding one shortest path with an upper bound of 6.
+2. Explain why `length(p)` returns relationship count.
+3. What happens if two 2-hop shortest paths exist?
+4. If relationships have a positive `cost` weight, why might fewest hops not equal lowest cost?
+5. When should you consider GDS or a weighted shortest-path algorithm?
+6. If a cross-tenant path is shorter, may the API return it? Propose policy and tests.
 
-### Bài tập 5 — Lựa chọn index và đọc plan
+### Exercise 5 — Index Selection and Reading Plans
 
-Đội phát triển có constraint:
+Your team has the constraint:
 
 ```cypher
 CREATE CONSTRAINT user_identity IF NOT EXISTS
@@ -1573,83 +1573,83 @@ FOR (u:User)
 REQUIRE (u.tenantId, u.userId) IS UNIQUE;
 ```
 
-Hãy:
+Tasks:
 
-1. Viết query lookup một user bằng cả hai property.
-2. Viết query chỉ lọc `status = 'ACTIVE'`; giải thích vì sao có thể quét nhiều User.
-3. Tìm operator index seek và expand trong một plan mẫu.
-4. Phân biệt estimated rows của `EXPLAIN` với actual rows/DB hits của `PROFILE`.
-5. Nếu query trả 20 candidates nhưng VarLengthExpand tạo 500.000 rows, nêu ba biện pháp giảm chi phí.
+1. Write a query looking up one user by both properties.
+2. Write a query filtering only `status = 'ACTIVE'`; explain why it may scan many Users.
+3. Identify index seek and expand operators in a sample plan.
+4. Distinguish `EXPLAIN` estimated rows from `PROFILE` actual rows/DB hits.
+5. If a query returns 20 candidates yet `VarLengthExpand` generates 500,000 rows, state three ways to reduce cost.
 
-### Bài tập 6 — Java service với Neo4j Driver
+### Exercise 6 — Java Service with the Neo4j Driver
 
-Hiện thực `GET /users/{id}/reachable?maxHops=3&limit=30`:
+Implement `GET /users/{id}/reachable?maxHops=3&limit=30`:
 
-1. Tạo một `Driver` dùng lâu dài và Session ngắn hạn theo request.
-2. Chỉ cho `maxHops` thuộc allowlist đã benchmark (ví dụ 1, 2, 3).
-3. Dùng parameter map, không nối raw user ID vào Cypher.
-4. Giới hạn tenant và authorization theo identity đã xác thực.
-5. Trả DTO `{userId, minHops}` với sắp xếp ổn định.
-6. Tiêu thụ `Result` trong transaction callback và không chia sẻ Session giữa nhiều threads.
-7. Xử lý timeout/transient error không tạo tác dụng phụ.
-8. Viết test cho missing source, cross-tenant path, cycle và kết quả duplicate.
+1. Maintain one long-lived `Driver` and per-request short-lived Sessions.
+2. Restrict `maxHops` to a benchmarked allowlist (e.g., 1, 2, 3).
+3. Use a parameter map; never concatenate raw user IDs into Cypher.
+4. Enforce tenant scope and authorization from authenticated identity.
+5. Return `{userId, minHops}` DTOs with stable ordering.
+6. Consume `Result` inside the transaction callback and never share a Session across threads.
+7. Handle timeouts/transient errors without side effects.
+8. Write tests for missing source, cross-tenant paths, cycles, and duplicate results.
 
-### Bài tập 7 — Neo4j là read model của MongoDB Order
+### Exercise 7 — Neo4j as a Read Model for MongoDB Orders
 
-MongoDB là source of truth của Order; Neo4j lưu graph User–Order–Product để truy vấn giới thiệu sản phẩm.
+MongoDB is the source of truth for Orders; Neo4j stores a User–Order–Product graph for product recommendations.
 
-1. Định nghĩa uniqueness constraint `Order(tenantId, orderId)` và User key.
-2. Thiết kế event ID/revision từ outbox.
-3. Viết Cypher tạo/cập nhật relationship `PLACED` hoặc `CONTAINS` khi consumer nhận sự kiện.
-4. Mô tả cách xử lý duplicate/reordered events mà không nhân đôi relationship.
-5. Khi Neo4j projection chậm 30 giây, API có thể trả gì cho user mới đặt hàng?
-6. Nếu Neo4j cần rebuild, có thể lấy dữ liệu nào từ MongoDB và theo thứ tự nào?
+1. Define uniqueness constraints for `Order(tenantId, orderId)` and User keys.
+2. Design event IDs/revisions from an outbox.
+3. Write Cypher to create/update `PLACED` or `CONTAINS` relationships when consumers receive events.
+4. Describe how to handle duplicate/reordered events without duplicating relationships.
+5. When the Neo4j projection lags by 30 seconds, what should the API return for a newly placed order?
+6. If Neo4j must be rebuilt, what data is pulled from MongoDB and in what order?
 
-### Bài tập 8 — Kiểm thử hai trang kết quả
+### Exercise 8 — Testing Two Pages of Results
 
-API trả các User reachable theo `(minHops ASC, userId ASC)`.
+An API returns reachable Users ordered by `(minHops ASC, userId ASC)`.
 
-1. Viết query trang 1 với limit 10.
-2. Tạo một candidate có cùng minHops nhưng userId nhỏ hơn một candidate ở cuối trang 1.
-3. Kiểm tra `SKIP/LIMIT` ở trang 2 có duplicate/skip hay không.
-4. Viết keyset cursor dựa trên `(minHops, userId)`.
-5. Nêu giới hạn của keyset khi một relationship mới làm minHops thay đổi.
-6. Đề xuất cách materialize danh sách khi báo cáo yêu cầu snapshot cố định.
+1. Write the page-1 query with limit 10.
+2. Insert a candidate with the same `minHops` yet a smaller `userId` than the last item on page 1.
+3. Check whether `SKIP/LIMIT` on page 2 produces duplicates or skips.
+4. Write a keyset cursor based on `(minHops, userId)`.
+5. State the limitation of keyset pagination when a new relationship changes `minHops`.
+6. Propose how to materialize lists when reports require a fixed snapshot.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Điểm bắt đầu (*anchor*) có chỉ mục giúp giảm chi phí ở bước nào?
-2. Vì sao tìm Topic bằng unique index vẫn có thể tạo traversal rất tốn?
-3. Ý nghĩa của `(a)-[:FOLLOWS]->(b)` khác `(a)<-[:FOLLOWS]-(b)` thế nào?
-4. Một mẫu `(a)-[:FOLLOWS]-(b)` có làm thay đổi hướng cạnh được lưu không?
-5. `*1..3` khác `*0..3` và `*1..` ở điểm nào?
-6. `length(p)` đếm node hay relationship?
-7. Vì sao cùng một endpoint có thể xuất hiện nhiều lần khi trả path matches?
-8. `DISTINCT p` khác `DISTINCT endpointId` thế nào?
-9. Tại sao `min(length(p))` không tự là thuật toán shortest path tối ưu cho mọi graph?
-10. `shortestPath` theo hop có tìm tổng chi phí cạnh nhỏ nhất không?
-11. Khi nào nên neo cả source và target?
-12. Vì sao không thể dựa vào thứ tự viết `MATCH` để khẳng định planner chọn index?
-13. Khác biệt chính giữa `EXPLAIN` và `PROFILE` là gì?
-14. Operator `NodeByLabelScan` và `NodeUniqueIndexSeek` gợi ý điều gì?
-15. Nếu có `VarLengthExpand` trả hàng triệu rows nhưng LIMIT 10, điều gì có thể là nút thắt?
-16. Một User của tenant A có cạnh đến User tenant B; chỉ lọc source theo tenant có đủ bảo mật không?
-17. Vì sao query parameterization không tự bảo vệ quyền truy cập tenant?
-18. Vì sao không nên trả `Result` lazy sau khi đóng Session?
-19. Java `executeRead` callback có thể chạy lại không, và điều gì không nên đặt trong callback?
-20. Khi nào graph nên là projection có thể trễ thay vì nguồn giao dịch chính?
+1. At which step does an indexed anchor reduce query cost?
+2. Why can looking up a Topic via a unique index still cause a very expensive traversal?
+3. How does `(a)-[:FOLLOWS]->(b)` differ in meaning from `(a)<-[:FOLLOWS]-(b)`?
+4. Does `(a)-[:FOLLOWS]-(b)` alter the stored direction of an edge?
+5. How does `*1..3` differ from `*0..3` and `*1..`?
+6. Does `length(p)` count nodes or relationships?
+7. Why can the same endpoint appear multiple times when returning path matches?
+8. How does `DISTINCT p` differ from `DISTINCT endpointId`?
+9. Why is `min(length(p))` not automatically the optimal shortest-path algorithm for every graph?
+10. Does hop-based `shortestPath` minimize total edge cost?
+11. When should you anchor both source and target?
+12. Why can't you rely on `MATCH` statement order to guarantee the planner picks a specific index?
+13. What is the key difference between `EXPLAIN` and `PROFILE`?
+14. What do `NodeByLabelScan` and `NodeUniqueIndexSeek` indicate?
+15. If `VarLengthExpand` emits millions of rows despite `LIMIT 10`, where is the bottleneck?
+16. If a tenant A User has an edge to a tenant B User, is filtering only the source by tenant secure?
+17. Why doesn't query parameterization automatically enforce tenant access control?
+18. Why shouldn't you return a lazy `Result` after closing a Session?
+19. Can a Java `executeRead` callback run more than once, and what must stay out of it?
+20. When should a graph be a potentially lagging projection rather than the primary transactional source?
 
-## 20. Kết luận và nguyên tắc ghi nhớ
+## 20. Conclusion and Key Principles
 
-**Mẫu đường đi quyết định Neo4j phải duyệt các quan hệ nào; điểm bắt đầu có chỉ mục quyết định Neo4j bắt đầu từ bao nhiêu node ứng viên.** Một truy vấn graph tốt thường:
+**Path patterns determine which relationships Neo4j must traverse; indexed starting points determine how many candidate nodes Neo4j starts from.** A well-designed graph query generally:
 
-- Neo theo khóa nghiệp vụ **có constraint/index** như `User(tenantId,userId)` hoặc `Topic(tenantId,slug)`.
-- Chỉ định đúng **hướng và loại relationship**.
-- **Giới hạn hops** và chọn một thuật toán phù hợp mục tiêu: endpoint, path cụ thể, shortest hop hay weighted shortest path.
-- Lọc tenant/authorization trên **toàn phạm vi dữ liệu được duyệt**, đồng thời ngăn tạo cross-tenant edges tại đường ghi.
-- Trả projection nhỏ, dùng tie-breaker và hợp đồng pagination rõ ràng.
-- Kiểm tra **EXPLAIN/PROFILE**, đặc biệt DB hits và số rows sau Expand/VarLengthExpand.
-- Đo ảnh hưởng của **supernodes, cycles, degree skew** và thay đổi graph qua thời gian.
-- Trong Java, dùng **Driver lâu dài**, Session ngắn hạn, query tham số hóa, transaction callback an toàn khi retry và DTO vừa đủ.
+- Anchors on **constrained/indexed business keys** such as `User(tenantId,userId)` or `Topic(tenantId,slug)`.
+- Specifies the exact **direction and relationship type**.
+- **Bounds hops** and selects an algorithm matching the goal: endpoints, concrete paths, shortest hops, or weighted shortest path.
+- Enforces tenant/authorization across **the entire traversed scope**, while blocking cross-tenant edges on writes.
+- Returns small projections with tie-breakers and clear pagination contracts.
+- Verifies **EXPLAIN/PROFILE**, especially DB hits and rows after `Expand`/`VarLengthExpand`.
+- Measures the impact of **supernodes, cycles, degree skew**, and graph mutations over time.
+- In Java, uses a **long-lived Driver**, short-lived Sessions, parameterized queries, retry-safe transaction callbacks, and minimal DTOs.
 
-Trong hệ sử dụng MongoDB, Redis, Cassandra và Neo4j, hãy giữ ranh giới nhất quán rõ ràng: Neo4j phù hợp cho **relationship traversal** và graph query, nhưng không thay thế transaction tại nguồn có thẩm quyền ở kho khác. Một **index lookup nhanh không đồng nghĩa một traversal sâu sẽ rẻ**; tối ưu tốt phải kết hợp anchor, path bound, query plan, bảo mật và giới hạn tài nguyên.
+In systems combining MongoDB, Redis, Cassandra, and Neo4j, keep consistency boundaries clear: Neo4j excels at **relationship traversal** and graph queries, yet never replaces transactions at an authoritative store elsewhere. A **fast index lookup does not make a deep traversal cheap**; solid optimization combines anchors, path bounds, query plans, security, and resource limits.

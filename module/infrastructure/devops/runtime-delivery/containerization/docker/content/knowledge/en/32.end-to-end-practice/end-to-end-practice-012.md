@@ -1,137 +1,137 @@
-# Đẩy image lên registry và chạy lại theo digest
+# Pushing an Image to a Registry and Re-Running by Digest
 
-Trong môi trường development, lập trình viên thường chạy `docker build -t my-api:latest .` rồi `docker run my-api:latest`. Nhưng khi chuyển image từ máy build sang máy triển khai, dùng cùng một **tag** chưa chắc chạy cùng một artifact: tag có thể được đẩy lại, registry có thể giữ một manifest mới, máy đích có thể dùng cache khác hoặc chọn manifest cho một kiến trúc CPU khác. Khi release có sự cố, lệnh “quay về tag cũ” cũng không bảo đảm lấy lại chính xác image đã kiểm thử.
+In development environments, developers frequently run `docker build -t my-api:latest .` and then `docker run my-api:latest`. Yet when moving an image from the build machine to a deployment machine, using the same **tag** does not guarantee running the same artifact: the tag can be pushed again, the registry can hold a new manifest, the destination host may use a different cache, or it may select a manifest for a different CPU architecture. When a release fails, "reverting to the old tag" likewise fails to guarantee retrieving the exact image that was tested.
 
-Bài thuộc chương **Thực hành tổng hợp** của module Docker về Docker Engine, image/container, Dockerfile, BuildKit, registry, Compose, network, bảo mật chuỗi cung ứng và vận hành/khôi phục. Ta sẽ thực hiện đường đi **build → tag → push → xác định manifest digest → pull theo digest → chạy lại → chứng minh tag có thể thay đổi → triển khai và rollback có bằng chứng**.
+This exercise belongs to the **End-to-End Practice** chapter of the Docker module covering Docker Engine, images/containers, Dockerfiles, BuildKit, registries, Compose, networking, supply-chain security, and operations/recovery. We will walk through **build → tag → push → identify manifest digest → pull by digest → re-run → prove tags can move → deploy and roll back with evidence**.
 
-Lab chính dùng một API Python nhỏ và một Docker Registry chạy **chỉ ở loopback của một Docker Engine sandbox**. Không cần tài khoản cloud hay đẩy image lên namespace công khai. Phần mở rộng mô tả cách dùng HTTPS registry có xác thực, multi-platform image, Compose và quy trình release production.
+The main lab uses a small Python API and a Docker Registry running **strictly on the loopback interface of a sandbox Docker Engine**. No cloud account or push to a public namespace is needed. Extended sections cover authenticated HTTPS registries, multi-platform images, Compose, and production release workflows.
 
-**Kết quả học tập:** người học lấy được hai manifest digest khác nhau (`D1` cho v1 và `D2` cho v2), chứng minh tag `:demo` trỏ sang v2 sau khi push lại, nhưng khi chạy `repository@D1` vẫn nhận v1 nếu manifest cũ còn tồn tại. Người học phân biệt registry manifest/index digest với local image ID, kiểm quyền push/pull và lập được kế hoạch lưu giữ artifact để rollback.
+**Learning outcomes:** learners obtain two distinct manifest digests (`D1` for v1 and `D2` for v2), prove that the `:demo` tag points to v2 after re-pushing, yet running `repository@D1` still yields v1 as long as the old manifest remains available. Learners distinguish registry manifest/index digests from local image IDs, verify push/pull permissions, and plan artifact retention for rollback.
 
-> **Nguyên tắc:** Tag là **tên tham chiếu có thể di chuyển**; digest là **định danh theo nội dung manifest/index**. Pin digest giúp chọn đúng đối tượng trong registry, nhưng vẫn cần nguồn tin cậy, platform compatibility, chữ ký/provenance, policy retention và dữ liệu runtime phù hợp.
+> **Principle:** A tag is a **mutable reference name**; a digest is a **content-addressed identifier for a manifest/index**. Pinning a digest selects the exact object in the registry, yet still requires trusted sources, platform compatibility, signatures/provenance, retention policies, and compatible runtime data.
 
-## 1. Vấn đề cần giải: cùng tag chưa chắc cùng image
+## 1. Problem to Solve: Same Tag Does Not Guarantee Same Image
 
-Giả sử pipeline A build v1 rồi push:
+Suppose pipeline A builds v1 and pushes:
 
 ~~~text
 registry.example.com/team/api:release
     └── sha256:D1
 ~~~
 
-Sau đó pipeline B push v2 vào **cùng tag**:
+Then pipeline B pushes v2 to the **same tag**:
 
 ~~~text
 registry.example.com/team/api:release
     └── sha256:D2
 ~~~
 
-Một máy deploy pull `:release` trước lần push v2, máy khác pull sau đó có thể chạy hai image khác nhau. Ngược lại:
+One deployment host pulling `:release` before the v2 push and another pulling afterward can end up running two different images. Conversely:
 
 ~~~text
 registry.example.com/team/api@sha256:D1
 ~~~
 
-yêu cầu đúng manifest/index có digest `D1` nếu registry vẫn cung cấp nó, không tự chuyển sang `D2` khi tag thay đổi.
+requests the exact manifest/index with digest `D1` as long as the registry still serves it, without automatically shifting to `D2` when the tag moves.
 
 ~~~mermaid
 flowchart LR
     B1["Build v1"] --> M1["Manifest D1"]
     B2["Build v2"] --> M2["Manifest D2"]
-    TAG["Tag :release"] -->|"Trước push v2"| M1
-    TAG -.->|"Sau push v2"| M2
+    TAG["Tag :release"] -->|"Before v2 push"| M1
+    TAG -.->|"After v2 push"| M2
     PIN["Reference @sha256:D1"] --> M1
     M1 --> R1["Container v1"]
     M2 --> R2["Container v2"]
 ~~~
 
-Sơ đồ mô tả các **thời điểm khác nhau**, không phải tag đồng thời trỏ hai đối tượng.
+The diagram depicts **different points in time**, not a tag pointing to two objects simultaneously.
 
-### 1.1. Phân biệt các định danh
+### 1.1. Distinguishing Identifiers
 
-| Khái niệm | Đối tượng | Lưu ý |
+| Concept | Target object | Note |
 |---|---|---|
-| Registry hostname | Máy chủ/endpoint image registry | DNS/TLS và identity phải đúng |
-| Repository `team/api` | Không gian lưu các artifact | Có quyền push/pull riêng |
-| Tag `:v1`, `:demo`, `:latest` | Tên tham chiếu manifest/index | Có thể retarget nếu policy cho phép |
-| `@sha256:<64 hex>` | Digest manifest hoặc OCI index | Đổi nội dung đổi digest; có thể bị xóa theo retention |
-| Image ID từ `docker image inspect .Id` | Hash image config của local Engine | **Không tự bằng** manifest digest |
-| OCI image index | Danh sách manifests cho các platforms | Digest của index khác digest platform manifest |
-| Layer digest | Nội dung layer blob | Khác manifest/index digest |
-| Container ID | Instance chạy cụ thể | Thay khi recreate |
-| Compose image reference | Ý định chọn image | Không chứng minh instance đã chạy digest nào |
+| Registry hostname | Image registry server/endpoint | DNS/TLS and identity must be valid |
+| Repository `team/api` | Storage namespace for artifacts | Has distinct push/pull permissions |
+| Tags `:v1`, `:demo`, `:latest` | Reference name for manifest/index | Can be retargeted if policy permits |
+| `@sha256:<64 hex>` | Manifest or OCI index digest | Content change changes digest; subject to retention |
+| Image ID from `docker image inspect .Id` | Hash of local Engine's image config | **Does not automatically equal** manifest digest |
+| OCI image index | List of manifests per platform | Index digest differs from platform manifest digest |
+| Layer digest | Layer blob content | Distinct from manifest/index digest |
+| Container ID | Specific running instance | Changes on recreate |
+| Compose image reference | Intended image selection | Does not prove which digest an instance actually ran |
 
-**Không điền local image ID vào `repository@sha256:...` nếu chưa chứng minh đó là registry manifest digest.** Cả hai dùng SHA-256 nhưng định danh những đối tượng khác nhau.
+**Never paste a local image ID into `repository@sha256:...` without verifying it is a registry manifest digest.** Both use SHA-256 yet identify different objects.
 
-### 1.2. Tại sao dùng digest?
+### 1.2. Why Use Digests?
 
-- **Tái lập:** reference `@sha256` chọn cùng manifest/index content.
-- **Kiểm toán:** liên kết đúng artifact với source commit, builder, SBOM, scan, signature và approval.
-- **Promotion:** tránh build lại cho production khiến bytes thay đổi.
-- **Rollback:** lưu reference v1 để yêu cầu đúng manifest cũ.
-- **Chẩn đoán:** so sánh release record với image thực trong Engine.
-- **Chuỗi cung ứng:** ký/xác minh artifact đã được duyệt trước khi deploy.
+- **Reproducibility:** `@sha256` references select identical manifest/index content.
+- **Auditability:** ties exact artifacts to source commits, builders, SBOMs, scans, signatures, and approvals.
+- **Promotion:** avoids rebuilding for production where bytes could drift.
+- **Rollback:** stores v1's reference to request the exact previous manifest.
+- **Diagnostics:** compares release records against actual images on the Engine.
+- **Supply chain:** signs and verifies approved artifacts before deployment.
 
-Digest **không khóa** runtime environment, data volumes, DB schema, DNS, host kernel, secrets và cấu hình CPU/RAM. Chọn đúng image là điều kiện cần nhưng chưa đủ để rollback ứng dụng.
+A digest **does not lock** the runtime environment, data volumes, DB schema, DNS, host kernel, secrets, or CPU/RAM configuration. Choosing the right image is necessary yet insufficient for rolling back an application.
 
-## 2. Mục tiêu lab và phạm vi được phép
+## 2. Lab Objectives and Permitted Scope
 
-### 2.1. Yêu cầu môi trường
+### 2.1. Environment Requirements
 
-- Docker Engine chạy Linux containers, Docker CLI và khả năng build image từ Dockerfile.
-- Có thể pull `python:3.12-alpine` và `registry:2` từ nguồn được cho phép, hoặc chúng đã được cấp phát hợp lệ.
-- Có quyền tạo registry container, một named volume lab và hai API containers trên **Engine sandbox riêng**.
-- Host loopback ports **5005, 18091 và 18092** chưa được sử dụng; nếu trùng, chọn ports khác và sửa nhất quán.
-- Docker CLI, registry container và lệnh push/pull phải thực hiện tới **cùng Engine sandbox**, có thể dùng `127.0.0.1:5005` để truy cập registry.
-- Với Windows/macOS Docker Desktop, local port forwarding của VM/WSL cần được kiểm. Với remote Docker context, `localhost` laptop và daemon host **khác nhau**.
-- Một thư mục mới chỉ chứa các file lab, không bao gồm code/secrets từ production.
+- Docker Engine running Linux containers, Docker CLI, and ability to build images from a Dockerfile.
+- Ability to pull `python:3.12-alpine` and `registry:2` from an approved source, or already provisioned legitimately.
+- Permission to create a registry container, one lab named volume, and two API containers on a **dedicated sandbox Engine**.
+- Host loopback ports **5005, 18091, and 18092** unused; if occupied, pick different ports and update consistently.
+- Docker CLI, the registry container, and push/pull commands must target **the exact same sandbox Engine**, able to access the registry via `127.0.0.1:5005`.
+- On Windows/macOS Docker Desktop, verify local VM/WSL port forwarding. With remote Docker contexts, laptop `localhost` and the daemon host **differ**.
+- A fresh directory containing only lab files, with no production code or secrets.
 
-### 2.2. Những thao tác không làm
+### 2.2. Actions Not to Take
 
-- Không push image lên Docker Hub/registry doanh nghiệp khi chưa có quyền.
-- Không sửa Docker daemon `insecure-registries` để mở HTTP registry cho cả mạng.
-- Không tắt TLS verification trên HTTPS registry thật.
-- Không đưa registry token vào Dockerfile, build-arg, command history, image hoặc Git.
-- Không dùng `--privileged`, host networking hoặc mount Docker socket để chữa lỗi push/pull.
-- Không xóa artifact, volume hay container ngoài tên thuộc lab đã xác nhận.
-- Không đẩy lại mutable tag ở repository production có chính sách immutable.
-- Không chạy `docker system prune -a --volumes` làm cleanup.
+- Do not push images to Docker Hub or corporate registries without authorization.
+- Do not edit Docker daemon `insecure-registries` to expose an HTTP registry network-wide.
+- Do not disable TLS verification on real HTTPS registries.
+- Do not put registry tokens into Dockerfiles, build-args, command history, images, or Git.
+- Do not use `--privileged`, host networking, or Docker socket mounts to fix push/pull issues.
+- Do not delete artifacts, volumes, or containers outside verified lab names.
+- Do not overwrite mutable tags in production repositories governed by immutable-tag policies.
+- Do not run `docker system prune -a --volumes` for cleanup.
 
-### 2.3. Vì sao chọn loopback HTTP?
+### 2.3. Why Loopback HTTP?
 
-Docker Engine trong nhiều cấu hình xử lý insecure registry ở dải **127.0.0.0/8** cho mục đích development. Registry lab chỉ được publish:
+In many configurations, Docker Engine treats registries on **127.0.0.0/8** as insecure registries for local development. The lab registry is published strictly on:
 
 ~~~text
 127.0.0.1:5005 (Docker host) → registry container:5000
 ~~~
 
-Đây **không phải** cấu hình cho registry production. Nếu Engine sandbox không chấp nhận HTTP loopback, **dừng hoặc dùng HTTPS registry đã được cấp phép**; không sửa chính sách daemon production và không bind cổng 5005 ra mọi interface.
+This is **not** a production registry setup. If your sandbox Engine rejects loopback HTTP, **stop or switch to an authorized HTTPS registry**; never modify production daemon policies or bind port 5005 to all interfaces.
 
-## 3. Luồng build, push và pull theo digest
+## 3. Build, Push, and Digest-Based Pull Flow
 
 ~~~mermaid
 flowchart TB
     SRC["app.py + Dockerfile"] --> BUILD["docker build / BuildKit"]
     BUILD --> LOCAL["Local repo:demo"]
     LOCAL --> PUSH["docker push"]
-    PUSH --> REG["Registry loopback 127.0.0.1:5005"]
-    REG --> TAG["Tag :demo → D1 hoặc D2"]
+    PUSH --> REG["Loopback registry 127.0.0.1:5005"]
+    REG --> TAG["Tag :demo → D1 or D2"]
     REG --> PULL["docker pull repo@sha256:D1"]
     PULL --> RUN["docker run --pull=always @D1"]
     RUN --> HTTP["curl 127.0.0.1:18091"]
     REG --> CD["Compose pinned image@digest"]
 ~~~
 
-- `build` tạo artifact trong builder/Engine; `tag` đặt tên tham chiếu local.
-- `push` gửi blobs/manifest và cập nhật tag theo registry policy.
-- `pull` lấy manifest/layers về Engine đích (có thể tái sử dụng blobs đã cache).
-- `run` tạo container instance từ image.
-- `repository@sha256` chọn manifest/index, không phải local image ID.
-- `docker compose up` có thể recreate container để áp dụng image/config khác; `restart` không phải thao tác đổi image.
+- `build` creates the artifact in the builder/Engine; `tag` attaches a local reference name.
+- `push` uploads blobs/manifest and updates the tag according to registry policy.
+- `pull` fetches the manifest/layers onto the target Engine (potentially reusing cached blobs).
+- `run` creates a container instance from the image.
+- `repository@sha256` selects a manifest/index, not a local image ID.
+- `docker compose up` can recreate containers to apply a different image/config; `restart` does not swap images.
 
-## 4. Tạo mã ứng dụng lab
+## 4. Creating the Lab Application Code
 
-Trong thư mục riêng tên `docker-registry-digest-lab`, tạo hai file:
+Inside a dedicated directory named `docker-registry-digest-lab`, create two files:
 
 ~~~text
 docker-registry-digest-lab/
@@ -139,7 +139,7 @@ docker-registry-digest-lab/
 └── Dockerfile
 ~~~
 
-Không đặt data production, `.env` chứa secret, SSH keys hoặc credentials vào build context.
+Never place production data, `.env` files containing secrets, SSH keys, or credentials inside the build context.
 
 ### 4.1. `app.py`
 
@@ -175,7 +175,7 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-Endpoint `/` và `/healthz` trả JSON có trường `version`. API không dùng DB, secrets, volume hoặc dependency khác. Python `http.server` chỉ dành cho lab nội bộ, không phải HTTP server production.
+Endpoints `/` and `/healthz` return JSON with a `version` field. The API uses no DB, secrets, volumes, or external dependencies. Python `http.server` is strictly for internal lab use, not a production HTTP server.
 
 ### 4.2. `Dockerfile`
 
@@ -199,18 +199,18 @@ STOPSIGNAL SIGTERM
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-- `APP_VERSION` là dữ liệu không nhạy cảm, dùng để tạo hai image versions v1/v2. Không dùng `ARG`/`ENV` để cấp password.
-- `COPY --chown` và `USER` cho phép chạy non-root.
-- `EXPOSE 8080` chỉ là metadata, không publish host port.
-- `HEALTHCHECK` kiểm local loopback của container, **không chứng minh** ingress/registry hoạt động.
-- `STOPSIGNAL` định nghĩa tín hiệu dừng; server demo chưa có cơ chế production traffic drain.
-- Base image đang dùng tag tiện cho học tập; production cần review/pin base digest.
+- `APP_VERSION` is non-sensitive data used to produce two image versions v1/v2. Never pass passwords via `ARG`/`ENV`.
+- `COPY --chown` and `USER` enable non-root execution.
+- `EXPOSE 8080` is metadata only; it does not publish a host port.
+- `HEALTHCHECK` tests container local loopback and **does not prove** ingress or registry health.
+- `STOPSIGNAL` sets the stop signal; the demo server has no production traffic draining.
+- The base image uses a tag for learning convenience; production should vet and pin the base digest.
 
-### 4.3. Build context phải được kiểm
+### 4.3. Build Context Must Be Inspected
 
-`docker build .` gửi build context tới builder tương ứng; trong lab nó chỉ gồm hai file. Dự án thật nên có `.dockerignore` bỏ `.git`, logs, keys, `.env`, artifacts và data không cần thiết. `.dockerignore` giảm dữ liệu đưa vào builder nhưng không thay secret management.
+`docker build .` sends the build context to the active builder; here it contains only two files. Real projects should include a `.dockerignore` excluding `.git`, logs, keys, `.env`, artifacts, and unneeded data. `.dockerignore` trims data sent to the builder yet does not replace secret management.
 
-## 5. Preflight Engine, names và host ports
+## 5. Preflight Engine, Names, and Host Ports
 
 ~~~bash
 docker context show
@@ -220,7 +220,7 @@ docker ps -a
 docker volume ls
 ~~~
 
-Xác nhận **không có tài nguyên của người khác** mang các tên dự kiến:
+Confirm **nobody else's resources** collide with the expected names:
 
 ~~~text
 Container: digest-lab-registry
@@ -231,20 +231,20 @@ Repository: 127.0.0.1:5005/digest-lab/api
 Host ports: 5005, 18091, 18092
 ~~~
 
-Nếu tên trùng, chọn namespace mới và cập nhật toàn bộ lệnh; không xóa container/volume không phải của mình.
+If names collide, choose a new namespace and update every command; never delete containers or volumes that aren't yours.
 
-Kiểm loopback nếu chưa có registry lab:
+Check loopback before starting the lab registry:
 
 ~~~bash
-# Kết nối này thường fail trước khi lab registry được tạo.
+# Expected to fail before the lab registry is created.
 curl -i --connect-timeout 2 http://127.0.0.1:5005/v2/
 ~~~
 
-Nếu nhận response từ một registry đã có, **không tạo registry khác trên port này**. Đối với Engine remote, chạy phép kiểm từ vị trí **Docker host** phù hợp, không suy từ localhost laptop.
+If an existing registry responds, **do not create another registry on this port**. On a remote Engine, run checks from the **Docker host** perspective rather than assuming laptop localhost.
 
-## 6. Khởi động registry chỉ trên loopback
+## 6. Start the Registry on Loopback Only
 
-Chỉ trên Engine sandbox đã kiểm tra:
+On the verified sandbox Engine only:
 
 ~~~bash
 docker run -d \
@@ -255,9 +255,9 @@ docker run -d \
   registry:2
 ~~~
 
-Lệnh tạo một registry container và named volume riêng. Volume giữ blobs/manifests qua quá trình thay tag hoặc restart registry; nó **không phải bản backup off-host**.
+This creates a registry container and dedicated named volume. The volume retains blobs/manifests across tag updates or registry restarts; it is **not an off-host backup**.
 
-### 6.1. Kiểm registry hoạt động
+### 6.1. Verify the Registry Is Working
 
 ~~~bash
 docker ps --filter name=digest-lab-registry
@@ -266,11 +266,11 @@ docker port digest-lab-registry 5000
 curl -i --connect-timeout 3 http://127.0.0.1:5005/v2/
 ~~~
 
-Registry V2 bình thường thường trả HTTP 200 cho `GET /v2/` với body `{}` hoặc rỗng tùy bản phân phối. Nếu không nhận được phản hồi, kiểm đúng Engine/host/network trước. Trên PowerShell dùng `curl.exe` nếu `curl` bị ánh xạ thành cmdlet.
+A healthy V2 registry typically returns HTTP 200 for `GET /v2/` with `{}` or an empty body depending on distribution. If there is no response, check Engine, host, and network first. In PowerShell use `curl.exe` if `curl` aliases to a cmdlet.
 
-### 6.2. Không mở HTTP registry ra ngoài
+### 6.2. Do Not Expose the HTTP Registry Externally
 
-Local registry trong bài **không có auth và không dùng HTTPS**. Vì vậy mapping là loopback-only:
+The local lab registry **has no authentication and no HTTPS**. Mapping is therefore loopback-only:
 
 ~~~text
 HOST_BIND_IP=127.0.0.1
@@ -278,13 +278,13 @@ HOST_PORT=5005
 CONTAINER_PORT=5000
 ~~~
 
-Không đổi thành `0.0.0.0:5005:5000` để chạy từ laptop khác hoặc qua LAN. Docker Desktop/remote Engine có thể có khác biệt port forwarding; nếu không thể kết nối, dừng để điều chỉnh topology lab **trong phạm vi được phép**, không mở một dịch vụ upload image không xác thực ra Internet.
+Never change it to `0.0.0.0:5005:5000` to connect from another laptop or over a LAN. Docker Desktop/remote Engines can differ in port forwarding; if unreachable, stop and adjust lab topology **within permitted bounds**, never exposing an unauthenticated image upload service to the Internet.
 
-Nếu `docker push` trả thông báo kiểu `http: server gave HTTP response to HTTPS client`, Engine có thể không chấp nhận HTTP endpoint. **Không thêm insecure-registries CIDR trên production**. Dùng sandbox phù hợp hoặc HTTPS registry do người quản trị cung cấp.
+If `docker push` prints something like `http: server gave HTTP response to HTTPS client`, the Engine may disallow HTTP on that endpoint. **Never add insecure-registries CIDRs on production**. Use an appropriate sandbox or an administrator-provided HTTPS registry.
 
-## 7. Build v1 và gắn image tag đích
+## 7. Build v1 and Tag the Target Image
 
-Trong thư mục có `Dockerfile` và `app.py`. Với Linux/macOS Bash/WSL:
+Inside the directory holding `Dockerfile` and `app.py`. On Linux/macOS Bash/WSL:
 
 ~~~bash
 REPO="127.0.0.1:5005/digest-lab/api"
@@ -295,9 +295,9 @@ docker image inspect "${REF}" \
   --format 'local_image_id={{.Id}} platform={{.Os}}/{{.Architecture}}'
 ~~~
 
-`docker build` tạo image local, chưa gửi dữ liệu đến registry. `APP_VERSION=v1` được đưa vào environment image nên API có thể xuất v1 khi chạy.
+`docker build` creates a local image without uploading anything to the registry. `APP_VERSION=v1` is baked into the image environment so the API reports v1 when run.
 
-Với **Windows PowerShell**, thay cách gán biến Bash bằng:
+On **Windows PowerShell**, substitute variable assignment with:
 
 ~~~powershell
 $ref = "127.0.0.1:5005/digest-lab/api:demo"
@@ -305,7 +305,7 @@ docker build --build-arg APP_VERSION=v1 -t $ref .
 docker image inspect $ref --format '{{.Id}} {{.Os}}/{{.Architecture}}'
 ~~~
 
-Hai câu lệnh tạo image với full reference:
+Both create an image with the full reference:
 
 ~~~text
 registry endpoint: 127.0.0.1:5005
@@ -313,24 +313,24 @@ repository path:  digest-lab/api
 tag:              demo
 ~~~
 
-### 7.1. Tag local khác với push
+### 7.1. Local Tagging Differs From Pushing
 
-`docker image ls` chỉ thể hiện các image references trên Engine đó. `docker tag SOURCE TARGET` gắn thêm tên cho **cùng image** trong image store, nhưng không tạo manifest trên registry.
+`docker image ls` only displays image references stored on that Engine. `docker tag SOURCE TARGET` attaches another alias to **the same image** in the local store without creating any manifest on the registry.
 
-Ví dụ kỹ thuật độc lập:
+Standalone technical example:
 
 ~~~bash
-# Chỉ có tác dụng nếu local image digest-lab-api:v1 thật sự tồn tại:
+# Only works if local image digest-lab-api:v1 actually exists:
 docker tag digest-lab-api:v1 127.0.0.1:5005/digest-lab/api:demo
 ~~~
 
-Lab này build thẳng vào full reference nên không cần tag lại. Để đưa artifact lên server, **phải dùng `docker push`**.
+This lab builds directly with the full reference, so re-tagging is unnecessary. To upload the artifact to the server, **you must run `docker push`**.
 
-### 7.2. Chú ý builder khi dùng Buildx
+### 7.2. Builder Note When Using Buildx
 
-Với `docker buildx build` và builder chạy kiểu `docker-container`, output build có thể nằm trong builder cache mà **không tự load vào local image store**. Cần chọn output thích hợp, chẳng hạn `--load` cho single-platform image hoặc `--push` khi được phép đẩy trực tiếp. Không coi “BuildKit build success” là bằng chứng image đã xuất hiện trên registry.
+With `docker buildx build` using a `docker-container` builder, build output may stay inside builder cache without **automatically loading into the local image store**. Choose the right output option, such as `--load` for a single-platform image or `--push` when direct pushing is authorized. Never mistake "BuildKit build success" for proof that the image exists on the registry.
 
-## 8. Push v1 và ghi nhận manifest digest D1
+## 8. Push v1 and Record Manifest Digest D1
 
 Bash:
 
@@ -344,43 +344,43 @@ PowerShell:
 docker push $ref
 ~~~
 
-Trong log `docker push`, tìm dòng tổng kết tương tự:
+In the `docker push` output, find the summary line like:
 
 ~~~text
 demo: digest: sha256:<D1_IS_64_REAL_HEX_CHARACTERS> size: <MANIFEST_BYTES>
 ~~~
 
-Đây chỉ là **hình thức output**. Digest thật gồm tiền tố `sha256:` và **64 ký tự hex**; nó phải lấy từ kết quả push/registry của chính bạn, không copy placeholder.
+That is only an **output template**. A real digest consists of prefix `sha256:` followed by **64 hex characters**; take it directly from your own push/registry output rather than copying any placeholder.
 
-Phiếu ghi lại:
+Record sheet:
 
 ~~~text
 Repository: 127.0.0.1:5005/digest-lab/api
 Tag: demo
 Build arg: APP_VERSION=v1
-Registry manifest digest D1: sha256:<64-hex-từ-output-push>
-Build platform: <linux/amd64-hoặc-linux/arm64>
-Build time / source revision: [điền]
-Docker context / Engine identity: [điền]
+Registry manifest digest D1: sha256:<64-hex-from-push-output>
+Build platform: <linux/amd64-or-linux/arm64>
+Build time / source revision: [fill in]
+Docker context / Engine identity: [fill in]
 ~~~
 
-### 8.1. RepoDigests là bằng chứng đối chứng
+### 8.1. RepoDigests as Cross-Check Evidence
 
 ~~~bash
 docker image inspect "${REF}" --format '{{json .RepoDigests}}'
 ~~~
 
-Kết quả có thể chứa:
+Output may contain:
 
 ~~~text
 ["127.0.0.1:5005/digest-lab/api@sha256:<digest>"]
 ~~~
 
-`RepoDigests` là danh sách reference theo digest Engine biết. Cùng image có thể có **nhiều** RepoDigests do đã push/pull từ các repositories khác. Hãy chọn entry đúng registry/repository; không mặc định lấy entry đầu.
+`RepoDigests` lists digest-qualified references known to the Engine. The same image can hold **multiple** RepoDigests after being pushed/pulled across different repositories. Pick the entry matching the exact registry/repository; never blindly take the first entry.
 
-### 8.2. Tìm digest bằng Registry HTTP API
+### 8.2. Inspecting the Digest via the Registry HTTP API
 
-Trên host thực có quyền truy cập loopback registry:
+On a host authorized to reach the loopback registry:
 
 ~~~bash
 curl -sSI \
@@ -388,28 +388,28 @@ curl -sSI \
   http://127.0.0.1:5005/v2/digest-lab/api/manifests/demo
 ~~~
 
-Header `Docker-Content-Digest: sha256:...` nếu được registry trả về là digest của **representation manifest/index đã chọn**. Registry/Accept media type hoặc cách chuyển đổi manifest có thể làm kết quả khác khi truy vấn loại manifest khác. Vì vậy khi so sánh cần lưu **request media type và response**.
+The `Docker-Content-Digest: sha256:...` header returned by the registry gives the digest of **the selected manifest/index representation**. Registry behavior, `Accept` media types, or manifest conversions can alter the digest when querying another manifest type. Always record **both the request media types and response** when comparing.
 
-Nếu Docker Registry API được bảo vệ bằng auth/TLS ở môi trường thật, cần làm theo cơ chế challenge/token của registry, **không** bỏ authentication để tiện kiểm manifest.
+If a real Docker Registry API is protected by auth/TLS, follow its token/challenge flow; **never** bypass authentication just to inspect manifests.
 
-### 8.3. Kiểm tham chiếu v1 trước bước tiếp
+### 8.3. Verify the v1 Reference Before Continuing
 
 ~~~text
-[ ] Push kết thúc exit code 0
-[ ] Repo path đúng registry lab
-[ ] D1 là sha256 với 64 ký tự hex
-[ ] App version expected là v1
-[ ] Registry còn cung cấp image manifest/index D1
-[ ] Có quyền pull từ Engine sandbox
+[ ] Push exited with code 0
+[ ] Repo path matches the lab registry
+[ ] D1 is sha256 followed by 64 hex characters
+[ ] Expected app version is v1
+[ ] Registry still serves manifest/index D1
+[ ] Pull permission verified from sandbox Engine
 ~~~
 
-Chưa có D1 thật thì **dừng**, không chuyển sang bước run `@sha256` bằng cách dùng image ID local hoặc digest placeholder.
+Without a real `D1`, **stop** — do not proceed to `@sha256` runs using a local image ID or a placeholder digest.
 
-## 9. Pull và chạy v1 **theo digest D1**
+## 9. Pull and Run v1 **by Digest D1**
 
-### 9.1. Gán chính xác digest đã đọc được
+### 9.1. Assign the Exact Observed Digest
 
-Với Bash/WSL/macOS, **thay placeholder bằng D1 thật**:
+On Bash/WSL/macOS, **replace the placeholder with the real D1**:
 
 ~~~bash
 D1="sha256:REPLACE_WITH_EXACT_64_HEX_DIGEST_V1"
@@ -417,7 +417,7 @@ PIN_V1="${REPO}@${D1}"
 printf 'pinned_v1=%s\n' "${PIN_V1}"
 ~~~
 
-Với PowerShell:
+On PowerShell:
 
 ~~~powershell
 $d1 = "sha256:REPLACE_WITH_EXACT_64_HEX_DIGEST_V1"
@@ -425,15 +425,15 @@ $pinV1 = "127.0.0.1:5005/digest-lab/api@" + $d1
 Write-Output $pinV1
 ~~~
 
-Giá trị sau khi thay phải đúng dạng:
+After replacement, it must match:
 
 ~~~text
 127.0.0.1:5005/digest-lab/api@sha256:0123...(64 hex)
 ~~~
 
-**Lưu ý:** `:demo` không cần xuất hiện trong pinned reference. Nếu muốn vừa giữ tag vừa giữ digest, OCI/Docker image reference còn có dạng `repository:tag@sha256:...`, trong đó digest mới là selector quyết định nội dung khi được resolver hỗ trợ; lab dùng `repository@sha256` để tránh nhầm lẫn.
+**Note:** `:demo` does not need to appear in a pinned reference. When keeping both tag and digest, OCI/Docker references also allow `repository:tag@sha256:...`, where the digest acts as the authoritative content selector when supported by the resolver; this lab uses `repository@sha256` to avoid confusion.
 
-### 9.2. Pull artifact cụ thể
+### 9.2. Pull the Specific Artifact
 
 Bash:
 
@@ -447,9 +447,9 @@ PowerShell:
 docker pull $pinV1
 ~~~
 
-Nếu thành công, Docker đã có thể lấy manifest/layers đúng digest từ registry hoặc xác nhận các blobs tương ứng trong content store. Có thể không tải lại tất cả layer khi cache đã có; **điều đó không làm mất ý nghĩa lựa chọn manifest theo digest**.
+If it succeeds, Docker resolved the exact manifest/layers from the registry or verified matching blobs in the local content store. Layers already cached may not re-download; **that does not diminish digest-based manifest selection**.
 
-### 9.3. Run v1 qua pinned reference
+### 9.3. Run v1 via the Pinned Reference
 
 Bash:
 
@@ -466,11 +466,11 @@ PowerShell:
 docker run --pull=always -d --rm --name digest-lab-v1 -p 127.0.0.1:18091:8080 $pinV1
 ~~~
 
-`--pull=always` yêu cầu Docker kiểm/pull reference từ registry trước khi tạo container; nó giúp phép thử rõ ràng hơn việc chỉ chạy một image đã có local cache. Với một số Engine/registry, việc xác thực nội dung vẫn có thể tái dùng cached blobs.
+`--pull=always` tells Docker to check/pull the reference from the registry before creating the container, making the check clearer than simply running a cached local image. Depending on the Engine/registry, content verification may still reuse cached blobs.
 
-### 9.4. Kiểm HTTP và runtime evidence
+### 9.4. Check HTTP and Runtime Evidence
 
-Từ Docker host có published port:
+From the Docker host with the published port:
 
 ~~~bash
 docker ps --filter name=digest-lab-v1
@@ -478,61 +478,61 @@ docker logs --tail 20 digest-lab-v1
 curl -i http://127.0.0.1:18091/healthz
 ~~~
 
-Kỳ vọng có JSON chứa:
+Expect JSON containing:
 
 ~~~json
 {"status":"ok","version":"v1"}
 ~~~
 
-App có thể chưa ready ngay khi `docker run -d` hoàn tất; kiểm logs/health rồi retry có giới hạn. Trên PowerShell dùng `curl.exe -i ...`.
+The app may not be immediately ready when `docker run -d` returns; inspect logs/health and retry with a bound. On PowerShell use `curl.exe -i ...`.
 
-Đối chiếu reference mà container được tạo từ:
+Cross-check the reference the container was created from:
 
 ~~~bash
 docker inspect digest-lab-v1 \
   --format 'requested_image={{.Config.Image}} image_config_id={{.Image}}'
 ~~~
 
-`Config.Image` thường là image reference truyền khi tạo container; `.Image` là **image configuration ID**. Không diễn giải `.Image` như registry manifest digest D1. Kết luận đúng cần ghép **pinned reference + bằng chứng registry + actual container**.
+`Config.Image` is usually the image reference passed at container creation; `.Image` is the **image configuration ID**. Never interpret `.Image` as registry manifest digest D1. A sound conclusion links **pinned reference + registry evidence + actual container**.
 
-### 9.5. Định nghĩa “chạy lại”
+### 9.5. Defining "Re-Run"
 
-Có hai thao tác khác nhau:
+Two different operations exist:
 
-- **Restart cùng container:** `docker restart digest-lab-v1` dừng/khởi động instance đã tạo; nó **không pull lại tag và không chọn image khác**.
-- **Recreate từ pinned image:** dừng container rồi `docker run --pull=always ... repo@D1` (hoặc Compose recreate với image pin) tạo instance mới có cùng manifest target.
+- **Restarting the same container:** `docker restart digest-lab-v1` stops/starts the existing instance; it **neither re-pulls the tag nor switches images**.
+- **Recreating from a pinned image:** stop the container, then `docker run --pull=always ... repo@D1` (or Compose recreate with a pinned image) creates a new instance targeting the exact manifest.
 
-Trong bài này, mục tiêu “chạy lại theo digest” là **recreate từ reference có digest xác định**, không chỉ restart một container cũ.
+In this exercise, "re-running by digest" means **recreating from an explicit digest-pinned reference**, not merely restarting an existing container.
 
-## 10. Build v2 và cố ý chuyển mutable tag `:demo`
+## 10. Build v2 and Intentionally Move Mutable Tag `:demo`
 
-### 10.1. Thay đổi nội dung image bằng build arg
+### 10.1. Change Image Content via Build Arg
 
-Trong cùng thư mục app/Dockerfile, giữ nguyên source và build lại với `APP_VERSION=v2`:
+In the same app/Dockerfile directory, keep the source identical and rebuild with `APP_VERSION=v2`:
 
 ~~~bash
 docker build --build-arg APP_VERSION=v2 -t "${REF}" .
 docker push "${REF}"
 ~~~
 
-Trong PowerShell:
+On PowerShell:
 
 ~~~powershell
 docker build --build-arg APP_VERSION=v2 -t $ref .
 docker push $ref
 ~~~
 
-**Đây là minh họa tag mutable trên registry lab**, không phải khuyến nghị overwrite release tag production. Registry có tag immutability sẽ từ chối thay đổi; đó là một chính sách bảo vệ tốt.
+**This demonstrates tag mutability on the lab registry**; it is not a recommendation to overwrite production release tags. Registries with tag immutability reject such overwrites — a strong protective control.
 
-### 10.2. Ghi nhận digest D2
+### 10.2. Record Digest D2
 
-Lấy digest từ dòng `docker push` lần thứ hai:
+Read the digest from the second `docker push` output:
 
 ~~~text
 demo: digest: sha256:<D2_IS_64_REAL_HEX_CHARACTERS> size: <MANIFEST_BYTES>
 ~~~
 
-Trong Bash:
+On Bash:
 
 ~~~bash
 D2="sha256:REPLACE_WITH_EXACT_64_HEX_DIGEST_V2"
@@ -540,7 +540,7 @@ PIN_V2="${REPO}@${D2}"
 printf 'D1=%s\nD2=%s\n' "${D1}" "${D2}"
 ~~~
 
-Kết quả mong đợi `D1 != D2` vì `APP_VERSION` đã chuyển từ `v1` sang `v2`, làm thay đổi image config và manifest; nếu bằng nhau, kiểm `Dockerfile`, build args, builder output và registry before/after thay vì giả định phép thử đạt.
+Expect `D1 != D2` because changing `APP_VERSION` from `v1` to `v2` alters the image config and manifest; if they match, inspect `Dockerfile`, build args, builder output, and before/after registry state rather than assuming the test passed.
 
 PowerShell:
 
@@ -551,18 +551,18 @@ Write-Output $d1
 Write-Output $d2
 ~~~
 
-### 10.3. Kiểm tag hiện trỏ v2
+### 10.3. Verify the Tag Now Points to v2
 
 ~~~bash
-# Manifest digest từ registry tag 'demo' được kỳ vọng là D2.
+# Manifest digest for registry tag 'demo' is expected to be D2.
 curl -sSI \
   -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
   http://127.0.0.1:5005/v2/digest-lab/api/manifests/demo
 ~~~
 
-Tag `demo` sau push v2 **trỏ tới artifact v2**. Trong registry cụ thể, tag mutation có thể bị policy chặn, và có thể có caching/content negotiation; cần đọc response và log push trước khi kết luận.
+After the v2 push, tag `demo` **points to the v2 artifact**. On real registries, tag mutation may be blocked by policy, or caching/content negotiation may apply; inspect the HTTP response and push log before concluding.
 
-### 10.4. Chạy container mới bằng mutable tag
+### 10.4. Run a New Container Using the Mutable Tag
 
 Bash:
 
@@ -581,36 +581,36 @@ docker run --pull=always -d --rm --name digest-lab-v2 -p 127.0.0.1:18092:8080 $r
 curl.exe -i http://127.0.0.1:18092/healthz
 ~~~
 
-Kỳ vọng body:
+Expect body:
 
 ~~~json
 {"status":"ok","version":"v2"}
 ~~~
 
-### 10.5. So sánh hai container chạy song song
+### 10.5. Compare Both Containers Running Side by Side
 
 ~~~bash
 curl -s http://127.0.0.1:18091/healthz
 curl -s http://127.0.0.1:18092/healthz
 ~~~
 
-Kỳ vọng lần lượt v1 và v2, dù tag `demo` đã được đẩy sang v2. Container v1 không tự đổi image chỉ vì tag registry thay đổi. **Một container đã khởi chạy không định kỳ kiểm tag để tự cập nhật.**
+Expect v1 and v2 respectively, even though tag `demo` has already moved to v2. An already running v1 container does not switch images simply because the registry tag changed. **A running container does not periodically poll tags to self-update.**
 
-## 11. Chạy lại v1 bằng D1 **sau khi tag đã đổi**
+## 11. Re-Run v1 via D1 **After the Tag Has Moved**
 
-Đây là bước quyết định của bài học.
+This is the pivotal step of the lab.
 
-### 11.1. Xác nhận đã lưu bằng chứng v1
+### 11.1. Confirm v1 Evidence Is Saved
 
-Trước khi dừng `digest-lab-v1`, hãy lưu kết quả `curl`, digest D1 và reference. Sau đó với container lab riêng:
+Before stopping `digest-lab-v1`, save its `curl` response, digest D1, and reference. Then stop only that lab container:
 
 ~~~bash
 docker stop digest-lab-v1
 ~~~
 
-Vì container tạo bằng `--rm`, Docker sẽ xóa container sau khi dừng. Registry container và named volume chứa manifest D1 **không bị xóa**.
+Because the container was created with `--rm`, Docker removes it upon stopping. The registry container and named volume holding manifest D1 **are not removed**.
 
-### 11.2. Recreate từ đúng pinned reference D1
+### 11.2. Recreate From the Exact Pinned Reference D1
 
 Bash:
 
@@ -630,40 +630,40 @@ docker run --pull=always -d --rm --name digest-lab-v1 -p 127.0.0.1:18091:8080 $p
 curl.exe -i http://127.0.0.1:18091/healthz
 ~~~
 
-**Kỳ vọng v1**, mặc dù `:demo` hiện trỏ tới v2. Nếu registry đã xóa/garbage-collect manifest D1 hoặc chặn quyền pull, pull D1 sẽ fail; digest cố định **không bảo đảm artifact luôn được lưu giữ**. Đó chính là lý do retention/rollback artifacts phải được kiểm trước release.
+**Expect v1**, even though `:demo` currently points to v2. If the registry deleted or garbage-collected manifest D1 or revoked pull permissions, pulling D1 fails; pinning a digest **does not guarantee the artifact stays retained forever**. That is precisely why retention of rollback artifacts must be verified before release.
 
-### 11.3. Bảng kết quả bắt buộc
+### 11.3. Required Result Table
 
-| Thời điểm/URL | Image reference được dùng | Kỳ vọng |
+| Point in time / URL | Image reference used | Expected |
 |---|---|---|
-| Trước v2 push, `:demo` | `repo:demo` → D1 | v1 |
-| Sau v2 push, `:demo` | `repo:demo` → D2 | v2 |
-| Sau v2 push, `@D1` | `repo@sha256:D1` | **v1** |
-| Sau v2 push, `@D2` | `repo@sha256:D2` | **v2** |
-| Restart container v1 cũ | Container instance cũ | Không tự chuyển v2 |
-| Recreate bằng `@D1` | Instance mới từ manifest D1 | v1 nếu digest còn truy xuất được |
+| Before v2 push, `:demo` | `repo:demo` → D1 | v1 |
+| After v2 push, `:demo` | `repo:demo` → D2 | v2 |
+| After v2 push, `@D1` | `repo@sha256:D1` | **v1** |
+| After v2 push, `@D2` | `repo@sha256:D2` | **v2** |
+| Restart old v1 container | Existing container instance | Does not auto-switch to v2 |
+| Recreate with `@D1` | New instance from manifest D1 | v1 while digest remains retrievable |
 
-### 11.4. Không nhầm “content addressing” với chữ ký bảo mật
+### 11.4. Do Not Confuse Content Addressing With Cryptographic Signatures
 
-Một digest đúng chứng minh **manifest bytes được định danh nhất quán**. Nó không trả lời: ai đã build, base image an toàn không, image có backdoor không, nguồn code có đúng commit được duyệt không. Cần signature/attestation/provenance và trust policy riêng.
+A matching digest proves **the manifest bytes match consistently**. It does not answer who built it, whether the base image is safe, whether the image contains backdoors, or whether the source came from an approved commit. Separate signatures, attestations, provenance, and trust policies are required.
 
-## 12. Đưa digest vào Docker Compose và kiểm recreate
+## 12. Putting Digests Into Docker Compose and Verifying Recreate
 
-Lệnh `docker run` phù hợp để chứng minh từng image; trong một project có API/database/reverse proxy, cần **lưu pinned reference trong cấu hình triển khai được version**. Compose có thể sử dụng `image: repository@sha256:digest` thay vì tag mutable.
+`docker run` demonstrates single images; in projects combining APIs, databases, and reverse proxies, **pinned references belong in versioned deployment configuration**. Compose supports `image: repository@sha256:digest` instead of mutable tags.
 
-### 12.1. Dừng v2 demo để trả lại host port 18092
+### 12.1. Stop the v2 Demo Container to Free Host Port 18092
 
-Phần trước đã tạo container `digest-lab-v2` trên port 18092. Sau khi lưu evidence, dừng **đúng container lab** trước khi tạo Compose service dùng cùng port:
+The previous step created container `digest-lab-v2` on port 18092. After saving evidence, stop **that exact lab container** before starting a Compose service on the same port:
 
 ~~~bash
 docker stop digest-lab-v2
 ~~~
 
-Không dừng `digest-lab-registry`: Compose sẽ pull artifact từ registry tại `127.0.0.1:5005`. Có thể giữ `digest-lab-v1` chạy ở port 18091 để đối chứng.
+Do not stop `digest-lab-registry`: Compose will pull the artifact from the registry at `127.0.0.1:5005`. You may leave `digest-lab-v1` running on port 18091 for comparison.
 
-### 12.2. File `compose.pin.yaml`
+### 12.2. Create `compose.pin.yaml`
 
-Trong cùng thư mục lab, tạo file thứ ba:
+In the same lab directory, create a third file:
 
 ~~~yaml
 name: digest-lab-compose
@@ -692,21 +692,21 @@ services:
       start_period: 5s
 ~~~
 
-Compose project có tên `digest-lab-compose`, riêng với container registry tạo bằng `docker run`. Nếu project trùng với tài nguyên có sẵn, đổi tên trước khi tiếp tục.
+The Compose project is named `digest-lab-compose`, separate from the registry container started with `docker run`. If the project name collides with existing resources, rename it first.
 
-**Vì sao `pull_policy: always`?** Trong lab, ta muốn chứng minh Compose có thể liên hệ registry với reference đã chọn. Với production, policy pull/cache phải xét network, availability và digest pin; không nhất thiết chọn `always` cho mọi workload offline. Nó cũng không tự xác thực publisher hoặc image signature.
+**Why `pull_policy: always`?** In the lab we want to verify Compose contacts the registry for the selected reference. In production, pull/cache policies must weigh networking, availability, and digest pinning rather than blindly setting `always` for every offline-capable workload. Nor does it verify the publisher or image signature.
 
-### 12.3. File `.env.pin` chứa reference, không chứa secret
+### 12.3. Create `.env.pin` Holding the Reference, Not Secrets
 
-Viết đúng một dòng theo **D1 thật đã thu thập**:
+Write one line using the **real D1 you collected**:
 
 ~~~dotenv
 IMAGE_BY_DIGEST=127.0.0.1:5005/digest-lab/api@sha256:REPLACE_WITH_EXACT_64_HEX_DIGEST_V1
 ~~~
 
-Đây **không phải** digest hợp lệ để chạy nguyên văn. File chỉ chứa image reference không bí mật. Với production, không để password/token trong `.env.pin` và không copy file env chứa secrets vào source repository.
+This is **not** a runnable literal digest as written. The file holds a non-secret image reference. In production, never store passwords or tokens in `.env.pin` and never commit env files holding secrets into source repositories.
 
-### 12.4. Kiểm model trước khi chạy
+### 12.4. Validate the Model Before Running
 
 ~~~bash
 docker compose -f compose.pin.yaml --env-file .env.pin config --quiet
@@ -714,9 +714,9 @@ docker compose -f compose.pin.yaml --env-file .env.pin config --images
 docker compose -f compose.pin.yaml --env-file .env.pin config --services
 ~~~
 
-Lệnh `config --images` phải hiện `127.0.0.1:5005/digest-lab/api@sha256:D1` đúng 64 ký tự hex thực. `config --quiet` kiểm model/interpolation, **không** chứng minh registry còn image hoặc có quyền pull. Không đưa `docker compose config` đầy đủ lên ticket nếu file thực có environment/secrets nhạy cảm.
+`config --images` must print `127.0.0.1:5005/digest-lab/api@sha256:D1` with your real 64 hex digits. `config --quiet` checks model/interpolation only; it **does not** prove the registry still holds the image or that pull permissions work. Never paste full `docker compose config` output into tickets if real environment variables or secrets are present.
 
-### 12.5. Chạy Compose bằng pinned digest v1
+### 12.5. Start Compose With Pinned Digest v1
 
 ~~~bash
 docker compose -f compose.pin.yaml --env-file .env.pin up -d
@@ -724,17 +724,17 @@ docker compose -f compose.pin.yaml --env-file .env.pin ps
 curl -i http://127.0.0.1:18092/healthz
 ~~~
 
-Nếu app ready và registry còn D1, kỳ vọng JSON trả `"version":"v1"` dù tag `:demo` đã di chuyển sang D2. Cú pháp Compose không tự chỉnh image digest theo tag: nó dùng **pinned reference** mà người vận hành chọn.
+Once the app is ready and while D1 remains in the registry, expect JSON `"version":"v1"`, even though `:demo` already moved to D2. Compose syntax never mutates an image digest according to a tag: it deploys the exact **pinned reference** chosen by the operator.
 
-### 12.6. Thay D1 bằng D2 như một release có kiểm soát
+### 12.6. Upgrade D1 to D2 as a Controlled Release
 
-Trong `.env.pin`, sửa duy nhất giá trị:
+In `.env.pin`, change only the value to:
 
 ~~~dotenv
 IMAGE_BY_DIGEST=127.0.0.1:5005/digest-lab/api@sha256:REPLACE_WITH_EXACT_64_HEX_DIGEST_V2
 ~~~
 
-Kiểm và áp dụng:
+Verify and apply:
 
 ~~~bash
 docker compose -f compose.pin.yaml --env-file .env.pin config --images
@@ -743,87 +743,87 @@ docker compose -f compose.pin.yaml --env-file .env.pin ps
 curl -i http://127.0.0.1:18092/healthz
 ~~~
 
-Kỳ vọng API v2. Vì image reference thay đổi, Compose có thể **recreate** container để áp dụng model mới. `docker compose restart` chỉ restart container hiện tại; nó **không đọc lại reference D2 để thay image container** như một lệnh update.
+Expect API v2. Because the image reference changed, Compose **recreates** the container to match the new model. `docker compose restart` merely restarts the current container; it **does not reload D2 to swap the container image** like an upgrade.
 
-### 12.7. Rollback v2 → v1 theo digest
+### 12.7. Roll Back v2 → v1 by Digest
 
-Khôi phục `IMAGE_BY_DIGEST` từ D2 về **D1**, chạy lại `config --images` rồi `up -d`. Nếu registry còn D1 và app/data tương thích, HTTP ở port 18092 sẽ trả v1.
+Restore `IMAGE_BY_DIGEST` from D2 back to **D1**, re-run `config --images`, and then `up -d`. If the registry still holds D1 and app/data remain compatible, HTTP on port 18092 returns v1 again.
 
-**Điều cần ghi:** rollback image không tự rollback database migration, persistent volumes, secrets, external requests hoặc DNS/ingress. Mô hình Python lab không có DB nên an toàn hơn production ở điểm đó.
+**Important note:** rolling back an image does not roll back database migrations, persistent volumes, secrets, external requests, or DNS/ingress changes. The stateless Python lab avoids a database and is simpler than production in that respect.
 
-### 12.8. Vì sao không dùng `latest` trong Compose release record?
+### 12.8. Why Avoid `latest` in Compose Release Records?
 
-Tag `latest` hoặc `demo` có thể thay đổi mà Compose file không đổi. Nếu pipeline chỉ lưu `image: repository:latest`, audit cần thêm bước xác định manifest thực ở thời điểm deploy. Với `@sha256`, mục tiêu artifact được ghi trực tiếp và có thể so sánh giữa staging/production. Dù vậy vẫn phải giữ bản release config, signatures, platform và registry availability.
+Tags like `latest` or `demo` can move while the Compose file stays untouched. If a pipeline records only `image: repository:latest`, audits require extra steps to determine which manifest was actually deployed at that moment. With `@sha256`, the target artifact is recorded explicitly and can be compared across staging and production — though release configs, signatures, platforms, and registry availability must still be maintained.
 
-## 13. Registry thực: namespace, quyền push/pull và HTTPS/TLS
+## 13. Real Registries: Namespaces, Push/Pull Permissions, and HTTPS/TLS
 
-Registry lab local không có đăng nhập; **đừng lấy nó làm mô hình bảo mật production**.
+The local lab registry has no login; **never treat it as a production security model**.
 
-### 13.1. Những thông tin cần trước khi push thật
+### 13.1. Pre-Checks Before Pushing to a Real Registry
 
-| Mục | Kiểm cần thiết |
+| Item | Required check |
 |---|---|
-| Registry hostname | Endpoint đúng DNS và certificate, không trùng staging/prod |
-| Namespace/repository | Thuộc tổ chức/nhóm được cấp phép; tránh public nhầm |
-| Registry policy | Tag immutable/mutable, retention, quota, rate limits, vulnerability policy |
-| Push identity | CI identity chỉ có push repo được phép, có audit |
-| Pull identity | Deployer/Engine chỉ có pull những repos cần |
-| Credential | Token ngắn hạn, secret store/credential helper, không log |
-| Artifact | Đúng source commit/platform/digest, scan/SBOM/provenance |
-| Transport | HTTPS/TLS tin cậy, không bỏ CA/SAN verification |
-| Rollback | D1 được giữ lại và pull được theo digest |
-| Approval | Chủ sở hữu release/security cho phép thay artifact |
+| Registry hostname | Correct DNS and certificate, never confusing staging/prod |
+| Namespace/repository | Authorized team/org path; avoid accidental public visibility |
+| Registry policy | Tag immutability/mutability, retention, quota, rate limits, vulnerability gate |
+| Push identity | CI identity scoped to authorized repos only, with audit trail |
+| Pull identity | Deployer/Engine limited to pulling needed repos |
+| Credentials | Short-lived tokens via secret store / credential helper, never logged |
+| Artifact | Exact commit/platform/digest, scan/SBOM/provenance |
+| Transport | Trusted HTTPS/TLS without skipping CA/SAN verification |
+| Rollback | D1 retained and pullable by digest |
+| Approval | Release/security owner approves artifact promotion |
 
-### 13.2. Đăng nhập an toàn
+### 13.2. Logging In Safely
 
-Với human user và registry đã được phép:
+For a human operator on an authorized registry:
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-Tùy provider, Docker CLI có thể hướng dẫn device code, username/password hoặc personal access token. Với CI/CD, nên dùng **token riêng, scope hẹp, thời hạn ngắn, có rotation**, đưa vào `docker login --password-stdin` thông qua một kênh secret management đáng tin; không ghi token literal vào command text hay image metadata.
+Depending on the provider, Docker CLI may use device flow, username/password, or a personal access token. In CI/CD, use **dedicated, narrowly scoped, short-lived tokens with rotation**, piped into `docker login --password-stdin` from a trusted secret store; never embed literal tokens in command lines or image metadata.
 
-Credential helper/keychain giúp tránh lưu auth material dưới dạng dễ giải mã trong `~/.docker/config.json`. Base64 trong file cấu hình **không phải mã hóa bí mật**.
+A credential helper or keychain avoids storing easily decoded auth material in `~/.docker/config.json`. Base64 inside that config file **is not secret encryption**.
 
-### 13.3. Gắn tên registry thật chỉ khi có quyền
+### 13.3. Re-Tagging for a Real Registry Only When Authorized
 
-Ví dụ mô hình, **không chạy nguyên văn và không push lên namespace chưa được duyệt**:
+Illustrative pattern — **do not run verbatim or push to an unauthorized namespace**:
 
 ~~~text
 SOURCE_IMAGE=127.0.0.1:5005/digest-lab/api:demo
 TARGET_IMAGE=registry.example.com/approved-sandbox/team/api:training-v2
 ~~~
 
-Về kỹ thuật:
+Technically:
 
 ~~~bash
-# CHỈ MINH HỌA cho môi trường sandbox registry do bạn sở hữu.
+# ILLUSTRATION ONLY for a sandbox registry you own.
 docker tag SOURCE_IMAGE TARGET_IMAGE
 docker push TARGET_IMAGE
 ~~~
 
-Trong shell, phải thay `SOURCE_IMAGE` và `TARGET_IMAGE` bằng reference thực. Push lên **repository khác** có thể sinh manifest digest khác tùy registry/recompression/representation, dù image config ID giống; xác minh **digest tại registry đích** thay vì copy D2 của registry lab làm “bằng chứng production”.
+In the shell, substitute `SOURCE_IMAGE` and `TARGET_IMAGE` with real references. Pushing to a **different repository** can yield a different manifest digest depending on registry recompression or media-type representation, even with the same image config ID; always capture **the digest from the destination registry** instead of copying D2 from the lab registry as "production evidence."
 
-### 13.4. Pull từ Engine khác và credential propagation
+### 13.4. Pulling From Another Engine and Credential Propagation
 
-Một máy deploy có thể cần auth registry riêng; `docker login` trên laptop không mặc nhiên thiết lập credential store cho toàn bộ CI runners/remote deployment hosts.
+A deployment host needs its own registry auth; `docker login` on a laptop does not distribute credentials to CI runners or remote deployment hosts.
 
-- Docker CLI thường gửi registry auth theo request pull/push; Engine remote vẫn cần DNS/network/TLS đến registry.
-- Compose/Scheduler/Swarm có cơ chế và phạm vi phân phối auth riêng; không suy rằng file `~/.docker/config.json` của developer sẽ có trên mọi worker.
-- Không mount Docker client config chứa token vào application container.
-- Nếu sử dụng Docker Swarm `docker service create/update` hoặc `docker stack deploy`, cần đánh giá cơ chế `--with-registry-auth` theo quyền/risks và phiên bản, **không in secrets ra logs**.
-- Nếu registry trả `401`/`403`, kiểm identity/repository scope, token expiry và policy; không chuyển sang admin token một cách tùy tiện.
+- Docker CLI typically forwards registry auth with pull/push requests; the remote Engine still needs DNS/network/TLS access to the registry.
+- Compose, schedulers, and Swarm have distinct auth distribution mechanisms and scopes; never assume a developer's `~/.docker/config.json` exists on every worker.
+- Never mount Docker client configs holding tokens into application containers.
+- When using Docker Swarm `docker service create/update` or `docker stack deploy`, evaluate `--with-registry-auth` according to privilege/risk and version, and **never print secrets to logs**.
+- If a registry returns `401`/`403`, inspect identity/repo scope, token expiration, and policy; never switch indiscriminately to an admin token.
 
-### 13.5. Đừng dùng insecure registry để “cho push thành công”
+### 13.5. Never Use Insecure Registries Just to "Make Push Work"
 
-Ở registry production, yêu cầu HTTPS, certificate chain hợp lệ, hostname/SAN đúng và quản lý khóa/cert phù hợp. Nếu chứng chỉ không được tin cậy, cần cấp CA chính xác cho daemon/client thay vì tắt verification. Registry lab HTTP loopback là **ngoại lệ học tập** bị giới hạn, không phải khuyến nghị triển khai private registry trên LAN.
+Production registries require HTTPS, valid certificate chains, matching hostnames/SANs, and sound certificate lifecycle management. If a certificate isn't trusted, install the right CA for the daemon/client instead of disabling verification. Our loopback HTTP lab registry is a **bounded educational exception**, never a pattern for deploying private registries on a LAN.
 
-## 14. Multi-platform images và hai lớp digest cần biết
+## 14. Multi-Platform Images and Two Digest Layers to Know
 
-### 14.1. Single-platform manifest
+### 14.1. Single-Platform Manifest
 
-Bài chính dùng `docker build` cho platform của Engine lab. Reference `repository@sha256:D1` thường trỏ tới một **image manifest** của một platform, ví dụ `linux/amd64`. Manifest tham chiếu image config và layer blobs.
+The main lab runs `docker build` for the lab Engine's platform. `repository@sha256:D1` typically points to an **image manifest** for one platform, such as `linux/amd64`. The manifest references the image config and layer blobs.
 
 ~~~mermaid
 flowchart TD
@@ -833,11 +833,11 @@ flowchart TD
     M --> LAYER2["Layer digest L2"]
 ~~~
 
-`docker image inspect .Id` thường tương ứng với config digest C1, **khác** manifest D1.
+`docker image inspect .Id` typically corresponds to config digest C1, **distinct** from manifest D1.
 
-### 14.2. Multi-platform image index
+### 14.2. Multi-Platform Image Index
 
-Một registry tag có thể trỏ đến một OCI index hoặc Docker manifest list:
+A registry tag can point to an OCI image index or Docker manifest list:
 
 ~~~mermaid
 flowchart TD
@@ -848,134 +848,134 @@ flowchart TD
     R --> RCFG["Config + layers arm64"]
 ~~~
 
-Cả Linux AMD64 và ARM64 có thể pull **cùng index digest I** nhưng nhận **child platform manifest khác nhau** theo platform đã chọn. Vì vậy “cùng index digest” bảo đảm cùng index content/platform mapping, **không có nghĩa cả hai máy chạy cùng bytes của executable/layers**.
+Both Linux AMD64 and ARM64 pull **the same index digest I**, yet resolve **different child platform manifests** matching their host platform. Therefore "same index digest" guarantees the same index content and platform mapping, **not that both architectures execute identical binary/layer bytes**.
 
-### 14.3. Xem manifest/index của registry đã cấp phép
+### 14.3. Inspecting Manifest/Index on an Authorized Registry
 
 ~~~bash
-# Ví dụ tham chiếu được tổ chức cho phép, thay repo/tag thật:
+# Example using an organization-approved reference; substitute real repo/tag:
 docker buildx imagetools inspect registry.example.com/team/api:1.0.0
 ~~~
 
-Lệnh có thể hiển thị top-level digest, media type và các platform manifests. Nếu không có Buildx, cần cài/cấp đúng plugin theo chính sách chứ không suy metadata từ `docker image ls`.
+This displays the top-level digest, media type, and per-platform child manifests. Without Buildx, install/provision the approved plugin rather than inferring multi-platform metadata from `docker image ls`.
 
-### 14.4. Multi-platform build là bài nâng cao
+### 14.4. Multi-Platform Builds Are an Advanced Exercise
 
-Khi có builder hỗ trợ native workers hoặc emulation phù hợp, có thể dùng:
+With a builder providing native workers or proper emulation, you can use:
 
 ~~~bash
-# MẪU CHO REGISTRY/REPO ĐƯỢC PHÉP VÀ BUILDER MULTI-PLATFORM.
+# TEMPLATE FOR AN AUTHORIZED REGISTRY/REPO AND MULTI-PLATFORM BUILDER.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   -t registry.example.com/approved-sandbox/team/api:1.0.0 \
   --push .
 ~~~
 
-**Không chạy nguyên văn**: registry path là ví dụ, cần Dockerfile dependencies tương thích, builder configured, quyền push và security approval. Không mặc định Docker Desktop/host hiện tại build cross-platform được.
+**Do not run verbatim**: the registry path is an example, and you need compatible Dockerfile dependencies, a configured builder, push access, and security approval. Never assume Docker Desktop or the current host automatically supports cross-platform builds.
 
-Sau push, kiểm index digest, manifest con và signatures/provenance theo platform. Tại máy deploy, cần xác minh `linux/amd64` hoặc `linux/arm64` đúng host; `docker run --platform` chỉ chọn platform có sẵn và có thể đòi emulation khi khác native.
+After pushing, inspect the index digest, child manifests, and per-platform signatures/provenance. On deployment hosts, verify `linux/amd64` or `linux/arm64` matches the host; `docker run --platform` only picks among available platforms and may require emulation when differing from native.
 
-### 14.5. Rủi ro khi ghi nhầm digest
+### 14.5. Risks of Recording the Wrong Digest
 
-- Ghi `image config ID` thay vì `manifest/index digest`: reference pull có thể không tồn tại.
-- Ghi child manifest AMD64 rồi deploy ARM64: `no matching manifest/platform` hoặc không chạy được.
-- Ghi index digest nhưng chỉ verify một child platform: có thể bỏ sót vấn đề ở child khác.
-- Copy digest của **registry nguồn** cho registry đích khi đã thay representation: không được suy bằng nhau; kiểm registry đích.
-- Dùng tag mutable sau approval: có thể deploy artifact khác nếu tag đã đổi.
+- Recording `image config ID` instead of `manifest/index digest`: the pull reference may not exist in the registry.
+- Recording the child AMD64 manifest and deploying to ARM64: `no matching manifest/platform` or execution failure.
+- Recording an index digest while verifying only one child platform: issues in sibling child platforms can slip past.
+- Copying a digest from a **source registry** for a destination registry after representation changes: never assume equality; inspect the destination registry.
+- Relying on mutable tags after approval: a different artifact can be deployed once the tag moves.
 
-## 15. Kiểm bằng chứng supply chain trên đúng digest
+## 15. Verifying Supply-Chain Evidence Against the Exact Digest
 
-Digest giải quyết **định danh nội dung**. Security assurance của image còn yêu cầu bằng chứng **nguồn gốc và tính phù hợp**.
+A digest solves **content identification**. Image security assurance also demands evidence of **origin and suitability**.
 
-### 15.1. Các lớp kiểm tra
+### 15.1. Verification Layers
 
-| Bằng chứng | Giải đáp | Không chứng minh |
+| Evidence | Answers | Does NOT prove |
 |---|---|---|
-| SHA-256 manifest/index digest | Chọn đúng manifest content | Publisher đáng tin |
-| Registry TLS/identity | Đường kết nối đúng server tin cậy | Image code không độc hại |
-| Digital signature | Artifact đã được ký bằng identity/key được tin theo policy | Không có CVE/runtime exploit |
-| Provenance attestation | Build từ nguồn/quy trình/builder nào | Tự động đúng mọi dependency |
-| SBOM | Danh sách thành phần software đã ghi nhận | Mọi dependency đều an toàn |
-| Vulnerability scan | CVE theo DB/policy tại thời điểm scan | Không có zero-day |
-| Runtime hardening | UID/capabilities/seccomp/resource limits | Digest chắc chắn mới nhất |
-| Registry immutability/retention | Giảm tag drift, giữ artifact cũ | Backup dữ liệu ứng dụng |
+| SHA-256 manifest/index digest | Exact manifest content selected | That the publisher is trustworthy |
+| Registry TLS/identity | Connection reached trusted server | That image code is benign |
+| Digital signature | Artifact signed by policy-trusted key/identity | Absence of CVEs or runtime exploits |
+| Provenance attestation | Source commit, workflow, and builder used | Automatic safety of all dependencies |
+| SBOM | Recorded inventory of software components | That every dependency is safe |
+| Vulnerability scan | CVEs against DB/policy at scan time | Absence of zero-day flaws |
+| Runtime hardening | UID/capabilities/seccomp/resource limits | That the digest is the latest release |
+| Registry immutability/retention | Reduces tag drift, retains old artifacts | Application data backups |
 
-### 15.2. Chuỗi kiểm soát trước khi release
+### 15.2. Pre-Release Control Chain
 
 ~~~mermaid
 flowchart LR
-    SRC["Source commit đã review"] --> BUILD["CI/BuildKit: build artifact"]
+    SRC["Reviewed source commit"] --> BUILD["CI/BuildKit: build artifact"]
     BUILD --> DIGEST["Record digest + platform"]
     DIGEST --> SCAN["SBOM / scan / secret checks"]
     SCAN --> VERIFY["Verify signature + provenance policy"]
-    VERIFY --> GATE{"Artifact được duyệt?"}
-    GATE -->|"Không"| HOLD["HOLD"]
-    GATE -->|"Có"| PROMOTE["Promote same artifact"]
+    VERIFY --> GATE{"Artifact approved?"}
+    GATE -->|"No"| HOLD["HOLD"]
+    GATE -->|"Yes"| PROMOTE["Promote same artifact"]
     PROMOTE --> DEPLOY["Deploy by repository@digest"]
     DEPLOY --> RUNTIME["Verify running instance + SLO"]
 ~~~
 
-**Không khẳng định có bằng chứng chữ ký/provenance nếu chưa chạy công cụ verify/trust policy thực.** Lab này tập trung digest semantics; không thực hiện ký image. Hệ thống thật có thể dùng OCI signatures/attestations, Cosign hoặc cơ chế được tổ chức chọn, và **trust root/identity policy phải do tổ chức xác định**.
+**Never claim signature or provenance verification passed without running actual verification tools and trust policies.** This lab focuses on digest semantics and does not sign images. Real pipelines may use OCI signatures/attestations, Cosign, or an organization-chosen mechanism where **trust roots and identity policies are centrally governed**.
 
-### 15.3. Tại sao signing/trust policies cần tách khỏi tag?
+### 15.3. Why Separate Signing/Trust Policies From Tags?
 
-Nếu policy phê duyệt `repo:release` mà tag thay đổi sau approval, sự đồng ý có thể áp vào artifact mới ngoài dự kiến. Approval nên ràng buộc **digest và platform**. Với multi-platform index cần kiểm index và policy với các child manifests có liên quan.
+If a policy approves `repo:release` and the tag changes afterward, approval can inadvertently cover an unvetted artifact. Approvals must bind **digest and platform**. With a multi-platform index, validate both the index and the relevant child manifests under policy.
 
-## 16. Registry retention, garbage collection và rollback
+## 16. Registry Retention, Garbage Collection, and Rollback
 
-### 16.1. Digest cố định không có nghĩa artifact tồn tại vĩnh viễn
+### 16.1. Immutable Digests Do Not Guarantee Eternal Availability
 
-Một registry có thể áp dụng retention, delete, garbage collection, quota, cleanup, account suspension hoặc thay đổi quyền. Sau khi tag `demo` chuyển D1→D2, manifest D1 có thể bị giữ hoặc bị loại bỏ tùy registry/configuration và lịch cleanup.
+Registries enforce retention, deletion, garbage collection, quotas, cleanup jobs, account locks, or permission changes. Once tag `demo` shifts D1→D2, manifest D1 can be retained or garbage-collected depending on registry configuration and cleanup schedules.
 
-Vì vậy rollback theo D1 **chỉ hoạt động khi registry hoặc approved mirror vẫn cung cấp D1** và Engine có quyền pull/platform phù hợp.
+Thus rolling back to D1 **works only as long as the registry or an approved mirror still serves D1** and the Engine has compatible platform and pull permissions.
 
-### 16.2. Quy tắc giữ release artifact
+### 16.2. Rules for Retaining Release Artifacts
 
-- Giữ danh sách **D1/D2 + registry/repo + platform** trong release manifest.
-- Đặt retention lock/immutable release tags hoặc repository policy phù hợp.
-- Kiểm trực tiếp `docker pull repository@D1` từ môi trường recovery được cấp phép.
-- Có registry mirror/offsite copy được kiểm duyệt nếu RTO đòi hỏi.
-- Lưu signature/provenance/SBOM/scan evidence theo đúng digest.
-- Không xóa blobs/repo chỉ vì tag đã trỏ sang D2.
-- Khi cần thu hồi artifact độc hại, xử lý theo quy trình revoke/quarantine **và xác định đường rollback an toàn khác**.
+- Record **D1/D2 + registry/repo + platform** in the release manifest.
+- Enable retention locks, immutable release tags, or equivalent repository policies.
+- Test `docker pull repository@D1` directly from an authorized recovery environment.
+- Maintain a vetted registry mirror or offsite copy if RTO demands it.
+- Store signatures, provenance, SBOM, and scan evidence keyed by exact digest.
+- Never delete blobs/repos merely because a tag moved on to D2.
+- When revoking a malicious artifact, follow quarantine/revocation procedures **and establish a separate safe rollback target**.
 
-### 16.3. Rollback container khác restore data
+### 16.3. Container Rollback Differs From Data Restore
 
-Trong lab không có database nên đổi Compose reference từ D2 về D1 là phép thử đủ. Ở production:
+Because the lab has no database, changing the Compose reference from D2 back to D1 suffices. In production:
 
 ~~~text
 Image v2  ──> DB schema v2
     |
-    └── Rollback image → v1
-           └── Có thể không đọc được DB schema v2
+    └── Roll back image → v1
+           └── May fail to read DB schema v2
 ~~~
 
-Cần có kế hoạch schema compatibility (expand–migrate–contract), backup nhất quán, RPO/RTO, config/secrets version và rollback traffic. **Không dùng manifest digest như phương án backup database.**
+You need backward-compatible schema plans (expand–migrate–contract), consistent backups, defined RPO/RTO, versioned configs/secrets, and traffic rollback. **Never treat manifest digests as database backups.**
 
-### 16.4. Khi rollback v1 có CVE
+### 16.4. When Rollback Candidate v1 Has a CVE
 
-Image v1 từng được duyệt nhưng có thể xuất hiện CVE hoặc revoked signing key sau đó. Trước khi rollback phải đánh giá security exposure và business risk theo incident policy. Nếu không an toàn, phương án đúng có thể là **fix-forward** hoặc rollback sang bản image khác đã được kiểm tra, không nhất thiết về D1 ban đầu.
+An earlier approved image v1 can later gain a newly disclosed CVE or have a signing key revoked. Before rolling back, weigh security exposure against business risk per incident policy. If unsafe, the right move may be **fix-forward** or rolling back to a different vetted artifact rather than blindly reverting to D1.
 
-## 17. Tự động hóa build–push–deploy theo digest trong CI/CD
+## 17. Automating Digest-Based Build–Push–Deploy in CI/CD
 
-Lab đã thực hiện từng bước thủ công để thấy các loại reference. Trong CI/CD, có thể tự động hóa nhưng không được đánh mất **bằng chứng artifact nào thực sự được duyệt**.
+The lab ran every step manually to expose each reference type. In CI/CD, automate the pipeline without losing **evidence of which exact artifact was approved**.
 
 ~~~mermaid
 flowchart TD
     SRC["Reviewed source commit"] --> BUILD["BuildKit build / tests"]
-    BUILD --> PUSH["Push đến registry được phép"]
-    PUSH --> CAP["Lấy digest do registry trả"]
+    BUILD --> PUSH["Push to authorized registry"]
+    PUSH --> CAP["Capture registry-returned digest"]
     CAP --> VERIFY["Scan / SBOM / signature / provenance"]
-    VERIFY --> GATE{"Đạt release policy?"}
-    GATE -->|"Không"| HOLD["HOLD"]
-    GATE -->|"Có"| PROMOTE["Promote exact digest"]
+    VERIFY --> GATE{"Meets release policy?"}
+    GATE -->|"No"| HOLD["HOLD"]
+    GATE -->|"Yes"| PROMOTE["Promote exact digest"]
     PROMOTE --> DEPLOY["Deploy repo@digest"]
     DEPLOY --> SMOKE["Business smoke + runtime verification"]
-    SMOKE -->|"Fail"| REC["Rollback/repair theo runbook"]
-    SMOKE -->|"Pass"| RECORD["Lưu deployment evidence"]
+    SMOKE -->|"Fail"| REC["Rollback/repair via runbook"]
+    SMOKE -->|"Pass"| RECORD["Save deployment evidence"]
 ~~~
 
-### 17.1. Hồ sơ release mẫu
+### 17.1. Sample Release Record
 
 ~~~yaml
 release_id: DIGEST-LAB-EXAMPLE
@@ -997,55 +997,55 @@ rollback_digest: sha256:REPLACE_WITH_PREVIOUS_DIGEST
 decision: HOLD
 ~~~
 
-Không ghi `signature_status: PASS` hoặc `smoke_test_status: PASS` chỉ vì tài liệu mô tả kết quả kỳ vọng. Các trường là **kho chứa chứng cứ cần xác minh**, không phải chứng cứ tự phát sinh.
+Never mark `signature_status: PASS` or `smoke_test_status: PASS` simply because documentation lists expected results. Fields are **placeholders for verified evidence**, not self-filling proof.
 
-### 17.2. Build once và promote đúng artifact
+### 17.2. Build Once and Promote the Exact Artifact
 
-Nếu staging và production build lại từ cùng commit, base image, build tool và dependencies có thể đổi, làm hai digest khác nhau. Vì thế nên **build once, promote exact validated artifact** khi khả thi. Nếu copy/mirror/rebase tạo manifest mới, xác minh digest và bằng chứng của artifact **tại registry đích** trước deploy.
+Rebuilding in staging and production from the same commit can pull updated base images, build tools, or dependencies, producing two different digests. Therefore **build once and promote the exact validated artifact** whenever possible. If copying, mirroring, or rebasing generates a new manifest, re-verify the digest and artifact evidence **at the destination registry** before deploying.
 
-### 17.3. Những gate quan trọng
+### 17.3. Critical Release Gates
 
-| Gate | Bằng chứng | Khi thiếu/sai |
+| Gate | Evidence | If missing/invalid |
 |---|---|---|
-| Source/build identity | Commit, builder và workflow | HOLD |
-| Digest | Push output/registry manifest, repo đúng | HOLD |
-| Platform | Đúng OS/arch, index/child manifests khi cần | HOLD |
+| Source/build identity | Commit, builder, and workflow | HOLD |
+| Digest | Push output / registry manifest, exact repo | HOLD |
+| Platform | Matching OS/arch, index/child manifests as needed | HOLD |
 | Publisher | Registry trust, signature/provenance | HOLD |
-| Security | SBOM, CVE/secret/licensing checks | HOLD |
-| Registry access | CI push scope, CD pull scope, TLS | HOLD |
+| Security | SBOM, CVE/secret/license checks | HOLD |
+| Registry access | Scoped CI push, CD pull, TLS | HOLD |
 | Runtime target | Docker context/Engine/Compose image reference | HOLD |
-| Data | Secrets, volumes, DB schema/backup | HOLD |
-| Rollback | Previous digest còn pull được, RPO/RTO | HOLD |
-| Business test | HTTP/end-to-end/metrics theo SLO | HOLD |
+| Data | Secrets, volumes, DB schema/backups | HOLD |
+| Rollback | Previous digest still pullable, RPO/RTO | HOLD |
+| Business tests | HTTP/end-to-end/metrics meeting SLO | HOLD |
 
-**Không có một lệnh `docker push` hay `docker compose config` nào thay toàn bộ gate.**
+**No single `docker push` or `docker compose config` command substitutes for the full set of gates.**
 
-### 17.4. Credential của CI không được rơi vào image/log
+### 17.4. Keep CI Credentials Out of Images and Logs
 
-CI push identity và CD pull identity nên tách nhau. Token nên có scope nhỏ, thời hạn ngắn, qua secret manager/credential helper. Không dùng `docker login -p PASSWORD_LITERAL`, in `~/.docker/config.json` ra log, ghi secret trong `ARG/ENV` hay mount Docker socket vào container app không đáng tin.
+Separate CI push identities from CD pull identities. Use narrowly scoped, short-lived tokens managed through a secret manager or credential helper. Never run `docker login -p PASSWORD_LITERAL`, dump `~/.docker/config.json` to logs, embed secrets in `ARG/ENV`, or mount the Docker socket into untrusted application containers.
 
-## 18. Chẩn đoán sự cố push/pull/deploy theo tầng
+## 18. Layer-by-Layer Troubleshooting for Push/Pull/Deploy
 
-| Lỗi/triệu chứng | Tầng có thể lỗi | Cách xác minh và xử lý |
+| Error / symptom | Likely failing layer | Verification and remediation |
 |---|---|---|
-| `Cannot connect to Docker daemon` | Context/socket/SSH | Xác minh Engine identity và quyền |
-| Registry `/v2/` connection refused | Network/registry process | Kiểm registry container và host port 5005 |
-| HTTP registry bị gọi như HTTPS | Transport policy | Chỉ dùng sandbox localhost được phép; registry thật dùng TLS |
-| `x509 unknown authority` | PKI/trust chain | Cấp đúng CA, không bỏ TLS verify |
-| `401 unauthorized` | Chưa auth/token hết hạn | Cấp credential theo policy |
-| `403 denied` | Repository scope hoặc policy | Kiểm namespace, không dùng admin token bừa |
-| `manifest unknown` | Repo/tag/digest sai, đã xóa hoặc GC | Kiểm registry manifest và retention |
-| Overwrite tag bị từ chối | Immutable tag policy | Tạo release tag mới, không phá chính sách |
-| `no matching manifest for linux/arm64` | Platform | Build đúng platform hoặc index phù hợp |
-| Local image ID khác D1 | So sai đối tượng SHA | Phân biệt config ID với manifest digest |
-| Tag pull ra v2 nhưng container vẫn v1 | Runtime chưa recreate | Kiểm actual container và Compose model |
-| `docker compose restart` không lên v2 | Lifecycle | `up` để áp dụng image reference mới |
-| D1 pull fail sau overwrite tag | Retention, xóa manifest hoặc quyền | Kiểm D1 trên registry/mirror |
-| Registry push thành công, HTTP app lỗi | Runtime config/port/secret/DB/cgroup | Xem logs và business health |
-| Host curl fail trên remote Engine | Localhost không cùng máy | Kiểm ở daemon host, không mở HTTP registry ra mạng |
-| Host port 18092 bị chiếm | Conflict | Dừng đúng container lab cũ hoặc chọn port khác |
+| `Cannot connect to Docker daemon` | Context/socket/SSH | Verify Engine identity and permissions |
+| Registry `/v2/` connection refused | Network/registry process | Check registry container and host port 5005 |
+| HTTP registry queried over HTTPS | Transport policy | Use HTTP only on authorized localhost sandbox; real registries require TLS |
+| `x509 unknown authority` | PKI/trust chain | Supply the proper CA; never disable TLS verify |
+| `401 unauthorized` | Unauthenticated / expired token | Issue credentials per policy |
+| `403 denied` | Repository scope or policy | Check namespace permissions; avoid ad-hoc admin tokens |
+| `manifest unknown` | Wrong repo/tag/digest, deleted, or GC'd | Check registry manifest and retention |
+| Tag overwrite rejected | Immutable tag policy | Use a new release tag rather than bypassing policy |
+| `no matching manifest for linux/arm64` | Platform | Build for the target platform or multi-arch index |
+| Local image ID differs from D1 | Wrong SHA object compared | Distinguish config ID from manifest digest |
+| Tag pull fetches v2 yet container runs v1 | Runtime not recreated | Inspect running container and Compose model |
+| `docker compose restart` stays on v1 | Lifecycle | Run `up` to apply the updated image reference |
+| D1 pull fails after tag overwrite | Retention, deletion, or auth | Check D1 on registry/mirror |
+| Push succeeds yet app HTTP fails | Runtime config/port/secret/DB/cgroup | Inspect logs and business health |
+| Host curl fails on remote Engine | Localhost on wrong machine | Test from daemon host; never expose HTTP registry on network |
+| Host port 18092 already in use | Port conflict | Stop the conflicting lab container or pick another port |
 
-### 18.1. Chỉ đọc trước khi sửa
+### 18.1. Read-Only Checks Before Changing Anything
 
 ~~~bash
 docker context show
@@ -1056,13 +1056,13 @@ docker port digest-lab-registry 5000
 curl -i http://127.0.0.1:5005/v2/
 ~~~
 
-Trong shell Bash đã đặt `REF`:
+In a Bash shell with `REF` set:
 
 ~~~bash
 docker image inspect "${REF}" --format '{{json .RepoDigests}}'
 ~~~
 
-Với Compose:
+For Compose:
 
 ~~~bash
 docker compose -f compose.pin.yaml --env-file .env.pin config --quiet
@@ -1070,92 +1070,92 @@ docker compose -f compose.pin.yaml --env-file .env.pin config --images
 docker compose -f compose.pin.yaml --env-file .env.pin ps
 ~~~
 
-`docker compose config --quiet` kiểm model, không kiểm chữ ký, certificate registry hoặc runtime response. Không chia sẻ logs/config/inspect chứa credentials thật ra ticket công khai.
+`docker compose config --quiet` validates the model only; it does not check image signatures, registry certificates, or runtime responses. Never paste logs, configs, or inspects containing real credentials into public tickets.
 
-### 18.2. Push thành công không có nghĩa deploy thành công
+### 18.2. A Successful Push Does Not Mean a Successful Deploy
 
-`docker push` đưa artifact tới registry; nó không tạo/recreate application container. `docker pull` chuẩn bị artifact trong Engine; nó cũng không bảo đảm app listening/healthy. `docker compose up` hoặc orchestrator thực hiện runtime action; cần **smoke từ client thực và metrics** mới kết luận service đạt.
+`docker push` uploads an artifact to the registry; it neither creates nor recreates application containers. `docker pull` stages an artifact on the Engine; it does not ensure the app is listening or healthy. `docker compose up` or an orchestrator performs runtime changes; **real client smoke tests and metrics** are still required before declaring the service healthy.
 
-### 18.3. Pull đúng digest chưa chứng minh image an toàn
+### 18.3. Pulling the Exact Digest Does Not Prove Image Safety
 
-Image có thể được push hợp lệ nhưng chứa mã độc, base image EOL hoặc dependency dễ bị tấn công. Manifest digest chỉ đảm bảo định danh; security policy cần review source, provenance, signature/SBOM/scan và quyền runtime đúng chính artifact đó.
+An image can be cleanly pushed yet contain malware, an EOL base image, or vulnerable dependencies. A manifest digest only guarantees content identity; security policy still requires inspecting source, provenance, signatures/SBOM/scans, and runtime privileges for that exact artifact.
 
-## 19. Runbook phát hành và rollback theo digest
+## 19. Digest-Based Release and Rollback Runbook
 
-### 19.1. Trước release
+### 19.1. Pre-Release
 
-1. Kiểm Docker context/Engine đích và registry/repository có quyền.
-2. Ghi commit, Dockerfile/base image, builder, platform.
-3. Build/test image và scan theo chính sách; không để secret vào context.
-4. Push và lưu **manifest digest do registry trả**.
-5. Xác minh approved digest, signature/provenance và retention.
-6. Đảm bảo Engine đích pull được đúng `repo@digest`.
-7. Kiểm Compose/config/secret/volume/DB schema/backup/ingress.
-8. Lưu previous digest, nguồn pull, cấu hình trước release và quyền rollback.
-9. Chỉ chuyển từ HOLD sang APPROVED nếu các gate bắt buộc đạt.
+1. Verify target Docker context/Engine and authorized registry/repository.
+2. Record commit, Dockerfile/base image, builder, and platform.
+3. Build/test and scan the image per policy; keep secrets out of build context.
+4. Push and record the **registry-returned manifest digest**.
+5. Verify approved digest, signature/provenance, and retention.
+6. Confirm the target Engine can pull `repo@digest`.
+7. Check Compose/config/secrets/volumes/DB schema/backups/ingress.
+8. Save the previous digest, pull source, pre-release config, and rollback authorization.
+9. Transition from HOLD to APPROVED only once mandatory gates pass.
 
-### 19.2. Trong release
+### 19.2. During Release
 
-1. Deploy bằng `repository@digest`, không dùng tag mutable làm source of truth.
-2. Kiểm Compose rendered model/orchestrator spec chứa đúng digest.
-3. So container runtime/reference với approved artifact và platform.
-4. Gọi HTTP/business từ đúng client, kiểm errors/latency/log/metrics.
-5. Nếu thất bại, dừng rollout, phân loại lỗi image/config/network/data.
-6. Rollback/repair theo runbook và quyền được duyệt, không xóa volume.
-7. Lưu evidence cả trước và sau thay đổi.
+1. Deploy using `repository@digest`, never mutable tags as the source of truth.
+2. Confirm the rendered Compose model or orchestrator spec holds the exact digest.
+3. Compare the running container reference against the approved artifact and platform.
+4. Test HTTP/business endpoints from the right client and check errors, latency, logs, and metrics.
+5. On failure, halt rollout and classify the fault (image/config/network/data).
+6. Roll back or repair following the approved runbook without deleting volumes.
+7. Preserve both before and after evidence.
 
-### 19.3. Sau release
+### 19.3. Post-Release
 
 ~~~text
-Release ID: [điền]
-Registry/repository: [điền]
-Approved digest: [điền]
-Deployed reference: [điền]
-Platform: [điền]
-Docker Engine/context: [điền]
-Container/service IDs: [điền]
-Config/secret versions: [chỉ reference]
-Database schema/backup: [điền]
+Release ID: [fill in]
+Registry/repository: [fill in]
+Approved digest: [fill in]
+Deployed reference: [fill in]
+Platform: [fill in]
+Docker Engine/context: [fill in]
+Container/service IDs: [fill in]
+Config/secret versions: [references only]
+Database schema/backup: [fill in]
 Smoke test: PASS / FAIL / NOT_RUN
 Performance/SLO: PASS / FAIL / NOT_RUN
 Previous digest pullable: YES / NO / UNKNOWN
-Owner/approver: [điền]
+Owner/approver: [fill in]
 ~~~
 
-Nếu chưa đo, giữ `NOT_RUN`/`UNKNOWN`, không tự điền PASS theo ví dụ.
+If not yet measured, leave `NOT_RUN`/`UNKNOWN`; never copy PASS from examples.
 
-## 20. Nghiệm thu lab: ba thuộc tính độc lập
+## 20. Lab Acceptance: Three Independent Properties
 
-| Thuộc tính | Bằng chứng bắt buộc |
+| Property | Required evidence |
 |---|---|
-| **Registry có artifact thật** | `docker push` v1 và v2 kèm D1/D2, không chỉ `docker image ls` |
-| **Tag mutable đã chuyển** | `repo:demo` ban đầu D1 rồi D2; tag mới chạy HTTP v2 |
-| **Digest pin giữ đúng phiên bản** | Sau tag chuyển D2, recreate `repo@D1` vẫn HTTP v1 |
+| **Registry holds real artifacts** | `docker push` of v1 and v2 with D1/D2, not just `docker image ls` |
+| **Mutable tag moved** | `repo:demo` originally D1 then D2; updated tag serves HTTP v2 |
+| **Digest pin preserves exact version** | After tag shifts to D2, recreating `repo@D1` still serves HTTP v1 |
 
-Bảng ghi kết quả:
+Result sheet:
 
-| Test | Kỳ vọng | Bằng chứng người học |
+| Test | Expected | Learner evidence |
 |---|---|---|
-| Docker context | Đúng Engine sandbox | [điền] |
-| Registry loopback | `GET /v2/` HTTP 200 | [điền] |
-| Build v1 | Image version v1 | [điền] |
-| Push v1 | D1 64 hex hợp lệ | [điền] |
-| Pull/run D1 | HTTP v1 ở 18091 | [điền] |
-| Push v2 cùng `:demo` | D2 khác D1 | [điền] |
-| Run tag mới | HTTP v2 ở 18092 | [điền] |
-| Recreate từ D1 | HTTP **v1** dù tag đã là v2 | [điền] |
-| Compose pin D1 | `config --images` chứa D1; HTTP v1 | [điền] |
-| Compose pin D2 | Image D2; HTTP v2 | [điền] |
-| Compose rollback D1 | Image D1; HTTP v1 | [điền] |
-| Security | Không public HTTP registry, không privileged | [điền] |
+| Docker context | Exact sandbox Engine | [fill in] |
+| Loopback registry | `GET /v2/` HTTP 200 | [fill in] |
+| Build v1 | Image version v1 | [fill in] |
+| Push v1 | Valid 64-hex D1 | [fill in] |
+| Pull/run D1 | HTTP v1 on 18091 | [fill in] |
+| Push v2 to same `:demo` | D2 differs from D1 | [fill in] |
+| Run updated tag | HTTP v2 on 18092 | [fill in] |
+| Recreate from D1 | HTTP **v1** even after tag moved to v2 | [fill in] |
+| Compose pin D1 | `config --images` shows D1; HTTP v1 | [fill in] |
+| Compose pin D2 | Image D2; HTTP v2 | [fill in] |
+| Compose rollback D1 | Image D1; HTTP v1 | [fill in] |
+| Security | No public HTTP registry, no privileged containers | [fill in] |
 
-Nếu registry HTTP loopback không được hỗ trợ, có tag immutable hay không có quyền sử dụng Engine, ghi `SKIPPED/BLOCKED` với command và error đã redaction; **không bịa output PASS**.
+If loopback HTTP registries are prohibited by policy, tags are immutable, or Engine permissions prevent creating the registry container, record `SKIPPED/BLOCKED` with redacted commands and errors; **never fabricate PASS outputs**.
 
-## 21. Dọn dẹp an toàn và bảo vệ bằng chứng D1/D2
+## 21. Safe Cleanup and Protecting D1/D2 Evidence
 
-Dọn sau khi hoàn thành lab và đã lưu **digest D1/D2, log push, phiên bản HTTP trước/sau và Compose pinned reference**. Dọn tài nguyên phải dựa trên **inventory**, không chạy prune trên toàn Engine.
+Clean up only after completing the lab and saving **digests D1/D2, push logs, before/after HTTP responses, and Compose pinned references**. Clean up based on an **explicit inventory**, never an Engine-wide prune.
 
-### 21.1. Xác minh đúng Engine/project
+### 21.1. Verify the Exact Engine/Project
 
 ~~~bash
 docker context show
@@ -1164,34 +1164,34 @@ docker volume ls
 docker images
 ~~~
 
-Chỉ dọn khi xác nhận những tên `digest-lab-*` thực sự do bạn tạo và không bị người khác sử dụng. Với remote Docker context, các volume/container thuộc **remote Engine host**. Nếu bất kỳ tên nào trùng hệ thống không phải lab, dừng và nhờ quản trị viên xác định owner.
+Clean up only after confirming those `digest-lab-*` resources were created by you and aren't shared. With a remote Docker context, containers and volumes reside on the **remote Engine host**. If any name matches a non-lab resource, stop and verify ownership with an administrator.
 
-### 21.2. Dừng Compose service trước
+### 21.2. Stop the Compose Service First
 
-Trong thư mục chứa `compose.pin.yaml`:
+Inside the directory containing `compose.pin.yaml`:
 
 ~~~bash
 docker compose -f compose.pin.yaml --env-file .env.pin down
 ~~~
 
-Lệnh này chỉ quản lý Compose project `digest-lab-compose`, không phải registry container tạo trực tiếp bởi `docker run`. Không thêm `--volumes` vào thao tác dọn mặc định.
+This manages only the `digest-lab-compose` project, not the standalone registry container launched via `docker run`. Never add `--volumes` to routine cleanup.
 
-### 21.3. Dừng hai API containers nếu còn chạy
+### 21.3. Stop Both API Containers If Still Running
 
 ~~~bash
 docker ps -a --filter name=digest-lab-
 ~~~
 
-Chỉ với container lab vẫn tồn tại:
+Only for lab containers still present:
 
 ~~~bash
 docker stop digest-lab-v1
 docker stop digest-lab-v2
 ~~~
 
-Các API containers được tạo bằng `docker run --rm` nên dừng sẽ xóa instance. `docker stop` báo “no such container” nếu `digest-lab-v2` đã dừng từ trước là điều có thể xảy ra; không chuyển sang `docker rm -f` trên tên container không thuộc bài.
+Because the API containers used `docker run --rm`, stopping them removes those instances. `docker stop` reporting "no such container" if `digest-lab-v2` was stopped earlier is normal; never escalate to `docker rm -f` on non-lab container names.
 
-### 21.4. Xóa registry container, **mặc định giữ named volume**
+### 21.4. Remove the Registry Container, **Keep the Named Volume by Default**
 
 ~~~bash
 docker stop digest-lab-registry
@@ -1199,167 +1199,167 @@ docker rm digest-lab-registry
 docker volume inspect digest-lab-registry-data
 ~~~
 
-Sau `docker rm`, named volume chứa manifests D1/D2 vẫn có thể tồn tại. Nó giúp tái hiện bài lab sau này bằng cách dựng lại registry container trên cùng volume. **Giữ volume không tạo bản backup off-host**; mất host có thể mất cả registry lab.
+After `docker rm`, the named volume holding manifests D1/D2 still persists, letting you replay the lab later by starting a fresh registry container attached to the same volume. **Keeping a volume does not create an off-host backup**; losing the host still loses the lab registry.
 
-### 21.5. Xóa volume nếu đã xác nhận không cần artifact
+### 21.5. Remove the Volume Only Once Confirmed No Longer Needed
 
-Chỉ khi chắc chắn `digest-lab-registry-data` được tạo riêng cho lab này, không chứa dữ liệu cần giữ, không còn container đang mount và bạn đã lưu evidence:
+Only when certain `digest-lab-registry-data` belongs exclusively to this lab, holds nothing worth keeping, has no containers mounting it, and all evidence has been saved:
 
 ~~~bash
-# XÓA DỮ LIỆU REGISTRY LAB — chỉ chạy khi được phép.
+# DELETES LAB REGISTRY DATA — run only when authorized.
 docker volume rm digest-lab-registry-data
 ~~~
 
-Sau đó D1/D2 có thể **không còn pull được** từ registry lab vừa xóa; đây là kết quả dự kiến. Không dùng `docker volume prune`, `docker image prune -a` hay `docker system prune -a --volumes` để dọn “sạch” những tài nguyên khác của host.
+Afterward D1/D2 may **no longer be pullable** from the deleted lab registry; that is expected. Never run `docker volume prune`, `docker image prune -a`, or `docker system prune -a --volumes` to sweep away unrelated host resources.
 
-### 21.6. Có cần xóa images trong Engine?
+### 21.6. Do You Need to Delete Images on the Engine?
 
-Không bắt buộc. Docker có thể giữ v1/v2/base image ở local cache. Việc dọn image cần chính sách disk/retention và kiểm những containers đang tham chiếu image; không xóa image đang phục vụ service khác chỉ vì nó có layer giống bài lab.
+Not required. Docker may retain v1/v2/base images in local cache. Image cleanup requires disk/retention policies and checks for containers referencing each image; never delete images used by other services just because they share layers with the lab.
 
-## 22. Tình huống production: cùng tag, khác digest và sai platform
+## 22. Production Scenario: Same Tag, Different Digest, and Wrong Platform
 
-**Bối cảnh:** CI build API Java bằng BuildKit trên Linux AMD64, push `registry.example.com/team/api:stable`. Staging triển khai lúc 08:00 khi tag trỏ `D1`. Một pipeline khác push lại `:stable` lúc 09:00 thành `D2` nhưng không có bản ghi approval. Production pull `:stable` lúc 09:30 và chạy một image khác staging. Một worker ARM64 khác lại báo `no matching manifest` vì artifact chỉ có AMD64. Khi production xuất hiện lỗi, quản trị viên định rollback bằng `docker compose restart`, rồi phát hiện API vẫn lỗi. Registry retention đã xóa manifest D1 sau khi tag không còn trỏ đến nó.
+**Context:** CI builds a Java API using BuildKit on Linux AMD64 and pushes `registry.example.com/team/api:stable`. Staging deploys at 08:00 when the tag points to `D1`. Another pipeline overwrites `:stable` at 09:00 with `D2` without an approval record. Production pulls `:stable` at 09:30 and ends up running a different image from staging. Meanwhile an ARM64 worker fails with `no matching manifest` because the artifact was AMD64-only. When production errors spike, an operator tries rolling back via `docker compose restart` and finds the API still broken. Registry retention already purged manifest D1 after the tag moved away from it.
 
-### 22.1. Phân tách các sự cố
+### 22.1. Decomposing the Incidents
 
-| Sự cố | Nguyên nhân cần kiểm | Tác động |
+| Incident | Cause to inspect | Impact |
 |---|---|---|
-| Staging v1, production v2 | Mutable tag trôi D1→D2 | Artifact được test khác artifact deploy |
-| ARM64 pull fail | Không có image index/child ARM64 | Worker không chạy được |
-| Restart vẫn lỗi | Restart không thay image/container config | Không rollback được bằng restart |
-| D1 không pull được | Retention/GC đã xóa manifest | Digest cố định nhưng artifact không còn |
-| Release không có approval D2 | Thiếu supply-chain/change-control gate | Không xác minh được tác giả/builder/image đúng |
-| Rollback app chưa chắc sửa hết | Config/DB schema cũng có thể đã đổi | Cần kế hoạch phục hồi toàn hệ thống |
+| Staging v1, production v2 | Mutable tag drifted D1→D2 | Tested artifact differs from deployed artifact |
+| ARM64 pull fails | Missing ARM64 image index/child manifest | Worker fails to start |
+| Restart keeps failing | Restart does not change image or container config | Cannot roll back via restart |
+| D1 cannot be pulled | Retention/GC removed manifest | Digest was fixed yet artifact is gone |
+| Unapproved D2 release | Missing supply-chain/change-control gate | Cannot verify author, builder, or image validity |
+| App rollback may not fix all | Config/DB schema may also have changed | Full-system recovery plan required |
 
-### 22.2. Đề xuất quy trình khắc phục
+### 22.2. Proposed Recovery Sequence
 
-1. Dừng rollout, giữ logs/manifest evidence, không xóa cache/volumes.
-2. Đối chiếu `:stable` hiện trả digest nào, lưu media type/index/platform.
-3. Kiểm D1 có còn ở registry/mirror/backup hay không; **không bịa lại D1 từ config ID**.
-4. Xác định image version của từng container đang chạy và platform thực.
-5. Nếu D1 còn và được duyệt, deploy reference `repo@D1` bằng recreate có kiểm soát.
-6. Nếu D1 không còn, quyết định fix-forward hoặc một bản rollback artifact khác **đã được duyệt**; không pull image ngẫu nhiên.
-7. Thiết lập artifact promotion cùng digest giữa staging/prod.
-8. Build/test đa platform hoặc giới hạn scheduling đúng platform có hỗ trợ.
-9. Bật immutability/retention cho release artifact, record signature/provenance và có monitor.
-10. Kiểm business SLO, dữ liệu/DB schema và khả năng rollback trước khi đóng incident.
+1. Halt rollout, preserve logs/manifest evidence, and do not wipe caches or volumes.
+2. Check which digest `:stable` currently resolves to, capturing media type/index/platform.
+3. Check whether D1 still exists in the registry, mirror, or backup; **never fabricate D1 from a config ID**.
+4. Identify the running image version and actual platform on every container.
+5. If D1 remains available and approved, deploy `repo@D1` via controlled recreate.
+6. If D1 is gone, decide between fix-forward or another **vetted** rollback artifact; never pull an unverified image at random.
+7. Establish same-digest artifact promotion between staging and production.
+8. Build/test multi-platform or constrain scheduling to supported platforms.
+9. Enable immutability/retention on release artifacts, record signatures/provenance, and monitor.
+10. Validate business SLOs, data/DB schema, and rollback readiness before closing the incident.
 
-### 22.3. Không nhầm backup image với backup dữ liệu
+### 22.3. Never Confuse Image Backups With Data Backups
 
-Giữ manifest D1 giúp truy xuất image v1, nhưng **không hoàn tác database transaction hoặc schema migration**. Những yếu tố này cần backup/restore/RPO/RTO riêng; nếu DB v2 không còn tương thích v1, rollback image đơn thuần có thể gây lỗi khác.
+Keeping manifest D1 lets you retrieve image v1, yet **it does not undo database transactions or schema migrations**. Those require dedicated backup/restore/RPO/RTO procedures; if DB v2 is incompatible with v1, rolling back the image alone can trigger new failures.
 
-### 22.4. Bằng chứng tối thiểu một incident record
+### 22.4. Minimum Fields for an Incident Record
 
 ~~~text
-Release/incident ID: [điền]
-Expected digest + platform: [điền]
-Observed tag digest before/after: [điền]
-Actual container references and IDs: [điền]
-Registry response + media type: [điền]
-Signature/provenance approval result: [điền]
-Previous manifest still pullable?: [điền]
-DB schema/config/secret versions: [điền]
-Business error and SLO: [điền]
-Root cause, corrective action, rollback result: [điền]
+Release/incident ID: [fill in]
+Expected digest + platform: [fill in]
+Observed tag digest before/after: [fill in]
+Actual container references and IDs: [fill in]
+Registry response + media type: [fill in]
+Signature/provenance approval result: [fill in]
+Previous manifest still pullable?: [fill in]
+DB schema/config/secret versions: [fill in]
+Business error and SLO: [fill in]
+Root cause, corrective action, rollback result: [fill in]
 ~~~
 
-## 23. Bài tập và rubric đánh giá
+## 23. Assignments and Evaluation Rubric
 
-### 23.1. Nhiệm vụ bắt buộc
+### 23.1. Mandatory Tasks
 
-Người học tự thực hiện các bước của bài **trên Engine sandbox** và nộp:
+Learners execute the lab steps **on a sandbox Engine** and submit:
 
-1. `Dockerfile` và `app.py` cho API có version v1/v2.
-2. Kết quả dựng registry loopback, không expose ra LAN/Internet.
-3. Push v1 với log `D1` và repository đúng.
-4. Pull/run `repository@D1`, HTTP trả v1.
-5. Push v2 cùng mutable tag `:demo`, log `D2` khác D1.
-6. HTTP container chạy tag hiện tại trả v2.
-7. Recreate `repository@D1` sau khi tag đã đổi, HTTP vẫn trả v1.
-8. Compose pin theo D1 và D2, rồi rollback D1 bằng `up` thay vì `restart`.
-9. Bảng phân biệt local image ID, manifest digest và index digest.
-10. Đề xuất đăng nhập registry thật qua TLS/pull-only/push-scoped identities và retention.
-11. Bảng chẩn đoán khi registry trả 401, TLS error, manifest unknown hoặc platform mismatch.
-12. Cleanup chỉ với tài nguyên lab, không prune toàn Engine.
+1. `Dockerfile` and `app.py` for the v1/v2 API.
+2. Evidence of running a loopback registry without exposing it to LAN/Internet.
+3. v1 push log showing `D1` and the exact repository.
+4. Pulling/running `repository@D1`, with HTTP returning v1.
+5. v2 push to the same mutable `:demo` tag, with log showing `D2` differing from D1.
+6. HTTP from a container running the moved tag returning v2.
+7. Recreating `repository@D1` after the tag moved, with HTTP still returning v1.
+8. Compose pinning for D1 and D2, followed by rolling back to D1 with `up` rather than `restart`.
+9. A table distinguishing local image ID, manifest digest, and index digest.
+10. A design for authenticating to a real registry over TLS using pull-only / push-scoped identities and retention.
+11. A diagnostic table for registry 401, TLS errors, manifest unknown, and platform mismatch.
+12. Cleanup strictly limited to lab resources, without Engine-wide pruning.
 
-### 23.2. Rubric 100 điểm
+### 23.2. 100-Point Rubric
 
-| Tiêu chí | Điểm tối đa | Điều kiện đạt |
+| Criterion | Max points | Passing condition |
 |---|---:|---|
-| Sandbox, context, scope an toàn | 10 | Đúng Engine, loopback-only, không chạm production |
-| Dockerfile/ứng dụng và bản build v1 | 10 | Image chạy non-root, trả JSON version v1 |
-| Push + ghi D1 đúng | 15 | Manifest digest thật từ registry |
-| Pin/pull/run v1 theo D1 | 15 | Reference đúng và HTTP v1 |
-| Tag mutable v1→v2 | 10 | D2 khác D1, tag pull trả v2 |
-| Recreate D1 sau tag đổi | 10 | HTTP vẫn v1 và có evidence |
-| Compose pin/rollback | 10 | D1→D2→D1 dùng up/recreate, không chỉ restart |
-| Phân biệt image/config/index/platform | 5 | Không dùng local image ID thay manifest digest |
-| Registry auth, supply chain, retention | 10 | HTTPS/IAM/approval, giữ artifact rollback |
-| Cleanup và báo cáo trước/sau | 5 | Không xóa volume/image ngoài lab |
-| **Tổng** | **100** | Bằng chứng thật, không tự điền PASS |
+| Sandbox, context, safe scope | 10 | Correct Engine, loopback-only, zero production impact |
+| Dockerfile/app and v1 build | 10 | Image runs non-root, returns JSON version v1 |
+| Push + accurate D1 capture | 15 | Real manifest digest from the registry |
+| Pin/pull/run v1 by D1 | 15 | Valid reference and HTTP v1 |
+| Mutable tag v1→v2 | 10 | D2 != D1, tag pull returns v2 |
+| Recreate D1 after tag moves | 10 | HTTP stays v1 with evidence |
+| Compose pin/rollback | 10 | D1→D2→D1 via up/recreate, not just restart |
+| Image/config/index/platform distinction | 5 | Local image ID not confused with manifest digest |
+| Registry auth, supply chain, retention | 10 | HTTPS/IAM/approval, rollback artifact retention |
+| Cleanup and before/after reporting | 5 | No deletion of non-lab volumes/images |
+| **Total** | **100** | Genuine evidence, never self-filling PASS |
 
-Nếu HTTP loopback registry bị policy cấm hoặc Engine không cho phép tạo registry container, ghi `BLOCKED/SKIPPED` với chứng cứ và trình bày phương án dùng HTTPS sandbox registry. Không được hạ security policy chỉ để lấy đủ điểm.
+If policy forbids loopback HTTP registries or Engine permissions prohibit creating a registry container, record `BLOCKED/SKIPPED` with evidence and propose a plan using an authorized HTTPS sandbox registry. Never lower security controls merely to score full marks.
 
-### 23.3. Bài tập mở rộng
+### 23.3. Extension Exercises
 
-**A. Hai máy khác nhau:** dùng registry HTTPS sandbox và hai Engines có quyền độc lập. Build/push trên Engine A, pull `repo@D1` trên Engine B, verify version v1 và cho biết layer cache ở B có ảnh hưởng tới digest selector không.
+**A. Two distinct machines:** using an HTTPS sandbox registry and two authorized Engines, build/push on Engine A, pull `repo@D1` on Engine B, verify version v1, and explain whether layer cache on Engine B alters the digest selector.
 
-**B. Hai CPU architectures:** publish một OCI image index cho `linux/amd64` và `linux/arm64`, ghi index digest và hai child manifest digests. Phân tích vì sao cùng index digest không đồng nghĩa executable bytes giống nhau.
+**B. Two CPU architectures:** publish an OCI image index for `linux/amd64` and `linux/arm64`, record the index digest and both child manifest digests, and analyze why having the same index digest does not mean identical executable bytes.
 
-**C. Retention:** tạo kế hoạch giữ ít nhất ba release đã phê duyệt, kiểm khả năng pull từng digest, mô phỏng trên giấy việc registry GC D1 và ứng phó RTO/RPO.
+**C. Retention:** design a policy retaining at least three approved releases, verify pullability of each digest, run a tabletop simulation of registry GC removing D1, and reconcile with RTO/RTO requirements.
 
-**D. Supply-chain approval:** định nghĩa các gates kiểm publisher identity, signature, provenance, SBOM, CVE, secrets, platform và previous digest pullability. Giải thích khi nào release phải HOLD dù `docker push` thành công.
+**D. Supply-chain approval:** define gates checking publisher identity, signature, provenance, SBOM, CVEs, secrets, platform, and previous-digest pullability. Explain when a release must HOLD even after `docker push` succeeds.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-- **Tag và digest có cùng ý nghĩa không?** Không; tag có thể retarget, digest định danh nội dung manifest/index.
-- **`docker tag` có upload image lên registry không?** Không, cần `docker push`.
-- **`docker image ls` có chứng minh registry đã nhận image không?** Không.
-- **D1 lấy từ `docker image inspect .Id` có chắc đúng không?** Không; `.Id` thường là config ID, khác manifest digest.
-- **RepoDigests có thể chứa nhiều giá trị không?** Có, phải chọn đúng repository.
-- **`docker push` thành công có chứng minh app đã deployed không?** Không.
-- **Tag `:demo` chuyển sang D2 thì container đang chạy D1 có tự thành v2 không?** Không.
-- **`docker restart` có pull tag mới không?** Không theo ý nghĩa recreate image.
-- **Sau v2 push, `repository@D1` thường chọn image nào?** Image manifest D1, nếu registry còn cung cấp.
-- **Có thể pull theo digest nếu registry đã xóa D1 không?** Không bảo đảm; cần retention/mirror.
-- **Có thể chạy lại bằng D1 nhưng môi trường/DB khác làm app hỏng không?** Có.
-- **Digest có thay chữ ký/provenance không?** Không.
-- **Registry HTTPS có thay thế vulnerability scanning không?** Không.
-- **Có nên tắt TLS verify để push lên registry thật không?** Không.
-- **Có nên mở registry HTTP lab ra `0.0.0.0` không?** Không.
-- **Registry 401/403 có nhất thiết do sai digest không?** Không; có thể credentials/IAM scope.
-- **Tag immutable bị từ chối overwrite thì có nên tắt immutability không?** Không; dùng release tag mới theo policy.
-- **Multi-platform index digest có bằng child image manifest digest không?** Không.
-- **`docker run --platform` có luôn chạy được kiến trúc khác host không?** Không; có thể thiếu manifest/emulation.
-- **Sao same index digest trên AMD64/ARM64 có executable bytes khác?** Vì index trỏ child manifests khác.
-- **`docker compose restart` có áp dụng `image: repo@D2` vừa đổi không?** Không; cần up/recreate.
-- **`docker compose config --images` chứng minh image đã được pull chưa?** Không; chỉ liệt kê reference trong model.
-- **`pull_policy: always` tự xác thực image signature không?** Không.
-- **Rollback image có undo schema migration hoặc external writes không?** Không.
-- **Dùng cùng digest giữa staging/prod có bảo đảm cùng runtime config không?** Không.
-- **Nên lưu những gì cho audit?** Repo/digest/platform, commit/build, signatures, registry, target, runtime reference, data/config, approval và smoke.
-- **Trong bài lab, nên xóa named volume ngay khi còn muốn test D1 không?** Không; volume chứa registry manifests.
-- **Có được coi output ví dụ `sha256:<...>` là digest thật không?** Không.
-- **Kết quả nào chứng minh mục tiêu chính?** Sau tag chuyển D2, recreate từ `repo@D1` vẫn trả v1.
+- **Do tag and digest have the same semantics?** No; a tag can be retargeted, whereas a digest identifies manifest/index content.
+- **Does `docker tag` upload an image to the registry?** No, `docker push` is required.
+- **Does `docker image ls` prove the registry received the image?** No.
+- **Is a D1 taken from `docker image inspect .Id` guaranteed right?** No; `.Id` is normally the config ID, different from the manifest digest.
+- **Can `RepoDigests` hold multiple values?** Yes; you must select the entry for the exact repository.
+- **Does a successful `docker push` prove the app is deployed?** No.
+- **When `:demo` moves to D2, does a container already running D1 switch to v2?** No.
+- **Does `docker restart` pull a new tag?** Not in the sense of recreating with a new image.
+- **After v2 is pushed, which image does `repository@D1` select?** Manifest D1, provided the registry still serves it.
+- **Can you pull by digest if the registry already deleted D1?** Not guaranteed; retention or mirroring is required.
+- **Can recreating from D1 still break if the environment or DB changed?** Yes.
+- **Does a digest replace signatures and provenance?** No.
+- **Does an HTTPS registry replace vulnerability scanning?** No.
+- **Should you disable TLS verification to push to a real registry?** No.
+- **Should you bind the lab HTTP registry on `0.0.0.0`?** No.
+- **Does a registry 401/403 always mean a wrong digest?** No; it can be credentials or IAM scope.
+- **If an immutable tag rejects an overwrite, should you disable immutability?** No; use a new release tag per policy.
+- **Does a multi-platform index digest equal a child platform manifest digest?** No.
+- **Can `docker run --platform` always run foreign host architectures?** No; manifests or emulation may be unavailable.
+- **Why can the same index digest yield different executable bytes on AMD64 vs ARM64?** Because the index points to different child platform manifests.
+- **Does `docker compose restart` apply a newly edited `image: repo@D2`?** No; `up`/recreate is required.
+- **Does `docker compose config --images` prove the image has been pulled?** No; it only prints references from the model.
+- **Does `pull_policy: always` verify image signatures automatically?** No.
+- **Does an image rollback undo schema migrations or external writes?** No.
+- **Does sharing a digest between staging and prod guarantee identical runtime config?** No.
+- **What should be retained for audits?** Repo/digest/platform, commit/build, signatures, registry, target, runtime reference, data/config, approval, and smoke test results.
+- **In this lab, should you delete the named volume while still intending to test D1?** No; the volume stores the registry manifests.
+- **Can example `sha256:<...>` placeholders be treated as real digests?** No.
+- **Which result proves the core objective?** After the tag moves to D2, recreating from `repo@D1` still serves v1.
 
-**Kết luận:** Đẩy image lên registry và chạy lại theo digest gồm **hai hợp đồng phải xác minh**: registry thật sự giữ đúng manifest/index content, và môi trường triển khai thật sự chọn `repository@sha256:<digest>` đã được phê duyệt. Tag thuận tiện cho con người nhưng có thể đổi; digest giữ định danh nội dung khi artifact còn tồn tại. Lab v1→D1, v2→D2 và recreate D1 sau khi tag đã đổi giúp chứng minh khác biệt đó. Với production, tính tái lập còn cần **platform compatibility, signature/provenance, IAM/TLS, registry retention, dữ liệu/config và rollback có kiểm chứng**; chỉ có digest không tự tạo HA hoặc bảo đảm application an toàn.
+**Conclusion:** Pushing an image to a registry and re-running by digest involves **two contracts to verify**: the registry genuinely retains the exact manifest/index content, and the deployment environment explicitly selects the approved `repository@sha256:<digest>`. Tags are human-friendly yet mutable; digests preserve content identity as long as the artifact persists. The v1→D1, v2→D2, and post-tag-move D1-recreate flow proves that difference. In production, reproducibility also relies on **platform compatibility, signatures/provenance, IAM/TLS, registry retention, data/config management, and verified rollbacks**; a digest alone neither creates HA nor guarantees application safety.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Docker image push](https://docs.docker.com/reference/cli/docker/image/push/): image references và push.
-- [Docker Docs — Docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): lấy image theo tag/digest.
-- [Docker Docs — Docker image tag](https://docs.docker.com/reference/cli/docker/image/tag/): gắn tên tham chiếu local.
-- [Docker Docs — Docker container run](https://docs.docker.com/reference/cli/docker/container/run/): tạo container từ image reference.
-- [Docker Docs — Docker login](https://docs.docker.com/reference/cli/docker/login/): registry auth và credential helpers.
-- [Docker Docs — Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspect registry manifest/index.
-- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): multi-architecture image/index.
-- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance/SBOM.
-- [Docker Docs — Dockerfile best practices](https://docs.docker.com/build/building/best-practices/): bảo mật/reproducibility của build.
-- [Docker Docs — Docker Compose image/service reference](https://docs.docker.com/reference/compose-file/services/): `image` và `pull_policy`.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): interpolation và kiểm model.
-- [Docker Docs — Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): tạo/recreate services theo model.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): đúng Engine local/remote.
-- [OCI Image Specification](https://github.com/opencontainers/image-spec): manifest, index, config và layer content descriptors.
-- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): Registry API và nội dung manifest/blob.
+- [Docker Docs — Docker image push](https://docs.docker.com/reference/cli/docker/image/push/): image references and pushing.
+- [Docker Docs — Docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): pulling images by tag or digest.
+- [Docker Docs — Docker image tag](https://docs.docker.com/reference/cli/docker/image/tag/): attaching local reference names.
+- [Docker Docs — Docker container run](https://docs.docker.com/reference/cli/docker/container/run/): creating containers from image references.
+- [Docker Docs — Docker login](https://docs.docker.com/reference/cli/docker/login/): registry authentication and credential helpers.
+- [Docker Docs — Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspecting registry manifests and indexes.
+- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): multi-architecture images and indexes.
+- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance and SBOMs.
+- [Docker Docs — Dockerfile best practices](https://docs.docker.com/build/building/best-practices/): build security and reproducibility.
+- [Docker Docs — Docker Compose image/service reference](https://docs.docker.com/reference/compose-file/services/): `image` and `pull_policy`.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): interpolation and model validation.
+- [Docker Docs — Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): creating and recreating services from the model.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): targeting exact local/remote Engines.
+- [OCI Image Specification](https://github.com/opencontainers/image-spec): manifest, index, config, and layer content descriptors.
+- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): Registry API and manifest/blob content.
 
-Output/semantics cụ thể có thể phụ thuộc phiên bản Docker Engine/Compose/Buildx, registry distribution, platform, backend network và retention policy. Khi dùng cho môi trường thật, **xác minh trên đúng Engine/registry được cấp quyền, ghi digest thực từ registry và kiểm bằng chứng runtime**, không lấy giá trị placeholder hoặc kết quả kỳ vọng trong bài làm bằng chứng triển khai thành công.
+Exact outputs and semantics can depend on Docker Engine/Compose/Buildx versions, registry distribution, platform, backend networking, and retention policies. For real systems, **verify against the exact authorized Engine/registry, record the real digest from the registry, and validate runtime evidence** rather than treating placeholders or expected sample outputs as proof of successful deployment.

@@ -1,22 +1,22 @@
-# Quản lý mount, filesystem và dung lượng với collection tương ứng
+# Managing Mounts, Filesystems, and Storage Capacity with the Right Collections
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Máy chủ Linux thường dùng ổ đĩa block, phân vùng, LVM, filesystem như ext4/XFS và mount point. Khi triển khai hoặc mở rộng dung lượng, người vận hành cần thực hiện đúng thứ tự và xác nhận thiết bị đích trước khi ghi cấu trúc dữ liệu. Chọn nhầm ổ đĩa khi tạo partition hoặc filesystem có thể làm mất khả năng truy cập dữ liệu cũ.
+Linux servers commonly use block devices, partitions, LVM, filesystems such as ext4/XFS, and mount points. When provisioning or expanding capacity, operators must execute steps in the right order and verify target devices before writing data structures. Selecting the wrong disk when creating a partition or filesystem can make existing data inaccessible.
 
-Ansible có các module chuyên dụng trong những collection khác nhau:
+Ansible provides dedicated modules across different collections:
 
-- `community.general.parted` quản lý bảng phân vùng và partition.
-- `community.general.lvg` quản lý LVM volume group và physical volume.
-- `community.general.lvol` quản lý logical volume.
-- `community.general.filesystem` tạo filesystem và hỗ trợ mở rộng một số loại.
-- `ansible.posix.mount` quản lý mount đang hoạt động và cấu hình trong `/etc/fstab`.
+- `community.general.parted` manages partition tables and partitions.
+- `community.general.lvg` manages LVM volume groups and physical volumes.
+- `community.general.lvol` manages logical volumes.
+- `community.general.filesystem` creates filesystems and supports resizing certain types.
+- `ansible.posix.mount` manages active mounts and `/etc/fstab` entries.
 
-Sau bài học, bạn có thể phân biệt các lớp storage, chọn collection/module phù hợp, viết playbook theo thứ tự kiểm tra thiết bị → phân vùng/LVM → filesystem → mount, theo dõi dung lượng và triển khai thay đổi có kiểm soát.
+After this lesson, you will be able to distinguish storage layers, choose appropriate collections and modules, write playbooks following the order device verification → partitioning/LVM → filesystem → mount, monitor capacity, and roll out storage changes safely.
 
-## 1. Phân biệt các lớp storage
+## 1. Distinguishing Storage Layers
 
-Một luồng Linux phổ biến:
+A common Linux storage stack:
 
 ```text
 Block device: /dev/sdb
@@ -33,7 +33,7 @@ Volume group: vg_data
        v
 /dev/vg_data/lv_apps
        |
-       | mkfs.xfs hoặc mkfs.ext4
+       | mkfs.xfs or mkfs.ext4
        v
 Filesystem: XFS / ext4
        |
@@ -42,31 +42,31 @@ Filesystem: XFS / ext4
 Mount point: /srv/apps
 ```
 
-Không phải hệ thống nào cũng cần đủ lớp này. Một disk có thể được dùng trực tiếp làm filesystem rồi mount. LVM hữu ích khi cần gộp dung lượng từ nhiều PV và cấp phát LV linh hoạt. NFS là filesystem mạng nên không cần tạo partition/LVM/filesystem cục bộ.
+Not every system needs all these layers. A disk can hold a filesystem directly and be mounted. LVM is useful when pooling capacity across multiple PVs and allocating LVs flexibly. NFS is a network filesystem, so it requires no local partition, LVM, or local filesystem creation.
 
-| Thành phần | Ý nghĩa | Module/công cụ |
+| Component | Meaning | Module / tool |
 | --- | --- | --- |
-| Block device | Ổ đĩa hoặc thiết bị block | Facts, `lsblk` |
-| Partition table/partition | Bảng phân vùng và vùng trên disk | `community.general.parted` |
-| PV | Thiết bị được khởi tạo cho LVM | `community.general.lvg` |
-| VG | Pool dung lượng từ một hay nhiều PV | `community.general.lvg` |
-| LV | Thiết bị logic cấp từ VG | `community.general.lvol` |
-| Filesystem | Cấu trúc lưu file như ext4/XFS | `community.general.filesystem` |
-| Mount point | Thư mục gắn filesystem | `ansible.posix.mount` |
+| Block device | Disk or block device | Facts, `lsblk` |
+| Partition table/partition | Partition table and disk slices | `community.general.parted` |
+| PV | Device initialized for LVM | `community.general.lvg` |
+| VG | Capacity pool from one or more PVs | `community.general.lvg` |
+| LV | Logical device carved from a VG | `community.general.lvol` |
+| Filesystem | File storage structure such as ext4/XFS | `community.general.filesystem` |
+| Mount point | Directory where filesystem is attached | `ansible.posix.mount` |
 
-**Nguyên tắc:** xác định thiết bị và dữ liệu hiện có trước khi tạo partition, PV hoặc filesystem. Các thao tác này có thể ghi cấu trúc lên block device và khiến dữ liệu cũ không còn truy cập được.
+**Core rule:** verify the target device and any existing data before creating partitions, PVs, or filesystems. These operations write metadata structures to the block device and can render prior data inaccessible.
 
-## 2. Chọn collection và cài phụ thuộc
+## 2. Selecting Collections and Installing Dependencies
 
-Các module storage trong bài không nằm trong `ansible-core` thuần. Cần cài collection trên đúng Python environment mà Ansible sử dụng:
+The storage modules in this lesson are not part of core `ansible-core`. Install the required collections in the exact Python environment used by Ansible:
 
-| Collection | FQCN | Chức năng |
+| Collection | FQCN | Purpose |
 | --- | --- | --- |
-| `community.general` | `community.general.parted` | Partition |
+| `community.general` | `community.general.parted` | Partitions |
 | `community.general` | `community.general.lvg` | PV/VG |
-| `community.general` | `community.general.lvol` | Logical volume |
-| `community.general` | `community.general.filesystem` | Filesystem |
-| `ansible.posix` | `ansible.posix.mount` | Mount và fstab |
+| `community.general` | `community.general.lvol` | Logical volumes |
+| `community.general` | `community.general.filesystem` | Filesystems |
+| `ansible.posix` | `ansible.posix.mount` | Mounts and fstab |
 
 ```bash
 ansible --version
@@ -75,7 +75,7 @@ ansible-galaxy collection install ansible.posix
 ansible-galaxy collection list
 ```
 
-Trong dự án/CI, cố định phiên bản collection đã kiểm thử bằng tệp `requirements-collections.yml`:
+In projects/CI, pin tested collection versions in `requirements-collections.yml`:
 
 ```yaml
 ---
@@ -86,7 +86,7 @@ collections:
     version: "2.2.2"
 ```
 
-Phiên bản trên là ví dụ tương ứng tài liệu tham khảo tại thời điểm biên soạn. Xác nhận tương thích với `ansible-core` và Python của dự án trước khi khóa phiên bản.
+The versions above are examples matching reference documentation at the time of writing. Confirm compatibility with your project's `ansible-core` and Python versions before pinning.
 
 ```bash
 ansible-galaxy collection install -r requirements-collections.yml
@@ -97,11 +97,11 @@ ansible-doc community.general.filesystem
 ansible-doc ansible.posix.mount
 ```
 
-Tra cứu module bằng `ansible-doc` để biết tùy chọn khả dụng trong phiên bản thực tế. Đặc biệt kiểm tra `remove_extra_pvs`, `resizefs` và các trạng thái của mount.
+Inspect modules with `ansible-doc` to confirm parameters available in your installed version—especially `remove_extra_pvs`, `resizefs`, and mount states.
 
-## 3. Kiểm kê trước khi thay đổi
+## 3. Inventorying Storage Before Making Changes
 
-Trước khi cấu hình, phải biết thiết bị nào mới, thiết bị nào đã mount, filesystem nào đang tồn tại và dung lượng còn lại. Các lệnh chỉ đọc phổ biến:
+Before configuring storage, identify which devices are new, which are already mounted, which filesystems exist, and how much capacity remains. Common read-only commands:
 
 ```bash
 lsblk -o NAME,TYPE,SIZE,FSTYPE,UUID,MOUNTPOINTS
@@ -112,55 +112,55 @@ sudo vgs
 sudo lvs
 ```
 
-Có thể gọi lệnh kiểm kê bằng Ansible trên một host đã được chọn:
+You can run discovery tasks via Ansible on selected hosts:
 
 ```yaml
 ---
-- name: Kiểm kê storage hiện tại
+- name: Inventory current storage
   hosts: linux_storage
   gather_facts: true
 
   tasks:
-    - name: Liệt kê block devices
+    - name: List block devices
       ansible.builtin.command: lsblk -o NAME,TYPE,SIZE,FSTYPE,UUID,MOUNTPOINTS
       register: block_devices
       changed_when: false
 
-    - name: Hiển thị block devices
+    - name: Display block devices
       ansible.builtin.debug:
         var: block_devices.stdout_lines
 
-    - name: Xem filesystem đã mount
+    - name: Inspect mounted filesystems
       ansible.builtin.command: df -hT
       register: filesystems
       changed_when: false
 
-    - name: Hiển thị dung lượng
+    - name: Display capacity
       ansible.builtin.debug:
         var: filesystems.stdout_lines
 ```
 
-Đây là tác vụ chỉ đọc. Một số hệ điều hành tối giản có thể chưa cài đủ tiện ích. Output `blkid` và inventory storage có thể chứa metadata nội bộ; chỉ lưu/chia sẻ ở nơi được phép.
+These tasks are read-only. Minimal operating systems may lack some utilities. `blkid` output and storage inventories may contain internal metadata; store and share only in authorized locations.
 
-### Định danh ổ đĩa
+### Device Identification
 
-Tên `/dev/sdb` có thể đổi sau reboot hoặc khi thứ tự thiết bị thay đổi. Nên dùng định danh ổn định như đường dẫn trong `/dev/disk/by-id/`, serial hoặc WWN khi nền tảng cung cấp.
+Names like `/dev/sdb` can change after a reboot or when devices are added. Prefer persistent identifiers such as `/dev/disk/by-id/` paths, serial numbers, or WWNs when provided by the platform.
 
-Ví dụ biến đầu vào:
+Example input variables:
 
 ```yaml
 storage_device: /dev/disk/by-id/wwn-0x5000example
 expected_size_bytes: 107374182400
 ```
 
-Đường dẫn WWN ở trên chỉ là placeholder. Thay bằng định danh đã kiểm tra trên host thật. Một chuỗi đường dẫn hợp lệ về cú pháp chưa chứng minh đó là disk đúng; hãy đối chiếu serial, kích thước, mount point, swap và trạng thái PV trước khi thay đổi.
+The WWN path above is a placeholder. Replace it with an identifier verified on the real host. A syntactically valid path alone does not prove it is the right disk; cross-check serial, size, mount points, swap, and PV state before modifying anything.
 
-## 4. Tạo partition bằng community.general.parted
+## 4. Creating Partitions with `community.general.parted`
 
-Nếu disk trống đã được xác nhận và cần một phân vùng dữ liệu, có thể dùng:
+Once an empty disk is verified and needs a data partition, you can use:
 
 ```yaml
-- name: Tạo GPT partition trên disk dữ liệu đã xác nhận
+- name: Create GPT partition on verified data disk
   community.general.parted:
     device: "{{ storage_device }}"
     label: gpt
@@ -171,26 +171,26 @@ Nếu disk trống đã được xác nhận và cần một phân vùng dữ li
     state: present
 ```
 
-Module yêu cầu tiện ích `parted` trên managed node. `label: gpt` chọn bảng phân vùng GPT; `number: 1` chọn phân vùng đầu tiên; `part_start`/`part_end` xác định vùng sử dụng.
+The module requires the `parted` utility on the managed node. `label: gpt` selects a GPT partition table; `number: 1` selects the first partition; `part_start`/`part_end` define the span.
 
-Không áp dụng task này lên disk đang có dữ liệu nếu chưa có kế hoạch chuyển đổi/backup được phê duyệt. Tạo mới partition table có thể làm mất khả năng nhận diện cấu trúc dữ liệu hiện có. Việc thay đổi partition cũng có thể không thực hiện được nếu thiết bị đang được mount, dùng cho swap hoặc LVM.
+Do not run this task against a disk containing data without an approved migration/backup plan. Creating a new partition table can destroy recognition of existing data structures. Partition changes may also fail if the device is currently mounted or used by swap or LVM.
 
-Trước khi chạy, xác nhận:
+Before running, confirm:
 
-1. Disk đúng bằng serial/WWN và kích thước.
-2. Không phải disk hệ điều hành hoặc thiết bị đang được sử dụng.
-3. Không có filesystem, PV, swap hoặc mount cần giữ lại.
-4. Có backup và phương án khôi phục phù hợp.
-5. Host được giới hạn đúng trong inventory và maintenance window.
+1. Exact disk identity via serial/WWN and size.
+2. Not an OS disk or an in-use device.
+3. No existing filesystem, PV, swap, or mount to preserve.
+4. Validated backups and a rollback plan exist.
+5. Host is properly scoped in inventory and within a maintenance window.
 
-## 5. Quản lý LVM với lvg và lvol
+## 5. Managing LVM with `lvg` and `lvol`
 
-LVM có ba khái niệm chính: PV là thiết bị vật lý dành cho LVM; VG là pool dung lượng; LV là thiết bị logic được cấp phát từ VG.
+LVM has three core concepts: PVs are physical devices dedicated to LVM; VGs are storage pools; LVs are logical devices allocated from a VG.
 
-Tạo hoặc quản lý VG:
+Create or manage a VG:
 
 ```yaml
-- name: Đảm bảo VG sử dụng tập PV mong muốn
+- name: Ensure VG uses the desired set of PVs
   community.general.lvg:
     vg: vg_data
     pvs:
@@ -198,10 +198,10 @@ Tạo hoặc quản lý VG:
     state: present
 ```
 
-**Chú ý:** khi VG đã tồn tại, danh sách `pvs` mô tả tập PV mong muốn. PV hiện có không được liệt kê có thể bị loại khỏi VG theo hành vi mặc định. Nếu mục tiêu chỉ là thêm PV mà giữ lại thiết bị cũ, dùng `remove_extra_pvs: false` nếu phiên bản collection hỗ trợ:
+**Note:** when the VG already exists, the `pvs` list declares the desired set of PVs. Existing PVs omitted from `pvs` may be removed from the VG under default behavior. If your goal is only to add a PV while keeping existing devices, set `remove_extra_pvs: false` if supported by your collection version:
 
 ```yaml
-- name: Bổ sung PV nhưng giữ các PV hiện có
+- name: Add PV while keeping existing PVs
   community.general.lvg:
     vg: vg_data
     pvs:
@@ -211,12 +211,12 @@ Tạo hoặc quản lý VG:
     state: present
 ```
 
-Đối chiếu kết quả với `pvs` và `vgs` trước/sau khi chạy. Không khai báo `pvs` thiếu phần tử rồi mong module tự hiểu rằng chỉ muốn thêm một thiết bị.
+Compare results with `pvs` and `vgs` before and after running. Never supply an incomplete `pvs` list expecting the module to infer you only meant to append one device.
 
-Tạo LV kích thước tuyệt đối:
+Create an LV with an absolute size:
 
 ```yaml
-- name: Tạo LV dung lượng ứng dụng
+- name: Create application LV
   community.general.lvol:
     vg: vg_data
     lv: lv_apps
@@ -225,46 +225,46 @@ Tạo LV kích thước tuyệt đối:
     shrink: false
 ```
 
-Kích thước đích cố định giúp việc hội tụ dễ dự đoán. Cần tính dung lượng trống của VG trước. Các giá trị tương đối như `+10g` hoặc `+100%FREE` có semantics khác kích thước tuyệt đối; không nên dùng chúng như trạng thái đích ổn định khi muốn playbook idempotent.
+A fixed target size makes convergence predictable. Calculate free VG capacity beforehand. Relative sizes like `+10g` or `+100%FREE` have different semantics from absolute sizes; avoid using them as steady target states when you want idempotent playbooks.
 
-Thu nhỏ LV có nguy cơ phá hỏng filesystem và dữ liệu. Không bật `shrink: true` nếu chưa có quy trình filesystem-specific, backup và thử nghiệm phục hồi.
+Shrinking an LV risks corrupting the filesystem and data. Never enable `shrink: true` without filesystem-specific procedures, backups, and restore testing.
 
-## 6. Tạo filesystem bằng community.general.filesystem
+## 6. Creating Filesystems with `community.general.filesystem`
 
-Sau khi partition hoặc LV đã tồn tại, tạo filesystem:
+Once the partition or LV exists, create a filesystem:
 
 ```yaml
-- name: Tạo XFS trên LV dữ liệu
+- name: Create XFS on data LV
   community.general.filesystem:
     fstype: xfs
     dev: /dev/vg_data/lv_apps
     state: present
 ```
 
-Hoặc ext4:
+Or ext4:
 
 ```yaml
-- name: Tạo ext4 trên partition dữ liệu
+- name: Create ext4 on data partition
   community.general.filesystem:
     fstype: ext4
     dev: /dev/disk/by-id/wwn-0x5000example-part1
     state: present
 ```
 
-Module cần các tiện ích tương ứng trên managed node, ví dụ `xfsprogs` cho XFS hoặc `e2fsprogs` cho ext filesystem. Hãy cài gói nền tảng trước và xác minh thiết bị đích.
+The module requires the matching tools on the managed node, such as `xfsprogs` for XFS or `e2fsprogs` for ext filesystems. Install base packages first and verify the target device.
 
-### Tạo mới khác với mở rộng
+### Creation vs. Expansion
 
-Tạo filesystem trên thiết bị đang chứa dữ liệu có thể làm mất dữ liệu. Tham số `force: true` cho phép ghi đè filesystem signature hiện có; đây là thao tác phá hủy, không bật để vượt cảnh báo khi chưa có phê duyệt.
+Creating a filesystem on a device that already holds data can destroy data. `force: true` overwrites an existing filesystem signature; this is destructive and must never be enabled to bypass warnings without explicit approval.
 
-Đối với yêu cầu tăng dung lượng, module hỗ trợ `resizefs: true` cho một số filesystem như ext4, XFS và các loại khác theo phiên bản. Khả năng hỗ trợ khác nhau theo filesystem và hệ điều hành; XFS chỉ grow khi được mount theo yêu cầu công cụ. `community.general.lvol` cũng có tùy chọn `resizefs: true` khi resize LV cho tập filesystem được hỗ trợ. Kiểm tra tài liệu module trước khi chọn chuỗi resize.
+For capacity growth, the module supports `resizefs: true` for certain filesystems such as ext4, XFS, and others depending on version. Support varies by filesystem and OS; XFS tools require the filesystem to be mounted to grow. `community.general.lvol` also supports `resizefs: true` when resizing an LV for supported filesystems. Check module documentation before deciding the resize sequence.
 
-## 7. Quản lý mount với ansible.posix.mount
+## 7. Managing Mounts with `ansible.posix.mount`
 
-Mount module có thể điều khiển trạng thái đang mount và cấu hình tự động trong `/etc/fstab`. Ví dụ mount filesystem đã được tạo bằng UUID thực:
+The `mount` module manages both active mount state and `/etc/fstab` configuration. Example mounting an existing filesystem by real UUID:
 
 ```yaml
-- name: Mount filesystem dữ liệu theo UUID
+- name: Mount data filesystem by UUID
   ansible.posix.mount:
     path: /srv/apps
     src: UUID=11111111-2222-3333-4444-555555555555
@@ -273,23 +273,23 @@ Mount module có thể điều khiển trạng thái đang mount và cấu hình
     state: mounted
 ```
 
-UUID trong ví dụ là giả. Lấy UUID thật bằng `blkid` rồi đưa vào inventory/vars. Dùng UUID thường ổn định hơn đường dẫn `/dev/sdb1`.
+The UUID above is fake. Obtain the real UUID with `blkid` and store it in inventory/vars. Using a UUID is generally more resilient than `/dev/sdb1` device paths.
 
-| state | Hành vi |
+| `state` | Behavior |
 | --- | --- |
-| `mounted` | Mount ngay và cấu hình fstab; tạo mount point nếu cần |
-| `present` | Chỉ ghi/cập nhật fstab, không yêu cầu mount ngay |
-| `unmounted` | Unmount hiện tại, giữ entry fstab |
-| `remounted` | Remount filesystem đã có cấu hình; luôn báo changed |
-| `ephemeral` | Mount tạm thời, không sửa fstab; luôn báo changed |
-| `absent_from_fstab` | Chỉ bỏ entry khỏi fstab, không unmount hoặc xóa thư mục |
-| `absent` | Bỏ entry, unmount và xóa mount point theo hành vi module |
+| `mounted` | Mount immediately and configure fstab; create mount point if needed |
+| `present` | Only write/update fstab, do not mount immediately |
+| `unmounted` | Unmount currently, keep fstab entry |
+| `remounted` | Remount an already-configured filesystem; always reports changed |
+| `ephemeral` | Temporary mount without modifying fstab; always reports changed |
+| `absent_from_fstab` | Only remove fstab entry; do not unmount or delete directory |
+| `absent` | Remove entry, unmount, and delete mount point per module behavior |
 
-**Cẩn trọng với `absent`:** trạng thái này có tác động lớn hơn việc bỏ dòng fstab. Trước khi dùng phải xác nhận không có ứng dụng ghi dữ liệu, không có mount con và dữ liệu local bên dưới mount point cần giữ lại. Nếu chỉ muốn ngừng mount tạm thời, dùng `unmounted`; nếu chỉ bỏ cấu hình boot nhưng vẫn giữ mount hiện tại, dùng `absent_from_fstab`.
+**Caution with `absent`:** this state has broader impact than removing an fstab line. Before using it, ensure no application is writing data, no submounts exist, and no local data underneath the mount point needs preservation. To temporarily stop a mount, use `unmounted`; to remove only boot persistence while keeping the active mount, use `absent_from_fstab`.
 
-### Mount NFS
+### Mounting NFS
 
-NFS là filesystem mạng, không cần tạo partition hoặc LV cục bộ:
+NFS is a network filesystem, requiring no local partition or LV:
 
 ```yaml
 - name: Mount NFS share
@@ -301,15 +301,15 @@ NFS là filesystem mạng, không cần tạo partition hoặc LV cục bộ:
     state: mounted
 ```
 
-Địa chỉ chỉ để minh họa. Managed node cần NFS client utilities, DNS, firewall và quyền truy cập export phù hợp. Với CIFS, không đưa mật khẩu dạng rõ vào options; dùng credentials file được bảo vệ và tùy chọn `opts_no_log` khi thích hợp.
+The address is illustrative only. Managed nodes need NFS client utilities, DNS, firewall rules, and export permissions. For CIFS, do not place plaintext passwords in `opts`; use a protected credentials file and `opts_no_log` where appropriate.
 
-## 8. Playbook mount có kiểm chứng sau cấu hình
+## 8. Mount Playbook with Post-Configuration Verification
 
-Ví dụ sau giả định LV và filesystem đã tồn tại, UUID đã được xác minh. Playbook chỉ quản lý mount, không khởi tạo disk hoặc filesystem:
+The following example assumes the LV and filesystem already exist and the UUID has been verified. The playbook manages mounting only, without initializing disks or filesystems:
 
 ```yaml
 ---
-- name: Mount filesystem dữ liệu đã chuẩn bị
+- name: Mount prepared data filesystem
   hosts: linux_storage
   become: true
   gather_facts: false
@@ -322,14 +322,14 @@ Ví dụ sau giả định LV và filesystem đã tồn tại, UUID đã đượ
       opts: defaults,noatime
 
   tasks:
-    - name: Kiểm tra dữ liệu mount
+    - name: Validate mount inputs
       ansible.builtin.assert:
         that:
           - data_mount.path is match('^/srv/')
           - data_mount.uuid | length > 0
           - data_mount.fstype in ['xfs', 'ext4']
 
-    - name: Đảm bảo mount point tồn tại
+    - name: Ensure mount point exists
       ansible.builtin.file:
         path: "{{ data_mount.path }}"
         state: directory
@@ -345,7 +345,7 @@ Ví dụ sau giả định LV và filesystem đã tồn tại, UUID đã đượ
         opts: "{{ data_mount.opts }}"
         state: mounted
 
-    - name: Xác minh mount sau cấu hình
+    - name: Verify mount after configuration
       ansible.builtin.command:
         argv:
           - findmnt
@@ -357,23 +357,23 @@ Ví dụ sau giả định LV và filesystem đã tồn tại, UUID đã đượ
       register: mounted_result
       changed_when: false
 
-    - name: Hiển thị mount đã xác minh
+    - name: Display verified mount
       ansible.builtin.debug:
         var: mounted_result.stdout
 ```
 
-Thay UUID bằng giá trị thật trước khi chạy. Kiểm tra `/srv/apps` không chứa dữ liệu local quan trọng đang cần truy cập: mount lên một thư mục không rỗng sẽ che khuất nội dung bên dưới trong lúc mount hoạt động, dù dữ liệu đó chưa bị xóa khỏi filesystem gốc.
+Replace the UUID with a real value before running. Confirm `/srv/apps` does not hold critical local data that still needs access: mounting over a non-empty directory hides underlying files while mounted, even though they remain on the root filesystem.
 
-Nếu `findmnt` báo nguồn hoặc loại filesystem không đúng, dừng và điều tra thay vì tiếp tục cài ứng dụng.
+If `findmnt` reports the wrong source or filesystem type, stop and investigate instead of proceeding with application installation.
 
-## 9. Theo dõi dung lượng
+## 9. Monitoring Capacity
 
-Mount thành công không có nghĩa filesystem còn đủ dung lượng. `df -hT` cho biết dung lượng filesystem đang dùng; `vgs` cho biết dung lượng trống trong volume group. Hai số đo này thuộc hai lớp khác nhau.
+A successful mount does not guarantee the filesystem has enough free space. `df -hT` reports filesystem usage; `vgs` reports free space in the volume group. These two metrics measure different layers.
 
-Ví dụ kiểm tra filesystem:
+Example filesystem capacity check:
 
 ```yaml
-- name: Kiểm tra dung lượng filesystem
+- name: Check filesystem capacity
   hosts: linux_storage
   gather_facts: false
 
@@ -381,7 +381,7 @@ Ví dụ kiểm tra filesystem:
     required_available_kib: 10485760
 
   tasks:
-    - name: Đọc dung lượng còn trống
+    - name: Read available capacity
       ansible.builtin.command:
         argv:
           - df
@@ -391,41 +391,41 @@ Ví dụ kiểm tra filesystem:
       register: disk_available
       changed_when: false
 
-    - name: Xác nhận còn đủ dung lượng
+    - name: Confirm sufficient free space
       ansible.builtin.assert:
         that:
           - disk_available.rc == 0
           - disk_available.stdout_lines | length >= 2
           - disk_available.stdout_lines[-1] | trim | int >= required_available_kib
-        fail_msg: Filesystem không đủ dung lượng theo ngưỡng yêu cầu
+        fail_msg: Filesystem lacks required free capacity
 ```
 
-Ngưỡng 10 GiB chỉ minh họa; điều chỉnh theo dữ liệu, tốc độ tăng và dung lượng dự phòng. `df` phản ánh dung lượng filesystem khả dụng cho user thực thi, không phải dung lượng còn trống trong VG.
+The 10 GiB threshold is illustrative; adjust based on data volume, growth rate, and headroom. `df` reflects capacity available to the executing user, not unallocated extents in the VG.
 
-| Công cụ | Thông tin |
+| Tool | Information |
 | --- | --- |
-| `lsblk` | Cây block device và quan hệ partition |
-| `pvs` | Physical volume |
-| `vgs` | Dung lượng volume group, gồm phần còn trống |
-| `lvs` | Logical volume và kích thước |
-| `df -hT` | Dung lượng filesystem đã mount |
-| `du -sh` | Dung lượng file/thư mục đang chiếm dụng |
+| `lsblk` | Block device tree and partition relationships |
+| `pvs` | Physical volumes |
+| `vgs` | Volume group capacity, including free space |
+| `lvs` | Logical volumes and sizes |
+| `df -hT` | Mounted filesystem capacity |
+| `du -sh` | Space consumed by files/directories |
 
-## 10. Mở rộng dung lượng và giới hạn shrink
+## 10. Expanding Capacity and Shrink Limitations
 
-Khi cần tăng dung lượng, phải xác định lớp đang thiếu trước. Một chuỗi thường gặp:
+When capacity runs low, first identify which layer is constrained. A typical expansion sequence:
 
-1. Hạ tầng cấp thêm dung lượng cho virtual disk/block device.
-2. Kernel nhận dung lượng mới; nếu dùng partition, mở rộng partition phù hợp.
-3. PV được mở rộng để LVM nhận phần dung lượng mới.
-4. LV được mở rộng trong VG.
-5. Filesystem được grow theo công cụ/loại filesystem.
-6. Kiểm tra lại bằng `df -hT` và kiểm tra ứng dụng.
+1. Infrastructure provisions additional capacity to the virtual disk/block device.
+2. Kernel recognizes the new size; if using partitions, expand the partition appropriately.
+3. Expand the PV so LVM sees the new space.
+4. Expand the LV within the VG.
+5. Grow the filesystem using the appropriate tool/filesystem type.
+6. Verify with `df -hT` and test the application.
 
-Ví dụ đặt kích thước LV đích tuyệt đối:
+Example setting an absolute target LV size:
 
 ```yaml
-- name: Mở rộng LV tới 80 GiB theo kế hoạch
+- name: Expand LV to 80 GiB as planned
   community.general.lvol:
     vg: vg_data
     lv: lv_apps
@@ -434,51 +434,51 @@ Ví dụ đặt kích thước LV đích tuyệt đối:
     resizefs: true
 ```
 
-Task này có thể thay đổi LV và filesystem thật. Chỉ sử dụng sau khi xác nhận VG đủ dung lượng, loại filesystem hỗ trợ resize và kích thước đích đã được duyệt. Đừng mặc định resize LV luôn làm filesystem tăng theo nếu thiếu cấu hình hoặc filesystem không hỗ trợ.
+This task modifies the real LV and filesystem. Use it only after confirming the VG has enough free space, the filesystem type supports resizing, and the target size is approved. Do not assume resizing an LV automatically grows the filesystem without proper configuration or filesystem support.
 
-Shrink nguy hiểm hơn grow. Một số filesystem yêu cầu unmount và quy trình kiểm tra riêng; XFS không hỗ trợ thu nhỏ tại chỗ theo cách ext4 có thể làm. Không bật `shrink: true` trong playbook tổng quát. Cần backup, kiểm thử restore, kế hoạch maintenance và hiểu rõ giới hạn filesystem.
+Shrinking is far riskier than growing. Some filesystems require unmounting and specific checking steps; XFS does not support in-place shrinking the way ext4 can. Never set `shrink: true` in generic playbooks. Require backups, tested restores, a maintenance plan, and thorough knowledge of filesystem constraints.
 
-## 11. Idempotence và các bẫy thường gặp
+## 11. Idempotence and Common Pitfalls
 
-| Cách khai báo | Điểm cần nhớ |
+| Declaration | Key point |
 | --- | --- |
-| `lvol size: 50g` | Kích thước đích tuyệt đối, dễ hội tụ |
-| `lvol size: +10g` | Tăng thêm dung lượng theo kiểu tương đối; không phải trạng thái đích cố định |
-| `lvol size: +100%FREE` | Dùng dung lượng trống còn lại; semantics không idempotent như giá trị tuyệt đối |
-| `filesystem force: true` | Có thể ghi đè filesystem signature và phá dữ liệu |
-| `mount state: mounted` | Đảm bảo đang mount và có cấu hình fstab |
-| `mount state: ephemeral` | Mount tạm, luôn báo changed |
-| `mount state: remounted` | Luôn báo changed khi remount |
+| `lvol size: 50g` | Absolute target size, converges predictably |
+| `lvol size: +10g` | Relative growth; not a fixed target state |
+| `lvol size: +100%FREE` | Consumes remaining free space; semantics not idempotent like absolute size |
+| `filesystem force: true` | Can overwrite filesystem signatures and destroy data |
+| `mount state: mounted` | Ensures mounted now and configured in fstab |
+| `mount state: ephemeral` | Temporary mount; always reports changed |
+| `mount state: remounted` | Always reports changed when remounting |
 
-Các lỗi vận hành điển hình:
+Typical operational mistakes:
 
-- Disk path `/dev/sdb` thay đổi sau reboot hoặc thêm ổ; cần định danh bền vững.
-- Danh sách `pvs` không đầy đủ có thể khiến PV ngoài danh sách bị tách khỏi VG; cân nhắc `remove_extra_pvs: false` khi chỉ bổ sung.
-- `force: true` không phải cách sửa cảnh báo filesystem; cần điều tra signature hiện tại.
-- Mount lên thư mục đã có nội dung sẽ che khuất dữ liệu local cho tới khi unmount.
-- `absent` không đồng nghĩa chỉ xóa dòng fstab; chọn đúng state theo tác động mong muốn.
-- UUID sai có thể mount nhầm filesystem; xác minh bằng `blkid` và `findmnt`.
-- NFS/CIFS phụ thuộc mạng và client package; cấu hình boot phải xem xét network readiness.
-- LV đã tăng nhưng filesystem chưa grow thì `df` vẫn hiển thị dung lượng cũ.
+- Using `/dev/sdb` paths that shift across reboots or disk additions instead of persistent identifiers.
+- Passing an incomplete `pvs` list, detaching existing PVs from a VG; consider `remove_extra_pvs: false` when only adding.
+- Using `force: true` to silence filesystem warnings instead of investigating the existing signature.
+- Mounting onto a non-empty directory, hiding local files until unmounted.
+- Treating `absent` as if it only removed the fstab line; pick the exact state for the intended impact.
+- Specifying the wrong UUID and mounting the wrong filesystem; cross-verify with `blkid` and `findmnt`.
+- Overlooking network and client-package dependencies for NFS/CIFS and network readiness at boot.
+- Extending an LV without growing the filesystem, leaving `df` showing the old capacity.
 
-## 12. Quy trình triển khai an toàn nhiều máy
+## 12. Safe Multi-Host Rollout Workflow
 
-Storage có rủi ro dữ liệu cao hơn cấu hình ứng dụng thông thường. Quy trình đề xuất:
+Storage carries higher data risk than typical application configuration. Recommended workflow:
 
 ```text
-1. Xác nhận host và disk identity trong inventory
-2. Kiểm kê lsblk / blkid / pvs / vgs / lvs / df
-3. Review partition, LVM và filesystem hiện tại
-4. Xác nhận backup, maintenance window và phương án khôi phục
-5. Chạy syntax-check, check mode nếu module hỗ trợ
-6. Thực hiện trên một host lab/canary với disk đã xác nhận
-7. Kiểm tra UUID, source, fstype, dung lượng và ứng dụng
-8. Mở rộng theo lô, giám sát và dừng khi trạng thái lệch
+1. Confirm hosts and disk identities in inventory
+2. Inventory lsblk / blkid / pvs / vgs / lvs / df
+3. Review existing partitions, LVM, and filesystems
+4. Confirm backups, maintenance window, and rollback plan
+5. Run syntax-check, and check mode where supported
+6. Execute on a single lab/canary host with a verified disk
+7. Verify UUID, source, fstype, capacity, and application
+8. Expand in batches, monitor, and halt on unexpected state
 ```
 
-Check mode có ích nhưng không mô phỏng đầy đủ mọi tác động của partition, LVM hoặc filesystem. Diff mode cũng không nhất thiết tạo diff hữu ích cho module storage. Không coi `--check` là bằng chứng rằng thao tác block device đã an toàn.
+Check mode helps but does not fully simulate all effects of partitioning, LVM, or filesystem operations. Diff mode also does not necessarily produce meaningful diffs for storage modules. Never treat `--check` as proof that a block-device operation is safe.
 
-Tiền kiểm:
+Pre-flight checks:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -487,23 +487,23 @@ ansible-playbook -i inventory.ini storage.yml --list-hosts
 ansible-playbook -i inventory.ini storage.yml --check --limit storage01
 ```
 
-Trước khi chạy thật, xác minh disk, hiện trạng dữ liệu và phê duyệt. Với nhiều host, dùng playbook có `serial` để chia lô và có bước kiểm tra sau từng lô. `--forks` điều chỉnh mức song song nhưng không thay thế rollout theo đợt và kiểm chứng.
+Before real execution, verify disk identity, existing data state, and approvals. Across multiple hosts, use `serial` in the playbook to batch changes and verify after each batch. `--forks` adjusts parallelism, not staged rollout and verification.
 
-## 13. Chẩn đoán sự cố
+## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| Không resolve được `community.general.filesystem` | Collection chưa cài hoặc sai Python environment | `ansible-galaxy collection list`, `ansible-doc` |
-| `parted: command not found` | Managed node thiếu tiện ích parted | Cài gói theo hệ điều hành và kiểm tra phiên bản |
-| Không thể sửa partition | Device đang mount, dùng cho swap hoặc LVM | Kiểm tra `lsblk`, `findmnt`, `swapon --show`, `pvs` |
-| mkfs từ chối vì có signature | Thiết bị đang chứa filesystem/PV | Kiểm tra `blkid`; không bật force để vượt lỗi |
-| VG không đủ extents | Dung lượng PV/VG chưa đủ | Kiểm tra `pvs`/`vgs` và kế hoạch cấp dung lượng |
-| PV biến mất khỏi VG | Danh sách `pvs` đã loại PV ngoài danh sách | Kiểm tra `pvs`/`vgs`, `remove_extra_pvs` |
-| Không mount sau reboot | State tạm, fstab sai hoặc network chưa sẵn sàng | `findmnt`, `/etc/fstab`, boot log |
-| Mount nhầm nguồn | UUID/source sai hoặc inventory trỏ nhầm máy | Đối chiếu `blkid` và `findmnt` |
-| `df` không tăng sau LV resize | Filesystem chưa grow hoặc không hỗ trợ | Kiểm tra `lvs`, `lsblk` và thao tác grow phù hợp |
+| Cannot resolve `community.general.filesystem` | Collection not installed or wrong Python environment | `ansible-galaxy collection list`, `ansible-doc` |
+| `parted: command not found` | Managed node lacks `parted` utility | Install OS package and check version |
+| Cannot modify partition | Device is mounted, used by swap, or in LVM | Check `lsblk`, `findmnt`, `swapon --show`, `pvs` |
+| `mkfs` refuses due to existing signature | Device already holds a filesystem/PV | Check `blkid`; never enable `force` to bypass |
+| VG lacks sufficient extents | PV/VG capacity insufficient | Check `pvs`/`vgs` and capacity plan |
+| PV disappeared from VG | `pvs` list excluded existing PVs | Check `pvs`/`vgs`, `remove_extra_pvs` |
+| Not mounted after reboot | Ephemeral state, bad fstab, or network not ready | `findmnt`, `/etc/fstab`, boot logs |
+| Wrong source mounted | Wrong UUID/source or inventory pointed to wrong host | Cross-check `blkid` and `findmnt` |
+| `df` did not grow after LV resize | Filesystem not grown or unsupported | Check `lvs`, `lsblk`, and matching grow operation |
 
-Chuỗi kiểm tra chỉ đọc:
+Read-only diagnostic sequence:
 
 ```bash
 lsblk -f
@@ -515,29 +515,29 @@ findmnt /srv/apps
 df -hT /srv/apps
 ```
 
-Không chạy `pvremove`, `vgremove`, `lvremove`, `mkfs` hoặc lệnh xóa partition chỉ để thử khắc phục lỗi chưa rõ nguyên nhân. Xác định đúng lớp storage và thiết bị trước.
+Never run `pvremove`, `vgremove`, `lvremove`, `mkfs`, or partition-deletion commands blindly to work around an unexplained error. Identify the exact storage layer and device first.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-Bạn có một Linux VM lab với một virtual disk mới được cấp riêng và không chứa dữ liệu cần giữ. Chỉ tiến hành thay đổi block device khi disk đã được xác nhận và máy lab có thể khôi phục/xóa.
+Use a lab Linux VM provisioned with a dedicated new virtual disk containing no data to keep. Only modify block devices after verifying the disk and ensuring the lab VM can be restored or rebuilt.
 
-1. Dùng `lsblk` và `blkid` xác nhận thiết bị; ghi lại serial/WWN, kích thước và lý do chắc chắn đó là disk dữ liệu.
-2. Tra cứu `ansible-doc` cho parted, lvg, lvol, filesystem và mount; xác định collection của từng module.
-3. Vẽ luồng disk → partition → PV → VG → LV → filesystem → mount; giải thích trường hợp có thể bỏ lớp.
-4. Viết playbook tạo partition/LVM có biến thiết bị rõ ràng và task tiền kiểm để xác nhận không có mount, swap hoặc PV ngoài dự kiến.
-5. Tạo filesystem, mount bằng UUID và kiểm tra `findmnt`, `lsblk -f`, `df -hT`.
-6. Chạy lại playbook và giải thích task nào `ok`/`changed`; so sánh kích thước tuyệt đối với `+100%FREE`.
-7. Mô tả khi nào dùng `absent_from_fstab`, `unmounted` và `absent`; giải thích rủi ro của từng state.
-8. Đề xuất cách mở rộng LV/filesystem, theo dõi dung lượng và vì sao shrink cần quy trình riêng.
-9. Lập kế hoạch triển khai 20 host bằng canary, backup, `serial`, kiểm tra sau mỗi lô và điều kiện dừng.
+1. Use `lsblk` and `blkid` to verify the device; record serial/WWN, size, and why you are certain it is the data disk.
+2. Consult `ansible-doc` for `parted`, `lvg`, `lvol`, `filesystem`, and `mount`; identify each module's collection.
+3. Diagram the flow disk → partition → PV → VG → LV → filesystem → mount; explain cases where layers can be omitted.
+4. Write a playbook to create partition/LVM with explicit device variables and pre-checks verifying no unexpected mounts, swap, or PVs exist.
+5. Create the filesystem, mount by UUID, and verify with `findmnt`, `lsblk -f`, and `df -hT`.
+6. Re-run the playbook and explain which tasks report `ok` vs. `changed`; compare absolute sizes against `+100%FREE`.
+7. Describe when to use `absent_from_fstab`, `unmounted`, and `absent`; explain the risks of each state.
+8. Propose a procedure for expanding an LV/filesystem, monitoring capacity, and explain why shrinking requires a dedicated workflow.
+9. Plan a rollout across 20 hosts using a canary, backups, `serial`, per-batch checks, and stop criteria.
 
-**Tiêu chí hoàn thành:** bạn chọn đúng collection cho mỗi lớp storage, giải thích luồng block device tới mount point, hiểu khác biệt các state mount, xác minh dung lượng trước/sau thay đổi và xây dựng được playbook có kiểm tra thiết bị, quyền truy cập, backup cùng phương án khôi phục.
+**Completion criteria:** You select the right collection for each storage layer, explain the path from block device to mount point, understand differences among mount states, verify capacity before and after changes, and write playbooks incorporating device validation, access controls, backups, and a rollback plan.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — community.general.parted](https://docs.ansible.com/projects/ansible/latest/collections/community/general/parted_module.html): quản lý partition.
-- [Ansible — community.general.lvg](https://docs.ansible.com/projects/ansible/latest/collections/community/general/lvg_module.html): quản lý PV/VG và danh sách pvs.
-- [Ansible — community.general.lvol](https://docs.ansible.com/projects/ansible/latest/collections/community/general/lvol_module.html): logical volume, resize và giới hạn shrink.
-- [Ansible — community.general.filesystem](https://docs.ansible.com/projects/ansible/latest/collections/community/general/filesystem_module.html): tạo filesystem và hỗ trợ resize.
-- [Ansible — ansible.posix.mount](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/mount_module.html): mount point, fstab và state.
-- [Ansible — Working with collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/index.html): cài đặt và sử dụng collection.
+- [Ansible — community.general.parted](https://docs.ansible.com/projects/ansible/latest/collections/community/general/parted_module.html): managing partitions.
+- [Ansible — community.general.lvg](https://docs.ansible.com/projects/ansible/latest/collections/community/general/lvg_module.html): managing PVs/VGs and `pvs` lists.
+- [Ansible — community.general.lvol](https://docs.ansible.com/projects/ansible/latest/collections/community/general/lvol_module.html): logical volumes, resizing, and shrink limitations.
+- [Ansible — community.general.filesystem](https://docs.ansible.com/projects/ansible/latest/collections/community/general/filesystem_module.html): creating filesystems and resize support.
+- [Ansible — ansible.posix.mount](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/mount_module.html): mount points, fstab, and states.
+- [Ansible — Working with collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/index.html): installing and using collections.

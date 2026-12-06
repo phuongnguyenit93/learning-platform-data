@@ -1,43 +1,43 @@
-# Phân biệt cập nhật toàn bộ và cập nhật một phần trong JDBC
+# Distinguishing Full Updates and Partial Updates in JDBC
 
-Trong chương **CRUD và khóa sinh**, sau khi tạo và truy vấn bản ghi, thao tác **Update** đặt ra một câu hỏi quan trọng: khi người dùng chỉ sửa một thuộc tính, ứng dụng nên ghi lại toàn bộ dữ liệu của bản ghi hay chỉ ghi thuộc tính đã thay đổi?
+In the **CRUD and Generated Keys** chapter, after creating and querying records, the **Update** operation raises an important question: when a user modifies only one attribute, should the application rewrite all of the record's data or only the changed attribute?
 
-Với **JDBC**, cả hai cách đều dùng câu lệnh SQL `UPDATE` qua `PreparedStatement`. Sự khác biệt nằm ở **tập cột có trong mệnh đề `SET`**, **hợp đồng dữ liệu đầu vào** và **cách kiểm soát thay đổi đồng thời**. Nắm rõ sự khác biệt này giúp ứng dụng Java truy cập cơ sở dữ liệu quan hệ an toàn, tránh vô tình xóa giá trị và giảm nguy cơ ghi đè thay đổi của người khác.
+With **JDBC**, both approaches use the SQL `UPDATE` statement through `PreparedStatement`. The difference lies in **the set of columns in the `SET` clause**, **the input data contract**, and **how concurrent changes are controlled**. Understanding this distinction helps Java applications access relational databases safely, avoid accidentally erasing values, and reduce the risk of overwriting someone else's changes.
 
-## 1. Hai kiểu cập nhật là gì?
+## 1. What Are the Two Update Styles?
 
-**Cập nhật toàn bộ (full update/full replacement)** yêu cầu bên gọi cung cấp một biểu diễn đầy đủ của **các thuộc tính được phép thay thế**. Chương trình ghi giá trị mới cho tất cả các cột thuộc phạm vi đó, kể cả cột có giá trị không đổi. Nếu một thuộc tính nullable được gửi rõ ràng là `null`, giá trị trong cơ sở dữ liệu sẽ được đặt thành `NULL`.
+A **full update (full replacement)** requires the caller to provide a complete representation of **the replaceable attributes**. The program writes new values for every column in that scope, including columns whose values did not change. If a nullable attribute is explicitly sent as `null`, the value in the database is set to `NULL`.
 
-**Cập nhật một phần (partial update/patch)** chỉ ghi các thuộc tính mà bên gọi yêu cầu thay đổi. Thuộc tính không được gửi sẽ được giữ nguyên. Một thuộc tính **có mặt với giá trị `null`** có thể mang nghĩa chủ động xóa giá trị cũ, nếu hợp đồng API và ràng buộc cột cho phép.
+A **partial update (patch)** writes only the attributes the caller asks to change. Attributes not sent are left untouched. An attribute **present with value `null`** can mean intentionally clearing the old value, if the API contract and column constraints allow it.
 
-Đây là **hai chính sách cập nhật của ứng dụng**, không phải hai lệnh SQL khác nhau. JDBC không có phương thức `updateFull()` hay `updatePartial()` được tiêu chuẩn hóa; cả hai thường gọi `PreparedStatement.executeUpdate()`.
+These are **two application update policies**, not two different SQL commands. JDBC has no standardized `updateFull()` or `updatePartial()` method; both typically call `PreparedStatement.executeUpdate()`.
 
-| Tiêu chí | Cập nhật toàn bộ | Cập nhật một phần |
+| Criterion | Full Update | Partial Update |
 | --- | --- | --- |
-| Dữ liệu đầu vào | Đầy đủ các trường có thể thay thế | Chỉ các trường cần sửa |
-| Cột trong SQL `SET` | Danh sách cố định các cột được thay thế | Danh sách cột dựa trên trường được gửi |
-| Trường không xuất hiện | Thường là dữ liệu đầu vào không hợp lệ; không được âm thầm coi là không đổi | Giữ nguyên giá trị hiện tại |
-| Trường xuất hiện với `null` | Ghi `NULL` nếu cột cho phép | Ghi `NULL` nếu có yêu cầu xóa rõ ràng |
-| Rủi ro đáng chú ý | Ghi đè dữ liệu mới bằng bản sao cũ nếu thiếu kiểm soát đồng thời | Nhầm “không gửi” với “xóa giá trị”; dựng SQL động không an toàn |
-| Phù hợp | Form chỉnh sửa đầy đủ, đồng bộ toàn bộ các trường được phép cập nhật | Đổi email, cập nhật trạng thái, sửa vài thuộc tính |
+| Input data | All replaceable fields | Only fields to modify |
+| Columns in SQL `SET` | Fixed list of replaceable columns | Column list based on submitted fields |
+| Omitted field | Usually invalid input; must not silently be treated as unchanged | Preserves current value |
+| Field present with `null` | Writes `NULL` if column permits | Writes `NULL` if explicit deletion is requested |
+| Notable risk | Overwriting newer data with a stale copy if concurrency control is missing | Confusing "not sent" with "clear value"; unsafe dynamic SQL construction |
+| Suitable for | Full edit forms, syncing all updatable fields | Changing email, updating status, editing a few attributes |
 
-> **Phạm vi của “toàn bộ”:** Không phải ghi đè mọi cột trong bảng. Khóa chính `id`, dữ liệu do cơ sở dữ liệu quản lý và các trường bất biến thường **không nằm trong tập trường được thay thế**. Ví dụ: cập nhật khách hàng không làm thay đổi khóa chính hay tạo lại khóa sinh tự động.
+> **Scope of "full":** It does not mean overwriting every column in the table. The primary key `id`, database-managed fields, and immutable fields are typically **excluded from the replaceable field set**. For example, updating a customer does not change the primary key or regenerate an auto-generated key.
 
-Có thể liên hệ với API HTTP: `PUT` thường biểu diễn ý định thay thế tài nguyên, còn `PATCH` biểu diễn sửa đổi một phần. Tuy nhiên, **ý nghĩa thực tế phải do hợp đồng API quy định**; SQL và JDBC không tự suy ra ngữ nghĩa từ phương thức HTTP.
+You can draw a parallel to HTTP APIs: `PUT` typically expresses intent to replace a resource, while `PATCH` expresses partial modification. However, **actual semantics must be defined by the API contract**; SQL and JDBC do not infer semantics from HTTP methods.
 
-## 2. Ví dụ xuyên suốt: bảng `customers`
+## 2. Running Example: The `customers` Table
 
-Giả sử bảng quan hệ có các cột:
+Suppose a relational table has these columns:
 
-| Cột | Kiểu minh họa | Quy tắc |
+| Column | Illustrative Type | Rules |
 | --- | --- | --- |
-| `id` | `BIGINT` | Khóa chính, không sửa |
-| `full_name` | `VARCHAR(120)` | Bắt buộc |
-| `email` | `VARCHAR(200)` | Bắt buộc |
-| `phone` | `VARCHAR(30)` | Có thể `NULL` |
-| `version` | `BIGINT` | Phiên bản phục vụ khóa lạc quan |
+| `id` | `BIGINT` | Primary key, immutable |
+| `full_name` | `VARCHAR(120)` | Required |
+| `email` | `VARCHAR(200)` | Required |
+| `phone` | `VARCHAR(30)` | Nullable |
+| `version` | `BIGINT` | Version for optimistic locking |
 
-Lược đồ minh họa (cú pháp tạo khóa tự sinh `id` khác nhau giữa các hệ quản trị CSDL):
+Illustrative schema (syntax for auto-generating `id` varies across DBMSs):
 
 ```sql
 CREATE TABLE customers (
@@ -49,7 +49,7 @@ CREATE TABLE customers (
 );
 ```
 
-Giả sử trước khi cập nhật, bản ghi có trạng thái:
+Suppose before updating, the record has state:
 
 ```text
 id = 42
@@ -59,9 +59,9 @@ phone = "0901234567"
 version = 7
 ```
 
-### 2.1. Cập nhật toàn bộ
+### 2.1. Full Update
 
-Người dùng gửi một biểu diễn đầy đủ với tên mới, email mới và số điện thoại mới. SQL đặt lại **cả ba cột dữ liệu được phép cập nhật**:
+The user submits a full representation with a new name, new email, and new phone number. SQL resets **all three updatable data columns**:
 
 ```sql
 UPDATE customers
@@ -72,13 +72,13 @@ SET full_name = ?,
 WHERE id = ? AND version = ?;
 ```
 
-Thứ tự tham số: `full_name`, `email`, `phone`, `id`, `expectedVersion`. Nếu phiên bản trong bảng vẫn là `7`, câu lệnh cập nhật bản ghi và tăng `version` thành `8`. Nếu bản ghi không tồn tại hoặc phiên bản đã đổi, `executeUpdate()` trả về `0` hàng được cập nhật.
+Parameter order: `full_name`, `email`, `phone`, `id`, `expectedVersion`. If the version in the table is still `7`, the statement updates the record and increments `version` to `8`. If the record does not exist or the version has changed, `executeUpdate()` returns `0` updated rows.
 
-Điểm cần lưu ý: nếu bên gọi có bản sao cũ với `phone = "0901234567"` và vô tình gửi lại giá trị đó, câu lệnh sẽ ghi lại số điện thoại cũ **ngay cả khi ý định ban đầu chỉ là đổi email**. Điều kiện `version` trong ví dụ là hàng rào phát hiện dữ liệu cũ.
+Note: if the caller holds a stale copy with `phone = "0901234567"` and accidentally resubmits that value, the statement writes back the old phone number **even if the original intent was only to change the email**. The `version` condition in the example acts as a guard to detect stale data.
 
-### 2.2. Cập nhật một phần
+### 2.2. Partial Update
 
-Nếu người dùng chỉ đổi email, SQL chỉ ghi cột `email`:
+If the user only changes the email, SQL writes only the `email` column:
 
 ```sql
 UPDATE customers
@@ -87,48 +87,48 @@ SET email = ?,
 WHERE id = ? AND version = ?;
 ```
 
-Các cột `full_name` và `phone` không xuất hiện trong `SET` nên **giữ nguyên**.
+The `full_name` and `phone` columns do not appear in `SET`, so they **remain unchanged**.
 
-Nếu người dùng yêu cầu xóa số điện thoại:
+If the user requests clearing the phone number:
 
 ```sql
 UPDATE customers
 SET phone = ?,
     version = version + 1
 WHERE id = ? AND version = ?;
--- Tham số phone được gán SQL NULL bằng PreparedStatement.setNull(...)
+-- The phone parameter is bound to SQL NULL via PreparedStatement.setNull(...)
 ```
 
-Không được đồng nhất ba trường hợp sau:
+Do not conflate the following three cases:
 
 ```json
 {"email": "an.moi@example.com"}
 ```
 
-Chỉ đổi `email`, giữ nguyên `phone`.
+Changes only `email`, keeping `phone` intact.
 
 ```json
 {"phone": null}
 ```
 
-Yêu cầu xóa `phone` (chỉ hợp lệ khi hợp đồng API hỗ trợ và cột cho phép `NULL`).
+Requests clearing `phone` (valid only when the API contract supports it and the column allows `NULL`).
 
 ```json
 {}
 ```
 
-Không có trường nào để cập nhật; ứng dụng nên quy định rõ đây là **no-op** hay yêu cầu không hợp lệ. Ví dụ triển khai bên dưới chọn **báo lỗi đầu vào** để tránh thực thi câu lệnh không có ý nghĩa.
+No fields to update; the application should clearly specify whether this is a **no-op** or an invalid request. The implementation example below chooses to **report an input error** to avoid executing a meaningless statement.
 
-## 3. Triển khai trong Java bằng `PreparedStatement`
+## 3. Java Implementation Using `PreparedStatement`
 
-Ví dụ dùng Java 17+ và JDBC chuẩn, nhận sẵn một `Connection`. Việc lấy kết nối từ `DataSource`, quản lý transaction và đóng kết nối thuộc trách nhiệm lớp gọi. Nhờ vậy cùng một phương thức có thể tham gia một transaction lớn hơn.
+The example uses Java 17+ and standard JDBC, accepting an existing `Connection`. Obtaining the connection from `DataSource`, managing transactions, and closing the connection are the caller's responsibility. This allows the same method to participate in a larger transaction.
 
-Một số nguyên tắc của ví dụ:
+Several principles in the example:
 
-- **Luôn tham số hóa giá trị** bằng `?`, không ghép dữ liệu người dùng vào SQL.
-- **Không tham số hóa được tên cột** bằng `?`. Khi cập nhật một phần, tên cột phải tra từ danh sách cho phép do ứng dụng định nghĩa.
-- **Phân biệt trường vắng mặt với trường có giá trị `null`** bằng `Map.containsKey()` (hoặc cấu trúc dữ liệu tương đương).
-- **Dùng khóa chính và phiên bản dự kiến** trong `WHERE` để tránh ghi đè một bản ghi đã bị thay đổi.
+- **Always parameterize values** using `?`; never concatenate user data into SQL.
+- **Column names cannot be parameterized** with `?`. For partial updates, column names must be looked up from an application-defined allowlist.
+- **Distinguish absent fields from `null`-valued fields** via `Map.containsKey()` (or an equivalent data structure).
+- **Use the primary key and expected version** in `WHERE` to avoid overwriting a modified record.
 
 ```java
 import java.sql.Connection;
@@ -142,7 +142,7 @@ import java.util.Map;
 public final class CustomerUpdateRepository {
     private CustomerUpdateRepository() {}
 
-    // Chỉ các trường được phép sửa mới có thể thành tên cột SQL.
+    // Only editable fields may become SQL column names.
     private static final Map<String, String> ALLOWED_COLUMNS = Map.of(
         "fullName", "full_name",
         "email", "email",
@@ -162,7 +162,7 @@ public final class CustomerUpdateRepository {
         CustomerReplacement data
     ) throws SQLException {
         if (data == null) {
-            throw new IllegalArgumentException("Thiếu dữ liệu thay thế");
+            throw new IllegalArgumentException("Missing replacement data");
         }
         requireText(data.fullName(), "fullName");
         requireText(data.email(), "email");
@@ -184,8 +184,8 @@ public final class CustomerUpdateRepository {
         }
     }
 
-    // Map chứa một khóa nghĩa là muốn sửa trường đó,
-    // kể cả khi giá trị đi kèm là null.
+    // A key present in the map means that field should be updated,
+    // even when its associated value is null.
     public static int updatePartial(
         Connection connection,
         long id,
@@ -193,7 +193,7 @@ public final class CustomerUpdateRepository {
         Map<String, String> changes
     ) throws SQLException {
         if (changes == null || changes.isEmpty()) {
-            throw new IllegalArgumentException("Không có trường cần sửa");
+            throw new IllegalArgumentException("No fields to update");
         }
 
         List<String> assignments = new ArrayList<>();
@@ -204,7 +204,7 @@ public final class CustomerUpdateRepository {
             String column = ALLOWED_COLUMNS.get(field);
             if (column == null) {
                 throw new IllegalArgumentException(
-                    "Trường không được phép sửa: " + field
+                    "Field not allowed to update: " + field
                 );
             }
 
@@ -249,17 +249,17 @@ public final class CustomerUpdateRepository {
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                field + " phải có giá trị không rỗng"
+                field + " must have a non-blank value"
             );
         }
     }
 }
 ```
 
-Cách gọi minh họa:
+Illustrative usage:
 
 ```java
-// Thay thế đầy đủ các thuộc tính được phép sửa.
+// Full replacement of all editable attributes.
 int updatedFull = CustomerUpdateRepository.updateFull(
     connection,
     42L,
@@ -271,127 +271,127 @@ int updatedFull = CustomerUpdateRepository.updateFull(
     )
 );
 
-// Với bản ghi có version = 8 sau cập nhật thành công ở trên:
+// For the record at version = 8 after the successful update above:
 Map<String, String> changes = new java.util.HashMap<>();
-changes.put("phone", null); // Chủ động xóa giá trị phone.
+changes.put("phone", null); // Explicitly clear phone value.
 int updatedPartial = CustomerUpdateRepository.updatePartial(
     connection, 42L, 8L, changes
 );
 ```
 
-Hai lệnh trên chỉ là **hai thao tác nối tiếp minh họa**: lệnh thứ hai cần `expectedVersion = 8` nếu lệnh đầu thành công. Trong ứng dụng thực tế, hãy lấy phiên bản từ bản ghi mà người dùng đã đọc, kiểm tra kết quả và quyết định `commit`/`rollback` theo nghiệp vụ. Nếu cùng một transaction chạy nhiều cập nhật, phiên bản dự kiến phải được cập nhật tương ứng sau mỗi lần ghi thành công.
+These two calls are merely **two sequential illustrative operations**: the second call needs `expectedVersion = 8` if the first succeeds. In a real application, obtain the version from the record the user read, check the result, and decide `commit`/`rollback` according to business logic. If multiple updates run in the same transaction, the expected version must be updated accordingly after each successful write.
 
-Ví dụ nhận `Map<String, String>` để tập trung vào ba trường chuỗi. Với số, ngày giờ, enum hoặc JSON, nên dùng **DTO có kiểu rõ ràng**, ánh xạ đúng `JDBC Types` và kiểm tra hợp lệ trước khi tạo SQL. Với trường nullable, DTO cập nhật một phần cần biểu diễn được **ba trạng thái**: không gửi, gửi giá trị, gửi `null`; riêng `Optional<T>` thông thường không đủ để biểu diễn cả ba nếu không có quy ước hoặc lớp bao bổ sung.
+The example takes `Map<String, String>` to focus on three string fields. For numbers, dates/times, enums, or JSON, use **strongly typed DTOs**, map the proper `JDBC Types`, and validate before building SQL. For nullable fields, a partial-update DTO needs to represent **three states**: omitted, value provided, and `null` provided; a plain `Optional<T>` alone cannot represent all three without a convention or wrapper type.
 
-## 4. Ngăn ghi đè dữ liệu khi nhiều người cùng sửa
+## 4. Preventing Data Overwrites When Multiple Users Edit Concurrently
 
-Giả sử hai người đọc cùng bản ghi `version = 7`:
+Suppose two users read the same record at `version = 7`:
 
-1. **A** đổi email và lưu thành công, phiên bản tăng thành `8`.
-2. **B** vẫn giữ dữ liệu đã đọc ở phiên bản `7`; B đổi số điện thoại.
-3. Nếu B gửi **cập nhật toàn bộ không kiểm tra phiên bản**, email cũ trong bản sao của B có thể ghi đè email mới của A.
-4. Nếu B gửi **cập nhật một phần**, email không nằm trong `SET` nên không bị ghi đè. Tuy nhiên, nếu A và B cùng đổi **một trường**, thao tác sau vẫn có thể đè thao tác trước nếu không kiểm soát đồng thời.
-5. Với điều kiện `WHERE id = ? AND version = ?`, thao tác dùng phiên bản `7` sẽ cập nhật `0` hàng sau khi A đã lưu. B phải tải lại trạng thái mới và quyết định cách áp dụng thay đổi.
+1. **A** changes the email and saves successfully; the version increments to `8`.
+2. **B** still holds the data read at version `7`; B changes the phone number.
+3. If B submits a **full update without a version check**, the old email in B's copy could overwrite A's new email.
+4. If B submits a **partial update**, `email` is not in `SET` so it is not overwritten. However, if A and B both edit the **same field**, the later operation can still overwrite the earlier one without concurrency control.
+5. With `WHERE id = ? AND version = ?`, the operation using version `7` updates `0` rows after A has saved. B must reload the latest state and decide how to apply the change.
 
-Đây là **optimistic locking bằng cột phiên bản**. Bản thân SQL `UPDATE` có điều kiện phiên bản thực hiện việc kiểm tra và tăng phiên bản trong cùng một câu lệnh, tránh khoảng hở giữa bước kiểm tra và bước ghi.
+This is **optimistic locking via a version column**. The SQL `UPDATE` with a version condition performs both checking and incrementing in a single statement, avoiding a gap between checking and writing.
 
 ```mermaid
 sequenceDiagram
-    participant A as Người dùng A
-    participant DB as Cơ sở dữ liệu
-    participant B as Người dùng B
-    A->>DB: Đọc id=42, version=7
-    B->>DB: Đọc id=42, version=7
+    participant A as User A
+    participant DB as Database
+    participant B as User B
+    A->>DB: Read id=42, version=7
+    B->>DB: Read id=42, version=7
     A->>DB: UPDATE ... WHERE version=7
-    DB-->>A: 1 hàng; version=8
+    DB-->>A: 1 row; version=8
     B->>DB: UPDATE ... WHERE version=7
-    DB-->>B: 0 hàng; dữ liệu không bị ghi đè
-    B->>DB: Tải lại bản ghi mới
+    DB-->>B: 0 rows; data not overwritten
+    B->>DB: Reload latest record
 ```
 
-Trong ví dụ, `executeUpdate()` trả:
+In the example, `executeUpdate()` returns:
 
-- **`1`**: một bản ghi đã được cập nhật (vì `id` là khóa chính).
-- **`0`**: không có bản ghi phù hợp với cả `id` và `expectedVersion`; có thể **không tồn tại** hoặc **xung đột phiên bản**. Nếu cần trả lỗi khác nhau, phải kiểm tra tồn tại bằng thao tác bổ sung phù hợp với yêu cầu nhất quán.
-- **`SQLException`**: lỗi thực thi JDBC/SQL, chẳng hạn vi phạm ràng buộc hoặc mất kết nối; xử lý, rollback khi cần và ghi log có kiểm soát.
+- **`1`**: one record was updated (since `id` is the primary key).
+- **`0`**: no record matched both `id` and `expectedVersion`; it may **not exist** or have a **version conflict**. If different errors must be returned, verify existence with an additional operation consistent with your consistency requirements.
+- **`SQLException`**: JDBC/SQL execution error, such as constraint violation or connection loss; handle, roll back when necessary, and log in a controlled manner.
 
-Có thể dùng một cơ chế phiên bản chặt chẽ với cả cập nhật toàn bộ và cập nhật một phần. Đây là cách đơn giản để áp dụng chính sách **phát hiện cập nhật dựa trên dữ liệu cũ**. Trong trường hợp muốn cho phép các thay đổi trên những trường độc lập diễn ra song song, cần thiết kế cơ chế giải quyết xung đột cụ thể; không nên bỏ khóa lạc quan mà không đánh giá yêu cầu nghiệp vụ.
+A strict version mechanism can be used for both full updates and partial updates. This is a straightforward way to enforce a policy of **detecting updates based on stale data**. If you want concurrent edits to independent fields to proceed without conflict, you must design a specific conflict-resolution mechanism; do not drop optimistic locking without evaluating business requirements.
 
-## 5. Những lỗi thiết kế dễ gặp
+## 5. Common Design Mistakes
 
-### 5.1. Đồng nhất “không gửi” với `NULL`
+### 5.1. Treating "Omitted" as `NULL`
 
-Một bộ giải mã JSON hoặc DTO có thể trả `null` cho cả trường bị bỏ qua và trường được gửi là `null`. Nếu không lưu thông tin **trường có hiện diện hay không**, ứng dụng cập nhật một phần có thể vô tình xóa dữ liệu.
+A JSON decoder or DTO may produce `null` for both an omitted field and a field sent as `null`. Without tracking **whether the field was present**, a partial-update application can accidentally erase data.
 
-**Cách xử lý:** dùng cấu trúc mang thông tin hiện diện (ví dụ `Map.containsKey()`, `JsonNode.has()` hoặc `PatchField<T>`) và thiết kế rõ quy tắc xóa giá trị. Không dùng biểu thức như `COALESCE(?, phone)` nếu nghiệp vụ cần cho phép xóa `phone`, vì `NULL` khi đó bị hiểu thành “giữ nguyên”.
+**Solution:** use a structure that carries presence information (e.g., `Map.containsKey()`, `JsonNode.has()`, or `PatchField<T>`) and define clear rules for clearing values. Do not use expressions like `COALESCE(?, phone)` if business rules require clearing `phone`, because `NULL` would then be interpreted as "keep unchanged."
 
-### 5.2. Nhận tên cột tùy ý từ yêu cầu bên ngoài
+### 5.2. Accepting Arbitrary Column Names from External Requests
 
-Sai:
+Wrong:
 
 ```java
 String sql = "UPDATE customers SET " + clientField + " = ? WHERE id = ?";
 ```
 
-Nếu `clientField` lấy trực tiếp từ người dùng, câu lệnh có nguy cơ bị chèn SQL hoặc cho sửa trường ngoài thẩm quyền.
+If `clientField` comes directly from the user, the statement risks SQL injection or unauthorized modification of protected fields.
 
-**Cách xử lý:** đổi tên trường API thành tên cột từ **allowlist** cố định; chỉ nối các tên cột đã được ứng dụng phê duyệt. `PreparedStatement` bảo vệ **giá trị tham số**, không biến tên bảng/cột tùy ý thành an toàn.
+**Solution:** translate API field names to column names from a fixed **allowlist**; only concatenate column names approved by the application. `PreparedStatement` protects **parameter values**, not arbitrary table/column names.
 
-### 5.3. Quên `WHERE` hoặc quên kiểm tra số hàng cập nhật
+### 5.3. Forgetting `WHERE` or Failing to Check the Updated Row Count
 
 ```sql
--- Nguy hiểm: có thể sửa mọi khách hàng.
+-- Dangerous: could modify every customer.
 UPDATE customers SET email = ?;
 ```
 
-Phải giới hạn đúng bản ghi bằng khóa chính hoặc điều kiện nghiệp vụ phù hợp. Đặc biệt, trong trường hợp dùng khóa lạc quan, **đừng xem việc chạy câu lệnh không ném ngoại lệ là cập nhật thành công**; hãy kiểm tra số hàng từ `executeUpdate()`.
+Always constrain the target record with the primary key or appropriate business conditions. In particular, when using optimistic locking, **do not treat running the statement without throwing an exception as a successful update**; check the row count from `executeUpdate()`.
 
-### 5.4. Dùng đối tượng thiếu trường để thực hiện full update
+### 5.4. Using an Incomplete Object for a Full Update
 
-Nếu một form chỉ gửi `email`, nhưng server đưa dữ liệu đó vào DTO thay thế đầy đủ và mặc định `phone = null`, việc full update có thể làm mất số điện thoại. Cần xác minh **đầu vào đầy đủ** cho các trường thuộc phạm vi thay thế, và phân biệt `null` hợp lệ với thuộc tính bắt buộc bị thiếu.
+If a form submits only `email`, yet the server populates a full replacement DTO and defaults `phone = null`, a full update will erase the phone number. Verify **complete input** for all fields in the replacement scope, and distinguish valid `null` from missing required attributes.
 
-Đồng thời, không nên lấy các giá trị nhạy cảm hoặc do hệ thống tự quản lý (như `id`, `version`, `created_at`) từ payload rồi tự động ghi đè bằng một phép gán hàng loạt.
+At the same time, do not take sensitive or system-managed values (such as `id`, `version`, `created_at`) from the payload and blindly overwrite them through mass assignment.
 
-### 5.5. Đoán rằng partial update luôn nhanh hơn và ít khóa hơn
+### 5.5. Assuming Partial Updates Are Always Faster and Hold Fewer Locks
 
-Partial update thường giảm số giá trị truyền và làm rõ các cột cần sửa, nhưng nhiều cơ sở dữ liệu vẫn phải xử lý cập nhật ở **mức hàng**, ghi log và chạy trigger. SQL động còn tạo nhiều hình dạng câu lệnh, ảnh hưởng đến tái sử dụng `PreparedStatement`, kế hoạch thực thi và batching.
+Partial updates often reduce the number of transmitted values and clarify which columns change, yet many databases still process updates at the **row level**, write logs, and fire triggers. Dynamic SQL also creates many statement shapes, affecting `PreparedStatement` reuse, execution plans, and batching.
 
-**Cách xử lý:** chọn kiểu cập nhật theo ngữ nghĩa và yêu cầu nhất quán trước; khi cần tối ưu, hãy đo thực tế trên hệ quản trị CSDL đang dùng. Với các thao tác partial có tập cột cố định thường gặp (ví dụ chỉ cập nhật trạng thái), câu lệnh SQL cố định giúp mã rõ hơn và dễ batch hơn.
+**Solution:** choose the update style based on semantics and consistency requirements first; when optimization is needed, measure on your actual DBMS. For frequent partial operations on a fixed set of columns (e.g., status updates only), static SQL keeps code clearer and easier to batch.
 
-## 6. Chọn kiểu cập nhật theo tình huống
+## 6. Choosing an Update Style by Scenario
 
-| Tình huống | Cách phù hợp | Lý do |
+| Scenario | Suitable Approach | Reason |
 | --- | --- | --- |
-| Lưu form chỉnh sửa hồ sơ chứa đủ mọi trường cho phép thay thế | Toàn bộ | Hợp đồng yêu cầu một biểu diễn hoàn chỉnh, dễ xác thực |
-| Người dùng chỉ thay đổi email | Một phần | Không ghi lại tên và số điện thoại không liên quan |
-| Xóa số điện thoại | Một phần với `phone = NULL` | Cần thể hiện rõ thao tác xóa, khác trường bị bỏ qua |
-| Đồng bộ bản ghi từ nguồn chuẩn có dữ liệu đầy đủ | Toàn bộ, kèm kiểm soát phiên bản/quyền ghi | Mục tiêu là thay thế toàn bộ tập thuộc tính được quản lý |
-| Cập nhật trạng thái đơn lẻ, lặp lại với tần suất cao | Một phần bằng SQL cố định | Câu lệnh rõ, ít tham số và thuận tiện sử dụng lại |
-| Nhiều người cùng chỉnh sửa một khách hàng | Cả hai, kèm kiểm soát đồng thời | Partial update không tự giải quyết mọi xung đột |
+| Saving a profile edit form containing all replaceable fields | Full | Contract requires a complete representation, easy to validate |
+| User only changes email | Partial | Avoids rewriting unrelated name and phone fields |
+| Clearing phone number | Partial with `phone = NULL` | Must express an explicit clear operation, distinct from omitted fields |
+| Syncing records from an authoritative source with full data | Full, with version/write-permission checks | Goal is replacing the entire managed attribute set |
+| High-frequency, single-purpose status update | Partial with static SQL | Clear statement, few parameters, convenient to reuse |
+| Multiple users editing the same customer | Both, with concurrency control | Partial updates do not automatically resolve all conflicts |
 
-Trong một **transaction**, nhiều lệnh cập nhật có thể cần thành công hoặc thất bại cùng nhau. Khi đó bên gọi quản lý `Connection.setAutoCommit(false)`, `commit()` và `rollback()`. Không tự mở connection mới bên trong mỗi phương thức repository nếu chúng phải tham gia cùng một transaction.
+Within a **transaction**, multiple update statements may need to succeed or fail together. In that case, the caller manages `Connection.setAutoCommit(false)`, `commit()`, and `rollback()`. Do not open new connections inside each repository method if they must participate in the same transaction.
 
-## 7. Tự kiểm tra bằng tình huống
+## 7. Scenario-Based Self-Check
 
-**Tình huống A.** Cơ sở dữ liệu đang lưu `phone = "0901234567"`. Payload partial chỉ có `{"email":"new@example.com"}`. Sau cập nhật thành công, `phone` bằng gì?
+**Scenario A.** The database stores `phone = "0901234567"`. A partial payload contains only `{"email":"new@example.com"}`. After a successful update, what is `phone`?
 
-**Đáp án:** vẫn là `"0901234567"`, vì `phone` không nằm trong `SET`.
+**Answer:** still `"0901234567"`, because `phone` is not in `SET`.
 
-**Tình huống B.** Payload partial có `{"phone":null}`. Cột `phone` cho phép `NULL`. Cần xử lý ra sao?
+**Scenario B.** A partial payload contains `{"phone":null}`. The `phone` column allows `NULL`. How should it be handled?
 
-**Đáp án:** nếu API định nghĩa `null` là lệnh xóa, đưa `phone` vào `SET` và truyền `SQL NULL` bằng `setNull(..., Types.VARCHAR)`. Không tự bỏ qua trường vì giá trị là `null`.
+**Answer:** if the API defines `null` as a clear operation, include `phone` in `SET` and pass `SQL NULL` using `setNull(..., Types.VARCHAR)`. Do not automatically skip the field just because its value is `null`.
 
-**Tình huống C.** Lệnh có `WHERE id = 42 AND version = 7` trả về `0` hàng. Có kết luận chắc chắn khách hàng `42` không tồn tại không?
+**Scenario C.** A statement with `WHERE id = 42 AND version = 7` returns `0` rows. Can you conclude with certainty that customer `42` does not exist?
 
-**Đáp án:** không. Khách hàng có thể còn tồn tại nhưng `version` đã thay đổi; cần xử lý trường hợp xung đột hoặc xác minh bổ sung.
+**Answer:** no. The customer may still exist while `version` has changed; handle the conflict case or perform additional verification.
 
-**Tình huống D.** Hai yêu cầu cùng cập nhật `email` nhưng không sử dụng `version`. Partial update có đảm bảo không mất thay đổi không?
+**Scenario D.** Two requests both update `email` without using `version`. Does a partial update guarantee no lost changes?
 
-**Đáp án:** không. Nếu cả hai cập nhật cùng một cột, giá trị ghi sau vẫn có thể ghi đè giá trị trước.
+**Answer:** no. If both update the same column, the later write can still overwrite the earlier value.
 
-## Ghi nhớ
+## Takeaway
 
-- **Full update** thay thế toàn bộ **các trường được phép cập nhật**; yêu cầu đầu vào đầy đủ và tránh ghi lại bản sao dữ liệu đã cũ.
-- **Partial update** chỉ thay đổi những trường được chỉ định; phải phân biệt rõ **không gửi trường** với **gửi `null`**.
-- Với **JDBC**, cả hai đều dùng `UPDATE` và `PreparedStatement`; chỉ các **giá trị** được gắn qua placeholder `?`, còn tên cột động phải nằm trong allowlist.
-- Dùng `WHERE` theo khóa chính, kiểm tra `executeUpdate()` và cân nhắc **optimistic locking** bằng `version` để bảo vệ tính toàn vẹn khi cập nhật đồng thời.
+- **Full update** replaces all **updatable fields**; it requires complete input and precautions against rewriting stale data copies.
+- **Partial update** modifies only specified fields; it must clearly distinguish **omitting a field** from **sending `null`**.
+- With **JDBC**, both use `UPDATE` and `PreparedStatement`; only **values** are bound via `?` placeholders, while dynamic column names must come from an allowlist.
+- Filter by primary key in `WHERE`, inspect `executeUpdate()`, and consider **optimistic locking** via `version` to protect integrity during concurrent updates.

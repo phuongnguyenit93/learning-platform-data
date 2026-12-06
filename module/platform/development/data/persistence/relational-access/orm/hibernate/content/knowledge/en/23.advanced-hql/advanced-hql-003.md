@@ -1,8 +1,8 @@
-# Biểu thức theo kiểu, truy vấn đa hình và xử lý kiểu con
+# Type Expressions, Polymorphic Queries, and Subtype Handling
 
-## 1. Đặt vấn đề: một truy vấn cần làm việc với nhiều loại entity
+## 1. Problem Statement: One Query Working Across Multiple Entity Types
 
-Trong ứng dụng thực tế, một khái niệm nghiệp vụ có thể có nhiều kiểu chuyên biệt. Ví dụ hệ thống thanh toán hỗ trợ thẻ, ví điện tử và chuyển khoản:
+In real-world applications, a business concept often has several specialized subtypes. For example, a payment system supports cards, e-wallets, and bank transfers:
 
 ```text
                     Payment
@@ -12,33 +12,33 @@ Trong ứng dụng thực tế, một khái niệm nghiệp vụ có thể có n
           CardPayment WalletPayment BankTransferPayment
 ```
 
-Mọi thanh toán có mã định danh, số tiền, trạng thái và thời điểm tạo. Nhưng thanh toán thẻ có `lastFour` và `issuer`; ví điện tử có `walletProvider`; chuyển khoản có `bankReference`.
+Every payment has an identifier, amount, status, and creation timestamp. However, card payments have `lastFour` and `issuer`; e-wallets have `walletProvider`; bank transfers have `bankReference`.
 
-Những câu hỏi HQL thường xuất hiện:
+Common HQL questions arise:
 
-- Liệt kê **tất cả** thanh toán, bất kể loại cụ thể.
-- Chỉ lấy thanh toán thẻ mà không mất khả năng truy vấn các trường chung.
-- Lọc những hàng có **kiểu entity cụ thể** là CardPayment hoặc WalletPayment.
-- Dùng thuộc tính riêng như `issuer` trong một query bắt đầu từ lớp cha Payment.
-- Truy vấn một association tới Payment nhưng chỉ join trường hợp đối tượng đích là CardPayment.
-- Tạo báo cáo kết hợp thông tin chung và thông tin chuyên biệt mà không tải mọi entity vào bộ nhớ rồi gọi `instanceof`.
+- List **all** payments regardless of specific subtype.
+- Retrieve only card payments without losing the ability to query common fields.
+- Filter rows whose **specific entity type** is `CardPayment` or `WalletPayment`.
+- Use subtype-specific attributes like `issuer` in a query starting from the superclass `Payment`.
+- Query an association to `Payment` while joining only when the target object is a `CardPayment`.
+- Build reports combining common and specialized fields without loading every entity into memory and calling `instanceof`.
 
-Hibernate Query Language (**HQL**) có những công cụ phù hợp:
+Hibernate Query Language (**HQL**) provides the right tools:
 
-1. **Truy vấn đa hình** (*polymorphic query*) từ một root entity trong hệ phân cấp.
-2. **`type()` / `TYPE()`** để xét kiểu entity tại thời điểm truy vấn.
-3. **`treat()` / `TREAT()`** để thu hẹp kiểu một biểu thức entity và truy cập thuộc tính riêng của subtype.
-4. Các root/association/join được định kiểu rõ, kết hợp `CASE`, projection và Criteria API.
+1. **Polymorphic queries** starting from a root entity in an inheritance hierarchy.
+2. **`type()` / `TYPE()`** to inspect the entity type at query time.
+3. **`treat()` / `TREAT()`** to narrow an entity expression's type and access subtype-specific attributes.
+4. Explicitly typed roots/associations/joins combined with `CASE`, projections, and the Criteria API.
 
-Bài này trình bày cách dùng, giới hạn và sự khác biệt giữa hành vi HQL/Jakarta Persistence với cách database hiện thực qua `SINGLE_TABLE`, `JOINED` hoặc `TABLE_PER_CLASS`.
+This lesson explains usage, limitations, and the differences between HQL/Jakarta Persistence behavior and how databases implement it via `SINGLE_TABLE`, `JOINED`, or `TABLE_PER_CLASS`.
 
-> Ví dụ chính dùng Java hiện đại, `jakarta.persistence.*` và Hibernate ORM 6.x. HQL là ngôn ngữ của Hibernate; một số ví dụ trùng với JPQL chuẩn, nhưng các tính năng mở rộng và SQL được sinh có thể khác giữa các phiên bản hoặc dialect. Cần dùng tài liệu đúng phiên bản đang chạy khi triển khai thật.
+> The primary examples use modern Java, `jakarta.persistence.*`, and Hibernate ORM 6.x. HQL is Hibernate's query language; some examples overlap with standard JPQL, but extensions and generated SQL may vary across versions or dialects. Consult documentation for your exact running version in production implementations.
 
-## 2. Trước hết: entity inheritance khác kế thừa Java thuần
+## 2. First: Entity Inheritance Differs from Plain Java Inheritance
 
-Khi một class Java kế thừa class khác, điều đó chưa tự biến cả hai thành entity query root. Hibernate chỉ có thể áp dụng truy vấn đa hình trên **kiểu được ánh xạ vào mô hình entity**.
+When one Java class extends another, that alone does not make both of them entity query roots. Hibernate can only apply polymorphic queries over **types mapped into the entity model**.
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -56,17 +56,17 @@ public class CardPayment extends Payment {
 }
 ```
 
-`Payment` là một entity root dù `abstract`; `CardPayment` là entity subtype. Truy vấn:
+`Payment` is an entity root despite being `abstract`; `CardPayment` is an entity subtype. The query:
 
 ```hql
 from Payment p
 ```
 
-theo ngữ nghĩa đa hình có thể trả các instance thuộc những subtype đã được ánh xạ, như `CardPayment`, `WalletPayment` hay `BankTransferPayment`.
+under polymorphic semantics can return instances of any mapped subtype, such as `CardPayment`, `WalletPayment`, or `BankTransferPayment`.
 
-### @MappedSuperclass không phải polymorphic query root
+### @MappedSuperclass Is Not a Polymorphic Query Root
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -81,13 +81,13 @@ public class Payment extends AuditedEntity {
 }
 ```
 
-`AuditedEntity` chỉ đóng góp mapping thuộc tính cho subclass; nó **không phải entity độc lập**. Không thể coi `from AuditedEntity a` là truy vấn entity root chuẩn của Jakarta Persistence.
+`AuditedEntity` only contributes attribute mappings to subclasses; it is **not an independent entity**. `from AuditedEntity a` cannot be treated as a standard Jakarta Persistence entity root query.
 
-Với trường hợp nhiều entity cùng implement một interface hoặc kế thừa một class không ánh xạ entity, Hibernate có một số khả năng polymorphism đặc thù theo phiên bản; không nên nhầm chúng với polymorphic query qua một root `@Entity` chuẩn. Nếu cần truy vấn thống nhất, một mapped entity hierarchy thường dễ dự đoán hơn.
+When multiple entities implement an interface or extend an unmapped class, Hibernate has version-specific polymorphism capabilities; do not confuse them with polymorphic queries over a standard `@Entity` root. When unified querying is needed, a mapped entity hierarchy is usually much more predictable.
 
-## 3. Mô hình xuyên suốt: Payment và các kiểu con
+## 3. Running Model: Payment and Its Subtypes
 
-Định nghĩa enum:
+Enum definition:
 
 ```java
 package com.example.payments;
@@ -99,7 +99,7 @@ public enum PaymentStatus {
 }
 ```
 
-Entity root:
+Root entity:
 
 ```java
 package com.example.payments;
@@ -149,7 +149,7 @@ public abstract class Payment {
 }
 ```
 
-Thanh toán thẻ:
+Card payment:
 
 ```java
 @Entity
@@ -178,7 +178,7 @@ public class CardPayment extends Payment {
 }
 ```
 
-Ví điện tử:
+Wallet payment:
 
 ```java
 @Entity
@@ -201,7 +201,7 @@ public class WalletPayment extends Payment {
 }
 ```
 
-Chuyển khoản:
+Bank transfer:
 
 ```java
 @Entity
@@ -224,15 +224,15 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Các subclass ở trên dùng cùng package hoặc có import phù hợp cho `@Entity`, `@DiscriminatorValue`, `@Column` và `BigDecimal`. Đó là các class ví dụ cho nội dung bài, không phải toàn bộ source của một dự án có thể biên dịch chỉ bằng một file.
+The subclasses above share the same package or have appropriate imports for `@Entity`, `@DiscriminatorValue`, `@Column`, and `BigDecimal`. These are illustrative classes for the lesson, not a complete single-file compilable project.
 
-### Tại sao chỉ lưu lastFour?
+### Why Store Only `lastFour`?
 
-Ví dụ thẻ cố ý lưu bốn chữ số cuối, không lưu số thẻ đầy đủ hoặc dữ liệu xác thực nhạy cảm. Mục đích bài là HQL type handling; việc lưu trữ dữ liệu thanh toán thật phải tuân theo chính sách bảo mật và hệ thống thanh toán được dùng.
+The card example intentionally stores only the last four digits, never full card numbers or sensitive authentication data. The goal of the lesson is HQL type handling; storing real payment data must adhere to security policies and the payment system in use.
 
-## 4. Dữ liệu tương ứng khi dùng SINGLE_TABLE
+## 4. Corresponding Data Under `SINGLE_TABLE`
 
-Với `InheritanceType.SINGLE_TABLE`, cả hierarchy có thể nằm trên một bảng. DDL PostgreSQL minh họa:
+With `InheritanceType.SINGLE_TABLE`, the entire hierarchy can live in one table. Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE payments (
@@ -251,7 +251,7 @@ CREATE INDEX ix_payments_kind_status_time
     ON payments(payment_kind, status, created_at);
 ```
 
-Dữ liệu minh họa:
+Sample data:
 
 | id | payment_kind | amount | status | card_last_four | wallet_provider | bank_reference |
 |---:|---|---:|---|---|---|---|
@@ -260,9 +260,9 @@ Dữ liệu minh họa:
 | 103 | BANK | 700000 | CONFIRMED | NULL | NULL | TX-456 |
 | 104 | CARD | 180000 | FAILED | 5678 | NULL | NULL |
 
-Một hàng có `payment_kind = 'CARD'` tương ứng CardPayment; `'WALLET'` tương ứng WalletPayment; `'BANK'` tương ứng BankTransferPayment.
+A row with `payment_kind = 'CARD'` corresponds to `CardPayment`; `'WALLET'` to `WalletPayment`; `'BANK'` to `BankTransferPayment`.
 
-Khi dùng subclass-specific column trong một bảng chung, các cột như `card_last_four` thường phải cho phép `NULL` ở mức toàn bảng vì những subtype khác không có thuộc tính này. Nếu trường bắt buộc với đúng một subtype, schema có thể dùng CHECK constraint điều kiện theo discriminator, ví dụ:
+When placing subclass-specific columns in a shared table, columns like `card_last_four` usually must allow `NULL` at the table level because other subtypes do not have those attributes. If a field is mandatory for a single subtype, the schema can use a conditional `CHECK` constraint keyed on the discriminator, for example:
 
 ```sql
 ALTER TABLE payments
@@ -273,9 +273,9 @@ CHECK (
 );
 ```
 
-Đây là một trade-off của SINGLE_TABLE; `@Column(nullable = false)` trên field chỉ thuộc subclass không phải lúc nào cũng có thể biểu diễn thành `NOT NULL` toàn bảng một cách đúng đắn.
+This is a trade-off of `SINGLE_TABLE`; `@Column(nullable = false)` on a subclass-only field cannot always be properly represented as a table-wide `NOT NULL`.
 
-## 5. Truy vấn đa hình mặc định
+## 5. Default Polymorphic Queries
 
 HQL:
 
@@ -283,7 +283,7 @@ HQL:
 from Payment p
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 List<Payment> payments = session.createQuery(
@@ -292,7 +292,7 @@ List<Payment> payments = session.createQuery(
 ).getResultList();
 ```
 
-Với mapping ở trên, kết quả có thể chứa đối tượng runtime:
+With the mapping above, the result can contain runtime objects:
 
 ```text
 CardPayment#101
@@ -301,11 +301,11 @@ BankTransferPayment#103
 CardPayment#104
 ```
 
-**Truy vấn từ entity cha tự mang tính đa hình**: không cần viết một query riêng cho mỗi subtype rồi ghép danh sách thủ công.
+**Querying from the parent entity is inherently polymorphic**: there is no need to write a separate query per subtype and manually merge lists.
 
-### Root abstract vẫn dùng làm query root
+### An Abstract Root Still Serves as a Query Root
 
-`Payment` là abstract class nên không tạo trực tiếp một instance `new Payment()`. Nhưng nó vẫn là `@Entity` hợp lệ, chứa những thuộc tính chung và có thể là root HQL:
+`Payment` is an abstract class, so `new Payment()` cannot be instantiated directly. Yet it remains a valid `@Entity`, holds common attributes, and can serve as an HQL root:
 
 ```hql
 select p.id, p.amount, p.status
@@ -314,22 +314,22 @@ where p.amount >= :minimum
 order by p.createdAt desc
 ```
 
-Kết quả query không yêu cầu có một hàng tương ứng đối tượng Payment thuần. Nó có thể đại diện cho bất kỳ concrete subtype nào thuộc hierarchy.
+Query results do not require any row to represent a bare `Payment` object. Each row represents one of the concrete subtypes in the hierarchy.
 
-### Query từ subtype
+### Querying from a Subtype
 
 ```hql
 from CardPayment c
 where c.issuer = :issuer
 ```
 
-Query này xuất phát trực tiếp từ CardPayment, vì vậy HQL cho phép tham chiếu `c.issuer` và `c.lastFour` mà không cần ép kiểu.
+This query starts directly from `CardPayment`, so HQL lets you reference `c.issuer` and `c.lastFour` without casting.
 
-Nếu CardPayment có thêm entity subclass được ánh xạ, truy vấn `from CardPayment c` cũng có thể đa hình theo các subtype con của CardPayment. Để lọc **đúng một kiểu concrete duy nhất**, phải hiểu thêm `type()` ở phần sau.
+If `CardPayment` itself has mapped entity subclasses, `from CardPayment c` can also be polymorphic across `CardPayment`'s subtypes. To filter for **one exact concrete type**, you need `type()`, covered next.
 
-## 6. TYPE(): hỏi kiểu entity thực tế trong truy vấn
+## 6. `TYPE()`: Inspecting the Actual Entity Type in a Query
 
-Biểu thức `type()` là một công cụ quan trọng trong HQL/JPQL để xét entity type. Ví dụ:
+The `type()` expression is a key tool in HQL/JPQL for evaluating entity types. Example:
 
 ```hql
 select p
@@ -337,9 +337,9 @@ from Payment p
 where type(p) = CardPayment
 ```
 
-Nghĩa là chỉ lấy những Payment có kiểu entity khớp CardPayment.
+This means selecting only `Payment` rows whose entity type matches `CardPayment`.
 
-Trong hierarchy SINGLE_TABLE đang xét, Hibernate có thể chuyển điều kiện này thành predicate trên discriminator:
+In our `SINGLE_TABLE` hierarchy, Hibernate may translate this condition into a predicate on the discriminator:
 
 ```sql
 SELECT p.*
@@ -347,9 +347,9 @@ FROM payments p
 WHERE p.payment_kind = 'CARD';
 ```
 
-**Đây là SQL minh họa.** HQL `type(p)` mô tả kiểu **entity**, không phải một lệnh bắt buộc phải truy cập một cột vật lý tên `payment_kind`. Với JOINED hoặc TABLE_PER_CLASS, Hibernate có thể dùng join, discriminator hoặc biểu thức SQL khác để nhận diện subtype.
+**This SQL is illustrative.** HQL `type(p)` describes the **entity** type, not a command requiring access to a physical column named `payment_kind`. Under `JOINED` or `TABLE_PER_CLASS`, Hibernate may use joins, discriminators, or other SQL expressions to identify subtypes.
 
-### 6.1. Lọc nhiều kiểu bằng IN
+### 6.1. Filtering Multiple Types with `IN`
 
 ```hql
 select p
@@ -358,9 +358,9 @@ where type(p) in (CardPayment, WalletPayment)
 order by p.createdAt desc
 ```
 
-Trong ví dụ, query loại bỏ BankTransferPayment và giữ hai loại thẻ/ví.
+In this example, the query excludes `BankTransferPayment` and keeps card and wallet types.
 
-### 6.2. Kết hợp type với điều kiện trên thuộc tính chung
+### 6.2. Combining `type()` with Conditions on Common Attributes
 
 ```hql
 select p
@@ -385,29 +385,29 @@ List<Payment> payments = session.createQuery(
 .getResultList();
 ```
 
-Ở đây `type(p)` quyết định subtype nào được chọn; `status` và `amount` là những thuộc tính chung của Payment.
+Here `type(p)` determines which subtypes are selected; `status` and `amount` are common attributes of `Payment`.
 
-## 7. Entity type không phải string discriminator
+## 7. Entity Type Is Not a Discriminator String
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```hql
 where type(p) = 'CARD'
 ```
 
-Đây là cách nhầm **kiểu entity trong mô hình ORM** với **giá trị discriminator trong schema database**.
+This confuses the **entity type in the ORM model** with the **discriminator value in the database schema**.
 
-Khi viết HQL/JPQL kiểu:
+When writing HQL/JPQL like:
 
 ```hql
 where type(p) = CardPayment
 ```
 
-`CardPayment` biểu diễn entity type được ánh xạ. `@DiscriminatorValue("CARD")` là chi tiết mapping giúp Hibernate nhận biết hàng dữ liệu. Không được coi chuỗi `"CARD"` là một thay thế tổng quát cho entity type expression.
+`CardPayment` represents the mapped entity type. `@DiscriminatorValue("CARD")` is a mapping detail helping Hibernate identify rows. Never treat the string `"CARD"` as a general substitute for an entity type expression.
 
-### Tham số kiểu entity
+### Entity Type Parameters
 
-Có thể dùng parameter theo ngữ nghĩa entity type, chẳng hạn:
+You can use parameters with entity type semantics, such as:
 
 ```java
 List<Payment> payments = session.createQuery(
@@ -418,9 +418,9 @@ List<Payment> payments = session.createQuery(
 .getResultList();
 ```
 
-Khả năng bind kiểu entity bằng `Class` và suy luận parameter type cần được kiểm chứng với phiên bản Hibernate/provider đang dùng. Đây là cách biểu đạt có chủ đích khác với nối tên class từ dữ liệu người dùng vào HQL.
+Support for binding entity types via `Class` and parameter type inference must be verified on your Hibernate/provider version. This is an intentional expression that differs from concatenating class names from user input into HQL.
 
-Nếu client gửi lựa chọn `CARD`, ứng dụng nên ánh xạ qua allow-list:
+If a client sends a selection like `CARD`, the application should map it through an allow-list:
 
 ```java
 Class<? extends Payment> entityType = switch (requestedKind) {
@@ -430,11 +430,11 @@ Class<? extends Payment> entityType = switch (requestedKind) {
 };
 ```
 
-Sau đó bind kiểu entity được phép, thay vì nối input tự do vào cú pháp HQL. Điều này giúp giữ query ổn định và tránh tình huống người dùng chọn class/entity không thuộc phạm vi API.
+Then bind the permitted entity type rather than interpolating free-form input into HQL syntax. This keeps the query stable and prevents users from selecting arbitrary classes/entities outside the API's scope.
 
-## 8. TYPE() khi so sánh kiểu chính xác và phân cấp con sâu hơn
+## 8. `TYPE()` Exact Comparison vs. Deeper Subclass Hierarchies
 
-Giả sử mở rộng hierarchy:
+Suppose we extend the hierarchy:
 
 ```text
 Payment
@@ -444,44 +444,44 @@ Payment
   └── WalletPayment
 ```
 
-Hai truy vấn này không nhất thiết có cùng tập kết quả:
+These two queries do not necessarily return the same result set:
 
 ```hql
 from CardPayment c
 ```
 
-và
+and
 
 ```hql
 from Payment p
 where type(p) = CardPayment
 ```
 
-Root `CardPayment` có thể tham gia truy vấn đa hình và bao gồm các concrete subclass của nó. Trong khi đó `type(p) = CardPayment` là một **phép so sánh kiểu entity**, thường được hiểu là khớp đúng type; DebitCardPayment/CreditCardPayment có entity type riêng.
+Root `CardPayment` participates in polymorphic querying and includes its concrete subclasses. By contrast, `type(p) = CardPayment` is an **entity type equality comparison**, typically interpreted as matching the exact type; `DebitCardPayment` and `CreditCardPayment` have their own entity types.
 
-Nếu mục tiêu là “mọi thanh toán thuộc nhánh CardPayment”, kể cả subclass sâu hơn, **truy vấn từ CardPayment** thường diễn đạt ý định rõ hơn. Nếu muốn tập subtype cụ thể, có thể liệt kê:
+If your goal is "all payments in the CardPayment branch," including deeper subclasses, **querying from `CardPayment`** expresses the intent more clearly. If you want a specific set of subtypes, list them:
 
 ```hql
 where type(p) in (DebitCardPayment, CreditCardPayment)
 ```
 
-Đừng đánh đồng `type(p) = SomeClass` với toán tử Java `instanceof SomeClass` ở mọi trường hợp. Java `instanceof` nhận cả subclass; entity type equality là một phép so sánh loại cụ thể trong mô hình query.
+Do not equate `type(p) = SomeClass` with Java's `instanceof SomeClass` in all cases. Java `instanceof` matches subclasses; entity type equality compares a specific type in the query model.
 
-## 9. TREAT(): thu hẹp kiểu để truy cập thuộc tính subtype
+## 9. `TREAT()`: Narrowing Type to Access Subtype Attributes
 
-Giả sử query root là Payment:
+Suppose the query root is `Payment`:
 
 ```hql
 from Payment p
 ```
 
-Alias `p` được định kiểu Payment; thuộc tính `lastFour` chỉ tồn tại ở CardPayment. Nếu cần đọc thuộc tính ấy mà vẫn bắt đầu từ root Payment, dùng:
+Alias `p` is typed as `Payment`; the attribute `lastFour` exists only on `CardPayment`. If you need to read that attribute while still starting from root `Payment`, use:
 
 ```hql
 treat(p as CardPayment)
 ```
 
-Ví dụ:
+Example:
 
 ```hql
 select p.id, treat(p as CardPayment).lastFour
@@ -489,29 +489,29 @@ from Payment p
 where type(p) = CardPayment
 ```
 
-`treat(p as CardPayment)` cho phép HQL diễn đạt rằng ở vị trí này `p` được nhìn như CardPayment, nên có thể truy cập `lastFour`.
+`treat(p as CardPayment)` tells HQL that at this position `p` is viewed as `CardPayment`, allowing access to `lastFour`.
 
-### TREAT khác TYPE
+### How `TREAT` Differs from `TYPE`
 
-| Công cụ | Hỏi/diễn đạt điều gì? | Ví dụ |
+| Tool | What does it ask/express? | Example |
 |---|---|---|
-| `type(p)` | Kiểu entity của `p` là gì? | `type(p) = CardPayment` |
-| `treat(p as CardPayment)` | Nhìn biểu thức `p` như subtype CardPayment để dùng member riêng | `treat(p as CardPayment).lastFour` |
-| Root subtype | Query trực tiếp trên subtype và các subtype con phù hợp | `from CardPayment c` |
-| Java `instanceof` | Kiểm tra object đã được tải trong JVM | `payment instanceof CardPayment` |
-| SQL `CAST` hoặc HQL `cast()` | Chuyển đổi **giá trị scalar** giữa các kiểu SQL/HQL | `cast(p.amount as String)` |
+| `type(p)` | What is the entity type of `p`? | `type(p) = CardPayment` |
+| `treat(p as CardPayment)` | View expression `p` as subtype `CardPayment` to use its specific members | `treat(p as CardPayment).lastFour` |
+| Subtype root | Query directly on the subtype and its matching sub-subtypes | `from CardPayment c` |
+| Java `instanceof` | Inspect an object already loaded in the JVM | `payment instanceof CardPayment` |
+| SQL `CAST` or HQL `cast()` | Convert a **scalar value** between SQL/HQL types | `cast(p.amount as String)` |
 
-`TREAT` là cơ chế thu hẹp **kiểu entity/path** trong query, không phải lệnh chuyển BigDecimal sang String và cũng không phải một Java cast thực thi trên từng object trong vòng lặp.
+`TREAT` is a mechanism for narrowing **entity/path types** inside a query, not a command to convert `BigDecimal` to `String`, nor a Java cast executed over objects in a loop.
 
-### Vì sao ví dụ dùng cả TYPE và TREAT?
+### Why Does the Example Use Both `TYPE` and `TREAT`?
 
-Điều kiện `where type(p) = CardPayment` làm rõ những hàng nào được chọn. `treat(...)` giúp tham chiếu field thuộc subclass.
+`where type(p) = CardPayment` clarifies which rows are selected. `treat(...)` enables referencing subclass fields.
 
-Trong một số ngữ cảnh, bản thân treated path hoặc treated join có thể ảnh hưởng đến điều kiện subtype và những giá trị không thuộc subtype. Nhưng để code dễ hiểu và giảm phụ thuộc chi tiết SQL khi bắt đầu học, kết hợp điều kiện type rõ ràng là một lựa chọn tốt.
+In certain contexts, a treated path or treated join itself can affect subtype filtering and non-matching values. However, for readable code and to minimize reliance on subtle SQL details while learning, pairing an explicit type predicate is good practice.
 
-## 10. Lọc theo field riêng của subtype
+## 10. Filtering by Subtype-Specific Fields
 
-Ví dụ lấy Payment có loại thẻ do issuer `VISA`:
+Example retrieving `Payment` instances of card type issued by `VISA`:
 
 ```hql
 select p
@@ -533,7 +533,7 @@ List<Payment> visaPayments = session.createQuery(
 .getResultList();
 ```
 
-Nếu chỉ cần CardPayment, cách trực tiếp hơn:
+If you only need `CardPayment`, a more direct form is:
 
 ```hql
 select c
@@ -541,17 +541,17 @@ from CardPayment c
 where c.issuer = :issuer
 ```
 
-Chọn query root là subtype khi use case **chỉ** làm việc với subtype ấy; dùng `type()` hoặc `treat()` khi query root/association cần tiếp tục đại diện nhiều loại Payment.
+Choose the subtype as query root when the use case **only** deals with that subtype; use `type()` or `treat()` when the query root or association must continue representing multiple kinds of `Payment`.
 
-### Không dựa vào implicit subtype field access
+### Do Not Rely on Implicit Subtype Field Access
 
-Một số phiên bản HQL có khả năng suy luận và hỗ trợ truy cập thuộc tính chỉ xuất hiện ở subtype trong những trường hợp cụ thể. Tuy nhiên, JPQL portable không nên dựa vào việc alias kiểu Payment tự có field `issuer`.
+Some HQL versions can infer and allow accessing subtype-only attributes in specific situations. However, portable JPQL should not rely on a `Payment`-typed alias automatically exposing `issuer`.
 
-Để biểu đạt rõ ràng, dùng `treat(p as CardPayment).issuer` hoặc chuyển root sang `CardPayment`. Điều này còn hữu ích khi nhiều subtype có field trùng tên nhưng khác ngữ nghĩa.
+To express intent clearly, use `treat(p as CardPayment).issuer` or switch the root to `CardPayment`. This is especially helpful when multiple subtypes share a field name with different semantics.
 
-## 11. TREAT một association trong JOIN
+## 11. `TREAT` on an Association in `JOIN`
 
-Giả sử một đơn hàng tham chiếu tới thanh toán:
+Suppose an order references a payment:
 
 ```java
 @Entity
@@ -569,7 +569,7 @@ public class PurchaseOrder {
 }
 ```
 
-`PurchaseOrder.payment` được khai báo kiểu Payment vì đơn có thể thanh toán bằng bất kỳ subtype.
+`PurchaseOrder.payment` is declared with type `Payment` because an order can be paid using any subtype.
 
 HQL:
 
@@ -580,16 +580,16 @@ join treat(o.payment as CardPayment) c
 where c.issuer = :issuer
 ```
 
-`join treat(o.payment as CardPayment) c` diễn đạt join tới payment và xử lý target như CardPayment, cho phép dùng `c.lastFour`, `c.issuer`.
+`join treat(o.payment as CardPayment) c` expresses joining to the payment and treating the target as `CardPayment`, enabling `c.lastFour` and `c.issuer`.
 
-### Khi nào nên dùng JOIN TREAT?
+### When Should You Use `JOIN TREAT`?
 
-- Query root là entity khác, ví dụ PurchaseOrder.
-- Association đích được khai báo bằng kiểu cha Payment.
-- Chỉ cần thao tác với một subtype cụ thể của association.
-- Muốn database thực hiện lọc/projection thay vì tải Payment rồi kiểm tra `instanceof` ở Java.
+- The query root is another entity, such as `PurchaseOrder`.
+- The target association is declared with the superclass type `Payment`.
+- You only need to work with one specific subtype of that association.
+- You want the database to perform filtering/projection instead of loading `Payment` and checking `instanceof` in Java.
 
-### JOIN thường và JOIN TREAT
+### Regular `JOIN` vs. `JOIN TREAT`
 
 ```hql
 select o
@@ -598,9 +598,9 @@ join o.payment p
 where p.status = :status
 ```
 
-Query trên chỉ dùng field chung của Payment nên không cần TREAT.
+The query above only uses common fields of `Payment`, so `TREAT` is unnecessary.
 
-Khi cần field riêng CardPayment:
+When `CardPayment`-specific fields are needed:
 
 ```hql
 select o.orderCode, c.issuer
@@ -608,11 +608,11 @@ from PurchaseOrder o
 join treat(o.payment as CardPayment) c
 ```
 
-Đây là lúc narrowing làm rõ semantics query.
+Here, narrowing clarifies query semantics.
 
-## 12. LEFT JOIN TREAT và ý nghĩa của NULL
+## 12. `LEFT JOIN TREAT` and the Meaning of `NULL`
 
-Giả sử yêu cầu lấy mọi đơn hàng, kèm bốn số cuối nếu phương thức thanh toán là thẻ:
+Suppose you need all orders along with the last four digits when the payment method is a card:
 
 ```hql
 select o.orderCode, c.lastFour
@@ -621,19 +621,19 @@ left join treat(o.payment as CardPayment) c
 order by o.orderCode
 ```
 
-Về ý định, `LEFT JOIN` giữ những PurchaseOrder không có CardPayment phù hợp, còn `c.lastFour` là `NULL` khi không có matched CardPayment.
+By intent, `LEFT JOIN` preserves `PurchaseOrder` rows that have no matching `CardPayment`, leaving `c.lastFour` as `NULL` when there is no matched `CardPayment`.
 
-### Bẫy WHERE trên alias của LEFT JOIN
+### The `WHERE` Trap on a `LEFT JOIN` Alias
 
-Thêm:
+Adding:
 
 ```hql
 where c.issuer = :issuer
 ```
 
-thì những hàng có `c` là `NULL` không vượt qua predicate, nên điều kiện WHERE có thể khiến kết quả hành xử như inner join với CardPayment.
+causes rows where `c` is `NULL` to fail the predicate, so the `WHERE` condition can make the query behave like an inner join to `CardPayment`.
 
-Nếu muốn giữ mọi đơn hàng và chỉ điều kiện hóa phần join, cần xem xét `ON` predicate trong HQL phù hợp:
+If you want to keep every order and condition only the join, consider an `ON` predicate in HQL where supported:
 
 ```hql
 select o.orderCode, c.lastFour
@@ -642,29 +642,29 @@ left join treat(o.payment as CardPayment) c
      on c.issuer = :issuer
 ```
 
-HQL hỗ trợ các dạng join predicate, nhưng **SQL và semantics subtype filtering trong treated left join phụ thuộc mapping/version/dialect**. Hãy kiểm tra statement thực tế và dữ liệu thử cho cả card, wallet, bank và order không có payment. Đừng chỉ nhìn từ khóa LEFT rồi kết luận tất cả order sẽ luôn được giữ trong mọi biến thể query.
+HQL supports join predicate forms, yet **the SQL and subtype-filtering semantics in a treated left join depend on mapping, version, and dialect**. Inspect the actual statement and test with data covering card, wallet, bank, and orders without a payment. Never judge solely by the `LEFT` keyword and assume all orders are always retained across all query variants.
 
-### Bảng minh họa
+### Illustrative Table
 
-| Order | Payment runtime type | Card issuer | Kết quả LEFT JOIN mong đợi |
+| Order | Payment runtime type | Card issuer | Expected `LEFT JOIN` result |
 |---|---|---|---|
-| O-1 | CardPayment | VISA | Có dữ liệu card |
-| O-2 | WalletPayment | — | Phần card là NULL |
-| O-3 | BankTransferPayment | — | Phần card là NULL |
-| O-4 | Không có payment | — | Phần card là NULL |
+| O-1 | CardPayment | VISA | Card data present |
+| O-2 | WalletPayment | — | Card part is NULL |
+| O-3 | BankTransferPayment | — | Card part is NULL |
+| O-4 | No payment | — | Card part is NULL |
 
-Đây là **mục tiêu truy vấn** để kiểm tra, không phải bảo đảm rằng mọi cách viết TREAT + LEFT JOIN ở mọi phiên bản Hibernate sẽ sinh cùng một SQL. Với những case giữ toàn bộ root là yêu cầu bắt buộc, phải test query bằng integration test trên database thật.
+This is the **query goal** to test against, not a guarantee that every `TREAT + LEFT JOIN` formulation across all Hibernate versions produces identical SQL. Whenever preserving all roots is mandatory, verify the query with integration tests on the real database.
 
-## 13. TREAT và JPQL path expression
+## 13. `TREAT` and JPQL Path Expressions
 
-`TREAT` thuộc nhóm công cụ truy vấn theo kiểu entity được hỗ trợ trong JPQL/HQL. Nó thường hữu ích với:
+`TREAT` belongs to the entity-type querying constructs supported in JPQL/HQL. It is commonly useful with:
 
-- Identification variable của root entity.
-- Single-valued association path tới superclass entity.
-- Join path tới entity subtype.
-- Tập entity có inheritance và thuộc tính được khai báo ở subclass.
+- Identification variables of root entities.
+- Single-valued association paths to a superclass entity.
+- Join paths to an entity subtype.
+- Entity sets with inheritance and subclass-declared attributes.
 
-Ví dụ typed root:
+Typed root example:
 
 ```hql
 select treat(p as CardPayment).issuer
@@ -672,7 +672,7 @@ from Payment p
 where type(p) = CardPayment
 ```
 
-Ví dụ association:
+Association example:
 
 ```hql
 select o.orderCode
@@ -680,13 +680,13 @@ from PurchaseOrder o
 where type(o.payment) = CardPayment
 ```
 
-`type(o.payment)` xét entity type của target association theo semantics provider. Nếu association nullable, các giá trị NULL cần được xử lý cẩn thận; phép so sánh với type sẽ không khớp target không tồn tại.
+`type(o.payment)` evaluates the entity type of the association target according to provider semantics. If the association is nullable, handle NULLs carefully; a type equality comparison will not match a non-existent target.
 
-Khi sử dụng `treat()` trên đường dẫn nhiều tầng hoặc collection element, cú pháp cụ thể và những ràng buộc parser có thể khác giữa các thế hệ JPQL/Hibernate. Nên viết query đơn giản, định danh alias rõ, và kiểm tra bằng integration test theo đúng version.
+When using `treat()` across multi-level paths or collection elements, exact syntax and parser constraints may vary across JPQL/Hibernate generations. Write simple queries, use clear aliases, and verify via version-matched integration tests.
 
-## 14. CASE kết hợp TYPE cho báo cáo nhiều kiểu
+## 14. Combining `CASE` and `TYPE` for Multi-Type Reports
 
-Một dashboard có thể cần cột nhãn loại thanh toán:
+A dashboard might need a payment-type label column:
 
 ```hql
 select
@@ -702,7 +702,7 @@ from Payment p
 order by p.createdAt desc
 ```
 
-Với hierarchy đã ánh xạ, database/Hibernate có thể sử dụng discriminator hoặc biểu thức nhận diện subtype để tính CASE.
+With a mapped hierarchy, the database/Hibernate can use the discriminator or subtype-identification expression to compute `CASE`.
 
 Java:
 
@@ -719,15 +719,15 @@ List<Object[]> rows = session.createQuery(
 ).getResultList();
 ```
 
-`CASE` giúp trả nhãn từ query mà không cần tải mọi entity rồi kiểm tra Java runtime type. Nhưng `Object[]` có thể khó bảo trì nếu nhiều cột; nên cân nhắc typed DTO projection.
+`CASE` returns labels directly from the query without loading every entity and inspecting Java runtime types. However, `Object[]` becomes hard to maintain with many columns; consider a typed DTO projection.
 
-### TYPE không nhất thiết bằng nhãn nghiệp vụ
+### `TYPE` Does Not Necessarily Equal a Business Label
 
-Nếu API contract trả enum `PaymentMethod.CARD`, không nên gắn chặt cả hợp đồng API vào tên Java class. Tên entity và discriminator có thể thay đổi khi refactor mapping. Một trường nghiệp vụ riêng hoặc một lớp mapping DTO có thể giữ hợp đồng ổn định hơn.
+If an API contract returns a `PaymentMethod.CARD` enum, do not tightly couple the API contract to Java class names. Entity names and discriminators can change during mapping refactors. A dedicated business field or DTO mapping layer keeps contracts more stable.
 
-## 15. DTO projection với subtype
+## 15. DTO Projections with Subtypes
 
-Giả sử chỉ cần các thanh toán thẻ:
+Suppose only card payments are needed:
 
 ```java
 public record CardPaymentRow(
@@ -767,16 +767,16 @@ List<CardPaymentRow> cards = session.createQuery(
 .getResultList();
 ```
 
-Projection hữu ích khi:
+Projections are helpful when:
 
-- API chỉ cần một số field.
-- Không cần dirty checking hoặc entity graph managed.
-- Muốn tránh lazy association bị serialize ngoài service.
-- Muốn giảm dữ liệu truyền về so với SELECT toàn bộ entity hierarchy.
+- The API needs only a few fields.
+- Dirty checking or a managed entity graph is unnecessary.
+- You want to avoid lazy associations being serialized outside the service.
+- You want to transfer less data than selecting the full entity hierarchy.
 
-### DTO chung cho nhiều subtype
+### Shared DTO Across Multiple Subtypes
 
-Có thể định nghĩa:
+You can define:
 
 ```java
 public record PaymentSummary(
@@ -787,24 +787,24 @@ public record PaymentSummary(
 ) {}
 ```
 
-Rồi dùng `CASE` cho kind và `TREAT` cho card field. Nhưng cần quyết định rõ ý nghĩa `null`: với WalletPayment, cardLastFour không áp dụng; với CardPayment dữ liệu còn thiếu, đó có thể là lỗi dữ liệu. Đừng gộp cả hai trường hợp thành một giá trị không phân biệt nếu domain yêu cầu độ chính xác cao.
+Then use `CASE` for `kind` and `TREAT` for card fields. However, define the meaning of `null` clearly: for `WalletPayment`, `cardLastFour` is not applicable; for `CardPayment` with missing data, that could be a data error. Do not collapse both cases into an indistinguishable value if the domain requires precision.
 
-Đối với các DTO phức tạp, nhiều query chuyên biệt theo subtype rồi hợp nhất ở tầng application có thể dễ bảo trì hơn một query CASE/TREAT rất dài.
+For complex DTOs, running specialized queries per subtype and merging at the application layer can be easier to maintain than a very long `CASE`/`TREAT` query.
 
-## 16. Truy vấn đa hình dưới ba chiến lược inheritance
+## 16. Polymorphic Queries Under the Three Inheritance Strategies
 
-Mã HQL:
+The HQL:
 
 ```hql
 from Payment p
 where p.amount > :minimum
 ```
 
-vẫn biểu đạt cùng một tập entity về mặt domain, nhưng SQL rất khác nhau theo `@Inheritance(strategy = ...)`.
+expresses the same domain set of entities, yet the SQL varies greatly depending on `@Inheritance(strategy = ...)`.
 
-### 16.1. SINGLE_TABLE
+### 16.1. `SINGLE_TABLE`
 
-Một bảng chung chứa toàn bộ field của root và subtype:
+A single shared table holds all fields of the root and subtypes:
 
 ```text
 payments
@@ -816,7 +816,7 @@ payments
   bank_reference
 ```
 
-Điển hình:
+Typical SQL:
 
 ```sql
 SELECT ...
@@ -824,17 +824,17 @@ FROM payments p
 WHERE p.amount > ?;
 ```
 
-`type(p) = CardPayment` có thể thành predicate trên discriminator:
+`type(p) = CardPayment` can become a predicate on the discriminator:
 
 ```sql
 WHERE p.payment_kind = 'CARD'
 ```
 
-Ưu điểm: polymorphic read thường đơn giản, dễ lọc trên cột chung, không cần join giữa root/subtype. Nhược điểm: nhiều cột subtype không áp dụng cho hàng loại khác, bảng có thể rộng, constraint subtype cần thiết kế kỹ.
+Pros: polymorphic reads are generally simple, easy to filter on common columns, no joins needed between root and subtypes. Cons: many subtype columns do not apply to other rows, tables can grow wide, and subtype constraints need careful design.
 
-### 16.2. JOINED
+### 16.2. `JOINED`
 
-Một bảng root và các bảng subtype:
+One root table plus subtype tables:
 
 ```text
 payments
@@ -850,7 +850,7 @@ bank_transfer_payments
   id (PK, FK payments.id), bank_reference
 ```
 
-Khi truy vấn toàn bộ hierarchy, Hibernate có thể cần LEFT JOIN các bảng subtype để xác định type và lấy trạng thái subclass.
+When querying the whole hierarchy, Hibernate may need to `LEFT JOIN` subtype tables to determine the type and retrieve subclass state.
 
 ```sql
 SELECT ...
@@ -861,13 +861,13 @@ LEFT JOIN bank_transfer_payments b ON b.id = p.id
 WHERE p.amount > ?;
 ```
 
-Đây là SQL minh họa, không phải SQL cố định. Hibernate có thể tối ưu các join tùy select list, query subtype và dialect.
+This SQL is illustrative, not fixed. Hibernate may optimize joins depending on the select list, subtype queries, and dialect.
 
-`type(p)` có thể được suy ra từ bảng subtype có hàng hoặc từ discriminator nếu schema hỗ trợ. Vì vậy đừng mặc định `TYPE()` luôn bằng một cột vật lý duy nhất.
+`type(p)` can be inferred from which subtype table has a matching row, or from a discriminator if the schema uses one. Thus, never assume `TYPE()` always maps to a single physical column.
 
-### 16.3. TABLE_PER_CLASS
+### 16.3. `TABLE_PER_CLASS`
 
-Mỗi concrete subtype có bảng chứa cả field chung và field riêng:
+Each concrete subtype has a table holding both common and specific fields:
 
 ```text
 card_payments
@@ -880,7 +880,7 @@ bank_transfer_payments
   id, amount, status, ..., bank_reference
 ```
 
-Khi query từ Payment, Hibernate có thể dùng các dạng `UNION` / `UNION ALL` hoặc chiến lược SQL tương đương để gộp các bảng cụ thể:
+When querying from `Payment`, Hibernate may use `UNION` / `UNION ALL` or an equivalent SQL strategy to combine concrete tables:
 
 ```sql
 SELECT id, amount, status, ...
@@ -893,46 +893,46 @@ SELECT id, amount, status, ...
 FROM bank_transfer_payments;
 ```
 
-Đây cũng là mô hình giải thích. Query thực tế có thể thêm cột nhận diện kiểu, ép kiểu NULL, projection tương thích và các điều kiện tương ứng mỗi nhánh.
+This is also an explanatory model. Actual queries may add type-identifier columns, cast `NULL`s, align projections, and apply predicates per branch.
 
-Vì một truy vấn đa hình có thể cần nhiều nhánh UNION, pagination, sort, count hoặc group by trên hierarchy có thể tốn kém. Cách cấp ID và uniqueness toàn hierarchy cũng cần thiết kế riêng.
+Because a polymorphic query may require multiple `UNION` branches, pagination, sorting, counting, or grouping over the hierarchy can be expensive. ID generation and hierarchy-wide uniqueness also require special design.
 
-### Bảng so sánh
+### Comparison Table
 
-| Chiến lược | SQL đa hình thường gặp | TYPE/TREAT cần gì? | Đánh đổi điển hình |
+| Strategy | Typical polymorphic SQL | What does `TYPE`/`TREAT` need? | Typical trade-offs |
 |---|---|---|---|
-| SINGLE_TABLE | SELECT một bảng + discriminator | Predicate/column của bảng chung | Bảng rộng, cột subtype nullable |
-| JOINED | JOIN root với bảng subtype | Join hoặc nhận diện subtype | Join nhiều khi query cả hierarchy |
-| TABLE_PER_CLASS | UNION các bảng concrete | Nhận diện nhánh concrete, union/join khác | Polymorphic query có thể rất nặng |
+| `SINGLE_TABLE` | Single-table `SELECT` + discriminator | Predicate/column on the shared table | Wide table, nullable subtype columns |
+| `JOINED` | `JOIN` root with subtype tables | Joins or subtype identification | Many joins when querying the whole hierarchy |
+| `TABLE_PER_CLASS` | `UNION` of concrete tables | Concrete branch identification, union/other joins | Polymorphic queries can be very heavy |
 
-**Không chọn inheritance strategy chỉ dựa trên độ ngắn của HQL.** Phải cân nhắc schema, số subtype, tần suất query polymorphic và subtype-specific, index, migration và tải thực tế.
+**Do not choose an inheritance strategy based solely on HQL brevity.** Consider schema design, subtype count, frequency of polymorphic vs. subtype-specific queries, indexes, migrations, and actual workload.
 
-## 17. Khi nào Hibernate tạo đúng subclass instance?
+## 17. When Does Hibernate Materialize the Exact Subclass Instance?
 
-Một query từ Payment:
+A query from `Payment`:
 
 ```java
 Payment payment = session.find(Payment.class, 101L);
 ```
 
-về mặt mapping phải biểu diễn entity tương ứng hàng dữ liệu. Nếu hàng thuộc discriminator `CARD`, Hibernate có thể materialize `CardPayment` chứ không tạo một Payment abstract.
+must represent the entity matching the row per the mapping. If the row has discriminator `CARD`, Hibernate materializes `CardPayment` rather than creating an abstract `Payment`.
 
-Đồng thời Persistence Context có identity map cho entity key, giúp một entity trong cùng context không bị tạo thành nhiều managed instance chỉ vì được truy vấn qua các root khác nhau.
+At the same time, the Persistence Context maintains an identity map per entity key, preventing the same entity within a context from being instantiated as multiple managed instances simply because it was queried via different roots.
 
-### Đừng dùng getClass() trên proxy để thay TYPE()
+### Do Not Use `getClass()` on a Proxy Instead of `TYPE()`
 
 ```java
 Payment paymentRef = session.getReference(Payment.class, 101L);
 System.out.println(paymentRef.getClass());
 ```
 
-Một Hibernate proxy có thể là subclass kỹ thuật của entity class, nên `getClass()` có thể trả proxy class thay vì concrete mapped entity type bạn mong đợi. Một số helper xác định class thực của proxy có thể làm initialize proxy. Không nên xử lý truy vấn đa hình bằng cách tải hàng loạt entity rồi so sánh Java class trên proxy.
+A Hibernate proxy can be a technical subclass of the entity class, so `getClass()` may return the proxy class instead of the concrete mapped entity type you expect. Helpers that determine a proxy's real class may trigger proxy initialization. Do not handle polymorphic querying by bulk-loading entities and comparing Java classes on proxies.
 
-Muốn lọc theo kiểu ngay tại database, dùng `TYPE()` hoặc root subtype trong HQL. Muốn xử lý object đã được tải ở tầng Java, phân biệt mapped runtime type, proxy và các phương thức helper phù hợp Hibernate version.
+To filter by type at the database, use `TYPE()` or a subtype root in HQL. To handle already-loaded objects in Java, distinguish mapped runtime types, proxies, and helper methods appropriate for your Hibernate version.
 
-## 18. TYPE() và TREAT() không phải giải pháp thay thế inheritance mapping
+## 18. `TYPE()` and `TREAT()` Are No Substitute for Inheritance Mapping
 
-Giả sử Payment chỉ là interface Java:
+Suppose `Payment` is merely a Java interface:
 
 ```java
 public interface Payment {
@@ -940,30 +940,30 @@ public interface Payment {
 }
 ```
 
-và mỗi CardPayment, WalletPayment là entity không nằm trong cùng mapped hierarchy, không có association mapping rõ theo root entity.
+and `CardPayment` and `WalletPayment` are entities not part of the same mapped hierarchy, with no explicit association mapping to a root entity.
 
-Không thể tự suy ra rằng:
+You cannot assume that:
 
 ```hql
 from Payment p
 ```
 
-sẽ có cùng SQL/behavior/portability như `@Entity abstract class Payment` với `@Inheritance`.
+will have the same SQL, behavior, or portability as `@Entity abstract class Payment` with `@Inheritance`.
 
-Nếu muốn query tập entity khác bảng không thuộc inheritance mapping, có thể:
+If you want to query entities across tables outside an inheritance mapping, you can:
 
-- Thiết kế mapped inheritance hierarchy.
-- Truy vấn riêng từng entity rồi hợp nhất theo domain.
-- Dùng DTO + HQL set operations khi phiên bản Hibernate hỗ trợ và SQL phù hợp.
-- Dùng database view/native query như một read model.
+- Design a mapped inheritance hierarchy.
+- Query each entity separately and merge in the domain layer.
+- Use DTOs + HQL set operations when supported by the Hibernate version and appropriate for SQL.
+- Use a database view/native query as a read model.
 
-Việc HQL trong một số phiên bản có hỗ trợ implicit polymorphism qua interface hoặc superclass không được ánh xạ phải được xem là **Hibernate-specific**, không đồng nghĩa JPQL chuẩn và có thể có giới hạn join, fetching, type resolution hay query optimization.
+Any implicit polymorphism HQL supports over interfaces or unmapped superclasses in certain versions must be viewed as **Hibernate-specific**, not standard JPQL, and may carry limits on joins, fetching, type resolution, or query optimization.
 
-## 19. Criteria API: type() và treat() với kiểu Java
+## 19. Criteria API: `type()` and `treat()` with Java Types
 
-Nếu muốn xây query động có type safety tốt hơn nối chuỗi HQL, Jakarta Persistence Criteria API hỗ trợ cơ chế tương ứng.
+When building dynamic queries with stronger type safety than HQL string concatenation, the Jakarta Persistence Criteria API offers equivalent mechanisms.
 
-### 19.1. Lọc theo entity type
+### 19.1. Filtering by Entity Type
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -980,9 +980,9 @@ List<Payment> results =
     entityManager.createQuery(cq).getResultList();
 ```
 
-`payment.type()` là Criteria expression biểu thị entity type. Nó tương đương ý tưởng HQL `type(p)`.
+`payment.type()` is a Criteria expression representing the entity type. It corresponds conceptually to HQL's `type(p)`.
 
-### 19.2. Thu hẹp root bằng treat()
+### 19.2. Narrowing the Root with `treat()`
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -1004,20 +1004,20 @@ List<CardPayment> results =
     entityManager.createQuery(cq).getResultList();
 ```
 
-`cb.treat(payment, CardPayment.class)` biểu diễn typed downcast trong Criteria tree. Điều kiện `payment.type()` làm rõ rằng chỉ lấy entity đúng loại thẻ của hierarchy ví dụ.
+`cb.treat(payment, CardPayment.class)` represents a typed downcast in the Criteria tree. The `payment.type()` predicate clarifies that only entities of the card type in the example hierarchy are selected.
 
-Khi Criteria query có nhiều join hoặc collection, overload `treat` tương ứng với `Root`, `Join` hoặc path expression cần được chọn đúng. Tránh tự cast Java generic type vì `(Root<CardPayment>) payment` không tạo ra semantic downcast trong query.
+When a Criteria query involves joins or collections, choose the proper `treat` overload for `Root`, `Join`, or path expressions. Avoid raw Java generic casts because `(Root<CardPayment>) payment` creates no semantic downcast in the query.
 
-## 20. TYPE() trên association và xử lý NULL
+## 20. `TYPE()` on Associations and NULL Handling
 
-Trong thực tế association có thể là optional:
+In practice, associations can be optional:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
 private Payment payment;
 ```
 
-Truy vấn:
+Query:
 
 ```hql
 select o
@@ -1025,9 +1025,9 @@ from PurchaseOrder o
 where type(o.payment) = CardPayment
 ```
 
-về ý định chọn những order có payment thuộc kiểu CardPayment. Nếu payment là `NULL`, biểu thức type không có một entity target để khớp và order ấy không được chọn bởi điều kiện equality.
+intends to pick orders whose payment is of type `CardPayment`. If `payment` is `NULL`, the type expression has no target entity to match, and the order is excluded by the equality condition.
 
-Nếu muốn giữ order không có payment:
+To keep orders without a payment:
 
 ```hql
 select o
@@ -1036,11 +1036,11 @@ where o.payment is null
    or type(o.payment) = CardPayment
 ```
 
-### Phân biệt JOIN và LEFT JOIN
+### Distinguishing `JOIN` and `LEFT JOIN`
 
-Truy cập đường dẫn association trong HQL có thể sinh implicit join theo semantics path. Nếu query phải giữ root có association NULL, cân nhắc explicit LEFT JOIN và kiểm tra WHERE/ON.
+Traversing an association path in HQL can generate an implicit join per path semantics. If the query must preserve roots with `NULL` associations, consider an explicit `LEFT JOIN` and inspect `WHERE`/`ON`.
 
-Ví dụ HQL:
+HQL example:
 
 ```hql
 select o
@@ -1049,11 +1049,11 @@ left join o.payment p
 where p is null or type(p) = CardPayment
 ```
 
-Query shape, đặc biệt với `TREAT` và type predicates trên JOINED/TABLE_PER_CLASS, cần được quan sát trên database thực tế. Đừng chỉ nhìn `left join` mà bỏ qua điều kiện WHERE có thể loại hàng NULL.
+Query shapes, especially with `TREAT` and type predicates on `JOINED`/`TABLE_PER_CLASS`, should be observed on the actual database. Do not just look at `left join` and overlook a `WHERE` condition that filters out `NULL` rows.
 
-## 21. GROUP BY và thống kê theo kiểu entity
+## 21. `GROUP BY` and Aggregation by Entity Type
 
-Nếu cần thống kê số thanh toán theo subtype:
+To summarize payment counts by subtype:
 
 ```hql
 select type(p), count(p)
@@ -1061,9 +1061,9 @@ from Payment p
 group by type(p)
 ```
 
-Về mặt domain, kết quả nhóm theo entity type. Hibernate có thể dịch thành nhóm theo discriminator hoặc một biểu thức nhận diện subtype tương đương.
+At the domain level, results are grouped by entity type. Hibernate may translate this into grouping by discriminator or an equivalent subtype-identification expression.
 
-Ví dụ khác theo loại và trạng thái:
+Another example by type and status:
 
 ```hql
 select type(p), p.status, count(p), sum(p.amount)
@@ -1072,36 +1072,36 @@ group by type(p), p.status
 order by p.status
 ```
 
-### Những điểm cần lưu ý
+### Points to Keep in Mind
 
-- Giá trị `type(p)` là entity type expression, không mặc định là một string phù hợp API.
-- `count(p)` có kiểu số nguyên dài trong kết quả query tiêu chuẩn; `sum(p.amount)` có kiểu numeric theo trường được aggregate.
-- Với TABLE_PER_CLASS, query nhóm có thể phải đọc/union nhiều bảng.
-- Một index trên discriminator/status có thể giúp SINGLE_TABLE, nhưng phải đo query plan.
-- Khi dashboard lớn, một read model/materialized view hoặc bảng aggregate có thể phù hợp hơn.
+- The value of `type(p)` is an entity type expression, not automatically an API-friendly string.
+- `count(p)` has a long integer type in standard query results; `sum(p.amount)` takes the numeric type of the aggregated field.
+- With `TABLE_PER_CLASS`, grouping queries may have to read/union multiple tables.
+- An index on discriminator/status can help `SINGLE_TABLE`, though you must check the query plan.
+- For large dashboards, a read model, materialized view, or summary table may be more suitable.
 
-Nếu API chỉ cần nhãn `CARD/WALLET/BANK`, có thể map class/entity type sang enum ở service hoặc dùng CASE với nhãn nghiệp vụ có kiểm soát.
+If the API only needs labels like `CARD/WALLET/BANK`, map the entity class/type to an enum in the service layer or use `CASE` with controlled business labels.
 
-## 22. Kết hợp TYPE() với điều kiện động
+## 22. Combining `TYPE()` with Dynamic Conditions
 
-Giả sử API tìm thanh toán có tham số optional `paymentKind` và `status`.
+Suppose a payment search API accepts optional `paymentKind` and `status` parameters.
 
-Không nên xây HQL bằng cách nối trực tiếp tên class đến từ HTTP request:
+Never construct HQL by concatenating class names arriving directly from an HTTP request:
 
 ```java
-// Không nên làm:
+// Do not do this:
 String hql = "from Payment p where type(p) = " +
     userSuppliedTypeName;
 ```
 
-Thay vào đó:
+Instead:
 
-1. Parse giá trị input sang enum nghiệp vụ.
-2. Ánh xạ enum sang các mapped entity classes được cho phép.
-3. Dùng named parameter cho scalar và entity type.
-4. Hoặc xây Criteria predicate có type safety.
+1. Parse the input value into a business enum.
+2. Map the enum to allowed mapped entity classes.
+3. Use named parameters for scalars and entity types.
+4. Or build type-safe Criteria predicates.
 
-Ví dụ:
+Example:
 
 ```java
 String hql =
@@ -1118,7 +1118,7 @@ List<Payment> result = session.createQuery(
 .getResultList();
 ```
 
-Đối với danh sách type động, Hibernate có `setParameterList` trên query thích hợp; việc bind danh sách `Class` cần xác nhận type inference theo phiên bản. Criteria API với `type().in(...)` là một phương án rõ nghĩa:
+For dynamic type lists, Hibernate provides `setParameterList` on appropriate queries; binding a list of `Class` objects requires confirming type inference for your version. Criteria API with `type().in(...)` is an unambiguous option:
 
 ```java
 Predicate kindFilter = payment.type().in(
@@ -1127,13 +1127,13 @@ Predicate kindFilter = payment.type().in(
 );
 ```
 
-Không tin tưởng class name do client gửi để chọn bất cứ entity nào trong SessionFactory. Chỉ cho phép tập entity được thiết kế trong API.
+Do not trust client-supplied class names to select arbitrary entities in `SessionFactory`. Allow only the entity set designed into the API.
 
-## 23. Bulk UPDATE/DELETE trên hierarchy cần đặc biệt cẩn thận
+## 23. Bulk `UPDATE`/`DELETE` on Hierarchies Require Special Care
 
-HQL cho phép bulk mutation, nhưng đó không phải quá trình update từng managed entity bằng dirty checking.
+HQL supports bulk mutations, yet that is not the same as updating managed entities individually via dirty checking.
 
-Ví dụ bulk update subtype:
+Example subtype bulk update:
 
 ```hql
 update CardPayment c
@@ -1141,20 +1141,20 @@ set c.status = :newStatus
 where c.status = :oldStatus
 ```
 
-Những vấn đề cần hiểu:
+Things to understand:
 
-- Query từ subtype ảnh hưởng tập entity tương ứng theo mapping; SQL có thể khác theo inheritance strategy.
-- Với JOINED/TABLE_PER_CLASS hoặc các mapping liên quan nhiều bảng, Hibernate có thể cần cơ chế multi-table mutation/SQL bổ sung.
-- Bulk DML không tự sửa những managed entity đã load trong Persistence Context.
-- Bulk update thông thường không tăng `@Version` theo cùng cơ chế dirty checking của mỗi entity.
-- Lifecycle callbacks ở mức entity không nên được giả định chạy cho từng hàng.
-- Số hàng trả về bởi bulk mutation ở Hibernate có thể diễn đạt số entity bị ảnh hưởng, không nhất thiết đúng số SQL rows nếu mutation trải nhiều bảng.
+- Querying from a subtype affects the matching entity set per mapping; SQL varies by inheritance strategy.
+- With `JOINED`/`TABLE_PER_CLASS` or multi-table mappings, Hibernate may need multi-table mutation strategies/additional SQL.
+- Bulk DML does not automatically update managed entities already loaded in the Persistence Context.
+- Standard bulk updates do not increment `@Version` using the per-entity dirty-checking mechanism.
+- Entity-level lifecycle callbacks should not be assumed to execute per row.
+- The row count returned by Hibernate bulk mutations represents affected entity instances, not necessarily exact SQL row counts when mutations span multiple tables.
 
-Nếu cần optimistic locking ở bulk update, hãy thiết kế điều kiện version hoặc quy trình cập nhật riêng theo mapping/version. Nếu cần xử lý lifecycle callback và invariant từng entity, có thể phù hợp hơn khi cập nhật managed entities.
+If optimistic locking is needed in a bulk update, design explicit version conditions or an update workflow tailored to the mapping/version. If lifecycle callbacks and per-entity invariants are needed, updating managed entities may be more appropriate.
 
-**Không lấy `type()` làm công cụ bảo đảm mọi bulk UPDATE đều an toàn về concurrency.** Type filtering chỉ chọn đối tượng/nhánh hierarchy; concurrency là yêu cầu khác.
+**Do not treat `type()` as a tool guaranteeing concurrency safety for bulk `UPDATE`s.** Type filtering only selects objects/hierarchy branches; concurrency is a separate requirement.
 
-## 24. Fetch join và đa hình: tránh tải graph quá lớn
+## 24. Fetch Joins and Polymorphism: Avoiding Oversized Graphs
 
 HQL:
 
@@ -1164,21 +1164,21 @@ from Payment p
 left join fetch p.someAssociation
 ```
 
-chỉ có ý nghĩa nếu association thực sự được ánh xạ trên root hoặc đường dẫn được treat phù hợp. Nếu association riêng của CardPayment, query phải thể hiện kiểu con rõ ràng.
+only makes sense if the association is actually mapped on the root or the path is properly treated. If an association belongs exclusively to `CardPayment`, the query must express the subtype explicitly.
 
-Khi kết hợp polymorphism với collection fetch joins, có thể gặp:
+When combining polymorphism with collection fetch joins, you may encounter:
 
-- Nhân số hàng SQL cho các collection.
-- N+1 ở association không được fetch.
-- Vấn đề phân trang trên collection fetch join.
-- Multiple bag fetch khi muốn join nhiều bag.
-- Entity graph khổng lồ bị hydrate dù UI chỉ cần vài field.
+- SQL row multiplication for collections.
+- N+1 queries on unfetched associations.
+- Pagination issues over collection fetch joins.
+- `MultipleBagFetchException` when joining multiple bags.
+- Huge entity graphs hydrated even when the UI needs only a few fields.
 
-Với dashboard nhiều loại thanh toán, DTO projection của field chung thường hiệu quả hơn việc hydrate mọi subtype và association. Với màn hình chi tiết thanh toán thẻ, query trực tiếp CardPayment cùng fetch plan cụ thể sẽ dễ tối ưu hơn.
+For multi-payment-type dashboards, a DTO projection of common fields is usually more efficient than hydrating every subtype and association. For a card-payment detail screen, querying `CardPayment` directly with a targeted fetch plan is easier to optimize.
 
-## 25. Pagination trên polymorphic query
+## 25. Pagination on Polymorphic Queries
 
-Ví dụ:
+Example:
 
 ```java
 List<Payment> page = session.createQuery(
@@ -1193,111 +1193,111 @@ List<Payment> page = session.createQuery(
 .getResultList();
 ```
 
-Thêm `p.id` vào ORDER BY để thứ tự ổn định hơn khi nhiều thanh toán có cùng timestamp; các khóa sort vẫn cần được thiết kế để tạo total order phù hợp dữ liệu thực.
+Include `p.id` in `ORDER BY` for stable ordering when multiple payments share the same timestamp; sort keys must still be designed to form a total order fitting real data.
 
-### Điểm cần kiểm chứng theo inheritance strategy
+### Points to Verify per Inheritance Strategy
 
-- SINGLE_TABLE: database có thể áp limit/offset trên một bảng.
-- JOINED: query có thể cần join các bảng subtype trước khi sort/page.
-- TABLE_PER_CLASS: query có thể cần union nhiều nhánh rồi sort/page toàn kết quả.
-- Nếu fetch collection đồng thời, pagination có thể gây vấn đề hoặc áp trong bộ nhớ.
-- Nếu chỉ cần count, query `select count(p)` có thể có SQL plan khác query lấy entity.
+- `SINGLE_TABLE`: the database can apply limit/offset on a single table.
+- `JOINED`: the query may need to join subtype tables before sorting/paging.
+- `TABLE_PER_CLASS`: the query may need to union branches and sort/page the combined result.
+- If also fetching collections, pagination can become problematic or execute in memory.
+- If only a count is needed, `select count(p)` may have a different SQL plan from the entity query.
 
-Không chỉ đo tốc độ trang đầu. Với offset lớn và polymorphic UNION/JOIN, có thể cân nhắc keyset pagination nếu bộ lọc/sort và thư viện hỗ trợ.
+Do not measure only page 1 speed. For deep offsets and polymorphic `UNION`/`JOIN`, consider keyset pagination if filters, sorting, and libraries support it.
 
-## 26. Những tình huống dễ nhầm khi dùng TYPE/TREAT
+## 26. Common Misconceptions with `TYPE`/`TREAT`
 
-### “from Payment chỉ trả instance Payment”
+### "`from Payment` only returns `Payment` instances"
 
-Không. Với mapped entity hierarchy, query root Payment mang tính đa hình và có thể trả các concrete subtype.
+No. With a mapped entity hierarchy, root `Payment` queries are polymorphic and return concrete subtypes.
 
-### “Payment abstract thì không query được”
+### "Because `Payment` is abstract, it cannot be queried"
 
-Không đúng. `@Entity abstract Payment` vẫn có thể là HQL query root. Nó chỉ không được instantiate như một concrete entity.
+False. `@Entity abstract Payment` can still be an HQL query root. It simply cannot be instantiated as a concrete entity.
 
-### “TYPE(p) trả chuỗi discriminator”
+### "`TYPE(p)` returns the discriminator string"
 
-Không phải ngữ nghĩa chung. `TYPE` là entity type expression; discriminator chỉ là một cách mapping/database hiện thực.
+Not as general semantics. `TYPE` is an entity type expression; a discriminator is merely one mapping/database implementation mechanism.
 
-### “TYPE(p) = CardPayment giống Java instanceof”
+### "`TYPE(p) = CardPayment` is identical to Java `instanceof CardPayment`"
 
-Không hoàn toàn. So sánh entity type thường nhắm tới kiểu cụ thể, còn Java instanceof nhận cả subclass. Root subtype có thể đa hình theo nhánh kế thừa.
+Not entirely. Entity type equality typically targets a specific type, whereas Java `instanceof` includes subclasses. A subtype root can query polymorphically across its inheritance branch.
 
-### “TREAT là chuyển đổi scalar giống CAST”
+### "`TREAT` is scalar conversion like `CAST`"
 
-Không. `TREAT` thu hẹp entity/path type để truy cập subtype members; `CAST` chuyển biểu thức giá trị.
+No. `TREAT` narrows an entity/path type to access subtype members; `CAST` converts value expressions.
 
-### “Đã dùng WHERE type thì mọi subtype field đều truy cập trực tiếp được từ alias cha”
+### "Having `WHERE type` makes every subtype field directly accessible from the parent alias"
 
-Không nên giả định kiểu alias HQL được narrow tự động như compiler Java. Dùng `treat(p as CardPayment).issuer` hoặc root CardPayment.
+Do not assume the HQL alias type automatically narrows like a Java compiler. Use `treat(p as CardPayment).issuer` or a `CardPayment` root.
 
-### “LEFT JOIN TREAT chắc chắn giữ mọi root dù có WHERE trên alias”
+### "`LEFT JOIN TREAT` definitely preserves all roots even with a `WHERE` on the alias"
 
-Không. `WHERE c.issuer = ...` có thể loại hàng khi `c` NULL. Phân biệt join predicate và post-join filter.
+No. `WHERE c.issuer = ...` can eliminate rows where `c` is `NULL`. Distinguish join predicates from post-join filters.
 
-### “Inheritance strategy chỉ ảnh hưởng DDL, không ảnh hưởng query”
+### "Inheritance strategy only affects DDL, not queries"
 
-Sai. SINGLE_TABLE, JOINED và TABLE_PER_CLASS có SQL plan rất khác cho cùng một HQL.
+False. `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS` yield vastly different SQL plans for the exact same HQL.
 
-### “Có thể query từ @MappedSuperclass như entity root”
+### "You can query from `@MappedSuperclass` as an entity root"
 
-Không theo JPQL chuẩn. `@MappedSuperclass` không phải entity query root.
+Not in standard JPQL. `@MappedSuperclass` is not an entity query root.
 
-### “Dùng instanceof sau khi load cũng hiệu quả như TYPE()”
+### "Using `instanceof` after loading is just as efficient as `TYPE()`"
 
-Không. Nếu database có thể lọc theo type, tải tất cả entity rồi kiểm tra tại JVM có thể tốn SQL, mạng và bộ nhớ.
+No. If the database can filter by type, loading all entities and checking in the JVM wastes SQL work, network bandwidth, and memory.
 
-### “HQL type predicates tự bảo vệ dữ liệu multi-tenant”
+### "HQL type predicates automatically protect multi-tenant data"
 
-Không. Type predicate chỉ phân biệt entity types, không phải authorization hoặc tenant isolation. Điều kiện tenant/security phải được thực thi bằng mapping, query và kiểm tra quyền riêng.
+No. Type predicates distinguish entity types, not authorization or tenant isolation. Tenant and security predicates must be enforced via dedicated mappings, queries, and access checks.
 
-### “TREAT luôn nhanh hơn query trực tiếp subtype”
+### "`TREAT` is always faster than querying the subtype directly"
 
-Không. SQL thực tế phụ thuộc mapping và optimizer. Nếu use case chỉ cần CardPayment, query root CardPayment thường rõ ràng và dễ tối ưu.
+No. Actual SQL depends on the mapping and optimizer. If a use case only needs `CardPayment`, querying the `CardPayment` root is usually clearer and easier to optimize.
 
-## 27. Cách chẩn đoán query TYPE/TREAT không hoạt động như mong đợi
+## 27. Diagnosing `TYPE`/`TREAT` Queries That Misbehave
 
-Khi query trả sai tập bản ghi, gặp lỗi parser hoặc chạy chậm:
+When a query returns the wrong record set, throws a parser error, or runs slowly:
 
-1. **Xác định root entity type.** `Payment` có `@Entity` hay chỉ `@MappedSuperclass`?
-2. **Xác định hierarchy.** Những subclass nào có `@Entity`, `@DiscriminatorValue` và inheritance strategy nào?
-3. **Kiểm tra tên entity HQL.** Nếu class dùng `@Entity(name = "...")`, tên entity trong HQL có thể khác Java simple class name.
-4. **Phân biệt exact type và branch.** Bạn cần đúng concrete type hay mọi subclass của CardPayment?
-5. **Kiểm tra subtype field.** Thuộc tính có nằm trên CardPayment hay một entity khác? Có cần `TREAT` không?
-6. **Đọc SQL thật.** Hibernate đang dùng discriminator, JOIN, UNION hoặc truy vấn bổ sung?
-7. **Kiểm tra NULL và join semantics.** Predicate ở `WHERE` có vô tình loại root của LEFT JOIN?
-8. **Kiểm tra data/migration.** Discriminator value trên database có đúng mapping hay có giá trị không được ánh xạ?
-9. **Xem query plan và index.** TYPE filter có dùng index? JOINED có nhiều join? TABLE_PER_CLASS có union lớn?
-10. **Kiểm tra context và cache.** Entity đã managed có dữ liệu cũ? Query projection khác query entity thế nào?
-11. **Kiểm tra phiên bản Hibernate/dialect.** Cú pháp treated joins, Criteria treat và type parameter có được hỗ trợ theo cách đang dùng không?
-12. **Kiểm tra test kết quả.** Có bao phủ từng subtype, optional association và các subclass sâu hơn không?
+1. **Verify root entity type.** Does `Payment` have `@Entity` or only `@MappedSuperclass`?
+2. **Verify the hierarchy.** Which subclasses have `@Entity`, `@DiscriminatorValue`, and which inheritance strategy?
+3. **Check the HQL entity name.** If a class uses `@Entity(name = "...")`, the HQL entity name differs from the Java simple class name.
+4. **Distinguish exact type vs. branch.** Do you need the exact concrete type or every subclass of `CardPayment`?
+5. **Check subtype fields.** Does the attribute live on `CardPayment` or another entity? Is `TREAT` needed?
+6. **Read the actual SQL.** Is Hibernate using a discriminator, `JOIN`, `UNION`, or extra queries?
+7. **Check `NULL` and join semantics.** Is a `WHERE` predicate accidentally dropping `LEFT JOIN` roots?
+8. **Check data/migrations.** Do discriminator values in the database match mappings, or are there unmapped values?
+9. **Inspect query plans and indexes.** Does the `TYPE` filter use an index? Does `JOINED` join too many tables? Does `TABLE_PER_CLASS` perform a large union?
+10. **Check context and cache.** Do managed entities hold stale data? How does a query projection differ from an entity query?
+11. **Check Hibernate version/dialect.** Are treated joins, Criteria `treat`, and type parameters supported in the way you are using them?
+12. **Check test coverage.** Do tests cover each subtype, optional associations, and deeper subclasses?
 
-### SQL logging
+### SQL Logging
 
-Ví dụ trong Spring Boot với Hibernate ORM 6:
+Spring Boot example with Hibernate ORM 6:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Chỉ bật bind logging chi tiết trong môi trường kiểm soát vì query parameters có thể chứa dữ liệu nhạy cảm.
+Enable detailed bind logging only in controlled environments because query parameters may contain sensitive data.
 
-### Query plan
+### Query Plans
 
-Quan sát `EXPLAIN`/`EXPLAIN ANALYZE` trên database thật:
+Inspect `EXPLAIN`/`EXPLAIN ANALYZE` on a real database:
 
-- Filter trên discriminator có dùng index phù hợp không?
-- JOINED đang join mấy bảng và số hàng trung gian bao nhiêu?
-- TABLE_PER_CLASS có dùng UNION và sort lớn không?
-- Predicate subtype có được push down vào nhánh phù hợp không?
-- HQL projection có tránh đọc cột/association không cần thiết không?
+- Does filtering on the discriminator use an appropriate index?
+- How many tables does `JOINED` join, and how many intermediate rows are produced?
+- Does `TABLE_PER_CLASS` perform a large `UNION` and sort?
+- Are subtype predicates pushed down into the right branches?
+- Does an HQL projection avoid reading unnecessary columns/associations?
 
-**Một câu HQL gọn không bảo đảm SQL nhẹ.** Query theo kiểu entity phải được đánh giá cùng mapping strategy và workload.
+**Concise HQL does not guarantee lightweight SQL.** Entity-type queries must be evaluated alongside the mapping strategy and workload.
 
-## 28. Bài thực hành 1: lọc và tổng hợp nhiều subtype
+## 28. Practice Exercise 1: Filtering and Aggregating Multiple Subtypes
 
-Tạo dữ liệu:
+Seed data:
 
 ```text
 Payment#101: CardPayment, amount=250000, CONFIRMED, issuer=VISA
@@ -1306,28 +1306,28 @@ Payment#103: BankTransferPayment, amount=700000, CONFIRMED
 Payment#104: CardPayment, amount=180000, FAILED, issuer=MASTERCARD
 ```
 
-Thực hiện:
+Perform:
 
-1. Query `from Payment p`, kiểm tra danh sách và class entity concrete được materialize.
+1. Query `from Payment p`, check the list and concrete entity classes materialized.
 2. Query `from CardPayment c`.
 3. Query `where type(p) = CardPayment`.
 4. Query `where type(p) in (CardPayment, WalletPayment)`.
-5. Dùng `CASE` với `type(p)` để tạo nhãn kiểu.
-6. Dùng `GROUP BY type(p)` để đếm các loại payment.
-7. So sánh số hàng và SQL được phát.
+5. Use `CASE` with `type(p)` to produce type labels.
+6. Use `GROUP BY type(p)` to count payment types.
+7. Compare row counts and generated SQL.
 
-### Câu hỏi
+### Questions
 
-- Root Payment abstract có cản trở truy vấn không?
-- Tại sao query từ CardPayment có thể không cần TREAT?
-- Tên `CARD` trong discriminator và `CardPayment` trong HQL có cùng vai trò không?
-- Nếu CardPayment có subclass CreditCardPayment, hai truy vấn lọc exact type và từ CardPayment khác nhau ra sao?
+- Does having an abstract `Payment` root prevent querying?
+- Why might querying from `CardPayment` not need `TREAT`?
+- Do `'CARD'` as a discriminator and `CardPayment` in HQL play the same role?
+- If `CardPayment` has a subclass `CreditCardPayment`, how do an exact type filter and querying from `CardPayment` differ?
 
-## 29. Bài thực hành 2: xử lý thuộc tính kiểu con
+## 29. Practice Exercise 2: Handling Subtype Attributes
 
-Viết query lấy bốn số cuối và issuer của những thanh toán thẻ đã CONFIRMED.
+Write a query fetching the last four digits and issuer of `CONFIRMED` card payments.
 
-**Cách A — query root subtype:**
+**Approach A — query subtype root:**
 
 ```hql
 select c.lastFour, c.issuer
@@ -1335,7 +1335,7 @@ from CardPayment c
 where c.status = :status
 ```
 
-**Cách B — query root superclass với TREAT:**
+**Approach B — query superclass root with `TREAT`:**
 
 ```hql
 select treat(p as CardPayment).lastFour,
@@ -1345,13 +1345,13 @@ where type(p) = CardPayment
   and p.status = :status
 ```
 
-So sánh SQL và plan. Với hierarchy SINGLE_TABLE, hai cách có thể rất gần nhau; với JOINED hoặc TABLE_PER_CLASS, hình dạng SQL có thể khác đáng kể.
+Compare SQL and execution plans. Under `SINGLE_TABLE`, the two may be very similar; under `JOINED` or `TABLE_PER_CLASS`, SQL shapes can differ noticeably.
 
-**Cách C — DTO projection:** tạo `CardPaymentRow` để tránh truyền entity về REST controller. So sánh dữ liệu được đọc với query SELECT toàn bộ CardPayment.
+**Approach C — DTO projection:** create `CardPaymentRow` to avoid returning entities to a REST controller. Compare data read with querying the entire `CardPayment`.
 
-## 30. Bài thực hành 3: JOIN TREAT trên đơn hàng
+## 30. Practice Exercise 3: `JOIN TREAT` on Orders
 
-Tạo PurchaseOrder có association `payment: Payment`. Seed:
+Create `PurchaseOrder` with association `payment: Payment`. Seed:
 
 ```text
 O-1 -> CardPayment#101
@@ -1360,25 +1360,25 @@ O-3 -> BankTransferPayment#103
 O-4 -> NULL
 ```
 
-Viết các query:
+Write queries to:
 
-1. Join tất cả Payment và lọc theo `p.status`.
-2. Join treated CardPayment và lấy `c.lastFour`.
-3. LEFT JOIN treated CardPayment và xem order nào được giữ.
-4. Thêm `WHERE c.issuer = 'VISA'` rồi quan sát số order thay đổi.
-5. Nếu phiên bản hỗ trợ, chuyển predicate phù hợp sang `ON` và quan sát sự khác biệt.
+1. Join all `Payment`s and filter by `p.status`.
+2. Join treated `CardPayment` and select `c.lastFour`.
+3. `LEFT JOIN` treated `CardPayment` and observe which orders are kept.
+4. Add `WHERE c.issuer = 'VISA'` and observe how the order count changes.
+5. If supported by your version, move the appropriate predicate into `ON` and observe the difference.
 
-Mục tiêu là hiểu **kiểu của association target**, **downcast bằng TREAT**, và **khác biệt giữa LEFT JOIN với filter trong WHERE**.
+The objective is to understand **association target types**, **downcasting via `TREAT`**, and **the difference between `LEFT JOIN` and filtering in `WHERE`**.
 
-## 31. Bài thực hành 4: so sánh SQL của ba inheritance strategies
+## 31. Practice Exercise 4: Comparing SQL Across the Three Inheritance Strategies
 
-Tạo ba bộ mapping thử nghiệm tách biệt với cùng dữ liệu nghiệp vụ, lần lượt dùng:
+Create three separate test mappings with the same business data, using:
 
 - `InheritanceType.SINGLE_TABLE`.
 - `InheritanceType.JOINED`.
 - `InheritanceType.TABLE_PER_CLASS`.
 
-Chạy cùng nhóm query:
+Run the same set of queries:
 
 ```hql
 from Payment p
@@ -1396,50 +1396,50 @@ from Payment p
 group by type(p)
 ```
 
-Quan sát:
+Observe:
 
-- Số bảng được đọc.
-- Discriminator, JOIN hoặc UNION trong SQL.
-- Số hàng trung gian.
-- Query plan và thời gian xử lý.
-- Query count/latency khi chỉ lấy subtype.
-- Kết quả pagination/sort theo thuộc tính chung.
+- Number of tables read.
+- Discriminators, `JOIN`s, or `UNION`s in SQL.
+- Number of intermediate rows.
+- Query plans and processing times.
+- Query count/latency when fetching only one subtype.
+- Pagination/sorting results by a common attribute.
 
-Không lấy kết quả từ H2 để kết luận tuyệt đối cho PostgreSQL/MySQL/Oracle; dialect và optimizer khác nhau.
+Do not take H2 results as absolute conclusions for PostgreSQL/MySQL/Oracle; dialects and optimizers differ.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. Truy vấn `from Payment p` có trả CardPayment không nếu Payment là mapped entity root?
-2. `@MappedSuperclass` có phải query root JPQL chuẩn không?
-3. `type(p)` biểu diễn discriminator string hay entity type?
-4. `type(p) = CardPayment` có luôn tương đương Java `instanceof CardPayment` với hierarchy nhiều cấp không?
-5. Khi query root Payment nhưng cần `lastFour` của CardPayment, nên dùng công cụ nào?
-6. `treat(p as CardPayment)` có giống `cast(p.amount as String)` không?
-7. Khi nào nên query trực tiếp `from CardPayment c`?
-8. `LEFT JOIN TREAT` và `WHERE` trên treated alias có thể ảnh hưởng hàng NULL thế nào?
-9. HQL đa hình dùng một SQL giống nhau trên SINGLE_TABLE, JOINED và TABLE_PER_CLASS không?
-10. Tại sao TABLE_PER_CLASS có thể tốn kém với sort/pagination toàn hierarchy?
-11. Có nên dùng `getClass()` trên proxy để thay `TYPE()` lọc trong DB không?
-12. Vì sao typed DTO projection thường phù hợp API hơn việc trả nguyên entity graph?
+1. Does `from Payment p` return `CardPayment` if `Payment` is a mapped entity root?
+2. Is `@MappedSuperclass` a standard JPQL query root?
+3. Does `type(p)` represent a discriminator string or an entity type?
+4. Is `type(p) = CardPayment` always equivalent to Java `instanceof CardPayment` in multi-level hierarchies?
+5. When querying root `Payment` while needing `CardPayment`'s `lastFour`, which construct should you use?
+6. Is `treat(p as CardPayment)` the same as `cast(p.amount as String)`?
+7. When should you query `from CardPayment c` directly?
+8. How can `LEFT JOIN TREAT` and a `WHERE` clause on the treated alias affect `NULL` rows?
+9. Does polymorphic HQL generate identical SQL on `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`?
+10. Why can `TABLE_PER_CLASS` be expensive for hierarchy-wide sorting/pagination?
+11. Should you use `getClass()` on a proxy instead of `TYPE()` filtering in the DB?
+12. Why is a typed DTO projection usually better for APIs than returning a full entity graph?
 
-**Gợi ý:** (1) có; (2) không; (3) entity type; (4) không hoàn toàn; (5) `TREAT`; (6) không; (7) khi use case chỉ cần subtype; (8) WHERE có thể loại root khi alias NULL; (9) không; (10) có thể cần UNION và sort nhiều nhánh; (11) không; (12) dữ liệu rõ ràng, giảm hydration/serialization ngoài ý muốn.
+**Hints:** (1) yes; (2) no; (3) entity type; (4) not entirely; (5) `TREAT`; (6) no; (7) when the use case needs only that subtype; (8) `WHERE` can eliminate roots when the alias is NULL; (9) no; (10) it may require `UNION` and sorting across multiple branches; (11) no; (12) explicit payload, avoids unintended hydration/serialization.
 
-## 33. Những nguyên tắc quan trọng cần nhớ
+## 33. Key Principles to Remember
 
-1. **HQL truy vấn mapped entity hierarchy theo ngữ nghĩa đa hình.** Query từ root có thể trả nhiều concrete subtype; root có thể là abstract entity.
-2. **`TYPE()` xét entity type**, không phải cột discriminator string hay Java `getClass()` trên proxy.
-3. **Root subtype và so sánh exact type không nhất thiết giống nhau** khi hierarchy có nhiều cấp kế thừa.
-4. **`TREAT()` thu hẹp entity/path type** để dùng member của subtype trong SELECT, WHERE, JOIN và các cấu trúc query phù hợp.
-5. **`TREAT()` khác `CAST()`**; một bên thao tác trên entity hierarchy, một bên chuyển đổi scalar value.
-6. **Khi chỉ cần một subtype, query trực tiếp subtype thường rõ ràng hơn**; khi root/association vẫn mang kiểu cha, `TYPE` và `TREAT` giúp diễn đạt điều kiện.
-7. **LEFT JOIN và predicate WHERE có semantics riêng.** Điều kiện trên treated alias có thể loại hàng không có subtype khớp.
-8. **Inheritance mapping quyết định SQL shape.** SINGLE_TABLE thường dựa discriminator; JOINED có thể join bảng con; TABLE_PER_CLASS có thể union bảng concrete.
-9. **Lọc theo kiểu không thay thế kiểm soát transaction, version hay authorization.** Chọn đúng subtype là một phần của query semantics, không phải toàn bộ invariant.
-10. **Kiểm chứng bằng SQL log, query plan và integration test.** Cùng một câu HQL có thể khác lớn về hiệu năng và hình dạng SQL giữa các mapping/dialect/version.
+1. **HQL queries mapped entity hierarchies polymorphically.** Querying from a root can return multiple concrete subtypes; the root can be an abstract entity.
+2. **`TYPE()` evaluates entity types**, not discriminator string columns or Java `getClass()` on proxies.
+3. **Subtype roots and exact-type equality are not identical** when hierarchies have multiple inheritance levels.
+4. **`TREAT()` narrows an entity/path type** to access subtype members in `SELECT`, `WHERE`, `JOIN`, and compatible query clauses.
+5. **`TREAT()` differs from `CAST()`**; one operates on entity hierarchies, while the other converts scalar values.
+6. **When only one subtype is needed, querying the subtype directly is usually clearer**; when the root/association must stay typed as the parent, `TYPE` and `TREAT` express those constraints.
+7. **`LEFT JOIN` and `WHERE` predicates have distinct semantics.** Conditions on a treated alias can filter out rows without a matching subtype.
+8. **Inheritance mapping dictates SQL shape.** `SINGLE_TABLE` typically relies on discriminators; `JOINED` may join child tables; `TABLE_PER_CLASS` may union concrete tables.
+9. **Type filtering does not replace transaction, version, or authorization controls.** Selecting the right subtype is part of query semantics, not the entire invariant.
+10. **Verify with SQL logs, query plans, and integration tests.** The same HQL query can differ dramatically in performance and SQL shape across mappings, dialects, and versions.
 
-Khi gặp yêu cầu truy vấn nhiều kiểu thanh toán, hãy phân biệt ba câu hỏi: **“Tôi muốn toàn bộ hierarchy hay chỉ một nhánh?”, “Tôi cần lọc theo type hay truy cập thuộc tính subtype?”, và “Inheritance mapping của tôi khiến database phải đọc những bảng nào?”**. Chọn đúng root entity, `TYPE()` và `TREAT()` sẽ giúp HQL biểu đạt chính xác nghiệp vụ mà không phải tải mọi entity rồi phân loại trong Java.
+When faced with querying multiple payment types, separate three questions: **"Do I want the whole hierarchy or just one branch?"**, **"Do I need to filter by type or access subtype attributes?"**, and **"Which tables does my inheritance mapping force the database to read?"** Choosing the right root entity, `TYPE()`, and `TREAT()` allows HQL to express business requirements accurately without loading every entity and classifying in Java.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Hibernate ORM Query Language — HQL](https://docs.jboss.org/hibernate/orm/current/querylanguage/html_single/Hibernate_Query_Language.html)
 - [Hibernate ORM User Guide — Inheritance](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#entity-inheritance)

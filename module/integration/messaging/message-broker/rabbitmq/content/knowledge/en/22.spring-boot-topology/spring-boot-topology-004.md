@@ -1,83 +1,83 @@
-# Tài khoản, virtual host, địa chỉ broker và cấu hình TLS
+# Accounts, Virtual Hosts, Broker Addresses, and TLS Configuration
 
-Một ứng dụng **Spring Boot** muốn gửi hoặc nhận thông điệp qua RabbitMQ phải giải quyết bốn câu hỏi trước khi khai báo exchange, queue và binding: **kết nối tới broker nào, dùng tài khoản nào, làm việc trong virtual host nào và có mã hóa/xác thực kết nối bằng TLS hay không?** Nếu cấu hình sai một trong bốn phần này, ứng dụng có thể kết nối thất bại, không thấy queue cần đọc, bị từ chối quyền khai báo topology hoặc không xác thực được chứng chỉ máy chủ.
+A **Spring Boot** application that wants to send or receive messages through RabbitMQ must answer four questions before declaring exchanges, queues, and bindings: **which broker to connect to, which account to use, which virtual host to operate in, and whether to encrypt/authenticate the connection with TLS?** If any of these four parts is misconfigured, the application may fail to connect, fail to see the queue it needs to read, be denied topology declaration permissions, or fail to verify the server certificate.
 
-Bài học thuộc chương **Spring Boot và topology** của module RabbitMQ. Các ví dụ tập trung vào **Spring AMQP qua AMQP 0-9-1**, dùng `spring-boot-starter-rabbitmq`, `RabbitTemplate` và `@RabbitListener`. Chúng áp dụng trực tiếp cho hệ thống nhắn tin bất đồng bộ có producer, consumer, exchange, queue, binding, routing, publisher confirm, ACK, retry và DLQ. Không nhầm nhóm thuộc tính `spring.rabbitmq.*` với `spring.amqp.*` dành cho các client AMQP 1.0 trong các phiên bản Spring Boot mới.
+This lesson belongs to the **Spring Boot and topology** chapter of the RabbitMQ module. The examples focus on **Spring AMQP over AMQP 0-9-1**, using `spring-boot-starter-rabbitmq`, `RabbitTemplate`, and `@RabbitListener`. They apply directly to asynchronous messaging systems with producers, consumers, exchanges, queues, bindings, routing, publisher confirms, ACKs, retries, and DLQs. Do not confuse the `spring.rabbitmq.*` property group with `spring.amqp.*`, which is intended for AMQP 1.0 clients in newer Spring Boot versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication** (xác thực user) và **authorization** (cấp quyền vào vhost và tài nguyên RabbitMQ).
-2. Tạo tài khoản ứng dụng, virtual host, quyền `configure/write/read`; giải thích liên hệ của quyền với thao tác khai báo exchange, queue, binding và publish/consume.
-3. Cấu hình `host`, `port`, `addresses`, `username`, `password` và `virtual-host` bằng `application.yml` và biến môi trường.
-4. Phân biệt `amqp://` cổng 5672 và `amqps://` cổng 5671; cấu hình RabbitMQ listener TLS và **SSL bundle** cho Spring Boot.
-5. Giải thích khác biệt giữa **TLS xác thực server**, **mTLS xác thực client** và cơ chế xác thực tài khoản AMQP của RabbitMQ.
-6. Kiểm tra kết nối, chứng chỉ, quyền vhost, lỗi DNS/TCP/TLS và lỗi quyền khi Spring tự khai báo topology.
+1. Distinguish **authentication** (verifying a user) from **authorization** (granting access to a vhost and RabbitMQ resources).
+2. Create an application account, virtual host, and `configure/write/read` permissions; explain how permissions relate to declaring exchanges, queues, bindings, and publishing/consuming.
+3. Configure `host`, `port`, `addresses`, `username`, `password`, and `virtual-host` via `application.yml` and environment variables.
+4. Distinguish `amqp://` on port 5672 from `amqps://` on port 5671; configure a RabbitMQ TLS listener and a Spring Boot **SSL bundle**.
+5. Explain the differences between **server-authenticating TLS**, **client-authenticating mTLS**, and RabbitMQ AMQP account authentication.
+6. Verify connections, certificates, vhost permissions, DNS/TCP/TLS errors, and permission errors when Spring auto-declares topology.
 
-## 2. Sơ đồ tổng thể một kết nối Spring Boot → RabbitMQ
+## 2. End-to-End Diagram of a Spring Boot → RabbitMQ Connection
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Spring Boot"] -->|"DNS + TCP :5671"| B["TLS listener trên broker"]
-    B -->|"Chứng chỉ server / CA / hostname"| T["TLS handshake"]
-    T -->|"AMQP login: user/password"| U["Xác thực tài khoản"]
-    U -->|"Mở virtual host"| V["Vhost: orders-dev"]
+    A["Spring Boot application"] -->|"DNS + TCP :5671"| B["TLS listener on broker"]
+    B -->|"Server certificate / CA / hostname"| T["TLS handshake"]
+    T -->|"AMQP login: user/password"| U["Account authentication"]
+    U -->|"Open virtual host"| V["Vhost: orders-dev"]
     V -->|"configure/write/read"| X["Exchange: orders.events"]
     X -->|"binding: created"| Q["Queue: orders.created"]
     Q --> C["Spring @RabbitListener"]
 ```
 
-Đường đi của một lần kết nối gồm nhiều lớp riêng:
+The path of a connection spans several distinct layers:
 
-| Lớp | Cấu hình / kiểm tra | Khi thất bại thường thấy |
+| Layer | Configuration / check | Common failure symptoms |
 |---|---|---|
-| Mạng | DNS, host, port, firewall, Kubernetes Service / Load Balancer | `UnknownHostException`, timeout, `Connection refused` |
-| TLS (nếu bật) | CA tin cậy, certificate chain, thời hạn, SAN/hostname, client certificate khi mTLS | `SSLHandshakeException`, `PKIX path building failed` |
-| AMQP authentication | Username/password hoặc cơ chế SASL được broker hỗ trợ | `ACCESS_REFUSED - Login was refused` |
-| AMQP virtual host | Vhost tồn tại, user được phép truy cập | `ACCESS_REFUSED` khi mở connection/vhost |
-| Quyền tài nguyên | Regex `configure/write/read` trong vhost | `ACCESS_REFUSED` khi `queue.declare`, `basic.publish` hoặc `basic.consume` |
+| Network | DNS, host, port, firewall, Kubernetes Service / Load Balancer | `UnknownHostException`, timeout, `Connection refused` |
+| TLS (if enabled) | Trusted CA, certificate chain, expiration, SAN/hostname, client certificate for mTLS | `SSLHandshakeException`, `PKIX path building failed` |
+| AMQP authentication | Username/password or SASL mechanism supported by the broker | `ACCESS_REFUSED - Login was refused` |
+| AMQP virtual host | Vhost exists, user is permitted access | `ACCESS_REFUSED` when opening connection/vhost |
+| Resource permissions | `configure/write/read` regexes within the vhost | `ACCESS_REFUSED` on `queue.declare`, `basic.publish`, or `basic.consume` |
 
-**TLS không tạo quyền truy cập queue** và user hợp lệ cũng không tự được phép làm mọi thao tác trong vhost.
+**TLS does not grant queue access permissions**, and a valid user is not automatically allowed to perform every operation inside a vhost.
 
-## 3. Tài khoản RabbitMQ: dùng identity riêng cho ứng dụng
+## 3. RabbitMQ Accounts: Use a Dedicated Identity for the Application
 
-Trên một node RabbitMQ mới khởi tạo, broker thường có vhost mặc định `/` và user `guest/guest`. Theo cấu hình mặc định, **user `guest` chỉ được đăng nhập từ loopback interface**; một Spring Boot container khác hoặc máy khác sẽ bị từ chối ngay cả khi nhập đúng mật khẩu. Vì vậy cần tạo tài khoản riêng cho ứng dụng và cấp quyền phù hợp.
+On a newly initialized RabbitMQ node, the broker usually has the default `/` vhost and the `guest/guest` user. By default, **the `guest` user can only log in from a loopback interface**; another Spring Boot container or remote machine will be rejected even with the correct password. Therefore, create a dedicated account for the application and grant appropriate permissions.
 
-Các loại identity nên tách theo công việc:
+Separate identities by role:
 
-- **Service account:** dùng bởi ứng dụng để publish/consume, không gán tag quản trị nếu không cần.
-- **Operator/administrator:** dùng để tạo vhost, user, quyền, chính sách và quản lý broker.
-- **Monitoring account:** chỉ phục vụ quan sát theo đúng phạm vi quyền cần thiết.
+- **Service account:** used by the application to publish/consume; do not assign administrative tags unless needed.
+- **Operator/administrator:** used to create vhosts, users, permissions, policies, and manage the broker.
+- **Monitoring account:** used only for observability within the necessary permission scope.
 
-Trong môi trường production, nên tạo tài khoản riêng theo service hoặc boundary nghiệp vụ, sử dụng mật khẩu ngẫu nhiên, giữ trong secret manager và luân chuyển theo quy trình. Tránh đưa username/password vào URI, log, mã nguồn, ảnh Docker hoặc file commit.
+In production environments, create separate accounts per service or business boundary, use random passwords, store them in a secret manager, and rotate them per procedure. Avoid putting usernames/passwords in URIs, logs, source code, Docker images, or committed files.
 
-### Authentication khác authorization
+### Authentication vs. Authorization
 
-**Authentication** xác minh một tài khoản là ai, ví dụ `orders_app` cung cấp password đúng. **Authorization** xác định tài khoản đó có được sử dụng vhost `orders-dev` hay không và được thao tác lên tài nguyên có tên nào.
+**Authentication** verifies who an account is—for example, `orders_app` supplying the right password. **Authorization** determines whether that account is allowed to use the `orders-dev` vhost and which named resources it may operate on.
 
-Ba quyền RabbitMQ phổ biến được khai báo bằng **biểu thức chính quy** trên tên tài nguyên:
+The three standard RabbitMQ permissions are declared using **regular expressions** over resource names:
 
-| Quyền | Ý nghĩa với AMQP 0-9-1 | Ví dụ |
+| Permission | Meaning in AMQP 0-9-1 | Examples |
 |---|---|---|
-| `configure` | Khai báo hoặc xóa exchange/queue | `exchange.declare`, `queue.declare` |
-| `write` | Publish vào exchange; binding tới queue đòi quyền write trên queue | `basic.publish`, `queue.bind` |
-| `read` | Consume/get từ queue; binding còn cần read trên exchange nguồn | `basic.consume`, `basic.get`, `queue.bind` |
+| `configure` | Declare or delete exchanges/queues | `exchange.declare`, `queue.declare` |
+| `write` | Publish to an exchange; binding to a queue requires write on the queue | `basic.publish`, `queue.bind` |
+| `read` | Consume/get from a queue; binding also requires read on the source exchange | `basic.consume`, `basic.get`, `queue.bind` |
 
-Với `queue.bind`, người dùng cần **write trên queue đích** và **read trên exchange nguồn**. Nếu queue được khai báo kèm dead-letter exchange (DLX), broker còn kiểm tra quyền liên quan đến DLX và queue. Vì vậy cấp quyền chỉ cho đúng queue nhận message nhưng lại yêu cầu Spring tự tạo binding có thể dẫn đến lỗi khi khởi động.
+For `queue.bind`, the user needs **write on the destination queue** and **read on the source exchange**. If a queue is declared with a dead-letter exchange (DLX), the broker also checks permissions related to the DLX and queue. Therefore, granting permissions only for the message-receiving queue while asking Spring to auto-create bindings can cause startup failures.
 
-Tag `administrator`/`management` của user dùng cho giao diện/quản lý theo quyền tương ứng; **tag không thay thế quyền `configure/write/read` trên vhost**.
+User tags such as `administrator`/`management` apply to the management UI/API according to their respective roles; **tags do not replace `configure/write/read` permissions on a vhost**.
 
-## 4. Virtual host là không gian topology độc lập về mặt logic
+## 4. Virtual Hosts Are Logically Isolated Topology Spaces
 
-Một RabbitMQ broker/cluster có thể chứa nhiều **virtual host (vhost)**. Mỗi vhost có không gian riêng cho exchange, queue, binding, policy và quyền user. Vhost giúp phân chia ứng dụng hoặc môi trường theo logic, nhưng **không phải một RabbitMQ cluster riêng**: chúng vẫn dùng chung CPU, RAM, disk và mạng của node/cluster.
+A RabbitMQ broker/cluster can host multiple **virtual hosts (vhosts)**. Each vhost has its own namespace for exchanges, queues, bindings, policies, and user permissions. Vhosts help logically separate applications or environments, but **they are not separate RabbitMQ clusters**: they still share the node/cluster's CPU, RAM, disk, and network.
 
-Ví dụ:
+Example:
 
 ```text
 RabbitMQ cluster
 ├── vhost "/"
-│   └── các tài nguyên mặc định
+│   └── default resources
 ├── vhost "orders-dev"
 │   ├── exchange: orders.events
 │   └── queue:    orders.created
@@ -85,61 +85,61 @@ RabbitMQ cluster
     ├── exchange: orders.events
     └── queue:    orders.created
 
-Cùng một tên "orders.created" ở 2 vhost
--> là 2 queue khác nhau, không cùng message.
+The same name "orders.created" in 2 vhosts
+-> 2 distinct queues, sharing no messages.
 ```
 
-Một AMQP connection chỉ gắn với **một vhost**. Để giao tiếp giữa hai vhost, ứng dụng cần kết nối riêng và gửi lại message, hoặc dùng công cụ tích hợp thích hợp như Shovel. Vhost không tự chia sẻ message hay binding.
+An AMQP connection attaches to only **one vhost**. To communicate between two vhosts, an application needs a separate connection to re-publish messages, or an appropriate integration tool such as Shovel. Vhosts do not automatically share messages or bindings.
 
-Không dùng tên vhost như một đường dẫn hệ thống tệp. Giá trị `/` là tên vhost đặc biệt nhưng hợp lệ; tên `orders-dev` đơn giản hơn khi truyền qua URI. Khi nhúng vhost vào AMQP URI, cần **percent-encode** ký tự đặc biệt: vhost `/` biểu diễn bằng `/%2F` trong URI. Nếu dùng thuộc tính `spring.rabbitmq.virtual-host` riêng, chỉ cần đặt chính xác tên vhost, ví dụ `"/"` hoặc `"orders-dev"`.
+Do not treat a vhost name as a filesystem path. `/` is a special yet valid vhost name; a name like `orders-dev` is simpler when passed in a URI. When embedding a vhost in an AMQP URI, special characters must be **percent-encoded**: the `/` vhost is represented as `/%2F` in a URI. When using the separate `spring.rabbitmq.virtual-host` property, simply specify the exact vhost name, such as `"/"` or `"orders-dev"`.
 
-## 5. Thực hành tạo vhost, user và phân quyền
+## 5. Hands-On: Creating a Vhost, User, and Permissions
 
-Thí nghiệm dưới đây dùng RabbitMQ cục bộ. Nếu đã có container/broker riêng, thay tên container hoặc chạy `rabbitmqctl` trực tiếp trên broker tương ứng.
+The experiment below uses a local RabbitMQ instance. If you already have a separate container/broker, substitute the container name or run `rabbitmqctl` directly on that broker.
 
 ```bash
 docker run -d --name rabbitmq-topology-lab \
   -p 5672:5672 -p 15672:15672 \
   rabbitmq:4-management
 
-# Tạo vhost tách biệt cho bài thực hành.
+# Create a dedicated vhost for the lab.
 docker exec rabbitmq-topology-lab rabbitmqctl add_vhost orders-dev
 
-# Chạy ở terminal tương tác: lệnh sẽ hỏi password,
-# không cần ghi password trực tiếp trên command line.
+# Run in an interactive terminal: the command prompts for a password,
+# avoiding writing the password directly on the command line.
 docker exec -it rabbitmq-topology-lab rabbitmqctl add_user orders_app
 
-# Cấp quyền cho demo vừa khai báo topology vừa publish/consume.
+# Grant permissions for the demo to both declare topology and publish/consume.
 docker exec rabbitmq-topology-lab rabbitmqctl set_permissions \
   -p orders-dev orders_app \
   '^orders\.(events|created)$' \
   '^orders\.(events|created)$' \
   '^orders\.(events|created)$'
 
-# Đọc lại quyền trên vhost.
+# Inspect permissions on the vhost.
 docker exec rabbitmq-topology-lab rabbitmqctl list_permissions -p orders-dev
 docker exec rabbitmq-topology-lab rabbitmqctl list_user_permissions orders_app
 ```
 
-**Giải thích:** ví dụ cấp cho `orders_app` quyền trên đúng hai tài nguyên `orders.events` và `orders.created`. Trong bài, exchange `orders.events` sẽ có loại direct, queue `orders.created` là durable, binding dùng routing key `created`. Regex `^orders\.(events|created)$` khớp đúng hai tên đó; thêm queue retry/DLQ hoặc exchange khác cần mở rộng quyền tương ứng.
+**Explanation:** the example grants `orders_app` permissions on exactly two resources: `orders.events` and `orders.created`. In this lesson, the `orders.events` exchange will be of type `direct`, the `orders.created` queue will be `durable`, and the binding will use routing key `created`. The regex `^orders\.(events|created)$` matches those exact two names; adding retry/DLQ queues or other exchanges requires expanding permissions accordingly.
 
-Nếu triển khai bằng CI/CD, bootstrap definitions hoặc GitOps, có thể tạo user/vhost/quyền từ quy trình provisioning riêng. RabbitMQ hỗ trợ quản lý qua CLI, management HTTP API và import definitions. Không buộc ứng dụng Spring phải có tài khoản administrator để tự tạo user và vhost lúc startup.
+When deploying via CI/CD, bootstrap definitions, or GitOps, users/vhosts/permissions can be created from a dedicated provisioning step. RabbitMQ supports management via CLI, the Management HTTP API, and definitions import. Do not force a Spring application to hold an administrator account just to create users and vhosts at startup.
 
-### Quyền tối thiểu khi tách producer và consumer
+### Least-Privilege Permissions When Separating Producer and Consumer
 
-Giả sử topology đã được quản trị viên khai báo trước:
+Suppose topology has already been declared by an administrator:
 
-| Tài khoản | Configure | Write | Read | Tác vụ |
+| Account | Configure | Write | Read | Task |
 |---|---|---|---|---|
-| `orders_publisher` | `^$` | `^orders\.events$` | `^$` | Chỉ publish lên exchange |
-| `orders_consumer` | `^$` | `^$` | `^orders\.created$` | Chỉ consume queue |
-| `orders_topology` | Regex các tài nguyên cần tạo | Queue đích của binding | Exchange nguồn của binding | Khai báo exchange, queue, binding |
+| `orders_publisher` | `^$` | `^orders\.events$` | `^$` | Only publish to the exchange |
+| `orders_consumer` | `^$` | `^$` | `^orders\.created$` | Only consume from the queue |
+| `orders_topology` | Regex of resources to create | Target queue of binding | Source exchange of binding | Declare exchange, queue, binding |
 
-`^$` là regex không khớp tên tài nguyên thông thường, thường được dùng để **không cấp** quyền đó. Nếu chạy Spring Boot với các bean `Queue`, `Exchange` và `Binding` được tự động khai báo bằng `RabbitAdmin`, hai user runtime có quyền hạn chế ở bảng trên **không đủ để tự declare topology**. Khi đó tách bước provisioning khỏi runtime hoặc cấu hình không auto-declare trên ứng dụng chỉ publish/consume.
+`^$` is a regex that matches no ordinary resource name and is commonly used to **grant no permission** in that category. If you run Spring Boot with `Queue`, `Exchange`, and `Binding` beans auto-declared by `RabbitAdmin`, the two restricted runtime users in the table above **are not sufficient to self-declare topology**. In that case, separate provisioning from runtime or configure applications that only publish/consume not to auto-declare.
 
-## 6. Cấu hình Spring Boot theo một địa chỉ broker
+## 6. Configuring Spring Boot for a Single Broker Address
 
-Thêm starter vào `pom.xml` của ứng dụng Spring Boot (phiên bản được quản lý bởi BOM của Spring Boot):
+Add the starter to the Spring Boot application's `pom.xml` (version managed by the Spring Boot BOM):
 
 ```xml
 <dependency>
@@ -148,9 +148,9 @@ Thêm starter vào `pom.xml` của ứng dụng Spring Boot (phiên bản đư�
 </dependency>
 ```
 
-Spring Boot tự cấu hình kết nối RabbitMQ thông qua `CachingConnectionFactory`, `RabbitTemplate`, listener container và `RabbitAdmin` theo các bean/tính năng có sẵn.
+Spring Boot auto-configures the RabbitMQ connection via `CachingConnectionFactory`, `RabbitTemplate`, listener containers, and `RabbitAdmin` based on available beans and features.
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -164,23 +164,23 @@ spring:
     requested-heartbeat: 30s
 ```
 
-Khi chạy local, gán biến môi trường `RABBITMQ_PASSWORD` bằng password đã nhập lúc tạo user. Nếu chạy trên máy host, `localhost:5672` là cổng Docker publish của broker; nếu chạy trong container khác trên cùng Docker network, dùng **tên DNS/service** của container RabbitMQ thay vì `localhost`. Trên Kubernetes thường dùng DNS của Service, ví dụ `rabbitmq.messaging.svc.cluster.local`, cùng port đã công bố.
+When running locally, set the `RABBITMQ_PASSWORD` environment variable to the password entered when creating the user. When running on the host machine, `localhost:5672` is the broker's Docker published port; when running inside another container on the same Docker network, use the RabbitMQ container's **DNS/service name** instead of `localhost`. On Kubernetes, you typically use the Service DNS, such as `rabbitmq.messaging.svc.cluster.local`, along with the exposed port.
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 |---|---|---|
-| `spring.rabbitmq.host` | DNS/IP của một broker | `rabbitmq.internal` |
-| `spring.rabbitmq.port` | Port AMQP 0-9-1 của listener | `5672` (TCP), `5671` (TLS) |
-| `spring.rabbitmq.username` | User để RabbitMQ xác thực | `orders_app` |
-| `spring.rabbitmq.password` | Secret của user | Biến môi trường / secret manager |
-| `spring.rabbitmq.virtual-host` | Vhost **đã tồn tại** trên broker | `orders-dev` |
-| `spring.rabbitmq.connection-timeout` | Giới hạn thời gian thiết lập kết nối | `5s` |
-| `spring.rabbitmq.requested-heartbeat` | Heartbeat yêu cầu, thực tế do hai bên thương lượng | `30s` |
+| `spring.rabbitmq.host` | DNS/IP of a single broker | `rabbitmq.internal` |
+| `spring.rabbitmq.port` | AMQP 0-9-1 listener port | `5672` (TCP), `5671` (TLS) |
+| `spring.rabbitmq.username` | User for RabbitMQ authentication | `orders_app` |
+| `spring.rabbitmq.password` | User secret | Environment variable / secret manager |
+| `spring.rabbitmq.virtual-host` | Vhost **that already exists** on the broker | `orders-dev` |
+| `spring.rabbitmq.connection-timeout` | Time limit for establishing the connection | `5s` |
+| `spring.rabbitmq.requested-heartbeat` | Requested heartbeat; actual value is negotiated by both sides | `30s` |
 
-**Lưu ý:** `spring.rabbitmq.virtual-host` không tạo vhost mới. Vhost và quyền user cần được provision trước. Spring có thể tự tạo exchange/queue/binding trong vhost nếu ứng dụng có quyền, nhưng không tự tạo vhost.
+**Note:** `spring.rabbitmq.virtual-host` does not create a new vhost. The vhost and user permissions must be provisioned beforehand. Spring can create exchanges/queues/bindings inside the vhost if the application has permission, but it does not create the vhost itself.
 
-## 7. Cấu hình nhiều địa chỉ broker (addresses)
+## 7. Configuring Multiple Broker Addresses (`addresses`)
 
-Trong cụm RabbitMQ, ứng dụng có thể được cấu hình danh sách địa chỉ để kết nối tới node khả dụng:
+In a RabbitMQ cluster, the application can be configured with a list of addresses to connect to an available node:
 
 ```yaml
 spring:
@@ -191,9 +191,9 @@ spring:
     virtual-host: orders-dev
 ```
 
-Khi `spring.rabbitmq.addresses` được khai báo, Spring Boot **bỏ qua `host` và `port`**. Danh sách địa chỉ hỗ trợ việc chọn broker khi mở một connection và tái kết nối; đây không phải cơ chế gửi mỗi message tới tất cả node, cũng không thay thế replication của quorum queue hoặc stream.
+When `spring.rabbitmq.addresses` is set, Spring Boot **ignores `host` and `port`**. The address list assists in picking a broker when opening a connection and reconnecting; it is not a mechanism that sends each message to all nodes, nor does it replace quorum queue or stream replication.
 
-Nếu bạn sử dụng DNS/load balancer, có thể cấu hình một endpoint do hạ tầng quản lý:
+If you use DNS/a load balancer, you can configure a single infrastructure-managed endpoint:
 
 ```yaml
 spring:
@@ -205,68 +205,68 @@ spring:
     virtual-host: orders-dev
 ```
 
-**Chọn địa chỉ đúng ở nơi ứng dụng chạy.** `localhost` trong container ứng dụng chỉ là chính container đó; không phải RabbitMQ chạy ở container khác. Khi broker cluster phân phối qua load balancer, mỗi TCP connection vẫn nối tới một node; RabbitMQ quản lý việc route và đồng bộ dữ liệu ở phía broker.
+**Choose an address valid from where the application runs.** `localhost` inside an application container refers only to that container itself, not a RabbitMQ instance running in another container. When a broker cluster sits behind a load balancer, each TCP connection still connects to one node; RabbitMQ manages routing and data replication on the broker side.
 
-Với URI `amqp://` hoặc `amqps://`, một số cú pháp cho phép nhúng credentials/vhost trong URI. Để dễ quản lý secret và tránh lỗi percent-encoding, các ví dụ trên **để username, password, virtual-host thành thuộc tính riêng**. Không nhúng password vào `addresses` hoặc ghi toàn bộ URI chứa password ra log.
+With `amqp://` or `amqps://` URIs, certain syntaxes allow embedding credentials/vhost in the URI. To keep secret management clean and avoid percent-encoding mistakes, the examples above **keep username, password, and virtual-host as separate properties**. Do not embed passwords in `addresses` or log full URIs containing passwords.
 
-## 8. TLS: mã hóa dữ liệu và xác thực broker
+## 8. TLS: Encrypting Traffic and Authenticating the Broker
 
-RabbitMQ AMQP 0-9-1 có thể hoạt động qua TCP thường hoặc TLS:
+RabbitMQ AMQP 0-9-1 can operate over plain TCP or TLS:
 
-| Kết nối | URI | Port thông dụng | Đặc điểm |
+| Connection | URI | Common port | Characteristics |
 |---|---|---|---|
-| AMQP không có TLS | `amqp://` | `5672` | Không mã hóa dữ liệu trên đường truyền |
-| AMQP có TLS | `amqps://` | `5671` | Mã hóa, xác thực certificate của server khi client kiểm tra đúng |
+| AMQP without TLS | `amqp://` | `5672` | Unencrypted traffic on the wire |
+| AMQP with TLS | `amqps://` | `5671` | Encrypted; verifies server certificate when client checks properly |
 
-Port là quy ước phổ biến và có thể được thay đổi trên broker. **Chỉ thay port sang 5671 chưa đủ**: RabbitMQ phải có TLS listener, còn Spring Boot phải bật TLS với trust material phù hợp.
+Ports are common conventions and can be changed on the broker. **Changing the port to 5671 alone is not enough**: RabbitMQ must have a TLS listener, and Spring Boot must enable TLS with appropriate trust material.
 
-### 8.1. Server certificate, CA và hostname verification
+### 8.1. Server Certificate, CA, and Hostname Verification
 
-Khi bật TLS, broker trình bày **server certificate**. Client cần kiểm tra ít nhất:
+When TLS is enabled, the broker presents a **server certificate**. The client must verify at least:
 
-1. Certificate còn hạn và chữ ký hợp lệ, chuỗi tin cậy tới CA được cấu hình.
-2. Tên DNS mà ứng dụng kết nối trùng **Subject Alternative Name (SAN)** của certificate (hoặc có cấu hình kiểm tra hostname tương đương).
-3. Certificate được cấp để phục vụ broker đang kết nối, không phải chứng chỉ tùy ý.
+1. The certificate is valid and unexpired, with a valid signature chaining to a configured trusted CA.
+2. The DNS name the application connects to matches a **Subject Alternative Name (SAN)** on the certificate (or passes an equivalent hostname check).
+3. The certificate was issued for the target broker rather than an arbitrary certificate.
 
-Ví dụ ứng dụng kết nối tới `rabbitmq.prod.internal`, certificate phải bao gồm DNS tương ứng trong SAN. Nếu bạn kết nối trực tiếp bằng địa chỉ IP, cần có IP SAN hợp lệ. Trust CA thành công **không tự động đồng nghĩa** tên server khớp certificate; cần để các kiểm tra hostname của client/framework hoạt động theo phiên bản thư viện được sử dụng.
+For example, if the application connects to `rabbitmq.prod.internal`, the certificate must include that corresponding DNS name in its SAN. If connecting directly by IP address, a valid IP SAN is required. Trusting the CA alone **does not automatically mean** the server name matches the certificate; keep client/framework hostname checks active according to the library version in use.
 
-Không khắc phục lỗi certificate bằng cách đặt `validate-server-certificate: false`, tắt hostname verification hoặc chấp nhận tất cả certificate. Cách sửa đúng là dùng CA đáng tin cậy, đường dẫn truststore đúng và certificate có SAN phù hợp.
+Do not work around certificate errors by setting `validate-server-certificate: false`, disabling hostname verification, or trusting all certificates. The right fix is a trusted CA, the right truststore path, and a certificate with the right SAN.
 
-### 8.2. Cấu hình TLS listener trên RabbitMQ
+### 8.2. Configuring the TLS Listener on RabbitMQ
 
-Ví dụ tối giản trong `rabbitmq.conf` **trên máy broker**:
+Minimal example in `rabbitmq.conf` **on the broker machine**:
 
 ```ini
-# TLS listener cho AMQP 0-9-1
+# TLS listener for AMQP 0-9-1
 listeners.ssl.default = 5671
 
-# CA, server certificate và private key phải tồn tại trên broker.
+# CA, server certificate, and private key must exist on the broker.
 ssl_options.cacertfile = /etc/rabbitmq/certs/ca.pem
 ssl_options.certfile   = /etc/rabbitmq/certs/server.pem
 ssl_options.keyfile    = /etc/rabbitmq/certs/server-key.pem
 
-# Xác minh certificate client nếu client trình bày,
-# nhưng không yêu cầu client certificate khi dùng username/password.
+# Verify client certificate if presented,
+# but do not require a client certificate when using username/password.
 ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = false
 ```
 
-Cấu hình trên **chỉ minh họa TLS listener**, chưa chứa phần cấp chứng chỉ hợp lệ. Bạn phải mount/cấp CA, server certificate và private key, đặt permission phù hợp và bảo vệ private key. Trong production có thể đặt `listeners.tcp = none` nếu muốn chỉ cho phép AMQPS; khi đó các client `amqp://...:5672` sẽ không thể kết nối.
+The configuration above **only illustrates the TLS listener** and does not include provisioning valid certificates. You must mount/provide the CA, server certificate, and private key, set proper permissions, and protect the private key. In production, you can set `listeners.tcp = none` if you want to allow AMQPS only; `amqp://...:5672` clients will then be unable to connect.
 
-Lệnh kiểm tra broker (trên môi trường đã cấu hình TLS):
+Broker diagnostic commands (on a TLS-configured environment):
 
 ```bash
 rabbitmq-diagnostics listeners
 rabbitmqctl list_connections name user vhost ssl ssl_protocol
 ```
 
-Ở kết quả `list_connections`, trường `ssl` phải cho biết connection sử dụng TLS; `ssl_protocol` cho biết phiên bản TLS được thương lượng. Port 15672 dành cho RabbitMQ Management HTTP, không phải AMQP/TLS; nếu Management chạy qua HTTPS thì đó là listener/configuration riêng.
+In the `list_connections` output, the `ssl` field should indicate the connection uses TLS; `ssl_protocol` shows the negotiated TLS version. Port 15672 is for RabbitMQ Management HTTP, not AMQP/TLS; if Management runs over HTTPS, that is a separate listener/configuration.
 
-## 9. Cấu hình TLS trong Spring Boot bằng SSL bundle
+## 9. Configuring TLS in Spring Boot Using SSL Bundles
 
-Spring Boot hỗ trợ **SSL bundles** để tập trung cấu hình truststore/keystore cho nhiều loại client. Với RabbitMQ dùng `spring.rabbitmq.*`, tên bundle được tham chiếu bằng `spring.rabbitmq.ssl.bundle`.
+Spring Boot supports **SSL bundles** to centralize truststore/keystore configuration across multiple client types. For RabbitMQ using `spring.rabbitmq.*`, the bundle name is referenced via `spring.rabbitmq.ssl.bundle`.
 
-Ví dụ broker dùng certificate do CA nội bộ ký; container ứng dụng đã có file `/etc/ssl/rabbitmq/ca.pem`:
+Example where the broker uses a certificate signed by an internal CA and the application container has `/etc/ssl/rabbitmq/ca.pem`:
 
 ```yaml
 spring:
@@ -287,9 +287,9 @@ spring:
             certificate: file:/etc/ssl/rabbitmq/ca.pem
 ```
 
-Ở đây **truststore** là CA tin cậy để kiểm tra certificate **của broker**. Server vẫn xác thực user/password tại lớp AMQP. Với chứng chỉ do CA công khai đã có trong truststore của JVM, có thể không cần thêm CA riêng, nhưng vẫn phải bảo đảm cấu hình TLS và hostname hợp lệ.
+Here, the **truststore** is the trusted CA used to verify the **broker's certificate**. The server still authenticates username/password at the AMQP layer. For certificates issued by public CAs already present in the JVM truststore, a custom CA may not be needed, though proper TLS and hostname configuration are still required.
 
-Với nhiều node, kết hợp SSL bundle và `amqps` addresses:
+With multiple nodes, combine an SSL bundle and `amqps` addresses:
 
 ```yaml
 spring:
@@ -309,11 +309,11 @@ spring:
             certificate: file:/etc/ssl/rabbitmq/ca.pem
 ```
 
-Mỗi tên DNS trong `addresses` phải được certificate của broker tương ứng bao phủ. Cần bảo đảm certificate, DNS, listener và CA nhất quán giữa các node.
+Every DNS name in `addresses` must be covered by the corresponding broker's certificate. Ensure certificates, DNS, listeners, and CA remain consistent across nodes.
 
-### SSL bundle dạng JKS/PKCS12
+### JKS/PKCS12 SSL Bundles
 
-Nếu doanh nghiệp quản lý CA bằng truststore Java, dùng bundle loại JKS thay cho PEM:
+If your organization manages CAs via a Java truststore, use a JKS bundle instead of PEM:
 
 ```yaml
 spring:
@@ -336,13 +336,13 @@ spring:
             type: PKCS12
 ```
 
-Đối với các dự án Spring Boot cũ chưa hỗ trợ SSL bundle, có thể cấu hình trực tiếp `spring.rabbitmq.ssl.trust-store`, `trust-store-password`, `trust-store-type` và `ssl.enabled` theo bảng thuộc tính của phiên bản Spring Boot đó. Không trộn lẫn các cấu hình thay thế mà chưa xác định rõ thứ tự ưu tiên.
+For older Spring Boot releases that do not yet support SSL bundles, you can directly configure `spring.rabbitmq.ssl.trust-store`, `trust-store-password`, `trust-store-type`, and `ssl.enabled` per that Spring Boot version's property reference. Do not mix alternative configurations without verifying precedence.
 
-## 10. mTLS khác gì với TLS dùng username/password?
+## 10. How Does mTLS Differ from TLS with Username/Password?
 
-**TLS server authentication**: ứng dụng xác thực broker qua CA/certificate; ứng dụng vẫn có thể đăng nhập AMQP bằng `username/password` bên trong kênh TLS đã mã hóa.
+**TLS server authentication**: the application authenticates the broker via CA/certificate; the application can still perform AMQP login using `username/password` inside the encrypted TLS channel.
 
-**Mutual TLS (mTLS)**: broker cũng yêu cầu ứng dụng trình bày **client certificate**. Hai bên xác thực danh tính ở tầng TLS. Chứng chỉ client phải có private key tương ứng và được broker tin cậy.
+**Mutual TLS (mTLS)**: the broker also requires the application to present a **client certificate**. Both sides authenticate identities at the TLS layer. The client certificate must have its matching private key and be trusted by the broker.
 
 ```mermaid
 sequenceDiagram
@@ -350,16 +350,16 @@ sequenceDiagram
     participant RMQ as RabbitMQ TLS Listener
     App->>RMQ: ClientHello
     RMQ-->>App: Server certificate
-    App->>App: Kiểm tra CA + SAN + hạn certificate
-    Note over App,RMQ: Nếu mTLS: server yêu cầu client certificate
+    App->>App: Verify CA + SAN + certificate expiry
+    Note over App,RMQ: If mTLS: server requests client certificate
     App->>RMQ: Client certificate + proof-of-private-key
-    RMQ->>RMQ: Kiểm tra CA của client
-    Note over App,RMQ: TLS handshake hoàn tất
+    RMQ->>RMQ: Verify client CA
+    Note over App,RMQ: TLS handshake complete
     App->>RMQ: AMQP OPEN / SASL authentication
-    RMQ->>RMQ: Kiểm tra user, vhost, permissions
+    RMQ->>RMQ: Check user, vhost, permissions
 ```
 
-Trên broker, mTLS có thể yêu cầu client certificate:
+On the broker, mTLS can enforce a client certificate:
 
 ```ini
 listeners.ssl.default = 5671
@@ -370,7 +370,7 @@ ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = true
 ```
 
-Trên Spring Boot, thêm **client certificate và private key** vào SSL bundle:
+In Spring Boot, add the **client certificate and private key** to the SSL bundle:
 
 ```yaml
 spring:
@@ -394,22 +394,22 @@ spring:
             private-key: file:/etc/ssl/rabbitmq/client-key.pem
 ```
 
-Trong cấu hình này, RabbitMQ kiểm tra certificate của client tại TLS layer, nhưng **tài khoản AMQP vẫn đăng nhập bằng username/password**. Nếu muốn dùng chính certificate client để đăng nhập RabbitMQ thay cho password, cần bật và cấu hình cơ chế `EXTERNAL` cùng plugin `rabbitmq_auth_mechanism_ssl`, cách ánh xạ certificate sang username và cấu hình SASL phía client phù hợp. Không tự suy luận rằng bật `fail_if_no_peer_cert=true` là đủ để loại bỏ username/password.
+In this configuration, RabbitMQ verifies the client's certificate at the TLS layer, but **the AMQP account still logs in using username/password**. If you want to use the client certificate itself to log into RabbitMQ instead of a password, you must enable and configure the `EXTERNAL` mechanism along with the `rabbitmq_auth_mechanism_ssl` plugin, certificate-to-username mapping, and matching client-side SASL configuration. Do not assume that setting `fail_if_no_peer_cert=true` removes the need for username/password.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Cơ chế | Server certificate | Client certificate | AMQP identity |
+| Mechanism | Server certificate | Client certificate | AMQP identity |
 |---|---|---|---|
-| TCP AMQP không TLS | Không | Không | Thường username/password |
-| TLS + username/password | Có | Không bắt buộc | Username/password |
-| mTLS + username/password | Có | Có | Username/password, cộng với kiểm tra TLS certificate |
-| mTLS + SASL EXTERNAL | Có | Có | Ánh xạ danh tính từ certificate, cần plugin/cấu hình bổ sung |
+| TCP AMQP without TLS | No | No | Usually username/password |
+| TLS + username/password | Yes | Optional | Username/password |
+| mTLS + username/password | Yes | Yes | Username/password, plus TLS certificate verification |
+| mTLS + SASL EXTERNAL | Yes | Yes | Identity mapped from certificate; requires plugin/additional config |
 
-## 11. Spring tự khai báo topology trong vhost đã chọn
+## 11. Spring Auto-Declaring Topology in the Selected Vhost
 
-Khi sử dụng `spring-boot-starter-rabbitmq`, có thể tạo các bean Exchange, Queue và Binding. Spring AMQP sử dụng `RabbitAdmin` để tự khai báo tài nguyên trên **vhost của connection**. User kết nối phải có quyền phù hợp với những tài nguyên đó.
+When using `spring-boot-starter-rabbitmq`, you can define `Exchange`, `Queue`, and `Binding` beans. Spring AMQP uses `RabbitAdmin` to auto-declare resources on the **connection's vhost**. The connecting user must have permissions suitable for those resources.
 
-Ví dụ `OrderTopologyConfiguration.java`:
+Example `OrderTopologyConfiguration.java`:
 
 ```java
 package example.orders;
@@ -446,7 +446,7 @@ public class OrderTopologyConfiguration {
 }
 ```
 
-Ví dụ gửi và nhận:
+Example publisher and consumer:
 
 ```java
 package example.orders;
@@ -478,27 +478,27 @@ public class OrderMessagingService {
 }
 ```
 
-Kiểm chứng cách ánh xạ:
+Verifying the mapping:
 
-1. Khi `spring.rabbitmq.virtual-host=orders-dev`, exchange và queue được khai báo **trong orders-dev**.
-2. Đổi `virtual-host` sang `orders-prod` thì ứng dụng sẽ nhìn vào vhost khác. Nó không tự thấy `orders.created` ở vhost `orders-dev`.
-3. User `orders_app` ở mục 5 có quyền trên `orders.events` và `orders.created` nên có thể khai báo exchange, queue, binding, publish vào exchange và consume từ queue.
-4. Nếu user chỉ có quyền `read` queue mà không có quyền `configure` exchange/queue hoặc `write` queue cho binding, bước auto-declare sẽ lỗi. Khi quản trị topology ngoài ứng dụng, có thể vô hiệu auto-declare trong cấu hình Spring AMQP thích hợp và chỉ giữ các quyền runtime.
+1. When `spring.rabbitmq.virtual-host=orders-dev`, the exchange and queue are declared **inside `orders-dev`**.
+2. Changing `virtual-host` to `orders-prod` causes the application to look at a different vhost. It does not see `orders.created` in `orders-dev`.
+3. User `orders_app` from Section 5 has permissions on `orders.events` and `orders.created`, so it can declare the exchange, queue, and binding, publish to the exchange, and consume from the queue.
+4. If a user only has `read` permission on the queue without `configure` on the exchange/queue or `write` on the queue for binding, auto-declare will fail. When managing topology outside the application, disable auto-declare in the appropriate Spring AMQP configuration and keep only runtime permissions.
 
-Đừng nhầm quyền user với topology. Cấu hình có thể xác thực thành công nhưng `@RabbitListener` vẫn không hoạt động nếu queue chưa tồn tại, binding sai hoặc quyền read queue bị thiếu.
+Do not confuse user permissions with topology. Configuration may authenticate successfully, yet `@RabbitListener` still fails to work if the queue does not exist, the binding is wrong, or `read` permission on the queue is missing.
 
-## 12. Tách cấu hình local, staging và production
+## 12. Separating Local, Staging, and Production Configurations
 
-Một mẫu tổ chức cấu hình:
+A sample configuration layout:
 
 ```text
-application.yml        cấu hình dùng chung, không chứa secret
-application-local.yml  broker local, amqp:// hoặc host localhost
-application-prod.yml   AMQPS, addresses, vhost production, trust bundle
-environment/secret     username, password, đường dẫn cert/key
+application.yml        shared configuration, contains no secrets
+application-local.yml  local broker, amqp:// or host localhost
+application-prod.yml   AMQPS, addresses, production vhost, trust bundle
+environment/secret     username, password, cert/key paths
 ```
 
-Ví dụ local:
+Local example:
 
 ```yaml
 # application-local.yml
@@ -511,7 +511,7 @@ spring:
     virtual-host: orders-dev
 ```
 
-Ví dụ production:
+Production example:
 
 ```yaml
 # application-prod.yml
@@ -532,38 +532,38 @@ spring:
             certificate: file:/etc/ssl/rabbitmq/ca.pem
 ```
 
-Khi chạy production cần cấp `RABBITMQ_ADDRESSES` bằng các URI `amqps://...:5671` truy cập được từ môi trường triển khai, mount CA đúng path và cung cấp secret qua nền tảng triển khai. Tên profile `prod` chỉ là ví dụ, nên kiểm tra profile active trước khi khởi động.
+When running in production, supply `RABBITMQ_ADDRESSES` using `amqps://...:5671` URIs reachable from the deployment environment, mount the CA at the exact path, and supply secrets through the deployment platform. The profile name `prod` is only an example; always verify the active profile before startup.
 
-**Quản lý secrets:** ưu tiên secret manager, Kubernetes Secret kết hợp kiểm soát truy cập hoặc cơ chế tương đương. Không commit password, client private key hay file keystore có private key vào repository. Không bật log DEBUG toàn bộ connection options nếu có nguy cơ ghi URI chứa mật khẩu.
+**Managing secrets:** prefer a secret manager, Kubernetes Secrets with access controls, or an equivalent mechanism. Do not commit passwords, client private keys, or keystore files containing private keys to the repository. Do not enable DEBUG logging for all connection options if there is a risk of logging URIs containing passwords.
 
-## 13. Kiểm tra kết nối từng lớp
+## 13. Layer-by-Layer Connection Checks
 
-Khi gặp lỗi, kiểm tra theo thứ tự **DNS → TCP → TLS → AMQP authentication → vhost → quyền tài nguyên → topology** để không sửa nhầm nguyên nhân.
+When troubleshooting, inspect in the order **DNS → TCP → TLS → AMQP authentication → vhost → resource permissions → topology** so you do not fix the wrong cause.
 
-### Kiểm tra trên broker
+### Checking on the Broker
 
 ```bash
-# Chạy trên máy/container có rabbitmqctl và quyền quản trị:
+# Run on a host/container with rabbitmqctl and admin privileges:
 rabbitmqctl list_vhosts
 rabbitmqctl list_users
 rabbitmqctl list_permissions -p orders-dev
 rabbitmqctl list_user_permissions orders_app
 
-# Kiểm tra listener TCP/TLS và các connection đang kết nối.
+# Check TCP/TLS listeners and active connections.
 rabbitmq-diagnostics listeners
 rabbitmqctl list_connections name user vhost ssl ssl_protocol
 ```
 
-### Kiểm tra mạng và TLS từ nơi chạy ứng dụng
+### Checking Network and TLS from Where the Application Runs
 
 ```bash
-# DNS: phải phân giải hostname được từ pod/container ứng dụng.
+# DNS: must resolve hostname from the application pod/container.
 getent hosts rabbitmq.prod.internal
 
-# TCP: kiểm tra listener đang nhận kết nối.
+# TCP: verify listener is accepting connections.
 nc -vz rabbitmq.prod.internal 5671
 
-# TLS handshake, chuỗi certificate và hostname:
+# TLS handshake, certificate chain, and hostname:
 openssl s_client \
   -connect rabbitmq.prod.internal:5671 \
   -servername rabbitmq.prod.internal \
@@ -572,11 +572,11 @@ openssl s_client \
   -verify_return_error
 ```
 
-Các công cụ như `getent`/`nc`/`openssl` phải có trong môi trường đang kiểm tra; nếu container tối giản không có, dùng debug pod/container riêng cùng network. Kết quả `Verify return code: 0 (ok)` cho thấy TLS chain/hostname được xác minh theo CA đã chỉ định, **chưa** xác nhận username/password, vhost hay quyền RabbitMQ.
+Tools like `getent`/`nc`/`openssl` must be available in the environment being tested; if a minimal container lacks them, use a separate debug pod/container on the same network. A `Verify return code: 0 (ok)` result shows that the TLS chain and hostname verified against the specified CA; it does **not** verify username/password, vhost, or RabbitMQ permissions.
 
-### Kiểm tra kết nối ngay từ Spring Boot
+### Checking Connectivity Directly from Spring Boot
 
-Trong ví dụ đã khai báo bean topology, có thể dùng `RabbitTemplate` để thực hiện passive check queue:
+In an example where topology beans are already declared, you can use `RabbitTemplate` to run a passive queue check:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -603,77 +603,77 @@ public class RabbitStartupCheck implements ApplicationRunner {
 }
 ```
 
-Đoạn mã buộc ứng dụng thực sự mở channel và kiểm tra queue. Trong thực tế, kết nối Spring AMQP có thể được tạo **khi có nhu cầu**, do đó chỉ thấy application startup thành công chưa đủ kết luận broker luôn sẵn sàng. Passive declare cũng cần quyền tương ứng theo phiên bản RabbitMQ và chỉ kiểm tra queue đã tồn tại; khi ứng dụng không được phép nhìn topology, hãy chọn phép kiểm tra phù hợp với quyền thật.
+This code forces the application to actually open a channel and check the queue. In practice, Spring AMQP connections can be created **on demand**, so seeing application startup succeed is not enough to conclude the broker is always reachable. Passive declare also requires corresponding permissions depending on the RabbitMQ version and only checks an existing queue; if the application is not permitted to inspect topology, choose a check compatible with its actual permissions.
 
-## 14. Lỗi thường gặp và nguyên nhân
+## 14. Common Errors and Causes
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `UnknownHostException` | DNS broker sai, không phân giải được từ pod/container | Kiểm tra DNS và tên Service thực tế |
-| `Connection refused` hoặc timeout | Sai host/port, listener chưa mở, firewall/network policy | Kiểm tra port 5672/5671, listener và đường mạng |
-| `guest/guest` chạy trên host nhưng thất bại từ container khác | User `guest` bị giới hạn loopback theo mặc định | Tạo service account riêng và cấp quyền vhost |
-| `ACCESS_REFUSED - Login was refused` | Sai user/password hoặc backend xác thực | Kiểm tra secret, user tồn tại và broker auth log |
-| `ACCESS_REFUSED` khi mở vhost | Sai tên vhost hoặc user chưa được cấp quyền trong vhost | Tạo đúng vhost, kiểm tra `list_user_permissions` |
-| Đăng nhập được nhưng `queue.declare` bị từ chối | User thiếu `configure` trên queue | Cấp quyền đúng tài nguyên hoặc provision topology ngoài app |
-| `queue.bind` bị từ chối | Thiếu `write` trên queue hoặc `read` trên exchange | Kiểm tra regex quyền theo cả hai tài nguyên |
-| `@RabbitListener` không tìm thấy queue | Sai vhost, queue chưa khai báo, auto-declare bị lỗi | Kiểm tra vhost, tên queue, quyền và Spring RabbitAdmin |
-| `SSLHandshakeException` / `PKIX path building failed` | CA sai/thiếu, chain certificate không đầy đủ | Kiểm tra truststore/bundle, certificate chain |
-| Hostname verification thất bại | DNS kết nối không có trong SAN server certificate | Dùng hostname đúng hoặc cấp lại certificate với SAN đúng |
-| `bad_certificate` / `certificate_required` khi bật mTLS | Client không gửi cert, cert sai CA hoặc không có private key | Cấp client cert/key hợp lệ, kiểm tra yêu cầu mTLS của broker |
-| TLS client nối vào cổng 5672 thông thường | Port 5672 chưa bật TLS | Dùng listener TLS thực tế (thường 5671) |
-| Cấu hình `host` đúng nhưng vẫn kết nối node khác | `spring.rabbitmq.addresses` đang được cấu hình | Xem effective config, vì `addresses` ghi đè `host/port` |
-| Ứng dụng chỉ khai báo được một phần topology | Regex không bao phủ exchange/queue/DLX hay binding | Đối chiếu từng lệnh với bảng `configure/write/read` |
-| Thay password nhưng connection cũ còn hoạt động | Password được dùng khi xác thực connection; thay đổi thường có hiệu lực với kết nối mới | Quản lý vòng đời connection và rolling restart có kiểm soát |
+| `UnknownHostException` | Wrong broker DNS; cannot resolve from pod/container | Verify DNS and actual Service name |
+| `Connection refused` or timeout | Wrong host/port, listener not open, firewall/network policy | Check port 5672/5671, listener, and network path |
+| `guest/guest` works on host but fails from another container | `guest` user is restricted to loopback by default | Create a dedicated service account and grant vhost permissions |
+| `ACCESS_REFUSED - Login was refused` | Wrong user/password or auth backend | Check secret, user existence, and broker auth log |
+| `ACCESS_REFUSED` when opening vhost | Wrong vhost name or user lacks access in that vhost | Create the right vhost, check `list_user_permissions` |
+| Login succeeds but `queue.declare` is denied | User lacks `configure` on the queue | Grant permission on the exact resources or provision topology outside the app |
+| `queue.bind` is denied | Missing `write` on queue or `read` on exchange | Check permission regexes for both resources |
+| `@RabbitListener` cannot find queue | Wrong vhost, undeclared queue, auto-declare failed | Check vhost, queue name, permissions, and Spring `RabbitAdmin` |
+| `SSLHandshakeException` / `PKIX path building failed` | Wrong/missing CA, incomplete certificate chain | Check truststore/bundle and certificate chain |
+| Hostname verification failed | Connected DNS is missing from server certificate SAN | Use the matching hostname or reissue certificate with proper SAN |
+| `bad_certificate` / `certificate_required` under mTLS | Client didn't send cert, wrong CA, or missing private key | Supply valid client cert/key, check broker mTLS requirements |
+| TLS client connects to plain port 5672 | Port 5672 does not have TLS enabled | Use the actual TLS listener (usually 5671) |
+| `host` is set properly but app connects to another node | `spring.rabbitmq.addresses` is configured | Check effective config, because `addresses` overrides `host/port` |
+| App declares only part of the topology | Regex doesn't cover exchange/queue/DLX or binding | Match every command against the `configure/write/read` table |
+| Password rotated but old connection still works | Password is checked on connection authentication; changes usually affect new connections | Manage connection lifecycle and perform a controlled rolling restart |
 
-**Về lỗi TLS:** không tắt xác minh chứng chỉ hoặc ép TLS phiên bản lỗi thời chỉ để chương trình kết nối được. Sửa đúng CA, SAN, certificate và chính sách listener của broker.
+**Regarding TLS errors:** never disable certificate verification or force an outdated TLS version just to get the program connected. Fix the CA, SAN, certificate, and broker listener policy properly.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Hands-On Lab
 
-Thực hành theo từng giai đoạn:
+Practice in stages:
 
-1. Chạy RabbitMQ local, tạo vhost `orders-dev` và user `orders_app` với quyền phù hợp theo mục 5.
-2. Tạo ứng dụng Spring Boot có `spring-boot-starter-rabbitmq`; dùng `application.yml` ở mục 6 và biến `RABBITMQ_PASSWORD`.
-3. Thêm `OrderTopologyConfiguration`, `OrderMessagingService` và chạy ứng dụng. Gọi `publishCreated("O-1001")` từ luồng nghiệp vụ/test để gửi một sự kiện.
-4. Kiểm tra trên Management rằng exchange và queue có trong vhost `orders-dev`, binding `created` đúng và `@RabbitListener` nhận được message.
-5. Chuyển cấu hình vhost sang một tên chưa được tạo để quan sát lỗi. Sau đó tạo vhost nhưng chưa cấp quyền, quan sát lỗi xác thực/quyền và khắc phục đúng nguyên nhân.
-6. Thử tách user publisher/consumer chỉ có quyền runtime như mục 5. Nếu Spring tự declare topology, ghi nhận lỗi thiếu quyền và chuyển sang provisioning topology bằng tài khoản riêng.
-7. Trong môi trường riêng có CA và server certificate hợp lệ, bật listener TLS cổng 5671 và dùng SSL bundle; xác minh bằng `openssl s_client` và lệnh `list_connections` trên broker.
-8. Với mTLS, yêu cầu client cert trên broker, cấu hình client certificate/private key trong SSL bundle và kiểm tra hành vi khi thiếu certificate.
+1. Start local RabbitMQ, create vhost `orders-dev` and user `orders_app` with appropriate permissions per Section 5.
+2. Create a Spring Boot app with `spring-boot-starter-rabbitmq`; use `application.yml` from Section 6 and the `RABBITMQ_PASSWORD` variable.
+3. Add `OrderTopologyConfiguration` and `OrderMessagingService`, and run the app. Call `publishCreated("O-1001")` from a business flow/test to send an event.
+4. Verify in Management that the exchange and queue are in vhost `orders-dev`, the `created` binding is correct, and `@RabbitListener` receives the message.
+5. Change the vhost configuration to a name that has not been created and observe the error. Then create the vhost without granting permissions, observe the auth/permission error, and fix the root cause properly.
+6. Try separating publisher/consumer users with runtime-only permissions as in Section 5. If Spring auto-declares topology, observe the permission error and switch to provisioning topology with a dedicated account.
+7. In a separate environment with a valid CA and server certificate, enable the port 5671 TLS listener and use an SSL bundle; verify with `openssl s_client` and `list_connections` on the broker.
+8. With mTLS, require client certs on the broker, configure client certificate/private key in the SSL bundle, and observe the behavior when the certificate is missing.
 
-**Câu hỏi phân tích:** nếu một ứng dụng đọc queue `orders.created` trên vhost `orders-dev` nhưng producer phát vào exchange cùng tên trong `orders-prod`, vì sao consumer sẽ không thấy message? Cần thay đổi vhost, cấu hình routing hay quyền nào để hai bên thực sự gặp nhau?
+**Analysis question:** if an application reads queue `orders.created` in vhost `orders-dev` while a producer publishes to an exchange of the same name in `orders-prod`, why won't the consumer see the message? Which vhost, routing configuration, or permissions must change for the two sides to actually meet?
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-1. Khác biệt giữa xác thực username/password và quyền `configure/write/read` là gì?
-2. Vì sao `guest` thường chỉ dùng được với kết nối loopback?
-3. User mới tạo có tự được quyền truy cập vhost `orders-dev` không?
-4. Hai vhost có thể chứa queue cùng tên `orders.created` không? Có chia sẻ message không?
-5. Khi khai báo `spring.rabbitmq.addresses`, Spring Boot còn ưu tiên `host/port` không?
-6. Vì sao ứng dụng nối cổng TLS 5671 nhưng vẫn báo lỗi certificate?
-7. Vì sao mTLS không tự động thay thế username/password AMQP?
-8. Tại sao `@RabbitListener` có thể lỗi quyền ngay cả khi user kết nối vhost thành công?
-9. Tại sao một client chỉ có quyền `read` trên queue không thể tự tạo binding queue với exchange?
-10. Vì sao không thể dùng `localhost` để kết nối đến RabbitMQ ở container khác?
+1. What is the difference between username/password authentication and `configure/write/read` permissions?
+2. Why is `guest` usually limited to loopback connections?
+3. Does a newly created user automatically get permission to access vhost `orders-dev`?
+4. Can two vhosts hold queues with the same name `orders.created`? Do they share messages?
+5. When `spring.rabbitmq.addresses` is set, does Spring Boot still use `host/port`?
+6. Why might an application connect to TLS port 5671 and still fail with a certificate error?
+7. Why does mTLS not automatically replace AMQP username/password?
+8. Why can `@RabbitListener` fail with a permission error even when the user connects to the vhost successfully?
+9. Why can't a client that only has `read` permission on a queue create a binding between that queue and an exchange?
+10. Why can't `localhost` be used to connect to RabbitMQ running in another container?
 
-**Gợi ý đáp án:** (1) Authentication nhận diện user, authorization giới hạn hành động/tài nguyên; (2) RabbitMQ giới hạn user mặc định với loopback; (3) không, phải cấp `set_permissions`; (4) có, độc lập; (5) không, `addresses` ưu tiên; (6) chưa có CA tin cậy, cert hết hạn hoặc SAN không khớp; (7) mTLS xác thực ở tầng TLS, muốn dùng certificate làm AMQP identity phải cấu hình SASL EXTERNAL; (8) thiếu configure/write/read khi auto-declare; (9) binding cần write trên queue và read trên exchange; (10) `localhost` luôn là loopback của chính container đang chạy client.
+**Suggested answers:** (1) Authentication identifies the user, authorization restricts actions/resources; (2) RabbitMQ restricts the default user to loopback; (3) no, `set_permissions` must be granted; (4) yes, independently; (5) no, `addresses` takes precedence; (6) untrusted CA, expired cert, or SAN mismatch; (7) mTLS authenticates at the TLS layer—using the certificate as the AMQP identity requires configuring SASL EXTERNAL; (8) missing `configure/write/read` during auto-declare; (9) binding requires `write` on the queue and `read` on the exchange; (10) `localhost` is always the loopback of the container running the client itself.
 
-## 17. Những điều cần ghi nhớ
+## 17. Key Takeaways
 
-- Tạo user ứng dụng riêng, cấp quyền **theo vhost và theo tên tài nguyên**; đừng dùng `guest/guest` cho workload ở xa hoặc production.
-- `virtual-host` xác định không gian exchange, queue, binding và policy mà connection có thể truy cập. Vhost cách ly logic, không chia tách tài nguyên vật lý của cluster.
-- Với Spring Boot RabbitMQ AMQP 0-9-1, dùng `spring.rabbitmq.*`; `addresses` ghi đè `host/port` và có thể chứa nhiều broker endpoint.
-- Với TLS, dùng `amqps://` hoặc bật `ssl.enabled`, cấu hình truststore/SSL bundle và kiểm tra certificate chain cùng hostname.
-- Với mTLS, thêm client certificate/private key; muốn certificate thay thế thông tin đăng nhập AMQP cần cấu hình **SASL EXTERNAL** riêng.
-- Khi Spring tự khai báo topology, user cần đủ quyền `configure/write/read`. Nếu muốn runtime permissions tối thiểu, nên provision topology bằng tài khoản/tiến trình khác.
-- Khi chẩn đoán lỗi, đi từ **DNS/TCP → TLS → authentication → vhost → quyền → topology** để xác định đúng lớp gây lỗi.
+- Create dedicated application users and grant permissions **by vhost and resource name**; never use `guest/guest` for remote or production workloads.
+- `virtual-host` defines the namespace of exchanges, queues, bindings, and policies accessible to a connection. A vhost provides logical isolation, not physical cluster resource isolation.
+- For Spring Boot RabbitMQ AMQP 0-9-1, use `spring.rabbitmq.*`; `addresses` overrides `host/port` and can list multiple broker endpoints.
+- For TLS, use `amqps://` or enable `ssl.enabled`, configure a truststore/SSL bundle, and verify both the certificate chain and hostname.
+- For mTLS, add the client certificate/private key; if you want the certificate to replace AMQP login credentials, configure **SASL EXTERNAL** separately.
+- When Spring auto-declares topology, the user needs sufficient `configure/write/read` permissions. To keep runtime permissions minimal, provision topology via a separate account or pipeline.
+- When diagnosing failures, walk from **DNS/TCP → TLS → authentication → vhost → permissions → topology** to pinpoint the exact failing layer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — AMQP (RabbitMQ AMQP 0.9.1)](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starter, `spring.rabbitmq.*`, địa chỉ broker và auto-configuration.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): danh sách thuộc tính RabbitMQ và TLS.
-- [Spring Boot — SSL](https://docs.spring.io/spring-boot/reference/features/ssl.html): SSL bundle PEM/JKS, truststore và keystore.
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): user mặc định, `configure/write/read`, bảng quyền theo thao tác AMQP.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): không gian tài nguyên, tạo vhost và quyền truy cập.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS listener, certificate verification, mTLS và SASL EXTERNAL.
-- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): listener TCP/TLS và port broker.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection factory, SSL và quản lý kết nối.
+- [Spring Boot — AMQP (RabbitMQ AMQP 0.9.1)](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starters, `spring.rabbitmq.*`, broker addresses, and auto-configuration.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): list of RabbitMQ and TLS properties.
+- [Spring Boot — SSL](https://docs.spring.io/spring-boot/reference/features/ssl.html): PEM/JKS SSL bundles, truststores, and keystores.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): default user, `configure/write/read`, permission table by AMQP operation.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): resource namespaces, creating vhosts, and access control.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS listener, certificate verification, mTLS, and SASL EXTERNAL.
+- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): TCP/TLS listeners and broker ports.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection factories, SSL, and connection management.

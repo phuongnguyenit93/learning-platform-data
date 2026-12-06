@@ -1,32 +1,32 @@
-# Phân biệt nullable với giá trị mặc định và dữ liệu bị bỏ trống
+# Distinguishing nullable from Default Values and Empty Data
 
-Biến đầu vào (input variable) tạo ra giao diện để người gọi truyền dữ liệu vào một module Terraform. Một biến có thể có kiểu, giá trị mặc định, quy tắc kiểm tra và chính sách cho phép `null`. Khi cấu hình nhận dữ liệu từ nhiều môi trường, cần phân biệt trường hợp người gọi không truyền giá trị, truyền `null`, truyền chuỗi rỗng hoặc truyền một collection rỗng. Các trường hợp này có ý nghĩa khác nhau và có thể làm thay đổi cách Terraform lập kế hoạch tài nguyên.
+Input variables create the interface through which callers pass data into a Terraform module. A variable can have a type, a default value, validation rules, and a policy allowing `null`. When a configuration receives data from multiple environments, it is important to distinguish between a caller omitting a value, passing `null`, passing an empty string, or passing an empty collection. These cases have different meanings and can change how Terraform plans resources.
 
-Trong quy trình quản lý hạ tầng bằng Terraform, thiết kế biến đầu vào rõ ràng giúp module dễ tái sử dụng, tránh tạo tài nguyên với dữ liệu thiếu và giữ hành vi nhất quán giữa máy phát triển với CI/CD. `default` xác định giá trị được dùng khi không có đầu vào phù hợp; `nullable` quy định biến có được phép nhận `null` hay không; còn validation thể hiện điều kiện nghiệp vụ mà kiểu dữ liệu đơn thuần chưa diễn đạt được.
+In Terraform infrastructure management workflows, clear input variable design makes modules reusable, avoids creating resources with missing data, and keeps behavior consistent between developer workstations and CI/CD. `default` specifies the value used when no input is supplied; `nullable` defines whether the variable is allowed to accept `null`; and `validation` expresses business rules that data types alone cannot represent.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt giá trị không được truyền, `null`, chuỗi rỗng và collection rỗng.
-- Giải thích vai trò của `default` và `nullable` trong khai báo biến.
-- Chọn khi nào biến nên chấp nhận `null` hoặc bắt buộc có giá trị.
-- Thiết kế thuộc tính tùy chọn trong kiểu `object` bằng `optional`.
-- Dùng `validation`, `coalesce`, `coalescelist`, `lookup`, `try` và `can` đúng mục đích.
-- Kiểm tra giá trị đầu vào bằng `terraform console`, `terraform validate` và `terraform plan`.
+- Distinguish between omitted values, `null`, empty strings, and empty collections.
+- Explain the roles of `default` and `nullable` in variable declarations.
+- Decide when a variable should accept `null` or require a value.
+- Design optional attributes in `object` types using `optional`.
+- Use `validation`, `coalesce`, `coalescelist`, `lookup`, `try`, and `can` for their intended purposes.
+- Inspect input values with `terraform console`, `terraform validate`, and `terraform plan`.
 
-## 1. Bốn trạng thái dữ liệu thường bị nhầm lẫn
+## 1. Four Commonly Confused Data States
 
-Một biến kiểu `string` có thể nhận một chuỗi bình thường, chuỗi rỗng hoặc `null` nếu cho phép. Một biến kiểu collection có thể nhận list hoặc map rỗng. Nếu chỉ nhìn thấy “không có nội dung”, người đọc dễ xem các trường hợp này là giống nhau, nhưng Terraform xử lý chúng theo quy tắc khác nhau.
+A `string` variable can receive a normal string, an empty string, or `null` if permitted. A collection variable can receive an empty list or empty map. Seeing "no content" makes it easy to treat these cases as identical, yet Terraform processes them according to distinct rules.
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 | --- | --- | --- |
-| Không được truyền (omitted) | Không khai báo biến trong tệp `.tfvars`, không truyền `-var` và không có nguồn đầu vào khác | Terraform tìm giá trị mặc định; nếu biến không có default thì biến bắt buộc chưa được cung cấp. |
-| `null` | `service_name = null` | Giá trị biểu thị không có giá trị. Việc có được chấp nhận hay không phụ thuộc vào `nullable`. |
-| Chuỗi rỗng | `service_name = ""` | Đã truyền một giá trị kiểu chuỗi, nhưng chuỗi không có ký tự. Đây không phải `null`. |
-| Collection rỗng | `ports = []`, `tags = {}` | Đã truyền một list hoặc map hợp lệ nhưng không có phần tử. Đây không phải `null`. |
+| Omitted | Not declared in `.tfvars`, not passed via `-var`, and no other input source | Terraform looks for a default value; if the variable has no default, a required variable was not provided. |
+| `null` | `service_name = null` | Value representing the absence of a value. Whether it is accepted depends on `nullable`. |
+| Empty string | `service_name = ""` | A string value was passed, but the string has zero characters. This is not `null`. |
+| Empty collection | `ports = []`, `tags = {}` | A valid list or map with no elements was passed. This is not `null`. |
 
-Các giá trị `0` và `false` cũng là giá trị được truyền hợp lệ cho biến kiểu `number` và `bool`. Không được xem `0`, `false`, `[]`, `{}` hoặc `""` là “chưa cung cấp” nếu hợp đồng biến không nói như vậy.
+Values `0` and `false` are also valid passed values for `number` and `bool` variables. Do not treat `0`, `false`, `[]`, `{}`, or `""` as "unprovided" unless the variable contract states otherwise.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "description" {
@@ -35,40 +35,40 @@ variable "description" {
 }
 ```
 
-Nếu người gọi bỏ qua `description`, Terraform sử dụng chuỗi mặc định. Nếu người gọi truyền `description = ""`, giá trị nhận được là chuỗi rỗng. Nếu người gọi truyền `description = null` và biến cho phép null, giá trị nhận được là `null`; Terraform không tự thay mọi giá trị rỗng bằng default.
+If the caller omits `description`, Terraform uses the default string. If the caller passes `description = ""`, the received value is an empty string. If the caller passes `description = null` and the variable allows null, the received value is `null`; Terraform does not automatically replace every empty value with the default.
 
-Điểm quan trọng là phải xác định module muốn diễn đạt điều gì: “không cung cấp để dùng mặc định”, “cố ý không có giá trị”, hay “có giá trị nhưng hiện đang rỗng”.
+The key point is deciding what the module intends to express: "omitted to use the default", "intentionally has no value", or "has a value that is currently empty".
 
-## 2. `default`: giá trị được dùng khi không có đầu vào
+## 2. `default`: The Value Used When No Input Is Supplied
 
-Trong một khối `variable`, thuộc tính `default` xác định giá trị Terraform sử dụng khi người gọi không cung cấp giá trị cho biến. Có `default` thì biến là tùy chọn đối với người gọi; không có `default` thì người gọi phải cung cấp giá trị, trừ khi biến được gán thông qua một nguồn đầu vào khác.
+In a `variable` block, the `default` attribute specifies the value Terraform uses when the caller does not provide a value for the variable. Having a `default` makes the variable optional for the caller; without a `default`, the caller must provide a value unless the variable is assigned via another input source.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "instance_type" {
-  description = "Loại máy mặc định cho môi trường thử nghiệm"
+  description = "Default machine type for the test environment"
   type        = string
   default     = "small"
 }
 ```
 
-Nếu không có giá trị khác được truyền vào, `var.instance_type` là `"small"`.
+If no other value is passed in, `var.instance_type` is `"small"`.
 
-Một biến không có default:
+A variable without a default:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 }
 ```
 
-Người gọi phải cung cấp `environment` bằng một nguồn đầu vào hợp lệ. Nếu không, Terraform báo thiếu giá trị bắt buộc khi cần đánh giá cấu hình.
+The caller must supply `environment` through a valid input source. Otherwise, Terraform reports a missing required value when it needs to evaluate the configuration.
 
-### Default không phải quy tắc thay thế mọi giá trị rỗng
+### Default Is Not a Rule Replacing Every Empty Value
 
-Default không có nghĩa là “nếu giá trị không hữu ích thì dùng giá trị mặc định”. Nó được dùng theo quy tắc đầu vào của biến. Ví dụ với biến `replicas`:
+Default does not mean "if the value is unhelpful, use the default value." It operates according to the variable's input rules. For example, with variable `replicas`:
 
 ```hcl
 variable "replicas" {
@@ -77,17 +77,17 @@ variable "replicas" {
 }
 ```
 
-- Không truyền `replicas`: dùng `2`.
-- Truyền `replicas = 0`: nhận `0`.
-- Truyền `replicas = null`: xử lý theo chính sách `nullable`.
+- Omitting `replicas`: uses `2`.
+- Passing `replicas = 0`: receives `0`.
+- Passing `replicas = null`: handled according to the `nullable` policy.
 
-Nếu `0` không hợp lệ về mặt nghiệp vụ, hãy thêm validation. Không dựa vào default để thay thế số 0.
+If `0` is invalid for business rules, add validation. Do not rely on `default` to replace `0`.
 
-### Default cần là giá trị xác định sẵn
+### Default Must Be a Predefined Static Value
 
-Giá trị mặc định phải được xác định ngay trong khai báo biến; không thể dùng default để tham chiếu một biến đầu vào khác hoặc một resource được tạo trong cùng cấu hình. Nếu giá trị dự phòng phụ thuộc vào biến khác, hãy dùng `locals` hoặc biểu thức tại nơi sử dụng.
+Default values must be defined right in the variable declaration; a default cannot reference another input variable or a resource created in the same configuration. If a fallback value depends on another variable, use `locals` or an expression at the point of use.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "application_name" {
@@ -108,15 +108,15 @@ locals {
 }
 ```
 
-Trong ví dụ này, default của `resource_name` là `null`; local mới tính tên dự phòng từ `application_name`. Cách làm này tách giá trị đầu vào khỏi quy tắc tạo giá trị hiệu lực.
+In this example, the default of `resource_name` is `null`; the local computes the fallback name from `application_name`. This approach separates the input value from the rule producing the effective value.
 
-## 3. `nullable`: biến có được nhận `null` hay không
+## 3. `nullable`: Whether a Variable Can Accept `null`
 
-Thuộc tính `nullable` trong khai báo biến kiểm soát việc người gọi có được gán `null` cho toàn bộ biến hay không. Mặc định, `nullable` là `true`.
+The `nullable` attribute in a variable declaration controls whether callers may assign `null` to the entire variable. By default, `nullable` is `true`.
 
 ### `nullable = true`
 
-Khi `nullable = true`, người gọi được phép truyền `null`. Nếu giá trị biến là `null`, biểu thức sử dụng biến sẽ nhận `null`. Đây là cách biểu diễn rõ ràng rằng người gọi chủ động không cung cấp giá trị cho biến.
+When `nullable = true`, callers are allowed to pass `null`. If the variable value is `null`, expressions using the variable receive `null`. This explicitly expresses that the caller intentionally chose not to provide a value for the variable.
 
 ```hcl
 variable "description" {
@@ -126,56 +126,56 @@ variable "description" {
 }
 ```
 
-Với khai báo này:
+With this declaration:
 
-- Không truyền `description`: dùng `"Managed by Terraform"`.
-- Truyền `description = "Production API"`: dùng chuỗi được truyền.
-- Truyền `description = null`: biến có giá trị `null`.
-- Truyền `description = ""`: biến có chuỗi rỗng.
+- Omitting `description`: uses `"Managed by Terraform"`.
+- Passing `description = "Production API"`: uses the passed string.
+- Passing `description = null`: the variable has value `null`.
+- Passing `description = ""`: the variable has an empty string.
 
-Điều đó hữu ích khi `null` mang ý nghĩa riêng, ví dụ muốn bỏ qua một thuộc tính tùy chọn để provider hoặc cấu hình áp dụng hành vi mặc định.
+This is useful when `null` carries specific meaning, such as wanting to omit an optional attribute so the provider or configuration applies default behavior.
 
 ### `nullable = false`
 
-Khi `nullable = false`, biến không được nhận `null`. Nếu người gọi truyền `null`, Terraform sử dụng default của biến nếu có; nếu không có default, Terraform báo lỗi vì không thể tạo ra giá trị khác null.
+When `nullable = false`, the variable cannot accept `null`. If the caller passes `null`, Terraform uses the variable's default if one exists; if there is no default, Terraform reports an error because it cannot produce a non-null value.
 
 ```hcl
 variable "environment" {
-  description = "Môi trường bắt buộc phải xác định"
+  description = "Environment that must be specified"
   type        = string
   default     = "development"
   nullable    = false
 }
 ```
 
-Với khai báo này:
+With this declaration:
 
-- Không truyền `environment`: dùng `"development"`.
-- Truyền `environment = "production"`: dùng `"production"`.
-- Truyền `environment = null`: dùng default `"development"`.
-- Truyền `environment = ""`: chuỗi rỗng vẫn là một giá trị string; cần validation nếu không cho phép.
+- Omitting `environment`: uses `"development"`.
+- Passing `environment = "production"`: uses `"production"`.
+- Passing `environment = null`: uses the default `"development"`.
+- Passing `environment = ""`: an empty string is still a string value; validation is needed if disallowed.
 
-Nếu biến không có default và người gọi truyền `null` trong khi `nullable = false`, Terraform báo lỗi. Nếu người gọi không truyền biến và biến cũng không có default, Terraform cũng báo thiếu biến bắt buộc.
+If a variable has no default and the caller passes `null` while `nullable = false`, Terraform reports an error. If the caller omits the variable and it also has no default, Terraform likewise reports a missing required variable.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Cấu hình | Không truyền giá trị | Truyền `null` | Truyền `""` |
+| Configuration | Omitted | Passing `null` | Passing `""` |
 | --- | --- | --- | --- |
-| Có default, `nullable = true` | Dùng default | Giữ `null` | Giữ chuỗi rỗng |
-| Có default, `nullable = false` | Dùng default | Dùng default | Giữ chuỗi rỗng |
-| Không default, `nullable = true` | Thiếu biến bắt buộc | Giữ `null` | Giữ chuỗi rỗng |
-| Không default, `nullable = false` | Thiếu biến bắt buộc | Lỗi vì không có giá trị thay thế | Giữ chuỗi rỗng |
+| With default, `nullable = true` | Uses default | Keeps `null` | Keeps empty string |
+| With default, `nullable = false` | Uses default | Uses default | Keeps empty string |
+| Without default, `nullable = true` | Missing required variable | Keeps `null` | Keeps empty string |
+| Without default, `nullable = false` | Missing required variable | Error because no fallback exists | Keeps empty string |
 
-Trong mọi trường hợp, `nullable = false` chỉ cấm giá trị null ở cấp biến. Nó không tự cấm chuỗi rỗng, list rỗng, map rỗng, số 0 hoặc `false`.
+In all cases, `nullable = false` only forbids `null` at the variable level. It does not automatically forbid empty strings, empty lists, empty maps, `0`, or `false`.
 
-## 4. `nullable` áp dụng cho toàn bộ biến, không thay thế kiểu object
+## 4. `nullable` Applies to the Whole Variable, Not as a Replacement for Object Types
 
-Một biến có kiểu object có thể không null ở cấp ngoài nhưng vẫn chứa các thuộc tính tùy chọn. Đây là hai cấp khác nhau:
+An object-typed variable can be non-null at the outer level while still containing optional attributes. These are two different levels:
 
-- `nullable` quyết định toàn bộ biến có thể là `null` hay không.
-- `optional(...)` trong kiểu object quyết định một thuộc tính bên trong có thể bị bỏ qua hay không.
+- `nullable` determines whether the entire variable can be `null`.
+- `optional(...)` inside an object type determines whether an inner attribute can be omitted.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "service" {
@@ -189,9 +189,9 @@ variable "service" {
 }
 ```
 
-Với khai báo này, `service` phải là một object không null. Thuộc tính `name` là bắt buộc. `description` có thể bị bỏ qua và trở thành `null`; `replicas` có thể bị bỏ qua và nhận giá trị mặc định `2`.
+With this declaration, `service` must be a non-null object. The `name` attribute is required. `description` can be omitted and becomes `null`; `replicas` can be omitted and receives the default value `2`.
 
-Ví dụ giá trị đầu vào:
+Example input value:
 
 ```hcl
 service = {
@@ -199,7 +199,7 @@ service = {
 }
 ```
 
-Giá trị hiệu lực tương đương:
+Equivalent effective value:
 
 ```hcl
 {
@@ -209,13 +209,13 @@ Giá trị hiệu lực tương đương:
 }
 ```
 
-Nếu truyền rõ `description = null`, thuộc tính optional không có default vẫn là `null`. Với `replicas = optional(number, 2)`, Terraform dùng giá trị mặc định `2` khi thuộc tính bị bỏ qua hoặc được truyền null. Nếu người gọi truyền `replicas = 0`, giá trị vẫn là `0`; default không ghi đè một giá trị số đã được cung cấp.
+If `description = null` is explicitly passed, the optional attribute without a default remains `null`. With `replicas = optional(number, 2)`, Terraform uses the default `2` when the attribute is omitted or passed `null`. If the caller passes `replicas = 0`, the value stays `0`; the default does not overwrite a numeric value that was provided.
 
-Nếu muốn cả object `service` không thể null, giữ `nullable = false`. Nếu muốn cho phép người gọi bỏ qua toàn bộ object, có thể để `nullable = true` hoặc đặt default phù hợp, nhưng cần xác định rõ hành vi của các thuộc tính phụ thuộc vào object đó.
+If you want the entire `service` object to be non-nullable, keep `nullable = false`. If you want to allow callers to omit the entire object, you can set `nullable = true` or provide a suitable default, while clearly defining the behavior of attributes depending on that object.
 
-## 5. Chuỗi rỗng và collection rỗng cần được kiểm tra riêng
+## 5. Empty Strings and Empty Collections Need Separate Validation
 
-Một giá trị rỗng có thể hợp lệ về kiểu nhưng không hợp lệ về nghiệp vụ. Ví dụ:
+An empty value can be valid by type yet invalid by business rules. For example:
 
 ```hcl
 variable "service_name" {
@@ -231,7 +231,7 @@ variable "tags" {
 }
 ```
 
-Các đầu vào sau vẫn đúng kiểu:
+The following inputs are still type-valid:
 
 ```hcl
 service_name  = ""
@@ -239,9 +239,9 @@ allowed_cidrs = []
 tags          = {}
 ```
 
-Terraform không thể tự suy ra rằng chuỗi rỗng có nghĩa là tên dịch vụ không hợp lệ hoặc danh sách CIDR phải có ít nhất một phần tử. Những quy tắc này thuộc về validation.
+Terraform cannot infer on its own that an empty string means an invalid service name or that a CIDR list must contain at least one element. Those rules belong to validation.
 
-Ví dụ cấm tên rỗng hoặc chỉ chứa khoảng trắng:
+Example forbidding empty or whitespace-only names:
 
 ```hcl
 variable "service_name" {
@@ -250,12 +250,12 @@ variable "service_name" {
 
   validation {
     condition     = trimspace(var.service_name) != ""
-    error_message = "service_name phải có ít nhất một ký tự không phải khoảng trắng."
+    error_message = "service_name must have at least one non-whitespace character."
   }
 }
 ```
 
-Ví dụ yêu cầu danh sách CIDR có ít nhất một phần tử:
+Example requiring a CIDR list to have at least one element:
 
 ```hcl
 variable "allowed_cidrs" {
@@ -264,18 +264,18 @@ variable "allowed_cidrs" {
 
   validation {
     condition     = length(var.allowed_cidrs) > 0
-    error_message = "allowed_cidrs phải chứa ít nhất một dải CIDR."
+    error_message = "allowed_cidrs must contain at least one CIDR range."
   }
 }
 ```
 
-Nếu list rỗng là một trường hợp hợp lệ, không thêm điều kiện `length(...) > 0`. Hãy để hợp đồng module phản ánh đúng quy tắc nghiệp vụ, không áp đặt điều kiện chỉ vì dữ liệu rỗng trông có vẻ bất thường.
+If an empty list is a valid case, do not add a `length(...) > 0` condition. Let the module contract reflect actual business rules rather than imposing checks just because empty data looks unusual.
 
-## 6. Dùng validation để diễn đạt điều kiện nghiệp vụ
+## 6. Using validation to Express Business Rules
 
-Kiểu dữ liệu kiểm tra hình dạng tổng quát; validation kiểm tra điều kiện cụ thể của biến. Có thể dùng validation để giới hạn tập giá trị, kiểm tra độ dài hoặc kiểm tra cấu trúc collection.
+Data types check the general shape; validation checks variable-specific conditions. You can use validation to restrict value sets, check lengths, or verify collection structures.
 
-### Giới hạn môi trường
+### Restricting Environments
 
 ```hcl
 variable "environment" {
@@ -287,14 +287,14 @@ variable "environment" {
       ["development", "staging", "production"],
       var.environment,
     )
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 ```
 
-Ở đây, chuỗi rỗng không nằm trong tập giá trị cho phép nên sẽ bị từ chối. `nullable = false` xử lý null, còn validation xử lý nội dung chuỗi.
+Here, an empty string is not in the allowed set and is rejected. `nullable = false` handles null, while validation handles string content.
 
-### Giới hạn số lượng
+### Restricting Quantities
 
 ```hcl
 variable "replicas" {
@@ -304,14 +304,14 @@ variable "replicas" {
 
   validation {
     condition     = var.replicas >= 1 && var.replicas <= 10
-    error_message = "replicas phải nằm trong khoảng từ 1 đến 10."
+    error_message = "replicas must be between 1 and 10."
   }
 }
 ```
 
-Default `2` được dùng khi không có giá trị đầu vào. Nếu người gọi truyền `0`, kiểu vẫn hợp lệ nhưng validation từ chối vì nằm ngoài khoảng cho phép.
+The default `2` is used when no input value is supplied. If the caller passes `0`, the type is valid, but validation rejects it as outside the allowed range.
 
-### Kiểm tra từng phần tử
+### Checking Each Element
 
 ```hcl
 variable "ports" {
@@ -323,26 +323,26 @@ variable "ports" {
     condition = alltrue([
       for port in var.ports : port >= 1 && port <= 65535
     ])
-    error_message = "Mỗi port phải nằm trong khoảng 1 đến 65535."
+    error_message = "Each port must be between 1 and 65535."
   }
 }
 ```
 
-Ví dụ này cho phép list rỗng vì `alltrue([])` trả về true. Nếu nghiệp vụ yêu cầu ít nhất một port, thêm điều kiện `length(var.ports) > 0` vào validation. Việc tách hai điều kiện giúp người đọc hiểu rõ đâu là giới hạn phần tử và đâu là yêu cầu về số lượng phần tử.
+This example allows an empty list because `alltrue([])` returns true. If business rules require at least one port, add a `length(var.ports) > 0` condition to the validation. Separating the two conditions helps readers clearly distinguish element constraints from element count requirements.
 
-## 7. Chọn hàm xử lý giá trị thiếu phù hợp
+## 7. Choosing the Right Function to Handle Missing Values
 
-Terraform cung cấp các hàm hữu ích khi dữ liệu có thể null, rỗng hoặc thiếu khóa. Mỗi hàm xử lý một tình huống riêng.
+Terraform provides useful functions when data may be null, empty, or missing keys. Each function handles a specific situation.
 
-| Hàm | Xử lý | Không nên hiểu nhầm là |
+| Function | Handles | Should Not Be Misunderstood As |
 | --- | --- | --- |
-| `coalesce(a, b, ...)` | Trả về đối số đầu tiên không null và không phải chuỗi rỗng. | Không thay thế số `0`, boolean `false`, list rỗng hoặc map rỗng. |
-| `coalescelist(a, b, ...)` | Trả về list đầu tiên không rỗng. | Không dùng để thay thế một map hoặc object rỗng. |
-| `lookup(map, key, default)` | Trả về giá trị theo khóa; dùng default nếu khóa không tồn tại. | Không tự thay một giá trị null đang có trong khóa bằng default. |
-| `try(expr, fallback)` | Trả về biểu thức đầu tiên không phát sinh lỗi. | Không xem `null` là lỗi; nếu biểu thức trả null thì `try` trả null. |
-| `can(expr)` | Trả về boolean cho biết biểu thức có đánh giá được không. | Không tự tạo giá trị mặc định hoặc chuyển null thành giá trị khác. |
+| `coalesce(a, b, ...)` | Returns the first argument that is neither null nor an empty string. | Does not replace the number `0`, boolean `false`, empty list, or empty map. |
+| `coalescelist(a, b, ...)` | Returns the first non-empty list. | Not used to replace an empty map or object. |
+| `lookup(map, key, default)` | Returns the value by key; uses default if the key does not exist. | Does not automatically replace an existing null value at that key with default. |
+| `try(expr, fallback)` | Returns the first expression that does not produce an error. | Does not treat `null` as an error; if the expression returns null, `try` returns null. |
+| `can(expr)` | Returns a boolean indicating whether the expression evaluates without error. | Does not generate default values or convert null into another value. |
 
-### `coalesce`: dự phòng cho null và chuỗi rỗng
+### `coalesce`: Fallback for null and Empty Strings
 
 ```hcl
 variable "description" {
@@ -359,9 +359,9 @@ locals {
 }
 ```
 
-Nếu `description` là null hoặc `""`, local nhận chuỗi dự phòng. Nếu chuỗi có nội dung, local giữ nguyên chuỗi đó. Các đối số `coalesce` cần có kiểu tương thích; hàm báo lỗi nếu không có đối số nào phù hợp.
+If `description` is null or `""`, the local receives the fallback string. If the string has content, the local keeps that string. Arguments to `coalesce` must have compatible types; the function errors if no argument is suitable.
 
-### `coalescelist`: dự phòng cho list rỗng
+### `coalescelist`: Fallback for Empty Lists
 
 ```hcl
 variable "custom_cidrs" {
@@ -378,9 +378,9 @@ locals {
 }
 ```
 
-Nếu `custom_cidrs` là list rỗng, local dùng list dự phòng. Nếu có phần tử, local dùng list đã truyền. Chỉ dùng cách này khi danh sách dự phòng là hành vi mong muốn của module; với danh sách rỗng mang ý nghĩa “không cho phép CIDR nào”, việc tự thêm dải mặc định có thể làm thay đổi chính sách truy cập.
+If `custom_cidrs` is an empty list, the local uses the fallback list. If it has elements, the local uses the passed list. Only use this when a fallback list is the module's intended behavior; when an empty list means "allow no CIDRs," automatically adding a default range could alter access policies.
 
-### `lookup`: phân biệt khóa thiếu và giá trị null
+### `lookup`: Distinguishing Missing Keys from null Values
 
 ```hcl
 variable "settings" {
@@ -396,9 +396,9 @@ locals {
 }
 ```
 
-`lookup` dùng default khi khóa không tồn tại. Nếu khóa tồn tại nhưng giá trị của nó là null trong một kiểu dữ liệu cho phép null, cần xử lý null riêng; không nên nghĩ rằng đối số default sẽ tự thay mọi giá trị null.
+`lookup` uses the default when the key does not exist. If the key exists and its value is null in a nullable data type, handle null separately; do not assume the default argument automatically replaces any null value.
 
-### `try`: dự phòng khi truy cập gây lỗi
+### `try`: Fallback When Access Causes an Error
 
 ```hcl
 locals {
@@ -406,7 +406,7 @@ locals {
 }
 ```
 
-`try` phù hợp khi biểu thức có thể lỗi do thiếu thuộc tính hoặc khóa. Nếu khóa tồn tại và giá trị là null, `try` trả về null vì biểu thức không phát sinh lỗi. Nếu cần thay cả null và chuỗi rỗng, kết hợp `try` với `coalesce`:
+`try` fits when an expression might fail due to a missing attribute or key. If the key exists and the value is null, `try` returns null because the expression did not raise an error. If you need to replace both null and empty strings, combine `try` with `coalesce`:
 
 ```hcl
 locals {
@@ -417,13 +417,13 @@ locals {
 }
 ```
 
-Không dùng `try` để che mọi lỗi cấu hình. Hãy giữ biểu thức rõ ràng và chỉ xử lý những trường hợp thiếu dữ liệu đã được xác định là hợp lệ.
+Do not use `try` to hide all configuration errors. Keep expressions clear and only handle missing-data cases confirmed to be valid.
 
-## 8. Nguồn đầu vào và cách kiểm tra giá trị thực tế
+## 8. Input Sources and Inspecting Actual Values
 
-Giá trị biến root module có thể đến từ nhiều nguồn, chẳng hạn đối số `-var`, tệp `-var-file`, các tệp biến tự động, biến môi trường `TF_VAR_name` hoặc default. Thứ tự ưu tiên giữa các nguồn đầu vào ảnh hưởng đến giá trị Terraform nhận được. Với child module, giá trị được truyền qua đối số trong khối `module`.
+Root module variable values can come from multiple sources, such as `-var` flags, `-var-file` files, auto-loaded variable files, `TF_VAR_name` environment variables, or defaults. Precedence order among input sources affects the value Terraform receives. For child modules, values are passed through arguments in the `module` block.
 
-Ví dụ gọi module:
+Module call example:
 
 ```hcl
 module "application" {
@@ -434,18 +434,18 @@ module "application" {
 }
 ```
 
-Nếu `var.description` ở module cha là null, module con sẽ nhận null cho đối số đó. Chính sách `nullable` và default của biến ở module con sẽ quyết định cách xử lý giá trị nhận được. Vì vậy, cần kiểm tra cả khai báo biến của module cha, lời gọi module và khai báo biến của module con.
+If `var.description` in the parent module is null, the child module receives null for that argument. The child module variable's `nullable` policy and default determine how the received value is handled. Therefore, inspect the parent module's variable declarations, the module call, and the child module's variable declarations.
 
-### Dùng `terraform console`
+### Using `terraform console`
 
-Trong thư mục root module, khởi tạo dự án nếu cần rồi mở console với đúng bộ biến:
+In the root module directory, initialize the project if needed, then open the console with the exact variable set:
 
 ```bash
 terraform init
 terraform console -var-file="development.tfvars"
 ```
 
-Kiểm tra giá trị và kiểu:
+Inspect values and types:
 
 ```hcl
 > var.description
@@ -455,14 +455,14 @@ Kiểm tra giá trị và kiểu:
 > var.replicas
 ```
 
-Đối với chuỗi, có thể kiểm tra chuỗi rỗng hoặc chỉ có khoảng trắng:
+For strings, you can check for empty or whitespace-only strings:
 
 ```hcl
 > var.description == ""
 > trimspace(var.description) == ""
 ```
 
-Đối với collection:
+For collections:
 
 ```hcl
 > length(var.allowed_cidrs)
@@ -470,26 +470,26 @@ Kiểm tra giá trị và kiểu:
 > type(var.allowed_cidrs)
 ```
 
-`type` là tiện ích trong Terraform console, không phải hàm dùng trong cấu hình `.tf` thông thường. Nếu biến có thể là null, hãy kiểm tra null trước khi gọi các hàm yêu cầu string hoặc collection.
+`type` is a Terraform console utility, not a function usable in regular `.tf` configurations. If a variable can be null, check for null before calling functions that require strings or collections.
 
-### Đối chiếu với plan
+### Cross-Checking with plan
 
-Sau khi xác nhận biểu thức trong console, chạy plan với cùng bộ biến:
+After verifying expressions in the console, run plan with the same variable set:
 
 ```bash
 terraform plan -var-file="development.tfvars"
 ```
 
-Plan cho thấy giá trị đầu vào ảnh hưởng đến resource và data source ra sao. Console giúp kiểm tra biểu thức; plan giúp kiểm tra thay đổi hạ tầng dự kiến. Cả hai đều không thay thế việc review trước khi apply.
+Plan shows how input values affect resources and data sources. The console helps test expressions; plan helps inspect planned infrastructure changes. Neither replaces reviewing before apply.
 
-## 9. Thực hành tổng hợp: cấu hình mô tả dịch vụ
+## 9. Hands-On Synthesis: Service Description Configuration
 
-Giả sử module cần tên dịch vụ, mô tả tùy chọn, số replica và danh sách CIDR cho phép. Yêu cầu nghiệp vụ:
+Suppose a module needs a service name, an optional description, a replica count, and a list of allowed CIDRs. Business requirements:
 
-- Tên dịch vụ bắt buộc có nội dung.
-- Mô tả có thể không được cung cấp; khi null hoặc chuỗi rỗng thì dùng câu mô tả dự phòng.
-- Số replica mặc định là 2 và không được null.
-- Danh sách CIDR mặc định rỗng; list rỗng có nghĩa là chưa khai báo quy tắc truy cập và không tự thêm CIDR mặc định.
+- Service name must have content.
+- Description can be omitted; when null or empty string, use a fallback description sentence.
+- Replica count defaults to 2 and cannot be null.
+- CIDR list defaults to empty; an empty list means no access rules are declared yet and no default CIDR is added automatically.
 
 **variables.tf**
 
@@ -500,7 +500,7 @@ variable "service_name" {
 
   validation {
     condition     = trimspace(var.service_name) != ""
-    error_message = "service_name không được để trống."
+    error_message = "service_name cannot be empty."
   }
 }
 
@@ -517,7 +517,7 @@ variable "replicas" {
 
   validation {
     condition     = var.replicas >= 1 && var.replicas <= 8
-    error_message = "replicas phải nằm trong khoảng 1 đến 8."
+    error_message = "replicas must be between 1 and 8."
   }
 }
 
@@ -555,13 +555,13 @@ replicas      = 3
 allowed_cidrs = []
 ```
 
-Khởi chạy console:
+Launch the console:
 
 ```bash
 terraform console -var-file="development.tfvars"
 ```
 
-Kiểm tra:
+Check:
 
 ```hcl
 > var.service_name
@@ -580,69 +580,69 @@ Kiểm tra:
 0
 ```
 
-Thử thay đổi `description` trong tệp biến thành `null` hoặc `""`. Trong cả hai trường hợp, `local.effective_description` dùng câu dự phòng. Nếu bỏ hẳn dòng `description`, biến có default null nên kết quả cũng là câu dự phòng. Thử truyền `replicas = 0`: Terraform nhận được giá trị kiểu number nhưng validation từ chối vì vi phạm khoảng cho phép.
+Try changing `description` in the variable file to `null` or `""`. In both cases, `local.effective_description` uses the fallback sentence. If you remove the `description` line altogether, the variable defaults to null, so the result is also the fallback sentence. Try passing `replicas = 0`: Terraform accepts the number-typed value, but validation rejects it for violating the allowed range.
 
-Thử bỏ `service_name` khỏi tệp biến: vì biến không có default, Terraform yêu cầu người gọi cung cấp. Thử truyền `service_name = ""`: giá trị đã được truyền và đúng kiểu string, nhưng validation từ chối vì chuỗi không có ký tự hữu ích.
+Try removing `service_name` from the variable file: because the variable has no default, Terraform asks the caller to supply it. Try passing `service_name = ""`: the value is passed with the right string type, but validation rejects it because the string has no meaningful characters.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 | --- | --- | --- |
-| Bỏ biến nhưng Terraform báo thiếu giá trị | Biến không có default và không có nguồn đầu vào cung cấp giá trị. | Truyền biến qua nguồn phù hợp hoặc thêm default nếu biến thực sự tùy chọn. |
-| Truyền null nhưng giá trị vẫn thành null | Biến cho phép null (`nullable = true`). | Nếu null không hợp lệ, đặt `nullable = false` và xác định default hoặc yêu cầu người gọi cung cấp. |
-| Truyền null nhưng Terraform dùng default | Biến có `nullable = false` và có default. | Đây là hành vi thay null bằng default; kiểm tra xem default có đúng với môi trường không. |
-| Chuỗi rỗng không kích hoạt default | `""` là giá trị string, không phải biến bị bỏ qua. | Dùng validation để từ chối hoặc dùng `coalesce` nếu chuỗi rỗng được phép coi như thiếu. |
-| List rỗng không được thay bằng danh sách dự phòng | `[]` là collection đã được truyền. | Dùng `coalescelist` nếu nghiệp vụ muốn fallback cho list rỗng; nếu không, giữ nguyên ý nghĩa list rỗng. |
-| `try` không thay giá trị null | Biểu thức thành công và trả về null nên không có lỗi để `try` xử lý. | Dùng `coalesce` sau `try` nếu cần xử lý cả null hoặc chuỗi rỗng. |
-| Validation lỗi khi gọi hàm trên null | Biến cho phép null nhưng điều kiện validation giả định có string hoặc collection. | Quyết định chính sách null; dùng `nullable = false` hoặc viết điều kiện xử lý null rõ ràng. |
-| Child module nhận null dù biến cha có default | Module cha đã truyền một giá trị null tường minh. | Kiểm tra giá trị ở module cha, đối số trong khối module và `nullable` của biến module con. |
+| Omitted variable and Terraform reports missing value | Variable has no default and no input source provided a value. | Pass the variable via an appropriate source or add a default if the variable is truly optional. |
+| Passed null and value remains null | Variable allows null (`nullable = true`). | If null is invalid, set `nullable = false` and define a default or require the caller to supply it. |
+| Passed null and Terraform uses default | Variable has `nullable = false` and has a default. | This is the behavior that replaces null with default; check whether the default fits the environment. |
+| Empty string does not trigger default | `""` is a string value, not an omitted variable. | Use validation to reject it or `coalesce` if empty strings may be treated as missing. |
+| Empty list is not replaced by fallback list | `[]` is a passed collection. | Use `coalescelist` if business rules require a fallback for empty lists; otherwise preserve empty-list semantics. |
+| `try` does not replace null value | Expression succeeded and returned null, so there is no error for `try` to handle. | Use `coalesce` after `try` if you need to handle null or empty strings as well. |
+| Validation errors when calling functions on null | Variable allows null, but validation condition assumes a string or collection. | Decide the null policy; use `nullable = false` or write conditions that explicitly handle null. |
+| Child module receives null despite parent variable having a default | Parent module explicitly passed a null value. | Check the value in the parent module, the argument in the module block, and `nullable` on the child module variable. |
 
-## 11. Quy trình thiết kế và review biến đầu vào
+## 11. Process for Designing and Reviewing Input Variables
 
-Khi tạo hoặc review một biến, hãy thực hiện các bước sau:
+When creating or reviewing a variable, follow these steps:
 
-1. **Xác định ý nghĩa khi không có dữ liệu.** Việc bỏ qua biến có được phép không? Có giá trị mặc định an toàn không?
-2. **Chọn kiểu dữ liệu.** Dùng `string`, `number`, `bool`, list, map hoặc object phản ánh đúng dữ liệu cần truyền.
-3. **Quyết định chính sách null.** Dùng `nullable = false` nếu module cần bảo đảm biến không null; giữ nullable nếu null là trạng thái hợp lệ có ý nghĩa.
-4. **Thiết kế default.** Chọn giá trị dự phòng phù hợp với mọi môi trường được hỗ trợ. Không dùng default có thể vô tình mở quyền truy cập hoặc tạo tài nguyên ngoài dự kiến.
-5. **Phân biệt rỗng và thiếu.** Quy định rõ `""`, `[]`, `{}`, `0` hoặc `false` có hợp lệ không.
-6. **Thêm validation.** Kiểm tra nội dung, miền giá trị, độ dài, số lượng phần tử hoặc quan hệ giữa các trường.
-7. **Kiểm tra giá trị hiệu lực.** Dùng console với đúng tệp biến và kiểm tra các local tạo từ biến.
-8. **Chạy validate và plan.** Xác nhận cấu hình hợp lệ và thay đổi dự kiến đúng với ý nghĩa của dữ liệu.
-9. **Review theo môi trường.** Đối chiếu default, tệp biến, biến môi trường và cách gọi module giữa development, staging, production và CI/CD.
+1. **Define the meaning of missing data.** Is omitting the variable allowed? Is there a safe default value?
+2. **Choose the data type.** Use `string`, `number`, `bool`, list, map, or object accurately reflecting the data to pass.
+3. **Decide the null policy.** Use `nullable = false` if the module must guarantee non-null; keep nullable if null is a valid, meaningful state.
+4. **Design the default.** Pick a fallback suitable for every supported environment. Never use defaults that accidentally open access or create unexpected resources.
+5. **Distinguish empty from missing.** Clearly specify whether `""`, `[]`, `{}`, `0`, or `false` are valid.
+6. **Add validation.** Check content, value domains, lengths, element counts, or relationships between fields.
+7. **Inspect effective values.** Use the console with the exact variable file and inspect locals derived from the variable.
+8. **Run validate and plan.** Confirm the configuration is valid and planned changes match the data's intent.
+9. **Review per environment.** Cross-check defaults, variable files, environment variables, and module calls across development, staging, production, and CI/CD.
 
-Sơ đồ quyết định đơn giản:
+Simple decision diagram:
 
 ```mermaid
 flowchart TD
-    A[Thiết kế input variable] --> B{Người gọi có thể bỏ qua?}
-    B -- Không --> C[Không đặt default]
-    B -- Có --> D[Chọn default an toàn]
-    C --> E{Null có ý nghĩa hợp lệ?}
+    A[Design input variable] --> B{Can caller omit it?}
+    B -- No --> C[Do not set default]
+    B -- Yes --> D[Choose safe default]
+    C --> E{Is null a valid meaning?}
     D --> E
-    E -- Không --> F[nullable = false]
-    E -- Có --> G[nullable = true]
-    F --> H[Kiểm tra chuỗi hoặc collection rỗng]
+    E -- No --> F[nullable = false]
+    E -- Yes --> G[nullable = true]
+    F --> H[Check empty strings or collections]
     G --> H
-    H --> I[Thêm validation theo nghiệp vụ]
-    I --> J[Console, validate và plan]
+    H --> I[Add business-rule validation]
+    I --> J[Console, validate, and plan]
 ```
 
 ## 12. Checklist
 
-Trước khi hoàn tất một biến đầu vào, hãy kiểm tra:
+Before finalizing an input variable, check:
 
-- Biến có kiểu dữ liệu phản ánh đúng ý nghĩa và cấu trúc cần truyền không?
-- Đã quyết định rõ biến là bắt buộc hay có thể bỏ qua chưa?
-- Default có an toàn và hợp lệ cho các môi trường được hỗ trợ không?
-- Chính sách `nullable` có được chọn có chủ đích không?
-- Đã phân biệt null với chuỗi rỗng, list rỗng, map rỗng, số 0 và `false` chưa?
-- Nếu dùng object, đã phân biệt biến nullable với thuộc tính `optional` bên trong chưa?
-- Validation có kiểm tra những điều kiện nghiệp vụ mà kiểu dữ liệu không thể diễn đạt không?
-- Các hàm fallback có đúng trường hợp: `coalesce` cho null/chuỗi rỗng, `coalescelist` cho list rỗng, `lookup` cho khóa thiếu, `try` cho lỗi đánh giá không?
-- Đã kiểm tra giá trị hiệu lực trong console với đúng tệp biến và workspace chưa?
-- Đã chạy `terraform validate` và `terraform plan` trước khi review thay đổi chưa?
+- Does the variable have a data type that accurately reflects the intended meaning and structure?
+- Is it clearly decided whether the variable is required or optional?
+- Is the default safe and valid for all supported environments?
+- Was the `nullable` policy chosen intentionally?
+- Is `null` distinguished from empty strings, empty lists, empty maps, `0`, and `false`?
+- If using an object, is a nullable variable distinguished from `optional` attributes inside it?
+- Does validation check business conditions that data types alone cannot express?
+- Do fallback functions fit each case: `coalesce` for null/empty strings, `coalescelist` for empty lists, `lookup` for missing keys, `try` for evaluation errors?
+- Were effective values checked in the console with the exact variable file and workspace?
+- Were `terraform validate` and `terraform plan` executed before reviewing changes?
 
-## Kết luận
+## Conclusion
 
-`default`, `nullable` và validation giải quyết ba vấn đề khác nhau trong thiết kế input variable. Default cung cấp giá trị khi người gọi không truyền đầu vào; nullable quyết định biến có thể nhận `null` hay không; validation kiểm tra điều kiện nghiệp vụ như chuỗi không rỗng, số nằm trong khoảng hoặc collection có phần tử hợp lệ. Khi phân biệt rõ dữ liệu bị bỏ trống với null, chuỗi rỗng và collection rỗng, người phát triển có thể thiết kế module Terraform dễ dự đoán, kiểm tra được và an toàn hơn giữa các môi trường.
+`default`, `nullable`, and validation solve three different problems in input variable design. `default` supplies a value when the caller does not pass an input; `nullable` determines whether a variable can accept `null`; and `validation` checks business rules such as non-empty strings, numbers within a range, or collections with valid elements. By clearly distinguishing omitted data from null, empty strings, and empty collections, developers can design Terraform modules that are predictable, testable, and safer across environments.

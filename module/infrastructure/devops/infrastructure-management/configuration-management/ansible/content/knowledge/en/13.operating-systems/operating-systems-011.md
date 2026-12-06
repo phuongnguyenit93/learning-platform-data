@@ -1,86 +1,86 @@
-# Chuẩn hóa khác biệt giữa các bản phân phối bằng biến và facts
+# Normalizing Differences Across Distributions Using Variables and Facts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích các Ansible facts về hệ điều hành: `ansible_facts['os_family']`, `distribution`, `distribution_major_version`, `pkg_mgr` và `service_mgr`.
-- Phân biệt nhận diện nền tảng với chuẩn hóa cấu hình: cùng một phần mềm có thể có tên gói, tên dịch vụ và đường dẫn khác nhau.
-- Xây dựng mapping cấu hình theo họ hệ điều hành, sau đó dùng biến chuẩn hóa trong task chung.
-- Kết hợp `when`, `assert`, `set_fact`, `group_vars` và `host_vars` để xử lý ngoại lệ theo bản phân phối hoặc từng máy.
-- Kiểm tra facts và profile trước khi cài gói, quản lý dịch vụ hoặc render template.
-- Thiết kế playbook có thể mở rộng sang Debian/Ubuntu và Red Hat family, đồng thời dừng rõ ràng khi gặp hệ điều hành chưa được hỗ trợ.
+- Explain Ansible operating system facts: `ansible_facts['os_family']`, `distribution`, `distribution_major_version`, `pkg_mgr`, and `service_mgr`.
+- Distinguish platform detection from configuration normalization: the same software can have different package names, service names, and paths.
+- Build configuration mappings by OS family, then use normalized variables in shared tasks.
+- Combine `when`, `assert`, `set_fact`, `group_vars`, and `host_vars` to handle distribution-specific or per-host exceptions.
+- Validate facts and profiles before installing packages, managing services, or rendering templates.
+- Design playbooks extensible across Debian/Ubuntu and Red Hat families while halting cleanly on unsupported operating systems.
 
-## 1. Vì sao cần chuẩn hóa khác biệt giữa các bản phân phối?
+## 1. Why Normalize Differences Between Distributions?
 
-Một playbook có thể cần cài đặt cùng một ứng dụng trên Ubuntu, Debian, Rocky Linux và Red Hat Enterprise Linux. Những hệ điều hành này cùng là Linux nhưng không nhất thiết có tên package, service hay bố cục file giống nhau.
+A single playbook may need to install the same application across Ubuntu, Debian, Rocky Linux, and Red Hat Enterprise Linux. All of these are Linux, yet they do not necessarily share package names, service names, or file layouts.
 
-Ví dụ với Apache HTTP Server:
+Take Apache HTTP Server as an example:
 
-| Thành phần | Debian / Ubuntu | RHEL và nhiều hệ dẫn xuất |
+| Component | Debian / Ubuntu | RHEL and many derivatives |
 | --- | --- | --- |
-| Tên package | `apache2` | `httpd` |
-| Tên service | `apache2` | `httpd` |
-| File cấu hình chính thường gặp | `/etc/apache2/apache2.conf` | `/etc/httpd/conf/httpd.conf` |
-| Package manager thường gặp | APT / `apt` | DNF / `dnf` hoặc YUM trên hệ cũ |
+| Package name | `apache2` | `httpd` |
+| Service name | `apache2` | `httpd` |
+| Typical main configuration file | `/etc/apache2/apache2.conf` | `/etc/httpd/conf/httpd.conf` |
+| Typical package manager | APT / `apt` | DNF / `dnf` or YUM on older systems |
 | Ansible OS family | `Debian` | `RedHat` |
 
-Nếu playbook luôn cài `apache2` thì task có thể lỗi trên RHEL vì package đó không có trong repository. Nếu luôn cài `httpd` thì cách đó không phù hợp với Ubuntu/Debian.
+If a playbook always installs `apache2`, the task fails on RHEL because that package does not exist in its repositories. If it always installs `httpd`, it fails on Ubuntu/Debian.
 
-**Chuẩn hóa** là bước chuyển thông tin riêng của từng bản phân phối thành một bộ biến thống nhất cho phần còn lại của playbook. Ví dụ:
+**Normalization** is the step that translates distribution-specific details into a unified set of variables for the rest of the playbook. For example:
 
-- `web_package_name`: tên gói phần mềm.
-- `web_service_name`: tên dịch vụ.
-- `web_config_path`: đường dẫn cấu hình chính.
+- `web_package_name`: software package name.
+- `web_service_name`: service name.
+- `web_config_path`: main configuration file path.
 
-Các giá trị này được chọn theo hệ điều hành; task cài đặt, quản lý dịch vụ và render template chỉ viết một lần.
+These values are selected per operating system; package installation, service management, and template rendering tasks are then written only once.
 
 ```text
-        Ansible facts tren tung managed host
+        Ansible facts on each managed host
        os_family / distribution / version
                        |
                        v
-                Chon OS profile
-                 /          \
-             Debian         RedHat
-                |              |
-       package=apache2    package=httpd
-       service=apache2    service=httpd
-       config path        config path
-                \              /
-                 \            /
-                  v          v
-             Bo bien chuan hoa
+                Select OS profile
+                 /            \
+             Debian          RedHat
+                |               |
+       package=apache2     package=httpd
+       service=apache2     service=httpd
+       config path         config path
+                \               /
+                 \             /
+                  v           v
+            Normalized variable set
        web_package_name / web_service_name
                   web_config_path
                        |
                        v
-             Cac task Ansible dung chung
+              Shared Ansible tasks
         package / service / template / validation
 ```
 
-Sự tách biệt này đặc biệt hữu ích khi vận hành nhiều máy: khác biệt nằm trong dữ liệu cấu hình nền tảng, còn logic triển khai được tái sử dụng.
+This separation is especially valuable when operating many hosts: platform differences stay inside configuration data, while deployment logic is reused.
 
-## 2. Ansible facts về hệ điều hành
+## 2. Ansible Operating System Facts
 
-Facts là thông tin Ansible thu thập từ managed node bằng module `ansible.builtin.setup`. Trong play thông thường, `gather_facts: true` là mặc định. Có thể truy cập facts qua dictionary `ansible_facts`.
+Facts are details Ansible collects from managed nodes using `ansible.builtin.setup`. In a standard play, `gather_facts: true` is the default. Facts are accessed through the `ansible_facts` dictionary.
 
-| Fact | Ý nghĩa | Giá trị minh họa |
+| Fact | Meaning | Illustrative values |
 | --- | --- | --- |
-| `ansible_facts['system']` | Loại hệ điều hành | `Linux`, `Windows` |
-| `ansible_facts['os_family']` | Họ hệ điều hành | `Debian`, `RedHat`, `Suse` |
-| `ansible_facts['distribution']` | Tên bản phân phối cụ thể | `Ubuntu`, `Debian`, `Rocky`, `AlmaLinux` |
-| `ansible_facts['distribution_version']` | Phiên bản đầy đủ | Ví dụ `22.04`, `9.4` |
-| `ansible_facts['distribution_major_version']` | Phiên bản chính | Ví dụ `22`, `9` |
-| `ansible_facts['pkg_mgr']` | Package manager được nhận diện | `apt`, `dnf`, `yum`, `zypper` |
-| `ansible_facts['service_mgr']` | Service manager được nhận diện | `systemd`, `service` |
-| `ansible_facts['architecture']` | Kiến trúc máy | `x86_64`, `aarch64` |
+| `ansible_facts['system']` | Operating system type | `Linux`, `Windows` |
+| `ansible_facts['os_family']` | Operating system family | `Debian`, `RedHat`, `Suse` |
+| `ansible_facts['distribution']` | Specific distribution name | `Ubuntu`, `Debian`, `Rocky`, `AlmaLinux` |
+| `ansible_facts['distribution_version']` | Full version | e.g., `22.04`, `9.4` |
+| `ansible_facts['distribution_major_version']` | Major version | e.g., `22`, `9` |
+| `ansible_facts['pkg_mgr']` | Detected package manager | `apt`, `dnf`, `yum`, `zypper` |
+| `ansible_facts['service_mgr']` | Detected service manager | `systemd`, `service` |
+| `ansible_facts['architecture']` | Machine architecture | `x86_64`, `aarch64` |
 
-Đây là các giá trị ví dụ, không phải danh sách đầy đủ. Giá trị thực tế phụ thuộc hệ điều hành, phiên bản và môi trường mà Ansible có thể khảo sát.
+These are example values, not an exhaustive list. Actual values depend on the OS, version, and environment Ansible inspects.
 
-### 2.1. Xem facts thực tế
+### 2.1. Inspecting Real Facts
 
-Tạo playbook:
+Create a playbook:
 
 ```yaml
 ---
@@ -101,13 +101,13 @@ Tạo playbook:
           - "service_mgr={{ ansible_facts['service_mgr'] | default('unknown') }}"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory.yml inspect-os.yml
 ```
 
-Muốn xem facts phân phối trên một host cụ thể:
+To inspect distribution facts on one specific host:
 
 ```bash
 ansible -i inventory.yml web01 \
@@ -115,7 +115,7 @@ ansible -i inventory.yml web01 \
   -a 'filter=ansible_distribution*'
 ```
 
-Có thể giới hạn tập facts được thu thập:
+You can limit the subset of gathered facts:
 
 ```yaml
 - name: Gather distribution facts only
@@ -127,28 +127,28 @@ Có thể giới hạn tập facts được thu thập:
       - os_family
 ```
 
-Giới hạn subset giúp giảm dữ liệu thu thập, nhưng cần bảo đảm tất cả facts mà logic phía sau sử dụng đều có mặt.
+Limiting subsets reduces gathered data, but make sure every fact required by downstream logic is still collected.
 
-### 2.2. Phân biệt `os_family` và `distribution`
+### 2.2. Distinguishing `os_family` and `distribution`
 
-- `os_family` gom các hệ điều hành có nền tảng tương tự. Ubuntu và Debian thường thuộc họ `Debian`; Rocky Linux và AlmaLinux thường thuộc họ `RedHat`.
-- `distribution` xác định tên bản phân phối cụ thể. Dùng nó khi một hệ dẫn xuất có ngoại lệ riêng dù cùng họ.
-- `distribution_major_version` dùng khi package, đường dẫn hoặc chính sách phụ thuộc phiên bản chính.
-- `pkg_mgr` cho biết công cụ quản lý package được phát hiện; nó không tự cho biết tên package cần cài.
-- `service_mgr` hữu ích để chẩn đoán service manager, nhưng không thay thế việc xác minh tên unit/service cụ thể.
+- `os_family` groups operating systems sharing a similar base. Ubuntu and Debian typically belong to `Debian`; Rocky Linux and AlmaLinux typically belong to `RedHat`.
+- `distribution` identifies the exact distribution. Use it when a derivative has a specific exception despite sharing the same family.
+- `distribution_major_version` is used when packages, paths, or policies depend on the major release.
+- `pkg_mgr` reports the detected packaging tool; it does not tell you which package name to install.
+- `service_mgr` helps diagnose the service manager, but does not replace verifying exact unit/service names.
 
-Nếu chỉ có khác biệt ở cấp họ hệ điều hành, dùng `os_family` thường đủ. Khi cần ngoại lệ, bổ sung điều kiện theo `distribution` hoặc phiên bản đã kiểm chứng.
+When differences follow OS family boundaries, `os_family` alone usually suffices. When exceptions occur, add conditions based on verified `distribution` or version values.
 
-### 2.3. Facts khác inventory variables
+### 2.3. Facts vs. Inventory Variables
 
-Inventory variables do người vận hành khai báo, ví dụ:
+Inventory variables are declared by operators, for example:
 
 ```yaml
 ansible_user: deploy
 web_service_port: 8080
 ```
 
-Facts được thu thập từ host:
+Facts are gathered from the host:
 
 ```yaml
 ansible_facts:
@@ -156,13 +156,13 @@ ansible_facts:
   distribution: Ubuntu
 ```
 
-Không nên đặt biến nghiệp vụ trùng tên facts. Dùng tên riêng như `platform_profile`, `web_package_name`, `app_config_path` để phân biệt dữ liệu phát hiện với quyết định cấu hình.
+Avoid naming business variables identically to facts. Use distinct names like `platform_profile`, `web_package_name`, and `app_config_path` to separate discovered host data from configuration decisions.
 
-## 3. Chuẩn hóa bằng mapping theo họ hệ điều hành
+## 3. Normalizing via OS Family Mappings
 
-### 3.1. Khai báo bảng cấu hình nền tảng
+### 3.1. Declaring a Platform Configuration Table
 
-Một mapping tập trung giúp lưu các giá trị riêng của từng OS family:
+A centralized mapping stores values specific to each OS family:
 
 ```yaml
 vars:
@@ -177,11 +177,11 @@ vars:
       web_config_path: /etc/httpd/conf/httpd.conf
 ```
 
-Đây là profile minh họa cho Apache trên Debian và RedHat family. Đường dẫn có thể còn khác theo phiên bản, image hoặc cách cài đặt tùy chỉnh; không xem bảng này là danh mục bao phủ mọi Linux distribution.
+This is an illustrative profile for Apache on Debian and RedHat families. Paths may still vary by version, image, or custom installation; do not treat this table as covering every Linux distribution.
 
-### 3.2. Kiểm tra nền tảng được hỗ trợ
+### 3.2. Checking Supported Platforms
 
-Trước khi truy cập khóa trong mapping, xác nhận OS family có mặt:
+Before indexing the mapping, confirm the OS family is present:
 
 ```yaml
 - name: Verify that the OS family is supported
@@ -195,11 +195,11 @@ Trước khi truy cập khóa trong mapping, xác nhận OS family có mặt:
       Add a verified platform profile before deployment.
 ```
 
-Nếu không có profile, assertion dừng với thông báo rõ ràng. Cách này tốt hơn việc tự chọn một profile gần giống rồi triển khai trên host chưa được kiểm chứng.
+If no profile exists, the assertion halts with a clear message. This is far safer than falling back to a "similar" profile and deploying onto an untested host.
 
-### 3.3. Chọn profile cho host hiện tại
+### 3.3. Selecting the Profile for the Current Host
 
-Sau khi xác nhận family hợp lệ:
+After confirming a valid family:
 
 ```yaml
 - name: Select the profile for this host
@@ -207,7 +207,7 @@ Sau khi xác nhận family hợp lệ:
     platform_profile: "{{ platform_profiles[ansible_facts['os_family']] }}"
 ```
 
-Task cài package và quản lý service dùng biến chuẩn hóa:
+Package and service tasks then consume the normalized variables:
 
 ```yaml
 - name: Install the platform-specific web package
@@ -228,9 +228,9 @@ Task cài package và quản lý service dùng biến chuẩn hóa:
     msg: "{{ platform_profile['web_config_path'] }}"
 ```
 
-`ansible.builtin.package` cung cấp giao diện chung cho package manager; `ansible.builtin.service` cung cấp giao diện chung cho dịch vụ. Hai module này **không tự chuẩn hóa tên package, service hoặc đường dẫn**. Profile phải cung cấp giá trị đúng cho nền tảng.
+`ansible.builtin.package` provides a generic package manager interface; `ansible.builtin.service` provides a generic service interface. Neither module **automatically translates package names, service names, or paths**. The profile must supply accurate values for the platform.
 
-### 3.4. Playbook hoàn chỉnh
+### 3.4. Complete Playbook
 
 ```yaml
 ---
@@ -292,24 +292,24 @@ Task cài package và quản lý service dùng biến chuẩn hóa:
         msg: "{{ platform_profile['web_config_path'] }}"
 ```
 
-Playbook này yêu cầu inventory có nhóm `web` và host thật thuộc Debian family hoặc RedHat family. Nó sẽ **cài package và bật dịch vụ** trên host được chọn. Hãy kiểm tra inventory, quyền `become`, repository và phạm vi trước khi chạy; không dùng địa chỉ IP minh họa cho deployment.
+This playbook expects an inventory with a `web` group and real hosts belonging to the Debian or RedHat family. It **installs packages and enables services** on targeted hosts. Verify inventory, `become` privileges, repositories, and scope before running; never use documentation IPs for deployment.
 
-## 4. Dùng facts nào cho từng quyết định?
+## 4. Which Fact Fits Each Decision?
 
-| Nhu cầu | Fact phù hợp | Cách dùng |
+| Need | Appropriate fact | Usage |
 | --- | --- | --- |
-| Chọn nhánh lớn Debian/RedHat/SUSE | `os_family` | Chọn profile mặc định |
-| Ngoại lệ theo distro cụ thể | `distribution` | Nhận diện Ubuntu, Debian, Rocky, AlmaLinux... |
-| Phân nhánh theo phiên bản chính | `distribution_major_version` | Bật tính năng khi đạt mức hỗ trợ |
-| Xem package manager | `pkg_mgr` | Chẩn đoán backend hoặc xử lý trường hợp đặc biệt |
-| Xem service manager | `service_mgr` | Chẩn đoán systemd/service |
-| Chọn binary theo kiến trúc | `architecture` | Chọn artifact x86_64/aarch64 |
+| Pick broad Debian/RedHat/SUSE branch | `os_family` | Select default profile |
+| Handle exception for a specific distro | `distribution` | Identify Ubuntu, Debian, Rocky, AlmaLinux, etc. |
+| Branch by major release | `distribution_major_version` | Enable features at supported versions |
+| Inspect package manager | `pkg_mgr` | Diagnose backend or handle special cases |
+| Inspect service manager | `service_mgr` | Diagnose systemd/service |
+| Pick binary by architecture | `architecture` | Select `x86_64`/`aarch64` artifact |
 
-### 4.1. Không phân nhánh theo version khi chỉ cần OS family
+### 4.1. Avoid Branching by Version When OS Family Suffices
 
-Không cần viết nhánh riêng cho từng phiên bản Ubuntu hoặc Debian nếu profile và hành vi đều giống nhau. Gom theo `os_family` giúp giảm lặp.
+Do not write separate branches for each Ubuntu or Debian version if their profiles and behavior match. Grouping by `os_family` reduces duplication.
 
-Nếu bản phân phối cụ thể có ngoại lệ, thêm override tập trung:
+When a specific distribution has an exception, apply a centralized override:
 
 ```yaml
 - name: Apply a verified Ubuntu-specific setting
@@ -324,11 +324,11 @@ Nếu bản phân phối cụ thể có ngoại lệ, thêm override tập trung
   when: "ansible_facts['distribution'] == 'Ubuntu'"
 ```
 
-Chỉ thêm override khi đã xác minh trên phiên bản mục tiêu. Không rải nhiều điều kiện theo distro ở từng task.
+Add overrides only after verifying on the target release. Do not scatter distribution conditionals across every individual task.
 
-### 4.2. So sánh phiên bản chính
+### 4.2. Comparing Major Versions
 
-Fact `distribution_major_version` thường được biểu diễn dưới dạng chuỗi. Khi cần so sánh số học, chuyển đổi có chủ đích:
+`distribution_major_version` is typically represented as a string. When performing numeric comparisons, cast intentionally:
 
 ```yaml
 - name: Require a supported major release
@@ -339,11 +339,11 @@ Fact `distribution_major_version` thường được biểu diễn dưới dạn
   when: "ansible_facts['os_family'] == 'RedHat'"
 ```
 
-Điều kiện từ phiên bản 8 trở lên chỉ là chính sách giả định của ví dụ. Yêu cầu thực tế phụ thuộc phần mềm và chính sách hỗ trợ. Không suy ra rằng mọi hệ dẫn xuất có vòng đời giống nhau chỉ vì chung số phiên bản.
+Version 8 or higher here is just an example policy. Real requirements depend on the software and support policy. Do not assume all derivatives share identical lifecycles merely because they share a version number.
 
-### 4.3. `pkg_mgr` không thay thế profile tên package
+### 4.3. `pkg_mgr` Does Not Replace Package Name Profiles
 
-`pkg_mgr` cho biết công cụ được nhận diện, như `apt` hoặc `dnf`. Nó không tự nói Apache cần package tên `apache2` hay `httpd`.
+`pkg_mgr` identifies the detected tool, such as `apt` or `dnf`. It does not indicate whether Apache's package is `apache2` or `httpd`.
 
 ```yaml
 - name: Show detected package manager
@@ -351,13 +351,13 @@ Fact `distribution_major_version` thường được biểu diễn dưới dạn
     var: ansible_facts['pkg_mgr']
 ```
 
-Đừng suy luận “pkg_mgr là apt thì OS chắc chắn là Ubuntu”; Debian family gồm nhiều distribution. Dùng `os_family`/`distribution` cho lựa chọn nền tảng và `pkg_mgr` cho thông tin backend.
+Never infer "`pkg_mgr` is `apt`, so the OS must be Ubuntu"; the `Debian` family includes multiple distributions. Use `os_family`/`distribution` for platform selection and `pkg_mgr` for backend information.
 
-## 5. Xử lý ngoại lệ theo distribution và version
+## 5. Handling Distribution and Version Exceptions
 
-### 5.1. Gộp profile chung và override cụ thể
+### 5.1. Merging Base Profiles and Specific Overrides
 
-Có thể lưu profile cơ bản theo family và một mapping override riêng:
+Store base profiles by family alongside a separate override mapping:
 
 ```yaml
 vars:
@@ -376,7 +376,7 @@ vars:
       web_config_path: /etc/apache2/apache2.conf
 ```
 
-Sau khi chọn profile family, gộp override nếu có:
+After selecting the family profile, merge any matching override:
 
 ```yaml
 - name: Select family profile
@@ -394,11 +394,11 @@ Sau khi chọn profile family, gộp override nếu có:
       }}
 ```
 
-Filter `combine` tạo mapping mới; giá trị ở mapping thứ hai ghi đè khóa trùng trong mapping đầu. Cấu trúc này hữu ích khi phần lớn host dùng mặc định theo family, còn một số distro cần giá trị riêng.
+The `combine` filter creates a new mapping; keys in the second mapping overwrite matching keys in the first. This pattern keeps defaults shared by family while accommodating distribution-specific exceptions cleanly.
 
-### 5.2. Override theo major version
+### 5.2. Overriding by Major Version
 
-Nếu một phiên bản cụ thể có đường dẫn riêng, dùng điều kiện rõ ràng:
+If a specific release has a distinct path, use an explicit condition:
 
 ```yaml
 - name: Apply a version-specific override
@@ -415,17 +415,17 @@ Nếu một phiên bản cụ thể có đường dẫn riêng, dùng điều ki
     - "ansible_facts['distribution_major_version'] == '9'"
 ```
 
-Đường dẫn ở đây chỉ là giá trị minh họa; cần xác nhận trên đúng phiên bản trước khi đưa vào profile chính thức.
+The path above is illustrative only; confirm it on the exact release before adding it to an official profile.
 
-### 5.3. Tránh quá nhiều nhánh `when`
+### 5.3. Avoid Excessive `when` Branches
 
-Một playbook có nhiều task riêng cho từng OS family dễ bị lặp logic. Nếu task chỉ khác tên package, service hoặc config path, hãy đưa khác biệt vào mapping. Chỉ dùng nhánh `when` riêng khi hành vi thực sự khác, ví dụ một package chỉ có trên một hệ hoặc một bước cần chạy với công cụ riêng.
+A playbook full of separate tasks per OS family duplicates logic. Whenever tasks differ only in package name, service name, or config path, move those differences into a mapping. Reserve separate `when` branches for genuinely different behavior—such as a package existing on only one OS or a step requiring an OS-specific tool.
 
-## 6. Dùng `group_vars` và `host_vars` cho cấu hình theo môi trường
+## 6. Using `group_vars` and `host_vars` for Environment-Specific Settings
 
-Không phải mọi khác biệt đều suy ra được từ facts. Tổ chức có thể dùng repository nội bộ, đường dẫn tùy chỉnh hoặc tên service khác. Đây là cấu hình môi trường, không phải thông tin hệ điều hành.
+Not every difference can be inferred from facts. An organization may use internal repositories, custom paths, or non-standard service names. Those are environment settings, not OS properties.
 
-Ví dụ bố cục:
+Example layout:
 
 ```text
 inventory/
@@ -437,7 +437,7 @@ inventory/
       web-custom-01.yml
 ```
 
-Trong `group_vars/web.yml`:
+In `group_vars/web.yml`:
 
 ```yaml
 ---
@@ -446,14 +446,14 @@ web_service_name: httpd
 web_config_path: /etc/httpd/conf/httpd.conf
 ```
 
-Trong `host_vars/web-custom-01.yml`:
+In `host_vars/web-custom-01.yml`:
 
 ```yaml
 ---
 web_config_path: /opt/web/conf/httpd.conf
 ```
 
-Có thể tạo biến phát hiện riêng và biến hiệu lực từ profile hoặc inventory:
+You can separate detected defaults from effective values resolved from profile or inventory:
 
 ```yaml
 - name: Store detected platform defaults
@@ -470,19 +470,19 @@ Có thể tạo biến phát hiện riêng và biến hiệu lực từ profile 
       config_path: "{{ web_config_path | default(detected_web_config_path) }}"
 ```
 
-Ở đây, inventory variable được dùng nếu có; nếu không, playbook dùng giá trị profile. Tên biến `detected_*` và `effective_*` giúp phân biệt dữ liệu phát hiện với giá trị cuối cùng.
+Here, inventory variables take precedence when defined; otherwise the playbook falls back to profile defaults. Naming variables `detected_*` and `effective_*` distinguishes discovered defaults from final resolved values.
 
-Lệnh kiểm tra inventory:
+Command to inspect inventory variables:
 
 ```bash
 ansible-inventory -i inventory/production/hosts.yml --host web-custom-01
 ```
 
-Lệnh này cho thấy biến đã được gộp từ inventory. Nó không tự đánh giá kết quả mọi biểu thức `set_fact` trong playbook. Muốn xem profile cuối cùng, dùng `debug` có kiểm soát trên host thử nghiệm và không in bí mật.
+This shows merged inventory variables. It does not evaluate `set_fact` expressions inside playbooks. To inspect the final resolved profile, use `debug` safely on a test host without printing secrets.
 
-## 7. Dùng profile trong task cài gói, dịch vụ và template
+## 7. Using Profiles in Package, Service, and Template Tasks
 
-### 7.1. Cài package
+### 7.1. Installing Packages
 
 ```yaml
 - name: Install the platform package
@@ -492,9 +492,9 @@ Lệnh này cho thấy biến đã được gộp từ inventory. Nó không t�
   become: true
 ```
 
-Module `ansible.builtin.package` chọn backend phù hợp, nhưng package name vẫn phải đúng với distro và repository.
+`ansible.builtin.package` picks the backend, yet the package name must still match the distro and repository.
 
-### 7.2. Quản lý service
+### 7.2. Managing Services
 
 ```yaml
 - name: Ensure the platform service is running
@@ -505,9 +505,9 @@ Module `ansible.builtin.package` chọn backend phù hợp, nhưng package name 
   become: true
 ```
 
-Module service cung cấp giao diện chung, nhưng không bảo đảm service tồn tại. Cần cài package và kiểm tra tên unit trước đó.
+`service` provides a generic interface, without guaranteeing the service exists. Install the package and verify the unit name beforehand.
 
-### 7.3. Render template vào đúng đường dẫn
+### 7.3. Rendering Templates to the Right Path
 
 ```yaml
 - name: Deploy application configuration
@@ -522,9 +522,9 @@ Module service cung cấp giao diện chung, nhưng không bảo đảm service 
   notify: Restart web service
 ```
 
-`apachectl` chỉ là lệnh minh họa. Đường dẫn binary và cách validate có thể khác theo cách cài đặt. Trước khi dùng `validate`, xác nhận lệnh có trên managed node và hoạt động với file tạm mà Ansible truyền vào.
+`apachectl` is illustrative only. Binary paths and validation commands can differ by installation method. Before using `validate`, confirm the command exists on managed nodes and works with the temporary file passed by Ansible.
 
-Handler dùng cùng biến đã chuẩn hóa:
+The handler uses the same normalized variable:
 
 ```yaml
 handlers:
@@ -535,9 +535,9 @@ handlers:
     become: true
 ```
 
-Nhờ vậy task và handler không bị lệch tên service.
+This ensures tasks and handlers never drift on service names.
 
-### 7.4. Xác thực profile trước tác vụ thay đổi
+### 7.4. Validating the Profile Before Mutating Tasks
 
 ```yaml
 - name: Validate effective platform configuration
@@ -553,13 +553,13 @@ Nhờ vậy task và handler không bị lệch tên service.
     fail_msg: "The platform profile is missing valid package, service or path values."
 ```
 
-Điều kiện `match('^/')` chỉ xác nhận đường dẫn bắt đầu bằng `/`; nó không chứng minh file tồn tại. Muốn kiểm tra tài nguyên thật, dùng `ansible.builtin.stat` hoặc module phù hợp.
+`match('^/')` only checks that the path starts with `/`; it does not prove the file exists. To verify real resources, use `ansible.builtin.stat` or an appropriate module.
 
-## 8. Hệ điều hành chưa được hỗ trợ và nhánh Windows
+## 8. Unsupported Operating Systems and the Windows Branch
 
-### 8.1. Fail rõ khi thiếu profile
+### 8.1. Failing Clearly When a Profile Is Missing
 
-Không nên âm thầm mặc định một hệ điều hành lạ về Debian hoặc RedHat:
+Never silently fall back from an unfamiliar OS to Debian or RedHat:
 
 ```yaml
 - name: Stop when the OS family is unsupported
@@ -571,20 +571,20 @@ Không nên âm thầm mặc định một hệ điều hành lạ về Debian h
       is not supported by this playbook.
 ```
 
-Nếu Ansible không thể thu thập facts do kết nối hoặc thiếu Python, lỗi có thể xảy ra trước assertion. Cần xử lý tầng kết nối/runtime riêng.
+If Ansible cannot gather facts due to connectivity or missing Python, the failure occurs before the assertion. Handle connection/runtime prerequisites separately.
 
-### 8.2. Thêm profile mới có kiểm chứng
+### 8.2. Adding Verified New Profiles
 
-Trước khi thêm SUSE, Alpine hoặc distribution khác, hãy xác minh:
+Before adding SUSE, Alpine, or another distribution, verify:
 
-- Tên package có trong repository phù hợp không?
-- Tên system service có giống các hệ khác không?
-- Đường dẫn cấu hình và thư mục include có khác không?
-- Lệnh kiểm tra cấu hình có tồn tại không?
-- User/group và quyền file có khác không?
-- Phiên bản phần mềm có đáp ứng yêu cầu không?
+- Does the package name exist in the approved repository?
+- Does the system service name match other platforms?
+- Do configuration paths and include directories differ?
+- Does the config validation command exist?
+- Do user/group names and file permissions differ?
+- Does the software version meet requirements?
 
-Ví dụ profile SUSE dưới đây chỉ để minh họa cách mở rộng; phải xác minh trên phiên bản thật:
+The SUSE profile below illustrates how to extend the mapping; verify it on a real host:
 
 ```yaml
 platform_profiles:
@@ -602,21 +602,21 @@ platform_profiles:
     web_config_path: /etc/apache2/httpd.conf
 ```
 
-### 8.3. Windows là nhánh nền tảng riêng
+### 8.3. Windows Is a Separate Platform Branch
 
-Không ép Windows vào mapping package/service POSIX. Cần dùng connection plugin phù hợp và module Windows, ví dụ `ansible.windows.win_package`, `ansible.windows.win_service` hoặc `ansible.windows.win_template`. Package, service, đường dẫn và cơ chế kết nối của Windows khác Linux; thường nên tổ chức play hoặc role riêng.
+Never force Windows into a POSIX package/service mapping. Use the appropriate connection plugin and Windows modules such as `ansible.windows.win_package`, `ansible.windows.win_service`, or `ansible.windows.win_template`. Windows packages, services, paths, and connection mechanics differ from Linux; typically they warrant a separate play or role.
 
-## 9. Facts có thể thiếu, cũ hoặc chưa được thu thập
+## 9. Missing, Stale, or Uncollected Facts
 
-### 9.1. `gather_facts` bị tắt
+### 9.1. `gather_facts` Disabled
 
-Nếu play đặt:
+If a play sets:
 
 ```yaml
 gather_facts: false
 ```
 
-thì `ansible_facts['os_family']` có thể chưa tồn tại, trừ khi facts đã được thu thập hoặc được cache. Có thể bật gathering hoặc gọi module:
+`ansible_facts['os_family']` may not exist unless facts were already gathered or cached. Either enable fact gathering or call `setup`:
 
 ```yaml
 - name: Gather platform facts explicitly
@@ -626,26 +626,26 @@ thì `ansible_facts['os_family']` có thể chưa tồn tại, trừ khi facts �
       - os_family
 ```
 
-Không tự gán facts giả chỉ để điều kiện vượt qua. Hãy lấy dữ liệu từ host hoặc cung cấp profile có chủ đích qua inventory.
+Never fabricate fake facts just to pass conditionals. Fetch real host data or supply intentional profiles via inventory.
 
-### 9.2. Fact cache
+### 9.2. Fact Caching
 
-Fact cache có thể lưu facts giữa các lần chạy. Nếu máy được nâng cấp hoặc đổi image, dữ liệu cache cũ có thể khiến profile không phản ánh trạng thái mới. Với thay đổi nền tảng quan trọng, cần làm mới facts theo chính sách cache của tổ chức.
+Fact caches persist facts across runs. If a host is upgraded or re-imaged, stale cached facts can make Ansible select the wrong profile. For significant platform changes, refresh facts per your caching policy.
 
-### 9.3. Fact gathering phụ thuộc môi trường
+### 9.3. Environment-Dependent Fact Gathering
 
-Một số facts có thể thiếu hoặc nhận giá trị mặc định nếu gói/công cụ hỗ trợ chưa được cài. Khi logic phụ thuộc một fact cụ thể:
+Some facts may be missing or take default values if supporting packages/tools are absent. Whenever logic depends on a specific fact:
 
-1. Kiểm tra giá trị thật bằng `ansible.builtin.setup`.
-2. Dùng `default('unknown')` khi chỉ hiển thị hoặc chẩn đoán, không coi giá trị giả là profile hợp lệ.
-3. Nếu fact bắt buộc nhưng thiếu, dừng bằng `assert`.
-4. Xác minh dependency hoặc chọn cách phát hiện thay thế đã kiểm chứng.
+1. Verify real values using `ansible.builtin.setup`.
+2. Use `default('unknown')` only for display or diagnostics—never treat fallback placeholder strings as valid profiles.
+3. If a required fact is missing, halt with `assert`.
+4. Verify dependencies or switch to a tested detection approach.
 
-## 10. Bài thực hành: chuẩn hóa Apache trên localhost
+## 10. Practice Lab: Normalizing Apache Settings on Localhost
 
-Bài này đọc facts của máy đang chạy Ansible, chọn profile và hiển thị giá trị. Nó **không cài package hoặc thay đổi service**, vì vậy có thể thực hành mà không cần server từ xa. Hệ điều hành cục bộ phải thuộc Debian hoặc RedHat family để qua assertion.
+This exercise reads facts from the local Ansible machine, picks a profile, and displays values. It **installs no packages and modifies no services**, so you can practice without remote servers. Your local OS must belong to the Debian or RedHat family to pass the assertion.
 
-Tạo file `os-profile-demo.yml`:
+Create `os-profile-demo.yml`:
 
 ```yaml
 ---
@@ -700,18 +700,18 @@ Tạo file `os-profile-demo.yml`:
           - "Config: {{ platform_profile['web_config_path'] }}"
 ```
 
-Kiểm tra cú pháp và chạy:
+Check syntax and run:
 
 ```bash
 ansible-playbook -i 'localhost,' os-profile-demo.yml --syntax-check
 ansible-playbook -i 'localhost,' os-profile-demo.yml
 ```
 
-Dấu phẩy sau `localhost` tạo inventory inline. `connection: local` không cần SSH. Nếu máy cục bộ thuộc hệ điều hành không có trong mapping, assertion dừng — đó là hành vi mong đợi vì ví dụ không khai báo profile cho hệ khác.
+The trailing comma after `localhost` forms an inline inventory. `connection: local` requires no SSH. If your local OS is not in the mapping, the assertion stops—that is expected because no profile is defined for other systems.
 
-### 10.1. Xem cả hai mapping mà không giả facts
+### 10.1. Inspecting Both Mappings Without Faking Facts
 
-Có thể xem các profile cùng lúc mà không giả lập fact của hệ điều hành:
+You can inspect all profiles together without spoofing OS facts:
 
 ```yaml
 - name: Inspect platform mapping entries
@@ -737,11 +737,11 @@ Có thể xem các profile cùng lúc mà không giả lập fact của hệ đi
       loop: "{{ platform_profiles | ansible.builtin.dict2items }}"
 ```
 
-Đây chỉ là kiểm tra dữ liệu mapping, không chứng minh package hoặc service tồn tại trên host.
+This only inspects mapping data; it does not prove packages or services exist on any host.
 
-### 10.2. Mở rộng sang inventory nhiều host
+### 10.2. Extending to a Multi-Host Inventory
 
-Inventory thực tế có thể chứa các host cùng nhóm chức năng:
+A real inventory can group hosts by function:
 
 ```yaml
 all:
@@ -754,93 +754,93 @@ all:
           ansible_host: 192.0.2.41
 ```
 
-Các IP trong ví dụ thuộc dải dùng cho tài liệu, không phải máy có thể kết nối. Với hạ tầng thật, thay bằng địa chỉ hợp lệ và bảo đảm SSH/Python/quyền phù hợp.
+The IPs here belong to the documentation range, not live hosts. In real infrastructure, substitute valid addresses and verify SSH, Python, and permissions.
 
-Trước khi chạy:
+Before running:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
 ansible-playbook -i inventory.yml configure-web.yml --list-hosts
 ```
 
-Sau khi thay `hosts: localhost` bằng `hosts: web` trong playbook dùng thật, Ansible thu thập facts từng host và chọn profile tương ứng. Hãy thử một host mỗi họ, dùng `--check --diff` nếu module hỗ trợ, xem kỹ kế hoạch thay đổi trước khi áp dụng thật.
+Once `hosts: localhost` is replaced by `hosts: web` in a real playbook, Ansible gathers facts per host and chooses each host's matching profile. Test one host per family, run `--check --diff` where supported, and review the planned changes carefully before applying for real.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `ansible_facts['os_family']` undefined | Tắt fact gathering hoặc chưa chạy setup | Bật `gather_facts` hoặc gọi `ansible.builtin.setup` |
-| Host RedHat nhưng chọn package `apache2` | Profile nhầm family hoặc bị override | Xem facts và mapping hiệu lực |
-| Cài package được nhưng service không tồn tại | Tên service khác package hoặc profile sai | Kiểm tra unit/service thực tế trên host |
-| Template ghi sai vị trí | Đường dẫn khác distro/version | Xác minh profile theo facts và override |
-| `pkg_mgr` không như dự kiến | Backend khác hoặc fact chưa được thu thập đúng | Xem setup facts và repository |
-| Ubuntu bị xem nhầm là RedHat | Dùng nhầm fact hoặc dữ liệu tự gán | Dùng facts thật `os_family` và `distribution` |
-| Profile thiếu một khóa bắt buộc | Mapping chưa đầy đủ | Dùng assert kiểm tra cấu trúc trước task thay đổi |
-| Facts cũ sau khi nâng cấp OS | Fact cache chưa được làm mới | Thu thập facts mới theo chính sách |
-| Module package hoạt động nhưng tên gói không tồn tại | Module package không dịch tên package | Khai báo package name theo profile |
-| Chạy được trên một distro nhưng lỗi trên hệ cùng family | Chưa mô hình hóa ngoại lệ distro/version | Thêm override sau khi kiểm chứng |
+| `ansible_facts['os_family']` undefined | Fact gathering disabled or `setup` not run | Enable `gather_facts` or call `ansible.builtin.setup` |
+| RedHat host selects `apache2` package | Wrong family in profile or unintended override | Inspect facts and effective mapping |
+| Package installs yet service does not exist | Service name differs from package name or wrong profile | Check actual unit/service on the host |
+| Template written to wrong location | Path varies by distro/version | Verify profile against facts and overrides |
+| `pkg_mgr` unexpected | Different backend or facts not gathered properly | Check `setup` facts and repositories |
+| Ubuntu misidentified as RedHat | Wrong fact used or manually assigned data | Rely on real `os_family` and `distribution` facts |
+| Profile missing a required key | Incomplete mapping | Add `assert` to validate structure before mutating tasks |
+| Stale facts after OS upgrade | Fact cache not refreshed | Refresh facts per caching policy |
+| `package` module runs yet package name not found | `package` does not translate package names | Declare exact package names in profile |
+| Works on one distro, fails on another in same family | Unmodeled distro/version exception | Add verified override |
 
-Quy trình điều tra:
+Diagnostic workflow:
 
-1. Xem facts thật bằng `ansible.builtin.setup`.
-2. Kiểm tra `os_family`, `distribution`, version, `pkg_mgr` và `service_mgr`.
-3. Hiển thị profile đã chọn trên host kiểm thử.
-4. Xác thực profile có đủ package, service, config path và kiểu dữ liệu.
-5. Kiểm tra package/service/file thực tế trên distro cụ thể.
-6. Sau đó mới áp dụng trên nhóm host cần quản lý.
+1. Inspect real facts with `ansible.builtin.setup`.
+2. Check `os_family`, `distribution`, version, `pkg_mgr`, and `service_mgr`.
+3. Display the selected profile on a test host.
+4. Validate that the profile has non-empty package, service, config path, and expected types.
+5. Verify actual packages/services/files on the specific distro.
+6. Only then apply to the managed host group.
 
-Không in secrets trong `debug`. Nếu profile chứa dữ liệu nhạy cảm, dùng Ansible Vault và chính sách logging phù hợp.
+Never print secrets in `debug`. If profiles hold sensitive data, use Ansible Vault and appropriate logging policies.
 
-## 12. Nguyên tắc thiết kế cho nhiều bản phân phối
+## 12. Design Principles for Multi-Distribution Playbooks
 
-- **Dùng facts để nhận diện, không suy đoán từ hostname.** Tên máy không bảo đảm OS đang chạy.
-- **Chuẩn hóa dữ liệu trước, dùng task chung sau.** Tập trung package name, service name, path và ngoại lệ trong profile.
-- **Dùng abstraction vừa đủ.** `ansible.builtin.package` và `ansible.builtin.service` giảm khác biệt backend nhưng không tự chuẩn hóa tên resource.
-- **Phân biệt family và distribution.** Chỉ thêm nhánh version khi có khác biệt đã kiểm chứng.
-- **Fail rõ với platform chưa hỗ trợ.** Không tự chọn profile gần giống.
-- **Giữ override có chủ đích.** Dùng `group_vars` cho nhóm và `host_vars` cho ngoại lệ host; tránh hard-code trong task.
-- **Kiểm thử trên từng họ.** Playbook chạy trên Ubuntu không có nghĩa chạy nguyên vẹn trên mọi RHEL derivative.
-- **Chốt môi trường thực thi.** Ansible, Python, collection, package manager và service manager đều ảnh hưởng kết quả.
+- **Identify with facts, never infer from hostnames.** Hostnames do not guarantee the running OS.
+- **Normalize data first, share tasks afterward.** Centralize package names, service names, paths, and exceptions inside profiles.
+- **Use just enough abstraction.** `ansible.builtin.package` and `ansible.builtin.service` hide backend differences without translating resource names.
+- **Distinguish family from distribution.** Add version branches only for verified differences.
+- **Fail explicitly on unsupported platforms.** Never fall back silently to a similar profile.
+- **Keep overrides intentional.** Use `group_vars` for groups and `host_vars` for host exceptions; avoid hardcoding in tasks.
+- **Test each family member.** Working on Ubuntu does not guarantee identical behavior across all RHEL derivatives.
+- **Pin execution environments.** Ansible, Python, collections, package managers, and service managers all influence outcomes.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Khác nhau giữa `os_family` và `distribution` là gì?**  
-`os_family` gom hệ điều hành theo họ; `distribution` cho biết tên bản phân phối cụ thể. Dùng family cho mặc định chung, distribution cho ngoại lệ.
+**1. What is the difference between `os_family` and `distribution`?**  
+`os_family` groups operating systems by family; `distribution` gives the specific distribution name. Use family for shared defaults and distribution for exceptions.
 
-**2. Vì sao chỉ dùng `ansible.builtin.package` chưa giải quyết mọi khác biệt Ubuntu/RHEL?**  
-Module chuẩn hóa giao diện cài đặt, nhưng tên package, service và config path vẫn có thể khác.
+**2. Why does using `ansible.builtin.package` alone not resolve all Ubuntu/RHEL differences?**  
+The module standardizes the installation interface, yet package names, service names, and config paths can still differ.
 
-**3. Khi nào cần `distribution_major_version`?**  
-Khi package, tính năng hoặc chính sách phụ thuộc phiên bản chính; cần chuyển kiểu có chủ đích khi so sánh số học.
+**3. When is `distribution_major_version` needed?**  
+When packages, features, or policies depend on the major version; cast types explicitly before numeric comparisons.
 
-**4. Nếu `gather_facts: false` nhưng task đọc `ansible_facts['os_family']` thì sao?**  
-Fact có thể chưa tồn tại; phải bật gathering hoặc gọi `ansible.builtin.setup` trước.
+**4. What happens if `gather_facts: false` is set yet a task reads `ansible_facts['os_family']`?**  
+The fact may not exist; enable fact gathering or call `ansible.builtin.setup` beforehand.
 
-**5. `pkg_mgr: dnf` có nghĩa package chắc chắn là `httpd` không?**  
-Không. `pkg_mgr` chỉ biểu thị package manager; tên package phụ thuộc distribution/repository.
+**5. Does `pkg_mgr: dnf` mean the package name is definitely `httpd`?**  
+No. `pkg_mgr` only indicates the package manager; package names depend on the distribution and repository.
 
-**6. Vì sao cần assertion khi chưa có profile cho OS family?**  
-Để dừng sớm và tránh cài package, quản lý service hoặc ghi file bằng cấu hình không tương thích.
+**6. Why assert when no profile exists for an OS family?**  
+To fail early and avoid installing packages, managing services, or writing files with incompatible settings.
 
-**7. Nên đặt ngoại lệ của một server ở đâu?**  
-Dùng `host_vars` nếu đó là cấu hình riêng của host; dùng profile theo distribution/version nếu đó là khác biệt của nền tảng.
+**7. Where should an exception for a single server live?**  
+Use `host_vars` if it is a host-specific configuration; use a distribution/version profile if it is a platform difference.
 
-**8. Fact cache có thể gây lỗi chuẩn hóa như thế nào?**  
-Facts cũ sau khi nâng cấp/đổi image có thể khiến Ansible chọn profile sai; cần làm mới dữ liệu.
+**8. How can fact caching cause normalization errors?**  
+Stale facts after an OS upgrade or re-image can cause Ansible to pick the wrong profile; refresh data as needed.
 
-**9. Profile có package name đúng nhưng service name sai thì sao?**  
-Cài package có thể thành công nhưng task quản lý dịch vụ thất bại. Phải xác minh cả hai.
+**9. What happens if a profile has the right package name but the wrong service name?**  
+Package installation may succeed while the service management task fails. Both must be verified.
 
-**10. Có nên ép Windows vào profile Debian/RedHat?**  
-Không. Windows có cơ chế kết nối, package, service và đường dẫn riêng; tổ chức nhánh/role tương ứng với module Windows.
+**10. Should Windows be forced into a Debian/RedHat profile?**  
+No. Windows has distinct connection mechanics, packages, services, and paths; organize separate branches or roles with Windows modules.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Discovering variables: facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html): facts, cách truy cập `ansible_facts` và fact caching.
-- [Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): sử dụng `os_family`, `distribution` và version trong điều kiện.
-- [ansible.builtin.setup module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/setup_module.html): thu thập facts và `gather_subset`.
-- [ansible.builtin.package module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/package_module.html): giao diện package manager chung và lưu ý tên package có thể khác nhau.
-- [ansible.builtin.service module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_module.html): quản lý service qua giao diện chung.
-- [ansible.builtin.assert module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): xác thực profile trước task thay đổi.
-- [Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): tổ chức và sử dụng biến.
-- [Variable precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): thứ tự ưu tiên giữa inventory, play và extra-vars.
+- [Discovering variables: facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html): facts, accessing `ansible_facts`, and fact caching.
+- [Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): using `os_family`, `distribution`, and versions in conditionals.
+- [ansible.builtin.setup module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/setup_module.html): gathering facts and `gather_subset`.
+- [ansible.builtin.package module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/package_module.html): generic package manager interface and package name caveats.
+- [ansible.builtin.service module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_module.html): managing services through a generic interface.
+- [ansible.builtin.assert module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): validating profiles before mutating tasks.
+- [Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): organizing and using variables.
+- [Variable precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): precedence between inventory, play, and extra-vars.

@@ -1,42 +1,42 @@
-# Khai báo image có sẵn hoặc build từ Dockerfile cho từng service
+# Declaring Prebuilt Images or Building from a Dockerfile for Each Service
 
-Trong chương **Chạy ứng dụng nhiều container bằng Docker Compose**, mỗi service cần một container image để khởi chạy. Image có thể đã được build và phân phối từ registry, hoặc được tạo từ source code của dự án bằng Dockerfile. Compose cho phép khai báo hai cách này độc lập cho từng service trong cùng một file cấu hình, vì vậy một ứng dụng có thể kết hợp database image có sẵn, reverse proxy image có sẵn và các service ứng dụng được build tại chỗ.
+In the **Running Multi-Container Applications with Docker Compose** chapter, every service needs a container image to launch. An image may already be built and distributed from a registry, or created from the project's source code using a Dockerfile. Compose lets you declare either approach independently per service in the same configuration file, so an application can combine prebuilt database and reverse proxy images with locally built application services.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào trường image và build trong Compose, cách chọn image có sẵn hoặc Dockerfile cho từng service, cách đặt tag, xác định build context và điều khiển quá trình build/pull.
+Within the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images and managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on the `image` and `build` fields in Compose, choosing prebuilt images versus Dockerfiles per service, tagging, specifying build contexts, and controlling build/pull operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt service dùng image có sẵn với service cần build từ source.
-- Khai báo image, build hoặc kết hợp cả hai trong một service.
-- Chọn đúng build context và Dockerfile cho từng service.
-- Cấu hình build arguments, target stage, platform và cache ở mức phù hợp.
-- Điều khiển việc pull image và build image bằng Docker Compose CLI.
-- Kết hợp service ứng dụng tự build với service nền tảng lấy từ registry.
-- Bảo vệ secret, SSH credential và build context trong quá trình build.
-- Kiểm tra image được Compose sử dụng trước khi tạo container.
+- Distinguish services that use a prebuilt image from services built from source.
+- Declare `image`, `build`, or both on a service.
+- Choose the appropriate build context and Dockerfile for each service.
+- Configure build arguments, target stages, platforms, and caching appropriately.
+- Control image pulling and building using the Docker Compose CLI.
+- Combine self-built application services with platform services retrieved from a registry.
+- Protect secrets, SSH credentials, and build contexts during builds.
+- Inspect the image used by Compose before creating containers.
 
-## 1. Vai trò của image và build trong một service
+## 1. Role of `image` and `build` in a Service
 
-Một service Compose mô tả cách tạo và chạy container. Để tạo container, Compose cần biết image nào sẽ được sử dụng.
+A Compose service describes how to create and run containers. To create a container, Compose needs to know which image to use.
 
-Hai trường quan trọng:
+Two key fields:
 
-- **image** chỉ định tên image, tag hoặc digest mà service sử dụng.
-- **build** mô tả cách tạo image từ build context và Dockerfile.
+- **image** specifies the image name, tag, or digest used by the service.
+- **build** describes how to build the image from a build context and Dockerfile.
 
-Có thể khai báo một trong hai trường hoặc cả hai:
+You can declare either field or both:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| Chỉ image | Dùng image đã có hoặc tải từ registry theo chính sách pull |
-| Chỉ build | Build image từ source/context cho service |
-| Cả image và build | Build từ context và dùng image làm tên/tag image đầu ra; hành vi pull/build còn chịu ảnh hưởng của pull_policy |
+| `image` only | Use an existing image or pull it from a registry per pull policy |
+| `build` only | Build the image from source/context for the service |
+| Both `image` and `build` | Build from context and use `image` as the output image name/tag; pull/build behavior is also affected by `pull_policy` |
 
-Compose xử lý từng service riêng. Ví dụ, database có thể dùng image PostgreSQL đã phát hành, trong khi api và worker được build từ Dockerfile trong repository.
+Compose handles each service individually. For instance, a database can use a published PostgreSQL image while `api` and `worker` are built from Dockerfiles in the repository.
 
-## 2. Dùng image có sẵn với trường image
+## 2. Using a Prebuilt Image with the `image` Field
 
-Khi image đã được build và đẩy lên registry, service chỉ cần khai báo image reference:
+When an image has already been built and pushed to a registry, the service only needs an image reference:
 
 ~~~yaml
 services:
@@ -53,21 +53,21 @@ volumes:
   database-data:
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Compose dùng image postgres:16.
-- Không có build context hoặc Dockerfile cho service này.
-- Nếu image chưa có trong image store, Compose có thể pull image theo chính sách pull của service và phiên bản Compose.
-- Volume giữ dữ liệu database qua vòng đời container.
+- Compose uses the `postgres:16` image.
+- There is no build context or Dockerfile for this service.
+- If the image is not yet in the local image store, Compose can pull it according to the service's pull policy and Compose version.
+- The volume retains database data across container lifecycles.
 
-Tên image có thể là:
+An image name can be:
 
-- Image public như postgres:16.
-- Image private như registry.example.com/team/api:1.4.2.
-- Image nội bộ đã nạp bằng docker load.
-- Image được tham chiếu bằng digest để khóa nội dung cụ thể.
+- A public image such as `postgres:16`.
+- A private image such as `registry.example.com/team/api:1.4.2`.
+- An internal image loaded with `docker load`.
+- An image referenced by digest to pin exact content.
 
-Ví dụ tham chiếu digest:
+Example digest reference:
 
 ~~~yaml
 services:
@@ -75,23 +75,23 @@ services:
     image: registry.example.com/team/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Digest giúp tham chiếu nội dung image bất biến theo manifest tương ứng. Trong thực tế, thay chuỗi ví dụ bằng digest thật do registry cung cấp.
+Digests allow immutable references to image content matching the corresponding manifest. In practice, replace the example string with the actual digest provided by the registry.
 
-### Khi nào chọn image có sẵn?
+### When to Choose a Prebuilt Image?
 
-Phù hợp khi:
+Suitable when:
 
-- Service là phần mềm nền tảng đã được nhà cung cấp phát hành, như database, message broker hoặc reverse proxy.
-- Image đã qua quy trình build, scan và phê duyệt của tổ chức.
-- Source code không nằm trong repository triển khai.
-- Muốn tách trách nhiệm build image khỏi trách nhiệm triển khai stack.
-- Cần dùng một image đã được kiểm thử hoặc pin theo digest.
+- The service is infrastructure software released by a vendor, such as a database, message broker, or reverse proxy.
+- The image has already gone through the organization's build, scan, and approval pipeline.
+- Source code does not live in the deployment repository.
+- You want to separate image-building responsibility from stack deployment.
+- You need to run a tested image or pin by digest.
 
-Không cần khai báo build cho service chỉ tiêu thụ image đã có.
+There is no need to declare `build` for a service that only consumes an existing image.
 
-## 3. Build image từ Dockerfile với trường build
+## 3. Building an Image from a Dockerfile with the `build` Field
 
-Khi source code thuộc dự án và cần tạo image trong quy trình Compose, khai báo build:
+When source code belongs to the project and the image must be built in the Compose workflow, declare `build`:
 
 ~~~yaml
 services:
@@ -101,9 +101,9 @@ services:
       - "8080:8080"
 ~~~
 
-Dạng rút gọn trên yêu cầu Compose dùng thư mục ./api làm build context. Theo quy ước thông thường, Dockerfile nằm ở ./api/Dockerfile.
+The shorthand above tells Compose to use the `./api` directory as the build context. By standard convention, the Dockerfile resides at `./api/Dockerfile`.
 
-Dạng đầy đủ giúp chỉ định rõ context và Dockerfile:
+The full form explicitly specifies both context and Dockerfile:
 
 ~~~yaml
 services:
@@ -115,19 +115,19 @@ services:
       - "8080:8080"
 ~~~
 
-context xác định tập tin mà builder được phép tham chiếu trong quá trình build. dockerfile chỉ định file hướng dẫn build, được phân giải tương đối với build context trong cấu hình thông thường.
+`context` defines the set of files the builder is allowed to reference during the build. `dockerfile` specifies the build instruction file, resolved relative to the build context in standard configurations.
 
-Khi không khai báo image, Compose tạo tên image cục bộ dựa trên project và service. Có thể xem image thực tế sau build bằng:
+When `image` is omitted, Compose generates a local image name based on the project and service. You can inspect the resulting images after building with:
 
 ~~~bash
 docker compose images
 ~~~
 
-Nếu muốn tên image ổn định để dùng ở bước phát hành hoặc đẩy lên registry, nên khai báo thêm image.
+If you want a stable image name for release steps or pushing to a registry, also declare `image`.
 
-## 4. Kết hợp image và build trong cùng service
+## 4. Combining `image` and `build` in the Same Service
 
-Một service có thể vừa khai báo build vừa khai báo image:
+A service can declare both `build` and `image`:
 
 ~~~yaml
 services:
@@ -138,13 +138,13 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- Compose build image từ ./api.
-- image là tên/tag dùng cho image đầu ra.
-- Image có thể được dùng cục bộ, sau đó push lên registry theo quy trình phát hành.
+- Compose builds the image from `./api`.
+- `image` serves as the name/tag for the output image.
+- The image can be used locally and later pushed to a registry according to the release workflow.
 
-Khi đồng thời có image và build, hành vi mặc định của Compose có thể thử pull image trước rồi build nếu image không có, tùy pull_policy và phiên bản Compose. Nếu muốn chỉ rõ ý định, khai báo pull_policy:
+When both `image` and `build` are present, Compose's default behavior may attempt to pull the image first and build only if missing, depending on `pull_policy` and the Compose version. To state your intent explicitly, declare `pull_policy`:
 
 ~~~yaml
 services:
@@ -156,13 +156,13 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-pull_policy: build yêu cầu Compose build image thay vì ưu tiên pull image reference. Với môi trường production, hãy chọn chính sách nhất quán với quy trình phát hành và không dựa vào hành vi mặc định khi cả image lẫn build cùng được khai báo.
+`pull_policy: build` instructs Compose to build the image rather than preferring to pull the image reference. For production environments, choose a policy consistent with your release pipeline and do not rely on implicit defaults when both `image` and `build` are present.
 
-Nếu muốn triển khai đúng image đã phát hành, chỉ khai báo image và dùng tag/digest đã được phê duyệt. Nếu muốn build source tại môi trường triển khai, khai báo build cùng chính sách pull/build rõ ràng.
+If you want to deploy an already-released image, declare only `image` with an approved tag/digest. If you want to build source at the deployment environment, declare `build` with an explicit pull/build policy.
 
-## 5. Một file Compose có thể kết hợp nhiều cách khai báo
+## 5. Combining Multiple Declaration Modes in One Compose File
 
-Một ứng dụng thường có nhiều loại service. Ví dụ:
+An application often contains different kinds of services. Example:
 
 ~~~yaml
 services:
@@ -208,25 +208,25 @@ volumes:
   database-data:
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- proxy, database và broker dùng image có sẵn.
-- api vừa khai báo image vừa khai báo build, nên image build có tag local/catalog-api:dev.
-- worker chỉ khai báo build; Compose đặt tên image cục bộ theo project/service.
-- Mỗi service có thể chọn cách cung cấp image riêng.
+- `proxy`, `database`, and `broker` use prebuilt images.
+- `api` declares both `image` and `build`, so the built image receives the tag `local/catalog-api:dev`.
+- `worker` declares only `build`; Compose assigns a local image name based on project/service.
+- Each service can choose its own image provisioning method.
 
-Các mật khẩu trong ví dụ chỉ để minh họa cú pháp. Không lưu credential production trực tiếp trong Compose file; hãy dùng secrets hoặc cơ chế quản lý cấu hình an toàn phù hợp.
+Passwords in the example are strictly for demonstrating syntax. Never store production credentials directly in a Compose file; use secrets or an appropriate secure configuration mechanism.
 
-## 6. Hiểu build context và đường dẫn Dockerfile
+## 6. Understanding Build Context and Dockerfile Paths
 
-Build context là thư mục hoặc nguồn dữ liệu được gửi tới builder để xử lý các chỉ thị như COPY và ADD. Nó ảnh hưởng đến:
+The build context is the directory or data source sent to the builder to process instructions such as `COPY` and `ADD`. It affects:
 
-- Những file Dockerfile có thể sao chép vào image.
-- Dung lượng dữ liệu cần gửi tới builder.
-- Khả năng tái sử dụng cache.
-- Nguy cơ vô tình đưa secret hoặc file không cần thiết vào quá trình build.
+- Which files the Dockerfile can copy into the image.
+- The volume of data transferred to the builder.
+- Cache reuse efficiency.
+- The risk of accidentally including secrets or unnecessary files in the build.
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ~~~text
 project/
@@ -260,9 +260,9 @@ services:
       dockerfile: docker/Worker.Dockerfile
 ~~~
 
-Với service worker, Dockerfile nằm trong docker/Worker.Dockerfile, còn build context là services/worker. Vì vậy, đường dẫn trong COPY được tính từ context, không phải từ thư mục chứa Dockerfile.
+For the `worker` service, the Dockerfile is at `docker/Worker.Dockerfile`, while the build context is `services/worker`. Therefore, source paths in `COPY` are resolved relative to the context, not the directory containing the Dockerfile.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 WORKDIR /app
@@ -270,11 +270,11 @@ COPY package.json package-lock.json ./
 COPY src ./src
 ~~~
 
-Các đường dẫn nguồn trên được tìm trong services/worker.
+These source paths are looked up inside `services/worker`.
 
-### Dùng .dockerignore
+### Using `.dockerignore`
 
-Mỗi build context nên có .dockerignore phù hợp:
+Each build context should have an appropriate `.dockerignore`:
 
 ~~~text
 .git
@@ -287,13 +287,13 @@ dist
 *.key
 ~~~
 
-Điều chỉnh danh sách theo công nghệ và nhu cầu build. .dockerignore giảm dữ liệu gửi tới builder, tránh đưa file không cần thiết vào context và hạn chế việc vô tình đóng gói credential.
+Tailor the list to your tech stack and build requirements. `.dockerignore` reduces data sent to the builder, prevents unnecessary files from entering the context, and lowers the risk of accidentally packaging credentials.
 
-Không loại bỏ một file chỉ vì tên của nó xuất hiện trong ví dụ; cần xác nhận Dockerfile không cần file đó cho build.
+Do not exclude a file merely because its name appears in an example; confirm that the Dockerfile does not need that file for the build.
 
-## 7. Chọn Dockerfile riêng cho từng service
+## 7. Selecting a Separate Dockerfile per Service
 
-Một repository có thể chứa nhiều Dockerfile:
+A repository can contain multiple Dockerfiles:
 
 ~~~yaml
 services:
@@ -313,9 +313,9 @@ services:
       dockerfile: services/scheduler/Dockerfile
 ~~~
 
-Trong ví dụ, các service dùng chung repository root làm context nhưng chọn Dockerfile khác nhau. Cách này phù hợp khi các service cần dùng chung source hoặc thư viện trong repository.
+In this example, services share the repository root as the context while selecting different Dockerfiles. This pattern works well when services share source code or libraries within the repository.
 
-Tuy nhiên, context ở repository root sẽ gửi nhiều file hơn. Nếu các service độc lập, nên thu hẹp context:
+However, using the repository root as context sends more files. If services are independent, narrow the context:
 
 ~~~yaml
 services:
@@ -329,11 +329,11 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Chọn context nhỏ giúp build nhanh hơn, giảm phạm vi file có thể được tham chiếu và giảm nguy cơ gửi nhầm dữ liệu.
+Choosing a smaller context speeds up builds, limits the set of files accessible to instructions, and reduces the chance of sending unintended data.
 
-## 8. Truyền build arguments và chọn target stage
+## 8. Passing Build Arguments and Selecting Target Stages
 
-build.args truyền build argument vào Dockerfile. Ví dụ:
+`build.args` passes build arguments into the Dockerfile. Example:
 
 ~~~yaml
 services:
@@ -359,11 +359,11 @@ LABEL org.opencontainers.image.version=$APP_VERSION
 ENV APP_MODE=$BUILD_MODE
 ~~~
 
-Build arguments thích hợp cho tham số build không nhạy cảm như phiên bản, cờ biên dịch hoặc tên môi trường. Không dùng ARG hoặc ENV để truyền password, token hay private key; chúng có thể xuất hiện trong metadata hoặc layer tùy cách sử dụng.
+Build arguments are appropriate for non-sensitive build parameters such as version numbers, compiler flags, or environment labels. Do not use `ARG` or `ENV` to pass passwords, tokens, or private keys; they can appear in metadata or image layers depending on how they are used.
 
-### Chọn multi-stage target
+### Selecting a Multi-Stage Target
 
-Dockerfile có thể có nhiều stage:
+A Dockerfile can have multiple stages:
 
 ~~~dockerfile
 FROM golang:1.23 AS builder
@@ -376,7 +376,7 @@ COPY --from=builder /out/api /api
 ENTRYPOINT ["/api"]
 ~~~
 
-Compose có thể chọn stage bằng build.target:
+Compose can select a stage with `build.target`:
 
 ~~~yaml
 services:
@@ -386,13 +386,13 @@ services:
       target: runtime
 ~~~
 
-Nếu muốn build một target debug riêng, có thể khai báo service hoặc override riêng trỏ tới target tương ứng. Không cần thay Dockerfile chỉ để chuyển giữa stage nếu các stage đã được thiết kế rõ ràng.
+If you want to build a separate debug target, you can declare a dedicated service or override pointing to that target. You do not need to modify the Dockerfile just to switch stages when stages are cleanly structured.
 
-## 9. Chọn platform cho service và build
+## 9. Selecting Platforms for Services and Builds
 
-Khi triển khai trên máy có kiến trúc CPU khác máy build, cần chú ý platform.
+When deploying on machines with a different CPU architecture than the build machine, pay attention to platform selection.
 
-Service có thể yêu cầu platform:
+A service can request a platform:
 
 ~~~yaml
 services:
@@ -401,7 +401,7 @@ services:
     platform: linux/arm64
 ~~~
 
-Với service build, có thể khai báo platform đầu ra trong cấu hình build khi builder hỗ trợ:
+For built services, you can declare output platforms in the build configuration when supported by the builder:
 
 ~~~yaml
 services:
@@ -414,65 +414,65 @@ services:
         - linux/arm64
 ~~~
 
-Khả năng build nhiều platform phụ thuộc BuildKit, builder và cấu hình môi trường. Một số platform cần emulation hoặc builder chạy trên kiến trúc phù hợp. Không giả định image build trên amd64 luôn chạy native trên arm64.
+Multi-platform build capability depends on BuildKit, the builder, and environment configuration. Some platforms require emulation or builders running on the matching architecture. Never assume an image built on `amd64` will run natively on `arm64`.
 
-Kiểm tra platform image:
+Check an image's platform:
 
 ~~~bash
 docker image inspect --format '{{.Os}}/{{.Architecture}}' local/catalog-api:dev
 ~~~
 
-## 10. Điều khiển pull và build bằng Docker Compose CLI
+## 10. Controlling Pull and Build with the Docker Compose CLI
 
-Các lệnh CLI thường dùng:
+Common CLI commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| docker compose pull | Pull image của các service có image reference |
-| docker compose build | Build các service có cấu hình build |
-| docker compose build api worker | Chỉ build các service được chỉ định |
-| docker compose build --no-cache api | Build service mà không dùng cache build thông thường |
-| docker compose build --pull api | Cố gắng pull base image mới hơn khi build |
-| docker compose up -d | Tạo/cập nhật và chạy service |
-| docker compose up -d --build | Build các service cần build trước khi khởi chạy |
-| docker compose up -d --no-build | Không build image trong lần up đó |
+| `docker compose pull` | Pull images for services that have an image reference |
+| `docker compose build` | Build services that have a build configuration |
+| `docker compose build api worker` | Build only the specified services |
+| `docker compose build --no-cache api` | Build a service without using standard build cache |
+| `docker compose build --pull api` | Attempt to pull a newer base image when building |
+| `docker compose up -d` | Create/update and run services |
+| `docker compose up -d --build` | Build buildable services before starting them |
+| `docker compose up -d --no-build` | Do not build images during that `up` invocation |
 
-### Chỉ pull image có sẵn
+### Pulling Only Prebuilt Images
 
 ~~~bash
 docker compose pull proxy database broker
 docker compose up -d --no-build
 ~~~
 
-Các service này cần có image reference. Nếu service chỉ khai báo build và không có image reference phù hợp, lệnh pull không thay thế được bước build.
+These services require image references. If a service declares only `build` without a suitable image reference, `pull` cannot substitute for the build step.
 
-### Chỉ build các service ứng dụng
+### Building Only Application Services
 
 ~~~bash
 docker compose build api worker
 docker compose up -d --no-build
 ~~~
 
-Quy trình này tách bước build khỏi bước chạy. Nó hữu ích trong pipeline muốn kiểm tra hoặc scan image sau build trước khi tạo container.
+This workflow separates building from running. It is useful in pipelines that want to inspect or scan built images before creating containers.
 
-### Build và chạy trong một lệnh
+### Build and Run in One Command
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Lệnh này thuận tiện trong môi trường phát triển. Trong production, có thể build và kiểm tra image ở pipeline riêng, đẩy image lên registry rồi triển khai bằng image tag/digest đã phê duyệt.
+This command is convenient in development environments. In production, you can build and verify images in a separate pipeline, push them to a registry, and deploy using approved image tags or digests.
 
-## 11. Hiểu pull_policy khi có image và build
+## 11. Understanding `pull_policy` When Both `image` and `build` Are Present
 
-pull_policy quyết định Compose xử lý việc lấy image từ registry như thế nào. Một số giá trị thường gặp:
+`pull_policy` controls how Compose handles retrieving images from a registry. Common values:
 
-- always: luôn pull image theo reference trước khi chạy.
-- missing: chỉ pull khi image chưa có cục bộ; đây là hành vi mặc định phổ biến, với một số ngoại lệ như tag latest.
-- never: không pull; yêu cầu image đã có cục bộ.
-- build: build image từ source theo cấu hình build.
+- `always`: always pull the image by reference before running.
+- `missing`: pull only if the image is not present locally; this is a common default, with certain exceptions such as the `latest` tag.
+- `never`: do not pull; require the image to exist locally.
+- `build`: build the image from source per the build configuration.
 
-Ví dụ phát triển:
+Development example:
 
 ~~~yaml
 services:
@@ -483,7 +483,7 @@ services:
       context: ./api
 ~~~
 
-Ví dụ triển khai image đã phát hành:
+Released-image deployment example:
 
 ~~~yaml
 services:
@@ -492,15 +492,15 @@ services:
     pull_policy: always
 ~~~
 
-Chính sách thực tế cần phù hợp với phiên bản Compose đang sử dụng. Với môi trường offline, pull_policy: never có thể phù hợp nếu image đã được nạp hoặc build sẵn ở máy đích. Nếu image không tồn tại cục bộ, Compose sẽ không thể tự lấy image từ registry.
+The actual policy must match the Compose version in use. In offline environments, `pull_policy: never` can be appropriate once images are loaded or built on the target machine. If the image does not exist locally, Compose cannot fetch it from a registry.
 
-## 12. Build secrets và SSH cho service cần dependency riêng tư
+## 12. Build Secrets and SSH for Services with Private Dependencies
 
-Một số Dockerfile cần truy cập package registry hoặc Git repository riêng tư. Không đưa token hoặc private key vào build.args, ENV hay COPY.
+Some Dockerfiles must access private package registries or Git repositories. Never place tokens or private keys in `build.args`, `ENV`, or `COPY`.
 
-Compose hỗ trợ khai báo build secret và SSH mount khi builder tương ứng hỗ trợ.
+Compose supports declaring build secrets and SSH mounts when supported by the builder.
 
-Ví dụ cấu hình secret:
+Example secret configuration:
 
 ~~~yaml
 services:
@@ -527,9 +527,9 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
 COPY . .
 ~~~
 
-Secret chỉ được mount cho bước RUN cần dùng. Không in nội dung secret ra log và không sao chép nó vào filesystem image.
+The secret is mounted only for the `RUN` step that requires it. Do not print secret contents to logs or copy them into the image filesystem.
 
-Với SSH agent:
+With an SSH agent:
 
 ~~~yaml
 services:
@@ -540,17 +540,17 @@ services:
         - default
 ~~~
 
-Dockerfile có thể dùng:
+The Dockerfile can use:
 
 ~~~dockerfile
 RUN --mount=type=ssh git clone git@example.com:team/private-library.git
 ~~~
 
-Credential phải được cấp qua agent hoặc secret store của môi trường build. Giới hạn quyền của key và chỉ cấp cho job/build đáng tin cậy.
+Credentials must be supplied via an agent or secret store in the build environment. Limit key permissions and grant access only to trusted jobs/builds.
 
-## 13. Build cache và tái lập kết quả
+## 13. Build Cache and Reproducible Results
 
-BuildKit có thể tái sử dụng cache giữa các lần build. Cấu hình build có thể khai báo cache source và destination:
+BuildKit can reuse cache across builds. Build configuration can specify cache sources and destinations:
 
 ~~~yaml
 services:
@@ -563,34 +563,34 @@ services:
         - type=registry,ref=registry.example.com/cache/api:build,mode=max
 ~~~
 
-Khả năng cache phụ thuộc builder và loại backend. Trong pipeline, cache giúp giảm thời gian build nhưng không thay thế việc pin dependency và kiểm tra artifact.
+Caching capabilities depend on the builder and backend type. In pipelines, caching shortens build times but does not replace pinning dependencies and verifying artifacts.
 
-Để kết quả có thể tái lập:
+To achieve reproducible results:
 
-- Pin base image bằng tag có quản lý hoặc digest khi cần độ ổn định cao.
-- Khóa phiên bản dependency bằng lockfile.
-- Tránh tải dependency không cố định từ nhánh thay đổi.
-- Dùng build context gọn và .dockerignore rõ ràng.
-- Ghi nhận image digest sau khi build/push.
-- Tách build argument không nhạy cảm khỏi secret.
+- Pin base images with managed tags or digests when high stability is required.
+- Lock dependency versions using lockfiles.
+- Avoid downloading unpinned dependencies from moving branches.
+- Keep build contexts slim with clear `.dockerignore` files.
+- Record the image digest after building/pushing.
+- Separate non-sensitive build arguments from secrets.
 
-## 14. Kiểm tra cấu hình Compose trước khi build
+## 14. Checking Compose Configuration Before Building
 
-Trước khi chạy, có thể kiểm tra danh sách service:
+Before running, inspect the service list:
 
 ~~~bash
 docker compose config --services
 ~~~
 
-Xem cấu hình đã được Compose hợp nhất:
+View the merged Compose configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh này hữu ích để phát hiện lỗi YAML, biến môi trường chưa được thay thế hoặc đường dẫn cấu hình không như mong muốn. Cần cẩn thận khi xuất cấu hình đã resolve nếu file có chứa giá trị nhạy cảm.
+This command is useful for catching YAML errors, unresolved environment variables, or unexpected configuration paths. Exercise caution when outputting resolved configurations if the file contains sensitive values.
 
-Kiểm tra cấu hình build và service:
+Verify build configuration and services:
 
 ~~~bash
 docker compose config --quiet
@@ -598,40 +598,40 @@ docker compose build --progress=plain api
 docker compose images
 ~~~
 
---progress=plain giúp xem log build theo từng bước. Log có thể chứa thông tin mà script build in ra; không để Dockerfile in credential.
+`--progress=plain` lets you read build logs step by step. Logs may contain whatever build scripts print; ensure the Dockerfile never outputs credentials.
 
-Sau build, kiểm tra image:
+After building, inspect the image:
 
 ~~~bash
 docker image ls
 docker image inspect local/api:dev
 ~~~
 
-Nếu image không có tên như dự kiến, xem image trong service, project name và output của docker compose images.
+If the image does not have the expected name, check the service's `image` field, the project name, and the output of `docker compose images`.
 
-## 15. Những lỗi cấu hình thường gặp
+## 15. Common Configuration Mistakes
 
-**Đường dẫn context không đúng.** Compose không tìm thấy Dockerfile hoặc COPY không tìm thấy file vì context khác với dự kiến. Kiểm tra context và cấu trúc thư mục.
+**Incorrect context path.** Compose cannot find the Dockerfile or `COPY` fails to find files because the context differs from expectations. Verify `context` and directory layout.
 
-**Chọn sai Dockerfile.** Nhiều service dùng chung repository nhưng mỗi service cần Dockerfile khác. Khai báo build.dockerfile rõ ràng.
+**Wrong Dockerfile selected.** Multiple services share a repository, yet each needs a different Dockerfile. Declare `build.dockerfile` explicitly.
 
-**Đưa quá nhiều file vào context.** Context ở repository root có thể gửi cả thư mục build output, .git, secret hoặc dependency cục bộ. Thu hẹp context và thêm .dockerignore.
+**Including too many files in the context.** Using the repository root as context can send build outputs, `.git`, secrets, or local dependencies. Narrow the context and add `.dockerignore`.
 
-**Khai báo image nhưng nghĩ Compose sẽ tự build source.** Trường image một mình chỉ tham chiếu image. Cần khai báo build nếu service phải được build từ Dockerfile.
+**Declaring `image` while expecting Compose to build source automatically.** The `image` field alone only references an image. Declare `build` if the service must be built from a Dockerfile.
 
-**Khai báo build nhưng quên tag image cần phát hành.** Nếu muốn push hoặc tham chiếu image theo tên ổn định, khai báo image rõ ràng.
+**Declaring `build` without tagging the release image.** If you need to push or reference the image by a stable name, declare `image` explicitly.
 
-**Image tag trùng giữa các service.** Hai service có thể vô tình ghi đè hoặc dùng nhầm cùng tag. Chọn tên/tag riêng theo service và phiên bản.
+**Colliding image tags between services.** Two services may accidentally overwrite or reference the same tag. Choose distinct names/tags per service and version.
 
-**Nhầm build args với secret.** Build args không phải kênh truyền credential. Dùng secret mount hoặc SSH mount.
+**Confusing build args with secrets.** Build args are not a channel for credentials. Use secret mounts or SSH mounts.
 
-**Dùng pull_policy: never khi image chưa có.** Compose không pull image và service không thể khởi chạy nếu image chưa được nạp hoặc build.
+**Using `pull_policy: never` when the image is missing.** Compose will not pull the image and the service cannot start if the image has not been loaded or built.
 
-**Build trên sai platform.** Image có thể được build cho kiến trúc không tương thích với máy chạy. Kiểm tra platform và metadata image.
+**Building for the wrong platform.** An image may be built for an architecture incompatible with the target host. Check platform settings and image metadata.
 
-## 16. Thực hành: Compose kết hợp image có sẵn và service tự build
+## 16. Hands-On: Combining Prebuilt Images and Self-Built Services in Compose
 
-Giả sử repository có cấu trúc:
+Suppose a repository has the following layout:
 
 ~~~text
 catalog-platform/
@@ -646,7 +646,7 @@ catalog-platform/
     src/
 ~~~
 
-Tạo compose.yaml:
+Create `compose.yaml`:
 
 ~~~yaml
 services:
@@ -687,20 +687,20 @@ volumes:
   catalog-data:
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- proxy và database dùng image có sẵn.
-- api build từ ./api và gắn tag local/catalog-api:dev.
-- worker build từ ./worker và gắn tag local/catalog-worker:dev.
-- database lưu dữ liệu trong named volume catalog-data.
+- `proxy` and `database` use prebuilt images.
+- `api` builds from `./api` and is tagged `local/catalog-api:dev`.
+- `worker` builds from `./worker` and is tagged `local/catalog-worker:dev`.
+- `database` persists data in the named volume `catalog-data`.
 
-Build hai service ứng dụng:
+Build the two application services:
 
 ~~~bash
 docker compose build api worker
 ~~~
 
-Kiểm tra image:
+Inspect the images:
 
 ~~~bash
 docker compose images
@@ -708,68 +708,68 @@ docker image inspect local/catalog-api:dev
 docker image inspect local/catalog-worker:dev
 ~~~
 
-Pull các image nền tảng:
+Pull the infrastructure images:
 
 ~~~bash
 docker compose pull proxy database
 ~~~
 
-Khởi chạy stack mà không build lại:
+Start the stack without rebuilding:
 
 ~~~bash
 docker compose up -d --no-build
 ~~~
 
-Kiểm tra trạng thái và log:
+Check status and logs:
 
 ~~~bash
 docker compose ps
 docker compose logs --tail=100 api worker
 ~~~
 
-Khi muốn build lại service ứng dụng trong môi trường phát triển:
+When you want to rebuild application services in development:
 
 ~~~bash
 docker compose up -d --build api worker
 ~~~
 
-## 17. Quyết định image hay build theo môi trường
+## 17. Deciding Between `image` and `build` by Environment
 
-Cùng một service có thể được triển khai theo hai chiến lược khác nhau tùy giai đoạn.
+The same service can follow different strategies depending on the stage.
 
-| Môi trường | Cách làm thường phù hợp | Lý do |
+| Environment | Typical Approach | Reason |
 |---|---|---|
-| Phát triển local | build hoặc image kết hợp build | Sửa source và build nhanh |
-| CI | Build từ Dockerfile, scan và gắn tag theo commit/release | Tạo artifact có thể truy vết |
-| Kiểm thử tích hợp | Dùng đúng image vừa build hoặc image theo digest | Kiểm thử artifact sẽ phát hành |
-| Production | Thường chỉ khai báo image theo tag/digest đã phê duyệt | Tách build khỏi triển khai, kiểm soát nguồn image |
-| Mạng cô lập | Dùng image đã nạp từ archive hoặc registry nội bộ | Không phụ thuộc registry Internet |
+| Local development | `build` or `image` combined with `build` | Edit source and rebuild quickly |
+| CI | Build from Dockerfile, scan, and tag by commit/release | Produce traceable artifacts |
+| Integration testing | Use the freshly built image or reference by digest | Test the exact artifact to be released |
+| Production | Typically declare `image` only by approved tag/digest | Separate building from deployment; control image provenance |
+| Air-gapped network | Use images loaded from archives or an internal registry | Avoid dependency on public Internet registries |
 
-Không có một cách khai báo duy nhất phù hợp cho mọi service. Database và reverse proxy thường dùng image được duy trì riêng; service ứng dụng thường được build từ Dockerfile trong pipeline. Quan trọng là xác định rõ artifact nào được build, artifact nào được pull và image nào thực sự chạy.
+No single declaration fits every service. Databases and reverse proxies generally use independently maintained images; application services are typically built from Dockerfiles in a pipeline. What matters is knowing clearly which artifacts are built, which are pulled, and which images actually run.
 
-## 18. Kiểm tra mức độ hiểu bài
+## 18. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Một service chỉ khai báo image: postgres:16. Compose lấy image từ đâu và cần cấu hình gì nếu máy không có mạng?
-2. Một service khai báo build: ./api nhưng không có image. Compose dùng context nào và image đầu ra được đặt tên ra sao?
-3. Vì sao nên khai báo cả image và build cho service cần tạo image có tag ổn định?
-4. Hai service trong cùng repository dùng hai Dockerfile khác nhau. Hãy viết cấu hình build.context và build.dockerfile phù hợp.
-5. Vì sao COPY trong Dockerfile được tính tương đối với build context thay vì thư mục chứa Dockerfile?
-6. Một service cần token để tải package riêng tư. Vì sao không truyền token qua build.args và nên dùng cơ chế nào?
-7. Khi nào dùng docker compose pull, docker compose build, docker compose up --build và docker compose up --no-build?
-8. Hai service vô tình dùng cùng image tag nhưng có Dockerfile khác nhau. Rủi ro là gì và cách đặt tag ra sao?
-9. Vì sao production thường triển khai image theo digest hoặc tag phát hành thay vì build lại source trên máy production?
-10. Một image được build cho linux/amd64 nhưng host là linux/arm64. Cần kiểm tra và xử lý gì?
+1. A service declares only `image: postgres:16`. Where does Compose obtain the image, and what configuration is needed if the machine is offline?
+2. A service declares `build: ./api` with no `image` field. Which context does Compose use, and how is the output image named?
+3. Why should both `image` and `build` be declared for a service whose built image needs a stable tag?
+4. Two services in the same repository use two different Dockerfiles. Write an appropriate `build.context` and `build.dockerfile` configuration.
+5. Why are `COPY` paths in a Dockerfile resolved relative to the build context rather than the Dockerfile's directory?
+6. A service needs a token to download private packages. Why should the token not be passed via `build.args`, and which mechanism should be used instead?
+7. When should you use `docker compose pull`, `docker compose build`, `docker compose up --build`, and `docker compose up --no-build`?
+8. Two services accidentally share the same image tag while having different Dockerfiles. What is the risk, and how should tags be structured?
+9. Why does production typically deploy images by digest or release tag rather than rebuilding source code on production machines?
+10. An image is built for `linux/amd64`, while the host is `linux/arm64`. What needs to be checked and handled?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- image chỉ định image mà service sử dụng; build mô tả cách tạo image từ context và Dockerfile.
-- Có thể dùng image có sẵn, chỉ build, hoặc khai báo cả image và build cho từng service.
-- build.context xác định tập file builder được phép tham chiếu; build.dockerfile chọn Dockerfile dùng để build.
-- Đường dẫn trong COPY được tính từ build context, không phải từ thư mục chứa Dockerfile.
-- Dùng image để đặt tên/tag image đầu ra ổn định khi cần phát hành hoặc push lên registry.
-- Dùng pull_policy để làm rõ Compose nên pull hay build khi cả image và build cùng xuất hiện.
-- Build arguments dành cho tham số không nhạy cảm; dùng build secret hoặc SSH mount cho credential.
-- Kiểm tra cấu hình bằng docker compose config, build đúng service và xác minh image trước khi triển khai.
-- Phát triển có thể build tại chỗ; production thường dùng image đã được build, kiểm tra và phê duyệt trong pipeline.
+- `image` specifies the image used by a service; `build` describes how to create an image from a context and Dockerfile.
+- Each service can use a prebuilt image, build only, or declare both `image` and `build`.
+- `build.context` defines the file set the builder may reference; `build.dockerfile` selects the Dockerfile used for the build.
+- Paths in `COPY` are evaluated from the build context, not from the Dockerfile directory.
+- Use `image` to assign a stable output image name/tag when releasing or pushing to a registry.
+- Use `pull_policy` to clarify whether Compose should pull or build when both `image` and `build` are present.
+- Build arguments are for non-sensitive parameters; use build secrets or SSH mounts for credentials.
+- Validate configuration with `docker compose config`, build the intended services, and verify images before deploying.
+- Development may build locally; production typically uses images built, verified, and approved in a pipeline.

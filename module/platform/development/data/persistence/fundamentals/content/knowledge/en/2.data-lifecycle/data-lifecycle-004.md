@@ -1,33 +1,33 @@
-# Phân biệt trạng thái trong đối tượng với trạng thái đã lưu
+# Distinguishing In-Object State from Persisted State
 
-## 1. Vấn đề trong vòng đời dữ liệu
+## 1. The Problem in the Data Lifecycle
 
-Một đối tượng Java có thể thay đổi trong bộ nhớ ngay lập tức, nhưng thay đổi ấy chưa chắc đã được ghi xuống cơ sở dữ liệu; ngay cả khi câu lệnh SQL đã chạy, giao dịch vẫn có thể **chưa commit** hoặc bị rollback. Đây là khác biệt nền tảng khi thiết kế persistence.
+A Java object can change in memory instantaneously, yet that change is not necessarily written to the database; even after SQL statements have executed, the transaction may still be **uncommitted** or be rolled back. This is a fundamental distinction when designing persistence.
 
-Ví dụ, ứng dụng xử lý đơn hàng:
+For example, an application processing an order:
 
 ```java
 Order order = repository.findById(orderId);
 order.setStatus(OrderStatus.PAID);
 ```
 
-Sau dòng `setStatus`, câu trả lời chắc chắn duy nhất là: **đối tượng `order` trong tiến trình Java hiện đang có `status = PAID`**. Để biết trạng thái đã được lưu hay chưa, phải xét cách repository hoạt động, đối tượng có được quản lý bởi ORM không, transaction đang ở giai đoạn nào và lệnh commit có thành công không.
+After the `setStatus` line, the only guaranteed truth is: **the `order` object inside the Java process currently has `status = PAID`**. To know whether the state has been persisted, you must inspect how the repository works, whether the object is managed by an ORM, what stage the transaction is in, and whether the commit succeeded.
 
-Nếu bỏ qua các mốc này, ứng dụng rất dễ:
+Ignoring these boundaries makes it easy for an application to:
 
-- Phản hồi “đã thanh toán” dù giao dịch bị rollback.
-- Gửi email xác nhận khi bản ghi trong database vẫn là “chưa thanh toán”.
-- Dùng lại đối tượng có dữ liệu cũ, ghi đè thay đổi của một yêu cầu khác.
-- Nhầm việc có ID hoặc đã gọi `save()` với dữ liệu đã bền vững sau sự cố.
-- Trả thông tin mới từ bộ nhớ trong khi client khác đọc database hoặc read replica vẫn thấy giá trị cũ.
+- Respond "paid" even though the transaction rolled back.
+- Send a confirmation email while the database record still reads "unpaid."
+- Reuse an object containing stale data, overwriting another request's changes.
+- Confuse having an ID or calling `save()` with data being durable after a crash.
+- Return fresh information from memory while another client reading the database or a read replica still sees the old value.
 
-Trong chủ đề **vòng đời dữ liệu**, ta cần theo dõi một thay đổi từ lúc phát sinh trong Java, đi qua ranh giới persistence, được giao dịch xác nhận và trở thành dữ liệu mà các lần đọc sau có thể quan sát.
+Within the **data lifecycle** topic, we must track a change from the moment it arises in Java, crosses the persistence boundary, is confirmed by a transaction, and becomes data observable by subsequent reads.
 
-## 2. Hai loại trạng thái cần gọi đúng tên
+## 2. Two Kinds of State to Name Precisely
 
-### 2.1. Trạng thái trong đối tượng (in-memory object state)
+### 2.1. In-Memory Object State
 
-Đây là tập giá trị của các field đang có trong một đối tượng cụ thể ở một thời điểm:
+This is the set of field values currently held inside a specific object at a given moment:
 
 ```java
 public final class Order {
@@ -43,7 +43,7 @@ public final class Order {
 
     public void markPaid() {
         if (!"NEW".equals(status)) {
-            throw new IllegalStateException("Chi don NEW moi duoc danh dau PAID");
+            throw new IllegalStateException("Only NEW orders can be marked PAID");
         }
         this.status = "PAID";
     }
@@ -54,86 +54,86 @@ public final class Order {
 }
 ```
 
-Một lệnh `markPaid()` chỉ sửa đối tượng `Order` đang được gọi. Nó không tự tạo SQL, không bảo đảm database được cập nhật và không làm các đối tượng `Order` khác cùng ID đổi giá trị.
+Calling `markPaid()` only modifies the `Order` instance invoked. It does not automatically generate SQL, does not guarantee the database is updated, and does not change the values of other `Order` instances sharing the same ID.
 
-Đối tượng nằm trong heap của JVM; khi process kết thúc, bộ nhớ đó mất đi. Đối tượng còn có thể là một bản sao đã đọc từ trước, không còn khớp với database do tiến trình khác vừa commit.
+The object lives on the JVM heap; when the process exits, that memory is gone. The object may also be a previously read copy that no longer matches the database because another process just committed.
 
-### 2.2. Trạng thái đã lưu (persisted state)
+### 2.2. Persisted State
 
-Đây là dữ liệu được hệ thống lưu trữ quản lý theo quy tắc transaction, schema và mô hình độ bền đã cấu hình. Với database quan hệ, trạng thái thường được biểu diễn bằng một hoặc nhiều hàng; với object storage, file hoặc kho key-value, có những cơ chế xác nhận ghi tương ứng.
+This is data managed by the storage system according to configured transaction, schema, and durability rules. In a relational database, state is typically represented by one or more rows; in object storage, files, or key-value stores, corresponding write-acknowledgment mechanisms apply.
 
-“Đã lưu” phải đi kèm **mốc bảo đảm cụ thể**:
+"Persisted" must be accompanied by a **specific guarantee milestone**:
 
-1. Đã tạo hoặc sửa giá trị trong đối tượng Java.
-2. Đã đăng ký thay đổi với lớp persistence/ORM.
-3. Đã gửi SQL đến database hoặc ghi thay đổi trong transaction.
-4. Đã nhận xác nhận `COMMIT` theo cấu hình của database.
-5. Đã được hệ thống nhân bản, sao lưu hoặc đồng bộ sang nơi khác theo những cam kết bổ sung.
+1. Value created or modified in a Java object.
+2. Change registered with the persistence/ORM layer.
+3. SQL sent to the database or change written inside a transaction.
+4. `COMMIT` confirmation received according to the database's configuration.
+5. Replicated, backed up, or synchronized elsewhere under additional guarantees.
 
-Năm mốc trên **không tương đương nhau**. Trong phần lớn giao dịch JDBC/JPA thông thường, mốc `COMMIT` thành công là ranh giới ứng dụng dùng để xác nhận giao dịch đã hoàn tất; độ bền trong các sự cố khác nhau vẫn phụ thuộc cấu hình database, lưu trữ và replication.
+These five milestones **are not equivalent**. In most typical JDBC/JPA transactions, a successful `COMMIT` is the boundary an application uses to confirm transaction completion; durability across various failure modes still depends on database, storage, and replication configuration.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Khía cạnh | Trạng thái trong đối tượng | Trạng thái đã lưu trong database |
+| Aspect | In-Object State | Persisted State in Database |
 |---|---|---|
-| Nơi tồn tại | Heap của JVM, trong đối tượng cụ thể | Hệ lưu trữ quản lý bản ghi theo transaction |
-| Thời điểm thay đổi | Khi code gán field hoặc thực thi phương thức | Khi lớp truy cập dữ liệu gửi thao tác ghi; chỉ thành kết quả đã commit khi giao dịch hoàn tất |
-| Phạm vi quan sát | Các tham chiếu tới đúng đối tượng đó | Những phiên/giao dịch được phép đọc theo isolation và độ trễ đồng bộ |
-| Vòng đời | Gắn với object, garbage collection và process | Gắn với quy tắc lưu trữ, commit, retention và khôi phục |
-| Khả năng rollback | Java không tự đảo ngược field đã sửa | Transaction có thể rollback thay đổi chưa commit |
-| Xung đột cập nhật | Không tự biết có writer khác đang thay đổi dữ liệu | Có thể kiểm soát bằng constraint, lock, version và isolation |
-| Ví dụ | `order.getStatus()` trả `"PAID"` | `SELECT status FROM orders WHERE id = ?` trả trạng thái theo góc nhìn transaction đọc |
+| Where it lives | JVM heap, inside a specific object instance | Storage engine managing records transactionally |
+| When it changes | When code assigns fields or invokes methods | When the data-access layer sends writes; becomes committed outcome only when the transaction completes |
+| Visibility scope | References to that exact object | Sessions/transactions permitted to read per isolation and sync lag |
+| Lifecycle | Tied to object, garbage collection, and process | Tied to storage rules, commit, retention, and recovery |
+| Rollback behavior | Java does not automatically revert modified fields | Transaction can roll back uncommitted changes |
+| Update conflicts | Unaware of other writers modifying data | Controllable via constraints, locks, versions, and isolation |
+| Example | `order.getStatus()` returns `"PAID"` | `SELECT status FROM orders WHERE id = ?` returns status from the reading transaction's perspective |
 
-Không nên gọi mọi giá trị do Java đang giữ là “nguồn sự thật”. Với dữ liệu đơn hàng, database giao dịch thường là **nguồn dữ liệu có thẩm quyền**; object, cache và read model là những cách biểu diễn có thể chậm hoặc lệch so với nguồn đó.
+Do not call every value held by Java the "source of truth." For order data, the transactional database is usually the **authoritative data source**; objects, caches, and read models are representations that can lag behind or diverge from that source.
 
-## 3. Các mốc trong một giao dịch
+## 3. Milestones Inside a Transaction
 
-Giả sử database đang có đơn hàng `O-1` với `status = NEW`.
+Suppose the database currently has order `O-1` with `status = NEW`.
 
-| Mốc | Điều ứng dụng thực hiện | Object trong JVM | Database (phiên ghi) | Phiên đọc độc lập, ví dụ `READ COMMITTED` |
+| Milestone | Application Action | Object in JVM | Database (Write Session) | Independent Read Session, e.g., `READ COMMITTED` |
 |---|---|---|---|---|
-| T0 | Đọc đơn từ database | `NEW` | `NEW` | `NEW` |
-| T1 | Gán `order.status = PAID` | `PAID` | Vẫn `NEW` nếu chưa phát SQL | `NEW` |
-| T2 | Gửi lệnh `UPDATE` trong transaction | `PAID` | Có thay đổi **chưa commit** thành `PAID` | Thường vẫn thấy `NEW` |
-| T3a | `ROLLBACK` | Vẫn `PAID` nếu không tự khôi phục object | Trở về `NEW` | `NEW` |
-| T3b | `COMMIT` thành công, thay cho T3a | `PAID` | `PAID` đã commit | Lần đọc mới theo `READ COMMITTED` thường thấy `PAID` |
-| T4 | Tiến trình khác sửa `PAID → REFUNDED` và commit | Object cũ vẫn `PAID` | `REFUNDED` | Đọc mới thấy `REFUNDED` |
+| T0 | Read order from database | `NEW` | `NEW` | `NEW` |
+| T1 | Set `order.status = PAID` | `PAID` | Still `NEW` if no SQL sent yet | `NEW` |
+| T2 | Send `UPDATE` in transaction | `PAID` | Has **uncommitted** change to `PAID` | Typically still sees `NEW` |
+| T3a | `ROLLBACK` | Still `PAID` unless object manually restored | Reverts to `NEW` | `NEW` |
+| T3b | `COMMIT` succeeds, instead of T3a | `PAID` | `PAID` committed | New read under `READ COMMITTED` typically sees `PAID` |
+| T4 | Another process updates `PAID → REFUNDED` and commits | Old object still `PAID` | `REFUNDED` | New read sees `REFUNDED` |
 
-Các nhánh T3a và T3b **loại trừ nhau** trong cùng giao dịch. Bảng nêu cách PostgreSQL với `READ COMMITTED` hoạt động trong trường hợp thông thường; cơ sở dữ liệu, isolation và cách đọc khác có thể cho kết quả quan sát khác.
+Branches T3a and T3b are **mutually exclusive** within the same transaction. The table describes typical PostgreSQL behavior under `READ COMMITTED`; other databases, isolation levels, and read paths may yield different observations.
 
 ```mermaid
 sequenceDiagram
     participant J as Java object
     participant P as Repository/ORM
     participant D as Database transaction
-    participant R as Phiên đọc khác
+    participant R as Another read session
 
-    Note over J,R: Ban đầu status = NEW
+    Note over J,R: Initially status = NEW
     J->>J: setStatus(PAID)
-    Note over J: Bộ nhớ = PAID
-    J->>P: Yêu cầu ghi dữ liệu
+    Note over J: Memory = PAID
+    J->>P: Request data write
     P->>D: UPDATE status = PAID
-    Note over D: Thay đổi chưa commit
-    R->>D: SELECT theo READ COMMITTED
+    Note over D: Uncommitted change
+    R->>D: SELECT under READ COMMITTED
     D-->>R: NEW
     P->>D: COMMIT
-    D-->>P: Thành công
-    R->>D: SELECT mới
+    D-->>P: Success
+    R->>D: Fresh SELECT
     D-->>R: PAID
 ```
 
-Điểm cần ghi nhớ:
+Key takeaways:
 
-- **Field đã đổi ≠ SQL đã chạy.**
-- **SQL đã chạy ≠ transaction đã commit.**
-- **Transaction commit ≠ mọi cache/replica/người đọc lập tức quan sát cùng giá trị.**
-- **Rollback ở database ≠ tự hoàn nguyên mọi đối tượng Java đã sửa.**
+- **Field changed ≠ SQL executed.**
+- **SQL executed ≠ transaction committed.**
+- **Transaction committed ≠ every cache/replica/reader immediately observes the same value.**
+- **Database rollback ≠ automatically reverting all mutated Java objects.**
 
-## 4. JDBC: ranh giới bộ nhớ và database hiện rõ
+## 4. JDBC: Making the Boundary Between Memory and Database Explicit
 
-Trong JDBC thuần, sửa POJO không tự ghi database. Phải chủ động viết lệnh `INSERT`, `UPDATE` hoặc `DELETE`, quản lý transaction và kiểm tra kết quả.
+In plain JDBC, mutating a POJO does not automatically write to the database. You must explicitly write `INSERT`, `UPDATE`, or `DELETE` statements, manage transactions, and inspect results.
 
-### 4.1. Lược đồ mẫu cho đơn hàng
+### 4.1. Sample Schema for Orders
 
 ```sql
 CREATE TABLE orders (
@@ -145,11 +145,11 @@ CREATE TABLE orders (
 );
 ```
 
-Cột `version` cho biết phiên bản dữ liệu đã commit mà chương trình đọc lần trước. Điều kiện cập nhật theo `version` giúp tránh **lost update** khi hai phiên cùng sửa một hàng dựa trên ảnh chụp dữ liệu cũ.
+The `version` column indicates which committed version of the data the program read previously. Conditioning updates on `version` prevents **lost updates** when two sessions edit the same row based on an older snapshot.
 
-### 4.2. Cập nhật có kiểm soát và trả kết quả sau commit
+### 4.2. Controlled Update and Returning Result After Commit
 
-Ví dụ dùng PostgreSQL, một bản chụp bất biến `OrderSnapshot` giúp tách rõ ý định thay đổi khỏi dữ liệu đã xác nhận:
+In this PostgreSQL example, an immutable `OrderSnapshot` helps separate intended modifications from confirmed data:
 
 ```java
 import javax.sql.DataSource;
@@ -167,7 +167,7 @@ public final class OrderRepository {
 
     public OrderSnapshot markPaid(OrderSnapshot current) throws SQLException {
         if (!"NEW".equals(current.status())) {
-            throw new IllegalStateException("Don hang khong o trang thai NEW");
+            throw new IllegalStateException("Order is not in NEW status");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -189,13 +189,13 @@ public final class OrderRepository {
 
                 if (affected != 1) {
                     throw new IllegalStateException(
-                        "Don hang da bi thay doi hoac khong ton tai; can tai lai");
+                        "Order was modified or does not exist; reload required");
                 }
 
-                // Moi chi ghi trong transaction. Chua duoc xem la commit.
+                // Written only within transaction. Not yet considered committed.
                 connection.commit();
 
-                // Chi tao ket qua PAID sau khi commit() tra ve thanh cong.
+                // Only construct the PAID result after commit() returns successfully.
                 return new OrderSnapshot(
                     current.id(), "PAID", current.version() + 1);
             } catch (SQLException | RuntimeException e) {
@@ -211,64 +211,64 @@ public final class OrderRepository {
 }
 ```
 
-Đây là ví dụ một lần cập nhật đơn giản, không phải quy trình thanh toán hoàn chỉnh. Trong thực tế cần đặt quy tắc trạng thái và transaction ở tầng service phù hợp; nếu nhiều bảng phải cùng thay đổi, phải dùng **chung transaction** để các thao tác thành một đơn vị nguyên tử.
+This is a single simple update example, not a complete payment workflow. In production, place state rules and transactions at the appropriate service layer; when multiple tables must change together, use a **shared transaction** so the operations form an atomic unit.
 
-Chú ý:
+Note:
 
-- `executeUpdate() == 1` cho thấy database nhận và áp dụng câu lệnh **trong transaction hiện tại**; nó chưa chứng minh transaction đã commit.
-- `commit()` trả về thành công là điều kiện để phương thức trả một snapshot mới.
-- Nếu `commit()` phát sinh lỗi mạng hoặc timeout, **kết quả có thể không xác định**: database có thể đã commit dù ứng dụng không nhận phản hồi. Không mặc định “rollback chắc chắn đã xóa giao dịch”; cần tra cứu trạng thái bằng khóa nghiệp vụ/idempotency và đối soát.
-- Nếu hai caller cùng giữ `version = 3`, caller đầu cập nhật thành `4`; caller sau có `affected = 0`, buộc phải tải lại hoặc báo xung đột. Không tự động ghi đè bằng dữ liệu cũ.
+- `executeUpdate() == 1` indicates the database accepted and applied the statement **within the current transaction**; it does not prove the transaction has committed.
+- `commit()` returning successfully is the condition for the method to return a new snapshot.
+- If `commit()` throws a network error or timeout, **the outcome may be indeterminate**: the database may have committed even though the application received no response. Do not assume "rollback definitely erased the transaction"; look up state by business/idempotency key and reconcile.
+- If two callers both hold `version = 3`, the first caller updates it to `4`; the second caller gets `affected = 0` and must reload or report a conflict. Never silently overwrite with stale data.
 
-### 4.3. Điều gì xảy ra nếu sửa object trước rồi rollback?
+### 4.3. What Happens If You Mutate an Object First and Then Roll Back?
 
 ```java
 Order order = loadOrder();                 // status = NEW
-order.markPaid();                          // status = PAID trong JVM
+order.markPaid();                          // status = PAID in JVM
 
 try {
-    repository.update(order);              // Có thể ném lỗi; transaction rollback
+    repository.update(order);              // May throw; transaction rolls back
 } catch (Exception error) {
-    // order.getStatus() vẫn có thể là PAID!
-    // Cần đánh dấu trạng thái không còn đáng tin cậy,
-    // tải lại hoặc loại bỏ đối tượng và xử lý lỗi.
+    // order.getStatus() may still be PAID!
+    // Must mark state as untrusted,
+    // reload or discard the object, and handle the error.
 }
 ```
 
-Cơ chế rollback của JDBC tác động đến **database transaction**, không có khả năng tự đảo ngược một lệnh gán field bất kỳ ở Java. Nếu code dùng object này để quyết định gửi hàng hoặc phản hồi thanh toán, nó có thể ra quyết định sai.
+JDBC's rollback mechanism affects the **database transaction**; it cannot automatically undo arbitrary Java field assignments. If downstream code uses this object to decide whether to ship goods or report payment success, it can make wrong decisions.
 
-Thiết kế an toàn hơn là giữ đối tượng chứa **ý định thay đổi** hoặc snapshot bất biến, chỉ công bố kết quả mới sau khi ghi thành công; khi transaction lỗi, tải lại trạng thái từ nguồn dữ liệu có thẩm quyền trước khi tiếp tục.
+A safer design keeps objects representing **intended changes** or immutable snapshots, only publishing the new result after a successful write; when a transaction fails, reload state from the authoritative data source before continuing.
 
-### 4.4. Trường hợp auto-commit
+### 4.4. The Auto-Commit Case
 
-JDBC connection thường khởi đầu với `autoCommit = true`: mỗi câu lệnh SQL được commit riêng nếu hoàn tất thành công theo quy tắc driver/database. Nhưng một nghiệp vụ gồm **nhiều** câu lệnh không vì thế mà trở thành một transaction nguyên tử.
+A JDBC connection typically starts with `autoCommit = true`: each SQL statement commits individually if it completes successfully per driver/database rules. However, a business operation spanning **multiple** statements does not thereby become a single atomic transaction.
 
-Ví dụ:
+For example:
 
 ```java
-// Giả định connection đang autoCommit = true
-decreaseStock(connection);   // Câu lệnh có thể đã commit
-insertOrder(connection);     // Nếu lỗi, trừ tồn kho không tự rollback
+// Assuming connection has autoCommit = true
+decreaseStock(connection);   // Statement may already be committed
+insertOrder(connection);     // If this fails, stock deduction does not roll back automatically
 ```
 
-Nếu hai thao tác phải thành công cùng nhau, dùng `setAutoCommit(false)`, bao trùm bằng một transaction và `commit()` sau khi cả hai thành công. Ở các framework, cần hiểu transaction được quản lý tại đâu để không vô tình commit trước khi nghiệp vụ hoàn tất.
+If two operations must succeed together, use `setAutoCommit(false)`, wrap them in a single transaction, and `commit()` after both succeed. In frameworks, understand where transactions are demarcated so you do not accidentally commit before business logic finishes.
 
-## 5. ORM/JPA: object được quản lý vẫn chưa đồng nghĩa đã lưu bền vững
+## 5. ORM/JPA: Managed Objects Still Do Not Mean Durably Persisted
 
-ORM ánh xạ object Java với dữ liệu quan hệ và có thể tự phát SQL ở những thời điểm nhất định. Sự tiện lợi này cũng khiến hai loại trạng thái dễ bị nhầm.
+An ORM maps Java objects to relational data and can emit SQL automatically at certain points. This convenience also makes it easy to confuse the two kinds of state.
 
-### 5.1. Các trạng thái vòng đời của entity trong JPA
+### 5.1. Entity Lifecycle States in JPA
 
-| Trạng thái entity | Ý nghĩa | Điều cần nhớ về lưu dữ liệu |
+| Entity State | Meaning | Persistence Takeaways |
 |---|---|---|
-| **New / transient** | Object vừa được tạo, chưa thuộc persistence context | Chỉnh field không phát SQL |
-| **Managed / persistent** | Entity đang được một `EntityManager` quản lý | Dirty checking có thể đồng bộ thay đổi xuống DB khi flush; chưa chắc commit |
-| **Detached** | Entity từng được quản lý nhưng không còn gắn với persistence context hiện tại | Chỉnh field không tự được theo dõi; có thể chứa dữ liệu cũ |
-| **Removed** | Entity được đánh dấu để xóa trong context | Lệnh `DELETE` có thể chưa chạy hoặc chưa commit |
+| **New / transient** | Newly created object, not part of a persistence context | Editing fields emits no SQL |
+| **Managed / persistent** | Entity currently managed by an `EntityManager` | Dirty checking may sync changes to DB on flush; not yet committed |
+| **Detached** | Entity previously managed, no longer attached to current persistence context | Field edits are not tracked automatically; may hold stale data |
+| **Removed** | Entity marked for deletion in the context | `DELETE` statement may not have run or committed yet |
 
-**Managed** trong thuật ngữ JPA nói về **mối liên hệ với persistence context**, không khẳng định object đã được ghi bền vững xuống đĩa. Đối tượng `new` được gọi `persist()` thường chuyển sang managed, nhưng thời điểm chạy `INSERT` tùy chiến lược sinh khóa, provider và flush.
+**Managed** in JPA terminology describes **membership in a persistence context**, not a claim that the object has been durably written to disk. Calling `persist()` on a `new` object typically transitions it to managed, yet when `INSERT` executes depends on the key-generation strategy, provider, and flush timing.
 
-### 5.2. Ví dụ `persist`, dirty checking, `flush` và `commit`
+### 5.2. Example of `persist`, Dirty Checking, `flush`, and `commit`
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -281,14 +281,14 @@ try {
     order.setId(java.util.UUID.randomUUID());
     order.setStatus("NEW");
 
-    em.persist(order);              // Đăng ký entity với context
-    order.setStatus("PAID");         // Thay đổi entity managed
+    em.persist(order);              // Register entity with context
+    order.setStatus("PAID");         // Mutate managed entity
 
-    em.flush();                     // Đồng bộ thay đổi thành SQL
-    // Database có thể thấy PAID trong transaction hiện tại.
-    // Phiên khác thường chưa thấy; tx vẫn có thể rollback.
+    em.flush();                     // Synchronize changes to SQL
+    // Database can see PAID inside the current transaction.
+    // Other sessions usually do not yet; tx can still roll back.
 
-    tx.commit();                    // Ranh giới commit của transaction
+    tx.commit();                    // Transaction commit boundary
 } catch (RuntimeException error) {
     if (tx.isActive()) {
         tx.rollback();
@@ -299,84 +299,84 @@ try {
 }
 ```
 
-Ví dụ giả định `OrderEntity` là entity JPA hợp lệ có mapping và constructor phù hợp. Trong ứng dụng Spring/Jakarta EE, framework có thể quản lý `EntityManager` và transaction thay cho code thủ công. Dù quản lý bằng cách nào, sự khác biệt giữa thay đổi object, flush và commit vẫn tồn tại.
+This example assumes `OrderEntity` is a valid JPA entity with appropriate mapping and constructor. In Spring/Jakarta EE applications, the framework may manage `EntityManager` and transactions instead of manual code. Regardless of how they are managed, the distinction between object mutation, flush, and commit remains.
 
-Các khái niệm cần tách bạch:
+Concepts to keep separate:
 
-- **`persist(entity)`:** Đưa entity mới vào phạm vi quản lý; không đồng nghĩa transaction đã commit.
-- **Dirty checking:** Khi entity managed được sửa, ORM xác định những thay đổi cần ghi. Với entity detached, sửa field thường không được tự đồng bộ.
-- **`flush()`:** Đồng bộ pending changes của context thành thao tác database; **không commit**. Lỗi constraint có thể xuất hiện khi flush hoặc muộn hơn ở commit, tùy cách kiểm tra ràng buộc.
-- **`commit()`:** Đề nghị hoàn tất transaction; trước khi commit, provider có thể flush tự động theo flush mode.
-- **`refresh(entity)`:** Nạp lại trạng thái entity managed theo database và ngữ nghĩa transaction hiện tại; có thể ghi đè thay đổi chưa lưu trên object.
-- **`clear()` / `detach(entity)`:** Ngừng quản lý entity; object vẫn còn field trong Java nhưng không còn được dirty checking tự động.
-- **`merge(detached)`:** Sao chép trạng thái từ entity detached vào entity managed và trả về **managed instance**; object detached ban đầu không tự biến thành instance managed. Merge không giải quyết mọi xung đột concurrent update.
+- **`persist(entity)`:** Brings a new entity under management; does not mean the transaction has committed.
+- **Dirty checking:** When a managed entity is modified, the ORM detects changes needing persistence. For detached entities, field edits are typically not synchronized automatically.
+- **`flush()`:** Synchronizes pending context changes as database operations; **does not commit**. Constraint errors may surface at flush or later at commit, depending on constraint checking.
+- **`commit()`:** Requests completion of the transaction; prior to commit, the provider may auto-flush depending on the flush mode.
+- **`refresh(entity)`:** Reloads managed entity state from the database under current transaction semantics; can overwrite unsaved changes on the object.
+- **`clear()` / `detach(entity)`:** Stops managing the entity; the Java object keeps its fields in memory, but automatic dirty checking ceases.
+- **`merge(detached)`:** Copies state from a detached entity into a managed entity and returns the **managed instance**; the original detached object does not itself become managed. Merge does not resolve all concurrent update conflicts.
 
-Các hàm `save()` và `saveAndFlush()` của các thư viện repository không phải lệnh JPA chuẩn đồng nghĩa với `COMMIT`. Phải xem **transaction boundary** của framework/caller: một phương thức `save()` chạy trong transaction bên ngoài có thể trả về trước khi transaction đó commit.
+Repository library methods like `save()` and `saveAndFlush()` are not standard JPA commands synonymous with `COMMIT`. Check the **transaction boundary** of the framework/caller: a `save()` call running inside an outer transaction returns before that transaction commits.
 
-### 5.3. Vì sao “entity có ID” vẫn chưa chứng minh đã commit?
+### 5.3. Why "Entity Has an ID" Still Does Not Prove Commit
 
-ID có thể được:
+An ID can be:
 
-- Tạo trong Java (`UUID.randomUUID()`) trước khi phát SQL.
-- Cấp bởi sequence/database trước khi transaction commit.
-- Cấp khi `INSERT` được thực thi trong một transaction vẫn có thể rollback.
+- Generated in Java (`UUID.randomUUID()`) before any SQL is emitted.
+- Allocated by a database sequence before the transaction commits.
+- Assigned when `INSERT` executes inside a transaction that can still roll back.
 
-Vì vậy kiểm tra `entity.getId() != null` không đủ để quyết định phát hành thông báo “đơn đã được lưu thành công”. Cần xác định kết quả transaction và điều kiện đảm bảo từ dữ liệu có thẩm quyền.
+Therefore, checking `entity.getId() != null` is insufficient to trigger an "order saved successfully" notification. You must verify the transaction outcome and guarantees from the authoritative source.
 
-## 6. Cùng một ID, nhiều bản thể hiện của trạng thái
+## 6. Same ID, Multiple State Representations
 
-Ngay cả khi transaction commit thành công, nhiều nơi có thể giữ các trạng thái khác nhau cho cùng ID:
+Even after a transaction commits successfully, multiple places can hold different states for the same ID:
 
 ```mermaid
 flowchart LR
-    DB[("Database chính\nđã commit")]
-    ORM["Persistence context\nentity managed"]
-    DTO["DTO / Object Java\nđã đọc trước đó"]
-    CACHE["Cache ứng dụng\ncó TTL"]
-    RR[("Read replica\ncó độ trễ")]
-    VIEW["Read model / Search index\ncập nhật bất đồng bộ"]
+    DB[("Primary database\ncommitted")]
+    ORM["Persistence context\nmanaged entity"]
+    DTO["DTO / Java object\nread earlier"]
+    CACHE["Application cache\nwith TTL"]
+    RR[("Read replica\nwith lag")]
+    VIEW["Read model / Search index\nupdated asynchronously"]
 
-    DB -->|Đọc / refresh| ORM
-    DB -->|Truy vấn / mapping| DTO
+    DB -->|Read / refresh| ORM
+    DB -->|Query / mapping| DTO
     DB -->|Invalidation / update| CACHE
     DB -->|Replication| RR
     DB -->|Event / CDC| VIEW
 ```
 
-Ví dụ, phiên A commit đơn `PAID` vào primary. Phiên B có thể:
+For instance, session A commits order `PAID` to the primary. Session B might:
 
-- Đọc trực tiếp primary bằng một transaction `READ COMMITTED` mới và thấy `PAID`.
-- Vẫn giữ object `Order` đã tạo từ trước với `status = NEW`.
-- Truy vấn trong persistence context đã cache entity và thấy giá trị cũ, tùy thao tác.
-- Đọc read replica chưa nhận đủ thay đổi và nhận `NEW`.
-- Đọc cache hoặc search index chưa cập nhật và nhận `NEW`.
+- Read directly from the primary in a new `READ COMMITTED` transaction and see `PAID`.
+- Still hold a previously constructed `Order` object with `status = NEW`.
+- Query within a persistence context that cached the entity and see the old value, depending on the operation.
+- Read a read replica that has not received all changes yet and receive `NEW`.
+- Read a stale cache or search index and receive `NEW`.
 
-**Đã commit** không đồng nghĩa mọi bản sao ứng dụng nhìn thấy cùng giá trị ngay lập tức. Khả năng nhìn thấy dữ liệu còn phụ thuộc isolation, snapshot của transaction, cache, replica và đồng bộ bất đồng bộ.
+**Committed** does not mean every application copy immediately observes the same value. Data visibility also depends on isolation, transaction snapshots, caches, replicas, and asynchronous synchronization.
 
-### 6.1. Các ngữ nghĩa đọc cần lựa chọn
+### 6.1. Read Semantics to Choose
 
-| Mong muốn | Hướng triển khai | Đánh đổi |
+| Desired Behavior | Implementation Approach | Trade-offs |
 |---|---|---|
-| Đọc sau ghi thấy kết quả của chính mình (read-your-writes) | Đọc từ primary hoặc cơ chế định tuyến/phiên có bảo đảm tương đương | Có thể giảm lợi ích của read replica |
-| Các bước trong một transaction có góc nhìn nhất quán | Chọn isolation phù hợp và nhất quán việc dùng connection/transaction | Isolation mạnh hơn có thể tăng xung đột hoặc chi phí |
-| Danh sách tìm kiếm có thể chậm vài giây | Search index/read model cập nhật qua event | Cần hiển thị độ trễ và có cơ chế đồng bộ lại |
-| Hiển thị thông tin đọc phổ biến thật nhanh | Cache với TTL, invalidation, version | Có thể nhận dữ liệu cũ trong khoảng thời gian xác định |
-| Quyết định tiền/tồn kho/đặt hàng chính xác | Thực thi ràng buộc và cập nhật nguyên tử tại nguồn dữ liệu có thẩm quyền | Có thể cần khóa, xung đột hoặc chờ commit |
+| Read-your-writes | Read from primary or use session/routing mechanisms with equivalent guarantees | May reduce read-replica offload benefits |
+| Consistent view across steps in one transaction | Choose suitable isolation and use connection/transaction consistently | Stronger isolation may increase contention or overhead |
+| Search listings can lag by a few seconds | Search index/read model updated via events | Must communicate lag and have a resync mechanism |
+| Serve popular reads very fast | Cache with TTL, invalidation, versioning | May serve stale data within a defined window |
+| Accurate money/inventory/order decisions | Enforce constraints and atomic updates at the authoritative data source | May require locks, conflict handling, or waiting on commit |
 
-Đừng dùng giá trị cache hoặc DTO cũ làm căn cứ **duy nhất** để ghi một thay đổi cần bảo toàn invariant. Hãy bảo vệ invariant ở ranh giới ghi của database bằng constraint, transaction, kiểm tra version hoặc cơ chế phù hợp.
+Never use stale cache or DTO values as the **sole** basis for writing a change that must preserve an invariant. Protect invariants at the database write boundary using constraints, transactions, version checks, or equivalent mechanisms.
 
-## 7. Đồng thời: object đúng lúc đọc nhưng sai lúc ghi
+## 7. Concurrency: Object Accurate at Read Time, Stale at Write Time
 
-Hai tiến trình đọc cùng hàng có thể cùng nhận `status = NEW, version = 7`:
+Two processes reading the same row can both receive `status = NEW, version = 7`:
 
-1. A đọc đơn hàng phiên bản 7, quyết định đổi sang `PAID`.
-2. B cũng đọc phiên bản 7, quyết định đổi sang `CANCELLED`.
-3. A ghi `PAID` và commit phiên bản 8.
-4. B vẫn giữ object `NEW` trong Java. Nếu B cập nhật vô điều kiện, `CANCELLED` có thể ghi đè thay đổi của A.
+1. A reads order version 7 and decides to change it to `PAID`.
+2. B also reads version 7 and decides to change it to `CANCELLED`.
+3. A writes `PAID` and commits version 8.
+4. B still holds the `NEW` object in Java. If B updates unconditionally, `CANCELLED` can overwrite A's change.
 
-Đây là một dạng **lost update**. Chỉ kiểm tra `status == NEW` trên object B **trước** khi ghi không đủ vì trạng thái trong object có thể đã cũ.
+This is a form of **lost update**. Checking `status == NEW` on B's object **before** writing is insufficient because the object's state may already be stale.
 
-### Optimistic locking
+### Optimistic Locking
 
 ```sql
 UPDATE orders
@@ -385,12 +385,12 @@ SET status = 'CANCELLED',
     updated_at = now()
 WHERE id = :order_id
   AND status = 'NEW'
-  AND version = :version_da_doc;
+  AND version = :version_read;
 ```
 
-Nếu `row count = 0`, application phải xem đây là xung đột hoặc hàng không còn thỏa điều kiện. Cần đọc lại để đưa ra quyết định phù hợp, không “cố ghi cho xong” bằng cách bỏ điều kiện.
+If `row count = 0`, the application must treat this as a conflict or a row that no longer meets the condition. Re-read to make an appropriate decision rather than "forcing the write through" by dropping the condition.
 
-JPA hỗ trợ cơ chế optimistic locking thông qua `@Version`:
+JPA supports optimistic locking via `@Version`:
 
 ```java
 @Entity
@@ -406,38 +406,38 @@ public class OrderEntity {
 
     protected OrderEntity() {}
 
-    // Các phương thức nghiệp vụ, getter và setter phù hợp.
+    // Business methods, getters, and setters as appropriate.
 }
 ```
 
-Trong trường hợp hỗ trợ/version mapping đúng, provider sẽ phát hiện xung đột khi cập nhật và thường báo ngoại lệ optimistic locking. Cần có chiến lược xử lý xung đột rõ ràng: trả HTTP 409, yêu cầu người dùng tải lại, hoặc retry có giới hạn khi thao tác có thể thực hiện lại an toàn.
+With proper version support/mapping, the provider detects conflicts on update and typically throws an optimistic locking exception. Establish a clear conflict-handling strategy: return HTTP 409, prompt the user to reload, or perform bounded retries when the operation is safely repeatable.
 
-### Pessimistic locking và isolation
+### Pessimistic Locking and Isolation
 
-`SELECT ... FOR UPDATE` hoặc cơ chế khóa phù hợp có thể chặn writer khác trong thời gian transaction còn mở. Chi phí là chờ khóa, deadlock có thể xảy ra và giảm throughput nếu transaction kéo dài.
+`SELECT ... FOR UPDATE` or equivalent locking mechanisms can block other writers while the transaction remains open. The cost is lock waiting, possible deadlocks, and reduced throughput if transactions run long.
 
-Mức isolation giải quyết những bất thường khác nhau. Không thể suy ra từ `READ COMMITTED` rằng mọi quy tắc nhiều hàng đều an toàn: với điều kiện tổng hoặc ràng buộc chéo nhiều hàng, cần phân tích **write skew**, phantom và phương án `SERIALIZABLE`, khóa hoặc thiết kế constraint tương ứng.
+Isolation levels address different anomalies. You cannot infer from `READ COMMITTED` that all multi-row rules are safe: for aggregate conditions or cross-row constraints, analyze **write skew**, phantoms, and options such as `SERIALIZABLE`, locking, or suitable constraint design.
 
-Điểm chung: **tính đúng đắn của lần ghi phải được kiểm tra trước hoặc trong thao tác ghi có phối hợp đồng thời**, không chỉ bằng trạng thái của object được đọc lúc trước.
+Common principle: **write correctness must be checked right before or within a concurrency-coordinated write operation**, not solely via the state of a previously read object.
 
-## 8. Lỗi, rollback và kết quả commit không xác định
+## 8. Failures, Rollbacks, and Indeterminate Commit Outcomes
 
-Một luồng ghi dữ liệu cần phân biệt ít nhất bốn trường hợp:
+A write path must distinguish at least four situations:
 
-| Tình huống | Trạng thái trong Java | Trạng thái database | Ứng xử đúng |
+| Situation | State in Java | Database State | Correct Handling |
 |---|---|---|---|
-| Validation thất bại trước SQL | Có thể đã sửa bản nháp | Không có thay đổi mới được ghi | Không công bố thành công; sửa input |
-| SQL/flush lỗi, transaction rollback | Object managed/POJO có thể vẫn giữ field mới | Thay đổi chưa commit bị hủy | Không dùng object cũ như dữ liệu đã lưu; đóng/loại bỏ context lỗi, tải lại |
-| Commit trả về thành công | Có thể đang giữ trạng thái mới | Giao dịch đã được database xác nhận theo bảo đảm cấu hình | Có thể công bố thành công; lưu ý replica/cache chậm |
-| Commit timeout hoặc mất kết nối | Object có thể đã đổi | **Không biết chắc** commit thành công hay chưa | Tra cứu theo khóa ổn định; tránh tạo lại thao tác gây tác động kép |
+| Validation fails before SQL | Draft may have been mutated | No new changes written | Do not report success; fix input |
+| SQL/flush fails, transaction rolls back | Managed object/POJO may still hold new fields | Uncommitted changes discarded | Do not treat stale object as saved data; close/discard failed context, reload |
+| Commit returns success | May hold new state | Transaction confirmed by DB per configured guarantees | Safe to report success; mind replica/cache lag |
+| Commit timeout or connection drop | Object may have changed | **Uncertain** whether commit succeeded | Look up by stable key; avoid re-creating duplicate side effects |
 
-Khi transaction ORM bị lỗi, một persistence context vẫn chứa entity đã sửa có thể không còn đáng tin. Với framework thực tế, cần tuân thủ quy tắc xử lý transaction thất bại và tạo context mới khi thích hợp; **không** cố tiếp tục dùng đối tượng cũ như thể nó đã đồng bộ với database.
+When an ORM transaction fails, a persistence context still containing mutated entities may no longer be trustworthy. In real frameworks, follow rules for failed transactions and open a fresh context as appropriate; **do not** keep using stale objects as if they were synchronized with the database.
 
-### 8.1. Tại sao retry cần idempotency?
+### 8.1. Why Retries Need Idempotency
 
-Giả sử client gửi yêu cầu tạo đơn `requestId = R100`. Server commit thành công nhưng mất mạng trước khi trả phản hồi. Client không thể tự biết có cần tạo đơn mới không. Nếu retry bằng `requestId` mới, có thể tạo hai đơn hoặc trừ tồn kho hai lần.
+Suppose a client sends an order creation request `requestId = R100`. The server commits successfully, but the network drops before returning the response. The client cannot know on its own whether it should create a new order. If it retries with a new `requestId`, it could create two orders or deduct stock twice.
 
-Đặt khóa duy nhất trong database:
+Place a unique key in the database:
 
 ```sql
 CREATE TABLE order_requests (
@@ -447,177 +447,177 @@ CREATE TABLE order_requests (
 );
 ```
 
-Một quy trình chặt chẽ dùng **cùng request ID** cho các lần thử lại, lưu khóa và kết quả trong **cùng transaction** với thao tác nghiệp vụ, kiểm tra payload của request ID trùng và trả về kết quả đã có. Cần thiết kế xử lý tình trạng request đang diễn ra, timeout và thời gian lưu khóa. Không được tự giả định một lần gặp lỗi đồng nghĩa chưa có commit.
+A rigorous flow uses the **same request ID** across retries, stores the key and outcome in the **same transaction** as the business operation, checks the payload on duplicate request IDs, and returns the existing result. Design handling for in-flight requests, timeouts, and key retention duration. Never assume an error means no commit happened.
 
-### 8.2. Gửi sự kiện bên ngoài sau commit
+### 8.2. Emitting External Events After Commit
 
-Một sai lầm phổ biến:
+A common mistake:
 
 ```java
 order.setStatus("PAID");
-emailClient.sendPaidEmail(order); // Gửi email thành công
-repository.save(order);           // Database có thể lỗi/rollback
+emailClient.sendPaidEmail(order); // Email sent successfully
+repository.save(order);           // Database may fail/roll back
 ```
 
-Email không rollback theo database; hệ thống đã thông báo trạng thái mà chưa chắc có bản ghi tương ứng.
+Emails do not roll back with the database; the system announced a status that may have no corresponding record.
 
-Mặt khác, gọi email **sau** commit cũng có khoảng trống: database commit thành công nhưng process chết trước khi gửi email. Cách phổ biến là **transactional outbox**:
+On the other hand, sending an email **after** commit also has a gap: the database commits, then the process crashes before sending the email. A common solution is the **transactional outbox**:
 
-1. Trong một transaction, cập nhật `orders` và thêm một hàng `outbox` biểu diễn sự kiện.
-2. Commit transaction.
-3. Worker đọc outbox và gửi sự kiện; khi cần thì thử lại.
-4. Consumer xử lý sự kiện trùng bằng `event_id` hoặc khóa idempotency.
+1. In one transaction, update `orders` and insert an `outbox` row representing the event.
+2. Commit the transaction.
+3. A worker reads the outbox and dispatches the event, retrying when needed.
+4. Consumers deduplicate repeated events using `event_id` or an idempotency key.
 
-Outbox giúp thay đổi nghiệp vụ và **ý định phát sự kiện** được lưu nguyên tử trong cùng database. Nó **không tự bảo đảm exactly-once delivery**; cần chấp nhận at-least-once và xử lý lặp an toàn.
+The outbox persists the business change and the **intent to emit an event** atomically in the same database. It **does not guarantee exactly-once delivery on its own**; accept at-least-once delivery and handle duplicates safely.
 
-## 9. Thiết kế ranh giới persistence trong ứng dụng Java
+## 9. Designing Persistence Boundaries in Java Applications
 
-Cần trả lời tường minh: **Khi nào dữ liệu là bản nháp trong Java? Khi nào đã được giao cho repository? Ai sở hữu transaction? Khi nào trả kết quả thành công?**
+You must answer explicitly: **When is data a draft in Java? When has it been handed to a repository? Who owns the transaction? When is success returned?**
 
-Một cách tổ chức dễ kiểm soát:
+A controllable organization:
 
 ```mermaid
 flowchart TD
-    I["Request / Command\ný định của người dùng"]
+    I["Request / Command\nuser intent"]
     S["Domain service\nvalidate + invariant"]
-    R["Repository\nđọc/ghi SQL hoặc ORM"]
-    T["Transaction boundary\ncommit hoặc rollback"]
-    DB[("Database\nnguồn dữ liệu có thẩm quyền")]
-    O["Response / DTO\nsau kết quả transaction"]
+    R["Repository\nSQL or ORM reads/writes"]
+    T["Transaction boundary\ncommit or rollback"]
+    DB[("Database\nauthoritative data source")]
+    O["Response / DTO\nafter transaction outcome"]
 
     I --> S
     S --> R
     R --> T
     T --> DB
-    T -->|"Commit thành công"| O
-    T -->|"Lỗi hoặc chưa rõ kết quả"| E["Đối soát / retry an toàn"]
+    T -->|"Commit succeeded"| O
+    T -->|"Error or outcome unknown"| E["Reconcile / safe retry"]
 ```
 
-Vai trò thường gặp:
+Typical responsibilities:
 
-- **Domain model hoặc command:** Biểu diễn ý định và quy tắc nghiệp vụ; thay đổi field chưa có nghĩa database đã cập nhật.
-- **Repository:** Đọc và ghi dữ liệu, ánh xạ giữa row và object, nhận biết row count, constraint violation và optimistic lock.
-- **Service/transaction boundary:** Xác định những cập nhật phải cùng commit; kiểm soát kết quả trước khi công bố thành công.
-- **Database:** Thực thi constraint, isolation, log và commit theo cấu hình.
-- **DTO/response:** Trình bày kết quả cho client theo hợp đồng nhất quán đã chọn; không nên trả tùy tiện object cũ từ cache.
-- **Outbox/integration:** Đồng bộ sang hệ thống khác có phương án retry và đối soát riêng.
+- **Domain model or command:** Represents intent and business rules; mutating fields does not mean the database has updated.
+- **Repository:** Reads and writes data, maps between rows and objects, and surfaces row counts, constraint violations, and optimistic locks.
+- **Service/transaction boundary:** Defines which updates must commit together; verifies outcome before announcing success.
+- **Database:** Enforces constraints, isolation, logging, and commit per configuration.
+- **DTO/response:** Presents results to clients per the chosen consistency contract; avoid arbitrarily returning stale cached objects.
+- **Outbox/integration:** Synchronizes to external systems with separate retry and reconciliation mechanisms.
 
-### Snapshot bất biến và entity có thể sửa
+### Immutable Snapshots vs. Mutable Entities
 
-Có hai hướng thiết kế phổ biến:
+Two common design directions exist:
 
-**Hướng snapshot/command:** Domain giữ dữ liệu đầu vào và snapshot đã đọc; repository nhận lệnh có điều kiện theo version, commit rồi trả snapshot mới. Ưu điểm là dễ thấy rõ mốc dữ liệu được coi là đã lưu. Phải chủ động viết mapping và SQL.
+**Snapshot/command approach:** The domain holds inputs and the read snapshot; the repository accepts conditional commands checked by version, commits, and returns a new snapshot. Its strength is making the exact point when data counts as saved obvious. You write mapping and SQL explicitly.
 
-**Hướng entity managed:** Domain sửa entity JPA đang được quản lý; provider theo dõi dirty fields và flush. Ưu điểm là biểu diễn nhiều quan hệ thuận tiện. Cần kiểm soát rõ transaction, fetch, flush, phiên bản và những trường hợp detached entity.
+**Managed entity approach:** The domain mutates a managed JPA entity; the provider tracks dirty fields and flushes. Its strength is convenient representation of rich relationships. You must carefully control transactions, fetching, flushing, versions, and detached entity cases.
 
-Cả hai đều có thể đúng. Không chọn cách chỉ vì nó “tự lưu”; chọn theo độ phức tạp invariant, tần suất cập nhật, khả năng kiểm thử và cách nhóm bảo trì transaction.
+Both can be right. Do not pick an approach just because it "auto-saves"; choose based on invariant complexity, update frequency, testability, and how your team maintains transactions.
 
-### Phân biệt các lời hứa trong API
+### Distinguishing API Promises
 
-Một response có thể mang các trạng thái khác nhau:
+A response can carry different meanings:
 
-- **`202 Accepted`:** Hệ thống đã chấp nhận yêu cầu để xử lý; chưa nên khẳng định nghiệp vụ đã commit nếu nó còn ở hàng đợi.
-- **`200 OK` / `201 Created` sau commit:** Có thể xác nhận kết quả khi transaction tương ứng đã thành công.
-- **`409 Conflict`:** Có thể dùng khi optimistic lock hoặc quy tắc trạng thái phát hiện xung đột.
-- **Timeout/`5xx` khi mất phản hồi commit:** Client không nên suy ra chắc chắn nghiệp vụ đã rollback; phải retry với cùng khóa hoặc tra cứu trạng thái.
+- **`202 Accepted`:** The system accepted the request for processing; do not claim the business operation has committed if it is still queued.
+- **`200 OK` / `201 Created` after commit:** Safe to confirm the outcome once the corresponding transaction succeeded.
+- **`409 Conflict`:** Appropriate when optimistic locking or state rules detect a conflict.
+- **Timeout/`5xx` when commit response is lost:** Clients must not assume the operation rolled back; retry with the same key or query status.
 
-HTTP status chỉ có ý nghĩa khi gắn với **hợp đồng thực tế** của endpoint. Trả `200 OK` trước khi commit hoặc trước khi có bảo đảm nghiệp vụ tương ứng sẽ làm client hiểu sai.
+An HTTP status is meaningful only when tied to the endpoint's **actual contract**. Returning `200 OK` before commit or before corresponding business guarantees misleads clients.
 
-## 10. Cơ sở dữ liệu không chỉ lưu giá trị field
+## 10. Databases Do More Than Store Field Values
 
-Dữ liệu được lưu còn tuân theo schema, chỉ mục và chính sách vận hành. Object trong Java có thể chứa giá trị hợp lệ ở mức lớp nhưng **không hợp lệ** trong database:
+Persisted data also obeys schemas, indexes, and operational policies. A Java object can hold values valid at the class level that are **invalid** in the database:
 
-- `NOT NULL`, `UNIQUE`, `CHECK` và khóa ngoại có thể từ chối câu lệnh/commit.
-- Schema migration có thể thêm field, thay đổi default hoặc kiểu dữ liệu; object cũ và row mới không còn ánh xạ một-một.
-- Trigger, generated column hoặc default của database có thể khiến dữ liệu sau commit khác với giá trị Java đã suy đoán; cần `RETURNING` hoặc reload khi cần giá trị chuẩn.
-- Phân quyền database và phân quyền nghiệp vụ có thể cấm ghi dù object đã được sửa.
-- Backup, transaction log và replication quyết định khả năng phục hồi sau crash hoặc lỗi hạ tầng; serializing một object vào file không tự cho các tính chất transaction như database.
+- `NOT NULL`, `UNIQUE`, `CHECK`, and foreign keys can reject statements/commits.
+- Schema migrations can add fields, change defaults, or alter data types; old objects and new rows no longer map one-to-one.
+- Triggers, generated columns, or database defaults can make post-commit data differ from what Java predicted; use `RETURNING` or reload when exact values are needed.
+- Database permissions and business authorization can forbid writes even after an object is mutated.
+- Backups, transaction logs, and replication determine crash or infrastructure-failure recoverability; serializing an object to a file does not provide database transaction properties.
 
-### Đừng nhầm serialization với persistence nghiệp vụ
+### Do Not Confuse Serialization with Business Persistence
 
-Java serialization, JSON serialization và chuyển entity sang DTO chỉ tạo biểu diễn của object tại một thời điểm. Chúng không tự cho phép:
+Java serialization, JSON serialization, and mapping entities to DTOs merely produce a representation of an object at a point in time. By themselves they do not provide:
 
-- Ghi nguyên tử nhiều bản ghi.
-- Ràng buộc duy nhất giữa các yêu cầu cạnh tranh.
+- Atomic multi-record writes.
+- Uniqueness across competing requests.
 - Transaction rollback.
-- Phục hồi theo RPO/RTO đã đặt ra.
-- Quản lý nâng cấp schema và phân quyền dữ liệu.
+- Recovery meeting target RPO/RTO.
+- Schema upgrade management and data access control.
 
-Nếu chọn file hoặc object storage thay cho database quan hệ, vẫn cần xác định mốc ghi bền, cơ chế thay thế nguyên tử, versioning và xử lý nhiều writer.
+If choosing files or object storage over a relational database, you still must define durable write milestones, atomic replacement mechanisms, versioning, and multi-writer handling.
 
-## 11. Kiểm thử ranh giới giữa object và dữ liệu đã lưu
+## 11. Testing the Boundary Between Objects and Persisted Data
 
-Các kịch bản sau giúp kiểm tra hành vi thật, thay vì chỉ kiểm tra getter trên một object Java.
+The following scenarios test real behavior rather than just testing getters on a Java object.
 
-| Bài kiểm tra | Thiết lập | Kết quả cần chứng minh |
+| Test Case | Setup | Result to Prove |
 |---|---|---|
-| **Thay đổi object chưa lưu** | Đọc `NEW`; sửa field thành `PAID` nhưng không gọi repository và không commit | Đọc từ database bằng phiên độc lập vẫn là `NEW` |
-| **Flush rồi rollback** | Trong JPA transaction, `persist`/sửa entity, `flush()`, sau đó rollback | Database không có thay đổi đã commit; object Java có thể vẫn giữ giá trị đã sửa |
-| **Read-your-writes** | Cập nhật trong transaction, đọc lại trên cùng connection; đọc riêng bằng `READ COMMITTED` | Phiên ghi có thể thấy giá trị mới, phiên độc lập chưa thấy đến sau commit |
-| **Hai writer cạnh tranh** | Hai request cùng đọc `version = 7`, cùng yêu cầu cập nhật | Chỉ cập nhật phù hợp điều kiện version thành công; bên còn lại nhận xung đột |
-| **Kết quả commit không rõ** | Ngắt kết nối tại ranh giới commit, retry cùng `requestId` | Không có hiệu ứng nghiệp vụ trùng; truy ra kết quả hoặc trạng thái cần đối soát |
-| **Entity detached** | Đọc entity trong context đã đóng, sửa field ngoài transaction | Sửa field không tự được ghi; nếu merge, cần xử lý version và trả về managed instance |
-| **Cache hoặc replica chậm** | Commit vào primary, đọc ngay từ cache/replica | Quan sát và mô tả được độ trễ; hành vi đáp ứng hợp đồng nhất quán |
-| **Khôi phục sau sự cố** | Commit một bản ghi, crash process hoặc môi trường DB thử nghiệm rồi khôi phục | Bản ghi đúng theo bảo đảm độ bền đã cấu hình; số liệu RPO/RTO được đo |
+| **Unsaved object mutation** | Read `NEW`; mutate field to `PAID` without calling repository or committing | Reading from the database in an independent session still returns `NEW` |
+| **Flush then rollback** | Inside a JPA transaction, `persist`/mutate entity, `flush()`, then roll back | Database has no committed changes; Java object may still hold mutated values |
+| **Read-your-writes** | Update inside transaction, re-read on same connection; read separately under `READ COMMITTED` | Writing session sees new value; independent session does not until after commit |
+| **Two competing writers** | Two requests both read `version = 7` and attempt updates | Only the update matching the version condition succeeds; the other gets a conflict |
+| **Indeterminate commit outcome** | Drop connection at commit boundary, retry with same `requestId` | No duplicate business effect; resolves existing result or state needing reconciliation |
+| **Detached entity** | Read entity in closed context, mutate field outside transaction | Field edit is not auto-saved; if merged, version is handled and managed instance returned |
+| **Stale cache or lagging replica** | Commit to primary, read immediately from cache/replica | Lag is observed and characterized; behavior meets consistency contract |
+| **Incident recovery** | Commit a record, crash process or test DB environment, then restore | Record matches configured durability guarantees; RPO/RTO metrics measured |
 
-Khi kiểm tra transaction, cần thực hiện phép đọc xác minh bằng một **connection/transaction khác** hoặc khởi tạo persistence context mới theo mục đích test. Nếu cùng `EntityManager` giữ entity trong first-level cache, phép `find()` có thể chỉ trả về chính object đã sửa, tạo cảm giác dữ liệu đã được lưu dù thực tế chưa commit.
+When testing transactions, run verification reads on a **different connection/transaction** or open a fresh persistence context specifically for the assertion. If the same `EntityManager` caches the entity in its first-level cache, `find()` may simply return the mutated in-memory object, creating the illusion that data was persisted even when nothing committed.
 
-Tránh test chỉ có dạng:
+Avoid tests shaped only like:
 
 ```java
 order.markPaid();
 assertEquals("PAID", order.getStatus());
 ```
 
-Test này xác minh **logic trong bộ nhớ**, không xác minh persistence. Test ghi cần kiểm tra riêng SQL/constraint, hành vi transaction và trạng thái quan sát sau commit hoặc rollback.
+That test verifies **in-memory logic**, not persistence. Write tests must independently verify SQL/constraints, transaction behavior, and observable state after commit or rollback.
 
-## 12. Những ngộ nhận phổ biến
+## 12. Common Misconceptions
 
-**“Đã gọi `save()` thì chắc đã lưu vĩnh viễn.”** Hàm repository có thể chỉ đăng ký thay đổi, hoặc ghi SQL trong transaction chưa kết thúc. Kiểm tra transaction boundary và cam kết độ bền.
+**"I called `save()`, so it must be permanently saved."** A repository method may merely register a change or write SQL inside an open transaction. Check the transaction boundary and durability guarantees.
 
-**“Đối tượng Java bị đổi lại khi database rollback.”** JDBC không làm vậy; JPA cũng không bảo đảm khôi phục tất cả field của object theo trạng thái trước transaction. Tải lại/loại bỏ dữ liệu không còn tin cậy.
+**"Java objects get reverted when the database rolls back."** JDBC does not do this; JPA also does not guarantee restoring all object fields to pre-transaction values. Reload or discard untrusted state.
 
-**“`flush()` tương đương `commit()`.”** Flush đồng bộ pending changes xuống database trong transaction; rollback vẫn có thể hủy chúng.
+**"`flush()` equals `commit()`."** Flush syncs pending changes to the database within a transaction; rollback can still cancel them.
 
-**“Có khóa chính là không gặp xung đột.”** Khóa chính xác định hàng; hai phiên vẫn có thể cùng đọc version cũ và tranh cập nhật một hàng. Dùng version, khóa hoặc điều kiện cập nhật phù hợp.
+**"Having a primary key prevents conflicts."** A primary key identifies a row; two sessions can still read an old version and race to update that row. Use versions, locks, or suitable update conditions.
 
-**“Một khi primary commit, mọi nơi phải đọc ra cùng giá trị.”** Cache, replica, read model và snapshot của transaction có thể chậm cập nhật.
+**"Once the primary commits, everywhere reads the same value."** Caches, replicas, read models, and transaction snapshots can lag behind.
 
-**“Đối tượng detached sửa xong thì ORM tự lưu.”** Entity detached không được dirty checking tự động; `merge` hoặc một lệnh ghi rõ ràng cần được thực hiện trong transaction có kiểm soát xung đột.
+**"The ORM automatically saves edits to detached objects."** Detached entities do not receive automatic dirty checking; `merge` or an explicit write must happen inside a conflict-controlled transaction.
 
-**“Thấy dữ liệu trong một transaction nghĩa là giao dịch đã bền.”** Transaction thường đọc được thay đổi của chính nó, kể cả khi những thay đổi đó chưa commit.
+**"Seeing data inside a transaction means the transaction is durable."** A transaction usually reads its own changes, even when uncommitted.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Assessment Questions
 
-**Câu 1.** Trong transaction JPA, gọi `order.setStatus("PAID")` rồi `em.flush()`. Ngay sau đó một constraint khác khiến transaction rollback. Trạng thái trong object và trong database có thể khác nhau thế nào?
+**Question 1.** In a JPA transaction, you call `order.setStatus("PAID")` followed by `em.flush()`. Immediately afterward, another constraint causes the transaction to roll back. How can the state in the object and in the database differ?
 
-**Câu 2.** Hai cửa sổ trình duyệt cùng tải một đơn hàng phiên bản 5. Một cửa sổ lưu thành công phiên bản 6; cửa sổ còn lại gửi thay đổi dựa trên phiên bản 5. Điều gì ngăn ghi đè dữ liệu mà không biết?
+**Question 2.** Two browser tabs both load an order at version 5. One tab saves version 6; the other submits edits based on version 5. What prevents silent data overwriting?
 
-**Câu 3.** API tạo đơn đã gọi `commit()` nhưng connection đứt và client nhận timeout. Client có nên gửi lại với ID yêu cầu mới không? Tại sao?
+**Question 3.** An order-creation API called `commit()`, then the connection dropped and the client got a timeout. Should the client retry with a new request ID? Why or why not?
 
-**Câu 4.** Vì sao phép `entityManager.find()` trong cùng persistence context có thể không phải bằng chứng độc lập rằng giá trị vừa sửa đã được commit?
+**Question 4.** Why might calling `entityManager.find()` in the same persistence context fail as independent proof that a modified value has committed?
 
-**Câu 5.** Một luồng đọc trực tiếp primary thấy đơn `PAID`, còn giao diện lấy dữ liệu từ read replica thấy `NEW` trong vài giây. Đây có nhất thiết là lỗi ghi dữ liệu không? Muốn luôn đọc thấy thay đổi của chính mình cần thiết kế gì?
+**Question 5.** A direct read from the primary shows an order as `PAID`, while a UI reading from a read replica shows `NEW` for a few seconds. Is this necessarily a write failure? What design is needed if users must always see their own changes?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Object có thể vẫn là `PAID`, nhưng rollback hủy cập nhật chưa commit nên database giữ trạng thái trước giao dịch.
-2. Optimistic locking bằng `version` và điều kiện `WHERE version = 5` hoặc cơ chế đồng thời tương đương; phát hiện xung đột để tải lại và quyết định.
-3. Không. Commit có thể đã thành công; dùng lại khóa idempotency, tra cứu kết quả và đối soát khi cần.
-4. JPA có thể trả entity managed đang nằm trong first-level cache; cần phân biệt dữ liệu của context với trạng thái đã commit mà một phiên độc lập quan sát.
-5. Không nhất thiết; replication bất đồng bộ có độ trễ. Có thể định tuyến lần đọc sau ghi về primary hoặc triển khai bảo đảm read-your-writes theo phiên.
+1. The object may still show `PAID`, while rollback discards the uncommitted update so the database retains its pre-transaction state.
+2. Optimistic locking via `version` and a `WHERE version = 5` condition, or an equivalent concurrency control mechanism; conflicts are detected so the client can reload and decide.
+3. No. The commit may have succeeded; reuse the idempotency key, look up the result, and reconcile if needed.
+4. JPA may return the managed entity already sitting in the first-level cache; context state must be distinguished from committed state observed by an independent session.
+5. Not necessarily; asynchronous replication has lag. Post-write reads can be routed to the primary, or session-scoped read-your-writes guarantees can be implemented.
 
-## 14. Checklist áp dụng khi triển khai
+## 14. Implementation Checklist
 
-Trước khi công bố “dữ liệu đã được lưu”, hãy kiểm tra:
+Before announcing "data has been saved," verify:
 
-1. Đối tượng đang là bản nháp, DTO, POJO, entity managed hay detached? Nó có thể đã cũ không?
-2. Thao tác ghi đã được phát thành SQL chưa, và nếu có, đang ở transaction nào?
-3. Ai sở hữu `commit()`/`rollback()`? Có một transaction bên ngoài còn chưa hoàn tất không?
-4. Nếu ghi xung đột, có kiểm tra constraint/row count/version và đưa ra hành vi rõ ràng không?
-5. Nếu timeout tại commit, hệ thống có khóa idempotency và cách đối soát kết quả không?
-6. Response hoặc sự kiện phát ra lúc nào? Có phụ thuộc giá trị object chưa commit không?
-7. Client đọc từ primary, replica, persistence context hay cache? Hợp đồng độ mới của dữ liệu là gì?
-8. Schema, migration, quyền truy cập, backup và cấu hình độ bền có phù hợp với lời hứa của API không?
+1. Is the object a draft, DTO, POJO, managed entity, or detached entity? Could it be stale?
+2. Has the write been emitted as SQL, and if so, which transaction is it in?
+3. Who owns `commit()`/`rollback()`? Is an outer transaction still open?
+4. On write conflicts, are constraints/row counts/versions checked with clear behavior?
+5. If a timeout occurs at commit, does the system have an idempotency key and result-reconciliation path?
+6. When are responses or events emitted? Do they depend on uncommitted object values?
+7. Does the client read from primary, replica, persistence context, or cache? What is the data freshness contract?
+8. Do schemas, migrations, access controls, backups, and durability settings align with the API's promises?
 
-**Nguyên tắc cốt lõi:** Trạng thái trong đối tượng là điều tiến trình Java hiện đang *tin hoặc muốn thay đổi*; trạng thái đã lưu là điều nguồn dữ liệu có thẩm quyền đã *xác nhận theo ranh giới transaction và cam kết độ bền*. Khi phân biệt rõ hai mốc này, ta thiết kế được mã Java dễ kiểm chứng, tránh mất cập nhật, xử lý lỗi kết nối an toàn và công bố kết quả chính xác cho người dùng.
+**Core Principle:** In-object state is what the Java process currently *believes or intends to change*; persisted state is what the authoritative data source has *confirmed according to transaction boundaries and durability guarantees*. By keeping these two milestones clearly distinct, you can write testable Java code, avoid lost updates, handle connection failures safely, and report accurate outcomes to users.

@@ -1,19 +1,19 @@
-# Hoàn thiện bộ kiểm chứng số SQL, dữ liệu lưu, khóa và khả năng phục hồi
+# Completing the Verification Suite for SQL Count, Persisted Data, Locks, and Recovery
 
-Một bài kiểm thử persistence chỉ assert rằng service trả về thành công là chưa đủ để chứng minh Hibernate đã làm đúng. Entity có thể mới chỉ nằm trong persistence context; một query có thể âm thầm tạo thêm hàng chục SELECT; hai requests đồng thời có thể ghi đè dữ liệu của nhau; một constraint violation có thể làm transaction thất bại nhưng code vẫn tiếp tục dùng Session; và một retry có thể tạo duplicate nếu lần commit trước có kết quả không rõ.
+A persistence test that only asserts that a service returns success is not enough to prove that Hibernate behaved correctly. An entity may still reside only in the persistence context; a query may silently emit dozens of additional SELECTs; two concurrent requests may overwrite each other's data; a constraint violation may fail a transaction while code continues using the Session; and a retry may create duplicates if the previous commit had an uncertain outcome.
 
-Một bộ kiểm chứng thực tế cần trả lời được bốn câu hỏi bằng evidence có thể lặp lại:
+A practical verification suite must answer four questions with repeatable evidence:
 
-1. **SQL nào đã chạy, bao nhiêu lần và có vượt ngân sách không?**
-2. **Database thực sự lưu dữ liệu gì sau flush và commit?**
-3. **Khóa và transaction có bảo vệ invariants khi nhiều requests chạy đồng thời không?**
-4. **Khi có lỗi, rollback, retry và phục hồi có giữ dữ liệu đúng không?**
+1. **Which SQL statements ran, how many times, and did they exceed the budget?**
+2. **What data did the database actually persist after flush and commit?**
+3. **Do locks and transactions protect invariants when multiple requests execute concurrently?**
+4. **When errors occur, do rollback, retry, and recovery preserve data correctness?**
 
-Bài học này kết hợp SQL observation, Hibernate Statistics, JDBC assertions, database constraints, optimistic/pessimistic locking, concurrency tests và failure recovery thành một bộ kiểm chứng thống nhất. Ví dụ dùng Jakarta Persistence, Hibernate ORM, JUnit 5, Spring và PostgreSQL/Testcontainers ở mức minh họa. API cụ thể cần điều chỉnh theo framework, Hibernate version và DBMS của dự án.
+This lesson combines SQL observation, Hibernate Statistics, JDBC assertions, database constraints, optimistic/pessimistic locking, concurrency tests, and failure recovery into a unified verification suite. Examples use Jakarta Persistence, Hibernate ORM, JUnit 5, Spring, and PostgreSQL/Testcontainers for illustration. Specific APIs must be adjusted to match the project's framework, Hibernate version, and DBMS.
 
-## 1. Bộ kiểm chứng phải xác nhận behavior ở nhiều tầng
+## 1. The Verification Suite Must Confirm Behavior Across Multiple Layers
 
-Một thao tác lưu entity đi qua nhiều tầng:
+An entity persistence operation passes through multiple layers:
 
 ```text
 Application service
@@ -40,24 +40,24 @@ Database transaction
 Committed rows
 ```
 
-Mỗi tầng cần loại evidence riêng:
+Each layer requires its own kind of evidence:
 
-| Tầng | Câu hỏi | Evidence phù hợp |
+| Layer | Question | Appropriate Evidence |
 |---|---|---|
-| Application | Use case trả kết quả nào? | Service/API result, domain assertions |
-| Hibernate | Entity/association được load và flush ra sao? | Hibernate Statistics, SQL logs, persistence-context behavior |
-| JDBC | Bao nhiêu statements/batches thực sự được gửi? | DataSource proxy, JDBC instrumentation |
-| Database | Rows/columns/FK/constraints cuối cùng là gì? | JDBC queries, DB catalog, committed transaction |
-| Concurrency | Hai transactions tương tác thế nào? | Hai connections/EntityManagers, barriers, lock outcomes |
-| Recovery | Rollback/retry có an toàn không? | Transaction outcome, fresh-session reads, idempotency records |
+| Application | What result did the use case return? | Service/API result, domain assertions |
+| Hibernate | How were entities/associations loaded and flushed? | Hibernate Statistics, SQL logs, persistence-context behavior |
+| JDBC | How many statements/batches were actually sent? | DataSource proxy, JDBC instrumentation |
+| Database | What are the final rows/columns/FKs/constraints? | JDBC queries, DB catalog, committed transaction |
+| Concurrency | How do two transactions interact? | Two connections/EntityManagers, barriers, lock outcomes |
+| Recovery | Are rollback/retry safe? | Transaction outcome, fresh-session reads, idempotency records |
 
-Không một metric đơn lẻ chứng minh toàn bộ correctness. Ví dụ, Hibernate Statistics có thể cho biết số prepared statements nhưng không tự chứng minh dữ liệu đã commit đúng; query trả đúng entity trong cùng Session cũng không chứng minh database row đã được ghi.
+No single metric proves total correctness. For example, Hibernate Statistics can report the number of prepared statements, but it does not by itself prove that data was committed properly; a query returning the expected entity within the same Session also does not prove that the database row was written.
 
-## 2. Xác định invariant trước khi đếm SQL
+## 2. Define Invariants Before Counting SQL
 
-Trước khi viết test, mô tả invariant nghiệp vụ cần được giữ.
+Before writing tests, describe the business invariants that must hold.
 
-Ví dụ hệ thống quản lý tồn kho:
+Inventory management system example:
 
 ```text
 InventoryItem
@@ -73,74 +73,74 @@ Reservation
   request_key (unique)
 ```
 
-Một request đặt trước hàng có thể yêu cầu:
+A reservation request may require:
 
-- Số lượng reservation phải lớn hơn 0.
-- SKU phải tồn tại.
-- Không được đặt nhiều hơn available.
-- Một request key chỉ được ghi nhận một lần.
-- Available không được âm.
-- Mỗi reservation phải tham chiếu đúng InventoryItem.
-- Hai requests cạnh tranh không được cùng tiêu thụ một đơn vị hàng cuối cùng.
-- Nếu transaction thất bại, không được có reservation nửa chừng.
-- Nếu retry sau timeout, không được tạo reservation trùng.
+- Reservation quantity must be greater than 0.
+- The SKU must exist.
+- Reservations must not exceed `available`.
+- Each request key can be recorded only once.
+- `available` must not become negative.
+- Every reservation must reference a valid `InventoryItem`.
+- Two competing requests must not consume the last unit of stock together.
+- If the transaction fails, no partial reservation may remain.
+- If retried after a timeout, no duplicate reservation may be created.
 
-Viết invariant trước giúp xác định test cần kiểm tra SQL, database state, locking hay recovery. Nếu chưa biết điều gì phải luôn đúng, việc đếm query chỉ tạo ra con số thiếu ý nghĩa.
+Writing invariants first helps determine whether tests need to verify SQL, database state, locking, or recovery. If you do not yet know what must always remain true, counting queries only produces meaningless numbers.
 
-## 3. Tách unit test và database integration test
+## 3. Separate Unit Tests and Database Integration Tests
 
-Unit test phù hợp với business rules thuần Java:
+Unit tests are suitable for pure-Java business rules:
 
-- Quantity âm bị từ chối.
-- Không cho phép chuyển trạng thái Order không hợp lệ.
-- Tính tổng tiền đúng.
-- Một command tạo ra các domain events cần thiết.
+- Negative quantities are rejected.
+- Invalid Order state transitions are disallowed.
+- Totals are calculated accurately.
+- A command produces the required domain events.
 
-Database integration test cần thiết cho:
+Database integration tests are necessary for:
 
-- SQL shape và số statement.
+- SQL shape and statement counts.
 - Flush/auto-flush.
-- Mapping và FK.
+- Mapping and FKs.
 - Unique/check/not-null constraints.
 - Optimistic/pessimistic locks.
-- Isolation và concurrent transactions.
-- Rollback, deadlock và retry.
-- Hibernate cache, Envers hoặc database-specific features.
+- Isolation and concurrent transactions.
+- Rollback, deadlock, and retry.
+- Hibernate cache, Envers, or database-specific features.
 
-Không mock EntityManager/Session rồi dùng kết quả đó để kết luận Hibernate SQL hoặc database locking đúng. Mock có thể kiểm tra service orchestration, nhưng không mô phỏng database engine.
+Do not mock `EntityManager`/`Session` and use that result to conclude that Hibernate SQL or database locking works correctly. Mocks can verify service orchestration, but they cannot simulate a database engine.
 
-## 4. Chọn database tương thích production
+## 4. Choose a Production-Compatible Database
 
-Hành vi transaction, lock, constraint, SQL dialect và query plan phụ thuộc DBMS.
+Transaction behavior, locks, constraints, SQL dialect, and query plans depend on the DBMS.
 
-H2 có thể hữu ích cho test nhanh, nhưng không thay thế integration test trên PostgreSQL, MySQL, Oracle hoặc SQL Server đang chạy production. Ví dụ:
+H2 can be useful for fast feedback tests, but it does not replace integration tests on PostgreSQL, MySQL, Oracle, or SQL Server running in production. For example:
 
-- PostgreSQL đánh dấu transaction aborted sau nhiều statement errors.
-- Lock timeout và deadlock reporting khác nhau giữa DBMS.
-- Partial/filtered unique indexes có syntax và semantics riêng.
-- FOR UPDATE, skip locked và isolation behavior có khác biệt.
-- Generated keys, sequence và batch update counts phụ thuộc driver.
+- PostgreSQL marks a transaction as aborted after many statement errors.
+- Lock timeouts and deadlock reporting differ across DBMSs.
+- Partial/filtered unique indexes have specific syntax and semantics.
+- `FOR UPDATE`, `SKIP LOCKED`, and isolation behavior have differences.
+- Generated keys, sequences, and batch update counts depend on the driver.
 
-Dùng Testcontainers để chạy DBMS cùng loại và version gần production. Nếu production dùng extension, collation, timezone hoặc isolation configuration đặc biệt, đưa chúng vào test setup.
+Use Testcontainers to run the same DBMS type and a version close to production. If production uses special extensions, collations, timezones, or isolation configurations, include them in the test setup.
 
-## 5. Khởi tạo schema bằng migrations
+## 5. Initialize the Schema Using Migrations
 
-Một test đáng tin cậy nên chạy Flyway/Liquibase hoặc migration tool thật của dự án.
+A reliable test should run Flyway/Liquibase or the project's actual migration tool.
 
-Quy trình:
+Process:
 
-1. Khởi động database trống.
-2. Chạy migrations theo thứ tự production.
-3. Khởi tạo Hibernate với schema validation phù hợp.
-4. Chạy integration tests.
-5. Kiểm tra constraints và indexes được tạo thật.
-6. Dọn dữ liệu/test container khi hoàn tất.
+1. Start an empty database.
+2. Run migrations in production order.
+3. Initialize Hibernate with appropriate schema validation.
+4. Run integration tests.
+5. Verify that constraints and indexes are genuinely created.
+6. Clean up data/test containers when finished.
 
-Không để Hibernate tự tạo schema trong test rồi kết luận migration production đúng. Cấu hình create-drop có thể che giấu migration bị thiếu hoặc khác biệt giữa mapping và DDL.
+Do not let Hibernate auto-generate the schema in tests and then conclude that production migrations are correct. A `create-drop` configuration can hide missing migrations or mismatches between mapping and DDL.
 
-## 6. Cấu trúc Testcontainers minh họa
+## 6. Illustrative Testcontainers Structure
 
-Ví dụ PostgreSQL container với JUnit 5:
+PostgreSQL container example with JUnit 5:
 
 ```java
 @Testcontainers
@@ -170,13 +170,13 @@ class InventoryPersistenceIT {
 }
 ```
 
-Đây là skeleton; dependencies, container lifecycle và property names cần theo Spring Boot/Testcontainers versions của dự án.
+This is a skeleton; dependencies, container lifecycle, and property names must follow the project's Spring Boot/Testcontainers versions.
 
-Nếu test suite chạy song song, tránh dùng một schema chung mà tests truncate hoặc reset lẫn nhau. Có thể dùng database/schema riêng, transaction isolation phù hợp hoặc test execution serialization cho nhóm tests cần shared state.
+If the test suite runs in parallel, avoid sharing a single schema where tests truncate or reset each other's data. Use separate databases/schemas, appropriate transaction isolation, or serialized execution for groups of tests that need shared state.
 
-## 7. Tạo dữ liệu test có thể lặp lại
+## 7. Create Repeatable Test Data
 
-Fixture phải rõ ràng và độc lập:
+Fixtures must be explicit and independent:
 
 ```java
 InventoryItem createInventory(String sku, int available) {
@@ -187,7 +187,7 @@ InventoryItem createInventory(String sku, int available) {
 }
 ```
 
-Với test cần commit thật, factory nên chạy trong transaction setup riêng và trả về ID thay vì trả managed entity:
+For tests that require an actual commit, the factory should run in a separate setup transaction and return the ID rather than returning a managed entity:
 
 ```java
 Long createInventoryAndCommit(String sku, int available) {
@@ -201,49 +201,49 @@ Long createInventoryAndCommit(String sku, int available) {
 }
 ```
 
-Mỗi test cần biết:
+Each test must know:
 
-- Fixture được tạo trong transaction nào?
-- Fixture đã commit chưa?
-- ID được tạo bằng identity hay sequence?
-- L2/query cache có đang bật không?
-- Test có chạy song song với test khác không?
-- Cleanup có tạo audit events hoặc trigger side effects không?
+- Which transaction created the fixture?
+- Has the fixture committed yet?
+- Is the ID generated via identity or sequence?
+- Are L2/query caches currently enabled?
+- Does the test run in parallel with other tests?
+- Does cleanup trigger audit events or other side effects?
 
-Đừng dùng IDs cố định hoặc shared mutable fixtures trong concurrent tests.
+Do not use hardcoded IDs or shared mutable fixtures in concurrent tests.
 
-## 8. Đếm SQL: cần phân biệt các loại số đếm
+## 8. Counting SQL: Distinguish Different Count Types
 
-“SQL count” có thể mang nhiều nghĩa:
+"SQL count" can mean multiple things:
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| SQL strings observed | Số SQL được instrumentation nhìn thấy | Có thể ghi nhận trước khi execute |
-| Prepared statements | Số JDBC statements được prepare | Không luôn bằng số round trips |
-| Execute calls | Số lần gọi execute/executeUpdate | Batch có semantics riêng |
-| Batch executions | Số lần gửi JDBC batch | Một batch chứa nhiều rows/statements |
-| Database statements | Số statements DBMS ghi nhận | Cần DB telemetry/logging |
-| Queries per request | Tổng query count gắn với request | Cần correlation/context instrumentation |
+| SQL strings observed | Number of SQL strings seen by instrumentation | May be recorded before execution |
+| Prepared statements | Number of JDBC statements prepared | Does not always equal round trips |
+| Execute calls | Number of `execute`/`executeUpdate` calls | Batches have distinct semantics |
+| Batch executions | Number of JDBC batch submissions | One batch contains multiple rows/statements |
+| Database statements | Number of statements recorded by the DBMS | Requires DB telemetry/logging |
+| Queries per request | Total query count tied to a request | Requires correlation/context instrumentation |
 
-Không gọi tất cả những số này là “database round trips” nếu công cụ đang đo ở một tầng khác.
+Do not call all of these numbers "database round trips" when the tool is measuring at a different layer.
 
-Một test có thể đo SQL count ở tầng JDBC và đối chiếu với Hibernate Statistics. Hai con số có thể khác vì prepare, batch, retries hoặc instrumentation boundaries.
+A test can measure SQL count at the JDBC layer and cross-check it against Hibernate Statistics. The two numbers may differ due to prepares, batches, retries, or instrumentation boundaries.
 
-## 9. Dùng Hibernate Statistics để quan sát ORM
+## 9. Use Hibernate Statistics to Observe the ORM
 
-Bật statistics trong test profile:
+Enable statistics in the test profile:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Lấy Statistics:
+Obtain Statistics:
 
 ```java
 SessionFactory sessionFactory =
@@ -255,7 +255,7 @@ Statistics statistics =
 statistics.setStatisticsEnabled(true);
 ```
 
-Một số counters hữu ích:
+Useful counters:
 
 ```java
 long prepared =
@@ -271,13 +271,13 @@ long queryExecutions =
     statistics.getQueryExecutionCount();
 ```
 
-Tên và availability của API phụ thuộc Hibernate version. Statistics thường là counters tổng hợp ở phạm vi SessionFactory; nhiều tests/requests chạy đồng thời có thể làm lẫn số liệu.
+Exact API names and availability depend on the Hibernate version. Statistics are typically aggregated counters scoped to the `SessionFactory`; concurrent tests or requests can interleave metrics.
 
-Trong test cô lập, snapshot counters trước và sau một operation để lấy delta. Tránh gọi clear() trên Statistics trong production traffic vì nó reset counters dùng chung.
+In isolated tests, snapshot counters before and after an operation to compute the delta. Avoid calling `clear()` on `Statistics` during production traffic because it resets shared counters.
 
-## 10. Snapshot và delta counters
+## 10. Snapshots and Counter Deltas
 
-Ví dụ:
+Example:
 
 ```java
 record OrmSnapshot(
@@ -297,7 +297,7 @@ static OrmSnapshot snapshot(Statistics s) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 OrmSnapshot before = snapshot(statistics);
@@ -314,13 +314,13 @@ long entityLoadDelta =
     after.entityLoads() - before.entityLoads();
 ```
 
-Delta chỉ đại diện chính xác use case nếu không có hoạt động ORM khác chen vào counters trong cửa sổ đo. Chạy test tuần tự/cô lập hoặc dùng JDBC instrumentation gắn với execution context cụ thể.
+Deltas accurately represent a use case only if no other ORM activity intervenes in the counters during the measurement window. Run tests sequentially/in isolation or use JDBC instrumentation tied to a specific execution context.
 
-## 11. Dùng StatementInspector để ghi SQL Hibernate tạo
+## 11. Use StatementInspector to Record Hibernate-Generated SQL
 
-Hibernate cung cấp StatementInspector cho phép quan sát SQL string trước khi Hibernate gửi statement qua JDBC.
+Hibernate provides `StatementInspector` to observe SQL strings before Hibernate sends statements through JDBC.
 
-Ví dụ:
+Example:
 
 ```java
 public final class RecordingStatementInspector
@@ -345,30 +345,30 @@ public final class RecordingStatementInspector
 }
 ```
 
-Cấu hình inspector trong test bootstrap theo API/version tương ứng.
+Configure the inspector during test bootstrap according to the corresponding API/version.
 
-Ưu điểm:
+Advantages:
 
-- Quan sát SQL Hibernate tạo.
-- Có thể phân loại SELECT/INSERT/UPDATE/DELETE.
-- Hữu ích để phát hiện N+1 và query shape.
-- Không cần sửa business code.
+- Observes SQL generated by Hibernate.
+- Allows categorizing SELECT/INSERT/UPDATE/DELETE.
+- Useful for detecting N+1 and verifying query shape.
+- Requires no modifications to business code.
 
-Giới hạn:
+Limitations:
 
-- Không nhất thiết cho biết statement đã execute thành công.
-- Không ghi bind parameter values.
-- Không phản ánh chính xác số batch executions.
-- Có thể ghi SQL từ bootstrap hoặc hoạt động ngoài test nếu inspector dùng chung.
-- Một inspector singleton cần xử lý concurrency/thread safety.
+- Does not necessarily indicate whether the statement executed successfully.
+- Does not capture bind parameter values.
+- Does not accurately reflect the number of batch executions.
+- May capture SQL from bootstrap or activity outside the test if the inspector is shared.
+- A singleton inspector requires thread safety/concurrency handling.
 
-Dùng nó để quan sát SQL do Hibernate phát ra, không thay thế JDBC/database-level execution metrics.
+Use it to observe SQL emitted by Hibernate, not as a replacement for JDBC/database-level execution metrics.
 
-## 12. Đếm execute calls ở JDBC layer
+## 12. Count Execute Calls at the JDBC Layer
 
-Nếu mục tiêu là số lần JDBC thực sự gọi execute/executeUpdate/executeBatch, dùng DataSource proxy hoặc JDBC instrumentation.
+If the goal is to measure how many times JDBC actually calls `execute`/`executeUpdate`/`executeBatch`, use a `DataSource` proxy or JDBC instrumentation.
 
-Ví dụ khái niệm với datasource-proxy:
+Conceptual example with `datasource-proxy`:
 
 ```java
 ProxyDataSource proxy =
@@ -379,66 +379,66 @@ ProxyDataSource proxy =
         .build();
 ```
 
-Listener có thể ghi nhận:
+The listener can record:
 
 - SQL.
-- Method execution.
+- Execution method.
 - Elapsed time.
 - Batch size/update counts.
 - Success/failure.
 - Connection identity.
 - Correlation/test context.
 
-Cấu hình chính xác phụ thuộc thư viện và version. Nếu dự án dùng P6Spy hoặc datasource-proxy, dùng một công cụ thống nhất thay vì chồng nhiều proxy khiến số đếm khó diễn giải.
+Exact configuration depends on the library and version. If the project uses P6Spy or `datasource-proxy`, use one consistent tool instead of stacking multiple proxies that make counts hard to interpret.
 
-Không log raw bind parameters nhạy cảm trong production. Trong integration tests với synthetic data, parameter capture có thể hữu ích để chẩn đoán.
+Do not log sensitive raw bind parameters in production. In integration tests with synthetic data, parameter capture can be useful for diagnostics.
 
-## 13. Gắn SQL count với một test hoặc request
+## 13. Tie SQL Counts to a Specific Test or Request
 
-Không nên reset global SQL counter giữa hai requests chạy đồng thời. Có thể dùng:
+Do not reset a global SQL counter between two concurrently running requests. You can use:
 
-- Một DataSource/test context riêng cho mỗi test.
-- ThreadLocal execution context nếu tất cả DB calls đồng bộ trên cùng thread.
-- Explicit correlation ID được instrumentation truyền qua context.
-- Một request-scoped metrics collector.
-- Test execution tuần tự cho counter global.
+- A dedicated `DataSource`/test context per test.
+- A `ThreadLocal` execution context if all DB calls run synchronously on the same thread.
+- An explicit correlation ID propagated through context by instrumentation.
+- A request-scoped metrics collector.
+- Sequential test execution when using a global counter.
 
-ThreadLocal không tự theo được asynchronous tasks, executor threads hoặc reactive context. Nếu request chuyển thread, cần context propagation phù hợp.
+`ThreadLocal` does not automatically follow asynchronous tasks, executor threads, or reactive contexts. If a request switches threads, proper context propagation is required.
 
-Với integration test đơn giản, cách ít rủi ro là chỉ chạy một operation trong cửa sổ đo và không chạy tests song song trên cùng SessionFactory/counter.
+For simple integration tests, the lowest-risk approach is running a single operation within the measurement window and avoiding parallel execution of tests that share the same `SessionFactory`/counter.
 
-## 14. Viết SQL budget thay vì chỉ log số
+## 14. Write SQL Budgets Instead of Only Logging Numbers
 
-Một assertion có thể đặt ngân sách:
+An assertion can enforce a budget:
 
 ```java
 assertThat(statementCount)
     .isLessThanOrEqualTo(5);
 ```
 
-Ngân sách phải gắn với use case và fixture cụ thể. Ví dụ:
+The budget must be tied to a specific use case and fixture. For example:
 
-- Load một Order với customer: tối đa 2 SELECT.
-- Load một page 20 orders và các associations cần thiết: tối đa 3 SELECT.
-- Persist một aggregate nhỏ: số INSERT dự kiến theo mapping.
-- Lookup cùng entity trong Session: không phát SELECT thứ hai nhờ L1.
-- Lookup trong Session mới với L2 enabled: kỳ vọng cache behavior phù hợp.
+- Loading an `Order` with its customer: at most 2 SELECTs.
+- Loading a page of 20 orders and required associations: at most 3 SELECTs.
+- Persisting a small aggregate: expected INSERT count according to mapping.
+- Looking up the same entity within a Session: no second SELECT emitted thanks to L1.
+- Looking up in a new Session with L2 enabled: expected cache behavior applies.
 
-Không đặt ngưỡng “mọi request dưới 3 queries” cho toàn ứng dụng. Một report hợp lệ có thể cần nhiều queries; điều quan trọng là query count phù hợp với use case và không tăng theo số rows ngoài dự kiến.
+Do not impose a blanket threshold like "every request under 3 queries" across the entire application. A legitimate report may require multiple queries; what matters is that the query count fits the use case and does not grow unexpectedly with row count.
 
-## 15. Kiểm thử N+1 bằng fixture tăng kích thước
+## 15. Test for N+1 Using Growing Fixtures
 
-Một cách phát hiện N+1:
+One way to detect N+1:
 
-1. Tạo 1 Order có nhiều Lines và mỗi Line tham chiếu Product.
-2. Clear persistence context.
-3. Bắt đầu SQL capture.
-4. Load danh sách Orders theo query thực tế.
-5. Duyệt dữ liệu đúng như service/serializer sử dụng.
-6. Dừng capture.
-7. Assert SELECT count không tăng tuyến tính theo số Orders/Lines ngoài dự kiến.
+1. Create 1 Order with multiple Lines, where each Line references a Product.
+2. Clear the persistence context.
+3. Start SQL capture.
+4. Load the list of Orders using the actual query.
+5. Traverse the data exactly as the service/serializer does.
+6. Stop capture.
+7. Assert that the SELECT count does not grow linearly with the number of Orders/Lines unexpectedly.
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders =
@@ -450,13 +450,13 @@ List<String> productNames = orders.stream()
     .toList();
 ```
 
-Nếu mỗi Order hoặc Line gây thêm SELECT riêng, SQL count tăng theo dataset. Test với 1, 10 và 50 parents giúp nhìn thấy xu hướng.
+If each Order or Line triggers a separate SELECT, the SQL count grows with the dataset. Testing with 1, 10, and 50 parents reveals the trend.
 
-Đừng chỉ test một parent; N+1 có thể không xuất hiện rõ với fixture nhỏ.
+Do not test with only a single parent; N+1 may not stand out with a tiny fixture.
 
-## 16. Phân biệt L1 hit, L2 hit và database SELECT
+## 16. Distinguish L1 Hits, L2 Hits, and Database SELECTs
 
-Trong cùng Session:
+Within the same Session:
 
 ```java
 InventoryItem first =
@@ -468,69 +468,69 @@ InventoryItem second =
 assertSame(first, second);
 ```
 
-Lần đọc thứ hai có thể là L1 hit. Nó không chứng minh L2 hoạt động.
+The second read may be an L1 hit. It does not prove that L2 cache is working.
 
-Để kiểm tra L2:
+To test L2:
 
-1. Session A load entity và kết thúc.
-2. Session B mới load cùng ID.
-3. Quan sát L2 statistics/provider metrics.
-4. Kiểm tra JDBC SELECT count.
-5. Chạy lại với L2 tắt để có baseline.
+1. Session A loads the entity and finishes.
+2. A new Session B loads the same ID.
+3. Observe L2 statistics/provider metrics.
+4. Check the JDBC SELECT count.
+5. Re-run with L2 disabled to establish a baseline.
 
-Để đo SQL query độc lập, kiểm soát query cache và cache regions. Không gộp L1/L2/query cache hits thành một số cache hit chung.
+To measure SQL queries independently, control the query cache and cache regions. Do not merge L1/L2/query cache hits into a single generic cache hit count.
 
-## 17. Kiểm soát cache trong SQL-count tests
+## 17. Control Caching in SQL-Count Tests
 
-Cache có thể làm test query count pass vì database không được gọi, dù test đang muốn đo fetch plan/SQL.
+Caching can cause a query-count test to pass because the database is never hit, even when the test intends to measure the fetch plan/SQL.
 
-Tùy mục tiêu:
+Depending on the goal:
 
-- Tắt L2/query cache trong test query-shape baseline.
-- Evict region/entity trước mỗi test cô lập.
-- Dùng Session mới để loại L1.
-- Tách test cache behavior thành suite riêng.
-- Không clear shared production cache để đo.
+- Disable L2/query cache in query-shape baseline tests.
+- Evict the region/entity before each isolated test.
+- Use a new Session to eliminate L1.
+- Separate cache behavior tests into their own suite.
+- Do not clear a shared production cache just to measure.
 
-Ghi rõ cache mode trong test report. Một test “3 SELECT” không có ý nghĩa nếu không biết cache state.
+Record the cache mode explicitly in the test report. A "3 SELECTs" test result is meaningless without knowing the cache state.
 
-## 18. SQL count khi dùng JDBC batching
+## 18. SQL Counts When Using JDBC Batching
 
-Nếu bật Hibernate JDBC batching, một số INSERT/UPDATE có thể được gom vào executeBatch().
+When Hibernate JDBC batching is enabled, multiple INSERTs/UPDATEs may be grouped into `executeBatch()`.
 
-Phân biệt:
+Distinguish between:
 
-- Số SQL statements Hibernate tạo.
-- Số PreparedStatements.
-- Số lần gọi executeBatch.
-- Số rows DBMS cập nhật.
-- Số network round trips thực tế.
+- Number of SQL statements generated by Hibernate.
+- Number of `PreparedStatement`s.
+- Number of `executeBatch` calls.
+- Number of rows updated by the DBMS.
+- Number of actual network round trips.
 
-Ví dụ 100 inserts có thể tạo 100 logical INSERTs nhưng chỉ một số batch executions tùy hibernate.jdbc.batch_size, ordering và driver capabilities.
+For example, 100 inserts may produce 100 logical INSERTs but only a few batch executions depending on `hibernate.jdbc.batch_size`, ordering, and driver capabilities.
 
-Không assert một số round trips chỉ từ StatementInspector. Nếu batching là mục tiêu, dùng JDBC proxy/driver metrics và xác nhận database rows cuối cùng.
+Do not assert round-trip counts solely from `StatementInspector`. If batching is the target, use a JDBC proxy/driver metrics and verify the final database rows.
 
-## 19. SQL shape quan trọng hơn whitespace
+## 19. SQL Shape Matters More Than Whitespace
 
-SQL có thể khác alias, quoting, whitespace và parameter markers giữa Hibernate versions/Dialects.
+SQL may differ in aliases, quoting, whitespace, and parameter markers across Hibernate versions/Dialects.
 
-Thay vì so sánh nguyên văn, hãy assert properties ổn định hơn:
+Instead of verbatim string matching, assert more stable properties:
 
-- Statement category SELECT/INSERT/UPDATE/DELETE.
-- Table được truy cập.
-- Có/không có join cần thiết.
-- Số statements.
-- Có pagination predicate/limit.
-- Có điều kiện tenant/soft-delete.
-- Có optimistic version predicate.
-- Có FOR UPDATE nếu yêu cầu lock.
-- Database state cuối.
+- Statement category (SELECT/INSERT/UPDATE/DELETE).
+- Tables accessed.
+- Presence/absence of required joins.
+- Statement count.
+- Presence of pagination predicates/limits.
+- Presence of tenant/soft-delete predicates.
+- Presence of optimistic version predicates.
+- Presence of `FOR UPDATE` if locking is required.
+- Final database state.
 
-Nếu SQL shape chính là contract performance, normalize SQL hoặc dùng DB plan tests cho DBMS cụ thể; vẫn tránh hardcode alias không có ý nghĩa.
+If the SQL shape itself is a performance contract, normalize the SQL or use DB execution plan tests for the specific DBMS; still avoid hardcoding meaningless generated aliases.
 
-## 20. Kiểm tra persisted state: flush chưa phải commit
+## 20. Verify Persisted State: Flush Is Not Commit
 
-Một entity sau persist có thể chỉ đang managed trong persistence context.
+After `persist`, an entity may only be managed in the persistence context:
 
 ```java
 entityManager.persist(order);
@@ -538,9 +538,9 @@ entityManager.persist(order);
 assertNotNull(order.getId());
 ```
 
-Generated ID không chứng minh transaction đã commit. Một số ID strategies cấp ID sớm và transaction có thể rollback sau đó.
+A generated ID does not prove that the transaction has committed. Some ID strategies assign IDs early, and the transaction can still roll back afterward.
 
-Mẫu test:
+Test pattern:
 
 ```java
 entityManager.persist(order);
@@ -553,26 +553,26 @@ PurchaseOrder reloaded =
 assertNotNull(reloaded);
 ```
 
-- flush gửi pending SQL xuống database trong transaction.
-- clear loại managed state khỏi L1.
-- find sau đó dùng context mới trong cùng EntityManager sau clear, nhưng transaction vẫn có thể chưa commit.
-- Để chứng minh committed state, kết thúc transaction thành công rồi đọc trong transaction mới.
+- `flush` sends pending SQL to the database within the transaction.
+- `clear` removes managed state from L1.
+- A subsequent `find` uses a fresh context within the same `EntityManager` after `clear`, though the transaction may still not be committed yet.
+- To prove committed state, complete the transaction successfully and read in a new transaction.
 
-## 21. Flush, clear, commit và fresh transaction khác nhau
+## 21. Flush, Clear, Commit, and Fresh Transaction Are Different
 
-| Bước | Điều chứng minh | Điều chưa chứng minh |
+| Step | What It Proves | What It Does Not Prove |
 |---|---|---|
-| Persist | Entity được đưa vào persistence context | SQL đã chạy |
-| Flush | Pending SQL đã được gửi trong transaction | Transaction đã commit |
-| Clear | L1 managed state bị detach | L2/query cache đã bị xóa |
-| Commit | Transaction đã commit thành công | External side effects đã hoàn tất |
-| Fresh transaction read | Transaction mới quan sát committed state theo isolation | Mọi replica/cache khác đã đồng bộ nếu hệ thống phân tán |
+| Persist | Entity was added to the persistence context | SQL has executed |
+| Flush | Pending SQL was sent within the transaction | Transaction has committed |
+| Clear | L1 managed state was detached | L2/query cache was cleared |
+| Commit | Transaction committed successfully | External side effects completed |
+| Fresh transaction read | A new transaction observes committed state per isolation | All other replicas/caches are synchronized in distributed systems |
 
-Test cần chọn đúng mức assertion. Đừng dùng flush làm bằng chứng cho durability.
+Tests must choose the appropriate assertion level. Do not use `flush` as proof of durability.
 
-## 22. Đọc trực tiếp database để kiểm tra rows
+## 22. Read the Database Directly to Verify Rows
 
-Ví dụ dùng JdbcTemplate:
+Example using `JdbcTemplate`:
 
 ```java
 Integer count = jdbcTemplate.queryForObject(
@@ -584,7 +584,7 @@ Integer count = jdbcTemplate.queryForObject(
 assertEquals(1, count);
 ```
 
-Kiểm tra field values:
+Check field values:
 
 ```java
 Integer available = jdbcTemplate.queryForObject(
@@ -596,25 +596,25 @@ Integer available = jdbcTemplate.queryForObject(
 assertEquals(7, available);
 ```
 
-JDBC assertion kiểm tra physical database state, không chỉ ORM-filtered view. Đối với post-commit assertion, thực hiện trong transaction/connection mới. Nếu đọc trong transaction hiện tại, hiểu rõ isolation và visibility.
+JDBC assertions verify physical database state rather than just an ORM-filtered view. For post-commit assertions, execute inside a new transaction/connection. If reading within the current transaction, understand isolation and visibility.
 
-## 23. Persistence context và L2 cache có thể che giấu database state
+## 23. Persistence Context and L2 Cache Can Mask Database State
 
-Sau clear, L1 đã bị xóa nhưng L2 có thể vẫn giữ entity. Vì vậy, một lần find sau clear không chắc phát SELECT.
+After `clear`, L1 is cleared, but L2 may still hold the entity. Therefore, a `find` after `clear` is not guaranteed to emit a SELECT.
 
-Khi cần kiểm tra database row:
+When you need to verify the database row:
 
-- Dùng JDBC query độc lập.
-- Hoặc evict L2 trong test cô lập.
-- Hoặc tắt L2/query cache cho suite đó.
-- Mở transaction mới sau commit.
-- Ghi lại cache mode.
+- Use an independent JDBC query.
+- Or evict L2 in an isolated test.
+- Or disable L2/query cache for that suite.
+- Open a new transaction after commit.
+- Record the cache mode.
 
-Đối với test cache, ngược lại, phải bật cache và kiểm tra invalidation riêng. Không để một test vừa cố đo SQL vừa phụ thuộc cache state không kiểm soát.
+For cache tests, conversely, enable the cache and verify invalidation separately. Do not let a single test try to measure SQL while relying on uncontrolled cache state.
 
-## 24. Kiểm tra foreign keys bằng database
+## 24. Verify Foreign Keys Through the Database
 
-Một mapping hai chiều có thể đúng trong memory nhưng FK sai. Dùng JDBC:
+A bidirectional mapping may look right in memory while the FK is wrong. Use JDBC:
 
 ```java
 Long storedItemId = jdbcTemplate.queryForObject(
@@ -626,19 +626,19 @@ Long storedItemId = jdbcTemplate.queryForObject(
 assertEquals(expectedItemId, storedItemId);
 ```
 
-Kiểm tra thêm:
+Also verify:
 
-- FK thực sự tồn tại trong schema.
-- FK không nullable nếu domain yêu cầu.
-- Delete behavior RESTRICT/CASCADE/SET NULL đúng policy.
-- Tenant key có nằm trong composite FK nếu schema cần.
-- Migration đã tạo constraint, không chỉ mapping annotation.
+- The FK actually exists in the schema.
+- The FK is non-nullable if the domain requires it.
+- Delete behavior (`RESTRICT`/`CASCADE`/`SET NULL`) matches policy.
+- The tenant key is included in a composite FK if the schema requires it.
+- The migration created the constraint, not just the mapping annotation.
 
-Không chỉ assert collection size hoặc reservation.getItem(). Kiểm tra row/constraint thực tế.
+Do not assert only collection size or `reservation.getItem()`. Check the actual row and constraint.
 
-## 25. Kiểm tra unique constraints bằng hai transactions
+## 25. Test Unique Constraints Using Two Transactions
 
-Một check trước khi insert không bảo vệ được race condition:
+A pre-insert check does not protect against race conditions:
 
 ```java
 if (!repository.existsBySku(sku)) {
@@ -646,25 +646,25 @@ if (!repository.existsBySku(sku)) {
 }
 ```
 
-Hai requests có thể cùng thấy SKU chưa tồn tại rồi cùng insert. Unique constraint ở database là lớp bảo vệ cuối.
+Two requests can both observe that the SKU does not exist yet and both attempt to insert. The database unique constraint is the final line of defense.
 
 Test:
 
-1. Mở hai transactions độc lập.
-2. Cả hai kiểm tra cùng SKU chưa tồn tại.
-3. Dùng barrier để đồng bộ.
-4. Cả hai cố insert.
-5. Một transaction commit; transaction còn lại nhận unique violation.
-6. Rollback transaction thất bại.
-7. Query mới xác nhận chỉ có một row.
+1. Open two independent transactions.
+2. Both check that the same SKU does not exist.
+3. Synchronize with a barrier.
+4. Both attempt to insert.
+5. One transaction commits; the other receives a unique violation.
+6. Roll back the failed transaction.
+7. A fresh query confirms only one row exists.
 
-Kết quả chính xác transaction nào thắng không quan trọng. Invariant là chỉ một row tồn tại.
+Which exact transaction wins does not matter. The invariant is that only one row exists.
 
-## 26. Kiểm tra NOT NULL và CHECK constraints
+## 26. Verify NOT NULL and CHECK Constraints
 
-Mapping có nullable=false hoặc Bean Validation không thay thế database constraints.
+Mappings with `nullable = false` or Bean Validation do not replace database constraints.
 
-Ví dụ DDL:
+DDL example:
 
 ```sql
 create table inventory_items (
@@ -675,11 +675,11 @@ create table inventory_items (
 );
 ```
 
-Test negative nên cố ghi dữ liệu vi phạm qua đường JDBC/native SQL nếu mục tiêu là chứng minh DB constraint. Nếu chỉ gọi service validation, test đó chứng minh application validation chứ không chứng minh DB constraint.
+Negative tests should attempt to write violating data via JDBC/native SQL if the goal is to prove DB constraints. Calling only service validation proves application validation, not database constraints.
 
-Có thể có cả validation và database constraints; chúng bảo vệ ở các tầng khác nhau.
+You can have both validation and database constraints; they protect at different layers.
 
-## 27. Optimistic locking với @Version
+## 27. Optimistic Locking with `@Version`
 
 Mapping:
 
@@ -697,7 +697,7 @@ public class InventoryItem {
 }
 ```
 
-Hibernate thường phát UPDATE có điều kiện version, khái niệm:
+Hibernate typically emits a version-conditioned UPDATE, conceptually:
 
 ```sql
 update inventory_items
@@ -705,13 +705,13 @@ set available = ?, version = ?
 where id = ? and version = ?
 ```
 
-Nếu một transaction đã update row và tăng version, transaction khác dùng version cũ sẽ không update được đúng số rows mong đợi. Hibernate báo optimistic locking failure theo exception hierarchy/version.
+If one transaction has already updated the row and incremented the version, another transaction using the stale version will fail to update the expected row count. Hibernate reports an optimistic locking failure according to its exception hierarchy/version.
 
-Test phải dùng hai persistence contexts và transactions độc lập. Hai object trong cùng Session không tạo ra cạnh tranh optimistic locking thật.
+Tests must use two independent persistence contexts and transactions. Two objects in the same Session do not create real optimistic locking contention.
 
-## 28. Test optimistic locking với hai EntityManagers
+## 28. Test Optimistic Locking with Two EntityManagers
 
-Mẫu test có thể tổ chức bằng hai transactions:
+A test pattern can be organized using two transactions:
 
 ```text
 Transaction A                  Transaction B
@@ -727,18 +727,18 @@ New transaction reads version 5
 
 Assertions:
 
-- A commit thành công.
-- B thất bại do stale version.
-- B rollback và Session bị discard.
-- Database giữ state từ A.
-- Version tăng đúng theo mapping.
-- Retry của B (nếu business cho phép) phải reload state mới trong transaction mới.
+- A commits successfully.
+- B fails due to stale version.
+- B rolls back and its Session is discarded.
+- The database retains state from A.
+- Version incremented accurately according to the mapping.
+- B's retry (if business logic permits) must reload the fresh state in a new transaction.
 
-Không assert chính xác exception wrapper ở mọi tầng nếu Spring translation/Hibernate version khác nhau; assert root cause và database outcome.
+Do not assert the exact wrapper exception across every layer if Spring translation/Hibernate versions vary; assert the root cause and database outcome.
 
-## 29. Ví dụ concurrent optimistic-lock test
+## 29. Concurrent Optimistic-Lock Test Example
 
-Đây là skeleton cần điều chỉnh transaction manager và test executor của dự án:
+This is a skeleton that must be adapted to the project's transaction manager and test executor:
 
 ```java
 CountDownLatch bothLoaded = new CountDownLatch(2);
@@ -764,15 +764,15 @@ bothLoaded.await();
 allowUpdates.countDown();
 ```
 
-Trong code thật, hai workers phải có transaction-scoped EntityManagers riêng. Không chia sẻ một injected EntityManager proxy theo cách khiến cả hai thread dùng chung persistence context. Helper await phải xử lý interrupt/timeout; executor cần được shutdown trong finally.
+In real code, the two workers must have separate transaction-scoped `EntityManager`s. Do not share an injected `EntityManager` proxy in a way that causes both threads to share the same persistence context. The `await` helper must handle interrupts/timeouts; the executor must be shut down in `finally`.
 
-Kiểm tra một attempt thành công và một attempt conflict, không dựa vào thứ tự winner cố định.
+Verify that one attempt succeeds and one conflicts, without relying on a fixed winner order.
 
-## 30. Pessimistic locking với PESSIMISTIC_WRITE
+## 30. Pessimistic Locking with `PESSIMISTIC_WRITE`
 
-Khi cần serialize access trên row, JPA cung cấp lock modes như PESSIMISTIC_READ và PESSIMISTIC_WRITE.
+When row access must be serialized, JPA provides lock modes such as `PESSIMISTIC_READ` and `PESSIMISTIC_WRITE`.
 
-Ví dụ:
+Example:
 
 ```java
 InventoryItem item = entityManager.find(
@@ -782,22 +782,22 @@ InventoryItem item = entityManager.find(
 );
 ```
 
-Hibernate có thể tạo SQL lock phù hợp dialect, chẳng hạn SELECT ... FOR UPDATE trên PostgreSQL. SQL cụ thể tùy DBMS.
+Hibernate can generate dialect-appropriate locking SQL, such as `SELECT ... FOR UPDATE` on PostgreSQL. Specific SQL depends on the DBMS.
 
-Test cần xác nhận:
+Tests must verify:
 
-- Transaction A lấy lock.
-- Transaction B yêu cầu lock cùng row.
-- B chờ hoặc timeout theo cấu hình.
-- A commit/rollback và giải phóng lock.
-- B tiếp tục hoặc nhận lock timeout.
-- Dữ liệu cuối giữ invariant.
+- Transaction A acquires the lock.
+- Transaction B requests a lock on the same row.
+- B waits or times out per configuration.
+- A commits/rolls back and releases the lock.
+- B proceeds or receives a lock timeout.
+- Final data preserves invariants.
 
-Không chỉ assert annotation hoặc lock mode được truyền; xác nhận concurrency behavior trên database thật.
+Do not merely assert that an annotation or lock mode was passed; verify concurrency behavior on a real database.
 
-## 31. Test pessimistic lock với hai connections
+## 31. Test Pessimistic Locking with Two Connections
 
-Một test deterministic hơn dùng barriers:
+A more deterministic test uses barriers:
 
 ```text
 Connection / Tx A                 Connection / Tx B
@@ -813,39 +813,39 @@ COMMIT
 COMMIT / ROLLBACK
 ```
 
-Không dùng cùng JDBC connection cho hai transactions. Không dùng cùng EntityManager. Dùng latches để biết A đã giữ lock trước khi B yêu cầu lock.
+Do not share the same JDBC connection between two transactions. Do not share the same `EntityManager`. Use latches to confirm that A holds the lock before B requests it.
 
-Để test timeout, cấu hình timeout nhỏ và có giới hạn tổng thời gian test. Lock timeout hint/setting có thể được diễn giải khác nhau theo Hibernate dialect và DBMS; xác nhận SQL/driver behavior thực tế.
+To test timeouts, configure a short timeout along with an overall test time limit. Lock timeout hints/settings may be interpreted differently depending on the Hibernate dialect and DBMS; verify actual SQL/driver behavior.
 
-## 32. Không kiểm tra lock bằng sleep tùy tiện
+## 32. Do Not Test Locks Using Arbitrary Sleeps
 
-Test concurrency dùng Thread.sleep(500) để “chờ lock được giữ” dễ flaky. Máy CI chậm hoặc nhanh có thể làm kết quả thay đổi.
+Concurrency tests using `Thread.sleep(500)` to "wait for the lock to be held" are flaky. Slow or fast CI machines can alter outcomes.
 
-Ưu tiên:
+Prefer:
 
-- CountDownLatch.
-- CyclicBarrier.
-- Phases có timeout.
+- `CountDownLatch`.
+- `CyclicBarrier`.
+- Phased synchronization with timeouts.
 - Transaction callbacks.
-- Explicit signals sau khi statement đầu tiên hoàn tất.
-- DBMS lock introspection nếu cần chẩn đoán.
+- Explicit signals after the first statement completes.
+- DBMS lock introspection when diagnostics are needed.
 
-Dùng timeout như giới hạn an toàn, không làm cơ chế đồng bộ chính. Mỗi test phải giải phóng locks/executors trong finally để tránh ảnh hưởng tests tiếp theo.
+Use timeouts as safety limits, not as the primary synchronization mechanism. Every test must release locks/executors in `finally` to avoid affecting subsequent tests.
 
-## 33. Lock timeout và query timeout không phải một khái niệm
+## 33. Lock Timeout and Query Timeout Are Not the Same Concept
 
-- **Lock timeout:** giới hạn thời gian chờ lấy lock.
-- **Query timeout:** giới hạn thời gian statement/query chạy.
-- **Transaction timeout:** giới hạn thời gian transaction theo transaction manager/provider.
-- **Connection acquisition timeout:** giới hạn thời gian chờ connection từ pool.
+- **Lock timeout:** limits how long to wait to acquire a lock.
+- **Query timeout:** limits how long a statement/query may execute.
+- **Transaction timeout:** limits transaction duration per the transaction manager/provider.
+- **Connection acquisition timeout:** limits how long to wait for a connection from the pool.
 
-Chúng có thể phát ra exception khác nhau và tác động tới transaction khác nhau. Test cần xác nhận đúng failure mode.
+They may raise different exceptions and affect the transaction differently. Tests must confirm the exact expected failure mode.
 
-Không đặt một timeout duy nhất rồi gọi mọi lỗi là lock timeout. Log SQLState/vendor code và exception chain.
+Do not configure a single timeout and label every failure a lock timeout. Log SQLState/vendor codes and the exception chain.
 
-## 34. Deadlock cần được kiểm thử như một outcome có thể xảy ra
+## 34. Deadlocks Should Be Tested as a Possible Outcome
 
-Hai transactions lock nhiều rows theo thứ tự khác nhau có thể tạo deadlock:
+Two transactions locking multiple rows in different orders can cause a deadlock:
 
 ```text
 T1: lock row A
@@ -860,22 +860,22 @@ Database detects deadlock
 One transaction becomes victim
 ```
 
-Test trên DBMS thật có thể tạo deadlock có kiểm soát bằng hai transactions và barriers. DBMS chọn victim có thể không cố định.
+Tests on a real DBMS can deterministically reproduce deadlocks using two transactions and barriers. Which transaction the DBMS chooses as victim may be non-deterministic.
 
-Assertions nên kiểm tra:
+Assertions should check:
 
-- Có một transaction bị abort/victim.
-- Transaction còn lại có thể hoàn tất.
-- Transaction thất bại được rollback/discard.
-- Database cuối cùng giữ invariant.
-- Retry (nếu có) dùng transaction mới.
-- Không có duplicate/partial writes.
+- One transaction is aborted/chosen as victim.
+- The remaining transaction can complete.
+- The failed transaction is rolled back/discarded.
+- The final database state preserves invariants.
+- Any retry uses a new transaction.
+- No duplicate/partial writes occurred.
 
-Không assert T1 luôn là victim hoặc T2 luôn là victim.
+Do not assert that T1 is always the victim or T2 is always the victim.
 
-## 35. Giữ thứ tự lock nhất quán
+## 35. Maintain Consistent Lock Ordering
 
-Một cách giảm deadlock là lấy locks theo thứ tự ổn định, ví dụ sort IDs tăng dần trước khi lock nhiều InventoryItems.
+One way to reduce deadlocks is acquiring locks in a stable order, such as sorting IDs ascending before locking multiple `InventoryItem`s:
 
 ```java
 List<Long> ids = requestedIds.stream()
@@ -891,50 +891,50 @@ for (Long id : ids) {
 }
 ```
 
-Điều này không loại bỏ mọi deadlock, vì database còn lock indexes/foreign keys và các code paths khác. Nhưng nó giảm một nguồn cycle phổ biến.
+This does not eliminate all deadlocks, because the database also locks indexes/foreign keys and other code paths exist. However, it reduces a common source of cycles.
 
-Test hai requests cùng lock một tập IDs theo thứ tự khác nhau ở input, xác nhận service normalize thứ tự lock và giữ invariants.
+Test two requests locking the same set of IDs in opposite input orders, confirming that the service normalizes lock order and preserves invariants.
 
-## 36. Isolation level và anomalies
+## 36. Isolation Levels and Anomalies
 
-Transaction isolation ảnh hưởng các reads/writes đồng thời:
+Transaction isolation affects concurrent reads and writes:
 
-| Isolation | Hiện tượng cần chú ý |
+| Isolation | Phenomenon to Watch |
 |---|---|
-| READ COMMITTED | Mỗi statement có thể thấy committed state mới hơn |
-| REPEATABLE READ | Snapshot/locking semantics phụ thuộc DBMS |
-| SERIALIZABLE | Có thể abort transaction do serialization conflict |
-| READ UNCOMMITTED | Một số DBMS không hỗ trợ đầy đủ hoặc ánh xạ khác |
+| READ COMMITTED | Each statement may see newer committed state |
+| REPEATABLE READ | Snapshot/locking semantics depend on DBMS |
+| SERIALIZABLE | May abort transactions due to serialization conflicts |
+| READ UNCOMMITTED | Some DBMSs do not fully support it or map it differently |
 
-Không suy luận isolation behavior chỉ từ tên level; PostgreSQL và MySQL/InnoDB có semantics khác nhau ở một số trường hợp.
+Do not infer isolation behavior solely from the level name; PostgreSQL and MySQL/InnoDB differ in semantics in several cases.
 
-Test cần gắn với business invariant, ví dụ:
+Tests should be tied to business invariants, for example:
 
-- Không oversell inventory.
-- Không tạo hai active reservations cùng request key.
-- Tổng phân bổ không vượt capacity.
-- Không đọc trạng thái nửa chừng.
-- Khi serialization failure, retry toàn transaction.
+- Never oversell inventory.
+- Never create two active reservations for the same request key.
+- Total allocation does not exceed capacity.
+- Never read half-finished state.
+- Retry the entire transaction on serialization failure.
 
-## 37. Kiểm tra lost update và write skew
+## 37. Check for Lost Updates and Write Skew
 
-Optimistic locking @Version có thể bảo vệ update trên cùng entity row. Nhưng một invariant trải qua nhiều rows có thể cần lock/query strategy khác.
+Optimistic locking with `@Version` can protect updates to the same entity row. However, an invariant spanning multiple rows may require a different locking or query strategy.
 
-Ví dụ hai doctors cùng trực ca, rule là ít nhất một người phải ở trạng thái ON_CALL. Hai transactions cùng đọc hai rows và mỗi người tự chuyển mình OFF_CALL có thể tạo write skew nếu không có constraint/locking phù hợp.
+For example, when two doctors are on call and the rule requires at least one doctor to remain `ON_CALL`, two concurrent transactions reading both rows and each switching themselves to `OFF_CALL` can produce write skew without appropriate constraints or locking.
 
-Test phải mô phỏng hai transactions đọc cùng snapshot rồi update các rows khác nhau. Nếu invariant không được bảo vệ bởi @Version trên từng row, cân nhắc:
+Tests must simulate two transactions reading the same snapshot and then updating different rows. If the invariant is not protected by per-row `@Version`, consider:
 
-- Lock một aggregate/root row.
+- Locking an aggregate/root row.
 - Pessimistic locks.
-- Serializable isolation và retry.
-- Database constraint/trigger.
-- Thiết kế schema để invariant trở thành constraint.
+- Serializable isolation with retries.
+- Database constraints/triggers.
+- Schema redesign so the invariant becomes an enforceable constraint.
 
-Đừng giả định có @Version trên mọi entity là mọi multi-row invariant đã an toàn.
+Do not assume that having `@Version` on every entity makes all multi-row invariants safe.
 
-## 38. Constraint vẫn là lớp bảo vệ cuối
+## 38. Constraints Remain the Final Line of Defense
 
-Application-level check như:
+An application-level check such as:
 
 ```java
 if (item.getAvailable() >= requested) {
@@ -942,7 +942,7 @@ if (item.getAvailable() >= requested) {
 }
 ```
 
-có thể bị race khi hai requests cùng đọc giá trị. Có thể cần atomic update:
+is vulnerable to races when two requests read the same value simultaneously. An atomic update may be required:
 
 ```sql
 update inventory_items
@@ -952,13 +952,13 @@ where id = :id
   and available >= :quantity;
 ```
 
-Sau đó kiểm tra affected row count. Nhưng native/bulk update có thể bypass persistence context, callbacks, Envers và cache invalidation; cần clear/refresh/evict phù hợp và kiểm tra transaction semantics.
+Then check the affected row count. However, native/bulk updates can bypass the persistence context, callbacks, Envers, and cache invalidation; clear/refresh/evict appropriately and verify transaction semantics.
 
-Một unique/check/FK constraint phù hợp có thể bảo vệ invariants ngay cả khi code path khác bỏ qua service validation.
+Proper unique/check/FK constraints protect invariants even when another code path bypasses service validation.
 
-## 39. Kiểm tra atomic update và affected row count
+## 39. Verify Atomic Updates and Affected Row Counts
 
-Ví dụ repository native update:
+Example repository native update:
 
 ```java
 @Modifying
@@ -982,13 +982,13 @@ if (updated != 1) {
 }
 ```
 
-Nếu updated = 0, có thể row không tồn tại hoặc quantity không đủ; domain phải phân biệt nếu cần bằng một read trong transaction mới hoặc query phù hợp.
+If `updated = 0`, either the row does not exist or quantity is insufficient; the domain must distinguish between these if needed using a read in a new transaction or an appropriate query.
 
-Sau native update, không dùng managed entity cũ như state mới nhất. Clear/refresh context theo transaction design và xử lý L2/query cache invalidation. Nếu statement lỗi, rollback và discard context.
+After a native update, do not treat an old managed entity as current state. Clear/refresh the context according to transaction design and handle L2/query cache invalidation. If the statement errors, roll back and discard the context.
 
-## 40. Kiểm tra transaction rollback sau SQL failure
+## 40. Verify Transaction Rollback After SQL Failure
 
-Một test nên tạo constraint violation có chủ đích:
+A test should deliberately induce a constraint violation:
 
 ```java
 @Test
@@ -1008,34 +1008,34 @@ void failedInsertDoesNotLeavePartialRows() {
 }
 ```
 
-Điều kiện:
+Conditions:
 
-- Method writer chạy qua Spring transaction proxy.
-- Exception thoát khỏi transactional boundary để rollback.
-- Query kiểm tra chạy trong transaction mới.
-- Test không bị outer test transaction che giấu commit/rollback.
-- Database thật có unique constraint.
+- The `writer` method executes through the Spring transaction proxy.
+- The exception escapes the transactional boundary to trigger rollback.
+- The verification query runs in a new transaction.
+- The test does not have an outer test transaction masking commit/rollback.
+- The real database has the unique constraint.
 
-Không chỉ assert exception; kiểm tra rows cuối cùng.
+Do not assert only the exception; check the resulting rows.
 
-## 41. Sau persistence exception phải discard Session
+## 41. Discard the Session After a Persistence Exception
 
-Khi Hibernate Session ném exception trong persistence operation, rollback transaction và đóng/discard Session. Không tiếp tục dùng Session đó.
+When a Hibernate Session throws an exception during a persistence operation, roll back the transaction and close/discard the Session. Do not continue using that Session.
 
-Không dùng những thao tác sau như cơ chế phục hồi:
+Do not use the following as recovery mechanisms:
 
-- Gọi clear() rồi tiếp tục.
-- Chạy query chẩn đoán trên cùng Session.
-- Gọi flush lần nữa.
-- Bắt exception rồi persist row kế tiếp.
-- Dùng noRollbackFor để ép commit.
-- Retry SQL cuối trên cùng connection.
+- Calling `clear()` and continuing.
+- Running diagnostic queries on the same Session.
+- Calling `flush` again.
+- Catching the exception and persisting the next row.
+- Using `noRollbackFor` to force a commit.
+- Retrying the last SQL statement on the same connection.
 
-Persistence context có thể chứa state không còn nhất quán với database, và database transaction có thể đã bị abort/rollback-only.
+The persistence context may hold state inconsistent with the database, and the database transaction may already be aborted or marked rollback-only.
 
-## 42. Retry phải tạo transaction và persistence context mới
+## 42. Retries Must Create a New Transaction and Persistence Context
 
-Mẫu cấu trúc:
+Structural pattern:
 
 ```java
 public ReservationResult reserveWithRetry(Command command) {
@@ -1063,17 +1063,17 @@ public class ReservationWriter {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ReservationResult reserveInNewTransaction(
             Command command) {
-        // Mỗi lần gọi là một unit of work mới.
+        // Each invocation is a brand-new unit of work.
         return performReservation(command);
     }
 }
 ```
 
-Bean writer riêng giúp lời gọi đi qua Spring proxy. Có thể dùng TransactionTemplate thay thế. Không retry mọi exception; unique/FK/validation errors thường không tự hết.
+A separate writer bean ensures calls pass through the Spring proxy. `TransactionTemplate` can be used as an alternative. Do not retry every exception; unique/FK/validation errors do not resolve themselves on retry.
 
-## 43. Không retry trong cùng @Transactional method
+## 43. Do Not Retry Inside the Same `@Transactional` Method
 
-Một loop bên trong cùng transaction:
+A loop inside the same transaction:
 
 ```java
 @Transactional
@@ -1084,37 +1084,37 @@ public void saveWithRetry(Product product) {
             entityManager.flush();
             return;
         } catch (PersistenceException ex) {
-            // Sai: transaction/session cũ có thể đã lỗi.
+            // Wrong: the old transaction/session may already be broken.
         }
     }
 }
 ```
 
-Không tạo attempt độc lập. Transaction có thể rollback-only và Session đã không còn an toàn.
+This does not create independent attempts. The transaction may be rollback-only, and the Session is no longer safe.
 
-Đặt retry orchestration ngoài transactional method. Mỗi attempt đọc lại dữ liệu mới nhất, tính lại business rules và thực hiện toàn bộ unit of work từ đầu.
+Place retry orchestration outside the transactional method. Each attempt reloads fresh data, recalculates business rules, and executes the entire unit of work from scratch.
 
-## 44. Phân loại transient và permanent failures
+## 44. Classify Transient and Permanent Failures
 
-| Failure | Retry? | Cách xử lý |
+| Failure | Retry? | Handling Approach |
 |---|---|---|
-| Deadlock victim | Có thể | Rollback, backoff, transaction mới |
-| Serialization failure | Có thể | Chạy lại toàn transaction với snapshot mới |
-| Temporary connection error | Có điều kiện | Connection mới, giới hạn retries |
-| Lock timeout | Có điều kiện | Backoff và kiểm soát contention |
-| Optimistic conflict | Có điều kiện | Reload, giải quyết business conflict |
-| Unique constraint | Thường không | Trả conflict hoặc xử lý idempotency |
-| FK/NOT NULL/CHECK | Không tự động | Sửa dữ liệu/operation |
-| Mapping/SQL syntax | Không | Sửa code/configuration |
-| Authentication/permission | Không tự động | Sửa credentials/permissions |
+| Deadlock victim | Possibly | Rollback, backoff, new transaction |
+| Serialization failure | Possibly | Re-run entire transaction with fresh snapshot |
+| Temporary connection error | Conditionally | New connection, bounded retries |
+| Lock timeout | Conditionally | Backoff and contention control |
+| Optimistic conflict | Conditionally | Reload and resolve business conflict |
+| Unique constraint | Usually no | Return conflict or handle idempotency |
+| FK/NOT NULL/CHECK | No automatic retry | Fix data/operation |
+| Mapping/SQL syntax | No | Fix code/configuration |
+| Authentication/permission | No automatic retry | Fix credentials/permissions |
 
-Dùng SQLState/vendor error code và exception translation để phân loại. Không retry mọi RuntimeException hoặc PersistenceException.
+Use SQLState/vendor error codes and exception translation for classification. Do not retry every `RuntimeException` or `PersistenceException`.
 
-## 45. Idempotency và uncertain commit outcome
+## 45. Idempotency and Uncertain Commit Outcomes
 
-Network failure quanh commit có thể khiến client không biết transaction đã commit hay chưa. Nếu retry một lệnh tạo mới không có idempotency key, có thể tạo duplicate.
+A network failure around commit can leave the client uncertain whether the transaction committed. Retrying a creation command without an idempotency key can create duplicates.
 
-Ví dụ bảng request ledger:
+Example request ledger table:
 
 ```sql
 create table request_deduplication (
@@ -1124,22 +1124,22 @@ create table request_deduplication (
 );
 ```
 
-Trong cùng transaction:
+Within the same transaction:
 
-1. Insert request key.
-2. Thực hiện operation.
-3. Ghi result ID vào ledger.
+1. Insert the request key.
+2. Perform the operation.
+3. Record the result ID in the ledger.
 4. Commit.
 
-Khi retry cùng key, ứng dụng đọc ledger trong transaction mới và trả kết quả đã commit thay vì tạo operation lần nữa.
+When retrying with the same key, the application reads the ledger in a new transaction and returns the committed result instead of executing the operation again.
 
-Test nên mô phỏng retry cùng key và xác nhận chỉ một reservation/order tồn tại. Unique key ở database là bảo vệ cuối khi hai requests đến đồng thời.
+Tests should simulate retrying with the same key and verify that only one reservation/order exists. The database unique key acts as the final guard when two requests arrive concurrently.
 
-## 46. Side effects phải gắn với transaction outcome
+## 46. Side Effects Must Align with Transaction Outcomes
 
-Không gửi message/email/HTTP request trước khi database commit nếu side effect phải phản ánh dữ liệu đã commit.
+Do not send messages/emails/HTTP requests before database commit if the side effect must reflect committed data.
 
-Một flow nguy hiểm:
+A dangerous flow:
 
 ```text
 Persist order
@@ -1153,21 +1153,21 @@ Database transaction rolls back
 Consumer already received message
 ```
 
-Dùng transactional outbox hoặc after-commit event handling phù hợp. Outbox row được ghi trong cùng DB transaction với domain change; publisher đọc và gửi sau commit.
+Use a transactional outbox or appropriate after-commit event handling. The outbox row is written in the same DB transaction as the domain change; the publisher reads and dispatches it after commit.
 
-Test:
+Tests:
 
-- Transaction rollback không để outbox row.
-- Commit tạo đúng một outbox row.
-- Publisher retry không gửi duplicate theo idempotency policy.
-- Consumer xử lý idempotent.
-- Không phát event cho transaction chưa commit.
+- Transaction rollback leaves no outbox row.
+- Commit creates exactly one outbox row.
+- Publisher retries do not emit duplicates per the idempotency policy.
+- Consumers process messages idempotently.
+- No event is emitted for an uncommitted transaction.
 
-## 47. Test recovery với batch import
+## 47. Test Recovery with Batch Imports
 
-Nếu cần partial success, xác định transaction boundary theo record hoặc chunk.
+If partial success is required, define transaction boundaries per record or per chunk.
 
-Ví dụ một record một transaction:
+One-record-per-transaction example:
 
 ```java
 for (ProductInput input : inputs) {
@@ -1183,75 +1183,75 @@ for (ProductInput input : inputs) {
 }
 ```
 
-Exception được catch bên ngoài callback, sau khi TransactionTemplate đã rollback transaction lỗi. Lần tiếp theo dùng transaction mới.
+The exception is caught outside the callback, after `TransactionTemplate` has rolled back the failed transaction. The next iteration uses a new transaction.
 
-Với chunk lớn, nếu một record làm chunk thất bại, có thể retry chunk mới hoặc chia nhỏ để cô lập row lỗi. Không tiếp tục dùng Session của chunk đã ném persistence exception.
+For large chunks, if one record causes a chunk to fail, you can retry a fresh chunk or subdivide to isolate the failing row. Never continue using the Session of a chunk that threw a persistence exception.
 
-## 48. JDBC batch và partial failure
+## 48. JDBC Batches and Partial Failures
 
-Hibernate có thể gom statements thành JDBC batches. Khi batch execute lỗi, driver có thể báo update counts một phần, SUCCESS_NO_INFO hoặc EXECUTE_FAILED tùy driver.
+Hibernate may group statements into JDBC batches. When batch execution fails, the driver may report partial update counts, `SUCCESS_NO_INFO`, or `EXECUTE_FAILED` depending on the driver.
 
-Không suy ra mọi row trong batch đều rollback chỉ từ exception message. Transaction rollback mới xác định outcome của transaction, theo DBMS semantics.
+Do not deduce that every row in the batch rolled back solely from the exception message. Transaction rollback determines the outcome of the transaction according to DBMS semantics.
 
-Test với JDBC driver production-equivalent:
+Test with a production-equivalent JDBC driver:
 
-- Batch insert thành công.
-- Một row vi phạm unique.
-- Batch flush ném exception.
-- Transaction rollback.
-- Fresh connection xác nhận không có rows của transaction thất bại.
-- Retry bằng transaction mới với input đã sửa.
-- Xác nhận không duplicate.
+- Batch insert succeeds.
+- One row violates a unique constraint.
+- Batch flush throws an exception.
+- Transaction rolls back.
+- A fresh connection confirms no rows from the failed transaction remain.
+- Retry with corrected input in a new transaction.
+- Verify no duplicates exist.
 
-## 49. Test lock recovery sau timeout/deadlock
+## 49. Test Lock Recovery After Timeout/Deadlock
 
-Một test recovery cần kiểm tra cả trạng thái sau lỗi:
+A recovery test should also inspect the state after an error:
 
-1. Transaction A giữ lock.
-2. Transaction B yêu cầu lock và timeout.
-3. B rollback/close.
-4. A commit hoặc rollback và giải phóng lock.
-5. Transaction C mới đọc row.
-6. C có thể lấy lock và cập nhật bình thường.
-7. Database invariant vẫn đúng.
+1. Transaction A holds a lock.
+2. Transaction B requests the lock and times out.
+3. B rolls back/closes.
+4. A commits or rolls back and releases the lock.
+5. A new Transaction C reads the row.
+6. C can acquire the lock and update normally.
+7. Database invariants still hold.
 
-Nếu Session B được giữ mở sau lock timeout, test phải chứng minh application không dùng lại nó. Mở EntityManager/Session mới cho attempt kế tiếp.
+If Session B remained open after a lock timeout, the test must verify that the application does not reuse it. Open a fresh `EntityManager`/Session for the next attempt.
 
-## 50. Test deadlock retry với giới hạn
+## 50. Test Bounded Deadlock Retries
 
-Deadlock victim có thể được retry nếu operation idempotent và logic được tính lại.
+A deadlock victim can be retried if the operation is idempotent and logic is recomputed.
 
-Một policy ví dụ:
+Example policy:
 
-- Tối đa 3 attempts.
-- Exponential backoff ngắn có jitter.
-- Chỉ retry SQLState/vendor code được phân loại deadlock/serialization.
-- Mỗi attempt transaction mới.
-- Ghi attempt number và correlation ID.
-- Không giữ connection trong lúc backoff.
-- Sau lần cuối, trả lỗi có thể quan sát và alert.
+- At most 3 attempts.
+- Short exponential backoff with jitter.
+- Retry only SQLStates/vendor codes classified as deadlock/serialization.
+- Each attempt uses a fresh transaction.
+- Log attempt number and correlation ID.
+- Do not hold a database connection during backoff.
+- After the final failure, return an observable error and alert.
 
-Test nên inject/induce deadlock trong DBMS test container, xác nhận một transaction bị rollback, attempt mới có thể hoàn tất và không có duplicate rows. Không phụ thuộc DBMS luôn chọn cùng một transaction làm victim.
+Tests should inject/induce a deadlock in the DBMS test container, verify one transaction rolls back, verify a new attempt can finish, and confirm no duplicate rows exist. Do not rely on the DBMS always choosing the same transaction as victim.
 
-## 51. Test isolation với hai transactions thay vì một transaction test
+## 51. Test Isolation with Two Transactions Instead of a Single Test Transaction
 
-Nhiều test framework tự bọc mỗi test trong một transaction rồi rollback cuối test. Cách này tiện cho cleanup nhưng không tự chứng minh hai transactions độc lập đã commit.
+Many test frameworks wrap each test in a single transaction and roll it back at the end. While convenient for cleanup, this does not prove two independent transactions committed properly.
 
-Để test locking/concurrency:
+To test locking/concurrency:
 
-- Dùng hai EntityManagers/Connections.
-- Mỗi worker có transaction riêng.
-- Không để outer test transaction giữ lock hoặc fixture uncommitted.
-- Commit fixture trước khi workers đọc.
-- Đồng bộ bằng latches/barriers.
-- Sau workers, đọc state trong transaction mới.
-- Cleanup bằng transaction riêng hoặc container teardown.
+- Use two `EntityManager`s/connections.
+- Each worker has its own transaction.
+- Do not let an outer test transaction hold locks or keep fixtures uncommitted.
+- Commit fixtures before workers read.
+- Synchronize with latches/barriers.
+- After workers finish, read state in a new transaction.
+- Clean up in a separate transaction or via container teardown.
 
-Không chia sẻ injected EntityManager giữa threads.
+Never share an injected `EntityManager` across threads.
 
-## 52. Test transaction commit thật
+## 52. Test Real Transaction Commits
 
-Spring TransactionTemplate có thể điều khiển transaction:
+Spring's `TransactionTemplate` can explicitly control transaction boundaries:
 
 ```java
 Long id = transactionTemplate.execute(status -> {
@@ -1261,10 +1261,10 @@ Long id = transactionTemplate.execute(status -> {
     return item.getId();
 });
 
-// Callback kết thúc bình thường, transaction commit.
+// Callback completes normally; transaction commits.
 ```
 
-Sau đó đọc trong transaction mới:
+Then read in a new transaction:
 
 ```java
 transactionTemplate.executeWithoutResult(status -> {
@@ -1277,11 +1277,11 @@ transactionTemplate.executeWithoutResult(status -> {
 });
 ```
 
-Nếu transaction template được gọi từ code không có outer transaction, callback tạo boundary độc lập theo cấu hình. Nếu có outer transaction, propagation của template quyết định tham gia hay tạo mới; xác nhận propagation trong test.
+If `TransactionTemplate` is invoked from code without an outer transaction, the callback creates an independent boundary per configuration. If an outer transaction exists, the template's propagation determines whether it joins or starts a new one; verify propagation in tests.
 
-## 53. Test không dùng L1 để chứng minh persisted state
+## 53. Do Not Use L1 Cache to Prove Persisted State
 
-Một test:
+Consider a test:
 
 ```java
 entityManager.persist(item);
@@ -1290,9 +1290,9 @@ entityManager.flush();
 assertEquals(10, item.getAvailable());
 ```
 
-Assertion chỉ đọc lại object đang managed. Nó không chứng minh database lưu đúng giá trị.
+This assertion only reads back the managed object in memory. It does not prove the database stored the right value.
 
-Làm mới context:
+Refresh the context:
 
 ```java
 entityManager.clear();
@@ -1303,96 +1303,96 @@ InventoryItem reloaded =
 assertEquals(10, reloaded.getAvailable());
 ```
 
-Để chắc chắn database đã commit, thực hiện commit trước và đọc bằng transaction mới. Để chắc chắn không có L2 che giấu SQL, dùng JDBC assertion hoặc kiểm soát cache.
+To be certain the database committed, commit first and read in a new transaction. To ensure L2 is not hiding SQL, use JDBC assertions or explicitly control caching.
 
-## 54. Kiểm tra số SQL của use case sau commit
+## 54. Verify Use-Case SQL Counts After Commit
 
-SQL capture thường chỉ quan sát statements được gửi trong transaction hiện tại. Một phần SQL có thể phát khi commit/flush sau khi service method return.
+SQL capture often observes statements sent during the active transaction body. Some SQL may be emitted at commit/flush after the service method returns.
 
-Để đo đầy đủ:
+For complete measurement:
 
-- Bắt đầu capture trước khi gọi service.
-- Giữ capture qua transaction interceptor commit.
-- Kết thúc capture sau khi call đã return/throw.
-- Bao gồm statements từ callbacks/listeners nếu chúng nằm trong cùng execution context.
-- Tách SQL setup/fixture khỏi cửa sổ đo.
-- Ghi rõ transaction boundaries.
+- Start capture before calling the service.
+- Keep capture active across the transaction interceptor commit.
+- Stop capture after the call returns or throws.
+- Include statements from callbacks/listeners if they execute within the same execution context.
+- Exclude fixture/setup SQL from the measurement window.
+- Clearly document transaction boundaries.
 
-Nếu capture chỉ nằm bên trong service method và dừng trước interceptor commit, có thể bỏ sót SQL flush cuối.
+If capture starts and stops strictly inside the service method before interceptor commit, final flush SQL may be missed.
 
-## 55. Kiểm tra SQL count cùng dữ liệu kết quả
+## 55. Verify SQL Counts Alongside Data Results
 
-Một query count thấp nhưng trả sai dữ liệu vẫn là lỗi. Một query count cao nhưng đúng có thể là regression performance.
+A low query count that returns wrong data is still a bug. A high query count returning right data may be a performance regression.
 
-Mỗi test nên kết hợp:
+Each test should combine:
 
-- SQL count/shape assertion.
-- Returned result assertion.
-- Persisted database state assertion.
-- Constraint/lock outcome assertion nếu có.
-- Transaction outcome assertion.
+- SQL count/shape assertions.
+- Returned result assertions.
+- Persisted database state assertions.
+- Constraint/lock outcome assertions where applicable.
+- Transaction outcome assertions.
 
-Ví dụ fetch plan:
+Fetch plan example:
 
-1. Tạo 20 Orders với Lines.
-2. Load page.
-3. Duyệt các fields API thực sự cần.
-4. Assert số SELECT nằm trong budget.
-5. Assert 20 Orders và tổng Lines đúng.
-6. Kiểm tra FK/soft-delete/tenant predicates nếu cần.
+1. Create 20 Orders with Lines.
+2. Load a page.
+3. Access the fields the API actually needs.
+4. Assert SELECT count stays within budget.
+5. Assert 20 Orders and exact total Lines.
+6. Check FK/soft-delete/tenant predicates if required.
 
-Không giảm query count bằng cách bỏ mất rows hoặc làm sai filter.
+Do not reduce query count by dropping rows or distorting filters.
 
-## 56. Kiểm tra query plan khi số SQL đã hợp lý
+## 56. Check Query Plans Even When SQL Counts Look Reasonable
 
-Một SELECT duy nhất vẫn có thể rất chậm do full table scan hoặc join explosion.
+A single SELECT can still be very slow due to a full table scan or join explosion.
 
-Khi SQL count đạt budget nhưng latency cao, xem:
+When SQL count meets the budget but latency is high, inspect:
 
-- EXPLAIN/EXPLAIN ANALYZE phù hợp DBMS.
+- DBMS-appropriate `EXPLAIN`/`EXPLAIN ANALYZE`.
 - Index usage.
-- Rows estimated vs actual.
+- Estimated vs actual rows.
 - Join order/cardinality.
 - Sort/hash spills.
 - Lock waits.
 - Buffer/cache reads.
 - Parameter selectivity.
 
-Không hardcode cost estimate tuyệt đối trong CI nếu môi trường không ổn định. Có thể test index existence/schema và dùng performance suite riêng cho query plan/latency.
+Do not hardcode absolute cost estimates in CI if the environment is unstable. You can test index existence/schema and maintain a dedicated performance suite for query plans/latency.
 
-## 57. Test index và uniqueness
+## 57. Test Indexes and Uniqueness
 
-Một index có thể phục vụ cả query performance và uniqueness. Test cần xác nhận migration tạo đúng index, không chỉ entity annotation.
+An index can serve both query performance and uniqueness. Tests should verify that migrations created the right indexes, not only entity annotations.
 
-Kiểm tra:
+Check:
 
-- Unique index trên business key.
-- Composite index theo tenant + key nếu cần.
-- Index phục vụ FK joins.
-- Index theo status/time cho pagination.
-- Partial index cho active rows nếu DBMS hỗ trợ.
-- Index columns/order phù hợp query predicate.
+- Unique indexes on business keys.
+- Composite indexes by tenant + key where needed.
+- Indexes supporting FK joins.
+- Indexes by status/time for pagination.
+- Partial indexes for active rows if supported by the DBMS.
+- Index columns/order matching query predicates.
 
-Nếu dùng PostgreSQL partial unique index cho active rows, test reuse key sau soft delete và restore conflict. Nếu dùng composite tenant key, test cùng business key ở hai tenants và uniqueness trong từng tenant.
+If using a PostgreSQL partial unique index for active rows, test key reuse after soft delete and restore conflicts. If using a composite tenant key, test using the same business key across two tenants and uniqueness within each tenant.
 
-## 58. Kiểm tra multi-tenant predicates và khóa
+## 58. Verify Multi-Tenant Predicates and Locks
 
-Nếu ứng dụng dùng shared tables, mọi query/update cần đúng tenant scope.
+If the application uses shared tables, every query/update must enforce the correct tenant scope.
 
-Một SQL count test có thể assert câu SELECT/UPDATE chứa tenant predicate, nhưng cần kiểm tra database state:
+An SQL count test can assert that the SELECT/UPDATE contains the tenant predicate, while database-state verification confirms:
 
-- Tenant A và B có rows cùng business ID/key theo policy.
-- Request A không đọc/update/delete row B.
-- Lock của tenant A không khóa nhầm row B nếu key design cho phép tách biệt.
-- Unique constraint scope đúng tenant.
-- Retry không bỏ mất tenant context.
-- Cache keys không trộn tenant state.
+- Tenants A and B hold rows with the same business ID/key per policy.
+- Request A cannot read/update/delete Tenant B's row.
+- Tenant A's lock does not mistakenly lock Tenant B's row when key design permits separation.
+- Unique constraints are properly scoped per tenant.
+- Retries never lose tenant context.
+- Cache keys do not mix tenant state.
 
-Nếu tenant context nằm trong ThreadLocal, concurrency tests cần context propagation/cleanup rõ ràng. Không để thread pool tái sử dụng tenant context cũ.
+If tenant context is stored in `ThreadLocal`, concurrency tests require explicit context propagation and cleanup. Never let a thread pool reuse stale tenant context.
 
-## 59. Kiểm tra soft delete trong SQL budget
+## 59. Verify Soft Delete Within SQL Budgets
 
-Soft delete có thể thêm predicate vào mọi SELECT:
+Soft delete can add a predicate to every SELECT:
 
 ```sql
 select ...
@@ -1401,56 +1401,56 @@ where deleted = false
   and tenant_id = ?
 ```
 
-Test nên xác nhận:
+Tests should verify:
 
-- Current queries lọc deleted rows.
-- Admin/history query có quyền đọc deleted rows theo policy.
-- Count query và page content query có cùng filter.
-- Association loads tuân thủ visibility.
-- Unique/index policy phù hợp.
-- Soft delete phát UPDATE hoặc behavior provider mong đợi.
-- Restore làm entity hiện lại theo contract.
+- Standard queries filter out deleted rows.
+- Admin/history queries can read deleted rows per policy.
+- Count queries and page content queries share the same filter.
+- Association loads respect visibility.
+- Unique/index policies match.
+- Soft delete emits the UPDATE or provider behavior expected.
+- Restore makes the entity visible again per contract.
 
-Đừng chỉ kiểm tra service trả về list; query count và SQL predicates có thể cho thấy một repository path bỏ sót filter.
+Do not check only the returned service list; query counts and SQL predicates can reveal a repository path missing the filter.
 
-## 60. Kiểm tra cache invalidation sau write
+## 60. Verify Cache Invalidation After Writes
 
-Nếu L2/query cache bật:
+When L2/query cache is enabled:
 
-1. Session A load entity và warm cache.
-2. Transaction B update/delete/soft-delete.
-3. B commit.
-4. Session C mới load/query.
-5. Assert dữ liệu mới và visibility đúng.
-6. Kiểm tra L2/query cache metrics và SQL count.
-7. Lặp với native SQL/bulk update nếu application có đường này.
+1. Session A loads the entity and warms the cache.
+2. Transaction B updates/deletes/soft-deletes it.
+3. B commits.
+4. A new Session C loads/queries.
+5. Assert fresh data and proper visibility.
+6. Check L2/query cache metrics and SQL count.
+7. Repeat with native SQL/bulk updates if the application has those paths.
 
-Native/bulk paths có thể bypass Hibernate invalidation. Cần explicit eviction/refresh hoặc tránh cache những entities bị external writes.
+Native/bulk paths can bypass Hibernate invalidation. Explicit eviction/refresh is needed, or avoid caching entities subject to external writes.
 
-SQL count test phải ghi cache state để tránh kết luận sai.
+SQL-count tests must document cache state to avoid misleading conclusions.
 
-## 61. Failure injection cho database integration
+## 61. Failure Injection for Database Integration
 
-Một bộ kiểm chứng recovery nên có các failure scenarios:
+A recovery verification suite should cover failure scenarios:
 
-| Failure injection | Điều cần xác nhận |
+| Failure Injection | What to Verify |
 |---|---|
-| Unique constraint violation | Transaction rollback, không partial rows |
-| FK violation | Không có orphan/inconsistent references |
-| Optimistic conflict | Một writer thắng; loser reload/retry đúng |
-| Lock timeout | Transaction thất bại kết thúc, lock được giải phóng |
-| Deadlock | Victim rollback; retry transaction mới |
-| Serialization failure | Retry toàn transaction |
-| Connection loss | Session/connection bị discard |
-| Query timeout | Không tiếp tục unit of work lỗi |
-| Batch failure | Transaction rollback; rows cuối đúng |
-| External side effect failure | Outbox/retry không duplicate |
+| Unique constraint violation | Transaction rolls back, no partial rows |
+| FK violation | No orphan/inconsistent references |
+| Optimistic conflict | One writer wins; loser reloads/retries cleanly |
+| Lock timeout | Failed transaction terminates, lock released |
+| Deadlock | Victim rolls back; retry uses fresh transaction |
+| Serialization failure | Entire transaction retries |
+| Connection loss | Session/connection discarded |
+| Query timeout | Broken unit of work is not continued |
+| Batch failure | Transaction rolls back; final rows remain clean |
+| External side-effect failure | Outbox/retry produces no duplicates |
 
-Chỉ inject trong test environment. Không kill database production hoặc làm gián đoạn shared environment để kiểm thử recovery.
+Inject failures only in test environments. Never kill a production database or disrupt a shared environment to test recovery.
 
-## 62. Kiểm tra rollback và không có partial writes
+## 62. Verify Rollback and Absence of Partial Writes
 
-Một use case ghi nhiều bảng:
+A use case writing multiple tables:
 
 ```text
 Create Order
@@ -1460,97 +1460,97 @@ Create Order
   +-- insert outbox_event
 ```
 
-Nếu update inventory thất bại, transaction cần rollback toàn bộ writes cùng transaction.
+If updating inventory fails, the transaction must roll back all writes in the same transaction.
 
 Test:
 
-1. Tạo fixture và commit.
-2. Gọi use case gây failure sau một số SQL đã chạy.
-3. Xác nhận exception propagate/rollback.
-4. Mở transaction mới.
-5. Kiểm tra không có Order mới.
-6. Kiểm tra không có OrderLines mới.
-7. Kiểm tra inventory không đổi.
-8. Kiểm tra không có outbox row.
-9. Xác nhận dữ liệu trước transaction vẫn nguyên vẹn.
+1. Create and commit fixtures.
+2. Invoke the use case causing a failure after some SQL has executed.
+3. Confirm the exception propagates/triggers rollback.
+4. Open a new transaction.
+5. Verify no new Order exists.
+6. Verify no new OrderLines exist.
+7. Verify inventory is unchanged.
+8. Verify no outbox row exists.
+9. Confirm pre-transaction data remains intact.
 
-Đây là test atomicity quan trọng hơn chỉ assert exception type.
+This atomicity test is more important than only asserting the exception type.
 
-## 63. Kiểm tra transaction state sau lỗi
+## 63. Verify Transaction State After Errors
 
-Sau failure, cần xác nhận:
+After a failure, verify:
 
-- Transaction cũ đã rollback hoặc được transaction manager kết thúc.
-- Session cũ đã đóng/discard hoặc được framework kết thúc.
-- Không có query tiếp theo trên persistence context đã lỗi.
-- Lần thử mới có transaction/persistence context mới.
-- Không còn connection bị giữ bởi code.
-- Lock được giải phóng.
-- Connection pool không bị cạn.
-- Error response/report phản ánh kết quả thực.
+- The old transaction rolled back or was finalized by the transaction manager.
+- The old Session closed/was discarded or terminated by the framework.
+- No subsequent queries run on the broken persistence context.
+- A new attempt uses a new transaction/persistence context.
+- No connection remains held by application code.
+- Locks are released.
+- The connection pool is not exhausted.
+- Error responses/reports reflect the true outcome.
 
-Một test recovery nên đọc database state bằng connection mới và có thể kiểm tra pool metrics nếu lỗi có nguy cơ leak.
+A recovery test should inspect database state with a fresh connection and may check pool metrics when errors risk leaks.
 
-## 64. Connection pool và resource recovery
+## 64. Connection Pool and Resource Recovery
 
-Sau exception hoặc network failure, connection có thể bị invalid. Connection pool/driver cần nhận biết và loại connection lỗi theo cấu hình.
+After an exception or network failure, a connection may become invalid. The connection pool/driver must detect and evict broken connections per configuration.
 
-Kiểm tra:
+Check:
 
 - Connection acquisition timeout.
-- Validation/keepalive settings phù hợp.
+- Appropriate validation/keepalive settings.
 - Leak detection.
 - Active/idle/pending connection metrics.
-- Pool behavior khi DB restart/failover.
+- Pool behavior during DB restart/failover.
 - Transaction timeout.
-- Connection close sau rollback failure.
-- Không giữ connection trong backoff/retry.
+- Connection closure after rollback failures.
+- Never holding connections during backoff/retry.
 
-Đừng tự giữ JDBC connection để retry sau khi Hibernate Session đã lỗi. Mở transaction mới để pool cấp connection hợp lệ.
+Do not retain a JDBC connection manually to retry after a Hibernate Session fails. Open a new transaction so the pool supplies a valid connection.
 
-## 65. Kiểm tra commit outcome không chắc chắn
+## 65. Test Uncertain Commit Outcomes
 
-Nếu client mất kết nối ngay lúc commit, ứng dụng có thể không biết database đã commit hay chưa. Một test không thể giả định mọi network error đều có nghĩa rollback.
+If a client loses connectivity right at commit, the application may not know whether the database committed. Tests cannot assume every network error implies a rollback.
 
-Thiết kế:
+Design:
 
-- Mỗi command có idempotency key.
-- Ghi key và business result trong cùng transaction.
-- Retry dùng key cũ.
-- Nếu key tồn tại, đọc kết quả đã commit.
-- Nếu key chưa tồn tại, thực hiện operation mới theo policy.
-- Unique constraint bảo vệ khi hai retries chạy đồng thời.
+- Every command carries an idempotency key.
+- Persist the key and business result in the same transaction.
+- Retries reuse the original key.
+- If the key exists, return the committed result.
+- If the key does not exist, execute the new operation per policy.
+- A unique constraint protects when two retries run concurrently.
 
-Test failure injection quanh commit cần xác nhận không tạo duplicate và có thể reconcile outcome. Đây là recovery requirement riêng, không chỉ là retry SQL.
+Failure injection tests around commit must verify no duplicates are created and outcomes can be reconciled. This is a distinct recovery requirement, not just SQL retry.
 
-## 66. Không dùng một transaction test rollback để kiểm tra after-commit behavior
+## 66. Do Not Use a Rollback-Only Test Transaction to Test After-Commit Behavior
 
-Nhiều Spring test slices tự mở transaction và rollback cuối test. Điều này tiện cleanup nhưng không chứng minh:
+Many Spring test slices open a transaction and roll it back at the end of the test. This simplifies cleanup, but it does not prove:
 
-- Transaction đã commit thật.
-- After-commit listeners đã chạy.
-- Outbox publisher nhìn thấy row đã commit.
-- Deferred constraints đã được kiểm tra.
-- Một transaction mới có thể đọc dữ liệu.
+- The transaction truly committed.
+- After-commit listeners executed.
+- The outbox publisher sees the committed row.
+- Deferred constraints were checked.
+- A new transaction can read the data.
 
-Dùng TransactionTemplate/programmatic transaction để commit thật và đọc trong transaction mới khi cần. Cleanup bằng transaction riêng hoặc container teardown.
+Use `TransactionTemplate`/programmatic transactions to genuinely commit and read in a new transaction when needed. Clean up via a separate transaction or container teardown.
 
-## 67. Test Envers/audit khi persistence thất bại
+## 67. Test Envers/Auditing When Persistence Fails
 
-Nếu entity có Envers hoặc audit listener:
+If entities use Envers or audit listeners:
 
-- Successful persist/update tạo revisions theo policy.
-- Failed transaction không để lại committed audit rows.
-- Rollback sau flush loại bỏ audit writes cùng transaction.
-- Native/bulk paths được nhận diện là có thể bypass Envers.
-- Revision metadata actor/correlation ID đúng.
-- Một transaction nhiều entity changes có revision semantics đúng.
+- Successful persist/update creates revisions per policy.
+- Failed transactions leave no committed audit rows.
+- Rollback after flush removes audit writes from the same transaction.
+- Native/bulk paths are explicitly recognized as potentially bypassing Envers.
+- Revision metadata actor/correlation IDs are accurate.
+- Multiple entity changes in one transaction follow proper revision semantics.
 
-Đừng chỉ assert revision count trong cùng transaction chưa commit. Đọc audit history sau commit/rollback bằng context mới.
+Do not assert revision counts inside the same uncommitted transaction. Read audit history after commit/rollback in a fresh context.
 
-## 68. Test locking với database constraints và affected rows
+## 68. Test Locking with Database Constraints and Affected Rows
 
-Một số use cases dùng atomic SQL update thay vì load-modify-save. Khi đó affected row count là evidence quan trọng:
+Some use cases use atomic SQL updates rather than load-modify-save. In these cases, the affected row count is critical evidence:
 
 ```java
 int changed = jdbcTemplate.update(
@@ -1568,98 +1568,98 @@ int changed = jdbcTemplate.update(
 assertEquals(1, changed);
 ```
 
-Nếu changed = 0, có thể row không tồn tại hoặc quantity không đủ; domain phải phân biệt nếu cần bằng một read trong transaction mới hoặc query phù hợp.
+If `changed = 0`, either the row does not exist or quantity is insufficient; the domain must distinguish these if necessary with a read in a new transaction or suitable query.
 
-Khi concurrency, hai requests cùng cập nhật, tổng affected rows và database value cuối phải giữ invariant. Dùng constraint/locking strategy được xác định rõ.
+Under concurrency, when two requests update together, total affected rows and the final database value must preserve invariants. Use a clearly defined constraint/locking strategy.
 
-## 69. Không để test query count bị phụ thuộc order
+## 69. Do Not Let Query-Count Tests Depend on Execution Order
 
-SQL count có thể thay đổi do:
+SQL counts can vary due to:
 
-- Test chạy song song.
-- Shared SessionFactory Statistics.
-- Cache warm từ test trước.
-- Data fixture khác kích thước.
+- Parallel test execution.
+- Shared `SessionFactory` Statistics.
+- Warm caches from earlier tests.
+- Different fixture dataset sizes.
 - Auto-flush.
-- Lazy loading từ assertion/toString/JSON.
-- Logging hoặc listeners query thêm.
-- ORM version/Dialect khác.
+- Lazy loading triggered by assertions/`toString`/JSON serialization.
+- Logging or listeners issuing extra queries.
+- Different ORM versions/Dialects.
 
-Để ổn định:
+For stability:
 
-- Mỗi test tạo fixture riêng.
-- Reset/cô lập collector, không reset global production counters tùy tiện.
-- Mở Session mới.
-- Kiểm soát L2/query cache.
-- Bắt đầu capture sau setup.
-- Dừng capture sau commit.
-- Không chạy tests dùng cùng counter đồng thời.
-- Assert budget và SQL behavior cần thiết, tránh exact count quá mong manh.
+- Each test creates its own fixtures.
+- Reset/isolate the collector; do not reset global production counters arbitrarily.
+- Open a fresh Session.
+- Control L2/query caches.
+- Start capture after setup.
+- Stop capture after commit.
+- Do not run tests sharing the same counter concurrently.
+- Assert meaningful budgets and SQL behavior; avoid overly brittle exact counts.
 
-## 70. Test lazy loading trong khi đo SQL
+## 70. Watch for Lazy Loading During SQL Measurement
 
-Một assertion đọc tên Customer qua association có thể trigger lazy SELECT. Logging entity toString() cũng có thể trigger associations nếu toString dereference fields.
+An assertion reading a Customer name across an association can trigger a lazy SELECT. Logging entity `toString()` can also trigger associations if `toString` dereferences fields.
 
-Khi test query count:
+When testing query counts:
 
-- Duyệt đúng fields mà endpoint/service cần.
-- Không để assertion vô tình tải graph khác với production.
-- Không serialize entity toàn bộ nếu API dùng DTO.
-- Capture SQL trước khi truy cập associations.
-- Assert cả số SELECT và dữ liệu DTO cuối.
+- Traverse only the fields the endpoint/service requires.
+- Do not let test assertions accidentally load a different graph than production.
+- Do not serialize the entire entity if the API uses a DTO.
+- Capture SQL before accessing associations during assertion setup if verifying lazy behavior.
+- Assert both SELECT counts and final DTO data.
 
-Đo use case thực tế, không chỉ repository method cô lập nếu bottleneck xảy ra ở service/serialization layer.
+Measure the realistic end-to-end use case, not only an isolated repository method if the bottleneck occurs at the service or serialization layer.
 
-## 71. Kiểm tra pagination và count queries
+## 71. Verify Pagination and Count Queries
 
-Một endpoint page thường chạy content SELECT và count SELECT. Nếu fetch join collection với pagination, Hibernate có thể phát cảnh báo, thực hiện pagination in memory hoặc tạo query khác tùy mapping/version.
+A paged endpoint typically executes a content SELECT and a count SELECT. Fetch-joining a collection alongside pagination can trigger Hibernate warnings, force in-memory pagination, or alter queries depending on mapping and version.
 
 Test:
 
-- Content rows đúng page/ordering.
-- Total count đúng.
-- SQL có pagination tại DB nếu đó là yêu cầu.
-- Không tải toàn bộ collection không cần thiết.
-- Không có N+1 khi map DTO.
-- Số SELECT ổn định theo page size.
-- Query plan có index phù hợp.
+- Content rows match the requested page and ordering.
+- Total count is accurate.
+- SQL executes pagination in the DB if required.
+- Unneeded full collections are not loaded.
+- No N+1 occurs during DTO mapping.
+- SELECT count stays stable regardless of page size.
+- The query plan uses appropriate indexes.
 
-Không chỉ assert response có 20 items; kiểm tra SQL để chắc database thực hiện pagination đúng cách.
+Do not merely assert that the response has 20 items; inspect the SQL to confirm the database performs pagination properly.
 
-## 72. Kiểm tra batch fetch và N+1 tradeoff
+## 72. Verify Batch Fetching and N+1 Tradeoffs
 
-Hibernate có thể dùng batch fetching hoặc subselect fetching để giảm N+1. Nhưng một batch size có thể tạo nhiều query hơn khi dataset lớn hoặc cache state khác.
+Hibernate can use batch fetching or subselect fetching to mitigate N+1. However, a given batch size may still issue more queries when datasets grow or cache state differs.
 
-Test với nhiều sizes:
+Test across multiple sizes:
 
-| Parents | Expected behavior |
+| Parents | Expected Behavior |
 |---:|---|
 | 1 | Baseline |
-| 10 | Không tăng tuyến tính một SELECT mỗi parent |
-| 50 | Query count vẫn nằm trong budget |
-| 200 | Không tạo memory/query regression |
+| 10 | Does not grow linearly by one SELECT per parent |
+| 50 | Query count remains within budget |
+| 200 | No memory/query regression |
 
-Không ép một exact count duy nhất cho mọi Hibernate version nếu fetch strategy có thể thay đổi. Dùng upper bound có cơ sở và kiểm tra query shape/dữ liệu đầy đủ.
+Do not force a single rigid exact count across Hibernate versions if fetch strategies can evolve. Use a well-grounded upper bound and verify full query shape and returned data.
 
-## 73. Kiểm tra SQL count của writes
+## 73. Verify SQL Counts for Writes
 
-Một aggregate persist có thể phát:
+Persisting an aggregate may emit:
 
-- INSERT parent.
-- INSERT children.
-- INSERT join table rows.
-- UPDATE foreign keys nếu mapping/action ordering cần.
+- Parent INSERT.
+- Children INSERTs.
+- Join table row INSERTs.
+- Foreign key UPDATEs if mapping/action ordering requires them.
 - Audit table writes.
 - Outbox rows.
 - Sequence fetches.
 
-Viết expected statement budget theo mapping và generator strategy. Sequence-based IDs có thể phát thêm sequence statements; identity generation có thể buộc INSERT sớm và ảnh hưởng batching.
+Define expected statement budgets based on the mapping and generator strategy. Sequence-based IDs may emit additional sequence statements; identity generation can force early INSERTs and impact batching.
 
-Khi nâng Hibernate hoặc đổi ID generator, cập nhật expectation dựa trên behavior cần thiết, không chỉ sửa số test để pass mà không hiểu SQL mới.
+When upgrading Hibernate or changing ID generators, update expectations based on verified behavior rather than blindly editing test numbers to pass without understanding the new SQL.
 
-## 74. Đo batch insert/update và flush boundaries
+## 74. Measure Batch Inserts/Updates and Flush Boundaries
 
-Với dữ liệu lớn, có thể flush/clear theo chunk để giới hạn persistence context:
+For large datasets, flushing and clearing per chunk bounds the persistence context size:
 
 ```java
 for (int i = 0; i < items.size(); i++) {
@@ -1672,59 +1672,59 @@ for (int i = 0; i < items.size(); i++) {
 }
 ```
 
-Đây là optimization cho batch lớn, nhưng nếu một flush ném persistence exception thì transaction hiện tại thất bại. Không catch rồi tiếp tục vòng lặp với cùng transaction/Session.
+This optimizes large batches, yet if one `flush` throws a persistence exception, the current transaction fails. Never catch it and continue looping within the same transaction/Session.
 
-Nếu partial success là yêu cầu, mỗi chunk cần transaction boundary riêng. Nếu toàn bộ batch atomic, một lỗi phải rollback toàn batch theo policy.
+If partial success is required, each chunk needs its own transaction boundary. If the whole batch is atomic, one failure must roll back the entire batch per policy.
 
-## 75. Kiểm tra khóa khi delete/update
+## 75. Verify Locking on Deletes and Updates
 
-Locking không chỉ áp dụng cho reads:
+Locking does not apply solely to reads:
 
-- Update entity có @Version kiểm tra version.
-- Pessimistic lock có thể serialize read-modify-write.
-- Delete có thể cần version predicate.
-- FK constraints có thể tạo lock interactions.
-- Soft delete thường là UPDATE và có thể cần version check.
-- Bulk update/delete có thể bypass entity-level version semantics nếu không viết predicate/increment phù hợp.
+- Updating an entity with `@Version` checks the version.
+- Pessimistic locks can serialize read-modify-write.
+- Deletes may require version predicates.
+- FK constraints can create lock interactions.
+- Soft deletes are usually UPDATEs and may need version checks.
+- Bulk updates/deletes can bypass entity-level version semantics unless predicates/increments are written explicitly.
 
-Test update/delete đồng thời với hai transactions và xác nhận một operation conflict đúng policy. Đừng giả định soft delete là “chỉ đổi boolean” nên không cần locking.
+Test concurrent updates/deletes with two transactions and verify one operation conflicts per policy. Do not assume soft delete is "just flipping a boolean" and therefore needs no locking.
 
-## 76. Kiểm tra lock scope và query behavior
+## 76. Verify Lock Scope and Query Behavior
 
-Một query dùng pessimistic lock có thể khóa các rows được chọn và có thể ảnh hưởng joined tables tùy dialect/lock scope.
+A query using a pessimistic lock may lock selected rows and affect joined tables depending on dialect and lock scope.
 
-Test cần xác định:
+Tests must establish:
 
-- Rows nào được lock.
-- Có lock associations/joined tables không?
-- Pagination có tương thích lock không?
-- Query timeout/lock timeout được áp dụng không?
-- Lock được giải phóng khi commit/rollback?
-- Một transaction đọc không lock có bị block không?
-- DBMS có hỗ trợ lock mode/hint đã chọn không?
+- Which rows are locked.
+- Are associations/joined tables locked too?
+- Is pagination compatible with the lock?
+- Are query/lock timeouts enforced?
+- Are locks released on commit/rollback?
+- Is an unlocked reading transaction blocked?
+- Does the DBMS support the chosen lock mode/hint?
 
-Đừng suy ra lock scope chỉ từ LockModeType trên source code. Dùng SQL capture và hai-connection integration test.
+Do not infer lock scope solely from `LockModeType` in source code. Use SQL capture and two-connection integration tests.
 
-## 77. Kiểm tra tenant, cache và SQL count cùng nhau
+## 77. Verify Tenants, Caching, and SQL Counts Together
 
-Một query có thể đạt SQL budget nhưng thiếu tenant predicate, trả dữ liệu sai. Một cache hit có thể giảm SQL nhưng trả entity của tenant khác nếu cache key/isolation sai.
+A query can stay within its SQL budget yet miss a tenant predicate, returning wrong data. A cache hit can reduce SQL yet return another tenant's entity if cache keys or isolation are broken.
 
-Test cùng IDs ở hai tenants:
+Test identical IDs across two tenants:
 
-1. Tenant A tạo row.
-2. Tenant B tạo row có ID/business key tương ứng theo schema strategy.
-3. Mở Session mới trong từng tenant.
-4. Warm cache A rồi đọc B.
-5. Update/delete ở A.
-6. Xác nhận B không bị ảnh hưởng.
-7. Capture SQL và xác nhận tenant scope.
-8. Kiểm tra database rows và cache metrics.
+1. Tenant A creates a row.
+2. Tenant B creates a row with a matching ID/business key per schema strategy.
+3. Open new Sessions in each tenant.
+4. Warm A's cache, then read B.
+5. Update/delete in A.
+6. Confirm B is unaffected.
+7. Capture SQL and verify tenant scope.
+8. Inspect database rows and cache metrics.
 
-Correctness/security phải ưu tiên hơn query count. Không chấp nhận SQL budget tốt nếu predicate hoặc cache isolation sai.
+Correctness and security must take priority over query counts. Never accept a favorable SQL budget if predicates or cache isolation are wrong.
 
-## 78. Bộ báo cáo kiểm chứng cho mỗi use case
+## 78. Verification Report Template per Use Case
 
-Một report có thể dùng mẫu:
+A report can follow this template:
 
 ```text
 Use case:
@@ -1775,35 +1775,35 @@ Decision:
   follow-up:
 ```
 
-Report phải ghi rõ instrumentation layer. Không so sánh JDBC execute count với Hibernate prepared statement count như thể chúng cùng định nghĩa.
+The report must specify the instrumentation layer. Never compare JDBC execute counts with Hibernate prepared statement counts as if they shared the same definition.
 
-## 79. Một ma trận kiểm thử tích hợp đề xuất
+## 79. Recommended Integration Test Matrix
 
-| Nhóm | Kịch bản | Assertion chính |
+| Group | Scenario | Key Assertion |
 |---|---|---|
-| SQL count | Load page với associations | SELECT nằm trong budget, không N+1 |
-| SQL shape | Tenant/soft-delete query | Có predicates đúng |
-| Writes | Persist aggregate | INSERT/FK/rows đúng |
-| Flush | Constraint violation | Exception xuất hiện ở flush/commit như dự kiến |
-| Commit | Fresh transaction read | Dữ liệu đã commit đúng |
-| Rollback | Failure giữa aggregate writes | Không partial rows |
-| Unique | Hai requests cùng key | Chỉ một row được commit |
-| Optimistic lock | Hai writers cùng version | Một writer conflict |
-| Pessimistic lock | Hai transactions cùng row | Wait/timeout theo policy |
-| Deadlock | Lock order đảo ngược | Victim rollback, invariant giữ |
-| Retry | Transient failure | Transaction/session mới, bounded attempts |
-| Idempotency | Retry cùng request key | Không duplicate |
-| Batch | Một row lỗi | Partial/all-or-nothing đúng policy |
-| Cache | Warm rồi update/delete | Không stale reads |
-| Envers | Commit/rollback | History chỉ phản ánh committed changes |
-| Multi-tenant | Same IDs | Không lẫn dữ liệu |
-| Migration | Database trống | Schema/constraints đúng |
+| SQL count | Load page with associations | SELECTs within budget, no N+1 |
+| SQL shape | Tenant/soft-delete query | Correct predicates present |
+| Writes | Persist aggregate | Accurate INSERT/FK/rows |
+| Flush | Constraint violation | Exception occurs at flush/commit as expected |
+| Commit | Fresh transaction read | Committed data accurate |
+| Rollback | Failure mid-aggregate writes | No partial rows |
+| Unique | Two requests, same key | Only one row committed |
+| Optimistic lock | Two writers, same version | One writer conflicts |
+| Pessimistic lock | Two transactions, same row | Wait/timeout per policy |
+| Deadlock | Reversed lock order | Victim rolls back, invariant preserved |
+| Retry | Transient failure | Fresh transaction/session, bounded attempts |
+| Idempotency | Retry with same request key | No duplicates |
+| Batch | One failing row | Partial/all-or-nothing per policy |
+| Cache | Warm then update/delete | No stale reads |
+| Envers | Commit/rollback | History reflects committed changes only |
+| Multi-tenant | Same IDs | No data mixing |
+| Migration | Empty database | Accurate schema/constraints |
 
-Không cần chạy mọi tổ hợp cho mọi entity. Chọn các use cases rủi ro cao và invariants quan trọng nhất.
+You do not need every combination for every entity. Select high-risk use cases and the most critical invariants.
 
-## 80. Pipeline CI cho bộ kiểm chứng
+## 80. CI Pipeline for the Verification Suite
 
-Một pipeline có thể chia thành các lớp:
+A pipeline can be divided into layers:
 
 ```text
 Compile + static checks
@@ -1834,128 +1834,128 @@ Performance suite
 Artifact/report
 ```
 
-SQL-count và persisted-state tests có thể chạy thường xuyên trong CI. Deadlock/network failure tests có thể chạy trong một integration profile riêng nếu cần nhiều tài nguyên hoặc DBMS-specific setup.
+SQL-count and persisted-state tests can run frequently in CI. Deadlock/network failure tests can run in a separate integration profile if they need heavy resources or DBMS-specific setup.
 
-Không để performance test timing-sensitive làm flaky unit test suite. Tách correctness assertions khỏi benchmark thresholds.
+Do not let timing-sensitive performance tests make the unit test suite flaky. Separate correctness assertions from benchmark thresholds.
 
-## 81. Phân biệt correctness gate và performance gate
+## 81. Distinguish Correctness Gates and Performance Gates
 
-**Correctness gate** nên có kết quả xác định:
+**Correctness gates** should yield deterministic outcomes:
 
-- Không có duplicate business key.
-- Available không âm.
-- FK hợp lệ.
-- Failed transaction không để partial rows.
-- Optimistic conflict được phát hiện.
-- Retry không tạo duplicate.
-- Tenant isolation đúng.
-- Audit/outbox semantics đúng.
+- No duplicate business keys.
+- `available` is never negative.
+- Valid FKs.
+- Failed transactions leave no partial rows.
+- Optimistic conflicts are detected.
+- Retries create no duplicates.
+- Tenant isolation holds.
+- Audit/outbox semantics hold.
 
-**Performance gate** thường cần tolerance:
+**Performance gates** typically require tolerances:
 
-- SQL count không vượt budget.
-- N+1 không xuất hiện.
-- p95/p99 nằm trong target trên môi trường benchmark ổn định.
-- Batch size/throughput hợp lý.
-- Lock wait không vượt policy.
-- DB connection pool không bị cạn.
+- SQL count stays within budget.
+- No N+1 emerges.
+- p95/p99 stays within target on a stable benchmark environment.
+- Reasonable batch size/throughput.
+- Lock wait stays within policy.
+- DB connection pool is not exhausted.
 
-Không hạ correctness gate để đổi lấy performance. Một use case nhanh nhưng ghi sai dữ liệu là failure.
+Never lower a correctness gate in exchange for performance. A fast use case that writes bad data is a failure.
 
-## 82. Khi SQL count tăng sau Hibernate upgrade
+## 82. When SQL Counts Increase After a Hibernate Upgrade
 
-Điều tra theo thứ tự:
+Investigate in order:
 
-1. So sánh Hibernate core/Dialect/JDBC driver versions.
-2. So sánh SQL capture trước và sau.
-3. Xác định statement mới là SELECT, sequence, audit hay batch.
-4. Kiểm tra fetch plan, eager associations và auto-flush.
-5. Kiểm tra L1/L2/query cache state.
-6. Kiểm tra enhancement/proxy/lazy loading behavior.
-7. Kiểm tra ID generator và batching.
-8. Kiểm tra framework listeners/callbacks.
-9. Xác nhận fixture và transaction boundary giống nhau.
-10. Chỉ điều chỉnh budget sau khi hiểu nguyên nhân.
+1. Compare Hibernate core/Dialect/JDBC driver versions.
+2. Compare SQL captures before and after.
+3. Identify whether new statements are SELECTs, sequences, audits, or batches.
+4. Check fetch plans, eager associations, and auto-flush.
+5. Check L1/L2/query cache states.
+6. Check bytecode enhancement/proxy/lazy-loading behavior.
+7. Check ID generators and batching.
+8. Check framework listeners/callbacks.
+9. Confirm fixtures and transaction boundaries match.
+10. Adjust the budget only after understanding the root cause.
 
-Không xóa assertion query count chỉ vì upgrade làm test fail. Query budget là tín hiệu giúp phát hiện thay đổi behavior.
+Never delete a query-count assertion simply because an upgrade caused the test to fail. Query budgets serve as signals for behavioral changes.
 
-## 83. Khi persisted state khác object trong memory
+## 83. When Persisted State Differs from In-Memory Objects
 
-Nếu object trả về đúng nhưng database row sai:
+If the returned object looks correct while the database row is wrong:
 
-- Kiểm tra transaction có commit không.
-- Kiểm tra merge trả managed object khác object đầu vào.
-- Kiểm tra owning side và FK.
-- Kiểm tra flush/clear/reload.
-- Kiểm tra trigger/generated columns.
-- Kiểm tra bulk/native updates bypass persistence context.
-- Kiểm tra L2 cache stale.
-- Kiểm tra transaction isolation và read replica.
-- Kiểm tra tenant/schema routing.
-- Kiểm tra rollback-only hoặc commit failure.
+- Check whether the transaction actually committed.
+- Check whether `merge` returned a managed instance distinct from the input object.
+- Check owning side and FKs.
+- Check flush/clear/reload.
+- Check triggers/generated columns.
+- Check whether bulk/native updates bypassed the persistence context.
+- Check for stale L2 cache entries.
+- Check transaction isolation and read replicas.
+- Check tenant/schema routing.
+- Check rollback-only status or commit failures.
 
-Đọc row bằng JDBC trong transaction mới để phân biệt ORM view với physical state.
+Read the row with JDBC in a new transaction to separate ORM view from physical state.
 
-## 84. Khi lock test bị flaky
+## 84. When Lock Tests Become Flaky
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Hai workers không thật sự dùng hai transactions/connections.
-- Một transaction đã commit trước khi worker kia load.
-- Latch đặt sai vị trí.
-- Timeout quá ngắn so với CI.
-- Connection pool không đủ connections.
-- Outer test transaction giữ lock ngoài dự kiến.
-- DBMS chọn deadlock victim khác nhau.
-- Test dựa vào sleep hoặc scheduling order.
+- The two workers are not actually using two separate transactions/connections.
+- One transaction committed before the other worker loaded.
+- Latches placed in the wrong spots.
+- Timeouts too short relative to CI speed.
+- Connection pool lacks enough connections.
+- An outer test transaction holds unexpected locks.
+- The DBMS picks varying deadlock victims.
+- The test relies on sleeps or OS thread scheduling order.
 
-Đặt barriers sau khi cả hai transactions đã load state hoặc sau khi A xác nhận lock đã lấy. Ghi transaction IDs, thread IDs và DB lock diagnostics nếu cần. Luôn có timeout/finally để giải phóng resources.
+Place barriers after both transactions have loaded state or after A confirms lock acquisition. Log transaction IDs, thread IDs, and DB lock diagnostics when needed. Always enforce timeouts and clean up resources in `finally`.
 
-## 85. Khi retry tạo duplicate hoặc mất dữ liệu
+## 85. When Retries Create Duplicates or Lose Data
 
-Kiểm tra:
+Check:
 
-- Retry có chạy cùng Session/transaction không?
-- Attempt đầu đã commit nhưng response bị mất?
-- Idempotency key có unique constraint không?
-- Retry có dùng key mới ngoài ý muốn?
-- Entity detached từ attempt cũ có được merge lại không?
-- Business state có được reload và tính lại không?
-- External side effect có phát trước commit không?
-- Outbox consumer có idempotent không?
-- Transaction propagation có thực sự REQUIRES_NEW không?
-- Self-invocation có bỏ qua Spring proxy không?
+- Did the retry run inside the same Session/transaction?
+- Did the first attempt commit while its response was lost?
+- Does the idempotency key have a unique constraint?
+- Did the retry inadvertently generate a new key?
+- Was a detached entity from the failed attempt merged back in?
+- Was business state reloaded and recomputed?
+- Was an external side effect fired before commit?
+- Is the outbox consumer idempotent?
+- Is transaction propagation genuinely `REQUIRES_NEW`?
+- Did self-invocation bypass the Spring proxy?
 
-Retry chỉ an toàn khi transaction boundary, idempotency và uncertain commit handling được thiết kế cùng nhau.
+Retries are safe only when transaction boundaries, idempotency, and uncertain commit handling are designed together.
 
-## 86. Nguyên tắc bảo trì bộ kiểm chứng
+## 86. Principles for Maintaining the Verification Suite
 
-- Giữ SQL collector tách khỏi business code.
-- Gắn metrics với test/request scope, không reset global counters tùy tiện.
-- Ghi rõ instrumentation layer và cache state.
-- Dùng DBMS production-equivalent cho constraints/locks.
-- Tạo fixture có commit rõ ràng khi test concurrency.
-- Không chia sẻ EntityManager/Session giữa threads.
-- Flush/clear/reload khi kiểm tra ORM state; fresh transaction khi kiểm tra commit.
-- Đọc database rows bằng JDBC cho assertions physical state.
-- Assert invariants và SQL budgets có ý nghĩa, tránh exact SQL formatting mong manh.
-- Sau persistence exception, rollback và discard Session.
-- Retry toàn transaction bằng persistence context mới.
-- Dùng idempotency cho uncertain outcomes.
-- Kiểm tra side effects bằng outbox/after-commit semantics.
-- Giữ correctness gates độc lập với performance gates.
-- Ghi environment/version để so sánh kết quả giữa CI và production-like tests.
+- Keep SQL collectors decoupled from business code.
+- Scope metrics to individual tests/requests; avoid resetting global counters arbitrarily.
+- Document instrumentation layer and cache state clearly.
+- Use a production-equivalent DBMS for constraints and locks.
+- Create explicitly committed fixtures when testing concurrency.
+- Never share an `EntityManager`/Session across threads.
+- Flush/clear/reload when inspecting ORM state; use a fresh transaction when verifying commits.
+- Read database rows with JDBC for physical-state assertions.
+- Assert meaningful invariants and SQL budgets; avoid brittle exact SQL formatting checks.
+- Roll back and discard the Session after any persistence exception.
+- Retry the entire transaction using a fresh persistence context.
+- Use idempotency keys for uncertain commit outcomes.
+- Verify side effects via outbox/after-commit semantics.
+- Keep correctness gates independent of performance gates.
+- Record environment/versions so CI results can be compared cleanly against production-like tests.
 
-## 87. Kết luận
+## 87. Conclusion
 
-Một bộ kiểm chứng persistence hoàn chỉnh phải nối được SQL đã chạy với dữ liệu thực sự commit, concurrency outcomes và khả năng phục hồi khi có lỗi.
+A complete persistence verification suite connects executed SQL to actually committed data, concurrency outcomes, and recovery capability under failure.
 
-1. **Số SQL:** đo ở đúng tầng, dùng Hibernate Statistics cho ORM metrics và JDBC instrumentation cho execute/batch counts; kiểm thử N+1, fetch plans và SQL budgets.
-2. **Dữ liệu lưu:** phân biệt persist, flush và commit; clear L1, đọc trong transaction mới và dùng JDBC để xác nhận rows, columns, foreign keys và constraints.
-3. **Khóa:** dùng hai transactions/EntityManagers độc lập để kiểm tra optimistic version conflicts, pessimistic locks, timeouts và deadlocks; đồng bộ tests bằng barriers/latches.
-4. **Khả năng phục hồi:** inject constraint/lock/connection failures, xác nhận rollback không để partial writes, discard Session sau persistence exception và retry toàn unit of work bằng transaction mới.
-5. **Idempotency:** xử lý uncertain commit outcome bằng request key/unique constraint và kiểm tra retry không tạo duplicate.
-6. **Tính nhất quán:** test cache invalidation, Envers, outbox, tenant isolation và migrations khi chúng tham gia persistence path.
-7. **CI:** tách correctness gates khỏi performance gates, dùng DBMS production-equivalent và lưu lại environment/instrumentation để kết quả có thể tái hiện.
+1. **SQL count:** measure at the proper layer using Hibernate Statistics for ORM metrics and JDBC instrumentation for execute/batch counts; test N+1, fetch plans, and SQL budgets.
+2. **Persisted data:** distinguish persist, flush, and commit; clear L1, read in a new transaction, and use JDBC to verify rows, columns, foreign keys, and constraints.
+3. **Locks:** use two independent transactions/`EntityManager`s to test optimistic version conflicts, pessimistic locks, timeouts, and deadlocks; synchronize tests with barriers/latches.
+4. **Recovery:** inject constraint/lock/connection failures, confirm rollback leaves no partial writes, discard the Session after a persistence exception, and retry the entire unit of work with a fresh transaction.
+5. **Idempotency:** handle uncertain commit outcomes with request keys/unique constraints and verify retries produce no duplicates.
+6. **Consistency:** test cache invalidation, Envers, outbox, tenant isolation, and migrations wherever they participate in the persistence path.
+7. **CI:** separate correctness gates from performance gates, use a production-equivalent DBMS, and record environment/instrumentation details so results are reproducible.
 
-Khi một test chỉ nói “method không ném lỗi”, nó chưa cho biết database đã làm gì. Khi bộ kiểm chứng ghi được SQL, xác nhận committed rows, mô phỏng transactions cạnh tranh và chứng minh rollback/retry giữ invariant, nhóm phát triển mới có evidence đủ mạnh để thay đổi mapping, fetch plan, locking hoặc Hibernate version mà vẫn kiểm soát được dữ liệu.
+When a test merely says "the method did not throw," it reveals nothing about what the database actually did. Once a verification suite captures SQL, confirms committed rows, simulates competing transactions, and proves rollback/retry preserve invariants, the engineering team gains strong enough evidence to change mappings, fetch plans, locking, or Hibernate versions while staying in control of data integrity.

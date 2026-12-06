@@ -1,50 +1,50 @@
-# Unicode, chuẩn hóa chuỗi và so sánh không phân biệt hoa thường
+# Unicode, String Normalization, and Case-Insensitive Comparisons
 
-Trong một API tích hợp, hai chuỗi **trông giống nhau trên màn hình** vẫn có thể chứa những dãy mã điểm Unicode và byte khác nhau. Ngược lại, một phép so sánh không phân biệt hoa thường có thể biến hai chuỗi ban đầu khác nhau thành **cùng một khóa**. Nếu hệ thống định danh, CRM, kho dữ liệu và ứng dụng phía đối tác dùng quy tắc khác nhau, kết quả có thể là không tìm thấy tài nguyên, tạo tài khoản trùng, gán nhầm quyền hoặc lỗi khi đồng bộ dữ liệu.
+In an integration API, two strings that **look identical on screen** can still contain different Unicode code point sequences and byte representations. Conversely, a case-insensitive comparison can collapse two initially distinct strings into **the same key**. If an identity system, CRM, data warehouse, and partner application apply different rules, the result can be missing resources, duplicate accounts, misassigned permissions, or data synchronization failures.
 
-Ví dụ, hai tên `café` và `café` có thể được hiển thị gần như không phân biệt được. Chuỗi đầu chứa chữ `é` dựng sẵn; chuỗi sau chứa `e` rồi đến dấu sắc kết hợp. Nếu hệ thống A so sánh byte còn hệ thống B chuẩn hóa Unicode, chúng có thể bất đồng về việc **đây là một tên đăng nhập hay hai tên khác nhau**.
+For instance, the two names `café` and `café` can render nearly identically. The first string contains a precomposed `é`; the second contains `e` followed by a combining acute accent. If system A compares bytes while system B normalizes Unicode, they may disagree on whether **these are one username or two different names**.
 
-Bài học thuộc chương **Ngữ nghĩa của trường dữ liệu và các trường hợp biên** trong module nền tảng thiết kế API như một hợp đồng giao tiếp giữa các hệ thống. Mục tiêu là xác định chính xác ý nghĩa của dữ liệu chuỗi, chuẩn hóa và so sánh theo từng trường; từ đó bảo đảm tính nhất quán, bảo mật, hiệu năng và khả năng tương thích khi tích hợp qua HTTP/JSON.
+This lesson belongs to the **Data Field Semantics and Edge Cases** chapter in the foundational module on designing APIs as communication contracts between systems. The goal is to define exact string semantics, normalization, and per-field comparison rules—ensuring consistency, security, performance, and compatibility across HTTP/JSON integrations.
 
-Sau bài này, bạn cần biết cách:
+After this lesson, you should be able to:
 
-- Phân biệt ký tự hiển thị, mã điểm Unicode, byte UTF-8 và đơn vị độ dài.
-- Hiểu NFC, NFD, NFKC, NFKD và lựa chọn có chủ đích.
-- Phân biệt Unicode case folding với lowercase, collation theo ngôn ngữ và tìm kiếm bỏ dấu.
-- Thiết kế canonical key, chỉ mục duy nhất, validation và lỗi hợp đồng.
-- Xử lý các trường hợp biên như chữ `ß`, `İ`, dấu tiếng Việt, emoji, ký tự tương tự nhau và các trường bảo mật.
-- Viết kiểm thử đủ để client, backend, database và các hệ thống liên quan cùng hiểu một chuỗi theo một quy tắc.
+- Distinguish visual characters, Unicode code points, UTF-8 bytes, and length units.
+- Understand NFC, NFD, NFKC, and NFKD and choose among them intentionally.
+- Distinguish Unicode case folding from lowercase, language-specific collation, and accent-insensitive search.
+- Design canonical keys, unique indexes, validation, and contract errors.
+- Handle edge cases such as `ß`, `İ`, Vietnamese diacritics, emoji, confusable characters, and security-sensitive fields.
+- Write tests ensuring clients, backends, databases, and related systems interpret strings under one shared rule.
 
-## 1. Unicode, UTF-8 và ý nghĩa của một “ký tự”
+## 1. Unicode, UTF-8, and What a “Character” Means
 
-**Unicode** gán các mã điểm (code point) cho ký tự và ký hiệu. **UTF-8** mã hóa các mã điểm thành byte để lưu trữ và truyền đi. Một “chữ” người dùng nhìn thấy có thể gồm **nhiều mã điểm**.
+**Unicode** assigns code points to characters and symbols. **UTF-8** encodes code points into bytes for storage and transmission. A single visual “letter” seen by a user can consist of **multiple code points**.
 
 ~~~text
-Hiển thị:          é
+Displayed:         é
 
-Dạng dựng sẵn:     U+00E9
+Precomposed form:  U+00E9
 UTF-8:             C3 A9
 
-Dạng tổ hợp:       U+0065 U+0301    (e + dấu sắc kết hợp)
+Decomposed form:   U+0065 U+0301    (e + combining acute accent)
 UTF-8:             65 CC 81
 ~~~
 
-Hai chuỗi trên có thể hiển thị như một chữ `é`, nhưng nếu so sánh theo byte, chúng khác nhau. HTTP truyền byte, nên sự khác biệt này ảnh hưởng đến hash, chữ ký request, dữ liệu lưu, tên tài nguyên và kết quả so khớp.
+Both strings above can render as a single `é`, yet bytewise comparison treats them as different. HTTP transmits bytes, so this difference affects hashes, request signatures, persisted data, resource names, and matching results.
 
-### Không nhầm code point, byte và grapheme cluster
+### Do Not Confuse Code Points, Bytes, and Grapheme Clusters
 
-| Đơn vị | Đo cái gì? | Nơi thường quan tâm |
+| Unit | What Does It Measure? | Where It Matters |
 | --- | --- | --- |
-| Byte UTF-8 | Số byte truyền hoặc lưu | Giới hạn payload, database, log |
-| Unicode code point | Số mã điểm trong chuỗi | Một số ngôn ngữ lập trình và JSON Schema |
-| UTF-16 code unit | Đơn vị mã hóa UTF-16 | `string.length` trong JavaScript |
-| Grapheme cluster | Ký tự người dùng nhìn thấy | Giới hạn tên hiển thị, bộ đếm trên UI |
+| UTF-8 byte | Number of transmitted or stored bytes | Payload limits, databases, logs |
+| Unicode code point | Number of code points in the string | Certain programming languages and JSON Schema |
+| UTF-16 code unit | UTF-16 encoding unit | `string.length` in JavaScript |
+| Grapheme cluster | User-perceived character | Display name limits, UI character counters |
 
-Emoji `👩‍💻` thường hiển thị như một hình, nhưng chứa nhiều mã điểm Unicode. Nếu giao diện giới hạn 30 “ký tự” theo grapheme còn backend giới hạn 30 mã điểm hoặc 30 byte, hai phía có thể đưa ra kết quả khác nhau.
+The emoji `👩‍💻` usually displays as one glyph, yet contains multiple Unicode code points. If the UI enforces a 30-“character” limit by grapheme while the backend enforces 30 code points or 30 bytes, the two sides can produce conflicting outcomes.
 
-**Hợp đồng API phải nói rõ đơn vị giới hạn độ dài.** Không nên chỉ viết “tối đa 64 ký tự” nếu có thể nhận chuỗi Unicode phức tạp.
+**The API contract must specify the unit for length limits.** Never simply write “max 64 characters” if complex Unicode strings may be received.
 
-### JSON không tự chuẩn hóa Unicode
+### JSON Does Not Automatically Normalize Unicode
 
 ~~~json
 {
@@ -53,35 +53,35 @@ Emoji `👩‍💻` thường hiển thị như một hình, nhưng chứa nhi�
 }
 ~~~
 
-JSON hỗ trợ ký tự Unicode và các escape như `\uXXXX`. Biểu diễn `"\u00E9"` và `"é"` sau parse mang cùng mã điểm `U+00E9`, nhưng `"e\u0301"` chứa dãy mã điểm khác. **Escape trong JSON không phải phép chuẩn hóa Unicode.**
+JSON supports Unicode characters and escapes like `\uXXXX`. After parsing, `"\u00E9"` and `"é"` yield the same code point `U+00E9`, while `"e\u0301"` holds a different code point sequence. **JSON escaping is not Unicode normalization.**
 
-## 2. Bốn dạng chuẩn hóa NFC, NFD, NFKC và NFKD
+## 2. Four Normalization Forms: NFC, NFD, NFKC, and NFKD
 
-Unicode định nghĩa các dạng chuẩn hóa (normalization forms) để đưa những dãy mã điểm tương đương về dạng nhất quán.
+Unicode defines normalization forms to convert equivalent code point sequences into a consistent form.
 
-| Dạng | Ý nghĩa | Đặc trưng |
+| Form | Meaning | Characteristics |
 | --- | --- | --- |
-| **NFD** | Canonical Decomposition | Phân rã các ký tự tương đương chuẩn tắc |
-| **NFC** | Canonical Decomposition + Composition | Phân rã rồi tái hợp khi có thể |
-| **NFKD** | Compatibility Decomposition | Phân rã thêm những tương đương tương thích |
-| **NFKC** | Compatibility Decomposition + Composition | Phân rã tương thích rồi tái hợp |
+| **NFD** | Canonical Decomposition | Decomposes canonically equivalent characters |
+| **NFC** | Canonical Decomposition + Composition | Decomposes, then recomposes where possible |
+| **NFKD** | Compatibility Decomposition | Additionally decomposes compatibility equivalents |
+| **NFKC** | Compatibility Decomposition + Composition | Compatibility decomposition followed by composition |
 
-### NFC và NFD: chuẩn hóa tương đương chuẩn tắc
+### NFC and NFD: Canonical Equivalence Normalization
 
 ~~~text
-Chuỗi A: "café"       (chứa U+00E9)
-Chuỗi B: "cafe\u0301"  (chứa U+0065 U+0301)
+String A: "café"       (contains U+00E9)
+String B: "cafe\u0301"  (contains U+0065 U+0301)
 
-So sánh mã điểm A == B trước normalize → false
+Code point comparison A == B before normalize → false
 NFC(A) == NFC(B) → true
 NFD(A) == NFD(B) → true
 ~~~
 
-Chữ tiếng Việt có dấu cũng có thể xuất hiện dưới dạng dựng sẵn hoặc dãy ký tự cơ sở cùng dấu kết hợp. Một chính sách **lưu NFC** có thể giúp nhiều ứng dụng trao đổi tên người, tên sản phẩm và mô tả nhất quán hơn.
+Accented Vietnamese letters can likewise appear as precomposed characters or base characters with combining marks. A policy to **store NFC** helps applications exchange personal names, product names, and descriptions consistently.
 
-Tuy vậy, NFC không tự biến hoa thành thường, không xóa khoảng trắng và không bỏ dấu. Nó chỉ xử lý **tương đương Unicode theo quy tắc chuẩn tắc**.
+Still, NFC does not convert uppercase to lowercase, trim whitespace, or strip diacritics. It handles only **Unicode canonical equivalence**.
 
-### NFKC và NFKD: tương đương tương thích
+### NFKC and NFKD: Compatibility Equivalence
 
 ~~~text
 "①"  → NFKC → "1"
@@ -89,11 +89,11 @@ Tuy vậy, NFC không tự biến hoa thành thường, không xóa khoảng tr�
 "ﬀ"  → NFKC → "ff"
 ~~~
 
-Đây là những ví dụ về các ký tự có cách trình bày khác nhau nhưng có thể được đưa về một dạng tương thích. Với tìm kiếm hoặc một profile identifier được thiết kế riêng, điều này có thể có ích. Nhưng với mã sản phẩm, tên thương hiệu, tài liệu khoa học hoặc một định danh đã phát hành, **NFKC có thể gộp những giá trị mà nghiệp vụ muốn phân biệt**.
+These are examples of characters with distinct presentation forms that can be folded into a compatibility form. For search or a specifically designed identifier profile, this can be useful. However, for product codes, brand names, scientific documents, or issued identifiers, **NFKC can merge values the business wants kept distinct**.
 
-Không nên chuyển từ NFC sang NFKC chỉ vì cho rằng “chuẩn hóa nhiều hơn sẽ tốt hơn”. Đổi phép chuẩn hóa có thể tạo **va chạm khóa duy nhất**, làm thay đổi lookup hoặc gây lỗi dữ liệu đã tồn tại.
+Do not switch from NFC to NFKC merely assuming “more normalization is better”. Changing normalization can introduce **unique-key collisions**, alter lookups, or break existing data.
 
-### Ví dụ Python
+### Python Example
 
 ~~~python
 import unicodedata
@@ -107,23 +107,23 @@ print(unicodedata.normalize("NFC", a)
 
 print(unicodedata.normalize("NFKC", "①"))  # "1"
 print(unicodedata.normalize("NFKC", "Ａ"))  # "A"
-print(unicodedata.unidata_version)         # Phiên bản dữ liệu Unicode
+print(unicodedata.unidata_version)         # Unicode data version
 ~~~
 
-Mỗi dạng chuẩn hóa là phép biến đổi có định nghĩa cụ thể. Áp dụng lại cùng dạng lên chuỗi đã được chuẩn hóa không làm thay đổi kết quả. Nhưng **không có nghĩa có thể chuẩn hóa bừa bãi mọi field**, đặc biệt khi dữ liệu đang được dùng làm chữ ký số, token hoặc khóa tham chiếu.
+Each normalization form is a well-defined transformation. Re-applying the same form to an already normalized string leaves it unchanged. Yet **that does not mean you can indiscriminately normalize every field**, especially when data serves as digital signatures, tokens, or reference keys.
 
-## 3. So sánh không phân biệt hoa thường là một quyết định riêng
+## 3. Case-Insensitive Comparison Is a Separate Decision
 
-Có ít nhất bốn nhu cầu rất khác nhau:
+There are at least four very different requirements:
 
-1. **ASCII-insensitive:** coi `A` và `a` tương đương, chỉ trong phạm vi chữ Latin ASCII.
-2. **Unicode default caseless matching:** sử dụng các quy tắc case folding của Unicode.
-3. **Locale-sensitive comparison:** so sánh theo quy tắc một ngôn ngữ/khu vực, ví dụ tiếng Thổ Nhĩ Kỳ.
-4. **Tìm kiếm linh hoạt:** có thể bỏ dấu, bỏ một số dấu câu, hỗ trợ từ gần đúng hoặc ranking.
+1. **ASCII-insensitive:** treats `A` and `a` as equivalent, solely within ASCII Latin letters.
+2. **Unicode default caseless matching:** uses Unicode case-folding rules.
+3. **Locale-sensitive comparison:** compares according to a specific language/region's rules, e.g., Turkish.
+4. **Flexible search:** may strip accents, ignore certain punctuation, and support fuzzy matching or ranking.
 
-Một endpoint không nên chỉ ghi “không phân biệt hoa thường” rồi để mỗi client tự lựa chọn cách xử lý. **Tên đăng nhập, sắp xếp tên khách hàng và tìm kiếm sản phẩm có thể dùng những quy tắc khác nhau.**
+An endpoint should not simply state “case-insensitive” and leave each client to pick its own implementation. **Usernames, sorting customer names, and product search may use different rules.**
 
-### Chuyển chữ thường không phải full case folding
+### Lowercasing Is Not Full Case Folding
 
 ~~~python
 print("Straße".lower())       # "straße"
@@ -132,9 +132,9 @@ print("STRASSE".lower())      # "strasse"
 print("STRASSE".casefold())   # "strasse"
 ~~~
 
-Nếu chỉ dùng `lower()`, `Straße` và `STRASSE` vẫn có thể khác nhau. Unicode `casefold()` hướng đến so khớp không phân biệt hoa thường và có thể ánh xạ một ký tự thành nhiều ký tự.
+Using `lower()` alone leaves `Straße` and `STRASSE` different. Unicode `casefold()` targets case-insensitive matching and can map a single character to multiple characters.
 
-Một ví dụ về chính sách khóa đăng nhập:
+Example login-key policy:
 
 ~~~python
 import unicodedata
@@ -149,87 +149,87 @@ assert username_key("café") == username_key("cafe\u0301")
 assert username_key("ma") != username_key("má")
 ~~~
 
-Đây là **quy tắc ứng dụng minh họa**: NFC → casefold → NFC. Nó không tự thay thế mọi thuật toán so sánh không phân biệt hoa thường theo một chuẩn danh tính đặc thù. Nếu API phải tương thích một tiêu chuẩn/protocol cụ thể, cần tuân thủ đúng profile của tiêu chuẩn đó.
+This is an **illustrative application rule**: NFC → casefold → NFC. It does not automatically substitute for every case-insensitive matching algorithm under specialized identity standards. If an API must conform to a specific standard/protocol, follow that standard's exact profile.
 
-### Không phân biệt chữ hoa không có nghĩa không phân biệt dấu
+### Case-Insensitive Does Not Mean Accent-Insensitive
 
 ~~~text
-"ma" và "MA"  → có thể cùng case-insensitive key
-"má" và "MÁ"  → có thể cùng case-insensitive key
-"ma" và "má"  → khác nhau nếu không có quy tắc bỏ dấu riêng
+"ma" and "MA"  → may share the same case-insensitive key
+"má" and "MÁ"  → may share the same case-insensitive key
+"ma" and "má"  → remain distinct without a separate accent-stripping rule
 ~~~
 
-Tiếng Việt có nhiều cặp từ mà dấu ảnh hưởng đến nghĩa. Không nên bỏ dấu vô điều kiện chỉ để tên đăng nhập “dễ tìm hơn”. Một hệ thống có thể cho tìm kiếm không dấu, nhưng đó là **ngữ nghĩa truy vấn**, không nhất thiết là **ngữ nghĩa định danh**.
+Vietnamese has many word pairs where diacritics determine meaning. Do not strip accents unconditionally just to make usernames “easier to find”. A system may allow accent-insensitive search, yet that is **query semantics**, not necessarily **identity semantics**.
 
-## 4. Những trường hợp biên quan trọng: Đức, Thổ Nhĩ Kỳ, Hy Lạp và tiếng Việt
+## 4. Critical Edge Cases: German, Turkish, Greek, and Vietnamese
 
-### `ß` trong tiếng Đức
+### `ß` in German
 
 ~~~text
 "Straße".casefold()    → "strasse"
 "STRASSE".casefold()   → "strasse"
 ~~~
 
-Nếu trước đây đã cấp hai username khác nhau và sau đó đổi sang full casefold, hai tên có thể trở thành **một canonical key**. Đây là thay đổi hợp đồng có khả năng phá tính tương thích.
+If two distinct usernames were previously issued and you later switch to full casefold, both names can collapse into **one canonical key**. That is a potentially breaking contract change.
 
-### `I`, `İ`, `i`, `ı` trong tiếng Thổ Nhĩ Kỳ
+### `I`, `İ`, `i`, `ı` in Turkish
 
 ~~~python
 print("I".casefold())    # "i"
-print("İ".casefold())    # "i\u0307" (i + dấu chấm kết hợp)
+print("İ".casefold())    # "i\u0307" (i + combining dot above)
 print("i".casefold())    # "i"
 print("ı".casefold())    # "ı"
 ~~~
 
-Unicode default folding không tương đương quy tắc chuyển chữ theo locale `tr-TR`. Nếu API dùng locale-sensitive comparison, phải định nghĩa ngôn ngữ áp dụng và tránh để locale của máy chủ tùy ý quyết định danh tính.
+Unicode default folding does not equal `tr-TR` locale casing rules. If an API uses locale-sensitive comparison, define the applicable language explicitly rather than letting the server's OS locale silently dictate identity.
 
-### Sigma trong tiếng Hy Lạp
+### Sigma in Greek
 
-Chữ sigma có dạng thường `σ` và dạng cuối từ `ς`. Full case folding có thể đưa chúng về một khóa so sánh. Một phép lowercase đơn giản trong một số môi trường không thể thay thế hoàn toàn việc định nghĩa caseless matching.
+Greek lowercase sigma has medial form `σ` and final form `ς`. Full case folding maps both to the same comparison key. Simple lowercasing in some environments cannot substitute for properly defined caseless matching.
 
-### Dấu tiếng Việt và ký tự kết hợp
+### Vietnamese Diacritics and Combining Characters
 
-Tên `Thắng` có thể được mã hóa bằng các ký tự dựng sẵn hoặc các ký tự cơ sở cùng dấu kết hợp. NFC có thể giúp hợp nhất các biểu diễn tương đương chuẩn tắc; nhưng `Thắng` và `Thăng` vẫn là hai chuỗi khác nhau về dấu/âm, không nên bị gộp chỉ vì “nhìn gần giống”.
+A name like `Thắng` may be encoded with precomposed letters or base letters plus combining marks. NFC unifies canonically equivalent forms; however, `Thắng` and `Thăng` differ in tone/vowel marks and must not be merged merely because they “look similar”.
 
-### Emoji và ký tự vô hình
+### Emoji and Invisible Characters
 
-Emoji ghép, zero-width joiner, dấu kết hợp và dấu điều hướng văn bản có thể ảnh hưởng độ dài, sắp xếp và hiển thị. Không nên xóa mọi ký tự vô hình khỏi mọi chuỗi: một số ký tự là thành phần hợp lệ của chữ viết hoặc emoji. Thay vào đó, **đặt chính sách cho từng field**: username có thể giới hạn chặt, displayName có thể linh hoạt hơn, còn secret/token phải theo quy tắc riêng của giao thức.
+Composite emoji, zero-width joiners, combining marks, and bidirectional control characters can affect string length, sorting, and rendering. Never strip all invisible characters from all strings: some are valid components of scripts or emoji. Instead, **define per-field policies**: usernames can be tightly constrained, `displayName` can be more flexible, and secrets/tokens must follow their own protocol rules.
 
-## 5. Bảng chính sách theo từng trường dữ liệu
+## 5. Per-Field Policy Table
 
-Không có hàm `normalizeEverything()` nào phù hợp cho tất cả API. Các trường sau có ý nghĩa khác nhau:
+No single `normalizeEverything()` function fits all APIs. The following fields serve different roles:
 
-| Field | Vai trò | Quy tắc cần cân nhắc |
+| Field | Role | Rules to Consider |
 | --- | --- | --- |
-| `displayName` | Văn bản hiển thị | Hỗ trợ Unicode; có thể lưu NFC và giữ cách viết phù hợp |
-| `username` | Khóa đăng nhập | Chính sách normalization + casefold có version, unique trong phạm vi rõ |
-| `userId` | ID opaque do server cấp | So khớp chính xác theo hợp đồng; không tự casefold |
-| `sku` | Mã hàng nghiệp vụ | Có thể case-sensitive hoặc insensitive tùy quy định của tổ chức |
-| `orderReference` | Mã đối chiếu với bên thứ ba | Theo đúng semantics của hệ thống phát hành |
-| `email` | Địa chỉ hộp thư | Phân biệt quy tắc domain, local-part và chính sách xác minh |
-| `searchQuery` | Từ khóa tìm kiếm | Có thể normalizing, case/accent-insensitive nhưng không dùng làm unique key |
-| `accessToken` / `apiKey` | Bí mật xác thực | Không tùy ý biến đổi mã điểm/byte |
-| `password` | Bí mật xác thực | Chỉ biến đổi theo profile đã công bố, nhất quán đăng ký/đăng nhập |
-| `eventId` / `idempotencyKey` | Định danh yêu cầu hoặc sự kiện | So khớp chính xác theo contract; không tự gộp khác case |
-| `countryCode` | Giá trị từ danh mục chuẩn | Tuân thủ bộ mã và quy tắc case của chuẩn tương ứng |
+| `displayName` | Display text | Support Unicode; optionally store NFC and preserve intended casing |
+| `username` | Login key | Versioned normalization + casefold policy, unique within clear scope |
+| `userId` | Server-issued opaque ID | Exact match per contract; never auto-casefold |
+| `sku` | Business product code | May be case-sensitive or insensitive per organization policy |
+| `orderReference` | Third-party reconciliation code | Follow exact semantics of issuing system |
+| `email` | Mailbox address | Distinguish domain rules, local-part rules, and verification policy |
+| `searchQuery` | Search keywords | May normalize and be case/accent-insensitive, but never use as unique key |
+| `accessToken` / `apiKey` | Authentication secret | Never alter code points or bytes arbitrarily |
+| `password` | Authentication secret | Transform only per published profile, consistently across signup/login |
+| `eventId` / `idempotencyKey` | Request or event identifier | Exact match per contract; never merge differing cases |
+| `countryCode` | Standard catalog code | Follow code table and case rules of the corresponding standard |
 
-Đây là **gợi ý thiết kế**, không phải luật phổ quát. Một doanh nghiệp có thể quy định SKU không phân biệt hoa thường, doanh nghiệp khác có thể phân biệt. Hợp đồng API phải chỉ rõ điều đó thay vì dựa vào thói quen của từng ngôn ngữ lập trình.
+These are **design suggestions**, not universal laws. One business may define SKUs as case-insensitive while another treats them as case-sensitive. The API contract must state this explicitly rather than relying on programming language habits.
 
-### Tài liệu của một field phải trả lời được
+### What a Field's Documentation Must Answer
 
-1. Chấp nhận Unicode rộng hay chỉ một subset?
-2. Chuẩn hóa NFC, NFKC hay không chuẩn hóa?
-3. Có case folding, ASCII lower hoặc locale-specific comparison không?
-4. Có bỏ dấu, trim, gộp whitespace hay không?
-5. Đơn vị độ dài là byte, mã điểm hay grapheme?
-6. Tính duy nhất áp dụng toàn hệ thống, trong tenant hay trong tài nguyên cha?
-7. Ai là nơi tính canonical key và kiểm tra uniqueness?
-8. Client sẽ thấy giá trị gốc, giá trị NFC hay cả hai?
-9. Khi quy tắc đổi, tài nguyên và client cũ được hỗ trợ ra sao?
+1. Is broad Unicode accepted or only a subset?
+2. Is NFC, NFKC, or no normalization applied?
+3. Is case folding, ASCII lowercasing, or locale-specific comparison used?
+4. Are accents stripped, strings trimmed, or whitespace collapsed?
+5. Is the length unit bytes, code points, or graphemes?
+6. Does uniqueness apply globally, per tenant, or per parent resource?
+7. Who computes the canonical key and enforces uniqueness?
+8. Will clients see the original value, the NFC value, or both?
+9. When rules change, how are existing resources and legacy clients supported?
 
-## 6. Tên hiển thị, tên đăng nhập và ID không phải một thứ
+## 6. Display Name, Username, and ID Are Not the Same Thing
 
-Giả sử user có:
+Suppose a user has:
 
 ~~~json
 {
@@ -240,26 +240,26 @@ Giả sử user có:
 }
 ~~~
 
-Ba định danh/phần thông tin có vai trò khác nhau:
+These three identifiers/attributes serve different roles:
 
-- `id` là ID ổn định để các hệ thống khác lưu và tham chiếu.
-- `username` là giá trị đăng nhập, có thể cần so khớp không phân biệt hoa thường.
-- `displayName` phục vụ hiển thị, có thể thay đổi, có thể trùng và thường không làm khóa định danh.
+- `id` is the stable ID for other systems to store and reference.
+- `username` is the login value, which may require case-insensitive matching.
+- `displayName` is for presentation, can change, can duplicate, and is normally not an identity key.
 
-Nếu hệ thống định danh dùng `username_key = "strasse"`, dịch vụ thanh toán không nên tự tạo foreign key bằng cách casefold trường `displayName` hoặc `username`. Nó nên lưu `userId` do hệ thống sở hữu danh tính phát hành.
+If the identity system uses `username_key = "strasse"`, a billing service should not synthesize a foreign key by case-folding `displayName` or `username`. It should store `userId` issued by the identity-owning system.
 
-### Ví dụ hai tenant có cùng username
+### Example: Two Tenants with the Same Username
 
 ~~~text
 organizationId = org_a, username_key = strasse → usr_17
 organizationId = org_b, username_key = strasse → usr_82
 ~~~
 
-Nếu tính duy nhất theo tenant, đây là hai tài khoản hợp lệ. Một lookup chỉ dùng `username_key` mà bỏ `organizationId` có thể trả sai người. Phân quyền phải gắn với ID người dùng và tổ chức đã được xác thực, **không phải cách viết của username**.
+If uniqueness is scoped per tenant, these are two valid accounts. A lookup using only `username_key` without `organizationId` can return the wrong user. Authorization must bind to the authenticated user ID and organization, **not the spelling of a username**.
 
-## 7. Canonical key và ràng buộc duy nhất ở nơi sở hữu dữ liệu
+## 7. Canonical Keys and Unique Constraints at the Data Owner
 
-Một mô hình hiệu quả là lưu **giá trị hiển thị** và **khóa đối chiếu** riêng:
+An effective pattern stores the **display value** and **comparison key** separately:
 
 ~~~text
 username       = "Straße"
@@ -268,7 +268,7 @@ organizationId = "org_a"
 userId         = "usr_17"
 ~~~
 
-`username_key` do một thuật toán xác định và có quản lý phiên bản tạo ra. Mọi đường ghi và tra cứu dùng cùng quy tắc. Database thực thi unique constraint trên cặp (`organizationId`, `username_key`).
+`username_key` is generated by a deterministic, versioned algorithm. Every write and lookup path uses the exact same rule. The database enforces a unique constraint on `(organizationId, username_key)`.
 
 ~~~mermaid
 flowchart LR
@@ -276,25 +276,25 @@ flowchart LR
     B --> C["Normalize NFC"]
     C --> D["Unicode casefold"]
     D --> E["Normalize NFC"]
-    E --> F["Unique key theo tenant"]
-    F -->|"Hợp lệ"| G["Lưu user ID và key"]
-    F -->|"Đã có"| H["409 Conflict"]
+    E --> F["Unique key per tenant"]
+    F -->|"Valid"| G["Persist user ID and key"]
+    F -->|"Already exists"| H["409 Conflict"]
 ~~~
 
-### Vì sao phải có unique constraint?
+### Why Is a Unique Constraint Mandatory?
 
-Nếu chỉ dùng:
+If you only check first:
 
 ~~~text
-Request A: SELECT username_key = "strasse" → chưa có
-Request B: SELECT username_key = "strasse" → chưa có
-Request A: INSERT thành công
-Request B: INSERT thành công nếu không có ràng buộc duy nhất
+Request A: SELECT username_key = "strasse" → not found
+Request B: SELECT username_key = "strasse" → not found
+Request A: INSERT succeeds
+Request B: INSERT succeeds if no unique constraint exists
 ~~~
 
-hai request đồng thời có thể tạo bản ghi trùng. Kiểm tra trước giúp tạo thông báo dễ hiểu, nhưng **không thay thế tính nguyên tử của ràng buộc unique ở kho dữ liệu**.
+two concurrent requests can create duplicate records. Pre-checks help produce clear messages, yet **cannot replace the atomicity of a unique constraint in the data store**.
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 CREATE TABLE users (
@@ -308,9 +308,9 @@ CREATE UNIQUE INDEX users_username_key_unique
     ON users (organization_id, username_key);
 ~~~
 
-Tầng ứng dụng phải tính khóa theo policy, lưu cùng một giao dịch và xử lý lỗi unique constraint. Việc cài đặt trong nhiều microservice cần có **một nguồn sở hữu định nghĩa tính duy nhất** thay vì mỗi nơi tính canonical key theo cách khác.
+The application layer must compute the key per policy, save it in the same transaction, and handle unique-constraint errors. Across multiple microservices, there must be **one authoritative owner defining uniqueness** rather than each service computing canonical keys independently.
 
-### Lỗi tên đăng nhập trùng
+### Duplicate Username Error
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -325,102 +325,102 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`code` và `field` là trường mở rộng do API định nghĩa. Với một số luồng đăng ký, phản hồi cụ thể như vậy có thể làm lộ sự tồn tại tài khoản; chính sách chống **user enumeration** có thể yêu cầu cách phản hồi khác. Việc bảo vệ danh tính và quyền được quyết định cùng hợp đồng bảo mật.
+`code` and `field` are API-defined extension fields. In certain registration flows, such a specific response can reveal account existence; **anti-user-enumeration** policies may require a different response strategy. Identity protection and permissions are decided together with the security contract.
 
-## 8. Database collation, casefold và search không thể dùng lẫn nhau
+## 8. Database Collation, Case Folding, and Search Are Not Interchangeable
 
-**Collation** của database quyết định cách so sánh/sắp xếp chuỗi. Nó có thể phụ thuộc locale, độ nhạy hoa thường/dấu và phiên bản ICU/Unicode. Case-insensitive collation không tự nói rằng nó tương đương thuật toán casefold đã công bố ở API.
+Database **collation** governs how strings are compared and sorted. It may depend on locale, case/accent sensitivity, and ICU/Unicode version. A case-insensitive collation does not automatically equal the published casefold algorithm in the API.
 
-| Nhu cầu | Ví dụ | Giải pháp cần cân nhắc |
+| Need | Example | Solution to Consider |
 | --- | --- | --- |
-| Equality username | `Straße` vs `STRASSE` | Một canonical key rõ và unique constraint |
-| Sort tên người | Danh sách người theo tiếng Việt | Collation phù hợp locale |
-| Search không dấu | `ca phe` tìm `cà phê` | Search analyzer/ranking riêng |
-| Equality ID opaque | `ord_A1` vs `ord_a1` | So khớp chính xác theo hợp đồng |
-| Khử trùng bản ghi | Hai hồ sơ có thể cùng người thật | Quy tắc xác minh nghiệp vụ, không chỉ một chuỗi |
+| Username equality | `Straße` vs `STRASSE` | Explicit canonical key and unique constraint |
+| Sorting personal names | Vietnamese customer list | Locale-appropriate collation |
+| Accent-insensitive search | `ca phe` matches `cà phê` | Dedicated search analyzer/ranking |
+| Opaque ID equality | `ord_A1` vs `ord_a1` | Exact match per contract |
+| Record deduplication | Two profiles for the same real person | Business verification rules, not just a single string |
 
-Một số collations còn **accent-insensitive**, khiến `ma` và `má` có thể được so sánh bằng nhau. Điều này có thể đúng cho search nhưng nguy hiểm cho ID hoặc username nếu hợp đồng không muốn bỏ dấu.
+Some collations are also **accent-insensitive**, causing `ma` and `má` to compare equal. That can work for search, yet is dangerous for IDs or usernames if the contract should preserve diacritics.
 
-Khi dùng nhiều database, hệ thống tìm kiếm, cache hoặc message bus, không nên mặc định các thành phần thực thi cùng collation. Đối với khóa danh tính quan trọng, lưu một **canonical key do service có thẩm quyền tính** thường dễ kiểm soát hơn việc giao cho từng hệ thống tự suy ra.
+Across multiple databases, search engines, caches, and message buses, do not assume every component executes identical collations. For critical identity keys, storing a **canonical key computed by the authoritative service** is easier to control than letting each downstream system infer its own.
 
-## 9. Email, đường dẫn URI và token là những trường hợp đặc biệt
+## 9. Emails, URIs, and Tokens Are Special Cases
 
-### Không dùng `lowercase(email)` làm chuẩn chung vô điều kiện
+### Do Not Unconditionally Apply `lowercase(email)` Everywhere
 
-Trong email, phần domain tuân thủ quy tắc tên miền; local-part trước `@` có các ngữ nghĩa khác và nhà cung cấp thực tế có thể có chính sách riêng.
+In an email address, the domain part follows domain-name rules; the local-part before `@` has different semantics and actual mail providers may enforce their own policies.
 
 ~~~text
 User@Example.com
 user@example.com
 ~~~
 
-Không thể khẳng định hai địa chỉ luôn là một mailbox trên mọi hệ thống chỉ vì chuyển toàn bộ email về chữ thường. Tương tự, không được tự bỏ dấu chấm hoặc `+tag` của local-part theo một nhà cung cấp rồi áp dụng cho tất cả nhà cung cấp email. Nếu API dùng email để đăng nhập/đối chiếu, cần **chính sách xác minh và so khớp rõ ràng**, thay vì gọi đó là quy tắc Unicode mặc định.
+You cannot assert that both addresses always refer to the same mailbox across every system merely by lowercasing the whole email. Similarly, never strip dots or `+tag` suffixes in the local-part based on one provider's behavior and apply that to all email providers. If an API uses email for login or matching, specify an **explicit verification and matching policy** rather than calling it a default Unicode rule.
 
-### Không tự lowercase ID trong URI
+### Do Not Automatically Lowercase IDs in URIs
 
 ~~~text
 GET /v1/orders/ord_A1
 GET /v1/orders/ord_a1
 ~~~
 
-Hai URI có thể tham chiếu hai đối tượng khác nhau nếu `orderId` là opaque ID phân biệt chữ hoa/thường. Quy tắc username không được áp dụng máy móc cho path parameter, SKU, event ID hay idempotency key.
+Two URIs can refer to two distinct objects if `orderId` is a case-sensitive opaque ID. Username rules must not be applied mechanically to path parameters, SKUs, event IDs, or idempotency keys.
 
-### Percent-encoding không phải normalization
+### Percent-Encoding Is Not Normalization
 
 ~~~text
 /v1/users/caf%C3%A9
 /v1/users/cafe%CC%81
 ~~~
 
-Sau percent-decoding UTF-8, hai giá trị có thể tương đương về Unicode chuẩn tắc nhưng khác dãy mã điểm. **Cú pháp URI không tự quy định chúng là một danh tính.** Nếu username trong path được hỗ trợ, API phải xác định rõ cách normalize, route và phân quyền; các lớp gateway/cache không được hiểu khác backend.
+After UTF-8 percent-decoding, the two values are canonically equivalent in Unicode yet have different code point sequences. **URI syntax does not by itself define them as one identity.** If usernames are supported in paths, the API must define normalization, routing, and authorization explicitly; gateway/cache layers must not interpret them differently from the backend.
 
-### Token, chữ ký, OTP và mật khẩu
+### Tokens, Signatures, OTPs, and Passwords
 
-Một số giá trị phải được giữ chính xác theo giao thức phát hành. Nếu tự NFC/casefold API key hoặc chuỗi request được ký, có thể làm thất bại xác thực hoặc vô tình biến hai bí mật khác nhau thành một.
+Some values must be preserved exactly as issued by the protocol. Automatically applying NFC or case folding to API keys or signed request strings can break authentication or accidentally collapse two distinct secrets into one.
 
-Với mật khẩu, một profile xác thực có thể quy định xử lý Unicode trước khi băm; nếu có, phải áp dụng nhất quán từ đăng ký đến đăng nhập và quản lý thay đổi một cách an toàn. Không triển khai quy tắc casefold mới cho mật khẩu hiện hữu mà không có thiết kế và kế hoạch bảo mật cụ thể.
+For passwords, an authentication profile may define Unicode normalization before hashing; if so, apply it consistently from registration through login and manage changes safely. Never roll out a new case-folding rule for existing passwords without a specific security design and migration plan.
 
-## 10. Unicode confusables và rủi ro nhầm danh tính
+## 10. Unicode Confusables and Identity Spoofing Risks
 
-Một số ký tự ở các bảng chữ khác nhau trông giống nhau nhưng không tương đương theo Unicode normalization:
-
-~~~text
-"admin"  → chữ a Latin U+0061
-"аdmin"  → chữ а Cyrillic U+0430, còn lại Latin
-~~~
-
-Hai chuỗi có thể trông gần giống trên một số font. NFC hoặc NFKC không có nghĩa sẽ tự gộp chúng. Đây là nhóm rủi ro **homograph/confusable**, liên quan đến giả mạo tên hiển thị và nhầm danh tính.
-
-Biện pháp bảo vệ cần cân nhắc:
-
-- Chọn profile ký tự cho username và những khóa có độ tin cậy cao.
-- Hạn chế trộn script khi nghiệp vụ không có nhu cầu chính đáng.
-- Kiểm tra tên dành riêng như `admin`, `support` theo **cùng canonical key** dùng cho tài khoản thường.
-- Dùng user ID và quyền tài nguyên thực để kiểm soát truy cập, không dựa trên tên hiển thị.
-- Xử lý ký tự điều khiển, định hướng văn bản, zero-width và khoảng trắng theo chính sách từng field.
-- Nếu cần chống giả mạo hiển thị, dùng cơ chế phát hiện confusable chuyên biệt và đánh giá false positive, thay vì cho rằng normalize là đủ.
-
-**Không xóa hết mọi ký tự không nhìn thấy** trong dữ liệu Unicode nói chung: một số ký tự là thành phần hợp lệ của nhiều ngôn ngữ/emoji. Bảo mật hiệu quả cần đúng phạm vi của từng trường.
-
-## 11. Validation: thứ tự xử lý, giới hạn độ dài và schema
-
-Một luồng tạo tài khoản có thể thiết kế như sau:
+Some characters from different scripts look alike yet are not equivalent under Unicode normalization:
 
 ~~~text
-1. Parse JSON/UTF-8 hợp lệ
-2. Giới hạn kích thước request trước khi xử lý sâu
-3. Kiểm tra kiểu dữ liệu và tập ký tự được phép
-4. Áp dụng normalization form của field
-5. Tạo canonical key theo thuật toán được công bố
-6. Kiểm tra giới hạn sau chuẩn hóa và yêu cầu nghiệp vụ
-7. Kiểm tra uniqueness qua database constraint
-8. Ghi biểu diễn và canonical key trong cùng transaction
-9. Trả ID và giá trị theo schema đã công bố
+"admin"  → Latin 'a' U+0061
+"аdmin"  → Cyrillic 'а' U+0430, rest Latin
 ~~~
 
-Thứ tự cụ thể có thể khác tùy hợp đồng. Cần nhớ case folding có thể **đổi độ dài chuỗi**, ví dụ `ß` thành `ss`. Nếu kiểm tra độ dài đầu vào khác giới hạn khóa sau biến đổi, phải có thông báo lỗi rõ và không tạo lỗi khó hiểu ở database.
+Both strings can look nearly identical in certain fonts. Neither NFC nor NFKC merges them. This is the **homograph/confusable** risk category, affecting display-name spoofing and identity confusion.
 
-### Trích đoạn OpenAPI
+Safeguards to consider:
+
+- Choose an allowed character profile for usernames and high-trust keys.
+- Restrict mixed scripts when the business has no legitimate need for them.
+- Check reserved names like `admin` and `support` using the **same canonical key** applied to normal accounts.
+- Base access control on user IDs and actual resource permissions, never display names.
+- Handle control characters, bidirectional formatting, zero-width characters, and whitespace per field policy.
+- If visual spoofing defense is required, use dedicated confusable detection and evaluate false positives rather than assuming normalization suffices.
+
+**Do not strip all invisible characters** across general Unicode data: some are valid parts of scripts or emoji. Effective security stays scoped to each field's needs.
+
+## 11. Validation: Processing Order, Length Limits, and Schemas
+
+An account creation flow can be structured as:
+
+~~~text
+1. Parse valid JSON/UTF-8
+2. Enforce request size limit before deep processing
+3. Validate data type and allowed character set
+4. Apply the field's normalization form
+5. Compute canonical key per published algorithm
+6. Check post-normalization length limits and business rules
+7. Check uniqueness via database constraint
+8. Persist representation and canonical key in the same transaction
+9. Return ID and values per published schema
+~~~
+
+The exact order can vary by contract. Remember that case folding can **change string length**, such as `ß` expanding to `ss`. If input length validation differs from transformed key length limits, return clear error messages instead of cryptic database errors.
+
+### OpenAPI Excerpt
 
 ~~~yaml
 openapi: 3.0.3
@@ -430,7 +430,7 @@ info:
 paths:
   /v1/users:
     post:
-      summary: Tạo người dùng
+      summary: Create user
       requestBody:
         required: true
         content:
@@ -444,27 +444,27 @@ paths:
                   minLength: 3
                   maxLength: 64
                   description: >
-                    Unicode; server tạo unique key bằng NFC, full
-                    casefold rồi NFC, không tự bỏ dấu hoặc trim.
-                    Uniqueness được kiểm tra trong từng tenant.
+                    Unicode; server computes unique key via NFC, full
+                    casefold, then NFC without stripping accents or trimming.
+                    Uniqueness is enforced per tenant.
                 displayName:
                   type: string
                   maxLength: 120
-                  description: Tên hiển thị Unicode được lưu ở dạng NFC.
+                  description: Unicode display name stored in NFC form.
       responses:
         '201':
-          description: Đã tạo
+          description: Created
         '409':
-          description: Username trùng theo canonical key
+          description: Duplicate username by canonical key
 ~~~
 
-Đây chỉ là trích đoạn minh họa, chưa đầy đủ security scheme và response schema. Mô tả trong OpenAPI **không khiến framework tự triển khai thuật toán**; backend, database và kiểm thử vẫn phải thực thi quy tắc.
+This is an illustrative excerpt lacking complete security schemes and response schemas. OpenAPI descriptions **do not make frameworks automatically implement the algorithm**; backend, database, and tests must still enforce the rules.
 
-Theo JSON Schema, `minLength`/`maxLength` đo số **mã điểm Unicode**, không phải số byte hoặc grapheme cluster. Nếu giao diện nói “tối đa 120 ký tự người dùng nhìn thấy”, server có thể cần một quy tắc bổ sung về grapheme. Cần công bố rõ cách đo thay vì để từng client đo khác nhau.
+In JSON Schema, `minLength`/`maxLength` count **Unicode code points**, not bytes or grapheme clusters. If the UI enforces “max 120 user-visible characters”, the server may need an additional grapheme rule. Publish the measurement unit explicitly rather than letting each client measure differently.
 
-## 12. Python và JavaScript: thư viện có khả năng khác nhau
+## 12. Python and JavaScript: Libraries Differ in Capabilities
 
-### Python: canonical key minh họa
+### Python: Illustrative Canonical Key
 
 ~~~python
 import unicodedata
@@ -481,9 +481,9 @@ assert canonical_username("ma") != canonical_username("má")
 assert canonical_username("I") != canonical_username("ı")
 ~~~
 
-Hàm này không tự kiểm tra toàn bộ chính sách độ dài, script, ký tự bị cấm hoặc phiên bản thuật toán. Nó minh họa **phép tạo khóa** chứ không phải chức năng tạo tài khoản hoàn chỉnh.
+This function does not check full length policies, scripts, forbidden characters, or algorithm versioning. It illustrates **key generation**, not a complete account creation handler.
 
-### JavaScript: normalize nhưng không mặc định full casefold
+### JavaScript: Normalizes, Yet Lacks Default Full Case Folding
 
 ~~~javascript
 const a = "café";
@@ -495,35 +495,35 @@ console.log(a.normalize("NFC") === b.normalize("NFC")); // true
 console.log("Straße".toLowerCase()); // "straße"
 console.log("STRASSE".toLowerCase()); // "strasse"
 
-// toLowerCase() không tương đương Unicode full casefold.
+// toLowerCase() is not equivalent to Unicode full casefold.
 ~~~
 
-JavaScript hỗ trợ `String.prototype.normalize()` nhưng `toLowerCase()` không thực hiện đầy đủ quy tắc Python `casefold()`. `toLocaleLowerCase()` lại là một hướng khác, liên quan đến locale. Nếu client và backend phải tạo cùng khóa, cần **một thuật toán/phiên bản được chia sẻ hoặc một service duy nhất có thẩm quyền**, thay vì tùy tiện dùng cách viết ngắn nhất trong mỗi ngôn ngữ.
+JavaScript supports `String.prototype.normalize()`, yet `toLowerCase()` does not fully implement Python's `casefold()` rules. `toLocaleLowerCase()` takes a different locale-dependent path. If clients and backends must derive the same key, share **one versioned algorithm/library or use a single authoritative service**, rather than picking each language's shortest built-in method.
 
-### Phân biệt ba quyết định thường bị trộn trong code
+### Distinguish Three Decisions Often Mixed in Code
 
 ~~~text
 key = input.trim().toLowerCase()
 ~~~
 
-Đoạn code trên đã ngầm quyết định **xóa khoảng trắng**, **đổi hoa thường** và **dùng quy tắc lowercase của runtime**. Nó không giải quyết đầy đủ chuẩn hóa Unicode, cũng chưa xác định accent handling. Việc dùng hàm ngắn không thay thế mô tả hợp đồng.
+That one-liner implicitly decides **stripping whitespace**, **changing case**, and **using the runtime's lowercase rules**. It does not handle Unicode normalization properly nor specify accent handling. Using a short method call does not replace documenting the contract.
 
-## 13. Equality, sorting, deduplication và tìm kiếm không dấu
+## 13. Equality, Sorting, Deduplication, and Accent-Insensitive Search
 
-Một trường `name` có thể tham gia những thao tác rất khác nhau:
+A `name` field can participate in very different operations:
 
-- **Equality:** hai username có phải một tài khoản?
-- **Sorting:** danh sách tên khách hàng được sắp theo ngôn ngữ nào?
-- **Deduplication:** hai hồ sơ có thật sự thuộc cùng một người ngoài đời?
-- **Search:** người dùng nhập `ca phe` có tìm thấy `cà phê` không?
+- **Equality:** do two usernames belong to the same account?
+- **Sorting:** in which language are customer names ordered?
+- **Deduplication:** do two profiles genuinely belong to the same real-world person?
+- **Search:** should typing `ca phe` find `cà phê`?
 
-Không được dùng một phép xử lý cho cả bốn câu hỏi.
+Do not use a single operation for all four questions.
 
-### Tìm kiếm có thể bỏ dấu nhưng identity thì không
+### Search May Strip Accents, Identity Must Not
 
 ~~~text
 product.name          = "Cà phê sữa"
-product.nameSearchKey = "ca phe sua"  (minh họa search analyzer)
+product.nameSearchKey = "ca phe sua"  (illustrative search analyzer)
 product.id            = "sku_17"
 ~~~
 
@@ -544,91 +544,91 @@ Content-Type: application/json
 }
 ~~~
 
-Search key giúp truy xuất thuận tiện nhưng **không phải khóa định danh duy nhất**. Nhiều sản phẩm có thể cùng search key; tên hiển thị có thể thay; ID tài nguyên phải được giữ ổn định.
+A search key helps retrieval but **is not a unique identifier key**. Many products can share a search key; display names can change; resource IDs must stay stable.
 
-### Collation để sắp xếp không quyết định username equality
+### Collation for Sorting Does Not Decide Username Equality
 
-Danh sách `Anh`, `Ánh`, `Bình` có thể cần collation tiếng Việt để sắp xếp phù hợp. Nhưng collation đó không tự trở thành quy tắc đánh giá tên đăng nhập trùng. Nếu một database hỗ trợ accent-insensitive collation còn nơi khác không hỗ trợ, kết quả truy vấn có thể lệch; dùng **quy tắc theo nhu cầu và kiểm thử đa hệ thống**.
+A list `Anh`, `Ánh`, `Bình` may need Vietnamese collation for proper sorting. Yet that collation does not automatically become the duplicate-username check rule. If one database supports an accent-insensitive collation while another does not, query results can diverge; apply **per-use-case rules and cross-system testing**.
 
-## 14. Thay đổi normalization là thay đổi hợp đồng
+## 14. Changing Normalization Is a Contract Change
 
-Giả sử hệ thống cũ cho phép:
+Suppose a legacy system allowed:
 
 ~~~text
 org_a, username "Minh" → usr_17
 org_a, username "minh" → usr_18
 ~~~
 
-Sau đó đội phát triển muốn bật case-insensitive login. Hai username có thể trở thành một canonical key. Nếu cập nhật ngay unique index hoặc phép lookup mà không kiểm tra dữ liệu, có thể gây mất quyền truy cập, trả sai người hoặc fail migration.
+Later the team wants to enable case-insensitive login. Both usernames now map to the same canonical key. Updating the unique index or lookup logic immediately without inspecting data can lock users out, return the wrong user, or fail migration.
 
-Quy trình an toàn hơn:
+A safer process:
 
-1. Ghi rõ phiên bản thuật toán đang dùng và phiên bản muốn chuyển.
-2. Trích ra các canonical key mới cho toàn bộ dữ liệu hiện có trong môi trường kiểm thử.
-3. Liệt kê **mọi va chạm** trước khi đổi schema/index.
-4. Xác định cách xử lý va chạm bằng quy tắc nghiệp vụ, không tự gộp user ID.
-5. Cập nhật các service đọc/ghi, cache, SDK và bộ test theo một kế hoạch điều phối.
-6. Dùng unique constraint bảo đảm dữ liệu mới không tạo thêm xung đột.
-7. Công bố thay đổi, phiên bản/đường chuyển đổi nếu có client cũ phụ thuộc vào hành vi trước đó.
-8. Theo dõi lỗi `409`, lookup sai và các trường hợp không đăng nhập được sau rollout.
+1. Document the current algorithm version and target version.
+2. Compute new canonical keys across all existing data in a test environment.
+3. List **every collision** before modifying schemas or indexes.
+4. Decide how to resolve collisions using business rules; never merge user IDs automatically.
+5. Update read/write services, caches, SDKs, and test suites under a coordinated plan.
+6. Enforce a unique constraint so new data introduces no new conflicts.
+7. Publish the change, versioning, or transition path if older clients depend on prior behavior.
+8. Monitor `409` errors, mis-lookups, and login failures after rollout.
 
-Cần xem xét cả **nâng cấp Unicode data, ICU và database collation**: kết quả so sánh hoặc chuẩn hóa của một số ký tự có thể thay đổi theo phiên bản. Một bộ test golden vectors giúp phát hiện sớm khác biệt giữa môi trường.
+Also account for **Unicode data, ICU, and database collation upgrades**: normalization or comparison outcomes for certain characters can change across versions. A golden vector test suite catches cross-environment drift early.
 
-## 15. Bộ kiểm thử tình huống biên cho API
+## 15. Edge-Case Test Suite for APIs
 
-Bộ test phải vượt ra ngoài `"Alice"`/`"alice"`:
+Tests must go beyond `"Alice"`/`"alice"`:
 
-| Dữ liệu | Kỳ vọng với chính sách NFC → casefold → NFC | Ý nghĩa |
+| Input | Expected Under NFC → casefold → NFC Policy | Meaning |
 | --- | --- | --- |
-| `café` và `cafe\u0301` | Cùng canonical key | Canonical equivalence |
-| `Straße` và `STRASSE` | Cùng key | Full case folding |
-| `Minh` và `minh` | Cùng key | Khác chữ hoa/thường |
-| `ma` và `má` | Khác key | Không mặc định bỏ dấu |
-| `I` và `ı` | Khác key | Default folding không là locale Thổ Nhĩ Kỳ |
-| `①` và `1` | Khác key với NFC + casefold | NFKC có thể gộp nhưng NFC không |
-| `Ａ` và `A` | Khác key nếu không dùng NFKC | Compatibility forms |
-| `admin` và `аdmin` (Cyrillic a) | Khác key | Confusables không được normalize gộp |
-| `An` và ` An ` | Khác key nếu không trim | Whitespace có ngữ nghĩa riêng |
-| `👩‍💻` | Theo profile field | Nhiều mã điểm, một grapheme hiển thị |
-| `a\u200B` | Theo profile field | Zero-width character |
-| `ord_A1` và `ord_a1` | Đối với ID opaque: theo contract riêng | Không tái dùng username key |
+| `café` and `cafe\u0301` | Same canonical key | Canonical equivalence |
+| `Straße` and `STRASSE` | Same key | Full case folding |
+| `Minh` and `minh` | Same key | Case difference |
+| `ma` and `má` | Different keys | No default accent stripping |
+| `I` and `ı` | Different keys | Default folding is not Turkish locale |
+| `①` and `1` | Different keys under NFC + casefold | NFKC merges them, NFC does not |
+| `Ａ` and `A` | Different keys without NFKC | Compatibility forms |
+| `admin` and `аdmin` (Cyrillic a) | Different keys | Confusables are not merged by normalization |
+| `An` and ` An ` | Different keys if untrimmed | Whitespace carries distinct semantics |
+| `👩‍💻` | Per field profile | Multiple code points, one visual grapheme |
+| `a\u200B` | Per field profile | Zero-width character |
+| `ord_A1` and `ord_a1` | For opaque IDs: per separate contract | Do not reuse username key rules |
 
-Các biểu diễn `\uXXXX` trong bảng là cách mô tả mã điểm. Khi chạy test, phải đảm bảo đã tạo ra **chuỗi Unicode thực**, không vô tình so sánh chuỗi ký tự dấu gạch chéo và chữ `u`.
+The `\uXXXX` notations in the table represent code points. When running tests, ensure you construct **actual Unicode strings**, rather than accidentally comparing literal backslash-`u` character sequences.
 
-### Kiểm thử cả ba lớp dữ liệu và giao tiếp
+### Test All Three Data and Communication Layers
 
 ~~~text
 POST /v1/users {"username":"Straße"} → 201 Created, id=usr_17
-POST /v1/users {"username":"STRASSE"} → 409 Conflict trong cùng tenant
+POST /v1/users {"username":"STRASSE"} → 409 Conflict in same tenant
 
-GET /v1/users/usr_17 → 200, đúng userId
-GET /v1/users?username=STRASSE → đúng usr_17 nếu API hỗ trợ lookup theo username
+GET /v1/users/usr_17 → 200, exact userId
+GET /v1/users?username=STRASSE → returns usr_17 if API supports username lookup
 
-POST đồng thời cả hai cách viết → chỉ một bản ghi được tạo
+Concurrent POST of both spellings → only one record created
 ~~~
 
-Ngoài ra cần kiểm tra:
+Also verify:
 
-- Dữ liệu NFC/NFD được gửi bằng UTF-8 qua JSON và URI.
-- Proxy/gateway và backend không tự giải mã hoặc canonicalize path theo những quy tắc mâu thuẫn.
-- Cache key và search index không làm trả sai tenant hoặc user.
-- Upgrade Python/JavaScript/ICU không thay đổi golden vectors ngoài các thay đổi đã xét.
-- Unicode lỗi, độ dài vượt ngưỡng và ký tự bị cấm được phản hồi theo mã lỗi ổn định.
+- NFC/NFD data sent as UTF-8 in JSON and URIs.
+- Proxies/gateways and backends do not decode or canonicalize paths using conflicting rules.
+- Cache keys and search indexes do not return the wrong tenant or user.
+- Upgrading Python/JavaScript/ICU does not alter golden vectors unexpectedly.
+- Malformed Unicode, exceeded length limits, and forbidden characters produce stable error codes.
 
-## 16. Case study: tên đăng nhập đa ngôn ngữ trong hệ thống multi-tenant
+## 16. Case Study: Multilingual Usernames in a Multi-Tenant System
 
-**Bối cảnh:** Nền tảng SaaS quản lý nhiều tổ chức. `userId` duy nhất toàn hệ thống; `username` chỉ cần duy nhất trong từng tổ chức; `displayName` hỗ trợ tiếng Việt và nhiều ngôn ngữ. Các ứng dụng frontend dùng JavaScript, Identity Service dùng Python và database dùng SQL.
+**Context:** A SaaS platform manages multiple organizations. `userId` is globally unique; `username` only needs uniqueness within each organization; `displayName` supports Vietnamese and many other languages. Frontend apps use JavaScript, the Identity Service uses Python, and the database uses SQL.
 
-**Chính sách được chọn:**
+**Chosen policy:**
 
-1. `userId` do server cấp, không đổi theo username.
-2. `displayName` có thể lưu NFC, không bị casefold khi hiển thị.
-3. `username` dùng canonical key **NFC → casefold → NFC**, không tự bỏ dấu hoặc trim.
-4. Uniqueness là `(organizationId, usernameKey)` tại Identity Service.
-5. Mọi service khác tham chiếu người dùng bằng `userId`, không tự tạo username key làm khóa ngoại.
-6. `201 Created` nếu tạo được; `409 Conflict` nếu unique key trùng; lỗi validation có mã và trường rõ.
-7. API công bố giới hạn ký tự, độ dài và chính sách xử lý phiên bản Unicode.
-8. Lookup và quyền truy cập dùng ID/tenant tin cậy, không dùng tên hiển thị.
+1. `userId` is server-issued and never changes when username changes.
+2. `displayName` may be stored in NFC, never casefolded for display.
+3. `username` uses canonical key **NFC → casefold → NFC**, without accent stripping or trimming.
+4. Uniqueness is `(organizationId, usernameKey)` at the Identity Service.
+5. All other services reference users via `userId`, never deriving username keys as foreign keys.
+6. `201 Created` on success; `409 Conflict` on duplicate unique key; validation errors include clear codes and fields.
+7. The API publishes character restrictions, length limits, and Unicode version handling policies.
+8. Lookups and access control rely on trusted IDs/tenants, never display names.
 
 ~~~mermaid
 sequenceDiagram
@@ -639,7 +639,7 @@ sequenceDiagram
     A->>S: POST username "Straße", tenant org_a
     S->>S: key = "strasse"
     S->>D: INSERT (org_a, strasse)
-    D-->>S: Thành công
+    D-->>S: Success
     S-->>A: 201 Created + userId usr_17
     B->>S: POST username "STRASSE", tenant org_a
     S->>S: key = "strasse"
@@ -648,76 +648,76 @@ sequenceDiagram
     S-->>B: 409 Conflict
 ~~~
 
-Nếu request của B thuộc `org_b`, nó có thể thành công vì chính sách duy nhất theo tổ chức. Khi user đổi tên, mọi hệ thống vẫn tham chiếu `usr_17`; audit log và quyền không được gán lại bằng cách so khớp chữ hiển thị.
+If B's request belongs to `org_b`, it can succeed under per-organization uniqueness. When a user renames themselves, all systems continue referencing `usr_17`; audit logs and permissions are never re-bound by matching display text.
 
-## 17. Những nhầm lẫn phổ biến và cách sửa
+## 17. Common Pitfalls and How to Fix Them
 
-| Nhầm lẫn | Vì sao sai | Cách làm tốt hơn |
+| Pitfall | Why It Is Wrong | Better Practice |
 | --- | --- | --- |
-| “UTF-8 làm mọi chuỗi trông giống nhau có cùng byte” | UTF-8 chỉ mã hóa dãy mã điểm | Chọn normalization form theo field |
-| “NFC tự chuyển chữ hoa sang thường” | NFC xử lý tương đương chuẩn tắc | Có quy tắc casefold/collation riêng |
-| “NFKC luôn tốt hơn NFC” | Gộp một số compatibility characters | Dùng NFKC chỉ khi hợp đồng chấp nhận |
-| “Lowercase đủ cho toàn bộ Unicode” | `ß`, sigma và Turkish I có các quy tắc đặc biệt | Dùng thuật toán đúng với mục tiêu |
-| “Không phân biệt hoa là không phân biệt dấu” | Hai quyết định độc lập | Tách case-insensitive và accent-insensitive |
-| “Database collation tự đồng bộ mọi hệ thống” | Locale, ICU và implementation có thể khác | Canonical key thống nhất và test |
-| “Tên hiển thị có thể làm user ID” | Tên có thể trùng và đổi | Dùng ID opaque |
-| “SELECT trước INSERT là đủ tránh trùng” | Hai request đồng thời có thể vượt kiểm tra | Unique constraint/transaction |
-| “Casefold mọi string cho đơn giản” | Có thể đổi SKU, token, ID và chữ ký | Field-specific policy |
-| “Email toàn bộ không phân biệt hoa thường” | Quy tắc local-part khác nhau | Theo chính sách email đã xác minh |
-| “Confusables tự bị NFC gộp” | Ký tự khác script vẫn khác | Kiểm tra profile/script khi cần |
-| “maxLength luôn là số ký tự nhìn thấy” | Code point/byte/grapheme khác nhau | Nêu rõ đơn vị đo |
-| “Đổi normalization không phá client” | Khóa có thể va chạm, lookup thay đổi | Migration và quản lý version |
+| “UTF-8 gives visually identical strings the same bytes.” | UTF-8 only encodes code point sequences | Choose a normalization form per field |
+| “NFC converts uppercase to lowercase.” | NFC only handles canonical equivalence | Define separate casefold/collation rules |
+| “NFKC is always better than NFC.” | Merges certain compatibility characters | Use NFKC only when contract allows |
+| “Lowercase works for all of Unicode.” | `ß`, sigma, and Turkish `I` have special rules | Use the right algorithm for the goal |
+| “Case-insensitive means accent-insensitive.” | Two independent decisions | Separate case-insensitive and accent-insensitive |
+| “Database collation syncs all systems automatically.” | Locale, ICU, and implementations can differ | Unified canonical key and testing |
+| “Display name can serve as user ID.” | Names can collide and change | Use opaque IDs |
+| “SELECT before INSERT prevents duplicates.” | Concurrent requests can pass the check | Unique constraint/transaction |
+| “Casefold every string for simplicity.” | Corrupts SKUs, tokens, IDs, and signatures | Field-specific policy |
+| “Entire email addresses are always case-insensitive.” | Local-part rules vary | Follow verified email policy |
+| “Confusables are merged by NFC.” | Cross-script characters stay distinct | Check script/character profiles when needed |
+| “maxLength always counts visible characters.” | Code points/bytes/graphemes differ | State the measurement unit explicitly |
+| “Changing normalization won't break clients.” | Keys can collide and lookups change | Migration and version management |
 
-## 18. Checklist thiết kế và kiểm thử trường chuỗi
+## 18. String Field Design and Testing Checklist
 
-- [ ] Đã xác định vai trò của từng field: hiển thị, định danh, tìm kiếm, mã nghiệp vụ hay bí mật.
-- [ ] Có chính sách UTF-8/Unicode và xử lý chuỗi không hợp lệ.
-- [ ] Có quyết định về NFC/NFD/NFKC/NFKD hoặc giữ nguyên.
-- [ ] Đã phân biệt case-sensitive, ASCII-insensitive, Unicode casefold và locale-sensitive.
-- [ ] Có quy tắc riêng về dấu, khoảng trắng, zero-width, ký tự điều khiển và script.
-- [ ] Đơn vị độ dài byte, code point hay grapheme được công bố rõ.
-- [ ] Uniqueness và phạm vi tenant được kiểm tra nguyên tử tại kho dữ liệu có thẩm quyền.
-- [ ] Client không tự chuyển tên hiển thị thành ID hoặc áp quy tắc username cho ID opaque.
-- [ ] Token, password, API key và dữ liệu ký số không bị tự normalize trái giao thức.
-- [ ] Search matching/ranking tách khỏi equality danh tính.
-- [ ] Có lỗi `400`/`422`/`409` phù hợp và body có mã ổn định, không rò dữ liệu nhạy cảm.
-- [ ] Có kiểm thử Python, JavaScript, DB và gateway bằng cùng bộ test vectors.
-- [ ] Có kiểm thử đồng thời tạo trùng và rà soát dữ liệu cũ trước khi đổi chính sách.
-- [ ] Đã xét compatibility khi cập nhật thư viện Unicode, ICU hoặc collation.
-- [ ] OpenAPI/tài liệu giải thích thuật toán, ví dụ input–output và trách nhiệm của server.
+- [ ] The role of each field is defined: display, identifier, search, business code, or secret.
+- [ ] UTF-8/Unicode policy and invalid-string handling are documented.
+- [ ] NFC/NFD/NFKC/NFKD or raw preservation is decided per field.
+- [ ] Case-sensitive, ASCII-insensitive, Unicode casefold, and locale-sensitive rules are distinguished.
+- [ ] Rules exist for accents, whitespace, zero-width characters, control characters, and scripts.
+- [ ] Length unit (bytes, code points, or graphemes) is explicitly published.
+- [ ] Uniqueness and tenant scope are enforced atomically at the authoritative data store.
+- [ ] Clients do not convert display names into IDs or apply username rules to opaque IDs.
+- [ ] Tokens, passwords, API keys, and signed payloads are never normalized contrary to protocol.
+- [ ] Search matching/ranking is separated from identity equality.
+- [ ] Appropriate `400`/`422`/`409` errors have stable codes without leaking sensitive data.
+- [ ] Python, JavaScript, DB, and gateway are tested against shared golden test vectors.
+- [ ] Concurrent duplicate creation and legacy data audits are tested before policy changes.
+- [ ] Compatibility impacts of upgrading Unicode, ICU, or collation libraries are evaluated.
+- [ ] OpenAPI/docs explain the algorithm, input–output examples, and server responsibilities.
 
-## 19. Tự luyện
+## 19. Self-Practice
 
-**Tình huống 1.** Hệ thống A cho tạo hai username `café` và `cafe\u0301` vì so byte. Hệ thống B dùng NFC. Rủi ro?
+**Scenario 1.** System A allows creating both usernames `café` and `cafe\u0301` because it compares bytes. System B uses NFC. What is the risk?
 
-**Gợi ý:** B có thể thấy hai khóa bằng nhau và không đồng bộ được. Không tự gộp tài khoản; phải giải quyết tại service sở hữu danh tính.
+**Hint:** B may see two equal keys and fail to sync. Never auto-merge accounts; resolve at the identity-owning service.
 
-**Tình huống 2.** Client dùng `casefold()`, server dùng `lower()`. Với `Straße` và `STRASSE`, hai phía khác nhau ở đâu?
+**Scenario 2.** Client uses `casefold()`, server uses `lower()`. For `Straße` and `STRASSE`, where do they diverge?
 
-**Gợi ý:** Casefold có thể coi hai chuỗi là một; lowercase đơn giản có thể không. Cần một thuật toán hợp đồng chung và unique constraint phía server.
+**Hint:** Casefold treats both as one key; simple lowercase may not. Share a contract algorithm and enforce a server-side unique constraint.
 
-**Tình huống 3.** Hệ thống đổi NFC sang NFKC; đang tồn tại mã `①` và `1`. Điều gì có thể xảy ra?
+**Scenario 3.** A system switches from NFC to NFKC while codes `①` and `1` already exist. What can happen?
 
-**Gợi ý:** NFKC có thể gộp chúng, gây va chạm. Cần khảo sát dữ liệu và migration trước triển khai.
+**Hint:** NFKC can merge them, causing collisions. Audit data and plan migration before rollout.
 
-**Tình huống 4.** Người dùng nhập `ca phe` nhưng muốn tìm `cà phê`. Có nên bỏ dấu cả username và product ID?
+**Scenario 4.** Users type `ca phe` expecting to find `cà phê`. Should accents be stripped from usernames and product IDs too?
 
-**Gợi ý:** Không. Có thể thiết kế search analyzer bỏ dấu, nhưng ID và username cần quy tắc equality riêng.
+**Hint:** No. Build an accent-insensitive search analyzer, while keeping dedicated equality rules for IDs and usernames.
 
-**Tình huống 5.** Client tự lowercase `GET /orders/ord_A1` thành `GET /orders/ord_a1`. Kết quả `404` có phải lỗi backend?
+**Scenario 5.** A client lowercases `GET /orders/ord_A1` into `GET /orders/ord_a1`. Is a `404` result a backend bug?
 
-**Gợi ý:** Không nhất thiết. ID opaque có thể phân biệt case; client không được tự đổi định danh.
+**Hint:** Not necessarily. Opaque IDs can be case-sensitive; clients must never alter identifiers.
 
-**Tình huống 6.** Frontend giới hạn 20 “ký tự” nhưng backend từ chối tên có emoji ghép dù UI đếm dưới 20. Vì sao?
+**Scenario 6.** Frontend limits names to 20 “characters”, yet the backend rejects a name with composite emoji even though the UI counted under 20. Why?
 
-**Gợi ý:** Giao diện có thể đếm grapheme còn backend đếm code point hoặc byte. Thống nhất đơn vị.
+**Hint:** The UI may count graphemes while the backend counts code points or bytes. Align on the unit.
 
-**Tình huống 7.** Hai request tạo cùng canonical username đến đồng thời, cả hai đều qua kiểm tra SELECT chưa có. Cách ngăn tạo trùng?
+**Scenario 7.** Two concurrent requests create the same canonical username and both pass a pre-check SELECT. How to prevent duplicates?
 
-**Gợi ý:** Unique index/constraint tại DB có thẩm quyền; xử lý conflict đúng và không chỉ trông chờ kiểm tra trước.
+**Hint:** Enforce a unique index/constraint at the authoritative DB; handle conflicts properly instead of relying on pre-checks alone.
 
-## Ghi nhớ
+## Takeaways
 
-**Unicode định nghĩa mã điểm, UTF-8 mã hóa thành byte, normalization xác định dạng biểu diễn tương đương, còn case folding và collation quyết định những quy tắc so sánh khác.** Một chuỗi nhìn giống nhau không chắc cùng byte; “không phân biệt hoa thường” không tự bỏ dấu; NFKC có thể tạo va chạm; và những ký tự giả mạo hiển thị không tự bị NFC xử lý.
+**Unicode defines code points, UTF-8 encodes them into bytes, normalization establishes equivalent representations, and case folding and collation define other comparison rules.** Visually identical strings may not share the same bytes; “case-insensitive” does not imply accent-insensitive; NFKC can introduce collisions; and visually spoofed characters are not resolved by NFC.
 
-Trong API tích hợp, hãy đặt **chính sách Unicode theo từng field**, giữ **ID tài nguyên ổn định**, tách khóa hiển thị với khóa tìm kiếm/định danh, thực thi unique constraint ở nơi sở hữu dữ liệu và quản lý phiên bản thuật toán. Khi những quy tắc đó được mô tả, kiểm thử và áp dụng nhất quán qua client–gateway–backend–database, các hệ thống sẽ không phải đoán cùng một chuỗi có nghĩa gì.
+In integration APIs, set **per-field Unicode policies**, keep **resource IDs stable**, separate display keys from search/identity keys, enforce unique constraints at the data owner, and version algorithms. When these rules are documented, tested, and applied consistently across client–gateway–backend–database, systems never have to guess what a string means.

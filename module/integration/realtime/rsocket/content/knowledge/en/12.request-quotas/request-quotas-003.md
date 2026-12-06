@@ -1,19 +1,19 @@
-# Cấu trúc LEASE: thời hạn hiệu lực, số yêu cầu và metadata
+# Structure of LEASE: time-to-live, request count, and metadata
 
-RSocket có cơ chế LEASE để một peer giới hạn số request mới mà peer còn lại được phép khởi tạo trong một khoảng thời gian. Cơ chế này hữu ích khi server cần bảo vệ tài nguyên, phân bổ quota theo tải hiện tại hoặc giới hạn tốc độ mở các interaction từ client.
+RSocket provides a LEASE mechanism so one peer can limit the number of new requests the other peer is allowed to initiate over a period of time. This mechanism is useful when a server needs to protect resources, allocate quotas based on current load, or rate-limit interaction openings from clients.
 
-Một frame `LEASE` mang ba phần thông tin cần hiểu rõ: thời hạn hiệu lực (TTL), số request được cấp và metadata tùy chọn. TTL quyết định quyền gửi tồn tại bao lâu; request count quyết định có thể khởi tạo bao nhiêu interaction; metadata bổ sung ngữ cảnh theo quy ước ứng dụng. Ba phần này có vai trò khác nhau và không thay thế backpressure của dữ liệu bên trong một stream.
+A `LEASE` frame carries three pieces of information to understand clearly: time-to-live (TTL), granted request count, and optional metadata. TTL determines how long the sending permission lasts; request count determines how many interactions can be initiated; metadata adds context by application convention. These three parts play different roles and do not replace backpressure for data inside a stream.
 
-## 1. LEASE nằm ở đâu trong vòng đời RSocket?
+## 1. Where does LEASE fit in the RSocket lifecycle?
 
-Khi mở kết nối, requester có thể bật cờ `L` trong frame `SETUP` để báo rằng nó sẽ tuân thủ cơ chế leasing do responder cấp. Khi đã chọn leasing, requester phải chờ một lease còn hiệu lực trước khi khởi tạo request. Responder có thể gửi các frame `LEASE` để cấp quyền theo từng khoảng thời gian.
+When opening a connection, the requester can set the `L` flag in the `SETUP` frame to indicate that it will honor leasing granted by the responder. Once leasing is selected, the requester must wait for a valid lease before initiating requests. The responder can send `LEASE` frames to grant permissions over successive intervals.
 
 ```text
 Requester / Client                         Responder / Server
        |                                           |
        |---------------- SETUP (L=1) ------------->|
        |                                           |
-       |                  kiểm tra và chuẩn bị     |
+       |                  check and prepare        |
        |                                           |
        |<--------------- LEASE --------------------|
        |             TTL, request count            |
@@ -22,30 +22,30 @@ Requester / Client                         Responder / Server
        |---- REQUEST_FNF -------------------------->|
        |---- REQUEST_STREAM ---------------------->|
        |                                           |
-       |       hết count hoặc hết TTL              |
+       |       count exhausted or TTL expired      |
        |                                           |
-       |<--------------- LEASE mới ----------------|
+       |<--------------- new LEASE ----------------|
        |---- REQUEST_CHANNEL --------------------->|
 ```
 
-LEASE là frame cấp kết nối, có stream ID bằng `0`. Nó không phải một response của một request cụ thể và không mang ý nghĩa xác nhận xử lý nghiệp vụ. Nó cấp quyền để requester khởi tạo một số interaction mới trong thời hạn được nêu.
+LEASE is a connection-level frame with a stream ID of `0`. It is not a response to a specific request and carries no confirmation of business processing. It grants permission for the requester to initiate a number of new interactions within the stated duration.
 
-Nếu requester không bật leasing trong `SETUP`, requester không bị ràng buộc bởi quota LEASE theo cơ chế này và có thể khởi tạo request theo trạng thái kết nối cùng các giới hạn khác của hệ thống. Không nên bật cờ `L` rồi gửi request trước khi nhận lease: peer có thể từ chối request hoặc xử lý kết nối theo quy tắc vi phạm giao thức.
+If the requester does not enable leasing in `SETUP`, it is not bound by LEASE quotas under this mechanism and can initiate requests according to connection state and other system limits. Never set the `L` flag and then send requests before receiving a lease: the peer may reject the request or handle the connection according to protocol violation rules.
 
-## 2. Cấu trúc frame LEASE
+## 2. LEASE frame structure
 
-Frame `LEASE` có các trường chính:
+A `LEASE` frame has the following primary fields:
 
-| Trường | Ý nghĩa | Đơn vị / cách dùng |
+| Field | Meaning | Unit / usage |
 | --- | --- | --- |
-| Stream ID | Xác định đây là frame cấp kết nối | `0` |
-| TTL | Thời gian lease còn hiệu lực | Millisecond (ms) |
-| Request count | Số request mới tối đa được phép khởi tạo | Số lượng request |
-| Metadata | Dữ liệu bổ sung tùy chọn do ứng dụng quy ước | Byte metadata |
+| Stream ID | Identifies this as a connection-level frame | `0` |
+| TTL | Duration the lease remains valid | Milliseconds (ms) |
+| Request count | Maximum number of new requests allowed to initiate | Number of requests |
+| Metadata | Optional supplementary data defined by application convention | Metadata bytes |
 
-Hai trường số TTL và request count là các giá trị unsigned 32-bit trong frame theo định dạng nhị phân của RSocket. TTL được tính bằng millisecond; request count là số interaction nguyên được cấp. Trước khi mã hóa, giá trị TTL sau khi đổi sang millisecond phải nằm trong miền unsigned 32-bit. Ở tầng ứng dụng, hãy dùng kiểu số đủ rộng để không làm sai giá trị khi chuyển đổi. Metadata là phần tùy chọn; nếu không cần ngữ cảnh bổ sung, frame có thể không mang metadata.
+The two numeric fields—TTL and request count—are unsigned 32-bit values in the frame under RSocket's binary format. TTL is measured in milliseconds; request count is the integer number of granted interactions. Before encoding, the TTL value after conversion to milliseconds must fit within the unsigned 32-bit range. At the application layer, use a sufficiently wide numeric type so values are not corrupted during conversion. Metadata is optional; if no extra context is needed, the frame can omit metadata.
 
-Ví dụ một grant minh họa:
+An illustrative grant example:
 
 ```text
 LEASE
@@ -55,101 +55,101 @@ LEASE
   metadata     = (optional) policy information
 ```
 
-Trong ví dụ, requester có quyền khởi tạo tối đa 100 request trong vòng 5 giây của lease. Khi một trong hai điều kiện xảy ra — đã dùng hết 100 request hoặc TTL hết hạn — requester không được tiếp tục khởi tạo request bằng grant đó. Nó cần đợi lease mới.
+In this example, the requester has permission to initiate at most 100 requests within the lease's 5 seconds. When either condition occurs—all 100 requests are used or the TTL expires—the requester must not continue initiating requests under that grant. It must wait for a new lease.
 
-TTL không phải timeout cho từng request. Một request đã được khởi tạo trong thời hạn lease có thể tiếp tục chạy sau khi TTL hết, theo timeout và vòng đời stream của chính request đó. TTL giới hạn thời điểm khởi tạo request mới.
+TTL is not a per-request timeout. A request initiated within the lease validity period may continue running after the TTL expires, governed by that request's own timeout and stream lifecycle. TTL limits the time window for initiating new requests.
 
-## 3. TTL: thời hạn hiệu lực của quyền gửi
+## 3. TTL: validity duration of sending permission
 
-TTL (*Time To Live*) cho biết khoảng thời gian mà grant có hiệu lực. RSocket biểu diễn TTL bằng millisecond. Khi nhận lease, requester theo dõi thời điểm hết hạn và chỉ sử dụng quyền gửi trong khoảng thời gian còn hiệu lực.
+TTL (*Time To Live*) indicates how long a grant remains valid. RSocket expresses TTL in milliseconds. Upon receiving a lease, the requester tracks the expiration time and uses the sending permission only while it remains valid.
 
-Ví dụ:
+Examples:
 
-| TTL được cấp | Request count | Ý nghĩa |
+| Granted TTL | Request count | Meaning |
 | --- | ---: | --- |
-| 1.000 ms | 10 | Tối đa 10 request trong khoảng 1 giây |
-| 5.000 ms | 100 | Tối đa 100 request trong khoảng 5 giây |
-| 30.000 ms | 500 | Tối đa 500 request trong khoảng 30 giây |
+| 1,000 ms | 10 | At most 10 requests within 1 second |
+| 5,000 ms | 100 | At most 100 requests within 5 seconds |
+| 30,000 ms | 500 | At most 500 requests within 30 seconds |
 
-Giả sử server cấp TTL 5 giây và 100 request:
+Suppose the server grants a 5-second TTL and 100 requests:
 
-- Client dùng hết 100 request sau 2 giây: client phải chờ lease tiếp theo dù TTL còn 3 giây.
-- Client chỉ dùng 20 request trong 5 giây: 80 quyền chưa dùng cũng hết hạn khi TTL kết thúc.
-- Client nhận lease mới sau khi grant cũ hết hạn: client sử dụng hạn mức theo grant mới.
+- Client uses all 100 requests after 2 seconds: the client must wait for the next lease even though 3 seconds of TTL remain.
+- Client uses only 20 requests in 5 seconds: the 80 unused credits also expire when the TTL ends.
+- Client receives a new lease after the old grant expires: the client uses the allowance from the new grant.
 
-Không nên dùng đồng hồ lịch của thiết bị để tự tính TTL vì đồng hồ có thể bị chỉnh giờ hoặc lệch giữa các máy. Runtime nên theo dõi thời lượng bằng clock đơn điệu (*monotonic clock*) theo cách thư viện RSocket triển khai. Ứng dụng không nên tự suy ra deadline bằng `LocalDateTime.now()`.
+Do not use the device's wall-clock calendar to compute TTL manually because system clocks can be adjusted or skewed across machines. The runtime should track duration using a monotonic clock as implemented by the RSocket library. Applications should not derive deadlines manually using `LocalDateTime.now()`.
 
-TTL bằng `0` hoặc giá trị không hợp lệ cần được xử lý theo quy tắc giao thức và implementation. Không tự diễn giải giá trị biên thành một lease vô hạn. Trong cấu hình ứng dụng, hãy dùng TTL dương và đủ dài cho round-trip mạng cùng thời gian xử lý dự kiến.
+A TTL of `0` or an invalid value must be handled according to protocol and implementation rules. Never interpret boundary values as an infinite lease. In application configuration, use a positive TTL long enough to cover network round-trips and expected processing time.
 
-## 4. Request count: hạn mức tính theo interaction
+## 4. Request count: allowance counted per interaction
 
-Request count là số request mới requester được phép khởi tạo trong thời gian lease còn hiệu lực. Một request được tính khi mở interaction, bất kể interaction đó có trả về một hay nhiều payload.
+Request count is the number of new requests a requester is allowed to initiate while the lease remains valid. One request is counted when opening an interaction, regardless of whether that interaction returns one or many payloads.
 
-Các interaction khởi tạo tiêu thụ hạn mức gồm:
+Initiating interactions that consume the allowance include:
 
-- `REQUEST_RESPONSE`: một request-response tiêu thụ một quyền.
-- `REQUEST_FNF`: một fire-and-forget tiêu thụ một quyền.
-- `REQUEST_STREAM`: một request-stream tiêu thụ một quyền, dù responder phát nhiều payload.
-- `REQUEST_CHANNEL`: một request-channel tiêu thụ một quyền, dù hai phía trao đổi nhiều payload trong channel.
+- `REQUEST_RESPONSE`: one request-response consumes one credit.
+- `REQUEST_FNF`: one fire-and-forget consumes one credit.
+- `REQUEST_STREAM`: one request-stream consumes one credit, even if the responder emits many payloads.
+- `REQUEST_CHANNEL`: one request-channel consumes one credit, even if both sides exchange many payloads over the channel.
 
-Các frame tiếp tục một interaction đang tồn tại như `PAYLOAD`, `REQUEST_N`, `CANCEL` hoặc `COMPLETE` không phải là request mới và không tiêu thụ thêm request count của lease. Đây là khác biệt quan trọng giữa quota khởi tạo interaction và backpressure trong stream.
+Frames continuing an existing interaction—such as `PAYLOAD`, `REQUEST_N`, `CANCEL`, or `COMPLETE`—are not new requests and do not consume additional lease request count. This is a crucial difference between interaction-initiation quotas and stream backpressure.
 
-Ví dụ, một lease có request count bằng 3 có thể được dùng để mở:
+For example, a lease with a request count of 3 can be used to open:
 
 ```text
-1. REQUEST_RESPONSE  -> còn 2 quyền
-2. REQUEST_CHANNEL   -> còn 1 quyền
-3. REQUEST_FNF       -> còn 0 quyền
+1. REQUEST_RESPONSE  -> 2 credits remaining
+2. REQUEST_CHANNEL   -> 1 credit remaining
+3. REQUEST_FNF       -> 0 credits remaining
 
-PAYLOAD trong channel đang chạy không trừ thêm quota.
-REQUEST_N để điều tiết demand cũng không trừ thêm quota.
+PAYLOAD in an active channel does not deduct additional quota.
+REQUEST_N to regulate demand also does not deduct additional quota.
 ```
 
-Khi request count về 0, requester phải ngừng khởi tạo request mới cho tới khi nhận được lease tiếp theo. Các interaction đã mở vẫn tuân theo quy tắc stream, timeout và cancel của chúng.
+When request count reaches 0, the requester must stop initiating new requests until it receives the next lease. Already opened interactions continue to follow their own stream, timeout, and cancellation rules.
 
-## 5. TTL và request count phối hợp với nhau
+## 5. How TTL and request count work together
 
-Một lease có hai giới hạn độc lập:
+A lease has two independent limits:
 
-- Giới hạn theo thời gian: grant không còn hiệu lực sau TTL.
-- Giới hạn theo số lượng: grant không còn quyền khởi tạo request sau khi đã dùng hết request count.
+- Time-based limit: the grant is no longer valid after TTL.
+- Count-based limit: the grant has no permission left to initiate requests after request count is exhausted.
 
-Requester chỉ được mở request khi cả hai điều kiện đều đúng: lease chưa hết hạn và request count còn lớn hơn 0.
+The requester may open a request only when both conditions hold: the lease has not expired and the request count is greater than 0.
 
 ```text
-                 Nhận LEASE
-                      |
-                      v
-             +------------------+
-             | TTL còn hiệu lực?|
-             +------------------+
-                | Có       | Không
-                v          v
-        +----------------+  Chờ LEASE mới
+                 Receive LEASE
+                       |
+                       v
+              +------------------+
+              | TTL still valid? |
+              +------------------+
+                | Yes       | No
+                v           v
+        +----------------+  Wait for new LEASE
         | Count > 0 ?    |
         +----------------+
-          | Có      | Không
-          v         v
-      Gửi request   Chờ LEASE mới
-      trừ 1 count
+          | Yes      | No
+          v          v
+      Send request   Wait for new LEASE
+      decrement count by 1
           |
-          +------ kiểm tra lại TTL và count
+          +------ re-check TTL and count
 ```
 
-Ví dụ server cấp 50 request trong 10 giây. Nếu client phát 10 request mỗi giây, quota có thể hết sau 5 giây. Nếu client chỉ phát 2 request mỗi giây, TTL có thể hết trước khi dùng hết quota. Trong cả hai trường hợp, giới hạn nào đạt trước sẽ quyết định lúc client phải ngừng mở request mới.
+For example, the server grants 50 requests for 10 seconds. If the client sends 10 requests per second, the quota runs out after 5 seconds. If the client sends only 2 requests per second, the TTL expires before the quota is exhausted. In either case, whichever limit is reached first determines when the client must stop opening new requests.
 
-## 6. Metadata trong frame LEASE
+## 6. Metadata in the LEASE frame
 
-Metadata là phần tùy chọn để responder gửi thêm thông tin cùng grant. Nó được mã hóa theo quy ước metadata của kết nối RSocket; nếu kết nối dùng composite metadata, metadata có thể chứa nhiều entry có MIME type riêng.
+Metadata is an optional section for the responder to send extra information alongside the grant. It is encoded according to the RSocket connection's metadata convention; if the connection uses composite metadata, the metadata can contain multiple entries with distinct MIME types.
 
-Giao thức định nghĩa ý nghĩa của TTL và request count. Nội dung metadata bổ sung thường do ứng dụng tự quy ước. Ví dụ, metadata có thể mô tả:
+The protocol defines the meaning of TTL and request count. Supplementary metadata content is typically defined by application convention. For example, metadata might describe:
 
-- Tên chính sách quota mà server đang áp dụng, chẳng hạn `telemetry-standard`.
-- Nhóm tài nguyên hoặc phạm vi dịch vụ mà grant hướng tới.
-- Mức ưu tiên hoặc gợi ý để client điều chỉnh lịch gửi.
-- Mã phiên bản của cấu trúc metadata ứng dụng.
+- The name of the quota policy the server is applying, such as `telemetry-standard`.
+- The resource group or service scope the grant targets.
+- Priority level or hints for the client to adjust its sending schedule.
+- Version identifier of the application metadata structure.
 
-Ví dụ minh họa metadata ở dạng dễ đọc:
+An illustrative human-readable metadata example:
 
 ```json
 {
@@ -159,62 +159,62 @@ Ví dụ minh họa metadata ở dạng dễ đọc:
 }
 ```
 
-Đây chỉ là ví dụ nội dung ứng dụng; frame thực tế chứa byte metadata và cách giải mã phụ thuộc metadata MIME type đã thống nhất. Metadata không thay đổi TTL hoặc request count đã được mã hóa trong các trường giao thức. Nếu metadata nói `policy=priority` nhưng request count chỉ là 10, client vẫn chỉ có 10 quyền theo grant đó.
+This is merely an example of application content; the actual frame contains metadata bytes and decoding depends on the agreed metadata MIME type. Metadata does not alter the TTL or request count encoded in the protocol fields. If metadata states `policy=priority` while request count is only 10, the client still has only 10 credits under that grant.
 
-Không xem metadata quota là bằng chứng xác thực hoặc quyền truy cập. Server vẫn phải xác thực requester và tự thực thi giới hạn ở phía server. Tránh đưa token, mật khẩu hoặc bí mật vào metadata LEASE vì metadata có thể xuất hiện trong log hoặc công cụ quan sát nếu không được bảo vệ cẩn thận.
+Do not treat quota metadata as proof of authentication or access rights. The server must still authenticate the requester and enforce limits server-side. Avoid putting tokens, passwords, or secrets into LEASE metadata because metadata can appear in logs or observability tools if not carefully protected.
 
-## 7. Hướng cấp lease trong kết nối
+## 7. Direction of lease grants in a connection
 
-Trong giao thức RSocket, responder gửi `LEASE` cho requester để giới hạn các request do requester khởi tạo trên kết nối đó. Với kết nối client-server thông thường, server là responder cấp grant và client là requester tiêu thụ quota.
+In the RSocket protocol, the responder sends `LEASE` to the requester to limit requests initiated by the requester on that connection. In a typical client-server connection, the server is the responder issuing grants and the client is the requester consuming the quota.
 
-- Server cấp lease cho client: client được phép mở request tới server theo TTL và request count.
-- Client không gửi `LEASE` ngược lại để cấp quota cho server trên cùng kết nối theo cơ chế LEASE chuẩn.
-- Nếu server chủ động mở request ngược về client, request đó không bị giới hạn bởi grant server đã cấp cho client. Muốn giới hạn chiều này, ứng dụng cần chính sách rate limit hoặc quota ở cấp nghiệp vụ phù hợp.
+- The server grants leases to the client: the client is allowed to open requests to the server according to TTL and request count.
+- The client does not send `LEASE` back to grant quota to the server on the same connection under the standard LEASE mechanism.
+- If the server proactively opens requests back to the client, those requests are not limited by the grant the server issued to the client. To limit this direction, the application needs an appropriate business-level rate limit or quota policy.
 
-Cờ `L` trong `SETUP` báo requester sẽ tuân thủ LEASE từ responder. Khi bật cờ này, requester không gửi request trước khi nhận grant hợp lệ. Phía responder cấp lease cần chủ động phát `LEASE` theo chính sách tải và tài nguyên. Nếu ứng dụng không sử dụng leasing, không nên bật cờ này rồi giả định request vẫn được gửi tự do.
+The `L` flag in `SETUP` signals that the requester will comply with LEASE frames from the responder. When this flag is enabled, the requester must not send requests before receiving a valid grant. The responder issuing leases needs to proactively emit `LEASE` frames according to load and resource policies. If the application does not use leasing, do not enable this flag and assume requests can still be sent freely.
 
-## 8. Lease không thay thế backpressure
+## 8. Leases do not replace backpressure
 
-Lease và backpressure kiểm soát hai vấn đề khác nhau:
+Leases and backpressure control two different things:
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What does it limit? | Example |
 | --- | --- | --- |
-| LEASE | Số interaction mới được khởi tạo trong TTL | Tối đa 100 request trong 5 giây |
-| Reactive Streams demand | Số payload được phát trong một stream theo nhu cầu subscriber | Subscriber yêu cầu thêm 20 phần tử |
-| Rate limit ứng dụng | Tốc độ nghiệp vụ theo user, tenant hoặc thiết bị | Tối đa 10 lệnh điều khiển mỗi giây cho một thiết bị |
-| Connection limit | Số kết nối hoặc channel đồng thời | Tối đa 500 channel hoạt động |
+| LEASE | Number of new interactions initiated within TTL | At most 100 requests in 5 seconds |
+| Reactive Streams demand | Number of payloads emitted in a stream per subscriber demand | Subscriber requests 20 more items |
+| Application rate limit | Business rate per user, tenant, or device | At most 10 control commands per second for a device |
+| Connection limit | Number of concurrent connections or channels | At most 500 active channels |
 
-Ví dụ một client mở `REQUEST_STREAM` khi lease còn quyền. Request này tiêu thụ một request count. Sau đó server có thể phát hàng nghìn payload nếu subscriber tiếp tục yêu cầu và các giới hạn stream cho phép. Lease không giới hạn số payload bên trong stream đã mở.
+For example, a client opens `REQUEST_STREAM` while the lease has credits. This request consumes one request count. Afterward, the server can emit thousands of payloads if the subscriber keeps requesting and stream limits allow. Leases do not limit the number of payloads inside an already opened stream.
 
-Tương tự, một `REQUEST_CHANNEL` tiêu thụ một quyền khi mở channel. Các payload lệnh và kết quả trao đổi sau đó được điều tiết bằng demand hai chiều, không trừ thêm quota LEASE cho từng payload.
+Similarly, a `REQUEST_CHANNEL` consumes one credit when opening the channel. The command and result payloads exchanged afterward are regulated by bidirectional demand, without deducting additional LEASE quota for each payload.
 
-Do đó, server cần kết hợp quota khởi tạo interaction với backpressure, giới hạn channel, rate limit nghiệp vụ và giới hạn kích thước payload để bảo vệ toàn bộ tài nguyên.
+Therefore, the server needs to combine interaction-initiation quotas with backpressure, channel limits, business rate limits, and payload size limits to protect overall resources.
 
-## 9. Thiết kế chính sách quota ở server
+## 9. Designing server-side quota policies
 
-Server có thể cấp lease dựa trên tải và mức dịch vụ. Một chính sách có thể xem xét:
+The server can grant leases based on load and service tier. A policy can consider:
 
-- Số request đang hoạt động và số stream/channel đang mở.
-- CPU, bộ nhớ, queue depth và độ trễ xử lý.
-- Tenant, loại thiết bị hoặc mức dịch vụ của client.
-- Tốc độ request gần đây và số lỗi do quá tải.
-- Giới hạn tối đa cho mỗi kết nối và giới hạn tổng của toàn server.
+- Number of active requests and open streams/channels.
+- CPU, memory, queue depth, and processing latency.
+- Client tenant, device type, or service tier.
+- Recent request rate and overload error count.
+- Maximum limit per connection and total limit across the server.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
-| Trạng thái server | TTL | Request count | Ý định |
+| Server state | TTL | Request count | Intent |
 | --- | ---: | ---: | --- |
-| Tải thấp | 5 giây | 100 | Cho phép client tạo nhiều interaction |
-| Tải trung bình | 3 giây | 30 | Giảm số request mới |
-| Gần ngưỡng quá tải | 1 giây | 5 | Hạn chế mạnh request mới |
+| Low load | 5 seconds | 100 | Allow clients to create many interactions |
+| Medium load | 3 seconds | 30 | Reduce new requests |
+| Near overload threshold | 1 second | 5 | Strictly restrict new requests |
 
-Các con số trên chỉ là ví dụ để giải thích chính sách; hệ thống thực tế phải benchmark và điều chỉnh theo chi phí từng interaction. Một request-stream dài có thể tiêu tốn nhiều tài nguyên hơn một request-response ngắn, dù cả hai cùng trừ một đơn vị request count. Vì vậy request count không phải phép đo chính xác chi phí CPU hay bộ nhớ.
+The numbers above are only examples to illustrate policy; real systems must benchmark and tune according to the cost of each interaction. A long request-stream can consume far more resources than a short request-response, even though both deduct one unit of request count. Thus request count is not an exact measure of CPU or memory cost.
 
-Server nên tránh cấp quota lớn hơn khả năng xử lý còn lại. Nếu cấp grant cho nhiều client, cần quản lý tổng ngân sách để tổng số quyền đã cấp không vượt quá mục tiêu bảo vệ tài nguyên. Cần tính đến quyền đã cấp nhưng chưa được sử dụng và thời gian grant còn hiệu lực.
+The server should avoid granting more quota than remaining processing capacity. When granting to multiple clients, manage the global budget so total granted permissions do not exceed resource protection targets. Account for credits that have been granted but not yet consumed and the remaining validity time of active grants.
 
-## 10. Ví dụ cấu hình và vận hành với Java/Spring
+## 10. Configuration and operation examples with Java/Spring
 
-Ở tầng ứng dụng, có thể mô hình hóa chính sách cấp lease bằng một cấu trúc chứa TTL, request count và metadata:
+At the application layer, a lease-granting policy can be modeled with a structure holding TTL, request count, and metadata:
 
 ```java
 public record LeasePolicy(
@@ -233,7 +233,7 @@ public record LeasePolicy(
 }
 ```
 
-Ví dụ tạo chính sách:
+Example creating a policy:
 
 ```java
 LeasePolicy policy = new LeasePolicy(
@@ -243,9 +243,9 @@ LeasePolicy policy = new LeasePolicy(
 );
 ```
 
-`LeasePolicy` là model nghiệp vụ minh họa, không phải class chuẩn của RSocket. Khi tích hợp, chuyển policy thành lease bằng API của phiên bản RSocket Java đang dùng và cấu hình phía connector/responder tương ứng. Trong Spring, có thể cung cấp `RSocketConnector` đã cấu hình cho `RSocketRequester` thông qua builder; phần phát lease cần được cấu hình ở responder/server. Tên method và API cụ thể có thể khác theo phiên bản thư viện.
+`LeasePolicy` is an illustrative domain model, not a standard RSocket class. When integrating, convert the policy into a lease using the API of the RSocket Java version in use and configure the connector/responder sides accordingly. In Spring, you can supply a configured `RSocketConnector` to `RSocketRequester` via its builder; lease emission must be configured on the responder/server side. Specific method names and APIs may differ by library version.
 
-Ví dụ phía client tạo requester với connector đã cấu hình:
+Client-side example creating a requester with a configured connector:
 
 ```java
 RSocketConnector connector = createConfiguredConnector();
@@ -255,56 +255,56 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", 7000);
 ```
 
-`createConfiguredConnector()` đại diện cho cấu hình connector theo phiên bản RSocket Java đang dùng, bao gồm bật hỗ trợ leasing nếu client cần tuân thủ lease. Đây là điểm tích hợp minh họa; hãy kiểm tra API phiên bản thực tế thay vì sao chép tên cấu hình giả định.
+`createConfiguredConnector()` represents configuring the connector according to the RSocket Java version in use, including enabling leasing support if the client must honor leases. This is an illustrative integration point; verify the actual version's API rather than copying assumed configuration names.
 
-Ở phía client, ứng dụng thường không cần tự trừ quota song song với thư viện nếu RSocket requester đã quản lý lease. Nếu có tầng scheduler nghiệp vụ riêng, có thể quan sát trạng thái quota để điều phối công việc, nhưng quyết định cuối cùng vẫn phải tuân theo lease mà protocol runtime đang quản lý.
+On the client side, the application usually does not need to deduct quota alongside the library if the RSocket requester already manages leases. If there is a separate application scheduler layer, it can observe quota state to coordinate work, but the final decision must still obey the lease managed by the protocol runtime.
 
-## 11. Kiểm thử TTL, request count và metadata
+## 11. Testing TTL, request count, and metadata
 
-Kiểm thử leasing cần xác minh cả quyền gửi và thời điểm quyền hết hiệu lực.
+Testing leasing must verify both sending permission and when that permission expires.
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 | --- | --- |
-| Nhận lease hợp lệ | Requester có thể khởi tạo request |
-| Chưa nhận lease khi `L=1` | Requester chưa gửi request mới |
-| Dùng hết request count | Requester ngừng khởi tạo request dù TTL còn |
-| TTL hết trước khi dùng hết count | Quyền còn lại hết hiệu lực |
-| Nhận lease mới | Requester tiếp tục theo grant hợp lệ mới |
-| Metadata có mặt | Metadata được giải mã theo MIME type đã thống nhất |
-| Metadata không hợp lệ | Ứng dụng xử lý theo chính sách; không diễn giải sai TTL/count |
-| Một request-stream dài | Chỉ interaction khởi tạo tiêu thụ quota; payload tiếp theo theo demand |
-| Một request-channel dài | Channel mở tiêu thụ một quota; payload hai chiều không trừ request count mới |
-| Server cấp lease cho client | Client tuân thủ grant khi khởi tạo request tới server; request ngược chiều do server khởi tạo cần chính sách giới hạn riêng |
+| Valid lease received | Requester can initiate requests |
+| No lease received yet when `L=1` | Requester does not send new requests yet |
+| Request count exhausted | Requester stops initiating requests even if TTL remains |
+| TTL expires before count is exhausted | Remaining credits lose validity |
+| New lease received | Requester continues under the new valid grant |
+| Metadata present | Metadata is decoded per the agreed MIME type |
+| Invalid metadata | Application handles per policy; does not misinterpret TTL/count |
+| Long request-stream | Only interaction initiation consumes quota; subsequent payloads follow demand |
+| Long request-channel | Opening channel consumes one quota; bidirectional payloads do not deduct new request counts |
+| Server grants lease to client | Client honors grant when initiating requests to server; reverse-direction requests initiated by server need a separate limiting policy |
 
-Để kiểm thử TTL mà không làm test chậm, nên dùng clock có thể điều khiển nếu tầng chính sách ứng dụng hỗ trợ. Với integration test protocol, dùng thời gian ngắn nhưng đủ ổn định, chờ bằng tín hiệu hoặc deadline thay vì `Thread.sleep` tùy tiện.
+To test TTL without slowing down tests, use a controllable clock if the application policy layer supports it. For protocol integration tests, use short yet stable durations, waiting via signals or deadlines rather than arbitrary `Thread.sleep`.
 
-Ngoài ra, cần kiểm thử server không cấp tổng quota vượt ngân sách, request bị từ chối khi hết quyền, và các interaction đang chạy vẫn hoàn tất theo chính sách khi lease hết hạn. Không nhầm việc hết lease với việc hủy các stream đã mở.
+In addition, test that the server does not grant total quota exceeding budget, requests are rejected when out of permissions, and in-flight interactions still complete per policy when a lease expires. Do not confuse lease expiration with canceling already opened streams.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-**Nhầm TTL với timeout request.** TTL chỉ giới hạn lúc bắt đầu request mới. Timeout của một interaction đang chạy cần được cấu hình riêng.
+**Confusing TTL with request timeout.** TTL only limits when new requests can start. Timeouts for an active interaction must be configured separately.
 
-**Nhầm request count với số payload.** Một request-stream hoặc request-channel chỉ tiêu thụ một quyền khi khởi tạo; các payload tiếp theo thuộc cùng stream.
+**Confusing request count with payload count.** A request-stream or request-channel consumes only one credit upon initiation; subsequent payloads belong to the same stream.
 
-**Chỉ giới hạn một chiều.** Lease được cấp theo hướng responder tới requester. Hệ thống hai chiều phải xác định chính sách cho từng hướng.
+**Limiting in only one direction.** Leases are granted in the responder-to-requester direction. Bidirectional systems must define policies for each direction.
 
-**Xem metadata là dữ liệu giao thức bắt buộc.** TTL và request count mới là hai trường quota chính. Metadata là tùy chọn và có ý nghĩa theo hợp đồng ứng dụng.
+**Treating metadata as mandatory protocol data.** TTL and request count are the two primary quota fields. Metadata is optional and carries meaning per application contract.
 
-**Tự cộng quota không có cơ sở.** Ứng dụng nên để RSocket runtime quản lý vòng đời grant và chỉ dùng API được thư viện cung cấp. Không tự cộng request count giữa các frame nếu chưa hiểu rõ semantics của implementation.
+**Adding quotas arbitrarily.** Applications should let the RSocket runtime manage grant lifecycles and use only library-provided APIs. Do not manually add request counts across frames without clearly understanding the implementation's semantics.
 
-**Cho rằng lease bảo vệ toàn bộ hệ thống.** Lease giới hạn số interaction mới, nhưng không thay thế backpressure, rate limit, giới hạn kết nối, giới hạn payload hoặc kiểm soát chi phí của stream dài.
+**Assuming leases protect the entire system.** Leases limit the number of new interactions, but do not replace backpressure, rate limits, connection limits, payload limits, or cost controls for long streams.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Xác định requester nào sẽ tuân thủ leasing và bật cờ `L` trong `SETUP` phù hợp.
-- [ ] Cấu hình responder cấp lease theo tải và ngân sách tài nguyên.
-- [ ] Chọn TTL dương theo thời gian điều phối request dự kiến.
-- [ ] Chọn request count dựa trên chi phí interaction và mức dịch vụ.
-- [ ] Xác định metadata có cần thiết không, MIME type nào được dùng và schema/version của metadata.
-- [ ] Không gửi request khi chưa có lease, lease hết TTL hoặc request count đã hết.
-- [ ] Không trừ quota cho từng payload hoặc `REQUEST_N` trong stream đang chạy.
-- [ ] Nhớ rằng LEASE chuẩn do responder cấp cho requester; giới hạn request ngược chiều cần chính sách ứng dụng riêng.
-- [ ] Kết hợp lease với backpressure, rate limit, giới hạn channel và giám sát tải.
-- [ ] Kiểm thử hết TTL, hết count, lease mới, metadata và stream dài.
+- [ ] Identify which requesters will honor leasing and enable the `L` flag in `SETUP` accordingly.
+- [ ] Configure the responder to grant leases based on load and resource budget.
+- [ ] Choose a positive TTL matching expected request-scheduling windows.
+- [ ] Choose request count based on interaction cost and service tier.
+- [ ] Determine whether metadata is needed, which MIME type is used, and the metadata schema/version.
+- [ ] Do not send requests when no lease exists, TTL has expired, or request count is exhausted.
+- [ ] Do not deduct quota per payload or `REQUEST_N` in an active stream.
+- [ ] Remember that standard LEASE is granted by the responder to the requester; limiting reverse-direction requests requires a separate application policy.
+- [ ] Combine leases with backpressure, rate limits, channel limits, and load monitoring.
+- [ ] Test TTL expiration, count exhaustion, new leases, metadata, and long streams.
 
-LEASE là cơ chế cấp quyền khởi tạo request theo thời gian và số lượng. Khi hiểu đúng TTL, request count và metadata, ứng dụng có thể điều phối tải giữa nhiều client mà vẫn giữ được các stream đang chạy. Hãy xem quota là một phần của chính sách bảo vệ tài nguyên và kết hợp nó với backpressure cùng giới hạn nghiệp vụ để vận hành RSocket ổn định.
+LEASE is a mechanism for granting request-initiation permission by time and count. When TTL, request count, and metadata are properly understood, applications can balance load across multiple clients while keeping active streams running. Treat quotas as one part of a resource protection policy and combine them with backpressure and business limits to operate RSocket reliably.

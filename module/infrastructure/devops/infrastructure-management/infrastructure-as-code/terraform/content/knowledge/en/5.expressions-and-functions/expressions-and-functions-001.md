@@ -1,12 +1,12 @@
-# Tham chiếu thuộc tính và kết hợp biểu thức trong cấu hình
+# Referencing Attributes and Combining Expressions in Configuration
 
-Terraform HCL cho phép một cấu hình lấy dữ liệu từ biến đầu vào, local value, resource, data source và module, sau đó kết hợp chúng thành giá trị cấu hình mới. Những tham chiếu và biểu thức này giúp các thành phần hạ tầng liên kết với nhau, giảm việc lặp lại giá trị và để Terraform tự xác định thứ tự phụ thuộc.
+Terraform HCL allows a configuration to retrieve data from input variables, local values, resources, data sources, and modules, and then combine them into new configuration values. These references and expressions connect infrastructure components together, reduce value duplication, and let Terraform automatically determine dependency order.
 
-Bài học này hướng dẫn cách đọc tham chiếu thuộc tính, kết hợp nhiều biểu thức, sử dụng hàm dựng sẵn và áp dụng chúng vào cấu hình mạng AWS. Trọng tâm là hiểu dữ liệu đến từ đâu, kiểu dữ liệu của kết quả và tác động của tham chiếu tới đồ thị phụ thuộc.
+This lesson guides you through reading attribute references, combining multiple expressions, using built-in functions, and applying them to an AWS network configuration. The focus is on understanding where data comes from, the data type of the result, and the impact of references on the dependency graph.
 
-## 1. Biểu thức trong HCL là gì?
+## 1. What Is an Expression in HCL?
 
-Biểu thức (expression) là phần cấu hình được Terraform đánh giá để tạo ra một giá trị. Giá trị đó có thể là chuỗi, số, boolean, danh sách, tập hợp, map, object hoặc giá trị đặc biệt như **null**.
+An expression is a part of a configuration that Terraform evaluates to produce a value. That value can be a string, number, boolean, list, set, map, object, or a special value such as **null**.
 
 ~~~hcl
 variable "environment" {
@@ -21,18 +21,18 @@ locals {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **var.environment** là tham chiếu tới biến đầu vào.
-- **2** là biểu thức hằng kiểu number.
-- **var.environment == "prod"** là biểu thức so sánh trả về boolean.
-- **format("demo-%s", var.environment)** là lời gọi hàm tạo chuỗi từ chuỗi định dạng và giá trị của biến.
+- **var.environment** is a reference to an input variable.
+- **2** is a constant expression of type number.
+- **var.environment == "prod"** is a comparison expression returning a boolean.
+- **format("demo-%s", var.environment)** is a function call creating a string from a format string and the variable's value.
 
-Biểu thức có thể được đặt ở những vị trí nhận giá trị trong HCL, chẳng hạn đối số resource, giá trị biến, output, điều kiện, thuộc tính module hoặc khối locals. Terraform đánh giá biểu thức trong ngữ cảnh của cấu hình và các dữ liệu đã biết tại thời điểm plan hoặc apply.
+Expressions can be placed anywhere HCL accepts a value, such as resource arguments, variable values, outputs, conditions, module attributes, or locals blocks. Terraform evaluates expressions within the context of the configuration and the data known at plan or apply time.
 
-## 2. Cú pháp tham chiếu thuộc tính
+## 2. Attribute Reference Syntax
 
-Một tham chiếu (reference) chỉ tới một giá trị đã được khai báo ở nơi khác trong cấu hình. Dạng tổng quát thường gồm tên đối tượng, tên thuộc tính và có thể có chỉ số hoặc khóa:
+A reference points to a value declared elsewhere in the configuration. The general form usually consists of the object name, attribute name, and optionally an index or key:
 
 ~~~hcl
 <OBJECT>.<ATTRIBUTE>
@@ -40,11 +40,11 @@ Một tham chiếu (reference) chỉ tới một giá trị đã được khai b
 <OBJECT>.<ATTRIBUTE>["<KEY>"]
 ~~~
 
-Ví dụ, **aws_vpc.main.id** tham chiếu thuộc tính **id** của resource có loại **aws_vpc** và tên cục bộ **main**. Terraform dùng tên và thuộc tính để xác định giá trị cần đọc.
+For example, **aws_vpc.main.id** references the **id** attribute of the resource with type **aws_vpc** and local name **main**. Terraform uses the name and attribute to identify the value to read.
 
-### 2.1. Tham chiếu biến đầu vào
+### 2.1. Referencing Input Variables
 
-Biến đầu vào được tham chiếu qua tiền tố **var**:
+Input variables are referenced using the **var** prefix:
 
 ~~~hcl
 variable "aws_region" {
@@ -57,13 +57,13 @@ provider "aws" {
 }
 ~~~
 
-**var.aws_region** lấy giá trị của biến **aws_region**. Giá trị có thể đến từ default, tệp biến, đối số dòng lệnh, biến môi trường theo quy ước của Terraform hoặc đầu vào từ hệ thống tự động hóa.
+**var.aws_region** retrieves the value of the **aws_region** variable. The value can come from a default, a variable file, command-line arguments, environment variables following Terraform conventions, or inputs from an automation system.
 
-Khi thay đổi giá trị đầu vào, các biểu thức phụ thuộc vào biến đó được đánh giá lại. Ví dụ, thay đổi region có thể khiến provider làm việc với một vùng AWS khác; cần xem plan và xác nhận đúng tài khoản, region trước khi apply.
+When an input value changes, expressions depending on that variable are re-evaluated. For example, changing the region can cause the provider to operate in a different AWS region; you should review the plan and confirm the correct account and region before applying.
 
-### 2.2. Tham chiếu local value
+### 2.2. Referencing Local Values
 
-Local value được khai báo trong khối **locals** và tham chiếu qua tiền tố **local**:
+Local values are declared in a **locals** block and referenced using the **local** prefix:
 
 ~~~hcl
 locals {
@@ -77,19 +77,19 @@ resource "aws_s3_bucket" "logs" {
 }
 ~~~
 
-Local value giúp đặt tên cho một biểu thức được dùng nhiều lần. Có thể khai báo nhiều local trong một hoặc nhiều khối **locals**. Local không phải biến đầu vào; người dùng không truyền giá trị local từ bên ngoài theo cách truyền biến **var**.
+Local values let you assign a name to an expression that is used multiple times. You can declare multiple locals within one or more **locals** blocks. A local is not an input variable; users cannot pass local values from the outside the way they pass **var** variables.
 
-Nên dùng local cho giá trị được suy ra từ input hoặc các tham chiếu khác, chẳng hạn tên chuẩn hóa, nhãn chung, map được biến đổi hoặc danh sách đã lọc. Điều này giúp tránh sao chép cùng một biểu thức ở nhiều resource.
+You should use locals for values derived from inputs or other references, such as standardized names, common tags, transformed maps, or filtered lists. This avoids duplicating the same expression across multiple resources.
 
-### 2.3. Tham chiếu resource
+### 2.3. Referencing Resources
 
-Resource được tham chiếu theo dạng:
+Resources are referenced in the form:
 
 ~~~hcl
 <RESOURCE_TYPE>.<LOCAL_NAME>.<ATTRIBUTE>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -102,31 +102,31 @@ resource "aws_subnet" "application" {
 }
 ~~~
 
-Thuộc tính **vpc_id** của subnet lấy ID từ **aws_vpc.main**. Vì subnet cần ID của VPC, Terraform hiểu subnet phụ thuộc vào VPC và có thể tạo VPC trước subnet.
+The subnet's **vpc_id** attribute retrieves the ID from **aws_vpc.main**. Because the subnet needs the VPC's ID, Terraform understands that the subnet depends on the VPC and can create the VPC before the subnet.
 
-Tham chiếu resource có thể lấy nhiều thuộc tính mà provider công bố, ví dụ **id**, **arn**, **name**, **private_ip** hoặc **bucket**. Tên thuộc tính hợp lệ phụ thuộc schema của loại resource do provider cung cấp.
+Resource references can retrieve many attributes exposed by the provider, such as **id**, **arn**, **name**, **private_ip**, or **bucket**. Valid attribute names depend on the resource type's schema provided by the provider.
 
-Một tham chiếu tới resource có nhiều instance sẽ cần chỉ rõ instance tương ứng. Với **count**, dùng chỉ số:
+A reference to a resource with multiple instances needs to specify the corresponding instance. With **count**, use an index:
 
 ~~~hcl
 aws_instance.web[0].id
 ~~~
 
-Với **for_each**, dùng khóa:
+With **for_each**, use a key:
 
 ~~~hcl
 aws_subnet.private["app_a"].id
 ~~~
 
-### 2.4. Tham chiếu data source
+### 2.4. Referencing Data Sources
 
-Data source dùng tiền tố **data**:
+Data sources use the **data** prefix:
 
 ~~~hcl
 data.<DATA_SOURCE_TYPE>.<LOCAL_NAME>.<ATTRIBUTE>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~hcl
 data "aws_availability_zones" "available" {
@@ -138,19 +138,19 @@ locals {
 }
 ~~~
 
-**data.aws_availability_zones.available.names** là danh sách tên Availability Zone mà data source trả về; **[0]** lấy phần tử đầu tiên. Đây là dữ liệu được truy vấn từ AWS, không phải resource mà cấu hình này tạo ra.
+**data.aws_availability_zones.available.names** is the list of Availability Zone names returned by the data source; **[0]** gets the first element. This is data queried from AWS, not a resource created by this configuration.
 
-Data source có thể được đọc trong giai đoạn plan khi các đối số truy vấn đã biết. Nếu một đối số chỉ có giá trị sau khi apply, Terraform có thể hoãn việc đọc data source tới apply. Khi đó thuộc tính kết quả có thể xuất hiện dưới dạng chưa biết trong plan.
+Data sources can be read during the plan phase when the query arguments are known. If an argument only has a value after apply, Terraform may defer reading the data source until apply. In that case, the resulting attribute may appear as unknown in the plan.
 
-### 2.5. Tham chiếu output của module
+### 2.5. Referencing Module Outputs
 
-Một module có thể công bố dữ liệu cho module gọi bằng output. Từ root module hoặc module gọi, tham chiếu có dạng:
+A module can expose data to the calling module using outputs. From the root module or calling module, the reference takes the form:
 
 ~~~hcl
 module.<MODULE_CALL_NAME>.<OUTPUT_NAME>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~hcl
 module "network" {
@@ -162,33 +162,33 @@ resource "aws_instance" "web" {
 }
 ~~~
 
-**module.network.public_subnet_id** lấy output **public_subnet_id** từ lần gọi module tên **network**. Resource EC2 có thể sử dụng output đó mà không cần biết chi tiết cách module con tạo subnet.
+**module.network.public_subnet_id** retrieves the **public_subnet_id** output from the module call named **network**. The EC2 resource can use that output without needing to know the details of how the child module creates the subnet.
 
-Output là giao diện dữ liệu giữa các module. Nên công bố những giá trị module gọi thực sự cần, đặt tên dễ hiểu và tránh xuất thông tin nhạy cảm không cần thiết.
+Outputs serve as the data interface between modules. You should expose the values the calling module actually needs, use clear names, and avoid outputting sensitive information unnecessarily.
 
-### 2.6. Một số đối tượng tham chiếu đặc biệt
+### 2.6. Special Reference Objects
 
-Terraform cung cấp một số đối tượng có thể dùng trong biểu thức:
+Terraform provides several objects that can be used in expressions:
 
-| Tham chiếu | Ý nghĩa |
+| Reference | Meaning |
 |---|---|
-| **path.module** | Đường dẫn thư mục của module hiện tại |
-| **path.root** | Đường dẫn thư mục của root module |
-| **path.cwd** | Thư mục làm việc hiện tại của tiến trình Terraform |
-| **terraform.workspace** | Tên workspace hiện tại |
-| **count.index** | Chỉ số của instance trong resource hoặc module dùng count |
-| **each.key** | Khóa của instance đang được xử lý bởi for_each |
-| **each.value** | Giá trị tương ứng với khóa trong for_each |
+| **path.module** | Filesystem path of the current module |
+| **path.root** | Filesystem path of the root module |
+| **path.cwd** | Current working directory of the Terraform process |
+| **terraform.workspace** | Name of the current workspace |
+| **count.index** | Index of the instance in a resource or module using count |
+| **each.key** | Key of the instance currently being processed by for_each |
+| **each.value** | Value corresponding to the key in for_each |
 
-**count.index** chỉ có trong ngữ cảnh khai báo có **count**. **each.key** và **each.value** chỉ có trong ngữ cảnh resource hoặc module sử dụng **for_each**. Không thể dùng các đối tượng này tùy ý ở mọi vị trí trong cấu hình.
+**count.index** only exists in the context of a declaration using **count**. **each.key** and **each.value** only exist in the context of a resource or module using **for_each**. These objects cannot be used arbitrarily everywhere in the configuration.
 
-## 3. Kết hợp biểu thức
+## 3. Combining Expressions
 
-Một biểu thức có thể lồng nhiều phép toán, tham chiếu và lời gọi hàm. Terraform đánh giá các thành phần theo quy tắc của HCL và kiểu dữ liệu của chúng.
+An expression can nest multiple operations, references, and function calls. Terraform evaluates the components according to HCL rules and their data types.
 
-### 3.1. Kết hợp chuỗi bằng template interpolation
+### 3.1. Combining Strings with Template Interpolation
 
-Khi cần ghép giá trị biểu thức vào một chuỗi, dùng cú pháp **${...}**:
+When you need to interpolate expression values into a string, use the **${...}** syntax:
 
 ~~~hcl
 locals {
@@ -198,9 +198,9 @@ locals {
 }
 ~~~
 
-Kết quả của **local.resource_name** là **orders-staging-api**.
+The result of **local.resource_name** is **orders-staging-api**.
 
-Template string có thể chứa nhiều biểu thức:
+A template string can contain multiple expressions:
 
 ~~~hcl
 locals {
@@ -208,7 +208,7 @@ locals {
 }
 ~~~
 
-Nếu toàn bộ giá trị là một biểu thức, nên viết trực tiếp biểu thức đó thay vì dùng template interpolation chỉ để bọc lại:
+If the entire value is a single expression, write that expression directly instead of wrapping it in template interpolation:
 
 ~~~hcl
 locals {
@@ -216,20 +216,20 @@ locals {
 }
 ~~~
 
-Cách viết trực tiếp thể hiện rõ kiểu và cấu trúc của biểu thức.
+Writing it directly makes the type and structure of the expression clear.
 
-### 3.2. Toán tử số học, so sánh và logic
+### 3.2. Arithmetic, Comparison, and Logical Operators
 
-Các toán tử cho phép kết hợp giá trị thành biểu thức mới.
+Operators allow combining values into new expressions.
 
-| Nhóm | Toán tử | Ý nghĩa |
+| Group | Operators | Meaning |
 |---|---|---|
-| Số học | `+`, `-`, `*`, `/`, `%` | Cộng, trừ, nhân, chia, chia lấy dư |
-| So sánh | `==`, `!=`, `<`, `<=`, `>`, `>=` | So sánh hai giá trị |
-| Logic | `&&`, `||`, `!` | AND, OR, NOT |
-| Điều kiện | `? :` | Chọn một trong hai giá trị theo điều kiện |
+| Arithmetic | `+`, `-`, `*`, `/`, `%` | Addition, subtraction, multiplication, division, modulo |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` | Compare two values |
+| Logical | `&&`, `||`, `!` | AND, OR, NOT |
+| Conditional | `? :` | Choose one of two values based on a condition |
 
-Ví dụ:
+Example:
 
 ~~~hcl
 locals {
@@ -239,17 +239,17 @@ locals {
 }
 ~~~
 
-Kết quả của biểu thức so sánh và logic là boolean. Có thể dùng kết quả đó làm điều kiện trong biểu thức điều kiện hoặc đối số boolean của resource.
+The result of comparison and logical expressions is a boolean. You can use that result as the condition in a conditional expression or a boolean resource argument.
 
-### 3.3. Biểu thức điều kiện
+### 3.3. Conditional Expressions
 
-Cú pháp:
+Syntax:
 
 ~~~hcl
 condition ? true_value : false_value
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~hcl
 locals {
@@ -257,15 +257,15 @@ locals {
 }
 ~~~
 
-Nếu **var.environment** là **prod**, local chọn **t3.large**; các môi trường khác chọn **t3.micro**.
+If **var.environment** is **prod**, the local selects **t3.large**; other environments select **t3.micro**.
 
-Hai nhánh kết quả cần có kiểu dữ liệu tương thích để Terraform xác định kiểu của biểu thức. Nên dùng điều kiện cho lựa chọn giá trị có quy tắc rõ ràng; nếu biểu thức trở nên quá dài, hãy tách thành local có tên mô tả mục đích.
+Both result branches need compatible data types so Terraform can determine the expression's type. Use conditionals for value selections with clear rules; if an expression becomes too long, extract it into a local with a descriptive name.
 
-### 3.4. Biểu thức for
+### 3.4. For Expressions
 
-Biểu thức **for** biến đổi list, tuple, set, map hoặc object thành một collection khác.
+A **for** expression transforms a list, tuple, set, map, or object into another collection.
 
-Tạo list mới:
+Create a new list:
 
 ~~~hcl
 locals {
@@ -273,7 +273,7 @@ locals {
 }
 ~~~
 
-Tạo map mới từ map đầu vào:
+Create a new map from an input map:
 
 ~~~hcl
 locals {
@@ -283,7 +283,7 @@ locals {
 }
 ~~~
 
-Có thể thêm điều kiện lọc:
+You can add a filter condition:
 
 ~~~hcl
 locals {
@@ -295,11 +295,11 @@ locals {
 }
 ~~~
 
-Biểu thức **for** giúp chuẩn hóa dữ liệu trước khi truyền vào resource hoặc module. Khi tạo map, phần trước dấu **=>** là khóa kết quả, phần sau là giá trị kết quả. Khóa map phải duy nhất; nếu nhiều phần tử tạo cùng khóa, Terraform sẽ báo lỗi trừ khi dùng cú pháp gom nhóm phù hợp.
+**for** expressions normalize data before passing it to resources or modules. When creating a map, the part before **=>** is the result key, and the part after is the result value. Map keys must be unique; if multiple elements produce the same key, Terraform reports an error unless appropriate grouping syntax is used.
 
-### 3.5. Truy cập phần tử trong collection
+### 3.5. Accessing Collection Elements
 
-Có thể truy cập phần tử bằng chỉ số hoặc khóa:
+Elements can be accessed by index or key:
 
 ~~~hcl
 locals {
@@ -308,7 +308,7 @@ locals {
 }
 ~~~
 
-Các hàm **keys**, **values** và **length** giúp xử lý collection:
+The **keys**, **values**, and **length** functions help process collections:
 
 ~~~hcl
 locals {
@@ -318,31 +318,31 @@ locals {
 }
 ~~~
 
-Với list, chỉ số bắt đầu từ **0**. Với map, dùng khóa. Nếu phần tử không tồn tại, biểu thức truy cập có thể phát sinh lỗi; hãy kiểm tra cấu trúc đầu vào hoặc dùng **lookup** và **try** khi cần giá trị dự phòng có chủ đích.
+For lists, indices start at **0**. For maps, use keys. If an element does not exist, the access expression may raise an error; check the input structure or use **lookup** and **try** when an intentional fallback value is needed.
 
-## 4. Dùng hàm dựng sẵn trong biểu thức
+## 4. Using Built-in Functions in Expressions
 
-Terraform có các hàm dựng sẵn để xử lý chuỗi, số, collection, mã hóa, đường dẫn và dữ liệu mạng. Hàm được gọi theo dạng:
+Terraform has built-in functions for working with strings, numbers, collections, encoding, paths, and network data. Functions are called in the form:
 
 ~~~hcl
 function_name(argument1, argument2, ...)
 ~~~
 
-Hàm nhận các đối số, trả về một giá trị và có thể lồng với tham chiếu hoặc hàm khác.
+A function takes arguments, returns a value, and can be nested with references or other functions.
 
-### 4.1. Hàm xử lý chuỗi
+### 4.1. String Functions
 
-| Hàm | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 |---|---|---|
-| **lower(string)** | Chuyển thành chữ thường | **lower("DEV")** → **"dev"** |
-| **upper(string)** | Chuyển thành chữ hoa | **upper("api")** → **"API"** |
-| **trimspace(string)** | Bỏ khoảng trắng ở hai đầu | **trimspace(" api ")** → **"api"** |
-| **replace(string, search, replace)** | Thay chuỗi con | **replace("a_b", "_", "-")** → **"a-b"** |
-| **format(format, args...)** | Tạo chuỗi theo định dạng | **format("%s-%s", "app", "dev")** → **"app-dev"** |
-| **join(separator, list)** | Ghép list thành chuỗi | **join(",", ["a", "b"])** → **"a,b"** |
-| **split(separator, string)** | Tách chuỗi thành list | **split(",", "a,b")** → **["a", "b"]** |
+| **lower(string)** | Convert to lowercase | **lower("DEV")** → **"dev"** |
+| **upper(string)** | Convert to uppercase | **upper("api")** → **"API"** |
+| **trimspace(string)** | Remove leading and trailing whitespace | **trimspace(" api ")** → **"api"** |
+| **replace(string, search, replace)** | Replace substring | **replace("a_b", "_", "-")** → **"a-b"** |
+| **format(format, args...)** | Format a string | **format("%s-%s", "app", "dev")** → **"app-dev"** |
+| **join(separator, list)** | Join list into a string | **join(",", ["a", "b"])** → **"a,b"** |
+| **split(separator, string)** | Split string into a list | **split(",", "a,b")** → **["a", "b"]** |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~hcl
 locals {
@@ -351,24 +351,24 @@ locals {
 }
 ~~~
 
-Việc chuẩn hóa chuỗi giúp tên resource nhất quán. Tuy nhiên, mỗi nền tảng có quy tắc riêng về độ dài, ký tự hợp lệ và tính duy nhất; hàm xử lý chuỗi không tự đảm bảo tên tạo ra đáp ứng mọi quy tắc của dịch vụ đích.
+Normalizing strings keeps resource names consistent. However, each platform has its own rules for length, valid characters, and uniqueness; string functions do not automatically guarantee that the generated name meets every rule of the target service.
 
-### 4.2. Hàm xử lý collection
+### 4.2. Collection Functions
 
-| Hàm | Công dụng |
+| Function | Purpose |
 |---|---|
-| **length(value)** | Đếm số phần tử hoặc độ dài chuỗi |
-| **keys(map)** | Trả về list các khóa của map |
-| **values(map)** | Trả về list các giá trị của map |
-| **merge(map1, map2, ...)** | Kết hợp nhiều map hoặc object |
-| **lookup(map, key, default)** | Lấy giá trị theo khóa; trả về default nếu không có |
-| **concat(list1, list2, ...)** | Nối nhiều list |
-| **distinct(list)** | Loại bỏ phần tử trùng lặp |
-| **flatten(list)** | Làm phẳng các list lồng nhau |
-| **toset(value)** | Chuyển collection tương thích thành set |
-| **tolist(value)** | Chuyển collection tương thích thành list |
+| **length(value)** | Count elements or string length |
+| **keys(map)** | Return a list of map keys |
+| **values(map)** | Return a list of map values |
+| **merge(map1, map2, ...)** | Combine multiple maps or objects |
+| **lookup(map, key, default)** | Retrieve value by key; return default if absent |
+| **concat(list1, list2, ...)** | Concatenate multiple lists |
+| **distinct(list)** | Remove duplicate elements |
+| **flatten(list)** | Flatten nested lists |
+| **toset(value)** | Convert a compatible collection to a set |
+| **tolist(value)** | Convert a compatible collection to a list |
 
-Ví dụ dùng **merge** để kết hợp tag chung với tag riêng:
+Example using **merge** to combine common tags with specific tags:
 
 ~~~hcl
 locals {
@@ -384,17 +384,17 @@ locals {
 }
 ~~~
 
-Nếu hai map có cùng khóa, giá trị ở map xuất hiện sau sẽ ghi đè giá trị trước. Vì vậy, trong ví dụ **Component** được bổ sung vào map tag chung, còn các khóa trùng lặp sẽ lấy giá trị từ map cuối cùng.
+If two maps share the same key, the value in the map that appears later overrides the earlier value. Thus, in the example, **Component** is added to the common tags map, while any duplicate keys take their values from the last map.
 
-### 4.3. Hàm kiểm tra và xử lý giá trị tùy chọn
+### 4.3. Functions for Validation and Handling Optional Values
 
-Ba hàm thường dùng khi xử lý đầu vào không chắc chắn:
+Three functions commonly used when handling uncertain inputs:
 
-- **lookup(map, key, default)** trả về giá trị của khóa nếu tồn tại, nếu không thì trả về giá trị mặc định.
-- **try(expression, fallback, ...)** lần lượt đánh giá các biểu thức và trả về kết quả của biểu thức đầu tiên không phát sinh lỗi.
-- **can(expression)** trả về true nếu biểu thức có thể được đánh giá mà không lỗi; thường dùng trong validation.
+- **lookup(map, key, default)** returns the key's value if it exists, otherwise returns the default value.
+- **try(expression, fallback, ...)** evaluates expressions in order and returns the result of the first expression that does not produce an error.
+- **can(expression)** returns true if the expression can be evaluated without error; commonly used in validation.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "settings" {
@@ -407,7 +407,7 @@ locals {
 }
 ~~~
 
-Ví dụ dùng **try** khi khóa có thể không tồn tại trong map đầu vào:
+Example using **try** when a key might not exist in an input map:
 
 ~~~hcl
 variable "service" {
@@ -420,9 +420,9 @@ locals {
 }
 ~~~
 
-**try** hữu ích khi dữ liệu đầu vào có cấu trúc linh hoạt, nhưng không nên dùng để che giấu lỗi cấu hình mà người viết cần sửa. Chỉ nên cung cấp fallback khi đó là hành vi dự kiến.
+**try** is useful when input data has a flexible structure, but it should not be used to hide configuration errors that the author needs to fix. Only provide a fallback when that is the intended behavior.
 
-Ví dụ dùng **can** trong kiểm tra biến:
+Example using **can** in variable validation:
 
 ~~~hcl
 variable "vpc_cidr" {
@@ -431,23 +431,23 @@ variable "vpc_cidr" {
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là một dải CIDR IPv4 hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR range."
   }
 }
 ~~~
 
-Ở đây, **cidrnetmask** kiểm tra và tính subnet mask IPv4 từ dải CIDR. **can** biến kết quả đánh giá thành boolean để validation có thể báo lỗi dễ hiểu khi đầu vào không hợp lệ.
+Here, **cidrnetmask** validates and calculates the IPv4 subnet mask from a CIDR range. **can** converts the evaluation result into a boolean so validation can report a clear error when the input is invalid.
 
-### 4.4. Hàm tính toán CIDR
+### 4.4. CIDR Calculation Functions
 
-Khi cấu hình mạng, các hàm CIDR giúp chia dải địa chỉ thành các subnet:
+When configuring networking, CIDR functions help divide an address range into subnets:
 
-- **cidrhost(prefix, hostnum)** tính địa chỉ host trong một dải CIDR.
-- **cidrnetmask(prefix)** trả về subnet mask dạng IPv4.
-- **cidrsubnet(prefix, newbits, netnum)** tạo một subnet nhỏ hơn từ dải CIDR ban đầu.
-- **cidrsubnets(prefix, newbits...)** tạo nhiều subnet con liên tiếp theo các độ dài prefix bổ sung.
+- **cidrhost(prefix, hostnum)** calculates a host address within a CIDR range.
+- **cidrnetmask(prefix)** returns the IPv4 subnet mask.
+- **cidrsubnet(prefix, newbits, netnum)** creates a smaller subnet from an initial CIDR range.
+- **cidrsubnets(prefix, newbits...)** creates multiple consecutive subnets according to additional prefix lengths.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 locals {
@@ -457,42 +457,42 @@ locals {
 }
 ~~~
 
-Với dải **10.50.0.0/16**, thêm 8 bit prefix tạo các subnet **/24**. **netnum** xác định số thứ tự subnet trong phần bit mới; ví dụ trên lần lượt tạo **10.50.1.0/24** và **10.50.2.0/24**.
+With the **10.50.0.0/16** range, adding 8 prefix bits creates **/24** subnets. **netnum** specifies the subnet sequence number within the new bits; the example above creates **10.50.1.0/24** and **10.50.2.0/24** respectively.
 
-Cần chọn **newbits** và **netnum** sao cho các subnet không chồng lấn và nằm trong dải CIDR cha. Terraform có thể tính được địa chỉ nhưng không tự xác nhận thiết kế mạng có phù hợp với kiến trúc hệ thống hay không.
+You must choose **newbits** and **netnum** so that subnets do not overlap and stay within the parent CIDR range. Terraform can compute addresses, but it does not automatically verify whether the network design fits the system architecture.
 
-## 5. Kết hợp tham chiếu và hàm trong cấu hình thực tế
+## 5. Combining References and Functions in a Real-World Configuration
 
-Ví dụ sau tạo một VPC và nhiều subnet ứng dụng. Cấu hình kết hợp biến đầu vào, data source, local value, biểu thức for, hàm CIDR, hàm merge và tham chiếu thuộc tính resource.
+The following example creates a VPC and multiple application subnets. The configuration combines input variables, a data source, local values, a for expression, CIDR functions, the merge function, and resource attribute references.
 
-### 5.1. Khai báo biến và data source
+### 5.1. Declaring Variables and Data Sources
 
 ~~~hcl
 variable "project_name" {
-  description = "Tên dự án"
+  description = "Project name"
   type        = string
   default     = "orders platform"
 }
 
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
   default     = "dev"
 }
 
 variable "vpc_cidr" {
-  description = "Dải CIDR của VPC"
+  description = "VPC CIDR range"
   type        = string
   default     = "10.50.0.0/16"
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là một dải CIDR IPv4 hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR range."
   }
 }
 
 variable "subnets" {
-  description = "Cấu hình subnet theo tên, số bit mới, số subnet và chỉ số AZ"
+  description = "Subnet configuration by name, newbits, netnum, and AZ index"
   type = map(object({
     newbits  = number
     netnum   = number
@@ -518,11 +518,11 @@ data "aws_availability_zones" "available" {
 }
 ~~~
 
-Biến **subnets** là một map các object. Mỗi khóa (**app_a**, **app_b**) xác định tên subnet; object đi kèm cung cấp số bit dùng để chia CIDR, số thứ tự subnet và chỉ số Availability Zone.
+The **subnets** variable is a map of objects. Each key (**app_a**, **app_b**) identifies a subnet name; the accompanying object provides the number of bits used to split the CIDR, the subnet sequence number, and the Availability Zone index.
 
-Data source truy vấn danh sách Availability Zone đang khả dụng trong region của provider. Cấu hình giả định region có ít nhất hai zone khả dụng vì hai subnet mẫu lần lượt dùng chỉ số 0 và 1. Trong môi trường khác, cần chọn region và chỉ số phù hợp.
+The data source queries the list of available Availability Zones in the provider's region. The configuration assumes the region has at least two available zones because the two sample subnets use indices 0 and 1 respectively. In another environment, you must choose an appropriate region and indices.
 
-### 5.2. Tính toán giá trị bằng locals
+### 5.2. Computing Values with Locals
 
 ~~~hcl
 locals {
@@ -542,15 +542,15 @@ locals {
 }
 ~~~
 
-Các local ở đây thực hiện ba phép biến đổi:
+The locals here perform three transformations:
 
-1. **project_slug** loại bỏ khoảng trắng ở hai đầu, chuyển thành chữ thường rồi thay dấu cách bằng dấu gạch ngang.
-2. **name_prefix** dùng **format** để ghép tên dự án với môi trường.
-3. **subnet_cidrs** dùng biểu thức for duyệt map **var.subnets**, gọi **cidrsubnet** cho từng object và tạo map mới có cùng khóa.
+1. **project_slug** trims leading and trailing whitespace, converts to lowercase, and replaces spaces with hyphens.
+2. **name_prefix** uses **format** to combine the project name with the environment.
+3. **subnet_cidrs** uses a for expression to iterate over the **var.subnets** map, calls **cidrsubnet** for each object, and creates a new map with the same keys.
 
-Với đầu vào mặc định, **local.project_slug** có giá trị **orders-platform**, **local.name_prefix** có giá trị **orders-platform-dev**, còn **local.subnet_cidrs** chứa hai dải **10.50.1.0/24** và **10.50.2.0/24**.
+With default inputs, **local.project_slug** evaluates to **orders-platform**, **local.name_prefix** evaluates to **orders-platform-dev**, and **local.subnet_cidrs** contains the two ranges **10.50.1.0/24** and **10.50.2.0/24**.
 
-### 5.3. Dùng tham chiếu để tạo resource
+### 5.3. Using References to Create Resources
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -574,7 +574,7 @@ resource "aws_subnet" "application" {
 }
 
 output "subnet_ids" {
-  description = "ID subnet ứng dụng theo tên"
+  description = "Application subnet IDs by name"
   value = {
     for name, subnet in aws_subnet.application :
     name => subnet.id
@@ -582,23 +582,23 @@ output "subnet_ids" {
 }
 ~~~
 
-Cấu hình sử dụng nhiều loại tham chiếu:
+The configuration uses several types of references:
 
-- **var.vpc_cidr** lấy dải CIDR đầu vào.
-- **local.common_tags** và **local.name_prefix** lấy các giá trị đã tính ở khối locals.
-- **aws_vpc.main.id** lấy ID VPC để gắn subnet vào đúng mạng.
-- **data.aws_availability_zones.available.names** lấy danh sách AZ từ data source.
-- **each.key** và **each.value** truy cập khóa và object của instance hiện tại do **for_each** tạo.
-- **local.subnet_cidrs[each.key]** lấy đúng dải CIDR đã tính cho subnet theo khóa.
-- **aws_subnet.application** trong output đại diện cho map các instance resource; biểu thức for chuyển map đó thành map ID theo tên subnet.
+- **var.vpc_cidr** retrieves the input CIDR range.
+- **local.common_tags** and **local.name_prefix** retrieve values computed in the locals block.
+- **aws_vpc.main.id** retrieves the VPC ID to attach the subnets to the right network.
+- **data.aws_availability_zones.available.names** retrieves the list of AZs from the data source.
+- **each.key** and **each.value** access the key and object of the current instance created by **for_each**.
+- **local.subnet_cidrs[each.key]** retrieves the computed CIDR range for the subnet by key.
+- **aws_subnet.application** in the output represents the map of resource instances; the for expression converts that map into a map of IDs by subnet name.
 
-Khi plan, Terraform nhìn thấy tham chiếu **aws_vpc.main.id** trong resource subnet và biết VPC cần được tạo trước các subnet. Các tham chiếu data source và local cũng tạo nên chuỗi dữ liệu để Terraform tính giá trị cấu hình. Không cần thêm **depends_on** cho quan hệ VPC-subnet vì phụ thuộc đã được thể hiện qua thuộc tính **vpc_id**.
+During plan, Terraform sees the **aws_vpc.main.id** reference in the subnet resource and knows the VPC must be created before the subnets. The data source and local references also form a data chain for Terraform to compute configuration values. You do not need to add **depends_on** for the VPC-subnet relationship because the dependency is already expressed through the **vpc_id** attribute.
 
-Ví dụ này chỉ tạo VPC và subnet, chưa tạo internet gateway, route table, NAT gateway hoặc quy tắc bảo mật. Tên subnet và dải CIDR cần được kiểm tra với quy hoạch mạng thực tế trước khi triển khai. Với mục tiêu học biểu thức, các phần mạng còn lại được lược bỏ.
+This example only creates a VPC and subnets; it does not create an internet gateway, route tables, NAT gateway, or security rules. Subnet names and CIDR ranges must be checked against actual network planning before deployment. For the purpose of learning expressions, the remaining network components are omitted.
 
-## 6. Hiểu phụ thuộc được suy ra từ tham chiếu
+## 6. Understanding Dependencies Inferred from References
 
-Terraform không chỉ lấy giá trị từ tham chiếu; Core còn dùng các tham chiếu để xây dựng đồ thị phụ thuộc. Nếu resource B dùng thuộc tính của resource A, Terraform hiểu rằng A phải sẵn sàng trước khi B thực hiện thao tác cần giá trị đó.
+Terraform does not just retrieve values from references; Core also uses references to build the dependency graph. If resource B uses an attribute of resource A, Terraform understands that A must be ready before B performs operations needing that value.
 
 ~~~mermaid
 flowchart TD
@@ -610,29 +610,29 @@ flowchart TD
     C --> G["output subnet_ids"]
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- Biến đầu vào cung cấp giá trị ban đầu.
-- Local value biến đổi dữ liệu đầu vào.
-- Data source cung cấp dữ liệu đọc từ nền tảng.
-- Resource VPC tạo ra ID được subnet sử dụng.
-- Output công bố ID subnet sau khi các resource được quản lý.
+- Input variables provide initial values.
+- Local values transform input data.
+- Data sources provide data read from the platform.
+- The VPC resource produces an ID used by the subnets.
+- The output exposes subnet IDs after the resources are managed.
 
-### 6.1. Khi nào cần depends_on?
+### 6.1. When Is depends_on Needed?
 
-Thông thường, tham chiếu thuộc tính đã đủ để Terraform suy ra phụ thuộc. Chỉ dùng **depends_on** khi có một quan hệ cần thứ tự thực thi nhưng không thể biểu diễn bằng tham chiếu dữ liệu.
+Usually, attribute references are enough for Terraform to infer dependencies. Only use **depends_on** when there is a relationship requiring an execution order that cannot be expressed through data references.
 
-Ví dụ, một thao tác có thể cần một cấu hình hoặc điều kiện bên ngoài đã được thiết lập bởi resource khác, dù không sử dụng thuộc tính đầu ra của resource đó. Trong tình huống như vậy, **depends_on** có thể khai báo phụ thuộc rõ ràng.
+For example, an operation might require an external configuration or condition already set up by another resource, even without using an output attribute from that resource. In such situations, **depends_on** can declare the dependency explicitly.
 
-Không nên dùng **depends_on** chỉ để ép Terraform chạy theo thứ tự mà người viết mong muốn khi không có quan hệ phụ thuộc thực tế. Phụ thuộc quá rộng làm plan khó hiểu và có thể khiến Terraform phải chờ nhiều giá trị tới apply.
+Do not use **depends_on** merely to force Terraform to run in an author-preferred order when there is no actual dependency relationship. Overly broad dependencies make plans harder to understand and can force Terraform to defer many values until apply.
 
-## 7. Giá trị null, chưa xác định và nhạy cảm
+## 7. Null, Unknown, and Sensitive Values
 
-Ba khái niệm này ảnh hưởng đến cách đọc biểu thức và kết quả plan.
+These three concepts affect how expressions and plan results are read.
 
-### 7.1. Giá trị null
+### 7.1. Null Values
 
-**null** biểu thị sự vắng mặt của một giá trị. Với một số thuộc tính tùy chọn, truyền **null** có ý nghĩa tương đương không cung cấp thuộc tính đó; provider có thể dùng giá trị mặc định hoặc xử lý theo schema.
+**null** represents the absence of a value. For some optional attributes, passing **null** means the same as omitting that attribute; the provider may use a default value or handle it according to the schema.
 
 ~~~hcl
 variable "description" {
@@ -641,64 +641,64 @@ variable "description" {
 }
 ~~~
 
-Không phải thuộc tính nào cũng chấp nhận **null**. Nếu thuộc tính bắt buộc hoặc kiểu dữ liệu không cho phép, Terraform sẽ báo lỗi khi đánh giá cấu hình hoặc validate.
+Not every attribute accepts **null**. If an attribute is required or its data type does not allow it, Terraform will report an error when evaluating the configuration or validating.
 
-### 7.2. Giá trị chưa xác định trong plan
+### 7.2. Unknown Values in Plan
 
-Một số giá trị chỉ có sau khi resource được tạo. Ví dụ, **aws_vpc.main.id** chưa tồn tại ở lần plan đầu tiên. Terraform vẫn có thể lập kế hoạch và hiển thị giá trị đó là **(known after apply)**.
+Some values only exist after a resource is created. For example, **aws_vpc.main.id** does not exist during the first plan. Terraform can still plan and displays that value as **(known after apply)**.
 
-Giá trị chưa xác định không đồng nghĩa với lỗi. Terraform giữ lại mối quan hệ phụ thuộc và đánh giá giá trị khi apply nhận được kết quả từ provider. Nếu một giá trị chưa biết khiến một phép tính hoặc điều kiện không thể quyết định ngay trong plan, phần phụ thuộc có thể cũng chưa xác định cho tới apply.
+An unknown value does not mean an error. Terraform preserves the dependency relationship and evaluates the value when apply receives the result from the provider. If an unknown value prevents a calculation or condition from being decided during plan, dependent parts may also remain unknown until apply.
 
-### 7.3. Giá trị nhạy cảm
+### 7.3. Sensitive Values
 
-Khi một biến hoặc output được đánh dấu **sensitive**, Terraform cố gắng che giá trị đó trong các thông báo CLI và một số đầu ra hiển thị. Nhãn sensitive không phải mã hóa và không thay thế kiểm soát quyền truy cập state hoặc plan file.
+When a variable or output is marked **sensitive**, Terraform attempts to mask that value in CLI messages and certain displayed outputs. The sensitive label is not encryption and does not replace access control for state or plan files.
 
-Khi kết hợp biểu thức với dữ liệu nhạy cảm, cần bảo vệ mọi nơi lưu trữ kết quả. Không đưa secret vào tên resource, tag, log hoặc output công khai.
+When combining expressions with sensitive data, you must protect every place where the result is stored. Do not put secrets into resource names, tags, logs, or public outputs.
 
-## 8. Lỗi thường gặp khi tham chiếu và kết hợp biểu thức
+## 8. Common Errors When Referencing and Combining Expressions
 
-### Tham chiếu sai tên hoặc sai tiền tố
+### Wrong Name or Prefix in Reference
 
-**var.region**, **local.region**, **data.aws_region.current.name** và **module.network.region** là những đường dẫn khác nhau. Kiểm tra nơi khai báo giá trị và dùng đúng tiền tố. Terraform phân biệt tên local với tên biến đầu vào.
+**var.region**, **local.region**, **data.aws_region.current.name**, and **module.network.region** are different paths. Check where the value is declared and use the correct prefix. Terraform distinguishes local names from input variable names.
 
-### Truy cập phần tử không tồn tại
+### Accessing a Non-Existent Element
 
-Biểu thức **var.subnets["app_c"]** sẽ lỗi nếu map không có khóa **app_c**. Có thể dùng **lookup(var.subnets, "app_c", default_value)** nếu muốn một giá trị mặc định hợp lệ, hoặc sửa khóa đầu vào nếu việc thiếu khóa là lỗi cấu hình.
+The expression **var.subnets["app_c"]** will fail if the map does not contain the **app_c** key. You can use **lookup(var.subnets, "app_c", default_value)** if you want a valid default value, or fix the input key if the missing key is a configuration error.
 
-### Dùng count.index hoặc each.value sai ngữ cảnh
+### Using count.index or each.value in the Wrong Context
 
-**count.index** chỉ có trong resource hoặc module dùng **count**; **each.key** và **each.value** chỉ có trong resource hoặc module dùng **for_each**. Nếu cần dùng giá trị ở ngoài khối đó, hãy đưa dữ liệu vào biến hoặc local phù hợp.
+**count.index** only exists inside a resource or module using **count**; **each.key** and **each.value** only exist inside a resource or module using **for_each**. If you need to use the value outside that block, put the data into an appropriate variable or local.
 
-### Kết hợp các kiểu dữ liệu không tương thích
+### Combining Incompatible Data Types
 
-Một thuộc tính có thể yêu cầu string nhưng biểu thức trả về number, hoặc nhánh của biểu thức điều kiện có kiểu không tương thích. Kiểm tra type của biến, output và giá trị trả về từ hàm; dùng chuyển đổi kiểu rõ ràng khi cần.
+An attribute might require a string while the expression returns a number, or branches of a conditional expression might have incompatible types. Check the types of variables, outputs, and function return values; use explicit type conversions when needed.
 
-### Dùng hàm fallback để che lỗi
+### Using Fallback Functions to Mask Errors
 
-**try** và **lookup** có thể làm cấu hình tiếp tục chạy với giá trị mặc định. Nếu dùng quá rộng, chúng có thể che giấu dữ liệu đầu vào sai hoặc thiếu. Chỉ dùng fallback khi đó là hành vi mong muốn và có mô tả rõ ràng.
+**try** and **lookup** can allow a configuration to continue running with default values. If overused, they can hide incorrect or missing input data. Only use fallbacks when that is the intended behavior and clearly documented.
 
-### Biểu thức quá dài và khó đọc
+### Overly Long and Hard-to-Read Expressions
 
-Một biểu thức lồng nhiều hàm có thể khó kiểm tra. Tách các bước thành local value có tên mô tả ý nghĩa, ví dụ **project_slug**, **name_prefix**, **subnet_cidrs**. Điều này giúp plan, review và bảo trì dễ hơn.
+An expression with many nested functions can be hard to inspect. Split steps into local values with meaningful names, such as **project_slug**, **name_prefix**, and **subnet_cidrs**. This makes planning, reviewing, and maintaining easier.
 
-### Phụ thuộc bị ẩn
+### Hidden Dependencies
 
-Nếu hai resource có quan hệ thứ tự nhưng không có tham chiếu dữ liệu nối chúng, Terraform có thể không suy ra được phụ thuộc. Hãy thể hiện quan hệ bằng output hoặc thuộc tính tham chiếu nếu phù hợp; chỉ bổ sung **depends_on** khi cần thiết.
+If two resources have an ordering relationship without a data reference connecting them, Terraform may not infer the dependency. Express the relationship using outputs or attribute references if appropriate; only add **depends_on** when necessary.
 
-## 9. Nguyên tắc viết biểu thức dễ bảo trì
+## 9. Principles for Writing Maintainable Expressions
 
-- Dùng tên biến, local và output mô tả ý nghĩa nghiệp vụ.
-- Tách các phép biến đổi phức tạp thành nhiều local có tên rõ ràng.
-- Chọn kiểu dữ liệu cụ thể cho biến đầu vào, đặc biệt với map và object.
-- Ưu tiên tham chiếu trực tiếp để Terraform tự xây dựng đồ thị phụ thuộc.
-- Dùng hàm dựng sẵn cho phép biến đổi phổ biến, không lặp lại logic chuỗi hoặc CIDR ở nhiều nơi.
-- Kiểm tra khóa, chỉ số và dữ liệu đầu vào có thể thiếu trước khi truy cập.
-- Chỉ dùng **try**, **can** và giá trị mặc định khi có chủ đích.
-- Xem **terraform plan** để kiểm tra giá trị được suy ra, thao tác resource và những giá trị chưa xác định.
-- Không đưa thông tin xác thực hoặc dữ liệu bí mật vào biểu thức tạo tên, tag hay log.
+- Use variable, local, and output names that describe business meaning.
+- Split complex transformations into multiple locals with clear names.
+- Choose specific data types for input variables, especially with maps and objects.
+- Prefer direct references so Terraform automatically builds the dependency graph.
+- Use built-in functions for common transformations instead of repeating string or CIDR logic in multiple places.
+- Check keys, indices, and potentially missing input data before accessing them.
+- Only use **try**, **can**, and default values intentionally.
+- Review **terraform plan** to verify inferred values, resource actions, and unknown values.
+- Do not include credentials or secret data in expressions that construct names, tags, or logs.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Tham chiếu thuộc tính cho phép một phần cấu hình lấy dữ liệu từ biến, local, resource, data source hoặc output của module. Biểu thức kết hợp những dữ liệu đó bằng template string, toán tử, biểu thức điều kiện, biểu thức for và các hàm dựng sẵn. Khi resource tham chiếu thuộc tính của resource khác, Terraform thường suy ra được quan hệ phụ thuộc và sắp xếp thứ tự thực thi.
+Attribute references allow one part of a configuration to retrieve data from variables, locals, resources, data sources, or module outputs. Expressions combine that data using template strings, operators, conditional expressions, for expressions, and built-in functions. When a resource references an attribute of another resource, Terraform usually infers the dependency relationship and orders execution accordingly.
 
-Khi đọc hoặc viết một biểu thức, hãy xác định nguồn dữ liệu, kiểu dữ liệu, giá trị có thể chưa biết tại plan hay không và liệu tham chiếu có tạo ra phụ thuộc cần thiết hay không. Những câu hỏi đó giúp cấu hình HCL rõ ràng, dễ review và có thể thay đổi an toàn hơn.
+When reading or writing an expression, identify the data source, data type, whether the value might be unknown at plan time, and whether the reference creates the necessary dependency. Those questions keep HCL configurations clear, reviewable, and safer to change.

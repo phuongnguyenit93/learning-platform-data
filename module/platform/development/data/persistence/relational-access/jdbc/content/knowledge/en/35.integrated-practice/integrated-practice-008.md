@@ -1,67 +1,67 @@
-# Lưu và đọc tài liệu lớn bằng luồng dữ liệu trong JDBC
+# Saving and Reading Large Documents with Streams in JDBC
 
-Một hệ thống quản lý hồ sơ có thể cần lưu hợp đồng PDF, bản scan, ảnh hoặc văn bản nhiều megabyte. Nếu ứng dụng Java luôn gọi `Files.readAllBytes(...)` rồi truyền mảng `byte[]` vào `PreparedStatement`, hoặc gọi `ResultSet.getBytes(...)` rồi giữ toàn bộ nội dung trong heap trước khi gửi cho người dùng, vài request đồng thời có thể gây áp lực bộ nhớ và làm connection pool bị chiếm lâu.
+A document management system may need to store PDF contracts, scanned pages, images, or multi-megabyte text files. If a Java application always calls `Files.readAllBytes(...)` and passes a `byte[]` to `PreparedStatement`, or calls `ResultSet.getBytes(...)` and holds the entire content in the heap before sending it to the user, just a few concurrent requests can strain memory and keep connection pool slots tied up too long.
 
-**JDBC** cung cấp cách truyền dữ liệu lớn qua **luồng**: `InputStream`/`OutputStream` cho dữ liệu nhị phân và `Reader`/`Writer` cho văn bản. Với `PreparedStatement`, ta có `setBinaryStream(...)` và `setCharacterStream(...)`; với `ResultSet`, ta có `getBinaryStream(...)` và `getCharacterStream(...)`. Các API này giúp viết mã xử lý từng khối nhỏ, nhưng **không bảo đảm mọi JDBC driver sẽ truyền LOB giữa JVM và DBMS theo luồng, không đệm toàn bộ**.
+**JDBC** provides **streaming** APIs for large data: `InputStream`/`OutputStream` for binary data and `Reader`/`Writer` for text. On `PreparedStatement`, we have `setBinaryStream(...)` and `setCharacterStream(...)`; on `ResultSet`, `getBinaryStream(...)` and `getCharacterStream(...)`. These APIs let our code process small chunks, though they **do not guarantee every JDBC driver streams LOBs between JVM and DBMS without buffering the whole value**.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **JDBC**. Mục tiêu là xây một quy trình tương đối hoàn chỉnh: **tệp nguồn → JDBC → BLOB trong database → JDBC → tệp đích**, bổ sung biến thể **CLOB/văn bản**, quản lý `DataSource`, SQL tham số hóa, transaction, tài nguyên, timeout, kiểm tra toàn vẹn và các giới hạn của từng DBMS.
+This lesson belongs to the **Integrated Practice** chapter of the **JDBC** module. The goal is to build an end-to-end flow: **source file → JDBC → database BLOB → JDBC → target file**, plus a **CLOB/text** variant, covering `DataSource`, parameterized SQL, transactions, resources, timeouts, integrity checks, and DBMS-specific limits.
 
-> **Mục tiêu thực hành:** Lưu và đọc lại một tài liệu đủ lớn mà mã ứng dụng không tạo một `byte[]` chứa toàn bộ tài liệu; đóng đúng `InputStream`, `ResultSet`, `PreparedStatement` và `Connection`; rollback khi upload lỗi; không để file tải về bị coi là hoàn chỉnh nếu mới ghi được một phần.
+> **Practice objective:** Store and read back a large document without application code allocating a `byte[]` holding the entire document; close `InputStream`, `ResultSet`, `PreparedStatement`, and `Connection` properly; roll back on upload failure; and never expose a partially downloaded file as complete.
 
-## 1. Bài toán và tiêu chí hoàn thành
+## 1. Problem statement and completion criteria
 
-Giả sử một ứng dụng nội bộ cần lưu tài liệu theo ID. Mỗi tài liệu có metadata và nội dung:
+Suppose an internal application stores documents by ID. Each document has metadata and content:
 
-| Trường | Ý nghĩa | Kiểm tra tối thiểu |
+| Field | Meaning | Minimum checks |
 |---|---|---|
-| `document_id` | ID định danh tài liệu. | Dương, duy nhất. |
-| `file_name` | Tên hiển thị gốc của tài liệu. | Không rỗng; không dùng trực tiếp làm đường dẫn lưu trên server. |
-| `content_type` | Kiểu MIME dự kiến, ví dụ `application/pdf`. | Có giới hạn chiều dài; không được coi là chứng cứ file an toàn. |
-| `content_length` | Độ dài nội dung tính bằng **byte**. | Không âm, nhỏ hơn giới hạn ứng dụng/DBMS. |
-| `content_data` | Nội dung nhị phân. | Có thể đọc lại chính xác từng byte. |
+| `document_id` | Document identifier | Positive, unique |
+| `file_name` | Original display filename | Non-blank; never used directly as a server storage path |
+| `content_type` | Expected MIME type, e.g., `application/pdf` | Length-bounded; never trusted alone as proof of a safe file |
+| `content_length` | Content length in **bytes** | Non-negative, within app/DBMS limits |
+| `content_data` | Binary payload | Readable back byte-for-byte |
 
-Quy trình mong đợi:
+Expected workflow:
 
-1. Kiểm tra đầu vào và kích thước tệp trước khi mượn kết nối DB.
-2. Mở luồng nguồn và tạo `PreparedStatement` có placeholder `?`.
-3. Gọi `setBinaryStream(...)` để cung cấp dữ liệu BLOB cho lệnh `INSERT`.
-4. Kết thúc transaction bằng `commit()` khi thành công hoặc cố `rollback()` khi lỗi.
-5. Trả `Connection` về pool bằng `close()`.
-6. Truy vấn BLOB theo ID, đọc `ResultSet.getBinaryStream(...)` khi `ResultSet` vẫn mở.
-7. Ghi dữ liệu ra một tệp tạm theo khối nhỏ; xác minh tổng byte, đóng tài nguyên rồi mới chuyển thành tệp đích.
-8. Kiểm thử nội dung tải lên và tải xuống **khớp byte-for-byte**, kể cả khi tài liệu lớn.
+1. Validate inputs and file size before borrowing a DB connection.
+2. Open the source stream and prepare a `PreparedStatement` with `?` placeholders.
+3. Call `setBinaryStream(...)` to supply BLOB data to `INSERT`.
+4. End the transaction with `commit()` on success or attempt `rollback()` on error.
+5. Return the `Connection` to the pool via `close()`.
+6. Query the BLOB by ID and read `ResultSet.getBinaryStream(...)` while the `ResultSet` remains open.
+7. Write data to a temporary file in small chunks; verify total byte count, close resources, and then move to the target file.
+8. Test that uploaded and downloaded contents **match byte-for-byte**, even for large documents.
 
-Các tiêu chí trên tập trung vào **quản lý bộ nhớ ở mã ứng dụng**. Để xác minh driver thật sự streaming, còn cần đo heap, network, DBMS và cấu hình driver thực tế.
+These criteria focus on **memory management in application code**. To verify whether a driver truly streams end-to-end, measure heap, network traffic, DBMS behavior, and driver settings directly.
 
-## 2. Phân biệt BLOB, CLOB, luồng nhị phân và luồng ký tự
+## 2. Distinguishing BLOB, CLOB, binary streams, and character streams
 
-| Dữ liệu | SQL thường dùng | API ghi JDBC | API đọc JDBC | Đơn vị cần hiểu |
+| Data | Common SQL type | JDBC write API | JDBC read API | Unit to understand |
 |---|---|---|---|---|
-| PDF, ảnh, ZIP, dữ liệu bất kỳ | `BLOB` hoặc binary-large-value tương đương | `setBinaryStream(index, InputStream, length)` | `getBinaryStream(column)` | **Byte**, không phải ký tự. |
-| Tài liệu văn bản Unicode | `CLOB`, `NCLOB`, `TEXT` hoặc kiểu tương đương | `setCharacterStream(index, Reader)` / `setNCharacterStream(...)` | `getCharacterStream(column)` / `getNCharacterStream(...)` | **Ký tự** do `Reader` cung cấp, không phải số byte UTF-8 trên đĩa. |
-| Giá trị BLOB đã vật thể hóa | `BLOB` | `setBlob(...)` hoặc `Blob` từ driver | `getBlob(column)` rồi `Blob.getBinaryStream()` | Có vòng đời **LOB locator**/resource riêng. |
-| Văn bản nhỏ | `VARCHAR` / `NVARCHAR` | `setString(...)` | `getString(...)` | Thường phù hợp khi nội dung thật sự nhỏ. |
+| PDF, images, ZIP, arbitrary bytes | `BLOB` or equivalent binary large value | `setBinaryStream(index, InputStream, length)` | `getBinaryStream(column)` | **Bytes**, not characters |
+| Unicode text documents | `CLOB`, `NCLOB`, `TEXT`, or equivalent | `setCharacterStream(index, Reader)` / `setNCharacterStream(...)` | `getCharacterStream(column)` / `getNCharacterStream(...)` | **Characters** yielded by `Reader`, not UTF-8 byte size on disk |
+| Materialized BLOB value | `BLOB` | `setBlob(...)` or driver-provided `Blob` | `getBlob(column)` then `Blob.getBinaryStream()` | Has its own **LOB locator**/resource lifecycle |
+| Small text | `VARCHAR` / `NVARCHAR` | `setString(...)` | `getString(...)` | Typically suitable when content is genuinely small |
 
-**Quy tắc chọn API:** Nếu tài liệu là **tệp byte** cần giữ nguyên chính xác (PDF, PNG, DOCX, ZIP...), hãy dùng **BLOB và binary stream**. Nếu dữ liệu là **văn bản** cần truy vấn/chuyển mã như văn bản, cân nhắc **CLOB/NCLOB hoặc TEXT và character stream** theo DBMS. Không chuyển PDF sang `String` rồi lưu trong `CLOB`; các byte không phải văn bản hợp lệ có thể bị thay đổi khi decode/encode.
+**API selection rule:** If the document is a **byte stream** that must be preserved verbatim (PDF, PNG, DOCX, ZIP, etc.), use **BLOB and binary streams**. If the data is **text** needing text querying or character transcoding, consider **CLOB/NCLOB or TEXT and character streams** per DBMS. Never convert a PDF into a `String` and store it in a `CLOB`; invalid byte sequences may be corrupted during decode/encode.
 
-### Vì sao `getBytes` có thể là vấn đề?
+### Why can `getBytes` be problematic?
 
 ```java
-byte[] all = rs.getBytes("content_data"); // Toàn bộ nội dung trong byte[].
+byte[] all = rs.getBytes("content_data"); // Entire payload in one byte[].
 ```
 
-Với một BLOB hàng trăm MB, đoạn trên có thể cấp phát một mảng rất lớn. Nếu nhiều request chạy cùng lúc, áp lực heap/GC tăng. Tương tự:
+For a BLOB spanning hundreds of megabytes, that allocates a massive array. Under concurrent requests, heap and GC pressure surge. Similarly:
 
 ```java
 byte[] all = java.nio.file.Files.readAllBytes(source);
 ps.setBytes(1, all);
 ```
 
-Thay bằng một `InputStream` và xử lý từng khối nhỏ giúp **mã của chúng ta** không bắt buộc phải giữ mảng chứa toàn bộ tài liệu. Tuy nhiên, một JDBC driver có thể tự đệm nội dung trước khi gửi hoặc nhận; **không suy ra mức heap thực tế chỉ từ việc thấy `setBinaryStream`/`getBinaryStream`**.
+Switching to an `InputStream` and chunked processing keeps **our code** from allocating a full-document byte array. Still, a JDBC driver might internally buffer content before sending or receiving; **never infer actual heap usage merely from seeing `setBinaryStream`/`getBinaryStream`**.
 
-## 3. Lược đồ minh họa và khác biệt DBMS
+## 3. Illustrative schema and DBMS differences
 
-Để tập trung vào JDBC, đầu tiên dùng một schema kiểu SQL tổng quát, phù hợp với **H2** và những DBMS có `BLOB`:
+To focus on JDBC first, we use a general SQL schema compatible with **H2** and DBMSs offering `BLOB`:
 
 ```sql
 CREATE TABLE stored_document (
@@ -74,58 +74,58 @@ CREATE TABLE stored_document (
 );
 ```
 
-Đây là **DDL minh họa cho bài thực hành**, không phải migration portable chạy nguyên văn trên mọi hệ. Kiểu lưu binary-large-value thay đổi:
+This is **illustrative lab DDL**, not a portable migration script for every engine. Binary large-value storage types vary:
 
-| DBMS | Kiểu lưu binary lớn thường gặp | Ghi chú |
+| DBMS | Common binary large type | Notes |
 |---|---|---|
-| PostgreSQL | `BYTEA`; hoặc cơ chế Large Object riêng | `BYTEA` không giống API Large Object OID/locator; loại và kích thước rất lớn có giới hạn riêng. |
-| MySQL | `BLOB`, `MEDIUMBLOB`, `LONGBLOB` | `BLOB` thông thường có giới hạn kích thước nhỏ hơn `LONGBLOB`; chọn theo yêu cầu và cấu hình máy chủ. |
-| SQL Server | `VARBINARY(MAX)` | Không dùng `IMAGE` đã lỗi thời cho thiết kế mới. |
-| Oracle | `BLOB` | Cơ chế locator, driver và transaction có đặc điểm riêng. |
-| H2 trong bài thử | `BLOB` | Thích hợp cho bài kiểm thử API nhanh; không thay thế DBMS đích. |
+| PostgreSQL | `BYTEA`, or dedicated Large Object API | `BYTEA` differs from Large Object OID/locators; very large sizes have specific limits |
+| MySQL | `BLOB`, `MEDIUMBLOB`, `LONGBLOB` | Plain `BLOB` has a much smaller size cap than `LONGBLOB`; choose per requirements and server config |
+| SQL Server | `VARBINARY(MAX)` | Avoid deprecated `IMAGE` in new designs |
+| Oracle | `BLOB` | Locators, driver settings, and transactions have specific behaviors |
+| H2 in tests | `BLOB` | Convenient for fast API tests; does not replace the target DBMS |
 
-Trong một dự án có migration, cần cung cấp DDL đúng dialect, bảo đảm `content_length` phù hợp dung lượng thực sự được ghi và kiểm tra giới hạn kích thước của DBMS/driver. Một tài liệu dài 20 MB không nên ghi vào kiểu MySQL `BLOB` thông thường rồi kỳ vọng tự mở rộng thành `LONGBLOB`.
+In real projects with migrations, write dialect-specific DDL, ensure `content_length` matches the actual written length, and verify DBMS/driver size limits. Do not write a 20 MB document into a plain MySQL `BLOB` expecting it to auto-expand to `LONGBLOB`.
 
-### Có nên lưu SHA-256 ngay trong bảng?
+### Should SHA-256 be stored in the table?
 
-Với hệ thống cần đối soát hoặc phát hiện nội dung bị thay đổi, có thể bổ sung `sha256` dạng 32 byte nhị phân hoặc 64 ký tự hex. Tuy nhiên, **hash phải được tính từ đúng các byte đã dùng để ghi** và lưu nhất quán trong cùng transaction. Ví dụ chính dưới đây dùng phép so sánh hash trong **kiểm thử tải xuống** để giữ code dễ học; phần mở rộng sẽ chỉ ra cách đưa checksum vào mô hình dữ liệu.
+For systems needing integrity checks or tamper detection, you can add a `sha256` column as 32 binary bytes or 64 hex characters. However, the **hash must be computed from the exact bytes written** and stored atomically in the same transaction. The main example below compares hashes during **download testing** to keep the code focused; the extension exercises show how to add checksums to the data model.
 
-**Không coi SHA-256 là cơ chế mã hóa, chữ ký số hoặc phần mềm quét mã độc.** Hash dùng để đối chiếu toàn vẹn, không tự chứng minh nguồn gốc hoặc an toàn của tài liệu.
+**Never treat SHA-256 as encryption, a digital signature, or malware scanning.** Hashing verifies byte integrity, not origin authenticity or file safety.
 
-## 4. Sơ đồ luồng tải lên và tải xuống
+## 4. Upload and download flow diagram
 
 ```mermaid
 sequenceDiagram
-    participant U as Ứng dụng Java
-    participant FS as Hệ thống tệp
+    participant U as Java App
+    participant FS as Filesystem
     participant DS as Pooled DataSource
     participant DB as DBMS
-    U->>FS: Files.size(source), xác minh giới hạn
+    U->>FS: Files.size(source), validate limit
     U->>FS: newInputStream(source)
     U->>DS: getConnection()
-    DS-->>U: Connection logic
+    DS-->>U: Logical Connection
     U->>DB: INSERT ... content_data = ? (setBinaryStream)
-    FS-->>U: Các khối byte qua InputStream
-    U->>DB: Driver tiêu thụ stream khi executeUpdate()
-    DB-->>U: Update count hoặc SQLException
-    U->>DB: commit() hoặc rollback()
+    FS-->>U: Byte chunks via InputStream
+    U->>DB: Driver consumes stream during executeUpdate()
+    DB-->>U: Update count or SQLException
+    U->>DB: commit() or rollback()
     U->>DS: close() Connection
-    Note over U,FS: Lần tải xuống
+    Note over U,FS: Subsequent download
     U->>DS: getConnection()
     U->>DB: SELECT content_length, content_data
     DB-->>U: ResultSet
-    U->>FS: Đọc InputStream từ ResultSet, ghi file tạm theo khối
-    U->>DS: Đóng stream, ResultSet, Statement, Connection
-    U->>FS: Đối chiếu số byte rồi di chuyển file tạm
+    U->>FS: Read InputStream from ResultSet, write temp file in chunks
+    U->>DS: Close stream, ResultSet, Statement, Connection
+    U->>FS: Verify byte count, then move temp file
 ```
 
-**Điểm quan trọng về vòng đời:** stream lấy từ `ResultSet` có thể phụ thuộc **cursor, connection hoặc transaction đang mở**. Không thể lấy stream, trả `Connection` về pool rồi mới đọc stream ở thread khác. Ngược lại, khi truyền file vào `PreparedStatement`, stream nguồn phải còn mở trong lúc driver thực thi câu lệnh.
+**Critical lifecycle rule:** a stream obtained from a `ResultSet` can depend on an **open cursor, connection, or transaction**. You cannot grab the stream, return the `Connection` to the pool, and read the stream later on another thread. Likewise, when passing a file into `PreparedStatement`, the source stream must remain open until statement execution finishes.
 
-## 5. Mẫu DAO hoàn chỉnh cho tài liệu nhị phân
+## 5. Complete DAO pattern for binary documents
 
-Ví dụ sau sử dụng các API Java/JDBC tiêu chuẩn và **không phụ thuộc framework**. Giả định đã có một `DataSource` nối tới database chứa bảng `stored_document` đúng dialect. Java 11+ được dùng để tiện thực hành; mã không sử dụng các API dành riêng cho một thư viện pooling.
+The example below uses standard Java/JDBC APIs with **no framework dependencies**. It assumes a configured `DataSource` connected to a database with a dialect-matching `stored_document` table. Java 11+ is used for convenience; no pooling-library-specific APIs are used.
 
-### 5.1. Lưu BLOB qua InputStream, có transaction
+### 5.1. Saving a BLOB via InputStream inside a transaction
 
 ```java
 import java.io.FileNotFoundException;
@@ -145,8 +145,8 @@ import javax.sql.DataSource;
 
 public final class LargeDocumentRepository {
 
-    // Giới hạn minh họa: 512 MiB. Phải đối chiếu với giới hạn
-    // thật của DBMS, driver, proxy, request và chính sách ứng dụng.
+    // Illustrative limit: 512 MiB. Verify against actual limits
+    // of DBMS, driver, proxies, requests, and app policy.
     private static final long MAX_UPLOAD_BYTES = 512L * 1024 * 1024;
 
     private static final String INSERT_SQL =
@@ -174,27 +174,27 @@ public final class LargeDocumentRepository {
         Objects.requireNonNull(contentType, "contentType");
 
         if (documentId <= 0) {
-            throw new IllegalArgumentException("documentId phải dương");
+            throw new IllegalArgumentException("documentId must be positive");
         }
         if (contentType.isBlank() || contentType.length() > 127) {
-            throw new IllegalArgumentException("contentType không hợp lệ");
+            throw new IllegalArgumentException("Invalid contentType");
         }
         if (!Files.isRegularFile(source)) {
-            throw new FileNotFoundException("Không phải tệp nguồn thông thường");
+            throw new FileNotFoundException("Not a regular source file");
         }
 
         long length = Files.size(source);
         if (length > MAX_UPLOAD_BYTES) {
-            throw new IllegalArgumentException("Tệp vượt giới hạn ứng dụng");
+            throw new IllegalArgumentException("File exceeds application limit");
         }
 
         Path baseName = source.getFileName();
         if (baseName == null || baseName.toString().isBlank()
                 || baseName.toString().length() > 255) {
-            throw new IllegalArgumentException("Tên tệp không hợp lệ");
+            throw new IllegalArgumentException("Invalid file name");
         }
 
-        // Mở file sau khi kiểm tra, trước lúc mượn Connection.
+        // Open file after validation, before borrowing Connection.
         try (InputStream fileInput = Files.newInputStream(source);
              Connection connection = dataSource.getConnection()) {
 
@@ -208,15 +208,15 @@ public final class LargeDocumentRepository {
                     ps.setString(3, contentType);
                     ps.setLong(4, length);
 
-                    // Đơn vị length là BYTE, không phải ký tự.
+                    // length unit is BYTES, not characters.
                     ps.setBinaryStream(5, fileInput, length);
 
                     if (ps.executeUpdate() != 1) {
-                        throw new SQLException("INSERT không tạo đúng một hàng");
+                        throw new SQLException("INSERT did not create exactly one row");
                     }
                 }
 
-                // Commit sau khi Statement đã tiêu thụ xong InputStream.
+                // Commit after Statement has finished consuming InputStream.
                 connection.commit();
 
             } catch (SQLException | RuntimeException failure) {
@@ -235,20 +235,20 @@ public final class LargeDocumentRepository {
         Objects.requireNonNull(target, "target");
 
         if (documentId <= 0) {
-            throw new IllegalArgumentException("documentId phải dương");
+            throw new IllegalArgumentException("documentId must be positive");
         }
 
         Path destination = target.toAbsolutePath();
         Path parent = destination.getParent();
 
         if (parent == null || !Files.isDirectory(parent)) {
-            throw new IOException("Thư mục đích không tồn tại");
+            throw new IOException("Target directory does not exist");
         }
         if (Files.exists(destination)) {
             throw new FileAlreadyExistsException(destination.toString());
         }
 
-        // Tệp tạm cùng thư mục để tránh công bố file tải dở.
+        // Temp file in same directory to avoid publishing partial downloads.
         Path temporary = Files.createTempFile(
                 parent, "jdbc-document-", ".part");
 
@@ -264,18 +264,18 @@ public final class LargeDocumentRepository {
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
                         throw new FileNotFoundException(
-                                "Không tìm thấy tài liệu " + documentId);
+                                "Document not found: " + documentId);
                     }
 
                     long expectedLength = rs.getLong("content_length");
                     if (expectedLength < 0) {
-                        throw new SQLException("content_length không hợp lệ");
+                        throw new SQLException("Invalid content_length");
                     }
 
                     InputStream content =
                             rs.getBinaryStream("content_data");
                     if (content == null) {
-                        throw new SQLException("content_data không được NULL");
+                        throw new SQLException("content_data must not be NULL");
                     }
 
                     try (InputStream input = content;
@@ -296,36 +296,36 @@ public final class LargeDocumentRepository {
 
                     if (copied != expectedLength) {
                         throw new SQLException(
-                                "Số byte đọc khác content_length: "
+                                "Bytes read differ from content_length: "
                                 + copied + " != " + expectedLength);
                     }
                 }
             }
 
-            // Không dùng REPLACE_EXISTING: không ghi đè tệp có sẵn.
-            // Files.move không bảo đảm atomic trên mọi file system.
+            // Do not pass REPLACE_EXISTING: never overwrite existing files.
+            // Files.move is not guaranteed atomic on every filesystem.
             Files.move(temporary, destination);
 
         } finally {
-            // Nếu SELECT/stream/move lỗi, xóa tệp dở.
+            // If SELECT/stream/move failed, remove partial file.
             Files.deleteIfExists(temporary);
         }
     }
 }
 ```
 
-**Ý nghĩa của mẫu này:**
+**Why this pattern works well:**
 
-- `Files.size(source)` đo byte để truyền đúng `long length` cho `setBinaryStream`.
-- `PreparedStatement` dùng `?` cho tất cả giá trị; metadata không nối vào SQL.
-- Tệp nguồn và connection có phạm vi sống rõ ràng; `InputStream` không bị đóng trước `executeUpdate()`.
-- Tác vụ ghi được bao trong transaction; nếu `executeUpdate()` hoặc một bước JDBC bên trong ném `SQLException`, mã cố `rollback()` trước khi trả connection.
-- Tải xuống đọc **64 KiB mỗi vòng**, không cần cấp phát mảng có kích thước bằng toàn bộ BLOB.
-- File tải xuống được ghi vào tệp tạm. Chỉ sau khi copy hoàn tất, số byte khớp và các resource đã đóng thì mới di chuyển tệp sang đường dẫn đích.
-- Nếu không tìm thấy ID, mã ném `FileNotFoundException` thuộc `IOException`. Đó là chính sách của ví dụ; ứng dụng có thể định nghĩa ngoại lệ domain riêng.
-- `Files.move(...)` không có `REPLACE_EXISTING`; theo hợp đồng thông thường sẽ báo lỗi nếu tệp đích đã tồn tại. **Không có bảo đảm atomic tuyệt đối** chỉ từ lời gọi này. Khi yêu cầu xuất bản file nguyên tử trên từng filesystem, cần thiết kế hỗ trợ `ATOMIC_MOVE`/fallback và xử lý cạnh tranh riêng.
+- `Files.size(source)` measures bytes to pass an accurate `long length` to `setBinaryStream`.
+- `PreparedStatement` uses `?` for all values; metadata is never concatenated into SQL.
+- Source file and connection lifetimes are well-scoped; `InputStream` never closes before `executeUpdate()`.
+- Writes run in a transaction; if `executeUpdate()` or any inner JDBC call throws `SQLException`, the code attempts `rollback()` before returning the connection.
+- Downloads read **64 KiB per iteration**, avoiding an allocation equal to the whole BLOB.
+- Downloaded bytes go into a temp file. Only after copying finishes, byte counts match, and resources close does the code move the file to the destination path.
+- Missing IDs throw `FileNotFoundException` (an `IOException`). That is this example's policy; applications may define a custom domain exception.
+- `Files.move(...)` without `REPLACE_EXISTING` normally fails if the destination already exists. **It provides no absolute atomicity guarantee** on its own. If atomic file publication is required on a specific filesystem, support `ATOMIC_MOVE`/fallbacks and handle concurrent targets explicitly.
 
-### 5.2. Cách gọi từ tầng ứng dụng
+### 5.2. Calling from the application layer
 
 ```java
 LargeDocumentRepository repository =
@@ -338,23 +338,23 @@ Path output = Path.of("test-output", "contract-copy.pdf");
 repository.download(101L, output);
 ```
 
-Đây là đoạn minh họa, giả định thư mục `test-data` và `test-output` đã tồn tại, `dataSource` đã cấu hình và database có bảng đúng schema. Nếu chạy upload hai lần cùng `documentId=101`, khóa chính sẽ từ chối lần thứ hai; hành vi “ghi đè nội dung hiện có” phải được thiết kế như một **thao tác cập nhật riêng**, không tự suy từ `INSERT`.
+This illustrative call assumes `test-data` and `test-output` already exist, `dataSource` is configured, and the table matches the schema. Calling `upload` twice with `documentId=101` fails on the primary key; “overwriting existing content” must be designed as a **separate update operation**, never assumed from `INSERT`.
 
-### 5.3. Những giới hạn cần biết trước khi dùng production
+### 5.3. Limitations to address before production use
 
-Mẫu là nền tảng thực hành, **chưa phải hệ thống upload public hoàn chỉnh**:
+This pattern is a practice foundation, **not a complete public upload system**:
 
-1. **Tệp nguồn có thể bị sửa khi đang đọc.** `Files.size` và `Files.newInputStream` không khóa file hoặc bảo đảm cùng snapshot. Driver có thể từ chối độ dài không khớp, hoặc dữ liệu đã đổi trong lúc upload. Với nguồn không tin cậy, hãy dùng tệp staging có quyền truy cập chặt chẽ, chốt nội dung và kiểm tra checksum.
-2. **`contentType` không được xác thực từ nội dung.** Giá trị `application/pdf` chỉ là metadata. Cần kiểm tra MIME/signature và thực hiện quét an toàn theo chính sách nếu tệp đến từ người dùng.
-3. **Không có kiểm soát đường dẫn từ HTTP request.** Tầng service phải chọn đường dẫn được phép; không nối trực tiếp tên file do client gửi vào thư mục đích.
-4. **Không có cơ chế hủy upload theo deadline hoặc phục hồi từ giữa file.** Nếu đường truyền bị đứt giữa chừng, cần thiết kế retry/idempotency riêng.
-5. **JDBC driver có thể đệm toàn bộ BLOB.** Hãy đo heap, thời gian thực thi và tài nguyên DBMS.
-6. **Kích thước tối đa ở code không thay thế giới hạn DB.** Một cột hoặc driver có thể không hỗ trợ BLOB lớn đến 512 MiB.
-7. **`commit()` có thể thất bại trong tình trạng không rõ kết quả.** Không tự thử lại `INSERT` vô hạn khi có lỗi mạng tại thời điểm commit.
+1. **The source file can change while being read.** `Files.size` and `Files.newInputStream` do not lock the file or share a snapshot. The driver may reject a length mismatch, or content could change mid-upload. For untrusted inputs, use a locked-down staging file with frozen content and checksum verification.
+2. **`contentType` is not verified against file bytes.** `application/pdf` is just metadata. Validate file signatures/MIME types and scan for malware per policy when files come from users.
+3. **No HTTP path-sanitization layer is shown.** The service layer must pick allowed paths; never append client-supplied filenames directly onto target directories.
+4. **No deadline cancellation or mid-file resumability.** Interrupted transfers require separate retry/idempotency designs.
+5. **The JDBC driver might still buffer the whole BLOB.** Measure heap, execution time, and DBMS resources.
+6. **Application limits do not replace DB limits.** A column or driver might not accept BLOBs up to 512 MiB.
+7. **`commit()` can fail with an unknown outcome.** Never infinitely retry `INSERT` on commit-time network errors.
 
-## 6. Tại sao stream phải sống cùng ResultSet và Connection?
+## 6. Why must the stream live alongside ResultSet and Connection?
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
 InputStream content;
@@ -371,33 +371,33 @@ try (Connection connection = dataSource.getConnection();
     }
 }
 
-// Sai: ResultSet/Statement/Connection đã đóng.
-// Đọc content ở đây có thể thất bại hoặc dùng resource hết vòng đời.
+// Wrong: ResultSet/Statement/Connection are already closed.
+// Reading content here may fail or touch expired resources.
 content.transferTo(output);
 ```
 
-Với những driver dùng server-side cursor/LOB locator, stream chỉ còn hợp lệ khi kết quả và transaction/connection của nó còn mở. Ngay cả nếu một driver đã tải nội dung vào RAM khiến đoạn trên tình cờ hoạt động, ứng dụng vẫn **không được phụ thuộc hành vi đó**.
+For drivers backed by server-side cursors or LOB locators, the stream stays valid only while its result set and transaction/connection remain open. Even if one driver happened to pre-buffer the payload into RAM so this accidentally ran, your application **must not depend on that behavior**.
 
-**Cách đúng:** đọc stream và ghi đích **bên trong** phạm vi `ResultSet` còn mở, sau đó đóng theo thứ tự ngược:
+**Correct pattern:** read the stream and write to the destination **inside** the open `ResultSet` scope, then close in reverse order:
 
 ```text
-Mở Connection
-  Mở PreparedStatement
+Open Connection
+  Open PreparedStatement
     executeQuery()
-      Mở ResultSet
+      Open ResultSet
         getBinaryStream()
-          Đọc InputStream và ghi OutputStream cho tới EOF
-          Đóng InputStream, OutputStream
-      Đóng ResultSet
-  Đóng PreparedStatement
-Đóng Connection (trả pool nếu DataSource có pool)
+          Read InputStream and write OutputStream until EOF
+          Close InputStream, OutputStream
+      Close ResultSet
+  Close PreparedStatement
+Close Connection (returns to pool if pooled DataSource)
 ```
 
-Lưu ý `InputStream` có thể cung cấp nhiều byte theo từng lần `read`, bao gồm cả số byte nhỏ hơn độ dài buffer. Không viết vòng lặp giả định mỗi `read(buffer)` luôn trả đúng 64 KiB; dùng giá trị `n` trả về để ghi chính xác `buffer[0..n)`.
+Note that `InputStream.read(buffer)` may return any byte count up to the buffer length, including fewer bytes than 64 KiB. Never assume every `read(buffer)` fills the entire buffer; use the returned `n` to write `buffer[0..n)`.
 
-### Với BLOB locator
+### Using a BLOB locator
 
-Một cách khác là:
+An alternative:
 
 ```java
 java.sql.Blob blob = rs.getBlob("content_data");
@@ -405,21 +405,21 @@ java.sql.Blob blob = rs.getBlob("content_data");
 if (blob != null) {
     try {
         try (InputStream input = blob.getBinaryStream()) {
-            // Đọc theo khối khi ResultSet/Connection còn hợp lệ.
+            // Read in chunks while ResultSet/Connection are valid.
         }
     } finally {
-        blob.free(); // Giải phóng locator/resource khi driver hỗ trợ.
+        blob.free(); // Release locator/resources when driver supports it.
     }
 }
 ```
 
-`Blob` có thể là locator tham chiếu tài nguyên DB, không phải luôn là một mảng byte nằm sẵn trong JVM. `Blob.free()` là thao tác quản lý tài nguyên riêng; **đừng gọi `free()` trước khi hoàn tất đọc stream**. Khả năng locator sống qua commit, rollback hoặc close phụ thuộc driver/DBMS; không nên tách nó khỏi vòng đời JDBC một cách mù quáng.
+`Blob` can be a locator referencing DB-side storage rather than an in-memory byte array. `Blob.free()` explicitly frees locator resources; **never call `free()` before finishing stream reads**. Whether a locator survives commit, rollback, or close depends on the driver and DBMS; do not detach it blindly from the JDBC lifecycle.
 
-## 7. Transaction, auto-commit và rollback với tài liệu lớn
+## 7. Transactions, auto-commit, and rollback for large documents
 
-Một `INSERT BLOB` có thể tốn thời gian lâu hơn DML thông thường, nhất là khi dữ liệu hàng trăm MB. Nếu ứng dụng cần lưu cả metadata và nội dung một cách nguyên tử, phải có hợp đồng transaction rõ.
+An `INSERT BLOB` can take noticeably longer than normal DML, especially for hundreds of megabytes. If metadata and content must persist atomically, define a clear transaction contract.
 
-Trong `upload` ở phần 5:
+In `upload` from Section 5:
 
 ```java
 connection.setAutoCommit(false);
@@ -437,48 +437,48 @@ try {
 }
 ```
 
-Khi transaction thất bại bình thường, `rollback()` giúp hủy thay đổi chưa commit. Khi **lỗi mạng/connection hỏng**, rollback cũng có thể thất bại, và DBMS có thể đã thực hiện một phần công việc chưa xác nhận. Đặc biệt, **nếu `commit()` gửi đi nhưng phản hồi bị mất**, ứng dụng có thể không biết liệu document đã được lưu chưa.
+On ordinary transaction failures, `rollback()` discards uncommitted changes. On **network/connection failures**, rollback may fail too, and the DBMS may have performed unconfirmed work. In particular, **if `commit()` was sent but the reply dropped**, the app cannot tell whether the document was saved.
 
-Chiến lược nghiệp vụ phù hợp có thể là:
+Sound business strategies include:
 
-- Dùng `document_id` hoặc idempotency key duy nhất, không tạo thêm ID mới khi retry cùng một yêu cầu.
-- Sau lỗi commit không rõ trạng thái, **đối soát bản ghi và checksum** trước khi gửi lại.
-- Nếu cập nhật nội dung đã có, cần version/checksum hoặc optimistic locking để tránh ghi đè thay đổi đồng thời.
-- Không giữ transaction mở trong lúc upload file từ người dùng qua mạng nếu có thể **staging file** trước rồi mới bắt đầu giao dịch DB.
+- Use a unique `document_id` or idempotency key; never generate a new ID when retrying the same request.
+- After an ambiguous commit failure, **reconcile the record and checksum** before re-sending.
+- When overwriting existing content, enforce version/checksum optimistic locking to prevent silent concurrent overwrites.
+- Avoid holding an open transaction while receiving a slow network upload from a user if you can **stage the file** first and start the DB transaction afterward.
 
-### Tại sao không giữ Connection từ khi HTTP upload bắt đầu?
+### Why not borrow the Connection as soon as an HTTP upload begins?
 
-Giả sử client truyền 300 MB qua mạng chậm. Nếu service mượn `Connection` rồi chờ toàn bộ HTTP body, connection pool bị chiếm trong suốt thời gian truyền dù chưa chạy SQL. Thiết kế tốt hơn có thể là:
+Suppose a client uploads 300 MB over a slow link. If the service borrows a `Connection` and waits for the entire HTTP body, a pool slot sits occupied for the whole upload before SQL even runs. A better flow:
 
 ```text
-Client --HTTP upload--> vùng staging được kiểm soát
+Client --HTTP upload--> controlled staging area
                           │
-                          ├─ kiểm tra dung lượng, MIME, checksum, quyền
-                          │
-                          ▼
-                   Mượn JDBC Connection
+                          ├─ validate size, MIME, checksum, authz
                           │
                           ▼
-                   setBinaryStream từ staging
+                   Borrow JDBC Connection
                           │
                           ▼
-                   commit/rollback và trả Connection
+                   setBinaryStream from staging
                           │
                           ▼
-                   Dọn staging theo chính sách
+                   commit/rollback and return Connection
+                          │
+                          ▼
+                   Clean up staging per policy
 ```
 
-Ngay cả khi đã staging, **thời gian DB driver tiêu thụ BLOB** vẫn nằm trong thời gian giữ connection. Không thể loại bỏ chi phí đó bằng việc đóng connection trước khi `executeUpdate()` hoàn tất.
+Even with staging, **the time the DB driver spends streaming the BLOB** still counts toward connection hold time. You cannot eliminate that cost by closing the connection before `executeUpdate()` completes.
 
-### Có cần tắt auto-commit khi chỉ SELECT BLOB?
+### Should auto-commit be turned off when only SELECTing a BLOB?
 
-Không có quy tắc portable tuyệt đối. Đọc một BLOB bằng `SELECT` có thể hoạt động với auto-commit mặc định, nhưng một số cơ chế **cursor/large object của driver** yêu cầu transaction mở. Ví dụ PostgreSQL Large Object API khác `BYTEA` và có yêu cầu transaction riêng. Khi chọn chế độ cụ thể, phải đối chiếu tài liệu driver và kiểm thử trên DBMS thực; không tự bật/tắt auto-commit chỉ vì kích thước dữ liệu lớn.
+There is no universal portable rule. Reading a BLOB via `SELECT` often works under default auto-commit, yet some **driver cursor or large-object mechanisms** require an active transaction. For example, PostgreSQL's Large Object API differs from `BYTEA` and has specific transaction requirements. Check your driver's documentation and test on the real DBMS rather than toggling auto-commit based solely on payload size.
 
-## 8. Văn bản lớn: CLOB, Reader và Writer
+## 8. Large text: CLOB, Reader, and Writer
 
-Với tài liệu thực sự là văn bản — ví dụ điều khoản hợp đồng, nội dung biên bản hoặc một bản log UTF-8 dài — ta có thể dùng luồng ký tự.
+For documents that are genuinely text—such as contract clauses, meeting transcripts, or long UTF-8 logs—you can use character streams.
 
-### 8.1. Schema minh họa
+### 8.1. Illustrative schema
 
 ```sql
 CREATE TABLE stored_text (
@@ -488,16 +488,16 @@ CREATE TABLE stored_text (
 );
 ```
 
-Tương tự `BLOB`, `CLOB` không có cú pháp/semantics giống nhau trên mọi DBMS:
+Like `BLOB`, `CLOB` lacks identical syntax and semantics across DBMSs:
 
-- PostgreSQL thường dùng `TEXT`.
-- MySQL dùng `TEXT`/`LONGTEXT` với charset như `utf8mb4`.
-- SQL Server dùng `NVARCHAR(MAX)` cho dữ liệu Unicode dài trong nhiều trường hợp.
-- Oracle dùng `CLOB` hoặc `NCLOB` tùy character set và yêu cầu.
+- PostgreSQL commonly uses `TEXT`.
+- MySQL uses `TEXT`/`LONGTEXT` with a charset such as `utf8mb4`.
+- SQL Server commonly uses `NVARCHAR(MAX)` for long Unicode text.
+- Oracle uses `CLOB` or `NCLOB` depending on database character set and requirements.
 
-**Không tự coi `CLOB` và `NVARCHAR(MAX)` là đồng nhất về giới hạn và cách streaming** chỉ vì đều chứa văn bản. Hãy kiểm tra driver, encoding, Unicode, collation và kiểu SQL thực tế.
+**Never assume `CLOB` and `NVARCHAR(MAX)` share identical limits or streaming behavior** simply because both hold text. Verify driver behavior, encoding, Unicode handling, collation, and exact SQL types.
 
-### 8.2. Lưu nội dung UTF-8 từ file với setCharacterStream
+### 8.2. Saving UTF-8 file contents with `setCharacterStream`
 
 ```java
 import java.io.IOException;
@@ -533,12 +533,12 @@ public static void saveText(
                 ps.setLong(1, id);
                 ps.setString(2, title);
 
-                // Không truyền Files.size(textFile) làm số ký tự.
-                // Overload này không yêu cầu biết trước chiều dài.
+                // Do NOT pass Files.size(textFile) as character count.
+                // This overload does not require knowing length upfront.
                 ps.setCharacterStream(3, reader);
 
                 if (ps.executeUpdate() != 1) {
-                    throw new SQLException("Không lưu được stored_text");
+                    throw new SQLException("Failed to save stored_text");
                 }
             }
 
@@ -556,21 +556,21 @@ public static void saveText(
 }
 ```
 
-Mã trên dùng overload `setCharacterStream(int, Reader)` của JDBC 4.x. **Driver có thể không hỗ trợ tốt overload không truyền chiều dài**, hoặc có hành vi buffering khác. Khi dùng overload có `long length`, độ dài là **số ký tự được cung cấp bởi Reader**, không phải byte UTF-8 trên filesystem.
+This snippet uses the JDBC 4.x `setCharacterStream(int, Reader)` overload. **Drivers may vary in how well they support lengthless overloads** or how they buffer internally. When using the `long length` overload, the length is the **number of characters produced by `Reader`**, not the UTF-8 byte count on disk.
 
-Ví dụ:
+Example:
 
 ```java
 String text = "Tiếng Việt và emoji 📄";
 long bytes = text.getBytes(StandardCharsets.UTF_8).length;
 int utf16Units = text.length();
 
-// bytes và utf16Units không nhất thiết bằng nhau.
+// bytes and utf16Units are not necessarily equal.
 ```
 
-Nếu ứng dụng cần truyền chiều dài ký tự cho driver, phải tính theo hợp đồng `Reader` và driver (có thể cần pass đọc trước hoặc staging có độ dài đã xác định). Đừng truyền `Files.size(textFile)` vào `setCharacterStream(..., long)`; với tiếng Việt/emoji, giá trị đó có thể khác độ dài luồng ký tự.
+If you must pass a character length to the driver, compute it per the `Reader` and driver contract (e.g., via a counting pass or fixed staging). Never pass `Files.size(textFile)` into `setCharacterStream(..., long)`; with Vietnamese diacritics or emoji, byte length differs from character stream length.
 
-### 8.3. Đọc CLOB ra UTF-8 bằng getCharacterStream
+### 8.3. Reading a CLOB out to UTF-8 with `getCharacterStream`
 
 ```java
 import java.io.Reader;
@@ -601,12 +601,12 @@ public static void exportText(
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
                 throw new java.io.FileNotFoundException(
-                        "Không tìm thấy stored_text " + id);
+                        "stored_text not found: " + id);
             }
 
             Reader body = rs.getCharacterStream("body");
             if (body == null) {
-                throw new SQLException("body không được NULL");
+                throw new SQLException("body must not be NULL");
             }
 
             try (Reader reader = body;
@@ -628,17 +628,17 @@ public static void exportText(
 }
 ```
 
-Hàm này minh họa **luồng ký tự** và bảo vệ không ghi đè bằng `CREATE_NEW`, nhưng nếu một lỗi xảy ra giữa chừng, tệp đích có thể tồn tại với nội dung dở dang. Với production, nên áp dụng **mô hình file tạm + dọn trên lỗi + publish sau kiểm tra** tương tự `download` nhị phân ở phần 5.
+This method demonstrates **character streaming** and protects against overwriting with `CREATE_NEW`, yet if an error occurs mid-transfer, the target file may be left half-written. In production, apply the **temp file + delete on error + publish after verification** pattern used in binary `download` in Section 5.
 
-### 8.4. Unicode và NCLOB
+### 8.4. Unicode and NCLOB
 
-Một số DBMS phân biệt `CLOB` với `NCLOB`/national character types. JDBC có `setNCharacterStream(...)`, `getNCharacterStream(...)` và `NClob`. Điều này **không** có nghĩa dữ liệu tiếng Việt phải luôn dùng `NCLOB`: có DBMS hỗ trợ Unicode trực tiếp trong `TEXT`/`CLOB` theo charset thích hợp. Cần xem encoding thực tế, hỗ trợ của driver và kiểu cột trước khi chọn.
+Some DBMSs distinguish `CLOB` from `NCLOB`/national character types. JDBC provides `setNCharacterStream(...)`, `getNCharacterStream(...)`, and `NClob`. This **does not** mean Vietnamese text must always use `NCLOB`: many DBMSs support full Unicode directly in `TEXT`/`CLOB` with an appropriate charset. Check actual encoding, driver support, and column types before deciding.
 
-**Quy tắc thực hành:** PDF, hình ảnh và tệp byte không giải mã → binary stream. Nội dung văn bản đã xác định encoding và cần xử lý ký tự → character stream. Nếu chỉ bảo quản “tệp .txt nguyên gốc”, kể cả BOM và thứ tự byte, **BLOB vẫn là lựa chọn phù hợp hơn** nếu mục tiêu là round-trip byte-for-byte.
+**Practical rule:** PDFs, images, and raw byte files → binary streams. Text with a defined encoding needing character-level handling → character streams. If you only want to preserve an “exact original `.txt` file” including BOM and exact byte sequence, **BLOB remains the safer choice** for byte-for-byte round-trips.
 
-## 9. Buffered streams, kích thước bộ đệm và hiệu năng
+## 9. Buffered streams, buffer sizes, and performance
 
-Trong `download`, vòng đọc dùng:
+In `download`, the read loop uses:
 
 ```java
 byte[] buffer = new byte[64 * 1024];
@@ -649,19 +649,19 @@ while ((n = input.read(buffer)) != -1) {
 }
 ```
 
-Bộ đệm **64 KiB** chỉ là giá trị để thực hành, không phải tối ưu mặc định cho mọi DBMS. Khi chọn kích thước:
+A **64 KiB** buffer is just a practical starting point, not universally optimal for every DBMS. When choosing a buffer size:
 
-| Bộ đệm | Ưu điểm tiềm năng | Đánh đổi |
+| Buffer size | Potential upside | Trade-off |
 |---|---|---|
-| Rất nhỏ, ví dụ 1 KiB | Cấp phát từng buffer thấp. | Nhiều lượt gọi `read/write` hơn, tăng overhead Java/I/O. |
-| Trung bình, ví dụ 32–128 KiB | Thường là điểm xuất phát hợp lý để benchmark. | Cần đo hiệu năng driver và số tác vụ đồng thời. |
-| Rất lớn, vài MiB | Có thể giảm số lần lặp trong một số môi trường. | Bộ nhớ tăng theo số download/upload đồng thời, không chắc tăng throughput. |
+| Very small, e.g., 1 KiB | Tiny per-buffer allocation | Many more `read/write` calls, higher Java/I/O overhead |
+| Medium, e.g., 32–128 KiB | Usually a sensible starting point for benchmarks | Measure driver throughput and concurrent tasks |
+| Very large, several MiB | Can reduce loop iterations in some environments | Memory scales per concurrent upload/download without guaranteed speedup |
 
-**Không đồng nhất Java buffer với network packet hoặc fetchSize JDBC.** Driver có thể tự gom/tách dữ liệu theo giao thức DBMS. `Statement.setFetchSize(...)` gợi ý số **hàng** cho `ResultSet`, không phải kích thước khối byte của BLOB. Nếu chỉ truy vấn một hàng chứa BLOB 500 MB, `setFetchSize(1)` không bảo đảm chỉ 1 KB hoặc 64 KB được đưa vào bộ nhớ.
+**Do not confuse Java buffers with network packets or JDBC `fetchSize`.** Drivers fragment or batch payloads according to DBMS protocol. `Statement.setFetchSize(...)` hints at **row** batching for `ResultSet`, not byte chunk size for a BLOB. If querying one row containing a 500 MB BLOB, `setFetchSize(1)` does not guarantee only 1 KB or 64 KB enters memory.
 
-### Tại sao không đọc tất cả rồi xử lý ở cuối?
+### Why not read everything and process at the end?
 
-Ví dụ phản tác dụng:
+Counterproductive snippet:
 
 ```java
 java.io.ByteArrayOutputStream all =
@@ -671,50 +671,50 @@ input.transferTo(all);
 byte[] bytes = all.toByteArray();
 ```
 
-Đây vẫn là **gom toàn bộ dữ liệu trong bộ nhớ**, dù API `InputStream` trông giống streaming. Với file lớn, hãy truyền vào `OutputStream` hữu hạn hoặc tiêu thụ theo các khối, không dồn vào `ByteArrayOutputStream`/`StringBuilder` vô giới hạn.
+This still **buffers the entire payload in memory**, even though `InputStream` looks like streaming. For large files, write to a bounded `OutputStream` or consume chunk by chunk—never accumulate into an unbounded `ByteArrayOutputStream` or `StringBuilder`.
 
-### Nút thắt không chỉ ở JVM
+### Bottlenecks aren't only inside the JVM
 
-Hiệu năng BLOB còn phụ thuộc:
+BLOB performance also depends on:
 
-- Kích thước tối đa của kiểu cột và cấu hình DBMS.
-- Tốc độ đĩa của storage chứa database và tệp đích.
-- Băng thông/RTT mạng giữa ứng dụng và DBMS.
-- Chi phí transaction log, redo/undo và replication khi ghi LOB.
-- Số lượng request cùng truyền dữ liệu lớn và connection pool size.
-- Khả năng driver streaming thực sự hoặc buffering nội bộ.
-- `commit()`/`rollback()` sau thao tác lớn.
-- Chính sách antivirus, encryption, checksum, cache hoặc proxy ở tầng ứng dụng.
+- Column type size caps and DBMS configuration.
+- Disk throughput on database storage and target filesystem.
+- Network bandwidth/RTT between app and DBMS.
+- Transaction log, redo/undo, and replication overhead from LOB writes.
+- Concurrent large transfers and connection pool size.
+- Whether the driver truly streams or buffers internally.
+- `commit()`/`rollback()` overhead after large writes.
+- Antivirus, encryption, checksums, caches, or proxies in the app tier.
 
-Đừng tăng connection pool size vô hạn khi tải BLOB làm DBMS nghẽn disk/network; có thể cần một **giới hạn concurrency** riêng cho upload/download lớn.
+Never raise connection pool size arbitrarily when BLOB transfers saturate disk or network; instead, enforce a dedicated **concurrency limit** for large uploads/downloads.
 
-## 10. Query timeout, hủy và kiểm soát transaction dài
+## 10. Query timeouts, cancellation, and controlling long transactions
 
-Có thể thêm query timeout:
+You can configure a query timeout:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(INSERT_SQL)) {
-    ps.setQueryTimeout(30); // Giây.
+    ps.setQueryTimeout(30); // Seconds.
     // setBinaryStream(...), executeUpdate()...
 }
 ```
 
-Nhưng **`setQueryTimeout(30)` không bảo đảm toàn bộ việc đọc InputStream, chuyển dữ liệu, `ResultSet.next()`, ghi file đích và `commit()` kết thúc trong 30 giây**. Phạm vi và khả năng hủy của statement phụ thuộc driver/DBMS.
+However, **`setQueryTimeout(30)` does not guarantee that reading the InputStream, transferring data, `ResultSet.next()`, writing the output file, and `commit()` all finish within 30 seconds**. Scope and cancellation behavior depend on the driver and DBMS.
 
-Khi một tác vụ truyền dữ liệu lớn cần deadline:
+When a large transfer needs a deadline:
 
-1. Quy định **giới hạn dung lượng tệp** trước khi bắt đầu.
-2. Đặt timeout phù hợp cho request/upload HTTP, pool acquisition, mạng và query theo từng lớp.
-3. Cho phép người dùng hủy nếu có khả năng điều phối `Statement.cancel()` một cách an toàn và driver hỗ trợ.
-4. Khi hủy hoặc statement lỗi trong transaction ghi, **không commit theo đường thành công**; cố rollback.
-5. Không coi `Thread.interrupt()` là bảo đảm câu SQL phía DB đã dừng.
-6. Theo dõi kết quả commit chưa xác định và tránh retry thao tác ghi có tác dụng phụ một cách mù quáng.
+1. Enforce a **file size limit** before starting.
+2. Set appropriate timeouts across HTTP upload/request, pool acquisition, network sockets, and queries.
+3. Support cancellation only if `Statement.cancel()` can be safely coordinated and is supported by the driver.
+4. When a statement is cancelled or fails in a write transaction, **never commit on the success path**; attempt rollback.
+5. Never assume `Thread.interrupt()` guarantees the DB-side SQL stopped.
+6. Handle indeterminate commit outcomes and avoid blindly retrying side-effecting writes.
 
-**Một tác vụ sao chép tài liệu lớn có thể giữ connection lâu dù SQL không phức tạp**. Vì vậy, đo **connection hold time** riêng với thời gian tạo file tạm, chạy SQL, đọc LOB và ghi đích.
+**Copying a large document can hold a connection for a long time even when the SQL is trivial.** Measure **connection hold time** separately from temp-file creation, SQL execution, LOB reads, and target writes.
 
-## 11. Tính checksum theo luồng để xác minh dữ liệu
+## 11. Streaming checksum calculation for data verification
 
-Để kiểm tra round-trip, dùng **SHA-256** mà không nạp cả file vào heap:
+To verify round-trips, compute **SHA-256** without loading the whole file into the heap:
 
 ```java
 import java.io.IOException;
@@ -735,35 +735,35 @@ public static byte[] sha256(Path file)
 
         byte[] buffer = new byte[64 * 1024];
         while (input.read(buffer) != -1) {
-            // DigestInputStream cập nhật digest khi byte được đọc.
+            // DigestInputStream updates digest as bytes are read.
         }
     }
     return digest.digest();
 }
 ```
 
-So sánh:
+Comparison:
 
 ```java
 import java.util.Arrays;
 
 if (!Arrays.equals(sha256(source), sha256(downloaded))) {
-    throw new IllegalStateException("Nội dung không khớp SHA-256");
+    throw new IllegalStateException("Content SHA-256 mismatch");
 }
 ```
 
-Với test có dữ liệu đầu vào và đầu ra xác định, đây là kiểm tra toàn vẹn thực tế mà **không cấp phát mảng chứa toàn bộ file**. Cần phân biệt:
+For tests with deterministic inputs and outputs, this performs real integrity verification **without allocating a full-file array**. Keep in mind:
 
-- `Files.size(source) == Files.size(target)` chỉ chứng minh **cùng độ dài**, chưa chứng minh cùng nội dung.
-- SHA-256 giống nhau cho hai file là bằng chứng rất mạnh rằng nội dung giống nhau trong bối cảnh kiểm thử thông thường, nhưng vẫn **không phải chữ ký số**.
-- Nếu hệ thống lưu checksum trong database, cần thống nhất checksum của **tệp staging đã được chốt** và nội dung thực sự được ghi, tránh TOCTOU khi file nguồn thay đổi.
-- Nếu dữ liệu cần chống sửa trái phép hoặc xác thực nguồn gốc, xem xét chữ ký/MAC, phân quyền và lưu trữ an toàn riêng.
+- `Files.size(source) == Files.size(target)` proves only **equal length**, not identical contents.
+- Matching SHA-256 digests give strong evidence that two files contain identical bytes in normal testing, yet **it is still not a digital signature**.
+- If storing checksums in the database, hash the **frozen staging file** matching the bytes actually written, avoiding TOCTOU races if the source file changes.
+- If tamper-proofing or origin authentication is required, implement signatures/MACs, access controls, and secure storage separately.
 
-## 12. Kiểm thử tích hợp trên H2 với tệp đủ lớn
+## 12. Integration testing on H2 with reasonably large files
 
-Một bài thực hành JDBC nên chứng minh bằng dữ liệu thật, không chỉ mock `InputStream`. Với Java, JUnit 5 và H2, ta có thể tạo database in-memory để kiểm tra code. H2 giúp chạy nhanh nhưng **không thay thế kiểm thử trên DBMS và driver đích**.
+A JDBC practice lab should verify against real data, not just mocked `InputStream`s. With Java, JUnit 5, and H2, an in-memory database lets you exercise the code quickly. H2 enables fast feedback, yet **never replaces testing against the target production DBMS and driver**.
 
-Ví dụ JUnit 5 sau minh họa một test với tệp ~8 MiB được sinh **theo khối**, kiểm tra round-trip SHA-256 và kích thước. Các dependency JUnit Jupiter và H2 phải được dự án khai báo trong phạm vi test.
+The JUnit 5 example below generates an ~8 MiB file **in chunks** and verifies byte length and SHA-256 round-trip. Declare JUnit Jupiter and H2 in test scope in your build config.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -795,7 +795,7 @@ class LargeDocumentRepositoryTest {
         dataSource.setUser("sa");
         dataSource.setPassword("");
 
-        // Giữ H2 named in-memory database tồn tại tới hết test.
+        // Keep named H2 in-memory database alive for test duration.
         try (Connection anchor = dataSource.getConnection();
              Statement schema = anchor.createStatement()) {
 
@@ -811,7 +811,7 @@ class LargeDocumentRepositoryTest {
             Path source = directory.resolve("source.bin");
             Path copied = directory.resolve("copied.bin");
 
-            // Sinh 8 MiB bằng các buffer nhỏ; không cấp phát 8 MiB một lần.
+            // Generate 8 MiB using small buffers; never allocate 8 MiB at once.
             Random random = new Random(2026L);
             byte[] block = new byte[64 * 1024];
 
@@ -836,88 +836,88 @@ class LargeDocumentRepositoryTest {
 }
 ```
 
-Đoạn test gọi hàm `sha256(Path)` từ phần 11; khi tách thành file Java, cần đặt helper ở class tiện ích thích hợp và gọi đúng tên lớp. Dữ liệu ngẫu nhiên có **seed cố định** để bài test tái lập được. H2 in-memory có tên sẽ giữ database khi `anchor` còn mở; sau khi `anchor` đóng và các kết nối DAO đã đóng, database có thể được giải phóng.
+This test calls `sha256(Path)` from Section 11; when splitting into Java files, place the helper in an appropriate utility class and reference it properly. Random bytes use a **fixed seed** for reproducibility. A named H2 in-memory database remains alive while `anchor` is open; once `anchor` and DAO connections close, the database can be garbage-collected.
 
-**Điều được test xác nhận:** Repository gửi/nhận BLOB đầy đủ qua H2; file được giữ byte-for-byte; mã đọc không bắt buộc nạp toàn bộ nội dung vào một `byte[]`.
+**What this test verifies:** the repository stores/retrieves a full BLOB via H2; bytes match verbatim; reading code does not allocate a single full-payload `byte[]`.
 
-**Điều chưa được test xác nhận:** driver PostgreSQL/MySQL/SQL Server/Oracle có streaming thực hay không; memory peak trên JVM thật; khả năng truyền vài GB; network timeout khi DB mất kết nối; chi phí LOB storage, replication và transaction log.
+**What this test does not verify:** whether PostgreSQL/MySQL/SQL Server/Oracle drivers truly stream; real JVM peak heap; multi-GB transfers; network timeouts on DB disconnects; or LOB storage, replication, and transaction log costs.
 
-### Thêm các trường hợp test âm
+### Additional negative test cases
 
-| Test | Cách dựng tình huống | Kỳ vọng |
+| Test | How to construct | Expected outcome |
 |---|---|---|
-| Không có document ID | Gọi `download` với ID chưa được chèn. | Báo “không tìm thấy”; không công bố file đích hoàn chỉnh. |
-| Tệp nguồn không tồn tại | Gọi `upload` với `Path` sai. | `IOException` trước khi bắt đầu ghi DB. |
-| Vượt giới hạn | Tệp nguồn có kích thước lớn hơn `MAX_UPLOAD_BYTES`. | Từ chối sớm; không thực hiện `INSERT`. |
-| Trùng ID | Gọi `upload` hai lần cùng ID. | Lần hai lỗi khóa chính; nội dung bản ghi đầu không bị âm thầm thay. |
-| Đích đã có file | Gọi `download` tới đường dẫn tồn tại. | `FileAlreadyExistsException` hoặc lỗi tương đương; không ghi đè. |
-| Lỗi đọc nguồn giữa chừng | Dùng luồng lỗi có kiểm soát trong test driver hoặc file staging bị cắt. | Không commit thành công; ghi nhận exception, rollback nếu cần. |
-| Tài liệu rỗng | File có `Files.size=0`. | Nếu DB/driver cho phép BLOB rỗng, upload/download ra file 0 byte. |
-| Metadata độ dài sai | Chỉ trong DB test, cố sửa `content_length` khác payload. | `download` phát hiện mismatch và dọn file tạm. |
-| Nhiều download đồng thời | Chạy các ID/file đích độc lập. | Không chia sẻ `Connection`/`ResultSet` giữa thread; pool hoạt động ổn định. |
-| CLOB Unicode | Ghi/đọc văn bản có tiếng Việt và emoji. | Nội dung ký tự đúng; byte output UTF-8 phù hợp. |
+| Missing document ID | Call `download` with non-existent ID | Reports “not found”; no complete target file published |
+| Missing source file | Call `upload` with invalid `Path` | `IOException` before DB write begins |
+| Exceeds limit | Source file larger than `MAX_UPLOAD_BYTES` | Fails fast; no `INSERT` executed |
+| Duplicate ID | Call `upload` twice with same ID | Second fails primary key; first record unmodified |
+| Target already exists | Call `download` to existing path | `FileAlreadyExistsException` or equivalent; no overwrite |
+| Mid-stream read error | Controlled failing stream or truncated staging file in test | Never commits success; logs exception, rolls back if needed |
+| Empty document | File with `Files.size=0` | If DB/driver permits 0-byte BLOB, uploads/downloads 0-byte file |
+| Wrong length metadata | In test DB only, alter `content_length` to differ from payload | `download` detects mismatch and removes temp file |
+| Concurrent downloads | Independent IDs and target paths | No shared `Connection`/`ResultSet` across threads; pool stays healthy |
+| Unicode CLOB | Write/read text with Vietnamese and emoji | Characters match; UTF-8 output bytes accurate |
 
-### Đo bộ nhớ và thời gian, không chỉ assert kết quả
+### Measure memory and timing, not just assertions
 
-Trong kiểm thử hiệu năng, thử vài kích thước như **1 MiB, 16 MiB, 128 MiB** tùy giới hạn môi trường và đo:
+In performance tests, try sizes like **1 MiB, 16 MiB, and 128 MiB** within environment limits and measure:
 
-- Heap peak, GC pause trong upload/download.
-- Thời gian `getConnection()`, `executeUpdate()`, `executeQuery()` và đọc `InputStream`.
-- Số byte đọc/ghi thực tế.
-- Connection hold time và số kết nối chờ trong pool.
-- Ảnh hưởng concurrency (1, 4, 8 tác vụ), không chỉ một tác vụ đơn.
-- Thời gian `commit()/rollback()` và kích thước transaction log nếu DBMS cung cấp.
-- Số lượt truyền mạng hoặc buffering của driver khi có công cụ giám sát phù hợp.
+- Peak heap and GC pauses during upload/download.
+- `getConnection()`, `executeUpdate()`, `executeQuery()`, and `InputStream` read times.
+- Actual bytes read and written.
+- Connection hold time and waiting threads in the pool.
+- Concurrency impact (1, 4, 8 tasks), not just single-threaded runs.
+- `commit()/rollback()` durations and transaction log growth if reported by the DBMS.
+- Network round trips or driver buffering using appropriate profiling tools.
 
-**Không dùng database sản xuất để chạy test tải file lớn hoặc chủ động làm lỗi kết nối**. Dùng DB test/container và dọn dữ liệu sau khi xong.
+**Never run large-file load tests or deliberate disconnect tests on a production database.** Use test DBs/containers and clean up afterward.
 
-## 13. Bảo mật khi lưu và phát tài liệu
+## 13. Security when storing and serving documents
 
-Lưu tài liệu lớn bằng JDBC là thao tác I/O, nhưng nếu nguồn là tệp do người dùng gửi, còn có nhiều rủi ro bảo mật.
+Storing large documents with JDBC is I/O work, yet user-supplied files introduce serious security risks.
 
-### Tên file và đường dẫn
+### Filenames and paths
 
-Tên file trong metadata là **tên hiển thị**, không phải đường dẫn tin cậy để đọc/ghi trên server. Nếu client cung cấp `../../secret.txt`, không được nối trực tiếp vào thư mục lưu trữ hoặc cho phép file đích trỏ ra khỏi vùng được phép.
+Metadata filenames are **display names**, never trusted paths for server disk reads/writes. If a client supplies `../../secret.txt`, never append it to a storage directory or allow files to escape allowed directories.
 
-Một tầng HTTP phù hợp nên:
+An HTTP layer should:
 
-1. Chọn **thư mục staging được quản lý** và tên file ngẫu nhiên do server sinh.
-2. Không tin đường dẫn hoặc extension do client gửi.
-3. Chuẩn hóa và kiểm tra đường dẫn đích nằm trong vùng cho phép; quan tâm cả symlink và race khi có tác nhân không tin cậy.
-4. Quy định quyền truy cập, dung lượng, loại file và thời gian giữ staging.
-5. Chỉ cung cấp nội dung cho người dùng đã được xác thực/phân quyền với đúng document ID.
+1. Pick a **managed staging directory** and server-generated random filenames.
+2. Never trust client-supplied paths or extensions.
+3. Canonicalize and verify target paths stay within allowed boundaries, accounting for symlinks and races against untrusted actors.
+4. Enforce access controls, size quotas, file types, and staging retention limits.
+5. Serve content only to users authenticated and authorized for that specific document ID.
 
-DAO `LargeDocumentRepository` chỉ nên nhận `Path` đã được **tầng gọi kiểm soát**, không tự trở thành endpoint nhận đường dẫn tùy ý từ người dùng.
+`LargeDocumentRepository` should only accept `Path`s **validated by the caller**, never acting directly as an endpoint accepting arbitrary user paths.
 
-### MIME, nội dung độc hại và cách phát file
+### MIME types, malicious content, and file delivery
 
-- `content_type` từ request có thể bị giả mạo. Kiểm tra signature của tệp, định dạng, chính sách bảo mật và quét mã độc khi cần.
-- Khi trả download HTTP, thiết lập `Content-Type` và `Content-Disposition` có kiểm soát. Không dùng tên file từ DB trực tiếp trong header mà thiếu xử lý/escaping phù hợp.
-- Không cho trình duyệt tự render tài liệu HTML/SVG không tin cậy trong cùng origin với ứng dụng khi chính sách bảo mật không cho phép.
-- Giới hạn dung lượng, số upload đồng thời và tốc độ nếu hệ thống mở cho nhiều client.
-- Mã hóa khi truyền và lưu trữ theo yêu cầu; phân quyền database và giảm log dữ liệu nhạy cảm.
+- Request `content_type` can be spoofed. Check file signatures/magic bytes, format rules, security policies, and scan for malware as required.
+- When serving HTTP downloads, set `Content-Type` and `Content-Disposition` carefully. Never interpolate raw DB filenames into headers without proper sanitization/escaping.
+- Do not allow browsers to render untrusted HTML/SVG documents on the same origin as your app unless permitted by security policy.
+- Cap upload sizes, concurrent uploads, and transfer rates when exposed to many clients.
+- Encrypt in transit and at rest per requirements; enforce DB least privilege and minimize sensitive log output.
 
-**Không log nội dung BLOB/CLOB** hoặc dump byte/chuỗi lớn để chẩn đoán. Ghi document ID, kích thước, duration, SQLState, mã lỗi driver và trace ID nếu cần.
+**Never log raw BLOB/CLOB contents** or dump large byte/string payloads for diagnostics. Log document ID, size, duration, SQLState, driver error codes, and trace IDs if needed.
 
-## 14. Khi nào nên lưu BLOB trong database, khi nào nên dùng object storage?
+## 14. When to store BLOBs in a database vs. object storage?
 
-JDBC hỗ trợ LOB không có nghĩa **mọi loại tài liệu lớn đều nên lưu trực tiếp trong database**.
+JDBC supporting LOBs does not mean **every large file belongs inside the database**.
 
-| Tiêu chí | BLOB trong DB | Object storage / file service + metadata DB |
+| Criterion | BLOB in DB | Object storage / file service + metadata DB |
 |---|---|---|
-| Tính nguyên tử với metadata | Có thể dùng transaction cục bộ khi metadata và BLOB cùng DB. | DB và object store không có transaction JDBC chung; cần quy trình phối hợp. |
-| Sao lưu và phục hồi | Tệp nằm trong backup/replication của DB, có thể làm backup lớn. | Có cơ chế lifecycle/versioning và backup riêng cho object. |
-| Chi phí IO/log | Có thể tăng log, replica lag và storage của database. | Thường thiết kế để phục vụ đối tượng lớn; chi phí và latency tùy dịch vụ. |
-| SQL truy vấn metadata | Thuận tiện khi mọi thứ cùng DB. | Metadata vẫn ở DB, nội dung lấy qua object key/URI được quản lý. |
-| File rất lớn/nhiều concurrent download | Có thể tạo áp lực DB connection và băng thông. | Thường thuận lợi hơn cho tải file quy mô lớn, CDN/range request nếu hỗ trợ. |
-| Quyền truy cập và bảo mật | Dựa vào quyền DB và tầng ứng dụng. | Cần quản lý bucket/object permissions và URL truy cập. |
-| Tính nhất quán khi upload thất bại | Transaction DB dễ hiểu hơn ở phạm vi một DB. | Cần trạng thái “pending/committed”, cleanup orphan và idempotency. |
+| Atomicity with metadata | Local transactions cover both metadata and BLOB in one DB | DB and object store lack a shared JDBC transaction; requires coordination |
+| Backup and recovery | Files sit inside DB backups/replication, inflating backup size | Independent lifecycle, versioning, and backup policies for objects |
+| I/O and log cost | Increases WAL/redo, replica lag, and DB storage | Built for large objects; cost/latency depend on service |
+| Metadata SQL queries | Convenient in one DB | Metadata stays in DB; payload fetched via managed object key/URI |
+| Huge files / heavy downloads | Strains DB connections and bandwidth | Better suited for high-volume downloads, CDNs, range requests |
+| Access control and security | Relies on DB privileges and app tier | Must manage bucket/object permissions and access URLs |
+| Failure consistency | Single-DB transactions are simpler to reason about | Needs “pending/committed” states, orphan cleanup, and idempotency |
 
-**Không có đáp án chung:** tài liệu vừa phải, cần transaction chặt với dữ liệu quan hệ có thể phù hợp với BLOB. Hệ thống nhiều file lớn, tải xuống thường xuyên hoặc cần CDN có thể phù hợp hơn với object storage. Quyết định cần đo chi phí DB/backup, SLA, security và hạ tầng thực tế.
+**There is no one-size-fits-all answer:** moderate files needing tight transactional consistency with relational rows can fit BLOBs well. Systems with huge files, frequent downloads, or CDN needs often fit object storage better. Base the choice on measured DB/backup costs, SLAs, security, and real infrastructure.
 
-### Nếu dùng object storage, JDBC vẫn có vai trò
+### Even with object storage, JDBC still plays a role
 
-Một thiết kế có thể chỉ lưu:
+A design might store only metadata in the DB:
 
 ```sql
 CREATE TABLE document_metadata (
@@ -930,147 +930,147 @@ CREATE TABLE document_metadata (
 );
 ```
 
-Nội dung file được lưu ở object storage và DB lưu object key, checksum, trạng thái. Khi upload thất bại giữa hai hệ, ứng dụng phải có cơ chế **outbox/saga/cleanup** chứ không giả định `Connection.rollback()` xóa được object đã tải lên. Đây là phương án kiến trúc khác với mục tiêu thực hành BLOB trong bài.
+File bytes live in object storage while the DB holds the object key, checksum, and status. When uploads fail between the two systems, the app needs **outbox/saga/cleanup** logic rather than assuming `Connection.rollback()` deletes already-uploaded objects. That is a different architecture from the BLOB practice in this lesson.
 
-## 15. Những lỗi phổ biến khi làm việc với LOB
+## 15. Common mistakes when working with LOBs
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `Files.readAllBytes` trước khi gọi JDBC | Tải toàn bộ file vào heap. | Dùng `InputStream` + `setBinaryStream`. |
-| `rs.getBytes("content_data")` cho file rất lớn | Mảng byte lớn, tăng GC/OOM. | Dùng `getBinaryStream` khi driver hỗ trợ. |
-| Đóng `InputStream` trước `executeUpdate()` | Driver không còn dữ liệu để đọc. | Giữ input mở tới khi thực thi hoàn tất. |
-| Trả `InputStream` lấy từ ResultSet ra ngoài DAO đã đóng connection | Stream có thể vô hiệu hoặc phụ thuộc tài nguyên hết vòng đời. | Tiêu thụ stream khi ResultSet/Connection còn mở. |
-| Dùng `setCharacterStream` để lưu PDF | Decode/encode nhầm byte thành ký tự, mất tính toàn vẹn. | PDF dùng binary stream và BLOB. |
-| Truyền `Files.size` làm độ dài character stream | Byte UTF-8 khác số ký tự, dễ cắt dữ liệu hoặc lỗi. | Dùng overload không length hoặc tính đúng độ dài Reader. |
-| Gọi `setBinaryStream` và nghĩ driver chắc chắn không đệm nội dung | Heap thực tế có thể tăng do driver. | Benchmark và xác minh driver/DBMS. |
-| Quên `Blob.free()` khi dùng locator | Tài nguyên LOB có thể tồn tại lâu hơn cần thiết. | Dùng stream trong phạm vi locator và free sau khi đọc. |
-| Dùng kiểu SQL `BLOB` giống hệt trên mọi DBMS | DDL không portable; giới hạn kích thước khác nhau. | Dùng migration theo dialect, test trên DBMS đích. |
-| Dùng MySQL `BLOB` cho tệp hàng chục MB | Có thể vượt giới hạn cột. | Chọn `MEDIUMBLOB/LONGBLOB` thích hợp và test. |
-| Không rollback khi upload bị lỗi | Có thể để transaction dở dang hoặc dữ liệu không nhất quán. | `commit/rollback` rõ ràng, xử lý lỗi rollback. |
-| Tưởng mất phản hồi `commit()` nghĩa là DB chưa ghi | Retry có thể trùng tác dụng hoặc ghi đè. | Idempotency + checksum/đối soát. |
-| Ghi download trực tiếp tới file đích rồi lỗi giữa chừng | File đích có nội dung dở, có thể bị dùng nhầm. | Ghi file tạm, kiểm tra, rồi publish. |
-| Chỉ so `content_length` để chứng minh file giống nhau | Hai tệp cùng kích thước vẫn có thể khác byte. | Tính checksum theo luồng, test đối chiếu. |
-| Mượn Connection từ đầu request HTTP upload chậm | Chiếm slot pool khi chưa cần SQL. | Staging file trước, mượn connection khi làm DB. |
-| Dùng `setQueryTimeout` và nghĩ bao hết upload/download | Timeout không bảo đảm mọi giai đoạn I/O và commit. | Deadline nhiều tầng, đo thời gian thực. |
-| Dùng fileName của client làm đường dẫn trực tiếp | Path traversal, ghi đè file, rò rỉ tài nguyên. | Server chọn đường dẫn/tên file, kiểm tra quyền. |
-| Chạy benchmark LOB trên DB production | Tốn log/storage/băng thông và ảnh hưởng khách hàng. | Dùng DB test và giới hạn tải. |
+| `Files.readAllBytes` before JDBC | Loads entire file onto heap | Use `InputStream` + `setBinaryStream` |
+| `rs.getBytes("content_data")` for huge files | Huge byte arrays, GC/OOM pressure | Use `getBinaryStream` when driver supports it |
+| Closing `InputStream` before `executeUpdate()` | Driver has no data left to read | Keep input open until execution finishes |
+| Returning `ResultSet`'s `InputStream` past closed connection | Stream breaks or depends on expired resources | Consume stream while ResultSet/Connection are open |
+| Using `setCharacterStream` for a PDF | Corrupts bytes via character decode/encode | Use binary streams and BLOBs for PDFs |
+| Passing `Files.size` as character stream length | UTF-8 byte count != char count; truncates or errors | Use lengthless overload or exact Reader length |
+| Calling `setBinaryStream` assuming zero driver buffering | Heap may still spike in driver | Benchmark and verify real driver/DBMS |
+| Forgetting `Blob.free()` with locators | LOB resources linger longer than needed | Stream within locator scope and free afterward |
+| Using identical `BLOB` DDL on every DBMS | Non-portable DDL; differing size limits | Write dialect migrations, test on target DBMS |
+| Using MySQL `BLOB` for tens of MB | Exceeds column max length | Choose `MEDIUMBLOB/LONGBLOB` and test |
+| Not rolling back failed uploads | Leaves half-finished transactions or inconsistent state | Explicit `commit/rollback`, handle rollback errors |
+| Assuming lost `commit()` reply means DB didn't save | Retries duplicate or overwrite data | Idempotency + checksum/reconciliation |
+| Downloading straight to target file and failing mid-way | Leaves corrupt partial file looking complete | Write temp file, verify, then publish |
+| Comparing only `content_length` to verify files | Two files of equal size can differ in bytes | Stream checksums and verify |
+| Borrowing Connection at start of slow HTTP upload | Holds pool slot before SQL is needed | Stage file first, borrow connection for DB phase |
+| Relying on `setQueryTimeout` to cap whole upload/download | Timeout may not cover all I/O and commit phases | Layered deadlines, measure actual durations |
+| Using client `fileName` as filesystem path | Path traversal, overwrites, data leaks | Server generates paths/names, checks permissions |
+| Running LOB benchmarks on production DB | Bloats logs/storage/bandwidth and hurts users | Use test DBs and bounded loads |
 
-## 16. Bài tập thực hành nâng cao
+## 16. Advanced practice exercises
 
-### Bài 1 — Upload và download một PDF
+### Exercise 1 — Upload and download a PDF
 
-1. Dựng bảng `stored_document` trên DB test tương thích BLOB.
-2. Dùng một file PDF thử nghiệm do bạn được phép sử dụng.
-3. Gọi `upload` bằng `InputStream`, rồi `download` ra tệp khác.
-4. Kiểm tra `Files.size` và SHA-256 của hai file.
-5. Quan sát heap và active connections khi tăng kích thước file.
+1. Create `stored_document` on a BLOB-compatible test DB.
+2. Pick a test PDF file you are permitted to use.
+3. Call `upload` with `InputStream`, then `download` to another path.
+4. Compare `Files.size` and SHA-256 of both files.
+5. Observe heap and active pool connections as file size grows.
 
-**Đạt yêu cầu khi:** cả hai file có nội dung khớp và không có file tạm/tài nguyên JDBC còn sót sau khi phương thức kết thúc.
+**Pass criterion:** both files match identically with zero leftover temp files or open JDBC resources after the methods finish.
 
-### Bài 2 — Ném lỗi giữa quá trình đọc stream
+### Exercise 2 — Throw an error mid-stream
 
-Tạo một `InputStream` kiểm thử tự ném `IOException` sau khi phát ra một số byte; sửa DAO nhận stream theo hợp đồng rõ ràng hoặc dùng nguồn staging bị lỗi có kiểm soát. Kiểm tra:
+Build a test `InputStream` that throws `IOException` after emitting some bytes; adapt the DAO to accept a stream under an explicit contract or use a controlled failing staging source. Verify:
 
-- Statement không được báo thành công giả.
-- Transaction được cố rollback.
-- Tài nguyên được đóng.
-- Không có tài liệu mới bị commit nếu rollback thành công.
+- The statement never reports false success.
+- Transaction rollback is attempted.
+- All resources close.
+- No new document commits when rollback succeeds.
 
-Lưu ý: JDBC driver có thể bọc lỗi đọc stream thành `SQLException`; test cần ghi nhận cause và SQLState, không chỉ assert một lớp ngoại lệ cụ thể trên mọi driver.
+Note: JDBC drivers may wrap stream read failures inside `SQLException`; tests should inspect causes and SQLState rather than asserting one rigid exception class across every driver.
 
-### Bài 3 — Tải về khi mất kết nối
+### Exercise 3 — Disconnect mid-download
 
-Trong DB test, tạo điều kiện driver mất kết nối trong lúc đọc BLOB nếu công cụ kiểm thử hỗ trợ. Quan sát lỗi và kiểm tra tệp `.part` bị dọn. **Không** dùng DB sản xuất hoặc mạng dùng chung để chủ động cắt kết nối.
+On a test DB, simulate a driver disconnect while reading a BLOB if your test tooling supports it. Observe the failure and verify the `.part` temp file gets cleaned up. **Never** intentionally drop connections on production DBs or shared networks.
 
-### Bài 4 — CLOB Unicode
+### Exercise 4 — Unicode CLOB
 
-1. Tạo tệp UTF-8 chứa tiếng Việt, ký tự xuống dòng, emoji và các đoạn văn dài.
-2. Gọi `saveText(...)` và `exportText(...)`.
-3. So sánh văn bản sau khi đọc lại.
-4. So sánh `Files.size` với số ký tự và giải thích vì sao hai con số không tương đương.
+1. Create a UTF-8 file containing Vietnamese text, newlines, emoji, and long paragraphs.
+2. Run `saveText(...)` and `exportText(...)`.
+3. Compare the exported text against the original.
+4. Compare `Files.size` with character count and explain why the two numbers differ.
 
-### Bài 5 — Thay đổi source khi đang upload
+### Exercise 5 — Source modified mid-upload
 
-Trong test cách ly, thay đổi file staging khi một luồng khác đang đọc. Ghi nhận trường hợp độ dài không khớp, checksum sai hoặc driver báo lỗi. Đề xuất giải pháp staging bất biến, hash/size được chốt và cơ chế quyền không cho sửa file trong lúc upload.
+In an isolated test, modify the staging file while another thread is reading it. Record length mismatches, checksum errors, or driver exceptions. Propose an immutable staging design with locked hash/size and permissions preventing edits during upload.
 
-### Bài 6 — Lưu checksum cùng BLOB
+### Exercise 6 — Store checksum alongside BLOB
 
-1. Bổ sung cột checksum trong migration test.
-2. Tính SHA-256 của file staging được chốt.
-3. Lưu checksum và BLOB trong **cùng transaction**.
-4. Tải BLOB xuống, tính checksum theo luồng và so với giá trị đã lưu.
-5. Khi có lỗi commit không rõ trạng thái, dùng `document_id`/hash để đối soát trước retry.
+1. Add a checksum column in your test migration.
+2. Compute SHA-256 of the finalized staging file.
+3. Store checksum and BLOB in the **same transaction**.
+4. Download the BLOB, compute a streaming checksum, and compare against the stored value.
+5. On an ambiguous commit failure, use `document_id`/hash to reconcile before retrying.
 
-### Bài 7 — Đồng thời và pool saturation
+### Exercise 7 — Concurrency and pool saturation
 
-Tạo vài request download độc lập trên DB test; mỗi request giữ riêng connection, statement, result set và output path. Đo connection hold time, DB network throughput và heap. Giới hạn concurrency rồi so sánh với việc chỉ tăng pool size.
+Run several independent downloads on a test DB, each with its own connection, statement, result set, and output path. Measure connection hold times, DB network throughput, and heap. Bound concurrency and compare against merely increasing pool size.
 
-### Bài 8 — So sánh BLOB với object storage
+### Exercise 8 — Comparing BLOB vs. object storage
 
-Thiết kế hai phương án cho một hệ thống lưu 100.000 file. So sánh backup, transaction, mã hóa, chi phí query metadata, concurrency, lưu object key/checksum và xử lý file “orphan” khi DB insert thất bại. Không cần triển khai object storage thật để trả lời, nhưng phải giải thích vì sao rollback JDBC không rollback được hệ bên ngoài.
+Design two architectures for storing 100,000 files. Compare backups, transactions, encryption, metadata query cost, concurrency, storing object keys/checksums, and handling “orphan” files when a DB insert fails. You do not need a real object store to answer, yet you must explain why JDBC rollback cannot delete files already uploaded to an external store.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. Vì sao `setBinaryStream` thường phù hợp hơn `setBytes` khi lưu tài liệu lớn?**
+**1. Why is `setBinaryStream` generally better than `setBytes` for large documents?**
 
-Vì ứng dụng có thể cung cấp dữ liệu từ `InputStream` theo khối mà không cần một `byte[]` chứa toàn bộ tài liệu. Tuy nhiên, driver vẫn có thể đệm nội dung; phải đo thực tế.
+Because the application can feed data from an `InputStream` in chunks without allocating a single `byte[]` for the whole document. Still, the driver may buffer internally; measure in practice.
 
-**2. BLOB và CLOB khác nhau ở ý nghĩa nào?**
+**2. How do BLOB and CLOB differ in meaning?**
 
-BLOB chứa **byte nhị phân**, CLOB chứa **dữ liệu ký tự** theo cơ chế DBMS. PDF/ảnh/ZIP cần bảo toàn byte thường dùng BLOB; văn bản cần xử lý Unicode có thể dùng CLOB/TEXT.
+BLOB stores **raw binary bytes**, whereas CLOB stores **character data** per DBMS rules. PDFs, images, and ZIPs needing byte-level preservation use BLOB; text requiring Unicode handling can use CLOB/TEXT.
 
-**3. Vì sao không đọc `InputStream` từ `ResultSet` sau khi đóng `Connection`?**
+**3. Why shouldn't you read a `ResultSet`'s `InputStream` after closing the `Connection`?**
 
-Vì stream có thể phụ thuộc cursor/locator/transaction và connection đang mở. Đọc stream trong vòng đời của ResultSet và đóng trước khi trả connection.
+Because the stream can rely on open cursors, locators, transactions, and connections. Read the stream within the `ResultSet`'s lifetime and close before returning the connection.
 
-**4. `setCharacterStream(index, reader, length)` nhận số byte UTF-8 hay số ký tự?**
+**4. Does `setCharacterStream(index, reader, length)` take UTF-8 byte count or character count?**
 
-Nhận độ dài **ký tự** theo hợp đồng của luồng `Reader`, không phải số byte trên disk. Không dùng `Files.size(textFile)` làm độ dài ký tự.
+It takes **character** count per the `Reader` stream contract, not disk byte size. Never pass `Files.size(textFile)` as character length.
 
-**5. Tại sao cần lưu `content_length` và kiểm tra số byte tải xuống?**
+**5. Why store `content_length` and verify downloaded byte count?**
 
-Để phát hiện những kết quả bị cắt hoặc metadata sai. Nhưng cùng độ dài vẫn chưa chứng minh nội dung giống nhau; checksum giúp kiểm tra mạnh hơn.
+To detect truncated transfers or wrong metadata. Yet equal length does not prove identical bytes; checksums provide stronger verification.
 
-**6. Query timeout 30 giây có bảo đảm toàn bộ download hoàn tất trước 30 giây không?**
+**6. Does a 30-second query timeout guarantee a full download finishes within 30 seconds?**
 
-Không. Thời gian duyệt ResultSet/đọc BLOB/ghi file và commit có thể không nằm trong phạm vi cùng bộ timeout tùy driver.
+No. Iterating `ResultSet`, streaming BLOB bytes, writing files, and committing may fall outside the same timeout scope depending on the driver.
 
-**7. Vì sao upload cần idempotency khi kết nối mất lúc commit?**
+**7. Why do uploads need idempotency if connection drops at commit?**
 
-Vì DBMS có thể đã commit nhưng ứng dụng không nhận phản hồi. Retry mù có thể tạo tác dụng phụ lặp lại; cần kiểm tra document ID/checksum trước khi thử lại.
+Because the DBMS may have committed while the client lost the reply. Blind retries can trigger duplicate side effects; reconcile document ID/checksum before retrying.
 
-**8. Nếu một file rỗng có độ dài 0, nó có phải SQL NULL không?**
+**8. If an empty file has length 0, is it SQL NULL?**
 
-Không. Một BLOB rỗng và SQL `NULL` là hai trạng thái khác nhau. Ví dụ schema dùng `NOT NULL` và cần test driver cho phép BLOB 0 byte.
+No. A 0-byte BLOB and SQL `NULL` are distinct states. The sample schema enforces `NOT NULL`, and driver support for 0-byte BLOBs should be tested.
 
-**9. Tại sao nên ghi file tải xuống vào tệp tạm?**
+**9. Why write downloaded data to a temp file first?**
 
-Nếu kết nối hoặc ghi đĩa lỗi giữa chừng, một tệp đích ghi trực tiếp có thể trông như đã hoàn thành dù chứa nội dung dở. Tệp tạm cho phép kiểm tra trước khi công bố.
+If the network or disk write fails partway through, writing directly to the target path leaves a corrupt partial file looking finished. Temp files allow verification before publication.
 
-**10. Dùng `setFetchSize(1)` có bảo đảm chỉ tải một phần rất nhỏ của BLOB không?**
+**10. Does calling `setFetchSize(1)` guarantee only a tiny chunk of a BLOB is fetched?**
 
-Không. `fetchSize` gợi ý số **hàng** ResultSet được lấy theo đợt; nó không quy định chunk size của một giá trị BLOB lớn.
+No. `fetchSize` hints at the number of **rows** fetched per round trip for a `ResultSet`; it does not govern chunk sizing inside a large BLOB column.
 
-**11. Vì sao không thể dùng `Connection.rollback()` để xóa đối tượng đã upload lên object storage?**
+**11. Why can't `Connection.rollback()` delete an object already uploaded to object storage?**
 
-Vì transaction JDBC chỉ quản lý tài nguyên thuộc database/transaction của nó, không tự điều phối một hệ thống lưu object bên ngoài.
+Because JDBC transactions manage only participating database resources—they cannot roll back external object-storage systems.
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-- Đã phân biệt tài liệu nhị phân cần giữ nguyên byte với văn bản cần chuyển mã?
-- DDL cho BLOB/CLOB đã đúng DBMS và giới hạn dung lượng thực tế; không giả định một kiểu `BLOB` portable trên mọi hệ?
-- Có giới hạn kích thước, xác thực nguồn, kiểm tra MIME, quyền và file path trước khi thao tác JDBC?
-- `PreparedStatement` dùng placeholder `?` và `setBinaryStream`/`setCharacterStream` đúng thứ tự, đúng đơn vị độ dài?
-- Stream nguồn có sống tới khi `executeUpdate()` hoàn tất, rồi được đóng trên cả đường thành công/lỗi?
-- Khi đọc, `ResultSet` và `Connection` có còn mở trong suốt lúc tiêu thụ `getBinaryStream`/`getCharacterStream`?
-- Có tránh `Files.readAllBytes`, `ResultSet.getBytes` hoặc `ByteArrayOutputStream` vô giới hạn cho tài liệu lớn?
-- Có `try-with-resources` cho `InputStream/Reader/OutputStream/Writer`, `ResultSet`, statement và connection?
-- Với thao tác ghi nhiều bước, có `commit/rollback` rõ ràng và xử lý lỗi rollback/commit chưa xác định?
-- Download có ghi file tạm, kiểm tra kích thước/checksum và dọn khi thất bại?
-- Có giới hạn request concurrency và theo dõi heap, GC, connection hold time, pool active/pending và DBMS I/O?
-- Có kiểm thử dữ liệu nhỏ, rỗng, lớn, Unicode, trùng ID, sai độ dài, lỗi stream và lỗi mạng?
-- Đã xác minh driver thực tế có streaming không, hay âm thầm buffer toàn bộ LOB?
-- Đã cân nhắc object storage nếu tài liệu quá lớn hoặc tải xuống quá nhiều cho khả năng DBMS?
-- Dữ liệu nhạy cảm có được bảo vệ bằng phân quyền, mã hóa phù hợp và không log nội dung?
+- Have you separated binary documents needing byte-exact storage from text needing transcoding?
+- Does BLOB/CLOB DDL match your DBMS and actual size limits, without assuming `BLOB` is universally portable?
+- Are file size caps, source validation, MIME checks, permissions, and safe paths enforced before JDBC calls?
+- Does `PreparedStatement` use `?` placeholders and `setBinaryStream`/`setCharacterStream` in the right parameter order and length units?
+- Does the source stream stay open until `executeUpdate()` finishes, then close on both success and error paths?
+- During reads, do `ResultSet` and `Connection` stay open throughout `getBinaryStream`/`getCharacterStream` consumption?
+- Have you avoided `Files.readAllBytes`, `ResultSet.getBytes`, and unbounded `ByteArrayOutputStream` for large files?
+- Are `InputStream/Reader/OutputStream/Writer`, `ResultSet`, statement, and connection all wrapped in `try-with-resources`?
+- For multi-step writes, are `commit/rollback`, rollback failures, and indeterminate commit outcomes handled cleanly?
+- Do downloads write to a temp file, verify size/checksum, and clean up on failure?
+- Are request concurrency capped and heap, GC, connection hold time, pool active/pending counts, and DBMS I/O monitored?
+- Do tests cover small, empty, large, Unicode, duplicate-ID, wrong-length, stream-error, and network-error cases?
+- Have you verified whether your real driver actually streams or silently buffers entire LOBs?
+- Have you evaluated object storage if files are too large or downloaded too frequently for the DBMS?
+- Is sensitive data protected via authorization, encryption, and keeping payloads out of logs?
 
-**Ghi nhớ:** Muốn **lưu và đọc tài liệu lớn bằng JDBC**, hãy dùng `PreparedStatement.setBinaryStream(...)` hoặc `setCharacterStream(...)` để truyền nội dung từ `InputStream`/`Reader`; dùng `ResultSet.getBinaryStream(...)` hoặc `getCharacterStream(...)` để nhận lại dữ liệu theo luồng trong khi connection còn mở. Đóng tài nguyên theo đúng vòng đời, dùng transaction và rollback rõ ràng, kiểm tra số byte/checksum, xuất file an toàn qua vùng tạm và đo hành vi driver thật. **Streaming là cách xử lý dữ liệu có kiểm soát, không phải lời hứa mọi JDBC driver sẽ luôn dùng bộ nhớ hằng số.**
+**Remember:** To **store and read large documents in JDBC**, use `PreparedStatement.setBinaryStream(...)` or `setCharacterStream(...)` to stream from `InputStream`/`Reader`, and `ResultSet.getBinaryStream(...)` or `getCharacterStream(...)` to consume chunks while the connection remains open. Close resources in proper lifecycle order, use explicit transactions and rollbacks, verify byte counts/checksums, publish safely via temp files, and measure real driver behavior. **Streaming is a controlled way to process data—never a guarantee that every JDBC driver uses constant memory.**

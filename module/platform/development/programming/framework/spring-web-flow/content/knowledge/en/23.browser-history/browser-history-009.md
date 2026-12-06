@@ -1,69 +1,69 @@
-# Thuộc tính history của transition và các lựa chọn điều hướng
+# The history attribute of transitions and navigation options
 
-> **Chương:** Lịch sử trình duyệt  
+> **Chapter:** Browser History  
 > **Module:** SPRING_WEB_FLOW
 
-Trong module **SPRING_WEB_FLOW**, bạn học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; tổ chức form binding, validation, scope và phiên; tích hợp Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Khi flow chuyển qua nhiều màn hình, người dùng thường dùng nút Back hoặc Forward của trình duyệt để xem lại bước trước. Spring Web Flow hỗ trợ lưu lịch sử của các view-state và cho phép quy định transition nào giữ, loại bỏ hoặc vô hiệu hóa lịch sử đó.
+In the **SPRING_WEB_FLOW** module, you learn how to model multi-step web journeys using states, events, transitions, and subflows; organize form binding, validation, scopes, and sessions; integrate Spring MVC; and test and recover flows when errors occur. As a flow moves across multiple screens, users frequently use the browser's Back or Forward buttons to revisit a previous step. Spring Web Flow supports recording the history of view-states and lets you specify which transitions preserve, discard, or invalidate that history.
 
-Thuộc tính **history** giúp chọn chính sách điều hướng cho từng transition. Bài học này giải thích ba lựa chọn **preserve**, **discard** và **invalidate**, cách phân biệt nút Quay lại trong giao diện với nút Back của trình duyệt, và cách kiểm thử hành vi khi người dùng quay lại, tải lại trang hoặc gửi lại một request cũ.
+The **history** attribute lets you choose the navigation policy for each transition. This lesson explains the three options **preserve**, **discard**, and **invalidate**, how to distinguish an in-UI Back button from the browser's Back button, and how to test behavior when users navigate back, reload pages, or resend an old request.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Spring Web Flow hỗ trợ quay lại các view-state đã đi qua.
-- Phân biệt lịch sử trình duyệt với lịch sử snapshot của flow execution.
-- Cấu hình history="preserve", history="discard" và history="invalidate" trên transition.
-- Chọn chính sách phù hợp cho bước nhập liệu, xác nhận, thanh toán và hoàn tất.
-- Phân biệt event back trong flow với thao tác Back của trình duyệt.
-- Kiểm tra tác động của Back, Forward, Refresh và submit lặp.
-- Thiết kế phục hồi an toàn khi người dùng mở một execution cũ hoặc đã hết hạn.
+- Explain why Spring Web Flow supports returning to previously visited view-states.
+- Distinguish browser history from flow execution snapshot history.
+- Configure `history="preserve"`, `history="discard"`, and `history="invalidate"` on transitions.
+- Choose the appropriate policy for data entry, review, payment, and completion steps.
+- Distinguish a `back` event inside the flow from a browser Back action.
+- Verify the impact of Back, Forward, Refresh, and duplicate submits.
+- Design safe recovery when a user opens an old or expired execution.
 
-## 1. Vì sao flow cần quản lý lịch sử?
+## 1. Why does a flow need to manage history?
 
-Một hành trình web nhiều bước thường có dạng:
+A multi-step web journey typically follows a pattern like:
 
-1. Người dùng nhập thông tin.
-2. Người dùng xem lại dữ liệu.
-3. Người dùng xác nhận.
-4. Ứng dụng xử lý nghiệp vụ và hiển thị kết quả.
+1. The user enters information.
+2. The user reviews the data.
+3. The user confirms.
+4. The application processes business logic and displays the result.
 
-Trong quá trình đó, người dùng có thể nhận ra mình cần sửa thông tin ở bước trước. Nếu trình duyệt Back có thể khôi phục view-state và dữ liệu đã nhập, trải nghiệm sẽ thuận tiện hơn. Tuy nhiên, sau khi người dùng xác nhận thanh toán hoặc hoàn tất một giao dịch, việc quay lại màn hình cũ rồi gửi lại dữ liệu có thể gây nhầm lẫn hoặc tạo request không còn hợp lệ.
+Along the way, the user may realize they need to fix info from an earlier step. If browser Back can restore the view-state and entered data, the experience is smoother. However, once the user confirms a payment or completes a transaction, returning to an old screen and resubmitting data can cause confusion or produce requests that are no longer valid.
 
-Spring Web Flow quản lý các lần thực thi flow và có thể lưu snapshot của view-state để hỗ trợ backtracking. Khi người dùng bấm Back, trình duyệt điều hướng đến một mục lịch sử trước đó; request tiếp theo có thể tham chiếu đến trạng thái thực thi flow tương ứng. Chính sách history quyết định snapshot của view-state được giữ hay bị loại bỏ khi transition rời state đó.
+Spring Web Flow manages flow executions and can save snapshots of view-states to support backtracking. When the user clicks Back, the browser navigates to a previous history entry; the subsequent request can reference the corresponding flow execution state. The history policy determines whether a view-state's snapshot is retained or discarded when a transition leaves that state.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~mermaid
 flowchart TD
-    A[View-state nhập thông tin] -->|next| B[View-state xem lại]
+    A[Data-entry view-state] -->|next| B[Review view-state]
     B -->|back| A
-    B -->|confirm| C[View-state hoàn tất]
-    B -.->|Browser Back nếu history được giữ| A
+    B -->|confirm| C[Completion view-state]
+    B -.->|Browser Back if history preserved| A
 ~~~
 
-Các mũi tên nét liền biểu diễn transition được định nghĩa trong flow. Mũi tên nét đứt biểu diễn thao tác quay lại qua lịch sử view-state của trình duyệt. Đây là hai cơ chế khác nhau và cần được kiểm thử riêng.
+Solid arrows represent transitions defined in the flow. Dashed arrows represent navigating back via the browser's view-state history. These are two different mechanisms and must be tested separately.
 
-## 2. Ba lựa chọn của thuộc tính history
+## 2. Three options of the history attribute
 
-Thuộc tính **history** được cấu hình trên transition của một view-state. Spring Web Flow cung cấp ba chính sách:
+The **history** attribute is configured on a view-state's transition. Spring Web Flow provides three policies:
 
-| Giá trị | Tác dụng khi rời view-state | Khi nào phù hợp |
+| Value | Effect when leaving the view-state | When appropriate |
 |---|---|---|
-| **preserve** | Giữ lịch sử của view-state để hỗ trợ backtracking. Đây là hành vi mặc định nếu không chỉ định chính sách khác. | Các bước nhập liệu hoặc xem lại mà người dùng có thể cần quay lại. |
-| **discard** | Loại bỏ lịch sử của view-state đang rời đi, ngăn quay lại view đó qua lịch sử flow. | Bước tạm thời hoặc bước mà việc quay lại không còn phù hợp. |
-| **invalidate** | Vô hiệu hóa lịch sử của view-state đang rời đi cùng tất cả view-state đã hiển thị trước đó. | Điểm không thể quay lại, chẳng hạn sau khi xác nhận một giao dịch. |
+| **preserve** | Retains the view-state's history to support backtracking. This is the default behavior if no other policy is specified. | Data entry or review steps where users may need to go back. |
+| **discard** | Discards the history of the view-state being exited, preventing returning to that view via flow history. | Temporary steps or steps where returning is no longer appropriate. |
+| **invalidate** | Invalidates the history of the view-state being exited along with all previously displayed view-states. | A point of no return, such as after confirming a transaction. |
 
-Điểm khác nhau quan trọng giữa **discard** và **invalidate** là phạm vi:
+The key difference between **discard** and **invalidate** is scope:
 
-- discard loại bỏ lịch sử của view-state đang rời.
-- invalidate loại bỏ lịch sử của view-state đó và tất cả view-state trước đó trong hành trình.
+- discard removes the history of the view-state being exited.
+- invalidate removes the history of that view-state and all preceding view-states in the journey.
 
-Không nên hiểu invalidate là xóa toàn bộ lịch sử duyệt web của trình duyệt hoặc xóa lịch sử của các tab khác. Đây là chính sách lịch sử backtracking do Spring Web Flow quản lý cho flow execution.
+Do not interpret invalidate as clearing the browser's entire browsing history or clearing history in other tabs. It is a backtracking history policy managed by Spring Web Flow for the flow execution.
 
-## 3. preserve: giữ khả năng quay lại
+## 3. preserve: keeping the ability to go back
 
-Nếu không khai báo thuộc tính history, Spring Web Flow mặc định giữ lịch sử view-state để người dùng có thể quay lại bằng nút Back. Có thể ghi rõ preserve để người đọc flow thấy chủ đích:
+If the history attribute is omitted, Spring Web Flow preserves view-state history by default so users can go back with the Back button. You can write preserve explicitly to make the intent clear to readers of the flow:
 
 ~~~xml
 <view-state id="enterBooking" model="booking">
@@ -78,20 +78,20 @@ Nếu không khai báo thuộc tính history, Spring Web Flow mặc định gi�
 </view-state>
 ~~~
 
-Ở đây, người dùng có thể đi từ enterBooking sang reviewBooking. Lịch sử của bước nhập được giữ để hỗ trợ backtracking. Nút Back của trình duyệt có thể đưa người dùng về view-state trước đó theo snapshot mà flow đã lưu.
+Here, the user can move from enterBooking to reviewBooking. The entry step's history is retained to support backtracking. The browser's Back button can take the user back to the prior view-state according to the snapshot saved by the flow.
 
-Chính sách preserve thường phù hợp với:
+The preserve policy is typically appropriate for:
 
-- Form nhập liệu nhiều bước.
-- Màn hình xem lại trước khi gửi.
-- Bộ lọc tìm kiếm mà người dùng có thể muốn điều chỉnh.
-- Các bước chưa tạo ra tác động nghiệp vụ không thể đảo ngược.
+- Multi-step input forms.
+- Review screens before submission.
+- Search filters that users may want to adjust.
+- Steps that have not yet produced irreversible business effects.
 
-Khi quay lại, hãy xác nhận dữ liệu được khôi phục đúng như mong đợi. Spring Web Flow có cơ chế snapshot cho flow execution; việc dữ liệu cụ thể được khôi phục còn phụ thuộc dữ liệu có nằm trong scope được quản lý và cách ứng dụng binding model.
+When going back, verify that data is restored as expected. Spring Web Flow has a snapshot mechanism for flow executions; whether specific data is restored also depends on whether the data lives in a managed scope and how the application binds the model.
 
-### Nút Back trong giao diện và nút Back của trình duyệt
+### In-UI Back button vs. browser Back button
 
-Nút Back do ứng dụng tạo ra thường gửi một event như **back**. Event đó phải có transition tương ứng trong view-state:
+An application-provided Back button typically emits an event such as **back**. That event must have a matching transition in the view-state:
 
 ~~~xml
 <view-state id="reviewBooking" model="booking">
@@ -99,23 +99,23 @@ Nút Back do ứng dụng tạo ra thường gửi một event như **back**. Ev
 </view-state>
 ~~~
 
-Trong view, nút có thể phát event back:
+In the view, a button can emit the back event:
 
 ~~~html
 <button type="submit" name="_eventId_back" value="back">
-    Quay lại bước nhập
+    Back to entry step
 </button>
 ~~~
 
-Nút này gửi request đến flow execution hiện tại. Nó là một event nghiệp vụ được flow xử lý và có thể chạy action hoặc validation theo cấu hình transition.
+This button sends a request to the current flow execution. It is a business event processed by the flow and can run actions or validation depending on the transition configuration.
 
-Nút Back của trình duyệt đi qua lịch sử điều hướng của browser và có thể khôi phục snapshot trước đó. Nó không nhất thiết gửi event có id back. Vì thế, hai thao tác có thể cho kết quả khác nhau: event back đi theo transition được khai báo; browser Back đi theo chính sách lịch sử của flow execution.
+The browser's Back button traverses browser navigation history and may restore an earlier snapshot. It does not necessarily send an event with id back. Thus, the two operations can yield different results: the back event follows the declared transition; browser Back follows the flow execution's history policy.
 
-## 4. discard: loại bỏ lịch sử của một view-state
+## 4. discard: removing history of a single view-state
 
-Dùng **history="discard"** khi người dùng không nên quay lại view-state vừa rời đi, nhưng các bước trước đó vẫn có thể còn giá trị để backtracking.
+Use **history="discard"** when the user should not return to the view-state just exited, while earlier steps may still be worth keeping for backtracking.
 
-Ví dụ, sau khi người dùng hủy một bước chọn phương thức giao hàng, ứng dụng muốn bỏ màn hình lựa chọn vừa rời đi:
+For example, after a user cancels a delivery-method selection step, the application wants to drop the selection screen just left:
 
 ~~~xml
 <view-state id="chooseDelivery" model="deliveryForm">
@@ -128,21 +128,21 @@ Ví dụ, sau khi người dùng hủy một bước chọn phương thức giao
 </view-state>
 ~~~
 
-Khi transition cancel được thực hiện, lịch sử của view-state reviewDelivery bị loại bỏ. Các view-state trước đó không bị xóa toàn bộ như chính sách invalidate.
+When the cancel transition executes, the history of the reviewDelivery view-state is discarded. Prior view-states are not wiped wholesale as under the invalidate policy.
 
-discard phù hợp khi:
+discard is appropriate when:
 
-- Một view chỉ có ý nghĩa trong một đoạn ngắn của flow.
-- Người dùng đã rời một bước và dữ liệu ở bước đó không còn nên được khôi phục qua browser Back.
-- Ứng dụng đã chuyển sang một nhánh thay thế và không muốn người dùng quay lại đúng màn hình vừa rời.
+- A view only makes sense during a short segment of the flow.
+- The user has left a step and data on that step should no longer be restored via browser Back.
+- The application switched to an alternative branch and does not want the user returning to the exact screen just exited.
 
-Không dùng discard như cách xóa dữ liệu nghiệp vụ. Nó điều chỉnh lịch sử backtracking, không xóa bản ghi trong cơ sở dữ liệu, không xóa đối tượng khỏi flow scope và không thay thế việc dọn dữ liệu tạm. Nếu dữ liệu không còn cần thiết, hãy xử lý scope hoặc model riêng.
+Do not use discard as a way to delete business data. It adjusts backtracking history; it does not delete database records, remove objects from flow scope, or replace temporary-data cleanup. If data is no longer needed, handle the scope or model explicitly.
 
-## 5. invalidate: đánh dấu điểm không thể quay lại
+## 5. invalidate: marking a point of no return
 
-Dùng **history="invalidate"** khi flow đã vượt qua một điểm mà các view-state trước đó không còn được phép khôi phục qua cơ chế backtracking của flow.
+Use **history="invalidate"** when the flow crosses a point beyond which prior view-states are no longer allowed to be restored via the flow's backtracking mechanism.
 
-Ví dụ, sau khi xác nhận đặt chỗ, ứng dụng chuyển sang màn hình hoàn tất:
+For example, after confirming a booking, the application moves to the completion screen:
 
 ~~~xml
 <view-state id="reviewBooking" model="booking">
@@ -160,35 +160,35 @@ Ví dụ, sau khi xác nhận đặt chỗ, ứng dụng chuyển sang màn hìn
 </view-state>
 ~~~
 
-Khi event confirm được xử lý và transition rời reviewBooking, lịch sử của view-state hiện tại cùng các view-state đã hiển thị trước đó được vô hiệu hóa. Người dùng không thể dùng lịch sử backtracking của flow để quay lại các bước đó như trước.
+When the confirm event is processed and the transition leaves reviewBooking, the history of the current view-state and all previously shown view-states is invalidated. Users can no longer use flow backtracking history to return to those steps as before.
 
-invalidate thường phù hợp với:
+invalidate is typically suitable for:
 
-- Xác nhận đơn hàng đã được ghi nhận.
-- Hoàn tất thanh toán hoặc gửi yêu cầu không thể hủy bằng cách quay lại form.
-- Chuyển qua một ranh giới nghiệp vụ mà dữ liệu trước đó không còn là trạng thái có thể tiếp tục.
-- Các bước hoàn tất quy trình mà ứng dụng muốn người dùng bắt đầu một flow mới nếu cần thao tác khác.
+- Confirming that an order has been recorded.
+- Completing a payment or submitting a request that cannot be undone by going back to the form.
+- Crossing a business boundary where earlier data is no longer a resumable state.
+- Process-completion steps where the application wants the user to start a new flow if another operation is needed.
 
-Hãy dùng invalidate đúng thời điểm. Nếu đặt quá sớm, người dùng có thể mất khả năng sửa dữ liệu trước khi xác nhận. Nếu đặt quá muộn, người dùng có thể quay lại các màn hình cũ sau khi nghiệp vụ đã hoàn tất.
+Apply invalidate at the right moment. Placed too early, users lose the ability to edit data before confirming. Placed too late, users can return to old screens after the business action has already completed.
 
-### invalidate không phải cơ chế chống gian lận
+### invalidate is not an anti-fraud mechanism
 
-Việc vô hiệu hóa lịch sử flow không thay thế kiểm tra quyền, kiểm tra trạng thái đơn hàng hoặc chống submit trùng. Client vẫn có thể gửi request thủ công hoặc một request cũ; service nghiệp vụ phải xác minh trạng thái hiện tại và đảm bảo thao tác ghi có tính an toàn khi được gọi lại.
+Invalidating flow history does not replace authorization checks, order status checks, or duplicate-submit prevention. Clients can still manually send requests or replay old ones; business services must verify current status and ensure write operations are safe when called again.
 
-## 6. Chọn chính sách theo từng transition
+## 6. Choosing a policy per transition
 
-Hãy chọn history dựa trên khả năng quay lại mà nghiệp vụ cho phép:
+Choose history based on what backward navigation business rules allow:
 
-| Tình huống | Chính sách gợi ý | Lý do |
+| Scenario | Suggested policy | Reason |
 |---|---|---|
-| Nhập thông tin cá nhân | preserve | Người dùng có thể quay lại để sửa. |
-| Xem lại đơn trước khi xác nhận | preserve | Chưa phát sinh tác động không thể đảo ngược. |
-| Rời màn hình trung gian đã bỏ | discard | Không cần khôi phục view vừa rời, nhưng các bước trước có thể vẫn hữu ích. |
-| Xác nhận thanh toán thành công | invalidate | Các bước nhập và xác nhận trước đó không còn là trạng thái có thể tiếp tục. |
-| Hiển thị kết quả hoàn tất | Tùy transition tiếp theo | Đây là view mới; chính sách được quyết định ở transition khi rời view này. |
-| Hủy flow và về trang danh sách | Tùy mục tiêu | Dùng discard nếu chỉ bỏ view hiện tại; dùng invalidate nếu cần chặn backtracking về toàn bộ hành trình trước. |
+| Entering personal details | preserve | Users can go back to edit. |
+| Reviewing order before confirming | preserve | No irreversible effect has occurred yet. |
+| Leaving a skipped intermediate screen | discard | No need to restore the exited view, though earlier steps may still be useful. |
+| Payment confirmed successfully | invalidate | Prior entry and confirmation steps are no longer resumable states. |
+| Displaying completion result | Depends on next transition | This is a new view; policy is decided on the transition leaving this view. |
+| Canceling flow and returning to list page | Depends on goal | Use discard to drop only the current view; use invalidate to block backtracking across the entire prior journey. |
 
-Ví dụ kết hợp cả ba chính sách:
+Example combining all three policies:
 
 ~~~xml
 <view-state id="enterDetails" model="booking">
@@ -206,126 +206,126 @@ Ví dụ kết hợp cả ba chính sách:
 </view-state>
 ~~~
 
-Trong flow này:
+In this flow:
 
-- next giữ lịch sử bước nhập để người dùng có thể quay lại.
-- back là event do giao diện phát ra và chuyển về bước nhập.
-- cancel loại bỏ lịch sử của view review khi rời nó.
-- confirm vô hiệu hóa lịch sử của review và các view trước đó.
+- next preserves history of the entry step so users can go back.
+- back is a UI-emitted event transitioning back to the entry step.
+- cancel discards the review view's history upon leaving it.
+- confirm invalidates the history of review and preceding views.
 
-Hãy nhớ rằng history là thuộc tính của transition trên view-state. Không đặt history trên nút HTML hoặc coi đây là thuộc tính chung của action-state. Nếu cần thay đổi lịch sử từ logic nằm trong action-state, hãy xem xét lại cấu trúc flow để đặt chính sách trên transition rời view-state phù hợp; không giả định action-state hỗ trợ cùng thuộc tính này.
+Remember that history is an attribute of a transition on a view-state. Do not place history on HTML buttons or assume it is a general attribute of action-states. If history needs to change based on logic in an action-state, reconsider the flow structure so the policy sits on the transition leaving the appropriate view-state; do not assume action-states support this same attribute.
 
-## 7. Ảnh hưởng đến dữ liệu, scope và trạng thái nghiệp vụ
+## 7. Impact on data, scopes, and business state
 
-Lịch sử điều hướng và dữ liệu trong flow có liên quan nhưng không đồng nhất.
+Navigation history and flow data are related, yet not identical.
 
-| Thành phần | Vai trò | Khi dùng discard/invalidate |
+| Component | Role | When using discard/invalidate |
 |---|---|---|
-| Browser history | Các mục điều hướng mà trình duyệt ghi nhận | Trình duyệt vẫn có thể giữ mục URL cũ; flow có thể không còn cho phép khôi phục view-state tương ứng. |
-| Flow execution history | Snapshot của các view-state trong execution | Snapshot được giữ, loại bỏ hoặc vô hiệu hóa theo history policy. |
-| flowScope | Dữ liệu tồn tại trong vòng đời flow | Không tự động bị xóa chỉ vì history bị discard hoặc invalidate. |
-| viewScope | Dữ liệu gắn với view-state | Vòng đời phụ thuộc view-state và việc flow chuyển trạng thái; không nên dùng history policy như lệnh xóa dữ liệu. |
-| Database/service | Trạng thái nghiệp vụ bền vững | Không bị thay đổi chỉ bởi history policy; service phải kiểm tra và ghi dữ liệu theo transaction. |
+| Browser history | Navigation entries recorded by the browser | The browser may still hold old URL entries; the flow may no longer allow restoring the corresponding view-state. |
+| Flow execution history | Snapshots of view-states in the execution | Snapshots are retained, discarded, or invalidated per the history policy. |
+| flowScope | Data living for the flow lifecycle | Not automatically cleared merely because history was discarded or invalidated. |
+| viewScope | Data bound to a view-state | Lifecycle depends on the view-state and flow transitions; do not treat history policy as a data-deletion command. |
+| Database/service | Durable business state | Unchanged solely by history policy; services must verify and write data transactionally. |
 
-Ví dụ, flow có thể đã lưu booking vào flowScope. Nếu transition dùng history="invalidate", điều đó không tự động xóa booking khỏi flowScope hay hủy bản ghi trong database. Nếu muốn xóa dữ liệu tạm sau khi hoàn tất, hãy thực hiện rõ ràng bằng action hoặc lifecycle phù hợp.
+For instance, the flow may have saved a booking in flowScope. If a transition uses history="invalidate", that does not automatically delete the booking from flowScope or cancel the database record. If you want to clear temporary data after completion, do so explicitly with an action or appropriate lifecycle hook.
 
-Ngược lại, nếu người dùng quay lại một snapshot được giữ bằng preserve, ứng dụng cần biết dữ liệu nào được khôi phục và dữ liệu nào cần tải lại. Thông tin có thể đã thay đổi ở hệ thống bên ngoài; đừng dùng snapshot cũ như bằng chứng rằng giá, tồn kho, quyền hoặc trạng thái nghiệp vụ vẫn còn hiệu lực.
+Conversely, if the user returns to a snapshot kept via preserve, the application needs to know which data is restored and which data must be reloaded. Information may have changed in external systems; never treat an old snapshot as proof that prices, inventory, permissions, or business status are still valid.
 
-## 8. Browser Back, Forward và Refresh
+## 8. Browser Back, Forward, and Refresh
 
 ### Browser Back
 
-Khi người dùng bấm Back, trình duyệt quay về mục điều hướng trước. Nếu mục đó tương ứng với một view-state history còn được giữ, Spring Web Flow có thể khôi phục trạng thái flow tương ứng. Nếu history đã discard hoặc invalidate, request quay lại có thể không khôi phục được state đó; hành vi cụ thể còn phụ thuộc phiên bản framework, execution repository và trạng thái phiên.
+When the user clicks Back, the browser navigates to the previous history entry. If that entry corresponds to a retained view-state history, Spring Web Flow can restore the matching flow state. If history was discarded or invalidated, the return request may fail to restore that state; exact behavior depends on framework version, execution repository, and session state.
 
-Không nên khẳng định rằng trình duyệt sẽ không thể hiển thị trang cũ. Browser cache có thể hiển thị nội dung đã lưu. Điều cần kiểm tra là request tiếp theo có được flow chấp nhận và có thực hiện được thao tác nghiệp vụ hay không.
+Do not assert that the browser will be unable to display the old page. Browser caches may still display saved content. What must be verified is whether subsequent requests are accepted by the flow and can perform business operations.
 
 ### Browser Forward
 
-Sau khi Back, người dùng có thể bấm Forward để quay lại mục lịch sử tiếp theo. Nếu flow execution đã thay đổi hoặc history không còn hợp lệ, request Forward có thể không tiếp tục được theo trạng thái cũ. Ứng dụng cần có cách xử lý rõ ràng cho execution hết hạn hoặc không hợp lệ.
+After clicking Back, the user may click Forward to return to the next history entry. If the flow execution has already changed or history is no longer valid, the Forward request may be unable to resume under the old state. The application needs clear handling for expired or invalid executions.
 
 ### Refresh
 
-Spring Web Flow thường sử dụng redirect phía client khi vào view-state. Khi một request vẫn ở cùng view-state, cơ chế redirect sau xử lý cũng giúp hạn chế cảnh báo gửi lại POST khi người dùng refresh. Hành vi chính xác phụ thuộc loại request, Ajax/embedded mode và cấu hình flow.
+Spring Web Flow typically uses client-side redirects when entering a view-state. When a request stays in the same view-state, post-processing redirects also help limit POST resubmission warnings when users refresh. Exact behavior depends on request type, Ajax/embedded mode, and flow configuration.
 
-Khi kiểm thử Refresh, xác nhận thao tác lưu hoặc thanh toán không bị thực hiện lặp. Redirect không thay thế idempotency của service. Với thao tác ghi quan trọng, hãy dùng transaction, khóa hoặc mã yêu cầu duy nhất phù hợp để chống xử lý trùng.
+When testing Refresh, verify save or payment operations do not execute repeatedly. Redirects do not replace service idempotency. For critical write operations, use transactions, locks, or an appropriate unique request ID to prevent duplicate processing.
 
-### Back sau khi submit
+### Back after submit
 
-Một request gửi form có thể thay đổi dữ liệu hoặc gọi service. Khi người dùng quay lại một snapshot cũ, dữ liệu hiển thị có thể là dữ liệu tại thời điểm snapshot được tạo. Service cần kiểm tra trạng thái hiện hành trước khi cho phép submit lần nữa.
+A form submission request may mutate data or call services. When a user returns to an old snapshot, displayed data may reflect the moment that snapshot was taken. Services must check current status before allowing another submit.
 
-## 9. Xử lý execution cũ và trạng thái không hợp lệ
+## 9. Handling old executions and invalid states
 
-Một URL flow execution có thể được giữ trong lịch sử trình duyệt, bookmark hoặc một tab khác. Sau khi flow kết thúc, hết hạn hoặc bị loại bỏ khỏi repository, request đến URL đó có thể không còn hợp lệ.
+A flow execution URL can remain in browser history, bookmarks, or another tab. After the flow ends, expires, or is evicted from the repository, requests to that URL may no longer be valid.
 
-Ứng dụng nên xác định hành vi phục hồi:
+The application should define recovery behavior:
 
-- Hiển thị thông báo rằng hành trình đã kết thúc hoặc hết hạn.
-- Đưa người dùng về trang bắt đầu phù hợp.
-- Hướng dẫn khởi chạy flow mới khi họ cần thao tác lại.
-- Tra cứu trạng thái nghiệp vụ hiện tại trước khi cho phép tạo một yêu cầu mới.
-- Tránh tiết lộ dữ liệu của execution cũ cho người dùng không còn quyền truy cập.
+- Display a message that the journey has ended or expired.
+- Direct the user back to an appropriate starting page.
+- Guide launching a new flow when they need to act again.
+- Query current business status before allowing a new request to be created.
+- Avoid exposing old execution data to users who no longer have access.
 
-Không tự ghép hoặc sửa flow execution key để ép flow quay lại state mong muốn. Execution key là thông tin điều phối, không phải bằng chứng phân quyền. Các thao tác nhạy cảm vẫn phải xác thực người dùng và kiểm tra quyền trên tài nguyên.
+Never assemble or modify flow execution keys to force a flow back to a desired state. An execution key is orchestration metadata, not proof of authorization. Sensitive operations must still authenticate the user and verify resource permissions.
 
-## 10. Kiểm thử chính sách history
+## 10. Testing history policies
 
-Hãy kiểm thử theo cả đường đi bình thường và các thao tác trình duyệt. Có thể dùng bảng kịch bản:
+Test both normal paths and browser actions. You can use a scenario table:
 
-| Kịch bản | Cách thực hiện | Kết quả cần xác nhận |
+| Scenario | How to execute | Expected result to verify |
 |---|---|---|
-| Preserve | Đi từ view A sang B rồi bấm Back | Flow khôi phục view A theo snapshot đã giữ. |
-| Discard | Rời view B bằng transition history="discard", sau đó bấm Back | View B không còn được khôi phục qua lịch sử flow; các view trước đó có thể vẫn còn tùy history. |
-| Invalidate | Rời view B bằng transition history="invalidate", sau đó bấm Back | View B và các view trước đó không còn được khôi phục qua lịch sử flow. |
-| Event back | Bấm nút Quay lại trong giao diện | Flow xử lý event back theo transition được khai báo. |
-| Forward sau Back | Bấm Back rồi Forward | Xác nhận execution và view hiện tại vẫn hợp lệ theo chính sách. |
-| Refresh | Refresh sau khi vào view-state | Không thực hiện lại thao tác ghi ngoài ý muốn. |
-| Submit lặp | Double-click nút xác nhận hoặc gửi lại request | Service không tạo giao dịch trùng. |
-| Execution hết hạn | Mở URL flow cũ trong tab khác | Ứng dụng hiển thị phục hồi phù hợp, không làm lộ dữ liệu. |
+| Preserve | Go from view A to B then click Back | Flow restores view A from the retained snapshot. |
+| Discard | Leave view B via `history="discard"` transition, then click Back | View B is no longer restorable via flow history; earlier views may remain depending on history. |
+| Invalidate | Leave view B via `history="invalidate"` transition, then click Back | View B and preceding views are no longer restorable via flow history. |
+| Back event | Click the in-UI Back button | Flow processes the `back` event per declared transition. |
+| Forward after Back | Click Back then Forward | Verify current execution and view remain valid per policy. |
+| Refresh | Refresh after entering view-state | Does not re-execute unintended write operations. |
+| Duplicate submit | Double-click confirm button or resend request | Service creates no duplicate transactions. |
+| Expired execution | Open old flow URL in another tab | Application shows appropriate recovery, leaks no data. |
 
-Trong test tích hợp Spring Web Flow, khởi chạy flow, gửi event theo từng transition và xác nhận state. Đối với browser Back/Forward thực tế, cần kiểm thử trình duyệt đầu cuối vì test ở tầng flow execution không mô phỏng đầy đủ lịch sử của browser.
+In Spring Web Flow integration tests, start the flow, send events for each transition, and assert state. For real browser Back/Forward, end-to-end browser testing is needed because flow-execution-level tests do not fully simulate browser history.
 
-Khi dùng trình duyệt, mở Developer Tools và quan sát Network:
+When using a browser, open Developer Tools and inspect Network:
 
-1. Ghi lại URL và request của từng view-state.
-2. Xác định redirect được trả về sau mỗi transition.
-3. Quan sát request khi bấm Back hoặc Forward.
-4. Kiểm tra request có tiếp tục đúng flow execution hay bị từ chối.
-5. Xác nhận action/service không bị gọi lại ngoài ý muốn.
-6. Kiểm tra dữ liệu hiển thị sau khi khôi phục snapshot.
+1. Record the URL and request of each view-state.
+2. Identify redirects returned after each transition.
+3. Observe requests when clicking Back or Forward.
+4. Check whether requests resume the right flow execution or get rejected.
+5. Verify actions/services are not invoked again unexpectedly.
+6. Check displayed data after snapshot restoration.
 
-Không ghi flow execution key, cookie session hoặc thông tin cá nhân đầy đủ vào báo cáo kiểm thử.
+Do not record full flow execution keys, session cookies, or personal information in test reports.
 
-## 11. Lỗi thường gặp
+## 11. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Fix direction |
 |---|---|---|
-| Browser Back quay lại form đã xác nhận | Transition chưa dùng invalidate hoặc policy đặt sai transition | Đặt history="invalidate" trên transition rời view-state tại điểm xác nhận. |
-| Back không quay lại được bước cần sửa | Dùng discard hoặc invalidate quá sớm | Đổi sang preserve ở các bước còn cho phép sửa. |
-| Chỉ mất một view nhưng vẫn quay lại được các bước trước | Dùng discard | Đây là phạm vi dự kiến; dùng invalidate nếu cần loại bỏ toàn bộ history trước đó. |
-| Dữ liệu vẫn còn sau invalidate | History policy không xóa flowScope hoặc database | Dọn dữ liệu tạm riêng; quản lý bản ghi qua service. |
-| Bấm nút Quay lại nhưng không chuyển state | Event id không khớp transition | Kiểm tra tên event trong form và thuộc tính on. |
-| Back hiển thị trang cũ nhưng submit bị lỗi | Browser cache còn nội dung, execution đã bị discard/invalidate hoặc hết hạn | Kiểm tra request mới và hiển thị thông báo phục hồi phù hợp. |
-| Refresh làm action ghi chạy nhiều lần | Thiết kế service không chống xử lý lặp | Dùng cơ chế idempotency và kiểm tra trạng thái trước khi ghi. |
-| Chính sách không có tác dụng | Đặt history trên phần tử không hỗ trợ hoặc sai transition | Đặt history trên transition của view-state thực sự được thực hiện. |
+| Browser Back returns to an already confirmed form | Transition did not use invalidate or policy set on wrong transition | Place `history="invalidate"` on the transition leaving the view-state at confirmation. |
+| Back cannot return to a step needing edits | Used discard or invalidate too early | Change to preserve on steps where editing is still allowed. |
+| Only one view lost while earlier steps remain reachable | Used discard | That is the expected scope; use invalidate to drop all prior history. |
+| Data still remains after invalidate | History policy does not clear flowScope or database | Clean temporary data separately; manage records through services. |
+| Clicking Back button does not change state | Event id does not match transition | Check event name in form and `on` attribute. |
+| Back shows old page yet submit errors | Browser cache holds content while execution was discarded/invalidated or expired | Check new request and display an appropriate recovery message. |
+| Refresh runs write action multiple times | Service design lacks duplicate protection | Use idempotency and check status before writing. |
+| Policy has no effect | Placed history on unsupported element or wrong transition | Place history on the transition of the view-state actually executed. |
 
-Khi điều tra, hãy xác định chính xác transition nào đã được chọn, history policy trên transition đó, flow execution còn tồn tại không và service đã thực hiện tác động gì. Không kết luận chỉ dựa trên việc trình duyệt có hiển thị lại một trang cũ hay không.
+When investigating, identify the exact transition chosen, the history policy on that transition, whether the flow execution still exists, and what side effects the service performed. Do not draw conclusions solely from whether the browser redisplays an old page.
 
-## 12. Checklist thiết kế điều hướng
+## 12. Navigation design checklist
 
-- [ ] Đã xác định bước nào người dùng được phép quay lại.
-- [ ] Các bước nhập liệu và xem lại cần backtracking dùng preserve hoặc mặc định preserve.
-- [ ] Dùng discard khi chỉ muốn loại bỏ lịch sử của view-state vừa rời.
-- [ ] Dùng invalidate tại điểm không thể quay lại và cần vô hiệu hóa các view trước đó.
-- [ ] History policy được đặt trên đúng transition của view-state.
-- [ ] Nút Back trong giao diện có event id và transition riêng.
-- [ ] Không nhầm browser Back với event back của flow.
-- [ ] Không coi history policy là cơ chế xóa flowScope hoặc dữ liệu database.
-- [ ] Service xác minh trạng thái nghiệp vụ và quyền trước thao tác nhạy cảm.
-- [ ] Refresh, Forward, submit lặp và execution hết hạn đã được kiểm thử.
-- [ ] Người dùng nhận được hướng dẫn rõ ràng khi flow execution cũ không còn hợp lệ.
+- [ ] Identified which steps users are allowed to return to.
+- [ ] Entry and review steps needing backtracking use preserve or default preserve.
+- [ ] Use discard when wanting to drop only the history of the view-state just exited.
+- [ ] Use invalidate at points of no return where prior views must be invalidated.
+- [ ] History policies are placed on the right view-state transitions.
+- [ ] In-UI Back buttons have dedicated event ids and transitions.
+- [ ] Do not confuse browser Back with the flow's `back` event.
+- [ ] Do not treat history policies as mechanisms to wipe flowScope or database data.
+- [ ] Services verify business state and permissions before sensitive operations.
+- [ ] Refresh, Forward, duplicate submits, and expired executions have been tested.
+- [ ] Users receive clear guidance when an old flow execution is no longer valid.
 
-## Kết luận
+## Conclusion
 
-Thuộc tính **history** cho phép Spring Web Flow điều khiển backtracking theo từng transition của view-state. **preserve** giữ lịch sử để hỗ trợ quay lại, **discard** loại bỏ lịch sử của view-state đang rời, còn **invalidate** vô hiệu hóa view-state đó cùng các view trước đó. Hãy chọn chính sách theo ranh giới nghiệp vụ, phân biệt event back với nút Back của trình duyệt và kiểm thử cả snapshot, session lẫn tác động của service để hành trình nhiều bước có thể điều hướng và phục hồi đúng cách.
+The **history** attribute lets Spring Web Flow control backtracking per view-state transition. **preserve** retains history to support going back, **discard** drops the history of the view-state being exited, and **invalidate** invalidates that view-state along with all preceding views. Choose policies according to business boundaries, distinguish the `back` event from the browser's Back button, and test snapshots, sessions, and service side effects so multi-step journeys navigate and recover properly.
 
-**Tài liệu tham khảo:** [Spring Web Flow Reference Guide – View backtracking](https://docs.spring.io/spring-webflow/docs/2.4.x/reference/htmlsingle/), mục 5.15.
+**Reference:** [Spring Web Flow Reference Guide – View backtracking](https://docs.spring.io/spring-webflow/docs/2.4.x/reference/htmlsingle/), section 5.15.

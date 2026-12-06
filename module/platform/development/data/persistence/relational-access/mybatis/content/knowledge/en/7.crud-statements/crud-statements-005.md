@@ -1,92 +1,92 @@
-# Cập nhật một phần hoặc toàn bộ các trường được phép
+# Updating Partial or All Allowed Fields
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Câu lệnh CRUD** của module **MYBATIS**, UPDATE cần thể hiện rõ những cột được phép thay đổi và ý nghĩa của từng giá trị đầu vào. “Cập nhật toàn bộ” không nhất thiết là ghi lại mọi cột của bảng, còn “cập nhật một phần” không đơn giản là bỏ qua mọi giá trị null.
+In the **CRUD Statements** chapter of the **MYBATIS** module, an `UPDATE` must clearly express which columns are allowed to change and what each input value means. "Full update" does not necessarily mean rewriting every column in the table, and "partial update" is not simply skipping every null value.
 
-MyBatis cho phép chủ động viết SQL, bind tham số Java và sử dụng SQL động để tạo tập cột SET phù hợp. Lập trình viên vẫn phải xác định hợp đồng dữ liệu, điều kiện WHERE, quyền sửa trường và ranh giới giao dịch.
+MyBatis allows you to explicitly write SQL, bind Java parameters, and use dynamic SQL to build the appropriate `SET` column list. Developers still must define the data contract, `WHERE` condition, field-edit permissions, and transaction boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thay thế toàn bộ nhóm trường được phép với cập nhật một tập con.
-- Thiết kế đầu vào có thể biểu diễn “không gửi”, “gửi giá trị” và “yêu cầu xóa giá trị”.
-- Dùng thẻ `set` cho UPDATE động mà không tạo dấu phẩy thừa.
-- Chặn yêu cầu rỗng và tránh cập nhật các trường ngoài quyền sửa.
-- Kiểm tra số dòng ảnh hưởng và dùng version để phát hiện cập nhật cạnh tranh.
+- Distinguish replacing the entire set of allowed fields from updating a subset.
+- Design inputs that can express "not sent," "value sent," and "request to clear value."
+- Use the `set` element for dynamic `UPDATE`s without producing trailing commas.
+- Reject empty requests and avoid updating fields outside edit permissions.
+- Check affected row counts and use a version column to detect concurrent updates.
 
-Các ví dụ dùng MyBatis 3 với SqlSession thuần và giao dịch JDBC thông thường. Khi tích hợp Spring Boot/MyBatis-Spring, ranh giới giao dịch phải được điều phối theo cơ chế Spring tương ứng.
+The examples use MyBatis 3 with standalone `SqlSession` and standard JDBC transactions. When integrating Spring Boot/MyBatis-Spring, transaction boundaries must be coordinated through the corresponding Spring mechanism.
 
-## 2. “Toàn bộ” phải có một phạm vi xác định
+## 2. "All" Must Have a Defined Scope
 
-Giả sử bảng `app_user` có:
+Suppose the `app_user` table has:
 
-| Cột | Vai trò | Ai được quyết định thay đổi trong ví dụ? |
+| Column | Role | Who Decides Changes in the Example? |
 | --- | --- | --- |
-| `id` | Định danh người dùng | Dùng làm điều kiện, không phải nội dung sửa |
-| `tenant_id` | Phạm vi dữ liệu | Nguồn ngữ cảnh đã được ứng dụng xác thực |
-| `display_name` | Tên hiển thị | Cho phép sửa |
-| `email` | Email liên hệ, có thể NULL | Cho phép sửa |
-| `role_code` | Quyền của người dùng | Không thuộc API sửa hồ sơ này |
-| `created_at` | Thời điểm tạo | Không thuộc nội dung sửa |
-| `updated_at` | Thời điểm cập nhật | SQL/ứng dụng quản lý |
-| `version` | Kiểm soát cập nhật cạnh tranh | SQL và quy tắc giao dịch quản lý |
+| `id` | User identifier | Used as condition, not editable content |
+| `tenant_id` | Data scope | Context source authenticated by the application |
+| `display_name` | Display name | Allowed to edit |
+| `email` | Contact email, nullable | Allowed to edit |
+| `role_code` | User role | Not part of this profile-editing API |
+| `created_at` | Creation timestamp | Not editable content |
+| `updated_at` | Update timestamp | Managed by SQL/application |
+| `version` | Concurrency control | Managed by SQL and transaction rules |
 
-Trong bài, “toàn bộ các trường được phép” là **display_name và email**. Nó không bao gồm role_code, tenant_id hay created_at.
+In this lesson, "all allowed fields" means **display_name and email**. It does not include `role_code`, `tenant_id`, or `created_at`.
 
-Không lấy một Map tùy ý từ request rồi dùng các key làm tên cột SET. Các tên cột được ghi sẵn trong Mapper XML là danh sách cho phép dễ kiểm tra và review.
+Do not accept an arbitrary `Map` from a request and use its keys as `SET` column names. Hardcoded column names in Mapper XML serve as an easy-to-inspect and reviewable allowlist.
 
-Các điều kiện tenant và quyền truy cập cũng phải có nguồn đáng tin cậy. Thêm `tenant_id = #{tenantId}` không tự xác nhận người gọi được phép lựa chọn bất kỳ tenantId nào.
+Tenant and access-control conditions must also come from trusted sources. Adding `tenant_id = #{tenantId}` does not authenticate whether the caller is permitted to pick any `tenantId`.
 
-## 3. Hai hợp đồng cập nhật
+## 3. Two Update Contracts
 
-### 3.1. Thay thế toàn bộ nhóm trường được phép
+### 3.1. Replacing All Allowed Fields
 
-Yêu cầu cung cấp trạng thái đích của cả hai trường:
+Requires supplying the target state of both fields:
 
 ```text
-Tên mới: bắt buộc và không rỗng
-Email mới: có thể là chuỗi hoặc NULL theo hợp đồng
+New name: required and non-empty
+New email: may be a string or NULL per contract
 ```
 
-SQL luôn SET cả display_name và email. Nếu email là null, cột email được đặt thành SQL NULL; không giữ nguyên email cũ.
+SQL always sets both `display_name` and `email`. If `email` is null, the `email` column is set to SQL `NULL`; it does not preserve the old email.
 
-Lựa chọn này phù hợp khi biểu mẫu hoặc API thật sự sở hữu toàn bộ nhóm trường và có thể gửi trạng thái đích đầy đủ.
+This option fits when a form or API genuinely owns the entire field group and can send the complete target state.
 
-### 3.2. Cập nhật một phần
+### 3.2. Partial Update
 
-Yêu cầu chỉ thay các trường đã được chỉ định. Với từng trường, cần phân biệt:
+Requires changing only the specified fields. For each field, distinguish:
 
-| Trạng thái yêu cầu | Ý nghĩa |
+| Request State | Meaning |
 | --- | --- |
-| Không gửi trường | Giữ nguyên giá trị hiện tại |
-| Gửi giá trị khác NULL | Ghi giá trị mới |
-| Gửi NULL | Xóa giá trị nếu trường được phép NULL; nếu không thì từ chối |
+| Field omitted | Keep current value |
+| Non-NULL value sent | Write new value |
+| NULL sent | Clear value if the field allows NULL; otherwise reject |
 
-Ví dụ:
+Examples:
 
 ```json
 {"displayName": "An Nguyễn"}
 ```
 
-chỉ sửa tên, giữ email.
+updates only the name and preserves the email.
 
 ```json
 {"email": null}
 ```
 
-yêu cầu xóa email theo hợp đồng của bài.
+requests clearing the email under the lesson's contract.
 
 ```json
 {}
 ```
 
-là yêu cầu rỗng và bị từ chối trong ví dụ này.
+is an empty request and is rejected in this example.
 
-Không nên chỉ dùng một field String nullable rồi kỳ vọng nó tự phân biệt trường vắng mặt với trường có mặt mang null. Bước chuyển đổi request sang đối tượng cập nhật phải bảo toàn thông tin có mặt của trường.
+Do not rely solely on a nullable `String` field expecting it to distinguish an omitted field from a present field holding null. Converting the request into an update object must preserve field-presence information.
 
-## 4. Vì sao if field != null chưa đủ?
+## 4. Why `if field != null` Is Not Enough
 
-Một cách UPDATE động thường gặp:
+A common dynamic `UPDATE` pattern:
 
 ```xml
 <set>
@@ -99,19 +99,19 @@ Một cách UPDATE động thường gặp:
 </set>
 ```
 
-Cách này chỉ phù hợp nếu hợp đồng đã quyết định rõ rằng null luôn có nghĩa “không cập nhật”. Nó không thể diễn đạt yêu cầu “đặt email thành NULL”.
+This only works if the contract explicitly decides that null always means "do not update." It cannot express a request to "set email to NULL."
 
-Các giá trị rỗng khác cũng cần chính sách riêng:
+Other empty values also need explicit policies:
 
-- `""` là chuỗi rỗng, không phải tự động là “không gửi”.
-- `0` là một số có giá trị, không phải tự động là “không gửi”.
-- `false` là một lựa chọn boolean, không phải tự động là “không gửi”.
+- `""` is an empty string, not automatically "not sent."
+- `0` is a valid number, not automatically "not sent."
+- `false` is a boolean choice, not automatically "not sent."
 
-Vì vậy, hợp đồng cập nhật cần được thiết kế trước biểu thức `if`. Không chọn điều kiện chỉ vì nó làm SQL ngắn hơn.
+Therefore, the update contract must be designed before writing `<if>` expressions. Do not choose a condition simply because it makes the SQL shorter.
 
-## 5. Đối tượng đầu vào cho hai cách cập nhật
+## 5. Input Objects for Both Update Approaches
 
-### 5.1. Đối tượng thay thế
+### 5.1. Replacement Object
 
 ```java
 package example.persistence;
@@ -138,11 +138,11 @@ public class ProfileReplacement {
 }
 ```
 
-Đối tượng này chỉ chứa hai trường được phép sửa. ID, tenantId và version kỳ vọng sẽ được truyền theo tham số riêng, thay vì để toàn bộ thực thể database trở thành nội dung chỉnh sửa.
+This object holds only the two editable fields. `ID`, `tenantId`, and `expectedVersion` are passed as separate parameters instead of turning the entire database entity into editable content.
 
-Nếu API nhận JSON, bước tiếp nhận yêu cầu phải bảo đảm trạng thái đích đáp ứng hợp đồng. Không mặc định rằng cấu trúc Java đơn giản đã chứng minh mọi field JSON bắt buộc đều có mặt.
+If an API accepts JSON, the request-ingestion step must ensure the target state satisfies the contract. Do not assume a simple Java structure automatically proves all required JSON fields were present.
 
-### 5.2. Đối tượng cập nhật một phần
+### 5.2. Partial Update Object
 
 ```java
 package example.persistence;
@@ -191,7 +191,7 @@ public class ProfilePatch {
 }
 ```
 
-Cờ `emailSpecified` tách việc có yêu cầu sửa khỏi giá trị email:
+The `emailSpecified` flag separates whether an edit was requested from the email value:
 
 ```java
 ProfilePatch clearEmail = new ProfilePatch();
@@ -199,7 +199,7 @@ clearEmail.setEmailSpecified(true);
 clearEmail.setEmail(null);
 ```
 
-Yêu cầu chỉ sửa tên:
+A request changing only the name:
 
 ```java
 ProfilePatch rename = new ProfilePatch();
@@ -207,11 +207,11 @@ rename.setDisplayNameSpecified(true);
 rename.setDisplayName("An Nguyễn");
 ```
 
-Những cờ này là mô hình nội bộ minh họa. Không bắt buộc public API phải yêu cầu người dùng gửi các field `emailSpecified`. Tầng chuyển đổi request có thể đặt cờ dựa trên sự hiện diện thật của field JSON hoặc định dạng đầu vào đang dùng.
+These flags are an illustrative internal model. The public API is not required to force users to send `emailSpecified` fields. The request-conversion layer can set the flags based on the actual presence of JSON fields or the input format used.
 
-Không tự đặt cờ chỉ vì giá trị khác null; làm vậy sẽ lại mất khả năng biểu diễn yêu cầu xóa email.
+Do not set the flag merely because the value is non-null; doing so would lose the ability to represent clearing the email.
 
-## 6. Mapper interface với định danh và version riêng
+## 6. Mapper Interface with Separate Identifiers and Version
 
 ```java
 package example.persistence;
@@ -235,11 +235,11 @@ public interface ProfileMapper {
 }
 ```
 
-Tên phương thức phân biệt hai hợp đồng. @Param giúp đường dẫn như `changes.email` ổn định trong XML.
+Method names distinguish the two contracts. `@Param` keeps paths like `changes.email` stable in XML.
 
-Giá trị trả về là số dòng ảnh hưởng trong chế độ thực thi ghi thông thường. Ví dụ dùng session SIMPLE để giữ rõ ý nghĩa này; không diễn giải giá trị trả ngay của ExecutorType.BATCH theo cùng giả định.
+The return value is the affected row count in normal write execution mode. The example uses a `SIMPLE` session to preserve that clear meaning; do not interpret immediate return values of `ExecutorType.BATCH` under the same assumption.
 
-## 7. SQL thay thế toàn bộ các trường được phép
+## 7. SQL Replacing All Allowed Fields
 
 ```xml
 <update id="replaceAllowedFields">
@@ -254,15 +254,15 @@ Giá trị trả về là số dòng ảnh hưởng trong chế độ thực thi
 </update>
 ```
 
-Chỉ hai trường nội dung được ghi. version và updated_at là metadata do quy trình cập nhật quản lý.
+Only the two content fields are written. `version` and `updated_at` are metadata managed by the update workflow.
 
-Khi email mới là null, khai báo `jdbcType=VARCHAR` giúp diễn đạt kiểu SQL cho đường bind null. Không cần dùng `${...}` và không đặt dấu nháy quanh placeholder.
+When the new email is null, declaring `jdbcType=VARCHAR` expresses the SQL type for the null bind path. `${...}` is unnecessary, and do not put quotes around placeholders.
 
-SQL không tự kiểm tra displayName hợp lệ về nghiệp vụ. Tầng service phải từ chối tên null hoặc chỉ chứa khoảng trắng; schema cũng nên có các ràng buộc phù hợp.
+SQL does not validate whether `displayName` is business-valid. The service layer must reject null or whitespace-only names; the schema should also have suitable constraints.
 
-Thay thế toàn bộ không nên được triển khai bằng cách lấy một thực thể đã đọc từ lâu rồi UPDATE mọi field của thực thể đó. Cách đó có thể ghi đè các giá trị người gọi không có ý định thay đổi hoặc không được phép sửa.
+Full replacement should not be implemented by fetching a previously read entity and updating all of its fields. That can overwrite values the caller did not intend to change or is not permitted to edit.
 
-## 8. SQL cập nhật một phần với set
+## 8. SQL Partially Updating with `set`
 
 ```xml
 <update id="patchAllowedFields">
@@ -287,20 +287,20 @@ Thay thế toàn bộ không nên được triển khai bằng cách lấy một
 </update>
 ```
 
-Thẻ `set` thêm từ khóa SET và xử lý dấu phẩy cuối theo cơ chế trim tương ứng. Nó giúp các nhánh động tạo cú pháp đúng mà không phải tự đoán nhánh cuối cùng.
+The `set` tag adds the `SET` keyword and handles trailing commas via the corresponding trim mechanism. It helps dynamic branches produce valid syntax without manually guessing which branch comes last.
 
-Hai điều cần tách rõ:
+Two things must be kept distinct:
 
-1. **Cú pháp SET hợp lệ:** ví dụ luôn có version và updated_at.
-2. **Yêu cầu có ý nghĩa nghiệp vụ:** phải có ít nhất một trường được phép sửa được chỉ định.
+1. **Valid SET syntax:** the example always includes `version` and `updated_at`.
+2. **Meaningful business request:** at least one editable field must be specified.
 
-Nếu chỉ thêm metadata để tránh SET rỗng mà không kiểm tra yêu cầu rỗng, một request không sửa nội dung vẫn có thể tăng version và thay updated_at. Ví dụ chặn điều đó ở service, đồng thời có điều kiện `AND 1 = 0` làm lớp bảo vệ cho trường hợp patch null hoặc không có field nào được chỉ định.
+If metadata is added to avoid an empty `SET` without checking for empty requests, a request with no content edits could still bump `version` and alter `updated_at`. The example blocks this in the service while also keeping `AND 1 = 0` as a guard in case `changes` is null or specifies no fields.
 
-Nhánh bảo vệ không cập nhật dòng nào. Nó không thay thông báo lỗi đầu vào của service bằng một kết quả “thành công không làm gì”.
+The guard branch updates zero rows. It does not replace the service's input validation error with a "no-op success" outcome.
 
-### 8.1. SQL khi chỉ đổi tên
+### 8.1. SQL When Changing Only the Name
 
-Với `displayNameSpecified=true`, `emailSpecified=false`:
+With `displayNameSpecified=true`, `emailSpecified=false`:
 
 ```sql
 UPDATE app_user
@@ -312,11 +312,11 @@ WHERE id = ?
   AND version = ?
 ```
 
-Cột email không nằm trong SET nên được giữ nguyên.
+The `email` column is omitted from `SET` and remains unchanged.
 
-### 8.2. SQL khi xóa email
+### 8.2. SQL When Clearing Email
 
-Với `emailSpecified=true`, email null và không chỉ định tên:
+With `emailSpecified=true`, `email` null, and name unspecified:
 
 ```sql
 UPDATE app_user
@@ -328,11 +328,11 @@ WHERE id = ?
   AND version = ?
 ```
 
-Placeholder email được bind thành SQL NULL theo kiểu phù hợp. Việc cột có chấp nhận NULL hay không vẫn do schema và hợp đồng dữ liệu quyết định.
+The email placeholder binds as SQL `NULL` with the appropriate type. Whether the column allows `NULL` is still governed by the schema and data contract.
 
-## 9. Ghép hai statement vào Mapper XML
+## 9. Putting Both Statements into Mapper XML
 
-Hai khối update ở trên nằm trong cùng namespace:
+The two update blocks above live in the same namespace:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -340,18 +340,18 @@ Hai khối update ở trên nằm trong cùng namespace:
   PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="example.persistence.ProfileMapper">
-    <!-- Đặt update replaceAllowedFields ở đây. -->
-    <!-- Đặt update patchAllowedFields ở đây. -->
+    <!-- Place replaceAllowedFields update here. -->
+    <!-- Place patchAllowedFields update here. -->
 </mapper>
 ```
 
-Đây là khung vị trí, không phải một XML có đầy đủ SQL để chạy nếu chưa ghép các statement đã trình bày. Mỗi ID khớp một phương thức trong interface.
+This is a placeholder skeleton, not runnable XML until the statements shown earlier are inserted. Each ID matches a method in the interface.
 
-Các ví dụ còn cần bảng có cột version không null, các kiểu cột phù hợp, dữ liệu ban đầu và cơ chế nạp Mapper. MyBatis không tự tạo schema từ DTO.
+The examples also require a table with a non-null `version` column, matching column types, initial data, and Mapper registration. MyBatis does not generate schemas from DTOs.
 
-## 10. Service kiểm tra đầu vào và commit
+## 10. Service Validating Inputs and Committing
 
-Ví dụ sau quản lý MyBatis thuần. Các giá trị định danh phải được lấy từ ngữ cảnh đã được ứng dụng cho phép truy cập.
+The following example manages standalone MyBatis. Identifier values must come from a context authorized by the application.
 
 ```java
 package example.service;
@@ -438,87 +438,87 @@ public final class ProfileService {
 }
 ```
 
-Ví dụ mới chỉ kiểm tra các điều kiện tối thiểu để làm rõ luồng. Định dạng email, độ dài, chuẩn hóa dữ liệu và các quy tắc nghiệp vụ khác cần được bổ sung theo schema và yêu cầu ứng dụng.
+The example only checks minimal conditions to clarify the flow. Email format, length, data normalization, and other business rules must be added per schema and application requirements.
 
-Phép kiểm tra `trim().isEmpty()` không tự lưu tên đã trim. Nếu muốn chuẩn hóa tên trước khi ghi, cần thực hiện rõ ràng ở bước xử lý đầu vào.
+Checking `trim().isEmpty()` does not automatically persist the trimmed name. If you want to normalize the name before writing, perform that explicitly in the input-processing step.
 
-Nếu có ngoại lệ trước commit, session vẫn được đóng. Với session thuần, transaction JDBC và các thao tác ghi được MyBatis theo dõi như ví dụ, phần ghi chưa xác nhận được xử lý theo cơ chế rollback khi kết thúc tương ứng. Không mở rộng giả định này sang các giao dịch do bên ngoài quản lý hoặc thao tác ngoài theo dõi của session.
+If an exception occurs before commit, the session is still closed. With standalone sessions, JDBC transactions, and writes tracked by MyBatis as in the example, uncommitted writes are handled by rollback upon closing accordingly. Do not extend this assumption to externally managed transactions or operations outside the session's tracking.
 
-## 11. Version và cập nhật cạnh tranh
+## 11. Version and Concurrent Updates
 
-Giả sử bản ghi có version 5. Hai người cùng đọc trạng thái đó:
+Suppose a record has version 5. Two users read that state:
 
 ```text
-Người A gửi đổi tên, expectedVersion=5.
-Người B gửi đổi email, expectedVersion=5.
+User A sends name change, expectedVersion=5.
+User B sends email change, expectedVersion=5.
 ```
 
-Lệnh A cập nhật thành công và tăng version lên 6. Lệnh B chạy sau với điều kiện version 5 sẽ không còn khớp bản ghi đó.
+Command A updates successfully and increments version to 6. Command B, running later with condition version 5, will no longer match that record.
 
-Điều này giúp phát hiện rằng B đang dựa trên một trạng thái cũ. Không tự chạy lại B bằng version mới nếu chưa có chính sách xử lý xung đột; hành động đó có thể bỏ qua một thay đổi cần người dùng xem lại.
+This detects that B was based on stale state. Do not automatically retry B with the new version without a conflict-resolution policy; doing so can silently overwrite or bypass a change the user needs to review.
 
-Ngay cả hai patch sửa các cột khác nhau cũng xung đột theo mô hình version cho toàn bản ghi trong bài. Đây là lựa chọn bảo vệ tính nhất quán của hồ sơ, không phải một hệ thống tự merge từng field.
+Even two patches modifying different columns conflict under the whole-record version model in this lesson. This is a choice to protect profile consistency, not an automatic per-field merge system.
 
-Nếu nghiệp vụ cho phép merge theo trường, cần thiết kế điều kiện cạnh tranh và các bất biến liên trường phù hợp. UPDATE động tự nó không giải quyết bài toán đó.
+If business rules allow per-field merging, design appropriate concurrency conditions and cross-field invariants. Dynamic `UPDATE` on its own does not solve that problem.
 
-MyBatis lõi không tự tăng version hoặc thêm điều kiện optimistic locking chỉ vì DTO có thuộc tính version. Trong ví dụ, SQL biểu đạt cả hai việc.
+MyBatis core does not automatically increment versions or add optimistic locking conditions just because a DTO has a `version` property. In the example, the SQL explicitly expresses both.
 
-## 12. Diễn giải số dòng bị ảnh hưởng
+## 12. Interpreting Affected Row Counts
 
-Với ID duy nhất, tenant đúng và version khớp, kỳ vọng là một dòng:
+With a unique ID, valid tenant, and matching version, the expectation is one row:
 
-| Kết quả | Cách hiểu cần xem xét |
+| Result | Interpretation to Consider |
 | --- | --- |
-| 1 | Có một dòng được cập nhật theo điều kiện, nhưng vẫn cần commit để xác nhận giao dịch |
-| 0 | Không có dòng phù hợp, version cũ, sai phạm vi hoặc nhánh bảo vệ patch rỗng |
-| Lớn hơn 1 | Điều kiện hoặc giả định về tính duy nhất có vấn đề |
-| Ngoại lệ | Có thể lỗi bind, SQL, ràng buộc hoặc kết nối; không coi là một kết quả 0 bình thường |
+| 1 | One row updated per conditions, though commit is still needed to finalize the transaction |
+| 0 | No matching row, stale version, wrong scope, or empty-patch guard branch |
+| Greater than 1 | Conditions or uniqueness assumptions have an issue |
+| Exception | Possible binding, SQL, constraint, or connection error; do not treat as a normal 0 result |
 
-Chỉ từ số 0, không thể luôn phân biệt bản ghi không tồn tại với bản ghi ở tenant khác hoặc version đã thay đổi. Ứng dụng cần quyết định cách phản hồi phù hợp, tránh vô tình tiết lộ dữ liệu ngoài quyền truy cập.
+From 0 alone, you cannot always distinguish a non-existent record from one in another tenant or with a changed version. The application must decide how to respond without accidentally leaking out-of-scope data.
 
-Các driver/hệ quản trị có thể khác nhau khi báo số dòng khớp hoặc thật sự thay đổi với một UPDATE không đổi giá trị. Ví dụ luôn tăng version khi cập nhật hợp lệ, nên ngay cả tên/email giống giá trị cũ vẫn có một thay đổi metadata có chủ đích.
+Drivers/database engines can differ in reporting matched rows vs. actually changed rows on a no-change `UPDATE`. The example always increments `version` on a valid update, so even sending the same name/email produces an intentional metadata change.
 
-Nếu nghiệp vụ muốn bỏ qua yêu cầu không làm thay đổi nội dung, cần thiết kế thêm cách nhận diện và phản hồi. Đó là chính sách khác với “patch không có field nào”.
+If business logic wants to skip requests that change no content, design an explicit detection and response mechanism. That is a different policy from "a patch with no fields."
 
-## 13. Những cách viết dễ gây lỗi
+## 13. Error-Prone Patterns
 
-### 13.1. Bỏ điều kiện định danh khi ID null
+### 13.1. Dropping the Identifier Condition When ID Is Null
 
-Không dùng điều kiện động theo hướng chỉ thêm WHERE id khi id khác null rồi vẫn cho UPDATE chạy khi id thiếu. Với thao tác sửa một hồ sơ, định danh là bắt buộc và WHERE phải có cấu trúc cố định.
+Do not write a dynamic condition that only adds `WHERE id` when ID is non-null and still allows `UPDATE` to run when ID is missing. For editing a single profile, the identifier is mandatory and `WHERE` must have a fixed structure.
 
-Thẻ `set` chỉ xử lý phần SET; nó không bảo đảm UPDATE có WHERE an toàn hoặc đúng phạm vi.
+The `set` tag only handles the `SET` clause; it does not ensure the `UPDATE` has a safe or properly scoped `WHERE` clause.
 
-### 13.2. Ghi lại tất cả thuộc tính của thực thể
+### 13.2. Rewriting All Entity Properties
 
-Một entity có thể chứa role, tenant, trạng thái quản trị và metadata. Dùng chính nó làm payload rồi UPDATE mọi thuộc tính mở rộng phạm vi sửa quá mức.
+An entity can contain roles, tenant, administrative status, and metadata. Using it as the payload and updating all properties over-expands edit scope.
 
-DTO chỉ chứa trường được phép và các cột SET viết cố định giúp kiểm soát vấn đề này. Kiểm tra quyền và schema vẫn cần tồn tại ở các lớp phù hợp.
+DTOs containing only allowed fields and hardcoded `SET` columns keep this under control. Authorization checks and schema enforcement are still needed at appropriate layers.
 
-### 13.3. Dùng COALESCE để giữ cũ nhưng vẫn muốn cho phép xóa
+### 13.3. Using COALESCE to Keep Old Values While Wanting to Allow Clearing
 
 ```sql
 SET email = COALESCE(?, email)
 ```
 
-thể hiện null nghĩa là giữ email cũ. Nó không thể đồng thời biểu đạt null nghĩa là xóa email trong cùng hợp đồng chỉ dựa trên giá trị đó.
+means null preserves the old email. It cannot simultaneously express that null clears the email in the same contract based solely on that value.
 
-Nếu cần ba trạng thái, phải thêm thông tin hiện diện như patch của bài hoặc một cấu trúc tương đương.
+If three states are needed, add presence metadata as in the lesson's patch object or an equivalent structure.
 
-### 13.4. Tự ghép tên cột bằng đầu vào
+### 13.4. Dynamically Interpolating Column Names from Input
 
-Không chuyển từ DTO hai trường sang SQL kiểu `${columnName} = #{value}` với columnName do người gọi tùy ý cung cấp. Bind value không bảo vệ phần cấu trúc được ghép trực tiếp.
+Do not replace a two-field DTO with SQL like `${columnName} = #{value}` where `columnName` is supplied arbitrarily by callers. Value binding does not protect directly interpolated structural fragments.
 
-Khi cần một API cập nhật tổng quát, vẫn phải có danh sách trường và kiểu được kiểm soát. Không biến yêu cầu linh hoạt thành quyền sửa mọi cột.
+When a generic update API is required, keep a controlled allowlist of fields and types. Do not turn a flexibility requirement into permission to edit arbitrary columns.
 
-### 13.5. Bật batch rồi giữ nguyên giả định số dòng
+### 13.5. Enabling Batch While Keeping Single-Row Count Assumptions
 
-Trong ExecutorType.BATCH, giá trị trả ngay của từng lời gọi UPDATE không nên được kiểm tra như số dòng cuối cùng theo mẫu service SIMPLE. Cần xử lý flush và kết quả batch theo hợp đồng riêng.
+In `ExecutorType.BATCH`, the immediate return value of each `UPDATE` call must not be checked as the final row count as in the `SIMPLE` service pattern. Handle flush and batch results under a dedicated contract.
 
-SQL động còn tạo các hình dạng SET khác nhau, có thể ảnh hưởng việc gom lệnh trong batch. Cần đo theo dữ liệu và cách dùng thực tế thay vì mặc định batch luôn tạo một lô đồng nhất.
+Dynamic SQL also produces varying `SET` shapes, which can affect statement grouping in batching. Measure with actual data and usage rather than assuming batching always forms a single uniform batch.
 
-## 14. Kiểm chứng bằng dữ liệu có giá trị phân biệt
+## 14. Verifying with Distinguishing Test Values
 
-Giả sử hồ sơ ban đầu:
+Assume the initial profile:
 
 ```text
 id=101, tenant_id=42
@@ -528,59 +528,59 @@ id=101, tenant_id=42
  version=5
 ```
 
-Các tình huống cần kiểm chứng trong dự án:
+Cases to verify in the project:
 
-| Tình huống | Điều phải xác nhận |
+| Case | What Must Be Confirmed |
 | --- | --- |
-| Thay thế tên và email | Cả hai field nhận trạng thái đích; role và created_at giữ nguyên |
-| Thay thế với email null | Email trở thành SQL NULL nếu schema cho phép |
-| Patch chỉ tên | Tên đổi, email không đổi |
-| Patch chỉ xóa email | Email NULL, tên không đổi |
-| Patch cả hai field | Cả hai đổi trong cùng giao dịch |
-| Patch rỗng | Bị từ chối; version và updated_at không đổi |
-| Tên được chỉ định nhưng null/rỗng | Bị từ chối theo hợp đồng |
-| Sai tenant | Không cập nhật hồ sơ ngoài phạm vi |
-| Version cũ | Không ghi đè trạng thái mới |
-| Một thao tác liên quan phía sau thất bại | Rollback cả đơn vị công việc khi nghiệp vụ yêu cầu nguyên tử |
+| Replace name and email | Both fields take target state; `role` and `created_at` remain unchanged |
+| Replace with null email | Email becomes SQL `NULL` if schema permits |
+| Patch name only | Name changes, email unchanged |
+| Patch clearing email only | Email becomes `NULL`, name unchanged |
+| Patch both fields | Both change in the same transaction |
+| Empty patch | Rejected; `version` and `updated_at` unchanged |
+| Name specified as null/empty | Rejected per contract |
+| Wrong tenant | Out-of-scope profile is not updated |
+| Stale version | Does not overwrite newer state |
+| Subsequent related operation fails | Entire unit of work rolls back when business requires atomicity |
 
-Nên đọc lại bằng ngữ cảnh phù hợp sau commit và xác nhận cả những cột không được phép đổi. Chỉ kiểm tra số dòng bằng 1 có thể bỏ sót một UPDATE đã sửa thêm role hoặc xóa nhầm email.
+Read back in an appropriate context after commit and verify columns that must not change as well. Checking only `rows == 1` can miss an `UPDATE` that accidentally altered `role` or cleared `email`.
 
-Nếu hệ quản trị hoặc driver khác môi trường phát triển, cần kiểm tra cách bind null, thời gian, số dòng ảnh hưởng và ràng buộc schema trên hệ mục tiêu.
+If the database engine or driver differs from development, verify null binding, timestamps, affected row counts, and schema constraints on the target system.
 
-Các tình huống trên là hướng dẫn áp dụng, không phải xác nhận rằng các ví dụ trong bài đã được chạy ở môi trường hiện tại.
+These scenarios are implementation guidance, not confirmation that the lesson's examples were executed in the current environment.
 
-## 15. Tích hợp vào Spring Boot
+## 15. Integrating into Spring Boot
 
-Trong ứng dụng MyBatis-Spring, Mapper thường được inject vào service và ranh giới giao dịch được cấu hình bằng cơ chế Spring phù hợp. Không tự mở một session thuần riêng rồi giả định nó tham gia giao dịch hiện có.
+In a MyBatis-Spring application, Mappers are typically injected into services and transaction boundaries are configured using the appropriate Spring mechanism. Do not manually open a standalone session and assume it participates in the existing transaction.
 
-Các nguyên tắc hợp đồng vẫn giữ nguyên:
+Contract principles remain unchanged:
 
-- Chỉ đưa các cột cho phép vào SET.
-- Giữ định danh, phạm vi dữ liệu và version trong WHERE theo yêu cầu.
-- Phân biệt trường không gửi với yêu cầu đặt null.
-- Kiểm tra số dòng theo chế độ thực thi được dùng.
-- Xác nhận commit/rollback bằng giao dịch thực tế.
+- Include only allowed columns in `SET`.
+- Keep identifiers, data scope, and version in `WHERE` as required.
+- Distinguish omitted fields from requests to set null.
+- Check row counts according to the execution mode used.
+- Verify commit/rollback with real transactions.
 
-Cache không thay thế kiểm soát cạnh tranh. TypeHandler không thay quyết định trường nào được sửa. ResultMap dùng để nhận dữ liệu đọc, không tự quyết định danh sách cột UPDATE.
+Caching does not replace concurrency control. `TypeHandler` does not replace deciding which fields may be edited. `resultMap` maps read results; it does not decide the `UPDATE` column list.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. “Cập nhật toàn bộ” có nghĩa phải SET tất cả các cột của bảng không?
-2. Vì sao chỉ kiểm tra email khác null không biểu đạt được yêu cầu xóa email?
-3. Thẻ set có bảo đảm UPDATE không thiếu WHERE không?
-4. Vì sao patch rỗng vẫn cần được chặn nếu SQL luôn cập nhật updated_at?
-5. Version có tự được MyBatis tăng chỉ vì DTO có field version không?
-6. Số dòng bằng 0 có luôn nghĩa là bản ghi không tồn tại không?
-7. Hai patch sửa hai cột khác nhau có chắc không xung đột không?
+1. Does "full update" mean you must `SET` every column in the table?
+2. Why can checking only `email != null` not express a request to clear the email?
+3. Does the `set` tag guarantee an `UPDATE` will not be missing `WHERE`?
+4. Why should an empty patch still be blocked if SQL always updates `updated_at`?
+5. Does MyBatis automatically increment `version` just because a DTO has a `version` field?
+6. Does a row count of 0 always mean the record does not exist?
+7. Are two patches modifying two different columns guaranteed not to conflict?
 
-**Gợi ý trả lời:**
+**Answer Hints:**
 
-1. Không. Phải định nghĩa nhóm trường được phép sửa cho API hoặc nghiệp vụ cụ thể.
-2. Null đã bị dùng để biểu thị không cập nhật; cần thêm thông tin hiện diện để phân biệt yêu cầu xóa.
-3. Không. set chủ yếu xử lý cú pháp SET và dấu phẩy; điều kiện định danh/phạm vi phải được thiết kế riêng.
-4. Nếu không chặn, một yêu cầu không sửa nội dung vẫn có thể đổi metadata hoặc tăng version ngoài ý định.
-5. Không. SQL hoặc cơ chế bổ sung được cấu hình phải thể hiện quy tắc đó.
-6. Không. Có thể sai tenant, version cũ hoặc nhánh bảo vệ không cho cập nhật.
-7. Không chắc. Với version cho toàn bản ghi như ví dụ, patch thứ hai dựa trên version cũ sẽ bị phát hiện là xung đột.
+1. No. You must define the set of editable fields for the specific API or business operation.
+2. Null was already used to mean "do not update"; presence metadata is needed to distinguish a clear request.
+3. No. `set` primarily handles `SET` syntax and commas; identifier/scope conditions must be designed separately.
+4. If not blocked, a request with no content edits can still change metadata or bump `version` unintentionally.
+5. No. SQL or a configured additional mechanism must express that rule.
+6. No. It could be the wrong tenant, a stale version, or a guard branch blocking the update.
+7. Not guaranteed. With a whole-record version as in the example, the second patch based on the stale version is detected as a conflict.
 
-Một UPDATE rõ ràng phải trả lời được **trường nào được phép đổi, trường nào thật sự được yêu cầu đổi, NULL có ý nghĩa gì và bản ghi nào được phép nhận thay đổi**. Khi hợp đồng đó được thể hiện đồng bộ trong DTO, service và SQL, MyBatis có thể thực thi cập nhật linh hoạt mà vẫn giữ được phạm vi kiểm soát.
+A clear `UPDATE` must answer **which fields are allowed to change, which fields were actually requested to change, what NULL means, and which record is permitted to receive the change**. When that contract is consistently expressed across DTO, service, and SQL, MyBatis can execute flexible updates while keeping scope under control.

@@ -1,10 +1,10 @@
-# Xử lý quan hệ và tham chiếu sau khi context đã được làm rỗng trong ghi hàng loạt với Hibernate ORM
+# Handling Relationships and References After Clearing the Context in Hibernate ORM Batch Writes
 
-Khi ghi hàng chục nghìn hoặc hàng triệu entity bằng Hibernate ORM, một kỹ thuật quan trọng là **xử lý theo từng lô (*chunk*)**, định kỳ gọi `flush()` để đẩy thay đổi xuống database và `clear()` để giải phóng những managed entities đang được persistence context theo dõi. Cách này tránh việc first-level cache phình to, giảm chi phí dirty checking và giúp một tiến trình import dài không giữ toàn bộ object graph trong bộ nhớ.
+When writing tens of thousands or millions of entities with Hibernate ORM, an important technique is **chunked processing**, periodically calling `flush()` to push changes down to the database and `clear()` to release managed entities tracked by the persistence context. This avoids bloating the first-level cache, reduces dirty-checking overhead, and keeps a long-running import from holding the entire object graph in memory.
 
-Tuy nhiên, lời gọi `clear()` không chỉ “dọn bộ nhớ”. Nó **tách (detach) tất cả entity và persistent collection khỏi persistence context hiện tại**. Nếu một chunk tiếp theo cần tạo con của parent đã lưu, liên kết thêm entity vào quan hệ nhiều-nhiều, cập nhật một association hoặc xóa một child, việc tiếp tục dùng các Java object được giữ lại từ trước `clear()` có thể gây lỗi hoặc âm thầm không được ghi xuống database.
+However, calling `clear()` does not just "clean memory". It **detaches all entities and persistent collections from the current persistence context**. If a subsequent chunk needs to create children of an already-saved parent, link entities into a many-to-many relationship, update an association, or delete a child, continuing to use Java objects retained from before `clear()` can cause errors or silently fail to write to the database.
 
-Ví dụ:
+Example:
 
 ```java
 Order order = new Order();
@@ -14,21 +14,21 @@ em.flush();
 em.clear();
 
 OrderLine line = new OrderLine();
-line.setOrder(order); // order là object detached từ chunk trước.
+line.setOrder(order); // order is a detached object from the previous chunk.
 em.persist(line);
 ```
 
-Tình huống này cần được phân tích theo mapping cascade, ID, bên sở hữu quan hệ và trạng thái tham chiếu. Với một số mapping, Hibernate có thể lấy khóa ngoại từ ID của parent detached; với mapping khác, cascade persist có thể gây `PersistentObjectException` hoặc lỗi tương đương “detached entity passed to persist”. Dù không có exception, việc sửa `order.getLines()` sau `clear()` không làm Hibernate tự theo dõi thay đổi ấy.
+This situation must be analyzed according to cascade mapping, IDs, owning side of the relationship, and reference state. With some mappings, Hibernate may read the foreign key from the detached parent's ID; with others, cascade persist may trigger `PersistentObjectException` or an equivalent "detached entity passed to persist" error. Even without an exception, modifying `order.getLines()` after `clear()` will not make Hibernate track that change automatically.
 
-**Nguyên tắc cốt lõi:** *Sau khi clear, ưu tiên giữ identifier/immutable command data, rồi lấy managed entity hoặc managed reference trong persistence context hiện tại trước khi thực hiện thay đổi quan hệ. Đừng xem object cũ là managed chỉ vì nó từng được persist.*
+**Core principle:** *After clearing, prefer keeping identifiers/immutable command data, then obtain a managed entity or managed reference in the current persistence context before mutating relationships. Never assume an old object is still managed just because it was persisted earlier.*
 
-Bài học này giải thích sâu hành vi `flush/clear`, cơ chế định danh và reference, phía sở hữu quan hệ, cascade, collection, `merge`, `orphanRemoval`, quan hệ khóa chính chia sẻ, hiệu năng JDBC batching, transaction/concurrency, và cách tổ chức import nhiều lô an toàn.
+This lesson deeply explains `flush/clear` behavior, identity and reference mechanics, the relationship owning side, cascades, collections, `merge`, `orphanRemoval`, shared primary key relationships, JDBC batching performance, transactions/concurrency, and how to organize multi-chunk imports safely.
 
 ---
 
-## 1. Vì sao quy trình ghi hàng loạt thường cần clear?
+## 1. Why do batch write workflows usually need clear?
 
-Giả sử import 300.000 sản phẩm từ file CSV:
+Suppose importing 300,000 products from a CSV file:
 
 ```java
 @Transactional
@@ -43,17 +43,17 @@ public void importProducts(List<ProductRow> rows) {
 }
 ```
 
-Trong một persistence context stateful, Hibernate có thể phải giữ thông tin của rất nhiều entity:
+In a stateful persistence context, Hibernate may have to hold data for a massive number of entities:
 
-- Entity instances trong identity map.
-- Loaded state hoặc dữ liệu phục vụ dirty checking.
-- Action queue chờ SQL INSERT/UPDATE/DELETE.
-- Collection snapshots và liên kết với các entity khác.
-- Thông tin version, cascade, lifecycle.
+- Entity instances in the identity map.
+- Loaded state or data for dirty checking.
+- Action queue awaiting SQL INSERT/UPDATE/DELETE.
+- Collection snapshots and links to other entities.
+- Version, cascade, and lifecycle metadata.
 
-Vì thế số object managed tăng theo số dòng import; memory và thời gian flush có thể tăng mạnh.
+Consequently, the number of managed objects grows with the imported row count; memory and flush time can spike sharply.
 
-Một cách phổ biến là chia thành chunks:
+A common approach is splitting into chunks:
 
 ```java
 @Transactional
@@ -80,28 +80,28 @@ public void importProducts(List<ProductRow> rows) {
 }
 ```
 
-Sau mỗi chunk, context không còn quản lý các Product của chunk trước. Đây là lợi ích cho bộ nhớ, đồng thời là **ranh giới vòng đời object** mà mọi xử lý quan hệ phải tôn trọng.
+After each chunk, the context no longer manages Products from the previous chunk. This benefits memory, while also establishing an **object lifecycle boundary** that all relationship handling must respect.
 
-### 1.1. Flush và clear khác nhau
+### 1.1. Flush and clear are different
 
-| Thao tác | Tác dụng chính | Không có nghĩa |
+| Operation | Main effect | What it does NOT mean |
 |---|---|---|
-| `em.flush()` | Đồng bộ các thay đổi pending với database trong transaction | Không commit; không detach entity |
-| `em.clear()` | Detach mọi managed entity trong persistence context | Không commit; không tự flush; không thay field trong object Java |
-| `em.detach(entity)` | Detach một entity cụ thể theo semantics JPA | Không detach mọi entity; không xóa row |
-| `em.refresh(entity)` | Nạp lại state của một entity managed từ database | Không dùng cho entity detached như một cách reattach đơn giản |
-| `em.close()` | Đóng EntityManager và kết thúc persistence context | Không đồng nghĩa commit transaction trong mọi mô hình |
+| `em.flush()` | Synchronizes pending changes with the database in the transaction | Does not commit; does not detach entities |
+| `em.clear()` | Detaches all managed entities in the persistence context | Does not commit; does not auto-flush; does not mutate Java object fields |
+| `em.detach(entity)` | Detaches a specific entity per JPA semantics | Does not detach all entities; does not delete rows |
+| `em.refresh(entity)` | Reloads state of a managed entity from the database | Not for detached entities as a simple reattach |
+| `em.close()` | Closes EntityManager and ends the persistence context | Does not mean committing transaction in all models |
 
-**Thứ tự `flush()` rồi `clear()` rất quan trọng** nếu đang có thay đổi cần lưu. Gọi `clear()` khi chưa flush có thể làm mất các insert/update/delete đang chờ của những entity bị detach.
+**The order `flush()` then `clear()` is critical** when there are changes to save. Calling `clear()` before flushing can discard pending inserts/updates/deletes of detached entities.
 
-### 1.2. Một transaction có thể gồm nhiều flush/clear
+### 1.2. One transaction can contain multiple flush/clear cycles
 
 ```text
 BEGIN TRANSACTION
     |
     +-- persist 50 entities
-    +-- flush()  -> SQL được gửi
-    +-- clear()  -> entity trở thành detached
+    +-- flush()  -> SQL sent
+    +-- clear()  -> entities become detached
     |
     +-- persist 50 entities
     +-- flush()
@@ -114,63 +114,63 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Ba lần flush **không phải ba lần commit**. Nếu transaction cuối rollback, những câu SQL trước đó vẫn có thể bị rollback, miễn chúng nằm trong cùng transaction database phù hợp.
+Three flushes **are not three commits**. If the transaction ultimately rolls back, earlier SQL statements can still roll back, provided they reside in the same appropriate database transaction.
 
-Nếu mỗi chunk phải commit riêng, cần transaction boundary độc lập cho từng chunk; `clear()` không tạo boundary ấy.
+If each chunk must commit individually, an independent transaction boundary is required per chunk; `clear()` does not create that boundary.
 
-## 2. Managed, detached, transient và removed trong một batch
+## 2. Managed, detached, transient, and removed within a batch
 
-JPA mô tả các trạng thái entity thường gặp:
+JPA defines common entity states:
 
-| Trạng thái | Ý nghĩa | Hibernate xử lý thay đổi field như thế nào? |
+| State | Meaning | How does Hibernate handle field mutations? |
 |---|---|---|
-| **Transient** | Object mới, chưa được đưa vào persistence context | Không tự lưu |
-| **Managed** | Object đang được EntityManager quản lý | Dirty checking và lifecycle áp dụng khi flush |
-| **Detached** | Object từng được quản lý nhưng không còn gắn context hiện tại | Setter không tự sinh SQL |
-| **Removed** | Entity managed được đánh dấu xóa | DELETE được lên lịch theo lifecycle khi flush |
+| **Transient** | New object, not yet associated with a persistence context | Not saved automatically |
+| **Managed** | Object currently managed by EntityManager | Dirty checking and lifecycle apply on flush |
+| **Detached** | Object previously managed but no longer attached to current context | Setters do not automatically generate SQL |
+| **Removed** | Managed entity marked for deletion | DELETE scheduled per lifecycle on flush |
 
-Ví dụ:
+Example:
 
 ```java
-Product product = new Product("P-1", "Bút");
+Product product = new Product("P-1", "Pen");
 // transient
 
 em.persist(product);
 // managed
 
 em.flush();
-// managed, SQL INSERT đã được đồng bộ
+// managed, SQL INSERT synchronized
 
 em.clear();
 // detached
 
-product.rename("Bút xanh");
-// chỉ đổi object Java detached; không tự UPDATE
+product.rename("Blue Pen");
+// modifies detached Java object only; does not auto-UPDATE
 ```
 
-### 2.1. Clear không xóa Java object
+### 2.1. Clear does not delete the Java object
 
-Biến `product` vẫn chứa:
+The `product` variable still holds:
 
-- Giá trị ID đã được gán.
-- Trường scalar đã có.
-- Tham chiếu tới entity/collection khác.
-- Dữ liệu business đã tải trong bộ nhớ.
+- The assigned ID value.
+- Existing scalar fields.
+- References to other entities/collections.
+- Business data loaded in memory.
 
-Nhưng Hibernate **không còn theo dõi** biến này qua context vừa được clear. Cần phân biệt “đối tượng còn sống trong heap” với “đối tượng managed”.
+However, Hibernate **no longer tracks** this variable through the cleared context. Distinguish "object alive on the heap" from "managed object".
 
-### 2.2. Identity trong một context khác identity giữa các chunk
+### 2.2. Identity within one context vs. identity across chunks
 
-Trong cùng context:
+Within the same context:
 
 ```java
 Product a = em.find(Product.class, id);
 Product b = em.find(Product.class, id);
 
-// Thông thường a == b.
+// Typically a == b.
 ```
 
-Sau `clear()`:
+After `clear()`:
 
 ```java
 Product old = em.find(Product.class, id);
@@ -179,15 +179,15 @@ em.clear();
 
 Product fresh = em.find(Product.class, id);
 
-// old và fresh có thể là hai Java objects khác nhau
-// nhưng cùng đại diện một database identity.
+// old and fresh can be two different Java objects
+// representing the same database identity.
 ```
 
-`old == fresh` không phải phép so sánh identity database đáng tin giữa các persistence contexts. Khi thiết kế map/set/equals/hashCode, không lấy object reference equality làm khóa định danh nghiệp vụ xuyên chunk.
+`old == fresh` is not a reliable database identity comparison across persistence contexts. When designing maps/sets/equals/hashCode, do not use object reference equality as a business identity key across chunks.
 
-## 3. Vấn đề điển hình: parent được tạo ở chunk trước
+## 3. Classic issue: parent created in an earlier chunk
 
-Giả sử import bảng Order và OrderLine:
+Suppose importing Order and OrderLine tables:
 
 ```text
 orders
@@ -205,7 +205,7 @@ order_lines
 +---------+----------+---------+
 ```
 
-Quan hệ:
+Relationship:
 
 ```java
 @Entity
@@ -273,9 +273,9 @@ public class OrderLine {
 }
 ```
 
-Ở mapping này **`OrderLine.order` là owning side** vì nó chứa `@JoinColumn(name="order_id")`. Collection `Order.lines` là inverse side qua `mappedBy`.
+In this mapping, **`OrderLine.order` is the owning side** because it carries `@JoinColumn(name="order_id")`. The `Order.lines` collection is the inverse side via `mappedBy`.
 
-### 3.1. Khi parent và child cùng chunk
+### 3.1. When parent and child are in the same chunk
 
 ```java
 Order order = new Order("O-001");
@@ -290,9 +290,9 @@ em.flush();
 em.clear();
 ```
 
-Các entity vẫn managed trong lúc mapping và persist; Hibernate có thể sắp thứ tự INSERT phù hợp ràng buộc FK. `OrderLine.order` trỏ vào một managed Order đã được persist.
+Entities stay managed during mapping and persist; Hibernate can order INSERTs to satisfy FK constraints. `OrderLine.order` points to a managed Order that was persisted.
 
-Nếu cấu hình cascade persist từ Order sang lines:
+If cascade persist is configured from Order to lines:
 
 ```java
 @OneToMany(
@@ -302,16 +302,16 @@ Nếu cấu hình cascade persist từ Order sang lines:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-thì có thể chỉ cần `em.persist(order)` cho aggregate mới đã gắn child đúng, thay vì persist child riêng. Cascade có tác dụng theo mapping **khi nguồn đang trong lifecycle operation phù hợp**, không phải bất kỳ lúc nào có object reference.
+then you can just call `em.persist(order)` for a new aggregate with properly attached children instead of persisting children separately. Cascade takes effect per mapping **when the source is undergoing the matching lifecycle operation**, not whenever an object reference exists.
 
-### 3.2. Khi parent đã bị detach trước khi tạo child
+### 3.2. When the parent has been detached before creating the child
 
 ```java
 Order order = new Order("O-001");
 em.persist(order);
 
 em.flush();
-em.clear(); // order bây giờ detached.
+em.clear(); // order is now detached.
 
 OrderLine line = new OrderLine(2);
 line.setOrder(order);
@@ -319,18 +319,18 @@ line.setOrder(order);
 em.persist(line);
 ```
 
-Đây là pattern nên tránh như một quy ước chung vì:
+This pattern should be avoided as a general practice because:
 
-- `order` không còn managed.
-- Nếu child-to-parent có `cascade=PERSIST` hoặc `ALL`, Hibernate có thể cố persist một parent detached và báo lỗi.
-- Nếu không cascade, một số mapping/version có thể ghi FK bằng ID của detached parent, nhưng không được coi là cách portable và dễ bảo trì để thao tác quan hệ sau clear.
-- Nếu code tiếp tục gọi `order.addLine(line)`, thay đổi collection detached không được Hibernate tự phát hiện.
+- `order` is no longer managed.
+- If child-to-parent has `cascade=PERSIST` or `ALL`, Hibernate may try to persist a detached parent and fail.
+- Without cascade, some mappings/versions may write the FK from the detached parent's ID, yet this is not considered a portable and maintainable way to manipulate relationships after clear.
+- If code continues calling `order.addLine(line)`, modifications to the detached collection are not automatically detected by Hibernate.
 
-**Cách rõ ràng hơn: giữ `orderId` và lấy reference trong context hiện tại.**
+**A clearer approach: keep `orderId` and obtain a reference in the current context.**
 
-## 4. Giữ ID, lấy managed reference trong chunk mới
+## 4. Keep the ID, obtain a managed reference in the new chunk
 
-Ví dụ:
+Example:
 
 ```java
 Order order = new Order("O-001");
@@ -342,7 +342,7 @@ Long orderId = order.getId();
 
 em.clear();
 
-// Chunk sau.
+// Subsequent chunk.
 Order managedOrderRef = em.getReference(
     Order.class,
     orderId
@@ -357,15 +357,15 @@ em.flush();
 em.clear();
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `orderId` là giá trị định danh thuần Java, không phụ thuộc managed state.
-2. `getReference(Order.class, orderId)` trả một reference liên kết với **EntityManager hiện tại**, thường có thể là proxy lazy.
-3. `line.order` trỏ tới reference thuộc context đang thực thi.
-4. Khi persist line, Hibernate có thể dùng identifier của order để ghi `order_id`.
-5. Không cần tải toàn bộ Order và lines chỉ để gán FK.
+1. `orderId` is a plain Java identifier value, independent of managed state.
+2. `getReference(Order.class, orderId)` returns a reference bound to the **current EntityManager**, often a lazy proxy.
+3. `line.order` points to a reference belonging to the active context.
+4. When persisting line, Hibernate can use order's identifier to write `order_id`.
+5. No need to load the entire Order and lines just to assign the FK.
 
-### 4.1. Sơ đồ vòng đời
+### 4.1. Lifecycle diagram
 
 ```text
 Chunk A
@@ -377,7 +377,7 @@ Chunk A
             clear()
                |
                v
-    Order object A (detached)       giữ Long orderId = 100
+    Order object A (detached)       keep Long orderId = 100
                                             |
                                             v
 Chunk B
@@ -396,11 +396,11 @@ Chunk B
                                     SQL INSERT order_id = 100
 ```
 
-**Thứ nên chuyển giữa chunks là ID/DTO/command data**, không phải proxy cũ như thể nó còn managed mãi.
+**What should be passed between chunks is IDs/DTOs/command data**, not old proxies as if they stay managed forever.
 
-### 4.2. getReference không nhất thiết chạy SELECT
+### 4.2. getReference does not necessarily run a SELECT
 
-`EntityManager.getReference()` có mục đích lấy một entity reference theo identifier; trong nhiều tình huống Hibernate tạo proxy hoặc trả entity đã managed mà không truy vấn ngay.
+`EntityManager.getReference()` aims to fetch an entity reference by identifier; in many situations Hibernate creates a proxy or returns an already-managed entity without querying immediately.
 
 ```java
 Order ref = em.getReference(Order.class, orderId);
@@ -410,48 +410,48 @@ line.setOrder(ref);
 em.persist(line);
 ```
 
-Khi chỉ cần FK, Hibernate thường không cần đọc các trường của Order. Điều này đặc biệt hữu ích khi import hàng triệu child.
+When only the FK is needed, Hibernate usually does not need to read Order's fields. This is especially useful when importing millions of children.
 
-Tuy nhiên, **không được hứa rằng mọi provider/version/mapping luôn zero-SELECT**. Nếu Hibernate cần initialize reference (ví dụ code gọi một property khác ID hoặc yêu cầu proxy không được đáp ứng), có thể chạy SELECT.
+However, **never promise that every provider/version/mapping is always zero-SELECT**. If Hibernate needs to initialize the reference (e.g., code accesses a non-ID property or proxy requirements cannot be met), a SELECT may execute.
 
-### 4.3. getReference không phải kiểm tra tồn tại
+### 4.3. getReference is not an existence check
 
-`getReference(Order.class, 999999L)` có thể trả proxy mà chưa xác nhận database có row ấy. Lỗi có thể đến sau:
+`getReference(Order.class, 999999L)` can return a proxy without verifying the database has that row. Errors may arrive later:
 
-- Khi truy cập thuộc tính khiến proxy initialize.
-- Khi INSERT child và FK constraint bị từ chối.
-- Khi flush/commit, tùy mapping/driver.
-- Hoặc sớm hơn nếu provider chọn cách kiểm tra tồn tại.
+- When accessing a property that initializes the proxy.
+- When inserting the child and the FK constraint rejects it.
+- At flush/commit, depending on mapping/driver.
+- Or earlier if the provider chooses to verify existence.
 
-Vì vậy:
+Therefore:
 
-- Dùng `getReference` khi **ID đáng tin cậy và chỉ cần tham chiếu**.
-- Dùng `find` hoặc query có điều kiện khi **nghiệp vụ cần xác minh thực thể tồn tại, thuộc tenant đúng và có trạng thái hợp lệ**.
+- Use `getReference` when **the ID is trustworthy and only a reference is needed**.
+- Use `find` or a conditional query when **business logic must verify the entity exists, belongs to the right tenant, and is in a valid state**.
 
-Không sử dụng `getReference` như một API authorization.
+Do not use `getReference` as an authorization API.
 
-## 5. getReference, find, merge, persist: chọn đúng mục đích
+## 5. getReference, find, merge, persist: pick the right tool
 
-| API | Tác dụng | Dùng tốt khi | Cảnh báo |
+| API | Effect | Best used when | Caveat |
 |---|---|---|---|
-| `em.getReference(T.class, id)` | Lấy reference quản lý bởi context hiện tại; có thể lazy | Cần gán FK tới entity đã biết ID | Không mặc định xác minh tồn tại/tenant |
-| `em.find(T.class, id)` | Tìm và trả entity managed hoặc null | Cần đọc/kiểm tra trạng thái parent | Có thể SELECT và tải dữ liệu dư |
-| `em.persist(newEntity)` | Đưa entity mới vào managed lifecycle | Tạo row mới | Cascade PERSIST tới detached association có thể lỗi |
-| `em.merge(detached)` | Copy state từ detached sang managed instance mới/đang có | Hợp nhất detached state có chủ đích | Không reattach chính object đầu vào; có rủi ro overwrite |
-| `em.refresh(managed)` | Tải lại state của managed instance | Cần cập nhật state cũ trong context | Không phải giải pháp refresh detached trực tiếp |
-| `em.clear()` | Detach tất cả managed entities | Giảm kích thước context theo chunk | Không flush, không commit |
+| `em.getReference(T.class, id)` | Gets reference managed by current context; can be lazy | Assigning an FK to an entity with a known ID | Does not guarantee existence/tenant check by default |
+| `em.find(T.class, id)` | Finds and returns managed entity or null | Need to read/verify parent state | May SELECT and load extra data |
+| `em.persist(newEntity)` | Puts new entity into managed lifecycle | Creating a new row | Cascade PERSIST to detached association can fail |
+| `em.merge(detached)` | Copies state from detached into new/existing managed instance | Intentionally merging detached state | Does not reattach the input object itself; overwrite risk |
+| `em.refresh(managed)` | Reloads state of a managed instance | Need to refresh stale state in context | Not a solution for directly refreshing detached objects |
+| `em.clear()` | Detaches all managed entities | Shrinking context per chunk | Does not flush, does not commit |
 
-### 5.1. Quy tắc thực dụng
+### 5.1. Practical rules
 
-- **Chỉ cần liên kết foreign key**: `getReference`.
-- **Cần kiểm tra hoặc đọc parent**: `find` hoặc query projection có điều kiện.
-- **Cần sửa một entity đã tồn tại**: tải managed entity rồi sửa; không sửa object detached cũ.
-- **Thực sự cần merge state detached**: `merge` và dùng **đối tượng kết quả trả về** để làm tiếp.
-- **Tạo child mới**: persist child, không gọi persist lại parent cũ chỉ để “gắn lại”.
+- **Only need a foreign key link**: `getReference`.
+- **Need to verify or read the parent**: `find` or conditional projection query.
+- **Need to modify an existing entity**: load the managed entity and modify it; do not mutate an old detached object.
+- **Truly need to merge detached state**: `merge` and use the **returned result object** going forward.
+- **Creating a new child**: persist the child; do not call persist again on an old parent just to "reattach" it.
 
-## 6. Vì sao sửa object detached sau clear không tạo UPDATE?
+## 6. Why does mutating a detached object after clear not produce an UPDATE?
 
-Ví dụ:
+Example:
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -461,12 +461,12 @@ em.clear();
 
 order.changeStatus("CLOSED");
 
-// Không có SQL UPDATE tự động cho order detached.
+// No automatic SQL UPDATE for detached order.
 ```
 
-`clear()` đã chấm dứt việc theo dõi object `order`. Một lần `em.flush()` sau đó không “quét heap Java” để tìm thay đổi của nó.
+`clear()` ended tracking of the `order` object. A subsequent `em.flush()` does not "scan the Java heap" looking for changes on it.
 
-Cách đúng nếu cần cập nhật:
+Correct way if an update is needed:
 
 ```java
 em.clear();
@@ -482,9 +482,9 @@ managed.changeStatus("CLOSED");
 em.flush();
 ```
 
-`Order.changeStatus` và `OrderNotFoundException` là API ứng dụng minh họa.
+`Order.changeStatus` and `OrderNotFoundException` are illustrative application APIs.
 
-### 6.1. Đặc biệt nguy hiểm khi sửa collection detached
+### 6.1. Especially dangerous when mutating detached collections
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -494,16 +494,16 @@ em.clear();
 
 order.getLines().add(new OrderLine(2));
 
-// Không có lý do để Hibernate tự phát hiện thay đổi này.
+// No reason for Hibernate to automatically detect this change.
 ```
 
-Nếu collection chưa initialized, lời gọi `getLines()`/`add()` có thể còn gặp `LazyInitializationException`. Nếu collection đã initialized thì Java list có thể đổi, nhưng nó không trở thành managed collection của context mới.
+If the collection was uninitialized, calling `getLines()`/`add()` may even hit `LazyInitializationException`. If the collection was initialized, the Java list changes, yet it does not become a managed collection of a new context.
 
-Đừng dùng hành vi “thêm thành công vào List” làm bằng chứng association đã được persist.
+Do not take "successfully added to List" as proof the association was persisted.
 
-## 7. Owning side là điều quyết định foreign key
+## 7. The owning side determines the foreign key
 
-Với bidirectional one-to-many/many-to-one:
+With bidirectional one-to-many/many-to-one:
 
 ```java
 @Entity
@@ -522,9 +522,9 @@ public class OrderLine {
 }
 ```
 
-**Owning side là `OrderLine.order`**; update FK dựa trên bên này.
+**The owning side is `OrderLine.order`**; FK updates are based on this side.
 
-### 7.1. Chỉ thêm vào inverse collection là chưa đủ
+### 7.1. Adding only to the inverse collection is not enough
 
 ```java
 Order managedOrder = em.find(Order.class, orderId);
@@ -535,9 +535,9 @@ managedOrder.getLines().add(newLine);
 em.persist(newLine);
 ```
 
-Nếu không gọi `newLine.setOrder(managedOrder)`, FK `order_id` có thể null hoặc không đúng, vì association owning side chưa được thiết lập.
+Without calling `newLine.setOrder(managedOrder)`, the `order_id` FK may be null or wrong, because the owning side of the association was never set.
 
-### 7.2. Helper đồng bộ hai chiều
+### 7.2. Bidirectional sync helpers
 
 ```java
 public void addLine(OrderLine line) {
@@ -551,9 +551,9 @@ public void removeLine(OrderLine line) {
 }
 ```
 
-Helper có ích **khi các entity và collection tham gia đang managed**, nhất là trong một aggregate operation.
+Helpers are useful **when the participating entities and collections are managed**, especially within an aggregate operation.
 
-Nhưng khi chỉ chèn hàng triệu child sau clear, không nhất thiết phải tải collection inverse rồi gọi helper trên từng dòng. Có thể tạo child và gán managed parent reference trên owning side, vì mục tiêu chính là ghi FK:
+However, when merely inserting millions of children after clear, you do not have to load the inverse collection and call the helper on every row. You can create the child and assign a managed parent reference on the owning side, because the main goal is writing the FK:
 
 ```java
 Order parentRef = em.getReference(Order.class, orderId);
@@ -564,17 +564,17 @@ child.setOrder(parentRef);
 em.persist(child);
 ```
 
-Trong context hiện tại, inverse collection `Order.lines` có thể chưa được tải hoặc chưa phản ánh element mới cho đến khi được đồng bộ/refresh/reload thích hợp. Vì vậy, đừng lập tức dựa vào `parentRef.getLines().size()` như một kết quả chắc chắn nếu bạn không chủ động duy trì hai phía trong memory.
+In the current context, the inverse collection `Order.lines` may not be loaded or may not reflect the new element until properly synchronized/refreshed/reloaded. So do not immediately rely on `parentRef.getLines().size()` as a guaranteed result if you did not actively maintain both sides in memory.
 
-### 7.3. Chọn mô hình theo mục đích
+### 7.3. Choose the model according to purpose
 
-- **Domain aggregate update trong một transaction**: helper hai chiều giữ object graph nhất quán.
-- **Import dữ liệu khối lượng lớn**: gán owning-side reference bằng ID, tránh tải/giữ inverse collection khổng lồ.
-- **Tầng đọc**: query/DTO riêng để đọc quan hệ sau khi ghi; không trông đợi collection detached tự được làm mới.
+- **Domain aggregate update in a transaction**: bidirectional helpers keep the object graph consistent.
+- **High-volume data import**: assign owning-side references by ID, avoiding loading/holding giant inverse collections.
+- **Read layer**: separate queries/DTOs to read relationships after writes; do not expect detached collections to refresh automatically.
 
-## 8. Cascade PERSIST và lỗi "detached entity passed to persist"
+## 8. Cascade PERSIST and the "detached entity passed to persist" error
 
-Một lỗi phổ biến xuất hiện khi code thêm cascade tùy tiện:
+A common bug arises when code adds cascades indiscriminately:
 
 ```java
 @ManyToOne(
@@ -584,7 +584,7 @@ Một lỗi phổ biến xuất hiện khi code thêm cascade tùy tiện:
 private Order order;
 ```
 
-Sau đó:
+Then:
 
 ```java
 Order oldOrder = previouslySavedAndClearedOrder;
@@ -595,43 +595,43 @@ line.setOrder(oldOrder);
 em.persist(line);
 ```
 
-Vì `persist(line)` có thể cascade PERSIST lên `oldOrder`, Hibernate gặp một entity mang identity đã tồn tại và đang detached. Nó có thể báo:
+Because `persist(line)` can cascade PERSIST up to `oldOrder`, Hibernate encounters an entity carrying an existing identity that is detached. It may throw:
 
 ```text
 org.hibernate.PersistentObjectException:
     detached entity passed to persist: ...Order
 ```
 
-hoặc một `PersistenceException` liên quan tùy API và version.
+or a related `PersistenceException` depending on API and version.
 
-### 8.1. Không dùng CascadeType.ALL theo phản xạ trên @ManyToOne
+### 8.1. Do not put CascadeType.ALL reflexively on @ManyToOne
 
-`CascadeType.ALL` bao gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`. Nếu child là OrderLine và parent là Order:
+`CascadeType.ALL` includes `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`. If the child is OrderLine and the parent is Order:
 
-- Persist child không nhất thiết nên persist Order lần nữa.
-- Remove child gần như chắc chắn **không nên tự remove Order** có nhiều lines.
-- Merge child không nhất thiết nên copy toàn bộ detached parent state.
+- Persisting a child should not necessarily persist the Order again.
+- Removing a child almost certainly **should not delete the Order** that has many other lines.
+- Merging a child should not necessarily copy the entire detached parent state.
 
-Với quan hệ từ child tới parent/reference data, nhiều ứng dụng **không cấu hình cascade** hoặc cấu hình rất chọn lọc.
+For child-to-parent or reference-data relationships, many applications **configure no cascade** or configure it very selectively.
 
-### 8.2. Cascade không đồng nghĩa FK
+### 8.2. Cascade does not mean FK
 
-Gán:
+Assigning:
 
 ```java
 line.setOrder(parentRef);
 ```
 
-đã tạo association từ child tới parent theo mapping. Cascade chỉ điều khiển **lan truyền lifecycle operation**, không phải điều kiện bắt buộc để Hibernate biết FK.
+already establishes the child-to-parent association per mapping. Cascade only controls **propagation of lifecycle operations**, not a prerequisite for Hibernate to know the FK.
 
-### 8.3. Phân biệt parent mới và parent có sẵn
+### 8.3. Distinguish new parent from existing parent
 
-- Nếu parent và child đều mới, có thể persist parent trước rồi child; hoặc cấu hình cascade từ aggregate root phù hợp.
-- Nếu parent đã tồn tại, chunk sau nên tham chiếu bằng managed `getReference`/`find`, không cascade persist từ child lên parent detached.
+- If both parent and child are new, persist parent then child; or configure cascade from the aggregate root appropriately.
+- If the parent already exists, a later chunk should reference it via managed `getReference`/`find`, not cascade persist from child to a detached parent.
 
-## 9. Merge không phải "gắn lại object cũ"
+## 9. Merge is not "reattaching an old object"
 
-`merge` thường gây hiểu nhầm khi dùng để xử lý detached parent:
+`merge` is often misunderstood when used to handle a detached parent:
 
 ```java
 Order detached = savedInPreviousChunk;
@@ -639,40 +639,40 @@ Order detached = savedInPreviousChunk;
 Order managed = em.merge(detached);
 ```
 
-Với JPA, `merge` **copy state** từ detached object vào một managed instance; **đối tượng truyền vào vẫn detached**.
+In JPA, `merge` **copies state** from the detached object into a managed instance; **the passed-in object remains detached**.
 
 ```java
 Order merged = em.merge(detached);
 
 System.out.println(detached == merged);
-// Không được giả định true.
+// Must not assume true.
 ```
 
-### 9.1. Vì sao merge chỉ để lấy FK thường là lựa chọn kém?
+### 9.1. Why is merge just to get an FK usually a poor choice?
 
-Nếu bạn chỉ cần `order_id` cho một child mới, `merge(detachedOrder)` có thể:
+If you only need `order_id` for a new child, `merge(detachedOrder)` can:
 
-- Đòi hỏi SELECT hoặc kiểm tra state.
-- Copy field cũ, có thể ghi đè thay đổi mới hơn.
-- Lan cascade MERGE qua graph lớn.
-- Làm tốn memory và phát sinh SQL ngoài ý định.
-- Khó phân biệt dữ liệu nhập cũ và dữ liệu cập nhật hợp lệ.
+- Require a SELECT or state check.
+- Copy old fields, potentially overwriting newer changes.
+- Propagate cascade MERGE across a large graph.
+- Consume memory and emit unintended SQL.
+- Blur the distinction between stale input data and valid updates.
 
-`getReference(Order.class, orderId)` thể hiện ý định “chỉ cần reference” tốt hơn.
+`getReference(Order.class, orderId)` expresses the "reference only" intent much better.
 
-### 9.2. Khi nào merge có thể hợp lý?
+### 9.2. When might merge make sense?
 
-Khi use case **thật sự cần hợp nhất state detached** do client/batch lưu lại, đã xác định rõ:
+When the use case **genuinely needs to merge detached state** saved by a client/batch, with clearly defined:
 
-- Những field nào được phép đổi.
-- Optimistic locking và version check.
-- Các association nào cascade MERGE.
-- Cách xử lý object graph cũ hoặc stale.
-- Quy tắc không overwrite state mới hơn.
+- Which fields are allowed to change.
+- Optimistic locking and version checks.
+- Which associations cascade MERGE.
+- Handling of old or stale object graphs.
+- Rules preventing overwriting newer state.
 
-Với application update thông thường, pattern **load managed aggregate → áp command** thường rõ hơn merge một graph lớn.
+For normal application updates, the **load managed aggregate → apply command** pattern is usually clearer than merging a large graph.
 
-### 9.3. Nếu đã merge, tiếp tục dùng kết quả
+### 9.3. If you do merge, keep using the return value
 
 ```java
 Order managed = em.merge(detachedOrder);
@@ -684,11 +684,11 @@ child.setOrder(managed);
 em.persist(child);
 ```
 
-Không tiếp tục sửa `detachedOrder` rồi kỳ vọng dirty checking đồng bộ các sửa đổi ấy.
+Do not continue mutating `detachedOrder` expecting dirty checking to synchronize those modifications.
 
-## 10. Tạo quan hệ child → parent qua ID trong nhiều chunks
+## 10. Creating child → parent relationships via ID across multiple chunks
 
-Một import lớn thường có hai tập dữ liệu:
+A large import often has two datasets:
 
 ```text
 orders.csv
@@ -698,21 +698,21 @@ order_lines.csv
     external_order_key, product_code, quantity
 ```
 
-Parent và child có thể đến ở những chunk khác nhau. Nên có cấu trúc map từ business key bên ngoài sang persisted ID:
+Parents and children may arrive in different chunks. Keep a mapping structure from external business key to persisted ID:
 
 ```java
 Map<String, Long> orderIdByExternalKey =
     new HashMap<>();
 ```
 
-Khi import parent:
+When importing parents:
 
 ```java
 Order order = new Order(row.orderCode());
 
 em.persist(order);
 
-// ID sẵn có khi generator cấp; cần xét strategy.
+// ID available once generator allocates; consider strategy.
 em.flush();
 
 orderIdByExternalKey.put(
@@ -723,7 +723,7 @@ orderIdByExternalKey.put(
 em.clear();
 ```
 
-Khi import child:
+When importing children:
 
 ```java
 Long orderId =
@@ -743,21 +743,21 @@ line.setOrder(parentRef);
 em.persist(line);
 ```
 
-### 10.1. Lưu map ID có thể cũng quá lớn
+### 10.1. Holding an ID map can also grow too large
 
-Nếu hàng triệu parent, map trong heap cũng có thể quá lớn dù context đã clear. Có thể:
+With millions of parents, an in-heap map can still become too large even if the context is cleared. You can:
 
-- Lưu mapping external key → generated ID vào staging table.
-- Dùng natural/business key có unique constraint và query theo chunk.
-- Sắp xếp input để parent và child cùng nhóm.
-- Dùng external ID làm identifier nếu domain và schema cho phép.
-- Persist mapping ở một kho trung gian bền vững để resume job.
+- Store external key → generated ID mappings in a staging table.
+- Use a natural/business key with a unique constraint and query per chunk.
+- Sort inputs so parents and children are grouped together.
+- Use the external ID as the identifier if domain and schema allow.
+- Persist mappings in durable intermediate storage to support job resumption.
 
-**Clear chỉ giải phóng persistence context; nó không tự giải phóng mọi collection/map do ứng dụng giữ.**
+**Clear only frees the persistence context; it does not automatically free collections/maps held by the application.**
 
-### 10.2. Đừng lưu entity trong map thay cho ID
+### 10.2. Do not store entities in the map instead of IDs
 
-Sai về quản lý state:
+Bad state management:
 
 ```java
 Map<String, Order> parentByKey = new HashMap<>();
@@ -766,22 +766,22 @@ parentByKey.put(externalKey, persistedOrder);
 
 em.clear();
 
-// Các Order trong map đã detached.
+// Orders in the map are now detached.
 ```
 
-Map đó giữ object graph cũ trong memory và tạo rủi ro sử dụng detached reference ở chunk tiếp theo.
+That map retains old object graphs in memory and creates the risk of using detached references in subsequent chunks.
 
-Thay bằng:
+Replace with:
 
 ```java
 Map<String, Long> parentIdByKey = new HashMap<>();
 ```
 
-hoặc cấu trúc staging bền vững.
+or a durable staging structure.
 
-## 11. Ví dụ đầy đủ: import parent trước, child sau
+## 11. Complete example: import parents first, children second
 
-Một service minh họa dùng JPA và Spring transaction. Giả định các record import đã được validate; `Order` dùng ID được cấp qua sequence và `OrderLine` có constructor/setter như ở phần trước.
+An illustrative service using JPA and Spring transactions. Assume import records are already validated; `Order` uses sequence-allocated IDs and `OrderLine` has the constructor/setter from earlier.
 
 ```java
 @Service
@@ -801,13 +801,13 @@ public class OrderImportService {
 
         int count = 0;
 
-        // Pha 1: tạo parent.
+        // Phase 1: create parents.
         for (OrderInput input : orders) {
             Order order = new Order(input.orderCode());
             em.persist(order);
 
-            // Với generator phù hợp, ID thường sẵn ở đây.
-            // Nếu không, phải flush trước khi dùng ID.
+            // With an appropriate generator, ID is usually ready here.
+            // Otherwise, must flush before reading ID.
             Long id = order.getId();
 
             if (id == null) {
@@ -828,7 +828,7 @@ public class OrderImportService {
         em.flush();
         em.clear();
 
-        // Pha 2: tạo child bằng ID, không dùng Order cũ.
+        // Phase 2: create children using ID, never reusing old Order.
         count = 0;
 
         for (OrderLineInput input : lines) {
@@ -864,7 +864,7 @@ public class OrderImportService {
 }
 ```
 
-Các record ứng dụng:
+Application records:
 
 ```java
 public record OrderInput(
@@ -878,37 +878,37 @@ public record OrderLineInput(
 ) {}
 ```
 
-### 11.1. Ví dụ này minh họa nguyên tắc, không phải import engine hoàn chỉnh
+### 11.1. This example illustrates the principle, not a complete import engine
 
-Trong production, cần thêm:
+In production, also add:
 
-- Kiểm tra dữ liệu trùng external key và order code.
-- Chính sách retry/idempotency.
-- Staging cho tập dữ liệu rất lớn.
-- Giới hạn memory và input stream.
-- Chính sách transaction theo chunk hoặc toàn bộ.
-- Kiểm tra tenant/authorization.
-- Error reporting theo row.
-- FK/unique constraint và cleanup khi lỗi.
-- Identifier strategy của entity.
+- Validation for duplicate external keys and order codes.
+- Retry/idempotency policy.
+- Staging for very large datasets.
+- Memory bounds and input streaming.
+- Per-chunk or full-job transaction policy.
+- Tenant/authorization checks.
+- Per-row error reporting.
+- FK/unique constraints and cleanup on error.
+- Appropriate entity identifier strategy.
 
-Nếu import toàn bộ trong một transaction, số lượng lock và undo/WAL có thể lớn dù memory context đã được kiểm soát.
+If importing everything in one transaction, lock counts and undo/WAL volume can still be huge even with context memory bounded.
 
-### 11.2. Vì sao giai đoạn parent phải flush trước clear?
+### 11.2. Why must the parent phase flush before clear?
 
-Để đảm bảo các INSERT parent pending đã được gửi xuống DB trước khi dùng context mới cho child, đồng thời giữ ID đã được cấp. `flush()` không commit, nhưng parent và child có thể tham chiếu nhau trong cùng database transaction qua FK đúng.
+To ensure pending parent INSERTs are sent to the DB before starting a new context for children, while retaining allocated IDs. `flush()` does not commit, yet parents and children can reference each other within the same database transaction with valid FKs.
 
-### 11.3. Vì sao không gọi parent.getLines().add(line)?
+### 11.3. Why not call parent.getLines().add(line)?
 
-Nếu mục tiêu của import là ghi FK trên `order_lines.order_id`, chỉ cần gán owning side. Gọi `parentRef.getLines()` có thể initialize một collection rất lớn, làm mất lợi ích của batch.
+If the import's goal is writing the FK on `order_lines.order_id`, setting the owning side suffices. Calling `parentRef.getLines()` can initialize a huge collection, defeating batch efficiency.
 
-Nếu yêu cầu nghiệp vụ cần kiểm tra aggregate invariant dựa trên toàn bộ lines, không được bỏ qua bằng thủ thuật FK; cần một thiết kế tổng hợp khác (ví dụ staging/aggregate validation trước persist).
+If business rules require checking an aggregate invariant over all lines, do not bypass it with an FK shortcut; use a proper aggregation design (e.g., staging/aggregate validation before persist).
 
-## 12. Gán quan hệ trên phía sở hữu trong chunk mới
+## 12. Setting relationships on the owning side in a new chunk
 
-Sau `clear()`, nếu cập nhật association của **entity đang tồn tại**, không thể chỉ sửa object detached.
+After `clear()`, if updating an association of an **existing entity**, you cannot just mutate the detached object.
 
-Sai:
+Wrong:
 
 ```java
 OrderLine detachedLine = savedEarlier;
@@ -918,10 +918,10 @@ em.clear();
 Order other = em.getReference(Order.class, otherOrderId);
 detachedLine.setOrder(other);
 
-// Không có managed dirty checking cho detachedLine.
+// No managed dirty checking for detachedLine.
 ```
 
-Đúng:
+Right:
 
 ```java
 OrderLine managedLine = em.find(
@@ -939,23 +939,23 @@ managedLine.setOrder(newParentRef);
 em.flush();
 ```
 
-Trong context hiện tại, `managedLine` là entity được theo dõi. Khi flush, thay đổi FK có thể được chuyển thành UPDATE với điều kiện và version semantics phù hợp.
+In the current context, `managedLine` is tracked. At flush, the FK change can become an UPDATE with matching conditions and version semantics.
 
-### 12.1. Cẩn thận với object graph hai chiều
+### 12.1. Be careful with bidirectional object graphs
 
-Nếu trong context hiện tại đã có cả `oldOrder` và `newOrder` managed, đổi `line.order` mà không cập nhật collections tương ứng có thể khiến object graph Java tạm thời không nhất quán.
+If both `oldOrder` and `newOrder` are managed in the current context, changing `line.order` without updating the corresponding collections can leave the Java object graph temporarily inconsistent.
 
-Với aggregate manipulation cần business method đồng bộ hai phía. Với import bulk update chỉ cần cập nhật FK, có thể tổ chức query chuyên biệt và không dựa vào các inverse collections đang loaded.
+For aggregate manipulation, use bidirectional sync business methods. For bulk updates needing only an FK update, you can organize dedicated queries and avoid relying on loaded inverse collections.
 
-### 12.2. Không sửa primary key để đổi quan hệ
+### 12.2. Do not mutate primary keys to change relationships
 
-Khóa chính của entity không được dùng như một field mutable tùy ý sau persist. Nếu association ánh xạ qua `@MapsId` hoặc composite key, đổi parent có thể đụng identity của child; thường phải thiết kế lại thao tác dưới dạng xóa/tạo entity mới theo domain và constraint thay vì đổi khóa chính của managed entity.
+An entity's primary key must not be used as an arbitrarily mutable field after persist. If an association is mapped via `@MapsId` or a composite key, changing the parent alters the child's identity; usually you must redesign the operation as deleting/recreating the entity per domain and constraint rules rather than changing a managed entity's primary key.
 
-## 13. Persistent collection sau clear: initialized hay chưa?
+## 13. Persistent collections after clear: initialized or not?
 
-Hibernate thường dùng persistent collection wrapper cho `@OneToMany`, `@ManyToMany`, `@ElementCollection`.
+Hibernate normally uses persistent collection wrappers for `@OneToMany`, `@ManyToMany`, and `@ElementCollection`.
 
-Ví dụ:
+Example:
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -965,17 +965,17 @@ List<OrderLine> lines = order.getLines();
 em.clear();
 ```
 
-Có hai tình huống:
+There are two cases:
 
-### 13.1. Collection chưa được initialized
+### 13.1. Collection was uninitialized
 
-Nếu code sau clear thực hiện:
+If code after clear executes:
 
 ```java
 lines.size();
 ```
 
-Hibernate có thể cần query để tải collection, nhưng wrapper không còn Session phù hợp. Kết quả có thể là:
+Hibernate may need a query to load the collection, yet the wrapper no longer has an active Session. The result can be:
 
 ```text
 org.hibernate.LazyInitializationException:
@@ -983,25 +983,25 @@ org.hibernate.LazyInitializationException:
     - no Session
 ```
 
-`clear()` không làm association lazy tự được tải.
+`clear()` does not automatically fetch lazy associations.
 
-### 13.2. Collection đã initialized
+### 13.2. Collection was initialized
 
-Nếu trước clear:
+If before clear:
 
 ```java
-order.getLines().size(); // Giả sử thao tác này initialize.
+order.getLines().size(); // Assume this initializes it.
 
 em.clear();
 
 order.getLines().add(new OrderLine(5));
 ```
 
-List Java có thể đổi, nhưng vì wrapper và owner đã detached, thay đổi **không tự được ghi xuống database**.
+The Java list changes, yet because the wrapper and owner are detached, changes **are not automatically written to the database**.
 
-### 13.3. Đừng giữ collection wrapper xuyên chunks
+### 13.3. Do not carry collection wrappers across chunks
 
-Không nên dùng:
+Avoid:
 
 ```java
 List<OrderLine> cachedLines = order.getLines();
@@ -1009,17 +1009,17 @@ List<OrderLine> cachedLines = order.getLines();
 em.flush();
 em.clear();
 
-// Chunk khác:
+// Another chunk:
 cachedLines.add(newChild);
 ```
 
-thay cho thao tác vào managed aggregate trong context mới.
+instead of operating on a managed aggregate in the new context.
 
-Cần giữ dữ liệu nào giữa các chunks thì giữ DTO, IDs hoặc các giá trị đơn giản. Đừng giữ persistent collection wrapper như một danh sách có khả năng tự lưu.
+Whatever data must survive across chunks, keep DTOs, IDs, or simple values. Do not retain a persistent collection wrapper like an auto-saving list.
 
-## 14. orphanRemoval sau clear: nguy cơ bỏ sót việc xóa
+## 14. orphanRemoval after clear: risk of missing deletions
 
-Giả sử Order:
+Suppose Order:
 
 ```java
 @OneToMany(
@@ -1030,7 +1030,7 @@ Giả sử Order:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Trong context managed, remove một child khỏi collection theo mapping có thể khiến Hibernate lên lịch DELETE khi flush:
+In a managed context, removing a child from the mapped collection makes Hibernate schedule a DELETE on flush:
 
 ```java
 Order managedOrder = em.find(Order.class, orderId);
@@ -1041,7 +1041,7 @@ managedOrder.removeLine(line);
 em.flush();
 ```
 
-Sau clear:
+After clear:
 
 ```java
 Order detachedOrder = loadedEarlier;
@@ -1052,10 +1052,10 @@ detachedOrder.getLines().removeIf(
     line -> Objects.equals(line.getId(), lineId)
 );
 
-// Không có lý do để Hibernate tự phát hiện orphanRemoval.
+// No reason for Hibernate to automatically detect orphanRemoval.
 ```
 
-### 14.1. Tải lại managed owner nếu cần orphan removal lifecycle
+### 14.1. Reload managed owner if orphan removal lifecycle is needed
 
 ```java
 Order managedOrder = em.find(Order.class, orderId);
@@ -1070,24 +1070,24 @@ managedOrder.removeLine(target);
 em.flush();
 ```
 
-Cách này có thể tải toàn bộ collection để tìm một child, không phù hợp với collection khổng lồ.
+This may load the entire collection to find one child, unsuitable for gigantic collections.
 
-### 14.2. Xóa child trực tiếp có khác orphanRemoval?
+### 14.2. Does deleting a child directly differ from orphanRemoval?
 
-Có thể load child theo ID rồi:
+You can load the child by ID and call:
 
 ```java
 OrderLine managedLine = em.find(OrderLine.class, lineId);
 em.remove(managedLine);
 ```
 
-Cách này đi qua entity removal lifecycle cho child, nhưng nếu owner collection đã loaded trong context thì cần giữ graph nhất quán trong memory. Đồng thời, deletion rule phải được domain cho phép.
+This goes through the child's entity removal lifecycle, though if the owner collection is already loaded in context, memory graph consistency must be maintained. Also, deletion rules must be permitted by the domain.
 
-Bulk HQL/Criteria DELETE theo ID có thể tiết kiệm hơn nhưng **bỏ qua callback/cascade entity lifecycle**; đó là quyết định khác cần hiểu trước khi áp dụng.
+Bulk HQL/Criteria DELETE by ID can be cheaper, yet **bypasses entity lifecycle callbacks/cascades**; that is a separate decision to understand before applying.
 
-## 15. Many-to-many: chỉnh collection owning side sau clear
+## 15. Many-to-many: updating owning-side collections after clear
 
-Giả sử Product và Tag:
+Suppose Product and Tag:
 
 ```java
 @Entity
@@ -1110,9 +1110,9 @@ public class Product {
 }
 ```
 
-`Product.tags` là owning side của join table.
+`Product.tags` is the owning side of the join table.
 
-Sai sau clear:
+Wrong after clear:
 
 ```java
 Product product = em.find(Product.class, productId);
@@ -1121,10 +1121,10 @@ em.clear();
 
 product.getTags().add(tag);
 
-// product detached; không tự INSERT product_tags.
+// product is detached; does not auto-INSERT product_tags.
 ```
 
-Cách theo entity lifecycle:
+Entity lifecycle way:
 
 ```java
 Product managedProduct = em.find(Product.class, productId);
@@ -1135,13 +1135,13 @@ managedProduct.getTags().add(tagRef);
 em.flush();
 ```
 
-Ở đây cả owner và tag reference thuộc context hiện tại. Hibernate có thể ghi join-table row khi flush, nhưng có thể phải initialize collection để quản lý snapshot/duplicates tùy mapping.
+Here both the owner and tag reference belong to the current context. Hibernate can write the join-table row on flush, though it may need to initialize the collection to manage snapshots/duplicates depending on mapping.
 
-### 15.1. Ghi rất nhiều liên kết vào join table
+### 15.1. Writing massive links into a join table
 
-Nếu mỗi Product có hàng chục nghìn tags và cần import hàng triệu quan hệ, tải một `Set<Tag>` lớn cho từng product có thể tốn kém.
+If each Product has tens of thousands of tags and millions of relationships must be imported, loading a large `Set<Tag>` for every product is costly.
 
-Một phương án là **mô hình hóa join table thành entity liên kết**:
+An alternative is **modeling the join table as a link entity**:
 
 ```java
 @Entity
@@ -1174,7 +1174,7 @@ public class ProductTag {
 }
 ```
 
-Như vậy, mỗi row join được insert như một entity:
+Then each join row is inserted as an entity:
 
 ```java
 Product productRef =
@@ -1188,21 +1188,21 @@ ProductTag link = new ProductTag(productRef, tagRef);
 em.persist(link);
 ```
 
-Không cần tải `product.getTags()` để chỉ thêm row liên kết.
+No need to load `product.getTags()` just to add a link row.
 
-### 15.2. Database unique constraint cho link
+### 15.2. Database unique constraint for links
 
-Với entity liên kết, dùng unique constraint trên `(product_id, tag_id)` để bảo vệ không có duplicate dưới concurrent imports.
+With a link entity, put a unique constraint on `(product_id, tag_id)` to prevent duplicates under concurrent imports.
 
-Nếu join table thực sự có thuộc tính riêng như `createdAt` hoặc `source`, entity liên kết còn giúp mô hình hóa dữ liệu ấy rõ ràng hơn.
+If the join table actually has its own attributes like `createdAt` or `source`, a link entity also models that data much more cleanly.
 
-### 15.3. Many-to-many không nên cascade REMOVE sang reference data
+### 15.3. Many-to-many should not cascade REMOVE to reference data
 
-Nếu Product và Tag là hai aggregate/entity độc lập, xóa một Product không nên xóa Tag đang được Product khác dùng. Không gán `cascade=REMOVE` hoặc `ALL` cho ManyToMany nếu semantics domain không yêu cầu.
+If Product and Tag are two independent aggregates/entities, deleting one Product should not delete a Tag used by other Products. Do not attach `cascade=REMOVE` or `ALL` to ManyToMany unless domain semantics require it.
 
-## 16. Quan hệ @OneToOne và shared primary key
+## 16. `@OneToOne` relationships and shared primary keys
 
-Một mô hình khác là Order và OrderDetail có quan hệ một-một. Với `@MapsId`, child có thể dùng ID của parent làm chính ID:
+Another pattern is Order and OrderDetail in a one-to-one relationship. With `@MapsId`, the child can use the parent's ID as its own ID:
 
 ```java
 @Entity
@@ -1221,7 +1221,7 @@ public class OrderDetail {
 }
 ```
 
-Sau khi đã persist Order và clear:
+After persisting Order and clearing:
 
 ```java
 Order orderRef = em.getReference(
@@ -1231,7 +1231,7 @@ Order orderRef = em.getReference(
 
 OrderDetail detail = new OrderDetail();
 detail.setOrder(orderRef);
-detail.setDeliveryNote("Giao giờ hành chính");
+detail.setDeliveryNote("Deliver during business hours");
 
 em.persist(detail);
 
@@ -1239,18 +1239,18 @@ em.flush();
 em.clear();
 ```
 
-`@MapsId` cho biết identifier của child được dẫn xuất từ parent association theo mapping. Nhưng cần kiểm tra:
+`@MapsId` tells Hibernate the child's identifier is derived from the parent association per mapping. However, check that:
 
-- Parent row đã tồn tại hoặc đã được flush trong transaction.
-- Child chưa tồn tại với cùng ID.
-- Quan hệ không cố gắng đổi parent/ID sau persist.
-- Constructor/setter và mapping chính xác trong entity thực tế.
+- The parent row already exists or was flushed in the transaction.
+- No child already exists with the same ID.
+- The code does not attempt to change parent/ID after persist.
+- Constructors/setters and mappings are accurate in the real entity.
 
-Không cần merge cả Order detached chỉ để tạo OrderDetail.
+No need to merge the entire detached Order just to create OrderDetail.
 
-## 17. Composite key và @EmbeddedId: giữ key value, không giữ object graph
+## 17. Composite keys and `@EmbeddedId`: keep key values, not object graphs
 
-Một association dùng khóa ghép có thể cần một giá trị key gồm tenant ID và order number:
+An association using a composite key might require a key value containing tenant ID and order number:
 
 ```java
 @Embeddable
@@ -1265,7 +1265,7 @@ public class OrderKey implements Serializable {
 }
 ```
 
-Với entity:
+With entity:
 
 ```java
 @Entity
@@ -1276,7 +1276,7 @@ public class Order {
 }
 ```
 
-Sau clear, lưu một **immutable/copy-safe identifier value** rồi lấy reference:
+After clear, keep an **immutable/copy-safe identifier value** and obtain a reference:
 
 ```java
 OrderKey key = savedOrder.getId();
@@ -1290,19 +1290,19 @@ Order parentRef = em.getReference(
 );
 ```
 
-### 17.1. Tránh sửa mutable key sau persist
+### 17.1. Avoid mutating mutable keys after persist
 
-Một `@EmbeddedId` mutable, nhất là khi dùng làm key trong `HashMap`, có thể gây lỗi lookup nếu thay field sau khi hashCode đã được tính.
+A mutable `@EmbeddedId`, especially when used as a `HashMap` key, can break lookups if fields change after `hashCode` was computed.
 
-Thiết kế key nhất quán, có equals/hashCode đúng, và không thay identifier của entity đã tồn tại.
+Design keys consistently with proper `equals`/`hashCode`, and never change the identifier of an existing entity.
 
-### 17.2. Composite FK cần đủ thành phần
+### 17.2. Composite FKs need all components
 
-Nếu child tham chiếu parent qua nhiều cột, schema/`@JoinColumns` phải phản ánh đầy đủ khóa. Không nên chỉ giữ một cột mã hiển thị rồi dùng nó như identity toàn cục khi domain thực tế còn tenant/shard.
+If a child references a parent across multiple columns, the schema/`@JoinColumns` must reflect the complete key. Do not keep only a display code column as if it were a global identity when the domain also includes tenant/shard.
 
-## 18. @ManyToOne từ child sang parent có nullable hay không?
+## 18. Is `@ManyToOne` from child to parent nullable or not?
 
-Khi child bắt buộc có parent:
+When the child must have a parent:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1310,17 +1310,17 @@ Khi child bắt buộc có parent:
 private Order order;
 ```
 
-Mapping thể hiện ý định:
+The mapping expresses the intent:
 
-- Association không được null theo JPA.
-- FK column không được null theo schema mong muốn.
-- Insert child thiếu parent có thể thất bại ở validation/SQL constraint.
+- The association cannot be null per JPA.
+- The FK column cannot be null per desired schema.
+- Inserting a child without a parent can fail validation/SQL constraints.
 
-Nhưng `optional=false` **không chứng minh ID được truyền vào `getReference` có row tồn tại**. Muốn bảo đảm referential integrity cần FK trong database, và nếu cần thông báo nghiệp vụ trước khi insert thì phải validate.
+However, `optional=false` **does not prove the ID passed to `getReference` has an existing row**. To enforce referential integrity, database FKs are needed, and if a business error message is needed before insert, validate explicitly.
 
-### 18.1. Nếu parent thực sự optional
+### 18.1. If the parent is genuinely optional
 
-Có thể:
+You can map:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1328,32 +1328,32 @@ Có thể:
 private Customer referrer;
 ```
 
-Nếu không có referrer, gán `null`. Đừng tạo một proxy với ID giả như 0 hoặc -1 để mô tả “không có”, trừ khi schema/domain thực sự dùng sentinel row có nghĩa.
+If there is no referrer, set `null`. Do not create a proxy with a fake ID like 0 or -1 to represent "none", unless the schema/domain intentionally uses a meaningful sentinel row.
 
-## 19. Identifier generation và thời điểm ID có sẵn
+## 19. Identifier generation and when the ID becomes available
 
-Trong batch import, có một vấn đề thực tế: khi nào `parent.getId()` có giá trị?
+In batch imports, there is a practical question: when does `parent.getId()` have a value?
 
 ### 19.1. SEQUENCE
 
-Với `GenerationType.SEQUENCE`, Hibernate thường có thể lấy ID từ sequence trước khi thực thi INSERT; tùy generator/optimizer, ID thường có sau `persist()`.
+With `GenerationType.SEQUENCE`, Hibernate can usually fetch the ID from the sequence before executing INSERT; depending on generator/optimizer, the ID is often present right after `persist()`.
 
 ```java
 em.persist(order);
-Long id = order.getId(); // Thường đã có với SEQUENCE phù hợp.
+Long id = order.getId(); // Usually available with an appropriate SEQUENCE.
 ```
 
-Pooled optimizers có thể giảm số lần lấy sequence và tăng hiệu quả batching. ID được cấp không có nghĩa row đã commit.
+Pooled optimizers can reduce sequence calls and improve batching efficiency. An allocated ID does not mean the row has committed.
 
 ### 19.2. IDENTITY
 
-Với `GenerationType.IDENTITY`, database thường tạo ID khi INSERT xảy ra. Hibernate có thể phải thực hiện INSERT sớm để lấy generated key, đặc biệt trong transaction và cách dùng persist thông thường.
+With `GenerationType.IDENTITY`, the database usually generates the ID when the INSERT runs. Hibernate may need to execute the INSERT early to retrieve the generated key, especially in normal transactions and persist usage.
 
-Điều này có thể làm giảm hoặc hạn chế JDBC INSERT batching so với sequence. Không giả định mọi entity IDENTITY sẽ đợi đủ chunk rồi mới có ID.
+This can reduce or restrict JDBC INSERT batching compared to sequences. Do not assume every IDENTITY entity waits until the end of a chunk to acquire its ID.
 
 ### 19.3. UUID/assigned ID
 
-Với UUID được tạo phía ứng dụng hoặc assigned ID, giá trị có thể biết trước khi INSERT:
+With application-generated UUIDs or assigned IDs, the value is known before INSERT:
 
 ```java
 UUID id = UUID.randomUUID();
@@ -1361,29 +1361,29 @@ Order order = new Order(id, code);
 em.persist(order);
 ```
 
-Nhưng vẫn cần flush/commit và FK constraints phù hợp trước khi child ở transaction khác có thể tham chiếu parent một cách đáng tin.
+However, proper flush/commit and FK constraints are still needed before a child in another transaction can reliably reference the parent.
 
-### 19.4. Không dùng ID null trong reference
+### 19.4. Do not pass a null ID into getReference
 
-Sai:
+Wrong:
 
 ```java
 em.persist(order);
 
-Long id = order.getId(); // Có thể null tùy strategy/timing.
+Long id = order.getId(); // Can be null depending on strategy/timing.
 
 em.clear();
 
 em.getReference(Order.class, id);
 ```
 
-Nếu ID cần được chuyển sang chunk khác, hãy xác minh nó đã được cấp, flush khi cần, rồi lưu vào cấu trúc dữ liệu phù hợp.
+If the ID must pass to another chunk, verify it has been assigned, flush when needed, and store it in an appropriate data structure.
 
-Không tự gán ID tùy tiện cho entity dùng generator mà không hiểu mapping, vì có thể tạo duplicate hoặc lỗi lifecycle.
+Do not arbitrarily assign IDs on an entity that uses a generator without understanding the mapping, as it can cause duplicates or lifecycle errors.
 
-## 20. Thứ tự INSERT và ràng buộc foreign key
+## 20. INSERT order and foreign key constraints
 
-Với FK không deferrable:
+With non-deferrable FKs:
 
 ```text
 INSERT orders(id = 100)
@@ -1392,22 +1392,22 @@ INSERT orders(id = 100)
 INSERT order_lines(order_id = 100)
 ```
 
-Parent phải tồn tại theo transaction/database constraint khi child được insert. Nếu code lưu child trước parent và không có cascade/ordering phù hợp, có thể gặp:
+The parent must exist according to transaction/database constraints when the child is inserted. If code saves child before parent without appropriate cascades/ordering, it may hit:
 
 ```text
 ConstraintViolationException
 foreign key constraint fails
 ```
 
-Trong một Session, Hibernate có action queue và có thể sắp xếp INSERT dựa trên mapping hoặc cấu hình `hibernate.order_inserts`. Nhưng không nên giao toàn bộ dependency phức tạp cho thứ tự tình cờ của action queue.
+Within a single Session, Hibernate has an action queue and can order INSERTs based on mapping or `hibernate.order_inserts`. Yet you should not entrust complex dependencies to accidental action queue ordering.
 
-### 20.1. Flush parent trước rồi clear
+### 20.1. Flush parent first, then clear
 
-Với mô hình hai pha:
+In a two-phase model:
 
 ```java
 em.persist(parent);
-em.flush(); // INSERT parent đã gửi.
+em.flush(); // Parent INSERT sent.
 Long id = parent.getId();
 em.clear();
 
@@ -1416,17 +1416,17 @@ child.setParent(em.getReference(Parent.class, id));
 em.persist(child);
 ```
 
-Đường này giúp trạng thái parent rõ ràng trong transaction hiện tại.
+This keeps parent state clear within the current transaction.
 
-### 20.2. Nếu parent và child ở hai transaction khác nhau
+### 20.2. If parent and child are in different transactions
 
-Cần commit transaction chứa parent trước khi transaction khác dựa vào parent, hoặc một cơ chế coordination phù hợp với isolation.
+You must commit the transaction containing the parent before another transaction depends on it, or have coordination aligned with isolation.
 
-Một ID đã được cấp nhưng transaction parent rollback **không bảo đảm row tồn tại**. Child insert ở transaction khác có thể bị FK violation.
+An allocated ID from a rolled-back parent transaction **does not guarantee the row exists**. A child insert in another transaction can suffer an FK violation.
 
-## 21. Flush có thể tốn chi phí, clear có thể phá logic aggregate
+## 21. Flush can be expensive; clear can break aggregate logic
 
-Một batch loop theo mỗi 50 rows:
+A batch loop every 50 rows:
 
 ```java
 if (++count % 50 == 0) {
@@ -1435,11 +1435,11 @@ if (++count % 50 == 0) {
 }
 ```
 
-giúp giới hạn managed state, nhưng nếu chunk kết thúc **giữa lúc aggregate đang được xây dựng**, clear có thể làm parent hoặc các child cần xử lý tiếp trở thành detached.
+helps bound managed state, yet if a chunk ends **in the middle of building an aggregate**, clearing can detach the parent or children still needing further processing.
 
-### 21.1. Không clear giữa lúc vẫn trông chờ cascade
+### 21.1. Do not clear in the middle while still expecting cascades
 
-Ví dụ:
+Example:
 
 ```java
 Order order = new Order("O-001");
@@ -1450,31 +1450,31 @@ em.clear();
 
 order.addLine(new OrderLine(2));
 
-// Không thể kỳ vọng cascade PERSIST từ order detached
-// tự thực thi cho line mới này.
+// Cannot expect cascade PERSIST from detached order
+// to run automatically for this new line.
 ```
 
-Với aggregate nhỏ, có thể xử lý trọn aggregate trong cùng chunk trước khi flush/clear.
+For small aggregates, process the entire aggregate within the same chunk before flushing/clearing.
 
-### 21.2. Chunk theo ranh giới nghiệp vụ thay vì số row tuyệt đối
+### 21.2. Chunk by business boundary rather than strict row count
 
-Nếu Order có 7 lines, nên cân nhắc coi **Order là một đơn vị**; hoàn tất quan hệ của nó trong một context, rồi mới clear.
+If an Order has 7 lines, consider treating the **Order as a unit**; complete its relationships in one context, then clear.
 
-Nếu một Order có 200.000 lines, không thể giữ toàn bộ aggregate trong context chỉ vì muốn helper hai chiều. Cần chuyển sang mô hình staged import qua ID/managed references và một cơ chế kiểm tra invariant ở mức DB/staging hoặc tổng hợp theo chunk.
+If a single Order has 200,000 lines, you cannot hold the whole aggregate in context just to use bidirectional helpers. Switch to a staged import model using IDs/managed references and DB/staging-level invariant checks or chunked aggregation.
 
-**Chunk size và aggregate boundary là hai quyết định khác nhau.**
+**Chunk size and aggregate boundary are two different decisions.**
 
-## 22. Khi cần đọc parent state: find hoặc projection thay cho getReference
+## 22. When parent state must be read: find or projection instead of getReference
 
-`getReference` thích hợp nếu chỉ cần FK. Nhưng nhiều bài toán yêu cầu xác minh:
+`getReference` works if only the FK is needed. However, many problems require verifying:
 
-- Parent thuộc tenant hiện tại.
-- Parent chưa bị khóa hoặc xóa mềm.
-- Parent ở trạng thái cho phép thêm child.
-- Tổng số child chưa vượt giới hạn.
-- Người dùng có quyền thêm quan hệ.
+- Parent belongs to the current tenant.
+- Parent is not locked or soft-deleted.
+- Parent is in a status permitting child additions.
+- Total child count has not exceeded a limit.
+- The user has permission to add the relationship.
 
-Trong trường hợp này:
+In that case:
 
 ```java
 Order order = em.createQuery("""
@@ -1491,50 +1491,50 @@ Order order = em.createQuery("""
     .orElseThrow(() -> new OrderUnavailableException(orderId));
 ```
 
-Query minh họa giả định entity `Order` có `tenantId` và `status`.
+This illustrative query assumes entity `Order` has `tenantId` and `status`.
 
-Sau khi xác minh và nhận managed Order, có thể gán nó cho child. Nhưng nếu invariant cần chống concurrent changes, chỉ kiểm tra state rồi ghi FK trong cùng transaction **chưa chắc đủ**; cần version/locking/constraint phù hợp.
+After verifying and receiving the managed Order, you can assign it to the child. However, if an invariant must guard against concurrent modifications, simply checking state and writing the FK in the same transaction **may not be enough**; appropriate versioning/locking/constraints are needed.
 
-### 22.1. getReference không phải công cụ xác thực tenant
+### 22.1. getReference is not a tenant validation tool
 
-Nếu code nhận `orderId` từ client rồi gọi:
+If code receives `orderId` from a client and calls:
 
 ```java
 em.getReference(Order.class, orderId);
 ```
 
-nó chưa xác minh Order thuộc tenant của user. Nếu schema cho phép FK cross-tenant, có nguy cơ liên kết dữ liệu sai phạm vi.
+it has not verified that the Order belongs to the user's tenant. If the schema allows cross-tenant FKs, there is a risk of linking data out of scope.
 
-Có thể giải quyết bằng:
+Address this with:
 
-- Scoped SELECT/authorization trước khi liên kết.
+- Scoped SELECT/authorization prior to linking.
 - Composite tenant-aware FK/unique constraints.
-- Database row-level security nếu được triển khai đúng.
-- Service boundary và tenant isolation được kiểm thử.
+- Database row-level security if properly implemented.
+- Tested service boundaries and tenant isolation.
 
-### 22.2. Không tin ID do import file cung cấp mà không kiểm tra
+### 22.2. Do not trust IDs supplied by an import file without checking
 
-File CSV bên ngoài có thể chứa parent ID không tồn tại hoặc thuộc dataset khác. Với dữ liệu không tin cậy, staging/lookup/validation theo business key có thể tốt hơn nhận trực tiếp internal primary key.
+External CSV files can contain non-existent parent IDs or IDs belonging to another dataset. For untrusted data, staging/lookup/validation by business key is safer than blindly accepting internal primary keys.
 
-## 23. Persistence Context và @Version khi cập nhật quan hệ sau clear
+## 23. Persistence Context and `@Version` when updating relationships after clear
 
-Một managed Order có `@Version` có thể phát hiện optimistic locking conflict khi update state của chính Order theo lifecycle.
+A managed Order with `@Version` can detect optimistic locking conflicts when updating the Order's own state via lifecycle.
 
-Sau clear:
+After clear:
 
 ```java
 Order detached = previouslyLoadedOrder;
 
 em.clear();
 
-// Một transaction khác có thể đã thay đổi Order.
+// Another transaction may have modified Order.
 
 detached.changeStatus("CONFIRMED");
 ```
 
-Sửa detached object không tự tạo version check. Nếu sau đó `merge(detached)`, Hibernate có thể gặp stale version hoặc áp state cũ tùy mapping/concurrency. Đường này phức tạp và có rủi ro.
+Mutating a detached object does not automatically trigger a version check. If you later `merge(detached)`, Hibernate may hit a stale version or apply old state depending on mapping/concurrency. That path is complex and risky.
 
-Tốt hơn:
+Better:
 
 ```java
 Order managed = em.find(Order.class, orderId);
@@ -1544,47 +1544,47 @@ managed.changeStatus("CONFIRMED");
 em.flush();
 ```
 
-Việc load managed entity mới cho phép đọc version hiện tại và dùng optimistic locking theo Hibernate entity update path.
+Loading a fresh managed entity reads the current version and uses optimistic locking via Hibernate's entity update path.
 
-### 23.1. Thêm child có làm tăng version parent không?
+### 23.1. Does adding a child increment the parent's version?
 
-Không có quy tắc đơn giản “cứ INSERT child là version parent tăng”. Điều này phụ thuộc:
+There is no simple rule like "every child INSERT increments the parent version". It depends on:
 
-- Bên sở hữu quan hệ.
-- Mapping collection.
-- Thao tác trên collection managed.
-- Hibernate version và chính sách versioning collection.
-- Có UPDATE parent được phát hay không.
+- The owning side of the relationship.
+- Collection mapping.
+- Operations on the managed collection.
+- Hibernate version and collection versioning policy.
+- Whether an UPDATE to the parent is emitted.
 
-Nếu nghiệp vụ cần khóa aggregate-level để ngăn hai transaction cùng thêm child vượt giới hạn, hãy thiết kế version/locking trên parent rõ ràng. Có thể dùng `LockModeType.OPTIMISTIC_FORCE_INCREMENT` hoặc `PESSIMISTIC_WRITE` trong ngữ cảnh phù hợp, thay vì trông chờ INSERT child tự tăng version parent.
+If business logic needs aggregate-level locking to prevent two transactions from concurrently adding children past a limit, explicitly design versioning/locking on the parent. You can use `LockModeType.OPTIMISTIC_FORCE_INCREMENT` or `PESSIMISTIC_WRITE` in an appropriate context rather than expecting child INSERTs to bump the parent version automatically.
 
-### 23.2. Detached reference và stale data
+### 23.2. Detached references and stale data
 
-Nếu `Order` đã đóng trước khi thêm line, giữ tham chiếu Order cũ có thể bỏ qua việc parent vừa đổi sang CANCELLED bởi transaction khác. Lấy managed reference giúp association mapping sạch hơn, nhưng **không tự bảo đảm đọc lại status**. Muốn kiểm tra status phải query/lock theo rule nghiệp vụ.
+If `Order` was closed before adding a line, holding an old Order reference can miss the fact that another transaction changed the parent to CANCELLED. Obtaining a managed reference keeps association mapping clean, yet **does not guarantee re-reading status**. To check status, query/lock per business rules.
 
-## 24. equals/hashCode và identity giữa các chunks
+## 24. equals/hashCode and identity across chunks
 
-Nếu entity được dùng trong `Set`/`Map` hoặc trong collection association, triển khai equals/hashCode không đúng có thể gây duplicate/mất phần tử hoặc exception khi Hibernate dùng proxy.
+If entities are placed in a `Set`/`Map` or collection associations, an improper `equals`/`hashCode` implementation can cause duplicates, missing items, or exceptions when Hibernate uses proxies.
 
-### 24.1. Tránh equals/hashCode dựa vào object identity duy nhất
+### 24.1. Avoid equals/hashCode based solely on object identity
 
-`==` so sánh Java object, không phải database identity. Sau clear rồi find lại, hai instances có thể cùng ID nhưng khác reference.
+`==` compares Java object identity, not database identity. After clear and find again, two instances can share the same ID yet be different references.
 
-### 24.2. Tránh hashCode đổi sau persist
+### 24.2. Avoid hashCode changing after persist
 
-Nếu equals/hashCode dựa trên generated ID, ID có thể từ null chuyển thành non-null sau persist. Nếu object đã được thêm vào HashSet trước khi ID có giá trị, hash code thay đổi có thể khiến không còn tìm được phần tử.
+If `equals`/`hashCode` relies on a generated ID, the ID can transition from null to non-null after persist. If an object was added to a HashSet before the ID was populated, the changed hash code can make the element unfindable.
 
-Một chiến lược phù hợp tùy domain là dùng immutable natural/business key có unique constraint hoặc cách triển khai identity equality xử lý transient entity/proxy cẩn thận. Không có một công thức phù hợp mọi mapping và generator.
+A suitable strategy depending on domain is using an immutable natural/business key with a unique constraint, or an identity equality implementation that carefully handles transient entities/proxies. No single formula fits every mapping and generator.
 
-### 24.3. Không đưa association lazy vào equals/hashCode
+### 24.3. Do not include lazy associations in equals/hashCode
 
-Ví dụ dùng Lombok `@Data` trên entity có `@OneToMany` có thể sinh equals/hashCode và toString duyệt collection. Sau clear, điều đó có thể kích hoạt `LazyInitializationException` hoặc recursion/nhiều SELECT.
+For example, using Lombok `@Data` on an entity with `@OneToMany` can generate `equals`/`hashCode` and `toString` that traverse the collection. After clear, this can trigger `LazyInitializationException`, infinite recursion, or extra SELECTs.
 
-Đối với batch imports, map bằng ID hoặc external key của DTO thường an toàn và ít tốn memory hơn lưu cả entity trong HashSet.
+For batch imports, mapping by ID or DTO external key is usually safer and uses less memory than storing full entities in a HashSet.
 
-## 25. Session.getReference và EntityManager.getReference
+## 25. Session.getReference and EntityManager.getReference
 
-Trong Hibernate native API có `Session`:
+In Hibernate's native API, `Session` offers:
 
 ```java
 Session session = em.unwrap(Session.class);
@@ -1595,15 +1595,15 @@ Order ref = session.getReference(
 );
 ```
 
-Đây là phương án native Hibernate cho mục đích tương tự.
+This is the native Hibernate equivalent for the same purpose.
 
-Nếu ứng dụng viết theo Jakarta Persistence, `EntityManager.getReference` có tính portable cao hơn. Dù dùng API nào, **reference thuộc Session/EntityManager hiện tại**, không phải một proxy “có thể tái sử dụng ở bất kỳ context nào”.
+If the application targets Jakarta Persistence, `EntityManager.getReference` is more portable. Regardless of API, **the reference belongs to the current Session/EntityManager**, not a proxy that can be "reused across any context".
 
-Sau lần `clear()` tiếp theo, cả reference vừa lấy cũng có thể trở thành detached; hãy lấy lại khi bước mới cần managed reference.
+After the next `clear()`, that newly obtained reference can also become detached; re-obtain it whenever a new step requires a managed reference.
 
-## 26. Không gắn một persistent collection wrapper từ context cũ sang entity mới
+## 26. Do not attach a persistent collection wrapper from an old context to a new entity
 
-Một lỗi đặc biệt khó debug:
+A particularly hard-to-debug bug:
 
 ```java
 Order old = em.find(Order.class, oldId);
@@ -1614,59 +1614,59 @@ em.clear();
 
 Order managedNew = em.find(Order.class, newId);
 
-managedNew.setLines(oldLines); // Cực kỳ nguy hiểm.
+managedNew.setLines(oldLines); // Extremely dangerous.
 ```
 
-Ngoài việc quan hệ domain có thể sai, `oldLines` có thể là collection wrapper gắn owner/session/snapshot từ context cũ. Việc gán lại wrapper có thể gây lỗi collection ownership, shared reference hoặc mutation không đúng.
+Aside from potentially violating domain logic, `oldLines` may be a collection wrapper bound to the owner/session/snapshot from the old context. Reassigning that wrapper can cause collection ownership errors, shared reference bugs, or wrong mutations.
 
-Đối với entity quan hệ, không “chuyển” Hibernate collection wrapper như một `ArrayList` tùy ý. Hãy thao tác trên managed associations qua helper đúng, gán owning side cho child hoặc dùng một domain-specific migration process.
+For entity relationships, do not "move" a Hibernate collection wrapper around like an arbitrary `ArrayList`. Operate on managed associations through proper helpers, set the child's owning side, or run a domain-specific migration process.
 
-### 26.1. Không dùng EntityManager cũ như factory cho reference mới
+### 26.1. Do not use a closed EntityManager as a factory for new references
 
-Nếu context đã `close()`, `em.getReference` trên EntityManager đó không hợp lệ. Cần lấy EntityManager/Session mới do transaction manager quản lý. Nếu chỉ `clear()` mà EntityManager vẫn mở, có thể dùng `getReference` trên cùng EntityManager để lấy reference mới cho context đã rỗng.
+If the context has been `close()`d, `em.getReference` on that EntityManager is invalid. Obtain a fresh EntityManager/Session managed by the transaction manager. If only `clear()` was called while the EntityManager remains open, you can call `getReference` on the same EntityManager to get a fresh reference for the now-empty context.
 
-## 27. Flush/clear không thay thế xử lý lỗi transaction
+## 27. Flush/clear does not replace transaction error handling
 
-Nếu `flush()` ném lỗi constraint:
+If `flush()` throws a constraint error:
 
 ```java
 try {
     em.flush();
 } catch (PersistenceException ex) {
     em.clear();
-    // Tiếp tục import???
+    // Continue importing???
 }
 ```
 
-Cách tiếp tục vô điều kiện như trên không an toàn. Một persistence exception có thể khiến transaction rollback-only hoặc Session/action queue không còn trạng thái sử dụng tiếp đáng tin cậy.
+Unconditionally continuing like this is unsafe. A persistence exception can mark the transaction rollback-only or leave the Session/action queue in an unreliable state.
 
-Thông thường:
+Typically:
 
-1. Ghi nhận lỗi của chunk với ngữ cảnh an toàn.
-2. Rollback transaction.
-3. Đóng/loại bỏ persistence context lỗi.
-4. Mở transaction/context mới cho retry được thiết kế.
-5. Không tái sử dụng entity managed/proxy/collection từ transaction đã thất bại.
+1. Record the chunk failure with safe context.
+2. Roll back the transaction.
+3. Close/discard the failed persistence context.
+4. Open a fresh transaction/context for a designed retry.
+5. Do not reuse managed entities/proxies/collections from a failed transaction.
 
-**Clear không phải “reset” một transaction lỗi để có thể commit tiếp như chưa có chuyện gì.**
+**Clear does not "reset" a failed transaction so you can keep committing as if nothing happened.**
 
-### 27.1. Lỗi FK có thể xuất hiện muộn
+### 27.1. FK errors can surface late
 
-`em.persist(child)` không nhất thiết chạy INSERT ngay. FK violation có thể xuất hiện lúc `flush()` hoặc commit. Do đó, không xem “persist không throw” là bằng chứng parent ID hợp lệ.
+`em.persist(child)` does not necessarily execute INSERT immediately. FK violations can show up at `flush()` or commit. Thus, "persist did not throw" is not proof that the parent ID is valid.
 
-### 27.2. Lỗi unique link xảy ra khi flush
+### 27.2. Unique link errors occur at flush
 
-Khi import join entities, hai child cùng product/tag có thể vi phạm unique constraint tại flush. Nếu muốn idempotent, cần thiết kế lookup/upsert/native SQL phù hợp, không chỉ catch exception rồi dùng lại context cũ.
+When importing join entities, two children sharing the same product/tag can violate a unique constraint at flush. If idempotency is needed, design appropriate lookup/upsert/native SQL rather than catching the exception and reusing the broken context.
 
-## 28. Quy mô batch, JDBC batching và thứ tự SQL
+## 28. Batch scale, JDBC batching, and SQL order
 
-Ba yếu tố độc lập:
+Three independent factors:
 
-1. **Chunk size**: số row ứng dụng xử lý trước `flush/clear`.
-2. **JDBC batch size**: số statement có thể gom lại trong một lần gửi JDBC batch.
-3. **Transaction size**: số row thuộc một lần commit/rollback.
+1. **Chunk size**: number of rows the application processes before `flush/clear`.
+2. **JDBC batch size**: number of statements that can be grouped into a single JDBC batch dispatch.
+3. **Transaction size**: number of rows belonging to one commit/rollback.
 
-Ví dụ cấu hình Hibernate (cần đối chiếu version và môi trường):
+Example Hibernate configuration (verify against your version and environment):
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -1674,19 +1674,19 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Với 500 rows và chunk size 100, mỗi chunk có thể chứa các nhóm JDBC batches nhỏ hơn theo statement type/entity mapping. Nhưng:
+With 500 rows and chunk size 100, each chunk can contain smaller JDBC batch groups per statement type/entity mapping. However:
 
-- Hibernate chỉ gom SQL khi statement đủ tương thích và driver/dialect cho phép.
-- IDENTITY identifier generation thường hạn chế insert batching cho entity đó.
-- Interleaving nhiều entity types có thể chia batch.
-- Quan hệ và FK có thể yêu cầu thứ tự INSERT/UPDATE cụ thể.
-- `flush()` kết thúc một nhóm các actions đang pending; `clear()` không tự tối ưu JDBC.
+- Hibernate only groups SQL when statements are sufficiently compatible and the driver/dialect permits.
+- IDENTITY identifier generation usually restricts insert batching for that entity.
+- Interleaving multiple entity types can split batches.
+- Relationships and FKs can dictate specific INSERT/UPDATE ordering.
+- `flush()` concludes a pending action group; `clear()` does not itself optimize JDBC.
 
-### 28.1. Đừng chọn chunkSize bằng JDBC batch size một cách máy móc
+### 28.1. Do not mechanically equate chunkSize with JDBC batch size
 
-Chunk size 1.000 với JDBC batch size 50 đôi khi phù hợp hơn 50/50; tùy memory, number of associations, dirty checking cost, database latency và transaction size.
+Chunk size 1,000 with JDBC batch size 50 can sometimes outperform 50/50, depending on memory, association count, dirty-checking cost, database latency, and transaction size.
 
-Không có con số luôn tối ưu. Hãy đo:
+There is no universally optimal number. Measure:
 
 - Rows/s.
 - Heap usage.
@@ -1697,15 +1697,15 @@ Không có con số luôn tối ưu. Hãy đo:
 - Lock waits.
 - Retry rate.
 
-### 28.2. Parent-child dependency ảnh hưởng batch grouping
+### 28.2. Parent-child dependencies affect batch grouping
 
-Nếu input xen kẽ Order, OrderLine, Order, OrderLine, Hibernate có thể khó gom một loại INSERT thành batch lớn. Một import **hai pha** (parents trước, children sau) có thể giúp batching, đồng thời làm FK/order rõ ràng.
+If input alternates Order, OrderLine, Order, OrderLine, Hibernate may struggle to group one INSERT type into large batches. A **two-phase** import (parents first, children second) can aid batching while making FKs/order clear.
 
-Nhưng hai pha chỉ hợp lý khi dữ liệu đầu vào và domain cho phép; với aggregate cần xử lý atomically từng Order, có thể chunk theo aggregate.
+However, two-phase only fits when inputs and domain permit; for aggregates needing atomic per-Order handling, chunk by aggregate.
 
-## 29. Cách tổ chức transaction: toàn bộ job hay từng chunk?
+## 29. Organizing transactions: whole job or per chunk?
 
-### 29.1. Một transaction cho toàn bộ job
+### 29.1. One transaction for the entire job
 
 ```text
 BEGIN
@@ -1715,19 +1715,19 @@ BEGIN
 COMMIT
 ```
 
-Ưu điểm:
+Pros:
 
-- Atomicity toàn bộ job.
-- Parent-child cùng transaction, có thể tham chiếu row đã flush.
-- Rollback toàn bộ khi có lỗi.
+- Full-job atomicity.
+- Parent-child share the transaction, allowing references to flushed rows.
+- Entire job rolls back on error.
 
-Nhược điểm:
+Cons:
 
-- Transaction dài, lock/undo/WAL lớn.
-- Một lỗi cuối job có thể làm rollback lượng công việc lớn.
-- Connection và DB resources bị giữ lâu.
+- Long transaction, large locks/undo/WAL.
+- One error late in the job can roll back huge amounts of work.
+- Connection and DB resources held for a long time.
 
-### 29.2. Một transaction mỗi chunk
+### 29.2. One transaction per chunk
 
 ```text
 BEGIN chunk A -> COMMIT
@@ -1735,55 +1735,55 @@ BEGIN chunk B -> COMMIT
 BEGIN chunk C -> COMMIT
 ```
 
-Ưu điểm:
+Pros:
 
-- Transaction ngắn hơn.
-- Retry riêng chunk phù hợp.
-- Giảm phạm vi rollback.
+- Shorter transactions.
+- Targeted per-chunk retries when appropriate.
+- Smaller rollback scope.
 
-Nhược điểm:
+Cons:
 
-- Partial progress khi chunk sau thất bại.
-- Parent phải commit trước child ở transaction khác.
-- Cần checkpoint/idempotency/reconciliation.
-- Không thể coi toàn bộ import là một atomic unit.
+- Partial progress when a later chunk fails.
+- Parents must commit before children in a separate transaction.
+- Needs checkpoints/idempotency/reconciliation.
+- The whole import cannot be treated as a single atomic unit.
 
-### 29.3. Spring proxy và transaction per chunk
+### 29.3. Spring proxies and per-chunk transactions
 
-Đặt `@Transactional` trên method private rồi gọi nội bộ trong cùng class thường không tạo transaction mới khi dùng Spring proxy-based transaction management.
+Putting `@Transactional` on a private method and calling it internally within the same class usually does not create a new transaction under Spring proxy-based transaction management.
 
-Nếu cần transaction mỗi chunk, dùng một Spring-managed service riêng hoặc `TransactionTemplate`/cơ chế phù hợp để đảm bảo call thực sự qua transaction boundary. `REQUIRES_NEW` có semantics riêng và cần kiểm tra ảnh hưởng lên resource/persistence context.
+If per-chunk transactions are needed, use a separate Spring-managed service or `TransactionTemplate`/appropriate mechanism so calls genuinely cross a transaction boundary. `REQUIRES_NEW` has specific semantics and its impact on resources/persistence contexts must be examined.
 
-Không dùng `em.clear()` rồi tuyên bố “chunk đã commit”.
+Do not call `em.clear()` and claim "the chunk committed".
 
-## 30. Tham chiếu sang entity thuộc chunk chưa commit
+## 30. Referencing an entity in an uncommitted chunk
 
-Nếu Job A tạo Order trong transaction A nhưng chưa commit, Job B ở transaction B gọi:
+If Job A creates an Order in transaction A without committing yet, and Job B in transaction B calls:
 
 ```java
 em.getReference(Order.class, orderId);
 em.persist(new OrderLine(..., parentRef));
 ```
 
-ID có thể đã được cấp nhưng row không visible với transaction B, tùy isolation. Child có thể bị block, FK violation hoặc kết quả khác theo DB.
+the ID may already be allocated, yet the row is invisible to transaction B depending on isolation. The child may block, fail with an FK violation, or behave differently by DB.
 
-### 30.1. Xử lý dependency bằng commit boundary
+### 30.1. Handling dependencies via commit boundaries
 
-Nếu child phụ thuộc parent từ một transaction khác:
+If a child depends on a parent from another transaction:
 
-- Commit parent trước.
-- Lưu checkpoint/mapping external key → parent ID bền vững.
-- Chỉ bắt đầu child chunk khi parent batch đã commit thành công.
-- Có retry/idempotency nếu job bị ngắt.
-- Kiểm tra parent status/tenant khi dependency có thể thay đổi.
+- Commit the parent first.
+- Persist checkpoint/external key → parent ID mapping durably.
+- Start child chunks only after the parent batch commits successfully.
+- Support retries/idempotency if interrupted.
+- Verify parent status/tenant if dependencies can mutate.
 
-### 30.2. Một ID được cấp không bảo đảm entity tồn tại vĩnh viễn
+### 30.2. An allocated ID does not guarantee the entity exists permanently
 
-Sequence/identity có thể để lại khoảng trống khi rollback hoặc delete. Không dùng khoảng liên tục của ID để xác định số lượng rows hay trạng thái commit.
+Sequences/identities can leave gaps on rollback or deletion. Never use contiguous ID intervals to determine row counts or commit status.
 
-## 31. Thiết kế staging table khi dữ liệu có quan hệ phức tạp
+## 31. Designing staging tables for complex relationships
 
-Nếu import có nhiều cấp:
+If an import has many levels:
 
 ```text
 Customer
@@ -1795,38 +1795,38 @@ Customer
                    +-- Product
 ```
 
-và nguồn dữ liệu không được sắp theo dependency, staged import thường an toàn hơn giữ toàn bộ object graph:
+and the input source is not ordered by dependency, a staged import is usually safer than holding the entire object graph:
 
-1. Đọc raw rows vào staging table có job ID.
-2. Validate external keys, tenant và dữ liệu trùng.
-3. Tạo/lookup Customer, ghi mapping external → internal ID.
-4. Tạo Order với Customer IDs đã có.
-5. Tạo OrderLine với Order/Product IDs đã có.
-6. Kiểm tra tổng số, orphan references, constraints.
-7. Mark job complete và cleanup staging theo retention policy.
+1. Load raw rows into a staging table tagged with job ID.
+2. Validate external keys, tenant, and duplicates.
+3. Create/lookup Customers, recording external → internal ID mappings.
+4. Create Orders with resolved Customer IDs.
+5. Create OrderLines with resolved Order/Product IDs.
+6. Verify totals, orphan references, and constraints.
+7. Mark the job complete and clean up staging per retention policy.
 
-### 31.1. Lợi ích
+### 31.1. Benefits
 
-- Không giữ hàng triệu detached entities trong heap.
-- Có thể resume từ checkpoint.
-- Dễ tìm parent chưa có hoặc duplicate key.
-- Tách ingestion khỏi normalization và persistence.
-- Có đường audit và reconciliation rõ.
+- Does not hold millions of detached entities on the heap.
+- Resumable from checkpoints.
+- Easy to spot missing parents or duplicate keys.
+- Separates ingestion from normalization and persistence.
+- Clear audit and reconciliation trail.
 
-### 31.2. Giới hạn
+### 31.2. Limitations
 
-- Cần schema/tables và quy trình cleanup.
-- Cần thiết kế transaction/visibility giữa các bước.
-- Cần cân nhắc khả năng concurrent imports cùng external key.
-- Có thể chậm hơn đường tối giản nếu tập dữ liệu nhỏ.
+- Requires staging schemas/tables and cleanup jobs.
+- Requires transaction/visibility design across steps.
+- Must consider concurrent imports using the same external keys.
+- Can be slower than minimal direct paths on small datasets.
 
-Không cần staging cho mọi import, nhưng đáng cân nhắc khi object graph xuyên nhiều chunks.
+Not every import needs staging, yet it is worth considering when object graphs span multiple chunks.
 
-## 32. Khi parent là reference data dùng chung
+## 32. When the parent is shared reference data
 
-Ví dụ Category, Currency, Country, TaxRate, ProductCatalog: nhiều child cùng trỏ đến một parent/reference entity.
+For example, Category, Currency, Country, TaxRate, ProductCatalog: many children point to one parent/reference entity.
 
-Nhiều người cố load tất cả references thành entity map trước batch:
+Many developers try to load all references into an entity map before the batch:
 
 ```java
 Map<String, Category> categories = loadAllCategories();
@@ -1835,13 +1835,13 @@ for (Row row : rows) {
     Product p = new Product();
     p.setCategory(categories.get(row.categoryCode()));
     em.persist(p);
-    // flush/clear định kỳ
+    // periodic flush/clear
 }
 ```
 
-Sau lần clear đầu tiên, các Category trong map đã detached. Chúng có thể cũng chiếm memory và khiến cascade/hành vi association khó dự đoán.
+After the first clear, the Categories in the map are detached. They also consume memory and can make cascades/association behavior unpredictable.
 
-Tốt hơn:
+Better:
 
 ```java
 Map<String, Long> categoryIds = loadCategoryIds();
@@ -1861,17 +1861,17 @@ for (Row row : rows) {
 }
 ```
 
-`loadCategoryIds` là query projection/lookup ứng dụng, không nhất thiết phải tải Category entity. Với domain cần xác minh giá trị category hợp lệ, nên validate khi xây ID mapping và bảo vệ FK/tenant constraints.
+`loadCategoryIds` is an application projection/lookup query, without needing to load full Category entities. For domains needing category validity checks, validate when building the ID mapping and enforce FK/tenant constraints.
 
-## 33. Quan hệ nhiều cấp và cascade theo từng tầng
+## 33. Multi-level relationships and layered cascades
 
-Ví dụ Customer → Order → OrderLine, cả ba entity đều mới.
+Example: Customer → Order → OrderLine, all three entities new.
 
-Có hai chiến lược:
+Two strategies:
 
-### 33.1. Cùng aggregate, persist bằng cascade
+### 33.1. Same aggregate, persist via cascade
 
-Khi toàn bộ aggregate nhỏ và hoàn chỉnh:
+When the entire aggregate is small and self-contained:
 
 ```java
 Customer customer = new Customer(...);
@@ -1881,16 +1881,16 @@ OrderLine line = new OrderLine(...);
 customer.addOrder(order);
 order.addLine(line);
 
-em.persist(customer); // Nếu cascade PERSIST được cấu hình đúng.
+em.persist(customer); // If cascade PERSIST is configured properly.
 em.flush();
 em.clear();
 ```
 
-Không nên giả định mọi class đã được cấu hình cascade; đây là thiết kế mapping cụ thể. Quan hệ từ aggregate root xuống owned children thường phù hợp hơn cascade từ child ngược lên shared parent.
+Do not assume every class has cascades configured; that is a specific mapping design choice. Cascading downward from aggregate root to owned children is usually better than cascading upward from child to shared parent.
 
-### 33.2. Nhiều pha, giữ IDs và lấy references
+### 33.2. Multiple phases, retaining IDs and fetching references
 
-Với tập lớn:
+For large datasets:
 
 ```text
 Phase A:
@@ -1911,25 +1911,25 @@ Phase C:
     flush/clear
 ```
 
-Khi chuyển pha, không cần merge cả graph Customer/Order cũ. Mỗi pha tạo entity mới với owning-side associations ở context hiện tại.
+Across phase transitions, there is no need to merge old Customer/Order graphs. Each phase creates new entities with owning-side associations in the current context.
 
-### 33.3. Business invariants ở đâu?
+### 33.3. Where do business invariants live?
 
-Nếu invariant “một Order phải có ít nhất một line” hoặc “tổng line amount phải bằng order total”, hai pha có thể tạm thời tạo trạng thái chưa hoàn chỉnh.
+If an invariant requires "an Order must have at least one line" or "sum of line amounts must equal order total", two-phase insertion can temporarily create an incomplete state.
 
-Giải pháp tùy domain:
+Domain-dependent solutions:
 
-- Staging + validation trước commit.
-- Một transaction bao toàn bộ creation, và SQL constraints cho state cuối.
-- Trạng thái `IMPORTING`/`PENDING` chỉ publish Order khi hoàn tất.
-- Aggregate summary/checksum và reconciliation.
-- Một chunk theo aggregate nếu kích thước cho phép.
+- Staging + validation before commit.
+- One transaction enclosing the entire creation, with SQL constraints for final state.
+- An `IMPORTING`/`PENDING` status that publishes the Order only upon completion.
+- Aggregate summaries/checksums and reconciliation.
+- Chunking by aggregate if sizes permit.
 
-Không được hy sinh invariant chỉ để đạt JDBC batching.
+Never sacrifice invariants solely to achieve JDBC batching.
 
-## 34. Sửa quan hệ sau clear bằng UPDATE bulk HQL/Criteria có được không?
+## 34. Can relationships be updated after clear via bulk HQL/Criteria UPDATE?
 
-Nếu mục tiêu chỉ là gán FK cho nhiều OrderLine đã tồn tại, có thể cân nhắc bulk UPDATE trên mapped entity:
+If the goal is purely assigning an FK on many existing OrderLines, you can consider a bulk UPDATE on the mapped entity:
 
 ```java
 int affected = em.createQuery("""
@@ -1945,134 +1945,134 @@ int affected = em.createQuery("""
     .executeUpdate();
 ```
 
-Tính hợp lệ của assignment association và SQL được sinh ra phụ thuộc mapping/provider/version. Một phương án portable có thể là tải managed lines theo chunk rồi gọi setter, hoặc dùng native SQL nếu cần thay đổi FK hàng loạt với cú pháp DB cụ thể.
+Whether association assignment is valid and what SQL is generated depend on mapping/provider/version. A portable alternative is loading managed lines per chunk and calling the setter, or using native SQL when DB-specific bulk FK updates are required.
 
-**Điểm khác biệt:** bulk HQL/Criteria UPDATE là mutation trực tiếp ở DB; nó không gọi setter, callback per-entity hoặc đồng bộ managed entities đang nằm trong context.
+**Key difference:** bulk HQL/Criteria UPDATE mutates the DB directly; it does not invoke setters, per-entity callbacks, or synchronize managed entities already sitting in the context.
 
-### 34.1. Không nhầm batch entity writes với bulk DML
+### 34.1. Do not confuse batched entity writes with bulk DML
 
-- **Batch entity writes**: nhiều `persist`/dirty-check updates được gom thành JDBC batches, vẫn qua entity lifecycle.
-- **Bulk HQL/Criteria DML**: một query logic UPDATE/DELETE cho nhiều rows, bỏ qua per-entity dirty checking/callback.
+- **Batched entity writes**: multiple `persist`/dirty-check updates grouped into JDBC batches, still passing through the entity lifecycle.
+- **Bulk HQL/Criteria DML**: a single logical UPDATE/DELETE query across many rows, bypassing per-entity dirty checking/callbacks.
 
-Nếu bài toán có cascade/orphanRemoval/version phải xử lý theo từng entity, không thay đổi sang bulk DML mà chưa thiết kế lại semantics.
+If the problem requires per-entity cascades/`orphanRemoval`/version checks, do not switch to bulk DML without redesigning the semantics.
 
-## 35. Kiểm tra tính đúng sau clear: dữ liệu nào nên giữ?
+## 35. Verifying correctness after clear: what data should you keep?
 
-Một bảng lựa chọn:
+A decision table:
 
-| Dữ liệu muốn dùng ở chunk tiếp | Có nên giữ? | Vì sao? |
+| Data to reuse in next chunk | Keep? | Why? |
 |---|---|---|
-| `Long orderId` / `UUID orderId` | Có | Identifier value, độc lập context |
-| DTO immutable từ input | Có | Không mang trạng thái Hibernate |
-| External key → internal ID | Có, nếu vừa memory | Hữu ích tra FK; có thể đưa vào staging |
-| Managed entity từ chunk trước | Tránh | Trở thành detached sau clear |
-| Hibernate lazy proxy cũ | Tránh | Không còn Session phù hợp để initialize |
-| Persistent collection wrapper cũ | Tránh | Snapshot/owner/session cũ |
-| `EntityManager` của transaction đã đóng | Không | Không thể tiếp tục quản lý entity |
-| Error list theo row | Có, giới hạn memory | Dùng report/checkpoint phù hợp |
-| Cache of Category entities | Tránh xuyên clear | Chuyển sang ID map hoặc scoped lookup |
-| Business aggregate đang xây dở | Cân nhắc lại chunk boundary | Clear giữa chừng có thể bỏ mất lifecycle/cascade |
+| `Long orderId` / `UUID orderId` | Yes | Identifier value, context-independent |
+| Immutable DTO from input | Yes | Carries no Hibernate state |
+| External key → internal ID | Yes, if fits memory | Handy for FK lookup; use staging if huge |
+| Managed entity from earlier chunk | Avoid | Becomes detached after clear |
+| Old Hibernate lazy proxy | Avoid | No active Session to initialize |
+| Old persistent collection wrapper | Avoid | Stale snapshot/owner/session |
+| `EntityManager` of closed transaction | No | Cannot continue managing entities |
+| Per-row error list | Yes, bounded memory | For reporting/checkpoints |
+| Cache of Category entities | Avoid across clear | Switch to ID map or scoped lookup |
+| Half-built business aggregate | Revisit chunk boundary | Clearing mid-way loses lifecycle/cascades |
 
-Một rule hữu ích: **Giữ values để tái dựng tham chiếu; không giữ managed object graph để tái sử dụng như trước khi clear.**
+A useful rule: **Keep values to reconstruct references; do not keep managed object graphs to reuse as before clear.**
 
-## 36. Kiểm thử liên kết giữa chunks
+## 36. Testing links across chunks
 
-Integration tests cần tái hiện rõ ranh giới `flush/clear`, không chỉ persist toàn bộ entity trong một context.
+Integration tests must explicitly reproduce `flush/clear` boundaries, rather than persisting everything in one context.
 
-### 36.1. Parent ở chunk trước, child ở chunk sau
+### 36.1. Parent in earlier chunk, child in later chunk
 
 1. Persist Order.
-2. Flush và lấy ID.
+2. Flush and capture ID.
 3. Clear.
 4. `getReference(Order, id)`.
-5. Persist OrderLine gán parent ref.
+5. Persist OrderLine with parent ref.
 6. Flush/commit.
-7. Mở context mới và xác nhận `order_lines.order_id` đúng.
+7. Open a new context and assert `order_lines.order_id` is right.
 
-### 36.2. Detached reference với cascade PERSIST
+### 36.2. Detached reference with cascade PERSIST
 
-Tạo một mapping test có `cascade=PERSIST` từ child đến parent, tạo parent, clear, rồi persist child tham chiếu parent detached. Xác nhận exception/behavior theo Hibernate version; sau đó dùng managed reference và kiểm chứng trường hợp được hỗ trợ.
+Create a test mapping with `cascade=PERSIST` from child to parent, create parent, clear, then persist child referencing detached parent. Verify exception/behavior per Hibernate version; then use a managed reference and verify the supported path.
 
-Mục tiêu test là **phát hiện giả định sai về state**, không cổ vũ cascade từ child tới parent không cần thiết.
+The test goal is **catching false assumptions about state**, not encouraging unnecessary child-to-parent cascades.
 
-### 36.3. Sửa detached owner không tự được lưu
+### 36.3. Mutating detached owner does not save automatically
 
 1. Load OrderLine.
 2. Flush/clear.
-3. Gán parent khác lên detached line.
-4. Flush mà không merge/reload.
-5. Xác nhận FK không tự thay đổi.
-6. Reload managed line, gán managed parent ref, flush.
-7. Xác nhận FK được cập nhật.
+3. Assign a different parent on the detached line.
+4. Flush without merge/reload.
+5. Assert FK did not change automatically.
+6. Reload managed line, assign managed parent ref, flush.
+7. Assert FK updated.
 
 ### 36.4. Inverse collection
 
-1. Persist Order và OrderLine.
+1. Persist Order and OrderLine.
 2. Clear.
-3. Lấy detached Order từ biến cũ và thêm line vào collection.
-4. Kiểm tra database không có row mới nếu không có persist/managed lifecycle tương ứng.
-5. Lặp lại với owning side được gán trong context mới.
+3. Take detached Order from old variable and add a line to its collection.
+4. Verify the DB has no new row without matching persist/managed lifecycle.
+5. Repeat with owning side assigned in a new context.
 
 ### 36.5. Many-to-many join entity
 
-1. Tạo Product/Tag ở chunk khác, giữ IDs.
+1. Create Product/Tag in separate chunks, keeping IDs.
 2. Clear.
-3. Lấy references trong context hiện tại.
+3. Obtain references in the current context.
 4. Persist ProductTag.
-5. Kiểm tra join-table FK, unique constraints và retry behavior.
+5. Verify join-table FKs, unique constraints, and retry behavior.
 
-### 36.6. @MapsId
+### 36.6. `@MapsId`
 
-1. Tạo parent, flush, clear.
-2. Lấy reference theo ID.
-3. Persist child shared-key.
-4. Xác nhận child PK/FK bằng parent ID.
-5. Thử duplicate child và kiểm tra constraint.
+1. Create parent, flush, clear.
+2. Obtain reference by ID.
+3. Persist shared-key child.
+4. Assert child PK/FK equals parent ID.
+5. Attempt duplicate child and check constraint.
 
 ### 36.7. LazyInitializationException
 
-1. Load parent với lazy collection chưa initialized.
+1. Load parent with uninitialized lazy collection.
 2. Clear.
-3. Truy cập collection cũ, quan sát exception.
-4. Load lại parent trong context mới và truy vấn dữ liệu cần thiết.
+3. Access old collection, observe exception.
+4. Reload parent in a new context and query needed data.
 
-### 36.8. Transaction per chunk
+### 36.8. Per-chunk transactions
 
-Kiểm tra:
-- Parent chunk commit thành công.
-- Child chunk fail và rollback.
-- Job có thể resume mà không duplicate parent.
-- Parent ID mapping được lưu bền vững và không trỏ tới transaction đã rollback.
-- Concurrency/tenant scopes được bảo vệ.
+Verify:
+- Parent chunk commits successfully.
+- Child chunk fails and rolls back.
+- Job can resume without duplicating parents.
+- Parent ID mapping is durably stored and never points to a rolled-back transaction.
+- Concurrency/tenant scopes are protected.
 
-## 37. Các lỗi thường gặp
+## 37. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi `clear()` trước `flush()` | Pending changes có thể mất | Flush những thay đổi cần giữ trước clear |
-| Giữ `Map<Key, Entity>` qua nhiều chunks | Entity trở thành detached, memory vẫn lớn | Giữ `Map<Key, ID>` hoặc staging |
-| Persist child kèm parent detached có cascade PERSIST | Có thể “detached entity passed to persist” | Managed `getReference`/`find`, cascade phù hợp |
-| Gọi `persist(parent)` lại sau clear | Nhầm detached thành transient | Không persist lại; dùng reference/find/merge đúng mục đích |
-| Dùng `merge` chỉ để gán FK | Có thể SELECT/copy stale state/cascade rộng | `getReference` |
-| Sửa detached child rồi flush | Không có dirty checking | Reload managed child rồi sửa |
-| Thêm child vào detached collection | Không tự persist | Gán owning side và persist child trong context mới |
-| Chỉ sửa inverse side `@OneToMany(mappedBy)` | FK có thể không đổi | Sửa owning side `@ManyToOne` |
-| Truy cập lazy collection sau clear | `LazyInitializationException` | Fetch trong context phù hợp |
-| Dùng old Hibernate collection wrapper trong owner mới | Lỗi owner/snapshot, graph sai | Thao tác managed association, không copy wrapper |
-| Cho rằng `getReference` chứng minh row tồn tại | FK/EntityNotFoundException xuất hiện muộn | Validate nếu cần và dùng FK constraint |
-| Cho rằng `getReference` xác minh tenant | Có thể liên kết cross-tenant | Scoped query/authorization/schema |
-| Gọi `em.clear()` để reset transaction lỗi | Transaction có thể rollback-only | Rollback, mở context/transaction mới |
-| Gọi `clear()` sau mỗi row | Nhiều SQL, chi phí cao | Chunk theo memory/performance |
-| Dùng IDENTITY rồi kỳ vọng INSERT batching tối ưu | INSERT có thể chạy sớm lấy ID | Hiểu generator, cân nhắc SEQUENCE/UUID khi hợp |
-| Clear giữa aggregate chưa hoàn chỉnh | Mất cascade/dirty tracking | Chunk theo aggregate hoặc staged phases |
-| Copy relation update sang bulk HQL tùy tiện | Bỏ qua callbacks/versioning | Chọn lifecycle hoặc bulk policy rõ |
-| Giữ transaction quá dài | Lock/WAL/rollback lớn | Chọn transaction boundary theo job |
-| Dùng entity equality dựa trên mutable ID trong HashSet | HashCode thay đổi, lookup lỗi | Thiết kế equality/identity đúng |
-| Không có unique constraint ở link table | Duplicate link dưới concurrency | Constraint + idempotency |
+| Calling `clear()` before `flush()` | Pending changes may be lost | Flush changes to save before clearing |
+| Keeping `Map<Key, Entity>` across chunks | Entities detach, memory still grows | Keep `Map<Key, ID>` or staging |
+| Persisting child with detached parent and cascade PERSIST | May throw "detached entity passed to persist" | Managed `getReference`/`find`, right cascades |
+| Calling `persist(parent)` again after clear | Confuses detached with transient | Do not re-persist; use reference/find/merge properly |
+| Using `merge` just to set FK | Extra SELECT/stale state overwrite/wide cascade | `getReference` |
+| Mutating detached child then flushing | No dirty checking | Reload managed child then mutate |
+| Adding child to detached collection | Does not auto-persist | Set owning side and persist child in new context |
+| Updating only inverse `@OneToMany(mappedBy)` | FK may stay unset | Set owning `@ManyToOne` side |
+| Accessing lazy collection after clear | `LazyInitializationException` | Fetch in appropriate context |
+| Assigning old Hibernate collection wrapper to new owner | Owner/snapshot errors, broken graph | Use managed associations, never copy wrappers |
+| Thinking `getReference` proves row existence | Late FK/`EntityNotFoundException` | Validate if needed and use FK constraints |
+| Thinking `getReference` verifies tenant | Possible cross-tenant link | Scoped queries/authorization/schema |
+| Calling `em.clear()` to reset failed tx | Transaction may be rollback-only | Roll back, open new context/transaction |
+| Calling `clear()` after every row | Many SQLs, high overhead | Chunk for memory/performance balance |
+| Using IDENTITY expecting optimal INSERT batching | INSERT may run early for ID | Understand generators, consider SEQUENCE/UUID when suitable |
+| Clearing mid-incomplete aggregate | Loses cascades/dirty tracking | Chunk by aggregate or staged phases |
+| Moving relation updates to bulk HQL carelessly | Bypasses callbacks/versioning | Explicitly choose lifecycle or bulk policy |
+| Holding transaction too long | Heavy locks/WAL/rollbacks | Choose transaction boundaries per job |
+| Using mutable-ID entity equality in HashSet | HashCode shifts, lookup breaks | Design proper equality/identity |
+| Missing unique constraint on link table | Duplicate links under concurrency | Constraint + idempotency |
 
-## 38. Bài tập thực hành
+## 38. Practice exercises
 
-### Bài 1: Parent detached
+### Exercise 1: Detached parent
 
 ```java
 Order order = new Order("O-1");
@@ -2085,11 +2085,11 @@ line.setOrder(order);
 em.persist(line);
 ```
 
-**Câu hỏi:** Có nên coi đoạn này là cách chuẩn xử lý association xuyên chunks?
+**Question:** Should this snippet be treated as the standard way to handle associations across chunks?
 
-**Giải thích:** Không. `order` detached. Một số mapping có thể ghi FK từ ID, nhưng cascade PERSIST từ child lên parent có thể lỗi; object graph cũ không còn managed. Giữ `orderId` và lấy `em.getReference(Order.class, orderId)` trong context hiện tại là cách diễn đạt ý định an toàn, rõ hơn.
+**Explanation:** No. `order` is detached. Some mappings might write the FK from its ID, yet cascade PERSIST from child to parent can fail; the old object graph is no longer managed. Keeping `orderId` and fetching `em.getReference(Order.class, orderId)` in the current context is safer and expresses intent more clearly.
 
-### Bài 2: Sửa inverse collection
+### Exercise 2: Mutating the inverse collection
 
 ```java
 Order order = em.find(Order.class, id);
@@ -2098,11 +2098,11 @@ order.getLines().add(new OrderLine(5));
 em.flush();
 ```
 
-**Câu hỏi:** Child có chắc được insert?
+**Question:** Is the child guaranteed to be inserted?
 
-**Giải thích:** Không. `order` và collection đã detached. Thậm chí nếu collection còn lazy chưa initialized, có thể ném exception. Cần persist child trong context mới và gán owning `line.order` đúng.
+**Explanation:** No. `order` and its collection are detached. If the collection was lazy and uninitialized, it may even throw an exception. You must persist the child in the new context and set the owning `line.order` properly.
 
-### Bài 3: Merge
+### Exercise 3: Merge
 
 ```java
 Order managed = em.merge(oldOrder);
@@ -2110,11 +2110,11 @@ oldOrder.changeStatus("SHIPPED");
 em.flush();
 ```
 
-**Câu hỏi:** Có chắc UPDATE status không?
+**Question:** Is the status UPDATE guaranteed?
 
-**Giải thích:** Không. `oldOrder` vẫn detached, `merge` trả managed instance có thể khác. Nếu muốn cập nhật sau merge thì sửa `managed`, nhưng với workflow batch thường nên load managed và áp command thay vì merge detached graph.
+**Explanation:** No. `oldOrder` stays detached; `merge` returns a potentially different managed instance. To update after merge, mutate `managed`, though in batch workflows it is usually better to load a managed entity and apply commands instead of merging detached graphs.
 
-### Bài 4: getReference chưa có row
+### Exercise 4: getReference without a row
 
 ```java
 Order ref = em.getReference(Order.class, 999L);
@@ -2123,81 +2123,81 @@ line.setOrder(ref);
 em.persist(line);
 ```
 
-**Câu hỏi:** Có chắc Order#999 tồn tại?
+**Question:** Does this prove Order#999 exists?
 
-**Giải thích:** Không. getReference có thể trả proxy chưa SELECT; lỗi có thể xuất hiện lúc initialize hoặc khi database kiểm tra FK. Kiểm tra tồn tại/tenant nếu nghiệp vụ yêu cầu.
+**Explanation:** No. `getReference` can return a proxy without a SELECT; errors may surface upon initialization or when the database enforces the FK. Validate existence/tenant if business logic demands it.
 
-### Bài 5: Many-to-many lớn
+### Exercise 5: Large many-to-many
 
-Cần import hai triệu ProductTag links. Mỗi Product có vài nghìn tags.
+Need to import two million ProductTag links. Each Product has thousands of tags.
 
-**Câu hỏi:** Có nên load `Product.tags` rồi thêm từng Tag vào managed Set?
+**Question:** Should you load `Product.tags` and add each Tag to the managed Set?
 
-**Gợi ý:** Cách ấy có thể tải collection rất lớn. Nếu domain cho phép, mô hình hóa join table bằng entity `ProductTag`, persist từng link với Product/Tag managed references và unique constraint; xử lý theo chunk.
+**Hint:** That approach can load massive collections. If the domain allows, model the join table as a `ProductTag` link entity, persist each link with managed Product/Tag references and a unique constraint, and process in chunks.
 
-### Bài 6: Transaction
+### Exercise 6: Transaction
 
-Trong một transaction dài, batch chạy 10 lần `flush/clear`, lần thứ 10 lỗi và transaction rollback.
+In one long transaction, a batch runs 10 `flush/clear` cycles; the 10th fails and the transaction rolls back.
 
-**Câu hỏi:** 9 chunk đầu đã commit chưa?
+**Question:** Were the first 9 chunks committed?
 
-**Giải thích:** Chưa. Flush gửi SQL nhưng không commit. Nếu tất cả ở cùng transaction và rollback, các thay đổi trước đó cũng rollback. Muốn commit riêng phải tạo transaction boundary thực sự.
+**Explanation:** No. Flush sends SQL but does not commit. If all are in the same transaction and it rolls back, earlier changes also roll back. To commit independently, create real transaction boundaries.
 
-### Bài 7: Invariant aggregate
+### Exercise 7: Aggregate invariant
 
-Order yêu cầu tổng quantity tối đa 1.000. Import 20.000 OrderLines qua nhiều chunks.
+An Order requires total quantity of at most 1,000. Importing 20,000 OrderLines across multiple chunks.
 
-**Câu hỏi:** Chỉ dựa vào `order.getLines().size()` trong một detached object có đủ an toàn?
+**Question:** Is relying solely on `order.getLines().size()` in a detached object safe enough?
 
-**Giải thích:** Không. Collection có thể chưa initialized, stale và không phản ánh lines đã ghi từ những chunks/transactions khác. Cần validation/tổng hợp theo staging, query và locking/constraint phù hợp.
+**Explanation:** No. The collection may be uninitialized, stale, and unaware of lines written by other chunks/transactions. Use validation/aggregation via staging, queries, and appropriate locking/constraints.
 
-## 39. Quy trình thiết kế import có quan hệ
+## 39. Workflow for designing imports with relationships
 
-Trước khi triển khai, trả lời các câu hỏi:
+Before implementing, answer these questions:
 
-1. **Đối tượng nào là parent, child, shared reference?**
-2. **Owning side** của từng association nằm ở đâu?
-3. Parent và child được tạo cùng chunk hay khác chunk?
-4. Parent ID được cấp ở thời điểm nào với generator hiện tại?
-5. Có thể giữ ID/DTO thay vì entity trong bộ nhớ không?
-6. Có cần `getReference` hay phải `find` và xác minh parent state?
-7. Có tenant/authorization constraint khi gán FK?
-8. Cascade PERSIST/MERGE/REMOVE có phù hợp ownership?
-9. Có persistent collections hoặc aggregate đang xây dở lúc clear?
-10. Có dùng `@MapsId`/composite key khiến association quyết định identity?
-11. Có orphanRemoval cần lifecycle processing không?
-12. Có many-to-many quá lớn nên dùng link entity?
-13. Có cần parent version lock/invariant khi thêm child đồng thời?
-14. Dữ liệu có staging external key → internal ID để resume?
-15. Flush/clear xảy ra sau bao nhiêu entity và ở boundary nào?
-16. Transaction commit toàn job hay từng chunk?
-17. Parent chunk đã commit trước khi child transaction khác chạy chưa?
-18. Khi flush lỗi, workflow rollback và retry thế nào?
-19. JDBC batch size/ID generator/inserts ordering đã được đo?
-20. Tests có thực sự clear context giữa các giai đoạn liên kết?
+1. **Which objects are parents, children, and shared references?**
+2. Where is the **owning side** of each association?
+3. Are parents and children created in the same chunk or different chunks?
+4. When is the parent ID allocated under the current generator?
+5. Can IDs/DTOs be retained instead of entities in memory?
+6. Is `getReference` sufficient, or must we `find` and verify parent state?
+7. Are there tenant/authorization constraints when assigning FKs?
+8. Do PERSIST/MERGE/REMOVE cascades match ownership?
+9. Are there persistent collections or half-built aggregates at clear time?
+10. Are `@MapsId`/composite keys used where associations determine identity?
+11. Is there `orphanRemoval` needing lifecycle processing?
+12. Are there massive many-to-many relations better served by a link entity?
+13. Is a parent version lock/invariant needed when adding children concurrently?
+14. Is external key → internal ID staged for resumption?
+15. After how many entities and at which boundaries do flush/clear run?
+16. Does the transaction commit the whole job or per chunk?
+17. Did the parent chunk commit before another child transaction starts?
+18. On flush failure, how does the workflow roll back and retry?
+19. Have JDBC batch size/ID generator/insert ordering been measured?
+20. Do tests actually clear the context between linking phases?
 
-Không có một công thức chung cho mọi graph. Với mỗi association, cần biết **ai sở hữu FK, object đang managed ở context nào, và boundary giao dịch ở đâu**.
+There is no single universal formula for every graph. For each association, know **who owns the FK, which context manages the object, and where transaction boundaries lie**.
 
-## 40. Ghi nhớ
+## 40. Key takeaways
 
-- **`flush()` và `clear()` phục vụ hai mục đích khác nhau**: flush gửi SQL pending, clear detach toàn bộ managed entities.
-- **Clear không commit**, không đổi ID đã cấp, nhưng làm entity và persistent collection cũ không còn managed.
-- **Đừng giữ entity/proxy/collection cũ làm state xuyên chunks**. Giữ IDs/immutable DTO/external-key mappings; dùng staging nếu tập quá lớn.
-- Sau clear, khi cần gán FK đến parent đã tồn tại, thường dùng **`EntityManager.getReference(Parent.class, parentId)`** trong context hiện tại.
-- `getReference` có thể không chạy SELECT ngay nhưng **không tự chứng minh row tồn tại hoặc thuộc tenant đúng**. Nếu cần kiểm tra nghiệp vụ, dùng scoped query/`find`, locks và DB constraints.
-- **Owning side quyết định FK**: trong bidirectional one-to-many, thường là `child.parent` ở `@ManyToOne`.
-- Thêm vào inverse collection detached không tự persist child; sửa field detached không tạo dirty checking.
-- Không dùng `CascadeType.ALL` trên child-to-parent một cách máy móc; cascade PERSIST có thể gây **“detached entity passed to persist”** với parent cũ.
-- **Merge copy state vào managed instance được trả về**, không reattach chính object đầu vào. Không merge cả graph chỉ để lấy FK.
-- Persistent collections có thể ném `LazyInitializationException` sau clear nếu chưa initialized; collection đã initialized nhưng detached cũng không tự đồng bộ mutation.
-- **orphanRemoval** và xóa entity theo lifecycle cần managed graph; bulk delete là semantics khác.
-- Many-to-many khối lượng lớn có thể phù hợp **link entity + getReference** hơn là tải toàn bộ collection.
-- Với `@MapsId` và composite keys, identifier/association mapping cần được giữ nhất quán; không tùy tiện đổi khóa chính.
-- `SEQUENCE`, `IDENTITY` và assigned/UUID ID có thời điểm cấp và hiệu quả JDBC batching khác nhau.
-- Chunk size, JDBC batch size và transaction size là **ba tham số khác nhau**; flush/clear không tạo transaction mới.
-- Nếu parent và child ở **các transaction riêng**, parent phải được commit thành công hoặc có coordination phù hợp trước khi child dựa vào row đó.
-- Không dùng `clear()` để tiếp tục sau một transaction đã thất bại; rollback và mở unit of work mới.
-- Đánh giá performance cùng các yếu tố memory, SQL count, batch count, locks, duration và retry — không chỉ số row xử lý mỗi chunk.
-- **Thiết kế theo ownership, identifier, context lifecycle và transaction boundary** là nền tảng để ghi nhiều entity có quan hệ một cách đúng đắn.
+- **`flush()` and `clear()` serve two distinct purposes**: flush sends pending SQL, clear detaches all managed entities.
+- **Clear does not commit** and does not alter allocated IDs, but stops old entities and persistent collections from being managed.
+- **Do not keep old entities/proxies/collections as state across chunks**. Keep IDs/immutable DTOs/external-key mappings; use staging if datasets are massive.
+- After clear, when assigning an FK to an existing parent, usually use **`EntityManager.getReference(Parent.class, parentId)`** in the current context.
+- `getReference` may skip an immediate SELECT, yet **does not automatically verify row existence or correct tenant**. If business checks are needed, use scoped queries/`find`, locks, and DB constraints.
+- **The owning side governs the FK**: in bidirectional one-to-many, it is usually `child.parent` on `@ManyToOne`.
+- Adding to a detached inverse collection does not auto-persist children; mutating detached fields triggers no dirty checking.
+- Do not put `CascadeType.ALL` blindly on child-to-parent; cascade PERSIST can throw **"detached entity passed to persist"** on old parents.
+- **Merge copies state into the returned managed instance**; it does not reattach the input object. Never merge an entire graph just to set an FK.
+- Persistent collections can throw `LazyInitializationException` after clear if uninitialized; initialized yet detached collections still do not sync mutations automatically.
+- **`orphanRemoval`** and lifecycle entity deletion need a managed graph; bulk delete has different semantics.
+- High-volume many-to-many often fits a **link entity + getReference** better than loading full collections.
+- With `@MapsId` and composite keys, keep identifier/association mappings consistent; never arbitrarily mutate primary keys.
+- `SEQUENCE`, `IDENTITY`, and assigned/UUID IDs differ in allocation timing and JDBC batching efficiency.
+- Chunk size, JDBC batch size, and transaction size are **three separate parameters**; flush/clear does not create new transactions.
+- If parent and child reside in **separate transactions**, the parent must commit successfully (or be coordinated properly) before the child relies on that row.
+- Do not use `clear()` to proceed after a failed transaction; roll back and start a new unit of work.
+- Evaluate performance holistically across memory, SQL count, batch count, locks, duration, and retries — not just rows per chunk.
+- **Designing around ownership, identifiers, context lifecycles, and transaction boundaries** is the foundation for writing relational entities in bulk correctly.
 
-**Kết luận:** Trong ghi hàng loạt Hibernate, `clear()` giúp kiểm soát bộ nhớ bằng cách tách entity khỏi persistence context, nhưng chính hành vi ấy làm những tham chiếu Java từ chunk trước không còn là đối tượng managed. Cách làm bền vững là **flush đúng lúc, lưu identifier, tái lấy managed reference trong context hiện tại và cập nhật owning side của quan hệ**. Chỉ dùng merge khi thật sự cần hợp nhất detached state; không dựa vào cascade hoặc collection detached để tự tạo SQL. Khi quan hệ phức tạp, có nhiều child hoặc chạy qua các transaction, hãy tổ chức theo aggregate boundaries hoặc staging/ID-based phases với constraints, versioning, retry và kiểm thử rõ ràng.
+**Conclusion:** In Hibernate batch writes, `clear()` controls memory by detaching entities from the persistence context, yet that exact behavior makes Java references from earlier chunks no longer managed. The sustainable practice is to **flush at the right time, retain identifiers, re-acquire managed references in the current context, and update the owning side of relationships**. Use merge only when genuinely merging detached state; do not rely on cascades or detached collections to emit SQL automatically. When relationships are complex, fan out to many children, or span transactions, organize around aggregate boundaries or staged/ID-based phases with explicit constraints, versioning, retries, and tests.

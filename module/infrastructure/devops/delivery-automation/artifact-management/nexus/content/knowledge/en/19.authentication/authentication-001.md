@@ -1,315 +1,315 @@
-# Phân biệt xác thực danh tính với phân quyền thao tác
+# Distinguishing Identity Authentication from Operation Authorization
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong **Sonatype Nexus Repository**, câu hỏi “người dùng có đăng nhập được không?” và “người dùng được phép làm gì?” là hai câu hỏi khác nhau. **Authentication (xác thực)** xác minh danh tính hoặc nguồn danh tính của principal; **Authorization (phân quyền)** quyết định principal được thực hiện thao tác nào trên hệ thống và repository.
+In **Sonatype Nexus Repository**, the question "can the user log in?" and "what is the user allowed to do?" are two different questions. **Authentication** verifies the identity or identity source of a principal; **Authorization** decides which operations the principal is allowed to perform on the system and repositories.
 
-Bài học thuộc chương **Xác thực**, tập trung phân biệt hai khái niệm này trong vận hành Nexus. Nội dung đi từ luồng request, Security Realm, local user, LDAP/SAML, user token, anonymous access đến role, privilege, content selector và REST API. Ví dụ dùng Nexus Repository 3 self-hosted làm nền; giới hạn Cloud được nêu riêng.
+This lesson belongs to the **Authentication** chapter and focuses on distinguishing these two concepts in Nexus operations. The content progresses from the request flow, Security Realms, local users, LDAP/SAML, user tokens, and anonymous access to roles, privileges, content selectors, and the REST API. Examples use self-hosted Nexus Repository 3 as the baseline; Cloud limitations are noted separately.
 
-Sau bài học, bạn có thể phân tích request từ credential đến principal/realm/role/privilege; phân biệt lỗi xác thực với thiếu quyền; chọn local authentication, LDAP, SAML/SSO, user token hoặc anonymous access; thiết kế role read-only/publisher/admin theo least privilege; dùng content selector; quản lý token/offboarding; và kiểm thử quyền dương tính/âm tính.
+After this lesson, you will be able to analyze a request from credential to principal/realm/role/privilege; distinguish authentication failures from missing permissions; choose between local authentication, LDAP, SAML/SSO, user tokens, or anonymous access; design read-only/publisher/admin roles following least privilege; use content selectors; manage tokens and offboarding; and perform positive/negative permission testing.
 
-> **Mốc đối chiếu:** 30/11/2026. Tính năng/edition theo tài liệu Sonatype hiện hành tại ngày này. User Tokens cần licensed entitlement; Nexus Repository Cloud được Sonatype quản lý realms và không cho anonymous access. Xác minh edition/license/build trên instance trước khi áp dụng.
+> **Reference baseline:** 30/11/2026. Features and editions reflect current Sonatype documentation as of this date. User Tokens require a licensed entitlement; Nexus Repository Cloud has Sonatype-managed realms and does not allow anonymous access. Verify the edition, license, and build on your instance before applying.
 
-## 2. Authentication và Authorization là hai bước khác nhau
+## 2. Authentication and Authorization Are Two Different Steps
 
-### 2.1. Authentication — xác minh principal
+### 2.1. Authentication — Verifying the Principal
 
-Authentication trả lời: Request được gửi bởi ai? Credential/token/session có hợp lệ không? Danh tính được xác minh qua local realm, LDAP, SAML/IdP hay phương thức phù hợp nào? Request được gắn với user/principal nào?
+Authentication answers: Who sent the request? Is the credential/token/session valid? Is the identity verified through a local realm, LDAP, SAML/IdP, or another appropriate method? Which user/principal is the request associated with?
 
-Thông tin xác thực có thể là username/password, session sau SSO, user token hoặc cơ chế được cấu hình qua authentication realm. Kết quả là một **principal** được xác định hoặc lỗi xác thực như 401.
+Authentication information can be a username/password, an SSO session, a user token, or a mechanism configured via an authentication realm. The outcome is either an identified **principal** or an authentication error such as 401.
 
-### 2.2. Authorization — quyết định quyền thao tác
+### 2.2. Authorization — Deciding Operation Permissions
 
-Authorization trả lời principal được browse/read repository nào, có được upload hoặc overwrite asset không, có được tạo/xóa repository hay chỉnh security realm/user/role không, và có được truy cập path/format cụ thể không.
+Authorization answers which repositories the principal is allowed to browse/read, whether it can upload or overwrite assets, whether it can create/delete repositories or modify security realms/users/roles, and whether it can access a specific path/format.
 
-Nexus sử dụng **roles**, **privileges**, và khi cần **content selectors** để mô tả quyền. Principal đã xác thực thành công vẫn có thể bị từ chối vì thiếu quyền. Kết quả thường là 403 hoặc thông báo access denied tùy endpoint/client.
+Nexus uses **roles**, **privileges**, and, when needed, **content selectors** to describe permissions. A principal that has authenticated successfully can still be denied due to missing permissions. The result is typically 403 or an access denied message depending on the endpoint/client.
 
-### 2.3. Luồng request khái quát
+### 2.3. High-Level Request Flow
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi request + credential"] --> B["Authentication"]
-    B --> C{"Realm / IdP xác minh?"}
-    C -->|Không| D["401 / challenge / login failure"]
-    C -->|Có| E["Principal được xác định"]
+    A["Client sends request + credential"] --> B["Authentication"]
+    B --> C{"Verified by Realm / IdP?"}
+    C -->|No| D["401 / challenge / login failure"]
+    C -->|Yes| E["Principal identified"]
     E --> F["Authorization: roles + privileges"]
-    F --> G{"Có quyền với thao tác/tài nguyên?"}
-    G -->|Không| H["403 / access denied"]
-    G -->|Có| I["Nexus thực hiện thao tác"]
+    F --> G{"Permitted for operation/resource?"}
+    G -->|No| H["403 / access denied"]
+    G -->|Yes| I["Nexus executes operation"]
 ~~~
 
-Đây là mô hình khái niệm. Một số format client có challenge/response, token exchange hoặc anonymous principal; status code còn tùy endpoint, reverse proxy và format. Đừng phân loại chỉ dựa vào chữ “login failed” trong UI.
+This is a conceptual model. Some format clients have challenge/response, token exchange, or an anonymous principal; status codes also depend on the endpoint, reverse proxy, and format. Do not classify an issue solely based on the text "login failed" in the UI.
 
-### 2.4. Ví dụ thực tế
+### 2.4. Practical Examples
 
-| Tình huống | Authentication | Authorization | Kết luận |
+| Scenario | Authentication | Authorization | Conclusion |
 |---|---|---|---|
-| Build bot nhập sai token | Thất bại | Chưa tới bước kiểm quyền | Kiểm tra credential/realm/token |
-| Developer login SAML thành công nhưng không đọc Maven Hosted | Thành công | Thiếu repository read privilege | Bổ sung role/privilege đúng scope |
-| CI có read nhưng push npm thất bại | Thành công | Thiếu add/edit trên Hosted | Cấp publisher privilege riêng |
-| User có quyền read nhưng URL sai repository | Có thể thành công | Không truy cập được tài nguyên theo URL | Sửa URL/format/path |
-| Anonymous pull được public repository | Không xác thực cá nhân; dùng anonymous principal | Anonymous role cho phép read | Không chứng minh user đã login |
+| Build bot enters wrong token | Failed | Permission check not reached | Check credential/realm/token |
+| Developer logs in via SAML successfully but cannot read Maven Hosted | Succeeded | Missing repository read privilege | Add role/privilege with the right scope |
+| CI has read access but npm push fails | Succeeded | Missing add/edit on Hosted | Grant separate publisher privilege |
+| User has read permission but wrong repository URL | May succeed | Cannot access resource at URL | Fix URL/format/path |
+| Anonymous pulls a public repository | No personal authentication; uses anonymous principal | Anonymous role allows read | Does not prove a user logged in |
 
-**Quy tắc chẩn đoán:** xác minh principal trước; sau đó xác minh role/privilege; cuối cùng mới kết luận URL hoặc repository content sai.
+**Diagnostic rule:** verify the principal first; then verify roles/privileges; only at the end conclude that the URL or repository content is wrong.
 
-## 3. Mô hình bảo mật trong Nexus Repository
+## 3. Security Model in Nexus Repository
 
-| Thành phần | Vai trò | Câu hỏi |
+| Component | Role | Question |
 |---|---|---|
-| **Identity Provider / User Store** | Lưu hoặc xác minh danh tính: local Nexus, LDAP hoặc SAML/SSO | Ai yêu cầu truy cập? |
-| **Security Realm** | Nguồn Nexus dùng để xác thực người dùng | Realm nào xác minh principal? |
-| **User / Principal** | Danh tính được xác minh hoặc anonymous identity | Request thuộc về ai? |
-| **Role** | Tập hợp privilege, gắn trực tiếp hoặc qua nhóm/role mapping | User thuộc nhóm quyền nào? |
-| **Privilege** | Quyền cụ thể trên hệ thống, repository hoặc nội dung | Được làm thao tác gì? |
-| **Content Selector** | Điều kiện giới hạn nội dung theo format/repository/path | Được thao tác trên phần nào? |
-| **Anonymous profile** | Principal cho request không credential | Request chưa xác thực được phép làm gì? |
+| **Identity Provider / User Store** | Stores or verifies identities: local Nexus, LDAP, or SAML/SSO | Who is requesting access? |
+| **Security Realm** | Source Nexus uses to authenticate users | Which realm verifies the principal? |
+| **User / Principal** | Verified identity or anonymous identity | Who does the request belong to? |
+| **Role** | Collection of privileges, assigned directly or via group/role mapping | Which permission group does the user belong to? |
+| **Privilege** | Specific permission on the system, repository, or content | What operations are allowed? |
+| **Content Selector** | Condition restricting content by format/repository/path | Which subset of content can be operated on? |
+| **Anonymous profile** | Principal for requests without credentials | What are unauthenticated requests allowed to do? |
 
-Authentication source **không tự quyết định toàn bộ quyền**. LDAP có thể xác thực user, nhưng Nexus vẫn cần external role mapping hoặc role/privilege mapping. SAML có thể tạo session cho UI, nhưng format client cần credential phù hợp.
+An authentication source **does not automatically determine all permissions**. LDAP can authenticate a user, but Nexus still needs external role mapping or role/privilege mapping. SAML can create a session for the UI, but format clients require an appropriate credential.
 
-### 3.1. Ví dụ luồng quyền
+### 3.1. Permission Flow Example
 
-Giả sử user `linh` thuộc LDAP group `artifact-publishers`. Nexus xác thực `linh` từ LDAP; external role mapping gắn group đó với role `python-publisher`; role có privilege upload vào `pypi-internal` Hosted. Kết quả:
+Suppose user `linh` belongs to LDAP group `artifact-publishers`. Nexus authenticates `linh` from LDAP; external role mapping binds that group to role `python-publisher`; the role has the privilege to upload to `pypi-internal` Hosted. Result:
 
-1. LDAP xác minh username/password.
-2. Nexus xác định principal `linh`.
-3. LDAP group mapping đưa `linh` vào role `python-publisher`.
-4. Privilege của role cho phép publish trên `pypi-internal`.
-5. Cùng user đó có thể không có quyền push Docker Hosted hoặc xóa repository.
+1. LDAP verifies the username/password.
+2. Nexus identifies principal `linh`.
+3. LDAP group mapping places `linh` into role `python-publisher`.
+4. The role's privilege allows publishing to `pypi-internal`.
+5. The same user may not have permission to push to Docker Hosted or delete repositories.
 
-Đây là cách phân tách **nguồn danh tính** và **chính sách thao tác** để offboard người dùng dễ hơn và hạn chế quyền.
+This separates the **identity source** from the **operation policy** to make user offboarding easier and constrain permissions.
 
-## 4. Security Realms: nguồn xác thực của Nexus
+## 4. Security Realms: Authentication Sources in Nexus
 
-Realm xác định Nexus có thể nhận dạng user qua nguồn nào. Trong self-hosted, quản trị viên vào **Settings → Security → Realms** để đưa realm vào danh sách **Active**.
+Realms determine which sources Nexus can recognize users from. In self-hosted deployments, administrators go to **Settings → Security → Realms** to add realms to the **Active** list.
 
-Sonatype cảnh báo: **không xóa toàn bộ active realms**. Nếu mọi realm bị vô hiệu hóa, Nexus có thể không xác thực được cả administrator. Thứ tự realm active ảnh hưởng ưu tiên nếu cùng định danh xuất hiện ở nhiều realm.
+Sonatype warns: **do not remove all active realms**. If every realm is disabled, Nexus may fail to authenticate even the administrator. The order of active realms affects priority if the same identifier appears across multiple realms.
 
 ### 4.1. Local Authentication
 
-Local Realm lưu user trực tiếp trong Nexus. Cách này tiện cho bootstrap, tài khoản dịch vụ đặc biệt hoặc môi trường nhỏ:
+The Local Realm stores users directly in Nexus. This is convenient for bootstrap, special service accounts, or small environments:
 
-- Quản trị user trong Nexus UI hoặc REST API.
-- User được gắn role/privilege trong Nexus.
-- Đổi password/reset/disable ở Nexus.
-- Offboarding cần thao tác trên Nexus và kiểm soát credential/token liên quan.
+- Manage users in the Nexus UI or REST API.
+- Users are assigned roles/privileges in Nexus.
+- Change/reset/disable passwords in Nexus.
+- Offboarding requires actions in Nexus and control over related credentials/tokens.
 
-Nhược điểm là user lifecycle phân tán giữa các hệ thống. Khi tổ chức lớn, quản lý local account thủ công dễ tạo user tồn dư và sai lệch role.
+The drawback is fragmented user lifecycle across systems. In larger organizations, manually managing local accounts easily leads to orphaned users and role drift.
 
 ### 4.2. LDAP
 
-LDAP tích hợp directory service của tổ chức để xác thực tập trung. Nexus hỗ trợ LDAP authentication và external role mapping:
+LDAP integrates the organization's directory service for centralized authentication. Nexus supports LDAP authentication and external role mapping:
 
-1. Bật **LDAP Realm** trong Active Realms.
-2. Cấu hình LDAP server connection, bind account và search base theo directory.
-3. Kiểm tra user search, group search và group membership mapping.
-4. Tạo external role mapping để ánh xạ LDAP group sang Nexus roles.
-5. Thử user thuộc group đúng và user không thuộc group.
+1. Enable the **LDAP Realm** in Active Realms.
+2. Configure the LDAP server connection, bind account, and search base according to the directory.
+3. Verify user search, group search, and group membership mapping.
+4. Create external role mappings to map LDAP groups to Nexus roles.
+5. Test with a user in the right group and a user not in the group.
 
-Sonatype khuyến nghị ủy quyền authentication cho LDAP và authorization cho LDAP groups vì giảm công việc quản trị user. Nexus duy trì cache authentication information để giảm request tới LDAP; khi cập nhật group membership, cần hiểu cache/refresh behavior của build hiện tại.
+Sonatype recommends delegating authentication to LDAP and authorization to LDAP groups because it reduces user administration overhead. Nexus maintains an authentication information cache to reduce requests to LDAP; when updating group membership, be aware of the cache/refresh behavior of the current build.
 
-**LDAP xác thực không đồng nghĩa user tự có quyền repository.** Nếu login thành công nhưng 403, kiểm tra external role mapping và privilege, không đổi bind password hoặc realm order ngẫu nhiên.
+**LDAP authentication does not mean a user automatically has repository permissions.** If login succeeds but returns 403, check external role mapping and privileges rather than randomly changing the bind password or realm order.
 
 ### 4.3. SAML / Single Sign-On
 
-SAML kết nối Nexus với Identity Provider để user đăng nhập UI bằng SSO:
+SAML connects Nexus with an Identity Provider so users can log in to the UI via SSO:
 
-- User chọn Single Sign-On tại màn hình login.
-- IdP xác thực user và trả kết quả tới Nexus.
-- Nexus tạo session cho UI.
-- Role có thể được administrator gán/mapping trong Nexus.
-- User có thể tạo User Token để client tooling xác thực.
+- The user selects Single Sign-On on the login screen.
+- The IdP authenticates the user and returns the result to Nexus.
+- Nexus creates a session for the UI.
+- Roles can be assigned/mapped by an administrator in Nexus.
+- Users can create a User Token for client tooling authentication.
 
-**Maven, Docker và npm format client không thực hiện SAML browser login trực tiếp.** Những client này cần User Token hoặc credential method mà Nexus/client hỗ trợ. Vì vậy SSO cho UI không tự làm `mvn deploy`, `docker push` hay `npm publish` hoạt động.
+**Maven, Docker, and npm format clients do not perform SAML browser login directly.** These clients need a User Token or another credential method supported by Nexus and the client. Therefore, SSO for the UI does not automatically make `mvn deploy`, `docker push`, or `npm publish` work.
 
-Logout khỏi Nexus không nhất thiết logout khỏi IdP. Tương tự, tắt user ở IdP ngăn họ đăng nhập SAML tiếp, nhưng token đã tạo trong Nexus có thể còn tồn tại; cần revoke token theo quy trình.
+Logging out of Nexus does not necessarily log out of the IdP. Similarly, disabling a user in the IdP prevents subsequent SAML logins, but tokens already created in Nexus may still exist; tokens must be revoked according to procedure.
 
-### 4.4. OpenID Connect và external realms
+### 4.4. OpenID Connect and External Realms
 
-Tài liệu Authentication hiện hành liệt kê external authentication integrations; self-hosted có thể cấu hình external realm theo tính năng/edition được hỗ trợ, còn Cloud tích hợp Identity Provider thông qua my.sonatype.com. Cấu hình OIDC hoặc SAML phải theo hướng dẫn riêng của release/deployment; không coi mọi IdP protocol là thay thế lẫn nhau.
+Current Authentication documentation lists external authentication integrations; self-hosted can configure external realms according to supported features/editions, while Cloud integrates Identity Providers through my.sonatype.com. OIDC or SAML configuration must follow release/deployment-specific guides; do not treat all IdP protocols as interchangeable.
 
 ### 4.5. Nexus Repository Cloud
 
-| Hạng mục | Self-hosted | Nexus Repository Cloud |
+| Item | Self-hosted | Nexus Repository Cloud |
 |---|---|---|
-| Realm management | Admin cấu hình Active Realms | Sonatype quản lý; người dùng không cấu hình danh sách realm |
-| Identity provider | LDAP/SAML/external realm theo entitlement | Kết nối qua my.sonatype.com / IdP của tenant |
-| Anonymous access | Có thể bật/tắt và gán role | Không khả dụng |
-| User Token | Theo license entitlement | Hỗ trợ theo Cloud entitlement |
-| Local user/security settings | Có thể quản trị phần tương ứng | Một số chức năng do Sonatype quản lý |
+| Realm management | Admin configures Active Realms | Sonatype-managed; users do not configure the realm list |
+| Identity provider | LDAP/SAML/external realm per entitlement | Connected via my.sonatype.com / tenant's IdP |
+| Anonymous access | Can be enabled/disabled and assigned roles | Not available |
+| User Token | Per license entitlement | Supported per Cloud entitlement |
+| Local user/security settings | Corresponding parts can be administered | Some functions are managed by Sonatype |
 
-Không áp dụng hướng dẫn thay đổi Active Realm self-hosted vào Cloud tenant.
+Do not apply self-hosted Active Realm modification instructions to a Cloud tenant.
 
-## 5. User Tokens: credential cho format clients
+## 5. User Tokens: Credentials for Format Clients
 
-User Token là cặp token gồm hai phần (token name và token passcode), cho phép user dùng token thay plain username/password khi tool kết nối Nexus. Đây là lựa chọn an toàn hơn so với lưu mật khẩu cá nhân có thể tái sử dụng trong Maven settings.xml, npmrc, Docker config hoặc pipeline.
+A User Token is a two-part token pair (token name and token passcode) that lets users use a token instead of plain username/password when tools connect to Nexus. This is a safer option than storing reusable personal passwords in Maven settings.xml, npmrc, Docker config, or pipelines.
 
-### 5.1. Entitlement và enablement
+### 5.1. Entitlement and Enablement
 
-Theo tài liệu hiện hành, User Tokens chỉ có trong licensed Nexus entitlements phù hợp, ví dụ Pro/Pro+ và Cloud. Quản trị viên cần privilege `nx-usertoken-settings` để bật tính năng tại Settings → User Token.
+According to current documentation, User Tokens are only available in eligible licensed Nexus entitlements, such as Pro/Pro+ and Cloud. Administrators need the `nx-usertoken-settings` privilege to enable the feature under Settings → User Token.
 
-Khi enable, Nexus tự thêm và activate **User Token Realm**. Realm này mặc định được đặt ưu tiên cao; token được dùng trước nếu có name collision giữa realm.
+When enabled, Nexus automatically adds and activates the **User Token Realm**. By default, this realm is placed at high priority; tokens are used first if there is a name collision between realms.
 
-Có thể bật thêm:
+Additional options can be enabled:
 
-- **Require User Tokens for Repository Authentication:** yêu cầu token đối với repository content access, cả read lẫn write.
-- **User Token Expiration:** giới hạn số ngày token còn hiệu lực. Tài liệu ghi default 30 ngày, range 1–999 ngày; tính năng được giới thiệu ở 3.69.0.
+- **Require User Tokens for Repository Authentication:** requires tokens for repository content access, both read and write.
+- **User Token Expiration:** limits how many days a token remains valid. Documentation notes a default of 30 days and a range of 1–999 days; the feature was introduced in 3.69.0.
 
-Khi bật expiration trên deployment đã tồn tại, thiết lập có thể áp dụng cả token cũ; token tạo trước đó có thể đã vượt hạn tính từ ngày tạo.
+When enabling expiration on an existing deployment, the setting may also apply to existing tokens; previously created tokens may already be past the expiration limit measured from their creation date.
 
-### 5.2. Client format và token
+### 5.2. Format Clients and Tokens
 
-| Client | Dùng token ở đâu? | Ví dụ vị trí |
+| Client | Where is the token used? | Example location |
 |---|---|---|
-| Maven | Server credentials trong settings.xml | ~/.m2/settings.xml |
-| npm | Credentials/token theo registry | User/project .npmrc |
-| Docker | Docker login vào registry host/port | Docker credential store/config |
-| pip/Twine | HTTP auth phù hợp tool | .netrc/.pypirc hoặc secret mechanism |
+| Maven | Server credentials in settings.xml | ~/.m2/settings.xml |
+| npm | Credentials/token per registry | User/project .npmrc |
+| Docker | Docker login to registry host/port | Docker credential store/config |
+| pip/Twine | HTTP auth suitable for the tool | .netrc/.pypirc or secret mechanism |
 | Gradle | Maven repository credentials | CI secret/project configuration |
 
-Mỗi client format có quy tắc riêng cho encoding và endpoint. Đừng sao chép nguyên cặp token vào nơi không được hỗ trợ.
+Each format client has its own rules for encoding and endpoints. Do not copy the raw token pair into an unsupported location.
 
-### 5.3. Tạo token trong UI
+### 5.3. Creating a Token in the UI
 
 **Nexus One UI:**
 
-1. Mở **Account Settings → Tokens and Keys** từ menu người dùng.
-2. Chọn **User Token**.
-3. Chọn **Generate Token**.
-4. Lưu hai phần token vào secret manager ngay sau khi tạo.
+1. Open **Account Settings → Tokens and Keys** from the user menu.
+2. Select **User Token**.
+3. Select **Generate Token**.
+4. Save both parts of the token in a secret manager immediately after creation.
 
 **Classic UI:**
 
-1. Chọn username ở góc trên.
-2. Mở tab **User Token**.
-3. Chọn **Access User Token**.
-4. Xác thực lại theo yêu cầu.
-5. Sao lưu token name/passcode an toàn.
+1. Select the username in the top corner.
+2. Open the **User Token** tab.
+3. Select **Access User Token**.
+4. Re-authenticate as prompted.
+5. Back up the token name/passcode securely.
 
-User cần privilege `nx-usertoken-current` để xem/truy cập user token của mình. Không gửi token qua email/chat/ticket; không paste vào console đã bật command tracing.
+Users need the `nx-usertoken-current` privilege to view/access their own user token. Do not send tokens via email/chat/tickets; do not paste them into consoles with command tracing enabled.
 
-### 5.4. Require User Tokens và lỗi 401 đặc trưng
+### 5.4. Require User Tokens and the Characteristic 401 Error
 
-Nếu admin bật **Require User Tokens for Repository Authentication**, request repository content dùng plain username/password có thể trả:
+If an admin enables **Require User Tokens for Repository Authentication**, repository content requests using plain username/password may return:
 
 ~~~text
 401 Content access is protected by token
 ~~~
 
-Đây không nhất thiết là password sai; có thể là policy bắt buộc token name/passcode. Xem thông báo cụ thể, cấu hình User Token và client credential. **Docker nuance:** yêu cầu token cho repository authentication không hoạt động nếu Docker repository bật Allow anonymous Docker pull; cần thiết kế hai cài đặt phù hợp.
+This does not necessarily mean the password is wrong; it may be a policy enforcing token name/passcode. Check the exact message, User Token configuration, and client credentials. **Docker nuance:** requiring tokens for repository authentication does not take effect if the Docker repository has Allow anonymous Docker pull enabled; design both settings consistently.
 
-### 5.5. Rotate, expire và revoke
+### 5.5. Rotate, Expire, and Revoke
 
-Quy trình token nên có owner và ứng dụng tiêu thụ rõ ràng cho từng token; expiration/rotation định kỳ; secret store thay token cũ theo quy trình deploy không downtime; revoke token cũ sau khi xác minh client mới hoạt động; và xử lý runner thất lạc, user offboard hoặc nghi ngờ lộ credential.
+Token processes should have a clear owner and consuming application for each token; scheduled expiration/rotation; secret store replacement of old tokens via zero-downtime deployment procedures; revoking old tokens after verifying new clients work; and handling lost runners, user offboarding, or suspected credential exposure.
 
-Admin có thể quản lý user token qua UI hoặc User Tokens API nếu entitlement/privilege cho phép. API hỗ trợ tạo, lấy metadata, liệt kê và xóa token; passcode chỉ hiển thị lúc tạo nên phải lưu ngay trong secret manager.
+Admins can manage user tokens via the UI or the User Tokens API if entitlements/privileges allow. The API supports creating, retrieving metadata, listing, and deleting tokens; the passcode is only shown at creation time, so it must be stored immediately in a secret manager.
 
-## 6. Anonymous Access: request không cung cấp credential
+## 6. Anonymous Access: Requests Without Credentials
 
-Anonymous Access cho phép request không đăng nhập sử dụng anonymous user profile và role. Đây là principal riêng; request chưa xác thực được cấp các privilege của anonymous user.
+Anonymous Access allows unauthenticated requests to use the anonymous user profile and role. This is a dedicated principal; unauthenticated requests are granted the privileges of the anonymous user.
 
-Trong self-hosted, Nexus One UI thường ở **Settings → Security → Anonymous Access**; Classic UI có mục tương ứng. Cần `nx-settings` read/update privileges để xem và đổi cấu hình.
+In self-hosted deployments, Nexus One UI typically has this at **Settings → Security → Anonymous Access**; Classic UI has the corresponding section. `nx-settings` read/update privileges are required to view and change the configuration.
 
-### 6.1. Default anonymous role
+### 6.1. Default Anonymous Role
 
-Tài liệu Sonatype mô tả role `nx-anonymous` mặc định là read-only, thường gồm:
+Sonatype documentation describes the default `nx-anonymous` role as read-only, typically including:
 
 - `nx-healthcheck-read`
 - `nx-search-read`
 - `nx-repository-view-*-*-read`
 - `nx-repository-view-*-*-browse`
 
-Role mặc định có thể mở read/browse trên nhiều repository. Nếu chỉ một số package public được tải anonymous, hãy tạo role custom với phạm vi tối thiểu thay vì mở toàn bộ.
+The default role can open read/browse across many repositories. If only certain public packages should be downloaded anonymously, create a custom role with minimal scope instead of opening everything.
 
-### 6.2. Khi nào bật anonymous?
+### 6.2. When to Enable Anonymous Access
 
-Có thể phù hợp khi public artifact cần tải mà không cấp danh tính cho từng consumer, mirror package chỉ phục vụ mạng tin cậy và không chứa artifact private, hoặc endpoint public-read đã được phê duyệt và kiểm soát nội dung.
+It may be appropriate when public artifacts need to be downloaded without issuing identities to every consumer, for package mirrors serving only trusted networks without private artifacts, or for approved public-read endpoints with controlled content.
 
-Không bật chỉ để sửa lỗi 401/403. Trước khi bật, đánh giá repository nào sẽ public, search/browse có lộ metadata không và có cần anonymous pull Docker hay không.
+Do not enable it just to fix 401/403 errors. Before enabling, evaluate which repositories will become public, whether search/browse exposes metadata, and whether anonymous Docker pull is needed.
 
-### 6.3. Docker có cài đặt anonymous riêng
+### 6.3. Docker Has Its Own Anonymous Setting
 
-Global Anonymous Access quản lý nhiều hành động anonymous trên các format. Docker pull còn yêu cầu cài đặt **Allow anonymous Docker pull** ở từng Docker repository. Vì vậy anonymous access toàn cục bật chưa chắc Docker pull được; bật Docker anonymous mà không quản lý global permissions cũng không thay thế role policy.
+Global Anonymous Access governs many anonymous actions across formats. Docker pull additionally requires **Allow anonymous Docker pull** on each Docker repository. Therefore, enabling global anonymous access does not guarantee Docker pull works; enabling Docker anonymous without managing global permissions also does not replace role policy.
 
 ### 6.4. Cloud
 
-Nexus Repository Cloud **không cung cấp anonymous access**. Mọi client access cần authentication; không dùng ví dụ self-hosted anonymous trong Cloud.
+Nexus Repository Cloud **does not provide anonymous access**. All client access requires authentication; do not use self-hosted anonymous examples in Cloud.
 
-## 7. Authorization: roles và privileges
+## 7. Authorization: Roles and Privileges
 
-Nexus dùng RBAC để gán tập quyền cho user/group. **Role** là tập hợp privilege; **privilege** biểu diễn hành động hoặc quyền truy cập có phạm vi cụ thể.
+Nexus uses RBAC to assign permission sets to users/groups. A **Role** is a collection of privileges; a **privilege** represents a specific scoped action or access right.
 
-### 7.1. Những nhóm privilege thường gặp
+### 7.1. Common Privilege Groups
 
-| Nhóm | Ví dụ | Dùng để |
+| Group | Example | Used for |
 |---|---|---|
-| Repository view | read, browse | Tải asset hoặc xem danh sách/nội dung |
-| Repository edit | add, edit, delete | Upload, thay đổi hoặc xóa component tùy format |
-| Repository administration | nx-repository-admin-*-* | Quản lý cấu hình repository |
-| Search | nx-search-read | Tra cứu qua Search API/UI |
-| User/security | nx-users, nx-roles, nx-ldap-all, nx-settings | Quản lý user, role, realm/settings |
-| System/task | nx-tasks, health/system privileges | Quản trị tác vụ và trạng thái hệ thống |
+| Repository view | read, browse | Downloading assets or viewing lists/content |
+| Repository edit | add, edit, delete | Uploading, modifying, or deleting components depending on format |
+| Repository administration | nx-repository-admin-*-* | Managing repository configuration |
+| Search | nx-search-read | Querying via Search API/UI |
+| User/security | nx-users, nx-roles, nx-ldap-all, nx-settings | Managing users, roles, realms/settings |
+| System/task | nx-tasks, health/system privileges | Administering tasks and system status |
 
-Tên privilege và semantics có thể thay đổi theo version/format. Tạo privilege từ UI hoặc API docs của chính server; không hardcode wildcard không hiểu ý nghĩa.
+Privilege names and semantics can vary by version/format. Create privileges from the UI or the API docs of the server itself; do not hardcode wildcards without understanding their meaning.
 
-### 7.2. Repository privilege: read, browse và write
+### 7.2. Repository Privileges: Read, Browse, and Write
 
-- **Read:** cho phép truy cập/tải asset hoặc nội dung được bảo vệ.
-- **Browse:** cho phép duyệt/xem metadata/danh sách tùy API/UI.
+- **Read:** allows accessing/downloading protected assets or content.
+- **Browse:** allows browsing/viewing metadata/listings depending on the API/UI.
 
-Một consumer có thể cần cả hai nếu tool đọc danh sách trước khi tải; đừng mặc định một privilege thay thế mọi trường hợp. Kiểm tra bằng đúng client/workflow.
+A consumer may need both if the tool reads listings before downloading; do not assume one privilege covers all cases. Verify with the actual client/workflow.
 
-Quyền write thường gồm add/edit/delete tùy thao tác và format. CI publisher không cần quyền browse/search toàn hệ thống hoặc quyền xóa repository.
+Write permissions typically include add/edit/delete depending on operation and format. A CI publisher does not need system-wide browse/search permissions or permission to delete repositories.
 
-### 7.3. Mô hình role theo công việc
+### 7.3. Job-Based Role Models
 
-| Role | Privilege điển hình | Không cấp |
+| Role | Typical Privileges | Do Not Grant |
 |---|---|---|
-| maven-consumer | Read/browse trên Maven Group | Add/edit/delete |
-| maven-publisher | Add/edit trên Maven Hosted cụ thể | Repository admin, delete toàn kho |
-| docker-puller | Read/browse trên Docker Group | Push |
-| docker-publisher | Add/edit trên Docker Hosted | Admin hệ thống |
-| repo-auditor | Search/read/browse | Thay đổi cấu hình |
-| repo-operator | Quản lý repository trong phạm vi phụ trách | nx-admin mặc định |
+| maven-consumer | Read/browse on Maven Group | Add/edit/delete |
+| maven-publisher | Add/edit on specific Maven Hosted | Repository admin, full-repo delete |
+| docker-puller | Read/browse on Docker Group | Push |
+| docker-publisher | Add/edit on Docker Hosted | System admin |
+| repo-auditor | Search/read/browse | Configuration changes |
+| repo-operator | Manage repositories within assigned scope | Default nx-admin |
 
-Role là ví dụ; privilege cụ thể cần xác nhận theo format và API action.
+These roles are examples; exact privileges must be confirmed per format and API action.
 
 ### 7.4. Least Privilege
 
-Theo **Principle of Least Privilege**, mỗi user, process và build job chỉ nhận quyền tối thiểu cần để hoàn thành công việc:
+Following the **Principle of Least Privilege**, each user, process, and build job receives only the minimum permissions needed to complete its work:
 
-- Pull request pipeline chỉ read dependency và push image vào sandbox Hosted nếu được duyệt.
-- Release pipeline publish vào một Hosted cụ thể.
-- Developer đọc qua Group, không dùng account publisher để install package.
-- Nexus administrator dùng account riêng, MFA/SSO và không dùng cho script thường xuyên.
-- Anonymous role chỉ có quyền đọc repository thực sự public.
+- Pull request pipelines only read dependencies and push images to a sandbox Hosted repository if approved.
+- Release pipelines publish to a specific Hosted repository.
+- Developers read via a Group and do not use a publisher account to install packages.
+- Nexus administrators use dedicated accounts with MFA/SSO and do not use them for routine scripts.
+- The anonymous role only has read permission on truly public repositories.
 
-## 8. Content Selectors: giới hạn nội dung sâu hơn repository
+## 8. Content Selectors: Restricting Content Deeper Than Repositories
 
-Repository-level privilege có thể quá rộng khi nhiều team dùng chung Hosted. **Content Selector** cho phép lọc nội dung theo repository, format, path hoặc thuộc tính mà Nexus hỗ trợ; role/privilege kết hợp selector để scope quyền.
+Repository-level privileges can be too broad when multiple teams share a Hosted repository. **Content Selectors** allow filtering content by repository, format, path, or attributes supported by Nexus; roles/privileges combine with selectors to scope permissions.
 
-Ví dụ team Python chỉ cần package dưới namespace/path `com/acme/team-a/` trong Maven repository. Selector có thể giới hạn privilege trên nhóm content đó thay vì toàn repository. Cú pháp selector và thuộc tính khả dụng phụ thuộc format/version; thử nghiệm trên staging.
+For example, a team may only need packages under namespace/path `com/acme/team-a/` in a Maven repository. A selector can restrict the privilege to that content group rather than the entire repository. Selector syntax and available attributes depend on format/version; test on staging.
 
-Content Selector không phải authentication method. Nó chỉ tác động authorization sau khi principal đã xác định. Selector sai hoặc quá rộng có thể làm user mất quyền hợp lệ hoặc nhìn thấy nội dung ngoài dự kiến.
+A Content Selector is not an authentication method. It only affects authorization after the principal has been identified. An incorrect or overly broad selector can cause users to lose valid access or see unintended content.
 
-### 8.1. Quy trình thiết kế selector
+### 8.1. Selector Design Workflow
 
-1. Xác định repository và format cần giới hạn.
-2. Xác định path/coordinate/content thuộc team.
-3. Tạo selector qua UI/API bằng cú pháp được hỗ trợ.
-4. Gắn selector với privilege đúng loại thao tác.
-5. Gán privilege đó vào role.
-6. Thử user thuộc team và user ngoài team.
-7. Thử cả read lẫn write; selector read không mặc nhiên giới hạn privilege khác.
+1. Identify the repository and format to restrict.
+2. Identify the paths/coordinates/content belonging to the team.
+3. Create the selector via UI/API using supported syntax.
+4. Bind the selector to a privilege with the right operation type.
+5. Assign that privilege to a role.
+6. Test with a user inside the team and a user outside the team.
+7. Test both read and write; a read selector does not implicitly restrict other privileges.
 
-Không dùng selector thay namespace governance hoặc kiểm tra nguồn dependency. Với Maven/npm có package name trùng nhau, cần kiểm soát Group member order, upstream và policy dependency confusion.
+Do not use selectors as a substitute for namespace governance or dependency source verification. For Maven/npm with overlapping package names, control Group member order, upstream sources, and dependency confusion policies.
 
-## 9. REST API và vận hành quyền
+## 9. REST API and Permission Operations
 
-Nexus cung cấp Security Management API cho users, roles, privileges, content selectors và một số external authentication configurations. Endpoint/payload chi tiết có thể khác theo version; xem **System → API** trên instance để lấy OpenAPI/Swagger phù hợp.
+Nexus provides the Security Management API for users, roles, privileges, content selectors, and certain external authentication configurations. Detailed endpoints/payloads may vary by version; check **System → API** on your instance for the matching OpenAPI/Swagger specification.
 
-### 9.1. Liệt kê users và roles
+### 9.1. Listing Users and Roles
 
-Ví dụ endpoint phổ biến trong Nexus Repository 3:
+Common endpoint examples in Nexus Repository 3:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -323,157 +323,157 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/service/rest/v1/security/roles"
 ~~~
 
-Sonatype Support lưu ý truy vấn user ở realm ngoài như LDAP có giới hạn trả về 100 user theo thiết kế để tránh áp lực bộ nhớ. Không coi kết quả list đầu tiên là export đầy đủ của directory lớn.
+Sonatype Support notes that querying users in external realms such as LDAP is limited to returning 100 users by design to avoid memory pressure. Do not treat the first list result as a full export of a large directory.
 
-### 9.2. Kiểm soát REST API
+### 9.2. Controlling REST API Usage
 
-- Dùng service account có quyền đọc cần thiết để audit.
-- Chỉ role security administrator mới được sửa user/role/realm.
-- Không đưa password vào script literal; dùng credential manager/CI secret.
-- Ghi audit log/change ticket cho mọi mutation quyền.
-- Chạy negative test sau thay đổi.
+- Use a service account with the necessary read permissions for auditing.
+- Only security administrator roles may modify users/roles/realms.
+- Do not put literal passwords in scripts; use a credential manager/CI secret.
+- Record audit logs/change tickets for every permission mutation.
+- Run negative tests after changes.
 
-Không tự gửi POST/PUT/DELETE trong production chỉ dựa trên ví dụ; kiểm tra payload schema trong API Reference của instance và có approval cho thao tác thay đổi quyền.
+Do not send POST/PUT/DELETE requests in production based solely on examples; verify payload schemas in the instance's API Reference and obtain approval for permission-changing operations.
 
-## 10. SSO, SCIM và vòng đời người dùng
+## 10. SSO, SCIM, and User Lifecycle
 
-### 10.1. SSO không đồng nghĩa user provisioning
+### 10.1. SSO Does Not Equal User Provisioning
 
-SAML/SSO xử lý login, nhưng Sonatype ghi **SCIM không được hỗ trợ trực tiếp** trong Nexus Repository. User provisioning/deprovisioning và group membership changes từ IdP không tự động đồng bộ đầy đủ vào Nexus. External role mapping và quản lý user/role vẫn cần được tổ chức xử lý bằng tay hoặc API integration được quản trị.
+SAML/SSO handles login, but Sonatype notes that **SCIM is not directly supported** in Nexus Repository. User provisioning/deprovisioning and group membership changes from the IdP do not automatically synchronize completely into Nexus. External role mappings and user/role management still need to be handled manually or via governed API integrations.
 
-Điều này có nghĩa:
+This means:
 
-- IdP vô hiệu user có thể chặn đăng nhập SAML tiếp theo.
-- User token đã tạo ở Nexus có thể còn cho tới khi bị revoke/expire.
-- Thay đổi group membership bên IdP có thể cần đồng bộ external role mapping/identity state theo cách được hỗ trợ.
-- Không giả định xóa user ở IdP đã xóa mọi credential/token trong Nexus.
+- Disabling a user at the IdP can block subsequent SAML logins.
+- User tokens already created in Nexus can remain until revoked/expired.
+- Group membership changes on the IdP side may require syncing external role mappings/identity state through supported means.
+- Do not assume deleting a user in the IdP deletes every credential/token in Nexus.
 
-### 10.2. Offboarding có kiểm soát
+### 10.2. Controlled Offboarding
 
-1. Vô hiệu danh tính ở IdP/LDAP theo quy trình HR/security.
-2. Revoke user token của user trên Nexus, kể cả token build runner dùng.
-3. Kiểm tra local users, service accounts và role assignments nếu có.
-4. Rotate secrets dùng chung có liên quan.
-5. Kiểm tra access logs, last activity và job đang dùng token.
-6. Xác minh user không thể login UI hoặc truy cập repository content.
+1. Disable the identity in the IdP/LDAP per HR/security procedures.
+2. Revoke the user's tokens in Nexus, including tokens used by build runners.
+3. Check local users, service accounts, and role assignments if applicable.
+4. Rotate relevant shared secrets.
+5. Check access logs, last activity, and jobs using tokens.
+6. Verify the user can no longer log in to the UI or access repository content.
 
-### 10.3. LDAP → SAML migration
+### 10.3. LDAP → SAML Migration
 
-Sonatype có hướng dẫn migration user tokens từ LDAP sang SAML trong một số điều kiện, gồm username/role/group mapping tương thích; built-in task được giới thiệu từ 3.80.0. Không tự sửa token database hoặc chạy script cũ không đúng version. Thử trên staging, backup và theo runbook của release.
+Sonatype provides guidance for migrating user tokens from LDAP to SAML under certain conditions, including compatible username/role/group mappings; a built-in task was introduced in 3.80.0. Do not manually edit the token database or run outdated scripts for the wrong version. Test on staging, back up, and follow the release's runbook.
 
-## 11. Permissions cache
+## 11. Permissions Cache
 
-Từ **Nexus Repository 3.89.0**, Sonatype thêm permissions cache để lưu computed permissions cho mỗi user và tái sử dụng trong các lần kiểm tra, giảm việc tính lại. Cache tự clear khi có thay đổi security như user role hoặc authorization settings.
+Starting in **Nexus Repository 3.89.0**, Sonatype added a permissions cache to store computed permissions per user and reuse them across checks, reducing recomputation. The cache automatically clears on security changes such as user roles or authorization settings.
 
-Điểm vận hành:
+Operational points:
 
-- Sau khi đổi role/privilege bằng UI/API, Nexus tự xử lý cache theo cơ chế hỗ trợ.
-- Nếu quyền không cập nhật, ghi thời điểm và thay đổi, xác minh node/build và xem logs trước.
-- Với HA/multi-node, kiểm tra propagation và trạng thái từng node theo tài liệu.
-- Không restart hoặc xóa data/cache thủ công như phản xạ đầu tiên.
+- After changing roles/privileges via UI/API, Nexus handles the cache automatically through supported mechanisms.
+- If permissions do not update, record the timestamp and change, verify the node/build, and inspect logs first.
+- For HA/multi-node setups, check propagation and per-node status per documentation.
+- Do not restart or delete data/cache manually as a first reflex.
 
-Tài liệu nêu có thể disable qua property `nexus.security.principal.permissions.cache.enabled=false` trong nexus.properties, nhưng đây là can thiệp cấu hình vận hành; chỉ xem xét khi Sonatype support/runbook yêu cầu và đã đánh giá hiệu năng.
+Documentation notes it can be disabled via the property `nexus.security.principal.permissions.cache.enabled=false` in nexus.properties, but this is an operational configuration intervention; only consider it when requested by Sonatype support/runbook and after evaluating performance impact.
 
-## 12. Ma trận kiểm thử Authentication và Authorization
+## 12. Authentication and Authorization Test Matrix
 
-Mỗi change security nên có cả **positive** và **negative tests**. Không chỉ xác nhận admin đăng nhập được.
+Every security change should have both **positive** and **negative tests**. Do not just verify that an admin can log in.
 
-| Principal | Authentication test | Authorization test | Kỳ vọng |
+| Principal | Authentication test | Authorization test | Expected |
 |---|---|---|---|
-| Developer LDAP | Login UI hoặc token client | Read Group, không push Hosted | Read pass, write denied |
-| CI publisher | User token hợp lệ | Upload đúng Hosted, không upload kho khác | Scoped write pass |
-| Anonymous | Request không credential | Chỉ read public repo được duyệt | Public read pass; private deny |
-| Auditor | Login/local/SSO | Browse/search theo scope | Không sửa config |
-| Disabled user | Credential cũ | Repository access | Login/token denied hoặc token revoked |
-| Expired token | Dùng token hết hạn | Read/write content | Authentication denied |
-| User ngoài LDAP group | LDAP login thành công | Read/write protected repo | Không có privilege tương ứng |
+| LDAP Developer | UI login or client token | Read Group, cannot push Hosted | Read passes, write denied |
+| CI publisher | Valid user token | Upload to target Hosted, cannot upload elsewhere | Scoped write passes |
+| Anonymous | Request without credential | Read only approved public repo | Public read passes; private denied |
+| Auditor | Login/local/SSO | Browse/search within scope | Cannot modify config |
+| Disabled user | Old credential | Repository access | Login/token denied or token revoked |
+| Expired token | Use expired token | Read/write content | Authentication denied |
+| User outside LDAP group | LDAP login succeeds | Read/write protected repo | Lacks corresponding privilege |
 
-### 12.1. Chẩn đoán status và thông báo
+### 12.1. Diagnosing Status Codes and Messages
 
-| Tín hiệu | Kiểm tra đầu tiên | Không nên suy luận |
+| Signal | Check First | Do Not Infer |
 |---|---|---|
-| 401 Unauthorized | Credential, active realm, token realm, token expiry, auth challenge | Không tự kết luận thiếu read privilege |
-| 401 Content access is protected by token | Require User Tokens setting, client đang dùng plain password | Không nhất thiết token passcode sai |
-| 403 Forbidden | Principal đã nhận diện chưa; role/privilege/selector | Không đổi realm để cấp quyền |
-| 404 Not Found | Repository URL, format/path, Group member, content | Có thể endpoint che resource không được phép; xem logs |
-| Login UI pass nhưng Maven/Docker/npm fail | Client SSO/token support, registry host/realm, credential format | Không giả định SSO cookie được CLI dùng |
-| Anonymous read quá rộng | Anonymous role và repository exposure | Không cần bật admin để điều tra |
-| User mới có auth nhưng không có quyền | LDAP group mapping/SAML role assignment | Không thêm nx-admin làm workaround |
+| 401 Unauthorized | Credential, active realm, token realm, token expiry, auth challenge | Do not assume missing read privilege |
+| 401 Content access is protected by token | Require User Tokens setting, client using plain password | Not necessarily wrong token passcode |
+| 403 Forbidden | Whether principal is identified; role/privilege/selector | Do not change realm to grant permissions |
+| 404 Not Found | Repository URL, format/path, Group member, content | Endpoint may hide unauthorized resources; check logs |
+| UI login passes but Maven/Docker/npm fails | Client SSO/token support, registry host/realm, credential format | Do not assume SSO cookie is used by CLI |
+| Anonymous read too broad | Anonymous role and repository exposure | No need to grant admin to investigate |
+| New user has auth but no permissions | LDAP group mapping/SAML role assignment | Do not add nx-admin as a workaround |
 
-## 13. Checklist thiết kế bảo mật
+## 13. Security Design Checklist
 
-- [ ] Xác định principal source cho từng nhóm user/service account.
-- [ ] Active Realms có thứ tự chủ đích; không vô hiệu hóa tất cả realm.
-- [ ] LDAP/SAML/SSO cấu hình theo IdP chính thức và có kiểm tra fallback.
-- [ ] Authentication và authorization được ghi riêng trong thiết kế.
-- [ ] Role chỉ chứa privilege cần thiết; không cấp nx-admin theo thói quen.
-- [ ] Read, browse, add, edit, delete và repository admin được tách đúng.
-- [ ] Content Selector được thử positive/negative khi cần giới hạn path.
-- [ ] User Tokens chỉ bật khi license/entitlement cho phép; token được bảo vệ và có expiry/rotation.
-- [ ] SAML/format clients có cơ chế token riêng; không kỳ vọng Maven/Docker/npm browser SSO.
-- [ ] Anonymous access tắt nếu không cần; nếu bật, role custom chỉ đọc phạm vi public.
-- [ ] Docker anonymous pull được đánh giá thêm ở repository-level.
-- [ ] Cloud tenant không được thiết kế dựa trên anonymous hoặc thao tác Realm self-hosted.
-- [ ] SCIM không được giả định có sẵn; offboarding/revoke tokens có quy trình.
-- [ ] Permissions cache behavior theo build đã biết; không xóa cache/database tùy tiện.
-- [ ] REST API mutations có schema validation, audit và change control.
-- [ ] Có positive/negative tests sau mỗi lần đổi quyền.
+- [ ] Identify the principal source for each user/service account group.
+- [ ] Active Realms are intentionally ordered; never disable all realms.
+- [ ] LDAP/SAML/SSO configured per official IdP guidance and fallback tested.
+- [ ] Authentication and authorization documented separately in the design.
+- [ ] Roles contain only required privileges; never grant nx-admin out of habit.
+- [ ] Read, browse, add, edit, delete, and repository admin are properly separated.
+- [ ] Content Selectors tested positively/negatively when path restrictions are needed.
+- [ ] User Tokens enabled only when license/entitlement allows; tokens protected with expiry/rotation.
+- [ ] SAML/format clients have dedicated token mechanisms; do not expect Maven/Docker/npm browser SSO.
+- [ ] Anonymous access disabled if unnecessary; if enabled, custom role reads only public scope.
+- [ ] Docker anonymous pull additionally evaluated at repository-level.
+- [ ] Cloud tenants are not designed around anonymous access or self-hosted Realm manipulation.
+- [ ] SCIM is not assumed available; offboarding/token revocation processes exist.
+- [ ] Permissions cache behavior known for the build; do not arbitrarily delete cache/database.
+- [ ] REST API mutations have schema validation, auditing, and change control.
+- [ ] Positive/negative tests run after every permission change.
 
-## 14. Bài thực hành: user đăng nhập được nhưng không publish được
+## 14. Practice Lab: User Can Log In but Cannot Publish
 
-**Bối cảnh:** tổ chức có Nexus self-hosted. Developer `minh` đăng nhập UI bằng SAML thành công. Tuy nhiên Maven deploy tới Hosted trả 403. Admin định thêm role Administrator để giải quyết nhanh.
+**Context:** An organization runs self-hosted Nexus. Developer `minh` logs in to the UI via SAML successfully. However, Maven deploy to Hosted returns 403. An admin considers adding the Administrator role as a quick fix.
 
-### Nhiệm vụ A — phân tích luồng
+### Task A — Analyze the Flow
 
-1. SAML thành công chứng minh bước nào?
-2. Lệnh Maven có dùng được SAML browser session không?
-3. 403 nhiều khả năng thuộc Authentication hay Authorization?
-4. Credential nào phù hợp cho Maven client?
-5. Role/privilege nào cần kiểm tra trước khi cấp thêm?
+1. Which step does SAML success prove?
+2. Can the Maven command use the SAML browser session?
+3. Does 403 more likely belong to Authentication or Authorization?
+4. Which credential is suitable for the Maven client?
+5. Which roles/privileges should be checked before granting additional access?
 
-### Nhiệm vụ B — sửa quyền tối thiểu
+### Task B — Fix with Least Privilege
 
-1. Xác nhận `minh` là principal từ SAML realm.
-2. Tạo/gán User Token theo entitlement và policy.
-3. Cấu hình Maven settings.xml bằng token trong secret store.
-4. Tạo role `maven-publisher-team-a` có add/edit trên Maven Hosted được giao.
-5. Không cấp delete, repository admin hoặc nx-admin nếu workflow không cần.
-6. Thử deploy vào Hosted đúng scope.
-7. Thử deploy sang Hosted team khác; phải bị từ chối.
-8. Thử download từ Group bằng read role.
+1. Confirm `minh` is a principal from the SAML realm.
+2. Create/assign a User Token per entitlement and policy.
+3. Configure Maven settings.xml using the token in a secret store.
+4. Create role `maven-publisher-team-a` with add/edit on the assigned Maven Hosted repository.
+5. Do not grant delete, repository admin, or nx-admin unless the workflow requires it.
+6. Test deploying to the in-scope Hosted repository.
+7. Test deploying to another team's Hosted repository; it must be denied.
+8. Test downloading from the Group using a read role.
 
-### Nhiệm vụ C — xử lý offboarding
+### Task C — Handle Offboarding
 
-Giả sử `minh` rời nhóm:
+Suppose `minh` leaves the team:
 
-1. Vô hiệu account ở IdP.
-2. Revoke token trong Nexus.
-3. Xóa role mapping/team assignment theo quy trình.
-4. Rotate token pipeline nếu secret có dùng chung.
-5. Xác minh request cũ không còn truy cập.
+1. Disable the account in the IdP.
+2. Revoke the token in Nexus.
+3. Remove role mapping/team assignment per procedure.
+4. Rotate pipeline tokens if secrets were shared.
+5. Verify old requests no longer have access.
 
-### Đáp án định hướng
+### Guided Answers
 
-- SAML login chứng minh IdP đã xác thực người dùng và Nexus tạo session; nó chưa chứng minh có quyền publish.
-- Maven format client không dùng SAML browser SSO trực tiếp; dùng user token hoặc auth method được hỗ trợ.
-- 403 nghiêng về Authorization; kiểm tra role/privilege/repository mapping.
-- User Token yêu cầu entitlement phù hợp; không phải tính năng mặc định cho mọi Community installation.
-- Role publisher chỉ cần add/edit trên Hosted mục tiêu; không cần Administrator.
-- SAML disable user không tự revoke Nexus user token; phải xử lý token riêng.
+- SAML login proves the IdP authenticated the user and Nexus created a session; it does not prove publish permission.
+- Maven format client does not use SAML browser SSO directly; use a user token or supported auth method.
+- 403 leans toward Authorization; check role/privilege/repository mapping.
+- User Tokens require an eligible entitlement; it is not a default feature in every Community installation.
+- A publisher role only needs add/edit on the target Hosted repository; it does not need Administrator.
+- Disabling a user in SAML does not automatically revoke Nexus user tokens; handle tokens separately.
 
-**Tiêu chí đạt:** giải thích được auth vs authorization, chỉ ra điểm thất bại, cấu hình client credential đúng, cấp quyền tối thiểu và chứng minh negative access test.
+**Pass criteria:** able to explain auth vs authorization, pinpoint the failure point, configure client credentials properly, grant least privilege, and demonstrate a negative access test.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 1. [Sonatype — Authentication](https://help.sonatype.com/en/authentication.html): authentication methods, realms, local/anonymous/user tokens.
-2. [Sonatype — Realms](https://help.sonatype.com/en/realms.html): Active Realms, thứ tự ưu tiên và giới hạn Nexus Cloud.
-3. [Sonatype — LDAP](https://help.sonatype.com/en/ldap.html): LDAP authentication, external role mapping và group mapping.
-4. [Sonatype — SAML](https://help.sonatype.com/en/saml.html): SSO, format client user tokens, revoke access.
-5. [Sonatype — User Tokens](https://help.sonatype.com/en/user-tokens.html): enablement, entitlement, token generation, expiration và User Token Realm.
-6. [Sonatype — Anonymous Access](https://help.sonatype.com/en/anonymous-access.html): anonymous role, permissions và Docker-specific setting.
-7. [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html): roles, privileges, least privilege và permissions cache.
-8. [Sonatype — Security Management API](https://help.sonatype.com/en/security-management-api.html): users, roles, privileges, content selectors và external auth.
-9. [Sonatype — User Tokens API](https://help.sonatype.com/en/user-tokens-api.html): tạo, list, metadata và revoke user tokens.
-10. [Sonatype — Migrating User Tokens from LDAP to SAML](https://help.sonatype.com/en/migrating-from-ldap-to-saml.html): migration token và built-in task từ 3.80.
+2. [Sonatype — Realms](https://help.sonatype.com/en/realms.html): Active Realms, priority order, and Nexus Cloud limitations.
+3. [Sonatype — LDAP](https://help.sonatype.com/en/ldap.html): LDAP authentication, external role mapping, and group mapping.
+4. [Sonatype — SAML](https://help.sonatype.com/en/saml.html): SSO, format client user tokens, revoking access.
+5. [Sonatype — User Tokens](https://help.sonatype.com/en/user-tokens.html): enablement, entitlement, token generation, expiration, and User Token Realm.
+6. [Sonatype — Anonymous Access](https://help.sonatype.com/en/anonymous-access.html): anonymous role, permissions, and Docker-specific setting.
+7. [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html): roles, privileges, least privilege, and permissions cache.
+8. [Sonatype — Security Management API](https://help.sonatype.com/en/security-management-api.html): users, roles, privileges, content selectors, and external auth.
+9. [Sonatype — User Tokens API](https://help.sonatype.com/en/user-tokens-api.html): create, list, metadata, and revoke user tokens.
+10. [Sonatype — Migrating User Tokens from LDAP to SAML](https://help.sonatype.com/en/migrating-from-ldap-to-saml.html): token migration and built-in task since 3.80.
 
-**Ghi nhớ:** Authentication xác định principal qua realm/IdP/credential; Authorization quyết định principal được làm gì bằng role, privilege và content selector. Login thành công không tự cấp quyền publish. SAML dành cho UI không có nghĩa Maven/Docker/npm client dùng SSO trực tiếp; format clients cần credential/token tương thích. Thiết kế Nexus an toàn phải tách read/write/admin, quản lý anonymous và user token có kiểm soát, đồng thời thử cả quyền được phép và quyền bị từ chối.
+**Takeaway:** Authentication identifies a principal via realm/IdP/credential; Authorization decides what the principal can do using roles, privileges, and content selectors. Successful login does not automatically grant publish permission. SAML for the UI does not mean Maven/Docker/npm clients use SSO directly; format clients need compatible credentials/tokens. Secure Nexus design separates read/write/admin, tightly controls anonymous access and user tokens, and tests both allowed and denied permissions.

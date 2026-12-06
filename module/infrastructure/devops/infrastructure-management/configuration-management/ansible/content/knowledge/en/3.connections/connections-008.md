@@ -1,57 +1,57 @@
-# Chọn Python interpreter và xử lý máy chưa có Python trong Ansible
+# Selecting the Python Interpreter and Handling Machines Without Python in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nhiều module Ansible cần Python trên **managed node** và phân biệt Python trên máy điều khiển với Python trên máy được quản lý.
-- Hiểu cơ chế **interpreter discovery** và biết khi nào nên để Ansible tự tìm Python, khi nào cần đặt `ansible_python_interpreter`.
-- Xác định đường dẫn Python phù hợp cho từng nhóm máy, kiểm tra bằng lệnh Ansible và nhận biết các lỗi do sai phiên bản, sai đường dẫn hoặc thiếu thư viện.
-- Bootstrap máy Linux tối giản chưa có Python bằng `ansible.builtin.raw`, sau đó mới thu thập facts và chạy các module thông thường.
-- Thiết kế quy trình khởi tạo có thể lặp lại, có giới hạn phạm vi và kiểm tra thay đổi trước khi áp dụng nhiều máy trong DevOps.
+- Explain why many Ansible modules require Python on the **managed node**, and distinguish Python on the control node from Python on the managed node.
+- Understand **interpreter discovery** and know when to let Ansible find Python automatically versus when to set `ansible_python_interpreter`.
+- Determine the right Python path for each machine group, verify it with Ansible commands, and recognize errors caused by wrong versions, wrong paths, or missing libraries.
+- Bootstrap minimal Linux machines lacking Python using `ansible.builtin.raw` before gathering facts and running standard modules.
+- Design a repeatable initialization workflow with bounded scope and change verification before applying across fleets in DevOps.
 
-## 1. Python nằm ở đâu trong mô hình kết nối Ansible?
+## 1. Where Does Python Fit in the Ansible Connection Model?
 
-Ansible giúp tự động hóa cấu hình hạ tầng qua inventory, kết nối, playbook, module và biến Jinja2. Trong một triển khai Linux phổ biến, control node chạy Ansible và kết nối đến managed node qua SSH. Sau khi kết nối, nhiều **module Python** cần được thực thi bằng một Python interpreter có sẵn trên máy đích.
+Ansible automates infrastructure configuration via inventories, connections, playbooks, modules, and Jinja2 variables. In a typical Linux deployment, the control node runs Ansible and connects to managed nodes over SSH. After connecting, many **Python modules** must be executed using a Python interpreter present on the target machine.
 
 ```mermaid
 flowchart LR
     A["Control node\nAnsible + Python"] -->|"SSH"| B["Managed node\nPython interpreter"]
-    B --> C["Module Python: setup, apt, copy, ..."]
-    A -->|"SSH + raw"| D["Managed node tối giản\nChưa có Python"]
-    D --> E["Shell/apt-get cài Python"]
+    B --> C["Python modules: setup, apt, copy, ..."]
+    A -->|"SSH + raw"| D["Minimal managed node\nNo Python yet"]
+    D --> E["Shell/apt-get installs Python"]
     E --> B
 ```
 
-Có **hai môi trường Python cần phân biệt**:
+There are **two Python environments to distinguish**:
 
-| Môi trường | Python dùng làm gì? | Nơi cấu hình/kiểm tra |
+| Environment | What Is Python Used For? | Where Configured / Checked |
 | --- | --- | --- |
-| **Control node** | Chạy `ansible-core`, các plugin và công cụ trên máy điều khiển | Môi trường cài Ansible, `ansible --version`, `python3 --version` |
-| **Managed node Linux/Unix** | Chạy nhiều module Ansible được gửi tới hoặc thực thi trên máy đích | Interpreter được tự phát hiện hoặc chỉ định bằng `ansible_python_interpreter` |
+| **Control node** | Runs `ansible-core`, plugins, and tools on the control machine | Ansible installation environment, `ansible --version`, `python3 --version` |
+| **Linux/Unix managed node** | Executes Ansible modules sent to or run on the target machine | Interpreter auto-discovered or specified via `ansible_python_interpreter` |
 
-Ví dụ, máy điều khiển có Python trong virtual environment tại `/opt/ansible-venv/bin/python`, còn máy Ubuntu đích có Python tại `/usr/bin/python3`. Hai đường dẫn này hoàn toàn có thể khác nhau. Đặt interpreter cho managed node **không thay đổi Python đang chạy tiến trình Ansible trên control node**.
+For example, the control node may have Python in a virtual environment at `/opt/ansible-venv/bin/python`, while a target Ubuntu host has Python at `/usr/bin/python3`. These two paths can be completely different. Setting the interpreter for a managed node **does not change the Python running the Ansible process on the control node**.
 
-**Không phải mọi kiểu kết nối đều cần Python trên máy đích.** Các tác vụ `ansible.builtin.raw` có thể gửi lệnh trực tiếp qua kết nối shell mà không cần runtime Python cho module. Nhiều mô hình quản lý thiết bị mạng qua `network_cli`/`httpapi` hay máy Windows qua WinRM/PSRP có cơ chế thực thi khác. Bài này tập trung vào máy Linux/Unix được quản lý qua SSH với các module Python thông thường.
+**Not every connection type requires Python on the target.** `ansible.builtin.raw` tasks can send commands directly over the shell connection without needing a Python runtime for the module. Many network device workflows via `network_cli`/`httpapi` or Windows workflows via WinRM/PSRP use different execution mechanisms. This lesson focuses on Linux/Unix machines managed over SSH with standard Python modules.
 
-## 2. Interpreter discovery là gì?
+## 2. What Is Interpreter Discovery?
 
-Khi bắt đầu chạy một module cần Python trên managed node, Ansible có thể **tự xác định interpreter phù hợp** dựa trên thông tin hệ điều hành và các đường dẫn có sẵn. Cơ chế này gọi là **interpreter discovery**. Cách hoạt động và các đường dẫn ưu tiên có thể thay đổi theo phiên bản `ansible-core`; vì vậy không nên mặc định tất cả hệ thống luôn dùng `/usr/bin/python` hoặc `/usr/bin/python3`.
+When starting to run a module that requires Python on a managed node, Ansible can **automatically determine a suitable interpreter** based on OS information and available paths. This mechanism is called **interpreter discovery**. Exact behavior and search paths can vary by `ansible-core` version, so you should not assume all systems always use `/usr/bin/python` or `/usr/bin/python3`.
 
-Với chế độ tự phát hiện (`auto`), luồng khái quát là:
+With automatic discovery (`auto`), the general flow is:
 
-1. Ansible kết nối tới máy đích qua transport đã chọn.
-2. Khi module Python đầu tiên cần chạy, Ansible kiểm tra các interpreter phù hợp có thể sử dụng.
-3. Ansible chọn một đường dẫn, dùng nó để thực thi module và có thể ghi nhận đường dẫn đã phát hiện trong facts của phiên chạy.
-4. Nếu không có interpreter đáp ứng yêu cầu hoặc interpreter không chạy được, module có thể thất bại dù SSH vẫn kết nối thành công.
+1. Ansible connects to the target machine over the chosen transport.
+2. When the first Python module needs to run, Ansible checks available compatible interpreters.
+3. Ansible selects a path, uses it to run the module, and may record the discovered path in the session's facts.
+4. If no interpreter meets requirements or the interpreter fails to run, the module may fail even though SSH succeeded.
 
-Đây là một cơ chế tiện lợi, **không bảo đảm** rằng interpreter được tìm thấy tương thích với mọi phiên bản `ansible-core`, đáp ứng các dependency của mọi module hoặc là interpreter mà ứng dụng của bạn mong muốn.
+This is a convenient mechanism, though it **does not guarantee** the discovered interpreter is compatible with every `ansible-core` version, satisfies every module's dependencies, or is the interpreter your application expects.
 
-### 2.1. Ba cách thiết lập thường gặp
+### 2.1. Three Common Setup Patterns
 
-**Cách A — Để Ansible tự chọn:** không đặt `ansible_python_interpreter` trong inventory khi các máy dùng môi trường tiêu chuẩn và cơ chế discovery hoạt động ổn định. Đây thường là điểm khởi đầu đơn giản nhất.
+**Approach A — Let Ansible choose automatically:** omit `ansible_python_interpreter` in the inventory when machines run standard environments and discovery works reliably. This is usually the simplest starting point.
 
-**Cách B — Cố định interpreter theo host hoặc nhóm:**
+**Approach B — Pin the interpreter per host or group:**
 
 ```ini
 [ubuntu_web]
@@ -62,9 +62,9 @@ web02 ansible_host=192.0.2.22 ansible_user=deploy
 ansible_python_interpreter=/usr/bin/python3
 ```
 
-Lúc này Ansible dùng đường dẫn đã khai báo cho các host trong nhóm; **không tự tìm đường dẫn thay thế** cho chúng nếu đường dẫn đó không tồn tại. Cấu hình này phù hợp khi các máy đã được chuẩn hóa và bạn biết chắc Python nằm ở đâu.
+Here, Ansible uses the declared path for hosts in the group; **it does not fall back to searching alternative paths** for them if that path does not exist. This fits standardized fleets where you know exactly where Python resides.
 
-**Cách C — Đặt chế độ discovery trong cấu hình Ansible:**
+**Approach C — Set discovery mode in Ansible configuration:**
 
 ```ini
 # ansible.cfg
@@ -72,121 +72,121 @@ Lúc này Ansible dùng đường dẫn đã khai báo cho các host trong nhóm
 interpreter_python = auto
 ```
 
-`interpreter_python` là thiết lập cấp cấu hình; `ansible_python_interpreter` là biến cho managed node. Biến chỉ định đường dẫn rõ ràng trên host/nhóm là cách phổ biến để kiểm soát interpreter cho những máy ngoại lệ. Khi kiểm tra một lỗi, hãy xem cả cấu hình đang có hiệu lực và nguồn biến đang áp dụng; Ansible có hệ thống ưu tiên giữa config, biến inventory, play vars và các nguồn khác.
+`interpreter_python` is a configuration-level setting; `ansible_python_interpreter` is a variable for managed nodes. Setting the explicit path variable on hosts/groups is a common way to control the interpreter for exception machines. When investigating an error, check both the active config and applied variable sources; Ansible follows precedence rules across config, inventory vars, play vars, and other sources.
 
-### 2.2. Trường hợp nào nên tự phát hiện, trường hợp nào nên cố định?
+### 2.2. When to Auto-Discover vs. When to Pin?
 
-| Bối cảnh | Gợi ý | Lý do |
+| Context | Recommendation | Reason |
 | --- | --- | --- |
-| Nhóm Ubuntu/Debian/RHEL thông thường, Python đã có | Bắt đầu với discovery | Giảm cấu hình lặp lại, thích ứng một số khác biệt hệ điều hành |
-| Môi trường có Python cài ở vị trí đặc thù | Cố định interpreter cho nhóm/host | Đảm bảo module dùng đúng runtime đã kiểm thử |
-| Máy tối giản vừa tạo, chưa có Python | Bootstrap bằng `raw` trước | Các module Python chưa chạy được để tự cài Python |
-| Nhiều phiên bản Python đồng thời | Chọn rõ interpreter tương thích với `ansible-core` | Tránh vô tình chạy Python quá cũ hoặc phiên bản thiếu thư viện |
-| Máy Windows hoặc thiết bị mạng dùng kết nối chuyên biệt | Dựa vào tài liệu của connection/module tương ứng | Không áp dụng máy móc yêu cầu Python kiểu SSH/Linux |
+| Standard Ubuntu/Debian/RHEL groups with Python present | Start with discovery | Reduces repetitive config and adapts across minor OS differences |
+| Environments with Python installed at a custom location | Pin interpreter per group/host | Ensures modules use the exact tested runtime |
+| Minimal newly created machines without Python | Bootstrap with `raw` first | Python modules cannot run yet to install Python themselves |
+| Multiple Python versions side by side | Explicitly select an interpreter compatible with `ansible-core` | Avoids accidentally using an outdated Python or one missing libraries |
+| Windows or network devices using specialized connections | Rely on connection/module documentation | Do not mechanically apply Linux/SSH Python requirements |
 
-Một nguyên tắc hữu ích: **chọn Python dành cho việc chạy Ansible module**, không tự động chọn interpreter chỉ vì ứng dụng của máy đang dùng Python đó. Chẳng hạn, ứng dụng có thể dùng virtualenv riêng; module `ansible.builtin.apt` thường phù hợp hơn với Python hệ thống và các thư viện quản lý gói của hệ điều hành.
+A useful rule: **choose the Python intended for running Ansible modules**, not automatically an interpreter simply because the host's application uses it. For example, an application may use its own virtualenv; `ansible.builtin.apt` generally works better with the system Python and OS package-manager bindings.
 
-## 3. Chẩn đoán trước khi chỉnh interpreter
+## 3. Diagnosing Before Changing the Interpreter
 
-Trước tiên cần phân biệt lỗi **kết nối SSH**, lỗi **Python interpreter** và lỗi **quyền hoặc dependency module**. Những nguyên nhân này xảy ra ở các bước khác nhau.
+First separate **SSH connection errors**, **Python interpreter errors**, and **permission or module dependency errors**. These occur at different stages.
 
-Ví dụ tạo inventory thử nghiệm `inventory.ini`:
+Example test inventory `inventory.ini`:
 
 ```ini
 [linux]
 node01 ansible_host=192.0.2.31 ansible_user=deploy
 ```
 
-Địa chỉ `192.0.2.31` thuộc dải dùng cho tài liệu, cần thay bằng địa chỉ host thực tế. Tài khoản phải được cấu hình SSH hợp lệ, tốt nhất dùng khóa SSH và xác minh host key. Khi chạy task cần `sudo`, phải chuẩn bị quyền nâng cao riêng.
+The address `192.0.2.31` belongs to the documentation range and must be replaced with an actual host address. The account must have valid SSH configured, ideally using SSH keys and verified host keys. When tasks require `sudo`, prepare escalation rights separately.
 
-Từ control node:
+From the control node:
 
 ```bash
-# Xem bản Ansible và Python đang chạy Ansible trên control node
+# Check Ansible version and the Python running Ansible on the control node
 ansible --version
 
-# Xem inventory đã chọn đúng máy hay chưa
+# Verify the inventory selects the right machines
 ansible-inventory -i inventory.ini --graph
 
-# Kiểm tra Python thông qua một lệnh shell từ xa;
-# raw không phụ thuộc vào Python của managed node
+# Check Python via a remote shell command;
+# raw does not depend on Python on the managed node
 ansible -i inventory.ini linux \
   -m ansible.builtin.raw \
   -a 'command -v python3 || echo PYTHON3_NOT_FOUND'
 
-# Kiểm tra module Python thực sự có thực thi được không
+# Test whether Python modules actually execute
 ansible -i inventory.ini linux -m ansible.builtin.ping
 ```
 
-`ansible.builtin.ping` không phải ICMP ping. Với managed node Linux, nó kiểm tra khả năng kết nối và thực thi module Ansible dựa trên Python. Vì vậy kết quả `pong` có ý nghĩa khác với việc hệ điều hành trả lời lệnh `ping` mạng thông thường. Ngược lại, việc `raw` chạy được chỉ chứng tỏ SSH và shell đủ dùng cho lệnh đó, **không chứng minh Python module đã sẵn sàng**.
+`ansible.builtin.ping` is not an ICMP ping. For Linux managed nodes, it tests connectivity and Python-based Ansible module execution. Thus a `pong` result means something different from an OS responding to a network `ping`. Conversely, `raw` succeeding only proves SSH and the shell work for that command; **it does not prove Python modules are ready**.
 
-Nếu cần xem đường dẫn runtime thực tế mà module đang dùng, thực hiện một playbook nhỏ `inspect-python.yml` trên máy **đã chạy được module Python**:
+To inspect the exact runtime path a module is using, run a small playbook `inspect-python.yml` against machines **that already support Python modules**:
 
 ```yaml
 ---
-- name: Kiểm tra runtime Python trên managed node
+- name: Inspect Python runtime on managed nodes
   hosts: linux
   gather_facts: true
   tasks:
-    - name: Hiển thị đường dẫn Python từ facts
+    - name: Display Python path from facts
       ansible.builtin.debug:
-        msg: "Python trên {{ inventory_hostname }}: {{ ansible_facts['python']['executable'] }}"
+        msg: "Python on {{ inventory_hostname }}: {{ ansible_facts['python']['executable'] }}"
 ```
 
 ```bash
 ansible-playbook -i inventory.ini inspect-python.yml
 ```
 
-Nếu Ansible đang dùng discovery, bạn cũng có thể thấy fact `discovered_interpreter_python` trong một số kết quả. Khi đã ép đường dẫn bằng `ansible_python_interpreter`, fact discovery có thể không xuất hiện; dùng `ansible_facts['python']['executable']` hoặc kiểm tra tiến trình/module để xác nhận interpreter đang chạy thực tế. Không dùng fact discovery như điều kiện bắt buộc trong playbook portable.
+If Ansible uses discovery, you may also see `discovered_interpreter_python` in some outputs. When the path is pinned with `ansible_python_interpreter`, the discovery fact may not appear; use `ansible_facts['python']['executable']` or check the process/module to verify the actual running interpreter. Do not rely on the discovery fact as a mandatory condition in portable playbooks.
 
-## 4. Bài toán khởi tạo máy chưa có Python
+## 4. The Problem of Bootstrapping Machines Without Python
 
-Máy Linux mới tạo từ ảnh tối giản có thể chưa cài Python. Một playbook thông thường dùng `gather_facts: true` sẽ cố gọi module `setup` khi bắt đầu. Nếu chưa có interpreter, lỗi xảy ra **trước khi** tới task cài Python.
+Fresh Linux machines built from minimal images may not have Python installed. A normal playbook with `gather_facts: true` tries to invoke the `setup` module at the very start. Without an interpreter, it fails **before** reaching any task that installs Python.
 
-Ví dụ sai về thứ tự đối với máy chưa có Python:
+Example of wrong ordering on a machine without Python:
 
 ```yaml
 ---
-- name: Cố cài Python trên máy tối giản
+- name: Attempt to install Python on a minimal machine
   hosts: new_nodes
-  gather_facts: true  # setup có thể thất bại ngay ở bước này
+  gather_facts: true  # setup may fail right at this step
   tasks:
-    - name: Cài Python qua apt
+    - name: Install Python via apt
       ansible.builtin.apt:
         name: python3
         state: present
 ```
 
-Task `apt` cũng là một module cần Python. Chỉ chuyển `gather_facts` thành `false` chưa đủ nếu task đầu tiên vẫn sử dụng module Python. Cần dùng một bước **bootstrap** mà máy đích có thể chạy bằng shell và trình quản lý gói sẵn có.
+The `apt` task is itself a module requiring Python. Simply setting `gather_facts: false` is insufficient if the first task still uses a Python module. You need a **bootstrap** step that the target can run using its shell and existing package manager.
 
-Thứ tự phù hợp:
+Proper sequence:
 
 ```mermaid
 flowchart TD
-    A["SSH tới máy tối giản"] --> B["gather_facts: false"]
-    B --> C["raw: kiểm tra /usr/bin/python3"]
-    C --> D{"Đã có Python?"}
-    D -->|"Chưa"| E["raw: cài python3 qua apt-get"]
-    D -->|"Có"| F["Không cài lại"]
-    E --> G["Chạy setup sau bootstrap"]
+    A["SSH to minimal machine"] --> B["gather_facts: false"]
+    B --> C["raw: check /usr/bin/python3"]
+    C --> D{"Is Python present?"}
+    D -->|"No"| E["raw: install python3 via apt-get"]
+    D -->|"Yes"| F["Do not reinstall"]
+    E --> G["Run setup after bootstrap"]
     F --> G
-    G --> H["Chạy apt/copy/service và các role khác"]
+    G --> H["Run apt/copy/service and other roles"]
 ```
 
-### 4.1. Giả định của ví dụ
+### 4.1. Example Assumptions
 
-Ví dụ sau dành cho máy **Ubuntu/Debian** có các điều kiện:
+The following example targets **Ubuntu/Debian** machines meeting these conditions:
 
-- SSH truy cập được và có shell tương thích POSIX.
-- Máy có `apt-get`, truy cập được kho gói phù hợp và có thể cài gói `python3`.
-- Tài khoản kết nối có quyền nâng cao (`sudo`) hoặc đã dùng tài khoản quản trị với phương thức become được thiết lập phù hợp.
-- Phiên bản Python trong kho gói đáp ứng mức tối thiểu mà phiên bản `ansible-core` của bạn hỗ trợ.
+- SSH is accessible and provides a POSIX-compatible shell.
+- The machine has `apt-get`, access to appropriate package repositories, and can install the `python3` package.
+- The connection account has elevated privileges (`sudo`) or uses an administrative account with an appropriate become configuration.
+- The Python version in the repository meets the minimum supported by your `ansible-core` version.
 
-Mọi giả định đều cần được xác nhận với image và hệ điều hành thực tế. Nếu máy chưa có `sudo`, không thể chỉ bật `become: true` rồi mong lệnh `raw` tự có quyền root. Trong môi trường khởi tạo được cấp phép, cần chọn tài khoản và phương thức nâng quyền tương ứng.
+All assumptions must be confirmed against your real image and operating system. If the machine lacks `sudo`, you cannot simply set `become: true` and expect `raw` commands to gain root privileges. Choose an appropriate account and escalation method within authorized provisioning environments.
 
-### 4.2. Inventory cho nhóm máy mới
+### 4.2. Inventory for New Machines
 
-Tạo `bootstrap.ini`:
+Create `bootstrap.ini`:
 
 ```ini
 [new_nodes]
@@ -197,22 +197,22 @@ node-new-02 ansible_host=192.0.2.42 ansible_user=deploy
 ansible_python_interpreter=/usr/bin/python3
 ```
 
-Đường dẫn được cố định để các module chạy sau bootstrap dùng đúng Python hệ thống đã chuẩn bị. Việc chỉ định đường dẫn **không làm lệnh `raw` phụ thuộc Python**; `raw` vẫn hoạt động khi `/usr/bin/python3` chưa tồn tại. Nếu không muốn cố định interpreter, có thể bỏ dòng biến và để discovery thực hiện sau bước bootstrap.
+The path is pinned so modules running after bootstrap use the prepared system Python. Specifying this path **does not make `raw` depend on Python**; `raw` still works when `/usr/bin/python3` does not exist yet. If you prefer not to pin the interpreter, omit that variable line and let discovery run after bootstrapping.
 
-### 4.3. Playbook bootstrap trước khi thu thập facts
+### 4.3. Bootstrap Playbook Before Gathering Facts
 
-Tạo `bootstrap-python.yml`:
+Create `bootstrap-python.yml`:
 
 ```yaml
 ---
-- name: Chuẩn bị Python trên máy Ubuntu/Debian mới
+- name: Prepare Python on new Ubuntu/Debian machines
   hosts: new_nodes
   gather_facts: false
   become: true
   serial: 1
 
   tasks:
-    - name: Cài Python 3 nếu đường dẫn chuẩn chưa tồn tại
+    - name: Install Python 3 if standard path does not exist yet
       ansible.builtin.raw: |
         if test -x /usr/bin/python3; then
           echo PYTHON_ALREADY_PRESENT
@@ -224,88 +224,88 @@ Tạo `bootstrap-python.yml`:
       register: python_bootstrap
       changed_when: "'PYTHON_BOOTSTRAPPED' in python_bootstrap.stdout"
 
-    - name: Thu thập facts sau khi Python đã sẵn sàng
+    - name: Gather facts after Python is ready
       ansible.builtin.setup:
 
-    - name: Xác nhận Python đang sử dụng
+    - name: Confirm Python in use
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} dùng {{ ansible_facts['python']['executable'] }}"
+        msg: "{{ inventory_hostname }} uses {{ ansible_facts['python']['executable'] }}"
 
-    - name: Xác minh khả năng chạy module Python
+    - name: Verify Python module execution
       ansible.builtin.ping:
 ```
 
-Điểm quan trọng của thứ tự thực hiện:
+Key points of this execution order:
 
-1. `gather_facts: false` ngăn Ansible gọi `setup` ngay khi bắt đầu play, lúc Python có thể chưa được cài.
-2. `ansible.builtin.raw` gửi đoạn shell chạy trực tiếp trên host; việc thực thi lệnh shell này không đòi hỏi Python cho module trên managed node.
-3. `test -x /usr/bin/python3` là điều kiện tránh chạy lại lệnh cài đặt khi đường dẫn interpreter đã tồn tại. Cách kiểm tra này chỉ kiểm tra file có thể thực thi, **chưa kiểm tra phiên bản và khả năng tương thích**.
-4. Dòng `echo PYTHON_BOOTSTRAPPED` chỉ chạy sau khi chuỗi cài đặt thành công; `changed_when` giúp lần đầu báo `changed` và lần sau thường báo `ok`. Nếu `apt-get update`/`install` lỗi, task `raw` sẽ trả về mã lỗi và play cần được xử lý như thất bại.
-5. Chỉ sau bước bootstrap mới gọi `setup` và `ping`. Đây là các module Python thực sự để xác minh môi trường đã sẵn sàng.
-6. `serial: 1` lần lượt xử lý từng host, giúp theo dõi lỗi và giới hạn phạm vi ảnh hưởng khi thao tác nhiều máy. Bạn có thể điều chỉnh batch sau khi đã kiểm thử quy trình.
+1. `gather_facts: false` prevents Ansible from invoking `setup` at the start of the play, when Python may not yet be installed.
+2. `ansible.builtin.raw` sends a shell snippet to run directly on the host; executing this shell command does not require Python on the managed node for the module.
+3. `test -x /usr/bin/python3` guards against re-running installation when the interpreter path already exists. This check only verifies the file is executable; **it does not check version or compatibility**.
+4. `echo PYTHON_BOOTSTRAPPED` runs only after the installation chain succeeds; `changed_when` ensures the first run reports `changed` and subsequent runs typically report `ok`. If `apt-get update`/`install` fails, the `raw` task returns a nonzero exit code and the play should be treated as failed.
+5. Only after bootstrapping are `setup` and `ping` called. These are real Python modules verifying the environment is ready.
+6. `serial: 1` processes one host at a time, making it easier to observe failures and limit blast radius across fleets. Adjust batch size after validating the workflow.
 
-**Lưu ý về idempotence:** bước `raw` chỉ ước lượng thay đổi từ marker `PYTHON_BOOTSTRAPPED`; nó không tự bảo đảm mọi tác dụng phụ của `apt-get` đều được Ansible hiểu. Trong dự án thực tế, nên có kiểm tra phiên bản Python và tình trạng kho gói riêng, nhất là khi image không đồng nhất.
+**Note on idempotency:** the `raw` step only estimates change status from the `PYTHON_BOOTSTRAPPED` marker; it does not make Ansible aware of every side effect of `apt-get`. In real projects, include dedicated Python version and repository checks, especially when images are non-uniform.
 
-### 4.4. Cách chạy và kiểm tra kết quả
+### 4.4. Running and Verifying Results
 
-Từ thư mục chứa hai tệp trên:
+From the directory containing the two files:
 
 ```bash
-# Xác nhận đúng nhóm máy trước khi tác động
+# Confirm the right machine group before making changes
 ansible-inventory -i bootstrap.ini --graph
 
-# Kiểm tra cú pháp mà không kết nối tới host
+# Syntax check without connecting to hosts
 ansible-playbook -i bootstrap.ini bootstrap-python.yml --syntax-check
 
-# Xem chính xác những host sẽ được chạy
+# Inspect exact hosts that will be targeted
 ansible-playbook -i bootstrap.ini bootstrap-python.yml --list-hosts
 
-# Chạy thật trên một host mới trước
+# Run for real on one new host first
 ansible-playbook -i bootstrap.ini bootstrap-python.yml --limit node-new-01
 
-# Sau khi xác minh, chạy lại để quan sát trạng thái không đổi
+# After verifying, run again to observe unchanged status
 ansible-playbook -i bootstrap.ini bootstrap-python.yml --limit node-new-01
 ```
 
-Nếu bạn dùng tài khoản cần nhập mật khẩu `sudo`, phương thức tương tác có thể yêu cầu tùy chọn `--ask-become-pass`, tùy cách cấp quyền thực tế. Với CI/CD, cần thiết kế quyền và cách cấp bí mật phù hợp thay vì nhập mật khẩu thủ công.
+If using an account that requires a `sudo` password, interactive runs may need `--ask-become-pass` depending on how permissions are granted. In CI/CD, design proper permissions and secret delivery rather than manual password input.
 
-Khi đã bootstrap thành công, có thể tiếp tục áp dụng playbook quản lý cấu hình bình thường (cài gói, quản lý file, khởi chạy service) trên các host này. Trong ví dụ, Python hệ thống là tiền đề để dùng các module như `ansible.builtin.apt`, `ansible.builtin.copy` và `ansible.builtin.service`.
+Once bootstrapping succeeds, regular configuration playbooks (installing packages, managing files, starting services) can run on these hosts. In the example, system Python is the prerequisite for using modules such as `ansible.builtin.apt`, `ansible.builtin.copy`, and `ansible.builtin.service`.
 
-### 4.5. Giới hạn của check mode khi máy chưa có Python
+### 4.5. Check Mode Limitations When Machines Lack Python
 
-`ansible.builtin.raw` không hỗ trợ mô phỏng đầy đủ ở check mode và thường bị bỏ qua khi chạy với `--check`. Do đó, nếu chạy `bootstrap-python.yml --check` trên máy *thực sự chưa có Python*, bước cài đặt có thể không được thực hiện, trong khi task `setup` phía sau lại cần Python và thất bại.
+`ansible.builtin.raw` does not support full simulation in check mode and is usually skipped when running with `--check`. Consequently, running `bootstrap-python.yml --check` on a machine *truly missing Python* may skip the installation step, causing the subsequent `setup` task to fail because Python is still absent.
 
-Điều này không có nghĩa playbook bootstrap sai; nó phản ánh một phụ thuộc không thể tạo trong chế độ mô phỏng. Để vận hành an toàn, hãy kiểm tra cú pháp, xác nhận máy đích, thực thi trên host thử nghiệm được phép quản lý, kiểm tra kết quả và sau đó mới mở rộng phạm vi. **Không coi `--check` là cơ chế cài thử Python rồi hoàn tác.**
+This does not mean the bootstrap playbook is wrong; it reflects a prerequisite that cannot be simulated in dry-run mode. To operate safely, check syntax, verify target hosts, run on an authorized test host, verify results, and then expand scope. **Do not treat `--check` as a trial Python install with rollback.**
 
-## 5. Xử lý Ubuntu, RHEL và Alpine khác nhau thế nào?
+## 5. How Do Ubuntu, RHEL, and Alpine Differ?
 
-Không có lệnh cài Python dùng chung cho mọi bản phân phối Linux. Trước khi chạy bước bootstrap, hãy biết rõ loại image, package manager và phương pháp nâng quyền. Một số lựa chọn tham khảo:
+There is no universal Python installation command across all Linux distributions. Before bootstrapping, know the exact image type, package manager, and escalation method. Reference options:
 
-| Hệ điều hành đích | Lệnh shell cài Python 3 thông thường | Điều cần xác minh |
+| Target OS | Typical Shell Command to Install Python 3 | Items to Verify |
 | --- | --- | --- |
-| Ubuntu/Debian | `apt-get update && apt-get install -y python3` | Kho APT, DNS/network, quyền root, phiên bản Python trong repo |
-| RHEL/Fedora hoặc bản tương thích có DNF | `dnf install -y python3` | `dnf` tồn tại; phiên bản Python cài ra đáp ứng yêu cầu Ansible; thư viện Python cho module quản lý gói |
-| Alpine Linux | `apk add --no-cache python3` | `apk` khả dụng, libc và dependency tương thích, đường dẫn Python thực tế |
+| Ubuntu/Debian | `apt-get update && apt-get install -y python3` | APT repositories, DNS/network, root privileges, Python version in repo |
+| RHEL/Fedora or DNF-based equivalents | `dnf install -y python3` | `dnf` exists; installed Python meets Ansible requirements; Python libraries for package-management modules |
+| Alpine Linux | `apk add --no-cache python3` | `apk` available, compatible libc and dependencies, actual Python path |
 
-Các lệnh trong bảng là ví dụ thao tác *khi môi trường đã được xác định*, không nên đặt cả ba vào cùng một playbook rồi phỏng đoán package manager bằng facts trên máy chưa có Python. Nếu cần xử lý nhiều bản phân phối, cách dễ kiểm soát ban đầu là chia inventory thành nhóm theo image hoặc tạo play bootstrap riêng cho mỗi họ hệ điều hành. Sau khi Python đã sẵn sàng, Ansible mới có thể thu thập facts và chọn logic theo `ansible_facts['os_family']` trong các task chuẩn.
+Commands in this table are examples *once the environment is known*; do not dump all three into a single playbook and guess the package manager from facts on a machine without Python. To handle multiple distributions cleanly at first, organize the inventory into groups by image or create separate bootstrap plays per OS family. Once Python is ready, Ansible can gather facts and branch logic using `ansible_facts['os_family']` in standard tasks.
 
-**Đặc biệt trên một số hệ RHEL cũ**, có thể tồn tại `/usr/libexec/platform-python` hoặc nhiều Python cùng lúc. Không tự chọn đường dẫn theo tên hệ điều hành: hãy xác minh interpreter, phiên bản, khả năng chạy module và yêu cầu của bản `ansible-core` đang dùng. Cài được gói `python3` chưa chắc Python đó đủ mới cho phiên bản Ansible của dự án.
+**Especially on some older RHEL systems**, `/usr/libexec/platform-python` or multiple Python installations may exist simultaneously. Do not pick a path purely from the OS name: verify the interpreter, version, module execution capability, and requirements of your `ansible-core` release. Being able to install a `python3` package does not guarantee it is recent enough for your project's Ansible version.
 
-## 6. Quản lý interpreter khi hệ thống có nhiều Python
+## 6. Managing Interpreters When Systems Have Multiple Pythons
 
-Trong thực tế, cùng một máy có thể có:
+In practice, a single machine may contain:
 
 ```text
-/usr/bin/python3                 # Python hệ thống
-/usr/local/bin/python3           # Python được cài riêng
-/opt/apps/service/.venv/bin/python # Virtualenv của ứng dụng
+/usr/bin/python3                   # System Python
+/usr/local/bin/python3             # Custom-installed Python
+/opt/apps/service/.venv/bin/python # Application virtualenv
 ```
 
-**Đừng nhầm interpreter chạy module Ansible với interpreter chạy ứng dụng.** Nếu module cần tích hợp package manager của hệ điều hành, Python hệ thống thường là lựa chọn có ít bất ngờ hơn; một virtualenv ứng dụng có thể thiếu các binding hệ thống. Ngược lại, một module chuyên biệt có thể yêu cầu dependency phải được cài trong interpreter dùng để chạy module, vì thế cần kiểm tra tài liệu module và yêu cầu runtime cụ thể.
+**Do not confuse the interpreter running Ansible modules with the interpreter running an application.** If modules integrate with the OS package manager, system Python usually produces fewer surprises; an application virtualenv may lack OS bindings. Conversely, specialized modules may require dependencies installed in the module execution interpreter, so always check module documentation and specific runtime requirements.
 
-### 6.1. Cấu hình theo nhóm inventory
+### 6.1. Configuring by Inventory Group
 
-Ví dụ YAML inventory:
+YAML inventory example:
 
 ```yaml
 ---
@@ -325,113 +325,113 @@ all:
           ansible_host: 192.0.2.52
 ```
 
-Chỉ cấu hình `/opt/ansible-runtime/bin/python` khi interpreter này thực sự tồn tại, tương thích với Ansible và có các dependency của những module sẽ chạy. Có thể để các nhóm tiêu chuẩn dùng discovery và chỉ pin đường dẫn cho nhóm ngoại lệ.
+Configure `/opt/ansible-runtime/bin/python` only when that interpreter genuinely exists, is compatible with Ansible, and includes dependencies for the modules you will run. Standard groups can rely on discovery while pinning paths only for exception groups.
 
-### 6.2. Biến theo host và nguồn giá trị
+### 6.2. Per-Host Variables and Value Sources
 
-Khi một máy có đường dẫn khác phần lớn các máy cùng nhóm, có thể khai báo trong `host_vars/<inventory_hostname>.yml`:
+When one machine has a different path from most machines in its group, declare it in `host_vars/<inventory_hostname>.yml`:
 
 ```yaml
 ---
 ansible_python_interpreter: /usr/local/bin/python3
 ```
 
-Trong dự án nhiều môi trường, việc chọn interpreter thường phù hợp với **host hoặc nhóm máy dựa trên image/OS**, thay vì gắn vào vai trò ứng dụng. Cần tránh việc cùng một host bị khai báo interpreter mâu thuẫn qua inventory, play vars hay extra vars. Nếu cần điều tra, kiểm tra nguồn biến thực tế và xác nhận đường dẫn với `raw`, `setup` hoặc một playbook kiểm tra nhỏ.
+In multi-environment projects, interpreter selection typically aligns with **hosts or groups based on image/OS**, rather than application role. Avoid conflicting interpreter declarations for the same host across inventory, play vars, and extra vars. When troubleshooting, inspect effective variable sources and verify the path using `raw`, `setup`, or a small test playbook.
 
-### 6.3. Trường hợp tác vụ chạy trên chính control node
+### 6.3. Tasks Running on the Control Node Itself
 
-Khi dùng `connection: local` hoặc `delegate_to: localhost`, một task có thể chạy bằng Python ở môi trường control node. Nếu cần đảm bảo task localhost sử dụng đúng Python đang chạy `ansible-playbook`, có thể khai báo:
+When using `connection: local` or `delegate_to: localhost`, a task can run using Python in the control node environment. To ensure localhost tasks use the exact Python running `ansible-playbook`, declare:
 
 ```yaml
 ---
-- name: Ví dụ chạy module cục bộ
+- name: Example running local module
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
   tasks:
-    - name: Kiểm tra module trên control node
+    - name: Check module on control node
       ansible.builtin.ping:
 ```
 
-`ansible_playbook_python` là đường dẫn Python dùng để chạy tiến trình `ansible-playbook`. Kỹ thuật này giúp tránh vô tình chọn một Python khác trên `localhost`, đặc biệt khi Ansible được cài bằng virtual environment. Không áp dụng cách cấu hình localhost đó hàng loạt cho máy từ xa: đường dẫn Python trên control node có thể không tồn tại ở máy đích.
+`ansible_playbook_python` is the Python executable path running the `ansible-playbook` process. This prevents accidentally picking a different Python on `localhost`, especially when Ansible is installed inside a virtual environment. Do not apply this localhost setting broadly to remote machines: the control node's Python path may not exist on target hosts.
 
-## 7. Vì sao có Python nhưng module vẫn thất bại?
+## 7. Why Do Modules Still Fail Even When Python Exists?
 
-**Có file thực thi Python là điều kiện cần cho nhiều module, nhưng chưa đủ.** Một máy có `/usr/bin/python3` vẫn có thể gặp các vấn đề sau:
+**Having a Python executable is necessary for many modules, but not sufficient.** A machine with `/usr/bin/python3` can still encounter these issues:
 
-1. **Phiên bản Python không được hỗ trợ.** Phiên bản `ansible-core` mới có thể yêu cầu mức Python tối thiểu cao hơn image cũ. Cần đối chiếu bảng hỗ trợ *managed node Python* của bản Ansible thực sự đang chạy; không áp dụng máy móc yêu cầu Python của control node cho managed node.
-2. **Thiếu thư viện module cần dùng.** Ví dụ các module quản lý gói có thể cần Python bindings tương ứng với package manager. Nếu interpreter trỏ sang virtualenv không có binding đó, module có thể lỗi dù `ping` thành công.
-3. **Sai kiến trúc/runtime hoặc quyền thực thi.** Interpreter tồn tại nhưng không chạy được do permission, thư viện hệ thống hoặc binary không phù hợp.
-4. **Đường dẫn bị thay đổi sau khi build image.** Inventory pin `/usr/bin/python3`, nhưng máy mới dùng một đường dẫn khác.
-5. **Python ứng dụng được cài bằng công cụ riêng.** Một virtualenv hoặc `pyenv` có thể chỉ được nạp trong shell đăng nhập tương tác, không có sẵn trong shell mà Ansible sử dụng.
+1. **Unsupported Python version.** Newer `ansible-core` releases may require a higher minimum Python version than older images ship. Check the *managed node Python* support matrix for your exact Ansible version; do not assume control node Python requirements apply identically to managed nodes.
+2. **Missing module-required libraries.** For instance, package-management modules may require Python bindings matching the package manager. If the interpreter points to a virtualenv lacking those bindings, the module can fail even when `ping` succeeds.
+3. **Architecture/runtime mismatch or execution permissions.** The interpreter exists but cannot run due to permissions, system libraries, or an incompatible binary.
+4. **Path changed after an image rebuild.** The inventory pins `/usr/bin/python3`, while new machines use another path.
+5. **Application Python installed with custom tools.** A virtualenv or `pyenv` may only load in interactive login shells, not in the non-interactive shell Ansible uses.
 
-Hãy kiểm tra theo thứ tự: SSH hoạt động → `raw` xem đường dẫn Python → Python có chạy được và đủ phiên bản → module `ping`/`setup` thành công → dependency của module cụ thể. Việc thay `ansible_python_interpreter` ngẫu nhiên để “thử vận may” dễ làm lỗi chuyển từ module này sang module khác.
+Check in order: SSH works → `raw` inspects Python path → Python runs and meets version requirements → `ping`/`setup` succeed → module-specific dependencies. Randomly changing `ansible_python_interpreter` by trial and error often shifts failures from one module to another.
 
-## 8. Bảng xử lý sự cố kết nối và interpreter
+## 8. Connection and Interpreter Troubleshooting Table
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách khoanh vùng và xử lý |
+| Symptom | Common Causes | Isolation and Resolution |
 | --- | --- | --- |
-| `UNREACHABLE`, `Permission denied (publickey)` hoặc SSH timeout | DNS, mạng, firewall, tài khoản hoặc SSH key | Kiểm tra host trong inventory, kết nối SSH, host key và quyền truy cập trước khi quan tâm đến Python |
-| `No python interpreters found for host` hoặc lỗi tìm interpreter | Python chưa cài hoặc Ansible không tìm được đường dẫn hợp lệ | Dùng `ansible.builtin.raw` để kiểm tra và bootstrap nếu image hỗ trợ |
-| Đã đặt `ansible_python_interpreter` nhưng báo `No such file or directory` | Đường dẫn pin không tồn tại trên host | Xác minh đường dẫn bằng `raw`; sửa biến theo nhóm/host hoặc chuẩn hóa image |
-| `SyntaxError` khi chạy module Python | Phiên bản interpreter không tương thích với mã/module Ansible | Đối chiếu yêu cầu Python của phiên bản `ansible-core` đang dùng, cài interpreter tương thích |
-| `ModuleNotFoundError` hoặc thiếu binding của package manager | Interpreter chọn sai môi trường hoặc thiếu dependency | Kiểm tra module và interpreter thật; cài dependency đúng môi trường hoặc dùng Python hệ thống |
-| `sudo: not found`, lỗi `become` hoặc mật khẩu nâng quyền | Máy thiếu sudo, user thiếu quyền, cấu hình become sai | Chuẩn bị quyền bootstrap, kết nối bằng tài khoản được phép và kiểm tra cách nâng quyền |
-| `apt-get update` hoặc `dnf install` lỗi trong bootstrap | Repo/mirror không truy cập được, DNS sai, khóa gói hoặc proxy | Kiểm tra mạng, repository, package manager qua shell; không đánh dấu host đã bootstrap thành công |
-| `--check` bỏ qua bước cài Python rồi `setup` thất bại | `raw` không tạo Python ở check mode | Chạy bootstrap thật trên host kiểm thử; sau đó mới dùng check mode cho cấu hình tiếp theo |
-| `ping` thành công nhưng module khác thất bại | Module đó có yêu cầu thêm về thư viện, quyền hoặc dữ liệu | Kiểm tra dependency, trở lại tài liệu module cụ thể và xem stderr/task output |
+| `UNREACHABLE`, `Permission denied (publickey)`, or SSH timeout | DNS, network, firewall, account, or SSH key | Verify host in inventory, SSH connectivity, host key, and permissions before looking at Python |
+| `No python interpreters found for host` or interpreter lookup error | Python not installed or Ansible cannot find a valid path | Use `ansible.builtin.raw` to inspect and bootstrap if supported by the image |
+| `ansible_python_interpreter` is set but reports `No such file or directory` | Pinned path does not exist on the host | Verify path with `raw`; fix group/host variable or standardize images |
+| `SyntaxError` running a Python module | Interpreter version incompatible with Ansible module code | Check Python requirements for your `ansible-core` version and install a compatible interpreter |
+| `ModuleNotFoundError` or missing package-manager bindings | Wrong Python environment selected or missing dependency | Inspect module and real interpreter; install dependencies in the right environment or use system Python |
+| `sudo: not found`, `become` error, or escalation password issue | Machine lacks sudo, user lacks rights, or wrong become config | Prepare bootstrap privileges, connect with an authorized account, and verify escalation settings |
+| `apt-get update` or `dnf install` fails during bootstrap | Repo/mirror unreachable, bad DNS, package keys, or proxy | Check network, repositories, and package manager via shell; do not mark host bootstrapped |
+| `--check` skips installing Python and `setup` fails | `raw` does not install Python in check mode | Run bootstrap for real on a test host; use check mode for subsequent configuration |
+| `ping` succeeds but another module fails | That module has extra library, permission, or input requirements | Check dependencies, review module docs, and inspect stderr/task output |
 
-### Tình huống minh họa: một play chạy trên 10 máy, chỉ 2 máy lỗi
+### Illustrative Scenario: Play Runs on 10 Machines, Only 2 Fail
 
-Giả sử `web01`–`web08` chạy được `ansible.builtin.ping`, còn `web09`, `web10` báo không tìm được Python. Không cần vội sửa toàn bộ inventory thành cùng một interpreter. Trước tiên hãy so sánh image của hai máy lỗi với nhóm còn lại, chạy `raw` trên đúng hai host và xác định liệu chúng chưa được bootstrap hay đang dùng đường dẫn khác. Nếu đây là máy mới thiếu Python, xử lý bằng playbook bootstrap trong phạm vi giới hạn:
+Suppose `web01`–`web08` pass `ansible.builtin.ping`, while `web09` and `web10` report no Python found. Do not rush to rewrite the entire inventory to pin one interpreter. First compare the image of the two failing hosts against the rest, run `raw` on just those two hosts, and verify whether they are unbootstrapped or use a different path. If they are new machines missing Python, bootstrap them within a limited scope:
 
 ```bash
 ansible-playbook -i inventory.ini bootstrap-python.yml \
   --limit 'web09,web10'
 ```
 
-Lệnh trên chỉ hoạt động nếu `bootstrap-python.yml` nhắm tới nhóm chứa `web09`, `web10` trong inventory đang chọn và điều kiện của hệ điều hành phù hợp. `--limit` chỉ **thu hẹp** tập host mà playbook chọn, không mở rộng một play sang những host nằm ngoài `hosts:`. Sau bước bootstrap, xác minh `ping`, `setup` và tiến trình cấu hình trên hai máy trước khi mở rộng triển khai.
+This command only works if `bootstrap-python.yml` targets a group containing `web09` and `web10` in the selected inventory and OS conditions match. `--limit` only **narrows** the hosts selected by the playbook; it does not expand a play to hosts outside `hosts:`. After bootstrapping, verify `ping`, `setup`, and configuration progress on both machines before rolling out broadly.
 
-## 9. Tổ chức quy trình bootstrap trong DevOps
+## 9. Organizing the Bootstrap Workflow in DevOps
 
-Trong hệ thống có nhiều máy và nhiều môi trường, nên phân biệt **bước chuẩn bị nền tảng** với **bước áp dụng cấu hình ứng dụng**:
+In systems with many machines and environments, separate the **platform preparation step** from the **application configuration step**:
 
 ```mermaid
 flowchart LR
-    A["Tạo VM/image\nqua công cụ hạ tầng"] --> B["SSH, user, quyền, network"]
-    B --> C["Bootstrap Python bằng raw nếu cần"]
-    C --> D["Xác minh setup/ping"]
-    D --> E["Playbook/roles cấu hình dịch vụ"]
-    E --> F["Kiểm thử, log và giám sát"]
+    A["Create VM/image\nvia infrastructure tools"] --> B["SSH, users, permissions, network"]
+    B --> C["Bootstrap Python via raw if needed"]
+    C --> D["Verify setup/ping"]
+    D --> E["Service configuration playbooks/roles"]
+    E --> F["Testing, logging, and monitoring"]
 ```
 
-Các nguyên tắc nên áp dụng:
+Recommended practices:
 
-- **Chuẩn hóa image khi có thể:** nếu quá trình build image đã cài Python tương thích thì các lần triển khai tiếp theo ít cần `raw`, có thể thu thập facts và chạy module ngay.
-- **Tách rõ inventory và nhóm máy cần bootstrap:** ví dụ nhóm `new_nodes` hoặc inventory riêng theo giai đoạn; không mặc định chạy lệnh cài Python trên toàn bộ production.
-- **Giữ thông tin đăng nhập an toàn:** dùng SSH key hoặc cơ chế quản lý bí mật phù hợp; không lưu mật khẩu rõ trong inventory hay commit lên Git. Ansible Vault có thể mã hóa biến bí mật ở trạng thái lưu trữ, nhưng khóa giải mã và log vẫn phải được quản lý.
-- **Kiểm tra thay đổi trước khi chạy:** review nội dung `raw`, xác nhận hệ điều hành, dùng `--list-hosts` và `--limit`, kiểm thử host đơn lẻ. Check mode có giới hạn đặc biệt với bootstrap.
-- **Theo dõi bằng kết quả có thể xác minh:** lưu commit cấu hình, phiên bản Ansible, danh sách host được tác động, kết quả task cài Python và task `setup`/`ping`; không suy ra thành công chỉ vì SSH đã kết nối.
-- **Lặp lại có kiểm soát:** điều kiện cài đặt và `changed_when` nên phản ánh đúng trạng thái đã đạt, tránh vô tình nâng cấp hệ thống trong mỗi lần chạy.
+- **Standardize images when possible:** if image builds already include a compatible Python, subsequent deployments rarely need `raw` and can gather facts and run modules immediately.
+- **Separate inventories and groups requiring bootstrap:** e.g., a `new_nodes` group or stage-specific inventory; avoid running Python installation commands across all of production by default.
+- **Keep credentials secure:** use SSH keys or appropriate secret management; never store plaintext passwords in inventories or commit them to Git. Ansible Vault encrypts secret variables at rest, but decryption keys and logs must still be controlled.
+- **Verify changes before running:** review `raw` commands, confirm the OS, use `--list-hosts` and `--limit`, and test on a single host. Check mode has specific limitations with bootstrapping.
+- **Track with verifiable evidence:** record config commits, Ansible version, affected hosts, Python install task output, and `setup`/`ping` results; never infer readiness solely because SSH connected.
+- **Keep runs controlled and repeatable:** installation guards and `changed_when` should accurately reflect achieved state, avoiding unintended system upgrades on every run.
 
-Khi đã có Python, các role có thể tiếp tục dùng `inventory`, `group_vars`, `host_vars`, module, template Jinja2, collections và handler để duy trì cấu hình nhất quán. Sự chuẩn bị interpreter là nền tảng cho phần lớn công việc tự động hóa Linux bằng Ansible.
+Once Python is available, roles can continue using `inventory`, `group_vars`, `host_vars`, modules, Jinja2 templates, collections, and handlers to maintain consistent configuration. Proper interpreter preparation underpins most Linux automation with Ansible.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1 — Hai Python trên cùng máy.** Máy ứng dụng có `/usr/bin/python3` và `/srv/app/.venv/bin/python`. Playbook cần dùng `ansible.builtin.apt` và `ansible.builtin.copy`. Bạn sẽ bắt đầu bằng interpreter nào? Vì sao không nên tự động chọn virtualenv của ứng dụng?
+**Exercise 1 — Two Pythons on one machine.** An application host has `/usr/bin/python3` and `/srv/app/.venv/bin/python`. A playbook needs `ansible.builtin.apt` and `ansible.builtin.copy`. Which interpreter will you start with, and why should you avoid automatically picking the application virtualenv?
 
-**Bài 2 — Host thiếu Python.** Một máy Ubuntu tối giản cho phép SSH nhưng `ansible.builtin.ping` thất bại vì không có Python. Hãy viết lại thứ tự các bước, từ kiểm tra SSH, chạy `raw` đến gọi `setup` và kiểm tra kết quả.
+**Exercise 2 — Host missing Python.** A minimal Ubuntu machine permits SSH, yet `ansible.builtin.ping` fails because Python is absent. Write out the sequence of steps from verifying SSH, running `raw`, calling `setup`, and validating results.
 
-**Bài 3 — Interpreter pin sai.** Inventory đặt `ansible_python_interpreter=/usr/bin/python3`, nhưng `raw` cho biết Python nằm tại `/usr/local/bin/python3`. Bạn cần chỉnh gì? Cần kiểm tra thêm điều gì trước khi quyết định pin đường dẫn mới?
+**Exercise 3 — Incorrect pinned interpreter.** The inventory sets `ansible_python_interpreter=/usr/bin/python3`, while `raw` shows Python is at `/usr/local/bin/python3`. What must you adjust, and what else must you verify before pinning the new path?
 
-**Bài 4 — Chạy trong CI.** Pipeline chuẩn bị cấu hình trên 50 máy mới, nhưng chỉ 3 máy đầu tiên dùng image chưa có Python. Hãy đề xuất cách nhóm host, giới hạn phạm vi bootstrap, xác minh kết quả và chuyển sang playbook cấu hình bình thường.
+**Exercise 4 — Running in CI.** A pipeline configures 50 new machines, but only the first 3 use an image without Python. Propose how to group hosts, limit bootstrap scope, verify results, and transition to regular configuration playbooks.
 
-**Bài 5 — Check mode.** Tại sao `ansible-playbook bootstrap-python.yml --check` không phải là phép thử đầy đủ trên máy chưa có Python? Hãy đề xuất cách kiểm thử an toàn có thể xác minh được trạng thái thực tế.
+**Exercise 5 — Check mode.** Why is `ansible-playbook bootstrap-python.yml --check` not a complete test on a machine without Python? Propose a safe testing approach that verifies real state.
 
-**Gợi ý đối chiếu:** (1) thường bắt đầu với Python hệ thống nếu module và dependency phù hợp; virtualenv ứng dụng có thể thiếu binding hệ điều hành. (2) kiểm tra SSH → `gather_facts: false` → `raw` kiểm tra/cài → `setup` → `ping` → cấu hình các dịch vụ. (3) xác nhận đường dẫn thực tế, phiên bản được hỗ trợ và dependency rồi cập nhật inventory/chuẩn hóa image. (4) tách nhóm máy cần bootstrap và chạy từng đợt nhỏ với `--limit`, kiểm tra lại bằng module Python trước khi chạy role. (5) `raw` không thực hiện đầy đủ trong check mode; cần chạy thật trên host thử nghiệm có thể khôi phục, sau đó đánh giá output và kiểm tra runtime.
+**Reference hints:** (1) usually start with system Python if compatible with modules and dependencies; an application virtualenv may lack OS bindings. (2) verify SSH → `gather_facts: false` → `raw` check/install → `setup` → `ping` → configure services. (3) verify the real path, supported version, and dependencies before updating inventory or standardizing images. (4) isolate machines needing bootstrap into a group and run in small batches with `--limit`, re-verifying with Python modules before running roles. (5) `raw` does not execute fully in check mode; run for real on a recoverable test host, then inspect output and verify the runtime.
 
-## Tổng kết
+## Summary
 
-Trong mô hình Ansible quản lý Linux qua SSH, **khả năng kết nối** và **khả năng chạy Python module** là hai điều kiện riêng biệt. Cơ chế interpreter discovery giúp Ansible chọn Python phù hợp trên nhiều hệ thống tiêu chuẩn, còn `ansible_python_interpreter` giúp cố định đường dẫn khi môi trường có yêu cầu đặc biệt. Với máy tối giản chưa có Python, hãy **tắt fact gathering ban đầu, bootstrap bằng `ansible.builtin.raw`, rồi mới gọi `setup` và các module Python**. Cách tổ chức này tạo nền tảng ổn định để triển khai inventory, playbook, roles và collections nhất quán trên nhiều máy, đồng thời kiểm soát phạm vi và bằng chứng thay đổi trong quy trình DevOps.
+In Ansible managing Linux over SSH, **connectivity** and **Python module execution capability** are two distinct prerequisites. Interpreter discovery helps Ansible pick a suitable Python on many standard systems, while `ansible_python_interpreter` pins the path when environments have special requirements. For minimal machines lacking Python, **disable initial fact gathering, bootstrap with `ansible.builtin.raw`, and only then run `setup` and Python modules**. Organizing workflows this way establishes a reliable foundation for deploying inventories, playbooks, roles, and collections consistently across fleets while controlling scope and change evidence in DevOps pipelines.

@@ -1,52 +1,52 @@
-# Quản lý nhiều môi trường
+# Multi-Environment Management
 
-## Quản lý project name, cổng và dữ liệu để tránh chồng lấn
+## Managing Project Names, Ports, and Data to Avoid Overlap
 
-Khi phát triển ứng dụng nhiều container, một nhóm thường muốn chạy **dev** và **qa** cùng lúc trên một Docker host. Hai môi trường có thể dùng cùng Dockerfile và tệp **compose.yaml**, nhưng cần chạy với các container, network, cổng host và dữ liệu riêng. Nếu chỉ đổi tên môi trường trong biến **APP_ENV**, nhiều rủi ro vẫn tồn tại:
+When developing a multi-container application, a team often wants to run **dev** and **qa** simultaneously on one Docker host. Both environments may share the same Dockerfile and **compose.yaml** file, yet need to run with separate containers, networks, host ports, and data. If only the environment name in the **APP_ENV** variable is changed, multiple risks remain:
 
-- Cả hai lệnh Compose vô tình dùng **cùng project name**, nên lệnh **up** của qa có thể cập nhật/recreate container đang phục vụ dev.
-- Hai project name khác nhau, nhưng mỗi API đều publish **127.0.0.1:8080**, dẫn tới lỗi **port is already allocated**.
-- Hai Redis có containers riêng nhưng cùng gắn **external volume**, volume có **name cố định** hoặc **cùng bind mount host**, làm dữ liệu bị trộn lẫn.
-- Các dự án có network nội bộ riêng nhưng API vẫn trỏ tới **cùng database ngoài Docker**, dùng chung bucket hoặc credential.
-- Một job CI quên **-p** hoặc dùng một tên cố định, rồi lệnh cleanup xóa nhầm container và volume của job khác.
+- Both Compose commands accidentally use **the same project name**, so qa's **up** command can update/recreate containers serving dev.
+- Two different project names, yet both APIs publish **127.0.0.1:8080**, leading to a **port is already allocated** error.
+- Two Redis instances have separate containers but attach **an external volume**, a volume with a **fixed name**, or **the same host bind mount**, causing data to mix.
+- Projects have separate internal networks, yet the APIs still point to **the same external database outside Docker**, sharing a bucket or credentials.
+- A CI job forgets **-p** or uses a fixed name, and its cleanup command accidentally deletes containers and volumes of another job.
 
-Bài thuộc chương **Quản lý nhiều môi trường** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng đến khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets và dữ liệu bền vững; mục tiêu là dựng stack phát triển/kiểm thử tích hợp có thể tái tạo và xử lý sự cố. Nội dung tập trung vào **ba ranh giới không thể thay thế lẫn nhau: project name, host port và dữ liệu**.
+This lesson belongs to the **Multi-environment Management** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module covers declaring and operating multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data; the goal is to build reproducible development/integration-testing stacks and troubleshoot issues. The content focuses on **three non-interchangeable boundaries: project name, host port, and data**.
 
-> **Nguyên tắc:** Compose project name giúp tách tài nguyên được Compose quản lý, nhưng **không tự cấp host port khác**, không tự tách **bind/external volumes** và không thay thế phân quyền. Mỗi môi trường cần được nhận diện, kiểm tra và dọn theo một cặp cấu hình nhất quán.
+> **Principle:** Compose project name helps separate Compose-managed resources, but **does not automatically assign different host ports**, does not separate **bind/external volumes**, and does not replace access control. Each environment must be identified, verified, and cleaned up using a consistent configuration tuple.
 
-### 1. Mục tiêu
+### 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích project name ảnh hưởng thế nào tới container, default network, tên volume và resource labels.
-2. Xác định ưu tiên của **-p/--project-name**, **COMPOSE_PROJECT_NAME**, top-level **name** và tên thư mục mặc định.
-3. Sử dụng một **compose.yaml** cho hai project độc lập **env-dev** và **env-qa**.
-4. Cấu hình host ports **18081/18082** qua **--env-file** thay vì sao chép toàn bộ topology.
-5. Phân biệt **--env-file** dùng khi Compose nội suy với **services.*.env_file** cấp biến cho process container.
-6. Chứng minh hai API dùng cùng container port **8000**, hai Redis dùng cùng container port **6379** nhưng vẫn chạy song song.
-7. Kiểm chứng volumes, networks và dữ liệu Redis độc lập bằng **docker compose ps**, **exec**, **network ls**, **volume ls**.
-8. Giải thích vì sao tên cố định, external resource và bind mount có thể phá cô lập project.
-9. Xác minh Docker context, project, host port, volume và database endpoint trước migration/backup/restore.
-10. Tổ chức CI song song tránh xung đột tài nguyên và dọn môi trường đúng phạm vi.
+1. Explain how project name affects containers, default networks, volume names, and resource labels.
+2. Determine the precedence of **-p/--project-name**, **COMPOSE_PROJECT_NAME**, top-level **name**, and the default directory name.
+3. Use a single **compose.yaml** for two independent projects **env-dev** and **env-qa**.
+4. Configure host ports **18081/18082** via **--env-file** instead of duplicating the entire topology.
+5. Distinguish **--env-file** used during Compose interpolation from **services.*.env_file** passing variables to container processes.
+6. Demonstrate two APIs using the same container port **8000** and two Redis instances using the same container port **6379** while running in parallel.
+7. Verify independent volumes, networks, and Redis data using **docker compose ps**, **exec**, **network ls**, and **volume ls**.
+8. Explain why fixed names, external resources, and bind mounts can break project isolation.
+9. Verify Docker context, project, host port, volume, and database endpoint before migrations/backups/restores.
+10. Organize parallel CI to avoid resource collisions and clean up environments within the proper scope.
 
-### 2. Ba lớp cô lập phải kiểm tra riêng
+### 2. Three Isolation Layers That Must Be Checked Separately
 
-| Lớp | Cơ chế điển hình | Project name có giúp tách không? | Điểm yếu |
+| Layer | Typical mechanism | Does project name help separate? | Weak point |
 |---|---|---|---|
-| **Container/network/volume quản lý bởi Compose** | **-p env-dev**, **-p env-qa** | Có, nếu không đặt tên resource dùng chung | Tên cố định/external có thể vượt namespace |
-| **Published host port** | 127.0.0.1:18081, 127.0.0.1:18082 | **Không** | Port/IP/protocol thuộc host chung |
-| **Dữ liệu trong named volume** | cache_data để Compose tự đặt tên | Có, nếu volume thuộc project | Dùng lại cùng project thì dữ liệu vẫn tồn tại |
-| **Bind mount host** | ./data:/data | **Không** | Hai project cùng cwd có thể trỏ cùng directory |
-| **External volume/network** | external: true, name: shared_resource | **Không** | Resource được chia sẻ có chủ đích hoặc vô tình |
-| **Image tag** | company/api:latest | Không bảo đảm | Tag image dùng chung trên Docker daemon |
-| **Database/Redis cloud, bucket, queue** | DATABASE_URL, cloud endpoint | **Không** | Endpoint/credentials có thể giống nhau |
-| **Secrets và quyền Docker Engine** | Secret file, daemon permissions | **Không phải ranh giới bảo mật** | Process/runner có quyền rộng hơn project |
+| **Compose-managed containers/networks/volumes** | **-p env-dev**, **-p env-qa** | Yes, if no shared resource names are set | Fixed/external names can bypass namespaces |
+| **Published host port** | 127.0.0.1:18081, 127.0.0.1:18082 | **No** | Port/IP/protocol belong to the shared host |
+| **Data in named volume** | `cache_data` left for Compose to name | Yes, if the volume belongs to the project | Reusing the same project preserves existing data |
+| **Host bind mount** | `./data:/data` | **No** | Two projects with the same cwd can point to the same directory |
+| **External volume/network** | `external: true`, `name: shared_resource` | **No** | Resource is shared intentionally or accidentally |
+| **Image tag** | `company/api:latest` | Not guaranteed | Image tags are shared on the Docker daemon |
+| **Cloud database/Redis, bucket, queue** | `DATABASE_URL`, cloud endpoint | **No** | Endpoints/credentials may be identical |
+| **Secrets and Docker Engine permissions** | Secret files, daemon permissions | **Not a security boundary** | Processes/runners have broader permissions than the project |
 
-Một project name đúng là điều kiện cần, **không phải toàn bộ kế hoạch cô lập**.
+A correct project name is a necessary condition, **not the entire isolation plan**.
 
-### 3. Compose project name là gì?
+### 3. What Is a Compose Project Name?
 
-Một tệp đơn giản:
+A simple file:
 
 ~~~yaml
 services:
@@ -61,13 +61,13 @@ volumes:
   cache_data:
 ~~~
 
-Khi dùng:
+When running:
 
 ~~~bash
 docker compose -p env-dev -f compose.yaml up -d
 ~~~
 
-Compose thường đặt tên tài nguyên theo project, ví dụ:
+Compose typically names resources by project, for example:
 
 ~~~text
 env-dev-api-1
@@ -76,7 +76,7 @@ env-dev_default
 env-dev_cache_data
 ~~~
 
-Cùng cấu hình nhưng **-p env-qa** tạo một nhóm khác:
+The same configuration with **-p env-qa** creates a different group:
 
 ~~~text
 env-qa-api-1
@@ -85,32 +85,32 @@ env-qa_default
 env-qa_cache_data
 ~~~
 
-Cách viết tên container có thể khác theo phiên bản; **project labels** và kết quả **docker compose -p ... ps** mới là nguồn kiểm chứng chính. Khi không tùy chỉnh **volumes.cache_data.name** hoặc **external**, tên Docker volume mặc định được project-prefix.
+Container naming formats may vary across versions; **project labels** and **docker compose -p ... ps** output are the primary source of verification. Without customizing **volumes.cache_data.name** or **external**, the default Docker volume name is project-prefixed.
 
-Default network theo project cho phép mỗi API dùng hostname **cache** để tìm Redis **của chính project**; không cần hardcode IP. Project name không tạo một Docker daemon mới: host CPU/RAM, Docker Engine và những resource được công bố ra host vẫn có thể dùng chung.
+A per-project default network lets each API use the hostname **cache** to reach **its own project's** Redis; no IP hardcoding is needed. Project name does not create a new Docker daemon: host CPU/RAM, Docker Engine, and host-published resources can still be shared.
 
-### 4. Xác định project name: nguồn nào ưu tiên?
+### 4. Determining Project Name: Which Source Takes Precedence?
 
-Thông thường, Compose xác định tên project theo thứ tự:
+Normally, Compose determines the project name in this order:
 
-1. **-p** hoặc **--project-name** trên CLI.
-2. Biến **COMPOSE_PROJECT_NAME**.
-3. Trường **name** ở top-level của Compose model hiệu lực.
-4. Tên thư mục project/working directory theo quy tắc chọn file.
+1. **-p** or **--project-name** on the CLI.
+2. The **COMPOSE_PROJECT_NAME** variable.
+3. The top-level **name** field in the effective Compose model.
+4. The project/working directory name according to file selection rules.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose -p env-dev -f compose.yaml up -d
 ~~~
 
-Hoặc biến môi trường trên shell POSIX:
+Or environment variable in a POSIX shell:
 
 ~~~bash
 COMPOSE_PROJECT_NAME=env-qa docker compose -f compose.yaml up -d
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:COMPOSE_PROJECT_NAME = "env-qa"
@@ -118,13 +118,13 @@ docker compose -f compose.yaml up -d
 Remove-Item Env:COMPOSE_PROJECT_NAME
 ~~~
 
-Bài lab ưu tiên **-p tường minh trên mọi lệnh** nhằm loại bỏ phụ thuộc vào tên folder hoặc biến shell có thể còn tồn tại từ lần thao tác trước.
+This lab prefers **explicit -p on every command** to eliminate dependence on folder names or shell variables left over from previous runs.
 
-Tên project hợp lệ thường dùng chữ thường, số, dấu gạch nối hoặc gạch dưới; ký tự đầu là chữ/số. Chọn tên dễ nhận diện và duy nhất trên Docker Engine hiện tại, như **env-dev**, **env-qa**, **ci-12345-1**. Hai checkout CI có cùng tên thư mục có thể tạo cùng project mặc định nếu chạy trên một daemon; vì vậy CI không nên chỉ dựa vào tên thư mục.
+Valid project names typically use lowercase letters, digits, hyphens, or underscores; the first character is a letter or digit. Choose recognizable, unique names on the current Docker Engine, such as **env-dev**, **env-qa**, or **ci-12345-1**. Two CI checkouts with the same directory name can produce the same default project if run on one daemon; therefore CI must not rely solely on directory names.
 
-### 5. Project khác nhau vẫn có thể tranh cổng host
+### 5. Different Projects Can Still Contend for Host Ports
 
-Giả sử file Compose có:
+Suppose a Compose file has:
 
 ~~~yaml
 services:
@@ -134,31 +134,31 @@ services:
       - "127.0.0.1:8080:8000"
 ~~~
 
-Hai lệnh:
+Two commands:
 
 ~~~bash
 docker compose -p env-dev up -d
 docker compose -p env-qa up -d
 ~~~
 
-vẫn yêu cầu cùng binding **host IP 127.0.0.1 + TCP port 8080** trên cùng Docker host. Docker không thể cấp một host binding cố định đó cho hai API containers theo cách publish thông thường, nên project chạy sau thường báo **port is already allocated**.
+still request the same **host IP 127.0.0.1 + TCP port 8080** binding on the same Docker host. Docker cannot grant that fixed host binding to two API containers under standard publishing, so the second project typically reports **port is already allocated**.
 
-**Cách xử lý:** giữ container port **8000** cho cả hai, nhưng đặt host port khác: **18081** ở dev, **18082** ở qa. Redis chỉ cần Docker network, nên không publish cổng 6379 lên host.
+**How to handle it:** keep container port **8000** for both, but assign different host ports: **18081** in dev and **18082** in qa. Redis only needs the Docker network, so do not publish port 6379 to the host.
 
-| Khai báo cổng | Điều xảy ra |
+| Port declaration | What happens |
 |---|---|
-| **127.0.0.1:18081:8000** | Host loopback 18081 đi vào API container port 8000 |
-| **127.0.0.1:18082:8000** | Có thể chạy đồng thời với mapping trên |
-| **8080:8000** | Có thể bind wildcard host interface, không tự an toàn |
-| **0.0.0.0:8080:8000** | Publish qua các IPv4 interfaces, dễ mở rộng bề mặt truy cập |
-| **expose: ["8000"]** | Chỉ mô tả cổng nội bộ, không publish host port |
-| **ports: ["8000"]** | Để Docker cấp host port động, không có URL ổn định |
+| **127.0.0.1:18081:8000** | Host loopback 18081 forwards to API container port 8000 |
+| **127.0.0.1:18082:8000** | Can run concurrently with the mapping above |
+| **8080:8000** | May bind wildcard host interfaces; not inherently secure |
+| **0.0.0.0:8080:8000** | Publishes across IPv4 interfaces, easily expanding access surface |
+| **expose: ["8000"]** | Describes internal port only; does not publish a host port |
+| **ports: ["8000"]** | Lets Docker assign a dynamic host port; no stable URL |
 
-**Host loopback không phải authentication.** Dù giới hạn phạm vi truy cập từ host trong lab, nếu triển khai thực hãy thêm cơ chế xác thực, TLS/ingress và network policy phù hợp.
+**Host loopback is not authentication.** Although it limits access scope from the host in the lab, real deployments must add authentication, TLS/ingress, and appropriate network policies.
 
-### 6. Một file topology chung, các giá trị môi trường khác nhau
+### 6. One Shared Topology File, Different Environment Values
 
-Cấu trúc khuyến nghị:
+Recommended structure:
 
 ~~~text
 compose-multi-env-lab/
@@ -171,9 +171,9 @@ compose-multi-env-lab/
     └── qa.compose.env
 ~~~
 
-**compose.yaml** mô tả service, volume, healthcheck, dependency và cổng nội bộ. Hai tệp **env/*.compose.env** chỉ cung cấp giá trị cấu hình theo môi trường.
+**compose.yaml** describes services, volumes, healthchecks, dependencies, and internal ports. The two **env/*.compose.env** files only supply environment-specific configuration values.
 
-Các lệnh phải giữ đúng bộ ba:
+Commands must maintain the exact triplet:
 
 ~~~text
 DEV
@@ -187,11 +187,11 @@ QA
   -f compose.yaml
 ~~~
 
-Đặt **-p** trong cùng script/deployment definition với tên file env sẽ tránh lỗi thay giá trị môi trường nhưng vẫn thao tác trên project cũ.
+Keeping **-p** in the same script/deployment definition as the env file name prevents changing environment values while still operating on the old project.
 
-### 7. Phân biệt --env-file và services.*.env_file
+### 7. Distinguishing `--env-file` and `services.*.env_file`
 
-Ví dụ nội suy host port và biến runtime:
+Example interpolating host port and runtime variable:
 
 ~~~yaml
 services:
@@ -202,15 +202,15 @@ services:
       - "127.0.0.1:${HOST_PORT:?Set HOST_PORT}:8000"
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml config
 ~~~
 
-**--env-file** làm Compose lấy các biến để nội suy model, ví dụ **HOST_PORT**, **APP_ENV**.
+**--env-file** makes Compose load variables to interpolate the model, such as **HOST_PORT** and **APP_ENV**.
 
-Trường service **env_file**, ngược lại:
+The service field **env_file**, by contrast:
 
 ~~~yaml
 services:
@@ -219,17 +219,17 @@ services:
       - ./env/app-runtime.env
 ~~~
 
-cấp các biến từ file vào **môi trường process container**. Nó không tự quyết định **project name** và không tự điều chỉnh **ports** trong model.
+provides variables from the file into **the container process environment**. It does not determine **project name** and does not adjust **ports** in the model.
 
-**Cảnh báo precedence:** Các biến export trong shell có thể ghi đè giá trị dùng cho interpolation từ **--env-file**. Nếu shell đang có **HOST_PORT=18081**, việc chọn file qa không tự bảo đảm port trở thành 18082. Kiểm tra **docker compose ... config** hoặc **config --environment** trước khi up.
+**Precedence warning:** Variables exported in the shell can override values used for interpolation from **--env-file**. If the shell already has **HOST_PORT=18081**, choosing the qa file does not guarantee the port becomes 18082. Check **docker compose ... config** or **config --environment** before running `up`.
 
-**Không lưu password thật trong file lab.** Tệp env thông thường không tự mã hóa credentials; môi trường thật cần secret store/quyền hạn và tránh in giá trị nhạy cảm trong logs.
+**Do not store real passwords in lab files.** Plain env files do not encrypt credentials; real environments need a secret store/permissions and must avoid printing sensitive values in logs.
 
-### 8. Lab: cùng một Compose model, hai API + hai Redis độc lập
+### 8. Lab: One Compose Model, Two Independent APIs + Two Independent Redis Instances
 
-#### 8.1. Điều kiện
+#### 8.1. Prerequisites
 
-Cần Docker Engine, Compose plugin v2, terminal/editor và Internet lần đầu để pull **python:3.12-slim** và **redis:7-alpine**. Host loopback TCP **18081** và **18082** phải chưa bị tiến trình khác chiếm. Tạo thư mục mới đúng cấu trúc mục 6; không dùng dữ liệu production.
+Requires Docker Engine, Compose v2 plugin, terminal/editor, and Internet access the first time to pull **python:3.12-slim** and **redis:7-alpine**. Host loopback TCP ports **18081** and **18082** must not be occupied by other processes. Create a new directory matching the structure in section 6; do not use production data.
 
 ~~~bash
 docker version
@@ -237,11 +237,11 @@ docker compose version
 docker info
 ~~~
 
-Tất cả lệnh Compose dưới đây được thực hiện từ **compose-multi-env-lab**.
+All Compose commands below are run from **compose-multi-env-lab**.
 
-#### 8.2. Python API giao tiếp với Redis thực
+#### 8.2. Python API communicating with real Redis
 
-Tạo **api/app.py**:
+Create **api/app.py**:
 
 ~~~python
 import json
@@ -342,19 +342,19 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API hỗ trợ:
+Supported API endpoints:
 
-| Endpoint | Chức năng |
+| Endpoint | Function |
 |---|---|
-| **GET /health** | PING Redis thật, trả 200 khi sẵn sàng |
-| **GET /** và **GET /counter** | Đọc counter trong Redis và trả nhãn APP_ENV |
-| **POST /increment** | Tăng counter thông qua Redis INCR |
+| **GET /health** | PINGs real Redis, returns 200 when ready |
+| **GET /** and **GET /counter** | Reads counter from Redis and returns `APP_ENV` label |
+| **POST /increment** | Increments counter via Redis `INCR` |
 
-Code dùng Redis RESP tối giản nhằm tránh cài package ngoài, **không phải thư viện Redis production**. Ứng dụng minh họa không có authentication; chỉ dùng trong lab với cổng host loopback. Không mở endpoint ghi này ra Internet.
+The code uses minimal Redis RESP to avoid installing external packages, **not a production Redis library**. The demo application has no authentication; use only in the lab on loopback host ports. Do not expose this write endpoint to the Internet.
 
 #### 8.3. Dockerfile
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -366,11 +366,11 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-**EXPOSE 8000** không tự publish host port; cả hai API containers có thể cùng nghe 8000 vì chúng ở network namespaces riêng.
+**EXPOSE 8000** does not automatically publish a host port; both API containers can listen on 8000 simultaneously because they are in separate network namespaces.
 
-#### 8.4. Compose model chung
+#### 8.4. Shared Compose model
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 services:
@@ -415,22 +415,22 @@ volumes:
   cache_data:
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-1. **Không có top-level name**: tên project đến từ **-p**.
-2. **Không có container_name**: Compose có thể đặt tên container theo project.
-3. **Không có volumes.cache_data.name hoặc external**: Redis data volume được đặt tên theo project.
-4. **Không có network name cố định**: mỗi project có default network riêng.
-5. **Redis không có ports**: API trong cùng project kết nối **cache:6379** qua Docker DNS.
-6. **API ports** được nội suy từ **HOST_PORT**, nhưng container port vẫn 8000.
-7. **depends_on cache: service_healthy** giúp API chờ Redis ready lúc startup.
-8. **healthcheck API** kiểm tra HTTP /health thực sự gọi Redis.
+1. **No top-level `name`**: project name comes from **-p**.
+2. **No `container_name`**: Compose can name containers by project.
+3. **No `volumes.cache_data.name` or `external`**: the Redis data volume is named by project.
+4. **No fixed network name**: each project gets its own default network.
+5. **Redis has no `ports`**: the API in the same project connects to **cache:6379** via Docker DNS.
+6. **API `ports`** is interpolated from **HOST_PORT**, while the container port stays 8000.
+7. **`depends_on` `cache`: `service_healthy`** makes the API wait for Redis readiness at startup.
+8. **API healthcheck** tests HTTP `/health` which actually queries Redis.
 
-Named volume giúp Redis giữ dữ liệu qua container recreate/down thông thường, nhưng **không phải backup**.
+Named volumes help Redis keep data across normal container recreates/downs, but they are **not backups**.
 
-#### 8.5. Tệp giá trị dev và qa
+#### 8.5. Dev and qa value files
 
-Tạo **env/dev.compose.env**:
+Create **env/dev.compose.env**:
 
 ~~~dotenv
 APP_ENV=dev
@@ -438,7 +438,7 @@ HOST_PORT=18081
 COUNTER_KEY=dev:visits
 ~~~
 
-Tạo **env/qa.compose.env**:
+Create **env/qa.compose.env**:
 
 ~~~dotenv
 APP_ENV=qa
@@ -446,9 +446,9 @@ HOST_PORT=18082
 COUNTER_KEY=qa:visits
 ~~~
 
-Đây là giá trị không nhạy cảm. **COUNTER_KEY khác nhau chỉ là dấu vết phụ trợ**; sự tách dữ liệu quan trọng hơn nằm ở hai Redis instances và **named volumes khác nhau**.
+These are non-sensitive values. **Different `COUNTER_KEY` values are only an auxiliary trace**; the more important data separation lies in two separate Redis instances and **different named volumes**.
 
-### 9. Preflight: so sánh hai mô hình hiệu lực
+### 9. Preflight: Comparing the Two Effective Models
 
 Dev:
 
@@ -464,31 +464,31 @@ docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml config --
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml config
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| Thuộc tính | Dev | Qa |
+| Property | Dev | Qa |
 |---|---|---|
 | Project name | **env-dev** | **env-qa** |
-| API APP_ENV | **dev** | **qa** |
+| API `APP_ENV` | **dev** | **qa** |
 | API host binding | **127.0.0.1:18081** | **127.0.0.1:18082** |
 | API internal port | **8000** | **8000** |
 | Redis internal DNS | **cache:6379** | **cache:6379** |
-| COUNTER_KEY | **dev:visits** | **qa:visits** |
+| `COUNTER_KEY` | **dev:visits** | **qa:visits** |
 | Logical volume key | **cache_data** | **cache_data** |
-| Docker volume name dự kiến | **env-dev_cache_data** | **env-qa_cache_data** |
+| Expected Docker volume name | **env-dev_cache_data** | **env-qa_cache_data** |
 
-Lệnh **config --quiet** chỉ xác nhận cú pháp và model hợp lệ; nó **không kiểm tra cổng host có trống** và không khởi động container. **config** cho thấy các biến đã nội suy; với môi trường thật, tránh lưu output chứa secrets vào logs.
+The **config --quiet** command only confirms valid syntax and model; it **does not check whether host ports are free** and does not start containers. **config** displays interpolated variables; in real environments, avoid storing output containing secrets in logs.
 
-Nếu Compose plugin hỗ trợ:
+If the Compose plugin supports it:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml config --environment
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml config --environment
 ~~~
 
-Dùng để kiểm tra **các biến môi trường phục vụ nội suy**, đặc biệt khi shell có HOST_PORT/APP_ENV cũ. Biến shell được export có thể có ưu tiên cao hơn giá trị file **--env-file**. Hãy sửa nguồn biến sai trước khi up.
+Use this to inspect **environment variables used for interpolation**, especially when the shell has stale `HOST_PORT`/`APP_ENV`. Exported shell variables can take higher precedence than values in **--env-file**. Fix the wrong variable source before running `up`.
 
-### 10. Khởi động dev
+### 10. Starting Dev
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml up -d --build
@@ -496,14 +496,14 @@ docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml ps -a
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml logs --tail=40 cache api
 ~~~
 
-Sau khi Redis/API healthy:
+Once Redis/API are healthy:
 
 ~~~bash
 curl -i http://127.0.0.1:18081/health
 curl -i http://127.0.0.1:18081/
 ~~~
 
-Ví dụ JSON của GET / trên project hoàn toàn mới:
+Example JSON from `GET /` on a completely fresh project:
 
 ~~~json
 {
@@ -514,9 +514,9 @@ Ví dụ JSON của GET / trên project hoàn toàn mới:
 }
 ~~~
 
-**Nếu counter không bằng 0**, có thể volume **env-dev_cache_data** đã tồn tại từ lần chạy trước. Không tự xóa volume khi chưa xác nhận; trạng thái không rỗng có thể là persistence hoạt động đúng.
+**If counter is not 0**, the volume **env-dev_cache_data** may already exist from a previous run. Do not delete the volume without confirming; a non-empty state may indicate persistence working properly.
 
-### 11. Khởi động qa đồng thời, không dừng dev
+### 11. Starting Qa Concurrently, Without Stopping Dev
 
 ~~~bash
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml up -d --build
@@ -524,18 +524,18 @@ docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml ps -a
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml logs --tail=40 cache api
 ~~~
 
-Gọi hai host ports:
+Query both host ports:
 
 ~~~bash
 curl http://127.0.0.1:18081/counter
 curl http://127.0.0.1:18082/counter
 ~~~
 
-Ở lần chạy mới với volumes rỗng, dev trả **environment=dev, counter=0**, còn qa trả **environment=qa, counter=0**. **Hai project cùng có service tên cache vẫn không nhầm Redis** vì default networks khác nhau.
+On a fresh run with empty volumes, dev returns **environment=dev, counter=0**, while qa returns **environment=qa, counter=0**. **Two projects both having a service named `cache` still do not mix up Redis** because their default networks are separate.
 
-### 12. Kiểm chứng dữ liệu không chồng lấn
+### 12. Verifying Data Non-Overlap
 
-Chỉ tăng counter ở dev:
+Increment the counter only in dev:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:18081/increment
@@ -543,15 +543,15 @@ curl http://127.0.0.1:18081/counter
 curl http://127.0.0.1:18082/counter
 ~~~
 
-Kỳ vọng từ trạng thái sạch:
+Expected from a clean state:
 
-| Phép đo | Dev | Qa |
+| Measurement | Dev | Qa |
 |---|---|---|
-| Ban đầu | 0 | 0 |
-| Sau một POST vào dev | **1** | **0** |
-| Sau một POST riêng vào qa | **1** | **1** |
+| Initial | 0 | 0 |
+| After one POST to dev | **1** | **0** |
+| After a separate POST to qa | **1** | **1** |
 
-Gửi POST qa rồi kiểm tra:
+Send POST to qa then check:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:18082/increment
@@ -559,48 +559,48 @@ curl http://127.0.0.1:18081/counter
 curl http://127.0.0.1:18082/counter
 ~~~
 
-**Quan trọng:** Hai counter cuối cùng cùng bằng 1 không nghĩa dùng chung storage; bằng chứng là **thao tác ở project này không làm counter project kia thay đổi**.
+**Important:** Both final counters equaling 1 does not mean storage is shared; the proof is that **an operation in one project does not change the counter in the other project**.
 
-Có thể đọc trực tiếp key dev và qa bằng Redis CLI bên trong đúng service/container:
+You can directly read dev and qa keys using Redis CLI inside the respective service/container:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml exec -T cache redis-cli GET dev:visits
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml exec -T cache redis-cli GET qa:visits
 ~~~
 
-Kiểm tra key của môi trường kia:
+Check the other environment's key:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml exec -T cache redis-cli GET qa:visits
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml exec -T cache redis-cli GET dev:visits
 ~~~
 
-Kỳ vọng các key không thuộc môi trường đó là **nil** nếu chúng chưa từng được tạo. Đây là một phép kiểm tra hữu ích, nhưng muốn xác nhận toàn bộ isolation còn cần kiểm tra mounts/volumes và external endpoints.
+Keys not belonging to that environment are expected to return **nil** if never created there. This is a useful check, though confirming full isolation also requires inspecting mounts/volumes and external endpoints.
 
-### 13. Kiểm tra resource ownership bằng labels
+### 13. Verifying Resource Ownership via Labels
 
-Xem từng project:
+Inspect each project:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml ps -a
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml ps -a
 ~~~
 
-Xem networks:
+Inspect networks:
 
 ~~~bash
 docker network ls --filter label=com.docker.compose.project=env-dev
 docker network ls --filter label=com.docker.compose.project=env-qa
 ~~~
 
-Xem volumes:
+Inspect volumes:
 
 ~~~bash
 docker volume ls --filter label=com.docker.compose.project=env-dev
 docker volume ls --filter label=com.docker.compose.project=env-qa
 ~~~
 
-Trong lab, tên dự kiến:
+In the lab, expected names:
 
 ~~~text
 env-dev_default
@@ -609,73 +609,73 @@ env-dev_cache_data
 env-qa_cache_data
 ~~~
 
-Tên resource thực tế cần xác nhận từ Docker CLI; **đừng tự đoán tên để chạy lệnh xóa volume**.
+Actual resource names must be confirmed from Docker CLI; **do not guess names to run volume deletion commands**.
 
-Kiểm tra DNS Redis từ API dev:
+Check Redis DNS from the dev API:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml exec -T api python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Tương tự qa:
+Similarly for qa:
 
 ~~~bash
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml exec -T api python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Docker IP có thể khác và thay đổi sau recreate. Tiếp tục dùng **service DNS cache**, không hardcode địa chỉ trong cấu hình ứng dụng.
+Docker IPs can differ and change after recreate. Continue using **service DNS `cache`**, and do not hardcode addresses in application config.
 
-### 14. Thử persistence: down/up không reset dữ liệu
+### 14. Testing Persistence: Down/Up Does Not Reset Data
 
-Chỉ dừng dev:
+Stop only dev:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml down
 ~~~
 
-Qa vẫn đang chạy; kiểm tra:
+Qa is still running; check:
 
 ~~~bash
 curl http://127.0.0.1:18082/counter
 ~~~
 
-Sau đó khởi động lại dev cùng project:
+Then start dev again with the same project:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml up -d
 curl http://127.0.0.1:18081/counter
 ~~~
 
-Giá trị counter dev **vẫn còn** vì **down** không xóa named volume. Đây là tính bền vững qua lifecycle container, **không phải bản sao lưu**. Với dữ liệu quan trọng, cần backup/restore, retention và recovery plan riêng.
+The dev counter value **persists** because **down** does not remove named volumes. This is persistence across container lifecycles, **not a backup**. For critical data, separate backup/restore, retention, and recovery plans are required.
 
-### 15. Những cấu hình làm hai project vẫn dùng chung tài nguyên
+### 15. Configurations That Still Cause Two Projects to Share Resources
 
-#### 15.1. Volume có name cố định
+#### 15.1. Volume with a fixed name
 
 ~~~yaml
-# Anti-pattern nếu cần dữ liệu độc lập.
+# Anti-pattern if independent data is needed.
 volumes:
   cache_data:
     name: shared_cache_data
 ~~~
 
-Khi khai báo tên Docker volume cố định, Compose không còn tự project-prefix cho volume đó. Hai project có thể tham chiếu cùng volume hoặc gặp vấn đề ownership tùy cấu hình. Với Redis/PostgreSQL, **không gắn cùng live data directory vào hai server processes**: có nguy cơ corrupt dữ liệu và mất tính nhất quán.
+When declaring a fixed Docker volume name, Compose no longer project-prefixes that volume. Two projects may reference the same volume or encounter ownership issues depending on configuration. With Redis/PostgreSQL, **never attach the same live data directory to two server processes**: there is a risk of data corruption and loss of consistency.
 
-**Giải pháp:** Bỏ **name** và để Compose cấp tên theo project, hoặc đặt tên thực sự riêng từng môi trường và kiểm tra cẩn thận.
+**Solution:** Omit **name** and let Compose assign a per-project name, or set genuinely distinct per-environment names and verify carefully.
 
 #### 15.2. External volume
 
 ~~~yaml
-# Chỉ dùng khi chia sẻ dữ liệu được thiết kế có chủ đích.
+# Use only when data sharing is intentionally designed.
 volumes:
   cache_data:
     external: true
     name: shared_cache_data
 ~~~
 
-Resource **external** nằm ngoài lifecycle sở hữu thông thường của một project. Điều này có thể hữu ích cho một shared resource do team vận hành, nhưng không thích hợp nếu mục tiêu là database state độc lập cho dev/qa.
+An **external** resource sits outside a project's normal ownership lifecycle. This can be useful for a team-managed shared resource, but is inappropriate when the goal is independent database state for dev/qa.
 
-#### 15.3. Bind mount chung directory
+#### 15.3. Bind mount to a shared directory
 
 ~~~yaml
 services:
@@ -685,9 +685,9 @@ services:
       - ./data:/data
 ~~~
 
-Nếu hai lệnh dùng cùng thư mục project, **./data** thường trỏ tới cùng directory host. Đổi **-p** không tự chuyển thành **./env-dev-data** và **./env-qa-data**. Dùng named volume project-scoped hoặc đường dẫn host riêng đã xác minh.
+If both commands use the same project directory, **./data** usually points to the same host directory. Changing **-p** does not automatically turn it into **./env-dev-data** and **./env-qa-data**. Use project-scoped named volumes or separate verified host paths.
 
-#### 15.4. container_name cố định
+#### 15.4. Fixed `container_name`
 
 ~~~yaml
 services:
@@ -696,9 +696,9 @@ services:
     container_name: my-api
 ~~~
 
-Tên container Docker cố định phải duy nhất trên daemon. Hai project cùng có **container_name: my-api** có thể xung đột, dù project khác nhau. Ngoài ra service có container_name cố định cũng không scale nhiều replicas bình thường. Nên để Compose tự đặt tên.
+A fixed Docker container name must be unique across the daemon. Two projects both defining **container_name: my-api** can collide, even with different project names. Moreover, a service with a fixed `container_name` cannot normally scale to multiple replicas. Let Compose generate names automatically.
 
-#### 15.5. Network name cố định hoặc external network
+#### 15.5. Fixed network name or external network
 
 ~~~yaml
 networks:
@@ -706,9 +706,9 @@ networks:
     name: shared_bridge
 ~~~
 
-Đặt tên network cố định bỏ cơ chế project-prefix; Compose có thể cảnh báo hoặc từ chối khi resource thuộc project khác. Nếu cố ý dùng **external network** chung, các containers từ các projects có thể ở chung network và service aliases cần được quản lý để không mơ hồ. Với dev/qa cần cách ly, giữ **default network** riêng do Compose tự tạo.
+Setting a fixed network name bypasses the project-prefix mechanism; Compose may warn or reject when the resource belongs to another project. If intentionally using a shared **external network**, containers from different projects end up on the same network and service aliases must be managed to avoid ambiguity. For isolated dev/qa, keep separate **default networks** created by Compose.
 
-#### 15.6. Image tag dùng chung
+#### 15.6. Shared image tag
 
 ~~~yaml
 services:
@@ -717,11 +717,11 @@ services:
     build: ./api
 ~~~
 
-Tên image/tag là phạm vi Docker daemon, không tự project-prefix khi đã khai báo **image** cố định. Một project build lại tag dùng chung có thể thay artifact mà project kia dùng khi recreate. Cần tag theo commit/digest, quản lý registry và deployment approvals. Trong lab, chúng ta **không khai báo image cố định cho api**.
+Image/tag names are scoped to the Docker daemon and are not automatically project-prefixed when a fixed **image** is declared. One project rebuilding a shared tag can replace the artifact the other project uses on recreate. Tag by commit/digest and manage registry and deployment approvals. In the lab, we **do not declare a fixed `image` for `api`**.
 
-### 16. Database và secrets ở ngoài Compose vẫn có thể chồng lấn
+### 16. Databases and Secrets Outside Compose Can Still Overlap
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 services:
@@ -730,69 +730,69 @@ services:
       DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL}"
 ~~~
 
-có thể khiến cả dev/qa kết nối cùng PostgreSQL cloud nếu hai môi trường nhận **cùng DATABASE_URL**. Project name không thay endpoint.
+can cause both dev/qa to connect to the same cloud PostgreSQL if both environments receive **the same `DATABASE_URL`**. Project name does not change endpoints.
 
-Tương tự, cần kiểm tra:
+Similarly, check:
 
-- Object storage bucket/prefix, message queue/topic và Redis hosted.
-- Credentials cloud, file-backed Compose secrets và SSH/Kubernetes contexts.
-- Backup directory trên host hoặc repository backup dùng chung tên file.
-- DNS và external network connect tới cùng tài nguyên.
-- Docker context/daemon: một lệnh CLI có thể nhắm remote host khác người vận hành nghĩ.
+- Object storage bucket/prefix, message queue/topic, and hosted Redis.
+- Cloud credentials, file-backed Compose secrets, and SSH/Kubernetes contexts.
+- Backup directories on the host or backup repositories sharing file names.
+- DNS and external networks connecting to the same resource.
+- Docker context/daemon: a CLI command may target a different remote host than the operator assumes.
 
-Trước migration/restore, **không chỉ xem APP_ENV=qa** trong response. Phải xác nhận server, database, schema, credential scope và recovery point.
+Before migrations/restores, **do not look only at `APP_ENV=qa`** in a response. Verify the server, database, schema, credential scope, and recovery point.
 
-### 17. Tránh sai project khi đổi env file
+### 17. Avoiding Wrong Project When Switching Env Files
 
-Ví dụ đúng:
+Correct example:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml up -d
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml up -d
 ~~~
 
-Ví dụ sai về ý định:
+Wrong-intent example:
 
 ~~~bash
-# KHÔNG chạy nếu mục tiêu là thêm một project qa riêng.
+# DO NOT run if the goal is to add a separate qa project.
 docker compose --env-file env/qa.compose.env -p env-dev -f compose.yaml up -d
 ~~~
 
-Lệnh sai vẫn nhắm **env-dev**. Compose có thể recreate service dev theo biến qa mới, **nhưng vẫn dùng volume env-dev_cache_data**. App in nhãn qa trong JSON không chứng minh đang dùng volume/dữ liệu qa. Giữ **-p**, **--env-file**, **-f** thành một tổ hợp không tách rời trong workflow.
+The wrong command still targets **env-dev**. Compose may recreate the dev service with the new qa variables, **yet still use volume `env-dev_cache_data`**. The app printing the `qa` label in JSON does not prove it is using qa's volume/data. Keep **-p**, **--env-file**, and **-f** as an inseparable tuple in workflows.
 
-Tương tự, lệnh dùng:
+Similarly, a command using:
 
 ~~~bash
-# CHỈ minh họa xung đột, không cần chạy thử.
+# ONLY illustrates collision; no need to run.
 docker compose --env-file env/dev.compose.env -p another-dev -f compose.yaml up -d
 ~~~
 
-có thể tranh **host 18081** với project env-dev đang chạy vì dùng cùng file giá trị dev. Project name khác **không cấp host port khác**.
+can contend for **host 18081** with the running `env-dev` project because it uses the same dev values file. A different project name **does not allocate a different host port**.
 
-### 18. CI song song: project name riêng chưa đủ
+### 18. Parallel CI: Separate Project Names Are Not Enough
 
-Trong CI trên cùng Docker daemon, mỗi job có thể đặt:
+In CI on the same Docker daemon, each job can set:
 
 ~~~text
 ci-<pipeline-id>-<job-id>-<attempt>
 ~~~
 
-Tên phải được chuẩn hóa thành project name hợp lệ, không trùng nhau trong cùng daemon. Ví dụ Bash minh họa, chỉ chạy khi CI cung cấp hai biến đầu vào thực tế:
+The name must be normalized to a valid project name without collisions on the same daemon. Illustrative Bash example, run only when CI provides both actual input variables:
 
 ~~~bash
 project="ci-${CI_PIPELINE_ID}-${CI_JOB_ID}"
 docker compose --env-file env/qa.compose.env -p "$project" -f compose.yaml config --quiet
 ~~~
 
-Nhưng nếu mọi job vẫn publish **HOST_PORT=18082**, chúng vẫn xung đột. Để chạy test song song:
+Yet if every job still publishes **HOST_PORT=18082**, they will still collide. To run tests in parallel:
 
-1. **Ưu tiên test runner nằm trong cùng Compose network**, gọi API bằng **http://api:8000** mà không publish host port.
-2. Nếu test phải chạy từ host, dùng host port **được cấp động** và tra qua **docker compose port**.
-3. Hoặc dùng **Docker daemon/runner riêng từng job** nếu test cần cổng cố định.
-4. Không dùng **container_name**, fixed network/volume name hoặc external paths không chủ đích.
-5. Dọn đúng project khi job hoàn tất; nếu test có thể reset và volume không chứa data cần giữ, có thể cân nhắc **down --volumes** sau xác minh.
+1. **Prefer running the test runner inside the same Compose network**, calling the API via **http://api:8000** without publishing a host port.
+2. If tests must run from the host, use a **dynamically allocated** host port and look it up via **docker compose port**.
+3. Or use a **dedicated Docker daemon/runner per job** if tests require fixed ports.
+4. Do not use **container_name**, fixed network/volume names, or unintended external paths.
+5. Clean up the right project when the job completes; if tests can reset and volumes hold no data worth keeping, consider **down --volumes** after verification.
 
-Một ví dụ long syntax để Docker cấp host port động trong **một cấu hình CI riêng**:
+A long-syntax example for Docker to assign a dynamic host port in **a dedicated CI configuration**:
 
 ~~~yaml
 services:
@@ -803,170 +803,170 @@ services:
         protocol: tcp
 ~~~
 
-Trường **published** được bỏ trống để runtime cấp một host port khả dụng, theo phiên bản Compose/Engine hỗ trợ. **Không ghép thêm ví dụ này vào compose.yaml lab đang có host port cố định**, vì cơ chế merge của danh sách ports có thể khiến cả hai mappings cùng tồn tại. CI nên có model được chọn/chỉnh rõ và kiểm tra **config** trước khi chạy.
+The **published** field is omitted so the runtime assigns an available host port, as supported by the Compose/Engine version. **Do not merge this example into the lab `compose.yaml` which already has a fixed host port**, because `ports` list merge rules can leave both mappings active. CI should have an explicitly chosen/adjusted model and validate **config** before running.
 
-Lệnh tra port với project/file thật:
+Command to inspect the port with a real project/file:
 
 ~~~bash
 docker compose -p ci-example -f compose.ci.yaml port api 8000
 ~~~
 
-Đây là ví dụ cú pháp; **compose.ci.yaml không phải file được tạo trong lab**. Host port động phù hợp debug/test, không phải URL ổn định cho production.
+This is a syntax example; **compose.ci.yaml is not a file created in the lab**. Dynamic host ports suit debugging/testing, not stable URLs for production.
 
-### 19. Điều gì xảy ra khi down và thay project name?
+### 19. What Happens on `down` and When Changing Project Name?
 
-| Thao tác | Data volume mặc định | Cảnh báo |
+| Action | Default data volume | Warning |
 |---|---|---|
-| **up -d cùng -p** | Dùng lại volume đã tạo | Dữ liệu test không tự reset |
-| **up -d khác -p** | Có volume khác theo project | Tăng storage, cần cleanup |
-| **down** | Thường giữ named volume | Data vẫn tồn tại sau container/network bị xóa |
-| **down --volumes** | Xóa volumes thuộc phạm vi lệnh theo Compose | Có thể làm mất dữ liệu nếu nhắm nhầm |
-| **volume prune** | Có thể xóa nhiều volumes ngoài project | Không dùng để dọn một môi trường |
-| **Mount volume external/name cố định** | Có thể dùng chung dù -p khác | Không được tính là data isolation |
+| **up -d with same -p** | Reuses existing volume | Test data is not automatically reset |
+| **up -d with different -p** | Creates a different volume per project | Increases storage; requires cleanup |
+| **down** | Usually keeps named volumes | Data remains after containers/networks are removed |
+| **down --volumes** | Removes volumes within command scope per Compose | Can cause data loss if targeted at the wrong project |
+| **volume prune** | Can delete many volumes outside the project | Do not use to clean up a single environment |
+| **Mount external/fixed-name volume** | Can be shared despite different -p | Does not count as data isolation |
 
-Với Redis/PostgreSQL chứa dữ liệu thật, backup cần bao gồm **đúng database, version, credentials/roles và dữ liệu ngoài database**; đừng coi named volume đã tồn tại là một bản sao lưu. Khi phục hồi, cần dùng môi trường target riêng và kiểm tra trước khi ghi đè nguồn.
+For Redis/PostgreSQL holding real data, backups must include **the right database, version, credentials/roles, and external data**; do not treat an existing named volume as a backup. When restoring, use a separate target environment and verify before overwriting sources.
 
-### 20. Trước migration hoặc restore phải xác minh đích
+### 20. Always Verify the Target Before Migration or Restore
 
-Một danh sách kiểm tra thực tế:
+A practical checklist:
 
-| Câu hỏi | Cần xác nhận |
+| Question | What to confirm |
 |---|---|
-| **Docker context nào?** | Host local, staging hay production |
-| **Project name nào?** | -p chính xác, không dùng nhầm giá trị shell |
-| **File set nào?** | -f base/override và thứ tự merge |
-| **Env file và shell vars nào?** | Giá trị nội suy thực tế sau config |
-| **Container/service nào?** | Tên service và labels thuộc project |
-| **Database endpoint nào?** | Host, port, database, schema, credential scope |
-| **Volume nào?** | Named project-scoped hay external/bind dùng chung |
-| **Backup nào?** | Timestamp, checksum, restore test, RPO/RTO |
-| **Lệnh có phá dữ liệu?** | down --volumes, rm, migration hoặc restore đè |
-| **Ai phê duyệt?** | Người/nhóm sở hữu môi trường và dữ liệu |
+| **Which Docker context?** | Local host, staging, or production |
+| **Which project name?** | Exact `-p`, not an accidental shell value |
+| **Which file set?** | `-f` base/override and merge order |
+| **Which env file and shell vars?** | Effective interpolated values after `config` |
+| **Which containers/services?** | Service names and labels belonging to the project |
+| **Which database endpoint?** | Host, port, database, schema, credential scope |
+| **Which volume?** | Project-scoped named or shared external/bind |
+| **Which backup?** | Timestamp, checksum, restore test, RPO/RTO |
+| **Is the command destructive?** | `down --volumes`, `rm`, migration, or overwriting restore |
+| **Who approved?** | Owner/team responsible for the environment and data |
 
-**Bắt đầu bằng xác minh, không bắt đầu bằng xóa volume.** Một API hiển thị **environment=qa** chỉ phản ánh biến ứng dụng, không chứng minh cloud database/volume bên dưới đã được chọn đúng.
+**Start with verification, not with deleting volumes.** An API returning **environment=qa** only reflects an application variable; it does not prove the underlying cloud database/volume was chosen correctly.
 
 ### 21. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to resolve |
 |---|---|---|
-| Chạy qa làm dev thay config | Dùng cùng project name | Kiểm tra **-p** và COMPOSE_PROJECT_NAME |
-| **port is already allocated** | Hai project cùng host port | Chọn HOST_PORT khác hoặc bỏ host publish |
-| Config qa lại hiện 18081 | Shell HOST_PORT override env file | Kiểm tra **config --environment** và biến shell |
-| API dev hiển thị qa | Sai cặp -p/--env-file | Xem model, container và project labels |
-| Qa thấy dữ liệu dev | External volume, bind host hoặc DB URL chung | Xác minh mounts và endpoint thật |
-| Volume names không có project prefix | name cố định hoặc external | Bỏ shared name khi cần tách dữ liệu |
-| Redis data directory bị ghi đồng thời | Nhiều server processes chung volume/path | Dừng mô hình sai, đánh giá integrity và restore |
-| Container name conflict | container_name hardcode | Để Compose đặt container name |
-| Network alias trùng gây kết nối sai | External network chung | Tách networks hoặc phân biệt alias |
-| Đổi -p khiến counter quay về 0 | Dùng volume mới | Hành vi mong đợi với project mới |
-| Down/up nhưng counter giữ nguyên | Named volume được giữ | Hành vi persistence đúng |
-| Docker image dev ghi đè qa tag | image: company/api:latest chung | Dùng digest/commit tagging |
-| Redis healthy nhưng API lỗi | App env, service DNS hoặc healthcheck | Xem logs, config, DNS trong container |
-| CI project riêng nhưng vẫn clash | Host ports hoặc host bind/external dùng chung | Test network-only, port động hoặc daemon riêng |
-| Host quá tải khi chạy hai stacks | CPU/RAM/ổ đĩa chung | Capacity planning, limits, cleanup có chủ đích |
-| Backup qa ghi đè backup dev | Dùng chung host path/file name | Tách backup path, prefix và retention |
-| **down -v** xóa data sai | Dọn nhầm project | Xác minh project/volume, lưu backup trước |
+| Running qa changes dev config | Using the same project name | Check **-p** and `COMPOSE_PROJECT_NAME` |
+| **port is already allocated** | Two projects share a host port | Pick a different `HOST_PORT` or remove host publish |
+| Qa config still shows 18081 | Shell `HOST_PORT` overrides env file | Check **config --environment** and shell variables |
+| Dev API displays qa | Mismatched `-p`/`--env-file` pair | Check model, containers, and project labels |
+| Qa sees dev data | Shared external volume, host bind, or DB URL | Verify actual mounts and endpoints |
+| Volume names lack project prefix | Fixed `name` or `external` | Remove shared name when data separation is needed |
+| Redis data directory written concurrently | Multiple server processes share a volume/path | Stop the misconfigured model, assess integrity, and restore |
+| Container name conflict | Hardcoded `container_name` | Let Compose name containers |
+| Duplicate network alias causes wrong routing | Shared external network | Separate networks or disambiguate aliases |
+| Changing `-p` resets counter to 0 | Using a new volume | Expected behavior with a new project |
+| Counter persists across down/up | Named volume was preserved | Proper persistence behavior |
+| Dev Docker image overwrites qa tag | Shared `image: company/api:latest` | Use digest/commit tagging |
+| Redis healthy but API fails | App env, service DNS, or healthcheck | Check logs, config, and DNS inside the container |
+| Separate CI projects still clash | Shared host ports or host bind/external | Network-only tests, dynamic ports, or separate daemons |
+| Host overloaded when running two stacks | Shared CPU/RAM/disk | Capacity planning, limits, intentional cleanup |
+| Qa backup overwrites dev backup | Shared host path/filename | Separate backup paths, prefixes, and retention |
+| **down -v** deletes wrong data | Cleaned up wrong project | Verify project/volume, take backups beforehand |
 
-Quy trình chẩn đoán nên đi theo thứ tự: **Docker context → -p → --env-file → -f → config → ps/logs → port binding → network/volume labels → external endpoints**. Chỉ sau khi xác định đúng nguồn lỗi mới nên recreate, sửa config hoặc cleanup.
+The diagnostic order should be: **Docker context → -p → --env-file → -f → config → ps/logs → port binding → network/volume labels → external endpoints**. Only after pinpointing the root cause should you recreate, edit config, or clean up.
 
-### 22. Những sai lầm cần tránh
+### 22. Mistakes to Avoid
 
-**Sai lầm 1: Dùng tên thư mục làm project cho mọi môi trường.** Hai job hoặc hai lệnh từ cùng thư mục có thể thao tác cùng project. Dùng -p có chủ đích.
+**Mistake 1: Using the directory name as the project for every environment.** Two jobs or commands from the same directory can act on the same project. Use `-p` intentionally.
 
-**Sai lầm 2: Cho rằng project name khác đã đủ cô lập.** Host port, external resources, credentials và image tags vẫn có thể chung.
+**Mistake 2: Assuming different project names provide full isolation.** Host ports, external resources, credentials, and image tags can still be shared.
 
-**Sai lầm 3: Cả hai Redis dùng một bind mount ./data:/data.** Project khác nhau không làm đường dẫn host tự thay đổi; với datastores đang ghi, điều này đặc biệt nguy hiểm.
+**Mistake 3: Both Redis instances using one `./data:/data` bind mount.** Different projects do not automatically change host paths; for active datastores, this is especially dangerous.
 
-**Sai lầm 4: Đặt container_name: api cho dễ nhớ.** Tên cố định tạo va chạm toàn daemon; tên service DNS vốn đủ cho đa số ứng dụng.
+**Mistake 4: Setting `container_name: api` for easy recall.** Fixed names cause daemon-wide collisions; service DNS names are already sufficient for most apps.
 
-**Sai lầm 5: Dùng volumes.cache_data.name: shared_cache_data trong cả dev và qa.** Tên volume cố định bypass project prefix.
+**Mistake 5: Using `volumes.cache_data.name: shared_cache_data` in both dev and qa.** A fixed volume name bypasses project prefixing.
 
-**Sai lầm 6: Nghĩ đổi APP_ENV sang qa có nghĩa đã chuyển sang database qa.** Biến môi trường là nhãn/cấu hình ứng dụng; phải xem endpoint dữ liệu thực tế.
+**Mistake 6: Thinking changing `APP_ENV` to qa switches to the qa database.** Environment variables are application labels/settings; inspect actual data endpoints.
 
-**Sai lầm 7: Mọi CI job đều publish 8080 nhưng dùng -p khác nhau.** Host port không được namespaced theo project.
+**Mistake 7: Every CI job publishing 8080 with different `-p` values.** Host ports are not namespaced by project.
 
-**Sai lầm 8: Down --volumes để làm mới một lỗi network.** Đó là hành động có thể phá dữ liệu, không phải cách sửa port hoặc DNS.
+**Mistake 8: Running `down --volumes` to refresh a network error.** That is a potentially destructive data action, not a fix for ports or DNS.
 
-**Sai lầm 9: Dùng cùng company/api:latest cho build và deploy mọi nơi.** Tag mutable có thể gây drift, nhất là khi CI/qa/dev cùng daemon.
+**Mistake 9: Using the same `company/api:latest` for building and deploying everywhere.** Mutable tags can cause drift, especially when CI/qa/dev share a daemon.
 
-**Sai lầm 10: Lưu cả credentials trong file env được commit.** Cần tách secrets, phân quyền và kiểm soát log phù hợp.
+**Mistake 10: Storing credentials in committed env files.** Separate secrets, enforce permissions, and control log output appropriately.
 
-### 23. Bài tập thực hành
+### 23. Exercises
 
-**Bài 1 — Resource ownership.** Cùng compose.yaml với api/cache/cache_data nhưng chạy với -p env-dev và -p env-qa. Những tên network/volume nào được tạo theo mặc định? Cấu hình nào phá project prefix?
+**Exercise 1 — Resource ownership.** Same `compose.yaml` with `api`/`cache`/`cache_data` run with `-p env-dev` and `-p env-qa`. Which network/volume names are created by default? Which configurations break project prefixing?
 
-**Bài 2 — Thứ tự ưu tiên project.** Shell có COMPOSE_PROJECT_NAME=old, Compose có top-level name: sample, còn CLI có -p env-dev. Project nào được chọn? Giải thích.
+**Exercise 2 — Project precedence.** Shell has `COMPOSE_PROJECT_NAME=old`, Compose has top-level `name: sample`, and CLI has `-p env-dev`. Which project is selected? Explain.
 
-**Bài 3 — Cổng host.** Cả dev/qa đều dùng ports: ["8080:8000"]. Vì sao -p khác nhau vẫn không chạy được song song trên cùng IP host? Hãy thay bằng hai host ports khác.
+**Exercise 3 — Host ports.** Both dev/qa use `ports: ["8080:8000"]`. Why can they still not run in parallel on the same host IP despite different `-p` values? Replace them with two distinct host ports.
 
-**Bài 4 — Nội suy.** Phân biệt --env-file env/dev.compose.env với services.api.env_file. Tại sao một biến HOST_PORT đã export trong shell có thể làm QA dùng sai cổng?
+**Exercise 4 — Interpolation.** Distinguish `--env-file env/dev.compose.env` from `services.api.env_file`. Why can an exported `HOST_PORT` variable in the shell cause QA to use the wrong port?
 
-**Bài 5 — Chạy song song.** Viết đầy đủ hai lệnh up -d --build cho env-dev và env-qa. Nêu các lệnh config cần chạy trước.
+**Exercise 5 — Running in parallel.** Write the two complete `up -d --build` commands for `env-dev` and `env-qa`. State the `config` commands to run beforehand.
 
-**Bài 6 — Counter độc lập.** Từ trạng thái sạch, POST vào dev một lần. API dev và qa sẽ trả counter bao nhiêu? Dùng curl chứng minh.
+**Exercise 6 — Independent counters.** From a clean state, send one POST to dev. What counter values will dev and qa APIs return? Prove it with `curl`.
 
-**Bài 7 — DNS cache.** Vì sao hai API cùng dùng hostname cache nhưng không nhầm Redis khi chúng có default networks riêng?
+**Exercise 7 — Cache DNS.** Why do two APIs using the same hostname `cache` not confuse Redis instances when they have separate default networks?
 
-**Bài 8 — Data persistence.** Dừng dev bằng down rồi up lại cùng project. Counter có giữ nguyên không? Điều này đã phải là backup chưa?
+**Exercise 8 — Data persistence.** Stop dev with `down` then bring it back up with the same project. Is the counter preserved? Does this count as a backup?
 
-**Bài 9 — Fixed volume name.** Hai project cùng cấu hình cache_data.name: shared_cache_data. Nêu nguy cơ nếu hai Redis containers cùng dùng volume chứa live data.
+**Exercise 9 — Fixed volume name.** Two projects both configure `cache_data.name: shared_cache_data`. State the risks if two Redis containers share a volume containing live data.
 
-**Bài 10 — Bind directory.** Cả hai dùng ./data:/data trong cùng project directory. Vì sao -p không cô lập đường dẫn host? Đề xuất hai cách sửa.
+**Exercise 10 — Bind directory.** Both use `./data:/data` in the same project directory. Why does `-p` not isolate the host path? Propose two fixes.
 
-**Bài 11 — container_name.** Vì sao container_name: my-api cản hai project chạy cùng service trên một daemon? Giải pháp là gì?
+**Exercise 11 — `container_name`.** Why does `container_name: my-api` prevent two projects from running the same service on one daemon? What is the solution?
 
-**Bài 12 — Cloud database.** Dev/qa có containers Redis riêng nhưng cùng DATABASE_URL production. Điều gì xảy ra nếu qa chạy migration? Phải xác minh gì?
+**Exercise 12 — Cloud database.** Dev/qa have separate Redis containers but share the production `DATABASE_URL`. What happens if qa runs a migration? What must be verified?
 
-**Bài 13 — CI song song.** Hai jobs có project name riêng nhưng cùng HOST_PORT=18082. Nêu ba giải pháp giảm host port conflict.
+**Exercise 13 — Parallel CI.** Two jobs have distinct project names but the same `HOST_PORT=18082`. State three ways to eliminate host port conflicts.
 
-**Bài 14 — Image tags.** Vì sao company/api:latest có thể khiến môi trường này nhận image được build bởi môi trường khác? Đề xuất tagging theo commit/digest.
+**Exercise 14 — Image tags.** Why can `company/api:latest` cause one environment to pick up an image built by another environment? Propose commit/digest tagging.
 
-**Bài 15 — Cleanup an toàn.** Viết lệnh down chỉ cho qa. Trong hoàn cảnh nào có thể xóa volumes của project test và vì sao không nên làm vậy với database có dữ liệu cần giữ?
+**Exercise 15 — Safe cleanup.** Write the `down` command for qa only. Under what circumstances can test project volumes be deleted, and why should this not be done on databases holding data that must be kept?
 
-**Bài 16 — Khắc phục sai config.** Một kỹ sư dùng env/qa.compose.env nhưng -p env-dev, API trả nhãn qa. Hãy mô tả cách chẩn đoán project/volume thực tế.
+**Exercise 16 — Fixing misconfiguration.** An engineer uses `env/qa.compose.env` with `-p env-dev`, and the API returns the `qa` label. Describe how to diagnose the actual project/volume.
 
-### 24. Checklist trước khi hoàn thành
+### 24. Completion Checklist
 
-- [ ] Tôi giải thích được project name ảnh hưởng container, network và named volume do Compose quản lý.
-- [ ] Tôi dùng **-p** tường minh trong các lệnh quan trọng.
-- [ ] Tôi biết thứ tự ưu tiên project name và không phụ thuộc mù quáng vào tên thư mục.
-- [ ] Tôi phân biệt project name và service name.
-- [ ] Tôi phân biệt **--env-file** và **services.*.env_file**.
-- [ ] Tôi đã kiểm tra biến nội suy hiệu lực bằng **config**.
-- [ ] Tôi biết shell variables có thể ghi đè env file.
-- [ ] Tôi hiểu host port thuộc host, không thuộc project namespace.
-- [ ] Tôi chọn host ports khác nhau cho hai môi trường chạy song song.
-- [ ] Tôi không publish Redis port khi chỉ dùng mạng nội bộ.
-- [ ] Tôi chạy được hai API+Redis stacks với -p env-dev/env-qa.
-- [ ] Tôi xác minh dev counter thay đổi không làm qa counter đổi.
-- [ ] Tôi biết named volume mặc định được prefix theo project.
-- [ ] Tôi tránh dùng chung bind host directory cho database state.
-- [ ] Tôi không dùng shared/external volume nếu cần dữ liệu độc lập.
-- [ ] Tôi tránh container_name cố định trong multi-environment stack.
-- [ ] Tôi tránh external networks/aliases không chủ đích.
-- [ ] Tôi biết image tag và cloud DB ngoài Docker không được -p cô lập.
-- [ ] Tôi biết down giữ named volumes, còn down --volumes có thể xóa dữ liệu.
-- [ ] Tôi hiểu project name không phải security boundary.
-- [ ] Tôi kiểm tra Docker context, database endpoint, backup trước migration/restore.
-- [ ] Tôi biết CI cần project unique và chiến lược host port/data unique.
-- [ ] Tôi có thể dọn từng project mà không ảnh hưởng project còn lại.
+- [ ] I can explain how project name affects Compose-managed containers, networks, and named volumes.
+- [ ] I use **-p** explicitly in important commands.
+- [ ] I know project name precedence and do not blindly rely on directory names.
+- [ ] I distinguish project names from service names.
+- [ ] I distinguish **--env-file** from **services.*.env_file**.
+- [ ] I inspect effective interpolated variables using **config**.
+- [ ] I know shell variables can override env files.
+- [ ] I understand host ports belong to the host, not the project namespace.
+- [ ] I choose distinct host ports for two environments running in parallel.
+- [ ] I do not publish the Redis port when only internal networking is needed.
+- [ ] I can run two API+Redis stacks with `-p env-dev`/`env-qa`.
+- [ ] I verified changing the dev counter does not alter the qa counter.
+- [ ] I know named volumes are project-prefixed by default.
+- [ ] I avoid sharing host bind directories for database state.
+- [ ] I do not use shared/external volumes when independent data is required.
+- [ ] I avoid fixed `container_name` in multi-environment stacks.
+- [ ] I avoid unintended external networks/aliases.
+- [ ] I know image tags and cloud DBs outside Docker are not isolated by `-p`.
+- [ ] I know `down` preserves named volumes, while `down --volumes` can delete data.
+- [ ] I understand project name is not a security boundary.
+- [ ] I verify Docker context, database endpoint, and backups before migrations/restores.
+- [ ] I know CI requires unique projects and unique host port/data strategies.
+- [ ] I can clean up each project without affecting the remaining project.
 
-### 25. Dọn lab đúng project
+### 25. Cleaning Up the Right Lab Project
 
-Dừng và gỡ container/network của dev:
+Stop and remove dev containers/networks:
 
 ~~~bash
 docker compose --env-file env/dev.compose.env -p env-dev -f compose.yaml down
 ~~~
 
-Dừng và gỡ container/network của qa:
+Stop and remove qa containers/networks:
 
 ~~~bash
 docker compose --env-file env/qa.compose.env -p env-qa -f compose.yaml down
 ~~~
 
-**Không thêm --volumes nếu cần giữ dữ liệu Redis.** Các named volumes thường vẫn còn sau lệnh down, nên lần chạy sau cùng project có thể thấy counter cũ. Muốn reset dữ liệu cho lần test mới, dùng một project test mới hoặc quy trình xóa đúng volume test sau khi kiểm tra ownership và xác nhận không có dữ liệu cần giữ. Không dùng prune/down -v thiếu kiểm tra trên Docker host có nhiều môi trường.
+**Do not add `--volumes` if Redis data needs to be kept.** Named volumes usually remain after `down`, so a subsequent run with the same project will see the old counter. To reset data for a fresh test, use a new test project or a procedure that removes the exact test volume after verifying ownership and confirming no data needs to be preserved. Do not run `prune`/`down -v` unchecked on a Docker host with multiple environments.
 
-Nếu chỉ muốn dừng qa mà giữ dev, **chỉ chạy lệnh với -p env-qa**. Nếu host port vẫn bị chiếm, tìm đúng container/process khác đang giữ cổng; đừng xóa volume dữ liệu để “giải phóng cổng”.
+If you only want to stop qa while keeping dev, **run the command only with `-p env-qa`**. If a host port is still occupied, find the exact container/process holding that port; do not delete data volumes to "free a port."
 
-**Kết quả mong đợi:** Bạn dựng được **dev và qa cùng lúc** với project names khác nhau, host ports khác nhau và Redis named volumes độc lập; tự kiểm chứng được rằng dữ liệu của một bên không bị request bên kia thay đổi. Bạn cũng biết rằng **-p không tự cô lập bind/external resources, image tags, host ports hoặc cloud endpoints**, từ đó giảm nguy cơ chồng lấn và xóa nhầm dữ liệu khi phát triển, kiểm thử tích hợp và triển khai.
+**Expected outcome:** You can bring up **dev and qa simultaneously** with different project names, different host ports, and independent Redis named volumes; and independently verify that data on one side is not altered by requests to the other. You also understand that **-p does not automatically isolate bind/external resources, image tags, host ports, or cloud endpoints**, thereby reducing the risk of overlap and accidental data deletion during development, integration testing, and deployment.

@@ -1,27 +1,27 @@
-# Trạng thái cần lưu bền khi mở rộng nhiều tiến trình phục vụ
+# State That Must Be Persisted When Scaling Across Multiple Processes
 
-Một REST API chạy ổn trên một tiến trình Java có thể gặp lỗi khi tăng từ một lên nhiều replica. Request đầu tiên đi vào replica A, tạo đơn rồi trả phản hồi. Request kế tiếp đến replica B và không tìm thấy dữ liệu từng lưu trong `ConcurrentHashMap` của A. Nếu A bị restart ngay sau khi chấp nhận một job trong bộ nhớ, công việc đó có thể biến mất. Nếu client gửi lại `POST` sau khi mất kết nối, hai replica có thể cùng tạo hai đơn hàng.
+A REST API that runs smoothly on one Java process can break when scaling from one to multiple replicas. The first request hits replica A, creates an order, and responds. The next request lands on replica B and cannot find data stored in A's `ConcurrentHashMap`. If A restarts right after accepting an in-memory job, that work vanishes. If a client retries a `POST` after a dropped connection, two replicas may create two separate orders.
 
-Đây không đơn thuần là vấn đề “load balancer chọn sai server”. Câu hỏi quan trọng hơn là **trạng thái nào cần tồn tại qua restart, cần được chia sẻ giữa replica, và phải có tính nhất quán đủ mạnh để bảo vệ bất biến nghiệp vụ**.
+This is not simply "the load balancer picked the wrong server". The deeper question is **which state must survive restarts, be shared across replicas, and maintain strong enough consistency to protect business invariants**.
 
-Trong mô-đun **INTEGRATION_API_REST**, các hợp đồng resource, URI, phương thức, mã trạng thái HTTP, idempotency, cache, xác thực và phân quyền giúp client giao tiếp đúng với API. Bài thuộc chương **Triển khai và vận hành** và nối các hợp đồng đó với thực tế triển khai nhiều tiến trình bằng Java/Spring Boot, database, Redis, hàng chờ bền vững và cơ chế rollout.
+In the **INTEGRATION_API_REST** module, contracts for resources, URIs, methods, HTTP status codes, idempotency, caching, authentication, and authorization let clients interact reliably with the API. This lesson belongs to the **Deployment and Operations** chapter and connects those contracts to multi-process reality using Java/Spring Boot, databases, Redis, durable queues, and rollout strategies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **trạng thái cục bộ**, **trạng thái dùng chung nhưng tái tạo được**, **trạng thái bắt buộc lưu bền** và **trạng thái điều phối có thời hạn**.
-2. Giải thích vì sao REST “stateless” ở tầng HTTP vẫn cần database, outbox, idempotency store hoặc shared session store.
-3. Thiết kế thao tác tạo đơn, retry sau timeout, session và job bất đồng bộ chạy đúng khi request tới các replica khác nhau.
-4. Sử dụng transaction, unique constraint, atomic update và outbox để bảo vệ dữ liệu khi nhiều tiến trình cùng ghi.
-5. Chọn nơi lưu phù hợp: relational database, Redis, object storage, broker; nêu rõ độ bền, TTL, tính nhất quán và cách phục hồi.
-6. Xây test nhiều replica, kill/restart trong lúc xử lý; chuẩn bị rollout, backup/restore, quan sát và bảo mật dữ liệu dùng chung.
+1. Distinguish **ephemeral local state**, **shared regenerable state**, **mandatory durable state**, and **time-bounded coordination state**.
+2. Explain why HTTP-level "stateless" REST still requires databases, outboxes, idempotency stores, or shared session stores.
+3. Design order creation, post-timeout retries, sessions, and async jobs to behave accurately across different replicas.
+4. Use transactions, unique constraints, atomic updates, and outboxes to protect data under concurrent writes across processes.
+5. Select appropriate storage—relational databases, Redis, object storage, brokers—specifying durability, TTL, consistency, and recovery.
+6. Build multi-replica tests with mid-flight kills/restarts; prepare rollouts, backup/restore, observability, and shared-data security.
 
-**Nguyên tắc:** nếu một tiến trình bị hủy ngay sau một điểm thành công mà hệ thống đã công bố, mọi trạng thái cần thiết để giữ lời hứa đó phải còn tồn tại và truy cập được từ tiến trình thay thế.
+**Rule:** if a process is killed immediately after reporting a point of success, every piece of state required to honor that promise must survive and remain accessible to replacement processes.
 
-## 2. Hai replica, một API, một hợp đồng
+## 2. Two Replicas, One API, One Contract
 
-Giả sử có hai instance Spring Boot đứng sau gateway:
+Suppose two Spring Boot instances sit behind a gateway:
 
 ~~~mermaid
 flowchart TB
@@ -30,14 +30,14 @@ flowchart TB
     G --> B["Orders API · Replica B"]
     A --> DB[("Shared relational database")]
     B --> DB
-    A --> R[("Shared Redis nếu cần")]
+    A --> R[("Shared Redis if needed")]
     B --> R
     DB --> O[("Outbox / durable jobs")]
     O --> W["Worker replicas"]
     W --> X["Payment / Email provider"]
 ~~~
 
-Chuỗi sự kiện dễ gây lỗi:
+Common failure sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -47,54 +47,54 @@ sequenceDiagram
     participant B as Replica B
     participant D as Shared DB
     C->>G: POST /orders + Idempotency-Key: req-42
-    G->>A: Request lần đầu
-    A->>D: BEGIN; ghi order + key; COMMIT
-    D-->>A: COMMIT thành công
-    A--xC: Response 201 thất lạc / client timeout
-    Note over A: Replica A có thể bị restart
-    C->>G: Retry cùng key và payload
-    G->>B: Chọn replica B
-    B->>D: Đọc key/order đã commit
-    D-->>B: Kết quả request đầu
-    B-->>C: Trả kết quả tương ứng, không tạo đơn thứ hai
+    G->>A: First request
+    A->>D: BEGIN; write order + key; COMMIT
+    D-->>A: COMMIT succeeds
+    A--xC: 201 response lost / client timeout
+    Note over A: Replica A may restart
+    C->>G: Retry with same key and payload
+    G->>B: Select replica B
+    B->>D: Read committed key/order
+    D-->>B: First request outcome
+    B-->>C: Replay matching outcome, no second order
 ~~~
 
-Nếu A chỉ ghi idempotency key vào một `HashMap` cục bộ, B không thể biết giao dịch đã hoàn tất. Nếu business operation và idempotency record được ghi **cùng transaction** vào database chia sẻ, B nhận biết kết quả sau commit ngay cả khi A biến mất.
+If A wrote the idempotency key only to a local `HashMap`, B has no way to know the transaction completed. When the business operation and idempotency record commit **in the same transaction** to a shared database, B sees the committed outcome even if A disappears.
 
-Database chia sẻ giúp hai replica **thấy trạng thái đã commit**, nhưng không tự ngăn race condition. Nếu cả hai đọc tồn kho rồi update mà không khóa hoặc điều kiện atomic, cùng một database vẫn có thể bán quá số lượng. **Lưu chung**, **lưu bền** và **nhất quán dưới cạnh tranh** là ba yêu cầu khác nhau.
+A shared database lets both replicas **see committed state**, yet does not automatically prevent race conditions. If both read inventory and then update without locking or an atomic condition, the shared database can still oversell stock. **Shared storage**, **durability**, and **consistency under contention** are three distinct requirements.
 
-## 3. Bốn câu hỏi để phân loại trạng thái
+## 3. Four Questions to Classify State
 
-Với mỗi biến, record, file hoặc message, hãy hỏi:
+For every variable, record, file, or message, ask:
 
-1. **Có mất được không?** Nếu tiến trình chết, có được phép tái tạo từ nguồn khác mà không vi phạm hợp đồng?
-2. **Ai cần thấy?** Chỉ request hiện tại, một replica, mọi replica, worker nền hay một hệ thống ngoài?
-3. **Phải đúng đến mức nào?** Chấp nhận đọc dữ liệu cũ vài giây hay cần uniqueness/atomicity ngay lập tức?
-4. **Sống bao lâu?** Vài millisecond, suốt phiên, đến khi job hoàn tất hay theo hạn lưu trữ?
+1. **Can it be lost?** If the process dies, can it be rebuilt from another source without violating the contract?
+2. **Who needs to see it?** Only the current request, one replica, every replica, background workers, or an external system?
+3. **How fresh/strict must it be?** Is a few seconds of stale reads acceptable, or are immediate uniqueness/atomicity required?
+4. **How long does it live?** Milliseconds, a user session, until job completion, or per retention rules?
 
-| Trạng thái | Thường có thể mất? | Cần chia sẻ? | Nơi lưu phù hợp | Điều phải thiết kế |
+| State | Usually droppable? | Must be shared? | Suitable store | Design requirements |
 | --- | --- | --- | --- | --- |
-| Biến tạm của một request | Có nếu request được retry an toàn | Không | Stack/heap request | Không giữ sau response |
-| Jackson metadata, connection pool | Tái tạo được | Không | Memory mỗi replica | Giới hạn tài nguyên, warm-up |
-| Cache sản phẩm công khai | Có nếu nguồn chính còn | Có thể | Cache local hoặc Redis | TTL, invalidation, stale data |
-| Đơn hàng, số dư, tồn kho, quyền sở hữu | **Không** | **Có** | Transactional database | Constraint, transaction, backup |
-| Idempotency record thao tác ghi | Không trong cửa sổ retry cam kết | Có | Database/durable atomic store | Unique key, fingerprint, result, TTL |
-| Session xác thực dạng stateful | Tùy yêu cầu chính sách phiên | Có nếu request đi nhiều replica | Shared session store | TTL, revoke, HA, cookie |
-| JWT access token tự chứa | Không lưu mỗi access token để verify | Mọi replica cần trust configuration | Token client; key/JWKS quản lý | Issuer, audience, expiry, rotation |
-| Refresh token/revocation state | Thường cần lưu suốt thời hạn hiệu lực | Có | Database/store đủ bền | Rotation atomic, replay detection |
-| Job đã nhận và hứa xử lý | **Không** | Worker nào cũng có thể nhận | DB job table / durable broker | Claim/lease, retry, idempotency |
-| Event phải publish sau commit | **Không** | Có | Outbox trong DB transaction | Publish retry, consumer dedup |
-| Kết nối WebSocket/TCP hiện tại | Không thể giữ socket qua restart | Không dưới dạng socket sống | Memory replica sở hữu kết nối | Reconnect, resubscribe, shared pub/sub |
-| Tiến độ phải đọc sau restart | Không được mất nếu đã hứa bền | Có | Database/object storage | Version, status, quyền truy cập |
-| Counter rate limit tạm thời | Tùy rủi ro/chính sách | Thường | Redis atomic + TTL/gateway quota | Mức chính xác, clock, TTL |
-| Lock/lease điều phối | Có thể hết hạn và cấp lại | Có | DB/Redis/coordinator | Fencing, renew, failover |
-| Metrics gauge, log buffer | Thường tái tạo hoặc xuất ngoài | Không | Per-replica collector | Không làm source of truth nghiệp vụ |
+| Per-request temporary variables | Yes if request retries safely | No | Request stack/heap | Discard after response |
+| Jackson metadata, connection pools | Regenerable | No | Per-replica memory | Resource caps, warm-up |
+| Public product catalog cache | Yes if primary source remains | Optional | Local cache or Redis | TTL, invalidation, stale bounds |
+| Orders, balances, stock, ownership | **No** | **Yes** | Transactional database | Constraints, transactions, backups |
+| Write operation idempotency records | No within promised retry window | Yes | Database/durable atomic store | Unique key, fingerprint, outcome, TTL |
+| Stateful auth sessions | Depends on session policy | Yes across replicas | Shared session store | TTL, revocation, HA, cookies |
+| Self-contained JWT access tokens | No per-token store needed to verify | All replicas share trust config | Client token; managed keys/JWKS | Issuer, audience, expiry, rotation |
+| Refresh tokens/revocation state | Usually persisted for lifetime | Yes | Durable database/store | Atomic rotation, replay detection |
+| Accepted promised jobs | **No** | Any worker may pick up | DB job table / durable broker | Claim/lease, retries, idempotency |
+| Post-commit events to publish | **No** | Yes | Outbox inside DB transaction | Publish retries, consumer dedup |
+| Active WebSocket/TCP sockets | Cannot survive restart as live socket | Not as a live socket | Connection-owning replica memory | Reconnect, resubscribe, shared pub/sub |
+| Progress readable after restart | Must not be lost if promised durable | Yes | Database/object storage | Versioning, status, access control |
+| Ephemeral rate-limit counters | Depends on risk/policy | Typically | Atomic Redis + TTL / gateway quota | Precision bounds, clock, TTL |
+| Coordination locks/leases | Can expire and be reissued | Yes | DB/Redis/coordinator | Fencing, renewal, failover |
+| Metric gauges, log buffers | Regenerable or exported | No | Per-replica collector | Never act as business source of truth |
 
-Không có đáp án “mọi thứ đưa vào Redis” hoặc “mọi thứ phải nằm trong SQL”. Hệ thống cần **source of truth** rõ ràng cho từng loại trạng thái và mức cam kết tương ứng.
+There is no blanket answer like "put everything in Redis" or "put everything in SQL". Every system needs a clear **source of truth** per state type matching its guarantees.
 
-## 4. REST stateless không có nghĩa không dùng state
+## 4. Stateless REST Does Not Mean Zero State
 
-**Stateless request** trong REST nghĩa là request chứa đủ ngữ cảnh để server hiểu và xử lý, thay vì dựa vào hội thoại không chuyển đi giữa request. Nó **không** cấm lưu resource trong database hoặc lưu state phục vụ bảo mật theo thiết kế.
+**Stateless requests** in REST mean each request carries enough context for the server to understand and process it, rather than relying on untransmitted conversational state between requests. It does **not** forbid storing resources in databases or maintaining intentionally designed security state.
 
 ~~~http
 GET /api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f HTTP/1.1
@@ -102,21 +102,21 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Replica nào cũng xác minh token, kiểm tra quyền và đọc `order` từ database. Đơn hàng là **resource state lưu bền**, còn xác thực đi kèm mỗi request. Không cần object `CurrentConversation` riêng trên A để B biết người dùng đang làm gì.
+Any replica verifies the token, checks permissions, and reads the `order` from the database. The order is **durable resource state**, while authentication travels with every request. Replica B needs no local `CurrentConversation` object from A to know what the user is doing.
 
-Trong ứng dụng dùng session cookie, HTTP request mang session ID, còn thông tin phiên có thể nằm ở **server-side session store** dùng chung. Đây là lựa chọn kiến trúc hợp lệ, miễn là có session TTL, bảo mật cookie và khả năng truy cập từ nhiều replica. Không được suy luận rằng cứ gọi endpoint là “REST API” thì tắt CSRF an toàn nếu browser tự đính cookie xác thực.
+In session-cookie applications, the HTTP request carries a session ID while session data lives in a **shared server-side session store**. This is a valid architecture provided session TTLs, cookie security, and multi-replica access are in place. Never assume calling something a "REST API" makes disabling CSRF safe when browsers automatically attach auth cookies.
 
-### 4.1. Sticky session không phải tính bền vững
+### 4.1. Sticky Sessions Are Not Durability
 
-Load balancer có thể cố đưa client luôn đến replica A (session affinity). Điều đó chỉ **giảm tần suất** gặp request khác replica; không bảo vệ trước A crash/restart, rolling deployment, autoscaling scale-in, multi-zone failover hoặc client đổi network path. Sticky session có thể tối ưu locality nhưng **không biến biến Java, local disk hay session memory thành durable shared state**.
+A load balancer may attempt to route a client consistently to replica A (session affinity). That merely **reduces how often** requests switch replicas; it does not protect against A crashing/restarting, rolling deployments, autoscaling scale-in, multi-zone failovers, or clients changing network paths. Sticky sessions can improve cache locality, but **never turn Java fields, local disks, or in-memory sessions into durable shared state**.
 
-## 5. Những trạng thái nghiệp vụ bắt buộc lưu bền
+## 5. Business State That Must Be Durably Persisted
 
-### 5.1. Resource và constraint trong một database
+### 5.1. Resources and Constraints in a Database
 
-Với `POST /api/v1/orders`, trạng thái lưu lâu dài thường gồm đơn hàng, item, tenant, customer, reservation tồn kho, record idempotency trong cửa sổ retry, outbox event khi cần và audit nghiệp vụ theo yêu cầu. Các record cần định danh ổn định, constraint và migration. `synchronized` trong một JVM không thay thế được unique constraint ở database.
+For `POST /api/v1/orders`, long-lived state typically covers orders, line items, tenants, customers, stock reservations, idempotency records over the retry window, outbox events where needed, and business audits. Records need stable identifiers, constraints, and migrations. `synchronized` in one JVM cannot replace database unique constraints.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -150,11 +150,11 @@ CREATE TABLE api_idempotency (
 );
 ~~~
 
-Đây là schema rút gọn; production cần khóa ngoại, index cho tra cứu/cleanup, constraint trạng thái và retention. `expires_at` **không tự xóa row** trong PostgreSQL; cần job cleanup an toàn. `request_hash` phải đại diện cho payload đã chuẩn hóa theo hợp đồng (đừng hash JSON raw mà quên key order/format); không lưu request body nhạy cảm chỉ để kiểm tra trùng nếu hash đáp ứng.
+This is a simplified schema; production needs foreign keys, indexes for lookup/cleanup, status constraints, and retention policies. `expires_at` **does not auto-delete rows** in PostgreSQL; add a safe cleanup job. `request_hash` should represent a canonicalized payload per contract (do not hash raw JSON ignoring key order/formatting); avoid storing sensitive request bodies just for dedup when a hash suffices.
 
-### 5.2. Nhiều replica cùng ghi phải dùng atomic update
+### 5.2. Concurrent Writers Across Replicas Need Atomic Updates
 
-Ví dụ tồn kho chỉ còn một sản phẩm; A và B đồng thời yêu cầu giữ một đơn vị. Đoạn code Java sau dễ gặp race:
+Suppose one unit of stock remains; A and B concurrently try to reserve one unit. This Java code has a race condition:
 
 ~~~java
 Inventory stock = repository.findBySkuId(skuId).orElseThrow();
@@ -164,7 +164,7 @@ if (stock.getAvailable() > 0) {
 }
 ~~~
 
-Cả hai transaction có thể đọc `available=1` trước khi một transaction ghi. Thay bằng atomic conditional update trong database:
+Both transactions can read `available=1` before either writes. Replace with an atomic conditional database update:
 
 ~~~sql
 UPDATE inventory
@@ -174,30 +174,30 @@ UPDATE inventory
    AND available >= :quantity;
 ~~~
 
-Phải kiểm tra **số row cập nhật**: một row nghĩa là giữ thành công; không row nào nghĩa là không tìm thấy, sai tenant hoặc không đủ hàng. Với số lượng dương, constraint và điều kiện atomic giúp không trừ âm ngay cả khi nhiều process tranh nhau. Chọn isolation/locking phù hợp database thật; các bất biến bao phủ nhiều row có thể cần `@Version`, row lock hoặc isolation cao hơn.
+Check the **updated row count**: one row means reservation succeeded; zero rows means not found, wrong tenant, or insufficient stock. With positive quantities, constraints and atomic predicates prevent negative stock even across competing processes. Pick isolation/locking suited to your real database; multi-row invariants may need `@Version`, row locks, or stricter isolation levels.
 
-### 5.3. @Transactional không tạo transaction xuyên dịch vụ
+### 5.3. @Transactional Does Not Span Across Services
 
-Trong Spring Boot, `@Transactional` bao phủ thao tác tham gia cùng transaction manager/database. Nó không tự rollback email, HTTP charge hoặc message broker bên ngoài:
+In Spring Boot, `@Transactional` covers operations enlisted with the same transaction manager/database. It does not automatically roll back emails, HTTP charges, or external message brokers:
 
 ~~~java
 @Transactional
 public OrderReceipt placeOrder(CreateOrder command) {
-    // Atomic update tồn kho trong database.
-    // INSERT đơn hàng trong cùng transaction.
-    // INSERT outbox event trong cùng transaction.
-    // Return để Spring proxy commit trước khi controller trả HTTP.
+    // Atomic inventory update in database.
+    // INSERT order in same transaction.
+    // INSERT outbox event in same transaction.
+    // Return so Spring proxy commits before controller emits HTTP.
 }
 ~~~
 
-Gọi method transactional qua Spring proxy, không dựa vào self-invocation; `save/flush` khác `commit`. Giữ transaction ngắn, không chờ provider chậm trong khi giữ connection/lock. Nếu nghiệp vụ đi qua nhiều dịch vụ, định nghĩa workflow bền vững với trạng thái trung gian và thao tác bù/idempotent.
+Invoke transactional methods through the Spring proxy rather than self-invocation; `save/flush` differs from `commit`. Keep transactions short, never waiting on slow providers while holding connections/locks. When workflows span services, define durable workflows with intermediate states and compensating/idempotent actions.
 
-## 6. Idempotency phải hoạt động giữa các replica
+## 6. Idempotency Must Work Across Replicas
 
-Một lỗi điển hình:
+A classic mistake:
 
 ~~~java
-// SAI: chỉ tồn tại trong một JVM và mất sau restart.
+// WRONG: exists only in one JVM and disappears on restart.
 private final Set<String> seenKeys =
     ConcurrentHashMap.newKeySet();
 
@@ -206,20 +206,20 @@ boolean firstTime(String key) {
 }
 ~~~
 
-Hai replica có hai set khác nhau. Ngay cả một JVM, `seenKeys.add` và ghi đơn hàng không atomic. Nếu thêm key xong process chết trước commit, retry bị chặn sai; nếu DB commit nhưng response mất, retry đến B tạo đơn thứ hai.
+Two replicas maintain two independent sets. Even inside one JVM, `seenKeys.add` and order persistence are not atomic. If the key is added and the process crashes before commit, retries get falsely rejected; if the DB commits and the response drops, retrying against B creates a second order.
 
-Một thiết kế đúng xác định:
+A sound design specifies:
 
-1. **Namespace:** `tenantId + callerId + operation + Idempotency-Key`, không cho caller chiếm key của người khác.
-2. **Fingerprint:** cùng key nhưng payload/action khác bị từ chối (thường `409 Conflict` theo contract).
-3. **Atomic commit:** business resource và kết quả idempotency ghi cùng đơn vị commit, hoặc durable state machine có recovery.
-4. **Concurrent duplicate:** chỉ một request thực thi nghiệp vụ, request khác chờ/đọc kết quả/từ chối có kiểm soát.
-5. **Result replay:** trả kết quả tương ứng, không nhầm “thấy key” với “đã thành công”.
-6. **TTL/retention:** giữ ít nhất bằng cửa sổ retry đã cam kết; xác định rõ hành vi khi key hết hạn.
+1. **Namespace:** `tenantId + callerId + operation + Idempotency-Key`, preventing callers from hijacking another's keys.
+2. **Fingerprint:** same key with different payload/action is rejected (typically `409 Conflict` per contract).
+3. **Atomic commit:** business resource and idempotency record commit atomically, or via a durable state machine with recovery.
+4. **Concurrent duplicates:** only one request executes the business work; concurrent peers wait/read outcome/fail cleanly.
+5. **Result replay:** replay the corresponding outcome without confusing "key seen" with "succeeded".
+6. **TTL/retention:** retain at least for the promised retry window; define behavior after key expiry.
 
-### 6.1. Ví dụ transaction idempotent với PostgreSQL
+### 6.1. Idempotent Transaction Example with PostgreSQL
 
-Giả định `tenantId` và `callerId` đã được xác minh từ authentication, `quantity > 0` được validate, mọi thao tác ghi dùng **một PostgreSQL**. Helper `fingerprints.sha256Canonical(command)` tạo hash hex của payload canonical ổn định.
+Assume `tenantId` and `callerId` are authenticated, `quantity > 0` is validated, and writes target **one PostgreSQL database**. Helper `fingerprints.sha256Canonical(command)` produces a stable hex hash of the canonical payload.
 
 ~~~java
 @Service
@@ -311,32 +311,32 @@ public record ExistingResult(String requestHash,
                              String state, UUID orderId) {}
 ~~~
 
-`Fingerprints` và các exception là thành phần giả định. Cần import `JdbcTemplate`, `@Transactional`, `UUID` cùng cấu hình Spring. Code minh họa **PostgreSQL-specific**, không áp dụng nguyên văn mọi database. Một transaction ghi `PROCESSING` rồi cập nhật `SUCCEEDED` **trước commit**, nên nếu process chết đang thực thi, toàn bộ reservation, order và idempotency row rollback. Request đồng thời cùng unique key có thể đợi transaction đầu commit/rollback ngay tại unique index; cần database/HTTP timeout và integration test concurrency.
+`Fingerprints` and the exceptions are illustrative placeholders. Imports (`JdbcTemplate`, `@Transactional`, `UUID`) and Spring configuration are required. The SQL is **PostgreSQL-specific**, not portable verbatim to every database. One transaction inserts `PROCESSING` and updates to `SUCCEEDED` **before commit**, so if the process crashes mid-flight, reservation, order, and idempotency row all roll back. Concurrent requests with the same unique key wait on the unique index until the first commits or rolls back; add DB/HTTP timeouts and concurrency integration tests.
 
-Sau commit, retry đọc `SUCCEEDED` và dùng ID cũ. Nếu hợp đồng yêu cầu replay **chính xác HTTP status/header/body**, cần lưu hoặc dựng lại kết quả theo version tương ứng. Nếu request đầu commit rồi response serialize lỗi, client vẫn có thể retry an toàn.
+After commit, retries read `SUCCEEDED` and return the existing ID. If the contract requires replaying the **exact HTTP status/headers/body**, store or reconstruct versioned responses. If the first request committed and response serialization failed, the client can still retry safely.
 
-**Giới hạn ví dụ:** chưa xử lý mọi lỗi/constraint, TTL cleanup, response snapshot, payment và outbox. Với workflow kéo dài qua **nhiều transaction**, một record `PROCESSING` đã commit có thể tồn tại lâu: cần lease/heartbeat/recovery và job state machine. Không thể chỉ trông vào transaction trong code trên.
+**Example limitations:** omits exhaustive error/constraint handling, TTL cleanup, response snapshots, payments, and outboxes. For workflows spanning **multiple transactions**, a committed `PROCESSING` row can linger: add leases/heartbeats/recovery and a job state machine rather than relying solely on the transaction above.
 
-### 6.2. Redis có thể dùng cho idempotency không?
+### 6.2. Can Redis Be Used for Idempotency?
 
-Redis hỗ trợ thao tác atomic như `SET key value NX EX ...`, script và TTL, phù hợp cho lock ngắn hoặc cache kết quả có thời hạn. Nhưng nếu Redis cache evict hoặc mất dữ liệu **trong khi đơn đã commit ở SQL**, retry có thể tạo hiệu ứng trùng. Nếu API cam kết không trùng trong một cửa sổ, **độ bền và consistency của idempotency store phải đáp ứng cam kết ấy**.
+Redis provides atomic primitives like `SET key value NX EX ...`, scripts, and TTLs, suitable for short locks or expiring result caches. Yet if Redis evicts keys or loses data **while the order already committed in SQL**, retries can duplicate side effects. Whenever an API promises deduplication over a window, **the idempotency store's durability and consistency must match that guarantee**.
 
-Redis với AOF/RDB, replica và failover vẫn có cửa sổ mất dữ liệu phụ thuộc cấu hình, eviction và kiểu xác nhận. Redis cluster **không tạo transaction atomic tự động với PostgreSQL**. Nếu dùng Redis làm nơi ghi tạm, phải có business unique/dedup ở nguồn dữ liệu hoặc một quy trình recovery đã được kiểm thử.
+Redis with AOF/RDB, replicas, and failover still carries data-loss windows depending on configuration, eviction, and write acknowledgments. A Redis cluster **does not participate automatically in atomic transactions with PostgreSQL**. If using Redis as a fast write-aside cache, maintain business uniqueness/dedup at the primary data source or a tested recovery workflow.
 
-## 7. Session, JWT và trạng thái xác thực
+## 7. Sessions, JWTs, and Authentication State
 
-### 7.1. Session server-side cần chia sẻ khi request đến nhiều replica
+### 7.1. Server-Side Sessions Must Be Shared Across Replicas
 
-Nếu session cookie `JSESSIONID` trỏ tới session nằm trong memory A, request tới B có thể bị coi là chưa đăng nhập. Các lựa chọn:
+If a `JSESSIONID` cookie points to a session held in A's memory, requests hitting B appear unauthenticated. Options:
 
-- **Spring Session** dùng Redis cho phép nhiều replica tra cứu cùng phiên, nhưng cần đánh giá TTL, HA/persistence, network và bảo vệ dữ liệu.
-- JDBC-backed session nếu cần durability/consistency khác và chấp nhận chi phí truy vấn.
-- JWT access token tự chứa khi phù hợp; replica nào cũng kiểm được chữ ký/issuer/audience/expiry, nhưng refresh/revocation vẫn có thể cần shared state.
+- **Spring Session** backed by Redis lets multiple replicas read the same session, though TTL, HA/persistence, networking, and data protection must be evaluated.
+- JDBC-backed sessions when different durability/consistency guarantees are desired and query cost is acceptable.
+- Self-contained JWT access tokens when appropriate; any replica verifies signature/issuer/audience/expiry, though refresh/revocation may still need shared state.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~yaml
-# Các property/auto-configuration cụ thể tùy Spring Boot/Spring Session.
+# Exact properties/auto-configuration depend on Spring Boot/Spring Session versions.
 spring:
   data:
     redis:
@@ -346,15 +346,15 @@ spring:
     timeout: 30m
 ~~~
 
-Cần khai báo dependency Spring Session Data Redis tương ứng và **integration test hai process** với cùng store. Chỉ cấu hình kết nối Redis chưa bảo đảm Spring Session đã được bật. Bảo vệ connection/ACL/namespace, session TTL, rotation và cookie `Secure`, `HttpOnly`, `SameSite` phù hợp; API dùng cookie xác thực cho thao tác ghi vẫn cần CSRF protection.
+Declare the corresponding Spring Session Data Redis dependency and run **two-process integration tests** against the shared store. Configuring Redis connection settings alone does not prove Spring Session is active. Protect connections/ACLs/namespaces, enforce session TTLs, rotation, and proper `Secure`, `HttpOnly`, and `SameSite` cookie flags; cookie-authenticated write APIs still require CSRF protection.
 
-### 7.2. JWT không loại bỏ mọi state
+### 7.2. JWTs Do Not Eliminate All State
 
-JWT có thể được verify ở mọi replica nếu các instance chia sẻ issuer/JWKS và trust policy. Logout tức thì, refresh-token rotation, phát hiện tái sử dụng token hoặc revoke tài khoản có thể cần state dùng chung. Có thể dùng access token ngắn hạn và revoke ở tầng refresh, hoặc shared revocation store. Đừng tạo secret ký JWT ngẫu nhiên mới trên mỗi replica rồi mong token luôn hợp lệ giữa các instance. Rotation cần kế hoạch chồng lấn khóa, `kid`, JWKS và rollback version cũ/mới.
+Any replica can verify JWTs when instances share issuer/JWKS and trust policies. Immediate logout, refresh-token rotation, token reuse detection, or account revocation still often require shared state. Use short-lived access tokens with revocation at the refresh layer or a shared revocation store. Never generate a fresh random JWT signing secret on each replica expecting tokens to validate across instances. Key rotation requires an overlap window, `kid`, JWKS, and old/new rollback plans.
 
-## 8. Job bất đồng bộ, outbox và HTTP 202
+## 8. Asynchronous Jobs, Outboxes, and HTTP 202
 
-Đoạn code dễ gây mất việc:
+Code prone to losing work:
 
 ~~~java
 @PostMapping("/api/v1/reports")
@@ -364,11 +364,11 @@ ResponseEntity<Void> generateReport(@RequestBody ReportRequest request) {
 }
 ~~~
 
-Code chỉ đặt task vào executor cục bộ. Nếu A bị terminate sau khi trả `202 Accepted` nhưng trước khi task chạy, job biến mất; nếu process chết giữa tác vụ, kết quả dở dang. B không có record để tra cứu trạng thái.
+This merely submits a task to a local executor. If A terminates after returning `202 Accepted` before the task runs, the job disappears; if the process dies mid-task, partial output remains. B has no record to report status.
 
-### 8.1. 202 cần trạng thái job được ghi bền
+### 8.1. 202 Requires Durably Persisted Job State
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~http
 POST /api/v1/reports HTTP/1.1
@@ -385,7 +385,7 @@ Cache-Control: no-store
 {"jobId":"52a1e9d0-4397-4885-912f-6604c9ce01b2","status":"QUEUED"}
 ~~~
 
-Sau khi ghi job/transaction commit, bất kỳ replica nào cũng có thể phục vụ:
+Once the job/transaction commits, any replica can serve:
 
 ~~~http
 GET /api/v1/report-jobs/52a1e9d0-4397-4885-912f-6604c9ce01b2 HTTP/1.1
@@ -397,29 +397,29 @@ Content-Type: application/json
 {"jobId":"52a1e9d0-4397-4885-912f-6604c9ce01b2","status":"RUNNING"}
 ~~~
 
-Kiểm tra principal/tenant cho job và kết quả tải xuống. `202` nghĩa **đã chấp nhận xử lý**, không có nghĩa công việc hoàn tất. Nếu không commit được durable job thì trả lỗi, không báo `202` giả.
+Verify principal/tenant on both the job and any downloadable artifact. `202` means **accepted for processing**, not completed. If the durable job fails to commit, return an error—never return a false `202`.
 
-### 8.2. Claim/lease khi nhiều worker cùng đọc queue
+### 8.2. Claim/Lease When Multiple Workers Poll a Queue
 
-Hai worker không được cùng `SELECT first READY job` rồi xử lý trước khi một worker update. Có thể dùng PostgreSQL `FOR UPDATE SKIP LOCKED` trong transaction ngắn để claim job, gắn `lease_until`/`owner` rồi commit. Phần xử lý lâu chạy ngoài transaction claim. Nếu worker chết, lease hết hạn và job được nhận lại.
+Two workers must never concurrently `SELECT` the same `READY` job before either updates it. Use PostgreSQL `FOR UPDATE SKIP LOCKED` in a short transaction to claim a job, set `lease_until`/`owner`, and commit. Execute long work outside the claim transaction. If a worker dies, its lease expires and the job is reclaimed.
 
-**Lease không đồng nghĩa exactly-once**. Worker A bị pause, hết lease, B nhận lại và xử lý, sau đó A tiếp tục: cả hai có thể tác động lên output. Với side effect cần idempotency/dedup theo job ID hoặc **fencing token** tăng đơn điệu mà resource đích kiểm tra. Chỉ kiểm tra Redis lock ở thời điểm bắt đầu không đủ cho thao tác kéo dài.
+**Leases do not equal exactly-once.** Worker A pauses, its lease expires, B claims and runs the job, and then A resumes: both can mutate the output. Side-effecting jobs need job-ID idempotency/deduplication or monotonically increasing **fencing tokens** verified by the target resource. Checking a Redis lock only at the start is insufficient for long-running work.
 
-### 8.3. Transactional outbox bảo vệ event sau commit
+### 8.3. Transactional Outbox Protects Post-Commit Events
 
-Tránh:
+Avoid:
 
 ~~~java
 orderRepository.save(order);
 messageBroker.publish(new OrderCreated(order.id()));
-// Một phía có thể thành công khi phía kia thất bại.
+// One side can succeed while the other fails.
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~mermaid
 flowchart LR
-    H["POST /orders"] --> T["Một DB transaction"]
+    H["POST /orders"] --> T["Single DB transaction"]
     T --> A["INSERT order"]
     T --> B["INSERT outbox event"]
     A --> C["COMMIT"]
@@ -429,28 +429,28 @@ flowchart LR
     Q --> U["Idempotent consumer"]
 ~~~
 
-Business row và outbox row cùng commit. Worker sau đó publish rồi mark sent. Nếu worker crash **sau broker nhận event nhưng trước khi mark sent**, có thể publish lại; consumer cần dedup. Outbox ngăn mất **ý định publish** khi DB đã commit, nhưng không tự bảo đảm exactly-once effect trên mọi hệ thống.
+Business row and outbox row commit together. A worker then publishes and marks the row sent. If the worker crashes **after the broker receives the event but before marking sent**, it may republish; consumers must deduplicate. An outbox prevents losing **publish intent** once the DB commits, though it does not magically deliver exactly-once effects end-to-end.
 
-Với Kafka/RabbitMQ, phải hiểu broker ack, replication, retention, consumer offset và redelivery. “Queue durable” không tự bảo đảm mọi message được lưu nếu publisher không xác nhận hoặc failover theo cấu hình không đủ an toàn.
+With Kafka/RabbitMQ, understand broker acks, replication, retention, consumer offsets, and redelivery. A "durable queue" does not guarantee every message survives if publishers skip acks or failover settings allow data loss.
 
-## 9. Upload, export và object storage
+## 9. Uploads, Exports, and Object Storage
 
-Không nên ghi file khách hàng vào `/tmp` trong container rồi trả URL `/files/123` và mong mọi replica đọc được. Local disk của Pod thường không có nghĩa là shared durable storage; restart/reschedule/đổi node có thể làm file biến mất.
+Never write customer files to container `/tmp`, return `/files/123`, and expect other replicas to read them. Local Pod disk is rarely shared durable storage; restarts, rescheduling, or node swaps erase files.
 
-Thiết kế upload:
+Upload design:
 
-1. Nhận `POST /api/v1/uploads` với xác thực, quyền, validation và giới hạn kích thước.
-2. Ghi blob vào object storage hoặc kho bền phù hợp, xác minh hoàn tất và checksum nếu cần.
-3. Ghi DB metadata (owner, tenant, object key, hash, size, scan status, retention).
-4. Chỉ công bố `READY` khi object đã ghi xong và vượt kiểm tra cần thiết.
-5. Khi client tải qua replica khác, kiểm tra quyền rồi stream/proxy hoặc cấp signed URL ngắn hạn.
-6. Có cleanup object mồ côi và reconciliation metadata vì DB và object store thường **không có transaction atomic chung**.
+1. Receive `POST /api/v1/uploads` with authentication, authorization, validation, and size caps.
+2. Stream blob to object storage or an appropriate durable store, verifying completion and checksums as needed.
+3. Persist DB metadata (owner, tenant, object key, hash, size, scan status, retention).
+4. Mark `READY` only after the object is written and passes required checks.
+5. When clients download via any replica, enforce permissions and stream/proxy or issue short-lived signed URLs.
+6. Run orphan-object cleanup and metadata reconciliation because DB and object stores typically **lack cross-store atomic transactions**.
 
-Chọn DB cho metadata/trạng thái workflow; object store cho blob. Không đưa thông tin nhạy cảm vào object key dễ đoán; signed URL cũng là credential có thời hạn, cần HTTPS và tránh ghi nguyên URL vào log/Referer.
+Use the DB for metadata/workflow state and object storage for blobs. Avoid predictable or sensitive data in object keys; signed URLs act as time-limited credentials requiring HTTPS and redaction from logs and `Referer` headers.
 
-## 10. Cache, rate limit và lock dùng chung tạm thời
+## 10. Caches, Rate Limits, and Ephemeral Shared Locks
 
-Không phải mọi state cần bền như đơn hàng. Ví dụ cache:
+Not all state needs order-level durability. Cache example:
 
 ~~~java
 @Cacheable(cacheNames = "catalog", key = "#skuId")
@@ -459,51 +459,51 @@ public CatalogItem findCatalogItem(UUID skuId) {
 }
 ~~~
 
-Cache local trên A/B có thể chứa phiên bản hơi khác nhau; nếu độ cũ chấp nhận được, điều đó hợp lệ. Muốn cập nhật giá đồng thời, cần version/TTL/invalidation hoặc cache dùng chung được thiết kế đúng. Redis không xóa được mọi stale cache vì CDN, browser và cache client cũng có thể giữ response.
+Local caches on A and B can hold slightly different versions; when bounded staleness is acceptable, that is fine. For synchronized price updates, use versioning/TTLs/invalidation or properly designed shared caches. Redis alone does not clear all stale caches because CDNs, browsers, and HTTP clients can also cache responses.
 
-### 10.1. Cache key phải chứa ngữ cảnh bảo mật
+### 10.1. Cache Keys Must Include Security Context
 
-Nếu `GET /api/v1/orders` thay đổi theo tenant, principal, scope, locale hoặc field permission, key chỉ là `"/api/v1/orders"` có thể lộ dữ liệu xuyên tenant. Key phải phụ thuộc **đầy đủ các input thay đổi representation**, có TTL/invalidation. Không cache raw response có `Authorization` như tài sản public nếu contract không cho phép; `Cache-Control`/`Vary` cần đúng.
+If `GET /api/v1/orders` varies by tenant, principal, scope, locale, or field permissions, keying solely on `"/api/v1/orders"` leaks data across tenants. Keys must include **every input affecting the representation**, paired with TTLs/invalidation. Never cache `Authorization`-bearing private responses as public assets unless contractually permitted; align `Cache-Control` and `Vary`.
 
-### 10.2. Rate limit chia sẻ nhưng không là business ledger
+### 10.2. Shared Rate Limits Are Not Business Ledgers
 
-Nếu mỗi replica giới hạn 100 request/phút riêng, với 3 replica user có thể được phục vụ khoảng 300 request/phút. Nếu quota toàn cụm, dùng token bucket/counter **atomic chung** ở gateway/Redis/dịch vụ quota, TTL theo cửa sổ và chính sách khi store lỗi.
+If each replica caps at 100 requests/min locally, 3 replicas allow roughly 300 requests/min. For cluster-wide quotas, use **shared atomic** token buckets/counters at the gateway, Redis, or quota service, with window TTLs and store-failure policies.
 
-Quota để giảm abuse có thể chấp nhận sai số khi failover; quota **tính tiền hoặc bảo đảm hợp đồng** cần record bền và reconciliation. Không coi Redis counter có TTL/eviction là sổ cái thanh toán.
+Abuse-prevention quotas may tolerate slight inaccuracy during failovers; **billed quotas or contractual limits** require durable records and reconciliation. Never treat an evictable Redis counter with a TTL as a billing ledger.
 
-### 10.3. Lock chỉ là điều phối
+### 10.3. Locks Are Coordination Only
 
-`synchronized`, `ReentrantLock` và `Semaphore` chỉ phối hợp trong một JVM. DB row lock, Redis lease hoặc coordinator giúp điều phối nhiều replica, nhưng cần namespace, TTL, renewal, recovery khi network partition, và **fencing/idempotency/constraint** nếu holder cũ có thể tiếp tục sau khi mất lease. Nếu một `UPDATE ... WHERE status='PENDING'` atomic là đủ, không nhất thiết phải xây distributed lock riêng.
+`synchronized`, `ReentrantLock`, and `Semaphore` coordinate within a single JVM. DB row locks, Redis leases, or coordinators coordinate across replicas, requiring namespaces, TTLs, renewals, network-partition recovery, and **fencing/idempotency/constraints** in case a paused holder resumes after losing its lease. When an atomic `UPDATE ... WHERE status='PENDING'` suffices, avoid building a separate distributed lock.
 
-## 11. WebSocket/SSE: kết nối sống không thể copy
+## 11. WebSocket/SSE: Live Connections Cannot Be Copied
 
-WebSocket kết nối tới replica cụ thể; socket TCP và subscription in-memory không thể được “chuyển nguyên vẹn” sang B khi A chết. Hệ thống cần:
+A WebSocket connects to a specific replica; TCP sockets and in-memory subscriptions cannot simply be "moved" to B when A dies. Systems need:
 
-1. Client reconnect với backoff, xác thực lại và resubscribe.
-2. Nếu cần không mất event, lưu **event history/cursor** bền vững và hỗ trợ resume.
-3. Phát event đến replica sở hữu kết nối qua pub/sub hoặc event bus chung; không chỉ qua map sessions của A.
-4. Phân biệt pub/sub ephemeral với durable message log; client offline có thể bỏ lỡ event.
+1. Clients reconnecting with backoff, re-authenticating, and resubscribing.
+2. Durable **event history/cursors** and resume support if events must not be missed.
+3. Event fan-out to the connection-owning replica via shared pub/sub or an event bus rather than A's local session map.
+4. Separation between ephemeral pub/sub and durable message logs; offline clients can miss ephemeral broadcasts.
 
-SSE tương tự: `Last-Event-ID` ở client không có nghĩa server tự có event history. Nếu cần resume đúng, phải có event log, cursor và retention. Kiểm tra quyền tenant/room trên mọi subscription và event, kể cả khi qua bus.
+SSE is similar: client `Last-Event-ID` does not magically give servers event history. Reliable resume requires an event log, cursors, and retention. Enforce tenant/room authorization on every subscription and event, even across a shared bus.
 
-## 12. Rolling update và scale-in an toàn
+## 12. Safe Rolling Updates and Scale-In
 
-Khi thay đổi số replica, trạng thái phải chịu được:
+As replica counts change, state must tolerate:
 
-- **Rolling update:** version N/N+1 cùng đọc ghi schema, session, job/event payload trong giai đoạn chuyển tiếp.
-- **Crash/restart:** local cache, thread/task, socket biến mất; durable records có thể được xử lý tiếp.
-- **Scale-in:** ngừng nhận request mới, kết thúc request đang chạy trong ngân sách, nhường lease job/cho retry.
-- **Zone failure:** shared database, broker và session store cũng cần HA/failover chứ không chỉ API.
-- **Network partition:** tránh nhiều worker đều tin mình là leader; invariants phải được bảo vệ tại source of truth.
+- **Rolling updates:** versions N and N+1 concurrently read/write schemas, sessions, and job/event payloads during transition.
+- **Crashes/restarts:** local caches, threads/tasks, and sockets vanish; durable records remain processable.
+- **Scale-in:** stop accepting new requests, finish active ones within budget, release or allow job leases to retry.
+- **Zone failures:** shared DBs, brokers, and session stores also need HA/failover, not just the API tier.
+- **Network partitions:** prevent split-brain multiple workers believing they are leader; protect invariants at the source of truth.
 
-### 12.1. Readiness, liveness, startup và graceful shutdown
+### 12.1. Readiness, Liveness, Startup, and Graceful Shutdown
 
-- **Readiness:** Pod có thể nhận request mới không? Endpoint/proxy cập nhật theo thời gian, không tức thời tuyệt đối.
-- **Liveness:** ứng dụng có cần restart không? Đừng dùng lỗi DB thoáng qua làm liveness fail gây restart hàng loạt.
-- **Startup:** cho phép khởi động/warm-up đủ thời gian trước khi liveness can thiệp.
-- **Graceful shutdown:** ngừng tiếp nhận việc mới và cho request có thời gian kết thúc, đồng thời xử lý lease job có chủ đích.
+- **Readiness:** can this Pod accept new requests? Endpoint/proxy updates take time, never instant.
+- **Liveness:** does the app need restarting? Never fail liveness on transient DB blips causing mass restarts.
+- **Startup:** allow sufficient boot/warm-up time before liveness intervenes.
+- **Graceful shutdown:** stop accepting new work and let in-flight requests finish while handling job leases deliberately.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 server:
@@ -524,81 +524,81 @@ management:
         include: health
 ~~~
 
-30 giây chỉ minh họa; cần phối hợp `terminationGracePeriodSeconds` của Kubernetes, gateway timeout, thời gian request và worker lease. **Graceful shutdown không làm task trong RAM thành durable**. Bảo vệ management endpoint bằng network/auth; readiness OK không chứng minh queue không backlog.
+30 seconds is illustrative; align with Kubernetes `terminationGracePeriodSeconds`, gateway timeouts, request durations, and worker leases. **Graceful shutdown does not make in-RAM tasks durable.** Protect management endpoints via network/auth; readiness UP does not guarantee zero queue backlog.
 
-### 12.2. Schema migration tương thích khi hai phiên bản cùng chạy
+### 12.2. Compatible Schema Migrations While Two Versions Coexist
 
-Nếu N+1 đổi kiểu `status` và xóa cột cũ trước khi N dừng, N có thể lỗi. Dùng **expand-and-contract**:
+If N+1 changes `status`'s type and drops the old column before N stops, N breaks. Use **expand-and-contract**:
 
-1. Mở rộng schema mà version cũ vẫn đọc/ghi được.
-2. Deploy code tương thích dữ liệu cũ/mới; nếu dual-write, xác định một nguồn sự thật.
-3. Backfill có thể resume, idempotent và đo được tiến độ.
-4. Chỉ drop cột cũ sau khi không còn replica/consumer cũ và đã xác minh dữ liệu.
+1. Expand schema while older code can still read/write.
+2. Deploy code compatible with old/new shapes; if dual-writing, define one source of truth.
+3. Run resumable, idempotent, measurable backfills.
+4. Drop old columns only after zero old replicas/consumers remain and data is verified.
 
-Áp dụng cho **Redis session serialization**, outbox payload và broker message schema. Không lưu nguyên object Java serialized nhạy cảm với class version khi một schema versioned/DTO nhỏ có thể phù hợp hơn. Rollback cũng cần được thử, không chỉ upgrade một chiều.
+Apply the same discipline to **Redis session serialization**, outbox payloads, and broker message schemas. Avoid storing fragile Java-serialized objects sensitive to class versions when small versioned schemas/DTOs work better. Test rollbacks too, not just forward upgrades.
 
-## 13. Bảo mật, backup và retention của trạng thái chung
+## 13. Security, Backups, and Retention for Shared State
 
-| Vấn đề | Câu hỏi vận hành |
+| Concern | Operational question |
 | --- | --- |
-| Confidentiality | DB/Redis/blob chứa session, token, PII, tài chính hay bí mật? Mã hóa khi lưu/truyền? |
-| Access control | API/worker nào được đọc/ghi? Least privilege và tách credential theo dịch vụ? |
-| Tenant isolation | Key, query, object/job lookup có lọc đúng tenant/principal không? |
-| Retention/TTL | Idempotency, session, file, audit tồn tại bao lâu và ai dọn? |
-| Backup/restore | RPO/RTO rõ ràng? Đã thử restore và recovery key mã hóa chưa? |
-| Cross-store restore | DB có khớp object store/outbox/broker sau restore không? Cần reconciliation? |
-| Data minimization | Cần lưu raw request/response nhạy cảm hay chỉ hash/resource pointer? |
-| Incident response | Có revoke session/refresh token hoặc rotate secret trên toàn cụm? |
+| Confidentiality | Do DB/Redis/blobs hold sessions, tokens, PII, financial data, or secrets? Encrypted at rest and in transit? |
+| Access control | Which APIs/workers can read/write? Least privilege and per-service credentials? |
+| Tenant isolation | Do keys, queries, and object/job lookups filter strictly by tenant/principal? |
+| Retention/TTL | How long do idempotency records, sessions, files, and audits live, and who cleans them? |
+| Backup/restore | Are RPO/RTO explicit? Have restores and encryption key recovery been tested? |
+| Cross-store restore | Do DB, object store, outbox, and broker align post-restore? Is reconciliation needed? |
+| Data minimization | Store raw sensitive requests/responses, or only hashes and resource pointers? |
+| Incident response | Can sessions/refresh tokens be revoked or secrets rotated cluster-wide? |
 
-**Backup không thay thế HA.** Backup giúp phục hồi mất dữ liệu; HA giữ dịch vụ hoạt động qua node failure. **Replication không thay backup**: xóa nhầm hay dữ liệu sai có thể được replicate ngay. Redis nhiều replica nhưng persistence/eviction không đáp ứng yêu cầu cũng không phải store bền tương đương DB cho dữ liệu tài chính/idempotency bắt buộc.
+**Backups do not replace HA.** Backups recover from data loss; HA keeps serving through node failures. **Replication does not replace backups**: accidental deletes or bad writes replicate immediately. Multi-replica Redis without adequate persistence/eviction guarantees is not a durable substitute for a transactional DB on mandatory financial/idempotency data.
 
-Với trạng thái ghi quan trọng, nên **fail closed** khi store dùng để bảo vệ invariant không sẵn sàng, thay vì nhận request và để kết quả không thể khôi phục. Chính sách degraded mode chỉ phù hợp khi có cam kết rõ ràng và an toàn.
+For critical write state, **fail closed** when the invariant-protecting store is unavailable rather than accepting requests with unrecoverable outcomes. Degraded modes apply only where clear, safe guarantees hold.
 
-## 14. Observability cho nhiều replica
+## 14. Multi-Replica Observability
 
-Mục tiêu không chỉ biết replica A đang chạy mà là lời hứa nghiệp vụ còn đúng khi A biến mất:
+The goal is not merely knowing replica A is up, but verifying business promises remain intact when A vanishes:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| HTTP request rate, p95/p99, 4xx/5xx theo route | Bất thường sau deploy/scale? |
-| Idempotency new/replay/conflict/in-progress/DB lock timeout | Retry tạo trùng hoặc tranh khóa kéo dài? |
-| Đơn tạo mới, tồn kho âm, unique violation | Business invariant có bị phá không? |
-| Session lookup hit/miss/expiry/store error | Login/session có mất khi đổi replica không? |
-| Job ready/in-flight/retry/dead/oldest age | Đã nhận 202 nhưng xử lý trễ/mất? |
-| Outbox unpublished count/age/publish retries | DB commit nhưng downstream chưa có event? |
-| Broker lag/redelivery/dedup | Side effect bị trùng hoặc chậm? |
-| DB pool pending, SQL latency, transaction rollback | Shared storage thành bottleneck khi scale? |
-| Redis eviction/failover/latency | Session/cache/quota có suy giảm? |
-| Pod restarts/terminations/readiness | Rollout/scale-in có liên quan sự cố? |
+| HTTP request rate, p95/p99, 4xx/5xx per route | Anomalies after deploy/scale? |
+| Idempotency new/replay/conflict/in-progress/DB lock timeouts | Retries duplicating or lock contention rising? |
+| New orders, negative stock, unique violations | Business invariants broken? |
+| Session lookup hits/misses/expiries/store errors | Logins/sessions dropping across replicas? |
+| Jobs ready/in-flight/retried/dead/oldest age | Accepted 202s stalling or dropping? |
+| Outbox unpublished count/age/publish retries | DB commits missing downstream events? |
+| Broker lag/redeliveries/dedups | Side effects duplicated or delayed? |
+| DB pool pending, SQL latency, transaction rollbacks | Shared storage bottlenecking scale? |
+| Redis evictions/failovers/latency | Sessions/caches/quotas degraded? |
+| Pod restarts/terminations/readiness | Incidents tied to rollouts/scale-in? |
 
-Metric labels nên dùng route template, operation hữu hạn, status class, region/instance; **không dùng idempotency key, session ID, user ID, job ID hay order ID làm metric label**. ID có thể xuất hiện trong log/trace có kiểm soát, masking và quyền truy cập; trace liên kết HTTP/outbox/worker nhưng không đồng nghĩa một transaction phân tán.
+Use route templates, bounded operations, status classes, and region/instance as metric labels; **never use idempotency keys, session IDs, user IDs, job IDs, or order IDs as metric labels**. IDs belong in governed, masked, access-controlled logs/traces; traces link HTTP/outbox/workers without turning them into a single distributed transaction.
 
-### 14.1. SLO cho job và tính bền vững
+### 14.1. SLOs for Jobs and Durability
 
-Với `202`, SLO “99,9% request nhận trong 100 ms” không đo thời gian **hoàn tất job**. Cần time-to-completion, tỷ lệ job thành công trước deadline, backlog age, recovery time sau restart và khả năng tra cứu qua replica khác. Idempotency invariant có thể kiểm tra định kỳ bằng query kiểm toán trên database; không đưa mỗi key vào Prometheus.
+With `202`, an SLO of "99.9% of requests accepted within 100 ms" does not measure **job completion**. Track time-to-completion, percentage of jobs succeeding before deadline, backlog age, post-restart recovery time, and cross-replica queryability. Periodically audit idempotency invariants via database checks rather than pushing every key into Prometheus.
 
-## 15. Kiểm thử hai replica, crash và retry
+## 15. Testing Two Replicas, Crashes, and Retries
 
-Unit test một `ConcurrentHashMap` không chứng minh scale-out. Cần **ít nhất hai process/app instance độc lập** trỏ vào cùng store và chạy fault test trong môi trường cách ly.
+Unit testing a `ConcurrentHashMap` proves nothing about scale-out. Run **at least two independent app processes/instances** against the same shared store and execute fault tests in an isolated environment.
 
-| Tình huống | Cách thực hiện | Bằng chứng mong đợi |
+| Scenario | How to execute | Expected evidence |
 | --- | --- | --- |
-| Tạo ở A, đọc ở B | POST A, GET B | Cùng resource, đúng quyền/tenant |
-| Same key ở A và B | Hai POST concurrent cùng key/payload | Một đơn, một lần giữ hàng, replay đúng |
-| Same key khác payload | Key cũ, quantity khác | Từ chối, không ghi đơn mới |
-| A chết trước commit | Kill A khi transaction mở | Không partial order/inventory/key; retry B an toàn |
-| A commit nhưng response mất | Ngắt response sau commit, retry B | ID cũ, không có hiệu ứng thứ hai |
-| Khác key tranh tồn cuối | Hai POST đồng thời | Tồn kho không âm, chỉ một đơn thành công |
-| A trả 202 rồi chết | Dừng A sau khi job commit | B/worker tra cứu/hoàn tất job được |
-| Worker chết giữa xử lý | Kill sau claim/before ack | Lease/retry và idempotent side effect |
-| Session đổi replica | Login A, gọi B rồi logout | Session hoạt động theo thiết kế |
-| Session store/broker mất | Ngắt store test | Fail closed/degraded policy đã định nghĩa |
-| Rolling N/N+1 | Hai version dùng chung storage | Schema/session/message tương thích |
-| Restore backup | Khôi phục môi trường cách ly | RPO/RTO, reconciliation được kiểm chứng |
+| Create on A, read on B | POST A, GET B | Same resource, tenant/permissions enforced |
+| Same key on A and B | Concurrent POSTs with same key/payload | One order, one stock reservation, proper replay |
+| Same key, different payload | Existing key, changed quantity | Rejected, no new order written |
+| A dies before commit | Kill A while transaction open | No partial order/inventory/key; retry on B safe |
+| A commits, response lost | Drop response post-commit, retry on B | Original ID returned, zero second side effect |
+| Different keys race for last unit | Two concurrent POSTs | Stock never negative, only one succeeds |
+| A returns 202 then dies | Stop A after job commits | B/workers query and complete the job |
+| Worker dies mid-job | Kill after claim, before ack | Lease/retry and idempotent side effect |
+| Session across replicas | Log in on A, call B, log out | Session behaves per design |
+| Session store/broker drops | Cut test store | Defined fail-closed/degraded policy triggers |
+| Rolling N/N+1 | Two versions share storage | Schema/session/message compatible |
+| Backup restore | Restore in isolated environment | RPO/RTO and reconciliation verified |
 
-### 15.1. Smoke test qua HTTP
+### 15.1. HTTP Smoke Test
 
-Giả định hai URL riêng của replica:
+Assuming two replica-specific URLs:
 
 ~~~bash
 curl -i -X POST "https://replica-a.test.example/api/v1/orders" \
@@ -614,11 +614,11 @@ curl -i -X POST "https://replica-b.test.example/api/v1/orders" \
   --data '{"skuId":"11111111-1111-4111-8111-111111111111","quantity":1}'
 ~~~
 
-Các hostname chỉ minh họa. Assertions quan trọng ngoài status: cùng order ID, đúng một business action, tồn kho chỉ giảm một lần và request không tạo side effect ngoài dự kiến. Trong test “commit rồi response mất”, cần **fault injection sau commit nhưng trước khi nhận body** (chẳng hạn proxy test cắt response), không kill process ngẫu nhiên rồi đoán transaction đã commit.
+Hostnames are illustrative. Key assertions beyond status: identical order ID, exactly one business action, stock decremented once, and zero unintended side effects. When testing "commit then lost response", use **post-commit pre-body fault injection** (such as a test proxy dropping the response) instead of killing processes randomly and guessing whether the transaction committed.
 
-### 15.2. Test Java/Spring với database thật
+### 15.2. Java/Spring Test with a Real Database
 
-Integration test dùng PostgreSQL Testcontainers và gọi application service qua Spring bean:
+Integration test using PostgreSQL Testcontainers invoking the application service via a Spring bean:
 
 ~~~java
 @SpringBootTest
@@ -630,7 +630,7 @@ class DurableOrderStateIT {
     void replayReturnsExistingOrderWithoutReservingAgain() {
         CreateOrder payload = new CreateOrder(
             UUID.fromString("11111111-1111-4111-8111-111111111111"), 1);
-        // Fixture: tenant-a, alice, SKU có ít nhất 2 đơn vị.
+        // Fixture: tenant-a, alice, SKU with at least 2 units.
         OrderResult first =
             service.create("tenant-a", "alice", "key-test-001", payload);
         OrderResult second =
@@ -639,71 +639,71 @@ class DurableOrderStateIT {
         assertThat(first.replayed()).isFalse();
         assertThat(second.replayed()).isTrue();
         assertThat(second.orderId()).isEqualTo(first.orderId());
-        // Assert DB: một order, tồn kho giảm đúng 1 đơn vị.
+        // Assert DB: one order, stock decreased by exactly 1 unit.
     }
 }
 ~~~
 
-Code là **khung test**, phụ thuộc fixture/schema và import JUnit/AssertJ/Spring. Không đặt `@Transactional` trên test khiến rollback cuối test che lỗi commit của ứng dụng; đọc dữ liệu sau commit từ transaction độc lập. Để chứng minh **giữa hai process**, phải chạy hai instance khác nhau trỏ cùng DB, không chỉ tạo hai object service trong một JVM.
+This is a **test skeleton**, relying on fixtures/schemas and JUnit/AssertJ/Spring imports. Do not annotate the test `@Transactional` or end-of-test rollback will mask commit bugs; verify committed rows from an independent transaction. To prove **cross-process behavior**, launch two distinct instances against the same DB rather than two service beans inside one JVM.
 
-### 15.3. Phân bố test theo rủi ro
+### 15.3. Risk-Based Test Distribution
 
-- **Unit:** fingerprint canonical, rule TTL/retry và state machine job.
-- **Controller:** HTTP `201`/`202`/`409`, `Location`, validation và Problem Details.
-- **Integration:** DB transaction, unique constraint, concurrent row update, session Redis, worker lease.
-- **E2E/chaos có kiểm soát:** hai replica qua gateway, rolling deploy, scale-in, response loss, security và observability.
+- **Unit:** canonical fingerprinting, TTL/retry rules, and job state machines.
+- **Controller:** HTTP `201`/`202`/`409`, `Location`, validation, and Problem Details.
+- **Integration:** DB transactions, unique constraints, concurrent row updates, Redis sessions, worker leases.
+- **Controlled E2E/chaos:** two replicas behind a gateway, rolling deploys, scale-in, response drops, security, and observability.
 
-Đánh giá bằng bất biến cuối: không có đơn trùng, tồn kho không âm, không mất job đã nhận, không lộ dữ liệu cross-tenant và trạng thái được đọc qua replica bất kỳ.
+Validate against final invariants: zero duplicate orders, non-negative stock, zero lost accepted jobs, zero cross-tenant leaks, and consistent state reads from any replica.
 
-## 16. Runbook khi trạng thái “mất” sau scale
+## 16. Runbook When State "Disappears" After Scaling
 
-Khi người dùng báo “sau deploy bị logout”, “job không thấy nữa” hoặc “retry tạo hai đơn”:
+When users report "logged out after deploy", "job vanished", or "retry created two orders":
 
-1. **Phân loại:** local state, cache, session, database resource, durable job hay outbox?
-2. **Tái hiện theo replica:** request đầu/sau đi đâu, route/trace ID/deployment version nào?
-3. **Kiểm tra source of truth:** transaction đã commit hay log mới ghi “processing”?
-4. **Kiểm tra uniqueness/lease:** idempotency namespace, DB lock waits, job claim, stale worker?
-5. **Kiểm tra rollout:** schema/JWKS/session payload N/N+1 có tương thích?
-6. **Kiểm tra store:** Redis evictions/TTL/persistence, broker ack, DB replica lag, object permission?
-7. **Giảm tác động:** chặn ghi khi không bảo đảm invariant, giảm retry storm, khôi phục worker hoặc rollback phù hợp.
-8. **Phục hồi và kiểm toán:** replay outbox/job có dedup, reconcile đơn/charge, kiểm tra tenant và SLO.
+1. **Classify:** local state, cache, session, database resource, durable job, or outbox?
+2. **Trace across replicas:** where did initial/subsequent requests land, on which route, trace ID, and deployment version?
+3. **Check source of truth:** did the transaction actually commit, or did logs merely say "processing"?
+4. **Check uniqueness/leases:** idempotency namespace, DB lock waits, job claims, stale workers?
+5. **Check rollout:** are N/N+1 schemas, JWKS, and session payloads compatible?
+6. **Check stores:** Redis evictions/TTLs/persistence, broker acks, DB replica lag, object permissions?
+7. **Mitigate impact:** block unsafe writes if invariants are at risk, curb retry storms, restore workers, or roll back safely.
+8. **Recover and audit:** replay outboxes/jobs with deduplication, reconcile orders/charges, verify tenant isolation and SLOs.
 
-Đừng kết luận “load balancer làm mất đơn” chỉ vì request tới B. Nếu đơn commit trong DB dùng chung thì B phải đọc được theo consistency contract. Nếu B đọc từ read replica bị trễ, cần read-your-writes hoặc đọc primary cho truy vấn ngay sau ghi: đó là **độ nhất quán đọc**, không phải mất dữ liệu.
+Never conclude "the load balancer lost an order" just because a request hit B. If the order committed to the shared DB, B must see it per the consistency contract. If B reads from a lagging read replica, implement read-your-writes or primary reads immediately after writes: that is **read consistency**, not data loss.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-**Bài tập 1 — Phân loại trạng thái.** Spring Boot giữ session trong `HttpSession` local, idempotency key trong `ConcurrentHashMap`, đơn trong PostgreSQL, cache catalog trong Caffeine và export file ở `/tmp`. Khi scale 1→4 replica rồi scale-in, phân loại trạng thái nào có nguy cơ mất/không nhìn thấy, nơi lưu phù hợp và dữ liệu nào tái tạo được.
+**Exercise 1 — Classify State.** Spring Boot stores sessions in local `HttpSession`, idempotency keys in `ConcurrentHashMap`, orders in PostgreSQL, catalog caches in Caffeine, and exports in `/tmp`. Scaling 1→4 replicas then scaling in, classify which state risks loss/invisibility, proper storage locations, and regenerable data.
 
-**Bài tập 2 — Idempotency nhiều replica.** Thiết kế `POST /api/v1/orders` qua load balancer khi client có thể timeout sau commit. Định nghĩa unique key tenant/caller/operation, fingerprint, result, TTL/cleanup, conflict cùng key khác payload. Viết test hai POST đồng thời tới hai instance và assert một lần giữ hàng.
+**Exercise 2 — Multi-Replica Idempotency.** Design `POST /api/v1/orders` behind a load balancer when clients can time out post-commit. Define unique tenant/caller/operation keys, fingerprinting, outcomes, TTL/cleanup, and same-key/different-payload conflicts. Write a test firing two concurrent POSTs to two instances asserting stock is reserved once.
 
-**Bài tập 3 — 202 và job bền vững.** API `POST /api/v1/reports` đặt task vào `ThreadPoolTaskExecutor` rồi trả `202`. Chuyển sang DB job table/broker bền, thêm `GET /report-jobs/{id}`, ownership, claim/lease, retry/deadline và trạng thái `QUEUED`/`RUNNING`/`SUCCEEDED`/`FAILED`. Chứng minh job không mất sau khi dừng replica nhận request.
+**Exercise 3 — 202 and Durable Jobs.** `POST /api/v1/reports` submits tasks to `ThreadPoolTaskExecutor` and returns `202`. Refactor to a DB job table/durable broker, adding `GET /report-jobs/{id}`, ownership, claim/lease, retries/deadlines, and `QUEUED`/`RUNNING`/`SUCCEEDED`/`FAILED` states. Prove jobs survive killing the receiving replica.
 
-**Bài tập 4 — Session và bảo mật.** Frontend dùng cookie session trên A/B. Thiết kế Spring Session với shared store hoặc JWT + refresh token phù hợp. Thử login A, gọi B, logout B rồi gọi A. Giải thích SameSite/CSRF, key rotation, TTL và failover Redis.
+**Exercise 4 — Sessions and Security.** A frontend uses cookie sessions across A/B. Design Spring Session with a shared store or appropriate JWT + refresh tokens. Test logging in on A, calling B, logging out on B, then calling A. Explain SameSite/CSRF, key rotation, TTLs, and Redis failover.
 
-**Bài tập 5 — Lỗi lease.** Hai worker dùng Redis lock TTL 30 giây xử lý báo cáo 60 giây. A bị pause, lease hết hạn, B nhận job, rồi A tiếp tục ghi kết quả. Đề xuất renew/fencing/idempotent output và test ngăn writer cũ ghi đè.
+**Exercise 5 — Lease Failure.** Two workers use a 30-second Redis lock TTL for a 60-second report. A pauses, the lease expires, B picks up the job, then A wakes up and writes results. Propose renewal/fencing/idempotent output and a test preventing the stale writer from overwriting.
 
-**Bài tập 6 — Rolling update.** Version N lưu session field thành Java enum, N+1 đổi tên enum khi triển khai rolling. Thiết kế schema/version tương thích, expand-and-contract, rollback và test N/N+1 đọc session/outbox/job.
+**Exercise 6 — Rolling Update.** Version N serializes a session field as a Java enum; N+1 renames the enum during a rolling deploy. Design compatible schemas/versions, expand-and-contract, rollback, and tests where N and N+1 share sessions/outboxes/jobs.
 
-**Bài tập 7 — Phục hồi nhiều store.** Tạo đơn, lưu attachment object store, ghi DB metadata rồi publish event. Phân tích điểm crash giữa bước, chọn outbox, cleanup object mồ côi, reconciliation, backup/restore và điều kiện commit trước `201`/`202`.
+**Exercise 7 — Multi-Store Recovery.** Create an order, upload an attachment to object storage, save DB metadata, and publish an event. Analyze mid-step crash points, outbox selection, orphan object cleanup, reconciliation, backup/restore, and preconditions before emitting `201`/`202`.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Lời giải đạt yêu cầu nếu (1) phân biệt state local/shared/durable/lease; (2) chỉ rõ source of truth, retention và consistency; (3) dùng transaction/constraint chống race ở mọi replica; (4) không coi sticky session hay `@Async` local là bảo đảm bền; (5) có test restart/scale-in/retry/job recovery; và (6) có kế hoạch bảo mật, backup, rollout và giám sát.
+Solutions meet expectations when they (1) distinguish local/shared/durable/lease state; (2) specify source of truth, retention, and consistency; (3) enforce cluster-wide transactions/constraints against races; (4) never rely on sticky sessions or local `@Async` for durability; (5) verify restart/scale-in/retry/job recovery via tests; and (6) cover security, backups, rollouts, and monitoring.
 
-## 18. Checklist trước khi mở rộng nhiều tiến trình
+## 18. Multi-Process Scaling Checklist
 
-- [ ] Trạng thái cần sống qua commit/restart có source of truth chung, schema và mức bền rõ ràng.
-- [ ] Resource/unique constraint/atomic update và concurrency control áp dụng toàn cụm, không dựa vào `synchronized` cục bộ.
-- [ ] Idempotency key có namespace, fingerprint, kết quả/TTL; commit xong nhưng response mất có thể retry sang replica khác.
-- [ ] Session/token/refresh/revocation dùng chung đúng thiết kế; sticky session không phải điều kiện để hệ thống đúng.
-- [ ] API `202` chỉ phát khi job đã được ghi bền; worker có lease/retry/dedup và client tra cứu trạng thái.
-- [ ] Event sau commit dùng outbox hoặc protocol tương đương; consumer có idempotency.
-- [ ] File/blob không chỉ ở container filesystem; metadata/quyền/lifecycle lưu bền.
-- [ ] Cache/rate limit có scope/TTL/consistency phù hợp; store tạm không bị coi là ledger.
-- [ ] WebSocket/SSE có reconnect, pub/sub dùng chung và durable history/resume nếu cần.
-- [ ] Rolling update tương thích N/N+1 ở DB schema, session payload, JWT keys, message format.
-- [ ] Có readiness, graceful shutdown, handling scale-in, store failover, backup/restore và reconciliation.
-- [ ] Test hai replica thực, concurrent request, crash trước/sau commit, retry, outbox/job recovery và cross-tenant.
-- [ ] Log/trace/metric không chứa session ID, token, idempotency key và PII nhạy cảm ở nơi công khai.
+- [ ] State required to survive commits/restarts has a shared source of truth, explicit schema, and defined durability.
+- [ ] Resource/unique constraints, atomic updates, and concurrency controls operate cluster-wide, never relying on local `synchronized`.
+- [ ] Idempotency keys carry namespace, fingerprint, outcome/TTL; post-commit lost responses retry safely on another replica.
+- [ ] Sessions/tokens/refresh/revocation share state properly by design; sticky sessions are not required for correctness.
+- [ ] `202` APIs return only after durable job persistence; workers use leases/retries/dedup and clients can poll status.
+- [ ] Post-commit events use an outbox or equivalent protocol; consumers are idempotent.
+- [ ] Files/blobs do not reside solely on container filesystems; metadata/permissions/lifecycles are durably stored.
+- [ ] Caches/rate limits carry matching scope/TTL/consistency; ephemeral stores are never treated as ledgers.
+- [ ] WebSockets/SSE implement reconnects, shared pub/sub, and durable history/resume where needed.
+- [ ] Rolling updates preserve N/N+1 compatibility across DB schemas, session payloads, JWT keys, and message formats.
+- [ ] Readiness, graceful shutdown, scale-in handling, store failover, backup/restore, and reconciliation are in place.
+- [ ] Tested across two real processes: concurrent requests, pre/post-commit crashes, retries, outbox/job recovery, and cross-tenant checks.
+- [ ] Logs/traces/metrics exclude session IDs, tokens, idempotency keys, and sensitive PII from public/broad outputs.
 
-**Kết luận:** mở rộng REST API bằng nhiều tiến trình không chỉ là nhân số instance. Sự đúng đắn đến từ việc **mỗi loại trạng thái có nơi lưu và vòng đời phù hợp**: dữ liệu nghiệp vụ và cam kết đã công bố phải bền vững; thao tác cạnh tranh cần atomic constraint; session/job phải đi qua store chung khi cần; cache và kết nối cục bộ phải tái tạo được. Khi replica thay đổi liên tục, hệ thống vẫn phải giữ đúng hợp đồng HTTP và bất biến nghiệp vụ.
+**Conclusion:** scaling a REST API across multiple processes is more than multiplying instance counts. Correctness comes from **giving every kind of state the right storage and lifecycle**: business data and published promises must be durable; contended updates need atomic constraints; sessions and jobs must traverse shared stores where needed; caches and local connections must be regenerable. Even as replicas come and go continuously, the system must uphold its HTTP contract and business invariants.

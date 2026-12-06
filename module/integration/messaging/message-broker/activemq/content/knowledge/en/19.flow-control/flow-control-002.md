@@ -1,169 +1,169 @@
-# Prefetch của ActiveMQ Classic và ảnh hưởng đến phân phối tải
+# ActiveMQ Classic Prefetch and Its Impact on Load Distribution
 
-> **Chương:** Điều tiết lưu lượng  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Cơ chế **consumer prefetch của ActiveMQ Classic**, cách broker **push trước** message tới bộ đệm của từng consumer, sự đánh đổi giữa **throughput** và **công bằng phân phối tải**, ảnh hưởng của acknowledgment/transaction, và cách cấu hình/đo bằng Java JMS. Các đoạn Artemis chỉ dùng để xác định **ranh giới tương thích**, không đánh đồng hai broker.
+> **Chapter:** Flow Control  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring ActiveMQ Classic and Artemis in asynchronous communication using queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** **ActiveMQ Classic's consumer prefetch** mechanism, how the broker **pre-pushes** messages into each consumer's buffer, the trade-off between **throughput** and **fair load distribution**, the impact of acknowledgment/transactions, and how to configure/measure with Java JMS. Sections mentioning Artemis are used only to define **compatibility boundaries**, not to equate the two brokers.
 
-## 1. Hiện tượng: có hai worker nhưng chỉ một worker bận
+## 1. The Symptom: Two Workers Are Running, Yet Only One Is Busy
 
-Một queue `payments.jobs` có 40 message; mỗi message cần khoảng 2 giây gọi dịch vụ bên ngoài. Ứng dụng chạy hai instance consumer:
+A `payments.jobs` queue holds 40 messages; each message takes about 2 seconds to call an external service. The application runs two consumer instances:
 
-- **Worker A** kết nối trước, nhận message đầu tiên và xử lý chậm.
-- **Worker B** kết nối sau, khỏe và sẵn sàng nhận việc nhưng gần như không có message nào.
-- Dashboard vẫn có thể cho thấy nhiều message chưa được ack hoặc số lượng *in-flight* lớn.
+- **Worker A** connects first, receives the first message, and processes slowly.
+- **Worker B** connects later, is healthy and ready to take work, yet receives almost no messages.
+- The dashboard may still show many unacknowledged messages or a large *in-flight* count.
 
-Người vận hành dễ hỏi: “Đã có **hai competing consumers**, sao broker không chia 20/20?”
+Operators easily ask: "We already have **two competing consumers**, why doesn't the broker split them 20/20?"
 
-Trong ActiveMQ Classic, nguyên nhân thường là **prefetch**. Một consumer không nhất thiết chỉ được broker cấp message ngay khi mã Java gọi `receive()`. Broker có thể **đẩy trước một lô** message tới client, lô đó đã được **gán cho consumer A** để nằm trong bộ đệm, dù handler A chưa xử lý. Consumer B đến sau không thể tự ý lấy message đang nằm trong bộ đệm của A.
+In ActiveMQ Classic, the cause is usually **prefetch**. A consumer is not necessarily handed a message by the broker only when Java code calls `receive()`. The broker can **push a batch ahead of time** to the client; that batch is already **assigned to consumer A** and sits in its buffer, even though A's handler has not processed it yet. Consumer B arriving later cannot arbitrarily take messages already sitting in A's buffer.
 
-Ví dụ minh họa, giả định A khởi động trước khi B và chưa có consumer khác:
+Illustrative example, assuming A starts before B and no other consumers exist:
 
 ```text
 Queue: [M01, M02, M03, ... M40]
 
-t0: A kết nối, prefetch=100
-    Broker ──── dispatch trước nhiều message ────► A
-    A đã nhận quyền xử lý M01..M40 (một số có thể chỉ nằm trong buffer)
-    B chưa kết nối
+t0: A connects, prefetch=100
+    Broker ──── pre-dispatches many messages ────► A
+    A has been assigned processing rights for M01..M40 (some may only be in buffer)
+    B not connected yet
 
-t1: B kết nối, prefetch=100
-    Broker không còn message khả dụng để dispatch sang B
-    A đang xử lý M01, B rảnh
+t1: B connects, prefetch=100
+    Broker has no available messages left to dispatch to B
+    A is processing M01, B is idle
 
-t2: A vẫn chậm
-    A local buffer [M02..M40] còn lớn
-    B vẫn có thể rảnh
+t2: A is still slow
+    A local buffer [M02..M40] is still large
+    B can still be idle
 
-t3: A đóng kết nối / process chết
-    Broker thu hồi những delivery chưa ack theo chính sách
-    Sau recovery/redelivery, B mới có cơ hội nhận
+t3: A closes connection / process dies
+    Broker reclaims unacknowledged deliveries per policy
+    After recovery/redelivery, B gets a chance to receive
 ```
 
-**Không được suy ra thứ tự/khối lượng chính xác trong mọi lượt chạy.** Classic có policy dispatch, consumer priority, prefetch extension, prefetch refill và các trạng thái broker/client khác. Tuy nhiên, nguyên lý gây mất cân bằng là đúng: **dispatch trước khác xử lý xong**, và consumer đến sau không có quyền cướp ngay các message đã dispatch cho consumer khác.
+**Do not infer exact ordering or counts across every run.** Classic has dispatch policies, consumer priorities, prefetch extensions, prefetch refills, and other broker/client states. However, the principle behind the imbalance is accurate: **pre-dispatching differs from completing processing**, and a late-joining consumer has no right to immediately steal messages already dispatched to another consumer.
 
-### 1.1. Mục tiêu của bài
+### 1.1. Learning Objectives
 
-Sau khi học, bạn cần:
+After studying this lesson, you should be able to:
 
-1. Giải thích **prefetch là giới hạn message broker có thể push tới từng consumer mà chưa được ack**, không phải số thread, số batch DB hoặc cấu hình producer.
-2. Biết vì sao mặc định queue prefetch lớn mang lại throughput nhưng dễ gây **worker starvation/imbalance** khi công việc ít và xử lý lâu.
-3. Phân biệt message `pending` trên broker, `dispatched/in-flight`, `prefetched` ở client, `processing` và `acknowledged`.
-4. Cấu hình `queuePrefetch` ở Classic ConnectionFactory, URI, từng consumer và broker queue policy.
-5. Đo được phân phối cho hai worker nhanh/chậm ở `prefetch=100` so với `prefetch=1`; hiểu vì sao kết quả không buộc 50/50.
-6. Nhìn đúng tác động của `CLIENT_ACKNOWLEDGE`, `SESSION_TRANSACTED`, prefetch/transaction batching, redelivery và pool consumer.
-7. Chọn giá trị dựa trên **SLO, tốc độ xử lý, message size, memory, fairness và throughput**, thay vì áp một ngưỡng cho mọi queue.
+1. Explain that **prefetch is the limit of unacknowledged messages the broker can push to each consumer**, not thread count, DB batch size, or a producer setting.
+2. Understand why a large default queue prefetch boosts throughput but easily causes **worker starvation/imbalance** when jobs are few and take long to process.
+3. Distinguish between `pending` messages on the broker, `dispatched/in-flight`, client-side `prefetched`, `processing`, and `acknowledged`.
+4. Configure `queuePrefetch` on Classic ConnectionFactory, URI, per consumer, and broker queue policy.
+5. Measure distribution across a fast and slow worker at `prefetch=100` versus `prefetch=1`; understand why the result does not have to be 50/50.
+6. Correctly understand the impact of `CLIENT_ACKNOWLEDGE`, `SESSION_TRANSACTED`, prefetch/transaction batching, redelivery, and consumer pooling.
+7. Choose a value based on **SLOs, processing speed, message size, memory, fairness, and throughput**, instead of applying one threshold to every queue.
 
-## 2. Prefetch là cơ chế credit trên đường dispatch
+## 2. Prefetch Is a Credit Mechanism on the Dispatch Path
 
-### 2.1. Push trước để giảm độ trễ mạng
+### 2.1. Pre-Pushing to Reduce Network Latency
 
-ActiveMQ Classic ưu tiên mô hình **push**: khi một consumer đăng ký nhận, broker có thể chuyển trước nhiều message qua OpenWire để consumer có sẵn trong RAM. Khi handler hoàn thành một message, nó thường có thể lấy ngay message tiếp theo trong local buffer mà không phải đợi một chuyến request–response tới broker.
+ActiveMQ Classic favors a **push** model: when a consumer registers, the broker can pre-deliver multiple messages over OpenWire so the consumer has them ready in RAM. When the handler finishes one message, it can usually grab the next message immediately from its local buffer without waiting for a request–response round trip to the broker.
 
 ```mermaid
 flowchart LR
     P["JMS Producer"] --> Q[("Broker Queue<br/>messages pending")]
-    Q -->|"push tới giới hạn prefetch"| A["Consumer A<br/>client prefetch buffer"]
-    Q -->|"push tới giới hạn prefetch"| B["Consumer B<br/>client prefetch buffer"]
-    A --> HA["Handler A<br/>process rồi ACK/commit"]
-    B --> HB["Handler B<br/>process rồi ACK/commit"]
+    Q -->|"push up to prefetch limit"| A["Consumer A<br/>client prefetch buffer"]
+    Q -->|"push up to prefetch limit"| B["Consumer B<br/>client prefetch buffer"]
+    A --> HA["Handler A<br/>process then ACK/commit"]
+    B --> HB["Handler B<br/>process then ACK/commit"]
     HA -. "ACK/credit refill" .-> Q
     HB -. "ACK/credit refill" .-> Q
 ```
 
-| Thuật ngữ | Nằm ở đâu? | Đã xử lý nghiệp vụ chưa? |
+| Term | Where does it reside? | Has business processing occurred? |
 |---|---|---|
-| `Pending/available` | Message còn chờ broker chọn consumer | **Chưa** |
-| `Dispatched/in-flight` | Broker đã cấp message cho consumer, vẫn chờ ack | **Chưa chắc** |
-| `Prefetched buffer` | Message có thể đang trong bộ đệm client/JMS dispatch pipeline | **Chưa chắc**, có thể handler chưa nhìn thấy |
-| `Processing` | Handler đang thực thi logic nghiệp vụ | **Chưa chắc đã hoàn tất** |
-| `Acked/committed` | Broker đã nhận xác nhận theo session mode | JMS đã hoàn tất delivery đó; **không tự chứng minh DB/API đúng** |
+| `Pending/available` | Messages still waiting for the broker to pick a consumer | **No** |
+| `Dispatched/in-flight` | The broker has handed the message to a consumer, still awaiting ACK | **Not necessarily** |
+| `Prefetched buffer` | Messages may be sitting in the client/JMS dispatch pipeline buffer | **Not necessarily**, the handler may not have seen them yet |
+| `Processing` | The handler is executing business logic | **Not necessarily finished** |
+| `Acked/committed` | The broker has received confirmation per the session mode | JMS has completed that delivery; **does not prove DB/API succeeded** |
 
-Một message có thể **đang in-flight** nhưng chưa được `MessageConsumer.receive()` trong code trả ra. Vì vậy, tổng message “đang thuộc về consumer A” không thể suy ra từ `count of handlerStarted` của worker A.
+A message can be **in-flight** without having been returned by `MessageConsumer.receive()` in code yet. Therefore, the total messages "currently belonging to consumer A" cannot be inferred from worker A's `count of handlerStarted`.
 
-### 2.2. Giới hạn prefetch và cơ chế refill 50%
+### 2.2. Prefetch Limit and the 50% Refill Mechanism
 
-Tài liệu Classic mô tả cơ chế cơ bản: khi đã đẩy đến giới hạn `prefetch=P` của consumer, broker chờ nhận acknowledgment của **ít nhất khoảng một nửa** lô trước khi bổ sung tiếp, rồi *top-up* thêm một lượng tương ứng.
+Classic documentation describes the basic mechanism: once the broker has pushed up to a consumer's `prefetch=P` limit, it waits to receive acknowledgments for **at least roughly half** of the batch before replenishing, then *tops up* by a corresponding amount.
 
-Ví dụ mô hình với `P=10`:
+Model example with `P=10`:
 
 ```text
-                       Client A           Broker credit/dispatch
-Kết nối                buffer nhận tới 10  ── push 10 ──────►
-Xử lý và ACK 1..4      còn 6 chưa ack      chưa top-up đủ ngưỡng
-ACK message thứ 5      còn khoảng 5       có thể đẩy thêm ~5
-Lặp lại                buffer được nạp    bớt round trip mạng
+                       Client A            Broker credit/dispatch
+Connect                buffer takes up 10  ── push 10 ──────►
+Process & ACK 1..4     6 left unacked      threshold not yet met for top-up
+ACK 5th message        about 5 left        can push ~5 more
+Repeat                 buffer replenished  fewer network round trips
 ```
 
-**Đây là mô hình giải thích, không phải công thức tính số in-flight chính xác cho mọi cấu hình.** Các tùy chọn như optimized acknowledgment, transacted batch, `usePrefetchExtension`, network reconnect và thiết lập dispatch khác có thể làm số đo thực tế khác với cách cộng đơn giản này.
+**This is an explanatory model, not an exact formula for in-flight counts under every configuration.** Options such as optimized acknowledgment, transacted batching, `usePrefetchExtension`, network reconnects, and other dispatch settings can cause actual measurements to differ from this simple addition.
 
-Giới hạn prefetch **áp dụng trên từng consumer subscription**, không phải “mỗi queue chỉ cho tối đa P message chờ”. Nếu có 10 consumers, mỗi consumer `P=100`, tổng message đã dispatch chưa ack trong hệ thống **có thể** rất lớn so với một consumer; không được diễn giải thành queue có “prefetch tổng cộng 100”.
+The prefetch limit **applies per consumer subscription**, not "each queue allows at most P pending messages." If there are 10 consumers, each with `P=100`, total unacknowledged dispatched messages in the system **can** be much larger than for one consumer; do not interpret this as the queue having a "total prefetch of 100."
 
-### 2.3. Giá trị mặc định phải xác định theo loại consumer
+### 2.3. Default Values Must Be Verified by Consumer Type
 
-Theo trang tham chiếu **What is the Prefetch Limit For?** của ActiveMQ Classic, default tiêu biểu:
+According to ActiveMQ Classic's **What is the Prefetch Limit For?** reference page, typical defaults are:
 
-| Kiểu consumer | Default được tài liệu này nêu | Cách liên hệ với bài |
+| Consumer Type | Default Cited by That Doc | Relevance to This Lesson |
 |---|---:|---|
-| Queue, cả persistent và non-persistent | **1000** | **Trọng tâm:** nhiều message có thể được cấp trước cho một queue consumer |
-| Topic persistent / durable subscription | **100** | Cùng cơ chế buffer, nhưng nghĩa vụ nhận theo subscription khác queue competing consumers |
-| Topic non-persistent | **`Short.MAX_VALUE - 1`** | Có thể prefetch lớn trong mô hình pub/sub |
+| Queue, both persistent and non-persistent | **1000** | **Key focus:** many messages can be pre-assigned to a single queue consumer |
+| Persistent topic / durable subscription | **100** | Same buffer mechanism, but per-subscription delivery semantics differ from queue competing consumers |
+| Non-persistent topic | **`Short.MAX_VALUE - 1`** | Large prefetch is possible in pub/sub models |
 
-Một số tài liệu performance cũ hoặc phiên bản cụ thể ghi con số topic/durable topic khác. **Không đóng đinh toàn bộ giá trị mặc định cho mọi phiên bản hoặc transport**. Khi cần chẩn đoán, phải đọc `ActiveMQPrefetchPolicy` thực tế và broker policy đang chạy; ưu tiên test trên bản Classic client/broker bạn đã pin.
+Some older performance documents or specific versions list different numbers for topics/durable topics. **Do not hardcode all defaults across every version or transport.** When diagnosing, inspect the actual `ActiveMQPrefetchPolicy` and running broker policy; prefer testing on the pinned Classic client/broker version you use.
 
-**Queue default 1000 là nguồn gốc của nhiều tình huống consumer đến sau bị đói việc.** Nếu queue chỉ có 40 message, một consumer đến trước với prefetch đủ lớn có khả năng được broker cấp toàn bộ số message đó.
+**The queue default of 1000 is the root cause of many late-joining consumer starvation cases.** If a queue has only 40 messages, a single consumer arriving first with a sufficiently large prefetch can be dispatched all of those messages by the broker.
 
-## 3. Prefetch lớn hay nhỏ: hiểu bằng một bài toán có số
+## 3. Large vs. Small Prefetch: Understanding Through a Numerical Example
 
-Xét queue gồm **40 message**, mỗi message xử lý **2 giây**:
+Consider a queue with **40 messages**, each taking **2 seconds** to process:
 
-### 3.1. Prefetch lớn, consumer đến lệch thời điểm
+### 3.1. Large Prefetch, Staggered Consumer Arrival
 
 ```text
-40 messages đã có trên queue
+40 messages already on queue
      │
      ▼
-A kết nối trước, queuePrefetch=100
+A connects first, queuePrefetch=100
      │
-     ├── Broker cấp tới A phần lớn hoặc toàn bộ 40 message
-     ├── A xử lý tuần tự, mỗi message 2s
+     ├── Broker dispatches most or all 40 messages to A
+     ├── A processes sequentially, 2s per message
      │
-     └── B kết nối sau, không được cấp message còn pending
+     └── B connects later, gets no pending messages dispatched
 ```
 
-Nếu A thực sự giữ cả 40, một worker duy nhất có thể mất gần **80 giây** xử lý, dù B rảnh. Kết quả đó là một **khả năng xảy ra dưới điều kiện đã nêu**, không phải mặc định chắc chắn ActiveMQ luôn phân toàn bộ message về A.
+If A indeed holds all 40, a single worker can take nearly **80 seconds** to process them, even though B is idle. That outcome is a **possibility under the stated conditions**, not a guarantee that ActiveMQ will always route every message to A by default.
 
-### 3.2. Prefetch=1: trao cơ hội cho worker khác sau mỗi lần ack
+### 3.2. Prefetch=1: Giving Other Workers a Chance After Each ACK
 
 ```text
-40 messages đã có trên queue
+40 messages already on queue
      │
-     ├─► A (prefetch=1) ─► xử lý 2s ─► commit ─► xin thêm/có credit
+     ├─► A (prefetch=1) ─► process 2s ─► commit ─► requests/has credit
      │
-     └─► B (prefetch=1) ─► xử lý 0.2s ─► commit ─► xin thêm/có credit
+     └─► B (prefetch=1) ─► process 0.2s ─► commit ─► requests/has credit
 ```
 
-Với `prefetch=1`, broker ít có cơ hội “khóa” nhiều message chưa xử lý vào A. Khi B ack nhanh, nó thường đủ điều kiện được cấp message mới nhiều lần và có thể xử lý **nhiều message hơn A**.
+With `prefetch=1`, the broker has little opportunity to "lock" many unprocessed messages onto A. Because B ACKs quickly, it frequently becomes eligible for new dispatches and can process **more messages than A**.
 
-Đây thường là **phân phối theo năng lực xử lý** (*work-conserving/demand-driven*), **không phải chia đều 20/20**. Một worker nhanh nhận 35 message và worker chậm nhận 5 có thể **tốt hơn** chia đều nếu cả hai đều rảnh khi chờ công việc.
+This is generally **capacity-based distribution** (*work-conserving/demand-driven*), **not an even 20/20 split**. A fast worker taking 35 messages and a slow worker taking 5 can be **better** than an even split if both would otherwise sit idle waiting for work.
 
-### 3.3. Công bằng nào đang được nói tới?
+### 3.3. What Kind of Fairness Are We Talking About?
 
-| Mục tiêu | Câu hỏi | Prefetch thấp giúp tới đâu? |
+| Goal | Question | How Much Does Low Prefetch Help? |
 |---|---|---|
-| **Không bỏ đói worker rảnh** | Worker B có thể lấy việc khi A đang chậm không? | Thường cải thiện mạnh |
-| **Chia đều số lượng** | Mỗi instance có đúng 50% message không? | **Không bảo đảm**; tốc độ khác nhau thì chia lệch là hợp lý |
-| **Tối ưu tổng throughput** | Xử lý được nhiều message/giây nhất không? | Có thể giảm nếu quá thấp khiến phí mạng/ACK tăng |
-| **Giữ thứ tự nghiêm ngặt** | Message `M1` luôn hoàn tất trước `M2` không? | **Không** khi có nhiều worker, rollback, retry |
-| **Giới hạn tải lên hệ ngoài** | Có tối đa N request DB/API cùng lúc không? | **Không trực tiếp**; cần worker concurrency/bulkhead/rate limit |
-| **Bảo toàn dữ liệu** | Message có biến mất khi worker crash không? | Prefetch không thay thế persistence và ack/transaction |
+| **Avoid starving idle workers** | Can worker B pick up work while A is slow? | Usually improves significantly |
+| **Equal count split** | Does each instance get exactly 50% of messages? | **Not guaranteed**; uneven split makes sense when speeds differ |
+| **Maximize total throughput** | Are the most messages/second processed? | Can decrease if too low, increasing network/ACK overhead |
+| **Preserve strict ordering** | Does message `M1` always finish before `M2`? | **No** when there are multiple workers, rollbacks, or retries |
+| **Limit load on external systems** | Are at most N concurrent DB/API requests running? | **Not directly**; requires worker concurrency/bulkhead/rate limits |
+| **Data durability** | Are messages safe if a worker crashes? | Prefetch does not replace persistence and ACK/transactions |
 
-Đừng dùng prefetch để thực hiện **weighted routing**, **affinity** hay **global concurrency limit**. Nó là giới hạn **dispatch buffer/credit**.
+Do not use prefetch to implement **weighted routing**, **affinity**, or a **global concurrency limit**. It is solely a **dispatch buffer/credit** limit.
 
-## 4. Cấu hình prefetch của ActiveMQ Classic
+## 4. Configuring ActiveMQ Classic Prefetch
 
-Các cách sau là cấu hình **client và broker Classic**, không phải tham số JMS tiêu chuẩn. Trước khi chỉnh, xác định ứng dụng đang dùng `org.apache.activemq.ActiveMQConnectionFactory` của Classic OpenWire, phiên bản thư viện và broker thực tế.
+The following are **Classic client and broker** configurations, not standard JMS parameters. Before changing them, verify that the application uses Classic OpenWire's `org.apache.activemq.ActiveMQConnectionFactory`, along with the actual library and broker versions.
 
-### 4.1. ConnectionFactory: cấu hình cho mọi consumer queue tạo từ factory
+### 4.1. ConnectionFactory: Applies to Every Queue Consumer Created from the Factory
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -175,15 +175,15 @@ ActiveMQConnectionFactory factory =
 ActiveMQPrefetchPolicy policy = factory.getPrefetchPolicy();
 policy.setQueuePrefetch(1);
 
-// Tạo Connection/Session/Consumer SAU khi đã cấu hình factory.
+// Create Connection/Session/Consumer AFTER configuring the factory.
 ```
 
-- `setQueuePrefetch(1)` áp dụng giá trị cơ bản cho **queue consumers** tạo bởi các connection từ factory này.
-- Nếu bạn có nhiều `ConnectionFactory` hoặc connection pool, sửa một factory không đảm bảo mọi worker đều dùng nó.
-- Chỉnh prefetch **trước khi tạo consumer**. Đừng kỳ vọng thay policy của factory sau đó sẽ tự thu hồi message đã dispatch cho consumer đang sống.
-- Các consumer Topic/QueueBrowser có policy riêng. Không đổi `setAll(1)` nếu chỉ cần queue, vì sẽ vô tình đổi hành vi của các subscriber khác.
+- `setQueuePrefetch(1)` applies the base value to **queue consumers** created by connections from this factory.
+- If you have multiple `ConnectionFactory` instances or connection pools, modifying one factory does not ensure every worker uses it.
+- Configure prefetch **before creating consumers**. Do not expect changing the factory policy afterward to automatically reclaim messages already dispatched to live consumers.
+- Topic/QueueBrowser consumers have their own policies. Do not call `setAll(1)` if you only need queues, as it will unintentionally alter the behavior of other subscribers.
 
-Ví dụ so sánh hai policy:
+Example comparing two policies:
 
 ```java
 ActiveMQPrefetchPolicy fastLane = new ActiveMQPrefetchPolicy();
@@ -193,29 +193,29 @@ ActiveMQPrefetchPolicy slowLane = new ActiveMQPrefetchPolicy();
 slowLane.setQueuePrefetch(1);
 ```
 
-Hai factory tương ứng chỉ nên được dùng khi bạn biết workload: không phải ứng dụng nào cũng nên dùng `1`.
+Respective factories should only be used when you know the workload: not every application should use `1`.
 
-### 4.2. Connection URI: dễ quản lý bằng deployment config
+### 4.2. Connection URI: Easy to Manage via Deployment Config
 
-Khi ứng dụng lấy kết nối từ URI, Classic hỗ trợ nested option:
+When the application obtains connections from a URI, Classic supports nested options:
 
 ```text
 tcp://127.0.0.1:61616?jms.prefetchPolicy.queuePrefetch=1
 ```
 
-Nếu muốn áp dụng mọi kiểu consumer:
+If you want to apply it to all consumer types:
 
 ```text
 tcp://127.0.0.1:61616?jms.prefetchPolicy.all=50
 ```
 
-**Khuyến nghị:** Với bài toán queue competing consumers, dùng `queuePrefetch` thay vì `all` để không tác động ngoài chủ đích tới topic. Kết nối TLS và failover có cú pháp transport khác; kiểm tra URI option đặt ở **đúng tầng** của Classic FailoverTransport, không ghép mù query string khi có nhiều dấu `?`/`&`.
+**Recommendation:** For queue competing consumers, use `queuePrefetch` instead of `all` to avoid unintended effects on topics. TLS and failover connections have different transport syntax; verify that URI options are placed at the **right layer** of Classic `FailoverTransport` rather than blindly appending query strings with multiple `?`/`&`.
 
-Lưu ý: `queuePrefetch` ở đây là **tùy chọn của Classic JMS client**, không phải tham số chung cho mọi driver AMQP, STOMP hay Artemis native.
+Note: `queuePrefetch` here is a **Classic JMS client option**, not a universal parameter for AMQP, STOMP, or native Artemis drivers.
 
-### 4.3. Chỉ cấu hình một consumer qua Destination Options
+### 4.3. Configuring a Single Consumer via Destination Options
 
-Nếu cùng ứng dụng cần consumer A prefetch thấp, consumer B prefetch khác, có thể dùng destination URI option:
+If the same application needs consumer A with low prefetch and consumer B with a different prefetch, you can use a destination URI option:
 
 ```java
 import org.apache.activemq.command.ActiveMQQueue;
@@ -227,13 +227,13 @@ ActiveMQQueue tuned =
 MessageConsumer consumer = session.createConsumer(tuned);
 ```
 
-`consumer.prefetchSize` là **destination option của Classic**. Đây không phải tên physical queue mới có dấu `?` do broker lưu; client Classic diễn giải option khi tạo consumer.
+`consumer.prefetchSize` is a **Classic destination option**. It is not a new physical queue name containing `?` stored by the broker; the Classic client interprets the option when creating the consumer.
 
-Đừng sửa tên destination bằng cách nối option vào mọi nơi rồi để hệ khác coi đó là tên queue thật. Nếu hệ thống dùng JNDI, Spring JMS hoặc queue name có escaping, xác minh option có được client hiểu và consumer thực sự nhận đúng destination.
+Do not append options to destination names everywhere and let other systems treat them as real queue names. If the system uses JNDI, Spring JMS, or escaped queue names, verify that the option is understood by the client and the consumer actually subscribes to the intended destination.
 
-### 4.4. Broker destination policy: áp dụng cho queue consumers dùng default
+### 4.4. Broker Destination Policy: Applies to Queue Consumers Using Defaults
 
-Trong `conf/activemq.xml`, có thể định nghĩa prefetch ở **policyEntry** cho queue. Fragment đặt **trong `<policyEntries>` hiện hữu**:
+In `conf/activemq.xml`, prefetch can be defined in a **policyEntry** for queues. Place the fragment **inside the existing `<policyEntries>`**:
 
 ```xml
 <policyEntry queue="lab.prefetch.>"
@@ -241,41 +241,41 @@ Trong `conf/activemq.xml`, có thể định nghĩa prefetch ở **policyEntry**
              strictOrderDispatch="false" />
 ```
 
-- `queuePrefetch="10"` đặt prefetch ở phía broker cho queue consumers **đang dùng giá trị mặc định** theo policy của Classic.
-- Consumer đã yêu cầu một giá trị **explicit** qua client factory/destination có thể có hành vi ưu tiên cấu hình khác; đừng coi policyEntry là một lệnh cưỡng ép toàn bộ consumers bất kể setting client.
-- `strictOrderDispatch="false"` là default queue dispatch policy thường dùng và phù hợp hơn với competing consumers khi cần trao cơ hội cho nhiều worker.
-- Trong file XML có sẵn nhiều `policyEntry`, phải xét **destination wildcard match, độ ưu tiên entry và cấu hình hiện hữu**; không tạo nhiều `<destinationPolicy>` một cách tùy tiện.
+- `queuePrefetch="10"` sets broker-side prefetch for queue consumers **currently using the default** according to Classic policy.
+- A consumer that has requested an **explicit** value via client factory/destination may take precedence differently; do not treat `policyEntry` as a mandate overriding all client settings.
+- `strictOrderDispatch="false"` is the typical default queue dispatch policy and fits competing consumers better when multiple workers need a fair chance.
+- In an XML file that already has multiple `policyEntry` elements, consider **destination wildcard matching, entry precedence, and existing settings**; do not create multiple `<destinationPolicy>` blocks arbitrarily.
 
-**Một nhầm lẫn phổ biến:** Các class `<roundRobinDispatchPolicy/>` và `<strictOrderDispatchPolicy/>` dạng plug-in dùng chủ yếu trong dispatch policy dành cho **topic**. Với **queue** Classic, cơ chế static queue dispatch có thuộc tính `strictOrderDispatch` trên `policyEntry`. Đừng ghép `<roundRobinDispatchPolicy/>` vào một queue policy rồi tin rằng sẽ sửa được prefetch imbalance.
+**A common mistake:** Plug-in classes like `<roundRobinDispatchPolicy/>` and `<strictOrderDispatchPolicy/>` are used primarily in dispatch policies for **topics**. For Classic **queues**, the static queue dispatch mechanism uses the `strictOrderDispatch` attribute on `policyEntry`. Do not put `<roundRobinDispatchPolicy/>` inside a queue policy expecting it to fix prefetch imbalance.
 
-### 4.5. Prefetch 0: chuyển từ push sang pull
+### 4.5. Prefetch 0: Switching from Push to Pull
 
-Prefetch có thể đặt `0`:
+Prefetch can be set to `0`:
 
 ```text
 tcp://127.0.0.1:61616?jms.prefetchPolicy.queuePrefetch=0
 ```
 
-Ý nghĩa: consumer **poll từ broker cho từng lần receive**, thay vì được broker push trước một buffer. Đây là hành vi khác với `prefetch=1`:
+Meaning: the consumer **polls the broker for each receive**, rather than having the broker pre-push a buffer. This behaves differently from `prefetch=1`:
 
-| Giá trị | Cách nhận cơ bản | Đánh đổi |
+| Value | Basic Delivery Behavior | Trade-off |
 |---|---|---|
-| **0** | Consumer pull khi cần message | Giảm giữ message ở client, nhưng tăng request/latency/chi phí mạng |
-| **1** | Broker push tối đa rất ít message outstanding | Thường cân bằng giữa fairness và chi phí mạng cho handler chậm |
-| **10–100** | Buffer vừa, refill khi ACK | Hữu ích cho throughput vừa/cao, vẫn có nguy cơ giữ message trong client |
-| **1000** (queue default phổ biến) | Buffer lớn, tối ưu khi xử lý rất nhanh | Có thể bị chiếm lô lớn nếu ít message/worker đến lệch thời điểm |
+| **0** | Consumer pulls when it needs a message | Minimizes client-held messages, but increases requests/latency/network cost |
+| **1** | Broker pushes at most very few outstanding messages | Often balances fairness and network overhead for slow handlers |
+| **10–100** | Moderate buffer, refilled on ACK | Useful for moderate/high throughput, still carries client buffering risk |
+| **1000** (common queue default) | Large buffer, optimal for very fast handlers | Risk of hogging a large batch when messages are few or workers arrive staggered |
 
-Không suy `0` “luôn công bằng nhất” hoặc “luôn an toàn nhất”: poll có overhead lớn, phụ thuộc xử lý timeout/transport, và các yếu tố như selector/consumer priority/transaction vẫn có thể ảnh hưởng phân phối.
+Do not assume `0` is "always fairest" or "always safest": polling has significant overhead, depends on timeout/transport handling, and factors like selectors, consumer priority, and transactions can still affect distribution.
 
-## 5. Prefetch tương tác với acknowledgment và transaction như thế nào?
+## 5. How Does Prefetch Interact with Acknowledgments and Transactions?
 
-### 5.1. ACK là thứ trả credit để broker có thể tiếp tục dispatch
+### 5.1. ACK Returns Credit So the Broker Can Continue Dispatching
 
-Ở consumer **`AUTO_ACKNOWLEDGE` đồng bộ**, khi `receive()` trả thành công, provider có thể coi message đã ack theo JMS semantics; việc xử lý nghiệp vụ xảy ra sau đó **không nằm trong JMS transaction**. Prefetch vẫn ảnh hưởng lượng message được push trước lúc gọi `receive()`.
+In a synchronous **`AUTO_ACKNOWLEDGE`** consumer, when `receive()` returns successfully, the provider can treat the message as acknowledged per JMS semantics; business processing occurring afterward **is outside any JMS transaction**. Prefetch still governs how many messages are pushed before `receive()` is called.
 
-Ở **`CLIENT_ACKNOWLEDGE`**, `message.acknowledge()` xác nhận **mọi message đã tiêu thụ trong session** theo semantics JMS, không chỉ message bạn vừa đưa vào handler. Nếu application nhận 10 message rồi chỉ ack message thứ 10, có thể đã ack cả batch và giải phóng credit; đừng thiết kế như ack riêng từng message.
+In **`CLIENT_ACKNOWLEDGE`**, `message.acknowledge()` acknowledges **all consumed messages in the session** per JMS semantics, not only the message you just passed to the handler. If the application receives 10 messages and acknowledges only the 10th, it may have acknowledged the entire batch and released credits; do not design around it as per-message acknowledgment.
 
-Ở **`SESSION_TRANSACTED`**, `session.commit()` vừa xác nhận các receive vừa chốt các send của **cùng transaction**. Nếu một handler chưa commit, message đã dispatch vẫn chưa được ack; broker có thể giữ credit ở consumer đó.
+In **`SESSION_TRANSACTED`**, `session.commit()` both acknowledges receives and commits sends in the **same transaction**. If a handler has not committed yet, dispatched messages remain unacknowledged; the broker may hold credits on that consumer.
 
 ```text
 Broker             Client A (prefetch=10)
@@ -284,48 +284,48 @@ Broker             Client A (prefetch=10)
   |                        |  receive M1
   |                        |  process M1 (slow)
   |                        |  session.commit()
-  |<--------- ACK ---------|  broker biết một delivery đã hoàn tất
-  |                        |  (sau khi đủ ngưỡng/top-up theo policy)
-  |----- dispatch thêm --->|  client lại có message
+  |<--------- ACK ---------|  broker knows one delivery finished
+  |                        |  (after threshold/top-up per policy)
+  |----- dispatch more --->|  client gets messages again
 ```
 
-### 5.2. Prefetch=1 KHÔNG là semaphore “tối đa một side effect”
+### 5.2. Prefetch=1 Is NOT a Semaphore for "At Most One Side Effect"
 
-Một transaction có thể nhận nhiều message trong một Session trước khi commit; Classic có cơ chế `usePrefetchExtension` và các tương tác riêng với batch transaction. Ngoài ra, ứng dụng có thể mở 20 consumers/threads, **mỗi consumer prefetch=1**: hệ ngoài vẫn có thể chịu 20 requests đồng thời.
+A transaction can receive multiple messages in one Session before committing; Classic has the `usePrefetchExtension` mechanism and specific interactions with transaction batching. Furthermore, the application might open 20 consumers/threads, **each with prefetch=1**: the external system can still receive 20 concurrent requests.
 
-Vì vậy:
+Therefore:
 
-- Để giới hạn xử lý tới **N nghiệp vụ đồng thời**, đặt số worker/bulkhead/semaphore/rate limit riêng.
-- Để tối ưu công bằng phân phối message, chỉnh **prefetch**.
-- Để ack an toàn, dùng **session mode và commit/rollback**.
-- Để bảo vệ DB/gateway khỏi duplicate, dùng **business idempotency key**.
+- To limit processing to **N concurrent business operations**, set worker count/bulkheads/semaphores/rate limits separately.
+- To optimize message distribution fairness, tune **prefetch**.
+- To acknowledge safely, use **session modes and commit/rollback**.
+- To protect DBs/gateways from duplicates, use a **business idempotency key**.
 
-Đừng bật/tắt `usePrefetchExtension` theo suy đoán: đây là setting broker-level tinh vi có tương tác transaction batching; chỉ điều chỉnh khi có test chứng minh hành vi mong muốn trên broker version cụ thể.
+Do not toggle `usePrefetchExtension` based on guesswork: it is a subtle broker-level setting that interacts with transaction batching; adjust it only when tests prove the desired behavior on a specific broker version.
 
-### 5.3. Vì sao batch commit có thể làm prefetch còn “đáng ngại” hơn?
+### 5.3. Why Can Batch Commits Make Prefetch Even More "Risky"?
 
-Nếu worker đọc 100 message rồi cuối batch mới commit:
+If a worker reads 100 messages and commits only at the end of the batch:
 
-- Nhiều message ở trạng thái dispatched/in-flight trong lúc transaction đang mở.
-- Worker crash làm các receive chưa ack có thể redeliver, kể cả khi một số tác vụ bên ngoài đã chạy.
-- Broker thiếu acknowledgement để tiếp tục refill cho consumer đó theo mô hình credit thông thường, trong khi consumer khác có thể nhận lượng message khác.
-- Giới hạn prefetch không thay thế việc chọn **transaction batch size**.
+- Many messages remain in the dispatched/in-flight state while the transaction is open.
+- A worker crash causes unacknowledged receives to be redelivered, even if some external operations have already run.
+- The broker lacks acknowledgments to refill that consumer under the normal credit model, while another consumer may receive a different volume of messages.
+- A prefetch limit does not replace choosing a **transaction batch size**.
 
-Với công việc lâu và có side effect, **nhận → xử lý idempotent → commit từng message** thường dễ hiểu và đo hơn batch 100 message trong một transaction. Khi throughput cao và side effect an toàn theo batch, benchmark batch size riêng thay vì chỉ tăng prefetch.
+For long-running work with side effects, **receive → process idempotently → commit per message** is usually easier to reason about and measure than batching 100 messages in one transaction. When throughput is high and batching side effects is safe, benchmark batch size independently rather than just raising prefetch.
 
-## 6. Lab có thể chạy: chứng minh “worker đến sau bị đói việc”
+## 6. Runnable Lab: Proving "Late-Joining Worker Starvation"
 
-Dùng **Java 17, Maven 3.9+, ActiveMQ Classic 5.19.x** qua OpenWire. Bài test tạo các queue riêng cho mỗi `runId` để không đụng dữ liệu nghiệp vụ; consumer dùng **transacted Session**, commit sau từng message hoặc rollback khi mô phỏng giữ message chưa ack.
+Use **Java 17, Maven 3.9+, ActiveMQ Classic 5.19.x** over OpenWire. The test creates separate queues for each `runId` so it never touches business data; the consumer uses a **transacted Session**, committing after each message or rolling back to simulate holding unacknowledged messages.
 
-**Tiền đề môi trường:**
+**Environment Prerequisites:**
 
-- Broker Classic đang chạy ở `tcp://127.0.0.1:61616`, có quyền tạo/gửi/nhận queue `lab.prefetch.<runId>`.
-- Broker cho phép gửi persistent messages và không có consumer khác trên queue thử nghiệm.
-- Không có `exclusive consumer`, `consumer priority` hay message groups cài riêng làm sai mục tiêu so sánh.
-- Nếu broker đã áp đặt queue policy hoặc client connection options khác, ghi lại để tránh nhiễu.
-- Để hai Java process chạy đồng thời, mở các terminal riêng và giữ broker ổn định trong thời gian test.
+- A Classic broker running at `tcp://127.0.0.1:61616` with permissions to create/send/receive on queue `lab.prefetch.<runId>`.
+- The broker allows persistent messages and has no other consumers on the test queue.
+- No `exclusive consumer`, `consumer priority`, or message groups configured that would skew the comparison.
+- If the broker already enforces other queue policies or client connection options, record them to avoid interference.
+- To run two Java processes concurrently, open separate terminals and keep the broker stable during the test.
 
-### 6.1. Maven dependency
+### 6.1. Maven Dependency
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -364,9 +364,9 @@ Dùng **Java 17, Maven 3.9+, ActiveMQ Classic 5.19.x** qua OpenWire. Bài test t
 </project>
 ```
 
-### 6.2. Chương trình `PrefetchBalanceLab.java`
+### 6.2. Program `PrefetchBalanceLab.java`
 
-Tạo `src/main/java/demo/PrefetchBalanceLab.java`:
+Create `src/main/java/demo/PrefetchBalanceLab.java`:
 
 ```java
 package demo;
@@ -405,7 +405,7 @@ public final class PrefetchBalanceLab {
                     usage();
                     return;
                 }
-                prefetch = 1;  // Publisher không có consumer.
+                prefetch = 1;  // Publisher has no consumer.
             }
             case "hold" -> {
                 if (args.length != 4) {
@@ -419,7 +419,7 @@ public final class PrefetchBalanceLab {
                     usage();
                     return;
                 }
-                validateName(args[2]); // workerId chỉ để log.
+                validateName(args[2]); // workerId is for logging only.
                 prefetch = parseRange(args[3], "prefetch", 0, 1000);
             }
             default -> {
@@ -462,9 +462,9 @@ public final class PrefetchBalanceLab {
                 factory.getPrefetchPolicy();
         policy.setQueuePrefetch(prefetch);
 
-        // Trong lab dùng transacted Session, commit từng message.
-        // Không cần optimized AUTO_ACK; tắt để tránh cấu hình
-        // factory từ môi trường khiến test khó diễn giải.
+        // Lab uses transacted Session, committing per message.
+        // Optimized AUTO_ACK is unnecessary; disable it to prevent
+        // environment factory settings from complicating interpretation.
         factory.setOptimizeAcknowledge(false);
 
         return user == null || user.isBlank()
@@ -472,8 +472,8 @@ public final class PrefetchBalanceLab {
                 : factory.createConnection(user, password);
     }
 
-    // Gửi cả batch trước khi consumer khởi chạy để
-    // tạo ra backlog đã commit, dễ so sánh phân phối.
+    // Send the whole batch before consumers start to create
+    // a committed backlog for easy distribution comparison.
     private static void publish(Connection connection,
                                 String queueName, int count)
             throws JMSException {
@@ -505,9 +505,9 @@ public final class PrefetchBalanceLab {
         }
     }
 
-    // Nhận đúng một message và GIỮ transaction chưa ack.
-    // Với prefetch lớn, nhiều message khác có thể đã nằm
-    // trong client buffer của consumer này.
+    // Receive exactly one message and HOLD the transaction unacked.
+    // With high prefetch, many other messages may already sit
+    // in this consumer's client buffer.
     private static void hold(Connection connection, String queueName,
                              int prefetch, int seconds)
             throws Exception {
@@ -531,7 +531,7 @@ public final class PrefetchBalanceLab {
                 System.out.println("HOLD_START: start the other worker now");
                 Thread.sleep(TimeUnit.SECONDS.toMillis(seconds));
 
-                // Chưa có side effect nào, không ack message.
+                // No side effects performed; do not acknowledge the message.
                 session.rollback();
                 System.out.println("HOLD_ROLLBACK_AND_EXIT");
             } finally {
@@ -545,8 +545,8 @@ public final class PrefetchBalanceLab {
         }
     }
 
-    // Worker xử lý/commit TỪNG message, không chia Session
-    // cho các thread. processMs mô phỏng handler chậm/nhanh.
+    // Worker processes/commits ONE message at a time, without sharing
+    // the Session across threads. processMs simulates slow/fast handler.
     private static void work(Connection connection, String queueName,
                              String workerId, int prefetch,
                              int processMs, int durationSec)
@@ -575,7 +575,7 @@ public final class PrefetchBalanceLab {
 
                     int seq = message.getIntProperty("sequence");
                     Thread.sleep(processMs);
-                    // Đây là điểm ack của transaction JMS.
+                    // This is the JMS transaction ACK point.
                     session.commit();
                     committed++;
 
@@ -638,18 +638,18 @@ public final class PrefetchBalanceLab {
 }
 ```
 
-**Những đặc điểm chủ đích của code:**
+**Intentional Design Characteristics of the Code:**
 
-- `publish` commit cả batch trước khi consumer đến; mỗi lần test dùng **runId khác nhau**, tạo queue `lab.prefetch.<runId>` riêng. Không dùng queue nghiệp vụ.
-- `hold` chỉ gọi `receive()` một lần rồi giữ transaction chưa commit. Với prefetch cao, nhiều message khác có thể được push vào local buffer của chính consumer đó, dù không có thêm lần `receive()` trong Java.
-- `hold` gọi `rollback()` sau thời gian ngủ và đóng consumer; broker có thể cấp lại các message chưa ack cho consumer khác. Thời gian và cờ `JMSRedelivered` phụ thuộc policy thực tế.
-- `work` xử lý tuần tự rồi **`session.commit()` cho từng message**, để quan sát số message thực sự được chốt ở từng worker.
-- `processMs` mô phỏng thời gian business handler **trong cùng JVM**, không tạo thread và không đẩy thêm message mới.
-- `getPrefetchPolicy().setQueuePrefetch(prefetch)` đặt policy **trước** `createConnection()`; không cần sửa broker giữa các lượt thử.
-- `count` trong log của worker là **số message đã commit bởi worker**; không phải số message broker đã dispatch/prefetch tới worker. So sánh thêm JMX để thấy chênh lệch.
-- `Session.SESSION_TRANSACTED` được chọn để tách rõ “handler nhận” và “JMS ack”; với `AUTO_ACKNOWLEDGE`, timing ack khác khiến phân tích prefetch khó hơn.
+- `publish` commits the entire batch before consumers arrive; each test uses a **different `runId`**, creating an isolated `lab.prefetch.<runId>` queue. Never use business queues.
+- `hold` calls `receive()` only once and holds the transaction uncommitted. With high prefetch, many other messages can be pushed into that consumer's local buffer even without additional `receive()` calls in Java.
+- `hold` calls `rollback()` after sleeping and closes the consumer; the broker can redeliver the unacknowledged messages to other consumers. Timing and the `JMSRedelivered` flag depend on actual policy.
+- `work` processes sequentially and then calls **`session.commit()` per message**, allowing you to observe how many messages each worker actually commits.
+- `processMs` simulates business handler duration **within the same JVM**, without spawning threads or pushing new messages.
+- `getPrefetchPolicy().setQueuePrefetch(prefetch)` sets the policy **before** `createConnection()`; there is no need to reconfigure the broker between runs.
+- `count` in the worker log is the **number of messages committed by the worker**, not the number dispatched/prefetched to it by the broker. Check JMX as well to see the difference.
+- `Session.SESSION_TRANSACTED` is chosen to cleanly separate "handler received" from "JMS ACK"; with `AUTO_ACKNOWLEDGE`, ACK timing differs and complicates prefetch analysis.
 
-### 6.3. Chuẩn bị biến môi trường
+### 6.3. Setting Environment Variables
 
 Bash:
 
@@ -667,85 +667,85 @@ $env:BROKER_USER = 'labuser'
 $env:BROKER_PASSWORD = 'lab-only-password'
 ```
 
-Thay username/password bằng tài khoản broker lab thực tế; nếu broker demo cho phép anonymous, có thể bỏ `BROKER_USER`. Tránh lưu credential production trong source, shell history hoặc báo cáo gửi đi.
+Replace the username/password with your actual lab broker account; if the demo broker allows anonymous access, `BROKER_USER` can be omitted. Avoid storing production credentials in source code, shell history, or shared reports.
 
-Tất cả các terminal tham gia lab phải trỏ **cùng một broker và cùng một queue `runId`**. Nếu Docker host mapping khác, khai báo lại `BROKER_URL` ở từng terminal.
+All terminals participating in the lab must point to the **same broker and the same `runId` queue**. If Docker host port mappings differ, re-export `BROKER_URL` in each terminal.
 
-### 6.4. Thí nghiệm A: prefetch cao “giữ” một lô message
+### 6.4. Experiment A: High Prefetch "Holds" a Batch of Messages
 
-**Bước 1 — Publisher (Terminal P):** tạo queue mới `lab.prefetch.largeA` với 40 message.
+**Step 1 — Publisher (Terminal P):** create a new queue `lab.prefetch.largeA` with 40 messages.
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=publish largeA 40'
 ```
 
-**Bước 2 — Consumer A (Terminal A):** nhận một message rồi giữ kết nối/transaction trong 30 giây, prefetch=100:
+**Step 2 — Consumer A (Terminal A):** receive one message and hold the connection/transaction for 30 seconds, with prefetch=100:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=hold largeA 100 30'
 ```
 
-Khi thấy `HOLD_START`, **để Terminal A tiếp tục chạy**, sau đó mở Terminal B trong khi A vẫn đang giữ message.
+When you see `HOLD_START`, **keep Terminal A running**, then open Terminal B while A is still holding the message.
 
-**Bước 3 — Worker B (Terminal B):**
+**Step 3 — Worker B (Terminal B):**
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=work largeA B 100 100 10'
 ```
 
-Kết quả có thể quan sát dưới điều kiện A thực sự đã nhận prefetch buffer trước khi B kết nối:
+Expected observable output provided A has indeed received the prefetch buffer before B connects:
 
 ```text
 Terminal A:
   HOLDING firstSequence=1 prefetch=100 seconds=30
   HOLD_START: start the other worker now
-  ... (chưa commit, chưa rollback)
+  ... (neither committed nor rolled back yet)
 
 Terminal B:
   WORK_START worker=B prefetch=100 processMs=100
   WORK_END worker=B committed=0 receiveTimeouts=...
 
-Terminal A, sau 30 giây:
+Terminal A, after 30 seconds:
   HOLD_ROLLBACK_AND_EXIT
 ```
 
-**Kết luận đúng:** `committed=0` ở B trong lúc A giữ kết nối là bằng chứng B **không nhận được message để xử lý trong khoảng đo**, phù hợp với giả thuyết prefetch monopoly. Để biết broker thực sự đã dispatch bao nhiêu tới A, **xem JMX subscription/in-flight metrics**, không suy đúng 40 chỉ từ log `HOLDING`.
+**Correct conclusion:** `committed=0` on B while A holds the connection is evidence that B **received no messages to process during the measurement window**, consistent with the prefetch monopoly hypothesis. To know how many messages the broker actually dispatched to A, **inspect JMX subscription/in-flight metrics** rather than inferring "40" solely from the `HOLDING` log.
 
-Nếu B nhận được vài message, đó không tự động làm bài test thất bại. Kiểm tra A có thật sự được dispatch đủ 40 trước B hay không, quyền ưu tiên consumer, broker memory/store cursor, policy queue, thời điểm kết nối và prefetch setting thực tế.
+If B receives a few messages, that does not automatically mean the test failed. Check whether A actually received all 40 dispatches before B, consumer priorities, broker memory/store cursors, queue policies, connection timing, and the actual prefetch setting.
 
-Sau khi A đóng và các unacked deliveries được thu hồi, có thể chạy B lần nữa để drain queue lab:
+After A closes and unacknowledged deliveries are reclaimed, you can run B again to drain the lab queue:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=work largeA B 1 100 15'
 ```
 
-Đừng kỳ vọng lúc B bắt đầu đợt hai thì tất cả message lập tức sẵn sàng: redelivery delay, tình trạng connection và broker policy có thể tạo trễ.
+Do not expect all messages to be instantaneously ready the moment B starts its second run: redelivery delay, connection state, and broker policy can introduce delays.
 
-### 6.5. Thí nghiệm B: prefetch=1 và worker nhanh/chậm
+### 6.5. Experiment B: Prefetch=1 with Fast and Slow Workers
 
-Tạo runId mới `fairB`, **khởi động cả hai worker trước khi publish**:
+Create a new runId `fairB`, **and start both workers before publishing**:
 
-**Terminal A — worker chậm:**
+**Terminal A — slow worker:**
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=work fairB A 1 800 25'
 ```
 
-**Terminal B — worker nhanh:**
+**Terminal B — fast worker:**
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=work fairB B 1 100 25'
 ```
 
-Đợi hai terminal đều in `WORK_START`, rồi **Terminal P**:
+Wait for both terminals to print `WORK_START`, then in **Terminal P**:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.PrefetchBalanceLab' '-Dexec.args=publish fairB 40'
 ```
 
-Nếu broker và network bình thường, worker B thường commit **nhiều message hơn** A vì nó trả credit nhanh hơn. Tổng commit của cả hai **có thể** đạt 40 trong 25 giây nếu không bị chậm bất thường; nếu chưa đủ, chạy thêm consumer để drain phần còn lại.
+If the broker and network behave normally, worker B will typically commit **more messages** than A because it returns credits faster. Their combined commits **can** reach 40 within 25 seconds if nothing slows them down unexpectedly; if not, run a consumer again to drain the remainder.
 
-Không cố ép phải có kết quả 20/20: **chia việc theo năng lực là mục tiêu thực tế**. Người học phải ghi:
+Do not force a 20/20 result: **capacity-proportional distribution is the realistic goal**. Record the following:
 
 ```text
 runId=fairB
@@ -756,107 +756,107 @@ remainingQueue=...
 brokerInFlight=...
 ```
 
-Lưu ý: nếu bạn publish **trước khi khởi chạy workers**, hoặc một worker kết nối muộn đáng kể, phân phối có thể khác. Vì vậy luôn lưu **thứ tự khởi động**, không chỉ số message cuối cùng.
+Note: if you publish **before starting the workers**, or one worker connects significantly later, the distribution can differ. Always record **startup order**, not just final message counts.
 
-### 6.6. Thí nghiệm C: đổi riêng prefetch, giữ nguyên tốc độ
+### 6.6. Experiment C: Change Only Prefetch, Keep Speed Constant
 
-Với runId mới `equalC`, cho hai worker cùng `processMs=300`, chạy lần lượt hai cấu hình trong hai lượt test **khác queue**:
+With a new runId `equalC`, give both workers the same `processMs=300`, and run two configurations sequentially in two **separate queues**:
 
-- Lượt 1: cả hai `prefetch=100`, publish 100 messages sau khi cả hai start.
-- Lượt 2: cả hai `prefetch=1`, publish 100 messages sau khi cả hai start.
+- Run 1: both `prefetch=100`, publish 100 messages after both start.
+- Run 2: both `prefetch=1`, publish 100 messages after both start.
 
-Đo `committedA/B`, tổng throughput và thời gian oldest message age. Kết quả có thể không khác rõ trên máy localhost với handler 300 ms; sự khác biệt fairness thường **rõ nhất khi workers đến lệch thời điểm hoặc có một worker rất chậm**. Đừng kết luận “prefetch=1 luôn nhanh hơn” từ một thử nghiệm ngắn.
+Measure `committedA/B`, total throughput, and oldest message age. The results may not differ noticeably on localhost with a 300 ms handler; fairness differences are usually **most visible when workers arrive staggered or one worker is very slow**. Do not conclude "prefetch=1 is always faster" from a single short run.
 
-### 6.7. Thí nghiệm D: prefetch=0 là pull
+### 6.7. Experiment D: Prefetch=0 Is Pull
 
-Tạo `pullD`, publish 50 message, khởi chạy hai worker `prefetch=0` trước/sau nhau với thời gian xử lý khác nhau. Quan sát mỗi lời gọi `receive(timeout)` có thể phải chờ broker trả message, thay vì lấy từ local buffer đã push.
+Create `pullD`, publish 50 messages, and start two `prefetch=0` workers staggered with different processing times. Observe that each `receive(timeout)` call may have to wait for the broker to return a message, rather than reading from a pre-pushed local buffer.
 
-Ghi thêm throughput và latency trong môi trường có RTT cao. Prefetch 0 có thể giảm việc một consumer giữ backlog nhưng tăng số chuyến giao tiếp. **So sánh trực tiếp với `prefetch=1`**, không chỉ so với default 1000.
+Also record throughput and latency in a high-RTT environment. Prefetch 0 can reduce backlog hoarding on a consumer at the cost of more round trips. **Compare directly against `prefetch=1`**, not only against the default of 1000.
 
-## 7. Đọc dashboard đúng: tại sao “queue có 40 message” nhưng B vẫn rảnh?
+## 7. Reading the Dashboard Correctly: Why Does "Queue Have 40 Messages" While B Is Idle?
 
-Không có một phép đếm duy nhất có thể thay tất cả metric sau:
+No single counter replaces all of the following metrics:
 
-| Nhóm số liệu | Ý nghĩa | Điểm hay bị hiểu nhầm |
+| Metric Group | Meaning | Common Misunderstanding |
 |---|---|---|
-| `EnqueueCount` | Broker đã enqueue tổng số message | Có thể tăng ngay cả khi consumer không xử lý |
-| `DispatchCount` | Broker đã dispatch tổng số lượt | **Không** tương đương `receive()` của app hoặc ack |
-| `InFlightCount` | Message đã dispatch mà chưa được ack theo cách broker thống kê | Có thể gồm buffer prefetch, không chỉ handler đang xử lý |
-| `DequeueCount` | Message đã rời queue/được xử lý xác nhận theo semantics broker | Đối chiếu với commit log và trường hợp DLQ/expiry |
-| `QueueSize` / pending count | Cần kiểm tra định nghĩa chính xác của MBean và phiên bản broker | Không lấy queue size thấp để tuyên bố mọi message đã ack |
-| `ConsumerCount` | Có bao nhiêu subscriptions đang nối | Hai consumers có mặt **không** chứng minh chia tải |
-| Per-subscription dispatched/pending | Mỗi consumer đang được broker cấp/chờ bao nhiêu | Hữu ích nhất khi điều tra starvation |
-| `OldestMessageAge` / end-to-end latency | Message đang chờ bao lâu trước khi xử lý xong | Thước đo tác động lên SLO thực |
+| `EnqueueCount` | Total messages enqueued by broker | Can increase even when consumers are not processing |
+| `DispatchCount` | Total dispatch attempts by broker | **Not** equivalent to app `receive()` or ACK |
+| `InFlightCount` | Messages dispatched but not yet ACKed as tracked by broker | Can include prefetch buffers, not only actively running handlers |
+| `DequeueCount` | Messages removed from queue/confirmed processed per broker semantics | Cross-check against commit logs and DLQ/expiry cases |
+| `QueueSize` / pending count | Must verify exact definition of MBean and broker version | Do not assume low queue size means all messages are ACKed |
+| `ConsumerCount` | How many subscriptions are connected | Two consumers present **does not** prove load is balanced |
+| Per-subscription dispatched/pending | How many each consumer has been dispatched/is waiting on | Most useful when investigating starvation |
+| `OldestMessageAge` / end-to-end latency | How long messages wait before processing completes | Measure of impact on real SLOs |
 
-**Ví dụ đối chiếu theo thời điểm:** Broker đã enqueue 40, dispatch 40 cho A, nhưng A chỉ gọi handler cho một message, chưa commit. Dashboard có thể phản ánh **in-flight cao** ở A trong khi B `ConsumerCount=1` nhưng không được dispatch. Khi A disconnect, những message chưa ack được thu hồi và tái phân phối; `DispatchCount` có thể tăng thêm do redelivery, không phải producer gửi thêm 40 message.
+**Point-in-time cross-check example:** The broker has enqueued 40 and dispatched 40 to A, but A has invoked its handler on only one message and has not committed yet. The dashboard may show **high in-flight** on A while B has `ConsumerCount=1` yet receives no dispatches. When A disconnects, unacknowledged messages are reclaimed and redistributed; `DispatchCount` can rise further due to redelivery, not because the producer sent 40 more messages.
 
-### 7.1. Quy trình chẩn đoán một queue mất cân bằng
+### 7.1. Procedure to Diagnose an Imbalanced Queue
 
-1. Xác nhận **cùng physical queue name**, không phải hai group khác nhau, VirtualTopic khác nhau hoặc selector tách message.
-2. Lấy connection factory config của từng worker: `queuePrefetch`, destination `consumer.prefetchSize`, client/broker version.
-3. Kiểm tra thứ tự startup và lúc producer publish so với lúc consumers register.
-4. So sánh `ConsumerCount`, per-subscription dispatch, broker `InFlightCount` và log `handlerStarted/commit`.
-5. Kiểm tra một consumer có giữ transaction lâu, dùng batch ack lớn, prefetch cao hoặc đã dừng handler mà connection vẫn còn không.
-6. Kiểm tra `consumer.exclusive`, `consumer.priority`, `strictOrderDispatch`, `JMSXGroupID` và selector vì chúng có thể chủ động lệch tải.
-7. Thử **giảm prefetch có kiểm soát trên queue lab/canary**, giữ nguyên các yếu tố khác; đo throughput, p95/p99 latency và sự cân bằng khi một worker chậm/chết.
+1. Verify it is the **same physical queue name**, not two different groups, different VirtualTopics, or selectors partitioning messages.
+2. Inspect each worker's connection factory config: `queuePrefetch`, destination `consumer.prefetchSize`, client/broker version.
+3. Check startup order and when producers published relative to when consumers registered.
+4. Compare `ConsumerCount`, per-subscription dispatch, broker `InFlightCount`, and `handlerStarted/commit` logs.
+5. Check whether a consumer is holding transactions open for long, using large batch ACKs, using high prefetch, or has stalled handlers while the connection remains alive.
+6. Check `consumer.exclusive`, `consumer.priority`, `strictOrderDispatch`, `JMSXGroupID`, and selectors, as they intentionally skew load.
+7. Try **lowering prefetch in a controlled way on a lab/canary queue**, keeping everything else constant; measure throughput, p95/p99 latency, and balance when a worker slows down or dies.
 
-**Không thay đổi prefetch production chỉ dựa trên một ảnh chụp Web Console.** Nên thu metric và kết quả thực của handler trên một cửa sổ đủ dài, kể cả giờ cao điểm và lúc consumer autoscale.
+**Never change production prefetch based solely on a single Web Console snapshot.** Collect metrics and actual handler outcomes across a sufficiently long window, including peak hours and consumer autoscaling events.
 
-## 8. Những tính năng Classic làm kết quả khác với ví dụ đơn giản
+## 8. Classic Features That Alter Results Compared to Simple Examples
 
-### 8.1. Queue dispatch policy: round-robin không lấy lại message đã prefetch
+### 8.1. Queue Dispatch Policy: Round-Robin Does Not Reclaim Prefetched Messages
 
-ActiveMQ Classic queue dispatch thường có `strictOrderDispatch=false` (round-robin style). Nhưng round-robin trong quyết định **dispatch** không bắt buộc mỗi worker hoàn tất số message bằng nhau. Nếu một consumer đến sớm và đã được dispatch đầy buffer, consumer mới không “cướp” được buffer đó.
+ActiveMQ Classic queue dispatch typically defaults to `strictOrderDispatch=false` (round-robin style). However, round-robin in the **dispatch** decision does not force each worker to complete an equal number of messages. If one consumer arrives early and its buffer is filled, a new consumer cannot "steal" that buffer.
 
-`strictOrderDispatch=true` có thể làm queue ưu tiên dispatch tới một consumer cho đến khi prefetch của nó đầy, khiến hiện tượng lệch tải càng rõ. Đây là công cụ có mục đích riêng, **không phải tuning mặc định để đạt fairness**.
+`strictOrderDispatch=true` can cause a queue to keep dispatching to one consumer until its prefetch is full, making load imbalance even more pronounced. It is a specialized tool, **not a default tuning setting for fairness**.
 
-### 8.2. Consumer priority và exclusive consumer
+### 8.2. Consumer Priority and Exclusive Consumers
 
-Một consumer có priority cao hơn có thể được cấp message trước consumer ưu tiên thấp, tùy cấu hình. `consumer.exclusive=true` hoặc broker exclusive consumer setting có thể làm **chỉ một consumer active** nhận message — đây là thiết kế có chủ đích cho use case đơn consumer chủ đạo.
+A consumer with higher priority may be dispatched messages ahead of lower-priority consumers, depending on configuration. `consumer.exclusive=true` or the broker exclusive consumer setting allows **only one active consumer** to receive messages—an intentional design for primary/standby single-consumer use cases.
 
-Vì vậy trước khi đổi prefetch, kiểm tra có cấu hình:
+So before changing prefetch, check whether the following are configured:
 
 ```text
 consumer.priority=<value>
 consumer.exclusive=true
 ```
 
-trong destination URI/JNDI/code hay không. **Giảm prefetch không thể tự làm hai exclusive consumers cùng xử lý cạnh tranh bình thường.**
+in the destination URI, JNDI, or code. **Lowering prefetch cannot make two exclusive consumers compete normally.**
 
 ### 8.3. Message Groups (`JMSXGroupID`)
 
-Nếu message có `JMSXGroupID=order-101`, broker có thể giữ các message cùng group tại một consumer để bảo toàn affinity trong queue. Hai workers với prefetch=1 vẫn có thể chia tải rất lệch nếu phần lớn message thuộc **một group lớn**.
+If messages carry `JMSXGroupID=order-101`, the broker can pin messages of the same group to a single consumer to preserve queue affinity. Two workers with `prefetch=1` can still see heavily skewed load if most messages belong to **one large group**.
 
 ```text
 1000 messages:
   950 messages: JMSXGroupID="tenant-big"
    50 messages: JMSXGroupID="tenant-small"
 
-→ Có thể hợp lệ khi một consumer xử lý gần như toàn bộ tenant-big.
+→ It can be completely valid for one consumer to process nearly all of tenant-big.
 ```
 
-Đây là **group affinity**, không nhất thiết là prefetch bug. Muốn tăng song song cho một group, phải cân nhắc thay đổi khóa phân nhóm và kiểm tra yêu cầu thứ tự/idempotency; không đơn thuần tăng worker count.
+This is **group affinity**, not necessarily a prefetch bug. To increase parallelism for one group, consider changing the grouping key and checking ordering/idempotency requirements—do not simply add workers.
 
-### 8.4. Selectors và heterogeneous workloads
+### 8.4. Selectors and Heterogeneous Workloads
 
-Nếu worker A nhận selector `kind='billing'` còn B nhận `kind='reporting'`, message gửi vào cùng queue nhưng hai worker **không cạnh tranh trên cùng một tập message**. So sánh tổng count như 50/50 là sai.
+If worker A listens with selector `kind='billing'` and B with `kind='reporting'`, messages go to the same queue, yet the two workers **do not compete on the same set of messages**. Comparing counts like 50/50 is wrong.
 
-Tương tự, khi một worker nhận message nặng (mất 10 giây), worker khác nhận message nhẹ (20 ms), **số message đã commit** không phải thước đo duy nhất của phân phối công việc. Đo **processing time/cost** theo class và completion latency để nhận biết fairness thật.
+Similarly, when one worker receives heavy messages (10 seconds each) and another receives light messages (20 ms each), **committed message count** is not the sole measure of work distribution. Measure **processing time/cost** per class and completion latency to evaluate true fairness.
 
-### 8.5. Consumer cache/pooling có thể giữ prefetch lâu bất ngờ
+### 8.5. Consumer Caching/Pooling Can Hold Prefetch Unexpectedly Long
 
-Một framework có thể gọi “close” ở logic ứng dụng nhưng thực tế **cache consumer** để dùng lại. Message đã prefetch chưa xử lý có thể bị giữ trong client pool cho tới khi consumer thật sự đóng hoặc được tái sử dụng. Tài liệu Classic nhấn mạnh:
+A framework may appear to call "close" in application logic while actually **caching the consumer** for reuse. Unprocessed prefetched messages can remain held in the client pool until the consumer is truly closed or reused. Classic documentation emphasizes:
 
-- Không nên pool nhiều consumer cho các thread khác nhau một cách mù quáng nếu prefetch lớn.
-- `org.apache.activemq.pool.PooledConnectionFactory` **không pool consumers** theo cách đó.
-- Spring `CachingConnectionFactory` có tùy chọn cache consumer và có thể gây bất ngờ nếu tái sử dụng không phù hợp.
-- Spring `DefaultMessageListenerContainer` với `CACHE_CONSUMER` thường tái sử dụng cùng một consumer cho vòng đời một listener, **không giống** pool consumer tùy ý cho nhiều threads.
+- Do not blindly pool many consumers across different threads when prefetch is large.
+- `org.apache.activemq.pool.PooledConnectionFactory` **does not pool consumers** in that manner.
+- Spring's `CachingConnectionFactory` has consumer caching options and can behave surprisingly if consumers are reused inappropriately.
+- Spring's `DefaultMessageListenerContainer` with `CACHE_CONSUMER` typically reuses the same consumer for the lifecycle of one listener, which is **unlike** an arbitrary consumer pool shared across many threads.
 
-Nếu application dùng Spring/Camel, hãy xác định chính xác **ai sở hữu consumer/session** trước khi chỉnh prefetch và session cache. `prefetch=0` có thể giúp khi một mô hình consumer pooling không thể thay đổi, nhưng giải pháp dài hạn thường là **quản lý lifecycle consumer rõ ràng**.
+If the application uses Spring/Camel, determine precisely **who owns the consumer/session** before adjusting prefetch and session caching. `prefetch=0` can help when a consumer pooling model cannot be changed, though the long-term fix is usually **explicit consumer lifecycle management**.
 
-### 8.6. Slow consumer / producer flow control là hai vấn đề khác
+### 8.6. Slow Consumer vs. Producer Flow Control Are Two Separate Issues
 
-**Consumer prefetch** là giới hạn broker push message tới từng consumer. **Producer flow control** là cơ chế chặn/hạn chế producer gửi khi broker chạm memory/store/temp limits. Cả hai cùng có thể làm throughput giảm, nhưng không phải cùng một setting.
+**Consumer prefetch** limits how many messages the broker pushes to each consumer. **Producer flow control** blocks/throttles producers when the broker hits memory/store/temp limits. Both can reduce throughput, yet they are not the same setting.
 
 ```text
 Producer ── producer flow control ──► Broker persistent store
@@ -864,187 +864,187 @@ Producer ── producer flow control ──► Broker persistent store
                                           └─ consumer prefetch/credit ──► Worker
 ```
 
-Nếu broker store gần đầy vì queue backlog, hạ prefetch xuống 1 **không tự tăng disk capacity**. Nếu hai consumers không chia tải do A giữ buffer, tăng producer credits **không giúp B lấy được** các message A đang giữ.
+If the broker store is nearly full due to a queue backlog, lowering prefetch to 1 **does not add disk capacity**. If two consumers fail to share load because A is hoarding a buffer, increasing producer credits **does not help B pull** the messages A already holds.
 
-### 8.7. Topic và Virtual Topic
+### 8.7. Topics and Virtual Topics
 
-- **Một queue + hai consumers:** message thường chỉ được **một consumer** xử lý thành công trong competing-consumer model. Prefetch ảnh hưởng cách hai consumers chia lô.
-- **Một JMS topic + hai non-durable subscriptions:** mỗi subscriber có thể nhận **bản riêng** của message; không dùng con số hai consumer để suy ra chia tải.
-- **Virtual Topic Classic:** mỗi group có **queue vật lý** riêng như `Consumer.Billing.VirtualTopic.Orders`. Nhiều workers trong cùng group cùng cạnh tranh trên **queue đó**, và queue prefetch ảnh hưởng phân phối **trong nhóm**. Workers của hai group khác nhau không chia chung backlog.
-- **Durable topic subscriptions:** prefetch và sự bảo toàn backlog có semantics subscription khác queue; đừng áp mọi kết luận queue balancing cho topic.
+- **One queue + two consumers:** each message is normally processed successfully by **one consumer** in the competing-consumer model. Prefetch governs how they split batches.
+- **One JMS topic + two non-durable subscriptions:** each subscriber receives **its own copy** of the message; do not use a two-consumer count to reason about load splitting.
+- **Classic Virtual Topic:** each group has its own **physical queue**, such as `Consumer.Billing.VirtualTopic.Orders`. Workers within the same group compete on **that queue**, and queue prefetch affects distribution **within that group**. Workers in different groups do not share a backlog.
+- **Durable topic subscriptions:** prefetch and backlog retention follow subscription semantics different from queues; do not apply queue balancing conclusions directly to topics.
 
-## 9. Tuning trên production: chọn theo workload và SLO
+## 9. Production Tuning: Choosing Based on Workload and SLOs
 
-Không có một giá trị prefetch “tốt nhất”. Đề xuất cách thử theo đặc tính công việc:
+There is no single "best" prefetch value. Suggested starting points by workload characteristics:
 
-| Kiểu công việc | Giá trị khởi đầu để benchmark | Điều quan trọng cần đo |
+| Workload Type | Starting Value to Benchmark | Key Metrics to Measure |
 |---|---|---|
-| Handler chậm (DB/API 500 ms–vài giây), mỗi instance ít threads | **1** | Worker starvation, oldest message age, thời gian khôi phục sau crash |
-| Handler nhanh nhưng vẫn cần cân bằng nhiều workers | **10 hoặc 20** | Throughput, p95 delivery-to-commit, in-flight per consumer |
-| Xử lý CPU nhẹ, message nhỏ, throughput rất cao | **100 hoặc cao hơn** | Chuyến mạng/ACK, RAM client, heap/GC, broker dispatch |
-| Consumer chạy trên mạng RTT cao | Test **10–100** trước khi tăng | RTT, throughput, stop/rebalance time |
-| Consumer không thể giữ local buffer hoặc pool consumers bất thường | **0 hoặc 1** sau khi kiểm thử | Poll latency, memory, phân phối khi consumer close |
-| Message rất lớn (MB mỗi message) | Bắt đầu thấp | Heap/client memory, GC pauses, OOM, producer backpressure |
+| Slow handler (DB/API 500 ms–several seconds), few threads per instance | **1** | Worker starvation, oldest message age, crash recovery time |
+| Fast handler, still needing balance across multiple workers | **10 or 20** | Throughput, p95 delivery-to-commit, in-flight per consumer |
+| Lightweight CPU work, small messages, very high throughput | **100 or higher** | Network/ACK round trips, client RAM, heap/GC, broker dispatch |
+| Consumers running over high-RTT networks | Test **10–100** before increasing | RTT, throughput, stop/rebalance time |
+| Consumer cannot hold local buffers or uses unusual consumer pooling | **0 or 1** after testing | Poll latency, memory, distribution when consumers close |
+| Very large messages (MBs per message) | Start low | Heap/client memory, GC pauses, OOM, producer backpressure |
 
-**Các giá trị chỉ là điểm bắt đầu cho phép thử**, không phải tiêu chuẩn cố định. Với mỗi queue, ghi rõ tỷ lệ message/giây, kích thước message, thời gian handler, phân phối message theo consumer và kịch bản một worker chậm/đột ngột mất kết nối.
+**These values are only starting points for experiments**, not fixed standards. For each queue, record message rate/second, message size, handler duration, per-consumer message distribution, and behavior when a worker slows down or abruptly disconnects.
 
-### 9.1. Ước lượng áp lực RAM do prefetch
+### 9.1. Estimating RAM Pressure from Prefetch
 
-Nếu có `C` consumers, mỗi consumer prefetch `P` message, payload trung bình `S` bytes:
+If you have `C` consumers, each with prefetch `P` messages and average payload `S` bytes:
 
 ```text
-Ước lượng payload bytes đã có thể nằm phía client ≈ C × P × S
+Estimated payload bytes potentially held on the client side ≈ C × P × S
 ```
 
-Ví dụ `C=8`, `P=1000`, `S=32 KiB`:
+For example, `C=8`, `P=1000`, `S=32 KiB`:
 
 ```text
 8 × 1000 × 32 KiB ≈ 250 MiB payload
 ```
 
-Đây **chỉ là ước lượng bậc độ lớn**, không phải upper bound chính xác cho JVM heap:
+This is **only an order-of-magnitude estimate**, not an exact upper bound for JVM heap:
 
-- Message có headers/properties, object graph và bản sao serialization.
-- Có message đang in-flight ngoài bộ đệm theo implementation.
-- Payload size phân phối lệch và có large messages.
-- GC, compression, memory limits và transaction extensions ảnh hưởng thực.
-- Message trong broker store không đồng nghĩa toàn bộ payload đang ở client heap.
+- Messages carry headers/properties, object graphs, and serialization copies.
+- Additional messages may be in-flight outside the buffer depending on implementation.
+- Payload sizes are skewed and large messages may occur.
+- GC, compression, memory limits, and transaction extensions affect actual usage.
+- Messages in the broker store do not mean the entire payload sits on the client heap.
 
-Với payload không đồng đều, dùng **p95/p99 size** để test OOM thay vì chỉ average.
+With uneven payloads, use **p95/p99 size** for OOM testing rather than just the average.
 
-### 9.2. Chi phí throughput khi giảm prefetch
+### 9.2. Throughput Cost When Lowering Prefetch
 
-Với message rất nhỏ và handler chạy vài trăm microseconds, `prefetch=1` có thể khiến thời gian chờ refill/ACK chiếm tỷ trọng đáng kể; `prefetch=0` còn có thể thêm một chuyến poll cho mỗi receive. Mức giảm throughput tùy network RTT, batch ACK, transaction boundaries, broker dispatch và phiên bản client.
+With very small messages and handlers taking a few hundred microseconds, `prefetch=1` can cause refill/ACK waiting to become a significant fraction of runtime; `prefetch=0` can even add a poll round trip per receive. The throughput drop depends on network RTT, batch ACKs, transaction boundaries, broker dispatch, and client version.
 
-Ngược lại, với một handler mất 2 giây và RTT 2 ms, chi phí mạng của `prefetch=1` thường nhỏ so với thời gian nghiệp vụ, trong khi lợi ích không để A giữ hàng trăm message có thể rất lớn. Đo **service time / RTT ratio** trước khi quyết định.
+Conversely, with a 2-second handler and a 2 ms RTT, the network cost of `prefetch=1` is usually negligible relative to business time, while the benefit of preventing A from hoarding hundreds of messages can be huge. Measure the **service time / RTT ratio** before deciding.
 
-### 9.3. Đừng đổi nhiều biến cùng lúc
+### 9.3. Do Not Change Multiple Variables at Once
 
-Nếu một thử nghiệm vừa đổi `prefetch 1000→1`, vừa tăng workers từ 2→10, vừa bật optimized ACK, vừa đổi transaction batch size, bạn không thể biết yếu tố nào tạo khác biệt.
+If a single experiment changes `prefetch 1000→1`, scales workers from 2→10, enables optimized ACK, and alters transaction batch size simultaneously, you cannot tell which factor made the difference.
 
-Một phương án benchmark có ý nghĩa:
+A meaningful benchmark plan:
 
-1. Giữ broker/client version, queue, payload và worker count cố định.
-2. Dùng workload riêng cho **handler nhanh**, **handler chậm**, và **mixed slow/fast**.
-3. Chạy tuần tự `prefetch=0, 1, 10, 100, 1000` trong cùng điều kiện.
-4. Đo tổng commit/sec, p50/p95/p99 processing age, worker utilization, per-consumer in-flight và heap.
-5. Thử **late-joining worker** và **worker crash** ở từng cấu hình.
-6. Chọn theo SLO nghiệp vụ, không chỉ điểm throughput lớn nhất.
+1. Keep broker/client versions, queue, payload, and worker count fixed.
+2. Run separate workloads for **fast handlers**, **slow handlers**, and **mixed slow/fast**.
+3. Run `prefetch=0, 1, 10, 100, 1000` sequentially under the same conditions.
+4. Measure total commits/sec, p50/p95/p99 processing age, worker utilization, per-consumer in-flight, and heap.
+5. Test **late-joining workers** and **worker crashes** under each configuration.
+6. Choose based on business SLOs, not just peak throughput.
 
-## 10. ActiveMQ Artemis: không sao chép queuePrefetch của Classic
+## 10. ActiveMQ Artemis: Do Not Copy Classic's `queuePrefetch`
 
-ActiveMQ Artemis có cơ chế **consumer credits/flow control** và các tham số như `consumerWindowSize` (đối với Artemis Core client) với cách tính/đơn vị và triển khai **khác** Classic OpenWire queue prefetch. Không sao chép nguyên:
+ActiveMQ Artemis has its own **consumer credits/flow control** mechanism and parameters such as `consumerWindowSize` (for the Artemis Core client) with units, calculations, and implementations that **differ** from Classic OpenWire queue prefetch. Do not copy:
 
 ```java
 ActiveMQPrefetchPolicy policy = new ActiveMQPrefetchPolicy();
 policy.setQueuePrefetch(1);
 ```
 
-sang **Artemis native client** rồi cho rằng vẫn dùng cùng API; đây là class của **Classic client**. Khi Classic client kết nối Artemis bằng OpenWire, Artemis có lớp compatibility cho giao thức, nhưng không được mặc định mọi chi tiết dispatch/credit, broker queue policy và fairness đều giống Classic.
+into an **Artemis native client** assuming it uses the same API; this class belongs to the **Classic client**. When a Classic client connects to Artemis over OpenWire, Artemis provides a protocol compatibility layer, yet you must not assume every dispatch/credit detail, broker queue policy, and fairness behavior matches Classic.
 
-Nếu đang đánh giá migration Classic → Artemis:
+If evaluating a Classic → Artemis migration:
 
-1. Ghi lại behavior Classic thật: số worker, handler latency, in-flight, prefetch, redelivery khi crash.
-2. Chọn đúng client protocol của Artemis (Core/JMS native hoặc OpenWire compatibility).
-3. Xác định đơn vị và cách cấu hình **consumer window/credits** của client tương ứng.
-4. Chạy lại **hai lab slow/fast và late join** trên Artemis.
-5. Chỉ kết luận tương đương khi throughput, memory, fairness và recovery đều đạt tiêu chí.
+1. Record real Classic behavior: worker count, handler latency, in-flight, prefetch, and crash redelivery.
+2. Choose the target Artemis client protocol (native Core/JMS or OpenWire compatibility).
+3. Identify the units and configuration method for **consumer window/credits** on that client.
+4. Re-run **both the slow/fast and late-join labs** on Artemis.
+5. Declare equivalence only when throughput, memory, fairness, and recovery all meet criteria.
 
-**Nội dung bài này là prefetch Classic**, không phải hướng dẫn tuning Artemis Core; nhắc Artemis để ngăn nhầm khái niệm khi dùng hai broker trong cùng module.
+**This lesson covers Classic prefetch**, not Artemis Core tuning; Artemis is mentioned to prevent conceptual mix-ups when both brokers appear in the same module.
 
-## 11. Lỗi phổ biến và cách tìm nguyên nhân
+## 11. Common Issues and Root Cause Analysis
 
-| Triệu chứng | Giả thuyết | Kiểm chứng/khắc phục |
+| Symptom | Hypothesis | Verification / Fix |
 |---|---|---|
-| B idle dù A rất chậm | A đã giữ lô prefetch trước khi B đến | JMX per-subscription dispatched/in-flight; hạ prefetch có kiểm chứng |
-| Queue size thấp mà handler chưa xử lý hết | Messages đang **in-flight** trong buffer client | So sánh QueueSize, InFlightCount, DispatchCount, commit log |
-| Hai worker nhận lệch dù cùng prefetch=1 | Chênh tốc độ, startup, group affinity, priority | So sánh processing time, `JMSXGroupID`, selectors, connection order |
-| `prefetch=1` nhưng có nhiều request DB | Có nhiều consumers/threads hoặc batching | Đo concurrency tại handler; đặt semaphore/bulkhead riêng |
-| `prefetch=0` giảm throughput mạnh | Poll trên network mỗi lượt | Benchmark RTT; thử 1/10 nếu fairness cho phép |
-| Worker A chết, B nhận message cũ | Unacked prefetched messages được broker thu hồi/redeliver | Log `JMSRedelivered`, delivery count, redelivery policy |
-| Worker A đóng rồi nhưng B vẫn không thấy message | Consumer đang được framework cache, hoặc redelivery delay | Kiểm tra lifecycle consumer, reconnect và DLQ/expiry |
-| B chỉ nhận message sau khi có publish mới | Backlog cũ đã nằm ở buffer A | Late join test; chọn prefetch nhỏ/start consumers trước |
-| `queuePrefetch` client không có tác dụng | URI override, destination option, broker policy, đang dùng client khác | Xem effective configuration và broker/client protocol |
-| `strictOrderDispatch=true` khiến một worker nhận nhiều | Queue policy ưu tiên fill buffer của một consumer | Kiểm tra `policyEntry`, thử default false theo yêu cầu |
-| Thêm `roundRobinDispatchPolicy` không sửa queue | Đây không phải cơ chế queue policy phù hợp | Dùng queue `strictOrderDispatch` và prefetch |
-| Khi slow consumer có hiện tượng mất dữ liệu topic | Pending message eviction trên non-durable topic | Kiểm tra pending strategy; đừng áp giả định queue |
-| Consumer có nhiều `JMSXDeliveryCount` nhưng handler ít chạy | Prefetch/connection crash trước handler | Đo handlerStarted tách khỏi broker dispatch attempts |
-| RAM client tăng khi tăng prefetch | Nhiều message/object trong client buffer | Ước lượng payload, inspect heap và GC, giảm prefetch |
-| Tăng prefetch mà producer vẫn bị block | Broker store/resource producer flow control | Điều tra store/temp/memory limits, không chỉ prefetch |
+| B is idle while A is very slow | A already holds a prefetch batch before B arrived | Check JMX per-subscription dispatched/in-flight; lower prefetch in a controlled test |
+| Queue size is low yet handlers have not finished | Messages are **in-flight** in client buffers | Compare QueueSize, InFlightCount, DispatchCount, and commit logs |
+| Two workers receive skewed loads despite both having prefetch=1 | Speed difference, startup order, group affinity, priority | Compare processing time, `JMSXGroupID`, selectors, connection order |
+| `prefetch=1` yet many DB requests occur | Multiple consumers/threads or batching | Measure concurrency at handler; add an explicit semaphore/bulkhead |
+| `prefetch=0` sharply reduces throughput | Network poll per receive | Benchmark RTT; try 1 or 10 if fairness permits |
+| Worker A dies, B receives old messages | Unacked prefetched messages reclaimed/redelivered by broker | Log `JMSRedelivered`, delivery count, redelivery policy |
+| Worker A closed, yet B still sees no messages | Consumer is cached by framework, or redelivery delay applies | Check consumer lifecycle, reconnects, and DLQ/expiry |
+| B receives messages only after new publishes | Old backlog sits in A's buffer | Run late-join test; use small prefetch / start consumers first |
+| Client `queuePrefetch` has no effect | URI override, destination option, broker policy, wrong client | Check effective configuration and broker/client protocol |
+| `strictOrderDispatch=true` makes one worker receive most | Queue policy prioritizes filling one consumer's buffer | Inspect `policyEntry`, test default `false` as needed |
+| Adding `roundRobinDispatchPolicy` does not fix queue | Wrong mechanism for queue policy | Use queue `strictOrderDispatch` and prefetch |
+| Slow consumer causes data loss on topic | Pending message eviction on non-durable topics | Inspect pending strategy; do not apply queue assumptions |
+| Consumer sees high `JMSXDeliveryCount` with few handler runs | Prefetch/connection crash before handler runs | Measure `handlerStarted` separately from broker dispatch attempts |
+| Client RAM grows when raising prefetch | Many messages/objects in client buffer | Estimate payload, inspect heap/GC, lower prefetch |
+| Raising prefetch leaves producer still blocked | Broker store/resource producer flow control | Investigate store/temp/memory limits, not just prefetch |
 
-### 11.1. Checklist review trước khi merge cấu hình
+### 11.1. Pre-Merge Configuration Review Checklist
 
-- [ ] Tôi biết consumer này là **queue** hay **topic**, dùng Classic client OpenWire hay Artemis native.
-- [ ] Tôi đã ghi **effective queuePrefetch** của từng worker và phát hiện config override.
-- [ ] Tôi hiểu `prefetch=0` là pull, `1` là buffer push nhỏ, `1000` là queue default phổ biến của Classic.
-- [ ] Tôi phân biệt broker dispatch/in-flight với app `receive()` và JMS commit/ack.
-- [ ] Tôi có kết quả lab **late join** (worker đến sau) và **mixed slow/fast**.
-- [ ] Tôi không nhầm `strictOrderDispatch`, consumer priority/exclusive, `JMSXGroupID` với tác động của prefetch.
-- [ ] Tôi đã kiểm tra transaction mode, acknowledgment, consumer pooling và redelivery.
-- [ ] Tôi đo throughput, p95/p99 latency, backlog age, heap và DLQ trước/sau thay đổi.
-- [ ] Tôi không dùng prefetch làm limit cho concurrent API/DB operations hoặc làm bảo đảm ordering/exactly once.
-- [ ] Tôi có kế hoạch rollback cấu hình và chạy canary trước khi áp dụng rộng.
+- [ ] I know whether this consumer uses a **queue** or **topic**, and Classic OpenWire client vs. Artemis native.
+- [ ] I recorded the **effective queuePrefetch** of every worker and checked for config overrides.
+- [ ] I understand `prefetch=0` is pull, `1` is a small push buffer, and `1000` is Classic's common queue default.
+- [ ] I distinguish broker dispatch/in-flight from app `receive()` and JMS commit/ack.
+- [ ] I have lab results for **late join** (worker joining later) and **mixed slow/fast**.
+- [ ] I do not confuse `strictOrderDispatch`, consumer priority/exclusive, or `JMSXGroupID` with prefetch effects.
+- [ ] I checked transaction mode, acknowledgment, consumer pooling, and redelivery.
+- [ ] I measured throughput, p95/p99 latency, backlog age, heap, and DLQ before and after the change.
+- [ ] I do not use prefetch to limit concurrent API/DB operations or guarantee ordering/exactly-once.
+- [ ] I have a configuration rollback plan and will run a canary before wide rollout.
 
-## 12. Bài tập tự kiểm chứng
+## 12. Self-Check Exercises
 
-### Bài 1 — Vì sao B không nhận message?
+### Exercise 1 — Why Doesn't B Receive Messages?
 
-Queue có 60 messages, worker A đến trước, `queuePrefetch=100` và mất 2 giây xử lý mỗi message; worker B đến sau 2 giây. B gần như idle trong khi A vẫn bận.
+A queue has 60 messages; worker A arrives first with `queuePrefetch=100` and takes 2 seconds per message; worker B arrives 2 seconds later. B sits nearly idle while A remains busy.
 
-**Lời giải:** Nhiều message có thể đã được broker dispatch/prefetch cho A. Việc A chỉ xử lý một message không có nghĩa 59 message còn pending cho B. Kiểm tra per-consumer in-flight và thử `prefetch=1`/late join lab.
+**Solution:** Many messages may already have been dispatched/prefetched to A by the broker. A processing only one message does not mean 59 messages remain pending for B. Check per-consumer in-flight counts and test `prefetch=1` in the late-join lab.
 
-### Bài 2 — Prefetch=1 có bảo đảm 50/50 không?
+### Exercise 2 — Does Prefetch=1 Guarantee a 50/50 Split?
 
-Worker A mất 1 giây/message, B mất 50 ms/message. Cả hai cùng đọc một queue với prefetch=1.
+Worker A takes 1 second/message, while B takes 50 ms/message. Both read from the same queue with `prefetch=1`.
 
-**Lời giải:** Không. B trả credit nhanh, thường nhận nhiều message hơn. Đó có thể là **phân phối tối ưu throughput**, không phải lỗi fairness. Mục tiêu là tránh message bị giữ vô ích, không chia count ngang nhau.
+**Solution:** No. B returns credits rapidly and will usually receive many more messages. That can be **throughput-optimal distribution**, not a fairness bug. The goal is to avoid holding messages idly, not to split counts evenly.
 
-### Bài 3 — “QueueSize=0 nghĩa là xử lý xong hết?”
+### Exercise 3 — "Does QueueSize=0 Mean Everything Is Finished?"
 
-QueueSize trên dashboard giảm mạnh ngay khi consumer A kết nối, nhưng A chỉ commit hai message.
+`QueueSize` on the dashboard drops sharply right after consumer A connects, yet A has committed only two messages.
 
-**Lời giải:** Không. Hãy kiểm tra in-flight/dispatched và broker metric definition; message có thể đang nằm trong prefetch buffer chưa ack. Đối chiếu `DequeueCount` và app commit log.
+**Solution:** No. Check in-flight/dispatched counts and the broker's metric definitions; messages may be sitting unacknowledged in the prefetch buffer. Cross-check `DequeueCount` and application commit logs.
 
-### Bài 4 — Hai workers thực ra thuộc hai Virtual Topic groups
+### Exercise 4 — Two Workers Actually Belong to Two Virtual Topic Groups
 
-Billing A nghe `Consumer.Billing.VirtualTopic.Orders`; Billing B nghe `Consumer.BillingB.VirtualTopic.Orders`. Cả hai đều nhận từng event dù prefetch=1.
+Billing A listens on `Consumer.Billing.VirtualTopic.Orders`; Billing B listens on `Consumer.BillingB.VirtualTopic.Orders`. Both receive every event despite `prefetch=1`.
 
-**Lời giải:** Chúng là **hai physical queues**, mỗi queue có một bản event riêng. Đây không phải competing consumers trên cùng queue; prefetch không giải thích việc cả hai nhận event.
+**Solution:** Those are **two physical queues**, each receiving its own copy of every event. They are not competing consumers on the same queue; prefetch does not explain why both receive every event.
 
-### Bài 5 — Prefetch=0 là gì?
+### Exercise 5 — What Is Prefetch=0?
 
-Một consumer có `queuePrefetch=0` và gọi `receive(1000)` mỗi lần. Có phải broker giữ sẵn một local buffer với size 0 nhưng không cần network nữa không?
+A consumer has `queuePrefetch=0` and calls `receive(1000)` repeatedly. Does the broker maintain a local buffer of size 0 without needing network calls anymore?
 
-**Lời giải:** Không. Đây là **pull/poll** từng lần, cần request tới broker khi nhận message. Có thể giảm buffer và cải thiện một số tình huống pooling, đổi lại latency/throughput overhead.
+**Solution:** No. It is **per-receive pull/polling**, requiring a request to the broker to fetch a message. It can reduce client buffering and improve some pooling scenarios at the cost of latency/throughput overhead.
 
-### Bài 6 — Tăng prefetch để tăng throughput nhưng RAM hết
+### Exercise 6 — Raising Prefetch for Throughput Exhausts RAM
 
-20 workers, mỗi worker prefetch 1000, message trung bình 256 KiB. Ước lượng payload có thể cấp tới client lớn cỡ nào?
+20 workers, each with prefetch 1000, average message size 256 KiB. Roughly how much payload could be pushed to clients?
 
-**Lời giải:** `20×1000×256KiB ≈ 4.88 GiB` payload lý thuyết trước overhead. Số thực phụ thuộc lượng message có sẵn, broker/credit behavior và serialization; không lấy con số đó làm upper bound cố định của heap. Cần giảm prefetch hoặc cân nhắc message size/lifecycle.
+**Solution:** `20×1000×256KiB ≈ 4.88 GiB` of theoretical payload before overhead. Actual usage depends on available messages, broker/credit behavior, and serialization; do not treat that figure as a fixed heap upper bound. Lower prefetch or review message size/lifecycle.
 
-### Bài 7 — Prefetch và FIFO
+### Exercise 7 — Prefetch and FIFO
 
-A nhận M1, B nhận M2, B hoàn thành M2 trước M1. Hạ prefetch A/B từ 100 về 1 có buộc M1 hoàn thành trước M2 không?
+A receives M1, B receives M2, and B finishes M2 before A finishes M1. Does lowering prefetch on A and B from 100 to 1 force M1 to finish before M2?
 
-**Lời giải:** Không. Multi-consumer/processing times/rollback vẫn làm completion order khác publish order. Nếu có yêu cầu thứ tự theo orderId, dùng message groups/partition hoặc một worker cho group, kết hợp idempotency.
+**Solution:** No. Multiple consumers, varying processing times, and rollbacks still cause completion order to differ from publish order. If ordering per `orderId` is required, use message groups/partitioning or a single worker per group, paired with idempotency.
 
-## 13. Tóm tắt quyết định kỹ thuật
+## 13. Summary of Engineering Decisions
 
-- **Prefetch là số message broker có thể push trước vào mỗi consumer**, không phải số message đã được handler xử lý. Classic queue default phổ biến là **1000**.
-- **Prefetch lớn** tối ưu throughput bằng giảm chờ mạng, nhưng có thể khiến **consumer đến sau bị đói việc** nếu consumer đầu giữ nhiều message trong local buffer.
-- **Prefetch=1** thường là điểm bắt đầu tốt cho công việc ít/tốn thời gian, giúp broker có thêm cơ hội cấp việc cho consumer đang rảnh; **không bảo đảm chia đều count hay strict order**.
-- **Prefetch=0** là mô hình pull và có chi phí network/poll riêng. Không đặt 0 chỉ vì nghĩ “ít nhất = tốt nhất”.
-- **ACK/commit** quyết định khi nào delivery được chốt. Prefetch không thay transaction, redelivery/DLQ, persistence, idempotency hoặc global concurrency control.
-- **Tuning phải dựa trên workload:** đo per-subscription dispatch/in-flight và thời gian xử lý, thử late join, slow/fast, failover, và tách tác động Classic khỏi client native Artemis.
+- **Prefetch is the number of messages the broker can pre-push to each consumer**, not the number processed by handlers. Classic's common queue default is **1000**.
+- **Large prefetch** optimizes throughput by reducing network waits, but can cause **late-joining consumer starvation** if the first consumer holds many messages in its local buffer.
+- **Prefetch=1** is often a good starting point for low-volume/long-running jobs, giving the broker more opportunities to assign work to idle consumers; **it guarantees neither equal counts nor strict order**.
+- **Prefetch=0** is a pull model with its own network/poll costs. Do not set `0` merely assuming "smallest = best."
+- **ACK/commit** determines when a delivery is finalized. Prefetch does not replace transactions, redelivery/DLQs, persistence, idempotency, or global concurrency controls.
+- **Tuning must be workload-driven:** measure per-subscription dispatch/in-flight counts and processing times, test late joins, slow/fast workers, and failovers, and keep Classic effects distinct from native Artemis clients.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
 1. [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — push/credit, refill, default values, prefetch 0/1, pooled consumers.
-2. [ActiveMQ Classic — I do not receive messages in my second consumer](https://activemq.apache.org/components/classic/documentation/i-do-not-receive-messages-in-my-second-consumer) — case worker đến sau bị đói việc.
-3. [ActiveMQ Classic — Dispatch Policies](https://activemq.apache.org/components/classic/documentation/dispatch-policies) — queue strictOrderDispatch, consumer priorities và ranh giới topic dispatch policies.
-4. [ActiveMQ Classic — Destination Options](https://activemq.apache.org/components/classic/documentation/destination-options) — `consumer.prefetchSize` và các tùy chọn per-consumer.
+2. [ActiveMQ Classic — I do not receive messages in my second consumer](https://activemq.apache.org/components/classic/documentation/i-do-not-receive-messages-in-my-second-consumer) — late-joining worker starvation case.
+3. [ActiveMQ Classic — Dispatch Policies](https://activemq.apache.org/components/classic/documentation/dispatch-policies) — queue `strictOrderDispatch`, consumer priorities, and topic dispatch policy boundaries.
+4. [ActiveMQ Classic — Destination Options](https://activemq.apache.org/components/classic/documentation/destination-options) — `consumer.prefetchSize` and per-consumer options.
 5. [ActiveMQ Classic — Connection Configuration URI](https://activemq.apache.org/components/classic/documentation/connection-configuration-uri) — `jms.prefetchPolicy.*`.
-6. [ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies) — `queuePrefetch`, `strictOrderDispatch` và `usePrefetchExtension`.
-7. [ActiveMQ Classic — Consumer Dispatch Async](https://activemq.apache.org/components/classic/documentation/consumer-dispatch-async) — đặc điểm dispatch synchronous/asynchronous.
-8. [ActiveMQ Classic — Slow Consumer Handling](https://activemq.apache.org/components/classic/documentation/slow-consumer-handling) — pending/eviction và monitoring, đặc biệt với non-durable topics.
+6. [ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies) — `queuePrefetch`, `strictOrderDispatch`, and `usePrefetchExtension`.
+7. [ActiveMQ Classic — Consumer Dispatch Async](https://activemq.apache.org/components/classic/documentation/consumer-dispatch-async) — characteristics of synchronous/asynchronous dispatch.
+8. [ActiveMQ Classic — Slow Consumer Handling](https://activemq.apache.org/components/classic/documentation/slow-consumer-handling) — pending/eviction and monitoring, especially for non-durable topics.

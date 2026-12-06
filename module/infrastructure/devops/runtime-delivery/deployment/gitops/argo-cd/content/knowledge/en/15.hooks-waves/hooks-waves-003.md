@@ -1,40 +1,40 @@
-# Sắp xếp tài nguyên bằng sync-wave annotation
+# Ordering Resources with the sync-wave Annotation
 
-Sync wave chia những resource của một lần triển khai thành các nhóm có thứ tự. Annotation này giúp thể hiện rằng một nhóm cấu hình hoặc workload cần được xử lý trước nhóm khác, đồng thời cho người vận hành một vị trí rõ ràng để tìm khi operation đang chờ.
+Sync waves divide the resources of a deployment into ordered groups. This annotation expresses that one group of configurations or workloads should be processed before another, while giving operators a clear place to inspect when an operation is waiting.
 
-Một kế hoạch wave hữu ích phải mô tả được dependency và điều kiện chuyển bước. Chỉ gán số cho mọi file chưa tạo ra một quy trình triển khai đáng tin cậy.
+A useful wave plan must describe dependencies and step-transition conditions. Simply assigning numbers to every file does not create a reliable deployment workflow.
 
-Bài học thuộc chương **Hooks và waves** của module **DEVOPS_ARGO_CD**, tập trung vào thiết kế, khai báo và kiểm chứng thứ tự resource trong một Application Kubernetes được Argo CD phân phối theo GitOps.
+This lesson belongs to the **Hooks and waves** chapter of the **DEVOPS_ARGO_CD** module, focusing on designing, declaring, and verifying resource ordering within a Kubernetes Application delivered via GitOps with Argo CD.
 
-## 1. Xác định dependency trước khi chọn số
+## 1. Identify Dependencies Before Choosing Numbers
 
-Giả sử một ứng dụng có cấu hình, API và một thành phần phụ thuộc API. Có thể bắt đầu bằng sơ đồ nhu cầu:
+Suppose an application has configuration, an API, and a component that depends on the API. You can start with a needs diagram:
 
 ```mermaid
 flowchart LR
-    A[Cấu hình nền] --> B[API và điều kiện rollout]
-    B --> C[Thành phần cần API sẵn sàng]
+    A[Base configuration] --> B[API and rollout conditions]
+    B --> C[Component requiring ready API]
 ```
 
-Sau đó đặt câu hỏi cho từng mũi tên:
+Then ask questions about each arrow:
 
-| Nhóm sau | Cần điều gì từ nhóm trước? | Bằng chứng nào đủ? |
+| Downstream group | What does it need from the upstream group? | What evidence is sufficient? |
 |---|---|---|
-| API | Cấu hình được cung cấp đúng tên/giá trị | Resource cấu hình có mặt, workload tham chiếu đúng |
-| Thành phần phụ thuộc | API sẵn sàng theo hợp đồng | Readiness/health hoặc kiểm tra phù hợp |
-| Công việc sau triển khai | Bản phát hành đã đạt tiêu chí | Kết quả kiểm tra xác định |
+| API | Configuration provided with the right name/values | Config resource present, workload references it properly |
+| Dependent component | API ready according to contract | Readiness/health or appropriate check |
+| Post-deployment task | Release met criteria | Concrete check result |
 
-Nếu API chỉ cần tự retry kết nối trong thời gian khởi động, có thể không cần chia thành nhiều wave. Nếu có bước thật sự phải đợi, cần xác định dấu hiệu đợi thay vì chọn một số lớn hơn.
+If the API simply retries connections during startup, you may not need multiple waves. If a step truly must wait, identify the wait signal rather than picking a larger number.
 
-### Một wave cho một ranh giới có ý nghĩa
+### One Wave per Meaningful Boundary
 
-Đừng tạo wave riêng cho từng object chỉ để danh sách có thứ tự tuyệt đối. Cách đó làm kế hoạch dài, tăng chi phí chuyển nhóm và che mất những bước quan trọng.
+Do not create a separate wave for every single object just to impose a total ordering on the list. That makes the plan verbose, increases group-transition overhead, and obscures the important boundaries.
 
-Các resource độc lập có thể nằm cùng nhóm. Những nhóm cần chờ phải có lý do để người khác giải thích được từ manifest và tài liệu vận hành.
+Independent resources can belong to the same group. Groups that must wait should have a reason that others can explain from the manifests and runbooks.
 
-## 2. Cú pháp annotation và giá trị mặc định
+## 2. Annotation Syntax and Default Value
 
-Ví dụ ConfigMap ở wave -10:
+Example ConfigMap at wave -10:
 
 ```yaml
 apiVersion: v1
@@ -47,119 +47,119 @@ data:
   environment: staging
 ```
 
-Annotation nằm trên metadata của resource mà Argo CD xử lý. Giá trị là số nguyên được biểu diễn dưới dạng chuỗi.
+The annotation goes in the metadata of the resource that Argo CD processes. The value is an integer represented as a string.
 
-| Giá trị | Ý nghĩa trong cùng giai đoạn |
+| Value | Meaning within the same phase |
 |---|---|
-| `"-20"` | Trước `"-10"` |
-| `"-10"` | Trước `"0"` |
-| `"0"` | Nhóm mặc định thông thường |
-| `"10"` | Sau `"0"` |
-| `"20"` | Sau `"10"` |
+| `"-20"` | Before `"-10"` |
+| `"-10"` | Before `"0"` |
+| `"0"` | Normal default group |
+| `"10"` | After `"0"` |
+| `"20"` | After `"10"` |
 
-Resource và hook thông thường không gán wave sẽ ở wave 0. Những số không cần liên tiếp; khoảng trống cho phép thêm nhóm sau này. Wave 20 không có nghĩa chờ 20 giây. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Regular resources and hooks without a wave assignment are placed in wave 0. Numbers do not need to be contiguous; gaps allow adding groups later. Wave 20 does not mean waiting 20 seconds. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Với nguồn có Helm hooks/weights, cần kiểm tra mapping và kết quả cuối. Cơ chế đọc wave có xử lý annotation số nguyên và đường đọc trọng số liên quan. [Đọc sync wave](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/syncwaves/waves.go).
+For sources with Helm hooks/weights, verify the mapping and final rendered output. The wave-reading mechanism handles integer annotations and related weight paths. [Reading sync waves](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/syncwaves/waves.go).
 
-### Tránh các giá trị khó hiểu
+### Avoid Confusing Values
 
-Không dùng `first`, `1.5` hoặc chuỗi có ý nghĩa thời gian như `10s`. Khai báo số nguyên rõ ràng và đọc lại manifest sau render.
+Do not use `first`, `1.5`, or duration strings like `10s`. Declare explicit integers and review the rendered manifests.
 
-Để giá trị annotation trong dấu nháy cũng giúp tránh nhầm kiểu dữ liệu khi công cụ YAML xử lý đầu vào.
+Quoting the annotation value also prevents type confusion when YAML tools parse the input.
 
-## 3. Wave là một phần của thứ tự, không phải toàn bộ thứ tự
+## 3. Wave Is Part of Ordering, Not the Entire Order
 
-Mô hình sắp xếp danh nghĩa:
+Nominal sorting model:
 
 ```text
 phase → wave → kind → name
 ```
 
-Wave nhỏ được xét trước trong cùng phase. Resource thường thuộc Sync; một PreSync hook vẫn ở trước phần Sync dù wave của nó lớn hơn về số học.
+Lower waves are evaluated first within the same phase. Regular resources belong to Sync; a PreSync hook still precedes the Sync stage even if its wave is numerically larger.
 
-Sau phase và wave, engine sắp xếp theo loại và tên, đồng thời có xử lý dependency đặc biệt như Namespace hoặc CRD. Không dùng kind/name làm hợp đồng rằng resource đầu đã sẵn sàng phục vụ resource sau. [Sắp xếp task và dependency](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_tasks.go).
+After phase and wave, the engine sorts by kind and name, and also performs special dependency handling such as Namespace or CRD. Do not use kind/name as a contract that the first resource is ready to serve the next. [Task sorting and dependencies](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_tasks.go).
 
-Ví dụ:
+Example:
 
 | Resource | Phase | Wave |
 |---|---|---|
-| Job chuẩn bị | PreSync | 50 |
+| Preparation Job | PreSync | 50 |
 | ConfigMap | Sync | -20 |
 | Deployment | Sync | 0 |
-| Job kiểm tra | PostSync | -50 |
+| Verification Job | PostSync | -50 |
 
-Thứ tự phase vẫn có ý nghĩa trước khi so wave. Không hạ wave ConfigMap để cố cung cấp một dependency cho PreSync nếu dependency ấy vẫn nằm trong Sync.
+Phase order still applies before comparing waves. Do not lower a ConfigMap's wave to try to supply a dependency for PreSync if that dependency still lives in Sync.
 
-### Cùng wave không bảo đảm đợi từng object
+### Same Wave Does Not Guarantee Per-Object Waiting
 
-Nếu Service, Deployment và Job cùng wave 0, tên `a-service` và `z-job` không chứng minh Job chỉ chạy khi endpoint đã có backend sẵn sàng.
+If a Service, Deployment, and Job are all in wave 0, names `a-service` and `z-job` do not prove the Job runs only after the endpoint has a ready backend.
 
-Mỗi resource có controller và tiến trình riêng. Khi cần một nhóm đợi nhóm khác, thể hiện ranh giới đó bằng wave/phase phù hợp và điều kiện sẵn sàng có thể quan sát.
+Each resource has its own controller and progress. When one group must wait for another, express that boundary with appropriate waves/phases and observable readiness conditions.
 
-## 4. Chuyển wave gắn với trạng thái cần xử lý
+## 4. Wave Transitions Are Tied to Resource State
 
-Argo CD không coi apply là một dãy yêu cầu ghi API rồi bỏ qua kết quả. Với kế hoạch nhiều bước, trạng thái của những task trước ảnh hưởng việc tiến tới nhóm sau.
+Argo CD does not treat apply as a fire-and-forget sequence of API write requests. In a multi-step plan, the state of earlier tasks affects advancing to later groups.
 
-Một cách đọc khi operation đang chạy:
+How to read a running operation:
 
 ```text
-Nhóm trước chưa được áp dụng → điều tra apply/permission/schema
-Nhóm trước đã apply, còn chờ → điều tra health hoặc công việc đang chạy
-Nhóm trước thất bại         → đọc nguyên nhân trước khi xét nhóm sau
+Previous group not yet applied   → investigate apply/permissions/schema
+Previous group applied, waiting  → investigate health or running tasks
+Previous group failed            → read root cause before considering later groups
 ```
 
-Trong sync engine, task có thể được cập nhật theo health hoặc kết quả hook trước khi tiếp tục. Resource không có phép đánh giá health không cung cấp cùng kiểu gate như Deployment hoặc Job. [Vòng xử lý sync task](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+In the sync engine, tasks can be updated based on health or hook results before proceeding. Resources without a health assessment do not provide the same kind of gate as a Deployment or Job. [Sync task processing loop](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-### Chọn tín hiệu phù hợp với dependency
+### Choose Signals That Match the Dependency
 
-| Loại bước trước | Tín hiệu cần hiểu |
+| Previous step type | Signal to understand |
 |---|---|
-| Deployment | Rollout/availability theo health được đánh giá |
-| Job | Công việc có hoàn tất hoặc thất bại không? |
-| Custom resource | Status/conditions và health check của loại đó |
-| ConfigMap/Secret | Object có mặt không đồng nghĩa một hệ thống ngoài đã dùng nó |
-| Service | Có object không tự chứng minh mọi request nghiệp vụ đã đạt |
+| Deployment | Rollout/availability per assessed health |
+| Job | Did the task complete or fail? |
+| Custom resource | Status/conditions and health check for that kind |
+| ConfigMap/Secret | Object presence does not mean an external system has consumed it |
+| Service | Object presence alone does not prove business requests succeed |
 
-Một custom resource thể hiện Ready quá sớm có thể làm quy trình đi tiếp trước thời điểm mong muốn. Một health check luôn Progressing lại có thể làm nhóm sau không được xử lý.
+A custom resource reporting Ready too early can let the workflow proceed before the desired point. A health check stuck in Progressing can prevent subsequent groups from ever being processed.
 
-Cần kiểm tra hợp đồng health của controller đang dùng. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
+Verify the health contract of the controller in use. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
 
-## 5. Quy ước số nên thể hiện nhóm trách nhiệm
+## 5. Number Conventions Should Express Responsibility Groups
 
-Ví dụ một quy ước cho một Application cụ thể:
+Example convention for a specific Application:
 
-| Wave | Nhóm | Lý do |
+| Wave | Group | Reason |
 |---|---|---|
-| -20 | Cấu hình nền được app quản lý | Cấp đầu vào cần thiết |
-| -10 | Một thành phần nền có điều kiện Ready rõ | Những resource sau cần nó |
-| 0 | Workload chính | Mốc rollout chính |
-| 10 | Resource phụ thuộc sau rollout | Có dependency đã mô tả |
+| -20 | Base configuration managed by the app | Supplies required inputs |
+| -10 | Foundational component with clear Ready condition | Subsequent resources depend on it |
+| 0 | Main workload | Primary rollout milestone |
+| 10 | Post-rollout dependent resources | Documented dependency |
 
-Đây là gợi ý tổ chức, không phải bảng wave chuẩn của Argo CD. Nhóm khác có thể chọn 0, 1, 2 hoặc một sơ đồ khác nếu dễ hiểu hơn.
+This is an organizational suggestion, not an official Argo CD wave standard. Another team might choose 0, 1, 2 or a different scheme if it is clearer.
 
-Trong review, nên có câu giải thích cho mỗi ranh giới:
-
-```text
-“Wave 10 phải chờ Deployment ở wave 0 vì thành phần này chỉ khởi động
-khi API đã đáp ứng điều kiện sẵn sàng được định nghĩa”.
-```
-
-Câu giải thích phải khớp cơ chế thật. Nếu chỉ đặt readiness giả luôn thành công, ranh giới wave không chứng minh dependency nghiệp vụ đã đạt.
-
-### Tránh một chuỗi dependency vòng
-
-Ví dụ:
+During review, there should be an explanation sentence for each boundary:
 
 ```text
-Deployment wave 0 chỉ Ready khi ConfigMap wave 10 được tạo
-ConfigMap wave 10 chờ Deployment wave 0 Ready
+"Wave 10 must wait for the Deployment in wave 0 because this component only starts
+once the API meets its defined readiness condition."
 ```
 
-Đây là một kế hoạch không thể tự tiến lên theo ý định. Sửa dependency hoặc nhóm resource, không tăng wave của ConfigMap từ 10 lên 100.
+The explanation must match the real mechanism. If you put in a dummy readiness probe that always succeeds, the wave boundary does not prove the business dependency was satisfied.
 
-## 6. Đặt annotation ở resource được quản lý trực tiếp
+### Avoid Circular Dependencies
 
-Đối với Deployment:
+Example:
+
+```text
+Deployment wave 0 becomes Ready only when ConfigMap wave 10 is created
+ConfigMap wave 10 waits for Deployment wave 0 to be Ready
+```
+
+This plan cannot advance on its own as intended. Fix the dependency or resource grouping; do not raise the ConfigMap's wave from 10 to 100.
+
+## 6. Place Annotations on the Directly Managed Resource
+
+For a Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -169,14 +169,14 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "0"
 spec:
-  # Cấu hình Deployment đầy đủ của ứng dụng
+  # Full Deployment configuration for the application
 ```
 
-Nếu đặt annotation chỉ trong `spec.template.metadata.annotations`, annotation đó thuộc Pod template, chưa xác định wave của Deployment mà Argo CD trực tiếp apply.
+If you put the annotation only inside `spec.template.metadata.annotations`, that annotation belongs to the Pod template and does not set the wave of the Deployment that Argo CD directly applies.
 
-Đối với một custom resource, wave được đặt trên metadata của custom resource. Những resource con do operator tạo không tự trở thành những task có wave độc lập trong Application.
+For a custom resource, the wave goes on the custom resource's metadata. Child resources created by an operator do not automatically become independent wave tasks in the Application.
 
-### Thứ tự file không thay annotation
+### Filename Order Does Not Replace Annotations
 
 ```text
 00-config.yaml
@@ -184,13 +184,13 @@ Nếu đặt annotation chỉ trong `spec.template.metadata.annotations`, annota
 20-other.yaml
 ```
 
-Tên file giúp con người đọc repository, nhưng không phải kế hoạch dependency được engine thực thi theo thứ tự đọc thư mục.
+Filenames help humans read the repository, but they are not a dependency plan executed by the engine in directory-read order.
 
-Tương tự, vị trí tài liệu trong một file YAML nhiều document không biểu đạt điều kiện chờ giữa những resource đó.
+Likewise, document position inside a multi-document YAML file does not express a wait condition between those resources.
 
-## 7. Khi Helm hoặc Kustomize sinh manifest
+## 7. When Helm or Kustomize Generates Manifests
 
-Mục tiêu là annotation có mặt đúng trên resource cuối. Ví dụ một template Helm:
+The goal is for the annotation to be present accurately on the final resource. Example Helm template:
 
 ```yaml
 metadata:
@@ -199,16 +199,16 @@ metadata:
     argocd.argoproj.io/sync-wave: {{ .Values.delivery.wave | quote }}
 ```
 
-Values minh họa:
+Illustrative values:
 
 ```yaml
 delivery:
   wave: "0"
 ```
 
-Kiểm tra không có chart logic hoặc override khác làm thay đổi giá trị.
+Verify that no chart logic or other override changes the value.
 
-Ví dụ patch Kustomize nhắm đúng resource:
+Example Kustomize patch targeting the exact resource:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -228,71 +228,71 @@ patches:
           argocd.argoproj.io/sync-wave: "0"
 ```
 
-Patch minh họa giả định Deployment chưa có annotations cần giữ ở đường dẫn đó. Nếu đã có annotations, bổ sung đúng key bằng kỹ thuật phù hợp để tránh thay toàn bộ map ngoài ý định.
+This illustrative patch assumes the Deployment does not already have annotations to preserve at that path. If annotations already exist, add the specific key using an appropriate patch operation to avoid unintentionally replacing the entire map.
 
-### Không gán wave chung rồi mất phân nhóm
+### Do Not Apply a Common Wave That Erases Groupings
 
-Nếu cấu hình generator/common annotations áp dụng cùng wave cho mọi resource, các nhóm riêng có thể bị đưa về cùng số. Review manifest cuối thay vì chỉ xem một patch định tạo khác biệt.
+If a generator/commonAnnotations config applies the same wave to every resource, distinct groups can collapse onto the same number. Review the final rendered manifests rather than looking only at a single intended patch.
 
-Những công cụ render và options cần khớp môi trường Argo CD. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/), [Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+Rendering tools and options must match your Argo CD environment. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/), [Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-## 8. Giữ đúng phạm vi Application và operation
+## 8. Respect Application and Operation Scope
 
-Wave điều phối những task trong scope đang thực thi. Nó không tạo một đồng hồ chung cho mọi Application của cluster.
+Waves orchestrate tasks within the executing scope. They do not establish a global clock across all Applications in the cluster.
 
 ```text
 App A / wave 0
 App B / wave 10
 ```
 
-Hai số trên không làm App B tự chờ App A. Nếu có lớp cha quản lý Application con, phải xác định cha đang thấy resource và health nào, cùng cơ chế điều phối liên quan.
+Those two numbers do not make App B automatically wait for App A. If a parent layer manages child Applications, you must identify which resources and health the parent sees, along with the associated orchestration mechanism.
 
-### Chọn subset có thể bỏ bước cần thiết
+### Selecting a Subset Can Skip Needed Steps
 
-Một selective sync theo resource có thể chỉ tác động phần được chọn, đồng thời có semantics riêng với hooks/history. Không coi nó là cách chạy cùng kế hoạch toàn Application nhưng bỏ những việc “không quan trọng”. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+A selective sync by resource can affect only the selected subset, and has distinct semantics regarding hooks/history. Do not treat it as running the same whole-Application plan while skipping "unimportant" things. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-Nếu dùng một tùy chọn lọc apply theo diff, số task apply cũng có thể khác so với một lượt reapply mọi object. Khi điều tra thứ tự, ghi rõ options và resource scope của operation.
+If you use an option that filters applies by diff, the number of apply tasks can also differ from reapplying all objects. When investigating ordering, document the exact options and resource scope of the operation.
 
-### Thêm wave không tự bắt đầu một operation
+### Adding a Wave Does Not Automatically Trigger an Operation
 
-Một annotation mới là thay đổi cấu hình. Nó cần đi tới manifest/đường triển khai hiệu lực và operation phù hợp để thể hiện tác dụng.
+A new annotation is a configuration change. It must reach the effective manifests/deployment path and an appropriate operation to take effect.
 
-Đừng coi một dòng YAML đã được lưu local là bằng chứng thứ tự live đã được thay đổi. Đọc revision cùng operation đã thực thi sau đó.
+Do not treat a locally saved YAML line as proof that live ordering changed. Check the revision and the operation that subsequently ran.
 
-## 9. Xem xét cả thứ tự thu hồi tài nguyên
+## 9. Consider Resource Decommissioning Order as Well
 
-Kế hoạch apply tăng wave theo nhóm không có nghĩa prune cũng xóa theo chiều tăng. Tài liệu Argo CD nêu thứ tự wave khi prune được đảo lại, resource wave cao được xử lý xóa trước wave thấp trong phạm vi tương ứng.
+A plan that applies in ascending wave order by group does not mean pruning deletes in ascending order. Argo CD documentation notes that wave order is reversed during prune, so higher-wave resources are processed for deletion before lower-wave ones within the applicable scope.
 
-Ví dụ thiết kế dependency:
+Example dependency design:
 
 ```text
-Cấu hình nền wave -10 → workload wave 0 → consumer wave 10
+Base config wave -10 → workload wave 0 → consumer wave 10
 ```
 
-Khi thu hồi, cần đánh giá để consumer được xử lý trước thành phần nó cần. Vẫn phải kiểm tra phạm vi prune, options, finalizer và tài nguyên ngoài Application.
+During teardown, evaluate so the consumer is processed before the component it depends on. You still must verify prune scope, options, finalizers, and resources outside the Application.
 
-### Wave không phải quyền xóa
+### Wave Is Not Deletion Permission
 
-Cho phép pruning là quyết định riêng. Không bật prune chỉ để quan sát annotation và không suy wave âm khiến resource được giữ lại.
+Allowing pruning is a separate decision. Do not enable prune just to observe an annotation, and do not assume negative waves protect a resource from deletion.
 
-Nếu kế hoạch có Namespace, PVC hoặc custom resource quản lý tài sản ngoài cluster, tác động xóa cần được mô tả cụ thể. Việc chọn thứ tự không thay khả năng phục hồi dữ liệu.
+If the plan includes Namespaces, PVCs, or custom resources managing off-cluster assets, deletion impact must be explicitly described. Choosing an order does not replace data recovery capability.
 
-## 10. Kiểm tra kế hoạch trước lần sync
+## 10. Reviewing the Plan Before Syncing
 
-Một bảng review ngắn:
+A short review checklist:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Resource nào có wave riêng? | Manifest sau render |
-| Tất cả cùng phase hay có hooks? | Annotation hook trên resource |
-| Ranh giới dependency là gì? | Mô tả nhu cầu và điều kiện Ready/Complete |
-| Dependency đã tồn tại đúng phiên bản chưa? | Live, nguồn cấp và revision |
-| Có resource ở namespace khác không? | Danh tính đầy đủ sau render |
-| Có vòng chờ không? | Sơ đồ dependency |
-| Operation sẽ chạy scope nào? | Yêu cầu sync và options |
-| Có prune hoặc lifecycle cần xem thêm không? | Danh sách ứng viên xóa |
+| Which resources have custom waves? | Rendered manifests |
+| Are all in the same phase or are there hooks? | Hook annotations on resources |
+| What are the dependency boundaries? | Description of needs and Ready/Complete conditions |
+| Do dependencies already exist at the right version? | Live state, provider source, and revision |
+| Are there resources in other namespaces? | Full identity after rendering |
+| Are there any wait cycles? | Dependency diagram |
+| What scope will the operation run with? | Sync request and options |
+| Are there prune or lifecycle effects to consider? | List of deletion candidates |
 
-Các thao tác đọc:
+Inspection commands:
 
 ```bash
 argocd app manifests wave-order-lab
@@ -300,15 +300,15 @@ argocd app diff wave-order-lab
 argocd app get wave-order-lab --refresh --show-operation
 ```
 
-Nếu cần cố định nguồn, sử dụng revision tương ứng khi xem manifest/diff và khi yêu cầu sync. Với nhiều nguồn, giữ đầy đủ bộ revision và quan hệ của chúng với từng source.
+If you need to pin the source, use the corresponding revision when inspecting manifests/diff and requesting sync. For multi-source Applications, keep the complete set of revisions and their mapping to each source.
 
-## 11. Lab: wave sau chờ Deployment sẵn sàng
+## 11. Lab: A Later Wave Waits for Deployment Readiness
 
-Lab dùng namespace `gitops-wave-order-lab` đã tồn tại, repository riêng và Application chưa từng triển khai những tên resource dưới đây. Mục tiêu là quan sát gate bằng readiness, không kiểm tra một dịch vụ nghiệp vụ thật.
+The lab uses an existing `gitops-wave-order-lab` namespace, a dedicated repository, and an Application that has never deployed the resource names below. The goal is to observe gating via readiness, not to test a real business service.
 
-### 11.1. ConfigMap wave -10
+### 11.1. ConfigMap at Wave -10
 
-Trong path `labs/wave-order`, tạo ConfigMap đầu vào:
+In path `labs/wave-order`, create the input ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -322,7 +322,7 @@ data:
   gate: closed
 ```
 
-### 11.2. Deployment wave 0
+### 11.2. Deployment at Wave 0
 
 ```yaml
 apiVersion: apps/v1
@@ -367,11 +367,11 @@ spec:
             name: wave-gate
 ```
 
-Probe giả lập chỉ thành công khi file gate chứa `open`. Kubernetes dùng readiness để biểu đạt Pod có sẵn sàng nhận traffic theo cấu hình probe hay không; trong bài, nó là tín hiệu điều khiển một tình huống lab. [Readiness Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The simulated probe only succeeds when the gate file contains `open`. Kubernetes uses readiness to indicate whether a Pod is ready to receive traffic per probe configuration; in this lesson, it serves as the signal controlling a lab scenario. [Readiness Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Thay image bằng artifact được phép và những cấu hình Pod bắt buộc của môi trường. Không dùng probe kiểm tra file này làm mẫu tiêu chí nghiệp vụ cho ứng dụng production.
+Substitute an allowed image and any Pod settings required by your environment. Do not use this file-checking probe as a template for business criteria in production applications.
 
-### 11.3. ConfigMap wave 10
+### 11.3. ConfigMap at Wave 10
 
 ```yaml
 apiVersion: v1
@@ -385,9 +385,9 @@ data:
   stage: after-worker-ready
 ```
 
-Resource này chỉ đánh dấu việc wave sau được xử lý. Nó không làm Deployment ready và không được dùng làm dependency ngược của Deployment.
+This resource only marks that the later wave has been processed. It does not make the Deployment ready and must not be used as a reverse dependency of the Deployment.
 
-### 11.4. Application một nguồn, chưa bật automated sync
+### 11.4. Single-Source Application Without Automated Sync
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -406,11 +406,11 @@ spec:
     namespace: gitops-wave-order-lab
 ```
 
-Thay repository bằng nguồn thật, kiểm tra project/quyền và tạo Application theo quy trình lab. Commit/push, ghi SHA A của cấu hình gate closed.
+Replace the repository with your real source, verify project/permissions, and create the Application per lab procedure. Commit/push, and record SHA A for the `gate: closed` configuration.
 
-### 11.5. Quan sát điểm chờ
+### 11.5. Observing the Wait Point
 
-Review rồi gửi sync ở A:
+Review, then trigger sync at A:
 
 ```bash
 argocd app diff wave-order-lab --revision REPLACE_WITH_SHA_A
@@ -422,29 +422,29 @@ kubectl get pods -n gitops-wave-order-lab -l app=wave-worker
 kubectl get configmap wave-after -n gitops-wave-order-lab
 ```
 
-Trong lần đầu của lab, cần xác minh:
+On the first lab run, verify:
 
-- wave-gate đã có mặt ở wave -10.
-- Deployment đã được xử lý ở wave 0 nhưng Pod chưa Ready theo probe.
-- wave-after ở wave 10 chưa được tạo khi bước trước còn chờ.
-- Message operation giải thích việc chờ thay vì báo resource sau bị mất ngẫu nhiên.
+- `wave-gate` is present at wave -10.
+- The Deployment has been processed at wave 0, but its Pod is not Ready due to the probe.
+- `wave-after` at wave 10 has not been created while the preceding step is waiting.
+- The operation message explains the wait rather than reporting the later resource as randomly missing.
 
-Nếu Deployment còn lỗi image, scheduling hoặc volume, giải quyết/ghi nhận nguyên nhân đó trước. Để chứng minh gate của lab, Pod cần tới được trạng thái có container chạy nhưng readiness chưa đạt vì file đang closed.
+If the Deployment has image, scheduling, or volume errors, resolve/record those first. To demonstrate the lab gate, the Pod needs to reach a state where the container is running but readiness fails because the file is `closed`.
 
-Nếu chờ lâu, deadline rollout có thể làm Deployment bị đánh giá lỗi; điều này không tự đưa wave sau tiến lên.
+If waiting continues too long, the rollout deadline may cause the Deployment to be assessed as failed/degraded; this does not automatically advance the later wave.
 
-### 11.6. Sửa desired rồi thực hiện một lượt mới
+### 11.6. Fix Desired State and Run a New Sync
 
-Thu bằng chứng điểm chờ trước khi thay đổi. Nếu operation A vẫn hoạt động, yêu cầu kết thúc nó theo quy trình lab:
+Collect evidence of the wait point before making changes. If operation A is still active, request its termination per lab procedure:
 
 ```bash
 argocd app terminate-op wave-order-lab
 argocd app get wave-order-lab --show-operation
 ```
 
-Đọc lại cho tới khi operation đã kết thúc; không coi việc lệnh terminate-op trả về là bằng chứng mọi controller Kubernetes đã dừng. Lệnh điều khiển operation Argo CD, không hoàn tác Deployment đã được áp dụng. [argocd app terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
+Keep reading until the operation has ended; do not treat `terminate-op` returning as proof that every Kubernetes controller has stopped. The command controls the Argo CD operation; it does not revert an already applied Deployment. [argocd app terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
 
-Sửa nguồn ConfigMap trong Git:
+Edit the ConfigMap source in Git:
 
 ```diff
  data:
@@ -452,7 +452,7 @@ Sửa nguồn ConfigMap trong Git:
 +  gate: open
 ```
 
-Commit/push thành SHA B, rồi review và sync lượt mới:
+Commit/push as SHA B, then review and sync the new run:
 
 ```bash
 argocd app diff wave-order-lab --revision REPLACE_WITH_SHA_B
@@ -462,37 +462,37 @@ kubectl get deployment wave-worker -n gitops-wave-order-lab
 kubectl get configmap wave-after -n gitops-wave-order-lab -o yaml
 ```
 
-ConfigMap được mount dạng volume có cơ chế cập nhật tới Pod theo thời gian; không dùng subPath trong ví dụ này. Vì vậy, có độ trễ trước khi file và lần probe tiếp theo phản ánh giá trị mới. [ConfigMaps mounted as volumes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+A ConfigMap mounted as a volume updates inside the Pod over time; `subPath` is not used in this example. Therefore, there is a delay before the file and the next probe execution reflect the new value. [ConfigMaps mounted as volumes](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Đối chiếu revision B, giá trị gate open, Pod Ready, Deployment health và việc wave-after được tạo. Đọc kết quả operation cuối; đừng chỉ dựa vào sự có mặt của ConfigMap wave 10.
+Cross-check revision B, the `gate: open` value, Pod Ready status, Deployment health, and the creation of `wave-after`. Read the final operation result; do not rely solely on the presence of the wave-10 ConfigMap.
 
-### 11.7. Ghi lại kết luận từ hai lượt
+### 11.7. Record Conclusions from Both Runs
 
 ```text
-Lượt A: wave -10 xử lý, wave 0 chờ readiness, wave 10 chưa tiến tới.
-Lượt B: desired sửa gate, workload đạt điều kiện, wave 10 được xử lý.
+Run A: wave -10 processed, wave 0 waiting on readiness, wave 10 not reached.
+Run B: desired state fixes gate, workload meets condition, wave 10 processed.
 ```
 
-Cần có thời điểm và revision đi kèm. Một object còn tồn tại từ lượt cũ không tự chứng minh wave tương ứng đã được thực hiện trong lượt mới.
+Include timestamps and revisions. An object remaining from an earlier run does not by itself prove its corresponding wave ran during the new run.
 
-## 12. Điều tra khi thứ tự không giống dự đoán
+## 12. Investigating When Ordering Differs from Predictions
 
-| Quan sát | Kiểm tra trước |
+| Observation | Check first |
 |---|---|
-| Wave âm vẫn sau một Job khác | Có khác phase hook không? |
-| Mọi resource trông cùng wave | Render có ghi đè bằng common annotations không? |
-| Deployment annotation đúng nhưng Pod annotation khác | Đang đọc resource cha hay Pod template? |
-| Resource wave sau chưa xuất hiện | Resource trước đang chờ health hay đã lỗi? |
-| Đổi số không giải quyết | Dependency có vòng chờ hoặc health sai không? |
-| Hai app không chờ nhau | Có nằm cùng operation/lớp điều phối không? |
-| Resource có mặt nhưng bản mới chưa tới | Nó được tạo từ lượt nào, revision/data là gì? |
-| Sync subset bỏ qua bước chuẩn bị | Scope và hook semantics đã thay đổi chưa? |
-| Một custom resource không giữ gate | Health check có thể hiện trạng thái cần đợi không? |
-| Xóa không theo chiều apply | Đang quan sát prune và propagation như thế nào? |
+| Negative wave still runs after a positive-wave Job | Are they in different hook phases? |
+| Every resource looks like it is in the same wave | Did rendering overwrite them with common annotations? |
+| Deployment annotation is right, Pod annotation differs | Are you reading the parent resource or the Pod template? |
+| Later-wave resource has not appeared | Is the earlier resource waiting on health or already failed? |
+| Changing numbers does not resolve it | Is there a circular dependency or broken health check? |
+| Two apps do not wait for each other | Are they in the same operation/orchestration layer? |
+| Resource exists, but new version has not arrived | Which run created it, and what are its revision/data? |
+| Subset sync skipped preparation steps | Did the scope and hook semantics change? |
+| A custom resource does not hold the gate | Does the health check reflect the state to wait for? |
+| Deletion does not match apply direction | How are prune and propagation being observed? |
 
-Khi điều tra, tìm nhóm đầu tiên chưa đạt mục tiêu. Những resource phía sau có thể không lỗi riêng; chúng chỉ chưa đến lượt được xử lý.
+When investigating, find the first group that has not met its goal. Later resources may have no error of their own; they simply have not reached their turn to be processed.
 
-### Bằng chứng hữu ích
+### Useful Evidence
 
 ```bash
 kubectl describe deployment wave-worker -n gitops-wave-order-lab
@@ -501,24 +501,24 @@ kubectl get events -n gitops-wave-order-lab --sort-by=.metadata.creationTimestam
 argocd app get wave-order-lab -o yaml
 ```
 
-Đọc message cùng danh tính đầy đủ group/kind/namespace/name. Đừng kết luận chỉ từ vị trí một dòng trên màn hình.
+Read messages alongside the full `group/kind/namespace/name` identity. Do not draw conclusions solely from the position of a single line on screen.
 
-## 13. Thay đổi kế hoạch wave có truy vết
+## 13. Making Wave Plan Changes Traceable
 
-Một PR điều chỉnh wave nên nêu dependency mới và hành vi sau thay đổi:
+A PR adjusting waves should state the new dependency and post-change behavior:
 
 ```text
-Trước: consumer được triển khai cùng nhóm với API nên có thể khởi động
-khi API chưa đạt điều kiện sẵn sàng.
-Sau: consumer ở wave 10, API ở wave 0 với health đã xác minh.
+Before: consumer was deployed in the same group as API, so it could start
+before the API met its readiness condition.
+After: consumer is at wave 10, API is at wave 0 with verified health.
 ```
 
-Kèm bằng chứng phù hợp: manifest cuối, mốc chờ, kết quả rollout và tác động khi thất bại. Nếu chuyển nhiều resource cùng lúc, tách rõ ý định thay đổi thứ tự với thay đổi nội dung workload.
+Attach appropriate evidence: final manifests, wait milestones, rollout outcomes, and failure impact. If moving many resources at once, separate ordering intent changes from workload content changes.
 
-Khi rollback kế hoạch, cũng phải xét những resource đã áp dụng. Một số wave được đổi về giá trị trước không tự hoàn tác dữ liệu, job đã chạy hoặc yêu cầu xóa đã gửi.
+When rolling back a plan, also consider resources already applied. Reverting wave numbers back to previous values does not automatically undo data changes, already-executed Jobs, or already-sent deletion requests.
 
-## 14. Kết quả cần đạt khi dùng sync-wave
+## 14. Expected Outcomes When Using sync-wave
 
-Bạn nên chỉ ra được lý do mỗi nhóm ở vị trí đó, điều kiện cho phép nhóm tiếp theo bắt đầu và bằng chứng resource đã được xử lý trong đúng revision/operation.
+You should be able to explain why each group is at its position, the condition that allows the next group to start, and the evidence that a resource was processed in the right revision/operation.
 
-Sync-wave hữu ích khi nó thể hiện những ranh giới dependency có thể quan sát. Kết hợp annotation đúng chỗ, health đáng tin cậy và scope triển khai rõ ràng giúp thứ tự phân phối Kubernetes trở thành một phần có thể review và vận hành trong GitOps.
+`sync-wave` is useful when it expresses observable dependency boundaries. Combining correctly placed annotations, reliable health checks, and clear deployment scopes turns Kubernetes delivery order into a reviewable, operable part of GitOps.

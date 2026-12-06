@@ -1,225 +1,225 @@
-# Lưu quyết định chuyển lưu lượng và kết quả phân tích cùng lần phát hành
+# Recording Traffic-Shifting Decisions and Analysis Results with the Release
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, các chiến lược Recreate, Rolling Update, Blue-Green và Canary đều tạo ra những quyết định vận hành quan trọng: khi nào bắt đầu chuyển traffic, chuyển bao nhiêu, dựa trên tín hiệu nào để tiếp tục, khi nào phải giữ nguyên hoặc rollback. Nếu chỉ lưu trạng thái cuối như “deployment thành công”, nhóm sẽ không biết phiên bản nào đã nhận traffic tại từng thời điểm, dữ liệu phân tích nào được dùng, ai đã phê duyệt và vì sao quyết định được đưa ra.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, the Recreate, Rolling Update, Blue-Green, and Canary strategies all generate critical operational decisions: when to begin shifting traffic, how much to shift, which signals justify continuing, and when to hold or roll back. If only a final state such as "deployment succeeded" is stored, the team will not know which version received traffic at each point in time, which analysis data was used, who approved, or why a decision was made.
 
-Vì vậy, mỗi lần phát hành cần có một **release record** liên kết artifact, commit, cấu hình, timeline chuyển traffic, kết quả phân tích và quyết định của con người hoặc automation. Bản ghi phải cho phép người khác tái dựng diễn biến: phiên bản nào chạy ở đâu, traffic được chia như thế nào, metric trong cửa sổ nào đã được đọc, quality gate đạt hay không, dữ liệu có đủ mới/đủ mẫu không và hành động tiếp theo là gì.
+Therefore, each release needs a **release record** linking the artifact, commit, configuration, traffic-shifting timeline, analysis results, and human or automated decisions. The record must enable anyone to reconstruct the timeline: which version ran where, how traffic was split, which metrics in which window were read, whether quality gates passed, whether data was sufficiently fresh/sampled, and what the next action was.
 
-Bài học này trình bày cách thiết kế release record có thể truy vết và kiểm toán, lưu quyết định theo từng checkpoint, tích hợp CI/CD với GitOps, liên kết telemetry với artifact và rollout, ghi nhận phê duyệt/ngoại lệ, bảo toàn lịch sử khi rollback hoặc roll-forward và xây dựng ví dụ thực hành cho Canary.
+This lesson presents how to design a traceable and auditable release record, record decisions at each checkpoint, integrate CI/CD with GitOps, link telemetry to artifacts and rollouts, record approvals/exceptions, preserve history during rollback or roll-forward, and build a hands-on Canary example.
 
-## 1. Vì sao phải lưu quyết định cùng lần phát hành?
+## 1. Why Record Decisions Alongside the Release?
 
-Một release không phải chỉ là một lần chạy pipeline. Nó là chuỗi thay đổi có thời gian và trạng thái:
+A release is not merely a pipeline run. It is a sequence of changes spanning time and state:
 
-1. Artifact được build từ một commit và bộ dependency cụ thể.
-2. Manifest/config được cập nhật và GitOps controller áp dụng vào cluster.
-3. Workload mới khởi động, health check và readiness được xác minh.
-4. Traffic được chuyển theo một hoặc nhiều bước.
-5. Metrics, logs, traces và chỉ số nghiệp vụ được phân tích trong các cửa sổ xác định.
-6. Hệ thống quyết định tiếp tục, giữ nguyên, dừng, rollback hoặc roll-forward.
-7. Release được hoàn tất hoặc incident được mở để xử lý.
+1. An artifact is built from a specific commit and dependency set.
+2. Manifests/configs are updated and the GitOps controller applies them to the cluster.
+3. The new workload starts up, and health checks and readiness are verified.
+4. Traffic is shifted across one or more steps.
+5. Metrics, logs, traces, and business indicators are analyzed within defined windows.
+6. The system decides to promote, hold, pause, abort, roll back, or roll forward.
+7. The release completes or an incident is opened for remediation.
 
-Nếu chỉ giữ trạng thái Git cuối cùng, ta có thể biết desired state hiện tại nhưng không biết các bước traffic shift đã diễn ra trước đó. Nếu chỉ giữ dashboard, ta có thể thấy metric nhưng không biết dashboard đang so sánh artifact digest nào hoặc traffic weight lúc đó là bao nhiêu.
+If only the final Git state is kept, you can know the current desired state, but not the preceding traffic-shifting steps. If only dashboards are kept, you can see metrics, yet not know which artifact digest the dashboard compared or what traffic weight was active at that time.
 
-Release record kết nối các nguồn này thành một lịch sử có thể truy vấn. Nó phục vụ:
+A release record connects these sources into a queryable history. It serves:
 
-- **Debugging:** xác định lỗi bắt đầu sau thay đổi nào và tại checkpoint traffic nào.
-- **Audit:** biết ai phê duyệt, ai/automation nào thực hiện và bằng chứng nào được dùng.
-- **Reproducibility:** tái tạo cấu hình, rule và cửa sổ phân tích đã tạo ra quyết định.
-- **Incident response:** xác định chính xác artifact, region, cohort và traffic cần giữ hoặc rollback.
-- **Learning:** so sánh quyết định dự kiến với kết quả thực tế để cải thiện guardrail và quy trình phát hành.
+- **Debugging:** identify after which change and at which traffic checkpoint an error began.
+- **Audit:** know who approved, which human/automation executed, and which evidence was used.
+- **Reproducibility:** reconstruct the configuration, rules, and analysis window that produced a decision.
+- **Incident response:** identify the exact artifact, region, cohort, and traffic to retain or roll back.
+- **Learning:** compare expected decisions with actual outcomes to improve guardrails and release processes.
 
-## 2. Định danh duy nhất cho một lần phát hành
+## 2. Unique Identifier for a Release
 
-Mỗi lần phát hành cần một `release_id` duy nhất, không chỉ dùng version hiển thị như `v2.4.1`. Một version có thể được build nhiều lần với dependency, config hoặc artifact khác nhau; vì vậy cần liên kết các định danh bất biến.
+Each release needs a unique `release_id`, not just a display version like `v2.4.1`. A single version can be built multiple times with different dependencies, configs, or artifacts; thus immutable identifiers must be linked.
 
-Các trường cốt lõi:
+Core fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `release_id` | ID duy nhất cho lần phát hành | `rel-checkout-20261130-0042` |
-| `service` | Service được phát hành | `checkout-api` |
-| `source_commit` | Commit nguồn đã build | Git SHA đầy đủ |
-| `artifact_digest` | Digest bất biến của image/package | `sha256:...` |
-| `version` | Version hiển thị cho người vận hành | `2.4.1` |
-| `build_id` | ID pipeline build | `build-78123` |
-| `config_revision` | Commit hoặc revision của manifest/config | Git SHA hoặc tag bất biến |
-| `environment` | Môi trường | `production` |
-| `cluster` / `region` | Nơi triển khai | `prod-region-a` |
-| `rollout_id` | ID của controller/rollout cụ thể | `rollout-5518` |
-| `started_at` / `completed_at` | Thời điểm bắt đầu/kết thúc | RFC 3339 UTC |
-| `initiated_by` | Người hoặc automation khởi tạo | User/service identity |
+| `release_id` | Unique ID for the release | `rel-checkout-20261130-0042` |
+| `service` | Service being released | `checkout-api` |
+| `source_commit` | Source commit built | Full Git SHA |
+| `artifact_digest` | Immutable digest of the image/package | `sha256:...` |
+| `version` | Human-readable version for operators | `2.4.1` |
+| `build_id` | Build pipeline ID | `build-78123` |
+| `config_revision` | Commit or revision of manifest/config | Git SHA or immutable tag |
+| `environment` | Environment | `production` |
+| `cluster` / `region` | Deployment destination | `prod-region-a` |
+| `rollout_id` | ID of the specific controller/rollout | `rollout-5518` |
+| `started_at` / `completed_at` | Start/end timestamps | RFC 3339 UTC |
+| `initiated_by` | Initiating user or automation | User/service identity |
 
-Không dùng image tag có thể bị ghi đè làm bằng chứng duy nhất. Record nên giữ digest thực tế được Pod chạy, commit cấu hình được GitOps controller reconcile và trạng thái observed tại cluster.
+Do not rely on an overwritable image tag as the sole evidence. The record should keep the actual digest run by Pods, the config commit reconciled by the GitOps controller, and the observed cluster state.
 
-### 2.1. Phân biệt release, rollout và decision
+### 2.1. Distinguishing Release, Rollout, and Decision
 
-- **Release:** đơn vị phát hành logic, gắn artifact và mục tiêu thay đổi.
-- **Rollout:** một lần triển khai release vào environment/cluster/region/cohort cụ thể.
-- **Decision:** một quyết định tại checkpoint cụ thể, ví dụ Promote 5% → 20%, Hold hoặc Abort.
+- **Release:** the logical release unit, tied to an artifact and change goal.
+- **Rollout:** one deployment of a release to a specific environment/cluster/region/cohort.
+- **Decision:** one decision at a specific checkpoint, e.g., Promote 5% → 20%, Hold, or Abort.
 
-Một release có thể có nhiều rollout ở nhiều region; mỗi rollout có nhiều decision. Không gộp chúng thành một trường `status` duy nhất vì như vậy sẽ mất lịch sử từng bước.
+One release can have multiple rollouts across multiple regions; each rollout has multiple decisions. Do not collapse them into a single `status` field, as that loses step-by-step history.
 
-## 3. Lưu timeline chuyển traffic
+## 3. Recording the Traffic-Shifting Timeline
 
-Traffic shift phải được ghi thành các sự kiện theo thời gian. Mỗi sự kiện cần nêu trạng thái trước và sau, phạm vi áp dụng, nguồn thay đổi và kết quả xác minh.
+Traffic shifts must be recorded as chronological events. Each event must state before and after states, scope of application, change source, and verification result.
 
-Ví dụ timeline Canary:
+Example Canary timeline:
 
-| Thời điểm UTC | Stable | Canary | Phạm vi | Hành động |
+| Time UTC | Stable | Canary | Scope | Action |
 |---|---:|---:|---|---|
-| 09:00 | 100% | 0% | Region A | Baseline trước phát hành |
-| 09:10 | 95% | 5% | Region A | Bắt đầu canary |
-| 09:25 | 80% | 20% | Region A | Promote sau khi gate đạt |
-| 09:45 | 50% | 50% | Region A | Mở rộng checkpoint tiếp theo |
-| 10:05 | 0% | 100% | Region A | Hoàn tất chuyển traffic |
+| 09:00 | 100% | 0% | Region A | Pre-release baseline |
+| 09:10 | 95% | 5% | Region A | Start canary |
+| 09:25 | 80% | 20% | Region A | Promote after gate passes |
+| 09:45 | 50% | 50% | Region A | Expand to next checkpoint |
+| 10:05 | 0% | 100% | Region A | Complete traffic shift |
 
-Đây là ví dụ minh họa; traffic share thực tế có thể không chia đều chính xác do thuật toán load balancing, sticky session, retry hoặc routing theo cohort. Record cần phân biệt **desired weight** (giá trị được cấu hình) với **observed traffic share** (tỷ lệ request thực tế đo được).
+This is an illustrative example; actual traffic share may not split evenly due to load balancing algorithms, sticky sessions, retries, or cohort routing. The record must distinguish **desired weight** (configured value) from **observed traffic share** (measured request ratio).
 
-Mỗi traffic event nên lưu:
+Each traffic event should store:
 
 - `decision_id`, `release_id`, `rollout_id`.
-- Timestamp yêu cầu thay đổi và timestamp controller xác nhận áp dụng.
-- `from_weight`, `to_weight`, stable/canary version và artifact digest.
-- Environment, cluster, region, route, tenant/cohort nếu có.
-- Desired weight và observed request count/share trong cửa sổ đo.
-- Actor thực hiện: pipeline, rollout controller hoặc người vận hành.
-- Git commit/config revision liên quan đến thay đổi routing.
-- Kết quả health/readiness và trạng thái reconcile.
+- Timestamp of change request and timestamp controller confirmed application.
+- `from_weight`, `to_weight`, stable/canary versions, and artifact digests.
+- Environment, cluster, region, route, and tenant/cohort if applicable.
+- Desired weight and observed request count/share in the measurement window.
+- Executing actor: pipeline, rollout controller, or operator.
+- Git commit/config revision associated with the routing change.
+- Health/readiness result and reconciliation status.
 
-Với Rolling Update, traffic không nhất thiết có weight rõ ràng. Khi đó lưu replica desired/available, số Pod theo revision, `maxSurge`, `maxUnavailable`, thời điểm Pod Ready và số request theo version. Với Recreate, ghi thời điểm ngừng phiên bản cũ, thời gian không có endpoint sẵn sàng và thời điểm phiên bản mới bắt đầu nhận traffic. Với Blue-Green, lưu trạng thái route trước/sau và môi trường active tại mỗi checkpoint.
+For Rolling Update, traffic does not necessarily have explicit weights. In that case, store desired/available replicas, Pod counts per revision, `maxSurge`, `maxUnavailable`, Pod Ready timestamps, and request counts by version. For Recreate, record when the old version stopped, the duration with zero ready endpoints, and when the new version began receiving traffic. For Blue-Green, store before/after route state and the active environment at each checkpoint.
 
-### 3.1. Không nhầm cấu hình weight với traffic thực tế
+### 3.1. Do Not Confuse Configured Weight with Actual Traffic
 
-Ví dụ cấu hình canary 10% không có nghĩa đúng 10% request đã đến canary. Sticky session, connection pooling, retry, số lượng connection và traffic thấp có thể làm phân phối quan sát khác mong muốn.
+For example, configuring a 10% canary does not mean exactly 10% of requests reached the canary. Sticky sessions, connection pooling, retries, connection counts, and low traffic can make observed distribution differ from intent.
 
-Nên ghi cả hai:
+Record both:
 
-- `desired_weight_percent`: giá trị controller được yêu cầu.
-- `observed_request_count` và `observed_share_percent`: số request/tỷ lệ thực tế trong cửa sổ đo.
+- `desired_weight_percent`: value requested from the controller.
+- `observed_request_count` and `observed_share_percent`: actual request count/ratio in the measurement window.
 
-Nếu chênh lệch lớn, quyết định tiếp theo phải xem xét routing propagation, session affinity, retry hoặc traffic mix trước khi tăng weight.
+If there is a large discrepancy, the next decision must examine routing propagation, session affinity, retries, or traffic mix before increasing weight.
 
-## 4. Lưu kết quả phân tích có thể tái dựng
+## 4. Recording Reproducible Analysis Results
 
-Một kết quả như “error rate thấp hơn baseline” chưa đủ để làm evidence. Cần lưu cách tính, dữ liệu đầu vào và giới hạn của phép phân tích.
+A result such as "error rate lower than baseline" is insufficient as evidence. Record the calculation method, input data, and limitations of the analysis.
 
-Các trường cần có:
+Required fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `analysis_id` | ID duy nhất của lần phân tích |
-| `analysis_version` | Phiên bản query, rule hoặc analysis code |
-| `metric_definition` | Định nghĩa numerator, denominator, aggregation và unit |
-| `baseline` | Nhóm stable/control, version và phạm vi |
-| `candidate` | Nhóm canary/treatment, version và phạm vi |
-| `window_start` / `window_end` | Cửa sổ event-time được phân tích |
-| `queried_at` | Thời điểm query chạy |
-| `freshness` | Ingestion lag, watermark hoặc data completeness |
-| `sample_count` | Số mẫu của từng nhóm và từng metric |
-| `result` | Point estimate, percentile, delta hoặc confidence interval |
-| `quality_status` | PASS, FAIL, INSUFFICIENT_DATA hoặc PROVISIONAL |
-| `source_refs` | Dashboard/query/run ID hoặc snapshot tham chiếu |
+| `analysis_id` | Unique ID of the analysis run |
+| `analysis_version` | Version of query, rule, or analysis code |
+| `metric_definition` | Definitions of numerator, denominator, aggregation, and unit |
+| `baseline` | Stable/control group, version, and scope |
+| `candidate` | Canary/treatment group, version, and scope |
+| `window_start` / `window_end` | Analyzed event-time window |
+| `queried_at` | Timestamp when the query executed |
+| `freshness` | Ingestion lag, watermark, or data completeness |
+| `sample_count` | Sample count per group and per metric |
+| `result` | Point estimate, percentile, delta, or confidence interval |
+| `quality_status` | PASS, FAIL, INSUFFICIENT_DATA, or PROVISIONAL |
+| `source_refs` | Dashboard/query/run ID or reference snapshot |
 
-### 4.1. Lưu cả định nghĩa metric
+### 4.1. Store Metric Definitions Too
 
-Hai dashboard cùng hiển thị `error_rate` vẫn có thể tính khác nhau. Một dashboard tính 5xx trên tổng request; dashboard khác tính mọi response ngoài 2xx/3xx; một dashboard loại health check, dashboard khác không. Record cần tham chiếu metric definition hoặc query version để kết quả có thể được hiểu lại.
+Two dashboards both displaying `error_rate` may still compute it differently. One counts 5xx over total requests; another counts any non-2xx/3xx response; one excludes health checks while another includes them. The record must reference the metric definition or query version so the result can be re-interpreted accurately.
 
-Đối với latency, ghi rõ đơn vị, route grouping, percentile/histogram source và cách gộp. Không lấy trung bình p99 của từng Pod để tạo p99 toàn service; với histogram có thể merge bucket rồi tính percentile trên phân phối tổng hợp.
+For latency, explicitly record units, route grouping, percentile/histogram source, and aggregation method. Never average per-Pod p99 values to produce a service-wide p99; with histograms, buckets can be merged first and percentiles computed on the combined distribution.
 
-### 4.2. Lưu freshness và sample adequacy
+### 4.2. Record Freshness and Sample Adequacy
 
-Nếu telemetry đến chậm, thiếu label hoặc sample quá nhỏ, kết quả phải ghi trạng thái tương ứng. Không biến `INSUFFICIENT_DATA` thành `PASS` chỉ vì pipeline cần quyết định.
+If telemetry arrives late, lacks labels, or has too small a sample size, the result must record the corresponding status. Never turn `INSUFFICIENT_DATA` into `PASS` simply because the pipeline needs a decision.
 
-Ví dụ record phân tích:
+Example analysis record:
 
-- Canary: 350 request, 7 lỗi.
-- Stable: 8.000 request, 32 lỗi.
-- Canary error rate: 2%; stable error rate: 0,4%.
-- Canary ingestion lag p95: 4 phút; stable: 20 giây.
-- 12% record canary thiếu `service.version`.
-- Quality status: `PROVISIONAL` hoặc `INSUFFICIENT_DATA` theo policy.
+- Canary: 350 requests, 7 errors.
+- Stable: 8,000 requests, 32 errors.
+- Canary error rate: 2%; stable error rate: 0.4%.
+- Canary ingestion lag p95: 4 minutes; stable: 20 seconds.
+- 12% of canary records lack `service.version`.
+- Quality status: `PROVISIONAL` or `INSUFFICIENT_DATA` per policy.
 
-Quyết định phù hợp có thể là Hold ở mức traffic hiện tại, điều tra collector và chờ dữ liệu hoàn chỉnh. Record cần lưu cả số liệu lẫn lý do chưa đủ độ tin cậy.
+An appropriate decision may be Hold at current traffic, investigate the collector, and wait for complete data. The record must store both the figures and the reason reliability was insufficient.
 
-## 5. Lưu decision record tại từng checkpoint
+## 5. Recording Decision Records at Each Checkpoint
 
-Mỗi lần Promote, Hold, Pause, Abort, Rollback hoặc Roll-forward phải có decision record riêng. Một record nên trả lời:
+Every Promote, Hold, Pause, Abort, Rollback, or Roll-forward must have its own decision record. A record should answer:
 
-1. **What:** quyết định gì đã được đưa ra?
-2. **When:** quyết định có hiệu lực lúc nào và dựa trên cửa sổ dữ liệu nào?
-3. **Who:** người hoặc automation nào đề xuất, phê duyệt và thực thi?
-4. **Why:** lý do và rule/threshold nào dẫn đến quyết định?
-5. **Evidence:** analysis ID, dashboard, trace, test report hoặc incident nào hỗ trợ?
-6. **Scope:** service, artifact, environment, region, cohort và traffic weight nào bị ảnh hưởng?
-7. **Next action:** checkpoint tiếp theo, owner và điều kiện tiếp tục/dừng là gì?
+1. **What:** what decision was made?
+2. **When:** when did the decision take effect and on which data window was it based?
+3. **Who:** which human or automation proposed, approved, and executed it?
+4. **Why:** what reasons and rules/thresholds led to the decision?
+5. **Evidence:** which analysis ID, dashboard, trace, test report, or incident supports it?
+6. **Scope:** which service, artifact, environment, region, cohort, and traffic weight were affected?
+7. **Next action:** what is the next checkpoint, owner, and condition to proceed/stop?
 
-Chuẩn hóa tập giá trị quyết định để pipeline và dashboard không phải suy diễn từ câu mô tả tự do:
+Standardize the set of decision values so pipelines and dashboards do not have to infer from free-form text:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `PROMOTE` | Cho phép chuyển sang traffic step tiếp theo |
-| `HOLD` | Giữ nguyên traffic hiện tại và chờ thêm dữ liệu/đánh giá |
-| `PAUSE` | Tạm dừng rollout hoặc controller để điều tra |
-| `ABORT` | Hủy rollout hiện tại và bắt đầu quy trình phục hồi |
-| `ROLLBACK` | Chuyển về release/artifact trước khi đã xác minh tương thích |
-| `ROLL_FORWARD` | Phát hành sửa lỗi hoặc thay đổi tiến về phía trước |
-| `COMPLETE` | Hoàn tất rollout sau khi các điều kiện cuối cùng đạt |
+| `PROMOTE` | Permit advancing to the next traffic step |
+| `HOLD` | Keep current traffic unchanged and wait for more data/evaluation |
+| `PAUSE` | Pause the rollout or controller for investigation |
+| `ABORT` | Cancel the current rollout and begin recovery procedures |
+| `ROLLBACK` | Switch back to a prior release/artifact verified compatible |
+| `ROLL_FORWARD` | Release a fix or change moving forward |
+| `COMPLETE` | Finalize the rollout after final conditions pass |
 
-Mỗi decision record phải có `actor`, `reason`, `evidence_refs`, `scope`, `occurred_at` và `recorded_at`; các quyết định cần phê duyệt phải thêm `approval_ref` và vai trò approver. Nếu automation quyết định, lưu policy/rule version và input đã đánh giá để có thể tái dựng kết quả.
+Each decision record must include `actor`, `reason`, `evidence_refs`, `scope`, `occurred_at`, and `recorded_at`; decisions requiring approval must add `approval_ref` and the approver's role. If automation decided, store the policy/rule version and evaluated inputs so the outcome can be reproduced.
 
-Ví dụ:
+Example:
 
-| Decision | Lý do | Điều kiện tiếp theo |
+| Decision | Reason | Next Condition |
 |---|---|---|
-| Promote 0% → 5% | Startup/readiness đạt; smoke test pass | Quan sát error rate, latency và data freshness 10 phút |
-| Hold tại 5% | Canary telemetry đến chậm, sample chưa đủ | Chờ collector bắt kịp; không tăng traffic |
-| Promote 5% → 20% | Freshness và sample đạt; guardrail ổn định | Kiểm tra theo region và route |
-| Abort | Payment error vượt hard threshold | Chuyển traffic theo runbook, mở incident và đối soát giao dịch |
+| Promote 0% → 5% | Startup/readiness passed; smoke tests pass | Observe error rate, latency, and data freshness for 10 minutes |
+| Hold at 5% | Canary telemetry lagging, insufficient samples | Wait for collector to catch up; do not increase traffic |
+| Promote 5% → 20% | Freshness and samples met; guardrails stable | Check by region and route |
+| Abort | Payment errors exceed hard threshold | Shift traffic per runbook, open incident, and reconcile transactions |
 
-### 5.1. Decision tự động và decision có người phê duyệt
+### 5.1. Automated Decisions vs. Human-Approved Decisions
 
-Nếu pipeline tự động promote theo policy, record vẫn phải ghi tên policy/rule version, input và output. Nếu người vận hành override hoặc phê duyệt ngoại lệ, lưu danh tính, vai trò, lý do, thời hạn và phạm vi được phép.
+If the pipeline promotes automatically per policy, the record must still log the policy/rule version, inputs, and outputs. If an operator overrides or approves an exception, store identity, role, reason, expiration, and permitted scope.
 
-Không chỉ lưu “approved=true”. Cần lưu actor, timestamp, approval reference và nội dung quyết định. Nếu approver khác requester, ghi rõ separation of duties theo policy.
+Do not store merely `approved=true`. Store actor, timestamp, approval reference, and decision content. If the approver differs from the requester, explicitly record separation of duties per policy.
 
-### 5.2. Lưu kết quả gate gốc và exception riêng
+### 5.2. Store Original Gate Results and Exceptions Separately
 
-Nếu gate Fail hoặc Insufficient Data nhưng có exception, giữ nguyên kết quả gốc. Exception là một quyết định riêng gắn với release/rollout và có TTL, scope, evidence, approver cùng compensating controls. Không ghi đè kết quả Fail thành Pass vì sẽ làm mất sự thật của lần phân tích.
+If a gate results in Fail or Insufficient Data yet an exception is granted, preserve the original result. An exception is a separate decision tied to the release/rollout with a TTL, scope, evidence, approver, and compensating controls. Do not overwrite a Fail result to Pass, as that erases the truth of the analysis.
 
-## 6. Release record trong GitOps
+## 6. Release Records in GitOps
 
-GitOps dùng Git làm nguồn khai báo desired state. Tuy nhiên, Git commit không tự mô tả đầy đủ trạng thái runtime đã quan sát hoặc quyết định traffic được thực hiện ngoài repository.
+GitOps uses Git as the declarative source of desired state. However, Git commits alone do not fully describe observed runtime state or traffic decisions executed outside the repository.
 
-Nên liên kết ba lớp:
+Link three layers:
 
-- **Desired state:** commit/manifest/config revision yêu cầu cluster chạy phiên bản và routing nào.
-- **Observed state:** trạng thái workload, Pod revision, image digest, health, endpoint và traffic thực tế.
-- **Decision history:** lý do và bằng chứng cho từng bước chuyển, hold, abort hoặc rollback.
+- **Desired state:** commit/manifest/config revision requesting which version and routing the cluster should run.
+- **Observed state:** workload status, Pod revision, image digest, health, endpoints, and actual traffic.
+- **Decision history:** reasons and evidence for each shift, hold, abort, or rollback step.
 
-Một Git commit có thể yêu cầu Canary 10%, nhưng controller chưa reconcile hoặc load balancer chưa áp dụng. Release record cần lưu cả commit desired và timestamp observed để phân biệt yêu cầu với kết quả thực tế.
+A Git commit might request 10% Canary, yet the controller has not reconciled or the load balancer has not applied it. The release record must store both the desired commit and observed timestamps to distinguish requests from actual outcomes.
 
-### 6.1. GitOps commit và release record không thay thế nhau
+### 6.1. GitOps Commits and Release Records Do Not Replace Each Other
 
-Git lưu thay đổi khai báo có review; release record lưu diễn biến và quyết định của một lần phát hành. Không nên commit mọi metric snapshot hoặc log vào repository vì làm phình Git và trộn dữ liệu runtime với cấu hình.
+Git stores reviewed declarative changes; the release record stores the progression and decisions of a release. Do not commit every metric snapshot or log into the repository, as that bloats Git and mixes runtime data with configuration.
 
-Thay vào đó, commit manifest/config và ghi tham chiếu từ release record đến commit. Telemetry và analysis snapshot lưu ở hệ thống quan sát hoặc artifact store phù hợp; record lưu URI/ID, checksum và metadata cần để truy xuất.
+Instead, commit manifests/configs and reference the commit from the release record. Store telemetry and analysis snapshots in an observability system or appropriate artifact store; the release record holds the URI/ID, checksum, and metadata needed for retrieval.
 
-### 6.2. Tránh drift và thay đổi ngoài GitOps
+### 6.2. Avoiding Drift and Out-of-GitOps Changes
 
-Nếu operator chỉnh traffic trực tiếp ở dashboard load balancer nhưng không cập nhật Git, GitOps controller có thể reconcile ngược lại. Release record cần ghi rõ:
+If an operator adjusts traffic directly in the load balancer dashboard without updating Git, the GitOps controller may reconcile it back. The release record must clearly log:
 
-- Ai/automation nào thay đổi.
-- Thay đổi đi qua Git commit hay thao tác runtime.
-- Controller nào áp dụng và observed state là gì.
-- Có drift hay không và cách đồng bộ lại desired state.
+- Which person/automation made the change.
+- Whether the change went through a Git commit or a runtime action.
+- Which controller applied it and what the observed state is.
+- Whether drift occurred and how desired state was re-synchronized.
 
-Các thay đổi khẩn cấp ngoài Git cần được ghi nhận và đưa về trạng thái khai báo được review sau khi incident ổn định.
+Emergency out-of-Git changes must be recorded and reconciled back into a reviewed declarative state once the incident stabilizes.
 
-## 7. Mô hình dữ liệu release record
+## 7. Release Record Data Model
 
-Có thể lưu một release manifest cùng các event append-only. Manifest mô tả định danh và phạm vi; event log ghi các sự kiện theo thời gian. Tách hai loại giúp không phải sửa lại lịch sử khi trạng thái release thay đổi.
+You can store a release manifest alongside append-only events. The manifest describes identity and scope; the event log records chronological events. Separating the two avoids rewriting history whenever release state changes.
 
-### 7.1. Release manifest minh họa
+### 7.1. Illustrative Release Manifest
 
 ```yaml
 apiVersion: delivery.example.io/v1
@@ -261,9 +261,9 @@ status:
   observedTrafficPercent: 4.7
 ```
 
-Đây là cấu trúc minh họa; tên API và schema phải được điều chỉnh theo hệ thống. Không đưa password, token, private key hoặc secret value vào release record. Chỉ lưu secret reference/version ID nếu cần truy vết.
+This is an illustrative structure; API names and schemas must be adapted to your system. Do not place passwords, tokens, private keys, or secret values into the release record. Store only secret references/version IDs if needed for traceability.
 
-### 7.2. Decision event minh họa
+### 7.2. Illustrative Decision Event
 
 ```json
 {
@@ -307,26 +307,26 @@ status:
 }
 ```
 
-Ví dụ cho thấy thời điểm event xảy ra (`occurred_at`) khác thời điểm record được ghi (`recorded_at`). Phân biệt hai mốc giúp phát hiện pipeline ghi event muộn hoặc event đến sai thứ tự.
+The example shows that when the event occurred (`occurred_at`) differs from when the record was written (`recorded_at`). Distinguishing both timestamps helps detect pipelines writing events late or events arriving out of order.
 
-### 7.3. Append-only event history
+### 7.3. Append-Only Event History
 
-Không sửa event Promote cũ thành Abort khi quyết định thay đổi. Ghi event mới tham chiếu event trước, ví dụ `ROLLBACK_REQUESTED`, `TRAFFIC_SHIFTED_TO_ZERO`, `ROLLBACK_VERIFIED`. Nếu event trước ghi sai, tạo correction event với lý do và actor; giữ bản gốc để audit.
+Do not mutate an old Promote event into Abort when a decision changes. Write a new event referencing the previous event—for example, `ROLLBACK_REQUESTED`, `TRAFFIC_SHIFTED_TO_ZERO`, `ROLLBACK_VERIFIED`. If an earlier event was recorded erroneously, create a correction event with reason and actor; keep the original for auditing.
 
-## 8. Tích hợp CI/CD và GitOps
+## 8. Integrating CI/CD and GitOps
 
-Một pipeline có thể tạo release record ở các giai đoạn sau:
+A pipeline can populate the release record across these stages:
 
-1. **Build:** ghi commit, build ID, dependency lock, artifact digest và provenance.
-2. **Pre-deploy checks:** ghi test, security scan, schema compatibility và approval.
-3. **GitOps change:** ghi config commit, manifest revision và pull request/change reference.
-4. **Reconcile:** ghi controller, cluster, observed image digest, Pod revision và health.
-5. **Traffic step:** ghi desired weight, observed share và timestamp.
-6. **Analysis:** ghi query/rule version, event-time window, freshness, labels, sample count và kết quả.
-7. **Decision:** ghi Promote/Hold/Pause/Abort cùng actor, reason, evidence và next checkpoint.
-8. **Completion:** ghi trạng thái cuối, thời điểm, artifact active và mọi action còn mở.
+1. **Build:** record commit, build ID, dependency lock, artifact digest, and provenance.
+2. **Pre-deploy checks:** record tests, security scans, schema compatibility, and approvals.
+3. **GitOps change:** record config commit, manifest revision, and pull request/change reference.
+4. **Reconcile:** record controller, cluster, observed image digest, Pod revision, and health.
+5. **Traffic step:** record desired weight, observed share, and timestamp.
+6. **Analysis:** record query/rule version, event-time window, freshness, labels, sample count, and results.
+7. **Decision:** record Promote/Hold/Pause/Abort along with actor, reason, evidence, and next checkpoint.
+8. **Completion:** record final status, timestamp, active artifact, and any open actions.
 
-### 8.1. Ví dụ luồng pipeline
+### 8.1. Example Pipeline Flow
 
 ```mermaid
 flowchart TD
@@ -347,150 +347,150 @@ flowchart TD
     L --> H
 ```
 
-### 8.2. Idempotency và retry của pipeline
+### 8.2. Pipeline Idempotency and Retries
 
-Pipeline job có thể retry sau timeout hoặc worker restart. Nếu mỗi retry tạo release record mới, lịch sử sẽ bị phân mảnh. Dùng idempotency key dựa trên release ID, rollout ID và step ID; event có ID duy nhất để chống ghi trùng.
+Pipeline jobs can retry after timeouts or worker restarts. If each retry creates a new release record, history becomes fragmented. Use an idempotency key based on release ID, rollout ID, and step ID; give events unique IDs to prevent duplicate writes.
 
-Một lần phân tích chạy lại có thể tạo analysis run mới nếu query/window/input thay đổi. Không ghi đè kết quả cũ; liên kết analysis mới với decision mới hoặc correction event. Nếu chỉ retry cùng input, có thể trả lại cùng run/result theo semantics của hệ thống.
+A re-run analysis may create a new analysis run if queries/windows/inputs changed. Do not overwrite old results; link the new analysis to a new decision or correction event. If merely retrying with identical inputs, the same run/result can be returned per system semantics.
 
-## 9. Lưu lịch sử cho từng chiến lược triển khai
+## 9. Recording History for Each Deployment Strategy
 
 ### 9.1. Recreate
 
-Với Recreate, lưu:
+For Recreate, store:
 
-- Thời điểm dừng workload cũ và số replica/endpoint còn phục vụ.
-- Khoảng thời gian không có endpoint Ready.
-- Artifact/config của phiên bản mới và thời điểm startup/readiness đạt.
-- Health check, smoke test và error/latency sau khi mở traffic.
-- Quyết định tiếp tục hay phục hồi phiên bản cũ.
+- Timestamp when old workload stopped and remaining serving replicas/endpoints.
+- Duration with zero Ready endpoints.
+- New version's artifact/config and timestamp when startup/readiness passed.
+- Health checks, smoke tests, and errors/latency after opening traffic.
+- Decision to continue or restore the old version.
 
-Đặc biệt ghi downtime quan sát được thay vì chỉ ghi downtime dự kiến. Nếu request bị gián đoạn, liên kết incident/request metric và trạng thái xử lý lại.
+Specifically record observed downtime rather than only planned downtime. If requests were interrupted, link incidents/request metrics and retry handling status.
 
 ### 9.2. Rolling Update
 
-Lưu từng batch hoặc revision:
+Record each batch or revision:
 
-- Desired/available replicas, số Pod cũ/mới và image digest thực tế.
-- `maxSurge`, `maxUnavailable`, readiness transition và Pod termination.
-- Request share theo version, không chỉ replica count.
-- Mixed-version compatibility, lỗi session/message/schema nếu có.
-- Checkpoint Go/Hold/Abort của từng batch.
+- Desired/available replicas, old/new Pod counts, and actual image digests.
+- `maxSurge`, `maxUnavailable`, readiness transitions, and Pod terminations.
+- Request share by version, not just replica count.
+- Mixed-version compatibility, session/message/schema errors if any.
+- Go/Hold/Abort checkpoint for each batch.
 
-Một Pod mới Ready không đồng nghĩa toàn bộ batch đã an toàn; cần kiểm tra đủ request và metric trên phiên bản mới.
+A newly Ready Pod does not mean the whole batch is safe; verify sufficient requests and metrics on the new version.
 
 ### 9.3. Blue-Green
 
-Lưu Blue/Green environment ID, artifact/config revision, route trước/sau, thời điểm cutover và traffic observed. Nếu chuyển route về Blue, tạo decision/traffic event mới; không xóa sự kiện Green từng active.
+Store Blue/Green environment IDs, artifact/config revisions, before/after routes, cutover timestamp, and observed traffic. If routing back to Blue, create a new decision/traffic event; do not delete the event where Green was active.
 
-Ghi nhận cả trạng thái database/schema và session compatibility. Blue có thể vẫn chạy nhưng không còn đọc được dữ liệu Green đã ghi; release record cần liên kết kết quả kiểm tra này trước khi tuyên bố rollback khả thi.
+Also record database/schema state and session compatibility. Blue may still be running yet unable to read data written by Green; the release record must link these verification results before declaring rollback feasible.
 
 ### 9.4. Canary
 
-Lưu từng weight step, analysis window, sample count, freshness, label completeness, guardrail, approval và kết quả quyết định. Phân tích theo region/route/cohort khi traffic mix khác nhau.
+Store each weight step, analysis window, sample count, freshness, label completeness, guardrails, approvals, and decision outcome. Analyze by region/route/cohort when traffic mixes differ.
 
-Nếu sample chưa đủ, ghi `INSUFFICIENT_DATA` và quyết định Hold; không tự động coi thiếu dữ liệu là Pass. Nếu hard guardrail bị vi phạm, record Abort cùng lý do và hành động giảm traffic.
+If samples are insufficient, record `INSUFFICIENT_DATA` and decide Hold; never automatically treat missing data as Pass. If a hard guardrail is violated, record Abort along with reason and traffic-reduction actions.
 
-## 10. Lưu rollback và roll-forward như một phần lịch sử release
+## 10. Recording Rollback and Roll-Forward as Part of Release History
 
-Rollback là một thay đổi mới trong lịch sử, không phải xóa release thất bại. Cần ghi:
+Rollback is a new change in history, not deleting a failed release. Record:
 
-- Release gây sự cố và artifact digest liên quan.
-- Lý do rollback và bằng chứng tương ứng.
-- Phiên bản đích, config revision và traffic route được khôi phục.
-- Thời điểm yêu cầu, thời điểm áp dụng và observed state.
-- Kiểm tra schema, message, session/token, key và side effect trước khi quay lui.
-- Kết quả xác minh sau rollback: health, error rate, latency, dữ liệu và nghiệp vụ.
+- The incident-causing release and associated artifact digest.
+- Rollback reason and corresponding evidence.
+- Target version, config revision, and restored traffic route.
+- Request timestamp, application timestamp, and observed state.
+- Schema, message, session/token, key, and side-effect checks prior to rollback.
+- Post-rollback verification results: health, error rate, latency, data, and business logic.
 
-Nếu rollback không an toàn và nhóm chọn roll-forward, lưu decision `ROLL_FORWARD` cùng lý do, trạng thái dữ liệu hiện tại, containment, hotfix/migration/compensation và các checkpoint của bản sửa. Liên kết release mới với release gặp sự cố bằng `supersedes_release_id` hoặc `remediates_release_id`.
+If rollback is unsafe and the team chooses roll-forward, store a `ROLL_FORWARD` decision with reason, current data state, containment, hotfix/migration/compensation, and fix checkpoints. Link the new release to the incident release via `supersedes_release_id` or `remediates_release_id`.
 
-Không ghi đè `release.status = FAILED` thành `SUCCESS` chỉ vì một hotfix sau đó đã sửa được lỗi. Release hotfix là một release khác; incident có thể được đóng sau khi cả hai lịch sử được liên kết.
+Do not overwrite `release.status = FAILED` to `SUCCESS` just because a subsequent hotfix resolved the bug. The hotfix release is a distinct release; the incident can be closed once both histories are linked.
 
-## 11. Tính toàn vẹn, bảo mật và lưu giữ dữ liệu
+## 11. Data Integrity, Security, and Retention
 
-Release record có thể chứa thông tin nhạy cảm về topology, artifact, người phê duyệt và sự cố. Cần kiểm soát:
+Release records can contain sensitive details regarding topology, artifacts, approvers, and incidents. Enforce controls:
 
-- **Authentication:** chỉ actor/service identity hợp lệ mới được tạo event.
-- **Authorization:** requester, approver, release controller và auditor có quyền khác nhau.
-- **Integrity:** event có chữ ký, checksum hoặc storage policy chống sửa tùy yêu cầu audit.
-- **Append-only:** event đã ghi không bị xóa/sửa âm thầm; correction tạo event mới.
-- **Confidentiality:** không lưu secret value, token, private key hoặc dữ liệu cá nhân không cần thiết.
-- **Retention:** giữ record đủ lâu cho audit, incident review và yêu cầu pháp lý; áp dụng retention cho evidence store tương ứng.
-- **Availability:** lưu record ở nơi còn truy cập được khi pipeline hoặc cluster gặp sự cố.
-- **Clock discipline:** đồng bộ thời gian và lưu UTC để sắp xếp event giữa region.
+- **Authentication:** only valid actors/service identities may create events.
+- **Authorization:** requesters, approvers, release controllers, and auditors have distinct permissions.
+- **Integrity:** events carry signatures, checksums, or tamper-resistant storage policies per audit requirements.
+- **Append-only:** recorded events are not silently deleted or edited; corrections create new events.
+- **Confidentiality:** do not store secret values, tokens, private keys, or unnecessary personal data.
+- **Retention:** retain records long enough for audits, incident reviews, and regulatory needs; apply matching retention to evidence stores.
+- **Availability:** store records where they remain accessible even when pipelines or clusters suffer outages.
+- **Clock discipline:** synchronize clocks and store UTC to order events across regions.
 
-Nếu evidence nằm ở dashboard có retention ngắn, export snapshot hoặc lưu query/run reference cùng checksum để bảo đảm có thể xem lại. Không nên phụ thuộc vào một URL dashboard có thể bị xóa sau vài ngày.
+If evidence lives on a dashboard with short retention, export snapshots or store query/run references with checksums to ensure later reviewability. Do not rely on a dashboard URL that might expire after a few days.
 
-## 12. Dashboard và truy vấn release history
+## 12. Dashboards and Querying Release History
 
-Một dashboard release nên cho phép lọc theo service, release ID, artifact digest, environment, region và rollout strategy. Các panel hữu ích:
+A release dashboard should allow filtering by service, release ID, artifact digest, environment, region, and rollout strategy. Useful panels:
 
-| Panel | Nội dung |
+| Panel | Content |
 |---|---|
-| Release overview | Version, commit, digest, config revision, owner và trạng thái |
-| Timeline | Build, deploy, readiness, traffic shift, analysis, decision và rollback |
-| Desired vs observed | GitOps desired state so với Pod/route/traffic thực tế |
-| Traffic by version | Request count/share theo stable/canary và region |
-| Analysis evidence | Error rate, latency, saturation, business metric, sample count và freshness |
-| Gate/decision history | Rule version, PASS/FAIL/INSUFFICIENT_DATA, actor, reason và approval |
-| Data quality | Missing labels, ingestion lag, late events và dropped telemetry |
-| Recovery | Rollback/roll-forward target, thời gian phục hồi và kết quả xác minh |
+| Release overview | Version, commit, digest, config revision, owner, and status |
+| Timeline | Build, deploy, readiness, traffic shifts, analysis, decisions, and rollback |
+| Desired vs. observed | GitOps desired state compared against actual Pods/routes/traffic |
+| Traffic by version | Request count/share by stable/canary and region |
+| Analysis evidence | Error rate, latency, saturation, business metrics, sample count, and freshness |
+| Gate/decision history | Rule version, PASS/FAIL/INSUFFICIENT_DATA, actor, reason, and approval |
+| Data quality | Missing labels, ingestion lag, late events, and dropped telemetry |
+| Recovery | Rollback/roll-forward target, recovery duration, and verification results |
 
-Mọi panel cần hiển thị time window và timezone. Khi người dùng chọn một decision event, có thể mở đúng query, artifact, commit và evidence đã dùng cho quyết định đó.
+Every panel must display the time window and timezone. Selecting a decision event should allow opening the exact query, artifact, commit, and evidence used for that decision.
 
-## 13. Ví dụ thực hành: ghi nhận Canary release từ 5% đến 100%
+## 13. Practical Example: Recording a Canary Release from 5% to 100%
 
-Giả sử `checkout-api:v2.4.1` được phát hành tại Region A. Stable là `v2.4.0`; canary là `v2.4.1`. Analysis policy yêu cầu ít nhất 1.000 request mỗi nhóm, p95 latency regression không quá 10%, error rate delta không quá 0,5 điểm phần trăm và telemetry freshness dưới 2 phút.
+Suppose `checkout-api:v2.4.1` is released in Region A. Stable is `v2.4.0`; canary is `v2.4.1`. Analysis policy requires at least 1,000 requests per group, p95 latency regression no greater than 10%, error rate delta no greater than 0.5 percentage points, and telemetry freshness under 2 minutes.
 
-**Bước 1 — Tạo release record.** Ghi release ID, commit SHA, image digest, build ID, GitOps config revision, policy version và rollout ID. Xác minh image digest thực tế khớp artifact đã build.
+**Step 1 — Create the release record.** Record release ID, commit SHA, image digest, build ID, GitOps config revision, policy version, and rollout ID. Verify the actual image digest matches the built artifact.
 
-**Bước 2 — Ghi baseline.** Trước khi chuyển traffic, lưu stable request count, error rate, latency histogram, saturation và business metrics theo Region A/route. Ghi event-time window, query version và freshness.
+**Step 2 — Record baseline.** Before shifting traffic, save stable request count, error rate, latency histogram, saturation, and business metrics by Region A/route. Record the event-time window, query version, and freshness.
 
-**Bước 3 — Chuyển 5%.** GitOps commit yêu cầu 5%; controller reconcile và xác nhận route. Record lưu cả desired weight 5% và observed share 4,7%, cùng timestamp và config revision.
+**Step 3 — Shift 5%.** A GitOps commit requests 5%; the controller reconciles and confirms the route. The record saves both desired weight 5% and observed share 4.7%, along with timestamp and config revision.
 
-**Bước 4 — Phân tích.** Sau 15 phút, analysis ghi canary 4.200 request, stable 79.600 request; error rate, p95/p99, sample size, ingestion lag và missing label. Evidence link gắn với `analysis_id`.
+**Step 4 — Analyze.** After 15 minutes, analysis logs 4,200 canary requests and 79,600 stable requests; error rates, p95/p99, sample sizes, ingestion lag, and missing labels. The evidence link binds to `analysis_id`.
 
-**Bước 5 — Quyết định Promote.** Policy version `checkout-canary-v3` đánh giá guardrail đạt. Automation tạo decision event Promote 5% → 20%, lưu rule inputs, actor và next checkpoint. Nếu người vận hành phê duyệt thủ công, lưu approver và approval reference.
+**Step 5 — Promote Decision.** Policy version `checkout-canary-v3` evaluates guardrails as passing. Automation creates decision event Promote 5% → 20%, storing rule inputs, actor, and next checkpoint. If a human operator approves manually, store approver and approval reference.
 
-**Bước 6 — Lặp lại checkpoint.** Ở 20% và 50%, mỗi cửa sổ có analysis ID riêng; không ghi đè kết quả trước. Nếu một cửa sổ thiếu dữ liệu, ghi Hold và giữ weight hiện tại.
+**Step 6 — Repeat checkpoints.** At 20% and 50%, each window has its own analysis ID; never overwrite prior results. If a window lacks data, record Hold and retain current weight.
 
-**Bước 7 — Hoàn tất.** Khi 100% traffic chuyển sang v2.4.1 và health/guardrail ổn định, ghi event Completed, observed traffic share, thời điểm hoàn tất và artifact active.
+**Step 7 — Complete.** When 100% of traffic shifts to v2.4.1 and health/guardrails stabilize, log a Completed event, observed traffic share, completion timestamp, and active artifact.
 
-**Bước 8 — Nếu có lỗi sau đó.** Tạo incident và decision Abort/Rollback hoặc Roll-forward. Giữ nguyên các Promote event trước đó, ghi traffic shift mới và liên kết incident/release để người điều tra dựng lại toàn bộ timeline.
+**Step 8 — If errors occur later.** Create an incident and an Abort/Rollback or Roll-forward decision. Preserve prior Promote events, log new traffic shifts, and link the incident/release so investigators can reconstruct the full timeline.
 
-## 14. Checklist thiết kế release record
+## 14. Release Record Design Checklist
 
-### Định danh và artifact
+### Identity and Artifacts
 
-- [ ] Có release ID, rollout ID và decision ID riêng.
-- [ ] Lưu commit SHA, build ID, artifact digest và version.
-- [ ] Lưu GitOps config/manifest revision và observed image digest.
-- [ ] Phân biệt release với rollout theo region/environment.
+- [ ] Separate release ID, rollout ID, and decision ID exist.
+- [ ] Store commit SHA, build ID, artifact digest, and version.
+- [ ] Store GitOps config/manifest revision and observed image digest.
+- [ ] Distinguish releases from per-region/environment rollouts.
 
-### Traffic và phân tích
+### Traffic and Analysis
 
-- [ ] Lưu từng traffic shift với from/to, desired weight và observed share.
-- [ ] Ghi region, route, cohort, stable/candidate digest và timestamp.
-- [ ] Lưu analysis ID, metric/query/rule version và time window.
-- [ ] Lưu numerator, denominator, sample count, freshness và label completeness.
-- [ ] Phân biệt PASS, FAIL, PROVISIONAL và INSUFFICIENT_DATA.
-- [ ] Evidence có thể truy cập và được giữ theo retention policy.
+- [ ] Store each traffic shift with from/to, desired weight, and observed share.
+- [ ] Record region, route, cohort, stable/candidate digests, and timestamps.
+- [ ] Store analysis ID, metric/query/rule version, and time window.
+- [ ] Store numerator, denominator, sample count, freshness, and label completeness.
+- [ ] Distinguish PASS, FAIL, PROVISIONAL, and INSUFFICIENT_DATA.
+- [ ] Evidence is accessible and retained per retention policy.
 
-### Decision và audit
+### Decisions and Auditing
 
-- [ ] Mỗi Promote/Hold/Pause/Abort/Rollback/Roll-forward có record riêng.
-- [ ] Ghi actor, reason, evidence, scope, approval và next checkpoint.
-- [ ] Giữ nguyên gate result gốc khi có exception.
-- [ ] Event history append-only; correction tạo event mới.
-- [ ] Retry pipeline không tạo record trùng ngoài ý muốn.
-- [ ] Không lưu secret value hoặc dữ liệu cá nhân không cần thiết.
+- [ ] Every Promote/Hold/Pause/Abort/Rollback/Roll-forward has its own record.
+- [ ] Record actor, reason, evidence, scope, approval, and next checkpoint.
+- [ ] Preserve original gate results when exceptions exist.
+- [ ] Event history is append-only; corrections create new events.
+- [ ] Pipeline retries do not create unintended duplicate records.
+- [ ] Do not store secret values or unnecessary personal data.
 
-### GitOps và recovery
+### GitOps and Recovery
 
-- [ ] Phân biệt desired state, observed state và decision history.
-- [ ] Ghi nhận drift hoặc thao tác khẩn cấp ngoài Git.
-- [ ] Rollback/roll-forward được ghi như thay đổi mới, không xóa lịch sử release cũ.
-- [ ] Có liên kết incident, migration, artifact và release sửa lỗi.
-- [ ] Dashboard dựng lại được timeline và mở đúng evidence đã dùng.
+- [ ] Distinguish desired state, observed state, and decision history.
+- [ ] Record drift or out-of-Git emergency actions.
+- [ ] Rollbacks/roll-forwards are recorded as new changes without erasing old release history.
+- [ ] Links exist between incidents, migrations, artifacts, and remediation releases.
+- [ ] Dashboards reconstruct timelines and open the exact evidence used.
 
-Lưu quyết định chuyển traffic và kết quả phân tích cùng lần phát hành giúp release có lịch sử đầy đủ từ artifact đến trạng thái runtime và quyết định vận hành. Hãy định danh từng release/rollout/decision, ghi desired lẫn observed traffic, lưu analysis cùng metric definition, time window, freshness và sample count, rồi giữ mọi hành động trong event history có thể kiểm toán. Khi đó nhóm có thể giải thích vì sao một bản phát hành được promote, hold hoặc rollback và tái dựng chính xác bằng chứng đã dẫn đến quyết định đó.
+Recording traffic-shifting decisions and analysis results alongside the release gives the release a complete history from artifact to runtime state and operational decisions. Identify each release/rollout/decision, record both desired and observed traffic, store analyses with metric definitions, time windows, freshness, and sample counts, and preserve every action in an auditable event history. That way, the team can explain why a release was promoted, held, or rolled back and accurately reconstruct the evidence that led to each decision.

@@ -1,35 +1,35 @@
-# Offset chỉ có ý nghĩa trong từng partition
+# Offsets Only Have Meaning Within Each Partition
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, từ topic, partition, offset, producer và consumer group đến replication, KRaft, Java/Spring Kafka, retry, ordering, giao dịch, Kafka Connect/Streams và vận hành cụm. Bài học này tập trung vào một nguyên tắc nền tảng: **offset là vị trí của record bên trong một partition cụ thể, không phải số thứ tự chung của toàn bộ topic**.
+In the **KAFKA** module, you build event streaming systems with Apache Kafka—from topics, partitions, offsets, producers, and consumer groups to replication, KRaft, Java/Spring Kafka, retries, ordering, transactions, Kafka Connect/Streams, and cluster operations. This lesson focuses on a foundational principle: **an offset is a record's position within a specific partition, not a shared sequence number across the entire topic**.
 
-Hiểu đúng phạm vi của offset giúp bạn đọc dữ liệu chính xác, theo dõi tiến độ consumer group, tính consumer lag và thiết kế xử lý theo thứ tự. Nếu nhầm offset giữa các partition như một dòng thời gian toàn cục, ứng dụng có thể đưa ra kết luận sai về thứ tự sự kiện hoặc trạng thái xử lý.
+Understanding the exact scope of an offset helps you read data accurately, track consumer group progress, calculate consumer lag, and design ordered processing. If you mistake offsets across partitions for a global timeline, an application can draw wrong conclusions about event ordering or processing state.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa offset và xác định phạm vi của một offset.
-- Giải thích vì sao hai partition có thể cùng chứa record mang offset bằng nhau.
-- Phân biệt thứ tự record trong một partition với thứ tự giữa nhiều partition.
-- Hiểu mối quan hệ giữa topic, partition, offset và consumer group.
-- Giải thích offset đã commit thường biểu thị vị trí tiếp theo mà consumer sẽ đọc.
-- Phân biệt offset với số lượng record, ID nghiệp vụ và timestamp.
-- Quan sát offset bằng Kafka CLI và Java Kafka Consumer API.
-- Nhận biết ảnh hưởng của retention, log compaction và transaction đến các offset nhìn thấy được.
+- Define an offset and determine the scope of an offset.
+- Explain why two partitions can both contain records carrying the same offset number.
+- Distinguish record ordering within a single partition from ordering across multiple partitions.
+- Understand the relationship among topics, partitions, offsets, and consumer groups.
+- Explain why a committed offset typically represents the next position a consumer will read.
+- Distinguish an offset from record count, business ID, and timestamp.
+- Observe offsets using Kafka CLI and the Java Kafka Consumer API.
+- Recognize how retention, log compaction, and transactions affect visible offsets.
 
-## 2. Offset là gì?
+## 2. What Is an Offset?
 
-Kafka lưu record trong từng partition dưới dạng một log chỉ ghi nối tiếp. Khi một record được ghi vào partition, Kafka gán cho nó một **offset** để xác định vị trí của record trong log đó.
+Kafka stores records in each partition as an append-only log. When a record is written to a partition, Kafka assigns it an **offset** to identify its position in that log.
 
-Offset có các đặc điểm:
+An offset has the following characteristics:
 
-- Là một số nguyên tăng theo vị trí ghi trong một partition.
-- Được xác định riêng cho từng partition.
-- Được dùng để consumer định vị record và lưu tiến độ đọc.
-- Không đại diện cho thứ tự toàn cục giữa các partition.
-- Không phải ID nghiệp vụ của event và không phải số lượng record đã xử lý.
+- It is an integer that increases with write position within a single partition.
+- It is defined independently per partition.
+- It is used by consumers to locate records and save read progress.
+- It does not represent a global order across partitions.
+- It is neither a business event ID nor the count of processed records.
 
-Hãy hình dung một topic tên là **orders.events** có hai partition. Mỗi partition là một log độc lập:
+Imagine a topic named **orders.events** with two partitions. Each partition is an independent log:
 
 ~~~text
 Topic: orders.events
@@ -45,26 +45,26 @@ Offset 1 -> OrderCancelled(ORD-2001)
 Offset 2 -> PaymentAuthorized(ORD-2001)
 ~~~
 
-Offset 0 xuất hiện trong cả partition 0 và partition 1. Hai record này không phải cùng một record. Chúng nằm ở hai log khác nhau và có vị trí riêng trong từng log.
+Offset 0 appears in both partition 0 and partition 1. These two records are not the same record. They live in two different logs and have their own position in each log.
 
-Vì thế, khi nói một record có offset 2, thông tin đó chưa đủ để xác định vị trí. Cần biết nó thuộc topic nào và partition nào. Có thể biểu diễn vị trí bằng bộ ba:
+Therefore, saying a record has offset 2 is not enough to identify its location. You must know which topic and which partition it belongs to. A position can be represented by the tuple:
 
 **(topic, partition, offset)**
 
-Ví dụ:
+For example:
 
 - (orders.events, 0, 2)
 - (orders.events, 1, 2)
 
-Đây là hai vị trí khác nhau dù offset cùng bằng 2.
+These are two distinct locations even though both offsets equal 2.
 
-## 3. Vì sao mỗi partition có offset riêng?
+## 3. Why Does Each Partition Have Its Own Offsets?
 
-Kafka chia topic thành các partition để phân phối dữ liệu và tải xử lý trên nhiều broker. Mỗi partition có log, leader và tiến độ ghi riêng. Producer có thể gửi record đến các partition khác nhau, còn consumer có thể đọc từng partition độc lập hoặc song song.
+Kafka splits a topic into partitions to distribute data and processing load across multiple brokers. Each partition has its own log, leader, and write progress. Producers can send records to different partitions, while consumers can read each partition independently or in parallel.
 
-Nếu Kafka sử dụng một bộ đếm offset chung cho toàn topic, việc ghi song song vào nhiều partition sẽ cần một cơ chế điều phối thứ tự chung. Điều đó không phù hợp với mục tiêu phân tán và mở rộng của mô hình partition. Thay vào đó, Kafka quản lý vị trí record độc lập trong từng partition.
+If Kafka used a single shared offset counter for the entire topic, parallel writes across multiple partitions would require a central ordering coordinator. That would conflict with the distributed and scalable design goals of the partition model. Instead, Kafka manages record positions independently within each partition.
 
-Sơ đồ dưới đây minh họa hai log riêng:
+The diagram below illustrates two separate logs:
 
 ~~~mermaid
 flowchart TB
@@ -79,23 +79,23 @@ flowchart TB
     P1 --> B2[Offset 2]
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- Partition 0 có thứ tự riêng: 0 → 1 → 2.
-- Partition 1 cũng có thứ tự riêng: 0 → 1 → 2.
-- Không có căn cứ để kết luận record ở partition 0, offset 2 xảy ra trước hoặc sau record ở partition 1, offset 1 chỉ dựa vào các con số offset.
+- Partition 0 has its own sequence: 0 → 1 → 2.
+- Partition 1 also has its own sequence: 0 → 1 → 2.
+- There is no basis to conclude whether the record in partition 0, offset 2 occurred before or after the record in partition 1, offset 1 based solely on the offset numbers.
 
-Producer có thể gửi record đến các partition theo key hoặc partitioner. Các partition tiếp nhận record độc lập, nên offset trong partition không thể dùng để sắp xếp mọi record của topic.
+A producer can send records to partitions according to keys or a partitioner. Partitions accept records independently, so offsets within partitions cannot be used to sort every record in the topic.
 
-## 4. Offset cho biết điều gì và không cho biết điều gì?
+## 4. What Does an Offset Tell You and What Does It Not?
 
-### 4.1. Offset cho biết vị trí trong log
+### 4.1. An Offset Indicates Position in a Log
 
-Khi consumer nhận một record, metadata của record có thể cho biết topic, partition, offset, key, value, timestamp và các header.
+When a consumer receives a record, record metadata can provide the topic, partition, offset, key, value, timestamp, and headers.
 
-Ví dụ một record có metadata:
+Example record metadata:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Topic | orders.events |
 | Partition | 1 |
@@ -104,11 +104,11 @@ Ví dụ một record có metadata:
 | Value | PaymentAuthorized |
 | Timestamp | 2026-11-20T10:15:30Z |
 
-Vị trí của record là **(orders.events, 1, 42)**. Nếu cần truy vết hoặc yêu cầu consumer đọc lại vị trí này, ứng dụng cần giữ đầy đủ topic, partition và offset.
+The position of the record is **(orders.events, 1, 42)**. If an application needs to trace or ask a consumer to re-read this position, it must keep the full topic, partition, and offset.
 
-### 4.2. Offset không phải số thứ tự toàn cục
+### 4.2. An Offset Is Not a Global Sequence Number
 
-Không thể so sánh hai offset ở hai partition khác nhau để kết luận record nào được ghi trước trên toàn topic.
+You cannot compare two offsets from two different partitions to conclude which record was written first across the whole topic.
 
 | Record | Partition | Offset |
 |---|---:|---:|
@@ -117,46 +117,46 @@ Không thể so sánh hai offset ở hai partition khác nhau để kết luận
 | C: ShipmentRequested | 0 | 16 |
 | D: OrderCancelled | 1 | 15 |
 
-Ta có thể kết luận A được ghi trước C trong partition 0, và B được ghi trước D trong partition 1. Nhưng không thể kết luận A xảy ra trước B chỉ vì 15 lớn hơn 8. Hai offset thuộc hai log độc lập.
+We can conclude A was written before C in partition 0, and B was written before D in partition 1. However, we cannot conclude A occurred before B just because 15 is greater than 8. The two offsets belong to two independent logs.
 
-### 4.3. Offset không phải số lượng record
+### 4.3. An Offset Is Not a Record Count
 
-Offset thường tăng theo vị trí ghi, nhưng không nên coi offset là số lượng record đang tồn tại hoặc số lượng record mà consumer đã xử lý.
+Offsets generally increase with write position, but an offset should not be treated as the number of records currently stored or the number of records a consumer has processed.
 
-Một số nguyên nhân khiến các offset quan sát được không liên tục:
+Several reasons why observed offsets can be non-contiguous:
 
-- Retention xóa các segment cũ. Log start offset có thể tăng, trong khi offset của các record còn lại không được đánh lại từ 0.
-- Log compaction giữ lại một số record theo key và có thể loại bỏ các record cũ hơn, tạo khoảng trống giữa những offset còn đọc được.
-- Transaction bị abort hoặc các control record có thể khiến một số vị trí không xuất hiện như record dữ liệu thông thường đối với consumer.
-- Consumer sử dụng chế độ chỉ đọc các transaction đã commit có thể bỏ qua record thuộc transaction bị abort.
+- Retention deletes old segments. The log start offset can advance, while the offsets of remaining records are not renumbered from 0.
+- Log compaction retains certain records by key and can remove older records, creating gaps between readable offsets.
+- Aborted transactions or control records can cause certain positions not to appear as normal data records to consumers.
+- A consumer configured to read only committed transactions may skip records belonging to aborted transactions.
 
-Do đó, nếu thấy offset 10 rồi đến offset 13, không thể kết luận chắc chắn rằng hai record đã bị mất. Hãy xem trạng thái log, isolation level, retention và compaction trước khi chẩn đoán.
+Thus, if you see offset 10 followed by offset 13, you cannot conclude with certainty that two records were lost. Inspect log state, isolation level, retention, and compaction before diagnosing data loss.
 
-### 4.4. Offset không phải timestamp
+### 4.4. An Offset Is Not a Timestamp
 
-Offset biểu thị vị trí trong log, còn timestamp biểu thị thời điểm gắn với record theo cấu hình timestamp của Kafka.
+An offset represents a position in the log, whereas a timestamp represents a time attached to the record according to Kafka's timestamp configuration.
 
-Hai record thuộc hai partition có timestamp gần nhau hoặc bằng nhau vẫn không tạo ra một thứ tự toàn cục đáng tin cậy. Đồng hồ của các producer có thể lệch, record có thể được gửi trễ và timestamp có thể là thời điểm tạo hoặc thời điểm broker nhận tùy cấu hình.
+Two records in two partitions with close or identical timestamps still do not establish a reliable global order. Producer clocks can skew, records can arrive late, and timestamps may represent creation time or broker append time depending on configuration.
 
-Nếu nghiệp vụ cần biết thời điểm sự kiện xảy ra, hãy đưa thời điểm nghiệp vụ vào event payload hoặc dùng timestamp theo hợp đồng đã thống nhất. Không suy ra thời gian thực tế từ offset.
+If business logic needs to know when an event occurred, include the business timestamp in the event payload or use timestamps according to an agreed contract. Do not infer wall-clock time from offsets.
 
-## 5. Thứ tự được bảo đảm trong phạm vi nào?
+## 5. Within What Scope Is Ordering Guaranteed?
 
-Kafka bảo đảm thứ tự record trong một partition theo thứ tự chúng được ghi vào partition đó. Consumer đọc một partition theo thứ tự offset. Khi topic có nhiều partition, mỗi partition vẫn giữ thứ tự riêng, nhưng Kafka không cung cấp một thứ tự tổng thể tự động cho tất cả record trong topic.
+Kafka guarantees record ordering within a single partition in the order they were written to that partition. A consumer reads a partition in offset order. When a topic has multiple partitions, each partition preserves its own order, but Kafka does not automatically provide a total order across all records in the topic.
 
-Ví dụ, một đơn hàng có ba sự kiện:
+For example, an order has three events:
 
 1. OrderCreated
 2. PaymentAuthorized
 3. ShipmentRequested
 
-Nếu cả ba record dùng cùng key là **orderId=ORD-1001** và partitioner định tuyến chúng vào cùng partition, consumer có thể đọc chúng theo thứ tự ghi trong partition đó.
+If all three records use the same key **orderId=ORD-1001** and the partitioner routes them to the same partition, a consumer can read them in write order within that partition.
 
-Nếu các event của cùng đơn hàng bị gửi vào các partition khác nhau, consumer không thể dùng offset để xác định thứ tự giữa chúng. Ứng dụng phải có chiến lược thiết kế phù hợp nếu thứ tự nghiệp vụ là bắt buộc.
+If events for the same order are sent to different partitions, consumers cannot use offsets to determine the order between them. The application must adopt an appropriate design strategy if business ordering is mandatory.
 
-### Chọn key để giữ thứ tự theo thực thể
+### Choosing Keys to Preserve Per-Entity Ordering
 
-Với các luồng event theo đơn hàng, key thường là orderId. Với luồng theo tài khoản, key có thể là accountId. Producer dùng key để partitioner xác định partition đích.
+For order event streams, the key is typically `orderId`. For account streams, the key may be `accountId`. The producer uses the key so the partitioner determines the target partition.
 
 ~~~text
 Key = ORD-1001
@@ -172,137 +172,137 @@ Key = ORD-2001
   -> OrderCancelled
 ~~~
 
-Khi dùng partitioner mặc định và cùng cấu hình partition, các record có cùng key thường được đưa vào cùng partition. Điều này giúp giữ thứ tự theo từng thực thể.
+When using the default partitioner and consistent partition configuration, records with the same key are typically placed in the same partition. This helps preserve ordering per entity.
 
-Tuy nhiên, cần lưu ý:
+However, keep in mind:
 
-- Key không bảo đảm thứ tự giữa các key khác nhau.
-- Tăng số partition có thể làm thay đổi kết quả ánh xạ key sang partition đối với record mới; không giả định toàn bộ lịch sử của key vẫn nằm cùng một partition sau khi thay đổi số partition.
-- Một key có lượng record quá lớn có thể tạo hot partition, làm mất cân bằng tải.
-- Retry qua topic khác hoặc xử lý bất đồng bộ có thể làm thay đổi thứ tự xử lý nghiệp vụ dù thứ tự trong partition gốc vẫn được giữ.
+- Keys do not guarantee ordering between different keys.
+- Increasing the partition count can change key-to-partition mapping for new records; do not assume the entire history of a key stays in the same partition after changing the partition count.
+- A key with very high volume can create a hot partition, causing load imbalance.
+- Retrying via another topic or asynchronous processing can alter business processing order even though the original partition order is preserved.
 
-Vì vậy, hãy chọn key theo ranh giới nghiệp vụ cần giữ thứ tự và đánh giá cả phân bố tải.
+Therefore, choose keys according to the business boundary requiring order and also evaluate load distribution.
 
-## 6. Offset của consumer group
+## 6. Consumer Group Offsets
 
-Consumer group dùng offset để ghi nhận tiến độ đọc của nhóm. Tiến độ được quản lý theo từng cặp **consumer group và partition**.
+Consumer groups use offsets to record the group's reading progress. Progress is tracked per **consumer group and partition** pair.
 
-Ví dụ topic **orders.events** có hai partition và consumer group **inventory-service**:
+For example, topic **orders.events** has two partitions and consumer group **inventory-service**:
 
-| Consumer group | Partition | Offset đã commit |
+| Consumer group | Partition | Committed offset |
 |---|---:|---:|
 | inventory-service | 0 | 120 |
 | inventory-service | 1 | 87 |
 
-Hai con số này là hai tiến độ độc lập. Consumer group đã commit đến vị trí 120 ở partition 0 và vị trí 87 ở partition 1. Không thể cộng chúng thành một offset tổng hoặc dùng một giá trị để đại diện cho toàn topic.
+These two numbers represent independent progress. The consumer group has committed up to position 120 in partition 0 and position 87 in partition 1. You cannot sum them into a total offset or use a single value to represent the whole topic.
 
-Một consumer group khác, chẳng hạn **analytics-service**, có thể có tiến độ riêng:
+Another consumer group, such as **analytics-service**, can have its own progress:
 
-| Consumer group | Partition | Offset đã commit |
+| Consumer group | Partition | Committed offset |
 |---|---:|---:|
 | analytics-service | 0 | 95 |
 | analytics-service | 1 | 87 |
 
-Việc inventory-service đã đọc xa hơn ở partition 0 không ảnh hưởng đến tiến độ của analytics-service. Mỗi group có thể xử lý cùng topic theo tốc độ riêng.
+The fact that `inventory-service` has read further in partition 0 does not affect the progress of `analytics-service`. Each group can process the same topic at its own pace.
 
-### 6.1. Offset được commit có ý nghĩa gì?
+### 6.1. What Does a Committed Offset Mean?
 
-Trong Kafka Consumer API, vị trí đọc (position) là offset của record tiếp theo mà consumer sẽ nhận. Khi commit offset, consumer thường lưu vị trí tiếp theo cần đọc sau khi khởi động lại.
+In the Kafka Consumer API, the read position is the offset of the next record the consumer will receive. When committing an offset, a consumer typically saves the next position to read after a restart.
 
-Giả sử consumer đã xử lý record offset 41 và muốn tiếp tục từ record kế tiếp. Offset cần commit thường là **42**.
+Suppose a consumer has processed the record at offset 41 and wants to continue from the next record. The offset to commit is typically **42**.
 
 ~~~text
 Partition 0:
-Offset 40 -> đã xử lý
-Offset 41 -> đã xử lý
-Offset 42 -> vị trí tiếp theo cần đọc
+Offset 40 -> processed
+Offset 41 -> processed
+Offset 42 -> next position to read
 
 Committed offset = 42
 ~~~
 
-Vì vậy, khi nhìn cột **CURRENT-OFFSET** trong kết quả mô tả consumer group, đừng mặc định đó là offset của record cuối cùng đã xử lý. Thông thường nó biểu thị vị trí tiếp theo cần đọc. Cách commit và thời điểm commit phụ thuộc cấu hình auto commit hoặc logic commit thủ công của ứng dụng.
+Therefore, when looking at the **CURRENT-OFFSET** column in consumer group describe output, do not assume it is the offset of the last processed record. Usually it represents the next position to read. How and when commits happen depends on auto-commit configuration or the application's manual commit logic.
 
-Nếu commit trước khi xử lý xong record, ứng dụng có thể bỏ qua record khi khởi động lại. Nếu xử lý xong nhưng chưa commit rồi gặp lỗi, record có thể được đọc lại. Đây là lý do cần phối hợp offset commit với tính idempotent của consumer.
+If you commit before finishing record processing, the application can skip records on restart. If processing finishes without committing and an error occurs, records can be read again. This is why offset commits must be coordinated with consumer idempotency.
 
-### 6.2. Offset được lưu ở đâu?
+### 6.2. Where Are Offsets Stored?
 
-Kafka lưu offset đã commit của consumer group trong topic nội bộ **__consumer_offsets**. Ứng dụng không cần tự ghi offset vào một biến toàn cục. Kafka quản lý metadata này theo group và partition, đồng thời hỗ trợ consumer tiếp tục từ tiến độ đã commit khi khởi động lại hoặc rebalance.
+Kafka stores committed offsets for consumer groups in the internal **__consumer_offsets** topic. Applications do not need to write offsets to a global variable themselves. Kafka manages this metadata per group and partition, and enables consumers to resume from committed progress upon restart or rebalance.
 
-Việc lưu offset không xóa record khỏi topic nghiệp vụ. Record vẫn tuân theo retention hoặc log compaction của topic chứa dữ liệu.
+Storing offsets does not delete records from the business topic. Records remain subject to the retention or log compaction policy of the data topic.
 
-## 7. Log start offset và log end offset
+## 7. Log Start Offset and Log End Offset
 
-Ngoài offset của từng record, khi quan sát partition bạn sẽ gặp hai khái niệm:
+Beyond individual record offsets, when inspecting a partition you will encounter two concepts:
 
-- **Log start offset:** vị trí sớm nhất còn có thể đọc trong log.
-- **Log end offset:** vị trí tiếp theo mà record mới sẽ được ghi vào log theo cách biểu diễn end offset thông dụng trong Kafka.
+- **Log start offset:** The earliest position still readable in the log.
+- **Log end offset:** The next position where a new record will be written to the log, according to Kafka's standard end-offset representation.
 
-Ví dụ:
+Example:
 
 ~~~text
 Partition 0:
 Log start offset = 100
-Record offsets còn đọc được: 100, 101, 102, 103, 104
+Readable record offsets: 100, 101, 102, 103, 104
 Log end offset = 105
 ~~~
 
-Log end offset là vị trí kế tiếp, không phải offset của record cuối cùng. Trong ví dụ, record cuối có offset 104, còn end offset là 105.
+The log end offset is the next position, not the offset of the last record. In the example, the last record has offset 104, while the end offset is 105.
 
-Khi retention xóa các segment cũ, log start offset có thể tăng:
+When retention deletes old segments, the log start offset can advance:
 
 ~~~text
-Trước retention:
+Before retention:
 Start = 0
-Record: 0, 1, 2, 3, 4, 5
+Records: 0, 1, 2, 3, 4, 5
 End = 6
 
-Sau retention:
+After retention:
 Start = 3
-Record còn đọc được: 3, 4, 5
+Readable records: 3, 4, 5
 End = 6
 ~~~
 
-Các record còn lại giữ nguyên offset. Kafka không đánh lại số từ 0 chỉ vì các record cũ đã bị xóa.
+Remaining records keep their original offsets. Kafka does not renumber from 0 just because older records were deleted.
 
-Với log compaction, một số record cũ theo key có thể bị loại bỏ trong khi các offset khác vẫn còn. Vì thế, log start/end offset và các record thực sự đọc được là những khái niệm cần phân biệt.
+With log compaction, certain older records for a key can be removed while other offsets remain. Therefore, log start/end offsets and actually readable records are distinct concepts.
 
-## 8. Quan sát offset bằng Kafka CLI
+## 8. Observing Offsets with Kafka CLI
 
-Bạn có thể xem tiến độ consumer group và trạng thái offset bằng các công cụ dòng lệnh của Kafka.
+You can view consumer group progress and offset status using Kafka's command-line tools.
 
-### 8.1. Xem consumer group
+### 8.1. Inspecting a Consumer Group
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group inventory-service
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\bin\windows\kafka-consumer-groups.bat --bootstrap-server localhost:9092 --describe --group inventory-service
 ~~~
 
-Kết quả thường có các cột như:
+The output typically includes columns such as:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| GROUP | Tên consumer group. |
-| TOPIC | Topic đang được group đọc. |
-| PARTITION | Partition tương ứng. |
-| CURRENT-OFFSET | Vị trí đã commit của group; thường là offset tiếp theo cần đọc. |
-| LOG-END-OFFSET | Vị trí cuối log theo cách biểu diễn end offset. |
-| LAG | Khoảng cách giữa end offset và tiến độ commit, theo cách tính của công cụ. |
-| CONSUMER-ID | Định danh consumer đang nhận partition. |
-| HOST | Máy đang chạy consumer. |
-| CLIENT-ID | Client ID của consumer. |
+| GROUP | Consumer group name. |
+| TOPIC | Topic being read by the group. |
+| PARTITION | Corresponding partition. |
+| CURRENT-OFFSET | Committed position of the group; usually the next offset to read. |
+| LOG-END-OFFSET | End position of the log in end-offset notation. |
+| LAG | Difference between end offset and committed progress, as calculated by the tool. |
+| CONSUMER-ID | Identifier of the consumer assigned the partition. |
+| HOST | Host running the consumer. |
+| CLIENT-ID | Client ID of the consumer. |
 
-Nếu group chưa commit offset hoặc không có consumer đang hoạt động, một số cột có thể hiển thị giá trị trống hoặc dấu gạch ngang. Điều này không nhất thiết có nghĩa topic không có dữ liệu.
+If the group has not committed offsets yet or has no active consumers, some columns may show blank values or dashes. This does not necessarily mean the topic has no data.
 
-### 8.2. Đọc kết quả và hiểu consumer lag
+### 8.2. Reading the Output and Understanding Consumer Lag
 
-Giả sử kết quả minh họa:
+Example output:
 
 ~~~text
 GROUP              TOPIC         PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
@@ -310,20 +310,20 @@ inventory-service  orders.events 0          120             135             15
 inventory-service  orders.events 1          87              92              5
 ~~~
 
-Có thể diễn giải:
+This can be interpreted as:
 
-- Group inventory-service đang có tiến độ riêng trên từng partition.
-- Partition 0 có khoảng cách 15 offset giữa end offset và committed offset.
-- Partition 1 có khoảng cách 5 offset.
-- Đây là lag theo offset, không phải lúc nào cũng tương đương chính xác số record dữ liệu đang chờ xử lý, đặc biệt khi có compaction, transaction hoặc khoảng trống offset.
+- Group `inventory-service` tracks independent progress on each partition.
+- Partition 0 has a gap of 15 offsets between the end offset and committed offset.
+- Partition 1 has a gap of 5 offsets.
+- This is lag measured in offsets, which is not always equal to the exact count of data records waiting to be processed, especially with compaction, transactions, or offset gaps.
 
-Consumer lag là tín hiệu hữu ích để theo dõi khả năng bắt kịp luồng dữ liệu. Tuy nhiên, cần xem thêm tốc độ producer, throughput consumer, thời gian xử lý, trạng thái partition và cách tính lag của công cụ. Một con số lag tăng liên tục có thể cho thấy consumer xử lý chậm hơn tốc độ dữ liệu được ghi vào.
+Consumer lag is a useful signal for monitoring whether consumers keep up with the data stream. However, also examine producer rate, consumer throughput, processing duration, partition state, and how the tool computes lag. Continuously growing lag can indicate consumers are processing slower than data is being written.
 
-### 8.3. Kiểm tra offset theo partition
+### 8.3. Checking Offsets per Partition
 
-Một số bản Kafka cung cấp lệnh **kafka-get-offsets** để xem offset đầu và cuối của partition. Tên script có thể khác theo bản phân phối. Với các bản có công cụ này, ví dụ:
+Some Kafka distributions provide the **kafka-get-offsets** command to inspect start and end offsets of partitions. Script names can vary by distribution. On installations that include this tool, for example:
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic orders.events --time -2
@@ -343,13 +343,13 @@ Windows PowerShell:
 .\bin\windows\kafka-get-offsets.bat --bootstrap-server localhost:9092 --topic orders.events --time -1
 ~~~
 
-Trong công cụ này, giá trị thời gian đặc biệt **-2** thường yêu cầu offset đầu (earliest), còn **-1** yêu cầu offset cuối (latest). Hãy kiểm tra tùy chọn của phiên bản Kafka đang cài nếu script hoặc tham số khác nhau. Nếu bản phân phối không có script này, có thể dùng lệnh mô tả consumer group hoặc Kafka Admin API để quan sát tiến độ và offset.
+In this tool, the special time value **-2** generally requests the earliest offset, while **-1** requests the latest offset. Check the options of your installed Kafka version if the script or flags differ. If your distribution lacks this script, you can use consumer group describe commands or the Kafka Admin API to observe progress and offsets.
 
-## 9. Đọc offset trong Java Kafka Consumer
+## 9. Reading Offsets in the Java Kafka Consumer
 
-Java Kafka Consumer API cung cấp metadata của từng record. Phương thức **partition()** trả về partition chứa record và **offset()** trả về vị trí của record trong partition đó.
+The Java Kafka Consumer API exposes metadata for each record. The **partition()** method returns the partition containing the record, and **offset()** returns the record's position within that partition.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -382,21 +382,21 @@ public class OffsetInspector {
 }
 ~~~
 
-Trong ví dụ, mỗi record được in kèm topic, partition và offset. Không nên chỉ lưu offset nếu cần xác định vị trí record; hãy lưu thêm topic và partition.
+In the example, each record is printed with its topic, partition, and offset. Do not store only the offset if you need to identify a record's position; store the topic and partition as well.
 
-Đây là phần minh họa cách đọc metadata, không phải một ứng dụng hoàn chỉnh. Consumer thực tế cần khởi tạo Properties, cấu hình bootstrap server, deserializer, group ID, xử lý shutdown và quản lý exception. Nếu dùng commit thủ công, cần xác định rõ thời điểm xử lý thành công và offset kế tiếp cần commit.
+This snippet demonstrates reading metadata and is not a complete application. A production consumer must initialize `Properties`, configure bootstrap servers, deserializers, group ID, handle shutdown, and manage exceptions. If using manual commits, clearly determine when processing succeeds and what next offset to commit.
 
-### 9.1. Commit offset thủ công
+### 9.1. Manual Offset Commits
 
-Khi dùng API commit thủ công, consumer có thể commit sau khi xử lý record. Ví dụ khái niệm:
+When using the manual commit API, the consumer can commit after processing records. Conceptual example:
 
 ~~~java
 consumer.commitSync();
 ~~~
 
-Lệnh này commit vị trí hiện tại mà consumer đã đọc cho các partition được gán. Trong một ứng dụng thực tế, nếu xử lý theo batch hoặc xử lý bất đồng bộ, cần bảo đảm không commit vượt qua record chưa xử lý xong.
+This commits the current positions the consumer has read for its assigned partitions. In a real application, if processing in batches or asynchronously, ensure you do not commit past records that have not finished processing.
 
-Nếu commit theo từng record bằng API commit offset cụ thể, offset commit cần là **record.offset() + 1** để chỉ ra vị trí tiếp theo cần đọc. Đây là điểm thường gây nhầm lẫn khi mới học Kafka.
+If committing for a specific record via the explicit offset commit API, the committed offset needs to be **record.offset() + 1** to indicate the next position to read. This is a common source of confusion when first learning Kafka.
 
 ~~~java
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -413,55 +413,55 @@ consumer.commitSync(
 );
 ~~~
 
-Đoạn mã trên minh họa cách commit vị trí tiếp theo sau record vừa xử lý. Nếu nhiều record đang được xử lý song song trong cùng partition, bạn phải theo dõi record đã hoàn thành theo thứ tự để tránh commit vượt quá tiến độ xử lý an toàn.
+The snippet illustrates committing the next position after a processed record. If multiple records are processed concurrently within the same partition, you must track completed records in order to avoid committing past safe progress.
 
-## 10. Offset và các tình huống vận hành
+## 10. Offsets and Operational Scenarios
 
-### 10.1. Consumer khởi động lại
+### 10.1. Consumer Restart
 
-Khi consumer khởi động lại với cùng group ID, Kafka dùng offset đã commit cho từng partition để xác định vị trí tiếp tục. Nếu chưa có offset hợp lệ, hành vi bắt đầu phụ thuộc cấu hình **auto.offset.reset**, thường là **earliest** hoặc **latest**.
+When a consumer restarts with the same group ID, Kafka uses the committed offset for each partition to determine where to resume. If no valid offset exists yet, starting behavior depends on the **auto.offset.reset** configuration, commonly **earliest** or **latest**.
 
-- **earliest:** bắt đầu từ offset sớm nhất còn có thể đọc.
-- **latest:** bắt đầu từ vị trí cuối log, chỉ đọc record mới được ghi sau đó.
-- **none:** báo lỗi nếu không có offset đã commit hợp lệ.
+- **earliest:** Start from the earliest readable offset.
+- **latest:** Start from the end of the log, reading only records written afterward.
+- **none:** Throw an error if no valid committed offset exists.
 
-Cấu hình reset không có nghĩa là consumer luôn tua lại log. Nó chỉ được dùng khi group chưa có offset hợp lệ hoặc offset đã commit không còn khả dụng.
+The reset configuration does not mean the consumer always rewinds the log. It is only used when the group has no valid offset yet or the committed offset is no longer available.
 
-### 10.2. Offset đã commit nằm ngoài phạm vi dữ liệu còn lưu
+### 10.2. Committed Offset Falls Outside Retained Data
 
-Nếu consumer ngừng hoạt động lâu hơn retention, offset đã commit có thể nhỏ hơn log start offset hiện tại. Khi đó, Kafka không thể cung cấp các record đã bị xóa. Consumer phải xử lý theo chính sách reset hoặc quy trình khôi phục dữ liệu mà ứng dụng lựa chọn.
+If a consumer is down longer than the retention period, its committed offset may be smaller than the current log start offset. In that case, Kafka cannot provide the deleted records. The consumer must handle this via the reset policy or an application-chosen recovery process.
 
-Điều này cho thấy retention cần được thiết kế dựa trên thời gian gián đoạn tối đa có thể chấp nhận và yêu cầu phát lại của consumer.
+This shows that retention must be designed based on the maximum tolerable outage duration and consumer replay requirements.
 
-### 10.3. Rebalance và nhiều consumer trong một group
+### 10.3. Rebalance and Multiple Consumers in a Group
 
-Khi consumer tham gia hoặc rời group, Kafka có thể phân công lại partition. Mỗi partition được gán cho một consumer trong group tại một thời điểm theo cơ chế assignment đang sử dụng.
+When a consumer joins or leaves a group, Kafka may reassign partitions. Each partition is assigned to one consumer in the group at a time according to the active assignment strategy.
 
-Offset vẫn được quản lý theo group và partition, nên consumer mới có thể tiếp tục từ offset đã commit của partition được giao. Ứng dụng cần xử lý việc dừng xử lý, commit và giải phóng tài nguyên đúng cách khi partition bị thu hồi.
+Offsets remain tracked per group and partition, so the new consumer can continue from the committed offset of the assigned partition. The application must properly stop work, commit, and release resources when a partition is revoked.
 
-### 10.4. Retry và xử lý trùng
+### 10.4. Retries and Duplicate Processing
 
-Nếu consumer xử lý record offset 50 thành công ở database nhưng gặp lỗi trước khi commit offset 51, sau khi khởi động lại nó có thể đọc lại record offset 50. Vì thế, offset không tự bảo đảm thao tác nghiệp vụ chỉ xảy ra một lần.
+If a consumer processes record offset 50 in a database successfully but fails before committing offset 51, after restarting it may read record offset 50 again. Thus, offsets alone do not guarantee a business operation occurs only once.
 
-Consumer cần idempotent hoặc có cơ chế deduplication dựa trên eventId/khóa nghiệp vụ. Nếu xử lý nhiều record song song, phải quản lý commit offset theo từng partition và không commit vượt quá record đã xử lý hoàn tất.
+Consumers must be idempotent or have deduplication mechanisms based on eventId/business key. If processing multiple records concurrently, manage offset commits per partition and never commit past fully completed records.
 
-## 11. Những hiểu nhầm phổ biến
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Offset 10 ở partition 0 luôn xảy ra trước offset 8 ở partition 1. | Không thể so sánh offset giữa hai partition để suy ra thứ tự toàn cục. |
-| Offset là số lượng record của topic. | Offset là vị trí trong log của một partition; có thể có khoảng trống và log start offset có thể lớn hơn 0. |
-| Commit offset 42 nghĩa là record offset 42 đã xử lý xong. | Thông thường committed offset 42 là vị trí tiếp theo cần đọc; record cuối đã xử lý có thể là offset 41. |
-| Retention xóa record thì offset còn lại được đánh lại từ 0. | Offset của record còn lại giữ nguyên; log start offset tiến lên. |
-| Hai consumer group dùng chung một offset. | Mỗi group quản lý tiến độ riêng theo từng partition. |
-| Timestamp và offset có thể thay thế nhau. | Timestamp là thời điểm; offset là vị trí trong log. |
-| Consumer lag luôn bằng số record chưa xử lý chính xác. | Lag là chênh lệch offset; compaction, transaction và khoảng trống offset có thể ảnh hưởng cách diễn giải. |
+| Offset 10 in partition 0 always occurs before offset 8 in partition 1. | Offsets across two partitions cannot be compared to infer global order. |
+| Offset is the total record count of the topic. | An offset is a position in a single partition's log; gaps may exist and log start offset can be greater than 0. |
+| Committing offset 42 means record offset 42 has finished processing. | Typically committed offset 42 is the next position to read; the last processed record may be offset 41. |
+| When retention deletes records, remaining offsets are renumbered from 0. | Remaining records keep their offsets; the log start offset advances. |
+| Two consumer groups share a single offset. | Each group manages its own progress independently per partition. |
+| Timestamps and offsets are interchangeable. | Timestamp indicates time; offset indicates position in the log. |
+| Consumer lag always equals the exact number of unprocessed records. | Lag is an offset difference; compaction, transactions, and offset gaps can affect interpretation. |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Tạo topic **offset-lab** với hai partition. Dùng console producer gửi nhiều record, trong đó có các record mang key khác nhau. Mở consumer group mới và bật chế độ in partition cùng offset.
+Create a topic **offset-lab** with two partitions. Use the console producer to send multiple records, including records carrying different keys. Start a new consumer group and enable printing partition and offset.
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic offset-lab --partitions 2 --replication-factor 1
@@ -471,7 +471,7 @@ bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic offset-la
 bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic offset-lab --property parse.key=true --property key.separator=:
 ~~~
 
-Nhập ví dụ:
+Sample input:
 
 ~~~text
 ORD-1001:OrderCreated
@@ -481,44 +481,43 @@ ORD-3001:OrderCreated
 ORD-2001:PaymentAuthorized
 ~~~
 
-Mở consumer group mới để xem metadata:
+Start a new consumer group to inspect metadata:
 
 ~~~bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic offset-lab --group offset-lab-reader --from-beginning --property print.key=true --property print.partition=true --property print.offset=true
 ~~~
 
-Trên Windows PowerShell, thay các script **.sh** bằng file tương ứng trong **.\bin\windows**.
+On Windows PowerShell, replace the **.sh** scripts with the corresponding files in **.\bin\windows**.
 
-Hãy ghi lại kết quả và trả lời:
+Record your results and answer:
 
-1. Topic có những partition nào?
-2. Offset trong mỗi partition bắt đầu và tăng như thế nào?
-3. Có offset nào xuất hiện ở cả hai partition không? Nếu có, hai record đó có phải cùng một record không?
-4. Các record cùng key có được định tuyến vào cùng partition trong lần chạy này không?
-5. Vì sao không thể sắp xếp toàn bộ record của topic chỉ bằng offset?
-6. Nếu committed offset của group là 5, consumer thường sẽ đọc tiếp từ vị trí nào?
-7. Nếu retention làm log start offset tăng lên 10, consumer đã commit offset 4 có thể đọc lại record cũ không?
-8. Consumer lag là gì và vì sao không nên luôn coi lag là số lượng record chính xác còn chờ?
+1. Which partitions does the topic have?
+2. How do offsets start and increment in each partition?
+3. Does any offset number appear in both partitions? If so, are those two records the same record?
+4. Were records with the same key routed to the same partition in this run?
+5. Why cannot all records in the topic be sorted using offsets alone?
+6. If the group's committed offset is 5, from which position will the consumer typically resume reading?
+7. If retention advances the log start offset to 10, can a consumer with committed offset 4 still re-read the old records?
+8. What is consumer lag, and why should lag not always be treated as the exact count of pending records?
 
-## 13. Kết luận
+## 13. Conclusion
 
-Offset là tọa độ của một record trong một partition. Muốn xác định vị trí cần biết topic, partition và offset; chỉ có offset thì chưa đủ. Mỗi partition có dãy offset riêng, vì vậy hai partition có thể cùng có record offset 0, 1 hoặc 100 mà không tạo ra một thứ tự toàn cục.
+An offset is the coordinate of a record within a partition. To identify a location, you need the topic, partition, and offset; the offset alone is insufficient. Each partition has its own offset sequence, so two partitions can both have records at offset 0, 1, or 100 without establishing a global order.
 
-Consumer group cũng quản lý offset riêng cho từng partition. Offset đã commit thường là vị trí tiếp theo cần đọc, còn record vẫn được lưu theo retention hoặc log compaction. Khi vận hành, cần phân biệt log start offset, log end offset, committed offset và consumer lag để hiểu đúng tiến độ xử lý.
+Consumer groups also manage offsets independently per partition. The committed offset is typically the next position to read, while records remain stored according to retention or log compaction. In operations, distinguish log start offset, log end offset, committed offset, and consumer lag to accurately understand processing progress.
 
-Nắm chắc nguyên tắc này là nền tảng để học tiếp về consumer group, rebalance, ordering, retry, idempotency và xử lý luồng sự kiện bằng Java/Spring Kafka trong module KAFKA.
+Mastering this principle provides the foundation for learning about consumer groups, rebalances, ordering, retries, idempotency, and event stream processing with Java/Spring Kafka in the KAFKA module.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Offset | Vị trí của record trong một partition. |
-| Partition | Log con của topic, có thứ tự và offset riêng. |
-| Committed offset | Vị trí đã lưu của consumer group cho một partition; thường là vị trí tiếp theo cần đọc. |
-| Log start offset | Offset sớm nhất còn có thể đọc trong log. |
-| Log end offset | Vị trí kế tiếp nơi record mới sẽ được ghi vào log. |
-| Consumer lag | Chênh lệch giữa log end offset và tiến độ consumer group theo partition. |
-| Retention | Chính sách giữ dữ liệu theo thời gian hoặc dung lượng. |
-| Log compaction | Cơ chế giữ lại dữ liệu theo key và có thể loại bỏ các record cũ hơn. |
-| Rebalance | Quá trình phân công lại partition giữa các consumer trong một group. |
-
+| Offset | Position of a record within a partition. |
+| Partition | A sub-log of a topic with its own ordering and offsets. |
+| Committed offset | Saved position of a consumer group for a partition; typically the next position to read. |
+| Log start offset | Earliest readable offset in the log. |
+| Log end offset | Next position where a new record will be written to the log. |
+| Consumer lag | Difference between log end offset and consumer group progress per partition. |
+| Retention | Policy for retaining data based on time or size. |
+| Log compaction | Mechanism that retains data by key and can remove older records. |
+| Rebalance | Process of reassigning partitions among consumers in a group. |

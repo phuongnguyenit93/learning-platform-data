@@ -1,46 +1,46 @@
-# Kiểm chứng cache khi hai phiên lần lượt đọc và cập nhật
+# Verifying Cache Behavior When Two Sessions Read and Update Sequentially
 
-Một phiên đã đọc người dùng trước khi phiên khác cập nhật có thể tiếp tục nhận giá trị cũ. Nhưng nguyên nhân có thể là local cache, cache cấp hai hoặc snapshot transaction. Chỉ nhìn vào giá trị trả về không đủ để biết tầng nào đã quyết định kết quả.
+A session that read a user before another session updated it may continue receiving the stale value. However, the cause could be local cache, second-level cache, or transaction snapshot isolation. Looking at the returned value alone is not enough to know which layer determined the result.
 
-Bài thực hành này dùng hai `SqlSession` A và B, một bản ghi có version và một bộ đếm lời gọi đọc JDBC. Ta sẽ kiểm chứng riêng local cache, cache cấp hai, commit, rollback và cập nhật trực tiếp không đi qua mapper.
+This hands-on exercise uses two `SqlSession` instances A and B, a versioned record, and a counter of JDBC read calls. We will verify local cache, second-level cache, commit, rollback, and direct writes bypassing the mapper separately.
 
-Bài thuộc chương **Thực hành tổng hợp** của **MYBATIS**. Ví dụ dùng MyBatis thuần, JUnit 5 và H2 trong bộ nhớ để lịch thực thi dễ quan sát. Các kết luận về database hoặc driver sản phẩm cần được kiểm tra lại trong môi trường tương ứng.
+This exercise belongs to the **Integrated Practice** chapter of **MYBATIS**. The example uses plain MyBatis, JUnit 5, and in-memory H2 so execution schedules are easy to observe. Any conclusions for production databases or drivers must be re-verified in the corresponding environment.
 
-## 1. Những điều cần chứng minh
+## 1. What Needs to Be Proven
 
-Bốn thí nghiệm:
+Four experiments:
 
-| Thí nghiệm | Câu hỏi |
+| Experiment | Question |
 |---|---|
-| L1 | A có tái sử dụng kết quả sau khi B cập nhật và commit không? |
-| L2 | A công bố cache, B đọc từ cache rồi cập nhật: A có thấy thay đổi sau commit không? |
-| Rollback | B cập nhật rồi rollback có làm dữ liệu hoặc cache công bố sai không? |
-| Writer ngoài mapper | Ghi qua JDBC trực tiếp có tự làm cache namespace bị invalidation không? |
+| L1 | Does A reuse its result after B updates and commits? |
+| L2 | A publishes to cache, B reads from cache then updates: does A see the change after commit? |
+| Rollback | Does B updating then rolling back corrupt data or published cache? |
+| Out-of-band writer | Does writing directly via JDBC automatically invalidate the namespace cache? |
 
-Mỗi thí nghiệm tạo database và factory mới để trạng thái cache của thí nghiệm trước không làm sai kết luận.
+Each experiment creates a fresh database and factory so cache state from a previous experiment never skews conclusions.
 
-Hai nguyên tắc quan trọng:
+Two key principles:
 
-1. Cùng một kết quả không chứng minh cache hit, vì database có thể vừa trả lại cùng dữ liệu.
-2. Không có log SQL chưa chắc là cache hit, vì có thể cấu hình logger chưa đúng.
+1. Identical returned values do not prove a cache hit, because the database might have just returned the same data again.
+2. Absence of SQL logs does not guarantee a cache hit, because logging configuration might simply be wrong.
 
-Vì vậy, bài dùng cả assertion dữ liệu lẫn bộ đếm số lần đọc thực sự đi tới `StatementHandler.query`.
+Therefore, this exercise uses both data assertions and a counter of actual reads reaching `StatementHandler.query`.
 
-## 2. Cố định phạm vi transaction để tránh nhầm nguyên nhân
+## 2. Fixing Transaction Scope to Avoid Misattributing Causes
 
-Các session trong bài được mở với `READ_COMMITTED`:
+Sessions in this exercise are opened with `READ_COMMITTED`:
 
 ```java
 factory.openSession(TransactionIsolationLevel.READ_COMMITTED);
 ```
 
-Mục tiêu là để một câu đọc JDBC mới có thể nhìn thấy cập nhật đã commit của session khác trong môi trường thử nghiệm này. Nếu dùng một mức cô lập giữ snapshot lâu hơn, đọc lại sau khi clear local cache vẫn có thể thấy phiên bản cũ do database, không phải do MyBatis còn giữ cache.
+The goal is to allow a fresh JDBC read to see committed updates from another session in this test environment. Using a longer-lived snapshot isolation level could cause a re-read after clearing local cache to still return the old version from the database rather than from MyBatis caching.
 
-Bài dùng các session không auto-commit và tự gọi commit hoặc rollback. Đây là một phòng thí nghiệm MyBatis thuần, không đặt các lệnh commit thủ công này vào một `SqlSessionTemplate` do Spring quản lý.
+This exercise uses non-autocommit sessions with explicit commit and rollback calls. This is a plain MyBatis laboratory; do not put manual commit calls like these into a Spring-managed `SqlSessionTemplate`.
 
-## 3. Tạo đối tượng có thể dùng với cache đọc ghi
+## 3. Creating an Object Suitable for Read-Write Caching
 
-Cache cấp hai trong bài dùng `readOnly=false`, nên đối tượng kết quả cần phù hợp Java serialization.
+The second-level cache in this exercise uses `readOnly=false`, so the result object must support Java serialization.
 
 ```java
 package example.cache;
@@ -80,11 +80,11 @@ public class UserSnapshot implements Serializable {
 }
 ```
 
-`version` giúp phân biệt dữ liệu trước và sau cập nhật mà không phụ thuộc độ chính xác đồng hồ. Nó tăng trong cùng câu update với dữ liệu cần thay đổi.
+`version` distinguishes pre- and post-update data without depending on clock precision. It increments in the same update statement alongside the modified data.
 
-Không sửa đối tượng trả về để tạo tình huống cập nhật. Ta muốn kiểm tra ghi database qua mapper hoặc JDBC, không phải kiểm tra việc sửa một tham chiếu Java trong local cache.
+Do not mutate the returned object to simulate an update. We want to test database writes via mapper or JDBC, not mutating a Java reference cached in local cache.
 
-## 4. Tạo một mapper có hai đường đọc
+## 4. Creating a Mapper with Two Read Paths
 
 ```java
 package example.cache;
@@ -102,7 +102,7 @@ public interface CacheProbeMapper {
 }
 ```
 
-XML tài nguyên kiểm thử tại `example/cache/CacheProbeMapper.xml`:
+Test XML resource at `example/cache/CacheProbeMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -146,16 +146,16 @@ XML tài nguyên kiểm thử tại `example/cache/CacheProbeMapper.xml`:
 </mapper>
 ```
 
-Hai statement đọc có SQL tương đương nhưng khác ID và chính sách L2:
+Both read statements have equivalent SQL, differing in ID and L2 policy:
 
-- `findLocal` không dùng L2, nhưng vẫn có thể dùng local cache.
-- `findShared` được phép dùng L2 của namespace.
+- `findLocal` does not use L2, though it can still use local cache.
+- `findShared` is permitted to use the namespace's L2 cache.
 
-Cache key có statement ID, nên không dùng kết quả từ `findLocal` để kết luận rằng `findShared` đã cache hit. Trong mỗi phép kiểm tra cache hit, ta lặp lại đúng cùng statement và tham số.
+Cache keys include the statement ID, so do not use a `findLocal` result to conclude that `findShared` hit cache. In each cache-hit verification, repeat the exact same statement and parameters.
 
-Không khai báo `flushInterval` để các thí nghiệm không bị một lần hết khoảng dọn cache xen vào kết quả mong đợi.
+Do not declare `flushInterval` so periodic cache sweeps do not interfere with expected results during experiments.
 
-## 5. Đếm lần đọc đi tới JDBC
+## 5. Counting Reads Reaching JDBC
 
 ```java
 package example.cache;
@@ -199,17 +199,17 @@ public final class SelectCounter implements Interceptor {
 }
 ```
 
-Bộ đếm tăng khi đường đọc của statement handler thực sự được gọi. Trong các test không có lỗi dưới đây, nó cho biết có bao nhiêu lần truy vấn đã đi tới tầng đó.
+The counter increments whenever the statement handler's read path is actually invoked. In the non-error tests below, it indicates how many queries reached that layer.
 
-Nó không đếm các câu SQL setup chạy trực tiếp qua JDBC, không đo latency và không bao phủ mọi API như cursor. Phạm vi này đủ cho các mapper select thông thường của bài.
+It does not count setup SQL executed directly over JDBC, measure latency, or cover every API such as cursors. This scope suffices for the standard mapper selects in this exercise.
 
-`AtomicInteger` giúp bộ đếm có hành vi rõ nếu sau này thêm thí nghiệm nhiều luồng. Các thí nghiệm hiện tại vẫn thực hiện theo thứ tự tường minh để cô lập cơ chế cache.
+`AtomicInteger` gives the counter well-defined behavior if multi-threaded experiments are added later. Current experiments still execute in explicit order to isolate cache mechanisms.
 
-## 6. Chuẩn bị factory và database riêng cho từng test
+## 6. Preparing an Isolated Factory and Database per Test
 
-Các dependency kiểm thử cần có MyBatis, JUnit Jupiter và H2 với phiên bản phù hợp dự án. Không cần Spring cho lớp kiểm thử này.
+Test dependencies require MyBatis, JUnit Jupiter, and H2 at project-appropriate versions. Spring is not needed for this test class.
 
-Khung test dưới đây tạo một database H2 mới, giữ một connection để database trong bộ nhớ tồn tại suốt test, rồi đóng nó sau khi các session đã được đóng.
+The test harness below creates a fresh H2 database, holds a keeper connection so the in-memory database persists throughout the test, and closes it after sessions are closed.
 
 ```java
 package example.cache;
@@ -317,17 +317,17 @@ class TwoSessionCacheTest {
         }
     }
 
-    // Thêm các phương thức @Test ở những phần tiếp theo vào lớp này.
+    // Add the @Test methods in the following sections to this class.
 }
 ```
 
-Parser XML liên kết namespace với interface mapper tương ứng. Tên đầy đủ trong `namespace` phải khớp `example.cache.CacheProbeMapper` và class đó phải có trên classpath kiểm thử.
+The XML parser binds the namespace to the corresponding mapper interface. The fully qualified name in `namespace` must match `example.cache.CacheProbeMapper` and that class must be on the test classpath.
 
-Các session trong mỗi test dùng try-with-resources. Connection `keeper` không tham gia transaction của A hoặc B; nó chỉ giữ database trong bộ nhớ tồn tại để các session có thể mở các connection riêng.
+Sessions inside each test use try-with-resources. The `keeper` connection does not participate in A's or B's transactions; it merely keeps the in-memory database alive so sessions can open independent connections.
 
-## 7. Thí nghiệm 1: local cache còn giá trị cũ sau commit của B
+## 7. Experiment 1: Local Cache Retains Old Value After B Commits
 
-Thêm phương thức sau vào lớp test:
+Add the following method to the test class:
 
 ```java
 @Test
@@ -360,26 +360,26 @@ void localCacheIsScopedToSession() {
 }
 ```
 
-Lịch thực thi:
+Execution schedule:
 
-| Bước | Hành động | Kết quả | Số query được đếm |
+| Step | Action | Result | Counted queries |
 |---:|---|---|---:|
-| 1 | A đọc `findLocal` | `before`, version 1 | 1 |
-| 2 | B rename và commit | Database thành `after`, version 2 | 1 |
-| 3 | A đọc lại cùng statement | Local cache trả `before` | 1 |
-| 4 | A clear local cache rồi đọc | Đọc JDBC thấy `after` | 2 |
+| 1 | A reads `findLocal` | `before`, version 1 | 1 |
+| 2 | B renames and commits | Database becomes `after`, version 2 | 1 |
+| 3 | A re-reads same statement | Local cache returns `before` | 1 |
+| 4 | A clears local cache then reads | JDBC read sees `after` | 2 |
 
-`useCache=false` ở `findLocal` không tắt local cache. Assertion cùng tham chiếu cho thấy local cache ở phạm vi SESSION có thể tái sử dụng chính đối tượng đã đọc.
+`useCache=false` on `findLocal` does not disable local cache. The reference-identity assertion shows that SESSION-scoped local cache can reuse the exact previously read object instance.
 
-B commit không tự truy cập và xóa local cache đang nằm trong session A. Đây là một lý do không nên dùng raw `SqlSession` sống rất lâu như cache dùng chung của ứng dụng.
+B committing does not reach into session A to clear A's local cache. That is one reason not to hold a raw `SqlSession` open for a long time as a shared application cache.
 
-### Biến thể để tự kiểm tra
+### Self-Check Variant
 
-Tạo factory mới với `LocalCacheScope.STATEMENT`, chạy lại lịch tương tự và điều chỉnh kỳ vọng: câu đọc thứ hai của A sẽ không tái sử dụng local cache từ statement trước. Trong môi trường `READ_COMMITTED` của bài, nó có thể đọc giá trị B đã commit.
+Create a new factory with `LocalCacheScope.STATEMENT`, rerun a similar schedule, and adjust expectations: A's second read will not reuse local cache from the prior statement. Under `READ_COMMITTED` in this exercise, it can read the value committed by B.
 
-Không thay setting của một factory đang được nhiều lời gọi sử dụng chỉ để kiểm tra giả thuyết; tách cấu hình thí nghiệm rõ ràng.
+Never alter settings on a factory actively shared by multiple callers just to test a hypothesis; isolate experimental configurations cleanly.
 
-## 8. Thí nghiệm 2: L2 được công bố và invalidation qua mapper
+## 8. Experiment 2: L2 Publishing and Invalidation via Mapper
 
 ```java
 @Test
@@ -410,42 +410,42 @@ void committedWriteInvalidatesSharedCache() {
 }
 ```
 
-Lịch quan sát:
+Observed schedule:
 
 ```mermaid
 sequenceDiagram
     participant A as Session A
-    participant C as Cache namespace
+    participant C as Namespace cache
     participant B as Session B
     participant D as Database
-    A->>D: findShared, chưa có cache
+    A->>D: findShared, cache miss
     D-->>A: before, version 1
-    A->>C: Công bố kết quả qua commit của session
+    A->>C: Publish result via session commit
     B->>C: findShared
-    C-->>B: before, không query JDBC mới
-    B->>D: rename thành after
+    C-->>B: before, no new JDBC query
+    B->>D: rename to after
     B->>D: Commit
-    B->>C: Hoàn tất invalidation cache liên quan
-    A->>D: findShared sau local cache đã được clear bởi commit trước
+    B->>C: Complete related cache invalidation
+    A->>D: findShared after local cache was cleared by prior commit
     D-->>A: after, version 2
 ```
 
-Hai chi tiết làm phép thử này có ý nghĩa:
+Two details make this test meaningful:
 
-1. A hoàn tất commit sau lần đọc đầu để kết quả được công bố cho L2 theo cơ chế transactional cache.
-2. Commit đó cũng kết thúc phạm vi local cache trước lần đọc cuối của A, nên local cache cũ không che việc L2 đã bị invalidation.
+1. A completes commit after its first read so the result is published to L2 per the transactional cache mechanism.
+2. That commit also ends A's local cache scope before A's final read, so stale local cache does not mask L2 invalidation.
 
-`rename` nằm trong cùng namespace có cache và `flushCache=true`. B commit hoàn tất cập nhật database và cơ chế cache liên quan theo vòng đời MyBatis.
+`rename` resides in the same cached namespace with `flushCache=true`. B's commit completes the database update and related cache invalidation per MyBatis's lifecycle.
 
-Việc gọi `a.commit()` trong session chỉ đọc ở bài nhằm điều khiển vòng đời cache tường minh. Không diễn giải rằng cache chỉ có thể được công bố khi một lệnh COMMIT vật lý đã ghi dữ liệu; đóng session theo đường không rollback cũng có vai trò trong cơ chế quản lý cache.
+Calling `a.commit()` on a read-only session in this exercise explicitly controls cache lifecycle. Do not interpret this as meaning cache can only be published when a physical COMMIT wrote data; non-rollback session close also plays a role in cache management.
 
-### Biến thể bỏ commit sau lần đọc đầu
+### Variant Omitting Commit After First Read
 
-Bỏ `a.commit()` đầu tiên trong một bản test riêng và quan sát bộ đếm ở lần đọc của B. Kết quả của A còn đang chờ công bố, nên không nên kỳ vọng B chắc chắn dùng entry đó như một cache hit đã hoàn tất.
+Remove the first `a.commit()` in a separate test and observe the counter on B's read. A's result is still pending publication, so you should not expect B to certainly use that entry as a completed cache hit.
 
-Chỉ kiểm tra B cũng thấy `before` sẽ không phát hiện khác biệt; bộ đếm query mới cho biết B lấy dữ liệu từ đâu.
+Checking only that B also sees `before` will miss the difference; the query counter reveals where B actually got the data.
 
-## 9. Thí nghiệm 3: rollback không công bố cập nhật
+## 9. Experiment 3: Rollback Does Not Publish Updates
 
 ```java
 @Test
@@ -471,18 +471,18 @@ void rolledBackWriteDoesNotPublishNewValue() throws SQLException {
 }
 ```
 
-Có hai bằng chứng độc lập:
+Two independent pieces of evidence:
 
-- Đọc JDBC ngoài cache cho thấy database vẫn có `before`.
-- A có thể tiếp tục dùng cache chứa phiên bản hợp lệ trước transaction bị rollback, không cần một query MyBatis mới trong lịch thử nghiệm này.
+- Out-of-cache JDBC read confirms the database still holds `before`.
+- A can continue using the cache holding the valid version prior to the rolled-back transaction, without needing a new MyBatis query in this test schedule.
 
-Nếu chỉ assertion A trả `before`, test có thể bỏ sót việc database đã bị ghi sai nhưng cache đang che mất sai lệch. Đọc đối chiếu giúp tránh kết luận đó.
+If you only asserted that A returned `before`, the test could miss a bug where the database was written improperly while the cache masked the discrepancy. Cross-checking directly avoids that blind spot.
 
-Rollback cũng là lý do không phát một sự kiện “dữ liệu đã đổi” chỉ vì mapper update đã được gọi. Hệ thống bên ngoài cần gắn sự kiện với trạng thái transaction đã hoàn tất theo thiết kế.
+Rollback is also why you should not emit a "data changed" event merely because a mapper update was invoked. External notifications must tie to completed transaction state by design.
 
-## 10. Thí nghiệm 4: ghi trực tiếp không tự invalidation L2
+## 10. Experiment 4: Direct Writes Do Not Automatically Invalidate L2
 
-Trong thí nghiệm này, B cố ý ghi qua JDBC của session thay vì `mapper.rename`:
+In this experiment, B intentionally writes through the session's JDBC connection instead of `mapper.rename`:
 
 ```java
 @Test
@@ -526,86 +526,86 @@ void directJdbcWriteDoesNotInvalidateNamespaceCache()
 }
 ```
 
-### Vì sao dùng commit(true)?
+### Why Use commit(true)?
 
-Trong ví dụ MyBatis thuần này, update được gọi trực tiếp trên JDBC connection nên session không ghi nhận một mapper insert/update/delete theo cách thông thường. `commit(true)` yêu cầu commit connection tường minh ngay cả khi MyBatis không đánh dấu đã có thao tác ghi qua mapper.
+In this plain MyBatis example, the update was called directly on the JDBC connection, so the session did not record a standard mapper insert/update/delete. `commit(true)` forces connection commit explicitly even though MyBatis did not mark any mapper write dirty.
 
-Đây là chi tiết của phép thử có chủ đích, không phải mẫu để gọi commit thủ công trong session do Spring quản lý.
+This is an intentional test-harness detail, not a pattern for calling manual commit on a Spring-managed session.
 
-### Những điều được chứng minh
+### What Was Proven
 
-1. Database đã có giá trị `external` và version 2.
-2. `findShared` vẫn trả entry L2 cũ vì không có mapper write yêu cầu invalidation namespace.
-3. `a.clearCache()` không xóa entry L2 đó.
-4. `findLocal` bỏ qua L2, và với đường JDBC mới ở `READ_COMMITTED`, đọc được dữ liệu hiện tại.
+1. The database now has `external` and version 2.
+2. `findShared` still returns the stale L2 entry because no mapper write triggered namespace invalidation.
+3. `a.clearCache()` does not remove that L2 entry.
+4. `findLocal` bypasses L2, and on a fresh JDBC read under `READ_COMMITTED`, reads the current data.
 
-Thí nghiệm mô phỏng một lớp vấn đề cũng có thể xuất hiện khi writer là job, script, JDBC trực tiếp hoặc ứng dụng khác. MyBatis không tự phát hiện mọi thay đổi trong bảng để vô hiệu hóa các cache phụ thuộc.
+This experiment models a class of problems that also occurs when writers are batch jobs, scripts, direct JDBC, or other applications. MyBatis does not automatically watch table mutations to invalidate dependent caches.
 
-## 11. Đọc bảng kết quả thay vì chỉ ghi “cache hoạt động”
+## 11. Reading the Results Table Instead of Just Saying "Cache Works"
 
-| Tình huống | Dữ liệu quan sát | Query MyBatis tăng không? | Kết luận trong thí nghiệm |
+| Scenario | Observed data | Did MyBatis queries increase? | Conclusion in experiment |
 |---|---|---|---|
-| A lặp `findLocal` trước clear | Cũ | Không | Local cache được tái sử dụng |
-| A clear L1 rồi `findLocal` | Mới đã commit | Có | JDBC mới đọc được cập nhật |
-| B `findShared` sau A công bố cache | Cùng giá trị | Không | Có chia sẻ qua L2 giữa session |
-| A đọc sau mapper write của B commit | Mới | Có | Entry liên quan đã bị invalidation |
-| B write rồi rollback | Giá trị cũ vẫn hợp lệ | Không tăng ở lần A đọc L2 | Không công bố cập nhật rollback |
-| B JDBC trực tiếp commit | Database mới, L2 cũ | Không tăng ở `findShared` | Writer nằm ngoài cơ chế invalidation mapper |
+| A repeats `findLocal` before clear | Old | No | Local cache was reused |
+| A clears L1 then `findLocal` | New committed | Yes | Fresh JDBC read saw the update |
+| B `findShared` after A publishes cache | Same value | No | Shared across sessions via L2 |
+| A reads after B's mapper write commits | New | Yes | Related entry was invalidated |
+| B writes then rolls back | Old valid value | No increase on A's L2 read | Rolled-back update was not published |
+| B direct JDBC commits | New DB, stale L2 | No increase on `findShared` | Writer bypassed mapper invalidation |
 
-Các con số tuyệt đối trong test dựa trên fixture riêng và chỉ một bản ghi. Nếu thêm statement hoặc truy vấn chẩn đoán đi qua MyBatis, phải cập nhật cách đọc bộ đếm, không bỏ assertion chỉ để test xanh.
+Absolute numbers in the test depend on the specific fixture and single record. If you add diagnostic statements or queries passing through MyBatis, update how the counter is read rather than dropping assertions just to keep tests green.
 
-## 12. Điều gì thay đổi nếu namespace khác hoặc nhiều instance?
+## 12. What Changes with Other Namespaces or Multiple Instances?
 
-Bài đặt read và write trong cùng namespace để kiểm chứng cơ chế cơ bản. Nếu tách writer sang một mapper khác:
+This exercise puts reads and writes in the same namespace to verify basic mechanics. If splitting writers into a different mapper:
 
-- Không mặc định cache của reader bị clear chỉ vì hai mapper dùng chung bảng.
-- Có thể dùng `cache-ref` khi các namespace cần dùng chung phạm vi cache trong cùng cấu hình.
-- Phải liệt kê đầy đủ các dependency của truy vấn, gồm cả bảng join.
+- Do not assume the reader's cache clears automatically just because two mappers touch the same table.
+- `cache-ref` can be used when namespaces need to share a cache scope within the same configuration.
+- All query dependencies, including joined tables, must be accounted for.
 
-Với cache bộ nhớ mặc định, các instance ứng dụng có bộ nhớ riêng. Hai `SqlSession` của cùng một factory không đại diện cho hai JVM. Muốn kiểm chứng invalidation xuyên instance, cần một thí nghiệm triển khai hoặc provider phù hợp với phạm vi đó.
+With the default in-memory cache, separate application instances have separate memory. Two `SqlSession`s from one factory do not represent two JVMs. Verifying cross-instance invalidation requires a deployment experiment or cache provider scoped accordingly.
 
-Không mở rộng kết luận “hai session đã thấy đúng” thành “toàn cụm đã thấy đúng”.
+Never generalize "two sessions saw it correctly" into "the whole cluster sees it correctly".
 
-## 13. Giới hạn của lịch thực thi tuần tự
+## 13. Limits of Sequential Execution Schedules
 
-Các test chủ động xếp thứ tự để chứng minh cơ chế. Chúng chưa chứng minh độ mới tuyệt đối dưới mọi lịch đồng thời.
+These tests intentionally serialize execution to isolate mechanisms. They do not prove strict freshness under every concurrent schedule.
 
-Một tình huống cần kiểm thử riêng:
+A scenario requiring separate testing:
 
 ```text
-Reader đọc giá trị cũ nhưng chưa hoàn tất công bố cache.
-Writer cập nhật, commit và invalidation.
-Reader cũ hoàn tất sau đó và có thể đưa lại kết quả đã đọc trước vào cache.
+Reader reads old value without completing cache publication yet.
+Writer updates, commits, and invalidates.
+Stale reader completes afterward and may store the previously read result into cache.
 ```
 
-Ngoài ra, mức cô lập, replica, provider cache và thời điểm kết thúc session có thể làm thay đổi kết quả quan sát.
+Additionally, isolation levels, replicas, cache providers, and session close timing can alter observed results.
 
-Nếu yêu cầu sản phẩm là đọc mới ngay sau ghi, cần xác định rõ phạm vi bảo đảm và thiết kế thích hợp. Các test trong bài là bằng chứng về những lịch thực thi cụ thể, không phải một chứng minh về tính nhất quán mạnh của toàn hệ thống.
+If the product requires read-your-writes or strict freshness, define the exact guarantee boundary and design accordingly. The tests here are evidence for specific schedules, not a proof of strong system-wide consistency.
 
-Để kiểm thử lịch đồng thời, dùng điểm đồng bộ của test để điều khiển khi nào reader đã đọc, writer đã commit và session được hoàn tất. Không chỉ thêm `sleep` rồi hy vọng các luồng đi đúng thứ tự.
+To test concurrent schedules, use test synchronization barriers to control when the reader read, when the writer committed, and when sessions complete. Never just add `sleep` calls and hope threads interleave in the desired order.
 
-## 14. Chuyển bài thực hành sang Spring Boot
+## 14. Porting the Exercise to Spring Boot
 
-Khi dùng `SqlSessionTemplate`, Spring thường gắn session với transaction hiện tại. Hai biến mapper trong cùng một transaction không tự tạo thành hai session độc lập như A và B trong bài.
+With `SqlSessionTemplate`, Spring typically binds a session to the current transaction. Two mapper references inside one transaction do not automatically act as two independent sessions like A and B in this exercise.
 
-Để tái hiện đúng:
+To reproduce properly:
 
-- Tạo các phạm vi transaction độc lập và kiểm tra session/datasource thực tế.
-- Không dùng cùng một transaction test để giả lập hai transaction đồng thời.
-- Không gọi commit hoặc close thủ công trên template do Spring quản lý.
-- Kiểm tra level isolation và cache của đúng factory.
+- Create independent transaction scopes and verify actual sessions/datasources.
+- Do not use a single test transaction to simulate two concurrent transactions.
+- Never call commit or close manually on a Spring-managed template.
+- Check isolation level and caching on the actual factory.
 
-Có thể giữ bài kiểm thử MyBatis thuần để hiểu cơ chế, rồi viết thêm kiểm thử tích hợp xác nhận cách ứng dụng Spring quản lý vòng đời tương ứng.
+You can keep the plain MyBatis tests to understand the mechanics, then add integration tests confirming how the Spring application manages the corresponding lifecycle.
 
-## 15. Tiêu chí hoàn thành bài thực hành
+## 15. Completion Criteria for the Exercise
 
-Cần giải thích được từ assertion và bộ đếm:
+From assertions and counters, you should be able to explain:
 
-1. Vì sao `useCache=false` vẫn có thể trả kết quả local cache.
-2. Vì sao B commit không tự xóa local cache của A.
-3. Vì sao phải kiểm soát vòng đời session khi thử L2.
-4. Vì sao `clearCache()` không sửa được một entry L2 cũ.
-5. Vì sao mapper write và JDBC write trực tiếp có tác động invalidation khác nhau.
-6. Vì sao rollback, mức cô lập và nguồn đọc là một phần của kết luận.
+1. Why `useCache=false` can still return local cache results.
+2. Why B committing does not automatically clear A's local cache.
+3. Why session lifecycle must be controlled when testing L2.
+4. Why `clearCache()` cannot fix a stale L2 entry.
+5. Why mapper writes and direct JDBC writes have different invalidation effects.
+6. Why rollback, isolation level, and read source belong in the conclusion.
 
-Kết quả của bài không chỉ là một test chạy qua, mà là một lịch đọc/ghi có thể giải thích được: mỗi giá trị đến từ tầng nào, transaction nào đã hoàn tất và khi nào một truy vấn thực sự xuống JDBC. Cách kiểm chứng đó giúp phân biệt cache cũ với dữ liệu chưa commit hoặc snapshot database trong ứng dụng MyBatis thực tế.
+The goal of this exercise is not just a passing test, but an explainable read/write schedule: which layer supplied each value, which transaction completed, and when a query actually hit JDBC. That verification habit helps distinguish stale cache from uncommitted data or database snapshots in real MyBatis applications.

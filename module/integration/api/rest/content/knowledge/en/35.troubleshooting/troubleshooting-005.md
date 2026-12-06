@@ -1,61 +1,61 @@
-# 401, 403 do token, scope, quyền đối tượng hoặc CSRF
+# 401 and 403 Due to Token, Scope, Object Permissions, or CSRF
 
-Một ứng dụng gọi `GET /v1/orders/ord-42` và nhận `403 Forbidden`. Người phát triển nghĩ “JWT hết hạn”, thay token mới nhưng vẫn bị từ chối. Ở một màn hình khác, `POST` bị 403 dù `GET` cùng phiên đăng nhập hoạt động bình thường. Nếu sửa bằng cách xóa `@PreAuthorize`, thêm `permitAll()` hoặc tắt CSRF toàn ứng dụng, lỗi có thể biến mất nhưng lỗ hổng bảo mật xuất hiện.
+An application calls `GET /v1/orders/ord-42` and receives `403 Forbidden`. The developer assumes "the JWT expired", refreshes the token, and is still rejected. On another screen, `POST` returns 403 even though `GET` in the same session works fine. If you fix it by deleting `@PreAuthorize`, adding `permitAll()`, or disabling CSRF app-wide, the error may disappear while a security vulnerability opens up.
 
-Trong chương **Chẩn đoán sự cố** của module `INTEGRATION_API_REST`, bài học này hướng dẫn truy tìm **đúng lớp đã từ chối request** trong REST API Java/Spring và xác minh nguyên nhân bằng HTTP, log, token claims, authorization policy và integration tests. Nó kết nối các phần thiết kế resource/URI, xác thực, phân quyền, Problem Details, quan sát hệ thống và kiểm thử API.
+In the **Troubleshooting** chapter of module `INTEGRATION_API_REST`, this lesson guides you through pinpointing the **exact layer that rejected a request** in a Java/Spring REST API and verifying the cause via HTTP, logs, token claims, authorization policies, and integration tests. It ties together resource/URI design, authentication, authorization, Problem Details, observability, and API testing.
 
-**Mục tiêu:** phân biệt 401/403/404; hiểu Bearer token và `WWW-Authenticate`; kiểm tra JWT issuer, audience, expiry, signature; phân biệt scope với quyền đọc/sửa *đúng đối tượng*; nhận diện CSRF khi dùng cookie/session; phân biệt CORS preflight; viết test chứng minh quyền cần thiết được cấp nhưng quyền không cần thiết vẫn bị từ chối.
+**Objectives:** distinguish 401/403/404; understand Bearer tokens and `WWW-Authenticate`; inspect JWT issuer, audience, expiry, and signature; separate scopes from permission to read/modify the *right object*; recognize CSRF when using cookies/sessions; distinguish CORS preflight; and write tests proving required access is granted while unauthorized access remains blocked.
 
-## 1. Đừng suy đoán nguyên nhân chỉ từ HTTP status
+## 1. Do Not Guess the Root Cause from HTTP Status Alone
 
-Yêu cầu có thể bị chặn bởi gateway, proxy, WAF, CORS, CSRF, authentication filter, route policy, method security hoặc service/domain authorization:
+Requests can be blocked by a gateway, proxy, WAF, CORS, CSRF, authentication filters, route policy, method security, or service/domain authorization:
 
 ~~~mermaid
 flowchart TD
     C[Browser/mobile/API client] --> G[Gateway / WAF / ingress]
     G --> F[Spring Security filter chains]
     F --> A[Authentication / token validation]
-    F --> X[CSRF / CORS policy nếu áp dụng]
-    A --> P[Route và method authorization]
+    F --> X[CSRF / CORS policy if applicable]
+    A --> P[Route and method authorization]
     X --> P
     P --> O[Object-level authorization]
     O --> S[Business service + repository]
-    G -. "Có thể chặn trước ứng dụng" .-> E[HTTP 401 / 403 / 404]
-    F -. "Có thể từ chối" .-> E
-    P -. "Thiếu scope/role" .-> E
-    O -. "Sai tenant/owner" .-> E
+    G -. "May block before app" .-> E[HTTP 401 / 403 / 404]
+    F -. "May reject" .-> E
+    P -. "Missing scope/role" .-> E
+    O -. "Wrong tenant/owner" .-> E
 ~~~
 
-Sơ đồ nhấn mạnh **các ranh giới kiểm soát**, không phải thứ tự thực thi chính xác của mọi filter. Trong Spring Security, CSRF có thể từ chối một POST trước khi controller chạy; một request bị gateway chặn thì thậm chí không tạo log trong ứng dụng.
+The diagram highlights **control boundaries**, not the exact execution order of every filter. In Spring Security, CSRF can reject a POST before the controller runs; a request blocked at the gateway may not even generate an application log entry.
 
-| Triệu chứng | Nguyên nhân cần nghi ngờ | Cách phân biệt |
+| Symptom | Suspected cause | How to distinguish |
 | --- | --- | --- |
-| `401` khi không gửi Authorization | Chưa có credentials | `WWW-Authenticate`, HTTP request thực |
-| `401` có `invalid_token` | Token không được chấp nhận | JWT/opaque decoder, `iss`, `aud`, `exp`, signature |
-| `403` có `insufficient_scope` | Token hợp lệ nhưng thiếu quyền yêu cầu | Claim scope → GrantedAuthority → route rule |
-| `403` dù scope đúng | Sai object/tenant/owner hoặc CSRF | Service policy, CsrfFilter, logs |
-| `403` chỉ khi POST/PUT/PATCH dùng cookie | Thiếu/sai CSRF token | Loại authentication và CSRF repository |
-| `404` khi truy cập order của user khác | Chính sách che sự tồn tại | Query lọc quyền, test chéo tenant |
-| Browser báo CORS, curl chạy | Preflight hoặc CORS header bị chặn | OPTIONS, Origin, Access-Control-* |
-| Trả 302/HTML login thay vì JSON | Form-login chain/SSO/proxy | Chain matcher và entrypoint |
-| Chỉ một vùng/release lỗi | IdP/JWKS/proxy/clock/config khác nhau | So sánh metadata deployment và trace |
+| `401` when Authorization is omitted | Missing credentials | `WWW-Authenticate`, actual HTTP request |
+| `401` with `invalid_token` | Token rejected | JWT/opaque decoder, `iss`, `aud`, `exp`, signature |
+| `403` with `insufficient_scope` | Valid token, missing required permission | Scope claim → GrantedAuthority → route rule |
+| `403` despite valid scope | Wrong object/tenant/owner or CSRF | Service policy, CsrfFilter, logs |
+| `403` only on cookie-based POST/PUT/PATCH | Missing/invalid CSRF token | Authentication type and CSRF repository |
+| `404` accessing another user's order | Existence-hiding policy | Permission-filtered queries, cross-tenant tests |
+| Browser reports CORS, curl succeeds | Preflight or CORS headers blocked | OPTIONS, Origin, Access-Control-* |
+| Returns 302/HTML login instead of JSON | Form-login chain/SSO/proxy | Chain matcher and entrypoint |
+| Fails only in one region/release | IdP/JWKS/proxy/clock/config mismatch | Compare deployment metadata and traces |
 
-Ngay lúc bắt đầu, ghi lại **method, route template, thời điểm, môi trường, mã HTTP thực, `Content-Type`, `WWW-Authenticate`, request ID/trace ID**. Không gửi token/cookie thật vào issue, log chung hay công cụ decode không được kiểm soát.
+At the very start, record **method, route template, timestamp, environment, actual HTTP status, `Content-Type`, `WWW-Authenticate`, and request ID/trace ID**. Never paste real tokens or cookies into issues, shared logs, or untrusted decoding tools.
 
-## 2. 401, 403 và 404: khác nhau về semantics
+## 2. 401, 403, and 404: Different Semantics
 
-Tên `401 Unauthorized` dễ gây nhầm. Trong HTTP, 401 chủ yếu có nghĩa yêu cầu **chưa có thông tin xác thực hợp lệ** cho tài nguyên. `403 Forbidden` nghĩa server hiểu request nhưng **không cho phép thực hiện**. Một token hợp lệ có thể bị 403 vì thiếu scope hoặc không được phép thao tác resource cụ thể.
+The name `401 Unauthorized` is misleading. In HTTP, 401 primarily means the request **lacks valid authentication credentials** for the target resource. `403 Forbidden` means the server understands the request but **refuses to authorize it**. A valid token can receive 403 due to missing scopes or lacking permission on a specific resource.
 
-| HTTP | Khi nào thường trả | Hành vi client |
+| HTTP | When typically returned | Client behavior |
 | --- | --- | --- |
-| **401 Unauthorized** | Thiếu, hết hạn hoặc sai access token | Lấy credentials hợp lệ bằng auth flow; retry có giới hạn |
-| **403 Forbidden** | Đã xác thực nhưng không có quyền hoặc bị CSRF filter chặn | Không refresh vô hạn; kiểm tra policy hoặc CSRF |
-| **404 Not Found** | Resource không tồn tại; hoặc cố ý giấu resource ngoài quyền | Không suy diễn resource có thật hay không |
-| **400 Bad Request** | Authorization header sai cú pháp hoặc request không parse được | Sửa request, không chỉ đổi token |
+| **401 Unauthorized** | Missing, expired, or invalid access token | Obtain valid credentials via auth flow; bounded retry |
+| **403 Forbidden** | Authenticated but lacks permission, or blocked by CSRF filter | Do not refresh infinitely; check policy or CSRF |
+| **404 Not Found** | Resource missing; or intentionally hiding out-of-scope resource | Do not infer whether the resource exists |
+| **400 Bad Request** | Malformed Authorization header or unparseable request | Fix request rather than just swapping tokens |
 
-Đối với HTTP `401`, response phải chứa một hoặc nhiều `WWW-Authenticate` challenge phù hợp. Với Bearer token theo RFC 6750, các ví dụ dưới là **hợp đồng minh họa**, không phải mọi framework mặc định tạo chính xác body JSON này.
+For HTTP `401`, the response must include one or more appropriate `WWW-Authenticate` challenges. For Bearer tokens per RFC 6750, the examples below are **illustrative contracts**—not every framework produces this exact JSON body by default.
 
-**Thiếu bearer:**
+**Missing bearer:**
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -71,13 +71,13 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/auth-required",
-  "title": "Yêu cầu xác thực",
+  "title": "Authentication required",
   "status": 401,
   "code": "AUTH_REQUIRED"
 }
 ~~~
 
-**Token không được chấp nhận:**
+**Rejected token:**
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -87,13 +87,13 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/invalid-token",
-  "title": "Thông tin xác thực không hợp lệ",
+  "title": "Invalid authentication credentials",
   "status": 401,
   "code": "INVALID_ACCESS_TOKEN"
 }
 ~~~
 
-**Bearer đã hợp lệ nhưng thiếu scope:**
+**Valid bearer lacking required scope:**
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -103,19 +103,19 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/insufficient-scope",
-  "title": "Không đủ quyền thực hiện thao tác",
+  "title": "Insufficient permissions for operation",
   "status": 403,
   "code": "INSUFFICIENT_SCOPE"
 }
 ~~~
 
-Trong `WWW-Authenticate`, `realm`, `error` và `scope` có ngữ nghĩa của Bearer challenge. Chỉ công bố scope cần thiết nếu policy cho phép, không liệt kê quyền ẩn hay thông tin object nhạy cảm. `code` trong body là **extension** của Problem Details RFC 9457, không phải member bắt buộc.
+In `WWW-Authenticate`, `realm`, `error`, and `scope` carry Bearer challenge semantics. Expose required scopes only if policy permits, and never list hidden permissions or sensitive object details. `code` in the body is an RFC 9457 Problem Details **extension**, not a mandatory member.
 
-**Ngoại lệ quan trọng:** không phải 403 nào cũng chứng minh đã xác thực. Ví dụ CsrfFilter chặn request trước authentication; WAF có thể trả 403; resource server có thể bị custom entrypoint cấu hình sai. Vì thế phải truy ra **nguồn phản hồi**.
+**Important exception:** not every 403 proves the caller is authenticated. For example, `CsrfFilter` rejects requests before authentication; a WAF can return 403; a resource server might have a misconfigured custom entry point. Always trace the **response origin**.
 
-## 3. Kiểm tra Bearer access token đúng thứ tự
+## 3. Inspecting Bearer Access Tokens in the Right Order
 
-Một REST Resource Server thường nhận:
+A REST Resource Server typically receives:
 
 ~~~http
 GET /v1/orders/ord-42 HTTP/1.1
@@ -123,17 +123,17 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ~~~
 
-**Không dùng OpenID Connect ID token thay access token** chỉ vì cả hai có thể là JWT. ID token chủ yếu dành cho client xác nhận đăng nhập; access token dành cho resource server với audience và scope thích hợp.
+**Never use an OpenID Connect ID token in place of an access token** just because both can be JWTs. An ID token is primarily for the client to verify login; an access token is for the resource server with the proper audience and scopes.
 
-### 3.1. JWT: decode khác verify
+### 3.1. JWT: Decoding Is Not Verifying
 
-Một JWT/JWS compact có ba phần:
+A compact JWT/JWS has three parts:
 
 ~~~text
 base64url(header).base64url(payload).base64url(signature)
 ~~~
 
-Decode phần payload **không chứng minh** chữ ký hợp lệ. Ví dụ claims của access token đã được verify:
+Decoding the payload **does not prove** the signature is valid. Example claims of a verified access token:
 
 ~~~json
 {
@@ -148,54 +148,54 @@ Decode phần payload **không chứng minh** chữ ký hợp lệ. Ví dụ cla
 }
 ~~~
 
-Các giá trị `exp`, `nbf`, `iat` là **NumericDate tính bằng giây từ Unix epoch**, không phải milliseconds. Những con số trong ví dụ chỉ mô tả kiểu dữ liệu, không phải token có thể sử dụng.
+`exp`, `nbf`, and `iat` are **NumericDate values in seconds since the Unix epoch**, not milliseconds. The example numbers only illustrate the data type, not a usable token.
 
-| Điều kiện | Dấu hiệu khi sai | Cần xác minh |
+| Condition | Signal when wrong | What to verify |
 | --- | --- | --- |
-| Header `Authorization` | `401` | Có gửi tới đúng host, proxy có giữ header, đúng scheme Bearer |
-| Chữ ký và thuật toán | `401 invalid_token` | Trusted JWKS/keys, `kid`, algorithm allowlist, key rotation |
-| `iss` | `401` | Issuer có đúng realm/environment backend chấp nhận |
-| `aud` | `401` khi audience được kiểm | Token dành cho orders-api chứ không phải client/API khác |
-| `exp` | `401` | Hết hạn, clock skew, đồng bộ giờ |
-| `nbf` | `401` | Token chưa có hiệu lực hoặc máy chủ lệch giờ |
-| Loại token | `401` | JWT hay opaque; access token hay ID token |
-| `scope`/`scp` | Thường `403` sau khi token được xác thực | Converter ánh xạ claim thành authority nào |
-| `tenant_id`/`sub` | `403` hoặc `404` tùy object policy | Principal có được xem đúng resource |
+| `Authorization` header | `401` | Sent to right host, proxy preserves header, valid Bearer scheme |
+| Signature and algorithm | `401 invalid_token` | Trusted JWKS/keys, `kid`, algorithm allowlist, key rotation |
+| `iss` | `401` | Issuer matches realm/environment accepted by backend |
+| `aud` | `401` when audience checked | Token is issued for `orders-api`, not another client/API |
+| `exp` | `401` | Expired, clock skew, time sync |
+| `nbf` | `401` | Token not yet valid or server clock skewed |
+| Token type | `401` | JWT vs. opaque; access token vs. ID token |
+| `scope`/`scp` | Usually `403` after token verified | How converter maps claim into authorities |
+| `tenant_id`/`sub` | `403` or `404` per object policy | Whether principal is allowed to view that specific resource |
 
-**Các bước kiểm tra:**
+**Inspection steps:**
 
-1. Xem request thực tế có `Authorization` không, nhất là sau redirect/chuyển hostname qua ingress.
-2. Kiểm token bằng validator đáng tin: signature, allowed algorithm, trusted issuer, audience, expiry và not-before.
-3. Đối với JWT, tra `kid`/JWKS được ứng dụng tin cậy; **không** lấy tùy ý khóa từ header do người gọi điều khiển. Không chấp nhận `alg=none`.
-4. Đối với opaque token, kiểm luồng introspection và trạng thái active; không cố parse như JWT.
-5. Chỉ **sau khi authentication thành công** mới kiểm scope/role và quyền đối tượng.
+1. Verify the actual request carries `Authorization`, especially after redirects or hostname rewrites at ingress.
+2. Validate the token with a trusted validator: signature, allowed algorithms, trusted issuer, audience, expiry, and not-before.
+3. For JWTs, look up `kid` against the app's trusted JWKS; **never** fetch keys from arbitrary caller-controlled headers. Never accept `alg=none`.
+4. For opaque tokens, verify introspection flow and active status; do not try to parse them as JWTs.
+5. Only **after authentication succeeds** check scopes/roles and object permissions.
 
-### 3.2. Những lỗi môi trường giống “token sai”
+### 3.2. Environment Bugs That Look Like "Bad Token"
 
-- **Wrong environment:** access token staging gửi production, `iss` hoặc `aud` không khớp.
-- **JWKS rotation:** token có `kid` mới nhưng collector/proxy/backend chưa lấy khóa mới được, dẫn tới 401 cho một nhóm token.
-- **Clock skew:** đồng hồ không đồng bộ khiến `exp`/`nbf` sai; không vô hiệu kiểm expiry để chữa cháy.
-- **Audience sai:** token dành cho Inventory API gửi sang Orders API; dù scope text có tên quen thuộc vẫn không hợp lệ cho resource này.
-- **Gateway header stripping:** client có gửi bearer nhưng app không nhận; so sánh access log tại gateway với app mà không ghi raw token.
-- **Revocation:** JWT tự chứa có thể còn được chấp nhận tới `exp` trừ khi dùng cơ chế thu hồi; opaque token có thể bị introspection báo inactive. Đừng suy diễn chỉ từ hình dạng token.
+- **Wrong environment:** staging access token sent to production; `iss` or `aud` mismatches.
+- **JWKS rotation:** token carries a new `kid` that collector/proxy/backend has not yet fetched, causing 401s for a subset of tokens.
+- **Clock skew:** unsynchronized clocks trip `exp`/`nbf`; never disable expiry checks as a quick fix.
+- **Wrong audience:** token issued for Inventory API sent to Orders API; even if scope names look familiar, it is invalid for this resource.
+- **Gateway header stripping:** client sends Bearer, yet the app never receives it; compare gateway and app access logs without logging raw tokens.
+- **Revocation:** self-contained JWTs remain acceptable until `exp` unless revocation mechanisms are used; opaque tokens can be reported inactive by introspection. Do not infer validity from token shape alone.
 
-### 3.3. Nếu 401 tăng sau deploy
+### 3.3. If 401s Spike After a Deploy
 
-So sánh cấu hình `issuer-uri`, audience, trust store, DNS/egress tới JWKS, hệ thống giờ/NTP, cache key và logic decoder theo **vùng/phiên bản triển khai**. Một lỗi rollout JWT key có thể khác hoàn toàn với token hết hạn của một người dùng. Không log nguyên token để debug; log reason code ở mức phân loại được phê duyệt và correlation ID.
+Compare `issuer-uri`, audience, trust stores, DNS/egress to JWKS, NTP/clock sync, key caching, and decoder logic by **region and deployment version**. A JWT key rollout failure is completely different from a single user's expired token. Never log raw tokens to debug; log approved categorized reason codes and correlation IDs.
 
-## 4. Scope và role: token hợp lệ vẫn có thể 403
+## 4. Scopes and Roles: Valid Tokens Can Still Get 403
 
-**Authentication** xác nhận principal và claims đáng tin; **authorization** quyết định principal có được làm việc đang yêu cầu không. Scope mô tả quyền hành động ở mức rộng nhưng **không** đồng nghĩa được phép xem mọi order.
+**Authentication** establishes a trusted principal and claims; **authorization** decides whether the principal may perform the requested action. Scopes describe coarse-grained action permissions, **not** access to every order.
 
-| Endpoint | Quyền route ví dụ | Quyền nghiệp vụ còn phải kiểm |
+| Endpoint | Example route permission | Additional business permission required |
 | --- | --- | --- |
-| `GET /v1/orders` | `orders.read` | Chỉ list order trong phạm vi được phép |
-| `GET /v1/orders/{id}` | `orders.read` | Tenant/owner hoặc role được ủy quyền |
-| `POST /v1/orders` | `orders.write` | Có quyền dùng địa chỉ giao hàng và tenant |
-| `PATCH /v1/orders/{id}` | `orders.write` | Owner/role, trạng thái đơn, field-level policy |
-| `GET /v1/admin/orders` | Quyền admin đặc biệt | Tenant và phạm vi quản trị rõ ràng |
+| `GET /v1/orders` | `orders.read` | List only orders within allowed scope |
+| `GET /v1/orders/{id}` | `orders.read` | Tenant/owner or authorized role |
+| `POST /v1/orders` | `orders.write` | Permission to use shipping address and tenant |
+| `PATCH /v1/orders/{id}` | `orders.write` | Owner/role, order state, field-level policy |
+| `GET /v1/admin/orders` | Special admin privilege | Explicit tenant and administrative scope |
 
-Một mapping JWT thường gặp trong Spring Security:
+A typical JWT authority mapping in Spring Security:
 
 ~~~text
 JWT:
@@ -206,13 +206,13 @@ GrantedAuthority:
   SCOPE_orders.write
 ~~~
 
-Với `.hasAuthority("SCOPE_orders.write")`, một token chỉ có `orders.read` sẽ bị 403 ở POST dù chữ ký, issuer và audience đều hợp lệ. Nếu custom converter tạo `ROLE_orders.write` hoặc chỉ `SCOPE_read`, policy cũng có thể từ chối dù developer “nhìn thấy scope” trong JWT. Cần so sánh **claim → converter → GrantedAuthority → matcher**.
+With `.hasAuthority("SCOPE_orders.write")`, a token holding only `orders.read` receives 403 on POST even though signature, issuer, and audience are valid. If a custom converter emits `ROLE_orders.write` or `SCOPE_read`, the policy will also deny access even when a developer "sees the scope" in the JWT. Compare **claim → converter → GrantedAuthority → matcher**.
 
-`hasRole("ADMIN")` thường tìm `ROLE_ADMIN` theo prefix mặc định, trong khi `hasAuthority("SCOPE_orders.read")` so khớp chính xác authority. Scope `openid`/`profile` của OIDC không cấp quyền đọc/tạo đơn theo mặc định. Đừng lấy `role` từ request body/header làm nguồn quyền.
+`hasRole("ADMIN")` checks `ROLE_ADMIN` with the default prefix, whereas `hasAuthority("SCOPE_orders.read")` matches the exact authority string. OIDC `openid`/`profile` scopes do not grant order read/create permissions by default. Never trust `role` from a request body or header as an authority source.
 
-### 4.1. Spring Boot 3 / Spring Security 6: cấu hình Resource Server mẫu
+### 4.1. Spring Boot 3 / Spring Security 6: Sample Resource Server Config
 
-Ứng dụng API sau chỉ sử dụng **Bearer access token trong header**, không nhận session cookie để xác thực các đường `/v1/**`. Cần `spring-boot-starter-security` và `spring-boot-starter-oauth2-resource-server`.
+The following API uses **header-based Bearer access tokens only**, never accepting session cookies to authenticate `/v1/**` routes. Requires `spring-boot-starter-security` and `spring-boot-starter-oauth2-resource-server`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -232,7 +232,7 @@ public class ApiSecurityConfiguration {
             .securityMatcher("/v1/**")
             .sessionManagement(s -> s
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // Chỉ phù hợp nếu API không xác thực bằng cookie tự gửi.
+            // Appropriate only if this API does not authenticate via auto-sent cookies.
             .csrf(csrf -> csrf.disable())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET,
@@ -259,13 +259,13 @@ spring:
           issuer-uri: https://idp.example.com/realms/commerce
 ~~~
 
-`issuer-uri` hỗ trợ discovery/thiết lập decoder để xác minh chữ ký và issuer theo khả năng Spring; **không mặc định rằng chỉ khai báo issuer đã validate audience của orders-api**. Cần thêm audience validator theo phiên bản Spring đang dùng hoặc `JwtDecoder` được cấu hình đúng, rồi có integration test chứng minh token `aud=["other-api"]` bị từ chối. Không tắt signature, issuer hay expiry để giảm 401.
+`issuer-uri` supports discovery and configures a decoder to verify signatures and issuer per Spring's defaults; **never assume declaring issuer alone validates the `orders-api` audience**. Add an audience validator per your Spring version or configure the `JwtDecoder` explicitly, then add integration tests proving tokens with `aud=["other-api"]` are rejected. Never disable signature, issuer, or expiry checks to reduce 401s.
 
-**Giới hạn cấu hình ví dụ:** Chỉ có matcher `/v1/**`; những URL ngoài phạm vi phải được bảo vệ bởi chain khác hoặc fallback deny-all. Nếu ứng dụng phục vụ cả form login/session, chain web phải giữ CSRF. `csrf.disable()` ở đây không phải “cách chữa 403”; nó dựa vào sự thật rằng trình duyệt **không tự đính kèm** bearer header từ JavaScript như session cookie. Nếu bearer được lưu trong cookie và server dùng cookie để xác thực, nguy cơ CSRF vẫn tồn tại.
+**Limitations of this sample config:** It only matches `/v1/**`; URLs outside that matcher must be protected by another chain or a deny-all fallback. If the app also serves form login/sessions, the web chain must keep CSRF enabled. `csrf.disable()` here is not a "403 fix"; it relies on the fact that browsers **do not automatically attach** JavaScript-set Bearer headers like session cookies. If Bearer tokens are stored in cookies and read by the server for auth, CSRF risk remains.
 
-### 4.2. IdP dùng claim `scp` hoặc `permissions`
+### 4.2. IdPs Emitting `scp` or `permissions` Claims
 
-Một số IdP phát `scp` dưới dạng mảng thay cho chuỗi `scope`. Khi cần converter tùy chỉnh:
+Some IdPs emit `scp` as an array instead of a `scope` string. When a custom converter is needed:
 
 ~~~java
 import java.util.List;
@@ -286,16 +286,16 @@ Converter<Jwt, AbstractAuthenticationToken> converter = jwt -> {
     return new JwtAuthenticationToken(jwt, authorities);
 };
 
-// Dùng trong cấu hình resource server nếu cần:
+// Wire into resource server config if needed:
 // .oauth2ResourceServer(oauth2 -> oauth2
 //     .jwt(jwt -> jwt.jwtAuthenticationConverter(converter)))
 ~~~
 
-Snippet này **thay** converter mặc định, không nên thêm vào nếu IdP đã tương thích với `scope`. Trong thực tế cần test kiểu claim, null, trùng lặp, thứ tự và policy không cấp quyền vượt mong muốn. Chỉ lấy claims sau khi JWT được xác minh, không nhận quyền từ metadata client tự gửi.
+This snippet **replaces** the default converter—do not add it if your IdP already uses standard `scope`. In practice, test claim types, nulls, duplicates, ordering, and ensure policy does not grant unintended permissions. Read claims only after JWT verification, never accepting permissions from client-sent metadata.
 
-## 5. Object-level authorization: scope đúng vẫn có thể bị 403/404
+## 5. Object-Level Authorization: Right Scope Can Still Mean 403/404
 
-**BOLA (Broken Object Level Authorization)** hoặc IDOR là lỗi cho phép người dùng đổi ID trong URL để đọc/sửa resource không thuộc quyền. `SCOPE_orders.read` cho phép dùng hành động đọc theo chính sách, **không có nghĩa đọc mọi đơn hàng**.
+**BOLA (Broken Object Level Authorization)** or IDOR occurs when users swap an ID in the URL to read/modify resources they do not own. `SCOPE_orders.read` permits the read action under policy; it **does not mean reading every order**.
 
 ~~~text
 GET /v1/orders/ord-42
@@ -315,18 +315,18 @@ sequenceDiagram
     A->>A: Verify token and require orders.read
     A->>S: Trusted principal
     S->>D: SELECT WHERE id, tenant_id, owner_id
-    alt Resource được phép
+    alt Permitted resource
         D-->>S: Order
         S-->>C: 200 Order DTO
-    else Không thuộc quyền hoặc không tồn tại
+    else Unauthorized or non-existent
         D-->>S: Empty
-        S-->>C: 404 (policy giấu sự tồn tại)
+        S-->>C: 404 (existence-hiding policy)
     end
 ~~~
 
-Trong ví dụ, chọn **404** cho trường hợp không tồn tại **và** ngoài quyền xem, giúp không lộ việc resource có thật. API nội bộ có thể chọn **403** nếu muốn báo thiếu quyền. Dù chọn 403 hay 404, cần công bố chính sách và bảo đảm khác biệt về count, error detail, link hoặc timing không làm rò dữ liệu nhạy cảm.
+In this example, choosing **404** for both non-existent and unauthorized objects avoids leaking whether the resource exists. Internal APIs may prefer **403** to signal insufficient access. Whether choosing 403 or 404, publish the policy and ensure differences in counts, error details, links, or timing do not leak sensitive data.
 
-### 5.1. Lọc ngay ở repository
+### 5.1. Filtering Directly at the Repository
 
 ~~~java
 import java.util.Optional;
@@ -387,28 +387,28 @@ public class OrderQueryService {
 record OrderView(String id, String status) {}
 ~~~
 
-`OrderEntity` có `id`, `tenantId`, `ownerId`, `status` minh họa. `JwtAuthenticationToken` chỉ phù hợp hệ thống dùng JWT Resource Server; với opaque token/session, lấy principal tin cậy theo adapter tương ứng. Việc dùng `sub` như owner chỉ đúng **nếu domain thiết kế ownerId cùng kiểu định danh với sub**; nhiều hệ thống phải ánh xạ qua account/customer table. Tài khoản admin/ủy quyền cần policy riêng, không mở quyền bằng cách bỏ tenant filter.
+`OrderEntity` illustrates `id`, `tenantId`, `ownerId`, and `status`. `JwtAuthenticationToken` fits JWT Resource Servers; for opaque tokens/sessions, extract the trusted principal via the corresponding adapter. Treating `sub` directly as `ownerId` is valid **only if the domain models `ownerId` with the same identifier as `sub`**; many systems map via an account/customer table. Admin or delegated accounts require explicit policies—never grant access by dropping tenant filters.
 
-**Các bề mặt dễ sót:** List endpoint phải filter quyền **trước** phân trang/count; nested resource `/v1/orders/{orderId}/lines/{lineId}` phải kiểm line thuộc order; địa chỉ giao hàng trong POST phải thuộc người gọi; PATCH phải kiểm object *và field* được phép; update nên dùng conditional write/transaction để tránh race giữa kiểm quyền và commit.
+**Easy-to-miss surfaces:** List endpoints must filter permissions **before** pagination/counts; nested resources like `/v1/orders/{orderId}/lines/{lineId}` must verify the line belongs to the order; shipping addresses in POST must belong to the caller; PATCH must enforce both object *and field* permissions; updates should use conditional writes/transactions to prevent races between permission checks and commits.
 
-Chỉ mock repository trả `Optional.empty()` chưa đủ chứng minh chống BOLA. Cần integration test với DB thật có hai tenant, hai owner, nhiều order và kiểm tra cả count/link/projection.
+Mocking a repository to return `Optional.empty()` does not prove BOLA resistance. Write integration tests against a real database with two tenants, two owners, and multiple orders, asserting counts, links, and projections as well.
 
-## 6. CSRF: vì sao GET thành công nhưng POST/PUT/PATCH bị 403?
+## 6. CSRF: Why Does GET Succeed While POST/PUT/PATCH Returns 403?
 
-**Cross-Site Request Forgery (CSRF)** là tình huống một trang độc hại dụ trình duyệt người dùng gửi request làm thay đổi trạng thái tới ứng dụng mà trình duyệt tự đính kèm **credentials của nạn nhân** (thường là cookie phiên). Nếu server chỉ kiểm cookie đăng nhập, nó không biết request có đúng ý định người dùng hay không.
+**Cross-Site Request Forgery (CSRF)** happens when a malicious page tricks a user's browser into sending a state-changing request to an application to which the browser automatically attaches the **victim's credentials** (typically a session cookie). If the server only checks the login cookie, it cannot tell whether the user intended the action.
 
-### 6.1. JWT không tự quyết định có cần CSRF hay không
+### 6.1. Using JWTs Does Not Decide Whether CSRF Is Needed
 
-| Cơ chế xác thực | Trình duyệt tự gắn credentials? | Chính sách CSRF |
+| Auth mechanism | Browser auto-attaches credentials? | CSRF policy |
 | --- | --- | --- |
-| Session cookie/Form login | Có thể, theo chính sách cookie | **Cần** chống CSRF cho thao tác thay đổi dữ liệu |
-| Bearer trong header `Authorization` do client tự thêm | Không tự có header chỉ vì trang khác gửi request | Thường có thể bỏ CSRF **chỉ cho API bearer-only**; vẫn cần XSS protection |
-| Access token dạng JWT lưu trong cookie, server đọc cookie để xác thực | Có thể | **Vẫn có nguy cơ CSRF**, không bỏ chỉ vì đó là JWT |
-| API chấp nhận cả bearer header và session cookie | Có đường tự động xác thực bằng cookie | Cần chính sách đúng cho đường cookie, hoặc tách chain rõ |
+| Session cookie / Form login | Yes, per cookie policy | **Requires** CSRF protection for state-changing actions |
+| Bearer in `Authorization` header added by client | Not attached automatically on cross-site requests | Usually safe to disable CSRF **only for bearer-only APIs**; XSS protection still required |
+| JWT stored in cookie, read from cookie for auth | Yes | **Still vulnerable to CSRF**; never skip just because it is a JWT |
+| API accepting both Bearer header and session cookie | Has an auto-authenticated cookie path | Needs proper CSRF policy for cookie paths, or separate chains |
 
-`SameSite=Lax`/`Strict` của cookie giảm rủi ro một số trường hợp nhưng không phải lời hứa tuyệt đối rằng mọi request thay đổi trạng thái đã an toàn. Tùy kiến trúc, dùng token chống CSRF, cookie `Secure`/`HttpOnly`, kiểm tra `Origin` hoặc `Referer` đáng tin, bảo vệ XSS và xác minh hành động nhạy cảm.
+Cookie `SameSite=Lax`/`Strict` mitigates some vectors but does not guarantee all state-changing requests are safe. Depending on architecture, use CSRF tokens, `Secure`/`HttpOnly` cookies, trusted `Origin`/`Referer` checks, XSS defenses, and re-verification on sensitive actions.
 
-### 6.2. Request có cookie nhưng thiếu CSRF token
+### 6.2. Cookie Request Missing CSRF Token
 
 ~~~http
 POST /web/profile HTTP/1.1
@@ -419,30 +419,30 @@ Content-Type: application/x-www-form-urlencoded
 displayName=Lan
 ~~~
 
-Một ứng dụng Spring Security session-based có CSRF sẽ từ chối POST trên bằng **403** nếu thiếu hoặc sai token, dù cùng session đó GET trang profile thành công. GET là safe method theo HTTP semantics, thường không yêu cầu CSRF; còn POST/PUT/PATCH/DELETE thường được bảo vệ.
+A session-based Spring Security app with CSRF enabled rejects that POST with **403** if the token is missing or wrong, even though GET on the profile page succeeds with the same cookie. `GET` is a safe method under HTTP semantics and normally skips CSRF; `POST`/`PUT`/`PATCH`/`DELETE` are protected.
 
-Ví dụ một template engine render form có token do server cấp:
+Example of a template engine rendering a server-issued token in a form:
 
 ~~~html
 <form method="post" action="/web/profile">
-  <input type="hidden" name="_csrf" value="TOKEN_DO_SERVER_RENDER">
+  <input type="hidden" name="_csrf" value="SERVER_RENDERED_TOKEN">
   <input type="text" name="displayName">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-`TOKEN_DO_SERVER_RENDER` là placeholder, **không** hardcode token trong form thật. Template phải lấy token từ Spring Security `CsrfTokenRepository` và escape phù hợp. Với SPA gửi JSON qua JavaScript, cần cơ chế nhận token, gửi đúng header và hỗ trợ deferred token/XOR masking tùy phiên bản Spring Security 6. Không chỉ tạo cookie tên `XSRF-TOKEN` rồi cho rằng server tự xác thực đúng nếu chưa cấu hình request handler.
+`SERVER_RENDERED_TOKEN` is a placeholder—**never** hardcode tokens in real forms. Templates must pull the token from Spring Security's `CsrfTokenRepository` and escape properly. For SPAs sending JSON via JavaScript, configure token retrieval, the matching request header, and deferred token/XOR masking per Spring Security 6. Creating an `XSRF-TOKEN` cookie alone does not mean the server validates it properly if the request handler isn't configured.
 
-**Chẩn đoán đúng:** xác định `CsrfFilter` có áp dụng không, token được cấp chưa, có gắn đúng session không, có bị rotate sau login/logout không, frontend có gửi header/form field đúng không. **Không tắt CSRF toàn ứng dụng để chữa một POST 403**.
+**Proper diagnosis:** check whether `CsrfFilter` applies, whether a token was issued and bound to the session, whether it rotates on login/logout, and whether the frontend sends the right header/form field. **Never disable CSRF globally to fix a 403 POST.**
 
-### 6.3. Cách tách API Bearer và giao diện web session
+### 6.3. Separating Bearer API and Web Session Chains
 
-Một ứng dụng có thể cần hai `SecurityFilterChain`:
+An application may need two `SecurityFilterChain` beans:
 
-- `/v1/**` dành cho API chỉ dùng Bearer token trong header, stateless (mục 4).
-- `/web/**` dành cho trình duyệt dùng session cookie, form login và CSRF.
+- `/v1/**` for stateless APIs using Bearer header tokens only (Section 4).
+- `/web/**` for browser sessions using cookies, form login, and CSRF.
 
-Ví dụ web chain:
+Web chain example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -464,22 +464,22 @@ SecurityFilterChain browserChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là **trích đoạn** đặt trong class `@Configuration`, không phải toàn bộ thiết kế đăng nhập/logout. Cần xác định thứ tự chain API (`@Order(1)`) và fallback phù hợp cho mọi URL còn lại. Form login mặc định có thể dùng đường `/login` nằm ngoài `/web/**`; nếu muốn hoạt động trọn vẹn, phải cấu hình login page/processing URL và chain/matcher để các đường đó được bảo vệ/cho phép đúng. Không lấy snippet làm cấu hình ứng dụng hoàn chỉnh.
+This is an **excerpt** inside a `@Configuration` class, not a complete login/logout setup. Define the API chain order (`@Order(1)`) and an appropriate fallback for remaining URLs. Default form login uses `/login`, which falls outside `/web/**`; for a working login flow, configure the login page/processing URL and matchers so those paths are protected/permitted properly. Do not treat this snippet as a full app configuration.
 
-### 6.4. 403 do CSRF khác 403 do scope
+### 6.4. 403 from CSRF vs. 403 from Scope
 
-Nếu cùng một POST bị 403:
+When a POST gets 403:
 
-1. Xác minh request dùng **cookie** hay **Bearer header** và chain nào xử lý.
-2. Xem server log an toàn có `MissingCsrfTokenException` / `InvalidCsrfTokenException` không.
-3. Kiểm tra authentication đã thành công chưa và có authority cần thiết không.
-4. Sau khi CSRF hợp lệ, request có thể tiếp tục bị 403 do thiếu role/scope hoặc quyền đối tượng. **Một request có thể vi phạm nhiều điều kiện**, chỉ điều kiện kiểm trước được nhìn thấy trong response.
+1. Verify whether the request uses **cookies** or a **Bearer header** and which chain matched.
+2. Check safe server logs for `MissingCsrfTokenException` / `InvalidCsrfTokenException`.
+3. Check whether authentication succeeded and which authorities are present.
+4. Once CSRF passes, the request can still return 403 due to missing role/scope or object permissions. **A request can violate multiple checks**, and only the first failure evaluated appears in the response.
 
-Với API chỉ bearer, nếu POST vẫn 403, chưa đủ để kết luận CSRF: có thể thiếu `SCOPE_orders.write` hoặc object policy từ chối.
+On a bearer-only API, if POST still returns 403, do not blame CSRF right away: check for missing `SCOPE_orders.write` or object-policy denial.
 
-## 7. CORS preflight: browser báo “CORS error” không đồng nghĩa 401/403 nghiệp vụ
+## 7. CORS Preflight: Browser "CORS Error" Does Not Mean Business 401/403
 
-Khi JavaScript ở `https://app.example.com` gọi `https://api.example.com` với `Authorization` và JSON, browser thường gửi **OPTIONS preflight**:
+When JavaScript on `https://app.example.com` calls `https://api.example.com` with `Authorization` and JSON, the browser normally sends an **OPTIONS preflight**:
 
 ~~~http
 OPTIONS /v1/orders HTTP/1.1
@@ -489,16 +489,16 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Preflight **không tự mang access token** của request POST. Nếu `AuthorizationFilter` yêu cầu bearer trên mọi OPTIONS và CORS chưa được xử lý đúng, request bị chặn trước khi POST thật được gửi. Browser thường chỉ báo “blocked by CORS policy”; server có thể ghi 401/403 ở preflight, không phải ở POST.
+Preflight **does not carry the POST request's access token**. If `AuthorizationFilter` demands Bearer on every OPTIONS and CORS isn't processed first, preflight is blocked before the real POST is ever sent. The browser typically logs "blocked by CORS policy"; the server records 401/403 on the preflight, not on POST.
 
-Phân biệt:
+Distinguish clearly:
 
-- **CORS** là chính sách trình duyệt quyết định trang web origin nào được đọc response/gửi một số cross-origin request. Nó không thay thế authentication hoặc authorization.
-- **CSRF** bảo vệ thao tác dùng credentials mà browser có thể tự gắn, đặc biệt session cookie.
-- **Scope/object-level authorization** vẫn phải kiểm đối với request nghiệp vụ ngay cả khi CORS cho phép origin.
-- `curl`/Postman không thực thi chính sách CORS của trình duyệt; request thành công bằng curl không chứng minh browser CORS đã đúng.
+- **CORS** is a browser policy controlling which origins may read responses or send certain cross-origin requests. It does not replace authentication or authorization.
+- **CSRF** protects state-changing actions using browser-attached credentials, especially session cookies.
+- **Scope/object-level authorization** must still be enforced on business requests even when CORS allows the origin.
+- `curl`/Postman do not enforce browser CORS policies; succeeding in `curl` does not prove browser CORS is configured properly.
 
-### Cấu hình CORS giới hạn origin trong Spring
+### Origin-Restricted CORS Config in Spring
 
 ~~~java
 import java.util.List;
@@ -515,7 +515,7 @@ CorsConfigurationSource corsConfigurationSource() {
         List.of("GET", "POST", "PATCH", "DELETE", "OPTIONS"));
     config.setAllowedHeaders(
         List.of("Authorization", "Content-Type", "If-Match"));
-    config.setAllowCredentials(false); // API bearer-only, không cookie.
+    config.setAllowCredentials(false); // Bearer-only API, no cookies.
     config.setMaxAge(600L);
 
     UrlBasedCorsConfigurationSource source =
@@ -524,67 +524,67 @@ CorsConfigurationSource corsConfigurationSource() {
     return source;
 }
 
-// Kích hoạt trong API SecurityFilterChain:
+// Enable in API SecurityFilterChain:
 // http.cors(Customizer.withDefaults());
 ~~~
 
-Nếu UI dùng cookie cross-origin, cần chỉnh đồng bộ `allowCredentials`, danh sách origin tường minh, cookie flags, CORS response và CSRF; **không dùng wildcard `Access-Control-Allow-Origin: *` với credentials**. Không sửa CORS bằng cách `permitAll()` cho POST tạo đơn. Ngay cả origin được phép, người gọi vẫn phải có bearer hợp lệ, đủ scope và quyền resource.
+If the UI uses cross-origin cookies, coordinate `allowCredentials`, explicit origin lists, cookie flags, CORS responses, and CSRF; **never combine wildcard `Access-Control-Allow-Origin: *` with credentials**. Never fix CORS by setting `permitAll()` on order-creation POSTs. Even from an allowed origin, callers must still present a valid Bearer token, required scopes, and resource permissions.
 
-## 8. Quy trình chẩn đoán lặp lại được
+## 8. Repeatable Diagnostic Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Thấy 401/403 hoặc browser bị chặn"] --> B{"Request tới application?"}
-    B -- Không --> G["Kiểm tra gateway/WAF/ingress/CORS"]
-    B -- Có --> C{"Đã xác thực đúng?"}
-    C -- Không --> D["401: token/header/issuer/audience/expiry/key"]
-    C -- Có --> E{"CSRF hoặc CORS chặn?"}
-    E -- Có --> F["Session/CSRF token/preflight/chain"]
-    E -- Không --> H{"Đủ scope/role cho route?"}
-    H -- Không --> I["403: converter, matcher, method rule"]
-    H -- Có --> J{"Có quyền object/tenant?"}
-    J -- Không --> K["403 hoặc 404 theo policy"]
-    J -- Có --> L["Điều tra business rule và custom error"]
+    A["401/403 observed or browser blocked"] --> B{"Did request reach app?"}
+    B -- No --> G["Check gateway/WAF/ingress/CORS"]
+    B -- Yes --> C{"Properly authenticated?"}
+    C -- No --> D["401: token/header/issuer/audience/expiry/key"]
+    C -- Yes --> E{"Blocked by CSRF or CORS?"}
+    E -- Yes --> F["Session/CSRF token/preflight/chain"]
+    E -- No --> H{"Sufficient scope/role for route?"}
+    H -- No --> I["403: converter, matcher, method rule"]
+    H -- Yes --> J{"Object/tenant permission?"}
+    J -- No --> K["403 or 404 per policy"]
+    J -- Yes --> L["Investigate business rules and custom errors"]
 ~~~
 
-### Bước 1 — Tái hiện yêu cầu tối thiểu
+### Step 1 — Minimal Request Reproduction
 
-Thu thập URL/method, status, response headers, thời điểm UTC, release/environment và correlation ID. Xem tab Network để phân biệt OPTIONS với POST. Với `curl`, dùng token thử nghiệm được cấp an toàn qua biến môi trường/secret manager, không đưa token vào URL, stdout chia sẻ hay tài liệu:
+Capture URL/method, status, response headers, UTC timestamp, release/environment, and correlation ID. Check the Network tab to separate `OPTIONS` from `POST`. With `curl`, pass a safely issued test token via environment variable or secret manager—never embed tokens in URLs, shared stdout, or docs:
 
 ~~~bash
-# ACCESS_TOKEN là token TEST từ môi trường an toàn.
+# ACCESS_TOKEN is a TEST token from a secure environment.
 curl -i -sS "https://api.example.com/v1/orders" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Accept: application/json"
 ~~~
 
-Thử request **không có header** để nhìn `WWW-Authenticate`; không dùng token thật của khách hàng trong kênh support.
+Also test a request **without the header** to inspect `WWW-Authenticate`; never use real customer tokens in support channels.
 
-### Bước 2 — Xác định nguồn response
+### Step 2 — Identify Response Origin
 
-| Dấu hiệu trên wire/log | Tầng cần kiểm |
+| Wire/log signal | Layer to inspect |
 | --- | --- |
-| Không thấy request ID trong log ứng dụng | Gateway, ingress, WAF, CORS preflight |
-| Bearer challenge với `invalid_token` | JWT decoder/opaque introspector |
-| Bearer `insufficient_scope` | Authority mapping hoặc policy scope |
-| Log `Missing CSRF token` / `Invalid CSRF token` | CsrfFilter + session/browser client |
-| Security logs cho thấy authenticated nhưng controller chưa chạy | Request matcher/method security/CSRF |
-| Controller/service đã chạy rồi ném 403/404 | Object-level auth, tenant/owner, business policy |
-| Trả 302 và HTML form login | Browser/form chain hoặc reverse proxy login redirect |
+| Request ID absent from application logs | Gateway, ingress, WAF, CORS preflight |
+| Bearer challenge with `invalid_token` | JWT decoder / opaque introspector |
+| Bearer `insufficient_scope` | Authority mapping or scope policy |
+| Log `Missing CSRF token` / `Invalid CSRF token` | `CsrfFilter` + session/browser client |
+| Security logs show authenticated, controller never runs | Request matcher / method security / CSRF |
+| Controller/service ran and threw 403/404 | Object-level auth, tenant/owner, business policy |
+| Returns 302 and HTML login form | Browser/form chain or reverse proxy login redirect |
 
-Lỗi có thể được xử lý khác nhau qua `AuthenticationEntryPoint`, `AccessDeniedHandler` và `@RestControllerAdvice`. Một handler tại controller **không nhất thiết thấy** exception xảy ra từ filter chain trước controller. Khi muốn thống nhất `application/problem+json`, phải cấu hình ở đúng tầng và test response thật; với 401 Bearer vẫn cần `WWW-Authenticate`.
+Errors may be handled across `AuthenticationEntryPoint`, `AccessDeniedHandler`, and `@RestControllerAdvice`. A controller advice **will not necessarily see** exceptions thrown by earlier security filters. To standardize on `application/problem+json`, configure handlers at the right layers and verify actual responses; 401 Bearer responses still need `WWW-Authenticate`.
 
-### Bước 3 — Kiểm tra chain và policy
+### Step 3 — Inspect Chains and Policies
 
-Trong Spring Security 6, xem:
+In Spring Security 6, check:
 
-1. `securityMatcher` chọn chain nào, `@Order` và path có bị rewrite không?
-2. Authentication là `BearerTokenAuthenticationFilter`/JWT decoder hay session/form login?
-3. `hasAuthority`, `hasRole`, `@PreAuthorize` và ánh xạ GrantedAuthority thực tế?
-4. `CsrfFilter` có đang chặn unsafe method? `CorsFilter` đã xử lý preflight trước auth chưa?
-5. Service/repository có kiểm tenant, owner, nested resource và quyền field trước khi trả/ghi dữ liệu không?
+1. Which chain `securityMatcher` selects, `@Order`, and whether paths were rewritten?
+2. Is authentication via `BearerTokenAuthenticationFilter`/JWT decoder or session/form login?
+3. `hasAuthority`, `hasRole`, `@PreAuthorize`, and actual mapped `GrantedAuthority` instances?
+4. Is `CsrfFilter` blocking unsafe methods? Does `CorsFilter` handle preflight before auth?
+5. Do service/repository layers check tenant, owner, nested resources, and field permissions before reading/writing?
 
-Có thể tạm bật log chẩn đoán trong môi trường thử nghiệm:
+You can temporarily enable diagnostic logging in a test environment:
 
 ~~~yaml
 logging:
@@ -592,41 +592,41 @@ logging:
     org.springframework.security: DEBUG
 ~~~
 
-Giới hạn thời gian và phạm vi log; **không bật DEBUG/TRACE lan rộng trên production vô hạn**. Không ghi raw JWT, cookie, CSRF token, email, hoặc full claims. Dùng reason code, trace ID, route template và các thông tin tối thiểu đã được phê duyệt.
+Bound the duration and scope; **never leave broad DEBUG/TRACE enabled indefinitely in production**. Never log raw JWTs, session cookies, CSRF tokens, emails, or full claims. Use approved reason codes, trace IDs, route templates, and minimal metadata.
 
-### Bước 4 — Sửa đúng biến, sau đó kiểm lại quyền từ chối
+### Step 4 — Fix the Right Variable, Then Re-Test Denials
 
-- Token sai issuer/audience → sửa auth flow hoặc backend trust config, **không tắt JWT validators**.
-- Scope chưa được cấp → sửa policy cấp quyền được phê duyệt hoặc client login/consent flow, không đổi `permitAll()`.
-- Spring tạo authority sai → sửa converter/claim mapping đã kiểm chứng bằng test.
-- Cookie POST thiếu CSRF → phát/gửi CSRF token hợp lệ, giữ CSRF cho session chain.
-- User A đọc resource B → **giữ 403/404** và chứng minh server không làm lộ dữ liệu.
-- Preflight thiếu CORS → sửa whitelist/header/method, không mở business endpoint không xác thực.
+- Wrong issuer/audience → fix auth flow or backend trust config, **never disable JWT validators**.
+- Missing scope → fix approved permission policy or client login/consent flow, never switch to `permitAll()`.
+- Wrong Spring authorities → fix converter/claim mapping verified by tests.
+- Cookie POST missing CSRF → issue/send valid CSRF token, keep CSRF on session chains.
+- User A reading resource B → **keep 403/404** and prove zero data leakage.
+- Preflight failing CORS → fix origin/header/method allowlists without opening business endpoints unauthenticated.
 
-Sau sửa luôn kiểm thử **positive** (đúng quyền được phép) và **negative** (thiếu quyền bị từ chối). Nếu chỉ positive pass, có thể vừa vô tình xóa rào chắn.
+After every fix, run both **positive** (authorized succeeds) and **negative** (unauthorized rejected) tests. If only positive tests pass, you may have accidentally removed a guard.
 
-## 9. Kiểm thử 401/403/CSRF/BOLA bằng Spring
+## 9. Testing 401/403/CSRF/BOLA in Spring
 
-### 9.1. Ma trận test nên có
+### 9.1. Recommended Test Matrix
 
-| Trường hợp | Test ở đâu? | Kỳ vọng |
+| Case | Where to test | Expected outcome |
 | --- | --- | --- |
-| Thiếu Authorization | HTTP + security filter | 401 + Bearer challenge |
-| JWT sai chữ ký, hết hạn, sai issuer | Resource Server integration | 401 invalid_token |
-| JWT đúng chữ ký nhưng `aud` khác orders-api | Decoder validator integration | 401 nếu policy yêu cầu audience |
-| JWT có `orders.read` GET list | MockMvc route + service | 200, dữ liệu đúng quyền |
-| JWT chỉ có `orders.read` POST tạo đơn | MockMvc route | 403, service không thực thi |
-| JWT có `orders.read` đọc order tenant khác | DB integration | 404/403 theo policy, không lộ dữ liệu |
-| Cookie session POST thiếu CSRF | Browser chain integration | 403 |
-| Cookie session POST có CSRF | Browser chain integration | Qua security, business response hợp lệ |
-| Preflight OPTIONS từ origin hợp lệ | CORS/security integration | Preflight hợp lệ không yêu cầu Bearer |
-| Preflight origin không hợp lệ | CORS integration | Không cấp CORS permission |
-| JWKS rotation, token có `kid` mới | Decoder/JWKS integration | Tái tải khóa theo policy, không tắt verify |
-| Gateway không forward Authorization | End-to-end/staging | Phát hiện nguồn 401 trước release |
+| Missing Authorization | HTTP + security filter | 401 + Bearer challenge |
+| Bad signature, expired, wrong issuer JWT | Resource Server integration | 401 `invalid_token` |
+| Valid signature, wrong `aud` (not `orders-api`) | Decoder validator integration | 401 if policy requires audience |
+| JWT with `orders.read` on GET list | MockMvc route + service | 200, scoped data only |
+| JWT with `orders.read` only on POST create | MockMvc route | 403, service not invoked |
+| JWT with `orders.read` reading another tenant's order | DB integration | 404/403 per policy, zero data leaked |
+| Cookie session POST without CSRF | Browser chain integration | 403 |
+| Cookie session POST with CSRF | Browser chain integration | Passes security, valid business response |
+| Preflight OPTIONS from allowed origin | CORS/security integration | Valid preflight without requiring Bearer |
+| Preflight from disallowed origin | CORS integration | No CORS permission granted |
+| JWKS rotation, token with new `kid` | Decoder/JWKS integration | Reloads keys per policy without disabling verify |
+| Gateway drops Authorization | End-to-end/staging | Catches 401 source before release |
 
-### 9.2. Test route scope bằng MockMvc
+### 9.2. Testing Route Scopes with MockMvc
 
-`jwt()` từ Spring Security Test mô phỏng một `JwtAuthenticationToken`, **không tự kiểm chữ ký**. Nó phù hợp kiểm route/role và xử lý sau khi authentication đã thành công.
+Spring Security Test's `jwt()` simulates a `JwtAuthenticationToken` and **does not verify signatures**. It is suitable for testing route/role rules and post-authentication behavior.
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -662,9 +662,9 @@ void readScopeAllowsList() throws Exception {
 }
 ~~~
 
-Đây là **test trích đoạn**. Cần `MockMvc` có Spring Security filters, controller/service mock và dữ liệu/fixtures phù hợp. Test POST chỉ chứng minh 403, chưa chỉ rõ do scope hay CSRF; cần xem chain đang áp dụng và khẳng định API bearer-only test config như mục 4. Mock service có thể phải được reset giữa các test để `verifyNoInteractions` phản ánh request hiện tại.
+This is a **test excerpt**. It requires `MockMvc` configured with Spring Security filters, mocked controllers/services, and matching fixtures. The POST test alone proves 403 without distinguishing scope from CSRF; inspect the active chain and verify bearer-only API test configuration as in Section 4. Mock services may need resetting between tests so `verifyNoInteractions` reflects only the current request.
 
-### 9.3. Test thiếu bearer và JWT validation thực
+### 9.3. Testing Missing Bearer and Real JWT Validation
 
 ~~~java
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -681,7 +681,7 @@ void missingBearerReturns401Challenge() throws Exception {
 }
 ~~~
 
-Để chứng minh **JWT signature/issuer/audience/exp** được kiểm tra đúng, không dùng `.with(jwt())`. Hãy gửi token ký thật trong integration test với test JWKS/IdP hoặc cấu hình `JwtDecoder` và validators đáng tin, rồi assert:
+To prove **JWT signature/issuer/audience/exp** are genuinely checked, do not use `.with(jwt())`. Send real signed tokens in integration tests backed by a test JWKS/IdP or configured `JwtDecoder` and validators, and assert:
 
 ~~~text
 No token                         → 401
@@ -690,12 +690,12 @@ Expired token                    → 401
 Wrong issuer                     → 401
 Wrong audience                   → 401
 Valid token but missing scope    → 403
-Valid scope but wrong object     → 403/404 theo policy
+Valid scope but wrong object     → 403/404 per policy
 ~~~
 
-Với decoder dùng mock trong test, có thể kiểm controller flow nhưng **không** kiểm chứng logic chữ ký của một decoder thật. Phân biệt rõ hai cấp test này.
+With a mocked decoder in tests, you can verify controller flows, **not** signature validation of a real decoder. Keep those two test levels clearly distinct.
 
-### 9.4. Test CSRF trên session web
+### 9.4. Testing CSRF on Web Sessions
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -719,91 +719,91 @@ void sessionPostWithCsrfPassesSecurity() throws Exception {
 }
 ~~~
 
-Test thứ hai giả định controller update profile thành công rồi **redirect 3xx**; nếu controller trả 200/204 thì assert theo contract thực. `csrf()` do test framework tạo CSRF token phù hợp, nhưng chưa chứng minh browser thật phát/nhận cookie/header, rotate token hoặc CORS đúng. Cần kiểm thử tích hợp luồng client cho các tình huống đó.
+The second test assumes the controller updates the profile and performs a **3xx redirect**; if your controller returns 200/204, assert against your real contract. `csrf()` generates a matching token in the test framework, yet does not verify real browser cookie/header issuance, token rotation, or CORS. Add client-flow integration tests for those behaviors.
 
-### 9.5. Test BOLA thật với hai tenant
+### 9.5. Real BOLA Testing Across Two Tenants
 
 ~~~text
 Fixture:
   tenant-a, user-a, order-A
   tenant-b, user-b, order-B
-  Cả hai token đều có orders.read.
+  Both tokens hold orders.read.
 
-user-a GET /v1/orders/order-A           -> 200, đúng data
-user-a GET /v1/orders/order-B           -> 404 theo policy che existence
+user-a GET /v1/orders/order-A           -> 200, right data
+user-a GET /v1/orders/order-B           -> 404 per existence-hiding policy
 user-b GET /v1/orders/order-A           -> 404
-user-a GET /v1/orders?size=20           -> chỉ có order-A
+user-a GET /v1/orders?size=20           -> contains only order-A
 user-a GET /v1/orders/order-B/lines/1   -> 404
-user-a PATCH /v1/orders/order-B         -> 404 hoặc 403 theo policy
+user-a PATCH /v1/orders/order-B         -> 404 or 403 per policy
 ~~~
 
-**Kiểm tra database query thực** thay vì chỉ mock repository. Count, `hasNext`, link, resource con và lỗi cũng không được lộ order-B. Với thao tác ghi, xác minh order-B **không thay đổi**, kể cả nếu hai request thực hiện đồng thời. Đừng dùng một test có scope khác nhau để chứng minh object authorization; hai user đều phải có `orders.read` để tách đúng nguồn từ chối.
+**Test against real database queries** rather than only mocking the repository. Counts, `hasNext`, links, nested resources, and error messages must never leak `order-B`. For writes, confirm `order-B` **remains unchanged**, even under concurrent requests. Do not rely on tests using different scopes to prove object authorization; both users must hold `orders.read` to isolate the object check.
 
-## 10. Problem Details và quan sát sự cố
+## 10. Problem Details and Incident Observability
 
-Để client/SDK xử lý đúng, API nên công bố status và mã lỗi ổn định:
+To help clients/SDKs handle denials cleanly, publish stable status and error codes:
 
-| Lý do | HTTP theo ví dụ | `code` trong Problem Details |
+| Reason | Example HTTP status | `code` in Problem Details |
 | --- | --- | --- |
-| Thiếu bearer | 401 | `AUTH_REQUIRED` |
-| Token sai/hết hạn | 401 | `INVALID_ACCESS_TOKEN` |
-| Thiếu scope | 403 | `INSUFFICIENT_SCOPE` |
-| Quyền object không đủ và được phép báo rõ | 403 | `OBJECT_ACCESS_DENIED` |
-| Resource không tồn tại hoặc cần che | 404 | `RESOURCE_NOT_FOUND` |
-| CSRF thiếu/sai trong session app | 403 | `CSRF_VALIDATION_FAILED` |
+| Missing bearer | 401 | `AUTH_REQUIRED` |
+| Invalid/expired token | 401 | `INVALID_ACCESS_TOKEN` |
+| Missing scope | 403 | `INSUFFICIENT_SCOPE` |
+| Insufficient object rights (when safe to reveal) | 403 | `OBJECT_ACCESS_DENIED` |
+| Resource missing or hidden | 404 | `RESOURCE_NOT_FOUND` |
+| Missing/invalid CSRF in session app | 403 | `CSRF_VALIDATION_FAILED` |
 
-`code` ở đây là extension, không phải trường bắt buộc của **RFC 9457**. Với 401, body Problem Details **không thay thế** `WWW-Authenticate`; với 403/404 object-level, tránh trả owner, tenant hoặc scope ẩn trong `detail`. SecurityFilterChain, gateway và MVC controller advice có thể phát các representation khác nhau; cần kiểm thử end-to-end thay vì khẳng định chỉ một `@RestControllerAdvice` đã bao phủ toàn bộ 401/403.
+Here `code` is an extension, not a required field of **RFC 9457**. On 401, a Problem Details body **does not replace** `WWW-Authenticate`; on object-level 403/404, avoid exposing owner, tenant, or hidden scopes in `detail`. `SecurityFilterChain`, gateways, and MVC controller advice can produce different error representations; test end-to-end rather than assuming one `@RestControllerAdvice` covers all 401/403 responses.
 
-### Metric và log cần có
+### Essential Metrics and Logs
 
-- HTTP request count và latency theo route template, method, status, deploy version.
-- Authentication failure phân nhóm **missing**, **invalid signature**, **expired**, **issuer/audience mismatch**, **decoder/IdP unavailable** (theo điều hệ thống thật sự xác định).
-- Authorization denials theo nhóm **insufficient scope**, **object access denied**, **CSRF invalid**.
-- CORS preflight rejection, JWKS refresh errors, IdP latency, key rotation timeline, clock skew và 401 theo vùng.
-- Trace/request ID để đối chiếu gateway → Spring Security → service, không dùng token hoặc user ID làm metric label cardinality cao.
+- HTTP request counts and latency by route template, method, status, and deploy version.
+- Authentication failures grouped by **missing**, **invalid signature**, **expired**, **issuer/audience mismatch**, **decoder/IdP unavailable** (matching what the system actually detects).
+- Authorization denials grouped by **insufficient scope**, **object access denied**, **CSRF invalid**.
+- CORS preflight rejections, JWKS refresh errors, IdP latency, key rotation timelines, clock skew, and regional 401s.
+- Trace/request IDs linking gateway → Spring Security → service, without putting tokens or user IDs into high-cardinality metric labels.
 
-Không log nguyên bearer JWT, cookie session, CSRF token, PII hoặc toàn bộ claims. Nếu người dùng báo 403, yêu cầu **request ID, thời gian UTC, route đã che ID nhạy cảm và mã HTTP**, không yêu cầu gửi access token vào kênh hỗ trợ.
+Never log raw Bearer JWTs, session cookies, CSRF tokens, PII, or full claims. When a user reports 403, ask for **request ID, UTC timestamp, masked route without sensitive IDs, and HTTP status**—never ask them to paste access tokens into support channels.
 
-### Runbook khi 401/403 tăng đột biến
+### Runbook for Sudden 401/403 Spikes
 
 ~~~text
-1. Khoanh vùng: route, method, release, region, thời điểm, 401 vs 403.
-2. So sánh gateway/WAF và application logs theo request/trace ID.
-3. Nếu 401: kiểm header, token type, issuer, audience, exp, JWKS/clock.
-4. Nếu 403: kiểm chain, CSRF/CORS preflight, scope/GrantedAuthority.
-5. Scope đúng? Kiểm object/tenant/owner query và policy 403/404.
-6. Tái hiện bằng fixture và test token được cấp hợp lệ.
-7. Sửa đúng tầng, KHÔNG xóa rào chắn.
-8. Test cả positive/negative và đo request/error rate sau deploy.
+1. Scope: route, method, release, region, timestamp, 401 vs. 403.
+2. Correlate gateway/WAF and application logs by request/trace ID.
+3. If 401: check header, token type, issuer, audience, exp, JWKS/clock.
+4. If 403: check chain, CSRF/CORS preflight, scope/GrantedAuthority.
+5. Scopes valid? Check object/tenant/owner queries and 403/404 policy.
+6. Reproduce with fixtures and validly issued test tokens.
+7. Fix the exact layer—NEVER remove security guards.
+8. Run both positive/negative tests and monitor request/error rates post-deploy.
 ~~~
 
-### Những cách “sửa” cần tránh
+### "Fixes" to Avoid
 
-| Anti-pattern | Vì sao nguy hiểm |
+| Anti-pattern | Why it is dangerous |
 | --- | --- |
-| `.anyRequest().permitAll()` | Bỏ bảo vệ mọi route |
-| `csrf.disable()` với ứng dụng dùng cookie session | Mở khả năng CSRF trên thao tác thay đổi |
-| Bỏ verify signature, issuer, audience hoặc expiry | Chấp nhận token không dành cho API hoặc đã hết hạn |
-| Cho phép `alg=none` / decode JWT không verify | Mất bảo đảm token đến từ bên phát hành tin cậy |
-| Dùng `tenantId` của client làm nguồn quyền | Có thể truy cập chéo tenant |
-| Chỉ kiểm scope rồi `repository.findById(anyId)` | BOLA/IDOR |
-| CORS wildcard với credentials | Phá giới hạn cross-origin trong mô hình cookie |
-| Trả HTTP 200 với `{"error":"forbidden"}` | Gateway/client/metric hiểu nhầm là success |
-| Refresh token liên tục mỗi khi 403 | Không giải quyết thiếu quyền, có thể tạo retry storm |
-| Log nguyên JWT để “dễ debug” | Rò credential và dữ liệu người dùng |
+| `.anyRequest().permitAll()` | Strips protection from all routes |
+| `csrf.disable()` for cookie-session apps | Opens CSRF vulnerabilities on state-changing actions |
+| Disabling signature, issuer, audience, or expiry checks | Accepts expired tokens or tokens meant for other APIs |
+| Allowing `alg=none` / decoding JWT without verification | Loses assurance that token came from a trusted issuer |
+| Trusting client-supplied `tenantId` for authorization | Enables cross-tenant access |
+| Checking scope only, then `repository.findById(anyId)` | BOLA/IDOR |
+| Wildcard CORS with credentials | Breaks cross-origin isolation in cookie models |
+| Returning HTTP 200 with `{"error":"forbidden"}` | Gateways/clients/metrics mistake failure for success |
+| Refreshing token in a loop on 403 | Does not grant missing permissions and can trigger retry storms |
+| Logging raw JWTs for "easy debugging" | Leaks credentials and user data |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Mã HTTP và nguyên nhân.** Với bốn request: (a) thiếu Authorization, (b) JWT hết hạn, (c) access token hợp lệ chỉ có `orders.read` gọi POST, (d) access token có `orders.read` truy cập order của tenant khác. Chọn status và `WWW-Authenticate` thích hợp, xác định lớp từ chối và giải thích khi nào (d) trả 404.
+**Exercise 1 — HTTP Status and Cause.** Given four requests: (a) missing Authorization, (b) expired JWT, (c) valid access token with `orders.read` calling POST, (d) access token with `orders.read` accessing another tenant's order. Select the proper status and `WWW-Authenticate`, identify the rejecting layer, and explain when (d) returns 404.
 
-**Bài 2 — JWT issuer/audience.** Staging Orders API tin issuer `https://idp.staging.example.com`, audience `orders-api`. Mobile gửi **ID token** dành cho `mobile-client` nhưng payload chứa `orders.read`. Hãy giải thích vì sao không dùng được. Thiết kế decoder integration tests cho signature, `iss`, `aud`, `exp` và một test route dùng `MockMvc jwt()`; phân biệt chúng chứng minh được điều gì.
+**Exercise 2 — JWT Issuer/Audience.** Staging Orders API trusts issuer `https://idp.staging.example.com` and audience `orders-api`. Mobile sends an **ID token** issued for `mobile-client` whose payload includes `orders.read`. Explain why it cannot be used. Design decoder integration tests for signature, `iss`, `aud`, `exp`, plus a route test using `MockMvc jwt()`, contrasting what each proves.
 
-**Bài 3 — Chữa 403 POST nhưng giữ CSRF.** Một ứng dụng session cookie: GET `/web/profile` thành công, POST trả 403. Hãy kiểm CsrfFilter, thiết kế form/SPA gửi token hợp lệ, xử lý token sau login/logout và viết test thiếu token bị từ chối, có token đi qua. Tại sao `SameSite` không đồng nghĩa luôn an toàn và `csrf.disable()` không phải cách sửa đúng?
+**Exercise 3 — Fix 403 POST While Keeping CSRF.** In a session-cookie app, GET `/web/profile` succeeds while POST returns 403. Inspect `CsrfFilter`, design form/SPA token delivery, handle token rotation across login/logout, and write tests where missing tokens fail and valid tokens pass. Why is `SameSite` not an absolute guarantee and why is `csrf.disable()` wrong?
 
-**Bài 4 — Chống BOLA.** Tạo hai tenant, mỗi tenant có hai user và ba order. Viết query theo `id/tenant/owner`, kiểm cả list/detail/nested lines/PATCH, assert quyền cấp cho user A không cho phép xem/sửa order user B. Kiểm tra cả `totalCount`/`hasNext` và Problem Details không lộ resource.
+**Exercise 4 — Preventing BOLA.** Create two tenants, each with two users and three orders. Write queries scoped by `id/tenant/owner`, test list/detail/nested lines/PATCH, and assert user A's rights do not expose or modify user B's orders. Verify `totalCount`/`hasNext` and Problem Details leak nothing.
 
-**Bài 5 — CORS vs authorization.** Frontend gửi Bearer + JSON từ origin khác; OPTIONS preflight nhận 401 trước POST. Hãy thiết kế `CorsConfigurationSource` whitelist, test preflight hợp lệ và origin bị từ chối. Chứng minh sau khi sửa, POST vẫn cần token, scope và quyền object.
+**Exercise 5 — CORS vs. Authorization.** A frontend sends Bearer + JSON from another origin; OPTIONS preflight returns 401 before POST. Design a `CorsConfigurationSource` allowlist, test valid preflight vs. rejected origin, and prove POST still requires a valid token, scope, and object permission afterwards.
 
-**Bài 6 — Key rotation sự cố vùng.** Sau một đợt đổi khóa IdP, một vùng có tỷ lệ 401 tăng ở token với `kid` mới. Lập runbook kiểm JWKS URL/cache/egress, issuer, audience, hệ thống giờ và status tại gateway. Đề xuất khắc phục giữ nguyên signature validation và test regression sau thay đổi.
+**Exercise 6 — Regional Key Rotation Incident.** After an IdP key rotation, one region sees a spike in 401s for tokens with the new `kid`. Write a runbook checking JWKS URL/cache/egress, issuer, audience, system clocks, and gateway status. Propose a fix preserving signature validation plus regression tests.
 
-**Gợi ý tự kiểm tra:** (1) Thiếu/sai token thường 401; thiếu scope 403; object không thuộc quyền 403/404 theo policy. (2) ID token không thay thế access token cho resource server; test JWT decoder thật mới chứng minh chữ ký/claims. (3) Session cookie cần CSRF protection cho unsafe methods; không tắt CSRF để sửa lỗi. (4) Scope chỉ kiểm hành động, quyền row/field phải gắn với principal đã xác thực. (5) CORS chỉ kiểm origin/preflight của browser, không thay auth và không cấp quyền nghiệp vụ. (6) Key rotation đòi xác minh trusted JWKS và cache/retry hợp lý, không bỏ verify chữ ký.
+**Self-check hints:** (1) Missing/invalid token → typically 401; missing scope → 403; unauthorized object → 403/404 per policy. (2) ID tokens cannot substitute for access tokens at resource servers; real JWT decoder tests prove signature/claim checks. (3) Session cookies need CSRF protection on unsafe methods; never disable CSRF to fix errors. (4) Scopes only gate actions; row/field access must bind to the authenticated principal. (5) CORS only governs browser origin/preflight rules—it does not replace auth or grant business permissions. (6) Key rotation requires verifying trusted JWKS and cache/retry policies without disabling signature verification.

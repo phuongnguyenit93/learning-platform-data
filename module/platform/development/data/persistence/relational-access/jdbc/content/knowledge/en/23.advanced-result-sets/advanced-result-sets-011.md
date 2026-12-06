@@ -1,92 +1,92 @@
-# Xác minh cấu hình yêu cầu và cấu hình thực tế được cấp trong JDBC
+# Verifying Requested vs. Actual Granted Configuration in JDBC
 
-Khi cần `ResultSet` có thể cuộn qua các hàng, cập nhật trực tiếp hoặc giữ mở sau `commit()`, lập trình viên JDBC thường truyền thêm tham số lúc gọi `Connection.createStatement(...)` hoặc `Connection.prepareStatement(...)`. Tuy nhiên, **cấu hình yêu cầu không đồng nghĩa với khả năng thực tế của `ResultSet` được trả về**: JDBC driver, hệ quản trị cơ sở dữ liệu (DBMS), câu SQL và trạng thái transaction đều có thể ảnh hưởng kết quả.
+When needing a `ResultSet` that can scroll across rows, update directly, or stay open after `commit()`, JDBC developers usually pass extra parameters to `Connection.createStatement(...)` or `Connection.prepareStatement(...)`. However, **requested configuration does not equal the actual capabilities of the returned `ResultSet`**: the JDBC driver, database management system (DBMS), SQL statement, and transaction state can all affect the outcome.
 
-Ví dụ, ứng dụng yêu cầu `TYPE_SCROLL_INSENSITIVE` và `CONCUR_UPDATABLE`, nhưng truy vấn `SELECT` có `JOIN` khiến driver chỉ cấp một tập kết quả **chỉ đọc**. Nếu chương trình tin hoàn toàn vào các tham số đã truyền mà không kiểm tra `rs.getConcurrency()`, lỗi có thể chỉ xuất hiện khi gọi `updateRow()` ở bước nghiệp vụ sau.
+For instance, an application requests `TYPE_SCROLL_INSENSITIVE` and `CONCUR_UPDATABLE`, yet a `SELECT` query with a `JOIN` causes the driver to grant only a **read-only** result set. If the program trusts the passed arguments blindly without checking `rs.getConcurrency()`, errors may only surface when calling `updateRow()` later in business logic.
 
-Bài học thuộc chương **ResultSet nâng cao** của module JDBC. Mục tiêu là biết cách **yêu cầu → kiểm tra khả năng → đối chiếu cấu hình được cấp → xử lý khác biệt** qua các API chuẩn: `DataSource`, `Connection`, `DatabaseMetaData`, `Statement`, `PreparedStatement`, `CallableStatement` và `ResultSet`.
+This lesson belongs to the **Advanced ResultSets** chapter of the JDBC module. The objective is knowing how to **request → check capability → compare granted configuration → handle differences** using standard APIs: `DataSource`, `Connection`, `DatabaseMetaData`, `Statement`, `PreparedStatement`, `CallableStatement`, and `ResultSet`.
 
-## 1. Ba lớp thông tin phải phân biệt
+## 1. Three Layers of Information to Distinguish
 
-Khi tạo một result set nâng cao, có ba nguồn thông tin riêng:
+When creating an advanced result set, there are three separate sources of information:
 
-1. **Yêu cầu của ứng dụng:** các hằng truyền vào `createStatement(...)`, `prepareStatement(...)` hoặc `prepareCall(...)`.
-2. **Khả năng được công bố:** các phương thức `DatabaseMetaData.supportsResultSetType(...)`, `supportsResultSetConcurrency(...)` và `supportsResultSetHoldability(...)`.
-3. **Cấu hình thực tế:** giá trị đọc từ `Statement` và, quan trọng nhất, từ **`ResultSet` được trả về sau khi thực thi câu SQL cụ thể**.
+1. **Application request:** constants passed into `createStatement(...)`, `prepareStatement(...)`, or `prepareCall(...)`.
+2. **Advertised capability:** `DatabaseMetaData.supportsResultSetType(...)`, `supportsResultSetConcurrency(...)`, and `supportsResultSetHoldability(...)`.
+3. **Actual configuration:** values read from `Statement` and, most importantly, from the **`ResultSet` returned after executing the specific SQL statement**.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Thuộc tính | Giá trị ứng dụng yêu cầu | Kiểm tra tổng quát trước khi chạy | Kiểm tra đối tượng thực tế |
+| Attribute | Value requested by application | General check before running | Check on actual object |
 |---|---|---|---|
-| Type | `TYPE_FORWARD_ONLY`, `TYPE_SCROLL_INSENSITIVE` hoặc `TYPE_SCROLL_SENSITIVE` | `meta.supportsResultSetType(type)` | `rs.getType()` |
-| Concurrency | `CONCUR_READ_ONLY` hoặc `CONCUR_UPDATABLE` | `meta.supportsResultSetConcurrency(type, concurrency)` | `rs.getConcurrency()` |
-| Holdability | `HOLD_CURSORS_OVER_COMMIT` hoặc `CLOSE_CURSORS_AT_COMMIT` | `meta.supportsResultSetHoldability(holdability)` | `rs.getHoldability()` |
-| Fetch direction | `FETCH_FORWARD`, `FETCH_REVERSE`, `FETCH_UNKNOWN` | Không có bảo đảm chung rằng mọi hướng đều được hỗ trợ cho mọi type | `rs.getFetchDirection()`, kiểm thử hành vi khi cần |
-| Fetch size | Số hàng **gợi ý** cho mỗi đợt lấy dữ liệu | Khả năng thực thi do driver quyết định | `rs.getFetchSize()` và đo fetch thực tế |
+| Type | `TYPE_FORWARD_ONLY`, `TYPE_SCROLL_INSENSITIVE`, or `TYPE_SCROLL_SENSITIVE` | `meta.supportsResultSetType(type)` | `rs.getType()` |
+| Concurrency | `CONCUR_READ_ONLY` or `CONCUR_UPDATABLE` | `meta.supportsResultSetConcurrency(type, concurrency)` | `rs.getConcurrency()` |
+| Holdability | `HOLD_CURSORS_OVER_COMMIT` or `CLOSE_CURSORS_AT_COMMIT` | `meta.supportsResultSetHoldability(holdability)` | `rs.getHoldability()` |
+| Fetch direction | `FETCH_FORWARD`, `FETCH_REVERSE`, `FETCH_UNKNOWN` | No universal guarantee that all directions work for all types | `rs.getFetchDirection()`, test behavior when needed |
+| Fetch size | **Hinted** number of rows per data-fetch batch | Execution capability decided by driver | `rs.getFetchSize()` and measure actual fetching |
 
-Một số tài liệu hoặc cấu hình gọi chung là *requested settings* và *effective settings*. Ở JDBC, không có một object chuẩn duy nhất chứa tất cả các thuộc tính được cấp; phải xem **đúng cấp** của từng API.
+Some documentation or configs refer to these broadly as *requested settings* and *effective settings*. In JDBC, no single standard object holds every granted attribute; you must inspect the **right API level** for each.
 
-**Nguyên tắc quan trọng:** `DatabaseMetaData` chỉ cho biết khả năng **nói chung** của driver/DBMS. Một tổ hợp được công bố là hỗ trợ vẫn có thể không phù hợp với **một truy vấn SQL cụ thể**. Cách kiểm chứng cuối cùng là kiểm tra `ResultSet` thật, đồng thời xử lý ngoại lệ và cảnh báo.
+**Key principle:** `DatabaseMetaData` tells you only the **general** capabilities of the driver/DBMS. A combination advertised as supported may still be incompatible with a **specific SQL query**. The final verification is inspecting the real `ResultSet`, while handling exceptions and warnings.
 
-## 2. Type, concurrency và holdability có ý nghĩa gì?
+## 2. What Do Type, Concurrency, and Holdability Mean?
 
-### 2.1. Type: khả năng di chuyển và mức độ nhạy dữ liệu
+### 2.1. Type: Movement Capability and Data Sensitivity
 
-JDBC có ba kiểu `ResultSet` cơ bản:
+JDBC has three basic `ResultSet` types:
 
-| Hằng | Di chuyển con trỏ | Đặc tính |
+| Constant | Cursor movement | Characteristics |
 |---|---|---|
-| `ResultSet.TYPE_FORWARD_ONLY` | Chủ yếu gọi `next()` để duyệt một chiều | Không bảo đảm `previous()`, `absolute()`, `first()` |
-| `ResultSet.TYPE_SCROLL_INSENSITIVE` | Có thể di chuyển tiến/lùi và đến vị trí cụ thể | Thông thường không phản ánh thay đổi từ transaction khác sau khi tạo result set |
-| `ResultSet.TYPE_SCROLL_SENSITIVE` | Có thể di chuyển tiến/lùi | Có khả năng phản ánh một số thay đổi của dữ liệu nền; mức độ thực tế phụ thuộc DBMS/driver/isolation |
+| `ResultSet.TYPE_FORWARD_ONLY` | Primarily calls `next()` for one-way traversal | Does not guarantee `previous()`, `absolute()`, `first()` |
+| `ResultSet.TYPE_SCROLL_INSENSITIVE` | Can move forward/backward and to specific positions | Generally does not reflect changes from other transactions after the result set is created |
+| `ResultSet.TYPE_SCROLL_SENSITIVE` | Can move forward/backward | Can reflect some underlying data changes; actual extent depends on DBMS/driver/isolation |
 
-Không được suy rằng `TYPE_SCROLL_INSENSITIVE` là một bản sao dữ liệu bất biến trong mọi điều kiện transaction. Tương tự, `TYPE_SCROLL_SENSITIVE` không có nghĩa mọi thay đổi từ một kết nối khác sẽ ngay lập tức hiện lên trong Java; snapshot, khóa, caching và cách driver fetch dữ liệu vẫn có vai trò.
+Do not assume `TYPE_SCROLL_INSENSITIVE` is an immutable copy of data under all transaction conditions. Similarly, `TYPE_SCROLL_SENSITIVE` does not mean every change from another connection appears instantly in Java; snapshots, locks, caching, and how the driver fetches data still play a role.
 
-### 2.2. Concurrency: chỉ đọc hay có thể cập nhật qua `ResultSet`
+### 2.2. Concurrency: Read-Only vs. Updatable Through `ResultSet`
 
-- `ResultSet.CONCUR_READ_ONLY`: đọc hàng, không dùng API cập nhật hàng của `ResultSet`.
-- `ResultSet.CONCUR_UPDATABLE`: driver có thể cho phép `updateXxx(...)`, `updateRow()`, `insertRow()` và `deleteRow()` trên result set phù hợp.
+- `ResultSet.CONCUR_READ_ONLY`: read rows; do not use `ResultSet` row-update APIs.
+- `ResultSet.CONCUR_UPDATABLE`: the driver may allow `updateXxx(...)`, `updateRow()`, `insertRow()`, and `deleteRow()` on eligible result sets.
 
-**Concurrency ở đây không phải thread-safety** và cũng không phải mức cô lập giao dịch. `CONCUR_UPDATABLE` không ngăn *lost update* trong mọi trường hợp và không thay thế optimistic locking hay `Connection.setTransactionIsolation(...)`.
+**Concurrency here is neither thread-safety** nor transaction isolation level. `CONCUR_UPDATABLE` does not prevent *lost updates* in all situations and does not replace optimistic locking or `Connection.setTransactionIsolation(...)`.
 
-### 2.3. Holdability: ảnh hưởng của `commit()` đến cursor
+### 2.3. Holdability: Effect of `commit()` on the Cursor
 
-Hai hằng:
+Two constants:
 
-- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: yêu cầu giữ cursor mở sau commit.
-- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: yêu cầu đóng cursor khi commit.
+- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: requests keeping the cursor open after commit.
+- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: requests closing the cursor on commit.
 
-Đây là thuộc tính tách biệt với type/concurrency. Driver có thể có giới hạn khi kết hợp holdability với server-side cursor, scrollability hoặc updatability. Dù báo hỗ trợ, ứng dụng vẫn phải kiểm thử vòng đời cursor sau commit trong hoàn cảnh cụ thể.
+This is separate from type/concurrency. Drivers may impose limits when combining holdability with server-side cursors, scrollability, or updatability. Even when reported as supported, the application must still test cursor lifecycle after commit under its specific conditions.
 
-Chú ý **`Connection.getHoldability()` là giá trị mặc định hiện tại của connection**, không đương nhiên là thuộc tính của mọi `ResultSet` được tạo bằng overload có tham số holdability riêng.
+Note that **`Connection.getHoldability()` is the connection's current default**, not necessarily the property of every `ResultSet` created with an overload specifying a custom holdability parameter.
 
-## 3. Cách yêu cầu cấu hình khi tạo statement
+## 3. Requesting Configuration When Creating a Statement
 
 ### 3.1. `Statement`
 
-`Connection.createStatement(...)` có các overload:
+`Connection.createStatement(...)` has overloads:
 
 ```java
-// Dùng mặc định của driver/connection:
+// Uses driver/connection defaults:
 Statement basic = connection.createStatement();
 
-// Yêu cầu type + concurrency:
+// Requests type + concurrency:
 Statement scrollReadOnly = connection.createStatement(
         ResultSet.TYPE_SCROLL_INSENSITIVE,
         ResultSet.CONCUR_READ_ONLY);
 
-// Yêu cầu type + concurrency + holdability:
+// Requests type + concurrency + holdability:
 Statement scrollUpdatable = connection.createStatement(
         ResultSet.TYPE_SCROLL_INSENSITIVE,
         ResultSet.CONCUR_UPDATABLE,
         ResultSet.CLOSE_CURSORS_AT_COMMIT);
 ```
 
-Các dòng trên chỉ minh họa chữ ký API. Trong ứng dụng, hãy **đóng từng `Statement`** bằng `try-with-resources`; không sao chép đoạn trên để giữ ba statement mở cùng lúc.
+These lines illustrate API signatures only. In real applications, **close each `Statement`** with `try-with-resources`; do not copy this snippet to keep three statements open simultaneously.
 
 ### 3.2. `PreparedStatement`
 
-Khi SQL có tham số, vẫn nên ưu tiên `PreparedStatement`:
+When SQL has parameters, still prefer `PreparedStatement`:
 
 ```java
 String sql = "SELECT id, status FROM inventory_items WHERE id >= ?";
@@ -100,16 +100,16 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.setLong(1, 10L);
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Đọc cấu hình thực tế và xử lý dữ liệu ở đây.
+        // Inspect actual configuration and process data here.
     }
 }
 ```
 
-Các overload cấu hình này không làm mất lợi ích tham số hóa. Giá trị `10L` được truyền bằng `setLong(...)`, không được nối thẳng vào chuỗi SQL.
+These configuration overloads do not sacrifice parameterization benefits. The value `10L` is passed with `setLong(...)`, never concatenated directly into the SQL string.
 
 ### 3.3. `CallableStatement`
 
-`Connection.prepareCall(...)` cũng có các overload nhận type, concurrency và holdability:
+`Connection.prepareCall(...)` also provides overloads accepting type, concurrency, and holdability:
 
 ```java
 CallableStatement call = connection.prepareCall(
@@ -119,11 +119,11 @@ CallableStatement call = connection.prepareCall(
         ResultSet.CLOSE_CURSORS_AT_COMMIT);
 ```
 
-Nhưng với stored procedure, driver có thể xử lý *result set trực tiếp* và *cursor được trả qua tham số OUT* theo những cơ chế khác nhau. Yêu cầu cho `CallableStatement` **không phải cam kết rằng mọi REF_CURSOR OUT** cũng có đúng các thuộc tính ấy. Phải kiểm tra từng `ResultSet` được trả ra.
+However, with stored procedures, a driver may handle *direct result sets* and *cursors returned via OUT parameters* through different mechanisms. Requesting these settings on `CallableStatement` **does not promise that every OUT REF_CURSOR** carries those exact attributes. Inspect each returned `ResultSet` individually.
 
-## 4. Kiểm tra hỗ trợ trước khi tạo statement
+## 4. Checking Support Before Creating a Statement
 
-Một bước *preflight* hữu ích là gọi `DatabaseMetaData` trên **đúng connection của ứng dụng**:
+A useful *preflight* step is querying `DatabaseMetaData` on the **application's actual connection**:
 
 ```java
 import javax.sql.DataSource;
@@ -165,47 +165,47 @@ public final class ResultSetCapabilityCheck {
 }
 ```
 
-Cần đọc đúng ý nghĩa của các giá trị:
+Interpret the values accurately:
 
-- `supportsResultSetType(type)`: khả năng tổng quát cho loại result set.
-- `supportsResultSetConcurrency(type, concurrency)`: khả năng tổng quát của **tổ hợp**, không chỉ concurrency riêng lẻ.
-- `supportsResultSetHoldability(holdability)`: mức hỗ trợ chính sách giữ cursor.
-- `getResultSetHoldability()` của `DatabaseMetaData` và `getHoldability()` của `Connection`: thông tin **mặc định**, không phản ánh một yêu cầu override của statement.
-- Ba kết quả hỗ trợ `true` **không bảo đảm** mọi kết hợp ba thuộc tính đều khả dụng cho mọi câu SQL. Vì JDBC cung cấp phép kiểm tra riêng, cần xử lý trường hợp kết hợp cụ thể bị từ chối lúc tạo hoặc thực thi.
+- `supportsResultSetType(type)`: general capability for the result set type.
+- `supportsResultSetConcurrency(type, concurrency)`: general capability for the **combination**, not concurrency in isolation.
+- `supportsResultSetHoldability(holdability)`: support level for the cursor-holding policy.
+- `getResultSetHoldability()` on `DatabaseMetaData` and `getHoldability()` on `Connection`: **default** information, not reflecting a statement-level override request.
+- Three `true` support results **do not guarantee** every three-attribute combination works for every SQL statement. Because JDBC exposes separate checks, handle cases where a specific combination is rejected at creation or execution time.
 
-Nếu driver báo `false`, ứng dụng nên chọn cấu hình khác hoặc từ chối tính năng. Nếu driver báo `true`, hãy tiếp tục đo **kết quả thực tế**, không coi như đã xác minh xong.
+If the driver returns `false`, the application should pick another configuration or reject the feature. If the driver returns `true`, proceed to measure the **actual result**, rather than considering verification complete.
 
-## 5. Đối chiếu ba cấp: yêu cầu, statement và result set
+## 5. Comparing Three Levels: Request, Statement, and ResultSet
 
-Sau khi `createStatement(...)` hoặc `prepareStatement(...)` thành công, có thể kiểm tra thuộc tính statement:
+Once `createStatement(...)` or `prepareStatement(...)` succeeds, you can inspect statement properties:
 
 - `statement.getResultSetType()`;
 - `statement.getResultSetConcurrency()`;
 - `statement.getResultSetHoldability()`.
 
-Sau khi chạy `executeQuery()`, hãy kiểm tra ngay trên result set:
+After running `executeQuery()`, inspect directly on the result set:
 
 - `rs.getType()`;
 - `rs.getConcurrency()`;
 - `rs.getHoldability()`.
 
-Ví dụ quan trọng là **không gộp hai nhóm getter này thành một**. `Statement` cho biết trạng thái/cấu hình mà driver gắn cho statement; `ResultSet` mô tả chính đối tượng kết quả tạo bởi SQL đó.
+An important point is **not to conflate these two groups of getters**. `Statement` reports the state/configuration the driver assigned to the statement; `ResultSet` describes the actual result object produced for that SQL query.
 
-| Cấp | Thời điểm | Điều có thể kết luận |
+| Level | Timing | What can be concluded |
 |---|---|---|
-| Biến `requestedType`, `requestedConcurrency`, `requestedHoldability` | Trước khi tạo statement | Ứng dụng **muốn gì** |
-| `DatabaseMetaData` | Trước khi thực thi | Driver/DBMS **báo có thể hỗ trợ gì nói chung** |
-| `Statement.getResultSet...()` | Sau khi tạo statement | Statement **đang có thuộc tính gì** theo driver |
-| `ResultSet.getType()/getConcurrency()/getHoldability()` | Sau `executeQuery()` | Result set **thực tế được cấp thuộc tính gì** |
-| Thực nghiệm `previous()`, `updateRow()`, commit | Khi cần khẳng định hành vi đặc biệt | Hành vi **thực tế trong ngữ cảnh SQL/isolation/driver** |
+| Variables `requestedType`, `requestedConcurrency`, `requestedHoldability` | Before creating statement | What the application **wants** |
+| `DatabaseMetaData` | Before execution | What the driver/DBMS **reports supporting in general** |
+| `Statement.getResultSet...()` | After creating statement | What attributes the statement **currently has** per the driver |
+| `ResultSet.getType()/getConcurrency()/getHoldability()` | After `executeQuery()` | What attributes the result set **was actually granted** |
+| Empirical test (`previous()`, `updateRow()`, commit) | When verifying special behavior | **Actual** behavior in the SQL/isolation/driver context |
 
-Một số driver có thể **hạ cấp (downgrade)** type hoặc concurrency; một số khác ném `SQLFeatureNotSupportedException` hay `SQLException`. Không viết code dựa trên giả định “nếu tạo statement thành công thì mọi thuộc tính đều đúng”.
+Some drivers may **downgrade** type or concurrency; others throw `SQLFeatureNotSupportedException` or `SQLException`. Never write code assuming "if statement creation succeeds, all properties match."
 
-## 6. Ví dụ hoàn chỉnh: kiểm tra nghiêm ngặt cấu hình thực tế
+## 6. Complete Example: Strictly Verifying Actual Configuration
 
-Giả sử ta cần **đọc kết quả có thể cuộn**, không cập nhật hàng qua `ResultSet`, và muốn cursor bị đóng khi commit. Yêu cầu của tính năng là **bắt buộc**: nếu driver không cấp đúng, service phải báo lỗi có ý nghĩa thay vì tự chạy sai.
+Suppose we need to **read scrollable results**, without updating rows via `ResultSet`, and want the cursor closed on commit. This feature requirement is **mandatory**: if the driver does not grant the exact configuration, the service must throw a meaningful error rather than silently misbehaving.
 
-Bảng ví dụ (SQL chung, có thể cần chỉnh kiểu dữ liệu theo DBMS):
+Sample table (generic SQL; data types may need DBMS adjustments):
 
 ```sql
 CREATE TABLE inventory_items (
@@ -220,7 +220,7 @@ VALUES (1, 'A-100', 'NEW'),
        (3, 'B-300', 'NEW');
 ```
 
-Mã Java sau lưu **giá trị đã yêu cầu** trong các biến, đọc thuộc tính statement/result set rồi kiểm tra khớp:
+The Java code below saves **requested values** in variables, reads statement/result set attributes, and checks for exact matches:
 
 ```java
 import javax.sql.DataSource;
@@ -258,7 +258,7 @@ public final class VerifiedScrollableQuery {
                             requestedHoldability)) {
 
                 throw new SQLFeatureNotSupportedException(
-                        "Driver không công bố hỗ trợ cấu hình yêu cầu");
+                        "Driver does not advertise support for requested configuration");
             }
 
             try (PreparedStatement ps = connection.prepareStatement(
@@ -296,10 +296,10 @@ public final class VerifiedScrollableQuery {
                             || actualHoldability != requestedHoldability) {
 
                         throw new SQLFeatureNotSupportedException(
-                                "ResultSet thực tế không đúng cấu hình yêu cầu");
+                                "Actual ResultSet does not match requested configuration");
                     }
 
-                    // Chỉ gọi thao tác cuộn sau khi đã xác minh type.
+                    // Call scrolling methods only after verifying type.
                     if (rs.first()) {
                         System.out.println("First: "
                                 + rs.getString("sku"));
@@ -329,52 +329,52 @@ public final class VerifiedScrollableQuery {
 }
 ```
 
-Đặt mã trong `VerifiedScrollableQuery.java`, cung cấp `DataSource` hợp lệ và gọi:
+Place this code in `VerifiedScrollableQuery.java`, supply a valid `DataSource`, and call:
 
 ```java
 VerifiedScrollableQuery.printFirstAndLast(dataSource);
 ```
 
-Với ba hàng mẫu, nếu driver hỗ trợ đúng, kết quả dữ liệu là `First: A-100` và `Last: B-300`.
+With the three sample rows, if the driver supports it properly, the data output is `First: A-100` and `Last: B-300`.
 
-**Điểm cần nhớ trong ví dụ:**
+**Points to remember in this example:**
 
-1. `supportsResultSet...` chỉ là kiểm tra tổng quát, không phải bằng chứng cuối.
-2. Truy vấn có `ORDER BY id` để khái niệm hàng đầu và cuối ổn định.
-3. So sánh dùng hằng chuẩn JDBC, không dùng giá trị số viết cứng; các hằng là mã API, không phải mã thứ tự ưu tiên.
-4. Cảnh báo được ghi lại cho chẩn đoán, nhưng quyết định hợp lệ dựa trên thuộc tính `ResultSet` **thật**.
-5. Khi cấu hình không đủ, chương trình dừng trước khi gọi `first()` hoặc `last()` và `try-with-resources` đóng kết quả/statement/connection.
-6. Không có `setAutoCommit(false)` vì ví dụ chỉ đọc kết quả trong cùng một phạm vi tài nguyên và **không thử giữ cursor qua commit**. Khi cần kiểm thử holdability tại runtime, phải tổ chức transaction phù hợp.
+1. `supportsResultSet...` is only a general check, not final proof.
+2. The query uses `ORDER BY id` so first and last row concepts are stable.
+3. Comparisons use standard JDBC constants, not hardcoded numbers; the constants are API codes, not priority ordering numbers.
+4. Warnings are logged for diagnostics, yet validity decisions rely on the **actual** `ResultSet` attributes.
+5. When configuration is insufficient, the program stops before calling `first()` or `last()`, and `try-with-resources` closes the result set, statement, and connection.
+6. There is no `setAutoCommit(false)` because the example only reads results within one resource scope and **does not test holding cursors across commit**. When testing holdability at runtime, set up proper transactions.
 
-Một số driver không trả được `rs.getHoldability()` hoặc không hỗ trợ chính xác overload này; lúc đó việc ném `SQLFeatureNotSupportedException` hay `SQLException` là kết quả cần xử lý, không nên lặng lẽ bỏ bước xác minh nếu holdability là yêu cầu bắt buộc.
+Some drivers do not return `rs.getHoldability()` or do not support this exact overload; in that case, throwing `SQLFeatureNotSupportedException` or `SQLException` is an outcome to handle rather than silently skipping verification when holdability is a strict requirement.
 
-## 7. Nếu cấu hình được cấp khác cấu hình yêu cầu
+## 7. When Granted Configuration Differs from Requested Configuration
 
-Có ba chiến lược hợp lệ tùy nghiệp vụ:
+There are three valid strategies depending on business needs:
 
-### 7.1. Fail fast: tính năng bắt buộc
+### 7.1. Fail Fast: Mandatory Feature
 
-Nếu UI cần thao tác `previous()` hoặc chương trình cần cập nhật qua `ResultSet`, không thể giả vờ hoạt động khi driver chỉ cấp `TYPE_FORWARD_ONLY` hay `CONCUR_READ_ONLY`.
+If the UI requires `previous()` or the program must update through `ResultSet`, it cannot pretend to work when the driver grants only `TYPE_FORWARD_ONLY` or `CONCUR_READ_ONLY`.
 
-Mẫu kiểm tra:
+Verification pattern:
 
 ```java
 if (rs.getType() == ResultSet.TYPE_FORWARD_ONLY) {
     throw new SQLFeatureNotSupportedException(
-            "ResultSet không hỗ trợ duyệt ngược");
+            "ResultSet does not support backward scrolling");
 }
 
 if (rs.getConcurrency() != ResultSet.CONCUR_UPDATABLE) {
     throw new SQLFeatureNotSupportedException(
-            "ResultSet không hỗ trợ cập nhật hàng");
+            "ResultSet does not support row updates");
 }
 ```
 
-Đây là các kiểm tra độc lập minh họa, không phải câu lệnh phải dùng đồng thời cho mọi query. Chỉ kiểm tra thuộc tính mà nghiệp vụ thật sự cần. Không nhất thiết đòi `TYPE_SCROLL_SENSITIVE` khi `TYPE_SCROLL_INSENSITIVE` đã đủ cho chức năng.
+These are independent illustrative checks, not checks that must be combined on every query. Verify only the properties the business workflow actually needs. There is no need to demand `TYPE_SCROLL_SENSITIVE` when `TYPE_SCROLL_INSENSITIVE` suffices.
 
-### 7.2. Fallback: dùng khả năng đơn giản hơn
+### 7.2. Fallback: Use Simpler Capabilities
 
-Nếu ứng dụng chỉ cần đọc dữ liệu nhưng có thể tự lưu danh sách trong memory, hãy chuyển sang `TYPE_FORWARD_ONLY` và `CONCUR_READ_ONLY` khi scrollable không khả dụng:
+If the application only needs to read data and can store a small list in memory, fall back to `TYPE_FORWARD_ONLY` and `CONCUR_READ_ONLY` when scrolling is unavailable:
 
 ```java
 import java.util.ArrayList;
@@ -391,26 +391,26 @@ try (PreparedStatement ps = connection.prepareStatement(
     }
 }
 
-// Đã đóng ResultSet; giờ có thể truy cập phần tử theo index:
+// ResultSet is already closed; elements can now be accessed by index:
 if (!skus.isEmpty()) {
     String lastSku = skus.get(skus.size() - 1);
     System.out.println(lastSku);
 }
 ```
 
-Đây là fallback phù hợp **khi tập dữ liệu nhỏ và việc materialize được phép**. Với hàng triệu bản ghi, không nên đưa tất cả vào `ArrayList` chỉ để giả lập `last()`; cân nhắc truy vấn sắp xếp/phân trang trên database.
+This fallback is suitable **when the dataset is small and materialization is acceptable**. For millions of records, do not load everything into an `ArrayList` just to simulate `last()`; consider database-side sorting/pagination queries instead.
 
-Nếu tính năng yêu cầu cập nhật dữ liệu nhưng `ResultSet` chỉ đọc, fallback đáng tin cậy thường là `PreparedStatement` với `UPDATE ... WHERE ...`, kiểm tra số hàng bị ảnh hưởng và bảo vệ đồng thời bằng version/điều kiện nghiệp vụ khi cần.
+If the feature needs to update data while the `ResultSet` is read-only, a reliable fallback is usually a `PreparedStatement` with `UPDATE ... WHERE ...`, checking the affected row count and protecting concurrency via version/business conditions when needed.
 
-### 7.3. Từ chối tính năng hoặc cấu hình môi trường khác
+### 7.3. Reject the Feature or Reconfigure the Environment
 
-Nếu việc giữ cursor qua commit, scroll-sensitive hay cập nhật cursor là một phần **hợp đồng nghiệp vụ**, nên báo rõ driver/DBMS không hỗ trợ thay vì ngầm giảm chất lượng. Có thể chọn driver khác hoặc thay kiến trúc truy cập dữ liệu, nhưng phải kiểm chứng trên môi trường triển khai.
+If holding cursors across commit, scroll-sensitivity, or cursor updates are part of a **business contract**, report clearly that the driver/DBMS lacks support instead of silently degrading quality. You may switch drivers or redesign data access architecture, provided it is verified in the deployment environment.
 
-Không nên thay đổi ngầm isolation level, auto-commit hay các tùy chọn driver để “ép” hỗ trợ một tính năng nếu không hiểu tác động đến transaction đang hoạt động.
+Do not silently alter isolation levels, auto-commit, or driver flags to "force" support for a feature without understanding the impact on active transactions.
 
-## 8. Ví dụ thứ hai: yêu cầu `CONCUR_UPDATABLE` nhưng query không phù hợp
+## 8. Second Example: Requesting `CONCUR_UPDATABLE` for an Ineligible Query
 
-Một `DatabaseMetaData` có thể trả `true` cho:
+`DatabaseMetaData` may return `true` for:
 
 ```java
 boolean supported =
@@ -419,7 +419,7 @@ boolean supported =
                 ResultSet.CONCUR_UPDATABLE);
 ```
 
-Tuy nhiên, thử truy vấn tổng hợp:
+However, try an aggregate query:
 
 ```sql
 SELECT status, COUNT(*) AS item_count
@@ -427,9 +427,9 @@ FROM inventory_items
 GROUP BY status
 ```
 
-Tập kết quả này **không chỉ rõ mỗi hàng tương ứng một hàng đơn của bảng gốc**. Driver có thể không tạo được updatable result set cho query đó, dù có thể tạo cho câu `SELECT id, status FROM inventory_items`.
+This result set **does not uniquely map each row to a single row of the base table**. The driver may be unable to produce an updatable result set for that query, even though it can for `SELECT id, status FROM inventory_items`.
 
-Tạo statement:
+Create the statement:
 
 ```java
 try (Statement statement = connection.createStatement(
@@ -443,16 +443,16 @@ try (Statement statement = connection.createStatement(
 
     if (actualConcurrency != ResultSet.CONCUR_UPDATABLE) {
         System.out.println(
-                "Query aggregate chỉ cung cấp ResultSet read-only");
+                "Aggregate query only provides a read-only ResultSet");
     }
 }
 ```
 
-Với một số driver, ngay bước `executeQuery()` có thể ném `SQLException` thay vì trả result set đã downgrade. Hai hành vi cần được xử lý. Không dùng `rs.updateRow()` trên tập tổng hợp như thể đang sửa một hàng bảng nền.
+With some drivers, `executeQuery()` itself throws `SQLException` instead of returning a downgraded result set. Both behaviors must be handled. Never call `rs.updateRow()` on an aggregate result as if editing a base-table row.
 
-Những dạng truy vấn thường hạn chế khả năng update qua cursor còn có `JOIN`, `DISTINCT`, `UNION`, `GROUP BY`, các hàm tổng hợp, một số view và truy vấn không có khóa định danh hàng cần sửa. **Danh sách chính xác phụ thuộc DBMS/driver**, không chỉ vào JDBC.
+Other query forms that commonly restrict cursor updates include `JOIN`, `DISTINCT`, `UNION`, `GROUP BY`, aggregate functions, some views, and queries lacking a row-identifying key. **The exact list depends on the DBMS/driver**, not just JDBC.
 
-### Đường thay thế bằng `UPDATE` tham số hóa
+### Alternative Using Parameterized `UPDATE`
 
 ```java
 String sql = "UPDATE inventory_items " +
@@ -465,16 +465,16 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     int updated = ps.executeUpdate();
     if (updated != 1) {
         throw new SQLException(
-                "Không cập nhật đúng một hàng inventory_items");
+                "Did not update exactly one inventory_items row");
     }
 }
 ```
 
-Nếu thao tác thuộc transaction nhiều bước, sử dụng `Connection` chung với `setAutoCommit(false)`, `commit()` và `rollback()` rõ ràng. Khả năng cập nhật qua câu SQL tham số hóa **không phụ thuộc** việc result set có `CONCUR_UPDATABLE` hay không.
+If the operation is part of a multi-step transaction, share the `Connection` with explicit `setAutoCommit(false)`, `commit()`, and `rollback()`. Updating via parameterized SQL **does not depend** on whether a result set supports `CONCUR_UPDATABLE`.
 
-## 9. Các getter của Statement không thay cho getter của ResultSet
+## 9. Statement Getters Do Not Replace ResultSet Getters
 
-Đây là một nguồn lỗi tinh vi trong code:
+This is a subtle source of bugs in code:
 
 ```java
 Statement statement = connection.createStatement(
@@ -485,7 +485,7 @@ int typeAtStatement = statement.getResultSetType();
 int concurrencyAtStatement = statement.getResultSetConcurrency();
 ```
 
-Nếu hai getter trả đúng điều yêu cầu, ta **vẫn chưa kiểm tra một `SELECT` cụ thể**. Chỉ sau khi gọi `executeQuery(sql)` mới có đối tượng `ResultSet` và getter tương ứng:
+Even if both getters return what was requested, you **still have not tested a specific `SELECT`**. Only after calling `executeQuery(sql)` do you have the `ResultSet` object and its getters:
 
 ```java
 try (ResultSet rs = statement.executeQuery(sql)) {
@@ -497,13 +497,13 @@ try (ResultSet rs = statement.executeQuery(sql)) {
 }
 ```
 
-Hai đoạn là minh họa trong phạm vi `connection` và `sql` đã khai báo; cần đóng `statement` ở scope phù hợp. Một số driver ghi nhận downgrade ở statement, một số phản ánh rõ hơn ở result set cụ thể. **Không bỏ qua kết quả `rs.getConcurrency()` nếu chuẩn bị gọi `updateRow()`.**
+Both snippets are illustrative within an already declared `connection` and `sql`; remember to close `statement` in an appropriate scope. Some drivers record downgrades on the statement, while others reflect them more accurately on the specific result set. **Do not skip checking `rs.getConcurrency()` if you intend to call `updateRow()`.**
 
-Tương tự, `getHoldability()` trên `Connection` là giá trị mặc định và có thể khác `statement.getResultSetHoldability()` hoặc `rs.getHoldability()` khi chương trình dùng overload ba tham số.
+Similarly, `getHoldability()` on `Connection` is the default and may differ from `statement.getResultSetHoldability()` or `rs.getHoldability()` when using the three-argument overload.
 
-## 10. Fetch size và fetch direction: giá trị đọc lại vẫn chỉ là gợi ý
+## 10. Fetch Size and Fetch Direction: Read-Back Values Are Still Hints
 
-Ngoài các thuộc tính type/concurrency/holdability, JDBC còn cho đặt **fetch hints**:
+Beyond type/concurrency/holdability, JDBC allows setting **fetch hints**:
 
 ```java
 try (Statement statement = connection.createStatement(
@@ -527,33 +527,33 @@ try (Statement statement = connection.createStatement(
                 + rs.getFetchSize());
 
         while (rs.next()) {
-            // Duyệt dữ liệu tuần tự.
+            // Iterate sequentially.
         }
     }
 }
 ```
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `setFetchSize(200)` là **gợi ý** cho driver về số hàng mong muốn mỗi đợt lấy dữ liệu; không phải yêu cầu kết quả chỉ có tối đa 200 hàng.
-- `getFetchSize() == 200` chỉ cho biết giá trị gợi ý đang được báo lại; **không chứng minh driver phát đúng từng lệnh fetch 200 hàng**.
-- `FETCH_FORWARD`, `FETCH_REVERSE` và `FETCH_UNKNOWN` là các gợi ý hướng lấy dữ liệu. Driver có thể từ chối hoặc bỏ qua một số hướng tùy kiểu result set.
-- `Statement.setMaxRows(n)` là một điều khiển khác: nó giới hạn số hàng tối đa một `ResultSet` từ statement được phép chứa theo hợp đồng JDBC, không phải fetch size.
-- Tốc độ và mức dùng memory có thể chịu ảnh hưởng của auto-commit, cursor server, phương thức fetch và các tùy chọn đặc thù driver. Phải đo trên môi trường thật.
+- `setFetchSize(200)` is a **hint** to the driver for the desired number of rows per fetch batch; it does not limit the total result to 200 rows.
+- `getFetchSize() == 200` only reports the currently configured hint value; **it does not prove the driver issues fetches of 200 rows each**.
+- `FETCH_FORWARD`, `FETCH_REVERSE`, and `FETCH_UNKNOWN` are fetch-direction hints. Drivers may reject or ignore certain directions depending on result set type.
+- `Statement.setMaxRows(n)` is a different control: it caps the maximum number of rows a `ResultSet` from the statement may contain per the JDBC contract, not the fetch size.
+- Speed and memory usage can be affected by auto-commit, server-side cursors, fetch protocols, and driver-specific options. Measure in the real environment.
 
-Vì vậy cần tách **“getter trả đúng giá trị cấu hình”** khỏi **“hành vi performance đã được xác minh”**. Với yêu cầu streaming lượng dữ liệu lớn, không chỉ kiểm tra `getFetchSize()` rồi kết luận tối ưu; cần benchmark bộ nhớ, số round trip và tổng thời gian truy vấn.
+Therefore, separate **"getters return the configured value"** from **"performance behavior has been verified."** When streaming large datasets, do not check `getFetchSize()` alone and assume it is optimal; benchmark memory, round-trips, and total query time.
 
-## 11. Kiểm chứng holdability bằng transaction thật
+## 11. Verifying Holdability with a Real Transaction
 
-Giả sử một tính năng muốn duyệt `ResultSet` **sau khi commit** một transaction trên cùng connection. Nếu chỉ gọi:
+Suppose a feature wants to iterate a `ResultSet` **after committing** a transaction on the same connection. If you only call:
 
 ```java
 int configured = rs.getHoldability();
 ```
 
-và thấy `HOLD_CURSORS_OVER_COMMIT`, ứng dụng mới biết **thuộc tính được báo của result set**. Để chắc chắn cursor còn có thể hoạt động trong kịch bản sử dụng, cần thử nghiệm có commit thực tế.
+and see `HOLD_CURSORS_OVER_COMMIT`, the application only knows the **reported attribute of the result set**. To confirm the cursor still works in the target scenario, test with an actual commit.
 
-Ý tưởng kiểm thử trong **môi trường test**:
+Test idea in a **test environment**:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -570,14 +570,14 @@ try (Connection connection = dataSource.getConnection()) {
             if (rs.getHoldability()
                     != ResultSet.HOLD_CURSORS_OVER_COMMIT) {
                 throw new SQLFeatureNotSupportedException(
-                        "Driver không cấp holdability mong muốn");
+                        "Driver did not grant desired holdability");
             }
 
-            rs.next();         // Đọc thử trước commit.
+            rs.next();         // Test reading before commit.
             connection.commit();
 
-            // Kiểm tra sau commit; nếu driver đóng cursor,
-            // next() có thể ném SQLException.
+            // Check after commit; if driver closes cursor,
+            // next() may throw SQLException.
             System.out.println("Closed after commit: "
                     + rs.isClosed());
             if (!rs.isClosed()) {
@@ -595,19 +595,19 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn trên giả định đã import `java.sql.*` và có `DataSource dataSource`. Đây là **thử nghiệm hành vi**, không phải một mẫu nghiệp vụ nên duy trì cursor qua nhiều commit trong mọi hệ thống. Mỗi DBMS/driver có thể có quy tắc riêng về cursor, snapshot và transaction; hãy kiểm tra dữ liệu lớn, thời gian giữ cursor và rò rỉ tài nguyên.
+This snippet assumes `java.sql.*` is imported and `DataSource dataSource` is present. This is a **behavioral experiment**, not a business pattern for keeping cursors open across many commits in every system. Each DBMS/driver may have its own rules for cursors, snapshots, and transactions; test with large data, cursor hold times, and resource leak checks.
 
-**Không suy** rằng `TYPE_SCROLL_INSENSITIVE` hoặc `CONCUR_READ_ONLY` tự làm cursor sống qua commit. Holdability là thuộc tính riêng; thành công của overload tạo statement cũng không tự bảo đảm cursor mở sau commit.
+**Do not infer** that `TYPE_SCROLL_INSENSITIVE` or `CONCUR_READ_ONLY` automatically makes a cursor survive commit. Holdability is a separate property; calling the statement-creation overload successfully also does not guarantee the cursor remains open after commit.
 
-## 12. Kiểm tra SQLWarning và SQLException khi bị hạ cấp
+## 12. Inspecting SQLWarning and SQLException on Downgrade
 
-Nếu driver không thể cung cấp đúng type/concurrency, ứng dụng có thể gặp:
+If the driver cannot grant the exact type/concurrency, the application may encounter:
 
-- `SQLFeatureNotSupportedException`, một nhánh của `SQLException`, khi driver không hỗ trợ tính năng được gọi.
-- Một `SQLException` khác khi câu SQL hoặc cấu hình khiến kết quả không khả dụng.
-- Một result set có tính năng hạn chế hơn và, tùy driver, **`SQLWarning`** giải thích sự hạ cấp.
+- `SQLFeatureNotSupportedException`, a subclass of `SQLException`, when the driver does not support the invoked feature.
+- Another `SQLException` when the SQL query or configuration makes the result invalid.
+- A result set with reduced capabilities and, depending on the driver, an **`SQLWarning`** explaining the downgrade.
 
-Có thể ghi chẩn đoán:
+You can log diagnostics:
 
 ```java
 import java.sql.SQLException;
@@ -639,26 +639,26 @@ public static void logSqlFailure(SQLException error) {
 }
 ```
 
-Những hàm tiện ích này không thay thế xử lý transaction. Với một truy vấn có cập nhật, khi `SQLException` xảy ra và ứng dụng đang dùng `autoCommit=false`, phải kết thúc transaction an toàn qua `rollback()` (nếu cần) trước khi bỏ connection.
+These utility methods do not replace transaction handling. For an updating workflow, when `SQLException` occurs while `autoCommit=false`, end the transaction safely via `rollback()` (if appropriate) before releasing the connection.
 
-**Một cảnh báo rỗng không chứng minh tính năng được cấp đầy đủ**. Phải đọc thuộc tính thực tế và thực nghiệm hành vi đúng nhu cầu. Ngược lại, khi driver trả exception, không được giả định driver đã tự cung cấp phương án thay thế; cần bắt lỗi và chọn đường xử lý khác rõ ràng.
+**An empty warning list does not prove the full feature was granted.** Read the actual attributes and test the required behavior empirically. Conversely, when a driver throws an exception, do not assume the driver automatically provided an alternative; catch the error and choose an explicit fallback path.
 
-## 13. Vì sao kết quả khác nhau giữa những môi trường?
+## 13. Why Do Results Differ Across Environments?
 
-Nhiều lý do có thể khiến code cùng yêu cầu nhưng thuộc tính thực tế khác nhau:
+Several reasons can cause identical request code to receive different actual properties:
 
-| Nguyên nhân | Biểu hiện | Cách kiểm tra |
+| Cause | Symptom | How to check |
 |---|---|---|
-| Phiên bản JDBC driver khác | Chỗ hỗ trợ scroll ở môi trường này nhưng không ở môi trường kia | Ghi `DatabaseMetaData.getDriverName()` và `getDriverVersion()` |
-| DBMS/phiên bản server khác | Holdability hoặc updatable cursor có giới hạn riêng | `getDatabaseProductName()` và `getDatabaseProductVersion()` |
-| SQL khác cấu trúc | Query đơn bảng updatable, query tổng hợp chỉ đọc | Ghi dạng SQL (tránh log dữ liệu nhạy cảm), kiểm tra `rs.getConcurrency()` |
-| Connection pool thay đổi trạng thái | Auto-commit, isolation hoặc holdability khác mặc định | `connection.getAutoCommit()`, `getTransactionIsolation()`, `getHoldability()` |
-| Mức cô lập khác | Scroll-sensitive quan sát khác khi connection khác commit | Kiểm thử hai transaction, ghi isolation |
-| Driver dùng buffer hoặc cursor server | Fetch size gợi ý không tạo hành vi stream như mong đợi | Theo dõi memory, round trip, query timing |
-| Thiếu quyền cập nhật | Được đọc dữ liệu nhưng `updateRow()` thất bại | Kiểm tra quyền database và `SQLException` |
-| Câu SQL không đủ thông tin khóa | Driver không thể ánh xạ hàng để cập nhật | Dùng SELECT đơn bảng có khóa hoặc SQL UPDATE tường minh |
+| Different JDBC driver version | Scrolling supported in one environment but not another | Log `DatabaseMetaData.getDriverName()` and `getDriverVersion()` |
+| Different DBMS/server version | Holdability or updatable cursors have specific limits | `getDatabaseProductName()` and `getDatabaseProductVersion()` |
+| Different SQL structure | Single-table query updatable, aggregate query read-only | Log query shape (avoid logging sensitive data), check `rs.getConcurrency()` |
+| Connection pool alters state | Auto-commit, isolation, or holdability differs from default | `connection.getAutoCommit()`, `getTransactionIsolation()`, `getHoldability()` |
+| Different isolation level | Scroll-sensitive observes differently when another connection commits | Test with two transactions, record isolation |
+| Driver uses buffering or server cursors | Fetch size hint does not produce expected streaming behavior | Monitor memory, round-trips, query timing |
+| Missing update privileges | Reading succeeds while `updateRow()` fails | Check database privileges and `SQLException` |
+| SQL lacks enough key info | Driver cannot map the row to update | Use single-table SELECT with key or explicit SQL UPDATE |
 
-Đo môi trường bằng JDBC:
+Inspect environment via JDBC:
 
 ```java
 DatabaseMetaData meta = connection.getMetaData();
@@ -681,84 +681,84 @@ System.out.println("holdability default: "
         + connection.getHoldability());
 ```
 
-Những câu lệnh in ra stdout này chỉ phù hợp cho ví dụ. Trong production, dùng hệ thống log có giới hạn mức độ, tránh ghi chuỗi chứa thông tin xác thực hoặc giá trị cá nhân.
+These stdout statements are only appropriate for examples. In production, use a level-controlled logging system and avoid logging credentials or personal data.
 
-## 14. Những ngộ nhận cần tránh
+## 14. Misconceptions to Avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Truyền tham số `TYPE_SCROLL_INSENSITIVE` đồng nghĩa chắc chắn `previous()` hoạt động | Phải kiểm tra `rs.getType()` và driver có hỗ trợ thao tác |
-| `supportsResultSetConcurrency(...)` trả `true` nghĩa là mọi truy vấn đều updatable | Nó chỉ mô tả khả năng chung; query có `JOIN`/`GROUP BY` có thể read-only |
-| Getter của `Statement` đã đủ xác minh | Đối tượng `ResultSet` được tạo mới là nơi cần kiểm tra cuối cùng |
-| `Connection.getHoldability()` luôn bằng `ResultSet.getHoldability()` | Connection có giá trị mặc định; statement/result set có thể được yêu cầu khác |
-| `getFetchSize() == 200` chứng minh driver fetch từng 200 hàng | Đó là giá trị gợi ý; phải đo hành vi thực tế |
-| `CONCUR_UPDATABLE` bảo vệ transaction khỏi lost update | Vẫn cần locking/isolation/version check phù hợp |
-| `TYPE_SCROLL_SENSITIVE` bảo đảm dữ liệu realtime | Snapshot, driver và transaction có thể giới hạn thay đổi nhìn thấy |
-| `SQLWarning` trống nghĩa là không có downgrade | Driver không bắt buộc phát cảnh báo dễ hiểu cho mọi trường hợp |
-| Tắt auto-commit là đủ để giữ result set sau commit | Khả năng giữ cursor là holdability cùng đặc tính driver |
-| Có thể dùng result set sau khi đóng statement/connection | Tài nguyên phụ thuộc scope của JDBC; phải kiểm soát vòng đời |
-| Có thể biến một `ResultSet` đang mở thành scrollable bằng thay setter | Type/concurrency được xác định khi tạo; tạo statement và result set mới nếu cần |
-| “Concurrency” là dùng result set đa luồng | Nó biểu thị khả năng cập nhật qua ResultSet, không phải thread safety |
+| Passing `TYPE_SCROLL_INSENSITIVE` guarantees `previous()` works | Must check `rs.getType()` and whether the driver supports the operation |
+| `supportsResultSetConcurrency(...)` returning `true` means every query is updatable | It describes only general capability; queries with `JOIN`/`GROUP BY` may be read-only |
+| `Statement` getters alone are enough verification | The created `ResultSet` object is the final thing to inspect |
+| `Connection.getHoldability()` always equals `ResultSet.getHoldability()` | Connection holds the default; statement/result set may request a different value |
+| `getFetchSize() == 200` proves the driver fetches 200 rows at a time | It is a hint value; actual fetch behavior must be measured |
+| `CONCUR_UPDATABLE` protects transactions from lost updates | Proper locking/isolation/version checks are still needed |
+| `TYPE_SCROLL_SENSITIVE` guarantees real-time data | Snapshots, drivers, and transactions may restrict visible changes |
+| Empty `SQLWarning` means no downgrade occurred | Drivers are not required to emit clear warnings in every case |
+| Turning off auto-commit suffices to keep a result set after commit | Holding cursors depends on holdability and driver behavior |
+| A result set can be used after closing the statement/connection | Resources depend on JDBC scope; lifecycle must be managed |
+| An open `ResultSet` can be made scrollable by calling a setter | Type/concurrency are fixed at creation; create a new statement and result set if needed |
+| "Concurrency" means using a result set across multiple threads | It denotes updatability through the ResultSet, not thread safety |
 
-## 15. Bài thực hành tích hợp
+## 15. Integration Practice Exercises
 
-Dùng bảng `inventory_items` ở phần 6, kết nối bằng cùng `DataSource` mà ứng dụng sẽ sử dụng trên môi trường thực tế.
+Use the `inventory_items` table from Section 6, connecting with the same `DataSource` the application will use in production.
 
-### Bài 1: Lập bảng khả năng
+### Exercise 1: Build a Capability Matrix
 
-In kết quả của `supportsResultSetType(...)` cho cả ba type và `supportsResultSetConcurrency(type, concurrency)` cho cả hai concurrency. Đừng tự suy ra `TYPE_SCROLL_SENSITIVE` được hỗ trợ chỉ vì `TYPE_SCROLL_INSENSITIVE` được hỗ trợ.
+Print the results of `supportsResultSetType(...)` for all three types and `supportsResultSetConcurrency(type, concurrency)` for both concurrencies. Do not assume `TYPE_SCROLL_SENSITIVE` is supported simply because `TYPE_SCROLL_INSENSITIVE` is supported.
 
-### Bài 2: So sánh thông số được yêu cầu và thực tế
+### Exercise 2: Compare Requested vs. Actual Settings
 
-Tạo statement với `TYPE_SCROLL_INSENSITIVE`, `CONCUR_READ_ONLY`, `CLOSE_CURSORS_AT_COMMIT`. Ghi:
+Create a statement with `TYPE_SCROLL_INSENSITIVE`, `CONCUR_READ_ONLY`, `CLOSE_CURSORS_AT_COMMIT`. Record:
 
-- Các hằng đã truyền.
-- Giá trị ba getter trên `Statement`.
-- Giá trị ba getter trên `ResultSet` sau khi execute.
-- `SQLWarning`, nếu có.
+- The constants passed in.
+- The three getter values on `Statement`.
+- The three getter values on `ResultSet` after execution.
+- Any `SQLWarning`, if present.
 
-Kiểm tra chương trình phản ứng đúng khi driver không đáp ứng.
+Verify that the program reacts properly when the driver does not comply.
 
-### Bài 3: Truy vấn không thể cập nhật
+### Exercise 3: Non-Updatable Query
 
-Dùng `SELECT status, COUNT(*) ... GROUP BY status` và yêu cầu `CONCUR_UPDATABLE`. Quan sát driver trả exception hay result set read-only; không gọi `updateRow()` trên truy vấn tổng hợp.
+Use `SELECT status, COUNT(*) ... GROUP BY status` and request `CONCUR_UPDATABLE`. Observe whether the driver throws an exception or returns a read-only result set; do not call `updateRow()` on an aggregate query.
 
-### Bài 4: Fallback truy vấn
+### Exercise 4: Query Fallback
 
-Nếu không có scrollable result set, chuyển sang `PreparedStatement` mặc định, đọc tuần tự rồi lưu danh sách nhỏ. Với bảng lớn, thay bằng truy vấn phân trang hoặc truy vấn chỉ lấy bản ghi cần thiết.
+If a scrollable result set is unavailable, switch to a default `PreparedStatement`, read sequentially, and store a small list. For large tables, replace it with a paginated query or a query retrieving only the required records.
 
-### Bài 5: Holdability qua commit
+### Exercise 5: Holdability Across Commit
 
-Trong môi trường test, yêu cầu `HOLD_CURSORS_OVER_COMMIT`, dùng `autoCommit=false`, đọc một hàng, commit, sau đó kiểm tra `rs.isClosed()` và thử duyệt tiếp nếu còn mở. Không suy từ getter rằng mọi truy vấn/driver đều thực hiện giống nhau.
+In a test environment, request `HOLD_CURSORS_OVER_COMMIT`, set `autoCommit=false`, read one row, commit, then check `rs.isClosed()` and attempt to iterate further if still open. Do not infer from getters that every query/driver behaves identically.
 
-### Bài 6: Fetch-size hint
+### Exercise 6: Fetch-Size Hint
 
-Đặt `setFetchSize(50)`, đọc lại `Statement.getFetchSize()` và `ResultSet.getFetchSize()`. Tăng lên `200` và benchmark với 50.000 hàng. Kết quả cần đo memory và thời gian, không chỉ so sánh hai getter.
+Call `setFetchSize(50)`, read back `Statement.getFetchSize()` and `ResultSet.getFetchSize()`. Increase to `200` and benchmark with 50,000 rows. Results must measure memory and elapsed time, not merely compare the two getters.
 
-### Bài 7: Kiểm tra tài nguyên
+### Exercise 7: Resource Checks
 
-Tạo nhiều statement/result set trong vòng lặp, cố tình gây `SQLException` ở một lượt, xác nhận `try-with-resources` đóng result set/statement/connection. Kiểm tra pool không bị cạn connection sau các lỗi.
+Create multiple statements/result sets in a loop, intentionally trigger an `SQLException` on one iteration, and confirm `try-with-resources` closes result sets/statements/connections. Verify the pool is not exhausted after errors.
 
-## 16. Checklist sử dụng trong dự án
+## 16. Project Usage Checklist
 
-Trước khi đưa một result set nâng cao vào ứng dụng:
+Before introducing an advanced result set into an application:
 
-1. Đã phân biệt chính xác **cấu hình được yêu cầu** và **khả năng driver công bố** chưa?
-2. Có kiểm tra `supportsResultSetType`, `supportsResultSetConcurrency`, `supportsResultSetHoldability` trên connection thực tế không?
-3. Sau khi thực thi query, có đọc `rs.getType()`, `rs.getConcurrency()` và `rs.getHoldability()` trước khi dùng tính năng nâng cao không?
-4. Có thiết kế cách xử lý rõ ràng khi driver ném lỗi, downgrade, hoặc không cung cấp hành vi cần thiết không?
-5. Có phân biệt fetch hint với kết quả fetch thực tế, type/concurrency với isolation và holdability với vòng đời transaction không?
-6. Với kết quả có thể cập nhật, SQL có đáp ứng điều kiện của driver và có chiến lược chống xung đột dữ liệu không?
-7. Có giữ `ResultSet`, `Statement`, `Connection` trong scope phù hợp và đóng bằng `try-with-resources` không?
-8. Đã kiểm thử trên **DBMS, JDBC driver, connection pool và câu SQL cụ thể** của hệ thống chưa?
+1. Have you accurately distinguished **requested configuration** from **driver-advertised capabilities**?
+2. Did you check `supportsResultSetType`, `supportsResultSetConcurrency`, and `supportsResultSetHoldability` on a real connection?
+3. After executing the query, do you read `rs.getType()`, `rs.getConcurrency()`, and `rs.getHoldability()` before using advanced features?
+4. Is there clear handling when the driver throws errors, downgrades, or fails to deliver the needed behavior?
+5. Have you distinguished fetch hints from actual fetch behavior, type/concurrency from isolation, and holdability from transaction lifecycle?
+6. For updatable results, does the SQL meet driver requirements and is there a data-conflict protection strategy?
+7. Are `ResultSet`, `Statement`, and `Connection` kept within proper scopes and closed with `try-with-resources`?
+8. Have you tested against your system's **exact DBMS, JDBC driver, connection pool, and SQL queries**?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Ứng dụng yêu cầu qua tham số**, **driver công bố hỗ trợ qua `DatabaseMetaData`**, còn **`ResultSet` thực tế phải được kiểm tra bằng các getter của chính nó**.
-- `TYPE_SCROLL_INSENSITIVE`, `TYPE_SCROLL_SENSITIVE` và `CONCUR_UPDATABLE` **không được bảo đảm** cho mọi truy vấn hoặc mọi driver.
-- `Connection.getHoldability()` là mặc định; `rs.getHoldability()` thể hiện thuộc tính của cursor cụ thể. Nếu cần cursor tồn tại sau commit, hãy kiểm thử hành vi sau commit.
-- Giá trị trả bởi `getFetchSize()` là **gợi ý**, không chứng minh driver fetch theo đúng số hàng đó.
-- Khi cấu hình thực tế không đáp ứng, **fail fast hoặc fallback minh bạch**; đừng tiếp tục gọi `previous()`, `absolute()` hoặc `updateRow()` trên result set không đủ khả năng.
-- Với JDBC trong production, **tính đúng đắn, tính nhất quán và việc đóng tài nguyên** quan trọng hơn việc cố khai thác một tính năng cursor không chắc chắn.
+- **The application requests via parameters**, **the driver advertises support via `DatabaseMetaData`**, and **the actual `ResultSet` must be verified via its own getters**.
+- `TYPE_SCROLL_INSENSITIVE`, `TYPE_SCROLL_SENSITIVE`, and `CONCUR_UPDATABLE` **are not guaranteed** for every query or every driver.
+- `Connection.getHoldability()` is the default; `rs.getHoldability()` reflects the property of a specific cursor. If a cursor must survive commit, test post-commit behavior empirically.
+- The value returned by `getFetchSize()` is a **hint**, not proof that the driver fetches that exact number of rows.
+- When actual configuration falls short, **fail fast or fall back transparently**; do not proceed to call `previous()`, `absolute()`, or `updateRow()` on an under-capable result set.
+- In production JDBC, **correctness, consistency, and closing resources** matter far more than trying to exploit an uncertain cursor feature.
 
-Xác minh cấu hình được cấp là bước nối giữa API JDBC trên giấy và hành vi thật của driver/DBMS. Khi chủ động đối chiếu **requested → supported → actual → observed**, ứng dụng có thể lựa chọn con trỏ phù hợp, phát hiện hạ cấp sớm và tránh lỗi chỉ xuất hiện khi dữ liệu hoặc môi trường triển khai thay đổi.
+Verifying granted configuration bridges JDBC APIs on paper with real driver/DBMS behavior. By proactively comparing **requested → supported → actual → observed**, applications can pick the right cursor, catch downgrades early, and avoid bugs that surface only when data or deployment environments change.

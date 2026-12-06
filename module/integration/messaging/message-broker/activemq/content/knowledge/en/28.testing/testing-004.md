@@ -1,11 +1,11 @@
-# Kiểm thử schema, converter, header và selector
+# Testing Schemas, Converters, Headers, and Selectors
 
-> **Chương:** Kiểm thử  
-> **Mục tiêu:** Xây dựng bộ kiểm thử hợp đồng cho message JMS: xác minh schema/payload tương thích theo phiên bản, converter serialize/deserialize đúng kiểu, header và property giữ đúng tên/kiểu dữ liệu, selector lọc đúng message ở broker, và lỗi chuyển đổi được xử lý như poison message có kiểm soát. Ví dụ chính dùng **Java 17, Spring Boot 3, Jakarta Messaging, Jackson và ActiveMQ Artemis**; phần cuối đối chiếu ActiveMQ Classic.
+> **Chapter:** Testing  
+> **Goal:** Build a JMS message contract test suite: verify versioned schema/payload compatibility, verify converter serialization/deserialization types, ensure headers and properties preserve exact names/data types, ensure broker-side selectors filter messages accurately, and handle conversion failures as controlled poison messages. Primary examples use **Java 17, Spring Boot 3, Jakarta Messaging, Jackson, and ActiveMQ Artemis**; the end contrasts ActiveMQ Classic.
 
-## 1. Vì sao một message gửi thành công vẫn có thể không được consumer xử lý?
+## 1. Why Can a Successfully Sent Message Still Fail to Be Processed by the Consumer?
 
-Giả sử Order Service gửi sự kiện `OrderCreated` dạng JSON:
+Suppose the Order Service emits a JSON `OrderCreated` event:
 
 ```json
 {
@@ -18,26 +18,26 @@ Giả sử Order Service gửi sự kiện `OrderCreated` dạng JSON:
 }
 ```
 
-Consumer Billing được triển khai từ phiên bản cũ, chỉ hiểu `schemaVersion=1`. Một message khác có `schemaVersion` được đặt thành **String** `"2"` trong JMS property, trong khi selector lại so sánh số `schemaVersion >= 2`. Consumer không nhận message đó, dù JSON body có version đúng. Một producer khác đặt `eventType` trong payload nhưng quên JMS property cùng tên, khiến selector `eventType = 'OrderCreated'` không match. Cuối cùng, một consumer nhận `TextMessage` nhưng converter lại được cấu hình mong `BytesMessage`, gây conversion exception.
+The Billing consumer was deployed from an older version that only understands `schemaVersion=1`. Another message sets `schemaVersion` as a **String** `"2"` in a JMS property while the selector performs a numeric comparison `schemaVersion >= 2`. The consumer never receives that message, even though the JSON body has the right version. Another producer puts `eventType` inside the payload but forgets the JMS property of the same name, causing the selector `eventType = 'OrderCreated'` not to match. Finally, a consumer receives a `TextMessage`, yet its converter is configured to expect a `BytesMessage`, triggering a conversion exception.
 
-Đây là bốn lớp hợp đồng khác nhau:
+These are four distinct contract layers:
 
-| Lớp | Câu hỏi | Ví dụ cần kiểm thử |
+| Layer | Question | Example to test |
 |---|---|---|
-| **Schema / payload** | JSON có đúng field, type, required fields và version không? | `amountMinor` là integer, `eventId` hợp lệ |
-| **Converter** | Body được encode/decode đúng message type và Java DTO không? | JSON ↔ record, type ID mapping |
-| **Header / property** | Metadata có tên và JMS data type đúng không? | `eventType` là String, `schemaVersion` là Integer |
-| **Selector** | Broker có lọc đúng message theo header/property không? | `eventType='OrderCreated' AND schemaVersion >= 2` |
+| **Schema / payload** | Does JSON have the right fields, types, required fields, and version? | `amountMinor` is an integer, `eventId` is valid |
+| **Converter** | Is the body encoded/decoded into the right message type and Java DTO? | JSON <-> record, type ID mapping |
+| **Header / property** | Does metadata have the right name and JMS data type? | `eventType` is String, `schemaVersion` is Integer |
+| **Selector** | Does the broker filter messages accurately by headers/properties? | `eventType='OrderCreated' AND schemaVersion >= 2` |
 
-**Không kiểm thử selector bằng cách gọi một hàm Java `if` rồi coi như đã kiểm thử broker.** Selector được broker áp dụng lúc dispatch message cho consumer/subscription. Muốn chứng minh nó hoạt động phải gửi message vào broker thật (hoặc broker test tương thích) và nhận bằng selector.
+**Never test a selector by calling a Java `if` function and treating that as testing the broker.** Selectors are evaluated by the broker when dispatching messages to consumers/subscriptions. To prove it works, send messages through a real broker (or compatible test broker) and receive using the selector.
 
-## 2. Thiết kế contract: payload, version và metadata
+## 2. Contract Design: Payload, Version, and Metadata
 
-### 2.1. Tách event schema khỏi JMS transport metadata
+### 2.1. Separating Event Schema from JMS Transport Metadata
 
-Một event có thể dùng cấu trúc payload:
+An event can use this payload structure:
 
-Đặt mỗi record ở file riêng, tương ứng OrderCreatedV1.java và OrderCreatedV2.java; đoạn dưới minh họa hai phiên bản cạnh nhau.
+Place each record in its own file, corresponding to OrderCreatedV1.java and OrderCreatedV2.java; the snippet below illustrates both versions side by side.
 
 ```java
 public record OrderCreatedV1(
@@ -58,61 +58,61 @@ public record OrderCreatedV2(
 ) {}
 ```
 
-Trong ví dụ:
+In this example:
 
-- `schemaVersion` nằm trong payload để consumer có thể lưu trữ/replay event độc lập với JMS.
-- `eventId` nhận diện một **sự kiện logic**, ổn định qua publisher retry.
-- `orderId` là aggregate/business identifier.
-- `amountMinor` là số nguyên đơn vị nhỏ nhất (ví dụ đồng Việt Nam hoặc minor unit của currency đã quy ước), tránh sai số floating point.
-- `region` được thêm ở V2; nếu consumer V1 không cần field này thì V1 vẫn có thể đọc event V1. Không được đổi ý nghĩa `amountMinor` hoặc `currency` mà vẫn giữ schema version cũ.
+- `schemaVersion` lives in the payload so consumers can store/replay events independently of JMS.
+- `eventId` identifies a **logical event** and stays stable across publisher retries.
+- `orderId` is the aggregate/business identifier.
+- `amountMinor` is an integer in the smallest currency unit (e.g., Vietnamese dong or the agreed minor unit of the currency) to avoid floating-point rounding errors.
+- `region` is added in V2; if a V1 consumer does not need this field, V1 can still read V1 events. You must not change the meaning of `amountMinor` or `currency` while keeping the old schema version.
 
-JMS metadata có thể lặp lại một số thông tin để routing/tracing:
+JMS metadata can duplicate certain fields for routing/tracing:
 
-| JMS property/header | Kiểu | Mục đích |
+| JMS property/header | Type | Purpose |
 |---|---|---|
-| `eventType` | String property | Selector phân loại `OrderCreated`, `OrderCancelled` |
-| `schemaVersion` | Integer property | Selector lọc version bằng so sánh số |
-| `eventId` | String property | Correlation/logging/inbox dedup |
-| `region` | String property | Routing/filter khi thực sự cần |
-| `JMSCorrelationID` | Header | Liên kết request/reply hoặc trace |
-| `JMSType` | Header | Message type label nếu contract quy định |
-| `_type` | Converter type-id property | Map JSON body về Java DTO đã allowlist |
+| `eventType` | String property | Selector classifying `OrderCreated`, `OrderCancelled` |
+| `schemaVersion` | Integer property | Selector filtering version by numeric comparison |
+| `eventId` | String property | Correlation/logging/inbox deduplication |
+| `region` | String property | Routing/filtering when genuinely needed |
+| `JMSCorrelationID` | Header | Correlating request/reply or traces |
+| `JMSType` | Header | Message type label if specified by contract |
+| `_type` | Converter type-id property | Mapping JSON body to an allowlisted Java DTO |
 
-**Quy tắc nhất quán:** nếu `schemaVersion`, `eventId`, `eventType` xuất hiện cả trong JSON và JMS properties, producer phải ghi cùng một giá trị. Consumer nên kiểm tra sự trùng khớp; không để selector route theo header version 2 trong khi body lại khai báo version 1.
+**Consistency rule:** if `schemaVersion`, `eventId`, and `eventType` appear in both JSON and JMS properties, the producer must write identical values. Consumers should verify consistency; never allow a selector to route by header version 2 while the body declares version 1.
 
-### 2.2. Schema evolution và backward/forward compatibility
+### 2.2. Schema Evolution and Backward/Forward Compatibility
 
-Không phải mọi thay đổi JSON đều tương thích:
+Not all JSON changes are compatible:
 
-| Thay đổi | Mức tương thích thường gặp | Cách xử lý |
+| Change | Typical compatibility | Handling |
 |---|---|---|
-| Thêm field optional có default | Thường backward-compatible nếu consumer cũ bỏ qua unknown field | Kiểm thử ObjectMapper/contract cũ và mới |
-| Thêm field bắt buộc | Có thể làm consumer cũ hoặc event cũ không hợp lệ | Version mới, migration/default rõ |
-| Xóa/đổi tên field | Breaking change | Version mới hoặc thời gian dual-read |
-| Đổi `amountMinor` integer sang decimal/string | Breaking type change | Field mới/version mới, không tái dùng tên với type khác |
-| Đổi enum thêm giá trị | Consumer cũ có thể không parse được | Consumer phải có chiến lược unknown enum hoặc version hóa |
-| Đổi ý nghĩa field nhưng giữ type | Nguy hiểm nhất vì parse vẫn thành công | Tạo field/version mới và tài liệu hóa semantics |
-| Đổi tên JMS property hoặc đổi String thành Integer | Selector/consumer có thể ngừng match | Kiểm thử header contract như schema độc lập |
+| Add optional field with default | Usually backward-compatible if old consumer ignores unknown fields | Test old and new ObjectMapper/contracts |
+| Add required field | May break old consumers or old events | New version, explicit migration/default |
+| Remove/rename field | Breaking change | New version or dual-read period |
+| Change `amountMinor` integer to decimal/string | Breaking type change | New field/new version; do not reuse name with different type |
+| Add enum value | Old consumer may fail to parse | Consumer needs unknown-enum strategy or versioning |
+| Change field meaning while keeping type | Most dangerous because parsing still succeeds | Create new field/version and document semantics |
+| Rename JMS property or change String to Integer | Selectors/consumers may stop matching | Test header contract as an independent schema |
 
-Một consumer V1 có thể đọc JSON V2 nếu field mới là optional và converter cho phép unknown fields. Tuy nhiên, **đọc được không đồng nghĩa hiểu đúng nghiệp vụ**. Đừng bật `ignoreUnknown=true` để che một field mới mang ý nghĩa bắt buộc đối với tính tiền hoặc quyền truy cập.
+A V1 consumer can read V2 JSON if the new field is optional and the converter ignores unknown fields. However, **being readable does not mean being semantically understood**. Do not turn on `ignoreUnknown=true` to mask a new field that carries mandatory meaning for billing or authorization.
 
-### 2.3. Ma trận contract producer/consumer
+### 2.3. Producer/Consumer Contract Matrix
 
-Trước khi deploy, ghi rõ:
+Before deploying, document explicitly:
 
-| Producer | Consumer | Kết quả mong đợi |
+| Producer | Consumer | Expected outcome |
 |---|---|---|
-| V1 | Consumer V1 | Đọc và xử lý |
-| V2 (chỉ thêm optional field) | Consumer V1 | Đọc được nếu policy unknown fields cho phép; semantics cũ vẫn đúng |
-| V1 | Consumer V2 | Đọc được nếu V2 có default cho field mới |
-| V2 (breaking change) | Consumer V1 | Bị từ chối có kiểm soát hoặc route version khác; không parse nhầm |
-| Version không hỗ trợ | Consumer hiện tại | Quarantine/DLQ với event ID và version để điều tra |
+| V1 | Consumer V1 | Read and process |
+| V2 (optional field added only) | Consumer V1 | Readable if unknown-fields policy allows; old semantics still hold |
+| V1 | Consumer V2 | Readable if V2 has a default for the new field |
+| V2 (breaking change) | Consumer V1 | Rejected in a controlled way or routed to another version; never misparsed |
+| Unsupported version | Current consumer | Quarantine/DLQ with event ID and version for investigation |
 
-Contract test phải chạy cho **các cặp version đang được triển khai đồng thời**, không chỉ test DTO hiện tại với chính nó.
+Contract tests must run across **all version pairs deployed concurrently**, not only testing the current DTO against itself.
 
-### 2.4. Ví dụ JSON Schema cho V2
+### 2.4. Example JSON Schema for V2
 
-Khi nhiều ngôn ngữ cùng phát/nhận event, lưu schema độc lập với Java DTO giúp CI kiểm tra contract mà không phụ thuộc một class cụ thể:
+When multiple languages produce/consume events, storing schemas independently of Java DTOs lets CI validate contracts without coupling to a single class:
 
 ```json
 {
@@ -139,13 +139,13 @@ Khi nhiều ngôn ngữ cùng phát/nhận event, lưu schema độc lập với
 }
 ```
 
-Ở đây để additionalProperties=true nhằm cho phép consumer tương lai đọc thêm field không phá V2; field mới vẫn cần đánh giá semantics và compatibility. Nếu dùng additionalProperties=false, schema trở nên strict và việc thêm field sẽ là breaking change đối với validator theo schema này. Chọn policy theo contract, không bật strict/loose theo thói quen.
+Here `additionalProperties=true` is used so future consumers can add fields without breaking V2; new fields still require semantic and compatibility review. If `additionalProperties=false` is used, the schema becomes strict and adding any field becomes a breaking change against this validator. Choose the policy per contract rather than toggling strict/loose out of habit.
 
-## 3. Converter Spring Boot 3: JSON ↔ Jakarta JMS Message
+## 3. Spring Boot 3 Converter: JSON <-> Jakarta JMS Message
 
-### 3.1. Dependencies và cấu hình
+### 3.1. Dependencies and Configuration
 
-Ví dụ dùng Spring Boot 3.x parent/BOM, Java 17:
+Example using Spring Boot 3.x parent/BOM, Java 17:
 
 ```xml
 <dependencies>
@@ -165,9 +165,9 @@ Ví dụ dùng Spring Boot 3.x parent/BOM, Java 17:
 </dependencies>
 ```
 
-`spring-boot-starter-json` cung cấp nền tảng Jackson JSON trong Spring Boot 3; nếu project đã có starter web, dependency này có thể đã được kéo vào theo dependency graph. Điều quan trọng là ứng dụng dùng Jackson 2 `ObjectMapper` được cấu hình thống nhất, và JMS API là `jakarta.jms.*`.
+`spring-boot-starter-json` provides the Jackson JSON foundation in Spring Boot 3; if the project already has the web starter, it may already be included transitively. What matters is that the application uses a consistently configured Jackson 2 `ObjectMapper` and the JMS API is `jakarta.jms.*`.
 
-Ví dụ `application.yml` cho broker test:
+Example `application.yml` for a test broker:
 
 ```yaml
 spring:
@@ -185,11 +185,11 @@ app:
     order-events-destination: orders.events
 ```
 
-Không đưa secret vào source control. Với test tích hợp, dùng broker riêng hoặc endpoint test; không chạy test phá hủy trên queue production.
+Do not put secrets in source control. For integration tests, use a dedicated broker or test endpoint; never run destructive tests on production queues.
 
-### 3.2. Allowlist type ID thay vì deserialize class tùy ý
+### 3.2. Allowlist Type IDs Instead of Deserializing Arbitrary Classes
 
-`MappingJackson2MessageConverter` hỗ trợ lưu type ID trong JMS property. Dùng một map tên logic → DTO cho phép:
+`MappingJackson2MessageConverter` supports storing a type ID in a JMS property. Use a map from logical name -> allowed DTO:
 
 ```java
 package lab.contract;
@@ -250,19 +250,19 @@ public class JmsContractConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `MessageType.TEXT` yêu cầu converter encode JSON thành `TextMessage`, phù hợp contract JSON text.
-- `_type` chứa ID logic như `order-created-v2`, không chứa tên class Java do producer gửi tùy ý.
-- `setTypeIdMappings` allowlist các DTO consumer được phép deserialize. Không bật native Java serialization/`ObjectMessage` cho message xuyên service.
-- `JmsTemplate` và listener container phải dùng cùng converter để producer/consumer hiểu cùng contract.
-- `setSessionTransacted(true)` trong ví dụ giúp listener rollback JMS khi handler ném exception; nó không tự tạo transaction chung với database.
+- `MessageType.TEXT` tells the converter to encode JSON as a `TextMessage`, matching a JSON text contract.
+- `_type` holds a logical ID like `order-created-v2`, not an arbitrary Java class name sent by the producer.
+- `setTypeIdMappings` allowlists the DTOs the consumer is permitted to deserialize. Never enable native Java serialization/`ObjectMessage` for cross-service messages.
+- `JmsTemplate` and the listener container must use the same converter so producer/consumer share the same contract.
+- `setSessionTransacted(true)` in the example lets the listener roll back JMS when the handler throws an exception; it does not automatically join a shared transaction with the database.
 
-**Lưu ý tương thích:** `MappingJackson2MessageConverter` là converter Jackson 2 trong Spring JMS. Nếu dự án chuyển Jackson generation hoặc Spring Framework version, kiểm tra package/API thực tế theo BOM; không trộn converter Jackson 3 với cấu hình Jackson 2.
+**Compatibility note:** `MappingJackson2MessageConverter` is the Jackson 2 converter in Spring JMS. If a project upgrades its Jackson generation or Spring Framework version, check the actual package/API in the BOM; do not mix Jackson 3 converters with Jackson 2 configuration.
 
-### 3.3. DTO phải có contract rõ ràng
+### 3.3. DTOs Must Have Clear Contracts
 
-Ví dụ Java records:
+Example Java records:
 
 ```java
 package lab.contract;
@@ -285,11 +285,11 @@ public record OrderCreatedV2(
 ) {}
 ```
 
-Trong production, thêm validator cho `eventId`, `orderId`, `schemaVersion`, currency, miền giá trị và semantics. Converter chỉ chứng minh JSON có thể chuyển thành Java object; nó không tự chứng minh message hợp lệ về nghiệp vụ.
+In production, add validators for `eventId`, `orderId`, `schemaVersion`, currency, value ranges, and semantics. The converter only proves JSON can become a Java object; it does not prove the message is valid in business terms.
 
-### 3.4. Gửi payload kèm header/property có kiểu chính xác
+### 3.4. Sending Payload with Accurately Typed Headers/Properties
 
-Producer V2:
+V2 Producer:
 
 ```java
 package lab.contract;
@@ -333,42 +333,42 @@ public class OrderEventPublisher {
 }
 ```
 
-Điểm cần kiểm tra:
+Points to verify:
 
-1. Converter ghi `_type=order-created-v2` theo mapping.
-2. Body JSON chứa `schemaVersion=2`.
-3. JMS property `schemaVersion` là **Integer** do `setIntProperty`, không phải chuỗi `"2"`.
-4. `eventId` trong property trùng `event.eventId`.
-5. `JMSCorrelationID` là standard header, được set qua API `setJMSCorrelationID`; không tự tạo một property tên `JMSCorrelationID`.
-6. `JMSType` là standard header; `eventType` là application property dùng trong selector.
+1. The converter writes `_type=order-created-v2` per the mapping.
+2. The JSON body contains `schemaVersion=2`.
+3. The JMS property `schemaVersion` is an **Integer** via `setIntProperty`, not the string `"2"`.
+4. `eventId` in the property matches `event.eventId`.
+5. `JMSCorrelationID` is a standard header, set via `setJMSCorrelationID`; never manually create an application property named `JMSCorrelationID`.
+6. `JMSType` is a standard header; `eventType` is an application property used in selectors.
 
-Nếu có `schemaVersion` trong JSON nhưng không có property tương ứng, consumer selector không thể đọc field trong JSON body. JMS selector không parse nội dung JSON.
+If `schemaVersion` exists in JSON without a corresponding property, consumer selectors cannot read the JSON body field. JMS selectors do not parse JSON content.
 
-## 4. Header và property: kiểm thử đúng tên, đúng kiểu, đúng nguồn
+## 4. Headers and Properties: Testing Exact Names, Types, and Sources
 
-### 4.1. Phân biệt standard JMS headers và application properties
+### 4.1. Distinguishing Standard JMS Headers from Application Properties
 
-JMS message có các standard headers được truy cập bằng method của `jakarta.jms.Message`; một số header do provider gán, một số header producer được phép đặt. Application properties là metadata do ứng dụng định nghĩa và thường được dùng trong selector.
+JMS messages have standard headers accessed via `jakarta.jms.Message` methods; some are set by the provider and some may be set by the producer. Application properties are application-defined metadata typically used in selectors.
 
-| Trường | Ai thường đặt? | API | Có thể dùng trong selector? |
+| Field | Who usually sets it? | API | Usable in selector? |
 |---|---|---|---|
-| `JMSMessageID` | Provider | `getJMSMessageID()` | Có |
-| `JMSTimestamp` | Provider | `getJMSTimestamp()` | Có |
-| `JMSCorrelationID` | Ứng dụng | `setJMSCorrelationID()` | Có |
-| `JMSType` | Ứng dụng | `setJMSType()` | Có |
-| `JMSPriority` | Producer/provider | `setJMSPriority()` | Có |
-| `JMSDeliveryMode` | Producer/provider | `setJMSDeliveryMode()` | Có |
-| `JMSDestination` | Provider | `getJMSDestination()` | Không dùng làm selector field chuẩn |
-| `JMSReplyTo` | Ứng dụng | `setJMSReplyTo()` | Không dùng làm selector field chuẩn |
-| `eventType` | Ứng dụng | `setStringProperty()` | Có |
-| `schemaVersion` | Ứng dụng | `setIntProperty()` | Có |
-| `JMSXDeliveryCount` | Provider | `getIntProperty()` | Là JMSX property; hỗ trợ selector tùy provider, không dùng làm routing contract portable |
+| `JMSMessageID` | Provider | `getJMSMessageID()` | Yes |
+| `JMSTimestamp` | Provider | `getJMSTimestamp()` | Yes |
+| `JMSCorrelationID` | Application | `setJMSCorrelationID()` | Yes |
+| `JMSType` | Application | `setJMSType()` | Yes |
+| `JMSPriority` | Producer/provider | `setJMSPriority()` | Yes |
+| `JMSDeliveryMode` | Producer/provider | `setJMSDeliveryMode()` | Yes |
+| `JMSDestination` | Provider | `getJMSDestination()` | Not used as a standard selector field |
+| `JMSReplyTo` | Application | `setJMSReplyTo()` | Not used as a standard selector field |
+| `eventType` | Application | `setStringProperty()` | Yes |
+| `schemaVersion` | Application | `setIntProperty()` | Yes |
+| `JMSXDeliveryCount` | Provider | `getIntProperty()` | A JMSX property; selector support depends on provider, do not use as portable routing contract |
 
-Các header provider-set như `JMSMessageID`/`JMSTimestamp` không nên tự giả lập bằng application properties cùng tên. Tránh tự đặt application property bắt đầu bằng `JMSX` hoặc `JMS_` vì đây là namespace dành cho JMS/provider; dùng prefix riêng như `app_` hoặc tên contract rõ ràng.
+Provider-set headers such as `JMSMessageID`/`JMSTimestamp` should not be faked with application properties of the same name. Avoid custom application properties starting with `JMSX` or `JMS_` since those namespaces are reserved for JMS/providers; use your own prefix such as `app_` or explicit contract names.
 
-### 4.2. JMS property có kiểu dữ liệu cụ thể
+### 4.2. JMS Properties Have Specific Data Types
 
-JMS selector so sánh theo **kiểu property**, không nên trông chờ broker tự chuyển String thành số:
+JMS selectors compare by **property type**; do not expect the broker to coerce Strings into numbers:
 
 ```java
 message.setStringProperty("eventType", "OrderCreated");
@@ -379,22 +379,22 @@ message.setStringProperty("region", "apac");
 message.setStringProperty("eventId", eventId.toString());
 ```
 
-Tránh:
+Avoid:
 
 ```java
-// Sai contract nếu selector mong schemaVersion là số.
+// Breaks contract if selector expects schemaVersion to be numeric.
 message.setStringProperty("schemaVersion", "2");
 
-// JMS property không nhận tùy ý mọi Java object.
+// JMS properties do not accept arbitrary Java objects.
 message.setObjectProperty("eventId", UUID.randomUUID());
 message.setObjectProperty("occurredAt", java.time.Instant.now());
 ```
 
-Các kiểu property portable gồm primitive wrapper tương ứng (Boolean, Byte, Short, Integer, Long, Float, Double) và String. UUID/Instant/BigDecimal/enum nên được chuyển thành String hoặc số nguyên theo contract đã quy ước. Property names phân biệt hoa thường; `schemaVersion` và `SchemaVersion` là hai tên khác nhau.
+Portable property types include corresponding primitive wrappers (Boolean, Byte, Short, Integer, Long, Float, Double) and String. UUID/Instant/BigDecimal/enums should be converted to String or integers per the agreed contract. Property names are case-sensitive; `schemaVersion` and `SchemaVersion` are two different names.
 
-### 4.3. Kiểm tra header consistency ở consumer
+### 4.3. Checking Header Consistency at the Consumer
 
-Nếu version và event ID được lặp lại trong body lẫn properties, validator phải đối chiếu:
+When version and event ID appear in both body and properties, the validator must cross-check them:
 
 ```java
 package lab.contract;
@@ -436,25 +436,25 @@ public final class MessageContractValidator {
 }
 ```
 
-Trong code thật, kiểm tra null trước khi gọi method trên field, validate currency/region theo allowlist và dùng Bean Validation hoặc validator domain nếu phù hợp. Đoạn trên minh họa contract giữa body và JMS metadata; converter parse thành công chưa đủ để chấp nhận event.
+In real code, check for null before invoking methods on fields, validate currency/region against an allowlist, and use Bean Validation or a domain validator where appropriate. The snippet illustrates the contract between body and JMS metadata; successful converter parsing alone is not enough to accept an event.
 
-### 4.4. Header/property test matrix
+### 4.4. Header/Property Test Matrix
 
-| Trường hợp | Cách gửi | Kỳ vọng |
+| Case | How it is sent | Expected |
 |---|---|---|
-| schemaVersion Integer | `setIntProperty("schemaVersion", 2)` | Selector numeric match |
-| schemaVersion String | `setStringProperty("schemaVersion", "2")` | Không được coi như numeric 2; test phải phát hiện sai type |
-| Thiếu eventType | Không set property | Selector equality không match |
-| eventType sai chữ hoa/thường | `ordercreated` thay vì `OrderCreated` | Không match selector exact string |
-| eventId trong body khác property | Set hai giá trị khác nhau | Validator từ chối/quarantine |
-| Property tên khác casing | `SchemaVersion` thay vì `schemaVersion` | Selector không tìm thấy property đúng |
-| JMSCorrelationID | Dùng `setJMSCorrelationID` | Đọc lại qua `getJMSCorrelationID`, không nhầm với property |
+| Integer schemaVersion | `setIntProperty("schemaVersion", 2)` | Numeric selector matches |
+| String schemaVersion | `setStringProperty("schemaVersion", "2")` | Not treated as numeric 2; test must catch type mismatch |
+| Missing eventType | Property not set | Equality selector does not match |
+| Wrong casing in eventType | `ordercreated` instead of `OrderCreated` | Does not match exact string selector |
+| Body eventId differs from property | Set two different values | Validator rejects/quarantines |
+| Different property name casing | `SchemaVersion` instead of `schemaVersion` | Selector cannot find expected property |
+| JMSCorrelationID | Use `setJMSCorrelationID` | Read back via `getJMSCorrelationID`, not confused with application property |
 
-## 5. Selector: cú pháp SQL subset và semantics
+## 5. Selectors: SQL Subset Syntax and Semantics
 
-### 5.1. Selector chạy ở broker, chỉ đọc header/property
+### 5.1. Selectors Run on the Broker and Read Only Headers/Properties
 
-Một selector hợp lệ:
+A valid selector:
 
 ```sql
 eventType = 'OrderCreated'
@@ -463,14 +463,14 @@ AND region IN ('apac', 'emea')
 AND priorityOrder = FALSE
 ```
 
-Selector chỉ đọc standard JMS headers được hỗ trợ và message properties. Nó **không** truy cập JSON body như `payload.orderId`, không gọi hàm Java và không chạy JSONPath. Nếu muốn filter theo `region`, producer phải publish property `region` đúng kiểu String.
+Selectors only read supported standard JMS headers and message properties. They **do not** access JSON bodies like `payload.orderId`, do not call Java methods, and do not execute JSONPath. To filter by `region`, the producer must publish a String property named `region`.
 
-JMS selector dùng một tập con biểu thức kiểu SQL-92:
+JMS selectors use an SQL-92 expression subset:
 
-| Toán tử/cú pháp | Ví dụ |
+| Operator/syntax | Example |
 |---|---|
-| So sánh | `schemaVersion >= 2` |
-| Logic | `A = 1 AND B = 'x'` |
+| Comparison | `schemaVersion >= 2` |
+| Logical | `A = 1 AND B = 'x'` |
 | `BETWEEN` | `amountMinor BETWEEN 1000 AND 500000` |
 | `IN` | `region IN ('apac', 'emea')` |
 | `LIKE` | `eventType LIKE 'Order%'` |
@@ -478,68 +478,68 @@ JMS selector dùng một tập con biểu thức kiểu SQL-92:
 | `IS NOT NULL` | `eventId IS NOT NULL` |
 | `NOT` | `NOT (priorityOrder = TRUE)` |
 
-Không dùng cú pháp tùy tiện như `contains()`, regex, truy cập nested JSON, hoặc hàm custom. Dùng ngoặc để biểu đạt rõ precedence của `NOT`, `AND`, `OR`.
+Do not use arbitrary syntax like `contains()`, regex, nested JSON traversal, or custom functions. Use parentheses to state `NOT`, `AND`, `OR` precedence explicitly.
 
-### 5.2. Ba giá trị logic và property không tồn tại
+### 5.2. Three-Valued Logic and Missing Properties
 
-Selector không chỉ có TRUE/FALSE; biểu thức có thể là **UNKNOWN** khi property không tồn tại hoặc giá trị NULL theo semantics selector. Consumer chỉ nhận message khi selector đánh giá TRUE.
+Selectors are not purely TRUE/FALSE; expressions can evaluate to **UNKNOWN** when a property is missing or NULL under selector semantics. Consumers receive a message only when the selector evaluates to TRUE.
 
-Ví dụ:
+For example:
 
 ```sql
 region = 'apac'
 ```
 
-Nếu message không có property `region`, nó không match. Với:
+If a message lacks the `region` property, it does not match. With:
 
 ```sql
 region IS NULL OR region <> 'blocked'
 ```
 
-message thiếu `region` có thể match nhánh `IS NULL`; phải viết selector có chủ đích, không dựa vào cách hiểu “thiếu field chắc chắn là false”.
+a message missing `region` can match the `IS NULL` branch; write selectors intentionally rather than assuming "a missing field is always false."
 
-### 5.3. Kiểu số và chuỗi không tự chuyển đổi
+### 5.3. Numeric and String Types Do Not Auto-Convert
 
-Nếu producer gửi:
+If the producer sends:
 
 ```java
 message.setIntProperty("schemaVersion", 2);
 ```
 
-selector:
+the selector:
 
 ```sql
 schemaVersion >= 2
 ```
 
-sẽ so sánh numeric. Nếu producer gửi cùng giá trị dưới dạng String, không nên kỳ vọng broker ép kiểu. Kết quả có thể không match hoặc biểu thức không hợp lệ tùy selector/provider; test phải bắt lỗi contract thay vì dựa vào coercion.
+performs a numeric comparison. If the producer sends the same value as a String, do not expect the broker to cast types. Results may fail to match or produce an invalid expression depending on the selector/provider; tests must catch the contract error rather than relying on coercion.
 
-Với chuỗi, literal phải đặt trong dấu nháy đơn:
+For strings, literals must be enclosed in single quotes:
 
 ```sql
 eventType = 'OrderCreated'
 ```
 
-Chuỗi selector phân biệt hoa thường; tên property cũng phải đúng casing.
+Selector strings are case-sensitive; property names must also match casing exactly.
 
-### 5.4. Selector queue và selector topic subscription
+### 5.4. Queue Selectors vs. Topic Subscription Selectors
 
-- **Queue:** nhiều consumers có selector khác nhau có thể cạnh tranh nhận các message thỏa selector tương ứng. Message không match một consumer vẫn có thể nằm lại queue để consumer khác có selector phù hợp nhận; nếu không consumer nào match, queue depth không giảm.
-- **Non-durable topic:** chỉ các subscribers đang hoạt động nhận message phù hợp selector của họ; offline subscriber không có backlog.
-- **Durable topic:** selector là một phần cấu hình logical subscription. Không tự đổi selector trên subscription đang có backlog rồi giả định message cũ được lọc lại theo rule mới. Thay đổi selector cần kế hoạch migration: subscription mới, dual-run/đối soát backlog, cutover và cleanup có kiểm soát.
-- **Shared durable:** nhiều consumers chia message của cùng subscription; selector phải thống nhất theo subscription identity, không phải mỗi replica tự định nghĩa filter khác nhau.
+- **Queue:** multiple consumers with different selectors can compete for messages matching their respective selectors. A message not matching one consumer can remain in the queue for another consumer whose selector matches; if no consumer matches, queue depth does not drop.
+- **Non-durable topic:** only active subscribers receive messages matching their selectors; offline subscribers have no backlog.
+- **Durable topic:** the selector is part of the logical subscription configuration. Do not silently change the selector on a subscription that already has backlog expecting older messages to be re-filtered under the new rule. Changing a selector requires a migration plan: new subscription, dual-run/backlog reconciliation, cutover, and controlled cleanup.
+- **Shared durable:** multiple consumers share messages of the same subscription; the selector must be uniform across the subscription identity rather than each replica defining a different filter.
 
-Một selector quá hẹp có thể khiến queue backlog tăng mà consumer count vẫn > 0. Dashboard cần quan sát cả MessageCount, ConsumerCount, selector config và số message match.
+An overly narrow selector can cause queue backlog to grow even while consumer count > 0. Dashboards should monitor MessageCount, ConsumerCount, selector config, and matched message rates together.
 
-### 5.5. Selector không phải cơ chế authorization
+### 5.5. Selectors Are Not an Authorization Mechanism
 
-Selector lọc message để dispatch; nó không thay ACL. Consumer không có quyền consume vẫn bị broker từ chối dù selector rất hẹp. Ngược lại, consumer có quyền consume có thể đọc tất cả message được phép trên queue nếu không có selector. Quyền truy cập phải được quản lý ở broker security policy, còn selector chỉ phục vụ routing/filter logic.
+Selectors filter messages for dispatch; they do not replace ACLs. A consumer without consume permissions is still rejected by the broker regardless of how narrow its selector is. Conversely, a consumer with consume permissions can read any permitted message on the queue if it omits a selector. Access control must be managed via broker security policies, while selectors strictly serve routing/filtering logic.
 
-## 6. Consumer contract: deserialize, validate rồi mới chạy nghiệp vụ
+## 6. Consumer Contract: Deserialize, Validate, Then Run Business Logic
 
-### 6.1. Listener phân tách theo version
+### 6.1. Separating Listeners by Version
 
-Khi V1 và V2 có semantics khác nhau, listener có thể chọn DTO bằng type ID converter và dùng selector để nhận đúng phiên bản:
+When V1 and V2 have different semantics, listeners can select DTOs via converter type IDs and use selectors to receive the right version:
 
 ```java
 package lab.contract;
@@ -555,7 +555,7 @@ public class OrderEventConsumers {
         containerFactory = "jmsListenerContainerFactory")
     public void onV1(OrderCreatedV1 event) {
         validateV1(event);
-        // Gọi handler V1 hoặc adapter chuyển về canonical domain command.
+        // Call V1 handler or adapter converting to canonical domain command.
     }
 
     @JmsListener(
@@ -587,42 +587,42 @@ public class OrderEventConsumers {
 }
 ```
 
-Ví dụ trên minh họa hai selector độc lập. Nếu cần đối chiếu header với body, listener nên nhận cả raw Message và payload qua method signature/adapter phù hợp, hoặc thực hiện validation trong converter/interceptor trước khi dispatch vào handler. Không được bỏ qua header/body mismatch chỉ vì DTO parse thành công.
+This example shows two independent selectors. If headers must be cross-checked against the body, the listener should receive both the raw Message and the payload via an appropriate method signature/adapter, or perform validation inside a converter/interceptor before handler dispatch. Never ignore header/body mismatches just because DTO parsing succeeded.
 
-### 6.2. Selector không có consumer phù hợp sẽ để message tồn tại
+### 6.2. Selectors Without a Matching Consumer Leave Messages Sitting
 
-Giả sử queue có:
+Suppose a queue has:
 
-- V1 consumer selector schemaVersion = 1.
-- V2 consumer selector schemaVersion = 2.
+- A V1 consumer with selector `schemaVersion = 1`.
+- A V2 consumer with selector `schemaVersion = 2`.
 
-Nếu producer gửi version 3, không consumer nào match; message có thể tiếp tục nằm ở queue ready. Nó **không tự động thành DLQ** chỉ vì selector không match. Cần một chiến lược cho version không hỗ trợ:
+If a producer sends version 3, neither consumer matches; the message can remain sitting in the ready queue. It **does not automatically go to the DLQ** merely because no selector matched. You need a strategy for unsupported versions:
 
-1. Dùng consumer kiểm tra/quarantine riêng có selector bắt các version không hỗ trợ, ví dụ schemaVersion IS NULL OR schemaVersion NOT IN (1, 2).
-2. Hoặc chỉ có một consumer dispatch, đọc envelope rồi phân loại version trong ứng dụng.
-3. Cảnh báo queue backlog và số message không match; không để version lạ nằm vô thời hạn mà không có owner.
+1. Use a dedicated inspection/quarantine consumer whose selector catches unsupported versions, e.g., `schemaVersion IS NULL OR schemaVersion NOT IN (1, 2)`.
+2. Or use a single dispatching consumer that reads the envelope and routes versions inside the application.
+3. Alert on queue backlog and unmatched messages; never leave unknown versions sitting indefinitely without an owner.
 
-Selector quarantine cần được thiết kế cẩn thận để không tranh message hợp lệ với consumer version-specific. Nếu dùng cùng ANYCAST queue, selectors phải **loại trừ nhau** hoặc có một dispatcher duy nhất; test integration phải chứng minh mỗi message đi đúng một handler.
+Quarantine selectors must be designed carefully so they do not steal valid messages from version-specific consumers. When sharing an ANYCAST queue, selectors must be **mutually exclusive**, or use a single dispatcher; integration tests must prove each message goes to exactly one handler.
 
-### 6.3. Converter exception khác validation exception
+### 6.3. Converter Exceptions Differ from Validation Exceptions
 
-| Lỗi | Xảy ra ở đâu? | Cách quan sát |
+| Error | Where does it happen? | How it is observed |
 |---|---|---|
-| JSON malformed | Converter parse body | Jackson parsing exception; listener method có thể chưa được gọi |
-| Type ID không nằm trong mapping | Converter không xác định DTO được phép | Conversion/type mapping exception |
-| JSON hợp lệ nhưng thiếu field bắt buộc | Sau parse, validator phát hiện | Validation exception có event ID nếu metadata đọc được |
+| Malformed JSON | Converter parsing body | Jackson parsing exception; listener method may not even be invoked |
+| Type ID not in mapping | Converter cannot resolve an allowed DTO | Conversion/type mapping exception |
+| Valid JSON missing required field | After parsing, caught by validator | Validation exception with event ID if metadata is readable |
 | Header/body version mismatch | Boundary validator | Contract violation |
-| Business rule fail | Domain handler | Business rejection hoặc compensation; không nhất thiết poison message |
+| Business rule failure | Domain handler | Business rejection or compensation; not necessarily a poison message |
 
-Không retry vô hạn lỗi schema vĩnh viễn. Với Artemis, cấu hình max-delivery-attempts, delay và DLQ phù hợp; message poison sau budget được chuyển sang DLQ để điều tra. Với lỗi tạm thời (DB timeout, dependency 503), retry/backoff có thể hợp lý. Phân loại lỗi giúp tránh việc một message JSON sai schema chiếm consumer và tạo redelivery storm.
+Do not retry permanent schema errors infinitely. With Artemis, configure appropriate max-delivery-attempts, delay, and DLQ; poison messages after the retry budget move to the DLQ for investigation. For transient errors (DB timeout, dependency 503), retry/backoff can make sense. Classifying errors prevents one malformed JSON message from occupying consumers and causing a redelivery storm.
 
-**Không đánh đồng validation failure với business rejection.** Một event đúng schema nhưng order đã hủy có thể là kết quả nghiệp vụ hợp lệ cần phát event từ chối/compensation; nó không nên bị đưa vào DLQ như message hỏng cấu trúc.
+**Do not conflate validation failure with business rejection.** A schema-valid event for an already-cancelled order may be a valid business outcome requiring a rejection/compensation event; it should not be sent to the DLQ as a structurally broken message.
 
-## 7. Kiểm thử converter và selector với broker thật
+## 7. Testing Converters and Selectors Against a Real Broker
 
-### 7.1. Unit test schema/DTO
+### 7.1. Unit Testing Schemas/DTOs
 
-Kiểm tra fixture JSON ở cấp Jackson/validator:
+Check JSON fixtures at the Jackson/validator level:
 
 ```java
 package lab.contract;
@@ -677,11 +677,11 @@ class OrderSchemaTest {
 }
 ```
 
-Unit test không cần broker; nó kiểm tra payload parsing và domain validation. ObjectMapper trong test nên lấy từ Spring context hoặc cấu hình giống production khi có custom modules/naming strategy/deserialization settings. Nếu test tạo một ObjectMapper khác cấu hình production, nó chỉ kiểm tra default Jackson chứ không kiểm tra converter thật.
+Unit tests need no broker; they test payload parsing and domain validation. The ObjectMapper in tests should come from the Spring context or match production configuration when custom modules/naming strategies/deserialization settings exist. If a test creates an ObjectMapper with different settings than production, it only tests default Jackson rather than the real converter.
 
-### 7.2. Integration test selector và converter qua JmsTemplate
+### 7.2. Integration Testing Selectors and Converters via JmsTemplate
 
-Kiểm thử sau phải chạy với Artemis broker test đã sẵn sàng, JmsContractConfig được nạp và auto-create destination được bật **chỉ trong môi trường test**, hoặc queue test được provision trước.
+The following test must run with a ready Artemis test broker, JmsContractConfig loaded, and destination auto-create enabled **in the test environment only**, or with test queues pre-provisioned.
 
 ```java
 package lab.contract;
@@ -733,7 +733,7 @@ class JmsContractIntegrationTest {
         assertEquals(v2.eventId(),
                 ((OrderCreatedV2) selected).eventId());
 
-        // Message V1 không match selector vẫn còn trong queue.
+        // V1 message did not match the selector and remains in the queue.
         Object remaining = jms.receiveSelectedAndConvert(
                 queue,
                 "eventType = 'OrderCreated' AND schemaVersion = 1");
@@ -744,42 +744,42 @@ class JmsContractIntegrationTest {
 }
 ```
 
-Test này chứng minh đồng thời:
+This test proves all of the following together:
 
-1. JmsTemplate dùng converter cấu hình thật để encode DTO thành JMS message và decode về đúng class.
-2. Header/property eventType, schemaVersion, region được gửi đúng kiểu.
-3. Selector thực sự được broker áp dụng: V2 được nhận trước, V1 không match và vẫn còn trong queue.
-4. Type ID mapping _type chọn đúng OrderCreatedV1/OrderCreatedV2.
+1. JmsTemplate uses the real configured converter to encode DTOs into JMS messages and decode back to the right class.
+2. Headers/properties `eventType`, `schemaVersion`, and `region` are sent with the right types.
+3. The selector is genuinely evaluated by the broker: V2 is received first, while V1 does not match and stays in the queue.
+4. Type ID mapping `_type` selects the right `OrderCreatedV1`/`OrderCreatedV2`.
 
-JmsTemplate được đặt receive timeout để test không treo vô hạn. Queue tên ngẫu nhiên tránh dữ liệu tồn từ test khác; nếu broker tắt auto-create, provision queue test trước và cleanup bằng management API/test fixture có kiểm soát. Không chạy purge trên queue dùng chung.
+JmsTemplate is configured with a receive timeout so the test cannot hang indefinitely. Random queue names prevent leftover data from other tests; if the broker disables auto-create, pre-provision test queues and clean up with controlled management APIs/test fixtures. Never run purge on shared queues.
 
-### 7.3. Kiểm thử property sai kiểu và header/body mismatch
+### 7.3. Testing Mistyped Properties and Header/Body Mismatches
 
-Tạo một message sai contract trong integration test:
+Create a contract-violating message in an integration test:
 
 ```java
 jms.convertAndSend(queue, v2, message -> {
     message.setStringProperty("eventType", "OrderCreated");
-    // Cố ý sai: selector mong Integer.
+    // Intentionally wrong: selector expects Integer.
     message.setStringProperty("schemaVersion", "2");
     message.setStringProperty("eventId", "different-id");
     return message;
 });
 ```
 
-Test phải chứng minh producer contract bị từ chối. Không khóa bài test vào một phản ứng không portable như “mọi broker chắc chắn throw cùng một exception cho so sánh String >= Integer”. Thay vào đó:
+The test must prove the producer contract violation is rejected. Do not lock the test to a non-portable reaction like "every broker is guaranteed to throw the exact same exception when comparing String >= Integer." Instead:
 
-- Kiểm tra property type khi nhận raw Message không selector và xác nhận schemaVersion không phải numeric property theo contract.
-- Chạy validator header/body và xác nhận event ID mismatch bị từ chối.
-- Chạy selector numeric và xác minh message sai kiểu không được coi là V2 hợp lệ; nếu broker ném selector/type error, ghi nhận hành vi cụ thể của version đó.
+- Inspect property types when receiving the raw Message without a selector and verify `schemaVersion` is not a numeric property per contract.
+- Run the header/body validator and verify the event ID mismatch is rejected.
+- Run the numeric selector and verify the mistyped message is not treated as a valid V2 event; if the broker throws a selector/type error, document that specific version's behavior.
 
-Với các test cần xác định exact exception của Artemis hoặc Classic, viết **provider-specific integration test** và đặt tên rõ ràng; không gộp nó vào bộ portability contract.
+For tests asserting exact Artemis or Classic exceptions, write **provider-specific integration tests** and name them clearly; do not bundle them into the portable contract suite.
 
-## 8. Durable topic selector: kiểm thử subscription identity và backlog
+## 8. Durable Topic Selectors: Testing Subscription Identity and Backlog
 
-Selector của durable topic subscription được gắn với logical subscription. Vì vậy cần test cả ba thời điểm: subscription được tạo, publisher gửi khi subscriber offline, và subscriber quay lại bằng cùng danh tính.
+A durable topic subscription's selector is bound to the logical subscription. Therefore you need to test all three phases: subscription creation, publisher sending while subscriber is offline, and subscriber returning with the same identity.
 
-Với Artemis, topic JMS cần multicast address. Nếu broker test tắt auto-create, provision fragment này trong khối addresses hiện có của broker.xml:
+With Artemis, JMS topics require a multicast address. If the test broker disables auto-create, provision this fragment inside the existing `addresses` block of `broker.xml`:
 
 ```xml
 <address name="orders.events">
@@ -787,9 +787,9 @@ Với Artemis, topic JMS cần multicast address. Nếu broker test tắt auto-c
 </address>
 ```
 
-Queue subscription durable do broker quản lý; xác minh subscription queue/binding được tạo và principal test có quyền cần thiết.
+Durable subscription queues are managed by the broker; verify the subscription queue/binding is created and the test principal has the required permissions.
 
-Ví dụ kiểm thử bằng Jakarta JMS API:
+Example test using the Jakarta JMS API:
 
 ```java
 import jakarta.jms.Connection;
@@ -813,7 +813,7 @@ class DurableSelectorIntegrationTest {
     @org.springframework.beans.factory.annotation.Autowired
     private ConnectionFactory connectionFactory;
 
-    // Chạy với @SpringBootTest và Artemis test broker đã provision topic.
+    // Run with @SpringBootTest and an Artemis test broker with the topic provisioned.
 
     @Test
     void durableSubscriptionKeepsOnlyMessagesMatchingItsSelector()
@@ -888,27 +888,27 @@ class DurableSelectorIntegrationTest {
 }
 ```
 
-Test này yêu cầu broker test có multicast address/topic và cho phép durable subscription. Consumer tạo subscription trước, đóng consumer nhưng giữ subscription; publisher gửi V1/V2 khi subscriber offline; khi mở lại với cùng client ID/name, chỉ V2 match selector. Cuối test unsubscribe để xóa subscription lab và backlog còn lại.
+This test requires the test broker to have a multicast address/topic and allow durable subscriptions. The consumer creates the subscription first and closes the consumer while keeping the subscription; the publisher sends V1/V2 while the subscriber is offline; upon reopening with the same client ID/name, only V2 matches the selector. At the end, the test unsubscribes to delete the lab subscription and remaining backlog.
 
-**Điểm cần kiểm soát:** nếu test fail trước đoạn cleanup, subscription có thể còn lại trong broker. Dùng client ID có UUID riêng và có teardown dọn các subscription test bị bỏ dở qua management fixture. Không dùng client ID production hoặc unsubscribe subscription đang chứa backlog nghiệp vụ.
+**Control point:** if the test fails before cleanup, the subscription can linger on the broker. Use client IDs with unique UUIDs and have a teardown that cleans up abandoned test subscriptions via a management fixture. Never use production client IDs or unsubscribe subscriptions holding business backlog.
 
-### 8.1. Thay selector là migration, không phải chỉnh tham số tại chỗ
+### 8.1. Changing a Selector Is a Migration, Not an In-Place Parameter Edit
 
-Nếu selector hiện tại là schemaVersion = 2 và muốn nhận cả V1/V2, không được mở một consumer mới cùng durable identity với selector khác rồi mong broker thay rule mà giữ backlog nguyên vẹn. Cách an toàn:
+If the current selector is `schemaVersion = 2` and you now want both V1 and V2, do not open a new consumer with the same durable identity and a different selector expecting the broker to swap rules while keeping the backlog intact. Safe approach:
 
-1. Tạo subscription mới với tên/version mới và selector mới.
-2. Kiểm tra quyền, backlog, retention và producer publication window.
-3. Dual-run hoặc replay/backfill có kiểm soát, dedup bằng eventId.
-4. Đối soát số event đã nhận ở subscription cũ và mới.
-5. Chuyển consumer ownership; chỉ unsubscribe subscription cũ sau khi backlog được xử lý và owner xác nhận.
+1. Create a new subscription with a new name/version and the new selector.
+2. Verify permissions, backlog, retention, and producer publication windows.
+3. Run controlled dual-run or replay/backfill, deduplicating by `eventId`.
+4. Reconcile event counts received by the old and new subscriptions.
+5. Cut over consumer ownership; unsubscribe the old subscription only after its backlog is processed and the owner confirms.
 
-## 9. Kiểm thử lỗi converter và quarantine
+## 9. Testing Converter Errors and Quarantine
 
-### 9.1. Gửi payload không parse được
+### 9.1. Sending Unparseable Payloads
 
-Một message JSON sai cú pháp hoặc có type ID không nằm trong allowlist sẽ thất bại ở converter trước khi listener method được gọi. Với listener transacted, lỗi conversion thường làm delivery rollback; nếu broker retry mãi, một poison message có thể chiếm tài nguyên.
+Malformed JSON or a type ID missing from the allowlist will fail in the converter before the listener method is ever invoked. With a transacted listener, conversion errors typically cause delivery rollback; if the broker retries forever, a single poison message can consume resources.
 
-Ví dụ Artemis test address setting cho destination kiểm thử:
+Example Artemis test address setting for test destinations:
 
 ```xml
 <address-setting match="test.contract.#">
@@ -919,75 +919,75 @@ Ví dụ Artemis test address setting cho destination kiểm thử:
 </address-setting>
 ```
 
-Đây là fragment chèn vào khối address-settings hiện có. DLQ address/queue phải được provision và binding đúng. Giá trị retry nhỏ chỉ dành cho test; production cần delay/budget theo SLA và downstream capacity.
+This fragment inserts into the existing `address-settings` block. The DLQ address/queue must be provisioned and properly bound. Small retry values are for testing only; production needs delays/budgets matching SLAs and downstream capacity.
 
-### 9.2. Các ca lỗi phải có test riêng
+### 9.2. Failure Cases That Must Have Dedicated Tests
 
-| Ca | Input | Kỳ vọng |
+| Case | Input | Expected |
 |---|---|---|
-| JSON malformed | TextMessage body thiếu dấu ngoặc/quote | Converter lỗi; message rollback và đi DLQ sau budget |
-| Type ID không allowlist | _type=java.lang.Runtime hoặc ID lạ | Converter từ chối; không deserialize class tùy ý |
-| Thiếu type ID | Không có _type trong message yêu cầu typed mapping | Conversion failure rõ ràng |
-| Schema version lạ | Body/header version 99 | Không route vào handler V1/V2; quarantine hoặc version-unsupported handler |
-| Header/body mismatch | Header schemaVersion=2, body schemaVersion=1 | Validator từ chối, log event ID |
-| Property sai type | schemaVersion là String | Contract test thất bại; selector numeric không coi đó là số |
-| Business rejection | Payload hợp lệ nhưng order đã cancel | Domain xử lý rejection/compensation, không coi là poison message |
+| Malformed JSON | TextMessage body missing brace/quote | Converter fails; message rolls back and goes to DLQ after retry budget |
+| Non-allowlisted type ID | `_type=java.lang.Runtime` or unknown ID | Converter rejects; never deserializes arbitrary classes |
+| Missing type ID | No `_type` in a message requiring typed mapping | Explicit conversion failure |
+| Unknown schema version | Body/header version 99 | Not routed to V1/V2 handlers; quarantine or unsupported-version handler |
+| Header/body mismatch | Header `schemaVersion=2`, body `schemaVersion=1` | Validator rejects, logs event ID |
+| Mistyped property | `schemaVersion` is String | Contract test fails; numeric selector does not treat it as a number |
+| Business rejection | Valid payload but order already cancelled | Domain handles rejection/compensation; not treated as a poison message |
 
-Không phải mọi lỗi đều nên vào cùng DLQ. Có thể tách quarantine cho contract/schema violations và DLQ cho delivery attempts exhausted; cách tách cần có event ID, source address, reason code và retention.
+Not every error belongs in the same DLQ. You can separate quarantine for contract/schema violations from DLQ for exhausted delivery attempts; any split should record event ID, source address, reason code, and retention.
 
-### 9.3. Replay sau khi sửa schema
+### 9.3. Replaying After Fixing a Schema
 
-Khi sửa consumer để hỗ trợ schema mới:
+When updating consumers to support a new schema:
 
-- Giữ nguyên logical eventId khi replay cùng event.
-- Kiểm tra inbox/business database trước khi áp dụng side effect.
-- Replay theo batch nhỏ, giới hạn tốc độ và ghi audit record.
-- Xác minh số message DLQ giảm **và** số business effects hợp lệ tăng tương ứng.
-- Không dùng converter permissive vô điều kiện để biến mọi payload lạ thành DTO; validate version/required fields sau deserialize.
+- Keep the original logical `eventId` when replaying the same event.
+- Check the inbox/business database before applying side effects.
+- Replay in small, rate-limited batches and write audit records.
+- Verify the DLQ message count decreases **and** valid business effects increase correspondingly.
+- Never make converters unconditionally permissive to force unknown payloads into DTOs; validate versions and required fields after deserialization.
 
-## 10. ActiveMQ Classic: portable contract, broker test riêng
+## 10. ActiveMQ Classic: Portable Contracts, Separate Broker Tests
 
-JMS selector là một phần của Jakarta/JMS contract, nên biểu thức cơ bản như eventType equality, numeric version comparison, IN/LIKE/IS NULL có tính portable. Tuy nhiên converter, client namespace, destination topology và broker management là phần cần kiểm tra theo provider.
+JMS selectors are part of the Jakarta/JMS contract, so basic expressions such as `eventType` equality, numeric version comparison, and `IN`/`LIKE`/`IS NULL` are portable. However, converters, client namespaces, destination topology, and broker management must be tested per provider.
 
-| Khía cạnh | Artemis | ActiveMQ Classic |
+| Aspect | Artemis | ActiveMQ Classic |
 |---|---|---|
-| Client trong ví dụ chính | Artemis Jakarta client / Spring Artemis starter | Classic client tương thích Jakarta JMS với Spring Boot 3 |
-| Queue/topic | Address + ANYCAST/MULTICAST | Queue/topic destination của Classic |
-| DLQ config | address-settings, dead-letter-address | dead-letter strategy trong activemq.xml |
-| Expiry | expiry-address và queue bindings | Expiry/dead-letter behavior theo Classic policy |
-| Selector | JMS selector được broker thực thi | JMS selector được broker thực thi |
-| Management | Artemis QueueControl/JMX | Classic destination MBeans/JMX |
+| Client in main examples | Artemis Jakarta client / Spring Artemis starter | Classic client compatible with Jakarta JMS and Spring Boot 3 |
+| Queue/topic | Address + ANYCAST/MULTICAST | Classic queue/topic destinations |
+| DLQ config | `address-settings`, `dead-letter-address` | Dead-letter strategy in `activemq.xml` |
+| Expiry | `expiry-address` and queue bindings | Expiry/dead-letter behavior per Classic policy |
+| Selector | JMS selector enforced by broker | JMS selector enforced by broker |
+| Management | Artemis `QueueControl`/JMX | Classic destination MBeans/JMX |
 
-Không copy Artemis broker.xml vào activemq.xml. Khi kiểm thử Classic, dùng starter/client đúng Jakarta namespace của phiên bản đã chọn; không trộn client javax.jms cũ với Spring Boot 3. Chạy cùng contract test suite trên **mỗi broker profile** để phát hiện khác biệt parser/selector/provider behavior.
+Do not copy Artemis `broker.xml` into `activemq.xml`. When testing Classic, use the starter/client matching the Jakarta namespace of your chosen version; never mix legacy `javax.jms` clients with Spring Boot 3. Run the same contract test suite against **each broker profile** to catch parser/selector/provider behavioral differences.
 
-## 11. Checklist thiết kế bộ kiểm thử contract
+## 11. Contract Test Suite Design Checklist
 
 ### Unit tests
 
-- [ ] Deserialize JSON fixtures cho mọi schema version đang hỗ trợ.
-- [ ] Kiểm tra required fields, numeric ranges, enum values, timestamp và business invariants.
-- [ ] Kiểm tra converter type ID allowlist và unknown type ID.
-- [ ] Kiểm tra serialization không vô tình đổi tên field, số thành chuỗi hoặc bỏ field quan trọng.
-- [ ] Kiểm tra body/header eventId, eventType, schemaVersion nhất quán.
+- [ ] Deserialize JSON fixtures for every supported schema version.
+- [ ] Check required fields, numeric ranges, enum values, timestamps, and business invariants.
+- [ ] Check converter type ID allowlist and unknown type IDs.
+- [ ] Verify serialization does not accidentally rename fields, stringify numbers, or drop critical fields.
+- [ ] Verify consistency of `eventId`, `eventType`, and `schemaVersion` across body and headers.
 
 ### Broker integration tests
 
-- [ ] Producer gửi đúng JMS Message type (TextMessage/BytesMessage) và converter round-trip về đúng DTO.
-- [ ] Header/property được lưu với đúng tên, casing và primitive type.
-- [ ] Selector equality, numeric comparison, IN/LIKE/IS NULL hoạt động với broker thật.
-- [ ] Message không match selector vẫn ở đúng queue hoặc subscription backlog.
-- [ ] Durable topic subscriber giữ selector, client ID và subscription name qua offline/reconnect.
-- [ ] Selector không hỗ trợ version không làm message biến mất; có quarantine/unsupported-version path.
-- [ ] Malformed payload và unknown type ID rollback/DLQ theo retry budget.
-- [ ] Queue/DLQ/subscription test được cleanup có kiểm soát sau khi đối soát.
+- [ ] Producer sends the right JMS Message type (`TextMessage`/`BytesMessage`) and converter round-trips to the right DTO.
+- [ ] Headers/properties are stored with exact names, casing, and primitive types.
+- [ ] Selector equality, numeric comparisons, and `IN`/`LIKE`/`IS NULL` work on a real broker.
+- [ ] Messages not matching selectors remain in the proper queue or subscription backlog.
+- [ ] Durable topic subscribers preserve selector, client ID, and subscription name across offline/reconnect.
+- [ ] Unsupported version selectors do not make messages vanish; quarantine/unsupported-version path exists.
+- [ ] Malformed payloads and unknown type IDs roll back / route to DLQ per retry budget.
+- [ ] Test queues/DLQs/subscriptions are cleaned up cleanly after reconciliation.
 
 ### Release checks
 
-- [ ] Producer và consumer versions đang chạy đồng thời có contract compatibility matrix.
-- [ ] Schema breaking change có version mới hoặc migration plan.
-- [ ] Selector không dựa vào provider-specific property nếu cần portability.
-- [ ] Không dùng event ID/PII làm metric label hoặc selector không cần thiết.
-- [ ] DLQ/quarantine có owner, retention, replay procedure và audit.
-- [ ] Bộ test chạy riêng cho Artemis và Classic nếu module hỗ trợ cả hai.
+- [ ] Concurrently running producer and consumer versions have a contract compatibility matrix.
+- [ ] Breaking schema changes have a new version or migration plan.
+- [ ] Selectors do not rely on provider-specific properties if portability is required.
+- [ ] Event IDs/PII are not used as metric labels or unnecessary selectors.
+- [ ] DLQ/quarantine have owners, retention, replay procedures, and auditing.
+- [ ] Suites run separately for Artemis and Classic if the module supports both.
 
-**Kết luận:** kiểm thử schema, converter, header và selector phải kiểm tra trọn đường đi của một message. Schema bảo vệ ý nghĩa payload theo version; converter bảo đảm body thành đúng DTO; header/property cung cấp metadata đúng kiểu để routing; selector được broker thực thi và quyết định consumer/subscription nào nhận message. Kết hợp unit tests với broker integration tests giúp phát hiện sớm các lỗi “send thành công nhưng không ai nhận”, payload parse sai, durable subscription lọc nhầm và poison message lặp vô hạn.
+**Conclusion:** Testing schemas, converters, headers, and selectors must cover the entire path of a message. Schemas protect versioned payload meaning; converters ensure bodies map to the right DTOs; headers/properties provide accurately typed metadata for routing; and selectors are enforced by the broker to determine which consumer/subscription receives each message. Combining unit tests with broker integration tests catches "send succeeded but nobody received," misparsed payloads, misfiltering durable subscriptions, and infinite poison-message loops early.

@@ -1,28 +1,28 @@
-# Đánh giá replication lag và sự khác biệt dữ liệu giữa các bản sao
+# Assessing Replication Lag and Data Divergence Across Replicas
 
-Trong một sự cố dữ liệu, hai máy chủ trả về những giá trị khác nhau cho cùng một đơn hàng không nhất thiết chứng minh một bên đã bị hỏng. Một bản sao đọc có thể **chưa bắt kịp bản chính**; một bộ tiêu thụ sự kiện có thể đang chờ áp dụng thay đổi; hoặc dữ liệu thực sự đã **phân kỳ, bị ghi sai, thiếu bản ghi hay mất tính nhất quán** sau failover. Việc xử lý vội vàng—promote một replica chậm, restore đè bản chính, xóa replication slot hoặc ép replay—có thể biến vấn đề độ mới thành sự cố mất dữ liệu.
+During a data incident, two servers returning different values for the same order does not automatically prove either one is corrupted. A read replica may **simply be catching up to the primary**; an event consumer may be waiting to apply changes; or the data may genuinely have **diverged, been miswritten, lost records, or lost consistency** after failover. Acting hastily—promoting a lagging replica, restoring over the primary, dropping replication slots, or forcing a replay—can turn a freshness issue into permanent data loss.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu là giúp đội trực phát hiện và phân cấp tác động, tổ chức Incident Command, xác định nơi dữ liệu bị chậm hoặc lệch, giảm thiểu an toàn, xác nhận khôi phục, truyền thông trung thực, viết postmortem không đổ lỗi và cải tiến runbook/diễn tập.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its goal is to equip on-call teams to detect and classify impact, organize Incident Command, locate where data is delayed or skewed, mitigate safely, verify recovery, communicate honestly, write blameless postmortems, and improve runbooks and drills.
 
-> **Nguyên tắc:** **Replication lag là chênh lệch về tiến độ**, còn **data divergence là chênh lệch về trạng thái dữ liệu** sau khi đã kiểm soát điều kiện so sánh. Không suy “mất dữ liệu” từ một read replica chưa thấy bản ghi mới; cũng không suy “dữ liệu đúng” chỉ từ lag bằng 0. Phải xác định **nguồn chuẩn, timeline/LSN hoặc version, điều kiện nhất quán, cửa sổ ghi và bản ghi nghiệp vụ**.
+> **Principle:** **Replication lag is a difference in progress**, whereas **data divergence is a difference in data state** after controlling comparison conditions. Never infer "data loss" from a read replica missing a recent write; nor should you infer "data is right" solely because lag equals 0. Identify the **system of record, timeline/LSN or version, consistency guarantees, write window, and business records**.
 
-Các ví dụ PostgreSQL, mã SEV, số liệu và thời gian trong bài chỉ để đào tạo. Cú pháp, cột thống kê, quyền giám sát và semantics khác nhau theo phiên bản/triển khai PostgreSQL, DB managed, MySQL, SQL Server và hệ CDC/stream. Trên production, chỉ dùng công cụ theo runbook và quyền đã được phê duyệt; các truy vấn SQL dưới đây đều mang tính **quan sát đọc**, không phải lệnh sửa hoặc failover.
+PostgreSQL examples, SEV codes, figures, and timestamps in this lesson are for training only. Syntax, stats columns, monitoring privileges, and semantics vary across PostgreSQL versions/deployments, managed DBs, MySQL, SQL Server, and CDC/stream systems. In production, use only tools under approved runbooks and permissions; all SQL queries below are **read-only observations**, not repair or failover commands.
 
-## 1. Trước khi đo lag: biết mình đang so sánh những bản sao nào
+## 1. Before Measuring Lag: Know Which Replicas You Are Comparing
 
-### 1.1. Các kiểu sao chép thường gặp
+### 1.1. Common Replication Models
 
-| Kiểu | Sao chép cái gì? | Bản sao có thể khác nguồn vì đâu? | Điểm cần kiểm chứng |
+| Type | What Is Replicated? | Why Can Copies Differ from Source? | What to Verify |
 |---|---|---|---|
-| **Physical / WAL streaming** | Các thay đổi ở tầng lưu trữ/log của database, thường cùng một cụm và timeline | Receive/apply chậm, standby conflict, mất kết nối, replica chưa bắt kịp | LSN, receive/replay progress, role, timeline, replay state |
-| **Logical replication / CDC** | Thay đổi bảng/row/event theo publication/filter/connector | Lọc bảng, schema khác, transform, event lỗi, thứ tự, checkpoint, consumer chậm | Data contract, table/row filter, event ID, slot/offset và sink apply |
-| **Application-level replication** | Sự kiện hoặc command giữa microservice/region | Retry, mất thứ tự, xung đột phiên bản, idempotency, business rules | Entity ID, version vector/sequence, nguồn chuẩn và logic merge |
-| **Read cache / search index / materialized view** | Biểu diễn phụ hoặc kết quả đã tổng hợp | TTL, invalidation, reindex, refresh, dữ liệu bị lọc | Freshness objective, index generation, source key/version |
-| **Backup / snapshot** | Trạng thái tại một thời điểm phục hồi | Theo thiết kế không chứa các thay đổi sau snapshot | Timestamp, consistency point, PITR và khả năng restore |
+| **Physical / WAL streaming** | Storage/log-level DB changes, typically within the same cluster and timeline | Slow receive/apply, standby conflicts, disconnects, catching-up replica | LSN, receive/replay progress, role, timeline, replay state |
+| **Logical replication / CDC** | Table/row/event changes per publication, filter, or connector | Table filters, differing schemas, transforms, failed events, ordering, checkpoints, slow consumer | Data contract, table/row filters, event IDs, slots/offsets, sink apply |
+| **Application-level replication** | Events or commands between microservices/regions | Retries, out-of-order delivery, version conflicts, idempotency, business rules | Entity ID, version vectors/sequences, system of record, merge logic |
+| **Read cache / search index / materialized view** | Secondary representations or aggregated outputs | TTL, invalidation, reindexing, refresh cycles, filtered data | Freshness objective, index generation, source keys/versions |
+| **Backup / snapshot** | State at a point in time for recovery | By design lacks changes occurring after the snapshot | Timestamp, consistency point, PITR, and restorability |
 
-Không gọi mọi cache hoặc data warehouse là “replica” theo nghĩa physical replication. Chúng có thể **biến đổi, lọc hoặc gộp dữ liệu**. Hai bản sao có schema hoặc dữ liệu kỳ vọng khác nhau cần **data contract** trước khi đối chiếu.
+Do not call every cache or data warehouse a "replica" in the physical replication sense. They can **transform, filter, or aggregate data**. Comparing two copies with different schemas or expected datasets requires a **data contract** first.
 
-### 1.2. Bản đồ sao chép và đường đọc
+### 1.2. Map of Replication and Read Paths
 
 ```mermaid
 flowchart LR
@@ -38,100 +38,100 @@ flowchart LR
     C -.->|"Read routing"| PROJ
 ```
 
-Từ góc nhìn người dùng, cần biết request đã đọc **node nào**. Nếu API trả về giá trị cũ từ standby A nhưng request ghi trước đó được ACK ở primary, biểu hiện có thể là **read-after-write inconsistency** chứ chưa phải ghi bị mất.
+From a user perspective, you must know **which node** served the request. If an API returns stale values from standby A after a prior write ACKed on the primary, the symptom may be **read-after-write inconsistency**, not a lost write.
 
-### 1.3. Bốn câu hỏi cần trả lời
+### 1.3. Four Questions to Answer
 
-1. **Nguồn chuẩn là gì?** Primary đang có quyền ghi, một hệ sổ cái độc lập, hoặc upstream event source?
-2. **Bản sao kỳ vọng nhất quán ở mức nào?** Đồng bộ/không đồng bộ, strong/eventual, batch, read-your-writes, RPO hoặc freshness SLO?
-3. **Điểm tiến độ có so được với nhau không?** Cùng timeline/epoch/shard/partition, cùng định nghĩa checkpoint, cùng snapshot logic?
-4. **Hậu quả nào người dùng đang gặp?** Đọc cũ, không thấy ghi vừa tạo, kết quả sai, timeout, mất commit đã xác nhận hoặc vi phạm deadline?
+1. **What is the system of record?** The writable primary, an independent ledger, or an upstream event source?
+2. **What consistency level is expected?** Synchronous/asynchronous, strong/eventual, batch, read-your-writes, RPO, or freshness SLO?
+3. **Are progress markers comparable?** Same timeline/epoch/shard/partition, same checkpoint definition, same snapshot logic?
+4. **What consequence are users experiencing?** Stale reads, missing just-created writes, wrong results, timeouts, lost ACKed commits, or missed deadlines?
 
-Không nên bắt đầu bằng lệnh “đồng bộ lại tất cả” khi chưa có bốn câu trả lời này.
+Never begin with "resync everything" before answering these four questions.
 
-## 2. Phân biệt receive lag, flush lag, replay lag và độ mới người dùng
+## 2. Distinguishing Receive Lag, Flush Lag, Replay Lag, and User Freshness
 
-### 2.1. Một commit có nhiều cột mốc
+### 2.1. One Commit Passes Multiple Milestones
 
-Trong physical streaming replication, tiến độ có thể được nhìn như sau:
+In physical streaming replication, progress can be viewed as:
 
 ```mermaid
 flowchart LR
-    P["Primary tạo WAL / commit"] --> S["WAL sender gửi"]
-    S --> R["Standby nhận WAL"]
-    R --> W["Standby ghi WAL"]
-    W --> F["Standby flush WAL"]
-    F --> A["Standby replay/apply"]
-    A --> V["Read query nhìn thấy thay đổi"]
+    P["Primary writes WAL / commit"] --> S["WAL sender transmits"]
+    S --> R["Standby receives WAL"]
+    R --> W["Standby writes WAL"]
+    W --> F["Standby flushes WAL"]
+    F --> A["Standby replays/applies"]
+    A --> V["Read query sees change"]
 ```
 
-**Nhận**, **ghi**, **flush** và **replay** không cùng nghĩa:
+**Receive**, **write**, **flush**, and **replay** have distinct meanings:
 
-- **Receive progress:** standby đã nhận tới vị trí nào trong stream. Dữ liệu có thể còn ở bộ đệm.
-- **Write progress:** WAL đã được ghi tới tiến độ nào theo thông tin sender quan sát, chưa chắc đủ điều kiện durability theo hợp đồng.
-- **Flush progress:** WAL đã được flush bền vững tới tiến độ được báo cáo, nhưng có thể **chưa được áp dụng để truy vấn đọc thấy**.
-- **Replay/apply progress:** standby đã áp dụng WAL tới vị trí nào; với physical hot standby, đây là mốc liên quan trực tiếp tới khả năng đọc dữ liệu mới.
-- **Application visibility:** truy vấn thực tế qua route, transaction snapshot, cache hoặc read model có nhìn thấy bản mới không?
+- **Receive progress:** how far into the stream the standby has received. Data may still sit in memory buffers.
+- **Write progress:** how far WAL has been written per sender feedback—not yet guaranteed durable per contract.
+- **Flush progress:** WAL durably flushed to disk up to the reported position, yet **may not be applied for read queries to see**.
+- **Replay/apply progress:** how far the standby has applied WAL; on physical hot standbys, this directly governs visibility of new data.
+- **Application visibility:** whether actual queries through routing, transaction snapshots, caches, or read models see the new version.
 
-Dù **replay LSN** đã bắt kịp, một client giữ transaction snapshot cũ hoặc một cache phía trước vẫn có thể thấy dữ liệu cũ. Muốn chứng minh phục hồi phải kiểm tra **outcome qua đúng đường đọc của người dùng**.
+Even once the **replay LSN** catches up, a client holding an old transaction snapshot or an upstream cache may still return stale data. Proving recovery requires checking **outcomes along the user's actual read path**.
 
-### 2.2. Lag theo byte khác lag theo thời gian
+### 2.2. Byte Lag Differs from Time Lag
 
-| Phép đo | Cho biết | Không chứng minh |
+| Measurement | What It Shows | What It Does Not Prove |
 |---|---|---|
-| **WAL byte gap** giữa primary và standby trên cùng timeline | Còn bao nhiêu byte WAL giữa hai mốc tiến độ | Mất bao nhiêu giây để bắt kịp; có bao nhiêu bản ghi nghiệp vụ thiếu |
-| **Replication time lag** trong các thống kê phù hợp | Khoảng trễ của các mốc commit gần đây theo cơ chế báo cáo | Tổng tuổi dữ liệu cho mọi bảng/tenant trong điều kiện idle |
-| **Thời điểm transaction cuối replay** | Mốc commit transaction gần nhất đã được áp dụng | “Giờ hệ thống trừ mốc này” là lag chính xác khi không có giao dịch mới |
-| **Queue/CDC backlog age** | Tuổi công việc hoặc event chưa xử lý theo hợp đồng | Dữ liệu consumer đúng hay chưa sau khi backlog rỗng |
-| **Read-after-write visibility delay** | Sau khi nguồn ACK, bao lâu một đường đọc cụ thể thấy cùng entity/version | Độ mới của mọi tập dữ liệu khác |
+| **WAL byte gap** between primary and standby on same timeline | Bytes of WAL separating two progress points | Seconds needed to catch up; number of missing business records |
+| **Replication time lag** in appropriate stats | Delay for recent commits to hit reporting milestones | Total data age for all tables/tenants under idle conditions |
+| **Last replayed transaction timestamp** | Commit timestamp of the latest applied transaction | That "system time minus this timestamp" equals true lag when idle |
+| **Queue/CDC backlog age** | Age of unprocessed work or events per contract | Whether consumer data is right once the backlog empties |
+| **Read-after-write visibility delay** | Time after source ACK until a specific read route sees the same entity/version | Freshness across any other dataset |
 
-Nếu primary không phát sinh ghi trong một giờ, timestamp của transaction replay cuối có thể cũ một giờ trong khi replica đã **bắt kịp hoàn toàn**. Đừng báo “replication lag một giờ” chỉ từ phép trừ đó.
+If the primary produces no writes for an hour, the last replayed transaction timestamp may be an hour old even while the replica is **completely caught up**. Never report "one hour of replication lag" solely from that subtraction.
 
-### 2.3. Ba loại độ trễ ở mức người dùng
+### 2.3. Three User-Level Delay Concepts
 
-- **Propagation delay:** từ commit/ACK ở nguồn đến lúc bản sao có trạng thái tương ứng.
-- **Visibility delay:** từ commit đến khi query trên đúng route, snapshot và cache có thể nhìn thấy giá trị.
-- **Business freshness:** dữ liệu dùng cho nghiệp vụ có còn đáp ứng mốc cần thiết hay không.
+- **Propagation delay:** from source commit/ACK until the copy holds the matching state.
+- **Visibility delay:** from commit until a query over the proper route, snapshot, and cache can see the value.
+- **Business freshness:** whether data used by a workflow still satisfies its required cutoff.
 
-Một báo cáo doanh thu cập nhật mỗi 30 phút theo thiết kế có thể hợp lệ, nhưng dùng chính báo cáo đó để xác nhận giao dịch tiền vừa thực hiện là sai data contract. **Lag hợp lệ** luôn cần đối chiếu **freshness objective cụ thể của consumer**.
+A revenue report refreshing every 30 minutes may be valid by design, yet using that report to confirm a payment just submitted violates the data contract. **Acceptable lag** must always be judged against the **consumer's specific freshness objective**.
 
-## 3. Nhất quán, bất đồng bộ và rủi ro failover
+## 3. Consistency, Asynchrony, and Failover Risks
 
-### 3.1. Các mô hình không thể đánh đồng
+### 3.1. Models That Cannot Be Equated
 
-| Mô hình | Đặc tính chính | Điều cần hiểu |
+| Model | Key Property | What Must Be Understood |
 |---|---|---|
-| **Asynchronous replication** | Primary có thể ACK trước khi replica nhận/flush/apply | Failover sang standby chậm có thể mất một số ghi đã được ACK trên primary |
-| **Synchronous replication** | Một hoặc nhiều standby được yêu cầu xác nhận theo mức cấu hình commit | Cần biết chế độ chờ **receive/write, flush hay apply**, quorum, và ngoại lệ khi standby không khả dụng |
-| **Eventual consistency** | Khi ngừng cập nhật và không có lỗi mới, các bản sao kỳ vọng hội tụ | Không cam kết thấy ngay ghi vừa tạo; vẫn phải xử lý conflict/filter hoặc bug |
-| **Read-your-writes** | Sau khi client ghi thành công, cùng client được thấy bản vừa ghi | Có thể đòi route về primary hoặc version/LSN fence trong read path |
-| **Monotonic reads** | Một phiên không quay về phiên bản cũ hơn đã thấy | Routing ngẫu nhiên giữa các replica có lag khác nhau có thể phá cam kết |
+| **Asynchronous replication** | Primary can ACK before replicas receive/flush/apply | Failing over to a lagging standby can lose primary-ACKed writes |
+| **Synchronous replication** | One or more standbys must confirm per commit setting | Know whether waiting on **receive/write, flush, or apply**, quorum rules, and fallback behavior if standbys drop |
+| **Eventual consistency** | Once updates stop and faults clear, copies are expected to converge | No promise of immediate visibility for just-created writes; still requires conflict/filter/bug handling |
+| **Read-your-writes** | After a client writes successfully, that same client sees the written version | May require routing to primary or version/LSN fencing in read paths |
+| **Monotonic reads** | A session never regresses to an older version than already seen | Random routing across replicas with uneven lag can break this guarantee |
 
-Ngay cả khi cấu hình synchronous ở tầng database, còn phụ thuộc **cơ chế commit thực sự, transaction semantics, số standby bắt buộc và đường đọc**. Không suy “sync = mọi replica luôn giống nhau ở mọi thời điểm” hoặc “sync = không thể mất dữ liệu dưới mọi kiểu lỗi”.
+Even with synchronous replication enabled at the DB layer, guarantees depend on **actual commit mechanics, transaction semantics, required standby counts, and read routing**. Never assume "sync = every replica is always identical" or "sync = zero data loss under all failure modes."
 
-### 3.2. RPO và RTO là mục tiêu khác nhau
+### 3.2. RPO and RTO Are Different Objectives
 
-- **RPO (Recovery Point Objective):** phạm vi mất dữ liệu theo thời gian tối đa *được chấp nhận* khi khôi phục, đo dựa trên cam kết của dịch vụ. Cần so với **commit đã ACK** và nguồn chứng cứ đáng tin.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu khôi phục khả năng phục vụ chấp nhận được, gồm cả điều kiện dữ liệu phải đúng theo hợp đồng.
+- **RPO (Recovery Point Objective):** maximum *acceptable* time-window of data loss during recovery, measured against service commitments. Compare against **ACKed commits** and trustworthy evidence.
+- **RTO (Recovery Time Objective):** target duration to restore acceptable service capability, including data correctness per contract.
 
-Một standby có độ trễ nhỏ vẫn có thể thiếu **một giao dịch tài chính trọng yếu**. Ngược lại một byte gap lớn có thể chỉ chứa nhiều WAL từ thao tác bảo trì và không tương ứng số phút dữ liệu nghiệp vụ. **Không đổi byte gap thành RPO time bằng một hằng số đơn giản**.
+A standby with tiny lag can still miss **one critical financial transaction**. Conversely, a huge byte gap might hold maintenance WAL and represent zero minutes of business data. **Never convert byte gaps to RPO seconds using a fixed constant.**
 
-### 3.3. Tránh split-brain và timeline fork
+### 3.3. Avoiding Split-Brain and Timeline Forks
 
-Nếu primary cũ chưa bị fence nhưng replica được promote thành primary mới, có thể tồn tại **hai đường ghi** trên những timeline khác nhau. Khi đó việc chỉ so LSN hoặc timestamp không đủ:
+If the old primary is not fenced when a replica promotes to primary, **two write paths** on diverging timelines can emerge. Comparing LSNs or timestamps alone becomes insufficient:
 
-- Hai nhánh có thể đã nhận các transaction khác nhau.
-- LSN sau khi fork **không phải một trục thứ tự chung đáng tin** nếu không xác nhận timeline history.
-- Ghi ở primary cũ chưa được nhân bản không thể được “tìm lại” bằng cách buộc replica mới chạy theo LSN cao hơn một cách tùy tiện.
-- Cần quyết định **nguồn chuẩn sau failover**, bảo toàn log hai bên và kế hoạch reconciliation theo quyền.
+- Both branches may have accepted distinct transactions.
+- Post-fork LSNs **are not a common ordering axis** without verifying timeline history.
+- Unreplicated writes on the old primary cannot be "recovered" simply by forcing the new primary onto a higher LSN.
+- You must designate the **post-failover system of record**, preserve logs from both sides, and plan authorized reconciliation.
 
-Đặc biệt, **không cho primary cũ tự tham gia lại với quyền ghi** chỉ vì nó đã kết nối mạng. Fencing/rejoin phải theo quy trình cluster quản lý quyền ghi và tính toàn vẹn dữ liệu.
+Specifically, **never allow an old primary to rejoin as writable** merely because network connectivity returned. Fencing and rejoining must follow cluster procedures governing write authority and data integrity.
 
-## 4. Đo replication lag trên PostgreSQL bằng truy vấn đọc
+## 4. Measuring Replication Lag on PostgreSQL with Read Queries
 
-Các ví dụ trong mục này giả định PostgreSQL có chức năng thống kê tương ứng và người dùng giám sát được cấp quyền. Một số cột/thông số thay đổi theo phiên bản, nên kiểm tra runbook/phiên bản đã triển khai. Đọc metadata có thể lộ địa chỉ hoặc tên ứng dụng; chỉ lưu trong kênh có kiểm soát. Mọi giá trị là **ảnh chụp tức thời**, không thay thế timeseries có thời điểm.
+Examples assume PostgreSQL exposes the corresponding stats views and the monitoring user holds permissions. Columns and metrics vary by version; consult your runbook and deployed version. Reading metadata can expose hostnames or app names—keep outputs in controlled channels. Values are **instantaneous snapshots**, not substitutes for timestamped time series.
 
-### 4.1. Từ primary: trạng thái từng standby và vị trí WAL
+### 4.1. From Primary: Standby Status and WAL Positions
 
 ```sql
 SELECT
@@ -149,14 +149,14 @@ FROM pg_stat_replication
 ORDER BY application_name;
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- `state` và `sync_state` gợi ý trạng thái kết nối và vai trò đối với synchronous commit, **không tự chứng minh app read route tới node đó**.
-- `sent_lsn` là tiến độ đã gửi, `write_lsn` / `flush_lsn` / `replay_lsn` là các mốc standby báo về.
-- `write_lag`, `flush_lag`, `replay_lag` liên quan độ trễ để WAL gần đây đi tới các mốc xác nhận; các trường này có thể **NULL** khi không có hoạt động phù hợp. **NULL không có nghĩa 0 ms**.
-- Bản sao không còn kết nối có thể **không xuất hiện trong view**. Đừng báo tất cả standby khỏe chỉ vì các hàng còn thấy đều tốt; đối chiếu inventory node/kết nối.
+- `state` and `sync_state` indicate connection status and synchronous-commit role—**they do not prove app reads route to that node**.
+- `sent_lsn` is sent progress; `write_lsn` / `flush_lsn` / `replay_lsn` are positions reported back by the standby.
+- `write_lag`, `flush_lag`, and `replay_lag` track recent WAL delay across confirmation stages; they may be **NULL** when idle. **NULL does not mean 0 ms.**
+- Disconnected replicas may **vanish from the view**. Never report all standbys healthy just because visible rows look good; cross-check node inventory.
 
-Có thể xem **ước lượng chênh lệch WAL theo byte** tới vị trí replay của từng standby đang báo cáo, trong cùng timeline phù hợp:
+You can inspect **estimated WAL byte gaps** up to each reporting standby's replay position on a comparable timeline:
 
 ```sql
 SELECT
@@ -170,9 +170,9 @@ FROM pg_stat_replication
 ORDER BY estimated_replay_gap_bytes DESC NULLS LAST;
 ```
 
-**Giới hạn:** Dữ liệu tiến độ gửi/nhận cập nhật không đồng bộ; `pg_current_wal_lsn()` và báo cáo `replay_lsn` không phải hai mẫu được lấy nguyên tử. Byte gap chỉ hữu ích khi các vị trí nằm **trên lineage/timeline có thể so sánh**, và không đo độ đúng của dữ liệu nghiệp vụ. Kết quả có thể thay đổi mạnh khi workload ghi WAL cao.
+**Limitations:** Send/receive progress updates asynchronously; `pg_current_wal_lsn()` and reported `replay_lsn` are not sampled atomically. Byte gaps are meaningful only on **comparable lineages/timelines** and do not measure business correctness. Values fluctuate heavily under bursty WAL workloads.
 
-### 4.2. Trên standby: đã nhận và replay đến đâu?
+### 4.2. On Standby: How Far Has It Received and Replayed?
 
 ```sql
 SELECT
@@ -182,7 +182,7 @@ SELECT
     pg_last_xact_replay_timestamp() AS last_replayed_commit_time;
 ```
 
-Nếu hệ thống là standby đang nhận WAL, có thể so chênh lệch receive–replay:
+If the node is a standby receiving WAL, check the receive–replay delta:
 
 ```sql
 SELECT
@@ -198,11 +198,11 @@ SELECT
     END AS received_but_not_replayed_bytes;
 ```
 
-Nếu `received_but_not_replayed_bytes` lớn và tăng, có thể có điểm nghẽn ở **apply/replay**. Nếu receive không tiến, hãy kiểm tra **network/sender/WAL availability** trước. Tuy vậy, khi primary nhàn rỗi hoặc standby không còn nhận WAL, một snapshot vẫn chưa đủ để xác định nguyên nhân.
+If `received_but_not_replayed_bytes` is large and growing, look for an **apply/replay** bottleneck. If receive stalls, check **network, sender, or WAL availability** first. However, when the primary is idle or the standby stopped receiving WAL, a single snapshot cannot pinpoint the cause.
 
-**Cảnh báo quan trọng:** `pg_last_xact_replay_timestamp()` cho biết timestamp của transaction cuối replay, **không phải đồng hồ đo lag chính xác**. Nếu primary không có commit mới, giá trị cũ là bình thường. Nếu clock giữa node lệch, trừ timestamp còn gây ảo giác lag.
+**Important warning:** `pg_last_xact_replay_timestamp()` shows the timestamp of the last replayed transaction, **not an accurate lag clock**. When the primary has no new commits, an old timestamp is normal. If node clocks skew, subtracting timestamps creates illusory lag.
 
-### 4.3. Trên standby: thông tin WAL receiver
+### 4.3. On Standby: WAL Receiver Details
 
 ```sql
 SELECT
@@ -214,9 +214,9 @@ SELECT
 FROM pg_stat_wal_receiver;
 ```
 
-Nếu không có hàng, cần xác định đó là **node không nhận WAL qua cơ chế này, cấu hình khác, hoặc kết nối receiver chưa hoạt động**; không tự kết luận primary khỏe/yếu. `last_msg_receipt_time` cho biết mốc nhận thông điệp gần đây, **không trực tiếp đo người dùng đang thấy dữ liệu cũ bao lâu**.
+If zero rows appear, determine whether the **node is not receiving WAL via this mechanism, configured differently, or has an inactive receiver connection**—do not blindly infer primary health. `last_msg_receipt_time` shows recent message receipt, **not how stale user-visible data is**.
 
-### 4.4. Trên primary: replication slot và nguy cơ WAL retention
+### 4.4. On Primary: Replication Slots and WAL Retention Risks
 
 ```sql
 SELECT
@@ -229,16 +229,16 @@ FROM pg_replication_slots
 ORDER BY slot_name;
 ```
 
-- `restart_lsn` gợi ý điểm WAL cũ nhất có thể cần giữ cho slot.
-- `confirmed_flush_lsn` áp dụng theo semantics của logical slot và có thể NULL ở slot loại khác.
-- Slot không hoạt động hoặc tiến chậm **có thể giữ WAL**, làm tăng áp lực dung lượng.
-- Slot giữ nhiều WAL không tự động chứng minh consumer đã mất dữ liệu; phải kiểm tra trạng thái, retention, checkpoint, subscriber/sink.
+- `restart_lsn` indicates the oldest WAL position the primary may need to retain for that slot.
+- `confirmed_flush_lsn` follows logical slot semantics and can be NULL for other slot types.
+- Inactive or slow slots **can hold WAL**, creating disk space pressure.
+- A slot retaining large WAL does not prove consumer data loss; inspect state, retention, checkpoints, and subscribers/sinks.
 
-**Không xóa slot hoặc chỉnh checkpoint chỉ để giải phóng dung lượng** khi chưa phân tích khả năng replay, backup, RPO và hệ thống phụ thuộc. Với hệ quản trị managed hoặc proxy, giao diện theo dõi có thể khác và cần owner phù hợp.
+**Never drop slots or force checkpoints purely to free disk space** without analyzing replay capability, backups, RPO, and dependent systems. Managed databases or proxies expose different views and require appropriate owners.
 
-### 4.5. Chỉ số conflict trên hot standby
+### 4.5. Conflict Counters on Hot Standbys
 
-Trong PostgreSQL, truy vấn đọc trên standby có thể xung đột với việc áp dụng WAL, khiến replay bị trì hoãn hoặc query bị hủy theo cấu hình:
+In PostgreSQL, read queries on a standby can conflict with WAL application, delaying replay or canceling queries per configuration:
 
 ```sql
 SELECT
@@ -251,130 +251,130 @@ FROM pg_stat_database_conflicts
 WHERE datname = current_database();
 ```
 
-Các bộ đếm tích lũy cần so **delta cùng cửa sổ và mốc reset**, không coi một con số lớn là số conflict hiện tại. Query báo cáo dài trên standby, cấu hình recovery delay và workload có thể gây trade-off giữa **đọc ổn định** và **replica freshness**. Không tự hủy mọi query đọc dài trước khi xét hậu quả nghiệp vụ.
+Cumulative counters require comparing **deltas over matching windows and reset timestamps**—never mistake a large lifetime count for active conflicts. Long reporting queries on standbys, recovery delay settings, and workload create a trade-off between **read stability** and **replica freshness**. Never kill long read queries blindly without assessing business impact.
 
-## 5. Diễn giải lag đúng: các tình huống dễ bị hiểu sai
+## 5. Interpreting Lag Correctly: Scenarios Easy to Misread
 
-### 5.1. Không có ghi mới nhưng replay timestamp cũ
+### 5.1. No New Writes, Yet Replay Timestamp Looks Old
 
-**Quan sát:** `pg_last_xact_replay_timestamp()` là 11:00, hiện 12:00; primary không có commit nghiệp vụ mới từ 11:00.
+**Observation:** `pg_last_xact_replay_timestamp()` is 11:00 while wall time is 12:00; the primary had zero new business commits since 11:00.
 
-**Không nên kết luận:** “Replica chậm đúng một giờ.”
+**Do not conclude:** "The replica is exactly one hour behind."
 
-**Cần làm:** Xem receive/replay LSN so với primary trên lineage phù hợp, WAL generation, mốc nhận gần đây và test phiên bản/transaction đã commit. Nếu không có thay đổi mới, “tuổi commit cuối” có thể lớn nhưng **chênh lệch sao chép thực bằng 0**.
+**What to do:** Compare receive/replay LSNs against the primary on the right lineage, check WAL generation, recent message receipts, and test a committed version/transaction. Without new changes, "last commit age" is high while **actual replication lag is zero**.
 
-### 5.2. WAL byte gap lớn nhưng chưa rõ tác động nghiệp vụ
+### 5.2. Large WAL Byte Gap with Unclear Business Impact
 
-**Quan sát:** Gap 2 GB sau batch lớn tạo WAL; các giao dịch checkout gần đây vẫn được phục vụ từ primary.
+**Observation:** A 2 GB gap follows a massive WAL-generating batch; recent checkout transactions are still served from the primary.
 
-**Diễn giải:** Có backlog để replica bắt kịp, nhưng mức độ nghiêm trọng phụ thuộc **replica có nhận traffic đọc trọng yếu không**, có cần failover gấp không, WAL có nguy cơ bị mất do retention không, và consumer có vi phạm freshness objective không.
+**Interpretation:** There is backlog to catch up, yet severity depends on **whether the replica serves critical reads**, whether emergency failover is needed, whether WAL risks eviction before retention, and whether consumers miss freshness objectives.
 
-Không kết luận “2 GB tương đương 20 phút mất dữ liệu”. Thời gian bắt kịp phụ thuộc tốc độ tạo WAL, network, disk, replay và workload cạnh tranh.
+Never conclude "2 GB equals 20 minutes of data loss." Catch-up time depends on WAL generation rate, network, disk, replay speed, and competing workload.
 
-### 5.3. Lag = 0 nhưng kết quả nghiệp vụ vẫn sai
+### 5.3. Lag = 0 Yet Business Outcomes Remain Wrong
 
-Có thể xảy ra khi:
+This happens when:
 
-- Nguồn chuẩn đã chứa **giá trị sai**, replica sao chép đúng giá trị sai đó.
-- Đường đọc qua **cache** hoặc transaction snapshot cũ.
-- Logical replication có **filter/transform** không sao chép mọi entity cần thiết.
-- Bản sao mới được promote nằm trên **timeline khác**, không so sánh tiến độ trực tiếp.
-- Consumer skip event lỗi để làm backlog rỗng.
-- Chỉ số lag bao phủ một subscription/partition, không bao phủ tập dữ liệu người dùng đang đọc.
+- The system of record already holds **wrong values**, and the replica faithfully copied those wrong values.
+- Read paths hit **caches** or old transaction snapshots.
+- Logical replication uses **filters/transforms** omitting needed entities.
+- A newly promoted copy sits on a **different timeline**, making progress incomparable.
+- Consumers skipped failed events to drain the backlog.
+- Lag metrics cover one subscription/partition while users read another dataset.
 
-Do đó, cần phân biệt **pipeline caught up** với **business state reconciled**.
+Therefore, separate **pipeline caught up** from **business state reconciled**.
 
-### 5.4. Phân vùng và vùng địa lý có lag khác nhau
+### 5.4. Partitions and Regions Have Different Lag
 
-Một giá trị trung bình toàn hệ thống dễ che lỗi tập trung. Cần chia theo:
+A global average easily masks localized failure. Slice by:
 
 - Replica/node, region/AZ;
 - Shard, partition, logical subscription;
-- Bảng/entity hoặc publication được sao chép;
-- Ứng dụng/tenant/loại hành trình;
-- Thời gian cao điểm và đường read routing.
+- Replicated table/entity or publication;
+- Application, tenant, or journey type;
+- Peak windows and read-routing paths.
 
-Một tenant chịu outage toàn phần do đọc replica B có thể nghiêm trọng dù các replica khác khỏe. Không suy phạm vi từ metric global duy nhất.
+One tenant suffering a total outage reading replica B can be severe even while other replicas look fine. Never infer scope from a single global metric.
 
-## 6. Từ “replica chậm” đến “dữ liệu phân kỳ”: cách phân loại
+## 6. From "Lagging Replica" to "Divergent Data": Classification
 
-### 6.1. Năm loại khác biệt cần nhận diện
+### 6.1. Five Discrepancy Types to Identify
 
-| Loại | Ví dụ | Điểm phân biệt |
+| Type | Example | Distinction |
 |---|---|---|
-| **Chưa thấy ghi mới (expected lag)** | Primary có order phiên bản 8; standby mới replay tới phiên bản 7 | Bản sao chưa đạt tiến độ tương ứng; có thể bắt kịp nếu log còn |
-| **Thiếu bản ghi sau khi đã bắt kịp (missing)** | Hai bên được xác minh ở cùng consistency point nhưng replica thiếu một order trong data contract | Cần điều tra filter, copy lỗi, dữ liệu thực sự thiếu hoặc so sánh không đúng điều kiện |
-| **Giá trị lệch sau khi đã đủ tiến độ (mismatch)** | Cùng order và version nhưng số tiền khác | Nguy cơ corruption, transform khác, local writes hoặc so snapshot không nhất quán |
-| **Bản ghi thừa/trùng (extra/duplicate)** | Consumer replay tạo hai projection cho một event | Idempotency, key mapping, filter/soft-delete, merge semantics |
-| **Phân kỳ sau fork (divergence)** | Primary cũ và primary mới đều nhận ghi sau failover | Không thể xử lý chỉ bằng “đợi lag về 0”; phải đối soát hai nhánh và chỉ định nguồn chuẩn |
+| **New writes unseen yet (expected lag)** | Primary holds order version 8; standby replayed to version 7 | Copy has not reached matching progress; can catch up if logs exist |
+| **Missing records after catch-up (missing)** | Both verified at same consistency point, yet replica lacks an in-contract order | Investigate filters, copy errors, real data loss, or invalid comparison conditions |
+| **Value mismatch after progress aligns (mismatch)** | Same order and version, yet amounts differ | Risk of corruption, differing transforms, local writes, or inconsistent snapshots |
+| **Extra/duplicate records (extra/duplicate)** | Consumer replay creates two projections for one event | Idempotency, key mapping, filter/soft-delete, or merge semantics |
+| **Post-fork divergence (divergence)** | Old and new primaries both accepted writes after failover | Cannot resolve by "waiting for lag to hit 0"; must reconcile both branches and designate source of truth |
 
-Không bắt buộc chỉ một nhãn. Một incident có thể vừa **stale** ở một shard vừa **incorrect** ở read model và có nguy cơ **loss** sau failover.
+No single label is mandatory. An incident can be **stale** in one shard, **incorrect** in a read model, and risk **loss** post-failover simultaneously.
 
-### 6.2. Chênh lệch dữ liệu có thể hoàn toàn hợp lệ
+### 6.2. Data Differences Can Be Completely Legitimate
 
-- Snapshot được chụp ở **hai thời điểm khác nhau**.
-- Logical replication cố tình không sao chép một số bảng/cột/tenant.
-- Hệ phân tích chuyển đổi đơn vị, schema, trạng thái hoặc gộp nhiều row.
-- TTL/retention/delete policy khác nhau được phê duyệt.
-- Transaction đang mở trên client và đọc theo snapshot cách ly cũ.
-- Dữ liệu “đã commit” chỉ tồn tại trong một đường nghiệp vụ chưa được ACK theo cam kết.
+- Snapshots captured at **two different times**.
+- Logical replication intentionally excludes certain tables, columns, or tenants.
+- Analytical pipelines convert units, schemas, states, or aggregate rows.
+- Approved differing TTL, retention, or deletion policies.
+- Open client transactions reading from older isolation snapshots.
+- "Committed" data existing only in a business step not yet ACKed per contract.
 
-Trước khi gọi là corruption, phải xác minh **hai tập dữ liệu lẽ ra phải tương đương theo data contract và cùng điểm nhất quán**.
+Before calling something corruption, verify **both datasets are supposed to match under the data contract and at the same consistency point**.
 
-### 6.3. “Không thấy trên replica” không chứng minh lost write
+### 6.3. "Not Seen on Replica" Does Not Prove a Lost Write
 
-Một trường hợp điển hình:
+A typical sequence:
 
-1. Client ghi order `ORD-42`, primary ACK.
-2. Client đọc ngay từ một standby async.
-3. Standby chưa replay commit tương ứng, trả “not found”.
-4. Một lúc sau standby bắt kịp và order xuất hiện.
+1. Client writes order `ORD-42`; primary ACKs.
+2. Client immediately reads from an async standby.
+3. Standby has not replayed that commit yet and returns "not found."
+4. Moments later the standby catches up and the order appears.
 
-Đây là **read-after-write inconsistency** nếu hợp đồng client đòi thấy ngay; chưa có chứng cứ order bị mất ở primary. Cách giảm thiểu có thể là **route đọc xác minh về primary**, session stickiness hoặc chờ đến progress/version yêu cầu—với điều kiện capacity, quyền và consistency policy cho phép.
+This is **read-after-write inconsistency** if the client contract requires immediate visibility—not proof the primary lost the order. Mitigations include **routing verification reads to the primary**, session stickiness, or waiting for the required progress/version—subject to capacity, permissions, and consistency policy.
 
-### 6.4. Không so timestamp khi cần so version
+### 6.4. Do Not Compare Timestamps When You Need Versions
 
-Hai row có `updated_at` bằng nhau không bảo đảm nội dung giống nhau nếu timestamp có độ phân giải thấp, clock skew hoặc cập nhật lại cùng mốc. Cũng không dùng `MAX(updated_at)` làm bằng chứng đầy đủ: một row mới có thể che hàng nghìn row cũ chưa đồng bộ.
+Two rows sharing the same `updated_at` do not guarantee identical content when timestamps have coarse resolution, clock skew, or same-tick updates. Nor is `MAX(updated_at)` full proof: one fresh row can mask thousands of unsynced older rows.
 
-Ưu tiên **primary key, transaction/version ID, commit marker, event sequence và digest được định nghĩa thống nhất**. Digest phải tính trên **cùng dữ liệu chuẩn hóa**, không lấy checksum giữa hai schema khác nhau rồi quy mọi mismatch thành corruption.
+Prefer **primary keys, transaction/version IDs, commit markers, event sequences, and consistently defined digests**. Digests must run on **identically normalized data**—never checksum two differing schemas and label every mismatch corruption.
 
-## 7. Quy trình đối soát hai bản sao mà không gây hại thêm
+## 7. Workflow to Reconcile Two Replicas Without Causing Further Harm
 
-### 7.1. Trước khi so: khóa phạm vi và điểm nhất quán
+### 7.1. Before Comparing: Lock Down Scope and Consistency Point
 
-Cần ghi tối thiểu:
+Document at minimum:
 
-1. **Nguồn chuẩn** và vai trò read-only của bản sao; timeline/epoch nào đang có quyền ghi.
-2. **Dataset và data contract:** bảng, tenant, key, filter, cột, delete/retention, conversion.
-3. **Consistency point:** commit LSN/transaction version/event checkpoint hoặc snapshot time phù hợp.
-4. **Tập được kỳ vọng:** những ghi đã ACK và phải xuất hiện ở consumer tại điểm đó.
-5. **Tập kiểm chứng:** các tenant, partition, shard và cửa sổ nguy cơ.
-6. **Điều kiện so sánh an toàn:** có snapshot nhất quán, giới hạn truy vấn, ảnh hưởng tới production.
-7. **Mức tin cậy và khoảng chưa thể đối chiếu**.
+1. **System of record** and read-only role of the replica; which timeline/epoch holds write authority.
+2. **Dataset and data contract:** tables, tenants, keys, filters, columns, deletes/retention, conversions.
+3. **Consistency point:** commit LSN, transaction version, event checkpoint, or aligned snapshot time.
+4. **Expected set:** ACKed writes required to appear at the consumer at that point.
+5. **Verification set:** at-risk tenants, partitions, shards, and windows.
+6. **Safe comparison conditions:** consistent snapshots, query throttling, production impact.
+7. **Confidence level and unreconciled gaps.**
 
-Với **physical standby PostgreSQL**, muốn kiểm tra tại mốc WAL nhất định, cần xác minh standby trên **cùng timeline hợp lệ** đã replay đến hoặc vượt mốc đó, và hai tập dữ liệu được đọc dưới điều kiện snapshot nhất quán. Không chạy hai truy vấn độc lập lúc primary tiếp tục ghi rồi quy mọi khác biệt là corruption.
+For **PostgreSQL physical standbys**, testing at a specific WAL point requires verifying the standby is on the **same valid timeline** and has replayed at or past that point, with both sets read under consistent snapshot conditions. Never run two independent queries while the primary keeps writing and blame every delta on corruption.
 
-Với **logical replication**, checkpoint/LSN một mình chưa đủ nếu publication filter, snapshot khởi tạo, transform hoặc lỗi apply làm tập dữ liệu kỳ vọng khác.
+For **logical replication**, checkpoints/LSNs alone are insufficient if publication filters, initial snapshots, transforms, or apply failures altered the expected dataset.
 
-### 7.2. Thiết kế so sánh theo nhiều cấp
+### 7.2. Multi-Level Comparison Design
 
-- **Cấp 1 — Coverage:** hai tập có cùng tenant, partition, schema/version và khoảng thời gian kỳ vọng?
-- **Cấp 2 — Count/aggregate:** số bản ghi hợp lệ và chỉ số tổng hợp có tương đồng? Chỉ dùng để phát hiện bất thường ban đầu.
-- **Cấp 3 — Set of keys:** ID nào có ở bên này nhưng vắng bên kia?
-- **Cấp 4 — Version/digest:** cùng ID/version nhưng nội dung business fields có khác?
-- **Cấp 5 — Business invariants:** tổng tiền, trạng thái giao dịch, ràng buộc tenant, tính đầy đủ quan hệ có đúng?
-- **Cấp 6 — User outcome:** request qua đúng read route có trả kết quả đủ mới/đúng, không chỉ hai snapshot giống nhau?
+- **Level 1 — Coverage:** do both sets cover the expected tenants, partitions, schemas/versions, and time ranges?
+- **Level 2 — Count/aggregate:** do valid record counts and totals align? Use only for initial anomaly detection.
+- **Level 3 — Key sets:** which IDs appear on one side but are absent on the other?
+- **Level 4 — Version/digest:** for identical IDs/versions, do business field contents differ?
+- **Level 5 — Business invariants:** do monetary totals, transaction states, tenant constraints, and relational completeness hold?
+- **Level 6 — User outcomes:** do queries over the real read route return fresh, accurate results rather than just matching two snapshots?
 
-**Hai bảng có cùng COUNT không bảo đảm giống tập ID**: một bên có thể thiếu 10 ID và thừa 10 ID khác.
+**Matching `COUNT`s across two tables never proves matching ID sets:** one side could be missing 10 IDs and carry 10 extra ones.
 
-### 7.3. SQL so sánh hai snapshot đã xuất an toàn
+### 7.3. SQL to Compare Two Safely Exported Snapshots
 
-Để tránh giả định PostgreSQL join được hai node bằng SQL thông thường, ví dụ sau **chỉ áp dụng trong môi trường đối soát tách biệt**, nơi chủ dữ liệu đã cung cấp hai snapshot bảo mật ở **cùng consistency point** và cùng data contract:
+To avoid assuming PostgreSQL joins two live nodes directly via plain SQL, this example **applies only in an isolated reconciliation environment**, where the data owner supplied two secured snapshots at the **same consistency point** and under the same data contract:
 
 - `primary_snapshot(tenant_id, entity_id, entity_version, value_digest)`;
 - `replica_snapshot(tenant_id, entity_id, entity_version, value_digest)`.
 
-`value_digest` được tạo bằng cùng quy tắc chuẩn hóa dữ liệu, không chứa plaintext nhạy cảm trên kênh rộng.
+`value_digest` is computed using identical data normalization rules without exposing sensitive plaintext in broad channels.
 
 ```sql
 SELECT
@@ -398,400 +398,400 @@ ORDER BY entity_id
 LIMIT 100;
 ```
 
-**Giới hạn:** Truy vấn giả định khóa `(tenant_id, entity_id)` là duy nhất ở cả hai tập và không NULL. Nếu có duplicate keys, cần kiểm tra riêng trước; `FULL OUTER JOIN` có thể nhân bản dòng. `LIMIT 100` chỉ là mẫu kết quả hiển thị, **không đếm tổng chênh lệch**. Nếu snapshot không thật sự cùng điểm nhất quán, kết quả `ONLY_ON_PRIMARY` có thể chỉ là dữ liệu đến sau snapshot của replica. Quy tắc digest và quyền dữ liệu phải được chuẩn hóa trước khi sử dụng.
+**Limitations:** Assumes `(tenant_id, entity_id)` is unique and non-NULL in both sets. If duplicate keys exist, check them separately first; `FULL OUTER JOIN` can multiply rows. `LIMIT 100` is a display sample only, **not a total mismatch count**. If snapshots do not genuinely share a consistency point, `ONLY_ON_PRIMARY` may simply reflect writes after the replica's snapshot. Digest rules and data permissions must be standardized beforehand.
 
-### 7.4. Đếm chênh lệch mà không lộ dữ liệu thô
+### 7.4. Counting Discrepancies Without Exposing Raw Data
 
-Trong cùng môi trường đối soát, có thể tổng hợp theo phân loại từ phép so sánh trên thay vì xuất hàng triệu ID lên chat. Với dataset lớn:
+Inside that same reconciliation environment, aggregate counts by classification instead of pasting millions of IDs into chat. For large datasets:
 
-- Chia thành **partition/range/hash buckets** theo khóa, so count/digest ở mức bucket trước.
-- Chỉ mở rộng các bucket có mismatch, lưu ID chi tiết trong kho có quyền hạn.
-- Đối chiếu **tập duplicate, soft-delete, version conflict** trước khi kết luận.
-- Ghi mốc snapshot, thuật toán chuẩn hóa và độ bao phủ; có thể dùng tổng kiểm tra độc lập.
-- Không tin tuyệt đối vào một hash ngắn: collision hoặc khác quy tắc serialization có thể tạo sai kết luận.
+- Split into **partition/range/hash buckets** by key and compare bucket counts/digests first.
+- Expand only mismatched buckets, storing detailed IDs in access-controlled repositories.
+- Reconcile **duplicates, soft deletes, and version conflicts** before drawing conclusions.
+- Record snapshot points, normalization algorithms, and coverage; use independent checksums if helpful.
+- Never trust a short hash blindly: collisions or serialization differences can produce false findings.
 
-## 8. Tìm nguyên nhân lag: sender, network, receiver hay replay?
+## 8. Locating the Lag Bottleneck: Sender, Network, Receiver, or Replay?
 
-### 8.1. Phân đoạn điểm nghẽn
+### 8.1. Pinpointing the Bottleneck Stage
 
-| Quan sát | Khu vực cần xem tiếp | Bằng chứng bổ sung |
+| Observation | Where to Look Next | Additional Evidence |
 |---|---|---|
-| Primary WAL tiếp tục tăng, `sent_lsn` không tiến | Sender, network hoặc kết nối replication | Sender state, mạng giữa vùng, WAL sender capacity |
-| WAL đã gửi nhưng standby không nhận/flush được | Network, disk/IO trên standby, receiver | Receiver messages, bandwidth, disk/IO, storage space |
-| Receive/flush tiến nhưng replay kẹt | Apply/replay, recovery conflict, tài nguyên standby | Receive−replay gap, conflict metrics, IO/CPU và query read dài |
-| Mọi LSN bắt kịp nhưng app vẫn đọc cũ | Routing, transaction snapshot, cache, read model | Node phục vụ request, freshness của cache, query isolation |
-| Logical subscription không bắt kịp | CDC connector, schema, event/filter, consumer/checkpoint | Subscription workers, DLQ, apply errors, publication rules |
-| Replica không xuất hiện trong sender view | Mất kết nối, node dừng, inventory sai hoặc triển khai khác | Cluster topology, receiver logs, node health |
+| Primary WAL keeps growing while `sent_lsn` stalls | Sender, network, or replication link | Sender state, cross-region network, WAL sender capacity |
+| WAL sent, yet standby fails to receive/flush | Network, standby disk/I/O, receiver | Receiver messages, bandwidth, disk/I/O, storage space |
+| Receive/flush advances, yet replay stalls | Apply/replay, recovery conflicts, standby resources | Receive−replay gap, conflict counters, I/O/CPU, long read queries |
+| All LSNs caught up, yet app reads stale data | Routing, transaction snapshots, caches, read models | Serving node, cache freshness, query isolation |
+| Logical subscription lagging | CDC connector, schemas, events/filters, consumers/checkpoints | Subscription workers, DLQs, apply errors, publication rules |
+| Replica missing from sender view | Disconnected, node down, stale inventory, wrong deployment | Cluster topology, receiver logs, node health |
 
-**Đừng coi primary đang khỏe là toàn bộ replication khỏe.** Primary có thể tiếp tục ACK ghi trong khi standby đã ngắt, khiến rủi ro failover/RPO tăng dần.
+**Never equate a healthy primary with healthy replication.** The primary can keep ACKing writes while standbys disconnect, silently widening failover/RPO risk.
 
-### 8.2. Những nguyên nhân phổ biến
+### 8.2. Common Causes
 
-- Kết nối giữa vùng chập chờn, throughput nhỏ hơn tốc độ tạo WAL.
-- Đĩa standby chậm, thiếu dung lượng hoặc IOPS, replay/apply bị nghẽn.
-- Một query dài trên hot standby gây recovery conflict hoặc buộc cân bằng giữa query và replay.
-- Batch/migration tạo lượng WAL lớn đột biến.
-- Physical standby bị chậm vì CPU/memory/storage; logical consumer bị nghẽn vì transform, khóa hoặc index.
-- Schema drift khiến apply lỗi, dead-letter queue tăng và checkpoint không tiến.
-- Replication slot chậm giữ WAL, gây áp lực lên primary.
-- Reconnect/backfill sau sự cố mạng tạo catch-up storm, ảnh hưởng truy vấn người dùng.
-- Cấu hình retention/checkpoint quá ngắn khiến WAL cần thiết không còn.
-- Split-brain, lỗi quản lý leader hoặc bản sao bị ghi cục bộ ngoài data contract.
+- Unstable cross-region network with throughput below WAL generation rate.
+- Slow standby disk, low capacity, or IOPS bottlenecking replay/apply.
+- Long reporting queries on a hot standby triggering recovery conflicts or throttling replay.
+- Batches/migrations producing sudden WAL spikes.
+- Physical standbys bottlenecked by CPU/memory/storage; logical consumers bottlenecked by transforms, locks, or indexes.
+- Schema drift breaking applies, growing dead-letter queues, and stalling checkpoints.
+- Lagging replication slots retaining WAL and pressuring the primary.
+- Reconnect/backfill catch-up storms post-outage hurting user queries.
+- Retention/checkpoint limits too short, purging needed WAL.
+- Split-brain, leader-management bugs, or unauthorized local writes on a replica.
 
-Không quyết định tăng tài nguyên, restart hoặc skip dữ liệu chỉ từ một biểu đồ. **Vị trí nghẽn và hậu quả phụ** phải được kiểm tra.
+Never resize instances, restart nodes, or skip data from a single chart. **Bottleneck location and side effects** must be verified.
 
-### 8.3. Lag vẫn tăng dù replica đang replay
+### 8.3. Lag Growing Even While the Replica Is Replaying
 
-Một replica có thể replay **50 MB/s** trong khi primary tạo WAL **80 MB/s**, tức backlog vẫn tăng xấp xỉ 30 MB/s trong điều kiện đơn giản. Đây là xu hướng không hội tụ ở tải hiện tại; phải xét khả năng giảm tải nguồn, tăng năng lực replica hoặc thay đổi routing/khối lượng công việc theo policy.
+A replica may replay at **50 MB/s** while the primary generates WAL at **80 MB/s**, meaning the backlog grows roughly 30 MB/s under simplified assumptions. That trend does not converge at current load; evaluate shedding non-critical source load, scaling replica capacity, or shifting routing/workloads per policy.
 
-Ngược lại, nếu primary tạo 20 MB/s và replica xử lý 50 MB/s, backlog có thể giảm, nhưng **thời gian bắt kịp** còn phụ thuộc biến động tải, điểm nghẽn, độ trễ I/O và tính an toàn của replay. Đừng hứa một thời điểm cụ thể khi chưa có dữ liệu xu hướng đáng tin.
+Conversely, if the primary generates 20 MB/s and the replica replays 50 MB/s, the backlog can shrink, yet **time to catch up** still hinges on load fluctuations, bottlenecks, I/O latency, and replay safety. Never promise an exact ETA without reliable trend data.
 
-## 9. Nhánh logical replication và CDC cần kiểm tra riêng
+## 9. Logical Replication and CDC Specifics Requiring Separate Checks
 
-### 9.1. Vì sao “đã nhận event” chưa đủ?
+### 9.1. Why "Event Received" Is Not Enough
 
-Một pipeline CDC thường có các mốc:
+A CDC pipeline typically passes through:
 
 ```mermaid
 flowchart LR
-    DB["Commit ở source"] --> CAP["CDC capture"]
+    DB["Source commit"] --> CAP["CDC capture"]
     CAP --> Q["Broker / Queue"]
-    Q --> CONS["Consumer nhận"]
-    CONS --> APPLY["Sink apply thành công"]
-    APPLY --> VIEW["Người dùng thấy kết quả"]
+    Q --> CONS["Consumer receives"]
+    CONS --> APPLY["Sink applies successfully"]
+    APPLY --> VIEW["User sees result"]
 ```
 
-Có thể một event đã tới broker nhưng chưa được apply; có thể apply thành công nhưng bị ghi đè bởi event cũ; cũng có thể `checkpoint advanced` sau khi skip event lỗi. Vì vậy đo:
+An event can reach the broker without being applied; be applied and overwritten by an older event; or see `checkpoint advanced` after skipping a failing event. Therefore measure:
 
-- Capture progress từ source log và khoảng log còn giữ;
-- Lag theo event ID/partition;
-- **Last applied source version/transaction ID** ở sink;
-- Retry/DLQ, lỗi schema và filter;
-- Tính đúng đắn sau transform, merge, deduplicate;
-- Read freshness ở consumer cuối.
+- Capture progress from source logs and remaining log retention;
+- Lag by event ID/partition;
+- **Last applied source version/transaction ID** at the sink;
+- Retries/DLQs, schema errors, and filters;
+- Correctness post-transform, merge, and deduplication;
+- Read freshness at the final consumer.
 
-### 9.2. Những bẫy riêng
+### 9.2. Dedicated Pitfalls
 
-- **Initial snapshot chưa hoàn thành:** một số bảng có dữ liệu, bảng khác chưa.
-- **Publication/filter sai:** bản ghi bị loại khỏi replication hợp lệ theo cấu hình, nhưng consumer tưởng thiếu.
-- **Schema đổi không tương thích:** consumer từ chối message hoặc áp sai field.
-- **At-least-once delivery:** xử lý lại tạo duplicate nếu không idempotent.
-- **Out-of-order arrival:** event cũ đến sau ghi mới; cần sequence/version guard.
-- **DDL và dữ liệu:** logical replication không nhất thiết đồng bộ toàn bộ DDL/schema theo cách physical replication.
-- **Slot/backlog retention:** nguồn vẫn hoạt động nhưng WAL không còn đủ cho một đường replay cũ.
+- **Initial snapshot incomplete:** some tables populated while others are not.
+- **Misconfigured publication/filters:** records legitimately excluded by config look "missing" to consumers.
+- **Incompatible schema changes:** consumers reject messages or apply wrong fields.
+- **At-least-once delivery:** reprocessing creates duplicates if not idempotent.
+- **Out-of-order arrivals:** old events arrive after newer writes; requires sequence/version guards.
+- **DDL and data:** logical replication does not automatically sync all DDL/schema changes like physical replication.
+- **Slot/backlog retention:** source stays up while WAL no longer holds history for an old replay path.
 
-Không sửa sự cố logical apply bằng cách chỉ đọc `pg_stat_replication` rồi khẳng định subscriber đã đúng. Cần telemetry riêng của connector/subscription, sink và dữ liệu nghiệp vụ.
+Never resolve a logical apply incident merely by checking `pg_stat_replication` and claiming subscribers look good. Check dedicated connector/subscription, sink, and business-data telemetry.
 
-### 9.3. Khi nào cần re-seed hoặc rebuild?
+### 9.3. When to Re-Seed or Rebuild?
 
-Một bản sao có thể cần xây dựng lại nếu nguồn log cần replay đã bị mất, checkpoint không thể tin cậy hoặc trạng thái sink bị corruption khó sửa chọn lọc. Nhưng re-seed/rebuild có thể:
+A copy may require rebuilding if replay logs were lost, checkpoints cannot be trusted, or sink corruption is too complex for selective repair. However, re-seeding/rebuilding can:
 
-- Gây tải nặng lên source;
-- Làm bản sao không phục vụ hoặc dữ liệu stale lâu hơn;
-- Tạo duplicate và side effects nếu replay thiếu idempotency;
-- Ghi đè cập nhật hợp lệ ở sink;
-- Thay đổi replication slot/checkpoint và retention.
+- Put heavy load on the source;
+- Keep the replica offline or stale longer;
+- Create duplicates and side effects if replays lack idempotency;
+- Overwrite valid updates at the sink;
+- Alter replication slots, checkpoints, and retention.
 
-Chỉ tiến hành khi có **phương án đã kiểm chứng, snapshot/consistency point, nguồn chuẩn, dữ liệu cần giữ và phê duyệt**, không tự xóa rồi tạo lại trong lúc đang điều tra.
+Proceed only with a **verified plan, snapshot/consistency point, system of record, data-preservation rules, and approvals**—never drop and rebuild mid-investigation.
 
-## 10. Đánh giá tác động người dùng và phân cấp sự cố
+## 10. Assessing User Impact and Incident Severity
 
-### 10.1. Chỉ số kỹ thuật phải gắn với hành trình
+### 10.1. Technical Metrics Must Tie to User Journeys
 
-| Chỉ số quan sát | Câu hỏi tác động |
+| Observed Metric | Impact Question |
 |---|---|
-| Replica replay gap tăng | Có request đọc quan trọng đang được phục vụ từ replica này không? |
-| Read-after-write thất bại | Người dùng vừa tạo đơn có thấy đơn để tiếp tục thanh toán hoặc xác nhận không? |
-| Dashboard chậm cập nhật | Báo cáo có deadline, quyết định thời gian thực hay chỉ cập nhật batch theo lịch? |
-| Logical consumer lag tăng | Có giao dịch downstream chưa hoàn thành, đối tác chưa nhận hay dữ liệu hiện sai không? |
-| Failover candidate chậm | Nếu primary hỏng, có nguy cơ mất ghi đã ACK vượt RPO không? |
-| Replica có số liệu khác primary | So sánh có cùng snapshot/data contract không? Có hậu quả tính tiền/quyền sai không? |
+| Replica replay gap growing | Are critical read requests routed to this replica? |
+| Read-after-write failures | Can users who just created an order view it to pay or confirm? |
+| Dashboard updating slowly | Does the report have a deadline or drive live decisions, or is it scheduled batch? |
+| Logical consumer lag growing | Are downstream transactions stalled, partners missing files, or visible values wrong? |
+| Failover candidate lagging | If the primary fails, do ACKed writes risk loss beyond RPO? |
+| Replica numbers differ from primary | Were comparisons at the same snapshot/data contract? Is billing or authorization wrong? |
 
-Không suy severity từ một ngưỡng “lag 30 giây = SEV2” dùng cho mọi hệ thống. Một giây dữ liệu sai trong quyền truy cập có thể nghiêm trọng hơn 20 phút trễ một dashboard không trọng yếu.
+Never infer severity from a universal threshold like "30 seconds lag = SEV2." One second of corrupted access permissions can be far worse than a 20-minute lag on a low-priority dashboard.
 
-### 10.2. Bốn nhóm tác động cần ghi riêng
+### 10.2. Four Impact Categories to Track Separately
 
-1. **Availability:** các request đọc/ghi có hoàn tất đúng hạn không?
-2. **Freshness:** bản sao có đủ mới cho consumer/hành trình không?
-3. **Correctness/completeness:** cùng điểm nhất quán, dữ liệu có khớp bản chuẩn và bất biến không?
-4. **Durability/failover risk:** còn những ghi đã ACK nào chưa có trên candidate và có nguy cơ không phục hồi khi primary mất không?
+1. **Availability:** do read/write requests complete on time?
+2. **Freshness:** is the copy fresh enough for consumers/journeys?
+3. **Correctness/completeness:** at the same consistency point, do records match the source and invariants?
+4. **Durability/failover risk:** which ACKed writes are absent on candidates and risk loss if the primary fails?
 
-Một incident có thể chưa làm người dùng lỗi nhưng **tăng rủi ro mất dữ liệu khi failover**. Đây là điều kiện ưu tiên hành động/điều phối; severity theo policy phải phân biệt **hậu quả đã xác nhận** với **rủi ro tiềm năng**.
+An incident might cause zero user errors today while **elevating failover data-loss risk**. That drives action priority and coordination; policy severity must separate **confirmed consequences** from **potential risk**.
 
-### 10.3. Tránh mẫu số sai
+### 10.3. Avoid Wrong Denominators
 
-Không nói “100% replica đều khỏe” khi chỉ thấy 2/3 replica còn kết nối. Không nói “0 giao dịch mất” khi chưa kiểm tra tập transaction đã ACK. Tỷ lệ đọc sai cần tính trên **lượt đọc đủ điều kiện theo từng route/tenant/cửa sổ**, không từ mọi request API. Với số người dùng duy nhất, phải khử trùng theo định danh; một người dùng retry 10 lần không phải 10 người dùng bị ảnh hưởng.
+Never say "100% of replicas are healthy" when only 2 of 3 remain connected. Never say "0 lost transactions" without checking the ACKed transaction set. Stale-read rates must divide by **eligible read attempts per route/tenant/window**, not total API traffic. For unique users, deduplicate by identity—one user retrying 10 times is not 10 affected users.
 
-## 11. Incident Command: vòng điều tra và ra quyết định
+## 11. Incident Command: Investigation and Decision Loop
 
-### 11.1. Phân vai
+### 11.1. Role Assignment
 
-| Vai trò | Nhiệm vụ |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Xác định hậu quả, severity/priority theo policy, điều phối thay đổi routing/mitigation, quyết định mốc review và truyền thông |
-| **Database/Replication Lead** | Phân tích topology, LSN/timeline, slot/receiver/replay, failover safety và quyền thao tác DB |
-| **Application Owner** | Xác định request đọc node nào, cache/snapshot, read-after-write và hành trình người dùng |
-| **Data/CDC Owner** | Kiểm tra source of truth, logical filters, event ID, completeness, version conflict và reconciliation |
-| **SRE/Infrastructure** | Network/disk/CPU, capacity, monitoring freshness, kết nối liên vùng và backlog |
-| **Business/Security Owner** | Xác nhận freshness objective, hậu quả nghiệp vụ, sai tiền/quyền và nghĩa vụ liên quan |
-| **Comms/Scribe** | Timeline, quyết định, bản cập nhật, phần chưa biết, kênh thông báo và handoff |
+| **Incident Commander (IC)** | Define impact, severity/priority per policy, coordinate routing/mitigation changes, review gates, and comms |
+| **Database/Replication Lead** | Analyze topology, LSNs/timelines, slots/receivers/replay, failover safety, and DB action authority |
+| **Application Owner** | Identify which nodes serve reads, caches/snapshots, read-after-write behavior, and user journeys |
+| **Data/CDC Owner** | Verify system of record, logical filters, event IDs, completeness, version conflicts, and reconciliation |
+| **SRE/Infrastructure** | Network/disk/CPU, capacity, monitoring freshness, cross-region links, and backlogs |
+| **Business/Security Owner** | Confirm freshness objectives, business harm, monetary/permission errors, and related obligations |
+| **Comms/Scribe** | Timeline, decisions, updates, unknowns, notification channels, and handoffs |
 
-Đội nhỏ có thể kiêm nhiệm, nhưng phải phân biệt **ai đề xuất thay đổi role/route/failover**, **ai được quyền phê duyệt** và **ai xác nhận tác động dữ liệu**.
+Small teams may combine roles, yet separate **who proposes role/route/failover changes**, **who holds approval authority**, and **who verifies data impact**.
 
-### 11.2. Cây điều tra có thể dùng trong bridge
+### 11.2. Bridge Investigation Tree
 
 ```mermaid
 flowchart TD
-    A["Người dùng thấy dữ liệu cũ/khác nhau"] --> B["Xác định source, read route, node, data contract"]
-    B --> C{"Hai bản sao cùng điểm nhất quán và timeline?"}
-    C -->|"Chưa"| D["Đo receive/flush/replay lag và snapshot/version"]
-    D --> E{"Replica đang bắt kịp?"}
-    E -->|"Không"| F["Tìm sender/network/receiver/replay/slot/CDC bottleneck"]
-    E -->|"Có"| G["Đối chiếu read-after-write và freshness SLO"]
-    C -->|"Có, đã xác minh"| H["So key/version/digest và bất biến"]
-    H --> I{"Có mismatch vượt hợp đồng?"}
-    I -->|"Có"| J["Ngăn lan, giữ chứng cứ, xác định nguồn chuẩn, không merge vội"]
-    I -->|"Không"| G
-    F --> K["IC chọn mitigation có quyền, xét RPO/failover risk"]
+    A["Users see stale/divergent data"] --> B["Identify source, read route, node, data contract"]
+    B --> C{"Do both copies share consistency point and timeline?"}
+    C -->|"No"| D["Measure receive/flush/replay lag and snapshot/version"]
+    D --> E{"Is replica catching up?"}
+    E -->|"No"| F["Locate sender/network/receiver/replay/slot/CDC bottleneck"]
+    E -->|"Yes"| G["Check read-after-write and freshness SLO"]
+    C -->|"Yes, verified"| H["Compare keys/versions/digests and invariants"]
+    H --> I{"Mismatch beyond contract?"}
+    I -->|"Yes"| J["Stop spread, preserve evidence, find source of truth, do not merge rashly"]
+    I -->|"No"| G
+    F --> K["IC selects authorized mitigation, weighs RPO/failover risk"]
     J --> K
     G --> K
-    K --> L["Kiểm tra user outcome, correctness, backlog và độ bền"]
-    L --> M{"Đã đạt điều kiện recovery?"}
-    M -->|"Chưa"| B
-    M -->|"Đạt"| N["Monitoring/resolved theo policy, giữ lịch sử"]
+    K --> L["Verify user outcome, correctness, backlog, durability"]
+    L --> M{"Recovery criteria met?"}
+    M -->|"No"| B
+    M -->|"Yes"| N["Monitoring/resolved per policy, retain history"]
 ```
 
-Sơ đồ ưu tiên **định nghĩa đúng vấn đề**. Nếu có nguy cơ dữ liệu nhạy cảm hiển thị sai tenant hoặc split-brain đang ghi, cần kích hoạt nhánh khống chế và quyền chuyên biệt **ngay**, không đợi đủ phép đối soát toàn bộ.
+This diagram prioritizes **defining the problem accurately**. If sensitive data risks leaking across tenants or split-brain writes are active, trigger specialized containment and authority **immediately** without waiting for full reconciliation.
 
-### 11.3. Sáu bước ra quyết định
+### 11.3. Six Decision Steps
 
-**Bước 1 — Xác minh ảnh hưởng:** Ai đang đọc đâu, thấy entity/version gì, dữ liệu kỳ vọng mới đến mức nào.
+**Step 1 — Verify impact:** Who reads where, what entities/versions they see, and how fresh data must be.
 
-**Bước 2 — Kiểm tra topology:** Primary/candidate hiện tại, cluster generation/timeline, trạng thái những replica không có trong dashboard.
+**Step 2 — Check topology:** Current primary/candidates, cluster generation/timeline, status of missing replicas.
 
-**Bước 3 — Định vị lag hoặc mismatch:** Đo tiến độ WAL/CDC, khoảng thiếu quan sát, thử read-after-write có ID, đối chiếu cùng consistency point nếu nghi sai dữ liệu.
+**Step 3 — Pinpoint lag or mismatch:** Measure WAL/CDC progress, observation gaps, test ID-specific read-after-write, and compare at the same consistency point if corruption is suspected.
 
-**Bước 4 — Bảo toàn chứng cứ:** Snapshot/log/LSN/timeline, replication slot, transaction IDs, route config và decision log trong kho có quyền.
+**Step 4 — Preserve evidence:** Snapshots/logs/LSNs/timelines, replication slots, transaction IDs, route configs, and decision logs in authorized stores.
 
-**Bước 5 — Chọn mitigation:** Điều chỉnh route đọc, cô lập read model sai, giảm tải hoặc xử lý bottleneck; failover/rebuild chỉ khi đánh giá RPO, thẩm quyền và phương án khôi phục.
+**Step 5 — Select mitigation:** Adjust read routing, isolate bad read models, reduce load, or clear bottlenecks; failover/rebuild only after weighing RPO, authority, and recovery plans.
 
-**Bước 6 — Xác minh nghiệp vụ và truyền thông:** Kiểm tra dữ liệu đủ mới/đúng qua đường người dùng, retry/backlog, hậu quả tồn dư và đặt mốc review.
+**Step 6 — Verify business outcomes and communicate:** Confirm fresh/accurate data along user paths, check retries/backlogs, note residual impact, and set review checkpoints.
 
-## 12. Giảm thiểu lag mà không làm mất hoặc ghi sai dữ liệu
+## 12. Mitigating Lag Without Losing or Corrupting Data
 
-### 12.1. Ma trận lựa chọn
+### 12.1. Option Matrix
 
-| Tình huống | Biện pháp có thể cân nhắc | Điều phải kiểm chứng |
+| Situation | Candidate Measures | Must Verify |
 |---|---|---|
-| Read replica chậm, primary còn khỏe | Tạm route **đọc cần nhất quán** về primary, giữ đọc ít nhạy ở replica phù hợp | Primary capacity, latency, quyền, không khuếch đại tải |
-| Replay chậm vì query báo cáo dài | Hoãn/hạn chế workload báo cáo ở standby theo runbook | Tác động báo cáo, conflict, lag trend và user SLO |
-| Network/receiver gián đoạn | Khôi phục kết nối/cấu hình đã phê duyệt, theo dõi WAL retention | Không mất WAL cần thiết, replay tiếp tục an toàn |
-| WAL backlog tăng vì workload quá lớn | Giảm tải ghi không trọng yếu/batch, điều chỉnh capacity có kiểm soát | Deadline, queue retention, không bỏ/skip transaction |
-| CDC connector lỗi schema | Cô lập event lỗi, sửa schema mapping và thử replay idempotent | Không bỏ bản ghi, correctness sau apply |
-| Read model có giá trị sai | Dừng publish/route dữ liệu sai, đối soát nguồn đúng và sửa chọn lọc | Không ghi đè phần sạch, ordering/version, downstream |
-| Failover candidate lag đáng kể | Đánh giá candidate và RPO trước promote, tránh thao tác thiếu fencing | Commit ACK chưa replay, timeline và quyền leader |
-| Split-brain nghi ngờ | Kích hoạt quy trình leader fencing/bảo toàn chứng cứ và security/data owner | Chỉ một writer có quyền, hai nhánh được lưu để đối soát |
+| Read replica lagging while primary healthy | Temporarily route **consistency-sensitive reads** to primary; keep tolerant reads on suitable replicas | Primary capacity, latency, permissions, no load amplification |
+| Replay slowed by long report queries | Defer/limit reporting workloads on standby per runbook | Report impact, conflicts, lag trend, user SLOs |
+| Network/receiver interrupted | Restore approved connectivity/config; watch WAL retention | No needed WAL lost; replay resumes safely |
+| WAL backlog rising from heavy writes | Shed non-critical writes/batches; scale capacity safely | Deadlines, queue retention, never drop/skip transactions |
+| CDC connector schema error | Isolate bad events, fix schema mapping, test idempotent replay | No dropped records; post-apply correctness |
+| Read model holds bad values | Stop publishing/routing bad copies; reconcile good source and repair selectively | Protect clean data, ordering/versioning, downstream |
+| Failover candidate lagging notably | Weigh candidates and RPO prior to promote; avoid unfenced promotions | Unreplayed ACKed commits, timeline, leader authority |
+| Split-brain suspected | Trigger leader fencing, evidence preservation, and security/data owners | Single authorized writer; preserve both branches for reconciliation |
 
-### 12.2. Routing về primary có thể tạo điểm nghẽn mới
+### 12.2. Routing Reads to Primary Can Create a New Bottleneck
 
-Đưa tất cả read traffic từ nhiều replica về primary có thể làm primary quá tải, tăng thời gian commit và làm outage rộng hơn. Nên:
+Sending all read traffic from multiple replicas onto the primary can overload it, raise commit latency, and widen the outage. Instead:
 
-- Phân loại **read cần dữ liệu vừa ghi** và read cho phép stale theo data contract.
-- Dùng route giới hạn theo user/session/tenant, không chuyển mọi request nếu chưa cần.
-- Có capacity budget, rate limit và rollback plan.
-- Theo dõi DB CPU/IO, connection pool, lock, p95/p99 và ảnh hưởng tới write path.
-- Nói rõ với stakeholder khi phải phục vụ ở degraded mode.
+- Separate **reads requiring fresh writes** from reads tolerating staleness per data contract.
+- Scope routing overrides by user, session, or tenant rather than shifting all traffic needlessly.
+- Maintain a capacity budget, rate limits, and a rollback plan.
+- Monitor DB CPU/I/O, connection pools, locks, p95/p99, and impact on the write path.
+- Inform stakeholders clearly when operating in degraded mode.
 
-Một workaround giảm số người dùng thấy dữ liệu cũ **không tự chứng minh replica đã sửa**.
+A workaround cutting user exposure to stale data **does not prove the replica is fixed**.
 
-### 12.3. Không giảm lag bằng cách bỏ dữ liệu
+### 12.3. Never Reduce Lag by Dropping Data
 
-Những hành động nguy hiểm nếu thiếu kế hoạch và quyền:
+Dangerous actions without planning and authority:
 
-- Xóa slot để giảm WAL retention rồi làm mất đường replay cần thiết.
-- Tăng checkpoint/offset vượt qua message chưa apply.
-- Re-seed đè replica mà chưa bảo toàn nhánh có ghi hợp lệ.
-- Promote một standby thiếu ghi đã ACK nhưng tuyên bố RPO bằng 0.
-- Bật ghi trên node cũ sau failover khi chưa fence/tái tham gia đúng.
-- Chạy backfill/replay không idempotency làm trùng giao dịch hoặc đảo trạng thái.
-- So sánh hai snapshot lệch thời điểm rồi sửa hàng loạt những “mismatch” giả.
+- Dropping slots to free WAL retention and destroying needed replay history.
+- Advancing checkpoints/offsets past unapplied messages.
+- Re-seeding over a replica without preserving a branch holding valid writes.
+- Promoting a standby missing ACKed writes while claiming RPO=0.
+- Enabling writes on an old node post-failover without proper fencing/rejoin.
+- Running non-idempotent backfills/replays that duplicate transactions or revert states.
+- Comparing two mismatched-time snapshots and bulk-fixing false "mismatches."
 
-**Containment** như cô lập một read route có thể được thực hiện sớm theo quyền; **repair/rebuild/promote** là quyết định riêng có trade-off lớn và cổng phê duyệt.
+**Containment** like isolating a read route can occur early under authority; **repair, rebuild, or promotion** are major decisions with heavy trade-offs and approval gates.
 
-## 13. Failover khi replica chưa bắt kịp: quyết định có hậu quả dữ liệu
+## 13. Failing Over When Replicas Lag: A Decision with Data Consequences
 
-### 13.1. Điều cần biết trước khi promote
+### 13.1. What to Know Before Promoting
 
-Đánh giá ứng viên theo:
+Evaluate candidates on:
 
-- Vai trò hiện tại, **timeline/epoch** và nguồn WAL.
-- Vị trí **receive/flush/replay** của candidate với primary ở consistency point so sánh được.
-- Có **ghi đã được ACK ở primary nhưng chưa tới candidate** không, theo commit semantics?
-- Những ghi đó có thể phục hồi từ log khác, client journal, outbox hoặc đối tác không?
-- RPO cam kết và hậu quả nghiệp vụ của khoảng thiếu có chấp nhận được không?
-- Primary cũ đã **fence** hay chưa, tránh hai writer?
-- Hạ tầng candidate có đủ capacity, credential, network route và dependency?
-- Có plan bảo toàn chứng cứ, rejoin, rollback và đối soát after failover?
+- Current role, **timeline/epoch**, and WAL source.
+- **Receive/flush/replay** positions vs. the primary at a comparable consistency point.
+- Whether **writes ACKed on the primary have not reached the candidate**, given commit semantics.
+- Whether those writes can be recovered from other logs, client journals, outboxes, or partners.
+- Whether committed RPO and business impact of the gap are acceptable.
+- Whether the old primary is **fenced** to prevent dual writers.
+- Whether the candidate has sufficient capacity, credentials, network routes, and dependencies.
+- Whether plans exist for evidence preservation, rejoining, rollback, and post-failover reconciliation.
 
-Nếu primary đã mất hoàn toàn, không thể luôn xác định chính xác mọi commit chưa nhân bản. Khi đó cần **nêu rõ độ chắc chắn và rủi ro mất ghi**. Không tô đẹp bằng cách ghi “replication lag=0” sau khi đổi primary vì thước đo cũ không còn cùng mốc tham chiếu.
+If the primary is completely gone, you cannot always determine every unreplicated commit. State **certainty and write-loss risk explicitly**. Never mask it by reporting "replication lag=0" after switching primaries, as old metrics no longer share the same reference point.
 
-### 13.2. Timeline minh họa
+### 13.2. Illustrative Timeline
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Time | Event | Meaning |
 |---|---|---|
-| **10:00** | Primary commit và ACK order 101 | Nguồn có bằng chứng ghi đã được cam kết |
-| **10:00:01** | Standby A replay đến trước order 101 | A chưa có ghi mới, có nguy cơ nếu promote ngay |
-| **10:00:02** | Primary mất kết nối nhưng chưa chắc đã dừng ghi | Cần xác nhận role/fencing |
-| **10:00:05** | Nhóm đề xuất promote A | Phải đối chiếu RPO, khả năng lấy log còn thiếu và quy trình quyền |
-| **10:00:20** | Candidate được chọn theo quy trình sau kiểm tra | Chưa tuyên bố mọi ACK đã có ở candidate nếu chưa đối soát |
-| **Sau failover** | Client đọc/ghi lại từ primary mới | Kiểm tra các transaction đã ACK, phân kỳ timeline và read-after-write |
+| **10:00** | Primary commits and ACKs order 101 | Source holds evidence of committed write |
+| **10:00:01** | Standby A replayed up to before order 101 | A lacks the new write; at risk if promoted immediately |
+| **10:00:02** | Primary loses connectivity yet may still be writing | Must verify role/fencing |
+| **10:00:05** | Team proposes promoting A | Must check RPO, missing-log recovery options, and approvals |
+| **10:00:20** | Candidate selected per procedure after checks | Do not claim all ACKs exist on candidate before reconciling |
+| **Post-failover** | Clients read/write against new primary | Check ACKed transactions, timeline forks, and read-after-write |
 
-Nếu chọn A khi chưa có order 101, order có thể **không xuất hiện sau failover** dù client đã nhận ACK từ primary cũ. Hậu quả là **risk/loss cần đối soát**, không thể chữa bằng việc chỉ chờ A “replay thêm” nếu WAL không có.
+Promoting A before it has order 101 means the order may **vanish post-failover** even though the client received an ACK from the old primary. That creates **risk/loss requiring reconciliation**—waiting for A to "replay more" cannot restore absent WAL.
 
-### 13.3. Recovery sau failover
+### 13.3. Post-Failover Recovery
 
-- Lưu log của primary cũ, candidate, hệ thống leader election/fencing.
-- Xác minh một writer hợp lệ và các client đã route đúng.
-- Đối soát tập transaction ACK trong cửa sổ nguy cơ bằng ID/nguồn độc lập.
-- Phân biệt dữ liệu cần **replay/merge** với dữ liệu đã được commit lại trên primary mới.
-- Xử lý transaction pending/trùng và hậu quả tiền/đối tác có approval.
-- Xác minh các replica mới/rejoined trên timeline đúng và data contract.
-- Giữ peak severity và timeline quyết định trung thực.
+- Preserve logs from the old primary, candidate, and leader-election/fencing systems.
+- Verify a single valid writer and that clients routed properly.
+- Reconcile ACKed transactions in the risk window using independent IDs/sources.
+- Distinguish data needing **replay/merge** from data already re-committed on the new primary.
+- Handle pending/duplicate transactions and approved monetary/partner adjustments.
+- Verify new/rejoined replicas sit on the right timeline and meet the data contract.
+- Keep peak severity and an honest decision timeline.
 
-**Không cho node cũ quay lại bằng cách đơn giản start lại dịch vụ** nếu nó chứa nhánh WAL khác; rejoin cần cơ chế tương ứng, backup và sự phê duyệt của database owner.
+**Never bring an old node back simply by restarting its service** if it holds a divergent WAL branch; rejoining requires proper procedures, backups, and database owner approval.
 
-## 14. Tám tình huống vận hành để luyện phân loại
+## 14. Eight Operational Scenarios for Classification Practice
 
-### Tình huống A — Người dùng không thấy đơn vừa tạo trên read replica
+### Scenario A — User Does Not See Just-Created Order on Read Replica
 
-**Quan sát:** API tạo order trả thành công; trang lịch sử đơn đọc standby B và trả “không tìm thấy” trong vài giây.
+**Observation:** Order creation returns success; the order history page reads standby B and returns "not found" for several seconds.
 
-**Phân loại:** Có thể là **read-after-write visibility lag**. Chưa chứng minh order bị mất.
+**Classification:** Likely **read-after-write visibility lag**. Not proof the order was lost.
 
-**Kiểm tra:** Order ID trên source, đường route đọc, version/commit marker, replay progress của B và freshness objective của trang.
+**Checks:** Order ID on source, read routing, version/commit markers, B's replay progress, and page freshness objectives.
 
-**Mitigation:** Đọc nhất quán qua primary/route có version fence nếu capacity và policy cho phép; đánh giá lại UX.
+**Mitigation:** Route consistency-sensitive reads via primary or version-fenced paths if capacity and policy permit; review UX.
 
-**Recovery:** Người dùng đọc lại thấy đúng order, các nhóm bị ảnh hưởng không còn lỗi read-your-writes, không có duplicate do retry.
+**Recovery:** Users read back their orders reliably, affected cohorts stop hitting read-your-writes errors, and zero retry duplicates occur.
 
-### Tình huống B — Standby replay timestamp cũ dù không có transaction mới
+### Scenario B — Standby Replay Timestamp Looks Old Despite Zero New Transactions
 
-**Quan sát:** Giám sát báo “lag 50 phút” vì lấy hiện tại trừ timestamp transaction cuối replay; primary nhàn rỗi.
+**Observation:** Monitoring alerts "50 minutes lag" by subtracting last replayed commit timestamp from now; the primary is idle.
 
-**Phân loại:** Cảnh báo có thể **dương tính giả về thời gian lag**.
+**Classification:** Likely a **false positive on time lag**.
 
-**Kiểm tra:** WAL position trên cùng timeline, số commit thực và receiver health; tách “last commit age” khỏi replication progress.
+**Checks:** WAL positions on the same timeline, actual commit counts, and receiver health; separate "last commit age" from replication progress.
 
-**Mitigation:** Sửa metric/alert rule phù hợp, không restart standby chỉ để timestamp mới.
+**Mitigation:** Fix the metric/alert rule; do not restart the standby just to bump timestamps.
 
-**Recovery:** SLI đo hợp lệ qua giai đoạn idle và giai đoạn có ghi, synthetic chứng minh data visibility.
+**Recovery:** SLIs measure accurately across idle and active periods, with synthetics confirming visibility.
 
-### Tình huống C — Batch lớn làm WAL tạo nhanh hơn khả năng replay
+### Scenario C — Large Batch Generates WAL Faster Than Replay Capacity
 
-**Quan sát:** Primary phát WAL 80 MB/s trong batch, standby replay khoảng 50 MB/s và gap liên tục tăng.
+**Observation:** Primary produces WAL at 80 MB/s during a batch while standby replays ~50 MB/s; the gap climbs steadily.
 
-**Phân loại:** **Replication backlog tăng**, chưa tự động có mất dữ liệu.
+**Classification:** **Growing replication backlog**, not automatic data loss.
 
-**Kiểm tra:** Receive/flush/replay từng node, disk IO, network, query conflict, slot retention và thời gian còn trước deadline.
+**Checks:** Per-node receive/flush/replay, disk I/O, network, query conflicts, slot retention, and time remaining before cutoffs.
 
-**Mitigation:** Điều phối giảm batch không trọng yếu/điều chỉnh tài nguyên theo quyền, đảm bảo không mất log.
+**Mitigation:** Throttle non-critical batches or adjust resources under authority, ensuring zero log loss.
 
-**Recovery:** Gap giảm và bản sao đạt freshness objective ở tải nghiệp vụ, người dùng không bị ảnh hưởng bởi việc giảm batch.
+**Recovery:** Gap shrinks, replicas hit freshness objectives under business load, and users remain unharmed by batch throttling.
 
-### Tình huống D — Snapshot primary/standby lệch thời điểm tạo mismatch giả
+### Scenario D — Time-Skewed Primary/Standby Snapshots Create False Mismatch
 
-**Quan sát:** Export lúc 11:00 từ primary và 10:58 từ standby: 2.000 order xuất hiện chỉ ở primary.
+**Observation:** Exports at 11:00 from primary and 10:58 from standby show 2,000 orders only on the primary.
 
-**Phân loại:** **Chưa đủ điều kiện kết luận corruption**.
+**Classification:** **Insufficient evidence to conclude corruption.**
 
-**Kiểm tra:** Mốc consistency, transaction commit time, receive/replay LSN và cùng data contract; có 2 phút ghi hợp lệ nằm giữa không?
+**Checks:** Consistency points, commit timestamps, receive/replay LSNs, and data contract alignment; did 2 minutes of valid writes happen between them?
 
-**Mitigation:** Không chạy script đồng bộ 2.000 row. Tạo snapshot so sánh nhất quán/cùng watermark, đối chiếu key/version.
+**Mitigation:** Do not run a script syncing 2,000 rows. Pull snapshots at a consistent point/watermark and compare keys/versions.
 
-**Recovery:** Chênh lệch được giải thích thành expected lag hay mismatch thực; không có dữ liệu sạch bị ghi đè.
+**Recovery:** Discrepancies resolve as expected lag or genuine mismatch; no clean data is overwritten.
 
-### Tình huống E — Logical CDC checkpoint tiến nhưng missing events ở sink
+### Scenario E — Logical CDC Checkpoint Advances While Sink Misses Events
 
-**Quan sát:** Consumer checkpoint tăng, dashboard lag=0, nhưng reconciliation thấy một số order không có trong index.
+**Observation:** Consumer checkpoint rises and dashboard lag=0, yet reconciliation finds missing orders in the index.
 
-**Phân loại:** Có thể là **completeness/correctness issue**, không phải chỉ lag.
+**Classification:** Likely a **completeness/correctness issue**, not mere lag.
 
-**Kiểm tra:** Publication filter, schema errors, DLQ, offset semantics, event IDs, idempotency và tập source đã commit.
+**Checks:** Publication filters, schema errors, DLQs, offset semantics, event IDs, idempotency, and committed source sets.
 
-**Mitigation:** Ngăn skip event không có kiểm soát, bảo toàn DLQ/log, sửa mapping, reprocess có scope và version guard.
+**Mitigation:** Prevent uncontrolled event skipping, protect DLQs/logs, fix mappings, and reprocess scoped sets with version guards.
 
-**Recovery:** Key sets và invariant khớp nguồn đúng, read model đáp ứng freshness objective và query của người dùng đúng.
+**Recovery:** Key sets and invariants match the system of record; read models hit freshness objectives and user queries succeed.
 
-### Tình huống F — Failover candidate có lag nhỏ nhưng thiếu giao dịch trọng yếu
+### Scenario F — Failover Candidate Has Small Lag Yet Misses Critical Transaction
 
-**Quan sát:** Candidate chỉ sau primary vài commit, nhưng một commit đó là thanh toán giá trị lớn đã được ACK.
+**Observation:** Candidate trails the primary by just a few commits, yet one commit is a large ACKed payment.
 
-**Phân loại:** **Durability/failover risk lớn** dù lag kỹ thuật nhỏ.
+**Classification:** **High durability/failover risk** despite small technical lag.
 
-**Kiểm tra:** Commit semantics, LSN/timeline, transaction IDs, nguồn thanh toán độc lập, khả năng phục hồi log và RPO.
+**Checks:** Commit semantics, LSN/timeline, transaction IDs, independent payment sources, log recoverability, and RPO.
 
-**Mitigation:** Thực hiện quyết định failover theo quyền và trade-off được ghi; không promote theo ngưỡng byte duy nhất.
+**Mitigation:** Make the failover decision with proper authority and documented trade-offs; never promote on a byte threshold alone.
 
-**Recovery:** Đối soát đúng giao dịch, xử lý pending/mất/trùng, một writer hợp lệ và dữ liệu đúng trên đường phục vụ mới.
+**Recovery:** Target transactions reconciled, pending/lost/duplicate cases handled, single valid writer, and accurate data on the new serving path.
 
-### Tình huống G — Primary cũ vẫn ghi sau khi promote replica
+### Scenario G — Old Primary Keeps Writing After Replica Promotion
 
-**Quan sát:** Hai node đều nhận ghi từ một phần ứng dụng do network partition; nhiều record có version khác nhau.
+**Observation:** Both nodes accept writes from parts of the app due to a network partition; records carry divergent versions.
 
-**Phân loại:** **Split-brain/data divergence** với nguy cơ phá dữ liệu, không phải replication lag thông thường.
+**Classification:** **Split-brain / data divergence** risking data destruction, not normal replication lag.
 
-**Kiểm tra:** Leader/epoch/fencing, routing, timeline, tập transaction trên từng nhánh và hệ quả nghiệp vụ.
+**Checks:** Leaders/epochs/fencing, routing, timelines, transaction sets on each branch, and business outcomes.
 
-**Mitigation:** Kích hoạt quy trình ngăn hai writer theo thẩm quyền, bảo toàn chứng cứ ở cả hai bên; không ép đồng bộ một chiều thiếu kiểm tra.
+**Mitigation:** Trigger dual-writer prevention under authority and preserve evidence on both sides; never force blind one-way syncing.
 
-**Recovery:** Chỉ định nguồn chuẩn, hợp nhất/correction có kiểm soát, xác minh data invariants và một đường ghi ổn định.
+**Recovery:** Designate system of record, execute controlled merge/correction, verify invariants, and stabilize a single write path.
 
-### Tình huống H — Query báo cáo kéo dài chặn replay trên standby
+### Scenario H — Long Reporting Query Blocks Standby Replay
 
-**Quan sát:** Truy vấn lớn giữ snapshot trên hot standby; WAL đến liên tục nhưng replay lag tăng, read query khác thấy dữ liệu cũ.
+**Observation:** A massive query holds a snapshot on the hot standby; WAL keeps arriving, replay lag climbs, and other reads see stale data.
 
-**Phân loại:** **Replay contention/standby conflict** có tác động freshness.
+**Classification:** **Replay contention / standby conflict** impacting freshness.
 
-**Kiểm tra:** Receive−replay gap, recovery conflict counters, thời gian query, cấu hình standby và yêu cầu báo cáo.
+**Checks:** Receive−replay gap, recovery conflict counters, query duration, standby settings, and reporting needs.
 
-**Mitigation:** Chủ báo cáo/DBA cân nhắc dời workload hoặc cơ chế quản lý truy vấn theo policy; không kill query không rõ tác động.
+**Mitigation:** Report owner/DBA consider shifting workloads or managing queries per policy; never kill queries blindly without knowing impact.
 
-**Recovery:** Report có phương án phù hợp, replica bắt kịp và read SLI theo tenant đạt yêu cầu.
+**Recovery:** Reports have a safe path, replica catches up, and per-tenant read SLIs pass.
 
-## 15. Truyền thông khi chưa biết bản sao “chậm” hay “sai”
+## 15. Communicating When Unsure Whether a Copy Is "Stale" or "Wrong"
 
-### 15.1. Không dùng nhãn khẳng định vượt chứng cứ
+### 15.1. Avoid Assertions Exceeding Evidence
 
-| Chưa nên nói | Cách diễn đạt có căn cứ |
+| Premature Claim | Substantiated Phrasing |
 |---|---|
-| “Dữ liệu của khách hàng đã mất” khi replica chưa thấy order | “Một đường đọc đang trả dữ liệu chậm hơn nguồn; đang đối chiếu trạng thái ghi đã được xác nhận” |
-| “Lag bằng 0 nên dữ liệu đúng” | “Tiến độ sao chép đã bắt kịp theo metric hiện tại; đang xác minh giá trị nghiệp vụ và tính đầy đủ” |
-| “Đã mất 10 phút dữ liệu” từ last replay timestamp | “Timestamp commit cuối replay cách đây 10 phút; chưa đủ kết luận chênh lệch dữ liệu vì chưa kiểm tra commit mới” |
-| “Failover an toàn tuyệt đối vì chỉ chậm vài byte” | “Đang kiểm tra những commit đã ACK và RPO của candidate trước quyết định failover” |
-| “Đã khôi phục sau promote” khi chưa đối soát | “Primary mới đang phục vụ; đang xác minh transaction consistency và tác động tồn dư sau failover” |
-| “Hai bản sao sai khác nhau” từ hai snapshot khác giờ | “Phép đối chiếu hiện chưa cùng consistency point; đang lấy bằng chứng tương đương trước khi kết luận” |
+| "Customer data is lost" when replica misses order | "A read path is returning data slower than the source; we are reconciling confirmed write states" |
+| "Lag is 0 so data is right" | "Replication progress has caught up per current metrics; we are verifying business values and completeness" |
+| "Lost 10 minutes of data" from last replay timestamp | "Last replayed commit timestamp is 10 minutes ago; cannot conclude a data gap before checking new commits" |
+| "Failover is 100% safe, only a few bytes behind" | "Checking ACKed commits and candidate RPO prior to failover decision" |
+| "Recovered after promote" before reconciliation | "New primary is serving; verifying transaction consistency and residual post-failover impact" |
+| "Two copies diverged" from mismatched-time snapshots | "Current comparison does not share a consistency point; gathering equivalent evidence before concluding" |
 
-### 15.2. Mẫu cập nhật incident
+### 15.2. Incident Update Template
 
-> **14:20 ICT — Read replica vùng Đông có độ mới suy giảm**
+> **14:20 ICT — East region read replica freshness degraded**
 >
-> **Đã xác nhận:** API đọc lịch sử đơn đang được route tới standby B; một nhóm order đã được primary ACK chưa xuất hiện trên đường đọc này trong cửa sổ 14:12–14:18. Receive/replay progress của B thấp hơn primary theo cùng lineage đang được xác minh.
+> **Confirmed:** Order history read API routes to standby B; a subset of primary-ACKed orders has not appeared on this read path during 14:12–14:18. B's receive/replay progress trails the primary; shared lineage is under verification.
 >
-> **Chưa rõ:** Có commit đã ACK nào không còn ở nguồn chuẩn không; cache phía API có góp phần làm dữ liệu cũ không; ảnh hưởng của batch tiếp theo.
+> **Unknowns:** Whether any ACKed commits are absent from the system of record; whether API caches contribute to staleness; impact of upcoming batches.
 >
-> **Mitigation:** Hạn chế các đọc cần read-your-writes về tuyến đã kiểm chứng, theo dõi capacity; chưa promote/rebuild standby.
+> **Mitigation:** Restricted consistency-critical reads to verified routes while watching capacity; standby not promoted or rebuilt.
 >
-> **Đầu việc:** DBA kiểm tra sender/receiver/replay và WAL retention; app owner xác minh route; data owner đối soát order IDs; IC đánh giá severity theo tác động thực.
+> **Workstreams:** DBA checking sender/receiver/replay and WAL retention; app owner verifying routing; data owner reconciling order IDs; IC assessing severity by real impact.
 >
-> **Cập nhật tiếp:** Sau đối soát mốc commit và đo freshness end-to-end trong nhóm khách hàng bị ảnh hưởng.
+> **Next update:** After commit-milestone reconciliation and end-to-end freshness measurement across affected cohorts.
 
-Bản tin bên ngoài cần tập trung vào **chức năng nào hiển thị chưa cập nhật và thời điểm dự kiến của lần cập nhật thông tin**, không phát ngôn về mất dữ liệu nếu chưa có chứng cứ. Với tiền, dữ liệu nhạy cảm và quyền truy cập sai, thông tin ra ngoài phải được người có quyền phê duyệt theo quy trình.
+External updates must focus on **which features show unrefreshed data and expected next update time**, without claiming data loss prematurely. When money, sensitive data, or improper access apply, external notices require authorized approval per process.
 
-## 16. Mẫu runbook và hồ sơ bằng chứng
+## 16. Runbook and Evidence Record Templates
 
-### 16.1. YAML incident record minh họa
+### 16.1. Illustrative Incident Record YAML
 
-Đây là **mẫu học tập**, không phải schema hoặc chính sách sản xuất:
+This is a **learning sample**, not a production schema or active policy:
 
 ```yaml
 incident_id: INC-REPLICATION-EXAMPLE
@@ -799,22 +799,22 @@ module: DEVOPS_INCIDENT_MANAGEMENT
 state: investigating
 
 classification:
-  severity_current: "Theo policy của tổ chức"
+  severity_current: "Per organization policy"
   confidence: medium
-  peak_severity: "Lưu sau quyết định theo policy"
+  peak_severity: "Retained post-decision per policy"
 
 data_contract:
   source_of_truth: primary-transaction-db
   consumer: orders-read-api
-  freshness_objective: "Theo yêu cầu nghiệp vụ"
+  freshness_objective: "Per business requirement"
   read_your_writes_required: true
 
 topology:
   primary: "primary-a"
   replica_under_review: "standby-b"
   replication_type: physical_streaming
-  source_timeline: "Đang xác minh"
-  target_timeline: "Đang xác minh"
+  source_timeline: "Verifying"
+  target_timeline: "Verifying"
   read_route: "East region orders history"
 
 lag_evidence:
@@ -823,28 +823,28 @@ lag_evidence:
   standby_receive_lsn: "Evidence reference"
   standby_flush_lsn: "Evidence reference"
   standby_replay_lsn: "Evidence reference"
-  byte_gap: "Đo nếu cùng timeline và đủ mẫu"
-  replay_timestamp: "Không dùng đơn lẻ để tính lag"
-  receiver_health: "Đang xác minh"
-  telemetry_freshness: "Cần đối chiếu dashboard"
+  byte_gap: "Measured if same timeline and sufficient samples"
+  replay_timestamp: "Not used alone to calculate lag"
+  receiver_health: "Verifying"
+  telemetry_freshness: "Requires dashboard cross-check"
 
 consistency:
-  comparison_point: "Chưa đủ điều kiện kết luận"
+  comparison_point: "Insufficient criteria to conclude"
   confirmed_stale_entities: 42
   confirmed_missing_after_catchup: unknown
   confirmed_content_mismatch: unknown
-  source_acknowledged_transactions: "Đang đối soát"
-  failover_rpo_risk: "Đang đánh giá"
+  source_acknowledged_transactions: "Reconciling"
+  failover_rpo_risk: "Assessing"
 
 response:
   incident_commander: ic-oncall
   replication_owner: db-oncall
   application_owner: orders-oncall
   data_owner: orders-data-owner
-  mitigation: "Route đọc cần nhất quán qua đường đã xác minh"
+  mitigation: "Route consistency-critical reads over verified path"
   promotion_authorized: false
   rebuild_authorized: false
-  next_review: "Sau khi xác minh timeline và consistency point"
+  next_review: "After verifying timeline and consistency point"
 
 recovery_gates:
   user_reads_fresh: pending
@@ -855,9 +855,9 @@ recovery_gates:
   residual_work_owned: pending
 ```
 
-Không ghi mật khẩu, token hay dữ liệu khách hàng thô vào hồ sơ phổ biến rộng. Với incident thật cần dấu thời gian tuyệt đối có timezone, ID bằng chứng, quyền phê duyệt và định nghĩa chính xác của mỗi chỉ số.
+Never put passwords, tokens, or raw customer data in widely shared records. Real incidents require timezone-aware absolute timestamps, evidence IDs, approvals, and exact metric definitions.
 
-### 16.2. Mã giả quá trình điều tra
+### 16.2. Investigation Pseudocode
 
 ```text
 impact = measure_user_reads_and_business_deadlines()
@@ -892,90 +892,90 @@ record_current_and_peak_severity_by_policy()
 update_communication_owners_and_next_review()
 ```
 
-Mã giả không chạy một thao tác production nào; “lag=0” không tự kích hoạt promotion hay resolved.
+This pseudocode executes no production actions; "lag=0" never auto-triggers promotion or resolution.
 
-## 17. Cổng xác nhận khôi phục và bảo vệ dữ liệu
+## 17. Recovery Verification Gates and Data Protection
 
-### 17.1. Sáu điều kiện cần kiểm tra
+### 17.1. Six Criteria to Verify
 
-| Cổng | Bằng chứng cần có |
+| Gate | Required Evidence |
 |---|---|
-| **G1 — Topology và quyền ghi** | Có một writer hợp lệ, node/route/timeline rõ; node cũ được fence/rejoin đúng nếu có failover |
-| **G2 — Replication tiến triển** | Receive/flush/replay hoặc CDC/apply đã bắt kịp mốc phù hợp; không còn backlog tăng ngoài khả năng xử lý |
-| **G3 — Freshness người dùng** | Các nhóm từng lỗi đọc đúng phiên bản, đúng hạn theo data contract; read-after-write đáp ứng nếu được yêu cầu |
-| **G4 — Correctness/completeness** | Key sets, versions và business invariants trên cùng consistency point được đối soát, không có mismatch chưa quản lý |
-| **G5 — Durability/RPO** | Các commit đã ACK trong cửa sổ sự cố được đối chiếu hoặc có quyết định xử lý mất/trùng với owner và phê duyệt |
-| **G6 — Stability và handoff** | Capacity, WAL retention, slots, network, replay/CDC và các tác vụ tồn dư có owner, trigger gọi lại, truyền thông nhất quán |
+| **G1 — Topology and write authority** | Single valid writer, clear nodes/routes/timelines; old node properly fenced/rejoined if failover occurred |
+| **G2 — Replication progress** | Receive/flush/replay or CDC/apply caught up to target milestone; no unmanageable growing backlog |
+| **G3 — User freshness** | Previously failing cohorts read accurate versions on time per data contract; read-after-write met if required |
+| **G4 — Correctness/completeness** | Key sets, versions, and invariants reconciled at same consistency point; zero unmanaged mismatches |
+| **G5 — Durability/RPO** | ACKed commits in incident window reconciled, or loss/duplicates handled via owner-approved decision |
+| **G6 — Stability and handoff** | Capacity, WAL retention, slots, network, replay/CDC, and residual tasks owned, with re-escalation triggers and consistent comms |
 
-Không phải mọi incident đều cần rebuild toàn bộ replica trước khi đóng; tổ chức có thể cho phép chuyển remediation dài hạn sang công việc riêng. Nhưng **tác động còn lại, rủi ro dữ liệu và quyền sở hữu** phải được ghi, không được gọi “replication khỏe” chỉ vì tiến độ hiện tại trông tốt.
+Not every incident requires rebuilding replicas before closing; organizations may spin off long-term remediation into separate work. Yet **remaining impacts, data risks, and ownership** must be documented—never declare "replication healthy" purely because live progress looks good.
 
-### 17.2. Điều kiện đánh giá lại severity
+### 17.2. Conditions to Re-Evaluate Severity
 
-- **Nâng mức** nếu phát hiện loss của commit đã ACK, split-brain, dữ liệu sai quyền, phạm vi lớn hơn, hoặc rủi ro RPO vượt chấp nhận theo policy.
-- **Giữ mức** khi metric lag giảm nhưng chưa chứng minh người dùng thấy dữ liệu đúng, hoặc còn transaction pending chưa đối soát.
-- **Hạ tác động hiện tại/chuyển monitoring** khi đường đọc và dữ liệu đã được kiểm chứng theo chính sách, không chỉ sau lệnh restart.
-- **Giữ peak severity** trong lịch sử incident nếu tổ chức yêu cầu, kể cả khi dịch vụ đã trở lại bình thường.
+- **Escalate** upon discovering loss of ACKed commits, split-brain, mis-scoped permissions, wider blast radius, or RPO risk exceeding policy tolerance.
+- **Hold** when lag metrics drop without proving users see accurate data, or pending transactions await reconciliation.
+- **Lower current impact / move to monitoring** once read paths and data are verified per policy—not just after restarts.
+- **Preserve peak severity** in incident history if required, even after service normalizes.
 
-### 17.3. Trigger tái escalation
+### 17.3. Re-Escalation Triggers
 
-- Replica tụt sau trở lại khi batch hoặc peak traffic chạy.
-- WAL retention/slot khiến primary thiếu disk hoặc nguy cơ không replay được.
-- Read-after-write sai trở lại ở một region/tenant.
-- CDC DLQ hoặc version conflict tăng, dù lag metric vẫn thấp.
-- Failover/rejoin tạo thêm một writer hoặc dữ liệu mới phân kỳ.
-- Mất telemetry freshness/coverage, không còn chứng minh được an toàn.
-- RPO/transaction reconciliation phát hiện giao dịch mất hoặc trùng.
+- Replicas fall behind again under batch or peak traffic.
+- WAL retention/slots threaten primary disk space or replayability.
+- Read-after-write breaks again in any region/tenant.
+- CDC DLQs or version conflicts climb despite low lag metrics.
+- Failover/rejoin introduces a second writer or fresh divergence.
+- Telemetry loses freshness/coverage, removing proof of safety.
+- RPO/transaction reconciliation reveals lost or duplicate transactions.
 
-## 18. Diễn tập, postmortem không đổ lỗi và cải tiến runbook
+## 18. Drills, Blameless Postmortems, and Runbook Improvements
 
-### 18.1. Năm bài diễn tập
+### 18.1. Five Drills
 
-**Diễn tập A — Timestamp replay cũ:** Primary không ghi một giờ, alert báo “lag 60 phút”. Nhóm phải phân biệt age của last commit với replay gap thực, kiểm tra LSN và chất lượng cảnh báo.
+**Drill A — Old Replay Timestamp:** Primary has zero writes for an hour; alert claims "60 minutes lag." Separate last-commit age from true replay gap, check LSNs, and fix alert logic.
 
-**Diễn tập B — Read-your-writes thất bại:** Người dùng vừa tạo đơn nhưng replica trả “not found”. Nhóm xác định source, read route, version fence và cách mitigation không làm quá tải primary.
+**Drill B — Read-Your-Writes Failure:** User creates an order, yet replica returns "not found." Identify source, read route, version fencing, and mitigations that avoid overloading the primary.
 
-**Diễn tập C — Failover thiếu vài commit:** Primary mất kết nối, candidate thiếu một số WAL đã ACK. Nhóm đánh giá RPO, fencing, lineage và xử lý giao dịch không có trên candidate; không đưa ra kết luận “zero loss” thiếu chứng cứ.
+**Drill C — Failover Missing Commits:** Primary drops; candidate lacks some ACKed WAL. Assess RPO, fencing, lineage, and missing-transaction handling without making unsubstantiated "zero loss" claims.
 
-**Diễn tập D — Logical consumer lag bằng 0 nhưng dữ liệu sai:** Replay đã skip một số event không tương thích schema. Nhóm phải phát hiện bằng key/version reconciliation, bảo vệ DLQ và sửa có kiểm soát.
+**Drill D — Logical Consumer Lag 0 Yet Bad Data:** Replay skipped schema-incompatible events. Detect via key/version reconciliation, protect DLQs, and repair safely.
 
-**Diễn tập E — Hai primary sau network partition:** Hai vùng nhận ghi riêng rồi kết nối lại. Nhóm phải kích hoạt quyền ngăn split-brain, lưu hai nhánh và đề xuất reconciliation có chủ dữ liệu duyệt.
+**Drill E — Dual Primaries Post-Partition:** Two regions accepted separate writes before reconnecting. Trigger split-brain controls, preserve both branches, and propose owner-approved reconciliation.
 
-### 18.2. Câu hỏi postmortem
+### 18.2. Postmortem Questions
 
-- Alert lag có phân biệt **byte progress, replay timestamp, độ mới người dùng và business correctness** không?
-- Vì sao không biết route đọc đã đi tới replica nào?
-- Có **source of truth, consistency point và quyền quyết định failover** được định nghĩa rõ?
-- Physical/logical replication có chạy trên cùng timeline hoặc filter/transform được kiểm chứng?
-- Có giám sát slot, WAL retention, receiver health, replay conflict và catch-up trend?
-- Có kiểm thử **read-your-writes**, monotonic read và business freshness theo từng region/tenant?
-- Vì sao đối soát dữ liệu chỉ chạy sau khi người dùng báo sai?
-- Một thao tác promote/rebuild/replay có thể ghi đè dữ liệu lành hoặc tạo duplicate không?
-- Hệ thống có **writer fencing và quy trình rejoin** đã diễn tập?
-- Người trực có hiểu giới hạn `pg_last_xact_replay_timestamp()` và các thống kê `NULL`?
-- Postmortem có ghi **độ trễ phát hiện, quyết định, truyền thông**, cũng như điều kiện tổ chức khiến xử lý bị chậm không?
+- Did lag alerts separate **byte progress, replay timestamps, user freshness, and business correctness**?
+- Why wasn't it clear which replica a read route hit?
+- Were the **system of record, consistency points, and failover decision authorities** clearly defined?
+- Did physical/logical replication run on aligned timelines or verified filters/transforms?
+- Were slots, WAL retention, receiver health, replay conflicts, and catch-up trends monitored?
+- Were **read-your-writes**, monotonic reads, and business freshness tested per region/tenant?
+- Why did data reconciliation run only after users reported bad values?
+- Could promote/rebuild/replay steps overwrite clean data or introduce duplicates?
+- Does the system have rehearsed **writer fencing and rejoin procedures**?
+- Did responders understand the limits of `pg_last_xact_replay_timestamp()` and `NULL` metrics?
+- Did the postmortem log **detection, decision, and communication delays**, plus organizational factors slowing response?
 
-Đầu ra nên là cải tiến có **owner, hạn và tiêu chí nghiệm thu**: dashboard per-replica/partition, freshness SLI, query theo transaction ID, topology inventory, standby conflict monitoring, WAL retention guardrail, safe failover simulation, reconciliation tooling và incident runbook. Mục tiêu là sửa hệ thống, không đổ lỗi cho người trực bằng thông tin chỉ biết sau incident.
+Outputs must assign **owners, deadlines, and acceptance criteria**: per-replica/partition dashboards, freshness SLIs, transaction-ID lookups, topology inventories, standby conflict monitoring, WAL retention guardrails, safe failover simulations, reconciliation tooling, and incident runbooks. The goal is fixing the system, not blaming responders with hindsight.
 
-## 19. Checklist ứng cứu replication lag và khác biệt dữ liệu
+## 19. Checklist for Replication Lag and Data Divergence Response
 
-- [ ] Đã xác định **source of truth, kiểu replication, primary/standby, read route và các node đang mất kết nối**.
-- [ ] Đã phân biệt **physical streaming, logical/CDC và projection/cache** theo data contract.
-- [ ] Đã ghi **lag theo receive/write/flush/replay** hoặc capture/apply, không chỉ một timestamp.
-- [ ] Đã so byte/LSN **chỉ trên cùng lineage/timeline hợp lệ**; không quy đổi byte gap thành giây một cách máy móc.
-- [ ] Không suy **last replay commit timestamp cũ** là lag nếu primary không phát sinh ghi.
-- [ ] Đã kiểm tra độ tươi telemetry, `NULL`, kết nối receiver và các replica không xuất hiện trên dashboard.
-- [ ] Đã phân tổ theo **node, region, tenant, shard/partition, subscription và user journey**.
-- [ ] Đã đo **read-after-write visibility**, freshness objective và hậu quả nghiệp vụ, không chỉ metric DB.
-- [ ] Đã thiết lập **consistency point và snapshot tương đương** trước khi gọi hai bản sao lệch dữ liệu.
-- [ ] Đã đối chiếu **key sets, entity versions, digest và business invariants**; không chỉ so COUNT.
-- [ ] Đã phân biệt **expected lag, missing, wrong value, duplicate và split-brain divergence**.
-- [ ] Đã kiểm tra **WAL retention, replication slot, sender/receiver/replay conflict, CDC/DLQ và checkpoint**.
-- [ ] Không xóa slot, skip offset, rebuild hoặc promote thiếu đánh giá dữ liệu và quyền phê duyệt.
-- [ ] Khi failover, đã kiểm tra **commit ACK, candidate progress, fencing, RPO/RTO, timeline và transaction reconciliation**.
-- [ ] Nếu route đọc về primary, đã kiểm tra **capacity và phạm vi đọc cần nhất quán**.
-- [ ] Các workstream **IC, DBA, app owner, data owner, business/security, comms** có người phụ trách.
-- [ ] Thông báo phân biệt **đã xác nhận, nguy cơ có căn cứ và điều chưa biết**, có mốc cập nhật.
-- [ ] Sau mitigation, đã xác minh **freshness, correctness, completeness, durability và ổn định** qua đường người dùng.
-- [ ] Có owner/hạn cho dữ liệu tồn dư, trigger tái escalation và postmortem không đổ lỗi.
+- [ ] Identified **system of record, replication type, primary/standbys, read routes, and disconnected nodes**.
+- [ ] Distinguished **physical streaming, logical/CDC, and projections/caches** per data contract.
+- [ ] Recorded **lag across receive/write/flush/replay** or capture/apply—not a single timestamp.
+- [ ] Compared bytes/LSNs **only on matching valid lineages/timelines**; avoided mechanical byte-to-second conversion.
+- [ ] Did not treat an old **last replayed commit timestamp** as lag when the primary was idle.
+- [ ] Checked telemetry freshness, `NULL`s, receiver connections, and replicas missing from dashboards.
+- [ ] Sliced by **node, region, tenant, shard/partition, subscription, and user journey**.
+- [ ] Measured **read-after-write visibility**, freshness objectives, and business impact—not just DB metrics.
+- [ ] Established a **consistency point and equivalent snapshots** before claiming two copies diverged.
+- [ ] Reconciled **key sets, entity versions, digests, and business invariants**—never COUNT alone.
+- [ ] Distinguished **expected lag, missing, wrong values, duplicates, and split-brain divergence**.
+- [ ] Checked **WAL retention, replication slots, sender/receiver/replay conflicts, CDC/DLQs, and checkpoints**.
+- [ ] Never dropped slots, skipped offsets, rebuilt, or promoted without data impact review and approval.
+- [ ] During failover, checked **ACKed commits, candidate progress, fencing, RPO/RTO, timelines, and transaction reconciliation**.
+- [ ] When routing reads to primary, checked **capacity and exact scope needing strong consistency**.
+- [ ] Assigned owners for **IC, DBA, app owner, data owner, business/security, and comms**.
+- [ ] Updates separate **confirmed facts, substantiated risks, and unknowns**, with update times.
+- [ ] Post-mitigation verified **freshness, correctness, completeness, durability, and stability** on user paths.
+- [ ] Assigned owners/deadlines for residual work, re-escalation triggers, and blameless postmortem.
 
-**Ghi nhớ:** Đánh giá replication không phải chỉ là đọc một con số “lag”. Hãy xác định **nguồn chuẩn, điểm commit, tiến độ vận chuyển/áp dụng, snapshot so sánh và hành trình người dùng**. Một bản sao chậm có thể bắt kịp; một bản sao đã phân kỳ không thể chữa bằng chờ thêm. Quyết định tốt bảo toàn log và dữ liệu lành, tránh failover/replay vội, rồi xác nhận rằng người dùng không chỉ **thấy dữ liệu mới**, mà còn **thấy dữ liệu đúng**.
+**Remember:** Assessing replication is never just reading one "lag" number. Establish the **system of record, commit point, transport/apply progress, comparison snapshots, and user journeys**. A lagging replica can catch up; a diverged copy cannot be cured by waiting longer. Sound decisions preserve logs and clean data, avoid rash failovers/replays, and confirm users not only **see fresh data**, but **see accurate data**.

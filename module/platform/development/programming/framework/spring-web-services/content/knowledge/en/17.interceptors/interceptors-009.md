@@ -1,54 +1,54 @@
-# ClientInterceptor và chuỗi xử lý ở phía máy khách
+# ClientInterceptor and the Client-Side Processing Chain
 
-## 1. ClientInterceptor giải quyết vấn đề gì?
+## 1. What Problem Does ClientInterceptor Solve?
 
-Trong Spring Web Services (Spring-WS), một SOAP client thường sử dụng `WebServiceTemplate` để gửi thông điệp đến dịch vụ bên ngoài. `WebServiceTemplate` có thể dùng JAXB/OXM để chuyển đổi Java object ↔ XML, sử dụng SOAP message factory để tạo Envelope và dùng message sender để thực hiện HTTP transport.
+In Spring Web Services (Spring-WS), a SOAP client typically uses `WebServiceTemplate` to send messages to external services. `WebServiceTemplate` can use JAXB/OXM to convert Java objects ↔ XML, a SOAP message factory to build Envelopes, and a message sender for HTTP transport.
 
-Khi một ứng dụng tích hợp nhiều SOAP operation hoặc nhiều đối tác, mỗi lời gọi thường cần thêm một số hành vi chung:
+When an application integrates with multiple SOAP operations or partners, every outbound call often requires shared cross-cutting behavior:
 
-- Gắn correlation ID hoặc các SOAP headers được hợp đồng quy định.
-- Áp dụng WS-Security, chữ ký số, timestamp hoặc mã hóa khi cần.
-- Thu thập số liệu về request, response, SOAP Fault và thời gian xử lý.
-- Kiểm tra dữ liệu, ghi log an toàn và bổ sung chẩn đoán lỗi.
-- Phân loại lỗi SOAP Fault mà không để logic nghiệp vụ lặp lại ở từng client method.
+- Attaching correlation IDs or contract-defined SOAP headers.
+- Applying WS-Security, digital signatures, timestamps, or encryption where needed.
+- Collecting metrics on requests, responses, SOAP Faults, and latency.
+- Checking data, logging safely, and enriching error diagnostics.
+- Classifying SOAP Fault errors without duplicating boilerplate across every client method.
 
-Spring-WS cung cấp interface **`ClientInterceptor`** để tham gia vòng đời xử lý thông điệp **ở phía máy khách**. Mỗi interceptor có cơ hội xem hoặc thao tác request trước khi gửi, response khi nhận về, SOAP Fault khi có lỗi và thực hiện dọn dẹp sau lượt xử lý.
+Spring-WS provides the **`ClientInterceptor`** interface to hook into the message processing lifecycle **on the client side**. Each interceptor gets a chance to inspect or manipulate the outbound request before sending, the inbound response when received, SOAP Faults on errors, and perform cleanup afterward.
 
-Bài thuộc chương **Interceptor** của module **SPRING_WEB_SERVICES**. Chúng ta học riêng về **ClientInterceptor và chuỗi xử lý ở phía máy khách**, đặt trong hướng phát triển SOAP **contract-first** với XSD/WSDL, JAXB, `WebServiceTemplate`, WS-Security, XML security và kiểm thử tương thích khi tích hợp hệ thống doanh nghiệp.
+This lesson belongs to the **Interceptors** chapter of the **SPRING_WEB_SERVICES** module. We focus specifically on **`ClientInterceptor` and the client-side processing chain**, framed within **contract-first** SOAP development using XSD/WSDL, JAXB, `WebServiceTemplate`, WS-Security, XML security, and interoperability testing for enterprise integrations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `ClientInterceptor` với `EndpointInterceptor` ở server.
-2. Giải thích vòng đời `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion`.
-3. Khai báo nhiều interceptors trong `WebServiceTemplate` theo thứ tự có chủ đích.
-4. Tạo interceptor thêm SOAP Header có QName đúng, lưu correlation ID theo từng lượt gọi.
-5. Thu thập metrics/log không làm lộ thông tin nhạy cảm.
-6. Phân biệt SOAP Fault với lỗi HTTP/transport, đồng thời hiểu quan hệ với `FaultMessageResolver`.
-7. Thiết kế thứ tự WS-Security, logging và tracing phù hợp yêu cầu chữ ký/mã hóa.
-8. Viết unit/integration tests dùng `MockWebServiceServer`, kiểm tra thứ tự callback và Fault.
-9. Tránh lỗi shared mutable state, xử lý lặp, validation sai phạm vi và lỗi tương thích WSDL/XSD.
+1. Distinguish `ClientInterceptor` from server-side `EndpointInterceptor`.
+2. Explain the lifecycle of `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion`.
+3. Register multiple interceptors on `WebServiceTemplate` in an intentional order.
+4. Implement an interceptor adding SOAP Headers with exact QNames and storing per-call correlation IDs.
+5. Collect metrics/logs without leaking sensitive data.
+6. Distinguish SOAP Faults from HTTP/transport errors and understand the relationship with `FaultMessageResolver`.
+7. Design ordering for WS-Security, logging, and tracing consistent with signature/encryption requirements.
+8. Write unit/integration tests using `MockWebServiceServer` verifying callback ordering and Faults.
+9. Avoid shared mutable state, duplicate processing, mis-scoped validation, and WSDL/XSD compatibility bugs.
 
-## 2. Phân biệt interceptor phía client và server
+## 2. Distinguishing Client and Server Interceptors
 
-Hai interface có tên gần nhau nhưng nằm ở hai ranh giới khác nhau:
+Two similarly named interfaces sit on opposite sides of the boundary:
 
-| Thành phần | Chạy tại | Nhiệm vụ |
+| Component | Runs At | Responsibility |
 |---|---|---|
-| `ClientInterceptor` | Ứng dụng **gọi** SOAP service | Theo dõi/chỉnh sửa outbound request và inbound response/Fault |
-| `EndpointInterceptor` | Ứng dụng **cung cấp** SOAP service | Xử lý request/response/Fault quanh endpoint server |
-| `WebServiceMessageCallback` | Phía client, cho **một lần gọi** | Chỉnh request, ví dụ SOAPAction/headers |
-| `FaultMessageResolver` | Phía client, khi xử lý SOAP Fault | Chuyển Fault thành exception hoặc xử lý lỗi theo chính sách |
-| `WebServiceMessageSender` | Phía client, tầng transport | HTTP connection, authentication transport, TLS, timeout... |
-| `Jaxb2Marshaller` | Client hoặc server | Marshal/unmarshal Java ↔ XML |
-| `PayloadValidatingInterceptor` | Chủ yếu server-side endpoint chain | Validation XML payload bằng XSD |
+| `ClientInterceptor` | Application **calling** a SOAP service | Observes/modifies outbound requests and inbound responses/Faults |
+| `EndpointInterceptor` | Application **exposing** a SOAP service | Processes requests/responses/Faults around server endpoints |
+| `WebServiceMessageCallback` | Client side, for **a single call** | Customizes a request, e.g., SOAPAction/headers |
+| `FaultMessageResolver` | Client side, when handling SOAP Faults | Converts Faults to exceptions or handles errors per policy |
+| `WebServiceMessageSender` | Client side, transport layer | HTTP connections, transport auth, TLS, timeouts, etc. |
+| `Jaxb2Marshaller` | Client or server | Marshals/unmarshals Java ↔ XML |
+| `PayloadValidatingInterceptor` | Primarily server-side endpoint chain | XSD validation of XML payloads |
 
-**ClientInterceptor không thay thế endpoint server.** Nó chạy trong client application do `WebServiceTemplate` điều phối; không gắn vào `MessageDispatcherServlet` của nhà cung cấp dịch vụ.
+**`ClientInterceptor` does not replace server endpoints.** It executes inside the client application coordinated by `WebServiceTemplate`; it does not attach to the provider's `MessageDispatcherServlet`.
 
-Cũng không nên dùng ClientInterceptor để thực hiện mọi chính sách HTTP networking. Những nhiệm vụ như connection pool, proxy, TLS handshake hoặc connect/read timeout thuộc message sender hoặc HTTP client bên dưới.
+Nor should `ClientInterceptor` implement general HTTP networking policies. Connection pooling, proxies, TLS handshakes, and connect/read timeouts belong to the message sender or underlying HTTP client.
 
-## 3. Luồng tổng thể khi gọi SOAP qua WebServiceTemplate
+## 3. Overall Flow When Calling SOAP via WebServiceTemplate
 
-Một lời gọi mẫu:
+A sample invocation:
 
 ~~~java
 GetOrderResponse response =
@@ -58,48 +58,48 @@ GetOrderResponse response =
     );
 ~~~
 
-Bên dưới, logic mức cao gồm:
+Under the hood, the high-level flow includes:
 
 ~~~mermaid
 flowchart TD
-    A["Code nghiệp vụ client"] --> B["WebServiceTemplate"]
-    B --> C["Marshal request bằng JAXB/OXM"]
-    C --> D["WebServiceMessageCallback nếu có"]
+    A["Client business code"] --> B["WebServiceTemplate"]
+    B --> C["Marshal request via JAXB/OXM"]
+    C --> D["WebServiceMessageCallback if provided"]
     D --> E["ClientInterceptor: handleRequest"]
-    E --> F{"Tiếp tục gửi?"}
-    F -->|"Có"| G["SOAP message sender / HTTP"]
-    F -->|"Không"| H["Luồng ngắn mạch / dừng xử lý"]
-    G --> I{"Kết quả nhận về"}
-    I -->|"SOAP response thường"| J["ClientInterceptor: handleResponse"]
+    E --> F{"Continue sending?"}
+    F -->|"Yes"| G["SOAP message sender / HTTP"]
+    F -->|"No"| H["Short-circuit / stop processing"]
+    G --> I{"Received result"}
+    I -->|"Normal SOAP response"| J["ClientInterceptor: handleResponse"]
     I -->|"SOAP Fault"| K["ClientInterceptor: handleFault"]
-    I -->|"Lỗi transport"| L["Xử lý exception"]
+    I -->|"Transport error"| L["Exception handling"]
     J --> M["Unmarshaller / response extractor"]
-    K --> N["FaultMessageResolver / xử lý Fault"]
-    H --> O["afterCompletion nếu đủ điều kiện lifecycle"]
+    K --> N["FaultMessageResolver / Fault handling"]
+    H --> O["afterCompletion if eligible per lifecycle"]
     L --> O
     M --> O
     N --> O
 ~~~
 
-Sơ đồ mô tả các **điểm can thiệp** chứ không phải hợp đồng tuyệt đối về thứ tự mọi adapter, SOAP fault classifier, callbacks và cleanup trong tất cả phiên bản Spring-WS. Luồng thực tế có những nhánh đặc biệt khi interceptor trả `false`, throw exception, hoặc khi không nhận được SOAP response.
+This diagram illustrates **interception points**, not an absolute guarantee of exact ordering across all adapters, SOAP fault classifiers, callbacks, and cleanup in every Spring-WS version. Actual execution takes special branches when an interceptor returns `false`, throws an exception, or receives no SOAP response.
 
-Các nguyên tắc cần phân biệt:
+Key principles to distinguish:
 
-- `handleRequest` làm việc trên **outbound request** trong `MessageContext`.
-- `handleResponse` dành cho **inbound response thông thường**.
-- `handleFault` dành cho **SOAP Fault response được runtime nhận diện**.
-- `afterCompletion` hỗ trợ dọn dẹp/ghi nhận cuối lượt xử lý đã đi qua interceptor theo semantics của framework.
-- Lỗi TCP/TLS, timeout hoặc HTTP transport có thể xảy ra mà **không có SOAP Fault hợp lệ**; không mặc định `handleFault` được gọi.
+- `handleRequest` operates on the **outbound request** inside `MessageContext`.
+- `handleResponse` handles **normal inbound responses**.
+- `handleFault` handles **SOAP Fault responses recognized by the runtime**.
+- `afterCompletion` supports cleanup/finalization for exchanges that traversed the interceptor per framework semantics.
+- TCP/TLS errors, timeouts, or HTTP transport failures can occur **without a valid SOAP Fault**; never assume `handleFault` runs then.
 
-## 4. Hợp đồng XSD/WSDL mẫu để thử client interceptors
+## 4. Sample XSD/WSDL Contract for Testing Client Interceptors
 
-Để hiểu rằng một SOAP interceptor không được phá hợp đồng, xét một dịch vụ `GetOrder` có namespace:
+To see why a SOAP interceptor must never break contracts, consider a `GetOrder` service in namespace:
 
 ~~~text
 urn:example:orders:v1
 ~~~
 
-XSD request/response:
+Request/response XSD:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -128,7 +128,7 @@ XSD request/response:
 </xs:schema>
 ~~~
 
-Request SOAP 1.1:
+SOAP 1.1 request:
 
 ~~~xml
 <soap:Envelope
@@ -143,7 +143,7 @@ Request SOAP 1.1:
 </soap:Envelope>
 ~~~
 
-Response SOAP 1.1:
+SOAP 1.1 response:
 
 ~~~xml
 <soap:Envelope
@@ -158,18 +158,18 @@ Response SOAP 1.1:
 </soap:Envelope>
 ~~~
 
-Root payload QNames phải tương ứng:
+Payload root QNames must match:
 
 ~~~text
 {urn:example:orders:v1}GetOrderRequest
 {urn:example:orders:v1}GetOrderResponse
 ~~~
 
-Interceptor có thể thêm SOAP Header, nhưng **không được tự ý đổi namespace/root payload** hoặc cấu trúc request/response chỉ vì muốn thêm tracing. Những thay đổi XSD/WSDL hoặc SOAP binding đều phải được quản lý theo contract-first.
+An interceptor may add SOAP Headers, but **must never arbitrarily alter payload namespaces/root elements** or request/response structures just to add tracing. Any XSD/WSDL or SOAP binding change must be governed contract-first.
 
-### 4.1. Header correlation dùng namespace riêng
+### 4.1. Correlation Header Using Its Own Namespace
 
-Giả sử hợp đồng vận hành cho phép SOAP Header:
+Suppose operational contracts permit the SOAP Header:
 
 ~~~xml
 <com:CorrelationId
@@ -178,25 +178,25 @@ Giả sử hợp đồng vận hành cho phép SOAP Header:
 </com:CorrelationId>
 ~~~
 
-QName của header:
+Header QName:
 
 ~~~text
 {urn:example:common:v1}CorrelationId
 ~~~
 
-Header này khác payload `GetOrderRequest`. Không tự thêm một element `ord:CorrelationId` vào SOAP Body rồi cho rằng client vẫn hợp XSD vì server có thể từ chối phần tử ngoài sequence.
+This header is separate from the `GetOrderRequest` payload. Never insert an `ord:CorrelationId` element inside the SOAP Body and expect the client to remain XSD-valid—the server may reject unexpected sequence elements.
 
-Nếu WSDL/policy yêu cầu header có `mustUnderstand`, WS-Addressing hoặc chữ ký WS-Security, hãy đảm bảo interceptor tạo và bảo vệ header đúng quy tắc đó.
+If the WSDL/policy requires `mustUnderstand`, WS-Addressing, or WS-Security signatures on the header, ensure the interceptor creates and protects the header accordingly.
 
-## 5. API ClientInterceptor gồm bốn điểm vòng đời
+## 5. The `ClientInterceptor` API Has Four Lifecycle Points
 
-Interface thuộc package:
+The interface resides in package:
 
 ~~~java
 org.springframework.ws.client.support.interceptor.ClientInterceptor
 ~~~
 
-Các phương thức tiêu biểu:
+Core methods:
 
 ~~~java
 public interface ClientInterceptor {
@@ -217,38 +217,38 @@ public interface ClientInterceptor {
 }
 ~~~
 
-Đây là chữ ký API minh họa từ Spring-WS. Khi áp dụng vào project, import `MessageContext` từ `org.springframework.ws.context` và `WebServiceClientException` từ `org.springframework.ws.client`.
+This is the illustrative Spring-WS API signature. In projects, import `MessageContext` from `org.springframework.ws.context` and `WebServiceClientException` from `org.springframework.ws.client`.
 
 ### 5.1. handleRequest
 
-Chạy khi request phía client đã được tạo để chuẩn bị gửi và trước khi transport gửi theo luồng thông thường.
+Runs once the client-side request has been built and before transport sends it along the normal path.
 
-Dùng cho:
+Used for:
 
-- Thêm SOAP Header, correlation ID, headers liên quan contract.
-- Đặt metadata theo từng lần gọi trong `MessageContext`.
-- Thực hiện bước security của request qua interceptor chuyên dụng.
-- Ghi metric/tracing start time.
-- Kiểm tra outbound request ở client nếu có chính sách tương ứng.
+- Adding SOAP Headers, correlation IDs, or contract-required headers.
+- Storing per-call metadata inside `MessageContext`.
+- Executing request security steps via a dedicated interceptor.
+- Recording metric/tracing start timestamps.
+- Checking outbound client requests if a policy applies.
 
-Giá trị trả về `true` cho phép chuỗi tiếp tục. `false` báo không tiếp tục theo cơ chế chain của framework; **không nên dùng tùy tiện như “trả lỗi tự động cho server”**. Cần test hành vi short-circuit và cách `WebServiceTemplate` hoàn tất lời gọi trong Spring-WS version đang dùng.
+Returning `true` lets the chain proceed. `false` signals not to continue along the framework chain; **never misuse it assuming it "automatically returns a server error."** Test short-circuit behavior and how `WebServiceTemplate` completes calls in your Spring-WS version.
 
 ### 5.2. handleResponse
 
-Chạy khi template có response thông thường (không được phân loại là SOAP Fault trong pipeline đó).
+Runs when the template receives a normal response (not classified as a SOAP Fault in that pipeline).
 
-Dùng cho:
+Used for:
 
-- Đọc correlation ID, metadata hoặc response SOAP Header.
-- Ghi nhận success status theo giao thức.
-- Quan sát response trước khi unmarshal/extract dữ liệu.
-- Thực hiện các điều chỉnh thực sự được hợp đồng cho phép.
+- Reading correlation IDs, metadata, or response SOAP Headers.
+- Recording protocol-level success status.
+- Observing responses prior to unmarshalling/extraction.
+- Performing adjustments genuinely permitted by the contract.
 
-`handleResponse` không được coi là tín hiệu “nghiệp vụ thành công” tuyệt đối. SOAP response không phải Fault vẫn có thể chứa một business result thể hiện từ chối theo XSD. Domain client phải đọc/diễn giải dữ liệu response theo contract.
+`handleResponse` must not be treated as an absolute "business success" signal. A non-Fault SOAP response can still contain an XSD-valid business rejection status. The domain client must inspect status/response data per contract.
 
 ### 5.3. handleFault
 
-Chạy khi response được nhận diện là **SOAP Fault**. Một SOAP 1.1 Fault có cấu trúc:
+Runs when the response is identified as a **SOAP Fault**. A SOAP 1.1 Fault has the structure:
 
 ~~~xml
 <soap:Fault
@@ -258,28 +258,28 @@ Chạy khi response được nhận diện là **SOAP Fault**. Một SOAP 1.1 Fa
 </soap:Fault>
 ~~~
 
-SOAP 1.2 Fault sử dụng cấu trúc khác, trong đó có `Code` và `Reason`. Không hard-code cách đọc Fault của SOAP 1.1 nếu client hỗ trợ SOAP 1.2.
+SOAP 1.2 Faults use a different structure including `Code` and `Reason`. Never hard-code SOAP 1.1 Fault parsing if the client supports SOAP 1.2.
 
-`handleFault` có thể dùng để ghi metric, map correlation data, cảnh báo hoặc enrichment phù hợp. **Nó không tự thay thế `FaultMessageResolver`.** Nếu template có resolver mặc định, một Fault thường vẫn có thể dẫn đến exception như `SoapFaultClientException` sau khi các interceptor đã xử lý.
+`handleFault` can record metrics, map correlation data, alert, or enrich diagnostics. **It does not automatically replace `FaultMessageResolver`.** When the template uses a default resolver, a Fault typically still produces an exception such as `SoapFaultClientException` after interceptors finish.
 
 ### 5.4. afterCompletion
 
-Đây là điểm callback phù hợp để dọn dẹp/tổng hợp trạng thái của một lượt xử lý đã đi qua chain theo semantics của framework.
+This callback handles cleanup/aggregation for an exchange that traversed the chain per framework semantics.
 
-Ví dụ:
+Examples:
 
-- Tính duration từ `System.nanoTime()` đã lưu trong request context.
-- Kết thúc một tracing span.
-- Dọn tài nguyên gắn với lượt gọi.
-- Ghi nhận exception nếu xuất hiện.
+- Computing duration from `System.nanoTime()` stored in request context.
+- Closing a tracing span.
+- Releasing per-call resources.
+- Recording an exception if one occurred.
 
-**Không mặc định `afterCompletion` luôn chạy khi mọi lời gọi thất bại.** Trường hợp exception trước khi các interceptor được vào chain, hoặc chain bị dừng sớm, có thể dẫn đến tập callback khác. Cần kiểm tra bằng test cho Spring-WS version của ứng dụng.
+**Never assume `afterCompletion` always runs when any call fails.** Exceptions occurring before interceptors enter the chain, or early chain termination, can change which callbacks fire. Verify with tests on your application's Spring-WS version.
 
-Không để cleanup ném một exception mới làm che mất lỗi SOAP/transport ban đầu.
+Never let cleanup throw a new exception that masks the original SOAP/transport error.
 
 ### 5.5. ClientInterceptorAdapter
 
-Spring-WS có lớp `ClientInterceptorAdapter` cung cấp cách triển khai mặc định tiện lợi (các `handle...` mặc định cho phép tiếp tục và `afterCompletion` không làm gì). Khi chỉ cần override một vài hook, có thể kế thừa adapter:
+Spring-WS provides `ClientInterceptorAdapter` with convenient defaults (all `handle...` methods continue and `afterCompletion` is a no-op). When overriding only one or two hooks, extend the adapter:
 
 ~~~java
 import org.springframework.ws.client.support.interceptor.ClientInterceptorAdapter;
@@ -290,17 +290,17 @@ public final class SimpleTelemetryInterceptor
 
     @Override
     public boolean handleRequest(MessageContext context) {
-        // Logic quan sát.
+        // Observation logic.
         return true;
     }
 }
 ~~~
 
-Khi dự án có API version khác, cần đối chiếu class/method thực tế. Dù dùng interface hay adapter, logic nên giữ nguyên nguyên tắc không lưu trạng thái per-request vào field của singleton interceptor.
+If your project uses a different API version, check actual classes/methods. Whether implementing the interface or extending the adapter, never store per-request state in singleton fields.
 
-## 6. Đăng ký ClientInterceptor trong WebServiceTemplate
+## 6. Registering `ClientInterceptor` in `WebServiceTemplate`
 
-Một cấu hình Spring Boot/Spring Java Config:
+A Spring Boot / Spring Java Config setup:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -346,19 +346,19 @@ public class PartnerOrderClientConfiguration {
 }
 ~~~
 
-Giả định các class `ClientCorrelationInterceptor` và `ClientObservationInterceptor` được định nghĩa/đăng ký thành Spring beans, còn JAXB binding package đã được XJC sinh từ XSD/WSDL của đối tác.
+This assumes `ClientCorrelationInterceptor` and `ClientObservationInterceptor` are defined/registered as Spring beans and the JAXB binding package was generated by XJC from the partner's XSD/WSDL.
 
-Điều cần nhớ:
+Key points to remember:
 
-- `setInterceptors(...)` gán **mảng interceptor** cho template. Khi gọi lại, bạn đang cấu hình một tập interceptor khác; không mặc định Spring tự nối thêm với tập cũ.
-- Thứ tự trong mảng quan trọng.
-- Nếu ứng dụng có nhiều `WebServiceTemplate`, phải xác định interceptor thuộc **đúng client/đúng đối tác**; đừng mặc định mọi client đều cần cùng security/signature và namespace.
-- Một template có thể được dùng đồng thời từ nhiều thread khi được cấu hình ổn định. Các interceptor là đối tượng có thể được chia sẻ, nên phải thiết kế thread-safe.
-- Không nên liên tục thay `setInterceptors(...)` trong lúc template đang được các request threads sử dụng.
+- `setInterceptors(...)` assigns an **interceptor array** to the template. Calling it again replaces the interceptor set rather than appending to the previous one.
+- Order inside the array matters.
+- If the app has multiple `WebServiceTemplate`s, assign interceptors to the **right client/partner**; never assume every partner shares the same security, signatures, and namespaces.
+- A configured template can be used concurrently across threads once stabilized. Interceptors are shared objects, so design them to be thread-safe.
+- Never repeatedly call `setInterceptors(...)` while request threads are actively using the template.
 
-### 6.1. Bean của client khác bean của server
+### 6.1. Client Beans Differ from Server Beans
 
-Cấu hình `WebServiceTemplate#setInterceptors` không liên quan đến `WsConfigurer.addInterceptors` của SOAP server. Khi cùng ứng dụng vừa nhận vừa gọi SOAP:
+`WebServiceTemplate#setInterceptors` configuration is unrelated to the SOAP server's `WsConfigurer.addInterceptors`. When one app both exposes and calls SOAP services:
 
 ~~~text
 Inbound:
@@ -372,11 +372,11 @@ Outbound:
     -> Remote SOAP service
 ~~~
 
-Nếu muốn validation hai đầu, client cần chính sách outbound/inbound riêng (chẳng hạn `Jaxb2Marshaller#setSchema` hoặc custom ClientInterceptor phù hợp); việc server dùng `PayloadValidatingInterceptor` không tự xác thực mọi response mà client nhận từ đối tác khác.
+For two-way validation, the client needs its own outbound/inbound validation policy (such as `Jaxb2Marshaller#setSchema` or a suitable custom `ClientInterceptor`); having `PayloadValidatingInterceptor` on your server does not automatically validate responses returned by external partners.
 
-## 7. Ví dụ ClientInterceptor thêm SOAP CorrelationId
+## 7. Example `ClientInterceptor` Adding a SOAP `CorrelationId`
 
-Một interceptor thêm header theo QName do hai bên đã thống nhất:
+An interceptor adding a header with an agreed QName:
 
 ~~~java
 import java.util.UUID;
@@ -407,12 +407,12 @@ public final class ClientCorrelationInterceptor
 
         String id = UUID.randomUUID().toString();
 
-        // Property nằm trên MessageContext của lượt gọi.
+        // Property lives on this call's MessageContext.
         context.setProperty(CONTEXT_CORRELATION_ID, id);
 
         if (!(context.getRequest() instanceof SoapMessage soap)) {
             throw new IllegalStateException(
-                "SOAP client yêu cầu SoapMessage"
+                "SOAP client requires SoapMessage"
             );
         }
 
@@ -428,27 +428,27 @@ public final class ClientCorrelationInterceptor
 }
 ~~~
 
-Ví dụ dùng Java version hỗ trợ pattern matching cho `instanceof`. Nếu dự án dùng Java cũ, thay bằng kiểm tra và cast thông thường.
+This example uses Java pattern matching for `instanceof`. On older Java versions, use a standard check and cast.
 
-**Không tự thêm CorrelationId vào một contract không cho phép hoặc không hiểu header này.** Nếu đối tác yêu cầu header khác namespace, tên hoặc kiểu giá trị, phải lấy từ WSDL/policy/tài liệu tích hợp.
+**Never inject `CorrelationId` into a contract that forbids or does not understand that header.** If a partner expects a different namespace, local name, or value format, verify from the WSDL/policy/integration spec.
 
-### 7.1. Vì sao dùng QName mà không dùng chuỗi XML?
+### 7.1. Why Use `QName` Instead of Raw XML Strings?
 
-`SoapHeader.addHeaderElement(QName)` cho phép Spring-WS tạo phần tử có **namespace URI và local name** đúng. Prefix `com` là cách viết; client và server phải so QName.
+`SoapHeader.addHeaderElement(QName)` lets Spring-WS emit an element with the exact **namespace URI and local name**. Prefix `com` is just serialization syntax; client and server match by QName.
 
-Sai cách tiếp cận:
+Wrong approach:
 
 ~~~java
-// Không xây header bằng cách nối raw XML input người dùng:
+// Never build headers by concatenating raw user XML input:
 String xml =
     "<com:CorrelationId>" + userInput + "</com:CorrelationId>";
 ~~~
 
-Nếu dữ liệu có ký tự `&` hoặc `<`, XML có thể bị hỏng; nếu nội dung do người dùng kiểm soát, còn có rủi ro tạo markup ngoài ý muốn. Dùng API SOAP header hoặc XML writer namespace-aware thay vì nối chuỗi.
+Characters like `&` or `<` break XML, and user-controlled values risk injecting unintended markup. Always use SOAP header APIs or namespace-aware XML writers instead of string concatenation.
 
-### 7.2. Không lưu correlationId vào field mutable của interceptor
+### 7.2. Never Store `correlationId` in a Mutable Interceptor Field
 
-**Sai về concurrency** nếu interceptor được dùng chung:
+**Concurrency bug** when an interceptor is shared:
 
 ~~~java
 public class UnsafeCorrelationInterceptor
@@ -464,25 +464,25 @@ public class UnsafeCorrelationInterceptor
 }
 ~~~
 
-Hai SOAP calls đồng thời có thể ghi đè `lastCorrelationId`, khiến response A bị gắn ID của request B.
+Two concurrent SOAP calls overwrite `lastCorrelationId`, attaching Request B's ID to Request A's response.
 
-**Đúng hơn:** Lưu metadata trên `MessageContext` của lượt xử lý, hoặc hệ thống tracing context có lifecycle rõ ràng. Không dùng singleton field cho trạng thái biến thiên theo từng request.
+**Better:** store metadata on the exchange's `MessageContext`, or in a tracing context with a managed lifecycle. Never use singleton fields for per-request mutable state.
 
-### 7.3. Mở rộng để đọc correlationId khi nhận response
+### 7.3. Extending to Read `correlationId` on Responses
 
-Nếu đối tác echo header, interceptor phía response có thể kiểm tra header theo QName. Tuy nhiên, `SoapHeader` có thể chứa nhiều element và nhiều namespace khác nhau. Khi đọc, hãy:
+If the partner echoes the header, a response-side interceptor can inspect headers by QName. However, `SoapHeader` may hold multiple elements across multiple namespaces. When reading:
 
-- Kiểm tra message là `SoapMessage`.
-- Duyệt header với API phù hợp phiên bản Spring-WS.
-- So **namespace URI + local name**, không so prefix raw.
-- Không coi echo header là bằng chứng xác thực người gọi; nếu cần integrity, phải bảo vệ bằng chữ ký/WS-Security.
-- Không phát lộ correlation ID nhạy cảm trong log công khai.
+- Verify the message is a `SoapMessage`.
+- Iterate headers using your Spring-WS version's API.
+- Match **namespace URI + local name**, never raw prefixes.
+- Never treat an echoed header as caller authentication; if integrity is required, protect it with signatures/WS-Security.
+- Never expose sensitive correlation IDs in public logs.
 
-Nếu đối tác không echo header, không tự báo lỗi cho mọi request nếu hợp đồng chưa yêu cầu điều đó.
+If a partner does not echo the header, do not fail requests unless the contract mandates echoing.
 
-## 8. Quan sát thời gian và trạng thái của SOAP call
+## 8. Observing Timing and Status of a SOAP Call
 
-Một interceptor ghi thời điểm bắt đầu và phân loại kết quả:
+An interceptor recording start timestamps and classifying outcomes:
 
 ~~~java
 import org.springframework.ws.client.support.interceptor.ClientInterceptorAdapter;
@@ -534,24 +534,24 @@ public final class ClientObservationInterceptor
             outcome = "client_exception";
         }
 
-        // Thực tế: xuất metric qua MeterRegistry/tracer,
-        // không in thô request/response body.
+        // Production: emit metrics via MeterRegistry/tracer,
+        // never print raw request/response bodies.
         recordMetric(outcome, elapsedNanos);
     }
 
     private void recordMetric(String outcome, long elapsedNanos) {
-        // Adapter tới thư viện telemetry của ứng dụng.
+        // Adapter to application telemetry library.
     }
 }
 ~~~
 
-Ở đây `System.nanoTime()` phù hợp để đo elapsed duration, không phải wall-clock timestamp để hiển thị cho đối tác. `MessageContext` chứa metadata per-call, tránh field dùng chung trong interceptor.
+Here `System.nanoTime()` measures elapsed duration rather than wall-clock timestamps shown to partners. `MessageContext` stores per-call metadata, avoiding shared fields inside the interceptor.
 
-Đừng ghi metric thành công và Fault hai lần: ví dụ trên phân loại trong `handleResponse`/`handleFault`, rồi tổng hợp trong `afterCompletion`. Nếu framework không gọi `afterCompletion` trong một nhánh đặc biệt, cần có observability ở tầng gọi client hoặc transport để không bỏ mất lỗi.
+Avoid double-counting success and Fault metrics: the example classifies in `handleResponse`/`handleFault` and emits once in `afterCompletion`. If the framework skips `afterCompletion` in a special branch, add observability at the caller/transport wrapper so failures are never dropped.
 
-### 8.1. Phân biệt kết quả kỹ thuật và kết quả nghiệp vụ
+### 8.1. Distinguishing Technical Outcomes from Business Outcomes
 
-Không có SOAP Fault chưa chắc thao tác thành công theo nghiệp vụ. Response có thể là:
+Absence of a SOAP Fault does not guarantee business success. A response might be:
 
 ~~~xml
 <ord:GetOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -560,11 +560,11 @@ Không có SOAP Fault chưa chắc thao tác thành công theo nghiệp vụ. Re
 </ord:GetOrderResponse>
 ~~~
 
-Đây là response hợp lệ về giao thức và có thể là kết quả nghiệp vụ từ chối theo chính sách. Client application cần đọc `status`/response type thay vì dựa duy nhất vào `handleResponse` để coi `success=true`.
+This is a protocol-valid response and may represent a policy-level business status. Client code must inspect `status`/response payloads rather than relying solely on `handleResponse` to conclude `success=true`.
 
-### 8.2. Chọn metric labels có cardinality kiểm soát
+### 8.2. Choosing Metric Labels with Bounded Cardinality
 
-Nên gắn labels như:
+Use bounded labels such as:
 
 ~~~text
 client=partner-order
@@ -573,11 +573,11 @@ soap_version=1.1
 outcome=soap_fault
 ~~~
 
-Không dùng `orderId`, requestId động hoặc nguyên SOAP body làm metric labels: số lượng giá trị không giới hạn có thể gây nổ cardinality, tiêu tốn tài nguyên monitoring và lộ thông tin.
+Never use `orderId`, dynamic requestIds, or raw SOAP bodies as metric labels: unbounded cardinality overwhelms monitoring backends and leaks sensitive data.
 
-## 9. Chuỗi interceptor: thứ tự gọi và điều kiện dừng
+## 9. Interceptor Chain: Call Order and Stop Conditions
 
-Một `WebServiceTemplate` có thể nhận nhiều interceptors:
+A `WebServiceTemplate` can accept multiple interceptors:
 
 ~~~java
 template.setInterceptors(new ClientInterceptor[] {
@@ -587,93 +587,93 @@ template.setInterceptors(new ClientInterceptor[] {
 });
 ~~~
 
-Theo mô hình chain thông dụng của Spring-WS, các callback request đi theo **thứ tự đăng ký**. Khi xử lý response hoặc Fault, chain thường được xử lý theo **chiều ngược lại**, như thao tác unwind; cleanup cũng tuân semantics vòng đời tương ứng.
+In Spring-WS's standard chain model, request callbacks execute in **registration order**. When handling responses or Faults, the chain typically unwinds in **reverse order**; cleanup follows corresponding lifecycle semantics.
 
 ~~~text
-Request outbound:
+Outbound request:
   Correlation -> Security -> Observation -> HTTP send
 
-Response/Fault inbound:
+Inbound response/Fault:
   Observation -> Security -> Correlation -> caller
 
 Completion:
-  Chạy callbacks hoàn tất theo phạm vi interceptor đã thực sự tham gia.
+  Runs completion callbacks for interceptors that actually participated.
 ~~~
 
-**Đừng chỉ học thuộc sơ đồ rồi bỏ qua test.** Khi interceptor trả `false` hoặc throw exception, những interceptor sau đó có thể không chạy. Một số lifecycle branches khác nhau theo Spring-WS version và cách `WebServiceTemplate` short-circuit. Viết test ghi lại callback order cho stack thực tế.
+**Do not memorize diagrams and skip tests.** When an interceptor returns `false` or throws an exception, downstream interceptors may not run. Specific lifecycle branches vary across Spring-WS versions and how `WebServiceTemplate` short-circuits. Write tests recording callback order on your actual stack.
 
-### 9.1. handleRequest trả false nghĩa là gì?
+### 9.1. What Does `handleRequest` Returning `false` Mean?
 
-`false` báo cho framework **ngừng tiếp tục xử lý request theo chain**. Một số client interceptors có thể dùng để short-circuit/caching theo cơ chế được framework hỗ trợ. Tuy nhiên, nếu không tạo response hoặc không nắm rõ semantics của template, người gọi có thể nhận kết quả bất ngờ thay vì một SOAP Fault.
+`false` instructs the framework to **halt further request processing along the chain**. Some client interceptors use it for framework-supported short-circuiting or caching. However, without creating a response or understanding template semantics, callers may get unexpected outcomes instead of a SOAP Fault.
 
-Không dùng:
+Do not write:
 
 ~~~java
 @Override
 public boolean handleRequest(MessageContext context) {
-    return false; // "Để trả SOAP Fault" -- hiểu như vậy là sai.
+    return false; // "To return a SOAP Fault" -- this assumption is wrong.
 }
 ~~~
 
-với kỳ vọng framework tự sinh SOAP Fault hợp đồng. Nếu cần từ chối lời gọi trước khi gửi, nên thiết kế một exception client rõ ràng hoặc policy precondition ở tầng application, và kiểm thử kết quả thực tế.
+expecting the framework to auto-generate a contract SOAP Fault. To reject a call before sending, raise an explicit client exception or enforce a precondition in the application layer and test actual behavior.
 
-### 9.2. handleResponse/handleFault trả false
+### 9.2. `handleResponse`/`handleFault` Returning `false`
 
-Giá trị `false` ngăn xử lý tiếp theo theo semantics của interceptor chain tương ứng. Nó **không có nghĩa tự động biến SOAP Fault thành success** hay tự hủy kết quả Fault resolver mặc định.
+Returning `false` halts further processing along the corresponding interceptor chain. It **does not automatically convert a SOAP Fault into success** or cancel the default Fault resolver.
 
-Nếu viết một interceptor đọc Fault rồi trả `false`, hãy xem nó ảnh hưởng ra sao đến các callbacks phía sau, phần giải mã response và resolver. Tránh dùng `false` làm cách “nuốt lỗi” khi chưa có test đầy đủ.
+If an interceptor reads a Fault and returns `false`, verify how it affects downstream callbacks, response decoding, and resolvers. Never use `false` to "swallow errors" without thorough tests.
 
-### 9.3. afterCompletion chỉ dọn dẹp trong phạm vi được gọi
+### 9.3. `afterCompletion` Only Cleans Up Within Its Invocation Scope
 
-Nếu yêu cầu cần bảo đảm tài nguyên được đóng trong **mọi** tình huống, đừng chỉ đặt trách nhiệm đó vào `afterCompletion` rồi giả định nó luôn chạy bất kể lỗi xảy ra ở đâu. Những lỗi trước khi chain bắt đầu hoặc khi callback của một interceptor không hoàn tất có thể không kích hoạt cleanup như dự tính.
+If a resource must be closed in **every** scenario, never rely solely on `afterCompletion` assuming it always runs regardless of where errors happen. Failures before the chain starts or incomplete callbacks may skip cleanup.
 
-Các tài nguyên nên được quản lý bằng `try/finally` tại nơi chúng được tạo nếu API yêu cầu, hoặc gắn vào vòng đời rõ ràng của transport. Interceptor nên tránh giữ socket/file handles thủ công.
+Manage resources with `try/finally` where opened when APIs require it, or bind them to clear transport lifecycles. Interceptors should avoid holding raw socket/file handles manually.
 
-## 10. SOAP Fault khác lỗi HTTP và transport
+## 10. SOAP Faults Differ from HTTP and Transport Errors
 
-Một SOAP client có thể thất bại theo nhiều cách:
+A SOAP client can fail in many ways:
 
-| Tình huống | Dấu hiệu | Callback thường liên quan |
+| Scenario | Symptom | Typically Involved Callback |
 |---|---|---|
-| SOAP response bình thường | SOAP Body chứa response operation | `handleResponse` |
-| SOAP Fault hợp lệ | SOAP Body có Fault | `handleFault`, sau đó fault resolution |
-| HTTP 404/403 không có SOAP Fault | Lỗi endpoint/auth/proxy | Transport/template exception; không chắc có `handleFault` |
-| Connection timeout | Không nhận SOAP response | Transport exception |
-| TLS handshake lỗi | Không kết nối bảo mật thành công | Transport exception |
-| HTTP 500 chứa SOAP Fault | Có thể hợp SOAP binding của dịch vụ | `handleFault` nếu được nhận diện |
-| XML response sai SOAP version | Không parse/nhận diện được Envelope | Message factory/transport exception |
-| JAXB unmarshal lỗi | XML đã nhận nhưng không ánh xạ được type | Exception ở tầng mapping, có thể sau response interceptors |
-| Business error trong success payload | Response không phải Fault, nhưng trạng thái nghiệp vụ từ chối | `handleResponse` và application logic |
+| Normal SOAP response | SOAP Body holds operation response | `handleResponse` |
+| Valid SOAP Fault | SOAP Body contains Fault | `handleFault`, then fault resolution |
+| HTTP 404/403 without SOAP Fault | Endpoint/auth/proxy failure | Transport/template exception; `handleFault` not guaranteed |
+| Connection timeout | No SOAP response received | Transport exception |
+| TLS handshake error | Secure connection failed | Transport exception |
+| HTTP 500 containing SOAP Fault | May conform to service's SOAP binding | `handleFault` if recognized |
+| Response XML has wrong SOAP version | Envelope cannot be parsed/recognized | Message factory/transport exception |
+| JAXB unmarshal error | XML received yet cannot bind to Java type | Mapping-layer exception, possibly after response interceptors |
+| Business error inside success payload | Non-Fault response carrying business rejection status | `handleResponse` and application logic |
 
-Trong SOAP 1.1, HTTP 500 có thể được dùng cho SOAP Fault; điều đó không biến mọi HTTP 500 thành SOAP Fault. Cần đọc Content-Type, Envelope và fault classifier của template.
+In SOAP 1.1, HTTP 500 may carry a SOAP Fault; that does not make every HTTP 500 a SOAP Fault. Inspect `Content-Type`, the Envelope, and the template's fault classifier.
 
-### 10.1. FaultMessageResolver ở đâu?
+### 10.1. Where Does `FaultMessageResolver` Fit?
 
-`WebServiceTemplate` có khả năng dùng `FaultMessageResolver` để xử lý SOAP Fault. Resolver thường chuyển Fault thành exception. Ví dụ Spring-WS cung cấp `SoapFaultMessageResolver` và exception `SoapFaultClientException`.
+`WebServiceTemplate` uses a `FaultMessageResolver` to handle SOAP Faults, typically converting Faults into exceptions. For example, Spring-WS provides `SoapFaultMessageResolver` and `SoapFaultClientException`.
 
-Một trình tự khái quát:
+General sequence:
 
 ~~~text
 Remote SOAP Fault
-   -> WebServiceTemplate phân loại Fault
+   -> WebServiceTemplate classifies Fault
    -> ClientInterceptor.handleFault(...)
-   -> FaultMessageResolver xử lý (nếu được áp dụng)
-   -> Caller nhận exception/kết quả theo policy
+   -> FaultMessageResolver processes (if applied)
+   -> Caller receives exception/outcome per policy
 ~~~
 
-Không nên ghi vào tài liệu hợp đồng rằng `handleFault` luôn “xử lý hết lỗi” nếu template vẫn có resolver khác. Một cách xử lý nhất quán là dùng interceptor cho telemetry/enrichment chung, còn tầng client adapter xử lý exception nghiệp vụ và quyết định retry.
+Never document that `handleFault` "fully resolves errors" if the template still runs another resolver. A consistent design uses interceptors for shared telemetry/enrichment while the client adapter handles business exceptions and retry decisions.
 
-### 10.2. SOAP Fault không đồng nghĩa retry được
+### 10.2. SOAP Faults Do Not Automatically Mean Retryable
 
-SOAP 1.1 Fault code `Client` và SOAP 1.2 `Sender` thường đại diện vấn đề phía request; retry nguyên thông điệp có thể vô ích. `Server`/`Receiver` có thể phản ánh lỗi tạm thời hoặc không, cần xét fault detail và chính sách đối tác.
+SOAP 1.1 `Client` and SOAP 1.2 `Sender` fault codes usually indicate caller-side request issues; retrying the exact message is futile. `Server`/`Receiver` may or may not be transient depending on fault details and partner policies.
 
-Không tự retry trong `handleFault` bằng cách gọi lại template một cách đệ quy: dễ tạo vòng lặp, tạo duplicate side effects và làm mờ số lần gọi thực. Retry nên được điều phối ở tầng có **idempotency key**, timeout budget và phân loại lỗi rõ ràng.
+Never recursively retry inside `handleFault` by calling the template again: that risks infinite loops, duplicate side effects, and broken call counts. Place retries at a layer owning **idempotency keys**, timeout budgets, and clear error classification.
 
-## 11. Phân biệt WebServiceMessageCallback với ClientInterceptor
+## 11. `WebServiceMessageCallback` vs. `ClientInterceptor`
 
-`WebServiceMessageCallback` chỉ phục vụ cho một lời gọi hoặc một nhánh gửi request, còn `ClientInterceptor` được đăng ký trên template và có thể áp dụng cho nhiều lời gọi.
+`WebServiceMessageCallback` serves a single outbound call or request step, whereas `ClientInterceptor` is registered on the template and applies across calls.
 
-Ví dụ `SoapActionCallback`:
+`SoapActionCallback` example:
 
 ~~~java
 import org.springframework.ws.soap.client.core.SoapActionCallback;
@@ -687,30 +687,30 @@ Object response = template.marshalSendAndReceive(
 );
 ~~~
 
-`SoapActionCallback` giúp cấu hình SOAPAction/action tương ứng binding, không phải cơ chế chạy response/Fault hooks. Với SOAP 1.1, SOAPAction gắn với HTTP header; SOAP 1.2 có cách biểu diễn action khác. Phải đối chiếu WSDL binding thực tế.
+`SoapActionCallback` sets the binding's SOAPAction/action; it provides no response/Fault hooks. In SOAP 1.1, SOAPAction is an HTTP header; SOAP 1.2 represents action differently. Always verify against the real WSDL binding.
 
-| Nhu cầu | Chọn |
+| Need | Choose |
 |---|---|
-| Thêm SOAPAction riêng cho operation | `SoapActionCallback` hoặc callback tương ứng |
-| Thêm correlation header cho mọi lời gọi cùng client | `ClientInterceptor` |
-| Tạo XML request từ Java object | JAXB/OXM qua `WebServiceTemplate` |
-| Kiểm tra inbound SOAP Fault của mọi lời gọi | `ClientInterceptor.handleFault` + `FaultMessageResolver` |
-| Đổi HTTP connection timeout | Message sender/HTTP client |
-| Đổi policy retry | Tầng client adapter/application với idempotency |
-| Xác thực chữ ký WS-Security | Security interceptor phù hợp |
-| Kiểm tra XSD của request/response ở client | Marshaller/validator phù hợp ranh giới |
+| Set per-operation SOAPAction | `SoapActionCallback` or equivalent callback |
+| Add correlation header to every call on one client | `ClientInterceptor` |
+| Generate XML request from Java objects | JAXB/OXM via `WebServiceTemplate` |
+| Inspect inbound SOAP Faults on every call | `ClientInterceptor.handleFault` + `FaultMessageResolver` |
+| Change HTTP connection timeout | Message sender / HTTP client |
+| Configure retry policies | Client adapter/application layer with idempotency |
+| Verify WS-Security signatures | Dedicated security interceptor |
+| Validate client request/response XSDs | Marshaller/validator at appropriate boundary |
 
-Nếu callback và interceptor **cùng chỉnh một SOAP Header**, phải xác định thứ tự xử lý và ai là nguồn chính xác của dữ liệu. Tránh hai nơi cùng tạo `CorrelationId` hoặc ghi đè SOAPAction dẫn tới hành vi khó kiểm soát.
+If both a callback and an interceptor **modify the same SOAP Header**, establish processing order and a single source of truth. Never generate `CorrelationId` in two places or silently overwrite SOAPAction.
 
-## 12. Thứ tự interceptor khi có WS-Security
+## 12. Interceptor Ordering When Using WS-Security
 
-Một hệ thống doanh nghiệp thường cần phối hợp ba nhóm hành vi:
+Enterprise systems typically coordinate three groups of behaviors:
 
-1. **Observation/telemetry**: đo thời gian, phân loại kết quả và tạo tracing span.
-2. **Correlation headers**: tạo các SOAP headers được đối tác cho phép và phục vụ correlation.
-3. **WS-Security**: ký/mã hóa request và xác minh/giải mã response theo security policy.
+1. **Observation/telemetry:** measuring duration, classifying outcomes, and managing tracing spans.
+2. **Correlation headers:** building partner-permitted SOAP headers for correlation.
+3. **WS-Security:** signing/encrypting outbound requests and verifying/decrypting inbound responses per policy.
 
-Một thứ tự cần cân nhắc:
+An ordering to consider:
 
 ~~~text
 Request:
@@ -720,63 +720,63 @@ Response/Fault:
     Remote server -> WS-Security -> Correlation -> Observation
 ~~~
 
-Ý nghĩa:
+Rationale:
 
-- Telemetry bao quanh vòng đời request/response, không bị giới hạn ở một thao tác bên trong.
-- Correlation header được tạo **trước bước ký**.
-- Response được security interceptor xác minh trước khi những interceptor phía ngoài tin cậy nội dung và ghi nhận metadata.
+- Telemetry wraps the full request/response lifecycle rather than only an inner step.
+- Correlation headers are created **before signing**.
+- Inbound responses are verified by the security interceptor before outer interceptors trust content and record metadata.
 
-Đây là một **mô hình thiết kế cần được kiểm chứng** trên Spring-WS version và thư viện WS-Security đang dùng. Cách callback chạy khi security validation throw exception có thể khác nhánh nhận SOAP response thông thường.
+Treat this as a **design pattern to verify** on your Spring-WS version and WS-Security library. Callback execution when security validation throws an exception can differ from normal SOAP responses.
 
-### 12.1. Header được tạo trước khi ký chưa chắc đã được ký
+### 12.1. A Header Added Before Signing Is Not Automatically Signed
 
-Bộ ký chỉ bảo vệ những SOAP parts được chỉ rõ trong cấu hình/policy. Nếu thêm `CorrelationId` vào SOAP Header trước bước ký nhưng cấu hình chữ ký chỉ bao phủ Body, header này **không tự động có integrity protection**.
+Signers protect only the SOAP parts specified in configuration/policy. Adding `CorrelationId` to the SOAP Header before signing when signature config covers only the Body leaves that header **without integrity protection**.
 
-Để có yêu cầu bảo mật đúng:
+To meet security requirements properly:
 
-- Xác định QName cụ thể của SOAP Header cần được bảo vệ.
-- Cấu hình signature parts và thuật toán theo policy đối tác.
-- Xác minh chữ ký ở đầu nhận với truststore/certificate đáng tin.
-- Test sửa Header sau khi ký để chắc chắn việc thay đổi bị phát hiện.
-- Có kiểm soát replay, timestamp và key rotation theo yêu cầu.
+- Specify the exact QName of any SOAP Header requiring protection.
+- Configure signature parts and algorithms per partner policy.
+- Verify signatures at the receiver with trusted certificates/truststores.
+- Test tampering with the Header after signing to prove tampering is caught.
+- Enforce replay, timestamp, and key rotation controls as required.
 
-Correlation ID không phải bằng chứng xác thực danh tính, dù được ký; authentication và authorization vẫn cần những bước riêng.
+Even when signed, a correlation ID is not authentication; authentication and authorization require separate mechanisms.
 
-### 12.2. Dùng WSS4J/Spring-WS security interceptor
+### 12.2. Using WSS4J/Spring-WS Security Interceptors
 
-Spring-WS tích hợp Apache WSS4J qua security interceptor trong các module/phiên bản hỗ trợ. Tên package và cấu hình chính xác phụ thuộc dòng Spring-WS/WSS4J:
+Spring-WS integrates Apache WSS4J via security interceptors in supported modules/versions. Exact packages and settings depend on your Spring-WS/WSS4J release:
 
 ~~~java
-// Minh họa ý tưởng -- không phải cấu hình WS-Security hoàn chỉnh:
+// Conceptual illustration -- NOT a complete WS-Security setup:
 //
 // Wss4jSecurityInterceptor security = new Wss4jSecurityInterceptor();
 //
 // security.setSecurementActions("Timestamp Signature");
 // security.setValidationActions("Timestamp Signature");
 //
-// Bản triển khai cần thêm crypto properties,
-// keystore/truststore, password callbacks,
-// signature parts, chính sách thuật toán,
-// thời gian hiệu lực, certificate trust,
-// kiểm soát replay và xử lý lỗi.
+// Production requires crypto properties,
+// keystores/truststores, password callbacks,
+// signature parts, algorithm policies,
+// validity windows, certificate trust,
+// replay protection, and error handling.
 ~~~
 
-Không đặt private keys, mật khẩu hoặc token trực tiếp trong source code/log. Hãy dùng secret management và chính sách bảo mật phù hợp môi trường doanh nghiệp. TLS bảo vệ kênh HTTP, còn WS-Security bảo vệ nội dung SOAP theo phần được ký hoặc mã hóa; có thể cần cả hai.
+Never hard-code private keys, passwords, or tokens in source code or logs. Use enterprise secret management and security policies. TLS protects the HTTP channel while WS-Security protects signed/encrypted SOAP contents; both may be needed.
 
-### 12.3. Logging trước hay sau security?
+### 12.3. Logging Before or After Security?
 
-Nếu log request sau khi serialize trước bước ký, logger có thể thấy plaintext nghiệp vụ. Nếu log sau ký, log có thể chứa chữ ký, token hoặc binary security metadata. Với response, log trước verify có nguy cơ ghi dữ liệu chưa đáng tin; log sau decrypt có thể lộ thông tin nhạy cảm.
+Logging a request after serialization yet before signing can expose business plaintext. Logging after signing captures signatures, tokens, or binary security metadata. On responses, logging before verification risks recording untrusted data; logging after decryption can expose sensitive plaintext.
 
-Trong production, nên ghi **metadata tối thiểu**: client alias, operation, duration, outcome, SOAP fault code đã chuẩn hóa, correlation ID được phép và kích thước payload đã làm tròn nếu hữu ích. Không ghi raw request/response, secrets, private key, certificate material hoặc dữ liệu khách hàng trừ khi có một quy trình điều tra được kiểm soát nghiêm ngặt.
+In production, log **minimal metadata**: client alias, operation, duration, outcome, normalized SOAP fault code, permitted correlation ID, and rounded payload size if helpful. Never log raw requests/responses, secrets, private keys, certificate material, or customer data unless under a tightly controlled diagnostic process.
 
-## 13. ClientInterceptor không tự xác thực XSD
+## 13. `ClientInterceptor` Does Not Automatically Validate XSD
 
-Một client SOAP có thể phải kiểm tra:
+A SOAP client may need to validate:
 
-- **Outbound XML request** hợp XSD trước khi gửi đến đối tác.
-- **Inbound XML response** hợp XSD khi nhận về, trước khi chuyển sang domain object.
+- **Outbound XML requests** against XSD before sending to a partner.
+- **Inbound XML responses** against XSD upon receipt, before mapping to domain objects.
 
-Nếu dùng JAXB/OXM, cấu hình `Jaxb2Marshaller` với schema là một lựa chọn:
+With JAXB/OXM, configuring `Jaxb2Marshaller` with a schema is one option:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -804,32 +804,32 @@ public class PartnerOrderBindingConfiguration {
 }
 ~~~
 
-Điều này kiểm tra những lời gọi marshal/unmarshal **đi qua chính bean này**. Nếu có nhiều client templates, phải gắn đúng marshaller và XSD cho từng client. Với `xs:import`/`xs:include`, resolver cần tìm được schema dependencies từ nguồn đáng tin.
+This validates marshal/unmarshal calls **going through this bean**. With multiple client templates, attach the right marshaller and XSD to each client. For `xs:import`/`xs:include`, configure resolvers to load schema dependencies from trusted sources.
 
-**Không đưa `PayloadValidatingInterceptor` của server vào `WebServiceTemplate.setInterceptors(...)`.** Thành phần đó phục vụ endpoint interceptor chain phía server, không phải client chain. Nếu dùng custom client-side validation interceptor, nó cần implement `ClientInterceptor` thực sự và bảo đảm đọc XML không phá một nguồn streaming chỉ dùng được một lần.
+**Do not place server-side `PayloadValidatingInterceptor` into `WebServiceTemplate.setInterceptors(...)`.** That class belongs to server endpoint interceptor chains, not client chains. If writing a custom client-side validation interceptor, implement `ClientInterceptor` properly and ensure reading XML does not break single-use streaming sources.
 
-### 13.1. JAXB marshal thành công không chứng minh XML hợp XSD
+### 13.1. Successful JAXB Marshalling Does Not Prove XSD Compliance
 
-Một generated JAXB type có thể cho phép Java gán null vào required field hoặc một enum/value sai nếu binding tùy chỉnh. Không có schema validation, code có thể marshal XML sai hợp đồng.
+Generated JAXB types can allow Java code to leave required fields null or assign invalid values under custom bindings. Without schema validation, code can marshal contract-violating XML.
 
-Ngược lại, unmarshal XML có QName root đúng không có nghĩa các facet, cardinality và business rules đều đã được kiểm tra. Để chứng minh contract, dùng schema validator và negative XML fixtures viết độc lập từ WSDL/XSD.
+Conversely, unmarshalling XML with the right root QName does not prove all facets, cardinalities, or business rules were checked. Prove contract compliance with schema validators and negative XML fixtures derived independently from WSDL/XSD.
 
-### 13.2. Đừng làm biến đổi dữ liệu trong interceptor telemetry
+### 13.2. Never Transform Business Data Inside Telemetry Interceptors
 
-Nếu logging interceptor tự unmarshal rồi marshal lại toàn bộ request, nó có thể thay đổi namespace declarations, nil/empty semantics, XML Signature hoặc chi phí xử lý mà không thêm giá trị cho logging.
+If a logging interceptor unmarshals and re-marshals requests, it can alter namespace declarations, nil/empty semantics, XML Signatures, or performance while adding zero value to logging.
 
-Dành việc chuyển đổi business payload cho adapter chuyên dụng có test tương thích. ClientInterceptor nên ưu tiên các nhiệm vụ **cross-cutting** như bảo mật, headers, tracing và quan sát lỗi.
+Keep business payload transformations inside dedicated adapters with compatibility tests. `ClientInterceptor` should focus on **cross-cutting** tasks such as security, headers, tracing, and error observation.
 
-## 14. Xây dựng chính sách lỗi cho SOAP client
+## 14. Designing an Error Policy for SOAP Clients
 
-Một client adapter cần phân loại lỗi để application layer biết cần báo người dùng, retry hay cảnh báo kỹ thuật:
+A client adapter must classify errors so the application layer knows whether to notify users, retry, or raise technical alerts:
 
 ~~~text
 PartnerOrderClient.getOrder(...)
    |
    +-- SOAP success response
    |      -> JAXB unmarshal
-   |      -> kiểm tra kết quả nghiệp vụ
+   |      -> check business result
    |
    +-- SOAP Fault
    |      -> handleFault
@@ -838,14 +838,14 @@ PartnerOrderClient.getOrder(...)
    |
    +-- HTTP / TCP / TLS / timeout
    |      -> transport exception
-   |      -> retry nếu có cơ sở và idempotency
+   |      -> retry if justified and idempotent
    |
    +-- JAXB / schema exception
-          -> dấu hiệu lệch contract/integration
-          -> xử lý như sự cố tích hợp
+          -> sign of contract/integration drift
+          -> handle as integration incident
 ~~~
 
-Ví dụ adapter gọi `WebServiceTemplate`:
+Example adapter calling `WebServiceTemplate`:
 
 ~~~java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -870,7 +870,7 @@ public final class PartnerOrderClient {
             );
         } catch (SoapFaultClientException fault) {
             throw new PartnerSoapFaultException(
-                "Đối tác trả SOAP Fault",
+                "Partner returned SOAP Fault",
                 fault
             );
         }
@@ -878,32 +878,32 @@ public final class PartnerOrderClient {
 }
 ~~~
 
-`PartnerSoapFaultException` ở đây là exception application-level minh họa, không phải lớp sẵn có của Spring-WS. Mã này chỉ minh họa nhánh SOAP Fault; transport và JAXB exceptions cần policy riêng ở production.
+`PartnerSoapFaultException` is an illustrative application-level exception, not a built-in Spring-WS class. This code covers only the SOAP Fault branch; transport and JAXB exceptions require separate production policies.
 
-**Không biến mọi exception thành null hoặc response giả chứa OK.** Caller phải phân biệt không nhận được response, nhận Fault, response sai contract và kết quả nghiệp vụ thành công.
+**Never collapse all exceptions into `null` or fake OK responses.** Callers must distinguish missing responses, Faults, contract mismatches, and business success.
 
-### 14.1. Retry không nên được thực hiện đệ quy trong handleFault
+### 14.1. Never Retry Recursively Inside `handleFault`
 
-Một SOAP Fault do `Client`/`Sender` (sai request) thường không được giải quyết bằng cách gửi lại y hệt. Một lỗi `Server`/`Receiver` có thể là tạm thời nhưng cũng cần xem fault detail và chính sách đối tác.
+A `Client`/`Sender` SOAP Fault (bad request) usually cannot be fixed by resending the identical message. A `Server`/`Receiver` Fault may be transient, yet still requires inspecting fault details and partner policies.
 
-Không gọi lại `WebServiceTemplate` từ `handleFault` bằng một vòng retry không kiểm soát. Điều đó có thể:
+Never call `WebServiceTemplate` again from `handleFault` in an uncontrolled retry loop. That can:
 
-- Tạo vòng gọi lồng nhau.
-- Sinh nhiều giao dịch nếu operation có side effect.
-- Khiến tracing và timeout budget khó đúng.
-- Làm mờ kết quả của attempt nào là kết quả cuối cùng.
+- Create nested recursive calls.
+- Trigger duplicate transactions for side-effecting operations.
+- Corrupt tracing and timeout budgets.
+- Obscure which attempt produced the final result.
 
-Retry, circuit breaker, rate limit và timeout budget nên đặt ở **tầng client adapter/application** có hiểu operation có idempotent hay không. Một `SubmitPayment` timeout có thể đã được server thực hiện trước khi client nhận được response; retry nếu không có idempotency key có thể tạo giao dịch trùng.
+Retries, circuit breakers, rate limits, and timeout budgets belong in the **client adapter/application layer** that knows whether an operation is idempotent. A `SubmitPayment` timeout may already have executed on the server; retrying without an idempotency key risks double payment.
 
-### 14.2. Transport timeout không giống SOAP Fault
+### 14.2. Transport Timeouts Differ from SOAP Faults
 
-Nếu kết nối HTTPS thất bại khi TLS handshake, ứng dụng có thể chưa nhận được SOAP Envelope nào. Khi đó `handleFault` không phải callback đảm bảo sẽ chạy. Wrapper quanh client operation hoặc telemetry ở tầng transport cần ghi nhận exception đúng.
+If an HTTPS connection fails during the TLS handshake, the client receives no SOAP Envelope. In that case `handleFault` is not guaranteed to run. Client operation wrappers or transport telemetry must record those exceptions directly.
 
-Không đổ lỗi cho XSD validation khi thực tế response lỗi do HTTP 404/503, TLS trust hoặc SOAP version mismatch.
+Do not blame XSD validation when the actual failure was HTTP 404/503, TLS trust, or a SOAP version mismatch.
 
-## 15. Quan sát SOAP Fault mà không nuốt lỗi
+## 15. Observing SOAP Faults Without Swallowing Errors
 
-Ví dụ một interceptor chỉ ghi nhận fault code/reason ở mức an toàn:
+Example interceptor recording fault codes/reasons safely:
 
 ~~~java
 import org.springframework.ws.client.support.interceptor.ClientInterceptorAdapter;
@@ -923,57 +923,57 @@ public final class FaultObservationInterceptor
             SoapFault fault = body.getFault();
 
             if (fault != null) {
-                // Không log Fault Detail chưa được masking.
+                // Never log unmasked Fault Detail.
                 String reason = fault.getFaultStringOrReason();
                 recordFaultClass(reason);
             }
         }
 
-        // Tiếp tục chain/fault processing theo cấu hình.
+        // Continue chain/fault processing per configuration.
         return true;
     }
 
     private void recordFaultClass(String reason) {
-        // Chỉ phân loại reason; không dùng raw text làm label.
+        // Classify reason only; never use raw text as metric label.
     }
 }
 ~~~
 
-`getFaultStringOrReason()` lấy mô tả; nó có thể là dữ liệu từ đối tác, không nên dùng nguyên chuỗi làm metric label hoặc in vào log nhạy cảm. Nếu hợp đồng có fault code/QName ổn định, nên ưu tiên chúng để phân loại.
+`getFaultStringOrReason()` retrieves descriptive text; because it comes from the partner, never use raw text as a metric label or print it if potentially sensitive. Prefer stable fault codes/QNames from the contract for classification.
 
-Không tự suy ra `handleFault` đã “giải quyết” Fault: `FaultMessageResolver` có thể tiếp tục ném exception, và caller vẫn cần xử lý.
+Never assume `handleFault` "resolved" the Fault: `FaultMessageResolver` may still throw an exception that the caller must handle.
 
-### 15.1. Lỗi XML không phải SOAP Fault
+### 15.1. XML Errors That Are Not SOAP Faults
 
-Nếu partner trả HTML lỗi, response không phải SOAP Envelope, hoặc trả XML malformed, message factory có thể ném exception trước khi có `SoapFault` object. Phải kiểm tra exception ở wrapper/transport, không chỉ đo số lần `handleFault` chạy.
+If a partner returns an HTML error page, a non-SOAP Envelope response, or malformed XML, the message factory may throw an exception before any `SoapFault` object exists. Handle exceptions in wrappers/transport rather than merely counting `handleFault` calls.
 
-Với SOAP 1.2, Fault có `Code`/`Reason`; tránh hard-code việc parse `faultcode`/`faultstring` theo SOAP 1.1 khi client chấp nhận cả hai phiên bản.
+With SOAP 1.2, Faults use `Code`/`Reason`; never hard-code SOAP 1.1 `faultcode`/`faultstring` parsing when clients support both versions.
 
-## 16. Có nên sửa response trong ClientInterceptor?
+## 16. Should You Modify Responses Inside `ClientInterceptor`?
 
-Hạn chế việc chỉnh business payload ở đây. Trước khi sửa XML cần đặt các câu hỏi:
+Minimize editing business payloads here. Before altering XML, ask:
 
-1. XSD/WSDL cho phép phần tử/attribute đó không?
-2. Response đã ký hoặc mã hóa chưa, có security validation nào chạy trước/sau không?
-3. Sửa response có làm thay QName, type, nil, absent/empty hoặc thứ tự không?
-4. JAXB unmarshaller có còn đọc được XML sau khi sửa?
-5. Cùng quy tắc chuyển đổi có nên nằm ở mapper/domain adapter để dễ test hơn không?
+1. Does the XSD/WSDL permit that element/attribute?
+2. Is the response signed or encrypted, and does security validation run before/after?
+3. Does editing alter QNames, types, `nil`, absent/empty semantics, or element order?
+4. Can the JAXB unmarshaller still read the XML afterward?
+5. Would that transformation live cleaner and be easier to test in a dedicated mapper/domain adapter?
 
-Thường nên để ClientInterceptor phục vụ cross-cutting concerns, còn business response transformation ở một adapter chuyên dụng, có XSD validation và regression fixtures.
+Keep `ClientInterceptor` for cross-cutting concerns and place business response adaptation in dedicated adapters with XSD validation and regression fixtures.
 
-### 16.1. Đọc Source có thể tiêu thụ stream
+### 16.1. Reading `Source` Can Consume Streams
 
-Một số `WebServiceMessage#getPayloadSource()` trả representation dùng luồng. Không mặc định mọi Source đều có thể đọc lại nhiều lần hoặc ép kiểu về `DOMSource`. Nếu interceptor serialize toàn bộ Source để log, bước unmarshal sau có thể thất bại tùy message factory.
+Some `WebServiceMessage#getPayloadSource()` implementations return stream-backed sources. Never assume every `Source` can be read multiple times or cast to `DOMSource`. If an interceptor serializes the entire `Source` for logging, subsequent unmarshalling may fail depending on the message factory.
 
-Với payload logging, nên dùng framework-provided tracing hoặc buffering có giới hạn và kiểm thử Spring-WS/XML provider thực tế. Với dữ liệu nhạy cảm, metadata-only logging là lựa chọn an toàn hơn.
+For payload logging, use framework-provided tracing or bounded buffering tested against your actual Spring-WS/XML provider. With sensitive data, metadata-only logging is far safer.
 
-### 16.2. Không sửa DOM đã ký tùy tiện
+### 16.2. Never Arbitrarily Edit a Signed DOM
 
-Thay namespace declarations, prefix, element structure hoặc giá trị có thể làm mất hiệu lực XML Signature tùy canonicalization và signed references. Một response có business data giống nhau không có nghĩa chữ ký ban đầu tự động bảo vệ representation mới.
+Altering namespace declarations, prefixes, element structure, or values can invalidate XML Signatures depending on canonicalization and signed references. Identical business meaning does not guarantee the original signature validates over a rewritten representation.
 
-## 17. Nhiều WebServiceTemplate cho nhiều đối tác
+## 17. Multiple `WebServiceTemplate`s for Multiple Partners
 
-Giả sử ứng dụng gọi:
+Suppose the application calls:
 
 ~~~text
 Partner A:
@@ -986,12 +986,12 @@ Partner B:
   billing-v2.wsdl
   SOAP 1.2
   XML Signature + Encryption
-  Namespace và certificate khác
+  Different namespaces and certificates
 ~~~
 
-Không nên mặc định dùng chung một template và một tập interceptors nếu hai đối tác khác SOAP version, binding, namespace, JAXB type và security policy.
+Never share one template and one interceptor set across partners that differ in SOAP version, binding, namespaces, JAXB types, and security policies.
 
-Ví dụ cấu hình tách biệt:
+Separated configuration example:
 
 ~~~java
 @Configuration
@@ -1037,21 +1037,21 @@ public class PartnerSoapClientsConfiguration {
 }
 ~~~
 
-Đây là skeleton, chưa khai báo URI, SOAP factory, message sender hoặc security crypto configuration cụ thể. Khi Spring context có nhiều `ClientInterceptor` hoặc `Jaxb2Marshaller` beans cùng type, cần `@Qualifier` và đặt tên bean rõ ràng, tránh inject nhầm cấu hình đối tác.
+This skeleton omits URIs, SOAP factories, message senders, and concrete security crypto configuration. When a Spring context contains multiple `ClientInterceptor` or `Jaxb2Marshaller` beans of the same type, use `@Qualifier` and clear bean names so partner configs never get mixed up.
 
-### 17.1. Tách context binding theo contract
+### 17.1. Separate Binding Contexts per Contract
 
-Orders v1 có QName `{urn:example:orders:v1}GetOrderRequest`. Billing v2 có namespace khác và có thể dùng SOAP 1.2. Một endpoint URL khác không đủ để diễn tả mọi khác biệt; phải chọn binding, SOAP message factory, action và security đúng.
+Orders v1 uses QName `{urn:example:orders:v1}GetOrderRequest`. Billing v2 uses a different namespace and potentially SOAP 1.2. Changing the endpoint URI alone cannot capture all differences—select matching bindings, SOAP message factories, actions, and security setups.
 
-### 17.2. Template dùng chung nhưng trạng thái per-call tách biệt
+### 17.2. Shared Templates with Isolated Per-Call State
 
-`WebServiceTemplate` có thể được dùng từ nhiều threads khi cấu hình hoàn chỉnh và không bị thay đổi trong lúc chạy. Interceptor beans cũng có thể được dùng chung; requestId, start time, tracing span cần đặt trên `MessageContext` hoặc một request-scoped carrier đáng tin.
+A `WebServiceTemplate` can be shared safely across threads once fully configured and immutable at runtime. Interceptor beans can also be shared; keep requestId, start timestamps, and tracing spans on `MessageContext` or a reliable request-scoped carrier.
 
-Không gọi `template.setInterceptors(...)` trong mỗi method call khi template còn được threads khác dùng; đó là thay mutable configuration global và dễ sinh race condition.
+Never call `template.setInterceptors(...)` inside per-request methods while other threads share the template—that mutates global config and causes race conditions.
 
-## 18. Wiring ClientInterceptor bằng Spring XML
+## 18. Wiring `ClientInterceptor` with Spring XML
 
-Trong hệ thống Spring XML hiện hữu:
+In existing Spring XML projects:
 
 ~~~xml
 <bean id="orderClientTemplate"
@@ -1073,28 +1073,28 @@ Trong hệ thống Spring XML hiện hữu:
 </bean>
 ~~~
 
-Đây là một fragment cấu hình, các bean tham chiếu phải được định nghĩa và implements `ClientInterceptor`. Framework version phải tương thích với các constructor/properties thực tế.
+This is a configuration fragment; referenced beans must be defined and implement `ClientInterceptor`. Ensure your framework version supports these constructors/properties.
 
-Thứ tự `<ref>` trong list là thứ tự cấu hình client chain. Khi chuyển sang Java Config, phải giữ thứ tự có chủ đích, đặc biệt với security và correlation.
+The `<ref>` order in the list sets the client chain order. When migrating to Java Config, preserve deliberate ordering, especially for security and correlation.
 
-**Không nhầm** cấu hình server-side `<sws:interceptors>` với property `WebServiceTemplate.interceptors` của client. Chúng là hai cơ chế riêng, dù ứng dụng có thể vừa cung cấp vừa tiêu thụ SOAP services.
+**Do not confuse** server-side `<sws:interceptors>` with the client's `WebServiceTemplate.interceptors` property. They are separate mechanisms even when one application both provides and consumes SOAP services.
 
-## 19. Kiểm thử ClientInterceptor với MockWebServiceServer
+## 19. Testing `ClientInterceptor` with `MockWebServiceServer`
 
-Spring-WS cung cấp `MockWebServiceServer` trong thư viện `spring-ws-test`. Công cụ này giả lập **SOAP server** để kiểm tra hành vi **SOAP client** sử dụng `WebServiceTemplate`, không yêu cầu mở kết nối đến đối tác thật.
+Spring-WS provides `MockWebServiceServer` in `spring-ws-test`. It mocks the **SOAP server** to test a **SOAP client** using `WebServiceTemplate` without connecting to a real partner.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Công cụ | Đối tượng kiểm thử |
+| Tool | What It Tests |
 |---|---|
-| `MockWebServiceServer` | WebServiceTemplate, client interceptor, outbound request, inbound response/Fault |
-| `MockWebServiceClient` | Server endpoint, endpoint interceptor, SOAP handler phía cung cấp |
+| `MockWebServiceServer` | `WebServiceTemplate`, client interceptors, outbound requests, inbound responses/Faults |
+| `MockWebServiceClient` | Server endpoints, endpoint interceptors, provider-side SOAP handlers |
 
-Nếu dùng `MockWebServiceClient` để kiểm tra callback của `ClientInterceptor`, bạn đang kiểm tra sai phía của integration boundary.
+Using `MockWebServiceClient` to test `ClientInterceptor` callbacks tests the wrong side of the integration boundary.
 
-### 19.1. Test SOAP request/response không cần JAXB object
+### 19.1. Testing SOAP Request/Response Without JAXB Objects
 
-Ví dụ để tập trung vào client interceptor, dùng XML Source:
+Example focusing on client interceptors using XML `Source`:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.payload;
@@ -1152,13 +1152,13 @@ class PartnerSoapClientTest {
 }
 ~~~
 
-Ví dụ cần dependency `spring-ws-test`, JUnit 5 và SOAP message factory phù hợp. Vì test sử dụng payload Source, nó tập trung vào đường gửi/nhận của template chứ không kiểm tra XJC/JAXB binding; bộ kiểm thử thật nên có thêm test marshalSendAndReceive với generated classes.
+This example requires `spring-ws-test`, JUnit 5, and a compatible SOAP message factory. Because it uses payload `Source`s, it tests the template's send/receive chain rather than XJC/JAXB bindings; real suites should also test `marshalSendAndReceive` with generated classes.
 
-`server.verify()` giúp xác nhận những request kỳ vọng đã thực sự diễn ra. Bản thân đoạn code chưa assert Header CorrelationId, SOAPAction hoặc Fault; các mục tiếp theo bổ sung.
+`server.verify()` confirms expected requests occurred. This snippet alone does not assert the `CorrelationId` Header, SOAPAction, or Faults; the next sections add those.
 
-### 19.2. Kiểm tra SOAP Header bằng QName
+### 19.2. Checking SOAP Headers by QName
 
-Một matcher tùy chỉnh có thể duyệt header:
+A custom matcher can iterate over headers:
 
 ~~~java
 import java.util.Iterator;
@@ -1168,14 +1168,14 @@ import javax.xml.namespace.QName;
 import org.springframework.ws.soap.SoapHeaderElement;
 import org.springframework.ws.soap.SoapMessage;
 
-// Trích đoạn bên trong custom RequestMatcher:
+// Excerpt inside a custom RequestMatcher:
 QName expected = new QName(
     "urn:example:common:v1",
     "CorrelationId"
 );
 
 if (!(requestMessage instanceof SoapMessage soap)) {
-    throw new AssertionError("Request không phải SOAP");
+    throw new AssertionError("Request is not SOAP");
 }
 
 boolean found = false;
@@ -1194,18 +1194,18 @@ while (iterator.hasNext()) {
 
 if (!found) {
     throw new AssertionError(
-        "Không thấy CorrelationId với đúng QName"
+        "Missing CorrelationId with expected QName"
     );
 }
 ~~~
 
-Đây là **phần thân của một matcher minh họa**, không phải một Java test class độc lập: cần cung cấp biến `requestMessage` từ `RequestMatcher` của Spring-WS. Nó kiểm tra QName (namespace URI + local name), không ép đối tác phải dùng prefix `com`.
+This is an **illustrative matcher body**, not a standalone Java test class: `requestMessage` comes from Spring-WS's `RequestMatcher`. It checks QName (namespace URI + local name) without forcing prefix `com`.
 
-Khi kiểm thử header được ký, chỉ assert header có mặt **chưa đủ**: cần xác nhận WS-Security signature parts và kiểm chứng chữ ký. Một header không được bảo vệ có thể bị thay đổi trên đường truyền ở những môi trường không áp dụng chính sách integrity thích hợp.
+When testing signed headers, asserting header presence **is not enough**: verify WS-Security signature parts and validate the signature. An unprotected header can be tampered with in transit in environments lacking integrity protection.
 
-### 19.3. Ghi nhận thứ tự callback
+### 19.3. Recording Callback Order
 
-Tạo một interceptor chỉ để test:
+Create a test-only interceptor:
 
 ~~~java
 import java.util.List;
@@ -1253,7 +1253,7 @@ public final class RecordingInterceptor
 }
 ~~~
 
-Trong test tuần tự:
+In a sequential test:
 
 ~~~java
 List<String> events = new java.util.ArrayList<>();
@@ -1264,180 +1264,177 @@ template.setInterceptors(new ClientInterceptor[] {
 });
 ~~~
 
-Sau một request thành công, các callback request thường được ghi theo `A.request` rồi `B.request`, còn response được xử lý theo chiều unwind. Cần kiểm tra thực tế cả các completion callbacks để xác nhận version Spring-WS đang chạy.
+After a successful request, request callbacks typically record `A.request` then `B.request`, while responses unwind in reverse. Inspect completion callbacks empirically to verify behavior on your Spring-WS version.
 
-Viết các test riêng cho:
+Write separate tests for:
 
-1. Cả hai interceptor trả `true`.
-2. Interceptor A trả `false` ở request.
-3. Interceptor B throw exception ở request.
-4. SOAP response bình thường.
+1. Both interceptors return `true`.
+2. Interceptor A returns `false` on request.
+3. Interceptor B throws an exception on request.
+4. Normal SOAP response.
 5. SOAP Fault.
-6. Transport timeout hoặc lỗi kết nối.
-7. Lỗi JAXB khi unmarshal response.
+6. Transport timeout or connection failure.
+7. JAXB unmarshal error on response.
 
-Không dùng test một nhánh thành công để khẳng định mọi đường đều gọi `afterCompletion` hoặc `handleFault`.
+Never test only one happy path and assume every path calls `afterCompletion` or `handleFault`.
 
-### 19.4. Test SOAP Fault và FaultMessageResolver
+### 19.4. Testing SOAP Faults and `FaultMessageResolver`
 
-`MockWebServiceServer` có response creators cho SOAP Fault. Một kiểm thử đầy đủ nên:
+`MockWebServiceServer` provides response creators for SOAP Faults. Comprehensive tests should:
 
-- Giả lập Fault do request sai hợp đồng.
-- Đảm bảo `handleFault` được gọi đúng những interceptor liên quan.
-- Đảm bảo `handleResponse` không bị ghi nhận như success.
-- Kiểm tra `FaultMessageResolver` mặc định/custom chuyển Fault thành exception hoặc kết quả theo policy.
-- Kiểm tra telemetry phân loại Fault an toàn.
-- Tạo một lỗi không phải SOAP Fault (ví dụ transport error) để bảo đảm wrapper vẫn ghi nhận lỗi.
+- Simulate a Fault caused by a contract-invalid request.
+- Ensure `handleFault` runs on relevant interceptors.
+- Ensure `handleResponse` does not record it as a success.
+- Verify default/custom `FaultMessageResolver` turns Faults into exceptions or outcomes per policy.
+- Verify telemetry classifies Faults safely.
+- Trigger a non-SOAP Fault (e.g., transport error) to confirm wrappers still record failures.
 
-Đừng xem `handleFault` là nơi phải tự động retry hay khởi tạo một response giả; Fault từ SOAP đối tác cần được chuyển thành lỗi nghiệp vụ/kỹ thuật phù hợp ở client adapter.
+Never treat `handleFault` as a place to auto-retry or fabricate fake responses; partner SOAP Faults must map to clear business/technical exceptions in the client adapter.
 
-### 19.5. Test concurrency để phát hiện shared mutable state
+### 19.5. Concurrency Tests to Catch Shared Mutable State
 
-Một đơn vị test dùng nhiều threads có thể gửi các requests đồng thời, mỗi request có correlation ID riêng. Assertions cần xác nhận:
+A multi-threaded test can dispatch concurrent requests, each with its own correlation ID. Assertions should verify:
 
-- Mỗi request có đúng một header CorrelationId.
-- ID của request này không xuất hiện trong response/metrics gắn request khác.
-- Không có field mutable của interceptor lưu “currentOrderId” hay “currentCorrelationId”.
-- `MessageContext` được xử lý riêng cho mỗi lượt gọi.
-- Bộ metrics không dùng orderId hoặc UUID làm label gây cardinality cao.
+- Every request carries exactly one `CorrelationId` header.
+- One request's ID never leaks into another request's response or metrics.
+- No interceptor mutable field stores `currentOrderId` or `currentCorrelationId`.
+- `MessageContext` stays isolated per call.
+- Metrics do not use orderIds or UUIDs as high-cardinality labels.
 
-Nếu mock server test không mô phỏng concurrency thuận tiện, có thể dùng một fake transport hoặc môi trường tích hợp cục bộ; không dùng production partner để tạo tải kiểm thử không có thỏa thuận.
+If `MockWebServiceServer` is inconvenient for concurrency, use a fake transport or isolated local integration environment; never load-test against a partner's production environment without prior agreement.
 
-## 20. Contract-first và khả năng tương thích với hệ thống khác
+## 20. Contract-First and Cross-System Interoperability
 
-Spring-WS có thể gọi SOAP partner viết bằng .NET, Java EE/Jakarta hoặc ESB. Khi một phía thay đổi interceptor, những lỗi tương thích thường đến từ:
+Spring-WS often calls SOAP partners implemented in .NET, Java EE/Jakarta, or ESBs. When one side modifies interceptors, compatibility bugs commonly come from:
 
-- QName của SOAP Header bị đổi.
-- Payload namespace hoặc local name bị sửa.
-- SOAP 1.1/1.2 không khớp Content-Type/Envelope.
-- SOAPAction không khớp WSDL binding.
-- WS-Addressing Action khác SOAPAction và chưa được xử lý.
-- `mustUnderstand` yêu cầu một header processor mà partner không có.
-- WS-Security dùng certificate chưa được trust hoặc signature parts không đúng.
-- Client JAXB binding v1 không đọc được response với namespace v2/enum mới.
-- Interceptor đọc rồi ghi lại XML làm thay đổi giá trị nil/absent/empty.
+- Changed SOAP Header QNames.
+- Modified payload namespaces or local names.
+- SOAP 1.1/1.2 mismatches in `Content-Type`/Envelope.
+- SOAPAction mismatching the WSDL binding.
+- WS-Addressing Action differing from SOAPAction and left unhandled.
+- `mustUnderstand` requiring a header processor the partner lacks.
+- WS-Security using untrusted certificates or wrong signature parts.
+- Client v1 JAXB bindings failing on responses with new v2 namespaces/enums.
+- An interceptor reading and re-serializing XML altering `nil`/absent/empty semantics.
 
-**Thêm một SOAP Header cũng có thể là breaking change** nếu partner từ chối header không được khai báo, không hiểu `mustUnderstand` hoặc yêu cầu nó có chữ ký.
+**Even adding a SOAP Header can be a breaking change** if the partner rejects undeclared headers, rejects `mustUnderstand`, or requires headers to be signed.
 
-Vì vậy, sau khi thay chain, hãy kiểm thử không chỉ payload XSD mà còn **Envelope, Header, SOAPAction, WS-Security policy và Fault**. Khi có thể, dùng client/tool độc lập với generated classes của bên cung cấp để tránh hai phía cùng che một sai lệch.
+Therefore, after modifying chains, test not just payload XSDs but also **Envelopes, Headers, SOAPAction, WS-Security policies, and Faults**. Whenever possible, test with an independent client/tool rather than sharing the provider's generated classes, preventing both sides from masking the same drift.
 
-### 20.1. WSDL/XSD là hợp đồng; interceptor là triển khai
+### 20.1. WSDL/XSD Is the Contract; Interceptors Are Implementation
 
-Một thay đổi về logging hoặc metric không cần đổi targetNamespace hay WSDL operation. Nếu đội phát triển buộc phải đổi XSD/WSDL để thêm thông tin nghiệp vụ, hãy quản lý hợp đồng version theo cách có kiểm thử tương thích, không giấu thay đổi trong ClientInterceptor.
+Changes to logging or metrics must never alter `targetNamespace` or WSDL operations. If the team must evolve XSD/WSDL to carry new business data, version the contract with compatibility tests instead of hiding contract changes inside `ClientInterceptor`.
 
-Ví dụ, đổi `GetOrderRequest` thành `FindOrderRequest` là thay đổi root QName; không sửa bằng cách lấy XML của client cũ rồi đổi tên element trong một interceptor không được kiểm soát.
+For instance, renaming `GetOrderRequest` to `FindOrderRequest` changes the root QName; never "fix" it by intercepting legacy client XML and renaming elements in an uncontrolled interceptor.
 
-## 21. Hiệu năng và giới hạn tài nguyên
+## 21. Performance and Resource Bounds
 
-Một chain có nhiều interceptor sẽ thêm chi phí. Một vài metadata operations thường nhẹ, nhưng chi phí tăng đáng kể khi:
+Longer interceptor chains add overhead. Lightweight metadata operations are inexpensive, yet cost rises sharply when:
 
-- Serialize toàn bộ request/response nhiều lần để log.
-- Parse lại XML ở mỗi interceptor.
-- Compile XSD hoặc nạp keystore ở mỗi request.
-- Chạy XPath phức tạp trên DOM lớn.
-- Ký và mã hóa XML payload lớn.
-- Gửi log đến mạng đồng bộ trong request thread.
-- Tạo retry đệ quy không giới hạn.
+- Serializing entire requests/responses repeatedly for logging.
+- Re-parsing XML inside every interceptor.
+- Recompiling XSDs or reloading keystores on every request.
+- Running heavy XPath expressions over large DOMs.
+- Signing and encrypting large XML payloads.
+- Shipping logs over the network synchronously on request threads.
+- Issuing unbounded recursive retries.
 
-Các nguyên tắc:
+Principles:
 
-1. Khởi tạo tài nguyên cấu hình ổn định lúc startup.
-2. Không compile XSD cho từng SOAP request nếu có thể reuse an toàn.
-3. Dùng `MessageContext` cho metadata per-call.
-4. Giới hạn kích thước payload, độ sâu XML và timeout.
-5. Ghi telemetry theo outcome và operation, tránh dữ liệu nhạy cảm.
-6. Đo latency p50/p95/p99, CPU, memory, Fault và error rate.
-7. Tách security overhead khỏi business logic khi benchmark.
-8. Đừng giữ toàn bộ SOAP body vào singleton field hoặc ThreadLocal không được dọn đúng lúc.
+1. Initialize stable configuration resources at startup.
+2. Never recompile XSDs per SOAP request when safe reuse is possible.
+3. Use `MessageContext` for per-call metadata.
+4. Enforce payload size limits, XML depth limits, and timeouts.
+5. Record telemetry by outcome and operation, avoiding sensitive data.
+6. Measure p50/p95/p99 latency, CPU, memory, Faults, and error rates.
+7. Separate security overhead from business logic when benchmarking.
+8. Never retain whole SOAP bodies in singleton fields or uncleaned `ThreadLocal`s.
 
-### 21.1. XML parser security vẫn quan trọng ở client
+### 21.1. XML Parser Security Also Matters on the Client
 
-XML từ partner là đầu vào từ bên ngoài, dù có TLS và chứng chỉ. Client SOAP message factory, JAXB, validators và transformers cần được cấu hình chống XXE/external entities, truy cập schema không tin cậy và resource exhaustion. Không dựa vào một interceptor để bảo vệ mọi parser nằm trong pipeline.
+XML returned by partners is untrusted external input, even over TLS with certificates. Client SOAP message factories, JAXB, validators, and transformers must guard against XXE/external entities, untrusted schema fetches, and resource exhaustion. Never rely on an interceptor to protect every parser in the pipeline.
 
-## 22. Lỗi thường gặp và cách chẩn đoán
+## 22. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Interceptor không chạy | Gắn vào nhầm template hoặc bị ghi đè bởi `setInterceptors` khác | Bean wiring, mảng interceptor, test |
-| Không thấy SOAP header | Header sai QName, factory hoặc callback ghi đè | SoapMessage, QName, mock matcher |
-| Correlation IDs bị trộn | Shared mutable field trong singleton | Context property per-call |
-| SOAP Fault nhưng metric là success | Chỉ xử lý `handleResponse` | Thêm `handleFault` và fault tests |
-| TLS timeout không chạy `handleFault` | Không có SOAP Fault response | Wrapper/transport metrics |
-| Thêm WSS4J gây lỗi | Signed parts, trust/cert hoặc thứ tự interceptor | Policy, keystore, security tests |
-| Server báo SOAPAction không đúng | Action callback/binding lệch | WSDL, SOAP version |
-| Response bị unexpected element | QName/XSD/JAXB version sai | WSDL/XSD, JAXBContext, payload |
-| Chỉ partner B lỗi | Dùng nhầm template hoặc interceptors của A | Per-partner config |
-| Logging làm hệ thống chậm | Serialize XML nhiều lần | Sampling, metadata-only logging |
-| afterCompletion bỏ sót một số lỗi | Exception xảy ra trước/ngoài chain | Adapter/transport observation |
-| Server trả MustUnderstand Fault | Header mới bắt buộc nhưng partner không hiểu | SOAP header policy/role |
-| Unit test pass, partner vẫn lỗi | Chỉ test Body, không test Header/Action/TLS | HTTP SOAP integration |
+| Interceptor does not run | Attached to wrong template or overwritten by another `setInterceptors` | Bean wiring, interceptor array, tests |
+| SOAP header missing | Wrong QName, factory, or overwritten by callback | `SoapMessage`, QName, mock matchers |
+| Correlation IDs mixed up | Shared mutable field in singleton | Per-call `MessageContext` properties |
+| SOAP Fault counted as success | Only implemented `handleResponse` | Add `handleFault` and fault tests |
+| TLS timeout skips `handleFault` | No SOAP Fault response received | Wrapper/transport metrics |
+| Adding WSS4J causes failures | Signed parts, trust/certs, or interceptor ordering | Policy, keystore, security tests |
+| Server reports wrong SOAPAction | Action callback/binding mismatch | WSDL, SOAP version |
+| Response triggers unexpected element error | Wrong QName/XSD/JAXB version | WSDL/XSD, `JAXBContext`, payload |
+| Only Partner B fails | Reusing Partner A's template or interceptors | Per-partner configuration |
+| Logging slows down the client | Repeated XML serialization | Sampling, metadata-only logging |
+| `afterCompletion` misses some errors | Exception occurred before/outside chain | Adapter/transport observation |
+| Server returns `MustUnderstand` Fault | New mandatory header not understood by partner | SOAP header policy/roles |
+| Unit tests pass, partner still fails | Tested Body only, not Headers/Action/TLS | HTTP SOAP integration |
 
-### 22.1. Quy trình debug một lỗi thực tế
+### 22.1. Procedure to Debug a Real Issue
 
-Giả sử trước khi thêm Correlation interceptor, `GetOrder` chạy tốt; sau khi thêm, partner bắt đầu trả SOAP Fault:
+Suppose `GetOrder` worked before adding a Correlation interceptor, after which the partner starts returning SOAP Faults:
 
-1. Xác nhận interceptors đã gắn lên đúng `WebServiceTemplate`.
-2. So WSDL payload root QName và SOAPAction trước/sau thay đổi.
-3. Kiểm tra header QName theo URI/local name, không theo prefix.
-4. Xác nhận partner chấp nhận hoặc yêu cầu header đó.
-5. Nếu có WS-Security, kiểm tra header đã được ký theo policy và certificate được trust.
-6. Đọc fault code/detail theo chính sách không lộ dữ liệu nhạy cảm.
-7. Dùng `MockWebServiceServer` để xác nhận outbound Envelope, Body, Header.
-8. Chạy integration test với môi trường partner được phép, không thử tùy tiện ở production.
-9. Không dùng `handleFault=false` hoặc vô hiệu hóa WS-Security chỉ để bỏ qua lỗi.
+1. Confirm interceptors are wired onto the right `WebServiceTemplate`.
+2. Compare WSDL payload root QNames and SOAPAction before/after the change.
+3. Check header QName by URI/local name, not prefix.
+4. Confirm whether the partner accepts or requires that header.
+5. With WS-Security, verify whether the header is signed per policy and certificates are trusted.
+6. Inspect fault codes/details under policies prohibiting sensitive data exposure.
+7. Use `MockWebServiceServer` to verify outbound Envelope, Body, and Headers.
+8. Run integration tests against an approved partner test environment, never casually against production.
+9. Never set `handleFault=false` or disable WS-Security just to suppress errors.
 
-## 23. Bài thực hành: GetOrderClient có telemetry và WS-Security
+## 23. Practice Exercise: `GetOrderClient` with Telemetry and WS-Security
 
-Thiết kế client gọi `GetOrder` với contract ở phần 4:
+Design a client calling `GetOrder` with the contract in section 4:
 
-1. Tạo JAXB binding từ XSD/WSDL hoặc dùng Source fixtures cho test ban đầu.
-2. Khởi tạo `WebServiceTemplate` với JAXB marshaller/unmarshaller phù hợp.
-3. Viết `ClientCorrelationInterceptor` để thêm `{urn:example:common:v1}CorrelationId`.
-4. Viết `ClientObservationInterceptor` lưu start time và outcome theo từng `MessageContext`.
-5. Thêm WS-Security interceptor theo policy đối tác (không hard-code secret).
-6. Chọn thứ tự để header được tạo trước chữ ký, response được verify trước khi tin cậy nội dung.
-7. Thêm `SoapActionCallback` theo WSDL binding khi cần.
-8. Test outbound Body và SOAP Header với `MockWebServiceServer`.
-9. Test successful response, SOAP Fault và transport exception riêng.
-10. Test callback order ở cả request/response/Fault và nhánh `false`.
-11. Test concurrency để không trộn correlation IDs.
-12. Test response với QName v2 bị từ chối khi binding client chỉ hỗ trợ v1.
-13. Đo overhead telemetry/security trên payload size đại diện.
-14. Thử client qua HTTPS và certificate trust trong môi trường kiểm thử hợp lệ.
+1. Generate JAXB bindings from XSD/WSDL or use `Source` fixtures for initial tests.
+2. Initialize `WebServiceTemplate` with matching JAXB marshaller/unmarshaller.
+3. Write `ClientCorrelationInterceptor` adding `{urn:example:common:v1}CorrelationId`.
+4. Write `ClientObservationInterceptor` storing start time and outcome per `MessageContext`.
+5. Add a WS-Security interceptor per partner policy (never hard-code secrets).
+6. Choose ordering so the header is added before signing and responses are verified before trusting content.
+7. Add `SoapActionCallback` per WSDL binding when needed.
+8. Test outbound Body and SOAP Headers with `MockWebServiceServer`.
+9. Test normal responses, SOAP Faults, and transport exceptions separately.
+10. Test callback ordering across request/response/Fault and `false` branches.
+11. Test concurrency to verify correlation IDs never mix.
+12. Test that v2 QName responses are rejected when the client binding supports only v1.
+13. Measure telemetry/security overhead on representative payload sizes.
+14. Test the client over HTTPS and certificate trust in a valid test environment.
 
-**Tiêu chí hoàn thành:** Client gửi XML hợp contract, SOAP headers đúng QName/policy, interceptor order được kiểm chứng, lỗi được phân loại, không có shared mutable per-call state và không làm lộ payload nhạy cảm.
+**Completion criteria:** Client sends contract-valid XML, SOAP headers match QNames/policies, interceptor order is verified, errors are classified, zero shared mutable per-call state exists, and sensitive payloads are never leaked.
 
-## 24. Checklist trước khi triển khai ClientInterceptor
+## 24. Checklist Before Deploying `ClientInterceptor`
 
-- [ ] Phân biệt `ClientInterceptor` phía client với `EndpointInterceptor` phía server.
-- [ ] Xác định mỗi interceptor đảm nhiệm một trách nhiệm cross-cutting rõ ràng.
-- [ ] `WebServiceTemplate` có đúng JAXB binding, SOAP factory, sender, URL và action.
-- [ ] Mảng interceptors được khai báo theo thứ tự có chủ đích.
-- [ ] `handleRequest` không làm hỏng QName, XML Schema, SOAP headers.
-- [ ] `handleResponse` không tự coi mọi SOAP response là business success.
-- [ ] `handleFault` quan sát Fault nhưng không nuốt lỗi của resolver.
-- [ ] `afterCompletion` cleanup an toàn; lỗi xảy ra ngoài chain có wrapper/transport metrics.
-- [ ] Không dùng `false` cho short-circuit nếu chưa test semantics thực tế.
-- [ ] Correlation/tracing per-call không nằm trong mutable singleton field.
-- [ ] SOAP Header và `mustUnderstand`/signed parts đáp ứng policy của partner.
-- [ ] WS-Security, certificate trust, key rotation và TLS được cấu hình riêng.
-- [ ] Không log raw SOAP Body, tokens, passwords, private keys hoặc Fault Detail nhạy cảm.
-- [ ] Retry có timeout budget và idempotency policy, không nằm đệ quy trong `handleFault`.
-- [ ] Có kiểm thử XSD/WSDL cho outbound request và inbound response.
-- [ ] Có `MockWebServiceServer` tests cho payload, header, chain order, Fault.
-- [ ] Có transport HTTP/TLS tests và interoperability tests khi cần.
-- [ ] Đã đo metrics cardinality, latency, CPU, memory và concurrency.
+- [ ] Distinguished client-side `ClientInterceptor` from server-side `EndpointInterceptor`.
+- [ ] Each interceptor owns a clear cross-cutting responsibility.
+- [ ] `WebServiceTemplate` has matching JAXB bindings, SOAP factory, sender, URL, and actions.
+- [ ] Interceptor array is declared in deliberate order.
+- [ ] `handleRequest` preserves QNames, XML Schemas, and SOAP headers.
+- [ ] `handleResponse` does not blindly equate every SOAP response with business success.
+- [ ] `handleFault` observes Faults without swallowing resolver exceptions.
+- [ ] `afterCompletion` cleans up safely; errors outside the chain have wrapper/transport metrics.
+- [ ] Never use `false` for short-circuiting without testing actual semantics.
+- [ ] Per-call correlation/tracing avoids mutable singleton fields.
+- [ ] SOAP Headers and `mustUnderstand`/signed parts match partner policies.
+- [ ] WS-Security, certificate trust, key rotation, and TLS are configured properly.
+- [ ] Never log raw SOAP Bodies, tokens, passwords, private keys, or sensitive Fault Details.
+- [ ] Retries have timeout budgets and idempotency policies, never recursively inside `handleFault`.
+- [ ] Outbound requests and inbound responses have XSD/WSDL validation tests.
+- [ ] `MockWebServiceServer` tests cover payloads, headers, chain order, and Faults.
+- [ ] HTTP/TLS transport tests and interoperability tests exist where needed.
+- [ ] Metrics cardinality, latency, CPU, memory, and concurrency are measured.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- **ClientInterceptor là extension point phía client của WebServiceTemplate** cho bốn hook: request, response, Fault và completion.
-- **Callback order có ảnh hưởng đến security**: correlation header cần được thêm trước khi ký, inbound response cần verify đúng chính sách.
-- **MessageContext giữ trạng thái theo lượt gọi**, tránh trộn dữ liệu giữa những request threads.
-- **SOAP Fault khác transport/JAXB/schema exception**; interceptor quan sát Fault không thay thế FaultMessageResolver.
-- **JAXB/OXM, XSD validation, SOAPAction, TLS và WS-Security là những tầng riêng**; không ép mọi logic vào một interceptor.
-- **Contract-first luôn là ranh giới:** mọi thay đổi Header/Body/Action/security policy cần kiểm tra WSDL/XSD và tương thích với đối tác.
+- **`ClientInterceptor` is the client-side extension point of `WebServiceTemplate`** with four hooks: request, response, Fault, and completion.
+- **Callback order affects security:** correlation headers must be added before signing, and inbound responses verified per policy.
+- **`MessageContext` holds per-call state**, preventing cross-thread data contamination.
+- **SOAP Faults differ from transport/JAXB/schema exceptions**; Fault-observing interceptors do not replace `FaultMessageResolver`.
+- **JAXB/OXM, XSD validation, SOAPAction, TLS, and WS-Security are separate layers**; never cram everything into one interceptor.
+- **Contract-first always sets the boundary:** any Header/Body/Action/security policy change must verify WSDL/XSD and partner compatibility.
 
-**Câu hỏi tự kiểm tra:** Bạn có ba interceptors `Observation`, `Correlation` và `Security`. Đối tác yêu cầu Header `CorrelationId` được ký, còn response phải được xác minh chữ ký trước khi ứng dụng tin cậy dữ liệu. Bạn sẽ đăng ký ba interceptors theo thứ tự nào? Khi đối tác trả SOAP Fault do sai chữ ký, callback nào có thể được gọi, và callback nào có thể không chạy khi lỗi xảy ra tại TLS handshake? Nêu ít nhất ba test để kiểm chứng và tránh nuốt lỗi.
-
-
-
+**Self-check question:** You have three interceptors: `Observation`, `Correlation`, and `Security`. The partner requires the `CorrelationId` Header to be signed, and responses must pass signature verification before the application trusts the data. In what order will you register the three interceptors? When the partner returns a SOAP Fault due to an invalid signature, which callbacks may execute, and which may not run when an error happens during the TLS handshake? List at least three tests to verify behavior and avoid swallowing errors.

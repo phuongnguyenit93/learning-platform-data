@@ -1,40 +1,40 @@
-# Bảo toàn định danh dạng chuỗi có số 0 đầu
+# Preserving String Identifiers with Leading Zeros
 
-## 1. Số 0 đầu có thể là một phần của định danh
+## 1. Leading Zeros Can Be Part of an Identifier
 
-Trong ứng dụng Java truy cập cơ sở dữ liệu quan hệ bằng **JDBC**, một giá trị trông như số chưa chắc là *số để tính toán*. Mã tài khoản `"0000456789"`, mã bưu chính `"00123"` hay mã hồ sơ `"0007"` có thể là **định danh**: các ký tự và thứ tự của chúng tạo nên danh tính của đối tượng. Vì thế, `"0007"` và `"7"` có thể là hai mã khác nhau theo quy tắc nghiệp vụ, dù cả hai biểu diễn cùng giá trị số học là `7`.
+In a Java application accessing a relational database with **JDBC**, a value that looks like a number is not necessarily a *number for arithmetic*. An account code `"0000456789"`, a postal code `"00123"`, or a case ID `"0007"` can be an **identifier**: its characters and their sequence define the entity's identity. Therefore, `"0007"` and `"7"` may be two distinct codes under business rules, even though both represent the same arithmetic value `7`.
 
-**Nguyên tắc:** Nếu không cần cộng, trừ, nhân, chia hay so sánh theo giá trị số học, và số 0 ở đầu có ý nghĩa, hãy xử lý giá trị đó như **chuỗi từ đầu đến cuối**: đầu vào → Java → tham số JDBC → cột SQL → `ResultSet` → đầu ra.
+**Principle:** If you do not need to add, subtract, multiply, divide, or compare by numeric value, and leading zeros are meaningful, treat that value as a **string end-to-end**: input → Java → JDBC parameter → SQL column → `ResultSet` → output.
 
-Ví dụ, giả sử hệ thống quy định mã tài khoản gồm đúng **10 chữ số ASCII**:
+For example, suppose a system mandates that account codes consist of exactly **10 ASCII digits**:
 
-| Biểu diễn | Giá trị | Đánh giá |
+| Representation | Value | Assessment |
 | --- | --- | --- |
-| Java `String` | `"0000456789"` | Giữ đủ 10 ký tự, đúng định dạng |
-| Java `int` | `456789` | Đã mất bốn số 0 ở đầu |
-| SQL `VARCHAR(10)` | `'0000456789'` | Lưu được nguyên chuỗi |
-| SQL `INTEGER` / `BIGINT` | `456789` | Chỉ lưu giá trị số, không lưu số 0 đầu |
+| Java `String` | `"0000456789"` | Retains all 10 characters, valid format |
+| Java `int` | `456789` | Four leading zeros already lost |
+| SQL `VARCHAR(10)` | `'0000456789'` | Stores the intact string |
+| SQL `INTEGER` / `BIGINT` | `456789` | Stores numeric value only, no leading zeros |
 
-Độ dài **10** trong bài chỉ là một quy tắc ví dụ. Mã thực tế có thể có độ dài khác, chữ cái, dấu gạch ngang hoặc chữ số kiểm tra; hãy lấy quy tắc từ nghiệp vụ, không tự áp đặt tất cả định danh đều là chuỗi chỉ chứa chữ số.
+The length **10** in this lesson is only an illustrative rule. Real codes may have different lengths, letters, hyphens, or check digits; derive the rule from business requirements rather than assuming all identifiers are digit-only strings.
 
-## 2. Chọn đúng kiểu dữ liệu ở từng lớp
+## 2. Choosing the Right Data Type at Each Layer
 
-| Lớp | Nên dùng | Tránh khi cần giữ nguyên số 0 đầu |
+| Layer | Recommended | Avoid When Preserving Leading Zeros |
 | --- | --- | --- |
 | Java/domain model | `String accountCode` | `int`, `long`, `BigInteger`, `BigDecimal` |
-| Cơ sở dữ liệu | `VARCHAR(n)` hoặc kiểu văn bản phù hợp | `INTEGER`, `BIGINT`, `DECIMAL` cho định danh |
-| Ghi qua JDBC | `PreparedStatement.setString(...)` | `setInt(...)`, `setLong(...)` |
-| Đọc qua JDBC | `ResultSet.getString(...)` | `getInt(...)`, `getLong(...)` |
+| Database | `VARCHAR(n)` or appropriate text type | `INTEGER`, `BIGINT`, `DECIMAL` for identifiers |
+| Write via JDBC | `PreparedStatement.setString(...)` | `setInt(...)`, `setLong(...)` |
+| Read via JDBC | `ResultSet.getString(...)` | `getInt(...)`, `getLong(...)` |
 | JSON / API | `{"accountCode": "0000456789"}` | `{"accountCode": 456789}` |
-| Nhập/xuất tệp | Cột được khai báo là **text/string** | Tự động suy kiểu số từ CSV hoặc bảng tính |
+| File import/export | Column declared as **text/string** | Automatic numeric type inference from CSV or spreadsheets |
 
-`VARCHAR(n)` thường thích hợp hơn `CHAR(n)` cho mã có độ dài biến thiên: `CHAR` có thể thêm khoảng trắng đệm, và cách trả về/so sánh khoảng trắng tùy hệ quản trị cơ sở dữ liệu. `VARCHAR` cũng không tự bảo đảm “đúng 10 chữ số”; cần thêm kiểm tra ở ranh giới ứng dụng và, khi phù hợp, ràng buộc tại cơ sở dữ liệu theo cú pháp của hệ quản trị đang dùng.
+`VARCHAR(n)` is usually preferable to `CHAR(n)` for variable-length codes: `CHAR` can append padding spaces, and how trailing spaces are returned or compared depends on the DBMS. `VARCHAR` also does not automatically guarantee "exactly 10 digits"; add validation at the application boundary and, where appropriate, database constraints using the syntax of your DBMS.
 
-> Đổi kiểu lấy dữ liệu sang `getString()` **không cứu được** số 0 đầu nếu dữ liệu đã được lưu trong cột kiểu số. Khi ấy các ký tự số 0 ban đầu đã không còn trong dữ liệu.
+> Switching the read method to `getString()` **cannot rescue** leading zeros if the data was already stored in a numeric column. At that point, the original zero characters are no longer in the data.
 
-## 3. Thiết kế bảng để lưu định danh dạng chuỗi
+## 3. Designing a Table to Store String Identifiers
 
-Với mã tài khoản 10 chữ số, có thể tạo bảng như sau:
+For a 10-digit account code, you can create a table as follows:
 
 ```sql
 CREATE TABLE account_codes (
@@ -43,10 +43,10 @@ CREATE TABLE account_codes (
 );
 ```
 
-Một giá trị hợp lệ có dạng:
+A valid value looks like this:
 
 ```sql
--- Ví dụ minh họa biểu diễn bằng literal SQL.
+-- Example illustrating representation with SQL literals.
 INSERT INTO account_codes (account_code, display_name)
 VALUES ('0000456789', 'Nguyen An');
 
@@ -55,13 +55,13 @@ FROM account_codes
 WHERE account_code = '0000456789';
 ```
 
-Dấu nháy đơn trong SQL thể hiện đây là **chuỗi**. Với dữ liệu đầu vào từ người dùng hoặc ứng dụng, hãy dùng **`PreparedStatement` và tham số `?`** như phần tiếp theo, thay vì ghép trực tiếp giá trị vào câu SQL.
+Single quotes in SQL indicate a **string**. For user or application input, use **`PreparedStatement` and `?` parameters** as shown next, rather than concatenating values directly into SQL statements.
 
-Khóa chính trên `account_code` giúp bảo đảm tính duy nhất và hỗ trợ tìm kiếm theo mã. Trong ví dụ này, `"0000456789"` phải được lưu và tra cứu đúng như vậy. Một chuỗi có độ dài ngắn hơn, chẳng hạn `"456789"`, không tự động trở thành mã 10 chữ số; nếu quy tắc thực tế yêu cầu đúng 10 ký tự, ứng dụng phải từ chối đầu vào đó.
+The primary key on `account_code` enforces uniqueness and supports lookups by code. In this example, `"0000456789"` must be stored and queried verbatim. A shorter string, such as `"456789"`, does not automatically become a 10-digit code; if actual rules require exactly 10 characters, the application must reject that input.
 
-## 4. Ghi và đọc nguyên vẹn qua JDBC
+## 4. Writing and Reading Intact via JDBC
 
-Ví dụ sau dùng `DataSource` để lấy kết nối, `PreparedStatement` để truyền tham số an toàn và `ResultSet.getString` để đọc mã. `DataSource` được cấu hình ở phần hạ tầng của ứng dụng; lớp này chỉ phụ trách thao tác với bảng đã tạo ở trên.
+The following example uses `DataSource` to obtain a connection, `PreparedStatement` to pass parameters safely, and `ResultSet.getString` to read the code. `DataSource` is configured in the application's infrastructure layer; this class only handles operations on the table created above.
 
 ```java
 import java.sql.Connection;
@@ -115,13 +115,13 @@ public final class AccountCodeRepository {
     private static void requireAccountCode(String accountCode) {
         if (accountCode == null || !accountCode.matches("[0-9]{10}")) {
             throw new IllegalArgumentException(
-                    "Mã tài khoản phải gồm đúng 10 chữ số ASCII");
+                    "Account code must consist of exactly 10 ASCII digits");
         }
     }
 }
 ```
 
-Luồng sử dụng:
+Usage flow:
 
 ```java
 String original = "0000456789";
@@ -131,22 +131,22 @@ repository.insert(original, "Nguyen An");
 String restored = repository.findAccountCode(original);
 
 if (!original.equals(restored)) {
-    throw new IllegalStateException("Mã tài khoản đã bị thay đổi");
+    throw new IllegalStateException("Account code was altered");
 }
 ```
 
-Ví dụ gọi `insert` giả định bản ghi chưa tồn tại; gọi lại với cùng khóa chính sẽ phát sinh lỗi trùng khóa. Khi tìm không thấy bản ghi, `findAccountCode` trả về `null`. Ứng dụng thực tế có thể trả về `Optional<String>` hoặc một đối tượng domain để biểu diễn trường hợp không tìm thấy.
+Calling `insert` assumes the record does not yet exist; calling it again with the same primary key will raise a duplicate key error. When no record is found, `findAccountCode` returns `null`. Real-world applications may return `Optional<String>` or a domain object to represent the not-found case.
 
-Các chi tiết cần chú ý:
+Details to note:
 
-1. **`setString(1, accountCode)`** truyền đủ ký tự, kể cả số 0 đầu. Chỉ mục tham số JDBC bắt đầu từ **1**.
-2. **`getString("account_code")`** lấy giá trị cột văn bản dưới dạng chuỗi. Đừng đổi sang `getLong` hoặc `getInt` chỉ vì tất cả ký tự đều là chữ số.
-3. **`try-with-resources`** đóng `ResultSet`, `PreparedStatement` và `Connection` kể cả khi xảy ra `SQLException`. Với connection pool, thao tác `close()` thường trả kết nối về pool theo cách `DataSource` được cấu hình.
-4. **`matches("[0-9]{10}")`** kiểm tra toàn bộ chuỗi gồm đúng 10 chữ số từ `0` đến `9`. Đây là kiểm tra theo **quy tắc ví dụ**, không phải tiêu chuẩn chung cho mọi loại định danh.
+1. **`setString(1, accountCode)`** passes all characters, including leading zeros. JDBC parameter indices start at **1**.
+2. **`getString("account_code")`** retrieves the text column value as a string. Do not switch to `getLong` or `getInt` just because all characters are digits.
+3. **`try-with-resources`** closes `ResultSet`, `PreparedStatement`, and `Connection` even when `SQLException` occurs. With a connection pool, `close()` typically returns the connection to the pool as configured on the `DataSource`.
+4. **`matches("[0-9]{10}")`** verifies the entire string consists of exactly 10 digits from `0` to `9`. This check reflects **the example rule**, not a universal standard for all identifier types.
 
-## 5. Các lỗi làm mất số 0 đầu
+## 5. Mistakes That Strip Leading Zeros
 
-### Chuyển chuỗi sang kiểu số rồi chuyển ngược lại
+### Converting a String to a Numeric Type and Back
 
 ```java
 String input = "0000456789";
@@ -157,23 +157,23 @@ String damaged = Long.toString(numeric);  // "456789"
 System.out.println(input.equals(damaged)); // false
 ```
 
-`Integer.parseInt`, `Long.parseLong` hoặc các kiểu số học khác không giữ định dạng ký tự ban đầu. Với mã dài, chuyển đổi kiểu số còn có thể gây lỗi tràn phạm vi. Cũng không nên định dạng lại bằng `String.format("%010d", numeric)` để “sửa” dữ liệu khi chưa biết quy tắc độ dài: từ số `123` không thể xác định mã gốc là `"123"`, `"0123"` hay `"00123"`.
+`Integer.parseInt`, `Long.parseLong`, or other numeric types do not preserve original character formatting. For long codes, numeric conversion can also cause range overflow errors. Nor should you reformat with `String.format("%010d", numeric)` to "repair" data when length rules are unknown: from the number `123`, you cannot tell whether the original code was `"123"`, `"0123"`, or `"00123"`.
 
-### Chọn cột kiểu số hoặc dùng sai setter
+### Choosing a Numeric Column or the Wrong Setter
 
 ```java
-// Sai khi account_code cần bảo toàn ký tự "0000456789":
+// Wrong when account_code must preserve the characters "0000456789":
 statement.setLong(1, 456789L);
 
-// Đúng với cột account_code VARCHAR(10):
+// Right for an account_code VARCHAR(10) column:
 statement.setString(1, "0000456789");
 ```
 
-Không nên kỳ vọng driver JDBC hoặc cơ sở dữ liệu tự thêm số 0 đầu. Ngay cả khi truyền bằng `setString`, một **cột SQL kiểu số** vẫn có thể ép giá trị thành số và làm mất thông tin định dạng. Phải giữ đúng kiểu ở **cả hai phía**.
+Do not expect the JDBC driver or database to add leading zeros automatically. Even if passed via `setString`, a **numeric SQL column** can still coerce the value into a number and discard formatting. Keep the right type on **both sides**.
 
-### Để hệ thống bên ngoài tự suy kiểu
+### Letting External Systems Infer Types Automatically
 
-Trong JSON, hãy xuất mã dưới dạng chuỗi:
+In JSON, output the code as a string:
 
 ```json
 {
@@ -181,15 +181,15 @@ Trong JSON, hãy xuất mã dưới dạng chuỗi:
 }
 ```
 
-Khi nhập CSV hoặc dữ liệu qua phần mềm bảng tính, việc đặt giá trị trong dấu nháy đôi của CSV **không luôn ngăn** phần mềm tự nhận diện nó là số. Phải khai báo cột nhập là văn bản, kiểm tra dữ liệu sau nhập và bảo toàn chuỗi qua tất cả bước trung gian. Khi xuất dữ liệu cho hệ thống khác, hợp đồng API hoặc định dạng tệp cũng cần quy định rõ **kiểu chuỗi**.
+When importing CSV or loading data in spreadsheet software, enclosing values in CSV double quotes **does not always stop** the software from auto-detecting them as numbers. Explicitly declare imported columns as text, inspect data after import, and preserve strings across every intermediate step. When exporting data to other systems, API contracts or file formats must also specify **string type**.
 
-### Tự ý chỉnh sửa giá trị định danh
+### Modifying Identifier Values Without Authorization
 
-Không tự động gọi `trim()`, thêm số 0, bỏ dấu gạch hay đổi chữ hoa/thường nếu các thao tác đó chưa được quy tắc nghiệp vụ cho phép. Nếu mã chỉ hợp lệ khi gồm 10 chữ số ASCII như ví dụ, hãy **từ chối** chuỗi sai định dạng và yêu cầu sửa đầu vào; âm thầm sửa có thể biến một mã thành mã khác.
+Do not automatically call `trim()`, prepend zeros, remove hyphens, or change case unless those operations are explicitly permitted by business rules. If a code is only valid when it has 10 ASCII digits as in the example, **reject** malformed strings and request corrected input; silently fixing them can turn one code into another.
 
-## 6. So sánh, tìm kiếm và sắp xếp
+## 6. Comparing, Searching, and Sorting
 
-Tra cứu nên so sánh chuỗi với chuỗi:
+Lookups should compare string to string:
 
 ```sql
 SELECT account_code
@@ -197,34 +197,34 @@ FROM account_codes
 WHERE account_code = ?;
 ```
 
-Gắn tham số bằng `setString`. Tránh ép `CAST(account_code AS INTEGER)` hay ép tham số thành số trong điều kiện tra cứu: việc ép kiểu có thể khiến nhiều định danh khác nhau trở nên không phân biệt được, gây lỗi khi mã quá dài và ảnh hưởng khả năng dùng chỉ mục.
+Bind the parameter with `setString`. Avoid casting `CAST(account_code AS INTEGER)` or casting the parameter to a number in the lookup predicate: casting can make distinct identifiers indistinguishable, fail when codes are too long, and hurt index usage.
 
-**Sắp xếp chuỗi** khác sắp xếp số. Với các mã cùng độ dài chỉ gồm chữ số ASCII, thứ tự từ điển thường trùng thứ tự số học (ví dụ `"0002" < "0010"`). Với độ dài khác nhau, `"10"` có thể đứng trước `"2"` khi sắp xếp như chuỗi. Hãy chọn cách sắp xếp theo yêu cầu nghiệp vụ, nhưng không đổi kiểu lưu trữ chỉ để có thứ tự số.
+**String sorting** differs from numeric sorting. For fixed-length codes containing only ASCII digits, lexicographical order usually matches arithmetic order (for instance, `"0002" < "0010"`). With varying lengths, `"10"` can sort before `"2"` when sorted as strings. Choose sorting behavior according to business requirements, but do not change the storage type solely to get numeric sort order.
 
-Với mã có chữ cái hoặc khoảng trắng, cách so sánh còn phụ thuộc **collation** của cơ sở dữ liệu (phân biệt chữ hoa/thường, khoảng trắng cuối, v.v.). Nếu hệ thống yêu cầu so khớp chính xác từng ký tự, hãy xác định rõ quy tắc chuẩn hóa và cấu hình so sánh phù hợp trên hệ quản trị đang dùng. Ví dụ 10 chữ số ASCII ở đây tránh được phần lớn các trường hợp mơ hồ đó.
+For codes with letters or whitespace, comparisons also depend on the database **collation** (case sensitivity, trailing spaces, etc.). If the system requires exact character-by-character matching, specify normalization rules and configure matching comparison settings on your DBMS. The 10-ASCII-digit example here avoids most of those ambiguities.
 
-## 7. Nếu dữ liệu đã bị mất số 0 đầu
+## 7. If Data Has Already Lost Leading Zeros
 
-Giả sử cột `BIGINT` hiện lưu `456789`. Từ dữ liệu này **không thể khôi phục chắc chắn** chuỗi gốc: `"456789"`, `"0456789"` và `"0000456789"` đều có thể tạo ra cùng số đó. Có hai hướng xử lý:
+Suppose a `BIGINT` column currently stores `456789`. From this data alone, **the original string cannot be recovered with certainty**: `"456789"`, `"0456789"`, and `"0000456789"` all yield that same number. There are two paths forward:
 
-- **Có nguồn gốc đáng tin cậy:** đọc lại mã từ bản ghi gốc, hệ thống nguồn hoặc bản sao lưu còn lưu chuỗi đầy đủ; đối chiếu trước khi chuyển sang cột văn bản.
-- **Có quy tắc độ dài cố định được xác nhận:** có thể tạo mã theo quy tắc, chẳng hạn chèn số 0 bên trái đến đúng 10 chữ số, nhưng đây là **quy tắc xây dựng lại**, không phải chứng cứ về chuỗi gốc. Kiểm tra trùng mã, mã ngoại lệ và tác động tới các khóa liên kết trước khi cập nhật.
+- **When a reliable original source exists:** re-read the code from the original record, source system, or backup that still retains the full string; reconcile before migrating to a text column.
+- **When a confirmed fixed-length rule exists:** you can reconstruct codes by rule, such as left-padding zeros to 10 digits, though this is a **reconstruction rule**, not proof of the original string. Check for duplicate codes, exceptions, and impacts on linked keys before updating.
 
-Khi chuyển schema từ cột số sang cột văn bản, chỉ `CAST` giá trị số sang `VARCHAR` thường vẫn cho `"456789"`; việc đổi kiểu đơn thuần không khôi phục số 0 bị mất.
+When migrating a schema from a numeric column to a text column, merely running `CAST` on the numeric value to `VARCHAR` still produces `"456789"`; changing the column type alone does not restore lost zeros.
 
-## 8. Kiểm thử bảo toàn dữ liệu qua toàn bộ hành trình
+## 8. Testing End-to-End Data Preservation
 
-Một bài kiểm tra tích hợp nên ghi mã qua `setString`, đọc lại qua `getString`, rồi so sánh **chính xác chuỗi** bằng `String.equals`. Hãy kiểm tra ít nhất những tình huống sau:
+An integration test should write the code via `setString`, read it back via `getString`, and compare **exact strings** with `String.equals`. Test at least the following cases:
 
-| Đầu vào | Kỳ vọng với quy tắc 10 chữ số của ví dụ |
+| Input | Expectation Under the 10-Digit Example Rule |
 | --- | --- |
-| `"0000456789"` | Hợp lệ; đọc lại đúng `"0000456789"` |
-| `"0000000000"` | Hợp lệ; không biến thành `"0"` |
-| `"456789"` | Bị từ chối do chỉ có 6 chữ số |
-| `"000045678A"` | Bị từ chối do chứa chữ cái |
-| `" 0000456789"` | Bị từ chối do có khoảng trắng |
-| `null` | Bị từ chối trước khi thao tác JDBC |
+| `"0000456789"` | Valid; reads back identically as `"0000456789"` |
+| `"0000000000"` | Valid; does not turn into `"0"` |
+| `"456789"` | Rejected because it has only 6 digits |
+| `"000045678A"` | Rejected because it contains a letter |
+| `" 0000456789"` | Rejected because it contains whitespace |
+| `null` | Rejected before JDBC operations |
 
-Ngoài đường JDBC, cần kiểm tra vòng đi qua API, thông điệp và tệp nhập/xuất nếu ứng dụng có các kênh đó. Đặc biệt, hãy thử với **nhiều số 0 ở đầu**, không chỉ một số 0, vì lỗi chuyển kiểu có thể không lộ rõ với dữ liệu thử không có số 0 đầu.
+Beyond the JDBC path, test round-trips through APIs, messages, and import/export files if the application has those channels. In particular, test with **multiple leading zeros**, not just a single zero, since type conversion bugs may not surface with test data lacking leading zeros.
 
-**Ghi nhớ:** Định danh là một giá trị nhận diện, không phải đại lượng. Với JDBC, sự nhất quán giữa `String` ở Java, `VARCHAR` ở SQL, `PreparedStatement.setString` khi ghi và `ResultSet.getString` khi đọc là nền tảng để giữ nguyên những số 0 đầu; việc xác thực và kiểm thử giúp bảo đảm tính đúng đắn trên toàn bộ hệ thống.
+**Key takeaway:** An identifier is a label for identity, not an arithmetic quantity. With JDBC, consistency across `String` in Java, `VARCHAR` in SQL, `PreparedStatement.setString` on write, and `ResultSet.getString` on read is the foundation for preserving leading zeros; validation and testing ensure correctness throughout the entire system.

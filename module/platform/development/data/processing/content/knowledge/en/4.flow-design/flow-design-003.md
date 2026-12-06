@@ -1,151 +1,151 @@
-# Tách phép biến đổi thuần túy khỏi thao tác có tác dụng phụ
+# Separating Pure Transformations from Side-Effect Operations
 
-> **Thiết kế luồng · DATA_PROCESSING** — Trong một pipeline dữ liệu, các phép chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp cần tạo ra kết quả có thể giải thích và kiểm chứng. Một nguyên tắc thiết kế hiệu quả là **tách logic tính toán dựa trên đầu vào khỏi những thao tác làm thay đổi hoặc phụ thuộc vào thế giới bên ngoài** như đọc database, gọi API, ghi file, phát sự kiện, ghi log hoặc lấy đồng hồ hệ thống. Với Java Collections và Stream API, nguyên tắc này giúp giảm lỗi khi chạy lại và tạo nền tảng vững chắc để mở rộng sang batch, streaming hoặc xử lý phân tán.
+> **Flow Design · DATA_PROCESSING** — In a data pipeline, normalization, filtering, transformation, joining, grouping, and aggregation must produce explainable and verifiable results. An effective design principle is to **separate input-based calculation logic from operations that mutate or depend on the outside world**, such as reading databases, calling APIs, writing files, emitting events, writing logs, or reading the system clock. With Java Collections and the Stream API, this principle reduces rerun bugs and creates a solid foundation for scaling to batch, streaming, or distributed processing.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **phép biến đổi thuần túy** (*pure transformation*) với **tác dụng phụ** (*side effect*) bằng các ví dụ Java cụ thể.
-2. Thiết kế luồng theo mô hình **functional core – imperative shell**: nhận dữ liệu ở ranh giới, tính toán trong lõi, ghi kết quả ở ranh giới.
-3. Viết các hàm chuẩn hóa, kiểm tra, lọc, join và tổng hợp không phụ thuộc trực tiếp vào thời gian thực, mạng, file hay database.
-4. Nhận diện các tác dụng phụ nguy hiểm trong `map`, `filter`, `peek`, `forEach` và các collector tự viết, nhất là khi dùng `parallelStream()`.
-5. Xử lý lỗi, trạng thái, cửa sổ thời gian, retry và idempotency khi đem pipeline sang batch, streaming hoặc xử lý phân tán.
-6. Kiểm chứng kết quả bằng dữ liệu cố định, đẳng thức đối soát và thử nghiệm với đầu vào có thể tái lập.
+1. Distinguish **pure transformations** from **side effects** using concrete Java examples.
+2. Design a flow following the **functional core – imperative shell** pattern: ingest data at the boundary, compute in the core, and write results at the boundary.
+3. Write normalization, validation, filtering, joining, and aggregation functions that do not directly depend on real time, network, files, or databases.
+4. Identify dangerous side effects inside `map`, `filter`, `peek`, `forEach`, and custom collectors, especially when using `parallelStream()`.
+5. Handle errors, state, time windows, retries, and idempotency when taking the pipeline to batch, streaming, or distributed processing.
+6. Verify results using fixed datasets, reconciliation equations, and reproducible-input tests.
 
-## 2. Thế nào là hàm thuần túy?
+## 2. What Is a Pure Function?
 
-Một hàm được coi là **thuần túy** khi, với cùng đầu vào và cùng quy tắc đã cố định, nó **trả về cùng kết quả**, và việc gọi hàm **không tạo ra tác động quan sát được bên ngoài**.
+A function is considered **pure** when, given the same inputs and fixed rules, it **returns the same result**, and calling the function **produces no externally observable effects**.
 
-Hai tính chất này có liên quan:
+These two properties are related:
 
-- **Tính xác định** (*determinism*): cùng dữ liệu đầu vào và ngữ cảnh được đưa vào tường minh thì cho cùng giá trị đầu ra.
-- **Không có tác dụng phụ quan sát được**: không sửa đối tượng dùng chung, không cập nhật database, không gửi message, không ghi file/log, không thay đổi biến toàn cục.
+- **Determinism:** the same input data and explicitly passed context yield the same output value.
+- **No observable side effects:** does not mutate shared objects, update databases, send messages, write files/logs, or alter global variables.
 
-Ví dụ:
+Examples:
 
 ```java
-// Thuần túy với đầu vào ổn định và BigDecimal bất biến.
+// Pure given stable inputs and immutable BigDecimal.
 static BigDecimal applyDiscount(BigDecimal amount, BigDecimal discount) {
     return amount.subtract(discount);
 }
 
-// Không thuần túy: làm thay đổi đối tượng dùng chung.
+// Impure: mutates a shared object.
 static void addRevenue(Map<String, BigDecimal> totals,
                        String region, BigDecimal amount) {
     totals.merge(region, amount, BigDecimal::add);
 }
 
-// Không xác định nếu chỉ nhìn vào tham số: ngày phụ thuộc đồng hồ máy.
+// Non-deterministic based solely on parameters: date depends on system clock.
 static LocalDate reportDay() {
     return LocalDate.now();
 }
 ```
 
-Hàm `applyDiscount` có thể gọi lại với cùng hai `BigDecimal` để nhận cùng giá trị; nó không sửa các đối tượng đầu vào. Hàm `addRevenue` sửa `totals` mà caller có thể đang sử dụng. Hàm `reportDay` đọc thời gian bên ngoài: cùng một lời gọi có thể trả hai ngày khác nhau.
+`applyDiscount` can be called again with the same two `BigDecimal` values and return the exact same value; it does not modify its input objects. `addRevenue` mutates `totals`, which the caller may still be using. `reportDay` reads external time: the same call can return two different dates.
 
-Một cách sửa hàm phụ thuộc đồng hồ là **truyền thời điểm vào như dữ liệu**:
+One way to fix a clock-dependent function is to **pass the point in time as data**:
 
 ```java
 static LocalDate reportDay(Instant now, ZoneId zone) {
     return now.atZone(zone).toLocalDate();
 }
 
-// Đồng hồ được đọc ở ranh giới bên ngoài:
+// The clock is read at the outer boundary:
 Instant capturedNow = Instant.now();
 LocalDate day = reportDay(capturedNow, ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Ở đây, `Instant.now()` vẫn là thao tác phụ thuộc bên ngoài, nhưng nó xuất hiện tại ranh giới có thể kiểm soát; logic tính ngày có thể kiểm thử bằng một `Instant` cố định.
+Here, `Instant.now()` is still an externally dependent operation, yet it occurs at a controllable boundary; the date calculation logic can be tested with a fixed `Instant`.
 
-### Không nên hiểu “thuần túy” theo nghĩa cấm mọi biến cục bộ
+### Do Not Interpret "Pure" as Forbidding All Local Variables
 
-Một hàm có thể tạo `ArrayList` hoặc `HashMap` mới, thêm phần tử vào cấu trúc cục bộ rồi trả kết quả mà **vẫn có tính thuần túy ở giao diện** nếu mọi trạng thái đó không bị chia sẻ, không làm thay đổi tham số, không rò rỉ đối tượng mutable có thể khiến kết quả thay đổi về sau. Chẳng hạn, collector trong Stream API thường dùng bộ tích lũy nội bộ; đây là cách triển khai, không nhất thiết là tác dụng phụ đối với bên ngoài.
+A function can allocate a new `ArrayList` or `HashMap`, populate the local structure, and return a result while **remaining pure at its interface** if none of that state is shared, parameters are not modified, and no mutable object leaks in a way that could later alter results. For example, Stream API collectors routinely use internal accumulators; that is an implementation detail, not necessarily an external side effect.
 
-Ngược lại, một hàm chỉ gồm một dòng `map(...)` vẫn có thể không thuần túy nếu lambda bên trong ghi log, dùng biến dùng chung hoặc gọi dịch vụ mạng.
+Conversely, a function consisting of a single `map(...)` line can still be impure if its lambda logs, reads/writes shared variables, or invokes a network service.
 
-| Biểu thức/thao tác | Thuần túy trong điều kiện nào? | Vì sao cần chú ý? |
+| Expression / Operation | Under What Condition Is It Pure? | Why Care? |
 |---|---|---|
-| `s -> s.strip().toUpperCase(Locale.ROOT)` | `s` không `null`, quy tắc `Locale` cố định | Cùng đầu vào tạo cùng chuỗi |
-| `o -> o.amount().multiply(rate)` | `rate` là giá trị được đưa vào, `o` bất biến | Không đọc cấu hình thay đổi ngầm |
-| `o -> repository.find(o.customerId())` | Thường **không** | Gọi I/O, trạng thái database có thể thay đổi |
-| `o -> cache.get(o.customerId())` | Chỉ khi cache là snapshot bất biến được coi là đầu vào | Cache mutable có thể đổi giữa hai lần gọi |
-| `o -> { counter++; return o; }` | **Không** | Sửa biến bên ngoài hoặc tạo race nếu song song |
-| `o -> { log.info("{}", o); return o; }` | **Không** | Ghi log là tác dụng phụ |
-| `o -> new Order(o.id(), o.amount())` | Có, nếu các trường và quy tắc tạo không có state ngầm | Tạo đối tượng kết quả mới không tự là side effect |
+| `s -> s.strip().toUpperCase(Locale.ROOT)` | `s` is non-null, `Locale` rule is fixed | Same input produces same string |
+| `o -> o.amount().multiply(rate)` | `rate` is passed in as a value, `o` is immutable | Does not read implicitly changing configuration |
+| `o -> repository.find(o.customerId())` | Usually **not pure** | Performs I/O; database state can change |
+| `o -> cache.get(o.customerId())` | Only if cache is an immutable snapshot treated as input | A mutable cache can change between calls |
+| `o -> { counter++; return o; }` | **Not pure** | Mutates an external variable or causes races in parallel |
+| `o -> { log.info("{}", o); return o; }` | **Not pure** | Logging is a side effect |
+| `o -> new Order(o.id(), o.amount())` | Yes, if fields and construction rules have no hidden state | Allocating a new result object is not itself a side effect |
 
-## 3. Vì sao nên tách tính toán khỏi I/O?
+## 3. Why Separate Calculation from I/O?
 
-Hãy xét một chức năng tạo báo cáo doanh thu: ứng dụng nhận đơn hàng từ database, chuẩn hóa trạng thái, lọc đơn `PAID`, ghép khu vực từ dữ liệu khách hàng, gom nhóm theo ngày và khu vực, rồi ghi báo cáo.
+Consider a revenue-reporting feature: the application loads orders from a database, normalizes statuses, filters `PAID` orders, joins region from customer data, groups by day and region, and writes a report.
 
-Nếu logic tính toán vừa đọc database vừa ghi báo cáo ngay trong lambda, cùng một phép tính có thể bị ảnh hưởng bởi lỗi mạng, một bản ghi tham chiếu đổi giữa chừng, số lần retry hoặc thứ tự các thread. Khi đó rất khó xác định việc chạy lại có tạo ra **cùng kết quả** hay ghi trùng.
+If calculation logic both queries the database and writes report rows inside lambdas, the same calculation can be affected by network errors, a reference record changing mid-run, retry counts, or thread ordering. It becomes very hard to determine whether a rerun will produce **the same result** or duplicate writes.
 
-Cách tổ chức dễ kiểm soát hơn:
+A more controllable structure:
 
 ```mermaid
 flowchart LR
-    S[("Nguồn: file, DB, sự kiện")] --> A["Ranh giới nhận dữ liệu<br/>đọc + snapshot + metadata"]
-    A --> V["Lõi thuần túy<br/>chuẩn hóa + validate"]
-    V --> F["Lõi thuần túy<br/>lọc + biến đổi"]
-    F --> J["Lõi thuần túy<br/>join trên snapshot"]
-    J --> G["Lõi thuần túy<br/>gom nhóm + tổng hợp"]
-    G --> C["Kết quả + lý do loại<br/>+ thông tin đối soát"]
-    C --> W["Ranh giới ghi<br/>DB, file, topic, báo cáo"]
-    V --> E["Danh sách lỗi có mã"]
+    S[("Sources: file, DB, events")] --> A["Ingestion boundary<br/>read + snapshot + metadata"]
+    A --> V["Pure core<br/>normalize + validate"]
+    V --> F["Pure core<br/>filter + transform"]
+    F --> J["Pure core<br/>join on snapshot"]
+    J --> G["Pure core<br/>group + aggregate"]
+    G --> C["Results + rejection reasons<br/>+ reconciliation info"]
+    C --> W["Write boundary<br/>DB, file, topic, report"]
+    V --> E["Error list with codes"]
     E --> W
 ```
 
-Mô hình này thường được gọi là **functional core – imperative shell**:
+This pattern is commonly called **functional core – imperative shell**:
 
-- **Lõi thuần túy (functional core):** các hàm nhận dữ liệu cùng chính sách, trả dữ liệu mới; không tự đi tìm nguồn hay thực hiện ghi kết quả.
-- **Vỏ thực thi (imperative shell):** nhận sự kiện, truy vấn database, đọc cấu hình, giữ transaction, truy xuất thời gian, gọi API, ghi kết quả, phát thông báo và xử lý việc chạy lại.
+- **Functional core:** functions that take data plus explicit policy and return new data; they do not fetch sources or write outputs themselves.
+- **Imperative shell:** receives events, queries databases, loads configs, manages transactions, reads clocks, calls APIs, writes outputs, emits notifications, and orchestrates reruns.
 
-Tách ranh giới không có nghĩa bỏ hẳn tác dụng phụ; không có bước đọc/ghi thì một pipeline thực tế không tạo ra báo cáo có ích. Mục tiêu là **đặt tác dụng phụ ở vị trí rõ ràng**, giảm số điểm phụ thuộc bên ngoài và bảo đảm phần tính toán có thể chạy với dữ liệu mẫu trong bộ nhớ.
+Separating boundaries does not mean eliminating side effects; without read/write steps, a real pipeline cannot produce useful reports. The goal is to **place side effects at explicit boundaries**, reduce external dependency points, and ensure calculation logic can run against in-memory sample data.
 
-## 4. Những tác dụng phụ thường gặp trong pipeline
+## 4. Common Side Effects in Pipelines
 
-| Tác dụng phụ | Ví dụ | Nguy cơ trong pipeline | Nơi nên đặt |
+| Side Effect | Example | Risk in Pipeline | Where to Place It |
 |---|---|---|---|
-| Đọc nguồn ngoài | JDBC, HTTP, file, message broker | Dữ liệu thay đổi giữa các lần đọc; timeout | Adapter đọc dữ liệu ở ranh giới |
-| Ghi hệ thống ngoài | `INSERT`, upload file, gửi event | Ghi trùng nếu retry; ghi một phần nếu lỗi | Adapter ghi, transaction/idempotent sink |
-| Ghi log/metric | `logger.info(...)`, tăng counter | Thứ tự/số lần gọi bị ảnh hưởng bởi lazy execution và retry | Ghi nhận tại bước điều phối hoặc từ kết quả có số liệu |
-| Đọc đồng hồ | `Instant.now()` | Không thể tái lập cách chọn ngày/cửa sổ | Ghi thời điểm một lần ở ranh giới và truyền vào |
-| Sinh giá trị ngẫu nhiên | `UUID.randomUUID()`, `Math.random()` | Retry tạo ID khác, khó chống trùng | Sinh/nhận ID tại ranh giới, truyền như đầu vào |
-| Sửa dữ liệu dùng chung | `sharedMap.merge(...)` trong `map` | Race condition, kết quả không ổn định | Tạo accumulator cục bộ/collector phù hợp |
-| Đọc cấu hình thay đổi | `System.getenv(...)`, feature flag động | Cùng bản ghi nhưng quy tắc khác nhau giữa lần chạy | Chụp cấu hình/version thành tham số của lần chạy |
-| Gọi dịch vụ bên ngoài khi join | Một HTTP request trên mỗi dòng | N+1 requests, rate limit, kết quả không nhất quán | Lấy snapshot tham chiếu hoặc enrich qua adapter có kiểm soát |
+| Reading external sources | JDBC, HTTP, file, message broker | Data changes between reads; timeouts | Read adapter at boundary |
+| Writing external systems | `INSERT`, file upload, emit event | Duplicate writes on retry; partial writes on error | Write adapter, transactional/idempotent sink |
+| Logging / metrics | `logger.info(...)`, increment counter | Call order/count distorted by lazy execution and retries | Record in orchestration layer or derive from result metrics |
+| Reading the clock | `Instant.now()` | Cannot reproduce day/window selection | Capture timestamp once at boundary and pass in |
+| Generating random values | `UUID.randomUUID()`, `Math.random()` | Retries generate different IDs, breaking deduplication | Generate/receive IDs at boundary, pass as input |
+| Mutating shared data | `sharedMap.merge(...)` inside `map` | Race conditions, unstable results | Use local accumulators / proper collectors |
+| Reading dynamic config | `System.getenv(...)`, dynamic feature flags | Same record evaluated under different rules across runs | Snapshot config/version as run parameter |
+| External calls during join | One HTTP request per row | N+1 requests, rate limits, inconsistent results | Capture reference snapshot or enrich via controlled adapter |
 
-Một số tác dụng phụ là cần thiết, như ghi log lỗi hoặc phát sự kiện sau xử lý. Điều quan trọng là hàm lõi trả **kết quả đủ thông tin** để lớp ngoài thực hiện các thao tác đó theo chính sách thống nhất.
+Some side effects are necessary, such as logging errors or emitting downstream events after processing. What matters is that core functions return **results containing enough information** for the outer layer to execute those actions under a unified policy.
 
-## 5. Thiết kế hợp đồng dữ liệu cho một ví dụ
+## 5. Designing Data Contracts for an Example
 
-Bài toán: tính **số đơn và doanh thu đã thanh toán theo ngày, khu vực**. Dữ liệu nguồn gồm mã đơn, mã khách, số tiền dạng chuỗi, trạng thái và ngày. Bảng tham chiếu cho biết khu vực của từng khách hàng.
+Problem: calculate **paid order count and revenue by day and region**. Source data consists of order ID, customer ID, string amount, status, and date. A reference table provides each customer's region.
 
-Để tập trung vào việc tách tác dụng phụ, ví dụ dùng một tập đầu vào bất biến, một bảng khách hàng bất biến và các quy tắc:
+To focus on isolating side effects, the example uses an immutable input collection, an immutable customer map, and explicit rules:
 
-1. Chuẩn hóa mã đơn, mã khách và trạng thái bằng `strip()` và `toUpperCase(Locale.ROOT)`.
-2. Ngày có định dạng ISO `yyyy-MM-dd`; tiền là số VND nguyên, dương, được biểu diễn bằng `BigDecimal`.
-3. Kiểm tra kiểu và miền hợp lệ trước khi lọc. Bản ghi sai trở thành **kết quả từ chối có mã lý do**, không bị lặng lẽ bỏ đi.
-4. Chỉ giữ đơn `PAID`; đơn `CANCELLED` hợp lệ bị lọc vì nghiệp vụ, không phải lỗi dữ liệu.
-5. Dùng **inner join** theo `customerId`, yêu cầu mỗi khách chỉ có một khu vực trong snapshot; bản ghi thiếu tham chiếu được đếm riêng.
-6. Gom nhóm theo `(day, region)` và cộng doanh thu; `orderId` được giả định duy nhất trong tập mẫu. Dữ liệu thực cần chính sách khử trùng/phiên bản riêng.
+1. Normalize order ID, customer ID, and status via `strip()` and `toUpperCase(Locale.ROOT)`.
+2. Dates are ISO `yyyy-MM-dd`; amounts are positive integer VND values represented as `BigDecimal`.
+3. Validate types and valid domains before filtering. Invalid records become **rejected results with reason codes** rather than being silently dropped.
+4. Keep only `PAID` orders; valid `CANCELLED` orders are filtered out by business rules, not treated as data errors.
+5. Use an **inner join** on `customerId`, requiring each customer to have one region in the snapshot; records missing a reference are counted separately.
+6. Group by `(day, region)` and sum revenue; `orderId` is assumed unique in this sample set. Real data requires dedicated deduplication/versioning policies.
 
-Các kiểu bản ghi:
+Record types:
 
-| Loại | Trường tiêu biểu | Nhiệm vụ |
+| Type | Key Fields | Role |
 |---|---|---|
-| `RawOrder` | `orderId, customerId, amountText, statusText, dayText` | Đại diện dữ liệu chưa xác minh |
-| `CleanOrder` | `orderId, customerId, amount, status, day` | Chỉ đại diện bản ghi sau chuẩn hóa và kiểm tra |
-| `Sale` | `day, region, amount` | Bản ghi đã ghép thông tin khu vực |
-| `GroupKey` | `day, region` | Khóa của phép tổng hợp |
-| `Totals` | `count, revenue` | Giá trị tổng hợp |
-| `Report` | Các bộ đếm, danh sách lỗi và nhóm tổng | Kết quả tính toán cùng bằng chứng đối soát |
+| `RawOrder` | `orderId, customerId, amountText, statusText, dayText` | Represents unverified input data |
+| `CleanOrder` | `orderId, customerId, amount, status, day` | Represents only normalized and validated records |
+| `Sale` | `day, region, amount` | Record enriched with region |
+| `GroupKey` | `day, region` | Aggregation key |
+| `Totals` | `count, revenue` | Aggregated value |
+| `Report` | Counters, error list, and group totals | Calculation output with reconciliation evidence |
 
-Định nghĩa đầu ra phải chính xác: **doanh thu là tổng tiền của đơn `PAID` hợp lệ và ghép được với khu vực trong snapshot tham chiếu**. Nếu nghiệp vụ yêu cầu giữ đơn thiếu khu vực vào nhóm `UNKNOWN`, phải thay đổi hợp đồng, ví dụ và số liệu đối soát tương ứng.
+Output definitions must be exact: **revenue is the sum of amounts from valid `PAID` orders that matched a region in the reference snapshot**. If business rules require keeping orders without a region in an `UNKNOWN` group, update the contract, example, and reconciliation figures accordingly.
 
-## 6. Thực hành Java 17: lõi tính toán không tự đọc/ghi
+## 6. Java 17 Practice: Calculation Core Without Direct I/O
 
-Ví dụ dưới đây chạy độc lập với Java 17+. Dữ liệu mẫu được chuẩn bị trong `main`. Các hàm `parse`, `enrich`, `summarize` và `calculate` tính toán theo tham số. Việc in kết quả nằm riêng trong `publish` để chỉ ra ranh giới tác dụng phụ.
+The example below runs standalone on Java 17+. Sample data is prepared in `main`. `parse`, `enrich`, `summarize`, and `calculate` compute solely from their parameters. Printing results lives separately in `publish` to highlight the side-effect boundary.
 
 ```java
 import java.math.BigDecimal;
@@ -171,7 +171,7 @@ public class PureFlowDemo {
     record Accepted(CleanOrder order) implements ParseResult {}
     record Rejected(String orderId, String reason) implements ParseResult {}
 
-    // Report là giá trị kết quả; không đưa các collection mutable ra ngoài.
+    // Report is a value result; do not expose mutable collections outside.
     record Report(
         int received, int valid, int paid, int included,
         List<Rejected> rejected,
@@ -185,14 +185,14 @@ public class PureFlowDemo {
         }
     }
 
-    // Lõi: chuẩn hóa tường minh, không dùng Locale mặc định của máy.
+    // Core: explicit normalization without relying on machine default Locale.
     static String normalize(String value) {
         return value == null
             ? null
             : value.strip().toUpperCase(Locale.ROOT);
     }
 
-    // Lõi: phân tích dữ liệu và trả lỗi dưới dạng giá trị.
+    // Core: parse data and return errors as data values.
     static ParseResult parse(RawOrder raw) {
         if (raw == null) return new Rejected("?", "NULL_RECORD");
 
@@ -209,7 +209,7 @@ public class PureFlowDemo {
         if (raw.amountText() == null)
             return new Rejected(id, "MISSING_AMOUNT");
 
-        // Hợp đồng demo: VND nguyên dương, không chứa dấu phân cách.
+        // Demo contract: positive integer VND without separators.
         String amountText = raw.amountText().strip();
         if (!amountText.matches("[0-9]+"))
             return new Rejected(id, "INVALID_AMOUNT");
@@ -230,7 +230,7 @@ public class PureFlowDemo {
         }
     }
 
-    // Lõi: join với snapshot bất biến được truyền vào như tham số.
+    // Core: join against immutable snapshot passed as parameter.
     static Optional<Sale> enrich(
         CleanOrder order, Map<String, String> regionByCustomer
     ) {
@@ -239,7 +239,7 @@ public class PureFlowDemo {
         ).map(region -> new Sale(order.day(), region, order.amount()));
     }
 
-    // Lõi: Collector tạo state cục bộ, không sửa Map dùng chung bên ngoài.
+    // Core: Collector builds local state, never mutating external shared Maps.
     static Map<GroupKey, Totals> summarize(List<Sale> sales) {
         return sales.stream().collect(
             Collectors.groupingBy(
@@ -255,7 +255,7 @@ public class PureFlowDemo {
         );
     }
 
-    // Lõi điều phối: các cấu trúc trung gian không thoát ra dưới dạng mutable.
+    // Core orchestrator: intermediate structures never escape as mutable.
     static Report calculate(
         List<RawOrder> source,
         Map<String, String> regionByCustomer
@@ -292,7 +292,7 @@ public class PureFlowDemo {
             rejected, unmatched, summarize(joined));
     }
 
-    // Ranh giới có tác dụng phụ: xuất dữ liệu, log hoặc ghi DB có thể thay ở đây.
+    // Side-effect boundary: console output, logs, or DB writes can be swapped here.
     static void publish(Report result) {
         System.out.printf(
             "input=%d valid=%d invalid=%d paid=%d joined=%d unmatched=%d groups=%d%n",
@@ -323,7 +323,7 @@ public class PureFlowDemo {
     }
 
     public static void main(String[] args) {
-        // Ranh giới vào: thay bằng adapter JDBC, CSV hoặc message source khi cần.
+        // Input boundary: replace with JDBC, CSV, or message source adapter as needed.
         List<RawOrder> snapshot = List.of(
             new RawOrder("O-101", " C01 ", "120000", " paid ", "2026-11-01"),
             new RawOrder("O-102", "C02", "80000", "PAID", "2026-11-01"),
@@ -338,12 +338,12 @@ public class PureFlowDemo {
         );
 
         Report result = calculate(snapshot, regions);
-        publish(result);  // Tác dụng phụ chỉ ở ranh giới xuất.
+        publish(result);  // Side effects confined to the output boundary.
     }
 }
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 input=6 valid=5 invalid=1 paid=4 joined=3 unmatched=1 groups=2
@@ -353,7 +353,7 @@ REJECT O-105: INVALID_AMOUNT
 UNMATCHED O-104
 ```
 
-Đối soát số lượng:
+Count reconciliation:
 
 ```text
 input = invalid + valid
@@ -369,24 +369,24 @@ SUM(report.count) = joined = 3
 SUM(report.revenue) = 150000 + 80000 = 230000
 ```
 
-Bốn đơn `PAID` hợp lệ trước join có tổng tiền `275000`; chênh lệch `45000` là đơn `O-104` thiếu khách hàng tham chiếu. Lõi trả cả `unmatchedOrderIds` để lớp ngoài ghi lại và xử lý tiếp; nếu chỉ trả `Map<GroupKey, Totals>`, nguyên nhân chênh lệch có thể khó truy tìm.
+The four valid `PAID` orders before joining total `275000`; the `45000` difference is order `O-104` missing a reference customer. The core also returns `unmatchedOrderIds` so the outer layer can record and handle it; returning only `Map<GroupKey, Totals>` would make the cause of the discrepancy hard to trace.
 
-### Điều gì làm ví dụ có tính thuần túy?
+### What Makes This Example Pure?
 
-- `normalize` và `parse` nhận giá trị đầu vào, trả kết quả mới, không ghi log hay sửa bản ghi gốc.
-- `enrich` đọc bảng `regionByCustomer` đã được đóng băng trong `Map.of(...)`; cùng `CleanOrder` và cùng bảng tham chiếu sẽ cho cùng kết quả.
-- `summarize` tạo bảng nhóm mới; việc collector dùng bộ tích lũy nội bộ không khiến phương thức sửa dữ liệu mà caller sở hữu.
-- `calculate` chỉ điều phối các phép biến đổi; `Report` sao chép danh sách/bảng kết quả sang cấu trúc không thể sửa qua API của nó.
-- `publish` có tác dụng phụ rõ ràng. Nếu muốn ghi database thay vì in console, thay adapter ở lớp ngoài mà không cần sửa lại hàm `parse` hoặc `summarize`.
+- `normalize` and `parse` take input values, return new results, and neither log nor mutate original records.
+- `enrich` reads `regionByCustomer` frozen in `Map.of(...)`; the same `CleanOrder` and reference map yield the same result.
+- `summarize` produces a new map of groups; the collector's internal accumulator does not mutate caller-owned data.
+- `calculate` merely orchestrates transformations; `Report` copies result lists/maps into unmodifiable structures through its API.
+- `publish` holds explicit side effects. To write to a database instead of printing to the console, swap the outer adapter without modifying `parse` or `summarize`.
 
-**Phạm vi bảo đảm:** hàm `calculate` chỉ được xem là thuần túy khi đầu vào không bị sửa trong lúc tính. `List.of` và `Map.of` ở ví dụ giúp bảo đảm điều đó. Với `List`/`Map` mutable từ thư viện khác, adapter đọc nên tạo **snapshot bất biến** hoặc bảo đảm quyền sở hữu độc quyền trước khi gọi lõi. `Report` có `record` chứa các kiểu bất biến (`BigDecimal`, `LocalDate`, `String`), nên sao chép `Map`/`List` là đủ cho trường hợp mẫu; nếu phần tử bên trong mutable, cần biện pháp sao chép thích hợp.
+**Scope of guarantee:** `calculate` is pure only as long as inputs are not mutated during computation. `List.of` and `Map.of` enforce this in the example. With mutable `List`/`Map` from other libraries, the read adapter should create an **immutable snapshot** or guarantee exclusive ownership before calling the core. `Report` contains immutable element types (`BigDecimal`, `LocalDate`, `String`), so copying the `Map`/`List` suffices for the sample; if elements inside were mutable, appropriate deep copying would be required.
 
-## 7. Chuyển một pipeline có tác dụng phụ vào đúng ranh giới
+## 7. Moving a Side-Effect-Heavy Pipeline to Proper Boundaries
 
-Xét một cách viết có vấn đề:
+Consider a problematic implementation:
 
 ```java
-// Minh họa phản ví dụ. Không dùng trong production.
+// Anti-pattern illustration. Do not use in production.
 List<Order> orders = repository.findAll().stream()
     .filter(o -> {
         metrics.increment("seen");
@@ -400,35 +400,35 @@ List<Order> orders = repository.findAll().stream()
     .toList();
 ```
 
-Vấn đề không chỉ là code dài:
+The problem is not just code length:
 
-- `filter` có thao tác đếm metric; nếu stream không chạy terminal operation, metric chưa tăng. Nếu pipeline được chạy lại, metric có thể tăng lần nữa.
-- Mỗi `map` thực hiện I/O; lỗi mạng của một khách có thể khiến cả pipeline dừng, hoặc làm kết quả không nhất quán nếu thông tin khách thay đổi giữa các lần gọi.
-- `auditRepository.save` nằm trong lambda, gây tác dụng phụ trong quá trình biến đổi; khi retry hoặc xử lý song song, thứ tự và số lần ghi khó kiểm soát.
-- `findAll` có thể nạp quá nhiều dữ liệu; logic báo cáo bị ràng buộc với nguồn và phương thức đọc.
-- Đơn vị kiểm thử phải dựng repository, API và audit sink ngay cả khi chỉ muốn thử phép lọc.
+- `filter` increments a metric; if the stream never runs a terminal operation, the metric never increments. If the pipeline is rerun, the metric increments again.
+- Each `map` performs I/O; a network error on one customer can abort the entire pipeline or produce inconsistent results if customer info changes mid-run.
+- `auditRepository.save` sits inside a lambda, causing side effects mid-transformation; on retries or parallel execution, write ordering and counts are hard to control.
+- `findAll` can load too much data; reporting logic is tightly coupled to the source and fetch mechanism.
+- Unit tests must stand up repositories, APIs, and audit sinks even when testing only filtering logic.
 
-Cách tách dễ kiểm soát hơn:
+A more controllable separation:
 
 ```text
-Application service / Adapter (có I/O)
-    1. Đọc snapshot đơn hàng và dữ liệu khách hàng
-    2. Ghi sourceVersion, contractVersion, thời điểm chạy
-    3. Gọi calculate(snapshot, referenceSnapshot) [lõi thuần túy]
-    4. Kiểm tra số liệu và chính sách công bố
-    5. Ghi báo cáo + dòng lỗi theo khóa/phiên bản xác định
-    6. Ghi metrics/log và đánh dấu công việc hoàn tất
+Application service / Adapter (with I/O)
+    1. Read order snapshot and customer reference data
+    2. Record sourceVersion, contractVersion, run timestamp
+    3. Call calculate(snapshot, referenceSnapshot) [pure core]
+    4. Validate metrics and publication policy
+    5. Write report + error rows by deterministic key/version
+    6. Record metrics/logs and mark job complete
 ```
 
-Có thể thiết kế lớp nhận dữ liệu từ JDBC, S3, API hoặc Kafka để trả một dạng `BatchInput` chứa `records`, `referenceSnapshot` và `metadata`. Lõi nhận một đối tượng này hoặc các trường tương ứng làm **đầu vào tường minh**, không gọi trực tiếp các adapter.
+You can design an ingestion layer for JDBC, S3, API, or Kafka that returns a `BatchInput` containing `records`, `referenceSnapshot`, and `metadata`. The core accepts that object or its fields as **explicit inputs**, never calling adapters directly.
 
-Trong ứng dụng thật, toàn bộ các bước 1–6 không tự động là một transaction. Cần quy định rõ điều kiện “đã xử lý xong”, cách ghi lại nếu thất bại và chiến lược đối soát khi một hệ thống đã được cập nhật nhưng hệ thống khác chưa nhận kết quả.
+In a real application, steps 1–6 do not automatically form a single transaction. You must explicitly define the "completed" condition, rerun behavior on failure, and reconciliation strategy when one system is updated while another has not yet received results.
 
-## 8. Stream API: lambda và tác dụng phụ
+## 8. Stream API: Lambdas and Side Effects
 
-### 8.1. `map`, `filter` và `flatMap` nên mô tả dữ liệu, không điều khiển I/O
+### 8.1. `map`, `filter`, and `flatMap` Should Describe Data, Not Control I/O
 
-Các toán tử như `map`, `filter`, `flatMap`, `sorted` và `groupingBy` có thể diễn đạt logic rõ ràng nếu lambda không phụ thuộc vào trạng thái dùng chung. Một ví dụ tốt:
+Operators like `map`, `filter`, `flatMap`, `sorted`, and `groupingBy` express logic cleanly when lambdas do not depend on shared state. A good example:
 
 ```java
 List<String> normalized = source.stream()
@@ -439,70 +439,70 @@ List<String> normalized = source.stream()
     .toList();
 ```
 
-Ngược lại, cách dùng biến ngoài để thu thập kết quả có rủi ro:
+Conversely, mutating an external variable to collect results is risky:
 
 ```java
-// Phản ví dụ: mutate một List chung bên trong pipeline.
+// Anti-pattern: mutating a shared List inside a pipeline.
 List<String> bad = new ArrayList<>();
 source.parallelStream()
     .filter(Objects::nonNull)
-    .forEach(value -> bad.add(value.strip())); // race và hành vi không ổn định
+    .forEach(value -> bad.add(value.strip())); // race and unstable behavior
 ```
 
-`ArrayList` không an toàn cho nhiều thread cùng ghi. Kể cả thay bằng collection đồng bộ, code vẫn dựa vào tác dụng phụ và thứ tự thực thi, dễ phát sinh vấn đề hiệu năng. Nếu mục tiêu là tạo danh sách, dùng `map(...).toList()` hoặc `collect(...)` phù hợp.
+`ArrayList` is not safe for concurrent writes from multiple threads. Even with a synchronized collection, the code still relies on side effects and execution order, inviting performance issues. When the goal is building a list, use `map(...).toList()` or an appropriate `collect(...)`.
 
-### 8.2. `peek` không phải nơi đặt nghiệp vụ
+### 8.2. `peek` Is Not Where Business Logic Belongs
 
-`peek` thường được dùng để quan sát/debug, nhưng Stream API **lazy** và một số tối ưu có thể khiến số lần gọi `peek` không đúng kỳ vọng của người dùng nếu terminal operation không cần duyệt phần tử. Ví dụ:
+`peek` is typically used for observation/debugging, but the Stream API is **lazy** and optimizations can cause `peek` invocation counts to deviate from user expectations if the terminal operation does not need to traverse elements. For example:
 
 ```java
-// Phản ví dụ: không dùng peek để ghi audit, trừ tiền hoặc tăng counter.
+// Anti-pattern: do not use peek to write audits, debit money, or increment counters.
 long count = source.stream()
     .peek(order -> auditRepository.save(order.id()))
     .count();
 ```
 
-Không thể coi việc gọi `peek` là hợp đồng rằng mọi bản ghi chắc chắn đã được ghi audit. Việc hoàn thành tác dụng phụ phải được thực hiện riêng trong lớp điều phối và có cơ chế theo dõi thành công/thất bại.
+Calling `peek` cannot serve as a contract that every record was reliably audited. Executing side effects must live separately in the orchestration layer with explicit success/failure tracking.
 
-### 8.3. `forEach` là terminal operation, có thể có tác dụng phụ
+### 8.3. `forEach` Is a Terminal Operation That Can Have Side Effects
 
-`forEach` phù hợp khi ý định thực sự là thực hiện một thao tác, như in kết quả trong `publish`. Tuy nhiên, thứ tự `forEach` trên parallel stream không được bảo đảm; `forEachOrdered` duy trì encounter order khi có, nhưng có thể giảm lợi ích song song và vẫn không cung cấp transaction hay retry an toàn.
+`forEach` fits when the explicit intent is performing an action, such as printing results in `publish`. However, `forEach` order on a parallel stream is not guaranteed; `forEachOrdered` preserves encounter order when defined, yet reduces parallelism benefits and still does not provide transactions or safe retries.
 
-Nếu chỉ muốn **xây dựng kết quả mới**, ưu tiên `map`, `filter`, `reduce`, `collect` để diễn đạt dữ liệu. Nếu cần **ghi ra ngoài**, gom kết quả hoặc xây dựng command để lớp ngoài điều phối quá trình ghi với chính sách thành công rõ ràng.
+If you only want to **build a new result**, prefer `map`, `filter`, `reduce`, and `collect` to express data transformations. If you need to **write externally**, gather results or build commands so the outer layer coordinates writes under clear completion policies.
 
-### 8.4. Collector cần phép kết hợp đúng
+### 8.4. Collectors Need Proper Associative Operations
 
-`reduce(identity, accumulator, combiner)` có thể chạy với nhiều phần dữ liệu. Để kết quả đúng khi chia dữ liệu, `identity` phải là phần tử trung hòa và phép kết hợp phải **có tính kết hợp** (*associative*).
+`reduce(identity, accumulator, combiner)` may run over multiple data partitions. For results to stay accurate when splitting data, `identity` must be a true identity element and the combining operation must be **associative**.
 
-Với báo cáo doanh thu:
+For the revenue report:
 
 - `identity = (0, 0)`;
-- kết hợp `(countA, sumA)` và `(countB, sumB)` bằng phép cộng từng thành phần;
-- `BigDecimal.add` và cộng số đếm theo quy tắc hợp lệ có thể kết hợp theo nhóm; số đếm `long` vẫn cần đánh giá nguy cơ tràn khi quy mô cực lớn.
+- combine `(countA, sumA)` and `(countB, sumB)` by component-wise addition;
+- `BigDecimal.add` and count addition over valid rules are associative across groups; `long` counts still require overflow assessment at massive scale.
 
-Không nên dùng một `Totals` mutable dùng chung làm identity rồi để các thread cùng sửa nó. Ngoài ra, phép trừ hoặc làm tròn ở mỗi bước thường không có tính kết hợp như yêu cầu; muốn tổng hợp phân tán phải thiết kế phép kết hợp và quy tắc làm tròn nhất quán.
+Do not use a shared mutable `Totals` as an identity and mutate it across threads. Moreover, subtraction or per-step rounding is generally not associative; distributed aggregation requires designing consistent combiners and rounding rules.
 
-## 9. Tách tính toán không có nghĩa bỏ qua lỗi
+## 9. Separating Calculation Does Not Mean Ignoring Errors
 
-Trong ví dụ, `parse` không gọi `logger.error` hay gửi dữ liệu vào dead-letter queue. Thay vào đó, nó trả `Accepted` hoặc `Rejected` cùng mã nguyên nhân. Đây là cách xử lý lỗi dưới dạng **giá trị** (*error as data*).
+In the example, `parse` does not call `logger.error` or push records to a dead-letter queue. Instead, it returns `Accepted` or `Rejected` with a reason code. This is **error as data**.
 
-| Kết quả của lõi | Ý nghĩa | Tác động ở lớp ngoài |
+| Core Result | Meaning | Outer Layer Action |
 |---|---|---|
-| `Accepted(CleanOrder)` | Đã chuẩn hóa và kiểm tra hợp lệ | Cho phép đi tới phép lọc/join |
-| `Rejected(orderId, reason)` | Bản ghi thiếu/sai cấu trúc hoặc miền giá trị | Ghi tập lỗi, thống kê theo mã; cho phép sửa rồi xử lý lại |
-| `unmatchedOrderIds` | Bản ghi hợp lệ nhưng thiếu tham chiếu | Tra cứu lại, cách ly hoặc nhóm `UNKNOWN` theo hợp đồng |
-| `Report.totals` | Dữ liệu đã tổng hợp | Kiểm tra bất biến rồi ghi ra sink |
-| Các bộ đếm | Bằng chứng chặng xử lý | Xuất metric, cảnh báo và đối soát |
+| `Accepted(CleanOrder)` | Normalized and validated | Eligible for filtering/joining |
+| `Rejected(orderId, reason)` | Missing/invalid structure or domain | Write error set, count by code; enable fix and reprocess |
+| `unmatchedOrderIds` | Valid record missing reference | Re-lookup, quarantine, or map to `UNKNOWN` per contract |
+| `Report.totals` | Aggregated data | Check invariants then write to sink |
+| Counters | Stage processing evidence | Emit metrics, alerts, and reconcile |
 
-**Không phải lỗi nào cũng nên biến thành `Rejected`**. Việc truyền đến database thất bại, mạng timeout hoặc ổ đĩa đầy là lỗi **vận hành/I/O** của adapter. Lớp ngoài phải quyết định retry có giới hạn, backoff, circuit breaker, dead-letter hay dừng tác vụ. Ngược lại, một số tiền `"abc"` sai định dạng không nên retry vô hạn: cùng đầu vào sẽ tiếp tục sai cho đến khi dữ liệu được sửa.
+**Not every error should become `Rejected`**. Database connection failure, network timeouts, or full disks are **operational/I/O errors** belonging to adapters. The outer layer must decide bounded retries, backoff, circuit breakers, dead-lettering, or halting the job. Conversely, a malformed amount `"abc"` should not be retried indefinitely: the same input will keep failing until corrected.
 
-Khi có nhiều lỗi trong một bản ghi, hợp đồng cần chọn trả **lỗi đầu tiên** hay **danh sách tất cả lỗi**. Mẫu `parse` phía trên trả lỗi đầu tiên để giữ ví dụ ngắn; pipeline sản xuất có thể trả danh sách mã lỗi nếu nghiệp vụ cần đối soát chi tiết.
+When a single record has multiple errors, the contract must choose whether to return the **first error** or a **list of all errors**. The `parse` sample above returns the first error to stay concise; production pipelines can return a list of error codes when detailed reconciliation is required.
 
-## 10. Batch: cùng phép tính, khác lần chạy
+## 10. Batch: Same Calculation, Different Runs
 
-Với **batch**, ứng dụng thường xử lý một tập hữu hạn và công bố kết quả sau khi xử lý xong.
+In **batch**, an application typically processes a bounded dataset and publishes results upon completion.
 
-Giả sử job báo cáo tháng nhận:
+Suppose a monthly reporting job receives:
 
 ```text
 BatchInput {
@@ -515,41 +515,41 @@ BatchInput {
 }
 ```
 
-Lõi tính toán chỉ nhận snapshot và chính sách để tạo báo cáo. Khi job thất bại trước lúc ghi báo cáo, có thể tính lại cùng `BatchInput` và kỳ vọng **cùng giá trị**. Tuy vậy, điều này chỉ đúng nếu snapshot thực sự được giữ cố định và không có quy tắc phụ thuộc biến bên ngoài.
+The calculation core receives only snapshots and policies to produce a report. When the job fails before writing the report, it can recompute over the same `BatchInput` and expect **the same values**. However, this holds only if snapshots are genuinely immutable and no rule depends on external mutable state.
 
-**Ghi đầu ra vẫn là tác dụng phụ**:
+**Writing output remains a side effect:**
 
-- Nếu ghi báo cáo bằng `INSERT` mỗi lần, chạy lại có thể tạo hai dòng cho cùng `(day, region)`.
-- Có thể ghi theo khóa duy nhất `(snapshotId, day, region)` hoặc `(reportVersion, day, region)` và dùng `UPSERT`/ghi đè có kiểm soát.
-- Nếu báo cáo đang được công bố cho người dùng, cần xác định khi nào toàn bộ phân vùng/ngày đã ghi xong mới đổi trạng thái thành “sẵn sàng”.
-- Nếu luồng lỗi nằm ở sink khác, phải cân nhắc việc ghi một phần và cơ chế đối soát sau lỗi.
+- If reports are written using `INSERT` every time, reruns can create duplicate rows for the same `(day, region)`.
+- Write by unique key `(snapshotId, day, region)` or `(reportVersion, day, region)` using `UPSERT` or controlled overwrite.
+- If reports are served to users, define when all partitions/days have finished writing before flipping status to "ready".
+- If error streams target a separate sink, account for partial writes and post-failure reconciliation.
 
-Tách lõi khiến việc **tái tính** dễ hơn, nhưng tính **idempotent** của quá trình ghi vẫn do adapter và hợp đồng đầu ra bảo đảm.
+Isolating the core makes **recomputation** easier, while **idempotency** of writes remains the responsibility of adapters and output contracts.
 
-### Khi dữ liệu lớn hơn bộ nhớ
+### When Data Exceeds Memory
 
-Ví dụ dùng nhiều `List` trung gian để dễ học. Trên hàng triệu bản ghi, không nhất thiết cần nạp toàn bộ dữ liệu vào heap. Có thể đọc theo trang/luồng, lọc và tổng hợp từng phần, rồi kết hợp các giá trị `Totals` theo khóa. Nếu số nhóm vẫn rất lớn, cần bộ nhớ/trạng thái ngoài RAM hoặc engine batch phù hợp.
+The example uses multiple intermediate `List`s for clarity. Over millions of records, loading all data onto the heap is unnecessary. You can stream/page through records, filter and partially aggregate chunks, and combine `Totals` by key. If the number of groups is still huge, use out-of-core storage/state or a suitable batch engine.
 
-Tư duy tách ranh giới vẫn áp dụng: I/O là **đọc chunk tiếp theo**, lõi là **biến chunk + cập nhật trạng thái tính toán được truyền tường minh**, I/O đầu ra là **ghi kết quả/checkpoint**. Tránh che I/O trong lambda để việc giới hạn tài nguyên và retry có thể được điều phối từ bên ngoài.
+Boundary separation still applies: input I/O **reads the next chunk**, core **transforms the chunk + updates explicitly passed calculation state**, and output I/O **writes results/checkpoints**. Avoid hiding I/O inside lambdas so resource limits and retries can be coordinated externally.
 
-## 11. Streaming: biến trạng thái thành đầu vào và đầu ra tường minh
+## 11. Streaming: Make State an Explicit Input and Output
 
-Ở hệ thống xử lý sự kiện liên tục, không thể đợi “hết dữ liệu” để trả một `Report` hoàn chỉnh. Cần giữ trạng thái theo khóa và cửa sổ; ví dụ, doanh thu theo `(region, windowStart)`.
+In continuous event-processing systems, you cannot wait for "all data" to return a single complete `Report`. State must be retained per key and window; for example, revenue by `(region, windowStart)`.
 
-Tư duy **lõi thuần túy** vẫn hữu ích. Thay vì hàm tự sửa một state store toàn cục, mô tả phép chuyển trạng thái:
+The **pure core** mindset still helps. Instead of functions mutating a global state store directly, express state transitions:
 
 ```text
 transition(currentState, event, explicitPolicy)
     -> { nextState, outputs, errors }
 
 effectful adapter:
-    1. Đọc event và trạng thái hiện tại
-    2. Gọi transition(...)
-    3. Lưu nextState + tiến độ đọc theo cơ chế của engine
-    4. Phát outputs vào sink phù hợp
+    1. Read event and current state
+    2. Call transition(...)
+    3. Persist nextState + read progress per engine mechanism
+    4. Emit outputs to appropriate sinks
 ```
 
-Một ví dụ cực nhỏ, dùng state bất biến dưới dạng giá trị:
+A minimal example using immutable state as a value:
 
 ```java
 record RevenueState(long count, BigDecimal amount) {}
@@ -561,64 +561,64 @@ static RevenueState addPaid(RevenueState state, BigDecimal payment) {
 }
 ```
 
-`addPaid` nhận trạng thái và tiền, trả trạng thái mới, không biết state đang được lưu trong `HashMap`, RocksDB, database hay backend của một streaming engine. Lớp ngoài phải bảo đảm khi cập nhật lại event, state được khôi phục đúng và không cộng trùng.
+`addPaid` takes state and payment, returning a new state without knowing whether state lives in a `HashMap`, RocksDB, a database, or a streaming engine backend. The outer layer must ensure that on event replay, state is restored accurately and not double-counted.
 
-### Event time và cửa sổ
+### Event Time and Windows
 
-Với mỗi sự kiện cần biết:
+For each event, know:
 
-- **Event time**: thời điểm nghiệp vụ xảy ra, thường lưu trong trường như `occurredAt`.
-- **Processing time**: thời điểm engine đang xử lý, có thể khác event time.
-- **Window**: khoảng thời gian nhóm sự kiện, ví dụ `[10:00, 10:05)`.
-- **Watermark/late-event policy**: quy tắc xác định khi nào cửa sổ đủ điều kiện công bố và xử lý sự kiện đến muộn.
+- **Event time:** when the business event occurred, usually stored in a field like `occurredAt`.
+- **Processing time:** when the engine processes it, which can differ from event time.
+- **Window:** time interval grouping events, e.g., `[10:00, 10:05)`.
+- **Watermark / late-event policy:** rules determining when a window is ready to publish and how late arrivals are handled.
 
-Để giữ lõi có thể tái lập, đưa `occurredAt`, chính sách cửa sổ và thông tin tiến độ thời gian cần thiết vào **tham số hoặc sự kiện điều khiển tường minh**. Đừng để hàm tổng hợp gọi `LocalDateTime.now()` theo từng phần tử để quyết định cửa sổ.
+To keep the core reproducible, pass `occurredAt`, window policies, and necessary time-progress info via **explicit parameters or control events**. Never let an aggregation function call `LocalDateTime.now()` per element to assign windows.
 
-Một sự kiện xảy ra lúc `09:59` nhưng đến lúc `10:07` vẫn thuộc cửa sổ event time tương ứng, nếu hợp đồng cho phép xử lý nó. Chính sách cập nhật một cửa sổ đã phát kết quả cần được xác định rõ: bỏ, phát bản hiệu chỉnh hoặc retract giá trị cũ.
+An event occurring at `09:59` but arriving at `10:07` still belongs to its corresponding event-time window if the contract allows it. Policies for updating an already-emitted window must be explicit: drop, emit a correction, or retract the old value.
 
-### Chống trùng, replay và checkpoint
+### Deduplication, Replay, and Checkpoints
 
-Tách logic thuần túy không tự giải quyết mọi vấn đề của streaming:
+Separating pure logic alone does not solve every streaming challenge:
 
-- Khi source hỗ trợ **at-least-once**, một sự kiện có thể bị đọc lại sau lỗi; cần định nghĩa khóa chống trùng (`eventId` hay `orderId + version`).
-- State chống trùng có thể tăng vô hạn; phải chọn retention/TTL dựa trên đặc tính nguồn và thời gian replay.
-- Một sự kiện thanh toán bị hoàn tiền có thể cần **retraction** hoặc bút toán bù. Chỉ lọc `PAID` rồi cộng không đủ.
-- Checkpoint và tiến độ đọc phải phù hợp với state và sink; **exactly-once** chỉ có ý nghĩa trong phạm vi kết nối, engine và hệ thống ghi thực sự hỗ trợ.
+- When a source provides **at-least-once** delivery, an event can be re-read after failure; define a deduplication key (`eventId` or `orderId + version`).
+- Deduplication state can grow unboundedly; pick retention/TTL based on source characteristics and replay windows.
+- A paid event later refunded may require **retraction** or a compensating entry. Simply filtering `PAID` and summing is insufficient.
+- Checkpoints and read offsets must align with state and sinks; **exactly-once** is meaningful only across connectors, engines, and sinks that genuinely support it.
 
-Khi từ lõi thuần túy phát ra “lệnh cần ghi”, thao tác ghi vẫn có thể thất bại. Có thể cần transactional sink, outbox, deduplication ở sink hoặc idempotency key để bảo vệ kết quả. Một lệnh đầu ra có ID ổn định dễ chạy lại hơn lệnh mỗi lần retry lại sinh một UUID mới.
+When the pure core emits "commands to write", writing can still fail. Transactional sinks, outbox patterns, sink deduplication, or idempotency keys may be needed to protect outputs. An output command with a stable ID is far safer to retry than generating a new UUID on every retry.
 
-## 12. Phân tán, song song và tính đúng
+## 12. Distributed, Parallel, and Correct Execution
 
-`parallelStream()` xử lý trong cùng một JVM; engine phân tán chia công việc sang nhiều tiến trình/máy. Trong cả hai trường hợp, phép biến đổi thuần túy làm giảm rủi ro tranh chấp vì mỗi bản ghi có thể được xử lý độc lập.
+`parallelStream()` runs inside one JVM; distributed engines spread work across multiple processes/machines. In both cases, pure transformations reduce contention risks because each record can be processed independently.
 
-Tuy nhiên, để tổng hợp đúng trên nhiều partition, vẫn cần:
+However, aggregating accurately across partitions still requires:
 
-1. **Khóa phân vùng phù hợp**: tất cả bản ghi của cùng `(day, region)` được gom hoặc kết hợp đúng nơi.
-2. **Phép kết hợp hợp lệ**: `(count, revenue)` có identity và tính kết hợp; không phụ thuộc thứ tự đến ngẫu nhiên.
-3. **Snapshot tham chiếu nhất quán**: nếu join với bảng khách hàng, worker phải dùng bản tham chiếu phù hợp về thời điểm/phiên bản.
-4. **Quản lý retry và ghi lại**: chạy lại một partition không làm tăng số liệu đã công bố.
-5. **Theo dõi skew và tài nguyên**: một khu vực có quá nhiều đơn có thể trở thành điểm nóng; số nhóm/state có thể tăng nhanh.
-6. **Giới hạn và chính sách lỗi rõ ràng**: thất bại của một nguồn hoặc sink không bị giấu dưới dạng “danh sách rỗng hợp lệ”.
+1. **Proper partition keys:** all records for the same `(day, region)` are routed or combined in the right place.
+2. **Valid combiners:** `(count, revenue)` has an identity and associativity; independent of arbitrary arrival order.
+3. **Consistent reference snapshots:** when joining with a customer table, workers must use versions aligned on time/version.
+4. **Retry and rewrite management:** rerunning a partition must not inflate published numbers.
+5. **Monitoring skew and resources:** a region with excessive orders can create a hot spot; group/state counts can grow rapidly.
+6. **Clear limits and failure policies:** failure of a source or sink must never be disguised as a "valid empty list".
 
-**Thuần túy là đặc tính của logic**, còn phân tán, checkpoint, backpressure, scheduling và giao thức commit là đặc tính của hệ thống vận hành. Thiết kế tốt cần cả hai lớp.
+**Purity is a property of logic**, whereas distribution, checkpointing, backpressure, scheduling, and commit protocols are properties of the runtime system. Good designs require both layers.
 
-## 13. Kiểm chứng: cùng đầu vào phải cùng kết quả
+## 13. Verification: Same Inputs Must Yield Same Outputs
 
-Vì lõi không phụ thuộc vào database, HTTP hay đồng hồ, có thể kiểm thử trực tiếp bằng `List.of(...)` và `Map.of(...)`. Đây là cơ sở cho **unit test**, kiểm thử bảng dữ liệu mẫu và đối soát giữa batch với streaming.
+Because the core does not depend on databases, HTTP, or clocks, it can be tested directly with `List.of(...)` and `Map.of(...)`. This supports **unit tests**, golden dataset checks, and cross-checks between batch and streaming.
 
-| Điều cần kiểm chứng | Cách kiểm tra trên lõi | Rủi ro phát hiện |
+| What to Verify | How to Test on Core | Risk Caught |
 |---|---|---|
-| Chuẩn hóa | `" c01 " -> "C01"`, locale cố định | Join thất bại do định dạng khác nhau |
-| Validation | `amountText="abc" -> INVALID_AMOUNT` | Bản sai bị cộng hoặc bị mất không dấu vết |
-| Lọc | `CANCELLED` không vào doanh thu | Trộn trạng thái không hợp lệ với nghiệp vụ |
-| Join | `C99` nằm trong `unmatchedOrderIds` | Mất đơn sau join mà không biết nguyên nhân |
-| Tổng hợp | Bắc `150000`, Nam `80000` | Đếm/sum sai, khóa nhóm sai |
-| Tính xác định | Gọi `calculate` hai lần trên cùng snapshot cho kết quả bằng nhau | Hàm có state ngầm hoặc phụ thuộc thời gian |
-| Không thay đổi đầu vào | Đối tượng trong `List`/`Map` đầu vào giữ nguyên sau tính toán | Mutation ngoài dự kiến |
-| Khả năng chạy lại | Ghi cùng báo cáo hai lần không nhân số bản ghi | Sink thiếu idempotency |
-| Song song/phân tán | So sánh kết quả khi đổi thứ tự và chia partition hợp lệ | Reducer phụ thuộc thứ tự hoặc shared state |
+| Normalization | `" c01 " -> "C01"`, fixed locale | Join failures from formatting differences |
+| Validation | `amountText="abc" -> INVALID_AMOUNT` | Invalid rows summed or silently dropped |
+| Filtering | `CANCELLED` excluded from revenue | Mixing invalid and business-excluded statuses |
+| Join | `C99` appears in `unmatchedOrderIds` | Silent loss of orders after join |
+| Aggregation | Bắc `150000`, Nam `80000` | Wrong counts/sums, wrong group keys |
+| Determinism | Calling `calculate` twice on same snapshot gives equal results | Hidden state or clock dependency |
+| Input immutability | Objects in input `List`/`Map` remain unchanged afterward | Unexpected mutation |
+| Reruns | Writing same report twice does not multiply rows | Sink lacks idempotency |
+| Parallel/distributed | Compare outputs across shuffled order and valid partitioning | Order-dependent reducers or shared state |
 
-Một phép kiểm nhanh có thể viết bằng Java mà không cần hệ thống ngoài:
+A quick check in Java without external infrastructure:
 
 ```java
 Report once = PureFlowDemo.calculate(snapshot, regions);
@@ -629,43 +629,43 @@ if (!once.equals(twice)) {
 }
 ```
 
-Đoạn này giả định `snapshot` và `regions` là dữ liệu bất biến, `Report` và các giá trị lồng nhau có so sánh theo giá trị. Kiểm tra này **không chứng minh toàn bộ hệ thống là thuần túy**; nó chỉ phát hiện một số vi phạm trên bộ dữ liệu cụ thể. Cần bổ sung trường hợp biên, thử độ chính xác, kiểm tra version/snapshot và kiểm tra adapter khi lỗi I/O.
+This assumes `snapshot` and `regions` are immutable data, and `Report` plus nested values implement value equality. This check **does not prove the entire system is pure**; it only detects certain violations on a concrete dataset. Add boundary cases, precision tests, version/snapshot checks, and adapter tests under I/O failures.
 
-### Đối soát khi pipeline vận hành
+### Operational Reconciliation
 
-Sau khi viết kết quả, nên ghi kèm:
+After writing results, also record:
 
 - `input_count`, `invalid_count`, `filtered_count`, `unmatched_count`, `included_count`.
-- `SUM(output.count)` và `SUM(output.revenue)` để đối chiếu với tập được chấp nhận.
-- `sourceSnapshotId`, `referenceSnapshotId`, `contractVersion`, `runId` hoặc phiên bản nguồn sự kiện.
-- Số lần retry, lỗi đọc/ghi, độ trễ, lag, state size và checkpoint duration nếu có.
-- Dấu mốc cho biết **đã tính xong**, **đã ghi xong** hay **đã công bố**; ba trạng thái này không mặc nhiên trùng nhau.
+- `SUM(output.count)` and `SUM(output.revenue)` to reconcile against the accepted set.
+- `sourceSnapshotId`, `referenceSnapshotId`, `contractVersion`, `runId`, or source event versions.
+- Retry counts, read/write errors, latency, lag, state size, and checkpoint duration where applicable.
+- Status markers distinguishing **computed**, **written**, and **published**; these three states do not automatically coincide.
 
-Giữ riêng chỉ số của phần **lõi** (đầu vào, đầu ra, số bản ghi bị lọc) và phần **I/O** (retry, network error, commit status) giúp chẩn đoán nguyên nhân khi báo cáo bất thường.
+Keeping **core** metrics (inputs, outputs, filtered records) separate from **I/O** metrics (retries, network errors, commit status) speeds up root-cause analysis when reports look wrong.
 
-## 14. Khi nào không nên ép mọi thứ vào hàm thuần túy?
+## 14. When Not to Force Everything into Pure Functions?
 
-Một số yêu cầu đòi hỏi tương tác bên ngoài: truy vấn dữ liệu tham chiếu quá lớn để tạo snapshot trong RAM, gửi cảnh báo tức thời, cập nhật state store hoặc gọi dịch vụ thanh toán. Không cần giả vờ đây là phép tính thuần túy.
+Some requirements demand external interaction: querying reference data too large to snapshot in RAM, sending instant alerts, updating a state store, or calling a payment service. Do not pretend these are pure computations.
 
-Thay vào đó, nên:
+Instead:
 
-- Định nghĩa **giao diện adapter** rõ ràng cho phần đọc/ghi và chính sách timeout, retry, idempotency.
-- Giữ những phép biến đổi có thể tách riêng thành hàm nhận tham số tường minh.
-- Tạo ranh giới phù hợp với tài nguyên: có thể xử lý theo chunk hoặc theo từng sự kiện, không nhất thiết gom cả tập dữ liệu vào bộ nhớ.
-- Cân nhắc pushdown các phép `WHERE`, `JOIN`, `GROUP BY` vào database nếu phù hợp; phần **truy vấn và đọc snapshot** là I/O, còn logic báo cáo vẫn cần hợp đồng và phép đối soát rõ ràng.
-- Với trạng thái streaming, tách **hàm chuyển trạng thái** khỏi **cơ chế lưu state**, để kiểm thử được quy tắc ngay cả khi engine sử dụng checkpoint hay state backend phức tạp.
+- Define clear **adapter interfaces** for reading/writing along with timeout, retry, and idempotency policies.
+- Keep separable transformations as functions taking explicit parameters.
+- Choose boundaries suited to resources: process in chunks or event-by-event rather than forcing the entire dataset into memory.
+- Consider pushing `WHERE`, `JOIN`, and `GROUP BY` down to the database when appropriate; **querying and reading snapshots** are I/O, while reporting logic still needs clear contracts and reconciliation checks.
+- For streaming state, separate the **state transition function** from the **state storage mechanism**, making rules testable even when engines use complex checkpoints or state backends.
 
-Mục đích là tạo một thiết kế dễ hiểu và đúng với khối lượng dữ liệu, chứ không phải tối đa hóa số hàm mang tên “pure”.
+The goal is an understandable design suited to data volume, not maximizing the number of functions labeled "pure".
 
-## 15. Bài tập tự luyện
+## 15. Self-Practice Exercises
 
-1. Vì sao `map(order -> { repository.save(order); return order; })` tạo nguy cơ khi chạy lại hoặc chuyển sang `parallelStream()`? Hãy chuyển `save` tới một ranh giới thích hợp.
-2. Viết hàm `businessDate(Instant occurredAt, ZoneId zone)` thuần túy. Chỉ ra sự khác nhau giữa truyền `Instant` vào và gọi `Instant.now()` trong hàm.
-3. Giải thích vì sao dùng `peek` để ghi audit có thể làm hệ thống thiếu bản ghi audit, kể cả khi terminal operation trả về số lượng hợp lệ.
-4. Với dữ liệu mẫu, hãy giải thích đẳng thức `6 = 1 invalid + 1 notPaid + 1 unmatched + 3 included` và cách kết quả thay đổi nếu chuyển từ inner join sang nhóm `UNKNOWN`.
-5. Một ứng dụng chuyển `List` theo `Map.copyOf` nhưng các giá trị trong `Map` là đối tượng mutable. Đã bảo đảm bất biến sâu chưa? Cần thay đổi gì?
-6. Một luồng `PAID` được xử lý lại sau crash. Lõi `addPaid` thuần túy có đủ ngăn cộng trùng không? Cần những trạng thái và bảo đảm nào ở lớp ngoài?
-7. Nếu tính `AVG` trên nhiều worker, vì sao cần giữ `(sum, count)` thay vì tính trung bình các trung bình? Điều kiện nào giúp phép kết hợp đúng?
-8. Thiết kế lại luồng có ba tác dụng phụ: đọc khách hàng qua API, ghi database và phát Kafka event. Hãy chỉ rõ đầu vào tường minh của lõi, kết quả tính toán, idempotency key và thứ tự commit/phát thông điệp cần cân nhắc.
+1. Why does `map(order -> { repository.save(order); return order; })` introduce risks on reruns or when switching to `parallelStream()`? Move `save` to an appropriate boundary.
+2. Write a pure `businessDate(Instant occurredAt, ZoneId zone)` function. Explain the difference between passing `Instant` in versus calling `Instant.now()` inside the function.
+3. Explain why using `peek` to write audit records can cause missing audit entries even when the terminal operation returns the expected count.
+4. Using the sample dataset, explain the equation `6 = 1 invalid + 1 notPaid + 1 unmatched + 3 included` and how results change if switching from inner join to an `UNKNOWN` group.
+5. An application wraps a `Map` via `Map.copyOf`, but the map values are mutable objects. Is deep immutability guaranteed? What needs to change?
+6. A `PAID` stream is reprocessed after a crash. Is the pure `addPaid` core enough to prevent double-counting? What states and guarantees are needed in the outer layer?
+7. When computing `AVG` across multiple workers, why must you carry `(sum, count)` rather than averaging worker averages? What condition makes combining valid?
+8. Redesign a flow with three side effects: reading customer via API, writing to a database, and emitting a Kafka event. Specify the core's explicit inputs, computed outputs, idempotency keys, and commit/emit ordering considerations.
 
-**Ghi nhớ:** Trong `DATA_PROCESSING`, hãy đặt **chuẩn hóa, kiểm tra, lọc, biến đổi, join và tổng hợp** vào các hàm có dữ liệu đầu vào/đầu ra rõ ràng; đặt **đọc/ghi, log, đồng hồ, retry và commit** ở những ranh giới được điều phối. Cách tách này giúp lý giải và kiểm chứng kết quả trên Java Collections/Stream API, đồng thời giữ được phần logic nghiệp vụ khi chuyển sang batch, streaming hoặc xử lý phân tán, nơi còn phải giải quyết state, cửa sổ, backpressure, lỗi và chạy lại.
+**Takeaway:** In `DATA_PROCESSING`, place **normalization, validation, filtering, transformation, joining, and aggregation** in functions with explicit data inputs and outputs; place **I/O, logging, clocks, retries, and commits** at coordinated boundaries. This separation makes reasoning and verification on Java Collections/Stream API straightforward while preserving business logic when moving to batch, streaming, or distributed processing—where state, windows, backpressure, failures, and reruns must also be addressed.

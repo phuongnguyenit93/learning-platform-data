@@ -1,11 +1,11 @@
-# Phạm vi bảo đảm thứ tự với một producer, một Session và một consumer
+# Ordering Guarantee Scope with One Producer, One Session, and One Consumer
 
-> **Chương:** Thứ tự và thời gian  
-> **Phạm vi:** ActiveMQ Classic và ActiveMQ Artemis qua JMS Java. Bài này chỉ xét **một producer gửi tuần tự vào một destination, một JMS Session và một consumer nhận tuần tự**; từ đó xác định chính xác khi nào có thể kỳ vọng FIFO và những giới hạn không được suy rộng.
+> **Chapter:** Ordering and Timing  
+> **Scope:** ActiveMQ Classic and ActiveMQ Artemis via Java JMS. This lesson examines only **a single producer sending sequentially to a single destination, a single JMS Session, and a single consumer receiving sequentially**; from there, it determines precisely when FIFO can be expected and which boundaries must not be generalized.
 
-## 1. Câu hỏi: gửi M1, M2, M3 thì consumer có nhận đúng M1 → M2 → M3?
+## 1. Question: If M1, M2, M3 are sent, will the consumer receive exactly M1 → M2 → M3?
 
-Xét một hệ thống cập nhật trạng thái đơn hàng:
+Consider an order status update system:
 
 ```text
 Order O-100:
@@ -14,16 +14,16 @@ Order O-100:
   M3 = SHIPPED
 ```
 
-Producer gửi ba message theo thứ tự trên. Consumer phải xử lý `CREATED` trước `PAID` và `PAID` trước `SHIPPED`; nếu thứ tự đảo, projection có thể tạo trạng thái không hợp lệ.
+The producer sends the three messages in the order above. The consumer must process `CREATED` before `PAID` and `PAID` before `SHIPPED`; if the order is reversed, the projection may produce an invalid state.
 
-Trong trường hợp **đơn giản, được kiểm soát**, một producer gửi tuần tự qua một `Session` vào **cùng một queue**, có **một consumer** nhận và xử lý tuần tự trong một `Session`, các message có **cùng priority**, không bị trì hoãn/hết hạn, không rollback/redelivery và không có nguồn phát khác, ta có thể **kỳ vọng thứ tự FIFO khi nhận**:
+In a **simple, controlled** scenario—one producer sending sequentially through one `Session` to the **same queue**, **one consumer** receiving and processing sequentially within one `Session`, messages having the **same priority**, no delay/expiration, no rollback/redelivery, and no other publishing source—you can **expect FIFO order upon receipt**:
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
-    participant S as Một JMS Session
-    participant B as Queue trên broker
-    participant C as Một consumer
+    participant S as Single JMS Session
+    participant B as Broker Queue
+    participant C as Single Consumer
     P->>S: send(M1)
     S->>B: M1
     P->>S: send(M2)
@@ -38,33 +38,33 @@ sequenceDiagram
     C-->>B: ACK M3
 ```
 
-**Không nên biến kỳ vọng trên thành tuyên bố “JMS bảo đảm mọi message luôn được xử lý đúng thứ tự”.** JMS cho phép các yếu tố như priority, nhiều producer/consumer và delivery lại ảnh hưởng thứ tự. Ngoài ra, **nhận đúng thứ tự** và **hoàn tất thay đổi nghiệp vụ đúng thứ tự** là hai bài toán khác nhau.
+**Do not turn the expectation above into a claim that “JMS guarantees every message is always processed in order.”** JMS allows factors such as priority, multiple producers/consumers, and redelivery to affect ordering. Furthermore, **receiving in order** and **completing business changes in order** are two different problems.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, bạn phải:
+After this lesson, you must be able to:
 
-1. Chỉ ra **phạm vi** của thứ tự tại producer, `Session`, destination, consumer và business handler.
-2. Thiết lập tập điều kiện đủ rõ để thử nghiệm **M1 → M2 → M3** trên queue.
-3. Hiểu vì sao một `Session` không được sử dụng đồng thời bởi nhiều thread.
-4. Phân biệt thời điểm `send()`, enqueue/commit, `receive()`, ACK và hoàn tất nghiệp vụ.
-5. Nhận diện chính xác trường hợp nào phá vỡ hoặc làm suy yếu kỳ vọng FIFO.
-6. Viết thử nghiệm Java ghi sequence number để **kiểm chứng**, không suy đoán dựa vào timestamp.
+1. Identify the **scope** of ordering at the producer, `Session`, destination, consumer, and business handler.
+2. Establish a sufficiently clear set of conditions to test **M1 → M2 → M3** on a queue.
+3. Understand why a single `Session` must not be used concurrently by multiple threads.
+4. Distinguish the timing of `send()`, enqueue/commit, `receive()`, ACK, and business completion.
+5. Accurately identify which cases break or weaken the FIFO expectation.
+6. Write a Java test that records sequence numbers to **verify**, rather than guessing based on timestamps.
 
-## 2. Bốn lớp thứ tự phải tách riêng
+## 2. Four Ordering Layers That Must Be Separated
 
-| Lớp | Dãy sự kiện quan sát | Cái gì đang được bảo toàn? | Điều chưa được bảo đảm |
+| Layer | Observed Event Sequence | What Is Being Preserved? | What Is Not Guaranteed |
 |---|---|---|---|
-| **Thứ tự gọi gửi** | `send(M1)` → `send(M2)` → `send(M3)` | Ứng dụng gọi API trong một luồng tuần tự | Chưa chứng minh mọi message đều được broker chấp nhận hoặc transaction đã commit |
-| **Thứ tự vào destination** | Queue nhận M1, M2, M3 | Các message đã được định tuyến/enqueue theo điều kiện của provider | Không có thứ tự toàn cục giữa queue, producer khác hoặc transaction độc lập |
-| **Thứ tự nhận** | `receive()` trả M1, rồi M2, rồi M3 | Một consumer thấy các message theo dãy giao nhận | Không chứng minh business action đã hoàn tất |
-| **Thứ tự hoàn tất nghiệp vụ** | DB cập nhật M1, rồi M2, rồi M3 | Ứng dụng thực thi, commit tuần tự theo quy tắc domain | Không tự đến từ broker khi handler chạy bất đồng bộ hoặc retry |
+| **Send call order** | `send(M1)` → `send(M2)` → `send(M3)` | The application calls the API in a sequential stream | Does not prove every message was accepted by the broker or that the transaction committed |
+| **Destination ingress order** | Queue receives M1, M2, M3 | Messages were routed/enqueued under provider conditions | No global order across queues, other producers, or independent transactions |
+| **Receive order** | `receive()` returns M1, then M2, then M3 | A single consumer observes messages in delivery sequence | Does not prove the business action has completed |
+| **Business completion order** | DB updates M1, then M2, then M3 | Application executes and commits sequentially per domain rules | Does not automatically come from the broker when handlers run asynchronously or retry |
 
-Ba thời điểm `send()`, `receive()` và `commit dữ liệu nghiệp vụ` có thể rất xa nhau.
+The three moments `send()`, `receive()`, and `business data commit` can be very far apart.
 
-### 2.1. Thứ tự gửi nằm ở đâu?
+### 2.1. Where Does Send Order Reside?
 
-Giả sử:
+Suppose:
 
 ```java
 producer.send(m1);
@@ -72,19 +72,19 @@ producer.send(m2);
 producer.send(m3);
 ```
 
-Nếu đây là **cùng producer, cùng Session, một luồng thực thi**, các lời gọi theo chương trình có thứ tự rõ ràng. Ngược lại, tạo ba `CompletableFuture` cùng gọi `send()` trên cùng JMS `Session` **không** phải cách hợp lệ để thu được một luồng gửi có thứ tự: các phương thức của một JMS Session nói chung không thiết kế để được dùng đồng thời từ nhiều thread.
+If this is the **same producer, same Session, single execution thread**, the programmatic calls have a clear order. Conversely, creating three `CompletableFuture` instances that concurrently call `send()` on the same JMS `Session` is **not** a valid way to obtain an ordered sending stream: methods on a single JMS Session are generally not designed to be used concurrently from multiple threads.
 
-Một `Connection` có thể chứa nhiều `Session`. Nhưng **một Connection không phải một luồng thứ tự duy nhất** cho mọi Session.
+A single `Connection` may contain multiple `Session`s. However, **one Connection is not a single ordering stream** for all Sessions.
 
-### 2.2. Thứ tự ở queue có phạm vi destination
+### 2.2. Queue Ordering Is Scoped to the Destination
 
-Queue `orders.command` và queue `orders.audit` có hai luồng phân phối độc lập. Việc M1 vào queue command trước M2 vào queue audit **không** có nghĩa consumer bên command sẽ xử lý M1 trước consumer bên audit xử lý M2.
+Queue `orders.command` and queue `orders.audit` have two independent distribution streams. The fact that M1 enters the command queue before M2 enters the audit queue does **not** mean the command consumer will process M1 before the audit consumer processes M2.
 
-Với topic, mỗi subscription có luồng backlog và delivery của riêng mình. Hai subscription có thể cùng nhận M1/M2 nhưng khác tốc độ và thời điểm xử lý; không nên so thứ tự hoàn tất giữa chúng như một tổng trật tự.
+With a topic, each subscription has its own backlog and delivery stream. Two subscriptions may both receive M1/M2 yet differ in processing speed and timing; do not compare completion order across them as a single total order.
 
-### 2.3. Nhận tuần tự không tự đồng nghĩa hoàn tất tuần tự
+### 2.3. Sequential Receipt Does Not Automatically Mean Sequential Completion
 
-Vòng lặp đồng bộ:
+A synchronous loop:
 
 ```java
 Message m1 = consumer.receive(5000);
@@ -94,52 +94,52 @@ Message m2 = consumer.receive(5000);
 processAndCommit(m2);
 ```
 
-có thứ tự business dễ suy luận hơn tình huống nhận nhanh rồi giao mỗi message cho một task bất đồng bộ:
+has a business order that is easier to reason about than a case where messages are received quickly and each is handed off to an asynchronous task:
 
 ```text
-receive M1 -> submit worker A (chạy 500 ms)
-receive M2 -> submit worker B (chạy 20 ms)
+receive M1 -> submit worker A (runs 500 ms)
+receive M2 -> submit worker B (runs 20 ms)
 
-Có thể M2 hoàn tất trước M1,
-dù consumer đã nhận theo M1 rồi M2.
+M2 may complete before M1,
+even though the consumer received M1 then M2.
 ```
 
-Nếu ứng dụng ACK message sau khi chỉ **submit task**, message có thể bị coi là đã xử lý trước khi side effect hoàn tất. Đó là vấn đề của mô hình xử lý, không phải bằng chứng queue đã nhận đảo thứ tự.
+If the application ACKs the message right after merely **submitting the task**, the message may be considered processed before its side effect completes. That is a processing-model issue, not evidence that the queue received messages out of order.
 
-## 3. Bộ giả định để kiểm chứng FIFO trong phạm vi hẹp
+## 3. Assumption Set for Verifying FIFO in a Narrow Scope
 
-Bài thử nghiệm cần thỏa **đồng thời** các điều kiện sau:
+The test must satisfy **all** of the following conditions simultaneously:
 
-| Điều kiện | Thiết lập thử nghiệm | Vì sao cần |
+| Condition | Test Setup | Why It Is Needed |
 |---|---|---|
-| Một producer logic | Một `MessageProducer`, gọi `send()` tuần tự trên một thread | Không tạo cạnh tranh thứ tự gửi từ nhiều nguồn |
-| Một `Session` | Cả producer và consumer của demo dùng cùng session, không chia sẻ thread | Có một ngữ cảnh JMS tuần tự, dễ quan sát |
-| Một queue | Mọi message gửi vào **cùng một destination** | Tránh suy luận thứ tự xuyên queue/topic |
-| Một consumer | Chỉ một `MessageConsumer` cho queue thử nghiệm | Không có consumer khác nhận hoặc xử lý song song |
-| Cùng priority | Đều priority `4` | Tránh broker ưu tiên message mới có mức priority cao hơn |
-| Không có TTL/delay | `timeToLive=0`, không đặt scheduled-delivery property | Tránh message hết hạn hoặc chưa đến hạn nhận |
-| Không rollback/recover | Handler không cố tình yêu cầu redelivery | Tránh những lượt giao lại chen vào luồng quan sát |
-| Không có backlog cũ | Queue duy nhất cho mỗi lần chạy | Không lẫn message không thuộc dãy kiểm thử |
-| Không có failover trong lượt thử | Broker và kết nối ổn định | Loại trừ thay đổi phân phối khi connection/broker lỗi |
-| ACK tuần tự | Nhận và kiểm tra xong M_i mới ACK, rồi nhận M_(i+1) | Ranh giới xử lý message rõ ràng |
+| One logical producer | One `MessageProducer`, calling `send()` sequentially on a single thread | Avoids send-order contention from multiple sources |
+| One `Session` | Both the demo producer and consumer use the same session, not shared across threads | Provides one sequential, easily observable JMS context |
+| One queue | All messages are sent to the **same destination** | Avoids inferring order across queues/topics |
+| One consumer | Only one `MessageConsumer` for the test queue | No other consumer receives or processes in parallel |
+| Same priority | All have priority `4` | Prevents the broker from prioritizing newer messages with higher priority |
+| No TTL/delay | `timeToLive=0`, no scheduled-delivery properties set | Prevents messages from expiring or not yet being eligible for receipt |
+| No rollback/recover | Handler does not intentionally request redelivery | Prevents redeliveries from interleaving into the observed stream |
+| No old backlog | A unique queue for each run | Avoids mixing messages outside the test sequence |
+| No failover during the test | Stable broker and connection | Excludes delivery changes during connection/broker failures |
+| Sequential ACK | Receive and verify M_i before ACKing, then receive M_(i+1) | Clear message processing boundaries |
 
-Các điều kiện này **không phải công thức bảo đảm mọi cấu hình và mọi phiên bản**. Chúng là phạm vi kiểm chứng vận hành hợp lý cho JMS queue trên ActiveMQ Classic/Artemis. Nếu cần ràng buộc nghiêm ngặt trong nghiệp vụ, vẫn phải bổ sung business sequence/version, idempotency và kiểm thử failure.
+These conditions are **not a guarantee formula for every configuration and every version**. They form a reasonable operational verification scope for a JMS queue on ActiveMQ Classic/Artemis. If strict guarantees are required in business logic, you must still add business sequence/versioning, idempotency, and failure testing.
 
-### 3.1. Những thứ không đủ để kết luận có thứ tự
+### 3.1. Things That Are Not Sufficient to Conclude Ordering
 
-- `JMSMessageID` là định danh message, **không** phải số thứ tự nghiệp vụ có thể so sánh để xác định FIFO.
-- `JMSTimestamp` không phải đồng hồ thứ tự toàn cục giữa producer, broker và consumer.
-- `JMSPriority=4` giống nhau loại bỏ một yếu tố gây đảo thứ tự, nhưng không tự khắc phục redelivery và concurrency.
-- `PERSISTENT` liên quan khả năng lưu trữ theo delivery mode, **không phải “bật FIFO”**.
-- Queue size giảm không chứng minh handler commit dữ liệu theo thứ tự.
+- `JMSMessageID` is a message identifier, **not** a business sequence number comparable to determine FIFO.
+- `JMSTimestamp` is not a global ordering clock across producer, broker, and consumer.
+- Identical `JMSPriority=4` removes one source of reordering, but does not by itself resolve redelivery and concurrency.
+- `PERSISTENT` relates to storage durability by delivery mode, **not “enabling FIFO”**.
+- Decreasing queue size does not prove handlers commit data in order.
 
-Để kiểm tra đúng thứ tự, gửi một `sequence` hoặc `aggregateVersion` **do ứng dụng cấp**. Đó là dữ liệu quan sát độc lập với metadata của provider.
+To verify correct ordering, send an **application-assigned** `sequence` or `aggregateVersion`. That is observable data independent of provider metadata.
 
-## 4. Một Session có ý nghĩa gì đối với producer và consumer?
+## 4. What Does One Session Mean for Producer and Consumer?
 
-### 4.1. Session là ngữ cảnh xử lý tuần tự
+### 4.1. Session Is a Sequential Processing Context
 
-JMS `Session` là ngữ cảnh đơn luồng cho producer, consumer, listener, transaction và acknowledgment. Trong chương trình đơn giản, gọi:
+A JMS `Session` is a single-threaded context for producers, consumers, listeners, transactions, and acknowledgments. In a simple program, calling:
 
 ```java
 Session session = connection.createSession(
@@ -148,23 +148,23 @@ MessageProducer producer = session.createProducer(queue);
 MessageConsumer consumer = session.createConsumer(queue);
 ```
 
-Sau đó dùng **cùng thread** gửi hết dãy rồi gọi `receive()` lần lượt. Như vậy không có tranh chấp thao tác Session từ nhiều thread.
+And then using the **same thread** to send the entire sequence before calling `receive()` one by one ensures there is no multi-threaded contention on Session operations.
 
-Trong ứng dụng listener bất đồng bộ, JMS provider phân phối callback `onMessage()` cho một Session theo semantics tuần tự của Session. Nhưng nếu handler tự đẩy việc sang thread pool và kết thúc callback sớm, **thứ tự commit business** có thể khác thứ tự callback. Không gọi `acknowledge()` hoặc các thao tác Session từ nhiều thread cùng lúc một cách tùy tiện.
+In an asynchronous listener application, the JMS provider dispatches `onMessage()` callbacks for a Session according to the Session's sequential semantics. However, if the handler offloads work to a thread pool and returns from the callback early, the **business commit order** may differ from the callback order. Do not arbitrarily invoke `acknowledge()` or Session operations from multiple threads simultaneously.
 
-### 4.2. Một producer không đồng nghĩa một Session cho toàn ứng dụng
+### 4.2. One Producer Does Not Mean One Session for the Entire Application
 
-Hai producer có thể dùng **hai Session khác nhau**. Khi đó, dù cùng gửi vào một queue, không nên giả định sẽ có trật tự toàn cục giữa các lời gọi ở hai thread hay hai máy. Ngay cả khi log timestamp của producer A “sớm hơn”, thời điểm broker nhận và enqueue phụ thuộc mạng và lịch thực thi.
+Two producers may use **two different Sessions**. In that case, even when sending to the same queue, you must not assume a global order across calls on two threads or two machines. Even if producer A's log timestamp is “earlier,” the time the broker receives and enqueues depends on network and execution scheduling.
 
-Tương tự, một consumer object đặt trong service có thể được thay bằng nhiều consumer/Session khi scale-out, và điều kiện “một consumer” của bài này không còn đúng.
+Similarly, a single consumer object placed in a service may be replaced by multiple consumers/Sessions when scaling out, at which point the “single consumer” condition of this lesson no longer holds.
 
-## 5. Thực hành Java JMS: đo thứ tự bằng sequence number
+## 5. Java JMS Practice: Measuring Order with a Sequence Number
 
-Đây là demo **một Connection, một Session, một producer, một consumer**. Producer gửi `M1..M10` vào queue riêng, tất cả có cùng priority, delivery mode và TTL; consumer đọc đồng bộ và so từng số thứ tự trước khi ACK.
+This is a demo with **one Connection, one Session, one producer, one consumer**. The producer sends `M1..M10` to a dedicated queue, all with the same priority, delivery mode, and TTL; the consumer reads synchronously and checks each sequence number before ACKing.
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
-Dùng JMS client của ActiveMQ Classic 5.x qua **OpenWire**:
+Use the ActiveMQ Classic 5.x JMS client over **OpenWire**:
 
 ```xml
 <dependency>
@@ -174,11 +174,11 @@ Dùng JMS client của ActiveMQ Classic 5.x qua **OpenWire**:
 </dependency>
 ```
 
-Các kiểu là `javax.jms`. Có thể chạy với ActiveMQ Classic, hoặc Artemis có OpenWire acceptor và quyền tạo/ghi/đọc queue. Broker ví dụ lắng nghe `tcp://localhost:61616`; nếu khác, truyền URL ở command line. Version dependency chỉ để minh họa, chọn phiên bản đã được dự án phê duyệt.
+The types are `javax.jms`. It can run against ActiveMQ Classic, or Artemis with an OpenWire acceptor and permissions to create/write/read queues. The example broker listens on `tcp://localhost:61616`; if different, pass the URL via the command line. The dependency version is illustrative only; choose the version approved by your project.
 
-### 5.2. Chương trình hoàn chỉnh
+### 5.2. Complete Program
 
-Tạo `OrderingScopeDemo.java`:
+Create `OrderingScopeDemo.java`:
 
 ```java
 import java.util.UUID;
@@ -216,7 +216,7 @@ public final class OrderingScopeDemo {
                         : factory.createConnection(user, pass);
 
         try {
-            // Đúng một Session, không dùng đồng thời qua nhiều thread.
+            // Exactly one Session, not used concurrently across multiple threads.
             Session session = connection.createSession(
                     false, Session.CLIENT_ACKNOWLEDGE);
 
@@ -231,7 +231,7 @@ public final class OrderingScopeDemo {
                 try {
                     String producerId = UUID.randomUUID().toString();
 
-                    // Gửi tuần tự qua cùng producer, cùng Session.
+                    // Send sequentially via the same producer, same Session.
                     for (int seq = 1; seq <= MESSAGE_COUNT; seq++) {
                         TextMessage message =
                                 session.createTextMessage("M" + seq);
@@ -241,7 +241,7 @@ public final class OrderingScopeDemo {
                         message.setStringProperty(
                                 "eventId", producerId + "-" + seq);
 
-                        // Cùng delivery mode, priority, TTL = 0 (không hết hạn).
+                        // Same delivery mode, priority, TTL = 0 (no expiration).
                         producer.send(
                                 message,
                                 DeliveryMode.PERSISTENT,
@@ -255,8 +255,8 @@ public final class OrderingScopeDemo {
 
                     connection.start();
 
-                    // Chỉ nhận/validate/ACK xong một message
-                    // mới gọi receive() cho message tiếp theo.
+                    // Only after receiving/validating/ACKing one message
+                    // do we call receive() for the next message.
                     for (int expected = 1;
                          expected <= MESSAGE_COUNT;
                          expected++) {
@@ -283,15 +283,15 @@ public final class OrderingScopeDemo {
                                 received.getJMSRedelivered());
 
                         if (actual != expected) {
-                            // Không ACK message bất thường.
+                            // Do not ACK an unexpected message.
                             throw new IllegalStateException(
                                     "Out of order: expected=" + expected
                                     + ", actual=" + actual);
                         }
 
-                        // CLIENT_ACKNOWLEDGE có hiệu lực theo Session.
-                        // Ở đây mỗi lần chỉ có 1 message mới được consume
-                        // kể từ ACK trước, nên ranh giới vẫn dễ kiểm chứng.
+                        // CLIENT_ACKNOWLEDGE applies per Session.
+                        // Here only 1 new message has been consumed
+                        // since the previous ACK, so the boundary remains easy to verify.
                         received.acknowledge();
                     }
 
@@ -321,13 +321,13 @@ public final class OrderingScopeDemo {
 }
 ```
 
-**Vì sao demo dùng `CLIENT_ACKNOWLEDGE`?** Mục tiêu không phải so sánh toàn bộ ACK mode mà là cho thấy bước nhận và xác nhận nối tiếp nhau. `CLIENT_ACKNOWLEDGE` về nguyên tắc ACK **mọi message đã consume trong cùng session** đến thời điểm gọi; vì demo chỉ lấy một message mới rồi ACK ngay, ta có ranh giới trực quan.
+**Why does the demo use `CLIENT_ACKNOWLEDGE`?** The goal is not to compare all ACK modes, but to show the receive and acknowledgment steps occurring sequentially. `CLIENT_ACKNOWLEDGE` in principle ACKs **all messages consumed in the same session** up to the time of the call; because the demo fetches just one new message and ACKs immediately, we get an intuitive boundary.
 
-Cũng có thể tạo session transacted rồi `commit()` sau từng lần nhận; điểm khác biệt là producer phải `commit()` phần gửi trước khi bắt đầu nhận (xem mục 6).
+You could also create a transacted session and call `commit()` after each receive; the difference is that the producer must `commit()` the sends before starting to receive (see Section 6).
 
-### 5.3. Kết quả mong đợi và cách diễn giải
+### 5.3. Expected Output and Interpretation
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```text
 SEND sequence=1 id=ID:...
@@ -341,23 +341,23 @@ RECEIVE expected=10 actual=10 body=M10 priority=4 redelivered=false
 PASS: received 1..10 in order
 ```
 
-**Một lần PASS không chứng minh FIFO vô điều kiện.** Nó xác nhận thứ tự trong **một topology, một lần chạy và một bộ điều kiện**. Thử hàng nghìn lần, thay kích thước payload và broker/version, rồi dùng các bài kiểm thử âm tính ở cuối bài để hiểu giới hạn.
+**A single PASS does not prove unconditional FIFO.** It confirms ordering under **one topology, one run, and one set of conditions**. Test thousands of times, vary payload sizes and broker/versions, and then use the negative tests at the end of this lesson to understand the boundaries.
 
-### 5.4. Những chi tiết của thử nghiệm giúp tránh kết luận sai
+### 5.4. Test Details That Prevent False Conclusions
 
-- Queue có UUID riêng, tránh backlog từ lần chạy trước. Tài nguyên queue có thể vẫn tồn tại trên broker sau demo; dọn bằng công cụ quản trị khi phù hợp.
-- `connection.start()` chỉ cần trước bước receive; producer có thể gửi trước khi bắt đầu delivery cho consumer.
-- Một Session được dùng tuần tự trên một thread, không có `ExecutorService` gửi hoặc ACK song song.
-- Message cùng priority và TTL 0; không đặt scheduled delivery hoặc selector.
-- Message ID chỉ được in để đối soát; phép kiểm chứng thứ tự dùng **`sequence` property**.
-- Không có handler DB thật: demo xác minh **delivery order**, không chứng minh nhiều transaction dữ liệu sẽ commit đúng order nếu code ứng dụng thay đổi.
+- The queue has a unique UUID, avoiding backlog from previous runs. The queue resource may still exist on the broker after the demo; clean it up with administration tools when appropriate.
+- `connection.start()` is only needed before the receive step; the producer can send before starting delivery to the consumer.
+- One Session is used sequentially on one thread, with no `ExecutorService` sending or ACKing in parallel.
+- Messages share the same priority and TTL 0; no scheduled delivery or selector is set.
+- Message IDs are printed only for reconciliation; the ordering verification uses the **`sequence` property**.
+- There is no real DB handler: the demo verifies **delivery order**, and does not prove multiple data transactions will commit in the right order if application code changes.
 
-## 6. Nếu dùng transacted Session thì thứ tự và visibility thay đổi ra sao?
+## 6. If Using a Transacted Session, How Do Ordering and Visibility Change?
 
-Trong session giao dịch, việc gửi và nhận được gắn với `Session.commit()` và `Session.rollback()`. Sự khác biệt quan trọng nhất với bài thử trên là **message gửi chưa commit không được xem là đã hoàn tất giao dịch gửi**.
+In a transacted session, sending and receiving are bound to `Session.commit()` and `Session.rollback()`. The most important difference from the test above is that **uncommitted sent messages are not considered to have completed the send transaction**.
 
 ```java
-// Đoạn code minh họa, giả sử connection đã được tạo.
+// Illustrative snippet, assuming connection has already been created.
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 Queue queue = session.createQueue("demo.ordering.tx");
@@ -370,7 +370,7 @@ for (int seq = 1; seq <= 3; seq++) {
     producer.send(m, DeliveryMode.PERSISTENT, 4, 0L);
 }
 
-// Với transacted Session: commit lần gửi trước khi receive.
+// With a transacted Session: commit the sends before receiving.
 session.commit();
 
 connection.start();
@@ -382,51 +382,51 @@ for (int expected = 1; expected <= 3; expected++) {
         throw new IllegalStateException("Missing or reordered message");
     }
 
-    processBusinessData(m); // Hàm ứng dụng minh họa.
-    session.commit();        // Commit lượt nhận này.
+    processBusinessData(m); // Illustrative application method.
+    session.commit();        // Commit this receive.
 }
 ```
 
-**Lưu ý:** Đoạn trên là ví dụ API, không phải chương trình tự chạy — `processBusinessData` cần được triển khai. Nếu dữ liệu nghiệp vụ nằm trong database riêng, `session.commit()` **không tự commit database transaction**. Nếu handler lỗi và gọi `rollback()`, message có thể được redeliver theo broker policy; lúc đó phép đo thứ tự cần phân biệt lượt nhận ban đầu với lượt giao lại.
+**Note:** The snippet above is an API example, not a standalone runnable program—`processBusinessData` needs to be implemented. If business data lives in a separate database, `session.commit()` **does not automatically commit the database transaction**. If the handler fails and calls `rollback()`, the message may be redelivered according to broker policy; at that point, ordering measurement must distinguish the initial receipt from redeliveries.
 
-### 6.1. Commit nhiều message trong một transaction
+### 6.1. Committing Multiple Messages in One Transaction
 
-Một producer có thể gửi `M1,M2,M3` rồi `commit()` một lần. Điều này tạo một **ranh giới visibility/atomicity** của giao dịch gửi: không nên coi các send chưa commit là message đã được công bố thành công. Tuy nhiên, **transaction atomicity không đồng nghĩa một lệnh “khóa thứ tự toàn hệ thống”** khi có nhiều producer/session gửi vào cùng destination.
+A producer can send `M1,M2,M3` and then call `commit()` once. This creates a **visibility/atomicity boundary** for the send transaction: uncommitted sends should not be treated as successfully published messages. However, **transaction atomicity does not equate to a “system-wide ordering lock”** when multiple producers/sessions send to the same destination.
 
-### 6.2. Redelivery có thể làm lịch sử nhận khác dãy gửi ban đầu
+### 6.2. Redelivery Can Make the Receive History Differ from the Original Send Sequence
 
-Ví dụ:
+Example:
 
 ```text
 Producer send:       M1  M2  M3
 Consumer receives:   M1  M2
 Consumer rollback M2
-Broker:              retry M2 (có thể có delay)
-Consumer receives:   M3, rồi M2  (tùy broker/policy/topology)
+Broker:              retry M2 (possibly with delay)
+Consumer receives:   M3, then M2  (depending on broker/policy/topology)
 ```
 
-Trong tình huống trên, `M2` chưa hoàn tất và được giao lại. Việc nhìn thấy `M3` trước lượt giao lại của `M2` **không phủ nhận** thứ tự của lượt gửi ban đầu; đó là thay đổi do retry policy.
+In the scenario above, `M2` was not completed and is redelivered. Seeing `M3` before the redelivery of `M2` **does not refute** the order of the initial send sequence; it is a change caused by the retry policy.
 
-Nếu nghiệp vụ yêu cầu không được áp dụng version 3 trước version 2, đừng chỉ dựa vào việc broker từng giao version 2 trước đó. Hãy kiểm tra **expected version** trong dữ liệu ứng dụng.
+If business logic requires that version 3 must never be applied before version 2, do not rely solely on the fact that the broker initially delivered version 2 earlier. Check the **expected version** in application data.
 
-## 7. Những yếu tố phá vỡ hoặc giới hạn kỳ vọng thứ tự
+## 7. Factors That Break or Limit Ordering Expectations
 
-### 7.1. Priority khác nhau
+### 7.1. Different Priorities
 
-Producer gửi:
+Producer sends:
 
 ```java
 producer.send(m1, DeliveryMode.PERSISTENT, 4, 0L);
 producer.send(m2, DeliveryMode.PERSISTENT, 9, 0L);
 ```
 
-Nếu hai message đều đang chờ được chọn từ queue, broker có thể ưu tiên `m2` (priority 9) trước `m1` (priority 4). Thứ tự thực tế còn phụ thuộc thời điểm message đã được dispatch/prefetch, chính sách priority và cấu hình broker.
+If both messages are waiting to be selected from the queue, the broker may prioritize `m2` (priority 9) ahead of `m1` (priority 4). Actual ordering also depends on when messages have been dispatched/prefetched, priority policy, and broker configuration.
 
-Vì vậy, **test priority không phải lúc nào cũng tái hiện thứ tự đảo**: nếu `m1` đã được đưa vào client trước khi `m2` đến, bạn có thể vẫn thấy m1 trước. Đó là lý do phải mô tả điều kiện enqueue/dispatch khi viết test.
+Therefore, **a priority test will not always reproduce reordering**: if `m1` has already been pushed to the client before `m2` arrives, you may still see m1 first. That is why enqueue/dispatch conditions must be described when writing tests.
 
-### 7.2. Scheduled delivery hoặc message delay
+### 7.2. Scheduled Delivery or Message Delay
 
-Một message `M1` được hẹn giao sau 30 giây, trong khi `M2` được gửi sau nhưng giao ngay:
+A message `M1` is scheduled for delivery after 30 seconds, while `M2` is sent later but for immediate delivery:
 
 ```text
 t=0s:  send M1 (scheduled for t=30s)
@@ -435,31 +435,31 @@ t=2s:  consumer receives M2
 t=30s: M1 becomes eligible
 ```
 
-Lúc này **thứ tự được phép giao** khác thứ tự gọi send. Các property lập lịch có thể là extension riêng của Classic hoặc Artemis; không nên dùng cú pháp của broker này cho broker kia mà không kiểm tra.
+Here, **delivery eligibility order** differs from send-call order. Scheduling properties may be Classic- or Artemis-specific extensions; do not use one broker's syntax on the other without checking.
 
 ### 7.3. Expiration
 
-Nếu M2 hết hạn trước khi được giao, consumer có thể quan sát `M1, M3`. Đây là **một khoảng trống trong sequence**, không nhất thiết là M3 được giao “vượt” M2. Phải phân biệt:
+If M2 expires before delivery, the consumer may observe `M1, M3`. This is **a gap in the sequence**, not necessarily M3 being delivered “ahead of” M2. You must distinguish:
 
-- **Gap:** thiếu một sequence number do expiry, filter, drop hoặc chuyển destination.
-- **Reorder:** quan sát một sequence lớn trước một sequence nhỏ vẫn còn đủ điều kiện nhận.
-- **Duplicate:** nhận cùng sequence nhiều lần do redelivery hoặc producer gửi lặp.
+- **Gap:** a sequence number is missing due to expiry, filtering, dropping, or destination forwarding.
+- **Reorder:** observing a higher sequence before a lower sequence that is still eligible for receipt.
+- **Duplicate:** receiving the same sequence multiple times due to redelivery or duplicate producer sends.
 
-Cả ba đều cần cách xử lý khác nhau trong nghiệp vụ.
+All three require different handling in business logic.
 
 ### 7.4. Selector
 
-Nếu consumer đặt selector chỉ nhận `eventType='PAID'`, những message `CREATED` hay `SHIPPED` không khớp **sẽ không xuất hiện** tại consumer đó. Không thể dùng log của một filtered consumer để kết luận nó đã nhận toàn bộ dãy sequence.
+If a consumer sets a selector to receive only `eventType='PAID'`, non-matching `CREATED` or `SHIPPED` messages **will not appear** at that consumer. You cannot use the logs of a filtered consumer to conclude it received the full sequence.
 
-### 7.5. Prefetch / consumer buffer
+### 7.5. Prefetch / Consumer Buffer
 
-ActiveMQ Classic có prefetch; Artemis có cơ chế consumer credit/window. Một số message có thể đã được broker dispatch vào **buffer của client** trước khi ứng dụng gọi `receive()`.
+ActiveMQ Classic has prefetch; Artemis has a consumer credit/window mechanism. Several messages may already be dispatched by the broker into the **client buffer** before the application calls `receive()`.
 
-**Prefetch tự nó không tất yếu làm đảo thứ tự trong một consumer**; nó làm việc diễn giải “message đang ở đâu” khó hơn và ảnh hưởng khi có nhiều consumer, rollback hoặc reconnect.
+**Prefetch by itself does not necessarily reorder within a single consumer**; it makes interpreting “where a message currently is” harder and has an impact when there are multiple consumers, rollbacks, or reconnects.
 
-Một test có prefetch=1 có thể đơn giản hóa số message in-flight, nhưng không được dùng như **bảo đảm thứ tự toàn cục**; và nếu ứng dụng muốn nhận nhiều message trước ACK, prefetch quá nhỏ có thể làm block.
+A test with prefetch=1 can simplify the count of in-flight messages, but must not be used as a **global ordering guarantee**; and if an application wants to receive multiple messages before ACKing, a prefetch that is too small can block it.
 
-### 7.6. Nhiều producer hoặc nhiều consumer
+### 7.6. Multiple Producers or Multiple Consumers
 
 ```mermaid
 flowchart LR
@@ -469,37 +469,37 @@ flowchart LR
     Q --> C2["Consumer Y"]
 ```
 
-- Với **hai producer**, mỗi producer có thứ tự cục bộ riêng. Broker không nhận một “thứ tự toàn cục” do ứng dụng phát minh nếu không có bộ đánh số/chốt thứ tự chung.
-- Với **hai consumer**, broker có thể dispatch M1 cho X và M2 cho Y. X xử lý 500 ms, Y xử lý 20 ms: M2 **hoàn tất trước M1**.
-- Với topic có nhiều subscription, mỗi subscription có backlog và ACK riêng. Thứ tự hoàn tất giữa subscription không phải một chuỗi chung.
+- With **two producers**, each producer has its own local order. The broker does not receive a “global order” invented by the application without a shared sequence generator/coordinator.
+- With **two consumers**, the broker may dispatch M1 to X and M2 to Y. X takes 500 ms, Y takes 20 ms: M2 **completes before M1**.
+- With a topic having multiple subscriptions, each subscription has its own backlog and ACKs. Completion order across subscriptions is not a single shared sequence.
 
-Đây là lý do điều kiện **một producer, một Session, một consumer** không nên bị bỏ qua trong một kết luận về FIFO.
+This is why the condition **one producer, one Session, one consumer** must not be omitted from a conclusion about FIFO.
 
-### 7.7. Recover, rollback, broker failover
+### 7.7. Recover, Rollback, Broker Failover
 
-`Session.recover()`, `Session.rollback()` và lỗi connection có thể dẫn tới redelivery. Những lần gửi lại có thể tương tác với prefetch, retry delay và các consumer khác. Nếu producer không nhận được kết quả send rồi phát lại event với một `JMSMessageID` mới, consumer còn có thể nhìn thấy **duplicate nghiệp vụ**.
+`Session.recover()`, `Session.rollback()`, and connection failures can lead to redelivery. Redeliveries can interact with prefetch, retry delays, and other consumers. If a producer does not receive a send result and republishes the event with a new `JMSMessageID`, the consumer may even observe a **business duplicate**.
 
-Với failover, luôn kiểm tra:
+With failover, always verify:
 
-- business `eventId` có ổn định qua retry không;
-- `sequence` có được cấp **trước khi publish** không;
-- handler có idempotent không;
-- sau reconnect, hệ thống có phát hiện duplicate/gap/out-of-order không.
+- whether the business `eventId` remains stable across retries;
+- whether `sequence` is assigned **before publishing**;
+- whether the handler is idempotent;
+- whether after reconnect the system detects duplicates/gaps/out-of-order events.
 
-## 8. Thứ tự nghiệp vụ: khi nào broker FIFO chưa đủ?
+## 8. Business Ordering: When Is Broker FIFO Not Enough?
 
-Giả sử hai event của cùng đơn hàng:
+Suppose two events for the same order:
 
 ```json
 {"orderId":"O-100","version":2,"state":"PAID"}
 {"orderId":"O-100","version":3,"state":"SHIPPED"}
 ```
 
-Ngay cả khi broker nhận được version 2 trước version 3 trong luồng bình thường, retry của version 2 hoặc consumer scale-out vẫn có thể làm version 3 được đưa tới handler lúc version 2 chưa commit.
+Even if the broker received version 2 before version 3 in the normal flow, a retry of version 2 or consumer scale-out can still cause version 3 to reach a handler while version 2 has not committed yet.
 
-### 8.1. Bảo vệ bằng version ở database
+### 8.1. Protecting with Versioning in the Database
 
-Ví dụ bảng:
+Example table:
 
 ```sql
 CREATE TABLE order_projection (
@@ -509,7 +509,7 @@ CREATE TABLE order_projection (
 );
 ```
 
-Đối với event có version `nextVersion`, một cách kiểm soát optimistic concurrency:
+For an event with version `nextVersion`, one optimistic concurrency control approach:
 
 ```sql
 UPDATE order_projection
@@ -518,46 +518,46 @@ WHERE order_id = ?
   AND version = ?;
 ```
 
-Với event phiên bản 3, truyền `newVersion=3` và `expectedVersion=2`. Nếu update trả 0 row, phải **phân biệt**:
+For version 3 event, pass `newVersion=3` and `expectedVersion=2`. If the update returns 0 rows, you must **distinguish**:
 
-- version hiện tại đã >= 3: có thể event đã xử lý/trùng hoặc cũ; kiểm tra business `eventId`/version để quyết định;
-- version hiện tại = 1: còn **gap** version 2; cần chờ, buffer hoặc retry có kiểm soát;
-- order chưa tồn tại: event tạo đơn hàng chưa được áp dụng; xử lý theo workflow tương ứng.
+- current version is already >= 3: the event may already be processed/duplicate or stale; inspect business `eventId`/version to decide;
+- current version = 1: there is still a **gap** for version 2; need to wait, buffer, or retry in a controlled manner;
+- order does not exist yet: the order-creation event has not been applied yet; handle per the corresponding workflow.
 
-Không được hiểu mọi `UPDATE 0 rows` là duplicate lành tính rồi ACK bỏ qua, vì có thể đang thiếu một event bắt buộc.
+Do not interpret every `UPDATE 0 rows` as a benign duplicate and ACK-skip it, because a required event may be missing.
 
-### 8.2. Chọn mức bảo đảm đúng bài toán
+### 8.2. Choosing the Guarantee Level That Fits the Problem
 
-| Yêu cầu nghiệp vụ | Thiết kế phù hợp |
+| Business Requirement | Appropriate Design |
 |---|---|
-| Một job đơn lẻ, không phụ thuộc job trước | Queue, nhiều consumer; không cần thứ tự toàn cục |
-| Một consumer xử lý lần lượt một dòng message | Một Session/consumer, đồng bộ, cùng priority, kiểm thử FIFO |
-| Thứ tự **theo orderId** khi mở rộng nhiều worker | Message grouping/partitioning theo orderId, cộng kiểm tra version |
-| Không bao giờ cộng hoặc ghi side effect trùng | Idempotency/inbox hoặc unique key ở business data |
-| Chống version mới vượt qua version cũ | Expected-version update, phát hiện gap và chính sách retry/buffer |
-| Nhiều service cùng nhận event | Subscription độc lập; không giả định thứ tự commit xuyên service |
+| A standalone job, independent of previous jobs | Queue, multiple consumers; no global order needed |
+| A single consumer processing one message stream one by one | One Session/consumer, synchronous, same priority, FIFO testing |
+| Ordering **per orderId** when scaling multiple workers | Message grouping/partitioning by orderId, plus version checks |
+| Never double-add or write duplicate side effects | Idempotency/inbox or unique key in business data |
+| Prevent newer versions from overtaking older versions | Expected-version update, gap detection, and retry/buffer policy |
+| Multiple services receiving the same event | Independent subscriptions; do not assume cross-service commit order |
 
-ActiveMQ Classic và Artemis đều có khả năng **message grouping** theo nhóm (thường dùng `JMSXGroupID` ở JMS). Grouping giúp các message cùng nhóm được gắn với một consumer trong giai đoạn ổn định, nhưng **không biến mọi lỗi retry/failover thành bảo đảm exactly-once hoặc global order**. Cấu hình/điều kiện reassignment cần được kiểm thử theo phiên bản broker.
+Both ActiveMQ Classic and Artemis have **message grouping** capabilities (typically using `JMSXGroupID` in JMS). Grouping helps messages in the same group stick to one consumer during stable periods, but **does not turn every retry/failover failure into an exactly-once or global-order guarantee**. Reassignment configuration/conditions must be tested per broker version.
 
-## 9. Ma trận kiểm thử cần có trong dự án
+## 9. Test Matrix Needed in a Project
 
-| Ca thử | Thiết lập | Điều cần quan sát |
+| Test Case | Setup | What to Observe |
 |---|---|---|
-| **FIFO cơ sở** | 1 producer, 1 Session, 1 consumer, cùng priority, queue riêng | Dãy receive `1..N` |
-| Consumer đồng bộ | Process M_i xong mới nhận M_(i+1) | Business completion theo `1..N` |
-| Producer transacted | Gửi M1..M3 rồi commit, sau đó receive | Message xuất hiện sau commit; kiểm tra receive order |
-| Khác priority | M1 priority 4, M2 priority 9 | Broker có thể ưu tiên M2; không khẳng định chắc đảo |
-| Scheduled delivery | M1 delay 30s, M2 sẵn sàng ngay | Có thể thấy M2 trước M1 |
-| Expiration | TTL M2 ngắn, consumer nhận muộn | Phát hiện gap; không gán nhầm thành reorder |
-| Rollback/redelivery | Consumer nhận M2 rồi rollback | Theo dõi số lượt và vị trí giao lại; không giả định FIFO cũ |
-| Hai consumers | Một worker chậm, một worker nhanh | Receive/commit nghiệp vụ có thể không còn thứ tự tổng |
-| Hai producers | Cùng gửi vào queue, mỗi producer có sequence riêng | Không có một total order theo thời điểm gọi gửi phía hai máy |
-| Failover | Restart/đứt mạng ở ranh giới send/ACK | Phát hiện duplicate, gap và xử lý idempotent |
-| Message group | Mỗi `orderId` là một group | Đo thứ tự **theo key**, kể cả sau consumer chết/reassign |
+| **Baseline FIFO** | 1 producer, 1 Session, 1 consumer, same priority, dedicated queue | Receive sequence `1..N` |
+| Synchronous consumer | Finish processing M_i before receiving M_(i+1) | Business completion in `1..N` |
+| Transacted producer | Send M1..M3 then commit, then receive | Messages appear after commit; check receive order |
+| Different priorities | M1 priority 4, M2 priority 9 | Broker may prioritize M2; do not assert guaranteed reordering |
+| Scheduled delivery | M1 delayed 30s, M2 ready immediately | May see M2 before M1 |
+| Expiration | Short TTL on M2, consumer receives late | Detect gap; do not misclassify as reorder |
+| Rollback/redelivery | Consumer receives M2 then rolls back | Track attempt count and redelivery position; do not assume old FIFO |
+| Two consumers | One slow worker, one fast worker | Receive/business commit may no longer have total order |
+| Two producers | Both sending to queue, each producer with its own sequence | No total order by send-call time across two machines |
+| Failover | Restart/network drop at send/ACK boundary | Detect duplicates, gaps, and handle idempotently |
+| Message group | Each `orderId` is one group | Measure ordering **per key**, including after consumer death/reassignment |
 
-### 9.1. Ghi log đúng để phân biệt lỗi
+### 9.1. Proper Logging to Distinguish Failures
 
-Thay vì chỉ log “Received OrderPaid”, nên log:
+Instead of logging only “Received OrderPaid”, log:
 
 ```text
 broker=activemq-test
@@ -574,50 +574,50 @@ consumerId=orders-worker-01
 phase=RECEIVED|DB_COMMITTED|ACKED
 ```
 
-Đây là **mẫu log**, không phải tất cả provider đều cung cấp `JMSXDeliveryCount` trong mọi tình huống. Dùng `eventId` để nhận diện trùng, `sequence` để phát hiện đảo/gap và `phase` để biết **nhận** hay **commit nghiệp vụ** đã diễn ra.
+This is a **log template**; not all providers supply `JMSXDeliveryCount` in all situations. Use `eventId` to identify duplicates, `sequence` to detect reordering/gaps, and `phase` to know whether **receipt** or **business commit** took place.
 
-Một phép kiểm tra đơn giản trên log của **một aggregate**:
+A simple check on the logs of **one aggregate**:
 
 ```text
 lastCommittedVersion = 1
-incoming version = 2 -> hợp lệ, commit -> last = 2
-incoming version = 4 -> GAP: thiếu version 3
-incoming version = 2 -> DUPLICATE hoặc event cũ, cần đối chiếu eventId
-incoming version = 3 -> chưa thể kết luận chỉ từ receive order
+incoming version = 2 -> valid, commit -> last = 2
+incoming version = 4 -> GAP: missing version 3
+incoming version = 2 -> DUPLICATE or stale event, must reconcile eventId
+incoming version = 3 -> cannot conclude from receive order alone
 ```
 
-Tuyệt đối không dùng `JMSTimestamp` thay thế `aggregateVersion` để phát hiện gap.
+Never use `JMSTimestamp` in place of `aggregateVersion` to detect gaps.
 
-## 10. Ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-**“Một producer nghĩa là thứ tự luôn được bảo toàn.”** Chưa đủ: phải xét cùng Session, destination, priority, scheduling và trạng thái retry. Việc producer bị gọi đồng thời từ nhiều thread qua chung Session cũng là thiết kế sai.
+**“One producer means ordering is always preserved.”** Not enough: you must also consider same Session, destination, priority, scheduling, and retry state. Calling a producer concurrently from multiple threads through a shared Session is also a flawed design.
 
-**“Một Connection bảo đảm thứ tự cho tất cả Session.”** Không đúng. Mỗi Session có ngữ cảnh hoạt động riêng; message từ những Session độc lập không có thứ tự toàn cục chỉ vì dùng cùng socket/Connection.
+**“One Connection guarantees ordering for all Sessions.”** Incorrect. Each Session has its own operating context; messages from independent Sessions do not have global order just because they share the same socket/Connection.
 
-**“Một consumer nhận M1 trước M2 thì DB luôn commit M1 trước M2.”** Không đúng nếu handler xử lý song song hoặc hoàn tất không đồng bộ.
+**“If one consumer receives M1 before M2, the DB always commits M1 before M2.”** Incorrect if the handler processes in parallel or completes asynchronously.
 
-**“Prefetch=1 là bật FIFO.”** Không đúng. Prefetch chủ yếu điều khiển lượng delivery chưa ACK ở client; không khắc phục multiple producers, retry, priority hoặc các phép ghi DB song song.
+**“Prefetch=1 turns on FIFO.”** Incorrect. Prefetch mainly controls the volume of unACKed deliveries at the client; it does not fix multiple producers, retries, priorities, or parallel DB writes.
 
-**“Có thể sắp xếp theo JMSMessageID để lấy lại thứ tự.”** Không có hợp đồng JMS portable nào cho phép diễn giải ID message thành thứ tự nghiệp vụ.
+**“You can sort by JMSMessageID to recover ordering.”** There is no portable JMS contract that allows interpreting message IDs as business order.
 
-**“Broker bảo đảm đúng thứ tự nên không cần version trong event.”** Với những domain phụ thuộc version, nên có cơ chế phát hiện gap/duplicate/reorder khi scale hoặc phục hồi từ lỗi.
+**“The broker guarantees correct ordering so events don't need a version.”** For version-dependent domains, there must be mechanisms to detect gaps/duplicates/reordering during scaling or failure recovery.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Nêu chính xác các điều kiện trong đó consumer có thể kỳ vọng nhận M1 → M2 → M3 với một producer và một Session.
-2. Vì sao `producer.send(M1)` trước `producer.send(M2)` không tự chứng minh database đã commit tác dụng phụ của M1 trước M2?
-3. Chuyển một producer tuần tự sang ba thread cùng dùng một `Session` có làm tăng throughput an toàn không? Vì sao?
-4. M1 có priority 4, M2 có priority 9. Có thể bảo đảm consumer luôn nhận M1 trước không? Có thể bảo đảm luôn nhận M2 trước không?
-5. Khi retry có delay, consumer nhận M3 trước lượt giao lại của M2. Bạn phân biệt hiện tượng này với thứ tự gửi ban đầu như thế nào?
-6. Vì sao `aggregateVersion` đáng tin cậy hơn `JMSTimestamp` khi xử lý đúng thứ tự sự kiện của một order?
-7. Thiết kế một bài kiểm thử với hai worker cạnh tranh cùng queue và chứng minh “nhận đúng thứ tự” không đồng nghĩa “hoàn tất đúng thứ tự”.
+1. State the exact conditions under which a consumer can expect to receive M1 → M2 → M3 with one producer and one Session.
+2. Why does `producer.send(M1)` before `producer.send(M2)` not automatically prove the database committed M1's side effects before M2's?
+3. Does converting a sequential producer into three threads sharing a single `Session` safely increase throughput? Why?
+4. M1 has priority 4, M2 has priority 9. Can you guarantee the consumer always receives M1 first? Can you guarantee it always receives M2 first?
+5. With a delayed retry, the consumer receives M3 before the redelivery of M2. How do you distinguish this phenomenon from the initial send order?
+6. Why is `aggregateVersion` more reliable than `JMSTimestamp` when processing an order's events in order?
+7. Design a test with two workers competing on the same queue and prove that “receiving in order” does not mean “completing in order.”
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — semantics của JMS Session, delivery mode, priority, transactions và message delivery.
-- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — dispatch trước và in-flight tại consumer.
-- [ActiveMQ Classic — Message Groups](https://activemq.apache.org/components/classic/documentation/message-groups) — phân luồng nhóm message khi mở rộng consumer.
-- [ActiveMQ Artemis — Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html) — grouping theo key, những lưu ý khi reassign.
-- [ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — retry, redelivery delay và tác động tới lịch giao nhận.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — semantics of JMS Session, delivery mode, priority, transactions, and message delivery.
+- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — pre-dispatching and in-flight messages at the consumer.
+- [ActiveMQ Classic — Message Groups](https://activemq.apache.org/components/classic/documentation/message-groups) — routing message groups when scaling consumers.
+- [ActiveMQ Artemis — Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html) — grouping by key, caveats on reassignment.
+- [ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — retry, redelivery delay, and impact on delivery scheduling.
 
-**Ghi nhớ:** **Một producer + một Session + một consumer + một queue + các điều kiện giao nhận ổn định** cho phép kỳ vọng và kiểm chứng FIFO ở phạm vi **lượt nhận tuần tự**. Đừng suy rộng thành thứ tự toàn cục, thứ tự commit nghiệp vụ hoặc exactly-once dưới mọi failure. Nếu thứ tự ảnh hưởng tính đúng đắn của domain, thêm **sequence/version theo aggregate**, kiểm tra gap/duplicate và quyết định ACK/commit theo kết quả xử lý thật.
+**Remember:** **One producer + one Session + one consumer + one queue + stable delivery conditions** allows expecting and verifying FIFO within the scope of **sequential receipt**. Do not generalize this to global ordering, business commit ordering, or exactly-once under all failures. If ordering affects domain correctness, add **per-aggregate sequence/version**, check for gaps/duplicates, and decide ACK/commit based on actual processing results.

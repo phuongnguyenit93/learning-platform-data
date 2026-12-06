@@ -1,65 +1,65 @@
-# Thiết kế DTO, giới hạn kích thước và kiểm tra dữ liệu đầu vào
+# DTO Design, Size Limits, and Input Validation
 
-RSocket cho phép truyền payload liên tục trên các tương tác request-response, request-stream và request-channel. Vì kết nối có thể được duy trì lâu dài và nhiều stream có thể hoạt động đồng thời, một payload không được kiểm soát có thể tiêu tốn bộ nhớ, làm tăng độ trễ hoặc khiến dịch vụ xử lý dữ liệu ngoài dự kiến.
+RSocket enables continuous payload transmission across request-response, request-stream, and request-channel interactions. Because connections can be long-lived and many streams can run concurrently, an unchecked payload can exhaust memory, increase latency, or cause services to process unexpected data.
 
-Thiết kế payload an toàn bắt đầu từ hợp đồng dữ liệu rõ ràng. Ứng dụng Java nên dùng DTO chuyên biệt cho từng hướng giao tiếp, giới hạn kích thước data và metadata, kiểm tra cấu trúc lẫn ý nghĩa nghiệp vụ, đồng thời xác thực quyền thực hiện thao tác. Các lớp kiểm tra này bổ sung cho flow control của RSocket: backpressure điều tiết số phần tử được gửi theo demand, còn giới hạn kích thước và validation bảo vệ tài nguyên cũng như tính đúng đắn của dữ liệu.
+Safe payload design starts with an explicit data contract. Java applications should use dedicated DTOs for each communication direction, bound data and metadata sizes, validate both structure and business semantics, and verify permissions to perform the operation. These validation layers complement RSocket flow control: backpressure regulates the number of elements sent according to demand, while size limits and validation protect resources and data correctness.
 
-## 1. Payload là ranh giới dữ liệu giữa hai peer
+## 1. Payload Is the Data Boundary Between Two Peers
 
-Một payload RSocket có thể mang hai phần:
+An RSocket payload can carry two parts:
 
-- **Data:** nội dung nghiệp vụ, thường được codec chuyển đổi từ object Java sang JSON, CBOR hoặc định dạng nhị phân khác.
-- **Metadata:** thông tin phụ trợ như route, MIME type, tracing hoặc dữ liệu xác thực theo quy ước của ứng dụng.
+- **Data:** business content, typically converted by a codec from Java objects into JSON, CBOR, or another binary format.
+- **Metadata:** auxiliary information such as route, MIME type, tracing, or authentication data per application conventions.
 
-Data và metadata đều đến từ peer bên kia. Dù kết nối đã được thiết lập và được mã hóa bằng TLS, nội dung payload vẫn phải được coi là đầu vào cần kiểm tra. TLS bảo vệ kênh truyền và danh tính kết nối theo cấu hình; nó không bảo đảm rằng DTO hợp lệ hoặc người gửi có quyền sửa tài nguyên được chỉ định trong payload.
+Both data and metadata originate from the remote peer. Even when a connection is established and encrypted with TLS, payload content must still be treated as untrusted input requiring validation. TLS protects the transport channel and connection identity per configuration; it does not guarantee that a DTO is valid or that the sender is authorized to modify the resource referenced in the payload.
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
 ~~~mermaid
 flowchart LR
-    A[Peer gửi] --> B[Transport / RSocket frame]
-    B --> C[Giới hạn kích thước]
+    A[Sending peer] --> B[Transport / RSocket frame]
+    B --> C[Size limits]
     C --> D[Decode payload]
-    D --> E[Kiểm tra cấu trúc DTO]
-    E --> F[Kiểm tra quy tắc nghiệp vụ]
-    F --> G[Xác thực quyền]
-    G --> H[Service xử lý]
-    H --> I[Response hoặc stream]
+    D --> E[DTO structural validation]
+    E --> F[Business rule validation]
+    F --> G[Authorization check]
+    G --> H[Service processing]
+    H --> I[Response or stream]
 ~~~
 
-Mỗi bước có mục tiêu riêng. Giới hạn kích thước cần được áp dụng trước khi ứng dụng phải giữ một payload quá lớn trong bộ nhớ. Decode chuyển byte thành kiểu dữ liệu. Validation cấu trúc kiểm tra trường bắt buộc, độ dài và định dạng. Validation nghiệp vụ kiểm tra các quan hệ như số lượng hợp lệ hoặc trạng thái có cho phép chuyển tiếp. Authorization xác nhận peer hiện tại có quyền thực hiện thao tác.
+Each step has a dedicated goal. Size limits should be enforced before the application has to hold an oversized payload in memory. Decoding converts bytes into data types. Structural validation checks required fields, lengths, and formats. Business validation checks relationships such as valid quantities or allowed state transitions. Authorization confirms the current peer has permission to execute the operation.
 
-## 2. Thiết kế DTO theo hợp đồng giao tiếp
+## 2. Designing DTOs Around the Communication Contract
 
-DTO (Data Transfer Object) mô tả dữ liệu đi qua ranh giới giữa client và server. DTO nên thể hiện đúng nhu cầu của một thao tác, có tên trường rõ ràng và kiểu dữ liệu phù hợp.
+A DTO (Data Transfer Object) describes data crossing the boundary between client and server. A DTO should reflect the exact needs of one operation, with clear field names and appropriate data types.
 
-Không nên nhận trực tiếp entity persistence làm payload đầu vào. Entity thường chứa quan hệ nội bộ, trạng thái quản trị, trường audit hoặc thuộc tính không dành cho client. Nếu bind trực tiếp dữ liệu không tin cậy vào entity, client có thể thử thay đổi những trường mà API không định cho phép cập nhật.
+Do not accept persistence entities directly as input payloads. Entities often contain internal relationships, management state, audit fields, or properties not meant for clients. Binding untrusted data directly into entities can let a client attempt to modify fields that the API never intended to expose for updates.
 
-### Tách DTO theo mục đích
+### Separate DTOs by Purpose
 
-Ví dụ một dịch vụ đơn hàng có thể định nghĩa:
+For example, an order service can define:
 
-- CreateOrderRequest: dữ liệu client gửi để tạo đơn.
-- OrderLineRequest: một dòng hàng trong yêu cầu.
-- OrderAccepted: phản hồi xác nhận đã tiếp nhận.
-- OrderStatusUpdate: phần tử trong stream cập nhật trạng thái.
+- CreateOrderRequest: data the client sends to create an order.
+- OrderLineRequest: a line item in the request.
+- OrderAccepted: response confirming acceptance.
+- OrderStatusUpdate: an element in a status-update stream.
 
-DTO request và response có thể có trường khác nhau. Client không nên được tự gửi các trường do server quản lý như **createdAt**, **approvedBy**, **internalStatus** hoặc tổng tiền đã được server tính lại.
+Request and response DTOs can have different fields. Clients should not be allowed to supply server-managed fields such as **createdAt**, **approvedBy**, **internalStatus**, or totals recalculated by the server.
 
-### Dùng kiểu dữ liệu có giới hạn rõ ràng
+### Use Data Types with Explicit Bounds
 
-| Dữ liệu | Kiểu nên cân nhắc | Lý do |
+| Data | Type to Consider | Reason |
 |---|---|---|
-| Mã định danh | UUID hoặc String có giới hạn | Tránh chuỗi tùy ý, quá dài |
-| Số lượng | int hoặc long với miền giá trị rõ | Tránh nhận số âm hoặc vượt giới hạn |
-| Tiền | BigDecimal với precision/scale được kiểm soát | Tránh sai số nhị phân của floating point |
-| Thời điểm | Instant hoặc kiểu thời gian có timezone rõ | Tránh diễn giải thời gian không nhất quán |
-| Danh sách | List với giới hạn số phần tử | Kiểm soát kích thước request và công việc phát sinh |
-| Nội dung tự do | String có giới hạn ký tự và byte | Giảm nguy cơ payload lớn |
+| Identifier | UUID or bounded String | Avoid arbitrary, overly long strings |
+| Quantity | int or long with explicit range | Avoid negative or out-of-bounds numbers |
+| Money | BigDecimal with controlled precision/scale | Avoid binary floating-point precision errors |
+| Timestamp | Instant or time type with explicit timezone | Avoid inconsistent time interpretation |
+| List | List with element count limit | Control request size and induced workload |
+| Free-form text | String bounded by characters and bytes | Reduce risk of oversized payloads |
 
-Không dùng kiểu Object, map tùy ý hoặc cấu trúc polymorphic quá rộng cho những trường có hợp đồng cố định. Nếu cần mở rộng schema, hãy định nghĩa rõ trường, kiểu, phiên bản và quy tắc tương thích.
+Do not use Object, arbitrary maps, or overly broad polymorphic structures for fields with a fixed contract. If schema extensibility is needed, explicitly define fields, types, versions, and compatibility rules.
 
-### Ví dụ DTO với Jakarta Bean Validation
+### DTO Example with Jakarta Bean Validation
 
 ~~~java
 import jakarta.validation.Valid;
@@ -92,48 +92,48 @@ public record OrderLineRequest(
 ) {}
 ~~~
 
-Các annotation thể hiện một phần hợp đồng:
+The annotations express part of the contract:
 
-- @NotBlank yêu cầu chuỗi có nội dung sau khi loại bỏ khoảng trắng.
-- @NotEmpty yêu cầu danh sách không rỗng.
-- @Size giới hạn độ dài chuỗi hoặc số phần tử trong collection.
-- @Positive yêu cầu số lớn hơn 0.
-- @Valid yêu cầu validator tiếp tục kiểm tra các phần tử lồng bên trong.
+- @NotBlank requires a string with non-whitespace content.
+- @NotEmpty requires a non-empty list.
+- @Size bounds string length or collection element count.
+- @Positive requires a number greater than 0.
+- @Valid instructs the validator to also validate nested elements inside.
 
-@Size trên String giới hạn số đơn vị ký tự theo cách validator định nghĩa, không phải số byte UTF-8. Với nội dung đa ngôn ngữ hoặc dữ liệu nhị phân, cần giới hạn byte riêng ở lớp payload.
+@Size on a String limits the number of character units as defined by the validator, not UTF-8 byte count. For multilingual content or binary data, enforce byte limits separately at the payload layer.
 
-## 3. Kiểm tra cấu trúc và quy tắc nghiệp vụ
+## 3. Structural Validation and Business Rules
 
-Validation nên được chia thành nhiều lớp để lỗi được phát hiện ở nơi phù hợp.
+Validation should be layered so errors are caught in the right place.
 
-### Kiểm tra cấu trúc
+### Structural Validation
 
-Kiểm tra DTO có đúng schema hay không:
+Checks whether the DTO conforms to the schema:
 
-- Trường bắt buộc có mặt.
-- Chuỗi không rỗng và không vượt độ dài.
-- Số nằm trong miền cho phép.
-- Danh sách có số phần tử tối đa.
-- Phần tử lồng nhau cũng được kiểm tra.
-- Enum hoặc mã trạng thái thuộc tập giá trị đã định nghĩa.
+- Required fields are present.
+- Strings are non-blank and within length bounds.
+- Numbers fall within allowed ranges.
+- Lists obey maximum element counts.
+- Nested elements are validated as well.
+- Enums or status codes belong to the defined set of values.
 
-Ví dụ, một request có 10.000 dòng hàng dù từng dòng đều hợp lệ vẫn có thể tạo ra lượng công việc quá lớn. Vì thế cần giới hạn cả collection ở cấp cha.
+For instance, a request with 10,000 line items—even if every line is individually valid—can generate excessive work. Therefore, collections must also be bounded at the parent level.
 
-### Kiểm tra quy tắc nghiệp vụ
+### Business Rule Validation
 
-Một DTO có thể hợp lệ về cấu trúc nhưng không hợp lệ về nghiệp vụ. Ví dụ:
+A DTO can be structurally valid yet invalid under business rules. Examples:
 
-- Số lượng hàng không vượt tồn kho.
-- Ngày kết thúc phải sau ngày bắt đầu.
-- Mã khách hàng phải thuộc tenant hiện tại.
-- Một trạng thái đơn hàng chỉ được chuyển sang trạng thái kế tiếp hợp lệ.
-- Tổng giá trị đơn hàng không vượt hạn mức.
+- Item quantity must not exceed available stock.
+- End date must be after start date.
+- Customer ID must belong to the current tenant.
+- An order status can only transition to a valid next state.
+- Total order amount must not exceed limits.
 
-Các quy tắc phụ thuộc dữ liệu hiện tại nên được kiểm tra trong service hoặc domain layer, không chỉ trong annotation trên DTO. Kiểm tra quyền truy cập cũng phải dựa trên principal của phiên và tài nguyên thực tế; không tin một customerId hoặc tenantId do client tự khai báo.
+Rules depending on current state should be validated in the service or domain layer, not solely in DTO annotations. Access control checks must also rely on the session principal and actual resource; never trust a client-declared customerId or tenantId.
 
-### Thực hiện validation trong Spring
+### Performing Validation in Spring
 
-Spring có thể tích hợp Jakarta Bean Validation cho các message handler. Ví dụ minh họa một endpoint nhận request:
+Spring can integrate Jakarta Bean Validation for message handlers. Example endpoint handling a request:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -158,7 +158,7 @@ public class OrderRSocketController {
 }
 ~~~
 
-Ứng dụng cần cấu hình Bean Validation provider và cơ chế validation phù hợp với phiên bản Spring đang sử dụng. Có thể kiểm tra thủ công bằng jakarta.validation.Validator khi cần điều khiển rõ ràng điểm phát sinh lỗi:
+The application must configure a Bean Validation provider and validation mechanism compatible with the Spring version in use. You can validate manually with jakarta.validation.Validator when explicit control over where errors are raised is needed:
 
 ~~~java
 Set<ConstraintViolation<CreateOrderRequest>> violations =
@@ -169,35 +169,35 @@ if (!violations.isEmpty()) {
 }
 ~~~
 
-Dù dùng validation tự động hay thủ công, không nên chờ đến khi ghi database mới phát hiện request sai cấu trúc.
+Whether using automatic or manual validation, never wait until writing to the database to detect a structurally invalid request.
 
-## 4. Giới hạn kích thước payload và frame
+## 4. Payload and Frame Size Limits
 
-Giới hạn kích thước là hàng rào bảo vệ tài nguyên. Một payload quá lớn có thể chiếm bộ nhớ khi nhận frame, ghép fragment, decode, tạo object và xử lý nghiệp vụ. Một request nhỏ về số lượng trường vẫn có thể rất lớn nếu chứa chuỗi hoặc byte array dài.
+Size limits act as a resource guardrail. An oversized payload can consume memory during frame reception, fragment reassembly, decoding, object instantiation, and business processing. A request with few fields can still be huge if it contains a long string or byte array.
 
-Cần phân biệt ít nhất ba giới hạn:
+Distinguish at least three limits:
 
-1. **Kích thước frame:** số byte tối đa cho một frame trên kết nối.
-2. **Kích thước payload logic:** tổng số byte của payload sau khi ghép fragment.
-3. **Giới hạn từng trường và cấu trúc:** độ dài chuỗi, kích thước blob, số phần tử trong list, độ sâu lồng nhau.
+1. **Frame size:** maximum bytes allowed for a single frame on the connection.
+2. **Logical payload size:** total bytes of a payload after fragment reassembly.
+3. **Field and structural limits:** string length, blob size, list element count, nesting depth.
 
-Fragmentation giúp chia một payload lớn thành nhiều frame nhỏ hơn. Nó không làm payload logic trở nên nhỏ hơn và không loại bỏ nhu cầu đặt giới hạn tổng kích thước. Một peer có thể gửi rất nhiều fragment để tạo thành payload vượt mức bộ nhớ mà ứng dụng có thể chấp nhận.
+Fragmentation splits a large payload into multiple smaller frames. It does not make the logical payload smaller and does not eliminate the need for a total size limit. A peer can send many fragments to assemble a payload exceeding what the application can safely hold in memory.
 
-### Chọn giới hạn theo nghiệp vụ
+### Choosing Limits by Business Need
 
-| Loại tương tác | Ví dụ dữ liệu | Hướng kiểm soát |
+| Interaction Type | Example Data | Control Approach |
 |---|---|---|
-| Request-response | Tra cứu một đơn hàng | DTO nhỏ, giới hạn tổng payload thấp |
-| Fire-and-forget | Tín hiệu hoặc sự kiện | Giới hạn payload, tốc độ gửi và số request |
-| Request-stream | Cập nhật trạng thái | Giới hạn kích thước từng phần tử và demand |
-| Request-channel | Trao đổi dữ liệu hai chiều | Giới hạn từng payload, từng hướng và tổng tài nguyên phiên |
-| Payload lớn | Tệp hoặc blob | Dùng truyền theo chunk có giới hạn hoặc object storage riêng |
+| Request-response | Single order lookup | Small DTOs, low total payload limit |
+| Fire-and-forget | Signal or event | Limit payload size, send rate, and request count |
+| Request-stream | Status updates | Limit per-element size and demand |
+| Request-channel | Bidirectional data exchange | Limit per-payload, per-direction, and total session resources |
+| Large payloads | Files or blobs | Use bounded chunked transfer or separate object storage |
 
-Không có một con số tối đa phù hợp cho mọi ứng dụng. Hãy xác định kích thước bình thường, kích thước tối đa theo nghiệp vụ, số stream đồng thời và lượng bộ nhớ mỗi request có thể sử dụng. Sau đó đặt ngưỡng ở transport, codec và DTO sao cho nhất quán.
+There is no single maximum number that fits every application. Determine typical sizes, business maximums, concurrent stream counts, and memory budget per request. Then set thresholds consistently across transport, codec, and DTOs.
 
-### Kiểm tra byte trước khi decode
+### Checking Bytes Before Decoding
 
-Với payload dạng byte array, có thể kiểm tra kích thước trước khi chuyển sang object:
+For byte-array payloads, size can be checked before converting to objects:
 
 ~~~java
 public final class PayloadLimits {
@@ -215,11 +215,11 @@ public final class PayloadLimits {
 }
 ~~~
 
-Đây là ví dụ cho một ranh giới đã có byte array. Trong ứng dụng RSocket thực tế, nên cấu hình giới hạn ở transport hoặc tầng nhận payload để từ chối dữ liệu quá lớn trước khi tạo nhiều bản sao trong heap. Không nên chỉ kiểm tra sau khi codec đã decode toàn bộ nội dung.
+This illustrates a boundary where a byte array is already present. In real RSocket applications, configure limits at the transport or payload-ingestion layer to reject oversized data before creating multiple heap copies. Never check only after the codec has decoded the entire content.
 
-### Đếm byte UTF-8 thay vì chỉ đếm ký tự
+### Counting UTF-8 Bytes Rather Than Only Characters
 
-Một String có thể dùng nhiều byte UTF-8 cho mỗi ký tự. Khi hợp đồng quy định giới hạn theo byte, cần đo sau khi mã hóa:
+A String can use multiple UTF-8 bytes per character. When a contract specifies byte limits, measure after encoding:
 
 ~~~java
 int utf8Bytes = value.getBytes(StandardCharsets.UTF_8).length;
@@ -228,96 +228,95 @@ if (utf8Bytes > MAX_NOTE_BYTES) {
 }
 ~~~
 
-Trong code production, cân nhắc cách tránh tạo thêm bản sao byte array chỉ để đo kích thước nếu dữ liệu lớn. Giới hạn ký tự và giới hạn byte có thể cùng tồn tại vì chúng bảo vệ hai khía cạnh khác nhau.
+In production code, consider ways to avoid allocating an extra byte array copy solely to measure size when data is large. Character limits and byte limits can coexist because they protect different aspects.
 
-## 5. Giới hạn metadata riêng với data
+## 5. Bounding Metadata Separately from Data
 
-Metadata thường nhỏ hơn data nhưng có thể ảnh hưởng đến routing, codec và xử lý bảo mật. Metadata cũng cần giới hạn kích thước và kiểm tra định dạng.
+Metadata is usually smaller than data, yet can impact routing, codecs, and security handling. Metadata also needs size limits and format validation.
 
-Ví dụ, một route metadata có thể chứa tên route. Route nên thuộc tập route đã công bố, có độ dài giới hạn và không được dùng như biểu thức tùy ý để gọi class hoặc method. Tracing metadata nên có kích thước nhỏ và không chứa thông tin nhạy cảm không cần thiết.
+For example, routing metadata can contain a route name. Routes should belong to a published route set, have bounded length, and never be used as arbitrary expressions to invoke classes or methods. Tracing metadata should remain small and avoid unnecessary sensitive details.
 
-Một số nguyên tắc:
+Key principles:
 
-- Giới hạn tổng metadata và từng trường metadata.
-- Chỉ chấp nhận MIME type đã hỗ trợ.
-- Kiểm tra route có nằm trong danh sách endpoint hợp lệ.
-- Không ghi access token, mật khẩu hoặc dữ liệu cá nhân nhạy cảm vào log.
-- Không tin các giá trị tenant, user hoặc role chỉ vì chúng xuất hiện trong metadata.
-- Xác thực thông tin định danh từ cơ chế bảo mật của phiên; sau đó kiểm tra quyền ở từng route.
+- Limit total metadata size and individual metadata fields.
+- Accept only supported MIME types.
+- Verify that the route is in the list of valid endpoints.
+- Do not log access tokens, passwords, or sensitive personal data.
+- Do not trust tenant, user, or role values merely because they appear in metadata.
+- Authenticate identity from the session's security mechanism; then check authorization per route.
 
-Metadata là dữ liệu của giao thức và ứng dụng. Nó không tự động trở thành một vùng tin cậy.
+Metadata is protocol and application data. It does not automatically constitute a trusted zone.
 
-## 6. Codec, schema và khả năng tương thích
+## 6. Codecs, Schemas, and Compatibility
 
-Codec quyết định cách data được chuyển giữa byte và object. JSON dễ quan sát và tương thích rộng; CBOR hoặc định dạng nhị phân có thể giảm kích thước và chi phí encode/decode trong một số workload. Lựa chọn codec cần dựa trên yêu cầu tương thích, kích thước, tốc độ và công cụ vận hành.
+Codecs determine how data is converted between bytes and objects. JSON is easy to inspect and broadly compatible; CBOR or binary formats can reduce size and encode/decode overhead for certain workloads. Codec selection should be based on compatibility, size, speed, and operational tooling requirements.
 
-Dù dùng định dạng nào, hai peer cần thống nhất:
+Regardless of format, both peers must agree on:
 
-- MIME type của data và metadata.
-- Tên trường, kiểu dữ liệu và quy tắc bắt buộc.
-- Cách xử lý trường không được nhận diện.
-- Quy tắc biểu diễn số, thời gian, enum và null.
-- Chiến lược versioning khi thay đổi hợp đồng.
+- Data and metadata MIME types.
+- Field names, data types, and required rules.
+- Handling of unrecognized fields.
+- Conventions for numbers, timestamps, enums, and null.
+- Versioning strategy when contracts evolve.
 
-Thay đổi schema nên ưu tiên tương thích ngược: thêm trường tùy chọn có default hợp lý thường an toàn hơn đổi kiểu hoặc đổi ý nghĩa trường hiện có. Khi cần thay đổi không tương thích, có thể version route hoặc payload contract, duy trì thời gian chuyển tiếp cho client cũ và mới.
+Schema changes should favor backward compatibility: adding optional fields with sensible defaults is usually safer than changing types or meanings of existing fields. When breaking changes are required, version the route or payload contract and maintain a transition period for old and new clients.
 
-Tránh bật cơ chế polymorphic deserialization quá rộng cho dữ liệu không tin cậy. Codec nên chỉ tạo các kiểu đã được cho phép, tránh để payload điều khiển việc khởi tạo class tùy ý.
+Avoid enabling overly permissive polymorphic deserialization on untrusted data. Codecs should only instantiate explicitly allowed types, preventing payloads from controlling arbitrary class instantiation.
 
-## 7. Xử lý lỗi validation trong stream
+## 7. Handling Validation Errors in Streams
 
-Trong reactive pipeline, validation có thể phát sinh lỗi trước khi service thực hiện nghiệp vụ. Cần phân biệt lỗi dữ liệu đầu vào với lỗi hệ thống:
+In a reactive pipeline, validation can raise errors before the service executes business logic. Distinguish input data errors from system errors:
 
-- **Invalid argument:** payload sai schema hoặc vi phạm ràng buộc trường.
-- **Business rejection:** dữ liệu hợp lệ về cấu trúc nhưng không thỏa điều kiện nghiệp vụ.
-- **Unauthorized/forbidden:** peer chưa được xác thực hoặc không có quyền.
-- **Payload too large:** vượt giới hạn kích thước.
-- **Unexpected error:** lỗi nội bộ, database hoặc hạ tầng.
+- **Invalid argument:** payload violates schema or field constraints.
+- **Business rejection:** data is structurally valid but fails business rules.
+- **Unauthorized/forbidden:** peer is unauthenticated or lacks permission.
+- **Payload too large:** exceeds size limits.
+- **Unexpected error:** internal, database, or infrastructure failure.
 
-Không nên trả stack trace, câu SQL hoặc thông tin nội bộ trong error payload. Response lỗi nên có mã ổn định, thông điệp an toàn và correlation ID để tra cứu log phía server.
+Never return stack traces, SQL queries, or internal details in error payloads. Error responses should carry a stable error code, safe message, and correlation ID for looking up server logs.
 
-Với request-stream và request-channel, lỗi có thể kết thúc stream tương ứng. Nếu một phần tử trong stream không hợp lệ, cần chọn rõ chính sách:
+For request-stream and request-channel, an error can terminate the corresponding stream. If an element in a stream is invalid, choose an explicit policy:
 
-- Kết thúc stream và phát lỗi.
-- Bỏ qua phần tử lỗi và ghi nhận kết quả xử lý.
-- Phát một kiểu kết quả có trạng thái thành công/thất bại cho từng phần tử.
+- Terminate the stream and emit an error.
+- Skip the invalid element and record the processing outcome.
+- Emit a result wrapper type indicating per-element success/failure.
 
-Không nên âm thầm bỏ dữ liệu lỗi nếu nghiệp vụ cần bảo đảm mọi sự kiện đều được xử lý. Với channel hai chiều, cần xác định lỗi ở một hướng có ảnh hưởng đến hướng còn lại và phiên như thế nào.
+Never silently drop invalid data if business logic requires guaranteeing every event is processed. For bidirectional channels, define how an error in one direction affects the other direction and the session.
 
-## 8. Bảo vệ tài nguyên khi nhận dữ liệu realtime
+## 8. Protecting Resources When Receiving Realtime Data
 
-Validation đúng vẫn chưa đủ nếu một peer có thể mở quá nhiều stream hoặc gửi request quá nhanh. Cần kết hợp giới hạn payload với các biện pháp vận hành:
+Accurate validation is still insufficient if a peer can open too many streams or send requests too rapidly. Combine payload limits with operational safeguards:
 
-- Giới hạn số kết nối và stream đồng thời theo peer hoặc tenant.
-- Đặt timeout cho request và các thao tác nghiệp vụ.
-- Dùng backpressure và demand để điều tiết stream.
-- Giới hạn concurrency khi gọi database hoặc dịch vụ bên ngoài.
-- Giới hạn số phần tử trong collection và độ sâu cấu trúc lồng nhau.
-- Giới hạn tốc độ request ở route nhạy cảm.
-- Hủy subscription và giải phóng buffer khi stream kết thúc hoặc client disconnect.
-- Theo dõi bộ nhớ, queue, số lần từ chối payload và độ trễ.
+- Limit concurrent connections and streams per peer or tenant.
+- Set timeouts on requests and business operations.
+- Use backpressure and demand to pace streams.
+- Limit concurrency when calling databases or external services.
+- Limit collection element counts and nesting depth.
+- Rate-limit requests on sensitive routes.
+- Cancel subscriptions and release buffers when streams complete or clients disconnect.
+- Monitor memory, queues, payload rejection counts, and latency.
 
-Backpressure kiểm soát số phần tử được phát theo nhu cầu; nó không tự giới hạn số byte của mỗi phần tử, không thay thế rate limit và không bảo đảm mọi nguồn ngoài đều có thể tạm dừng. Vì thế, cần các giới hạn độc lập ở từng tầng.
+Backpressure controls the number of elements emitted according to demand; it does not limit bytes per element, does not replace rate limiting, and does not guarantee every external source can pause. Therefore, independent limits are needed at each layer.
 
-## 9. Checklist thiết kế một payload contract
+## 9. Checklist for Designing a Payload Contract
 
-Trước khi công bố route RSocket, hãy trả lời các câu hỏi sau:
+Before publishing an RSocket route, answer these questions:
 
-| Câu hỏi | Kết quả cần xác định |
+| Question | What to Define |
 |---|---|
-| Payload phục vụ thao tác nào? | Route và mục đích rõ ràng |
-| DTO có chứa trường nội bộ không? | Chỉ giữ trường cần thiết cho hợp đồng |
-| Trường nào bắt buộc? | Constraint và quy tắc null rõ |
-| Collection tối đa bao nhiêu phần tử? | Giới hạn cardinality |
-| Data và metadata tối đa bao nhiêu byte? | Giới hạn riêng cho từng phần |
-| Payload có thể bị fragment không? | Giới hạn payload logic và reassembly |
-| Ai được gọi route? | Authentication và authorization |
-| Lỗi validation được biểu diễn thế nào? | Mã lỗi ổn định, không lộ chi tiết nội bộ |
-| Schema thay đổi ra sao? | Quy tắc versioning và tương thích |
-| Khi consumer chậm thì sao? | Demand, buffer, timeout và overflow policy |
+| Which operation does the payload serve? | Clear route and purpose |
+| Does the DTO contain internal fields? | Keep only fields needed for the contract |
+| Which fields are required? | Clear constraints and null rules |
+| What is the maximum collection size? | Cardinality limits |
+| What are the max bytes for data and metadata? | Separate limits for each part |
+| Can the payload be fragmented? | Logical payload and reassembly limits |
+| Who may invoke the route? | Authentication and authorization |
+| How are validation errors represented? | Stable error codes without leaking internal details |
+| How does the schema evolve? | Versioning and compatibility rules |
+| What happens when a consumer is slow? | Demand, buffering, timeouts, and overflow policy |
 
-## 10. Kết luận
+## 10. Conclusion
 
-DTO xác định hợp đồng dữ liệu giữa hai peer; giới hạn kích thước bảo vệ bộ nhớ và chi phí xử lý; validation xác nhận payload đúng cấu trúc và đúng quy tắc nghiệp vụ. Data và metadata cần được kiểm soát riêng, còn authorization phải dựa trên danh tính và quyền của phiên.
+DTOs define the data contract between two peers; size limits protect memory and processing overhead; validation confirms payloads match structural and business rules. Data and metadata must be controlled separately, while authorization must rely on the session's verified identity and permissions.
 
-Trong ứng dụng Java/Spring Boot dùng RSocket, hãy kiểm tra kích thước trước decode, dùng DTO chuyên biệt với Bean Validation, xác thực quy tắc nghiệp vụ trong service và áp dụng giới hạn tài nguyên cho từng route. Kết hợp những biện pháp này với backpressure, timeout, concurrency limit và quan sát hệ thống để các stream realtime hoạt động an toàn khi tải tăng hoặc khi nhận dữ liệu không hợp lệ.
-
+In Java/Spring Boot applications using RSocket, check sizes before decoding, use dedicated DTOs with Bean Validation, verify business rules in services, and apply resource limits per route. Combining these measures with backpressure, timeouts, concurrency limits, and observability keeps realtime streams operating safely under rising load or invalid input.

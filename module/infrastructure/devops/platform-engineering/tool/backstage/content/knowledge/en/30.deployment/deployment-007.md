@@ -1,102 +1,102 @@
-# Thiết lập health checks, resource requests và giới hạn tài nguyên
+# Configuring Health Checks, Resource Requests, and Resource Limits
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của health service trong backend Backstage.
-2. Phân biệt startup, readiness và liveness probes của Kubernetes.
-3. Cấu hình probe dựa trên thời gian khởi động và hành vi thực tế của ứng dụng.
-4. Phân biệt CPU/memory requests với limits và hiểu tác động của CPU throttling, OOM kill.
-5. Ước lượng tài nguyên cho Backstage backend dựa trên số liệu tải và mức sử dụng.
-6. Quản lý ephemeral storage cho workspace, task và log.
-7. Kết hợp HPA, PodDisruptionBudget và rolling update để duy trì khả năng phục vụ.
-8. Theo dõi health, CPU, memory, restart và lỗi plugin sau triển khai.
-9. Chẩn đoán probe failure, OOMKilled, eviction và resource starvation.
+1. Explain the role of the health service in the Backstage backend.
+2. Distinguish Kubernetes startup, readiness, and liveness probes.
+3. Configure probes based on actual application startup times and runtime behavior.
+4. Distinguish CPU/memory requests from limits and understand CPU throttling and OOM kills.
+5. Estimate resources for the Backstage backend from load and usage metrics.
+6. Manage ephemeral storage for workspaces, tasks, and logs.
+7. Combine HPA, PodDisruptionBudget, and rolling updates to maintain availability.
+8. Monitor health, CPU, memory, restarts, and plugin errors after deployment.
+9. Diagnose probe failures, OOMKilled, evictions, and resource starvation.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata ownership, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Backend có thể nhận request UI, đồng bộ Catalog, chạy Scaffolder task, gọi CI/CD provider và phục vụ API cùng lúc. Health checks và resource limits cần bảo đảm portal tiếp tục phản hồi khi một plugin hoặc tác vụ nền gặp tải cao.
+> **DEVOPS_BACKSTAGE Context:** A developer portal combines Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience while integrating DevOps tools, identity management, and safe deployments. The backend may simultaneously serve UI requests, sync the Catalog, execute Scaffolder tasks, call CI/CD providers, and serve APIs. Health checks and resource limits must ensure the portal stays responsive when a plugin or background job faces heavy load.
 
-## 1. Vì sao health checks và resource limits cần đi cùng nhau?
+## 1. Why do health checks and resource limits belong together?
 
-Health checks cho orchestrator biết một instance có thể nhận traffic hay cần được khởi động lại. Resource requests và limits quyết định instance được đặt ở node nào, có thể sử dụng bao nhiêu CPU/memory và khi nào bị throttling hoặc OOM kill.
+Health checks tell the orchestrator whether an instance can accept traffic or needs restarting. Resource requests and limits govern which node places an instance, how much CPU/memory it can consume, and when it faces throttling or OOM kills.
 
-Nếu probe quá nhạy, một đợt CPU throttling ngắn có thể làm liveness timeout và Kubernetes restart container. Nếu memory limit quá thấp, process bị OOM kill trước khi probe có cơ hội báo lỗi. Nếu readiness quá dễ, pod có thể nhận traffic khi database hoặc plugin thiết yếu chưa sẵn sàng. Nếu readiness quá phụ thuộc hệ thống ngoài, một sự cố CI provider có thể làm toàn portal ngừng nhận traffic.
+If probes are too aggressive, brief CPU throttling can cause liveness timeouts and Kubernetes container restarts. If the memory limit is too low, the process gets OOM-killed before probes even report errors. If readiness is too permissive, pods may accept traffic before the database or essential plugins are ready. If readiness depends too heavily on external systems, a single CI provider outage can take the entire portal out of rotation.
 
-Cần thiết kế ba lớp cùng nhau:
+Three layers must be designed together:
 
-- **Application health:** Backstage process và những dịch vụ cốt lõi có khả năng phục vụ.
-- **Container health:** Kubernetes biết khi nào cần chờ, ngừng route traffic hoặc restart container.
-- **Resource envelope:** CPU, memory và ephemeral storage đủ cho tải bình thường, burst hợp lý và startup.
+- **Application health:** the Backstage process and core services are capable of serving.
+- **Container health:** Kubernetes knows when to wait, stop routing traffic, or restart a container.
+- **Resource envelope:** CPU, memory, and ephemeral storage suffice for normal load, reasonable bursts, and startup.
 
-Một health endpoint trả thành công không thay thế kiểm tra nghiệp vụ. Catalog, Scaffolder, TechDocs và CI integration vẫn cần smoke test riêng sau deployment.
+A passing health endpoint does not replace functional validation. Catalog, Scaffolder, TechDocs, and CI integrations still require dedicated post-deployment smoke tests.
 
-## 2. Health service của Backstage
+## 2. Backstage's health service
 
 ### 2.1. Root Health Service
 
-Backstage new backend có Root Health Service cung cấp hai endpoint cơ bản:
+The Backstage new backend includes a Root Health Service exposing two fundamental endpoints:
 
-| Endpoint | Mục đích | Cách dùng |
+| Endpoint | Purpose | Usage |
 | --- | --- | --- |
-| /.backstage/health/v1/liveness | Kiểm tra backend process còn sống | Kubernetes liveness probe |
-| /.backstage/health/v1/readiness | Kiểm tra backend đã sẵn sàng phục vụ | Kubernetes readiness probe |
+| `/.backstage/health/v1/liveness` | Checks whether the backend process is alive | Kubernetes liveness probe |
+| `/.backstage/health/v1/readiness` | Checks whether the backend is ready to serve | Kubernetes readiness probe |
 
-Các endpoint này được phục vụ bởi backend. Trong cấu hình Kubernetes, probe thường gọi trực tiếp container port qua Pod IP, không cần đi vòng qua public ingress.
+These endpoints are served by the backend. In Kubernetes setups, probes typically hit the container port directly via the Pod IP rather than routing through public ingress.
 
-Port trong ví dụ thường là 7007, nhưng phải khớp backend.listen.port và containerPort của deployment thực tế. Nếu ứng dụng được đặt sau reverse proxy với path prefix, cần phân biệt URL public của portal với path mà kubelet gọi trực tiếp vào container.
+The port in examples is usually `7007`, though it must match your deployment's actual `backend.listen.port` and `containerPort`. If the app sits behind a reverse proxy with a path prefix, distinguish the portal's public URL from the path kubelet calls directly on the container.
 
-### 2.2. Liveness không phải dependency monitor
+### 2.2. Liveness is not a dependency monitor
 
-Liveness trả lời câu hỏi: process có còn hoạt động đủ để tiếp tục chạy không? Nó nên phát hiện tình trạng process không thể tự phục hồi, ví dụ event loop hoặc server bị kẹt theo cách health handler không thể phản hồi.
+Liveness answers: is the process healthy enough to keep running? It should detect unrecoverable states, such as a wedged event loop or server unable to respond to the health handler.
 
-Không nên làm liveness thất bại chỉ vì:
+Do not fail liveness merely because:
 
-- PostgreSQL đang bảo trì ngắn hạn.
-- SCM provider hoặc CI provider tạm thời không truy cập được.
-- Object storage bị chậm.
-- Một scheduled task hoặc một plugin không thiết yếu đang lỗi.
+- PostgreSQL is undergoing brief maintenance.
+- An SCM provider or CI provider is temporarily unreachable.
+- Object storage is slow.
+- A scheduled task or non-essential plugin is failing.
 
-Nếu liveness phụ thuộc mọi external service, một sự cố ngoài có thể tạo restart storm: nhiều pod cùng restart, kết nối database bị tạo lại đồng loạt và hệ thống càng khó phục hồi.
+If liveness depends on every external service, an external outage can trigger a restart storm: pods restart simultaneously, database connections are recreated en masse, and the system struggles harder to recover.
 
-### 2.3. Readiness phản ánh khả năng nhận traffic
+### 2.3. Readiness reflects traffic readiness
 
-Readiness cho biết instance có nên nằm trong Service endpoints và nhận request mới hay không. Khi readiness thất bại, Kubernetes đánh dấu pod NotReady và ngừng route traffic tới pod đó; container không bị restart chỉ vì readiness failure.
+Readiness indicates whether an instance belongs in Service endpoints and should receive new requests. When readiness fails, Kubernetes marks the pod NotReady and stops routing traffic to it; the container is not restarted solely due to a readiness failure.
 
-Với Backstage, readiness cần phản ánh các thành phần cốt lõi mà request bình thường phụ thuộc. Nếu ứng dụng có custom readiness check cho database hoặc service nội bộ, chỉ thêm dependency thật sự thiết yếu và đặt timeout ngắn. Không biến readiness thành một bài kiểm tra đầy đủ mọi tích hợp.
+For Backstage, readiness should reflect core components that normal requests depend on. If the app registers custom readiness checks for databases or internal services, include only truly essential dependencies with short timeouts. Do not turn readiness into an exhaustive test of every integration.
 
-Cần xác nhận semantics của Root Health Service trong Backstage release và các health indicator mà ứng dụng đăng ký. Không mặc định endpoint readiness tự kiểm tra tất cả plugin, provider hoặc database nếu chưa cấu hình điều đó.
+Verify Root Health Service semantics in your Backstage release and check which health indicators your app registers. Do not assume readiness automatically checks all plugins, providers, or databases unless explicitly configured.
 
-## 3. Phân biệt startup, readiness và liveness probes
+## 3. Distinguishing startup, readiness, and liveness probes
 
-Kubernetes có ba loại probe với hành vi khác nhau:
+Kubernetes provides three probe types with distinct behaviors:
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | On failure |
 | --- | --- | --- |
-| startupProbe | Ứng dụng đã khởi động xong chưa? | Sau ngưỡng failure, container bị restart |
-| readinessProbe | Pod có thể nhận traffic chưa? | Pod bị loại khỏi Service endpoints |
-| livenessProbe | Container có cần restart không? | Container bị restart |
+| `startupProbe` | Has the application finished starting? | After exceeding failure threshold, container is restarted |
+| `readinessProbe` | Can the Pod accept traffic? | Pod is removed from Service endpoints |
+| `livenessProbe` | Does the container need restarting? | Container is restarted |
 
 ### 3.1. Startup probe
 
-Startup probe dành cho ứng dụng khởi động chậm. Trong khi startup probe chưa thành công, Kubernetes chưa chạy readiness và liveness probes. Điều này ngăn liveness restart một ứng dụng đang cần thêm thời gian để load plugin, đọc config hoặc hoàn thành initialization.
+The startup probe handles slow-starting applications. While `startupProbe` has not yet succeeded, Kubernetes suppresses readiness and liveness probes. This prevents liveness from killing an app that needs extra time to load plugins, read config, or finish initialization.
 
-Ví dụ startup probe có periodSeconds 10 và failureThreshold 30 cho phép tối đa khoảng 300 giây trước khi bị xem là startup failure. Chọn khoảng thời gian theo phân bố startup duration thực tế, không tăng vô hạn để che lỗi khởi động.
+For example, a startup probe with `periodSeconds: 10` and `failureThreshold: 30` allows up to roughly 300 seconds before declaring a startup failure. Choose the window based on actual startup duration distributions rather than raising it indefinitely to mask startup bugs.
 
 ### 3.2. Readiness probe
 
-Readiness có thể thất bại tạm thời khi backend đang warm up hoặc dependency thiết yếu không sẵn sàng. Pod sẽ không nhận traffic mới cho tới khi probe thành công trở lại.
+Readiness may fail temporarily while the backend warms up or essential dependencies are unavailable. The pod receives no new traffic until the probe passes again.
 
-Không đặt initialDelaySeconds quá dài nếu startupProbe đã đảm nhiệm giai đoạn khởi động. Startup probe thành công sẽ mở khóa readiness và liveness.
+Avoid setting an overly long `initialDelaySeconds` if `startupProbe` already covers initialization. Once the startup probe succeeds, readiness and liveness begin.
 
 ### 3.3. Liveness probe
 
-Liveness nên có ngưỡng chịu được spike ngắn và CPU throttling. Một probe quá ngắn, ví dụ timeout một giây trong lúc Node.js event loop bận, có thể tạo restart dù process vẫn có thể tự phục hồi.
+Liveness should tolerate short spikes and CPU throttling. A probe that is too tight, such as a 1-second timeout while the Node.js event loop is busy, can trigger restarts even when the process would recover on its own.
 
-Liveness không nên kiểm tra mọi endpoint nghiệp vụ hoặc chạy query nặng. Handler health cần nhẹ, nhanh và không tạo thêm tải đáng kể khi backend đang quá tải.
+Liveness should not hit every business endpoint or run heavy queries. Health handlers must be lightweight, fast, and avoid adding load when the backend is already stressed.
 
-### 3.4. Ví dụ cấu hình probes
+### 3.4. Example probe configuration
 
-Ví dụ dưới đây dùng Root Health Service của Backstage new backend. Các giá trị là điểm bắt đầu để thử trên staging:
+The example below uses the Backstage new backend's Root Health Service. Values are starting points to tune in staging:
 
 ```yaml
 containers:
@@ -135,103 +135,103 @@ containers:
       failureThreshold: 3
 ```
 
-Trong ví dụ:
+In this example:
 
-- Startup probe cho phép tối đa khoảng năm phút để backend khởi động.
-- Readiness có thể đánh dấu pod NotReady sau vài lần probe thất bại.
-- Liveness cần ba lần thất bại liên tiếp trước khi restart.
-- Probe gọi named port backend, tránh lặp số port ở nhiều nơi.
+- The startup probe allows roughly up to five minutes for backend startup.
+- Readiness marks the pod NotReady after three consecutive probe failures.
+- Liveness requires three consecutive failures before restarting.
+- Probes reference the named port `backend`, avoiding port duplication.
 
-Kubernetes HTTP probe chạy từ kubelet tới Pod IP. Nếu backend chỉ bind localhost, kubelet có thể không truy cập được; backend cần listen trên interface phù hợp trong container. Nếu dùng HTTPS hoặc custom port, cấu hình scheme/port theo endpoint thật.
+Kubernetes HTTP probes run from kubelet to the Pod IP. If the backend binds only to localhost, kubelet cannot reach it; the backend must listen on an appropriate container interface. If using HTTPS or a custom port, update scheme and port to match the real endpoint.
 
-## 4. Chọn ngưỡng probe từ dữ liệu
+## 4. Choosing probe thresholds from data
 
-### 4.1. Đo startup duration
+### 4.1. Measuring startup duration
 
-Đo thời gian từ container start tới khi readiness thành công qua nhiều lần deploy:
+Measure time from container start until readiness succeeds across multiple deployments:
 
-- Startup bình thường khi cache nóng.
-- Startup lạnh sau khi node thay thế.
-- Startup khi database có latency cao.
-- Startup khi plugin set đầy đủ và migration cần chạy.
-- Startup trong lúc node CPU bị cạnh tranh.
+- Normal startup with warm caches.
+- Cold startup after node replacement.
+- Startup during high database latency.
+- Startup with full plugin set and pending migrations.
+- Startup under node CPU contention.
 
-Dùng p95/p99 startup duration để chọn startup probe budget và cộng thêm headroom có chủ đích. Nếu thời gian startup tăng đột biến, tìm nguyên nhân như plugin init chậm, migration, DNS, secret mount hoặc thiếu CPU.
+Use p95/p99 startup durations to size the startup probe budget plus deliberate headroom. If startup times spike suddenly, investigate root causes such as slow plugin initialization, migrations, DNS, secret mounts, or CPU starvation.
 
-### 4.2. Tính failure window
+### 4.2. Calculating the failure window
 
-Với probe định kỳ, failure window gần đúng là:
+For periodic probes, the approximate failure window is:
 
-periodSeconds × failureThreshold
+`periodSeconds × failureThreshold`
 
-Ví dụ periodSeconds 10 và failureThreshold 6 tương đương khoảng 60 giây, chưa tính timeout và lịch probe cụ thể. Đây là ước lượng để thiết kế; Kubernetes scheduling và thời gian phản hồi thực tế có thể làm thay đổi thời điểm phát hiện.
+For instance, `periodSeconds: 10` and `failureThreshold: 6` equals roughly 60 seconds, excluding timeouts and probe scheduling jitter. This serves as a design estimate; actual Kubernetes scheduling and response times shift detection timing.
 
-- Failure window quá ngắn: dễ restart hoặc remove pod vì spike tạm thời.
-- Failure window quá dài: phát hiện lỗi chậm, traffic có thể chờ lâu.
-- timeoutSeconds quá thấp: false negative khi CPU throttling hoặc event loop delay.
-- periodSeconds quá thấp: probe tự tạo tải không cần thiết.
+- Failure window too short: frequent restarts or pod removals on transient spikes.
+- Failure window too long: slow failure detection, traffic waits longer.
+- `timeoutSeconds` too low: false negatives under CPU throttling or event loop lag.
+- `periodSeconds` too low: probes create unnecessary overhead.
 
-### 4.3. Không dùng probe thay monitoring
+### 4.3. Do not replace monitoring with probes
 
-Probe là quyết định điều phối traffic và restart, không phải hệ thống cảnh báo đầy đủ. Theo dõi thêm latency, error rate, event loop delay, DB pool, queue/task backlog và external provider errors.
+Probes drive traffic routing and restarts, not comprehensive alerting. Also monitor latency, error rates, event loop delay, DB pools, queue/task backlogs, and external provider errors.
 
-Nếu health endpoint trả 200 nhưng Catalog ingestion bị dừng, đó là lỗi nghiệp vụ hoặc plugin cần alert riêng, không nhất thiết phải restart backend.
+If the health endpoint returns 200 while Catalog ingestion stalls, that is a business or plugin issue requiring dedicated alerts, not necessarily a backend restart.
 
-## 5. CPU và memory requests/limits
+## 5. CPU and memory requests/limits
 
-### 5.1. Requests và limits khác nhau thế nào?
+### 5.1. How do requests and limits differ?
 
-| Thuộc tính | Ý nghĩa | Tác động |
+| Attribute | Meaning | Impact |
 | --- | --- | --- |
-| CPU request | Mức CPU dùng để scheduler tính khả năng đặt pod | Pod được xếp lịch dựa trên tổng requests của node |
-| CPU limit | Mức CPU tối đa container được phép dùng | Có thể bị throttling khi vượt quota |
-| Memory request | Mức memory scheduler dùng để đặt pod | Được dùng trong quyết định placement và một số hành vi eviction |
-| Memory limit | Giới hạn memory cgroup | Vượt giới hạn có thể dẫn tới OOM kill |
-| Ephemeral-storage request | Dung lượng local ephemeral dự kiến | Scheduler tính local storage capacity |
-| Ephemeral-storage limit | Giới hạn local ephemeral storage | Container/pod có thể bị eviction khi vượt |
+| CPU request | CPU amount used by scheduler to place pods | Pods are scheduled based on total node requests |
+| CPU limit | Maximum CPU a container may consume | Container throttled when exceeding quota |
+| Memory request | Memory amount used by scheduler for placement | Used in placement and certain eviction decisions |
+| Memory limit | cgroup memory cap | Exceeding limit can trigger OOM kill |
+| Ephemeral-storage request | Expected local ephemeral disk usage | Scheduler accounts for local storage capacity |
+| Ephemeral-storage limit | Local ephemeral storage cap | Container/pod may be evicted when exceeded |
 
-CPU là tài nguyên có thể bị throttle; memory là tài nguyên không thể throttle theo cách tương tự. Khi vượt memory limit, process có thể bị kernel OOM killer chấm dứt. Do đó, đặt memory limit sát mức sử dụng bình thường có thể làm container restart khi có burst hoặc heap tăng.
+CPU is compressible (throttlable); memory is not compressible in the same way. When exceeding the memory limit, the kernel OOM killer can terminate the process. Setting memory limits too close to normal usage risks container restarts during bursts or heap growth.
 
 ### 5.2. CPU request
 
-CPU request nên phản ánh mức tiêu thụ thường xuyên của container trong điều kiện tải đại diện. Request quá thấp khiến scheduler xếp quá nhiều workload lên cùng node và HPA tính CPU utilization không phù hợp. Request quá cao làm giảm mật độ pod và có thể khiến rollout/HPA khó xếp lịch.
+CPU requests should reflect typical consumption under representative load. Requests set too low cause overpacked nodes and skewed HPA CPU utilization calculations. Requests set too high reduce pod density and can block rollouts or HPA scaling.
 
-Theo dõi CPU usage qua cả giờ cao điểm và batch/scheduled tasks. Với Backstage, cần tính các hoạt động:
+Monitor CPU usage across peak hours and batch/scheduled tasks. For Backstage, account for:
 
-- HTTP request từ frontend.
-- Catalog ingestion và refresh.
-- Scaffolder task chạy song song.
+- Frontend HTTP requests.
+- Catalog ingestion and refreshes.
+- Concurrent Scaffolder tasks.
 - Search indexing.
-- TechDocs metadata hoặc publish-related work nếu backend thực hiện.
-- Scheduled tasks và plugin background work.
+- TechDocs metadata or publishing work if handled by the backend.
+- Scheduled tasks and plugin background work.
 
-### 5.3. CPU limit và throttling
+### 5.3. CPU limit and throttling
 
-CPU limit giới hạn thời gian CPU container có thể sử dụng trong một chu kỳ quota. Khi hết quota, container bị throttle cho đến chu kỳ kế tiếp.
+CPU limits cap container CPU time per quota period. Once quota is exhausted, the container is throttled until the next period.
 
-Hệ quả có thể là:
+Consequences can include:
 
-- Request latency tăng dù CPU usage trung bình chưa cao.
-- Node.js event loop bị chậm.
-- Health handler timeout.
-- Catalog processing và Scaffolder task kéo dài.
-- HPA phản ứng muộn nếu chỉ nhìn average utilization.
+- Elevated request latency even when average CPU looks modest.
+- Node.js event loop slowdowns.
+- Health handler timeouts.
+- Prolonged Catalog processing and Scaffolder tasks.
+- Delayed HPA reactions if relying solely on average utilization.
 
-Một số nền tảng chọn đặt CPU request nhưng không đặt CPU limit chặt cho workload latency-sensitive, để tránh throttling trong burst ngắn. Quyết định này phụ thuộc chính sách cluster, quota và khả năng bảo vệ node. Nếu đặt CPU limit, hãy kiểm tra throttling dưới tải thực.
+Some platforms set CPU requests without tight CPU limits for latency-sensitive workloads to avoid throttling during brief bursts. That choice depends on cluster policies, quotas, and node protection needs. If enforcing CPU limits, inspect throttling under real load.
 
-### 5.4. Memory request và limit
+### 5.4. Memory request and limit
 
-Memory request cần đủ cho working set thường xuyên và mức tải đại diện. Memory limit phải có headroom cho burst, garbage collection, buffer, native memory và startup peak.
+Memory requests must cover the steady working set and representative load. Memory limits must leave headroom for bursts, garbage collection, buffers, native memory, and startup peaks.
 
-Node.js process memory không chỉ là V8 old-space heap. RSS còn gồm young generation, code, native allocations, Buffer/external memory, shared libraries và các thành phần runtime. Vì vậy không đặt max-old-space-size bằng toàn bộ memory limit của container.
+A Node.js process's memory is not just the V8 old-space heap. RSS also includes young generation, code, native allocations, Buffers/external memory, shared libraries, and runtime overhead. Never set `max-old-space-size` equal to the entire container memory limit.
 
-Ví dụ nếu container memory limit là 2 GiB, có thể thử heap cap thấp hơn đáng kể, chẳng hạn 1280 MiB, rồi đo RSS và GC dưới tải. Đây không phải con số khuyến nghị chung; phải điều chỉnh theo Node.js version, plugin, concurrency và profile thực tế.
+For example, with a 2 GiB container memory limit, you might test a considerably lower heap cap such as `1280` MiB, then measure RSS and GC under load. This is not a universal recommendation; tune based on Node.js version, plugins, concurrency, and observed profiles.
 
-Nếu heap cap quá thấp, process có thể báo JavaScript heap out of memory trước khi container chạm memory limit. Nếu heap cap quá cao, process có thể bị OOM kill khi cộng thêm native memory và buffer.
+If the heap cap is too low, the process may crash with `JavaScript heap out of memory` before hitting the container limit. If the heap cap is too high, native memory plus buffers can push RSS past the limit and trigger an OOM kill.
 
-### 5.5. Ví dụ resource requests và limits
+### 5.5. Example resource requests and limits
 
-Ví dụ ban đầu cho một Backstage backend replica:
+Initial example for one Backstage backend replica:
 
 ```yaml
 resources:
@@ -245,33 +245,33 @@ resources:
     ephemeral-storage: 3Gi
 ```
 
-Các giá trị trên chỉ minh họa cách khai báo. Không sao chép thẳng vào production. Để chọn cấu hình:
+These values only illustrate YAML syntax. Never copy them blindly to production. To choose real settings:
 
-1. Chạy load test với số entity, plugin và concurrent task đại diện.
-2. Thu thập CPU usage, memory RSS, heap, GC, event loop delay và ephemeral storage.
-3. Lấy baseline p50/p95/p99 theo thời gian và theo loại workload.
-4. Chọn request phản ánh mức sử dụng bình thường có headroom.
-5. Chọn limit dựa trên burst, node capacity và chính sách cluster.
-6. Lặp lại test với HPA và rolling update để xác nhận pod mới vẫn schedule được.
+1. Load test with representative entity counts, plugins, and concurrent tasks.
+2. Collect CPU usage, memory RSS, heap, GC, event loop delay, and ephemeral storage.
+3. Establish p50/p95/p99 baselines over time and per workload type.
+4. Pick requests reflecting normal usage with headroom.
+5. Pick limits based on bursts, node capacity, and cluster policy.
+6. Re-test with HPA and rolling updates to confirm new pods schedule cleanly.
 
-## 6. Quản lý Node.js memory trong container
+## 6. Managing Node.js memory in containers
 
-### 6.1. Heap không bằng container memory
+### 6.1. Heap does not equal container memory
 
-Node.js V8 quản lý JavaScript heap riêng, trong khi container memory limit áp dụng cho toàn bộ memory cgroup. Đo tối thiểu:
+Node.js V8 manages the JavaScript heap separately, whereas container memory limits apply to the entire cgroup. Measure at minimum:
 
-- process.memoryUsage().rss
-- process.memoryUsage().heapUsed
-- process.memoryUsage().heapTotal
-- process.memoryUsage().external
-- Heap size limit của V8.
-- GC duration/frequency nếu đã instrument.
+- `process.memoryUsage().rss`
+- `process.memoryUsage().heapUsed`
+- `process.memoryUsage().heapTotal`
+- `process.memoryUsage().external`
+- V8 heap size limit.
+- GC duration/frequency if instrumented.
 
-RSS là số liệu quan trọng để so sánh với container memory limit. HeapUsed thấp không chứng minh container còn nhiều memory nếu external/buffer/native memory đang cao.
+RSS is the key metric to compare against the container memory limit. Low `heapUsed` does not guarantee ample container memory if external/buffer/native memory is high.
 
-### 6.2. Đặt heap cap có headroom
+### 6.2. Setting a heap cap with headroom
 
-Có thể truyền V8 heap cap qua NODE_OPTIONS:
+You can pass a V8 heap cap via `NODE_OPTIONS`:
 
 ```yaml
 env:
@@ -279,40 +279,40 @@ env:
     value: --max-old-space-size=1280
 ```
 
-Con số trong ví dụ tính theo MiB. Hãy để khoảng trống cho phần memory ngoài old-space, các thread, native libraries, buffers và memory tăng trong quá trình GC. Đo container RSS trước khi chốt.
+The example number is in MiB. Leave headroom for memory outside old-space, threads, native libraries, buffers, and GC spikes. Measure container RSS before finalizing.
 
-Không tăng heap cap để che memory leak. Nếu heap tăng liên tục sau mỗi request hoặc task, cần kiểm tra object retention, cache không giới hạn, listener bị giữ lại hoặc task output lớn.
+Never raise the heap cap to mask a memory leak. If heap grows continuously across requests or tasks, check object retention, unbounded caches, retained listeners, or large task outputs.
 
-### 6.3. Tác động của concurrency
+### 6.3. Impact of concurrency
 
-Một backend replica có thể nhận đồng thời nhiều request và Scaffolder tasks. Concurrency càng cao thì tổng số object, buffers, response payload và database result đang giữ càng lớn.
+One backend replica may serve many concurrent requests and Scaffolder tasks. Higher concurrency increases live objects, buffers, response payloads, and database result sets in memory.
 
-Khi memory tăng:
+When memory grows:
 
-- Giới hạn số task đồng thời nếu action nặng.
-- Phân trang query và xử lý theo batch.
-- Không giữ toàn bộ archive hoặc file lớn trong memory.
-- Dùng stream khi phù hợp.
-- Đặt timeout và giới hạn response size.
-- Xem xét tách worker cho workload nặng thay vì tăng limit vô hạn.
+- Limit concurrent tasks for heavy actions.
+- Paginate queries and process in batches.
+- Avoid holding full archives or large files in memory.
+- Use streams where appropriate.
+- Set timeouts and cap response sizes.
+- Consider dedicated workers for heavy workloads instead of raising limits indefinitely.
 
-## 7. Ephemeral storage và workspace
+## 7. Ephemeral storage and workspaces
 
-### 7.1. Những gì tiêu thụ ephemeral storage?
+### 7.1. What consumes ephemeral storage?
 
-Kubernetes local ephemeral storage thường bao gồm writable container layer, container logs và các volume như emptyDir. Backstage có thể tạo file tạm trong quá trình:
+Kubernetes local ephemeral storage typically covers the writable container layer, container logs, and volumes like `emptyDir`. Backstage can create temporary files during:
 
-- Scaffolder task checkout repository và render skeleton.
-- Custom action tải archive hoặc tạo file.
-- TechDocs local build nếu cấu hình builder local.
-- Plugin xử lý export hoặc artifact.
-- Application logs được ghi ra filesystem thay vì stdout.
+- Scaffolder task repository checkouts and skeleton rendering.
+- Custom actions downloading archives or generating files.
+- TechDocs local builds if using the local builder.
+- Plugins processing exports or artifacts.
+- Application logs written to the filesystem instead of stdout.
 
-Một task nhiều file có thể làm storage tăng nhanh dù memory và CPU vẫn bình thường.
+A file-heavy task can exhaust storage quickly even while CPU and memory remain normal.
 
-### 7.2. Giới hạn emptyDir và container storage
+### 7.2. Limiting emptyDir and container storage
 
-Ví dụ volume workspace có giới hạn:
+Example bounded workspace volume:
 
 ```yaml
 volumes:
@@ -327,64 +327,64 @@ containers:
         mountPath: /tmp/backstage-workspaces
 ```
 
-Đường dẫn mount cần khớp với workspace/task configuration của Scaffolder hoặc ứng dụng. Chỉ khai báo emptyDir không tự động chuyển workspace của Backstage sang volume này.
+The mount path must match Scaffolder's or the app's workspace/task configuration. Merely declaring an `emptyDir` does not automatically redirect Backstage workspaces to that volume.
 
-Nếu emptyDir dùng medium Memory, dữ liệu được lưu trong tmpfs và tính vào memory limit thay vì local ephemeral storage thông thường. Không dùng memory-backed emptyDir cho archive hoặc workspace lớn nếu chưa tính memory budget.
+If `emptyDir` uses `medium: Memory`, data resides in tmpfs and counts against the container memory limit rather than local ephemeral disk. Never use memory-backed `emptyDir` for large archives or workspaces without accounting for it in the memory budget.
 
-### 7.3. Cleanup và persistence
+### 7.3. Cleanup and persistence
 
-Workspace cho task thường là dữ liệu tạm. Cần:
+Task workspaces are typically transient data. Ensure:
 
-- Cleanup workspace sau khi task kết thúc theo lifecycle của Scaffolder.
-- Đặt retention cho task logs và serialized workspace nếu bật recovery.
-- Giới hạn kích thước file, archive và số lượng file.
-- Theo dõi ephemeral storage usage và eviction.
-- Dùng object storage hoặc artifact repository cho dữ liệu cần lưu lâu dài.
-- Không xem container filesystem là nơi lưu dữ liệu bền vững.
+- Workspaces are cleaned up after tasks finish per Scaffolder's lifecycle.
+- Retention is set for task logs and serialized workspaces if recovery is enabled.
+- File sizes, archive sizes, and file counts are bounded.
+- Ephemeral storage usage and evictions are monitored.
+- Object storage or artifact repositories hold data needing long-term retention.
+- The container filesystem is never treated as durable storage.
 
-Backstage backend nên giữ trạng thái bền vững trong database hoặc storage provider phù hợp. Khi pod bị thay thế, dữ liệu cần thiết không được phụ thuộc vào writable layer của container.
+The Backstage backend should keep persistent state in a database or appropriate storage provider. When a pod is replaced, essential data must never depend on the container's writable layer.
 
-## 8. QoS, scheduling và eviction
+## 8. QoS, scheduling, and eviction
 
 ### 8.1. Kubernetes QoS classes
 
-Kubernetes phân loại Pod theo CPU và memory requests/limits:
+Kubernetes classifies Pods by CPU and memory requests/limits:
 
-| QoS class | Điều kiện tổng quát | Hành vi |
+| QoS class | General condition | Behavior |
 | --- | --- | --- |
-| Guaranteed | Mọi container có CPU và memory request bằng limit, đều được khai báo | Ưu tiên bảo vệ cao hơn khi node pressure |
-| Burstable | Có request/limit nhưng không đáp ứng điều kiện Guaranteed | Phổ biến cho ứng dụng backend |
-| BestEffort | Không khai báo CPU/memory request hoặc limit | Dễ bị ảnh hưởng khi node pressure |
+| `Guaranteed` | Every container sets CPU and memory requests equal to limits, all declared | Higher protection priority under node pressure |
+| `Burstable` | Has requests/limits but does not meet `Guaranteed` criteria | Common for backend applications |
+| `BestEffort` | No CPU/memory requests or limits declared | First affected under node pressure |
 
-QoS class không thay thế requests/limits; nó ảnh hưởng thứ tự ưu tiên trong một số tình huống eviction. Ephemeral-storage request/limit không quyết định QoS class CPU/memory.
+QoS class does not replace requests/limits; it influences eviction priority ordering in certain pressure scenarios. Ephemeral-storage requests/limits do not determine CPU/memory QoS classes.
 
-### 8.2. Node pressure và eviction
+### 8.2. Node pressure and eviction
 
-Kubelet có thể evict pod khi node thiếu memory, disk hoặc inode. Pod có request/limit không hợp lý hoặc tiêu thụ vượt request trong tình huống pressure có thể bị chọn eviction theo QoS và mức vượt request.
+Kubelet can evict pods when a node runs low on memory, disk, or inodes. Pods with misconfigured requests/limits or usage exceeding requests under pressure may be selected for eviction based on QoS and request overages.
 
-Theo dõi:
+Monitor:
 
-- Node memory available và disk pressure.
-- Pod/container working set và ephemeral storage.
-- Evicted pod reason.
-- Container restart reason như OOMKilled.
-- Node allocatable so với tổng requests đã schedule.
+- Node available memory and disk pressure.
+- Pod/container working set and ephemeral storage.
+- Evicted pod reasons.
+- Container restart reasons such as `OOMKilled`.
+- Node allocatable capacity versus total scheduled requests.
 
-Đừng chỉ nhìn limit của một container. Cần tính tổng requests và limits của mọi container/sidecar trong pod cùng node allocatable.
+Do not inspect only a single container's limit. Sum requests and limits across all containers/sidecars in the pod against node allocatable capacity.
 
-### 8.3. Placement và topology
+### 8.3. Placement and topology
 
-Với hai hoặc nhiều replicas, cân nhắc topologySpreadConstraints hoặc podAntiAffinity để tránh tất cả replicas nằm trên một node. Điều này giảm rủi ro một node failure làm portal mất toàn bộ backend.
+With two or more replicas, consider `topologySpreadConstraints` or `podAntiAffinity` to avoid placing all replicas on one node. This reduces the risk of a single node failure taking down the entire backend.
 
-Đảm bảo cluster còn đủ capacity để schedule pod mới trong rolling update. Nếu replicas=2, maxSurge=1, scheduler cần tài nguyên cho pod mới trước khi pod cũ được thay thế.
+Ensure the cluster retains enough capacity to schedule new pods during rolling updates. With `replicas=2` and `maxSurge=1`, the scheduler needs resources for the new pod before the old pod terminates.
 
-## 9. HPA, PodDisruptionBudget và rolling update
+## 9. HPA, PodDisruptionBudget, and rolling updates
 
 ### 9.1. Horizontal Pod Autoscaler
 
-HPA điều chỉnh số replicas theo metric. Với CPU utilization target, CPU request là mẫu số để tính utilization. Nếu không khai báo CPU request, HPA không thể tính utilization cho container theo cách mong đợi.
+HPA adjusts replica counts based on metrics. For CPU utilization targets, the CPU request serves as the denominator. Without a CPU request, HPA cannot compute CPU utilization as expected.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -408,23 +408,23 @@ spec:
           averageUtilization: 70
 ```
 
-Ví dụ dùng CPU utilization 70%, min 2 và max 6 replicas để minh họa. Chọn target theo load test và latency objective. HPA cần Metrics Server hoặc resource metrics API hoạt động.
+This example uses 70% CPU utilization, min 2, and max 6 replicas for illustration. Pick targets from load tests and latency objectives. HPA requires Metrics Server or a working resource metrics API.
 
-CPU utilization cao có thể do CPU request đặt quá thấp hoặc workload thực sự tăng. Kiểm tra cả CPU throttling và request latency trước khi chỉ tăng replicas.
+High CPU utilization can stem from an overly low CPU request or genuinely higher load. Check both CPU throttling and request latency before blindly scaling replicas.
 
-### 9.2. Scale theo metric phù hợp
+### 9.2. Scaling on the right metrics
 
-Backstage có thể bị giới hạn bởi CPU, memory, database connection pool hoặc external API rate limit. HPA theo CPU không giải quyết được mọi bottleneck.
+Backstage can be bottlenecked by CPU, memory, database connection pools, or external API rate limits. CPU-based HPA will not solve every bottleneck.
 
-Có thể xem xét custom/external metrics nếu hệ thống đã instrument, ví dụ request rate, queue depth hoặc Scaffolder task backlog. Cần tránh scale theo metric không ổn định hoặc tạo vòng lặp: thêm replicas làm mỗi pod chạy thêm scheduled task, khiến backlog hoặc API calls tăng.
+Consider custom/external metrics if instrumented, such as request rate, queue depth, or Scaffolder task backlog. Avoid scaling on unstable metrics or creating feedback loops: adding replicas causes each pod to run additional local scheduled tasks, increasing backlog or API calls.
 
-Kiểm tra scheduler behavior của plugin và tác vụ nền trước khi scale nhiều replicas. Nếu workload không được thiết kế cho distributed execution, cần coordination hoặc worker architecture phù hợp.
+Inspect plugin scheduler behavior and background jobs before scaling replicas. If workloads are not designed for distributed execution, add proper coordination or worker architectures.
 
 ### 9.3. PodDisruptionBudget
 
-PDB giúp giới hạn số pod có thể bị gián đoạn bởi voluntary disruptions thông qua Eviction API, ví dụ node drain. PDB không thay thế Deployment rollingUpdate strategy và không ngăn mọi dạng node failure.
+A PDB limits how many pods can be disrupted simultaneously by voluntary disruptions via the Eviction API, such as node drains. A PDB does not replace a Deployment's `rollingUpdate` strategy and does not prevent involuntary node failures.
 
-Ví dụ cho deployment có hai replicas:
+Example for a two-replica deployment:
 
 ```yaml
 apiVersion: policy/v1
@@ -439,11 +439,11 @@ spec:
       app: backstage
 ```
 
-Selector phải khớp labels của pod. Nếu PDB đặt quá chặt, thao tác drain có thể bị block; nếu đặt quá lỏng, có thể không bảo đảm mức availability mong muốn.
+The selector must match pod labels. If a PDB is too strict, node drains can block; if too loose, desired availability may not be preserved.
 
-### 9.4. Rolling update và capacity
+### 9.4. Rolling updates and capacity
 
-Ví dụ deployment:
+Deployment example:
 
 ```yaml
 strategy:
@@ -453,105 +453,105 @@ strategy:
     maxSurge: 1
 ```
 
-Với maxUnavailable=0, Deployment cố giữ đủ số pod mong muốn trong quá trình update. maxSurge=1 cho phép tạo thêm một pod mới tạm thời. Cluster phải có đủ CPU/memory request capacity cho pod mới; nếu không, rollout có thể đứng ở Pending.
+With `maxUnavailable=0`, the Deployment keeps the desired pod count available throughout updates. `maxSurge=1` allows one extra pod temporarily. The cluster must have enough CPU/memory request capacity for the new pod; otherwise, rollouts stall in `Pending`.
 
-Readiness probe quyết định khi nào pod mới được coi là Available. Probe sai có thể làm rollout dừng hoặc đưa traffic vào pod chưa thực sự sẵn sàng.
+The readiness probe determines when a new pod is considered Available. Misconfigured probes can stall rollouts or send traffic to unready pods.
 
-## 10. Graceful shutdown và drain traffic
+## 10. Graceful shutdown and traffic draining
 
-Khi Deployment thay thế pod, Kubernetes gửi SIGTERM và chờ trong terminationGracePeriodSeconds trước khi kết thúc cưỡng bức. Backend cần có thời gian dừng nhận request mới, hoàn tất request đang chạy và đóng connection.
+When a Deployment replaces a pod, Kubernetes sends `SIGTERM` and waits up to `terminationGracePeriodSeconds` before forceful termination. The backend needs time to stop accepting new requests, finish in-flight requests, and close connections.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
   terminationGracePeriodSeconds: 60
 ```
 
-Chọn thời gian dựa trên request duration, task execution model và shutdown behavior của backend. Scaffolder task dài không nhất thiết chạy xong trong thời gian grace period; task recovery và workspace provider cần được cấu hình đúng nếu muốn tiếp tục sau restart.
+Choose the duration based on request durations, task execution models, and backend shutdown behavior. Long Scaffolder tasks will not necessarily finish within the grace period; task recovery and workspace providers must be configured properly to resume after restarts.
 
-Lưu ý:
+Notes:
 
-- Readiness cần chuyển sang NotReady khi instance không còn nhận traffic mới.
-- Không để liveness restart process trong lúc graceful shutdown.
-- Tránh preStop sleep dài không có lý do; nó tiêu thụ thời gian termination budget.
-- Đảm bảo server đóng database connections và các resource khi process kết thúc.
-- Kiểm tra behavior khi pod bị delete, node drain và rolling update trên staging.
+- Readiness must flip to NotReady once the instance stops accepting new traffic.
+- Do not let liveness restart the process during graceful shutdown.
+- Avoid needlessly long `preStop` sleeps; they eat into the termination budget.
+- Ensure the server closes database connections and resources on exit.
+- Test behavior during pod deletion, node drains, and rolling updates in staging.
 
-## 11. Monitoring và alerting
+## 11. Monitoring and alerting
 
-### 11.1. Health và Kubernetes state
+### 11.1. Health and Kubernetes state
 
-Theo dõi:
+Monitor:
 
-- Pod readiness và số replicas available.
-- Container restart count và last termination reason.
-- Deployment rollout progress và pod Pending.
-- Probe failure theo loại startup/readiness/liveness.
-- Node memory pressure, disk pressure và eviction.
-- HPA desired/current replicas và metric availability.
+- Pod readiness and available replica counts.
+- Container restart counts and last termination reasons.
+- Deployment rollout progress and Pending pods.
+- Probe failures broken down by startup/readiness/liveness.
+- Node memory pressure, disk pressure, and evictions.
+- HPA desired/current replicas and metric availability.
 
-### 11.2. CPU và memory
+### 11.2. CPU and memory
 
-Các chỉ số cần xem cùng nhau:
+Inspect these metrics together:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| CPU usage | Process đang dùng bao nhiêu CPU? |
-| CPU throttling | Có bị quota giới hạn thường xuyên không? |
-| Memory working set/RSS | Container thực tế chiếm bao nhiêu memory? |
-| V8 heap used/limit | JavaScript heap có gần trần không? |
-| GC duration/frequency | Garbage collection có làm latency tăng không? |
-| Event loop delay | Node.js có bị block hoặc thiếu CPU không? |
-| OOMKilled | Container có bị kernel kết thúc vì memory không? |
+| CPU usage | How much CPU is the process consuming? |
+| CPU throttling | Is it frequently hitting quota limits? |
+| Memory working set/RSS | How much memory does the container actually hold? |
+| V8 heap used/limit | Is the JavaScript heap approaching its cap? |
+| GC duration/frequency | Is garbage collection inflating latency? |
+| Event loop delay | Is Node.js blocked or CPU-starved? |
+| OOMKilled | Was the container killed by the kernel for memory? |
 
 ### 11.3. Ephemeral storage
 
-Theo dõi container writable layer, logs, emptyDir và node filesystem. Alert khi usage tăng nhanh hoặc gần quota; kiểm tra task workspace cleanup, archive extraction và log retention.
+Monitor container writable layers, logs, `emptyDir`, and node filesystems. Alert when usage climbs rapidly or nears quota; inspect task workspace cleanup, archive extraction, and log retention.
 
 ### 11.4. Backstage application metrics
 
-Kết hợp metrics Kubernetes với telemetry của Backstage:
+Combine Kubernetes metrics with Backstage telemetry:
 
-- HTTP request rate, latency và error rate.
-- Catalog entity processing duration và error count.
-- Scaffolder task count, duration và failure.
-- Database connection pool usage, query latency và acquire timeout.
-- External provider latency, rate limit và error.
+- HTTP request rates, latency, and error rates.
+- Catalog entity processing duration and error counts.
+- Scaffolder task counts, durations, and failures.
+- Database connection pool usage, query latency, and acquire timeouts.
+- External provider latency, rate limits, and errors.
 
-Tên metric phụ thuộc plugin, version và instrumentation. Xác minh metric thực tế trước khi tạo alert. Root Health endpoints cũng không thay thế dashboard/alert của các luồng nghiệp vụ.
+Metric names vary by plugin, version, and instrumentation. Verify actual metric names before creating alerts. Root Health endpoints also do not replace business-flow dashboards and alerts.
 
-### 11.5. Alert có ý nghĩa
+### 11.5. Meaningful alerts
 
-Alert nên dựa trên ảnh hưởng và thời gian kéo dài:
+Alerts should reflect impact and sustained duration:
 
-- Không đủ replicas Ready trong một khoảng thời gian.
-- Restart/OOM tăng liên tục.
-- CPU throttling kéo dài đồng thời latency tăng.
-- Memory working set tiến gần limit và tiếp tục tăng.
-- Ephemeral storage gần quota hoặc node disk pressure.
-- Catalog/Scaffolder critical flow error tăng.
-- HPA không scale được do thiếu metrics hoặc thiếu node capacity.
+- Insufficient Ready replicas over a sustained window.
+- Continuous restarts or OOMs.
+- Prolonged CPU throttling paired with rising latency.
+- Memory working set approaching limit and trending upward.
+- Ephemeral storage near quota or node disk pressure.
+- Rising Catalog/Scaffolder critical flow errors.
+- HPA unable to scale due to missing metrics or node capacity.
 
-Tránh alert chỉ vì một probe thất bại đơn lẻ. Kết hợp duration, số pod bị ảnh hưởng và user-facing error.
+Avoid alerting on a single transient probe failure. Combine duration, affected pod count, and user-facing errors.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Startup probe thất bại | App init chậm, config/DB lỗi, thiếu CPU | Container logs, startup duration, DB, resource pressure |
-| Readiness thất bại | Backend chưa sẵn sàng hoặc dependency thiết yếu lỗi | Root health response, readiness indicators, DB connectivity |
-| Liveness restart liên tục | Probe quá nhạy, event loop bị block, process deadlock | Restart reason, probe timeout, event loop delay |
-| OOMKilled | Memory limit thấp, heap/native memory tăng, concurrency cao | RSS, heap, external memory, cgroup limit |
-| CPU throttling | CPU limit thấp hoặc node contention | Throttled periods, CPU usage, latency |
-| Pod Pending | Node không đủ requests capacity, quota hoặc affinity | describe pod, scheduler events, node allocatable |
-| Evicted | Node memory/disk/inode pressure hoặc ephemeral quota | Pod status reason, node conditions, filesystem usage |
-| Rollout đứng | Pod mới không Ready hoặc không schedule được | Deployment conditions, probe, HPA, capacity |
-| HPA không scale | CPU request thiếu, metrics server lỗi, target không phù hợp | HPA conditions, resource requests, metrics API |
-| Scaffolder task fail khi restart | Workspace/task recovery chưa phù hợp | Task events, workspace provider, termination behavior |
-| Docs build làm tăng disk | Builder/workspace không cleanup | emptyDir usage, workspace retention, CI artifact |
+| Startup probe fails | Slow app init, config/DB error, CPU starvation | Container logs, startup duration, DB, resource pressure |
+| Readiness fails | Backend not ready or essential dependency failing | Root health response, readiness indicators, DB connectivity |
+| Repeated liveness restarts | Overly tight probe, blocked event loop, process deadlock | Restart reason, probe timeout, event loop delay |
+| `OOMKilled` | Low memory limit, heap/native growth, high concurrency | RSS, heap, external memory, cgroup limit |
+| CPU throttling | Low CPU limit or node contention | Throttled periods, CPU usage, latency |
+| Pod `Pending` | Insufficient node request capacity, quotas, or affinity | `describe pod`, scheduler events, node allocatable |
+| `Evicted` | Node memory/disk/inode pressure or ephemeral quota | Pod status reason, node conditions, filesystem usage |
+| Stalled rollout | New pod not Ready or unschedulable | Deployment conditions, events, probes, HPA, capacity |
+| HPA not scaling | Missing CPU request, broken metrics server, poor target | HPA conditions, resource requests, metrics API |
+| Scaffolder tasks fail on restart | Inadequate workspace/task recovery | Task events, workspace provider, termination behavior |
+| Docs builds fill disk | Builder/workspace not cleaning up | `emptyDir` usage, workspace retention, CI artifacts |
 
-### 12.1. Lệnh chẩn đoán Kubernetes
+### 12.1. Kubernetes diagnostic commands
 
 ```bash
 kubectl -n backstage get pods -o wide
@@ -564,74 +564,74 @@ kubectl -n backstage describe hpa backstage
 kubectl -n backstage describe pdb backstage
 ```
 
-Lệnh top cần Metrics Server/resource metrics API. Logs --previous chỉ có dữ liệu nếu container đã restart và runtime còn giữ log trước đó.
+`top` commands require Metrics Server/resource metrics API. `logs --previous` only returns output if the container restarted and the runtime still retains prior logs.
 
-### 12.2. Phân biệt OOM và heap exhaustion
+### 12.2. Distinguishing OOM vs. heap exhaustion
 
-- JavaScript heap out of memory: V8 đạt heap limit và process thường tự kết thúc với thông báo heap.
-- OOMKilled: kernel/container runtime kết thúc process vì memory cgroup limit.
-- Evicted: kubelet loại pod do node pressure hoặc ephemeral storage policy.
+- `JavaScript heap out of memory`: V8 hit its heap limit and the process usually exits itself with a heap message.
+- `OOMKilled`: the kernel/container runtime killed the process for hitting the memory cgroup limit.
+- `Evicted`: kubelet evicted the pod due to node pressure or ephemeral storage policy.
 
-Ba trường hợp có cách xử lý khác nhau. Tăng container memory limit không giải quyết leak; tăng V8 heap có thể làm OOMKilled nặng hơn nếu không có headroom.
+All three require different fixes. Raising the container memory limit does not fix a leak; raising the V8 heap cap can worsen `OOMKilled` if headroom disappears.
 
-## 13. Quy trình triển khai và hiệu chỉnh
+## 13. Deployment and tuning workflow
 
-1. Xác nhận Backstage release dùng Root Health Service và endpoint đúng.
-2. Đo startup duration, CPU, RSS, V8 heap, event loop delay và ephemeral storage.
-3. Cấu hình startup/readiness/liveness với timeout và failure window có chủ đích.
-4. Khai báo CPU/memory/ephemeral-storage requests.
-5. Chọn limits theo cluster policy và burst profile.
-6. Nếu dùng NODE_OPTIONS, đặt heap cap thấp hơn container memory limit với headroom.
-7. Cấu hình workspace volume và cleanup nếu Scaffolder/TechDocs cần local storage.
-8. Xác nhận resource requests có thể schedule trong rolling update.
-9. Cấu hình HPA nếu workload cần scale ngang và có metrics phù hợp.
-10. Cấu hình PDB theo mức availability cần bảo vệ khi voluntary disruption.
-11. Chạy load test và rolling update trên staging.
-12. Theo dõi probe failures, throttling, OOM, eviction và business metrics.
-13. Điều chỉnh một biến mỗi lần để hiểu tác động.
-14. Lưu baseline, manifest và release evidence trước khi promote.
+1. Confirm the Backstage release uses Root Health Service and verify endpoints.
+2. Measure startup duration, CPU, RSS, V8 heap, event loop delay, and ephemeral storage.
+3. Configure startup/readiness/liveness with intentional timeouts and failure windows.
+4. Declare CPU/memory/ephemeral-storage requests.
+5. Choose limits per cluster policy and burst profile.
+6. If using `NODE_OPTIONS`, set the heap cap below the container memory limit with headroom.
+7. Configure workspace volumes and cleanup if Scaffolder/TechDocs need local storage.
+8. Verify resource requests can schedule during rolling updates.
+9. Configure HPA if the workload needs horizontal scaling and has reliable metrics.
+10. Configure PDB for desired availability during voluntary disruptions.
+11. Run load tests and rolling updates in staging.
+12. Observe probe failures, throttling, OOMs, evictions, and business metrics.
+13. Tune one variable at a time to understand its impact.
+14. Record baselines, manifests, and release evidence before promoting.
 
-### Checklist trước production
+### Pre-production checklist
 
-- [ ] Probe dùng đúng Root Health endpoint của Backstage release.
-- [ ] Startup probe đủ thời gian cho startup p95/p99 có headroom.
-- [ ] Readiness phản ánh khả năng nhận traffic và không phụ thuộc mọi external provider.
-- [ ] Liveness nhẹ, nhanh và không restart chỉ vì dependency tạm thời lỗi.
-- [ ] Probe timeout/failure window chịu được spike ngắn.
-- [ ] CPU/memory requests dựa trên workload measurement.
-- [ ] CPU limit được kiểm tra về throttling.
-- [ ] Memory limit có headroom cho RSS ngoài V8 heap.
-- [ ] NODE_OPTIONS không đặt old-space bằng toàn bộ container memory.
-- [ ] Ephemeral storage đủ cho task workspace và log, có cleanup.
-- [ ] HPA có CPU requests và metrics API hoạt động nếu được bật.
-- [ ] PDB selector khớp pod labels và không block drain ngoài ý muốn.
-- [ ] Rolling update có đủ capacity cho maxSurge.
-- [ ] Graceful shutdown và termination grace period đã được kiểm tra.
-- [ ] Có dashboard/alert cho readiness, restart, OOM, throttling và disk pressure.
+- [ ] Probes target the right Root Health endpoints for the Backstage release.
+- [ ] Startup probe allows enough time for p95/p99 startup with headroom.
+- [ ] Readiness reflects traffic capability without depending on every external provider.
+- [ ] Liveness is lightweight, fast, and does not restart on transient dependency errors.
+- [ ] Probe timeouts/failure windows tolerate brief spikes.
+- [ ] CPU/memory requests are grounded in workload measurements.
+- [ ] CPU limits are checked for throttling.
+- [ ] Memory limits leave headroom for non-V8 RSS memory.
+- [ ] `NODE_OPTIONS` does not set old-space equal to total container memory.
+- [ ] Ephemeral storage covers task workspaces and logs with cleanup.
+- [ ] HPA has CPU requests and a working metrics API if enabled.
+- [ ] PDB selector matches pod labels and does not unintentionally block drains.
+- [ ] Rolling update has enough capacity for `maxSurge`.
+- [ ] Graceful shutdown and termination grace period are tested.
+- [ ] Dashboards/alerts cover readiness, restarts, OOMs, throttling, and disk pressure.
 
-## 14. Bài thực hành: health và resources cho DEVOPS_BACKSTAGE
+## 14. Hands-on exercise: health and resources for DEVOPS_BACKSTAGE
 
-**Bối cảnh:** DEVOPS_BACKSTAGE chạy hai backend replicas trong Kubernetes. Portal có Catalog ingestion định kỳ, Scaffolder tasks tạo repository và CI status integration. Trong giờ cao điểm, pod có lúc CPU throttling, một số request chậm và Scaffolder workspace dùng nhiều disk.
+**Scenario:** DEVOPS_BACKSTAGE runs two backend replicas in Kubernetes. The portal runs periodic Catalog ingestion, Scaffolder tasks creating repositories, and CI status integrations. During peak hours, pods occasionally experience CPU throttling, slow requests, and heavy Scaffolder workspace disk consumption.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác nhận Root Health Service được đăng ký trong backend và truy cập được hai endpoint readiness/liveness.
-2. Đo startup duration qua ít nhất vài lần restart trên staging.
-3. Cấu hình startup probe có budget theo p95/p99 startup.
-4. Cấu hình readiness và liveness riêng, tránh health check gọi CI provider.
-5. Chạy load test với Catalog refresh và Scaffolder tasks đồng thời.
-6. Thu thập CPU usage, throttling, RSS, heap, GC và event loop delay.
-7. Chọn CPU/memory requests và limits từ kết quả đo.
-8. Thử heap cap thấp hơn memory limit và quan sát RSS/GC.
-9. Đo ephemeral storage trong lúc template checkout và xử lý archive.
-10. Cấu hình emptyDir sizeLimit và xác nhận workspace cleanup.
-11. Bật HPA với CPU target phù hợp; xác nhận pod mới schedule được.
-12. Cấu hình PDB và thử node drain trong staging.
-13. Thực hiện rolling update trong khi có traffic và task đang chạy.
-14. Xác nhận readiness loại pod cũ khỏi traffic và graceful shutdown không làm mất dữ liệu cần recovery.
-15. Ghi lại probe failure, OOM/throttling và các thay đổi đã thực hiện.
+1. Verify Root Health Service is registered in the backend and both readiness/liveness endpoints are reachable.
+2. Measure startup duration across at least several restarts in staging.
+3. Configure a startup probe budgeted for p95/p99 startup.
+4. Configure separate readiness and liveness probes, avoiding health checks that call CI providers.
+5. Run a load test with concurrent Catalog refreshes and Scaffolder tasks.
+6. Collect CPU usage, throttling, RSS, heap, GC, and event loop delay.
+7. Select CPU/memory requests and limits from measurements.
+8. Test a heap cap below the memory limit and observe RSS/GC.
+9. Measure ephemeral storage during template checkouts and archive processing.
+10. Configure `emptyDir.sizeLimit` and verify workspace cleanup.
+11. Enable HPA with an appropriate CPU target; verify new pods schedule cleanly.
+12. Configure a PDB and test a node drain in staging.
+13. Perform a rolling update while traffic and tasks are active.
+14. Verify readiness drains old pods from traffic and graceful shutdown preserves recoverable data.
+15. Document probe failures, OOM/throttling observations, and resulting adjustments.
 
-Mẫu ghi chép:
+Recording template:
 
 ```markdown
 # DEVOPS_BACKSTAGE Health and Resource Review
@@ -693,42 +693,42 @@ Mẫu ghi chép:
 - Owner:
 ```
 
-### Tiêu chí tự đánh giá
+### Self-assessment criteria
 
-- Phân biệt chính xác startup, readiness và liveness.
-- Chọn probe path đúng với Backstage Root Health Service.
-- Hiểu vì sao liveness không nên phụ thuộc mọi external provider.
-- Giải thích được CPU throttling và memory OOM kill.
-- Định cỡ Node.js heap với headroom ngoài V8 heap.
-- Tính được requests cần thiết khi rolling update và HPA scale.
-- Kiểm soát ephemeral storage cho Scaffolder/TechDocs workspace.
-- Hiểu QoS, eviction, PDB và graceful shutdown.
-- Có baseline, monitoring và kết quả staging load test.
+- Accurately distinguish startup, readiness, and liveness.
+- Choose probe paths matching Backstage Root Health Service.
+- Explain why liveness must not depend on every external provider.
+- Explain CPU throttling and memory OOM kills.
+- Size Node.js heap with headroom outside the V8 heap.
+- Calculate requests needed during rolling updates and HPA scaling.
+- Control ephemeral storage for Scaffolder/TechDocs workspaces.
+- Understand QoS, eviction, PDB, and graceful shutdown.
+- Maintain baselines, monitoring, and staging load test results.
 
-## 15. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 15. Connecting to DEVOPS_BACKSTAGE capabilities
 
-Health và resource management ảnh hưởng trực tiếp đến các năng lực developer portal:
+Health and resource management directly impact developer portal capabilities:
 
-- **Software Catalog:** ingestion và entity processing cần CPU, database connection và thời gian nền phù hợp.
-- **Software Templates:** task checkout, render, archive và custom actions cần ephemeral storage, concurrency và cleanup.
-- **TechDocs:** build/publish workload có thể dùng CPU, memory và disk lớn; nên tách CI builder khi phù hợp.
-- **CI/CD integrations:** polling/webhook và provider latency cần được quan sát riêng, không biến mọi lỗi provider thành liveness failure.
-- **Authentication và Permission:** auth callback, token validation và policy checks cần backend sẵn sàng và latency ổn định.
-- **Plugin ecosystem:** plugin init và background work ảnh hưởng startup time, heap và CPU.
-- **Platform operations:** probes, requests/limits, HPA, PDB, monitoring và graceful shutdown tạo nền tảng vận hành ổn định.
+- **Software Catalog:** ingestion and entity processing require suitable CPU, database connections, and background windows.
+- **Software Templates:** task checkouts, rendering, archives, and custom actions require ephemeral storage, concurrency limits, and cleanup.
+- **TechDocs:** build/publish workloads can consume heavy CPU, memory, and disk; offload to CI builders when appropriate.
+- **CI/CD integrations:** polling/webhooks and provider latency should be monitored separately rather than turning provider errors into liveness failures.
+- **Authentication and Permissions:** auth callbacks, token validation, and policy checks require a ready backend and stable latency.
+- **Plugin ecosystem:** plugin initialization and background jobs affect startup time, heap, and CPU.
+- **Platform operations:** probes, requests/limits, HPA, PDB, monitoring, and graceful shutdown establish stable operations.
 
-Cấu hình tốt phải dựa trên hành vi quan sát được của portal. Probe quyết định khi nào pod nhận traffic hoặc restart; requests/limits quyết định pod được schedule và bị giới hạn ra sao. Cả hai cần được kiểm tra cùng tải thực, rolling update và các luồng tự phục vụ trọng yếu.
+Good configuration relies on observed portal behavior. Probes govern when pods accept traffic or restart; requests/limits govern how pods schedule and are constrained. Both must be validated under real load, rolling updates, and critical self-service flows.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Backstage Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/): readiness và liveness endpoints.
-- [Deploying Backstage with Kubernetes](https://backstage.io/docs/deployment/k8s/): Kubernetes deployment và cấu hình container.
-- [Backstage Monitoring](https://backstage.io/docs/golden-path/deployment/monitoring/): OpenTelemetry, logs, metrics và health.
-- [Kubernetes Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): semantics, thresholds và probe behavior.
-- [Kubernetes Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests, limits và ephemeral storage.
-- [Kubernetes Pod Quality of Service](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/): Guaranteed, Burstable và BestEffort.
-- [Kubernetes Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): HPA và resource utilization.
-- [Kubernetes Pod Disruption Budgets](https://kubernetes.io/docs/tasks/run-application/configure-pdb/): voluntary disruptions và minAvailable/maxUnavailable.
-- [Node.js CLI Options](https://nodejs.org/api/cli.html): NODE_OPTIONS và max-old-space-size.
+- [Backstage Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/): readiness and liveness endpoints.
+- [Deploying Backstage with Kubernetes](https://backstage.io/docs/deployment/k8s/): Kubernetes deployments and container configuration.
+- [Backstage Monitoring](https://backstage.io/docs/golden-path/deployment/monitoring/): OpenTelemetry, logs, metrics, and health.
+- [Kubernetes Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): semantics, thresholds, and probe behavior.
+- [Kubernetes Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests, limits, and ephemeral storage.
+- [Kubernetes Pod Quality of Service](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/): Guaranteed, Burstable, and BestEffort.
+- [Kubernetes Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): HPA and resource utilization.
+- [Kubernetes Pod Disruption Budgets](https://kubernetes.io/docs/tasks/run-application/configure-pdb/): voluntary disruptions and minAvailable/maxUnavailable.
+- [Node.js CLI Options](https://nodejs.org/api/cli.html): `NODE_OPTIONS` and `max-old-space-size`.

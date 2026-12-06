@@ -1,46 +1,46 @@
-# Ghim phiên bản chart và quản lý phụ thuộc của chart
+# Pinning Chart Versions and Managing Chart Dependencies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chọn đúng phiên bản chart cho Application, đọc khai báo dependency, giải thích vai trò của `Chart.yaml`, `Chart.lock` và thư mục `charts/`, đồng thời phân biệt cập nhật dependency với dựng lại dependency đã chọn. Bạn cũng sẽ xây dựng một quy trình nâng cấp có thể review và truy vết.
+After this lesson, you will be able to select the right chart version for an Application, read dependency declarations, explain the roles of `Chart.yaml`, `Chart.lock`, and the `charts/` directory, and distinguish updating dependencies from building already-selected dependencies. You will also build a reviewable and traceable upgrade process.
 
-Bài thuộc chương **Helm** của module `DEVOPS_ARGO_CD`. Trọng tâm là kiểm soát đầu vào sinh manifest. Ghim chart giúp xác định nguồn cấu hình, nhưng chưa tự bảo đảm toàn bộ hệ thống, image hoặc dữ liệu đều bất biến.
+This lesson belongs to the **Helm** chapter of the `DEVOPS_ARGO_CD` module. The focus is on controlling inputs to manifest generation. Pinning a chart identifies the configuration source, but does not by itself guarantee that the entire system, images, or data are immutable.
 
-## 1. Cần ghim những lớp nào?
+## 1. Which Layers Need to Be Pinned?
 
-Một Application có thể dùng chart cha, chart con và values từ những vị trí khác nhau:
+An Application can pull a parent chart, subcharts, and values from different places:
 
 ```mermaid
 flowchart TD
-    A[Application chọn nguồn và revision] --> P[Chart cha]
-    P --> D[Dependency: chart con]
-    V[Values và override] --> R[Helm render]
+    A[Application selects source and revision] --> P[Parent chart]
+    P --> D[Dependency: subchart]
+    V[Values and overrides] --> R[Helm render]
     P --> R
     D --> R
-    R --> M[Manifest mong muốn]
-    M --> I[Image và tài nguyên được tham chiếu]
+    R --> M[Desired manifests]
+    M --> I[Referenced images and resources]
 ```
 
-Nếu chỉ cố định chart cha nhưng dependency vẫn được resolve lại từ một khoảng phiên bản, nội dung render có thể đổi theo lần dựng. Nếu cả chart được giữ nguyên nhưng values hoặc image tag thay đổi, kết quả vận hành cũng có thể khác.
+If you pin only the parent chart while dependencies are still resolved from a version range, rendered output can change between builds. Even if the entire chart is held constant, changing values or image tags can alter runtime outcomes.
 
-Vì vậy, hãy đánh giá từng lớp thay vì xem một chuỗi version là bảo đảm cho toàn bộ lần triển khai.
+Therefore, evaluate each layer rather than treating a single version string as a guarantee for the whole deployment.
 
-## 2. Phân biệt chart version, appVersion và image
+## 2. Distinguishing Chart Version, appVersion, and Image
 
-| Thông tin | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| Chart version | Phiên bản của gói chart | `catalog` chart `1.4.2` |
-| appVersion | Metadata mô tả phiên bản ứng dụng theo cách chart khai báo | `3.8.0` |
-| Image reference | Artifact container mà manifest thực sự yêu cầu | Image tag/digest trong Deployment |
-| Git revision | Phiên bản repository khi chart/values lấy từ Git | Commit đã xác minh |
+| Chart version | Version of the chart package | `catalog` chart `1.4.2` |
+| appVersion | Metadata describing the application version as declared by the chart | `3.8.0` |
+| Image reference | Container artifact the manifest actually requests | Image tag/digest in Deployment |
+| Git revision | Repository version when chart/values come from Git | Verified commit |
 
-`appVersion` không tự ép image phải có cùng tag. Chart có thể dùng nó theo logic template, hoặc dùng một giá trị khác đã được override. Cần đọc manifest render để biết điều gì thực sự được triển khai. [Metadata và version của chart](https://helm.sh/docs/topics/charts/).
+`appVersion` does not force the image to share the same tag. A chart may use it via template logic or use another overridden value. Read the rendered manifest to know what is actually deployed. [Chart Metadata and Versions](https://helm.sh/docs/topics/charts/).
 
-Tương tự, đổi chart từ `1.4.2` sang `1.4.3` không chứng minh chỉ image thay đổi. Template, quyền, tên tài nguyên, mặc định, hook hoặc dependency đều có thể đổi.
+Likewise, changing a chart from `1.4.2` to `1.4.3` does not prove only the image changed. Templates, permissions, resource names, defaults, hooks, or dependencies can all change.
 
-## 3. targetRevision có ý nghĩa theo nguồn chart
+## 3. targetRevision Has Meaning Based on Chart Source
 
-### Chart được phát hành vào Helm repository
+### Chart Published to a Helm Repository
 
 ```yaml
 source:
@@ -49,9 +49,9 @@ source:
   targetRevision: 1.4.2
 ```
 
-Ở đây, Application chọn version chart `1.4.2`. Một ràng buộc như `1.4.*` là chiến lược theo các version phù hợp, không phải pin một version duy nhất. [Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Here, the Application selects chart version `1.4.2`. A constraint like `1.4.*` is a strategy tracking matching versions, not pinning a single version. [Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-### Chart nằm trong repository Git
+### Chart Located in a Git Repository
 
 ```yaml
 source:
@@ -60,13 +60,13 @@ source:
   path: charts/catalog
 ```
 
-Ở đây, targetRevision chọn Git revision. Field `version` bên trong Chart.yaml không tự làm Application ngừng theo đầu nhánh. Nếu cần giữ nội dung Git cụ thể, chọn commit thật đã kiểm tra theo quy trình của đội.
+Here, `targetRevision` selects a Git revision. The `version` field inside `Chart.yaml` does not stop the Application from tracking the head of the branch. If you need to pin specific Git content, select a real commit verified according to your team's workflow.
 
-Các URL example trong bài là minh họa. Không có giả định rằng chart/version ở địa chỉ đó đã tồn tại. Với Helm OCI hoặc OCI source trực tiếp, cũng phải dùng đúng dạng định vị/version mà cơ chế nguồn đó hỗ trợ.
+Example URLs in this lesson are illustrative. There is no assumption that charts/versions exist at those addresses. With Helm OCI or direct OCI sources, you must also use the exact locator/version format supported by that source mechanism.
 
-## 4. Chart cha khai báo những chart phụ thuộc
+## 4. A Parent Chart Declares Dependent Charts
 
-Một khai báo dependency trong Chart.yaml có thể như sau:
+A dependency declaration in `Chart.yaml` might look like:
 
 ```yaml
 apiVersion: v2
@@ -80,113 +80,113 @@ dependencies:
     condition: sharedconfig.enabled
 ```
 
-Các phần cần đọc:
+Parts to read:
 
-- `name` là tên chart phụ thuộc.
-- `version` là version hoặc constraint được chấp nhận.
-- `repository` định vị nơi lấy chart.
-- `condition` cho phép cấu hình bật/tắt dependency khi render.
+- `name` is the name of the dependent chart.
+- `version` is the exact version or accepted constraint.
+- `repository` locates where to fetch the chart.
+- `condition` allows toggling the dependency during rendering via values.
 
-Helm lưu các chart phụ thuộc trong thư mục `charts/`. [Quản lý dependency](https://helm.sh/docs/helm/helm_dependency/).
+Helm stores dependent charts in the `charts/` directory. [Dependency Management](https://helm.sh/docs/helm/helm_dependency/).
 
-Dependency không phải dịch vụ đang chạy được Kubernetes tự tìm thấy. Nó là một phần đầu vào của chart, có thể đóng góp thêm manifest. Nếu chart con mô tả database, bật dependency có thể làm xuất hiện cả tài nguyên database trong desired state.
+A dependency is not a running service that Kubernetes discovers automatically. It is part of the chart's input and can contribute additional manifests. If a subchart describes a database, enabling the dependency can introduce database resources into desired state.
 
-Các dependency lồng nhau làm phạm vi lớn hơn sơ đồ một tầng. Review cả cây gói thực tế, không chỉ một dòng trong chart cha.
+Nested dependencies expand the scope beyond a single-tier diagram. Review the entire actual package tree, not just one line in the parent chart.
 
-## 5. Version chính xác và khoảng phiên bản phục vụ các mục tiêu khác nhau
+## 5. Exact Versions and Version Ranges Serve Different Goals
 
-| Khai báo | Ý nghĩa dự kiến |
+| Declaration | Intended Meaning |
 | --- | --- |
-| `"0.2.3"` | Chọn một version cụ thể |
-| `"~0.2.3"` | Cho phép patch phù hợp từ 0.2.3 trước 0.3.0 |
-| `">=0.2.3 <0.3.0"` | Một khoảng được diễn đạt rõ |
+| `"0.2.3"` | Select one specific version |
+| `"~0.2.3"` | Allow compatible patches from 0.2.3 up to before 0.3.0 |
+| `">=0.2.3 <0.3.0"` | An explicitly expressed range |
 
-Khoảng phiên bản có thể hữu ích cho người phát triển chart muốn định nghĩa mức tương thích. Lock file ghi lại lựa chọn cụ thể của lần resolve được chấp thuận. Một constraint rộng không có nghĩa mọi lần triển khai nên tự chọn lại dependency mới nhất mà không review.
+Version ranges can be useful for chart authors defining compatibility boundaries. A lock file records the specific choice from an approved resolution. A broad constraint does not mean every deployment should automatically pick up the latest dependency without review.
 
-Quy tắc SemVer, gồm cách xử lý prerelease, cần được hiểu theo công cụ đang dùng. Đừng suy rằng một tag có thêm hậu tố prerelease luôn được chọn bởi constraint thông thường. [Helm dependency best practices](https://helm.sh/docs/chart_best_practices/dependencies/).
+SemVer rules, including prerelease handling, must be understood for the tool version in use. Do not assume a tag with a prerelease suffix is always selected by normal constraints. [Helm dependency best practices](https://helm.sh/docs/chart_best_practices/dependencies/).
 
-Câu hỏi vận hành là: “Lúc nào được phép resolve lại khoảng này, và kết quả đó được review ở đâu?” Chỉ thay dấu ngoặc trong YAML không tạo ra quy trình kiểm soát.
+The operational question is: "When is re-resolving this range permitted, and where is that result reviewed?" Changing quotes in YAML alone does not create a governance workflow.
 
-## 6. Chart.yaml, Chart.lock và charts/ giữ những vai trò khác nhau
+## 6. Chart.yaml, Chart.lock, and charts/ Have Different Roles
 
-| Thành phần | Trả lời câu hỏi |
+| Component | Question Answered |
 | --- | --- |
-| Chart.yaml dependencies | Chart yêu cầu những dependency nào, chấp nhận version nào? |
-| Chart.lock | Lần resolve đã chọn các version cụ thể nào? |
-| charts/ | Những gói/nội dung dependency nào đang có để render? |
+| Chart.yaml dependencies | Which dependencies does the chart require, and which versions are accepted? |
+| Chart.lock | Which specific versions did the resolution select? |
+| charts/ | Which dependency packages/contents are present for rendering? |
 
-Một cách ghi nhớ:
+One way to remember this:
 
 ```text
-Yêu cầu dependency
-    → resolve được chấp thuận
-        → lock và nội dung dependency
-            → render manifest
+Dependency requirement
+    → approved resolution
+        → lock and dependency contents
+            → manifest rendering
 ```
 
-Không coi ba thứ là thay thế cho nhau. Có lock nhưng gói chưa sẵn có vẫn có thể cần tải từ repository. Có các archive cũ trong charts/ cũng không chứng minh chúng khớp khai báo hiện tại.
+Do not treat the three as interchangeable. Having a lock file when packages are not yet locally available may still require fetching from a repository. Having old archives in `charts/` also does not prove they match the current declaration.
 
-Lock file do Helm sinh. Không tự bịa digest, copy lock từ chart khác hoặc sửa tay để làm mất một thông báo không đồng bộ. Khi yêu cầu dependency đổi, cập nhật bằng công cụ, rồi review kết quả.
+The lock file is generated by Helm. Do not fabricate digests, copy lock files from another chart, or hand-edit them to silence an out-of-sync notice. When dependency requirements change, update using the tool and review the result.
 
-## 7. dependency update và dependency build khác nhau ở đâu?
+## 7. How Do dependency update and dependency build Differ?
 
-### Update: resolve lại yêu cầu
+### Update: Re-resolve Requirements
 
 ```bash
 helm dependency update ./charts/catalog
 ```
 
-Lệnh update dùng khai báo trong Chart.yaml, tìm các version phù hợp, cập nhật dependency trên đĩa và tạo lock file cho kết quả resolve. [helm dependency update](https://helm.sh/docs/helm/helm_dependency_update/).
+The `update` command reads declarations in `Chart.yaml`, finds matching versions, updates dependencies on disk, and generates a lock file for the resolved result. [helm dependency update](https://helm.sh/docs/helm/helm_dependency_update/).
 
-Đây là thao tác phù hợp khi người phát triển chủ động chọn/cập nhật dependency, trong một nhánh thay đổi có review. Với constraint rộng và repository có version mới phù hợp, kết quả resolve có thể tiến lên.
+This is the right operation when a developer intentionally selects or upgrades dependencies on a reviewed change branch. With a broad constraint and a newer matching version in the repository, the resolved result can move forward.
 
-### Build: dựng lại lựa chọn đã khóa
+### Build: Reconstruct the Locked Selection
 
 ```bash
 helm dependency build ./charts/catalog
 ```
 
-Khi có Chart.lock, build dựng lại dependency theo lock mà không thương lượng lại như update. Nếu không có lock, build có hành vi tương tự update. [helm dependency build](https://helm.sh/docs/helm/helm_dependency_build/).
+When `Chart.lock` exists, `build` reconstructs dependencies according to the lock without renegotiating versions like `update`. If no lock exists, `build` behaves similarly to `update`. [helm dependency build](https://helm.sh/docs/helm/helm_dependency_build/).
 
-Điểm cuối đặc biệt quan trọng: một pipeline chỉ ghi chữ `build` chưa đủ để chứng minh dependency được giữ cố định. Phải kiểm tra lock thực sự tồn tại, phù hợp Chart.yaml và được đưa vào nguồn dùng để dựng.
+The last point is especially critical: a pipeline merely running a `build` step is not enough to prove dependencies are pinned. You must verify that the lock file actually exists, matches `Chart.yaml`, and is included in the source used for building.
 
-Build cũng không phải lời hứa chạy offline. Nếu gói cần lấy chưa sẵn có, hệ thống vẫn có thể cần mạng, credential và artifact còn tồn tại.
+`build` is also not a promise of offline execution. If required packages are not already present, the system still needs network access, credentials, and existing artifacts.
 
-## 8. Chọn cách cung cấp dependency cho môi trường render
+## 8. Choosing How to Supply Dependencies to the Render Environment
 
-### Tải theo lock khi dựng/render
+### Fetch by Lock During Build/Render
 
-Giữ Chart.yaml và Chart.lock trong nguồn được quản lý. Môi trường dựng lấy dependency theo lựa chọn đã khóa.
+Keep `Chart.yaml` and `Chart.lock` in the managed source. The build environment fetches dependencies according to the locked selection.
 
-Ưu điểm là repository source nhẹ hơn. Đổi lại, lúc cần dựng phải có khả năng truy cập repository/registry cần thiết, đúng CA/TLS và credential. Một gói bị xóa hoặc token hết hạn vẫn có thể làm render thất bại dù commit cha không đổi.
+The advantage is a lighter source repository. In exchange, build time requires access to the needed repositories/registries, proper CA/TLS, and credentials. A deleted package or expired token can still break rendering even if the parent commit did not change.
 
-### Đưa dependency vào source hoặc gói cha
+### Vendor Dependencies in Source or Parent Package
 
-Đội có thể lưu các dependency được kiểm soát trong charts/ hoặc đóng gói chúng vào artifact chart cha. Khi đó cần quy định rõ những archive/thư mục nào là đầu vào chính thức, ai cập nhật và chúng được kiểm chứng như thế nào.
+Teams can store vetted dependencies in `charts/` or package them into the parent chart artifact. When doing so, define clearly which archives/directories are official inputs, who updates them, and how they are verified.
 
-Cách này có thể giảm nhu cầu tải lại trong lúc render nếu mọi dependency cần thiết đã hiện diện. Nó tăng dung lượng và trách nhiệm review nội dung gói. Đừng khẳng định hệ thống đã hoàn toàn offline chỉ vì có một thư mục tên charts; vẫn phải kiểm tra cả cây và các đầu vào khác.
+This approach can reduce fetching during rendering if all required dependencies are present. It increases repository size and package content review responsibility. Do not claim a system is completely offline just because a directory named `charts` exists; you must still inspect the entire tree and all other inputs.
 
-Hai cách đều có thể phù hợp. Điều quan trọng là quy trình nhất quán, không để laptop dùng gói cũ đã cache trong khi repo-server phải resolve hoặc tải bộ khác.
+Both approaches can work well. What matters is a consistent process, avoiding a laptop using stale cached packages while the repo-server resolves or fetches a different set.
 
-## 9. Repo-server cần đọc được cả nguồn dependency
+## 9. Repo-Server Needs Access to Dependency Sources Too
 
-Nguồn chart cha đọc được không có nghĩa mọi dependency cũng đọc được. Ví dụ Git chứa chart cha, nhưng một dependency nằm trong registry riêng cần quyền pull khác.
+Being able to read the parent chart source does not mean every dependency is readable. For example, Git holds the parent chart, while a dependency sits in a private registry requiring different pull credentials.
 
-Argo CD có thể chạy bước dependency build khi phát hiện thiếu dependency trong quá trình sinh manifest; hành vi cụ thể cần đối chiếu phiên bản đang dùng. [Luồng Helm trong repo-server](https://github.com/argoproj/argo-cd/blob/master/reposerver/repository/repository.go).
+Argo CD can run a dependency build step when it detects missing dependencies during manifest generation; exact behavior should be checked against your running version. [Helm workflow in repo-server](https://github.com/argoproj/argo-cd/blob/master/reposerver/repository/repository.go).
 
-Khi chuẩn bị nguồn, hãy ghi rõ:
+When preparing sources, explicitly list:
 
-- Danh sách repository/registry của dependency và phạm vi cần truy cập.
-- Credential đúng loại, URL và quyền đọc cần thiết.
-- Mạng, DNS, proxy và trust TLS của repo-server.
-- Các giới hạn AppProject áp dụng.
-- Công cụ/plugin cần thiết nếu dùng scheme đặc biệt.
+- Dependency repositories/registries and required access scope.
+- Proper credential types, URLs, and read permissions needed.
+- Repo-server networking, DNS, proxies, and TLS trust.
+- Applicable AppProject restrictions.
+- Required tools/plugins if using special schemes.
 
-Không dựa vào `helm repo add` hoặc registry login trên laptop để kết luận repo-server đã có cùng cấu hình. Hai môi trường có filesystem, cache và identity khác nhau.
+Do not rely on `helm repo add` or registry logins on a laptop to conclude the repo-server has the same configuration. The two environments have separate filesystems, caches, and identities.
 
-## 10. Thực hành dependency local để thấy rõ các file được tạo
+## 10. Practicing Local Dependencies to See Generated Files Clearly
 
-Bài lab không cần một chart bên ngoài. Chuẩn bị hai chart trong repository thực hành:
+The lab does not need an external chart. Prepare two charts in the practice repository:
 
 ```text
 charts/
@@ -200,7 +200,7 @@ charts/
         └── configmap.yaml
 ```
 
-### Chart cha
+### Parent Chart
 
 File `charts/catalog/Chart.yaml`:
 
@@ -224,7 +224,7 @@ sharedconfig:
   message: Configuration selected by parent
 ```
 
-### Chart con
+### Subchart
 
 File `charts/sharedconfig/Chart.yaml`:
 
@@ -254,27 +254,27 @@ data:
   dependencyVersion: {{ .Chart.Version | quote }}
 ```
 
-`file://../sharedconfig` được resolve từ vị trí chart cha. Cả hai thư mục phải có mặt trong môi trường dựng; không dùng đường dẫn chỉ tồn tại trên máy cá nhân. Helm hỗ trợ dependency từ thư mục local theo cú pháp file URL. [Dependency local](https://helm.sh/docs/helm/helm_dependency/).
+`file://../sharedconfig` is resolved relative to the parent chart's location. Both directories must be present in the build environment; do not use paths that exist only on a personal machine. Helm supports dependencies from local directories using file URL syntax. [Local dependencies](https://helm.sh/docs/helm/helm_dependency/).
 
-## 11. Tạo lock, dựng và quan sát manifest của lab
+## 11. Generate Lock, Build, and Observe Lab Manifests
 
-Từ root repository, chủ động resolve lần đầu:
+From the repository root, explicitly resolve for the first time:
 
 ```bash
 helm dependency update ./charts/catalog
 helm dependency list ./charts/catalog
 ```
 
-Quan sát Chart.lock mới sinh và dependency trong `charts/catalog/charts/`, thường dưới dạng archive của chart con. Lệnh list cho phép xem các dependency được khai báo mà không tự thay đổi chart. [helm dependency list](https://helm.sh/docs/helm/helm_dependency_list/).
+Observe the newly generated `Chart.lock` and the dependency inside `charts/catalog/charts/`, typically as an archive of the subchart. The `list` command lets you view declared dependencies without modifying the chart. [helm dependency list](https://helm.sh/docs/helm/helm_dependency_list/).
 
-Sau đó dựng theo lock và render:
+Next, build from the lock and render:
 
 ```bash
 helm dependency build ./charts/catalog
 helm template catalog-deps-lab ./charts/catalog --namespace catalog-lab
 ```
 
-Phần ConfigMap dự kiến chứa:
+The expected ConfigMap section contains:
 
 ```yaml
 data:
@@ -282,37 +282,37 @@ data:
   dependencyVersion: "0.2.0"
 ```
 
-Hai field giúp phân biệt dữ liệu từ values cha và metadata của chart con. Bài chỉ render local; chưa có tài nguyên nào được tạo trong cluster bởi các lệnh trên.
+These two fields help distinguish data from parent values and metadata from the subchart. This step only renders locally; no resources have been created in the cluster by these commands.
 
-Trước khi đưa vào nguồn quản lý, xem thay đổi:
+Before committing into the managed source, review changes:
 
 ```bash
 git diff -- charts/catalog/Chart.yaml charts/catalog/Chart.lock charts/catalog/values.yaml charts/sharedconfig
 ```
 
-File mới chưa được Git theo dõi có thể không hiện trong diff thông thường, nên kiểm tra thêm trạng thái workspace bằng quy trình đang dùng. Quyết định lưu các archive trong charts/ theo chính sách dependency của đội; đừng vô tình bỏ lock hoặc đưa gói không được review vào commit.
+New untracked files in Git may not show up in a plain diff, so also check workspace status using your workflow. Decide whether to commit archives in `charts/` according to your team's dependency policy; do not accidentally omit the lock file or commit unreviewed packages.
 
-Không chép một Chart.lock minh họa từ tài liệu này: lock thật phải do công cụ sinh từ các file thực tế.
+Do not copy an illustrative `Chart.lock` from documentation: a real lock must be generated by the tool from actual files.
 
-## 12. Thử một lần nâng dependency có chủ đích
+## 12. Try an Intentional Dependency Upgrade
 
-Trong nhánh thực hành được review:
+On a reviewed practice branch:
 
-1. Đổi chart con sang version `0.2.1` và sửa một nội dung nhỏ có thể quan sát.
-2. Đổi version dependency trong chart cha sang `"0.2.1"`.
-3. Chạy dependency update để tạo kết quả resolve mới.
-4. Review Chart.yaml, Chart.lock, nội dung chart con và dependency được lưu theo chính sách.
-5. Chạy dependency build rồi render để đối chiếu thay đổi cuối cùng.
+1. Bump the subchart to version `0.2.1` and make a small observable change.
+2. Update the dependency version in the parent chart to `"0.2.1"`.
+3. Run dependency update to produce a new resolution result.
+4. Review `Chart.yaml`, `Chart.lock`, subchart contents, and stored dependencies according to policy.
+5. Run dependency build then render to verify the final diff.
 
-Nếu chỉ đổi Chart.yaml rồi giữ lock cũ không tương thích, build có thể báo lỗi không đồng bộ. Đừng xóa lock trong pipeline chỉ để bước đó đi qua; cần resolve lại có chủ đích và review lựa chọn mới.
+If you change `Chart.yaml` while leaving an incompatible old lock file, `build` may report an out-of-sync error. Do not delete the lock file in a pipeline just to let that step pass; re-resolve intentionally and review the new selection.
 
-Nếu dùng constraint thay vì exact version, việc update là thời điểm có thể chọn một version khác trong khoảng. Ghi rõ version thực tế trong kết quả review, không chỉ nói rằng “vẫn cùng constraint”.
+If using a constraint instead of an exact version, updating is the moment a different version within the range can be chosen. Document the actual version in the review outcome rather than just saying "still the same constraint".
 
-Cũng thử thay `sharedconfig.enabled` thành false và render lại. Manifest từ dependency có thể biến mất dù version vẫn giữ nguyên. Điều đó cho thấy version không phải đầu vào duy nhất quyết định tập tài nguyên.
+Also try changing `sharedconfig.enabled` to `false` and re-rendering. Manifests from the dependency can disappear even though the version remained unchanged. This shows that version is not the only input determining the resource set.
 
-## 13. Đưa bài lab vào Argo CD với phạm vi rõ ràng
+## 13. Bring the Lab into Argo CD with Clear Scope
 
-Giả định đã có repository thật chứa các file, namespace `catalog-lab`, AppProject `platform-lab` phù hợp và quyền truy cập được chuẩn bị. Application có thể trỏ tới chart cha:
+Assume a real repository holds the files, namespace `catalog-lab`, an appropriate AppProject `platform-lab`, and access permissions are prepared. The Application can point to the parent chart:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -331,9 +331,9 @@ spec:
     namespace: catalog-lab
 ```
 
-Thay URL minh họa bằng nguồn thật. Với local dependency, xác nhận cấu trúc repository checkout và giới hạn đường dẫn của môi trường Argo CD cho phép cách dựng đã chọn. Một lựa chọn khác là chuẩn bị đầy đủ dependency trong chart cha theo quy trình đóng gói.
+Replace the illustrative URL with a real source. With local dependencies, confirm that the repository checkout structure and path restrictions of the Argo CD environment permit the chosen build method. Another option is packaging all dependencies inside the parent chart per your packaging workflow.
 
-Để lần quan sát có thể lặp lại, ghi nhận commit đã resolve hoặc chọn commit thật đã kiểm tra. Không điền SHA giả. Ví dụ không bật automated sync để bạn có thể xem manifest và diff trước khi yêu cầu đồng bộ.
+For repeatable observation, record the resolved commit or choose a verified real commit. Do not fill in a fake SHA. The example leaves automated sync disabled so you can inspect manifests and diffs before requesting synchronization.
 
 ```bash
 argocd app get catalog-deps-lab --refresh
@@ -341,52 +341,52 @@ argocd app manifests catalog-deps-lab
 argocd app diff catalog-deps-lab
 ```
 
-Tìm version chart con trong ConfigMap render và kiểm tra tập tài nguyên đúng mong đợi. Nếu bật/tắt dependency làm desired mất tài nguyên, xem kỹ chính sách prune trước khi sync; chart version giữ nguyên không ngăn tài nguyên bị loại khỏi desired.
+Locate the subchart version in the rendered ConfigMap and verify the expected resource set. If toggling a dependency removes resources from desired state, carefully inspect prune policies before syncing; keeping the chart version unchanged does not prevent resources from being dropped from desired state.
 
-## 14. Lock không thay thế danh tính nội dung và nguồn gốc gói
+## 14. Locks Do Not Replace Content Identity and Package Provenance
 
-Chart.lock giúp giữ lại kết quả resolve dependency. Không xem digest trong lock như bằng chứng tự động rằng mọi byte của mọi artifact đã được xác minh hoặc người phát hành đã được tin cậy.
+`Chart.lock` preserves the dependency resolution result. Do not treat digests in the lock file as automatic proof that every byte of every artifact has been verified or that the publisher is trusted.
 
-Nếu một repository cho phép phát hành lại nội dung dưới cùng version, chỉ ghi version chưa đủ để chứng minh lần tải sau có cùng gói. Cần chính sách phát hành bất biến và cơ chế kiểm tra nội dung/nguồn gốc phù hợp với hệ thống.
+If a repository permits republishing content under the same version, recording only the version is insufficient to prove a subsequent fetch yields the same package. You need immutable release policies and content/provenance verification suited to your system.
 
-Helm có cơ chế provenance và kiểm tra integrity riêng. Việc có cơ chế trong Helm không đồng nghĩa Argo CD tự áp dụng mọi bước xác minh đó cho mọi source; phải kiểm tra cấu hình và khả năng phiên bản thực sự đang dùng. [Helm Provenance and Integrity](https://helm.sh/docs/topics/provenance/).
+Helm has its own provenance and integrity verification mechanisms. Having a mechanism in Helm does not mean Argo CD automatically applies all those verification steps to every source; check the configuration and capabilities of the version actually running. [Helm Provenance and Integrity](https://helm.sh/docs/topics/provenance/).
 
-Với lần triển khai cần truy vết, ghi nhận cả nguồn gói, version/artifact đã chọn, revision values và danh tính image phù hợp. Không đánh đồng package locking, xác minh chữ ký và kiểm chứng ứng dụng đang chạy đúng.
+For deployments requiring traceability, record the package source, selected version/artifact, values revision, and matching image identity. Do not equate package locking, signature verification, and verifying the application runs properly.
 
-## 15. Điều tra lỗi và lập kế hoạch khôi phục
+## 15. Troubleshooting and Recovery Planning
 
-| Dấu hiệu | Kiểm tra ưu tiên |
+| Symptom | Priority Check |
 | --- | --- |
-| Missing dependency | charts/ thực tế, Chart.lock, build và nguồn tải |
-| Lock không khớp khai báo | Thay đổi Chart.yaml đã được resolve/review lại chưa? |
-| Không có version phù hợp | Constraint, version thật đã phát hành và nguồn đúng |
-| Unauthorized lúc build | Credential của dependency, khác với nguồn chart cha |
-| Local được nhưng repo-server lỗi | Path, cache, mạng, identity và công cụ của hai môi trường |
-| Version không đổi nhưng diff đổi | Values, artifact bị thay nội dung, dependency động hoặc môi trường render |
-| Tài nguyên biến mất khỏi desired | condition/tags và các giá trị bật/tắt |
+| Missing dependency | Actual `charts/`, `Chart.lock`, build step, and download source |
+| Lock mismatches declaration | Were `Chart.yaml` changes re-resolved and reviewed? |
+| No matching version found | Constraint, real published versions, and correct source |
+| Unauthorized during build | Dependency credentials, separate from parent chart source |
+| Works locally but repo-server errors | Paths, caches, networking, identities, and tools across environments |
+| Version unchanged but diff changed | Values, mutated artifact content, dynamic dependency, or render environment |
+| Resources vanish from desired | `condition`/`tags` and toggle values |
 
-Khôi phục cần chọn lại tổ hợp chart, dependency và values tương thích. Đổi version chart cha về cũ nhưng giữ values/schema mới có thể không tái hiện bản trước. Cũng kiểm tra migration và dữ liệu hiện tại; manifest cũ không tự đảo ngược mọi tác dụng phụ đã xảy ra.
+Recovery requires re-selecting a compatible combination of chart, dependencies, and values. Reverting the parent chart version while keeping newer values/schemas may fail to reproduce the previous release. Also check migrations and current data; old manifests do not automatically reverse all side effects that already occurred.
 
-Một quy trình review nâng cấp nên chứng minh được:
+An upgrade review workflow should demonstrate:
 
 ```text
-Phiên bản cũ và mới đã chọn
-    → dependency thực tế thay đổi
-        → manifest diff đã hiểu
-            → kiểm tra tương thích phù hợp
-                → sync và kiểm chứng theo môi trường
+Old and new selected versions
+    → actual changed dependencies
+        → understood manifest diff
+            → appropriate compatibility checks
+                → sync and environment verification
 ```
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một Application pin commit của chart cha. Chart.yaml dùng dependency `~0.2.3`, nhưng Chart.lock không có trong Git. Laptop đã có gói 0.2.3 trong cache, repo-server phải dựng lại sau khi 0.2.4 được phát hành.
+An Application pins the parent chart commit. `Chart.yaml` uses dependency `~0.2.3`, while `Chart.lock` is missing from Git. A laptop already has package `0.2.3` in its cache, and the repo-server has to rebuild after `0.2.4` is released.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao pin commit cha chưa đủ để khẳng định dependency không đổi?
-2. Build khi thiếu lock có khác build với lock hợp lệ như thế nào?
-3. Những file/kết quả nào phải được review khi chủ động nâng dependency?
-4. Có lock thì còn cần kiểm tra mạng, quyền và khả năng lấy artifact không?
-5. Nếu cùng version bị phát hành lại nội dung khác, cần kiểm soát gì ngoài version?
+1. Why is pinning the parent commit insufficient to guarantee dependencies will not change?
+2. How does building without a lock file differ from building with a valid lock file?
+3. Which files and outputs must be reviewed when intentionally upgrading a dependency?
+4. When a lock file exists, do you still need to check network, permissions, and artifact availability?
+5. If the same version is republished with different content, what controls are needed beyond version?
 
-Hoàn thành bài khi bạn chỉ được **version nào là yêu cầu, version nào đã resolve và nội dung nào thực sự được đưa vào render**. Từ đó, ghim chart trở thành một quyết định phát hành có thể kiểm chứng thay vì chỉ là một con số trong YAML.
+You have completed the lesson when you can identify **which version is requested, which version was resolved, and what content is actually fed into rendering**. From there, chart pinning becomes a verifiable release decision rather than just a number in YAML.

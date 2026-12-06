@@ -1,25 +1,25 @@
-# Rủi ro khi người dùng có quyền tạo Pod có thể truy cập Secret trong namespace
+# Risks When Users with Pod Creation Rights Can Access Secrets in a Namespace
 
-Một giả định bảo mật dễ dẫn tới sai sót khi quản lý Kubernetes là: **“Người dùng không có quyền `get secrets` trong RBAC thì không thể lấy dữ liệu Secret.”** Điều đó chưa đủ. Nếu họ có quyền **tạo Pod với Pod spec tùy ý** trong một namespace, họ thường có thể khai báo Pod **tham chiếu tới Secret cùng namespace** thông qua biến môi trường hoặc volume. Kubelet sau đó đọc Secret để khởi chạy container. Dữ liệu được đưa vào môi trường/filesystem của tiến trình, dù chính người tạo Pod không được phép gọi API `GET /secrets` trực tiếp.
+A common security misconception in Kubernetes administration is: **"A user without `get secrets` in RBAC cannot obtain Secret data."** That assumption is insufficient. If that user has permission to **create Pods with arbitrary Pod specs** in a namespace, they can usually declare a Pod that **references Secrets in the same namespace** via environment variables or volumes. Kubelet then reads the Secret to launch the container. The data enters the process environment or filesystem, even though the Pod creator is blocked from calling `GET /secrets` directly through the API.
 
-Điều này khiến quyền **`create pods`** có sức ảnh hưởng bảo mật lớn hơn vẻ ngoài: trong namespace có Secret nhạy cảm hoặc ServiceAccount quyền cao, khả năng chạy workload tùy ý có thể dẫn đến **truy cập gián tiếp tới credential, giả mạo danh tính workload và mở rộng quyền**. Đây là lý do không nên xem namespace là môi trường cho nhiều người không tin cậy lẫn nhau chỉ vì họ có Role riêng không cho đọc Secret.
+This gives **`create pods`** far greater security impact than it might appear: in a namespace containing sensitive Secrets or high-privilege ServiceAccounts, arbitrary workload execution can lead to **indirect credential access, workload identity impersonation, and privilege escalation**. That is why a namespace should never be shared among mutually untrusted users simply because they hold separate Roles denying direct Secret reads.
 
-Bài học nằm trong chương **Secret** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nó liên hệ trực tiếp tới Pod, Deployment, Service, RBAC, scheduling, networking, lưu trữ và vận hành an toàn: ai được tạo workload, workload được gắn danh tính nào, kubelet đưa dữ liệu gì vào container, dữ liệu có thể thoát ra bằng đường nào và cần giám sát/khắc phục sự cố ra sao.
+This lesson sits in the **Secret** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects directly to Pods, Deployments, Services, RBAC, scheduling, networking, storage, and secure operations: who can launch workloads, which identity workloads assume, what kubelet injects into containers, how data can leave containers, and how to monitor and troubleshoot safely.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Giải thích vì sao **quyền tạo Pod** có thể cho phép sử dụng Secret trong namespace dù `get/list secrets` bị từ chối.
-- Phân biệt **người gọi API Kubernetes**, **kubelet**, **container** và **ServiceAccount** theo từng chặng truy cập.
-- Nhận biết các đường tham chiếu Secret: `env`, `envFrom`, volume `secret` và `projected`.
-- Hiểu thêm rủi ro chọn `serviceAccountName` hoặc chạy workload dưới danh tính ServiceAccount có quyền mạnh.
-- Thực hành có kiểm soát với **Secret giả không nhạy cảm**, kiểm tra Role và Pod demo, không tác động đến Secret thực của ai khác.
-- Đề xuất biện pháp phòng vệ nhiều lớp: namespace isolation, giới hạn quyền tạo workload, admission policy, ServiceAccount, network, audit và quy trình ứng phó.
+- Explain why **Pod creation permissions** can allow consuming Secrets in a namespace even when `get/list secrets` are denied.
+- Distinguish **Kubernetes API callers**, **kubelet**, **containers**, and **ServiceAccounts** across each access hop.
+- Identify Secret reference paths: `env`, `envFrom`, `secret` volumes, and `projected` volumes.
+- Understand the added risk of selecting `serviceAccountName` or running workloads under high-privilege ServiceAccount identities.
+- Practice safely using **non-sensitive dummy Secrets**, inspecting Roles and demo Pods without touching anyone else's real Secrets.
+- Propose defense-in-depth controls: namespace isolation, workload creation restrictions, admission policies, ServiceAccounts, networking, auditing, and incident response.
 
-## 1. Secret bảo vệ điều gì và giới hạn của RBAC trực tiếp?
+## 1. What Do Secrets Protect, and What Are the Limits of Direct RBAC?
 
-Kubernetes `Secret` là đối tượng API có namespace được dùng để chứa dữ liệu nhạy cảm hơn cấu hình thông thường, ví dụ mật khẩu ứng dụng, API token, private key, chứng chỉ hoặc thông tin đăng nhập registry. Một Secret có thể gồm `data` (dữ liệu được biểu diễn bằng base64) hoặc `stringData` (đầu vào dạng chuỗi được API server chuyển thành dữ liệu của Secret).
+A Kubernetes `Secret` is a namespaced API object meant for data more sensitive than normal configuration, such as application passwords, API tokens, private keys, certificates, or registry credentials. A Secret can hold `data` (base64-represented bytes) or `stringData` (plaintext string input converted into Secret bytes by the API server).
 
-Ví dụ **chỉ chứa giá trị giả, không phải credential**:
+Example containing **dummy values only, not real credentials**:
 
 ```yaml
 apiVersion: v1
@@ -31,53 +31,53 @@ stringData:
   DEMO_VALUE: "training-only-not-a-credential"
 ```
 
-**Base64 không phải mã hóa bảo mật.** Secret cần được bảo vệ bằng RBAC, mã hóa khi lưu trên etcd theo cấu hình cluster, TLS, bảo mật node, kiểm soát log và quy trình quản lý vòng đời/rotation. Giá trị `stringData` xuất hiện dưới dạng văn bản trong file manifest; **không commit credential thật** theo cách ví dụ.
+**Base64 is not cryptographic encryption.** Secrets require RBAC protection, encryption at rest in etcd per cluster configuration, TLS, node hardening, log controls, and lifecycle/rotation governance. `stringData` appears in plaintext in manifest files; **never commit real credentials** like this example.
 
-### 1.1. Quyền đọc trực tiếp bằng API
+### 1.1. Direct API Read Permissions
 
-Với `Role` hoặc `ClusterRole`, người quản trị có thể cấp hoặc không cấp quyền:
+Using a `Role` or `ClusterRole`, an administrator grants or withholds permissions:
 
-| Resource / verb | Người dùng có thể làm gì trực tiếp? |
+| Resource / Verb | What Can the User Do Directly? |
 | --- | --- |
-| `secrets` + `get` | Đọc một Secret mà RBAC cho phép |
-| `secrets` + `list` | Liệt kê Secret trong phạm vi được phép; phản hồi list có thể chứa dữ liệu Secret |
-| `secrets` + `watch` | Theo dõi thay đổi Secret có quyền xem |
-| `secrets` + `create` | Tạo Secret mới, không tự tương đương quyền đọc mọi Secret cũ |
-| `pods` + `create` | Tạo Pod và chỉ định Pod spec, trong đó có thể **tham chiếu Secret** |
-| `pods/log` + `get` | Đọc log của Pod theo quyền cho phép |
-| `pods/exec` + `create` | Thực hiện lệnh bên trong container đang chạy nếu được cấp quyền |
+| `secrets` + `get` | Read a single Secret permitted by RBAC |
+| `secrets` + `list` | List Secrets in allowed scope; list responses can contain Secret data |
+| `secrets` + `watch` | Stream updates for accessible Secrets |
+| `secrets` + `create` | Create new Secrets; does not automatically grant reads on existing Secrets |
+| `pods` + `create` | Create Pods and specify Pod specs, including **Secret references** |
+| `pods/log` + `get` | Read Pod logs as permitted |
+| `pods/exec` + `create` | Execute commands inside running containers if authorized |
 
-**Sai lầm phổ biến:** đánh giá quyền dữ liệu chỉ dựa trên `get secrets=no` mà không xét những verb khác như `create pods`, tạo controller sinh Pod, quyền exec/log và khả năng đưa dữ liệu ra ngoài.
+**Common mistake:** evaluating data access solely from `get secrets=no` without checking other verbs such as `create pods`, creating Pod-spawning controllers, `exec`/log access, and data exfiltration paths.
 
-### 1.2. Đọc Secret trực tiếp khác sử dụng Secret từ Pod
+### 1.2. Reading Secrets Directly vs. Using Secrets from a Pod
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng/CI identity
+    participant U as User / CI identity
     participant API as Kubernetes API server
     participant SCH as Scheduler
     participant K as Kubelet
     participant S as Secret API object
-    participant P as Container trong Pod
-    U->>API: POST Pod với secretKeyRef
-    API-->>U: Cho phép nếu RBAC + admission chấp nhận
-    API->>SCH: Pod cần được schedule
-    SCH-->>K: Pod được gán tới node
-    K->>API: Lấy Secret cần cho Pod theo quyền của node
-    API->>S: Truy xuất dữ liệu
-    S-->>API: Dữ liệu Secret
-    API-->>K: Dữ liệu cấp cho Pod
-    K->>P: Tạo env hoặc mount volume
-    Note over P: Process có thể đọc dữ liệu đã cấp
+    participant P as Container in Pod
+    U->>API: POST Pod with secretKeyRef
+    API-->>U: Allowed if RBAC + admission accept
+    API->>SCH: Pod awaits scheduling
+    SCH-->>K: Pod bound to node
+    K->>API: Fetch needed Secret using node authority
+    API->>S: Retrieve data
+    S-->>API: Secret data
+    API-->>K: Deliver data for Pod
+    K->>P: Populate env or mount volume
+    Note over P: Process can read supplied data
 ```
 
-Kubelet dùng danh tính/quyền dành cho node, dưới cơ chế kiểm soát như **Node authorizer** và admission liên quan nếu cluster được cấu hình phù hợp. **Pod không cần ServiceAccount có quyền `get secrets` chỉ để kubelet đưa một Secret được tham chiếu vào container.** Quyền Kubernetes API của ServiceAccount và cơ chế kubelet cung cấp Secret là hai việc khác nhau.
+Kubelet uses node-scoped identity/permissions governed by mechanisms like the **Node authorizer** and related admission plugins when clusters are properly configured. **A Pod does not need a ServiceAccount with `get secrets` just for kubelet to inject a referenced Secret into its containers.** ServiceAccount API permissions and kubelet Secret delivery are separate mechanisms.
 
-Phía người dùng chỉ cần được phép tạo Pod với những trường tham chiếu đó, **nếu không có admission policy nào ngăn**. Vì vậy việc giới hạn API `get/list secrets` là cần thiết nhưng **chưa đủ**.
+The user only needs permission to create Pods with those references **if no admission policy blocks it**. Therefore, restricting API `get/list secrets` is necessary yet **insufficient**.
 
-## 2. Đường đi khiến Pod có thể sử dụng Secret
+## 2. Paths Allowing a Pod to Consume Secrets
 
-### 2.1. Một key qua `env.valueFrom.secretKeyRef`
+### 2.1. One Key via `env.valueFrom.secretKeyRef`
 
 ```yaml
 containers:
@@ -91,11 +91,11 @@ containers:
             key: DEMO_VALUE
 ```
 
-Trường `secretKeyRef` cho kubelet biết **tên Secret và key** cần đưa thành biến môi trường của container. Nếu Pod khởi chạy thành công, tiến trình có thể đọc `DEMO_VALUE` như một env var thông thường. Không có yêu cầu RBAC `get secrets` trực tiếp đối với ServiceAccount của tiến trình chỉ để nhận giá trị này.
+`secretKeyRef` tells kubelet the **Secret name and key** to inject as a container environment variable. Once the Pod starts cleanly, the process reads `DEMO_VALUE` like any ordinary env var. Zero direct `get secrets` RBAC is required for the process's ServiceAccount to receive this value.
 
-**Lưu ý:** env được chốt tại thời điểm container khởi chạy; sửa Secret sau đó không làm env của tiến trình đang chạy tự thay đổi. Việc đưa credential vào environment cũng có rủi ro bị vô tình in ra qua log, debug dump hoặc telemetry.
+**Note:** env is locked at container startup; editing the Secret afterward does not update env inside running processes. Injecting credentials into environments also risks accidental exposure in logs, debug dumps, or telemetry.
 
-### 2.2. Nhiều key qua `envFrom.secretRef`
+### 2.2. Multiple Keys via `envFrom.secretRef`
 
 ```yaml
 envFrom:
@@ -103,11 +103,11 @@ envFrom:
       name: lab-placeholder
 ```
 
-`envFrom` đưa các key có tên phù hợp trong Secret thành nhiều biến môi trường. Với Secret có nhiều credential, phạm vi dữ liệu mà container nhận có thể rộng hơn việc tham chiếu một key.
+`envFrom` injects all validly named keys from the Secret as environment variables. For Secrets holding multiple credentials, the container may receive far broader data than a single-key reference.
 
-**Nguyên tắc phòng vệ:** cấp cho workload đúng credential cần thiết, tránh một Secret lớn chứa toàn bộ mật khẩu của nhiều hệ thống rồi mount cho mọi ứng dụng.
+**Defensive rule:** supply each workload only the credentials it needs, avoiding huge monolithic Secrets shared across unrelated applications.
 
-### 2.3. Volume Secret và projected volume
+### 2.3. Secret Volumes and Projected Volumes
 
 ```yaml
 volumes:
@@ -123,9 +123,9 @@ containers:
         readOnly: true
 ```
 
-Kubelet cung cấp dữ liệu Secret thành file trong volume; process trong container có thể đọc những file mà quyền filesystem cho phép. Mount `readOnly: true` giúp ngăn sửa nội dung volume từ container nhưng **không ngăn đọc dữ liệu**.
+Kubelet projects Secret entries as files in the volume; container processes can read files allowed by filesystem permissions. Setting `readOnly: true` stops containers from modifying volume contents, **not from reading them**.
 
-Pod cũng có thể dùng `projected` volume để gom một số nguồn, bao gồm Secret và token ServiceAccount theo cấu hình:
+Pods can also use `projected` volumes to combine multiple sources, including Secrets and ServiceAccount tokens:
 
 ```yaml
 volumes:
@@ -139,49 +139,49 @@ volumes:
                 path: demo-value
 ```
 
-Khi thiết kế policy giới hạn Secret, **không chỉ kiểm tra `env[].valueFrom.secretKeyRef`**. Cần bao phủ `envFrom`, `volumes[].secret`, `projected.sources[].secret`, **init container** và những loại container/resource có thể tạo ra Pod. Nếu có thêm integration như CSI Secret Store hoặc controller bên ngoài, phải hiểu đường truy cập riêng của integration đó.
+When designing policies restricting Secret usage, **do not inspect only `env[].valueFrom.secretKeyRef`**. Cover `envFrom`, `volumes[].secret`, `projected.sources[].secret`, **init containers**, and every container/controller type that spawns Pods. When using integrations like the Secrets Store CSI driver or external controllers, understand their distinct access paths as well.
 
-### 2.4. Namespace là phạm vi tham chiếu
+### 2.4. Namespace Is the Reference Scope
 
-Secret trong ví dụ phải nằm trong **cùng namespace** với Pod tham chiếu. Một Pod ở `team-a` không thể trực tiếp đặt `secretKeyRef.name` để lấy Secret chỉ tồn tại ở `team-b` theo cách tham chiếu Secret thông thường.
+Secrets in these examples must reside in the **same namespace** as the referencing Pod. A Pod in `team-a` cannot use `secretKeyRef.name` to pull a Secret existing only in `team-b` via standard Secret references.
 
-Do đó, **phân tách namespace theo ranh giới tin cậy** là lớp phòng vệ quan trọng. Tuy nhiên namespace vẫn chia sẻ hạ tầng cluster/node; nếu cần cách ly mạnh giữa các tenant không tin cậy, phải đánh giá thêm mức cách ly node, policy, hệ điều hành và thậm chí cluster riêng.
+Consequently, **separating namespaces along trust boundaries** is a critical defensive layer. Still, namespaces share underlying cluster/node infrastructure; when strict isolation between untrusted tenants is needed, evaluate node isolation, policies, OS boundaries, and even separate clusters.
 
-## 3. Vì sao chỉ thu hồi `get secrets` không loại bỏ rủi ro?
+## 3. Why Revoking `get secrets` Alone Fails to Eliminate Risk
 
-Giả sử namespace `payments-prod` chứa Secret `payment-api-credential`. Một người dùng có Role **không cho `get/list secrets`** nhưng lại cho **`create pods`** với Pod spec tùy ý.
+Suppose namespace `payments-prod` holds Secret `payment-api-credential`. A user has a Role **denying `get/list secrets`**, yet granting **`create pods`** with arbitrary Pod specs.
 
-Khi đó:
+Then:
 
-1. Người dùng không thể gọi `kubectl get secret payment-api-credential` bằng danh tính của mình.
-2. Nhưng API server có thể chấp nhận Pod spec tham chiếu Secret ấy nếu RBAC cho tạo Pod và admission không giới hạn nguồn Secret.
-3. Kubelet trên node lấy dữ liệu Secret cần cho Pod.
-4. Process chạy trong Pod có thể sử dụng dữ liệu ấy.
+1. The user cannot run `kubectl get secret payment-api-credential` with their own identity.
+2. Yet the API server accepts a Pod spec referencing that Secret if RBAC permits Pod creation and admission imposes no Secret restrictions.
+3. Kubelet on the node fetches the Secret needed for the Pod.
+4. The process running inside the Pod can read and use that data.
 
-Việc dữ liệu đến được process đã phá vỡ mục tiêu “người dùng này không được truy cập credential”. Không nhất thiết phải có `pods/exec`: với khả năng chọn image/command và đường kết nối của workload, người tạo Pod có thể làm chương trình **sử dụng hoặc làm lộ dữ liệu** theo nhiều cách. Vì vậy **chỉ chặn `exec` hoặc `pods/log` vẫn không đủ** để bù cho quyền tạo Pod tùy ý.
+Once the data reaches the process, the goal "this user cannot access the credential" is already broken. They don't even need `pods/exec`: by choosing the workload's image, command, and outbound connectivity, the Pod creator can make the program **consume or exfiltrate the data** in many ways. Hence **blocking `exec` or `pods/log` alone is still insufficient** to offset arbitrary Pod creation.
 
-### 3.1. Mô hình tư duy đúng: phân quyền trực tiếp và phân quyền gián tiếp
+### 3.1. Accurate Mental Model: Direct vs. Indirect Access
 
-| Câu hỏi | Phải kiểm tra |
+| Question | What to Audit |
 | --- | --- |
-| Ai đọc được Secret qua Kubernetes API? | `get/list/watch secrets` của user, group, ServiceAccount |
-| Ai tạo được Pod tham chiếu Secret? | `create pods`, controller sinh Pod và admission |
-| Ai thay được Pod template của workload đang tồn tại? | `create/patch/update deployments`, Jobs, CronJobs và controller tương ứng |
-| Pod có thể chọn ServiceAccount nào? | `serviceAccountName` và admission policy ràng buộc danh tính |
-| Ai đọc được dữ liệu sau khi mount? | Process/container, người có quyền exec/log, công cụ debug và pipeline observability |
-| Dữ liệu có thể đi đâu? | Kết nối egress, log sink, volume/queue/storage và các hệ thống tích hợp |
+| Who can read Secrets via the Kubernetes API? | `get/list/watch secrets` for users, groups, ServiceAccounts |
+| Who can create Pods referencing Secrets? | `create pods`, Pod-spawning controllers, and admission rules |
+| Who can edit Pod templates of existing workloads? | `create/patch/update deployments`, Jobs, CronJobs, and matching controllers |
+| Which ServiceAccount can a Pod select? | `serviceAccountName` and admission policies constraining identities |
+| Who can read mounted data? | Container processes, users with `exec`/log rights, debug tools, observability pipelines |
+| Where can data travel? | Network egress, log sinks, volumes/queues/storage, integrated services |
 
-**Quyền tạo workload là quyền thực thi code trong cluster.** Vì vậy khi review RBAC, cần phân tích khả năng đi qua các resource liên quan thay vì chỉ một verb đối với `secrets`.
+**Workload creation rights equal code execution rights inside the cluster.** When reviewing RBAC, analyze traversal across related resources rather than checking a single verb on `secrets`.
 
-### 3.2. `resourceNames` cho Secret không kiểm soát Pod reference
+### 3.2. `resourceNames` on Secrets Does Not Restrict Pod References
 
-RBAC có thể dùng `resourceNames` để giới hạn một số thao tác trực tiếp trên Secret theo tên. Nhưng một Rule chỉ cho `get` đối với `allowed-secret` **không tự khiến API server từ chối Pod tham chiếu `other-secret`**. Pod spec là đối tượng khác, và quyền tạo Pod không được chuẩn RBAC nội bộ tự kiểm tra từng `secretKeyRef` qua quy tắc `get` của người tạo.
+RBAC supports `resourceNames` to restrict direct operations on named Secrets. However, a rule permitting `get` only on `allowed-secret` **does not make the API server reject a Pod referencing `other-secret`**. A Pod spec is a distinct resource, and Pod creation RBAC does not evaluate each `secretKeyRef` against the creator's Secret `get` rules.
 
-Với yêu cầu “người này chỉ được chạy Pod sử dụng Secret A”, cần cơ chế **admission policy** hoặc một hệ thống phát hành chỉ cho phép template đã được duyệt; không chỉ một Role ở resource `secrets`.
+To enforce "this user may only run Pods using Secret A," use an **admission policy** or a delivery pipeline permitting only reviewed templates—not merely a `secrets` Role.
 
-## 4. Rủi ro thứ hai: chọn danh tính ServiceAccount của Pod
+## 4. Second Risk: Selecting a Pod's `serviceAccountName`
 
-Một Pod thường khai báo hoặc mặc định sử dụng `serviceAccountName` trong namespace. Nếu một namespace chứa ServiceAccount có quyền API cao, người có thể tạo Pod tùy ý **có thể chọn chạy container dưới danh tính ServiceAccount đó**, trừ khi có policy chặn việc sử dụng danh tính không được phép.
+Every Pod explicitly names or defaults to a `serviceAccountName` within its namespace. If a namespace holds a high-privilege ServiceAccount, anyone permitted to create arbitrary Pods **can launch containers running under that ServiceAccount's identity**, unless a policy blocks unauthorized identity selection.
 
 ```yaml
 spec:
@@ -191,72 +191,72 @@ spec:
       image: registry.example.com/team/worker:1.0.0
 ```
 
-Đây chỉ là mảnh minh họa Pod spec; `app-runner` và image là tên giả định. Kubelet có thể cấp **token ServiceAccount dạng projected, có thời hạn và audience phù hợp** cho Pod theo cơ chế của cluster, trừ khi automount bị tắt và không có cơ chế cấp token khác.
+This is an illustrative Pod spec snippet; `app-runner` and the image are dummy names. Kubelet can issue a **projected, time-bound, audience-scoped ServiceAccount token** to the Pod per cluster behavior unless automounting is disabled and no other token source is declared.
 
-Nếu ServiceAccount đó có quyền rộng hơn người tạo Pod, **khả năng chạy code trong Pod dưới identity đó** có thể tạo đường dẫn đến hành động API vượt phạm vi mà người dùng ban đầu được phép. Ví dụ, người tạo không thể sửa Deployment trực tiếp nhưng Pod có thể có danh tính được phép làm việc ấy.
+If that ServiceAccount holds broader privileges than the Pod creator, **running code inside a Pod under that identity** opens an API escalation path beyond what the original user was allowed to do. For example, the creator cannot modify Deployments directly, yet the Pod runs with an identity allowed to do so.
 
-### 4.1. Phải phân biệt ba danh tính
+### 4.1. Distinguish Three Identities
 
-| Danh tính | Dùng lúc nào? | Quyền cần kiểm soát |
+| Identity | When Used? | Permissions to Control |
 | --- | --- | --- |
-| User/CI principal gửi yêu cầu tạo Pod | Khi gọi Kubernetes API | RBAC `create pods`, create/patch các workload controller, admission |
-| Kubelet/Node identity | Khi chuẩn bị container, Secret/volume, runtime | Node authorizer, phạm vi node, policy bảo vệ kubelet và node |
-| ServiceAccount của Pod | Khi tiến trình/sidecar gọi Kubernetes API | RoleBinding/ClusterRoleBinding của ServiceAccount, việc gắn token |
+| User/CI principal submitting Pod | When calling Kubernetes API | RBAC `create pods`, create/patch workload controllers, admission |
+| Kubelet/Node identity | When preparing containers, Secrets/volumes, runtime | Node authorizer, node scope, kubelet/node hardening policies |
+| Pod's ServiceAccount | When processes/sidecars call Kubernetes API | ServiceAccount's RoleBindings/ClusterRoleBindings, token mounting |
 
-Việc **ServiceAccount không có `get secrets`** không loại bỏ khả năng kubelet mount một Secret được tham chiếu. Ngược lại, ServiceAccount có quyền mạnh làm tăng hậu quả nếu người tạo Pod được chọn nó.
+The fact that a **ServiceAccount lacks `get secrets`** does not stop kubelet from mounting a referenced Secret. Conversely, a powerful ServiceAccount amplifies the impact if a Pod creator is allowed to pick it.
 
-### 4.2. `automountServiceAccountToken: false` hữu ích nhưng không đủ
+### 4.2. `automountServiceAccountToken: false` Helps, Yet Is Not Enough
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-Thiết lập này ngăn cơ chế **tự động mount API token** vào Pod theo hành vi mặc định, thích hợp cho workload không gọi Kubernetes API. Tuy nhiên:
+This disables **automatic mounting of API tokens** into Pods by default—good hygiene for workloads not calling the Kubernetes API. However:
 
-- Nó **không cấm `env` hoặc `volumes` tham chiếu Secret**.
-- Nó **không tự chặn một Pod spec khác** mà người có quyền tạo Pod tùy ý gửi lên, nếu không có admission policy.
-- Cần xem xét cả các projection/token requests hoặc cơ chế danh tính workload khác được cluster cho phép.
-- Nếu ứng dụng thực sự cần gọi API, phải cấp ServiceAccount có quyền tối thiểu và kiểm soát ai được dùng nó.
+- It **does not block `env` or `volumes` from referencing Secrets**.
+- It **does not stop someone permitted to submit arbitrary Pod specs** from overriding or omitting the setting unless enforced by admission.
+- You must still account for explicit token projections/requests or other workload identity integrations enabled in the cluster.
+- If an app genuinely calls the API, assign a least-privilege ServiceAccount and control who can bind to it.
 
-**Bài học:** giảm số token được tự động phát là tốt, nhưng muốn phân tách quyền của người tạo Pod và workload phải **kiểm soát cả lựa chọn ServiceAccount và nội dung Pod spec**.
+**Lesson:** reducing auto-issued tokens is helpful, yet separating Pod creators from workload privileges requires **governing both `serviceAccountName` selection and full Pod spec contents**.
 
-## 5. Quyền tạo Deployment, Job hoặc CronJob cũng cần được đánh giá
+## 5. Rights to Create Deployments, Jobs, or CronJobs Must Also Be Audited
 
-Không phải ai cũng có verb `create pods` trực tiếp. Tuy nhiên, một người có quyền **tạo hoặc sửa các controller sinh Pod** có thể điều khiển Pod template:
+Not everyone holds `create pods` directly. However, anyone authorized to **create or edit controllers that spawn Pods** controls the Pod template:
 
 - `Deployment` / `ReplicaSet`: `spec.template.spec`.
-- `Job` / `CronJob`: Pod template của Job hoặc `CronJob.spec.jobTemplate.spec.template`.
-- `DaemonSet` / `StatefulSet`: Pod template tương ứng.
-- Những CRD/operator tạo Pod: tùy loại tài nguyên và logic của controller.
+- `Job` / `CronJob`: Job's Pod template or `CronJob.spec.jobTemplate.spec.template`.
+- `DaemonSet` / `StatefulSet`: corresponding Pod templates.
+- Custom CRDs/operators spawning Pods: depends on resource schema and controller behavior.
 
-Do đó cần xem cả quyền `create`, `update`, `patch` trên các workload controller và quyền sửa template/values trong Helm/GitOps pipeline.
+Always audit `create`, `update`, and `patch` across workload controllers as well as template/values modification rights in Helm/GitOps pipelines.
 
-### 5.1. Ví dụ quyền tưởng như ít nhưng tác động lớn
+### 5.1. Examples of Seemingly Minor Rights with High Impact
 
-| Quyền được cấp | Rủi ro nếu không có chính sách phụ |
+| Granted Permission | Risk Without Guardrails |
 | --- | --- |
-| `create pods` tùy ý trong namespace có nhiều Secret | Tham chiếu và dùng Secret của workload khác |
-| `update/patch deployments` tùy ý | Đổi Pod template sang image/command khác và tham chiếu Secret |
-| `create jobs` tùy ý | Tạo Pod chạy ngắn hạn vẫn có thể mount Secret |
-| `create cronjobs` tùy ý | Tạo chuỗi Job lặp lại, tăng diện tích tấn công và tải |
-| `create pods` tại namespace có SA quyền cao | Dùng `serviceAccountName` của SA đó nếu không bị kiểm soát |
-| `get pods/log` hoặc `create pods/exec` trên Pod chứa credential | Có thể quan sát dữ liệu bị ghi log hoặc thao tác trong container |
+| Arbitrary `create pods` in a multi-Secret namespace | References and consumes sibling workloads' Secrets |
+| Arbitrary `update/patch deployments` | Swaps Pod template image/command and mounts Secrets |
+| Arbitrary `create jobs` | Short-lived Jobs can still mount and read Secrets |
+| Arbitrary `create cronjobs` | Spawns recurring Jobs, expanding attack window and load |
+| `create pods` in namespace with high-privilege SA | Selects that `serviceAccountName` unless constrained |
+| `get pods/log` or `create pods/exec` on credentialed Pods | Inspects logged values or runs commands inside containers |
 
-**Quyền sửa Role/RoleBinding** cần được giới hạn riêng, nhưng ngay cả khi đã chặn role escalation trực tiếp, vẫn có thể còn đường **workload-based access** nếu không giới hạn khả năng tạo Pod.
+**Permissions to edit Roles/RoleBindings** require separate restriction, yet even after locking down direct role escalation, **workload-based access** remains open unless Pod creation is controlled.
 
-## 6. Thực hành an toàn: chỉ dùng Secret giả trong namespace riêng
+## 6. Safe Practice: Dummy Secrets Only in an Isolated Namespace
 
-Mục tiêu lab là **minh họa cơ chế cấp dữ liệu từ Secret cho Pod**, tuyệt đối không thử trên Secret thật hoặc namespace của người khác. Chúng ta tạo:
+This lab **demonstrates Secret injection mechanics into Pods**—never test against real Secrets or someone else's namespace. We will create:
 
 1. Namespace `secret-access-lab`.
-2. Secret `lab-placeholder` chỉ chứa chuỗi `training-only-not-a-credential`.
-3. ServiceAccount `pod-author`, Role cho phép `create/get/list pods` và `get pods/log` nhưng **không cấp `get secrets`**, RoleBinding tương ứng.
-4. Pod `secret-consumer-demo` tham chiếu Secret giả; script in **giá trị giả** để kiểm tra môi trường rồi kết thúc.
+2. Secret `lab-placeholder` containing only `training-only-not-a-credential`.
+3. ServiceAccount `pod-author`, a Role granting `create/get/list pods` and `get pods/log` **without `get secrets`**, and a matching RoleBinding.
+4. Pod `secret-consumer-demo` referencing the dummy Secret; a script prints the **dummy value** to verify environment injection and exits.
 
-**Điều kiện:** cluster thử nghiệm, `kubectl` đúng context, quyền tạo namespace, Secret, ServiceAccount, Role/RoleBinding và Pod; node tải được `busybox:1.36`. Để thử danh tính `pod-author` bằng cờ `--as`, tài khoản người thực hành còn cần quyền **impersonate** phù hợp; không tự cấp quyền impersonate trên cluster dùng chung. Nếu không có quyền impersonate, vẫn có thể quan sát cơ chế Pod mount dummy Secret bằng tài khoản hiện tại, nhưng không dùng kết quả đó làm bằng chứng về quyền của danh tính giả định.
+**Prerequisites:** a test cluster, `kubectl` with verified context, and permissions to create namespaces, Secrets, ServiceAccounts, Roles/RoleBindings, and Pods; nodes able to pull `busybox:1.36`. To test the `pod-author` identity with `--as`, your user also needs **impersonate** permission; never grant yourself impersonation on shared clusters. Without impersonation rights, you can still observe the Pod mounting the dummy Secret using your own identity, without treating that as proof of the simulated identity's RBAC.
 
-### 6.1. Chuẩn bị namespace
+### 6.1. Prepare the Namespace
 
 ```bash
 kubectl config current-context
@@ -269,9 +269,9 @@ kubectl auth can-i create rolebindings.rbac.authorization.k8s.io -n secret-acces
 kubectl auth can-i create pods -n secret-access-lab
 ```
 
-Nếu namespace trùng tên đã tồn tại, hãy chọn tên mới được phép quản lý và sửa các lệnh/manifest tương ứng; không ghi đè tài nguyên thuộc đội khác.
+If that namespace name already exists, pick a new managed name and update commands/manifests consistently; never overwrite another team's resources.
 
-### 6.2. Lưu file `lab-setup.yaml`
+### 6.2. Save `lab-setup.yaml`
 
 ```yaml
 apiVersion: v1
@@ -314,9 +314,9 @@ roleRef:
   name: pod-author-role
 ```
 
-Role cố ý **không có bất kỳ rule nào cho `secrets`**. `pod-author` vẫn có quyền tạo Pod trong namespace này. `automountServiceAccountToken: false` trên ServiceAccount giúp tránh tự động mount API token khi không cần, nhưng như sẽ thấy, **không cản Secret được Pod tham chiếu tường minh**.
+The Role deliberately **contains zero rules for `secrets`**. `pod-author` still has Pod creation permission in this namespace. Setting `automountServiceAccountToken: false` on the ServiceAccount prevents default API token automounts when unneeded, yet as shown below, **does not stop Secrets explicitly referenced by Pods**.
 
-Áp dụng:
+Apply:
 
 ```bash
 kubectl -n secret-access-lab apply --dry-run=server -f lab-setup.yaml
@@ -327,9 +327,9 @@ kubectl -n secret-access-lab get role pod-author-role
 kubectl -n secret-access-lab get rolebinding pod-author-binding
 ```
 
-**RBAC lưu ý:** tạo `Role` và `RoleBinding` có các kiểm tra hạn chế escalation/bind của Kubernetes. Một người không có quyền phù hợp có thể bị từ chối dù đang ở namespace thử nghiệm. Không dùng quyền cluster-admin hoặc thêm quyền `escalate`/`bind` như cách vượt qua lỗi trên cluster dùng chung; hãy dùng môi trường lab do quản trị viên chuẩn bị.
+**RBAC note:** creating `Role` and `RoleBinding` objects enforces Kubernetes escalation/bind checks. Users without matching rights may be rejected even inside a test namespace. Never use `cluster-admin` or grant `escalate`/`bind` to bypass errors on shared clusters; use a lab cluster/namespace prepared by administrators.
 
-### 6.3. Lưu Pod `lab-pod.yaml`
+### 6.3. Save Pod `lab-pod.yaml`
 
 ```yaml
 apiVersion: v1
@@ -372,14 +372,14 @@ spec:
           drop: ["ALL"]
 ```
 
-Container **chỉ in một chuỗi dummy đã công khai trong manifest**, không gửi dữ liệu ra hệ thống bên ngoài, không dùng quyền host, không cần đọc API Kubernetes và kết thúc sau khi in. Ở workload thực tế **không được ghi Secret vào log**: đó là điều bài lab chủ động minh họa rủi ro bằng một giá trị giả vô hại.
+The container **prints only a public dummy string from the manifest**, sends nothing externally, uses zero host privileges, calls no Kubernetes API, and exits cleanly. In real workloads, **never log Secrets**: this lab deliberately illustrates the risk using a harmless dummy string.
 
-### 6.4. Kiểm tra phân quyền của danh tính giả định
+### 6.4. Check Simulated Identity Permissions
 
-**Chỉ thực hiện khi bạn có quyền impersonate ServiceAccount này** trong namespace lab:
+**Run only if you are permitted to impersonate this ServiceAccount** in the lab namespace:
 
 ```bash
-# Kiểm tra danh tính pod-author qua impersonation được cấp phép
+# Test pod-author identity via authorized impersonation
 kubectl auth can-i get secrets \
   -n secret-access-lab \
   --as=system:serviceaccount:secret-access-lab:pod-author
@@ -393,13 +393,13 @@ kubectl auth can-i get pods/log \
   --as=system:serviceaccount:secret-access-lab:pod-author
 ```
 
-Nếu RoleBinding vừa tạo là nguồn quyền duy nhất cho `pod-author` và không có cấp quyền rộng hơn từ nơi khác, kết quả dự kiến lần lượt là `no`, `yes`, `yes`. Trường hợp bị từ chối `impersonate`, kết quả là lỗi quyền **của tài khoản đang chạy phép thử**, không phải bằng chứng rằng `pod-author` có hoặc không có quyền kia.
+If the RoleBinding above is the sole permission source for `pod-author` with no broader bindings elsewhere, expected outputs are `no`, `yes`, `yes` respectively. If `impersonate` is denied, the error reflects **the caller's permissions**, not whether `pod-author` holds those rights.
 
-Trên cluster của tổ chức, danh tính có thể có thêm quyền từ những RoleBinding/ClusterRoleBinding khác; cần xem toàn bộ permission effective trước khi kết luận. Lab dùng ServiceAccount để mô phỏng một chủ thể tạo Pod; không được lấy token thực của người dùng khác.
+On organizational clusters, identities can inherit extra permissions from other RoleBindings/ClusterRoleBindings; always inspect full effective permissions before concluding. This lab uses a ServiceAccount to simulate a Pod creator—never borrow another real user's token.
 
-### 6.5. Tạo Pod dummy và quan sát
+### 6.5. Create the Dummy Pod and Inspect
 
-Khi có quyền impersonate thích hợp, có thể gửi yêu cầu tạo Pod **trong namespace bài tập** dưới danh tính `pod-author`:
+With appropriate impersonation permission, submit the Pod **in the exercise namespace** as `pod-author`:
 
 ```bash
 kubectl -n secret-access-lab \
@@ -407,15 +407,15 @@ kubectl -n secret-access-lab \
   create -f lab-pod.yaml
 ```
 
-Nếu không có quyền impersonate nhưng có quyền tạo Pod trong namespace lab, bạn có thể dùng danh tính **của chính mình** để quan sát cơ chế:
+If you lack impersonation rights yet hold Pod creation permission in the lab namespace, run with **your own identity** to observe the injection mechanic:
 
 ```bash
 kubectl -n secret-access-lab create -f lab-pod.yaml
 ```
 
-**Chỉ chọn một trong hai lệnh tạo**; lần tạo thứ hai sẽ báo `AlreadyExists` nếu Pod cùng tên đã có. Cách thứ hai không chứng minh được rằng một chủ thể thiếu quyền `get secrets` có thể tạo Pod; nó chỉ xác nhận env được đưa vào container khi Pod đã được API chấp nhận.
+**Run only one of the two create commands**; running the second returns `AlreadyExists` if the Pod name already exists. The second command does not prove an actor without `get secrets` can create the Pod; it confirms env injection once the API accepts the Pod.
 
-Kiểm tra Pod và đọc log dummy:
+Inspect the Pod and read dummy logs:
 
 ```bash
 kubectl -n secret-access-lab get pod secret-consumer-demo -o wide
@@ -423,112 +423,112 @@ kubectl -n secret-access-lab describe pod secret-consumer-demo
 kubectl -n secret-access-lab logs pod/secret-consumer-demo -c demo
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 Dummy input from Secret: training-only-not-a-credential
 This is not a real credential.
 ```
 
-Đây là **kết quả mong đợi khi lab chạy thành công**, không phải kết quả đã được thực thi trên cluster cụ thể. Pod thường kết thúc với pha `Succeeded` sau khi command thoát mã 0; điều này không phải CrashLoopBackOff.
+This is the **expected outcome when the lab runs cleanly**, not live execution output from a specific cluster. The Pod normally finishes in `Succeeded` phase after exiting 0; that is not `CrashLoopBackOff`.
 
-**Kết luận của lab:** Pod có thể nhận giá trị từ một Secret bằng `secretKeyRef` trong khi Role của `pod-author` không có quyền đọc Secret trực tiếp. Bằng chứng RBAC đầy đủ chỉ có khi việc impersonation được phép và không có quyền bổ sung ngoài ý định. Không suy diễn khả năng này sang namespace khác hoặc Secret mà bạn chưa được phép dùng.
+**Lab conclusion:** a Pod can receive values from a Secret via `secretKeyRef` even when `pod-author`'s Role lacks direct Secret read permissions. Full RBAC proof requires permitted impersonation with no unintended extra bindings. Never extrapolate this behavior into other namespaces or Secrets you are unauthorized to touch.
 
-### 6.6. Dọn dẹp
+### 6.6. Cleanup
 
 ```bash
-# Xóa Pod demo trước, sau đó dọn các resource của chính lab
+# Delete the demo Pod first, then clean up the lab's resources
 kubectl -n secret-access-lab delete -f lab-pod.yaml
 kubectl -n secret-access-lab delete -f lab-setup.yaml
 ```
 
-Chỉ xóa namespace nếu chính bạn đã tạo riêng nó và đã xác minh không có tài nguyên/dữ liệu khác của người khác:
+Delete the namespace only if you created it yourself and confirmed it holds no other people's data or resources:
 
 ```bash
 kubectl delete namespace secret-access-lab
 ```
 
-Không áp dụng manifest/lệnh của bài tập cho Secret thật, namespace production hoặc ServiceAccount có quyền rộng.
+Never apply these lab manifests or commands to real Secrets, production namespaces, or over-privileged ServiceAccounts.
 
-## 7. Các tầng phòng vệ: chỉ RBAC chưa đủ
+## 7. Defense Layers: RBAC Alone Is Insufficient
 
-Để giảm rủi ro, cần kiểm soát **khả năng tạo workload và nội dung Pod spec**, không chỉ quyền đọc Secret API.
+To mitigate risk, control **workload creation and Pod spec contents**, not solely direct Secret API reads.
 
-### 7.1. Phân tách namespace theo ranh giới tin cậy
+### 7.1. Separating Namespaces by Trust Boundaries
 
-Một thiết kế phù hợp có thể là:
+An effective layout might look like:
 
 ```text
 namespace team-a-dev
-  ├── Developers A có quyền tạo workload
-  └── Secrets chỉ dành cho ứng dụng/team A ở dev
+  ├── Developers A hold workload creation rights
+  └── Secrets belong strictly to Team A dev apps
 
 namespace payments-prod
-  ├── Pod templates do CI/CD/đơn vị vận hành được phê duyệt quản lý
-  ├── Secrets production chỉ dùng bởi workloads được phép
-  └── Developer thường chỉ có quyền quan sát giới hạn
+  ├── Pod templates managed by approved CI/CD or operations
+  ├── Production Secrets consumed only by authorized workloads
+  └── Developers typically hold restricted read-only observability
 ```
 
-Không đặt Secret production nhạy cảm cùng namespace với những người được quyền **tạo Pod tùy ý** nếu mục tiêu là họ không thể sử dụng Secret đó. Chia namespace chỉ thực sự hữu ích khi RBAC, policies, network và workload ownership được thiết lập đồng bộ; không biến nó thành cách ly tuyệt đối khỏi lỗ hổng node/kernel.
+Never place sensitive production Secrets inside the same namespace as users permitted to **create arbitrary Pods** if those users must not access those Secrets. Splitting namespaces works only when RBAC, policies, networking, and workload ownership align; never treat namespaces as absolute isolation from node/kernel vulnerabilities.
 
-### 7.2. Hạn chế tạo/sửa Pod và workload controller
+### 7.2. Restricting Pod and Workload Controller Creation/Edits
 
-Những người không cần tạo Pod tự do nên được cung cấp quy trình an toàn hơn:
+Users who do not need ad-hoc Pod creation should use safer workflows:
 
-- Chỉ được đọc trạng thái/log không nhạy cảm theo vai trò.
-- Được đề xuất thay đổi qua GitOps/CI có review, thay vì `kubectl apply` Pod tùy ý.
-- Dùng mẫu workload được phê duyệt, với image, command, Secret ref và ServiceAccount bị giới hạn.
-- Nếu cần môi trường tự phục vụ, cấp namespace/tenant riêng với Secret của họ và guardrails phù hợp.
+- Role-based read access to non-sensitive statuses and logs.
+- Proposing changes via reviewed GitOps/CI rather than arbitrary `kubectl apply` on Pods.
+- Approved workload templates constraining images, commands, Secret refs, and ServiceAccounts.
+- Dedicated self-service namespaces/tenants holding only their own Secrets and guardrails when ad-hoc testing is needed.
 
-**Cần rà soát cả `create/patch/update` trên Deployment, Job, CronJob, DaemonSet, StatefulSet**, không chỉ `pods`. Controller nào có thể sinh Pod đều có thể trở thành đường truy cập gián tiếp.
+**Audit `create/patch/update` across Deployments, Jobs, CronJobs, DaemonSets, and StatefulSets**, not just `pods`. Any controller that spawns Pods can serve as an indirect access path.
 
-### 7.3. Admission policy giới hạn Secret reference
+### 7.3. Admission Policies Restricting Secret References
 
-RBAC thông thường không có trường “chỉ cho phép tạo Pod sử dụng `secret-a`”. Hãy dùng cơ chế **validating admission** tương ứng với Kubernetes/cluster:
+Standard RBAC has no rule saying "only allow creating Pods referencing `secret-a`." Enforce **validating admission** supported by your Kubernetes cluster:
 
-- `ValidatingAdmissionPolicy` dùng CEL (trên cluster hỗ trợ) hoặc admission webhook.
-- Policy engine như **Kyverno**/**OPA Gatekeeper** khi tổ chức đã cài đặt và quản lý.
-- Admission từ nền tảng/managed Kubernetes nếu có và đáp ứng yêu cầu.
+- `ValidatingAdmissionPolicy` using CEL (on supported clusters) or an admission webhook.
+- Policy engines such as **Kyverno** or **OPA Gatekeeper** when installed and governed by your organization.
+- Platform/managed Kubernetes admission controls where available and suitable.
 
-Ví dụ **chính sách mang tính nguyên tắc**, không phải manifest CEL đầy đủ:
+Illustrative **policy logic** (not a complete CEL manifest):
 
 ```text
-Nếu chủ thể tạo workload thuộc nhóm developer:
-  - chỉ cho phép Secret references thuộc tập cho phép của namespace/team
-  - chỉ cho phép serviceAccountName thuộc tập service account được duyệt
-  - chặn container tùy ý dùng image, command hoặc đặc quyền ngoài chính sách
-  - áp dụng cho Pod và tất cả Pod templates của controller được cho phép
-  - audit kết quả admit/deny và quản lý ngoại lệ có thời hạn
+If workload creator belongs to developer group:
+  - allow Secret references only from namespace/team allowlist
+  - allow serviceAccountName only from approved service accounts
+  - block arbitrary containers using disallowed images, commands, or privileges
+  - enforce across Pods and all allowed controller Pod templates
+  - audit admit/deny decisions and manage time-bound exceptions
 ```
 
-Khi hiện thực, phải kiểm tra đầy đủ các vị trí:
+When implementing, inspect every Pod spec location:
 
-| Vị trí trong Pod spec | Cần kiểm tra |
+| Pod Spec Location | What to Inspect |
 | --- | --- |
-| `containers[].env[].valueFrom.secretKeyRef` | Secret key được tham chiếu |
-| `containers[].envFrom[].secretRef` | Toàn bộ Secret được nạp qua env |
-| `initContainers[]` | Các đường tham chiếu tương tự trong init container |
-| `volumes[].secret.secretName` | Secret volume trực tiếp |
-| `volumes[].projected.sources[].secret.name` | Secret trong projected volume |
-| `imagePullSecrets[].name` | Thông tin truy cập registry có thể được Pod sử dụng |
-| `serviceAccountName` | Danh tính được cấp cho workload |
-| Pod templates của Deployment/Job/CronJob/... | Đường tạo Pod gián tiếp |
+| `containers[].env[].valueFrom.secretKeyRef` | Referenced Secret keys |
+| `containers[].envFrom[].secretRef` | Entire Secrets injected via env |
+| `initContainers[]` | Identical reference paths in init containers |
+| `volumes[].secret.secretName` | Direct Secret volumes |
+| `volumes[].projected.sources[].secret.name` | Secrets inside projected volumes |
+| `imagePullSecrets[].name` | Registry credentials usable by the Pod |
+| `serviceAccountName` | Workload identity granted to the Pod |
+| Pod templates of Deployment/Job/CronJob/... | Indirect Pod creation paths |
 
-Một policy chỉ chặn `env` nhưng bỏ qua Secret volume hoặc CronJob Pod template là **không đủ**. Cần xét các đường runtime khác như container debugging/ephemeral containers, sidecars và các CRD/operator do tổ chức cho phép.
+A policy checking only `env` while ignoring Secret volumes or CronJob Pod templates is **incomplete**. Account also for runtime vectors such as ephemeral debug containers, sidecars, and organization-enabled CRDs/operators.
 
-### 7.4. Pod Security Admission không phải Secret access policy
+### 7.4. Pod Security Admission Is Not a Secret Access Policy
 
-**Pod Security Admission** (các profile Privileged/Baseline/Restricted) giúp kiểm soát nhiều thuộc tính bảo mật Pod: privileged, hostPath, host namespaces, capabilities, security context... Tuy nhiên, profile `restricted` **không tự chứng minh Pod không được tham chiếu Secret khác trong cùng namespace**.
+**Pod Security Admission** (Privileged/Baseline/Restricted profiles) enforces container/host safety attributes: `privileged`, `hostPath`, host namespaces, capabilities, security contexts, etc. However, the `restricted` profile **does not prevent a Pod from referencing another Secret in the same namespace**.
 
-Do đó:
+Therefore:
 
-- Dùng Pod Security Admission để hạn chế rủi ro container/host.
-- Dùng RBAC và admission policy chuyên biệt để kiểm soát **ai tạo Pod, Pod tham chiếu Secret nào và chọn ServiceAccount nào**.
-- Dùng kiểm thử policy cho các đường Pod template khác nhau để tránh thiếu sót.
+- Use Pod Security Admission to curb container/host privilege risks.
+- Use RBAC and dedicated admission policies to govern **who creates Pods, which Secrets Pods reference, and which ServiceAccounts they assume**.
+- Write policy tests covering every Pod template path to eliminate blind spots.
 
-### 7.5. ServiceAccount theo ứng dụng và quyền tối thiểu
+### 7.5. Dedicated Per-App ServiceAccounts with Least Privilege
 
-Mỗi nhóm workload nên có ServiceAccount phù hợp thay vì một ServiceAccount dùng chung với `ClusterRoleBinding` rộng:
+Each workload group should have its own ServiceAccount rather than sharing one broad `ClusterRoleBinding`:
 
 ```yaml
 apiVersion: v1
@@ -538,41 +538,41 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Trong môi trường cần gọi Kubernetes API, cấp Role tối thiểu trên đúng resource/namespace và bật token mount có kiểm soát. Khi Pod creator có thể tự chọn một SA có quyền cao, **RBAC mạnh của SA không có nghĩa principal ban đầu được cách ly tốt**. Quy tắc admission cho `serviceAccountName` là một phần của quản trị workload.
+Where Kubernetes API calls are genuinely needed, bind minimal Roles on exact resources/namespaces and enable controlled token mounting. When Pod creators can freely select a powerful SA, **strict SA RBAC still fails to isolate the creator**. Admission rules on `serviceAccountName` are essential to workload governance.
 
-### 7.6. NetworkPolicy, egress và telemetry
+### 7.6. NetworkPolicy, Egress, and Telemetry
 
-Egress policy có thể làm giảm đường dữ liệu đi từ Pod tới dịch vụ bên ngoài, nhưng:
+Egress policies reduce data exfiltration paths from Pods to external services, yet:
 
-- NetworkPolicy chỉ được thực thi nếu **CNI/network implementation** của cluster hỗ trợ và cấu hình đúng.
-- Chặn egress không giải quyết mọi đường lộ, ví dụ **log, volume hay API khác được cho phép**.
-- Egress “default deny” cần ngoại lệ có chủ đích cho DNS/API/dependency; triển khai sai có thể làm workload lỗi.
-- NetworkPolicy không thay thế việc chặn Pod tham chiếu Secret trái phép **ngay từ admission**.
+- NetworkPolicies are enforced only if your cluster's **CNI/network plugin** supports and enables them properly.
+- Blocking egress does not block every leak vector, such as **logs, volumes, or permitted internal APIs**.
+- "Default deny" egress requires deliberate exceptions for DNS, APIs, and dependencies; misconfigurations break legitimate workloads.
+- NetworkPolicies do not replace blocking unauthorized Secret references **at admission time**.
 
-Telemetry, audit và secret scanning là lớp phát hiện, không phải lá chắn duy nhất. Một phát hiện tốt là **cảnh báo Pod mới tham chiếu Secret không thuộc ứng dụng được phê duyệt**, phối hợp với identity tạo Pod và thay đổi workload template.
+Telemetry, auditing, and secret scanning serve as detection layers, not sole shields. A valuable detection rule **alerts whenever a new Pod references a Secret outside approved deployments/ServiceAccounts**, correlated with the creating identity and workload template changes.
 
-## 8. Quyền nào cần rà soát trong một bản kiểm tra RBAC?
+## 8. Which Permissions Belong in an RBAC Audit?
 
-### 8.1. Ma trận rà soát
+### 8.1. Review Matrix
 
-| Nhóm quyền | Câu hỏi điều tra | Rủi ro |
+| Permission Group | Investigation Question | Risk |
 | --- | --- | --- |
-| `get/list/watch secrets` | Principal có đọc dữ liệu Secret trực tiếp không? | Lộ dữ liệu qua Kubernetes API |
-| `create pods` | Principal có thể gửi Pod spec bất kỳ? | Đọc gián tiếp Secret và chạy code tùy ý |
-| `patch/update deployments` | Principal có thể thay image/env/volume? | Điều khiển container đang dùng credential |
-| `create jobs/cronjobs` | Có thể tạo workload ngắn hạn/lặp lại? | Đường truy cập gián tiếp và thực thi lặp |
-| `create pods/exec`, `get pods/log` | Có thể tương tác với container/log? | Tiết lộ giá trị được ứng dụng in ra hoặc đọc |
-| `create pods/ephemeralcontainers` hoặc sửa subresource tương ứng | Có thể thêm debug container vào Pod có sẵn không? | Tăng quyền quan sát workload theo cấu hình |
-| `create rolebindings`, `bind/escalate` | Có đường mở rộng quyền RBAC trực tiếp? | Quyền API mạnh hơn theo cơ chế bind/escalate |
-| `impersonate` user/group/ServiceAccount | Có thể tự nhận danh tính khác? | Vượt qua phân quyền gắn với principal ban đầu |
-| `create serviceaccounts` / chọn `serviceAccountName` | Có thể đặt Pod chạy dưới SA quyền cao? | Truy cập API bằng identity workload |
-| `delete secrets` | Có thể phá nguồn cấu hình đang dùng? | Availability và khả năng rollback |
+| `get/list/watch secrets` | Can principal read Secret data directly? | Data leak via Kubernetes API |
+| `create pods` | Can principal submit arbitrary Pod specs? | Indirect Secret reading and arbitrary code execution |
+| `patch/update deployments` | Can principal alter images/env/volumes? | Hijacking containers that hold credentials |
+| `create jobs/cronjobs` | Can principal spawn short-lived/repeating workloads? | Indirect access paths and recurring execution |
+| `create pods/exec`, `get pods/log` | Can principal interact with containers or read logs? | Exposing values printed or read by applications |
+| `create pods/ephemeralcontainers` or subresource edits | Can principal inject debug containers into running Pods? | Expanding runtime workload visibility per cluster config |
+| `create rolebindings`, `bind/escalate` | Is there a direct RBAC escalation path? | Higher API rights via bind/escalate mechanics |
+| `impersonate` user/group/ServiceAccount | Can principal assume another identity? | Bypassing restrictions bound to original identity |
+| `create serviceaccounts` / pick `serviceAccountName` | Can Pods run under a high-privilege SA? | Calling APIs under workload identity |
+| `delete secrets` | Can principal destroy active config sources? | Availability loss and broken rollbacks |
 
-Tên verb/subresource phải kiểm tra theo **API Kubernetes và chính sách cụ thể**. Danh sách chỉ mang tính định hướng review, không thay thế kiểm kê đầy đủ quyền effective theo user, group, ServiceAccount và các binding được kế thừa.
+Verify exact verbs/subresources against your **Kubernetes API version and cluster policies**. This list guides reviews and does not replace full effective-permission inventories across users, groups, ServiceAccounts, and inherited bindings.
 
-### 8.2. Dùng `kubectl auth can-i` để kiểm tra
+### 8.2. Checking with `kubectl auth can-i`
 
-Ví dụ cho danh tính hiện tại:
+Examples for current identity:
 
 ```bash
 kubectl config current-context
@@ -585,33 +585,33 @@ kubectl auth can-i get pods/log -n secret-access-lab
 kubectl auth can-i create pods/exec -n secret-access-lab
 ```
 
-Để xem danh sách quyền mà API server đánh giá cho **chính danh tính đang dùng** trong namespace (nếu được hỗ trợ):
+To list all evaluated permissions for the **currently active identity** in a namespace (where supported):
 
 ```bash
 kubectl auth can-i --list -n secret-access-lab
 ```
 
-Kết quả `can-i` là một phép kiểm tra quyền RBAC/admission được hỗ trợ cho action cụ thể; nó **không chứng minh** Pod spec tuỳ ý sẽ được admission cho phép hoặc ứng dụng có thể pull image, schedule và mount Secret. Để kiểm tra an toàn, kết hợp dry-run, policy tests và cluster lab.
+`can-i` results test RBAC/authorization support for specific actions; they **do not prove** arbitrary Pod specs will pass admission or that images pull, schedule, and mount cleanly. Combine dry-runs, policy tests, and lab clusters for safe verification.
 
-### 8.3. Các vai trò dựng sẵn có thể không phù hợp cho multi-tenant nhạy cảm
+### 8.3. Built-In Roles May Be Unsuitable for Sensitive Multi-Tenant Namespaces
 
-Role/ClusterRole dựng sẵn như `view`, `edit`, `admin` có phạm vi quyền khác nhau. Đặc biệt, không được giả định `edit` là “chỉ sửa workload an toàn” trong mọi bối cảnh; quyền sửa workload có thể mở đường dùng Secret/ServiceAccount trong namespace. Với namespace nhạy cảm, nên review permission effective và xây Role theo **nhiệm vụ thực tế**, không cấp vai trò rộng chỉ để giảm số thao tác quản trị.
+Default Roles/ClusterRoles such as `view`, `edit`, and `admin` carry broad scopes. Specifically, never assume `edit` means "safe workload-only modifications" in all contexts; workload edit rights open indirect access to Secrets and ServiceAccounts in the namespace. In sensitive namespaces, audit effective permissions and craft Roles aligned to **actual duties** rather than assigning broad defaults for convenience.
 
-## 9. Phát hiện dấu hiệu bất thường và điều tra sự cố
+## 9. Detecting Anomalies and Investigating Incidents
 
-Với một cluster đã bật Kubernetes audit logging và có hệ thống tập trung:
+In clusters with centralized Kubernetes audit logging enabled:
 
-- Theo dõi **create/patch/update** Pod, Job, CronJob, Deployment từ principal ít quen thuộc hoặc ngoài pipeline chuẩn.
-- Phân tích các Pod template mới thêm `secretKeyRef`, `envFrom.secretRef`, `volumes.secret` hoặc chọn `serviceAccountName` khác quy chuẩn.
-- Cảnh báo sự kiện tạo Pod ngắn hạn bất thường ở namespace production, thay đổi container image/command/args hoặc sử dụng quyền exec vào Pod chứa credential.
-- Phát hiện Secret bị dùng ngoài các deployment/ServiceAccount được phê duyệt khi có telemetry/policy phù hợp.
-- Kết hợp audit với registry image digest, admission decision, Pod UID, ownerReferences, log và network flow.
+- Monitor **create/patch/update** on Pods, Jobs, CronJobs, and Deployments from unfamiliar principals or outside standard pipelines.
+- Inspect Pod templates adding new `secretKeyRef`, `envFrom.secretRef`, `volumes.secret`, or non-standard `serviceAccountName` values.
+- Alert on unusual short-lived Pods in production namespaces, container image/command/args changes, or `exec` sessions into credentialed Pods.
+- Detect Secrets referenced outside approved deployments/ServiceAccounts via telemetry/policies.
+- Correlate audit events with registry image digests, admission decisions, Pod UIDs, `ownerReferences`, logs, and network flows.
 
-**Giới hạn quan sát:** Kubernetes Events/`kubectl describe pod` không phải hệ thống audit đầy đủ, và dữ liệu trong log Pod không được đảm bảo tồn tại lâu. Audit có thể chứa metadata hoặc payload nhạy cảm tùy policy và audit level: phải bảo vệ hệ thống audit như dữ liệu bảo mật.
+**Observation limits:** Kubernetes Events and `kubectl describe pod` are not a complete audit log, and Pod logs are not guaranteed long-term retention. Audit logs themselves can contain sensitive metadata or payloads depending on policy and audit level: secure the audit pipeline as sensitive data.
 
-### 9.1. Những lệnh đọc trạng thái ít rủi ro
+### 9.1. Low-Risk Status Inspection Commands
 
-Trong namespace lab hoặc phạm vi bạn được cấp:
+Inside your lab namespace or authorized scope:
 
 ```bash
 kubectl -n secret-access-lab get pods -o wide
@@ -623,86 +623,86 @@ kubectl -n secret-access-lab get serviceaccounts
 kubectl -n secret-access-lab describe pod secret-consumer-demo
 ```
 
-Lưu ý `get pods -o yaml` hoặc `describe pod` có thể tiết lộ **tên Secret, key được tham chiếu hoặc cấu hình nhạy cảm**, dù thường không hiển thị plaintext `Secret.data`. Tránh đăng nguyên output lên ticket công khai nếu chưa phân loại.
+Note that `get pods -o yaml` or `describe pod` can reveal **Secret names, referenced keys, or sensitive configs**, even though they normally omit plaintext `Secret.data`. Scrub outputs before posting to public tickets.
 
-### 9.2. Phân biệt nguyên nhân container không khởi chạy
+### 9.2. Distinguishing Container Startup Failures
 
-| Triệu chứng | Giải thích có thể | Cần kiểm tra |
+| Symptom | Possible Explanation | What to Check |
 | --- | --- | --- |
-| `Forbidden` khi tạo Pod | User thiếu `create pods` hoặc admission từ chối | RBAC và thông điệp admission |
-| `CreateContainerConfigError` | Secret/key bắt buộc không tồn tại, namespace sai | Pod Events, tên Secret/key |
-| `FailedMount` | Kubelet không lấy/mount được Secret volume | Pod Events, API/node, Secret ref |
-| Pod `Pending` | Scheduler chưa tìm được node hoặc quota/policy chặn | `describe pod`, requests, node taints |
-| `ImagePullBackOff` | Image/registry credential/network lỗi | Image reference, imagePullSecrets và Events |
-| Pod chạy nhưng ứng dụng báo thiếu biến | Env ref sai key hoặc ứng dụng đọc tên biến khác | Pod template, app logs (không in Secret) |
-| Secret đổi nhưng env không cập nhật | Env được chốt lúc container tạo | Rollout/tạo Pod mới khi đã phê duyệt |
+| `Forbidden` creating Pod | User lacks `create pods` or denied by admission | RBAC and admission denial message |
+| `CreateContainerConfigError` | Required Secret/key missing, wrong namespace | Pod Events, Secret/key names |
+| `FailedMount` | Kubelet cannot fetch/mount Secret volume | Pod Events, API/node health, Secret ref |
+| Pod `Pending` | Scheduler found no node or blocked by quota/policy | `describe pod`, resource requests, node taints |
+| `ImagePullBackOff` | Image, registry credentials, or network failed | Image ref, `imagePullSecrets`, and Events |
+| Pod running yet app reports missing var | Env ref points to wrong key or app reads different var name | Pod template, app logs (never print Secrets) |
+| Secret updated yet env didn't change | Env is frozen at container startup | Approved Pod rollout/recreation |
 
-Không vì một Pod bị lỗi cấu hình mà tăng quyền RBAC của user lên `get secrets` hoặc bỏ admission policy trong production. Hãy xác nhận nguyên nhân và phối hợp với chủ sở hữu nguồn credential.
+Never grant users `get secrets` or disable production admission policies just because a Pod hit a configuration error. Identify the root cause and coordinate with the credential owner.
 
-## 10. Ứng phó nếu nghi ngờ Secret đã bị truy cập gián tiếp
+## 10. Responding to Suspected Indirect Secret Access
 
-Một sự cố có thể xuất phát từ Role cấp nhầm quyền tạo workload, một tài khoản CI bị lộ hoặc một Pod template bị sửa trái phép. Khi phát hiện:
+An incident may stem from misconfigured workload-creation RBAC, a compromised CI account, or unauthorized Pod template edits. When discovered:
 
-1. **Xác định phạm vi**: namespace, Secret name, ServiceAccount liên quan, principal tạo Pod, thời điểm và resource bị thay đổi.
-2. **Bảo toàn chứng cứ phù hợp**: audit events, Pod UID/ownerReferences, image digest, rollout history và telemetry; không in plaintext credential trong báo cáo.
-3. **Ngăn hành vi tiếp diễn theo quy trình**: thu hồi quyền tạo workload/impersonate không cần thiết, chặn Pod template sai bằng admission và kiểm soát egress nếu phù hợp. Tránh xóa ồ ạt trước khi thu thập đủ chứng cứ hoặc khi đó là thành phần hệ thống thiết yếu.
-4. **Đánh giá credential đã lộ hay chưa**: Secret được mount vào Pod không tự chứng minh đã bị dùng sai, nhưng phải coi đây là khả năng rủi ro nghiêm trọng nếu workload không được ủy quyền.
-5. **Rotate/revoke credential bị ảnh hưởng**: thay token/key/password trong hệ thống nguồn, không chỉ thay `Secret.data`. Kiểm tra mọi ứng dụng phụ thuộc và thứ tự rollout để không gây gián đoạn.
-6. **Kiểm tra hành động thứ cấp**: truy cập API, DB, cloud provider hoặc dịch vụ ngoài bằng credential; rà soát dấu hiệu thay đổi dữ liệu.
-7. **Khắc phục nguyên nhân gốc**: phân tách namespace, giảm RBAC, quy định ServiceAccount/Secret reference và CI/CD ownership.
-8. **Xác nhận an toàn sau phục hồi**: không còn Pod trái phép, credential cũ đã bị vô hiệu, workload hợp pháp Ready và có audit/alert phù hợp.
+1. **Scope the incident:** namespace, Secret name, involved ServiceAccounts, Pod-creating principal, timestamps, and modified resources.
+2. **Preserve appropriate evidence:** audit logs, Pod UIDs/`ownerReferences`, image digests, rollout history, and telemetry—never printing plaintext credentials into reports.
+3. **Contain ongoing activity per workflow:** revoke excessive workload/impersonation rights, block bad Pod templates via admission, and restrict egress if needed. Avoid blindly deleting everything before capturing forensic evidence or breaking core system components.
+4. **Assess credential exposure:** mounting a Secret in a Pod does not prove exfiltration, yet unauthorized workloads must be treated as a severe exposure risk.
+5. **Rotate/revoke affected credentials:** change tokens/keys/passwords at the source system, not merely `Secret.data`. Check all dependent apps and rollout ordering to prevent outages.
+6. **Check secondary activity:** review API, DB, cloud provider, or external service logs for unauthorized actions or data tampering.
+7. **Fix root causes:** isolate namespaces, tighten RBAC, constrain ServiceAccount/Secret references, and lock down CI/CD ownership.
+8. **Verify post-recovery safety:** zero unauthorized Pods left, old credentials invalidated, legitimate workloads Ready, and audits/alerts active.
 
-**Xóa một Pod nghi vấn không tự thu hồi được credential đã bị đọc.** Khi giá trị đã thoát khỏi ranh giới tin cậy, cần giả định nó có thể còn tồn tại bên ngoài cluster và xử lý bằng rotation/revocation theo mức độ rủi ro.
+**Deleting a suspicious Pod does not revoke credentials it already read.** Once values cross the trust boundary, assume they may exist outside the cluster and rotate/revoke them per policy and risk severity.
 
-## 11. Những biện pháp thường bị hiểu nhầm là đủ
+## 11. Measures Commonly Mistaken as Sufficient
 
-| Biện pháp đơn lẻ | Vì sao chưa đủ? | Bổ sung cần thiết |
+| Single Measure | Why It Is Insufficient | Required Addition |
 | --- | --- | --- |
-| Không cấp `get/list secrets` | Pod creator vẫn có thể tham chiếu Secret nếu admission cho phép | Hạn chế tạo Pod/template, kiểm soát Secret refs |
-| Chỉ chặn `pods/exec` | Container được tạo vẫn có thể đọc env/volume và sử dụng dữ liệu | Kiểm soát chính Pod spec, egress và logging |
-| Chỉ chặn `pods/log` | Không chặn process dùng credential hoặc đi qua kết nối được phép | Giới hạn workload, Secret và network |
-| `automountServiceAccountToken: false` | Không cấm Secret env/volume và không áp đặt lên mọi Pod nếu người tạo tùy chỉnh spec | Policy cho Pod/SA và các nguồn token |
-| Pod Security Admission `restricted` | Tập trung vào an toàn runtime, không phải quyền dùng Secret theo tên | Admission policy kiểm tra Secret refs |
-| Namespace tách biệt nhưng RoleBinding quá rộng | Workload không tin cậy trong cùng namespace vẫn có thể chia sẻ Secret | Phân tách ranh giới tin cậy và kiểm tra RBAC |
-| NetworkPolicy egress deny | Không chặn mọi đường rò rỉ và không kiểm soát Pod spec | Admission, log controls, Secret least privilege |
-| Secret được mã hóa ở etcd | Bảo vệ dữ liệu lưu trữ, không ngăn kubelet cấp dữ liệu cho một Pod được tạo hợp lệ | Kiểm soát ai được phép tạo Pod dùng Secret |
-| Secret immutable | Không ngăn đọc/tiêu thụ Secret; không bảo vệ khỏi xóa | Admission/RBAC/rotation |
-| Dùng image được ký | Giảm nguy cơ image bị thay thế, nhưng image hợp lệ vẫn có thể được cấu hình dùng sai Secret | Ràng buộc image, command, Secret ref và identity |
+| Withholding `get/list secrets` | Pod creators can still reference Secrets if admission allows | Restrict Pod/template creation; validate Secret refs |
+| Blocking only `pods/exec` | Created containers still read env/volumes and use data | Govern Pod specs, egress, and logging |
+| Blocking only `pods/log` | Does not stop processes from using or exfiltrating credentials | Restrict workloads, Secrets, and networking |
+| `automountServiceAccountToken: false` | Does not block Secret env/volumes or override custom Pod specs | Policies on Pod/SA and all token sources |
+| Pod Security Admission `restricted` | Focuses on runtime safety, not named Secret access | Admission policies checking Secret refs |
+| Separate namespaces with broad RoleBindings | Untrusted workloads sharing a namespace still share Secrets | Align trust boundaries and audit RBAC |
+| NetworkPolicy egress deny | Does not stop all leak paths or govern Pod specs | Admission, log hygiene, Secret least privilege |
+| Secrets encrypted in etcd | Protects stored data, not kubelet delivering Secrets to valid Pods | Control who can launch Pods referencing Secrets |
+| Immutable Secrets | Does not stop reading/consuming Secrets or deletion | Admission, RBAC, rotation |
+| Signed images | Reduces untrusted images, yet valid signed images can still be pointed at wrong Secrets | Constrain image, command, Secret refs, and identity |
 
-**Không có một cờ Kubernetes duy nhất** bảo đảm “user được tạo mọi Pod trong namespace nhưng không thể dùng bất kỳ Secret nào ngoài danh sách cho phép” nếu không có cơ chế kiểm tra Pod spec thực sự. Thiết kế bảo mật phải coi **quyền chạy code** và **quyền tiếp xúc credential** là những quyền có quan hệ chặt.
+**No single Kubernetes flag** guarantees "a user can create any Pod in a namespace yet cannot use Secrets outside an allowlist" without inspecting the actual Pod spec. Security design must treat **code execution rights** and **credential access rights** as tightly coupled.
 
-## 12. Checklist đánh giá namespace trước khi cấp quyền tạo workload
+## 12. Namespace Evaluation Checklist Before Granting Workload Creation Rights
 
-1. **Xác định ranh giới tin cậy**: người/nhóm nào có thể tạo Pod và những Secret nào đang cùng namespace?
-2. **Rà soát effective RBAC**: không chỉ `secrets`, mà cả `pods`, Deployments, Jobs, CronJobs, `pods/exec`, `pods/log` và impersonation.
-3. **Không đặt credential chung trong namespace tự phục vụ không đáng tin cậy**: tách namespace theo ứng dụng/đội/môi trường.
-4. **Quy định ServiceAccount theo workload**: không có danh tính toàn cluster mạnh mà bất kỳ người tạo Pod cũng được chọn.
-5. **Thêm validating admission**: kiểm soát Secret references, ServiceAccount, image, security context và Pod templates của mọi controller được phép.
-6. **Giảm quyền API token**: tắt automount ở workload không cần Kubernetes API; dùng token ngắn hạn và danh tính workload phù hợp.
-7. **Giới hạn đường ra**: network egress theo nhu cầu, bảo vệ log/telemetry và không in credential.
-8. **Kiểm tra Secret rotation**: xác định ứng dụng dùng env hay volume, khi nào cần rollout và cách revoke credential ở nguồn.
-9. **Bật audit/alert phù hợp**: phát hiện Pod/template tham chiếu nguồn khác chính sách, đổi ServiceAccount và thao tác cấp quyền.
-10. **Diễn tập policy**: thử cả env, envFrom, Secret volume, projected volume và init container trong namespace test.
-11. **Dùng GitOps/CI có review**: giới hạn quyền thay đổi trực tiếp trên production và ghi nhận image digest/config thay đổi.
-12. **Có runbook sự cố**: cách điều tra, cô lập, revoke, phục hồi và kiểm tra credential đã bị sử dụng hay chưa.
+1. **Define trust boundaries:** which users/teams can create Pods, and which Secrets coexist in the namespace?
+2. **Audit effective RBAC:** inspect not just `secrets`, but `pods`, Deployments, Jobs, CronJobs, `pods/exec`, `pods/log`, and impersonation.
+3. **Keep shared credentials out of untrusted self-service namespaces:** isolate namespaces by app, team, and environment.
+4. **Scope ServiceAccounts per workload:** never leave high-privilege cluster identities selectable by any Pod creator.
+5. **Enforce validating admission:** verify Secret references, ServiceAccounts, images, security contexts, and controller Pod templates.
+6. **Minimize API tokens:** disable automounting where Kubernetes API isn't called; use short-lived tokens and scoped workload identities.
+7. **Restrict outbound paths:** apply needed network egress controls, protect logs/telemetry, and prevent credential printing.
+8. **Plan Secret rotation:** distinguish env vs. volume consumers, rollout needs, and source revocation.
+9. **Enable audits and alerts:** detect unauthorized Secret refs, ServiceAccount swaps, and RBAC changes.
+10. **Test policies thoroughly:** cover `env`, `envFrom`, Secret volumes, projected volumes, and init containers in test namespaces.
+11. **Use reviewed GitOps/CI:** limit direct production edits and record image digests/config changes.
+12. **Maintain incident runbooks:** steps to investigate, contain, revoke, recover, and check credential misuse.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Một user không có quyền `get secrets` nhưng được tạo Pod trong namespace. Vì sao user đó vẫn có thể khiến container đọc Secret?
-2. Thành phần nào đọc Secret từ API để mount vào container: user gửi Pod, ServiceAccount của ứng dụng hay kubelet?
-3. `env.valueFrom.secretKeyRef` và `volumes[].secret` khác nhau thế nào về cách đưa dữ liệu đến process?
-4. Tại sao `readOnly: true` trên Secret volume không ngăn container đọc credential?
-5. Nếu một user chỉ được tạo Pod ở namespace `dev-a`, họ có tham chiếu trực tiếp Secret chỉ ở `prod-b` qua `secretKeyRef` thông thường được không?
-6. Khi user được tạo Pod với `serviceAccountName` tùy ý, vì sao một ServiceAccount quyền cao trong cùng namespace là rủi ro?
-7. `automountServiceAccountToken: false` có loại bỏ nguy cơ Pod tham chiếu Secret không?
-8. Vì sao chỉ chặn `pods/exec` và `pods/log` không đủ khi Pod creator có thể chọn image/command tùy ý?
-9. Một Role giới hạn `get secrets` bằng `resourceNames` có tự hạn chế tên Secret trong Pod spec không?
-10. Nếu policy chỉ quét `env[].secretKeyRef`, những vị trí tham chiếu Secret nào còn có thể bị bỏ sót?
-11. Pod Security Admission `restricted` có đồng nghĩa với “Pod không thể đọc Secret trái phép” không?
-12. Vì sao phải xét quyền `create jobs`, `patch deployments` và `create cronjobs` khi review đường truy cập gián tiếp tới Secret?
-13. Có thể bảo đảm Secret không bị truy cập chỉ bằng mã hóa Secret khi lưu trên etcd không?
-14. Nếu đã phát hiện một Pod không được ủy quyền mount credential, vì sao xóa Pod chưa phải là bước khắc phục đủ?
+1. A user lacks `get secrets` yet can create Pods in a namespace. Why can that user still cause a container to read a Secret?
+2. Which component reads the Secret from the API to mount into a container: the submitting user, the app's ServiceAccount, or kubelet?
+3. How do `env.valueFrom.secretKeyRef` and `volumes[].secret` differ in delivering data to a process?
+4. Why does `readOnly: true` on a Secret volume not prevent a container from reading credentials?
+5. If a user can only create Pods in `dev-a`, can they reference a Secret residing only in `prod-b` via standard `secretKeyRef`?
+6. When users can create Pods with arbitrary `serviceAccountName`, why is a high-privilege ServiceAccount in that namespace dangerous?
+7. Does `automountServiceAccountToken: false` eliminate the risk of Pods referencing Secrets?
+8. Why is blocking `pods/exec` and `pods/log` insufficient when Pod creators pick arbitrary images/commands?
+9. Does a Role scoping `get secrets` via `resourceNames` automatically restrict Secret names in Pod specs?
+10. If a policy scans only `env[].secretKeyRef`, which Secret reference paths are missed?
+11. Does Pod Security Admission `restricted` mean "Pods cannot read unauthorized Secrets"?
+12. Why must `create jobs`, `patch deployments`, and `create cronjobs` be audited for indirect Secret access?
+13. Can etcd encryption at rest alone stop unauthorized Secret access via Pods?
+14. Upon spotting an unauthorized Pod mounting a credential, why is deleting the Pod not enough?
 
-**Gợi ý đáp án:** (1) API cho phép tạo Pod chứa Secret ref; kubelet cấp dữ liệu khi Pod chạy. (2) Kubelet dùng danh tính/quyền node phù hợp. (3) Env đưa chuỗi vào process khi khởi chạy; volume cấp file. (4) Read-only chỉ ngăn ghi. (5) Không theo tham chiếu Secret chuẩn: Secret cần cùng namespace. (6) Pod có thể chạy với identity của SA và nhận token theo cấu hình, từ đó dùng quyền API của SA. (7) Không, nó chỉ ảnh hưởng tự động mount token. (8) Process vẫn có thể đọc/use Secret mà không cần exec/log của người tạo. (9) Không, RBAC không tự duyệt từng Pod secret ref. (10) `envFrom`, volumes, projected volumes, initContainers và các nguồn/Pod templates khác. (11) Không, cần admission Secret reference. (12) Các controller cũng tạo Pod từ template. (13) Không, kubelet vẫn cần cấp plaintext Secret cho Pod hợp lệ. (14) Credential có thể đã thoát ra; cần điều tra, revoke/rotate và khắc phục chính sách.
+**Answer hints:** (1) API permits creating Pods with Secret refs; kubelet delivers data at runtime. (2) Kubelet using appropriate node identity/permissions. (3) Env injects strings at startup; volumes project files. (4) Read-only only prevents writes. (5) Not via standard Secret refs: Secrets must be in the same namespace. (6) The Pod assumes the SA's identity and receives tokens per config, gaining the SA's API rights. (7) No, it affects only automatic API token mounting. (8) Processes can read and exfiltrate Secrets without creator `exec`/logs. (9) No, RBAC does not inspect Pod Secret refs. (10) `envFrom`, volumes, projected volumes, `initContainers`, and controller Pod templates. (11) No, admission policies on Secret refs are required. (12) Controllers spawn Pods from templates too. (13) No, kubelet still delivers plaintext Secrets to admitted Pods. (14) The credential may have escaped; investigate, revoke/rotate, and fix policy gaps.
 
-**Ghi nhớ:** **`get secrets=no` không đồng nghĩa “không dùng được Secret” nếu người dùng có thể tạo Pod tùy ý trong cùng namespace.** Bảo vệ Secret yêu cầu kiểm soát **ai tạo workload → Pod được tham chiếu Secret và ServiceAccount nào → kubelet cấp dữ liệu cho tiến trình → dữ liệu đi đâu và được giám sát thế nào**. Khi cấp quyền tạo Pod, hãy đánh giá nó như một quyền có ảnh hưởng mạnh đến dữ liệu và danh tính workload, không chỉ là quyền quản lý tài nguyên thông thường.
+**Key takeaway:** **`get secrets=no` does not mean "cannot use Secrets" if users can create arbitrary Pods in the same namespace.** Securing Secrets requires controlling **who creates workloads → which Secrets and ServiceAccounts Pods can reference → how kubelet supplies data to processes → where data flows and how it is audited**. Treat Pod creation permission as a high-impact capability governing data access and workload identity, not just routine resource management.

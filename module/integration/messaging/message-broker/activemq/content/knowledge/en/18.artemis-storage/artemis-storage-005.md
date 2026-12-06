@@ -1,22 +1,22 @@
-# Paging khi thông điệp vượt giới hạn bộ nhớ
+# Paging when messages exceed memory limits
 
-> **Chương:** Lưu trữ Artemis  
-> **Phạm vi:** Apache ActiveMQ **Artemis**; cơ chế paging theo **address** trên broker khi lượng message gây áp lực bộ nhớ.  
-> **Mục tiêu:** Hiểu ngưỡng kích hoạt paging, cách message đi vào **page store** và được các queue tiêu thụ, vòng đời page file sau ACK, cách cấu hình `address-full-policy=PAGE`, kiểm chứng bằng Java/JMS và nhận biết giới hạn disk/throughput.
+> **Chapter:** Artemis Storage  
+> **Scope:** Apache ActiveMQ **Artemis**; per-**address** paging mechanism on the broker when message volume causes memory pressure.  
+> **Goal:** Understand paging trigger thresholds, how messages enter the **page store** and get consumed by queues, page file lifecycle after ACK, how to configure `address-full-policy=PAGE`, verify with Java/JMS, and recognize disk/throughput limits.
 
-## 1. Tình huống: producer gửi nhanh hơn consumer
+## 1. Scenario: producer sends faster than consumer
 
-Một hệ thống có queue `lab.paging.orders`. Producer liên tục đưa message vào broker, trong khi consumer tạm dừng hoặc xử lý chậm. Nếu broker cố giữ toàn bộ backlog trong RAM, bộ nhớ sẽ cạn và ảnh hưởng cả những queue khác.
+A system has a queue `lab.paging.orders`. The producer continuously pushes messages into the broker while the consumer is paused or processing slowly. If the broker tried to hold the entire backlog in RAM, memory would be exhausted and affect other queues as well.
 
-**Artemis paging** cho phép broker chuyển các message mới của một **address** sang **page files trên disk** khi address đạt giới hạn bộ nhớ được cấu hình. Producer có thể tiếp tục gửi theo chính sách `PAGE`, còn queue đọc dần message từ các page khi consumer tiến lên.
+**Artemis paging** lets the broker move new messages for an **address** into **page files on disk** when the address reaches its configured memory limit. Producers can keep sending under the `PAGE` policy, while queues read messages incrementally from pages as consumers advance.
 
 ```text
-Trước khi đầy:
-Producer -> Artemis address -> queue (message có thể ở bộ nhớ/
-                                     journal theo persistence)
+Before full:
+Producer -> Artemis address -> queue (messages may reside in memory/
+                                     journal per persistence)
 
-Khi address đạt max-size-bytes và full-policy=PAGE:
-Producer -> Artemis address -> paging store (.page files trên disk)
+When address reaches max-size-bytes and full-policy=PAGE:
+Producer -> Artemis address -> paging store (.page files on disk)
                                         |
                                  page subscription/cursor
                                         |
@@ -24,61 +24,61 @@ Producer -> Artemis address -> paging store (.page files trên disk)
                                         |
                                     consumer -> ACK
                                         |
-                               broker có thể thu hồi page
-                               khi không còn tham chiếu
+                               broker can reclaim pages
+                               when no references remain
 ```
 
-**Không nên hiểu paging là cách “tăng RAM ảo vô hạn”.** Nó đổi áp lực giữ message trong memory thành **disk I/O, dung lượng disk và độ trễ khi đọc backlog**. Nếu tốc độ tạo backlog vẫn vượt tốc độ xử lý, disk cuối cùng vẫn có thể đầy.
+**Do not think of paging as "unlimited virtual RAM".** It trades memory pressure for **disk I/O, disk space, and latency when reading backlogs**. If the backlog creation rate continues to exceed the processing rate, the disk can eventually fill up as well.
 
-Ba câu hỏi cốt lõi của bài:
+Three core questions for this lesson:
 
-1. **Khi nào** address đi vào trạng thái paging?
-2. **Message được lưu và giao lại ra sao** khi đang paging, sau restart và sau ACK?
-3. **Khi nào** page file được xóa, và vì sao queue ít message nhưng page directory vẫn lớn?
+1. **When** does an address enter paging mode?
+2. **How are messages stored and redelivered** while paging, after restart, and after ACK?
+3. **When** are page files deleted, and why can the page directory stay large even when a queue has few messages?
 
-## 2. Đơn vị áp dụng là **address**, không phải từng Java consumer
+## 2. The unit of enforcement is the **address**, not individual Java consumers
 
-Artemis có khái niệm **address** để nhận message và **queue** để giữ các reference phục vụ consumer. Một address có thể có một queue ANYCAST, nhiều subscription queue MULTICAST, hoặc kết hợp theo cấu hình.
+Artemis uses the **address** concept to receive messages and **queues** to hold references for consumers. One address can have one ANYCAST queue, multiple MULTICAST subscription queues, or a combination per configuration.
 
 ```mermaid
 flowchart TB
-    P[Producer gửi vào address notifications.events] --> A[Address notifications.events]
-    A --> S[Paging store của address\npage 1, page 2, ...]
+    P[Producer sends to address notifications.events] --> A[Address notifications.events]
+    A --> S[Paging store for address\npage 1, page 2, ...]
     S --> Q1[Subscription queue: Audit]
     S --> Q2[Subscription queue: Analytics]
     Q1 --> C1[Consumer Audit]
     Q2 --> C2[Consumer Analytics]
 ```
 
-Khi kích hoạt paging trên `notifications.events`, cơ chế diễn ra **theo address**. Các queue nhận message từ address đó có thể tiến qua các page với tốc độ khác nhau. Vì vậy **một subscription chậm** có thể khiến page cũ chưa thể thu hồi ngay cả khi subscription khác đã ACK xong.
+When paging triggers on `notifications.events`, the mechanism operates **per address**. Queues receiving messages from that address can advance through pages at different speeds. Therefore, **one slow subscription** can prevent old pages from being reclaimed even when another subscription has ACKed everything.
 
-### 2.1. Các ngưỡng và chính sách quan trọng
+### 2.1. Key thresholds and policies
 
-| Thuộc tính Artemis | Vai trò | Không nên hiểu nhầm |
+| Artemis property | Role | What not to mistake it for |
 | --- | --- | --- |
-| `max-size-bytes` | Ngưỡng kích thước bộ nhớ của **address** để xét hành vi khi đầy | Không phải quota disk cho cả queue hoặc kích thước một message |
-| `address-full-policy=PAGE` | Khi address đạt ngưỡng, broker **page** các message vào disk | Không phải cam kết nhận vô hạn khi disk đầy |
-| `page-size-bytes` | Kích thước mục tiêu của **mỗi page file** | Không phải ngưỡng quyết định khi nào bắt đầu paging |
-| `paging-directory` | Thư mục gốc chứa page stores trên broker | Không phải journal directory |
-| `global-max-size` | Ngân sách bộ nhớ chung của broker có thể tương tác với giới hạn address | Không thay thế việc xem effective policy theo address |
+| `max-size-bytes` | Memory size threshold of the **address** to evaluate full behavior | Not a disk quota for the whole queue or a single message size limit |
+| `address-full-policy=PAGE` | When the address reaches threshold, the broker **pages** messages to disk | Not a promise to accept messages infinitely if the disk fills |
+| `page-size-bytes` | Target size of **each page file** | Not the threshold that decides when paging starts |
+| `paging-directory` | Root directory containing page stores on the broker | Not the journal directory |
+| `global-max-size` | Broker-wide memory budget that can interact with address limits | Does not replace checking effective per-address policies |
 
-**Điểm phân biệt quan trọng nhất:**
+**The most important distinction:**
 
-- `max-size-bytes`: **khi nào** address cần đối phó áp lực bộ nhớ.
-- `page-size-bytes`: **mỗi file** trong page store có kích thước mục tiêu bao nhiêu.
-- `address-full-policy`: broker **làm gì** khi đạt giới hạn.
+- `max-size-bytes`: **when** the address needs to respond to memory pressure.
+- `page-size-bytes`: how large **each file** in the page store targets being.
+- `address-full-policy`: what the broker **does** when the limit is reached.
 
-Một address có `max-size-bytes=128KiB` và `page-size-bytes=1MiB` hoàn toàn có ý nghĩa: sau khi bộ nhớ vượt ngưỡng thấp, broker ghi các message paged vào những page file có mục tiêu kích thước lớn hơn. Không chia backlog 128KiB thành các file 128KiB chỉ vì memory threshold bằng 128KiB.
+An address with `max-size-bytes=128KiB` and `page-size-bytes=1MiB` makes complete sense: once memory crosses the low threshold, the broker writes paged messages into page files with a larger target size. A 128KiB backlog is not split into 128KiB files merely because the memory threshold is 128KiB.
 
-### 2.2. Kích thước đang được tính là gì?
+### 2.2. What size is actually being counted?
 
-Artemis theo dõi **memory/address size** theo cách quản lý bộ nhớ nội bộ, không đơn giản là `sum(JSON body.length)`. Header/properties, queue references, encoding, consumer dispatch, flow control và giới hạn toàn cục có thể làm điểm chuyển trạng thái khác phép tính thô.
+Artemis tracks **memory/address size** using internal memory accounting, not simply `sum(JSON body.length)`. Headers/properties, queue references, encoding, consumer dispatch, flow control, and global limits can make the transition point differ from a raw byte sum.
 
-Vì thế khi lab gửi 2MiB payload vào address có ngưỡng 128KiB, ta **kỳ vọng tạo áp lực đủ lớn để paging**, nhưng thời điểm chính xác và số page file phải được xác nhận bằng **broker management metrics** trên phiên bản đang chạy, không suy từ Java `String.length()`.
+Therefore, when the lab sends 2MiB of payload into an address with a 128KiB threshold, we **expect enough pressure to trigger paging**, but the exact transition point and page file count must be confirmed via **broker management metrics** on the running version, not inferred from Java `String.length()`.
 
-## 3. Điều gì xảy ra bên trong khi address bắt đầu paging?
+## 3. What happens internally when an address starts paging?
 
-### 3.1. Đường ghi khi chưa paging và khi đang paging
+### 3.1. Write path before and during paging
 
 ```mermaid
 sequenceDiagram
@@ -89,97 +89,97 @@ sequenceDiagram
     participant Q as Queue cursor
     participant C as JMS Consumer
 
-    P->>B: Gửi M1
-    B->>A: Kiểm tra ngưỡng address
-    alt Chưa paging
-        A-->>B: route bình thường
-        B->>Q: Message/reference vào queue
-    else PAGE đang hoạt động
-        A-->>B: page message của address
-        B->>G: append record vào .page
-        G-->>Q: Queue sẽ duyệt qua page theo cursor
+    P->>B: Send M1
+    B->>A: Check address threshold
+    alt Not paging yet
+        A-->>B: route normally
+        B->>Q: Message/reference enters queue
+    else PAGE active
+        A-->>B: page address message
+        B->>G: append record to .page
+        G-->>Q: Queue traverses pages via cursor
     end
-    B-->>P: Kết quả gửi/commit theo JMS
-    Q->>C: Giao M1 khi tới lượt
-    C->>B: ACK hoặc transaction commit
-    B->>Q: Ghi nhận cursor/ACK
-    Note over G,Q: Chỉ xóa page khi không còn queue reference cần thiết
+    B-->>P: Send/commit result per JMS
+    Q->>C: Deliver M1 when ready
+    C->>B: ACK or transaction commit
+    B->>Q: Record cursor/ACK
+    Note over G,Q: Delete page only when no required queue references remain
 ```
 
-Các bước logic:
+Logical steps:
 
-1. Producer gửi message đến address, thường qua JMS queue/topic abstraction hoặc giao thức khác.
-2. Broker thực hiện routing đến queue phù hợp; kiểm tra trạng thái và ngưỡng bộ nhớ của address.
-3. Khi `PAGE` được kích hoạt, message mới được ghi theo thứ tự vào **page file** của address, thay vì tiếp tục tích lũy toàn bộ message trong RAM.
-4. Mỗi queue liên quan duy trì **page subscription/page cursor** để biết các record trên page nào còn thuộc phần pending/đã ACK.
-5. Consumer tiếp tục nhận dần; broker đọc/đưa message từ page store vào luồng dispatch khi thích hợp.
-6. Khi mọi reference cần thiết của một page đã được tiêu thụ/ACK và các điều kiện quản lý khác thỏa, broker có thể **xóa page file cũ**.
+1. Producer sends a message to an address, typically via a JMS queue/topic abstraction or another protocol.
+2. Broker routes to matching queues and checks the address's state and memory threshold.
+3. When `PAGE` is active, new messages are appended sequentially into the address's **page files**, instead of continuing to accumulate all messages in RAM.
+4. Each involved queue maintains a **page subscription/page cursor** to track which records on which pages are still pending or ACKed.
+5. Consumers continue receiving incrementally; the broker reads/loads messages from the page store into the dispatch pipeline as appropriate.
+6. Once all required references on a page have been consumed/ACKed and other management conditions are met, the broker can **delete old page files**.
 
-**Không có chuyện “page file được đưa toàn bộ vào RAM để consumer đọc một lần”.** Paging được thiết kế để làm việc với dữ liệu lớn hơn ngưỡng memory; broker quản lý cursor/cache/đọc theo lô tùy phiên bản và tải.
+**A page file is NOT loaded wholesale into RAM for a consumer to read all at once.** Paging is designed to work with datasets larger than the memory budget; the broker manages cursors, caches, and batched reads depending on version and load.
 
-### 3.2. Tại sao cần page cursor và ACK state?
+### 3.2. Why are page cursors and ACK state needed?
 
-Xét một address MULTICAST với hai subscription queue:
+Consider a MULTICAST address with two subscription queues:
 
 ```text
-Page 12 chứa: M100, M101, M102
+Page 12 contains: M100, M101, M102
 
-Audit queue:     đã ACK M100, M101, M102
-Analytics queue: đã ACK M100, còn M101, M102
+Audit queue:     ACKed M100, M101, M102
+Analytics queue: ACKed M100, remaining M101, M102
 ```
 
-Dù Audit hoàn tất, broker **không được xóa Page 12** nếu Analytics vẫn cần các message còn lại. Page cursor/ACK state theo queue giúp broker xác định tiến độ và khả năng thu hồi.
+Even though Audit is done, the broker **must not delete Page 12** because Analytics still needs the remaining messages. Per-queue page cursors and ACK state let the broker determine progress and reclaimability.
 
-Một trang cũ có thể giữ nhiều byte dù chỉ còn **một** message chưa được ACK. Do đó:
+An old page can retain many bytes even if only **one** message remains un-ACKed. Consequently:
 
-> Dung lượng paging directory không giảm tuyến tính theo số message đã ACK.
+> Paging directory usage does not shrink linearly with the number of ACKed messages.
 
-Khi nhiều queue cùng nhận thông điệp MULTICAST, cần giám sát cả **consumer lag theo subscription** và page store của address. Một subscription đã ngừng chạy nhưng vẫn còn queue bền vững có thể giữ backlog/pages trong thời gian dài.
+When multiple queues share MULTICAST messages, monitor both **per-subscription consumer lag** and the address's page store. A stopped consumer whose durable queue still exists can hold backlogs/pages for a long time.
 
-### 3.3. Khi nào broker thoát khỏi paging mode?
+### 3.3. When does the broker exit paging mode?
 
-Paging không tắt ngay chỉ vì một lần `receive()` giải phóng vài KiB trong RAM. Broker còn phải xử lý **backlog được ghi trong page files**, các cursor/ACK, và điều kiện kích thước địa chỉ. Khi phần page store không còn dữ liệu cần giữ và ngưỡng cho phép, broker có thể trở lại routing bình thường.
+Paging does not turn off immediately just because a single `receive()` frees a few KiB in RAM. The broker must still drain the **backlog written in page files**, advance cursors/ACKs, and satisfy address size conditions. When the page store holds no more data to retain and thresholds permit, the broker can return to normal routing.
 
-Nếu producer vẫn gửi nhanh hơn tốc độ ACK, hệ thống có thể duy trì paging kéo dài. Đây là tín hiệu **mất cân bằng công suất**, không phải “paging làm mọi thứ chậm đi” đơn thuần.
+If producers keep sending faster than the ACK rate, the system can stay in prolonged paging. That signals a **capacity imbalance**, not simply "paging makes everything slow."
 
-## 4. Phân biệt paging, journal, large message và DLQ
+## 4. Distinguishing paging, journal, large message, and DLQ
 
-Đây là bốn khái niệm rất dễ bị dùng thay nhau:
+These four concepts are easily confused and used interchangeably:
 
-| Cơ chế | Giải quyết vấn đề gì? | Lưu trữ/đặc điểm |
+| Mechanism | What problem does it solve? | Storage / characteristics |
 | --- | --- | --- |
-| **Paging** | Address đang vượt ngân sách bộ nhớ vì backlog | **Page files** trong `paging-directory`; có cursor/ACK theo queue |
-| **Message journal** | Lưu bền vững trạng thái/message/transaction theo mô hình journal của Artemis | `journal-directory` và metadata liên quan; không phải page file |
-| **Large-message storage** | Một **message đơn lẻ** quá lớn để xử lý thuận tiện như message thông thường | `large-messages-directory`; phụ thuộc ngưỡng/chức năng client & broker |
-| **DLQ** | Message thất bại xử lý sau chính sách redelivery hoặc bị cách ly | Một **address/queue** nhận dead-letter; bản thân DLQ cũng có thể bị paging nếu đầy |
+| **Paging** | Address exceeds its memory budget due to backlog | **Page files** in `paging-directory`; per-queue cursors/ACKs |
+| **Message journal** | Persists message/state/transaction records per Artemis's journal model | `journal-directory` and related metadata; not page files |
+| **Large-message storage** | A **single message** is too large to handle conveniently as a regular message | `large-messages-directory`; depends on client/broker thresholds & support |
+| **DLQ** | Messages that failed processing per redelivery policy or were quarantined | An **address/queue** receiving dead letters; the DLQ itself can page if full |
 
-### 4.1. Paging không đồng nghĩa persistence
+### 4.1. Paging does not equal persistence
 
-Một message JMS `PERSISTENT` cần được broker xử lý theo bảo đảm durable/transaction được cấu hình, dù nó hiện nằm ở journal hay được đưa vào page store. Paging **không tự biến** `NON_PERSISTENT` thành message phải sống qua crash theo hợp đồng JMS.
+A `PERSISTENT` JMS message must be handled by the broker according to configured durability/transaction guarantees, whether it currently sits in the journal or is offloaded to the page store. Paging **does not automatically make** a `NON_PERSISTENT` message survive crashes under the JMS contract.
 
-Sau restart, Artemis cần khôi phục queue, cursor và trạng thái record phù hợp từ **journal/bindings/paging metadata**. Không lấy việc tồn tại một file `.page` làm bằng chứng mọi message trong đó đều đã được producer commit hoặc sẽ được giao thành công.
+After a restart, Artemis recovers queues, cursors, and record state from **journal/bindings/paging metadata**. Never treat the mere presence of a `.page` file as proof that every message inside it was committed by its producer or will be delivered successfully.
 
-### 4.2. Paging không phải “large message”
+### 4.2. Paging is not "large message"
 
-- **Nhiều message nhỏ** có thể khiến address paging nếu tổng áp lực bộ nhớ lớn.
-- **Một message rất lớn** có thể dùng cơ chế large message ngay cả khi broker không ở paging mode.
-- Hai cơ chế **có thể cùng xuất hiện** trong một workload; một message lớn được tham chiếu từ queue/page theo quy tắc store của broker.
+- **Many small messages** can cause an address to page if total memory pressure is high.
+- **One very large message** can use the large-message path even when the broker is not in paging mode.
+- Both mechanisms **can occur together** in one workload; a large message is referenced from queues/pages per the broker's store rules.
 
-Nếu backlog toàn message 4KiB thì tuning `min-large-message-size` sẽ **không tự giải quyết** vấn đề queue lớn gây paging. Ngược lại tăng `max-size-bytes` không phải cách tối ưu đường truyền một payload 500MiB.
+If a backlog consists entirely of 4KiB messages, tuning `min-large-message-size` will **not solve** a large queue causing paging. Conversely, raising `max-size-bytes` is not the way to optimize transferring a 500MiB payload.
 
-### 4.3. Paging không tự chuyển message sang DLQ
+### 4.3. Paging does not automatically move messages to the DLQ
 
-PAGE là phản ứng với **áp lực bộ nhớ**; DLQ là kết quả của **chính sách xử lý lỗi/redelivery**. Một message hoàn toàn hợp lệ vẫn có thể nằm trong page file vì consumer chậm. Một poison message trên DLQ vẫn có thể khiến **địa chỉ DLQ** paging nếu backlog lớn.
+PAGE responds to **memory pressure**; DLQ results from **error/redelivery policies**. A completely valid message can sit in a page file due to a slow consumer. A poison message in the DLQ can also cause the **DLQ address** to page if its backlog grows large.
 
-**Không** dùng tăng retry count để giảm paging: nó có thể khiến backlog tăng thêm.
+**Do not** increase retry counts to reduce paging: it can make the backlog grow even larger.
 
-## 5. Cấu hình Artemis `broker.xml` để tái hiện paging
+## 5. Configuring Artemis `broker.xml` to reproduce paging
 
-Ví dụ broker **lab** có address ANYCAST `lab.paging.orders` và một queue bền vững cùng tên. Bật paging khi address dùng khoảng 128KiB bộ nhớ; mỗi page file có kích thước mục tiêu 1MiB.
+Example **lab** broker with ANYCAST address `lab.paging.orders` and a durable queue of the same name. Enable paging when the address uses roughly 128KiB of memory; each page file targets 1MiB.
 
 ### 5.1. `address-settings`
 
-Đặt fragment này **bên trong `<address-settings>`** của `broker.xml`:
+Place this fragment **inside `<address-settings>`** in `broker.xml`:
 
 ```xml
 <address-setting match="lab.paging.orders">
@@ -189,17 +189,17 @@ Ví dụ broker **lab** có address ANYCAST `lab.paging.orders` và một queue 
 </address-setting>
 ```
 
-Trong đó:
+Where:
 
-- `131072 = 128KiB`: ngưỡng thấp cho lab, để có thể kích hoạt với ít MB payload.
-- `1048576 = 1MiB`: target page file size; file có thể vượt target một chút tùy record boundary.
-- `PAGE`: khi đạt ngưỡng, broker ghi message vào paging store thay vì mặc định từ chối hoặc block producer.
+- `131072 = 128KiB`: low threshold for the lab so it triggers with a few MB of payload.
+- `1048576 = 1MiB`: target page file size; files may slightly exceed the target depending on record boundaries.
+- `PAGE`: when the threshold is reached, the broker writes messages to the paging store instead of rejecting or blocking producers by default.
 
-Nếu cấu hình thực tế còn có `address-setting match="#"`, hãy chắc chắn quy tắc **effective address setting** cho `lab.paging.orders` là cái bạn dự tính. Không mặc định đoạn XML vừa thêm có hiệu lực nếu broker đang dùng file cấu hình khác hoặc bị policy cụ thể hơn ghi đè.
+If your active config also has `address-setting match="#"`, verify that the **effective address setting** for `lab.paging.orders` is what you intend. Never assume an XML snippet took effect if the broker is reading another config file or being overridden by a more specific rule.
 
-### 5.2. Khai báo queue ANYCAST
+### 5.2. Declaring the ANYCAST queue
 
-Đặt fragment này **bên trong `<addresses>`**:
+Place this fragment **inside `<addresses>`**:
 
 ```xml
 <address name="lab.paging.orders">
@@ -209,60 +209,60 @@ Nếu cấu hình thực tế còn có `address-setting match="#"`, hãy chắc 
 </address>
 ```
 
-`QueueSession.createQueue("lab.paging.orders")` ở Java (hoặc `Session.createQueue`) chỉ tạo JMS destination object; với lab cần kiểm soát trạng thái store, hãy **provision queue trước**, không dựa vào auto-create.
+`QueueSession.createQueue("lab.paging.orders")` in Java (or `Session.createQueue`) only creates a JMS destination handle; for labs where store state must be controlled, **pre-provision the queue** rather than relying on auto-create.
 
 ### 5.3. Paging directory
 
-Artemis có thuộc tính cấu hình cấp broker:
+Artemis has a broker-level configuration element:
 
 ```xml
-<!-- Phần tử cấp broker/core, KHÔNG nằm trong <address-setting> -->
+<!-- Broker/core-level element, NOT inside <address-setting> -->
 <paging-directory>data/paging</paging-directory>
 ```
 
-`data/paging` là ví dụ path tương đối trong instance broker; môi trường của bạn có thể dùng path tuyệt đối hoặc đường dẫn container volume. Broker sẽ quản lý cấu trúc con của page store; **không tạo, di chuyển, sửa hoặc xóa file .page bằng tay** trong lúc broker chạy.
+`data/paging` is an example relative path inside the broker instance; your environment may use an absolute path or a container volume mount. The broker manages the page store substructure; **never manually create, move, edit, or delete `.page` files** while the broker is running.
 
-Để không mất dữ liệu sau khi container bị thay thế, dữ liệu Artemis cần **persistent volume**, bao gồm paging, journal, bindings và large messages phù hợp cấu hình. Mount mỗi `paging-directory` mà bỏ journal/bindings **không đủ** để restore trạng thái broker nhất quán.
+To avoid losing data when a container is replaced, Artemis data needs a **persistent volume** covering paging, journal, bindings, and large messages per config. Mounting only `paging-directory` without journal/bindings is **not sufficient** for a consistent broker restore.
 
-### 5.4. Phải restart/reload cấu hình đúng cách
+### 5.4. Reload/restart configuration properly
 
-Sau khi thay `broker.xml`, dùng phương thức quản trị được hỗ trợ bởi bản Artemis cụ thể để áp dụng cấu hình. Với lab, dừng broker sạch rồi khởi động bằng **cùng instance/data directory** là cách dễ kiểm chứng. Sau khi khởi động, xác nhận:
+After editing `broker.xml`, use the administrative procedure supported by your specific Artemis version to apply changes. For the lab, cleanly stopping the broker and starting it with the **same instance/data directory** is easiest to verify. After startup, confirm:
 
-- Address và queue đã được khai báo, routing type `ANYCAST`.
-- `address-full-policy` hiệu lực là `PAGE`.
-- `max-size-bytes` và `page-size-bytes` như dự kiến.
-- `paging-directory` nằm ở volume bạn quan sát.
+- The address and queue are declared with routing type `ANYCAST`.
+- The effective `address-full-policy` is `PAGE`.
+- `max-size-bytes` and `page-size-bytes` match expectations.
+- `paging-directory` maps to the volume you are observing.
 
-Không chỉ kiểm tra XML tồn tại; một broker dùng cấu hình cũ sẽ khiến toàn bộ bài thử kết luận sai.
+Do not just verify the XML file exists; a broker running with stale configuration will invalidate the entire test.
 
-## 6. Điều gì xảy ra nếu không chọn `PAGE`?
+## 6. What happens if you do not choose `PAGE`?
 
-Artemis hỗ trợ các chính sách address-full để phản ứng với ngưỡng bộ nhớ. Các lựa chọn điển hình:
+Artemis supports multiple address-full policies to react to memory thresholds. Typical choices:
 
-| `address-full-policy` | Hành vi chính | Hệ quả ứng dụng |
+| `address-full-policy` | Main behavior | Application impact |
 | --- | --- | --- |
-| `PAGE` | Chuyển backlog sang page files | Ít phụ thuộc RAM cho backlog, nhưng dùng disk và có độ trễ khi drain |
-| `BLOCK` | Gây **producer backpressure** khi address đầy | Producer có thể chờ; tránh chờ vô hạn trong workflow giao dịch |
-| `FAIL` | Từ chối message khi không thể nhận theo policy | Producer phải xử lý lỗi gửi/commit rõ ràng |
-| `DROP` | Bỏ message khi đạt giới hạn | Có nguy cơ mất dữ liệu; không dùng cho giao dịch quan trọng |
+| `PAGE` | Offloads backlog to page files | Less RAM needed for backlog, but uses disk and adds drain latency |
+| `BLOCK` | Causes **producer backpressure** when address is full | Producers may block; avoid infinite waits in transactional workflows |
+| `FAIL` | Rejects messages when unable to accept per policy | Producers must explicitly handle send/commit errors |
+| `DROP` | Drops messages when limit is reached | Risk of data loss; never use for critical transactions |
 
-Các policy ngoài PAGE phải được kiểm thử trên **giao thức và bản broker cụ thể**; ví dụ một client AMQP 1.0 có tín hiệu flow control/credit khác JMS Core client. Số bytes được client buffer và thời điểm `send` báo lỗi/chờ còn phụ thuộc provider.
+Policies other than PAGE must be tested on your **exact protocol and broker version**; for example, an AMQP 1.0 client handles flow control/credits differently from a JMS Core client. Client-buffered bytes and when `send` fails/waits also depend on the provider.
 
-**PAGE không đồng nghĩa “không bao giờ block producer”.** Nếu disk đạt giới hạn, storage bị lỗi, transaction không commit được hoặc broker có giới hạn chung, gửi message vẫn có thể thất bại/chậm. Đặc biệt không dùng PAGE như một phương án thay thế monitoring disk usage.
+**PAGE does not mean "never blocks producers".** If disk hits capacity, storage fails, transactions cannot commit, or global broker limits apply, message sends can still fail or slow down. In particular, never use PAGE as a substitute for disk usage monitoring.
 
-## 7. Thực hành Java/JMS: làm address paging rồi drain an toàn
+## 7. Java/JMS hands-on: trigger address paging then drain safely
 
-Mục tiêu lab:
+Lab objectives:
 
-1. Tạo **backlog nhiều hơn `max-size-bytes`** trên queue `lab.paging.orders`, chưa chạy consumer.
-2. Quan sát broker address bắt đầu paging và có page files.
-3. Dừng/khởi động broker bằng **cùng data directory**, xác nhận message vẫn còn.
-4. Chạy consumer nhận/kiểm tra nội dung và **commit ACK** đầy đủ.
-5. Quan sát page files được xử lý/thu hồi theo điều kiện cleanup.
+1. Build a **backlog larger than `max-size-bytes`** on queue `lab.paging.orders` with no consumer running.
+2. Observe the broker address entering paging and creating page files.
+3. Stop/start the broker using the **same data directory**, confirming messages remain.
+4. Run the consumer to receive/verify contents and **commit ACKs** completely.
+5. Observe page files being processed/reclaimed under cleanup conditions.
 
-### 7.1. Điều kiện và Maven dependency
+### 7.1. Prerequisites and Maven dependency
 
-Dùng ActiveMQ Artemis có Core acceptor tại `tcp://localhost:61616`; ví dụ Java 17, JMS 2.0 namespace `javax.jms` và Artemis native JMS client:
+Use ActiveMQ Artemis with a Core acceptor at `tcp://localhost:61616`; example uses Java 17, JMS 2.0 `javax.jms` namespace, and the Artemis native JMS client:
 
 ```xml
 <properties>
@@ -277,13 +277,13 @@ Dùng ActiveMQ Artemis có Core acceptor tại `tcp://localhost:61616`; ví dụ
 </dependencies>
 ```
 
-Đây là phiên bản/artifact **minh họa cho nhánh client `javax.jms`**; kiểm tra dependency thực tế của release đang triển khai. Artemis cũ có Maven groupId `org.apache.activemq`; dự án dùng `jakarta.jms` cần client/import tương ứng, không trộn hai namespace.
+This version/artifact is **illustrative for the `javax.jms` client branch**; verify the actual dependency of your deployed release. Older Artemis releases use Maven groupId `org.apache.activemq`; projects using `jakarta.jms` need the matching client/imports—never mix the two namespaces.
 
-Nếu broker bật authentication, chương trình dùng biến môi trường `ARTEMIS_USER`/`ARTEMIS_PASSWORD`. Cấp quyền `send`/`consume` trên queue lab; không dùng credential sản xuất. Queue phải **không có message của lần chạy cũ** và không có consumer khác trong lúc lab.
+If the broker enables authentication, the program reads `ARTEMIS_USER`/`ARTEMIS_PASSWORD` environment variables. Grant `send`/`consume` permissions on the lab queue; do not use production credentials. The queue must **contain no leftover messages from prior runs** and have no other consumers during the lab.
 
-### 7.2. Chương trình Java hoàn chỉnh
+### 7.2. Complete Java program
 
-Chương trình có hai mode chạy trong **hai tiến trình độc lập**. `seed` tạo 256 persistent message, mỗi message 8KiB: tổng payload thô **2MiB**. `drain` chạy sau khi đã kiểm tra paging/restart, nhận và ACK toàn bộ trong các JMS transaction.
+The program has two modes run as **two independent invocations**. `seed` generates 256 persistent messages of 8KiB each: **2MiB** total raw payload. `drain` runs after checking paging/restart, receiving and ACKing everything inside JMS transactions.
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -351,7 +351,7 @@ public final class ArtemisPagingProbe {
     private static byte[] readBody(BytesMessage message)
             throws Exception {
         require(message.getBodyLength() == BODY_BYTES,
-                "Sai kích thước payload");
+                "Unexpected payload size");
 
         byte[] result = new byte[BODY_BYTES];
         int offset = 0;
@@ -359,13 +359,13 @@ public final class ArtemisPagingProbe {
             byte[] chunk = new byte[Math.min(
                     2048, result.length - offset)];
             int n = message.readBytes(chunk);
-            require(n > 0, "BytesMessage thiếu byte");
+            require(n > 0, "BytesMessage missing bytes");
             System.arraycopy(chunk, 0, result, offset, n);
             offset += n;
         }
 
         require(message.readBytes(new byte[1]) == -1,
-                "Message còn byte ngoài payload dự kiến");
+                "Message has extra bytes beyond expected payload");
         return result;
     }
 
@@ -379,35 +379,35 @@ public final class ArtemisPagingProbe {
             for (int i = 0; i < COUNT; i++) {
                 Message message = consumer.receive(10_000);
                 require(message instanceof BytesMessage,
-                        "Timeout hoặc sai JMS message type");
+                        "Timeout or wrong JMS message type");
 
                 require(runId.equals(
                         message.getStringProperty("runId")),
-                        "Queue chứa dữ liệu từ run khác");
+                        "Queue contains data from another run");
 
                 int sequence = message.getIntProperty("sequence");
                 require(sequence >= 0 && sequence < COUNT
                         && seen.add(sequence),
-                        "Thiếu/trùng sequence: " + sequence);
+                        "Missing/duplicate sequence: " + sequence);
 
                 byte[] actual = readBody((BytesMessage) message);
                 require(sha256(actual).equals(
                         message.getStringProperty("sha256")),
-                        "Sai checksum message " + sequence);
+                        "Checksum mismatch for message " + sequence);
 
                 if ((i + 1) % TX_BATCH == 0) {
-                    tx.commit();   // ACK batch vừa kiểm tra.
+                    tx.commit();   // ACK the verified batch.
                     System.out.println("ACK COMMIT: " + (i + 1));
                 }
             }
         } catch (Exception failure) {
-            tx.rollback();         // Phần chưa commit còn cơ hội redeliver.
+            tx.rollback();         // Uncommitted batch remains eligible for redelivery.
             throw failure;
         } finally {
             consumer.close();
         }
 
-        require(seen.size() == COUNT, "Chưa nhận đủ message");
+        require(seen.size() == COUNT, "Did not receive all messages");
         System.out.println("DRAIN PASS: " + seen.size());
     }
 
@@ -447,277 +447,277 @@ public final class ArtemisPagingProbe {
 }
 ```
 
-**Vì sao dùng `BytesMessage` và payload giả ngẫu nhiên?** Dữ liệu 8KiB không quá lớn riêng lẻ; tổng 256 message tạo backlog. Payload ít lặp hơn một chuỗi `"AAAA..."` nên không phụ thuộc các hiệu ứng nén dễ gây hiểu nhầm. `SHA-256` ở đây phục vụ **kiểm chứng toàn vẹn của bài lab**, không thay thế checksum/journal và không phải phương pháp xác thực nguồn message.
+**Why use `BytesMessage` and pseudo-random payloads?** Each 8KiB message is not individually huge; 256 messages create the backlog. Low-repetition payloads avoid misleading compression effects. `SHA-256` here provides **lab integrity verification**, not a substitute for journal checksums or message origin authentication.
 
-**Vì sao commit từng 32 message?** Để bảo đảm mỗi batch đã được transaction producer commit trước khi đánh giá store, và consumer ACK theo batch đã validate. Trong một session transacted, `send()` trước `commit()` chưa đủ để kết luận message đã được chấp nhận bền vững.
+**Why commit every 32 messages?** To ensure each batch is committed by the producer transaction before evaluating the store, and consumers ACK per validated batch. Inside a transacted session, calling `send()` before `commit()` is insufficient to claim the message was durably accepted.
 
-**Lưu ý về lỗi giữa các batch:** Nếu `drain` thất bại sau một vài commit, các batch đã commit sẽ không còn trong queue, còn batch hiện hành được rollback. Không chạy lại `drain` với kỳ vọng đủ 256 message trên cùng run; tạo queue lab sạch hoặc xây logic resume riêng. Đây là probe có chủ đích, không phải một reprocessing application.
+**Note on mid-batch failures:** If `drain` fails after several commits, committed batches are gone from the queue while the current batch rolls back. Do not re-run `drain` expecting all 256 messages on the same run; recreate a clean lab queue or build custom resume logic. This is a targeted probe, not a reprocessing application.
 
-### 7.3. Quy trình chạy và quan sát
+### 7.3. Execution and observation procedure
 
-| Bước | Hành động | Kết quả cần thấy |
+| Step | Action | Expected observation |
 | --- | --- | --- |
-| 1 | Khởi động broker lab có cấu hình phần 5; kiểm tra queue trống | Address `lab.paging.orders` ở trạng thái bình thường, không có backlog |
-| 2 | Chạy `ArtemisPagingProbe seed test001` | Các dòng `SEND COMMIT` đến `256` và `SEED PASS` |
-| 3 | Chưa mở consumer; xem Artemis Console/JMX/management | `isPaging` hoặc trạng thái paging true; số page/page store tăng |
-| 4 | Kiểm tra `paging-directory` **chỉ đọc** | Có các page files đang được broker quản lý |
-| 5 | **Dừng broker sạch rồi khởi động lại** với cùng data volume | Queue vẫn có message persistent; paging/cursor phục hồi |
-| 6 | Chạy `ArtemisPagingProbe drain test001` | `ACK COMMIT` đến `256`, `DRAIN PASS` |
-| 7 | Quan sát broker sau khi consumer hoàn tất | Queue pending giảm về 0, page files dần đủ điều kiện cleanup, paging kết thúc khi điều kiện thỏa |
+| 1 | Start lab broker with section 5 config; check queue is empty | Address `lab.paging.orders` in normal state, no backlog |
+| 2 | Run `ArtemisPagingProbe seed test001` | `SEND COMMIT` lines up to `256` and `SEED PASS` |
+| 3 | Do not start consumer; inspect Artemis Console/JMX/management | `isPaging` or paging state true; page count / page store increases |
+| 4 | Inspect `paging-directory` **read-only** | Page files managed by the broker are present |
+| 5 | **Cleanly stop and restart the broker** with the same data volume | Queue still holds persistent messages; paging/cursors recover |
+| 6 | Run `ArtemisPagingProbe drain test001` | `ACK COMMIT` up to `256`, `DRAIN PASS` |
+| 7 | Observe broker after consumer finishes | Queue pending drops to 0, page files gradually become eligible for cleanup, paging ends when conditions are met |
 
-`test001` chỉ là ví dụ **runId**; phải dùng **cùng runId** cho `seed` và `drain`. Cú pháp chạy Java main thực tế phụ thuộc Maven/IDE của dự án; ở đây các đối số đưa vào `main` là phần cần kiểm chứng. Không chạy với queue đang có message sản xuất.
+`test001` is just an example **`runId`**; you must use the **same `runId`** for `seed` and `drain`. Actual Java main execution syntax depends on your Maven/IDE setup; the arguments passed to `main` are what matter here. Do not run against a queue containing production messages.
 
-Để kiểm thử **crash** chứ không phải restart sạch, lặp lại trên queue lab được tạo mới; sau seed/commit, dừng **process broker không graceful** trong môi trường cô lập rồi khởi động lại bằng đúng data volume. Xác minh đủ business IDs/checksums thay vì chỉ nhìn queue depth.
+To test a **crash** rather than a clean restart, repeat on a freshly created lab queue; after seeding/committing, perform a **non-graceful kill of the broker process** in an isolated environment and restart with the exact same data volume. Verify all business IDs and checksums rather than looking only at queue depth.
 
-**Tiêu chí thực chất:** số message còn trong queue sau restart đúng như số đã commit, dữ liệu đọc lại có checksum đúng và sau ACK/commit broker có thể giải phóng page store. Không tự xoá `.page` để làm bài test “PASS”.
+**Substantive pass criteria:** the message count remaining in the queue after restart matches the committed count, read-back data passes checksum validation, and after ACK/commit the broker can release the page store. Never manually delete `.page` files to make the test "PASS".
 
-## 8. Quan sát paging chính xác trên broker
+## 8. Observing paging accurately on the broker
 
-### 8.1. Metric nào cần nhìn?
+### 8.1. Which metrics to inspect?
 
-Artemis Console, JMX và management API có thông tin về address/queue/paging. Tên metric/operation cụ thể phụ thuộc phiên bản; nên đối chiếu phiên bản đang chạy. Những nhóm số liệu cần ghi:
+Artemis Console, JMX, and the management API expose address/queue/paging information. Exact metric/operation names depend on version; check against your running release. Metric groups to record:
 
-| Nhóm | Chỉ số | Dùng để kiểm chứng |
+| Group | Metrics | Used to verify |
 | --- | --- | --- |
-| Address | Paging đang hoạt động hay không (`isPaging` hoặc chỉ số tương đương) | `PAGE` đã được kích hoạt thực sự |
-| Address/page store | Số page, dung lượng paging, tốc độ ghi/đọc pages | Backlog đã chuyển sang disk chưa |
-| Address memory | Address size, giới hạn `max-size-bytes`, global memory usage | Vì sao đạt ngưỡng |
-| Queue | Message count, delivering count, messages added/acknowledged | Backlog và tốc độ drain |
-| Disk | Free space, sử dụng filesystem, I/O wait, disk latency | PAGE có đe dọa làm đầy disk không |
-| Consumer | Consumer count, rate xử lý, commit/rollback | Vì sao page file chậm được thu hồi |
+| Address | Whether paging is active (`isPaging` or equivalent) | `PAGE` actually triggered |
+| Address/page store | Number of pages, paging size, page read/write rate | Whether backlog moved to disk |
+| Address memory | Address size, `max-size-bytes` limit, global memory usage | Why threshold was reached |
+| Queue | Message count, delivering count, messages added/acknowledged | Backlog and drain speed |
+| Disk | Free space, filesystem usage, I/O wait, disk latency | Whether PAGE threatens to fill disk |
+| Consumer | Consumer count, processing rate, commits/rollbacks | Why page files are slow to reclaim |
 
-**Không dùng duy nhất kích thước thư mục paging để kết luận queue đã có bao nhiêu message.** Một page có metadata/record overhead, một address có thể có nhiều queue, các page đã ACK có thể chờ cleanup, và backlog có thể nằm ở cả vị trí chưa paged lẫn page files.
+**Never use paging directory size alone to conclude how many messages are in a queue.** Pages have metadata/record overhead, an address can serve multiple queues, ACKed pages may still await cleanup, and backlogs can span both unpaged memory/journal and page files.
 
-### 8.2. Quan sát file như thế nào?
+### 8.2. How to inspect files?
 
-Có thể kiểm tra **chỉ đọc** các file mà broker tạo trong `paging-directory` khi lab đang chạy. File page thường mang định dạng nhị phân/nội bộ và tên tùy phiên bản. Không dùng `cat`/text editor để giải mã body; không sửa timestamp/rename file vì broker đang giữ cursor tới chúng.
+You may inspect **read-only** the files the broker creates in `paging-directory` while the lab is running. Page files use internal binary formats and version-dependent names. Never use `cat` or a text editor to decode bodies; never modify timestamps or rename files because the broker holds cursors pointing to them.
 
-**Một số tình huống quan sát hay gặp:**
+**Commonly observed situations:**
 
-- Page file đang tăng khi consumer tắt: producer đang tạo backlog; bình thường với PAGE.
-- Producer dừng nhưng page file chưa giảm: chưa có ACK, page chưa đủ điều kiện cleanup.
-- Consumer chạy lại nhưng file vẫn còn: còn queue/subscription tham chiếu tới page, hoặc cleanup chưa diễn ra; cần xem queue metrics.
-- Disk tăng nhưng page store không tăng: có thể journal, large-message files, log hoặc DLQ; cần đo từng thư mục.
-- Sau restart số page khác trước: broker có thể phục hồi/cleanup metadata; quan trọng là **message committed còn đủ**, không phải số file giống hệt.
+- Page files grow while consumer is off: producer is building backlog; normal under PAGE.
+- Producer stops yet page files do not shrink: no ACKs yet, pages not yet eligible for cleanup.
+- Consumer resumes yet files remain: another queue/subscription still references the pages, or cleanup has not run yet; inspect queue metrics.
+- Disk grows while page store stays flat: may be journal, large-message files, logs, or DLQ; measure each directory separately.
+- Page count differs after restart: broker may recover/clean metadata; what matters is **all committed messages remain**, not an identical file count.
 
-### 8.3. Bằng chứng paging khác bằng chứng persistence
+### 8.3. Paging proof vs. persistence proof
 
-Hai phép kiểm chứng phải tách:
+Keep these two verifications separate:
 
-1. **Paging proof:** trước khi drain, broker thực sự báo paging và có các page file.
-2. **Durability proof:** sau restart, consumer nhận đủ persistent message đã commit.
+1. **Paging proof:** before draining, the broker explicitly reports paging and page files exist.
+2. **Durability proof:** after restart, consumers receive all committed persistent messages.
 
-Chỉ thấy message sau restart **không chứng minh paging** — một queue nhỏ có thể sống qua restart nhờ journal mà chưa từng page. Ngược lại chỉ thấy nhiều `.page` **không chứng minh transaction đã commit**.
+Seeing messages after a restart **does not prove paging**—a small queue can survive restart via the journal without ever paging. Conversely, seeing many `.page` files **does not prove transactions were committed**.
 
-## 9. Bài toán chậm tiêu thụ và tốc độ tăng disk
+## 9. Slow consumption and disk growth math
 
-Đặt:
+Let:
 
-- \(\lambda\): tốc độ producer đưa message vào address, đơn vị message/giây.
-- \(\mu\): tốc độ consumer ACK có hiệu lực, đơn vị message/giây.
-- \(s\): kích thước bình quân một message đã lưu, tính cả overhead ước lượng.
-- \(t\): thời gian mất cân bằng, tính bằng giây.
+- \(\lambda\): producer message ingress rate into the address, in messages/second.
+- \(\mu\): valid consumer ACK rate, in messages/second.
+- \(s\): average stored message size, including estimated overhead.
+- \(t\): duration of imbalance, in seconds.
 
-Khi \(\lambda > \mu\), backlog tăng gần đúng:
+When \(\lambda > \mu\), backlog grows approximately as:
 
 \[
 \Delta N \approx (\lambda - \mu)\,t
 \]
 
-Dung lượng bổ sung cần dùng ước tính:
+Estimated additional disk capacity needed:
 
 \[
 \Delta D \approx (\lambda - \mu)\,s\,t
 \]
 
-Ví dụ producer đưa **600 message/giây**, consumer chỉ ACK được **400 message/giây**, kích thước lưu bình quân khoảng **4KiB/message**. Backlog tăng 200 message/giây, tương đương khoảng **800KiB/giây**, xấp xỉ **2,75GiB mỗi giờ** nếu kéo dài, chưa gồm overhead store, journal, metadata và filesystem.
+For example, producers send **600 messages/sec**, consumers ACK only **400 messages/sec**, and average stored size is about **4KiB/message**. Backlog grows by 200 messages/sec, or roughly **800KiB/sec**, around **2.75GiB per hour** if sustained—excluding store, journal, metadata, and filesystem overhead.
 
-**PAGE không làm \(\mu\) tăng.** Nó giúp broker chịu backlog lớn hơn RAM với điều kiện còn disk, nhưng chỉ **tăng năng lực xử lý, giảm ingress hoặc rút ngắn outage** mới khiến backlog thực sự giảm.
+**PAGE does not increase \(\mu\).** It lets the broker tolerate backlogs larger than RAM provided disk remains available, but only **increasing processing capacity, reducing ingress, or shortening outages** actually shrinks the backlog.
 
-### 9.1. Vì sao paging có thể làm throughput giảm?
+### 9.1. Why can paging reduce throughput?
 
-- Việc **ghi page** cạnh tranh I/O với journal/ACK/transaction.
-- Consumer phải **đọc page**, phát sinh disk read và quản lý cursor.
-- Cache/page prefetch có giới hạn; consumer đọc theo nhịp khác với producer ghi.
-- Các durable subscription chậm giữ page lâu, tăng disk footprint và công việc cleanup.
-- Disk latency cao làm tăng p99 send/commit/receive dù CPU còn rảnh.
+- **Writing pages** competes for I/O with journal/ACK/transaction writes.
+- Consumers must **read pages**, incurring disk reads and cursor management.
+- Page caches/prefetch are bounded; consumer read patterns differ from producer write bursts.
+- Slow durable subscriptions retain old pages longer, inflating disk footprint and cleanup work.
+- High disk latency raises p99 send/commit/receive latency even when CPU is idle.
 
-Khi benchmark, so sánh cùng workload và cùng disk: message size, durable flag, consumer count, journal sync, filesystem, page size và tốc độ producer. Không đánh giá tối ưu paging chỉ bằng một con số messages/sec trong lab RAM trống.
+When benchmarking, compare the same workload on the same disk: message size, durable flag, consumer count, journal sync, filesystem, page size, and producer rate. Do not evaluate paging performance from a single messages/sec number in an empty-RAM lab.
 
-## 10. Tuning để paging không biến thành sự cố disk
+## 10. Tuning so paging does not become a disk outage
 
-### 10.1. Chọn `max-size-bytes`
+### 10.1. Choosing `max-size-bytes`
 
-Đây là **memory threshold** của address, không phải “backlog được phép tối đa”. Khi đặt:
+This is the address's **memory threshold**, not "maximum allowed backlog". Setting it:
 
-- Quá thấp: address bắt đầu paging thường xuyên, phát sinh I/O ngay cả khi traffic chỉ burst nhỏ.
-- Quá cao: backlog chiếm nhiều RAM, gây áp lực GC/heap/native memory, làm ảnh hưởng các address khác.
-- Nhiều address có giới hạn riêng nhưng vẫn chia sẻ **global memory budget** của broker.
+- Too low: the address enters paging frequently, causing disk I/O even on small traffic bursts.
+- Too high: backlog consumes too much RAM, stressing GC/heap/native memory and impacting other addresses.
+- Multiple addresses have individual limits while still sharing the broker's **global memory budget**.
 
-Nên dựa vào **message size distribution**, peak burst, số queue trên address, consumer rate và giới hạn toàn cục. Với production, bắt đầu từ số liệu thay vì copy `128KiB` của lab.
+Base it on **message size distribution**, peak bursts, number of queues on the address, consumer rate, and global limits. In production, start from measurements rather than copying the lab's `128KiB`.
 
-### 10.2. Chọn `page-size-bytes`
+### 10.2. Choosing `page-size-bytes`
 
-- Page nhỏ có thể làm tăng số file/metadata và tần suất thao tác quản lý.
-- Page lớn có thể tăng lượng dữ liệu lưu trong một đơn vị cleanup, khiến các message chậm ACK giữ nhiều disk và phát sinh I/O theo lô.
-- Page size là **target**; message lớn và record boundary có thể khiến file thực tế không đúng bằng target.
+- Smaller pages can increase file/metadata counts and management overhead.
+- Larger pages increase the amount of data per cleanup unit, letting slow-ACK messages retain more disk space and causing batched I/O.
+- Page size is a **target**; large messages and record boundaries can make actual files differ from the target.
 
-Thử nhiều mức trong môi trường tải tương đương, đo p95/p99 consumer latency, file count, disk I/O và thời gian thu hồi pages. Không giảm page size đến cực nhỏ chỉ để thấy nhiều file trong lab.
+Test multiple settings under representative load, measuring p95/p99 consumer latency, file counts, disk I/O, and page reclamation times. Do not shrink page size to tiny values just to see many files in the lab.
 
-### 10.3. Dung lượng paging là ngân sách có giới hạn
+### 10.3. Paging space is a finite budget
 
-Trong môi trường thật phải có:
+Production requires:
 
-- Disk/volume độc lập hoặc đủ IOPS và dung lượng cho **paging + journal + bindings + large messages + logs**.
-- Alert theo free space, tốc độ tăng backlog và **time to full**.
-- Chính sách address/page limit phù hợp **phiên bản Artemis**, nếu có sử dụng.
-- Runbook điều tiết producer, pause listener lỗi, mở rộng consumer hoặc giảm ingress.
-- Backup/snapshot/HA ở mức hệ thống, không dựa vào một thư mục page độc lập.
+- Dedicated or sufficiently provisioned disks/volumes with IOPS and capacity for **paging + journal + bindings + large messages + logs**.
+- Alerts on free space, backlog growth rate, and **time to full**.
+- Address/page limit policies appropriate for your **Artemis version**, if used.
+- Runbooks to throttle producers, pause failing listeners, scale consumers, or shed ingress.
+- System-level backups/snapshots/HA, never relying on an isolated page directory.
 
-**Cảnh báo:** Tính năng giới hạn dung lượng trang như `page-limit-bytes`, `page-limit-messages` hoặc chính sách khi page store đầy có thể khác nhau theo release. Chỉ bật các thuộc tính cụ thể sau khi đối chiếu schema/tài liệu **đúng phiên bản** và thử hành vi với client đang dùng; đừng giả định `max-size-bytes` là một disk quota.
+**Warning:** Page-space cap features such as `page-limit-bytes`, `page-limit-messages`, or page-store-full policies vary across releases. Enable specific attributes only after checking **exact-version** schema/docs and testing behavior with your clients; never assume `max-size-bytes` is a disk quota.
 
-### 10.4. Đừng dùng cleanup thủ công để “giải phóng nhanh”
+### 10.4. Never use manual cleanup as a "quick free"
 
-Nếu disk sắp đầy:
+If disk is nearly full:
 
-**Sai:** dừng một consumer và xóa bớt các file `.page` theo ngày/size; việc này phá cấu trúc tham chiếu/cursor và làm mất message.
+**Wrong:** stop a consumer and delete older/larger `.page` files; this corrupts cursor/reference structures and loses messages.
 
-**Đúng:** xác định queue/subscription giữ backlog, đo tuổi message và tốc độ ACK; khôi phục consumer, xử lý poison/DLQ đúng cách, mở rộng storage hoặc tạm giảm tốc độ producer. Nếu cần xóa message theo chính sách nghiệp vụ, dùng **broker management operation hợp lệ** với sự phê duyệt, chấp nhận tác động dữ liệu và ghi nhận audit.
+**Right:** identify the queue/subscription holding the backlog, check message age and ACK rate; restore consumers, handle poison/DLQ properly, expand storage, or temporarily throttle producers. If messages must be removed per business policy, use **authorized broker management operations** with approval, accepting data impact and recording an audit trail.
 
-## 11. Một subscription MULTICAST chậm giữ pages như thế nào?
+## 11. How does one slow MULTICAST subscription retain pages?
 
-Giả sử address `sales.events` có hai durable subscription:
+Suppose address `sales.events` has two durable subscriptions:
 
 ```text
 sales.events (MULTICAST)
   |
-  +-- queue Audit.Q        -> consumer rất nhanh
+  +-- queue Audit.Q        -> very fast consumer
   |
-  +-- queue Reporting.Q    -> consumer offline 6 giờ
+  +-- queue Reporting.Q    -> consumer offline for 6 hours
 ```
 
-Sau khi address paging:
+Once the address pages:
 
-- Audit có thể ACK phần lớn event.
-- Reporting vẫn còn pending trên cùng page store của address.
-- Broker chưa thể thu hồi những page còn record mà Reporting cần.
-- Disk usage tiếp tục tăng nếu producer còn gửi.
+- Audit may ACK most events.
+- Reporting still has pending records on the same address page store.
+- The broker cannot reclaim pages that still hold records needed by Reporting.
+- Disk usage keeps climbing while producers keep sending.
 
-**Không kết luận “Audit không ACK” chỉ vì page chưa xóa.** Cần xem **mọi queue** liên quan tới address, trong đó có durable subscription không còn consumer hiện hành.
+**Do not conclude "Audit isn't ACKing" just because pages are not deleted.** Inspect **every queue** attached to the address, including durable subscriptions with no active consumers.
 
-Nếu thực tế không còn cần subscription cũ, phải có quy trình unsubscribe/delete queue đúng quyền và retention, không xóa thẳng file. Xóa durable subscription có thể làm mất backlog chưa xử lý; quyết định này là thay đổi nghiệp vụ, không đơn thuần là “dọn disk”.
+If an old subscription is genuinely no longer needed, use a proper authorized unsubscribe/queue-delete procedure respecting retention—never delete files directly. Deleting a durable subscription can drop unprocessed backlog; that is a business decision, not merely "disk cleanup."
 
-## 12. Paging và độ tin cậy khi crash/failover
+## 12. Paging and reliability during crash/failover
 
-### 12.1. Khi broker bị kill giữa quá trình ghi page
+### 12.1. When the broker is killed mid-page-write
 
-Với durable message đã được commit và store nằm trên disk đáng tin cậy, Artemis khôi phục dữ liệu cần thiết từ persistence state của broker, bao gồm page store và các cursor/ACK metadata liên quan. Nhưng **không có bất kỳ lời hứa exactly-once end-to-end chỉ từ việc bật PAGE**.
+For committed durable messages on reliable disks, Artemis recovers required data from broker persistence state, including the page store and related cursor/ACK metadata. However, **enabling PAGE makes no end-to-end exactly-once promise**.
 
-Các cửa sổ lỗi cần kiểm tra riêng:
+Failure windows to test separately:
 
-1. Producer gửi nhưng chưa nhận phản hồi commit: kết quả **có thể không xác định**, cần event ID/idempotency.
-2. Consumer đã xử lý DB nhưng JMS commit chưa được broker xác nhận: message có thể redeliver.
-3. Consumer rollback khi message nằm trong page store: message vẫn cần được retry/định tuyến theo redelivery policy, không bị xóa chỉ vì đã được đọc vào memory.
-4. Broker khởi động lại với **thiếu paging directory** hoặc thiếu journal/bindings: không thể coi store là nhất quán.
-5. Disk lỗi toàn bộ: paging đơn node không tạo bản sao; cần HA/backup/replay nguồn theo SLA.
+1. Producer sent but did not receive commit reply: outcome **may be indeterminate**, requiring event IDs/idempotency.
+2. Consumer updated DB but JMS commit was not confirmed by broker: message may redeliver.
+3. Consumer rolls back while message sits in the page store: message must still retry/route per redelivery policy, never dropped merely because it was read into memory.
+4. Broker restarts **missing the paging directory** or missing journal/bindings: store cannot be treated as consistent.
+5. Total disk failure: single-node paging creates no replica; requires HA/backups/source replay per SLA.
 
-### 12.2. Mô hình file system đúng
+### 12.2. Proper filesystem layout
 
 ```text
 data/
-├── journal/          # Journal và trạng thái persistence
+├── journal/          # Journal and persistence state
 ├── bindings/         # Bindings/metadata
 ├── paging/           # Address paging stores, page files
-└── largemessages/    # Large-message bodies (nếu sử dụng)
+└── largemessages/    # Large-message bodies (if used)
 ```
 
-Tên và vị trí thư mục có thể thay đổi theo cấu hình phiên bản/container. Khi cần snapshot/restore, chọn phương pháp **nhất quán** (dừng broker sạch hoặc snapshot filesystem phù hợp) cho toàn bộ vùng dữ liệu liên quan. Không backup riêng `paging/` rồi kỳ vọng broker có thể tái dựng đầy đủ queue và transaction state.
+Directory names and locations may vary by version/container configuration. When taking snapshots or restoring, choose a **consistent** method (clean broker shutdown or coordinated filesystem snapshot) across all involved data regions. Never back up `paging/` alone and expect the broker to rebuild full queue and transaction state.
 
-## 13. Lỗi thường gặp trong triển khai
+## 13. Common deployment mistakes
 
-| Dấu hiệu | Chẩn đoán ưu tiên | Hành động hợp lý |
+| Symptom | Priority diagnosis | Appropriate action |
 | --- | --- | --- |
-| Không thấy paging dù queue có nhiều message | Effective `address-setting`, `max-size-bytes`, global memory, page policy, dữ liệu thực nằm ở đâu | Xác minh broker metrics, đừng chỉ nhìn số message |
-| Thấy paging nhưng không có page file ở path dự kiến | `paging-directory` thực tế/volume của container, quyền truy cập, broker instance | Xác minh runtime path |
-| Queue count về 0 nhưng disk chưa giảm | Page còn queue reference khác, cleanup chưa hoàn tất, journal/large-message đang dùng disk | Xem mọi queue/subscription và các thư mục khác |
-| Page files tăng không ngừng | \(\lambda > \mu\), consumer offline/chậm, poison/retry | Phân tích backlog growth, khôi phục/scale consumer hoặc giảm ingress |
-| Producer chậm sau khi paging | Disk I/O, fsync, paging writes, global limits | Đo latency/IOPS, không chỉ tăng `max-size-bytes` |
-| Producer gửi lỗi khi disk đầy | Disk limit/failure, page store limit hoặc policy tương ứng | Alert, giảm ingress, mở rộng storage; không xóa page bằng tay |
-| Message nhận lại sau crash | ACK/transaction không chắc chắn | Idempotency, kiểm tra DB/JMS commit |
-| Mất message sau khi chỉ mount `paging/` | Thiếu journal/bindings/large messages hoặc persistence policy sai | Restore từ backup nhất quán; sửa volume mapping |
-| Một durable subscriber đã tắt giữ disk lâu | Page cursor của subscription chưa ACK | Xác minh ownership, retention, xử lý backlog/huỷ subscription theo runbook |
+| No paging despite many messages in queue | Effective `address-setting`, `max-size-bytes`, global memory, page policy, where data actually sits | Verify broker metrics, do not look only at message counts |
+| Paging active yet no page files in expected path | Actual runtime `paging-directory`/container volume, permissions, broker instance | Verify runtime paths |
+| Queue count drops to 0 yet disk stays full | Pages still referenced by another queue, cleanup pending, or journal/large messages using disk | Inspect all queues/subscriptions and other directories |
+| Page files grow endlessly | \(\lambda > \mu\), offline/slow consumer, poison/retries | Analyze backlog growth, restore/scale consumers, or throttle ingress |
+| Producers slow down after paging starts | Disk I/O, fsync, paging writes, global limits | Measure latency/IOPS, do not just raise `max-size-bytes` |
+| Producer send fails when disk fills | Disk limit/failure, page store limit, or matching policy | Alert, reduce ingress, expand storage; never delete pages manually |
+| Duplicate messages received after crash | Uncertain ACK/transaction state | Idempotency, verify DB/JMS commits |
+| Lost messages after mounting only `paging/` | Missing journal/bindings/large messages or wrong persistence policy | Restore from consistent backup; fix volume mappings |
+| One stopped durable subscriber holds disk long-term | Subscription page cursor un-ACKed | Verify ownership, retention, drain/unsubscribe per runbook |
 
-### 13.1. Những nhận định sai cần sửa
+### 13.1. Misconceptions to correct
 
-**“Paging bắt đầu khi disk đầy.”** Sai. PAGE thường được kích hoạt do **giới hạn bộ nhớ của address**. Disk đầy là sự cố có thể xuất hiện **sau** khi backlog paged tăng dài hạn.
+**"Paging starts when the disk is full."** False. PAGE is triggered by **address memory limits**. Disk full is an incident that can occur **later** if paged backlogs grow long-term.
 
-**“`page-size-bytes` là ngưỡng RAM cho queue.”** Sai. Nó xác định target kích thước file page; ngưỡng address thường là `max-size-bytes`.
+**"`page-size-bytes` is the RAM threshold for the queue."** False. It sets the target page file size; the address threshold is typically `max-size-bytes`.
 
-**“Artemis paging chính là KahaDB journal.”** Sai. Artemis có paging store và journal riêng; KahaDB là persistence adapter của **ActiveMQ Classic**.
+**"Artemis paging is just the KahaDB journal."** False. Artemis has its own paging store and journal; KahaDB is **ActiveMQ Classic's** persistence adapter.
 
-**“Bật PAGE đảm bảo mất điện không mất message.”** Sai. Độ bền phụ thuộc durable flag, JMS commit, broker persistence, disk sync và miền lỗi.
+**"Enabling PAGE guarantees zero message loss on power outage."** False. Durability depends on durable flags, JMS commits, broker persistence, disk sync, and failure domains.
 
-**“ACK xong một message là broker xóa ngay page file chứa message đó.”** Sai. File chỉ được thu hồi khi toàn bộ reference cần thiết được giải phóng.
+**"Once a message is ACKed, the broker immediately deletes the page file containing it."** False. Files are reclaimed only when all required references are released.
 
-**“Tăng `max-size-bytes` sẽ giải quyết backlog không ngừng tăng.”** Sai. Tăng ngưỡng chỉ trì hoãn thời điểm paging, không đổi chênh lệch \(\lambda - \mu\).
+**"Increasing `max-size-bytes` fixes an endlessly growing backlog."** False. Raising the threshold only delays when paging begins; it does not change \(\lambda - \mu\).
 
-**“Đã thấy message sau restart thì chắc chắn có paging.”** Sai. Phải quan sát trạng thái paging/page files **trước restart hoặc trong quá trình test**.
+**"Seeing messages after a restart proves paging worked."** False. You must observe paging status/page files **before restart or during the test**.
 
-## 14. Ma trận kiểm thử chấp nhận
+## 14. Acceptance test matrix
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expected outcome |
 | --- | --- | --- |
-| P1 — Trigger | Producer gửi 256 × 8KiB vào queue trống, không có consumer | Address bật paging và page files xuất hiện |
-| P2 — Persistence | Seed persistent rồi stop/start broker cùng data volume | Vẫn nhận đủ message đã commit |
-| P3 — Integrity | `drain` kiểm tra `sequence`, `runId`, SHA-256 | Không thiếu/trùng/sai payload |
-| P4 — Cleanup | ACK hết rồi đợi broker cleanup hợp lệ | Pending về 0, page store đủ điều kiện thu hồi |
-| P5 — Slow consumer | Producer tiếp tục, consumer chạy chậm | Page growth tăng, latency/IOPS tăng có thể đo |
-| P6 — Multicast lag | Hai subscription, một subscription offline | Page còn được giữ cho queue đang pending |
-| P7 — BLOCK thay PAGE (lab khác) | Cấu hình `BLOCK`, producer vẫn gửi | Quan sát backpressure/thời gian `send/commit` |
-| P8 — Disk pressure (lab cô lập) | Giới hạn dung lượng thử nghiệm, không phá volume production | Cảnh báo và hành vi lỗi/backpressure theo cấu hình |
-| P9 — Crash | Kill process broker trong lab sau commit | Persistent message đủ điều kiện phục hồi; ACK/transaction kiểm tra riêng |
-| P10 — Version/upgrade | Restart với bản client/broker được hỗ trợ | Paging/management metrics và routing đúng theo release |
+| P1 — Trigger | Producer sends 256 × 8KiB into empty queue, no consumer | Address enters paging and page files appear |
+| P2 — Persistence | Seed persistent then stop/start broker on same data volume | All committed messages remain receivable |
+| P3 — Integrity | `drain` verifies `sequence`, `runId`, SHA-256 | Zero missing/duplicate/corrupt payloads |
+| P4 — Cleanup | ACK all and wait for valid broker cleanup | Pending reaches 0, page store becomes eligible for reclamation |
+| P5 — Slow consumer | Producer continues, consumer runs slowly | Measurable page growth and latency/IOPS rise |
+| P6 — Multicast lag | Two subscriptions, one offline | Pages are retained for the pending queue |
+| P7 — BLOCK instead of PAGE (separate lab) | Configure `BLOCK`, producer keeps sending | Observe backpressure / `send/commit` latency |
+| P8 — Disk pressure (isolated lab) | Cap test volume capacity, never break prod volumes | Alerts and error/backpressure behavior per config |
+| P9 — Crash | Kill broker process in lab after commit | Persistent messages eligible for recovery; test ACK/tx separately |
+| P10 — Version/upgrade | Restart with supported client/broker versions | Paging/management metrics and routing behave per release |
 
-**PASS của P1 không được đánh giá chỉ bằng số file**: cần broker report paging thực sự; PASS của P2/P3 phải dựa vào **business IDs và payload validation**, không chỉ queue-count. P8 tuyệt đối không chạy trên volume dùng chung hoặc production.
+**P1 PASS must not be judged by file count alone**: the broker must actively report paging; P2/P3 PASS must rely on **business IDs and payload validation**, not queue counts alone. Never run P8 on shared or production volumes.
 
-## 15. Checklist cấu hình production
+## 15. Production configuration checklist
 
-- [ ] Xác định address nào có nguy cơ backlog, không nhầm address với queue.
-- [ ] Đã đo throughput producer/consumer và phân bố message size theo address.
-- [ ] Đặt `address-full-policy` có chủ đích; hiểu rõ `PAGE` khác `BLOCK`/`FAIL`/`DROP`.
-- [ ] Đặt `max-size-bytes` phù hợp memory budget của broker, `global-max-size` và tải thực tế.
-- [ ] `page-size-bytes` được chọn dựa trên số file, I/O và cleanup, không dựa vào RAM threshold.
-- [ ] `paging-directory` nằm trên volume có đủ dung lượng/IOPS và được backup/HA cùng store liên quan.
-- [ ] Có cảnh báo theo free disk, page growth, address paging, queue backlog và consumer lag.
-- [ ] Đã kiểm tra trường hợp **durable subscription MULTICAST chậm** giữ pages.
-- [ ] Không xóa/rename `.page` hay journal/bindings để “dọn backlog”.
-- [ ] Consumer có transaction/ACK/idempotency; paging không thay thế redelivery/DLQ.
-- [ ] Kiểm thử seed → paging → restart → drain → cleanup bằng đúng client/broker/version.
-- [ ] Nếu dùng per-page disk limit mới của Artemis, đối chiếu schema/version và kiểm thử phản ứng khi đầy.
-- [ ] Có runbook giảm ingress, scale consumer, xử lý poison và bổ sung disk khi backlog tăng liên tục.
+- [ ] Identify which addresses face backlog risk; do not confuse addresses with queues.
+- [ ] Measure producer/consumer throughput and message size distributions per address.
+- [ ] Set `address-full-policy` deliberately; understand `PAGE` vs. `BLOCK`/`FAIL`/`DROP`.
+- [ ] Size `max-size-bytes` to fit broker memory budget, `global-max-size`, and real load.
+- [ ] Choose `page-size-bytes` based on file count, I/O, and cleanup, not RAM thresholds.
+- [ ] Place `paging-directory` on a volume with sufficient space/IOPS and back it up / replicate via HA alongside related stores.
+- [ ] Alert on free disk, page growth, address paging, queue backlog, and consumer lag.
+- [ ] Account for **slow MULTICAST durable subscriptions** retaining pages.
+- [ ] Never delete/rename `.page`, journal, or bindings files to "clear backlog".
+- [ ] Consumers implement transactions/ACKs/idempotency; paging does not replace redelivery/DLQ.
+- [ ] Test seed → paging → restart → drain → cleanup with exact client/broker versions.
+- [ ] If using newer Artemis per-page disk limits, verify schema/version docs and test full behavior.
+- [ ] Maintain runbooks to throttle ingress, scale consumers, handle poison messages, and expand disk under sustained backlog growth.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao paging được kích hoạt bởi áp lực **memory/address** chứ không phải đợi disk đầy?
-2. `max-size-bytes` và `page-size-bytes` khác nhau ở đâu? Đơn vị áp dụng của từng giá trị?
-3. Khi address có hai subscription queue, tại sao một subscriber đã ACK hết vẫn có thể chưa xóa được page file?
-4. Paging có tự biến một `NON_PERSISTENT` message thành durable sau restart không?
-5. Cùng queue có 10.000 message, cách nào chứng minh chắc chắn broker **đang paging**?
-6. Vì sao một message lớn đơn lẻ không có nghĩa address phải chuyển sang paging?
-7. Khi producer tốc độ 600/s nhưng consumer chỉ ACK 400/s, tại sao tăng memory threshold chỉ trì hoãn disk usage?
-8. Nếu chỉ backup `paging/` rồi restore lên broker mới, vì sao không thể cam kết queue/ACK/transaction nhất quán?
-9. `BLOCK` khác `PAGE` về tác động tới producer thế nào?
-10. Bài lab chứng minh những điều gì bằng `seed` và `drain` qua broker restart?
+1. Why is paging triggered by **memory/address** pressure rather than waiting for the disk to fill?
+2. How do `max-size-bytes` and `page-size-bytes` differ? What unit does each apply to?
+3. When an address has two subscription queues, why might page files still not be deleted after one subscriber ACKs everything?
+4. Does paging automatically turn a `NON_PERSISTENT` message into a durable message across restarts?
+5. With 10,000 messages in a queue, how do you prove conclusively that the broker **is paging**?
+6. Why does a single huge message not necessarily mean the address entered paging?
+7. When producers send at 600/s while consumers ACK at 400/s, why does raising the memory threshold only delay disk usage?
+8. If you back up only `paging/` and restore onto a new broker, why can you not guarantee consistent queue/ACK/transaction state?
+9. How does `BLOCK` differ from `PAGE` in its impact on producers?
+10. What does the lab prove with `seed` and `drain` across a broker restart?
 
-**Gợi ý:** (1) address memory budget; (2) ngưỡng memory của address so với target mỗi page file; (3) queue khác còn cursor/reference; (4) không; (5) dùng broker management + page store; (6) large-message mechanism là vấn đề khác; (7) \(\lambda>\mu\) không đổi; (8) thiếu journal/bindings/metadata; (9) backpressure so với ghi ra page store; (10) paging được kích hoạt, message persistent đã commit sống qua restart, payload và ACK được kiểm chứng.
+**Hints:** (1) address memory budget; (2) address memory threshold vs. target per page file; (3) the other queue still holds a cursor/reference; (4) no; (5) check broker management + page store; (6) the large-message mechanism is a separate concern; (7) \(\lambda > \mu\) remains unchanged; (8) missing journal/bindings/metadata; (9) backpressure vs. writing to page store; (10) paging triggered, committed persistent messages survived restart, payloads and ACKs verified.
 
-## 17. Tài liệu đối chiếu
+## 17. References
 
-- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): `max-size-bytes`, `address-full-policy`, `page-size-bytes`, page cursors và vòng đời page store.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, queue, ANYCAST/MULTICAST và routing.
-- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, bindings, large messages và sự khác biệt với paging.
-- [Apache ActiveMQ Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): xử lý một message lớn, không nhầm với address paging.
-- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): console/JMX/management cho address, queue và paging metrics.
-- [Apache ActiveMQ Artemis — Configuration Index](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): đối chiếu schema/khả năng hỗ trợ thuộc tính theo release.
+- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): `max-size-bytes`, `address-full-policy`, `page-size-bytes`, page cursors, and page store lifecycle.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, queues, ANYCAST/MULTICAST, and routing.
+- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, bindings, large messages, and differences from paging.
+- [Apache ActiveMQ Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): handling a single large message, distinct from address paging.
+- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): console/JMX/management APIs for addresses, queues, and paging metrics.
+- [Apache ActiveMQ Artemis — Configuration Index](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): verifying schema/attribute support per release.
 
-> **Kết luận:** Paging của Artemis là **cơ chế bảo vệ bộ nhớ theo address**: khi address vượt ngưỡng và `address-full-policy=PAGE`, message mới được ghi vào page files để queue đọc dần. Mỗi queue theo dõi tiến độ qua page cursor/ACK; page file chỉ được thu hồi khi không còn tham chiếu cần thiết. Nó giải quyết áp lực **RAM**, chứ không tạo thêm **disk**, không tự tăng throughput và không thay thế **journal, durable commit, idempotency hoặc backup/HA**.
+> **Conclusion:** Artemis paging is a **per-address memory protection mechanism**: when an address exceeds its threshold and `address-full-policy=PAGE`, new messages are written to page files so queues can read them incrementally. Each queue tracks progress via page cursors/ACKs; page files are reclaimed only when no required references remain. It relieves **RAM** pressure, does not create extra **disk**, does not automatically increase throughput, and does not replace **the journal, durable commits, idempotency, or backups/HA**.

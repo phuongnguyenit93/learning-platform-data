@@ -1,142 +1,142 @@
-# Kiểm tra Ajax và giao diện Faces khi có sử dụng
+# Testing Ajax and Faces UIs When Used
 
-## 1. Mục tiêu và phạm vi áp dụng
+## 1. Purpose and Scope
 
-Một bài kiểm thử flow có thể xác nhận event `preview` được xử lý đúng, nhưng giao diện vẫn không đổi vì request Ajax thiếu trường đầu vào, response cập nhật sai component hoặc JavaScript không áp dụng được kết quả. Với Faces, còn có vòng đời component, conversion, validation và ViewState cần đi qua đúng cách.
+A flow test can confirm the `preview` event executes properly, yet the UI still fails to update because the Ajax request omitted an input field, the response updated the wrong component, or JavaScript failed to apply the result. With Faces, there are also component lifecycles, conversion, validation, and ViewState that must run cleanly.
 
-Trong module **SPRING_WEB_FLOW**, kiểm thử tích hợp Ajax cần nối được ba bằng chứng: thao tác trên giao diện tạo đúng request, request tạo kết quả điều phối và dữ liệu đúng, rồi trình duyệt hiển thị đúng kết quả sau khi nhận response.
+In the **SPRING_WEB_FLOW** module, Ajax integration testing must link three pieces of evidence: UI actions produce the right requests, requests produce the right orchestration and data outcomes, and the browser renders the updated result upon receiving the response.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn phạm vi kiểm thử theo công nghệ giao diện thực sự đang dùng.
-- Phân biệt Ajax dùng với Spring MVC và giao thức partial response của Faces.
-- Kiểm tra vùng được xử lý, vùng được render và những phần giao diện cần giữ nguyên.
-- Chứng minh validation ngăn điều hướng hoặc tác vụ nghiệp vụ khi dữ liệu chưa hợp lệ.
-- Kiểm tra các request liên tiếp, state của flow, ViewState, hết phiên và nhánh phục hồi.
-- Thiết kế kiểm thử trình duyệt có điều kiện chờ rõ ràng và bằng chứng chẩn đoán.
+- Choose test scope matching the UI technology actually in use.
+- Distinguish custom Ajax with Spring MVC from the Faces partial-response protocol.
+- Verify executed regions, rendered regions, and UI parts that must stay untouched.
+- Prove validation blocks navigation or business operations when data is invalid.
+- Test sequential requests, flow state, ViewState, session expiration, and recovery branches.
+- Design browser tests with clear wait conditions and diagnostic evidence.
 
-**“Khi có sử dụng” là một điều kiện về phạm vi.** Nếu ứng dụng không dùng Faces, không thêm Faces chỉ để có test cho mục này. Nếu ứng dụng không có Ajax, kiểm tra form submit và điều hướng đầy trang theo công nghệ đang có. Khi bỏ qua một nhóm kiểm thử, ghi rõ lý do theo kiến trúc; không đánh dấu đã kiểm tra Faces bằng một bài test chỉ chạy flow engine.
+**"When used" is a scoping condition.** If the application does not use Faces, do not add Faces just to have tests for this topic. If the application has no Ajax, test full-page form submissions and navigation under the existing technology. When skipping a test group, document the architectural reason; never mark Faces as tested using a test that only runs the flow engine.
 
-Ví dụ Faces trong bài dùng mốc Spring Web Flow 3.x và Jakarta Faces 4.0. Hướng dẫn Spring Web Flow 3.x yêu cầu JSF 4.0 trở lên cho phần tích hợp này; xem [JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-faces). Mã phía trình duyệt dùng Playwright Test với TypeScript để minh họa. Các ví dụ cần được đưa vào ứng dụng thử nghiệm có cấu hình tương thích; chúng chưa được chạy trong quá trình soạn bài học.
+Faces examples in this lesson target Spring Web Flow 3.x and Jakarta Faces 4.0. The Spring Web Flow 3.x guide requires JSF 4.0 or newer for this integration; see [JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-faces). Browser examples use Playwright Test with TypeScript for illustration. Examples must be placed in a compatibly configured test application; they were not executed while authoring this lesson.
 
-## 2. Xác định đúng loại Ajax trước khi đặt assertion
+## 2. Identify the Right Ajax Type Before Writing Assertions
 
-| Kiến trúc giao diện | Request/response có thể gặp | Trọng tâm kiểm thử |
+| UI Architecture | Possible Request/Response Formats | Testing Focus |
 |---|---|---|
-| Spring MVC với Ajax riêng | JSON, HTML fragment hoặc hợp đồng riêng | Payload, nhận diện Ajax, fragment và hành vi JavaScript |
-| Spring MVC với Web Flow | Ajax qua adapter và cơ chế view đã cấu hình | Event, execution key, redirect và vùng cập nhật |
-| Faces tích hợp Web Flow | Postback theo component và partial response Faces | Execute/render, ViewState, validation và sự kiện flow |
-| Thư viện component Faces | Bổ sung queue, process/update, callback riêng | Hành vi của thư viện cùng hợp đồng ứng dụng |
+| Spring MVC with custom Ajax | JSON, HTML fragments, or custom contracts | Payload, Ajax detection, fragments, and JavaScript behavior |
+| Spring MVC with Web Flow | Ajax via configured adapter and view mechanism | Events, execution keys, redirects, and updated regions |
+| Faces integrated with Web Flow | Component postbacks and Faces partial responses | Execute/render, ViewState, validation, and flow events |
+| Faces component libraries | Adds queuing, process/update, custom callbacks | Library behavior alongside application contract |
 
-Không mặc định mọi request có `X-Requested-With` đều được framework xử lý như mong muốn. Cách nhận diện Ajax phải phù hợp adapter và thư viện đang cấu hình. Đối với Spring MVC/Web Flow, `AjaxHandler` là một điểm tích hợp cần đối chiếu với phía client; xem [Handling Ajax Requests](https://docs.spring.io/spring-webflow/docs/current/reference/#spring-js-ajax).
+Do not assume every request carrying `X-Requested-With` is handled by the framework as expected. Ajax detection must align with the configured adapter and library. For Spring MVC/Web Flow, `AjaxHandler` is an integration point to match against the client side; see [Handling Ajax Requests](https://docs.spring.io/spring-webflow/docs/current/reference/#spring-js-ajax).
 
-Không yêu cầu response JSON đối với một request Faces Ajax. Cũng không đưa tham số Faces vào một endpoint trả HTML fragment tự thiết kế rồi coi đó là kiểm thử đúng giao thức.
+Do not expect a JSON response from a Faces Ajax request. Likewise, do not feed Faces parameters into a custom endpoint returning HTML fragments and treat it as a valid protocol test.
 
-## 3. Bốn ranh giới cần quan sát
+## 3. Four Boundaries to Observe
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant H as HTTP và tích hợp web
-    participant F as Faces và Web Flow
-    participant S as Dịch vụ nghiệp vụ
-    U->>H: Postback Ajax, trạng thái view, dữ liệu được gửi
-    H->>F: Khôi phục execution và view
+    participant U as Browser
+    participant H as HTTP and web integration
+    participant F as Faces and Web Flow
+    participant S as Business service
+    U->>H: Ajax postback, view state, submitted data
+    H->>F: Restore execution and view
     F->>F: Execute, conversion, validation
-    alt Dữ liệu hợp lệ
-        F->>S: Thực hiện tác vụ đã quy định
-        S-->>F: Kết quả
-        F->>F: Xử lý event và transition
-    else Dữ liệu không hợp lệ
-        F->>F: Giữ bước theo chính sách, thêm thông báo
+    alt Valid data
+        F->>S: Perform designated operation
+        S-->>F: Result
+        F->>F: Process event and transition
+    else Invalid data
+        F->>F: Stay on step per policy, add messages
     end
-    F-->>U: Partial response hoặc điều hướng phù hợp
-    U->>U: Áp dụng cập nhật DOM và trạng thái view
+    F-->>U: Partial response or appropriate navigation
+    U->>U: Apply DOM updates and view state
 ```
 
-Mỗi ranh giới trả lời một câu hỏi khác nhau:
+Each boundary answers a different question:
 
-1. **HTTP:** request đến đúng endpoint, giữ đúng phiên và mang đủ trạng thái cần thiết chưa?
-2. **Framework:** request được xử lý qua đúng vòng đời và flow đang hoạt động chưa?
-3. **Nghiệp vụ:** model, state và tác dụng phụ có đúng không?
-4. **Trình duyệt:** component có thực sự thay đổi, lỗi có hiển thị và thao tác tiếp theo còn hoạt động không?
+1. **HTTP:** did the request reach the right endpoint, preserve the session, and carry required state?
+2. **Framework:** was the request processed through the right lifecycle and active flow?
+3. **Business:** are the model, state, and side effects right?
+4. **Browser:** did the component actually update, do errors appear, and do follow-up actions still work?
 
-HTTP 200 chỉ là một phần bằng chứng. Một partial response chứa lỗi hoặc một trang đăng nhập HTML được trả sau redirect vẫn có thể đi kèm một response cuối cùng mang status 200.
+HTTP 200 is only partial evidence. A partial response containing errors or an HTML login page returned after a redirect can still arrive with a final status of 200.
 
-## 4. Execute và render trong Faces
+## 4. Execute and Render in Faces
 
-`execute` xác định những component tham gia phần xử lý của vòng đời request. `render` xác định những component được mã hóa lại để gửi về phía client. Render một ô nhập liệu không đồng nghĩa giá trị của nó đã được xử lý vào model. Xem [Jakarta EE Tutorial: Using Ajax with Jakarta Faces](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/web/faces-ajax/faces-ajax.html).
+`execute` specifies which components participate in the processing phase of the request lifecycle. `render` specifies which components are re-encoded to send back to the client. Rendering an input field does not mean its value was processed into the model. See [Jakarta EE Tutorial: Using Ajax with Jakarta Faces](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/web/faces-ajax/faces-ajax.html).
 
-Ví dụ:
+Example:
 
 ```xml
 <f:ajax execute="@this guests" render="messages quotePanel"/>
 ```
 
-Trong ngữ cảnh form của ví dụ bên dưới:
+In the context of the example form below:
 
-- Nút phát request và trường `guests` cần được xử lý.
-- Vùng thông báo và vùng báo giá cần được cập nhật.
-- Trường ghi chú nằm ngoài render không nên bị thay thế DOM bởi thao tác xem trước.
+- The triggering button and the `guests` field must be processed.
+- The messages region and quote region must be updated.
+- The note field outside `render` must not have its DOM replaced by the preview action.
 
-Các biểu thức tìm component chịu ảnh hưởng của naming container. `guests` trong Facelets có thể trở thành client ID `booking:guests`, hoặc có thêm tiền tố khi nằm trong template/component phức hợp. Không suy client ID bằng cách nối chuỗi tùy ý; hãy đối chiếu DOM đã render và cây component. Xem [VDL của f:ajax 4.0](https://jakarta.ee/specifications/faces/4.0/vdldoc/f/ajax).
+Component search expressions are affected by naming containers. `guests` in Facelets may become client ID `booking:guests`, or carry extra prefixes inside templates/composite components. Never guess client IDs by arbitrary string concatenation; inspect the rendered DOM and component tree. See the [f:ajax 4.0 VDL](https://jakarta.ee/specifications/faces/4.0/vdldoc/f/ajax).
 
-Đối với test, cần phân biệt ba thứ: dữ liệu có trong HTTP payload, component có tham gia execute, và model cuối cùng có được cập nhật. Tùy cách thu thập form của thư viện, một trường có thể xuất hiện trong payload nhưng không nằm trong tập xử lý component.
+For tests, distinguish three things: whether data is in the HTTP payload, whether the component participates in `execute`, and whether the final model gets updated. Depending on how a library collects form inputs, a field can appear in the payload yet sit outside the executed component set.
 
-## 5. Môi trường kiểm thử cần đại diện cho phần tích hợp
+## 5. Test Environment Must Represent the Integration
 
-### 5.1. Những thành phần phải có
+### 5.1. Components That Must Be Present
 
-Với một ứng dụng Faces thực sự, môi trường tích hợp cần có:
+For a genuine Faces application, the integration environment must include:
 
-- Servlet container tương thích, cấu hình điều phối HTTP của ứng dụng và filter cần thiết.
-- Faces implementation, tài nguyên JavaScript, view Facelets và cấu hình tích hợp Web Flow/Faces.
-- Flow registry, executor, repository và các bean được flow sử dụng.
-- Dữ liệu thử nghiệm xác định được và cơ chế đăng nhập nếu hành trình yêu cầu.
-- Trình duyệt chạy JavaScript để kiểm tra việc áp dụng partial response.
+- A compatible servlet container, the application's HTTP dispatch configuration, and required filters.
+- The Faces implementation, JavaScript resources, Facelets views, and Web Flow/Faces integration config.
+- Flow registry, executor, repository, and beans used by the flow.
+- Deterministic test data and a login mechanism if required by the journey.
+- A JavaScript-capable browser to verify partial-response application.
 
-Không chỉ đăng ký một bean Faces trong test context rồi kết luận đã kiểm tra cả vòng đời Faces. Tương tự, `MockMvc` hữu ích để kiểm tra ranh giới MVC nhưng không chạy JavaScript của trình duyệt; một test chỉ dựng MVC context thường cũng chưa bao gồm toàn bộ runtime Faces.
+Do not register one Faces bean in a test context and claim the entire Faces lifecycle was tested. Similarly, `MockMvc` helps verify MVC boundaries yet does not execute browser JavaScript; a test loading only an MVC context also typically omits the full Faces runtime.
 
-### 5.2. Phần có thể giả lập
+### 5.2. Parts That Can Be Mocked
 
-Có thể thay dịch vụ báo giá, cổng thanh toán hoặc API ngoài bằng stub có kiểm soát để tạo kết quả xác định. Khi mục tiêu là tích hợp giao diện, giữ lại các phần đang cần kiểm chứng: HTTP routing, Faces lifecycle, Web Flow, render và JavaScript client.
+You can replace quoting services, payment gateways, or external APIs with controlled stubs to produce deterministic outcomes. When testing UI integration, keep the components being verified intact: HTTP routing, Faces lifecycle, Web Flow, rendering, and client JavaScript.
 
-Nếu chặn request Ajax ở trình duyệt rồi tự trả response thành công, test đó chỉ kiểm tra client với response giả. Nó không chứng minh server xử lý form, validation hoặc transition đúng.
+If you intercept Ajax requests in the browser and return canned success responses, that test only verifies the client against fake responses. It does not prove the server handles forms, validation, or transitions properly.
 
-### 5.3. Dữ liệu và cô lập phiên
+### 5.3. Data and Session Isolation
 
-Mỗi test cần draft hoặc mã nghiệp vụ riêng nếu có ghi dữ liệu. Mỗi browser context nên có phiên độc lập, trừ tình huống cố ý kiểm tra nhiều tab trong một phiên. Không tái dùng execution key chụp từ test khác.
+Each test needs its own draft or business identifier when writing data. Each browser context should have an independent session, except when deliberately testing multiple tabs in one session. Never reuse execution keys captured from another test.
 
-Đối với thời gian, tiền tệ hoặc nội dung dịch, cố định locale và dữ liệu fixture. Không assertion một chuỗi báo giá thay đổi theo dịch vụ ngoài đang chạy thật nếu điều đó nằm ngoài mục tiêu của bài test.
+For dates, currencies, or translated copy, pin locales and fixture data. Never assert against quote strings fluctuating with a live external service when that is outside the test's goal.
 
-## 6. Hành trình mẫu: xem trước báo giá
+## 6. Sample Journey: Quote Preview
 
-Hành trình có hai bước:
+The journey has two steps:
 
 ```text
 enterBookingDetails
-  preview  → ở lại bước hiện tại, cập nhật báo giá
-  proceed  → reviewBooking khi dữ liệu hợp lệ
+  preview  → stay on current step, refresh quote
+  proceed  → reviewBooking when data is valid
 reviewBooking
   back     → enterBookingDetails
 ```
 
-Hợp đồng fixture:
+Fixture contract:
 
-| Thuộc tính | Giá trị/quy tắc |
+| Property | Value / Rule |
 |---|---|
-| `bookingForm.guests` | `Integer`, từ 1 đến 6 |
-| `bookingForm.note` | Ghi chú, không được xử lý trong preview của ví dụ |
-| `bookingForm.quoteVersion` | Bắt đầu bằng 0, tăng một sau mỗi preview hợp lệ |
-| `bookingForm.quoteText` | Kết quả xác định từ dịch vụ báo giá giả |
-| Preview không hợp lệ | Giữ nguyên quoteVersion, hiển thị lỗi, không gọi dịch vụ báo giá |
-| Preview hợp lệ | Cập nhật báo giá, không tạo booking và không kết thúc flow |
+| `bookingForm.guests` | `Integer`, from 1 to 6 |
+| `bookingForm.note` | Note, not processed during preview in this example |
+| `bookingForm.quoteVersion` | Starts at 0, increments by one per valid preview |
+| `bookingForm.quoteText` | Deterministic result from fake quoting service |
+| Invalid preview | Keeps quoteVersion unchanged, displays error, does not call quoting service |
+| Valid preview | Updates quote, does not create booking and does not end flow |
 
-Bộ đếm quoteVersion trong ví dụ là dữ liệu fixture để quan sát kết quả, không phải một yêu cầu phải hiển thị chi tiết kỹ thuật này trong sản phẩm. Khi kiểm tra ứng dụng thật, có thể dùng một dấu hiệu nghiệp vụ tương đương hoặc quan sát dịch vụ ở môi trường test.
+The `quoteVersion` counter in this example is fixture data for observing results, not a requirement to expose such technical details in production UIs. When testing real apps, use an equivalent business indicator or inspect the service in the test environment.
 
-### 6.1. Facelets minh họa
+### 6.1. Illustrative Facelets View
 
-Đoạn sau giả định `bookingForm` là model được flow cung cấp, có getter/setter đúng kiểu và đã được khởi tạo. Trang nằm trong ứng dụng đã có cấu hình Faces/Web Flow; đây không phải toàn bộ cấu hình khởi động ứng dụng.
+The snippet assumes `bookingForm` is a flow-provided model with properly typed getters/setters and already initialized. The page lives in an app with Faces/Web Flow configured; this is not a full application bootstrap config.
 
 ```xml
 <!DOCTYPE html>
@@ -144,22 +144,22 @@ Bộ đếm quoteVersion trong ví dụ là dữ liệu fixture để quan sát 
       xmlns:h="jakarta.faces.html"
       xmlns:f="jakarta.faces.core">
 <h:head>
-    <title>Thông tin đặt chỗ</title>
+    <title>Booking Details</title>
 </h:head>
 <h:body>
-    <h1>Thông tin đặt chỗ</h1>
+    <h1>Booking Details</h1>
     <h:form id="booking">
-        <h:outputLabel for="guests" value="Số khách"/>
+        <h:outputLabel for="guests" value="Guests"/>
         <h:inputText id="guests"
                      value="#{bookingForm.guests}"
                      required="true"
-                     requiredMessage="Nhập số khách"
-                     converterMessage="Số khách phải là số nguyên"
-                     validatorMessage="Số khách phải từ 1 đến 6">
+                     requiredMessage="Enter number of guests"
+                     converterMessage="Guests must be a whole number"
+                     validatorMessage="Guests must be between 1 and 6">
             <f:validateLongRange minimum="1" maximum="6"/>
         </h:inputText>
 
-        <h:outputLabel for="note" value="Ghi chú"/>
+        <h:outputLabel for="note" value="Note"/>
         <h:inputText id="note" value="#{bookingForm.note}"/>
 
         <h:panelGroup id="messages" layout="block">
@@ -172,11 +172,11 @@ Bộ đếm quoteVersion trong ví dụ là dữ liệu fixture để quan sát 
                           value="#{bookingForm.quoteVersion}"/>
         </h:panelGroup>
 
-        <h:commandButton id="preview" value="Xem trước" action="preview">
+        <h:commandButton id="preview" value="Preview" action="preview">
             <f:ajax execute="@this guests" render="messages quotePanel"/>
         </h:commandButton>
 
-        <h:commandButton id="proceed" value="Tiếp tục" action="proceed">
+        <h:commandButton id="proceed" value="Continue" action="proceed">
             <f:ajax execute="@form" render="@form"/>
         </h:commandButton>
     </h:form>
@@ -184,9 +184,9 @@ Bộ đếm quoteVersion trong ví dụ là dữ liệu fixture để quan sát 
 </html>
 ```
 
-Vùng `messages` luôn có trong DOM, kể cả lúc chưa có lỗi. Nếu chỉ tạo component bọc khi có thông báo, lần Ajax đầu tiên có thể không tìm thấy phần tử đích ở client để thay thế. Với thư viện component khác, kiểm tra cơ chế cập nhật vùng chưa tồn tại theo chính tài liệu của thư viện.
+The `messages` region stays in the DOM even when there are no errors yet. If you only render the wrapper component when messages exist, the first Ajax update may fail to find the target element on the client to replace. With third-party component libraries, check their documentation for updating non-rendered targets.
 
-### 6.2. Phần điều phối flow tương ứng
+### 6.2. Corresponding Flow Orchestration
 
 ```xml
 <view-state id="enterBookingDetails" view="enterBookingDetails.xhtml">
@@ -201,21 +201,21 @@ Vùng `messages` luôn có trong DOM, kể cả lúc chưa có lỗi. Nếu ch�
 </view-state>
 ```
 
-Đây là phần trích trong một flow hợp lệ có model và service đã đăng ký. Transition `preview` không có `to`, nên mô tả xử lý tại bước hiện tại. `quoteService.refresh()` trong fixture cập nhật quoteText và tăng quoteVersion sau khi nhận model hợp lệ; nó không thực hiện đặt chỗ.
+This is an excerpt from a valid flow with registered model and service beans. The `preview` transition has no `to`, denoting in-place handling at the current step. `quoteService.refresh()` in the fixture updates `quoteText` and increments `quoteVersion` after receiving a valid model; it does not place a booking.
 
-`action="preview"` ở command component biểu diễn sự kiện điều phối trong tích hợp này. Không thay nó bằng một tên phương thức tùy ý rồi mặc định Web Flow sẽ nhận cùng event. Hướng dẫn về [Handling JSF Events With Spring Web Flow](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-faces-events) mô tả việc nối sự kiện Faces với flow.
+`action="preview"` on the command component represents the dispatching event in this integration. Never replace it with an arbitrary method name expecting Web Flow to automatically receive the same event. The guide on [Handling JSF Events With Spring Web Flow](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-faces-events) describes wiring Faces events to flows.
 
-## 7. Kiểm tra request và partial response
+## 7. Inspecting Requests and Partial Responses
 
-### 7.1. Request có những dấu hiệu gì?
+### 7.1. What Markers Does the Request Have?
 
-Với Jakarta Faces 4.0, một Ajax request chuẩn có thể quan sát:
+With Jakarta Faces 4.0, a standard Ajax request shows:
 
 ```text
 Header:
   Faces-Request: partial/ajax
 
-Các tham số liên quan:
+Relevant parameters:
   jakarta.faces.partial.ajax
   jakarta.faces.source
   jakarta.faces.partial.execute
@@ -223,13 +223,13 @@ Các tham số liên quan:
   jakarta.faces.ViewState
 ```
 
-Tên nguồn là client ID của component thực tế, ví dụ `booking:preview`. Cơ chế Faces nhận diện Ajax qua header được mô tả tại [PartialViewContext 4.0](https://jakarta.ee/specifications/faces/4.0/apidocs/jakarta/faces/context/PartialViewContext.html); các tham số phía JavaScript được mô tả tại [faces.ajax 4.0](https://jakarta.ee/specifications/faces/4.0/jsdoc/faces.ajax.html).
+The source name is the client ID of the actual component, e.g. `booking:preview`. Faces' header-based Ajax detection is described in [PartialViewContext 4.0](https://jakarta.ee/specifications/faces/4.0/apidocs/jakarta/faces/context/PartialViewContext.html); JavaScript parameters are described in [faces.ajax 4.0](https://jakarta.ee/specifications/faces/4.0/jsdoc/faces.ajax.html).
 
-Ứng dụng dùng stack cũ có thể có tên tham số hoặc namespace khác. Không trộn ví dụ Jakarta với cấu hình `javax` của một runtime cũ mà không kiểm tra tương thích. Không tự tạo thủ công ViewState hoặc execution key để né quy trình khôi phục view.
+Applications on older stacks may use different parameter names or namespaces. Never mix Jakarta examples with an older `javax` runtime configuration without checking compatibility. Never hand-craft ViewState or execution keys to bypass view restoration.
 
-### 7.2. Response phải được đọc theo cấu trúc
+### 7.2. Responses Must Be Parsed Structurally
 
-Đối với Faces Ajax, response bình thường dùng XML partial response. Ví dụ rút gọn, không phải payload đầy đủ để phát lại:
+For Faces Ajax, a normal response uses an XML partial response. Compact example, not a full replayable payload:
 
 ```xml
 <partial-response>
@@ -240,23 +240,23 @@ Tên nguồn là client ID của component thực tế, ví dụ `booking:previe
 </partial-response>
 ```
 
-Response thực tế còn có thể có thông tin trạng thái view hoặc chỉ dẫn khác. Giao thức có nhánh lỗi và redirect; vì vậy, chỉ tìm chuỗi `quotePanel` trong body không chứng minh đã nhận một cập nhật thành công. Xem [Jakarta Faces 4.0, phần partial processing và response](https://jakarta.ee/specifications/faces/4.0/jakarta-faces-4.0.html).
+Real responses may also contain view-state updates or other directives. The protocol includes error and redirect elements; therefore, merely searching for the string `quotePanel` in the body does not prove a successful update arrived. See [Jakarta Faces 4.0, partial processing and response](https://jakarta.ee/specifications/faces/4.0/jakarta-faces-4.0.html).
 
-Ở test của thao tác xem trước thành công, hãy kiểm tra:
+In a test for a successful preview action, verify:
 
-- HTTP status và content type phù hợp.
-- XML parse được, root là `partial-response`.
-- Không có phần tử lỗi hoặc redirect ngoài dự kiến.
-- Có update cho các vùng mà hợp đồng fixture yêu cầu.
-- DOM cuối cùng chứa dữ liệu mới và thao tác tiếp theo vẫn thành công.
+- Appropriate HTTP status and content type.
+- Valid XML parse with root element `partial-response`.
+- No unexpected error or redirect elements.
+- Updates present for the regions required by the fixture contract.
+- Final DOM contains the updated data and subsequent actions still succeed.
 
-Không snapshot toàn bộ ViewState hoặc execution key. Những giá trị này phụ thuộc runtime và cơ chế lưu trạng thái; nên kiểm tra khả năng sử dụng qua chuỗi request thay vì so sánh với một hằng số.
+Do not snapshot entire ViewState or execution key strings. Those values depend on runtime and state-saving mechanisms; test usability across a request sequence instead of comparing against constants.
 
-## 8. Ví dụ kiểm thử Playwright
+## 8. Playwright Test Example
 
-Giả định ứng dụng thử nghiệm đã chạy, `baseURL` được cấu hình, đường dẫn `/spring/booking` mở flow mới, không có bước đăng nhập chưa xử lý và dữ liệu fixture đáp ứng mục 6. Form trong ví dụ không có naming container bổ sung, nên client ID bắt đầu bằng `booking:`.
+Assumes the test app is running, `baseURL` is configured, `/spring/booking` launches a new flow, no unhandled login gate blocks entry, and fixture data follows Section 6. The example form adds no extra naming containers, so client IDs begin with `booking:`.
 
-### 8.1. Helper chờ đúng response và kiểm tra giao thức
+### 8.1. Helper to Await the Right Response and Verify Protocol
 
 ```ts
 import { test, expect, type Page, type Response } from '@playwright/test';
@@ -305,11 +305,11 @@ async function expectPreviewResponse(page: Page, response: Response) {
 }
 ```
 
-Đăng ký chờ response trước thao tác click để tránh bỏ lỡ response nhanh. Điều kiện theo source giúp không nhận nhầm request polling hoặc Ajax khác. API chờ response được mô tả tại [Playwright Page.waitForResponse](https://playwright.dev/docs/api/class-page#page-wait-for-response).
+Register the response listener before clicking to avoid missing fast responses. Matching by `source` avoids picking up polling or unrelated Ajax requests. Waiting for responses is documented in [Playwright Page.waitForResponse](https://playwright.dev/docs/api/class-page#page-wait-for-response).
 
-Helper dành cho form URL-encoded và giao thức đã nêu; với multipart hoặc thư viện dùng transport riêng, cần điều chỉnh cách xác định request. Những assertion về update ID là hợp đồng của fixture này, không phải quy tắc yêu cầu mọi ứng dụng Faces luôn cập nhật hai vùng như nhau.
+This helper targets URL-encoded forms and the protocol shown; for multipart forms or libraries using custom transports, adjust request matching accordingly. Assertions on update IDs reflect this fixture's contract, not a universal rule that every Faces app always updates those exact two regions.
 
-### 8.2. Validation sai, sửa đúng và gửi lần tiếp theo
+### 8.2. Invalid Validation, Fix, and Follow-Up Request
 
 ```ts
 test('preview validates input and remains usable after partial updates',
@@ -319,11 +319,11 @@ test('preview validates input and remains usable after partial updates',
 
     await page.goto('/spring/booking');
     await expect(page.getByRole('heading', {
-      name: 'Thông tin đặt chỗ', exact: true,
+      name: 'Booking Details', exact: true,
     })).toBeVisible();
 
-    const guests = page.getByLabel('Số khách', { exact: true });
-    const note = page.getByLabel('Ghi chú', { exact: true });
+    const guests = page.getByLabel('Guests', { exact: true });
+    const note = page.getByLabel('Note', { exact: true });
     const messages = page.locator('[id="booking:messages"]');
     const revision = page.locator('[id="booking:quoteVersion"]');
     const viewState = page.locator(
@@ -334,180 +334,180 @@ test('preview validates input and remains usable after partial updates',
     await expect(viewState).toHaveCount(1);
     await expect(viewState).not.toHaveValue('');
 
-    await note.fill('Giữ nội dung đang nhập');
+    await note.fill('Keep current input');
     const originalNoteElement = await note.elementHandle();
     if (!originalNoteElement) throw new Error('Missing note element');
 
     await guests.fill('0');
-    const invalid = await clickFacesAjax(page, 'booking:preview', 'Xem trước');
+    const invalid = await clickFacesAjax(page, 'booking:preview', 'Preview');
     await expectPreviewResponse(page, invalid);
-    await expect(messages).toContainText('Số khách phải từ 1 đến 6');
+    await expect(messages).toContainText('Guests must be between 1 and 6');
     await expect(revision).toHaveText('0');
 
     await guests.fill('2');
-    const valid = await clickFacesAjax(page, 'booking:preview', 'Xem trước');
+    const valid = await clickFacesAjax(page, 'booking:preview', 'Preview');
     await expectPreviewResponse(page, valid);
     await expect(revision).toHaveText('1');
-    await expect(messages).not.toContainText('Số khách phải từ 1 đến 6');
-    await expect(note).toHaveValue('Giữ nội dung đang nhập');
+    await expect(messages).not.toContainText('Guests must be between 1 and 6');
+    await expect(note).toHaveValue('Keep current input');
     expect(await originalNoteElement.evaluate(node => node.isConnected))
       .toBe(true);
     await expect(viewState).not.toHaveValue('');
 
     await guests.fill('3');
-    const next = await clickFacesAjax(page, 'booking:preview', 'Xem trước');
+    const next = await clickFacesAjax(page, 'booking:preview', 'Preview');
     await expectPreviewResponse(page, next);
     await expect(revision).toHaveText('2');
-    await expect(note).toHaveValue('Giữ nội dung đang nhập');
+    await expect(note).toHaveValue('Keep current input');
     expect(pageErrors).toEqual([]);
     await originalNoteElement.dispose();
   });
 ```
 
-Assertion DOM của Playwright chờ điều kiện trong giới hạn timeout; không cần thêm `sleep` để hy vọng Ajax đã xong. Xem [Playwright Assertions](https://playwright.dev/docs/test-assertions).
+Playwright DOM assertions wait for conditions within a bounded timeout; never add `sleep` hoping Ajax has finished. See [Playwright Assertions](https://playwright.dev/docs/test-assertions).
 
-Giá trị revision chứng minh fixture đã xử lý preview hợp lệ theo hợp đồng. Để chứng minh tuyệt đối dịch vụ không được gọi khi validation sai, bổ sung bộ ghi lời gọi ở phía server hoặc assertion dữ liệu nghiệp vụ; giao diện đứng yên một mình chưa đủ bằng chứng cho mọi tác dụng phụ.
+The revision value proves the fixture processed valid previews per contract. To prove unconditionally that the service was not called when validation failed, pair with server-side call recording or business data assertions; an unchanged UI alone is not complete proof for every side effect.
 
-Giữ tham chiếu tới phần tử ghi chú giúp phát hiện phần tử đó bị thay thế trong kịch bản này. Nội dung ghi chú còn trên trình duyệt chưa chứng minh nó đã được lưu vào model server: trường này cố ý không nằm trong execute của preview.
+Holding a reference to the note element detects whether that DOM node got replaced during this scenario. The note text remaining in the browser does not prove it was saved to the server model: this field was intentionally excluded from preview's `execute`.
 
-Không yêu cầu ViewState phải đổi chuỗi sau mỗi request. Test kiểm tra có trạng thái view và tiếp tục dùng được qua nhiều lần postback. Cơ chế lưu trạng thái có thể tái sử dụng biểu diễn mà vẫn hợp lệ.
+ViewState is not required to change its string value on every request. The test checks that view state exists and remains usable across multiple postbacks. State-saving mechanisms may reuse representations while staying valid.
 
-`pageerror` phát hiện lỗi JavaScript không được xử lý; nó không thay thế việc quan sát callback lỗi của Faces hoặc thư viện component. Test giao thức và DOM bổ sung bằng chứng về kết quả của từng request.
+`pageerror` catches unhandled JavaScript exceptions; it does not replace observing Faces error callbacks or component library error hooks. Protocol and DOM assertions supply complementary proof of each request's outcome.
 
-## 9. Kiểm tra transition giữa hai view
+## 9. Testing Transitions Between Two Views
 
-Sau khi preview hoạt động, cần một test khác đi qua chuyển state:
+Once preview works, add another test walking across state transitions:
 
 ```text
-Given: enterBookingDetails đang có số khách hợp lệ.
-When: nhấn Tiếp tục bằng Ajax.
-Then: giao diện reviewBooking xuất hiện theo cơ chế điều hướng đã cấu hình.
-And: số khách trên bước review khớp giá trị vừa nhập.
-When: nhấn Quay lại.
-Then: bước nhập liệu trở lại với draft đúng.
-When: thực hiện preview lần nữa.
-Then: request được xử lý bình thường với view/flow đang hoạt động.
+Given: enterBookingDetails has a valid guest count.
+When: clicking Continue via Ajax.
+Then: reviewBooking UI appears according to configured navigation.
+And: guest count on the review step matches the entered value.
+When: clicking Back.
+Then: input step returns with the right draft.
+When: running preview once more.
+Then: request executes normally against the active view/flow.
 ```
 
-Response cho chuyển view có thể khác response cập nhật tại cùng view. Không áp helper `expectPreviewResponse()` một cách máy móc cho mọi transition: hợp đồng điều hướng có thể dùng partial redirect hoặc cơ chế cập nhật khác tùy tích hợp.
+A view-changing response may differ from an in-view partial update response. Do not blindly apply `expectPreviewResponse()` to every transition: navigation contracts may use a partial redirect or another update mechanism depending on integration.
 
-Assertion nên dựa vào view được người dùng nhìn thấy và dữ liệu hiển thị. Nếu cần chứng minh chính xác state ID, kết hợp với phép quan sát flow executor hoặc listener trong cấu hình test. Không đưa state nội bộ lên giao diện sản phẩm chỉ để tiện assertion.
+Assertions should target user-visible views and displayed data. If you need to verify exact state IDs, combine with a flow executor observer or listener in the test setup. Never expose internal state IDs in production UI just for test convenience.
 
-Một chuỗi “chuyển bước → quay lại → Ajax lần nữa” thường phát hiện lỗi mà thao tác preview đơn lẻ bỏ sót: form action cũ, ViewState không đồng bộ, execution key cũ hoặc component không được khởi tạo lại đúng.
+A "transition forward → go back → Ajax again" sequence frequently uncovers bugs missed by isolated preview tests: stale form actions, out-of-sync ViewState, stale execution keys, or components failing to reinitialize properly.
 
-## 10. Ma trận tình huống cần có
+## 10. Scenario Matrix to Include
 
-| Tình huống | Điều cần quan sát ở giao diện | Điều cần kiểm tra phía server |
+| Scenario | What to Observe in UI | What to Verify Server-Side |
 |---|---|---|
-| Preview hợp lệ | Báo giá đổi, không rời bước | Model đúng, dịch vụ được gọi đúng |
-| Thiếu trường bắt buộc | Lỗi tại vùng thông báo | Không chạy tác vụ bị chặn bởi validation |
-| Sai định dạng số | Có lỗi conversion | Không cập nhật model bằng giá trị sai |
-| Ngoài khoảng hợp lệ | Có lỗi validation | Không chuyển bước thành công |
-| Execute thiếu một trường | Kết quả theo chính sách dữ liệu cũ/mới | Xác nhận tập xử lý và model thực nhận |
-| Render thiếu messages | Phát hiện lỗi không hiển thị | Server có thông báo nhưng client chưa nhận đúng vùng |
-| Cập nhật liên tiếp | Lần sau vẫn hoạt động | Trạng thái view và execution được nối đúng |
-| Chuyển view qua Ajax | Bước đích hiện đúng | Transition và output mapping đúng |
-| Dịch vụ tạm lỗi | Có hướng xử lý, nút không kẹt vô hạn | Nhánh phục hồi giữ draft và không báo thành công |
-| Hết phiên/execution | Khôi phục hoặc đăng nhập lại theo chính sách | Không tái dùng dữ liệu của execution khác |
-| Hai lần xác nhận gần nhau | Kết quả nhất quán | Không tạo trùng giao dịch nghiệp vụ |
-| Tài nguyên Faces lỗi tải | Phát hiện thao tác không hoạt động | Mapping tài nguyên và đường dẫn triển khai đúng |
+| Valid preview | Quote updates, stays on step | Right model, service invoked properly |
+| Missing required field | Error in message region | Blocked task did not run due to validation |
+| Invalid number format | Conversion error shown | Model not updated with invalid value |
+| Out of valid range | Validation error shown | Does not advance step |
+| Execute omits a field | Matches old/new data policy | Confirm processed component set and received model |
+| Render omits messages | Catches invisible errors | Server queued message yet client never updated region |
+| Consecutive updates | Follow-up request still works | View state and execution stay linked properly |
+| View transition via Ajax | Destination step appears properly | Transition and output mapping succeed |
+| Transient service error | Recoverable UI, button not stuck spinning | Recovery branch keeps draft and avoids fake success |
+| Expired session/execution | Recovery or re-login per policy | Does not reuse another execution's data |
+| Two rapid confirmations | Consistent outcome | No duplicate business transactions created |
+| Faces assets fail to load | Catches non-functional buttons | Resource mapping and deployment paths are right |
 
-Với bảng này, chọn những dòng có ý nghĩa cho ứng dụng và gắn mỗi dòng với assertion cụ thể. Không cần viết một bài end-to-end lớn bao trùm mọi tổ hợp; giữ test nhỏ ở đúng ranh giới, rồi dùng vài hành trình trình duyệt đại diện.
+From this table, pick rows relevant to your application and tie each row to concrete assertions. You do not need one giant end-to-end test covering every combination; keep tests focused at the right boundaries, supplemented by a few representative browser journeys.
 
-## 11. Hết phiên, lỗi dịch vụ và redirect
+## 11. Session Expiry, Service Errors, and Redirects
 
-### 11.1. Hết phiên giữa hai thao tác Ajax
+### 11.1. Session Expiry Between Two Ajax Operations
 
-Quy trình kiểm thử cần gây ra đúng điều kiện hết phiên hoặc mất execution trên môi trường test. Xóa cookie ở client, vô hiệu hóa HTTP session ở server và xóa snapshot execution là các tình huống khác nhau; hãy đặt tên test đúng với tình huống đã tạo.
+Test procedures must trigger the exact session-expiration or lost-execution condition in the test environment. Clearing client cookies, invalidating the server HTTP session, and evicting an execution snapshot are different scenarios; name tests accurately after the condition induced.
 
-Sau khi gây lỗi, gửi một thao tác từ view đang mở và kiểm tra:
+After inducing the failure, trigger an action from the open view and verify:
 
-- Người dùng nhận kết quả phục hồi hoặc đăng nhập lại theo thiết kế.
-- Không có HTML trang đăng nhập bị nhét vào vùng báo giá.
-- Không có vòng lặp request hoặc spinner chạy mãi.
-- Draft được giữ hoặc mất theo chính sách đã công bố, không lẫn với execution khác.
-- Sau khi hoàn thành khôi phục, người dùng có thể bắt đầu hoặc tiếp tục một hành trình hợp lệ.
+- The user receives the designed recovery outcome or login prompt.
+- Login-page HTML is never injected into the quote panel.
+- No infinite request loops or permanently spinning loaders occur.
+- Drafts are retained or cleared according to published policy, never leaking across executions.
+- After completing recovery, the user can start or continue a valid journey.
 
-Không mặc định listener của flow sẽ quan sát được mọi lỗi: lỗi tra cứu execution hoặc khôi phục view có thể xảy ra trước khi logic nghiệp vụ của flow được chạy.
+Do not assume flow listeners will observe every error: execution lookup or view restoration errors can happen before flow business logic runs.
 
-### 11.2. Lỗi nghiệp vụ và lỗi transport
+### 11.2. Business Errors vs Transport Errors
 
-Dịch vụ trả kết quả không hợp lệ, server ném exception, HTTP 500 và kết nối bị ngắt là những tình huống khác nhau. Mỗi tình huống cần một chính sách về thông báo, trạng thái draft và khả năng thử lại.
+A service returning an invalid outcome, a server exception, HTTP 500, and a dropped connection are distinct scenarios. Each requires a policy for messaging, draft state, and retryability.
 
-Nếu dùng Playwright để ngắt một request, test đó kiểm tra hành vi phía client trước lỗi transport. Nếu dùng dịch vụ stub ném lỗi trên server, test có thể kiểm chứng handler và nhánh phục hồi của ứng dụng. Không coi hai kỹ thuật là thay thế hoàn toàn cho nhau.
+Using Playwright to abort a request tests client behavior under transport failures. Using a stub service throwing errors on the server verifies application error handlers and recovery branches. Never treat the two techniques as full substitutes for each other.
 
-### 11.3. Redirect trong Ajax
+### 11.3. Redirects in Ajax
 
-HTTP client theo redirect có thể nhận một body thành công cuối cùng và che giấu điều hướng không mong muốn. Khi lỗi nằm ở redirect, lưu chuỗi response và kiểm tra cơ chế client dùng để chuyển trang.
+An HTTP client that auto-follows redirects may receive a final 200 body and mask unintended navigation. When debugging redirect issues, capture the response chain and inspect the client mechanism used to navigate.
 
-Với Faces, cần phân biệt redirect được biểu diễn trong giao thức partial response với redirect HTTP thông thường. Với Ajax tùy chỉnh của Spring MVC, cơ chế đó có thể khác. Hợp đồng test phải phản ánh adapter đã cấu hình, không chỉ một mẫu request do người viết test tự đặt ra.
+With Faces, distinguish redirects encoded inside the partial-response XML from regular HTTP redirects. With custom Spring MVC Ajax, mechanisms may differ. Test contracts must match the configured adapter rather than an arbitrary pattern invented by the test author.
 
-## 12. Đồng thời, nhiều tab và tác dụng phụ lặp
+## 12. Concurrency, Multiple Tabs, and Duplicate Side Effects
 
-Hai request preview nối tiếp không tương đương hai lần xác nhận giao dịch chạy đồng thời. Nếu sản phẩm có nút xác nhận cuối cùng, cần kiểm tra khả năng chống trùng tại dịch vụ và dữ liệu bền vững, kể cả khi giao diện đã disable nút.
+Two sequential preview requests are not equivalent to two concurrent transaction confirmations. If the product has a final confirm button, test duplicate protection at the service and persistence layers, even when the UI disables the button.
 
-Thư viện Faces có thể xếp hàng Ajax. Nhấn nhanh hai lần rồi thấy kết quả đúng chưa chứng minh server an toàn trước mọi cạnh tranh. Muốn kiểm tra cạnh tranh ở server, tạo điểm đồng bộ có kiểm soát và đối chiếu quy tắc lock/repository cùng cơ chế chống trùng nghiệp vụ.
+Faces libraries may queue Ajax requests. Rapidly double-clicking and seeing normal results does not prove the server is safe under true concurrency. To test server-side contention, set up a controlled synchronization point and verify repository locking rules alongside business deduplication.
 
-Với hai tab, phân biệt:
+With two tabs, distinguish:
 
-- Hai tab mở hai execution độc lập: draft và kết quả không được lẫn.
-- Hai tab cùng thao tác một execution hoặc snapshot cũ: kết quả xung đột cần đúng chính sách.
-- Hai browser context khác phiên: không được chia sẻ dữ liệu hội thoại riêng tư.
+- Two tabs opening two independent executions: drafts and outcomes must never mix.
+- Two tabs acting on one execution or stale snapshot: conflict outcomes must follow policy.
+- Two browser contexts in different sessions: must never share private conversation data.
 
-Không cố định giả định “key luôn đổi” hoặc “key luôn giữ nguyên”. Hãy kiểm tra hành vi sử dụng key, sự cô lập dữ liệu và khả năng tiếp tục flow.
+Never hardcode assumptions that "keys always change" or "keys always stay the same." Test key usability, data isolation, and flow continuation directly.
 
-## 13. Làm test ổn định và dễ chẩn đoán
+## 13. Keeping Tests Stable and Easy to Diagnose
 
-### 13.1. Chờ đúng điều kiện
+### 13.1. Waiting on the Right Conditions
 
-Chờ request tương ứng với thao tác, sau đó chờ DOM đạt điều kiện nghiệp vụ. Không lấy `networkidle` làm điều kiện chung nếu trang có polling. Không dùng thời gian chờ cố định để bù cho một selector sai hoặc request không được phát ra.
+Wait for the request triggered by the action, then wait for the DOM to reach the business condition. Never use `networkidle` as a blanket condition when pages poll. Never use fixed delays to compensate for wrong selectors or unfired requests.
 
-Dùng locator theo role/label cho thao tác người dùng. Khi cần kiểm tra update ID của Faces, dùng client ID thực tế và tránh lỗi escape dấu `:` trong CSS bằng selector thuộc tính như `[id="booking:quotePanel"]`.
+Use role/label locators for user interactions. When asserting Faces update IDs, use actual client IDs and avoid CSS `:` escaping issues by using attribute selectors such as `[id="booking:quotePanel"]`.
 
-### 13.2. Thu thập bằng chứng
+### 13.2. Collecting Evidence
 
-Khi test thất bại, lưu các bằng chứng phù hợp:
+When a test fails, save relevant evidence:
 
-- Trace, screenshot và lỗi JavaScript/callback Ajax.
-- URL, method, source component và tập execute/render của request liên quan.
-- Status, content type và cấu trúc response, đặc biệt error/redirect/update ID.
-- Correlation ID cùng log state/event và số lần gọi dịch vụ trong môi trường test.
+- Traces, screenshots, and JavaScript/Ajax callback errors.
+- URL, HTTP method, source component, and execute/render sets of the relevant request.
+- Status, content type, and response structure, especially error/redirect/update IDs.
+- Correlation ID alongside state/event logs and service invocation counts in the test environment.
 
-Cookie, ViewState, token và dữ liệu form có thể chứa thông tin cần bảo vệ. Khi lưu artifact dùng chung, lọc dữ liệu không cần thiết thay vì đưa toàn bộ payload vào báo cáo. Bằng chứng cần đủ để chỉ ra ranh giới lỗi, không nhất thiết chứa mọi byte của request.
+Cookies, ViewState, tokens, and form inputs may contain sensitive data. When saving shared artifacts, filter unnecessary fields instead of dumping entire raw payloads into reports. Evidence needs to pinpoint the failing boundary, not necessarily capture every byte of the request.
 
-### 13.3. Các lỗi cấu hình thường gặp
+### 13.3. Common Configuration Errors
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Nút chỉ hoạt động khi bỏ Ajax | JavaScript tài nguyên, header nhận diện và cấu hình adapter |
-| Giá trị mới không tới service | Execute, converter/validator và thời điểm cập nhật model |
-| Server có lỗi nhưng trang im lặng | Render messages, component đích và callback lỗi |
-| Response đúng nhưng DOM không đổi | Client ID, component wrapper và lỗi JavaScript |
-| Ajax lần đầu được, lần sau hỏng | ViewState, form action và execution URL sau cập nhật |
-| Chuyển view xong nút không dùng được | Tài nguyên/script và khởi tạo lại component sau thay view |
-| Chạy riêng xanh, chạy cả bộ đỏ | Chia sẻ session, draft, service stub hoặc dữ liệu tĩnh |
-| HTTP 200 nhưng giao diện lạ | Trang đăng nhập, redirect ngầm hoặc partial response có lỗi |
+| Button only works with Ajax disabled | JavaScript resources, detection headers, adapter config |
+| New value never reaches service | Execute set, converter/validator, model update timing |
+| Server errors out yet page stays silent | Render messages, target component, error callback |
+| Response looks right yet DOM stays unchanged | Client ID, component wrapper, JavaScript errors |
+| First Ajax works, second fails | ViewState, form action, execution URL after update |
+| Button breaks after changing views | Resources/scripts and component reinitialization after view switch |
+| Passes alone, fails in suite | Shared sessions, drafts, service stubs, static data |
+| HTTP 200 yet unexpected UI | Login page, silent redirect, partial response with errors |
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Practice Exercise and Completion Criteria
 
-Trong ứng dụng thử nghiệm có Ajax/Faces, thực hiện:
+In a test application using Ajax/Faces, perform:
 
-1. Kiểm tra trang đầu tải được tài nguyên cần thiết và có form hoạt động.
-2. Gửi dữ liệu sai để kiểm tra conversion, validation và vùng thông báo.
-3. Sửa dữ liệu, gửi lại và chứng minh kết quả mới được render.
-4. Thực hiện thêm một request để xác nhận trạng thái view còn dùng được.
-5. Chuyển sang bước kế tiếp, quay lại và kiểm tra Ajax hoạt động tiếp.
-6. Gây một lỗi dịch vụ và một tình huống hết phiên/execution có kiểm soát.
-7. Nếu có thao tác ghi cuối cùng, kiểm tra không tạo trùng tác dụng phụ khi retry hoặc gửi lặp.
+1. Verify the initial page loads required resources and has a working form.
+2. Submit invalid data to test conversion, validation, and the message region.
+3. Fix the data, resubmit, and prove the new result renders.
+4. Perform another request to confirm view state remains usable.
+5. Transition to the next step, return, and verify Ajax continues working.
+6. Induce one service error and one controlled session/execution expiry.
+7. If there is a final write step, confirm retries or duplicate submits produce no duplicate side effects.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Test phản ánh đúng công nghệ giao diện đang dùng; phần không áp dụng được ghi rõ lý do.
-- Có bằng chứng request, response và DOM thay vì chỉ status 200.
-- Validation sai chặn tác vụ cần chặn; dữ liệu hợp lệ được xử lý đúng.
-- Cập nhật từng phần không làm mất dữ liệu cục bộ cần giữ theo hợp đồng.
-- ViewState, phiên và execution được kiểm tra qua chuỗi thao tác có ý nghĩa.
-- Lỗi có kết quả phục hồi rõ ràng và test không phụ thuộc dịch vụ ngoài hỏng thật.
-- Những phần chỉ được giả lập hoặc chưa kiểm tra, như concurrency hay repository production, được mô tả đúng phạm vi.
+- Tests reflect the UI technology actually in use; non-applicable parts document clear reasons.
+- Evidence covers requests, responses, and DOM rather than status 200 alone.
+- Validation failures block intended operations; valid inputs process cleanly.
+- Partial updates preserve local inputs meant to be kept per contract.
+- ViewState, sessions, and executions are exercised across a meaningful sequence of actions.
+- Failures produce clear recovery outcomes and tests do not rely on real failing external services.
+- Parts mocked or untested, such as concurrency or production repositories, are scoped accurately.
 
-Một bài kiểm thử Ajax/Faces hữu ích phải nối được hành động của người dùng với dữ liệu và điều phối bên trong, rồi quay lại kết quả hiển thị. Chính chuỗi bằng chứng đó mới cho thấy hành trình web nhiều bước tiếp tục hoạt động sau mỗi lần cập nhật giao diện.
+A useful Ajax/Faces test connects user actions to internal data and orchestration, then back to rendered output. That full chain of evidence proves a multi-step web journey keeps working after every partial UI update.

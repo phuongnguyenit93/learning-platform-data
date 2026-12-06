@@ -1,166 +1,166 @@
-# Đánh giá lợi ích tự động hóa dựa trên thời gian và rủi ro thực tế
+# Evaluating Automation Benefits Based on Real Time and Risk
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Xác định công việc trong incident management phù hợp để tự động hóa dựa trên tần suất, thời gian con người thực sự bỏ ra, độ ổn định của quy trình và rủi ro.
-- Đo baseline về số lần thực hiện, person-minutes, elapsed time, lỗi thao tác, thời gian chờ và phần việc phải xử lý ngoại lệ.
-- Tính thời gian tiết kiệm ròng sau khi trừ chi phí xây dựng, tích hợp, kiểm thử, vận hành, bảo trì và review.
-- Ước lượng điểm hòa vốn theo tần suất, adoption rate và thời gian tiết kiệm mỗi lần.
-- So sánh rủi ro trước/sau tự động hóa, nhận diện failure modes và xác định guardrail cần thiết.
-- Chọn mức tự động hóa phù hợp: thủ công, hỗ trợ đọc-only, đề xuất có phê duyệt, hành động tự động có giới hạn hoặc tự động hoàn toàn.
-- Thiết kế pilot với success criteria, stop condition, audit trail, fallback và người chịu trách nhiệm.
-- Quyết định tiếp tục, mở rộng, thu hẹp hoặc loại bỏ automation dựa trên dữ liệu thực tế trong **DEVOPS_INCIDENT_MANAGEMENT**.
+- Identify incident management tasks suited for automation based on frequency, actual human time spent, process stability, and risk.
+- Measure baselines covering run frequency, person-minutes, elapsed time, human errors, wait times, and exception handling.
+- Calculate net time saved after subtracting build, integration, testing, operational, maintenance, and review costs.
+- Estimate break-even points based on frequency, adoption rate, and per-run time savings.
+- Compare pre- and post-automation risk, identify failure modes, and specify required guardrails.
+- Select the appropriate automation level: manual, read-only assisted, approval-gated, bounded autonomous, or fully autonomous.
+- Design pilots with success criteria, stop conditions, audit trails, fallbacks, and accountable owners.
+- Decide whether to continue, expand, narrow, or retire automation based on real data in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao phải đánh giá cả thời gian và rủi ro?
+## 1. Why Evaluate Both Time and Risk?
 
-Trong quản lý sự cố, tự động hóa có thể thu thập log, gom alert, tạo incident channel, đối chiếu dependency, pause queue, giảm concurrency hoặc chuyển traffic. Mỗi lựa chọn có lợi ích và rủi ro khác nhau.
+In incident management, automation can collect logs, group alerts, spin up incident channels, correlate dependencies, pause queues, throttle concurrency, or shift traffic. Each choice carries distinct benefits and risks.
 
-Một script thu thập dashboard và log có thể tiết kiệm vài phút mỗi incident, đồng thời giúp mọi người dùng cùng một bộ bằng chứng. Một automation tự động failover region có thể rút ngắn thời gian phản ứng, nhưng nếu trigger sai hoặc region nhận tải không đủ capacity, nó có thể làm sự cố lan rộng.
+A script that pulls dashboards and logs can save several minutes per incident while ensuring everyone shares the same evidence set. An automation that fails over a region automatically can shorten reaction time, yet if it triggers falsely or the receiving region lacks capacity, it can widen the outage.
 
-Vì vậy, câu hỏi không chỉ là “có thể tự động hóa không?”. Cần trả lời:
+Therefore, the question is not just "Can we automate this?" We must answer:
 
-1. Công việc xảy ra bao nhiêu lần và đang tiêu tốn bao nhiêu thời gian con người?
-2. Automation giảm được phần nào: thời gian thao tác, thời gian chờ, lỗi, hay thời gian khôi phục?
-3. Chi phí xây dựng và duy trì là bao nhiêu trong toàn bộ vòng đời?
-4. Automation tạo thêm failure modes và blast radius nào?
-5. Có thể giới hạn phạm vi, đảo ngược hành động và phát hiện lỗi đủ nhanh không?
-6. Mức tự động hóa nào mang lại lợi ích ròng mà vẫn giữ rủi ro trong ngưỡng chấp nhận?
+1. How often does the task happen, and how much human time does it actually consume?
+2. What does automation reduce: manual effort, wait time, errors, or recovery duration?
+3. What are the full lifecycle build and maintenance costs?
+4. Which new failure modes and blast radius does automation introduce?
+5. Can scope be bounded, actions reversed, and failures detected fast enough?
+6. Which level of automation delivers net benefit while keeping risk within acceptable limits?
 
-Trong **DEVOPS_INCIDENT_MANAGEMENT**, thời gian và rủi ro phải được xem xét cùng nhau. Một automation nhanh nhưng tăng xác suất gây outage lớn có thể là lựa chọn kém. Một công cụ hỗ trợ thu thập bằng chứng chậm hơn vài giây nhưng giảm sai sót và giúp IC ra quyết định nhất quán có thể mang lại giá trị cao.
+In **DEVOPS_INCIDENT_MANAGEMENT**, time and risk must be weighed together. A fast automation that raises the probability of a major outage can be a poor trade. A read-only evidence collector that runs a few seconds slower yet reduces mistakes and helps the IC make consistent decisions can deliver high value.
 
-> **Nguyên tắc:** Tự động hóa một công việc khi lợi ích đo được trong vòng đời lớn hơn chi phí và rủi ro tăng thêm, đồng thời có cách kiểm soát, xác minh và quay về trạng thái an toàn.
+> **Principle:** Automate a task when its measurable lifecycle benefits outweigh added costs and risks, and when mechanisms exist to control, verify, and safely revert it.
 
-### 1.1. Tách ba loại lợi ích
+### 1.1. Separating Three Types of Benefits
 
-| Loại lợi ích | Ví dụ | Cách đo |
+| Benefit type | Example | How to measure |
 | --- | --- | --- |
-| **Thời gian con người** | Giảm thao tác lặp để gom log, dashboard và deployment metadata | Person-minutes mỗi lần |
-| **Elapsed time** | Giảm thời gian chờ người chạy lệnh hoặc chờ dữ liệu tổng hợp | Thời gian từ trigger tới evidence/action |
-| **Chất lượng và rủi ro** | Giảm lỗi nhập nhầm scope, bỏ sót bước hoặc dùng metric sai | Tỷ lệ lỗi, rework, false action, incident impact |
+| **Human time** | Fewer manual steps gathering logs, dashboards, and deployment metadata | Person-minutes per run |
+| **Elapsed time** | Shorter wait for someone to run commands or assemble data | Time from trigger to evidence/action |
+| **Quality and risk** | Fewer wrong-scope inputs, skipped steps, or stale metrics | Error rate, rework, false actions, incident impact |
 
-Không cộng person-minutes với elapsed minutes như cùng một loại. Một script chạy 30 giây trong khi người trực phải chờ 5 phút là hai số khác nhau. Tự động hóa có thể giải phóng thời gian con người mà không rút ngắn toàn bộ incident duration.
+Never add person-minutes and elapsed minutes as the same metric. A script running for 30 seconds while a responder waits 5 minutes represents two different quantities. Automation can free human time without shortening total incident duration.
 
-### 1.2. Tự động hóa không đồng nghĩa bỏ con người khỏi quy trình
+### 1.2. Automation Does Not Mean Removing Humans from the Loop
 
-Có thể tự động hóa phần thu thập và chuẩn hóa evidence, trong khi IC vẫn quyết định severity, mitigation và communication. Có thể tự động đề xuất failover nhưng yêu cầu người có thẩm quyền duyệt trước khi chuyển traffic.
+Evidence gathering and normalization can be automated while the IC still decides severity, mitigation, and communications. Failovers can be proposed automatically while requiring an authorized human to approve before shifting traffic.
 
-Chọn mức tự động hóa theo hậu quả nếu hệ thống hiểu sai, thực hiện sai hoặc mất khả năng quan sát.
+Choose the automation level based on the consequences if the system misinterprets, misexecutes, or loses observability.
 
-## 2. Chọn công việc để đánh giá
+## 2. Selecting Tasks to Evaluate
 
-### 2.1. Những công việc thường lặp trong incident response
+### 2.1. Frequently Repeated Tasks in Incident Response
 
-- Gom alert trùng lặp và tạo incident record.
-- Thu thập dashboard, logs, traces, deployment/config metadata.
-- Kiểm tra telemetry freshness và coverage.
-- Tạo timeline từ event timestamps.
-- Tính error ratio, latency và queue age.
-- Đối chiếu service, region, version và dependency.
-- Gửi thông báo mẫu với các field đã xác minh.
-- Tạo checklist/handoff và nhắc next update.
-- Pause một queue hoặc áp dụng rate limit theo policy.
-- Mở rộng capacity trong giới hạn đã duyệt.
-- Reconcile payment/order outcomes hoặc tạo danh sách UNKNOWN.
-- Chạy post-incident report và theo dõi action items.
+- Grouping duplicate alerts and opening incident records.
+- Gathering dashboards, logs, traces, and deployment/config metadata.
+- Checking telemetry freshness and coverage.
+- Constructing timelines from event timestamps.
+- Computing error ratios, latency, and queue age.
+- Correlating service, region, version, and dependencies.
+- Sending templated updates with verified fields.
+- Generating checklists/handoffs and next-update reminders.
+- Pausing a queue or applying policy-based rate limits.
+- Scaling capacity within approved bounds.
+- Reconciling payment/order outcomes or listing `UNKNOWN` items.
+- Generating post-incident reports and tracking action items.
 
-Tần suất cao không tự động đồng nghĩa nên tự động hóa. Một tác vụ lặp lại nhưng yêu cầu phán đoán phức tạp, dữ liệu thiếu ổn định hoặc side effect khó đảo ngược có thể chỉ phù hợp với hỗ trợ quyết định.
+High frequency does not automatically justify automation. A recurring task requiring nuanced judgment, unstable data, or hard-to-reverse side effects may belong strictly in decision support.
 
-### 2.2. Phân rã công việc thành các phần nhỏ
+### 2.2. Breaking Tasks Into Smaller Sub-Steps
 
-Ví dụ “xử lý alert payment timeout” gồm:
-1. Nhận alert.
-2. Xác nhận environment/service/region.
-3. Lấy metrics và logs.
-4. Kiểm tra telemetry freshness.
-5. Tính impact ratio.
-6. Đối chiếu provider/ledger.
-7. Phân loại UNKNOWN.
-8. Gọi IC/payment owner.
-9. Đề xuất mitigation.
-10. Thực hiện action đã duyệt.
-11. Xác minh effective state.
-12. Cập nhật incident record.
+For example, "handling a payment timeout alert" breaks into:
+1. Receiving the alert.
+2. Confirming environment/service/region.
+3. Pulling metrics and logs.
+4. Checking telemetry freshness.
+5. Calculating impact ratio.
+6. Reconciling provider/ledger state.
+7. Classifying `UNKNOWN` items.
+8. Paging IC/payment owner.
+9. Proposing mitigations.
+10. Executing approved actions.
+11. Verifying effective state.
+12. Updating the incident record.
 
-Có thể tự động hóa bước 2–5 và 7–8 ở mức hỗ trợ. Bước 9 cần tổng hợp bối cảnh và phán đoán. Bước 10 có thể là approval-gated action. Bước 11 có thể tự động thu thập evidence nhưng IC/owner quyết định liệu gate đã đạt.
+Steps 2–5 and 7–8 can be automated at an assistive level. Step 9 requires synthesizing context and judgment. Step 10 can be an approval-gated action. Step 11 can gather evidence automatically while the IC/owner decides whether the gate passed.
 
-Đừng đánh giá cả quy trình như một khối “tự động hóa incident response”. Đánh giá từng task và ranh giới giữa observe, decide và act.
+Do not evaluate the entire process as one monolithic "automate incident response" block. Evaluate individual tasks and the boundaries between observe, decide, and act.
 
-### 2.3. Điều kiện để một công việc là ứng viên tốt
+### 2.3. Traits of Strong Automation Candidates
 
-Ứng viên thường có:
-- Tần suất hoặc tổng person-hours đủ lớn.
-- Quy trình tương đối ổn định và có thể mô tả.
-- Input/output có cấu trúc.
-- Kết quả có thể kiểm chứng.
-- Ngoại lệ ít hoặc có thể chuyển sang người xử lý.
-- Hành động có phạm vi và quyền rõ.
-- Có thể chạy thử an toàn và đo baseline.
+Strong candidates typically show:
+- Sufficient frequency or total person-hours.
+- Relatively stable, describable procedures.
+- Structured inputs and outputs.
+- Verifiable outcomes.
+- Few exceptions, or clean escalation to humans.
+- Clear action scope and permissions.
+- Safe testability and measurable baselines.
 
-Các dấu hiệu cần thận trọng:
-- Quy trình thay đổi theo từng incident.
-- Signal thường stale, missing hoặc mâu thuẫn.
-- Cần hiểu ngữ cảnh nghiệp vụ mà hệ thống chưa có.
-- Hành động irreversible hoặc tác động rộng.
-- Không có cách phát hiện automation làm sai.
-- Không có người sở hữu bảo trì.
+Warning signs requiring caution:
+- Procedures vary wildly from incident to incident.
+- Signals are frequently stale, missing, or conflicting.
+- Decisions require business context unavailable to the system.
+- Actions are irreversible or broad-impact.
+- No way to detect when automation acts wrongly.
+- No dedicated owner to maintain it.
 
-## 3. Đo baseline trước khi xây automation
+## 3. Measuring Baselines Before Building Automation
 
-### 3.1. Tần suất và mức sử dụng thực tế
+### 3.1. Frequency and Actual Usage
 
-Ghi:
-- Số lần task xảy ra theo tuần/tháng/năm.
-- Số lần task đủ điều kiện tự động hóa.
-- Tỷ lệ người trực thực sự dùng automation dự kiến (adoption rate).
-- Tỷ lệ exception phải quay lại manual.
-- Phân bố theo service, severity, region và ca trực.
+Record:
+- Weekly/monthly/annual task occurrences.
+- Occurrences eligible for automation.
+- Expected responder adoption rate for the planned automation.
+- Exception rate requiring manual fallback.
+- Breakdown by service, severity, region, and shift.
 
-Không lấy số alert làm số incident nếu nhiều alert thuộc cùng một incident. Không lấy số runbook steps làm số lần thực hiện nếu nhiều bước chạy trong một lần.
+Do not count alert counts as incident counts if many alerts belong to the same incident. Do not count runbook steps as separate runs when executed together in one session.
 
-### 3.2. Đo person-time, không chỉ thời gian chạy lệnh
+### 3.2. Measure Person-Time, Not Just Command Runtime
 
-Cho mỗi lần thực hiện, tách:
-- Thời gian người trực đọc và chọn nguồn.
-- Thời gian nhập lệnh/tham số.
-- Thời gian kiểm tra output.
-- Thời gian sửa lỗi hoặc chạy lại.
-- Thời gian phối hợp/phê duyệt.
-- Thời gian xử lý ngoại lệ.
-- Elapsed time chờ hệ thống hoặc người khác.
+For each run, separate:
+- Time spent reading and picking sources.
+- Time typing commands/parameters.
+- Time inspecting outputs.
+- Time fixing errors or re-running.
+- Time coordinating/getting approvals.
+- Time handling exceptions.
+- Elapsed wait time for systems or other people.
 
-Ví dụ, task mất 12 phút elapsed nhưng người trực chỉ thao tác 4 phút và chờ 8 phút. Nếu automation chỉ loại bỏ thao tác nhập liệu, lợi ích nhân lực tối đa gần 4 phút chứ không phải 12 phút. Nếu automation cũng làm dữ liệu có sẵn sớm hơn, có thể có thêm lợi ích elapsed time; phải đo riêng.
+For example, a task takes 12 elapsed minutes, yet the responder only acts for 4 minutes and waits 8 minutes. If automation only eliminates manual typing, maximum labor savings are near 4 minutes—not 12 minutes. If automation also delivers data earlier, there may be separate elapsed-time benefits; measure those separately.
 
-### 3.3. Đo độ biến động
+### 3.3. Measure Variance
 
-Không chỉ lấy trung bình. Ghi:
-- Median và p90/p95 thời gian.
-- Tỷ lệ phải chạy lại.
-- Tỷ lệ input thiếu hoặc sai.
-- Tỷ lệ exception.
-- Khác biệt giữa giờ hành chính và on-call.
-- Khác biệt giữa service có telemetry tốt và service thiếu dữ liệu.
+Do not rely on averages alone. Track:
+- Median and p90/p95 durations.
+- Re-run rates.
+- Missing or bad input rates.
+- Exception rates.
+- Differences between business hours and off-hours on-call.
+- Differences between well-instrumented services and telemetry-poor ones.
 
-Một task có median 3 phút nhưng p95 40 phút do nhiều exception có thể cần cải tiến quy trình trước khi tự động hóa.
+A task with a 3-minute median yet a 40-minute p95 due to frequent exceptions may need process cleanup before automation.
 
-### 3.4. Ghi chất lượng baseline
+### 3.4. Document Baseline Quality
 
-Mỗi số liệu baseline cần:
-- Định nghĩa task bắt đầu/kết thúc.
-- Nguồn dữ liệu hoặc cách đo.
-- Số mẫu và khoảng thời gian.
-- Phạm vi service/severity.
+Every baseline figure needs:
+- Clear task start/end definitions.
+- Data source or measurement method.
+- Sample size and observation window.
+- Service/severity scope.
 - Exclusions.
-- Mức độ tin cậy.
+- Confidence level.
 
-Nếu baseline chỉ là ước lượng từ phỏng vấn, ghi là estimate. Không trình bày số đó như số đo telemetry.
+If a baseline comes solely from interviews, label it an `estimate`. Never present estimates as measured telemetry.
 
-## 4. Tính thời gian tiết kiệm ròng
+## 4. Calculating Net Time Saved
 
-### 4.1. Công thức cơ bản
+### 4.1. Basic Formulas
 
-Trong một kỳ đánh giá:
+Over an evaluation period:
 
 ```text
 gross_time_saved =
@@ -178,21 +178,21 @@ net_time_saved =
   - exception_handling_overhead
 ```
 
-Các thành phần phải cùng đơn vị, thường là person-hours. Tính riêng elapsed-time benefit nếu automation làm giảm thời gian chờ hoặc time-to-evidence.
+All terms must share the same units, typically person-hours. Track elapsed-time savings separately if automation cuts wait times or time-to-evidence.
 
-Trong kỳ đầu, build/integration cost thường lớn. Ở các kỳ sau, phần chi phí một lần không lặp lại, nhưng maintenance, testing, review và operation vẫn còn.
+In the first period, build/integration costs dominate. In subsequent periods, one-time build costs drop out, while maintenance, testing, reviews, and operations persist.
 
-### 4.2. Tính break-even theo số lần thực hiện
+### 4.2. Calculating Run-Based Break-Even
 
-Nếu:
-- C là tổng chi phí xây dựng/tích hợp/kiểm thử ban đầu.
-- M là chi phí duy trì trong kỳ.
-- S là thời gian con người tiết kiệm gross mỗi lần automation được dùng.
-- E là exception handling overhead trung bình mỗi automated run.
-- N là số lần task đủ điều kiện.
-- A là adoption rate.
+Where:
+- `C` is total initial build/integration/testing cost.
+- `M` is maintenance cost within the period.
+- `S` is gross human time saved per automated run.
+- `E` is average exception-handling overhead per automated run.
+- `N` is eligible runs.
+- `A` is adoption rate.
 
-Thì:
+Then:
 
 ```text
 net_savings = N * A * (S - E) - C - M
@@ -200,13 +200,13 @@ break_even_eligible_runs = (C + M) / (A * (S - E))
 break_even_automated_runs = (C + M) / (S - E)
 ```
 
-Trong đó S là thời gian tiết kiệm gross mỗi automated run, E là exception handling overhead trung bình mỗi automated run, C là chi phí ban đầu và M là chi phí duy trì trong kỳ. Công thức chỉ phù hợp khi S > E, các chi phí cùng đơn vị và adoption có thể ước lượng. Nếu S ≤ E hoặc automation làm tăng thời gian xử lý trung bình, không có break-even theo mô hình này.
+Here `S` is gross time saved per automated run, `E` is average exception overhead per automated run, `C` is upfront cost, and `M` is period maintenance cost. These formulas hold when `S > E`, costs share identical units, and adoption can be estimated. If `S <= E` or automation increases average handling time, there is no break-even under this model.
 
-### 4.3. Đừng tính toàn bộ thời gian incident là tiết kiệm
+### 4.3. Do Not Claim Entire Incident Duration as Savings
 
-Nếu automation tạo dashboard trong 20 giây thay vì người trực mất 4 phút, có thể ghi 3 phút 40 giây person-time saved cho task đó. Không được tự động ghi “MTTR giảm 4 phút” nếu incident vẫn phải chờ provider, quyết định IC hoặc business reconciliation.
+If automation builds a dashboard in 20 seconds instead of a responder taking 4 minutes, you can record 3 minutes 40 seconds of person-time saved for that task. Never automatically claim "MTTR dropped by 4 minutes" if the incident still waited on a vendor, an IC decision, or business reconciliation.
 
-Để tuyên bố MTTR giảm, cần đo:
+To claim MTTR improvements, measure:
 - Trigger-to-ack.
 - Ack-to-evidence.
 - Evidence-to-decision.
@@ -214,111 +214,111 @@ Nếu automation tạo dashboard trong 20 giây thay vì người trực mất 4
 - Action-to-effective.
 - Effective-to-recovered.
 
-Automation có thể tác động một đoạn trong chuỗi; cần đo đoạn đó và toàn bộ incident outcome.
+Automation may improve one segment of the chain; measure both that segment and overall incident outcomes.
 
-### 4.4. Tính adoption và exception đúng cách
+### 4.4. Account for Adoption and Exceptions Accurately
 
-Ví dụ có 500 lần task đủ điều kiện nhưng automation chỉ được dùng ở 80%:
+Suppose 500 eligible runs occur, yet automation is used in only 80%:
 - Eligible runs = 500.
 - Adoption = 80%.
 - Automated runs = 400.
-- 100 lần còn lại không được tính là thời gian tiết kiệm từ automation.
+- The remaining 100 runs earn zero automation time savings.
 
-Nếu 10% automated runs phải quay lại manual, thời gian xử lý ngoại lệ phải được trừ vào net benefit. Không tính toàn bộ 400 lần là thành công nếu có exception.
+If 10% of automated runs fall back to manual handling, exception time must be subtracted from net benefit. Never treat all 400 runs as frictionless successes when exceptions occur.
 
-## 5. Chi phí vòng đời của automation
+## 5. Lifecycle Costs of Automation
 
-### 5.1. Chi phí xây dựng ban đầu
+### 5.1. Initial Build Costs
 
-Có thể gồm:
-- Thiết kế workflow và state model.
-- Viết code/script/config.
+May include:
+- Workflow and state model design.
+- Writing code/scripts/configs.
 - Connector/API integration.
-- IAM, secrets và permission design.
-- Logging, metrics, alerting và audit.
-- Security/privacy review.
-- Documentation và training.
-- Test trong sandbox/staging.
-- Game day và rollout.
+- IAM, secrets, and permission design.
+- Logging, metrics, alerting, and auditing.
+- Security/privacy reviews.
+- Documentation and training.
+- Sandbox/staging testing.
+- Game days and rollout.
 
-Không chỉ đếm giờ viết code. Một automation cần nhiều quyền, nhiều dependency hoặc quy trình phê duyệt có thể tốn đáng kể ở phần tích hợp và governance.
+Do not count only coding hours. Automation needing broad permissions, many dependencies, or formal approvals incurs significant integration and governance effort.
 
-### 5.2. Chi phí vận hành và bảo trì
+### 5.2. Operational and Maintenance Costs
 
-Mỗi kỳ cần tính:
-- Theo dõi lỗi và alert.
-- Cập nhật API/schema/metric names.
-- Thay đổi IAM/secret/certificate.
-- Test lại khi service đổi.
-- Review quyền và audit log.
-- Xử lý incident do automation.
-- Hỗ trợ người dùng và đào tạo.
-- Kiểm tra fallback/manual procedure.
-- Retire automation khi workflow hết dùng.
+Each period, account for:
+- Monitoring errors and alerts.
+- Updating APIs/schemas/metric names.
+- Rotating IAM/secrets/certificates.
+- Re-testing when services change.
+- Reviewing permissions and audit logs.
+- Handling incidents caused by the automation.
+- Supporting users and training.
+- Testing fallback/manual procedures.
+- Retiring the automation when workflows obsolete it.
 
-Automation không có owner thường trở thành một thành phần production không được bảo trì.
+Automation without an owner quickly becomes unmaintained production infrastructure.
 
-### 5.3. Chi phí ngoại lệ và rework
+### 5.3. Exception and Rework Costs
 
-Ghi:
-- Runs thất bại.
-- Runs bị timeout.
-- Runs bị retry.
-- False positive/false trigger.
-- Manual override.
-- Output phải sửa.
-- Incident phát sinh do automation.
+Track:
+- Failed runs.
+- Timed-out runs.
+- Retried runs.
+- False positives/false triggers.
+- Manual overrides.
+- Outputs needing manual correction.
+- Incidents induced by automation.
 
-Nếu automation tiết kiệm 5 phút trong 90% lần chạy nhưng tốn 30 phút xử lý ở 10% còn lại, lợi ích kỳ vọng có thể thấp hoặc âm.
+If automation saves 5 minutes across 90% of runs yet costs 30 minutes cleaning up the remaining 10%, expected net benefit can be low or negative.
 
-### 5.4. Chi phí cơ hội và độ phức tạp
+### 5.4. Opportunity Cost and Complexity
 
-Một workflow mới có thể:
-- Thêm một service cần trực.
-- Thêm credential hoặc quyền truy cập.
-- Tăng coupling giữa hệ thống.
-- Làm khó debug khi incident.
-- Tạo thêm alert/noise.
-- Khiến người trực quên cách thao tác thủ công.
+A new workflow can:
+- Add another service requiring on-call support.
+- Introduce credentials or access surfaces.
+- Increase coupling across systems.
+- Complicate incident debugging.
+- Generate extra alerts/noise.
+- Cause skill atrophy on manual procedures.
 
-Đưa các chi phí này vào đánh giá, kể cả khi khó quy đổi thành giờ chính xác. Có thể ghi định tính và yêu cầu owner chấp nhận.
+Include these costs in assessments even when exact hours are hard to quantify. Record them qualitatively and require owner sign-off.
 
-## 6. Đánh giá rủi ro trước và sau tự động hóa
+## 6. Assessing Pre- and Post-Automation Risk
 
-### 6.1. Rủi ro của quy trình hiện tại
+### 6.1. Risks in the Current Process
 
-Ví dụ:
-- Người trực nhập nhầm region.
-- Bỏ qua một bước kiểm tra.
-- Dùng metric stale.
-- Thực hiện chậm khi cần hành động nhanh.
-- Thiếu audit trail.
-- Handoff mất context.
-- Một thao tác lặp gây config drift.
+Examples:
+- On-call types the wrong region.
+- Skipping a verification step.
+- Reading stale metrics.
+- Slow manual execution when speed matters.
+- Missing audit trails.
+- Handoffs dropping context.
+- Repeated manual edits causing config drift.
 
-Ghi xác suất/tần suất và hậu quả theo evidence nếu có. Không mặc định mọi lỗi thủ công đều biến mất khi tự động hóa.
+Document probabilities/frequencies and impacts from evidence where available. Never assume automation eliminates all human errors.
 
-### 6.2. Rủi ro mới do automation
+### 6.2. New Risks Introduced by Automation
 
-Failure modes thường gặp:
-- **False trigger:** signal sai kích hoạt action.
-- **Wrong scope:** action áp dụng nhầm region/service/tenant.
-- **Stale input:** automation dùng dữ liệu cũ.
-- **Duplicate execution:** retry làm action chạy nhiều lần.
-- **Race condition:** nhiều automation cùng thay đổi state.
-- **Partial failure:** một phần instance nhận action, phần còn lại không.
-- **Dependency amplification:** automation tạo thêm traffic vào dependency đang yếu.
-- **Credential misuse:** quyền quá rộng hoặc secret bị lộ.
-- **Silent failure:** workflow báo thành công nhưng state thực tế chưa đổi.
-- **Runaway loop:** trigger/action lặp không dừng.
-- **Audit gap:** không biết ai/automation nào thay đổi gì.
-- **Fallback failure:** manual path không còn hoạt động.
+Common failure modes:
+- **False triggers:** bad signals kick off actions.
+- **Wrong scope:** actions hit the wrong region/service/tenant.
+- **Stale inputs:** automation acts on outdated data.
+- **Duplicate execution:** retries run the same action twice.
+- **Race conditions:** multiple automations mutate state simultaneously.
+- **Partial failures:** some instances apply changes while others do not.
+- **Dependency amplification:** automation sends extra traffic into a struggling dependency.
+- **Credential misuse:** overly broad rights or leaked secrets.
+- **Silent failures:** workflow reports success though state never changed.
+- **Runaway loops:** triggers/actions cycle endlessly.
+- **Audit gaps:** unable to tell who/which automation changed what.
+- **Fallback failures:** manual paths atrophy and fail when needed.
 
-Mỗi automation cần failure-mode review tương xứng với blast radius.
+Every automation warrants a failure-mode review scaled to its blast radius.
 
-### 6.3. Expected loss và risk reduction
+### 6.3. Expected Loss and Risk Reduction
 
-Khi có dữ liệu đủ tin cậy và có thể quy đổi hậu quả về cùng đơn vị:
+When reliable data exists and consequences share a common unit:
 
 ```text
 expected_loss = event_frequency * probability_of_harm * impact_per_harm
@@ -328,177 +328,177 @@ risk_reduction =
   - expected_loss_after
 ```
 
-Với nhiều failure modes, tính tổng theo từng mode. Đảm bảo xác suất và impact cùng phạm vi thời gian và đơn vị.
+For multiple failure modes, sum across modes. Ensure probabilities and impacts share identical time horizons and units.
 
-Ví dụ, có thể dùng expected downtime minutes/năm nếu hậu quả được đo bằng downtime. Chỉ quy đổi thành tiền khi Finance/Business owner có phương pháp được duyệt.
+For example, expected downtime minutes/year works if harm is measured in downtime. Convert to currency only using Finance/Business-owner-approved methodologies.
 
-Nếu dữ liệu xác suất không đủ, dùng risk register định tính (likelihood, severity, detectability) và nêu confidence. Không tạo số xác suất giả để làm phép tính có vẻ chính xác.
+If probability data is insufficient, use a qualitative risk register (likelihood, severity, detectability) and state confidence levels. Never invent fake probabilities just to make formulas look precise.
 
-### 6.4. Rủi ro còn lại phải được chấp nhận rõ
+### 6.4. Residual Risk Must Be Explicitly Accepted
 
-Sau guardrails, vẫn có residual risk. Ghi:
-- Failure mode còn lại.
-- Khả năng xảy ra và hậu quả.
-- Phạm vi tối đa.
-- Cách phát hiện.
-- Cách dừng/rollback.
-- Owner có thẩm quyền chấp nhận.
-- Điều kiện review lại.
+Even with guardrails, residual risk remains. Record:
+- Remaining failure modes.
+- Likelihood and impact.
+- Maximum blast radius.
+- Detection methods.
+- Stop/rollback paths.
+- Accountable owner accepting the risk.
+- Re-review triggers.
 
-Không coi “đã có test” là rủi ro bằng zero.
+Never assume "we wrote tests" equals zero risk.
 
-## 7. Chọn mức tự động hóa phù hợp
+## 7. Selecting the Right Automation Level
 
-### 7.1. Năm mức thực tế
+### 7.1. Five Practical Levels
 
-| Mức | Cách hoạt động | Ví dụ |
+| Level | How it operates | Example |
 | --- | --- | --- |
-| **L0 – Manual** | Người trực thực hiện và quyết định | Chọn chiến lược failover khi bối cảnh chưa rõ |
-| **L1 – Assisted/read-only** | Tự động thu thập, tổng hợp, kiểm tra và đề xuất | Gom metrics/logs, tạo timeline |
-| **L2 – Approval-gated** | Chuẩn bị action, người có quyền duyệt trước khi thực thi | Đề xuất pause queue hoặc traffic shift |
-| **L3 – Bounded autonomous** | Tự hành động trong allowlist, giới hạn và điều kiện đã kiểm chứng | Restart một worker pool trong quota an toàn |
-| **L4 – Autonomous critical path** | Hệ thống tự quyết định và hành động trong phạm vi lớn | Failover tự động theo policy đa tín hiệu |
+| **L0 – Manual** | Humans execute and decide | Selecting failover strategy when context is unclear |
+| **L1 – Assisted/read-only** | Automatically collects, aggregates, checks, and recommends | Gathering metrics/logs, building timelines |
+| **L2 – Approval-gated** | Prepares action; authorized human approves before execution | Proposing queue pause or traffic shift |
+| **L3 – Bounded autonomous** | Acts autonomously within allowlists, limits, and verified preconditions | Restarting a worker pool within safe quotas |
+| **L4 – Autonomous critical path** | System decides and acts autonomously across broad scope | Automated failover under multi-signal policy |
 
-L4 chỉ phù hợp khi độ tin cậy, safety engineering, rollback, observability, testing và governance đã đủ trưởng thành. Không chọn L4 chỉ vì task xảy ra thường xuyên.
+L4 is viable only when reliability, safety engineering, rollbacks, observability, testing, and governance are mature. Never choose L4 merely because a task happens often.
 
-### 7.2. Chọn theo hậu quả và khả năng đảo ngược
+### 7.2. Choosing by Consequence and Reversibility
 
-| Tính chất task | Mức thường phù hợp |
+| Task traits | Typically suitable level |
 | --- | --- |
-| Read-only, output dễ kiểm chứng | L1 |
-| Tác động nhỏ, reversible, scope rõ | L2 hoặc L3 |
-| Tác động lớn nhưng có policy và fail-safe đã chứng minh | L2/L3; L4 chỉ sau đánh giá chuyên sâu |
-| Irreversible, financial/data/security consequence | L0/L2 với approval và specialist owner |
-| Context mơ hồ hoặc signal thiếu | L0/L1, giữ người quyết định |
+| Read-only, easily verifiable output | L1 |
+| Small impact, reversible, clear scope | L2 or L3 |
+| High impact yet proven policy and fail-safes | L2/L3; L4 only after deep evaluation |
+| Irreversible, financial/data/security consequences | L0/L2 with approval and specialist owner |
+| Ambiguous context or missing signals | L0/L1, keeping humans in control |
 
-Mức cuối cùng phụ thuộc policy và risk appetite của tổ chức.
+Final levels depend on organizational policy and risk appetite.
 
-### 7.3. Tách observe, decide và act
+### 7.3. Separating Observe, Decide, and Act
 
-- **Observe:** thu thập signal, kiểm tra freshness, tính toán và tạo evidence.
-- **Decide:** xác định severity, scope, hypothesis và chọn action.
-- **Act:** thay đổi traffic, config, data, worker hoặc dependency.
+- **Observe:** gather signals, check freshness, compute metrics, and build evidence.
+- **Decide:** determine severity, scope, hypotheses, and select actions.
+- **Act:** mutate traffic, configs, data, workers, or dependencies.
 
-Có thể tự động hóa observe trước vì thường ít side effect. Decide cần policy minh bạch và đủ context. Act cần guardrails theo blast radius.
+Automate `observe` first since side effects are minimal. `Decide` demands transparent policies and complete context. `Act` demands blast-radius guardrails.
 
-### 7.4. Những hành động cần kiểm soát chặt
+### 7.4. Actions Requiring Tight Controls
 
-Ví dụ:
-- Xóa/ghi đè dữ liệu.
-- Replay payment/refund/capture.
-- Thay đổi schema hoặc migration.
-- Chuyển toàn bộ traffic/failover region.
-- Tắt security control.
-- Thay đổi IAM/credential.
-- Retry hàng loạt vào provider đang quá tải.
+Examples:
+- Deleting/overwriting data.
+- Replaying payments/refunds/captures.
+- Altering schemas or running migrations.
+- Shifting all traffic / failing over regions.
+- Disabling security controls.
+- Modifying IAM/credentials.
+- Mass-retrying against overloaded providers.
 
-Những action này cần approval, idempotency, dry-run, bounded scope, audit và verification; có trường hợp phải giữ manual.
+These actions require approvals, idempotency, dry-runs, bounded scope, auditing, and verification; some must remain strictly manual.
 
-## 8. Thiết kế guardrails cho automation
+## 8. Designing Automation Guardrails
 
-### 8.1. Input validation
+### 8.1. Input Validation
 
-Trước khi chạy:
-- Incident ID và trạng thái incident hợp lệ.
-- Environment/service/region nằm trong allowlist.
-- Signal fresh và đủ coverage.
-- Threshold có version và nguồn.
-- Sample/denominator đạt minimum.
-- Không có hard safety blocker.
-- Quyền của caller phù hợp.
+Before executing:
+- Incident ID and state are valid.
+- Environment/service/region sit inside allowlists.
+- Signals are fresh with sufficient coverage.
+- Thresholds have versions and sources.
+- Samples/denominators meet minimums.
+- Zero hard safety blockers active.
+- Caller holds matching permissions.
 
-Nếu input thiếu hoặc mâu thuẫn, fail closed đối với action nguy hiểm; không tự đoán scope.
+If inputs are missing or conflicting, fail closed on risky actions; never guess scope.
 
-### 8.2. Idempotency và concurrency control
+### 8.2. Idempotency and Concurrency Control
 
-Automation cần:
-- Idempotency key cho cùng một logical action.
-- Lock/lease hoặc compare-and-set để tránh hai runner cùng hành động.
-- Bounded retry với backoff.
-- Timeout và cancellation.
-- State machine ghi nhận requested, started, applied, verified, failed.
-- Phát hiện action đã thực hiện để không lặp side effect.
+Automation requires:
+- Idempotency keys per logical action.
+- Locks/leases or compare-and-set to keep two runners from mutating concurrently.
+- Bounded retries with backoff.
+- Timeouts and cancellation.
+- State machines tracking `requested`, `started`, `applied`, `verified`, `failed`.
+- Detection of completed actions to prevent repeated side effects.
 
-Không retry vô hạn một action không idempotent.
+Never infinitely retry non-idempotent actions.
 
-### 8.3. Blast-radius limit
+### 8.3. Blast-Radius Limits
 
-Giới hạn:
-- Một region/cohort/worker pool mỗi lần.
-- Tỷ lệ traffic tối đa.
-- Số instance tối đa.
-- Concurrency/rate cap.
-- Thời lượng action.
-- Số lần tự retry.
-- Số action song song.
+Restrict:
+- One region/cohort/worker pool at a time.
+- Maximum traffic share.
+- Maximum instance count.
+- Concurrency/rate caps.
+- Action duration.
+- Self-retry limits.
+- Parallel action limits.
 
-Mở rộng chỉ khi gate trước đó PASS và có evidence.
+Expand only after the previous gate passes with verified evidence.
 
-### 8.4. Dry-run, approval và kill switch
+### 8.4. Dry-Runs, Approvals, and Kill Switches
 
-- Dry-run cho biết action sẽ tác động scope nào.
-- Approval xác định ai có quyền cho phép.
-- Kill switch dừng automation khi signal hoặc output bất thường.
-- Manual fallback cho phép đội tiếp tục khi automation hỏng.
-- Rollback/compensation phải được định nghĩa trước nếu action có thể đảo ngược.
+- Dry-runs reveal exact target scope.
+- Approvals designate who holds authorization.
+- Kill switches halt automation when signals or outputs look abnormal.
+- Manual fallbacks allow teams to proceed when automation breaks.
+- Rollbacks/compensations must be predefined whenever reversible.
 
-Kill switch phải được thử nghiệm, không chỉ tồn tại trên tài liệu.
+Kill switches must be tested—not merely documented.
 
-### 8.5. Observability và audit
+### 8.5. Observability and Auditing
 
-Ghi:
+Log:
 - Trigger/source/time.
-- Input snapshot và threshold version.
+- Input snapshot and threshold version.
 - Decision path.
 - Actor/service identity.
-- Approval và approver.
-- Action requested/applied.
-- T_apply/T_effective.
+- Approval and approver.
+- Requested vs. applied action.
+- `T_apply`/`T_effective`.
 - Verification output.
-- Retry/error/override.
-- Link tới incident record.
+- Retries/errors/overrides.
+- Link to incident record.
 
-Không log secrets hoặc payload nhạy cảm.
+Never log secrets or sensitive payloads.
 
-### 8.6. Fail-safe và manual fallback
+### 8.6. Fail-Safe and Manual Fallbacks
 
-Khi automation không thể xác định trạng thái:
-- Dừng mở rộng action.
-- Không giả định thành công.
-- Giữ hoặc quay về safe state theo policy.
-- Thông báo IC/owner.
-- Chuyển sang manual procedure đã kiểm thử.
-- Lưu evidence để điều tra.
+When automation cannot determine state:
+- Stop expanding actions.
+- Never assume success.
+- Hold or return to a safe state per policy.
+- Notify IC/owner.
+- Switch to tested manual procedures.
+- Preserve evidence for investigation.
 
-Fail-safe không nhất thiết luôn là “tắt mọi thứ”; safe state phụ thuộc service và side effects.
+Fail-safe does not always mean "shut everything down"; safe state depends on the service and side effects.
 
-## 9. Case study 1: tự động thu thập evidence cho incident
+## 9. Case Study 1: Automating Incident Evidence Collection
 
-> **Số liệu dưới đây là giả định đào tạo.** Chúng minh họa cách tính, không phải benchmark chung.
+> **Figures below are hypothetical for training.** They illustrate the math, not universal benchmarks.
 
 ### 9.1. Baseline
 
-Một nhóm vận hành thu thập dashboard, deployment version, error ratio, queue age và top dependency errors khi mở incident.
+An operations team gathers dashboards, deployment versions, error ratios, queue age, and top dependency errors whenever opening an incident.
 
-Trong một năm:
-- 500 lần thực hiện đủ điều kiện.
-- Thời gian con người mỗi lần: 8 phút.
-- Tỷ lệ dự kiến adoption: 80%.
-- Automation đưa evidence vào incident record; người trực review: 1,5 phút mỗi lần.
-- Build/integration ban đầu: 24 giờ.
-- Test/security review/training ban đầu: 6 giờ.
-- Maintenance và operational overhead: 5 giờ/năm.
-- Exception handling trung bình: 0,5 phút cho mỗi automated run.
+In one year:
+- 500 eligible runs.
+- Human time per run: 8 minutes.
+- Expected adoption rate: 80%.
+- Automation writes evidence into the incident record; responder reviews: 1.5 minutes per run.
+- Initial build/integration: 24 hours.
+- Initial testing/security review/training: 6 hours.
+- Maintenance and operational overhead: 5 hours/year.
+- Average exception handling: 0.5 minutes per automated run.
 
-### 9.2. Tính lợi ích
+### 9.2. Calculating Benefits
 
-Số lần automation được dùng:
+Automated runs:
 
 ```text
 500 * 80% = 400 runs
 ```
 
-Gross person-time saved trước exception:
+Gross person-time saved before exceptions:
 
 ```text
 400 * (8 - 1.5) minutes = 2,600 minutes
@@ -512,30 +512,30 @@ Exception overhead:
 = 3.33 hours
 ```
 
-Net recurring time saved sau maintenance và exception:
+Net recurring time saved after maintenance and exceptions:
 
 ```text
 43.33 - 3.33 - 5 = 35 hours/year
 ```
 
-Net first-year time balance sau build và test:
+Net first-year time balance after build and test:
 
 ```text
 35 - 24 - 6 = 5 hours
 ```
 
-Automation hòa vốn trong năm đầu theo person-time và giả định adoption này, với lợi ích recurring 35 giờ/năm trước khi tính các thay đổi chi phí tương lai.
+The automation breaks even in year one on person-time under this adoption assumption, yielding 35 hours/year in recurring savings before considering future cost changes.
 
-### 9.3. Break-even
+### 9.3. Break-Even
 
-Chi phí ban đầu là 30 giờ. Chi phí duy trì/exception phân bổ mỗi automated run:
-- Maintenance: 5 giờ/năm.
-- Exception: 3,33 giờ/năm.
-- Tổng recurring overhead: 8,33 giờ/năm.
+Initial cost is 30 hours. Recurring maintenance/exception costs:
+- Maintenance: 5 hours/year.
+- Exceptions: 3.33 hours/year.
+- Total recurring overhead: 8.33 hours/year.
 
-Gross saving per automated run là 6,5 phút; exception per run 0,5 phút. Net per run trước maintenance là 6 phút.
+Gross saving per automated run is 6.5 minutes; exception overhead per run is 0.5 minutes. Net saving per run before maintenance is 6 minutes.
 
-Số run hòa vốn gần đúng trong năm đầu:
+Approximate first-year break-even runs:
 
 ```text
 (30h + 5h maintenance) / (6 minutes per run)
@@ -543,246 +543,246 @@ Số run hòa vốn gần đúng trong năm đầu:
 = 350 automated runs
 ```
 
-Với adoption 80%, 350 automated runs tương đương khoảng 438 eligible runs. Case dự kiến có 500 eligible runs và 400 automated runs, vượt ngưỡng hòa vốn 50 automated runs. Đây là mô hình person-time; chưa tính benefit về consistency, audit và thời gian evidence sẵn sàng sớm hơn.
+At 80% adoption, 350 automated runs equals roughly 438 eligible runs. The case projects 500 eligible runs and 400 automated runs, clearing break-even by 50 automated runs. This models person-time only; it does not yet count consistency, auditing, and faster evidence availability benefits.
 
-### 9.4. Rủi ro và guardrails
+### 9.4. Risks and Guardrails
 
-Automation chỉ đọc:
+Read-only automation:
 - Read-only credentials.
-- Allowlist service/region.
-- Bounded time range và query limits.
+- Service/region allowlists.
+- Bounded time ranges and query caps.
 - Freshness/coverage checks.
-- Không xuất PII/secrets.
-- Ghi source, timestamp, query version.
-- Nếu source stale hoặc thiếu, đánh dấu UNKNOWN chứ không điền zero.
+- No PII/secrets exported.
+- Logs source, timestamp, and query version.
+- Marks `UNKNOWN` if sources are stale or missing rather than filling zero.
 
-Kết quả được đưa vào incident record để người trực review; automation không tự đổi severity hay thực hiện mitigation.
+Outputs enter the incident record for responder review; automation never changes severity or runs mitigations on its own.
 
-### 9.5. Kết luận case 1
+### 9.5. Case 1 Conclusion
 
-Đây là ứng viên tốt cho L1 vì tần suất cao, quy trình tương đối ổn định, output có thể kiểm tra và side effect thấp. Sau pilot, đo adoption, exception rate, person-time và lỗi evidence trước khi mở rộng sang nhiều service.
+Strong candidate for L1 due to high frequency, stable procedure, verifiable outputs, and low side-effect risk. After piloting, measure adoption, exception rates, person-time, and evidence errors before expanding across services.
 
-## 10. Case study 2: có nên tự động failover region?
+## 10. Case Study 2: Should Regional Failover Be Fully Automated?
 
-> **Tần suất, thời gian và chi phí dưới đây là giả định đào tạo.**
+> **Frequencies, durations, and costs below are hypothetical for training.**
 
-### 10.1. Baseline và lợi ích thời gian
+### 10.1. Baseline and Time Benefits
 
-Giả sử:
-- 4 lần failover candidate mỗi năm.
-- Người trực cần 10 phút để xác minh, chuẩn bị và thực hiện bước chuyển traffic.
-- Automation có thể giảm phần thao tác của con người xuống 2 phút.
-- Gross person-time saved: 4 × (10 − 2) = 32 phút/năm.
+Suppose:
+- 4 failover candidates per year.
+- Responder spends 10 minutes verifying, preparing, and shifting traffic.
+- Automation cuts human hands-on time to 2 minutes.
+- Gross person-time saved: 4 × (10 − 2) = 32 minutes/year.
 
-Chi phí dự kiến:
-- Build/integration/security review: 80 giờ.
-- Test/game day: 20 giờ.
-- Maintenance/on-call review: 16 giờ/năm.
+Projected costs:
+- Build/integration/security review: 80 hours.
+- Testing/game days: 20 hours.
+- Maintenance/on-call reviews: 16 hours/year.
 
-Chỉ xét thời gian, automation full-auto không hòa vốn trong thời hạn hợp lý theo dữ liệu này. Tuy nhiên, nếu automation làm giảm elapsed time trong một incident lớn, có thể có benefit khác; cần đo riêng thay vì giả định.
+On person-time alone, full automation never breaks even within any reasonable horizon under these numbers. However, if automation cuts elapsed downtime during a major outage, separate benefits may apply; measure them explicitly instead of assuming.
 
-### 10.2. Rủi ro thực tế
+### 10.2. Real-World Risks
 
-Failover sai có thể:
-- Chuyển tải sang region không đủ headroom.
-- Làm session/state mất tính nhất quán.
-- Kích hoạt retry storm.
-- Tạo split-brain hoặc write conflict.
-- Làm DNS/connection draining kéo dài.
-- Chuyển traffic khi region gốc chỉ có lỗi telemetry.
-- Làm mất khả năng quay lại region cũ.
+A bad failover can:
+- Shift load to a region lacking headroom.
+- Break session/state consistency.
+- Trigger retry storms.
+- Cause split-brain or write conflicts.
+- Prolong DNS/connection draining.
+- Divert traffic when the source region merely suffered telemetry loss.
+- Prevent safe failback to the original region.
 
-Tín hiệu health đơn lẻ hoặc một alert không đủ để kích hoạt failover toàn phần.
+A single health signal or alert is insufficient to trigger full regional failover.
 
-### 10.3. Mức tự động hóa phù hợp
+### 10.3. Appropriate Automation Level
 
-Có thể chọn L1/L2:
-- Tự động tổng hợp health, capacity, replication lag và dependency signals.
-- Tạo dry-run traffic shift plan.
-- Kiểm tra capacity headroom và data replication.
-- Đề xuất canary shift nhỏ.
-- IC/authorized owner duyệt action.
-- Tự động xác minh traffic distribution và stop nếu guardrail vi phạm.
+Consider L1/L2:
+- Automatically gather health, capacity, replication lag, and dependency signals.
+- Generate a dry-run traffic shift plan.
+- Check capacity headroom and data replication.
+- Propose a small canary shift.
+- IC/authorized owner approves the action.
+- Automatically verify traffic distribution and halt if guardrails breach.
 
-Chỉ xem xét L3/L4 sau nhiều lần game day, failure-mode review, kiểm chứng rollback/failback và phê duyệt risk owner. Với baseline hiện tại, full-auto không có cơ sở kinh tế về person-time.
+Consider L3/L4 only after extensive game days, failure-mode reviews, verified rollback/failback, and risk-owner approval. Under current baselines, full automation lacks economic justification on person-time.
 
-### 10.4. Kết luận case 2
+### 10.4. Case 2 Conclusion
 
-Task ít xảy ra, tác động cao và có nhiều điều kiện phụ thuộc. Tự động hóa thu thập evidence và tạo đề xuất mang lại giá trị; tự động chuyển toàn bộ traffic chưa có bằng chứng lợi ích/rủi ro đủ tốt.
+Infrequent, high-impact task with complex dependencies. Automating evidence gathering and proposal generation delivers value; fully automating traffic shifts lacks adequate risk/benefit justification.
 
-## 11. Mô hình ra quyết định: automate, assist hay giữ manual
+## 11. Decision Model: Automate, Assist, or Keep Manual
 
-### 11.1. Bảng đánh giá ứng viên
+### 11.1. Candidate Scoring Criteria
 
-Chấm mỗi tiêu chí từ 1 đến 5 và ghi evidence:
-- Tần suất.
-- Person-time hiện tại.
-- Mức chuẩn hóa của quy trình.
-- Độ tin cậy của input signals.
-- Khả năng kiểm chứng output.
-- Khả năng đảo ngược.
-- Mức blast radius.
-- Khả năng phát hiện và dừng lỗi.
-- Chi phí build/maintain.
-- Adoption dự kiến.
+Score each criterion 1 to 5 with supporting evidence:
+- Frequency.
+- Current person-time.
+- Process standardization.
+- Input signal reliability.
+- Output verifiability.
+- Reversibility.
+- Blast radius.
+- Failure detection and stop speed.
+- Build/maintenance cost.
+- Expected adoption.
 
-Không cộng điểm cơ học để thay thế risk review. Một hard safety concern có thể là gate loại trừ dù tổng điểm lợi ích cao.
+Never sum scores mechanically to bypass risk reviews. One hard safety concern can disqualify full automation even when total benefit scores high.
 
-### 11.2. Ma trận lợi ích và rủi ro
+### 11.2. Benefit vs. Risk Matrix
 
-| | Rủi ro thấp, kiểm soát được | Rủi ro cao hoặc chưa rõ |
+| | Low, controllable risk | High or uncertain risk |
 | --- | --- | --- |
-| **Lợi ích cao** | Pilot automation có giới hạn | Assist/approval-gated; xử lý risk trước |
-| **Lợi ích thấp** | Chỉ tự động hóa nếu chi phí thấp và dễ bảo trì | Giữ manual hoặc loại bỏ ý tưởng |
+| **High benefit** | Bounded automation pilot | Assist/approval-gated; mitigate risk first |
+| **Low benefit** | Automate only if cheap and easy to maintain | Keep manual or drop the idea |
 
-### 11.3. Câu hỏi quyết định
+### 11.3. Decision Questions
 
-1. Công việc có xảy ra đủ thường xuyên để bù build/maintenance không?
-2. Có giảm person-time thực hay chỉ chuyển thời gian sang review/exception?
-3. Có giảm elapsed time quan trọng cho incident không?
-4. Input có fresh, complete và có semantics ổn định?
-5. Output có thể kiểm tra độc lập?
-6. Action có reversible/idempotent và giới hạn blast radius?
-7. Nếu automation sai, phát hiện và dừng trong bao lâu?
-8. Ai sở hữu và chấp nhận residual risk?
-9. Có manual fallback đã kiểm thử?
-10. Có bằng chứng pilot trước khi mở rộng?
+1. Does the task occur often enough to repay build/maintenance?
+2. Does it genuinely cut person-time or merely shift effort to reviews/exceptions?
+3. Does it cut critical incident elapsed time?
+4. Are inputs fresh, complete, and semantically stable?
+5. Are outputs independently verifiable?
+6. Are actions reversible/idempotent with bounded blast radius?
+7. If automation goes wrong, how fast can we detect and stop it?
+8. Who owns and accepts residual risk?
+9. Does a tested manual fallback exist?
+10. Is there pilot evidence before expanding?
 
-### 11.4. Quyết định cần ghi thành record
+### 11.4. Decisions Must Be Recorded
 
-- Decision: MANUAL / ASSIST / APPROVAL-GATED / BOUNDED-AUTO / FULL-AUTO.
-- Scope và excluded scope.
+- Decision: `MANUAL` / `ASSIST` / `APPROVAL-GATED` / `BOUNDED-AUTO` / `FULL-AUTO`.
+- Included and excluded scope.
 - Baseline/time horizon.
-- Net time benefit và assumptions.
-- Risk before/after và residual risk.
-- Guardrails, approval, kill switch.
-- Owner, reviewer và risk approver.
+- Net time benefit and assumptions.
+- Pre/post risk and residual risk.
+- Guardrails, approvals, and kill switches.
+- Owner, reviewer, and risk approver.
 - Pilot success/stop criteria.
-- Review date và retirement criteria.
+- Review date and retirement criteria.
 
 ```mermaid
 flowchart TD
-    A[Chọn task và ranh giới automation] --> B[Đo baseline: frequency, person-time, elapsed time]
-    B --> C[Tính build, test, maintenance và exception cost]
-    C --> D[Đánh giá risk trước/sau và failure modes]
-    D --> E{Net benefit có đủ và evidence đáng tin?}
-    E -- No --> F[Giữ manual hoặc cải tiến quy trình]
-    E -- Yes --> G{Residual risk chấp nhận được?}
-    G -- No --> H[Giảm mức tự động hóa: assist/approval-gated]
-    G -- Yes --> I[Chọn mức L1-L4 và guardrails]
-    H --> J[Shadow mode và pilot giới hạn]
+    A[Select task and automation boundary] --> B[Measure baseline: frequency, person-time, elapsed time]
+    B --> C[Estimate build, test, maintenance, and exception costs]
+    C --> D[Assess pre/post risk and failure modes]
+    D --> E{Sufficient net benefit and credible evidence?}
+    E -- No --> F[Keep manual or improve process]
+    E -- Yes --> G{Residual risk acceptable?}
+    G -- No --> H[Lower automation level: assist/approval-gated]
+    G -- Yes --> I[Select L1-L4 level and guardrails]
+    H --> J[Shadow mode and bounded pilot]
     I --> J
-    J --> K{Success metrics đạt, stop gates sạch?}
-    K -- No --> L[Stop/rollback, manual fallback và review]
-    K -- Yes --> M[Expand có kiểm soát và đo lại]
-    M --> N[Review lifecycle cost, risk và retirement]
+    J --> K{Success metrics met, stop gates clean?}
+    K -- No --> L[Stop/rollback, manual fallback, and review]
+    K -- Yes --> M[Expand safely and re-measure]
+    M --> N[Review lifecycle cost, risk, and retirement]
 ```
 
-## 12. Pilot, đo lường và mở rộng
+## 12. Piloting, Measuring, and Expanding
 
-### 12.1. Chạy shadow mode trước
+### 12.1. Run Shadow Mode First
 
 Shadow mode:
-- Automation đọc input và tạo đề xuất.
-- Không thực hiện action.
-- So sánh output với quyết định của người trực.
-- Ghi false positive/negative, missing signal và latency.
-- Đánh giá coverage theo service/region.
+- Automation reads inputs and generates proposals.
+- Executes zero live actions.
+- Compares outputs against human responder decisions.
+- Logs false positives/negatives, missing signals, and latency.
+- Evaluates coverage across services/regions.
 
-Shadow mode giúp phát hiện logic sai trước khi cho phép side effect.
+Shadow mode exposes logic flaws before permitting side effects.
 
-### 12.2. Pilot trong scope nhỏ
+### 12.2. Pilot in a Small Scope
 
-Chọn:
-- Một service hoặc một queue.
-- Một region hoặc cohort.
-- Một nhóm on-call.
-- Một khoảng thời gian có owner theo dõi.
-- Một tập action reversible và bounded.
+Pick:
+- One service or one queue.
+- One region or cohort.
+- One on-call group.
+- A bounded window with active owner tracking.
+- Reversible, bounded actions.
 
-Đặt stop conditions trước khi bắt đầu. Không tăng scope chỉ vì vài lần chạy đầu thành công.
+Set stop conditions upfront. Never expand scope just because the first few runs worked.
 
-### 12.3. Success metrics
+### 12.3. Success Metrics
 
-Có thể đo:
+Track:
 - Adoption rate.
 - Person-minutes saved per eligible run.
 - Elapsed time to evidence.
 - Exception/override rate.
-- False positive/negative rate.
-- Action success và verification success.
+- False positive/negative rates.
+- Action success and verification success.
 - Incidents caused or amplified by automation.
 - Maintenance hours.
 - Manual fallback frequency.
 - Risk/control findings.
 
-Không dùng số lần automation chạy làm chỉ số thành công. Một automation chạy nhiều nhưng thường tạo output sai không có giá trị.
+Never treat total run counts as a success metric. An automation running often while emitting bad outputs adds negative value.
 
-### 12.4. Stop, rollback hoặc thu hẹp
+### 12.4. Stop, Roll Back, or Narrow
 
-Dừng pilot khi:
-- Wrong-scope action.
-- Hard safety/security/data trigger.
-- Telemetry stale hoặc thiếu coverage.
-- Retry loop hoặc duplicate execution.
-- Verification không xác nhận được effective state.
-- False action vượt guardrail.
-- Maintenance cost cao hơn benefit.
-- Owner hoặc fallback không còn sẵn sàng.
+Halt a pilot on:
+- Wrong-scope actions.
+- Hard safety/security/data triggers.
+- Stale telemetry or missing coverage.
+- Retry loops or duplicate execution.
+- Inability to verify effective state.
+- False actions breaching guardrails.
+- Maintenance cost exceeding benefit.
+- Owner or fallback becoming unavailable.
 
-Sau khi dừng, giữ evidence, khôi phục manual procedure và review trước khi bật lại.
+After stopping, preserve evidence, restore manual procedures, and review before re-enabling.
 
-## 13. Governance, ownership và vận hành lâu dài
+## 13. Governance, Ownership, and Long-Term Operations
 
 ### 13.1. Ownership
 
-Mỗi automation cần:
+Every automation needs:
 - Product/service owner.
 - Technical owner.
 - On-call owner.
 - Security/IAM reviewer.
-- Risk approver cho action có impact lớn.
-- Runbook và manual fallback owner.
+- Risk approver for high-impact actions.
+- Runbook and manual fallback owner.
 
-Không dùng “team platform” làm owner chung nếu không có người chịu trách nhiệm cụ thể.
+Never list "platform team" generically without named accountable individuals.
 
-### 13.2. Permission và secrets
+### 13.2. Permissions and Secrets
 
 - Least privilege.
-- Tách read-only và mutating identity.
+- Separate read-only and mutating identities.
 - Credential rotation.
-- Short-lived credentials nếu hỗ trợ.
-- Audit log.
-- Secret store được duyệt.
-- Không log token/payload.
-- Review access định kỳ.
+- Short-lived credentials where supported.
+- Audit logs.
+- Approved secret stores.
+- Never log tokens/payloads.
+- Periodic access reviews.
 
-### 13.3. Versioning và change management
+### 13.3. Versioning and Change Management
 
-- Version workflow và thresholds.
-- Review khi metric/schema/API thay đổi.
-- Test lại trước production rollout.
-- Có rollback version.
-- Ghi change history.
-- Thông báo on-call khi hành vi automation đổi.
-- Retire connector/dependency không còn hỗ trợ.
+- Version workflows and thresholds.
+- Review when metrics/schemas/APIs change.
+- Retest prior to production rollouts.
+- Maintain rollback versions.
+- Record change history.
+- Notify on-call whenever automation behavior changes.
+- Retire deprecated connectors/dependencies.
 
-### 13.4. Kiểm tra định kỳ
+### 13.4. Periodic Reviews
 
-Theo chu kỳ:
-- Chạy test/chaos/game day trong scope an toàn.
-- Kiểm tra kill switch.
-- Xác minh manual fallback.
-- Review false trigger và exception.
-- Đo chi phí bảo trì thực tế.
-- Xác nhận owner và permission.
-- So sánh lợi ích với baseline mới.
+On a recurring schedule:
+- Run tests/chaos/game days within safe scopes.
+- Test the kill switch.
+- Verify manual fallbacks.
+- Review false triggers and exceptions.
+- Measure actual maintenance hours.
+- Confirm owners and permissions.
+- Re-benchmark benefits against updated baselines.
 
-Automation từng hữu ích có thể trở nên không cần thiết khi workflow/service thay đổi. Có kế hoạch retire thay vì giữ mãi.
+Previously useful automations can become obsolete as workflows or services evolve. Maintain retirement plans rather than keeping dead automation running forever.
 
-## 14. Mẫu đánh giá automation
+## 14. Automation Assessment Templates
 
-### 14.1. Mẫu decision record
+### 14.1. Decision Record Template
 
 ```text
 AUTOMATION CANDIDATE:
@@ -848,7 +848,7 @@ DECISION
 - Next review / retirement condition:
 ```
 
-### 14.2. Mẫu YAML
+### 14.2. YAML Template
 
 ```yaml
 automation_assessment:
@@ -900,187 +900,186 @@ automation_assessment:
     risk_approver: "designated role"
 ```
 
-### 14.3. Mẫu risk register
+### 14.3. Risk Register Template
 
 | Failure mode | Likelihood/evidence | Impact | Detection | Guardrail | Owner |
 | --- | --- | --- | --- | --- | --- |
-| Wrong region | Chưa có baseline | High | Scope validation | Allowlist + dry-run | Platform owner |
-| Stale metric | Theo dõi trong pilot | Medium/High | Freshness check | HOLD on stale | Observability owner |
+| Wrong region | No baseline yet | High | Scope validation | Allowlist + dry-run | Platform owner |
+| Stale metric | Monitor in pilot | Medium/High | Freshness check | HOLD on stale | Observability owner |
 | Duplicate action | Retry behavior | High | Idempotency/audit | Action key + lock | Automation owner |
 | Partial rollout | Propagation delay | High | Runtime verification | Bounded rollout | Service owner |
 | Credential misuse | Threat review | High | IAM audit | Least privilege | Security owner |
 
-## 15. Postmortem và cải tiến automation
+## 15. Postmortems and Automation Improvement
 
-### 15.1. Câu hỏi hồi cứu
+### 15.1. Retrospective Questions
 
-- Baseline có đại diện cho tần suất và thời gian thực tế?
-- Adoption có đạt giả định?
-- Thời gian tiết kiệm là person-time hay chỉ elapsed time?
-- Exception/rework có bị bỏ qua?
-- Build/maintenance/security cost có được tính?
-- Automation có giảm MTTR thật hay chỉ rút ngắn một bước?
-- Input freshness/coverage có đủ?
-- Có false trigger, wrong scope, duplicate action hoặc partial failure?
-- Guardrails và kill switch có hoạt động?
-- Manual fallback có được duy trì?
-- Residual risk có owner chấp nhận?
-- Có cần giảm mức tự động hóa hoặc retire?
+- Did the baseline represent real frequencies and times?
+- Did adoption match assumptions?
+- Were savings person-time or only elapsed time?
+- Were exceptions/rework overlooked?
+- Were build/maintenance/security costs counted?
+- Did automation genuinely cut MTTR or only shorten one step?
+- Were input freshness/coverage sufficient?
+- Were there false triggers, wrong scopes, duplicate actions, or partial failures?
+- Did guardrails and the kill switch work?
+- Were manual fallbacks kept ready?
+- Did an owner accept residual risk?
+- Should automation be downgraded or retired?
 
-Không kết luận “automation lỗi do người cấu hình”. Tìm xem signal contract, permissions, state machine, tests, ownership và rollout controls có đủ để hệ thống hành xử an toàn không.
+Never conclude "automation failed because someone misconfigured it." Inspect whether signal contracts, permissions, state machines, tests, ownership, and rollout controls were sufficient for safe operation.
 
-### 15.2. Hành động cải tiến có thể kiểm định
+### 15.2. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification method |
 | --- | --- | --- |
-| Tiết kiệm thời gian bị phóng đại | Tách person-time và elapsed time | Đo time study trước/sau |
-| Adoption thấp | Cải thiện UX/on-call workflow | Theo dõi eligible vs actual runs |
-| Exception cao | Phân loại ngoại lệ và chuyển nhánh manual | Pilot với exception metrics |
-| Stale input gây action | Freshness/coverage gate | Inject stale telemetry |
-| Wrong scope | Allowlist và dry-run | Test region mismatch |
+| Inflated time savings | Separate person-time from elapsed time | Before/after time studies |
+| Low adoption | Improve UX/on-call workflow integration | Track eligible vs. actual runs |
+| High exceptions | Categorize exceptions and add manual branches | Pilot exception metrics |
+| Stale inputs trigger actions | Freshness/coverage gates | Inject stale telemetry |
+| Wrong scope | Allowlists and dry-runs | Region-mismatch tests |
 | Duplicate execution | Idempotency/locking | Replay same trigger |
-| Partial action | Runtime verification | Delay propagation |
-| Không có fallback | Duy trì manual runbook | Blind game day |
-| Maintenance vượt benefit | Đơn giản hóa hoặc retire | Review lifecycle cost |
-| Rủi ro chưa ai chấp nhận | Chỉ định risk approver | Governance review |
+| Partial actions | Runtime verification | Delay propagation |
+| Missing fallback | Maintain manual runbooks | Blind game days |
+| Maintenance exceeds benefit | Simplify or retire | Lifecycle cost review |
+| Unaccepted risk | Assign risk approver | Governance review |
 
-### 15.3. Game day đánh giá automation
+### 15.3. Automation Evaluation Game Day
 
-Trong sandbox/staging:
-1. Chạy automation ở shadow mode.
-2. Làm input stale và missing.
-3. Thay scope/region trong payload.
-4. Gửi trigger lặp để kiểm tra idempotency.
-5. Làm API dependency timeout.
-6. Tạo partial failure khi một instance chưa nhận config.
-7. Kích hoạt kill switch.
-8. Chuyển sang manual fallback.
-9. Đo person-time, elapsed time, exception và evidence quality.
-10. Review blast radius và residual risk.
-11. Cập nhật decision record và owner.
+In sandbox/staging:
+1. Run automation in shadow mode.
+2. Inject stale and missing inputs.
+3. Alter scope/region in payloads.
+4. Send repeated triggers to verify idempotency.
+5. Time out API dependencies.
+6. Create partial failures where one instance keeps old config.
+7. Pull the kill switch.
+8. Switch to manual fallback.
+9. Measure person-time, elapsed time, exceptions, and evidence quality.
+10. Review blast radius and residual risk.
+11. Update decision records and owners.
 
-Không thử failover, replay payment hoặc mutation dữ liệu production nếu chưa có authorization, scope, stop conditions và rollback được duyệt.
+Never test failovers, payment replays, or production data mutations without approved authorization, scope, stop conditions, and rollbacks.
 
-## 16. Checklist đánh giá trước khi tự động hóa
+## 16. Pre-Automation Evaluation Checklist
 
-- [ ] Task boundary được mô tả rõ.
-- [ ] Tần suất đủ điều kiện và adoption được đo/ước lượng có nhãn.
-- [ ] Baseline person-time và elapsed time tách riêng.
-- [ ] Median/p95 và exception/rework được xem xét.
-- [ ] Build, integration, test, security, training và maintenance cost được tính.
-- [ ] Net recurring và first-period benefit được tính.
-- [ ] Break-even assumptions được ghi.
-- [ ] MTTR benefit không bị suy ra từ task time savings.
-- [ ] Risk trước/sau và failure modes được đánh giá.
-- [ ] Input freshness, coverage, scope và semantics có validation.
-- [ ] Action có idempotency, timeout, bounded retry và concurrency control.
-- [ ] Blast radius và allowlist được giới hạn.
-- [ ] Approval, dry-run, kill switch và audit có khi cần.
-- [ ] Effective state được xác minh sau action.
-- [ ] Manual fallback có owner và được kiểm thử.
-- [ ] Residual risk có người chấp nhận.
-- [ ] Pilot có success metrics và stop conditions.
-- [ ] Có review date và retirement criteria.
+- [ ] Task boundary clearly defined.
+- [ ] Eligible frequency and adoption measured or labeled estimates.
+- [ ] Baseline person-time and elapsed time separated.
+- [ ] Median/p95 and exceptions/rework examined.
+- [ ] Build, integration, testing, security, training, and maintenance costs counted.
+- [ ] Net recurring and first-period benefits calculated.
+- [ ] Break-even assumptions documented.
+- [ ] MTTR claims not extrapolated solely from task savings.
+- [ ] Pre/post risk and failure modes assessed.
+- [ ] Input freshness, coverage, scope, and semantics validated.
+- [ ] Actions have idempotency, timeouts, bounded retries, and concurrency controls.
+- [ ] Blast radius and allowlists bounded.
+- [ ] Approvals, dry-runs, kill switches, and audits included as needed.
+- [ ] Effective state verified post-action.
+- [ ] Manual fallback has an owner and is tested.
+- [ ] Residual risk accepted by an accountable owner.
+- [ ] Pilot defines success metrics and stop conditions.
+- [ ] Review dates and retirement criteria defined.
 
-## 17. Bài tập tự kiểm tra và gợi ý đáp án
+## 17. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Task frequency.** Một task chỉ xảy ra hai lần/năm, mỗi lần tiết kiệm 3 phút. Có nên xây automation 40 giờ?
+**Exercise 1 – Task frequency.** A task occurs twice a year, saving 3 minutes each time. Should you spend 40 hours building automation?
 
-**Gợi ý:** Không có cơ sở về person-time. Lợi ích 6 phút/năm không bù 40 giờ build, trừ khi có risk reduction/elapsed-time benefit lớn và được chứng minh độc lập.
+**Hint:** Unjustified on person-time. Six minutes/year never repays 40 build hours unless independently proven major risk-reduction or elapsed-time benefits exist.
 
-**Bài 2 – Person-time vs elapsed.** Task kéo dài 12 phút, trong đó người trực thao tác 4 phút và chờ 8 phút. Automation chỉ loại bỏ thao tác. Tiết kiệm bao nhiêu person-time?
+**Exercise 2 – Person-time vs. elapsed.** A task lasts 12 minutes, with 4 minutes hands-on and 8 minutes waiting. Automation eliminates only typing. How much person-time is saved?
 
-**Gợi ý:** Tối đa 4 phút mỗi lần, không phải 12 phút. Elapsed-time benefit cần đo riêng.
+**Hint:** At most 4 minutes per run, not 12 minutes. Measure elapsed-time benefits separately.
 
-**Bài 3 – Gross saving.** 400 automated runs tiết kiệm 6,5 phút mỗi run. Gross saving?
+**Exercise 3 – Gross savings.** 400 automated runs save 6.5 minutes per run. Gross savings?
 
-**Gợi ý:** 2.600 phút = **43,33 giờ**.
+**Hint:** 2,600 minutes = **43.33 hours**.
 
-**Bài 4 – Exception overhead.** 400 runs có 0,5 phút exception handling mỗi run. Chi phí?
+**Exercise 4 – Exception overhead.** 400 runs incur 0.5 minutes of exception handling per run. Cost?
 
-**Gợi ý:** 200 phút = **3,33 giờ**.
+**Hint:** 200 minutes = **3.33 hours**.
 
-**Bài 5 – Net recurring.** Gross 43,33 giờ, exception 3,33 giờ, maintenance 5 giờ/năm. Net recurring?
+**Exercise 5 – Net recurring.** Gross 43.33 hours, exceptions 3.33 hours, maintenance 5 hours/year. Net recurring?
 
-**Gợi ý:** 43,33 − 3,33 − 5 = **35 giờ/năm**.
+**Hint:** 43.33 − 3.33 − 5 = **35 hours/year**.
 
-**Bài 6 – First-year balance.** Net recurring 35 giờ, build 24 giờ và test 6 giờ. First-year net?
+**Exercise 6 – First-year balance.** Net recurring 35 hours, build 24 hours, testing 6 hours. First-year net?
 
-**Gợi ý:** 35 − 24 − 6 = **5 giờ**.
+**Hint:** 35 − 24 − 6 = **5 hours**.
 
-**Bài 7 – Adoption.** Có 500 eligible runs nhưng adoption 60%. Số automated runs kỳ vọng?
+**Exercise 7 – Adoption.** 500 eligible runs with 60% adoption. Expected automated runs?
 
-**Gợi ý:** 500 × 0,60 = **300 runs**. 200 lần còn lại không được tính benefit automation.
+**Hint:** 500 × 0.60 = **300 runs**. The remaining 200 earn zero automation savings.
 
-**Bài 8 – Break-even.** Chi phí ban đầu và maintenance là 35 giờ; net saving mỗi run trước maintenance là 6 phút. Cần bao nhiêu runs để bù 35 giờ?
+**Exercise 8 – Break-even.** Upfront + maintenance cost is 35 hours; net saving per run before maintenance is 6 minutes. How many runs break even?
 
-**Gợi ý:** 35 giờ / 0,1 giờ mỗi run = **350 runs**.
+**Hint:** 35 hours / 0.1 hours per run = **350 runs**.
 
-**Bài 9 – False trigger.** Automation tự động failover chỉ dựa trên một alert latency. Rủi ro?
+**Exercise 9 – False triggers.** Automation auto-fails over based on a single latency alert. Risks?
 
-**Gợi ý:** False trigger có thể chuyển traffic khi region nhận chưa đủ capacity hoặc nguồn latency sai. Cần đa tín hiệu, capacity gate, scope, approval và staged shift.
+**Hint:** False triggers can shift traffic when the target region lacks capacity or telemetry glitched. Requires multi-signal confirmation, capacity gates, scope, approval, and staged shifts.
 
-**Bài 10 – Read-only automation.** Gom logs/metrics có PII. Có thể dùng credential rộng để dễ truy cập?
+**Exercise 10 – Read-only automation.** Collecting logs/metrics containing PII. Can you use broad credentials for convenience?
 
-**Gợi ý:** Không. Least privilege, aggregate/pseudonymized output, restricted evidence link và audit.
+**Hint:** No. Enforce least privilege, aggregated/pseudonymized outputs, restricted evidence links, and auditing.
 
-**Bài 11 – Idempotency.** Workflow timeout rồi retry action tạo refund. Cần gì?
+**Exercise 11 – Idempotency.** Workflow times out and retries a refund action. What is needed?
 
-**Gợi ý:** Idempotency key theo logical operation, state check, bounded retry và reconciliation trước khi retry side effect.
+**Hint:** Logical operation idempotency key, state checks, bounded retries, and reconciliation before retrying side effects.
 
-**Bài 12 – Partial failure.** 8/10 instances nhận config mới, hai instance vẫn chạy config cũ. Automation báo success có đúng?
+**Exercise 12 – Partial failure.** 8/10 instances get the new config while two retain the old config. Can automation report success?
 
-**Gợi ý:** Không. Phải xác minh effective state toàn scope, đánh dấu partial failure và dừng mở rộng.
+**Hint:** No. Verify effective state across the entire scope, flag partial failure, and stop expansion.
 
-**Bài 13 – Stale input.** Metrics cũ 10 phút được dùng để scale/failover. Guardrail?
+**Exercise 13 – Stale inputs.** 10-minute-old metrics drive scaling/failover. Guardrail?
 
-**Gợi ý:** Freshness/coverage validation; stale input dẫn tới HOLD/stop action, không coi giá trị cũ là hiện trạng.
+**Hint:** Freshness/coverage validation; stale inputs trigger `HOLD`/stop rather than assuming old values reflect current state.
 
-**Bài 14 – High frequency, high risk.** Một thao tác thường xuyên nhưng có thể xóa dữ liệu không thể khôi phục. Có tự động hóa full-auto?
+**Exercise 14 – High frequency, high risk.** A frequent task can irreversibly delete data. Should it be fully automated?
 
-**Gợi ý:** Không dựa vào tần suất. Giữ manual hoặc approval-gated với dry-run, scope, backup, audit và specialist approval.
+**Hint:** Never decide by frequency alone. Keep manual or approval-gated with dry-runs, scope limits, backups, audits, and specialist sign-off.
 
-**Bài 15 – MTTR claim.** Automation giảm bước thu thập evidence 5 phút. Có thể tuyên bố MTTR giảm 5 phút?
+**Exercise 15 – MTTR claims.** Automation trims 5 minutes off evidence gathering. Can you claim MTTR dropped 5 minutes?
 
-**Gợi ý:** Chưa. Đo incident timeline và các phần khác như decision, dependency wait, action/effective/recovery trước khi kết luận MTTR.
+**Hint:** Not yet. Measure full incident timelines—decisions, dependency waits, action/effective/recovery phases—before claiming MTTR drops.
 
-**Bài 16 – Maintenance cost.** Automation tiết kiệm 20 giờ nhưng tốn 25 giờ/năm bảo trì. Quyết định?
+**Exercise 16 – Maintenance costs.** Automation saves 20 hours yet takes 25 hours/year to maintain. Decision?
 
-**Gợi ý:** Net time benefit âm 5 giờ trước các lợi ích khác; đơn giản hóa, giảm maintenance hoặc retire nếu risk/quality benefit không đủ.
+**Hint:** Net time benefit is minus 5 hours before other factors; simplify, cut maintenance, or retire unless risk/quality benefits justify it.
 
-**Bài 17 – Risk expected loss.** Tần suất 2 sự kiện/năm, xác suất gây hại mỗi sự kiện 10%, impact 5 giờ downtime. Expected downtime loss?
+**Exercise 17 – Risk expected loss.** Frequency 2 events/year, 10% chance of harm per event, 5 hours downtime impact. Expected downtime loss?
 
-**Gợi ý:** 2 × 10% × 5 = **1 giờ downtime kỳ vọng/năm** theo giả định độc lập và impact đã nêu.
+**Hint:** 2 × 10% × 5 = **1 expected downtime hour/year** under stated independence and impact assumptions.
 
-**Bài 18 – Residual risk.** Automation có kill switch nhưng chưa từng test. Có thể coi guardrail đã sẵn sàng?
+**Exercise 18 – Residual risk.** Automation has a kill switch that has never been tested. Can the guardrail be considered ready?
 
-**Gợi ý:** Không. Phải kiểm thử kill switch và manual fallback trong môi trường an toàn.
+**Hint:** No. Kill switches and manual fallbacks must be tested in safe environments.
 
-**Bài 19 – L1 vs L2.** Automation tổng hợp metrics và đề xuất pause queue. Mức nào?
+**Exercise 19 – L1 vs. L2.** Automation aggregates metrics and recommends pausing a queue. Which level?
 
-**Gợi ý:** Thu thập/đề xuất là L1; nếu thực hiện sau khi người có quyền duyệt thì action là L2.
+**Hint:** Gathering/recommending is L1; executing after an authorized human approves makes the action L2.
 
-**Bài 20 – L3 bounded.** Khi nào một action reversible có thể chạy L3?
+**Exercise 20 – L3 bounded.** When can a reversible action run at L3?
 
-**Gợi ý:** Khi scope allowlist, trigger đáng tin, idempotency, rate limit, observability, stop/rollback, owner và pilot đã chứng minh.
+**Hint:** When scope allowlists, reliable triggers, idempotency, rate limits, observability, stop/rollbacks, owners, and pilots are proven.
 
-**Bài 21 – No adoption.** Automation tiết kiệm 10 phút mỗi lần nhưng on-call không dùng vì workflow tách khỏi incident tool. Vấn đề?
+**Exercise 21 – Zero adoption.** Automation saves 10 minutes per run, yet on-call ignores it because it sits outside the incident tool. Issue?
 
-**Gợi ý:** Adoption thực thấp; tính benefit theo usage thật và cải thiện integration/UX trước khi dự báo tiết kiệm.
+**Hint:** Low actual adoption; base benefit on real usage and fix integration/UX before projecting savings.
 
-**Bài 22 – Risk vs time.** Automation failover tiết kiệm 32 phút/năm nhưng có blast radius cao. Nên chọn gì?
+**Exercise 22 – Risk vs. time.** Failover automation saves 32 minutes/year with a massive blast radius. What to pick?
 
-**Gợi ý:** Không full-auto chỉ vì tiết kiệm thời gian nhỏ. Chọn assisted/approval-gated và chứng minh risk controls.
+**Hint:** Never fully automate for tiny time savings. Choose assisted/approval-gated and prove risk controls.
 
-**Bài 23 – Retirement.** API workflow đổi, automation cũ không còn owner và metrics không còn đúng. Làm gì?
+**Exercise 23 – Retirement.** Workflow APIs changed, the old automation has no owner, and metrics drifted. Action?
 
-**Gợi ý:** Disable theo change plan, giữ manual fallback, audit dependencies và retire sau khi xác minh không còn caller.
+**Hint:** Disable under a change plan, retain manual fallback, audit dependencies, and retire once zero callers remain.
 
-**Bài 24 – Decision record.** Một automation có net recurring 35 giờ/năm, first-year net 5 giờ, read-only, adoption 80%, exception thấp. Mức phù hợp?
+**Exercise 24 – Decision record.** An automation shows 35 hours/year recurring net, 5 hours year-one net, read-only, 80% adoption, low exceptions. Suitable level?
 
-**Gợi ý:** L1 assisted/read-only là lựa chọn hợp lý để pilot và đo thêm. Không suy ra quyền tự động thay đổi production từ lợi ích thời gian.
+**Hint:** L1 assisted/read-only is well suited to pilot and measure further. Never infer authority to mutate production from time savings alone.
 
 ---
 
-**Ghi nhớ:** **Đánh giá lợi ích tự động hóa dựa trên thời gian và rủi ro thực tế** cần đo cả tần suất, person-time, elapsed time, adoption, exception và chi phí vòng đời. Tính net saving sau build/test/maintenance; đánh giá failure modes, blast radius, khả năng đảo ngược và residual risk. Tự động hóa observe trước, approval-gate action có tác động, và chỉ tăng mức tự chủ khi pilot chứng minh guardrails hoạt động. Nếu lợi ích không bù chi phí hoặc rủi ro chưa được kiểm soát, giữ assisted/manual hoặc không triển khai.
-
+**Remember:** **Evaluating automation benefits based on real time and risk** requires measuring frequency, person-time, elapsed time, adoption, exceptions, and lifecycle costs. Calculate net savings after build/testing/maintenance; assess failure modes, blast radius, reversibility, and residual risk. Automate `observe` first, approval-gate impactful actions, and increase autonomy only when pilots prove guardrails hold. If benefits fail to cover costs or risks remain uncontrolled, keep it assisted/manual or skip building it.

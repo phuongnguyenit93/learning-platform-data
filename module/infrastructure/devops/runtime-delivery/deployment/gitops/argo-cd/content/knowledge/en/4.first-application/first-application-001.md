@@ -1,74 +1,74 @@
-# Chuẩn bị repository manifest và cluster đích
+# Preparing the Manifest Repository and Target Cluster
 
-Trước khi tạo Application đầu tiên, cần chuẩn bị hai đầu của đường phân phối: repository chứa trạng thái mong muốn và cluster mà Argo CD được phép quản lý. Một repository đúng cú pháp chưa đủ nếu Argo CD không đọc được; một cluster truy cập được từ máy cá nhân cũng chưa đủ nếu controller không kết nối hoặc không có quyền.
+Before creating your first Application, you need to prepare both ends of the delivery path: the repository containing the desired state and the cluster that Argo CD is allowed to manage. A syntactically valid repository is not enough if Argo CD cannot read it; a cluster reachable from your personal machine is also not enough if the controller cannot connect or lacks permissions.
 
-Bài học thuộc chương **Ứng dụng đầu tiên**. Kết quả cần đạt là bộ thông tin nguồn–đích đã được xác minh, cùng một tập manifest nhỏ có thể dùng ở bước tạo Application tiếp theo.
+This lesson belongs to the **First Application** chapter. The goal is a verified source–destination configuration set, along with a small set of manifests that can be used in the next step to create the Application.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tổ chức thư mục manifest và xác định đúng repository, revision, path.
-- Chuẩn bị một Deployment và Service có quan hệ rõ ràng.
-- Phân biệt quyền truy cập Git của máy cá nhân với quyền của Argo CD.
-- Chọn cluster/namespace dev và kiểm tra các điều kiện triển khai.
-- Xác định AppProject, credential và phạm vi quyền cần được chuẩn bị.
-- Bàn giao một bộ đầu vào không chứa thông tin bí mật.
+- Organize the manifest directory and identify the right repository, revision, and path.
+- Prepare a Deployment and Service with clear relationships.
+- Distinguish between Git access permissions from your personal machine and Argo CD's permissions.
+- Select a dev cluster/namespace and verify deployment prerequisites.
+- Identify the AppProject, credentials, and permission scope that need to be prepared.
+- Hand over an input set that contains no sensitive secrets.
 
-## 1. Chốt phạm vi thực hành
+## 1. Define the Practice Scope
 
-Ví dụ dùng một ứng dụng HTTP tên `hello` với các thông số:
+The example uses an HTTP application named `hello` with the following parameters:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Sample Value |
 |---|---|
 | Repository | `https://git.example.com/training/runtime-config.git` |
-| Branch thực hành | `main` |
-| Đường dẫn nguồn | `apps/hello/dev` |
-| Project dự kiến | `training` |
-| Namespace workload | `gitops-lab` |
-| Namespace Argo CD | `argocd` |
-| Deployment và Service | `hello` |
-| Cổng HTTP trong container | `8080` |
-| Service | ClusterIP, cổng `80` |
+| Practice branch | `main` |
+| Source path | `apps/hello/dev` |
+| Target project | `training` |
+| Workload namespace | `gitops-lab` |
+| Argo CD namespace | `argocd` |
+| Deployment and Service | `hello` |
+| Container HTTP port | `8080` |
+| Service | ClusterIP, port `80` |
 
-Domain Git và image trong bài phải được thay bằng giá trị của môi trường. Dùng namespace dev riêng, tránh đưa ứng dụng đầu tiên vào namespace của Argo CD hoặc một namespace đang phục vụ workload quan trọng.
+The Git domain and image in this lesson must be replaced with your environment's values. Use a dedicated dev namespace; avoid placing the first application into the Argo CD namespace or a namespace currently serving important workloads.
 
-Bài học chưa yêu cầu tạo Application hoặc triển khai workload bằng kubectl. Việc chuẩn bị cluster, namespace và project phải được thực hiện theo quyền mà môi trường đã giao.
+This lesson does not yet require creating the Application or deploying the workload with kubectl. Preparing the cluster, namespace, and project must be performed according to the permissions granted by your environment.
 
-### Điều kiện sẵn có
+### Prerequisites
 
-- Có Git, kubectl và Argo CD CLI tương thích với môi trường.
-- Argo CD đã được cài và đăng nhập bằng danh tính phù hợp.
-- Có quyền tạo hoặc cập nhật repository thực hành.
-- Có người quản trị chuẩn bị namespace, project và kết nối cluster khi cần.
-- Có image HTTP thực sự tồn tại, phù hợp kiến trúc node và hợp đồng ứng dụng của ví dụ.
+- Git, kubectl, and Argo CD CLI compatible with the environment.
+- Argo CD installed and logged in with an appropriate identity.
+- Permission to create or update the practice repository.
+- An administrator available to prepare the namespace, project, and cluster connection when needed.
+- An HTTP image that actually exists, matches the node architecture, and fits the example's application contract.
 
-Nếu thiếu một điều kiện, ghi rõ người sở hữu và việc cần hoàn tất. Không thay bằng credential quản trị dùng chung chỉ để đi tiếp.
+If a prerequisite is missing, record the owner and the action needed to complete it. Do not substitute shared admin credentials just to move forward.
 
-## 2. Bốn đường kết nối phải được nhìn riêng
+## 2. Four Connection Paths Must Be Viewed Separately
 
 ~~~mermaid
 flowchart LR
-    Laptop["Máy người học"] -->|"push cấu hình"| Git["Git repository"]
-    Repo["Argo CD repository server"] -->|"đọc nguồn"| Git
-    Controller["Argo CD application controller"] -->|"đọc và quản lý tài nguyên"| Kube["Kubernetes API đích"]
-    Node["Node và container runtime"] -->|"kéo image"| Registry["Container registry"]
-    Laptop -->|"quản trị qua UI hoặc CLI"| Server["Argo CD API server"]
+    Laptop["Learner's machine"] -->|"push config"| Git["Git repository"]
+    Repo["Argo CD repository server"] -->|"read source"| Git
+    Controller["Argo CD application controller"] -->|"read and manage resources"| Kube["Target Kubernetes API"]
+    Node["Node and container runtime"] -->|"pull image"| Registry["Container registry"]
+    Laptop -->|"manage via UI or CLI"| Server["Argo CD API server"]
 ~~~
 
-Mỗi đường có thể có DNS, TLS, proxy và credential riêng.
+Each path may have its own DNS, TLS, proxy, and credentials.
 
-| Kết quả quan sát | Điều chưa thể suy ra |
+| Observed Result | What Cannot Be Inferred Yet |
 |---|---|
-| Máy cá nhân clone Git được | Repository server đọc được cùng nguồn |
-| Máy cá nhân chạy kubectl được | Controller có cùng quyền và đường mạng |
-| CI push image thành công | Node kéo image được |
-| Đăng nhập Argo CD thành công | Người dùng được phép tạo ứng dụng trong mọi project |
-| Project cho phép destination | Credential Kubernetes có đủ quyền ở destination |
+| Personal machine can clone Git | Repository server can read the same source |
+| Personal machine can run kubectl | Controller has the same permissions and network path |
+| CI pushes image successfully | Node can pull the image |
+| Argo CD login succeeds | User is allowed to create applications in every project |
+| Project allows destination | Kubernetes credential has sufficient permissions at the destination |
 
-Đây là lý do cần kiểm tra nguồn và đích từ góc nhìn của hệ thống sẽ thực thi, không chỉ từ laptop.
+This is why you must verify both source and destination from the perspective of the system that will execute the work, not only from your laptop.
 
-## 3. Tổ chức repository có đường dẫn nguồn rõ ràng
+## 3. Organize the Repository with a Clear Source Path
 
-Một cấu trúc nhỏ có thể dùng:
+A small structure you can use:
 
 ~~~text
 runtime-config/
@@ -86,50 +86,50 @@ runtime-config/
         └── training.yaml
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `apps/hello/dev` chỉ chứa manifest workload mà Application sẽ đọc.
-- Namespace được chuẩn bị ở phạm vi nền tảng.
-- AppProject nằm ở thư mục quản trị Argo CD.
-- README giải thích hợp đồng ứng dụng và các giá trị đã chọn.
+- `apps/hello/dev` contains only the workload manifests that the Application will read.
+- The namespace is prepared at the platform scope.
+- The AppProject resides in the Argo CD administration directory.
+- The README explains the application contract and chosen values.
 
-Việc đặt các tài nguyên trong cùng repository không có nghĩa chúng phải được cùng một Application quản lý. Quyền review cho thư mục nền tảng có thể khác thư mục ứng dụng.
+Placing resources in the same repository does not mean they must be managed by the same Application. Review permissions for the platform directory can differ from those for the application directory.
 
-### Chọn đúng loại nguồn
+### Choose the Right Source Type
 
-Bài này dùng **plain manifest directory**. Argo CD có thể nạp các file YAML/JSON phù hợp ở thư mục nguồn. Việc đọc thư mục con cần cấu hình recurse nếu dùng cấu trúc lồng; đừng giả định chọn gốc repository sẽ tự tìm đúng mọi tài nguyên. [Directory Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
+This lesson uses a **plain manifest directory**. Argo CD can load matching YAML/JSON files from the source directory. Reading subdirectories requires configuring recurse if using a nested structure; do not assume selecting the repository root will automatically find all the right resources. [Directory Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
 
-Nếu chọn Helm hoặc Kustomize, cấu trúc và cách kiểm tra đầu ra sẽ khác. Không đặt một file `kustomization.yaml` vào thư mục rồi vẫn coi đầu vào là plain YAML mà không đánh giá việc nhận diện công cụ.
+If you choose Helm or Kustomize, the structure and how outputs are inspected will differ. Do not place a `kustomization.yaml` file into the directory while still treating the input as plain YAML without evaluating tool detection.
 
-### Tránh nguồn quá rộng
+### Avoid an Overly Broad Source
 
-Nếu Application trỏ tới gốc repository và bật recurse, nó có thể đọc thêm tài nguyên quản trị hoặc môi trường khác ngoài ý định. Với ứng dụng đầu tiên, đường dẫn hẹp giúp dự đoán tập tài nguyên sẽ triển khai.
+If an Application points to the repository root with recurse enabled, it may unintentionally read administrative or other environment resources. For your first application, a narrow path makes the set of resources to be deployed predictable.
 
-## 4. Chuẩn bị image trước khi hoàn thiện Deployment
+## 4. Prepare the Image Before Finalizing the Deployment
 
-Manifest dưới đây dùng placeholder `IMAGE_REFERENCE_REPLACE_ME`. Phải thay bằng image thật trước khi kiểm tra và commit.
+The manifest below uses the placeholder `IMAGE_REFERENCE_REPLACE_ME`. It must be replaced with a real image before verification and commit.
 
-Image được chọn cần đáp ứng:
+The chosen image needs to meet these requirements:
 
-- Có sẵn trong registry mà node có thể truy cập.
-- Chạy được trên hệ điều hành và kiến trúc node.
-- Lắng nghe HTTP trên `0.0.0.0:8080`.
-- Trả thành công cho `GET /` khi sẵn sàng.
-- Khởi động bằng entrypoint mặc định, hoặc manifest đã có command/args đúng.
-- Phù hợp chính sách bảo mật của namespace.
-- Có yêu cầu tài nguyên nằm trong khả năng của môi trường thực hành.
+- Available in a registry accessible by the nodes.
+- Runs on the node operating system and architecture.
+- Listens for HTTP on `0.0.0.0:8080`.
+- Returns success for `GET /` when ready.
+- Starts with its default entrypoint, or the manifest has the appropriate command/args.
+- Complies with the namespace security policy.
+- Has resource requirements within the practice environment's capacity.
 
-Nếu dùng image có cổng hoặc endpoint khác, phải sửa container port, probe và Service tương ứng. Khai báo `containerPort: 8080` không làm chương trình tự chuyển sang lắng nghe cổng 8080.
+If using an image with a different port or endpoint, update the container port, probe, and Service accordingly. Declaring `containerPort: 8080` does not make the program automatically switch to listening on port 8080.
 
-### Pin artifact
+### Pin the Artifact
 
-Ưu tiên digest khi cần khóa nội dung. Nếu dùng tag, cần biết registry có cho ghi đè tag không và chính sách của nhóm là gì.
+Prefer a digest when you need to lock content. If using a tag, know whether the registry allows tag overwriting and what your team's policy is.
 
-Digest định danh nội dung image, trong khi tag là tên có thể thay đổi tham chiếu tùy registry. Pin commit Git không tự pin nội dung đứng sau một tag mutable. [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/)
+A digest identifies image content, whereas a tag is a name whose reference can change depending on the registry. Pinning a Git commit does not automatically pin the content behind a mutable tag. [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/)
 
-Không cần tạo một hệ thống build mới để làm bài này nếu tổ chức đã có image thử nghiệm phù hợp. Ghi lại nguồn và định danh artifact được chọn trong README.
+You do not need to build a new build pipeline for this lesson if your organization already has a suitable test image. Record the chosen artifact's source and identifier in the README.
 
-## 5. Viết manifest workload tối thiểu
+## 5. Write Minimal Workload Manifests
 
 ### 5.1. Deployment
 
@@ -174,9 +174,9 @@ spec:
               memory: 128Mi
 ~~~
 
-Các giá trị tài nguyên là số liệu minh họa cho workload nhỏ, không phải mức phù hợp cho mọi image. Cần điều chỉnh nếu image được chọn cần khác, đồng thời đáp ứng quota và LimitRange của namespace.
+The resource values are illustrative numbers for a small workload, not levels suitable for every image. Adjust them if the chosen image has different needs, while meeting the namespace's quota and LimitRange.
 
-Bài đầu tiên giữ một replica và không dùng dữ liệu bền vững để dễ quan sát vòng đời. Điều này không phải cấu hình sẵn sàng production.
+This first lesson keeps a single replica and uses no persistent data to make the lifecycle easy to observe. This is not a production-ready configuration.
 
 ### 5.2. Service
 
@@ -198,34 +198,34 @@ spec:
       targetPort: http
 ~~~
 
-Ba mối quan hệ phải khớp:
+Three relationships must match:
 
-1. Deployment selector khớp label của Pod template.
-2. Service selector khớp label của Pod.
-3. `targetPort: http` trỏ tới named port `http` trên container.
+1. The Deployment selector matches the Pod template labels.
+2. The Service selector matches the Pod labels.
+3. `targetPort: http` points to the named port `http` on the container.
 
-Service ClusterIP phù hợp để giữ phạm vi bài học bên trong cluster. Cách truy cập ứng dụng sẽ được kiểm tra sau khi Application triển khai.
+A ClusterIP Service is appropriate to keep the lesson scope inside the cluster. How to access the application will be verified after the Application is deployed.
 
-### 5.3. Những gì không đưa vào thư mục nguồn
+### 5.3. What Not to Put in the Source Directory
 
-- Secret bản rõ, token Git hoặc kubeconfig.
-- File values không phải Kubernetes manifest khi nguồn được chọn là plain directory.
-- Bản export có status, resourceVersion và dữ liệu runtime không cần quản lý.
-- Manifest môi trường khác chỉ vì muốn lưu cùng một chỗ.
-- Application hoặc AppProject mà nhóm không định cho chính workload này quản lý.
+- Plaintext Secrets, Git tokens, or kubeconfigs.
+- Values files that are not Kubernetes manifests when the selected source type is plain directory.
+- Exports containing `status`, `resourceVersion`, and runtime data that should not be managed.
+- Manifests for other environments just for the sake of storing everything in one place.
+- Applications or AppProjects that the team does not intend this workload itself to manage.
 
-## 6. Đưa cấu hình lên revision có thể truy cập
+## 6. Push the Configuration to an Accessible Revision
 
-Nếu dùng repository mới đã tạo trên Git server, clone về máy:
+If using a newly created repository on the Git server, clone it locally:
 
 ~~~powershell
 git clone https://git.example.com/training/runtime-config.git
 Set-Location ./runtime-config
 ~~~
 
-Thay URL minh họa bằng URL repository thật. Nếu repository đã được checkout, dùng checkout hiện có và kiểm tra trạng thái trước khi sửa.
+Replace the illustrative URL with the real repository URL. If the repository is already checked out, use the existing checkout and check its status before editing.
 
-Sau khi tạo file và thay image, kiểm tra:
+After creating the files and replacing the image, check:
 
 ~~~powershell
 git status --short
@@ -233,17 +233,17 @@ git branch --show-current
 git diff -- apps/hello/dev
 ~~~
 
-Tìm placeholder còn sót trong hai file đã tạo:
+Search for any remaining placeholder in the two created files:
 
 ~~~powershell
 Select-String -Path ./apps/hello/dev/deployment.yaml,./apps/hello/dev/service.yaml -Pattern 'IMAGE_REFERENCE_REPLACE_ME'
 ~~~
 
-Kết quả mong đợi là không có dòng khớp. Nếu còn placeholder, dừng để chọn artifact thật.
+The expected result is no matching lines. If the placeholder remains, stop and select a real artifact.
 
-### Commit có phạm vi rõ
+### Commit with a Clear Scope
 
-Theo quy trình repository, tạo branch/pull request hoặc commit vào nhánh thực hành được cho phép. Với repository mới dành riêng cho bài thực hành, ví dụ:
+Following your repository workflow, create a branch/pull request or commit to an allowed practice branch. For a new repository dedicated to the lab, for example:
 
 ~~~powershell
 git add apps/hello/dev/deployment.yaml apps/hello/dev/service.yaml
@@ -251,9 +251,9 @@ git commit -m "Prepare hello manifests for GitOps lab"
 git push --set-upstream origin main
 ~~~
 
-Chỉ dùng lệnh push trên khi `main` là branch thực hành phù hợp và quy trình repository cho phép. Nếu branch được bảo vệ, đi qua pull request rồi dùng revision sau merge.
+Use the push command above only when `main` is the appropriate practice branch and the repository workflow allows it. If the branch is protected, go through a pull request and use the post-merge revision.
 
-### Xác minh thứ đã push
+### Verify What Was Pushed
 
 ~~~powershell
 git rev-parse HEAD
@@ -261,108 +261,108 @@ git ls-remote origin refs/heads/main
 git show HEAD:apps/hello/dev/deployment.yaml
 ~~~
 
-Commit local chưa được push thì Argo CD không thể lấy từ Git server. Nếu có pull request, commit sau merge có thể khác commit trên branch làm việc.
+Local commits that have not been pushed cannot be fetched by Argo CD from the Git server. If there was a pull request, the post-merge commit may differ from the commit on the working branch.
 
-Ghi lại:
+Record:
 
 ~~~text
 repoURL:
-targetRevision dự kiến:
-commit đã có trên remote:
+targetRevision expected:
+commit present on remote:
 path: apps/hello/dev
-loại nguồn: plain manifests
+source type: plain manifests
 ~~~
 
-Path là đường dẫn tương đối từ gốc repository, không phải đường dẫn trên ổ đĩa máy người dùng và không phải URL tới trang xem file của Git provider.
+The path is relative to the repository root, not a disk path on the user's machine and not a URL to the Git provider's file viewer page.
 
-## 7. Xác minh Argo CD đọc được repository
+## 7. Verify Argo CD Can Read the Repository
 
-### Repository công khai
+### Public Repository
 
-Với một repository không cần credential, có thể thêm nguồn để kiểm tra:
+For a repository that requires no credentials, you can add the source to test:
 
 ~~~powershell
 argocd repo add https://git.example.com/training/runtime-config.git
 argocd repo list
 ~~~
 
-Ví dụ chỉ phù hợp khi URL thật cho phép đọc theo cách đó và danh tính đang dùng được phép quản lý repository.
+This example is only appropriate when the real URL allows reading in that way and the identity being used is permitted to manage repositories.
 
-Một repository công khai có thể được sử dụng theo cấu hình Application phù hợp mà không cần credential; việc kết nối trước giúp làm rõ tình trạng nguồn ở bước chuẩn bị.
+A public repository can be used under an appropriate Application configuration without credentials; connecting it beforehand clarifies the source status during preparation.
 
-### Repository riêng tư
+### Private Repository
 
-Cần cấu hình credential cho Argo CD, chẳng hạn HTTPS token, SSH key hoặc cơ chế danh tính được môi trường hỗ trợ. Dùng giao diện hoặc cơ chế Secret được quản lý của tổ chức; không đặt token vào URL để commit cùng manifest.
+You need to configure credentials for Argo CD, such as an HTTPS token, SSH key, or an identity mechanism supported by the environment. Use the UI or your organization's managed Secret mechanism; do not embed tokens in URLs to commit alongside manifests.
 
-Mục tiêu là Argo CD có quyền đọc revision cần thiết. CI hoặc bot cập nhật Git có thể cần quyền ghi riêng; không mặc định chia sẻ credential đó cho repository server.
+The goal is for Argo CD to have read access to the required revision. CI or bots updating Git may need separate write permissions; do not share those credentials with the repository server by default.
 
-Tài liệu Argo CD mô tả các cách xác thực repository riêng tư, yêu cầu tin cậy TLS/SSH và lưu ý một số Git provider cần URL có hậu tố `.git` thay vì redirect. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/)
+Argo CD documentation describes private repository authentication methods, TLS/SSH trust requirements, and notes that some Git providers require URLs ending in `.git` rather than redirects. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/)
 
-### Những gì cần kiểm tra từ phía Argo CD
+### What to Check from Argo CD's Side
 
-| Điều kiện | Câu hỏi |
+| Condition | Question |
 |---|---|
-| DNS và mạng | Repository server tới được Git host không? |
-| Xác thực | Credential có đúng scope và còn hiệu lực không? |
-| Tin cậy máy chủ | CA HTTPS hoặc SSH host key đã được thiết lập chưa? |
-| URL | Có phải clone URL thật và nhất quán với nguồn được cho phép không? |
-| Revision | Branch/tag/commit có tồn tại và đọc được không? |
-| Path | Thư mục có ở revision đó không, đúng chữ hoa/thường không? |
-| Dependency | Nếu có submodule/base/chart ngoài, chúng có đọc được không? |
+| DNS and network | Can the repository server reach the Git host? |
+| Authentication | Do the credentials have the right scope and are they still valid? |
+| Server trust | Is the HTTPS CA or SSH host key configured? |
+| URL | Is it the actual clone URL and consistent with allowed sources? |
+| Revision | Does the branch/tag/commit exist and is it readable? |
+| Path | Does the directory exist at that revision, with exact casing? |
+| Dependencies | If there are submodules/bases/external charts, are they readable? |
 
-Kết nối repository thành công chưa tự xác nhận mọi path và công cụ render. Với bài này, giữ plain manifest đơn giản để giảm dependency cần kiểm tra.
+A successful repository connection does not automatically confirm every path and rendering tool. For this lesson, keep plain manifests simple to reduce dependencies to check.
 
-## 8. Xác định cluster đích bằng danh tính cụ thể
+## 8. Identify the Target Cluster by Concrete Identity
 
-### 8.1. Phân biệt context và địa chỉ API
+### 8.1. Distinguish Between Context and API Address
 
-Kubecontext trên laptop chứa mối liên hệ giữa cluster, user và namespace mặc định. Nó không phải tên bắt buộc mà Application phải dùng.
+A kubecontext on a laptop stores a pairing of cluster, user, and default namespace. It is not a mandatory name that an Application must use.
 
-Application có thể chọn destination bằng server hoặc tên cluster đã đăng ký trong Argo CD theo cách được hỗ trợ. Cần ghi giá trị thực tế của instance.
+An Application can select a destination by server or by cluster name registered in Argo CD in a supported manner. You must record the actual value from the instance.
 
-Quan sát các context:
+Inspect the contexts:
 
 ~~~powershell
 kubectl config get-contexts
 argocd cluster list
 ~~~
 
-Không đổi context hàng loạt hoặc đăng ký mọi context chỉ vì chúng xuất hiện trong kubeconfig. Chọn một cluster dev đã được giao.
+Do not switch contexts indiscriminately or register every context just because it appears in kubeconfig. Choose one assigned dev cluster.
 
-### 8.2. Cùng cluster với Argo CD
+### 8.2. Same Cluster as Argo CD
 
-Với bản cài có quyền in-cluster phù hợp, destination thường dùng:
+For installations with appropriate in-cluster permissions, the destination commonly uses:
 
 ~~~text
 server: https://kubernetes.default.svc
 namespace: gitops-lab
 ~~~
 
-Địa chỉ này có ý nghĩa bên trong cluster nơi Argo CD chạy. Nó không chỉ tới một cluster bên ngoài theo kubecontext hiện tại của laptop.
+This address is meaningful inside the cluster where Argo CD runs. It does not point to an external cluster based on your laptop's current kubecontext.
 
-Hướng dẫn bắt đầu Argo CD phân biệt triển khai cùng cluster với bước đăng ký credential cho cluster bên ngoài. Quyền thực tế vẫn phụ thuộc cách Argo CD được cài và cấu hình. [Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/)
+The Argo CD Getting Started guide distinguishes in-cluster deployment from registering credentials for an external cluster. Actual permissions still depend on how Argo CD is installed and configured. [Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/)
 
-### 8.3. Cluster bên ngoài
+### 8.3. External Cluster
 
-Nếu cần dùng cluster dev khác và đã được giao quyền đăng ký, khung lệnh là:
+If you need to use another dev cluster and have permission to register it, the command template is:
 
 ~~~text
 argocd cluster add TARGET_CONTEXT --name training-dev --namespace gitops-lab
 ~~~
 
-`TARGET_CONTEXT` là placeholder phải thay bằng context đã xác minh. Lệnh cluster add có thể tạo ServiceAccount và tài nguyên RBAC trên cluster đích; đây không chỉ là lưu một tên hiển thị.
+`TARGET_CONTEXT` is a placeholder that must be replaced with a verified context. The cluster add command may create a ServiceAccount and RBAC resources on the target cluster; this is not merely saving a display name.
 
-Cờ giới hạn namespace cần được đánh giá cùng quyền read/watch, tài nguyên cluster và credential thực tế. Nhóm nền tảng có thể chọn đăng ký bằng cấu hình declarative hoặc danh tính được cấp sẵn thay cho luồng tạo mặc định. [argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/)
+Namespace-restriction flags must be evaluated alongside read/watch permissions, cluster-scoped resources, and actual credentials. Platform teams may choose declarative registration or pre-provisioned identities instead of the default creation flow. [argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/)
 
-### Endpoint phải truy cập được từ controller
+### The Endpoint Must Be Reachable from the Controller
 
-Một API server ghi là `https://127.0.0.1:PORT` trong kubeconfig có thể hoạt động từ laptop nhưng không có cùng nghĩa từ Pod Argo CD. Tương tự, VPN hoặc proxy cá nhân không mặc nhiên tồn tại trong cluster.
+An API server listed as `https://127.0.0.1:PORT` in kubeconfig may work from a laptop but does not have the same meaning from an Argo CD Pod. Likewise, personal VPNs or proxies do not automatically exist inside the cluster.
 
-Cần kiểm tra mạng, CA và cơ chế xác thực từ nơi controller hoạt động. Với xác thực cloud hoặc exec plugin, các dependency lúc runtime phải được chuẩn bị trong môi trường Argo CD.
+Verify networking, CAs, and authentication mechanisms from where the controller runs. For cloud authentication or exec plugins, runtime dependencies must be prepared inside the Argo CD environment.
 
-## 9. Chuẩn bị namespace workload
+## 9. Prepare the Workload Namespace
 
-Trong ví dụ, namespace được quản lý như một tài nguyên nền tảng riêng:
+In the example, the namespace is managed as a separate platform resource:
 
 ~~~yaml
 apiVersion: v1
@@ -373,33 +373,33 @@ metadata:
     app.kubernetes.io/part-of: gitops-training
 ~~~
 
-Nhóm có quyền phù hợp có thể lưu file này tại `platform/namespaces/gitops-lab.yaml` và áp dụng vào đúng context:
+A team with appropriate permissions can save this file at `platform/namespaces/gitops-lab.yaml` and apply it to the right context:
 
 ~~~powershell
 kubectl --context TARGET_CONTEXT apply --filename ./platform/namespaces/gitops-lab.yaml
 kubectl --context TARGET_CONTEXT get namespace gitops-lab
 ~~~
 
-Thay placeholder trước khi chạy. Nếu namespace đã được nền tảng cấp sẵn, dùng namespace được giao thay vì tạo một namespace mới ngoài quy trình.
+Replace the placeholder before running. If the namespace is already provisioned by the platform, use the assigned namespace instead of creating a new one outside the process.
 
-Tách namespace khỏi nguồn workload giúp bài đầu tiên chỉ cần Deployment và Service, đồng thời tránh để việc xóa ứng dụng được hiểu nhầm là quyết định xóa cả namespace.
+Separating the namespace from the workload source keeps the first lesson focused on only a Deployment and Service, and prevents deleting the application from being misinterpreted as a decision to delete the entire namespace.
 
-### Các điều kiện tại namespace
+### Conditions at the Namespace
 
-- Có quota và LimitRange nào ảnh hưởng requests/limits không?
-- Pod Security hoặc admission policy yêu cầu gì?
-- ServiceAccount mặc định hoặc được chỉ định có phù hợp không?
-- ImagePullSecret đã được cung cấp nếu image riêng tư?
-- NetworkPolicy có cho phép đường mạng cần thiết không?
-- Có tài nguyên tên `hello` đã thuộc chủ thể khác không?
+- Are there quotas and LimitRanges affecting requests/limits?
+- What do Pod Security or admission policies require?
+- Is the default or designated ServiceAccount appropriate?
+- Is an ImagePullSecret provided if the image is private?
+- Does NetworkPolicy allow the required network paths?
+- Does a resource named `hello` already belong to another owner?
 
-Các câu hỏi này liên quan điều kiện chạy workload, không chỉ việc namespace tồn tại.
+These questions relate to workload execution conditions, not merely whether the namespace exists.
 
-## 10. Chuẩn bị phạm vi AppProject
+## 10. Prepare the AppProject Scope
 
-AppProject kết nối nguồn được tin cậy với đích và loại tài nguyên được phép. Repository đã kết nối và cluster đã đăng ký vẫn có thể bị project từ chối nếu nguồn–đích không nằm trong phạm vi đó.
+An AppProject connects trusted sources with allowed destinations and resource kinds. Even a connected repository and registered cluster can still be rejected by a project if the source–destination pair is outside its scope.
 
-Một project thực hành hẹp cho ví dụ cùng cluster:
+A narrow practice project for the in-cluster example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -408,7 +408,7 @@ metadata:
   name: training
   namespace: argocd
 spec:
-  description: Phạm vi cho ứng dụng thực hành hello
+  description: Scope for the hello practice application
   sourceRepos:
     - https://git.example.com/training/runtime-config.git
   destinations:
@@ -422,127 +422,127 @@ spec:
       kind: Service
 ~~~
 
-Thay URL và destination bằng dữ liệu thật. Nhóm quản trị Argo CD chuẩn bị project qua nguồn quản lý được giao, không yêu cầu người học tự nâng quyền.
+Replace the URL and destination with real data. The Argo CD administration team prepares the project via its designated management source, without requiring learners to escalate their own privileges.
 
-Trong thiết kế này, namespace đã được chuẩn bị ngoài Application, nên workload không cần quyền khai báo Namespace. Deployment và Service là hai loại đầu ra dự kiến của nguồn.
+In this design, the namespace is already prepared outside the Application, so the workload does not need permission to declare a Namespace. Deployment and Service are the two expected output kinds from the source.
 
-Project giới hạn nguồn, đích và loại tài nguyên, nhưng không tự cấp quyền Kubernetes cho controller hoặc quyền sử dụng API Argo CD cho người học. Các lớp quyền phải cùng phù hợp. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+A project restricts sources, destinations, and resource kinds, but does not by itself grant Kubernetes permissions to the controller or Argo CD API permissions to the learner. All permission layers must align. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 
-### Namespace của Application và namespace workload
+### Application Namespace vs. Workload Namespace
 
-- `argocd` trong ví dụ là nơi đặt tài nguyên Application/AppProject theo mô hình cài đặt thông thường.
-- `gitops-lab` là nơi workload `hello` sẽ chạy.
+- `argocd` in the example is where Application/AppProject resources live in a standard installation model.
+- `gitops-lab` is where the `hello` workload will run.
 
-Hai namespace phục vụ hai mục đích. Không đổi `metadata.namespace` của Application thành namespace workload chỉ vì đó là destination.
+The two namespaces serve two purposes. Do not change the Application's `metadata.namespace` to the workload namespace just because that is the destination.
 
-## 11. Kiểm tra manifest mà chưa triển khai workload
+## 11. Validate Manifests Without Deploying the Workload
 
-Sau khi image placeholder đã được thay và namespace được chuẩn bị, có thể kiểm tra client-side:
+After replacing the image placeholder and preparing the namespace, you can run a client-side check:
 
 ~~~powershell
 kubectl --context TARGET_CONTEXT --namespace gitops-lab apply --dry-run=client --filename ./apps/hello/dev
 ~~~
 
-Tiếp theo, nếu môi trường và quyền cho phép:
+Next, if the environment and permissions allow:
 
 ~~~powershell
 kubectl --context TARGET_CONTEXT --namespace gitops-lab apply --dry-run=server --filename ./apps/hello/dev
 ~~~
 
-Dry-run server đưa yêu cầu qua xử lý API theo chế độ không lưu tài nguyên; nó giúp phát hiện nhiều lỗi schema, quyền và admission của yêu cầu được gửi. [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/)
+Server-side dry-run sends the request through API processing without persisting the resources; it helps detect many schema, permission, and admission errors in the submitted request. [kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/)
 
-### Giới hạn của kết quả
+### Limitations of the Result
 
-Dry-run thành công không chứng minh:
+A successful dry-run does not prove:
 
-- Node kéo được image.
-- Container chạy được hoặc đáp ứng probe.
-- Deployment controller sẽ tạo Pod thành công trong mọi điều kiện.
-- Quyền của người chạy kubectl giống quyền Argo CD.
-- Mọi chính sách áp dụng cho tài nguyên con đã được kiểm tra đầy đủ.
-- Service sẽ có endpoint sẵn sàng.
+- Nodes can pull the image.
+- The container can run or pass probes.
+- The Deployment controller will successfully create Pods under all conditions.
+- The permissions of the user running kubectl match Argo CD's permissions.
+- Every policy applying to child resources has been fully verified.
+- The Service will have ready endpoints.
 
-Nó là một lớp kiểm tra đầu vào, chưa phải kiểm tra rollout.
+It is an input validation layer, not a rollout verification.
 
-### Không triển khai trước bằng đường thứ hai
+### Do Not Pre-Deploy via a Second Path
 
-Để quan sát rõ lần triển khai đầu tiên bằng Argo CD, không cần bỏ `--dry-run` rồi apply workload trực tiếp. Nếu workload đã tồn tại từ lần thử trước, phải ghi nhận chủ thể đang quản lý và kế hoạch tiếp nhận thay vì tạo hai đường quản lý không rõ ràng.
+To clearly observe the first deployment by Argo CD, do not drop `--dry-run` and apply the workload directly. If the workload already exists from a previous attempt, record the current owner and an adoption plan rather than creating two unclear management paths.
 
-Namespace và AppProject là phần chuẩn bị hạ tầng trong ví dụ; Deployment và Service sẽ được bàn giao cho Application ở bước sau.
+The Namespace and AppProject are the infrastructure preparation part in this example; the Deployment and Service will be handed over to the Application in the next step.
 
-## 12. Bảng điều kiện sẵn sàng nguồn–đích
+## 12. Source–Destination Readiness Checklist
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required Evidence |
 |---|---|
-| Repository | Clone URL thật, người sở hữu và phạm vi đọc |
-| Revision | Branch/tag hoặc commit đã có trên remote |
-| Path | Đúng thư mục ở revision đã chọn |
-| Manifest | Chỉ chứa tài nguyên dự kiến, không còn placeholder |
-| Image | Artifact tồn tại, hợp đồng cổng/probe và kiến trúc phù hợp |
-| Argo CD → Git | Kết nối và credential từ hệ thống đã được kiểm tra |
-| Cluster | Định danh và API endpoint mà Argo CD dùng |
-| Argo CD → cluster | Mạng, CA và danh tính runtime phù hợp |
-| Namespace | Đã tồn tại hoặc có cơ chế tạo được phê duyệt |
-| Project | Cho phép đúng nguồn, đích và loại tài nguyên |
-| Người học | Quyền tạo/quản lý Application trong phạm vi được giao |
-| Quyền controller | Đủ đọc và thao tác tài nguyên theo phạm vi quản lý |
-| Kiểm tra đầu vào | Kết quả dry-run và các giới hạn đã biết |
-| Vận hành | Người hỗ trợ và cách xác minh sau rollout |
+| Repository | Real clone URL, owner, and read scope |
+| Revision | Branch/tag or commit already present on remote |
+| Path | Correct directory at the chosen revision |
+| Manifests | Contains only intended resources, no remaining placeholders |
+| Image | Artifact exists, port/probe contract and architecture match |
+| Argo CD → Git | Connectivity and credentials verified from the system |
+| Cluster | Identifier and API endpoint used by Argo CD |
+| Argo CD → cluster | Network, CA, and runtime identity aligned |
+| Namespace | Already exists or has an approved creation mechanism |
+| Project | Permits the right source, destination, and resource kinds |
+| Learner | Permission to create/manage Applications within the assigned scope |
+| Controller permissions | Sufficient to read and operate on resources within the managed scope |
+| Input validation | Dry-run results and known limitations |
+| Operations | Support contact and post-rollout verification method |
 
-Không đánh dấu “đã kiểm tra” nếu chỉ suy ra từ việc laptop truy cập được. Ghi rõ loại kiểm tra và danh tính đã thực hiện.
+Do not mark an item as "checked" if only inferred from laptop access. Record the type of check and the identity that performed it.
 
-## 13. Lỗi chuẩn bị thường gặp
+## 13. Common Preparation Errors
 
-| Hiện tượng | Nguyên nhân cần xem |
+| Symptom | Causes to Check |
 |---|---|
-| Argo CD báo repository không truy cập được | Credential, DNS, CA, SSH host key, URL hoặc proxy |
-| Revision không tồn tại | Chưa push, sai branch/tag hoặc commit không có ở remote |
-| Thư mục không tìm thấy | Sai path hoặc chữ hoa/thường, path không có ở revision |
-| Render gặp YAML không phải tài nguyên | Nguồn quá rộng hoặc trộn loại đầu vào |
-| Image được khai báo nhưng Pod sau này không khởi động | Artifact, kiến trúc, command, quyền runtime hoặc resource |
-| Project từ chối destination | Server/namespace chưa nằm trong phạm vi |
-| Laptop dùng kubectl được nhưng Argo CD không kết nối | API endpoint và cơ chế mạng/xác thực chỉ hoạt động cục bộ |
-| Apply bị Forbidden | Quyền của danh tính gọi API, khác với policy project |
-| Service không có endpoint sau rollout | Selector, label hoặc readiness không khớp |
-| Tài nguyên trùng tên đã có | Lần thực hành trước hoặc chủ thể khác đang quản lý |
-| Namespace tạo được nhưng Pod bị từ chối | Chính sách bảo mật/admission hoặc điều kiện tài nguyên con |
+| Argo CD reports repository unreachable | Credentials, DNS, CA, SSH host key, URL, or proxy |
+| Revision not found | Not pushed, wrong branch/tag, or commit missing from remote |
+| Directory not found | Wrong path or casing, path does not exist at revision |
+| Render encounters non-resource YAML | Overly broad source or mixed input types |
+| Image declared, but Pod later fails to start | Artifact, architecture, command, runtime permissions, or resources |
+| Project rejects destination | Server/namespace not yet within project scope |
+| Laptop can run kubectl but Argo CD cannot connect | API endpoint and network/auth mechanism only work locally |
+| Apply returns Forbidden | Permissions of the API-calling identity, distinct from project policy |
+| Service has no endpoints after rollout | Mismatched selector, label, or readiness |
+| Resource with the same name already exists | Previous lab run or another owner is managing it |
+| Namespace created, but Pod rejected | Security/admission policy or child resource constraints |
 
-Không nên mở rộng project thành mọi repository và mọi cluster để che một lỗi nguồn–đích cụ thể. Sửa đúng thông tin và quyền cần thiết giúp kết quả thực hành có thể dùng lại.
+Do not open a project up to every repository and every cluster to mask a specific source–destination error. Fixing the exact configuration and permissions keeps the practice result reusable.
 
-## 14. Bàn giao cho bước tạo Application
+## 14. Handover for the Application Creation Step
 
-Hoàn thành bộ thông tin sau bằng dữ liệu thật:
+Complete the following information set using real data:
 
 ~~~text
-Tên Application dự kiến: hello-dev
+Planned Application name: hello-dev
 Project: training
 
 Source:
   repoURL:
   targetRevision:
-  commit đã xác minh:
+  verified commit:
   path: apps/hello/dev
-  loại nguồn: plain manifests
+  source type: plain manifests
 
 Destination:
-  server hoặc tên cluster:
+  server or cluster name:
   namespace: gitops-lab
 
 Artifact:
   image reference:
-  cổng container:
-  endpoint readiness:
-  kiến trúc hỗ trợ:
+  container port:
+  readiness endpoint:
+  supported architecture:
 
-Tài nguyên nguồn dự kiến:
+Expected source resources:
   Deployment/hello
   Service/hello
 
-Các điều kiện đã kiểm tra:
-Các giới hạn hoặc việc còn lại:
-Nhóm hỗ trợ:
+Checked conditions:
+Remaining limitations or tasks:
+Support team:
 ~~~
 
-Không ghi token, SSH private key hoặc kubeconfig vào bản bàn giao.
+Do not record tokens, SSH private keys, or kubeconfigs in the handover notes.
 
-Bài thực hành hoàn tất khi repository chứa đúng manifest ở revision truy cập được, Argo CD có đường đọc nguồn và quản lý đích phù hợp, cùng phạm vi project đã được chuẩn bị. Ở bước tiếp theo, các giá trị này sẽ trở thành đầu vào của Application đầu tiên.
+The lab is complete when the repository contains the correct manifests at an accessible revision, Argo CD has appropriate paths to read the source and manage the destination, and the project scope is prepared. In the next step, these values will become the inputs for your first Application.

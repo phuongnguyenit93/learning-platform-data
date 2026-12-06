@@ -1,20 +1,20 @@
-# Xử lý getter boolean và tên thuộc tính dễ gây nhập nhằng
+# Handling Boolean Getters and Ambiguous Property Names
 
-Jackson thường xác định thuộc tính JSON từ getter, setter, field và constructor của một lớp Java. Với thuộc tính boolean, quy ước đặt tên getter có một điểm dễ gây nhầm lẫn: phương thức `isActive()` thường đại diện cho thuộc tính JSON `active`, còn `getIsActive()` thường đại diện cho thuộc tính `isActive`. Khi field, getter và setter dùng các tên không nhất quán, JSON có thể xuất hiện tên ngoài dự kiến, bị lặp thuộc tính hoặc không deserialize được như mong muốn.
+Jackson typically determines JSON properties from a Java class's getters, setters, fields, and constructors. For boolean properties, the getter naming convention has a common source of confusion: the method `isActive()` typically represents the JSON property `active`, whereas `getIsActive()` typically represents the property `isActive`. When fields, getters, and setters use inconsistent names, JSON can end up with unexpected names, duplicate properties, or fail to deserialize as intended.
 
-Để kiểm soát kết quả, cần hiểu quy tắc nhận diện getter của Jackson, phân biệt `boolean` nguyên thủy với `Boolean` wrapper, và dùng annotation để khai báo tên JSON rõ ràng khi quy ước Java không đủ diễn đạt hợp đồng dữ liệu.
+To control the output, you need to understand Jackson's getter recognition rules, distinguish primitive `boolean` from the `Boolean` wrapper, and use annotations to declare explicit JSON names when Java conventions are not expressive enough for the data contract.
 
-## 1. Jackson nhận diện thuộc tính Java như thế nào?
+## 1. How does Jackson recognize Java properties?
 
-Trong data binding, Jackson xây dựng các thuộc tính logic từ những thành phần mà nó nhận diện trên lớp Java. Một thuộc tính có thể được tạo từ:
+In data binding, Jackson constructs logical properties from the members it recognizes on the Java class. A property can be built from:
 
-- Getter dùng để đọc giá trị khi serialize.
-- Setter dùng để gán giá trị khi deserialize.
-- Field được Jackson cho phép truy cập.
-- Constructor hoặc factory method được dùng để tạo object.
-- Annotation như `@JsonProperty`, `@JsonIgnore` và `@JsonCreator`.
+- A getter used to read the value during serialization.
+- A setter used to assign the value during deserialization.
+- A field that Jackson is permitted to access.
+- A constructor or factory method used to instantiate the object.
+- Annotations such as `@JsonProperty`, `@JsonIgnore`, and `@JsonCreator`.
 
-Những thành phần cùng đại diện cho một tên thuộc tính có thể được hợp nhất thành một logical property. Ví dụ, field `active`, getter `isActive()` và setter `setActive(boolean)` cùng mô tả thuộc tính `active`.
+Members that represent the same property name can be merged into a single logical property. For example, field `active`, getter `isActive()`, and setter `setActive(boolean)` together describe the `active` property.
 
 ```java
 public class User {
@@ -30,7 +30,7 @@ public class User {
 }
 ```
 
-Với quy ước JavaBeans thông thường, thuộc tính này có tên logic là `active`. JSON mặc định sẽ dùng tên đó:
+Under standard JavaBeans conventions, this property has the logical name `active`. By default, JSON will use that name:
 
 ```json
 {
@@ -38,27 +38,27 @@ Với quy ước JavaBeans thông thường, thuộc tính này có tên logic l
 }
 ```
 
-Điều quan trọng là Jackson không đơn giản lấy nguyên tên field rồi đưa vào JSON. Tên property có thể được suy ra từ getter hoặc setter, rồi được điều chỉnh bởi annotation, visibility và naming strategy.
+Importantly, Jackson does not simply take the raw field name and put it into JSON. The property name can be derived from the getter or setter, and then adjusted by annotations, visibility, and naming strategies.
 
-## 2. Quy tắc đặt tên getter boolean
+## 2. Boolean getter naming rules
 
-JavaBeans có hai dạng getter phổ biến:
+JavaBeans has two common getter forms:
 
-- Getter thông thường: `getX()`.
-- Getter boolean: `isX()`.
+- Regular getter: `getX()`.
+- Boolean getter: `isX()`.
 
-Với kiểu `boolean` nguyên thủy, Jackson nhận diện dạng `isX()` theo quy ước bean. Phần `X` được chuyển thành tên thuộc tính theo quy tắc viết hoa/thường của JavaBeans.
+For the primitive `boolean` type, Jackson recognizes the `isX()` form according to the bean convention. The `X` portion is converted into the property name following JavaBeans capitalization rules.
 
-| Phương thức | Tên property thường được suy ra |
+| Method | Typically Derived Property Name |
 |---|---|
 | `getName()` | `name` |
-| `isActive()` trả về `boolean` | `active` |
+| `isActive()` returning `boolean` | `active` |
 | `getActive()` | `active` |
 | `getIsActive()` | `isActive` |
-| `isReady()` trả về `boolean` | `ready` |
+| `isReady()` returning `boolean` | `ready` |
 | `getURL()` | `URL` |
 
-Ví dụ:
+Example:
 
 ```java
 public class Device {
@@ -76,11 +76,11 @@ public class Device {
 }
 ```
 
-Các tên property được suy ra là `ready`, `online` và `isArchived`. Tiền tố `is` trong `isReady()` là dấu hiệu của getter boolean và bị loại khỏi tên property. Trong `getIsArchived()`, tiền tố getter là `get`, vì vậy phần tên còn lại là `IsArchived`, được chuyển thành `isArchived`.
+The derived property names are `ready`, `online`, and `isArchived`. The `is` prefix in `isReady()` indicates a boolean getter and is stripped from the property name. In `getIsArchived()`, the getter prefix is `get`, so the remaining name portion is `IsArchived`, which is converted to `isArchived`.
 
-### 2.1. `isActive()` không có nghĩa JSON phải có key `isActive`
+### 2.1. `isActive()` does not mean JSON must have key `isActive`
 
-Đây là nhầm lẫn phổ biến nhất. Tên phương thức:
+This is the most common misunderstanding. The method name:
 
 ```java
 public boolean isActive() {
@@ -88,7 +88,7 @@ public boolean isActive() {
 }
 ```
 
-thường tạo property `active`, chứ không phải `isActive`. Nếu hợp đồng JSON yêu cầu key đúng là `isActive`, hãy khai báo tên tường minh:
+typically produces the property `active`, not `isActive`. If the JSON contract requires the exact key `isActive`, declare the name explicitly:
 
 ```java
 public class User {
@@ -106,11 +106,11 @@ public class User {
 }
 ```
 
-Khi đó, tên thuộc tính JSON là `isActive` theo annotation. Một lựa chọn khác là dùng `@JsonProperty` ở field và giữ tên nhất quán cho các accessor. Tránh gắn các annotation với tên khác nhau lên field, getter và setter của cùng một giá trị vì có thể tạo các logical property riêng hoặc xung đột khi Jackson hợp nhất thuộc tính.
+Then the JSON property name is `isActive` per the annotation. Another option is to place `@JsonProperty` on the field and keep names consistent for the accessors. Avoid placing annotations with different names on the field, getter, and setter of the same value, as this can create separate logical properties or conflicts when Jackson merges properties.
 
-### 2.2. Quy tắc chữ hoa đầu tên và acronym
+### 2.2. Initial uppercase letters and acronym rules
 
-Jackson sử dụng quy tắc suy ra tên property tương tự quy ước JavaBeans. Nếu hai ký tự đầu của phần tên đều viết hoa, chúng thường được giữ nguyên. Vì vậy:
+Jackson uses property name derivation rules similar to the JavaBeans convention. If the first two characters of the remaining name are both uppercase, they are usually preserved. Therefore:
 
 ```java
 public String getURL() {
@@ -122,7 +122,7 @@ public String getName() {
 }
 ```
 
-thường tạo property `URL` và `name`. Nếu API JSON yêu cầu `url` viết thường, có thể dùng `@JsonProperty("url")`:
+typically produce properties `URL` and `name`. If the JSON API requires lowercase `url`, you can use `@JsonProperty("url")`:
 
 ```java
 @JsonProperty("url")
@@ -131,20 +131,20 @@ public String getURL() {
 }
 ```
 
-Quy tắc acronym cũng có thể làm tên field và tên getter trông không đồng nhất. Với DTO trao đổi dữ liệu, nên xác định tên JSON bằng annotation khi tên có ý nghĩa đặc biệt hoặc phải giữ nguyên hợp đồng của một API bên ngoài.
+Acronym rules can also make field names and getter names look inconsistent. For data exchange DTOs, define the JSON name with an annotation when the name has a special form or must match an external API contract verbatim.
 
-## 3. Phân biệt boolean và Boolean
+## 3. Distinguishing boolean and Boolean
 
-Java có hai kiểu thường được dùng để biểu diễn trạng thái:
+Java has two types commonly used to represent state:
 
-- `boolean`: kiểu nguyên thủy, chỉ có `true` hoặc `false`.
-- `Boolean`: kiểu wrapper, có thể là `true`, `false` hoặc `null`.
+- `boolean`: primitive type, only `true` or `false`.
+- `Boolean`: wrapper type, can be `true`, `false`, or `null`.
 
-Sự khác biệt này ảnh hưởng đến quy ước getter và ý nghĩa của dữ liệu.
+This difference affects getter conventions and data semantics.
 
-### 3.1. Getter `isX()` cho boolean nguyên thủy
+### 3.1. `isX()` getter for primitive boolean
 
-Đây là dạng JavaBeans quen thuộc:
+This is the familiar JavaBeans form:
 
 ```java
 public class Feature {
@@ -160,11 +160,11 @@ public class Feature {
 }
 ```
 
-Jackson nhận diện `isEnabled()` là getter boolean và suy ra property `enabled`.
+Jackson recognizes `isEnabled()` as a boolean getter and derives the `enabled` property.
 
-### 3.2. Getter `getX()` cho Boolean wrapper
+### 3.2. `getX()` getter for Boolean wrapper
 
-Với `Boolean`, dạng rõ ràng và dễ tương thích nhất là `getX()`:
+For `Boolean`, the clearest and most compatible form is `getX()`:
 
 ```java
 public class Feature {
@@ -180,9 +180,9 @@ public class Feature {
 }
 ```
 
-Property được suy ra là `enabled`, và giá trị `null` có thể biểu diễn trạng thái chưa biết hoặc chưa được cung cấp.
+The derived property is `enabled`, and a `null` value can represent an unknown or unprovided state.
 
-Theo mặc định, Jackson chỉ nhận diện `isX()` như getter boolean khi kiểu trả về là `boolean` nguyên thủy. Ví dụ sau có thể không được nhận diện như getter theo quy tắc mặc định:
+By default, Jackson only recognizes `isX()` as a boolean getter when the return type is primitive `boolean`. The following example might not be recognized as a getter under default rules:
 
 ```java
 public class Feature {
@@ -194,20 +194,20 @@ public class Feature {
 }
 ```
 
-Nếu muốn dùng dạng `isEnabled()` với kiểu trả về không phải primitive boolean, Jackson có `MapperFeature.ALLOW_IS_GETTERS_FOR_NON_BOOLEAN`. Có thể bật feature này trước khi mapper được sử dụng:
+If you want to use the `isEnabled()` form with a non-primitive-boolean return type, Jackson provides `MapperFeature.ALLOW_IS_GETTERS_FOR_NON_BOOLEAN`. This feature can be enabled before the mapper is used:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.configure(MapperFeature.ALLOW_IS_GETTERS_FOR_NON_BOOLEAN, true);
 ```
 
-Feature này thay đổi quy tắc nhận diện getter của mapper. Chỉ bật khi dự án thực sự cần quy ước đó và đã thống nhất cách đặt tên; nếu không, dùng `getEnabled()` cho `Boolean` thường rõ ràng hơn.
+This feature changes the mapper's getter recognition rules. Enable it only when the project genuinely needs that convention and has agreed on naming; otherwise, using `getEnabled()` for `Boolean` is usually clearer.
 
-### 3.3. Chọn kiểu theo ý nghĩa nghiệp vụ
+### 3.3. Choosing a type based on business meaning
 
-Nếu trạng thái chỉ có hai khả năng, `boolean` thường biểu đạt đúng hơn. Nếu dữ liệu có thể thiếu hoặc trạng thái chưa được xác định, `Boolean` có thể phù hợp.
+If a state has only two possibilities, `boolean` usually expresses it better. If the data can be omitted or the state is not yet determined, `Boolean` may be appropriate.
 
-Ví dụ, trong một request cập nhật một phần:
+For example, in a partial update request:
 
 ```json
 {
@@ -215,13 +215,13 @@ Ví dụ, trong một request cập nhật một phần:
 }
 ```
 
-`null` có thể mang ý nghĩa khác với `false`, tùy hợp đồng API. Với primitive `boolean`, Jackson không thể lưu trạng thái null vào field; giá trị có thể trở thành giá trị mặc định hoặc phát sinh hành vi phụ thuộc cấu hình và kiểu đích. Vì vậy, hãy chọn kiểu Java theo ngữ nghĩa của dữ liệu, không chỉ theo hình thức getter.
+`null` can carry a different meaning from `false`, depending on the API contract. With primitive `boolean`, Jackson cannot store a null state in the field; the value can become the default or trigger behavior depending on configuration and target type. Therefore, choose the Java type based on data semantics, not just getter appearance.
 
-## 4. Những cách đặt tên dễ tạo property ngoài ý muốn
+## 4. Naming patterns that easily create unexpected properties
 
-### 4.1. Field bắt đầu bằng `is`, getter lại bỏ `is`
+### 4.1. Field starts with `is`, while getter drops `is`
 
-Ví dụ:
+Example:
 
 ```java
 public class Device {
@@ -233,9 +233,9 @@ public class Device {
 }
 ```
 
-Getter `isReady()` được suy ra thành property `ready`. Field có tên `isReady`, nhưng field private thường không được Jackson tự động xem là một property độc lập với cấu hình visibility mặc định. Kết quả thông thường là JSON dùng key `ready`.
+The getter `isReady()` is derived as the `ready` property. The field is named `isReady`, but private fields are generally not treated by Jackson as standalone properties under default visibility. The typical result is JSON using the key `ready`.
 
-Để mã nguồn dễ hiểu hơn, nên đặt field là `ready`:
+To make the code easier to read, name the field `ready`:
 
 ```java
 public class Device {
@@ -251,11 +251,11 @@ public class Device {
 }
 ```
 
-Field và accessor giờ cùng biểu diễn một property `ready`.
+The field and accessors now represent the same `ready` property.
 
-### 4.2. Getter `isReady()` và getter `getIsReady()` cùng tồn tại
+### 4.2. Both `isReady()` and `getIsReady()` exist
 
-Hai phương thức sau có thể tạo hai tên property khác nhau:
+The following two methods can create two different property names:
 
 ```java
 public boolean isReady() {
@@ -267,7 +267,7 @@ public boolean getIsReady() {
 }
 ```
 
-Getter đầu thường đại diện cho `ready`; getter thứ hai thường đại diện cho `isReady`. Nếu cả hai được Jackson nhận diện, kết quả có thể chứa hai property cùng đọc một giá trị:
+The first getter typically represents `ready`; the second typically represents `isReady`. If both are recognized by Jackson, the output can contain two properties reading the same value:
 
 ```json
 {
@@ -276,11 +276,11 @@ Getter đầu thường đại diện cho `ready`; getter thứ hai thường đ
 }
 ```
 
-Nếu đây không phải hợp đồng JSON mong muốn, hãy giữ một getter có tên rõ ràng hoặc đánh dấu tường minh bằng annotation. Không nên tạo nhiều accessor chỉ để chiều lòng các cách gọi khác nhau trong Java.
+If this is not the intended JSON contract, keep one clearly named getter or mark them explicitly with annotations. Do not create multiple accessors just to accommodate different calling styles in Java.
 
-### 4.3. Có cả isX() và getX() cho cùng một property
+### 4.3. Having both isX() and getX() for the same property
 
-Một lớp có thể vô tình khai báo cả hai dạng:
+A class might accidentally declare both forms:
 
 ```java
 public boolean isEnabled() {
@@ -292,13 +292,13 @@ public boolean getEnabled() {
 }
 ```
 
-Cả hai cùng suy ra property `enabled`. Jackson phải chọn getter phù hợp trong quá trình introspection; các getter xung đột có thể tạo kết quả khó hiểu hoặc báo lỗi tùy cấu trúc lớp và quy tắc ưu tiên. Cách thiết kế dễ bảo trì là chỉ cung cấp một getter chuẩn. Nếu bắt buộc phải có cả hai cho API Java, hãy khai báo rõ accessor nào Jackson dùng bằng annotation và kiểm tra kết quả serialize/deserialize.
+Both derive the `enabled` property. Jackson must choose a suitable getter during introspection; conflicting getters can produce confusing results or errors depending on class structure and precedence rules. A more maintainable design is to provide only one standard getter. If both are strictly required for the Java API, explicitly declare which accessor Jackson should use with annotations and test serialization/deserialization results.
 
-### 4.4. Field và getter tạo hai tên khác nhau
+### 4.4. Field and getter produce two different names
 
-Khi field được bật visibility bằng cấu hình toàn cục hoặc annotation, field `isEnabled` có thể được nhận diện riêng trong khi getter `isEnabled()` tạo property `enabled`.
+When field visibility is enabled via global configuration or annotations, an `isEnabled` field can be recognized separately while the `isEnabled()` getter creates the `enabled` property.
 
-Ví dụ:
+Example:
 
 ```java
 public class Feature {
@@ -311,9 +311,9 @@ public class Feature {
 }
 ```
 
-Field được annotation có thể mang tên JSON `isEnabled`, còn getter suy ra tên `enabled`. Nếu cả hai không được hợp nhất theo cùng tên logic, output có thể có cả hai key hoặc gặp xung đột property.
+The annotated field can carry the JSON name `isEnabled`, while the getter derives the name `enabled`. If the two are not merged under the same logical name, the output can contain both keys or hit property conflicts.
 
-Để tránh tình huống này, đặt tên field theo property logic và khai báo tên JSON tại một nơi nhất quán:
+To avoid this situation, name the field after the logical property and declare the JSON name in one consistent place:
 
 ```java
 public class Feature {
@@ -331,15 +331,15 @@ public class Feature {
 }
 ```
 
-Ở đây, field Java là `enabled`, còn tên JSON được công bố rõ ràng là `isEnabled`.
+Here, the Java field is `enabled`, and the JSON name is explicitly published as `isEnabled`.
 
-## 5. Dùng annotation để xác định hợp đồng JSON
+## 5. Using annotations to define the JSON contract
 
-Khi quy ước tên Java không đủ rõ, annotation giúp tách tên API JSON khỏi tên phương thức hoặc field nội bộ.
+When Java naming conventions are not explicit enough, annotations decouple the JSON API name from internal method or field names.
 
 ### 5.1. @JsonProperty
 
-`@JsonProperty` xác định tên thuộc tính JSON:
+`@JsonProperty` specifies the JSON property name:
 
 ```java
 public class Account {
@@ -357,13 +357,13 @@ public class Account {
 }
 ```
 
-Tên JSON là `is_active`, bất kể tên property Java được suy ra từ getter là `active`. Việc dùng cùng một tên trên getter và setter làm ý định hai chiều rõ ràng.
+The JSON name is `is_active`, regardless of the Java property name derived from the getter being `active`. Using the same name on both the getter and setter makes the bidirectional intent clear.
 
-Nếu field, getter và setter đều được annotation, hãy đảm bảo chúng dùng cùng tên JSON. Annotation không nhất quán có thể khiến Jackson xem chúng là các thuộc tính khác nhau.
+If the field, getter, and setter are all annotated, make sure they use the same JSON name. Inconsistent annotations can cause Jackson to treat them as different properties.
 
 ### 5.2. @JsonIgnore
 
-Nếu một getter phụ chỉ phục vụ nội bộ và không được đưa vào JSON, có thể dùng `@JsonIgnore`:
+If an auxiliary getter is only for internal use and must not appear in JSON, you can use `@JsonIgnore`:
 
 ```java
 public class Device {
@@ -380,11 +380,11 @@ public class Device {
 }
 ```
 
-`getReadyForDisplay()` có thể được nhận diện như getter của property `readyForDisplay`; `@JsonIgnore` loại property đó khỏi ánh xạ theo annotation. Nếu cần đọc/ghi bất đối xứng, có thể xem xét `@JsonProperty(access = ...)` thay vì bỏ qua hoàn toàn.
+`getReadyForDisplay()` could otherwise be recognized as a getter for property `readyForDisplay`; `@JsonIgnore` excludes that property from annotation-based mapping. If asymmetric read/write behavior is needed, consider `@JsonProperty(access = ...)` instead of ignoring it completely.
 
 ### 5.3. @JsonProperty.Access
 
-`@JsonProperty.Access` xác định hướng truy cập của một property:
+`@JsonProperty.Access` determines the access direction of a property:
 
 ```java
 public class Account {
@@ -411,11 +411,11 @@ public class Account {
 }
 ```
 
-Trong ví dụ, `WRITE_ONLY` nghĩa là property có thể được nhận từ JSON khi deserialize nhưng không được xuất ra JSON khi serialize. `READ_ONLY` có nghĩa là chỉ xuất khi serialize và không nhận giá trị đầu vào theo property đó. Cần chọn đúng hướng theo hợp đồng API và cân nhắc việc đặt annotation trên thành phần đại diện cho property.
+In the example, `WRITE_ONLY` means the property can be accepted from JSON during deserialization but is not emitted to JSON during serialization. `READ_ONLY` means it is only emitted during serialization and does not accept input values via that property. Choose the direction matching the API contract and place the annotation on the member representing the property.
 
-### 5.4. @JsonAlias cho tên đầu vào thay thế
+### 5.4. @JsonAlias for alternative input names
 
-Nếu hệ thống cần đọc dữ liệu cũ với nhiều tên field nhưng luôn xuất một tên chuẩn, `@JsonAlias` có thể dùng cho deserialize:
+If the system needs to read legacy data with multiple field names while always emitting one canonical name, `@JsonAlias` can be used for deserialization:
 
 ```java
 public class Feature {
@@ -433,11 +433,11 @@ public class Feature {
 }
 ```
 
-`@JsonAlias` cho phép nhận các tên thay thế khi đọc JSON. Khi serialize, Jackson vẫn dùng tên property chuẩn được khai báo. Điều này hữu ích khi chuyển đổi hợp đồng API theo thời gian mà vẫn cần tương thích với payload cũ.
+`@JsonAlias` allows accepting alternative names when reading JSON. When serializing, Jackson still uses the declared canonical property name. This is useful when evolving an API contract over time while maintaining compatibility with older payloads.
 
-## 6. Naming strategy có thay đổi tên boolean property không?
+## 6. Do naming strategies alter boolean property names?
 
-Sau khi Jackson suy ra tên logic từ getter, naming strategy có thể chuyển tên property sang quy ước JSON khác. Ví dụ `PropertyNamingStrategies.SNAKE_CASE` có thể chuyển `isActive()` thành property `active`, rồi serialize thành `active` (không phải `is_active`, vì phần `is` đã là tiền tố getter và bị loại khi suy ra property).
+After Jackson derives the logical name from the getter, a naming strategy can convert that property name to another JSON convention. For example, `PropertyNamingStrategies.SNAKE_CASE` turns `isActive()` into property `active`, then serializes it as `active` (not `is_active`, because `is` was the getter prefix and was stripped when deriving the property).
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -456,15 +456,15 @@ public class User {
 }
 ```
 
-Property logic là `active`; naming strategy chuyển đổi tên logic này theo quy tắc snake case. Với tên đã có acronym hoặc annotation chỉ định tên tường minh, hãy kiểm tra hành vi thực tế thay vì đoán kết quả bằng cách nối tiền tố.
+The logical property is `active`; the naming strategy converts that logical name according to snake case rules. For names containing acronyms or explicit name annotations, verify actual behavior rather than guessing by concatenating prefixes.
 
-Annotation `@JsonProperty` có thể xác định tên hợp đồng trực tiếp. Khi cần giữ một tên API cố định bất kể naming strategy toàn cục, hãy dùng annotation và kiểm tra cả hai chiều serialize/deserialize.
+The `@JsonProperty` annotation can specify the contract name directly. When an API name must stay fixed regardless of the global naming strategy, use the annotation and test both serialization and deserialization.
 
-## 7. Lombok và getter do công cụ sinh ra
+## 7. Lombok and tool-generated getters
 
-Nếu lớp dùng Lombok, getter thực tế có thể được sinh tự động. Quy tắc đặt tên getter của Lombok có thể phụ thuộc tên field, kiểu primitive/wrapper và cấu hình `lombok.config`.
+If a class uses Lombok, actual getters may be auto-generated. Lombok's getter naming rules can depend on the field name, primitive/wrapper type, and `lombok.config` settings.
 
-Ví dụ:
+Example:
 
 ```java
 @Getter
@@ -474,24 +474,24 @@ public class Feature {
 }
 ```
 
-Lombok thường sinh getter theo quy ước boolean cho `active` và getter thông thường cho `archived`. Jackson chỉ nhìn thấy các method/field có trong class đã biên dịch và metadata liên quan, không dựa vào ý định người viết annotation.
+Lombok typically generates a boolean-style getter for `active` and a regular getter for `archived`. Jackson only sees the methods/fields present in the compiled class and associated metadata, not the annotation author's intent.
 
-Khi output có key ngoài dự kiến, hãy xem mã nguồn đã được Lombok sinh ra (ví dụ dùng Delombok hoặc tính năng xem generated sources của IDE), sau đó đối chiếu tên method với quy tắc Jackson. Không nên suy luận chỉ từ tên field ban đầu.
+When output contains an unexpected key, inspect the Lombok-generated code (for example using Delombok or your IDE's generated-sources view), then match the method names against Jackson's rules. Do not deduce solely from the original field name.
 
-## 8. Quy trình xử lý property boolean bị nhập nhằng
+## 8. Troubleshooting ambiguous boolean properties
 
-Khi JSON có key `isX` bất ngờ, thiếu key hoặc xuất hiện hai key cùng mang một giá trị, có thể điều tra theo trình tự:
+When JSON has an unexpected `isX` key, is missing a key, or contains two keys carrying the same value, investigate in order:
 
-1. **Xác định kiểu dữ liệu.** Field là `boolean` hay `Boolean`? Getter trả về kiểu nào?
-2. **Liệt kê accessor thực tế.** Tìm mọi `isX()`, `getX()`, `getIsX()` và `setX()` trong class, kể cả method được Lombok sinh.
-3. **Suy ra logical property.** Áp dụng quy tắc JavaBeans/Jackson: `isActive()` thường là `active`; `getIsActive()` thường là `isActive`.
-4. **Kiểm tra field visibility.** Xác định field private có được nhận diện qua annotation hoặc cấu hình visibility hay không.
-5. **Kiểm tra annotation.** Tìm `@JsonProperty`, `@JsonIgnore`, `@JsonAlias`, `@JsonGetter` và `@JsonSetter` trên field/accessor.
-6. **Kiểm tra naming strategy.** Xác định mapper có dùng snake case hoặc strategy tùy chỉnh hay không.
-7. **Kiểm tra chiều đọc và ghi riêng.** Một property có thể được nhận diện khác nhau cho serialize và deserialize nếu accessor/annotation không nhất quán.
-8. **Chạy một ví dụ nhỏ với mapper thực tế.** Serialize một object có giá trị dễ nhận biết và deserialize JSON có các tên key dự kiến.
+1. **Identify the data type.** Is the field `boolean` or `Boolean`? What type does the getter return?
+2. **List actual accessors.** Find every `isX()`, `getX()`, `getIsX()`, and `setX()` in the class, including Lombok-generated methods.
+3. **Derive the logical property.** Apply JavaBeans/Jackson rules: `isActive()` is usually `active`; `getIsActive()` is usually `isActive`.
+4. **Check field visibility.** Determine whether private fields are recognized via annotations or visibility settings.
+5. **Check annotations.** Look for `@JsonProperty`, `@JsonIgnore`, `@JsonAlias`, `@JsonGetter`, and `@JsonSetter` on fields/accessors.
+6. **Check naming strategies.** Determine whether the mapper uses snake case or a custom strategy.
+7. **Check read and write directions separately.** A property can be recognized differently for serialization and deserialization if accessors/annotations are inconsistent.
+8. **Run a small test with the actual mapper.** Serialize an object with recognizable values and deserialize JSON with the expected key names.
 
-Ví dụ kiểm tra nhanh:
+Quick verification example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -506,21 +506,21 @@ Feature restored = mapper.readValue(json, Feature.class);
 System.out.println(restored.isEnabled());
 ```
 
-Hãy dùng đúng `ObjectMapper` được ứng dụng cấu hình nếu đang điều tra lỗi trong framework. Một mapper mới với cấu hình mặc định có thể cho kết quả khác mapper production.
+Use the exact `ObjectMapper` configured by your application when investigating framework bugs. A new mapper with default settings can behave differently from the production mapper.
 
-## 9. Nguyên tắc thiết kế DTO để tránh nhập nhằng
+## 9. DTO design principles to avoid ambiguity
 
-- Đặt field boolean theo tên trạng thái, chẳng hạn `active`, `ready`, `enabled`, thay vì lặp tiền tố `is` trong field.
-- Dùng `isX()` cho getter trả về primitive `boolean`.
-- Dùng `getX()` cho getter trả về wrapper `Boolean`, trừ khi dự án chủ động bật quy tắc khác.
-- Tránh khai báo đồng thời `isX()` và `getIsX()` nếu chúng cùng biểu diễn một trạng thái nhưng tạo hai tên JSON.
-- Dùng `@JsonProperty` khi tên JSON là hợp đồng cố định hoặc khác tên Java.
-- Giữ tên annotation nhất quán trên các accessor của cùng một property.
-- Dùng `@JsonAlias` khi cần nhận nhiều tên cũ nhưng vẫn xuất một tên chuẩn.
-- Chọn `boolean` hay `Boolean` theo ngữ nghĩa của dữ liệu, đặc biệt khi cần phân biệt `false` với `null`.
+- Name boolean fields after the state itself, such as `active`, `ready`, `enabled`, rather than repeating the `is` prefix in the field name.
+- Use `isX()` for getters returning primitive `boolean`.
+- Use `getX()` for getters returning wrapper `Boolean`, unless the project intentionally enables another rule.
+- Avoid declaring both `isX()` and `getIsX()` if they represent the same state yet produce two JSON names.
+- Use `@JsonProperty` when the JSON name is a fixed contract or differs from the Java name.
+- Keep annotation names consistent across accessors of the same property.
+- Use `@JsonAlias` when multiple legacy names must be accepted while still emitting one canonical name.
+- Choose `boolean` or `Boolean` based on data semantics, especially when distinguishing `false` from `null`.
 
-Với record, builder, Lombok hoặc model có accessor tùy chỉnh, quy tắc introspection có thể khác với POJO JavaBeans đơn giản. Khi dùng những kiểu model này, hãy kiểm tra accessor thực tế và xác nhận JSON bằng mapper/cấu hình của ứng dụng.
+For records, builders, Lombok, or models with custom accessors, introspection rules can differ from plain JavaBeans POJOs. When using those model styles, inspect actual accessors and verify JSON with the application's mapper/configuration.
 
-## Kết luận
+## Conclusion
 
-Tên JSON của thuộc tính boolean được suy ra từ accessor và quy tắc introspection, không nhất thiết trùng tên field hoặc tên method. `isActive()` thường tạo property `active`, còn `getIsActive()` thường tạo property `isActive`; getter `isX()` mặc định phù hợp với kiểu trả về primitive `boolean`. Khi hợp đồng JSON yêu cầu tên khác, hãy dùng `@JsonProperty` một cách nhất quán, tránh accessor trùng hoặc field/getter tạo nhiều logical property, và kiểm tra cả serialize lẫn deserialize bằng mapper thực tế của ứng dụng.
+The JSON name of a boolean property is derived from accessors and introspection rules, not necessarily matching the field name or method name. `isActive()` usually creates the `active` property, while `getIsActive()` usually creates the `isActive` property; `isX()` getters by default fit primitive `boolean` return types. When the JSON contract requires a different name, use `@JsonProperty` consistently, avoid duplicate accessors or field/getter combinations that create multiple logical properties, and test both serialization and deserialization with the application's actual mapper.

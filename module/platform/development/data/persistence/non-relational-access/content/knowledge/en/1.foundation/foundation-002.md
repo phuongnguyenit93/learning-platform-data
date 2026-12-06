@@ -1,127 +1,127 @@
-# Phân biệt mô hình lưu trữ, bộ máy cơ sở dữ liệu, driver và thư viện truy cập
+# Distinguishing Storage Model, Database Engine, Driver, and Access Library
 
-Khi lập trình Java với NoSQL, các câu như “dùng MongoDB”, “dùng MongoDB Java Driver” và “dùng Spring Data MongoDB” nói về **những quyết định khác nhau**. MongoDB là một hệ quản trị cơ sở dữ liệu; MongoDB Java Driver là thành phần giúp Java giao tiếp với hệ quản trị đó; Spring Data MongoDB cung cấp API và cơ chế ánh xạ ở mức cao hơn. Còn **document** là mô hình dữ liệu mà MongoDB triển khai.
+When programming Java with NoSQL, phrases like “using MongoDB”, “using MongoDB Java Driver”, and “using Spring Data MongoDB” refer to **different decisions**. MongoDB is a database management system; MongoDB Java Driver is the component that enables Java to communicate with that database; Spring Data MongoDB provides a higher-level API and mapping mechanism. Meanwhile, **document** is the data model that MongoDB implements.
 
-Phân biệt bốn khái niệm này giúp chọn công nghệ theo yêu cầu truy vấn, hiểu thư viện thực sự làm gì, dự đoán chi phí vận hành và xác định đúng nguyên nhân khi chương trình gặp lỗi.
+Distinguishing these four concepts helps you select technologies based on query requirements, understand what a library actually does, anticipate operational costs, and pinpoint the true root cause when a program encounters errors.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện **mô hình dữ liệu**, **bộ máy cơ sở dữ liệu**, **driver** và **thư viện truy cập** trong một ứng dụng Java.
-- Giải thích mối quan hệ giữa document/MongoDB, key-value/Redis, wide-column/Cassandra và graph/Neo4j.
-- Phân biệt việc thay thư viện Java với việc thay hệ quản trị hoặc thay mô hình dữ liệu.
-- Xác định tầng nào quyết định chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi.
-- Chọn điểm khởi đầu hợp lý giữa driver trực tiếp và thư viện truy cập ở mức cao.
+- Identify the **data model**, **database engine**, **driver**, and **access library** in a Java application.
+- Explain the relationships between document/MongoDB, key-value/Redis, wide-column/Cassandra, and graph/Neo4j.
+- Distinguish replacing a Java library from replacing a database engine or changing a data model.
+- Determine which layer governs indexing, consistency, transactions, scaling, and error handling.
+- Choose a reasonable starting point between using a driver directly and using a higher-level access library.
 
-## 1. Bốn khái niệm trả lời bốn câu hỏi khác nhau
+## 1. Four Concepts Answering Four Different Questions
 
-| Khái niệm | Câu hỏi chính | Bản chất | Ví dụ trong Java/NoSQL |
+| Concept | Primary Question | Nature | Examples in Java/NoSQL |
 | --- | --- | --- | --- |
-| **Mô hình lưu trữ / mô hình dữ liệu** | Dữ liệu được tổ chức và truy vấn theo cấu trúc logic nào? | Quy ước biểu diễn dữ liệu và những thao tác truy vấn phù hợp | Document, key-value, wide-column, property graph |
-| **Bộ máy cơ sở dữ liệu (database engine/server)** | Phần mềm nào thực sự nhận truy vấn, quản lý dữ liệu và thực thi thao tác? | Hệ thống chạy dưới dạng tiến trình hoặc cụm máy, có cơ chế lưu trữ, chỉ mục, đồng thời, nhân bản và phục hồi | MongoDB, Redis, Apache Cassandra, Neo4j |
-| **Driver / client gốc** | Chương trình Java kết nối và trao đổi yêu cầu với bộ máy bằng cách nào? | Thư viện phía Java hiểu giao thức, gửi lệnh, nhận kết quả, quản lý kết nối và chuyển đổi kiểu dữ liệu | MongoDB Java Driver, Lettuce, Apache Cassandra Java Driver, Neo4j Java Driver |
-| **Thư viện truy cập mức cao** | Lập trình viên muốn thao tác với dữ liệu qua API, ánh xạ đối tượng hoặc repository như thế nào? | Lớp trừu tượng hóa giúp tích hợp ứng dụng, xây truy vấn, ánh xạ dữ liệu và quản lý vòng đời | Spring Data MongoDB, Spring Data Redis, Spring Data Cassandra, Spring Data Neo4j |
+| **Storage model / data model** | What logical structure is data organized and queried under? | Conventions for representing data and suitable query operations | Document, key-value, wide-column, property graph |
+| **Database engine / server** | What software actually receives queries, manages data, and executes operations? | A system running as a process or cluster with storage, indexing, concurrency, replication, and recovery mechanisms | MongoDB, Redis, Apache Cassandra, Neo4j |
+| **Native driver / client** | How does the Java program connect to and exchange requests with the engine? | A Java-side library that understands the protocol, sends commands, receives results, manages connections, and converts data types | MongoDB Java Driver, Lettuce, Apache Cassandra Java Driver, Neo4j Java Driver |
+| **High-level access library** | How do developers want to interact with data via APIs, object mapping, or repositories? | An abstraction layer aiding application integration, query construction, data mapping, and lifecycle management | Spring Data MongoDB, Spring Data Redis, Spring Data Cassandra, Spring Data Neo4j |
 
-**Lưu ý về tên gọi:** Ở đây “mô hình lưu trữ” chỉ cách tổ chức dữ liệu *ở mức logic*. Nó không đồng nghĩa với **storage engine nội bộ** hay cấu trúc ghi trên đĩa như B-tree, LSM-tree, SSTable. Chẳng hạn, MongoDB là hệ quản trị cơ sở dữ liệu theo mô hình document; WiredTiger là một bộ máy lưu trữ nội bộ mà MongoDB có thể sử dụng. Chúng nằm ở những mức khái niệm khác nhau.
+**Terminology note:** Here, “storage model” refers to how data is organized *at the logical level*. It is not synonymous with an **internal storage engine** or on-disk write structures such as B-tree, LSM-tree, or SSTable. For example, MongoDB is a document-model database engine; WiredTiger is an internal storage engine that MongoDB may use. They sit at different conceptual levels.
 
-Một ứng dụng có thể dùng trực tiếp driver hoặc dùng thư viện mức cao vốn dựa trên driver:
+An application can use a driver directly or use a high-level library built on top of the driver:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Java"] -->|"API trực tiếp"| D["Driver / client"]
-    A -->|"API mức cao"| L["Thư viện truy cập"]
-    L -->|"sử dụng driver hoặc client"| D
-    D <-->|"giao thức và dữ liệu"| E["MongoDB / Redis / Cassandra / Neo4j"]
-    E -.->|"triển khai mô hình logic"| M["Document / key-value / wide-column / graph"]
+    A["Java application"] -->|"Direct API"| D["Driver / client"]
+    A -->|"High-level API"| L["Access library"]
+    L -->|"uses driver or client"| D
+    D <-->|"protocol and data"| E["MongoDB / Redis / Cassandra / Neo4j"]
+    E -.->|"implements logical model"| M["Document / key-value / wide-column / graph"]
 ~~~
 
-Trong sơ đồ, **mô hình logic là một khái niệm**, không phải một dịch vụ mạng mà ứng dụng gọi. Driver và thư viện đều là mã chạy trong hoặc cùng ứng dụng Java; hệ quản trị cơ sở dữ liệu thường chạy ở tiến trình hay cụm dịch vụ riêng.
+In the diagram, the **logical model is a concept**, not a network service that the application calls. Both the driver and the library are code running inside or alongside the Java application; the database engine typically runs as a separate process or service cluster.
 
-## 2. Mô hình lưu trữ: chọn cách biểu diễn theo kiểu truy vấn
+## 2. Storage Model: Choosing Representation by Query Pattern
 
-Một mô hình dữ liệu gợi ý cách nhóm thông tin, xác định định danh, diễn đạt quan hệ và đáp ứng truy vấn. Nó không phải tên của một sản phẩm.
+A data model suggests how to group information, define identifiers, express relationships, and satisfy queries. It is not the name of a product.
 
-| Mô hình | Đơn vị dữ liệu và truy cập điển hình | Ví dụ nhu cầu | Điểm cần thiết kế sớm |
+| Model | Data Unit and Typical Access | Example Needs | Early Design Points |
 | --- | --- | --- | --- |
-| **Document** | Document chứa trường, object lồng nhau và mảng; đọc/ghi theo document, lọc và tổng hợp theo trường | Hồ sơ khách hàng, đơn hàng có nhiều dòng sản phẩm | Nhúng hay tham chiếu, kích thước document, chỉ mục trên trường được truy vấn |
-| **Key-value** | Tra giá trị hoặc cấu trúc dữ liệu dựa trên key; thao tác thường bắt đầu từ key đã biết | Session, cache, bộ đếm, giới hạn tần suất | Đặt tên key, TTL, độ lớn giá trị, tính duy nhất và cơ chế hết hạn |
-| **Wide-column** | Hàng được tổ chức theo partition key và clustering columns; tối ưu đọc theo partition đã thiết kế | Sự kiện theo thiết bị và thời gian, lịch sử hoạt động theo tài khoản | Truy vấn xuất phát từ partition nào, thứ tự trong partition, phân bố tải |
-| **Graph** | Node, relationship và property; truy vấn quan hệ và đường đi trong đồ thị | Gợi ý kết nối, phụ thuộc dịch vụ, phát hiện các chuỗi giao dịch liên quan | Kiểu quan hệ, hướng cạnh, điểm bắt đầu duyệt và độ sâu traversal |
+| **Document** | Documents containing fields, nested objects, and arrays; read/write by document, filter and aggregate by field | Customer profiles, orders with multiple line items | Embedding vs. referencing, document size, indexes on queried fields |
+| **Key-value** | Look up values or data structures based on a key; operations usually start from a known key | Sessions, caches, counters, rate limiting | Key naming, TTL, value size, uniqueness, and expiration mechanism |
+| **Wide-column** | Rows organized by partition key and clustering columns; optimized for reads within a designed partition | Events by device and time, activity history by account | Which partition queries start from, order within partition, load distribution |
+| **Graph** | Nodes, relationships, and properties; querying relationships and paths in a graph | Connection recommendations, service dependencies, detecting linked transaction chains | Relationship types, edge direction, traversal starting point, and traversal depth |
 
-Ví dụ, cùng nghiệp vụ “khách hàng mua sản phẩm” có thể biểu diễn bằng nhiều cách:
+For example, the same business scenario “customer purchases product” can be represented in multiple ways:
 
-- Document: một đơn hàng chứa danh sách sản phẩm đã mua.
-- Key-value: key **cart:customer-42** giữ giỏ hàng tạm và thời gian hết hạn.
-- Wide-column: partition theo **customer_id**, các hàng đơn hàng sắp xếp theo thời điểm.
-- Graph: các node **Customer**, **Product** được nối bằng relationship **PURCHASED** để truy vấn kết nối.
+- Document: an order containing a list of purchased products.
+- Key-value: key **cart:customer-42** holding a temporary shopping cart and expiration time.
+- Wide-column: partitioned by **customer_id**, with order rows sorted by timestamp.
+- Graph: **Customer** and **Product** nodes connected by a **PURCHASED** relationship to query connections.
 
-Bốn phương án phục vụ **kiểu truy vấn và vòng đời dữ liệu khác nhau**. Không có quy tắc rằng mọi dữ liệu của một doanh nghiệp phải nằm trong cùng một mô hình hoặc một hệ quản trị.
+The four options serve **different query patterns and data lifecycles**. There is no rule that all enterprise data must reside in a single model or a single database engine.
 
-**NoSQL không có nghĩa là không cần schema.** Document có thể linh hoạt về trường, nhưng ứng dụng vẫn cần quy ước cấu trúc và kiểm tra dữ liệu. Cassandra cần thiết kế bảng, primary key và kiểu cột rõ ràng. Graph cũng cần thống nhất nhãn node, loại quan hệ và thuộc tính.
+**NoSQL does not mean no schema is needed.** Documents can have flexible fields, but applications still need structural conventions and data validation. Cassandra requires clear table, primary key, and column type design. Graphs also need agreed-upon node labels, relationship types, and properties.
 
-## 3. Bộ máy cơ sở dữ liệu: nơi thao tác thực sự diễn ra
+## 3. Database Engine: Where Operations Actually Happen
 
-Hệ quản trị nhận lệnh từ client, thực hiện việc lưu trữ, quản lý chỉ mục, kiểm soát truy cập, xử lý đồng thời và điều phối giữa các node (nếu được cấu hình phân tán).
+The database engine receives commands from clients, handles storage, manages indexes, enforces access control, processes concurrency, and coordinates across nodes (if configured as distributed).
 
-| Hệ quản trị | Mô hình nổi bật | Ngôn ngữ/giao thức truy cập phổ biến | Khả năng đáng chú ý |
+| Database Engine | Prominent Model | Common Query Language / Protocol | Notable Capabilities |
 | --- | --- | --- | --- |
-| **MongoDB** | Document lưu dưới dạng BSON | MongoDB wire protocol; lệnh truy vấn/aggregation | Chỉ mục trường, aggregation, replica set/sharding, giao dịch theo các điều kiện triển khai hỗ trợ |
-| **Redis** | Key-value và các cấu trúc dữ liệu (string, hash, list, set, sorted set, v.v.) | RESP; các lệnh như GET, SET, INCR, EXPIRE | TTL, thao tác nhanh theo key, các lựa chọn persistence/replication phụ thuộc cấu hình |
-| **Apache Cassandra** | Wide-column theo partition và clustering | Native protocol; CQL | Phân mảnh theo partition, nhân bản nhiều node, chọn mức nhất quán cho thao tác |
-| **Neo4j** | Property graph | Bolt; Cypher | Truy vấn quan hệ, traversal, chỉ mục và ràng buộc, giao dịch ACID trong phạm vi hỗ trợ |
+| **MongoDB** | Document stored as BSON | MongoDB wire protocol; query/aggregation commands | Field indexes, aggregation, replica set/sharding, transactions under supported deployment conditions |
+| **Redis** | Key-value and data structures (string, hash, list, set, sorted set, etc.) | RESP; commands such as GET, SET, INCR, EXPIRE | TTL, fast key-based operations, persistence/replication options depending on configuration |
+| **Apache Cassandra** | Wide-column by partition and clustering | Native protocol; CQL | Partition-based distribution, multi-node replication, per-operation consistency level selection |
+| **Neo4j** | Property graph | Bolt; Cypher | Relationship queries, traversal, indexes and constraints, ACID transactions within supported scope |
 
-Một engine thường có các thành phần nội bộ cho lưu trữ trên đĩa/bộ nhớ, bộ tối ưu truy vấn, quản lý kết nối và đồng bộ bản sao. Driver **không thay thế** các thành phần này.
+An engine typically includes internal components for disk/memory storage, a query optimizer, connection management, and replica synchronization. The driver **does not replace** these components.
 
-Ví dụ: khi gửi một câu Cypher tìm bạn của một người, Neo4j quyết định cách tìm node và duyệt relationship; Neo4j Java Driver chỉ gửi truy vấn, truyền tham số và nhận kết quả. Khi dùng Cassandra, cách phân bố partition dựa trên khóa là đặc tính của thiết kế dữ liệu và cụm Cassandra; Java Driver chỉ giúp ứng dụng truy cập cụm theo đúng giao thức và cấu hình.
+For example: when sending a Cypher query to find a person's friends, Neo4j decides how to locate nodes and traverse relationships; Neo4j Java Driver only sends the query, passes parameters, and receives results. When using Cassandra, how partitions are distributed based on keys is a property of the data design and Cassandra cluster; the Java Driver only helps the application access the cluster following the right protocol and configuration.
 
-## 4. Driver: cầu nối giữa mã Java và hệ quản trị
+## 4. Driver: The Bridge Between Java Code and the Engine
 
-Driver là một thư viện Java, nhưng được gọi là **driver** vì vai trò trọng tâm của nó là giao tiếp gốc với hệ quản trị. Tùy sản phẩm, driver thường đảm nhiệm:
+A driver is a Java library, but it is called a **driver** because its central role is native communication with the database engine. Depending on the product, a driver typically handles:
 
-1. Mở và tái sử dụng kết nối, xác thực, tìm node thích hợp và giao tiếp qua giao thức của hệ quản trị.
-2. Mã hóa yêu cầu và giải mã phản hồi; ánh xạ dữ liệu thô thành kiểu Java như BSON Document, Row hoặc Value.
-3. Cung cấp API gửi lệnh, tham số hóa truy vấn, quản lý session/transaction và cấu hình timeout.
-4. Báo lỗi kết nối, lỗi truy vấn và lỗi máy chủ; có thể hỗ trợ retry với **điều kiện cụ thể**, không mặc định bảo đảm mọi lần ghi sẽ an toàn khi thử lại.
+1. Opening and reusing connections, authenticating, discovering appropriate nodes, and communicating over the engine's protocol.
+2. Encoding requests and decoding responses; mapping raw data into Java types such as BSON `Document`, `Row`, or `Value`.
+3. Providing APIs to send commands, parameterize queries, manage sessions/transactions, and configure timeouts.
+4. Reporting connection errors, query errors, and server errors; possibly supporting retries under **specific conditions**, without guaranteeing by default that every write is safe to retry.
 
-Các ví dụ thường gặp:
+Common examples:
 
-| Hệ quản trị | Driver/client Java thông dụng | Dấu hiệu nhận biết trong mã |
+| Database Engine | Common Java Driver / Client | Recognizable Signs in Code |
 | --- | --- | --- |
-| MongoDB | MongoDB Java Driver (sync/async/reactive tùy biến thể) | **MongoClient**, **MongoCollection**, **find**, **insertOne** |
-| Redis | Lettuce hoặc Jedis | **RedisClient**, **StatefulRedisConnection** (Lettuce), **Jedis** (Jedis) |
+| MongoDB | MongoDB Java Driver (sync/async/reactive depending on variant) | **MongoClient**, **MongoCollection**, **find**, **insertOne** |
+| Redis | Lettuce or Jedis | **RedisClient**, **StatefulRedisConnection** (Lettuce), **Jedis** (Jedis) |
 | Cassandra | Apache Cassandra Java Driver | **CqlSession**, **PreparedStatement**, **ResultSet** |
 | Neo4j | Neo4j Java Driver | **Driver**, **Session**, **executeRead**, **executeWrite** |
 
-**Driver không quyết định mô hình dữ liệu.** Thay Lettuce bằng Jedis vẫn là truy cập Redis; thay MongoDB Java Driver từ sync sang reactive vẫn là làm việc với document trong MongoDB. Thay đổi này có thể ảnh hưởng cách lập trình đồng bộ/bất đồng bộ, quản lý tài nguyên và lỗi, nhưng không tự động làm dữ liệu chuyển sang một mô hình khác.
+**The driver does not determine the data model.** Switching from Lettuce to Jedis is still accessing Redis; switching MongoDB Java Driver from sync to reactive is still working with documents in MongoDB. Such a change may affect synchronous/asynchronous programming style, resource management, and error handling, but it does not automatically move data to a different model.
 
-## 5. Thư viện truy cập mức cao: thuận tiện khi phát triển ứng dụng
+## 5. High-Level Access Library: Convenience for Application Development
 
-Thư viện mức cao thường bổ sung một hoặc nhiều chức năng:
+High-level libraries typically add one or more capabilities:
 
-- **Ánh xạ đối tượng:** chuyển object Java sang document, hash, row hoặc node và ngược lại.
-- **Template/client API:** thao tác qua API nhất quán với framework thay vì tự gọi mọi lệnh driver.
-- **Repository:** biểu diễn thao tác đọc/ghi bằng interface và phương thức truy vấn.
-- **Tích hợp ứng dụng:** cấu hình, dependency injection, transaction integration, chuyển đổi exception và hỗ trợ kiểm thử.
+- **Object mapping:** converting Java objects to documents, hashes, rows, or nodes and vice versa.
+- **Template/client API:** operating through a framework-consistent API instead of calling every driver command manually.
+- **Repository:** expressing read/write operations via interfaces and query methods.
+- **Application integration:** configuration, dependency injection, transaction integration, exception translation, and testing support.
 
-Trong hệ sinh thái Spring, các cặp phổ biến là:
+In the Spring ecosystem, common pairs include:
 
-| Engine | Lớp driver | Thư viện mức cao | API mức cao minh họa |
+| Engine | Driver Layer | High-Level Library | Illustrative High-Level API |
 | --- | --- | --- | --- |
 | MongoDB | MongoDB Java Driver | Spring Data MongoDB | **MongoTemplate**, **MongoRepository** |
 | Redis | Lettuce/Jedis | Spring Data Redis | **RedisTemplate**, **StringRedisTemplate** |
 | Cassandra | Apache Cassandra Java Driver | Spring Data Cassandra | **CassandraTemplate**, **CassandraRepository** |
 | Neo4j | Neo4j Java Driver | Spring Data Neo4j | **Neo4jClient**, **Neo4jRepository** |
 
-Một thư viện mức cao thông thường **dựa trên driver** để liên lạc với engine. Hai thứ đều có thể là dependency trong Maven/Gradle, nên không nên phân biệt chỉ bằng việc chúng có cùng đuôi **.jar**.
+A high-level library normally **relies on a driver** to communicate with the engine. Both can be dependencies in Maven/Gradle, so do not distinguish them simply because both are packaged as `.jar` files.
 
-**Spring Data không biến các engine NoSQL thành một cơ sở dữ liệu quan hệ chung.** Cú pháp repository có thể tương tự nhau, nhưng khả năng lọc, phân trang, join, transaction, consistency và hiệu năng phụ thuộc sản phẩm và thiết kế dữ liệu. Java Persistence API (JPA) là một API khác, chủ yếu cho ánh xạ đối tượng với cơ sở dữ liệu quan hệ; không thể mặc nhiên áp dụng mọi hành vi JPA lên bốn hệ NoSQL kể trên.
+**Spring Data does not turn NoSQL engines into a uniform relational database.** Repository syntax may look similar, but filtering, pagination, joins, transactions, consistency, and performance depend on the specific product and data design. Java Persistence API (JPA) is a different API, primarily for object-relational mapping with relational databases; you cannot implicitly apply all JPA behaviors to the four NoSQL systems above.
 
-## 6. Ví dụ hoàn chỉnh: cùng MongoDB, hai cách truy cập
+## 6. Complete Example: Same MongoDB, Two Access Approaches
 
-Giả sử ứng dụng cần lưu khách hàng có id **cus-42** và email **an@example.com** trong collection **customers** của database **shop**. Mô hình dữ liệu và MongoDB engine **giữ nguyên**; phần khác là API Java.
+Suppose the application needs to store a customer with id **cus-42** and email **an@example.com** in the **customers** collection of the **shop** database. The data model and MongoDB engine **stay the same**; what differs is the Java API.
 
-### Cách A: dùng MongoDB Java Driver trực tiếp
+### Approach A: Using MongoDB Java Driver Directly
 
-Ví dụ sử dụng MongoDB Java Driver đồng bộ, với server MongoDB đã chạy tại địa chỉ minh họa:
+Example using the synchronous MongoDB Java Driver, with a MongoDB server already running at the illustrative address:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -149,21 +149,21 @@ try (MongoClient client =
 
     Document found = customers.find(eq("_id", "cus-42")).first();
     System.out.println(
-        found == null ? "Không tìm thấy" : found.getString("email")
+        found == null ? "Not found" : found.getString("email")
     );
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **Document** thuộc API biểu diễn BSON của driver; **customers** là collection ở MongoDB.
-- **replaceOne** và **find** là các thao tác gửi đến MongoDB; lệnh upsert làm ví dụ có thể chạy lại mà không thêm document mới cùng id.
-- **MongoClient** là client cần được đóng khi kết thúc ứng dụng; trong dịch vụ chạy lâu thường tạo một client dùng chung, thay vì mở một client cho mỗi request.
-- Không có **MongoTemplate** hay repository; mã tự xây lệnh qua API driver.
+- **Document** belongs to the driver's BSON representation API; **customers** is the collection in MongoDB.
+- **replaceOne** and **find** are operations sent to MongoDB; the upsert makes the example re-runnable without adding a new document with the same id.
+- **MongoClient** is a client that needs to be closed when the application shuts down; in long-running services, a single shared client is typically created rather than opening a client per request.
+- There is no **MongoTemplate** or repository; the code constructs commands directly through the driver API.
 
-### Cách B: dùng Spring Data MongoDB
+### Approach B: Using Spring Data MongoDB
 
-Trong ứng dụng Spring đã cấu hình kết nối MongoDB và inject **MongoTemplate**, có thể ánh xạ một kiểu Java sang collection:
+In a Spring application with MongoDB connectivity configured and **MongoTemplate** injected, a Java type can be mapped to a collection:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -173,7 +173,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 public record Customer(@Id String id, String email) {}
 ~~~
 
-Trong service có biến **mongoTemplate** được Spring inject:
+In a service with a Spring-injected **mongoTemplate**:
 
 ~~~java
 Customer saved =
@@ -183,15 +183,15 @@ Customer found =
     mongoTemplate.findById("cus-42", Customer.class);
 ~~~
 
-Spring Data đảm nhiệm ánh xạ trường **id** vào **_id**, chuyển object sang dữ liệu MongoDB và gọi driver phía dưới. Cách này thuận tiện hơn khi ứng dụng cần nhiều entity, service và repository. Đổi sang **MongoTemplate** không có nghĩa là MongoDB bắt đầu hỗ trợ một truy vấn mà engine vốn không hỗ trợ.
+Spring Data handles mapping the **id** field to **_id**, converting objects to MongoDB data, and invoking the underlying driver. This approach is more convenient when the application requires many entities, services, and repositories. Switching to **MongoTemplate** does not mean MongoDB starts supporting a query that the engine does not inherently support.
 
-Hai đoạn mã mô tả cùng mục tiêu ghi/đọc theo id. Chúng không nhất thiết phát sinh **cùng một lệnh wire protocol** hoặc cùng metadata ánh xạ; điều giống nhau là mô hình document và hệ MongoDB đích.
+Both snippets describe the same write/read-by-id goal. They do not necessarily produce the **exact same wire protocol commands** or identical mapping metadata; what they share is the document model and the target MongoDB engine.
 
-## 7. Đối chiếu nhanh ở Redis, Cassandra và Neo4j
+## 7. Quick Comparison Across Redis, Cassandra, and Neo4j
 
-### Redis: key và thời gian hết hạn
+### Redis: Keys and Expiration Time
 
-Ví dụ dùng Lettuce trực tiếp để ghi key session với TTL 30 phút:
+Example using Lettuce directly to write a session key with a 30-minute TTL:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -205,7 +205,7 @@ try (StatefulRedisConnection<String, String> connection = client.connect()) {
 }
 ~~~
 
-Với **StringRedisTemplate** của Spring Data Redis được inject, thao tác tương ứng có thể là:
+With Spring Data Redis's injected **StringRedisTemplate**, the corresponding operation can be:
 
 ~~~java
 stringRedisTemplate.opsForValue().set(
@@ -215,11 +215,11 @@ stringRedisTemplate.opsForValue().set(
 );
 ~~~
 
-Cả hai đều nhờ **Redis engine** lưu key và thực thi TTL. Lệnh **setex** hoặc thao tác **set** của template chỉ là cách Java yêu cầu việc đó. TTL phải được thiết kế theo vòng đời session; việc dùng template tự nó không làm mọi key có TTL.
+Both rely on the **Redis engine** to store the key and enforce TTL. The **setex** command or template **set** operation is simply the Java way of requesting it. TTL must be designed around the session lifecycle; using a template does not by itself give every key a TTL.
 
-### Cassandra: truy vấn theo partition
+### Cassandra: Querying by Partition
 
-Giả sử bảng **orders_by_customer** được thiết kế với **customer_id** là partition key. Khi đã có **CqlSession** dùng chung cho ứng dụng, mã driver có thể chuẩn bị truy vấn CQL:
+Suppose the **orders_by_customer** table is designed with **customer_id** as the partition key. With a shared application-wide **CqlSession**, driver code can prepare a CQL query:
 
 ~~~java
 PreparedStatement statement = cassandraSession.prepare(
@@ -232,11 +232,11 @@ ResultSet result = cassandraSession.execute(
 );
 ~~~
 
-**PreparedStatement** và **ResultSet** trong ví dụ thuộc Apache Cassandra Java Driver (giả sử đã import các kiểu tương ứng). **CassandraTemplate** hay repository của Spring Data Cassandra có thể giảm mã ánh xạ, nhưng không loại bỏ ràng buộc cần thiết kế partition key theo truy vấn. Trong ứng dụng thực tế nên chuẩn bị và tái sử dụng statement thường dùng thay vì prepare trên từng request.
+**PreparedStatement** and **ResultSet** in the example belong to the Apache Cassandra Java Driver (assuming the corresponding types are imported). Spring Data Cassandra's **CassandraTemplate** or repositories can reduce mapping boilerplate, but they do not eliminate the constraint of designing partition keys around queries. In real applications, frequently used statements should be prepared and reused rather than prepared on every request.
 
-### Neo4j: truy vấn theo quan hệ
+### Neo4j: Querying by Relationships
 
-Giả sử đồ thị có node **Person**, thuộc tính **id**, và relationship **KNOWS**. Với **Driver neo4jDriver** đã tạo dùng chung cho ứng dụng:
+Suppose the graph has **Person** nodes with property **id**, and **KNOWS** relationships. With a shared application-wide **Driver neo4jDriver**:
 
 ~~~java
 try (Session session = neo4jDriver.session()) {
@@ -250,98 +250,98 @@ try (Session session = neo4jDriver.session()) {
 }
 ~~~
 
-Các kiểu **Session**, **Values** thuộc Neo4j Java Driver (giả sử đã import **java.util.List** và các kiểu driver). Câu Cypher diễn đạt traversal trong **mô hình graph**; Spring Data Neo4j có thể hỗ trợ entity/repository hay **Neo4jClient**, nhưng không làm thay đổi ý nghĩa của relationship.
+**Session** and **Values** belong to the Neo4j Java Driver (assuming **java.util.List** and driver types are imported). The Cypher statement expresses traversal in the **graph model**; Spring Data Neo4j can support entities/repositories or **Neo4jClient**, but does not alter the meaning of relationships.
 
-## 8. Phân định trách nhiệm đối với hiệu năng và độ tin cậy
+## 8. Assigning Responsibility for Performance and Reliability
 
-Nhiều quyết định trải qua **hơn một tầng**. Cần tách rõ “tầng cung cấp năng lực” với “tầng cấu hình hoặc gọi năng lực”.
+Many decisions span **more than one layer**. You need to separate “the layer that provides the capability” from “the layer that configures or invokes the capability”.
 
-| Vấn đề | Ai quyết định năng lực cốt lõi? | Java có thể điều khiển gì? |
+| Aspect | Who Determines Core Capability? | What Can Java Control? |
 | --- | --- | --- |
-| **Chỉ mục** | Engine hỗ trợ loại chỉ mục, cách duy trì và kế hoạch truy vấn; thiết kế dữ liệu quyết định trường/đường truy cập cần lập chỉ mục | Gọi API tạo chỉ mục, gửi điều kiện lọc, đọc query plan, tránh truy vấn không phù hợp |
-| **Tính nhất quán** | Engine và cách triển khai bản sao/quorum cung cấp mức bảo đảm; mức bảo đảm khác nhau theo hệ | Chọn các tùy chọn được hỗ trợ như MongoDB read/write concern hoặc Cassandra consistency level |
-| **Giao dịch** | Engine quyết định phạm vi, tính nguyên tử và cách thực thi | Driver/thư viện mở transaction, gửi thao tác và commit/rollback theo API hỗ trợ |
-| **Mở rộng** | Mô hình phân vùng và khả năng cluster của engine; thiết kế key/partition ảnh hưởng phân phối tải | Cấu hình client biết cluster, pool, routing; không tự động sửa hot partition |
-| **Độ trễ** | Query plan, dữ liệu, mạng, tải và kiến trúc hệ thống | Cấu hình pool/timeout, giảm round-trip, batch/pipeline phù hợp, chọn đồng bộ hay reactive |
-| **Lỗi** | Engine phát sinh lỗi như vi phạm ràng buộc hoặc không đủ bản sao; mạng cũng có thể lỗi độc lập | Driver chuyển lỗi thành exception, hỗ trợ chính sách retry; thư viện mức cao có thể dịch sang exception của framework |
+| **Indexes** | The engine supports index types, maintenance, and query plans; data design determines which fields/paths need indexing | Call index creation APIs, pass filter conditions, inspect query plans, avoid unsuitable queries |
+| **Consistency** | The engine and replica/quorum deployment provide guarantees; guarantees differ by system | Select supported options like MongoDB read/write concern or Cassandra consistency level |
+| **Transactions** | The engine defines scope, atomicity, and execution mechanism | Driver/library opens transactions, sends operations, and commits/rolls back via supported APIs |
+| **Scaling** | The engine's partitioning model and clustering capabilities; key/partition design affects load distribution | Configure cluster-aware clients, pools, routing; cannot automatically fix a hot partition |
+| **Latency** | Query plan, data, network, load, and system architecture | Configure pools/timeouts, reduce round-trips, batch/pipeline appropriately, choose sync vs. reactive |
+| **Errors** | The engine raises errors such as constraint violations or insufficient replicas; the network can also fail independently | Driver translates errors into exceptions, supports retry policies; high-level libraries may translate to framework exceptions |
 
-Không nên suy từ chữ “NoSQL” rằng tất cả sản phẩm có cùng tính nhất quán hoặc **không có transaction**. Chẳng hạn:
+Do not infer from the word “NoSQL” that all products have identical consistency or **no transactions**. For example:
 
-- MongoDB hỗ trợ nhiều loại transaction, trong đó có giao dịch nhiều document trong những điều kiện triển khai phù hợp.
-- Redis có các thao tác đơn lẻ mang tính nguyên tử và cơ chế **MULTI/EXEC**, nhưng không thể suy ra semantics rollback giống một hệ SQL cho mọi tình huống.
-- Cassandra có mức nhất quán tùy chọn và các thao tác có điều kiện kiểu lightweight transaction, không tương đương giao dịch SQL tổng quát trên mọi partition.
-- Neo4j hỗ trợ transaction cho thao tác graph; mô hình truy vấn và chi phí traversal vẫn cần được xem xét riêng.
+- MongoDB supports several transaction modes, including multi-document transactions under suitable deployment conditions.
+- Redis has atomic single-command operations and the **MULTI/EXEC** mechanism, though you cannot assume SQL-like rollback semantics in all scenarios.
+- Cassandra has tunable consistency levels and conditional operations like lightweight transactions, not equivalent to general SQL transactions across arbitrary partitions.
+- Neo4j supports transactions for graph operations; query modeling and traversal cost still require separate evaluation.
 
-Những khả năng trên cần đối chiếu với **phiên bản, cấu hình cụm và loại thao tác cụ thể** khi triển khai. Một thư viện truy cập không thể tự tạo thêm đặc tính ACID hoặc consistency mà engine không cung cấp.
+These capabilities must be checked against the **specific version, cluster configuration, and operation type** at deployment time. An access library cannot create ACID or consistency properties that the engine does not provide.
 
-## 9. Chọn driver trực tiếp hay thư viện mức cao?
+## 9. Direct Driver or High-Level Library?
 
-| Hoàn cảnh | Điểm khởi đầu thường hợp lý | Lý do |
+| Situation | Usually Reasonable Starting Point | Reason |
 | --- | --- | --- |
-| Ứng dụng Java thuần, công cụ nhỏ, cần lệnh đặc thù của engine | **Driver trực tiếp** | Dễ thấy chính xác lệnh được gửi, ít lớp trừu tượng hơn |
-| Ứng dụng Spring có nhiều entity, service, repository | **Spring Data** nếu hỗ trợ tốt nhu cầu | Giảm mã ánh xạ, quản lý cấu hình và tích hợp hệ sinh thái |
-| Cần truy vấn/phương thức tối ưu riêng mà repository chưa diễn đạt tốt | **Template hoặc driver**, có thể kết hợp | Kiểm soát truy vấn và tham số ở mức cần thiết |
-| Pipeline cần kiểm soát rõ backpressure và lập trình bất đồng bộ | **Driver reactive/async hoặc thư viện reactive phù hợp** | Mô hình xử lý Java cần khớp với cách quản lý tải; phải kiểm tra khả năng của từng stack |
-| Mục tiêu là chuyển MongoDB sang Cassandra hoặc Redis | **Thiết kế lại mô hình và truy vấn trước** | Đây là thay engine và đặc điểm truy cập dữ liệu, không chỉ thay dependency |
+| Plain Java app, small tool, or needing engine-specific commands | **Direct driver** | Easy to see the exact commands sent, fewer abstraction layers |
+| Spring app with many entities, services, and repositories | **Spring Data** if it fits the needs well | Reduces boilerplate mapping, manages configuration, integrates with ecosystem |
+| Need custom optimized queries/methods poorly expressed by repositories | **Template or driver**, can be combined | Controls queries and parameters at the needed level |
+| Pipeline needing explicit backpressure control and asynchronous programming | **Reactive/async driver or suitable reactive library** | Java processing model must match load management; must verify capabilities of each stack |
+| Goal is migrating from MongoDB to Cassandra or Redis | **Redesign model and queries first** | This changes the engine and data access characteristics, not just a dependency |
 
-Có thể sử dụng **kết hợp** repository cho CRUD thông thường và API mức thấp cho các truy vấn chuyên biệt, miễn là quản lý transaction, context và mapping nhất quán. Chọn thư viện theo nhu cầu ứng dụng; trước đó cần chọn mô hình và hệ quản trị theo access pattern, tải, độ tin cậy và vận hành.
+You can **combine** repositories for routine CRUD and lower-level APIs for specialized queries, provided transactions, contexts, and mapping are managed consistently. Choose libraries based on application needs; prior to that, choose the model and database engine based on access patterns, load, reliability, and operations.
 
-### Một quy trình quyết định ngắn
+### A Brief Decision Process
 
-1. Liệt kê thao tác thực tế: đọc theo key, lọc thuộc tính, lấy sự kiện theo thời gian, duyệt quan hệ, cập nhật đồng thời.
-2. Chọn mô hình dữ liệu đáp ứng thao tác chủ yếu và xác định schema/key/index cần thiết.
-3. Đánh giá engine theo consistency, transaction, dung lượng, nhân bản, phân vùng, vận hành và chi phí.
-4. Chọn driver phù hợp phiên bản engine, Java và cách xử lý đồng bộ/async/reactive.
-5. Quyết định có dùng thư viện mức cao hay không theo nhu cầu mapping, framework và mức kiểm soát truy vấn.
-6. Đo với tập dữ liệu và truy vấn đại diện, kiểm tra kế hoạch truy vấn, tình huống lỗi và retry.
+1. List actual operations: key reads, attribute filters, time-range events, relationship traversals, concurrent updates.
+2. Choose the data model satisfying the primary operations and identify required schemas/keys/indexes.
+3. Evaluate engines on consistency, transactions, capacity, replication, partitioning, operations, and cost.
+4. Choose a driver compatible with the engine version, Java version, and sync/async/reactive model.
+5. Decide whether to use a high-level library based on mapping needs, framework, and query control requirements.
+6. Measure with representative datasets and queries, checking query plans, failure scenarios, and retries.
 
-## 10. Định vị lỗi theo đúng tầng
+## 10. Pinpointing Errors by Layer
 
-| Hiện tượng | Cần kiểm tra đầu tiên |
+| Symptom | Check First |
 | --- | --- |
-| **Connection refused**, timeout kết nối, lỗi TLS hoặc xác thực | Endpoint/network, engine có đang phục vụ, cấu hình client/driver, pool, credential |
-| Java báo không tìm thấy class, xung đột version, lỗi ánh xạ thuộc tính | Dependency và thư viện ánh xạ/driver, cấu hình codec hoặc mapping |
-| Truy vấn Cassandra lọc ngoài partition key không được chấp nhận hoặc quá tốn tài nguyên | Thiết kế bảng/partition và dạng truy vấn, không chỉ sửa cú pháp gọi driver |
-| Truy vấn MongoDB chậm khi dữ liệu tăng | Chỉ mục, query plan, hình dạng document, phân phối dữ liệu, tải server |
-| Ghi trùng sau khi timeout rồi retry | Tính idempotent của thao tác, semantics ghi của engine và chính sách retry của client |
-| Neo4j traversal trả nhiều kết quả hơn dự kiến | Hướng/loại relationship, pattern Cypher và cardinality của dữ liệu |
+| **Connection refused**, connection timeout, TLS or authentication errors | Endpoint/network, whether engine is serving, client/driver config, pool, credentials |
+| Java reports class not found, version conflicts, property mapping errors | Dependencies and mapping/driver libraries, codec or mapping configuration |
+| Cassandra query filtering outside partition key is rejected or overly expensive | Table/partition design and query shape, not just driver call syntax |
+| MongoDB query slows down as data grows | Indexes, query plan, document shape, data distribution, server load |
+| Duplicate writes after a timeout and retry | Idempotency of the operation, engine write semantics, and client retry policy |
+| Neo4j traversal returns more results than expected | Relationship direction/type, Cypher pattern, and data cardinality |
 
-Ví dụ: **timeout không khẳng định thao tác ghi đã thất bại trên server**. Client có thể mất kết nối sau khi server đã thực hiện lệnh. Nếu thử lại **insert** mà không có khóa duy nhất hoặc quy tắc idempotency, có thể tạo bản ghi trùng. Đây là bài toán kết hợp giữa semantics của engine, dạng lệnh đã chọn và chính sách retry của driver/thư viện.
+For example: **a timeout does not confirm that a write operation failed on the server**. The client may lose connection after the server has already executed the command. If you retry an **insert** without a unique key or idempotency rule, duplicate records can be created. This is a combined problem of engine semantics, chosen command form, and driver/library retry policy.
 
-Khi điều tra lỗi, hãy kiểm tra đường đi **mã nghiệp vụ → thư viện mức cao → driver → mạng → engine → dữ liệu/chỉ mục**, và xác minh điều gì đã xảy ra thực tế trước khi thay công nghệ.
+When investigating errors, trace the path **business code → high-level library → driver → network → engine → data/indexes**, and verify what actually happened before swapping technologies.
 
-## 11. Các nhầm lẫn phổ biến
+## 11. Common Misconceptions
 
-**“Spring Data MongoDB chính là MongoDB.”** Sai. Spring Data MongoDB chạy ở phía Java và sử dụng driver để làm việc với MongoDB engine.
+**“Spring Data MongoDB is MongoDB.”** False. Spring Data MongoDB runs on the Java side and uses the driver to interact with the MongoDB engine.
 
-**“Driver nào cũng truy cập được mọi mô hình NoSQL.”** Sai. Driver được thiết kế cho giao thức và khả năng của hệ quản trị cụ thể. JDBC là một chuẩn Java phổ biến cho truy cập quan hệ/SQL; không phải một driver chung mặc định cho mọi hệ NoSQL.
+**“Any driver can access any NoSQL model.”** False. Drivers are built for the protocol and capabilities of a specific database engine. JDBC is a standard Java API for relational/SQL access; it is not a universal default driver for every NoSQL system.
 
-**“Document linh hoạt nên không cần thiết kế schema hoặc index.”** Sai. Mức linh hoạt của cấu trúc document không loại bỏ chi phí truy vấn, quy tắc dữ liệu hoặc nhu cầu chỉ mục.
+**“Flexible documents mean no schema or index design is needed.”** False. Structural flexibility in documents does not eliminate query costs, data rules, or indexing needs.
 
-**“Chuyển repository là chuyển database.”** Sai. Chẳng hạn, chuyển từ thao tác trực tiếp MongoDB Java Driver sang **MongoRepository** vẫn có thể dùng cùng MongoDB server và collection.
+**“Switching repositories means switching databases.”** False. For instance, moving from direct MongoDB Java Driver calls to **MongoRepository** can still use the exact same MongoDB server and collection.
 
-**“Thư viện cấp cao luôn nhanh hơn driver.”** Không có bảo đảm đó. Library có thể giảm chi phí phát triển, nhưng vẫn dùng driver, mạng và engine. So sánh hiệu năng phải dựa trên lệnh thực tế, serialization, batch, connection pooling và query plan.
+**“High-level libraries are always faster than drivers.”** There is no such guarantee. Libraries can reduce development effort, but they still go through the driver, network, and engine. Performance comparisons must look at actual commands, serialization, batching, connection pooling, and query plans.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Tình huống 1.** Một ứng dụng Java Spring có biến **redisTemplate**, gọi **opsForValue().get("session:42")**. Hãy xác định mô hình, engine, driver/client và thư viện truy cập.
+**Scenario 1.** A Java Spring application has a **redisTemplate** field and calls **opsForValue().get("session:42")**. Identify the model, engine, driver/client, and access library.
 
-**Tình huống 2.** Nhóm đang dùng **MongoRepository**. Họ muốn chuyển sang **MongoTemplate** để viết aggregation rõ ràng hơn. Có cần di chuyển dữ liệu sang loại cơ sở dữ liệu khác không?
+**Scenario 2.** A team uses **MongoRepository**. They want to switch to **MongoTemplate** to write clearer aggregations. Do they need to migrate data to a different database type?
 
-**Tình huống 3.** Ứng dụng Cassandra đọc sự kiện theo **device_id** và khoảng thời gian nhưng truy vấn ngày càng chậm vì một thiết bị có quá nhiều sự kiện. Đổi **CassandraRepository** sang driver trực tiếp có giải quyết chắc chắn vấn đề không? Cần xem yếu tố nào?
+**Scenario 3.** A Cassandra application reads events by **device_id** and time range, but queries get slower because one device emits too many events. Will switching from **CassandraRepository** to the direct driver definitely solve the problem? Which factors need inspection?
 
-**Tình huống 4.** Một service tìm quan hệ “người dùng A quen ai” bằng Cypher thông qua Neo4j Java Driver. Thành phần nào hiểu pattern relationship, và thành phần nào truyền truy vấn từ Java?
+**Scenario 4.** A service finds “who user A knows” using Cypher via the Neo4j Java Driver. Which component interprets the relationship pattern, and which component transmits the query from Java?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answers</summary>
 
-1. Mô hình key-value/cấu trúc dữ liệu của Redis; engine Redis; client thường là Lettuce hoặc Jedis tùy cấu hình; thư viện mức cao là Spring Data Redis thông qua **RedisTemplate**.
-2. Không. Hai API cùng làm việc với MongoDB; cần kiểm tra logic truy vấn, mapping và output nhưng không mặc định phải chuyển mô hình hoặc di chuyển dữ liệu.
-3. Không. Cần xem partition key, clustering, kích thước partition, phân bố tải, thời gian truy vấn và cách thiết kế bảng theo access pattern. Driver chỉ điều khiển cách gọi.
-4. Neo4j engine diễn giải Cypher và duyệt graph; Neo4j Java Driver gửi truy vấn/tham số và nhận kết quả.
+1. Key-value/data-structure model of Redis; Redis engine; client is typically Lettuce or Jedis depending on configuration; high-level library is Spring Data Redis via **RedisTemplate**.
+2. No. Both APIs work against MongoDB; you need to verify query logic, mapping, and outputs, but do not inherently have to change models or migrate data.
+3. No. You need to inspect the partition key, clustering, partition size, load distribution, query time range, and table design around access patterns. The driver only controls how calls are made.
+4. The Neo4j engine interprets Cypher and traverses the graph; the Neo4j Java Driver sends the query/parameters and receives the results.
 
 </details>
 
-## Ghi nhớ khi xây dựng ứng dụng Java
+## Takeaways When Building Java Applications
 
-**Mô hình dữ liệu** quyết định cách tổ chức và truy vấn; **engine** thực thi, lưu trữ và cung cấp bảo đảm; **driver** nối Java với engine; **thư viện truy cập** giúp viết mã và tích hợp dễ hơn. Chọn mô hình cùng engine theo bài toán trước, rồi chọn driver và thư viện theo cách triển khai Java. Khi tối ưu hoặc xử lý lỗi, truy ngược đúng tầng thay vì mặc định thay API sẽ thay đổi khả năng của cơ sở dữ liệu.
+The **data model** determines how data is organized and queried; the **engine** executes, stores, and provides guarantees; the **driver** connects Java to the engine; and the **access library** makes coding and integration easier. Choose the model and engine based on the problem first, then pick the driver and library to fit the Java implementation. When optimizing or troubleshooting, trace back to the right layer instead of assuming changing the API will change what the database can do.

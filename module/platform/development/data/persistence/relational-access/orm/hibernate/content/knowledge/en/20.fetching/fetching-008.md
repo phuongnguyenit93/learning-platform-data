@@ -1,8 +1,8 @@
-# FetchMode.SUBSELECT và các điều kiện cần kiểm chứng
+# FetchMode.SUBSELECT and Conditions Requiring Verification
 
-## 1. Bài toán: tránh N+1 khi tải collection của nhiều entity cha
+## 1. The problem: avoiding N+1 when loading collections for multiple parent entities
 
-Trong Hibernate ORM, một entity thường có association dạng collection. Ví dụ một phòng ban có nhiều nhân viên:
+In Hibernate ORM, an entity often has a collection-valued association. For example, a department has many employees:
 
 ```java
 @Entity
@@ -17,23 +17,23 @@ public class Department {
 }
 ```
 
-Nếu ứng dụng tải 30 phòng ban rồi lần lượt truy cập `department.getEmployees()`, chiến lược SELECT thông thường có thể tạo ra:
+If an application loads 30 departments and then accesses `department.getEmployees()` one by one, the ordinary `SELECT` strategy can emit:
 
-- Một câu SELECT lấy danh sách Department.
-- Một câu SELECT lấy employees cho từng Department khi collection được khởi tạo.
+- One `SELECT` fetching the list of `Department`s.
+- One `SELECT` fetching `employees` for each `Department` when its collection initializes.
 
-Tổng cộng có thể thành **1 + 30 câu SQL**. Đây là dạng vấn đề **N+1 select**.
+In total, that can become **1 + 30 SQL statements**. This is a form of the **N+1 select** problem.
 
-Hibernate cung cấp chiến lược **`FetchMode.SUBSELECT`** cho collection. Khi nhiều entity cha được tải bởi cùng một truy vấn và collection của một entity trong nhóm được khởi tạo, Hibernate có thể dùng **một truy vấn phụ với subquery lấy lại tập ID của các entity cha** để tải collection tương ứng cho cả nhóm.
+Hibernate provides the **`FetchMode.SUBSELECT`** strategy for collections. When multiple parent entities are loaded by the same query and one entity's collection in that group is initialized, Hibernate can use **a secondary query with a subquery re-selecting the parent entities' IDs** to load the corresponding collections for the entire group.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
-Query đầu:
+Initial query:
   SELECT departments
   WHERE active = true
 
-Khi truy cập employees của một Department:
+When accessing one Department's employees:
   SELECT employees
   WHERE department_id IN (
       SELECT id
@@ -41,20 +41,20 @@ Khi truy cập employees của một Department:
       WHERE active = true
   )
 
-Kết quả:
-  Collection employees của các Department thuộc nhóm
-  được tải cùng trong một secondary SELECT.
+Result:
+  The employees collections of the Departments in that group
+  are loaded together in one secondary SELECT.
 ```
 
-`FetchMode.SUBSELECT` có thể giảm số câu SQL so với SELECT-per-collection, nhưng **không phải một công tắc bật lên là mọi tình huống đều chỉ còn hai query**. Cần hiểu nhóm owner nào được Hibernate ghi nhận, thời điểm collection được khởi tạo, phạm vi Session, kích thước tập kết quả và SQL thật được sinh ra.
+`FetchMode.SUBSELECT` can cut SQL statement counts compared to `SELECT`-per-collection, yet **it is not a switch you flip to turn every scenario into just two queries**. You need to understand which owner group Hibernate tracks, when collections initialize, `Session` scope, result set sizes, and the actual generated SQL.
 
-Sau bài này, bạn cần phân biệt SUBSELECT với SELECT, BATCH và JOIN; hiểu điều kiện để Hibernate có thể dùng nhóm owner của một truy vấn; biết vì sao pagination, query phức tạp, collection lớn và Persistence Context có thể làm thay đổi kết quả; và biết cách kiểm chứng bằng SQL log cùng query plan.
+After this lesson, you should be able to distinguish `SUBSELECT` from `SELECT`, `BATCH`, and `JOIN`; understand the conditions required for Hibernate to use a query's owner group; recognize why pagination, complex queries, large collections, and the Persistence Context can alter results; and verify behavior using SQL logs and query plans.
 
-## 2. FetchMode.SUBSELECT là gì?
+## 2. What is FetchMode.SUBSELECT?
 
-`FetchMode.SUBSELECT` là chiến lược fetch **đặc thù của Hibernate**, áp dụng cho association dạng collection. Nó cho phép Hibernate tải collection của nhiều owner bằng một secondary select có điều kiện dựa trên truy vấn đã tải các owner đó.
+`FetchMode.SUBSELECT` is a **Hibernate-specific** fetch strategy applicable to collection-valued associations. It allows Hibernate to load collections for multiple owners via a secondary select conditioned on the query that loaded those owners.
 
-Khai báo:
+Declaration:
 
 ```java
 import org.hibernate.annotations.Fetch;
@@ -65,28 +65,28 @@ import org.hibernate.annotations.FetchMode;
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Hai annotation làm hai nhiệm vụ khác nhau:
+These annotations serve different responsibilities:
 
-| Khai báo | Trách nhiệm |
+| Declaration | Responsibility |
 |---|---|
-| `@OneToMany` | Mô tả quan hệ giữa Department và Employee |
-| `fetch = FetchType.LAZY` | Khai báo thời điểm collection được yêu cầu khởi tạo theo ngữ nghĩa Jakarta Persistence |
-| `@Fetch(FetchMode.SUBSELECT)` | Chọn chiến lược SQL Hibernate dùng khi collection được tải |
+| `@OneToMany` | Describes the relationship between `Department` and `Employee` |
+| `fetch = FetchType.LAZY` | Declares when the collection must be initialized under Jakarta Persistence semantics |
+| `@Fetch(FetchMode.SUBSELECT)` | Selects the SQL strategy Hibernate uses when the collection is loaded |
 
-**`FetchMode.SUBSELECT` không phải một giá trị của `FetchType`.** Jakarta Persistence định nghĩa `LAZY` và `EAGER` cho fetch type, còn `SUBSELECT` là lựa chọn fetch mode của Hibernate.
+**`FetchMode.SUBSELECT` is not a value of `FetchType`.** Jakarta Persistence defines `LAZY` and `EAGER` for fetch types, while `SUBSELECT` is a Hibernate fetch mode option.
 
-### Phân biệt với @Subselect
+### Distinguishing from @Subselect
 
-Tên hai tính năng khá giống nhau:
+The two feature names look quite similar:
 
-- `@Fetch(FetchMode.SUBSELECT)`: chiến lược tải collection cho nhiều owner.
-- `@Subselect`: annotation Hibernate dùng để ánh xạ một entity từ câu SQL SELECT được nhúng trong mapping.
+- `@Fetch(FetchMode.SUBSELECT)`: strategy for fetching collections across multiple owners.
+- `@Subselect`: Hibernate annotation used to map an entity from an SQL `SELECT` statement embedded in the mapping.
 
-Chúng giải quyết hai bài toán khác nhau. `FetchMode.SUBSELECT` không tạo read-only entity, không tạo database view và không thay thế `@Subselect`.
+They solve two completely different problems. `FetchMode.SUBSELECT` does not create a read-only entity, does not create a database view, and does not replace `@Subselect`.
 
-## 3. Ví dụ mapping hoàn chỉnh
+## 3. Complete mapping example
 
-Giả sử có hai bảng:
+Suppose there are two tables:
 
 ```sql
 CREATE TABLE departments (
@@ -106,7 +106,7 @@ CREATE INDEX ix_employees_department_id
     ON employees(department_id);
 ```
 
-Entity Department:
+`Department` entity:
 
 ```java
 package com.example.organization;
@@ -155,7 +155,7 @@ public class Department {
 }
 ```
 
-Entity Employee:
+`Employee` entity:
 
 ```java
 package com.example.organization;
@@ -192,13 +192,13 @@ public class Employee {
 }
 ```
 
-Trong ví dụ, `Employee.department` là phía sở hữu foreign key; `Department.employees` là phía inverse vì có `mappedBy`. `@Fetch(FetchMode.SUBSELECT)` được đặt trên collection của Department.
+In this example, `Employee.department` is the side owning the foreign key; `Department.employees` is the inverse side because of `mappedBy`. `@Fetch(FetchMode.SUBSELECT)` is placed on `Department`'s collection.
 
-`FetchMode.SUBSELECT` thường được dùng với collection mapping phù hợp, chẳng hạn `@OneToMany`, `@ManyToMany` hoặc `@ElementCollection`. Phải kiểm tra SQL và semantics của mapping cụ thể.
+`FetchMode.SUBSELECT` is typically used with eligible collection mappings such as `@OneToMany`, `@ManyToMany`, or `@ElementCollection`. Always verify the SQL and semantics of the specific mapping.
 
-## 4. Cơ chế hoạt động qua một truy vấn
+## 4. How it works through a query
 
-Ứng dụng tải những phòng ban đang hoạt động:
+The application loads active departments:
 
 ```java
 List<Department> departments = session.createQuery(
@@ -207,18 +207,18 @@ List<Department> departments = session.createQuery(
 ).getResultList();
 ```
 
-Lúc này collection `employees` vẫn LAZY. Chưa nhất thiết có SQL lấy nhân viên.
+At this point, the `employees` collection remains `LAZY`. No SQL fetching employees needs to run yet.
 
-Khi ứng dụng truy cập:
+When the application accesses:
 
 ```java
 Department first = departments.get(0);
 int employeeCount = first.getEmployees().size();
 ```
 
-Hibernate có thể thực hiện một secondary select để lấy employees cho **nhóm Department được tải bởi truy vấn trước đó**.
+Hibernate can issue one secondary select to retrieve employees for **the group of `Department`s loaded by the preceding query**.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT d.id, d.name, d.active
@@ -234,20 +234,20 @@ WHERE e.department_id IN (
 );
 ```
 
-SQL thật có thể khác về alias, join, tham số, cách bọc truy vấn và cú pháp tùy Hibernate version, dialect, filter, pagination và câu query ban đầu. Đây là **mô hình giải thích**, không phải chuỗi SQL cố định.
+Actual SQL may differ in aliases, joins, parameters, query wrapping, and syntax depending on Hibernate version, dialect, filters, pagination, and the initial query. This is an **explanatory model**, not a fixed SQL string.
 
-Điểm quan trọng:
+Key points:
 
-- Hibernate không cần phát một query riêng cho từng Department trong nhóm.
-- Điều kiện subquery đại diện cho tập owner mà truy vấn trước đã tải.
-- Khi collection của một owner trong nhóm được khởi tạo, Hibernate có thể khởi tạo collection tương ứng cho các owner còn lại trong nhóm.
-- Lần truy cập collection sau đó có thể dùng dữ liệu đã được khởi tạo trong Persistence Context mà không cần query collection lần nữa.
+- Hibernate does not need to emit a separate query for each `Department` in the group.
+- The subquery condition represents the set of owners loaded by the prior query.
+- When one owner's collection in the group is initialized, Hibernate can initialize the corresponding collections for the remaining owners in that group.
+- Subsequent collection accesses can use the already-initialized data in the Persistence Context without re-querying the collection.
 
-SUBSELECT là **secondary select**, không phải JOIN ngay từ query đầu. Truy vấn cha vẫn chạy trước; truy vấn collection chạy khi cần khởi tạo collection. Điều này giữ được tính LAZY và tránh nhân số hàng parent trong kết quả truy vấn đầu tiên như một số kiểu join fetch.
+`SUBSELECT` is a **secondary select**, not an immediate `JOIN` on the first query. The parent query still runs first; the collection query runs only when a collection needs initialization. This preserves `LAZY` timing while avoiding multiplying parent rows in the first query's result set as some join fetches do.
 
-## 5. Điều kiện quan trọng: owner phải được tải trong một nhóm truy vấn phù hợp
+## 5. Crucial condition: owners must be loaded in an eligible query group
 
-SUBSELECT fetch dựa trên thông tin về truy vấn đã tải các owner. Trường hợp điển hình:
+`SUBSELECT` fetching relies on metadata about the query that loaded the owners. Typical case:
 
 ```java
 List<Department> departments = session.createQuery(
@@ -255,19 +255,19 @@ List<Department> departments = session.createQuery(
     Department.class
 ).getResultList();
 
-// Truy cập collection trong cùng Session.
+// Access collection in the same Session.
 departments.get(0).getEmployees().size();
 ```
 
-Những điều cần kiểm chứng:
+Things to verify:
 
-1. Các owner có thực sự được tải từ cùng một truy vấn Hibernate hay không?
-2. Collection có được khởi tạo trong **cùng Session/Persistence Context** không?
-3. Collection đã được khởi tạo trước đó chưa?
-4. Truy vấn owner có dùng HQL/JPQL, Criteria hay một đường tải đặc biệt nào?
-5. Có pagination, filter, join hoặc native SQL khiến câu subselect được tạo ra khác dự kiến không?
+1. Were the owners actually loaded from the same Hibernate query?
+2. Is the collection initialized within the **same Session / Persistence Context**?
+3. Was the collection already initialized earlier?
+4. Did the owner query use HQL/JPQL, Criteria, or some special loading path?
+5. Are pagination, filters, joins, or native SQL causing the generated subselect to differ from expectations?
 
-### Nếu tải từng owner bằng find()
+### What if owners are loaded one by one with find()?
 
 ```java
 Department a = session.find(Department.class, 1L);
@@ -277,11 +277,11 @@ a.getEmployees().size();
 b.getEmployees().size();
 ```
 
-Không nên mặc định trường hợp này sẽ có cùng hiệu quả như tải cả nhóm bằng một query HQL. `find()` tải từng owner theo identifier, không nhất thiết tạo ra cùng một nhóm subselect fetch như truy vấn trả nhiều owner.
+Do not assume this scenario achieves the same effect as loading the whole group via an HQL query. `find()` loads each owner by identifier and does not necessarily form the same subselect fetch group as a query returning multiple owners.
 
-Trong trường hợp tải từng ID, **batch fetching** có thể là chiến lược phù hợp hơn. Hãy bật SQL log và đo số query trên đúng phiên bản Hibernate thay vì suy luận từ annotation.
+When loading by individual IDs, **batch fetching** may be a more suitable strategy. Enable SQL logs and measure query counts on your exact Hibernate version rather than guessing from annotations.
 
-### Nếu owner đến từ nhiều query khác nhau?
+### What if owners come from different queries?
 
 ```java
 List<Department> active = session.createQuery(
@@ -295,13 +295,13 @@ List<Department> inactive = session.createQuery(
 ).getResultList();
 ```
 
-Hai tập owner được tải bởi hai truy vấn riêng. Không nên giả định collection của cả hai tập sẽ luôn được gom vào một lần tải duy nhất. Subselect fetch gắn với **nhóm kết quả truy vấn** mà Hibernate ghi nhận; từng nhóm có thể tạo secondary select riêng.
+The two owner sets were loaded by two separate queries. Do not assume collections from both sets will always be combined into a single fetch. Subselect fetching ties to **the query result batch** tracked by Hibernate; each group can emit its own secondary select.
 
-## 6. SUBSELECT giúp tránh N+1 như thế nào?
+## 6. How does SUBSELECT prevent N+1?
 
-Giả sử truy vấn lấy `N` phòng ban và ứng dụng truy cập collection của tất cả:
+Suppose a query retrieves `N` departments and the application accesses collections for all of them:
 
-### SELECT fetching thông thường
+### Standard SELECT fetching
 
 ```text
 SELECT departments ...          1 query
@@ -310,7 +310,7 @@ SELECT employees WHERE dept=2   1 query
 ...
 SELECT employees WHERE dept=N   1 query
 
-Tổng: 1 + N queries
+Total: 1 + N queries
 ```
 
 ### SUBSELECT fetching
@@ -320,36 +320,36 @@ SELECT departments ...                    1 query
 SELECT employees WHERE dept_id IN
     (SELECT id FROM departments ...)      1 query
 
-Tổng điển hình: 2 queries
+Typical total: 2 queries
 ```
 
-Đây là lợi ích nổi bật khi một trang hoặc use case cần collection của **nhiều owner được tải trong cùng một truy vấn**.
+This is the standout benefit when a page or use case needs the collection for **many owners loaded in the same query**.
 
-### Không nên hiểu “hai query” là cam kết tuyệt đối
+### Do not treat "two queries" as an absolute guarantee
 
-Tổng số SQL có thể khác khi:
+Total SQL statements can differ when:
 
-- Có nhiều collection role cùng được truy cập.
-- Các owner đến từ nhiều truy vấn khác nhau.
-- Một collection đã được khởi tạo trước.
-- Entity/collection được lấy từ cache.
-- Một số association khác cũng cần truy vấn riêng.
-- Hibernate cần thực hiện SQL bổ sung do mapping hoặc inheritance.
+- Multiple collection roles are accessed.
+- Owners originate from multiple different queries.
+- A collection was already initialized earlier.
+- Entities/collections are served from cache.
+- Other associations also require separate queries.
+- Hibernate must run additional SQL due to mappings or inheritance.
 
-SUBSELECT giảm số query cho một nhóm collection cụ thể; nó không loại bỏ toàn bộ N+1 trong cả object graph.
+`SUBSELECT` reduces query counts for a specific collection group; it does not eliminate all N+1 across an entire object graph.
 
-## 7. So sánh SELECT, SUBSELECT, BATCH và JOIN
+## 7. Comparing SELECT, SUBSELECT, BATCH, and JOIN
 
-| Chiến lược | Cách tải | Điểm mạnh | Giới hạn |
+| Strategy | How it loads | Strengths | Limitations |
 |---|---|---|---|
-| **SELECT** | Mỗi collection được tải bằng SELECT riêng khi truy cập | Đơn giản, chỉ tải collection thực sự cần | Có thể tạo N+1 |
-| **SUBSELECT** | Một secondary SELECT tải collection cho nhóm owner từ query trước | Giảm số query khi cần collection của nhiều owner cùng nhóm | Có thể tải nhiều collection hơn nhu cầu |
-| **BATCH** | Một SELECT tải collection của tối đa một nhóm owner bằng IN-list | Linh hoạt cho owner được tải rải rác; giới hạn kích thước nhóm | Có thể phát nhiều batch query |
-| **JOIN** | Dùng SQL JOIN lấy owner và phần tử collection trong một query | Có thể tải ngay collection với một round-trip | Nhân hàng kết quả, pagination và nhiều collection có thể phức tạp |
+| **SELECT** | Each collection loads with a separate `SELECT` on access | Simple, loads only collections actually needed | Can cause N+1 |
+| **SUBSELECT** | One secondary `SELECT` loads collections for the owner group from the prior query | Cuts query count when collections are needed for many owners in the group | Can load more collections than needed |
+| **BATCH** | One `SELECT` loads collections for up to a batch of owners via an `IN`-list | Flexible for scattered owner loads; bounds batch size | Can emit multiple batch queries |
+| **JOIN** | Uses SQL `JOIN` to fetch owners and collection elements in one query | Can load collections immediately in one round-trip | Multiplies result rows; pagination and multiple collections can get complex |
 
-### Ví dụ BATCH
+### BATCH example
 
-Hibernate có annotation:
+Hibernate annotation:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -359,7 +359,7 @@ import org.hibernate.annotations.BatchSize;
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Khi collection của một owner được truy cập, Hibernate có thể gom collection của các owner cùng loại đang chờ khởi tạo trong Persistence Context thành nhóm tối đa 20 owner:
+When one owner's collection is accessed, Hibernate can group pending uninitialized collections of the same owner type in the Persistence Context into batches of up to 20 owners:
 
 ```sql
 SELECT e.*
@@ -367,13 +367,13 @@ FROM employees e
 WHERE e.department_id IN (?, ?, ?, ...);
 ```
 
-BATCH thường phù hợp khi:
+`BATCH` generally fits when:
 
-- Owner được tải bằng nhiều cách, kể cả truy vấn riêng lẻ.
-- Ứng dụng chỉ truy cập một phần collection trong số owner đang managed.
-- Muốn giới hạn số collection được tải trong một query.
+- Owners are loaded in varied ways, including individual lookups.
+- The application accesses only a subset of collections among managed owners.
+- You want to bound how many collections are loaded per query.
 
-### Ví dụ JOIN fetch
+### JOIN fetch example
 
 ```java
 List<Department> departments = session.createQuery(
@@ -385,13 +385,13 @@ List<Department> departments = session.createQuery(
 ).getResultList();
 ```
 
-JOIN fetch có thể lấy collection ngay cùng truy vấn. Nhưng nếu mỗi Department có nhiều Employee, kết quả SQL sẽ có nhiều hàng lặp thông tin Department. Hibernate cần hợp nhất chúng thành entity/collection trong bộ nhớ.
+`JOIN` fetch can retrieve collections immediately with the query. Yet if each `Department` has many `Employee`s, the SQL result will have many rows repeating `Department` data. Hibernate has to merge them into entities/collections in memory.
 
-Không nên mặc định JOIN fetch nhiều collection bag cùng lúc; một số mapping có thể gặp lỗi multiple bag fetch hoặc tạo tích Descartes rất lớn.
+Do not default to `JOIN`-fetching multiple bag collections simultaneously; some mappings hit multiple-bag-fetch errors or produce huge Cartesian products.
 
-## 8. SUBSELECT và FetchType.LAZY
+## 8. SUBSELECT and FetchType.LAZY
 
-Một cách khai báo thường dùng:
+A common declaration:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
@@ -399,11 +399,11 @@ Một cách khai báo thường dùng:
 private List<Employee> employees = new ArrayList<>();
 ```
 
-`FetchType.LAZY` thể hiện collection chưa cần được nạp ngay khi tải Department. `FetchMode.SUBSELECT` lựa chọn cách Hibernate tải collection khi collection được khởi tạo.
+`FetchType.LAZY` indicates the collection does not need to be loaded immediately when `Department` is fetched. `FetchMode.SUBSELECT` selects how Hibernate loads the collection when it initializes.
 
-### LAZY không có nghĩa chắc chắn sẽ không có SQL
+### LAZY does not guarantee zero SQL
 
-Những thao tác như:
+Operations such as:
 
 ```java
 department.getEmployees().size();
@@ -411,23 +411,23 @@ department.getEmployees().iterator().hasNext();
 department.getEmployees().stream().count();
 ```
 
-có thể khởi tạo collection và phát SQL, tùy loại collection và thao tác. Chỉ gọi getter để lấy wrapper/proxy có thể chưa truy vấn database; nhưng truy cập nội dung thường kích hoạt initialization.
+can initialize the collection and emit SQL, depending on collection type and operation. Merely calling the getter to obtain the wrapper/proxy may not hit the database yet; accessing its contents typically triggers initialization.
 
-### EAGER không phải giải pháp thay thế
+### EAGER is not a substitute
 
-Đổi sang `FetchType.EAGER` không tự giải quyết tốt N+1. Provider phải bảo đảm dữ liệu eager có sẵn theo ngữ nghĩa mapping, nhưng chiến lược SQL cụ thể có thể vẫn tạo nhiều query hoặc join. **Không đổi toàn bộ LAZY thành EAGER chỉ để tránh LazyInitializationException hoặc N+1.**
+Switching to `FetchType.EAGER` does not cleanly solve N+1. The provider must guarantee eager data is ready per mapping semantics, yet the concrete SQL strategy may still emit multiple queries or joins. **Do not flip all `LAZY` mappings to `EAGER` just to avoid `LazyInitializationException` or N+1.**
 
-## 9. SUBSELECT chỉ áp dụng cho collection, không phải mọi association
+## 9. SUBSELECT applies to collections, not all associations
 
-`FetchMode.SUBSELECT` thường được dùng với association collection:
+`FetchMode.SUBSELECT` is normally used with collection associations:
 
 - `@OneToMany`.
 - `@ManyToMany`.
 - `@ElementCollection`.
 
-Không xem nó là lựa chọn tổng quát cho mọi `@ManyToOne` hoặc `@OneToOne`. Entity-valued to-one association có các chiến lược khác như SELECT, JOIN và batch fetching theo mapping/version.
+Do not treat it as a general option for `@ManyToOne` or `@OneToOne`. Entity-valued to-one associations have other strategies like `SELECT`, `JOIN`, and batch fetching depending on mapping/version.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -435,11 +435,11 @@ Ví dụ:
 private Department department;
 ```
 
-Không đặt `@Fetch(FetchMode.SUBSELECT)` lên một field to-one rồi kỳ vọng Hibernate tải nhóm Department theo cách giống collection. Khi muốn tối ưu nhiều to-one reference, xem xét batch fetching cho entity hoặc join fetch phù hợp.
+Do not put `@Fetch(FetchMode.SUBSELECT)` on a to-one field expecting Hibernate to batch-load a group of `Department`s the same way as a collection. When optimizing many to-one references, look at entity batch fetching or appropriate join fetches.
 
-## 10. Khi nào SUBSELECT có thể tải quá nhiều dữ liệu?
+## 10. When can SUBSELECT load too much data?
 
-Giả sử một truy vấn lấy 500 Department:
+Suppose a query fetches 500 `Department`s:
 
 ```java
 List<Department> departments = session.createQuery(
@@ -450,39 +450,39 @@ List<Department> departments = session.createQuery(
 .getResultList();
 ```
 
-Ứng dụng chỉ cần danh sách nhân viên của **một Department** đầu tiên:
+The application only needs the employee list for **one single `Department`**, the first one:
 
 ```java
 List<Employee> employees =
     departments.get(0).getEmployees();
 ```
 
-Với SUBSELECT, lần khởi tạo collection có thể tải collection của cả nhóm 500 Department. Điều này có thể gây:
+With `SUBSELECT`, initializing one collection can load collections for the entire group of 500 `Department`s. This can cause:
 
-- Đọc nhiều hàng hơn nhu cầu.
-- Tăng lượng dữ liệu truyền qua mạng.
-- Tăng bộ nhớ và số entity/collection được quản lý trong Persistence Context.
-- Tăng thời gian hydration và dirty checking về sau.
-- Tạo một query phụ có kết quả lớn, khó kiểm soát.
+- Reading far more rows than needed.
+- Higher network transfer volume.
+- Higher memory and more managed entities/collections in the Persistence Context.
+- Longer hydration and subsequent dirty-checking times.
+- A secondary query producing a huge, hard-to-control result.
 
-### Cách quyết định
+### How to decide
 
-SUBSELECT phù hợp khi use case thực sự cần collection của phần lớn hoặc tất cả owner trong nhóm. Nếu chỉ thường xuyên cần collection của một vài owner, BATCH với batch size phù hợp hoặc query riêng theo ID có thể hiệu quả hơn.
+`SUBSELECT` fits when the use case genuinely needs collections for most or all owners in the group. If you frequently need collections for only a few owners, `BATCH` with an appropriate batch size or a separate query by ID can be more efficient.
 
-Không chỉ đếm số query. Hãy đo:
+Do not count only queries. Measure:
 
-- Số hàng được trả về.
-- Số byte truyền.
-- Thời gian database execution.
-- Thời gian Hibernate hydrate entities.
-- Số entity/collection managed.
-- Heap và GC trong request/job.
+- Rows returned.
+- Bytes transferred.
+- Database execution time.
+- Hibernate entity hydration time.
+- Managed entities/collections count.
+- Heap and GC during the request/job.
 
-**Hai query lớn có thể đắt hơn nhiều query nhỏ**, tùy kích thước dữ liệu và query plan.
+**Two massive queries can cost more than many small queries**, depending on data size and query plans.
 
-## 11. SUBSELECT và pagination: phải kiểm chứng SQL thật
+## 11. SUBSELECT and pagination: verify the actual SQL
 
-Một màn hình phân trang:
+A paginated screen:
 
 ```java
 List<Department> page = session.createQuery(
@@ -496,35 +496,35 @@ List<Department> page = session.createQuery(
 .getResultList();
 ```
 
-Sau đó truy cập collection:
+Then accessing the collection:
 
 ```java
 page.get(0).getEmployees().size();
 ```
 
-Không được tự giả định secondary subselect sẽ luôn:
+Never assume the secondary subselect will always:
 
-- Chỉ lấy đúng 20 owner trong page.
-- Giữ nguyên mọi filter/order như query gốc theo cùng cách ở mọi version.
-- Không lặp lại một phần query phức tạp.
-- Được database tối ưu tốt như truy vấn lấy danh sách ID đơn giản.
+- Fetch only the exact 20 owners on the page.
+- Preserve every filter/ordering identically to the original query across all versions.
+- Avoid repeating parts of a complex query.
+- Be optimized by the database as well as a simple ID-list query.
 
-Hibernate cần tái sử dụng thông tin truy vấn owner để tạo subselect; SQL thực tế có thể chứa phần truy vấn owner và chịu tác động của pagination/dialect/version.
+Hibernate needs to reuse owner query information to build the subselect; actual SQL may embed parts of the owner query and be affected by pagination, dialect, and version.
 
-### Các điểm cần quan sát
+### Points to observe
 
-1. Query cha có LIMIT/OFFSET hoặc cú pháp phân trang đặc thù không?
-2. Secondary select dùng tập ID của page hay thực thi subquery có hình dạng khác?
-3. Query owner có join nhiều bảng hoặc DISTINCT không?
-4. Database có query plan tốt cho subselect không?
-5. Khi page rỗng hoặc có ít kết quả, collection fetch có tạo SQL không cần thiết không?
-6. Số child thực tế của 20 owner có quá lớn không?
+1. Does the parent query have `LIMIT`/`OFFSET` or dialect-specific pagination syntax?
+2. Does the secondary select use the page's ID set or execute a differently shaped subquery?
+3. Does the owner query join multiple tables or use `DISTINCT`?
+4. Does the database produce a good query plan for the subselect?
+5. When a page is empty or has few results, does collection fetching emit unneeded SQL?
+6. Is the actual child count across the 20 owners excessively large?
 
-Nếu màn hình chỉ cần một trang nhỏ và collection có thể lớn, **DTO projection hoặc truy vấn phân trang child riêng** thường kiểm soát dữ liệu tốt hơn việc khởi tạo collection đầy đủ.
+If a screen needs only a small page and collections can be huge, **DTO projections or separate paginated child queries** usually control data better than initializing full collections.
 
-## 12. Subselect query có thể lặp lại điều kiện phức tạp
+## 12. Subselect queries can repeat complex predicates
 
-Giả sử query owner:
+Suppose the owner query is:
 
 ```java
 List<Department> departments = session.createQuery(
@@ -544,22 +544,22 @@ List<Department> departments = session.createQuery(
 .getResultList();
 ```
 
-Khi collection được khởi tạo, secondary query có thể cần đưa tập owner vào điều kiện subselect. Vì vậy, một phần logic truy vấn phức tạp có thể xuất hiện lại trong SQL.
+When the collection initializes, the secondary query may need to include the owner set inside the subselect predicate. Thus, part of the complex query logic can reappear in SQL.
 
-Tác động:
+Impact:
 
-- Database có thể phải tối ưu một subquery dài.
-- Join/EXISTS/filter có thể được đánh giá lại.
-- Query plan của secondary select có thể khác query cha.
-- Parameter binding và filter session cần được giữ đúng theo provider.
+- The database may have to optimize a long subquery.
+- Joins/`EXISTS`/filters may be re-evaluated.
+- The secondary select's query plan may differ from the parent query's.
+- Parameter bindings and session filters must be preserved accurately per provider.
 
-Hãy quan sát SQL log và EXPLAIN/query plan trên database thật. Nếu subquery lặp lại quá đắt, BATCH hoặc truy vấn child riêng theo danh sách ID có thể phù hợp hơn.
+Inspect SQL logs and `EXPLAIN`/query plans on your real database. If the repeated subquery is too expensive, `BATCH` or a separate child query by ID list may be better.
 
-## 13. Session và Persistence Context phải còn phù hợp khi collection được khởi tạo
+## 13. Session and Persistence Context must remain valid when the collection initializes
 
-SUBSELECT là chiến lược lazy collection fetching, nên collection cần được khởi tạo khi Hibernate còn có Persistence Context và thông tin cần thiết về owner query.
+`SUBSELECT` is a lazy collection-fetching strategy, so collections must be initialized while Hibernate still has an active Persistence Context and the required owner-query metadata.
 
-Ví dụ:
+Example:
 
 ```java
 Department department;
@@ -568,26 +568,26 @@ try (Session session = sessionFactory.openSession()) {
     department = session.find(Department.class, 1L);
 }
 
-// Session đã đóng.
+// Session is closed.
 department.getEmployees().size();
 ```
 
-Nếu collection chưa được khởi tạo trước khi Session đóng, truy cập sau đó có thể gây `LazyInitializationException`.
+If the collection was not initialized before the `Session` closed, accessing it afterwards can cause `LazyInitializationException`.
 
-### Không giải quyết lỗi bằng cách luôn bật EAGER
+### Do not solve the error by always enabling EAGER
 
-Thay vì tải mọi collection ngay:
+Instead of loading every collection upfront:
 
-- Chọn transaction/service boundary rõ ràng.
-- Tạo DTO trong transaction khi cần dữ liệu trả về.
-- Dùng fetch join/entity graph cho use case cụ thể.
-- Dùng SUBSELECT hoặc BATCH khi collection lazy cần được tải theo nhóm.
+- Choose clear transaction/service boundaries.
+- Build DTOs inside the transaction when returning data.
+- Use fetch joins/entity graphs for specific use cases.
+- Use `SUBSELECT` or `BATCH` when lazy collections need grouped loading.
 
-SUBSELECT **không cho phép lazy collection tự truy cập database sau khi Session đóng**.
+`SUBSELECT` **does not allow lazy collections to query the database after the `Session` closes**.
 
-## 14. Nhiều collection trên cùng entity: mỗi role là một bài toán riêng
+## 14. Multiple collections on the same entity: each role is a separate problem
 
-Giả sử Department có:
+Suppose `Department` has:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
@@ -599,48 +599,48 @@ private List<Employee> employees = new ArrayList<>();
 private List<DepartmentProject> projects = new ArrayList<>();
 ```
 
-Nếu ứng dụng truy cập cả `employees` và `projects`, không nên kỳ vọng một secondary query duy nhất sẽ tải cả hai collection role. Mỗi collection có bảng/quan hệ và dữ liệu khác nhau; Hibernate có thể cần một truy vấn phụ cho từng role.
+If the application accesses both `employees` and `projects`, do not expect a single secondary query to load both collection roles. Each collection has its own table/relationship and data; Hibernate may need one secondary query per role.
 
-Nếu mỗi Department có 50 employees và 100 projects, việc khởi tạo cả hai collection cho 100 Department có thể tải:
+If each `Department` has 50 employees and 100 projects, initializing both collections across 100 `Department`s can load:
 
-- 5.000 employee rows.
-- 10.000 project-link rows.
+- 5,000 employee rows.
+- 10,000 project-link rows.
 
-Số câu SQL thấp không có nghĩa dữ liệu ít. Cân nhắc tách query/use case hoặc chỉ lấy những cột cần thiết qua projection.
+A low SQL query count does not mean small data. Consider splitting queries/use cases or selecting only needed columns via projections.
 
-### Multiple bag fetch khác SUBSELECT
+### Multiple bag fetch vs. SUBSELECT
 
-Lỗi/giới hạn khi join fetch nhiều bag là vấn đề khác. SUBSELECT có thể tránh việc JOIN nhiều collection vào cùng một result set, nhưng vẫn có thể tải nhiều dữ liệu và phát nhiều secondary query. Đừng dùng nó như lý do để khởi tạo toàn bộ object graph trong mọi màn hình.
+The error/limitation when join-fetching multiple bags is a separate issue. `SUBSELECT` avoids joining multiple collections into the same result set, yet it can still load large data volumes and emit multiple secondary queries. Do not treat it as an excuse to initialize the entire object graph on every screen.
 
-## 15. Collection đã được khởi tạo trước thì sao?
+## 15. What if a collection is already initialized?
 
-Nếu collection đã được initialize trong cùng Persistence Context:
+If a collection is already initialized in the same Persistence Context:
 
 ```java
 List<Employee> employees = department.getEmployees();
-employees.size(); // Khởi tạo lần đầu.
-employees.size(); // Dùng collection đã có.
+employees.size(); // Initializes the first time.
+employees.size(); // Uses the already-loaded collection.
 ```
 
-Lần truy cập sau thường không cần tải lại collection bằng SUBSELECT. Hibernate quản lý trạng thái initialized trong collection wrapper.
+Subsequent accesses generally do not re-load the collection via `SUBSELECT`. Hibernate tracks initialized state inside the collection wrapper.
 
-Nếu dữ liệu child thay đổi từ Session khác sau khi collection đã khởi tạo, SUBSELECT không tự làm mới collection. Cần refresh/clear/reload phù hợp với transaction và cache; **FetchMode.SUBSELECT là chiến lược tải ban đầu, không phải cơ chế đồng bộ thời gian thực**.
+If child data changes from another `Session` after the collection initialized, `SUBSELECT` does not automatically refresh the collection. You need refresh/clear/reload aligned with transactions and caches; **`FetchMode.SUBSELECT` is an initial-load strategy, not a real-time sync mechanism**.
 
-Tương tự, nếu collection được lấy từ second-level cache, số SQL có thể khác kỳ vọng. Đừng chỉ nhìn annotation để kết luận database chắc chắn đã chạy secondary select.
+Similarly, if the collection is served from the second-level cache, SQL counts may differ from expectations. Never assume from the annotation alone that the database definitely executed a secondary select.
 
-## 16. Filter, soft delete và tenant: điều kiện owner/child phải được giữ đúng
+## 16. Filters, soft deletes, and multi-tenancy: owner/child conditions must hold
 
-Một ứng dụng có thể dùng:
+An application may use:
 
 - Hibernate filters.
-- Soft-delete condition.
-- Tenant discriminator hoặc schema/database per tenant.
-- Restriction theo trạng thái.
-- Security/visibility predicate.
+- Soft-delete conditions.
+- Tenant discriminators or schema/database per tenant.
+- Status restrictions.
+- Security/visibility predicates.
 
-Khi SUBSELECT fetch collection, cần xác nhận **cả tập owner và các child được phép nhìn thấy** vẫn đúng trong secondary query.
+When `SUBSELECT` fetches a collection, verify that **both the owner set and visible children** remain accurate in the secondary query.
 
-Ví dụ, Department chỉ được tải theo tenant:
+For instance, `Department` is loaded only for a tenant:
 
 ```java
 List<Department> departments = session.createQuery(
@@ -651,13 +651,13 @@ List<Department> departments = session.createQuery(
 .getResultList();
 ```
 
-Collection employees cũng phải có điều kiện tenant/ownership phù hợp. Không chỉ dựa vào subselect của owner để bảo vệ child nếu dữ liệu và mapping cho phép child tham chiếu chéo tenant.
+The `employees` collection must also carry appropriate tenant/ownership predicates. Do not rely solely on the owner subselect to protect children if data and mappings allow cross-tenant references.
 
-Các filter Hibernate, `@SQLRestriction`, soft delete hoặc multi-tenancy có semantics riêng theo version. **Phải quan sát SQL secondary select và kiểm tra quyền dữ liệu trên database**, đặc biệt khi đây là ranh giới bảo mật.
+Hibernate filters, `@SQLRestriction`, soft deletes, and multi-tenancy have version-specific semantics. **Inspect the secondary select SQL and verify data permissions at the database**, especially when this forms a security boundary.
 
-## 17. @BatchSize thường là phương án thay thế đáng so sánh
+## 17. @BatchSize is often an alternative worth comparing
 
-SUBSELECT phù hợp khi Hibernate có một nhóm owner từ query. BATCH có cách hoạt động khác:
+`SUBSELECT` fits when Hibernate has an owner group from a query. `BATCH` works differently:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
@@ -665,23 +665,23 @@ SUBSELECT phù hợp khi Hibernate có một nhóm owner từ query. BATCH có c
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Khi một collection được khởi tạo, Hibernate có thể chọn các collection role cùng loại đang chờ trong Persistence Context và tải tối đa một nhóm bằng IN-list.
+When one collection initializes, Hibernate can select pending collections of the same role in the Persistence Context and load up to a batch using an `IN`-list.
 
-### So sánh theo use case
+### Comparison by use case
 
 | Use case | SUBSELECT | BATCH |
 |---|---|---|
-| Tải 100 Department bằng một query, sau đó cần employees của gần như tất cả | Thường đáng thử | Cần nhiều batch query theo size |
-| Tải 100 Department nhưng chỉ truy cập employees của 2 Department | Có thể tải quá nhiều | Có thể chỉ tải nhóm nhỏ quanh collection được yêu cầu |
-| Tải owner từng cái bằng `find()` | Không nên mặc định tạo cùng nhóm subselect | Thường phù hợp hơn |
-| Truy vấn owner rất phức tạp | Secondary SQL có thể lặp lại subquery phức tạp | IN-list theo ID có thể đơn giản hơn |
-| Cần giới hạn số owner trong một secondary query | Không có batch-size knob tương đương trên annotation này | Có thể cấu hình batch size |
+| Load 100 `Department`s via one query, then need employees for nearly all | Usually worth trying | Requires multiple batch queries per size |
+| Load 100 `Department`s yet access employees of only 2 `Department`s | Can over-fetch heavily | Loads only a small group around requested collection |
+| Load owners individually via `find()` | Should not assume the same subselect grouping | Usually more suitable |
+| Very complex owner query | Secondary SQL may repeat expensive subquery | `IN`-list by ID can be simpler |
+| Need to cap owner count per secondary query | No equivalent batch-size knob on this annotation | Configurable batch size |
 
-`@BatchSize` có thể đặt trên entity để batch-fetch các entity proxy hoặc trên collection role để batch-fetch collection. Cách dùng và tác động cần phân biệt theo vị trí annotation.
+`@BatchSize` can go on an entity to batch entity proxies or on a collection role to batch collections. Usage and effects must be distinguished by annotation placement.
 
-## 18. Khi nào nên dùng JOIN fetch thay SUBSELECT?
+## 18. When should you use JOIN fetch instead of SUBSELECT?
 
-Nếu màn hình luôn cần employees của một Department duy nhất, JOIN fetch có thể đơn giản:
+If a screen always needs employees for a single `Department`, a `JOIN` fetch can be simple:
 
 ```java
 Department department = session.createQuery(
@@ -694,13 +694,13 @@ Department department = session.createQuery(
 .uniqueResult();
 ```
 
-Ưu điểm:
+Pros:
 
-- Một truy vấn lấy owner và collection.
-- Không chờ lazy initialization.
-- Không cần secondary subselect.
+- One query retrieves owner and collection.
+- No waiting for lazy initialization.
+- No secondary subselect needed.
 
-Nhưng nếu tải nhiều Department:
+However, if loading multiple `Department`s:
 
 ```java
 select distinct d
@@ -709,13 +709,13 @@ left join fetch d.employees
 where d.active = true
 ```
 
-SQL có thể trả nhiều hàng cho cùng Department. Khi có pagination trên collection fetch join, Hibernate/database có thể phải xử lý đặc biệt; một số cấu hình có thể cảnh báo và áp pagination trong bộ nhớ, gây tải dữ liệu rất lớn.
+SQL can return multiple rows for the same `Department`. When paginating over collection fetch joins, Hibernate/databases require special handling; some configurations log warnings and paginate in memory, loading huge data.
 
-**SUBSELECT tránh nhân parent rows trong truy vấn owner ban đầu**, nhưng phải trả giá bằng một secondary query có thể tải collection của cả nhóm. Lựa chọn dựa trên số owner, số child, pagination và query plan.
+**`SUBSELECT` avoids multiplying parent rows in the initial owner query**, at the cost of a secondary query that may load collections for the entire group. The choice depends on owner count, child count, pagination, and query plans.
 
-## 19. SUBSELECT và EntityGraph/Fetch Profile
+## 19. SUBSELECT and EntityGraph / Fetch Profiles
 
-Jakarta Persistence EntityGraph cho phép một use case chỉ định association cần fetch:
+Jakarta Persistence `EntityGraph` lets a use case specify associations to fetch:
 
 ```java
 EntityGraph<Department> graph =
@@ -729,17 +729,17 @@ Department department = entityManager.find(
 );
 ```
 
-EntityGraph xác định **những thuộc tính cần được fetch** theo ngữ nghĩa JPA; nó không phải cú pháp portable để chỉ định chính xác `FetchMode.SUBSELECT`. Provider có thể chọn cách thực hiện SQL phù hợp.
+`EntityGraph` specifies **which attributes must be fetched** under JPA semantics; it is not portable syntax to mandate `FetchMode.SUBSELECT`. The provider chooses an appropriate SQL execution strategy.
 
-Hibernate Fetch Profile cũng là cơ chế Hibernate-specific để chọn cách fetch cho use case. Khi dùng các công cụ này cùng annotation `@Fetch`, hãy kiểm tra **chiến lược nào thực sự được áp dụng** cho truy vấn đang chạy.
+Hibernate Fetch Profiles are also a Hibernate-specific mechanism to choose how to fetch per use case. When using these alongside `@Fetch` annotations, check **which strategy actually gets applied** to the running query.
 
-Không giả định EntityGraph yêu cầu SUBSELECT hoặc luôn ghi đè một cách đồng nhất mọi mapping fetch strategy.
+Do not assume `EntityGraph` requests `SUBSELECT` or uniformly overrides every mapping fetch strategy.
 
-## 20. Native SQL và DTO projection không phải tình huống SUBSELECT mặc định
+## 20. Native SQL and DTO projections are not default SUBSELECT scenarios
 
-SUBSELECT fetch dựa trên thông tin về entity owner được Hibernate quản lý và truy vấn đã tải nhóm owner.
+`SUBSELECT` fetching relies on metadata about Hibernate-managed owner entities and the query that loaded the owner group.
 
-Nếu ứng dụng chạy native query trả DTO:
+If an application runs a native query returning a DTO:
 
 ```java
 List<DepartmentRow> rows = session.createNativeQuery(
@@ -748,35 +748,35 @@ List<DepartmentRow> rows = session.createNativeQuery(
 ).getResultList();
 ```
 
-thì `DepartmentRow` không phải entity owner với collection được quản lý theo mapping. Không có lý do để kỳ vọng `@Fetch(FetchMode.SUBSELECT)` trên Department tự được áp dụng.
+`DepartmentRow` is not an owner entity with a managed collection per mapping. There is no reason to expect `@Fetch(FetchMode.SUBSELECT)` on `Department` to apply automatically.
 
-Nếu native query trả entity `Department.class`, Hibernate có thể quản lý các entity được hydrate, nhưng khả năng SUBSELECT hoạt động như với một HQL entity query **phải kiểm chứng theo phiên bản, query mapping và metadata được cung cấp**. Đừng dựa vào giả định.
+If a native query returns the `Department.class` entity, Hibernate can manage hydrated entities, yet whether `SUBSELECT` works as with an HQL entity query **must be verified against your version, query mapping, and supplied metadata**. Do not rely on assumptions.
 
-Với DTO/projection, nếu cần employees, có thể:
+With DTOs/projections, if employees are needed, you can:
 
-- Viết query riêng lấy employee rows cho tập department IDs.
-- Dùng một DTO query có aggregate.
-- Chia batch theo danh sách ID.
-- Dùng native SQL/CTE khi cần query shape đặc biệt.
+- Write a separate query fetching employee rows for the set of department IDs.
+- Use an aggregate DTO query.
+- Batch by ID list.
+- Use native SQL/CTEs when a special query shape is needed.
 
-## 21. SQL log và query plan là bằng chứng cần kiểm tra
+## 21. SQL logs and query plans are the evidence to inspect
 
-Khai báo annotation chưa chứng minh SUBSELECT đang có lợi. Hãy quan sát:
+Adding an annotation does not prove `SUBSELECT` is helping. Inspect:
 
-### 21.1. Bật SQL logging khi phát triển
+### 21.1. Enable SQL logging in development
 
-Ví dụ Spring Boot/Hibernate 6:
+Spring Boot / Hibernate 6 example:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Trong môi trường khác, cấu hình logger tương ứng. Bind parameter logging có thể chứa thông tin cá nhân; chỉ bật ở môi trường được kiểm soát.
+In other environments, configure the corresponding loggers. Bind parameter logging may contain personal information; enable it only in controlled environments.
 
-### 21.2. Kịch bản SQL cần nhìn thấy
+### 21.2. SQL pattern to expect
 
-Với query owner:
+For the owner query:
 
 ```sql
 SELECT d.id, d.name, d.active
@@ -784,7 +784,7 @@ FROM departments d
 WHERE d.active = ?;
 ```
 
-Sau khi truy cập collection:
+After accessing the collection:
 
 ```sql
 SELECT e.department_id, e.id, e.full_name
@@ -796,7 +796,7 @@ WHERE e.department_id IN (
 );
 ```
 
-Nếu log thực tế cho thấy:
+If actual logs show:
 
 ```text
 SELECT departments ...
@@ -806,45 +806,45 @@ SELECT employees WHERE department_id = ?
 ...
 ```
 
-thì có thể SUBSELECT không được áp dụng cho nhóm owner như mong đợi, collection đã được tải qua đường khác hoặc mapping/fetch override khác đang chi phối.
+then `SUBSELECT` may not have applied to the owner group as expected, the collection was loaded via another path, or another mapping/fetch override took precedence.
 
-### 21.3. Đo query plan
+### 21.3. Inspect query plans
 
-Trên database mục tiêu, dùng công cụ tương ứng như `EXPLAIN` hoặc `EXPLAIN ANALYZE` (cẩn trọng vì ANALYZE thực thi statement trong một số hệ quản trị).
+On the target database, use tools such as `EXPLAIN` or `EXPLAIN ANALYZE` (careful since `ANALYZE` executes the statement in some DBMSs).
 
-Kiểm tra:
+Check:
 
-- Subquery owner có dùng index phù hợp không?
-- Join/filter trên child có sử dụng index `department_id` không?
-- Có sort, hash, materialization hoặc scan lớn không?
-- Số hàng ước tính và số hàng thực tế khác nhau nhiều không?
-- Query phụ có đọc lại một phần lớn bảng parent không?
-- Tải toàn bộ collection có vượt nhu cầu use case không?
+- Does the owner subquery use an appropriate index?
+- Does the join/filter on the child use the `department_id` index?
+- Are there large sorts, hashes, materializations, or scans?
+- Do estimated rows diverge sharply from actual rows?
+- Does the secondary query re-read a large portion of the parent table?
+- Does loading full collections exceed what the use case needs?
 
-Đôi khi BATCH với IN-list hoặc một query child riêng có query plan tốt hơn SUBSELECT dù số query nhiều hơn.
+Sometimes `BATCH` with an `IN`-list or a separate child query has a better query plan than `SUBSELECT`, even with more queries.
 
-## 22. Những điều kiện cần kiểm chứng trước khi chọn SUBSELECT
+## 22. Conditions to verify before choosing SUBSELECT
 
-| Điều cần kiểm chứng | Câu hỏi cụ thể | Dấu hiệu không phù hợp |
+| Condition to verify | Specific question | Sign of poor fit |
 |---|---|---|
-| **Owner query grouping** | Owner có được tải bởi cùng một query không? | Tải từng owner qua nhiều lần find |
-| **Session scope** | Collection có được initialize trong cùng Persistence Context không? | Truy cập sau khi Session đã đóng |
-| **Tỷ lệ collection cần dùng** | Use case cần collection của bao nhiêu owner trong nhóm? | Chỉ cần 1/100 collection |
-| **Kích thước tập owner** | Query owner trả bao nhiêu entity? | Hàng nghìn owner với collection lớn |
-| **Số child mỗi owner** | Tổng số child của cả nhóm là bao nhiêu? | Kết quả secondary select quá lớn |
-| **Query complexity** | Query owner có join/EXISTS/filter phức tạp không? | Subquery lặp lại tốn kém |
-| **Pagination** | Secondary SQL có giới hạn đúng page không? | Tải child của owner ngoài page hoặc query plan xấu |
-| **Multiple collections** | Có nhiều collection role được truy cập không? | Nhiều secondary query lớn |
-| **Cache** | L2/query cache có ảnh hưởng kết quả đo không? | Kết luận sai từ số SQL trong một lần chạy |
-| **Native query/fetch override** | Owner được load bằng đường nào? | Annotation không được áp dụng như dự tính |
-| **Database index** | Có index trên FK/điều kiện lọc không? | Full scan child table |
-| **Concurrency/consistency** | Collection có thể đổi trong khi query chạy không? | Kỳ vọng snapshot nhưng transaction không phù hợp |
+| **Owner query grouping** | Were owners loaded by the same query? | Loading owners individually across multiple `find` calls |
+| **Session scope** | Are collections initialized in the same Persistence Context? | Accessed after `Session` has closed |
+| **Collection usage ratio** | How many owners in the group need their collections? | Only 1/100 collections needed |
+| **Owner set size** | How many entities does the owner query return? | Thousands of owners with large collections |
+| **Children per owner** | What is the total child count across the group? | Secondary select result is huge |
+| **Query complexity** | Does the owner query have complex joins/`EXISTS`/filters? | Expensive repeated subquery |
+| **Pagination** | Does the secondary SQL bound strictly to the page? | Loads children for off-page owners or bad query plan |
+| **Multiple collections** | Are multiple collection roles accessed? | Multiple large secondary queries |
+| **Caching** | Are L2/query caches affecting measurements? | False conclusions from one run's SQL count |
+| **Native queries / fetch overrides** | How were owners loaded? | Annotation does not apply as expected |
+| **Database indexes** | Are FKs and filter predicates indexed? | Full scan on child table |
+| **Concurrency / consistency** | Can collections change while queries run? | Snapshot expectations without matching isolation |
 
-Không phải tất cả điều kiện đều là yêu cầu bắt buộc của annotation; đây là những điểm cần xác minh để hiểu đúng phạm vi và hiệu quả thực tế.
+Not all conditions are strict requirements of the annotation; these are points to verify to understand real-world scope and effectiveness.
 
-## 23. Kiểm thử SUBSELECT bằng một kịch bản nhỏ
+## 23. Testing SUBSELECT with a small scenario
 
-Tạo 3 Department:
+Create 3 `Department`s:
 
 ```text
 Department 1: 2 employees
@@ -852,7 +852,7 @@ Department 2: 3 employees
 Department 3: 1 employee
 ```
 
-Truy vấn tất cả Department:
+Query all `Department`s:
 
 ```java
 List<Department> departments = session.createQuery(
@@ -861,7 +861,7 @@ List<Department> departments = session.createQuery(
 ).getResultList();
 ```
 
-Trước khi truy cập collection, xác nhận LAZY:
+Before accessing the collection, confirm `LAZY`:
 
 ```java
 boolean initialized = Hibernate.isInitialized(
@@ -869,22 +869,22 @@ boolean initialized = Hibernate.isInitialized(
 );
 ```
 
-Trong test, có thể dùng `org.hibernate.Hibernate.isInitialized(...)` để quan sát trạng thái collection. Không gọi `size()` trước khi kiểm tra vì thao tác ấy có thể kích hoạt initialization.
+In tests, you can use `org.hibernate.Hibernate.isInitialized(...)` to observe collection state. Do not call `size()` before checking, because that operation can trigger initialization.
 
-Sau đó:
+Afterwards:
 
 ```java
 int total = departments.get(0).getEmployees().size();
 ```
 
-Quan sát:
+Observe:
 
-- Có query riêng lấy employees không?
-- Secondary query có dùng subquery tập owner không?
-- Collection của các Department khác có được khởi tạo cùng không?
-- Truy cập collection của Department thứ hai có phát thêm SQL không?
+- Is there a separate query fetching employees?
+- Does the secondary query use an owner-set subquery?
+- Are collections of the other `Department`s initialized together?
+- Does accessing the second `Department`'s collection emit extra SQL?
 
-Có thể tiếp tục kiểm tra:
+You can verify further:
 
 ```java
 for (Department department : departments) {
@@ -894,104 +894,104 @@ for (Department department : departments) {
 }
 ```
 
-Nếu collection của cả nhóm đã được initialize bởi secondary select, vòng lặp này thường không tạo một query collection cho mỗi owner.
+If collections for the whole group were initialized by the secondary select, this loop typically emits no collection query per owner.
 
-### So sánh với SELECT và BATCH
+### Comparing with SELECT and BATCH
 
-Tạo ba phiên bản mapping/test riêng:
+Create three separate mapping/test variants:
 
-1. Không có `@Fetch(SUBSELECT)` và không batch size.
-2. Có `@Fetch(FetchMode.SUBSELECT)`.
-3. Có `@BatchSize(size = 2)`.
+1. No `@Fetch(SUBSELECT)` and no batch size.
+2. With `@Fetch(FetchMode.SUBSELECT)`.
+3. With `@BatchSize(size = 2)`.
 
-Chạy cùng dữ liệu, cùng query owner và cùng thao tác truy cập. Đo **số SQL, số hàng, thời gian, heap**. Không chỉ đo thời gian một lần chạy; warm-up và cache có thể làm kết quả sai lệch.
+Run with the same data, same owner query, and same access pattern. Measure **SQL count, row count, duration, heap**. Never measure only a single run's timing; warm-up and caches can skew results.
 
-## 24. Lỗi thường gặp khi dùng SUBSELECT
+## 24. Common mistakes when using SUBSELECT
 
-### Lỗi 1: Nghĩ SUBSELECT luôn giảm xuống đúng hai query
+### Mistake 1: Thinking SUBSELECT always reduces queries to exactly two
 
-Nếu có nhiều collection role, nhiều nhóm owner, query khác hoặc các association khác, tổng số SQL có thể cao hơn. SUBSELECT chỉ tác động collection mapping được cấu hình.
+With multiple collection roles, multiple owner groups, other queries, or other associations, total SQL counts can be higher. `SUBSELECT` affects only the configured collection mapping.
 
-### Lỗi 2: Tải từng owner rồi mong một subselect chung
+### Mistake 2: Loading owners one by one and expecting one shared subselect
 
-Từng `find()` không nhất thiết tạo nhóm owner giống một query trả nhiều entity. Cân nhắc BATCH nếu owner được tải rải rác.
+Individual `find()` calls do not necessarily establish the same owner group as one query returning multiple entities. Consider `BATCH` if owners are loaded individually.
 
-### Lỗi 3: Chỉ truy cập một collection nhưng tải cả nhóm rất lớn
+### Mistake 3: Accessing one collection yet loading a huge group
 
-SUBSELECT có thể initialize collection cho toàn bộ nhóm owner. Đo số child rows; nếu chỉ cần một collection, dùng batch hoặc query riêng.
+`SUBSELECT` can initialize collections for the entire owner group. Measure child row counts; if only one collection is needed, use batching or a separate query.
 
-### Lỗi 4: Tưởng LAZY và SUBSELECT mâu thuẫn
+### Mistake 4: Thinking LAZY and SUBSELECT conflict
 
-Không. LAZY mô tả thời điểm collection được yêu cầu; SUBSELECT mô tả chiến lược SQL khi khởi tạo collection.
+No. `LAZY` describes when the collection is required; `SUBSELECT` describes the SQL strategy when initializing the collection.
 
-### Lỗi 5: Tưởng SUBSELECT là JOIN
+### Mistake 5: Thinking SUBSELECT is a JOIN
 
-Không. Đây là secondary select có subquery owner; nó không lấy parent và child trong cùng một result set đầu tiên.
+No. It is a secondary select with an owner subquery; it does not retrieve parent and child in the same initial result set.
 
-### Lỗi 6: Dùng cho @ManyToOne hoặc @OneToOne
+### Mistake 6: Using it for @ManyToOne or @OneToOne
 
-Không xem SUBSELECT là chiến lược chung cho mọi association. Tập trung vào collection mapping được hỗ trợ.
+Do not treat `SUBSELECT` as a general strategy for every association. Stick to supported collection mappings.
 
-### Lỗi 7: Quên Session đã đóng
+### Mistake 7: Forgetting a closed Session
 
-SUBSELECT không sửa `LazyInitializationException`. Collection lazy vẫn cần Persistence Context phù hợp để khởi tạo.
+`SUBSELECT` does not fix `LazyInitializationException`. Lazy collections still need an active Persistence Context to initialize.
 
-### Lỗi 8: Không đo pagination và query plan
+### Mistake 8: Not checking pagination and query plans
 
-Subquery có thể lặp lại query owner phức tạp hoặc có SQL khác dự kiến. Xem SQL log và plan thực tế.
+Subqueries can repeat complex owner queries or produce unexpected SQL. Inspect SQL logs and real query plans.
 
-### Lỗi 9: Cho rằng collection đã initialize sẽ tự cập nhật
+### Mistake 9: Assuming an initialized collection stays automatically updated
 
-Không. FetchMode chỉ ảnh hưởng quá trình tải collection; dữ liệu thay đổi sau đó cần refresh/reload theo transaction và cache.
+No. `FetchMode` affects only initial collection loading; subsequent data changes require refresh/reload per transactions and caches.
 
-### Lỗi 10: Chỉ đếm số query
+### Mistake 10: Counting only queries
 
-Hai query lớn tải hàng triệu child rows có thể chậm hơn nhiều query nhỏ. Cần đo lượng dữ liệu, memory và DB work.
+Two huge queries loading millions of child rows can be slower than many small queries. Measure data volume, memory, and DB work.
 
-## 25. Hướng dẫn chọn chiến lược theo use case
+## 25. Guide for choosing a strategy per use case
 
-| Use case | Chiến lược nên thử trước | Lý do |
+| Use case | Strategy to try first | Reason |
 |---|---|---|
-| Trang hiển thị danh sách 50 Department và cần employees của hầu hết các Department | SUBSELECT | Một query phụ có thể tải collection cho nhóm owner |
-| Báo cáo tải 1.000 Department nhưng chỉ hiển thị employee của 3 Department được chọn | BATCH hoặc query riêng | Tránh tải collection của cả 1.000 owner |
-| Mở chi tiết một Department và luôn cần employees | JOIN fetch hoặc entity graph | Một owner, collection cần ngay |
-| Owner được tải từng ID trong nhiều service call | BATCH | Không phụ thuộc một query owner chung |
-| Chỉ cần tổng số employee theo Department | DTO projection với COUNT/GROUP BY | Không cần hydrate toàn bộ Employee |
-| Collection có hàng chục nghìn child | Query phân trang child riêng | Không tải toàn collection |
-| Nhiều collection lớn trên cùng owner | Query riêng/projection theo use case | Tránh tải object graph khổng lồ |
-| Query owner có điều kiện phức tạp và subquery tốn kém | BATCH hoặc query child theo ID | Có thể có query plan đơn giản hơn |
+| List page of 50 `Department`s needing employees for most `Department`s | `SUBSELECT` | One secondary query can load collections for the owner group |
+| Report loading 1,000 `Department`s yet showing employees for only 3 selected `Department`s | `BATCH` or separate query | Avoids loading collections for all 1,000 owners |
+| Opening detail of one `Department` always needing employees | `JOIN` fetch or entity graph | One owner, collection needed immediately |
+| Owners loaded individually by ID across multiple service calls | `BATCH` | Does not depend on one shared owner query |
+| Only needing employee totals per `Department` | DTO projection with `COUNT`/`GROUP BY` | Avoids hydrating full `Employee`s |
+| Collection with tens of thousands of children | Separate paginated child query | Avoids loading entire collection |
+| Multiple large collections on the same owner | Separate queries/projections per use case | Avoids loading huge object graph |
+| Owner query has complex conditions and expensive subquery | `BATCH` or child query by ID | Can yield simpler query plan |
 
-### Không có một fetch mode tốt cho mọi màn hình
+### No single fetch mode fits every screen
 
-Một mapping có thể được dùng bởi nhiều use case khác nhau:
+One mapping can serve many different use cases:
 
-- Màn hình chi tiết cần một collection.
-- Màn hình danh sách cần collection của nhiều owner.
-- Báo cáo chỉ cần aggregate.
-- API mobile chỉ cần vài trường.
+- Detail screens need one collection.
+- List screens need collections for multiple owners.
+- Reports need only aggregates.
+- Mobile APIs need only a few fields.
 
-Có thể giữ association LAZY làm mặc định rồi chọn fetch plan theo use case bằng query fetch join, EntityGraph, batch fetching hoặc SUBSELECT khi phù hợp. Nếu cần query hình dạng hoàn toàn khác, DTO projection thường rõ ràng hơn.
+You can keep associations `LAZY` by default and pick fetch plans per use case via query fetch joins, `EntityGraph`, batch fetching, or `SUBSELECT` when appropriate. If a completely different query shape is needed, a DTO projection is usually clearer.
 
-## 26. Bài thực hành tổng hợp
+## 26. Comprehensive practice exercise
 
-Xây dựng trang tổ chức công ty:
+Build a company organization page:
 
-- Tải danh sách Department theo trạng thái hoạt động.
-- Mỗi Department có một collection employees.
-- Một số Department có rất nhiều nhân viên.
-- Trang đầu hiển thị tên Department và số lượng nhân viên; trang chi tiết hiển thị danh sách nhân viên có phân trang.
+- Load a list of `Department`s by active status.
+- Each `Department` has an `employees` collection.
+- Some `Department`s have very many employees.
+- The main page shows department name and employee count; the detail page shows a paginated employee list.
 
-### Phần A — SUBSELECT cho danh sách cần toàn bộ collection
+### Part A — SUBSELECT for a list needing full collections
 
-1. Ánh xạ `Department.employees` LAZY.
-2. Đặt `@Fetch(FetchMode.SUBSELECT)`.
-3. Query 20 Department.
-4. Truy cập employees của tất cả 20 Department.
-5. Quan sát số câu SQL và secondary select.
+1. Map `Department.employees` as `LAZY`.
+2. Add `@Fetch(FetchMode.SUBSELECT)`.
+3. Query 20 `Department`s.
+4. Access `employees` for all 20 `Department`s.
+5. Observe SQL statement count and secondary select.
 
-### Phần B — Chỉ cần số lượng
+### Part B — Only count needed
 
-Thay vì khởi tạo collection:
+Instead of initializing the collection:
 
 ```java
 List<Object[]> counts = session.createQuery(
@@ -1004,11 +1004,11 @@ List<Object[]> counts = session.createQuery(
 ).getResultList();
 ```
 
-So sánh lượng dữ liệu và thời gian với cách tải cả collection rồi gọi `size()`. Với use case chỉ cần count, projection thường phù hợp hơn.
+Compare data volume and duration against loading entire collections and calling `size()`. When a use case needs only counts, a projection is usually more appropriate.
 
-### Phần C — Pagination child
+### Part C — Child pagination
 
-Tạo query riêng lấy employees của một Department:
+Write a separate query fetching employees for one `Department`:
 
 ```java
 List<Employee> page = session.createQuery(
@@ -1023,50 +1023,50 @@ List<Employee> page = session.createQuery(
 .getResultList();
 ```
 
-Không cần khởi tạo toàn bộ `Department.employees` chỉ để hiển thị 25 dòng đầu.
+No need to initialize all of `Department.employees` just to render the first 25 rows.
 
-### Phần D — So sánh BATCH
+### Part D — Compare with BATCH
 
-Đổi SUBSELECT thành `@BatchSize(size = 10)`. Tải Department theo nhiều truy vấn hoặc `find()` từng ID rồi truy cập employees. So sánh số query và tổng số rows với SUBSELECT.
+Switch `SUBSELECT` to `@BatchSize(size = 10)`. Load `Department`s across multiple queries or individual `find()` calls by ID and access `employees`. Compare query count and total rows against `SUBSELECT`.
 
-### Phần E — Kiểm tra vòng đời Session
+### Part E — Verify Session lifecycle
 
-1. Query Department trong Session.
-2. Đóng Session trước khi truy cập employees.
-3. Quan sát lazy initialization failure.
-4. Sửa bằng cách khởi tạo collection trong transaction hoặc chuyển sang DTO trước khi đóng Session.
+1. Query `Department` inside a `Session`.
+2. Close the `Session` before accessing `employees`.
+3. Observe lazy initialization failure.
+4. Fix by initializing the collection within the transaction or converting to a DTO before closing the `Session`.
 
-## 27. Các câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. `FetchMode.SUBSELECT` khác `FetchType.LAZY` ở điểm nào?
-2. Vì sao tải nhiều Department bằng một query rồi truy cập collection có thể giảm N+1?
-3. Vì sao tải từng Department bằng `find()` không nên mặc định có cùng hiệu quả?
-4. SUBSELECT khác BATCH ở cách xác định tập owner như thế nào?
-5. Vì sao SUBSELECT có thể tải quá nhiều dữ liệu khi chỉ cần collection của một owner?
-6. SUBSELECT có giúp truy cập collection sau khi Session đóng không?
-7. Vì sao JOIN fetch có thể gây nhân hàng hoặc vấn đề pagination?
-8. Nếu query owner có nhiều join/filter/EXISTS, cần kiểm tra gì ở secondary select?
-9. Nếu collection đã initialize rồi, dữ liệu thay đổi từ Session khác có tự cập nhật không?
-10. Nếu chỉ cần count employees, vì sao DTO projection có thể tốt hơn SUBSELECT?
+1. How does `FetchMode.SUBSELECT` differ from `FetchType.LAZY`?
+2. Why can loading multiple `Department`s in one query and then accessing collections reduce N+1?
+3. Why shouldn't loading `Department`s one by one with `find()` be assumed to have the same effect?
+4. How does `SUBSELECT` differ from `BATCH` in determining the owner set?
+5. Why can `SUBSELECT` load too much data when only one owner's collection is needed?
+6. Does `SUBSELECT` allow accessing a collection after the `Session` closes?
+7. Why can `JOIN` fetching cause row multiplication or pagination issues?
+8. If the owner query has multiple joins/filters/`EXISTS`, what must be inspected on the secondary select?
+9. Once a collection is initialized, do data changes from another `Session` update it automatically?
+10. If only employee counts are needed, why can a DTO projection outperform `SUBSELECT`?
 
-Gợi ý: (1) LAZY là timing, SUBSELECT là SQL strategy; (2) một secondary query có thể tải collection cho cả nhóm owner; (3) không có cùng owner-query grouping; (4) SUBSELECT dùng subquery của owner query, BATCH dùng nhóm ID trong IN-list; (5) nó có thể initialize collection cho cả nhóm; (6) không; (7) mỗi child tạo hàng kết quả và pagination trên collection fetch phức tạp; (8) SQL được sinh và query plan; (9) không; (10) không cần hydrate toàn bộ child entities.
+Hints: (1) `LAZY` is timing, `SUBSELECT` is an SQL strategy; (2) one secondary query can load collections for the entire owner group; (3) lacks the same owner-query grouping; (4) `SUBSELECT` uses a subquery from the owner query, `BATCH` uses a batch of IDs in an `IN`-list; (5) it can initialize collections for the whole group; (6) no; (7) each child creates a result row and pagination over collection fetches is complex; (8) generated SQL and query plan; (9) no; (10) avoids hydrating full child entities.
 
-## 28. Nguyên tắc cần ghi nhớ
+## 28. Principles to remember
 
-1. **`FetchMode.SUBSELECT` là chiến lược Hibernate-specific cho collection fetching**, thường dùng để tránh N+1 khi nhiều owner được tải từ cùng một truy vấn.
-2. **LAZY và SUBSELECT giải quyết hai câu hỏi khác nhau:** khi nào collection được khởi tạo và Hibernate dùng SQL nào để tải collection.
-3. **Owner query grouping là điều kiện cần hiểu rõ.** Không mặc định tải từng owner bằng `find()` có cùng hiệu quả như một query trả nhiều owner.
-4. **Collection được khởi tạo cho cả nhóm owner** có thể giảm query nhưng tải nhiều dữ liệu hơn nhu cầu.
-5. **SUBSELECT khác BATCH:** SUBSELECT dùng subquery của owner query; BATCH gom ID owner vào IN-list theo batch size.
-6. **SUBSELECT khác JOIN fetch:** nó phát secondary select, tránh nhân parent rows trong query đầu nhưng vẫn có thể tạo result set lớn.
-7. **Pagination, query phức tạp, filter, cache và native query cần kiểm chứng bằng SQL thật.** Annotation không thay thế query plan.
-8. **Persistence Context phải còn phù hợp khi lazy collection được khởi tạo.** SUBSELECT không khắc phục collection truy cập sau khi Session đóng.
-9. **Một fetch mode không phù hợp mọi use case.** Dùng DTO/projection cho aggregate và query phân trang cho collection lớn.
-10. **Đo cả số query lẫn số hàng, thời gian, memory và DB work.** Ít query hơn không tự động đồng nghĩa nhanh hơn.
+1. **`FetchMode.SUBSELECT` is a Hibernate-specific strategy for collection fetching**, commonly used to avoid N+1 when multiple owners are loaded by the same query.
+2. **`LAZY` and `SUBSELECT` answer two different questions:** when the collection must initialize and what SQL Hibernate uses to load it.
+3. **Owner query grouping is an essential condition to understand.** Never assume loading owners individually via `find()` behaves identically to one query returning multiple owners.
+4. **Initializing collections for the entire owner group** can cut query counts while loading more data than needed.
+5. **`SUBSELECT` differs from `BATCH`:** `SUBSELECT` uses an owner-query subquery; `BATCH` groups owner IDs into an `IN`-list by batch size.
+6. **`SUBSELECT` differs from `JOIN` fetch:** it emits a secondary select, avoiding parent row multiplication in the initial query while still potentially producing large result sets.
+7. **Pagination, complex queries, filters, caches, and native queries must be verified with real SQL.** Annotations do not replace query plans.
+8. **The Persistence Context must remain valid when lazy collections initialize.** `SUBSELECT` does not fix collections accessed after `Session` close.
+9. **No single fetch mode suits every use case.** Use DTOs/projections for aggregates and paginated queries for large collections.
+10. **Measure both query count and row counts, duration, memory, and DB work.** Fewer queries does not automatically mean faster.
 
-Khi cân nhắc `FetchMode.SUBSELECT`, hãy trả lời bốn câu hỏi: **“Các owner có đến từ cùng một query không?”, “Use case cần collection của bao nhiêu owner?”, “Secondary SQL có bị phình bởi pagination/filter/query phức tạp không?”, và “Query plan có thực sự tốt hơn BATCH/SELECT không?”**. Kiểm chứng được những điều này trên Hibernate và database của dự án mới cho biết SUBSELECT có phải fetch strategy phù hợp.
+When considering `FetchMode.SUBSELECT`, answer four questions: **"Did the owners come from the same query?", "How many owners' collections does the use case need?", "Will the secondary SQL bloat due to pagination/filters/complex queries?", and "Is the query plan genuinely better than `BATCH`/`SELECT`?"**. Verifying these on your project's Hibernate version and database tells you whether `SUBSELECT` is the right fetch strategy.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Hibernate ORM User Guide — Fetching](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#fetching)
 - [Hibernate ORM User Guide — Fetching strategies](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#fetching-strategies)

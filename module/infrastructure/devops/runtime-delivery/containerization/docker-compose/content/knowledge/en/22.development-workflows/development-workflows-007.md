@@ -1,66 +1,66 @@
-# Gắn cổng gỡ lỗi và giới hạn phạm vi truy cập
+# Exposing Debug Ports and Restricting Access Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích đường đi của một kết nối debugger từ IDE trên máy phát triển tới tiến trình trong container và phân biệt **địa chỉ debugger lắng nghe trong container** với **địa chỉ Docker publish trên host**.
-- Khai báo `ports` ở dạng ngắn `127.0.0.1:HOST_PORT:CONTAINER_PORT` và dạng dài với `host_ip`, `published`, `target`, `protocol`.
-- Hiểu vì sao `9229:9229` hoặc `0.0.0.0:9229:9229` là cấu hình rủi ro, và vì sao `expose` hay Dockerfile `EXPOSE` không phải cơ chế kiểm soát truy cập.
-- Tách cổng debug khỏi Compose base bằng file override chỉ dùng trong development, xác minh việc merge `ports` và gỡ cổng khi ngừng debug.
-- Thực hành Node.js inspector qua Docker Compose: chạy HTTP server bình thường, bật inspector trong container, kết nối qua `127.0.0.1:9229`, sau đó quay về cấu hình không có debugger.
-- Nhận diện sự khác nhau giữa debug port của Node.js, Python `debugpy` và Java JDWP; tránh bật debugger trong CI/prod ngoài kế hoạch.
-- Xử lý các tình huống Docker Desktop/WSL 2/remote Docker daemon, xung đột port, sai bind address, `network_mode: host`, IDE attach và giới hạn bảo mật trên mạng container.
-- Tạo checklist kiểm chứng tối thiểu trước khi chia sẻ stack Compose cho đồng nghiệp hoặc đưa vào pipeline.
+- Trace a debugger connection from an IDE on the development machine to a process inside a container, distinguishing the **address the debugger listens on inside the container** from the **address Docker publishes on the host**.
+- Declare `ports` in short syntax `127.0.0.1:HOST_PORT:CONTAINER_PORT` and long syntax with `host_ip`, `published`, `target`, and `protocol`.
+- Explain why `9229:9229` or `0.0.0.0:9229:9229` is risky, and why `expose` or Dockerfile `EXPOSE` is not an access control mechanism.
+- Separate debug ports from the Compose base using a development-only override file, verify `ports` merging, and remove the port when debugging ends.
+- Practice the Node.js inspector with Docker Compose: run a normal HTTP server, enable the inspector inside the container, attach via `127.0.0.1:9229`, then return to a non-debugger configuration.
+- Recognize differences among Node.js debug ports, Python `debugpy`, and Java JDWP; avoid unintentionally leaving debuggers enabled in CI/prod.
+- Handle Docker Desktop/WSL 2/remote Docker daemon setups, port conflicts, wrong bind addresses, `network_mode: host`, IDE attach, and container network security boundaries.
+- Create a minimal verification checklist before sharing a Compose stack with teammates or pipelines.
 
-Bài thuộc chương **Quy trình phát triển** của module **DEVOPS_DOCKER_COMPOSE**. Module này hướng dẫn sử dụng Docker Compose để khai báo, vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; quản lý phụ thuộc, secrets, dữ liệu bền vững và sự cố runtime. Cổng debugger có ích khi cần breakpoint hoặc xem call stack, nhưng là một **bề mặt truy cập có mức quyền rất cao**, khác với cổng HTTP thông thường.
+This lesson belongs to the **Development Workflows** chapter of module **DEVOPS_DOCKER_COMPOSE**. The module teaches how to declare and operate multi-container apps using services, networks, volumes, environment variables, and healthchecks; build reproducible dev or integration-testing stacks; and manage dependencies, secrets, persistent data, and runtime issues. A debugger port is invaluable for breakpoints or inspecting call stacks, yet it exposes a **highly privileged access surface** quite different from an ordinary HTTP port.
 
-## 1. Bắt đầu bằng sơ đồ mạng: IDE kết nối đến đâu?
+## 1. Start with a Network Diagram: Where Does the IDE Connect?
 
-Giả sử một Node.js API chạy trong service `api`, còn IDE chạy trên cùng máy phát triển.
+Suppose a Node.js API runs in service `api`, while the IDE runs on the same development host.
 
 ```text
-              MÁY HOST CHẠY DOCKER LOCAL
+              HOST RUNNING LOCAL DOCKER
 ┌───────────────────────────────────────────────────────┐
 │ IDE / Chrome DevTools                                 │
 │   │                                                   │
-│   │ kết nối TCP 127.0.0.1:9229                        │
+│   │ TCP connection to 127.0.0.1:9229                  │
 │   ▼                                                   │
 │ Docker published port: 127.0.0.1:9229                 │
 └───┬───────────────────────────────────────────────────┘
-    │ Docker chuyển tiếp qua network container
+    │ Docker forwards across container network
     ▼
 ┌───────────────────────────────────────────────────────┐
-│ Container api                                         │
+│ api container                                         │
 │  Node inspector: 0.0.0.0:9229                         │
 │  HTTP server:    0.0.0.0:3000                         │
 │          ▲                                            │
-│          └── các container cùng network cũng có thể   │
-│              kết nối tới api:9229 nếu không bị chặn   │
+│          └── other containers on same network can     │
+│              also reach api:9229 unless blocked       │
 └───────────────────────────────────────────────────────┘
 ```
 
-**Hai địa chỉ `0.0.0.0` ở hai lớp mang ý nghĩa khác nhau:**
+**The two `0.0.0.0` / IP addresses at the two layers mean different things:**
 
-1. `--inspect=0.0.0.0:9229` là **địa chỉ tiến trình Node lắng nghe bên trong container**. Trên bridge network thông thường, Docker cần tiến trình nghe ở một địa chỉ có thể tới được qua interface container; chỉ nghe `127.0.0.1` **trong container** thường không đủ cho cổng publish.
-2. `127.0.0.1:9229:9229` trong Compose là **địa chỉ host mà Docker publish cổng**. Chỉ bind host loopback giúp tránh mở trực tiếp cổng này trên tất cả interface LAN/public của host trong cấu hình thông thường.
+1. `--inspect=0.0.0.0:9229` is the **address the Node process listens on inside the container**. On a normal bridge network, Docker needs the process listening on an address reachable via the container interface; listening only on `127.0.0.1` **inside the container** is usually insufficient for port publishing.
+2. `127.0.0.1:9229:9229` in Compose is the **host address where Docker publishes the port**. Binding only host loopback avoids directly exposing this port on all LAN/public host interfaces in standard setups.
 
-**Không hoán đổi hai lớp.** Đặt `127.0.0.1` trong lệnh Node và `0.0.0.0` ở Compose không phải cách cấu hình tương đương.
+**Do not swap the two layers.** Putting `127.0.0.1` in the Node command and `0.0.0.0` in Compose is not an equivalent configuration.
 
-### 1.1. Bốn câu hỏi cần trả lời
+### 1.1. Four Questions to Answer
 
-Trước khi bật debug, xác định:
+Before enabling debugging, determine:
 
-- **Tiến trình nào** cung cấp giao thức debugger? Node inspector, debugpy, JDWP, Delve hay công cụ khác?
-- Nó lắng nghe **port nào và trên interface nào trong container**?
-- Docker sẽ publish ra **IP:port nào trên host**?
-- Ai có thể tới được port đó: IDE trên host, process khác trên host, container cùng network, máy trên LAN, VPN hoặc internet?
+- **Which process** speaks the debugger protocol? Node inspector, `debugpy`, JDWP, Delve, or another tool?
+- Which **port and interface inside the container** does it listen on?
+- Which **host IP:port** will Docker publish?
+- Who can reach that port: the IDE on the host, another host process, a container on the same network, machines on the LAN, VPN, or the Internet?
 
-Một cấu hình chỉ được coi là đúng khi trả lời đầy đủ cả bốn câu hỏi, không chỉ khi IDE hiện nút **Attach**.
+A setup is only valid when all four questions are answered—not merely when the IDE shows an **Attach** button.
 
-## 2. Docker Compose `ports`: host IP, host port và container port
+## 2. Docker Compose `ports`: Host IP, Host Port, and Container Port
 
-### 2.1. Dạng ngắn
+### 2.1. Short Syntax
 
 ```yaml
 services:
@@ -70,32 +70,32 @@ services:
       - "127.0.0.1:9229:9229"
 ```
 
-Trong `HOST_IP:HOST_PORT:CONTAINER_PORT`:
+In `HOST_IP:HOST_PORT:CONTAINER_PORT`:
 
-| Thành phần | Ví dụ | Diễn giải |
+| Part | Example | Meaning |
 | --- | --- | --- |
-| `HOST_IP` | `127.0.0.1` | IP trên **host** mà Docker publish. |
-| `HOST_PORT` | `9229` | Cổng IDE dùng khi kết nối tới Docker host. |
-| `CONTAINER_PORT` | `9229` | Cổng tiến trình debugger nghe **trong container**. |
-| `/PROTOCOL` | `/tcp` | Giao thức, mặc định TCP. |
+| `HOST_IP` | `127.0.0.1` | IP on the **host** where Docker publishes. |
+| `HOST_PORT` | `9229` | Port the IDE connects to on the Docker host. |
+| `CONTAINER_PORT` | `9229` | Port the debugger process listens on **inside the container**. |
+| `/PROTOCOL` | `/tcp` | Transport protocol, defaults to TCP. |
 
-Ghi cả chuỗi mapping trong dấu nháy kép. YAML có thể phân tích số hoặc ký hiệu dấu hai chấm theo cách không mong muốn nếu thiếu quote, nhất là các trường hợp phức tạp.
+Wrap the entire mapping string in double quotes. YAML can misparse numbers or colon sequences if unquoted, especially in complex mappings.
 
-**So sánh:**
+**Comparison:**
 
 ```yaml
 ports:
-  # Đề xuất cho debugger local trên Docker Engine/Desktop thông thường:
+  # Recommended for local debuggers on standard Docker Engine/Desktop:
   - "127.0.0.1:9229:9229"
 
-  # KHÔNG nên dùng cho debugger nếu không có lớp bảo vệ riêng:
+  # AVOID for debuggers without separate network protection:
   # - "9229:9229"
   # - "0.0.0.0:9229:9229"
 ```
 
-Khi bỏ `HOST_IP`, Docker thường publish trên **mọi giao diện host**, không chỉ loopback. Cổng có thể được truy cập từ LAN/VPN hoặc bên ngoài tùy đường đi mạng và firewall.
+When `HOST_IP` is omitted, Docker typically publishes on **all host interfaces**, not only loopback. The port may become reachable from LAN/VPN or externally depending on routing and firewalls.
 
-### 2.2. Dạng dài với `host_ip`
+### 2.2. Long Syntax with `host_ip`
 
 ```yaml
 services:
@@ -109,17 +109,17 @@ services:
         protocol: tcp
 ```
 
-Đây là cách viết tương đương về ý nghĩa cổng cơ bản. Các trường:
+This is equivalent for basic port semantics. Fields:
 
 - `target`: container port.
-- `published`: host port, viết string.
-- `host_ip`: host bind address, ví dụ `127.0.0.1`.
-- `protocol`: `tcp` cho Node inspector, debugpy và JDWP.
-- `name`: nhãn mô tả mapping, không phải hostname/DNS hoặc ACL.
+- `published`: host port, written as a string.
+- `host_ip`: host bind address, e.g., `127.0.0.1`.
+- `protocol`: `tcp` for Node inspector, `debugpy`, and JDWP.
+- `name`: descriptive label for the mapping, not a hostname/DNS entry or ACL.
 
-Dạng dài phù hợp khi bạn muốn review rõ từng trường trong code review hoặc dùng cấu hình động theo môi trường.
+Long syntax works well when you want explicit clarity during code review or dynamic per-environment overrides.
 
-### 2.3. Không được nhầm `expose` với `ports`
+### 2.3. Do Not Confuse `expose` with `ports`
 
 ```yaml
 services:
@@ -129,16 +129,16 @@ services:
       - "9229"
 ```
 
-`expose` **không tạo host port mapping**. Nó mô tả cổng dành cho giao tiếp bên trong network. Ngược lại, một service khác **trên cùng network Compose** có thể kết nối `api:9229` khi tiến trình đang lắng nghe, kể cả bạn không khai báo `expose`.
+`expose` **does not create a host port mapping**. It documents a port intended for internal network communication. Conversely, another service **on the same Compose network** can connect to `api:9229` whenever the process is listening, even without declaring `expose`.
 
-Tương tự, lệnh `EXPOSE 9229` trong Dockerfile chỉ là metadata/ý định sử dụng cổng; nó không tự publish cổng ra host.
+Similarly, `EXPOSE 9229` in a Dockerfile is metadata/documentation of intended ports; it does not publish ports to the host.
 
-**Quan trọng về bảo mật:** xóa `ports` hoặc `expose` chưa chắc chặn container khác cùng network truy cập debugger. Phải xem **listener, topology network và quyền thực tế**.
+**Security takeaway:** removing `ports` or `expose` does not automatically block peer containers on the same network from reaching the debugger. Inspect the **listener, network topology, and actual permissions**.
 
-### 2.4. Không kết hợp `ports` với `network_mode: host`
+### 2.4. Do Not Combine `ports` with `network_mode: host`
 
 ```yaml
-# Không dùng mẫu này với network_mode: host
+# Do not use this pattern with network_mode: host
 services:
   api:
     image: node:22-alpine
@@ -147,56 +147,56 @@ services:
       - "127.0.0.1:9229:9229"
 ```
 
-`network_mode: host` làm container chia sẻ network namespace của host trong phạm vi nền tảng hỗ trợ; `ports` không áp dụng như bridge networking và Compose có thể báo lỗi. Đặc biệt, nếu ứng dụng dùng `--inspect=0.0.0.0:9229` trong host network, debugger có thể lắng nghe trực tiếp trên **mọi interface host**.
+`network_mode: host` shares the host's network namespace where supported; `ports` does not apply as in bridge networking, and Compose may report an error. Worse, if the app runs `--inspect=0.0.0.0:9229` in host networking, the debugger listens directly on **every host interface**.
 
-Với bài học này, **dùng bridge network mặc định và publish loopback**, không dùng host network để “sửa nhanh” lỗi kết nối IDE.
+For this lesson, **use the default bridge network and loopback publishing**, never host networking as a "quick fix" for IDE connection issues.
 
-Nguồn: [Docker Docs — Compose ports](https://docs.docker.com/reference/compose-file/services/#ports), [Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/) và [Compose networking](https://docs.docker.com/compose/how-tos/networking/).
+Sources: [Docker Docs — Compose ports](https://docs.docker.com/reference/compose-file/services/#ports), [Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/), and [Compose networking](https://docs.docker.com/compose/how-tos/networking/).
 
-## 3. Vì sao cổng gỡ lỗi nguy hiểm hơn cổng HTTP bình thường?
+## 3. Why Debug Ports Are Far More Dangerous Than Normal HTTP Ports
 
-Debugger được tạo để **điều khiển tiến trình**: đặt breakpoint, xem biến, chạy biểu thức, kiểm tra stack và đôi khi sửa state. Nhiều giao thức gỡ lỗi **không có bước xác thực mạnh tích hợp sẵn**.
+Debuggers are built to **control execution**: set breakpoints, inspect variables, evaluate expressions, inspect stacks, and sometimes mutate state. Many debug protocols **lack strong built-in authentication**.
 
-Node.js cảnh báo việc mở inspector trên địa chỉ công khai hoặc `0.0.0.0` mà người không tin cậy truy cập được có thể cho phép **thực thi mã tùy ý** trong tiến trình bị debug. Python `debugpy` đưa ra cảnh báo tương tự. Java JDWP cũng phải được coi là cổng đặc quyền cao.
+Node.js warns that exposing the inspector on a public address or `0.0.0.0` reachable by untrusted parties can allow **arbitrary code execution** inside the debugged process. Python `debugpy` issues the same warning. Java JDWP must likewise be treated as a high-privilege port.
 
-Một attacker có thể không cần đi qua luồng xác thực HTTP của ứng dụng. Nếu debugger cho quyền thực thi mã, họ có thể đọc dữ liệu ứng dụng có quyền truy cập, bao gồm file cấu hình hoặc secret được mount cho chính service đó.
+An attacker does not need to pass through the app's HTTP authentication flow. Once a debugger grants code execution, they can read anything the application has access to, including config files or secrets mounted into that service.
 
-### 3.1. Mức độ mở cổng
+### 3.1. Exposure Levels
 
-| Cấu hình/đường truy cập | Ai có thể thử kết nối? | Đánh giá cho debug |
+| Configuration / Access Path | Who Can Attempt to Connect? | Assessment for Debugging |
 | --- | --- | --- |
-| Không bật debugger | Không có listener debug ở container. | **An toàn hơn**; mặc định nên dùng ở CI/prod. |
-| Listener có, không publish host port | Các tiến trình/container có tuyến mạng tới listener có thể thử truy cập. | Vẫn cần cô lập network; không đồng nghĩa “không ai truy cập được”. |
-| `127.0.0.1:9229:9229` | Process trên Docker host và IDE local; các đường truy cập đặc biệt phụ thuộc runtime. | Lựa chọn bắt đầu cho **local dev tin cậy**. |
-| `[::1]:9229:9229` | Host IPv6 loopback nếu backend hỗ trợ. | Có thể dùng để giới hạn IPv6; không suy từ IPv4 rằng IPv6 đã được publish. |
-| `192.168.x.y:9229:9229` | Thiết bị có thể tới địa chỉ LAN đó, tùy routing/firewall. | Không nên nếu không có yêu cầu chia sẻ và kiểm soát. |
-| `9229:9229` hoặc `0.0.0.0:9229:9229` | Các interface host và mạng có thể tới chúng. | **Tránh** đối với debugger nhạy cảm. |
-| `network_mode: host` và debugger nghe `0.0.0.0` | Listener xuất hiện trong network namespace host. | Rủi ro cao; không dùng theo mẫu lab. |
+| Debugger disabled | No debug listener in container. | **Safer**; default for CI/prod. |
+| Listener active, no host port published | Processes/containers with network route to listener. | Still needs network isolation; does not mean "nobody can connect." |
+| `127.0.0.1:9229:9229` | Processes on Docker host and local IDE; edge paths depend on runtime. | Starting choice for **trusted local dev**. |
+| `[::1]:9229:9229` | Host IPv6 loopback if backend supports it. | Can restrict to IPv6; don't infer IPv6 publishing from IPv4. |
+| `192.168.x.y:9229:9229` | Devices able to reach that LAN address, per routing/firewall. | Avoid unless sharing is explicitly required and controlled. |
+| `9229:9229` or `0.0.0.0:9229:9229` | Host interfaces and networks able to reach them. | **Avoid** for sensitive debuggers. |
+| `network_mode: host` + debugger on `0.0.0.0` | Listener appears in host network namespace. | High risk; do not use in lab pattern. |
 
-**Không coi `127.0.0.1` là ranh giới bảo mật tuyệt đối.** Process khác trên cùng host vẫn có thể kết nối, và container cùng Docker network có thể kết nối trực tiếp tới cổng container nếu không có chặn mạng riêng.
+**Do not treat `127.0.0.1` as an absolute security boundary.** Other processes on the same host can still connect, and peer containers on the same Docker network can reach the container port directly unless isolated separately.
 
-**Caveat theo phiên bản Docker Engine:** tài liệu Docker ghi nhận ở các bản **trước 28.0.0**, host trên cùng phân đoạn mạng L2 trong một số tình huống có thể truy cập cổng dù được publish với địa chỉ localhost. Điều này là lý do phải cập nhật Engine và không sử dụng loopback host bind như biện pháp bảo vệ duy nhất cho debugger có quyền thực thi mã.
+**Docker Engine version caveat:** Docker documentation notes that in Engine releases **prior to 28.0.0**, hosts on the same L2 network segment could reach localhost-published ports under certain conditions. This reinforces keeping Engine updated and never relying on loopback host binding as the sole defense for a code-executing debugger.
 
-Các cấu hình mạng đặc biệt như direct routing, host networking, proxy hoặc firewall tùy biến cũng có thể làm khác kỳ vọng. Nếu thực sự cần gỡ lỗi remote, dùng VPN/SSH tunnel có xác thực và kiểm tra chính sách mạng thay vì mở debugger ra LAN.
+Special network setups like direct routing, host networking, proxies, or custom firewalls can also behave differently. If remote debugging is truly necessary, use an authenticated VPN/SSH tunnel and verify network policies rather than exposing the debugger on the LAN.
 
-### 3.2. Quy tắc bảo vệ tối thiểu
+### 3.2. Minimum Protection Rules
 
-1. **Không bật debugger trong base/production image nếu không cần.** Chỉ khởi chạy debug listener khi chủ động yêu cầu.
-2. Publish trên **host loopback** cho local dev; không dùng mapping mọi interface làm mặc định.
-3. Không đặt debugger trên service chứa credential production, dữ liệu khách hàng hoặc Docker socket nếu có lựa chọn dùng môi trường dev giả lập.
-4. Cấp **ít secret và quyền nhất**, tránh `privileged: true`, `network_mode: host`, bind mount host nhạy cảm.
-5. Hạn chế các container không tin cậy chia sẻ network với service có debugger.
-6. Nếu cần truy cập remote, mở đường **SSH tunnel/VPN có kiểm soát** thay vì publish thẳng port.
-7. Khi kết thúc phiên, **tắt debugger listener và xóa host port mapping**, không chỉ đóng cửa sổ IDE.
-8. Không chia sẻ URL WebSocket inspector, crash dump hoặc ảnh chụp biến có token trên chat/ticket.
+1. **Keep debuggers disabled in base/production images unless needed.** Launch the debug listener only when explicitly requested.
+2. Publish on **host loopback** for local dev; never default to wildcard all-interface mappings.
+3. Never attach debuggers to services holding production credentials, customer data, or the Docker socket when mock dev environments are an option.
+4. Grant **least privilege and minimal secrets**; avoid `privileged: true`, `network_mode: host`, and sensitive host bind mounts.
+5. Limit untrusted containers from sharing a network with a service running a debugger.
+6. When remote access is required, use a **controlled SSH tunnel/VPN** instead of publishing the port directly.
+7. When ending a session, **stop the debug listener and remove the host port mapping**, rather than merely closing the IDE window.
+8. Never share inspector WebSocket URLs, crash dumps, or variable screenshots containing tokens in chats or tickets.
 
-Nguồn: [Node.js — Debugging: Security implications](https://nodejs.org/learn/getting-started/debugging), [Node CLI — `--inspect`](https://nodejs.org/api/cli.html#--inspecthostport), [debugpy README](https://github.com/microsoft/debugpy).
+Sources: [Node.js — Debugging: Security implications](https://nodejs.org/learn/getting-started/debugging), [Node CLI — `--inspect`](https://nodejs.org/api/cli.html#--inspecthostport), [debugpy README](https://github.com/microsoft/debugpy).
 
-## 4. Thiết kế quy trình dev bằng file Compose riêng
+## 4. Designing a Dev Workflow Using a Separate Compose File
 
-### 4.1. Giữ file base không có debug port
+### 4.1. Keep the Base File Free of Debug Ports
 
-`compose.yaml` nên mô tả chế độ chạy bình thường, không xuất bản cổng gỡ lỗi:
+`compose.yaml` should describe normal execution with no published debug port:
 
 ```yaml
 name: debug-port-lab
@@ -210,17 +210,17 @@ services:
       - "127.0.0.1:8088:3000"
 ```
 
-Ví dụ trên chưa đủ để chạy vì chưa cung cấp `app.js`; phần lab ở mục 5 sẽ bổ sung file và bind mount.
+This snippet alone won't run yet because `app.js` isn't provided; the lab in section 5 adds the file and bind mount.
 
-Khi khởi động với:
+When started with:
 
 ```bash
 docker compose -f compose.yaml up -d
 ```
 
-service có thể mở HTTP cổng 8088 trên host loopback, nhưng **không có listener hoặc host port debugger**.
+the service opens HTTP port 8088 on host loopback, with **no debugger listener or host port**.
 
-### 4.2. Chỉ thêm debug bằng `compose.debug.yaml`
+### 4.2. Add Debugging Only via `compose.debug.yaml`
 
 `compose.debug.yaml`:
 
@@ -232,30 +232,30 @@ services:
       - "127.0.0.1:9229:9229"
 ```
 
-Sử dụng **hai file tường minh**:
+Use **both files explicitly**:
 
 ```bash
 docker compose -f compose.yaml -f compose.debug.yaml config --quiet
 docker compose -f compose.yaml -f compose.debug.yaml up -d
 ```
 
-Compose merge theo thứ tự:
+Compose merges in order:
 
-- `command` ở debug file **thay thế** command base.
-- `ports` có thể được **ghép thêm** theo quy tắc uniqueness. Cổng HTTP `127.0.0.1:8088:3000` ở base vẫn còn, và cổng debug `127.0.0.1:9229:9229` được bổ sung.
-- Những phần không thay đổi như image, volume, network vẫn được giữ.
+- `command` in the debug file **replaces** the base command.
+- `ports` are **merged/appended** per uniqueness rules. HTTP port `127.0.0.1:8088:3000` from base stays, and debug port `127.0.0.1:9229:9229` is added.
+- Unchanged fields like image, volumes, and networks remain intact.
 
-**Cảnh báo quan trọng:** nếu base đã có một mapping không an toàn như `"9229:9229"`, thêm `"127.0.0.1:9229:9229"` ở debug file **không chắc loại bỏ** mapping cũ. Hai mục có host IP khác nhau có thể cùng tồn tại hoặc gây xung đột khi bind. **Sửa/xóa mapping không an toàn ở nguồn**; luôn kiểm tra `docker compose ... config` trước `up`.
+**Important warning:** if base already had an unsafe mapping like `"9229:9229"`, adding `"127.0.0.1:9229:9229"` in the debug file **does not necessarily remove** the old mapping. Two entries with different host IPs can coexist or conflict at bind time. **Fix/remove unsafe mappings at the source**; always inspect `docker compose ... config` before `up`.
 
-### 4.3. Vì sao không đặt luôn `compose.override.yaml`?
+### 4.3. Why Not Use `compose.override.yaml`?
 
-Docker Compose có quy ước **tự đọc `compose.override.yaml`** cùng `compose.yaml` khi dùng lệnh mặc định, tùy cách gọi. Nếu đặt debug port ở file override mặc định, developer có thể bật debugger **ngoài ý định** chỉ với `docker compose up`.
+Docker Compose by convention **auto-loads `compose.override.yaml`** alongside `compose.yaml` on default commands depending on invocation. Putting a debug port in the default override risks developers **unintentionally enabling the debugger** just by running `docker compose up`.
 
-Đặt tên tường minh `compose.debug.yaml` và yêu cầu `-f compose.yaml -f compose.debug.yaml` giúp người chạy ý thức được đang kích hoạt chế độ có quyền nhạy cảm. Cũng nên **không chép debug file vào bộ tệp triển khai CI/prod**.
+Naming it explicitly `compose.debug.yaml` and requiring `-f compose.yaml -f compose.debug.yaml` ensures operators deliberately opt into sensitive privileges. Also **never copy the debug file into CI/prod deployment bundles**.
 
-### 4.4. Đừng gắn `profiles: [debug]` tùy tiện lên service chính
+### 4.4. Do Not Slap `profiles: [debug]` Onto the Main Service
 
-Compose profiles bật/tắt **service**, không phải bật/tắt riêng một field `ports` trong service. Nếu thêm:
+Compose profiles toggle **entire services**, not individual `ports` fields inside a service. Adding:
 
 ```yaml
 services:
@@ -263,26 +263,26 @@ services:
     profiles: [debug]
 ```
 
-vào service `api`, service có thể **không chạy ở chế độ thường**. Điều này thường không phải ý định khi chỉ muốn port 9229 xuất hiện trong một phiên debug.
+to `api` causes the service **not to start in normal mode**. That is rarely what you want when you only want port 9229 added during a debug session.
 
-Profiles phù hợp hơn với **service phụ trợ riêng**, ví dụ một dashboard/debug-tool có `profiles: [debug]`, còn API chính vẫn hoạt động bình thường. Muốn đổi `command` và port của **cùng service**, tệp override explicit `-f` thường dễ kiểm soát hơn.
+Profiles work better for **separate auxiliary services**, such as a debug dashboard/tool with `profiles: [debug]`, while the main API stays active normally. To swap `command` and add a port on **the same service**, explicit `-f` override files are easier to control.
 
-Nguồn: [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/), [Merge Specification](https://docs.docker.com/reference/compose-file/merge/), [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/).
+Sources: [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/), [Merge Specification](https://docs.docker.com/reference/compose-file/merge/), [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/).
 
-## 5. Bài thực hành: HTTP API bình thường và Node.js inspector chỉ ở localhost
+## 5. Hands-On Lab: Normal HTTP API and Localhost-Only Node.js Inspector
 
-Bài lab tự chứa này dùng Node.js có sẵn inspector trong runtime và một HTTP server chỉ sử dụng thư viện chuẩn. Không cần npm install, database, secrets hay volume dữ liệu quan trọng.
+This self-contained lab uses Node.js's built-in runtime inspector and a standard-library HTTP server. No `npm install`, database, secrets, or critical data volumes are needed.
 
-### 5.1. Điều kiện và cấu trúc
+### 5.1. Prerequisites and Structure
 
-Yêu cầu:
+Requirements:
 
-- Docker Compose plugin và Docker Engine hoặc Docker Desktop chạy Linux containers.
-- Có thể pull `node:22-alpine` nếu image chưa có.
-- Host port 8088 và 9229 chưa bị chiếm.
-- Làm trên máy phát triển tin cậy, không dùng máy public/shared runner; không sử dụng credential thật trong demo.
+- Docker Compose plugin and Docker Engine or Docker Desktop running Linux containers.
+- Ability to pull `node:22-alpine` if not cached.
+- Host ports 8088 and 9229 unused.
+- Work on a trusted development machine, never a public/shared runner; use no real credentials in the demo.
 
-Tạo thư mục riêng:
+Create a separate directory:
 
 ```text
 debug-port-lab/
@@ -291,9 +291,9 @@ debug-port-lab/
 └── compose.debug.yaml
 ```
 
-Chỉ **viết hai file YAML và JavaScript trong thư mục bài lab của bạn** khi thực hành riêng; bài Markdown này cung cấp nội dung để sao chép, không tự tạo những file thực hành trên máy hiện tại.
+Only **create the YAML and JavaScript files in your own lab directory** when practicing; this Markdown document provides contents to copy without modifying the current repository.
 
-### 5.2. Tệp `app.js`
+### 5.2. File `app.js`
 
 ```javascript
 const http = require("node:http");
@@ -320,14 +320,14 @@ process.on("SIGTERM", () => {
 });
 ```
 
-Giải thích:
+Explanation:
 
-- HTTP server lắng nghe `0.0.0.0:3000` **trong container**, để Docker có thể chuyển tiếp host port 8088 tới nó.
-- `requestCount` là một biến đơn giản để IDE có thể đặt breakpoint hoặc quan sát; không chứa dữ liệu nhạy cảm.
-- `SIGTERM` handler minh họa cách dừng HTTP listener có kiểm soát khi Compose dừng container.
-- Không có code tự mở debugger. Inspector chỉ xuất hiện khi **command** có `--inspect`.
+- The HTTP server listens on `0.0.0.0:3000` **inside the container** so Docker can forward host port 8088 to it.
+- `requestCount` is a simple variable for setting breakpoints or inspecting in an IDE; contains no sensitive data.
+- The `SIGTERM` handler demonstrates graceful listener shutdown when Compose stops the container.
+- Nothing in the code opens a debugger on its own. The inspector appears only when **`command`** passes `--inspect`.
 
-### 5.3. Tệp `compose.yaml`: chế độ thường
+### 5.3. File `compose.yaml`: Normal Mode
 
 ```yaml
 name: debug-port-lab
@@ -349,15 +349,15 @@ services:
       - "127.0.0.1:8088:3000"
 ```
 
-Ở đây:
+Here:
 
-- File nguồn `app.js` phải **tồn tại** trên host; `create_host_path: false` tránh Docker âm thầm tạo thư mục sai kiểu.
-- `read_only: true` cho phép container đọc source mà không sửa file trên host.
-- `init: true` giúp xử lý một số nhiệm vụ PID 1; không phải cơ chế hạn chế debug port.
-- Port HTTP được publish trên host loopback; không có port 9229.
-- Chế độ này đủ cho nhiều lần phát triển bình thường nếu không cần breakpoint.
+- Source file `app.js` must **exist** on the host; `create_host_path: false` prevents Docker from silently creating a mistyped directory.
+- `read_only: true` lets the container read source without modifying host files.
+- `init: true` handles PID 1 init responsibilities; it is not a debug-port restriction mechanism.
+- The HTTP port is published on host loopback; there is no port 9229.
+- This mode suffices for ordinary development when breakpoints aren't needed.
 
-### 5.4. Tệp `compose.debug.yaml`: chỉ bật khi cần
+### 5.4. File `compose.debug.yaml`: Enable Only When Needed
 
 ```yaml
 services:
@@ -367,13 +367,13 @@ services:
       - "127.0.0.1:9229:9229"
 ```
 
-Đừng chuyển phần `--inspect=0.0.0.0:9229` và debug mapping vào `compose.yaml` dùng chung. Override cần được **chọn có chủ ý**.
+Never move `--inspect=0.0.0.0:9229` or the debug port mapping into the shared `compose.yaml`. The override must be **selected deliberately**.
 
-Lưu ý khi inspector nghe `0.0.0.0` trong container: một container khác trên cùng network Compose có thể truy cập cổng 9229 của `api`. Lab chỉ có một service, nhưng khi ghép vào stack nhiều service, cần xem lại network isolation và quyền của các container đồng mạng.
+Note about the inspector listening on `0.0.0.0` inside the container: another container on the same Compose network can reach `api`'s port 9229. The lab has only one service, but in a multi-service stack, review network isolation and peer container trust.
 
-### 5.5. Bước 1 — Chạy chế độ bình thường
+### 5.5. Step 1 — Run in Normal Mode
 
-Từ thư mục `debug-port-lab`:
+From `debug-port-lab`:
 
 ```bash
 docker compose version
@@ -384,37 +384,37 @@ docker compose -f compose.yaml up -d
 docker compose -f compose.yaml ps
 ```
 
-Trên Linux/macOS/WSL, kiểm tra HTTP:
+On Linux/macOS/WSL, test HTTP:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:8088/
 ```
 
-Trên PowerShell, dùng `curl.exe` nếu muốn tránh khác biệt alias:
+On PowerShell, use `curl.exe` to avoid alias differences:
 
 ```powershell
 curl.exe --fail --silent --show-error http://127.0.0.1:8088/
 ```
 
-Kỳ vọng phản hồi:
+Expected response:
 
 ```text
 app-ok requests=1
 ```
 
-Nếu request khác đã chạy trước thì bộ đếm có thể lớn hơn 1.
+If prior requests already ran, the counter may exceed 1.
 
-Ở chế độ thường, lệnh:
+In normal mode, this command:
 
 ```bash
 curl --connect-timeout 2 http://127.0.0.1:9229/json/version
 ```
 
-**dự kiến không kết nối được** vì service chưa mở inspector và chưa publish port 9229. Kết quả thất bại là hành vi mong muốn. Trên PowerShell có thể dùng `curl.exe` với các tùy chọn tương ứng.
+**is expected to fail to connect** because the service has neither started the inspector nor published port 9229. Failing here is the desired behavior. On PowerShell, use `curl.exe` with the same options.
 
-### 5.6. Bước 2 — Kiểm tra cấu hình debug trước khi mở port
+### 5.6. Step 2 — Inspect Debug Configuration Before Opening the Port
 
-Chạy:
+Run:
 
 ```bash
 docker compose \
@@ -428,21 +428,21 @@ docker compose \
   config
 ```
 
-Từ output `config`, kiểm tra:
+In the `config` output, verify:
 
-| Trường | Kỳ vọng |
+| Field | Expectation |
 | --- | --- |
-| `api.command` | Có `--inspect=0.0.0.0:9229`. |
+| `api.command` | Includes `--inspect=0.0.0.0:9229`. |
 | HTTP mapping | `127.0.0.1:8088` → container `3000`. |
 | Debug mapping | `127.0.0.1:9229` → container `9229`. |
-| Có mapping không an toàn tới cổng 9229? | **Không** có `0.0.0.0:9229` hoặc mapping không ghi host IP. |
-| `api.volumes` | File bind `app.js` read-only như ở base. |
+| Any unsafe mapping to port 9229? | **No** `0.0.0.0:9229` or mapping omitting host IP. |
+| `api.volumes` | Read-only bind of `app.js` preserved from base. |
 
-Kết quả normalized của Compose có thể hiển thị `ports` ở cú pháp dài và thứ tự khác YAML nguồn. Đừng kiểm tra bằng cách so từng byte; xem đúng `host_ip`, `published` và `target`.
+Compose's normalized output may display `ports` in long syntax and in a different order from the source YAML. Don't compare byte-for-byte; check the actual `host_ip`, `published`, and `target`.
 
-Nếu model thực tế có thêm một mapping debug trên mọi interface, **không chạy `up`** cho tới khi đã loại bỏ nguồn cấu hình tạo mapping đó.
+If the effective model contains an extra all-interfaces debug mapping, **do not run `up`** until you remove the configuration source generating it.
 
-### 5.7. Bước 3 — Bật debugger bằng bộ file tường minh
+### 5.7. Step 3 — Enable Debugger Using the Explicit File Set
 
 ```bash
 docker compose \
@@ -461,40 +461,40 @@ docker compose \
   port api 9229
 ```
 
-Do `command` và `ports` thay đổi, Compose thường **recreate** container `api` để áp dụng cấu hình mới. `docker compose restart` **không phải** cách áp dụng một mapping mới vì restart container cũ không tái tạo cấu hình port binding.
+Because `command` and `ports` changed, Compose normally **recreates** the `api` container to apply the new configuration. `docker compose restart` **cannot** apply new port mappings because restarting an old container does not reconfigure port bindings.
 
-Kết quả `port api 9229` dự kiến mô tả host mapping tương đương:
+`port api 9229` is expected to output a host mapping equivalent to:
 
 ```text
 127.0.0.1:9229
 ```
 
-Output có thể khác chi tiết theo Docker Engine/Compose/backend; quan trọng là port 9229 được gắn **chỉ vào host loopback**.
+Exact output formatting can vary by Docker Engine/Compose/backend; the key requirement is that port 9229 binds **only to host loopback**.
 
-### 5.8. Bước 4 — Kiểm tra Node inspector mà không attach IDE
+### 5.8. Step 4 — Verify Node Inspector Without Attaching an IDE
 
-Từ **máy host chạy Docker local**, thử endpoint discovery của Node inspector:
+From the **host running local Docker**, query the Node inspector discovery endpoint:
 
 ```bash
 curl --fail --silent --show-error \
   http://127.0.0.1:9229/json/version
 ```
 
-Kỳ vọng JSON có metadata về inspector/browser protocol. Không phải API nghiệp vụ của app. Không cần đăng nội dung JSON lên nơi công khai vì endpoint có thể chứa metadata liên quan phiên debugger.
+Expect JSON containing inspector/browser protocol metadata. This is not an application API endpoint. Never paste this JSON publicly because it can contain debugger session metadata.
 
-Kiểm tra lại HTTP server:
+Test the HTTP server again:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:8088/
 ```
 
-Cổng 8088 vẫn phản hồi dù `command` đã bật inspector, trừ khi app đang bị IDE tạm dừng ở breakpoint.
+Port 8088 still responds even with the inspector enabled, unless the app is paused by an IDE at a breakpoint.
 
-**Không dùng `--inspect-brk` trong lab cơ bản** nếu bạn cần HTTP server lên ngay: tùy chọn này tạm dừng tiến trình từ lúc startup và có thể khiến healthcheck hoặc lệnh HTTP chờ mãi cho tới khi debugger attach.
+**Do not use `--inspect-brk` in the basic lab** if you need the HTTP server up immediately: that flag pauses execution from startup and can stall healthchecks or HTTP commands until a debugger attaches.
 
-### 5.9. Bước 5 — Gắn IDE và map source code
+### 5.9. Step 5 — Attach an IDE and Map Source Code
 
-Ví dụ cấu hình **VS Code Node Debugger** có thể được người học nhập vào IDE:
+Example **VS Code Node Debugger** configuration to enter in the IDE:
 
 ```json
 {
@@ -513,21 +513,21 @@ Ví dụ cấu hình **VS Code Node Debugger** có thể được người học
 }
 ```
 
-Trong lab:
+In the lab:
 
-- `address` trỏ tới host loopback, **không** phải service DNS `api`.
-- `port` là **host port** đã publish, không phải cổng 3000 của HTTP server.
-- `localRoot` là thư mục VS Code mở chứa `app.js`; `remoteRoot` là thư mục code trong container.
-- Nếu IDE mở một thư mục cha khác, cần sửa mapping nguồn để breakpoint khớp file.
-- Đặt breakpoint trong callback `createServer`, sau đó gửi request HTTP vào `127.0.0.1:8088`.
+- `address` points to host loopback, **not** service DNS `api`.
+- `port` is the published **host port**, not HTTP port 3000.
+- `localRoot` is the VS Code folder containing `app.js`; `remoteRoot` is the code directory inside the container.
+- If your IDE opened a parent folder, adjust source mappings so breakpoints match the files.
+- Place a breakpoint inside the `createServer` callback, then send an HTTP request to `127.0.0.1:8088`.
 
-Khi breakpoint dừng chương trình, việc API chậm/không phản hồi trong giây lát là **hiệu ứng gỡ lỗi**, không nhất thiết là lỗi Docker networking.
+When execution pauses at a breakpoint, the API hanging or responding slowly is the **expected debugging effect**, not a Docker networking failure.
 
-Bạn cũng có thể dùng Chrome DevTools theo hướng dẫn Node.js nếu môi trường hỗ trợ. Không chia sẻ WebSocket inspector URL hoặc để trình duyệt/extension không tin cậy gắn vào inspector.
+You can also use Chrome DevTools per Node.js docs if supported. Never share inspector WebSocket URLs or allow untrusted browsers/extensions to attach to the inspector.
 
-### 5.10. Bước 6 — Kiểm tra giới hạn truy cập đúng mức
+### 5.10. Step 6 — Verify Access Scope Properly
 
-Trên host phát triển:
+On the dev host:
 
 ```bash
 docker compose \
@@ -536,15 +536,15 @@ docker compose \
   port api 9229
 ```
 
-Kết quả cần có host IP `127.0.0.1`. Trên Linux host có thể kiểm tra listener/forwarding bằng công cụ như `ss -lntp`; trên Windows PowerShell có thể dùng `Get-NetTCPConnection -LocalPort 9229` nếu phù hợp. Docker Desktop có thể dùng proxy/VM nên hình thức process/forwarding không giống Linux native.
+The output must show host IP `127.0.0.1`. On a Linux host, you can inspect listeners/forwarding with tools like `ss -lntp`; on Windows PowerShell, `Get-NetTCPConnection -LocalPort 9229` can be used where appropriate. Docker Desktop uses a VM/proxy, so host-side listener representation differs from native Linux.
 
-Nếu có **một máy thử nghiệm LAN được phép** và chính sách nội bộ cho phép, có thể kiểm tra rằng cổng debugger **không được truy cập qua IP LAN của Docker host**. Tuy nhiên **không công bố port lên internet** hoặc tự mở firewall chỉ để kiểm chứng bài lab.
+If you have an **authorized LAN test machine** allowed by internal policy, you can verify the debug port is **unreachable via the Docker host's LAN IP**. Never expose ports to the Internet or open firewall rules solely to test a lab.
 
-**Giới hạn của phép thử:** ngay cả khi máy LAN không tới được `host:9229`, container khác cùng Docker network vẫn có thể nối tới `api:9229`. Host loopback binding **không phải ACL ở tầng network container**.
+**Scope limit of this test:** even if LAN machines cannot reach `host:9229`, peer containers on the same Docker network can still connect to `api:9229`. Host loopback binding **is not a container-network-level ACL**.
 
-### 5.11. Bước 7 — Tắt debugger hoàn toàn sau buổi học
+### 5.11. Step 7 — Turn Off the Debugger Completely After the Session
 
-Để dọn stack dev debug:
+To tear down the dev debug stack:
 
 ```bash
 docker compose \
@@ -553,7 +553,7 @@ docker compose \
   down
 ```
 
-Sau đó, nếu muốn chạy lại API bình thường:
+Then, if you want to run the normal API again:
 
 ```bash
 docker compose -f compose.yaml up -d
@@ -561,17 +561,17 @@ docker compose -f compose.yaml ps
 docker compose -f compose.yaml config --quiet
 ```
 
-Không còn debug override trong command/port mapping của API vừa được tạo từ base. Kiểm tra `ps` và phép thử kết nối cổng 9229: nó **phải không còn được publish** bởi project lab.
+The debug override is gone from both command and port mappings on the newly created base API. Verify with `ps` and a connection attempt on port 9229: it **must no longer be published** by the lab project.
 
-Chỉ đóng IDE hoặc dừng debugger client **không đủ**: nếu service vẫn chạy bằng `--inspect` và có `ports`, endpoint debug vẫn được mở.
+Simply closing the IDE or stopping the debugger client **is not enough**: if the service still runs with `--inspect` and `ports`, the debug endpoint stays open.
 
-Bài lab không có named volume chứa dữ liệu, nên `down` an toàn cho tài nguyên Compose của chính lab. Với stack có PostgreSQL/Redis production, không dùng `down -v` chỉ vì muốn tắt port debug.
+The lab has no data named volumes, so `down` safely cleans up the lab's Compose resources. For stacks with production-like PostgreSQL/Redis data, never run `down -v` just to close a debug port.
 
-## 6. Python debugpy và Java JDWP: cùng nguyên tắc, khác giao thức
+## 6. Python `debugpy` and Java JDWP: Same Principles, Different Protocols
 
-### 6.1. Python với `debugpy`
+### 6.1. Python with `debugpy`
 
-Ví dụ **chỉ dùng khi image đã cài `debugpy`** và module `myapp` có thật:
+Example **only for images where `debugpy` is installed** and module `myapp` exists:
 
 ```yaml
 services:
@@ -589,21 +589,21 @@ services:
       - "127.0.0.1:5678:5678"
 ```
 
-Giải thích:
+Explanation:
 
-- `--listen 0.0.0.0:5678` đặt **debugpy listener trong container**.
-- `127.0.0.1:5678:5678` publish lên host loopback.
-- IDE dùng địa chỉ host `127.0.0.1` và port 5678.
-- `--wait-for-client` là tùy chọn có thể khiến ứng dụng **chưa bắt đầu chạy** cho tới khi debugger attach; tránh dùng trong CI/healthcheck nếu không chủ đích.
-- Các máy/container cùng mạng có thể truy cập listener debugpy nếu network không chặn. Theo debugpy, ai kết nối được có thể thực thi mã trong tiến trình được debug.
+- `--listen 0.0.0.0:5678` sets the **debugpy listener inside the container**.
+- `127.0.0.1:5678:5678` publishes to host loopback.
+- The IDE connects to host `127.0.0.1` port 5678.
+- `--wait-for-client` pauses application startup until a debugger attaches; avoid in CI/healthchecks unless intentional.
+- Peer machines/containers on the same network can reach the `debugpy` listener unless blocked. Per `debugpy`, anyone able to connect can execute code inside the debugged process.
 
-Đừng thay lệnh run/entrypoint trong image production bằng debugpy mà chưa xác định runtime module và cách khởi động thực tế. Với Flask/FastAPI/Django có auto-reload, debugger có thể gắn nhầm vào process giám sát thay vì worker; phải kiểm tra process model.
+Do not swap a production image's run/entrypoint for `debugpy` without verifying the runtime module and actual startup command. With auto-reloading Flask/FastAPI/Django servers, debuggers may attach to the supervisor process rather than the worker; verify the process model.
 
-Nguồn: [debugpy README](https://github.com/microsoft/debugpy).
+Source: [debugpy README](https://github.com/microsoft/debugpy).
 
 ### 6.2. Java JDWP
 
-Ví dụ JVM **Java 9+ có hỗ trợ JDWP**, và `/app/app.jar` thực sự tồn tại:
+Example for **Java 9+ JVMs supporting JDWP** where `/app/app.jar` actually exists:
 
 ```yaml
 services:
@@ -618,52 +618,52 @@ services:
       - "127.0.0.1:5005:5005"
 ```
 
-- `address=*:5005` khiến JDWP nghe trên các interface trong container theo cú pháp JVM thích hợp.
-- `suspend=n` để ứng dụng khởi động không phải chờ debugger; `suspend=y` sẽ chờ attach.
-- `127.0.0.1:5005:5005` chỉ publish host loopback cho IDE local.
-- JDWP có thể cấp quyền mạnh đối với runtime Java; không mở trực tiếp cổng 5005 ra mạng không tin cậy.
+- `address=*:5005` tells JDWP to listen on container interfaces using modern JVM syntax.
+- `suspend=n` lets the app start without waiting for the debugger; `suspend=y` pauses waiting for attach.
+- `127.0.0.1:5005:5005` publishes only to host loopback for a local IDE.
+- JDWP grants broad power over the Java runtime; never expose port 5005 to untrusted networks.
 
-**Cú pháp listener thay đổi theo phiên bản JVM.** Đối với Java cũ và các runtime khác nhau, phải kiểm tra tài liệu của JVM đang chạy; ví dụ này không phải công thức chung cho mọi image.
+**Listener syntax varies across JVM versions.** For older Java releases and different runtimes, check the documentation for the running JVM; this snippet is not universal for every image.
 
-### 6.3. Bảng lựa chọn nhanh
+### 6.3. Quick Reference Table
 
-| Công nghệ | Container debug port thường gặp | Listener trong container | Host publish khuyến nghị |
+| Technology | Common Container Debug Port | In-Container Listener | Recommended Host Publish |
 | --- | --- | --- | --- |
 | Node.js inspector | `9229/tcp` | `--inspect=0.0.0.0:9229` | `127.0.0.1:9229:9229` |
 | Python debugpy | `5678/tcp` | `--listen 0.0.0.0:5678` | `127.0.0.1:5678:5678` |
-| Java JDWP | `5005/tcp` | `address=*:5005` cho JVM hỗ trợ | `127.0.0.1:5005:5005` |
+| Java JDWP | `5005/tcp` | `address=*:5005` on supported JVMs | `127.0.0.1:5005:5005` |
 
-Các port trên là **quy ước phổ biến**, không bắt buộc. Nếu host port xung đột, có thể đổi host port, ví dụ `127.0.0.1:19229:9229`, rồi IDE phải nối port **19229**, còn tiến trình Node vẫn dùng port **9229** trong container.
+These ports are **common conventions**, not mandatory. If a host port collides, change the host port—e.g., `127.0.0.1:19229:9229`—and point the IDE to **19229**, while Node inside the container keeps **9229**.
 
-## 7. Khi Docker daemon không chạy ngay trên máy mở IDE
+## 7. When the Docker Daemon Is Not Running Directly on the IDE Host
 
-### 7.1. Docker Desktop và WSL 2
+### 7.1. Docker Desktop and WSL 2
 
-Với Docker Desktop trên macOS/Windows, Linux containers chạy trong môi trường VM/backend được Desktop quản lý. Published port trên host loopback thường được Desktop chuyển tiếp để bạn dùng `127.0.0.1:9229` từ IDE trên máy host.
+With Docker Desktop on macOS/Windows, Linux containers run inside a Desktop-managed VM/backend. Host loopback published ports are normally forwarded by Desktop so your host IDE can reach `127.0.0.1:9229`.
 
-Tuy nhiên cần xác minh:
+Still verify:
 
-- Docker Desktop thực sự đang chạy Linux containers và Docker context đang trỏ tới daemon mong muốn.
-- Host port không bị ứng dụng khác dùng hoặc bị security software chặn.
-- VS Code/IDE chạy trên Windows host hay trong một WSL 2 distro; đường đi loopback giữa các namespace tùy backend và cấu hình WSL.
-- Debug listener bên trong container nghe `0.0.0.0` hoặc interface container thích hợp, không chỉ `127.0.0.1` của riêng container.
+- Docker Desktop is actually running Linux containers and the Docker context points to the intended daemon.
+- The host port isn't already taken by another app or blocked by security software.
+- Whether VS Code/the IDE runs on the Windows host or inside a WSL 2 distro; loopback paths across namespaces depend on backend and WSL settings.
+- The in-container debug listener binds `0.0.0.0` or an appropriate container interface, not only the container's own `127.0.0.1`.
 
-Không hardcode một IP bridge/VM như `172.17.0.1` để thay published port; nó không giải quyết việc xác định đúng debugger host và có thể thay khi restart Desktop hoặc network.
+Never hardcode a VM/bridge IP like `172.17.0.1` instead of published ports; it doesn't solve identifying the proper debug host and can change across Desktop or network restarts.
 
-### 7.2. Docker context từ xa
+### 7.2. Remote Docker Context
 
-Giả sử bạn mở IDE trên laptop A nhưng `docker context show` trỏ tới Docker Engine trên server B.
+Suppose your IDE runs on Laptop A while `docker context show` points to Docker Engine on Server B.
 
-Cấu hình:
+This configuration:
 
 ```yaml
 ports:
   - "127.0.0.1:9229:9229"
 ```
 
-thường bind port ở **host chạy Docker daemon B**, không phải laptop A. Khi đó IDE trên laptop không tự kết nối được `127.0.0.1:9229` vì loopback của laptop A khác loopback của server B.
+binds the port on **host B running the Docker daemon**, not Laptop A. The IDE on the laptop cannot reach `127.0.0.1:9229` directly because Laptop A's loopback differs from Server B's loopback.
 
-**Không sửa bằng cách đổi thành `0.0.0.0:9229:9229`** nếu server đang ở LAN/internet. Thay vào đó, dùng một tunnel đã xác thực từ laptop tới host B, ví dụ khi SSH được phê duyệt:
+**Never "fix" this by switching to `0.0.0.0:9229:9229`** when the server sits on a LAN or the Internet. Instead, use an authenticated tunnel from the laptop to host B, such as an approved SSH tunnel:
 
 ```bash
 ssh -N \
@@ -671,65 +671,65 @@ ssh -N \
   developer@remote-docker-host
 ```
 
-Giải thích:
+Explanation:
 
-- Phần `127.0.0.1:9229` trước dấu hai chấm trong `-L` là listener **trên laptop**.
-- Phần `127.0.0.1:9229` ở đích là nơi SSH server **trên máy B** sẽ kết nối.
-- Chỉ hoạt động khi SSH server trên máy B có thể tới đúng host-published port của Docker daemon.
-- IDE trên laptop kết nối `127.0.0.1:9229` qua tunnel.
-- SSH là cơ chế bảo vệ đường truyền và truy cập, nhưng vẫn phải dùng khóa/tài khoản được phê duyệt và tắt tunnel khi xong.
+- The first `127.0.0.1:9229` in `-L` is the listener **on the laptop**.
+- The target `127.0.0.1:9229` is where the SSH server **on machine B** connects.
+- Works only when machine B's SSH server can reach the Docker daemon's host-published port.
+- The laptop IDE connects to `127.0.0.1:9229` through the tunnel.
+- SSH protects transport and authentication, yet you must still use approved keys/accounts and close the tunnel when done.
 
-Trên remote CI runner, không nên mở debug port ra mạng công cộng để “attach khi build fail”; ưu tiên log, trace, test artifacts đã được làm sạch hoặc môi trường debug cô lập có thời gian sống ngắn.
+On remote CI runners, never open debug ports to public networks to "attach on build failure"; prefer sanitized logs, traces, test artifacts, or short-lived isolated debug environments.
 
-### 7.3. Một số giới hạn của `127.0.0.1`
+### 7.3. Limitations of `127.0.0.1`
 
-- Host loopback ngăn một số đường truy cập trực tiếp từ bên ngoài, nhưng **không ngăn process khác trên chính host**.
-- Debugger vẫn có thể được gọi qua IP/container port bởi một container khác trong **cùng Docker network**.
-- Docker Engine cũ hơn `28.0.0` có caveat bảo mật với port publish vào localhost từ cùng L2 network.
-- Docker Desktop, rootless, firewall, direct routing và IPv6 có khác biệt; phải kiểm thử **trên đúng nền tảng** thay vì chỉ đọc YAML.
+- Host loopback blocks certain external network paths, yet **does not block other processes on the same host**.
+- The debugger remains reachable by container IP/port from another container on the **same Docker network**.
+- Docker Engine versions older than `28.0.0` have a security caveat regarding localhost-published ports from the same L2 network.
+- Docker Desktop, rootless mode, firewalls, direct routing, and IPv6 behave differently; test **on the actual target platform** rather than reading YAML alone.
 
-Vì thế, giới hạn host IP là **một lớp giảm bề mặt tấn công**, không thay thế network isolation, quản lý quyền và không đưa credential thật vào container debug.
+Thus, restricting the host IP is **one attack-surface reduction layer**, not a substitute for network isolation, least privilege, or keeping real credentials out of debug containers.
 
-## 8. Chẩn đoán lỗi attach debugger có phương pháp
+## 8. Systematic Debugger Attach Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra và sửa |
+| Symptom | Common Cause | Check and Fix |
 | --- | --- | --- |
-| `Connection refused` tại `127.0.0.1:9229` | Inspector chưa được bật, service chưa recreate hoặc không publish host port. | Xem `command` trong `config`, `ps` và `docker compose port api 9229`. |
-| `ports` đúng nhưng inspector vẫn không kết nối | Debugger chỉ nghe `127.0.0.1` **bên trong container**, không nghe interface container. | Xem lệnh khởi động và cấu hình listener; dùng interface container phù hợp trong môi trường tin cậy. |
-| IDE nối được TCP nhưng không attach được | Sai giao thức: Node inspector ≠ debugpy ≠ JDWP; sai phiên bản IDE extension. | Chọn adapter debug và protocol đúng với ứng dụng. |
-| HTTP chạy tốt ở port 8088 nhưng debug fail | HTTP và debugger là **hai listener khác nhau**. | Kiểm tra port 9229 riêng, không suy từ HTTP healthy. |
-| Port 9229 đã được dùng | IDE/server cũ, container khác hoặc một tiến trình host đang chiếm cổng. | Đổi host port sang `19229`; giữ container port 9229, sửa IDE. |
-| `--inspect-brk` làm API không lên | Node tạm dừng từ startup chờ debugger. | Dùng `--inspect` khi muốn API chạy ngay; chỉ dùng `--inspect-brk` có chủ đích. |
-| Debugger có thể truy cập từ LAN | Mapping `9229:9229` hoặc `0.0.0.0`, hoặc cấu hình mạng/daemon đặc biệt. | Loại bỏ host mapping rộng, bind loopback, cập nhật Engine và xem firewall. |
-| Sau thêm override vẫn có host mapping không an toàn | `ports` được merge; mục cũ không tự bị xóa. | Xem merged `config`, xóa dòng không an toàn ở base/template. |
-| Container khác cùng network vào được `api:9229` | Host loopback binding chỉ kiểm soát publish qua host, không là ACL nội bộ. | Xem network membership và giới hạn peer access; không cấp secret/privileged quá rộng. |
-| `docker compose restart` không bật port mới | Port mapping được xác lập khi tạo container. | Dùng `up -d` với đúng bộ `-f` để Compose recreate nếu cấu hình đổi. |
-| `docker compose run api` không publish debug port | `run` không tạo service ports mặc định. | Nếu thực sự cần, dùng `run --service-ports` hoặc `--publish` có host IP phù hợp; tránh port collision. |
-| IDE trên laptop không tới `127.0.0.1` khi dùng remote context | Published port nằm trên **remote daemon host**. | Dùng SSH tunnel/VPN được phê duyệt, không publish all interfaces. |
-| Breakpoint không khớp source | Local path và container path khác; file bind chưa đúng, transpilation/source maps. | Đặt `localRoot`/`remoteRoot` hoặc source map theo runtime. |
-| Gỡ debug override nhưng port vẫn tồn tại | Container cũ chưa được recreate/down, hoặc file tự động override còn được đọc. | Kiểm tra `config`/`ps` với đúng bộ file, dùng `down` rồi `up` base. |
-| `expose: ["9229"]` mà không có host port | `expose` không publish host port. | Phân biệt giao tiếp nội bộ và host publish; đừng dùng expose làm biện pháp bảo mật. |
-| `ports` báo lỗi với `network_mode: host` | Host network bỏ qua/cấm port publishing. | Dùng bridge networking cho lab, không đổi network mode để mở debugger. |
-| Log chứa WebSocket inspector URL hoặc dữ liệu nhạy cảm | Runtime/IDE in thông tin debug hoặc code log object chứa secret. | Giới hạn log, không công bố endpoint, rotate credential nếu đã lộ. |
+| `Connection refused` at `127.0.0.1:9229` | Inspector not enabled, service not recreated, or host port unpublished. | Check `command` in `config`, `ps`, and `docker compose port api 9229`. |
+| `ports` looks right yet inspector fails to connect | Debugger listens only on `127.0.0.1` **inside the container**, not container interface. | Check startup command and listener config; bind appropriate container interface in trusted environments. |
+| IDE connects via TCP yet fails to attach | Protocol mismatch: Node inspector ≠ `debugpy` ≠ JDWP; wrong IDE extension version. | Pick matching debug adapter and protocol for the runtime. |
+| HTTP works on 8088 yet debug fails | HTTP and debugger are **two separate listeners**. | Inspect port 9229 independently; don't assume from HTTP health. |
+| Port 9229 already in use | Old IDE/server, another container, or host process occupies port. | Change host port to `19229`; keep container port 9229, update IDE. |
+| `--inspect-brk` prevents API from coming up | Node pauses at startup waiting for debugger. | Use `--inspect` when API must start immediately; use `--inspect-brk` only deliberately. |
+| Debugger reachable from LAN | `9229:9229` or `0.0.0.0` mapping, or special network/daemon setup. | Remove wildcard host mapping, bind loopback, update Engine, inspect firewall. |
+| Unsafe host mapping remains after adding override | `ports` merges lists; old entries aren't removed automatically. | Inspect merged `config`, remove unsafe line from base/template. |
+| Another container on same network reaches `api:9229` | Host loopback bind controls only host publishing, not internal ACLs. | Review network membership and peer isolation; avoid broad secrets/privileges. |
+| `docker compose restart` doesn't open new port | Port mappings are set at container creation. | Run `up -d` with exact `-f` files so Compose recreates when config changes. |
+| `docker compose run api` doesn't publish debug port | `run` omits service ports by default. | When truly needed, use `run --service-ports` or `--publish` with loopback host IP; avoid port collisions. |
+| Laptop IDE can't reach `127.0.0.1` on remote context | Published port resides on the **remote daemon host**. | Use an approved SSH tunnel/VPN; never publish on all interfaces. |
+| Breakpoints don't match source | Local and container paths differ; bind mount missing, transpilation/source maps. | Set `localRoot`/`remoteRoot` or runtime source maps. |
+| Removed debug override yet port stays open | Old container wasn't recreated/downed, or auto-loaded override remains. | Verify `config`/`ps` with exact files; run `down` then `up` base. |
+| `expose: ["9229"]` without host port | `expose` does not publish host ports. | Distinguish internal comms from host publishing; never treat `expose` as security. |
+| `ports` errors with `network_mode: host` | Host networking disallows/ignores port publishing. | Use bridge networking for lab; don't switch network mode to open debugger. |
+| Logs contain inspector WebSocket URL or sensitive data | Runtime/IDE prints debug info or code logs objects holding secrets. | Restrict logging, never expose endpoints, rotate leaked credentials. |
 
-### 8.1. Quy trình kiểm tra theo từng lớp
+### 8.1. Layered Verification Procedure
 
-1. **Xem nguồn cấu hình:** file base có debug flag không? file override nào được chọn? `COMPOSE_FILE`/`-f` có đúng không?
-2. **Xem model:** `docker compose -f compose.yaml -f compose.debug.yaml config` có đúng `command`, `host_ip`, `published`, `target`?
-3. **Xem container runtime:** `docker compose ... ps` có đang chạy và port mapping có được publish?
-4. **Xem tiến trình:** debugger có thật sự bật trong app không? Node `--inspect`, debugpy `--listen` hoặc JDWP agent có hoạt động?
-5. **Kiểm tra host endpoint:** từ đúng Docker host, thử kết nối đến `127.0.0.1:HOST_PORT`; với Node dùng endpoint `/json/version`.
-6. **Kiểm tra IDE:** adapter đúng, host port đúng, source mapping đúng, không bị breakpoint chặn khởi động.
-7. **Kiểm tra bảo mật:** không còn mapping trên mọi interface, không có peer container không tin cậy, không có secret production.
-8. **Dọn và thử lại:** đóng IDE, tắt debugger bằng `down` hoặc recreate về base, xác minh cổng không còn mở.
+1. **Inspect config sources:** Does the base file have debug flags? Which overrides are selected? Are `COMPOSE_FILE`/`-f` accurate?
+2. **Inspect model:** Does `docker compose -f compose.yaml -f compose.debug.yaml config` show expected `command`, `host_ip`, `published`, and `target`?
+3. **Inspect container runtime:** Are `docker compose ... ps` containers running with expected port mappings published?
+4. **Inspect process:** Is the debugger actually active in the app? Is Node `--inspect`, `debugpy --listen`, or JDWP agent running?
+5. **Inspect host endpoint:** From the actual Docker host, connect to `127.0.0.1:HOST_PORT`; for Node check `/json/version`.
+6. **Inspect IDE:** Correct adapter, correct host port, matching source maps, no startup-blocking breakpoint.
+7. **Inspect security:** No all-interface mappings left, no untrusted peer containers, no production secrets.
+8. **Clean up and re-verify:** Close IDE, stop debugger via `down` or recreate from base, verify port is closed.
 
-**Lưu ý:** `docker compose config --quiet` chỉ kiểm tra cấu hình tĩnh, không chứng minh tiến trình đã listen hay cổng được firewall cho phép.
+**Note:** `docker compose config --quiet` checks static configuration only; it does not prove the process is listening or allowed by firewalls.
 
-## 9. Kết hợp với quy trình DevOps nhiều service
+## 9. Integrating with Multi-Service DevOps Workflows
 
-Trong dự án có API, PostgreSQL, Redis và worker, không cần publish cổng DB/Redis/debugger chỉ để các container nói chuyện với nhau. Container cùng network dùng tên service và cổng **bên trong container**, ví dụ `db:5432` và `cache:6379`.
+In projects with an API, PostgreSQL, Redis, and workers, you do not need to publish DB/Redis/debugger ports just so containers can talk to each other. Containers on the same network use service names and **in-container ports**, e.g., `db:5432` and `cache:6379`.
 
-Ví dụ mô hình dev (chưa đủ để chạy vì image API giả định):
+Illustrative dev model (not runnable as-is because `example/api:dev` is hypothetical):
 
 ```yaml
 services:
@@ -768,45 +768,45 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Từ cấu hình trên:
+From this config:
 
-- `db` và `cache` không cần `ports` cho các kết nối nội bộ.
-- `db_data` là nơi lưu dữ liệu PostgreSQL, **không phải** phần của quy trình debug port.
-- `db_password` được cấp qua secret file; không in nó trong debugger screenshot hoặc logs.
-- `depends_on: service_healthy` giúp startup, nhưng API vẫn phải tự retry/reconnect khi DB down sau đó.
-- Nếu muốn debug API, chỉ bổ sung command/listener và host port trong **override dev** tường minh.
-- Debugger có quyền xem runtime nên dùng dữ liệu giả, không có credential production.
+- `db` and `cache` need no `ports` for internal connections.
+- `db_data` stores PostgreSQL data, **unrelated** to the debug port workflow.
+- `db_password` is supplied via a secret file; never print it in debugger screenshots or logs.
+- `depends_on: service_healthy` coordinates startup, yet the API must still retry/reconnect if the DB goes down later.
+- To debug the API, add the debug command/listener and host port only in an explicit **dev override**.
+- Because debuggers can inspect runtime memory, use dummy data rather than production credentials.
 
-### 9.1. CI và staging
+### 9.1. CI and Staging
 
-Trong CI thông thường:
+In normal CI:
 
-- Không nạp `compose.debug.yaml`.
-- Không bật `--inspect-brk` hoặc `--wait-for-client` làm job treo.
-- Không publish cổng debug lên shared runner.
-- Nếu cần điều tra lỗi, thu thập logs/trace/test outputs đã loại thông tin nhạy cảm.
-- Chỉ khi có môi trường debug cô lập, thời gian sống ngắn, người phụ trách và đường truy cập xác thực mới xem xét bật remote debugger.
+- Do not load `compose.debug.yaml`.
+- Do not enable `--inspect-brk` or `--wait-for-client` that hang jobs.
+- Never publish debug ports on shared runners.
+- To investigate failures, collect sanitized logs/traces/test outputs.
+- Only enable remote debugging in isolated, short-lived debug environments with a designated owner and authenticated access paths.
 
-Trong staging hoặc production, cần quy trình phê duyệt và biện pháp quản trị mạnh hơn một dòng `ports`. Đừng biến cấu hình local thuận tiện thành cổng quản trị lâu dài.
+In staging or production, use stricter approval workflows and controls than a single `ports` line. Never turn a convenient local setting into a long-lived administrative port.
 
-### 9.2. Các câu hỏi review bắt buộc
+### 9.2. Mandatory Review Questions
 
-Trước khi phê duyệt một thay đổi Compose có debug port:
+Before approving a Compose change containing a debug port:
 
-1. Listener debug có bật **chỉ** trong chế độ dev?
-2. Host mapping có ghi rõ `127.0.0.1` hoặc một chính sách truy cập tương đương đã được phê duyệt?
-3. Có cổng debug nào thừa hưởng từ base/extends/override khác không?
-4. Cùng network có container không tin cậy nào có thể nối trực tiếp cổng debug không?
-5. Có secret, Docker socket, dữ liệu thật hoặc quyền đặc biệt nào trong container debug không?
-6. Có hướng dẫn tắt debugger và xác minh port đóng sau buổi làm việc không?
-7. Docker daemon nằm ở đâu, và ai có thể kết nối port thực tế?
-8. Có ghi log, ảnh chụp IDE hay artifact nào làm lộ giá trị từ bộ nhớ của ứng dụng không?
+1. Is the debug listener enabled **only** in dev mode?
+2. Does the host mapping explicitly specify `127.0.0.1` or an approved equivalent access policy?
+3. Are any debug ports inherited from base, `extends`, or other overrides?
+4. Can untrusted containers on the same network connect directly to the debug port?
+5. Are secrets, the Docker socket, real data, or elevated privileges present in the debug container?
+6. Are instructions provided to shut down the debugger and verify port closure after the session?
+7. Where does the Docker daemon run, and who can reach the published port in practice?
+8. Can logs, IDE captures, or artifacts leak values from application memory?
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Scenarios
 
-### Tình huống 1 — Hai địa chỉ `0.0.0.0` khác nhau
+### Scenario 1 — Two Different `0.0.0.0` Addresses
 
-Bạn thấy:
+You see:
 
 ```yaml
 command: ["node", "--inspect=0.0.0.0:9229", "app.js"]
@@ -814,76 +814,76 @@ ports:
   - "127.0.0.1:9229:9229"
 ```
 
-**Hỏi:** Tại sao Node nghe `0.0.0.0` mà host vẫn chỉ publish `127.0.0.1`?
+**Question:** Why does Node listen on `0.0.0.0` while the host publishes only `127.0.0.1`?
 
-**Đáp án:** Vì đó là **hai network namespace/lớp khác nhau**. `0.0.0.0` trong command khiến Node nghe trên interface container; `127.0.0.1` trong `ports` giới hạn host publishing về loopback. Tuy nhiên debugger vẫn có thể tới được từ container khác cùng network, nên đây chưa phải bảo vệ tuyệt đối.
+**Answer:** Because those are **two separate network namespaces/layers**. `0.0.0.0` in `command` makes Node listen on the container interface; `127.0.0.1` in `ports` restricts host publishing to loopback. Still, the debugger remains reachable from peer containers on the same network, so it is not absolute isolation.
 
-### Tình huống 2 — Nhầm host và container port
+### Scenario 2 — Confusing Host and Container Ports
 
-Compose dùng `"127.0.0.1:19229:9229"`. IDE phải kết nối cổng nào?
+Compose uses `"127.0.0.1:19229:9229"`. Which port should the IDE connect to?
 
-**Đáp án:** IDE trên host local dùng `127.0.0.1:19229`. Node vẫn nghe `9229` bên trong container. Đổi host port giúp tránh xung đột mà không cần đổi debugger port trong ứng dụng.
+**Answer:** A local host IDE connects to `127.0.0.1:19229`. Node still listens on `9229` inside the container. Changing the host port avoids port conflicts without changing the app's debugger port.
 
-### Tình huống 3 — `ports` mở cổng ngoài ý muốn
+### Scenario 3 — `ports` Opening Ports Unintentionally
 
-`compose.yaml` chứa `"9229:9229"` và `compose.debug.yaml` thêm `"127.0.0.1:9229:9229"`.
+`compose.yaml` contains `"9229:9229"` and `compose.debug.yaml` adds `"127.0.0.1:9229:9229"`.
 
-**Hỏi:** Override có chắc làm mapping đầu tiên biến mất không?
+**Question:** Does the override remove the first mapping?
 
-**Đáp án:** Không. `ports` là một danh sách được merge theo quy tắc Compose và những mục khác host IP có thể cùng tồn tại hoặc gây xung đột. Phải loại bỏ mapping rộng từ cấu hình base/template và kiểm tra model cuối bằng `docker compose config`.
+**Answer:** No. `ports` is a list merged per Compose rules, and entries with different host IPs can coexist or conflict. Remove the broad mapping from the base/template and inspect the final model via `docker compose config`.
 
-### Tình huống 4 — Sai bind address trong container
+### Scenario 4 — Wrong In-Container Bind Address
 
-Node chạy `--inspect=127.0.0.1:9229` **trong container**, Compose đã publish host loopback tới container port 9229 nhưng IDE không attach.
+Node runs `--inspect=127.0.0.1:9229` **inside the container**; Compose publishes host loopback to container port 9229, yet the IDE cannot attach.
 
-**Đáp án:** Với bridge network thông thường, Docker forwarding cần listener reachable trên interface container, còn Node chỉ nghe loopback của riêng container. Chọn listener phù hợp như `0.0.0.0:9229` trong container **chỉ khi** host publishing/network đã được hạn chế và môi trường debug tin cậy.
+**Answer:** With standard bridge networking, Docker forwarding needs a listener reachable on the container interface, whereas Node listened only on the container's internal loopback. Use a suitable container listener such as `0.0.0.0:9229` **only when** host publishing/networks are restricted and the debug environment is trusted.
 
-### Tình huống 5 — Dùng profile để bật một port
+### Scenario 5 — Using a Profile to Toggle a Port
 
-Nhóm thêm `profiles: [debug]` lên service `api` nhằm chỉ bật port 9229 lúc dev, nhưng khi chạy bình thường API không xuất hiện.
+A team adds `profiles: [debug]` onto service `api` intending only to enable port 9229 during dev, yet `api` disappears during normal runs.
 
-**Đáp án:** `profiles` điều khiển **toàn bộ service**, không phải riêng field `ports`. Với cùng service, sử dụng override riêng; profile nên áp dụng cho debug tooling/service độc lập khi thích hợp.
+**Answer:** `profiles` toggles **the entire service**, not just `ports`. For the same service, use a separate override file; use profiles for standalone debug tooling/services when appropriate.
 
-### Tình huống 6 — Remote Docker daemon
+### Scenario 6 — Remote Docker Daemon
 
-Docker CLI trên laptop dùng remote context tới máy CI. Compose publish `127.0.0.1:9229:9229`; IDE trên laptop không tới được `127.0.0.1:9229`.
+The Docker CLI on a laptop uses a remote context pointing to a CI host. Compose publishes `127.0.0.1:9229:9229`; the laptop IDE cannot connect to `127.0.0.1:9229`.
 
-**Đáp án:** Port được publish ở host của **remote Docker daemon**, không phải loopback laptop. Dùng đường hầm SSH/VPN được cấp quyền hoặc môi trường debug cô lập; không đổi thành `0.0.0.0` để mở từ xa một cách tùy tiện.
+**Answer:** The port is published on the **remote Docker daemon host**, not the laptop's loopback. Use an authorized SSH/VPN tunnel or an isolated debug environment; never change it to `0.0.0.0` carelessly to expose it remotely.
 
-### Tình huống 7 — Dùng `docker compose run`
+### Scenario 7 — Using `docker compose run`
 
-Service có `ports` đúng, nhưng `docker compose run api` khởi tạo container một lần và IDE không thấy cổng.
+A service defines `ports` properly, yet `docker compose run api` starts a one-off container and the IDE sees no port.
 
-**Đáp án:** `docker compose run` **không publish service ports mặc định**. Có thể dùng `run --service-ports` nếu thực sự muốn và host port đang rảnh, nhưng để chạy server dài hạn thường dùng `up` với đúng file debug đơn giản hơn.
+**Answer:** `docker compose run` **does not publish service ports by default**. You can use `run --service-ports` if truly needed and the host port is free, though for long-running servers using `up` with the debug override is simpler.
 
-### Tình huống 8 — Tắt IDE đã đủ chưa?
+### Scenario 8 — Is Closing the IDE Enough?
 
-Developer đóng cửa sổ VS Code nhưng API vẫn chạy Node `--inspect` và Compose vẫn publish `127.0.0.1:9229`.
+A developer closes VS Code, leaving the API running Node `--inspect` and Compose publishing `127.0.0.1:9229`.
 
-**Đáp án:** Chưa đủ. Debug listener và host mapping vẫn có thể tồn tại. Phải tắt stack debug hoặc recreate lại service bằng cấu hình base, rồi kiểm tra cổng 9229 không còn được publish.
+**Answer:** Not enough. The debug listener and host mapping remain active. Shut down the debug stack or recreate the service from the base config, then verify port 9229 is no longer published.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi phân biệt được **debug listener trong container** và **host-published port**.
-- Tôi biết dùng `ports: ["127.0.0.1:9229:9229"]` hoặc `host_ip: 127.0.0.1`, không mặc định dùng `9229:9229`.
-- Tôi hiểu debugger có thể cho phép thực thi mã và không nên mở ra mạng không tin cậy.
-- Tôi biết `expose`/`EXPOSE` không publish cổng và không phải ACL cho container cùng network.
-- Tôi sử dụng `compose.debug.yaml` explicit cùng `-f` thay vì để cổng debug trong base.
-- Tôi kiểm tra merge `ports` để tránh giữ lại một mapping rộng từ file khác.
-- Tôi dùng `docker compose port`, `ps`, `config` và một endpoint phù hợp để xác minh.
-- Tôi biết dùng host port tương ứng trong IDE và map `localRoot`/`remoteRoot` nếu cần.
-- Tôi hiểu remote daemon/WSL 2/Docker Desktop có thể thay đổi cách truy cập host localhost.
-- Tôi biết khi nào dùng SSH tunnel, khi nào phải tắt debugger, và không đưa secret production vào phiên debug.
+- I distinguish the **in-container debug listener** from the **host-published port**.
+- I use `ports: ["127.0.0.1:9229:9229"]` or `host_ip: 127.0.0.1` instead of defaulting to `9229:9229`.
+- I understand debuggers can grant code execution and should never be opened on untrusted networks.
+- I know `expose`/`EXPOSE` does not publish ports and is not an ACL for peer containers.
+- I use an explicit `compose.debug.yaml` with `-f` instead of putting debug ports in base config.
+- I inspect merged `ports` to avoid retaining broad mappings from other files.
+- I verify with `docker compose port`, `ps`, `config`, and appropriate endpoints.
+- I configure matching host ports in the IDE and map `localRoot`/`remoteRoot` as needed.
+- I understand remote daemons/WSL 2/Docker Desktop can affect host `localhost` reachability.
+- I know when to use an SSH tunnel, when to shut down the debugger, and never to put production secrets into debug sessions.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Publishing ports](https://docs.docker.com/engine/network/port-publishing/) — host bind IP, khác biệt public/localhost và cảnh báo phiên bản Docker Engine trước 28.0.0.
-- [Docker Docs — Compose `ports`](https://docs.docker.com/reference/compose-file/services/#ports) — short/long syntax, `host_ip`, `published` và giới hạn với `network_mode: host`.
-- [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — file override và quy tắc merge `ports`.
-- [Docker Docs — Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) — profiles điều khiển services, không phải từng field.
-- [Docker Docs — docker compose port](https://docs.docker.com/reference/cli/docker/compose/port/) — kiểm tra published port runtime.
-- [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/) — không publish service ports mặc định, tùy chọn `--service-ports`.
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — DNS giữa container, network isolation và host port mapping.
-- [Node.js — Debugging](https://nodejs.org/learn/getting-started/debugging) và [`--inspect`](https://nodejs.org/api/cli.html#--inspecthostport) — inspector security, listener và DevTools protocol.
-- [Microsoft debugpy](https://github.com/microsoft/debugpy) — debugpy `--listen`, `--wait-for-client` và cảnh báo thực thi mã khi port có thể truy cập.
-- [VS Code — Node.js Debugging](https://code.visualstudio.com/docs/nodejs/nodejs-debugging) — attach vào tiến trình và map `localRoot`/`remoteRoot`.
+- [Docker Docs — Publishing ports](https://docs.docker.com/engine/network/port-publishing/) — host bind IP, public vs. localhost differences, and Docker Engine pre-28.0.0 caveat.
+- [Docker Docs — Compose `ports`](https://docs.docker.com/reference/compose-file/services/#ports) — short/long syntax, `host_ip`, `published`, and `network_mode: host` limits.
+- [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — override files and `ports` merge rules.
+- [Docker Docs — Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) — profiles toggle services, not individual fields.
+- [Docker Docs — docker compose port](https://docs.docker.com/reference/cli/docker/compose/port/) — inspecting runtime published ports.
+- [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/) — ports unpublished by default, `--service-ports` option.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — container DNS, network isolation, and host port mapping.
+- [Node.js — Debugging](https://nodejs.org/learn/getting-started/debugging) and [`--inspect`](https://nodejs.org/api/cli.html#--inspecthostport) — inspector security, listeners, and DevTools protocol.
+- [Microsoft debugpy](https://github.com/microsoft/debugpy) — `debugpy --listen`, `--wait-for-client`, and code-execution warnings when ports are accessible.
+- [VS Code — Node.js Debugging](https://code.visualstudio.com/docs/nodejs/nodejs-debugging) — attaching to processes and mapping `localRoot`/`remoteRoot`.

@@ -1,55 +1,55 @@
-# Quyền khám phá mount mà repository cần sử dụng
+# Mount Discovery Permissions Required by Repositories
 
-## 1. Vì sao Vault Repository cần nhận diện mount?
+## 1. Why Does Vault Repository Need Mount Detection?
 
-Trong Spring Vault, ứng dụng Java thường truy cập HashiCorp Vault qua `VaultTemplate`, các thao tác KV (`VaultKeyValueOperations`) hoặc lớp repository lưu đối tượng theo khóa. Trước khi đọc, ghi hay liệt kê dữ liệu, client phải biết **secret engine được mount ở đâu** và **API của engine đó có dạng nào**. Đây là vấn đề đặc biệt quan trọng với KV v1 và KV v2: cùng một đường dẫn logic nhưng HTTP path, metadata và quy tắc phân quyền khác nhau.
+In Spring Vault, Java applications commonly access HashiCorp Vault via `VaultTemplate`, KV operations (`VaultKeyValueOperations`), or repository layers storing objects by key. Before reading, writing, or listing data, the client must know **where the secrets engine is mounted** and **which API format that engine expects**. This is especially important between KV v1 and KV v2: identical logical paths translate to different HTTP paths, metadata endpoints, and authorization rules.
 
-Ví dụ, một ứng dụng quản lý đơn hàng lưu dữ liệu tại:
+For example, an order-management application stores data at:
 
-- **Mount:** `kv/`, nơi Vault gắn KV secrets engine.
-- **Đường dẫn dữ liệu thuộc ứng dụng:** `apps/orders/`.
-- **Khóa của đối tượng:** `order-001`.
-- **Đường dẫn logic trong ứng dụng:** `apps/orders/order-001`.
+- **Mount:** `kv/`, where Vault attaches the KV secrets engine.
+- **Application data path:** `apps/orders/`.
+- **Object key:** `order-001`.
+- **Logical path inside the application:** `apps/orders/order-001`.
 
-Với KV v2, thao tác đọc giá trị tương ứng với API `GET /v1/kv/data/apps/orders/order-001`, trong khi liệt kê tên khóa dùng `LIST /v1/kv/metadata/apps/orders`. Đường dẫn `kv` là mount, còn `apps/orders/...` là đường dẫn bên trong engine. Nhầm lẫn hai phần dẫn đến lỗi cấu hình và cấp quyền sai.
+On KV v2, reading values maps to `GET /v1/kv/data/apps/orders/order-001`, whereas listing key names uses `LIST /v1/kv/metadata/apps/orders`. `kv` is the mount, while `apps/orders/...` is the path inside the engine. Mixing these two parts leads to misconfiguration and broken permissions.
 
-**Khám phá mount (mount discovery)** là quá trình client hoặc thành phần tích hợp xác định secret engine ứng với đường dẫn yêu cầu, đôi khi đọc thông tin về loại và phiên bản KV. Không phải mọi lệnh repository đều bắt buộc gọi API khám phá: nếu backend và phiên bản đã được cấu hình tường minh, một số luồng làm việc trực tiếp với API dữ liệu. Hãy xác định hành vi theo phiên bản Spring Vault, cách khởi tạo repository và cấu hình thực tế đang dùng.
+**Mount discovery** is the process by which a client or integration component determines which secrets engine serves a requested path, sometimes reading engine type and KV version metadata. Not every repository operation has to call a discovery API: when the backend and version are configured explicitly, some flows talk straight to the data API. Verify actual behavior based on your Spring Vault version, repository setup, and runtime configuration.
 
-## 2. Ba lớp quyền cần phân biệt
+## 2. Three Permission Layers to Distinguish
 
-| Lớp | Đường dẫn / đối tượng | Mục đích | Nguyên tắc phân quyền |
+| Layer | Path / Target | Purpose | Authorization Principle |
 |---|---|---|---|
-| Nhận diện mount | Thông tin về engine tại `kv/`, có thể qua `sys/internal/ui/mounts/<path>` | Xác định engine và lựa chọn API phù hợp | Phụ thuộc cách client khám phá và cơ chế kiểm tra quyền của Vault; không mặc định cấp quyền quản trị hệ thống |
-| Truy cập giá trị | KV v2: `kv/data/apps/orders/*` | Đọc, tạo, cập nhật và xóa giá trị | Cấp đúng capabilities cho thao tác repository cần thực hiện |
-| Truy cập metadata / liệt kê | KV v2: `kv/metadata/apps/orders` và các cấp con cần thiết | Liệt kê khóa, xem metadata phiên bản nếu cần | Cấp `list` hoặc `read` có chủ đích; tránh mở rộng phạm vi liệt kê |
+| Mount detection | Engine info at `kv/`, potentially via `sys/internal/ui/mounts/<path>` | Identify engine and select the proper API | Depends on client discovery mechanics and Vault's permission checks; never grant system-admin rights by default |
+| Value access | KV v2: `kv/data/apps/orders/*` | Read, create, update, and delete values | Grant exact capabilities for the repository actions required |
+| Metadata / listing access | KV v2: `kv/metadata/apps/orders` and needed subpaths | List keys, inspect version metadata if needed | Grant `list` or `read` intentionally; avoid broadening listing scope |
 
-Cần hiểu rõ hai endpoint dễ bị nhầm:
+Understand two easily confused endpoints clearly:
 
-**`sys/internal/ui/mounts/<path>`:** một số phiên bản Vault và client sử dụng đường dẫn nội bộ này để nhận diện mount cho một đường dẫn secrets cụ thể. Vault có cơ chế kiểm tra quyền dựa trên quyền truy cập đường dẫn secrets tương ứng; việc viết ACL trực tiếp cho endpoint nội bộ **không phải giải pháp mặc định** cho lỗi preflight. API nội bộ cũng không nên được xem là hợp đồng ổn định để ứng dụng nghiệp vụ gọi thường xuyên. Khi có lỗi 403, trước tiên kiểm tra quyền ở đường dẫn dữ liệu thật, cách client tạo URL và phiên bản Vault.
+**`sys/internal/ui/mounts/<path>`:** some Vault versions and clients query this internal path to detect the mount covering a specific secrets path. Vault evaluates access using permissions on the corresponding secrets path; writing ACLs directly against the internal endpoint is **not the default fix** for preflight errors. Nor should internal APIs be treated as stable contracts for regular business calls. When encountering 403s, check permissions on the real data path, how the client constructs URLs, and the Vault version first.
 
-**`sys/mounts` và các endpoint quản trị mount:** dành cho những hành động như liệt kê, bật/tắt hoặc cấu hình secret engines. Những quyền này thường thuộc trách nhiệm của đội vận hành Vault. Repository dùng để lưu đối tượng không cần khả năng bật engine, đọc danh sách mọi mount hoặc sửa cấu hình mount chỉ để thực hiện CRUD.
+**`sys/mounts` and mount-administration endpoints:** reserved for listing, enabling/disabling, or configuring secrets engines. Those privileges generally belong to the Vault operations team. A repository storing application objects does not need to enable engines, list every mount, or alter mount settings just to execute CRUD.
 
-Một token có thể đọc `kv/data/apps/orders/order-001` thành công nhưng không thể gọi `vault secrets list`. Đó thường là trạng thái **đúng theo nguyên tắc ít quyền nhất**, không phải lỗi cần khắc phục bằng quyền quản trị.
+A token that successfully reads `kv/data/apps/orders/order-001` yet cannot run `vault secrets list` is typically **properly following the principle of least privilege**, not suffering from a bug needing admin permissions.
 
-## 3. KV v1 và KV v2 thay đổi đường dẫn ACL như thế nào?
+## 3. How Do KV v1 and KV v2 Change ACL Paths?
 
-Giả sử mount là `kv/` và object key là `apps/orders/order-001`.
+Assume mount `kv/` and object key `apps/orders/order-001`.
 
-| Thao tác | KV v1 | KV v2 | Capability thường cần |
+| Operation | KV v1 | KV v2 | Capabilities Typically Needed |
 |---|---|---|---|
-| Đọc secret | `GET /v1/kv/apps/orders/order-001` | `GET /v1/kv/data/apps/orders/order-001` | `read` |
-| Ghi secret mới / cập nhật | `POST /v1/kv/apps/orders/order-001` | `POST /v1/kv/data/apps/orders/order-001` | `create` / `update` theo tình huống |
-| Liệt kê khóa | `LIST /v1/kv/apps/orders` | `LIST /v1/kv/metadata/apps/orders` | `list` trên path được liệt kê |
-| Xóa giá trị | `DELETE /v1/kv/apps/orders/order-001` | `DELETE /v1/kv/data/apps/orders/order-001` | `delete` |
-| Đọc metadata phiên bản | Không có endpoint tương đương KV v2 | `GET /v1/kv/metadata/apps/orders/order-001` | `read`, nếu thực sự dùng |
+| Read secret | `GET /v1/kv/apps/orders/order-001` | `GET /v1/kv/data/apps/orders/order-001` | `read` |
+| Write new / update secret | `POST /v1/kv/apps/orders/order-001` | `POST /v1/kv/data/apps/orders/order-001` | `create` / `update` per case |
+| List keys | `LIST /v1/kv/apps/orders` | `LIST /v1/kv/metadata/apps/orders` | `list` on listed path |
+| Delete value | `DELETE /v1/kv/apps/orders/order-001` | `DELETE /v1/kv/data/apps/orders/order-001` | `delete` |
+| Read version metadata | No KV v2 equivalent | `GET /v1/kv/metadata/apps/orders/order-001` | `read`, if actually used |
 
-Chú ý: `DELETE` trên endpoint `data` của KV v2 thường thực hiện **soft delete phiên bản mới nhất**; xóa hẳn lịch sử dùng các endpoint khác và quyền khác. Không cấp quyền với `destroy`, `undelete` hay các endpoint quản lý phiên bản khi repository không có nghiệp vụ tương ứng.
+Note: `DELETE` on KV v2's `data` endpoint normally performs a **soft delete of the latest version**; erasing history uses different endpoints and permissions. Never grant `destroy`, `undelete`, or version-management permissions when the repository has no matching business need.
 
-Với KV v2, ACL bảo vệ **API path thực** (`data` / `metadata`), trong khi khi dùng Spring Vault ta thường truyền **đường dẫn logic** không chứa những đoạn này. Tự chèn `data/` vào key logic hoặc áp dụng policy KV v1 cho KV v2 đều có thể gây 403 hoặc 404 khó hiểu.
+With KV v2, ACLs govern the **actual API path** (`data` / `metadata`), whereas in Spring Vault you typically pass the **logical path** without those segments. Manually inserting `data/` into logical keys or applying KV v1 policies to KV v2 causes confusing 403 or 404 errors.
 
-## 4. Policy tối thiểu cho một repository KV v2
+## 4. Minimal Policies for a KV v2 Repository
 
-Giả sử Spring Vault được cấu hình rõ mount `kv` và ứng dụng chỉ sở hữu key dưới `apps/orders/`. Policy cho repository **chỉ đọc theo ID** có thể bắt đầu như sau:
+Suppose Spring Vault explicitly targets mount `kv` and the application owns only keys under `apps/orders/`. A policy for a **read-only-by-ID** repository might start as:
 
 ~~~hcl
 # orders-repository-read.hcl
@@ -58,7 +58,7 @@ path "kv/data/apps/orders/*" {
 }
 ~~~
 
-Nếu repository phải tạo và cập nhật object:
+If the repository must create and update objects:
 
 ~~~hcl
 # orders-repository-write.hcl
@@ -67,11 +67,11 @@ path "kv/data/apps/orders/*" {
 }
 ~~~
 
-Nếu ứng dụng gọi `deleteById` hoặc thao tác xóa tương đương, bổ sung `delete` **trên chính phạm vi `data`**. Nếu thực hiện `findAll` hoặc phải liệt kê tên khóa, bổ sung riêng `list` cho metadata:
+If the application calls `deleteById` or equivalent deletion, add `delete` **on the exact `data` scope**. If executing `findAll` or listing key names, add `list` separately on metadata:
 
 ~~~hcl
-# Chỉ bổ sung khi repository thực sự cần liệt kê khóa.
-# Có cả đường dẫn thư mục và các cấp con nếu cần duyệt lồng nhau.
+# Add only when the repository genuinely needs to list keys.
+# Includes both the directory path and child paths if nested traversal is needed.
 path "kv/metadata/apps/orders" {
   capabilities = ["list"]
 }
@@ -81,14 +81,14 @@ path "kv/metadata/apps/orders/*" {
 }
 ~~~
 
-Một số thư viện cần đọc metadata của **một khóa cụ thể** để phục vụ xử lý phiên bản. Chỉ trong trường hợp đó mới bổ sung `read` trên `kv/metadata/apps/orders/*`; không suy ra rằng `read` metadata là bắt buộc cho mọi `get` của KV v2.
+Some libraries need to read metadata for **a specific key** to support version handling. Only in that case add `read` on `kv/metadata/apps/orders/*`; do not assume metadata `read` is mandatory for every KV v2 `get`.
 
-Điểm cần cân nhắc với `list`: việc liệt kê trả về **tên khóa**, và danh sách không được Vault tự lọc xuống từng key theo ACL đọc giá trị. Vì vậy hãy phân chia đường dẫn theo workload/tenant và hạn chế cấp `list` trên thư mục chung. Quyền đọc value và quyền xem tên các key là hai quyết định bảo mật độc lập.
+A key consideration with `list`: listing returns **key names**, and Vault does not filter lists down to individual keys according to value-read ACLs. Partition paths by workload/tenant and restrict `list` on shared directories. Value-read access and key-name visibility are two independent security decisions.
 
-Không sử dụng policy quá rộng như:
+Never use overly broad policies such as:
 
 ~~~hcl
-# Không áp dụng cho workload thông thường.
+# Never apply to ordinary workloads.
 path "sys/*" {
   capabilities = ["read", "list", "sudo"]
 }
@@ -98,28 +98,28 @@ path "kv/*" {
 }
 ~~~
 
-Những quyền này mở rộng đáng kể phạm vi của token so với nhu cầu của một repository đơn lẻ.
+These permissions dramatically expand token scope beyond what a single repository needs.
 
-## 5. Đường đi từ VaultRepository đến mount
+## 5. Path from VaultRepository to the Mount
 
-Sơ đồ sau minh họa các nhánh có thể xảy ra. **Nhánh khám phá là tùy cấu hình và phiên bản client**, không phải chuỗi HTTP bắt buộc của mọi repository.
+The diagram below shows possible execution paths. **The discovery branch depends on configuration and client version**, not a mandatory HTTP sequence for every repository.
 
 ~~~mermaid
 flowchart TD
     A["Java service / repository"] --> B["Spring Vault: VaultTemplate / KV operations"]
-    B --> C{"Đã biết chính xác mount và KV version?"}
-    C -->|Có| D["Xây dựng URL KV v1 hoặc KV v2"]
-    C -->|Chưa| E["Khám phá mount / nhận diện backend (nếu client hỗ trợ)"]
+    B --> C{"Mount and KV version already known?"}
+    C -->|Yes| D["Build KV v1 or KV v2 URL"]
+    C -->|No| E["Mount discovery / backend detection (if client supports it)"]
     E --> D
-    D --> F{"Thao tác repository"}
-    F -->|Đọc / ghi| G["API dữ liệu: KV v2 /data/..."]
-    F -->|Liệt kê| H["API metadata: KV v2 /metadata/..."]
-    G --> I["Vault kiểm tra ACL của token"]
+    D --> F{"Repository operation"}
+    F -->|Read / write| G["Data API: KV v2 /data/..."]
+    F -->|List| H["Metadata API: KV v2 /metadata/..."]
+    G --> I["Vault evaluates token ACLs"]
     H --> I
-    I --> J["Kết quả hoặc lỗi 403 / 404"]
+    I --> J["Result or 403 / 404 error"]
 ~~~
 
-Ví dụ Java thao tác KV v2 với backend được chỉ rõ (dành cho những luồng sử dụng `VaultTemplate`):
+Java example performing KV v2 operations with an explicit backend (for flows using `VaultTemplate`):
 
 ~~~java
 import java.util.Map;
@@ -147,112 +147,112 @@ public class OrderSecretStore {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-1. `kv` là tên mount. `KV_2` nói rõ kiểu API cần dùng.
-2. `apps/orders/` là prefix dữ liệu, **không** phải mount mới.
-3. Policy cho `save` cần `create` hoặc `update` trên `kv/data/apps/orders/*`; `find` cần `read`.
-4. Đoạn mã minh họa thao tác KV tương ứng với repository; khi dùng interface repository / ánh xạ entity, phải kiểm tra cấu hình backend và các phương thức mà implementation thực sự gọi.
+1. `kv` is the mount name. `KV_2` specifies the API style explicitly.
+2. `apps/orders/` is the data prefix, **not** a separate mount.
+3. Policies for `save` require `create` or `update` on `kv/data/apps/orders/*`; `find` requires `read`.
+4. The code illustrates KV operations matching repository behavior; when using repository interfaces / entity mapping, verify backend configuration and which methods the implementation actually calls.
 
-**An toàn dữ liệu:** `orderId` nên được kiểm tra định dạng (chẳng hạn chỉ ký tự chữ, số và dấu gạch nối) trước khi ghép vào Vault path. Không đưa chuỗi tùy ý của người dùng vào prefix có thể gây truy cập ngoài phạm vi mong đợi.
+**Data safety:** validate `orderId` formatting (e.g., alphanumeric characters and hyphens only) before concatenating into Vault paths. Never pass arbitrary user strings into prefixes that could reach outside the intended scope.
 
-## 6. Chứng minh chính xác quyền mà workload cần
+## 6. Proving Exact Permissions Needed by a Workload
 
-Hãy kiểm tra bằng **token và namespace của workload** (ví dụ token do Kubernetes auth hoặc AppRole cấp), thay vì token root của người vận hành. Trong môi trường thử nghiệm, quản trị viên bật mount KV v2 một lần:
+Test using **the workload's token and namespace** (e.g., a token issued via Kubernetes auth or AppRole) instead of an operator root token. In a test environment, an admin enables the KV v2 mount once:
 
 ~~~bash
-# Chỉ tài khoản vận hành đủ quyền mới thực hiện phần này.
+# Only an authorized operator account runs this setup.
 vault secrets enable -path=kv -version=2 kv
 
 vault policy write orders-repository-write orders-repository-write.hcl
 ~~~
 
-Sau khi workload đã đăng nhập bằng phương thức xác thực thực tế và có `VAULT_ADDR`, `VAULT_TOKEN` phù hợp:
+Once the workload authenticates through its real auth method with matching `VAULT_ADDR` and `VAULT_TOKEN`:
 
 ~~~bash
-# Đang dùng chính token workload cần kiểm tra.
+# Using the exact workload token under test.
 vault token capabilities kv/data/apps/orders/order-001
 vault token capabilities kv/metadata/apps/orders
 
-# Kiểm tra theo đường dẫn logic, Vault CLI tự ánh xạ KV v2.
+# Test with logical paths; Vault CLI maps KV v2 automatically.
 vault kv put -mount=kv apps/orders/order-001 state=CREATED
 vault kv get -mount=kv apps/orders/order-001
 
-# Chỉ chạy nếu nghiệp vụ thực sự cần list và policy đã cấp list.
+# Run only if business logic needs list and policy grants list.
 vault kv list -mount=kv apps/orders/
 ~~~
 
-Kết quả mong đợi: capability cho `data` phù hợp hành động đọc/ghi; capability cho `metadata/apps/orders` chỉ có `list` nếu đã chủ động cấp. `vault token capabilities` xác nhận quyền theo path, trong khi lệnh `vault kv` xác nhận cả quyền, mount, phiên bản và cách gọi API. Nếu khóa chưa tồn tại, phép đọc trả không tìm thấy dữ liệu vẫn có thể là hành vi đúng; hãy ghi một bản ghi thử trước khi đánh giá luồng đọc.
+Expected result: `data` capabilities match read/write needs; `metadata/apps/orders` shows `list` only if intentionally granted. `vault token capabilities` verifies path permissions, while `vault kv` verifies permissions, mount, version, and API invocation together. If the key does not exist yet, a read returning not-found is expected behavior; write a test record before evaluating the read path.
 
-Nếu workload chỉ có chức năng đọc, đừng kiểm thử quyền ghi bằng token đó rồi xem lỗi từ chối là thất bại: **lỗi 403 trên thao tác không được cấp quyền chính là kiểm tra phân quyền thành công**.
+If a workload is read-only, do not test write access with its token and treat rejection as a failure: **a 403 error on an unauthorized operation is a successful authorization test**.
 
-Có thể dùng token admin để xem cấu hình mount bằng `vault secrets list -detailed`. Đây là bước chẩn đoán phía vận hành; kết quả không tạo lý do để cấp `sys/mounts` cho ứng dụng.
+An admin token can inspect mount configuration via `vault secrets list -detailed`. That is an operational diagnostic step; its output is never a reason to grant `sys/mounts` to applications.
 
-## 7. Khi preflight mount trả 403: tìm nguyên nhân theo thứ tự
+## 7. When Mount Preflight Returns 403: Step-by-Step Root Cause Analysis
 
-Lỗi thường có dạng `permission denied` khi client đang nhận diện mount, hoặc `permission denied` khi thao tác KV. Không nên chỉ nhìn chuỗi ngoại lệ rồi kết luận thiếu quyền trên `sys/internal/ui/mounts`.
+Errors typically show `permission denied` during client mount detection or `permission denied` during KV operations. Do not jump from the exception message straight to concluding permissions are missing on `sys/internal/ui/mounts`.
 
-| Hiện tượng | Khả năng đáng kiểm tra | Cách xác minh và sửa |
+| Symptom | Likely Possibilities to Check | Verification and Fix |
 |---|---|---|
-| 403 tại preflight mount | Token không có quyền ở đường dẫn secrets mục tiêu, token/namespace không đúng, hoặc cơ chế khám phá client không tương thích | Đối chiếu HTTP request thực tế và capability của token trên `kv/data/...`; kiểm tra namespace, mount và phiên bản |
-| 403 khi GET `.../data/...` | Thiếu `read` trên dữ liệu KV v2 hoặc policy đang viết cho KV v1 | Dùng `vault token capabilities` với URL path thực; sửa ACL đúng `data` |
-| 403 khi LIST `.../metadata/...` | Chưa cấp `list` cho thư mục được liệt kê | Chỉ cấp `list` cho đúng prefix cần duyệt; xác minh repository có thật sự cần liệt kê |
-| 404 / no handler for route | Sai tên mount, KV version, path hoặc route API | Kiểm tra `kv` có là mount thực không; so sánh KV v1 `/<key>` với KV v2 `/data/<key>` |
-| CLI chạy được bằng root, Java thất bại | CLI và service dùng token, namespace hoặc URL khác nhau | Kiểm thử cả hai với cùng workload identity, namespace và backend |
-| Quyền hoạt động rồi đột ngột mất | Token bị thu hồi, hết TTL; auth role thay đổi hoặc Vault policy thay đổi | Kiểm tra vòng đời token/renewal, policy gán cho role và thời điểm lỗi; không tăng quyền để chữa lỗi hết hạn |
+| 403 at mount preflight | Token lacks rights on target secrets path, wrong token/namespace, or incompatible client discovery mode | Compare actual HTTP request against token capabilities on `kv/data/...`; check namespace, mount, and version |
+| 403 on GET `.../data/...` | Missing `read` on KV v2 data or policy written for KV v1 | Run `vault token capabilities` on the actual URL path; fix `data` ACL |
+| 403 on LIST `.../metadata/...` | Missing `list` on listed directory | Grant `list` only on the needed prefix; confirm repository genuinely needs listing |
+| 404 / no handler for route | Wrong mount name, KV version, path, or API route | Confirm `kv` is an actual mount; compare KV v1 `/<key>` vs. KV v2 `/data/<key>` |
+| CLI works as root, Java fails | CLI and service use different tokens, namespaces, or URLs | Test both with the same workload identity, namespace, and backend |
+| Access worked then suddenly failed | Token revoked or TTL expired; auth role or Vault policy changed | Check token lifecycle/renewal, role policies, and failure timestamp; never widen permissions to fix expiry |
 
-Quy trình xử lý thực tế:
+Practical troubleshooting workflow:
 
-1. **Xác định danh tính:** workload đăng nhập bằng auth method nào (Kubernetes, AppRole, v.v.), token thuộc namespace nào và có policy nào? Không in token vào log.
-2. **Xác định đích:** mount là `kv` hay một tên khác? KV v1 hay v2? Repository đang truy cập key nào dưới prefix nào?
-3. **Quan sát yêu cầu thực:** ghi lại HTTP method, path đã loại bỏ dữ liệu nhạy cảm, status code và Vault request ID; dùng audit log của Vault nếu có quyền vận hành.
-4. **Kiểm chứng capability:** đối chiếu path thực với từng policy, đặc biệt cặp `data` / `metadata` của KV v2.
-5. **Sửa đúng tầng:** sửa path/backend khi client gọi sai; bổ sung quyền dữ liệu tối thiểu khi thật sự thiếu; xử lý token TTL/auth khi token không còn hợp lệ.
-6. **Thử lại các thao tác cần thiết:** `get`, `put`, `list` và `delete` tùy repository; đồng thời xác nhận thao tác ngoài phạm vi tiếp tục bị từ chối.
+1. **Identify the caller:** Which auth method did the workload use (Kubernetes, AppRole, etc.), which namespace does the token belong to, and which policies are attached? Never print tokens into logs.
+2. **Identify the target:** Is the mount `kv` or something else? KV v1 or v2? Which key under which prefix is the repository accessing?
+3. **Inspect the actual request:** Capture the HTTP method, sanitized path, status code, and Vault request ID; check Vault audit logs if you hold operator access.
+4. **Verify capabilities:** Match the exact path against each policy, especially KV v2's `data` / `metadata` pair.
+5. **Fix at the right layer:** Fix path/backend if the client hit the wrong URL; add minimal data permissions if genuinely missing; fix token TTL/auth if the token expired.
+6. **Retest required operations:** `get`, `put`, `list`, and `delete` per repository role, while confirming out-of-scope operations remain denied.
 
-Một phản hồi 403 ở endpoint khám phá có thể cố ý che giấu thông tin tồn tại của mount. Đừng suy ra chắc chắn rằng mount không tồn tại chỉ từ mã trạng thái đó.
+A 403 from a discovery endpoint may intentionally hide whether a mount exists. Never conclude with certainty that a mount does not exist solely from that status code.
 
-## 8. Tách quyền khám phá, quyền dữ liệu và vòng đời token
+## 8. Separating Discovery Permissions, Data Permissions, and Token Lifecycle
 
-Spring Vault có thể được cấp token bằng phương thức xác thực dành cho workload, chẳng hạn Kubernetes auth hoặc AppRole. **Auth policy quyết định workload có thể làm gì; phương thức đăng nhập quyết định workload nhận token thế nào.** Cả hai khác với câu hỏi client có cần khám phá mount hay không.
+Spring Vault can obtain tokens through a workload authentication method such as Kubernetes auth or AppRole. **Policies decide what a workload can do; the login method decides how the workload obtains a token.** Both are distinct from whether the client performs mount discovery.
 
-Với dịch vụ Java chạy dài hạn:
+For long-running Java services:
 
-- Gắn policy giới hạn vào role của workload, không đặt token root trong cấu hình hay mã nguồn.
-- Giữ TTL/renewal của token phù hợp thời gian chạy; kiểm tra việc cấp lại token khi workload restart và điều kiện revocation.
-- Phân biệt KV static secrets với dynamic credentials có lease. Thao tác KV đọc/ghi không đồng nghĩa tạo một lease động cần gia hạn.
-- Khi dùng Vault Enterprise namespace, so sánh cùng namespace ở cấu hình Spring Vault, token và lệnh thử nghiệm; cùng tên mount ở namespace khác nhau có thể trỏ tới engine khác nhau.
-- Giới hạn lộ bí mật trong ứng dụng: log đường dẫn đã làm sạch, status và correlation ID; không log secret value, token, AppRole SecretID hoặc response body nhạy cảm.
+- Attach scoped policies to workload roles; never hardcode root tokens in configs or source code.
+- Keep token TTLs and renewals aligned with runtime duration; test token re-issuance on restarts and revocation behavior.
+- Distinguish static KV secrets from dynamic credentials with leases. KV reads/writes do not create dynamic leases requiring renewal.
+- When using Vault Enterprise namespaces, compare the exact namespace across Spring Vault configuration, tokens, and test commands; identical mount names in different namespaces point to separate engines.
+- Minimize secret exposure in the application: log sanitized paths, statuses, and correlation IDs; never log secret values, tokens, AppRole SecretIDs, or sensitive response bodies.
 
-Những việc này ảnh hưởng khả năng repository hoạt động ổn định và an toàn, nhưng **không được giải quyết bằng một ACL toàn quyền trên `sys/*`**.
+These practices govern repository stability and security, and **are never solved by granting blanket `sys/*` ACLs**.
 
-## 9. Bài thực hành: ma trận quyền theo hành vi repository
+## 9. Practice: Permission Matrix by Repository Behavior
 
-Giả sử repository quản lý khóa dưới `kv/apps/orders/` (nghĩa là mount `kv`, prefix nội bộ `apps/orders/`). Hãy xây dựng và kiểm chứng ba vai trò:
+Suppose a repository manages keys under `kv/apps/orders/` (mount `kv`, internal prefix `apps/orders/`). Build and verify three roles:
 
-| Vai trò workload | Nghiệp vụ được phép | Policy KV v2 cần thiết | Kiểm tra âm tính |
+| Workload Role | Permitted Business Actions | Required KV v2 Policy | Negative Checks |
 |---|---|---|---|
-| Reader | Tìm object theo ID | `read` trên `kv/data/apps/orders/*` | `put` và `delete` phải bị từ chối |
-| Writer | Tạo, sửa, đọc object theo ID | `create`, `update`, `read` trên `kv/data/apps/orders/*` | `list` trên `kv/metadata/apps/orders` phải bị từ chối nếu không cấp |
-| Browser | Đọc và liệt kê object | `read` trên `kv/data/apps/orders/*`, `list` trên metadata của prefix | Không thể xem dữ liệu của `apps/payments/*` |
+| Reader | Look up objects by ID | `read` on `kv/data/apps/orders/*` | `put` and `delete` must be denied |
+| Writer | Create, update, read objects by ID | `create`, `update`, `read` on `kv/data/apps/orders/*` | `list` on `kv/metadata/apps/orders` must be denied unless granted |
+| Browser | Read and list objects | `read` on `kv/data/apps/orders/*`, `list` on prefix metadata | Cannot read `apps/payments/*` |
 
-Thực hiện theo trình tự: tạo policy, gán vào auth role thử nghiệm, đăng nhập để nhận token giới hạn, thực hiện lệnh CLI và luồng Java tương ứng, sau đó kiểm chứng các thao tác bị từ chối. Nên dùng instance Vault dành cho tích hợp hoặc môi trường phát triển được cô lập.
+Follow the sequence: create policies, attach them to test auth roles, log in to obtain scoped tokens, run corresponding CLI commands and Java flows, and then verify denied operations. Use an integration Vault instance or isolated dev environment.
 
-Một integration test hữu ích cần xác nhận **hai phía của ranh giới quyền**: các thao tác đúng nhiệm vụ đều thành công và các thao tác ngoài phạm vi đều bị từ chối. Ví dụ, sau khi Reader đọc được `apps/orders/order-001`, thử đọc `apps/payments/payment-001` phải thất bại. Khi kiểm tra LIST, dùng đúng metadata prefix thay vì suy diễn từ quyền GET. Nếu thay đổi backend KV v1 ↔ KV v2, cập nhật cả cấu hình Java lẫn đường dẫn ACL trước khi chạy lại.
+A thorough integration test verifies **both sides of the permission boundary**: authorized actions succeed and out-of-scope actions fail. For instance, after Reader reads `apps/orders/order-001`, reading `apps/payments/payment-001` must fail. When testing LIST, target the metadata prefix directly rather than inferring from GET access. Whenever switching backends between KV v1 and KV v2, update both Java configuration and ACL paths before re-running.
 
-## 10. Checklist trước khi đưa Vault Repository vào sử dụng
+## 10. Pre-Production Checklist for Vault Repository
 
-- [ ] Ghi rõ mount của workload (`kv`), phiên bản KV và prefix logic của repository.
-- [ ] Kiểm tra cơ chế Spring Vault đang dùng: cấu hình backend tường minh hay có bước khám phá mount.
-- [ ] Liệt kê các hành vi repository thực sự gọi: đọc, ghi, xóa, liệt kê và đọc metadata.
-- [ ] Cấp `read/create/update/delete` đúng `data` và `list/read` đúng `metadata` khi dùng KV v2.
-- [ ] Không cấp `sys/mounts` hoặc `sys/*` cho workload chỉ để chữa lỗi preflight.
-- [ ] Thử với token được cấp bởi auth role thực tế, cùng namespace và TTL phù hợp.
-- [ ] Kiểm tra cả yêu cầu được phép lẫn yêu cầu phải bị từ chối; xem audit log khi điều tra 403.
-- [ ] Không ghi token, giá trị secrets và nội dung phản hồi nhạy cảm vào log.
+- [ ] Document the workload's mount (`kv`), KV version, and repository logical prefix.
+- [ ] Verify Spring Vault's behavior: explicit backend configuration vs. mount discovery step.
+- [ ] Inventory actual repository operations used: read, write, delete, list, and metadata read.
+- [ ] Grant `read/create/update/delete` strictly on `data` and `list/read` strictly on `metadata` for KV v2.
+- [ ] Never grant `sys/mounts` or `sys/*` to workloads just to silence preflight errors.
+- [ ] Test with tokens issued by real auth roles, matching namespace and realistic TTLs.
+- [ ] Test both permitted requests and denied requests; inspect audit logs when investigating 403s.
+- [ ] Never write tokens, secret values, or sensitive response payloads into logs.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Đối với Spring Vault Repository, quyền cần thiết để làm việc với mount phụ thuộc vào **cách client nhận diện engine** và **những thao tác dữ liệu mà repository thực hiện**. Với KV v2, phần lớn quyền nghiệp vụ nằm ở `<mount>/data/<prefix>` và `<mount>/metadata/<prefix>`. Endpoint khám phá nội bộ và quyền quản trị `sys/mounts` thuộc hai cơ chế khác nhau; không thể coi `read` trên `sys/*` là điều kiện mặc định của CRUD repository.
+For Spring Vault Repository, the permissions required to work with a mount depend on **how the client identifies the engine** and **which data operations the repository executes**. On KV v2, nearly all business permissions live on `<mount>/data/<prefix>` and `<mount>/metadata/<prefix>`. Internal discovery endpoints and `sys/mounts` admin rights belong to separate mechanisms; `read` on `sys/*` should never be treated as a default prerequisite for repository CRUD.
 
-Thiết kế tốt nhất là cấu hình chính xác mount và phiên bản engine, thử policy với danh tính workload, cấp capability theo thao tác thực tế và bảo đảm test xác nhận cả quyền cho phép lẫn quyền từ chối. Nhờ vậy Java có thể truy cập Vault qua `VaultTemplate` hoặc lớp repository mà vẫn giữ được nguyên tắc ít quyền nhất.
+The soundest design configures mounts and engine versions accurately, tests policies under real workload identities, grants capabilities matching actual operations, and validates both allowed and denied actions in tests. That lets Java access Vault cleanly via `VaultTemplate` or repositories while preserving the principle of least privilege.

@@ -1,37 +1,37 @@
-# Sunset header và lịch ngừng phục vụ phiên bản
+# Sunset Header and Version Retirement Schedule
 
-## 1. Vấn đề: API v1 vẫn chạy hôm nay nhưng sẽ ngừng vào ngày nào?
+## 1. The Problem: v1 Still Works Today, But When Will It Stop?
 
-Một REST API có `/api/v1/orders` và `/api/v2/orders`. Nhiều client cũ vẫn dùng v1 dù v2 đã phát hành. Tắt v1 đột ngột gây lỗi; duy trì mãi làm tăng chi phí bảo mật, kiểm thử và vận hành. Vì vậy API cần **lịch cảnh báo, hướng dẫn chuyển đổi và quyết định retirement có kiểm chứng**.
+A REST API exposes `/api/v1/orders` and `/api/v2/orders`. Many legacy clients still call v1 even after v2 ships. Turning v1 off abruptly breaks consumers; keeping it forever inflates security, testing, and operational costs. Therefore, an API needs **a warning schedule, transition guide, and evidence-backed retirement decision**.
 
-Trong chương **Tiến hóa API** của module **INTEGRATION_API_REST**, bài học kết nối resource/URI, HTTP methods/status, cache, idempotency, OpenAPI, authentication/authorization và kiểm thử Java/Spring. Trọng tâm là **`Sunset` theo RFC 8594**, so sánh **`Deprecation` theo RFC 9745**.
+Within the **API Evolution** chapter of module **INTEGRATION_API_REST**, this lesson connects resources/URIs, HTTP methods/status codes, caching, idempotency, OpenAPI, authentication/authorization, and Java/Spring testing. The focus is **`Sunset` per RFC 8594**, contrasted with **`Deprecation` per RFC 9745**.
 
-Bạn sẽ học cách phát header đúng format và scope; lập lịch announce–migrate–sunset–retire; thực hiện cutover, quan sát client còn phụ thuộc và tránh phá giao dịch.
+You will learn how to emit headers with valid syntax and scope; schedule announce–migrate–sunset–retire; execute cutover, spot remaining dependent clients, and avoid corrupting transactions.
 
-> **`Sunset` là tín hiệu dự kiến resource sẽ không còn đáp ứng sau một mốc thời gian**, không phải lệnh tự tắt route, TTL cache hoặc cam kết server sẽ trả mã HTTP cố định.
+> **`Sunset` signals when a resource is expected to stop responding after a point in time**—it is not an automatic route-kill switch, a cache TTL, or a guarantee that the server will return a specific HTTP code.
 
-## 2. Bốn mốc vòng đời không được đánh đồng
+## 2. Four Lifecycle Milestones Not to Conflate
 
 ~~~mermaid
 flowchart LR
-    A["Thông báo"] --> B["Deprecated"]
+    A["Announcement"] --> B["Deprecated"]
     B --> C["Migration window"]
-    C --> D["Sunset dự kiến"]
-    D --> E["Retire thực tế"]
+    C --> D["Planned Sunset"]
+    D --> E["Actual Retirement"]
 ~~~
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| **Announcement** | Công bố v2, tài liệu đổi hợp đồng và lịch hỗ trợ |
-| **Deprecation** | Không nên tạo tích hợp mới phụ thuộc v1; v1 vẫn có thể hoạt động |
-| **Sunset** | Thời điểm **dự kiến** v1/resource không còn đáp ứng |
-| **Retirement/EOL** | Quyết định vận hành thực sự ngừng route/hỗ trợ |
+| **Announcement** | Publish v2, contract-change docs, and support schedule |
+| **Deprecation** | Discourage new integrations depending on v1; v1 can still run |
+| **Sunset** | **Expected** timestamp when v1/resource stops responding |
+| **Retirement/EOL** | Operational decision actually shutting off the route/support |
 
-Theo **RFC 9745**, deprecation **không tự đổi hành vi resource**. **RFC 8594** xem Sunset là **gợi ý**, không bảo đảm tài nguyên còn phục vụ đến mốc đó hoặc luôn ngừng đúng mốc. Ngày kết thúc hỗ trợ, ngừng ghi, tắt route và **retention của dữ liệu** có thể khác nhau; cần ghi rõ thay vì chỉ gọi chung “EOL”.
+Per **RFC 9745**, deprecation **does not automatically alter resource behavior**. **RFC 8594** treats Sunset as a **hint**, neither guaranteeing the resource stays alive until that timestamp nor guaranteeing immediate shutdown at that exact moment. Support end dates, write cutoffs, route removal, and **data retention** can differ; document each explicitly rather than lumping everything under "EOL."
 
-## 3. `Sunset` theo RFC 8594: cú pháp, ý nghĩa và giới hạn
+## 3. `Sunset` per RFC 8594: Syntax, Meaning, and Limits
 
-`Sunset` là **response header field** với giá trị **một HTTP-date**:
+`Sunset` is a **response header field** whose value is an **HTTP-date**:
 
 ~~~http
 GET /api/v1/orders/913 HTTP/1.1
@@ -46,46 +46,46 @@ Link: <https://developer.example.test/migrations/v1-to-v2>; rel="sunset"; type="
 {"id":"913","status":"PAID"}
 ~~~
 
-Trong ví dụ, v1 **dự kiến không còn được phục vụ từ 00:00:00 UTC ngày 01/01/2028**. Dòng `Sunset` có định dạng **HTTP-date**, không phải ISO 8601 hay Unix timestamp:
+In this example, v1 **is expected to become unavailable starting 00:00:00 UTC on January 1, 2028**. The `Sunset` header uses **HTTP-date**, not ISO 8601 or Unix timestamps:
 
-| Giá trị | Dùng cho `Sunset` được không? | Lý do |
+| Value | Valid for `Sunset`? | Reason |
 |---|---|---|
-| `Sat, 01 Jan 2028 00:00:00 GMT` | **Có** | HTTP-date, giờ GMT/UTC rõ ràng |
-| `2028-01-01T00:00:00Z` | **Không** | ISO 8601 không phải cú pháp Sunset |
-| `@1830297600` | **Không** | Đây là dạng Structured Field Date, không phải HTTP-date |
-| `2028-01-01` | **Không** | Thiếu ngày giờ và cú pháp HTTP |
+| `Sat, 01 Jan 2028 00:00:00 GMT` | **Yes** | HTTP-date with explicit GMT/UTC |
+| `2028-01-01T00:00:00Z` | **No** | ISO 8601 is not valid Sunset syntax |
+| `@1830297600` | **No** | Structured Field Date, not HTTP-date |
+| `2028-01-01` | **No** | Missing time and HTTP-date syntax |
 
-RFC 8594 khuyến nghị timestamp Sunset **nằm trong tương lai**. Nếu client gặp ngày Sunset đã qua, cách an toàn là coi resource **có thể trở nên không khả dụng bất kỳ lúc nào**, thay vì tự động cho rằng server đã ngừng hoạt động.
+RFC 8594 recommends setting Sunset timestamps **in the future**. When a client sees a Sunset date in the past, the safe interpretation is that the resource **may become unavailable at any moment**, rather than assuming the server has already shut down.
 
-### `Sunset` chỉ là metadata, không thay hợp đồng khác
+### `Sunset` Is Metadata Only; It Changes No Other Contract Rules
 
-- Không làm một request **GET/POST/PATCH** tự động thất bại.
-- Không đổi **media type**, JSON schema hay ý nghĩa của mã HTTP 200/201/204.
-- Không yêu cầu mọi client tự động chuyển sang v2.
-- Không tự đặt `Cache-Control`, TTL, CORS hay tắt một route trong Spring/gateway.
-- Không bảo đảm tất cả các URI cùng tiền tố `/api/v1/` sẽ ngừng nếu API không công bố phạm vi đó.
+- Does not make **GET/POST/PATCH** requests fail automatically.
+- Does not change **media types**, JSON schemas, or the semantics of HTTP 200/201/204.
+- Does not force clients to switch to v2 automatically.
+- Does not set `Cache-Control`, TTL, CORS, or disable a route in Spring or a gateway.
+- Does not imply every URI sharing `/api/v1/` will stop unless the API explicitly publishes that scope.
 
-### Link relation `sunset` cung cấp điều gì?
+### What Does the `sunset` Link Relation Provide?
 
-**RFC 8594** đăng ký link relation **`sunset`** để trỏ đến tài liệu về **chính sách retirement** và phương án migration:
+**RFC 8594** registers the **`sunset`** link relation to point toward **retirement policy** and migration documentation:
 
 ~~~http
 Link: <https://developer.example.test/migrations/v1-to-v2>; rel="sunset"; type="text/html"
 ~~~
 
-URI trong `Link` thường dẫn đến trang hướng dẫn, ngày cắt, affected endpoints, mapping v1→v2 và liên hệ hỗ trợ; nó **không tự là endpoint thay thế của resource**. Không tự gửi POST đến URL tài liệu này.
+The `Link` URI typically leads to a guide listing cutover dates, affected endpoints, v1→v2 mappings, and support contacts; it is **not a replacement endpoint for the resource**. Never automatically POST to the documentation URL.
 
-## 4. `Deprecation` theo RFC 9745: biết khi nào không nên phụ thuộc mới
+## 4. `Deprecation` per RFC 9745: Knowing When Not to Add New Dependencies
 
-Nhiều nhóm từng dùng header tự đặt như `X-Deprecated: true`. Hiện có **RFC 9745 (2025)** chuẩn hóa `Deprecation` response header. Giá trị của nó là **Structured Field Date**, ký hiệu **`@<Unix-seconds>`**:
+Many teams previously used custom headers like `X-Deprecated: true`. **RFC 9745 (2025)** standardizes the `Deprecation` response header. Its value is a **Structured Field Date**, formatted as **`@<Unix-seconds>`**:
 
 ~~~http
 Deprecation: @1798761600
 ~~~
 
-Giá trị trên tương ứng **01/01/2027 00:00:00 UTC**. Nó mô tả **ngày deprecation bắt đầu** (có thể ở quá khứ hoặc tương lai), **không phải ngày server ngừng trả response**.
+This value equals **2027-01-01 00:00:00 UTC**. It indicates **when deprecation takes effect** (past or future), **not when the server stops serving responses**.
 
-Một response có cả hai header:
+A response carrying both headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -98,54 +98,54 @@ Link: <https://developer.example.test/migrations/v1-to-v2>; rel="sunset"; type="
 {"id":"913","status":"PAID"}
 ~~~
 
-**Cách đọc:** v1 được xem là deprecated từ **01/01/2027**, dự kiến sunset từ **01/01/2028**. Theo RFC 9745, nếu phát cả `Deprecation` và `Sunset`, **timestamp Sunset MUST NOT sớm hơn Deprecation**. Hai trường khác định dạng; công cụ kiểm thử phải parse từng trường đúng chuẩn.
+**How to read it:** v1 is deprecated as of **2027-01-01**, with planned sunset on **2028-01-01**. Per RFC 9745, when emitting both `Deprecation` and `Sunset`, **the Sunset timestamp MUST NOT precede Deprecation**. Because the two headers use different formats, testing tools must parse each per its own standard.
 
-| Tiêu chí | `Deprecation` | `Sunset` |
+| Criterion | `Deprecation` | `Sunset` |
 |---|---|---|
-| Chuẩn | RFC 9745 | RFC 8594 |
-| Dữ liệu | Structured Field Date, ví dụ `@1798761600` | HTTP-date, ví dụ `Sat, 01 Jan 2028 00:00:00 GMT` |
-| Ý nghĩa | Resource sẽ/đã deprecated | Resource được dự kiến ngừng đáp ứng |
-| Hành vi runtime tự thay đổi? | **Không** | **Không** |
-| Link relation bổ sung | `rel="deprecation"` | `rel="sunset"` |
-| Mục đích tài liệu | Lý do deprecate, đường thay thế, chính sách | Lịch retire, phạm vi và migration |
+| Standard | RFC 9745 | RFC 8594 |
+| Data format | Structured Field Date, e.g., `@1798761600` | HTTP-date, e.g., `Sat, 01 Jan 2028 00:00:00 GMT` |
+| Meaning | Resource will be / has been deprecated | Resource is expected to stop responding |
+| Alters runtime behavior? | **No** | **No** |
+| Companion link relation | `rel="deprecation"` | `rel="sunset"` |
+| Documentation purpose | Deprecation reason, replacement, policy | Retirement schedule, scope, and migration |
 
-`Link rel="deprecation"` có thể cung cấp **tài liệu chính sách ngay cả trước ngày deprecated**. Việc công bố một link như vậy **không có nghĩa resource đã deprecated** nếu chưa có thông báo thời điểm/điều kiện tương ứng.
+`Link rel="deprecation"` may provide **policy documentation even prior to the deprecation date**. Publishing that link **does not mean the resource is already deprecated** if the schedule/conditions state a future date.
 
-**Không** viết `Deprecation: true` hay `Deprecation: Fri, 01 Jan 2027 ... GMT` nếu muốn tuân RFC 9745. Cũng không ghi `Sunset: @1830297600`: hai chuẩn dùng cú pháp ngày riêng.
+**Do not** write `Deprecation: true` or `Deprecation: Fri, 01 Jan 2027 ... GMT` if aiming for RFC 9745 compliance. Likewise, never write `Sunset: @1830297600`: the two specs use distinct date syntaxes.
 
-## 5. Phạm vi: Sunset một resource không tự bao trùm toàn bộ v1
+## 5. Scope: Sunsetting One Resource Does Not Cover All of v1 Automatically
 
-Theo mặc định, `Sunset`/`Deprecation` áp dụng cho **resource được xác định bởi response**. API có thể định nghĩa phạm vi lớn hơn nếu **công bố rõ**:
+By default, `Sunset`/`Deprecation` apply to **the resource identified by the response**. An API may define a wider scope if **explicitly published**:
 
-- **Theo route:** chỉ `/api/v1/reports` nghỉ phục vụ.
-- **Theo nhóm:** mọi method trên `/api/v1/orders/**`.
-- **Theo phiên bản:** các resource được liệt kê trong policy v1 cùng có lịch retirement.
+- **By route:** only `/api/v1/reports` is retiring.
+- **By group:** all methods under `/api/v1/orders/**`.
+- **By version:** all resources listed in the v1 policy share a retirement schedule.
 
-Header từ `GET /api/v1` **không tự đặt lịch chuẩn cho mọi URI con**. Client không biết quy tắc scope riêng sẽ hiểu header theo nghĩa chuẩn tại resource hiện tại.
+A header on `GET /api/v1` **does not automatically schedule every child URI**. Clients unaware of custom scoping rules interpret the header strictly for the current resource.
 
-Khi thực hiện, kiểm tra **GET/POST/PATCH/DELETE**, response 200/201/204 và **lỗi từ security filter/gateway**; kiểm tra nhiều region/representation và đừng gắn lịch v1 cho v2. Tránh nhầm ngày Sunset **phiên bản** với ngày hết hạn của token, hồ sơ hay tài nguyên cá nhân.
+In practice, verify **GET/POST/PATCH/DELETE**, 200/201/204 responses, and **errors from security filters/gateways**; check across regions/representations and avoid leaking v1 dates onto v2. Never confuse an API **version Sunset** with the expiration of a token, profile, or user resource.
 
-## 6. Lịch ngừng phục vụ minh họa và tài liệu chuyển đổi
+## 6. Illustrative Retirement Schedule and Migration Docs
 
-Một lộ trình có thể công bố từ **15/12/2026** (ví dụ, không phải thời hạn RFC bắt buộc):
+A sample roadmap announced on **December 15, 2026** (illustrative, not an RFC-mandated timeline):
 
-| Mốc UTC | Hành động |
+| UTC Milestone | Action |
 |---|---|
-| **15/12/2026** | Announce v2, changelog và migration guide |
-| **01/01/2027** | Deprecation bắt đầu, phát `Deprecation: @1798761600` |
-| **01/03/2027** | Đo client v1, liên hệ partners, hỗ trợ nâng SDK |
-| **01/07/2027** | Contract tests, canary và đánh giá các client trọng yếu |
-| **01/11/2027** | Final notice, xác nhận kế hoạch go/no-go |
-| **01/01/2028 00:00 UTC** | Sunset dự kiến; **quyết định retire bằng policy/gateway** |
-| **Sau đó** | Theo dõi lỗi v1, hỗ trợ đối soát và lưu tài liệu |
+| **2026-12-15** | Announce v2, changelog, and migration guide |
+| **2027-01-01** | Deprecation begins; emit `Deprecation: @1798761600` |
+| **2027-03-01** | Measure v1 clients, contact partners, support SDK upgrades |
+| **2027-07-01** | Contract tests, canaries, and review of critical clients |
+| **2027-11-01** | Final notice; confirm go/no-go plan |
+| **2028-01-01 00:00 UTC** | Planned Sunset; **retire via policy/gateway decision** |
+| **Afterward** | Monitor v1 errors, support reconciliation, archive docs |
 
-Có thể phát **Deprecation date tương lai và Sunset cùng lúc** để client lập kế hoạch. Thời gian thông báo phải tính đến **mobile release cycles, đối tác triển khai chậm, ràng buộc SLA và độ phức tạp breaking changes**.
+You can emit a **future Deprecation date alongside Sunset** so clients can plan ahead. Notice periods must factor in **mobile release cycles, slow-moving partners, SLA obligations, and breaking-change complexity**.
 
-Migration guide tối thiểu phải nêu **scope route/method/version; mapping v1→v2 (URI, payload, enum, error/status, pagination); OAuth scopes và secret rotation; retry/idempotency; SDK/sandbox; lịch support/sunset; owner và kênh hỗ trợ**. Một thông báo “v1 will be removed” không ngày, không đường chuyển là chưa đủ.
+At minimum, a migration guide must specify **route/method/version scope; v1→v2 mappings (URI, payload, enums, errors/statuses, pagination); OAuth scopes and secret rotation; retry/idempotency; SDK/sandbox; support/sunset dates; owner and support channels**. A bare "v1 will be removed" notice with no dates or migration path is inadequate.
 
-## 7. Chuyển v1 sang v2: thay URI không phải toàn bộ migration
+## 7. Migrating v1 to v2: Changing the URI Is Not the Whole Migration
 
-So sánh một hợp đồng v1 và v2:
+Compare a v1 and v2 contract:
 
 ~~~http
 GET /api/v1/orders/913 HTTP/1.1
@@ -175,24 +175,24 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu client chỉ đổi `/v1/` thành `/v2/` nhưng vẫn đọc `total` ở cấp root, phép chuyển đổi **sẽ sai**. Cần kiểm tra cả:
+If a client merely replaces `/v1/` with `/v2/` while still reading `total` at root, the migration **will break**. Also verify:
 
-| Khía cạnh | Câu hỏi migration |
+| Dimension | Migration questions |
 |---|---|
-| **Resource/URI** | Resource ID có giữ nguyên? Link relation, location và URI template đổi không? |
-| **HTTP method** | POST/PUT/PATCH có còn cùng tác động? Có chuyển thành job 202? |
-| **Payload** | Required/nullability, enum, money/timezone/decimal semantics thay đổi ra sao? |
-| **Pagination** | Offset sang cursor? Client xử lý next link và trang cuối thế nào? |
-| **Caching** | Cache keys, ETag, Last-Modified và `Vary` có giữ nguyên? |
-| **Error contract** | 400/409/412/422/429 và Problem Details có khác? |
-| **Security** | OAuth scope, resource authorization, token audience có đổi? |
-| **Retry** | `Idempotency-Key` scope theo version? Lệnh ghi từ v1 và v2 có thể bị thực thi trùng không? |
+| **Resource/URI** | Do resource IDs stay identical? Do link relations, `Location`, or URI templates change? |
+| **HTTP method** | Do POST/PUT/PATCH keep the same effect? Does any switch to an async `202` job? |
+| **Payload** | How do requiredness/nullability, enums, money/timezone/decimal semantics change? |
+| **Pagination** | Offset to cursor? How do clients handle `next` links and final pages? |
+| **Caching** | Do cache keys, ETag, `Last-Modified`, and `Vary` stay intact? |
+| **Error contract** | Do 400/409/412/422/429 and Problem Details differ? |
+| **Security** | Did OAuth scopes, resource authorization, or token audience change? |
+| **Retry** | Is `Idempotency-Key` scoped per version? Can v1 and v2 writes execute twice? |
 
-**Không tự động chuyển toàn bộ POST từ v1 sang v2 bằng redirect** nếu chưa chứng minh method, body, quyền và idempotency tương thích. HTTP 301/302 có lịch sử làm một số client đổi method trong tình huống nhất định; 307/308 bảo toàn method, nhưng **không** bảo đảm request body, token, schema v2 và nghiệp vụ đều tương thích. Thay đổi target origin còn có rủi ro lộ credentials. Migration cho thao tác có side effect thường nên **sửa client theo hợp đồng mới**, không trông chờ redirect ngầm.
+**Never automatically redirect all v1 POSTs to v2** without proving method, body, permissions, and idempotency compatibility. HTTP 301/302 historically caused some clients to change methods in certain cases; 307/308 preserve the method, yet **cannot** make request bodies, tokens, v2 schemas, or business semantics compatible. Cross-origin redirects also risk leaking credentials. Side-effecting operations should normally **update clients to the new contract** rather than relying on transparent redirects.
 
-## 8. Ngừng phục vụ thực tế: 410, 404 hay lỗi khác?
+## 8. Actual Retirement: 410, 404, or Another Error?
 
-Khi tổ chức **đã quyết định retire** v1, gateway/server phải triển khai hành vi riêng; `Sunset` một mình không làm việc đó. Một lựa chọn khi URI **đã biết từng tồn tại và không còn khả dụng lâu dài** là **410 Gone**:
+Once an organization **decides to retire** v1, the gateway/server must implement explicit behavior; `Sunset` alone will not do it. One option when a URI **is known to have existed and is permanently unavailable** is **410 Gone**:
 
 ~~~http
 GET /api/v1/orders/913 HTTP/1.1
@@ -207,22 +207,22 @@ Link: <https://developer.example.test/migrations/v1-to-v2>; rel="sunset"; type="
   "type": "https://api.example.test/problems/api-version-retired",
   "title": "API version retired",
   "status": 410,
-  "detail": "Phiên bản v1 đã ngừng phục vụ. Hãy chuyển sang hợp đồng v2.",
+  "detail": "Version v1 has been retired. Please migrate to the v2 contract.",
   "code": "API_VERSION_RETIRED"
 }
 ~~~
 
-**410** thích hợp khi server biết URI không còn khả dụng và tình trạng có khả năng lâu dài. **404 Not Found** có thể phù hợp nếu server không duy trì thông tin resource cũ hoặc không muốn tiết lộ sự tồn tại; cần nhất quán với security policy. **503** thể hiện tạm không phục vụ và không phải dấu hiệu tương đương vĩnh viễn với sunset. **426 Upgrade Required** liên quan nâng cấp giao thức theo HTTP, **không phải mã mặc định để ép client đổi API v1 sang v2**.
+**410** fits when the server knows the URI is no longer available and the condition is likely permanent. **404 Not Found** may be preferable if the server drops knowledge of old resources or avoids disclosing existence; align with security policy. **503** indicates temporary unavailability and is not a permanent sunset equivalent. **426 Upgrade Required** pertains to HTTP transport protocol upgrades, **not a default code for forcing JSON API clients from v1 to v2**.
 
-Sau retirement, không nên mặc định xóa database hay từ chối **truy vấn kế toán/đối soát hợp pháp**: lưu giữ dữ liệu, truy cập audit, export, legal hold và chính sách bảo vệ dữ liệu có vòng đời riêng.
+After retirement, do not arbitrarily purge databases or block **lawful accounting/reconciliation queries**: data retention, audit access, exports, legal holds, and privacy policies follow their own lifecycles.
 
-### Cutover/rollback cần phân biệt với thông báo Sunset
+### Distinguish Cutover/Rollback from Sunset Notices
 
-Trong migration, có thể triển khai canary từng nhóm khách, chuyển đọc trước rồi chuyển ghi, hỗ trợ song song hai API trong giới hạn và rollback khi phát hiện lỗi. Nhưng nếu đã **phát sinh side effects trên v2** (thanh toán, hoàn tiền, sự kiện), rollback code/route **không hoàn tác** những thao tác đó. Cần business reconciliation và thiết kế mapping ID/idempotency trước khi cutover.
+During migration, you can canary cohort by cohort, migrate reads before writes, run both APIs concurrently within limits, and roll back on errors. However, once **side effects occur on v2** (payments, refunds, events), rolling back code or routes **does not undo** those side effects. Plan business reconciliation and ID/idempotency mapping prior to cutover.
 
-## 9. Spring Boot 3: gắn header đúng scope của v1
+## 9. Spring Boot 3: Attaching Headers Strictly to v1 Scope
 
-Một cách triển khai là **Servlet Filter** gắn metadata lên response của `/api/v1` và `/api/v1/**`. Ví dụ này phù hợp mô hình **Spring Boot 3 / Jakarta Servlet** và giả định chính sách v1 thống nhất:
+One implementation is a **Servlet Filter** attaching metadata to `/api/v1` and `/api/v1/**` responses. This example fits **Spring Boot 3 / Jakarta Servlet** and assumes a uniform v1 policy:
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -243,7 +243,7 @@ public class V1LifecycleHeadersFilter extends OncePerRequestFilter {
             Instant.parse("2027-01-01T00:00:00Z");
     private static final Instant SUNSET =
             Instant.parse("2028-01-01T00:00:00Z");
-    // IMF-fixdate yêu cầu dd gồm hai chữ số (RFC 9110).
+    // IMF-fixdate requires two-digit dd (RFC 9110).
     private static final DateTimeFormatter HTTP_DATE =
             DateTimeFormatter.ofPattern(
                     "EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
@@ -281,18 +281,18 @@ public class V1LifecycleHeadersFilter extends OncePerRequestFilter {
 }
 ~~~
 
-**Những giới hạn cần hiểu khi dùng trong production:**
+**Production caveats to keep in mind:**
 
-1. Filter chỉ **thêm metadata**; nó **không tự retire** `/api/v1/**`. Thay đổi route/gateway để trả 410/404 phải là quyết định triển khai riêng.
-2. Những ngày cứng trong code chỉ để học. Thực tế nên dùng **configuration được kiểm soát**, xác nhận `sunset >= deprecation`, có change review và đồng bộ giữa node/region.
-   Lưu ý `DateTimeFormatter.RFC_1123_DATE_TIME` của Java có thể xuất ngày tháng bằng **một chữ số**; ví dụ dùng formatter IMF-fixdate với `dd` để phát đúng `Sat, 01 Jan ... GMT`.
-3. `request.getServletPath()` phù hợp ví dụ ứng dụng mapping theo servlet path; nếu có **context path, gateway rewrite, forward/error dispatch**, phải test đúng đường public và các response đi qua security/gateway.
-4. `@Component` filter được đăng ký theo cơ chế servlet, nhưng một **401/403 sinh từ security filter** hoặc response lỗi ở gateway có thể bị xử lý/ghi lại khác tùy filter ordering. Kiểm chứng bằng integration tests thực; không tuyên bố mọi lỗi đều có header chỉ từ snippet này.
-5. Dùng `addHeader("Link", ...)` để giữ nhiều relation, nhưng nếu proxy đã phát `Link` riêng cần bảo đảm không tạo bản trùng/mâu thuẫn. Không ghi đè cache/security headers ngoài ý muốn.
+1. The filter only **adds metadata**; it **does not retire** `/api/v1/**`. Changing routes/gateways to return 410/404 must be a separate deployment decision.
+2. Hardcoded dates in code are for learning only. Production systems should use **reviewed configuration**, validate `sunset >= deprecation`, and keep nodes/regions in sync.
+   Note that Java's `DateTimeFormatter.RFC_1123_DATE_TIME` can output **single-digit** day numbers; this example uses an IMF-fixdate formatter with `dd` to produce `Sat, 01 Jan ... GMT`.
+3. `request.getServletPath()` suits apps mapped by servlet path; with **context paths, gateway rewrites, or forward/error dispatches**, test actual public routes and security/gateway responses.
+4. A `@Component` filter registers on the servlet chain, yet a **401/403 from a security filter** or a gateway error response may bypass or overwrite headers depending on filter ordering. Verify via real integration tests—never claim all errors carry the headers solely from this snippet.
+5. Using `addHeader("Link", ...)` preserves multiple relations, but if a proxy already adds `Link`, verify you do not emit duplicates or conflicts. Never overwrite cache or security headers unintentionally.
 
-### CORS khi frontend cần đọc header
+### CORS When Frontends Need to Read Headers
 
-Với JavaScript chạy cross-origin, nếu UI cần đọc lifecycle headers, server có thể cần:
+For cross-origin browser JavaScript needing lifecycle headers, the server may need:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -300,11 +300,11 @@ Access-Control-Expose-Headers: Deprecation, Sunset, Link
 Vary: Origin
 ~~~
 
-Phải dùng chính sách **allowed origins/credentials** phù hợp; CORS không thay authorization và không cho mọi origin đọc các response có thông tin cá nhân. Nếu response còn biến đổi theo `Accept` hay `Accept-Language`, `Vary` phải phản ánh các yếu tố đó theo đúng logic cache.
+Apply proper **allowed-origins/credentials** policies; CORS does not replace authorization and must not expose personal responses to arbitrary origins. If responses also vary by `Accept` or `Accept-Language`, `Vary` must reflect them accurately per cache semantics.
 
-## 10. Cache/CDN và độ tin cậy của thông báo
+## 10. Cache/CDN and Notice Reliability
 
-`Sunset` **không phải `Expires`, `Cache-Control: max-age` hay validator**. Nó chỉ mô tả **vòng đời khả dụng**. Một response có:
+`Sunset` is **not `Expires`, `Cache-Control: max-age`, or a validator**. It describes only **availability lifecycle**. A response with:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -316,21 +316,21 @@ Sunset: Sat, 01 Jan 2028 00:00:00 GMT
 {"id":"913","status":"PAID"}
 ~~~
 
-Cache có thể tái sử dụng response theo **freshness** nếu các quy tắc HTTP caching cho phép. Việc xuất hiện Sunset **không tự thay TTL**. Khi ngày Sunset được thay đổi, một cache còn giữ response cũ có thể tiếp tục phát **lịch cũ** tới client cho đến khi revalidation/invalidation xảy ra.
+Caches can still reuse the response based on **freshness** under HTTP caching rules. Adding Sunset **does not change TTL**. When a Sunset date is updated, caches holding stale responses may continue serving the **old schedule** until revalidation or invalidation occurs.
 
-Vì vậy:
+Therefore:
 
-- Chọn TTL dựa trên **dữ liệu nghiệp vụ và tần suất cập nhật lịch**; giảm TTL hoặc purge khi thay ngày nếu cần lan truyền nhanh.
-- Đảm bảo **CDN, gateway, WAF và reverse proxy** không vô ý loại bỏ `Sunset`, `Deprecation` hay `Link`.
-- Nếu các representation khác nhau theo `Accept/Accept-Language/Origin`, giữ `Vary` đúng để tránh trộn bản.
-- Với response riêng tư, áp `private` hoặc `no-store` theo đánh giá dữ liệu, **không dùng Sunset để ra quyết định cache privacy**.
-- Khi endpoint retired, phải đảm bảo 410/404 từ gateway không bị cache dưới điều kiện sai, nhất là khi kế hoạch có rollback.
+- Choose TTLs based on **business data and schedule-change frequency**; shorten TTL or purge caches when updating dates if fast propagation is needed.
+- Ensure **CDNs, gateways, WAFs, and reverse proxies** do not strip `Sunset`, `Deprecation`, or `Link`.
+- If representations vary by `Accept`/`Accept-Language`/`Origin`, maintain accurate `Vary` headers to prevent mix-ups.
+- For private responses, apply `private` or `no-store` per data classification—**never use Sunset to determine cache privacy**.
+- When an endpoint retires, ensure gateway 410/404 responses are not cached under conditions that break a rollback.
 
-`Date`/UTC, giờ hệ thống và lịch tại nhiều region phải thống nhất. Tránh tự tạo `Sunset` theo timezone địa phương mà không chuyển thành GMT; một thay đổi ngày vài giờ có thể ảnh hưởng batch job của đối tác.
+Keep `Date`/UTC, system clocks, and regional schedules synchronized. Never format `Sunset` from a local timezone without converting to GMT; a shift of a few hours can break partner batch jobs.
 
-## 11. OpenAPI: `deprecated: true` không thay thế Sunset
+## 11. OpenAPI: `deprecated: true` Does Not Replace Sunset
 
-OpenAPI có trường **`deprecated: true`** ở **Operation Object** để mô tả rằng operation không nên dùng cho tích hợp mới:
+OpenAPI provides **`deprecated: true`** on an **Operation Object** to document that an operation should not be used for new integrations:
 
 ~~~yaml
 openapi: 3.1.0
@@ -342,11 +342,11 @@ paths:
     get:
       operationId: getLegacyOrder
       deprecated: true
-      summary: Đọc đơn hàng qua v1 (sắp ngừng phục vụ)
+      summary: Read order via v1 (retiring soon)
       description: >
-        Chuyển sang GET /api/v2/orders/{orderId}.
-        Deprecation từ 2027-01-01T00:00:00Z,
-        Sunset dự kiến 2028-01-01T00:00:00Z.
+        Migrate to GET /api/v2/orders/{orderId}.
+        Deprecated since 2027-01-01T00:00:00Z,
+        planned Sunset 2028-01-01T00:00:00Z.
       parameters:
         - name: orderId
           in: path
@@ -354,7 +354,7 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Đơn hàng v1
+          description: v1 order
           headers:
             Deprecation:
               description: RFC 9745 Structured Field Date
@@ -365,7 +365,7 @@ paths:
               schema: {type: string}
               example: 'Sat, 01 Jan 2028 00:00:00 GMT'
             Link:
-              description: rel=deprecation và rel=sunset
+              description: rel=deprecation and rel=sunset
               schema: {type: string}
           content:
             application/json:
@@ -375,39 +375,39 @@ paths:
                   id: {type: string}
                   status: {type: string}
         '410':
-          description: URI v1 không còn khả dụng sau retirement
+          description: v1 URI no longer available after retirement
           content:
             application/problem+json:
               schema:
                 type: object
 ~~~
 
-**Giới hạn của OpenAPI:**
+**OpenAPI limitations:**
 
-- `deprecated: true` **không chứa một ngày Sunset chuẩn cho toàn bộ API**.
-- Header definitions trong một response mô tả **điều có thể xuất hiện**, không tự khiến runtime phát header.
-- Một v1 có nhiều operation phải có **phạm vi, lịch và schema cũ** được duy trì chính xác; không sửa tài liệu v1 thành schema v2 chỉ vì muốn giảm file.
-- Nếu gateway phát header cả trên lỗi 401/403/404, có thể bổ sung mô tả hoặc conventions cho các response đó thay vì chỉ liệt kê dưới 200.
-- Một tổ chức có thể dùng **vendor extensions** để phục vụ tooling nội bộ, nhưng extension không phải chuẩn thay thế RFC 8594/9745.
+- `deprecated: true` **carries no standardized API-wide Sunset date**.
+- Header definitions on a response document **what may appear**; they do not cause the runtime to emit headers.
+- A multi-operation v1 must keep its **scope, dates, and legacy schemas** accurate; never overwrite v1 docs with v2 schemas just to reduce files.
+- If the gateway also emits headers on 401/403/404 errors, document them on those responses rather than listing them only under 200.
+- Organizations may use **vendor extensions** for internal tooling, but extensions do not replace RFC 8594/9745.
 
-Khi tiến hóa API, pipeline nên **diff OpenAPI v1/v2**: tìm breaking changes ở method, path, schema, status, validation và security, rồi xác định migration guide/SDK tương ứng.
+During API evolution, pipelines should **diff OpenAPI v1/v2** to detect breaking changes in methods, paths, schemas, statuses, validation, and security, and align migration guides/SDKs accordingly.
 
-## 12. Bảo mật và quản trị lịch ngừng phục vụ
+## 12. Security and Governance of Retirement Schedules
 
-- **Auth không thay đổi chỉ vì deprecated:** v1 vẫn kiểm tra bearer token, tenant, object-level authorization, rate limit và audit cho tới lúc retire.
-- **Link migration:** dùng HTTPS và domain đáng tin; client không chuyển Authorization, thông tin thanh toán hoặc token sang URL lạ.
-- **Response riêng tư:** header có thể tiết lộ vòng đời một đối tượng nhạy cảm, nên cần chọn phạm vi/scope phù hợp.
-- **Redirect unsafe methods:** POST chuyển host hoặc đổi schema dễ gây lộ credential/side effect trùng; không auto-follow thiếu allowlist và idempotency.
-- **Cấu hình lịch:** quản lý bằng change review, audit và triển khai nhất quán giữa gateway, app, docs, cache/region.
-- **Retirement:** vẫn tuân privacy/BOLA; 410/404 không tiết lộ tài nguyên của tenant khác.
- 
-Nếu phát hiện lỗ hổng nghiêm trọng có thể phải ngừng trước Sunset, vì header không bảo đảm availability tuyệt đối. Đây là **incident/ngoại lệ cần thông báo**, không phải lý do tùy tiện rút ngắn lịch đã công bố.
+- **Auth stays intact despite deprecation:** v1 must continue enforcing bearer tokens, tenants, object-level authorization, rate limits, and auditing until retirement.
+- **Migration links:** use HTTPS and trusted domains; clients must never send `Authorization`, payment details, or tokens to unknown URLs.
+- **Private responses:** headers can expose lifecycle metadata about sensitive objects; choose scoping carefully.
+- **Redirecting unsafe methods:** redirecting POST across hosts or schemas risks leaking credentials or duplicating side effects; never auto-follow without allowlists and idempotency.
+- **Schedule configuration:** manage via change review, auditing, and synchronized rollouts across gateways, apps, docs, caches, and regions.
+- **Retirement:** still respect privacy/BOLA; 410/404 must not leak the existence of another tenant's resources.
 
-## 13. Kiểm thử Spring/HTTP và pipeline trước cutover
+If a critical vulnerability is discovered, retirement may have to occur ahead of Sunset, since the header does not guarantee absolute availability. Treat that as an **incident/exception requiring communication**, never as license to shorten published schedules arbitrarily.
 
-Mục tiêu kiểm thử không phải chỉ kiểm tra header tồn tại, mà là **đúng cú pháp, đúng scope, đúng mốc và đúng hành vi sau retirement**.
+## 13. Spring/HTTP Testing and Pre-Cutover Pipeline
 
-### MockMvc: v1 có Sunset, v2 không bị nhiễm lịch v1
+Testing aims not just to confirm headers exist, but to verify **syntax, scope, timestamps, and post-retirement behavior**.
+
+### MockMvc: v1 Has Sunset, v2 Does Not Inherit v1's Schedule
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -425,7 +425,7 @@ class ApiLifecycleHeadersTest {
 
     @Test
     void v1AdvertisesDatesAndLinks() throws Exception {
-        // Fixture: endpoint v1 và principal có quyền.
+        // Fixture: v1 endpoint and authorized principal.
         mvc.perform(get("/api/v1/orders/913"))
            .andExpect(status().isOk())
            .andExpect(header().string("Deprecation", "@1798761600"))
@@ -448,50 +448,50 @@ class ApiLifecycleHeadersTest {
 }
 ~~~
 
-Test là **khung minh họa** cần controller, fixtures, authentication và filter order như ứng dụng thật; không khẳng định đã được chạy. `header().stringValues("Link", ...)` giả định filter phát **hai field values** theo cách MockMvc quan sát; proxy có thể gộp chúng thành một field theo HTTP, nên kiểm thử qua gateway cần **parse Link header theo cú pháp**, không chỉ so raw header bytes.
+This test is an **illustrative skeleton** needing controllers, fixtures, authentication, and real filter ordering; it has not been executed as-is. `header().stringValues("Link", ...)` assumes the filter emits **two header field values** as observed by MockMvc; proxies may fold them into a single comma-separated header per HTTP, so gateway tests should **parse the `Link` header syntactically** rather than matching raw header bytes.
 
-### Ma trận kiểm thử khuyến nghị
+### Recommended Test Matrix
 
-| Trường hợp | Bất biến cần chứng minh |
+| Case | Invariant to prove |
 |---|---|
-| **RFC syntax** | `Sunset` parse HTTP-date; `Deprecation` parse Structured Field Date |
-| **Ordering** | Sunset không sớm hơn Deprecation; config sai fail deployment/check |
-| **Resource scope** | v1 routes có metadata; v2 không bị gắn nhầm |
-| **Methods/status** | GET/POST/PATCH/DELETE và 200/201/204/4xx được xử lý theo policy |
-| **Gateway/WAF** | Header không bị strip; date và link giống ở region khác |
-| **Cache** | Thay ngày/policy được lan truyền sau purge hoặc hết TTL |
-| **CORS** | Frontend origin được phép đọc Deprecation/Sunset/Link |
-| **Authorization** | 401/403 và object-level access không bị bỏ qua bởi filter |
-| **Before Sunset** | v1 còn thực hiện đúng hợp đồng trong giai đoạn hỗ trợ |
-| **After retirement** | 410/404 được áp đúng route; v2, health, docs không ảnh hưởng |
-| **Unsafe migration** | Retry POST với idempotency key không tạo tác động trùng khi chạy song song |
-| **OpenAPI drift** | `deprecated: true`, tài liệu lịch, response headers khớp runtime |
+| **RFC syntax** | `Sunset` parses as HTTP-date; `Deprecation` parses as Structured Field Date |
+| **Ordering** | Sunset is not earlier than Deprecation; invalid config fails deployment/check |
+| **Resource scope** | v1 routes carry metadata; v2 is never mis-tagged |
+| **Methods/statuses** | GET/POST/PATCH/DELETE and 200/201/204/4xx handled per policy |
+| **Gateway/WAF** | Headers not stripped; dates and links match across regions |
+| **Caching** | Date/policy changes propagate after purge or TTL expiration |
+| **CORS** | Frontend origin is permitted to read Deprecation/Sunset/Link |
+| **Authorization** | 401/403 and object-level access are never bypassed by the filter |
+| **Before Sunset** | v1 continues honoring its contract during the support window |
+| **After retirement** | 410/404 applied to target routes; v2, health, and docs unaffected |
+| **Unsafe migration** | Retrying POST with an idempotency key does not duplicate effects during overlap |
+| **OpenAPI drift** | `deprecated: true`, documented dates, and response headers match runtime |
 
-Có thể dùng **clock injection** trong code kiểm soát retirement để test **trước/sau mốc** mà không đổi đồng hồ máy CI. Tránh dùng `Thread.sleep` chờ đến ngày 01/01/2028. Ví dụ filter chỉ viết metadata, nên test 410 cần một **router/gateway policy riêng** trong môi trường thử nghiệm.
+Use **clock injection** in retirement-gating code to test **before/after** milestones without shifting CI machine clocks. Never `Thread.sleep` until January 1, 2028. Because the filter above only writes metadata, testing 410 requires a separate **router/gateway policy** in the test environment.
 
-## 14. Đo adoption và quyết định go/no-go
+## 14. Measuring Adoption and Making the Go/No-Go Decision
 
-Không nên chỉ nhìn ngày trên lịch. Trước cutover, đo:
+Do not look solely at calendar dates. Prior to cutover, measure:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Request v1/v2 theo route/method/region** | Những luồng nào chưa chuyển? |
-| **Client/partner/SDK version còn dùng v1** | Ai cần liên hệ, có release cycle dài? |
-| **POST/PATCH/DELETE và volume giao dịch v1** | Có còn side effect nhạy cảm? |
-| **4xx/5xx, latency, security failure trên v2** | Migration đã ổn định chưa? |
-| **Sau retire: 410/404 v1 và support tickets** | Có client bị bỏ lại? |
+| **v1/v2 requests by route/method/region** | Which flows have not migrated? |
+| **Client/partner/SDK versions still on v1** | Who needs outreach; who has long release cycles? |
+| **v1 POST/PATCH/DELETE and transaction volume** | Are sensitive side effects still running? |
+| **4xx/5xx, latency, security failures on v2** | Is migration stable enough? |
+| **Post-retire: v1 410/404 and support tickets** | Was any client left behind? |
 
-Không dùng raw access token, idempotency key hoặc user ID làm metric labels. Thông tin nhận diện partner để hỗ trợ migration cần quyền truy cập/audit phù hợp.
+Never use raw access tokens, idempotency keys, or user IDs as metric labels. Partner identifiers used for migration outreach require appropriate access control and auditing.
 
-**Go/no-go:** API owner, SRE, security và hỗ trợ khách hàng cùng kiểm tra OpenAPI/SDK/sandbox, số consumer chưa chuyển, test canary/rollback, dữ liệu cần retention và ngưỡng dừng rollout. Nếu lùi Sunset, cập nhật **headers + policy + docs + OpenAPI + gateway/CDN** đồng bộ, thông báo lại cho clients.
+**Go/no-go:** API owner, SRE, security, and customer support jointly verify OpenAPI/SDK/sandbox readiness, unmigrated consumer counts, canary/rollback tests, data retention needs, and rollout halt thresholds. If postponing Sunset, synchronize **headers + policy + docs + OpenAPI + gateway/CDN** and notify clients again.
 
-## 15. Bài tập: ngừng API thanh toán v1
+## 15. Exercise: Retiring Payments API v1
 
-Giả sử `POST /api/v1/payments` và `POST /api/v2/payments` có payload khác nhau: v1 dùng `amount` thập phân, v2 dùng `amountMinor` nguyên và OAuth scope mới. Ba partners vẫn dùng v1, một partner chỉ nâng cấp ứng dụng hai lần/năm. Nhóm công bố **Deprecation 01/01/2027**, **Sunset 01/01/2028 UTC**, nhưng mới chỉ thêm `deprecated: true` vào OpenAPI v1.
+Suppose `POST /api/v1/payments` and `POST /api/v2/payments` have different payloads: v1 uses decimal `amount`, v2 uses integer `amountMinor` and a new OAuth scope. Three partners still call v1, and one partner releases app updates only twice a year. The team announces **Deprecation 2027-01-01**, **Sunset 2028-01-01 UTC**, yet has only added `deprecated: true` to OpenAPI v1.
 
-**Câu hỏi:** (1) Viết headers và link chuẩn; (2) vì sao OpenAPI chưa đủ; (3) nêu năm nội dung migration quan trọng; (4) Sunset có tự trả 410 không; (5) rủi ro redirect POST; (6) đề xuất test và metrics.
+**Questions:** (1) Write standard headers and links; (2) explain why OpenAPI alone is insufficient; (3) list five essential migration-guide items; (4) does Sunset automatically return 410; (5) state the risks of redirecting POST; (6) propose tests and metrics.
 
-### Đáp án gợi ý
+### Suggested Answers
 
 **1.** 
 ~~~http
@@ -500,40 +500,38 @@ Sunset: Sat, 01 Jan 2028 00:00:00 GMT
 Link: <https://developer.example.test/migrations/payments-v1-to-v2>; rel="sunset"; type="text/html"
 ~~~
 
-Có thể thêm `Link rel="deprecation"`. **2.** `deprecated: true` là metadata OAS, không phát header, không định nghĩa thời hạn hay tự tắt route. **3.** Phải có schema money/conversion, OAuth scope, status/Problem Details, mapping ID, idempotency/reconciliation, lịch và partner support. **4.** Không: tổ chức phải triển khai **410 Gone/404 theo policy** sau quyết định retire. **5.** Redirect không chuyển đổi schema/scope và có thể lộ token, gây double-charge khi timeout/retry. **6.** Test syntax/date, v1/v2 scope, 401/403, retirement behavior, POST idempotency và CDN; đo request theo client/version, unsafe operations, adoption, 410 và payment mismatch.
+You can also add `Link rel="deprecation"`. **2.** `deprecated: true` is OAS metadata—it emits no headers, defines no dates, and does not shut down routes. **3.** Must include money/conversion schemas, OAuth scopes, status/Problem Details, ID mapping, idempotency/reconciliation, dates, and partner support. **4.** No: the organization must explicitly implement **410 Gone/404 per policy** upon deciding to retire. **5.** Redirects do not translate schemas or scopes, can leak tokens, and risk double charges on timeouts/retries. **6.** Test syntax/dates, v1/v2 scoping, 401/403, retirement behavior, POST idempotency, and CDN; measure requests by client/version, unsafe operations, adoption, 410 rates, and payment mismatches.
 
-## 16. Phản mẫu và checklist triển khai
+## 16. Anti-Patterns and Implementation Checklist
 
-| Phản mẫu | Sửa đúng |
+| Anti-pattern | Correct fix |
 |---|---|
-| `Sunset: 2028-01-01`, `Deprecation: true` | Dùng HTTP-date cho Sunset, Structured Field Date `@...` cho Deprecation |
-| Sunset sớm hơn Deprecation | Validate thứ tự theo RFC 9745 trước deploy |
-| Coi Sunset là lệnh tắt route | Tách header thông báo khỏi retirement policy/gateway |
-| Chỉ gắn GET 200, không kiểm tra lỗi | Test methods/status, security và gateway |
-| Chỉ đánh dấu `deprecated: true` | Bổ sung HTTP headers, policy/migration guide |
-| Redirect POST v1 sang v2 | Chuyển client theo contract, bảo vệ credential/idempotency |
-| Lùi lịch nhưng CDN còn header cũ | Đồng bộ thông báo và purge/revalidate |
-| Ngừng route mà chưa biết client còn dùng | Metrics + owners + go/no-go |
-| Xóa dữ liệu ngay lúc retire | Data retention và audit là quy trình riêng |
+| `Sunset: 2028-01-01`, `Deprecation: true` | Use HTTP-date for Sunset, Structured Field Date `@...` for Deprecation |
+| Sunset earlier than Deprecation | Validate ordering per RFC 9745 before deployment |
+| Treating Sunset as a route kill switch | Separate notice headers from retirement policy/gateway routing |
+| Tagging only GET 200, ignoring errors | Test all methods/statuses, security filters, and gateways |
+| Setting only `deprecated: true` | Add HTTP headers, policies, and migration guides |
+| Redirecting v1 POST to v2 | Migrate clients per contract; protect credentials and idempotency |
+| Delaying schedule while CDN holds old headers | Synchronize notices and purge/revalidate caches |
+| Disabling routes without knowing active clients | Track metrics, owners, and run go/no-go |
+| Deleting business data at retirement time | Keep data retention and audit lifecycles separate |
 
 **Checklist:**
 
-- [ ] Scope version/route/method rõ; `Sunset`/ `Deprecation` đúng format và thứ tự.
-- [ ] Link `rel="sunset"`/`rel="deprecation"` trỏ tài liệu HTTPS có owner.
-- [ ] Có ngày announce, deprecate, final notice, sunset, retirement và chính sách lùi lịch.
-- [ ] Migration guide nêu URI/schema, auth, retry/idempotency, error contract, SDK/sandbox.
-- [ ] Test Spring/gateway, HTTP status, CORS, CDN và v1/v2 không bị trộn header.
-- [ ] Retirement 410/404 triển khai riêng, không ảnh hưởng v2.
-- [ ] Theo dõi consumer v1, unsafe operations, quyết định go/no-go và hậu cutover.
-- [ ] Không trộn retirement API với lưu giữ/xóa dữ liệu nghiệp vụ.
+- [ ] Clear version/route/method scope; `Sunset` and `Deprecation` use valid formats and ordering.
+- [ ] `Link` `rel="sunset"`/`rel="deprecation"` point to owned HTTPS documentation.
+- [ ] Dates defined for announcement, deprecation, final notice, sunset, retirement, and extension policy.
+- [ ] Migration guide covers URIs/schemas, auth, retry/idempotency, error contracts, and SDK/sandbox.
+- [ ] Tested Spring/gateway, HTTP statuses, CORS, CDN, and zero v1/v2 header mixing.
+- [ ] 410/404 retirement implemented separately without impacting v2.
+- [ ] Monitoring covers v1 consumers, unsafe operations, go/no-go, and post-cutover health.
+- [ ] API retirement kept separate from business data retention/deletion.
 
-**Kết luận:** `Sunset` thông báo thời điểm resource **dự kiến** ngừng đáp ứng, còn `Deprecation` báo khi nào không nên phát triển phụ thuộc mới. Một retirement an toàn cần **header chuẩn, migration guide, đo adoption, kiểm thử và quyết định vận hành minh bạch**, thay vì chỉ thêm ngày vào HTTP response.
+**Conclusion:** `Sunset` announces when a resource is **expected** to stop responding, while `Deprecation` signals when new dependencies should stop. Safe retirement demands **compliant headers, migration guides, adoption tracking, testing, and transparent operational decisions**—not merely adding a date to HTTP responses.
 
-### Tài liệu nền
+### Background References
 
 - **RFC 8594:** Sunset HTTP-date, scope, `sunset` link relation.
 - **RFC 9745:** Deprecation Structured Field Date, `deprecation` link relation.
 - **RFC 9110, RFC 8288, RFC 9457:** HTTP semantics, Web Linking, Problem Details.
-- **OpenAPI Specification 3.1 / Spring Framework:** mô tả deprecated và triển khai kiểm thử.
-
-
+- **OpenAPI Specification 3.1 / Spring Framework:** deprecation annotations, implementation, and testing.

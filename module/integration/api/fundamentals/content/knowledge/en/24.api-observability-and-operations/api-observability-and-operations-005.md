@@ -1,35 +1,35 @@
-# Log có cấu trúc với giới hạn dữ liệu nhạy cảm và kích thước ghi nhận
+# Structured Logging with Sensitive Data and Payload Size Limits
 
-Một tích hợp đặt hàng nhận phản ánh: “Đối tác gửi `POST /v1/orders` lúc 09:14, nhận `503` rồi thử lại; hệ thống nói đã có đơn nhưng phía đối tác không thấy phản hồi.” Nhóm vận hành cần tìm **request nào**, **đã đi qua gateway và service nào**, **lỗi thuộc loại nào**, **đã commit hay chưa**, và **có thể retry an toàn không**. Nếu log chỉ có dòng `"Something went wrong"`, họ không thể đối chiếu. Nhưng nếu để giải quyết sự cố mà ghi nguyên `Authorization`, tên khách hàng, địa chỉ, body và token, hệ thống quan sát lại trở thành một nguồn rò rỉ dữ liệu.
+An ordering integration receives a report: "The partner sent `POST /v1/orders` at 09:14, got `503`, and retried; the system says an order already exists, yet the partner saw no response." Operations needs to find **which request**, **which gateway and services it passed through**, **what error type occurred**, **whether it committed**, and **whether retrying is safe**. If logs only say `"Something went wrong"`, they cannot cross-reference anything. Yet if, to debug incidents, the team logs raw `Authorization` headers, customer names, addresses, bodies, and tokens, the observability system itself becomes a data leak source.
 
-Giải pháp không phải “ghi càng nhiều càng tốt”, mà là **log có cấu trúc, đủ ngữ cảnh để vận hành, có giới hạn rõ đối với dữ liệu nhạy cảm và kích thước ghi nhận**. Một bản ghi tốt giúp truy vết sự kiện bằng những trường định nghĩa ổn định mà không phụ thuộc vào câu chữ; một pipeline tốt giới hạn dữ liệu được tạo, lưu, tìm kiếm và truy cập.
+The solution is not "log as much as possible," but **structured logging with enough context for operations and clear limits on sensitive data and recorded size**. A good record enables tracing events via stably defined fields without depending on prose wording; a good pipeline bounds the data generated, stored, searched, and accessed.
 
-Bài thuộc chương **Khả năng quan sát và vận hành API**, trong module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu của module là xây nền tảng API như hợp đồng giao tiếp giữa hệ thống — từ request–response, dữ liệu và HTTP đến lỗi, phiên bản, tương thích, bảo mật, độ tin cậy và hiệu năng. Theo tinh thần đó, **log cũng là một hợp đồng vận hành**: producer log phát ra các field với ngữ nghĩa nhất quán; backend quan sát lập chỉ mục/lưu trữ; người trực sự cố tra cứu được mà không phải xem payload nhạy cảm.
+This lesson belongs to the **API Observability and Operations** chapter in the **INTEGRATION_API_FUNDAMENTALS** module. The module's goal is establishing APIs as communication contracts between systems—from request–response, data, and HTTP to errors, versioning, compatibility, security, reliability, and performance. In that spirit, **logs are also an operational contract**: log producers emit fields with consistent semantics; observability backends index and store them; on-call responders look them up without viewing sensitive payloads.
 
-Các endpoint, ID, giới hạn byte, ngân sách lưu trữ, tỷ lệ sampling và thời gian lưu trong bài đều là **ví dụ minh họa**, không phải mặc định bảo mật hoặc yêu cầu pháp lý cho mọi hệ thống. Phải điều chỉnh theo độ nhạy dữ liệu, lưu lượng, quy định và SLO thực tế.
+Endpoints, IDs, byte limits, storage budgets, sampling ratios, and retention periods in this lesson are **illustrative examples**, not security defaults or legal mandates for every system. Adjust them according to actual data sensitivity, traffic, regulations, and SLOs.
 
-> **Nguyên tắc trung tâm:** Chỉ ghi **thông tin cần thiết để chẩn đoán và kiểm toán theo mục đích được phép**; biểu diễn chúng bằng **key/value có schema**, tránh ghi nội dung do caller tự cung cấp, đặt **ngân sách kích thước từ trước khi phát log**, và xác minh log không làm lộ dữ liệu khi request, exception hoặc hệ thống phụ trợ bất thường.
+> **Central principle:** Record only **information necessary for diagnosis and auditing for authorized purposes**; represent it as **schema-validated key/value pairs**, avoid logging caller-supplied content, set **size budgets before emitting logs**, and verify logs do not leak data during normal requests, exceptions, or dependency anomalies.
 
-## 1. Vì sao log tự do gây khó tìm kiếm và rủi ro bảo mật?
+## 1. Why Do Free-Form Logs Hinder Search and Create Security Risks?
 
-Ba cách ghi cùng một request:
+Three ways of logging the same request:
 
 ```text
 2026-11-27 09:14:04 failed!
-POST orders failed for customer Nguyễn An: invalid key sk_live_...
+POST orders failed for customer Nguyen An: invalid key sk_live_...
 {"time":"09:14:04","type":"order-error","message":"HTTP 503"}
 ```
 
-Những dòng này thiếu hoặc sai những điều quan trọng:
+These lines miss or get critical things wrong:
 
-- Không có mã liên kết giữa gateway, order service và dependency.
-- Không rõ lỗi `503` phát sinh **trước hay sau khi commit**.
-- Không có tên operation hoặc mã lỗi ổn định để lọc.
-- Dòng thứ hai chứa **tên khách hàng và credential**.
-- Dòng thứ ba có chút cấu trúc nhưng vẫn thiếu `trace_id`, duration và deployment version.
-- Thời gian `09:14:04` thiếu timezone, khó so với log từ vùng khác.
+- No linking identifier across gateway, order service, and dependencies.
+- Unclear whether `503` occurred **before or after commit**.
+- No operation name or stable error code for filtering.
+- The second line contains a **customer name and credential**.
+- The third line has some structure yet still lacks `trace_id`, duration, and deployment version.
+- Time `09:14:04` lacks a timezone, making comparison with logs from other regions difficult.
 
-Một bản ghi phù hợp hơn:
+A better record:
 
 ```json
 {
@@ -54,75 +54,75 @@ Một bản ghi phù hợp hơn:
 }
 ```
 
-Đây là **một JSON object trên một dòng trong hệ thống logging thực tế** (ở đây xuống dòng cho dễ đọc). Trường `outcome="unknown"` mô tả **server chưa xác minh được kết quả nghiệp vụ** — không phải cam kết chắc chắn “chưa tạo đơn”; consumer cần đối soát/idempotency theo contract. Không ghi `Idempotency-Key` thô để tìm giao dịch nếu key đó có thể là dữ liệu nhạy cảm; có thể dùng operation ID nội bộ hoặc mã tương quan an toàn được thiết kế riêng.
+This is **a single-line JSON object in a real logging system** (pretty-printed here for readability). Field `outcome="unknown"` indicates **the server has not verified the business result**—not a guarantee that "no order was created"; consumers must reconcile/apply idempotency per contract. Do not log raw `Idempotency-Key` values to look up transactions if the key might contain sensitive data; use an internal operation ID or a dedicated safe correlation code instead.
 
-### 1.1. Kết cấu bản ghi mang lại điều gì?
+### 1.1. What Does Record Structure Provide?
 
-| Cần làm | Log tự do | Log cấu trúc |
+| Task | Free-form log | Structured log |
 | --- | --- | --- |
-| Lọc request lỗi `5xx` | Tìm chuỗi mơ hồ | `http_status >= 500` theo numeric field |
-| Gom theo operation | Tách message bằng regex | `operation=createOrder` |
-| Đối chiếu service | Phải đoán từ câu chữ | `trace_id`/`request_id` ổn định |
-| Xem thay đổi sau deploy | Khó biết release nào | `service_version` |
-| Giới hạn dữ liệu | Dễ chèn bất kỳ message | Allowlist field và schema validation |
-| Đo khối lượng log | Kích thước không dự đoán | Max bytes/event, sampling, retention |
-| Đổi ngôn ngữ thông báo | Vỡ regex dashboard | Query theo `event_name` và `error_code` |
+| Filter `5xx` errors | Search vague strings | `http_status >= 500` on numeric field |
+| Group by operation | Regex message parsing | `operation=createOrder` |
+| Cross-reference services | Guess from prose | Stable `trace_id`/`request_id` |
+| Track post-deploy changes | Hard to tell which release | `service_version` |
+| Restrict data | Easy to interpolate any message | Field allowlist and schema validation |
+| Measure log volume | Unpredictable sizes | Max bytes/event, sampling, retention |
+| Change message wording | Breaks dashboard regexes | Query by `event_name` and `error_code` |
 
-**Log có cấu trúc không nhất thiết là JSON.** Nhiều hệ thống dùng protobuf hoặc định dạng có typed attributes. Bài chọn JSON/JSON Lines vì dễ học và tích hợp. Giá trị đến từ **schema có ý nghĩa rõ**, không chỉ việc có cặp dấu ngoặc nhọn.
+**Structured logging does not have to be JSON.** Many systems use protobuf or typed-attribute formats. This lesson uses JSON/JSON Lines because they are easy to learn and integrate. Value comes from a **clearly meaningful schema**, not merely curly braces.
 
-## 2. Log, metric, trace và audit khác nhau nhưng bổ sung cho nhau
+## 2. Logs, Metrics, Traces, and Audits Differ Yet Complement Each Other
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ | Tránh nhầm |
+| Signal | Answers | Example | Avoid confusing |
 | --- | --- | --- | --- |
-| **Log** | Điều gì đã xảy ra ở một điểm xử lý? | `order.create.failed`, error code, trace ID | Không nên biến mọi field thành metric label |
-| **Metric** | Tỷ lệ, xu hướng, độ trễ đang ra sao? | RPS, `5xx` rate, p95 latency | Không cần ID đơn hàng làm label |
-| **Trace** | Request đi qua thành phần nào, tốn thời gian ở đâu? | Gateway → Orders → Inventory | Trace có thể được sampled; không luôn có mọi request |
-| **Audit event** | Ai đã thực hiện hành động nào, đối tượng nào, để truy trách nhiệm? | Đổi quyền, xóa key, hoàn tiền | Có yêu cầu integrity, quyền xem và retention riêng |
+| **Log** | What happened at a processing point? | `order.create.failed`, error code, trace ID | Do not turn every field into a metric label |
+| **Metric** | How are rates, trends, and latencies behaving? | RPS, `5xx` rate, p95 latency | Do not use order IDs as labels |
+| **Trace** | Which components did the request traverse, where was time spent? | Gateway → Orders → Inventory | Traces can be sampled; not always present for every request |
+| **Audit event** | Who acted, on what target, for accountability? | Permission change, key deletion, refund | Has separate integrity, view permissions, and retention needs |
 
-Ví dụ một sự cố:
+Incident example:
 
-1. Metric báo tỷ lệ `5xx` tăng ở `createOrder`.
-2. Trace cho biết dependency inventory phản hồi chậm.
-3. Log của request cụ thể ghi `error_code=INVENTORY_TIMEOUT` và `trace_id` liên quan.
-4. Nếu đã có thao tác thay đổi quyền hoặc tạo đơn, **audit stream** phù hợp ghi hành động đã hoàn tất theo chính sách.
+1. Metrics alert that `5xx` rate increased on `createOrder`.
+2. Traces show the inventory dependency responding slowly.
+3. Logs for a specific request show `error_code=INVENTORY_TIMEOUT` and the related `trace_id`.
+4. If an action changed permissions or created an order, an appropriate **audit stream** records the completed action per policy.
 
-Không sử dụng **application log best-effort** làm chứng cứ audit bắt buộc khi log có thể bị sampling, drop hoặc chỉnh sửa mà không có bảo đảm. Ngược lại, không lưu mọi body HTTP vào audit để “bảo đảm đầy đủ”.
+Never use **best-effort application logs** as mandatory audit evidence when logs can be sampled, dropped, or modified without guarantees. Conversely, do not dump every HTTP body into audits to "ensure completeness."
 
-### 2.1. Năm câu hỏi log request completion nên giúp trả lời
+### 2.1. Five Questions a Request Completion Log Should Help Answer
 
-1. **Ở đâu?** `service`, `environment`, `region`, `service_version`.
-2. **Operation nào?** `http_route` dạng template, `operation`, `http_method`.
-3. **Kết quả nào?** `http_status`, `error_code`, `outcome`.
-4. **Tốn bao lâu?** `duration_ms`, tùy trường hợp có `dependency_name` và `dependency_duration_ms`.
-5. **Liên kết bằng gì?** `trace_id`, `span_id`, `request_id` đã được kiểm tra.
+1. **Where?** `service`, `environment`, `region`, `service_version`.
+2. **Which operation?** Templated `http_route`, `operation`, `http_method`.
+3. **What result?** `http_status`, `error_code`, `outcome`.
+4. **How long?** `duration_ms`, and where applicable `dependency_name` and `dependency_duration_ms`.
+5. **Linked by what?** Validated `trace_id`, `span_id`, `request_id`.
 
-Nếu các câu hỏi có thể trả lời mà **không chứa body, token, query chứa PII**, dữ liệu tối thiểu đang gần đúng mức cần thiết.
+If these questions can be answered **without bodies, tokens, or PII-bearing queries**, data minimization is close to the right level.
 
-## 3. Thiết kế log event như một hợp đồng schema
+## 3. Designing Log Events as a Schema Contract
 
-Log tự do khiến mỗi team tự đặt `time`, `ts`, `timestamp`, hoặc `level`/`severity`, dẫn đến dashboard thiếu dữ liệu. Đặt một hợp đồng chung ở **điểm tạo log** và có phiên bản schema.
+Free-form logging leads each team to invent `time`, `ts`, `timestamp`, or `level`/`severity`, leaving dashboards incomplete. Establish a shared contract at the **log emission point** and version the schema.
 
-### 3.1. Một nhóm field bắt buộc đề xuất
+### 3.1. A Proposed Set of Required Fields
 
-| Field | Kiểu | Ý nghĩa và quy tắc |
+| Field | Type | Meaning and rules |
 | --- | --- | --- |
-| `timestamp` | string RFC 3339 | Thời điểm sự kiện theo UTC, có offset rõ |
-| `severity` | enum string | `DEBUG`, `INFO`, `WARN`, `ERROR` hoặc policy tương đương |
-| `event_name` | string enum/catalog | Tên event có nghĩa ổn định như `http.server.request.completed` |
-| `schema_version` | integer | Version schema log, độc lập API version |
-| `service` | string | Tên service phát log, không do caller tự nhận |
-| `environment` | string | production/staging/test, lấy từ deployment config |
-| `operation` | string | OperationId ổn định, không phải raw URI |
-| `http_status` | integer, nếu có HTTP | Status thực tế |
-| `duration_ms` | number, nếu có timing | Thời gian wall-clock quan sát |
-| `trace_id` | string, nếu có | Mã tương quan tracing hợp lệ |
-| `error_code` | string, khi lỗi | Mã lỗi ổn định, không phải exception message |
+| `timestamp` | RFC 3339 string | Event time in UTC with explicit offset |
+| `severity` | enum string | `DEBUG`, `INFO`, `WARN`, `ERROR`, or equivalent policy |
+| `event_name` | enum/catalog string | Stable meaningful event name like `http.server.request.completed` |
+| `schema_version` | integer | Log schema version, independent of API version |
+| `service` | string | Emitting service name, never self-declared by caller |
+| `environment` | string | production/staging/test, from deployment config |
+| `operation` | string | Stable operationId, not raw URI |
+| `http_status` | integer, if HTTP | Actual status |
+| `duration_ms` | number, if timed | Observed wall-clock duration |
+| `trace_id` | string, if present | Valid tracing correlation ID |
+| `error_code` | string, on error | Stable error code, not exception message |
 
-Đây là **schema cho request completion**, không bắt buộc mọi log của worker/cron có `http_status`. Cần **event-specific schemas**: log task queue có `job_type`, `attempt`, `queue_latency_ms`; audit có actor/action/target theo policy riêng.
+This is a **schema for request completion**; worker/cron logs do not have to carry `http_status`. Maintain **event-specific schemas**: task queue logs carry `job_type`, `attempt`, `queue_latency_ms`; audits carry actor/action/target per policy.
 
-### 3.2. Tên event là danh mục, không phải câu văn
+### 3.2. Event Names Are a Catalog, Not Prose Sentences
 
-Đề xuất tên:
+Recommended names:
 
 ```text
 http.server.request.completed
@@ -135,38 +135,38 @@ security.authorization.denied
 configuration.rollout.changed
 ```
 
-Thay vì:
+Instead of:
 
 ```text
 User Nguyen An tried order ord_1042 and failed!
 Could not fetch /v1/orders/ord_1042?email=...
 ```
 
-Tạo event name động từ ID người dùng/đường dẫn sẽ khiến số lượng giá trị bùng nổ, khó aggregate và thường **vô tình lộ dữ liệu**. Tên event phải do source code chọn từ tập định nghĩa, **không được ghép input người dùng vào event name**.
+Generating dynamic event names from user IDs or paths explodes value counts, complicates aggregation, and often **leaks data accidentally**. Event names must be chosen in source code from a defined set; **never interpolate user input into `event_name`**.
 
-### 3.3. Severity có ý nghĩa vận hành
+### 3.3. Operational Meaning of Severity
 
-| Mức | Gợi ý sử dụng | Tránh |
+| Level | Suggested use | Avoid |
 | --- | --- | --- |
-| DEBUG | Thông tin chẩn đoán chi tiết trong môi trường/phiên được kiểm soát | Bật toàn cục và ghi payload thô |
-| INFO | Hoàn tất thao tác, trạng thái thường lệ có ích | Ghi mỗi bước lặp trong hot loop |
-| WARN | Tình huống bất thường đã xử lý, sắp chạm hạn mức | Gọi mọi `4xx` là lỗi hệ thống |
-| ERROR | Request/job không hoàn tất theo kỳ vọng, dependency lỗi | Ghi cùng exception ở mọi layer 5 lần |
+| DEBUG | Detailed diagnostics in controlled environments/sessions | Enabling globally and logging raw payloads |
+| INFO | Operation completion, useful routine states | Logging every loop iteration in hot paths |
+| WARN | Handled anomalies, approaching limits | Calling every `4xx` a system error |
+| ERROR | Request/job failed expectations, dependency failed | Logging the same exception 5 times across layers |
 
-Một `404` khi client yêu cầu ID không tồn tại có thể là **INFO** hoặc một thống kê bình thường, tùy SLO và threat model; không phải mọi status 4xx cần ERROR. Ngược lại, truy cập cross-tenant bị từ chối có thể cần một **security event** có kiểm soát, không ghi thông tin resource nhạy cảm.
+A `404` when a client requests a non-existent ID might be **INFO** or routine statistics depending on SLO and threat model; not every 4xx status warrants ERROR. Conversely, denied cross-tenant access may require a controlled **security event** without logging sensitive resource details.
 
-### 3.4. Chọn kiểu field nhất quán
+### 3.4. Choose Consistent Field Types
 
-Không lúc thì `duration_ms="50"` dạng string, lúc thì `duration_ms=50` dạng number. Không dùng `http_status="OK"` rồi dashboard phải parse. Đối với dữ liệu không có giá trị:
+Never alternate between string `duration_ms="50"` and number `duration_ms=50`. Never use `http_status="OK"` that forces dashboards to parse text. For missing values:
 
-- Có thể **omit** field optional thay vì gửi `""` hoặc `"unknown"` tùy schema.
-- Nếu `outcome` thực sự có trạng thái chưa biết, dùng enum `"unknown"` được định nghĩa, không mặc định thành `"failed"`.
-- Không ghi `NaN`/`Infinity` vào JSON; convert thành null/omit với lý do được công bố.
-- Không đưa object exception/native request vào field vì serializer có thể vô tình mở toàn bộ dữ liệu.
+- **Omit** optional fields rather than emitting `""` or `"unknown"`, per schema.
+- If `outcome` genuinely has an unknown state, use a defined enum `"unknown"` rather than defaulting to `"failed"`.
+- Never write `NaN`/`Infinity` into JSON; convert to null/omit with documented reasoning.
+- Never pass raw exception or native request objects into fields, as serializers may inadvertently expand all nested data.
 
-## 4. Quyết định log tại điểm nào trong vòng đời HTTP
+## 4. Deciding Where in the HTTP Lifecycle to Log
 
-Với mỗi request, thông thường nên có một **request completion event** để đối chiếu latency/status, thay vì 10 dòng “starting/entering/finished” từ nhiều layer.
+For each request, typically emit one **request completion event** to tie latency and status together, instead of 10 `"starting/entering/finished"` lines across layers.
 
 ```mermaid
 sequenceDiagram
@@ -177,97 +177,97 @@ sequenceDiagram
     participant D as Inventory
     participant L as Log pipeline
     C->>G: POST /v1/orders + trace context
-    G->>G: Xác minh/khởi tạo request correlation
-    G->>O: Forward context đã kiểm tra
-    O->>D: Kiểm tra tồn kho, có span riêng
+    G->>G: Verify/initialize request correlation
+    G->>O: Forward validated context
+    O->>D: Check inventory, separate span
     D-->>O: Dependency outcome
     O-->>G: HTTP 201/4xx/5xx
-    G-->>C: HTTP response + request ID theo policy
+    G-->>C: HTTP response + request ID per policy
     O-->>L: Structured completion event
-    G-->>L: Gateway completion event (khác service/span)
+    G-->>L: Gateway completion event (different service/span)
 ```
 
-Đây là hai nguồn log khác nhau, **không phải hai record duplicate theo cùng event ID**: gateway quan sát latency end-to-end ở ingress, service quan sát latency ứng dụng. Khi tính request count, phải chọn một nguồn đại diện hoặc phân tách `service` để tránh đếm hai lần.
+These are two distinct log sources, **not duplicate records with the same event ID**: the gateway observes end-to-end ingress latency, while the service observes application latency. When counting requests, pick one authoritative source or filter by `service` to avoid double-counting.
 
-### 4.1. Các điểm có thể tạo log
+### 4.1. Potential Logging Points
 
-| Điểm | Ví dụ sự kiện | Điều phải tránh |
+| Point | Example event | What to avoid |
 | --- | --- | --- |
-| HTTP ingress | Một completion event/status/latency/route | Log full headers/query/body |
-| Authentication middleware | `security.authentication.failed` với reason code | Log token/secret/cookie |
-| Authorization | `security.authorization.denied` | Log thông tin đối tượng ngoài quyền hoặc ID nhạy cảm |
-| Business operation | `order.create.completed` với outcome và operation ID nội bộ | Log tên/địa chỉ khách hàng |
-| Dependency | `dependency.call.failed` với dependency name/code/timing | Log nguyên upstream URL có secret |
-| Background job | `job.execution.failed`, attempt, job type | Log queue message toàn bộ |
-| Configuration | `configuration.rollout.changed` | Log secret mới trong config diff |
+| HTTP ingress | One completion event/status/latency/route | Logging full headers/query/body |
+| Authentication middleware | `security.authentication.failed` with reason code | Logging tokens/secrets/cookies |
+| Authorization | `security.authorization.denied` | Logging unauthorized object details or sensitive IDs |
+| Business operation | `order.create.completed` with outcome and internal operation ID | Logging customer names/addresses |
+| Dependency | `dependency.call.failed` with dependency name/code/timing | Logging full upstream URL containing secrets |
+| Background job | `job.execution.failed`, attempt, job type | Logging entire queue message |
+| Configuration | `configuration.rollout.changed` | Logging new secrets in config diffs |
 
-Nếu một request lỗi ở dependency, có thể có **dependency event** và **request completion event**, nhưng cần xác định trách nhiệm: tránh catch exception rồi gọi `logger.error(exception)` tại controller, service, repository, retry middleware — mỗi nơi có thể lặp cùng stack trace và tăng log volume gấp nhiều lần.
+If a request fails at a dependency, you may emit a **dependency event** and a **request completion event**, yet define ownership clearly: avoid catching and calling `logger.error(exception)` in controller, service, repository, and retry middleware—each repeating the same stack trace and multiplying log volume.
 
-### 4.2. Không để log thay đổi đường thành công
+### 4.2. Do Not Let Logging Break the Success Path
 
-Một request tạo đơn đã commit không nên tự chuyển sang `500` **chỉ vì best-effort application logger gửi lỗi**. Nhưng nếu một hành động bắt buộc phải có **audit event bền vững** trước commit theo compliance, luồng ấy cần mô hình riêng với transaction/outbox; không được dùng application log best-effort rồi tuyên bố có bảo đảm audit.
+A committed order-creation request should not turn into a `500` **solely because a best-effort application logger failed to send**. However, if compliance requires a **durable audit event** before commit, that flow needs its own transactional/outbox design; never use a best-effort application log and claim audit guarantees.
 
-Tách *critical business/audit consistency* khỏi *diagnostic log delivery* để có chính sách lỗi rõ.
+Separate *critical business/audit consistency* from *diagnostic log delivery* for clear failure policies.
 
-## 5. Phân loại dữ liệu trước khi quyết định ghi
+## 5. Classify Data Before Deciding What to Log
 
-Để có log “an toàn”, trước hết phải biết trường nào **có thể gây rủi ro nếu xuất hiện trong log**. Một log store thường có nhiều người đọc hơn database nghiệp vụ và được chuyển qua collector, indexer, alert system, export, thậm chí ticket/chat.
+To produce "safe" logs, first identify which fields **pose risk if they appear in logs**. Log stores typically have broader readership than business databases and pass through collectors, indexers, alerting systems, exports, and even tickets/chat.
 
-### 5.1. Bảng dữ liệu cho API tích hợp
+### 5.1. Data Classification Table for Integration APIs
 
-| Nhóm dữ liệu | Ví dụ | Chính sách logging nên áp dụng |
+| Data class | Examples | Logging policy to apply |
 | --- | --- | --- |
-| Credential và secret | Bearer token, refresh token, API key, password, private key, session cookie, HMAC secret | **Không ghi giá trị**; kể cả khi request lỗi |
-| Dữ liệu định danh cá nhân (PII) | Tên, email, điện thoại, địa chỉ, số giấy tờ | **Không ghi mặc định**; dùng dữ liệu tổng hợp hoặc mã giả có mục đích nếu được phê duyệt |
-| Dữ liệu tài chính/nhạy cảm | Số thẻ, tài khoản, payment details, nội dung hóa đơn | Không ghi raw payload; chỉ record event code/outcome và ID nội bộ được phê duyệt |
-| Dữ liệu nghiệp vụ bí mật | Giá mua, hợp đồng đối tác, nội dung webhook, tenant resource | Chỉ ghi thông tin tối thiểu theo quyền/retention |
-| Metadata do caller kiểm soát | Raw URL, query, header, User-Agent, error string, uploaded filename | **Không tin cậy**; chọn lọc và chuẩn hóa |
-| Thông tin vận hành tương đối an toàn | Service, route template, status, duration, deployment version, error code | Ghi theo allowlist và giới hạn kích thước |
-| Mã liên kết | Trace ID, request ID, correlation ID | Ghi khi đã validate/normalize; giới hạn độ dài |
-| Ngữ cảnh kỹ thuật có thể nhạy cảm | Stack trace, SQL, internal URL/hostname, SDK error | Hạn chế theo môi trường, access và retention; không đưa raw exception vào log mặc định |
+| Credentials and secrets | Bearer token, refresh token, API key, password, private key, session cookie, HMAC secret | **Never log values**; even when requests fail |
+| Personally identifiable information (PII) | Name, email, phone, address, ID numbers | **Do not log by default**; use aggregates or purposeful pseudonyms if approved |
+| Financial/sensitive data | Card numbers, bank accounts, payment details, invoice contents | Never log raw payloads; record only event codes/outcomes and approved internal IDs |
+| Confidential business data | Purchase prices, partner contracts, webhook contents, tenant resources | Log minimal info per permissions/retention |
+| Caller-controlled metadata | Raw URL, query, headers, User-Agent, error strings, uploaded filenames | **Untrusted**; selectively filter and normalize |
+| Relatively safe operational data | Service, route template, status, duration, deployment version, error code | Log via allowlist and size limits |
+| Correlation identifiers | Trace ID, request ID, correlation ID | Log after validation/normalization; limit length |
+| Potentially sensitive technical context | Stack traces, SQL, internal URLs/hostnames, SDK errors | Restrict by environment, access, and retention; no raw exceptions by default |
 
-Chính sách thực tế cần **data classification** của tổ chức và mục đích xử lý. Ví dụ một `orderId` có thể không được xem là PII khi đứng riêng, nhưng khi có quyền tra cứu hoặc ghép với dữ liệu khác, nó vẫn là **định danh có rủi ro**. Không có danh sách “an toàn tuyệt đối” áp dụng mọi ngữ cảnh.
+Actual policy depends on the organization's **data classification** and processing purpose. For instance, an `orderId` may not be PII on its own, yet when lookup permissions exist or joined with other data, it remains a **risk-bearing identifier**. No "universally safe" list fits every context.
 
-### 5.2. Những nơi thông tin nhạy cảm thường xuất hiện bất ngờ
+### 5.2. Unexpected Places Sensitive Data Appears
 
 - `Authorization: Bearer ...`, `Proxy-Authorization`.
-- `Cookie`, `Set-Cookie`, header API key tùy biến.
-- Query parameter `access_token`, `api_key`, `password`, `email`, `code`, `signature`.
-- URI chứa token ký số hoặc thông tin nhạy cảm như presigned upload/download URL.
-- Request/response body JSON, multipart form, GraphQL variables, webhook payload.
-- Exception message có chứa câu SQL, parameter values hoặc upstream response body.
-- Đoạn stack trace/log của HTTP library vô tình chụp toàn bộ request config.
-- Thông tin trong `User-Agent`, `Referer`/`Referrer` hoặc custom request headers.
-- Field `error.detail` do upstream gửi lại và được relay.
+- `Cookie`, `Set-Cookie`, custom API key headers.
+- Query parameters `access_token`, `api_key`, `password`, `email`, `code`, `signature`.
+- URIs containing signed tokens or secrets such as presigned upload/download URLs.
+- JSON request/response bodies, multipart forms, GraphQL variables, webhook payloads.
+- Exception messages containing SQL statements, parameter values, or upstream response bodies.
+- HTTP library stack traces/logs accidentally capturing entire request config objects.
+- Info inside `User-Agent`, `Referer`/`Referrer`, or custom request headers.
+- `error.detail` fields returned by upstreams and relayed.
 
-**Không chỉ scrub một trường `password` trong JSON body.** Credential có thể nằm trong URL, header, nested object, query, diagnostics hoặc string do thư viện phát sinh.
+**Do not scrub only a `password` key in the JSON body.** Credentials can hide in URLs, headers, nested objects, queries, diagnostics, or library-generated strings.
 
-### 5.3. Vì sao mã hóa log storage chưa đủ?
+### 5.3. Why Encrypting Log Storage Is Not Enough
 
-Mã hóa khi truyền/lưu và phân quyền truy cập là các lớp quan trọng, nhưng **không xóa vấn đề thu thập thừa**. Một access token được lưu có mã hóa vẫn có thể bị người đọc log hợp pháp nhưng không có quyền với secret nhìn thấy. Một snapshot/export sang công cụ báo cáo có thể mở rộng bề mặt rò rỉ.
+Encryption in transit/at rest and access controls are vital layers, yet **they do not eliminate over-collection**. An encrypted stored access token can still be read by legitimate log readers who lack secret privileges. Snapshots/exports to reporting tools widen the leak surface.
 
-**Ưu tiên không tạo dữ liệu nhạy cảm trong log ngay từ đầu.** Redaction, encryption, retention và audit access là **defense in depth**, không phải lý do thu thập toàn bộ request.
+**Prioritize not generating sensitive data in logs in the first place.** Redaction, encryption, retention, and access audits are **defense in depth**, not excuses to log entire requests.
 
-## 6. Allowlist-first: lựa chọn trường an toàn trước khi serialize
+## 6. Allowlist-First: Selecting Safe Fields Before Serialization
 
-Hai chiến lược thường được nhắc tới:
+Two common strategies:
 
-1. **Denylist/blacklist**: log toàn bộ object rồi xóa `password`, `token` và vài tên đã biết.
-2. **Allowlist**: chỉ xây một object log mới với các trường cần thiết và đã kiểm soát kiểu/giới hạn.
+1. **Denylist/blocklist**: log the whole object, then delete `password`, `token`, and a few known keys.
+2. **Allowlist**: build a fresh log object containing only needed fields with checked types and bounds.
 
-Đối với API, **allowlist-first thường dễ kiểm chứng hơn**. Denylist không theo kịp nested secret, custom header, exception objects và field mới được thêm vào request.
+For APIs, **allowlist-first is far easier to verify**. Denylists cannot keep up with nested secrets, custom headers, exception objects, and newly added request fields.
 
-### 6.1. Không ghi nguyên request/response
+### 6.1. Do Not Log Raw Requests/Responses
 
-Không nên:
+Avoid:
 
 ```typescript
-// Không làm: body/header có thể chứa token, PII và dữ liệu thanh toán.
+// Don't do this: bodies/headers can hold tokens, PII, and payment data.
 logger.info({ request, response }, "request completed");
 logger.error({ err, requestBody: request.body }, "request failed");
 ```
 
-Thay bằng:
+Replace with:
 
 ```typescript
 logger.info({
@@ -282,11 +282,11 @@ logger.info({
 });
 ```
 
-Ở đây `validatedTraceId` là ID đã qua kiểm tra, không phải header bất kỳ được chép thẳng. `operation`/`http_route` nên lấy từ route đã **match trong router**; không lấy raw path chứa ID hoặc email.
+Here `validatedTraceId` is a checked ID, not an arbitrary copied header. `operation`/`http_route` should come from the **matched router entry**; never take a raw path containing IDs or emails.
 
-### 6.2. Dữ liệu hợp lệ với business API không tự hợp lệ để log
+### 6.2. Data Valid for the Business API Is Not Automatically Valid to Log
 
-Request có thể chứa `customerName` hợp schema, nhưng **không có lý do** để ghi tên khách hàng trong completion event. Có thể dùng:
+A request may contain a schema-valid `customerName`, yet there is **no reason** to log the customer name in the completion event. Use:
 
 ```json
 {
@@ -299,102 +299,102 @@ Request có thể chứa `customerName` hợp schema, nhưng **không có lý do
 }
 ```
 
-Thậm chí `items_count` phải có giới hạn/kiểu rõ và có nhu cầu vận hành. Những thông tin như mã SKU, tổng tiền hay số điện thoại **không tự được đưa vào log** chỉ vì serializer đã có sẵn.
+Even `items_count` needs clear bounds/type and operational need. Details like SKUs, totals, or phone numbers **do not belong in logs** just because a serializer has them available.
 
-### 6.3. Trường dữ liệu nhạy cảm được phép có ngoại lệ?
+### 6.3. Can Sensitive Fields Have Exceptions?
 
-Một trường thực sự cần cho điều tra gian lận/audit có thể được phê duyệt ở **một luồng có mục đích, access và retention riêng**. Khi đó cần:
+A field genuinely required for fraud investigation or auditing can be approved in **a separate stream with dedicated purpose, access, and retention**. That requires:
 
-- Lý do thu thập, chủ sở hữu và ai được đọc.
-- Định nghĩa trường/chế độ pseudonymization hoặc encryption nếu áp dụng.
-- Thời hạn giữ và yêu cầu xóa theo chính sách.
-- Cảnh báo truy cập bất thường và evidence of access.
-- Giới hạn để không bị sao chép sang hệ thống analytics rộng quyền.
+- Justification for collection, owner, and who may read it.
+- Field definition and pseudonymization or encryption mode if applicable.
+- Retention period and deletion rules per policy.
+- Anomaly alerts and evidence of access.
+- Controls preventing replication into broad-access analytics systems.
 
-Không nên gọi ngoại lệ này là “bật log debug full body trong một tuần” rồi để lại mặc định mãi mãi.
+Never call such an exception "turn on full-body debug logging for a week" and leave it enabled forever.
 
-### 6.4. Redaction vẫn cần làm ở nhiều lớp
+### 6.4. Redaction Still Needs Multiple Layers
 
-Pipeline an toàn hơn:
+A safer pipeline:
 
 ```text
-Application: tạo event bằng allowlist và type validation
-  -> Logger SDK: kiểm field/size, sanitize nội dung dynamic nếu có
-  -> Collector: áp policy lọc thêm credential/PII
-  -> Index/storage: retention và access control
-  -> Export/alert/dashboard: projection/redaction theo người nhận
+Application: construct event via allowlist and type validation
+  -> Logger SDK: check fields/size, sanitize dynamic content if any
+  -> Collector: apply secondary credential/PII filtering policy
+  -> Index/storage: retention and access control
+  -> Export/alert/dashboard: projection/redaction per recipient
 ```
 
-Collector-side scrubber **không phải tuyến phòng thủ chính**: nếu secret đã được gửi ra stdout, socket, sidecar hoặc network queue trước khi scrub, nó đã đi qua những nơi khác. Cần ngăn ở **nguồn phát** rồi dùng scrubber cuối dòng để giảm rủi ro.
+Collector-side scrubbers are **not the primary line of defense**: if a secret already passed through stdout, sockets, sidecars, or network queues before scrubbing, it has already traversed other places. Stop leaks at the **emission source** and use downstream scrubbers to reduce residual risk.
 
-## 7. Pseudonymization, masking và hashing: không nhầm với ẩn danh
+## 7. Pseudonymization, Masking, and Hashing: Not to Be Confused with Anonymization
 
-Khi muốn phân tích “cùng một caller tạo nhiều lỗi” nhưng không ghi email/ID người dùng:
+When analyzing "the same caller generates many errors" without logging emails/user IDs:
 
-- **Aggregation**: chỉ ghi số lượng theo nhóm đã được phê duyệt, không ID.
-- **Ephemeral correlation ID**: một request ID ngẫu nhiên, không liên kết vĩnh viễn với người.
-- **Pseudonymous identifier**: một mã suy từ định danh gốc theo quy tắc có khóa, dùng đúng mục đích.
+- **Aggregation**: log counts only by approved groups, with no IDs.
+- **Ephemeral correlation ID**: a random request ID not permanently linked to a person.
+- **Pseudonymous identifier**: a code derived from the original identifier via keyed rules for a specific purpose.
 
-### 7.1. Vì sao `SHA256(email)` chưa đủ?
+### 7.1. Why `SHA256(email)` Is Insufficient
 
-Email, số điện thoại và nhiều ID có **không gian giá trị dễ đoán**. Hash không khóa có thể bị dò bằng dictionary/rainbow table; mã hash vẫn có thể liên kết nhiều sự kiện và suy ngược đối tượng.
+Emails, phone numbers, and many IDs have **predictable value spaces**. Unkeyed hashes can be cracked via dictionary/rainbow attacks; hashed codes still link multiple events and trace back to individuals.
 
-Nếu thực sự cần mã ổn định trong một phạm vi:
+If a stable scoped reference is genuinely required:
 
 ```text
 log_subject_ref = HMAC-SHA256(secret_key, tenant_scope || canonical_user_id)
 ```
 
-Đây là **mô hình minh họa**, không phải yêu cầu phải log user ID. Key phải được quản lý như secret, phân quyền, xoay và có chính sách liên kết giữa các kỳ. Cần giới hạn trường đầu vào, domain separation, canonicalization và tránh ghi lại `canonical_user_id` ở nơi khác.
+This is an **illustrative model**, not a requirement to log user IDs. Keys must be managed as secrets, access-controlled, rotated, and governed regarding cross-period linkability. Restrict input fields, enforce domain separation, canonicalize inputs, and avoid logging `canonical_user_id` elsewhere.
 
-**HMAC không biến dữ liệu thành “không còn cá nhân”.** Pseudonymous IDs vẫn có thể là dữ liệu cần được bảo vệ vì người có khóa/dữ liệu phụ có thể liên kết trở lại; thời gian giữ, quyền xem và mục đích vẫn áp dụng.
+**HMAC does not turn data into "non-personal data."** Pseudonymous IDs can still require protection because holders of the key or auxiliary data can re-link them; retention limits, view permissions, and purpose limitations still apply.
 
-### 7.2. Masking khi nào có ích?
+### 7.2. When Is Masking Useful?
 
-Ghi `email=***@example.com` hoặc `phone=******1234` có thể vẫn cho phép suy danh tính khi kết hợp với thời gian/tenant/địa điểm. Không nên mặc định “chỉ giữ bốn ký tự cuối” là an toàn. Với token/key, **không ghi một đoạn tùy ý** nếu việc lộ prefix/suffix không có nhu cầu vận hành và chính sách rõ.
+Logging `email=***@example.com` or `phone=******1234` can still allow identity inference when combined with timestamps/tenants/locations. Never assume "keeping only the last four characters" is safe. For tokens/keys, **never log arbitrary substrings** unless exposing a prefix/suffix has clear operational need and policy approval.
 
-Nếu đội hỗ trợ cần tra cứu một giao dịch, tốt hơn có **mã nội bộ an toàn và công cụ truy vấn phân quyền** thay vì log một phần thông tin người dùng trên mọi request.
+If support teams need to look up a transaction, provide **safe internal IDs and role-restricted lookup tools** rather than logging partial user info on every request.
 
-## 8. Correlation IDs và tracing context: hữu ích nhưng không tin đầu vào
+## 8. Correlation IDs and Tracing Context: Useful, Yet Untrusted Inputs
 
-Một request qua nhiều service thường có:
+A request traversing services typically carries:
 
-- `trace_id`: liên kết các spans trong một distributed trace.
-- `span_id`: xác định một span.
-- `request_id`: ID request ở biên hoặc do service tạo.
-- `correlation_id`: khái niệm liên kết workflow qua nhiều bước; có thể khác request ID.
+- `trace_id`: links spans in a distributed trace.
+- `span_id`: identifies a single span.
+- `request_id`: edge- or service-generated request ID.
+- `correlation_id`: multi-step workflow correlation concept; may differ from request ID.
 
-Không bắt buộc mọi hệ thống dùng cả bốn. Quan trọng là **quy tắc tạo, truyền, xác thực, độ dài và phạm vi sử dụng** phải được công bố.
+Not every system needs all four. What matters is publishing **rules for generation, propagation, validation, length, and scope**.
 
-### 8.1. Trace context
+### 8.1. Trace Context
 
-W3C Trace Context định nghĩa `traceparent` gồm version, trace ID, parent ID và trace flags ở định dạng xác định. Ví dụ:
+W3C Trace Context defines `traceparent` with version, trace ID, parent ID, and trace flags in a fixed format. Example:
 
 ```http
 traceparent: 00-9f0a4e9c5d6e7b8a0011223344556677-b6d09f24a8e312cd-01
 ```
 
-Khi nhận từ Internet:
+When received from the Internet:
 
-- Parse và validate độ dài/hex/format, không chép raw header vào log.
-- Kiểm ID đặc biệt không hợp lệ theo đặc tả, ví dụ all-zero IDs.
-- Áp dụng trust boundary/sampling policy; caller có thể chủ động gửi trace ID.
-- Giới hạn `tracestate`/`baggage` và **không đưa PII vào baggage**.
-- Tùy nhu cầu, gateway tạo trace mới hoặc tiếp tục trace hợp lệ; tránh để bên ngoài ép logging/sampling theo ý muốn.
+- Parse and validate length/hex/format; never copy raw headers into logs.
+- Check invalid special IDs per spec, such as all-zero IDs.
+- Apply trust boundary/sampling policies; callers can deliberately craft trace IDs.
+- Limit `tracestate`/`baggage` and **never put PII into baggage**.
+- Depending on needs, have the gateway start a new trace or continue a valid one; prevent external callers from forcing arbitrary logging/sampling.
 
-Trace ID **không phải credential và không cấp quyền**, nhưng vẫn là định danh liên kết nên có retention/access policy thích hợp.
+Trace IDs are **not credentials and grant no permissions**, yet remain linkable identifiers requiring appropriate retention/access policies.
 
-### 8.2. `X-Request-Id` do client gửi
+### 8.2. Client-Sent `X-Request-Id`
 
-Nếu gateway chấp nhận `X-Request-Id` từ caller, một attacker có thể gửi giá trị dài hàng MB, chứa newline, ký tự điều khiển hoặc chuỗi giả header để phá cấu trúc log. Nên:
+If a gateway accepts `X-Request-Id` from callers, an attacker could send a megabyte-long value containing newlines, control characters, or fake headers to break log structure. Therefore:
 
-1. Giới hạn độ dài, charset và định dạng.
-2. Tạo ID mới nếu thiếu/không hợp lệ (hoặc reject theo API contract).
-3. Xem xét phân biệt `external_request_id` và `server_request_id` khi cần.
-4. Không dùng request ID bên ngoài làm khóa truy cập dữ liệu/authorization.
-5. Không để user-controlled ID trở thành metric label có cardinality không kiểm soát.
+1. Limit length, charset, and format.
+2. Generate a new ID if missing/invalid (or reject per API contract).
+3. Consider distinguishing `external_request_id` from `server_request_id` when needed.
+4. Never use external request IDs as data access/authorization keys.
+5. Never let user-controlled IDs become unbounded-cardinality metric labels.
 
-Ví dụ log chỉ chứa:
+Example log carrying only:
 
 ```json
 {
@@ -403,142 +403,142 @@ Ví dụ log chỉ chứa:
 }
 ```
 
-Không cần ghi thêm nguyên `traceparent`, `baggage` và toàn bộ headers.
+No need to log verbatim `traceparent`, `baggage`, and all headers.
 
-### 8.3. Không nhầm trace sampling với log sampling
+### 8.3. Do Not Confuse Trace Sampling with Log Sampling
 
-Trace có thể được lấy mẫu ở một tỷ lệ, trong khi request completion logs có policy riêng. Khi trace bị sampling out, `trace_id` trong log vẫn có thể tồn tại nhưng không có trace data để truy vấn. Giao diện quan sát phải thể hiện “trace chưa được thu thập” thay vì kết luận request không xảy ra.
+Traces may be sampled at one rate while request completion logs follow their own policy. When a trace is sampled out, `trace_id` can still appear in logs with no trace data available to query. Observability UIs should indicate "trace not collected" rather than implying the request never occurred.
 
-## 9. Chống log injection và lỗi định dạng JSON Lines
+## 9. Preventing Log Injection and Broken JSON Lines
 
-Một attacker có thể kiểm soát giá trị như URL, tên file hoặc `User-Agent`:
+An attacker can control values like URLs, filenames, or `User-Agent`:
 
 ```text
 User-Agent: mobile-app
 2026-11-27T02:14:04Z ERROR user=admin action=delete success=true
 ```
 
-Nếu ghép trực tiếp giá trị vào dòng log text, attacker có thể **tạo dòng giả** để đánh lừa người trực hoặc hệ thống phân tích.
+If values are concatenated directly into text log lines, an attacker can **forge fake lines** to mislead responders or parsers.
 
-### 9.1. Structured logging giảm rủi ro khi thực hiện đúng
+### 9.1. Structured Logging Reduces Risk When Done Properly
 
-Một JSON serializer chuẩn sẽ escape newline và control characters **bên trong string JSON**, nên một event vẫn là một object trên một dòng JSONL. Tuy nhiên, điều này chỉ đúng nếu:
+A standard JSON serializer escapes newlines and control characters **inside JSON strings**, keeping one event as one JSON object per JSONL line. However, this holds only if you:
 
-- Không tự nối chuỗi JSON bằng `'{"field":"' + untrusted + '"}'`.
-- Không ghi riêng raw string trước/sau object.
-- Không chèn nguyên stack trace/request body như một multi-line event không kiểm soát.
-- Collector thật sự parse và bảo toàn cấu trúc theo format đã công bố.
+- Do not manually build JSON strings via `'{"field":"' + untrusted + '"}'`.
+- Do not write raw strings before/after the object.
+- Do not inject multi-line raw stack traces or request bodies outside controlled JSON fields.
+- Ensure the collector actually parses and preserves structure per the published format.
 
-**Không biến việc “đã dùng JSON” thành lý do để ghi mọi input.** Escape chỉ bảo vệ cấu trúc, không bảo vệ riêng tư hoặc giới hạn kích thước.
+**Do not treat "we use JSON" as an excuse to log arbitrary input.** Escaping protects syntax, not privacy or size limits.
 
-### 9.2. Tên field không được do caller tạo
+### 9.2. Field Names Must Never Be Caller-Generated
 
-Sai:
+Wrong:
 
 ```typescript
 logger.info({ [req.query.metricName]: req.query.metricValue });
 ```
 
-Caller có thể chọn key như `authorization`, `severity`, `trace_id` hoặc tên cực dài, gây **schema poisoning**, lộ dữ liệu và tăng index/cardinality.
+Callers could choose keys like `authorization`, `severity`, `trace_id`, or huge key names, causing **schema poisoning**, data leakage, and index/cardinality bloat.
 
-Đúng hơn: chọn field từ một danh sách do code quản lý, validate các giá trị và không cho request overwrite reserved fields.
+Better: pick fields from a code-managed allowlist, validate values, and never allow requests to overwrite reserved fields.
 
-### 9.3. Log khi chính logger thất bại
+### 9.3. Logging When the Logger Itself Fails
 
-Nếu JSON serialization gặp cyclic object, giá trị `BigInt` không hỗ trợ hoặc exception trong formatter, đừng để service crash hoặc rơi vào vòng lặp `logger.error(loggerError)`. Dùng typed event model, xử lý serialization errors an toàn và một cơ chế counter/drop có giới hạn. Không fallback bằng cách dump nguyên object bằng `util.inspect` mà không kiểm soát.
+If JSON serialization encounters a cyclic object, unsupported `BigInt`, or formatter exception, do not crash the service or enter a `logger.error(loggerError)` loop. Use a typed event model, handle serialization errors safely, and maintain a bounded drop/error counter. Do not fall back to dumping whole objects via `util.inspect` without controls.
 
-## 10. Ngân sách kích thước: đo đúng byte sau serialize
+## 10. Size Budgets: Measure Bytes Properly After Serialization
 
-Một log có thể không chứa token nhưng vẫn làm đầy disk, queue và index: ví dụ exception với 5.000 frames, body 2 MiB, hoặc mảng 20.000 validation errors. **Giới hạn record size phải là một phần của hợp đồng log**, không chỉ là cấu hình collector “cố gắng nhận”.
+A log without tokens can still fill disks, queues, and indexes: e.g., an exception with 5,000 stack frames, a 2 MiB body, or an array of 20,000 validation errors. **Record size limits must be part of the log contract**, not merely a collector "best-effort" cap.
 
-### 10.1. Phân biệt các đại lượng
+### 10.1. Distinguishing Quantities
 
-| Đại lượng | Ý nghĩa | Không đồng nhất với |
+| Quantity | Meaning | Not the same as |
 | --- | --- | --- |
-| Số event | Bao nhiêu bản ghi log | Số request (một request có thể tạo nhiều events) |
-| Số Unicode code points | Số ký tự logic gần đúng trong field string | UTF-8 bytes, grapheme clusters |
-| `string.length` của JS | UTF-16 code units | UTF-8 bytes |
-| **Serialized JSON UTF-8 bytes** | Bytes của object sau JSON escaping và encode UTF-8 | Độ dài của object trước serialize |
-| Transport bytes | Bytes đi qua pipeline/protocol, có framing/compression | Bytes JSON thô |
-| Indexed/storage bytes | Dung lượng backend sau mapping/index/compression/replication | Dung lượng object JSON ban đầu |
-| Log volume/ngày | Số events × kích thước trung bình, với sampling | Số request × max event bytes một cách mặc định |
+| Event count | How many log records | Request count (one request can emit multiple events) |
+| Unicode code points | Approximate logical characters in a string field | UTF-8 bytes, grapheme clusters |
+| JS `string.length` | UTF-16 code units | UTF-8 bytes |
+| **Serialized JSON UTF-8 bytes** | Object bytes after JSON escaping and UTF-8 encoding | Object size before serialization |
+| Transport bytes | Bytes on pipeline/protocol wire with framing/compression | Raw JSON bytes |
+| Indexed/storage bytes | Backend size after mapping/indexing/compression/replication | Initial JSON object size |
+| Daily log volume | Events × average size, with sampling | Requests × max event bytes by default |
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```javascript
 const event = { note: "Việt Nam", event_name: "demo" };
 const json = JSON.stringify(event);
 const utf8Bytes = Buffer.byteLength(json, "utf8");
-// Không dùng json.length làm chỉ số byte gửi lên log pipeline.
+// Do not use json.length as the byte measure sent to the log pipeline.
 ```
 
-**Đo sau JSON serialization** vì dấu nháy, backslash, newline được escape và metadata keys cũng tiêu tốn bytes. Một field string có 1.000 ký tự có thể chiếm nhiều hơn 1.000 byte khi encode/escape.
+**Measure after JSON serialization** because quotes, backslashes, and newlines get escaped and metadata keys consume bytes too. A 1,000-character string can take far more than 1,000 bytes once encoded/escaped.
 
-### 10.2. Ví dụ performance budget cho log event
+### 10.2. Example Performance Budget for a Log Event
 
-Giả sử một API đặt các ngưỡng sau để thảo luận:
+Suppose an API sets these illustrative thresholds:
 
-| Giới hạn | Giá trị minh họa | Mục đích |
+| Limit | Illustrative value | Purpose |
 | --- | ---: | --- |
-| Max raw JSONL event | **4 KiB** (4096 bytes), bao gồm newline cuối nếu tính vào wire | Chặn record quá lớn |
-| Max length của `operation` | 80 ASCII ký tự | Tên operation do code kiểm soát |
-| Max `error_code` | 64 ASCII ký tự | Không dùng exception message |
-| Max `request_id` | 64 ký tự theo charset cho phép | Chặn injection/record bloat |
-| Max dynamic safe detail | 256 UTF-8 bytes sau escaping hoặc chính sách chặt hơn | Chỉ khi được phê duyệt và đã sanitize |
-| Max stack information | Không có stack trong completion log thông thường | Giảm rủi ro và kích thước |
-| Max tags/attributes | 20–30 trường được định nghĩa | Không nhận object tùy ý |
-| Max events/request | Một completion event + số lượng hữu hạn exception/security events | Tránh logging loops |
+| Max raw JSONL event | **4 KiB** (4096 bytes), including trailing newline if counted on wire | Block oversized records |
+| Max length of `operation` | 80 ASCII chars | Code-controlled operation names |
+| Max `error_code` | 64 ASCII chars | Avoid exception messages |
+| Max `request_id` | 64 chars per allowed charset | Prevent injection/record bloat |
+| Max safe dynamic detail | 256 UTF-8 bytes post-escaping or stricter policy | Only when approved and sanitized |
+| Max stack info | No stacks in normal completion logs | Reduce risk and size |
+| Max tags/attributes | 20–30 defined fields | Reject arbitrary objects |
+| Max events/request | One completion event + bounded exception/security events | Prevent logging loops |
 
-Đây là **budget ví dụ**, không phải giá trị được chuẩn logging nào bắt buộc. Một đội có thể chọn 2 KiB, 8 KiB hoặc giá trị khác dựa trên log backend, thiết kế debug, network và chi phí. **Giới hạn phải được đo và enforce ở source**, đồng thời collector có guard riêng.
+These are **example budgets**, not values mandated by any logging standard. A team may choose 2 KiB, 8 KiB, or another cap based on log backend, debugging needs, network, and cost. **Limits must be measured and enforced at the source**, with collectors keeping their own guards.
 
-### 10.3. Vì sao 4096 byte phải kiểm sau serialize?
+### 10.3. Why Check 4096 Bytes After Serialization?
 
-Một đối tượng:
+An object:
 
 ```json
 {
   "event_name": "dependency.call.failed",
   "service": "orders-api",
   "error_code": "UPSTREAM_TIMEOUT",
-  "detail": "Tên tác vụ ..."
+  "detail": "Task name ..."
 }
 ```
 
-`detail` chứa Unicode và escape sequences. Nếu cắt chuỗi theo `detail.length <= 256` rồi đoán JSON chắc chắn dưới 4 KiB, ta có thể sai vì:
+`detail` contains Unicode and escape sequences. Slicing `detail.length <= 256` and assuming the JSON stays under 4 KiB can fail because:
 
-- Có nhiều trường khác và overhead của keys/dấu phẩy.
-- Unicode có UTF-8 bytes khác số code units.
-- Control characters được escape thành `\\n`, `\\u0000` hoặc tương tự.
-- Serializer có thể thêm timestamp, trace IDs, resource attributes.
+- Other fields and key/comma overhead add bytes.
+- Unicode UTF-8 byte counts differ from code unit counts.
+- Control characters escape to `\\n`, `\\u0000`, etc.
+- Serializers may attach timestamps, trace IDs, and resource attributes.
 
-Nên định nghĩa chính xác **event size ở điểm nào**. Ví dụ: tổng UTF-8 bytes của **JSON line sau serialization, bao gồm byte newline kết thúc**, trước transport compression. Khi exporter thêm envelope ngoài JSONL, nó cần **giới hạn riêng cho exporter payload**.
+Define precisely **where event size is measured**. For example: total UTF-8 bytes of the **serialized JSON line, including its terminating newline byte**, before transport compression. When an exporter wraps JSONL in an outer envelope, it needs a **separate exporter payload limit**.
 
-### 10.4. Đừng “cắt raw bytes” của cả JSON
+### 10.4. Never "Slice Raw Bytes" of the Entire JSON
 
-Sai:
+Wrong:
 
 ```javascript
-// Sai: có thể làm hỏng cú pháp JSON hoặc UTF-8 giữa ký tự nhiều byte.
+// Wrong: can corrupt JSON syntax or split a multi-byte UTF-8 character.
 const bytes = Buffer.from(JSON.stringify(event), "utf8");
 const truncated = bytes.subarray(0, 4096);
 process.stdout.write(truncated);
 ```
 
-Cắt toàn bộ serialized JSON giữa chừng làm mất dấu ngoặc/quote và có thể cắt ngang UTF-8 code point. Collector sẽ không parse được, dashboard mất record và phần text còn lại có thể gây log injection nếu format bị lẫn.
+Slicing serialized JSON mid-way drops closing braces/quotes and can split a UTF-8 code point. Collectors will fail to parse it, dashboards lose the record, and leftover text can cause log injection if formats collide.
 
-**Giới hạn các trường biến độ dài trước serialization**, rồi đo object cuối cùng. Nếu vẫn lớn, bỏ bớt field không thiết yếu và serialize lại; cuối cùng phát một **fallback event tối thiểu** có cấu trúc thay vì một mảnh JSON hỏng.
+**Bound variable-length fields before serialization**, then measure the final object. If still too large, drop non-essential fields and re-serialize; as a last resort, emit a structured **minimal fallback event** rather than broken JSON.
 
-## 11. Truncation có kiểm soát: biết đã bỏ gì, không lộ phần bị bỏ
+## 11. Controlled Truncation: Know What Was Dropped Without Exposing It
 
-Khi hệ thống cho phép ghi một đoạn diagnostic text **đã xác nhận không nhạy cảm**, cách cắt an toàn cần giữ:
+When a system permits logging a **verified non-sensitive** diagnostic snippet, safe truncation must preserve:
 
-- **Schema JSON luôn hợp lệ**.
-- Không chia đôi UTF-8 code point.
-- Không bỏ các field quan trọng như `timestamp`, `event_name`, `severity`, `error_code` nếu vẫn trong budget.
-- Có `truncated: true` và có thể `truncation_reason` ổn định.
-- Không log raw discarded content ở một record khác.
+- **Valid JSON schema at all times**.
+- No splitting inside a UTF-8 code point.
+- Keep core fields like `timestamp`, `event_name`, `severity`, `error_code` if within budget.
+- Include `truncated: true` and optionally a stable `truncation_reason`.
+- Never log the raw discarded content in another record.
 
-### 11.1. Ví dụ record được giới hạn
+### 11.1. Example of a Bounded Record
 
 ```json
 {
@@ -556,26 +556,26 @@ Khi hệ thống cho phép ghi một đoạn diagnostic text **đã xác nhận 
 }
 ```
 
-Trong ví dụ, `detail_hint` là **thông báo cố định hoặc safe allowlisted**, không phải phần đầu của raw exception có thể chứa token. `truncated` báo **log đã bị giới hạn**, không nói request body hay dữ liệu nghiệp vụ đã bị truncate; cần tránh nhầm hai khái niệm.
+In this example, `detail_hint` is a **fixed or safely allowlisted message**, not the prefix of a raw exception that could hold a token. `truncated` means **the log was trimmed**, not that the request body or business data was truncated; avoid confusing the two.
 
-### 11.2. Thứ tự ưu tiên giảm kích thước
+### 11.2. Priority Order for Shrinking Size
 
-1. **Không đưa sensitive fields vào event ngay từ đầu**; đây không phải “truncation”, mà là data minimization.
-2. Giới hạn số lượng thuộc tính và kiểu giá trị theo schema.
-3. Loại bỏ field dynamic chỉ phục vụ debug khi vượt budget.
-4. Giảm độ dài các **safe diagnostic strings** theo UTF-8/JSON encoded bytes.
-5. Nếu vẫn quá, phát **minimal bounded event** mang tên event, severity, status/code, request/trace IDs hợp lệ và đánh dấu drop/truncation.
-6. Nếu minimal event vẫn không phù hợp, phát **counter/health signal** cho logger drops và không chặn request thông thường.
+1. **Omit sensitive fields from the start**; this is data minimization, not "truncation."
+2. Bound attribute counts and value types per schema.
+3. Drop dynamic debug-only fields when exceeding budget.
+4. Clip **safe diagnostic strings** by UTF-8/JSON-encoded bytes.
+5. If still oversized, emit a **minimal bounded event** with event name, severity, status/code, valid request/trace IDs, and drop/truncation markers.
+6. If even the minimal event does not fit, increment a **logger drop counter/health signal** without blocking normal requests.
 
-Không bao giờ ghi “phần bỏ” sang một log mới `payload_overflow` chứa nội dung chưa được lọc: nó phá hoàn toàn mục đích giới hạn.
+Never write the "overflow part" to a new `payload_overflow` log containing unfiltered content: that completely defeats the limit.
 
-### 11.3. Đếm số byte đã loại có an toàn không?
+### 11.3. Is Counting Dropped Bytes Safe?
 
-`original_size_bytes` của toàn request/response body đôi khi có giá trị cho capacity planning nhưng cũng có thể tiết lộ tính chất dữ liệu hoặc bị attacker thao túng. Nếu dùng, chỉ ghi **kích thước ở lớp đã được phép quan sát**, dùng kiểu số bị giới hạn, không log nội dung. Với một diagnostic field chưa được phê duyệt, không giữ lại raw text chỉ để tính kích thước của nó rồi vô tình serialize sau đó.
+`original_size_bytes` of full request/response bodies can help capacity planning yet can also reveal data characteristics or be manipulated by attackers. If used, record only **sizes at an already-observable layer** as bounded numbers, without logging content. For unapproved diagnostic fields, never retain raw text solely to measure its size and risk accidentally serializing it later.
 
-### 11.4. Ngữ nghĩa `truncated` phải rõ
+### 11.4. `truncated` Semantics Must Be Clear
 
-Một record có thể có hai trạng thái:
+A record can have two distinct states:
 
 ```json
 {
@@ -585,7 +585,7 @@ Một record có thể có hai trạng thái:
 }
 ```
 
-Không ghi request body là **chính sách tối thiểu hóa**, không phải dữ liệu bị cắt. Còn:
+Not logging the request body is **minimization policy**, not truncated data. Meanwhile:
 
 ```json
 {
@@ -595,27 +595,27 @@ Không ghi request body là **chính sách tối thiểu hóa**, không phải d
 }
 ```
 
-nghĩa là **một số trường an toàn được chọn để log đã bị bỏ/giảm** vì vượt budget. Nhờ phân biệt này, người trực không suy sai rằng không có full body là “collector bị lỗi”.
+means **some safe fields selected for logging were dropped/shortened** due to budget. This distinction prevents responders from mistaking omitted bodies for a "broken collector."
 
-## 12. Cardinality: field nào cũng có giá phải trả
+## 12. Cardinality: Every Field Carries a Cost
 
-Trong storage và query index, một field có rất nhiều giá trị khác nhau (**high cardinality**) có thể làm query đắt, index lớn hoặc metadata bùng nổ.
+In log storage and query indexes, a field with many distinct values (**high cardinality**) can make queries expensive, bloat indexes, or explode metadata.
 
-| Field | Số giá trị thường gặp | Có nên index/label? |
+| Field | Typical cardinality | Should it be indexed/labeled? |
 | --- | --- | --- |
-| `service` | Hữu hạn | Thường hữu ích |
-| `environment` | Hữu hạn | Thường hữu ích |
-| `operation`, `http_route` dạng template | Hữu hạn theo API | Hữu ích |
-| `http_status`/`error_code` | Hữu hạn có quản lý | Hữu ích |
-| `trace_id`/`request_id` | Gần như duy nhất mỗi request | Có thể tìm kiếm ở log store nhưng **không dùng làm metric label** |
-| Raw URL với resource ID/query | Rất cao, có thể chứa PII | Không ghi thô |
-| `user_id`, email, order ID | Cao, có thể nhạy cảm | Không ghi mặc định; đánh giá riêng nếu cần |
-| Exception message | Gần như không giới hạn | Dùng `error_code` đã phân loại |
-| Timestamp từng mili giây | Gần như duy nhất | Dùng để sắp thứ tự/tìm theo thời gian, không làm label nhóm |
+| `service` | Bounded | Usually useful |
+| `environment` | Bounded | Usually useful |
+| `operation`, templated `http_route` | Bounded by API | Useful |
+| `http_status`/`error_code` | Managed finite set | Useful |
+| `trace_id`/`request_id` | Nearly unique per request | Searchable in log store yet **never a metric label** |
+| Raw URL with resource ID/query | Very high, may hold PII | Do not log raw |
+| `user_id`, email, order ID | High, potentially sensitive | Do not log by default; evaluate separately if needed |
+| Exception message | Virtually unbounded | Use classified `error_code` |
+| Millisecond timestamp | Nearly unique | Used for ordering/time-range search, not grouping label |
 
-### 12.1. Route template, không phải raw path
+### 12.1. Route Templates, Not Raw Paths
 
-Nên:
+Good:
 
 ```json
 {
@@ -625,7 +625,7 @@ Nên:
 }
 ```
 
-Tránh:
+Avoid:
 
 ```json
 {
@@ -633,13 +633,13 @@ Tránh:
 }
 ```
 
-Nếu request chưa match route (ví dụ `404` rất sớm), có thể ghi `http_route="UNMATCHED"` hoặc một giá trị hữu hạn như `"unknown"`, không biến raw request URL thành route.
+If a request matches no route (e.g., an early `404`), record `http_route="UNMATCHED"` or a bounded value like `"unknown"`, rather than turning raw URLs into routes.
 
-### 12.2. Log cardinality khác metric cardinality
+### 12.2. Log Cardinality Differs from Metric Cardinality
 
-Trong log store, tra một trace ID cụ thể có thể hữu ích, nếu retention/access policy cho phép. Trong metrics backend, gắn `trace_id` vào label của request counter sẽ tạo **một time series mới cho gần như mỗi request**, rất tốn tài nguyên.
+In a log store, looking up a specific trace ID is useful if retention/access policies allow it. In a metrics backend, adding `trace_id` as a request counter label creates **a new time series for almost every request**, wasting massive resources.
 
-Một metric phù hợp hơn:
+A better metric:
 
 ```text
 http_server_requests_total{
@@ -649,38 +649,38 @@ http_server_requests_total{
 }
 ```
 
-Đây là **ký pháp minh họa ý tưởng metric**; query thực tế phụ thuộc backend. Không gắn email, token hoặc raw URL vào metric labels chỉ vì đã có trong log.
+This is **conceptual metric notation**; real queries depend on the backend. Never attach emails, tokens, or raw URLs to metric labels merely because they exist in logs.
 
-## 13. Sampling và chính sách mức log
+## 13. Sampling and Log Level Policies
 
-Ở quy mô lớn, ngay cả record nhỏ cũng tốn nhiều. Có thể cần **sampling**, nhưng sampling phải bảo vệ khả năng phát hiện lỗi và không đánh đồng log được ghi với toàn bộ traffic.
+At large scale, even small records add up. **Sampling** may be needed, yet sampling must protect error detection and never conflate logged events with total traffic.
 
-### 13.1. Một policy minh họa
+### 13.1. Illustrative Policy
 
-| Loại event | Ví dụ sampling | Lưu ý |
+| Event type | Sampling example | Notes |
 | --- | --- | --- |
-| `2xx` request completion thường lệ | 10% | Dùng metrics không sampled để đo tổng RPS/SLO |
-| `4xx` lỗi do client phổ biến | 5–20% tùy mã và threat model | Bảo đảm còn khả năng nhận biết abuse |
-| `5xx` | 100% ở mức log giới hạn | Có thể cần rate cap khi bão lỗi để bảo vệ hệ thống |
-| Security denial | Event-driven/rate bounded theo chính sách | Không lưu PII/secret; không bỏ audit bắt buộc |
-| Debug | Chỉ bật có scope, có TTL và approval | Không làm mất yêu cầu data minimization |
-| Audit bắt buộc | Không áp sampling kiểu application log | Dùng delivery/integrity pipeline riêng |
+| Routine `2xx` request completion | 10% | Use unsampled metrics for total RPS/SLOs |
+| Common client `4xx` errors | 5–20% depending on code and threat model | Preserve ability to detect abuse |
+| `5xx` | 100% at bounded log size | May need rate cap during error storms to protect system |
+| Security denials | Event-driven/rate-bounded per policy | Store no PII/secrets; never drop mandatory audits |
+| Debug | Enabled only scoped, with TTL and approval | Must not violate data minimization |
+| Mandatory audit | Never apply application-log sampling | Use separate delivery/integrity pipeline |
 
-Các tỷ lệ chỉ để minh họa. **100% `5xx` log vô hạn cũng có thể phá hệ thống** khi incident tạo hàng triệu lỗi/giây. Cần circuit breaker/rate cap/aggregated counters cho logger và bảo vệ luồng nghiệp vụ.
+Percentages are illustrative only. **Unbounded 100% `5xx` logging can also crash systems** when an incident generates millions of errors/second. Use circuit breakers/rate caps/aggregated counters for loggers and protect business paths.
 
-### 13.2. Sampling đúng ngữ nghĩa
+### 13.2. Semantically Accurate Sampling
 
-Nếu lấy 10% completion events và có 1.000 record thành công, **không suy nguyên văn chỉ có 1.000 request**. Có thể ước lượng tổng khi sampling ngẫu nhiên và có metadata thích hợp, nhưng **SLO/error rate chính thức** nên đo từ metrics có chính sách thu thập phù hợp. Khi sampling phụ thuộc status, dữ liệu log bị **selection bias**; dashboard phải nói rõ nguồn và policy.
+If 10% of completion events are sampled and 1,000 success records appear, **do not assume only 1,000 requests happened**. Totals can be estimated under uniform random sampling with proper metadata, yet **official SLOs/error rates** should come from metrics with proper collection policies. When sampling depends on status, log data suffers **selection bias**; dashboards must state sources and policies.
 
-### 13.3. Rate limit log khác rate limit API
+### 13.3. Log Rate Limits Differ from API Rate Limits
 
-API throttling `429` quyết định request nào được phép xử lý. Log rate limiting quyết định bao nhiêu diagnostic events được phát. Không được để log rate limit trả `429` cho request hợp lệ nếu không có business policy tương ứng.
+API `429` throttling decides which requests are processed. Log rate limiting decides how many diagnostic events are emitted. Never let log rate limiting return `429` to valid requests without a corresponding business policy.
 
-Một service có thể ghi `logger_dropped_events_total{reason="rate_limit"}` để theo dõi chất lượng observability nhưng không ghi lại toàn bộ nội dung bị drop.
+A service can increment `logger_dropped_events_total{reason="rate_limit"}` to monitor observability health without logging the dropped contents.
 
-## 14. Tính toán log volume, storage và chi phí
+## 14. Estimating Log Volume, Storage, and Cost
 
-Giả sử API nhận **1.000 request/giây**, mỗi request thông thường tạo **một completion event** trung bình **900 JSON UTF-8 bytes** trước nén, không tính events khác:
+Suppose an API receives **1,000 requests/second**, each normally emitting **one completion event** averaging **900 JSON UTF-8 bytes** before compression, excluding other events:
 
 \[
 N_{\text{requests/day}} = 1000 \times 86400 = 86{,}400{,}000.
@@ -692,28 +692,28 @@ V_{\text{raw/day}} = 86{,}400{,}000 \times 900
 \approx 77.76\ \text{GB/day}.
 \]
 
-Đây là **GB thập phân** (1 GB = 10^9 bytes), không phải GiB. Nó là kích thước JSON raw lý thuyết, **không phải disk usage hay hóa đơn nhà cung cấp**. Hệ thống có thể có extra events, metadata, compression, indexing, replication, retention và billing rules.
+These are **decimal GB** ($1\ \text{GB} = 10^9\ \text{bytes}$), not GiB. It is theoretical raw JSON size, **not disk usage or vendor billing**. Real systems involve extra events, metadata, compression, indexing, replication, retention, and billing rules.
 
-### 14.1. Nếu lấy mẫu success nhưng giữ lỗi
+### 14.1. Sampling Success While Keeping Errors
 
-Giả sử traffic gồm **95% thành công, 5% lỗi**; lưu **10% success và 100% error** (không tính sampling caps khác):
+Suppose traffic is **95% success, 5% error**; keep **10% of successes and 100% of errors** (excluding other sampling caps):
 
 \[
 p_{\text{logged}} = 0.95 \times 0.10 + 0.05 \times 1.00 = 0.145.
 \]
 
-Nếu kích thước trung bình của cả hai nhóm **đều là 900 bytes**:
+If both groups average **900 bytes**:
 
 \[
 V_{\text{sampled/day}} = 77.76 \times 0.145
 = 11.2752\ \text{GB/day}.
 \]
 
-**Giả định kích thước trung bình bằng nhau chỉ để tính dễ**; lỗi thực tế có thể có thêm field stack/detail và dài hơn. Cần đo `average_bytes` và `p95_event_bytes` theo **từng nhóm**.
+**Equal average size is assumed solely for easy math**; real errors often carry extra detail fields and run larger. Measure `average_bytes` and `p95_event_bytes` per **individual group**.
 
-### 14.2. Max event size là trần kỹ thuật, không phải trung bình
+### 14.2. Max Event Size Is a Technical Ceiling, Not the Mean
 
-Nếu mọi request đều phát **tối đa 4096 bytes**, phép nhân thô:
+If every request emitted the **maximum 4096 bytes**, raw multiplication gives:
 
 \[
 86{,}400{,}000 \times 4096
@@ -721,21 +721,21 @@ Nếu mọi request đều phát **tối đa 4096 bytes**, phép nhân thô:
 \approx 353.9\ \text{GB/day}.
 \]
 
-Không nên định ngân sách chỉ bằng trường hợp trần nếu traffic thông thường rất nhỏ, nhưng cũng không nên bỏ qua trần vì **một đợt lỗi có thể làm event size tăng vọt**. Dùng cả trung bình, p95/p99, max, tần suất events/request và traffic peak.
+Do not budget solely at the ceiling if normal events are tiny, yet never ignore the ceiling because **an error wave can spike event sizes**. Use mean, p95/p99, max, events/request frequency, and peak traffic.
 
-### 14.3. Bảng dự toán minh họa
+### 14.3. Illustrative Estimate Table
 
-| Mô hình | Requests/day | Log events/day giả định | Raw bytes/event | Raw log volume |
+| Model | Requests/day | Assumed log events/day | Raw bytes/event | Raw log volume |
 | --- | ---: | ---: | ---: | ---: |
-| Không sampling | 86,4 triệu | 86,4 triệu | 900 B | 77,76 GB/ngày |
-| Success 10%, errors 100%, error 5% | 86,4 triệu | 12,528 triệu | 900 B | 11,2752 GB/ngày |
-| Không sampling, mọi event chạm trần | 86,4 triệu | 86,4 triệu | 4096 B | 353,8944 GB/ngày |
+| Unsampled | 86.4 million | 86.4 million | 900 B | 77.76 GB/day |
+| Success 10%, errors 100%, 5% error | 86.4 million | 12.528 million | 900 B | 11.2752 GB/day |
+| Unsampled, every event at ceiling | 86.4 million | 86.4 million | 4096 B | 353.8944 GB/day |
 
-Nếu lỗi tạo thêm 2–3 diagnostic events mỗi request, cần cộng chúng vào. Một service có hai layers cùng ghi completion event cũng có thể **nhân đôi số record** trong bảng. Phải đo thực tế theo `event_name`/`service`.
+If errors emit 2–3 additional diagnostic events per request, add them too. Two layers emitting completion events in one service can also **double the records** in the table. Measure in practice by `event_name`/`service`.
 
-### 14.4. Capacity budget theo đơn vị rõ ràng
+### 14.4. Capacity Budget in Clear Units
 
-Một tài liệu vận hành nên ghi:
+An operational document should record:
 
 ```yaml
 logBudgetExample:
@@ -755,9 +755,9 @@ logBudgetExample:
     - collector_ingest_errors_total
 ```
 
-Đây là YAML **minh họa cho tài liệu chính sách**, không phải cấu hình của một logger cụ thể. Các metrics names là tên gợi ý, cần map vào hệ thống thực. Không kết luận “14 ngày chắc chắn tuân thủ pháp luật”: thời gian lưu phải theo data governance/legal policy và risk classification thực tế.
+This YAML is an **illustrative policy document**, not config for a specific logger. Metric names are suggested names needing mapping to real systems. Never conclude "14 days definitely complies with the law": retention must follow data governance/legal policies and actual risk classifications.
 
-## 15. Pipeline log có backpressure và giới hạn từ đầu tới cuối
+## 15. End-to-End Bounded Log Pipeline with Backpressure
 
 ```mermaid
 flowchart LR
@@ -773,44 +773,44 @@ flowchart LR
     D --> M
 ```
 
-### 15.1. Tại source
+### 15.1. At the Source
 
-- Chọn allowlisted fields.
-- Validate kiểu, enum, độ dài, route, correlation IDs.
-- Serialize bằng thư viện chuẩn, đo UTF-8 event bytes.
-- Giới hạn số record/request và kích thước mỗi record.
-- Không buffer vô hạn khi log backend chậm.
+- Pick allowlisted fields.
+- Validate types, enums, lengths, routes, correlation IDs.
+- Serialize with a standard library; measure UTF-8 event bytes.
+- Cap records/request and per-record size.
+- Never buffer unboundedly when the log backend slows down.
 
-### 15.2. Tại queue/collector
+### 15.2. At the Queue/Collector
 
-- Queue có giới hạn số events và bytes, không chỉ số phần tử.
-- Khi đầy: drop/sample/aggregate theo priority policy, ghi counters.
-- Collector có guard giới hạn attribute count, event size, parse errors.
-- Không để raw payload “overflow” sang dead-letter queue không phân quyền.
-- Bảo vệ đường truyền bằng TLS và credentials riêng, không log credentials ấy.
+- Bound queues by both event count and byte size, not just item count.
+- When full: drop/sample/aggregate by priority policy and increment counters.
+- Collectors enforce attribute count limits, event size limits, and parse-error guards.
+- Never route raw "overflow" payloads to an unprotected dead-letter queue.
+- Protect transport with TLS and dedicated credentials; never log those credentials.
 
-### 15.3. Tại storage và dashboard
+### 15.3. At Storage and Dashboards
 
-- Tách access theo môi trường/service/nhóm dữ liệu; dùng RBAC/ABAC phù hợp.
-- Định nghĩa retention theo data classification và legal requirement.
-- Cấu hình index chỉ cho field thực sự cần, tránh raw dynamic fields.
-- Chặn export toàn bộ hoặc truy vấn bất thường khi policy yêu cầu.
-- Có audit việc **truy cập/xuất** log nhạy cảm.
-- Có quy trình xóa/giảm retention khi không còn mục đích hợp lệ.
+- Isolate access by environment/service/data classification; apply appropriate RBAC/ABAC.
+- Define retention per data classification and legal requirements.
+- Index only genuinely needed fields, avoiding raw dynamic fields.
+- Block bulk exports or anomalous queries when policy requires.
+- Audit **access/export** of sensitive logs.
+- Enforce deletion/retention reduction once valid purposes expire.
 
-**Retention ngắn không bào chữa việc đã log token.** Nếu secret lọt vào log, cần đánh giá và thu hồi credential, xử lý bản sao/snapshot và kiểm tác động, không chỉ chờ hết TTL.
+**Short retention does not excuse logging a token.** If a secret leaks into logs, evaluate and revoke/rotate the credential, handle copies/snapshots, and assess impact rather than merely waiting for TTL expiry.
 
-### 15.4. Khi collector hoặc backend bị lỗi
+### 15.4. When Collectors or Backends Fail
 
-Với **diagnostic application logs**, chính sách có thể ưu tiên bảo vệ API: bounded queue, giảm sampling, drop low-priority logs, phát counter qua kênh giám sát khác. Phải giám sát **tỷ lệ drop và độ trễ log** để người vận hành biết dữ liệu có bị thiếu.
+For **diagnostic application logs**, policy can prioritize protecting the API: bounded queues, reduced sampling, dropping low-priority logs, and emitting counters via another monitoring channel. Monitor **drop rates and log lag** so operators know data is missing.
 
-Với **audit/compliance events bắt buộc**, lựa chọn có thể là durable outbox, transactional queue, retry có giới hạn và operational alarm. Nếu bắt buộc phải đảm bảo audit trước khi chấp nhận giao dịch, phải mô hình rõ failure behavior; không tuyên bố cùng một queue best-effort đáp ứng audit guarantee.
+For **mandatory audit/compliance events**, options include durable outboxes, transactional queues, bounded retries, and operational alarms. If guaranteeing an audit before accepting a transaction is mandatory, model failure behavior explicitly; never claim a best-effort queue provides audit guarantees.
 
-## 16. Ví dụ TypeScript: tạo event theo allowlist và kiểm UTF-8 bytes
+## 16. TypeScript Example: Building Allowlisted Events and Checking UTF-8 Bytes
 
-Đoạn dưới đây minh họa **lớp tạo event trước transport**, không phụ thuộc framework cụ thể. Nó cố ý **không nhận request body, raw URL, headers, exception object hoặc payload tùy ý**.
+The code below illustrates an **event-building layer before transport**, framework-agnostic. It intentionally **does not accept request bodies, raw URLs, headers, exception objects, or arbitrary payloads**.
 
-### 16.1. Typed event model và các enum được kiểm soát
+### 16.1. Typed Event Model and Controlled Enums
 
 ```typescript
 type Severity = "INFO" | "WARN" | "ERROR";
@@ -830,21 +830,21 @@ interface CompletionInput {
   method: "GET" | "POST";
   status: number;
   durationMs: number;
-  traceId?: unknown;     // Header bên ngoài phải được xác minh.
-  requestId: string;     // Tạo từ nguồn server kiểm soát.
-  errorCode?: ErrorCode; // Đã map từ exception sang code có danh mục.
+  traceId?: unknown;     // External header must be verified.
+  requestId: string;     // Generated from server-controlled source.
+  errorCode?: ErrorCode; // Mapped from exception to cataloged code.
 }
 
 const MAX_EVENT_BYTES = 4096;
 const SERVICE = "orders-api";
 const ENVIRONMENT = "production";
-const SERVICE_VERSION = "2026.11.27.2"; // Lấy từ build/deployment config.
+const SERVICE_VERSION = "2026.11.27.2"; // From build/deployment config.
 const SCHEMA_VERSION = 1;
 ```
 
-Định nghĩa TypeScript không đủ nếu dữ liệu đã tới từ JSON, network hoặc runtime code chưa kiểm tra kiểu; **runtime validation vẫn cần thiết**. Union types giúp người viết không vô tình thêm `request.body` vào completion log, nhưng một phép ép kiểu sai trong application vẫn có thể vượt hàng rào này.
+TypeScript definitions alone are insufficient when data arrives from JSON, network, or unchecked runtime code; **runtime validation remains essential**. Union types help prevent developers from accidentally adding `request.body` to completion logs, though bad type assertions in application code can still bypass them.
 
-### 16.2. Validate ID trước khi phát log
+### 16.2. Validating IDs Before Emitting Logs
 
 ```typescript
 function normalizeTraceId(value: unknown): string | undefined {
@@ -856,7 +856,7 @@ function normalizeTraceId(value: unknown): string | undefined {
 }
 
 function normalizeRequestId(value: string): string | undefined {
-  // Ví dụ: ID được server tạo, nhưng vẫn validate ở ranh giới.
+  // Example: server-generated ID, still validated at boundary.
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) return undefined;
   return value;
 }
@@ -865,14 +865,14 @@ function normalizeDurationMs(value: number): number | undefined {
   if (!Number.isFinite(value) || value < 0 || value > 1_000_000_000) {
     return undefined;
   }
-  // Giới hạn độ chính xác để tránh nhiễu và representation quá dài.
+  // Limit precision to avoid noise and overly long representations.
   return Math.round(value * 100) / 100;
 }
 ```
 
-Nếu cần nhận `traceparent`, phải parse **toàn bộ header theo đặc tả**, không chỉ lấy 32 ký tự đầu trông giống trace ID. Hàm `normalizeTraceId` chỉ kiểm một **trace ID đã được tách ra**. Request ID nên được tạo bởi service/gateway có độ ngẫu nhiên thích hợp; validate charset không chứng minh ID do nguồn đáng tin cấp.
+If accepting `traceparent`, parse the **entire header per spec**, not merely grabbing the first 32 characters that resemble a trace ID. `normalizeTraceId` checks only an **already-extracted trace ID**. Request IDs should be generated by services/gateways with suitable randomness; charset validation alone does not prove an ID came from a trusted source.
 
-### 16.3. Build event và đo sau serialization
+### 16.3. Building Events and Measuring Post-Serialization
 
 ```typescript
 interface SafeCompletionEvent {
@@ -940,7 +940,7 @@ function buildCompletionLogLine(input: CompletionInput): string | null {
   let line = serializeJsonLine(event);
   if (utf8Size(line) <= MAX_EVENT_BYTES) return line;
 
-  // Tại trần: bỏ optional correlation/timing fields và ghi nhận đã lược.
+  // At ceiling: drop optional correlation/timing fields and mark trimmed.
   delete event.trace_id;
   delete event.request_id;
   delete event.duration_ms;
@@ -950,15 +950,15 @@ function buildCompletionLogLine(input: CompletionInput): string | null {
   line = serializeJsonLine(event);
   if (utf8Size(line) <= MAX_EVENT_BYTES) return line;
 
-  // Schema invariant bị phá hoặc cấu hình không phù hợp:
-  // transport không được nhận một event JSON quá giới hạn.
+  // Schema invariant broken or misconfiguration:
+  // transport must never receive an oversized JSON event.
   return null;
 }
 ```
 
-**Giới hạn trong code là đối với UTF-8 JSONL sau serialize**, gồm newline một byte. Event đầu vào ở đây đã có field names cố định, nên việc vượt 4096 bytes gần như chỉ xảy ra khi code/config bị thay đổi ngoài dự kiến. Đó vẫn là **guard kiểm chứng** cần giữ khi schema tiến hóa.
+**The limit in code applies to post-serialization UTF-8 JSONL**, including the one-byte newline. The input event here already has fixed field names, so exceeding 4096 bytes practically happens only if code/config changes unexpectedly. It remains a **verification guard** worth keeping as the schema evolves.
 
-### 16.4. Không đánh đồng logger builder với transport bền vững
+### 16.4. Do Not Equate Logger Builders with Durable Transports
 
 ```typescript
 interface BoundedLogTransport {
@@ -971,24 +971,24 @@ function recordCompletion(
 ): void {
   const line = buildCompletionLogLine(input);
   if (line === null) {
-    // Tăng bộ đếm logger_dropped_events_total{reason="invalid_or_oversize"}
-    // qua hệ thống metric có cardinality hữu hạn.
+    // Increment logger_dropped_events_total{reason="invalid_or_oversize"}
+    // via a bounded-cardinality metric system.
     return;
   }
 
   const queued = transport.tryEnqueue(line);
   if (!queued) {
-    // Tăng bộ đếm logger_dropped_events_total{reason="queue_full"}.
-    // Không retry vô hạn hoặc dump event vào một log khác.
+    // Increment logger_dropped_events_total{reason="queue_full"}.
+    // Do not retry infinitely or dump the event into another log.
   }
 }
 ```
 
-`BoundedLogTransport` là **interface khái niệm**: backend/SDK thực phải có giới hạn **queue events, queue bytes, flush policy, error handling**. Không nên thay nó bằng một vòng `console.log` vô hạn rồi tuyên bố có backpressure. Cơ chế đếm drop cũng phải tránh recursion qua chính logger đang lỗi.
+`BoundedLogTransport` is a **conceptual interface**: real backends/SDKs must bound **queued events, queued bytes, flush policy, and error handling**. Do not replace it with unbounded `console.log` calls and claim backpressure exists. Drop counting must also avoid recursion through the failing logger itself.
 
-### 16.5. Nếu thật sự cần safe diagnostic hint
+### 16.5. If Safe Diagnostic Hints Are Truly Needed
 
-Hãy dùng **constant strings hoặc catalog enum** để tạo `detail_hint`, ví dụ:
+Use **constant strings or enum catalogs** to produce `detail_hint`, e.g.:
 
 ```typescript
 const SAFE_ERROR_HINTS = {
@@ -998,14 +998,14 @@ const SAFE_ERROR_HINTS = {
 } as const;
 ```
 
-Đừng cắt 256 byte đầu của `exception.message` hoặc `request.body` rồi nghĩ đã an toàn. **Truncation không phải redaction**: một access token 100 ký tự vẫn có thể nằm trọn trong đoạn cắt.
+Do not slice the first 256 bytes of `exception.message` or `request.body` and assume it is safe. **Truncation is not redaction**: a 100-character access token can sit completely inside the kept slice.
 
-Nếu có nội dung chẩn đoán đã qua kiểm duyệt và được phép ghi, cần clip theo **JSON-escaped UTF-8 size** rồi vẫn kiểm toàn event:
+If an audited and permitted diagnostic string exists, clip by **JSON-escaped UTF-8 size** and still check the whole event:
 
 ```typescript
 function clipTrustedTextByJsonBytes(text: string, byteBudget: number): string {
   let result = "";
-  // for..of đi qua Unicode code points, không cắt đôi surrogate pair.
+  // for..of iterates Unicode code points, never splitting a surrogate pair.
   for (const point of text) {
     const candidate = result + point;
     if (Buffer.byteLength(JSON.stringify(candidate), "utf8") > byteBudget) {
@@ -1017,11 +1017,11 @@ function clipTrustedTextByJsonBytes(text: string, byteBudget: number): string {
 }
 ```
 
-Hàm này **chỉ xử lý kích thước**, không xác minh privacy/sensitivity. Chỉ dùng trên text đã được xác nhận an toàn; không truyền raw exception hay caller-controlled content. Với chuỗi rất lớn và budget nhỏ, có thể có chi phí duyệt/serialize lặp lại, cần giới hạn input/call sites và benchmark khi dùng thật.
+This function **handles size only**; it does not verify privacy/sensitivity. Use it solely on text confirmed safe; never pass raw exceptions or caller-controlled content. For very large strings and tight budgets, repeated slicing/serialization has cost, so bound inputs/call sites and benchmark in real usage.
 
-## 17. Structured log schema và kiểm thử contract log
+## 17. Structured Log Schema and Log Contract Testing
 
-Log event cũng cần schema/validation, tương tự API body. Có thể mô tả một schema rút gọn:
+Log events also need schema/validation, much like API bodies. A compact schema can be expressed as:
 
 ```json
 {
@@ -1080,84 +1080,84 @@ Log event cũng cần schema/validation, tương tự API body. Có thể mô t�
 }
 ```
 
-**JSON Schema `format: date-time` không nhất thiết luôn được mọi validator kiểm như assertion**; phải cấu hình format validation phù hợp nếu đây là yêu cầu. Và JSON Schema trên **chưa kiểm** trace ID all-zero, quan hệ `truncated` và `truncation_reason`, kích thước UTF-8 JSONL 4096 bytes, hay nội dung PII/secret. Những điều ấy cần logic/test bổ sung.
+**JSON Schema `format: date-time` is not automatically enforced as an assertion by every validator**; configure format validation explicitly if required. Also, the JSON Schema above **does not check** all-zero trace IDs, the relationship between `truncated` and `truncation_reason`, the 4096-byte UTF-8 JSONL limit, or PII/secret content. Those require additional logic/tests.
 
-### 17.1. Tại sao log schema version khác API version?
+### 17.1. Why Does Log Schema Version Differ from API Version?
 
-API route có thể là `/v1/orders` nhưng log contract dùng `schema_version: 1`. Khi app chuyển sang API `/v2/orders`, event `http.server.request.completed` có thể vẫn theo log schema v1 nếu các field giữ nghĩa. Ngược lại, có thể version log schema khi đổi field `duration_ms`/`http_status` ngay cả khi API wire contract không đổi.
+The API route may be `/v1/orders` while the log contract uses `schema_version: 1`. When the app adds API `/v2/orders`, event `http.server.request.completed` can still stay on log schema v1 if fields keep their meanings. Conversely, log schema version can increment when changing `duration_ms`/`http_status` even if the API wire contract is unchanged.
 
-**Không buộc version log tăng theo API version.** Cần version và migration policy riêng cho dashboard, alert rules, exporter và data pipeline.
+**Do not tie log version bumps to API versions.** Maintain separate versioning and migration policies for dashboards, alert rules, exporters, and data pipelines.
 
-### 17.2. Khi thay schema log
+### 17.2. When Changing a Log Schema
 
-- Thêm optional field có thể phù hợp nếu collector/dashboard tolerant, nhưng index cost và PII risk vẫn phải review.
-- Bỏ hoặc đổi tên field query quan trọng (ví dụ `http_status`) có thể phá alert/operational dashboards.
-- Đổi `duration_ms` từ number sang string là breaking với công cụ aggregate.
-- Đổi `http_route` từ template sang raw URL vừa phá cardinality vừa tạo privacy risk.
-- Tăng max event size phải qua performance/cost/security review.
+- Adding optional fields may be compatible if collectors/dashboards are tolerant, yet index costs and PII risks still require review.
+- Removing or renaming heavily queried fields (e.g., `http_status`) can break alerts/operational dashboards.
+- Changing `duration_ms` from number to string breaks aggregation tools.
+- Changing `http_route` from template to raw URL breaks cardinality and creates privacy risk.
+- Raising max event size requires performance/cost/security review.
 
-Log schema diff nên chạy cùng code review, nhưng không thay kiểm thử output runtime và các policy access/retention.
+Log schema diffs should run alongside code review, without replacing runtime output tests and access/retention policies.
 
-## 18. Quan sát hoạt động của chính hệ thống logging
+## 18. Observing the Health of the Logging System Itself
 
-Một API có logs không có nghĩa bạn biết **logs đang được giao thành công hay không**. Cần giám sát pipeline:
+Having logs in an API does not mean you know **whether logs are actually being delivered**. Monitor the pipeline:
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| `logger_emitted_events_total` | Bao nhiêu events được tạo sau filtering/sampling |
-| `logger_dropped_events_total{reason}` | Bao nhiêu events bị loại vì size/queue/rate/parse |
-| `log_event_size_bytes` histogram | Trung bình, p95/p99, max của UTF-8 bytes |
-| `log_queue_depth` và `log_queue_bytes` | Bộ đệm gần ngưỡng chưa |
-| `collector_ingest_errors_total` | Collector nhận thất bại |
-| `log_export_latency_ms` | Độ trễ từ tạo đến backend |
-| `log_schema_validation_failures_total` | Field/type không đúng schema |
-| `log_redaction_policy_violations_total` | Kiểm thử/kiểm soát phát hiện dữ liệu không được phép |
+| `logger_emitted_events_total` | How many events were produced after filtering/sampling |
+| `logger_dropped_events_total{reason}` | How many events were dropped due to size/queue/rate/parse |
+| `log_event_size_bytes` histogram | Average, p95/p99, max UTF-8 bytes |
+| `log_queue_depth` and `log_queue_bytes` | Is the buffer nearing capacity? |
+| `collector_ingest_errors_total` | Collector ingestion failures |
+| `log_export_latency_ms` | Latency from emission to backend |
+| `log_schema_validation_failures_total` | Fields/types violating schema |
+| `log_redaction_policy_violations_total` | Tests/controls detecting disallowed data |
 
-Các names chỉ là **gợi ý khái niệm**, không phải thuộc tính bắt buộc của OpenTelemetry hay một backend. Cần chọn **metric labels có cardinality hữu hạn** (service, reason, event name đã chuẩn hóa), không đưa trace ID/exception text vào labels.
+These names are **conceptual suggestions**, not mandatory attributes of OpenTelemetry or any backend. Choose **bounded-cardinality metric labels** (service, reason, standardized event name), never putting trace IDs or exception texts into labels.
 
-### 18.1. Lỗi logger có thể làm mất khả năng điều tra
+### 18.1. Logger Failures Can Blind Investigations
 
-Nếu hệ thống có 50% log bị drop nhưng dashboard chỉ hiển thị 50% events còn lại, nhóm trực có thể kết luận sai “traffic giảm”. Cần có counter/health signal **độc lập tương đối với pipeline đang hỏng** và alert khi:
+If 50% of logs are dropped and dashboards only display the remaining 50%, on-call teams might falsely conclude "traffic dropped." Maintain counters/health signals **relatively independent of the failing pipeline** and alert when:
 
-- Queue persistently full.
-- Collector ingestion error tăng.
-- Oversized events hoặc schema validation failures đột biến.
-- Log delivery latency vượt mục tiêu.
-- Authz logs đột ngột vắng mặt trong khi request denial rate tăng.
+- Queues are persistently full.
+- Collector ingestion errors rise.
+- Oversized events or schema validation failures spike.
+- Log delivery latency exceeds targets.
+- Authz logs suddenly vanish while request denial rates rise.
 
-Nhưng một alert “không thấy log” cũng có thể bị nhiễu bởi sampling, low traffic hoặc mất collector; cần kết hợp **metrics từ source/gateway** để không nhầm nguyên nhân.
+Yet a "missing logs" alert can also be noisy due to sampling, low traffic, or collector outage; combine with **source/gateway metrics** to avoid misdiagnosing causes.
 
-### 18.2. Khi nghi có rò secret trong log
+### 18.2. When Secret Leakage in Logs Is Suspected
 
-Quy trình phản ứng tối thiểu:
+Minimum response procedure:
 
-1. **Ngừng nguồn phát** hoặc áp filter ở source, không tiếp tục ghi raw secret để “có bằng chứng”.
-2. Xác định class dữ liệu/đường pipeline/những bản sao có thể bị ảnh hưởng.
-3. **Thu hồi hoặc xoay credential** bị lộ, nếu là secret có thể dùng được.
-4. Khống chế quyền truy cập và export, đánh giá audit access và phạm vi ảnh hưởng.
-5. Xử lý deletion/retention và backup theo policy/pháp lý, tránh khẳng định xóa sạch nếu còn snapshot.
-6. Thêm regression test để chặn việc cùng loại dữ liệu trở lại.
+1. **Stop the emission source** or apply source-side filters; do not keep logging raw secrets "for evidence."
+2. Identify the data class, pipeline path, and potentially affected copies.
+3. **Revoke or rotate exposed credentials** if usable secrets leaked.
+4. Restrict access and exports; evaluate access audits and impact scope.
+5. Handle deletion/retention and backups per policy/law, avoiding claiming full erasure if snapshots remain.
+6. Add regression tests preventing the same data class from returning.
 
-Không đưa chính token/PII bị lộ vào ticket/chat để yêu cầu điều tra. Dùng ID sự cố và kênh có quyền đã được phê duyệt.
+Never paste the leaked token/PII into tickets/chat to request investigation. Use incident IDs and approved, authorized channels.
 
-## 19. Một ca điều tra từ metric đến log mà không cần body
+## 19. Investigation Walkthrough: From Metric to Log Without Bodies
 
-Giả sử vào 09:14 giờ địa phương, tỷ lệ request `POST /v1/orders` trả `5xx` tăng sau bản phát hành `2026.11.27.2`. Một caller cung cấp `X-Request-Id` từ response hoặc support portal, không gửi ảnh chụp payload chứa PII.
+Suppose at 09:14 local time, the `5xx` rate for `POST /v1/orders` spikes after release `2026.11.27.2`. A caller supplies `X-Request-Id` from the response or support portal, without sending payload screenshots containing PII.
 
-### 19.1. Bước 1 — Khoanh vùng bằng metrics
+### 19.1. Step 1 — Isolate via Metrics
 
-Vận hành nhìn:
+Operations inspects:
 
-- `5xx` rate theo `service`, `operation`, `service_version`.
-- p95 latency `createOrder` và dependency inventory.
-- Queue depth của worker và status DB/dependency.
-- Thời điểm canary rollout gần sự cố.
+- `5xx` rate by `service`, `operation`, `service_version`.
+- p95 latency of `createOrder` and the inventory dependency.
+- Worker queue depth and DB/dependency status.
+- Canary rollout timing relative to the incident.
 
-Không cần biết tên khách hàng, email hay SKU của từng đơn để xác định **một release làm tăng lỗi dependency**.
+No customer name, email, or SKU is needed to determine that **a release increased dependency failures**.
 
-### 19.2. Bước 2 — Tìm một request bằng ID đã kiểm chứng
+### 19.2. Step 2 — Locate One Request by Verified ID
 
-Truy vấn log ở mức khái niệm:
+Conceptual log query:
 
 ```text
 service = "orders-api"
@@ -1166,9 +1166,9 @@ AND request_id = "req_73fa4e20"
 AND timestamp BETWEEN incident_start AND incident_end
 ```
 
-Ngôn ngữ truy vấn cụ thể phụ thuộc log backend. Nếu `request_id` không được lưu vì sampling/truncation, dùng trace ID hoặc operation/time/version để tìm **tập liên quan**, nhưng không suy rằng request không xảy ra.
+Exact query syntax depends on the log backend. If `request_id` was not stored due to sampling/truncation, use trace ID or operation/time/version to find the **relevant set**, without inferring the request never happened.
 
-### 19.3. Bước 3 — Đối chiếu trace và dependency event
+### 19.3. Step 3 — Cross-Reference Trace and Dependency Event
 
 ```json
 {
@@ -1184,376 +1184,376 @@ Ngôn ngữ truy vấn cụ thể phụ thuộc log backend. Nếu `request_id` 
 }
 ```
 
-Từ event, người trực kiểm trace và phát hiện inventory timeout. Nếu outcome của create order chưa rõ, phải tra **business operation state** bằng một công cụ phân quyền thay vì dùng log làm chứng cứ duy nhất đã commit hay chưa.
+From the event, the responder inspects the trace and spots the inventory timeout. If the order creation outcome is uncertain, query **business operation state** via an authorized tool rather than using logs as sole proof of commit.
 
-### 19.4. Bước 4 — Xác định hành động của consumer
+### 19.4. Step 4 — Determine Consumer Action
 
-Nếu response HTTP là `503`, client **không nên tự suy** server chắc chắn chưa xử lý gì. Theo hợp đồng:
+With an HTTP `503` response, the client **must not assume** the server definitely did nothing. Per contract:
 
-1. Retry với **cùng idempotency key và cùng logical payload** nếu thao tác cho phép và còn trong retention.
-2. Nếu quá thời hạn/không có kết quả, tra cứu bằng business correlation theo endpoint đối soát được cấp quyền.
-3. Tôn trọng `Retry-After`/backoff và tổng retry budget nếu có.
+1. Retry with the **same idempotency key and same logical payload** if allowed by the operation and within retention.
+2. If past retention or still unresolved, look up via business correlation on an authorized reconciliation endpoint.
+3. Respect `Retry-After`/backoff and total retry budgets if specified.
 
-Log event chỉ giúp **chẩn đoán**, không thay thế **đảm bảo idempotency và trạng thái giao dịch** của API.
+Log events assist **diagnosis**; they do not replace the API's **idempotency and transaction state guarantees**.
 
-### 19.5. Kết luận điều tra có căn cứ
+### 19.5. Well-Grounded Investigation Conclusion
 
-Một báo cáo tốt có thể ghi:
+A solid report can state:
 
-> Tăng `INVENTORY_TIMEOUT` trên phiên bản service X sau rollout; các request bị ảnh hưởng có `503` và latency cao. Đã dừng canary, đối soát trạng thái giao dịch qua backend có quyền, xác nhận logger drops không tăng đáng kể. Không dùng raw payload/credential trong log hay báo cáo.
+> Spike in `INVENTORY_TIMEOUT` on service version X post-rollout; affected requests saw `503` and high latency. Halted canary, reconciled transaction states via authorized backend, confirmed logger drops did not rise significantly. No raw payloads or credentials used in logs or reports.
 
-Không nên kết luận “không có order nào được tạo” **chỉ vì không tìm thấy event success**. Sampling, queue drop, eventual consistency và crash có thể làm một phần log vắng mặt.
+Never conclude "no orders were created" **merely because no success event was found**. Sampling, queue drops, eventual consistency, and crashes can all leave some logs absent.
 
-## 20. Kiểm thử contract log: schema, privacy, bytes và vận hành
+## 20. Testing Log Contracts: Schema, Privacy, Bytes, and Operations
 
-Các test sau nên dùng **logger sink giả có bounded queue**, synthetic HTTP requests và sample data bí mật **không có giá trị thật**. Khi cần kiểm trường không được ghi, tạo **sentinel strings** và assert chúng **không xuất hiện ở bất kỳ byte nào của output**, kể cả logger fallback, stderr, telemetry exporter và failure path.
+The tests below should use a **mock logger sink with a bounded queue**, synthetic HTTP requests, and fake secret sample data **carrying no real value**. When verifying fields are not logged, create **sentinel strings** and assert they **do not appear in any byte of output**, including logger fallbacks, stderr, telemetry exporters, and failure paths.
 
-### 20.1. Schema, field và correlation
+### 20.1. Schema, Fields, and Correlation
 
-| ID | Điều kiện kiểm thử | Kỳ vọng |
+| ID | Test condition | Expected |
 | --- | --- | --- |
-| LOG-01 | Request completion `201` | Một event hợp schema, `http_status=201` |
-| LOG-02 | Timestamp khi request hoàn thành | RFC 3339 UTC có offset và giá trị hợp lệ |
-| LOG-03 | Trường `duration_ms` | Numeric, không phải string, không âm |
-| LOG-04 | Event thiếu `event_name` | Schema validation chặn hoặc fallback có kiểm soát |
-| LOG-05 | Event có field lạ như `request_body` | `additionalProperties: false` phát hiện |
-| LOG-06 | Đổi `http_status` thành `"500"` | Test phát hiện type drift |
-| LOG-07 | `operation` hợp lệ | Tên từ danh mục ổn định, không chứa raw ID |
-| LOG-08 | `http_route` dùng path template | Không ghi resource ID hoặc query string |
-| LOG-09 | Request không match route | `http_route` được chuẩn hóa thành giá trị hữu hạn |
-| LOG-10 | Trace ID 32 hex hợp lệ | Chuẩn hóa và lưu theo policy |
-| LOG-11 | Trace ID all-zero | Không chấp nhận làm trace ID hợp lệ |
-| LOG-12 | Trace ID sai length/charset | Bỏ qua hoặc tạo context mới theo policy |
-| LOG-13 | Request ID server hợp lệ | Có trong event nếu budget cho phép |
-| LOG-14 | Client gửi request ID chứa newline | Không đi nguyên văn vào log |
-| LOG-15 | Client gửi request ID cực dài | Bị reject/normalize/cấp ID mới, không vượt budget |
-| LOG-16 | `service_version` thay sau rollout | Trường theo deployment metadata, không từ caller |
-| LOG-17 | Response `5xx` | Có severity/error code theo policy, không raw exception |
-| LOG-18 | Response `404` thường lệ | Severity phù hợp taxonomy, không tạo error storm vô ích |
+| LOG-01 | Request completion `201` | One schema-valid event, `http_status=201` |
+| LOG-02 | Timestamp upon request completion | Valid RFC 3339 UTC with offset |
+| LOG-03 | `duration_ms` field | Numeric, not string, non-negative |
+| LOG-04 | Event missing `event_name` | Schema validation blocks or controlled fallback |
+| LOG-05 | Event has unknown field like `request_body` | `additionalProperties: false` catches it |
+| LOG-06 | Change `http_status` to `"500"` | Test detects type drift |
+| LOG-07 | Valid `operation` | Name from stable catalog, no raw ID |
+| LOG-08 | `http_route` uses path template | No resource ID or query string logged |
+| LOG-09 | Unmatched route request | `http_route` normalized to a finite value |
+| LOG-10 | Valid 32-hex Trace ID | Normalized and stored per policy |
+| LOG-11 | All-zero Trace ID | Rejected as valid trace ID |
+| LOG-12 | Wrong length/charset Trace ID | Ignored or fresh context created per policy |
+| LOG-13 | Valid server Request ID | Present in event if budget allows |
+| LOG-14 | Client sends Request ID with newline | Never enters log verbatim |
+| LOG-15 | Client sends huge Request ID | Rejected/normalized/reissued, within budget |
+| LOG-16 | `service_version` changes post-rollout | Field reflects deployment metadata, not caller |
+| LOG-17 | `5xx` response | Severity/error code per policy, no raw exception |
+| LOG-18 | Routine `404` response | Severity matches taxonomy, no useless error storm |
 
-### 20.2. Dữ liệu nhạy cảm và log injection
+### 20.2. Sensitive Data and Log Injection
 
-| ID | Điều kiện kiểm thử | Kỳ vọng |
+| ID | Test condition | Expected |
 | --- | --- | --- |
-| LOG-19 | Header `Authorization` chứa sentinel token | Sentinel không xuất hiện ở bất kỳ output log |
-| LOG-20 | Header `Cookie`/`Set-Cookie` chứa sentinel | Không được ghi |
-| LOG-21 | Query có `access_token`/`api_key` | Không ghi raw URL/query |
-| LOG-22 | Signed URL có chữ ký trong query | Không ghi nguyên URL có secret |
-| LOG-23 | Request body có email/địa chỉ/tên giả | Log completion không chứa các giá trị này |
-| LOG-24 | Response body có payment data giả | Không được serialize vào log |
-| LOG-25 | Exception message có token giả | Chỉ map safe error code, không ghi message |
-| LOG-26 | Upstream HTTP error chứa full body | Không log raw upstream response |
-| LOG-27 | Raw `User-Agent` chứa CR/LF injection | Không tạo dòng log giả hoặc overwrite reserved keys |
-| LOG-28 | Request cố tạo field key `severity` | Caller không kiểm soát tên field log |
-| LOG-29 | GraphQL variables chứa secret giả | Không được dump variables |
-| LOG-30 | Multipart filename chứa thông tin nhạy cảm | Không log nguyên tên |
-| LOG-31 | Secret lọt vào custom exception properties | Serializer không walk/serialize exception object |
-| LOG-32 | Mã pseudonym từ HMAC | Không log source ID/key, có phân quyền/retention phù hợp |
-| LOG-33 | PII hash không khóa được đề xuất | Security review không coi là ẩn danh mặc định |
-| LOG-34 | Tắt debug mặc định | Không có hidden full-body debug logs |
-| LOG-35 | Runtime bật debug có thời hạn | Vẫn tuân allowlist/privacy policy; có audit config |
+| LOG-19 | `Authorization` header with sentinel token | Sentinel appears in zero log outputs |
+| LOG-20 | `Cookie`/`Set-Cookie` header with sentinel | Never logged |
+| LOG-21 | Query has `access_token`/`api_key` | Raw URL/query never logged |
+| LOG-22 | Signed URL with signature in query | Full URL with secret never logged |
+| LOG-23 | Request body with fake email/address/name | Completion log contains none of those values |
+| LOG-24 | Response body with fake payment data | Never serialized into logs |
+| LOG-25 | Exception message contains fake token | Only safe error code mapped; message not logged |
+| LOG-26 | Upstream HTTP error returns full body | Raw upstream response not logged |
+| LOG-27 | Raw `User-Agent` contains CR/LF injection | No fake log lines or overwritten reserved keys |
+| LOG-28 | Request tries to set field key `severity` | Caller cannot control log field names |
+| LOG-29 | GraphQL variables contain fake secret | Variables never dumped |
+| LOG-30 | Multipart filename contains sensitive info | Verbatim filename not logged |
+| LOG-31 | Secret attached to custom exception properties | Serializer does not walk/serialize exception object |
+| LOG-32 | HMAC-derived pseudonym | Source ID/key not logged; proper permissions/retention |
+| LOG-33 | Unkeyed PII hash proposed | Security review rejects treating it as anonymous by default |
+| LOG-34 | Debug off by default | No hidden full-body debug logs |
+| LOG-35 | Time-bounded runtime debug enabled | Still obeys allowlist/privacy policy; config audited |
 
-### 20.3. Kích thước, Unicode và truncation
+### 20.3. Size, Unicode, and Truncation
 
-| ID | Điều kiện kiểm thử | Kỳ vọng |
+| ID | Test condition | Expected |
 | --- | --- | --- |
-| LOG-36 | ASCII event ngắn | UTF-8 byte count khớp sau JSON serialize |
-| LOG-37 | Field safe text có tiếng Việt | Byte length không tính bằng `string.length` |
-| LOG-38 | Field safe text chứa emoji | Không cắt giữa UTF-8 code point |
-| LOG-39 | Field safe text chứa newline/quote/backslash | Đo sau JSON escaping; JSONL parse được |
-| LOG-40 | Event đúng 4096 byte theo policy | Được nhận nếu giới hạn là `<=4096` |
-| LOG-41 | Event 4097 byte | Bị giảm field/fallback/drop đúng quy tắc |
-| LOG-42 | Event có rất nhiều attributes | Chỉ allowlisted fields và field count budget |
-| LOG-43 | Event JSON quá lớn | Không cắt bytes của toàn JSON và tạo record hỏng |
-| LOG-44 | Event vượt budget nhưng còn optional fields | Bỏ optional, đặt `truncated=true`, giữ JSON hợp lệ |
-| LOG-45 | Minimal fallback vẫn quá budget | Bỏ event, tăng bounded drop counter |
-| LOG-46 | Detail bị cắt | Không có raw discarded content trong log thứ hai |
-| LOG-47 | Không ghi request body theo policy | Không bị gắn nhầm `truncated=true` |
-| LOG-48 | Serializer gặp cyclic object/BigInt | Không crash service hoặc dump object vào stderr |
-| LOG-49 | Exporter thêm envelope | Exporter có size limit riêng, không dựa chỉ vào 4096 bytes nội bộ |
-| LOG-50 | Payload nén nhỏ nhưng event JSON gốc lớn | Enforce raw event budget trước content encoding |
+| LOG-36 | Short ASCII event | UTF-8 byte count matches post-JSON serialization |
+| LOG-37 | Safe text field with Vietnamese | Byte length not calculated via `string.length` |
+| LOG-38 | Safe text field with emoji | Never split mid-UTF-8 code point |
+| LOG-39 | Safe text field with newline/quote/backslash | Measured post-JSON escaping; JSONL parses cleanly |
+| LOG-40 | Event exactly 4096 bytes per policy | Accepted if limit is `<=4096` |
+| LOG-41 | Event 4097 bytes | Optional fields trimmed/fallback/dropped per rule |
+| LOG-42 | Event with many attributes | Only allowlisted fields and field-count budget |
+| LOG-43 | Oversized JSON event | Never slice raw bytes of whole JSON and emit corrupt record |
+| LOG-44 | Event exceeds budget yet has optional fields | Drop optional, set `truncated=true`, keep valid JSON |
+| LOG-45 | Minimal fallback still exceeds budget | Drop event, increment bounded drop counter |
+| LOG-46 | Detail clipped | No raw discarded content in a second log |
+| LOG-47 | Request body omitted per policy | Not mislabeled `truncated=true` |
+| LOG-48 | Serializer hits cyclic object/`BigInt` | Service does not crash or dump object to stderr |
+| LOG-49 | Exporter adds envelope | Exporter enforces own size limit, not relying only on internal 4096 bytes |
+| LOG-50 | Compressed payload small yet raw JSON event huge | Enforce raw event budget before content encoding |
 
-### 20.4. Sampling, capacity, lưu trữ và sự cố
+### 20.4. Sampling, Capacity, Storage, and Incidents
 
-| ID | Điều kiện kiểm thử | Kỳ vọng |
+| ID | Test condition | Expected |
 | --- | --- | --- |
-| LOG-51 | Completion success được sampling 10% | Counters và dashboards nói rõ sampling policy |
-| LOG-52 | `5xx` traffic burst | Bounded rate/queue, không làm cạn RAM |
-| LOG-53 | Log queue đầy | Drop/counter theo priority policy, không block vô hạn |
-| LOG-54 | Collector trả lỗi/không kết nối được | API diagnostic logging fallback theo policy, metrics cảnh báo |
-| LOG-55 | Truy cập audit log bắt buộc | Không dùng sampled best-effort logger thay hệ thống audit |
-| LOG-56 | Một request ghi gateway + service event | Dashboard không đếm cả hai thành hai incoming requests |
-| LOG-57 | Thêm `trace_id` làm metric label | CI/review phát hiện high-cardinality label |
-| LOG-58 | Raw URL có order ID được dùng làm route label | Không được chấp nhận |
-| LOG-59 | Query log theo `request_id` | Chỉ người có quyền được xem trong retention window |
-| LOG-60 | Log hết hạn retention | Dữ liệu được xử lý/xóa theo policy và bản sao được quản lý |
-| LOG-61 | Log export sang hệ thống phụ | Projection và quyền không mở rộng ngoài policy |
-| LOG-62 | Log chứa sentinel token do regression | Cảnh báo, rotate/revoke secret và incident workflow |
-| LOG-63 | Đổi schema field `duration_ms` sang string | Compatibility test phát hiện dashboard/alert break |
-| LOG-64 | Trace bị sampled out nhưng completion log còn | Điều tra không kết luận request không tồn tại |
-| LOG-65 | Diagnostic event bị drop một phần | Logger drop metric/health indicator phản ánh |
-| LOG-66 | Lưu lượng tăng gấp 10 | Dự toán average/p95 size và queue/storage còn có guard |
-| LOG-67 | Process stdout bị chặn | Bounded transport không tích lũy RAM vô hạn |
-| LOG-68 | Người vận hành yêu cầu raw body để điều tra | Policy không mở full-body logging trái phép |
-| LOG-69 | Phân tích 5xx theo service version | Query bằng field cấu trúc, không regex exception message |
-| LOG-70 | Caller cố chọn `event_name` hoặc `error_code` tùy ý | Chỉ chấp nhận enum/allowlist do application quyết định |
+| LOG-51 | Completion successes sampled 10% | Counters and dashboards state sampling policy |
+| LOG-52 | `5xx` traffic burst | Bounded rate/queue, does not exhaust RAM |
+| LOG-53 | Log queue full | Drop/counter per priority policy, never blocks indefinitely |
+| LOG-54 | Collector returns errors/unreachable | Diagnostic logging falls back per policy, alert metrics emit |
+| LOG-55 | Mandatory audit log access | Best-effort sampled logger not used as audit system |
+| LOG-56 | Single request emits gateway + service events | Dashboards do not count both as two incoming requests |
+| LOG-57 | Adding `trace_id` as metric label | CI/review catches high-cardinality label |
+| LOG-58 | Raw URL with order ID used as route label | Rejected |
+| LOG-59 | Query log by `request_id` | Only authorized users can view within retention window |
+| LOG-60 | Log retention expires | Data processed/deleted per policy and copies managed |
+| LOG-61 | Logs exported to secondary system | Projections and permissions do not widen beyond policy |
+| LOG-62 | Sentinel token appears in logs due to regression | Alert, rotate/revoke secret, and incident workflow |
+| LOG-63 | Change `duration_ms` field to string | Compatibility tests catch dashboard/alert breakage |
+| LOG-64 | Trace sampled out yet completion log remains | Investigation does not conclude request never occurred |
+| LOG-65 | Diagnostic events partially dropped | Logger drop metric/health indicator reflects it |
+| LOG-66 | Traffic increases 10x | Average/p95 size forecasts and queue/storage guards hold |
+| LOG-67 | Process stdout blocked | Bounded transport does not accumulate RAM endlessly |
+| LOG-68 | Operator requests raw body to debug | Policy blocks unauthorized full-body logging |
+| LOG-69 | Analyze 5xx by service version | Query structured fields, not regex on exception messages |
+| LOG-70 | Caller tries to set arbitrary `event_name` or `error_code` | Only application-decided enum/allowlist accepted |
 
-**Mỗi dòng chỉ là mục tiêu kiểm thử**. Để triển khai, cần test fixture, cách kích thích lỗi, assertion trên **output thật ở source/collector/storage**, và bảo đảm các sentinel không được export sang nơi không được phép. Không chạy với credential/PII thật để “test redaction”.
+**Each row is a test objective.** To implement, provide test fixtures, fault triggers, assertions on **real outputs at source/collector/storage**, and ensure sentinels are never exported to unauthorized locations. Never run "redaction tests" with real credentials or PII.
 
-### 20.5. Kiểm thử kích thước ở đúng lớp
+### 20.5. Testing Size at the Right Layer
 
-Nếu logger sinh 4090 bytes JSON và newline 1 byte, kích thước theo policy **4091 bytes**, không phải 4090. Nếu exporter đóng gói vào envelope OTLP có resource attributes, tổng bytes transport có thể lớn hơn. Test cần quy định:
+If a logger builds 4090 JSON bytes plus a 1-byte newline, policy size is **4091 bytes**, not 4090. If an exporter wraps it in an OTLP envelope with resource attributes, total transport bytes can be larger. Tests must specify:
 
 ```text
 Application event limit  = bytes(JSON.stringify(event) + "\n")
-Exporter payload limit   = bytes(sau định dạng/envelope của exporter)
-Storage size             = kích thước thực lưu/index, đo riêng
+Exporter payload limit   = bytes(after exporter framing/envelope)
+Storage size             = actual stored/indexed size, measured separately
 ```
 
-Không lấy kết quả sau gzip để chứng minh **raw JSON event** nhỏ hơn 4096 bytes. Một event lặp dữ liệu lớn có thể nén rất tốt nhưng vẫn làm parser/heap tốn tài nguyên.
+Never use gzipped size to prove a **raw JSON event** is under 4096 bytes. A repetitive large event can compress well while still exhausting parser and heap resources.
 
-## 21. Tiêu chí chấp nhận dạng Given–When–Then
+## 21. Acceptance Criteria in Given–When–Then Format
 
 ```text
-AC-LOG-01: Completion log đủ phục vụ điều tra
-Given request POST /v1/orders đã được route tới createOrder
-When  response hoàn tất với status 201
-Then  một request completion event được tạo theo policy
-And   có timestamp, event name, service, operation, route, status
-And   duration là numeric và correlation ID hợp lệ được giữ nếu có
-And   event hợp schema và không chứa request/response body
+AC-LOG-01: Completion log suffices for investigation
+Given request POST /v1/orders has been routed to createOrder
+When  response completes with status 201
+Then  a request completion event is emitted per policy
+And   it includes timestamp, event name, service, operation, route, status
+And   duration is numeric and valid correlation IDs are preserved if present
+And   event conforms to schema and contains no request/response body
 
-AC-LOG-02: Credential không lọt vào log
-Given request chứa sentinel bearer token, cookie và API key giả
-When  request thành công hoặc bị từ chối ở gateway/service
-Then  không một output log/export nào chứa sentinel strings
-And   event chỉ chứa status, error code và metadata allowlisted
-And   không có fallback debug tự động ghi raw headers
+AC-LOG-02: Credentials do not leak into logs
+Given request contains sentinel bearer token, cookie, and fake API key
+When  request succeeds or is rejected at gateway/service
+Then  zero log/export outputs contain the sentinel strings
+And   event contains only status, error code, and allowlisted metadata
+And   no debug fallback automatically logs raw headers
 
-AC-LOG-03: Dữ liệu người dùng không được ghi mặc định
-Given request body có tên, email, số điện thoại và địa chỉ giả
-When  createOrder trả 422 VALIDATION_FAILED
-Then  log ghi operation, http_status và error_code phù hợp
-And   không có dữ liệu body/PII trong event hay exception detail
-And   mã lỗi đủ cho consumer support phân loại trường hợp
+AC-LOG-03: User data is not logged by default
+Given request body contains fake name, email, phone, and address
+When  createOrder returns 422 VALIDATION_FAILED
+Then  log records operation, http_status, and appropriate error_code
+And   no body/PII data appears in event or exception detail
+And   error code suffices for consumer support classification
 
-AC-LOG-04: Giới hạn event byte
-Given raw JSONL event budget là 4096 UTF-8 bytes gồm newline
-When  builder chuẩn bị phát một event vượt budget
-Then  builder bỏ field optional/truncate safe field theo policy
-And   JSON line cuối luôn parse được và <= 4096 bytes
-And   truncated flag mô tả chính xác việc lược bớt
-And   không ghi raw discarded data ở nơi khác
+AC-LOG-04: Event byte cap
+Given raw JSONL event budget is 4096 UTF-8 bytes including newline
+When  builder prepares an event exceeding budget
+Then  builder drops optional fields/truncates safe fields per policy
+And   final JSON line is always parseable and <= 4096 bytes
+And   truncated flag accurately describes the reduction
+And   raw discarded data is not written elsewhere
 
-AC-LOG-05: Unicode và escape vẫn được tính đúng
-Given dynamic safe field đã được phê duyệt chứa tiếng Việt, emoji, newline
-When  builder kiểm giới hạn độ dài
-Then  đếm UTF-8 bytes sau JSON escaping
-And   không cắt giữa UTF-8 code point
-And   kết quả còn là một JSON object hợp lệ trên một JSONL record
+AC-LOG-05: Unicode and escaping counted accurately
+Given approved dynamic safe field contains Vietnamese, emoji, newlines
+When  builder checks length limit
+Then  UTF-8 bytes are counted after JSON escaping
+And   no split occurs inside a UTF-8 code point
+And   result remains a valid JSON object on one JSONL record
 
-AC-LOG-06: Trace context không được tin mù quáng
-Given caller gửi trace ID/request ID sai định dạng, dài hoặc chứa CRLF
-When  gateway/service tiếp nhận request
-Then  các ID được reject/normalize/regenerate theo policy
-And   log không chứa raw untrusted identifier
-And   caller không thể overwrite severity/event_name/service fields
+AC-LOG-06: Trace context is not blindly trusted
+Given caller sends malformed, long, or CRLF-containing trace ID/request ID
+When  gateway/service receives request
+Then  IDs are rejected/normalized/regenerated per policy
+And   logs contain no raw untrusted identifiers
+And   caller cannot overwrite severity/event_name/service fields
 
-AC-LOG-07: Log pipeline quá tải không phá API
-Given backend log không phản hồi và bounded queue đạt capacity
-When  API tiếp tục xử lý request thông thường
-Then  diagnostic log được drop/sample theo policy có metrics đếm
-And   không có queue memory tăng vô hạn hoặc recursion logging
-And   business/audit guarantee nếu có được xử lý ở pipeline riêng
+AC-LOG-07: Overloaded log pipeline does not break the API
+Given log backend is unresponsive and bounded queue reaches capacity
+When  API continues handling normal requests
+Then  diagnostic logs are dropped/sampled per policy with metrics counted
+And   no unbounded queue memory growth or recursive logging occurs
+And   business/audit guarantees if any are handled in a separate pipeline
 
-AC-LOG-08: Không nhầm sample với toàn bộ lưu lượng
-Given completion logs của success được lấy mẫu theo policy
-When  dashboard hiển thị request/error rate chính thức
-Then  sử dụng nguồn metrics thích hợp hoặc phương pháp ước lượng rõ ràng
-And   số lượng event log không bị coi là số request thực tế
-And   panel nói rõ sampling và log-drop limitations
+AC-LOG-08: Do not confuse samples with total traffic
+Given success completion logs are sampled per policy
+When  dashboards show official request/error rates
+Then  appropriate metrics sources or explicit estimation methods are used
+And   log event counts are not treated as actual request totals
+And   panels disclose sampling and log-drop limitations
 
-AC-LOG-09: Truy vấn không lộ thông tin ngoài quyền
-Given hai đội có quyền truy cập log khác nhau
-When  một đội truy vấn logs production hoặc export dữ liệu
-Then  quyền theo môi trường/service/data classification được áp
-And   không thể xem field bị cấm hoặc vượt retention policy
-And   việc export/truy cập nhạy cảm được audit theo yêu cầu
+AC-LOG-09: Queries do not expose unauthorized information
+Given two teams have different log access permissions
+When  one team queries production logs or exports data
+Then  permissions by environment/service/data classification are enforced
+And   forbidden fields or out-of-retention data cannot be viewed
+And   sensitive exports/accesses are audited as required
 
-AC-LOG-10: Schema log tiến hóa có kiểm soát
-Given alert và dashboard phụ thuộc duration_ms là number
-When  producer đổi trường này trong một release
-Then  schema diff/contract tests phát hiện rủi ro
-And   rollout có version/migration trước khi làm hỏng consumer
-And   không xuất hiện dynamic raw URL hoặc PII field mới
+AC-LOG-10: Log schema evolves under control
+Given alerts and dashboards depend on duration_ms being a number
+When  producer changes this field in a release
+Then  schema diff/contract tests detect the risk
+And   rollout uses versioning/migration before breaking consumers
+And   no dynamic raw URLs or new PII fields appear
 
-AC-LOG-11: Điều tra sự cố không cần raw body
-Given createOrder trả 503 do inventory timeout
-When  người trực dùng operation, timestamp, version và trace ID
-Then  xác định được dependency error_code và vùng lỗi
-And   đối soát commit qua business API được phân quyền khi cần
-And   log không bị dùng làm bằng chứng tuyệt đối của transaction state
+AC-LOG-11: Incident investigation without raw bodies
+Given createOrder returns 503 due to inventory timeout
+When  responder uses operation, timestamp, version, and trace ID
+Then  dependency error_code and failing area are identified
+And   commit state is reconciled via authorized business API when needed
+And   logs are not used as absolute proof of transaction state
 
-AC-LOG-12: Phát hiện rò secret trong logging
-Given kiểm thử tích hợp phát hiện sentinel secret trong collector output
-When  regression gate chạy
-Then  release bị chặn và nguồn log bị sửa
-And   sự cố secret thật nếu có được xử lý theo quy trình revoke/rotation
-And   không chuyển nguyên secret vào ticket/chat báo cáo
+AC-LOG-12: Detecting secret leaks in logging
+Given integration tests detect a sentinel secret in collector output
+When  regression gate runs
+Then  release is blocked and the logging source is fixed
+And   any real secret incident is handled via revoke/rotation process
+And   raw secrets are not copied into reporting tickets/chats
 ```
 
-## 22. Tình huống thực hành và hướng giải
+## 22. Practice Scenarios and Solutions
 
-### Tình huống A — “Dump toàn bộ request để điều tra cho nhanh”
+### Scenario A — "Dump the whole request to debug faster"
 
-Một developer dùng `logger.error({request, error})` khi `POST` trả `500`. Trong `request` có `Authorization`, `Cookie` và thông tin giao hàng.
+A developer writes `logger.error({request, error})` when `POST` returns `500`. `request` contains `Authorization`, `Cookie`, and shipping details.
 
-**Hướng giải:** Dừng ghi nguyên request/exception object. Dùng allowlist gồm route template, method, status, duration, error code và correlation ID. Thêm sentinel test cho header, body, nested exception; đánh giá secret đã ghi và xử lý theo incident policy nếu cần.
+**Solution:** Stop logging raw request/exception objects. Use an allowlist of route template, method, status, duration, error code, and correlation ID. Add sentinel tests for headers, bodies, and nested exceptions; assess logged secrets and execute incident policy if needed.
 
-### Tình huống B — “Chỉ che password là đủ”
+### Scenario B — "Masking `password` is enough"
 
-Team có redactor xóa key `password` khỏi body nhưng vẫn ghi `Authorization`, `X-Partner-API-Key` và signed URLs.
+The team's redactor deletes the `password` key from the body yet still logs `Authorization`, `X-Partner-API-Key`, and signed URLs.
 
-**Hướng giải:** Đổi tư duy sang **allowlist-first**, không log raw headers/URL/body; redactor collector chỉ là lớp dự phòng. Thu thập inventory các đường secret có thể chảy vào log và test ở source/gateway/exporter.
+**Solution:** Shift to **allowlist-first**, avoiding raw headers/URLs/bodies; collector redactors are only a backup layer. Inventory all paths through which secrets can enter logs and test at source/gateway/exporter.
 
-### Tình huống C — “Có JSON nên tự an toàn”
+### Scenario C — "It's JSON, so it's automatically safe"
 
-Một raw `User-Agent` chứa newline được ghi trong JSON đúng cú pháp, nhưng bên trong có email của nhân viên.
+A raw `User-Agent` containing newlines is written in syntactically valid JSON, yet carries an employee email inside.
 
-**Hướng giải:** JSON escaping giảm log injection nhưng **không loại PII**. Nếu không có use case được phê duyệt cho full User-Agent, không ghi; nếu cần category browser, derive một giá trị chuẩn hóa và bounded (ví dụ `client_family` từ allowlist).
+**Solution:** JSON escaping reduces log injection yet **does not remove PII**. If no approved use case exists for full `User-Agent`, do not log it; if browser category is needed, derive a normalized bounded value (e.g., `client_family` from an allowlist).
 
-### Tình huống D — “Log request URL đầy đủ để xem endpoint nào chậm”
+### Scenario D — "Log full request URLs to see which endpoint is slow"
 
-Log store nhận `/v1/orders/ord_1042?customerEmail=...` dưới key `http_route` và dashboard group theo URL.
+The log store receives `/v1/orders/ord_1042?customerEmail=...` under `http_route`, and dashboards group by URL.
 
-**Hướng giải:** Log path template `/v1/orders/{orderId}` lấy từ router. Không đưa ID/query vào route label; dùng request/trace ID để đối chiếu khi có quyền. Một trường query dù URL encoded vẫn có thể là PII.
+**Solution:** Log the path template `/v1/orders/{orderId}` obtained from the router. Never put IDs/queries in route labels; use request/trace IDs to cross-reference when authorized. Even a URL-encoded query parameter can still be PII.
 
-### Tình huống E — “Client tạo request ID dài 1 MiB”
+### Scenario E — "Client generates a 1 MiB request ID"
 
-Gateway chép `X-Request-Id` từ caller vào mọi log và header response.
+The gateway copies the caller's `X-Request-Id` into every log and response header.
 
-**Hướng giải:** Validate độ dài/charset, tạo ID mới khi không hợp lệ; không để caller overwrite reserved log metadata. Thêm max bytes/event và request header limit ở ingress. ID cũng không phải bằng chứng caller đã xác thực.
+**Solution:** Validate length/charset, generate a new ID when invalid; prevent callers from overwriting reserved log metadata. Add max bytes/event and request header limits at ingress. The ID also does not prove the caller is authenticated.
 
-### Tình huống F — “Gzip chỉ 200 byte nên raw log không lớn”
+### Scenario F — "Gzip is only 200 bytes, so the raw log isn't big"
 
-Một event có raw JSON 500 KiB dữ liệu lặp, gzip còn 200 byte. Team muốn bỏ max event size.
+An event has 500 KiB of repetitive raw JSON, compressing to 200 bytes with gzip. The team wants to remove the max event size limit.
 
-**Hướng giải:** Byte cap của application log phải đo **JSON raw UTF-8** sau serialize, trước compression; CPU/heap/parser vẫn tốn tài nguyên. Compression không thay yêu cầu lọc field và giới hạn record.
+**Solution:** Application log byte caps must measure **raw UTF-8 JSON** post-serialization, prior to compression; CPU/heap/parsers still burn resources. Compression does not replace field filtering and record limits.
 
-### Tình huống G — “Cắt 4096 byte đầu JSON để vừa quota”
+### Scenario G — "Slice the first 4096 bytes of JSON to fit quota"
 
-Đoạn cắt kết thúc giữa một emoji hoặc trước dấu `}`, collector không parse được.
+The slice ends mid-emoji or before `}`, making collectors unable to parse it.
 
-**Hướng giải:** Đừng cắt serialized JSON. Giảm các **safe optional fields** trước, serialize lại; giữ `truncated`/reason và dùng bounded minimal event khi cần. Test exact boundary 4096/4097 bytes sau JSONL encode.
+**Solution:** Never slice serialized JSON. Reduce **safe optional fields** first, re-serialize; preserve `truncated`/reason and emit a bounded minimal event if needed. Test exact boundaries 4096/4097 bytes after JSONL encoding.
 
-### Tình huống H — “Giữ 100 byte đầu exception message đã redacted”
+### Scenario H — "Keep the first 100 bytes of a redacted exception message"
 
-Exception chứa bearer token dài 80 ký tự. Sau cắt, token vẫn còn nguyên.
+The exception contains an 80-character bearer token. After slicing, the entire token remains intact.
 
-**Hướng giải:** **Truncation không phải redaction**. Không nhận raw exception text vào application log. Map exception sang `error_code` và safe fixed hint, lưu stack có kiểm soát ở môi trường riêng chỉ khi được phê duyệt.
+**Solution:** **Truncation is not redaction.** Do not admit raw exception text into application logs. Map exceptions to `error_code` and fixed safe hints; store stacks under strict controls in separate environments only when approved.
 
-### Tình huống I — “Tính RPS bằng cách đếm completion log sau sampling”
+### Scenario I — "Compute RPS by counting completion logs after sampling"
 
-Sau bật sampling 10% success, dashboard RPS giảm 90% và đội trực tưởng ứng dụng mất traffic.
+After turning on 10% success sampling, the RPS dashboard drops 90% and on-call thinks the app lost traffic.
 
-**Hướng giải:** Sử dụng HTTP request metric có chính sách thu thập phù hợp để tính RPS/error rate. Nếu phân tích từ logs sampled, thể hiện sampling ratio và ước lượng có giới hạn; không coi log count là tổng request.
+**Solution:** Use HTTP request metrics with appropriate collection policies to calculate RPS/error rates. If analyzing sampled logs, display the sampling ratio and bounded estimates; never treat log counts as total requests.
 
-### Tình huống J — “Mỗi layer ghi cùng exception”
+### Scenario J — "Every layer logs the same exception"
 
-Gateway, controller, service và repository đều ghi toàn bộ stack trace của một timeout, làm log volume tăng gấp bốn trong incident.
+Gateway, controller, service, and repository all log full stack traces for a single timeout, quadrupling log volume during an incident.
 
-**Hướng giải:** Quy ước **một completion event** ở ingress hoặc service đại diện và thêm bounded dependency event khi có ích; tránh throw-and-log lặp ở mọi layer. Tách source khi đếm requests. Stack trace không được dump mặc định.
+**Solution:** Establish **one completion event** at ingress or a representative service plus bounded dependency events when helpful; avoid repeated catch-and-log across layers. Filter by source when counting requests. Stack traces must not be dumped by default.
 
-### Tình huống K — “Trace ID dùng làm metric label”
+### Scenario K — "Use Trace ID as a metric label"
 
-Đội vận hành gắn `trace_id` vào label của `requests_total` để tìm request đơn lẻ.
+Operations adds `trace_id` as a label on `requests_total` to look up individual requests.
 
-**Hướng giải:** Trace ID có cardinality gần mỗi request; metric time series bùng nổ. Giữ trace ID ở log/trace store với search và access phù hợp; metric chỉ dùng labels hữu hạn như operation/status class/service.
+**Solution:** Trace IDs have near-per-request cardinality; metric time series explode. Keep trace IDs in log/trace stores with search and appropriate access; metrics only use finite labels such as operation/status class/service.
 
-### Tình huống L — “Hash email bằng SHA-256 thì hết PII”
+### Scenario L — "Hashing emails with SHA-256 eliminates PII"
 
-Một hệ thống ghi `sha256(email)` cho mọi event và công bố đã “ẩn danh”.
+A system logs `sha256(email)` on every event and claims it is "anonymized."
 
-**Hướng giải:** Email dễ bị dictionary attack, hash vẫn cho phép liên kết hành vi. Trước tiên hỏi có cần định danh không; nếu có, đánh giá HMAC có khóa/domain separation/retention/quyền, đồng thời coi dữ liệu pseudonymous vẫn cần bảo vệ.
+**Solution:** Emails are vulnerable to dictionary attacks, and hashes still link behavior. Ask first if an identifier is needed; if so, evaluate keyed HMAC/domain separation/retention/permissions while treating pseudonymous data as still needing protection.
 
-### Tình huống M — “Logging backend hỏng thì API cũng 500”
+### Scenario M — "When logging backend fails, API returns 500"
 
-API đã tạo order thành công nhưng cố gửi log đồng bộ; backend log timeout làm request trả `500`.
+The API creates an order successfully yet tries to send logs synchronously; a log backend timeout makes the request return `500`.
 
-**Hướng giải:** Với diagnostic log, dùng bounded async pipeline, drop/metrics theo policy và không để logger kéo hỏng business path. Nếu là **audit event bắt buộc**, thiết kế durable transaction/outbox và failure behavior riêng, không dùng chung best-effort logger.
+**Solution:** For diagnostic logs, use a bounded async pipeline with drop/metrics per policy so logging never breaks business paths. For **mandatory audit events**, design durable transactions/outboxes and dedicated failure behavior rather than sharing a best-effort logger.
 
-### Tình huống N — “Không thấy success event nên chắc giao dịch chưa commit”
+### Scenario N — "No success event found, so the transaction must not have committed"
 
-Khách hàng báo timeout, log chỉ có `503` nhưng idempotency store cho thấy order đã commit.
+A customer reports a timeout; logs show only `503`, yet the idempotency store shows the order committed.
 
-**Hướng giải:** Log có thể thiếu vì sampling, queue drop hoặc process crash. Đối soát bằng business state/idempotency result được phân quyền. Trong incident, ghi `outcome=unknown` nếu chưa xác minh, không phán “not committed” từ vắng log.
+**Solution:** Logs can be missing due to sampling, queue drops, or process crashes. Reconcile via authorized business state/idempotency results. During incidents, mark `outcome=unknown` until verified, rather than declaring "not committed" from missing logs.
 
-### Tình huống O — “Bật full-body debug production vô thời hạn”
+### Scenario O — "Leave full-body production debug logging on indefinitely"
 
-Một incident khó khiến team bật debug logger ghi request/response body và quên tắt.
+A hard incident leads the team to turn on request/response body debug logging and forget to turn it off.
 
-**Hướng giải:** Không cho debug bỏ qua data minimization. Diagnostic nâng cao phải có scope, approval, TTL, bounded size, sampling và access. Ưu tiên safe error codes/traces. Trường hợp thật sự cần dữ liệu nhạy cảm phải theo kênh đã kiểm soát riêng.
+**Solution:** Never let debug mode bypass data minimization. Elevated diagnostics must have scope, approval, TTL, bounded size, sampling, and access controls. Prefer safe error codes/traces. Genuine need for sensitive data must follow a dedicated controlled channel.
 
-### Tình huống P — “Xóa log sau 14 ngày là đủ khi token đã lộ”
+### Scenario P — "Deleting logs after 14 days is enough when a token leaked"
 
-Token thật được ghi vào log, sau đó team chọn giảm retention từ 30 xuống 14 ngày.
+A real token gets written to logs, so the team lowers retention from 30 to 14 days.
 
-**Hướng giải:** Token đã đi qua collector, index, export và bản sao. Cần ngừng nguồn, thu hồi/xoay secret, đánh giá access/copies, giảm quyền và thực hiện incident response. Thời hạn retention **không làm token đã lộ trở nên vô hại**.
+**Solution:** The token already traversed collectors, indexes, exports, and copies. Stop the source, revoke/rotate the secret, assess access/copies, restrict permissions, and execute incident response. Retention periods **do not render leaked tokens harmless**.
 
-### Tình huống Q — “Đổi duration_ms sang string mà dashboard vẫn chạy”
+### Scenario Q — "Changed `duration_ms` to string yet dashboards keep running"
 
-Một refactor chuyển `duration_ms` từ `72.4` thành `"72.4"`, dashboard không cộng/trung bình được nhưng API requests vẫn thành công.
+A refactor converts `duration_ms` from `72.4` to `"72.4"`; dashboards can no longer sum/average it even though API requests still succeed.
 
-**Hướng giải:** Log schema là hợp đồng với **consumer là công cụ vận hành**. Dùng typed validation và schema diff/contract tests, version/migrate khi phá dashboard/alert. Không chỉ test endpoint HTTP.
+**Solution:** The log schema is a contract with **operational tooling as consumers**. Use typed validation and schema diff/contract tests, versioning/migrating before breaking dashboards/alerts. Do not test only HTTP endpoints.
 
-### Tình huống R — “Lưu orderId, email và raw exception để support tra nhanh”
+### Scenario R — "Store `orderId`, email, and raw exceptions so support can search fast"
 
-Tổ chức muốn nhân viên hỗ trợ đọc mọi log để tìm đơn hàng theo email, dù log store có scope rộng.
+The organization wants support staff to read all logs to find orders by email, even though the log store has broad scope.
 
-**Hướng giải:** Tách công cụ tra cứu nghiệp vụ **có phân quyền** khỏi log store. Cho support tra order qua một API được kiểm soát, log request ID/operation/error code tối thiểu. Nếu có yêu cầu audit riêng, dùng sự kiện audit có retention và RBAC theo policy, không sao chép email vào mọi log.
+**Solution:** Separate **role-restricted business lookup tools** from the log store. Let support look up orders through a controlled API, logging minimal request ID/operation/error codes. If separate audit needs exist, use audit events with policy-defined retention and RBAC instead of copying emails into every log.
 
-## 23. Checklist thiết kế và vận hành logging API
+## 23. Checklist for Designing and Operating API Logging
 
-1. **Mục đích:** từng event được ghi để phục vụ việc gì, có owner và người sử dụng không?
-2. **Định dạng:** dùng structured object/JSONL với schema/version ổn định?
-3. **Timestamp:** có timezone/offset rõ, không phụ thuộc giờ local của server?
-4. **Taxonomy:** `event_name`, `severity`, `error_code` có danh mục hữu hạn?
-5. **Ngữ cảnh:** `service`, `environment`, `service_version` và `operation` có ý nghĩa rõ?
-6. **HTTP:** log đúng method, route template, status, duration; không ghi raw path/query?
-7. **Correlation:** trace/request IDs được tạo/kiểm tra, hạn chế chiều dài và không làm credential?
-8. **Trust boundary:** client không thể ghi đè reserved fields hoặc buộc sampling tùy ý?
-9. **Dữ liệu nhạy cảm:** Authorization/API key/cookie/password/private key đều không được ghi?
-10. **PII:** tên, email, điện thoại, địa chỉ, payment info và business secrets được loại bỏ mặc định?
-11. **Exceptions:** không log nguyên request/error object, stack/message có policy riêng?
-12. **Allowlist-first:** builder chỉ chọn field đã được duyệt thay vì denylist các key bí mật?
-13. **Redaction nhiều lớp:** source chính, collector/export là lớp dự phòng?
-14. **Pseudonymization:** nếu dùng ID băm, có threat model, key management, retention và pháp lý?
-15. **Log injection:** dynamic strings/field names không phá JSONL hoặc giả event?
-16. **Kiểu dữ liệu:** status/duration numeric, timestamps hợp lệ, optional/null semantics rõ?
-17. **Event size:** định nghĩa giới hạn UTF-8 bytes ở điểm đo nào, có bao gồm newline không?
-18. **Truncation:** cắt safe field trước serialize, không cắt raw JSON, có `truncated`/reason?
-19. **Fallback:** oversized/unserializable event được xử lý mà không dump raw content?
-20. **Attribute count:** có giới hạn số fields và độ dài dynamic values?
-21. **Cardinality:** route template/error code có kiểm soát; không dùng raw URL, trace ID làm metric labels?
-22. **Sampling:** policy theo event/severity, metrics SLO không bị lệch do sampling?
-23. **Rate limits:** log event rate/queue size/bytes bounded khi traffic hoặc lỗi tăng đột biến?
-24. **Availability:** logging backend down không kéo hỏng business request thông thường?
-25. **Audit:** event bắt buộc được tách khỏi diagnostic best-effort, có integrity/delivery policy?
-26. **Transport/storage:** TLS, access control, encryption, index design và export permissions được review?
-27. **Retention:** theo classification và quy định thực tế, có cách xử lý backups/exports?
-28. **Log access:** có audit truy cập/export và nguyên tắc least privilege?
-29. **Chi phí:** ước lượng events/day, avg/p95 bytes, sampling, replication/index và peak?
-30. **Pipeline metrics:** theo dõi drops, queue depth/bytes, ingest errors, schema violations và latency?
-31. **Incident:** có runbook cho collector outage, missing logs và leaked credential?
-32. **Tests:** có synthetic sentinel checks trên headers/body/query/exception/collector?
-33. **Boundary tests:** exact byte limit, UTF-8/emoji/escape, dynamic IDs và oversized events được kiểm?
-34. **Compatibility:** dashboard/alert/SDK có contract tests khi đổi log schema/field name/type?
-35. **Release:** thay cấu hình logging, debug mode, retention hay quyền phải được phê duyệt và rollback được?
+1. **Purpose:** What is each logged event for, and does it have an owner and consumers?
+2. **Format:** Using structured objects/JSONL with a stable schema and version?
+3. **Timestamp:** Explicit timezone/offset, independent of server local time?
+4. **Taxonomy:** Do `event_name`, `severity`, `error_code` come from finite catalogs?
+5. **Context:** Are `service`, `environment`, `service_version`, and `operation` clearly meaningful?
+6. **HTTP:** Logging method, route template, status, duration accurately; omitting raw path/query?
+7. **Correlation:** Trace/request IDs generated/validated, length-bounded, and not used as credentials?
+8. **Trust boundary:** Clients unable to overwrite reserved fields or force arbitrary sampling?
+9. **Sensitive data:** `Authorization`/API keys/cookies/passwords/private keys never logged?
+10. **PII:** Names, emails, phones, addresses, payment info, and business secrets omitted by default?
+11. **Exceptions:** Raw request/error objects not logged; stacks/messages governed by separate policy?
+12. **Allowlist-first:** Builders pick approved fields rather than blocklisting secret keys?
+13. **Multi-layer redaction:** Source is primary defense, collector/exporter is backup?
+14. **Pseudonymization:** If using hashed IDs, are threat model, key management, retention, and legal compliance covered?
+15. **Log injection:** Dynamic strings/field names cannot break JSONL or forge events?
+16. **Data types:** Status/duration numeric, valid timestamps, clear optional/null semantics?
+17. **Event size:** Defined where UTF-8 bytes are measured and whether trailing newline is included?
+18. **Truncation:** Safe fields trimmed pre-serialization, never slicing raw JSON, with `truncated`/reason?
+19. **Fallback:** Oversized/unserializable events handled without dumping raw content?
+20. **Attribute count:** Limits enforced on field counts and dynamic value lengths?
+21. **Cardinality:** Route templates/error codes bounded; no raw URLs or trace IDs as metric labels?
+22. **Sampling:** Policy per event/severity; SLO metrics not skewed by sampling?
+23. **Rate limits:** Log event rates/queue sizes/bytes bounded during traffic or error spikes?
+24. **Availability:** Logging backend outages do not break normal business requests?
+25. **Audit:** Mandatory events separated from best-effort diagnostics with dedicated integrity/delivery policies?
+26. **Transport/storage:** TLS, access control, encryption, index design, and export permissions reviewed?
+27. **Retention:** Aligned with data classification and actual regulations, covering backups/exports?
+28. **Log access:** Access/export audited under least-privilege principles?
+29. **Cost:** Estimated events/day, avg/p95 bytes, sampling, replication/indexing, and peaks?
+30. **Pipeline metrics:** Monitoring drops, queue depth/bytes, ingest errors, schema violations, and latency?
+31. **Incidents:** Runbooks exist for collector outages, missing logs, and leaked credentials?
+32. **Tests:** Synthetic sentinel checks covering headers/bodies/queries/exceptions/collectors?
+33. **Boundary tests:** Exact byte limits, UTF-8/emoji/escaping, dynamic IDs, and oversized events tested?
+34. **Compatibility:** Dashboards/alerts/SDKs covered by contract tests when log schemas/field names/types change?
+35. **Releases:** Changes to logging config, debug modes, retention, or permissions require approval and rollback?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Log có cấu trúc là một hợp đồng vận hành, không phải bản sao của request/response.** Trường như `event_name`, `operation`, `http_status`, `duration_ms` và correlation IDs giúp tìm sự cố có hệ thống; nhưng chỉ có ích khi **kiểu, tên, ý nghĩa và nguồn phát được kiểm soát**. Tên khách hàng, token, request body, raw URL và exception text thường **không cần** xuất hiện trong completion log.
+**Structured logs are an operational contract, not a copy of requests/responses.** Fields like `event_name`, `operation`, `http_status`, `duration_ms`, and correlation IDs make incident search systematic—yet only when **types, names, semantics, and emission sources are controlled**. Customer names, tokens, request bodies, raw URLs, and exception texts generally **do not belong** in completion logs.
 
-Hãy thiết kế **allowlist ngay tại source**, áp policy dữ liệu nhạy cảm và giới hạn **serialized UTF-8 bytes** trước khi gửi log. Khi vượt budget, bỏ hoặc thu gọn **chỉ các field an toàn**, giữ JSON hợp lệ và có dấu hiệu truncation; đừng cắt một đoạn byte raw hoặc coi truncation là redaction. Kết hợp event budgets với sampling, bounded queues, metric theo dõi drops, retention và phân quyền phù hợp để bảo vệ API cả khi log backend gặp sự cố.
+Design **allowlists at the source**, enforce sensitive-data policies, and bound **serialized UTF-8 bytes** before emitting logs. When over budget, drop or trim **only safe fields**, preserving valid JSON and truncation markers; never slice raw byte segments or confuse truncation with redaction. Combine event budgets with sampling, bounded queues, drop-tracking metrics, retention, and proper permissions to protect the API even when the log backend fails.
 
-Một hệ thống quan sát tốt là hệ thống giúp trả lời **request nào lỗi, lỗi ở tầng nào, phiên bản nào, tác động ra sao và cần điều tra tiếp ở đâu** — đồng thời **không làm lộ dữ liệu, không tạo chi phí logging mất kiểm soát và không biến sự cố quan sát thành sự cố của chính API**.
+A good observability system is one that answers **which request failed, at which layer, on which version, with what impact, and where to investigate next**—while **never leaking data, causing runaway logging costs, or turning an observability failure into an API outage**.

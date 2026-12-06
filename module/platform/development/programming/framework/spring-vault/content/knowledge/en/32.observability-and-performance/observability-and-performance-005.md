@@ -1,64 +1,64 @@
-# Giới hạn thông tin xuất qua endpoint quản trị của ứng dụng Spring Vault
+# Limiting Information Exposed Through Management Endpoints of a Spring Vault Application
 
-## 1. Bối cảnh: khả năng quan sát cũng có thể trở thành đường rò rỉ bí mật
+## 1. Context: Observability Can Also Become a Secret Leak Path
 
-Ứng dụng Java dùng **SPRING_VAULT** truy cập HashiCorp Vault qua `VaultTemplate`, xác thực theo workload và policy để lấy KV secrets, quản lý token/lease, thực hiện mã hóa Transit và cấp chứng thư PKI. Khi triển khai, đội vận hành thường cần endpoint quan sát tình trạng ứng dụng: health check, số lần Vault bị lỗi, độ trễ gọi Vault, phiên bản triển khai hoặc thời điểm một dependency có vấn đề.
+A Java application using **SPRING_VAULT** accesses HashiCorp Vault via `VaultTemplate`, authenticating by workload identity and policies to fetch KV secrets, manage tokens/leases, perform Transit encryption, and issue PKI certificates. In deployment, operations teams often need endpoints to observe application status: health checks, Vault failure counts, Vault call latency, deployment versions, or when a dependency is degraded.
 
-Các endpoint này có thể được tạo bằng **Spring Boot Actuator** (chẳng hạn `/actuator/health`, `/actuator/prometheus`) hoặc API quản trị tự viết như `/internal/ops/vault`. Nếu trả dữ liệu thô để “dễ debug”, chúng có thể vô tình tiết lộ Vault token, đường dẫn secret, username/password, private key hoặc cấu trúc hạ tầng nội bộ.
+These endpoints may be built with **Spring Boot Actuator** (such as `/actuator/health`, `/actuator/prometheus`) or custom management APIs like `/internal/ops/vault`. If they return raw data to make debugging "easy", they can accidentally expose Vault tokens, secret paths, usernames/passwords, private keys, or internal infrastructure layout.
 
-Ví dụ **nguy hiểm**:
+**Dangerous** example:
 
 ```java
-// KHÔNG sử dụng mẫu này: trả nguyên response chứa secret!
+// DO NOT use this pattern: returns the full response containing secrets!
 @GetMapping("/admin/debug/vault-secret")
 public VaultResponse debug() {
     return vaultTemplate.read("kv/data/orders/database");
 }
 ```
 
-Response của KV v2 có thể chứa mật khẩu trong `data.data`. Nếu endpoint được người không có quyền gọi đến, việc Vault đã bảo vệ secret bằng ACL **không còn đủ**: ứng dụng hợp lệ đã đọc secret và sau đó phát tán nó qua HTTP.
+A KV v2 response may contain a password under `data.data`. If an unauthorized party can call this endpoint, Vault's ACL protecting the secret **is no longer enough**: the authorized application read the secret and then broadcasted it over HTTP.
 
-**Nguyên tắc cốt lõi:** endpoint quản trị chỉ xuất **tín hiệu đủ để vận hành**, không xuất bản thân credential, secret hay đối tượng nội bộ của Vault. Bảo vệ gồm ba lớp đồng thời: **giảm dữ liệu phản hồi, kiểm soát người truy cập và giới hạn phạm vi mạng**.
+**Core principle:** management endpoints should only expose **signals sufficient for operations**, never credentials, secrets, or internal Vault objects themselves. Protection consists of three simultaneous layers: **minimizing response data, controlling caller access, and restricting network scope**.
 
-Sau bài này, bạn sẽ biết cách phân loại dữ liệu, lựa chọn Actuator endpoints, cấu hình bảo vệ bằng Spring Security, xây một API quản trị chỉ trả dữ liệu được phép, giới hạn metric/log, và kiểm thử chống rò rỉ trong hệ thống có Spring Vault.
+After this lesson, you will know how to classify data, choose Actuator endpoints, configure protection with Spring Security, build a management API returning only allowed data, constrain metrics/logs, and test against leaks in a Spring Vault system.
 
-## 2. Phân biệt endpoint quản trị ứng dụng và Vault System API
+## 2. Distinguishing Application Management Endpoints from the Vault System API
 
-Hai nhóm API dễ bị nhầm:
+Two groups of APIs are easily confused:
 
-| Nhóm | Ví dụ | Ai vận hành? | Dữ liệu/tác động |
+| Group | Examples | Who Operates It? | Data/Impact |
 | --- | --- | --- | --- |
-| **Endpoint quản trị của ứng dụng** | `/actuator/health`, `/actuator/prometheus`, `/internal/ops/vault` | Ứng dụng Spring Boot | Health, metrics, version, trạng thái dependency do ứng dụng quyết định xuất |
-| **Vault System API** | `/v1/sys/health`, `/v1/sys/mounts`, `/v1/sys/leases/*` | HashiCorp Vault | Trạng thái Vault, cấu hình mount, quản trị lease theo ACL |
-| **API nghiệp vụ secrets engine** | `/v1/kv/data/...`, `/v1/transit/encrypt/...`, `/v1/pki/sign/...` | HashiCorp Vault | Secret, ciphertext, chứng thư hoặc thao tác mật mã |
+| **Application management endpoints** | `/actuator/health`, `/actuator/prometheus`, `/internal/ops/vault` | Spring Boot application | Health, metrics, version, dependency status the app chooses to expose |
+| **Vault System API** | `/v1/sys/health`, `/v1/sys/mounts`, `/v1/sys/leases/*` | HashiCorp Vault | Vault status, mount config, ACL-governed lease management |
+| **Secrets engine operational APIs** | `/v1/kv/data/...`, `/v1/transit/encrypt/...`, `/v1/pki/sign/...` | HashiCorp Vault | Secrets, ciphertext, certificates, or cryptographic operations |
 
-Một ứng dụng có quyền gọi Vault System API hoặc đọc secret **không có nghĩa** người truy cập API quản trị của chính ứng dụng cũng được quyền thấy kết quả thô. Hai hệ thống phân quyền độc lập: **Vault ACL** bảo vệ đường dẫn Vault, còn **Spring Security/API gateway/network policy** bảo vệ đường dẫn HTTP của ứng dụng.
+An application having permission to call the Vault System API or read secrets **does not mean** callers of the application's management API are authorized to see raw results. These are two independent authorization systems: **Vault ACLs** protect Vault paths, while **Spring Security/API gateway/network policy** protects the application's HTTP routes.
 
-Khi cần kiểm tra Vault, endpoint ứng dụng nên trả một giá trị tổng hợp như `UP`, `DEGRADED` hoặc `UNKNOWN` cùng thời điểm quan sát an toàn. Nó không nên proxy tùy ý request của người dùng sang `sys/*` hoặc echo response `VaultTemplate`.
+When checking Vault, an application endpoint should return an aggregated status such as `UP`, `DEGRADED`, or `UNKNOWN` alongside a safe observation timestamp. It should not arbitrarily proxy user requests to `sys/*` or echo `VaultTemplate` responses.
 
-## 3. Dữ liệu nào có thể xuất, dữ liệu nào cần giữ kín?
+## 3. What Data Can Be Exposed and What Must Stay Private?
 
-Trước khi triển khai endpoint, xây bảng dữ liệu cho người xem và mục đích sử dụng.
+Before implementing endpoints, build a data classification table by audience and purpose.
 
-| Thông tin | Có thể xuất ra đâu? | Rủi ro và điều kiện |
+| Information | Where Can It Be Exposed? | Risks and Conditions |
 | --- | --- | --- |
-| Health tổng quát `UP`/`DOWN` | Health probe nội bộ, đôi khi endpoint công khai tối thiểu | Chỉ trạng thái; không kèm stack trace, token hay danh sách dependency |
-| Thời gian phản hồi gọi Vault, tỷ lệ lỗi | Metrics có xác thực cho hệ thống giám sát | Nhãn cố định; không có ID, secret path, token, request body |
-| Loại thao tác Vault: `kv_read`, `transit_encrypt`, `pki_sign` | Dashboard nội bộ | Dùng danh mục hoạt động đã allowlist |
-| Tên ứng dụng, phiên bản phát hành ngắn | Endpoint info riêng có kiểm soát | Chỉ trường thực sự phục vụ vận hành; cân nhắc mức nhạy cảm |
-| Trạng thái xác thực workload và token sắp hết hạn | Metrics/alert nội bộ dạng tổng hợp | Không trả token, accessor, role hay TTL chính xác nếu có thể lộ thông tin vận hành |
-| Số lượng lease sắp hết hạn | Metrics nội bộ dạng tổng hợp | Không trả `lease_id`, username/password động |
-| Đường dẫn KV, mount nội bộ, tên role AppRole/PKI | Chỉ operator cần biết, không xuất mặc định | Có thể tiết lộ cấu trúc tổ chức và quyền |
-| Vault token, Kubernetes JWT, AppRole Secret ID | **Không xuất qua endpoint quản trị** | Là thông tin xác thực; lộ token có thể dẫn tới truy cập trái phép |
-| KV secret, database password, Transit plaintext DEK | **Không xuất** | Là bí mật nghiệp vụ trực tiếp |
-| PKI private key, keystore password | **Không xuất** | Lộ khóa có thể phá vỡ danh tính TLS/mTLS |
-| Stack trace, môi trường chạy, bean/configuration properties đầy đủ | Không xuất mặc định | Có thể chứa URL nội bộ, header, credential, cấu hình nhạy cảm |
+| Overall health `UP`/`DOWN` | Internal health probes, sometimes minimal public endpoints | Status only; no stack traces, tokens, or dependency lists |
+| Vault call response time, error rate | Authenticated metrics for monitoring systems | Fixed labels; no IDs, secret paths, tokens, or request bodies |
+| Vault operation type: `kv_read`, `transit_encrypt`, `pki_sign` | Internal dashboards | Use an allowlisted operation catalog |
+| Application name, short release version | Controlled info endpoint | Only fields genuinely useful for ops; consider sensitivity |
+| Workload auth status and tokens nearing expiry | Aggregated internal metrics/alerts | Do not expose tokens, accessors, roles, or exact TTLs if operationally sensitive |
+| Count of leases nearing expiry | Aggregated internal metrics | Never return `lease_id` or dynamic usernames/passwords |
+| KV paths, internal mounts, AppRole/PKI role names | Only operators who need to know, not exposed by default | Can reveal organizational structure and permissions |
+| Vault tokens, Kubernetes JWTs, AppRole Secret IDs | **Never expose via management endpoints** | Authentication credentials; token leaks lead to unauthorized access |
+| KV secrets, database passwords, Transit plaintext DEKs | **Never expose** | Direct business secrets |
+| PKI private keys, keystore passwords | **Never expose** | Key leaks compromise TLS/mTLS identity |
+| Stack traces, runtime environment, full bean/configuration properties | Not exposed by default | Can contain internal URLs, headers, credentials, sensitive config |
 
-**Metadata không mặc nhiên an toàn.** `lease_id`, serial chứng thư, tên tenant, mount path và Vault request ID có thể giúp liên kết những hoạt động nhạy cảm. Chỉ xuất khi thực sự cần và qua kênh có kiểm soát; với metric nên ưu tiên số lượng tổng hợp.
+**Metadata is not automatically safe.** `lease_id`, certificate serials, tenant names, mount paths, and Vault request IDs can help correlate sensitive activity. Expose them only when truly necessary over controlled channels; prefer aggregated counts in metrics.
 
-### 3.1. Ví dụ phản hồi an toàn và không an toàn
+### 3.1. Safe vs. Unsafe Response Examples
 
-Phản hồi **nên tránh**:
+Response **to avoid**:
 
 ```json
 {
@@ -70,7 +70,7 @@ Phản hồi **nên tránh**:
 }
 ```
 
-Phản hồi **tối thiểu** cho operator có quyền:
+**Minimal** response for authorized operators:
 
 ```json
 {
@@ -80,33 +80,33 @@ Phản hồi **tối thiểu** cho operator có quyền:
 }
 ```
 
-Trạng thái trong ví dụ chỉ minh họa định dạng, không phải kết quả đo thật. Chính sách của tổ chức có thể chọn chỉ xuất `{"status":"DOWN"}` cho health endpoint công khai và giữ thời điểm quan sát trong dashboard nội bộ.
+The state in the example only illustrates the format, not a real measurement. Organizational policy may choose to return only `{"status":"DOWN"}` on public health endpoints and keep observation timestamps inside internal dashboards.
 
-## 4. Kiểm kê bề mặt quản trị của Spring Boot Actuator
+## 4. Inventorying the Spring Boot Actuator Management Surface
 
-Spring Boot Actuator có nhiều endpoint phục vụ vận hành. Không nên mở toàn bộ chỉ vì môi trường là intranet.
+Spring Boot Actuator provides many operational endpoints. Do not expose all of them simply because the environment is an intranet.
 
-| Endpoint thông dụng | Mục đích | Cách xử lý nên chọn |
+| Common Endpoint | Purpose | Recommended Handling |
 | --- | --- | --- |
-| `/actuator/health` | Trạng thái tổng thể | Có thể cho probe đọc, **ẩn details/components**, không trả bí mật |
-| `/actuator/health/liveness` | Tiến trình còn hoạt động | Phục vụ liveness; tránh gắn trực tiếp khả dụng của Vault |
-| `/actuator/health/readiness` | Ứng dụng có sẵn sàng nhận request | Quy định điều kiện rõ ràng, hạn chế nội dung trả |
-| `/actuator/prometheus` hoặc `/actuator/metrics` | Số liệu vận hành | Chỉ mạng giám sát và identity đã cấp quyền; kiểm soát labels |
-| `/actuator/info` | Thông tin phiên bản/mô tả | Chỉ trường allowlist, không export cả env/build metadata nhạy cảm |
-| `/actuator/env`, `/actuator/configprops` | Thuộc tính cấu hình/môi trường | **Không expose** trong cấu hình thường trực |
-| `/actuator/beans`, `/actuator/mappings`, `/actuator/conditions` | Cấu trúc ứng dụng | Không expose nếu không có nhu cầu debug được phê duyệt |
-| `/actuator/heapdump`, `/actuator/threaddump` | Chẩn đoán bộ nhớ/luồng | Đặc biệt nhạy cảm; có thể chứa secret đang ở bộ nhớ |
-| `/actuator/logfile`, `/actuator/httpexchanges` | Log hoặc thông tin HTTP | Có thể chứa header/path/request nhạy cảm; không mở mặc định |
-| `/actuator/loggers` | Xem/thay đổi log level | Bảo vệ chặt; nâng log level có thể làm lộ dữ liệu |
-| `/actuator/shutdown` | Dừng ứng dụng | Không expose thông thường |
+| `/actuator/health` | Overall status | Allow probes to read, **hide details/components**, never return secrets |
+| `/actuator/health/liveness` | Process still alive | Serves liveness; avoid tying directly to Vault availability |
+| `/actuator/health/readiness` | App ready to serve requests | Define clear criteria, limit response content |
+| `/actuator/prometheus` or `/actuator/metrics` | Operational metrics | Monitoring network and authorized identity only; control labels |
+| `/actuator/info` | Version/description info | Allowlisted fields only, do not export full sensitive env/build metadata |
+| `/actuator/env`, `/actuator/configprops` | Configuration/environment properties | **Do not expose** in permanent configuration |
+| `/actuator/beans`, `/actuator/mappings`, `/actuator/conditions` | Application wiring/structure | Do not expose without an approved debugging need |
+| `/actuator/heapdump`, `/actuator/threaddump` | Memory/thread diagnostics | Especially sensitive; may contain secrets in memory |
+| `/actuator/logfile`, `/actuator/httpexchanges` | Logs or HTTP trace info | May contain sensitive headers/paths/requests; do not enable by default |
+| `/actuator/loggers` | View/change log levels | Protect strictly; raising log levels can expose data |
+| `/actuator/shutdown` | Shut down the application | Do not expose normally |
 
-Các endpoint chỉ tồn tại khi có dependency và cấu hình liên quan; không phải ứng dụng nào cũng có `prometheus` hoặc `httpexchanges`. Với Spring Boot, **endpoint được kích hoạt trong ứng dụng** và **endpoint được công bố qua HTTP** là hai khái niệm khác nhau. Bài này tập trung giới hạn những gì được public qua HTTP và kiểm soát quyền khi truy cập.
+Endpoints exist only when the corresponding dependencies and configuration are present; not every application has `prometheus` or `httpexchanges`. In Spring Boot, **endpoints enabled in the application** and **endpoints exposed over HTTP** are two distinct concepts. This lesson focuses on restricting what is exposed over HTTP and controlling access permissions.
 
-Mặc định và thuộc tính có thể khác nhau giữa các phiên bản Spring Boot; điều quan trọng là **kiểm tra đường dẫn và khả năng truy cập thực tế** sau mỗi thay đổi cấu hình.
+Defaults and properties can vary across Spring Boot versions; what matters is **testing actual routes and reachability** after every configuration change.
 
-## 5. Cấu hình Actuator chỉ expose những endpoint cần thiết
+## 5. Configuring Actuator to Expose Only Necessary Endpoints
 
-Ví dụ `application.yml` theo cách cấu hình phổ biến của Spring Boot Actuator:
+Example `application.yml` following common Spring Boot Actuator practice:
 
 ```yaml
 management:
@@ -123,19 +123,19 @@ management:
         enabled: true
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Chỉ đưa `health` và `prometheus` vào tập endpoint Actuator truy cập được bằng HTTP. `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump` không nằm trong tập exposure này.
-2. `show-details: never` và `show-components: never` hạn chế việc health endpoint trả metadata của từng component, kể cả khi người gọi có role cao.
-3. Bật health probes để có các nhóm liveness/readiness khi ứng dụng triển khai trong môi trường cần probe.
-4. Endpoint `prometheus` chỉ hoạt động nếu Micrometer Prometheus registry/dependency và cấu hình tương ứng hiện diện; việc **expose** endpoint không tự tạo quyền truy cập an toàn.
+1. Exposes only `health` and `prometheus` over HTTP. `/actuator/env`, `/actuator/configprops`, and `/actuator/heapdump` are excluded from exposure.
+2. `show-details: never` and `show-components: never` prevent the health endpoint from returning per-component metadata, even for callers with high roles.
+3. Enables health probes so liveness/readiness groups exist where deployments require probes.
+4. The `prometheus` endpoint only works if the Micrometer Prometheus registry/dependency and config are present; **exposing** an endpoint does not automatically secure access to it.
 
-**Giới hạn exposure không phải cơ chế xác thực.** Người không được phép vẫn có thể gọi `health`/`prometheus` nếu mạng và Spring Security cho phép. Cần chính sách truy cập riêng.
+**Limiting exposure is not authentication.** Unauthorized callers can still invoke `health`/`prometheus` if the network and Spring Security allow it. You need explicit access policies.
 
-Tránh cấu hình:
+Configuration to avoid:
 
 ```yaml
-# Không sử dụng cho production:
+# Do not use in production:
 management:
   endpoints:
     web:
@@ -146,13 +146,13 @@ management:
       show-details: always
 ```
 
-Nó đưa nhiều endpoint nhạy cảm ra HTTP và có thể xuất cấu trúc nội bộ cho người không cần biết. Kể cả khi Spring Boot có cơ chế làm mờ giá trị cấu hình, **không xem việc che giá trị mặc định là rào chắn duy nhất**.
+This exposes many sensitive endpoints over HTTP and can reveal internal structure to unauthorized users. Even when Spring Boot provides property masking, **never treat default value masking as your sole defense**.
 
-### 5.1. Nếu cần endpoint info
+### 5.1. If You Need the Info Endpoint
 
-Chỉ bật `info` khi cần thông tin được lựa chọn trước, ví dụ tên service và phiên bản ứng dụng dùng cho vận hành. Không tự động đưa toàn bộ environment variables, Vault URL, tên namespace hoặc metadata auth vào `info`.
+Enable `info` only when pre-selected metadata is required, such as service name and application version for operations. Never automatically dump all environment variables, Vault URLs, namespace names, or auth metadata into `info`.
 
-Ví dụ response được phép:
+Example of an allowed response:
 
 ```json
 {
@@ -163,11 +163,11 @@ Ví dụ response được phép:
 }
 ```
 
-Khi cấu hình contributor thông tin, audit lại dữ liệu render thành JSON vì thông tin được bổ sung từ contributor tùy ứng dụng.
+When configuring info contributors, audit the rendered JSON because contributor data varies by application.
 
-## 6. Bảo vệ HTTP bằng Spring Security và phạm vi mạng
+## 6. Securing HTTP with Spring Security and Network Boundaries
 
-Giả sử ứng dụng Spring Boot dùng OAuth2 Resource Server với JWT và endpoint quản trị chạy **cùng HTTP context/port** với API nghiệp vụ. Một cấu hình minh họa theo Spring Security hiện đại:
+Suppose a Spring Boot application uses OAuth2 Resource Server with JWT and runs management endpoints on the **same HTTP context/port** as business APIs. An illustrative modern Spring Security configuration:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -191,8 +191,8 @@ public class ManagementSecurityConfiguration {
                 .anyRequest().authenticated()
         );
 
-        // Ví dụ này giả định đã cấu hình JWT issuer/JWK, dependencies
-        // Spring Security và OAuth2 Resource Server phù hợp.
+        // This example assumes JWT issuer/JWK and appropriate
+        // Spring Security and OAuth2 Resource Server dependencies are configured.
         http.oauth2ResourceServer(oauth2 ->
                 oauth2.jwt(Customizer.withDefaults()));
 
@@ -201,42 +201,42 @@ public class ManagementSecurityConfiguration {
 }
 ```
 
-Policy trong ví dụ:
+Policy in this example:
 
-- `health` có thể được probe gọi mà không cần JWT; payload phải là trạng thái tối thiểu.
-- `prometheus` chỉ cho principal có authority `SCOPE_metrics.read`; metrics server cần danh tính và mạng đã được cho phép.
-- `/internal/ops/**` yêu cầu authority `SCOPE_ops.read`, tách khỏi quyền truy cập API nghiệp vụ của người dùng cuối.
-- Mọi request khác vẫn cần xác thực; ứng dụng phải bổ sung quy tắc phân quyền nghiệp vụ cụ thể để không chỉ dừng ở mức `authenticated()`.
+- `health` can be called by probes without a JWT; the payload must be minimal status only.
+- `prometheus` is restricted to principals with authority `SCOPE_metrics.read`; the metrics scraper needs an authorized identity and network path.
+- `/internal/ops/**` requires authority `SCOPE_ops.read`, separated from end-user business API permissions.
+- All other requests still require authentication; the application must add specific business authorization rules rather than stopping at `authenticated()`.
 
-**Đây là ví dụ cho cấu hình JWT trên cùng context**, không phải đoạn mã thay thế nguyên cấu hình bảo mật sẵn có trong mọi dự án. Khi Spring Boot mở management server trên cổng/context riêng, cần xác minh **filter chain được áp dụng vào management context thật**, cấu hình ingress, proxy và namespace mạng; đừng giả định chain của ứng dụng chính tự động bảo vệ mọi endpoint trên cổng riêng.
+**This is an example for same-context JWT configuration**, not a drop-in replacement for existing security configs in every project. When Spring Boot runs the management server on a separate port/context, verify **the filter chain actually applies to the management context**, along with ingress, proxy, and network namespace configuration; never assume the main application chain automatically protects endpoints on a separate port.
 
-Với hệ thống không dùng JWT, có thể chọn mTLS hoặc cơ chế xác thực giám sát phù hợp. Điều quan trọng là metrics/ops có identity riêng và được phân quyền cụ thể, không dùng chung Vault token làm credential đăng nhập vào API quản trị.
+For systems not using JWT, choose mTLS or an appropriate monitoring authentication mechanism. What matters is that metrics/ops use dedicated identities and scoped permissions rather than reusing a Vault token as login credentials for management APIs.
 
-### 6.1. Bảo vệ ở nhiều lớp
+### 6.1. Defense in Depth
 
 ```mermaid
 flowchart LR
-    U[Người dùng Internet] --> GW[Ingress / API Gateway]
-    M[Monitoring được cấp quyền] --> INT[Mạng nội bộ / NetworkPolicy]
-    O[Operator được cấp quyền] --> INT
-    GW --> APP[API nghiệp vụ]
+    U[Internet User] --> GW[Ingress / API Gateway]
+    M[Authorized Monitoring] --> INT[Internal Network / NetworkPolicy]
+    O[Authorized Operator] --> INT
+    GW --> APP[Business API]
     INT --> SEC[Spring Security: RBAC]
-    SEC --> ACT[Actuator và Ops API]
+    SEC --> ACT[Actuator and Ops API]
     ACT --> FILTER[Response allowlist / no secrets]
-    FILTER --> OUT[Status và metrics tổng hợp]
+    FILTER --> OUT[Status and aggregated metrics]
     APP --> SV[Spring Vault / VaultTemplate]
     SV --> VAULT[HashiCorp Vault]
 ```
 
-Đặt cổng quản trị trong mạng nội bộ, hạn chế bằng firewall, Kubernetes NetworkPolicy, private load balancer hoặc mTLS khi phù hợp. **Không để /actuator/prometheus tự động đi qua ingress công khai** chỉ vì service Kubernetes có thể được truy cập từ bên ngoài.
+Place management ports on internal networks, restricted by firewalls, Kubernetes `NetworkPolicy`, private load balancers, or mTLS where appropriate. **Never let `/actuator/prometheus` flow through a public ingress automatically** just because a Kubernetes Service is externally reachable.
 
-Nếu dùng `management.server.port` và `management.server.address` để tách cổng, cần kiểm tra thực tế tính khả dụng từ pod, sidecar, ingress và network policy. Binding cổng vào loopback không tự động cho phép Prometheus từ pod khác scrape; binding vào mọi interface lại cần lớp kiểm soát mạng rõ ràng.
+If using `management.server.port` and `management.server.address` to split ports, test actual reachability from pods, sidecars, ingress, and network policies. Binding a port to loopback does not automatically allow Prometheus in another pod to scrape it; binding to all interfaces requires explicit network controls.
 
-## 7. API quản trị tự viết phải có hợp đồng phản hồi cố định
+## 7. Custom Management APIs Must Have a Fixed Response Contract
 
-Đôi khi Actuator không trả đúng thông tin operator cần. Bạn có thể tạo một endpoint nội bộ chỉ công bố **trạng thái được tính sẵn**, không gọi Vault để lấy secret rồi serialize response.
+Sometimes Actuator does not return the exact operational view needed. You can build an internal endpoint that exposes only **pre-computed state**, without calling Vault to fetch secrets and serializing the response.
 
-Ví dụ Java 17+ dưới đây dùng bộ nhớ trạng thái để lưu kết quả quan sát **không chứa thông tin xác thực**. Thành phần gọi Vault trong nghiệp vụ có thể cập nhật trạng thái khi request thành công/thất bại; endpoint chỉ đọc snapshot:
+The Java 17+ example below stores observation results in memory **without authentication material**. Business components calling Vault update the state on success/failure; the endpoint only reads the snapshot:
 
 ```java
 import java.time.Instant;
@@ -286,23 +286,23 @@ class VaultOpsController {
 }
 ```
 
-**Giới hạn của ví dụ:** snapshot thể hiện *kết quả request gần nhất*, không chứng minh Vault vẫn đang khả dụng tại thời điểm người dùng GET. Nếu phải có health chính xác, thiết kế cơ chế probe/caching với TTL quan sát và ngân sách timeout, hoặc trả `UNKNOWN` khi dữ liệu đã cũ. Không gọi `transit/encrypt`, `database/creds` hay `pki/issue` mỗi lần hệ thống monitoring scrape.
+**Limitations of this example:** the snapshot reflects the *most recent request outcome*, not proof that Vault is still reachable at the exact moment of the GET. If accurate live health is required, design a probe/caching mechanism with an observation TTL and timeout budget, or return `UNKNOWN` when data is stale. Never invoke `transit/encrypt`, `database/creds`, or `pki/issue` on every monitoring scrape.
 
-Điều kiện tiên quyết là quy tắc Spring Security cho `/internal/ops/**` đã được kích hoạt trong ứng dụng. Một route đặt tên `/internal/` **không tự động trở thành private**. Nếu ứng dụng nằm sau proxy, phải kiểm thử từ **đường vào bên ngoài** để chứng minh route này không lọt ra ingress công khai.
+A prerequisite is that Spring Security rules for `/internal/ops/**` are active in the application. Naming a route `/internal/` **does not automatically make it private**. If the application sits behind a proxy, test from **external entry paths** to verify this route does not leak through public ingress.
 
-Không thêm các field như `vaultToken`, `secretValue`, `leaseId`, `mountPath` hoặc `exception` vào record. Dùng DTO cố định là cách giảm nguy cơ lộ trường mới khi cấu trúc đối tượng Vault thay đổi.
+Never add fields such as `vaultToken`, `secretValue`, `leaseId`, `mountPath`, or `exception` to the record. Using a fixed DTO reduces the risk of exposing new fields when Vault object structures change.
 
-## 8. Giới hạn dữ liệu trong health indicator
+## 8. Limiting Data Inside Health Indicators
 
-Health check chỉ cần trả trạng thái có ý nghĩa đối với **liveness** và **readiness**. Một health contributor có thể trả details chứa URL Vault, message exception hoặc đường dẫn secret; nếu cho phép hiển thị details, chúng có thể xuất hiện trong HTTP response.
+Health checks only need to return meaningful state for **liveness** and **readiness**. A health contributor might put Vault URLs, exception messages, or secret paths into `details`; if details are enabled, they can appear in HTTP responses.
 
-| Probe | Câu hỏi cần trả lời | Có nên gọi Vault trực tiếp mỗi probe? |
+| Probe | Question to Answer | Should It Call Vault Directly on Every Probe? |
 | --- | --- | --- |
-| Liveness | Tiến trình Java có khả năng tiếp tục hoạt động không? | **Không**: Vault tạm mất mạng không nhất thiết cần kill/restart mọi pod |
-| Readiness | Ứng dụng có đủ điều kiện xử lý request mới không? | Chỉ khi Vault thực sự là dependency cứng và logic có timeout/cache hợp lý |
-| Ops health nội bộ | Có cảnh báo phụ thuộc Vault gần đây không? | Ưu tiên snapshot/metrics quan sát; phân loại độ cũ |
+| Liveness | Can the Java process keep running? | **No**: temporary Vault network loss shouldn't kill/restart every pod |
+| Readiness | Is the app fit to handle new requests? | Only if Vault is a strict hard dependency and logic uses proper timeouts/caching |
+| Internal ops health | Have there been recent Vault dependency alerts? | Prefer observation snapshots/metrics; classify staleness |
 
-Ví dụ một request GET tới `/actuator/health` được công bố tối thiểu:
+Example of a minimally exposed GET `/actuator/health` response:
 
 ```json
 {
@@ -310,7 +310,7 @@ Ví dụ một request GET tới `/actuator/health` được công bố tối th
 }
 ```
 
-Không xuất:
+Do not emit:
 
 ```json
 {
@@ -323,44 +323,44 @@ Không xuất:
 }
 ```
 
-Kể cả khi `management.endpoint.health.show-details=never` đã bật, các custom controller khác **không tự động được Actuator che dữ liệu**. Cần sanitize/allowlist ở mọi đường trả dữ liệu.
+Even with `management.endpoint.health.show-details=never` enabled, other custom controllers **are not automatically scrubbed by Actuator**. Apply sanitization/allowlisting on every output path.
 
-### 8.1. Không biến health probe thành nguồn quá tải Vault
+### 8.1. Do Not Turn Health Probes into a Vault Overload Source
 
-Ví dụ 100 pod × 2 loại probe × 6 lần/phút có thể phát sinh **1.200 lần kiểm tra mỗi phút** nếu mỗi probe trực tiếp gọi Vault. Những phép thử đó còn có thể gây login/renew token, tăng latency và khiến outage Vault trở nên nghiêm trọng hơn.
+For example, 100 pods × 2 probe types × 6 checks/minute can generate **1,200 checks per minute** if each probe calls Vault directly. Those checks can also trigger logins/token renewals, raise latency, and worsen a Vault outage.
 
-Tính toán trên là minh họa giả định; lưu lượng thực phụ thuộc cấu hình probe. Nếu cần quan sát Vault từ ứng dụng:
+The calculation above is illustrative; actual traffic depends on probe settings. To observe Vault from the application:
 
-1. Dùng kết quả của những thao tác đã có để cập nhật trạng thái gần đây.
-2. Hoặc chạy probe nhẹ theo lịch có giới hạn, timeout ngắn và jitter thích hợp.
-3. Lưu kết quả trong khoảng TTL kiểm tra; nếu quá cũ, trả `UNKNOWN` thay vì giả `UP`.
-4. Không fetch KV secret có dữ liệu nhạy cảm hay tạo dynamic lease mới chỉ để thực hiện health check.
-5. Tách lỗi Vault khỏi liveness trừ khi tổ chức thực sự muốn tiến trình bị khởi động lại khi Vault mất kết nối.
+1. Reuse outcomes from real existing operations to update recent state.
+2. Or run a lightweight scheduled probe at a bounded rate, short timeout, and jitter.
+3. Cache the result for a check TTL; if stale, return `UNKNOWN` instead of faking `UP`.
+4. Never fetch sensitive KV secrets or create new dynamic leases solely to perform a health check.
+5. Decouple Vault outages from liveness unless the organization explicitly wants processes restarted when Vault connectivity drops.
 
-## 9. Metrics: tránh lộ bí mật qua label và cardinality
+## 9. Metrics: Avoiding Secret Leaks via Labels and Cardinality
 
-Metrics thường được xem là “chỉ số” nên dễ bị bỏ qua khi rà soát dữ liệu. Tuy nhiên, label có thể chứa thông tin rất nhạy cảm hoặc gây **high cardinality**.
+Metrics are often treated as "just numbers" and skipped during data reviews. However, labels can carry highly sensitive info or cause **high cardinality**.
 
-Ví dụ **không nên làm**:
+Example of what **not to do**:
 
 ```text
 vault_call_duration_seconds{token="<TOKEN>",path="kv/data/customer-123/payment",lease_id="<LEASE_ID>"} 0.042
 ```
 
-Mỗi tenant, path, token, lease hoặc request ID khác nhau làm số chuỗi thời gian tăng rất lớn; chúng có thể xuất hiện trong Prometheus, dashboard, long-term storage và báo cáo sự cố.
+Every distinct tenant, path, token, lease, or request ID multiplies time series; they can end up in Prometheus, dashboards, long-term storage, and incident reports.
 
-**Nhãn tốt hơn** là một tập giá trị có giới hạn:
+**Better labels** come from a bounded value set:
 
 ```text
 vault_client_requests_seconds_count{operation="kv_read",outcome="success",service="orders"} 187
 vault_client_requests_seconds_count{operation="transit_encrypt",outcome="failure",service="orders"} 3
 ```
 
-Tên metric và giá trị trong đoạn này minh họa định dạng Prometheus, không phải metric mặc định mà Spring Vault tự sinh.
+Metric names and values here illustrate Prometheus formatting, not default metrics automatically produced by Spring Vault.
 
-### 9.1. Ví dụ Micrometer với allowlist operation
+### 9.1. Micrometer Example with an Operation Allowlist
 
-Đo thời gian xử lý lời gọi Vault và giữ nhãn cố định:
+Measure Vault call duration while keeping labels fixed:
 
 ```java
 import java.util.Set;
@@ -405,7 +405,7 @@ public class VaultCallMetrics {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 VaultResponse secret = vaultCallMetrics.observe(
@@ -413,15 +413,15 @@ VaultResponse secret = vaultCallMetrics.observe(
         () -> vaultTemplate.read("kv/data/orders/config"));
 ```
 
-Phần code chỉ đo **thời gian và thành công/thất bại**, không serialize `VaultResponse` hay exception vào metric. Cần chuẩn hóa nhóm lỗi trước khi thêm tag `error_type`; tuyệt đối không dùng `exception.getMessage()` làm nhãn vì có thể chứa đường dẫn nội bộ và tạo cardinality vô hạn.
+This code measures only **duration and success/failure**, never serializing `VaultResponse` or exceptions into metrics. Normalize error categories before adding an `error_type` tag; never use `exception.getMessage()` as a label because it can contain internal paths and create unbounded cardinality.
 
-Khi xuất Prometheus, định kỳ rà toàn bộ metric names/labels sau thay đổi dependencies. Những thư viện khác có thể xuất URI, client name hoặc các nhãn mặc định mà bạn cần lọc/chuẩn hóa theo chính sách dữ liệu.
+When exporting to Prometheus, periodically audit all metric names/labels after dependency upgrades. Other libraries can emit URIs, client names, or default tags that must be filtered/normalized per data policy.
 
-## 10. Log, trace và lỗi cũng là một kênh xuất thông tin
+## 10. Logs, Traces, and Errors Are Also Output Channels
 
-Endpoint quản trị không chỉ là JSON của controller. Nếu bật `loggers`, `logfile`, `httpexchanges` hoặc một trace viewer, operator có thể đọc log HTTP request/response và thông tin nội bộ. Bật DEBUG/TRACE cho Vault client trong production có thể tăng nguy cơ ghi lại header, URI hoặc nội dung secrets.
+Management endpoints are not just controller JSON. Enabling `loggers`, `logfile`, `httpexchanges`, or a trace viewer lets operators inspect HTTP request/response logs and internal state. Leaving DEBUG/TRACE enabled for the Vault client in production increases the risk of recording headers, URIs, or secret contents.
 
-Khi cần quan sát lỗi Spring Vault, ưu tiên ghi sự kiện đã lọc:
+When observing Spring Vault errors, prefer emitting sanitized events:
 
 ```json
 {
@@ -434,127 +434,127 @@ Khi cần quan sát lỗi Spring Vault, ưu tiên ghi sự kiện đã lọc:
 }
 ```
 
-Đây là schema gợi ý, không phải output tự động của thư viện. `failure_class` cần dựa vào chẩn đoán thực tế; HTTP 403 có thể liên quan token lỗi hoặc ACL deny, nên trước khi xác minh hãy dùng nhóm trung tính như `access_denied_unconfirmed`.
+This is a suggested schema, not automatic library output. `failure_class` must reflect real diagnosis; HTTP 403 can involve a bad token or an ACL denial, so before verification use a neutral group like `access_denied_unconfirmed`.
 
-Không đưa các trường sau vào log/trace/metric:
+Never put the following into logs/traces/metrics:
 
-- `X-Vault-Token`, `Authorization`, Kubernetes JWT, AppRole Secret ID.
+- `X-Vault-Token`, `Authorization`, Kubernetes JWTs, AppRole Secret IDs.
 - Plaintext KV secrets, database passwords, Transit data keys, PKI private keys.
-- Header `Cookie`, raw request/response bodies hoặc toàn bộ `VaultResponse.getData()`.
-- Giá trị `lease_id`/secret path/tenant ID chi tiết, trừ nơi audit riêng có quyền phù hợp.
+- `Cookie` headers, raw request/response bodies, or full `VaultResponse.getData()`.
+- Detailed `lease_id`/secret path/tenant ID values, except in dedicated role-gated audit systems.
 
-Exception message có thể chứa path/URL/chi tiết backend. Trả mã lỗi chuẩn hóa cho endpoint và để dữ liệu chẩn đoán nhạy cảm trong hệ thống log nội bộ có kiểm soát.
+Exception messages may include paths/URLs/backend details. Return standardized error codes on endpoints and keep sensitive diagnostics in access-controlled internal logs.
 
-### 10.1. Phản ứng với lỗi phân quyền
+### 10.1. Handling Authorization Errors
 
-Một microservice có token hợp lệ nhưng thiếu ACL `read` thường nhận 403 từ Vault. API quản trị nên thể hiện đây là **thất bại của dependency/authorization đã được chuẩn hóa**, không trả bản thân Vault token hoặc policy gốc. Không tự tăng quyền token, gọi `sys/capabilities-self` công khai theo yêu cầu từ người dùng cuối hay xuất chi tiết ACL lên dashboard không kiểm soát.
+A microservice with a valid token lacking `read` ACL typically gets HTTP 403 from Vault. A management API should report this as a **normalized dependency/authorization failure**, without returning the Vault token or raw policy. Never elevate token permissions, expose `sys/capabilities-self` to end-user requests, or publish ACL details on unrestricted dashboards.
 
-## 11. Giới hạn truy cập bằng danh tính, mạng và thời gian
+## 11. Restricting Access by Identity, Network, and Time
 
-Một thiết kế thực tế thường tách ba nhóm:
+A practical design typically separates three groups:
 
-| Đối tượng truy cập | Nhu cầu | Quyền gợi ý |
+| Caller | Need | Suggested Permissions |
 | --- | --- | --- |
-| Kubernetes liveness/readiness probe | Đọc trạng thái đơn giản | Chỉ endpoint health tối thiểu qua mạng nội bộ |
-| Prometheus hoặc collector | Đọc metrics và nhãn đã lọc | Identity `metrics.read`, chỉ qua network allowlist/mTLS |
-| Operator/SRE | Đọc chẩn đoán tổng hợp, version và cảnh báo | `ops.read`, audit và identity cá nhân/dịch vụ riêng |
-| Người dùng API nghiệp vụ | Gọi endpoint sản phẩm | Không có quyền gọi diagnostics của Vault |
+| Kubernetes liveness/readiness probes | Simple status check | Minimal health endpoint over internal network only |
+| Prometheus or collector | Read filtered metrics and labels | `metrics.read` identity, over network allowlist/mTLS only |
+| Operator/SRE | Read aggregated diagnostics, version, and alerts | `ops.read`, audit, and dedicated individual/service identity |
+| Business API users | Call product endpoints | No access to Vault diagnostics |
 
-Giới hạn thêm **thời gian và dung lượng**:
+Also bound **time and volume**:
 
-- Scrape interval cần phù hợp mục tiêu giám sát; không biến mỗi scrape thành request thực tới Vault.
-- API tổng hợp nên trả payload nhỏ và không cho query tùy ý một secret path, namespace hoặc token.
-- Tránh các endpoint “export all”, debug dump hoặc đọc file tùy ý. Không cho client chọn đường dẫn hệ thống/filename để trả nội dung.
-- Rate limit các route quản trị nặng; log đủ sự kiện truy cập phục vụ điều tra nhưng không log credential.
-- Cần thời gian truy cập đặc biệt để debug thì bật có kiểm soát, giới hạn quyền, kiểm tra sau khi kết thúc và đóng lại.
+- Set scrape intervals to match monitoring goals; never turn every scrape into a live Vault request.
+- Aggregation APIs should return small payloads and forbid querying arbitrary secret paths, namespaces, or tokens.
+- Avoid "export all" endpoints, debug dumps, or arbitrary file readers. Never let clients specify system paths/filenames to read.
+- Rate-limit heavy management routes; log enough access events for auditing without logging credentials.
+- If temporary elevated debugging access is needed, enable it under strict control, scope permissions, review afterward, and close it.
 
-Nếu môi trường sử dụng nhiều tenant, **scope trong JWT hoặc role operator chưa thay thế phân quyền tenant** ở lớp ứng dụng. Một dashboard hoặc endpoint có bộ lọc tenant phải xác minh quyền tenant trước khi trả số liệu liên quan.
+In multi-tenant environments, **JWT scopes or operator roles do not replace tenant authorization** at the application layer. Any dashboard or endpoint with tenant filters must verify tenant permissions before returning related metrics.
 
-## 12. Ví dụ sự cố: một endpoint health làm lộ KV secret
+## 12. Incident Example: A Health Endpoint Leaks a KV Secret
 
-Một nhóm tự viết `HealthIndicator` bằng cách gọi `vaultTemplate.read("kv/data/orders/database")` rồi trả toàn bộ `response.getData()` dưới trường `details`. Trong lúc gỡ lỗi, họ bật `show-details: always`.
+A team wrote a custom `HealthIndicator` calling `vaultTemplate.read("kv/data/orders/database")` and returning the entire `response.getData()` map under `details`. While debugging, they enabled `show-details: always`.
 
-Chuỗi sự kiện có thể là:
+The sequence of events can unfold like this:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Probe as Client gọi health
+    participant Probe as Client calling health
     participant App as Spring Boot Actuator
     participant Vault as VaultTemplate / Vault
     Probe->>App: GET /actuator/health
-    App->>Vault: Read KV secret để kiểm tra kết nối
-    Vault-->>App: VaultResponse chứa secret
-    App-->>Probe: Health details chứa dữ liệu nhạy cảm
-    Note over Probe,App: Lộ thông tin dù Vault ACL đã kiểm tra ứng dụng
+    App->>Vault: Read KV secret to check connectivity
+    Vault-->>App: VaultResponse containing secret
+    App-->>Probe: Health details contain sensitive data
+    Note over Probe,App: Leak occurs despite Vault ACLs protecting the app
 ```
 
-Vấn đề gồm hai phần: endpoint health **đọc secret không cần thiết**, và cấu hình xuất **details chứa dữ liệu nhạy cảm**. Cách sửa:
+There are two flaws: the health endpoint **reads a secret unnecessarily**, and configuration exposes **details containing sensitive data**. How to fix:
 
-1. Không dùng request đọc secret thật cho mọi health probe. Nếu cần đo Vault, dùng trạng thái tổng hợp/cache của kiểm tra riêng và chi phí thấp.
-2. Health contributor chỉ trả status, không đưa `VaultResponse` hoặc exception vào details.
-3. Đặt `show-details: never` và `show-components: never` cho response health công bố qua HTTP.
-4. Kiểm tra route có thể bị truy cập từ ingress, service mesh, port quản trị và người dùng không có quyền hay không.
-5. Kiểm tra log/metrics/traces vì thông tin đã có thể bị ghi ở các kênh phụ; xử lý rotate credential nếu xác định có khả năng lộ secret.
+1. Never read real secrets for health probes. If Vault status must be measured, use aggregated/cached state from a dedicated low-cost check.
+2. Health contributors should return status only, never putting `VaultResponse` or exceptions into `details`.
+3. Set `show-details: never` and `show-components: never` for health responses exposed over HTTP.
+4. Check whether routes are reachable via ingress, service mesh, management ports, or unauthorized users.
+5. Check logs/metrics/traces since sensitive data may have reached secondary sinks; rotate credentials if secret exposure is possible.
 
-Không giả định bật lại `show-details: never` là đủ nếu một controller tùy biến khác vẫn trả dữ liệu thô.
+Do not assume flipping `show-details: never` back on is sufficient if another custom controller still returns raw data.
 
-## 13. Checklist kiểm thử tích hợp và security regression
+## 13. Integration Testing and Security Regression Checklist
 
-Trong môi trường test tách biệt với dữ liệu production (có thể dùng Testcontainers để chạy Vault dev cô lập cùng ứng dụng Spring Boot), nên có ít nhất các trường hợp:
+In a test environment isolated from production data (for example using Testcontainers to run an isolated dev Vault alongside the Spring Boot app), include at least these cases:
 
-1. **Không xác thực:** caller không có token chỉ thấy payload status tối thiểu ở health; `/actuator/prometheus` và `/internal/ops/vault` bị từ chối theo thiết kế.
-2. **Sai role:** một JWT hợp lệ nhưng thiếu `SCOPE_ops.read` không đọc được endpoint vận hành; thiếu `SCOPE_metrics.read` không scrape được metrics.
-3. **Đúng role:** operator/collector đúng scope nhận dữ liệu đã allowlist, không có secrets hay stack trace.
-4. **Endpoint không expose:** `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/logfile`, `/actuator/loggers` và `/actuator/shutdown` không truy cập được qua web. Phân biệt 404/403 tùy route và security layer.
-5. **Kiểm tra dữ liệu phản hồi:** đưa giá trị secret giả định có marker đặc biệt vào nguồn test; khẳng định marker **không** xuất hiện trong JSON, metrics, log, trace hoặc error response.
-6. **Không lộ metadata:** thử path/lease ID, JWT, tên tenant và private key giả lập; xác nhận không bị phản chiếu.
-7. **Token Vault hết hạn:** endpoint quản trị vẫn trả trạng thái gọn; không ném raw Vault exception và không login lại theo từng scrape.
-8. **Vault downtime:** readiness/liveness có hành vi được định nghĩa trước; bảo đảm không tạo thác lũ request hoặc làm restart liên tục các pod chỉ vì Vault outage.
-9. **Mạng thực tế:** kiểm tra từ bên ngoài ingress và từ pod không được phép; không chỉ test trên `localhost`.
-10. **Kiểm tra cardinality:** tạo nhiều request với ID/path khác nhau; số chuỗi metrics không tăng theo ID/secret path.
+1. **Unauthenticated:** a tokenless caller sees only minimal health status; `/actuator/prometheus` and `/internal/ops/vault` are denied by design.
+2. **Wrong role:** a valid JWT missing `SCOPE_ops.read` cannot read ops endpoints; missing `SCOPE_metrics.read` cannot scrape metrics.
+3. **Authorized role:** an operator/collector with the right scope receives allowlisted data, with zero secrets or stack traces.
+4. **Unexposed endpoints:** `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/logfile`, `/actuator/loggers`, and `/actuator/shutdown` are unreachable via web. Distinguish 404/403 by route and security layer.
+5. **Response payload inspection:** seed dummy secrets with special markers into test sources; assert markers **never** appear in JSON, metrics, logs, traces, or error responses.
+6. **No metadata leakage:** test with simulated paths/lease IDs, JWTs, tenant names, and private keys; confirm none are echoed back.
+7. **Expired Vault token:** management endpoints still return clean status; never throw raw Vault exceptions or trigger re-login per scrape.
+8. **Vault downtime:** readiness/liveness behave as specified; verify no request floods or continuous pod restarts happen solely due to a Vault outage.
+9. **Realistic networking:** test from outside ingress and from unauthorized pods; do not test only on `localhost`.
+10. **Cardinality checks:** send requests with varied IDs/paths; metric series count must not grow with IDs/secret paths.
 
-Một bảng kỳ vọng phản hồi (trong ví dụ sử dụng JWT và health công bố tối thiểu):
+Response expectation matrix (assuming JWT auth and minimal health output):
 
-| Người gọi | `/actuator/health` | `/actuator/prometheus` | `/internal/ops/vault` |
+| Caller | `/actuator/health` | `/actuator/prometheus` | `/internal/ops/vault` |
 | --- | --- | --- | --- |
-| Probe không có JWT | Chỉ trạng thái | Bị từ chối | Bị từ chối |
-| Người dùng nghiệp vụ | Chỉ trạng thái | Bị từ chối | Bị từ chối |
-| Collector với `metrics.read` | Chỉ trạng thái | Metrics đã lọc | Bị từ chối |
-| Operator với `ops.read` | Chỉ trạng thái | Bị từ chối nếu không có `metrics.read` | DTO tổng hợp an toàn |
+| Probe without JWT | Status only | Denied | Denied |
+| Business API user | Status only | Denied | Denied |
+| Collector with `metrics.read` | Status only | Filtered metrics | Denied |
+| Operator with `ops.read` | Status only | Denied unless `metrics.read` also held | Safe aggregated DTO |
 
-HTTP status chi tiết có thể là 401, 403 hoặc 404 tùy Spring Security, exposure và gateway; hãy kiểm tra **quyền thực tế và nội dung trả về** thay vì chỉ assert một mã bất biến trong mọi triển khai.
+Exact HTTP status codes may be 401, 403, or 404 depending on Spring Security, exposure, and gateway settings; test **actual authorization and response bodies** rather than asserting a single fixed status code across every deployment.
 
-### 13.1. Kiểm thử nội dung, không chỉ kiểm thử status code
+### 13.1. Test Content, Not Just Status Codes
 
-Một test chỉ xác nhận HTTP 200 vẫn có thể bỏ sót secret trong JSON hoặc metric label. Với mỗi endpoint được phép, kiểm tra schema chính xác, tập trường allowlist và giới hạn kích thước, đồng thời đưa dữ liệu giả vào môi trường test để phát hiện phản chiếu. Tránh các test so sánh output với chính logic serializer và bỏ qua trường mới.
+A test asserting only HTTP 200 can still miss secrets inside JSON or metric labels. For every permitted endpoint, verify the exact schema, allowlisted field set, and size bounds, and seed dummy data in test environments to catch reflection/echoing. Avoid tests that compare output against the serializer's own logic and overlook newly added fields.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Hướng xử lý |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Expose `*` endpoint Actuator trong production | Mở cấu hình, diagnostics và điều khiển nhạy cảm | Allowlist health/metrics tối thiểu |
-| Trả `VaultResponse` trực tiếp | Có thể gồm KV secret, token, lease metadata | Ánh xạ sang DTO chỉ chứa trạng thái tổng hợp |
-| Cho mọi user authenticated xem ops API | Người dùng sản phẩm không có nhu cầu vận hành | Scope/role riêng, ủy quyền theo đường dẫn |
-| Chỉ dựa vào tên path `/internal/` để bảo vệ | URL không phải cơ chế authorization | Spring Security + gateway + network policy |
-| Metrics gắn nhãn `path` hoặc `lease_id` thô | Lộ nội dung hạ tầng và tăng cardinality | Nhãn cố định/allowlist |
-| Health probe gọi Vault để cấp secret mỗi lần | Tăng tải, tạo lease và dễ gây sự cố dây chuyền | Probe/caching có giới hạn, không dùng secret thật |
-| Ghi stack trace/exception cho HTTP caller | Có thể lộ endpoint, token và cấu hình | Response lỗi chuẩn hóa, log nội bộ đã lọc |
-| Bật DEBUG cho Vault client lâu dài | Có thể ghi dữ liệu nhạy cảm và tăng chi phí log | Kích hoạt có thời hạn/kiểm tra redaction |
-| Tin rằng Actuator đã sanitize mọi thứ | Custom endpoint, trace và metric không tự được che | Test từng đầu ra có thể truy cập |
+| Exposing `*` Actuator endpoints in production | Opens configuration, diagnostics, and sensitive controls | Allowlist minimal health/metrics |
+| Returning `VaultResponse` directly | May include KV secrets, tokens, lease metadata | Map to a DTO holding only aggregated status |
+| Allowing every authenticated user to view ops APIs | Product users have no operational need | Dedicated scopes/roles, route-based authorization |
+| Relying only on `/internal/` path naming for protection | URLs are not authorization controls | Spring Security + gateway + network policy |
+| Tagging metrics with raw `path` or `lease_id` | Leaks infrastructure details and blows up cardinality | Fixed/allowlisted labels |
+| Health probes calling Vault to issue secrets each time | Adds load, creates leases, risks cascading failures | Bounded probes/caching, no real secrets |
+| Returning stack traces/exceptions to HTTP callers | Can expose endpoints, tokens, and configuration | Standardized error responses, sanitized internal logs |
+| Leaving DEBUG enabled on Vault client long-term | May record sensitive data and raise log costs | Time-bound activation with redaction checks |
+| Assuming Actuator sanitizes everything | Custom endpoints, traces, and metrics are not auto-masked | Test every accessible output |
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Endpoint quản trị là một phần của ranh giới bảo mật ứng dụng.** Với Spring Vault, ứng dụng có thể truy cập nhiều bí mật theo Vault ACL, nhưng chỉ nên xuất qua HTTP những tín hiệu cần thiết cho quan sát và vận hành.
+**Management endpoints are part of the application's security boundary.** With Spring Vault, an application may access many secrets under Vault ACLs, yet should only expose over HTTP the signals required for observation and operations.
 
-- Kiểm kê tất cả Actuator và custom ops endpoints; chỉ expose những endpoint có lý do rõ ràng.
-- Dùng `health` tối thiểu, phân biệt liveness/readiness; bảo vệ `prometheus` và chẩn đoán bằng identity, role, mạng và audit.
-- Không trả `VaultResponse`, KV secret, Vault token, JWT, lease ID, plaintext DEK, private key PKI hoặc stack trace.
-- Giữ metrics có label thấp cardinality, không bao gồm dữ liệu động nhạy cảm; log/trace cũng cần quy tắc redaction.
-- Không gọi Vault nặng hoặc tạo credential trong đường xử lý health probe; áp dụng timeout/caching cho quan sát dependency.
-- Kiểm thử bằng người dùng không có quyền, người dùng đúng role, dữ liệu secret giả và kiểm tra từ đường ingress thực tế.
+- Inventory all Actuator and custom ops endpoints; expose only those with a clear justification.
+- Keep `health` minimal and separate liveness/readiness; protect `prometheus` and diagnostics with identity, roles, network controls, and auditing.
+- Never return `VaultResponse`, KV secrets, Vault tokens, JWTs, lease IDs, plaintext DEKs, PKI private keys, or stack traces.
+- Keep metrics low-cardinality without dynamic sensitive data; apply redaction rules to logs and traces too.
+- Never make heavy Vault calls or issue credentials inside health probe paths; use timeouts/caching for dependency observation.
+- Test with unauthorized users, authorized roles, dummy secrets, and real ingress paths.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
 - [Spring Boot Actuator — Production-ready Features](https://docs.spring.io/spring-boot/reference/actuator/index.html)
 - [Spring Boot Actuator — Exposing Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)

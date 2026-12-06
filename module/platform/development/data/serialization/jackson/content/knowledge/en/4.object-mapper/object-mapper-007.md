@@ -1,26 +1,26 @@
-# Tái sử dụng reader và writer cho các trường hợp sử dụng ổn định
+# Reusing Readers and Writers for Stable Use Cases
 
-`ObjectMapper` là thành phần trung tâm của Jackson databind, nhưng trong ứng dụng thực tế, không phải mọi điểm đọc và ghi JSON đều có cùng yêu cầu. Một endpoint có thể cần đọc DTO theo chế độ nghiêm ngặt; một luồng xuất báo cáo cần JSON dễ đọc; một message nội bộ cần giữ quy tắc ngày giờ hoặc tên thuộc tính cố định. Nếu mỗi lần xử lý đều gọi `ObjectMapper` rồi lặp lại các cấu hình, logic chuyển đổi sẽ bị phân tán và khó bảo trì.
+`ObjectMapper` is the core component of Jackson databind, yet in real-world applications, not every JSON read and write point has identical requirements. One endpoint may need to read DTOs in strict mode; a report export flow needs human-readable JSON; an internal message needs fixed date/time or property naming rules. If every call site invokes `ObjectMapper` and repeats configuration, conversion logic becomes scattered and hard to maintain.
 
-Jackson cung cấp **`ObjectReader`** và **`ObjectWriter`** để đóng gói kiểu dữ liệu cùng cấu hình đọc hoặc ghi cho một trường hợp sử dụng. Hai đối tượng này bất biến sau khi được tạo, có thể tái sử dụng và an toàn khi nhiều luồng cùng dùng. Chúng phù hợp để xây dựng các bộ chuyển đổi ổn định như reader cho một loại request, writer cho một loại response, hoặc các biến thể dành cho log, export và tích hợp với hệ thống khác.
+Jackson provides **`ObjectReader`** and **`ObjectWriter`** to encapsulate a data type together with read or write configuration for a specific use case. Both objects are immutable once created, reusable, and thread-safe when shared concurrently. They are well-suited for building stable converters such as a reader for a request type, a writer for a response type, or variants dedicated to logging, exports, and external system integrations.
 
-## 1. Vì sao cần reader và writer riêng?
+## 1. Why Are Dedicated Readers and Writers Needed?
 
-Một `ObjectMapper` thường được cấu hình ở cấp ứng dụng. Nó chứa các quy tắc chung như module ngày giờ, naming strategy, annotation introspector, serializer/deserializer và feature mặc định. Tuy nhiên, các điểm đọc/ghi có thể cần những lựa chọn khác nhau.
+An `ObjectMapper` is usually configured at the application level. It holds shared rules such as date/time modules, naming strategies, annotation introspectors, serializers/deserializers, and default features. However, individual read/write points may need different options.
 
-Ví dụ:
+For example:
 
-- API nhận `CreateOrderRequest` cần từ chối field không được biết trước để phát hiện client gửi sai tên thuộc tính.
-- Một consumer cũ cần chấp nhận một số biến thể dữ liệu để tương thích ngược.
-- Response công khai chỉ xuất một nhóm thuộc tính theo serialization view.
-- File cấu hình cần được ghi với indentation để con người dễ đọc.
-- Message gửi sang đối tác cần tên root hoặc quy tắc format riêng.
-- Một luồng đọc nhiều bản ghi cần giữ kiểu phần tử cố định.
+- An API receiving `CreateOrderRequest` needs to reject unknown fields to catch clients sending misspelled property names.
+- A legacy consumer needs to accept certain data variations for backward compatibility.
+- A public response exposes only a subset of properties via a serialization view.
+- Configuration files must be written with indentation for human readability.
+- Messages sent to a partner require a specific root name or formatting rule.
+- A stream reading multiple records needs a fixed element type.
 
-Nếu mọi nơi cùng sử dụng mapper và tự cấu hình lại, các quy tắc này dễ bị lặp. `ObjectReader` và `ObjectWriter` cho phép định nghĩa trước từng cách sử dụng, đặt tên rõ ràng và dùng lại ở nhiều lần gọi.
+If every call site uses the mapper and re-specifies options, these rules easily get duplicated. `ObjectReader` and `ObjectWriter` let you predefine each usage pattern, name it clearly, and reuse it across invocations.
 
 ```text
-                  ObjectMapper đã cấu hình
+                  Configured ObjectMapper
                            |
              +-------------+-------------+
              |                           |
@@ -33,11 +33,11 @@ Nếu mọi nơi cùng sử dụng mapper và tự cấu hình lại, các quy t
    Request API  Import job     HTTP response  JSON export
 ```
 
-Reader chịu trách nhiệm về **cách đọc và chuyển JSON thành giá trị Java**. Writer chịu trách nhiệm về **cách chuyển giá trị Java thành JSON**. Chúng không thay thế `ObjectMapper`; chúng là các cấu hình chuyên biệt được tạo từ mapper.
+The reader is responsible for **how JSON is read and converted into Java values**. The writer is responsible for **how Java values are converted into JSON**. They do not replace `ObjectMapper`; they are specialized configurations built from the mapper.
 
-## 2. Vị trí của reader và writer trong ObjectMapper
+## 2. Where Readers and Writers Sit in ObjectMapper
 
-Trong Jackson databind, có thể tạo reader và writer trực tiếp từ `ObjectMapper`:
+In Jackson databind, readers and writers can be created directly from `ObjectMapper`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -46,23 +46,23 @@ ObjectReader userReader = mapper.readerFor(User.class);
 ObjectWriter userWriter = mapper.writerFor(User.class);
 ```
 
-Các phương thức quan trọng:
+Key methods:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `readerFor(Class<T>)` | Tạo reader dành cho một kiểu Java cụ thể. |
-| `readerFor(TypeReference<T>)` | Tạo reader cho kiểu generic được giữ bằng `TypeReference`. |
-| `readerFor(JavaType)` | Tạo reader khi kiểu đích được biểu diễn bằng `JavaType`. |
-| `writerFor(Class<?>)` | Tạo writer dành cho kiểu Java cụ thể. |
-| `writerFor(TypeReference<?>)` | Tạo writer cho kiểu generic. |
-| `writerFor(JavaType)` | Tạo writer cho kiểu được xây dựng bằng `TypeFactory`. |
-| `reader()` / `writer()` | Tạo reader hoặc writer không cố định trước kiểu dữ liệu. |
+| `readerFor(Class<T>)` | Creates a reader for a concrete Java type. |
+| `readerFor(TypeReference<T>)` | Creates a reader for a generic type preserved via `TypeReference`. |
+| `readerFor(JavaType)` | Creates a reader when the target type is represented as a `JavaType`. |
+| `writerFor(Class<?>)` | Creates a writer for a concrete Java type. |
+| `writerFor(TypeReference<?>)` | Creates a writer for a generic type. |
+| `writerFor(JavaType)` | Creates a writer for a type built via `TypeFactory`. |
+| `reader()` / `writer()` | Creates a reader or writer without fixing a data type upfront. |
 
-Một reader được tạo bằng `readerFor(User.class)` đã biết kiểu kết quả là `User`. Một writer được tạo bằng `writerFor(User.class)` biết kiểu khai báo cần serialize. Việc chỉ rõ kiểu đặc biệt hữu ích khi làm việc với generic, polymorphic type hoặc khi kiểu runtime không đủ để diễn tả hợp đồng JSON mong muốn.
+A reader created with `readerFor(User.class)` knows the target result type is `User`. A writer created with `writerFor(User.class)` knows the declared type to serialize. Specifying the type explicitly is especially valuable when working with generics, polymorphic types, or when runtime types alone cannot express the intended JSON contract.
 
-### 2.1. ObjectReader thực hiện công việc đọc
+### 2.1. ObjectReader Performs Read Operations
 
-`ObjectReader` cung cấp các phương thức `readValue` cho nhiều loại nguồn dữ liệu:
+`ObjectReader` provides `readValue` methods for many types of data sources:
 
 ```java
 User fromString = userReader.readValue(jsonString);
@@ -71,11 +71,11 @@ User fromStream = userReader.readValue(inputStream);
 User fromFile = userReader.readValue(jsonFile);
 ```
 
-Các overload cụ thể phụ thuộc kiểu nguồn và phiên bản Jackson. Khi nguồn là stream do ứng dụng mở, ứng dụng cần quản lý vòng đời stream đúng nơi sở hữu.
+Exact overloads depend on the source type and Jackson version. When the source is a stream opened by the application, the application must manage the stream lifecycle at the owning layer.
 
-### 2.2. ObjectWriter thực hiện công việc ghi
+### 2.2. ObjectWriter Performs Write Operations
 
-`ObjectWriter` cung cấp các phương thức ghi object:
+`ObjectWriter` provides methods to write objects:
 
 ```java
 String json = userWriter.writeValueAsString(user);
@@ -85,11 +85,11 @@ userWriter.writeValue(outputStream, user);
 userWriter.writeValue(outputFile, user);
 ```
 
-Writer giữ quy tắc serialize đã chọn. Cùng một writer có thể ghi nhiều object ở các lần gọi khác nhau, miễn là mỗi lần gọi truyền dữ liệu phù hợp với kiểu và cấu hình của writer.
+The writer preserves the selected serialization rules. The same writer can serialize many objects across different invocations, as long as each call passes data compatible with the writer's type and configuration.
 
-## 3. Tạo mapper một lần, tạo reader/writer theo trường hợp sử dụng
+## 3. Creating the Mapper Once, Creating Readers/Writers per Use Case
 
-Một mẫu phổ biến là cấu hình `ObjectMapper` ở thời điểm khởi tạo ứng dụng, sau đó tạo các reader/writer có mục đích rõ ràng.
+A common pattern is configuring `ObjectMapper` at application startup, then creating readers/writers with clear purposes.
 
 ```java
 public final class JacksonConfiguration {
@@ -105,7 +105,7 @@ public final class JacksonConfiguration {
 }
 ```
 
-Từ mapper đã hoàn tất cấu hình, tạo các đối tượng chuyên biệt:
+From the finalized mapper, create specialized objects:
 
 ```java
 ObjectMapper mapper = JacksonConfiguration.createMapper();
@@ -123,13 +123,13 @@ ObjectWriter orderExportWriter = mapper
     .with(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Ở đây, reader dùng kiểu request cụ thể và chính sách xử lý field lạ. Hai writer cùng ghi `OrderResponse`, nhưng một writer phục vụ response gọn, writer còn lại phục vụ file export có indentation.
+Here, the reader uses a concrete request type and an unknown-field policy. The two writers both serialize `OrderResponse`, but one serves compact responses while the other serves indented export files.
 
-Trong ứng dụng server, có thể đặt mapper và các reader/writer này trong một bean cấu hình hoặc một service codec dùng chung. Không cần tạo một `ObjectMapper` mới cho từng request chỉ để thay đổi một feature nhỏ.
+In a server application, the mapper and these readers/writers can live in a configuration bean or a shared codec service. There is no need to create a new `ObjectMapper` for each request just to change a minor feature.
 
-## 4. ObjectReader là cấu hình đọc bất biến
+## 4. ObjectReader Is an Immutable Read Configuration
 
-`ObjectReader` là đối tượng bất biến (immutable). Các phương thức cấu hình như `with(...)`, `without(...)`, `withView(...)` hoặc `withAttribute(...)` trả về một reader mới mang cấu hình tương ứng. Chúng không sửa reader ban đầu.
+`ObjectReader` is immutable. Configuration methods such as `with(...)`, `without(...)`, `withView(...)`, or `withAttribute(...)` return a new reader carrying the corresponding configuration. They do not mutate the original reader.
 
 ```java
 ObjectReader baseReader = mapper.readerFor(User.class);
@@ -143,21 +143,21 @@ ObjectReader tolerantReader = baseReader.without(
 );
 ```
 
-`baseReader`, `strictReader` và `tolerantReader` là ba cấu hình độc lập. Có thể dùng reader gốc cho trường hợp mặc định, reader nghiêm ngặt cho request có hợp đồng chặt và reader linh hoạt cho nguồn dữ liệu cần tương thích với field mở rộng.
+`baseReader`, `strictReader`, and `tolerantReader` are three independent configurations. You can use the base reader for default cases, the strict reader for requests with tight contracts, and the tolerant reader for data sources needing compatibility with extended fields.
 
-Một lỗi thường gặp là gọi phương thức cấu hình nhưng bỏ qua giá trị trả về:
+A common mistake is calling a configuration method while discarding its return value:
 
 ```java
 ObjectReader reader = mapper.readerFor(User.class);
 
-// Không làm reader hiện tại thay đổi:
+// Does NOT modify the current reader:
 reader.with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
-// Phải giữ reader mới được trả về:
+// Must capture the returned new reader:
 reader = reader.with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Vì API bất biến, cách rõ ràng hơn là tạo biến mới với tên thể hiện mục đích:
+Because the API is immutable, a clearer approach is declaring a new variable whose name reflects its intent:
 
 ```java
 ObjectReader strictUserReader = mapper
@@ -165,9 +165,9 @@ ObjectReader strictUserReader = mapper
     .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-### 4.1. Cố định kiểu đích
+### 4.1. Fixing the Target Type
 
-Reader chuyên biệt giúp tránh phải truyền lại kiểu ở mỗi lần đọc:
+A specialized reader avoids re-passing the type on every read:
 
 ```java
 private final ObjectReader orderReader =
@@ -178,7 +178,7 @@ OrderRequest readOrder(String json) throws IOException {
 }
 ```
 
-Với kiểu generic, sử dụng `TypeReference`:
+For generic types, use `TypeReference`:
 
 ```java
 ObjectReader usersReader = mapper.readerFor(
@@ -188,7 +188,7 @@ ObjectReader usersReader = mapper.readerFor(
 List<User> users = usersReader.readValue(jsonArray);
 ```
 
-Hoặc tạo `JavaType` khi cấu trúc kiểu chỉ biết được ở runtime:
+Or build a `JavaType` when the type structure is only known at runtime:
 
 ```java
 JavaType listOfUsers = mapper.getTypeFactory()
@@ -197,9 +197,9 @@ JavaType listOfUsers = mapper.getTypeFactory()
 ObjectReader usersReader = mapper.readerFor(listOfUsers);
 ```
 
-### 4.2. Cố định chính sách deserialize
+### 4.2. Fixing the Deserialization Policy
 
-Có thể tạo các reader khác nhau theo chính sách dữ liệu:
+You can create different readers according to data policies:
 
 ```java
 ObjectReader strictRequestReader = mapper
@@ -211,11 +211,11 @@ ObjectReader legacyImportReader = mapper
     .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Không nên dùng một reader dễ dãi cho mọi nguồn dữ liệu chỉ để tránh lỗi. Reader strict có thể phát hiện client gửi sai field; reader tolerant có thể cần thiết khi nhập dữ liệu từ hệ thống cũ thường bổ sung thuộc tính. Chính sách phải phản ánh hợp đồng của nguồn đầu vào.
+Do not use a lenient reader for all data sources simply to avoid errors. A strict reader catches clients sending wrong field names; a tolerant reader may be necessary when importing data from legacy systems that routinely add properties. The policy must reflect the input source's contract.
 
-### 4.3. Dùng view và attribute khi cần
+### 4.3. Using Views and Attributes When Needed
 
-Reader có thể được cấu hình với serialization view tương ứng trong các tình huống đọc có sử dụng `@JsonView`, và có thể mang attribute để serializer/deserializer truy cập qua context khi mapping.
+A reader can be configured with an appropriate serialization view in read scenarios using `@JsonView`, and can carry attributes for serializers/deserializers to access via context during mapping.
 
 ```java
 ObjectReader publicUserReader = mapper
@@ -223,7 +223,7 @@ ObjectReader publicUserReader = mapper
     .withView(Views.Public.class);
 ```
 
-Attribute phù hợp với metadata ổn định trong một lần xử lý, chẳng hạn mã nguồn nhập hoặc chế độ chuyển đổi. Không nên nhét dữ liệu thay đổi theo từng request vào một reader singleton rồi sửa trạng thái dùng chung. Nếu attribute khác nhau theo tác vụ, tạo một biến thể reader mới từ reader nền:
+Attributes fit metadata that remains stable within a processing run, such as an import source code or conversion mode. Do not stuff per-request changing data into a singleton reader and mutate shared state. If attributes vary by task, create a new reader variant from the base reader:
 
 ```java
 ObjectReader importReader = mapper
@@ -236,11 +236,11 @@ ObjectReader partnerBReader = importReader
     .withAttribute("source", "partner-b");
 ```
 
-Các ví dụ view/attribute chỉ có tác dụng khi model hoặc custom deserializer thực sự đọc metadata đó.
+These view/attribute examples take effect only when the model or custom deserializer actually reads that metadata.
 
-## 5. ObjectWriter là cấu hình ghi bất biến
+## 5. ObjectWriter Is an Immutable Write Configuration
 
-`ObjectWriter` cũng bất biến. Mỗi lần gọi `with(...)`, `without(...)`, `withView(...)`, `withRootName(...)` hoặc cấu hình tương ứng sẽ trả về một writer mới.
+`ObjectWriter` is also immutable. Every call to `with(...)`, `without(...)`, `withView(...)`, `withRootName(...)`, or similar configuration returns a new writer.
 
 ```java
 ObjectWriter baseWriter = mapper.writerFor(User.class);
@@ -254,9 +254,9 @@ ObjectWriter prettyWriter = baseWriter.with(
 );
 ```
 
-Hai writer có thể được dùng độc lập mà không ảnh hưởng nhau. Đây là cách tốt để định nghĩa định dạng ổn định cho từng đích xuất dữ liệu.
+The two writers can be used independently without affecting each other. This is a clean way to define stable formatting for each output destination.
 
-### 5.1. Cố định kiểu được serialize
+### 5.1. Fixing the Serialized Type
 
 ```java
 ObjectWriter responseWriter = mapper.writerFor(ApiResponse.class);
@@ -264,11 +264,11 @@ ObjectWriter responseWriter = mapper.writerFor(ApiResponse.class);
 String json = responseWriter.writeValueAsString(response);
 ```
 
-Khi ghi một kiểu khai báo cụ thể, `writerFor` làm rõ hợp đồng serialize. Điều này có thể quan trọng khi object runtime là subclass nhưng API chỉ muốn phát ra thuộc tính của kiểu cơ sở hoặc khi cấu hình polymorphic type có ảnh hưởng đến đầu ra.
+When writing a specific declared type, `writerFor` clarifies the serialization contract. This can matter when the runtime object is a subclass yet the API wants to emit only base-type properties, or when polymorphic type settings affect output.
 
-### 5.2. Định dạng dễ đọc và định dạng trao đổi
+### 5.2. Readable Format vs. Wire Format
 
-Một file JSON cho người vận hành đọc có thể cần indentation; response HTTP thường ưu tiên dạng compact:
+A JSON file for operators to read may need indentation; HTTP responses typically prefer compact format:
 
 ```java
 ObjectWriter httpWriter = mapper
@@ -280,11 +280,11 @@ ObjectWriter fileWriter = mapper
     .with(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Có thể dùng `writerWithDefaultPrettyPrinter()` khi muốn writer có pretty printer mặc định. Dù dùng cách nào, nên giữ writer riêng cho đích sử dụng ổn định thay vì thay đổi cấu hình mapper dùng chung trước mỗi lần ghi.
+You can use `writerWithDefaultPrettyPrinter()` when you want a writer with the default pretty printer. Either way, keep dedicated writers for stable output targets instead of mutating the shared mapper before each write.
 
-### 5.3. Serialization view
+### 5.3. Serialization Views
 
-Nếu model sử dụng `@JsonView`, có thể tạo writer theo view để giới hạn nhóm thuộc tính xuất ra:
+If a model uses `@JsonView`, you can create view-specific writers to restrict the set of emitted properties:
 
 ```java
 ObjectWriter publicWriter = mapper
@@ -296,11 +296,11 @@ ObjectWriter adminWriter = mapper
     .withView(Views.Admin.class);
 ```
 
-View phải được khai báo trên các thuộc tính cần kiểm soát. Cần hiểu cấu hình `MapperFeature.DEFAULT_VIEW_INCLUSION`, vì nó quyết định cách xử lý thuộc tính không gắn view. Serialization view là quy tắc định dạng đầu ra, không thay thế kiểm tra quyền truy cập và chính sách bảo mật ở tầng nghiệp vụ.
+Views must be declared on the properties to be controlled. Understand `MapperFeature.DEFAULT_VIEW_INCLUSION`, as it determines how properties without a view annotation are handled. Serialization views are output formatting rules, not a replacement for access control and security checks in the business layer.
 
-### 5.4. Root name và filter
+### 5.4. Root Name and Filters
 
-Trong một hợp đồng JSON yêu cầu bọc object dưới tên root, có thể tạo writer với root name:
+In a JSON contract requiring the object to be wrapped under a root key, you can create a writer with a root name:
 
 ```java
 ObjectWriter orderRootWriter = mapper
@@ -309,7 +309,7 @@ ObjectWriter orderRootWriter = mapper
     .with(SerializationFeature.WRAP_ROOT_VALUE);
 ```
 
-Đầu ra có dạng:
+Output format:
 
 ```json
 {
@@ -320,13 +320,13 @@ ObjectWriter orderRootWriter = mapper
 }
 ```
 
-Root wrapping cần được bật theo feature tương ứng; chỉ đặt tên root không có nghĩa mọi cấu hình đều tự động bọc object. Nếu ứng dụng dùng `@JsonFilter`, writer cũng có thể mang `FilterProvider` phù hợp cho từng đích xuất. Filter và view cần được kiểm thử như một phần của hợp đồng JSON.
+Root wrapping must be enabled via the corresponding feature; merely setting a root name does not automatically wrap objects across all configurations. If the application uses `@JsonFilter`, a writer can also carry an appropriate `FilterProvider` for each output target. Filters and views should be tested as part of the JSON contract.
 
-## 6. Các mẫu tái sử dụng trong ứng dụng
+## 6. Reuse Patterns in Applications
 
-### 6.1. Codec cho một DTO hoặc message type
+### 6.1. Codec for a DTO or Message Type
 
-Một codec có thể gom reader và writer thành một đơn vị có trách nhiệm rõ ràng:
+A codec can bundle a reader and writer into a unit with clear responsibility:
 
 ```java
 public final class OrderJsonCodec {
@@ -349,11 +349,11 @@ public final class OrderJsonCodec {
 }
 ```
 
-Lớp codec giữ hợp đồng đọc/ghi của `OrderMessage` tại một nơi. Các service gọi codec không cần lặp lại kiểu Java và cấu hình Jackson. Nếu sau này message có quy tắc ngày giờ hoặc tên field riêng, có thể cấu hình mapper trước khi tạo codec hoặc tạo reader/writer chuyên biệt trong constructor.
+The codec class keeps `OrderMessage`'s read/write contract in one place. Services calling the codec do not have to repeat the Java type and Jackson settings. If the message later gains special date/time or field-naming rules, you can configure the mapper before building the codec or create specialized reader/writer instances in the constructor.
 
-### 6.2. Nhiều reader cho các nguồn đầu vào khác nhau
+### 6.2. Multiple Readers for Different Input Sources
 
-Một hệ thống có thể nhận cùng một kiểu dữ liệu từ nhiều nguồn nhưng có chính sách khác nhau:
+A system may receive the same data type from multiple sources under different policies:
 
 ```java
 public final class UserImportReaders {
@@ -380,11 +380,11 @@ public final class UserImportReaders {
 }
 ```
 
-Reader được đặt tên theo nguồn và chính sách, giúp người đọc code hiểu vì sao cùng kiểu `UserImport` lại có hai cách xử lý field lạ. Khi cần thay đổi chính sách, chỉ cần chỉnh nơi tạo reader.
+Readers are named after their source and policy, helping code readers understand why the same `UserImport` type has two unknown-field handling strategies. When a policy needs updating, only the reader creation site changes.
 
-### 6.3. Nhiều writer cho các đích xuất khác nhau
+### 6.3. Multiple Writers for Different Output Destinations
 
-Một model có thể được xuất ra response và file lưu trữ:
+One model may be emitted both as an HTTP response and as an archive file:
 
 ```java
 public final class ReportWriters {
@@ -413,11 +413,11 @@ public final class ReportWriters {
 }
 ```
 
-Hai writer thể hiện hai đích sử dụng. Nếu file archive có yêu cầu root name, filter hoặc version schema riêng, các lựa chọn đó cũng nên nằm trong writer archive thay vì thay đổi cấu hình toàn cục.
+The two writers represent two output targets. If the archive file has special root name, filter, or schema version requirements, those options also belong in the archive writer rather than modifying global configuration.
 
-## 7. Tái sử dụng reader/writer cho kiểu generic
+## 7. Reusing Readers/Writers for Generic Types
 
-Các collection có generic type thường xuất hiện trong API và message. Vì type erasure, không thể dựa vào `List.class` để giữ thông tin phần tử.
+Collections with generic types frequently appear in APIs and messages. Due to type erasure, you cannot rely on `List.class` to preserve element type information.
 
 ```java
 ObjectReader productListReader = mapper.readerFor(
@@ -432,7 +432,7 @@ List<ProductDto> products = productListReader.readValue(json);
 String output = productListWriter.writeValueAsString(products);
 ```
 
-Khi kiểu phức tạp được tạo động, có thể dùng cùng một `JavaType` để xây reader/writer:
+When complex types are built dynamically, the same `JavaType` can build both reader and writer:
 
 ```java
 JavaType mapType = mapper.getTypeFactory().constructMapType(
@@ -445,15 +445,15 @@ ObjectReader mapReader = mapper.readerFor(mapType);
 ObjectWriter mapWriter = mapper.writerFor(mapType);
 ```
 
-Đối với cấu trúc generic ổn định, tạo `JavaType` và reader/writer một lần sẽ làm rõ kiểu dữ liệu mong muốn tại ranh giới JSON. Không nên dùng raw type rồi ép kiểu kết quả ở nhiều nơi vì lỗi kiểu chỉ xuất hiện muộn hơn và khó truy vết hơn.
+For stable generic structures, constructing `JavaType` and reader/writer once makes expected data types explicit at the JSON boundary. Avoid using raw types and casting results across call sites, since type errors surface later and are harder to trace.
 
-## 8. Đọc và ghi nhiều giá trị theo luồng
+## 8. Reading and Writing Streams of Multiple Values
 
-Reader/writer không chỉ phục vụ một JSON document đơn lẻ. Chúng có thể phối hợp với API streaming của Jackson khi nguồn hoặc đích chứa nhiều bản ghi.
+Readers/writers do not serve only a single JSON document. They can work alongside Jackson's streaming APIs when a source or destination contains multiple records.
 
-### 8.1. Đọc nhiều giá trị bằng MappingIterator
+### 8.1. Reading Multiple Values with MappingIterator
 
-`ObjectReader.readValues(...)` có thể tạo `MappingIterator<T>` để đọc tuần tự các giá trị cùng kiểu từ parser:
+`ObjectReader.readValues(...)` can create a `MappingIterator<T>` to sequentially read values of the same type from a parser:
 
 ```java
 ObjectReader eventReader = mapper.readerFor(Event.class);
@@ -468,11 +468,11 @@ try (JsonParser parser = jsonFactory.createParser(inputStream);
 }
 ```
 
-Mẫu này phù hợp khi định dạng đầu vào và cách parser định vị phần tử đã được xác định rõ. Với một JSON array, cần bảo đảm reader/iterator bắt đầu tại token phù hợp và kiểm thử cấu trúc đầu vào. Việc dùng iterator tránh phải deserialize toàn bộ danh sách thành một collection lớn trước khi xử lý.
+This pattern fits when the input format and how the parser positions on elements are well-defined. With a JSON array, ensure the reader/iterator starts at the appropriate token and test the input structure. Using an iterator avoids deserializing the entire list into a large collection before processing.
 
-### 8.2. Ghi nhiều giá trị bằng SequenceWriter
+### 8.2. Writing Multiple Values with SequenceWriter
 
-`ObjectWriter.writeValues(...)` tạo `SequenceWriter` để ghi nhiều object theo cùng một cấu hình:
+`ObjectWriter.writeValues(...)` creates a `SequenceWriter` to write multiple objects using the same configuration:
 
 ```java
 ObjectWriter eventWriter = mapper.writerFor(Event.class);
@@ -484,17 +484,17 @@ try (SequenceWriter sequence = eventWriter.writeValues(outputStream)) {
 }
 ```
 
-`SequenceWriter` phù hợp với xuất dữ liệu theo lô hoặc luồng record. Cần chọn rõ định dạng đích mà bên nhận mong đợi: một chuỗi các JSON value, một JSON array hoặc một giao thức record riêng. Nếu hợp đồng yêu cầu array, dùng API/cấu hình ghi dạng array tương ứng thay vì giả định mọi sequence đều tự có dấu ngoặc array.
+`SequenceWriter` suits batch exports or record streams. Explicitly select the target format expected by the consumer: a sequence of root JSON values, a JSON array, or a custom record protocol. If the contract requires an array, use the corresponding array-writing API/configuration rather than assuming every sequence automatically wraps with array brackets.
 
-Reader/writer có thể được tái sử dụng; parser, generator, iterator và stream của từng lần xử lý vẫn phải tuân theo vòng đời tài nguyên riêng. Không chia sẻ một parser hoặc generator đang hoạt động giữa các request đồng thời.
+Readers/writers can be reused; parsers, generators, iterators, and streams for each run must still follow their own resource lifecycles. Never share an active parser or generator across concurrent requests.
 
-## 9. An toàn luồng và vòng đời cấu hình
+## 9. Thread Safety and Configuration Lifecycle
 
-### 9.1. Vì sao reader và writer có thể dùng chung?
+### 9.1. Why Can Readers and Writers Be Shared?
 
-`ObjectReader` và `ObjectWriter` được thiết kế bất biến và thread-safe. Sau khi tạo, cấu hình của chúng không bị thay đổi bởi lời gọi `with` hoặc `without`; các lời gọi đó tạo đối tượng mới. Vì vậy, có thể giữ reader/writer trong field `static final` hoặc trong một singleton service để nhiều luồng sử dụng đồng thời.
+`ObjectReader` and `ObjectWriter` are designed to be immutable and thread-safe. After creation, their configuration is not mutated by `with` or `without` calls; those calls produce new objects. Thus, readers/writers can be stored in `static final` fields or a singleton service for concurrent use across threads.
 
-Ví dụ:
+Example:
 
 ```java
 public final class JsonCodecs {
@@ -517,11 +517,11 @@ public final class JsonCodecs {
 }
 ```
 
-Điều kiện quan trọng là mapper phải được cấu hình hoàn chỉnh trước khi reader/writer được tạo và trước khi bắt đầu sử dụng đồng thời. `ObjectMapper` có thể được dùng chung sau khi cấu hình xong, nhưng không nên thay đổi cấu hình mapper trong khi các luồng đang đọc/ghi.
+The vital prerequisite is that the mapper must be fully configured before readers/writers are created and before concurrent usage begins. `ObjectMapper` can be shared after configuration completes, but do not alter mapper configuration while threads are reading/writing.
 
-### 9.2. Không tái sử dụng tài nguyên I/O đang mở
+### 9.2. Do Not Reuse Open I/O Resources
 
-Thread-safe của reader/writer không có nghĩa stream hoặc parser dùng trong mỗi lần gọi cũng được chia sẻ. Mỗi request nên có nguồn và đích I/O riêng:
+Thread safety of readers/writers does not mean streams or parsers used in each invocation are shared. Each request should have its own I/O source and destination:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -530,15 +530,15 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Không lưu `InputStream`, `OutputStream`, `JsonParser`, `JsonGenerator` hoặc `MappingIterator` đang hoạt động trong một reader/writer dùng chung. Những đối tượng đó mang trạng thái tiến trình và vòng đời riêng.
+Do not store an active `InputStream`, `OutputStream`, `JsonParser`, `JsonGenerator`, or `MappingIterator` inside a shared reader/writer. Those objects carry progress state and independent lifecycles.
 
-### 9.3. Custom serializer/deserializer cũng phải an toàn khi dùng chung
+### 9.3. Custom Serializers/Deserializers Must Also Be Safe to Share
 
-Reader/writer có thể được gọi đồng thời, nhưng custom serializer/deserializer và các dependency mà chúng tham chiếu cũng phải phù hợp với cách dùng đồng thời đó. Tránh giữ mutable state theo request trong field của serializer singleton. Nếu cần dữ liệu theo từng lần gọi, truyền qua context/attribute hoặc cấu trúc bất biến phù hợp.
+Readers/writers can be invoked concurrently, so custom serializers/deserializers and the dependencies they reference must also support concurrent use. Avoid storing mutable per-request state in fields of singleton serializers. If per-invocation data is required, pass it through context/attributes or immutable structures.
 
-### 9.4. Tránh thay đổi mapper sau khi đã tạo reader/writer
+### 9.4. Avoid Modifying the Mapper After Creating Readers/Writers
 
-Hãy cấu hình mapper ở giai đoạn bootstrap:
+Configure the mapper during bootstrap:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -550,51 +550,51 @@ ObjectReader reader = mapper.readerFor(User.class);
 ObjectWriter writer = mapper.writerFor(User.class);
 ```
 
-Sau giai đoạn này, giữ mapper ổn định. Nếu một tác vụ cần cấu hình riêng, tạo reader/writer variant. Không dùng `mapper.enable(...)` hoặc `mapper.disable(...)` quanh từng request vì các request đồng thời có thể quan sát cấu hình không mong muốn.
+After this phase, keep the mapper stable. If a task needs a distinct configuration, create a reader/writer variant. Do not call `mapper.enable(...)` or `mapper.disable(...)` around individual requests, as concurrent requests could observe unintended configuration.
 
-## 10. Reader/writer và ObjectMapper: chọn đúng công cụ
+## 10. Readers/Writers and ObjectMapper: Choosing the Right Tool
 
-| Nhu cầu | Nên dùng |
+| Need | What to Use |
 |---|---|
-| Cấu hình module, naming strategy, mix-in và quy tắc chung cho ứng dụng | `ObjectMapper` trong giai đoạn khởi tạo |
-| Đọc lặp lại một kiểu DTO với cùng chính sách | Một `ObjectReader` dùng chung |
-| Ghi lặp lại một kiểu DTO với cùng định dạng | Một `ObjectWriter` dùng chung |
-| Tạo một biến thể đọc/ghi với một feature khác | `reader.with(...)` hoặc `writer.with(...)` và giữ kết quả mới |
-| Đọc/ghi một lần với kiểu không cố định | `ObjectMapper` hoặc reader/writer không cố định kiểu |
-| Cần cập nhật một object có sẵn | Reader được tạo bằng `readerForUpdating`, nhưng phải quản lý object đích theo từng thao tác |
-| Cần parser/generator và điều khiển token trực tiếp | `JsonFactory`, `JsonParser`, `JsonGenerator` |
+| Configuring modules, naming strategies, mix-ins, and app-wide rules | `ObjectMapper` during initialization |
+| Repeatedly reading a DTO type under the same policy | A shared `ObjectReader` |
+| Repeatedly writing a DTO type with the same formatting | A shared `ObjectWriter` |
+| Creating a read/write variant with one differing feature | `reader.with(...)` or `writer.with(...)`, keeping the new result |
+| One-off read/write without a fixed type | `ObjectMapper` or an untyped reader/writer |
+| Updating an existing object in place | Reader created via `readerForUpdating`, managing the target object per operation |
+| Direct parser/generator and token-level control | `JsonFactory`, `JsonParser`, `JsonGenerator` |
 
-`ObjectMapper` vẫn là điểm khởi tạo và điều phối. Reader/writer là lớp cấu hình chuyên biệt cho các hoạt động lặp lại. Nếu một thao tác chỉ xảy ra một lần và không có cấu hình riêng, gọi mapper trực tiếp vẫn hoàn toàn hợp lý; không cần tạo thêm abstraction chỉ để dùng một lần.
+`ObjectMapper` remains the entry point for initialization and coordination. Readers/writers are specialized configurations for repeated operations. If an operation happens only once with no special settings, calling the mapper directly is completely reasonable; do not add abstractions just for single-use calls.
 
-## 11. Những điểm cần chú ý khi dùng reader/writer
+## 11. Points to Watch When Using Readers and Writers
 
-### Luôn giữ giá trị trả về của phương thức cấu hình
+### Always Capture the Return Value of Configuration Methods
 
-Các phương thức `with` và `without` trả về đối tượng mới. Bỏ qua giá trị trả về đồng nghĩa cấu hình mới không được áp dụng.
+`with` and `without` return new objects. Ignoring the return value means the new configuration is not applied.
 
-### Không đưa dữ liệu biến đổi theo request vào singleton
+### Do Not Put Per-Request Mutable Data into Singletons
 
-Reader/writer dùng chung nên giữ cấu hình ổn định. Metadata thay đổi theo request phải được truyền theo lần gọi hoặc tạo biến thể bất biến riêng cho request đó. Không dùng một mutable map dùng chung để làm nơi chứa trạng thái request.
+Shared readers/writers should keep stable configuration. Per-request metadata must be passed per call or via a dedicated immutable variant for that request. Do not use a shared mutable map to hold request state.
 
-### Không dùng reader cập nhật object dùng chung
+### Do Not Use Updating Readers on Shared Objects
 
-`readerForUpdating(existingObject)` tạo reader có mục tiêu cập nhật là object đã cho. Nếu `existingObject` được chia sẻ giữa các request, có thể phát sinh race condition và rò rỉ trạng thái. Hãy tạo reader cập nhật cho object có vòng đời riêng của thao tác, hoặc dùng cách mapping trả về object mới.
+`readerForUpdating(existingObject)` creates a reader targeting the given object for mutation. If `existingObject` is shared across requests, race conditions and state leaks can occur. Create an updating reader only for an object scoped to the single operation, or use standard mapping that returns a new object.
 
-### Cấu hình writer có thể làm thay đổi hợp đồng đầu ra
+### Writer Settings Can Alter Output Contracts
 
-Indentation thường chỉ thay đổi khoảng trắng, nhưng root wrapping, view, filter, inclusion và custom serializer có thể làm thay đổi cấu trúc hoặc tập field được xuất. Tách writer theo đích sử dụng và kiểm thử JSON đầu ra.
+Indentation usually changes only whitespace, whereas root wrapping, views, filters, inclusion rules, and custom serializers can change the structure or set of emitted fields. Separate writers by output target and test the generated JSON.
 
-### Đừng nhầm immutable với việc mọi dependency đều bất biến
+### Do Not Confuse Immutability with All Dependencies Being Immutable
 
-Reader/writer không cho phép sửa cấu hình nội bộ của chúng qua API thông thường, nhưng custom component, attribute object hoặc dữ liệu ứng dụng được tham chiếu vẫn có thể mutable. Chỉ chia sẻ các cấu hình và component an toàn khi dùng đồng thời.
+Readers/writers prevent modifying their internal configuration through standard APIs, yet custom components, attribute values, or referenced application objects might still be mutable. Only share configurations and components that are safe under concurrency.
 
-### Chú ý phiên bản Jackson
+### Mind the Jackson Version
 
-Các ví dụ import `com.fasterxml.jackson.*` minh họa API của dòng Jackson 2.x. Khi sử dụng major line khác, hãy đối chiếu package, chữ ký method và tài liệu đúng phiên bản. Không nên sao chép import hoặc giả định mọi overload tồn tại giống nhau giữa các major line.
+Examples importing `com.fasterxml.jackson.*` illustrate Jackson 2.x APIs. When using another major line, verify packages, method signatures, and version-specific documentation. Do not copy imports blindly or assume every overload exists identically across major lines.
 
-## 12. Ví dụ hoàn chỉnh: service dùng reader và writer ổn định
+## 12. Complete Example: Service Using Stable Readers and Writers
 
-Ví dụ sau tạo một codec cho request và response. Mapper được cấu hình trước; reader và writer được tạo một lần trong constructor và tái sử dụng cho các lần gọi.
+The following example creates a codec for requests and responses. The mapper is configured upfront; the reader and writers are created once in the constructor and reused across calls.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -641,9 +641,9 @@ public final class UserJsonCodec {
 }
 ```
 
-Lớp codec không tự tạo mapper mới. Nó nhận mapper đã được cấu hình từ ứng dụng, sau đó tạo ba cấu hình ổn định. Reader kiểm soát dữ liệu request; response writer tạo JSON compact; audit writer tạo JSON có indentation để thuận tiện đọc khi kiểm tra log hoặc file lưu trữ.
+The codec class does not create a new mapper. It accepts an application-configured mapper, then builds three stable configurations. The reader validates request data; the response writer emits compact JSON; the audit writer emits indented JSON for readability when inspecting logs or archive files.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -653,13 +653,13 @@ mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 UserJsonCodec codec = new UserJsonCodec(mapper);
 ```
 
-Trong ứng dụng có dependency injection, mapper nên được cung cấp bởi cấu hình trung tâm hoặc framework. Không tạo mapper riêng trong từng controller/service nếu ứng dụng đã có mapper dùng chung với module và quy tắc nhất quán.
+In an application using dependency injection, the mapper should be provided by central configuration or the framework. Do not instantiate separate mappers inside each controller/service if the application already has a shared mapper with consistent modules and rules.
 
-## 13. Kiểm thử reader và writer theo hợp đồng
+## 13. Contract Testing Readers and Writers
 
-Reader/writer là cấu hình có thể tái sử dụng, vì vậy nên kiểm thử hành vi của từng cấu hình một cách độc lập. Test nên tập trung vào dữ liệu mà ứng dụng cam kết nhận và phát.
+Because readers/writers are reusable configurations, test the behavior of each configuration independently. Tests should focus on the payloads the application commits to accepting and producing.
 
-Ví dụ kiểm tra reader nghiêm ngặt:
+Example testing a strict reader:
 
 ```java
 ObjectReader strictReader = mapper
@@ -674,7 +674,7 @@ assertEquals(7L, request.getId());
 assertEquals("Mai", request.getName());
 ```
 
-Có thể kiểm tra rằng field lạ bị từ chối:
+You can verify that unknown fields are rejected:
 
 ```java
 assertThrows(JsonProcessingException.class, () ->
@@ -684,7 +684,7 @@ assertThrows(JsonProcessingException.class, () ->
 );
 ```
 
-Ví dụ kiểm tra writer:
+Example testing a writer:
 
 ```java
 ObjectWriter writer = mapper
@@ -699,38 +699,38 @@ assertEquals(response.getName(), tree.path("name").asText());
 assertTrue(json.contains("\n"));
 ```
 
-Kiểm tra cấu trúc bằng `JsonNode` giúp tránh phụ thuộc không cần thiết vào thứ tự field. Nếu format hoặc root wrapping là một phần của hợp đồng, thêm assertion rõ ràng cho các đặc điểm đó.
+Verifying structure via `JsonNode` avoids unnecessary coupling to field order. If formatting or root wrapping is part of the contract, add explicit assertions for those characteristics.
 
-## 14. Khi nào nên tạo reader/writer mới?
+## 14. When Should a New Reader/Writer Be Created?
 
-Reader/writer nhẹ hơn việc tạo một mapper mới, nhưng vẫn nên có chủ đích. Tạo và giữ một cấu hình dùng chung khi kiểu dữ liệu và chính sách ổn định, ví dụ reader cho `OrderRequest` hoặc writer cho `AuditEvent`.
+Readers/writers are lighter than creating a new mapper, yet they should still be created intentionally. Create and retain a shared configuration when the data type and policy are stable, such as a reader for `OrderRequest` or a writer for `AuditEvent`.
 
-Tạo một biến thể mới khi có một khác biệt cấu hình thực sự, chẳng hạn strict/tolerant, public/admin view hoặc compact/pretty. Không cần tạo một field static cho mọi tổ hợp có thể tưởng tượng; chỉ tạo những biến thể có tên, có nơi sử dụng và có hợp đồng rõ.
+Create a new variant when there is a real configuration difference, such as strict/tolerant, public/admin view, or compact/pretty. There is no need to declare a static field for every imaginable combination; only create variants that are named, actively used, and tied to a clear contract.
 
-Nếu khác biệt chỉ là dữ liệu của lần gọi, hãy truyền dữ liệu vào phương thức `readValue`/`writeValue` hoặc dùng context phù hợp. Không tạo reader/writer mới chỉ để lưu một object nghiệp vụ biến đổi theo request nếu API hiện có đã nhận object đó làm đối số.
+If the difference is merely the per-call payload data, pass the data to `readValue`/`writeValue` or use an appropriate context. Do not create a new reader/writer solely to store a request-varying business object when existing APIs already accept that object as an argument.
 
-## 15. Quy trình áp dụng trong dự án
+## 15. Adoption Workflow in a Project
 
-Khi chuẩn hóa việc dùng Jackson trong một ứng dụng, có thể triển khai theo trình tự sau:
+When standardizing Jackson usage across an application, follow this sequence:
 
-1. Xác định mapper trung tâm và cấu hình module, naming strategy, date/time cùng feature chung ở thời điểm khởi tạo.
-2. Liệt kê các điểm đọc/ghi có hợp đồng ổn định: request DTO, message type, file import/export và response.
-3. Với mỗi kiểu, tạo `ObjectReader` hoặc `ObjectWriter` có kiểu đích rõ ràng.
-4. Đặt tên reader/writer theo mục đích hoặc nguồn dữ liệu để thể hiện chính sách mapping.
-5. Tạo biến thể immutable cho các trường hợp strict/tolerant, view, filter hoặc format khác nhau.
-6. Đưa reader/writer vào service/codec có vòng đời phù hợp và tái sử dụng giữa các lần gọi.
-7. Đảm bảo mapper và custom component đã hoàn tất cấu hình trước khi được dùng đồng thời.
-8. Không chia sẻ parser, generator, stream hoặc object đích mutable giữa các thao tác độc lập.
-9. Kiểm thử dữ liệu đầu vào, đầu ra và các khác biệt cấu hình có ý nghĩa với hợp đồng.
+1. Identify the central mapper and configure modules, naming strategies, date/time rules, and shared features at startup.
+2. List read/write points with stable contracts: request DTOs, message types, import/export files, and responses.
+3. For each type, create an `ObjectReader` or `ObjectWriter` with an explicit target type.
+4. Name readers/writers after their purpose or data source to convey the mapping policy.
+5. Create immutable variants for strict/tolerant modes, views, filters, or differing formats.
+6. Place readers/writers in services/codecs with appropriate lifecycles and reuse them across calls.
+7. Ensure the mapper and custom components finish configuration before concurrent use.
+8. Never share parsers, generators, streams, or mutable target objects across independent operations.
+9. Test input payloads, output payloads, and configuration differences significant to the contract.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- `ObjectReader` đóng gói kiểu đích và quy tắc deserialize; `ObjectWriter` đóng gói kiểu và quy tắc serialize.
-- Cả hai được tạo từ `ObjectMapper`, giúp giữ một cấu hình nền chung nhưng tách chính sách theo trường hợp sử dụng.
-- Reader/writer là immutable và thread-safe; các phương thức `with`/`without` trả về instance mới.
-- Giữ giá trị trả về của phương thức cấu hình. Gọi `reader.with(...)` mà bỏ kết quả không làm reader cũ thay đổi.
-- Tái sử dụng reader/writer cho DTO, message và định dạng ổn định; không tạo mapper mới cho từng request chỉ để đổi một feature.
-- Cấu hình mapper trước khi sử dụng đồng thời; không thay đổi mapper dùng chung trong lúc xử lý request.
-- Thread-safe của reader/writer không làm cho stream, parser, generator hoặc custom component mutable tự động an toàn khi chia sẻ.
-- Dùng `TypeReference` hoặc `JavaType` để giữ generic type.
-- Kiểm thử riêng các chính sách đọc/ghi có thể làm thay đổi hợp đồng JSON như field lạ, view, root name, filter và format.
+- `ObjectReader` encapsulates target type and deserialization rules; `ObjectWriter` encapsulates type and serialization rules.
+- Both are created from `ObjectMapper`, preserving one shared base configuration while separating policies per use case.
+- Readers/writers are immutable and thread-safe; `with`/`without` methods return new instances.
+- Capture the return value of configuration methods. Calling `reader.with(...)` and discarding the result leaves the old reader unchanged.
+- Reuse readers/writers for stable DTOs, messages, and formats; do not create a new mapper per request just to change one feature.
+- Configure the mapper before concurrent usage; never mutate a shared mapper during request processing.
+- Thread safety of readers/writers does not automatically make streams, parsers, generators, or mutable custom components safe to share.
+- Use `TypeReference` or `JavaType` to preserve generic types.
+- Test read/write policies that can alter the JSON contract, such as unknown fields, views, root names, filters, and formatting.

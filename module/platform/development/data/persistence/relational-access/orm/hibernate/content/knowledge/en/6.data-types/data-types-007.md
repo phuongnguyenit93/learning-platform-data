@@ -1,28 +1,28 @@
-# @JdbcTypeCode cùng cơ chế chỉ định cách biểu diễn JDBC
+# @JdbcTypeCode and Specifying JDBC Representations
 
-Trong Hibernate ORM, một thuộc tính Java không nhất thiết được lưu xuống cơ sở dữ liệu bằng một kiểu SQL trùng với tên kiểu Java. Ví dụ, `UUID` có thể đi qua JDBC ở dạng native UUID hoặc dạng ký tự; một `Map<String, Object>` có thể được biểu diễn bằng JSON; một mảng Java có thể dùng SQL ARRAY trên những hệ quản trị hỗ trợ.
+In Hibernate ORM, a Java attribute is not necessarily stored in the database using a SQL type with the same name as the Java type. For instance, a `UUID` can flow through JDBC as a native UUID or as characters; a `Map<String, Object>` can be represented as JSON; a Java array can use a SQL `ARRAY` on database systems that support it.
 
-Từ Hibernate 6, annotation **`@JdbcTypeCode`** là một công cụ để chỉ rõ **loại biểu diễn JDBC** mà Hibernate nên dùng khi ghi và đọc một thuộc tính. Annotation này không đứng riêng lẻ: Hibernate còn phải biết kiểu Java, cách chuyển đổi giá trị, dialect và kiểu cột thực tế trong database.
+Starting in Hibernate 6, the **`@JdbcTypeCode`** annotation lets you explicitly specify the **JDBC representation** Hibernate should use when reading and writing an attribute. This annotation does not act in isolation: Hibernate also needs to know the Java type, value conversion logic, dialect, and actual column type in the database.
 
-Bài học giải thích cơ chế lựa chọn JDBC representation, cách dùng `@JdbcTypeCode`, các ví dụ với JSON, UUID, ARRAY và kiểu ký tự, cũng như cách phân biệt annotation này với các cơ chế ánh xạ khác.
+This lesson explains the JDBC representation selection mechanism, how to use `@JdbcTypeCode`, examples with JSON, UUID, ARRAY, and character types, and how to distinguish this annotation from related mapping mechanisms.
 
-## 1. Tại sao cần chỉ định biểu diễn JDBC?
+## 1. Why Specify a JDBC Representation?
 
-Xét một entity có field:
+Consider an entity with the field:
 
 ~~~java
 private UUID externalId;
 ~~~
 
-Trong code nghiệp vụ, `externalId` là `java.util.UUID`. Khi Hibernate lưu entity, nó cần làm nhiều việc:
+In business code, `externalId` is a `java.util.UUID`. When Hibernate persists the entity, it must handle several tasks:
 
-1. Hiểu kiểu Java và giá trị của field.
-2. Xác định cách bind giá trị vào tham số SQL của `PreparedStatement`.
-3. Xác định cách đọc giá trị từ `ResultSet` khi tải entity.
-4. Dùng thông tin về dialect và metadata ánh xạ để chọn kiểu cột phù hợp nếu Hibernate sinh DDL.
-5. Bảo đảm cách bind/extract JDBC tương thích schema database đã có.
+1. Understand the Java type and value of the field.
+2. Determine how to bind the value to a `PreparedStatement` SQL parameter.
+3. Determine how to extract the value from a `ResultSet` when loading the entity.
+4. Use dialect and mapping metadata to pick an appropriate column type if Hibernate generates DDL.
+5. Ensure JDBC binding/extraction is compatible with the existing database schema.
 
-Có thể hình dung như sau:
+We can visualize this flow as follows:
 
 ~~~mermaid
 flowchart TD
@@ -34,67 +34,67 @@ flowchart TD
     F -.-> E
 ~~~
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 | --- | --- | --- |
-| Kiểu Java | Giá trị mà ứng dụng thao tác | `UUID`, `String`, `Map<String, Object>` |
-| Hibernate `JavaType` | Mô tả semantics của giá trị Java, hỗ trợ chuyển đổi, so sánh và xử lý tính khả biến | Descriptor cho `String` hoặc `UUID` |
-| Hibernate `JdbcType` | Quy định cách bind/extract giá trị qua JDBC | VARCHAR, CHAR, JSON, UUID |
-| `SqlTypes` | Tập mã kiểu dùng để tham chiếu các loại JDBC/SQL trong Hibernate | `SqlTypes.JSON`, `SqlTypes.CHAR` |
-| `Dialect` | Đóng gói khác biệt giữa hệ quản trị database | PostgreSQL, MySQL, Oracle… |
-| SQL column type | Kiểu vật lý của cột trong schema | `jsonb`, `uuid`, `varchar(36)` |
+| Java type | Value manipulated by the application | `UUID`, `String`, `Map<String, Object>` |
+| Hibernate `JavaType` | Describes Java value semantics, assists conversion, comparison, and mutability handling | Descriptors for `String` or `UUID` |
+| Hibernate `JdbcType` | Defines how values are bound/extracted via JDBC | `VARCHAR`, `CHAR`, `JSON`, `UUID` |
+| `SqlTypes` | Set of type codes referencing JDBC/SQL categories in Hibernate | `SqlTypes.JSON`, `SqlTypes.CHAR` |
+| `Dialect` | Encapsulates differences between database management systems | PostgreSQL, MySQL, Oracle… |
+| SQL column type | Physical column type in the schema | `jsonb`, `uuid`, `varchar(36)` |
 
-**Điểm quan trọng:** kiểu Java, JDBC type và kiểu cột SQL là những khái niệm liên quan nhưng khác nhau. `@JdbcTypeCode` giúp định hướng tầng JDBC; nó không tự quyết định mọi phần còn lại.
+**Key point:** Java type, JDBC type, and SQL column type are related yet distinct concepts. `@JdbcTypeCode` steers the JDBC layer; it does not determine everything else by itself.
 
-## 2. Cú pháp @JdbcTypeCode trong Hibernate 6
+## 2. @JdbcTypeCode Syntax in Hibernate 6
 
-Import:
+Imports:
 
 ~~~java
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> settings;
 ~~~
 
-`@JdbcTypeCode` nhận một mã số nguyên chỉ định JDBC type, thông thường truyền bằng một hằng số trong `org.hibernate.type.SqlTypes` để dễ đọc.
+`@JdbcTypeCode` takes an integer code indicating the JDBC type, usually passed via a constant in `org.hibernate.type.SqlTypes` for readability.
 
-Hibernate sẽ sử dụng mã này để tìm `JdbcType` phù hợp trong hệ thống type registry. Từ đó, cách bind tham số, đọc kết quả và một phần lựa chọn SQL type của dialect được điều chỉnh theo mapping.
+Hibernate uses this code to look up the matching `JdbcType` in its type registry. From there, parameter binding, result extraction, and part of the dialect's SQL type selection adapt according to the mapping.
 
-`SqlTypes` chứa mã kiểu tương ứng với nhiều hằng số trong `java.sql.Types` và một số mã mở rộng của Hibernate như `JSON` hay `UUID`. Vì thế, `SqlTypes.JSON` là **mã kiểu dùng trong hệ thống Hibernate**, không phải lời khẳng định rằng mọi JDBC driver đều có cùng một loại SQL JSON native.
+`SqlTypes` contains codes matching many `java.sql.Types` constants alongside Hibernate extension codes such as `JSON` or `UUID`. Thus, `SqlTypes.JSON` is **a type code within Hibernate's type system**, not a guarantee that every JDBC driver shares an identical native SQL JSON type.
 
-### 2.1. Khi nào nên khai báo?
+### 2.1. When Should You Declare It?
 
-Thường nên khai báo khi có một yêu cầu cụ thể:
+Declare it when there is a specific requirement:
 
-- Một thuộc tính cần được lưu thành JSON thay vì ánh xạ theo cách mặc định.
-- UUID phải lưu bằng CHAR để khớp schema đã tồn tại.
-- Muốn chỉ định kiểu JDBC ARRAY cho một thuộc tính phù hợp.
-- Cần định hướng việc lưu text hoặc binary ở một dạng JDBC cụ thể.
-- Mapping mặc định của Hibernate không khớp với kiểu cột hiện có.
+- An attribute should be persisted as JSON instead of its default mapping.
+- A UUID must be stored as `CHAR` to match an existing schema.
+- You want to specify JDBC `ARRAY` for an eligible attribute.
+- You need to steer text or binary storage toward a specific JDBC form.
+- Hibernate's default mapping does not match an existing column type.
 
-Nếu một `String`, `Integer` hoặc `LocalDate` đang được Hibernate ánh xạ đúng và không có yêu cầu đặc biệt, **không cần thêm `@JdbcTypeCode` cho mọi field**.
+If a `String`, `Integer`, or `LocalDate` is already mapped properly by Hibernate with no special requirements, **do not add `@JdbcTypeCode` to every field**.
 
-### 2.2. Giới hạn của annotation
+### 2.2. Annotation Limitations
 
 `@JdbcTypeCode`:
 
-- Không tự thêm hoặc xóa cột trong một database đã tồn tại.
-- Không tự chạy migration dữ liệu.
-- Không đảm bảo bất kỳ object Java nào cũng có thể chuyển sang loại JDBC được chọn.
-- Không thay thế `AttributeConverter` khi domain object cần một phép biến đổi riêng.
-- Không tự tạo index, foreign key hoặc quan hệ ORM.
-- Là annotation riêng của Hibernate, không thuộc JPA chuẩn.
+- Does not automatically add or drop columns in an existing database.
+- Does not execute data migrations.
+- Does not guarantee any arbitrary Java object can be converted to the chosen JDBC type.
+- Does not replace `AttributeConverter` when a domain object needs custom transformation logic.
+- Does not automatically create indexes, foreign keys, or ORM relationships.
+- Is a Hibernate-specific annotation, not part of standard JPA.
 
-Chọn mã JDBC chỉ là một quyết định trong toàn bộ quá trình mapping.
+Selecting a JDBC code is only one decision in the overall mapping process.
 
-## 3. Ví dụ JSON: lưu cấu hình động vào một cột
+## 3. JSON Example: Storing Dynamic Settings in One Column
 
-Một trường hợp điển hình là cột chứa cấu hình linh hoạt:
+A typical use case is a column holding flexible settings:
 
 ~~~json
 {
@@ -104,9 +104,9 @@ Một trường hợp điển hình là cột chứa cấu hình linh hoạt:
 }
 ~~~
 
-Nếu giá trị này được sử dụng như một tài liệu nhỏ đi cùng entity, JSON có thể thuận tiện hơn tạo nhiều cột riêng.
+When this value acts as a small document owned by the entity, JSON can be cleaner than creating many separate columns.
 
-### 3.1. Entity Hibernate 6
+### 3.1. Hibernate 6 Entity
 
 ~~~java
 import jakarta.persistence.Column;
@@ -134,7 +134,7 @@ public class DocumentRecord {
     private Map<String, Object> attributes = new LinkedHashMap<>();
 
     protected DocumentRecord() {
-        // Constructor dành cho JPA.
+        // Constructor required by JPA.
     }
 
     public DocumentRecord(Map<String, Object> attributes) {
@@ -155,9 +155,9 @@ public class DocumentRecord {
 }
 ~~~
 
-`@Id` đặt trên field nên entity dùng **field access** theo mặc định; `@JdbcTypeCode` cũng được đặt trên field cần ánh xạ.
+`@Id` is placed on a field, so the entity uses **field access** by default; `@JdbcTypeCode` is likewise placed on the mapped field.
 
-Với PostgreSQL và dialect tương thích, schema có thể tạo bằng migration như sau:
+With PostgreSQL and a compatible dialect, a migration can create the schema as:
 
 ~~~sql
 CREATE TABLE document_records (
@@ -166,11 +166,11 @@ CREATE TABLE document_records (
 );
 ~~~
 
-Kiểu `JSONB` là kiểu của PostgreSQL. Database khác có thể dùng kiểu cột khác hoặc cần cấu hình khác. `@JdbcTypeCode(SqlTypes.JSON)` không có nghĩa mọi database đều đặt tên cột là `jsonb`.
+`JSONB` is a PostgreSQL-specific type. Other databases may use different column types or require different setup. `@JdbcTypeCode(SqlTypes.JSON)` does not mean every database names the column `jsonb`.
 
-### 3.2. Persist và load JSON
+### 3.2. Persisting and Loading JSON
 
-Trong một transaction hợp lệ:
+Inside an active transaction:
 
 ~~~java
 DocumentRecord record = new DocumentRecord(Map.of(
@@ -184,31 +184,31 @@ em.flush();
 
 Long id = record.getId();
 
-em.clear(); // Lần tìm tiếp theo phải nạp lại từ database.
+em.clear(); // Next lookup must reload from the database.
 DocumentRecord loaded = em.find(DocumentRecord.class, id);
 
 System.out.println(loaded.getAttributes().get("theme")); // dark
 ~~~
 
-Ứng dụng nhìn thấy `Map`, trong khi Hibernate sử dụng JSON mapper và `JdbcType` tương ứng để chuyển sang/from JDBC representation.
+The application sees a `Map`, while Hibernate uses a JSON mapper and the corresponding `JdbcType` to convert to and from the JDBC representation.
 
-Hibernate **không tạo một cột riêng cho mỗi key** trong Map, cũng không tự biến các phần tử JSON thành entity có quan hệ ORM.
+Hibernate **does not create a separate column for each key** in the Map, nor does it turn JSON elements into entities with ORM relationships.
 
-### 3.3. Các điều kiện cần có
+### 3.3. Prerequisites
 
-Để JSON mapping hoạt động ổn định, cần bảo đảm:
+For JSON mapping to work reliably, ensure:
 
-1. Hibernate đủ phiên bản hỗ trợ `@JdbcTypeCode(SqlTypes.JSON)`, thường là Hibernate 6.
-2. Có thư viện JSON tương thích để Hibernate serialize/deserialize, chẳng hạn Jackson hoặc JSON-B implementation phù hợp.
-3. Dialect được cấu hình đúng với database.
-4. Cột SQL thực tế có kiểu tương thích.
-5. Kiểu Java được dùng (`Map` hoặc POJO) có thể chuyển đổi qua JSON mapper.
+1. The Hibernate version supports `@JdbcTypeCode(SqlTypes.JSON)`, typically Hibernate 6.
+2. A compatible JSON library is present for Hibernate serialization/deserialization, such as Jackson or a suitable JSON-B implementation.
+3. The dialect is configured appropriately for the database.
+4. The physical SQL column has a compatible type.
+5. The Java type (`Map` or POJO) is serializable by the JSON mapper.
 
-Trong ứng dụng Spring Boot, Jackson có thể đã có trên classpath nhờ một starter khác, nhưng **không nên mặc định rằng starter JPA tự cung cấp đầy đủ JSON mapper cần thiết**.
+In Spring Boot applications, Jackson may already be on the classpath via another starter, but **never assume the JPA starter alone provides the necessary JSON mapper**.
 
-### 3.4. JSON không tự hỗ trợ mọi truy vấn JPQL
+### 3.4. JSON Does Not Automatically Support All JPQL Queries
 
-Ví dụ PostgreSQL có cú pháp truy vấn key JSON:
+For instance, PostgreSQL has syntax for querying JSON keys:
 
 ~~~sql
 SELECT id
@@ -216,22 +216,22 @@ FROM document_records
 WHERE attributes ->> 'theme' = 'dark';
 ~~~
 
-Đây là **native SQL riêng của PostgreSQL**. `@JdbcTypeCode(SqlTypes.JSON)` không tự làm Hibernate hiểu tất cả toán tử JSON của mọi database ở cấp JPQL. Có thể cần native query, hàm SQL/dialect hỗ trợ hoặc phương án mapping/query khác.
+This is **PostgreSQL-specific native SQL**. `@JdbcTypeCode(SqlTypes.JSON)` does not automatically teach Hibernate every database's JSON operators at the JPQL level. You may need native queries, supported SQL/dialect functions, or a different mapping/query strategy.
 
-Nếu cần lọc, join và đặt constraint độc lập cho các phần tử JSON, hãy cân nhắc mô hình quan hệ thay vì lưu tất cả trong một cột.
+If you need to filter, join, and constrain individual JSON elements independently, consider a relational table model instead of storing everything inside one column.
 
-### 3.5. JSON khả biến và dirty checking
+### 3.5. Mutable JSON and Dirty Checking
 
-Với cấu trúc `Map` hoặc POJO khả biến, cần quan tâm cách Hibernate nhận diện thay đổi và sao chép snapshot. Hành vi có thể phụ thuộc JavaType, mutability plan, JSON mapper và cách gán giá trị.
+For mutable `Map` or POJO structures, pay attention to how Hibernate detects changes and copies snapshots. Behavior can depend on `JavaType`, mutability plan, JSON mapper, and how values are assigned.
 
-Ví dụ:
+Example:
 
 ~~~java
 DocumentRecord record = em.find(DocumentRecord.class, id);
 record.getAttributes().put("theme", "light");
 ~~~
 
-Không nên giả định mọi thay đổi sâu trong một Map hoặc List lồng nhau đều được phát hiện nhất quán trên mọi mapping. Với dữ liệu quan trọng, có thể tạo giá trị mới rồi gán qua setter:
+Do not assume every deep modification inside nested Maps or Lists is detected consistently across every mapping. For critical data, create a new value and assign it through the setter:
 
 ~~~java
 DocumentRecord record = em.find(DocumentRecord.class, id);
@@ -243,24 +243,24 @@ updated.put("theme", "light");
 record.setAttributes(updated);
 ~~~
 
-Cần kiểm tra hành vi lưu thực tế của mapping và cơ chế khóa phiên bản khi nhiều transaction có thể cùng sửa một tài liệu JSON. `@Version` có thể hữu ích để tránh ghi đè không mong muốn.
+Verify actual persistence behavior for your mapping and consider version locking when multiple transactions may edit the same JSON document concurrently. `@Version` can help prevent unintended overwrites.
 
-## 4. UUID: giữ Java UUID nhưng chọn biểu diễn JDBC
+## 4. UUID: Keeping Java UUID While Choosing the JDBC Representation
 
-UUID cho thấy rõ sự khác nhau giữa kiểu Java và kiểu lưu.
+UUIDs clearly illustrate the difference between Java types and storage types.
 
-### 4.1. Để Hibernate tự lựa chọn
+### 4.1. Letting Hibernate Choose
 
 ~~~java
 @Id
 private UUID id;
 ~~~
 
-Hibernate có thể sử dụng mapping UUID phù hợp với dialect. Ví dụ PostgreSQL có kiểu cột `uuid` native. Khi thiết kế schema mới và database hỗ trợ tốt loại này, mặc định thường đã hợp lý.
+Hibernate can select a UUID mapping suited to the dialect. For example, PostgreSQL has a native `uuid` column type. When designing a new schema on a database with strong native support, the default is often sensible.
 
-### 4.2. UUID lưu dạng CHAR
+### 4.2. UUID Stored as CHAR
 
-Giả sử schema cũ có cột `external_id CHAR(36)`. Có thể chỉ định:
+Suppose a legacy schema has an `external_id CHAR(36)` column. You can specify:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.CHAR)
@@ -268,34 +268,34 @@ Giả sử schema cũ có cột `external_id CHAR(36)`. Có thể chỉ định:
 private UUID externalId;
 ~~~
 
-Code Java vẫn nhận và gán `UUID`:
+Java code still gets and sets `UUID`:
 
 ~~~java
 UUID value = entity.getExternalId();
 ~~~
 
-Nhưng Hibernate được hướng về cách bind/extract phù hợp với biểu diễn ký tự. Cần kiểm tra khả năng chuyển đổi của Hibernate, JDBC driver, dữ liệu cũ, độ dài cột và DDL cuối cùng trước khi áp dụng.
+Meanwhile, Hibernate is steered toward binding and extracting using character representation. Verify Hibernate conversion capability, JDBC driver behavior, legacy data, column length, and final DDL before adopting.
 
-Không nên giả định một cột chứa bất kỳ chuỗi UUID tùy ý nào đều được đọc thành `UUID` hợp lệ.
+Never assume a column holding arbitrary strings will always parse cleanly as a valid `UUID`.
 
-### 4.3. UUID native
+### 4.3. Native UUID
 
-Hibernate có mã kiểu riêng:
+Hibernate defines a dedicated type code:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.UUID)
 private UUID trackingId;
 ~~~
 
-Mã này thể hiện chủ đích dùng JDBC representation UUID. Kiểu SQL thực tế vẫn phụ thuộc dialect: **không phải mọi database đều có kiểu cột tên `UUID`**.
+This expresses explicit intent to use a UUID JDBC representation. The actual SQL type still depends on the dialect: **not every database has a column type named `UUID`**.
 
-### 4.4. UUID ở dạng binary
+### 4.4. UUID in Binary Form
 
-Một số hệ thống dùng biểu diễn binary 16 byte nhằm tiết kiệm dung lượng so với CHAR(36). Đó là một quyết định thiết kế khác, yêu cầu mapping/driver/schema và migration nhất quán. Không nên chỉ đổi mã JDBC mà không kiểm tra thứ tự byte, giá trị lịch sử và những service khác đang dùng dữ liệu.
+Some systems use a 16-byte binary representation to save space compared to `CHAR(36)`. That is a different design choice requiring consistent mapping, driver, schema, and migrations. Never simply change the JDBC code without verifying byte ordering, historical values, and other services consuming the data.
 
-## 5. ARRAY: ánh xạ mảng Java qua JDBC
+## 5. ARRAY: Mapping Java Arrays Over JDBC
 
-Một số hệ quản trị hỗ trợ SQL ARRAY. Ví dụ với PostgreSQL và kiểu phần tử phù hợp:
+Some database systems support SQL `ARRAY`. For example, with PostgreSQL and a compatible element type:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.ARRAY)
@@ -303,7 +303,7 @@ Một số hệ quản trị hỗ trợ SQL ARRAY. Ví dụ với PostgreSQL và
 private String[] tags;
 ~~~
 
-Một schema có thể sử dụng:
+A schema might use:
 
 ~~~sql
 CREATE TABLE article_tags (
@@ -312,23 +312,23 @@ CREATE TABLE article_tags (
 );
 ~~~
 
-`SqlTypes.ARRAY` chỉ định loại biểu diễn JDBC mong muốn. Tuy nhiên, khả năng map `String[]`, cách driver tạo SQL array và hành vi trên database khác phụ thuộc **Hibernate version, JDBC driver, dialect và loại phần tử**. Đừng coi ví dụ này là bảo đảm portability cho mọi hệ quản trị.
+`SqlTypes.ARRAY` requests the SQL ARRAY JDBC representation. However, support for mapping `String[]`, how the driver constructs SQL arrays, and behavior on other databases depend on **Hibernate version, JDBC driver, dialect, and element type**. Do not treat this example as a guarantee of portability across all DBMSs.
 
-### ARRAY, JSON hay bảng quan hệ?
+### ARRAY, JSON, or Relational Table?
 
-| Dạng dữ liệu | Lựa chọn cần cân nhắc | Đánh đổi |
+| Data Shape | Option to Consider | Trade-Off |
 | --- | --- | --- |
-| Một nhóm giá trị cơ bản, nhỏ, đi cùng record | ARRAY nếu DB hỗ trợ tốt | Phụ thuộc DB/dialect; khả năng query mảng có đặc thù |
-| Cấu trúc linh hoạt, có đối tượng lồng nhau | JSON | Index, truy vấn và cập nhật theo key tùy database |
-| Phần tử có ID, vòng đời, quan hệ hoặc cập nhật độc lập | Bảng quan hệ | Schema nhiều thành phần hơn nhưng ràng buộc rõ hơn |
+| Small set of basic values tied to a single record | `ARRAY` if well-supported by DB | DB/dialect dependent; array querying has specific syntax |
+| Flexible structure with nested objects | `JSON` | Key indexing, querying, and updating depend on DB |
+| Elements with IDs, lifecycles, relationships, or independent updates | Relational table | More schema components, clearer constraints |
 
-`@JdbcTypeCode` không thay thế mô hình quan hệ `@OneToMany` hoặc bảng liên kết khi các phần tử có nghiệp vụ độc lập.
+`@JdbcTypeCode` does not replace `@OneToMany` relational models or join tables when elements have independent business lifecycles.
 
-## 6. String và dữ liệu binary: điều chỉnh JDBC type
+## 6. Strings and Binary Data: Tuning the JDBC Type
 
 ### 6.1. VARCHAR
 
-Với thuộc tính chuỗi thông dụng:
+For standard string attributes:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -336,9 +336,9 @@ Với thuộc tính chuỗi thông dụng:
 private String title;
 ~~~
 
-`SqlTypes.VARCHAR` nói về JDBC representation; `@Column(length = 200)` cung cấp metadata chiều dài cho schema và quá trình sinh DDL. Chúng không có cùng vai trò.
+`SqlTypes.VARCHAR` specifies the JDBC representation; `@Column(length = 200)` provides length metadata for the schema and DDL generation. They serve different roles.
 
-Khi Hibernate đã tự map `String` thành VARCHAR phù hợp, annotation `@JdbcTypeCode(SqlTypes.VARCHAR)` có thể không mang thêm giá trị.
+When Hibernate already maps `String` to `VARCHAR` automatically, adding `@JdbcTypeCode(SqlTypes.VARCHAR)` may offer no extra benefit.
 
 ### 6.2. LONGVARCHAR
 
@@ -348,7 +348,7 @@ Khi Hibernate đã tự map `String` thành VARCHAR phù hợp, annotation `@Jdb
 private String description;
 ~~~
 
-Đây là cách định hướng JDBC type cho chuỗi dài. Dialect quyết định SQL type vật lý tương ứng, ví dụ kiểu text dài của database. `LONGVARCHAR` không nhất thiết có cùng ngữ nghĩa với CLOB; nếu muốn lưu large object, phải hiểu thêm `@Lob` và cách driver/database xử lý LOB.
+This steers the JDBC type toward long character strings. The dialect chooses the physical SQL type, such as the database's long text type. `LONGVARCHAR` does not necessarily share `CLOB` semantics; if large-object storage is intended, understand `@Lob` and how your driver/database handles LOBs.
 
 ### 6.3. VARBINARY
 
@@ -358,47 +358,47 @@ private String description;
 private byte[] checksum;
 ~~~
 
-Field Java là `byte[]`, còn representation JDBC là binary. Nếu lưu tệp lớn hoặc dữ liệu cần streaming, hãy cân nhắc BLOB hoặc lưu trữ đối tượng chuyên dụng; đừng mặc định VARBINARY phù hợp mọi kích thước.
+The Java field is `byte[]` and the JDBC representation is binary. For storing large files or data requiring streaming, consider `BLOB` or dedicated object storage; do not assume `VARBINARY` fits every payload size.
 
-## 7. So sánh với các cơ chế ánh xạ liên quan
+## 7. Comparison with Related Mapping Mechanisms
 
-| Cơ chế | Mục tiêu chính | Khi nào dùng |
+| Mechanism | Primary Goal | When to Use |
 | --- | --- | --- |
-| `@JdbcTypeCode(SqlTypes.X)` | Chọn một JDBC type bằng mã đăng ký | JSON, UUID, CHAR, ARRAY, binary… |
-| `@JdbcType(SomeJdbcType.class)` | Chỉ rõ lớp implementation `JdbcType` | Cần một JDBC type chuyên biệt |
-| `@JavaType(SomeJavaType.class)` | Chỉ rõ descriptor biểu diễn Java | Cần thay đổi semantics/behavior xử lý giá trị Java |
-| `@Type(SomeUserType.class)` | Dùng custom Hibernate type | Mapping đặc thù mà mapping thường chưa hỗ trợ |
-| `@Convert(converter = ...)` | Biến đổi domain Java value sang relational Java value | Value object cần chuyển đổi |
-| `@Column(columnDefinition = "...")` | Chỉ rõ khai báo cột khi tạo DDL | SQL column definition phụ thuộc DB |
-| `@Enumerated` | Chỉ cách lưu enum theo tên hoặc ordinal | Entity có enum |
-| `@Lob` | Mô tả large object trong JPA | BLOB/CLOB theo nhu cầu |
+| `@JdbcTypeCode(SqlTypes.X)` | Select a JDBC type by registered code | JSON, UUID, CHAR, ARRAY, binary… |
+| `@JdbcType(SomeJdbcType.class)` | Specify a `JdbcType` implementation class directly | Need a specialized custom JDBC type |
+| `@JavaType(SomeJavaType.class)` | Specify the Java representation descriptor | Need custom Java value comparison/mutability semantics |
+| `@Type(SomeUserType.class)` | Use a custom Hibernate type | Specialized mapping unsupported by standard mappings |
+| `@Convert(converter = ...)` | Transform domain Java value to relational Java value | Value objects needing conversion |
+| `@Column(columnDefinition = "...")` | Specify exact column declaration in generated DDL | DB-specific SQL column definition |
+| `@Enumerated` | Specify storing enum by name or ordinal | Entities with enums |
+| `@Lob` | Describe large objects in JPA | BLOB/CLOB as required |
 
-### 7.1. @JdbcTypeCode và @JdbcType
+### 7.1. @JdbcTypeCode vs. @JdbcType
 
-Với:
+With:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> settings;
 ~~~
 
-bạn nói: *hãy chọn JdbcType đã đăng ký cho mã JSON*. Ngược lại, `@JdbcType` cho phép tham chiếu trực tiếp tới một implementation `JdbcType` cụ thể.
+you instruct Hibernate: *pick the `JdbcType` registered for the JSON code*. By contrast, `@JdbcType` directly references a specific `JdbcType` implementation class.
 
-Thông thường, nếu chỉ muốn lưu JSON trong một database mà Hibernate hỗ trợ, hãy bắt đầu bằng `@JdbcTypeCode(SqlTypes.JSON)`, chưa cần xây custom `JdbcType`.
+Normally, if you simply want to store JSON in a Hibernate-supported database, start with `@JdbcTypeCode(SqlTypes.JSON)` before building a custom `JdbcType`.
 
-### 7.2. @JavaType giải quyết một phần khác
+### 7.2. @JavaType Solves a Different Part
 
-`JavaType` liên quan việc Hibernate hiểu và xử lý giá trị Java, chẳng hạn chuyển đổi, so sánh hay mutability. Nếu một custom domain value không có descriptor thích hợp hoặc quá trình so sánh/dirty checking không đúng, chỉ chọn JDBC type có thể chưa đủ.
+`JavaType` deals with how Hibernate understands and manipulates Java values, such as conversion, equality, and mutability. If a custom domain value lacks a suitable descriptor or comparison/dirty checking behaves improperly, selecting only the JDBC type may not be enough.
 
-### 7.3. AttributeConverter biến đổi giá trị domain
+### 7.3. AttributeConverter Transforms Domain Values
 
-Ví dụ value object:
+Value object example:
 
 ~~~java
 public record ProductCode(String value) {}
 ~~~
 
-Có thể dùng JPA `AttributeConverter<ProductCode, String>`:
+You can use a JPA `AttributeConverter<ProductCode, String>`:
 
 ~~~java
 import jakarta.persistence.AttributeConverter;
@@ -428,20 +428,20 @@ Entity:
 private ProductCode code;
 ~~~
 
-Ở đây `@Convert` quy định phép biến đổi từ `ProductCode` sang `String`. `@JdbcTypeCode` thì định hướng cách biểu diễn JDBC của giá trị quan hệ. Hai cơ chế có thể tương tác, nhưng không nên gắn đồng thời nhiều annotation tùy ý mà không xác định type mapping cuối cùng.
+Here `@Convert` defines the transformation from `ProductCode` to `String`. `@JdbcTypeCode` steers the JDBC representation of the relational value. The two mechanisms can interact, so avoid stacking multiple annotations arbitrarily without confirming the resulting type mapping.
 
-### 7.4. @Column(columnDefinition) chỉ định SQL DDL, không tự làm JSON serialization
+### 7.4. @Column(columnDefinition) Specifies SQL DDL, Not JSON Serialization
 
-Một cấu hình dễ gây nhầm:
+A common source of confusion:
 
 ~~~java
 @Column(columnDefinition = "jsonb")
 private Map<String, Object> attributes;
 ~~~
 
-`columnDefinition` giúp chỉ rõ SQL column declaration cho quá trình sinh DDL. Nó **không bảo đảm Hibernate biết serialize Map, chọn JdbcType JSON và bind tham số phù hợp**.
+`columnDefinition` dictates the SQL column declaration for DDL generation. It **does not ensure Hibernate knows how to serialize `Map`, select a JSON `JdbcType`, or bind parameters properly**.
 
-Với Hibernate 6, cách thể hiện rõ ý định mapping JSON thường là:
+In Hibernate 6, the clear way to express JSON mapping intent is typically:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.JSON)
@@ -449,31 +449,31 @@ Với Hibernate 6, cách thể hiện rõ ý định mapping JSON thường là:
 private Map<String, Object> attributes;
 ~~~
 
-Nếu migration database cần cột PostgreSQL `jsonb`, hãy tạo cột bằng migration thích hợp. Dùng `columnDefinition` khi cần, đồng thời biết rằng nó làm mapping phụ thuộc vào cú pháp database.
+If database migrations require a PostgreSQL `jsonb` column, create the column in the migration. Use `columnDefinition` when necessary, recognizing that it couples the mapping to database-specific syntax.
 
-### 7.5. Enum cần xác định semantics, không chỉ JDBC type
+### 7.5. Enums Require Semantics, Not Just a JDBC Type
 
-Ví dụ:
+Example:
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ~~~
 
-`@Enumerated(EnumType.STRING)` nói rằng enum được ánh xạ theo tên thay vì ordinal. Hibernate và dialect có thể tiếp tục chọn loại JDBC/SQL phù hợp, kể cả các kiểu enum riêng trong một số trường hợp.
+`@Enumerated(EnumType.STRING)` declares that the enum maps by constant name rather than ordinal. Hibernate and the dialect can then select an appropriate JDBC/SQL type, including native enum types in some cases.
 
-Việc tự gắn `@JdbcTypeCode(SqlTypes.VARCHAR)` **không thay thế ý nghĩa nghiệp vụ** của `@Enumerated`.
+Adding `@JdbcTypeCode(SqlTypes.VARCHAR)` alone **does not replace the semantic contract** of `@Enumerated`.
 
-## 8. Đặt @JdbcTypeCode đúng theo access strategy
+## 8. Placing @JdbcTypeCode According to Access Strategy
 
-Hibernate/JPA hỗ trợ FIELD access và PROPERTY access:
+Hibernate/JPA supports FIELD access and PROPERTY access:
 
-- **FIELD:** provider đọc/ghi trực tiếp field; annotation mapping thường nằm trên field.
-- **PROPERTY:** provider đọc/ghi bằng getter/setter; annotation mapping thường nằm trên getter.
+- **FIELD:** the provider reads/writes fields directly; mapping annotations normally go on fields.
+- **PROPERTY:** the provider reads/writes via getters/setters; mapping annotations normally go on getters.
 
-Vị trí `@Id` hoặc `@EmbeddedId` thường quyết định access mặc định, trừ khi có `@Access` rõ ràng.
+Where `@Id` or `@EmbeddedId` is placed usually determines default access unless `@Access` is specified explicitly.
 
-### 8.1. Field access
+### 8.1. Field Access
 
 ~~~java
 @Entity
@@ -487,9 +487,9 @@ public class UserPreferences {
 }
 ~~~
 
-`@Id` trên field nên `@JdbcTypeCode` cũng được gắn với field cần ánh xạ.
+Since `@Id` is on the field, `@JdbcTypeCode` is also placed on the mapped field.
 
-### 8.2. Property access
+### 8.2. Property Access
 
 ~~~java
 @Entity
@@ -518,39 +518,39 @@ public class UserPreferences {
 }
 ~~~
 
-Khi `@Id` trên getter, nên đặt `@JdbcTypeCode` trên getter tương ứng. Nếu trộn annotation field/getter mà không hiểu access strategy, Hibernate có thể không áp dụng override như mong muốn.
+When `@Id` is on the getter, place `@JdbcTypeCode` on the corresponding getter. Mixing field and getter annotations without understanding access strategy can cause Hibernate to ignore overrides.
 
-## 9. Dialect và SQL type thực tế
+## 9. Dialect and Physical SQL Types
 
-Cùng một `SqlTypes` code có thể ứng với nhiều kiểu SQL vật lý khác nhau.
+The same `SqlTypes` code can correspond to different physical SQL types.
 
-| Ý định | Java type | JDBC code thường dùng | SQL column type có thể gặp |
+| Intent | Java Type | Typical JDBC Code | Possible SQL Column Type |
 | --- | --- | --- | --- |
-| Chuỗi thông thường | `String` | `SqlTypes.VARCHAR` | `varchar(n)` hoặc kiểu tương đương |
-| Chuỗi dài | `String` | `SqlTypes.LONGVARCHAR` | `text` hoặc kiểu chuỗi dài |
-| UUID native | `UUID` | `SqlTypes.UUID` | PostgreSQL `uuid` hoặc biểu diễn khác |
-| UUID ký tự | `UUID` | `SqlTypes.CHAR` | `char(36)` hoặc kiểu tương thích |
-| JSON | `Map` hoặc POJO phù hợp | `SqlTypes.JSON` | PostgreSQL `jsonb`, kiểu JSON khác |
-| SQL mảng | `String[]` | `SqlTypes.ARRAY` | ARRAY nếu DB và driver hỗ trợ |
-| Binary | `byte[]` | `SqlTypes.VARBINARY` | `varbinary`, `bytea` hoặc tương đương |
+| Regular string | `String` | `SqlTypes.VARCHAR` | `varchar(n)` or equivalent |
+| Long string | `String` | `SqlTypes.LONGVARCHAR` | `text` or long string type |
+| Native UUID | `UUID` | `SqlTypes.UUID` | PostgreSQL `uuid` or other representation |
+| Character UUID | `UUID` | `SqlTypes.CHAR` | `char(36)` or compatible type |
+| JSON | `Map` or suitable POJO | `SqlTypes.JSON` | PostgreSQL `jsonb`, other JSON types |
+| SQL array | `String[]` | `SqlTypes.ARRAY` | `ARRAY` if supported by DB and driver |
+| Binary | `byte[]` | `SqlTypes.VARBINARY` | `varbinary`, `bytea`, or equivalent |
 
-Cột cuối là ví dụ minh họa, **không phải cam kết DDL chính xác trên mọi hệ quản trị**.
+The last column is illustrative, **not a guarantee of exact DDL across every DBMS**.
 
-### 9.1. Kiểu cột đang tồn tại vẫn có ý nghĩa quyết định
+### 9.1. Existing Column Types Remain Decisive
 
-Nếu database đã có cột `VARCHAR` nhưng Hibernate định bind giá trị như JSON native, câu SQL có thể lỗi kiểu. Ngược lại, nếu database có cột `jsonb` nhưng Hibernate chỉ bind như chuỗi thông thường, driver/database cũng có thể từ chối hoặc cần cast.
+If the database has a `VARCHAR` column while Hibernate tries to bind values as native JSON, SQL execution can fail with a type mismatch. Conversely, if the database has a `jsonb` column while Hibernate binds parameters as ordinary strings, the driver/database may reject them or require an explicit cast.
 
-Vì vậy hãy xác nhận cùng lúc:
+Therefore, verify simultaneously:
 
-1. Java field type và annotation.
-2. JDBC type được Hibernate sử dụng.
-3. SQL column type đang có.
-4. Dialect và JDBC driver thực tế.
-5. Kiểu dữ liệu lịch sử trong bảng.
+1. Java field type and annotations.
+2. JDBC type selected by Hibernate.
+3. Existing SQL column type.
+4. Actual dialect and JDBC driver.
+5. Historical data stored in the table.
 
-### 9.2. Migration và validation
+### 9.2. Migrations and Validation
 
-Trong dự án dùng migration, schema cần được thay đổi độc lập với entity. Với Spring Boot, có thể bật kiểm tra:
+In migration-managed projects, schemas change independently of entities. In Spring Boot, you can enable validation:
 
 ~~~yaml
 spring:
@@ -559,13 +559,13 @@ spring:
       ddl-auto: validate
 ~~~
 
-`validate` đối chiếu mapping với schema theo khả năng của Hibernate/dialect/driver; nó không tạo hoặc thay đổi cột. Đổi từ VARCHAR sang JSON cần migration dữ liệu tương thích, không chỉ sửa annotation Java.
+`validate` compares mappings against the schema within Hibernate/dialect/driver capabilities; it neither creates nor alters columns. Moving from `VARCHAR` to JSON requires a compatible data migration, not merely editing Java annotations.
 
-Việc validate thành công cũng không tự chứng minh dữ liệu cũ đáp ứng mọi quy tắc nghiệp vụ hoặc các câu query đều hoạt động như mong muốn.
+Successful validation also does not prove legacy data satisfies all business rules or that every query works as expected.
 
-## 10. Cấu hình ứng dụng Spring Boot dùng JSON mapping
+## 10. Configuring a Spring Boot Application with JSON Mapping
 
-Ví dụ dependencies Gradle trong dự án dùng Hibernate 6 qua Spring Boot phiên bản tương thích:
+Example Gradle dependencies in a project using Hibernate 6 via a compatible Spring Boot version:
 
 ~~~groovy
 dependencies {
@@ -575,7 +575,7 @@ dependencies {
 }
 ~~~
 
-Trong dự án dùng dependency management đúng cách, phiên bản thư viện được quản lý đồng bộ. Ví dụ cấu hình kết nối:
+In projects using proper dependency management, library versions are aligned automatically. Example connection configuration:
 
 ~~~yaml
 spring:
@@ -588,9 +588,9 @@ spring:
       ddl-auto: validate
 ~~~
 
-Thông tin này chỉ minh họa môi trường phát triển. Mật khẩu thực tế nên được quản lý qua secret của hạ tầng, không commit trực tiếp vào mã nguồn.
+These details illustrate a development setup. Real passwords should be managed via infrastructure secrets rather than committed directly into source code.
 
-Ví dụ repository và service dùng lại entity `DocumentRecord` ở phần trước:
+Example repository and service reusing the `DocumentRecord` entity shown earlier:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -625,25 +625,25 @@ public class DocumentService {
 }
 ~~~
 
-Business code không phải tự tạo JSON string. Khi persistence mapping, JSON mapper, dialect và cột SQL tương thích, Hibernate xử lý chuyển đổi qua JDBC. Ví dụ vẫn cần schema, transaction và dependency thực tế được cấu hình đầy đủ.
+Business code never constructs raw JSON strings manually. When persistence mappings, JSON mapper, dialect, and SQL columns align, Hibernate handles conversion across JDBC. The example still requires the actual schema, transactions, and dependencies to be properly configured.
 
-## 11. Cách chẩn đoán lỗi JDBC type mapping
+## 11. Diagnosing JDBC Type Mapping Errors
 
-Lỗi có thể phát sinh ở một trong nhiều tầng:
+Errors can arise at any of several layers:
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Hibernate không biết map một Java class | JavaType, converter, custom type hoặc annotation cần thiết |
-| Không serialize được object sang JSON | JSON library, kiểu object, cấu trúc dữ liệu, JSON mapper |
-| Insert/update bị database từ chối kiểu | JdbcType binding, SQL column type, dialect, driver |
-| Load entity thất bại khi đọc giá trị | JDBC extraction, dữ liệu cũ không đúng định dạng, conversion |
-| Không nhận ra thay đổi Map/POJO | Dirty checking, mutability, cách cập nhật giá trị |
-| Hệ thống chạy trên DB khác thì lỗi | Cú pháp SQL, type support và dialect portability |
-| Hibernate validate báo mismatch | Schema vật lý khác mapping entity hoặc metadata driver |
+| Hibernate does not know how to map a Java class | `JavaType`, converter, custom type, or required annotation |
+| Object fails to serialize to JSON | JSON library, object type, structure, JSON mapper |
+| Insert/update rejected by database for type mismatch | `JdbcType` binding, SQL column type, dialect, driver |
+| Entity load fails reading values | JDBC extraction, malformed legacy data, conversion |
+| Map/POJO mutations are not detected | Dirty checking, mutability, update pattern |
+| Works on one DB, fails on another | SQL syntax, type support, dialect portability |
+| Hibernate validate reports mismatch | Physical schema differs from entity mapping or driver metadata |
 
-### 11.1. Quan sát SQL và binding
+### 11.1. Inspecting SQL and Parameter Binding
 
-Trong Hibernate 6, log cấu hình minh họa với Spring Boot:
+In Hibernate 6, illustrative logging config with Spring Boot:
 
 ~~~yaml
 logging:
@@ -652,90 +652,90 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-`org.hibernate.SQL` có thể hiển thị SQL, còn logger bind có thể cung cấp thông tin về JDBC parameter binding. Chỉ bật logging chi tiết khi cần, trong môi trường phù hợp, vì tham số bind có thể chứa dữ liệu nhạy cảm.
+`org.hibernate.SQL` displays generated SQL, while the bind logger exposes JDBC parameter binding details. Enable verbose binding logs only when needed in appropriate environments, as bound parameters can contain sensitive data.
 
-Các bước xác định nguồn lỗi:
+Steps to isolate the root cause:
 
-1. Xác minh annotation nằm đúng vị trí FIELD/PROPERTY.
-2. Kiểm tra phiên bản Hibernate và dialect đang chạy.
-3. Quan sát kiểu cột thực tế trong database.
-4. Xác nhận driver và thư viện chuyển đổi JSON hoặc các loại dữ liệu đặc biệt đã có.
-5. Xác định lỗi xảy ra khi serialize, bind, SQL execute hay extract.
-6. Đọc lại entity trong persistence context mới để phân biệt dữ liệu trong RAM với giá trị được lưu.
+1. Verify the annotation sits on the proper FIELD/PROPERTY target.
+2. Check the running Hibernate version and dialect.
+3. Inspect the physical column type in the database.
+4. Confirm the driver and JSON/special-type converter libraries are present.
+5. Determine whether failure occurs at serialization, binding, SQL execution, or extraction.
+6. Reload the entity in a fresh persistence context to separate in-memory state from persisted values.
 
-### 11.2. Null và dữ liệu đặc biệt
+### 11.2. Nulls and Special Data Cases
 
-Với các kiểu JSON/ARRAY/binary, cần phân biệt:
+With JSON/ARRAY/binary types, distinguish:
 
-- SQL `NULL` và nội dung JSON có giá trị `null`.
-- JSON object rỗng `{}` và giá trị không tồn tại.
-- SQL ARRAY rỗng và SQL `NULL`.
-- Chuỗi UUID hợp lệ và dữ liệu cũ sai định dạng.
-- Chuỗi dài hoặc binary vượt khả năng cột.
+- SQL `NULL` vs. JSON content containing literal `null`.
+- Empty JSON object `{}` vs. absent value.
+- Empty SQL `ARRAY` vs. SQL `NULL`.
+- Valid UUID strings vs. malformed legacy data.
+- Long strings or binary payloads exceeding column capacity.
 
-`@JdbcTypeCode` giúp chỉ định cách biểu diễn, nhưng không thay thế validation và các quy tắc dữ liệu ở tầng nghiệp vụ/database.
+`@JdbcTypeCode` steers representation, yet does not replace validation or data rules at the business and database layers.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 | --- | --- |
-| “`@JdbcTypeCode` tự tạo kiểu cột giống hệt mã SqlTypes.” | Nó định hướng JDBC type; dialect/DDL/schema có vai trò riêng. |
-| “Chỉ `@Column(columnDefinition = "jsonb")` là đủ để lưu Map.” | DDL declaration không tự thiết lập JSON serialization/JDBC binding. |
-| “Có JSON mapping thì key JSON tự trở thành thuộc tính JPQL.” | JSON là một giá trị; query theo key phụ thuộc khả năng SQL/dialect. |
-| “Bất kỳ Java type nào cũng dùng được với mọi `SqlTypes`.” | Cần khả năng chuyển đổi giữa JavaType và JdbcType. |
-| “`SqlTypes.UUID` luôn tạo cột UUID native.” | Kiểu cột phụ thuộc database/dialect. |
-| “Sửa trực tiếp Map lồng nhau chắc chắn được dirty-check.” | Hành vi phụ thuộc mapping/mutability; cần thiết kế cập nhật có chủ đích. |
-| “`@JdbcTypeCode` là annotation JPA chuẩn.” | Đây là extension của Hibernate 6. |
-| “`@JdbcTypeCode` và `@Convert` giống nhau.” | Converter biến đổi domain value; JdbcType chọn cách bind/extract JDBC. |
-| “Đổi annotation đồng nghĩa database đã migration.” | Schema và dữ liệu lịch sử phải được migration riêng. |
-| “Cột JSON có quan hệ ORM giống `@OneToMany`.” | JSON không tự tạo foreign key, cascade hay entity identity cho phần tử. |
+| "`@JdbcTypeCode` creates a column whose type matches the `SqlTypes` name." | It steers the JDBC type; dialect/DDL/schema play separate roles. |
+| "`@Column(columnDefinition = "jsonb")` alone is enough to persist a Map." | A DDL declaration does not set up JSON serialization or JDBC binding. |
+| "With JSON mapping, JSON keys become JPQL properties." | JSON is a single value; querying keys depends on SQL/dialect support. |
+| "Any Java type works with any `SqlTypes` code." | Compatibility between `JavaType` and `JdbcType` is required. |
+| "`SqlTypes.UUID` always creates a native UUID column." | Physical column type depends on database/dialect. |
+| "Mutating a nested Map directly is guaranteed to dirty-check." | Behavior depends on mapping/mutability; design updates intentionally. |
+| "`@JdbcTypeCode` is a standard JPA annotation." | It is a Hibernate 6 extension. |
+| "`@JdbcTypeCode` and `@Convert` are the same." | Converters transform domain values; `JdbcType` selects JDBC binding/extraction. |
+| "Changing an annotation migrates the database." | Schema and historical data must be migrated separately. |
+| "A JSON column has ORM relationships like `@OneToMany`." | JSON does not create foreign keys, cascades, or entity identities for elements. |
 
-## 13. Quy trình lựa chọn cách biểu diễn JDBC
+## 13. Workflow for Choosing a JDBC Representation
 
-Khi gặp một field cần mapping, hãy đi theo thứ tự:
+When mapping a field, proceed in order:
 
-1. **Xác định kiểu Java theo nghiệp vụ.** Giá trị cần là `UUID`, `Map`, `String` hay value object?
-2. **Xác định schema đang có hoặc định thiết kế.** Cột SQL cần là JSON, CHAR, UUID native, ARRAY, v.v.?
-3. **Thử mapping mặc định trước.** Nếu Hibernate đã bind/extract đúng và schema tương thích, không cần override.
-4. **Chỉ định JDBC representation khi cần.** Dùng `@JdbcTypeCode(SqlTypes.X)` cho trường hợp có mã kiểu phù hợp.
-5. **Xác định có cần conversion riêng.** Nếu giá trị domain phải chuyển sang relational Java type khác, cân nhắc `AttributeConverter` hoặc custom type.
-6. **Xác định ràng buộc dialect/driver.** Đặc biệt với JSON, ARRAY và UUID native.
-7. **Thiết kế migration dữ liệu.** Đảm bảo dữ liệu cũ phù hợp trước khi đổi mapping.
-8. **Xét mutable value và concurrency.** Với JSON/array, xác định cách cập nhật và phát hiện thay đổi.
-9. **Xem xét portability.** Nếu chạy trên nhiều database, tránh phụ thuộc cú pháp kiểu SQL riêng khi không cần thiết.
+1. **Identify the Java type from business semantics.** Should the value be `UUID`, `Map`, `String`, or a value object?
+2. **Inspect the existing or planned schema.** Should the SQL column be JSON, `CHAR`, native `UUID`, `ARRAY`, etc.?
+3. **Try default mapping first.** If Hibernate already binds/extracts correctly and matches the schema, no override is needed.
+4. **Specify JDBC representation when needed.** Use `@JdbcTypeCode(SqlTypes.X)` when an appropriate code exists.
+5. **Determine whether custom conversion is needed.** If a domain value must convert to a different relational Java type, consider `AttributeConverter` or a custom type.
+6. **Check dialect/driver constraints.** Especially for JSON, `ARRAY`, and native `UUID`.
+7. **Plan data migrations.** Ensure legacy data fits before switching mappings.
+8. **Address mutable values and concurrency.** For JSON/arrays, define update and dirty-checking behavior.
+9. **Evaluate portability.** If supporting multiple databases, avoid unnecessary reliance on vendor-specific SQL type syntax.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-### Bài tập 1: Phân biệt tầng kiểu
+### Exercise 1: Distinguishing Type Layers
 
-Cho mapping:
+Given the mapping:
 
 ~~~java
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> preferences;
 ~~~
 
-Hãy xác định Java type, JdbcType code, vai trò của dialect và vì sao `@Column(columnDefinition = "jsonb")` không tự thay thế annotation trên.
+Identify the Java type, the `JdbcType` code, the dialect's role, and why `@Column(columnDefinition = "jsonb")` alone cannot replace this annotation.
 
-### Bài tập 2: UUID với schema cũ
+### Exercise 2: UUID with a Legacy Schema
 
-Database có cột `external_id CHAR(36)`, nhưng code nghiệp vụ muốn dùng `UUID`. Hãy đề xuất mapping và nêu những rủi ro cần xử lý nếu dữ liệu cũ có giá trị UUID không hợp lệ.
+A database has an `external_id CHAR(36)` column, while business code wants to use `UUID`. Propose a mapping and list the risks to address if historical rows contain invalid UUID strings.
 
-### Bài tập 3: ARRAY hay bảng quan hệ?
+### Exercise 3: ARRAY vs. Relational Table?
 
-Một hệ thống quản lý bài viết có danh sách tag. Khi nào có thể lưu bằng `String[]` và `SqlTypes.ARRAY`? Khi nào nên tách bảng `tags` cùng bảng liên kết?
+An article management system has a list of tags. When is storing `String[]` with `SqlTypes.ARRAY` appropriate? When should you separate a `tags` table and join table?
 
-### Bài tập 4: JSON insert thất bại
+### Exercise 4: JSON Insert Fails
 
-Một entity đã khai báo `@JdbcTypeCode(SqlTypes.JSON)` nhưng khi insert xuất hiện lỗi database từ chối kiểu dữ liệu. Hãy liệt kê các tầng cần kiểm tra, từ kiểu Java đến JDBC binding và SQL column type.
+An entity declares `@JdbcTypeCode(SqlTypes.JSON)`, yet inserts fail with the database rejecting the data type. List the layers to check, from Java type down to JDBC binding and SQL column type.
 
-### Gợi ý
+### Hints
 
-- **Bài 1:** Java là `Map`; JDBC code là JSON; dialect và schema quyết định kiểu cột. `columnDefinition` chủ yếu phục vụ DDL.
-- **Bài 2:** Có thể cân nhắc `@JdbcTypeCode(SqlTypes.CHAR)` trên `UUID`, xác minh driver/chuyển đổi và chuẩn hóa dữ liệu cũ.
-- **Bài 3:** ARRAY có thể phù hợp tập giá trị nhỏ gắn chặt với một record; bảng quan hệ thích hợp khi tag có identity và quan hệ riêng.
-- **Bài 4:** Kiểm tra JSON mapper/classpath, Java value, Hibernate type mapping, dialect, JDBC driver, dữ liệu và loại cột SQL thực tế.
+- **Exercise 1:** Java type is `Map`; JDBC code is JSON; dialect and schema determine column type. `columnDefinition` mainly affects DDL.
+- **Exercise 2:** Consider `@JdbcTypeCode(SqlTypes.CHAR)` on `UUID`, verify driver/conversion behavior, and sanitize legacy rows.
+- **Exercise 3:** `ARRAY` can fit small value sets tightly bound to a single record; a relational table fits when tags have independent identities and relationships.
+- **Exercise 4:** Inspect JSON mapper/classpath, Java value, Hibernate type mapping, dialect, JDBC driver, data, and actual SQL column type.
 
 ---
 
-**Ghi nhớ:** `@JdbcTypeCode` trong Hibernate 6 cho phép **chỉ định cách biểu diễn JDBC** thông qua mã `SqlTypes`. Chọn một mã JDBC đúng là bước quan trọng, nhưng tính đúng đắn còn phụ thuộc JavaType, converter/serializer, dialect, JDBC driver, schema và dữ liệu đã lưu.
+**Takeaway:** `@JdbcTypeCode` in Hibernate 6 lets you **explicitly specify the JDBC representation** via `SqlTypes` codes. Picking the right JDBC code is an important step, while correctness also depends on `JavaType`, converters/serializers, dialect, JDBC driver, schema, and persisted data.

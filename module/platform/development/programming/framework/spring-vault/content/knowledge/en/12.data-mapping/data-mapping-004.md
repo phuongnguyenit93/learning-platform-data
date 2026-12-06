@@ -1,28 +1,28 @@
-# Quy ước tên thuộc tính và cấu hình bộ chuyển đổi JSON
+# Property Naming Conventions and JSON Converter Configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Vault, một secret đọc từ HashiCorp Vault thường đi qua JSON trước khi trở thành đối tượng Java. JSON có thể sử dụng các tên như `api_key` hoặc `retry-policy`, trong khi mã Java quen dùng `apiKey` và `retryPolicy`. Nếu không thống nhất quy ước hoặc cấu hình ánh xạ đúng cách, trường dữ liệu có thể thành `null`, bị bỏ qua hoặc làm bước chuyển đổi thất bại. Với API key, mật khẩu hoặc cấu hình bảo mật, các sai lệch như vậy cần được phát hiện rõ ràng.
+In Spring Vault, a secret read from HashiCorp Vault usually passes through JSON before becoming a Java object. JSON may use names like `api_key` or `retry-policy`, whereas Java code conventionally uses `apiKey` and `retryPolicy`. Without an agreed naming convention or proper mapping configuration, fields can end up `null`, be silently ignored, or fail conversion. For API keys, passwords, and security configuration, such mismatches must be caught explicitly.
 
-Đây là bài thuộc chương **Ánh xạ dữ liệu** của module **SPRING_VAULT**. Sau khi học, bạn có thể:
+This lesson belongs to the **Data Mapping** chapter of the **SPRING_VAULT** module. After completing it, you will be able to:
 
-1. Phân biệt tên trường JSON, tên thuộc tính Java, path secret và metadata của Vault.
-2. Chọn quy ước tên ổn định cho KV secrets và ánh xạ chính xác khi Java và JSON sử dụng phong cách khác nhau.
-3. Dùng Jackson `@JsonProperty`, `@JsonAlias` hoặc `@JsonNaming` cho DTO, biết khi nào chúng tác động đến đọc và ghi.
-4. Hiểu phạm vi của `ObjectMapper`, bộ chuyển đổi HTTP của Spring Vault và `VaultConverter` trong Vault Repository.
-5. Kiểm tra cả tên thuộc tính, kiểu dữ liệu, giá trị thiếu hoặc null, nested object và collection khi đọc KV v2.
-6. Thiết kế kiểm thử và quy trình thay đổi schema mà không làm lộ secrets hoặc mất dữ liệu không chủ ý.
+1. Distinguish JSON field names, Java property names, secret paths, and Vault metadata.
+2. Choose a stable naming convention for KV secrets and map accurately when Java and JSON use different casing styles.
+3. Use Jackson `@JsonProperty`, `@JsonAlias`, or `@JsonNaming` on DTOs and understand when they affect reading and writing.
+4. Understand the scope of `ObjectMapper`, Spring Vault HTTP converters, and `VaultConverter` in Vault Repositories.
+5. Validate property names, data types, missing or null values, nested objects, and collections when reading KV v2 secrets.
+6. Design tests and schema-change workflows without leaking secrets or accidentally losing data.
 
-> **Bối cảnh:** Ứng dụng Java được giả định đã có `VaultOperations`/`VaultTemplate` được cấu hình, xác thực theo workload và Vault policy cho phép đọc path cần thiết. Các nội dung về token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp vẫn là một phần của quá trình học Spring Vault; ở bài này chúng chỉ được nhắc đến khi ảnh hưởng đến việc đọc và ánh xạ JSON.
+> **Context:** The Java application is assumed to have a configured `VaultOperations`/`VaultTemplate`, workload-appropriate authentication, and a Vault policy permitting reads on the required paths. Topics such as tokens/leases, Transit encryption, PKI, error handling, observability, and integration testing remain part of learning Spring Vault; in this lesson, they are mentioned only where they affect JSON reading and mapping.
 
-## 1. Có ba loại tên khác nhau: path Vault, key JSON, property Java
+## 1. Three Distinct Names: Vault Path, JSON Key, and Java Property
 
-Giả sử KV v2 được mount ở `secret` và secret ứng dụng lưu ở đường dẫn logic `payment/gateway`. Phần dữ liệu nghiệp vụ có dạng:
+Suppose KV v2 is mounted at `secret` and the application's secret is stored at the logical path `payment/gateway`. Its business payload looks like this:
 
 ```json
 {
   "client_id": "checkout-service",
-  "api_key": "<gia-tri-bi-mat>",
+  "api_key": "<secret-value>",
   "connect_timeout_seconds": 15,
   "enabled": true,
   "retry_policy": {
@@ -33,17 +33,17 @@ Giả sử KV v2 được mount ở `secret` và secret ứng dụng lưu ở đ
 }
 ```
 
-Tên của ba thành phần có ý nghĩa riêng:
+Each naming layer has its own meaning:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| KV mount | `secret` | Vị trí gắn secrets engine trong Vault |
-| Path logic của secret | `payment/gateway` | Định danh bản ghi secret tương đối với mount |
-| Key JSON | `connect_timeout_seconds` | Thuộc tính trong dữ liệu nghiệp vụ |
-| Thuộc tính Java | `connectTimeoutSeconds` | Tên thành viên của DTO trong Java |
-| Metadata phiên bản KV v2 | `metadata.version` | Phiên bản lưu trữ của secret; không phải một key nghiệp vụ tương ứng |
+| KV mount | `secret` | Where the secrets engine is mounted in Vault |
+| Secret logical path | `payment/gateway` | Identifies the secret record relative to the mount |
+| JSON key | `connect_timeout_seconds` | Attribute in the business payload |
+| Java property | `connectTimeoutSeconds` | Member name in the Java DTO |
+| KV v2 version metadata | `metadata.version` | Storage revision of the secret; not a business key |
 
-Với API KV v2 mức cao của Spring Vault:
+With Spring Vault's high-level KV v2 API:
 
 ```java
 VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
@@ -53,23 +53,23 @@ VaultResponseSupport<GatewaySecretDto> response =
         kv.get("payment/gateway", GatewaySecretDto.class);
 ```
 
-Spring Vault sẽ sử dụng mount và path tương ứng với engine. **Quy tắc đổi `snake_case` thành `camelCase` chỉ liên quan đến tên trường trong dữ liệu JSON và thuộc tính DTO; nó không tự đổi `payment/gateway`, không đổi tên mount và không sửa policy Vault.**
+Spring Vault applies the mount and path conventions for the engine. **Converting `snake_case` to `camelCase` applies only to JSON field names and DTO properties; it does not alter `payment/gateway`, change the mount name, or modify Vault policies.**
 
-Nếu gọi endpoint KV v2 trực tiếp bằng `vaultOperations.read("secret/data/payment/gateway")`, phản hồi JSON có thể lồng theo `data.data`; khi dùng `opsForKeyValue("secret", KV_2).get(...)`, Spring Vault xử lý lớp bao của KV v2 và hướng đến dữ liệu nghiệp vụ.
+If you call the KV v2 endpoint directly with `vaultOperations.read("secret/data/payment/gateway")`, the JSON response wraps data inside `data.data`; when using `opsForKeyValue("secret", KV_2).get(...)`, Spring Vault handles the KV v2 wrapper and targets the business data directly.
 
-## 2. Các quy ước đặt tên thường gặp
+## 2. Common Naming Conventions
 
-| Phong cách | Ví dụ | Bối cảnh thường gặp |
+| Style | Example | Typical Context |
 |---|---|---|
-| `camelCase` | `connectTimeoutSeconds` | Tên field, getter và setter trong Java |
-| `snake_case` | `connect_timeout_seconds` | Key trong một số JSON API, dữ liệu cấu hình |
-| `kebab-case` | `connect-timeout-seconds` | Key cấu hình hoặc API có dấu gạch nối; không phải identifier Java |
-| `PascalCase` | `ConnectTimeoutSeconds` | Tên lớp hoặc schema riêng; không nên suy từ `camelCase` |
-| `SCREAMING_SNAKE_CASE` | `CONNECT_TIMEOUT_SECONDS` | Tên hằng hoặc biến môi trường; khi xuất hiện trong JSON cần quy ước rõ |
-| Tên có dấu chấm | `database.url` | **Một key literal** trong JSON object, trừ khi API quy định cú pháp path |
-| Object lồng nhau | `"database": {"url": "..."}` | Hai cấp JSON, khác hoàn toàn với key `"database.url"` |
+| `camelCase` | `connectTimeoutSeconds` | Java field, getter, and setter names |
+| `snake_case` | `connect_timeout_seconds` | Keys in some JSON APIs and configuration payloads |
+| `kebab-case` | `connect-timeout-seconds` | Hyphenated configuration or API keys; not a valid Java identifier |
+| `PascalCase` | `ConnectTimeoutSeconds` | Class names or specialized schemas; do not infer from `camelCase` |
+| `SCREAMING_SNAKE_CASE` | `CONNECT_TIMEOUT_SECONDS` | Constants or environment variables; needs explicit convention if used in JSON |
+| Dotted name | `database.url` | **A single literal key** inside a JSON object, unless an API defines path syntax |
+| Nested object | `"database": {"url": "..."}` | Two JSON nesting levels, completely different from the key `"database.url"` |
 
-Ví dụ hai JSON sau không tương đương:
+For example, these two JSON documents are not equivalent:
 
 ```json
 {
@@ -85,33 +85,33 @@ Ví dụ hai JSON sau không tương đương:
 }
 ```
 
-Trường hợp đầu là một key literal tên `database.url`; trường hợp sau là object `database` chứa thuộc tính `url`. Một naming strategy thông thường không biến tự động cả hai cấu trúc thành cùng một DTO. Muốn thay đổi độ sâu của object phải viết DTO/mapper phù hợp.
+The first is a single literal key named `database.url`; the second is a `database` object containing a `url` property. A standard naming strategy will not automatically map both structures into the same DTO. Changing object depth requires a matching DTO or custom mapper.
 
-### 2.1. Quy ước phải đi cùng hợp đồng dữ liệu
+### 2.1. Conventions Must Accompany a Data Contract
 
-Một hợp đồng KV secret có thể quy định:
+A KV secret contract might specify:
 
-- Keys lưu trong Vault dùng `snake_case`, chữ thường, không chứa thông tin định danh bí mật trong tên.
-- DTO Java dùng `camelCase` theo quy ước Java.
-- Nested object được định nghĩa rõ trong schema và được ánh xạ bằng DTO lồng nhau.
-- Key của cấu hình quan trọng như `api_key` là bắt buộc; trường tùy chọn phải nêu rõ giá trị mặc định.
-- Thay tên key cần quy trình chuyển đổi có kiểm thử, thay vì đổi trực tiếp rồi giả định client sẽ tự tương thích.
+- Keys stored in Vault use lowercase `snake_case`, without embedding secret values in key names.
+- Java DTOs use `camelCase` following Java conventions.
+- Nested objects are explicitly defined in the schema and mapped via nested DTOs.
+- Critical configuration keys like `api_key` are required; optional fields specify clear defaults.
+- Renaming a key requires a tested migration procedure rather than editing it in place and assuming clients will adapt.
 
-**Không nên kết hợp nhiều kiểu đặt tên tùy hứng** trong một secret, ví dụ `api_key`, `connectionTimeout` và `retry-policy`, trừ khi có lý do và quy tắc ánh xạ tường minh.
+**Avoid mixing naming styles arbitrarily** within a single secret—such as `api_key`, `connectionTimeout`, and `retry-policy`—unless there is a deliberate reason and explicit mapping rule.
 
-## 3. Đọc JSON vào DTO: vì sao tên trường rất quan trọng?
+## 3. Reading JSON into a DTO: Why Field Names Matter
 
-Khi đọc dữ liệu chưa định kiểu, `VaultResponse.getData()` thường là `Map<String, Object>`. Trong `Map`, khóa giữ nguyên chuỗi từ dữ liệu nguồn:
+When reading untyped data, `VaultResponse.getData()` is typically a `Map<String, Object>`. Inside that `Map`, keys preserve the exact strings from the source payload:
 
 ```java
 Map<String, Object> data = response.getRequiredData();
-Object timeout = data.get("connect_timeout_seconds"); // Có giá trị khi key tồn tại.
-Object wrong = data.get("connectTimeoutSeconds");      // Có thể là null.
+Object timeout = data.get("connect_timeout_seconds"); // Has a value when the key exists.
+Object wrong = data.get("connectTimeoutSeconds");      // May be null.
 ```
 
-**Không có chuyện `Map.get()` tự áp dụng quy tắc Jackson**. Naming strategy tác động khi bộ ánh xạ chuyển dữ liệu sang DTO hoặc serialize DTO, không làm biến đổi tên key của `Map` đã nhận được.
+**`Map.get()` never applies Jackson naming rules automatically.** A naming strategy operates when the mapper converts payloads to DTOs or serializes DTOs; it does not rewrite keys inside a `Map` you already received.
 
-Với DTO:
+Given the DTO:
 
 ```java
 public class GatewaySecretDto {
@@ -122,17 +122,17 @@ public class GatewaySecretDto {
 }
 ```
 
-Nếu JSON dùng `api_key` nhưng converter chỉ nhận `apiKey`, thuộc tính `apiKey` có thể không được gán; kết quả chính xác còn tùy cách xử lý unknown fields và cấu hình của bộ chuyển đổi. Một số cấu hình ném lỗi khi gặp key không biết, số khác bỏ qua. **Không được cho rằng đọc thành DTO thành công nghĩa là mọi field bắt buộc đều được gán.**
+If JSON uses `api_key` while the converter only recognizes `apiKey`, the `apiKey` property may remain unassigned; exact behavior depends on unknown-field settings and converter configuration. Some configurations throw on unknown keys, while others silently ignore them. **Never assume that successfully reading into a DTO means every required field was populated.**
 
-Giải pháp gồm ba mức:
+There are three levels of solution:
 
-1. Đặt tên JSON trùng với property Java khi có thể kiểm soát schema.
-2. Chỉ định tên ngoài bằng annotation cho từng property hoặc cho toàn DTO.
-3. Cấu hình một naming strategy/converter nhất quán tại nơi client Vault thực sự deserialize JSON; sau đó vẫn kiểm tra dữ liệu nghiệp vụ.
+1. Match JSON key names to Java property names when you control the schema.
+2. Specify external names via annotations on individual properties or on the entire DTO.
+3. Configure a consistent naming strategy/converter where the Vault client actually deserializes JSON, and still validate business data afterward.
 
-## 4. Cách 1 — Ánh xạ từng trường bằng `@JsonProperty`
+## 4. Approach 1 — Mapping Individual Fields with `@JsonProperty`
 
-Khi một schema đã tồn tại hoặc chứa các tên khác quy ước chung, annotation `@JsonProperty` của Jackson 2.x cho phép chỉ định **tên JSON chính xác**. Ví dụ DTO dạng JavaBean:
+When a schema already exists or includes exceptions to the general convention, Jackson 2.x's `@JsonProperty` annotation specifies the **exact JSON name**. Example JavaBean DTO:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -230,15 +230,15 @@ public class GatewaySecretDto {
 }
 ```
 
-Với bộ chuyển đổi Jackson 2.x có nhận diện annotation, `@JsonProperty("api_key")` ánh xạ giữa JSON `api_key` và thuộc tính Java `apiKey`. Quy tắc này áp dụng cho cả đọc và ghi JSON theo hành vi thông thường của Jackson; nó không tự thay đổi bản ghi đã lưu trong Vault.
+With an annotation-aware Jackson 2.x converter, `@JsonProperty("api_key")` maps between JSON `api_key` and the Java property `apiKey`. This rule applies to both reading and writing JSON under standard Jackson behavior; it does not modify existing records stored in Vault on its own.
 
-**Ưu điểm:** rõ ràng, hợp với schema có một số ngoại lệ hoặc tên key chứa dấu gạch nối. **Hạn chế:** nhiều annotation lặp lại nếu hầu hết tên key đều là `snake_case`. Vì vậy nên cân nhắc `@JsonNaming` ở mục tiếp theo.
+**Strengths:** explicit, well suited for schemas with occasional exceptions or hyphenated key names. **Limitation:** repetitive annotations when nearly every key is `snake_case`. In that case, consider `@JsonNaming` in the next section.
 
-> **Lưu ý về dữ liệu nhạy cảm:** Không dùng `dto.toString()`, serializer hoặc debugger dump trong log vì DTO có trường `apiKey`. Annotation ánh xạ tên không phải cơ chế che secrets.
+> **Sensitive data note:** Do not use `dto.toString()`, serializers, or debugger dumps in logs because the DTO contains `apiKey`. Name-mapping annotations are not a secret-masking mechanism.
 
-## 5. Cách 2 — Áp dụng `@JsonNaming` cho toàn bộ DTO
+## 5. Approach 2 — Applying `@JsonNaming` to the Entire DTO
 
-Nếu JSON dùng `snake_case` một cách nhất quán, có thể khai báo chiến lược cho class bằng `@JsonNaming` (Jackson 2.x):
+When JSON uses `snake_case` consistently, you can declare a class-level strategy with `@JsonNaming` (Jackson 2.x):
 
 ```java
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -254,7 +254,7 @@ public class GatewaySecret {
     public Retry retryPolicy;
     public List<String> allowedRegions;
 
-    // DTO dùng public field để rút gọn ví dụ; mã thực tế có thể dùng JavaBean.
+    // DTO uses public fields to keep the example brief; production code can use JavaBean style.
     public GatewaySecret() {
     }
 
@@ -266,39 +266,39 @@ public class GatewaySecret {
 }
 ```
 
-Với mapper áp dụng annotation, các cặp tên tương ứng là:
+With a mapper that honors the annotation, the resulting name pairs are:
 
-| Thuộc tính Java | Tên JSON |
+| Java Property | JSON Name |
 |---|---|
 | `clientId` | `client_id` |
 | `apiKey` | `api_key` |
 | `connectTimeoutSeconds` | `connect_timeout_seconds` |
 | `retryPolicy` | `retry_policy` |
-| `retryPolicy.maxAttempts` | `retry_policy.max_attempts` (*đường dẫn mô tả hai cấp*) |
+| `retryPolicy.maxAttempts` | `retry_policy.max_attempts` (*two-level descriptive path*) |
 | `allowedRegions` | `allowed_regions` |
 
-Ở hàng `retryPolicy.maxAttempts`, tên JSON thực là hai key lồng nhau: `retry_policy` và `max_attempts`. **Không** có một key literal tên `retry_policy.max_attempts` trong JSON ví dụ.
+In the `retryPolicy.maxAttempts` row, the actual JSON uses two nested keys: `retry_policy` and `max_attempts`. There is **no** single literal key named `retry_policy.max_attempts` in the example JSON.
 
-**Đừng quên class lồng nhau.** Annotation đặt trên `GatewaySecret` không đồng nghĩa chiến lược đó được tự động áp dụng cho mọi class bên trong; nếu dùng DTO lồng nhau như `Retry`, hãy khai báo cho class đó hoặc cấu hình naming strategy tại mapper được sử dụng.
+**Do not forget nested classes.** Placing the annotation on `GatewaySecret` does not automatically apply that strategy to every inner class; for nested DTOs like `Retry`, annotate the nested class as well or configure the naming strategy on the mapper itself.
 
-So với `@JsonProperty`:
+Comparing with `@JsonProperty`:
 
-- `@JsonNaming` phù hợp khi gần như mọi property đều có cùng quy tắc đổi tên.
-- `@JsonProperty` phù hợp cho các ngoại lệ như key `client-id`, `x509_certificate` hoặc tên legacy không thể suy từ quy tắc.
-- Có thể kết hợp cả hai để ngoại lệ được mô tả rõ; nên kiểm thử trường hợp annotation ghi đè naming strategy.
+- `@JsonNaming` works well when almost all properties follow the same renaming rule.
+- `@JsonProperty` works well for exceptions like `client-id`, `x509_certificate`, or legacy names that cannot be derived from a rule.
+- Both can be combined so exceptions are explicitly documented; test how annotations override the naming strategy.
 
-Ví dụ xử lý tên ngoại lệ:
+Example handling an exceptional key name:
 
 ```java
 @JsonProperty("client-id")
 private String clientId;
 ```
 
-Đây là key `client-id` có dấu gạch nối; `SNAKE_CASE` thông thường không tạo tên này từ `clientId`.
+Here `client-id` is hyphenated; standard `SNAKE_CASE` does not derive it from `clientId`.
 
-## 6. Cách 3 — `@JsonAlias` khi đổi tên schema
+## 6. Approach 3 — `@JsonAlias` During Schema Renames
 
-Một secret cũ lưu `timeout_seconds`. Phiên bản mới muốn chuẩn hóa thành `connect_timeout_seconds`. Trong thời gian chuyển tiếp, DTO có thể chấp nhận cả hai dạng khi **đọc**:
+Suppose a legacy secret stores `timeout_seconds`, and the new version standardizes on `connect_timeout_seconds`. During the transition period, a DTO can accept both forms when **reading**:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -322,11 +322,11 @@ public class TimeoutDto {
 }
 ```
 
-`@JsonAlias` nhận các tên thay thế khi **deserialize**; khi serialize DTO, Jackson sử dụng tên chính `connect_timeout_seconds` theo `@JsonProperty`. Alias không tự viết lại secret đang lưu và không giải quyết vòng đời migration.
+`@JsonAlias` accepts alternative names during **deserialization**; when serializing the DTO, Jackson uses the primary name `connect_timeout_seconds` specified by `@JsonProperty`. Aliases do not rewrite stored secrets and do not replace a migration lifecycle.
 
-Lưu ý quan trọng: nếu JSON chứa **cả** `timeout_seconds` và `connect_timeout_seconds`, không nên dựa vào thứ tự xử lý field để quyết định giá trị cuối cùng. Hãy đặt quy tắc chuyển đổi tường minh (chẳng hạn cấm xuất hiện đồng thời hoặc ưu tiên một trường và cảnh báo khi mâu thuẫn), rồi kiểm tra dữ liệu **trước** khi các alias bị gộp thành một property.
+Important note: if JSON contains **both** `timeout_seconds` and `connect_timeout_seconds`, do not rely on field processing order to decide the final value. Define an explicit transition rule (such as forbidding both at once or preferring one and warning on conflict), and validate the data **before** aliases merge into a single property.
 
-Ví dụ có thể kiểm tra sự xuất hiện của key ở mức `Map`:
+For example, checking key presence at the `Map` level:
 
 ```java
 boolean oldPresent = rawData.containsKey("timeout_seconds");
@@ -334,20 +334,20 @@ boolean newPresent = rawData.containsKey("connect_timeout_seconds");
 
 if (oldPresent && newPresent) {
     throw new IllegalArgumentException(
-            "Secret chứa đồng thời hai tên timeout không được phép");
+            "Secret must not contain both timeout names simultaneously");
 }
 ```
 
-Trong đoạn trên, `rawData` là map chứa **phần dữ liệu nghiệp vụ**, không phải `data` bao ngoài của endpoint KV v2. Chỉ cần cách kiểm tra này khi hợp đồng nghiệp vụ đòi phát hiện hai tên trùng nghĩa; nếu schema đã được cập nhật đồng loạt, sử dụng một tên chuẩn thường đơn giản hơn.
+In this snippet, `rawData` is the map containing the **business data**, not the outer `data` wrapper of the KV v2 endpoint. This check is only needed when your contract requires detecting conflicting synonymous keys; once the schema is updated everywhere, using a single canonical name is simpler.
 
-## 7. Cấu hình `ObjectMapper` và bộ chuyển đổi JSON
+## 7. Configuring `ObjectMapper` and JSON Converters
 
-Với Jackson, có hai vị trí thường gặp để đặt quy tắc:
+With Jackson, rules are commonly placed in two locations:
 
-1. **Tại DTO:** dùng `@JsonProperty`, `@JsonAlias` hoặc `@JsonNaming`. Quy tắc đi theo kiểu DTO và được mapper hỗ trợ annotation áp dụng.
-2. **Tại bộ chuyển đổi:** cấu hình `ObjectMapper` để mọi kiểu được xử lý bởi chính mapper đó dùng chung naming strategy, định dạng ngày giờ và cách xử lý trường lạ.
+1. **On the DTO:** using `@JsonProperty`, `@JsonAlias`, or `@JsonNaming`. Rules travel with the DTO type and are applied by annotation-aware mappers.
+2. **On the converter:** configuring an `ObjectMapper` so all types processed by that mapper share a naming strategy, date/time format, and unknown-property behavior.
 
-### 7.1. Ví dụ cấu hình Jackson 2.x một cách độc lập
+### 7.1. Example Standalone Jackson 2.x Configuration
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -360,31 +360,31 @@ vaultMapper.configure(
         DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
 ```
 
-Với mapper trên, class JavaBean có property `apiKey` sẽ tìm key `api_key`. Cài đặt `FAIL_ON_UNKNOWN_PROPERTIES` là **một lựa chọn hợp đồng**: khi bật, JSON có key lạ sẽ bị từ chối nếu không được xử lý bằng annotation hoặc cơ chế khác. Khi tắt, những key lạ có thể bị bỏ qua. Việc chọn strict hay tolerant phải dựa vào yêu cầu tương thích:
+With this mapper, a JavaBean property `apiKey` looks up the key `api_key`. Setting `FAIL_ON_UNKNOWN_PROPERTIES` is **a contract decision**: when enabled, JSON with unexpected keys is rejected unless handled by annotations or another mechanism. When disabled, unknown keys may be ignored. Choosing strict or tolerant mode depends on compatibility needs:
 
-| Tình huống | Strict (từ chối key không biết) | Tolerant (bỏ qua key mới) |
+| Scenario | Strict (reject unknown keys) | Tolerant (ignore new keys) |
 |---|---|---|
-| Secret chứa giá trị có tác động đến bảo mật | Giúp phát hiện lỗi chính tả hoặc key bị thêm sai | Có nguy cơ làm key quan trọng bị bỏ qua |
-| Nhiều phiên bản ứng dụng cùng đọc một secret | Có thể gây lỗi khi schema được mở rộng | Dễ hỗ trợ thêm trường tùy chọn |
-| Cần phát hiện migration dở dang | Dễ phát hiện dữ liệu lệch schema | Cần validator/giám sát bổ sung |
+| Secret contains security-sensitive fields | Helps catch typos or misconfigured keys | Risks silently ignoring an important key |
+| Multiple application versions share one secret | Can break when extending the schema | Easier to roll out optional fields |
+| Need to detect incomplete migrations | Quickly surfaces schema drift | Requires additional validators/monitoring |
 
-Không có lựa chọn nào thay thế validation của các field bắt buộc. Ví dụ, bật `FAIL_ON_UNKNOWN_PROPERTIES` không có nghĩa mapper tự ném lỗi nếu `api_key` vắng mặt trong JSON; DTO vẫn có thể chứa `null`.
+Neither setting replaces validation of required fields. For instance, enabling `FAIL_ON_UNKNOWN_PROPERTIES` does not cause the mapper to throw when `api_key` is missing from JSON; the DTO can still hold `null`.
 
-### 7.2. Chỉ cấu hình mapper riêng chưa đủ để đổi cách Spring Vault đọc
+### 7.2. Configuring a Standalone Mapper Is Not Enough to Change Spring Vault Reads
 
-Đây là chỗ dễ hiểu sai nhất:
+This is one of the easiest points to misunderstand:
 
 ```java
 ObjectMapper vaultMapper = new ObjectMapper();
 vaultMapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 
-// Việc tạo biến vaultMapper ở đây không tự làm
-// VaultTemplate hoặc VaultClient sử dụng chính instance này.
+// Creating the vaultMapper variable here does not automatically make
+// VaultTemplate or VaultClient use this instance.
 ```
 
-Spring Vault sử dụng hạ tầng HTTP/JSON tương ứng với phiên bản để thực hiện chuyển đổi. Trong những phiên bản dùng Spring Web `RestTemplate`, Jackson có thể được đưa vào bằng `MappingJackson2HttpMessageConverter`; các phiên bản mới hỗ trợ `RestClient`/`VaultClient` và có cơ chế cấu hình converter riêng. Spring Vault 4.1 còn hỗ trợ Jackson 3 khi phù hợp classpath, bên cạnh Jackson 2. Vì thế, API xây dựng client và package import có thể khác nhau giữa các dòng phiên bản.
+Spring Vault performs conversion using the HTTP/JSON infrastructure corresponding to its version. In versions built on Spring Web's `RestTemplate`, Jackson can be supplied via `MappingJackson2HttpMessageConverter`; newer versions support `RestClient`/`VaultClient` with their own converter configuration APIs. Spring Vault 4.1 also supports Jackson 3 when present on the classpath, alongside Jackson 2. Consequently, client builder APIs and package imports differ across version lines.
 
-Ví dụ **tạo một HTTP message converter cho Jackson 2.x**, chưa phải cấu hình hoàn chỉnh của Vault client:
+Example of **creating an HTTP message converter for Jackson 2.x**—not yet a complete Vault client setup:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -393,40 +393,40 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 MappingJackson2HttpMessageConverter jsonConverter =
         new MappingJackson2HttpMessageConverter(vaultMapper);
 
-// Cần gắn converter này vào HTTP client thực sự được VaultOperations dùng
-// theo API cấu hình của đúng phiên bản Spring Vault trong dự án.
+// Attach this converter to the HTTP client actually used by VaultOperations
+// using the configuration API for your project's Spring Vault version.
 ```
 
-Để cấu hình an toàn trong dự án thực tế:
+To configure this safely in a real project:
 
-1. Xác định **phiên bản Spring Vault, Spring Framework và Jackson** đang dùng.
-2. Xác định `VaultOperations`/`VaultTemplate` thực sự sử dụng HTTP client và message converter nào; nếu ứng dụng có nhiều client, đừng giả định mapper của MVC hoặc một bean `ObjectMapper` sẽ tự động được chia sẻ.
-3. Cấu hình đúng mapper/converter được client Vault sử dụng theo API chính thức của **phiên bản đó**.
-4. Chạy kiểm thử tích hợp trên `kv.get("payment/gateway", GatewaySecretDto.class)` với JSON snake_case và các field lồng nhau.
-5. Tránh thay naming strategy trên một mapper đã được các thread sử dụng; hãy cấu hình trước khi client bắt đầu xử lý yêu cầu.
+1. Identify the exact **Spring Vault, Spring Framework, and Jackson versions** in use.
+2. Identify which HTTP client and message converters `VaultOperations`/`VaultTemplate` actually uses; if your application has multiple clients, never assume the MVC mapper or a global `ObjectMapper` bean is automatically shared.
+3. Configure the mapper/converter used by the Vault client via the official API for **that version**.
+4. Run an integration test calling `kv.get("payment/gateway", GatewaySecretDto.class)` with `snake_case` JSON and nested fields.
+5. Avoid mutating the naming strategy on a mapper already shared across threads; configure it before the client starts handling requests.
 
-Nếu chỉ một loại DTO cần đọc `snake_case`, `@JsonNaming` tại class thường giúp phạm vi thay đổi rõ ràng hơn thay vì sửa converter dùng chung cho toàn ứng dụng.
+If only one DTO type needs `snake_case`, placing `@JsonNaming` on that class usually keeps the blast radius clearer than modifying an application-wide converter.
 
-### 7.3. DTO có annotation khác với `VaultConverter` của Vault Repository
+### 7.3. Annotated DTOs vs. Vault Repository `VaultConverter`
 
-Spring Vault có **hai cơ chế ánh xạ phục vụ các tầng khác nhau**:
+Spring Vault has **two mapping mechanisms serving different layers**:
 
-| Cơ chế | Nơi sử dụng | Cách tùy biến tiêu biểu |
+| Mechanism | Where Used | Typical Customization |
 |---|---|---|
-| Jackson/HTTP JSON mapping | Các lời gọi `VaultOperations`, `VaultKeyValueOperations` và một số API dạng phản hồi | Annotation Jackson; cấu hình mapper và HTTP converter được client thực tế dùng |
-| `VaultConverter`/`MappingVaultConverter` | Spring Vault Repository và mapping đối tượng sang `SecretDocument` | Quy tắc mapping của Repository, `VaultCustomConversions` và converter chuyên biệt |
+| Jackson/HTTP JSON mapping | `VaultOperations`, `VaultKeyValueOperations`, and response-based APIs | Jackson annotations; configuring the mapper and HTTP converter used by the actual client |
+| `VaultConverter`/`MappingVaultConverter` | Spring Vault Repositories and object-to-`SecretDocument` mapping | Repository mapping rules, `VaultCustomConversions`, and specialized converters |
 
-Không nên giả định rằng đăng ký `VaultCustomConversions` cho repository sẽ tự thay đổi việc ánh xạ của `kv.get(path, Dto.class)`. Ngược lại, đổi naming strategy của HTTP mapper không đồng nghĩa mọi repository entity sẽ tự đổi tên field.
+Do not assume that registering `VaultCustomConversions` for repositories will change `kv.get(path, Dto.class)` mapping. Conversely, changing the HTTP mapper's naming strategy does not automatically rename fields on repository entities.
 
-Theo tài liệu Spring Vault về repositories, `VaultConverter` có thể ánh xạ nested objects, collections và có cơ chế custom conversions riêng; một số trường hợp còn lưu metadata kiểu như `_class` để tái tạo entity. Đó là hợp đồng lưu trữ của repository, không nên lẫn với metadata phiên bản KV v2 hoặc DTO mà ứng dụng tự đọc qua KV API.
+According to Spring Vault's repository documentation, `VaultConverter` maps nested objects and collections and supports custom conversions; in some cases it also stores type metadata like `_class` to reconstruct entities. That belongs to the repository storage contract and should not be confused with KV v2 version metadata or DTOs read directly through the KV API.
 
-## 8. Bộ chuyển đổi giá trị khác với bộ chuyển đổi **tên**
+## 8. Value Converters vs. **Name** Converters
 
-Tên trường hợp lệ không đảm bảo **kiểu dữ liệu** hợp lệ. JSON không có các kiểu Java `Instant`, `Duration` hoặc enum được bảo đảm mặc định ở mọi bộ chuyển đổi.
+Valid field names do not guarantee valid **data types**. JSON has no built-in `Instant`, `Duration`, or enum types guaranteed across all converters.
 
-### 8.1. Date/time: thống nhất biểu diễn đầu vào
+### 8.1. Date/Time: Standardize Input Representation
 
-Giả sử JSON có:
+Suppose JSON contains:
 
 ```json
 {
@@ -435,13 +435,13 @@ Giả sử JSON có:
 }
 ```
 
-`rotated_at` là chuỗi JSON theo ISO-8601, còn `timeout_seconds` là JSON number. Có thể:
+`rotated_at` is an ISO-8601 JSON string, while `timeout_seconds` is a JSON number. You can:
 
-- Đọc `rotatedAt` vào `String` rồi dùng `Instant.parse(...)` tại ranh giới validation.
-- Hoặc ánh xạ thẳng sang `Instant` khi Jackson đã có module/hỗ trợ phù hợp, chẳng hạn `JavaTimeModule` trong Jackson 2.x.
-- Chuyển `timeoutSeconds` sang `Duration.ofSeconds(...)` sau khi đã kiểm tra số nguyên và phạm vi.
+- Read `rotatedAt` into a `String` and call `Instant.parse(...)` at the validation boundary.
+- Or map directly to `Instant` when Jackson has the appropriate module/support enabled, such as `JavaTimeModule` in Jackson 2.x.
+- Convert `timeoutSeconds` to `Duration.ofSeconds(...)` after validating integrality and bounds.
 
-Ví dụ cấu hình Jackson 2.x dùng thư viện `jackson-datatype-jsr310`:
+Example Jackson 2.x setup with `jackson-datatype-jsr310`:
 
 ```java
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -449,45 +449,45 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 vaultMapper.registerModule(new JavaTimeModule());
 ```
 
-Module này xử lý các kiểu thời gian theo cách Jackson 2.x hỗ trợ; **không** thay thế việc quyết định định dạng hợp đồng dữ liệu hoặc xử lý timezone ở tầng nghiệp vụ. Module chỉ có tác dụng nếu nó được đăng ký trên mapper thực sự dùng để giải mã.
+This module handles time types in the manner supported by Jackson 2.x; it does **not** replace defining a data contract format or handling time zones in business code. The module only takes effect if registered on the mapper actually performing deserialization.
 
-### 8.2. Boolean, enum và số
+### 8.2. Booleans, Enums, and Numbers
 
-| Giá trị trong JSON | Cạm bẫy | Nguyên tắc |
+| Value in JSON | Pitfall | Guideline |
 |---|---|---|
-| `true` và `"true"` | Boolean khác String; mapper có thể có chế độ ép kiểu | Nêu rõ schema cần Boolean thực, kiểm thử coercion của mapper |
-| `15` và `"15"` | Number khác String | Nếu không cho phép chuỗi số, cấu hình/validator phải từ chối |
-| `1.25` | Có thể thành floating-point với giới hạn độ chính xác | Dùng cơ chế/kiểu phù hợp khi cần độ chính xác thập phân |
-| `"PRIMARY"` | Enum có thể phụ thuộc chính tả và chữ hoa/thường | Định nghĩa rõ giá trị hợp lệ hoặc converter có chủ đích |
-| `null` và thiếu key | Cả hai có thể thành `null` trên DTO | Xác định trường bắt buộc và phân biệt khi nghiệp vụ cần |
+| `true` and `"true"` | Boolean differs from String; mappers may enable coercion | State explicitly that the schema requires a real Boolean; test mapper coercion settings |
+| `15` and `"15"` | Number differs from String | If numeric strings are disallowed, configuration or validators must reject them |
+| `1.25` | Can become floating-point with limited precision | Use precision-preserving types/converters when decimal accuracy matters |
+| `"PRIMARY"` | Enums can be sensitive to spelling and casing | Define allowed values or explicit converters deliberately |
+| `null` and missing key | Both can result in `null` on a DTO | Identify required fields and distinguish the two states when business logic requires it |
 
-Ví dụ validation sau deserialize:
+Example post-deserialization validation:
 
 ```java
 GatewaySecretDto dto = response.getRequiredData();
 
 if (dto.getApiKey() == null || dto.getApiKey().isBlank()) {
-    throw new IllegalStateException("Thiếu trường api_key bắt buộc");
+    throw new IllegalStateException("Missing required field api_key");
 }
 
 Integer timeout = dto.getConnectTimeoutSeconds();
 if (timeout == null || timeout < 1 || timeout > 120) {
     throw new IllegalStateException(
-            "connect_timeout_seconds phải trong khoảng 1..120");
+            "connect_timeout_seconds must be between 1 and 120");
 }
 
 if (dto.getRetryPolicy() == null
         || dto.getRetryPolicy().getMaxAttempts() == null
         || dto.getRetryPolicy().getMaxAttempts() < 1) {
-    throw new IllegalStateException("retry_policy.max_attempts không hợp lệ");
+    throw new IllegalStateException("retry_policy.max_attempts is invalid");
 }
 ```
 
-Không dùng `String.valueOf(dto.getApiKey())` để xử lý thiếu key: nó biến `null` thành chuỗi `"null"` và che khuất dữ liệu sai.
+Do not use `String.valueOf(dto.getApiKey())` to handle missing keys: it turns `null` into the string `"null"` and masks bad data.
 
-## 9. Ví dụ tích hợp: đọc KV v2 với DTO có naming strategy
+## 9. Integration Example: Reading KV v2 with a Naming-Strategy DTO
 
-Ví dụ Java 17+ dưới đây minh họa **đường đi qua Spring Vault**. Để tránh lặp toàn bộ getter/setter, dùng class `GatewaySecret` có `@JsonNaming` ở mục 5 (trong dự án thực tế, nên dùng JavaBean với private fields hoặc DTO bất biến đã được kiểm thử).
+The Java 17+ example below illustrates the **path through Spring Vault**. To avoid repeating all getters/setters, it reuses the `@JsonNaming` `GatewaySecret` class from Section 5 (in production projects, prefer a JavaBean with private fields or a tested immutable DTO).
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -510,7 +510,7 @@ public final class GatewaySecretReader {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy secret payment/gateway");
+                    "payment/gateway secret not found");
         }
 
         GatewaySecret secret = response.getRequiredData();
@@ -520,50 +520,50 @@ public final class GatewaySecretReader {
 
     private static void validate(GatewaySecret s) {
         if (s.apiKey == null || s.apiKey.isBlank()) {
-            throw new IllegalStateException("api_key không được rỗng");
+            throw new IllegalStateException("api_key must not be blank");
         }
         if (s.clientId == null || s.clientId.isBlank()) {
-            throw new IllegalStateException("client_id không được rỗng");
+            throw new IllegalStateException("client_id must not be blank");
         }
         if (s.connectTimeoutSeconds == null
                 || s.connectTimeoutSeconds < 1
                 || s.connectTimeoutSeconds > 120) {
             throw new IllegalStateException(
-                    "connect_timeout_seconds ngoài phạm vi");
+                    "connect_timeout_seconds is out of range");
         }
         if (s.retryPolicy == null
                 || s.retryPolicy.maxAttempts == null
                 || s.retryPolicy.maxAttempts < 1) {
             throw new IllegalStateException(
-                    "retry_policy.max_attempts không hợp lệ");
+                    "retry_policy.max_attempts is invalid");
         }
         if (s.allowedRegions == null || s.allowedRegions.isEmpty()) {
-            throw new IllegalStateException("allowed_regions không được rỗng");
+            throw new IllegalStateException("allowed_regions must not be empty");
         }
         for (int i = 0; i < s.allowedRegions.size(); i++) {
             String value = s.allowedRegions.get(i);
             if (value == null || value.isBlank()) {
                 throw new IllegalStateException(
-                        "allowed_regions[" + i + "] không hợp lệ");
+                        "allowed_regions[" + i + "] is invalid");
             }
         }
     }
 }
 ```
 
-Một số điểm cần giữ đúng:
+Key invariants to maintain:
 
-1. `get("payment/gateway", GatewaySecret.class)` trả về `VaultResponseSupport<GatewaySecret>` hoặc `null` khi không tìm thấy path; kiểm tra response trước khi truy cập `getData()`.
-2. DTO chỉ thể hiện các trường nghiệp vụ. Request ID, auth metadata, lease ID và thời lượng lease thuộc lớp phản hồi/Vault operation tương ứng.
-3. Khi có lỗi mapping, việc xử lý phải phân biệt với lỗi 403 do policy, lỗi workload authentication hoặc lỗi mạng. Không thay tất cả thành một DTO rỗng để tiếp tục chạy.
-4. `@JsonNaming` phát huy tác dụng khi bộ chuyển đổi thực tế của client dùng Jackson và hỗ trợ annotation đó; kiểm thử tích hợp là cách xác nhận trong phiên bản Spring Vault đang chạy.
-5. Ví dụ không giữ hoặc in giá trị secret trong log. Sau validation, có thể chuyển DTO thành một cấu hình bất biến dành riêng cho client thanh toán; không truyền DTO có mutable fields xuyên mọi tầng ứng dụng.
+1. `get("payment/gateway", GatewaySecret.class)` returns `VaultResponseSupport<GatewaySecret>`, or `null` when the path is not found; check the response before calling `getData()`.
+2. The DTO represents only business fields. Request IDs, auth metadata, lease IDs, and lease durations belong to the response wrapper and corresponding Vault operations.
+3. When mapping fails, error handling must distinguish it from 403 policy denials, workload authentication failures, or network outages. Never replace any of those with an empty DTO just to keep running.
+4. `@JsonNaming` works when the client's actual converter uses Jackson and supports that annotation; an integration test confirms this on your active Spring Vault version.
+5. The example avoids retaining or printing secret values in logs. After validation, convert the DTO into an immutable configuration dedicated to the payment client rather than passing a mutable DTO across application layers.
 
-## 10. Kiểm thử: chứng minh tên JSON đã được ánh xạ đúng
+## 10. Testing: Proving JSON Names Map Correctly
 
-### 10.1. Unit test ánh xạ của Jackson
+### 10.1. Jackson Mapping Unit Test
 
-Đây là phép thử nhanh **không cần Vault**, xác nhận một mapper Jackson 2.x có nhận diện `@JsonNaming`:
+This is a fast test **without Vault** confirming that a Jackson 2.x mapper honors `@JsonNaming`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -598,86 +598,86 @@ class GatewaySecretJsonTest {
         assertEquals(3, dto.retryPolicy.maxAttempts);
         assertEquals("ap-southeast-1", dto.allowedRegions.get(0));
         assertNotNull(dto.apiKey);
-        // Không đưa giá trị apiKey vào log hoặc snapshot.
+        // Do not write the apiKey value to logs or snapshots.
     }
 }
 ```
 
-Trong đoạn này, `GatewaySecret` là DTO `@JsonNaming` ở mục 5. `FAIL_ON_UNKNOWN_PROPERTIES` giúp phép thử từ chối key ngoài schema; test không khẳng định mapper bên trong Spring Vault đã được cấu hình giống hệt như vậy.
+Here `GatewaySecret` is the `@JsonNaming` DTO from Section 5. `FAIL_ON_UNKNOWN_PROPERTIES` ensures the test rejects unexpected keys; this test does not prove that Spring Vault's internal mapper is configured identically.
 
-### 10.2. Kiểm thử trường hợp lỗi
+### 10.2. Testing Failure Modes
 
-| Input JSON | Điều cần quan sát |
+| JSON Input | What to Observe |
 |---|---|
-| Đổi `api_key` thành `api-key` | Có bị từ chối hoặc làm `apiKey == null` không? Validation phải bắt được |
-| Bỏ `connect_timeout_seconds` | DTO có thể có `null`; validator phải từ chối |
-| `retry_policy` là chuỗi thay vì object | Mapper phải báo lỗi kiểu hoặc validator phải từ chối |
-| Có `retry_policy.max_attempts` với tên literal chứa dấu chấm | Không được nhầm với nested object `retry_policy: {max_attempts: ...}` |
-| Có key mới `description` | Kiểm tra strict/tolerant theo hợp đồng |
-| Có `"connect_timeout_seconds": "15"` | Kiểm tra tính nhất quán của quy tắc ép kiểu số |
-| Có `"enabled": "true"` | Kiểm tra quy tắc ép kiểu Boolean |
-| Có hai tên alias cũ và mới cùng tồn tại | Phải phát hiện hoặc xử lý xung đột theo quyết định rõ ràng |
-| `allowed_regions` chứa số hoặc `null` | Mapping/validation không được âm thầm chấp nhận phần tử sai |
+| Rename `api_key` to `api-key` | Is it rejected or does `apiKey == null` happen? Validation must catch it |
+| Omit `connect_timeout_seconds` | The DTO may receive `null`; the validator must reject it |
+| `retry_policy` is a string instead of an object | The mapper must report a type error or the validator must reject it |
+| Literal dotted key `retry_policy.max_attempts` | Must not be confused with nested object `retry_policy: {max_attempts: ...}` |
+| New key `description` present | Verify strict/tolerant behavior against the contract |
+| `"connect_timeout_seconds": "15"` | Verify consistency of numeric coercion rules |
+| `"enabled": "true"` | Verify Boolean coercion rules |
+| Both old alias and new key present | Must detect or resolve the conflict deterministically |
+| `allowed_regions` contains a number or `null` | Mapping/validation must not silently accept invalid elements |
 
-### 10.3. Kiểm thử tích hợp với Vault
+### 10.3. Integration Testing with Vault
 
-Một unit test của `ObjectMapper` **không đủ** để khẳng định `VaultTemplate` dùng cùng mapper. Kiểm thử tích hợp nên chạy trên Vault thử nghiệm:
+A standalone `ObjectMapper` unit test is **not enough** to prove `VaultTemplate` uses the same mapper. Run integration tests against a test Vault instance:
 
-1. Tạo mount KV v2 thử nghiệm và một workload identity có policy chỉ đọc path thử nghiệm.
-2. Lưu secret với key `snake_case`, nested object và collection chứa **dữ liệu giả**.
-3. Dùng đúng `VaultOperations` và client config của ứng dụng thực tế gọi `kv.get(..., GatewaySecret.class)`.
-4. Kiểm tra các property camelCase đã được gán đầy đủ; thử thêm một key không biết để xác nhận chính sách strict/tolerant.
-5. Thử thiếu key bắt buộc, sai kiểu, không có path, bị 403 và lỗi kết nối; bảo đảm phân loại lỗi rõ ràng.
+1. Create a test KV v2 mount and a workload identity whose policy only permits reading the test path.
+2. Store a secret with `snake_case` keys, nested objects, and collections using **dummy data**.
+3. Use the application's actual `VaultOperations` and client configuration to call `kv.get(..., GatewaySecret.class)`.
+4. Verify all camelCase properties are populated; test adding an unknown key to confirm strict/tolerant policy behavior.
+5. Test missing required keys, wrong types, nonexistent paths, 403 denials, and connection errors; ensure clear error classification.
 
-Tránh in phản hồi thô, DTO hoặc token vào assertion message, snapshot, CI log hoặc APM trace. Nếu cần đo thời gian truy cập hoặc đếm lỗi, chỉ ghi thông tin không nhạy cảm.
+Avoid printing raw responses, DTOs, or tokens into assertion messages, snapshots, CI logs, or APM traces. When measuring latency or error counts, record only non-sensitive details.
 
-## 11. Hướng dẫn thay đổi tên key trong hệ thống đang chạy
+## 11. Guide to Renaming Keys in a Running System
 
-Giả sử hệ thống đang lưu `dbPassword`, nhưng chuẩn mới yêu cầu `db_password`. Quy trình thay đổi an toàn:
+Suppose the system currently stores `dbPassword`, while the new standard requires `db_password`. Safe rollout steps:
 
-1. **Khảo sát hợp đồng hiện tại:** ứng dụng nào đang đọc key, có dùng `Map.get(...)` trực tiếp hay DTO; xác định các phiên bản client cần được hỗ trợ.
-2. **Chọn tên chuẩn và quy tắc tương thích:** ví dụ chỉ ghi `db_password` sau thời điểm chuyển, trong khi phía đọc tạm nhận thêm `dbPassword` bằng alias.
-3. **Triển khai phía đọc tương thích trước:** thêm `@JsonAlias` hoặc adapter kiểm tra hai tên và ràng buộc rõ khi cả hai xuất hiện.
-4. **Cập nhật bên ghi và dữ liệu:** ghi theo schema mới, giữ nguyên các trường không liên quan. Với KV v2, cân nhắc semantics của `put` và `patch` trước khi ghi thay vì mặc định mọi API đều chỉ sửa một key.
-5. **Quan sát và kiểm thử:** xác nhận mọi workload đọc thành công, log chỉ chứa trạng thái không nhạy cảm; không ghi giá trị secret vào báo cáo migration.
-6. **Gỡ tương thích cũ:** sau khi các client cũ kết thúc vòng đời, xóa alias và ràng buộc legacy, khóa schema mới bằng kiểm thử.
+1. **Audit the current contract:** check which applications read the key, whether via direct `Map.get(...)` or DTOs, and identify all client versions that must be supported.
+2. **Choose the canonical name and compatibility rules:** for example, write only `db_password` after the cutover while readers temporarily accept `dbPassword` via an alias.
+3. **Deploy compatible readers first:** add `@JsonAlias` or an adapter checking both names with an explicit rule when both appear.
+4. **Update writers and stored data:** write using the new schema while preserving unrelated fields. For KV v2, review `put` vs. `patch` semantics before writing rather than assuming every API updates only a single key.
+5. **Observe and verify:** confirm all workloads read successfully and logs contain only non-sensitive status; never record secret values in migration reports.
+6. **Remove legacy compatibility:** once older clients reach end of life, remove aliases and legacy constraints, locking in the new schema with tests.
 
-Không dùng metadata version của KV v2 làm thay thế duy nhất cho **schema version**. Phiên bản lưu trữ thay đổi mỗi lần ghi, kể cả khi cấu trúc tên key không đổi. Nếu cần, có thể thêm trường `schema_version` vào **dữ liệu nghiệp vụ** cùng quy ước triển khai cụ thể.
+Do not use KV v2 version metadata as the sole substitute for a **schema version**. The storage version increments on every write even when key names stay unchanged. If needed, add a `schema_version` field to the **business data** along with an explicit rollout convention.
 
-## 12. Các lỗi thường gặp và cách chẩn đoán
+## 12. Common Issues and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| DTO tạo thành công nhưng `apiKey == null` | JSON lưu `api_key`, mapper không áp dụng annotation/strategy; hoặc key thiếu | Kiểm tra schema, annotation, mapper thực tế, validation |
-| Unit test Jackson pass nhưng gọi Vault vẫn sai | Client Vault dùng converter khác hoặc cấu hình không được gắn vào client | Kiểm tra HTTP client do `VaultOperations` sử dụng và thêm integration test |
-| Key `retry_policy` ánh xạ được nhưng `maxAttempts == null` | DTO lồng nhau chưa có naming strategy hoặc `@JsonProperty` | Kiểm tra class lồng nhau và JSON thực tế |
-| Đổi `ObjectMapper` chung làm controller REST thay đổi ngoài ý muốn | Dùng chung mapper toàn hệ thống | Giới hạn phạm vi converter hoặc dùng annotation tại DTO |
-| `@JsonAlias` khiến không biết key nào được dùng | Dữ liệu chứa cả tên cũ và mới | Kiểm tra ở mức Map và đặt quy tắc xử lý xung đột |
-| KV v2 đọc raw `VaultResponse.getData()` thấy thêm `data` | Lớp bao của API KV v2 | Dùng `VaultKeyValueOperations` hoặc bóc đúng lớp bao |
-| Cấu hình `VaultCustomConversions` không ảnh hưởng typed KV get | Đang tùy biến Repository mapper thay vì HTTP JSON mapper | Phân biệt hai cơ chế và kiểm tra API đang gọi |
-| Secret đọc được nhưng client sử dụng credential cũ | DTO đã được giữ trong bộ nhớ trước lần rotation | Thiết kế refresh phù hợp, xem xét lease/token lifecycle |
+| DTO succeeds, but `apiKey == null` | JSON stores `api_key`, mapper ignores annotations/strategy, or key is missing | Inspect schema, annotations, active mapper, and validation |
+| Jackson unit test passes, but Vault call still fails | Vault client uses a different converter or config is not attached to the client | Inspect the HTTP client used by `VaultOperations` and add an integration test |
+| `retry_policy` maps, but `maxAttempts == null` | Nested DTO lacks a naming strategy or `@JsonProperty` | Check the nested class and actual JSON payload |
+| Changing a shared `ObjectMapper` alters REST controllers unexpectedly | A single global mapper is shared across the app | Scope the converter to the Vault client or use DTO annotations |
+| `@JsonAlias` makes it unclear which key won | Payload contains both old and new names | Inspect at the Map level and enforce a conflict rule |
+| Raw KV v2 `VaultResponse.getData()` shows an extra `data` layer | KV v2 API envelope | Use `VaultKeyValueOperations` or unwrap the proper layer |
+| Configuring `VaultCustomConversions` has no effect on typed KV `get` | Customizing the Repository mapper rather than the HTTP JSON mapper | Distinguish the two mechanisms and check which API is called |
+| Secret reads succeed, yet client uses old credentials | DTO was cached in memory prior to rotation | Design an appropriate refresh strategy and account for lease/token lifecycles |
 
-**Quan trọng:** sai tên field không phải là lỗi 403 do Vault policy; lỗi xác thực/policy cũng không phải lỗi cấu hình Jackson. Khi bắt exception, đừng biến cả hai thành `Map` hoặc DTO rỗng rồi tiếp tục. Việc đổi tên thuộc tính không làm thay đổi chính sách quyền của Vault, thời hạn token hay cách quản lý lease.
+**Important:** a wrong field name is not a Vault policy 403 error, and an auth/policy failure is not a Jackson configuration bug. When catching exceptions, never turn either into an empty `Map` or DTO just to keep running. Renaming properties does not alter Vault policies, token lifetimes, or lease management.
 
-## 13. Thực hành
+## 13. Practice
 
-### Bài tập 1 — Chuyển `kebab-case` thành thuộc tính Java
+### Exercise 1 — Mapping `kebab-case` to Java Properties
 
-Một KV secret chứa:
+A KV secret contains:
 
 ```json
 {
   "client-id": "billing-service",
-  "api-token": "<gia-tri-bi-mat>",
+  "api-token": "<secret-value>",
   "retry-limit": 4
 }
 ```
 
-Hãy thiết kế `BillingSecretDto` với các thuộc tính Java `clientId`, `apiToken`, `retryLimit`. Chọn cách áp dụng `@JsonProperty` hoặc một naming strategy tương ứng. Viết validator yêu cầu token không rỗng và retry limit trong khoảng `1..8`. Giải thích tại sao chỉ đổi tên thuộc tính Java không sửa secret đã lưu.
+Design `BillingSecretDto` with Java properties `clientId`, `apiToken`, and `retryLimit`. Choose whether to apply `@JsonProperty` or an appropriate naming strategy. Write a validator requiring a non-blank token and a retry limit in the range `1..8`. Explain why changing Java property names alone does not modify the stored secret.
 
-### Bài tập 2 — Nested object và quy ước khác nhau
+### Exercise 2 — Nested Objects and Different Conventions
 
-JSON cho trước:
+Given JSON:
 
 ```json
 {
@@ -690,34 +690,34 @@ JSON cho trước:
 }
 ```
 
-Xây dựng `DatabaseSecretDto` gồm `DatabaseDto` và `PoolSettingsDto` sao cho mã nghiệp vụ đọc được `dto.getDatabase().getPoolSettings().getMaxSize()`. Đề xuất nên đặt `@JsonNaming` trên những class nào hoặc cần những `@JsonProperty` nào. Không được hiểu `database.pool_settings.max_size` là một key đơn trong JSON.
+Build `DatabaseSecretDto` containing `DatabaseDto` and `PoolSettingsDto` so business code can read `dto.getDatabase().getPoolSettings().getMaxSize()`. Propose which classes need `@JsonNaming` or which `@JsonProperty` annotations are required. Do not treat `database.pool_settings.max_size` as a single flat key in JSON.
 
-### Bài tập 3 — Cấu hình converter và migration
+### Exercise 3 — Converter Configuration and Migration
 
-Trong unit test, một `ObjectMapper` có `SNAKE_CASE` đọc đúng `api_key`. Khi chạy qua `VaultTemplate`, `apiKey` vẫn là `null`. Hãy giải thích:
+In a unit test, an `ObjectMapper` configured with `SNAKE_CASE` reads `api_key` properly. When executed through `VaultTemplate`, `apiKey` remains `null`. Explain:
 
-1. Vì sao unit test riêng chưa đủ để khẳng định mapper của Vault đã được cấu hình?
-2. Phương án nào có phạm vi nhỏ nhất nếu chỉ một DTO cần dùng `snake_case`?
-3. Nếu đổi tên `api_key` thành `secret_key`, cần kiểm tra hành vi gì khi cả hai cùng tồn tại?
-4. Những dữ liệu nào tuyệt đối không nên ghi ra log khi chẩn đoán?
+1. Why a standalone unit test is insufficient to verify that Vault's mapper is configured.
+2. Which option has the smallest scope if only one DTO needs `snake_case`.
+3. If `api_key` is renamed to `secret_key`, what behavior must be verified when both keys coexist.
+4. Which data must never be written to logs during diagnostics.
 
-**Gợi ý đáp án:** (1) HTTP client Vault có thể đang dùng converter khác; (2) `@JsonProperty` hoặc `@JsonNaming` trên DTO phù hợp; (3) chính sách ưu tiên, mâu thuẫn và thời gian tương thích; (4) payload secret, token, password, khóa riêng, toàn bộ DTO/Map hoặc exception chứa giá trị nhạy cảm.
+**Suggested Answers:** (1) the Vault HTTP client may be using a different converter; (2) `@JsonProperty` or `@JsonNaming` on the relevant DTO; (3) precedence policy, conflict handling, and compatibility window; (4) secret payloads, tokens, passwords, private keys, entire DTOs/Maps, or exceptions containing sensitive values.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- Path Vault, tên key JSON và thuộc tính Java là **ba lớp khái niệm độc lập**. Naming strategy chỉ xử lý ánh xạ tên ở tầng dữ liệu.
-- Với schema ổn định, DTO có kiểu giúp mã Java rõ ràng và dễ kiểm thử hơn truyền `Map<String, Object>` qua nhiều tầng.
-- `@JsonProperty` dùng cho tên JSON cụ thể; `@JsonNaming` cho một quy ước chung; `@JsonAlias` giúp nhận tên cũ khi **đọc** trong giai đoạn chuyển đổi.
-- `ObjectMapper` riêng không tự điều chỉnh `VaultTemplate`; cần gắn đúng converter/client theo phiên bản hoặc ưu tiên annotation tại DTO khi đủ dùng.
-- `VaultCustomConversions` phục vụ cơ chế mapping của Vault Repository, không nên coi là cấu hình thay thế cho mọi lời gọi typed KV get.
-- Vẫn phải kiểm tra field bắt buộc, nested object, collection, giới hạn số và unknown fields; ánh xạ thành công không chứng minh cấu hình an toàn.
-- Không log secrets trong quá trình chẩn đoán lỗi mapping, xác thực, policy hay rotation.
+- Vault paths, JSON keys, and Java properties are **three independent concepts**. Naming strategies only handle name mapping at the data layer.
+- For stable schemas, typed DTOs make Java code clearer and easier to test than passing `Map<String, Object>` across layers.
+- `@JsonProperty` targets specific JSON names; `@JsonNaming` applies a shared convention; `@JsonAlias` accepts legacy names when **reading** during transitions.
+- A standalone `ObjectMapper` does not automatically configure `VaultTemplate`; attach the right converter/client for your version, or prefer DTO annotations when sufficient.
+- `VaultCustomConversions` serves Vault Repository mapping and should not be treated as a replacement configuration for typed KV `get` calls.
+- Always validate required fields, nested objects, collections, numeric bounds, and unknown fields; successful mapping alone does not prove configuration is safe.
+- Never log secrets while diagnosing mapping, authentication, policy, or rotation issues.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultOperations` và hạ tầng ánh xạ dữ liệu.
-- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): đọc secret theo path và kiểu `Class<T>`.
-- [Spring Vault — Vault Repositories / Object to Vault JSON Mapping](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html): `VaultConverter`, `SecretDocument` và `VaultCustomConversions`.
-- [Spring Vault — `VaultClients` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClients.html): cấu hình HTTP client và JSON converters theo phiên bản.
-- [Jackson — Annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations): cơ chế `@JsonProperty` và `@JsonAlias` (theo phiên bản Jackson tương ứng).
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): đường dẫn và các lớp `data`/`metadata` trong phản hồi KV v2.
+- [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultOperations` and data-mapping infrastructure.
+- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): reading secrets by path and `Class<T>`.
+- [Spring Vault — Vault Repositories / Object to Vault JSON Mapping](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html): `VaultConverter`, `SecretDocument`, and `VaultCustomConversions`.
+- [Spring Vault — `VaultClients` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClients.html): configuring HTTP clients and JSON converters by version.
+- [Jackson — Annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations): `@JsonProperty` and `@JsonAlias` behavior (for the corresponding Jackson version).
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): paths and `data`/`metadata` layers in KV v2 responses.

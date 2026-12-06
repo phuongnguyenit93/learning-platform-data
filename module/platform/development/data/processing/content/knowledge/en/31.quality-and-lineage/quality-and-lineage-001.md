@@ -1,113 +1,113 @@
-# Kiểm tra hợp đồng dữ liệu tại các ranh giới công đoạn
+# Data Contract Validation at Stage Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích hợp đồng dữ liệu (*data contract*) và lý do phải kiểm tra ở các điểm bàn giao giữa những công đoạn của pipeline.
-- Phân biệt kiểm tra cấu trúc, ý nghĩa nghiệp vụ, chất lượng dữ liệu và tính chất vận hành.
-- Thiết kế điều kiện đầu vào/đầu ra, cách xử lý bản ghi sai và thông tin truy vết cho từng công đoạn chuẩn hóa, lọc, biến đổi, join, tổng hợp và xuất bản.
-- Cài đặt một ranh giới kiểm tra bằng Java Collections, Stream API và các kiểu dữ liệu thích hợp.
-- Kiểm chứng bằng test, chỉ số giám sát và bất biến (*invariant*) để lỗi dữ liệu được phát hiện tại đúng nơi phát sinh.
+- Explain what a *data contract* is and why it must be validated at handoff points between pipeline stages.
+- Distinguish structural, business semantic, data quality, and operational checks.
+- Design input/output conditions, invalid record handling, and traceability metadata for normalization, filtering, transformation, join, aggregation, and publishing stages.
+- Implement a validation boundary using Java Collections, the Stream API, and appropriate data types.
+- Verify with tests, monitoring metrics, and *invariants* so that data errors are caught right where they originate.
 
-## 1. Hợp đồng dữ liệu tại ranh giới công đoạn là gì?
+## 1. What Is a Data Contract at a Stage Boundary?
 
-Trong một pipeline xử lý dữ liệu, mỗi công đoạn nhận đầu vào, áp dụng một phép biến đổi và trao kết quả cho công đoạn tiếp theo. **Hợp đồng dữ liệu** mô tả chính xác dữ liệu nào được chấp nhận tại điểm bàn giao đó. Hợp đồng không chỉ là danh sách tên cột hay kiểu Java; nó còn quy định ý nghĩa, giới hạn, độ tin cậy và cách xử lý khi dữ liệu không đạt yêu cầu.
+In a data processing pipeline, each stage receives input, applies a transformation, and hands the result to the next stage. A **data contract** specifies exactly which data is accepted at that handoff point. A contract is not just a list of column names or Java types; it also defines meaning, bounds, reliability, and how to handle data that fails requirements.
 
-Chẳng hạn, một pipeline đọc các đơn hàng ở dạng chuỗi, chuẩn hóa thành đối tượng Java, lọc đơn hợp lệ, nhóm theo khách hàng rồi tính tổng:
+For example, a pipeline reads orders as strings, normalizes them into Java objects, filters valid orders, groups by customer, and computes totals:
 
 ```text
-Nguồn đơn hàng
+Order source
     |
     v
-[Đọc và giải mã] -- kiểm tra B0: cấu trúc và khả năng giải mã
+[Read and decode] -- check B0: structure and decodability
     |
     v
-[Chuẩn hóa] ------ kiểm tra B1: giá trị chuẩn hóa và quy tắc nghiệp vụ
+[Normalize] ------ check B1: normalized values and business rules
     |
     v
-[Lọc / khử trùng] -- kiểm tra B2: điều kiện lọc, khóa duy nhất, số lượng
+[Filter / dedup] -- check B2: filter conditions, unique keys, counts
     |
     v
-[Nhóm / tổng hợp] - kiểm tra B3: khóa nhóm, tổng tiền, đối soát
+[Group / aggregate] - check B3: grouping keys, totals, reconciliation
     |
     v
-[Xuất bản] ------- kiểm tra B4: schema đích, tính toàn vẹn, idempotency
+[Publish] ------- check B4: target schema, integrity, idempotency
     |
     v
-Kho dữ liệu / API / hệ thống downstream
+Data warehouse / API / downstream system
 ```
 
-Các ký hiệu **B0–B4** là những ranh giới kiểm tra, không nhất thiết là năm service riêng. Một pipeline nhỏ có thể thực hiện nhiều kiểm tra trong một chương trình. Điểm quan trọng là **trước khi công đoạn kế tiếp giả định một tính chất là đúng, công đoạn trước phải tạo hoặc xác minh được tính chất ấy**.
+The labels **B0–B4** denote validation boundaries, not necessarily five separate services. A small pipeline may perform multiple checks inside a single program. The key principle is that **before the next stage assumes a property holds, the preceding stage must produce or verify that property**.
 
-Ví dụ: nếu bộ tổng hợp giả định `amount` là số tiền dương thì việc đọc chuỗi `"-15"` thành `BigDecimal` vẫn chưa đủ. Phải kiểm tra quy tắc `amount > 0` trước khi cộng tổng; nếu không, sai lệch sẽ âm thầm lan đến báo cáo.
+For example, if the aggregator assumes `amount` is a positive monetary amount, simply parsing the string `"-15"` into a `BigDecimal` is not enough. The rule `amount > 0` must be checked before summing; otherwise, discrepancies will silently propagate to reports.
 
-## 2. Một hợp đồng đầy đủ gồm những lớp nào?
+## 2. What Layers Does a Complete Contract Include?
 
-| Lớp hợp đồng | Câu hỏi cần trả lời | Ví dụ đối với đơn hàng |
+| Contract Layer | Questions to Answer | Example for Orders |
 | --- | --- | --- |
-| **Cấu trúc / schema** | Có đủ trường, đúng kiểu, đúng định dạng không? | `eventId`, `customerId`, `amount`, `occurredAt` tồn tại; thời gian theo ISO 8601 với offset múi giờ rõ ràng. |
-| **Ngữ nghĩa** | Giá trị mang ý nghĩa gì, đơn vị nào, điều kiện nghiệp vụ nào? | `amount` là số tiền đơn hàng, không phải số lượng sản phẩm; số tiền phải lớn hơn 0. |
-| **Chất lượng** | Có thiếu, trùng, bất thường hoặc mâu thuẫn với dữ liệu khác không? | `eventId` không trống; mã sự kiện không bị xử lý hai lần trong phạm vi bảo đảm đã chọn. |
-| **Quan hệ giữa bản ghi** | Các bản ghi có tương quan đúng không? | Một đơn hàng không được nhân nhiều lần do join 1–n ngoài ý muốn. |
-| **Thời gian và thứ tự** | Dữ liệu có đúng cửa sổ, độ trễ và thứ tự mong đợi không? | Sự kiện trễ được tính theo chính sách watermark/cửa sổ, không ngầm coi là đúng hạn. |
-| **Vận hành** | Khi kiểm tra thất bại, hệ thống làm gì? | Từ chối, đưa vào khu vực cách ly, thử lại lỗi tạm thời hoặc dừng lô theo ngưỡng đã công bố. |
-| **Truy vết và phiên bản** | Có thể giải thích nguồn gốc và quy tắc đã áp dụng không? | Ghi `sourceOffset`, `pipelineRunId`, `contractVersion`, mã lỗi và đích ghi. |
+| **Structure / schema** | Are all fields present with the right types and formats? | `eventId`, `customerId`, `amount`, `occurredAt` exist; timestamps follow ISO 8601 with an explicit timezone offset. |
+| **Semantics** | What do values mean, in what units, and under what business rules? | `amount` is the order monetary amount, not item quantity; the amount must be greater than 0. |
+| **Quality** | Are there missing, duplicate, anomalous, or inconsistent values? | `eventId` is non-blank; an event ID is not processed twice within the chosen guarantee scope. |
+| **Cross-record relationships** | Are records related properly? | An order must not be multiplied due to an unintended 1–n join. |
+| **Time and ordering** | Is data in the expected window, latency, and order? | Late events are handled according to watermark/window policy rather than implicitly treated as on time. |
+| **Operations** | When a check fails, what does the system do? | Reject, route to quarantine, retry transient errors, or halt the batch according to a published threshold. |
+| **Lineage and versioning** | Can the origin and applied rules be explained? | Record `sourceOffset`, `pipelineRunId`, `contractVersion`, error code, and target sink. |
 
-**Schema hợp lệ không đồng nghĩa dữ liệu hợp lệ.** Chuỗi `"999999999.99"` có thể chuyển được thành `BigDecimal` nhưng không nằm trong giới hạn giao dịch; timestamp hợp lệ về cú pháp vẫn có thể ở sai cửa sổ xử lý.
+**A valid schema does not guarantee valid data.** The string `"999999999.99"` can be parsed into a `BigDecimal` yet fall outside transaction limits; a syntactically valid timestamp may still belong to the wrong processing window.
 
-Một hợp đồng nên ghi rõ: **đầu vào được phép → kết quả bảo đảm → lỗi và hành động → bằng chứng kiểm chứng**. Tránh quy định mơ hồ như “dữ liệu sạch” hoặc “ngày tháng hợp lệ” khi chưa nêu định dạng, múi giờ và chính sách xử lý.
+A contract should clearly state: **accepted inputs → guaranteed outputs → failure modes and actions → verification evidence**. Avoid vague specifications like "clean data" or "valid dates" without stating format, timezone, and handling policy.
 
-## 3. Xác định kiểm tra ở từng ranh giới
+## 3. Defining Checks at Each Boundary
 
-### 3.1. Từ nguồn sang công đoạn đọc
+### 3.1. From Source to the Read Stage
 
-Tại ranh giới này, các byte hoặc bản ghi thô chưa đáng tin cậy. Cần xác minh khả năng giải mã, định dạng (JSON/CSV/Avro...), phiên bản schema, trường bắt buộc, kích thước cho phép và mã định danh nguồn. Lỗi JSON bị cắt dở thường khác bản chất với dữ liệu nghiệp vụ sai: lỗi truyền tải tạm thời có thể được thử lại, còn bản ghi có cấu trúc sai nhưng nguồn đã xác nhận thì cần cách ly kèm nguyên nhân.
+At this boundary, raw bytes or records are untrusted. You need to verify decodability, format (JSON/CSV/Avro...), schema version, required fields, allowed size, and source identifiers. A truncated JSON error is fundamentally different from invalid business data: transient transport errors may be retried, whereas structurally malformed records already acknowledged by the source should be quarantined with a reason.
 
-Đầu ra của bước đọc nên là kiểu **dữ liệu thô có cấu trúc** (ví dụ `RawOrder`), kèm metadata về nguồn. Không mặc định `null`, chuỗi rỗng và trường vắng mặt là tương đương nếu hợp đồng không quy định như vậy.
+The output of the read step should be a **structured raw data type** (for example, `RawOrder`) accompanied by source metadata. Do not assume `null`, empty strings, and absent fields are equivalent unless the contract explicitly states so.
 
-### 3.2. Sau chuẩn hóa, trước biến đổi nghiệp vụ
+### 3.2. After Normalization, Before Business Transformation
 
-Chuẩn hóa có thể cắt khoảng trắng, đổi tên trường, phân tích số và thời gian, thống nhất đơn vị. Hợp đồng ở đây cần chỉ rõ những thay đổi **được phép** và những thay đổi **không được tự suy diễn**:
+Normalization may trim whitespace, rename fields, parse numbers and timestamps, and unify units. The contract here must specify which changes are **allowed** and which must **not be silently inferred**:
 
-- `"  C-01  "` được chuẩn hóa thành `"C-01"` nếu mã khách hàng cho phép bỏ khoảng trắng đầu/cuối.
-- `"10.50"` được phân tích thành `BigDecimal("10.50")`; không dùng `double` để tính tiền vì sai số dấu phẩy động.
-- `"invalid"` không thể đổi thành số; không âm thầm gán thành `0`.
-- Thời gian phải được phân tích theo quy định múi giờ, không tự gắn múi giờ máy chủ cho chuỗi không có múi giờ.
+- `"  C-01  "` is normalized to `"C-01"` if customer IDs permit trimming leading/trailing whitespace.
+- `"10.50"` is parsed into `BigDecimal("10.50")`; do not use `double` for money because of floating-point rounding errors.
+- `"invalid"` cannot be converted to a number; do not silently default it to `0`.
+- Timestamps must be parsed according to timezone rules, without implicitly attaching the server's timezone to strings that lack one.
 
-Sau chuẩn hóa, cần kiểm tra tính đầy đủ, khoảng giá trị, số chữ số thập phân, mã danh mục và các bất biến nghiệp vụ. Nếu dữ liệu không đạt, một nhánh lỗi có cấu trúc sẽ tốt hơn việc trả `null` cho downstream tự đoán.
+After normalization, check completeness, value ranges, decimal scale, catalog codes, and business invariants. When data fails, a structured error branch is far better than returning `null` for downstream stages to guess.
 
-### 3.3. Sau lọc, khử trùng, join và tổng hợp
+### 3.3. After Filtering, Deduplication, Join, and Aggregation
 
-Mỗi loại biến đổi cần một hợp đồng thích hợp:
+Each transformation type requires an appropriate contract:
 
-| Công đoạn | Điều cần kiểm chứng tại đầu ra | Lỗi điển hình |
+| Stage | What to Verify at the Output | Typical Failures |
 | --- | --- | --- |
-| Lọc | Mọi bản ghi giữ lại thỏa predicate; số lượng đầu vào = giữ lại + loại ra (nếu mỗi bản ghi đi đúng một nhánh). | Bản ghi bị mất vì exception hoặc bỏ qua âm thầm. |
-| Khử trùng | Khóa định danh và phạm vi trùng lặp được định nghĩa; chính sách giữ bản ghi rõ ràng. | Hai bản ghi cùng khóa nhưng giá trị khác nhau; retry làm xử lý hai lần. |
-| Join | Kiểu khóa, tính duy nhất hoặc lực lượng quan hệ (*cardinality*) phù hợp. | Join 1–n làm tổng tiền tăng gấp nhiều lần. |
-| Gom nhóm | Khóa nhóm không thiếu, nhóm sử dụng cùng định nghĩa nghiệp vụ. | Nhóm `"c-01"` và `"C-01"` thành hai khách hàng do chuẩn hóa không nhất quán. |
-| Tổng hợp | Phép cộng, đơn vị, điều kiện làm tròn và đối soát số liệu rõ ràng. | Cộng tiền khác đơn vị tiền tệ hoặc làm tròn từng bản ghi không đúng quy tắc. |
-| Xuất bản | Đúng schema/phiên bản, khóa idempotency, độ đầy đủ và chính sách ghi. | Đã ghi một phần nhưng retry tạo thêm bản sao. |
+| Filter | Every kept record satisfies the predicate; input count = kept + excluded (if each record takes exactly one branch). | Records lost due to exceptions or silent skipping. |
+| Deduplication | Identity key and deduplication scope are defined; retention policy for kept records is explicit. | Two records share a key but have different values; retries cause double processing. |
+| Join | Key types, uniqueness, or *cardinality* matches expectations. | A 1–n join multiplies total revenue several times over. |
+| Grouping | Grouping keys are non-missing and groups share the same business definition. | Grouping `"c-01"` and `"C-01"` into two customers due to inconsistent normalization. |
+| Aggregation | Summation, units, rounding rules, and numeric reconciliation are clear. | Summing amounts in different currencies or rounding individual records against rules. |
+| Publishing | Matches target schema/version, idempotency key, completeness, and write policy. | Partial write followed by retry creates duplicate records. |
 
-Với phép biến đổi nhiều-đầu-vào như join, **không thể chỉ kiểm tra từng bản ghi riêng lẻ**. Cần có phép kiểm tra ở mức tập dữ liệu, chẳng hạn đếm số bản ghi trước/sau, kiểm tra khóa trùng hoặc áp dụng quy tắc quan hệ 1–1/1–n.
+For multi-input transformations like joins, **per-record checks alone are not enough**. Dataset-level checks are required, such as counting records before/after, verifying key uniqueness, or enforcing 1–1/1–n relationship rules.
 
-## 4. Ví dụ hợp đồng cụ thể
+## 4. Concrete Contract Example
 
-Giả sử module xử lý đơn hàng để tổng hợp doanh thu theo khách hàng. Đầu vào đã được giải mã và biểu diễn thành bốn chuỗi:
+Suppose an order-processing module aggregates revenue by customer. Inputs have been decoded and represented as four strings:
 
-| Trường | Quy tắc tại ranh giới B1 | Khi vi phạm |
+| Field | Rule at Boundary B1 | On Violation |
 | --- | --- | --- |
-| `eventId` | Không `null`/rỗng sau `trim`; được dùng làm khóa sự kiện. | Từ chối và ghi `MISSING_EVENT_ID`. |
-| `customerId` | Không rỗng sau `trim`; đầu ra sử dụng mã đã chuẩn hóa. | Từ chối và ghi `MISSING_CUSTOMER_ID`. |
-| `amount` | Chuỗi số thập phân phân tích được bằng `BigDecimal`; `0 < amount <= 1_000_000`; tối đa 2 chữ số thập phân. | Từ chối với mã `INVALID_AMOUNT` hoặc `AMOUNT_OUT_OF_RANGE`. |
-| `occurredAt` | Timestamp ISO 8601 có offset múi giờ, ví dụ `2026-01-01T08:00:00Z`, phân tích được thành `Instant` và quy về mốc thời gian UTC. | Từ chối và ghi `INVALID_OCCURRED_AT`. |
+| `eventId` | Non-`null`/non-empty after `trim`; used as the event key. | Reject and record `MISSING_EVENT_ID`. |
+| `customerId` | Non-empty after `trim`; output uses the normalized code. | Reject and record `MISSING_CUSTOMER_ID`. |
+| `amount` | Decimal string parseable as `BigDecimal`; `0 < amount <= 1_000_000`; at most 2 decimal places. | Reject with `INVALID_AMOUNT` or `AMOUNT_OUT_OF_RANGE`. |
+| `occurredAt` | ISO 8601 timestamp with timezone offset, e.g., `2026-01-01T08:00:00Z`, parseable as `Instant` and normalized to UTC. | Reject and record `INVALID_OCCURRED_AT`. |
 
-Đây là **hợp đồng minh họa**, không phải quy tắc tài chính dùng chung. Trong hệ thống thật phải bổ sung mã tiền tệ, giới hạn nghiệp vụ thực, chuẩn hóa mã định danh, phạm vi trùng lặp và chính sách thời gian.
+This is an **illustrative contract**, not a universal financial rulebook. A real system must add currency codes, actual business limits, identifier normalization, deduplication scope, and time policies.
 
-### 4.1. Cài đặt bằng Java 17
+### 4.1. Implementation in Java 17
 
-Ví dụ sau tách rõ **bản ghi thô**, **bản ghi đã qua kiểm tra** và **quyết định chấp nhận/từ chối**. Nó không làm mất bản ghi sai mà trả về danh sách vi phạm có thể kiểm tra và thống kê.
+The example below cleanly separates **raw records**, **validated records**, and **accept/reject decisions**. It does not lose invalid records, instead returning a list of violations that can be inspected and tallied.
 
 ```java
 import java.math.BigDecimal;
@@ -124,7 +124,7 @@ public class DataContractBoundaryDemo {
             String eventId, String customerId, String amount, String occurredAt
     ) {}
 
-    // Chỉ tạo Order khi kiểm tra ở ranh giới đã thành công.
+    // Only create Order once boundary validation succeeds.
     record Order(
             String eventId, String customerId, BigDecimal amount, Instant occurredAt
     ) {}
@@ -233,59 +233,59 @@ public class DataContractBoundaryDemo {
 }
 ```
 
-**Điểm cần quan sát:**
+**Points to observe:**
 
-1. `RawOrder` chứa biểu diễn có thể sai; `Order` chỉ xuất hiện sau khi thỏa các điều kiện B1. Điều này giúp công đoạn tổng hợp không phải phân tích lại số tiền.
-2. `Decision` ghi rõ thành công hoặc danh sách lỗi, vì vậy số lượng đầu vào có thể đối chiếu với số chấp nhận và số cách ly.
-3. `BigDecimal` giữ phép cộng thập phân cho tiền; hợp đồng quy định thêm độ chính xác, đơn vị và cách làm tròn trong ứng dụng thực tế.
-4. Dòng `e-2` bị từ chối do giá trị âm, thay vì bị lặng lẽ đưa vào tổng. Tổng của `C-01` là `30.50`.
+1. `RawOrder` holds potentially invalid representations; `Order` only exists after satisfying the B1 conditions. This prevents the aggregation stage from having to re-parse amounts.
+2. `Decision` explicitly records either success or a list of errors, so input counts can be reconciled against accepted and quarantined counts.
+3. `BigDecimal` preserves decimal addition for money; in a real application, the contract also specifies precision, currency unit, and rounding mode.
+4. Row `e-2` is rejected for having a negative value rather than silently entering the sum. The total for `C-01` is `30.50`.
 
-Đây là ví dụ kiểm tra **ở mức bản ghi**. Chưa có xác minh tính duy nhất của `eventId` qua các lô, đối chiếu khách hàng với bảng tham chiếu hoặc giao dịch xuất bản. Các tính chất đó cần công đoạn trạng thái/join/ghi đích tương ứng cùng hợp đồng riêng; không nên tuyên bố pipeline bảo đảm chống trùng chỉ vì đã kiểm tra chuỗi `eventId` không rỗng.
+This example illustrates **record-level** validation. It does not yet verify `eventId` uniqueness across batches, look up customers against a reference table, or perform transactional publishing. Those properties require corresponding stateful/join/sink stages with their own contracts; one must not claim a pipeline guarantees deduplication simply because it checked that the `eventId` string is non-empty.
 
-## 5. Chọn hành động khi hợp đồng bị vi phạm
+## 5. Choosing Actions When a Contract Is Violated
 
-Phát hiện lỗi chỉ có ích khi pipeline có quyết định rõ ràng. Mỗi loại vi phạm cần được gắn một **chính sách xử lý**, không áp dụng retry cho mọi lỗi.
+Detecting an error is only useful when the pipeline makes an explicit decision. Each violation type should be paired with a **handling policy**, rather than applying retries to every failure.
 
-| Chính sách | Phù hợp khi | Điều cần giữ lại |
+| Policy | Appropriate When | What to Retain |
 | --- | --- | --- |
-| **Fail fast / dừng lô** | Sai schema hàng loạt, thiếu trường bắt buộc mang tính hệ thống, sai phiên bản hợp đồng. | Nguyên nhân, số lô, checkpoint, trạng thái đã ghi. |
-| **Cách ly / quarantine** | Một số bản ghi không phân tích được hoặc vi phạm quy tắc nghiệp vụ. | Bản ghi gốc theo chính sách bảo mật, mã lỗi, nguồn, thời điểm, phiên bản hợp đồng. |
-| **Loại có kiểm soát** | Predicate lọc được khai báo rõ là hành vi nghiệp vụ bình thường. | Số bản ghi và lý do loại để đối soát. |
-| **Retry có giới hạn** | Lỗi tạm thời như mạng, timeout, dịch vụ tham chiếu gián đoạn. | Số lần thử, backoff, idempotency key, đích cách ly sau khi hết lượt. |
-| **Chuyển hướng / fallback** | Có quy tắc dự phòng được nghiệp vụ phê duyệt trước. | Quy tắc đã kích hoạt và nguồn giá trị thay thế. |
+| **Fail fast / halt batch** | Widespread schema errors, systematic missing required fields, contract version mismatch. | Root cause, batch number, checkpoint, already-written state. |
+| **Quarantine** | A subset of records cannot be parsed or violate business rules. | Original record per security policy, error code, source, timestamp, contract version. |
+| **Controlled exclusion** | Filter predicates explicitly declared as normal business behavior. | Record count and exclusion reason for reconciliation. |
+| **Bounded retry** | Transient failures such as network issues, timeouts, or temporary reference service outages. | Attempt count, backoff, idempotency key, quarantine target after exhausting retries. |
+| **Fallback / reroute** | Pre-approved business fallback rule exists. | Triggered rule and source of the replacement value. |
 
-**Không tự động sửa bản ghi sai thành giá trị mặc định** nếu hành động đó làm thay đổi ý nghĩa dữ liệu. Ví dụ, đổi một số tiền không phân tích được thành `0` sẽ làm sai tổng doanh thu nhưng rất khó phát hiện sau khi xuất bản.
+**Do not automatically coerce invalid records to default values** if doing so alters data semantics. For instance, turning an unparseable monetary amount into `0` skews total revenue in a way that is very hard to detect after publishing.
 
-Với batch, có thể đặt ngưỡng chất lượng theo số lượng hoặc tỷ lệ lỗi: ví dụ một lô phải dừng nếu tỷ lệ bản ghi sai vượt ngưỡng do nhóm dữ liệu thiết lập. Với stream, cần bổ sung chính sách duy trì tiến độ, xử lý bản ghi trễ và kênh lỗi riêng. **Ngưỡng minh họa không thay thế yêu cầu chất lượng do chủ dữ liệu và bên nhận thống nhất.**
+For batch processing, you can set quality thresholds by error count or error rate: for example, halting a batch if the invalid record rate exceeds the threshold set by the data team. For streaming, add policies for maintaining progress, handling late records, and routing to a dedicated error channel. **Illustrative thresholds do not replace quality requirements agreed upon by data owners and consumers.**
 
-## 6. Kiểm tra bất biến xuyên qua các công đoạn
+## 6. Checking Invariants Across Stages
 
-Hợp đồng tại từng ranh giới phát hiện lỗi cục bộ; **bất biến toàn pipeline** giúp tìm mất dữ liệu hoặc nhân bản dữ liệu khi nhiều công đoạn kết hợp.
+Contracts at individual boundaries catch local errors; **pipeline-wide invariants** detect dropped or duplicated data across multiple combined stages.
 
-Ví dụ, một pipeline định tuyến mỗi bản ghi vào đúng một trong hai nhánh `accepted` hoặc `rejected` cần có:
+For example, a pipeline that routes every record to either `accepted` or `rejected` must satisfy:
 
 \[
 N_{\text{input}} = N_{\text{accepted}} + N_{\text{rejected}}
 \]
 
-Trong ví dụ Java ở trên: `3 = 2 + 1`. Đây là kiểm tra số lượng, **chưa** chứng minh tính đúng đắn của từng giá trị.
+In the Java example above: `3 = 2 + 1`. This is a count check; it does **not** by itself prove the correctness of individual values.
 
-Với tổng hợp doanh thu, nếu các khoản tiền đã được kiểm tra cùng đơn vị và mỗi bản ghi được đếm một lần, có thể đối soát:
+For revenue aggregation, if amounts are verified to share the same currency unit and each record is counted once, you can reconcile:
 
 \[
 \sum_{o \in \text{accepted}} o.amount
 = \sum_{c \in \text{customers}} revenue(c)
 \]
 
-Khi có join, cần xác định trước quan hệ 1–1, 1–n hay n–n. Nếu kỳ vọng mỗi đơn hàng khớp tối đa một khách hàng nhưng dữ liệu tham chiếu có hai dòng cùng mã, phép join có thể nhân đôi đơn và phá bất biến tổng. Hợp đồng phải kiểm tra tính duy nhất của khóa tham chiếu **trước join**, đồng thời kiểm tra sự thay đổi số lượng **sau join**.
+When joins are involved, clarify upfront whether the relationship is 1–1, 1–n, or n–n. If each order is expected to match at most one customer, yet the reference table contains two rows with the same ID, the join can duplicate orders and break the sum invariant. The contract must check reference key uniqueness **before the join** as well as record count changes **after the join**.
 
-Khi có cửa sổ thời gian hoặc dữ liệu đến muộn, bất biến cần định nghĩa theo **cùng phạm vi thời gian, watermark, tập khóa và trạng thái hoàn tất**. Không thể so sánh tổng số sự kiện đã nhận với tổng trong một cửa sổ chưa đóng rồi kết luận dữ liệu bị mất.
+With time windows or late data, invariants must be defined over the **same time scope, watermark, key set, and completion state**. You cannot compare the total events received against the total in an unclosed window and conclude data was lost.
 
-Trong xử lý phân tán, các chỉ số kiểm tra phải tương ứng với trạng thái commit/checkpoint. Nếu xử lý lại do retry, đếm số lần gọi hàm có thể lớn hơn số bản ghi được xuất bản thành công; cần tách `processed_attempts`, `unique_accepted` và `committed_outputs`.
+In distributed processing, validation metrics must align with commit/checkpoint state. If retries cause reprocessing, function invocation counts may exceed successfully published records; separate `processed_attempts`, `unique_accepted`, and `committed_outputs`.
 
-## 7. Gắn kiểm tra với truy vết dữ liệu
+## 7. Connecting Checks with Data Lineage
 
-Khi kết quả sai, câu hỏi tiếp theo luôn là: “Bản ghi này đến từ đâu, đã đi qua quy tắc nào và bị thay đổi ở bước nào?”. Vì vậy, một sự kiện kiểm tra nên mang theo metadata đủ để theo dõi **lineage**, chẳng hạn:
+When an output is wrong, the next question is always: "Where did this record come from, which rules did it pass through, and which step changed it?" Therefore, a validation event should carry enough metadata to track **lineage**, such as:
 
 ```text
 sourceSystem: order-events
@@ -299,61 +299,61 @@ violationCodes: [AMOUNT_OUT_OF_RANGE]
 observedAt: 2026-01-02T01:00:00Z
 ```
 
-Đây là minh họa metadata của một lần kiểm tra, không phải schema bắt buộc. Đối với batch, khóa truy vết có thể là file, dòng, batch ID. Đối với stream, có thể là topic, partition, offset, event ID. Trong đầu ra, lưu quan hệ từ khóa đích về các khóa nguồn hoặc ID lô đã đóng góp vào tổng để có thể đối soát.
+This illustrates validation event metadata, not a mandatory schema. For batch, traceability keys can be file, row, and batch ID. For streaming, they can be topic, partition, offset, and event ID. In the output, store the mapping from target keys back to source keys or batch IDs that contributed to an aggregate so reconciliation is possible.
 
-Cần phân biệt **lineage** (nguồn gốc, đường đi và phép biến đổi của dữ liệu) với **log lỗi** (sự kiện vận hành tại một thời điểm). Chỉ ghi `Invalid amount` vào log không đủ để biết hợp đồng phiên bản nào đã kiểm tra và bản ghi gốc nào cần tái xử lý.
+Distinguish **lineage** (data origin, path, and transformations) from **error logs** (point-in-time operational events). Writing `Invalid amount` to a log alone is insufficient to know which contract version ran or which original record needs reprocessing.
 
-Khi ghi log hoặc lưu vào vùng cách ly, áp dụng phân quyền, giới hạn thời gian lưu và che dữ liệu nhạy cảm; không mặc định đưa toàn bộ payload, thông tin cá nhân hoặc bí mật vào log.
+When logging or writing to quarantine, enforce access control, retention limits, and sensitive data masking; do not dump full payloads, personal data, or secrets into logs by default.
 
-## 8. Kiểm thử và giám sát hợp đồng
+## 8. Contract Testing and Monitoring
 
-### 8.1. Ma trận kiểm thử tối thiểu
+### 8.1. Minimum Test Matrix
 
-| Ca kiểm thử | Dữ liệu / tình huống | Kết quả mong đợi |
+| Test Case | Data / Scenario | Expected Result |
 | --- | --- | --- |
-| Thành công | `" C-01 "`, `"10.50"`, timestamp UTC hợp lệ. | Nhận, mã khách hàng chuẩn hóa, số tiền chính xác. |
-| Thiếu bắt buộc | `eventId = null` hoặc chỉ chứa khoảng trắng. | Từ chối với `MISSING_EVENT_ID`. |
-| Không phân tích được | `amount = "abc"`. | Từ chối với `INVALID_AMOUNT`, không phát sinh giá trị `0`. |
-| Ngoài miền hợp lệ | `amount = "-5.00"` hoặc vượt giới hạn. | Từ chối với `AMOUNT_OUT_OF_RANGE`. |
-| Sai độ chính xác | `amount = "1.234"`. | Từ chối với `INVALID_AMOUNT_SCALE`. |
-| Sai thời gian | `occurredAt = "01/02/2026"`. | Từ chối với `INVALID_OCCURRED_AT`. |
-| Trùng khóa | Hai sự kiện có cùng `eventId` trong cùng phạm vi chống trùng. | Công đoạn khử trùng xử lý đúng chính sách, không xuất bản hai lần. |
-| Sai cardinality | Bảng tra cứu có hai dòng trên một khóa kỳ vọng duy nhất. | Join báo vi phạm, không âm thầm nhân đôi doanh thu. |
-| Retry / phát lại | Xử lý lại một lô đã commit. | Đầu ra đáp ứng chính sách idempotency đã công bố. |
-| Biên cửa sổ | Sự kiện tới muộn hoặc đúng ranh giới thời gian. | Phân loại theo quy tắc watermark và cửa sổ đã định. |
+| Success | `" C-01 "`, `"10.50"`, valid UTC timestamp. | Accepted, customer ID normalized, exact amount. |
+| Missing required field | `eventId = null` or whitespace only. | Rejected with `MISSING_EVENT_ID`. |
+| Unparseable value | `amount = "abc"`. | Rejected with `INVALID_AMOUNT`, no `0` generated. |
+| Out of valid range | `amount = "-5.00"` or above limit. | Rejected with `AMOUNT_OUT_OF_RANGE`. |
+| Invalid scale | `amount = "1.234"`. | Rejected with `INVALID_AMOUNT_SCALE`. |
+| Invalid timestamp | `occurredAt = "01/02/2026"`. | Rejected with `INVALID_OCCURRED_AT`. |
+| Duplicate key | Two events with the same `eventId` within the deduplication scope. | Deduplication stage applies policy properly; not published twice. |
+| Cardinality violation | Lookup table has two rows for a key expected to be unique. | Join reports violation; does not silently double revenue. |
+| Retry / replay | Reprocessing a committed batch. | Output satisfies the published idempotency policy. |
+| Window boundary | Late event or event right on a time boundary. | Classified according to configured watermark and window rules. |
 
-Ngoài kiểm thử đơn vị, nên có **contract test giữa bên tạo và bên nhận**: bên nhận công bố mẫu dữ liệu và quy tắc chấp nhận; bên tạo xác nhận phiên bản đang xuất bản tương thích. Khi thay đổi tên trường, kiểu hoặc ý nghĩa, cần kiểm tra tính tương thích có chủ đích thay vì chỉ chạy lại chương trình.
+Beyond unit tests, maintain **producer–consumer contract tests**: consumers publish sample data and acceptance rules; producers verify that published versions remain compatible. When changing field names, types, or semantics, explicitly test compatibility rather than simply re-running the program.
 
-### 8.2. Chỉ số cần theo dõi
+### 8.2. Metrics to Monitor
 
-- `input_records_total`, `accepted_records_total`, `rejected_records_total`, tách theo nguồn, công đoạn và phiên bản hợp đồng.
-- `contract_violations_total{code, stage, version}` để nhận biết lỗi nào đang tăng; không đặt giá trị ID từng bản ghi làm nhãn metric vì gây bùng nổ cardinality.
-- Tỷ lệ lỗi, tỷ lệ thiếu trường, tỷ lệ trùng, độ trễ sự kiện và số bản ghi đang cách ly.
-- Chênh lệch đối soát về số lượng và giá trị giữa các ranh giới; độ trễ cập nhật và số lần phát lại.
+- `input_records_total`, `accepted_records_total`, `rejected_records_total`, segmented by source, stage, and contract version.
+- `contract_violations_total{code, stage, version}` to spot rising error types; avoid putting individual record IDs in metric labels as it causes cardinality explosion.
+- Error rate, missing-field rate, duplicate rate, event latency, and quarantined record count.
+- Reconciliation discrepancies in counts and amounts across boundaries; update latency and replay counts.
 
-Chỉ số nên được phát ra **sau khi quyết định xử lý đã rõ**. Với hệ thống có retry, cần phân biệt số lượt kiểm tra với số bản ghi logic duy nhất; nếu không tỷ lệ lỗi sẽ biến động chỉ vì một bản ghi được thử nhiều lần.
+Metrics should be emitted **after the handling decision is finalized**. In systems with retries, distinguish validation attempts from unique logical records; otherwise, error rates fluctuate merely because one record is retried multiple times.
 
-## 9. Quy trình áp dụng vào pipeline thực tế
+## 9. Applying This to a Real Pipeline
 
-1. **Liệt kê các ranh giới.** Ghi công đoạn trước, công đoạn sau và kiểu dữ liệu tại mỗi điểm bàn giao.
-2. **Xác định giả định downstream.** Nếu bước tổng hợp cần `amount > 0`, `customerId` đã chuẩn hóa và không trùng, biến các giả định đó thành điều kiện kiểm tra có thể đo.
-3. **Phân loại kiểm tra.** Điều kiện nào thuộc từng bản ghi, điều kiện nào cần đối chiếu với tập dữ liệu, trạng thái, thời gian hoặc nguồn tham chiếu.
-4. **Định nghĩa kết quả và chính sách lỗi.** Trả về kiểu thành công có ý nghĩa, mã lỗi ổn định và đường đi rõ ràng cho trường hợp thất bại.
-5. **Cài đặt kiểm tra ngay tại ranh giới.** Tránh chỉ kiểm tra ở bước xuất bản vì lúc đó khó truy ra công đoạn gây lỗi.
-6. **Thêm đối soát và truy vết.** Kiểm tra số lượng, tổng hợp, tính duy nhất, phiên bản hợp đồng và khả năng tìm về bản ghi nguồn.
-7. **Kiểm thử các trường hợp biên và thay đổi phiên bản.** Bao gồm dữ liệu sai, trùng, đến muộn, retry, join lệch cardinality và tương thích producer–consumer.
-8. **Giám sát trong vận hành.** Cảnh báo theo ngưỡng phù hợp, điều tra các mã vi phạm tăng đột biến và có quy trình sửa nguồn/tái xử lý dữ liệu đã cách ly.
+1. **List the boundaries.** Record the upstream stage, downstream stage, and data types at every handoff point.
+2. **Identify downstream assumptions.** If aggregation requires `amount > 0`, normalized `customerId`, and no duplicates, turn those assumptions into measurable validation conditions.
+3. **Classify the checks.** Separate per-record checks from checks requiring dataset, state, time, or reference lookups.
+4. **Define outcomes and failure policies.** Return meaningful success types, stable error codes, and clear failure paths.
+5. **Implement checks directly at boundaries.** Avoid validating only at the publish step, where tracing the faulty stage becomes difficult.
+6. **Add reconciliation and lineage.** Check counts, aggregates, uniqueness, contract versions, and traceability back to source records.
+7. **Test edge cases and version changes.** Include malformed data, duplicates, late arrivals, retries, join cardinality mismatches, and producer–consumer compatibility.
+8. **Monitor in operations.** Alert on appropriate thresholds, investigate spikes in violation codes, and maintain procedures to fix sources and reprocess quarantined data.
 
-### Những sai lầm cần tránh
+### Mistakes to Avoid
 
-- Chỉ dựa vào kiểu Java hoặc schema JSON mà bỏ qua quy tắc nghiệp vụ.
-- Chỉ kiểm tra đầu vào của toàn pipeline, để công đoạn trung gian âm thầm tạo dữ liệu sai.
-- Gọi `filter` để bỏ bản ghi lỗi mà không đếm hoặc ghi lại lý do loại.
-- Dùng phép tính tiền dựa trên `double`, hoặc cộng số tiền không cùng đơn vị.
-- Quên kiểm tra cardinality của join và tính duy nhất của khóa ở công đoạn có trạng thái.
-- Dùng một bộ đếm cho cả retry, lỗi bản ghi và số kết quả đã commit.
-- Thay đổi quy tắc kiểm tra mà không phiên bản hóa hợp đồng và kiểm tra khả năng tương thích của bên nhận.
+- Relying solely on Java types or JSON schemas while neglecting business rules.
+- Validating only at the pipeline ingress, letting intermediate stages silently corrupt data.
+- Calling `filter` to drop invalid records without counting or recording the exclusion reason.
+- Performing monetary calculations with `double`, or summing amounts in mixed currencies.
+- Forgetting to check join cardinality and key uniqueness in stateful stages.
+- Using a single counter for retries, record errors, and committed outputs.
+- Changing validation rules without versioning the contract and verifying consumer compatibility.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra hợp đồng dữ liệu tại ranh giới công đoạn giúp mỗi bước trong pipeline công bố và xác minh điều kiện mà bước sau được quyền tin tưởng. Trong module **DATA_PROCESSING**, cách thiết kế này đặc biệt quan trọng khi kết hợp chuẩn hóa, lọc, biến đổi, join và tổng hợp bằng Java Collections/Stream API, rồi mở rộng sang batch, streaming hoặc xử lý phân tán. Một hợp đồng tốt luôn đi cùng **điều kiện kiểm tra cụ thể, đường xử lý lỗi rõ ràng, bất biến đối soát và dấu vết đủ để giải thích kết quả**.
+Data contract validation at stage boundaries lets each pipeline step declare and verify the conditions the next step is entitled to trust. In the **DATA_PROCESSING** module, this design is especially important when combining normalization, filtering, transformation, joins, and aggregation with Java Collections and the Stream API, and later scaling to batch, streaming, or distributed processing. A sound contract always pairs **concrete validation conditions, clear error handling paths, reconciliation invariants, and sufficient lineage to explain the results**.

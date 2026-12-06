@@ -1,25 +1,25 @@
-# Chọn thuộc tính cho equals và hashCode của thực thể trong Hibernate ORM
+# Choosing Attributes for Entity `equals` and `hashCode` in Hibernate ORM
 
-Trong Hibernate ORM, một entity có thể xuất hiện dưới nhiều hình thức: đối tượng Java vừa được tạo bằng `new`, đối tượng đang được một `Session`/`EntityManager` quản lý, bản sao đã *detached* hoặc proxy được tạo để tải dữ liệu trì hoãn. Hai đối tượng Java khác nhau vẫn có thể đại diện cho **cùng một hàng dữ liệu** trong cơ sở dữ liệu.
+In Hibernate ORM, an entity can appear in several forms: a newly instantiated Java object via `new`, an object managed by a `Session`/`EntityManager`, a *detached* copy, or a proxy created for lazy loading. Two different Java objects can still represent the **exact same data row** in the database.
 
-Điều này dẫn đến câu hỏi thiết kế quan trọng: **khi nào hai entity được xem là bằng nhau trong Java, và cần tính `hashCode()` từ những thuộc tính nào?**
+This leads to an important design question: **when are two entities considered equal in Java, and which attributes should `hashCode()` be computed from?**
 
-Nếu lựa chọn sai, chương trình có thể gặp những lỗi khó thấy:
+If you choose poorly, the program can run into subtle bugs:
 
-- Hai entity mới chưa lưu bị coi là cùng một đối tượng chỉ vì cả hai có khóa chính `null`.
-- `HashSet.contains(entity)` hoặc `HashMap.get(entity)` thất bại sau khi Hibernate gán ID.
-- `equals()` vô tình truy cập quan hệ `LAZY`, làm xuất hiện nhiều câu SQL hoặc `LazyInitializationException`.
-- Hai entity đại diện cho cùng hàng nhưng được tải trong hai Session khác nhau bị so sánh sai kỳ vọng.
-- Thay đổi tên, email, trạng thái hoặc collection làm hash code thay đổi.
-- Proxy Hibernate và entity thật bị xem là khác loại chỉ vì `getClass()` cho ra lớp runtime khác nhau.
+- Two new, unsaved entities are treated as the same object simply because both have a `null` primary key.
+- `HashSet.contains(entity)` or `HashMap.get(entity)` fails after Hibernate assigns an ID.
+- `equals()` accidentally accesses a `LAZY` association, triggering extra SQL queries or a `LazyInitializationException`.
+- Two entities representing the same row but loaded in different Sessions compare inconsistently with expectations.
+- Changing a name, email, status, or collection alters the hash code.
+- A Hibernate proxy and a real entity are treated as different types simply because `getClass()` returns different runtime classes.
 
-Bài học này xây dựng phương pháp chọn thuộc tính cho `equals()`/`hashCode()` theo **danh tính miền nghiệp vụ**, **kiểu định danh**, **vòng đời persistence**, **tính bất biến** và **cách entity tham gia collection của Java**.
+This lesson builds a systematic approach to selecting attributes for `equals()`/`hashCode()` based on **domain identity**, **identifier type**, **persistence lifecycle**, **immutability**, and **how entities participate in Java collections**.
 
-## 1. Ba khái niệm danh tính cần phân biệt
+## 1. Three Identity Concepts to Distinguish
 
-### 1.1. Danh tính đối tượng Java: reference identity
+### 1.1. Java Object Identity: Reference Identity
 
-Hai biến cùng trỏ đến một instance Java thì toán tử `==` trả `true`:
+If two variables point to the same Java instance, the `==` operator returns `true`:
 
 ```java
 Customer first = new Customer("C-001");
@@ -28,7 +28,7 @@ Customer second = first;
 System.out.println(first == second); // true
 ```
 
-Nếu tạo hai instance khác nhau:
+If you create two different instances:
 
 ```java
 Customer first = new Customer("C-001");
@@ -37,83 +37,83 @@ Customer second = new Customer("C-001");
 System.out.println(first == second); // false
 ```
 
-Mặc định, nếu không override, `Object.equals()` so sánh theo reference identity. Đây là semantics hợp lệ cho nhiều entity, nhưng không biểu diễn việc hai đối tượng ở hai persistence context khác nhau cùng đại diện cho một hàng database.
+By default, if not overridden, `Object.equals()` compares by reference identity. This is valid semantics for many entities, though it does not express that two objects in different persistence contexts represent the same database row.
 
-### 1.2. Danh tính persistence: entity type + primary key
+### 1.2. Persistence Identity: Entity Type + Primary Key
 
-Trong ORM, danh tính của một hàng thường gồm **loại entity** và **giá trị định danh `@Id`**, trong phạm vi một persistence unit/database/tenant phù hợp.
+In an ORM, a row's identity typically consists of the **entity type** and the **`@Id` identifier value**, within the scope of an appropriate persistence unit/database/tenant.
 
-Ví dụ hai đối tượng đều biểu diễn `Customer(id = 42)` nhưng được tải qua hai `EntityManager` khác nhau:
+For example, two objects both represent `Customer(id = 42)` but were loaded through two different `EntityManager`s:
 
 ```java
 Customer a = em1.find(Customer.class, 42L);
 Customer b = em2.find(Customer.class, 42L);
 
-// Hai Java instance có thể khác nhau:
-System.out.println(a == b); // Có thể false.
+// Two Java instances can be different:
+System.out.println(a == b); // May be false.
 ```
 
-Ở tầng nghiệp vụ, chúng có thể được coi là hai biểu diễn của cùng khách hàng. Tuy nhiên, nếu giữ nguyên `Object.equals()` thì `a.equals(b)` có thể là `false`.
+At the business layer, they may be considered two representations of the same customer. However, if `Object.equals()` is kept untouched, `a.equals(b)` may be `false`.
 
-Trong **cùng một persistence context**, Hibernate có *identity map*: khi truy xuất cùng entity type và ID, Hibernate thường duy trì một managed instance tương ứng:
+Within the **same persistence context**, Hibernate maintains an *identity map*: when retrieving the same entity type and ID, Hibernate normally maintains a single corresponding managed instance:
 
 ```java
 Customer a = em.find(Customer.class, 42L);
 Customer b = em.find(Customer.class, 42L);
 
-System.out.println(a == b); // Thông thường true trong cùng context.
+System.out.println(a == b); // Typically true in the same context.
 ```
 
-Điều đó giúp giảm nhu cầu tự viết equality khi ứng dụng chỉ thao tác với các managed entity trong **một Session**.
+This reduces the need to write custom equality when the application only operates on managed entities within **a single Session**.
 
-### 1.3. Danh tính nghiệp vụ: business/natural key
+### 1.3. Business Identity: Business/Natural Key
 
-Đôi khi domain có một thuộc tính xác định danh tính ngay từ khi object được tạo, ví dụ:
+Sometimes a domain has an attribute that establishes identity from the moment the object is created, for example:
 
-- Mã quốc gia ISO đã chuẩn hóa.
-- Mã đơn vị tiền tệ theo chuẩn.
-- Mã danh mục do hệ thống bên ngoài cấp và được bảo đảm duy nhất.
-- Cặp `(issuer, externalReference)` bất biến và được ràng buộc unique.
+- A normalized ISO country code.
+- A standardized currency code.
+- A catalog code issued by an external system and guaranteed to be unique.
+- An immutable `(issuer, externalReference)` pair enforced as unique.
 
-Đây là **business key** hoặc **natural key**, khác với khóa kỹ thuật sinh bởi database.
+This is a **business key** or **natural key**, distinct from a database-generated technical key.
 
-Ví dụ:
+Example:
 
 ```text
 Country:
-    id       = 7251          (khóa kỹ thuật)
-    isoCode  = "VN"          (khóa nghiệp vụ bất biến)
-    name     = "Việt Nam"    (thuộc tính có thể đổi)
+    id       = 7251          (technical key)
+    isoCode  = "VN"          (immutable business key)
+    name     = "Việt Nam"    (mutable attribute)
 ```
 
-Nếu `isoCode` luôn ổn định và duy nhất, có thể định nghĩa hai `Country` là cùng danh tính ngay cả **trước khi database sinh ID**.
+If `isoCode` is always stable and unique, two `Country` instances can be defined as sharing the same identity even **before the database generates an ID**.
 
-**Điểm quyết định:** không có quy tắc “mọi entity phải dùng `id`” hay “mọi entity phải dùng business key”. Cần lựa chọn dựa vào bất biến thực sự của domain và vòng đời đối tượng.
+**Decision point:** there is no rule that "every entity must use `id`" or "every entity must use a business key." You must choose based on actual domain invariants and the object's lifecycle.
 
-## 2. Hợp đồng Java của equals và hashCode
+## 2. The Java Contract of `equals` and `hashCode`
 
-Trước khi chọn thuộc tính, phải hiểu contract của Java.
+Before choosing attributes, you must understand Java's contract.
 
 ### `equals()`
 
-Với mọi object hợp lệ, phép so sánh cần thỏa:
+For any valid object, comparison must satisfy:
 
-1. **Reflexive:** `x.equals(x)` luôn true.
-2. **Symmetric:** nếu `x.equals(y)` thì `y.equals(x)`.
-3. **Transitive:** nếu `x.equals(y)` và `y.equals(z)` thì `x.equals(z)`.
-4. **Consistent:** trong khi những thông tin tạo nên equality không đổi, các lần gọi cho kết quả nhất quán.
-5. **Non-null:** `x.equals(null)` luôn false.
+1. **Reflexive:** `x.equals(x)` is always true.
+2. **Symmetric:** if `x.equals(y)` then `y.equals(x)`.
+3. **Transitive:** if `x.equals(y)` and `y.equals(z)` then `x.equals(z)`.
+4. **Consistent:** while the information defining equality does not change, repeated calls return consistent results.
+5. **Non-null:** `x.equals(null)` is always false.
 
 ### `hashCode()`
 
-Có hai yêu cầu quan trọng:
+There are two critical requirements:
 
-- Nếu `a.equals(b)` là true, thì **`a.hashCode() == b.hashCode()` bắt buộc đúng**.
-- Hai object không bằng nhau **được phép** có cùng hash code. Hash code không cần duy nhất.
+- If `a.equals(b)` is true, then **`a.hashCode() == b.hashCode()` must be true**.
+- Two unequal objects **are allowed** to have the same hash code. Hash codes do not need to be unique.
 
-Hash code thường được sử dụng để chọn vùng lưu trữ (*bucket*) của `HashSet` và `HashMap`.
+The hash code is commonly used to choose the storage slot (*bucket*) in `HashSet` and `HashMap`.
 
-Ví dụ:
+Example:
 
 ```java
 Set<Customer> customers = new HashSet<>();
@@ -122,13 +122,13 @@ customers.add(customer);
 boolean found = customers.contains(customer);
 ```
 
-Nếu `customer.hashCode()` đổi trong khi object vẫn nằm trong tập, `contains` có thể tìm sai bucket và trả `false` dù object đã được thêm vào.
+If `customer.hashCode()` changes while the object remains in the set, `contains` may search the wrong bucket and return `false` even though the object was added.
 
-Đây là lý do **ổn định hash code theo thời gian** quan trọng với entity, nhất là entity có ID được sinh muộn hoặc các thuộc tính nghiệp vụ có thể thay đổi.
+This is why **hash code stability over time** matters for entities, especially entities whose ID is generated late or whose business attributes can change.
 
-## 3. Vòng đời entity khiến equality khó hơn value object
+## 3. Entity Lifecycle Makes Equality Harder Than for Value Objects
 
-Một entity trong Hibernate có thể đi qua các trạng thái:
+An entity in Hibernate can pass through these states:
 
 ```text
 new Customer()
@@ -141,65 +141,65 @@ new Customer()
       v
   detached entity
       |
-      | merge() trả về managed instance khác
+      | merge() returns a different managed instance
       v
   managed copy
 
-managed -- remove() --> trạng thái removed
+managed -- remove() --> removed state
 ```
 
-Tên trạng thái và chi tiết lifecycle phụ thuộc ngữ cảnh, nhưng ý nghĩa đối với equality như sau:
+State names and lifecycle details depend on context, but their implications for equality are as follows:
 
-| Trạng thái | ID có thể thế nào? | Điểm cần chú ý |
+| State | What might the ID look like? | Key Notes |
 |---|---|---|
-| Transient/new với generated ID | Thường `null` | Hai entity mới khác nhau không được bằng nhau chỉ vì ID cùng null |
-| Transient/new với assigned business ID | Có thể đã khác null | Có thể so sánh từ sớm nếu ID bất biến và duy nhất |
-| Managed | Thường có ID hoặc sắp được gán theo generator | Hibernate đồng nhất instance trong một persistence context |
-| Detached | Thường giữ ID đã có | Có thể so sánh với managed instance khác reference |
-| Removed | Có thể vẫn giữ ID trong Java | ID không chứng minh row còn tồn tại trong DB |
-| Object sau rollback | Có thể vẫn giữ ID được cấp | ID không chứng minh transaction đã commit |
+| Transient/new with generated ID | Usually `null` | Two different new entities must not be equal just because both IDs are null |
+| Transient/new with assigned business ID | May already be non-null | Can be compared early if the ID is immutable and unique |
+| Managed | Usually has an ID or is about to be assigned one by a generator | Hibernate unifies the instance within a single persistence context |
+| Detached | Usually retains its existing ID | Can be compared with a managed instance of a different reference |
+| Removed | May still retain the ID in Java | Having an ID does not prove the row still exists in the DB |
+| Object after rollback | May still retain the assigned ID | Having an ID does not prove the transaction committed |
 
-Với `GenerationType.SEQUENCE`, Hibernate thường gán ID trước `INSERT`. Với `IDENTITY`, thường cần insert để lấy ID; với UUID do provider sinh, ID có thể có trước insert. **Thời điểm ID từ null thành khác null khác nhau**, nhưng mọi chiến lược sinh ID muộn đều đặt ra vấn đề tương tự nếu entity đã tham gia hash collection trước đó.
+With `GenerationType.SEQUENCE`, Hibernate often assigns the ID before `INSERT`. With `IDENTITY`, an insert is typically required to obtain the ID; with provider-generated UUIDs, the ID may exist before insert. **The timing of when the ID transitions from null to non-null varies**, yet any late ID generation strategy poses the same issue if the entity already entered a hash collection earlier.
 
-## 4. Cần chọn thuộc tính theo tiêu chí nào?
+## 4. What Criteria Should Guide Attribute Selection?
 
-Đối với mỗi thuộc tính định đưa vào `equals()`, hãy đặt các câu hỏi:
+For each attribute you consider putting into `equals()`, ask these questions:
 
-1. **Thuộc tính có xác định cùng một thực thể theo domain không?** Hai người trùng tên không có nghĩa là một người.
-2. **Giá trị có sẵn ngay từ khi object được tạo không?** Nếu chỉ có sau `persist`, hash code dựa vào nó có thể đổi.
-3. **Giá trị có bất biến trong suốt vòng đời entity không?** Email, tên hiển thị, trạng thái, giá tiền thường có thể đổi.
-4. **Có thể null không?** Hai entity mới đều null có thể bị so sánh nhầm.
-5. **Giá trị có duy nhất và được database bảo vệ không?** Quy ước “thường không trùng” yếu hơn một ràng buộc unique thực tế.
-6. **Giá trị có cần tải LAZY hoặc gọi SQL không?** Tránh equality phải initialize association.
-7. **Giá trị có phụ thuộc locale, định dạng, normalization hoặc tenant không?**
-8. **Việc so sánh có ổn định khi entity là proxy hoặc nằm trong hệ kế thừa không?**
+1. **Does the attribute identify the same entity in the domain?** Two people sharing a name are not necessarily one person.
+2. **Is the value available immediately when the object is created?** If it only appears after `persist`, a hash code based on it can change.
+3. **Is the value immutable throughout the entity's lifecycle?** Email, display name, status, and price can often change.
+4. **Can it be null?** Two new entities both with null may be compared erroneously.
+5. **Is the value unique and protected by the database?** A convention that it "usually doesn't collide" is weaker than an actual unique constraint.
+6. **Does reading the value require LAZY loading or SQL?** Avoid equality that forces association initialization.
+7. **Does the value depend on locale, formatting, normalization, or tenant?**
+8. **Is the comparison stable when the entity is a proxy or part of an inheritance hierarchy?**
 
-Bảng đánh giá nhanh:
+Quick evaluation table:
 
-| Ứng viên | Có nên dùng để định nghĩa equality? | Vì sao |
+| Candidate | Should it define equality? | Why |
 |---|---|---|
-| `@Id` sinh tự động | Có điều kiện | Chỉ so sánh khi khác null; không để hash phụ thuộc ID mới sinh |
-| `@Id` do ứng dụng cấp, bất biến | Thường phù hợp | Định danh có sẵn sớm, nếu phạm vi duy nhất rõ |
-| Business key bất biến, unique, non-null | Thường phù hợp | Equality ổn định trước và sau persistence |
-| Tên hiển thị | Thường không | Có thể đổi và nhiều entity trùng tên |
-| Email người dùng | Thường không, nếu đổi được | Có thể đổi, tái sử dụng, cần chuẩn hóa và xác minh uniqueness |
-| Số tiền, số lượng, trạng thái | Không | Thuộc tính mutable, không phải danh tính |
-| `@Version` | Không | Tăng khi cập nhật, làm hash thay đổi |
-| `createdAt`/`updatedAt` | Thường không | Timestamp có thể đến muộn, không unique, có thể đổi |
-| Collection `@OneToMany` | Không | Có thể lazy, mutable và chứa tham chiếu vòng |
-| `@ManyToOne` tới parent | Thường tránh | Có thể lazy, mutable khi chuyển parent và dễ sinh chuỗi truy cập |
-| Trường tính toán từ dữ liệu mutable | Không | Giá trị kéo theo thay đổi |
-| Composite business key bất biến | Có thể | Cần chuẩn hóa, kiểm soát uniqueness và proxy/tenant semantics |
+| Auto-generated `@Id` | Conditionally | Compare only when non-null; do not let hash depend on a newly generated ID |
+| Application-assigned, immutable `@Id` | Often suitable | Identifier is available early, if uniqueness scope is clear |
+| Immutable, unique, non-null business key | Often suitable | Stable equality before and after persistence |
+| Display name | Usually no | Mutable and multiple entities can share the same name |
+| User email | Usually no, if mutable | Can change, be reused, and requires normalization and uniqueness verification |
+| Amount, quantity, status | No | Mutable state attributes, not identity |
+| `@Version` | No | Increments on updates, causing hash to change |
+| `createdAt`/`updatedAt` | Usually no | Timestamps may arrive late, are not unique, and can change |
+| `@OneToMany` collection | No | May be lazy, mutable, and contain circular references |
+| `@ManyToOne` to parent | Usually avoid | May be lazy, mutable when reparenting, and easily triggers traversal chains |
+| Computed field from mutable data | No | Value changes along with source data |
+| Immutable composite business key | Possible | Requires normalization, uniqueness control, and proxy/tenant semantics |
 
-Không đưa toàn bộ fields của entity vào equality theo thói quen. **Entity đại diện một đối tượng có danh tính; không phải value object so sánh bằng toàn bộ trạng thái.**
+Do not put all fields of an entity into equality out of habit. **An entity represents a thing with identity; it is not a value object compared by full state.**
 
-## 5. Có thể không override equals/hashCode
+## 5. You Can Choose Not to Override `equals`/`hashCode`
 
-Trước khi viết một dòng `equals`, cần hỏi: **ứng dụng có thật sự cần hai Java instance khác nhau đại diện cùng row được xem là bằng nhau không?**
+Before writing a single line of `equals`, ask: **does the application truly need two different Java instances representing the same row to be considered equal?**
 
-Nếu mọi thao tác diễn ra trong một `EntityManager` duy nhất, Hibernate thường bảo đảm một managed instance cho một identity. Giữ mặc định `Object.equals` có thể đơn giản và nhất quán.
+If all operations happen inside a single `EntityManager`, Hibernate generally guarantees one managed instance per identity. Keeping default `Object.equals` can be simple and consistent.
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = em.find(Customer.class, 42L);
@@ -207,32 +207,32 @@ Customer customer = em.find(Customer.class, 42L);
 Order order = new Order();
 order.assignCustomer(customer);
 
-// Tất cả thao tác ở một persistence context,
-// không cần so sánh Customer giữa các Session.
+// All operations occur in one persistence context;
+// no need to compare Customer across Sessions.
 ```
 
-Giữ mặc định có ưu điểm:
+Keeping the default has advantages:
 
-- Không có hash code đổi theo generated ID.
-- Không truy cập quan hệ lazy trong equals.
-- Không phải xử lý các quy tắc so sánh proxy/phân cấp phức tạp.
+- No hash code changing due to a generated ID.
+- No accessing lazy associations inside `equals`.
+- No having to handle complex proxy/hierarchy comparison rules.
 
-Nhưng đánh đổi là:
+But the trade-off is:
 
 ```java
 Customer first = em1.find(Customer.class, 42L);
 Customer second = em2.find(Customer.class, 42L);
 
-System.out.println(first.equals(second)); // Có thể false.
+System.out.println(first.equals(second)); // May be false.
 ```
 
-Đối với ứng dụng truyền detached entity, dùng `Set<Entity>` xuyên nhiều Session hoặc so sánh bản managed sau `merge()` với object nguồn, điều này có thể không phù hợp kỳ vọng.
+For applications passing detached entities, using `Set<Entity>` across multiple Sessions, or comparing a managed copy after `merge()` with the source object, this may not meet expectations.
 
-**Nguyên tắc:** không override chỉ là một lựa chọn có chủ đích, không phải lỗi. Chỉ override khi có semantics equality rõ ràng và use case thật sự cần nó.
+**Principle:** not overriding is an intentional choice, not a bug. Override only when there are clear equality semantics and a real use case requiring it.
 
-## 6. Lỗi phổ biến: dùng generated ID mà không kiểm tra null
+## 6. Common Mistake: Using a Generated ID Without a Null Check
 
-Giả sử entity:
+Suppose we have an entity:
 
 ```java
 @Entity
@@ -246,7 +246,7 @@ public class Product {
 }
 ```
 
-Implementation sai:
+Wrong implementation:
 
 ```java
 @Override
@@ -259,7 +259,7 @@ public boolean equals(Object other) {
 }
 ```
 
-Hai object mới:
+Two new objects:
 
 ```java
 Product a = new Product("Bàn phím");
@@ -268,19 +268,19 @@ Product b = new Product("Chuột");
 // a.id == null
 // b.id == null
 
-System.out.println(a.equals(b)); // true nếu dùng implementation sai.
+System.out.println(a.equals(b)); // true with the wrong implementation.
 ```
 
-Hai sản phẩm mới **không phải một entity** chỉ vì chưa được cấp khóa. Equality này có thể khiến `HashSet` bỏ mất một phần tử trước khi chúng được lưu.
+Two new products are **not one entity** merely because neither has been assigned a key yet. This equality can cause a `HashSet` to drop one element before they are saved.
 
-Hướng xử lý khi dùng generated ID:
+How to handle generated IDs:
 
-- `this == other` luôn được xem là bằng nhau.
-- Hai instance khác nhau với ID null **không bằng nhau**.
-- Chỉ so sánh ID khi đã khác null.
-- Kèm quy tắc kiểm tra loại entity thực tế.
+- `this == other` is always considered equal.
+- Two different instances with null IDs are **not equal**.
+- Compare IDs only when non-null.
+- Include a check for the actual entity type.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 if (this == other) {
@@ -293,11 +293,11 @@ return getId() != null
     && getId().equals(that.getId());
 ```
 
-Mẫu này giải quyết **null ID trong equals**, nhưng còn một vấn đề lớn: cách tính `hashCode()`.
+This pattern solves **null IDs in equals**, yet a major issue remains: how `hashCode()` is computed.
 
-## 7. Lỗi thứ hai: hashCode phụ thuộc generated ID thay đổi
+## 7. Second Mistake: `hashCode` Depending on a Changing Generated ID
 
-Một cách viết dễ nghĩ ra:
+An intuitive implementation:
 
 ```java
 @Override
@@ -306,7 +306,7 @@ public int hashCode() {
 }
 ```
 
-Nhưng với entity có generated ID:
+But for an entity with a generated ID:
 
 ```java
 Product product = new Product("Bàn phím");
@@ -319,12 +319,12 @@ boolean before = products.contains(product); // true
 entityManager.persist(product);
 
 boolean after = products.contains(product);
-// Có thể false nếu hashCode đổi khi ID được gán.
+// May be false if hashCode changed when the ID was assigned.
 ```
 
-Khi thêm `product`, hash code được tính từ `id == null`. Sau `persist`, ID có thể thành `123`, khiến hash code khác. `HashSet` không tự di chuyển object tới bucket mới.
+When `product` is added, the hash code is computed from `id == null`. After `persist`, the ID may become `123`, giving a different hash code. `HashSet` does not automatically move the object to the new bucket.
 
-Một lỗi tương tự xảy ra nếu dùng entity làm khóa của `HashMap`:
+A similar bug happens if the entity is used as a `HashMap` key:
 
 ```java
 Map<Product, String> labels = new HashMap<>();
@@ -332,14 +332,14 @@ Map<Product, String> labels = new HashMap<>();
 labels.put(product, "new");
 entityManager.persist(product);
 
-String label = labels.get(product); // Có thể null dù key còn trong map.
+String label = labels.get(product); // May be null even though the key is still in the map.
 ```
 
-**Quy tắc tổng quát:** không dùng một field có thể đổi trong khi object nằm trong hash collection để tính `hashCode` của object đó.
+**General rule:** never use a field that can change while an object is in a hash collection to compute that object's `hashCode`.
 
-### Giải pháp thường dùng: hashCode ổn định theo kiểu entity
+### Common Solution: A Stable `hashCode` by Entity Type
 
-Với generated ID, một phương án là cho mọi instance cùng một loại entity trả **cùng một hash code** bất kể ID:
+With a generated ID, one approach is for every instance of the same entity type to return **the same hash code** regardless of ID:
 
 ```java
 @Override
@@ -348,15 +348,15 @@ public int hashCode() {
 }
 ```
 
-Hash code hằng theo loại entity không phân tán đều như hash theo ID, nhưng nó không đổi khi `id` từ null thành giá trị. Vì contract Java chỉ yêu cầu hai object bằng nhau có hash bằng nhau, cách này hợp lệ.
+A constant hash code per entity type does not distribute as evenly as an ID-based hash, but it does not change when `id` goes from null to a value. Because the Java contract only requires equal objects to have equal hashes, this is valid.
 
-Đánh đổi: nếu đặt hàng trăm nghìn entity cùng loại vào một `HashSet`, nhiều phần tử nằm cùng bucket và hiệu năng có thể kém. Khi collection quá lớn, hãy cân nhắc dữ liệu phù hợp hơn như `Map<Long, DTO>` sau khi ID có sẵn, hoặc business key bất biến.
+Trade-off: if you place hundreds of thousands of entities of the same type into a single `HashSet`, many elements land in the same bucket and performance can suffer. When collections grow very large, consider better structures like `Map<Long, DTO>` once IDs exist, or an immutable business key.
 
-**Đừng tối ưu phân bố hash bằng cách hy sinh tính đúng đắn.**
+**Do not optimize hash distribution at the expense of correctness.**
 
-## 8. Mẫu equals/hashCode dựa trên generated ID
+## 8. Pattern for `equals`/`hashCode` Based on a Generated ID
 
-Đây là một mẫu dành cho **entity không có phân cấp kế thừa phức tạp**, dùng ID `Long` được provider sinh:
+Here is a pattern for an **entity without a complex inheritance hierarchy**, using a provider-generated `Long` ID:
 
 ```java
 import jakarta.persistence.*;
@@ -404,47 +404,47 @@ public class Product {
 }
 ```
 
-Mẫu trên có các tính chất:
+This pattern has the following properties:
 
-- Hai object mới khác reference, cùng ID null: **không bằng nhau**.
-- Một object tự so sánh với chính nó: **bằng nhau**.
-- Hai object của `Product` có ID khác null và bằng nhau: **bằng nhau** theo chính sách.
-- Hash code **không thay đổi** khi Hibernate gán ID.
-- Không sử dụng `name`, vì tên không nhất thiết unique và có thể sửa.
+- Two new objects with different references, both with null ID: **not equal**.
+- An object compared with itself: **equal**.
+- Two `Product` objects with non-null, equal IDs: **equal** under this policy.
+- Hash code **does not change** when Hibernate assigns the ID.
+- Does not use `name`, since names are not necessarily unique and can be edited.
 
-### Giới hạn của kiểm tra `instanceof`
+### Limitations of the `instanceof` Check
 
-Nếu `Product` có các lớp con entity thật sự và chúng được phép có ID trùng trong những identity space khác nhau, kiểm tra `instanceof Product` có thể quá rộng. Trong một hệ kế thừa, lựa chọn equality phải phù hợp với:
+If `Product` has real entity subclasses and they are allowed to have overlapping IDs in different identity spaces, `instanceof Product` may be too broad. In an inheritance hierarchy, the equality choice must match:
 
-- Cách Hibernate ánh xạ inheritance.
-- Việc ID dùng chung giữa các subtype hay không.
-- Java proxy có subclass entity hay không.
-- Domain có chấp nhận entity con loại khác là cùng danh tính không.
+- How Hibernate maps inheritance.
+- Whether IDs are shared across subtypes.
+- Whether Java proxies subclass entities.
+- Whether the domain accepts different child entity types as sharing the same identity.
 
-Mẫu trên là lựa chọn thực dụng cho **entity class cụ thể không có hierarchy phức tạp**, không phải công thức đúng tuyệt đối cho mọi hệ entity.
+The pattern above is a pragmatic choice for a **concrete entity class without complex inheritance**, not an absolute formula for all entity models.
 
-### Vì sao nên dùng getter ID?
+### Why Use the ID Getter?
 
-Ví dụ dùng `getId()` thay vì trực tiếp `that.id`. Với một Hibernate proxy, identifier có thể được quản lý qua proxy initializer; truy cập field trực tiếp không luôn phản ánh cùng semantics với getter.
+The example uses `getId()` instead of directly reading `that.id`. On a Hibernate proxy, the identifier may be managed through the proxy initializer; direct field access does not always reflect the same semantics as the getter.
 
-Điều đó **không bảo đảm** getter ID sẽ không phát sinh SQL trong mọi version/cấu hình, nhất là nếu proxy bị khởi tạo khi gọi `equals()` hoặc các thiết lập JPA compliance đặc biệt. Cần hiểu cách provider xử lý proxy trong ứng dụng cụ thể.
+That **does not guarantee** the ID getter will never trigger SQL in every version/configuration, especially if the proxy gets initialized during `equals()` or under specific JPA compliance settings. You must understand how your provider handles proxies in your specific application.
 
-## 9. Hibernate proxy và kiểm tra loại thực thể
+## 9. Hibernate Proxies and Entity Type Checks
 
-Một association lazy có thể là proxy:
+A lazy association may be a proxy:
 
 ```java
 Product reference =
     entityManager.getReference(Product.class, 42L);
 ```
 
-Ở cơ chế proxy subclass, kiểu runtime của reference có thể khác class Java gốc:
+Under subclass-based proxying, the runtime type of `reference` can differ from the original Java class:
 
 ```java
-reference.getClass() == Product.class // Có thể false.
+reference.getClass() == Product.class // May be false.
 ```
 
-Vì vậy, implementation dạng:
+Therefore, an implementation like:
 
 ```java
 if (getClass() != other.getClass()) {
@@ -452,13 +452,13 @@ if (getClass() != other.getClass()) {
 }
 ```
 
-có thể so sánh sai **proxy Product** với **instance Product**.
+can wrongly compare a **Product proxy** with a **Product instance**.
 
-Ngược lại, chỉ dùng `instanceof` trên một root entity có nhiều subtype có thể trộn những loại nghiệp vụ vốn phải phân biệt.
+Conversely, using only `instanceof` on a root entity with multiple subtypes can mix business types that ought to be distinguished.
 
-### Một helper Hibernate-specific để lấy entity class qua proxy
+### A Hibernate-Specific Helper to Obtain the Entity Class Across Proxies
 
-Nếu muốn so sánh theo **loại entity thực chất** trong Hibernate, có thể dùng contract `HibernateProxy`:
+If you want to compare by the **actual entity type** in Hibernate, you can use the `HibernateProxy` contract:
 
 ```java
 import org.hibernate.proxy.HibernateProxy;
@@ -477,13 +477,13 @@ public final class EntityTypes {
 }
 ```
 
-Trong trường hợp proxy chuẩn, helper trên lấy class entity được proxy đại diện thay vì subclass runtime. API/chi tiết có thể khác theo phiên bản và bytecode enhancement; code phụ thuộc vào Hibernate, không còn di động thuần Jakarta Persistence.
+In the standard proxy case, the helper above retrieves the entity class represented by the proxy rather than the runtime subclass. APIs/details may vary by version and bytecode enhancement; the code depends on Hibernate and is no longer pure portable Jakarta Persistence.
 
-Không nên mặc định thay bằng `Hibernate.getClass(proxy)` mà chưa đọc Javadoc của version đang dùng: một số API lấy class có thể cần **initialize proxy** và có tác dụng phụ về SQL. Nếu tránh lazy initialization là yêu cầu, phải hiểu rõ contract cụ thể.
+Do not blindly replace it with `Hibernate.getClass(proxy)` without reading the Javadoc of the version in use: some class-inspection APIs may need to **initialize the proxy** and have SQL side effects. If avoiding lazy initialization is a requirement, you must verify the exact contract.
 
-### Mẫu dựa trên generated ID và persistent class
+### Pattern Based on Generated ID and Persistent Class
 
-Với một **entity không có semantics equality xuyên các subtype**:
+For an **entity without cross-subtype equality semantics**:
 
 ```java
 import org.hibernate.proxy.HibernateProxy;
@@ -532,25 +532,25 @@ public class Product {
 }
 ```
 
-Ý tưởng:
+Key ideas:
 
-- Entity type được xác định nhất quán cho object thật và proxy Hibernate tiêu chuẩn.
-- Chỉ so sánh ID khi khác null.
-- `hashCode()` ổn định theo persistent class, không phụ thuộc ID.
+- Entity type is determined consistently for real objects and standard Hibernate proxies.
+- IDs are compared only when non-null.
+- `hashCode()` is stable per persistent class and independent of the ID.
 
-**Lưu ý kỹ thuật:** proxy có thể intercept lời gọi `equals()`, và behavior initialization còn phụ thuộc cách bytecode/proxy được tạo. Ví dụ này là chiến lược equality ở tầng ứng dụng, không phải lời cam kết “gọi equals trên proxy luôn không truy vấn”. Một hệ kế thừa phức tạp cần chính sách riêng.
+**Technical note:** proxies can intercept `equals()` calls, and initialization behavior also depends on how bytecode/proxies are generated. This example is an application-level equality strategy, not a promise that "calling equals on a proxy never runs a query." A complex inheritance hierarchy needs its own policy.
 
-### Quan hệ với `getReference()` và `find()`
+### Relationship With `getReference()` and `find()`
 
-Khi một Session có entity đã managed, Hibernate có thể dùng cùng reference identity cho các lần lấy cùng ID. Khi so sánh giữa các Session, một bên có thể là proxy chưa initialize và một bên là entity loaded.
+When a Session already holds a managed entity, Hibernate can reuse the same reference identity across lookups for the same ID. When comparing across Sessions, one side may be an uninitialized proxy and the other a loaded entity.
 
-Vì vậy, nếu nghiệp vụ thật sự yêu cầu equality giữa các Session, cần xem proxy là một phần của mô hình kiểm thử chứ không chỉ thử với hai object `new`.
+Therefore, if the business truly requires equality across Sessions, include proxies in your test model rather than only testing with two `new` objects.
 
-## 10. Business key bất biến: khi nào phù hợp hơn ID?
+## 10. Immutable Business Keys: When Are They Better Than IDs?
 
-Đôi khi entity có một natural key tồn tại ngay từ khi tạo object và không được phép đổi trong suốt vòng đời.
+Sometimes an entity has a natural key that exists as soon as the object is created and is never allowed to change during its lifecycle.
 
-Ví dụ `Country` có mã ISO hai chữ cái được chuẩn hóa:
+For example, `Country` with a normalized two-letter ISO code:
 
 ```java
 import jakarta.persistence.*;
@@ -617,49 +617,49 @@ public class Country {
 }
 ```
 
-Trong ví dụ, `isoCode`:
+In this example, `isoCode`:
 
-1. Được gán ngay khi tạo entity.
-2. Được chuẩn hóa theo một quy tắc nhất quán.
-3. Không có public setter.
-4. Có ràng buộc unique trong database.
-5. Không phụ thuộc vào ID sinh tự động.
-6. Có ý nghĩa nghiệp vụ bền vững, khác `displayName`.
+1. Is assigned immediately upon entity creation.
+2. Is normalized according to a consistent rule.
+3. Has no public setter.
+4. Has a unique constraint in the database.
+5. Does not depend on an auto-generated ID.
+6. Carries durable business meaning, unlike `displayName`.
 
-Nhờ đó, `hashCode()` không phải thay đổi sau `persist()`.
+As a result, `hashCode()` never needs to change after `persist()`.
 
-### “Không có setter” chưa đủ để chứng minh bất biến
+### "No Setter" Is Not Enough to Prove Immutability
 
-`@Column(updatable = false)` có thể khiến Hibernate bỏ cột khỏi SQL `UPDATE` trong đường ghi ORM thông thường, nhưng nó **không tự ngăn Java code/reflection sửa field**, không tự ngăn SQL trực tiếp đổi giá trị, và không bảo đảm uniqueness nếu schema thật không có constraint.
+`@Column(updatable = false)` can make Hibernate omit the column from SQL `UPDATE` in normal ORM write paths, but it **does not prevent Java code/reflection from modifying the field**, does not prevent direct SQL from changing the value, and does not guarantee uniqueness if the actual schema lacks a constraint.
 
-Để dùng business key làm equality, cần bảo vệ bất biến ở **tầng domain, mapping và schema thực tế**. Nếu business key có thể bị đổi bởi migration, quy trình vận hành phải hiểu tác động tới cache và các đối tượng đang ở trong hash collection.
+To use a business key for equality, you must protect immutability across **the domain layer, mapping, and actual schema**. If a business key can be changed by migrations, operational procedures must understand the impact on caches and objects currently residing in hash collections.
 
-### Khi business key có thể đổi
+### When a Business Key Can Change
 
-Email đăng nhập là ví dụ điển hình:
+Login email is a classic example:
 
 ```java
 private String email;
 ```
 
-Ngay cả khi email unique ở một thời điểm, người dùng có thể đổi email; địa chỉ cũ có thể được cấp cho người khác. Khi dùng email trong `hashCode`, thay đổi email làm `HashSet` và `HashMap` gặp lỗi tương tự generated ID.
+Even if email is unique at a given moment, a user may change their email, and the old address might later be assigned to someone else. When email is used in `hashCode`, changing it causes `HashSet` and `HashMap` to suffer the same bug as generated IDs.
 
-Vì vậy, **unique không đồng nghĩa immutable**. Muốn dùng email làm danh tính, domain phải thực sự cam kết email không bao giờ thay đổi hoặc có một identifier bền vững khác.
+Therefore, **unique does not mean immutable**. To use email as identity, the domain must genuinely commit that email will never change, or else rely on another durable identifier.
 
-## 11. Business key gồm nhiều thuộc tính
+## 11. Composite Business Keys
 
-Một business key đôi khi phải là **tổ hợp các trường**, không có trường đơn lẻ nào unique.
+A business key sometimes must be a **combination of fields**, where no single field is unique on its own.
 
-Ví dụ mã sản phẩm từ hệ thống ngoài chỉ unique trong phạm vi nhà cung cấp:
+For example, a product code from an external system is only unique per supplier:
 
 ```text
 supplierCode = "SUP-01"
 externalSku  = "A-100"
 ```
 
-Cặp `(supplierCode, externalSku)` mới xác định sản phẩm.
+The pair `(supplierCode, externalSku)` together identifies the product.
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 @Entity
@@ -711,31 +711,31 @@ public class SupplierProduct {
 }
 ```
 
-Cặp thuộc tính này chỉ phù hợp khi:
+This pair of attributes is suitable only when:
 
-- Cả hai được cấp trước khi object vào hash collection.
-- Cả hai không đổi trong vòng đời thực thể.
-- Có constraint unique đúng phạm vi.
-- Chuẩn hóa khoảng trắng, case, Unicode hoặc ký hiệu nếu hệ thống yêu cầu.
-- Không có hai entity type khác nhau bị so sánh nhập nhằng.
+- Both are supplied before the object enters a hash collection.
+- Neither changes over the entity's lifecycle.
+- There is a properly scoped unique constraint.
+- Whitespace, casing, Unicode, or symbols are normalized if required by the system.
+- Two different entity types are not ambiguously compared.
 
-Nếu `supplierCode` là một `@ManyToOne` entity thay vì chuỗi, không nên máy móc đưa cả `Supplier` entity vào `equals`. Có thể chọn một mã bất biến hoặc một value object chứa định danh ổn định, tránh kích hoạt lazy loading.
+If `supplierCode` were a `@ManyToOne` entity instead of a string, you should not mechanically put the entire `Supplier` entity into `equals`. Instead, choose an immutable code or a value object containing a stable identifier, avoiding triggering lazy loading.
 
-### Multi-tenant và business key
+### Multi-Tenancy and Business Keys
 
-Một `externalSku` có thể unique trong **một tenant**, không phải toàn hệ thống. Khi định nghĩa equality xuyên tenant, cần xét khóa nghiệp vụ gồm tenant:
+An `externalSku` may be unique within **one tenant**, not system-wide. When defining equality across tenants, include the tenant in the business key:
 
 ```text
 (tenantId, supplierCode, externalSku)
 ```
 
-Nếu hai object ở tenant khác nhau có cùng `supplierCode` và `externalSku`, nhưng `equals` bỏ qua tenant, chúng có thể bị coi là một thực thể.
+If two objects in different tenants share the same `supplierCode` and `externalSku` but `equals` ignores the tenant, they could be treated as a single entity.
 
-Bởi vậy, “unique” phải luôn được hiểu kèm **phạm vi**, không chỉ theo tên field.
+Hence, "unique" must always be understood together with its **scope**, not just by field name.
 
-## 12. `@NaturalId` liên quan gì đến equals/hashCode?
+## 12. How Does `@NaturalId` Relate to `equals`/`hashCode`?
 
-Hibernate có annotation riêng `@NaturalId` để mô tả định danh tự nhiên:
+Hibernate has a dedicated `@NaturalId` annotation to describe natural identifiers:
 
 ```java
 import org.hibernate.annotations.NaturalId;
@@ -745,33 +745,33 @@ import org.hibernate.annotations.NaturalId;
 private String isoCode;
 ```
 
-Natural ID giúp Hibernate hiểu một số cách tra cứu và có thể tích hợp với cơ chế cache natural-id khi được cấu hình. Nhưng:
+Natural IDs help Hibernate understand certain lookups and can integrate with natural-id caching when configured. However:
 
-- **`@NaturalId` không tự tạo `equals()` hoặc `hashCode()`.**
-- Nó **không bắt buộc** ứng dụng phải dùng trường ấy cho Java equality.
-- `mutable = false` mô tả ý định bất biến ở mapping; không thay thế toàn bộ ràng buộc hoặc quy tắc domain.
-- Với natural ID có thể thay đổi (`mutable = true`), dùng nó trong `hashCode` sẽ nguy hiểm nếu entity nằm trong hash collection trước khi thay đổi.
+- **`@NaturalId` does not automatically generate `equals()` or `hashCode()`.**
+- It **does not require** the application to use that field for Java equality.
+- `mutable = false` expresses immutability intent in the mapping; it does not replace full constraints or domain rules.
+- With a mutable natural ID (`mutable = true`), using it in `hashCode` is dangerous if the entity resides in a hash collection before being modified.
 
-Ví dụ tra cứu theo natural ID trong Hibernate API:
+Example natural-ID lookup in the Hibernate API:
 
 ```java
 Country country = session.bySimpleNaturalId(Country.class)
     .load("VN");
 ```
 
-Đây là một cách tìm entity theo natural ID, **khác** với việc định nghĩa equality của Java object.
+This is a way to look up an entity by natural ID, **distinct** from defining Java object equality.
 
-### Có thể dùng `@NaturalId` mutable làm equality không?
+### Can a Mutable `@NaturalId` Be Used for Equality?
 
-Cần rất thận trọng. Nếu một trường được phép đổi, entity vẫn là cùng entity nghiệp vụ dù mã tự nhiên thay đổi. Equality theo giá trị mới có thể thay đổi giữa hai thời điểm và gây vấn đề với `Set`/`Map`.
+Exercise great caution. If a field is allowed to change, the entity remains the same business entity even when the natural code changes. Equality based on the new value can differ between two points in time and break `Set`/`Map`.
 
-Trong đa số trường hợp có natural ID mutable, khóa kỹ thuật không đổi hoặc một business identity khác bất biến thường phù hợp hơn để biểu diễn danh tính dài hạn.
+In most cases with a mutable natural ID, an unchanging technical key or another immutable business identity is better suited to represent long-term identity.
 
-## 13. Assigned ID và UUID do ứng dụng tạo
+## 13. Assigned IDs and Application-Generated UUIDs
 
-Nếu ID được gán **trước khi entity có thể tham gia collection**, việc dùng ID trong `equals/hashCode` đơn giản hơn.
+If the ID is assigned **before the entity can enter any collection**, using the ID in `equals/hashCode` is simpler.
 
-Ví dụ UUID tạo trong constructor:
+Example UUID generated in the constructor:
 
 ```java
 import java.util.UUID;
@@ -816,36 +816,36 @@ public class AuditEvent {
 }
 ```
 
-ID ở đây là **assigned UUID**, được cấp trong constructor ứng dụng. Vì vậy, object mới hợp lệ có ID ngay khi được tạo và hash theo ID có thể ổn định.
+The ID here is an **assigned UUID**, issued in the application constructor. Thus a valid new object has an ID as soon as it is created and an ID-based hash can be stable.
 
-Nhưng cần nhớ:
+However, remember:
 
-- JPA vẫn cần constructor không tham số; object được Hibernate dựng từ database sẽ nhận ID qua persistence mechanism.
-- Code không được đổi `id` sau khi tạo object.
-- Một số luồng thử nghiệm/deserialization có thể tạo object không hợp lệ với ID null; cần quy tắc xử lý rõ.
-- Nếu ứng dụng đổi sang `@GeneratedValue(strategy = UUID)` mà ID **không có sẵn cho đến khi gọi `persist`**, hash theo ID lại có nguy cơ đổi.
+- JPA still requires a no-arg constructor; objects hydrated from the database by Hibernate receive their ID through the persistence mechanism.
+- Code must not change `id` after object creation.
+- Some test/deserialization flows might construct invalid objects with a null ID; clear handling rules are needed.
+- If the application switches to `@GeneratedValue(strategy = UUID)` where the ID is **not available until `persist` is called**, an ID-based hash risks changing again.
 
-**Không phải “UUID” tự làm hash ổn định; vấn đề là **ID được gán khi nào** và sau đó có bất biến hay không.**
+**It is not "UUID" itself that makes a hash stable; what matters is **when the ID is assigned** and whether it stays immutable afterward.**
 
-### ID do đối tác cấp
+### Partner-Assigned IDs
 
-Nếu khóa là `externalId` do hệ thống bên ngoài cấp, cần chắc chắn:
+If the key is an `externalId` issued by an external system, make sure:
 
-- Không trùng trong phạm vi dữ liệu dự kiến.
-- Không bị đối tác tái sử dụng khi một bản ghi bị xóa.
-- Không đổi khi đối tác sửa mã hiển thị.
-- Được chuẩn hóa nhất quán trước khi dùng vào equals.
+- It does not collide within the expected data scope.
+- It is not reused by the partner after a record is deleted.
+- It does not change when the partner edits a display code.
+- It is normalized consistently before being used in `equals`.
 
-Một mã nhìn có vẻ như ID nhưng vẫn đổi theo thời gian thì không đủ ổn định cho hashing.
+A code that looks like an ID yet changes over time is not stable enough for hashing.
 
-## 14. Khóa tổng hợp: `@EmbeddedId` và equals/hashCode
+## 14. Composite Keys: `@EmbeddedId` and `equals`/`hashCode`
 
-Với entity có **composite primary key**, cách thiết kế equality thường tách thành hai vấn đề:
+For an entity with a **composite primary key**, equality design usually splits into two concerns:
 
-1. **Lớp khóa** `@Embeddable` phải có `equals()/hashCode()` nhất quán với các thành phần khóa.
-2. **Entity** có thể dùng khóa đó cho equality, với điều kiện khóa là danh tính ổn định và được gán đúng thời điểm.
+1. **The key class** (`@Embeddable`) must have `equals()/hashCode()` consistent with the key components.
+2. **The entity** may use that key for equality, provided the key represents a stable identity and is assigned at the right time.
 
-Ví dụ một dòng kết quả có khóa gồm `studentId` và `courseId`:
+Example of an enrollment row with a key composed of `studentId` and `courseId`:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -938,23 +938,23 @@ public class Enrollment {
 }
 ```
 
-Ở ví dụ này, `EnrollmentId` được tạo đủ hai thành phần **trước** khi entity tham gia collection và không được phép thay đổi trong domain. Khi bảo đảm điều kiện ấy, hash theo composite ID là phù hợp.
+In this example, `EnrollmentId` is created with both components **before** the entity enters any collection and is not allowed to change in the domain. When that condition holds, hashing by the composite ID is appropriate.
 
-Nếu khóa có thể được bổ sung muộn (`studentId` ban đầu null, sau đó mới cấp), `hashCode` của entity có thể đổi. Trong tình huống đó cần thiết kế lại thời điểm gán khóa hoặc dùng chiến lược hash ổn định như với generated ID.
+If part of the key can be filled in late (`studentId` initially null and assigned later), the entity's `hashCode` can change. In that situation, redesign when the key is assigned or use a stable hash strategy as with generated IDs.
 
-### `@IdClass` thì sao?
+### What About `@IdClass`?
 
-Với `@IdClass`, lớp khóa cũng cần triển khai `equals()/hashCode()` đúng trên các thành phần khóa. Entity vẫn có thể cần chính sách equality riêng nếu ứng dụng sử dụng nó trong collection. Không nên dựa vào `@IdClass` để Hibernate “tự sửa” phương thức `equals` của entity.
+With `@IdClass`, the key class must also implement `equals()/hashCode()` properly over the key components. The entity itself may still need its own equality policy if the application uses it in collections. Do not rely on `@IdClass` for Hibernate to "automatically fix" the entity's `equals` method.
 
-### Tránh dùng entity object làm thành phần khóa khi không cần
+### Avoid Using Entity Objects as Key Components When Unnecessary
 
-Composite key bền vững thường dễ xử lý hơn nếu chứa các scalar ID hoặc value object ổn định. Đưa nguyên association lazy vào equality của khóa có thể làm phép so sánh phức tạp và phát sinh truy vấn.
+Durable composite keys are usually easier to handle when they contain scalar IDs or stable value objects. Putting an entire lazy association into key equality can complicate comparisons and trigger queries.
 
-Nếu mapping dùng `@MapsId`, cần hiểu khi nào các thành phần ID trở nên có giá trị và tránh đặt entity vào hash collection trước thời điểm khóa đã ổn định.
+If a mapping uses `@MapsId`, understand when the ID components become populated and avoid placing the entity in hash collections before the key is stable.
 
-## 15. Không đưa collection và quan hệ lazy vào equality
+## 15. Do Not Include Collections and Lazy Associations in Equality
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -974,7 +974,7 @@ public class Order {
 }
 ```
 
-Implementation so sánh tất cả field:
+An implementation comparing all fields:
 
 ```java
 return Objects.equals(id, that.id)
@@ -983,26 +983,26 @@ return Objects.equals(id, that.id)
     && Objects.equals(status, that.status);
 ```
 
-có nhiều vấn đề:
+has several problems:
 
-- `status` thay đổi trong vòng đời đơn hàng nhưng không làm đơn hàng trở thành một thực thể khác.
-- `customer` có thể là proxy, gọi `equals` trên nó có thể dẫn tới khởi tạo lazy.
-- `lines` là collection mutable; thêm/xóa một dòng khiến equality/hash thay đổi.
-- `OrderLine` có thể tham chiếu ngược `Order`, dẫn tới đệ quy khi so sánh toàn graph.
-- Hai object đại diện cùng Order ID có thể giữ trạng thái lines khác nhau ở hai Session, khiến equals trả false.
-- Chỉ để so sánh hai Order, chương trình có thể phát sinh hàng loạt SQL hoặc `LazyInitializationException` khi Session đã đóng.
+- `status` changes during the order lifecycle without making the order a different entity.
+- `customer` may be a proxy; calling `equals` on it can trigger lazy initialization.
+- `lines` is a mutable collection; adding/removing a line changes equality/hash.
+- `OrderLine` may reference back to `Order`, causing recursion when comparing the whole graph.
+- Two objects representing the same Order ID may hold different line states in two Sessions, causing `equals` to return false.
+- Merely to compare two Orders, the program may emit numerous SQL queries or throw `LazyInitializationException` once the Session is closed.
 
-**Nguyên tắc:** trong entity, các quan hệ và thuộc tính trạng thái mutable thường **không thuộc danh tính** và không nên được đưa vào `equals()/hashCode()`.
+**Principle:** in an entity, associations and mutable state attributes generally **do not belong to identity** and should not be included in `equals()/hashCode()`.
 
-### Ngoại lệ có chủ đích
+### Intentional Exceptions
 
-Một business key có thể bao gồm **mã bất biến của một entity liên quan** — ví dụ `(issuerCode, documentNumber)`. Khi đó nên biểu diễn khóa bằng scalar/value object phù hợp thay vì so sánh toàn bộ entity `Issuer` và gọi `issuer.getDocuments()`.
+A business key may include the **immutable code of a related entity** — for example `(issuerCode, documentNumber)`. In that case, represent the key with an appropriate scalar/value object rather than comparing the entire `Issuer` entity and invoking `issuer.getDocuments()`.
 
-Nếu domain thật sự định nghĩa danh tính thông qua quan hệ, cần đảm bảo việc lấy thành phần khóa không gây lazy access ngoài ý muốn và có semantics bất biến. Đây là quyết định mô hình hóa nghiêm túc, không nên suy ra tự động từ `@ManyToOne`.
+If the domain genuinely defines identity through an association, ensure obtaining the key component does not cause unintended lazy access and has immutable semantics. This is a serious modeling decision, not something to infer automatically from `@ManyToOne`.
 
-## 16. Tránh đưa thuộc tính mutable và trường quản lý bởi Hibernate vào hashCode
+## 16. Avoid Putting Mutable Attributes and Hibernate-Managed Fields in `hashCode`
 
-Các trường sau thường không nên dùng:
+The following fields should generally not be used:
 
 ### 16.1. `@Version`
 
@@ -1011,49 +1011,49 @@ Các trường sau thường không nên dùng:
 private long version;
 ```
 
-Giá trị version có thể tăng mỗi lần cập nhật. Nếu hash dựa vào version, một entity đang nằm trong `HashSet` có thể trở nên không tìm thấy sau flush.
+The version value can increment on every update. If the hash depends on version, an entity sitting in a `HashSet` can become unfindable after flush.
 
-Ngoài ra, hai instance cùng entity ID có thể giữ version khác nhau do tải tại các thời điểm khác nhau; đó không biến chúng thành hai entity khác.
+In addition, two instances with the same entity ID can hold different versions because they were loaded at different times; that does not make them two different entities.
 
-### 16.2. Timestamp
+### 16.2. Timestamps
 
 ```java
 private Instant createdAt;
 private Instant updatedAt;
 ```
 
-`createdAt` có thể được gán trong callback hoặc do database khi insert. `updatedAt` có thể thay đổi mỗi lần update. Cả hai không mặc nhiên xác định danh tính, và thường không unique.
+`createdAt` may be populated in a callback or by the database on insert. `updatedAt` can change on every update. Neither determines identity by default, and they are usually not unique.
 
-### 16.3. Trạng thái mềm/xóa mềm
+### 16.3. Soft Status / Soft Delete
 
 ```java
 private boolean deleted;
 private boolean active;
 ```
 
-Một entity vẫn là cùng một identity dù được vô hiệu hóa hoặc đánh dấu xóa mềm. Nếu equality thay đổi theo `deleted`, cùng một row có thể bị xem như một object khác khi trạng thái thay đổi.
+An entity keeps the same identity even when deactivated or soft-deleted. If equality changes with `deleted`, the same row can be treated as a different object when its state changes.
 
-### 16.4. Tên, mô tả, giá, số lượng
+### 16.4. Name, Description, Price, Quantity
 
-Các trường này thuộc **trạng thái** entity; chúng có thể thay đổi mà không thay đổi danh tính. Không dùng chúng chỉ vì IDE có nút “Generate equals/hashCode from all fields”.
+These fields belong to entity **state**; they can change without changing identity. Do not include them just because the IDE has a "Generate equals/hashCode from all fields" button.
 
-### 16.5. Các kiểu số thập phân có semantics riêng
+### 16.5. Decimal Types With Specific Semantics
 
-Nếu business key thực sự chứa `BigDecimal`, cần hiểu `BigDecimal.equals` xét cả scale:
+If a business key genuinely contains a `BigDecimal`, keep in mind that `BigDecimal.equals` considers scale:
 
 ```java
 new BigDecimal("2.0").equals(new BigDecimal("2.00")) // false
 ```
 
-Một khóa nghiệp vụ cần so sánh theo giá trị số có thể cần chuẩn hóa scale và dùng một dạng biểu diễn ổn định. Tuy nhiên, **không tự thay bằng `compareTo` trong equals mà quên thiết kế hash tương ứng**, vì khi `equals` coi hai giá trị bằng nhau thì `hashCode` bắt buộc như nhau.
+A business key needing numeric comparison may require scale normalization and a stable representation. However, **do not simply substitute `compareTo` in `equals` while forgetting to design a matching hash**, because whenever `equals` considers two values equal, `hashCode` must match.
 
-Với các business key chứa chuỗi, quy tắc normalize/collation Unicode, case và khoảng trắng cũng quan trọng tương tự.
+For business keys containing strings, Unicode normalization/collation, casing, and whitespace rules are equally important.
 
-## 17. Lombok trên entity: tiện nhưng dễ sinh sai semantics
+## 17. Lombok on Entities: Convenient, Yet Easy to Generate Wrong Semantics
 
-Lombok giúp giảm boilerplate Java, nhưng một số annotation có thể sinh equality không mong muốn cho entity.
+Lombok reduces Java boilerplate, but certain annotations can generate undesirable equality for entities.
 
-Ví dụ:
+Example:
 
 ```java
 @Data
@@ -1071,19 +1071,19 @@ public class Customer {
 }
 ```
 
-`@Data` thường tạo `equals()`, `hashCode()` và `toString()` dựa trên các fields theo quy tắc Lombok. Những field như `id` sinh muộn, `name` mutable và `orders` lazy khiến implementation mặc định khó phù hợp cho entity.
+`@Data` typically generates `equals()`, `hashCode()`, and `toString()` from fields according to Lombok rules. Fields such as a late-generated `id`, mutable `name`, and lazy `orders` make the default implementation ill-suited for entities.
 
-Các tác động có thể là:
+Potential consequences include:
 
-- Hai transient entity có ID null bị coi bằng nhau theo cách không mong muốn.
-- Thay đổi trạng thái làm hash thay đổi.
-- `equals` hoặc `toString` đi vào collection lazy.
-- Quan hệ hai chiều `Customer ↔ Order` có thể dẫn tới recursion.
-- Những truy vấn không được dự tính xuất hiện trong log hoặc JSON serialization.
+- Two transient entities with null IDs are unexpectedly treated as equal.
+- State changes alter the hash.
+- `equals` or `toString` traverses lazy collections.
+- Bidirectional `Customer ↔ Order` relationships can cause recursion.
+- Unintended queries appear during logging or JSON serialization.
 
-### Cách dùng Lombok có chủ đích
+### Using Lombok Intentionally
 
-Có thể chỉ dùng:
+You can use only:
 
 ```java
 @Getter
@@ -1094,9 +1094,9 @@ public class Customer {
 }
 ```
 
-rồi tự định nghĩa `equals/hashCode` theo danh tính. Nếu dùng `@EqualsAndHashCode(onlyExplicitlyIncluded = true)`, cần hiểu rằng việc include generated ID **không tự giải quyết** chuyện null ID hoặc hash đổi sau persist.
+and define `equals/hashCode` manually according to identity. If using `@EqualsAndHashCode(onlyExplicitlyIncluded = true)`, understand that including a generated ID **does not automatically solve** null IDs or hashes changing after persist.
 
-Ví dụ:
+Example:
 
 ```java
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
@@ -1107,24 +1107,24 @@ public class Customer {
 }
 ```
 
-Mã kiểu này có thể có semantics không mong muốn với hai transient entity cùng ID null. Việc “chỉ include ID” **không bằng** mẫu an toàn “ID phải khác null và hash ổn định”.
+Code like this can produce unintended semantics for two transient entities both having null IDs. "Including only ID" **is not equivalent to** the safe pattern "ID must be non-null and hash must be stable."
 
-Đối với entity nhiều quan hệ, viết equality tường minh thường dễ kiểm soát và dễ giải thích hơn việc dựa vào cấu hình sinh mã tự động.
+For entities with multiple relationships, writing equality explicitly is usually easier to control and explain than relying on code-generation configuration.
 
-## 18. Quan hệ với Set, List, Map của Hibernate
+## 18. Interaction With Hibernate `Set`, `List`, and `Map`
 
-Java collection có yêu cầu khác nhau:
+Java collections have different requirements:
 
-| Collection | Phụ thuộc equals/hashCode của phần tử? | Lưu ý |
+| Collection | Depends on element `equals`/`hashCode`? | Notes |
 |---|---|---|
-| `HashSet` | Có | Hash phải ổn định khi phần tử còn trong tập |
-| `HashMap<Entity, V>` | Có, với key entity | Đổi hash của key gây lỗi tìm kiếm |
-| `TreeSet` | Phụ thuộc comparator/Comparable | Comparator phải nhất quán và ổn định; thay đổi sort key cũng gây lỗi |
-| `ArrayList` | `contains`/`remove(Object)` dùng equals | Không dùng hash để định bucket, nhưng equality sai vẫn gây hành vi sai |
-| Hibernate persistent `Set` | Có thể phụ thuộc equality trong quản lý collection và hoạt động Java | Generated ID/null ID có thể ảnh hưởng tập con trước khi persist |
-| Hibernate persistent `List` | Có thể dùng equals trong các thao tác Java; thứ tự lưu DB là vấn đề khác | Không mặc nhiên giải quyết ownership/cascade/lifecycle |
+| `HashSet` | Yes | Hash must remain stable while the element is in the set |
+| `HashMap<Entity, V>` | Yes, for entity keys | Changing a key's hash breaks lookup |
+| `TreeSet` | Depends on comparator/`Comparable` | Comparator must be consistent and stable; mutating sort keys also breaks it |
+| `ArrayList` | `contains`/`remove(Object)` use `equals` | Does not use hash for bucketing, but broken equality still causes wrong behavior |
+| Hibernate persistent `Set` | May depend on equality in collection management and Java operations | Generated/null IDs can affect the set before persisting |
+| Hibernate persistent `List` | May use `equals` in Java operations; DB ordering is a separate concern | Does not automatically handle ownership/cascade/lifecycle |
 
-### Ví dụ hai child mới trong HashSet
+### Example: Two New Children in a `HashSet`
 
 ```java
 OrderLine a = new OrderLine("SKU-01", 1);
@@ -1135,46 +1135,46 @@ lines.add(a);
 lines.add(b);
 ```
 
-Nếu `OrderLine.equals` chỉ so sánh `id` và cả hai ID null thì bị coi bằng nhau, tập có thể chỉ còn **một phần tử** trước khi Hibernate persist. Đây có thể là lỗi mất dữ liệu nghiệp vụ trước cả khi chạy SQL.
+If `OrderLine.equals` only compares `id` and both null IDs are treated as equal, the set may end up with **only one element** before Hibernate even persists. This can cause business data loss before any SQL runs.
 
-### Khi nào nên dùng List?
+### When Should You Use a `List`?
 
-Nếu các child có danh tính chưa được cấp và business rule cần lưu nhiều phần tử mới, `List` thường ít phụ thuộc vào hash của phần tử hơn `HashSet`. Nhưng `List` không chữa được tất cả vấn đề:
+If children do not yet have an assigned identity and business rules need to hold multiple new elements, a `List` usually depends less on element hashes than a `HashSet`. However, `List` does not fix everything:
 
-- `remove(Object)` vẫn gọi `equals`.
-- Có thể có duplicate nếu domain không cho phép.
-- Thứ tự trong database cần mapping/column/order phù hợp.
-- Cần đồng bộ cả hai phía của quan hệ bidirectional.
+- `remove(Object)` still calls `equals`.
+- Duplicates can occur if the domain does not guard against them.
+- Database ordering requires appropriate mapping/column/order configuration.
+- Both sides of a bidirectional relationship still need synchronization.
 
-Lựa chọn collection dựa trên **ngữ nghĩa domain**, không chỉ để tránh sửa `equals`.
+Choose the collection based on **domain semantics**, not merely to avoid fixing `equals`.
 
-### Dùng ID hoặc immutable key trong Map
+### Using IDs or Immutable Keys in `Map`
 
-Thay vì:
+Instead of:
 
 ```java
 Map<Customer, DiscountRule> rules;
 ```
 
-có thể dùng:
+you can use:
 
 ```java
 Map<Long, DiscountRule> rulesByCustomerId;
 ```
 
-sau khi mọi Customer đã có ID ổn định. Khi ứng dụng đa tenant, key có thể cần là composite `(tenantId, customerId)` để không trộn dữ liệu.
+once every Customer has a stable ID. In a multi-tenant application, the key may need to be a composite `(tenantId, customerId)` so data is not mixed.
 
-Nếu đang xử lý entity mới chưa có ID, nên dùng một key nghiệp vụ bất biến đã được xác định, hoặc giữ một cấu trúc danh sách tạm thời trước khi hoàn tất persistence.
+When working with new entities that do not have IDs yet, use a well-defined immutable business key or keep a temporary list structure until persistence completes.
 
-## 19. Entity, value object và DTO có equality khác nhau
+## 19. Entities, Value Objects, and DTOs Have Different Equality
 
-Entity khác value object:
+Entities differ from value objects:
 
-- **Entity:** danh tính tồn tại xuyên qua các lần thay đổi trạng thái.
-- **Value object:** thường được xem là bằng nhau khi toàn bộ **giá trị có ý nghĩa** bằng nhau, lý tưởng là bất biến.
-- **DTO/projection:** chủ yếu truyền dữ liệu, có thể dùng equality theo giá trị nếu phù hợp use case.
+- **Entity:** identity persists across state changes.
+- **Value object:** generally considered equal when all **meaningful values** are equal; ideally immutable.
+- **DTO/projection:** mainly carries data; can use value equality when appropriate for the use case.
 
-Ví dụ value object:
+Value object example:
 
 ```java
 import java.math.BigDecimal;
@@ -1183,9 +1183,9 @@ public record Money(BigDecimal amount, String currency) {
 }
 ```
 
-Java record tự sinh `equals/hashCode` theo components. Với value object bất biến, đó thường là semantics tự nhiên.
+A Java record automatically generates `equals/hashCode` from its components. For immutable value objects, that is usually the natural semantics.
 
-Nhưng entity:
+Whereas an entity:
 
 ```java
 @Entity
@@ -1199,85 +1199,85 @@ public class Invoice {
 }
 ```
 
-không nên coi hai Invoice bằng nhau chỉ vì `total` và `status` giống nhau. Hai hóa đơn khác nhau có thể cùng số tiền và trạng thái, còn một hóa đơn có thể đổi tổng tiền/trạng thái mà vẫn là cùng hóa đơn.
+should not treat two Invoices as equal merely because `total` and `status` match. Two different invoices can share the same amount and status, while one invoice can change its total/status and remain the same invoice.
 
-### Đừng dùng record như một entity JPA truyền thống
+### Do Not Use `record` as a Traditional JPA Entity
 
-Java record có final fields và cấu trúc lớp bất biến theo thiết kế, không đáp ứng nguyên vẹn các yêu cầu của entity JPA thông thường như constructor phù hợp, proxy và persistence enhancement. Record thường phù hợp hơn cho **DTO hoặc value object**. Khi dùng Hibernate version có hỗ trợ record trong các trường hợp đặc thù, cần đối chiếu API/cấu hình; đừng mặc định record là lựa chọn thay thế cho mọi entity.
+Java records have final fields and an immutable class structure by design, which does not fully satisfy traditional JPA entity requirements such as suitable constructors, proxying, and persistence enhancement. Records are generally better suited for **DTOs or value objects**. When using a Hibernate version that supports records in specialized scenarios, consult the API/configuration docs; do not assume records are a drop-in replacement for every entity.
 
-## 20. Equality, merge và detached objects
+## 20. Equality, `merge`, and Detached Objects
 
-Một tình huống khiến ứng dụng muốn override equals là thao tác `merge`:
+One scenario where applications want to override `equals` is the `merge` operation:
 
 ```java
-Customer detached = ...; // Object từ Session đã đóng.
+Customer detached = ...; // Object from a closed Session.
 
 Customer managed = entityManager.merge(detached);
 ```
 
-Hợp đồng `merge` trả về **managed instance**; object truyền vào không tự trở thành managed chỉ vì lời gọi này.
+The `merge` contract returns a **managed instance**; the object passed in does not automatically become managed due to this call.
 
-Do đó:
-
-```java
-System.out.println(detached == managed); // Có thể false.
-```
-
-Nếu cả hai biểu diễn cùng entity ID, business logic có thể muốn:
+Therefore:
 
 ```java
-System.out.println(detached.equals(managed)); // true theo ID policy.
+System.out.println(detached == managed); // May be false.
 ```
 
-Nhưng cũng cần hiểu:
+If both represent the same entity ID, business logic may want:
 
-- `equals` không làm detached entity tự được đồng bộ với managed entity.
-- Hai object có cùng ID không có nghĩa trạng thái fields của chúng giống nhau.
-- `merge` có thể ghi đè một số trạng thái managed dựa trên detached state theo semantics JPA và mapping.
-- `equals` không thay thế optimistic locking với `@Version`.
-- Sau rollback, ID được cấp vẫn có thể còn trên object, dù insert/update chưa commit.
+```java
+System.out.println(detached.equals(managed)); // true under ID policy.
+```
 
-**Equality trả lời “có xem là cùng identity không?”, không trả lời “dữ liệu có mới nhất, đã persist hoặc đã commit chưa?”.**
+However, also understand:
 
-## 21. Sự tồn tại trong database khác equality của entity
+- `equals` does not automatically synchronize the detached entity with the managed entity.
+- Two objects having the same ID does not mean their field states are identical.
+- `merge` may overwrite certain managed state from the detached state per JPA semantics and mapping.
+- `equals` does not replace optimistic locking with `@Version`.
+- After a rollback, an assigned ID may still remain on the object, even though the insert/update did not commit.
 
-Giả sử:
+**Equality answers "are these considered the same identity?", not "is the data the latest, persisted, or committed?"**
+
+## 21. Database Existence Differs From Entity Equality
+
+Suppose:
 
 ```java
 Product oldProduct = em.find(Product.class, 42L);
 em.remove(oldProduct);
 ```
 
-Ở Java, `oldProduct.getId()` có thể vẫn là `42`. Nếu có một instance khác cũng mang ID 42, chính sách `equals` theo ID có thể xem hai object bằng nhau.
+In Java, `oldProduct.getId()` may still be `42`. If another instance also carries ID 42, an ID-based `equals` policy may treat both objects as equal.
 
-Điều đó **không chứng minh** hàng 42 còn tồn tại hoặc chưa bị xóa. `equals` không phải lệnh kiểm tra tồn tại. Cũng không nên gọi database trong `equals` để “xác nhận” identity; làm vậy khiến phép so sánh có tác dụng phụ, phụ thuộc transaction và rất khó dùng trong collection.
+That **does not prove** row 42 still exists or has not been deleted. `equals` is not an existence check. Nor should you query the database inside `equals` to "verify" identity; doing so gives comparisons side effects, couples them to transactions, and makes them very difficult to use in collections.
 
-Khi cần kiểm tra persistence state trong **EntityManager hiện tại**:
+When you need to check persistence state in the **current EntityManager**:
 
 ```java
 boolean managedHere = em.contains(product);
 ```
 
-`contains` cho biết instance có được context này quản lý không, không xác nhận transaction đã commit.
+`contains` tells you whether the instance is managed by this context, not whether a transaction has committed.
 
-Khi cần kiểm tra hàng tồn tại hoặc tính hợp lệ nghiệp vụ, hãy truy vấn/kiểm tra bằng service theo một transaction và quyền truy cập thích hợp.
+When you need to check whether a row exists or is valid in the business domain, query/check via a service within a suitable transaction and authorization check.
 
-## 22. Kế thừa entity và phạm vi identity
+## 22. Entity Inheritance and Identity Scope
 
-Một ID đơn lẻ có thể không đủ để phân biệt hai entity loại khác nhau:
+A single ID may not distinguish two entities of different types:
 
 ```text
 Customer(id = 10)
 Supplier(id = 10)
 ```
 
-Chúng có cùng số `10`, nhưng là hai loại entity riêng và không nên bằng nhau.
+They share the number `10`, but they are two separate entity types and should not be equal.
 
-Đó là lý do chính sách ID-based thường bao gồm **entity type**, ít nhất ở mức tương đương persistent class.
+That is why ID-based policies usually include the **entity type**, at least at the level corresponding to the persistent class.
 
-### Entity inheritance có thể làm quy tắc phức tạp hơn
+### Entity Inheritance Can Complicate Rules
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -1294,22 +1294,22 @@ public class CardPayment extends Payment {}
 public class BankTransfer extends Payment {}
 ```
 
-Ở một hierarchy JPA với identity chung, hai subtype có thể chia sẻ cùng bảng gốc và cùng dải ID. Nếu muốn equality theo **persistent identity của root hierarchy**, chính sách cần xử lý thống nhất root type + ID.
+In a JPA hierarchy with shared identity, two subtypes can share the same root table and ID range. If you want equality based on the **root hierarchy's persistent identity**, the policy must consistently handle root type + ID.
 
-Nhưng nếu root `Payment` có proxy được tạo trước khi subtype cụ thể được biết đầy đủ, việc so sánh dựa tuyệt đối vào **concrete runtime class** có thể không diễn đạt đúng kỳ vọng trong mọi tình huống. Ngược lại, dùng `instanceof Payment` quá rộng có thể gộp hai đối tượng được coi là khác danh tính trong một thiết kế khác.
+However, if a `Payment` root proxy is created before the concrete subtype is fully known, comparing strictly by **concrete runtime class** may not express expectations in every situation. Conversely, using a broad `instanceof Payment` may merge two objects considered distinct identities in a different design.
 
-Vì thế, đối với entity inheritance:
+Therefore, for entity inheritance:
 
-1. Xác định identity được chia sẻ ở **root hierarchy** hay cần phân biệt subtype.
-2. Đảm bảo `equals` là **symmetric** giữa root/proxy/subtype.
-3. Đảm bảo tất cả subtype dùng **cùng nguyên tắc hashCode** khi equality có thể coi chúng là bằng nhau.
-4. Tránh override `equals` khác nhau ở root và subclass mà không thiết kế một contract chung.
+1. Decide whether identity is shared at the **root hierarchy** or subtypes must be distinguished.
+2. Ensure `equals` is **symmetric** across root/proxy/subtypes.
+3. Ensure all subtypes follow the **same `hashCode` rule** when equality can treat them as equal.
+4. Avoid overriding `equals` differently on root and subclasses without designing a shared contract.
 
-Không có công thức “luôn `getClass()`” hoặc “luôn `instanceof`” cho mọi hierarchy. Phạm vi danh tính phải được xác định từ mapping và domain.
+There is no "always `getClass()`" or "always `instanceof`" formula for every hierarchy. The identity scope must be determined from the mapping and domain.
 
-## 23. Tách identity khỏi dữ liệu trình bày và state
+## 23. Separating Identity From Presentation Data and State
 
-Một thiết kế entity có thể gồm:
+An entity design might contain:
 
 ```java
 @Id
@@ -1328,91 +1328,91 @@ private long version;
 private Department department;
 ```
 
-Nếu cả bốn yếu tố trên có thể thay đổi ngoài `id`, thì quyết định equality theo ID (khi khác null) thường phản ánh đúng việc entity vẫn là **cùng một người dùng/đơn vị** sau cập nhật.
+If all four factors besides `id` can change, defining equality by ID (when non-null) usually reflects accurately that the entity remains the **same user/unit** after updates.
 
-Nếu dùng business key bất biến, key ấy có thể thay ID trong equality, nhưng các trường trình bày/state vẫn nên bị loại khỏi phép so sánh.
+If an immutable business key is used, that key can stand in for the ID in equality, while presentation/state fields should still be excluded from comparison.
 
-### Không nên dùng timestamp hoặc surrogate ID như “thứ tự” để so sánh domain
+### Do Not Use Timestamps or Surrogate IDs as "Ordering" for Domain Comparisons
 
-Một ID tăng dần không phải là chứng cứ của thứ tự commit; một timestamp không phải chứng cứ unique. `equals` nên dựa trên identity, không dựa trên những giá trị gần giống identity vì dễ sinh trùng hoặc thiếu ổn định.
+An auto-incrementing ID is not proof of commit order; a timestamp is not proof of uniqueness. `equals` should be based on identity, not on identity-like values that easily collide or lack stability.
 
-### Soft delete và tái sử dụng business key
+### Soft Delete and Business Key Reuse
 
-Nếu business key có thể được **tái sử dụng sau khi entity bị soft delete**, hai object từ hai thời kỳ có thể cùng key nhưng đại diện hai bản ghi khác nhau.
+If a business key can be **reused after an entity is soft-deleted**, two objects from two eras can share the same key yet represent two different records.
 
-Ví dụ mã khách hàng `C-001` đã bị vô hiệu, sau đó hệ thống tạo Customer mới cũng có mã `C-001`. Nếu equality chỉ theo mã, hai entity sẽ bị coi bằng nhau dù domain có thể yêu cầu khác.
+For instance, customer code `C-001` is deactivated, and later the system creates a new Customer also having code `C-001`. If equality checks only the code, the two entities will be considered equal even though the domain may require otherwise.
 
-Khi chọn business key cho equality, phải xem policy **tái sử dụng** và uniqueness theo thời gian, không chỉ uniqueness ở thời điểm hiện tại.
+When choosing a business key for equality, examine the **reuse policy** and uniqueness over time, not just uniqueness at the current instant.
 
-## 24. Đừng đưa equals/hashCode vào service như một phép truy vấn
+## 24. Do Not Put Database Queries Into `equals`/`hashCode`
 
-Một implementation có thể cố so sánh entity bằng cách gọi database mỗi lần:
+An implementation might try to compare entities by calling the database each time:
 
 ```java
 @Override
 public boolean equals(Object other) {
-    // Không nên làm:
+    // Do not do this:
     // return repository.findById(id).equals(...);
     return false;
 }
 ```
 
-Đây là một anti-pattern vì:
+This is an anti-pattern because:
 
-- `equals` có thể được Java collections gọi rất nhiều lần.
-- Việc so sánh có thể xảy ra ngoài transaction.
-- Ném exception/IO khi tính hash hoặc equals làm collection hoạt động khó dự đoán.
-- Nhiều lần equals có thể quan sát trạng thái database khác nhau, gây vấn đề consistency.
-- Entity và repository bị coupling vòng, khó kiểm thử.
+- `equals` can be called very frequently by Java collections.
+- Comparisons can happen outside a transaction.
+- Throwing exceptions/doing I/O while computing hash or equals makes collections behave unpredictably.
+- Repeated `equals` calls could observe different database states, causing consistency issues.
+- The entity and repository become circularly coupled and hard to test.
 
-Equality nên dựa trên **những giá trị identity có sẵn trong object** hoặc thông tin proxy định danh được hỗ trợ, không cần truy vấn nghiệp vụ mới.
+Equality should rely on **identity values already available on the object** or supported proxy identifier metadata, without issuing new business queries.
 
-Nếu cần trả lời “hai bản ghi có cùng khách hàng theo dữ liệu hiện tại không?”, đó là **business query/service operation**, không nên giấu vào `equals`.
+If you need to answer "do two records refer to the same customer based on current data?", that is a **business query/service operation**, not something to hide inside `equals`.
 
-## 25. Cách quyết định theo từng tình huống thực tế
+## 25. Deciding by Practical Scenario
 
-| Tình huống | Hướng lựa chọn | Vì sao |
+| Scenario | Approach to Consider | Why |
 |---|---|---|
-| Entity chỉ dùng trong một persistence context, không cần so sánh giữa Session | Có thể giữ `Object.equals/hashCode` | Đơn giản, không phụ thuộc generated ID |
-| Generated `Long` ID, cần so sánh detached với managed cùng hàng | `equals` theo ID khác null + entity type; `hashCode` ổn định | Tránh null ID và hash đổi |
-| Business key bất biến, unique, non-null từ constructor | Dùng business key trong cả `equals/hashCode` | Có identity trước persist và hash ổn định |
-| Assigned UUID tạo ngay trong constructor và không đổi | Có thể dùng UUID cho cả hai | ID tồn tại sớm và ổn định |
-| UUID do Hibernate sinh sau khi tạo object | Xem như generated ID | Hash theo UUID có thể đổi khi `persist` |
-| Composite ID đã cấp đầy đủ, bất biến | Lớp khóa implement equality; entity có thể dùng composite ID | Danh tính gồm nhiều thành phần ổn định |
-| Email hoặc tên có thể sửa | Không dùng làm hash/equality | Mutable và có thể tái sử dụng |
-| Entity có nhiều lazy association | Không đưa association/collection vào equality | Tránh N+1, recursion, lazy initialization |
-| Hệ kế thừa entity/proxy phức tạp | Thiết kế chung theo phạm vi identity của hierarchy | Tránh vi phạm symmetry/transitivity |
-| Dữ liệu multi-tenant hoặc multi-database | Xét tenant/source trong phạm vi identity | ID có thể trùng giữa các vùng |
+| Entity used only inside one persistence context, no cross-Session comparison needed | Can keep default `Object.equals/hashCode` | Simple, no dependency on generated ID |
+| Generated `Long` ID, need to compare detached and managed of the same row | `equals` by non-null ID + entity type; stable `hashCode` | Avoids null IDs and changing hashes |
+| Immutable, unique, non-null business key available from constructor | Use the business key in both `equals`/`hashCode` | Has identity before persist and a stable hash |
+| Assigned UUID generated in constructor and never changed | Can use UUID for both | ID exists early and is stable |
+| UUID generated by Hibernate after object creation | Treat like a generated ID | UUID-based hash can change at `persist` |
+| Fully assigned, immutable composite ID | Key class implements equality; entity may use composite ID | Identity consists of multiple stable components |
+| Editable email or name | Do not use for hash/equality | Mutable and potentially reusable |
+| Entity with many lazy associations | Do not include associations/collections in equality | Avoids N+1, recursion, lazy initialization |
+| Complex entity inheritance/proxy model | Design holistically per hierarchy's identity scope | Avoids violating symmetry/transitivity |
+| Multi-tenant or multi-database data | Include tenant/source in identity scope | IDs can collide across regions |
 
-### Quy trình ra quyết định
+### Decision Process
 
-**Bước 1 — Xác định ý nghĩa “cùng thực thể”.**  
-Hai instance từ hai Session cùng ID có cần được coi là bằng nhau không? Nếu không, giữ reference identity có thể đủ.
+**Step 1 — Define what "same entity" means.**  
+Do two instances from two Sessions with the same ID need to be considered equal? If not, keeping reference identity may be enough.
 
-**Bước 2 — Tìm identity bất biến có ngay khi tạo.**  
-Có natural key unique và không đổi trong cả vòng đời không? Nếu có, đây là ứng viên tốt. Nếu không, cân nhắc generated ID.
+**Step 2 — Look for an immutable identity available at creation.**  
+Is there a unique natural key that never changes over the lifecycle? If so, it is a good candidate. Otherwise, consider the generated ID.
 
-**Bước 3 — Xác định thời điểm ID có giá trị.**  
-Nếu ID do Hibernate sinh sau khi object đã xuất hiện, không hash trực tiếp theo ID trừ khi có quy tắc sử dụng collection rất chặt mà ứng dụng bảo đảm được.
+**Step 3 — Determine when the ID gets its value.**  
+If Hibernate generates the ID after the object already exists, do not hash directly on the ID unless collection usage is strictly controlled and guaranteed by the application.
 
-**Bước 4 — Xác định phạm vi entity type và tenant.**  
-Phải phân biệt các bảng/hierarchy/tenant có thể trùng khóa.
+**Step 4 — Identify entity type and tenant scope.**  
+Distinguish tables/hierarchies/tenants whose keys might overlap.
 
-**Bước 5 — Loại khỏi equality mọi field mutable/lazy không mang identity.**  
-Tránh collection, version, timestamp, state, label và những association chỉ mang thông tin tham chiếu.
+**Step 5 — Exclude all mutable/lazy non-identity fields from equality.**  
+Avoid collections, version, timestamps, status, labels, and associations that only carry reference data.
 
-**Bước 6 — Thiết kế equals và hashCode cùng nhau.**  
-Nếu equals coi hai instance bằng nhau theo ID, hashCode của chúng phải bằng nhau. Nếu ID được sinh muộn, hashCode cần ổn định trước/sau persist.
+**Step 6 — Design `equals` and `hashCode` together.**  
+If `equals` treats two instances as equal by ID, their `hashCode` must match. If the ID is generated late, `hashCode` must stay stable before and after persist.
 
-**Bước 7 — Xem xét proxy và detached behavior.**  
-Đừng giả định `getClass()` trên proxy giống entity class; cũng đừng dùng `instanceof` quá rộng trong hierarchy có semantics riêng.
+**Step 7 — Account for proxy and detached behavior.**  
+Do not assume `getClass()` on a proxy equals the entity class; nor use an overly broad `instanceof` in a hierarchy with distinct semantics.
 
-**Bước 8 — Giữ contract lâu dài.**  
-Khi chọn business key, phải có quy tắc không đổi, uniqueness, normalization và xử lý migration phù hợp.
+**Step 8 — Maintain the contract long-term.**  
+When choosing a business key, enforce immutability, uniqueness, normalization, and proper migration handling.
 
-## 26. Các ví dụ sai và cách sửa
+## 26. Broken Examples and How to Fix Them
 
-### Sai 1: Hai transient entity bằng nhau vì ID null
+### Mistake 1: Two Transient Entities Equal Because of Null ID
 
 ```java
 @Override
@@ -1422,9 +1422,9 @@ public boolean equals(Object o) {
 }
 ```
 
-**Sửa:** yêu cầu `id != null`, hoặc dùng business key bất biến nếu có.
+**Fix:** require `id != null`, or use an immutable business key if one exists.
 
-### Sai 2: Hash theo ID mới sinh
+### Mistake 2: Hashing by a Newly Generated ID
 
 ```java
 @Override
@@ -1433,9 +1433,9 @@ public int hashCode() {
 }
 ```
 
-**Sửa:** với generated ID được gán muộn, dùng hash ổn định theo loại entity hoặc một chiến lược khác có tính bất biến thực sự.
+**Fix:** for late-assigned generated IDs, use a stable hash per entity type or another truly immutable strategy.
 
-### Sai 3: Hash theo email được đổi
+### Mistake 3: Hashing by a Mutable Email
 
 ```java
 @Override
@@ -1444,18 +1444,18 @@ public int hashCode() {
 }
 ```
 
-**Sửa:** nếu email mutable, không dùng nó làm identity trong hash; tìm khóa kỹ thuật hoặc business key khác không đổi. Normalization không giải quyết vấn đề mutable.
+**Fix:** if email is mutable, do not use it as identity in the hash; find a technical key or another unchanging business key. Normalization does not solve mutability.
 
-### Sai 4: So sánh toàn object graph
+### Mistake 4: Comparing the Whole Object Graph
 
 ```java
 return Objects.equals(orders, that.orders)
     && Objects.equals(profile, that.profile);
 ```
 
-**Sửa:** không dùng collection/association lazy như danh tính, trừ một thiết kế domain rất đặc biệt được kiểm soát đầy đủ.
+**Fix:** do not use lazy collections/associations as identity, barring a very special, fully controlled domain design.
 
-### Sai 5: Dùng `getClass` trên proxy subclass
+### Mistake 5: Using `getClass` on a Proxy Subclass
 
 ```java
 if (getClass() != other.getClass()) {
@@ -1463,40 +1463,40 @@ if (getClass() != other.getClass()) {
 }
 ```
 
-**Sửa:** xác định loại entity persistent nhất quán với cơ chế Hibernate proxy và inheritance đang dùng, hoặc chọn mẫu `instanceof` phù hợp cho concrete class không có hierarchy phức tạp.
+**Fix:** determine the persistent entity type consistently with the Hibernate proxy and inheritance mechanism in use, or choose an appropriate `instanceof` pattern for a concrete class without complex inheritance.
 
-### Sai 6: Dùng `@EqualsAndHashCode` Lombok chỉ include ID sinh muộn
+### Mistake 6: Using Lombok `@EqualsAndHashCode` Including Only a Late-Generated ID
 
-Việc sinh code tự động không loại bỏ yêu cầu null ID khác nhau và hash ổn định.
+Auto-generating code does not eliminate the requirements for distinct null IDs and a stable hash.
 
-**Sửa:** viết logic entity equality có chủ đích; nếu dùng Lombok, cần kiểm soát method được sinh ra và hợp đồng của nó thay vì tin rằng annotation chọn field là đủ.
+**Fix:** write entity equality logic deliberately; if using Lombok, inspect the generated methods and their contract rather than assuming a field-selection annotation suffices.
 
-### Sai 7: Dùng `@Version` trong hashCode
+### Mistake 7: Using `@Version` in `hashCode`
 
 ```java
 return Objects.hash(id, version);
 ```
 
-**Sửa:** version đại diện trạng thái concurrency, không phải danh tính. Không đưa version vào equality/hash.
+**Fix:** version represents concurrency state, not identity. Never include version in equality/hash.
 
-## 27. Những trường hợp cần đưa vào bài kiểm tra thiết kế
+## 27. Cases to Include in Design Tests
 
-Khi tự kiểm chứng lựa chọn equality ở một module, các tình huống quan trọng gồm:
+When verifying an equality choice in a module, key scenarios include:
 
-1. Hai entity mới khác instance, cả hai ID null.
-2. Một entity tự so sánh với chính nó.
-3. Một entity được thêm vào `HashSet` trước khi `persist`, sau đó ID được sinh.
-4. Hai entity có cùng ID nhưng được lấy từ **hai Session khác nhau**.
-5. Một managed entity và một detached entity cùng ID.
-6. Một proxy từ `getReference` và một entity có dữ liệu đã nạp.
-7. Entity với business key được normalize cùng quy tắc ở constructor và khi load DB.
-8. Entity đổi tên, trạng thái, version hoặc association nhưng vẫn giữ identity.
-9. Hai entity khác loại có cùng giá trị ID.
-10. Hai entity thuộc tenant khác nhau có ID giống nhau, nếu tenant là một phần của phạm vi identity.
-11. Hai subtype trong hierarchy theo chính sách equality đã chọn.
-12. Composite key được gán trước khi entity vào collection và không đổi về sau.
+1. Two different new entity instances, both with null ID.
+2. An entity compared to itself.
+3. An entity added to a `HashSet` before `persist`, after which the ID is generated.
+4. Two entities with the same ID retrieved from **two different Sessions**.
+5. A managed entity and a detached entity with the same ID.
+6. A proxy from `getReference` and an entity with loaded data.
+7. An entity with a business key normalized by the same rule in the constructor and when loaded from the DB.
+8. An entity whose name, status, version, or associations change while preserving identity.
+9. Two entities of different types with the same ID value.
+10. Two entities belonging to different tenants with the same ID, if tenant is part of the identity scope.
+11. Two subtypes in a hierarchy according to the chosen equality policy.
+12. A composite key assigned before the entity enters a collection and unchanged afterward.
 
-Một số phép kiểm tra thuần Java có thể minh họa contract:
+Some pure-Java checks can illustrate the contract:
 
 ```java
 Product first = new Product("A");
@@ -1508,25 +1508,25 @@ assert first.equals(first);
 Set<Product> set = new HashSet<>();
 set.add(first);
 
-// Sau khi persist làm ID được sinh, cần kỳ vọng:
+// After persist generates the ID, we must expect:
 assert set.contains(first);
 ```
 
-Ví dụ nhằm mô tả tình huống cần bảo đảm; trong môi trường thật phải có transaction, mapping và database tương ứng để thực hiện phần `persist`. Với proxy, nên có integration test trên Hibernate version ứng dụng sử dụng, vì một phép thử với hai object `new` không kiểm tra được behavior lazy/proxy.
+This example illustrates the condition to guarantee; in a real environment you need an appropriate transaction, mapping, and database to perform the `persist` part. For proxies, have an integration test running on the Hibernate version your application uses, because a test with two `new` objects cannot verify lazy/proxy behavior.
 
-## 28. Tổng kết
+## 28. Summary
 
-- **Java reference identity**, **persistence identity** và **business identity** là ba khái niệm có thể trùng nhưng không đồng nghĩa.
-- Hibernate thường duy trì cùng một managed instance cho cùng identity trong **một persistence context**, nhưng hai Session có thể tạo hai object khác nhau cho cùng hàng.
-- **Không phải entity nào cũng cần override `equals()/hashCode()`**. Chỉ làm khi use case cần so sánh các instance theo identity vượt quá Java reference.
-- Nếu dùng **generated ID**, hãy chỉ xem hai entity khác instance là bằng nhau khi ID **khác null** và phù hợp entity type/scope.
-- Khi generated ID có thể từ null thành khác null sau khi object đã tồn tại, **không dùng ID biến đổi làm hashCode** nếu object có thể nằm trong `HashSet`/`HashMap`.
-- Một hash code ổn định theo loại entity là giải pháp thực dụng cho ID sinh muộn, với đánh đổi về phân bố hash.
-- **Business key bất biến, unique, non-null và có sẵn sớm** là ứng viên tốt cho equality; nhưng unique không đồng nghĩa immutable.
-- Với **composite ID**, lớp khóa phải có equality đúng, các thành phần khóa cần ổn định; thời điểm gán vẫn quan trọng.
-- **Không dùng field mutable, collection, association lazy, `@Version` hoặc timestamp** để định nghĩa entity identity theo thói quen.
-- Hibernate proxy và entity inheritance khiến kiểm tra kiểu trở nên tinh tế: `getClass()` và `instanceof` đều có giới hạn tùy mapping.
-- Lombok `@Data` hoặc `@EqualsAndHashCode` mặc định không hiểu danh tính domain; code sinh ra phải được chọn và kiểm soát có chủ đích.
-- Equality là quy tắc **so sánh đối tượng Java**, không phải kiểm tra hàng còn tồn tại, đã commit hoặc có trạng thái mới nhất trong database.
+- **Java reference identity**, **persistence identity**, and **business identity** are three concepts that may overlap but are not synonymous.
+- Hibernate normally maintains a single managed instance for the same identity within **one persistence context**, but two Sessions can create two different objects for the same row.
+- **Not every entity needs to override `equals()/hashCode()`**. Only do so when the use case requires comparing instances by an identity beyond Java reference.
+- If using a **generated ID**, treat two different entity instances as equal only when the ID is **non-null** and matches entity type/scope.
+- When a generated ID can transition from null to non-null after the object already exists, **do not use the changing ID as `hashCode`** if the object may sit in a `HashSet`/`HashMap`.
+- A stable hash code per entity type is a pragmatic solution for late-generated IDs, with a trade-off in hash distribution.
+- **Immutable, unique, non-null business keys available early** are good candidates for equality; however, unique does not mean immutable.
+- For **composite IDs**, the key class must implement equality properly, and key components must be stable; assignment timing still matters.
+- **Do not use mutable fields, collections, lazy associations, `@Version`, or timestamps** to define entity identity out of habit.
+- Hibernate proxies and entity inheritance make type checking subtle: both `getClass()` and `instanceof` have limitations depending on the mapping.
+- Default Lombok `@Data` or `@EqualsAndHashCode` does not understand domain identity; generated code must be chosen and controlled intentionally.
+- Equality is a **Java object comparison rule**, not a check for whether a row still exists, is committed, or holds the latest state in the database.
 
-**Ý chính:** chọn thuộc tính cho `equals()` và `hashCode()` của Hibernate entity là quyết định về **danh tính bền vững**, không phải quyết định “bao gồm bao nhiêu field”. Một chính sách tốt phải đúng với domain, không bị thay đổi bất ngờ qua vòng đời persistence, tôn trọng contract Java collections và hoạt động nhất quán khi entity xuất hiện dưới dạng managed, detached hoặc proxy.
+**Key takeaway:** choosing attributes for a Hibernate entity's `equals()` and `hashCode()` is a decision about **persistent identity**, not a decision about "how many fields to include." A sound policy must align with the domain, remain immune to unexpected changes across the persistence lifecycle, respect Java's collection contracts, and behave consistently whether the entity appears as managed, detached, or a proxy.

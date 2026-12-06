@@ -1,21 +1,21 @@
-# Đọc log io.rsocket.FrameLogger và dựng lại trình tự trao đổi
+# Reading io.rsocket.FrameLogger Logs and Reconstructing Exchange Sequences
 
-Khi một request RSocket bị treo, nhận lỗi hoặc kết thúc sớm, log ứng dụng thường chỉ cho biết handler đã ném exception hoặc publisher đã kết thúc. Để biết chuyện gì xảy ra trên connection, cần quan sát các frame mà hai peer gửi và nhận. RSocket Java cung cấp logger category `io.rsocket.FrameLogger`; đặt logger này ở mức `DEBUG` sẽ in frame theo hướng gửi/nhận cùng stream ID, frame type, flags, độ dài và phần metadata/data.
+When an RSocket request hangs, errors, or terminates early, application logs often show only that a handler threw an exception or a publisher terminated. To see what actually happened on the wire, you need to inspect the frames sent and received by both peers. RSocket Java provides the `io.rsocket.FrameLogger` logger category; setting it to `DEBUG` prints frames by send/receive direction along with stream ID, frame type, flags, length, and metadata/data dumps.
 
-`FrameLogger` giúp dựng lại trình tự trao đổi ở tầng protocol: client đã gửi `SETUP` chưa, server có trả `ERROR` trên connection hay không, request thuộc stream nào, consumer đã cấp `REQUEST_N` chưa, peer có gửi `CANCEL` hay `KEEPALIVE` không. Khi đọc log, cần ghép theo connection, hướng truyền và stream ID. Stream ID chỉ có ý nghĩa trong một connection; ID giống nhau ở hai connection khác nhau không đại diện cho cùng request.
+`FrameLogger` helps reconstruct protocol-level exchanges: whether the client sent `SETUP`, whether the server returned a connection-level `ERROR`, which stream a request belongs to, whether the consumer granted `REQUEST_N`, or whether a peer sent `CANCEL` or `KEEPALIVE`. When reading logs, correlate by connection, direction, and stream ID. A stream ID is unique only within a single connection; identical IDs on two different connections do not represent the same request.
 
-Bài này hướng dẫn bật `FrameLogger`, hiểu cấu trúc log, đọc các frame quan trọng, dựng timeline cho request-response/stream/channel và phân biệt lỗi setup, lỗi stream, backpressure với lỗi transport. Bài cũng nêu cách dùng log an toàn vì phần dump có thể chứa dữ liệu payload và metadata nhạy cảm.
+This guide explains how to enable `FrameLogger`, understand log structure, interpret key frames, reconstruct timelines for request-response/stream/channel interactions, and distinguish setup, stream, backpressure, and transport errors. It also covers safe log handling since frame dumps can expose sensitive payloads and metadata.
 
-## 1. `io.rsocket.FrameLogger` là gì?
+## 1. What Is `io.rsocket.FrameLogger`?
 
-Trong RSocket Java, `io.rsocket.FrameLogger` là tên logger category được implementation dùng để ghi frame. Bạn bật mức `DEBUG` cho category này; không cần tự tạo instance `FrameLogger` hoặc thêm một handler Java chỉ để bật log.
+In RSocket Java, `io.rsocket.FrameLogger` is the logger category used internally by the implementation to record frames. You enable `DEBUG` level for this category; you do not instantiate `FrameLogger` yourself or attach a Java handler just to turn logging on.
 
-Frame log thường có hai phần:
+A frame log entry typically has two parts:
 
-- Dòng logger cho biết timestamp, level, thread, category và hướng `sending` hoặc `receiving`.
-- Phần mô tả frame có `Stream ID`, `Type`, `Flags`, `Length`, sau đó có thể là dump `Metadata` và `Data` dưới dạng hex/ASCII.
+- A logger line showing timestamp, level, thread, category, and direction `sending` or `receiving`.
+- A frame description showing `Stream ID`, `Type`, `Flags`, `Length`, followed optionally by hex/ASCII dumps of `Metadata` and `Data`.
 
-Ví dụ dạng log thường gặp:
+Typical log format example:
 
 ```text
 2026-11-22 10:15:01.120 DEBUG ... io.rsocket.FrameLogger : sending ->
@@ -28,17 +28,17 @@ Data:
 ...
 ```
 
-Định dạng chi tiết, cách hiển thị flags và dump payload có thể thay đổi theo phiên bản RSocket Java và logger backend. Hãy đọc `Type`, `Stream ID` và nội dung frame theo semantics protocol, không phụ thuộc tuyệt đối vào một chuỗi log cụ thể.
+Exact formatting, flag rendering, and payload dumps vary across RSocket Java versions and logging backends. Interpret `Type`, `Stream ID`, and frame contents according to protocol semantics rather than depending strictly on one log string format.
 
-### 1.1. Bật log trong Spring Boot
+### 1.1. Enabling Logging in Spring Boot
 
-Trong `application.properties`:
+In `application.properties`:
 
 ```properties
 logging.level.io.rsocket.FrameLogger=DEBUG
 ```
 
-Hoặc `application.yml`:
+Or `application.yml`:
 
 ```yaml
 logging:
@@ -46,7 +46,7 @@ logging:
     io.rsocket.FrameLogger: DEBUG
 ```
 
-Nếu cấu hình trực tiếp bằng Logback:
+If configuring Logback directly:
 
 ```xml
 <configuration>
@@ -54,172 +54,172 @@ Nếu cấu hình trực tiếp bằng Logback:
 </configuration>
 ```
 
-Hãy xác minh log appender đang nhận mức `DEBUG`; chỉ đặt level ở logger nhưng appender lọc `INFO` thì frame vẫn không xuất hiện. Nếu ứng dụng chạy nhiều instance, bật log trên cả hai phía hoặc ít nhất trên peer cần điều tra.
+Verify that your log appender accepts `DEBUG` messages; setting the logger level while an appender filters at `INFO` still suppresses frame logs. In multi-instance deployments, enable logging on both sides or at least on the peer under investigation.
 
-### 1.2. Phân biệt FrameLogger, Reactor log và Netty wiretap
+### 1.2. Distinguish FrameLogger, Reactor log(), and Netty Wiretap
 
-| Công cụ | Tầng quan sát | Thông tin chính |
+| Tool | Observation layer | Primary information |
 |---|---|---|
-| `io.rsocket.FrameLogger` | Frame protocol RSocket | Stream ID, frame type, flags, metadata/data |
+| `io.rsocket.FrameLogger` | RSocket protocol frames | Stream ID, frame type, flags, metadata/data |
 | Reactor `log()` | Reactive Streams publisher/subscriber | `onSubscribe`, `request(n)`, `onNext`, `onError`, `onComplete`, cancel |
-| Netty wiretap | I/O và transport | Sự kiện/byte ở tầng Netty, tùy cấu hình và transport |
-| Application log | Nghiệp vụ | Route, command ID, kết quả handler, exception đã xử lý |
+| Netty wiretap | I/O and transport | Netty-level events/bytes depending on config and transport |
+| Application logs | Business logic | Route, command ID, handler result, handled exceptions |
 
-`FrameLogger` trả lời câu hỏi “frame nào đã đi qua connection?”. Reactor `log()` trả lời “publisher/subscriber đã phát signal và demand ra sao?”. Hai log có thể bổ sung cho nhau nhưng không thay thế nhau. Một lần `request(n)` ở Reactor cũng không nên được mặc định coi là đúng một frame `REQUEST_N` trên wire vì runtime/operator có thể tổng hợp demand.
+`FrameLogger` answers "which frames crossed the connection?" Reactor `log()` answers "which signals and demand did publishers/subscribers emit?" Both complement each other without replacing one another. Likewise, a single Reactor `request(n)` call should not be assumed to emit exactly one `REQUEST_N` frame on the wire, as runtimes and operators can coalesce demand.
 
-## 2. Đọc các trường trong frame log
+## 2. Reading Fields in Frame Logs
 
-Một dòng frame thường có các trường sau:
+A frame entry usually contains the following fields:
 
-| Trường | Ý nghĩa | Cách dùng khi chẩn đoán |
+| Field | Meaning | Diagnostic use |
 |---|---|---|
-| `sending` / `receiving` | Hướng tương đối với process đang ghi log | Xác định local peer đang gửi hay nhận frame |
-| `Stream ID` | ID của interaction hoặc `0` cho connection | Ghép các frame của cùng stream |
-| `Type` | Loại frame như `SETUP`, `REQUEST_RESPONSE`, `PAYLOAD`, `ERROR` | Nhận diện bước trong protocol |
-| `Flags` | Các bit có ý nghĩa phụ thuộc frame type | Đọc metadata, next, complete, follows, respond... |
-| `Length` | Độ dài frame được logger hiển thị | Phát hiện frame bất thường hoặc payload lớn |
-| `Metadata` | Metadata của frame nếu có | Kiểm tra route, MIME extension, authentication/context |
-| `Data` | Data payload hoặc setup/error data | Kiểm tra schema, nội dung lỗi và payload |
+| `sending` / `receiving` | Direction relative to the logging process | Identifies whether the local peer sent or received the frame |
+| `Stream ID` | Interaction ID or `0` for connection | Groups frames belonging to the same stream |
+| `Type` | Frame type such as `SETUP`, `REQUEST_RESPONSE`, `PAYLOAD`, `ERROR` | Identifies protocol step |
+| `Flags` | Bit flags whose meaning depends on frame type | Indicates metadata, next, complete, follows, respond, etc. |
+| `Length` | Frame length printed by the logger | Spots abnormal frames or large payloads |
+| `Metadata` | Frame metadata if present | Inspects route, MIME extensions, authentication/context |
+| `Data` | Data payload or setup/error data | Inspects schema, error details, and payload |
 
-### 2.1. Hướng gửi và nhận là tương đối với process
+### 2.1. Send and Receive Directions Are Relative to the Process
 
-Trong log client:
+In client logs:
 
-- `sending ->` là client gửi frame ra server.
-- `receiving ->` là client nhận frame từ server.
+- `sending ->` means the client sent the frame to the server.
+- `receiving ->` means the client received the frame from the server.
 
-Trong log server, cùng frame đó sẽ có hướng ngược lại:
+In server logs, the exact same frame has the opposite direction:
 
-- `receiving ->` là server nhận frame từ client.
-- `sending ->` là server gửi frame về client.
+- `receiving ->` means the server received the frame from the client.
+- `sending ->` means the server sent the frame back to the client.
 
-Vì vậy, một frame có thể xuất hiện hai lần trong log tập trung: một lần là `sending` ở client, một lần là `receiving` ở server. Đây không phải hai request khác nhau. Khi ghép log hai phía, dùng timestamp, connection identity và hướng để tránh đếm trùng.
+Therefore, one frame appears twice in centralized logs: once as `sending` on the client and once as `receiving` on the server. That is not two separate requests. When merging logs from both sides, use timestamps, connection identity, and direction to avoid double-counting.
 
-### 2.2. Stream ID và phạm vi duy nhất
+### 2.2. Stream ID and Uniqueness Scope
 
-Stream ID `0` dành cho hoạt động ở cấp connection như `SETUP`, `KEEPALIVE`, `LEASE`, `METADATA_PUSH`, `RESUME` và lỗi connection. Stream ID lớn hơn `0` thuộc một interaction cụ thể.
+Stream ID `0` is reserved for connection-level activity such as `SETUP`, `KEEPALIVE`, `LEASE`, `METADATA_PUSH`, `RESUME`, and connection errors. Stream IDs greater than `0` belong to specific interactions.
 
-Theo quy tắc cấp ID của protocol:
+Per protocol ID allocation rules:
 
-- Client khởi tạo stream bằng ID lẻ: `1`, `3`, `5`, ...
-- Server khởi tạo stream bằng ID chẵn: `2`, `4`, `6`, ...
-- ID phải duy nhất cho requester tương ứng trong phạm vi connection.
+- Clients initiate streams using odd IDs: `1`, `3`, `5`, ...
+- Servers initiate streams using even IDs: `2`, `4`, `6`, ...
+- IDs must be unique per initiating requester within a connection.
 
-Do đó, ID `1` trong connection A không liên quan ID `1` trong connection B. Nếu logger không đưa connection ID vào prefix, hãy bổ sung correlation/connection identity ở application log hoặc log lifecycle để biết frame thuộc socket nào.
+Consequently, ID `1` on connection A is unrelated to ID `1` on connection B. If the logger omits a connection ID prefix, include a correlation/connection identity in application or lifecycle logs so frames can be attributed to the right socket.
 
-RSocket là giao thức hai chiều: sau khi connection được thiết lập, cả client và server đều có thể khởi tạo request. Vì thế, stream ID chẵn trong log server có thể là request do server khởi tạo đến client; không mặc định server chỉ trả lời stream ID lẻ.
+RSocket is bidirectional: once a connection is established, either client or server can initiate requests. Thus even stream IDs in server logs may represent server-initiated requests to the client; never assume the server only replies to odd stream IDs.
 
-### 2.3. Flags phụ thuộc frame type
+### 2.3. Flags Depend on Frame Type
 
-Không diễn giải một bit flag theo cùng một nghĩa cho mọi frame. Một số flag thường gặp:
+Do not interpret a flag bit identically across every frame type. Common flags include:
 
-| Flag | Ý nghĩa ở frame tương ứng |
+| Flag | Meaning on the applicable frame |
 |---|---|
-| `M` | Frame có metadata |
-| `F` | Fragment hiện tại còn fragment theo sau |
-| `N` | `PAYLOAD` chứa một phần tử `onNext` |
-| `C` | `PAYLOAD` báo hoàn tất stream |
-| `R` | `KEEPALIVE` yêu cầu peer phản hồi |
-| `I` | Ignore flag cho extension/frame không được hiểu |
+| `M` | Frame carries metadata |
+| `F` | Current fragment has additional fragments following |
+| `N` | `PAYLOAD` carries an `onNext` element |
+| `C` | `PAYLOAD` signals stream completion |
+| `R` | `KEEPALIVE` requests a response from the peer |
+| `I` | Ignore flag for unrecognized extensions/frames |
 
-`PAYLOAD` có thể mang `N`, `C` hoặc cả hai. Logger có thể hiển thị dạng `NEXT`, `COMPLETE` hoặc `NEXT_COMPLETE`; đây là cách diễn giải flag của frame payload, không nhất thiết là các frame type độc lập trên wire. Một payload data rỗng vẫn có thể là một `NEXT` hợp lệ.
+`PAYLOAD` can carry `N`, `C`, or both. Loggers may print `NEXT`, `COMPLETE`, or `NEXT_COMPLETE`; these are interpretations of payload frame flags rather than distinct wire frame types. An empty data payload can still be a valid `NEXT`.
 
-## 3. Những frame cần nhận diện
+## 3. Frames You Need to Recognize
 
-| Frame | Stream ID | Vai trò |
+| Frame | Stream ID | Role |
 |---|---:|---|
-| `SETUP` | 0 | Client bắt đầu protocol processing và gửi tham số connection |
-| `LEASE` | 0 | Responder cấp quota request và thời gian hiệu lực |
-| `KEEPALIVE` | 0 | Kiểm tra peer/connection còn hoạt động |
-| `REQUEST_RESPONSE` | > 0 | Mở interaction một request, một response |
-| `REQUEST_FNF` | > 0 | Gửi một chiều, không chờ response |
-| `REQUEST_STREAM` | > 0 | Mở stream response và gửi initial request N |
-| `REQUEST_CHANNEL` | > 0 | Mở interaction hai chiều với stream ở cả hai hướng |
-| `REQUEST_N` | > 0 | Consumer yêu cầu thêm N payload |
-| `CANCEL` | > 0 | Hủy một interaction đang chạy |
-| `PAYLOAD` | > 0 | Gửi payload hoặc tín hiệu complete trên stream |
-| `ERROR` | 0 hoặc > 0 | Lỗi connection hoặc lỗi một stream |
-| `METADATA_PUSH` | 0 | Gửi metadata bất đồng bộ ở cấp connection |
-| `RESUME` / `RESUME_OK` | 0 | Bắt đầu và chấp nhận khôi phục session nếu được hỗ trợ |
+| `SETUP` | 0 | Client starts protocol processing and sends connection parameters |
+| `LEASE` | 0 | Responder grants request quota and validity TTL |
+| `KEEPALIVE` | 0 | Checks peer/connection liveness |
+| `REQUEST_RESPONSE` | > 0 | Opens a single-request, single-response interaction |
+| `REQUEST_FNF` | > 0 | Sends one-way request without waiting for response |
+| `REQUEST_STREAM` | > 0 | Opens a response stream and sends initial request N |
+| `REQUEST_CHANNEL` | > 0 | Opens a bidirectional interaction with streams in both directions |
+| `REQUEST_N` | > 0 | Consumer requests N additional payloads |
+| `CANCEL` | > 0 | Cancels an active interaction |
+| `PAYLOAD` | > 0 | Delivers a payload or completion signal on a stream |
+| `ERROR` | 0 or > 0 | Connection-level error or single-stream error |
+| `METADATA_PUSH` | 0 | Sends asynchronous connection-level metadata |
+| `RESUME` / `RESUME_OK` | 0 | Initiates and accepts session resumption if supported |
 
-### 3.1. SETUP mang thông tin gì?
+### 3.1. What Information Does SETUP Carry?
 
-`SETUP` được client gửi với Stream ID `0`. Frame chứa các tham số quan trọng:
+`SETUP` is sent by the client with Stream ID `0`. It carries key connection parameters:
 
 - Major/minor protocol version.
-- Khoảng thời gian gửi `KEEPALIVE` và `Max Lifetime`.
-- Resume token nếu client yêu cầu resumption.
-- Data MIME type và Metadata MIME type.
-- Setup metadata và setup data nếu được gửi.
-- Flag liên quan metadata, resume và lease.
+- `KEEPALIVE` interval and `Max Lifetime`.
+- Resume token if the client requests resumption.
+- Data MIME type and Metadata MIME type.
+- Setup metadata and setup data if provided.
+- Flags for metadata, resume, and lease.
 
-MIME type của data và metadata được khai báo riêng. Protocol truyền các giá trị này nhưng không tự diễn giải schema hoặc ý nghĩa nghiệp vụ của MIME type; ứng dụng và codec hai phía phải thống nhất định dạng.
+Data and metadata MIME types are declared separately. The protocol transports these strings without interpreting business schemas or semantics; both applications and codecs must agree on the formats.
 
-Không có frame `SETUP_ACK` bắt buộc để báo setup thành công. Nếu server chấp nhận setup, connection tiếp tục hoạt động và các request có thể được gửi. Nếu server từ chối, thường sẽ thấy `ERROR` với Stream ID `0` và connection bị kết thúc.
+There is no mandatory `SETUP_ACK` frame signaling setup success. If the server accepts setup, the connection stays open and requests can flow. If the server rejects setup, you typically see an `ERROR` frame on Stream ID `0` followed by connection termination.
 
-### 3.2. ERROR: phân biệt lỗi connection và lỗi stream
+### 3.2. ERROR: Distinguish Connection Errors from Stream Errors
 
-Đây là quy tắc rất quan trọng khi đọc log:
+This is a critical rule when reading logs:
 
-- `ERROR` có Stream ID `0`: lỗi ở cấp connection, bao gồm lỗi trong quá trình setup hoặc resume.
-- `ERROR` có Stream ID lớn hơn `0`: lỗi thuộc interaction/stream cụ thể; connection có thể vẫn hoạt động.
+- `ERROR` with Stream ID `0`: connection-level error, including errors during setup or resume.
+- `ERROR` with Stream ID greater than `0`: error belonging to a specific interaction/stream; the connection itself may remain healthy.
 
-Một số mã lỗi chuẩn:
+Standard error codes include:
 
-| Error code | Giá trị | Ý nghĩa |
+| Error code | Value | Meaning |
 |---|---:|---|
-| `INVALID_SETUP` | `0x00000001` | SETUP không hợp lệ đối với server |
-| `UNSUPPORTED_SETUP` | `0x00000002` | Một hoặc nhiều tham số SETUP không được hỗ trợ |
-| `REJECTED_SETUP` | `0x00000003` | Server chủ động từ chối setup; error data có thể nêu lý do |
-| `REJECTED_RESUME` | `0x00000004` | Server từ chối khôi phục session |
-| `CONNECTION_ERROR` | `0x00000101` | Connection đang bị kết thúc; có thể đóng ngay |
-| `CONNECTION_CLOSE` | `0x00000102` | Kết thúc connection sau khi các stream đang chạy kết thúc theo semantics |
-| `APPLICATION_ERROR` | `0x00000201` | Handler/application phát lỗi trên stream |
-| `REJECTED` | `0x00000202` | Responder từ chối request hợp lệ và bảo đảm chưa xử lý request |
-| `CANCELED` | `0x00000203` | Responder hủy request; có thể đã bắt đầu có side effect |
-| `INVALID` | `0x00000204` | Request không hợp lệ |
+| `INVALID_SETUP` | `0x00000001` | SETUP is invalid according to the server |
+| `UNSUPPORTED_SETUP` | `0x00000002` | One or more SETUP parameters are unsupported |
+| `REJECTED_SETUP` | `0x00000003` | Server actively rejected setup; error data may give the reason |
+| `REJECTED_RESUME` | `0x00000004` | Server rejected session resumption |
+| `CONNECTION_ERROR` | `0x00000101` | Connection is terminating; may close immediately |
+| `CONNECTION_CLOSE` | `0x00000102` | Graceful connection shutdown after active streams finish per semantics |
+| `APPLICATION_ERROR` | `0x00000201` | Handler/application emitted an error on the stream |
+| `REJECTED` | `0x00000202` | Responder rejected a valid request and guarantees it was not processed |
+| `CANCELED` | `0x00000203` | Responder canceled the request; side effects may already have started |
+| `INVALID` | `0x00000204` | Request is invalid |
 
-Error data thường là chuỗi UTF-8, nhưng frame dump có thể hiển thị bytes dạng hex. Hãy giải mã nội dung theo encoding của implementation trước khi kết luận.
+Error data is usually a UTF-8 string, though frame dumps may render bytes in hex. Decode the contents using the implementation's encoding before drawing conclusions.
 
-## 4. Bật log và giới hạn phạm vi thu thập
+## 4. Enable Logging and Scope Collection Safely
 
-Trong Spring Boot, có thể bật logger tạm thời bằng cấu hình:
+In Spring Boot, you can enable the logger temporarily via configuration:
 
 ```properties
 logging.level.io.rsocket.FrameLogger=DEBUG
 ```
 
-Khi điều tra xong, hạ level về `INFO` hoặc mức mặc định. Với hệ thống có nhiều connection, không nên giữ frame logging toàn cục ở `DEBUG` trong thời gian dài vì lượng log có thể tăng nhanh theo số stream và payload.
+Once finished investigating, revert the level to `INFO` or default. On busy systems with many connections, avoid leaving global frame logging at `DEBUG` for long periods because log volume scales rapidly with streams and payloads.
 
-FrameLogger có thể dump metadata và data payload. Những vùng này có thể chứa:
+FrameLogger can dump both metadata and data payloads. Those regions may contain:
 
-- Access token hoặc authentication metadata.
-- User ID, device ID, tenant ID.
-- Nội dung command, event, dữ liệu cá nhân hoặc thông tin nghiệp vụ.
-- Setup data và error message có thông tin nội bộ.
+- Access tokens or authentication metadata.
+- User IDs, device IDs, tenant IDs.
+- Command bodies, events, PII, or business secrets.
+- Setup data and error messages with internal details.
 
-Chỉ bật trong môi trường test/staging hoặc một cửa sổ điều tra ngắn có kiểm soát. Dùng quyền truy cập log phù hợp, giới hạn retention, tránh gửi log thô ra hệ thống bên ngoài và tuân thủ chính sách masking/redaction. Không giả định rằng logger tự động che token hoặc dữ liệu nhạy cảm.
+Enable it only in test/staging environments or during brief controlled diagnostic windows. Enforce proper log access controls, cap retention, avoid shipping raw logs externally, and obey masking/redaction policies. Never assume the logger automatically masks tokens or sensitive data.
 
-## 5. Quy trình dựng lại trình tự trao đổi
+## 5. Procedure for Reconstructing Exchange Sequences
 
-Một quy trình thực tế giúp tránh nhầm frame giữa nhiều connection:
+A disciplined workflow prevents mixing up frames across connections:
 
-1. **Chọn khoảng thời gian:** bắt đầu trước khi client kết nối và kết thúc sau lỗi/timeout/disconnect.
-2. **Xác định peer:** phân biệt log client, server, gateway và transport proxy.
-3. **Xác định connection:** dùng connection key, remote endpoint hoặc correlation context nếu có. Không dùng stream ID một mình làm khóa toàn cục.
-4. **Tách hướng:** đánh dấu `sending` và `receiving` theo từng process.
-5. **Tách connection-level frame:** đọc các frame Stream ID `0` trước để biết setup, keepalive, lease, resume và lỗi connection.
-6. **Nhóm theo stream ID:** ghép request frame, payload, request N, cancel, complete và error của cùng stream.
-7. **Đọc metadata/data:** xác định route, MIME type, setup metadata và nội dung error nếu có thể giải mã an toàn.
-8. **Đánh dấu terminal event:** `PAYLOAD` có `C`, `ERROR` hoặc `CANCEL` cho biết stream kết thúc theo cách nào.
-9. **Đối chiếu application log:** ghép route, command ID, trace ID, handler start/end và downstream latency.
-10. **Viết timeline:** ghi thời điểm, peer, hướng, stream ID, frame và diễn giải; đánh dấu rõ sự kiện quan sát được với giả thuyết.
+1. **Pick the time window:** start before the client connects and end after the error/timeout/disconnect.
+2. **Identify peers:** separate client, server, gateway, and transport proxy logs.
+3. **Identify connections:** use connection keys, remote endpoints, or correlation context if available. Never use stream ID alone as a global key.
+4. **Separate directions:** mark `sending` and `receiving` per process.
+5. **Extract connection-level frames:** inspect Stream ID `0` frames first for setup, keepalive, lease, resume, and connection errors.
+6. **Group by stream ID:** pair request frames, payloads, request N, cancel, complete, and error for each stream.
+7. **Decode metadata/data:** identify routes, MIME types, setup metadata, and error payloads where safe to decode.
+8. **Mark terminal events:** `PAYLOAD` with `C`, `ERROR`, or `CANCEL` shows how the stream ended.
+9. **Correlate application logs:** match routes, command IDs, trace IDs, handler start/end, and downstream latencies.
+10. **Write a timeline:** record timestamp, peer, direction, stream ID, frame, and interpretation; clearly distinguish direct observations from hypotheses.
 
-Các frame từ cùng một sender được transport bảo toàn thứ tự. Khi ghép log từ client và server, timestamp có thể lệch do clock; cần đồng bộ thời gian và không suy ra quan hệ nhân quả chỉ từ vài mili giây chênh lệch. Trong trường hợp khó, chọn log một phía làm timeline chính rồi dùng log peer để xác nhận.
+Frames from the same sender preserve ordering over the transport. When merging client and server logs, timestamps can skew across clocks; synchronize clocks and avoid inferring causality from millisecond differences alone. In tricky cases, treat one peer's log as the primary timeline and use the other peer's log for corroboration.
 
-## 6. Ví dụ timeline: request-response thành công
+## 6. Timeline Example: Successful Request-Response
 
-Giả sử client mở connection rồi gửi một request `device.status`:
+Suppose a client opens a connection and sends one `device.status` request:
 
 ```text
 Client sending:   SETUP              stream=0
@@ -230,19 +230,19 @@ Server sending:   NEXT_COMPLETE      stream=1
 Client receiving: NEXT_COMPLETE      stream=1
 ```
 
-Diễn giải:
+Interpretation:
 
-1. Client gửi `SETUP` ở cấp connection.
-2. Server nhận setup; không có `SETUP_ACK` riêng trong trình tự thông thường.
-3. Client khởi tạo request-response với Stream ID lẻ `1`.
-4. Server xử lý request và trả một payload có cả `NEXT` và `COMPLETE`.
-5. Client nhận response; stream kết thúc nhưng connection vẫn có thể tiếp tục phục vụ request khác.
+1. Client sends connection-level `SETUP`.
+2. Server receives setup; there is no separate `SETUP_ACK` in the normal sequence.
+3. Client initiates request-response with odd Stream ID `1`.
+4. Server handles the request and returns a payload carrying both `NEXT` and `COMPLETE`.
+5. Client receives the response; the stream finishes while the connection stays open for further requests.
 
-Trong log thực tế, metadata của `REQUEST_RESPONSE` có thể là composite metadata chứa routing extension. FrameLogger có thể chỉ dump bytes, không hiển thị sẵn chuỗi route. Hãy giải mã metadata bằng MIME type/codec tương ứng hoặc đối chiếu application log.
+In real logs, `REQUEST_RESPONSE` metadata may be composite metadata carrying a routing extension. FrameLogger may only dump raw bytes without printing the route string directly. Decode metadata using the matching MIME type/codec or correlate with application logs.
 
-## 7. Ví dụ timeline: SETUP bị từ chối
+## 7. Timeline Example: SETUP Rejected
 
-Một trình tự setup bị từ chối có thể trông như sau:
+A rejected setup sequence can look like this:
 
 ```text
 Client sending:   SETUP   stream=0  version=major.minor  dataMime=... metadataMime=...
@@ -252,40 +252,40 @@ Client receiving: ERROR   stream=0  code=UNSUPPORTED_SETUP
 Transport:        closed
 ```
 
-Đây là lỗi ở cấp connection, không phải lỗi của một route request. Kiểm tra:
+This is a connection-level failure, not a per-route request failure. Check:
 
-- Protocol major/minor mà client gửi và phiên bản server hỗ trợ.
-- Data MIME type và Metadata MIME type có được server hỗ trợ không.
-- Các tham số setup như keepalive/lifetime, lease hoặc resume có tương thích không.
-- Setup metadata có đúng encoding/extension và có được policy chấp nhận không.
-- Authentication/authorization ở thời điểm setup có bị từ chối không.
+- Major/minor protocol version sent by client vs. supported by server.
+- Whether Data MIME type and Metadata MIME type are supported by the server.
+- Compatibility of setup parameters like keepalive/lifetime, lease, or resume.
+- Whether setup metadata uses valid encoding/extensions and passes policy checks.
+- Whether authentication/authorization failed at setup time.
 
-`UNSUPPORTED_SETUP` cho biết một hoặc nhiều tham số setup không được hỗ trợ. `INVALID_SETUP` cho biết frame/parameters không hợp lệ. `REJECTED_SETUP` thường phản ánh quyết định từ chối của server; error data có thể chứa lý do như policy hoặc authentication. Mã lỗi thực tế phụ thuộc cách server phân loại và implementation.
+`UNSUPPORTED_SETUP` indicates one or more setup parameters are unsupported. `INVALID_SETUP` indicates malformed frames/parameters. `REJECTED_SETUP` usually reflects an active server rejection; error data may cite policy or authentication reasons. Exact error codes depend on server classification and implementation.
 
-Nếu log client có `SETUP` nhưng không thấy server nhận, chưa thể kết luận MIME type sai: lỗi có thể xảy ra trước khi frame tới RSocket, ví dụ DNS, TCP connect, TLS handshake, WebSocket upgrade, proxy hoặc firewall. FrameLogger chỉ quan sát frame sau khi transport đã chuyển dữ liệu đến RSocket layer.
+If client logs show `SETUP` sent while the server never logs receiving it, do not jump to MIME-type conclusions: the failure may lie beneath RSocket, such as DNS, TCP connect, TLS handshake, WebSocket upgrade, proxy, or firewall. FrameLogger only sees frames once the transport delivers bytes to the RSocket layer.
 
-## 8. MIME type và metadata: đọc đúng tầng
+## 8. MIME Type and Metadata: Read the Right Layer
 
-SETUP mang hai MIME type riêng:
+SETUP declares two separate MIME types:
 
-- **Data MIME type:** định dạng của payload data, ví dụ JSON hoặc CBOR.
-- **Metadata MIME type:** định dạng của metadata, có thể là composite metadata chứa routing/authentication extension.
+- **Data MIME type:** format of payload data, such as JSON or CBOR.
+- **Metadata MIME type:** format of metadata, potentially composite metadata carrying routing/authentication extensions.
 
-Một số tình huống:
+Common scenarios:
 
-| Dấu hiệu log | Khả năng cần kiểm tra |
+| Log symptom | Possibility to check |
 |---|---|
-| `ERROR` stream 0 + `UNSUPPORTED_SETUP` | Server không hỗ trợ một tham số setup, có thể là MIME type hoặc tính năng |
-| `ERROR` stream 0 + `REJECTED_SETUP` | Server từ chối setup theo policy; đọc error data và auth log |
-| Setup được chấp nhận nhưng request có `ERROR` stream > 0 | Codec, route, metadata extension hoặc handler có thể lỗi ở cấp stream |
-| Request có metadata flag nhưng không giải mã được bytes | MIME type/metadata codec hoặc composite metadata format không khớp |
-| Route không xuất hiện trong dump | FrameLogger có thể đang in bytes; cần decode metadata thay vì kết luận route rỗng |
+| `ERROR` stream 0 + `UNSUPPORTED_SETUP` | Server does not support a setup parameter, possibly MIME type or feature |
+| `ERROR` stream 0 + `REJECTED_SETUP` | Server rejected setup by policy; read error data and auth logs |
+| Setup accepted, yet request gets `ERROR` stream > 0 | Codec, route, metadata extension, or handler may be failing at stream level |
+| Request has metadata flag, yet bytes fail to decode | Metadata MIME type/codec or composite metadata format mismatch |
+| Route missing in dump | FrameLogger may be printing raw bytes; decode metadata rather than assuming empty route |
 
-Protocol truyền MIME type nhưng không tự kiểm tra schema ứng dụng. Một MIME type hợp lệ về mặt protocol vẫn có thể không có decoder tương ứng trong Spring/codec của service. Khi setup được chấp nhận nhưng codec thất bại ở request đầu tiên, lỗi có thể xuất hiện dưới dạng stream-level `ERROR`, không phải `UNSUPPORTED_SETUP`.
+The protocol carries MIME type strings without validating application schemas. A protocol-valid MIME type can still lack a matching decoder in Spring/service codecs. When setup passes yet the first request fails codec decoding, the error surfaces as a stream-level `ERROR`, not `UNSUPPORTED_SETUP`.
 
-## 9. Dựng lại request-stream và flow control
+## 9. Reconstructing Request-Stream and Flow Control
 
-Ví dụ client mở request-stream với initial demand bằng `2`:
+Example where a client opens request-stream with initial demand `2`:
 
 ```text
 Client sending:   REQUEST_STREAM  stream=3  initialRequestN=2
@@ -300,137 +300,137 @@ Server sending:   PAYLOAD         stream=3  NEXT
 Server sending:   PAYLOAD         stream=3  COMPLETE
 ```
 
-Diễn giải:
+Interpretation:
 
-- `REQUEST_STREAM` mở stream và cấp initial request N.
-- Server chỉ được phát trong phạm vi demand đã cấp.
-- Khi client tiêu thụ và cần thêm dữ liệu, client gửi `REQUEST_N`.
-- `PAYLOAD` có `NEXT` chuyển một phần tử; `COMPLETE` kết thúc stream.
+- `REQUEST_STREAM` opens the stream and grants initial request N.
+- Server can emit only within granted demand.
+- Once the client consumes items and wants more, it sends `REQUEST_N`.
+- `PAYLOAD` with `NEXT` delivers an item; `COMPLETE` ends the stream.
 
-Nếu producer ngừng phát sau khi dùng hết initial demand và log chưa có `REQUEST_N` mới, đó có thể là backpressure hoạt động bình thường. Hãy kiểm tra subscriber có đang xử lý chậm, đang buffer hoặc đã dừng yêu cầu thêm không. Không coi việc thiếu `PAYLOAD` là lỗi nếu chưa đối chiếu demand và nguồn dữ liệu.
+If the producer stops emitting after exhausting initial demand and no new `REQUEST_N` appears in logs, that can be normal backpressure in action. Check whether the subscriber is processing slowly, buffering, or has stopped requesting. Never treat missing `PAYLOAD` frames as a bug without checking demand and the data source.
 
-`REQUEST_N` đếm số payload, không phải byte. Một request N nhỏ vẫn có thể cho phép payload lớn; muốn chẩn đoán memory pressure cần xem thêm payload length và queue/buffer metrics.
+`REQUEST_N` counts payloads, not bytes. A small request N can still permit huge payloads; diagnosing memory pressure also requires checking payload lengths and queue/buffer metrics.
 
-## 10. Dựng lại request-channel hai chiều
+## 10. Reconstructing Bidirectional Request-Channel
 
-`REQUEST_CHANNEL` mở interaction có dữ liệu ở cả hai hướng. Sau frame mở channel, các payload tiếp theo của mỗi hướng được gửi bằng `PAYLOAD`. Mỗi consumer cấp demand cho producer ở hướng tương ứng bằng `REQUEST_N`.
+`REQUEST_CHANNEL` opens an interaction carrying data in both directions. After the channel-opening frame, subsequent payloads in each direction travel as `PAYLOAD` frames. Each consumer grants demand to the producer in its direction via `REQUEST_N`.
 
-| Hướng | Producer | Consumer | Dấu hiệu trong log |
+| Direction | Producer | Consumer | Log evidence |
 |---|---|---|---|
-| Client → Server | Client | Server | Client gửi `PAYLOAD`; server gửi `REQUEST_N` để cấp credit |
-| Server → Client | Server | Client | Server gửi `PAYLOAD`; client gửi `REQUEST_N` để cấp credit |
+| Client → Server | Client | Server | Client sends `PAYLOAD`; server sends `REQUEST_N` to grant credit |
+| Server → Client | Server | Client | Server sends `PAYLOAD`; client sends `REQUEST_N` to grant credit |
 
-Khi dựng timeline channel, không gộp hai chiều thành một chuỗi “request/response” đơn giản. Hãy nhóm theo cùng stream ID nhưng vẫn ghi rõ peer và hướng. Một bên có thể tiếp tục gửi trong khi bên kia tạm dừng vì chưa được cấp demand.
+When constructing a channel timeline, do not collapse both directions into a simple "request/response" sequence. Group by the same stream ID while clearly marking peer and direction. One side may keep sending while the other pauses for lack of granted demand.
 
-## 11. CANCEL, FNF và các frame connection-level
+## 11. CANCEL, FNF, and Connection-Level Frames
 
 ### 11.1. CANCEL
 
-`CANCEL` có Stream ID lớn hơn `0` và yêu cầu hủy một interaction đang chạy. Nó có thể xuất hiện khi:
+`CANCEL` carries a Stream ID greater than `0` and requests aborting an active interaction. It can appear when:
 
-- Client dùng `take(n)` hoặc người dùng rời màn hình.
-- Timeout hủy upstream.
-- Một service không còn cần kết quả.
-- Connection lifecycle hủy các stream phụ thuộc.
+- The client uses `take(n)` or a user leaves a screen.
+- A timeout cancels upstream.
+- A service no longer needs results.
+- Connection lifecycle cancels dependent streams.
 
-Nếu thấy `CANCEL`, hãy kiểm tra application log để xác định ai khởi tạo cancel và server có dừng công việc/cleanup resource không. `CANCEL` là tín hiệu điều khiển bình thường trong reactive flow, không tự động có nghĩa request lỗi.
+When seeing `CANCEL`, inspect application logs to identify who initiated cancellation and whether the server stopped work and cleaned up resources. `CANCEL` is a normal reactive control signal, not automatically a request error.
 
 ### 11.2. FIRE-AND-FORGET
 
-`REQUEST_FNF` là request một chiều. Không chờ response payload trên stream đó. Vì vậy, không thấy `PAYLOAD` trả về sau `REQUEST_FNF` là hành vi bình thường. Nếu nghiệp vụ cần xác nhận command đã được xử lý, phải có acknowledgement ở tầng ứng dụng hoặc dùng request-response.
+`REQUEST_FNF` is a one-way request. No response payload is expected on that stream. Therefore, seeing no `PAYLOAD` returned after `REQUEST_FNF` is normal behavior. If business logic requires confirmation that a command was processed, use an application-level acknowledgement or switch to request-response.
 
 ### 11.3. KEEPALIVE
 
-`KEEPALIVE` luôn dùng Stream ID `0`. Client thường gửi định kỳ với flag `R` yêu cầu phản hồi; peer trả `KEEPALIVE` với flag respond tắt và echo data theo protocol. Nếu thấy keepalive gửi đi nhưng không có phản hồi trong lifetime đã cấu hình, hãy đối chiếu:
+`KEEPALIVE` always uses Stream ID `0`. Clients usually send it periodically with the `R` flag requesting a reply; peers respond with `KEEPALIVE` with the respond flag cleared and echoing data per protocol. If keepalives go out without replies within the configured lifetime, compare:
 
-- Keepalive interval và max lifetime trong SETUP.
-- Log ở peer nhận và network/proxy giữa hai bên.
-- Event-loop delay hoặc CPU starvation.
-- Connection close/error ngay sau khoảng timeout.
+- Keepalive interval and max lifetime in SETUP.
+- Receiving peer logs and intermediate network/proxies.
+- Event-loop lag or CPU starvation.
+- Connection close/error immediately following the timeout window.
 
-Keepalive chỉ cho biết connection peer còn trao đổi frame theo cơ chế protocol; nó không chứng minh handler nghiệp vụ hoặc database đang khỏe.
+Keepalive only proves the peer is exchanging protocol frames; it does not prove business handlers or databases are healthy.
 
-### 11.4. LEASE, METADATA_PUSH và RESUME
+### 11.4. LEASE, METADATA_PUSH, and RESUME
 
-- `LEASE` dùng Stream ID `0`, cấp số request được phép gửi trong một khoảng TTL. Nếu lease hết hạn hoặc quota bằng 0, requester có thể không được phép mở request mới cho đến lease tiếp theo.
-- `METADATA_PUSH` dùng Stream ID `0`, gửi metadata bất đồng bộ ở cấp connection.
-- `RESUME` và `RESUME_OK` dùng Stream ID `0`. Nếu server trả `ERROR[REJECTED_RESUME]`, session không thể tiếp tục bằng resumption; client cần xử lý full reconnect/sync theo thiết kế ứng dụng.
+- `LEASE` uses Stream ID `0`, granting an allowed request quota for a TTL window. If a lease expires or quota hits 0, the requester may be disallowed from opening new requests until the next lease.
+- `METADATA_PUSH` uses Stream ID `0`, sending asynchronous connection-level metadata.
+- `RESUME` and `RESUME_OK` use Stream ID `0`. If the server returns `ERROR[REJECTED_RESUME]`, the session cannot resume; the client must perform a full reconnect/resync per application design.
 
-## 12. Phân biệt lỗi SETUP, lỗi stream và lỗi transport
+## 12. Distinguish SETUP Errors, Stream Errors, and Transport Errors
 
-| Dấu hiệu | Phạm vi | Hướng điều tra |
+| Log symptom | Scope | Investigation path |
 |---|---|---|
-| Không có frame `SETUP` ở client | Trước hoặc trong lúc tạo RSocket connection | Kiểm tra client lifecycle, logger level và transport connect |
-| Client gửi `SETUP`, server không nhận | Có thể lỗi trước RSocket layer | DNS, TCP, TLS, WebSocket upgrade, proxy/firewall |
-| Server nhận `SETUP`, gửi `ERROR` stream 0 | Connection establishment | Version, MIME type, setup metadata, auth/policy, resume/lease support |
-| SETUP không bị từ chối, request sau đó lỗi stream > 0 | Interaction cụ thể | Route, codec, metadata decode, handler và downstream |
-| `REQUEST_STREAM` rồi không có payload sau khi hết demand | Flow control | Có `REQUEST_N` mới chưa, producer có dữ liệu không, consumer có đang xử lý không |
-| `REQUEST_FNF` không có response | Bình thường theo interaction type | Xác minh side effect bằng application log/ack riêng |
-| `CANCEL` trước khi response hoàn tất | Stream bị hủy | Tìm timeout, `take`, client disconnect hoặc logic cancel |
-| `KEEPALIVE` không được echo và connection đóng | Connection liveness | Timeout, event loop, network, proxy idle timeout |
-| `ERROR` stream 0 sau khi đã hoạt động | Connection bị kết thúc | Close reason, protocol/transport error và shutdown |
+| No `SETUP` frame on client | Before or during RSocket connection creation | Check client lifecycle, logger level, and transport connect |
+| Client sends `SETUP`, server never receives | Likely failed beneath RSocket layer | DNS, TCP, TLS, WebSocket upgrade, proxy/firewall |
+| Server receives `SETUP`, sends `ERROR` stream 0 | Connection establishment | Version, MIME type, setup metadata, auth/policy, resume/lease support |
+| SETUP accepted, later request errors stream > 0 | Specific interaction | Route, codec, metadata decode, handler, and downstream |
+| `REQUEST_STREAM` then no payloads after demand exhausted | Flow control | Was a new `REQUEST_N` sent, does source have data, is consumer still processing |
+| `REQUEST_FNF` has no response | Normal for interaction type | Verify side effects via separate application logs/ACKs |
+| `CANCEL` before response completes | Stream cancelled | Look for timeouts, `take`, client disconnects, or cancel logic |
+| `KEEPALIVE` not echoed and connection closes | Connection liveness | Timeouts, event loop, network, proxy idle timeout |
+| `ERROR` stream 0 after running fine | Connection terminated | Close reason, protocol/transport error, and shutdown |
 
-Một `ERROR` stream ID `0` là dấu hiệu quan trọng cho lỗi cấp connection. Một `ERROR` trên stream ID `1`, `3`, `2`... thường chỉ kết thúc interaction tương ứng; các stream khác trên connection có thể tiếp tục.
+A Stream ID `0` `ERROR` is a major indicator of a connection-level failure. An `ERROR` on stream ID `1`, `3`, `2`, etc. usually terminates only that interaction; other streams on the connection can continue.
 
-## 13. Mẫu timeline điều tra thực tế
+## 13. Practical Investigation Timeline Template
 
-Khi báo cáo một lỗi, hãy tạo bảng timeline thay vì chỉ đính kèm hàng trăm dòng log:
+When reporting a bug, build a timeline table rather than pasting hundreds of raw log lines:
 
-| Thời điểm | Peer | Hướng | Stream ID | Frame | Diễn giải |
+| Time | Peer | Direction | Stream ID | Frame | Interpretation |
 |---|---|---|---:|---|---|
-| 10:15:01.120 | Client | sending | 0 | SETUP | Bắt đầu connection |
-| 10:15:01.123 | Server | receiving | 0 | SETUP | Server nhận tham số setup |
-| 10:15:01.130 | Client | sending | 1 | REQUEST_RESPONSE | Mở request route `device.status` |
-| 10:15:01.132 | Server | receiving | 1 | REQUEST_RESPONSE | Server nhận request |
-| 10:15:03.131 | Server | sending | 1 | ERROR | Handler/downstream lỗi hoặc request bị từ chối |
-| 10:15:03.134 | Client | receiving | 1 | ERROR | Caller nhận lỗi stream |
+| 10:15:01.120 | Client | sending | 0 | SETUP | Initiate connection |
+| 10:15:01.123 | Server | receiving | 0 | SETUP | Server receives setup params |
+| 10:15:01.130 | Client | sending | 1 | REQUEST_RESPONSE | Open request route `device.status` |
+| 10:15:01.132 | Server | receiving | 1 | REQUEST_RESPONSE | Server receives request |
+| 10:15:03.131 | Server | sending | 1 | ERROR | Handler/downstream failed or request rejected |
+| 10:15:03.134 | Client | receiving | 1 | ERROR | Caller receives stream error |
 
-Đây là dữ liệu minh họa. Trong sự cố thật, thay route/ID/thời điểm bằng giá trị đã xác minh từ log. Ghi rõ điều nào là quan sát trực tiếp và điều nào là giả thuyết.
+These are illustrative entries. In a real incident, fill in verified routes, IDs, and timestamps from logs. State clearly which items are direct observations and which are hypotheses.
 
-Một timeline tốt nên có:
+A good timeline includes:
 
-- Environment, service version, transport và endpoint đã che thông tin nhạy cảm.
-- Connection key hoặc correlation ID để phân biệt nhiều connection.
-- Timestamp và timezone.
-- Peer và hướng `sending`/`receiving`.
-- Stream ID, frame type, flags và error code.
-- Route/metadata đã decode nếu có.
-- Application handler start/end và downstream error.
-- Kết luận ngắn cùng bằng chứng frame hỗ trợ kết luận.
+- Environment, service version, transport, and masked endpoints.
+- Connection key or correlation ID to distinguish multiple connections.
+- Timestamps and timezone.
+- Peer and `sending`/`receiving` direction.
+- Stream ID, frame type, flags, and error codes.
+- Decoded route/metadata if available.
+- Application handler start/end and downstream errors.
+- Brief conclusion backed by the supporting frame evidence.
 
-## 14. Những sai lầm thường gặp khi đọc FrameLogger
+## 14. Common Mistakes When Reading FrameLogger
 
-| Sai lầm | Vì sao sai | Cách đọc đúng |
+| Mistake | Why wrong | Correct reading |
 |---|---|---|
-| Coi `io.rsocket.FrameLogger` là class cần khởi tạo | Đây là logger category được bật bằng log level | Đặt `io.rsocket.FrameLogger=DEBUG` |
-| Ghép stream ID mà không phân biệt connection | ID chỉ duy nhất trong phạm vi connection/requester | Nhóm theo connection rồi mới theo stream ID |
-| Coi `sending` luôn là client gửi | Hướng là tương đối với process ghi log | Xác định log đến từ client hay server |
-| Coi mọi `ERROR` là connection chết | Error trên stream > 0 chỉ thuộc interaction đó | Kiểm tra Stream ID của ERROR |
-| Coi thiếu response sau FNF là lỗi | FNF không có response | Dùng application acknowledgement nếu cần |
-| Coi không có PAYLOAD là producer lỗi | Có thể consumer chưa cấp demand | Kiểm tra initial request N và REQUEST_N |
-| Đọc flags không theo frame type | Bit có ý nghĩa khác nhau theo frame | Diễn giải flags theo loại frame |
-| Coi metadata hex là route rỗng | Composite metadata có thể chưa được decode | Giải mã bằng metadata MIME/extension phù hợp |
-| Coi SETUP thành công phải có SETUP_ACK | Protocol không yêu cầu frame ack riêng | Xác nhận connection tiếp tục và request được xử lý |
-| Bật DEBUG lâu dài trong production | Payload/metadata có thể nhạy cảm và log rất lớn | Bật ngắn hạn, giới hạn phạm vi và bảo vệ log |
+| Treating `io.rsocket.FrameLogger` as a class to instantiate | It is a logger category controlled via log levels | Set `io.rsocket.FrameLogger=DEBUG` |
+| Grouping stream IDs without separating connections | IDs are unique only within a connection/requester | Group by connection first, then stream ID |
+| Assuming `sending` always means client-sent | Direction is relative to the logging process | Check whether the log came from client or server |
+| Treating any `ERROR` as a dead connection | Errors on stream > 0 affect only that interaction | Check the Stream ID of the ERROR |
+| Treating missing response after FNF as an error | FNF has no response | Use application acknowledgements if required |
+| Treating missing PAYLOAD as producer failure | Consumer may not have granted demand | Inspect initial request N and REQUEST_N |
+| Reading flags identically across all frame types | Flag bits depend on frame type | Interpret flags per frame type |
+| Assuming hex metadata means empty route | Composite metadata may simply be unparsed | Decode using matching metadata MIME/extension |
+| Assuming SETUP success needs SETUP_ACK | Protocol requires no separate ack frame | Verify connection continues and requests process |
+| Leaving DEBUG enabled long-term in production | Payloads/metadata may be sensitive and logs grow huge | Enable briefly, scope tightly, and protect logs |
 
-## 15. Runbook nhanh khi gặp lỗi
+## 15. Quick Runbook During Failures
 
-1. Bật `io.rsocket.FrameLogger` ở `DEBUG` trong thời gian điều tra có kiểm soát.
-2. Thu log client và server cùng khoảng thời gian; ghi rõ timezone và instance.
-3. Xác định connection và tìm `SETUP`/`ERROR` stream `0` trước.
-4. Nếu setup bị từ chối, đọc error code/data rồi đối chiếu version, data/metadata MIME type, setup metadata và auth policy.
-5. Nếu setup thành công, chọn stream ID của request lỗi và dựng trình tự request → payload/request N → complete/error/cancel.
-6. Kiểm tra `REQUEST_N` để xác định consumer có cấp demand; không kết luận producer lỗi khi hết credit.
-7. Giải mã metadata bằng đúng MIME type nếu cần tìm route hoặc authentication extension.
-8. Đối chiếu application log/trace để xác định handler và downstream gây lỗi.
-9. Mask dữ liệu nhạy cảm, lưu phần timeline tối thiểu đủ bằng chứng.
-10. Tắt DEBUG sau khi thu thập và ghi lại kết luận/runbook.
+1. Enable `io.rsocket.FrameLogger` at `DEBUG` for a controlled investigation window.
+2. Collect client and server logs over the same window; note timezones and instance IDs.
+3. Identify the connection and look for Stream `0` `SETUP`/`ERROR` first.
+4. If setup was rejected, read error code/data and compare versions, data/metadata MIME types, setup metadata, and auth policies.
+5. If setup succeeded, pick the failing request's stream ID and trace request → payload/request N → complete/error/cancel.
+6. Inspect `REQUEST_N` to confirm consumer demand; never blame the producer when credits are exhausted.
+7. Decode metadata with the exact MIME type to verify route or authentication extensions.
+8. Correlate application logs/traces to identify failing handlers and downstreams.
+9. Mask sensitive data and save a minimal timeline containing sufficient evidence.
+10. Turn off DEBUG once collected and document findings/runbook updates.
 
-Nếu không có frame log ở server dù client đã ghi `sending`, hãy điều tra transport/TLS/proxy trước khi sửa route. Nếu có `ERROR` stream ID `0`, tập trung vào connection/setup. Nếu `ERROR` chỉ xuất hiện trên stream cụ thể, giữ connection và các stream khác trong phạm vi kiểm tra trước khi quyết định reconnect toàn bộ.
+If server frame logs show nothing even though the client logged `sending`, investigate transport/TLS/proxies before touching routes. If there is a Stream ID `0` `ERROR`, focus on connection/setup. If `ERROR` hits only specific streams, keep the connection and healthy streams within scope before deciding to reconnect everything.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [RSocket Java – Debugging](https://github.com/rsocket/rsocket-java#debugging): hướng dẫn bật logger `io.rsocket.FrameLogger` ở mức debug.
-- [RSocket Protocol](https://rsocket.io/about/protocol/): frame header, stream ID, SETUP, ERROR, request/stream/channel, flow control và resumption.
-- [RSocket Java 1.1.5 – FrameType Javadoc](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/frame/FrameType.html): tên frame và mô tả các loại frame trong API Java.
-- [RSocket Client CLI – FrameLogger examples](https://github.com/making/rsc#log-options): ví dụ output `sending`/`receiving`, frame header và dump metadata/data.
+- [RSocket Java – Debugging](https://github.com/rsocket/rsocket-java#debugging): guide to enabling `io.rsocket.FrameLogger` at debug level.
+- [RSocket Protocol](https://rsocket.io/about/protocol/): frame headers, stream IDs, SETUP, ERROR, request/stream/channel, flow control, and resumption.
+- [RSocket Java 1.1.5 – FrameType Javadoc](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/frame/FrameType.html): frame names and descriptions in the Java API.
+- [RSocket Client CLI – FrameLogger examples](https://github.com/making/rsc#log-options): example `sending`/`receiving` output, frame headers, and metadata/data dumps.

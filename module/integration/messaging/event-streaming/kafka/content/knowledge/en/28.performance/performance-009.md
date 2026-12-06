@@ -1,286 +1,286 @@
-# JVM heap, GC và nguy cơ tranh chấp bộ nhớ với page cache
+# JVM Heap, GC, and Memory Contention with Page Cache
 
-Kafka broker dùng bộ nhớ ở nhiều lớp. Java heap chứa object do JVM quản lý; native memory chứa direct buffer, thread stack, metaspace và các vùng runtime khác; còn hệ điều hành dùng RAM làm page cache để giữ các log segment và index vừa đọc hoặc ghi. Các vùng này cùng tiêu thụ RAM vật lý của host hoặc memory limit của container.
+Kafka brokers consume memory across multiple layers. The Java heap holds objects managed by the JVM; native memory holds direct buffers, thread stacks, metaspace, and other runtime regions; and the operating system uses RAM as a page cache to retain recently read or written log segments and indexes. All of these regions draw from the same physical host RAM or container memory limit.
 
-Vì vậy, tăng heap không tự động làm broker nhanh hơn. Heap quá nhỏ có thể khiến garbage collection (GC) chạy liên tục và tạo pause; heap quá lớn có thể làm giảm RAM còn lại cho page cache, khiến các lần đọc log phải xuống disk thường xuyên hơn. Bài học này tập trung vào cách cân bằng hai nhu cầu đó, đo đúng từng loại memory và điều chỉnh theo workload thực tế.
+Consequently, increasing heap does not automatically make a broker faster. Too small a heap can trigger continuous garbage collection (GC) and pauses; too large a heap leaves less RAM for the page cache, forcing log reads down to disk more often. This lesson focuses on balancing those two demands, measuring each memory category accurately, and tuning for real workloads.
 
-Trong hệ thống KAFKA, các topic được chia thành partition và lưu record theo offset; producer ghi dữ liệu, consumer group đọc dữ liệu, còn replication giữ bản sao giữa các broker. KRaft quản lý metadata của cluster. Dù ứng dụng Java/Spring Kafka, Kafka Connect hay Kafka Streams tạo ra workload, broker vẫn phải xử lý request, lưu log và phục vụ replica. Heap, GC và page cache vì thế ảnh hưởng trực tiếp đến latency, throughput và khả năng theo kịp dữ liệu của toàn hệ thống.
+In a Kafka system, topics are divided into partitions storing records by offset; producers write data, consumer groups read data, and replication maintains copies across brokers. KRaft manages cluster metadata. Whether Java/Spring Kafka applications, Kafka Connect, or Kafka Streams generate the workload, brokers still must process requests, store logs, and serve replicas. Heap, GC, and page cache therefore directly impact latency, throughput, and the entire system's ability to keep up with data.
 
-## 1. Bức tranh bộ nhớ của Kafka broker
+## 1. Memory Landscape of a Kafka Broker
 
-Kafka được viết bằng Java nhưng dữ liệu log không được giữ toàn bộ trong Java heap. Broker ghi log vào file của hệ điều hành. Linux dùng page cache để cache các trang file, nhờ đó lần đọc sau có thể lấy dữ liệu từ RAM thay vì storage.
+Kafka is written in Java, yet log data is not held entirely inside the Java heap. Brokers write logs to OS files. Linux uses the page cache to cache file pages, enabling subsequent reads to serve data from RAM rather than storage.
 
-Một broker thường tiêu thụ bộ nhớ qua các nhóm sau:
+A broker typically consumes memory across these categories:
 
-| Nhóm | Nội dung | Được quản lý bởi |
+| Category | Contents | Managed By |
 |---|---|---|
-| Java heap | Object, request state, metadata và object tạm của broker | JVM garbage collector |
-| JVM non-heap | Metaspace, code cache và dữ liệu runtime | JVM |
-| Native memory | Direct buffer, thread stack, native library, TLS/compression và vùng cấp phát ngoài heap | JVM, thư viện native và OS |
-| File-backed page cache | Nội dung log segment, index và file được truy cập gần đây | Linux kernel |
-| Kernel memory | Socket buffer, slab, page table và cấu trúc kernel | Linux kernel |
+| Java heap | Objects, request state, metadata, and temporary broker objects | JVM garbage collector |
+| JVM non-heap | Metaspace, code cache, and runtime data | JVM |
+| Native memory | Direct buffers, thread stacks, native libraries, TLS/compression, and off-heap allocations | JVM, native libraries, and OS |
+| File-backed page cache | Log segment contents, indexes, and recently accessed files | Linux kernel |
+| Kernel memory | Socket buffers, slabs, page tables, and kernel structures | Linux kernel |
 
-Không nên đồng nhất Java heap với tổng RAM của process. Cũng không nên cộng toàn bộ kích thước file log với heap để ra memory cần cấp: page cache là cache động, không phải bản sao cố định của toàn bộ dữ liệu lưu trữ.
+Do not equate Java heap with total process RAM. Nor should you add total log file size to heap to calculate memory requirements: page cache is a dynamic cache, not a fixed copy of all stored data.
 
-### 1.1. Mối quan hệ giữa heap và page cache
+### 1.1. Relationship Between Heap and Page Cache
 
 ~~~mermaid
 flowchart TB
-    RAM[RAM vật lý / memory limit]
+    RAM[Physical RAM / memory limit]
     RAM --> JVM[JVM process]
     RAM --> OS[Linux kernel]
     JVM --> HEAP[Java heap]
-    JVM --> NATIVE[Native và non-heap memory]
+    JVM --> NATIVE[Native and non-heap memory]
     OS --> CACHE[File page cache]
-    OS --> KERNEL[Kernel memory và socket buffers]
-    CACHE --> LOG[Kafka log segments và indexes]
-    HEAP --> GC[GC quản lý object và thu hồi heap]
-    GC --> PAUSE[GC pause / CPU cost]
-    CACHE --> HIT[Page-cache hit: đọc từ RAM]
-    CACHE --> MISS[Page-cache miss: đọc từ storage]
-    MISS --> IO[Disk I/O và read latency]
+    OS --> KERNEL[Kernel memory and socket buffers]
+    CACHE --> LOG[Kafka log segments and indexes]
+    HEAP --> GC[GC manages objects and reclaims heap]
+    GC --> PAUSE[GC pauses / CPU cost]
+    CACHE --> HIT[Page-cache hit: read from RAM]
+    CACHE --> MISS[Page-cache miss: read from storage]
+    MISS --> IO[Disk I/O and read latency]
 ~~~
 
-Heap và page cache không chia sẻ cùng một bộ cấp phát, nhưng cùng cạnh tranh RAM vật lý. Khi process commit và chạm nhiều trang heap hơn, lượng anonymous memory tăng. Nếu host hoặc cgroup chịu áp lực memory, kernel có thể reclaim file cache. Nếu phần dữ liệu bị reclaim lại là working set nóng của Kafka, broker sẽ phải đọc lại từ storage.
+Heap and page cache do not share an allocator, yet both compete for physical RAM. As the process commits and touches more heap pages, anonymous memory rises. If the host or cgroup faces memory pressure, the kernel may reclaim file cache. If reclaimed pages belong to Kafka's hot working set, brokers must read from storage again.
 
-Ở chiều ngược lại, nếu heap quá nhỏ, broker có thể tạo nhiều object ngắn hạn, tăng allocation rate, GC CPU và pause. GC pause làm request handler tạm ngừng, khiến Produce/Fetch latency và request queue tăng.
+Conversely, if the heap is too small, the broker allocates short-lived objects rapidly, increasing allocation rate, GC CPU, and pauses. GC pauses stall request handlers, causing Produce/Fetch latency and request queues to climb.
 
-### 1.2. Page cache không phải cache riêng của Kafka
+### 1.2. Page Cache Is Not Kafka's Private Cache
 
-Page cache do Linux quản lý và được dùng chung với các process khác. Kafka không cần tự nạp toàn bộ log vào Java object để phục vụ consumer. Khi đọc log segment, kernel có thể trả dữ liệu từ page cache; nếu page chưa có trong RAM thì phải đọc từ storage.
+The page cache is managed by Linux and shared across other processes. Kafka does not load entire logs into Java objects to serve consumers. When reading log segments, the kernel can serve data from page cache; if pages are absent from RAM, they must be read from storage.
 
-Page cache có thể được reclaim khi hệ điều hành cần RAM. Việc RAM trống thấp không nhất thiết là dấu hiệu thiếu memory: Linux thường dùng RAM nhàn rỗi để cache file. Cần quan sát MemAvailable, memory pressure, swap, page-cache hit/miss gián tiếp qua I/O latency và tình trạng cgroup thay vì chỉ nhìn cột free.
+Page cache can be reclaimed whenever the OS needs RAM. Low free RAM does not necessarily mean memory exhaustion: Linux actively uses idle RAM for file caching. Monitor `MemAvailable`, memory pressure, swap, page-cache hit/miss indirectly via I/O latency, and cgroup state rather than looking only at the `free` column.
 
-### 1.3. Vì sao page cache quan trọng với Kafka?
+### 1.3. Why Page Cache Matters to Kafka
 
-Kafka là hệ thống log append-only. Việc ghi dữ liệu tuần tự vào file, kết hợp với page cache và cơ chế flush của OS, giúp tận dụng hiệu quả storage. Với consumer đọc dữ liệu gần đây, log segment thường còn trong page cache. Với consumer đọc lại dữ liệu cũ hoặc workload replay, cache miss có thể khiến storage trở thành nút thắt.
+Kafka is an append-only log system. Sequential file writes combined with the OS page cache and flushing utilize storage efficiently. For consumers reading recent data, log segments usually remain in the page cache. For consumers replaying older data or replay workloads, cache misses can turn storage into the bottleneck.
 
-Page cache hỗ trợ:
-- Giữ lại các block log được truy cập thường xuyên.
-- Gộp các thao tác ghi nhỏ thành I/O lớn hơn.
-- Cho phép kernel sắp xếp và flush ghi theo chính sách của hệ điều hành.
-- Hỗ trợ đọc file hiệu quả mà không cần giữ toàn bộ payload trong Java heap.
+The page cache helps:
+- Retain frequently accessed log blocks.
+- Coalesce small writes into larger I/O operations.
+- Let the kernel schedule and flush writes according to OS policies.
+- Serve file reads efficiently without holding entire payloads in the Java heap.
 
-Kafka có thể tận dụng sendfile/zero-copy trong đường truyền file tới socket ở các trường hợp phù hợp. Điều này giảm một số lần copy qua user space, nhưng không làm mất nhu cầu RAM cho page cache, socket buffer và các cấu trúc request.
+Kafka can leverage `sendfile`/zero-copy when transferring files to sockets in supported cases. This skips several user-space copies, though it does not eliminate the need for RAM for page cache, socket buffers, and request structures.
 
-## 2. Heap, non-heap và native memory trong JVM
+## 2. Heap, Non-Heap, and Native Memory in the JVM
 
-### 2.1. Java heap
+### 2.1. Java Heap
 
-Java heap là vùng chứa object được tạo bởi ứng dụng và thư viện Java. Garbage collector theo dõi object còn reachable và thu hồi vùng nhớ của object không còn được sử dụng.
+The Java heap holds objects allocated by applications and Java libraries. The garbage collector tracks reachable objects and reclaims memory from unreachable ones.
 
-Ở mức cấu hình:
-- **-Xms** đặt kích thước heap ban đầu.
-- **-Xmx** đặt giới hạn heap tối đa.
-- **Heap used** là phần heap đang được object sử dụng.
-- **Heap committed** là phần heap JVM đã cam kết với hệ điều hành.
-- **Heap max** là giới hạn tối đa JVM có thể sử dụng.
+At configuration level:
+- **`-Xms`** sets initial heap size.
+- **`-Xmx`** sets maximum heap size.
+- **Heap used** is the portion currently occupied by objects.
+- **Heap committed** is the portion the JVM has committed from the OS.
+- **Heap max** is the maximum ceiling the JVM may use.
 
-Các số liệu used, committed và max không giống nhau. Ví dụ, một JVM có Xmx 8 GiB nhưng tại thời điểm đo chỉ dùng 3 GiB heap. RSS của process vẫn có thể cao hơn nhiều do non-heap, native memory, mapped pages và các vùng khác.
+Used, committed, and max values differ. For instance, a JVM with `-Xmx` 8 GiB might use only 3 GiB of heap at measurement time. Process RSS can still be much higher due to non-heap, native memory, mapped pages, and other regions.
 
-### 2.2. Non-heap memory
+### 2.2. Non-Heap Memory
 
-Non-heap memory thường gồm:
-- Metaspace: metadata của class.
-- Compressed class space trên các cấu hình JVM sử dụng compressed class pointers.
-- Code cache: mã máy do JIT compiler sinh ra.
-- Một số cấu trúc runtime và GC.
+Non-heap memory typically includes:
+- Metaspace: class metadata.
+- Compressed class space on JVM configs using compressed class pointers.
+- Code cache: machine code generated by the JIT compiler.
+- Certain runtime and GC structures.
 
-Metaspace không nằm trong Java heap. Nếu classloader tạo class liên tục hoặc classloader không được giải phóng, metaspace có thể tăng dù heap used không tăng tương ứng.
+Metaspace resides outside the Java heap. If classloaders continually create classes or fail to unload, metaspace can grow even when heap used stays flat.
 
-### 2.3. Native memory và direct buffer
+### 2.3. Native Memory and Direct Buffers
 
-Native memory là vùng cấp phát ngoài Java heap. Các thành phần có thể tiêu thụ native memory gồm:
-- Direct ByteBuffer và network buffer.
-- Thread stack của từng thread.
-- JVM compiler, GC metadata và internal structures.
-- TLS, compression và các thư viện native.
-- Memory mapping và một số vùng phục vụ I/O.
+Native memory covers allocations outside the Java heap. Consumers of native memory include:
+- Direct `ByteBuffer` and network buffers.
+- Thread stacks for each thread.
+- JVM compiler, GC metadata, and internal structures.
+- TLS, compression, and native libraries.
+- Memory mappings and I/O structures.
 
-Direct buffer giúp một số thao tác I/O tránh copy dữ liệu qua heap, nhưng bộ nhớ direct vẫn tiêu thụ RAM và phải được tính vào memory budget. Giới hạn direct memory có thể được điều khiển bằng -XX:MaxDirectMemorySize; chỉ đặt giới hạn sau khi đã đo nhu cầu thực tế và hiểu cách các client/library cấp buffer.
+Direct buffers help certain I/O operations avoid copying through the heap, yet direct memory still consumes RAM and belongs in the memory budget. Direct memory caps can be set via `-XX:MaxDirectMemorySize`; set an explicit limit only after measuring actual needs and understanding how clients/libraries allocate buffers.
 
-Thread stack cũng quan trọng. Nếu broker có nhiều thread và mỗi thread có stack lớn, tổng native memory có thể đáng kể. Tăng số network/request/replica threads có thể làm tăng memory footprint dù heap không đổi.
+Thread stacks also matter. If a broker spawns many threads with large stacks, total native memory becomes significant. Increasing network/request/replica threads raises memory footprint even with an unchanged heap.
 
-### 2.4. RSS không bằng Xmx
+### 2.4. RSS Does Not Equal `-Xmx`
 
-RSS (Resident Set Size) là số trang của process đang cư trú trong RAM. RSS có thể bao gồm:
-- Trang heap đã được chạm.
-- Metaspace, code cache và native allocations.
+RSS (Resident Set Size) is the number of process pages currently resident in RAM. RSS may include:
+- Touched heap pages.
+- Metaspace, code cache, and native allocations.
 - Thread stacks.
-- Một số file-backed mapped pages.
+- Certain file-backed mapped pages.
 
-RSS không phải tổng page cache của toàn bộ Kafka log directory. Page cache có thể được tính ở cấp host/cgroup và chia sẻ bởi nhiều process. Vì vậy, một broker có Xmx 8 GiB không có nghĩa process chỉ dùng 8 GiB RAM; và một node có page cache lớn không có nghĩa toàn bộ cache đó thuộc riêng JVM process.
+RSS is not the total page cache of all Kafka log directories. Page cache can be accounted at host/cgroup level and shared across processes. Thus, a broker with `-Xmx` 8 GiB does not mean the process consumes only 8 GiB of RAM; and a node with huge page cache does not mean all of that cache belongs solely to the JVM process.
 
-## 3. Garbage collection và tác động tới broker
+## 3. Garbage Collection and Broker Impact
 
-GC thu hồi object không còn reachable để tái sử dụng heap. Quá trình này tiêu tốn CPU và đôi khi tạm dừng application threads.
+GC reclaims unreachable objects to reuse heap space. This consumes CPU and occasionally pauses application threads.
 
-### 3.1. Allocation rate và object lifetime
+### 3.1. Allocation Rate and Object Lifetime
 
-Mỗi request Produce/Fetch có thể tạo object cho header, request metadata, record batch, buffer wrapper, callback, metrics và các cấu trúc tạm khác. Phần lớn object ngắn hạn được thu hồi trong young generation.
+Each Produce/Fetch request can allocate objects for headers, request metadata, record batches, buffer wrappers, callbacks, metrics, and temporary structures. Most short-lived objects are reclaimed in the young generation.
 
-Hai yếu tố cần quan sát:
-- **Allocation rate:** tốc độ JVM tạo object mới.
-- **Live set:** lượng object vẫn còn reachable sau khi GC.
+Two factors to monitor:
+- **Allocation rate:** how fast the JVM creates new objects.
+- **Live set:** volume of objects remaining reachable after GC.
 
-Allocation rate cao không nhất thiết là memory leak. Nếu object sống ngắn và GC thu hồi nhanh, broker vẫn có thể hoạt động tốt. Nếu nhiều object tồn tại lâu, chúng được promote sang old generation và làm tăng chi phí thu hồi.
+A high allocation rate is not necessarily a memory leak. If objects are short-lived and reclaimed quickly, the broker can still run smoothly. If many objects survive long, they promote to the old generation and increase collection cost.
 
-### 3.2. Young GC, mixed GC và Full GC
+### 3.2. Young GC, Mixed GC, and Full GC
 
-Với G1:
-- Young collection thu hồi các vùng young generation.
-- Concurrent marking đánh dấu object sống trong old generation trong khi ứng dụng vẫn chạy ở nhiều giai đoạn.
-- Mixed collection thu hồi một số vùng young và old.
-- Full GC là tình huống nghiêm trọng hơn, thường cần nhiều công việc stop-the-world và có thể gây pause dài.
+With G1:
+- Young collections reclaim young generation regions.
+- Concurrent marking traces live objects in the old generation while the application keeps running through most phases.
+- Mixed collections reclaim selected young and old regions.
+- Full GC is a more severe event, usually requiring extensive stop-the-world work and causing long pauses.
 
-Full GC thường xuất hiện khi heap quá đầy, concurrent marking không kịp hoàn thành, có nhiều allocation lớn hoặc heap bị phân mảnh. Cần xem GC log để xác định nguyên nhân thay vì chỉ tăng Xmx.
+Full GCs typically occur when heap fills up, concurrent marking cannot finish in time, large allocations spike, or heap fragments. Inspect GC logs to find the root cause instead of blindly raising `-Xmx`.
 
-### 3.3. GC pause ảnh hưởng Kafka thế nào?
+### 3.3. How GC Pauses Affect Kafka
 
-Trong stop-the-world pause, các Java application threads bị dừng. Đối với broker, điều này có thể làm:
-- Request handler không xử lý request trong khoảng pause.
-- Produce/Fetch latency tăng đột biến.
-- Request queue và thời gian chờ tăng.
-- Replica fetch chậm, làm replication lag tăng.
-- Consumer quan sát thấy throughput giảm hoặc lag tăng.
-- Broker phản hồi chậm với một số hoạt động điều phối và quản lý.
+During a stop-the-world pause, Java application threads freeze. For a broker, this can cause:
+- Request handlers stop processing requests during the pause.
+- Produce/Fetch latencies spike abruptly.
+- Request queues and wait times grow.
+- Replica fetches slow down, raising replication lag.
+- Consumers observe throughput drops or lag growth.
+- Broker responses slow down for certain coordination and management operations.
 
-GC không phải nguyên nhân duy nhất gây latency. CPU throttling, disk saturation, network congestion, page-cache miss và request overload cũng có thể tạo biểu hiện tương tự. Luôn đối chiếu thời điểm GC pause với request latency, CPU, disk I/O và replica lag.
+GC is not the sole cause of latency spikes. CPU throttling, disk saturation, network congestion, page-cache misses, and request overload produce similar symptoms. Always correlate GC pause timestamps with request latency, CPU, disk I/O, and replica lag.
 
-### 3.4. GC dùng CPU ngay cả khi không pause
+### 3.4. GC Consumes CPU Even Without Pauses
 
-G1 có các pha concurrent chạy song song với ứng dụng. Chúng giúp rút ngắn một số pause nhưng tiêu thụ CPU trong thời gian broker đang phục vụ request. Nếu CPU quota của container thấp, GC thread và Kafka worker có thể tranh chấp CPU.
+G1 runs concurrent phases alongside the application. These shorten stop-the-world pauses yet consume CPU while brokers serve requests. Under tight container CPU quotas, GC threads and Kafka workers contend for CPU.
 
-Khi thấy latency tăng nhưng stop-the-world pause ngắn, hãy kiểm tra CPU utilization, throttling và thời gian concurrent GC. Chỉ nhìn tổng GC pause có thể bỏ sót chi phí GC chạy đồng thời.
+When latency climbs despite short stop-the-world pauses, check CPU utilization, CPU throttling, and concurrent GC duration. Looking only at total GC pause time misses concurrent GC CPU cost.
 
-## 4. Chọn garbage collector và các JVM flags
+## 4. Choosing a Garbage Collector and JVM Flags
 
-### 4.1. Bắt đầu từ G1
+### 4.1. Starting from G1
 
-G1 là lựa chọn mặc định phổ biến trên HotSpot server JVM hiện đại và được Apache Kafka sử dụng trong ví dụ cấu hình JVM. G1 hướng tới cân bằng throughput và pause time. Nên bắt đầu từ mặc định của JDK được Kafka hỗ trợ, sau đó thay đổi từng tham số dựa trên log và benchmark.
+G1 is the standard default on modern HotSpot server JVMs and is used in Apache Kafka's JVM configuration examples. G1 aims to balance throughput and pause times. Start with the JDK defaults supported by Kafka, then change individual flags based on logs and benchmarks.
 
-Tài liệu Kafka 4.4 ghi nhận Java 17, 21 và 25 được hỗ trợ đầy đủ; Java 11 chỉ được hỗ trợ cho một tập module nhất định. Ma trận hỗ trợ thay đổi theo Kafka release, vì vậy hãy kiểm tra đúng trang Java Version của phiên bản cluster trước khi nâng JDK. Dùng bản patch JDK mới nhất phù hợp với Kafka release và chính sách vận hành.
+Kafka 4.4 documentation notes full support for Java 17, 21, and 25; Java 11 is supported only for a specific subset of modules. Support matrices vary across Kafka releases, so check the Java Version page for your exact cluster version before upgrading the JDK. Run the latest JDK patch compatible with your Kafka release and operations policy.
 
-Không nên chuyển collector chỉ vì thấy một bài benchmark khác nhanh hơn. Kết quả phụ thuộc JDK build, heap size, allocation pattern, live set, CPU quota và latency objective.
+Do not switch collectors simply because an external benchmark looks faster. Outcomes depend on JDK build, heap size, allocation patterns, live set, CPU quotas, and latency objectives.
 
-### 4.2. Heap sizing
+### 4.2. Heap Sizing
 
-Ví dụ một broker có ngân sách heap 6 GiB:
+Example broker with a 6 GiB heap budget:
 
 ~~~bash
 export KAFKA_HEAP_OPTS="-Xms6g -Xmx6g"
 ~~~
 
-Đặt Xms bằng Xmx có thể làm kích thước heap ổn định hơn, tránh việc JVM liên tục tăng/giảm heap trong runtime. Tuy nhiên, cấu hình này làm JVM cam kết heap lớn ngay từ đầu; nếu dùng AlwaysPreTouch, các trang heap còn được chạm trước lúc phục vụ traffic. Vì vậy phải tính phần RAM đó vào budget của node/container.
+Setting `-Xms` equal to `-Xmx` stabilizes heap size and avoids runtime heap resizing. However, it commits the full heap immediately; with `AlwaysPreTouch`, heap pages are also pre-touched before serving traffic. Therefore, include that full RAM allocation in the node/container budget.
 
-Nếu Xms thấp hơn Xmx, JVM có thể mở rộng heap theo nhu cầu. Cách này có thể giảm footprint ban đầu nhưng cần quan sát quá trình resize và độ ổn định của latency.
+If `-Xms` is smaller than `-Xmx`, the JVM expands heap on demand. This lowers initial footprint, though resize behavior and latency stability must be monitored.
 
-Không chọn heap chỉ dựa trên số lượng partition. Hãy đo heap used sau GC, live set, allocation rate, request load, metadata footprint và số thread trên broker thực tế.
+Do not size heap solely by partition count. Measure heap used after GC, live set, allocation rate, request load, metadata footprint, and thread count on real brokers.
 
-### 4.3. Một số flag G1 thường gặp
+### 4.3. Common G1 Flags
 
-| Flag | Ý nghĩa | Cách dùng |
+| Flag | Meaning | Usage |
 |---|---|---|
-| -XX:+UseG1GC | Chọn G1 collector | Thường không cần nếu đã là default của JDK |
-| -Xms / -Xmx | Heap ban đầu và heap tối đa | Chọn theo memory budget |
-| -XX:MaxGCPauseMillis | Mục tiêu pause time của G1 | Là mục tiêu gợi ý, không phải giới hạn cứng |
-| -XX:InitiatingHeapOccupancyPercent | Ngưỡng occupancy khởi đầu cho marking trong một số chế độ | Chỉ điều chỉnh khi log cho thấy marking bắt đầu quá muộn |
-| -XX:G1HeapRegionSize | Kích thước region của G1 | Thường giữ default; đánh giá nếu có nhiều humongous object |
-| -XX:+AlwaysPreTouch | Chạm trước các trang heap được commit | Có thể làm startup lâu hơn nhưng giảm một số chi phí page fault lúc chạy |
-| -XX:+ExplicitGCInvokesConcurrent | Với G1, yêu cầu explicit GC chạy theo chế độ concurrent khi phù hợp | Cần đánh giá tác động của System.gc và thư viện gọi nó |
+| `-XX:+UseG1GC` | Select G1 collector | Usually unnecessary if already the JDK default |
+| `-Xms` / `-Xmx` | Initial and maximum heap | Size according to memory budget |
+| `-XX:MaxGCPauseMillis` | G1 pause time target | Advisory target, not a hard guarantee |
+| `-XX:InitiatingHeapOccupancyPercent` | Occupancy threshold starting marking in certain modes | Tune only when logs show marking starts too late |
+| `-XX:G1HeapRegionSize` | G1 region size | Usually keep default; evaluate if humongous objects are frequent |
+| `-XX:+AlwaysPreTouch` | Pre-touch committed heap pages | Lengthens startup but avoids runtime page-fault overhead |
+| `-XX:+ExplicitGCInvokesConcurrent` | With G1, run explicit GC concurrently where applicable | Evaluate impact of `System.gc` and libraries calling it |
 
-Một số cấu hình Kafka 4.4 minh họa heap 6 GiB, G1 và các flag như MaxGCPauseMillis, InitiatingHeapOccupancyPercent, G1HeapRegionSize. Đây là ví dụ vận hành của một cluster có tải lớn, không phải bộ tham số áp dụng cho mọi broker.
+Some Kafka 4.4 configurations illustrate a 6 GiB heap, G1, and flags like `MaxGCPauseMillis`, `InitiatingHeapOccupancyPercent`, and `G1HeapRegionSize`. These are operational examples for heavy-load clusters, not universal parameters for every broker.
 
-### 4.4. Đừng khóa cứng young generation quá sớm
+### 4.4. Do Not Lock Young Generation Too Early
 
-Với G1, young generation là một trong các cơ chế chính để điều chỉnh pause time. Các flag như -Xmn hoặc đặt cứng NewSize/MaxNewSize có thể làm giảm khả năng tự điều chỉnh của G1.
+With G1, young generation sizing is one of its primary mechanisms for meeting pause targets. Flags like `-Xmn` or fixed `NewSize`/`MaxNewSize` restrict G1's ability to self-tune.
 
-Nếu young GC pause quá dài, trước tiên kiểm tra số object sống phải copy, kích thước collection set, CPU contention và allocation pattern. Chỉ thay đổi giới hạn young generation khi log chứng minh đây là điểm nghẽn và đã benchmark.
+If young GC pauses are too long, first check live object copy volume, collection set size, CPU contention, and allocation patterns. Override young generation bounds only when logs prove it is the bottleneck and benchmarks confirm it.
 
-### 4.5. MaxGCPauseMillis không phải SLA
+### 4.5. `MaxGCPauseMillis` Is Not an SLA
 
-MaxGCPauseMillis là mục tiêu để G1 điều chỉnh hoạt động. JVM có thể không đạt mục tiêu nếu heap quá nhỏ, live set quá lớn, CPU thiếu, allocation tăng đột ngột hoặc môi trường bị throttling.
+`MaxGCPauseMillis` is a target guiding G1's heuristics. The JVM may miss that target if heap is too small, live set is too large, CPU is starved, allocations spike suddenly, or the environment is throttled.
 
-Đặt mục tiêu pause quá thấp có thể làm G1 thu nhỏ young generation và chạy GC thường xuyên hơn, làm giảm throughput. Chọn pause objective dựa trên latency budget của ứng dụng, sau đó đo p95/p99 và tổng thời gian GC.
+Setting the pause target too low forces G1 to shrink young generation and run GC more often, lowering throughput. Choose pause objectives from application latency budgets, then measure p95/p99 and total GC time.
 
-### 4.6. Ví dụ cấu hình và log GC
+### 4.6. Example Configuration and GC Logs
 
-Ví dụ khởi chạy broker với heap 6 GiB và bật unified GC logging trên JDK hiện đại:
+Example launching a broker with a 6 GiB heap and unified GC logging on modern JDKs:
 
 ~~~bash
 export KAFKA_HEAP_OPTS="-Xms6g -Xmx6g"
 export KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseG1GC -Xlog:gc*:file=/var/log/kafka/gc.log:time,uptime,level,tags:filecount=10,filesize=100M"
 ~~~
 
-Tên biến môi trường và cách script khởi chạy áp dụng JVM flags có thể khác giữa package, container image và systemd unit. Kiểm tra command line thực tế của process sau khi deploy.
+Environment variable names and how startup scripts apply JVM flags vary across packages, container images, and systemd units. Inspect the running process's actual command line after deployment.
 
-GC log giúp trả lời:
-- Collection xảy ra khi nào và vì lý do gì?
-- Young, mixed hay Full GC?
-- Pause kéo dài bao lâu?
-- Heap trước và sau GC còn bao nhiêu?
-- Có evacuation failure hoặc humongous allocation không?
-- Concurrent marking có kịp hoàn tất không?
+GC logs answer:
+- When did collections occur and why?
+- Young, mixed, or Full GC?
+- How long did pauses last?
+- How much heap remained before and after GC?
+- Were there evacuation failures or humongous allocations?
+- Did concurrent marking finish in time?
 
-Không bật log không giới hạn dung lượng. Dùng rotation, dung lượng đủ lớn để giữ thời gian quan sát và ổ đĩa phù hợp để log không gây thêm I/O contention.
+Do not enable unbounded log growth. Use rotation with enough retention for investigation and place logs on storage that avoids adding I/O contention.
 
-## 5. Page cache, log segment và storage
+## 5. Page Cache, Log Segments, and Storage
 
-### 5.1. Đường đi của dữ liệu
+### 5.1. Data Path
 
-Khi producer gửi record, broker xác thực request, xử lý batch và append dữ liệu vào log segment. Ghi file thường đi qua page cache. Kernel flush các dirty pages xuống storage theo chính sách của OS và cấu hình durability của Kafka.
+When a producer sends records, the broker validates the request, processes batches, and appends data to log segments. File writes normally pass through the page cache. The kernel flushes dirty pages to storage per OS policies and Kafka durability configs.
 
-Khi consumer fetch record, broker đọc log segment. Nếu các page cần đọc còn trong page cache, dữ liệu có thể được phục vụ từ RAM. Nếu cache miss, kernel phải đọc từ storage.
+When a consumer fetches records, the broker reads log segments. If required pages reside in the page cache, data is served from RAM. On a cache miss, the kernel reads from storage.
 
-Điều này giải thích vì sao cùng một throughput, broker có thể có latency khác nhau khi:
-- Working set vừa nằm trong page cache.
-- Consumer replay một khoảng dữ liệu cũ, ít được cache.
-- Nhiều broker hoặc process khác tranh chấp RAM.
-- Storage bị quá tải do page-cache miss hoặc flush backlog.
+This explains why, at identical throughput, brokers exhibit different latencies when:
+- The working set fits cleanly in the page cache.
+- Consumers replay older, uncached data ranges.
+- Other brokers or processes contend for RAM.
+- Storage overloads due to page-cache misses or flush backlogs.
 
-### 5.2. Working set quan trọng hơn tổng retention
+### 5.2. Working Set Matters More Than Total Retention
 
-Giả sử cluster giữ 4 TiB log trên disk nhưng consumer chủ yếu đọc dữ liệu của 20 phút gần nhất. Không nhất thiết phải có 4 TiB RAM. Mục tiêu là giữ phần working set nóng đủ lớn để giảm cache miss, đồng thời vẫn để OS có RAM cho hoạt động khác.
+Suppose a cluster retains 4 TiB of logs on disk while consumers primarily read the most recent 20 minutes of data. You do not necessarily need 4 TiB of RAM. The goal is keeping the hot working set covered to minimize cache misses while leaving RAM for OS operations.
 
-Working set phụ thuộc:
-- Tốc độ producer và consumer.
-- Số consumer đọc lại dữ liệu cũ.
-- Retention và kích thước segment.
-- Mức độ phân tán partition trên broker.
-- Tỷ lệ replication traffic.
-- Pattern đọc ngẫu nhiên hay tuần tự.
+Working set depends on:
+- Producer and consumer rates.
+- How many consumers replay historical data.
+- Retention and segment sizes.
+- Partition spread across brokers.
+- Ratio of replication traffic.
+- Random vs. sequential read patterns.
 
-Tài liệu Hardware and OS của Kafka đưa ra một heuristic ước lượng ban đầu: giả sử muốn buffer khoảng 30 giây hoạt động, rồi lấy write throughput nhân 30 để ước lượng bộ nhớ. Ví dụ, 200 MiB/s tương ứng khoảng 6.000 MiB dữ liệu ghi trong 30 giây. Đây chỉ là phép ước lượng thô cho active readers/writers, không phải cam kết page cache cần đúng bằng con số đó; phải benchmark với tốc độ đọc, replication, retention và pattern thực tế.
+Kafka's Hardware and OS documentation offers a rough initial heuristic: assuming you want to buffer roughly 30 seconds of activity, multiply write throughput by 30 to estimate memory. For example, 200 MiB/s corresponds to about 6,000 MiB written over 30 seconds. This is only a rough estimate for active readers/writers, not a guarantee that page cache needs that exact amount; benchmark with real read rates, replication, retention, and patterns.
 
-### 5.3. Page cache bị thu hẹp gây ra điều gì?
+### 5.3. What Happens When Page Cache Shrinks?
 
-Khi heap và native memory tăng mạnh trong một memory limit cố định, kernel có ít không gian hơn cho file cache. Nếu page cache của log segment nóng bị reclaim:
-1. Consumer đọc lại record cũ sẽ gặp cache miss.
-2. Storage phải phục vụ nhiều read hơn.
-3. Disk utilization và I/O wait có thể tăng.
-4. Fetch latency tăng và consumer lag có thể tăng.
-5. Replica fetch cũng có thể chậm nếu replica phải đọc dữ liệu chưa có trong cache.
+When heap and native memory expand inside a fixed memory limit, the kernel has less room for file cache. If hot log segment pages are evicted:
+1. Consumers reading back slightly older records hit cache misses.
+2. Storage must serve more reads.
+3. Disk utilization and I/O wait rise.
+4. Fetch latency climbs and consumer lag can grow.
+5. Replica fetches can also slow down if replicas must read uncached data.
 
-Đây là quan hệ thường thấy, nhưng không phải mọi cache miss đều là lỗi. Nếu workload vốn đọc dữ liệu lạnh, storage throughput có thể là giới hạn thiết kế. Hãy so sánh cache behavior với disk latency, queue depth và consumer access pattern.
+This correlation is common, though not every cache miss is an error. If the workload inherently reads cold data, storage throughput may be the design limit. Compare cache behavior against disk latency, queue depth, and consumer access patterns.
 
-### 5.4. Dirty page và writeback
+### 5.4. Dirty Pages and Writeback
 
-Page cache có thể chứa dirty pages: dữ liệu đã được ghi vào cache nhưng chưa hoàn tất writeback xuống storage. Nếu tốc độ ghi vượt khả năng flush của storage trong thời gian dài, kernel có thể throttle writer hoặc tạo write latency.
+Page cache holds dirty pages: data written to cache not yet flushed to storage. If write rate exceeds storage flush capacity for prolonged periods, the kernel can throttle writers or introduce write latency.
 
-Các dấu hiệu nên kiểm tra:
-- Dirty và Writeback trong /proc/meminfo.
-- file_dirty và file_writeback trong cgroup memory.stat.
-- Disk await, utilization và queue depth.
-- Produce request latency và local time.
-- I/O wait và writeback activity.
+Signals to inspect:
+- `Dirty` and `Writeback` in `/proc/meminfo`.
+- `file_dirty` and `file_writeback` in cgroup `memory.stat`.
+- Disk await, utilization, and queue depth.
+- Produce request latency and local time.
+- I/O wait and writeback activity.
 
-Không nên dùng lệnh drop_caches trên production để giải quyết memory pressure. Xóa page cache làm mất lợi ích cache và có thể khiến disk I/O tăng đột ngột.
+Never run `drop_caches` in production to relieve memory pressure. Clearing page cache destroys warm cache benefits and can trigger a sudden spike in disk I/O.
 
-## 6. Lập ngân sách memory cho broker
+## 6. Budgeting Broker Memory
 
-### 6.1. Công thức thực tế
+### 6.1. Practical Formula
 
-Khi chạy trên host hoặc container, cần tính tổng nhu cầu:
+When running on a host or container, sum all demands:
 
 ~~~text
 Memory budget
@@ -294,70 +294,70 @@ Memory budget
   + safety headroom
 ~~~
 
-Nếu muốn tính bảo thủ cho container, dùng Xmx như một giới hạn heap có thể đạt tới, rồi cộng phần native/non-heap, page cache, kernel và headroom. Với heap chưa commit hết, mức sử dụng tức thời có thể thấp hơn Xmx; nhưng không nên dựa vào điều đó để đặt memory.max quá sát.
+For a conservative container budget, treat `-Xmx` as the potential heap ceiling, then add native/non-heap, page cache, kernel, and headroom. With partially committed heap, instantaneous usage can sit below `-Xmx`; do not rely on that to set `memory.max` overly tight.
 
-### 6.2. Ví dụ ngân sách cho node 64 GiB
+### 6.2. Example Budget for a 64 GiB Node
 
-Đây là ví dụ minh họa, không phải công thức sizing chuẩn cho mọi workload:
+This is an illustrative example, not a standard sizing formula for every workload:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative Budget |
 |---|---:|
 | Java heap resident | 8 GiB |
-| JVM non-heap, direct/native, thread stack | 6 GiB |
-| Page cache mục tiêu cho working set nóng | 36 GiB |
-| OS, kernel, agent và safety reserve | 14 GiB |
-| Tổng | 64 GiB |
+| JVM non-heap, direct/native, thread stacks | 6 GiB |
+| Target page cache for hot working set | 36 GiB |
+| OS, kernel, agents, and safety reserve | 14 GiB |
+| Total | 64 GiB |
 
-Nếu đặt Xmx tăng từ 8 GiB lên 20 GiB trong cùng node, phần RAM dành cho page cache và headroom sẽ bị thu hẹp nếu các nhu cầu khác không đổi. Nếu heap cũ vốn thường chỉ dùng 4 GiB và không có GC pressure, tăng heap có thể không đem lại lợi ích.
+Raising `-Xmx` from 8 GiB to 20 GiB on the same node shrinks RAM available for page cache and headroom if other demands stay unchanged. If the old heap typically used only 4 GiB with no GC pressure, expanding heap may yield zero benefit.
 
-### 6.3. Không nhầm retention size với page-cache target
+### 6.3. Do Not Confuse Retention Size with Page-Cache Target
 
-Disk retention trả lời câu hỏi cần giữ dữ liệu bao lâu. Page-cache target trả lời câu hỏi cần giữ bao nhiêu dữ liệu nóng trong RAM để đạt latency/throughput mục tiêu.
+Disk retention answers how long data must be kept. Page-cache target answers how much hot data must stay in RAM to meet latency/throughput targets.
 
-Hai con số này khác nhau. Một topic retention 7 ngày có thể có working set chỉ vài chục GiB nếu consumer chỉ đọc dữ liệu gần đây. Một workload replay toàn bộ lịch sử lại có working set lớn hơn nhiều.
+These two numbers differ. A topic with 7-day retention may have a working set of only tens of GiB if consumers read recent data. A workload replaying full history has a much larger working set.
 
-### 6.4. Memory limit của container
+### 6.4. Container Memory Limits
 
-Trong container, memory limit có thể tính cả anonymous memory, file cache và một số kernel memory thuộc cgroup. Do đó, container có thể bị memory pressure hoặc OOM kill dù heap used vẫn thấp hơn Xmx.
+In containers, memory limits can charge anonymous memory, file cache, and certain kernel memory to the cgroup. Consequently, a container can face memory pressure or an OOM kill even while heap used remains below `-Xmx`.
 
-Cần phân biệt:
-- **Xmx:** giới hạn heap của JVM.
-- **RSS:** trang process đang ở RAM.
-- **memory.current:** tổng memory đang được cgroup sử dụng.
-- **memory.max:** giới hạn cứng của cgroup.
-- **memory.high:** ngưỡng tạo reclaim/throttling pressure trong cgroup v2.
+Distinguish:
+- **`-Xmx`:** JVM heap limit.
+- **RSS:** process pages resident in RAM.
+- **`memory.current`:** total memory currently charged to the cgroup.
+- **`memory.max`:** cgroup hard limit.
+- **`memory.high`:** threshold triggering reclaim/throttling pressure in cgroup v2.
 
-Đặt memory.max chỉ vừa bằng Xmx là sai vì process còn cần native memory, page cache và kernel resources. Nếu broker container có memory limit 16 GiB và Xmx 12 GiB, chỉ còn 4 GiB cho mọi thành phần khác; cấu hình đó có thể bị OOM khi workload hoặc page cache tăng.
+Setting `memory.max` barely equal to `-Xmx` is wrong because the process also needs native memory, page cache, and kernel resources. If a broker container has a 16 GiB limit and `-Xmx` 12 GiB, only 4 GiB remains for everything else; that config risks OOM as workload or page cache grows.
 
-## 7. Container và cgroup v2: quan sát đúng memory
+## 7. Containers and Cgroup v2: Observing Memory Accurately
 
-Linux cgroup v2 cung cấp các file hữu ích trong thư mục cgroup của process/container. Đường dẫn thực tế phụ thuộc runtime, systemd và namespace; hãy xác định đúng cgroup trước khi đọc.
+Linux cgroup v2 exposes useful files in the process/container cgroup directory. Exact paths depend on runtime, systemd, and namespaces; locate the exact cgroup before reading.
 
-### 7.1. Các file cần biết
+### 7.1. Files to Know
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| memory.current | Tổng memory hiện tại của cgroup và descendants |
-| memory.max | Hard limit |
-| memory.high | Ngưỡng memory pressure/throttling |
-| memory.stat | Phân rã anonymous, file cache, socket và kernel usage |
-| memory.events | Bộ đếm sự kiện high, max, oom, oom_kill |
-| memory.swap.current | Swap đang sử dụng |
-| memory.pressure | PSI pressure nếu kernel/cgroup hỗ trợ |
+| `memory.current` | Current total memory of cgroup and descendants |
+| `memory.max` | Hard limit |
+| `memory.high` | Memory pressure/throttling threshold |
+| `memory.stat` | Breakdown of anonymous, file cache, socket, and kernel usage |
+| `memory.events` | Counters for `high`, `max`, `oom`, `oom_kill` events |
+| `memory.swap.current` | Current swap usage |
+| `memory.pressure` | PSI pressure if supported by kernel/cgroup |
 
-Trong memory.stat:
-- **anon:** anonymous memory, thường gồm heap và nhiều native allocations.
-- **file:** file cache, bao gồm page cache và một số loại file-backed memory.
-- **file_mapped:** phần file cache đang được mmap.
-- **file_dirty / file_writeback:** file cache dirty hoặc đang writeback.
-- **sock:** memory dùng cho network transmission buffers.
-- **kernel:** một số kernel memory được cgroup theo dõi.
+Inside `memory.stat`:
+- **`anon`:** anonymous memory, typically covering heap and many native allocations.
+- **`file`:** file cache, including page cache and certain file-backed memory.
+- **`file_mapped`:** portion of file cache currently mmap'd.
+- **`file_dirty` / `file_writeback`:** dirty file cache or cache actively writing back.
+- **`sock`:** memory used for network transmission buffers.
+- **`kernel`:** kernel memory tracked by the cgroup.
 
-Các field có thể thay đổi theo kernel version. Đọc theo tên field, không dựa vào thứ tự dòng.
+Field names can vary across kernel versions. Parse by field name rather than line position.
 
-### 7.2. Lệnh kiểm tra cgroup v2
+### 7.2. Commands to Inspect Cgroup v2
 
-Sau khi xác định đúng thư mục cgroup của broker:
+After identifying the broker's exact cgroup directory:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.current
@@ -367,11 +367,11 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ~~~
 
-Nếu container không mount cgroup tại /sys/fs/cgroup hoặc process nằm trong nested cgroup, đường dẫn ví dụ trên sẽ khác. Không mặc định file ở root cgroup đại diện đúng container.
+If the container does not mount cgroup at `/sys/fs/cgroup` or runs inside a nested cgroup, the example path above will differ. Do not assume root cgroup files represent the container accurately.
 
-### 7.3. Đọc memory.stat
+### 7.3. Reading `memory.stat`
 
-Ví dụ một phần output:
+Example partial output:
 
 ~~~text
 anon 8589934592
@@ -383,58 +383,58 @@ sock 268435456
 kernel 536870912
 ~~~
 
-Trong ví dụ, file cache lớn hơn anon memory. Đây có thể là dấu hiệu tốt nếu đó là log working set đang được đọc thường xuyên và cgroup còn headroom. Cần so sánh với memory.current, memory.max, memory.events, storage latency và workload; không kết luận chỉ từ một snapshot.
+In this example, file cache exceeds anonymous memory. That can be healthy if it holds an actively read log working set and the cgroup retains headroom. Correlate against `memory.current`, `memory.max`, `memory.events`, storage latency, and workload rather than concluding from a single snapshot.
 
-### 7.4. Khi cgroup bắt đầu reclaim
+### 7.4. When Cgroup Begins Reclaiming
 
-Nếu memory.current thường xuyên tiến gần memory.high hoặc memory.max:
-- Kernel có thể reclaim file cache.
-- Process có thể bị throttle khi vượt memory.high.
-- Allocation có thể chậm do reclaim.
-- Nếu không reclaim đủ trước hard limit, cgroup có thể OOM kill process.
+When `memory.current` regularly approaches `memory.high` or `memory.max`:
+- The kernel may reclaim file cache.
+- Processes can be throttled upon crossing `memory.high`.
+- Allocations slow down due to reclaim.
+- If reclaim cannot free enough before hitting the hard limit, the cgroup can OOM-kill the process.
 
-Đọc memory.events theo thời gian để xem bộ đếm high, max, oom và oom_kill có tăng không. Một lần chụp snapshot không cho biết áp lực đang tăng hay giảm.
+Watch `memory.events` over time to check whether `high`, `max`, `oom`, and `oom_kill` counters are climbing. One snapshot cannot reveal whether pressure is growing or subsiding.
 
-## 8. Đo heap, GC và native memory
+## 8. Measuring Heap, GC, and Native Memory
 
-### 8.1. JMX MemoryMXBean
+### 8.1. JMX `MemoryMXBean`
 
-JVM cung cấp MemoryMXBean để quan sát:
-- HeapMemoryUsage: init, used, committed và max.
-- NonHeapMemoryUsage: phần non-heap.
-- MemoryPoolMXBean: từng memory pool như G1 Eden, Survivor, Old Gen, Metaspace và Code Cache tùy JDK/collector.
+The JVM exposes `MemoryMXBean` to monitor:
+- `HeapMemoryUsage`: init, used, committed, and max.
+- `NonHeapMemoryUsage`: non-heap portion.
+- `MemoryPoolMXBean`: individual pools like G1 Eden, Survivor, Old Gen, Metaspace, and Code Cache depending on JDK/collector.
 
-Theo dõi các giá trị theo thời gian:
-- Heap used trước GC và sau GC.
-- Heap committed so với max.
-- Old generation occupancy sau mixed/major collection.
-- Metaspace và code cache.
-- Tốc độ tăng live set sau GC.
+Track values over time:
+- Heap used before GC and after GC.
+- Heap committed vs. max.
+- Old generation occupancy after mixed/major collections.
+- Metaspace and code cache.
+- Post-GC live set growth rate.
 
-Heap used cao trước GC nhưng giảm mạnh sau GC có thể là allocation pressure. Heap used sau GC tăng dần qua nhiều chu kỳ có thể là live set tăng, cache giữ object lâu hoặc memory leak; cần phân tích heap dump/class histogram trước khi kết luận.
+High pre-GC heap used that drops sharply after GC suggests allocation pressure. Post-GC heap used climbing steadily across cycles suggests live-set growth, long-lived object caching, or a memory leak; analyze heap dumps/class histograms before concluding.
 
-### 8.2. GarbageCollectorMXBean và GC log
+### 8.2. `GarbageCollectorMXBean` and GC Logs
 
-GarbageCollectorMXBean cung cấp collection count và collection time tích lũy. Dùng delta theo thời gian để ước lượng GC activity. Tuy nhiên, các giá trị tổng không thay thế pause histogram và phase breakdown trong GC log.
+`GarbageCollectorMXBean` exposes cumulative collection counts and collection times. Compute time-window deltas to estimate GC activity. However, cumulative totals do not replace pause histograms and phase breakdowns in GC logs.
 
-Đặt dashboard có:
-- GC count theo collector.
+Build dashboards with:
+- GC count by collector.
 - GC time rate.
 - Pause duration p50/p95/p99/max.
 - Full GC count.
-- Allocation rate nếu có metric hỗ trợ.
+- Allocation rate if supported by metrics.
 - Heap used/committed/max.
-- Old generation occupancy sau GC.
+- Post-GC old generation occupancy.
 
 ### 8.3. Native Memory Tracking
 
-Native Memory Tracking (NMT) có thể bật lúc JVM startup:
+Native Memory Tracking (NMT) can be enabled at JVM startup:
 
 ~~~bash
 export KAFKA_JVM_PERFORMANCE_OPTS="-XX:NativeMemoryTracking=summary"
 ~~~
 
-Sau khi broker chạy, lấy baseline:
+Once the broker is running, capture a baseline:
 
 ~~~bash
 jcmd <pid> VM.native_memory baseline
@@ -442,22 +442,22 @@ jcmd <pid> VM.native_memory summary
 jcmd <pid> VM.native_memory summary.diff
 ~~~
 
-NMT giúp phân tích các nhóm Java Heap, Class, Thread, Code, GC, Compiler và Internal. NMT có overhead và không phải bảng kế toán đầy đủ cho mọi native allocation bên ngoài JVM hoặc kernel page cache. Dùng cùng process RSS, cgroup memory.stat và host metrics để hiểu tổng footprint.
+NMT breaks down Java Heap, Class, Thread, Code, GC, Compiler, and Internal categories. NMT incurs overhead and does not account for every off-JVM native allocation or kernel page cache. Pair it with process RSS, cgroup `memory.stat`, and host metrics to see the full footprint.
 
-### 8.4. Heap dump và class histogram
+### 8.4. Heap Dumps and Class Histograms
 
-Có thể dùng:
+You can run:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 jcmd <pid> GC.class_histogram
 ~~~
 
-Heap dump có thể rất lớn, tốn I/O và làm ảnh hưởng broker. Chỉ tạo khi có kế hoạch lưu trữ, bảo vệ dữ liệu và thời gian thực hiện phù hợp. Không tự động dump heap trên mọi broker trong lúc production đang chịu tải cao.
+Heap dumps can be huge, I/O-intensive, and disruptive to brokers. Capture them only with planned storage, data protection, and scheduling. Never trigger automatic heap dumps across all brokers during heavy production load.
 
-## 9. Quan sát host và storage
+## 9. Observing Host and Storage
 
-### 9.1. RAM và page cache
+### 9.1. RAM and Page Cache
 
 ~~~bash
 free -h
@@ -465,15 +465,15 @@ grep -E 'MemAvailable|Cached|Buffers|Dirty|Writeback|Swap' /proc/meminfo
 vmstat 1
 ~~~
 
-Ý nghĩa:
-- MemAvailable giúp ước lượng RAM có thể cấp mà không swap.
-- Cached/Active(file)/Inactive(file) giúp quan sát file cache.
-- Dirty và Writeback cho biết dữ liệu đang chờ hoặc đang được ghi xuống storage.
-- vmstat cho thấy swap-in/swap-out, runnable processes, blocked processes và CPU wait.
+Meanings:
+- `MemAvailable` estimates RAM allocatable without swapping.
+- `Cached`/`Active(file)`/`Inactive(file)` reflect file cache.
+- `Dirty` and `Writeback` show data awaiting or undergoing storage flush.
+- `vmstat` reveals swap-in/swap-out, runnable processes, blocked processes, and CPU wait.
 
-Không kết luận memory pressure chỉ vì free gần bằng 0. Linux chủ động dùng RAM nhàn rỗi làm cache. Hãy xem MemAvailable, PSI, swap activity, cgroup counters và latency.
+Do not diagnose memory pressure simply because `free` is near 0. Linux proactively uses idle RAM for cache. Inspect `MemAvailable`, PSI, swap activity, cgroup counters, and latency.
 
-### 9.2. Process memory và CPU
+### 9.2. Process Memory and CPU
 
 ~~~bash
 ps -o pid,rss,vsz,comm -p <pid>
@@ -481,7 +481,7 @@ cat /proc/<pid>/smaps_rollup
 pidstat -r -u -d -p <pid> 1
 ~~~
 
-RSS và smaps_rollup giúp quan sát footprint của process. Chúng không thay thế cgroup memory usage vì page cache và kernel memory có thể được tính ở phạm vi cgroup.
+RSS and `smaps_rollup` show process footprint. They do not replace cgroup memory metrics because page cache and kernel memory may be accounted at the cgroup level.
 
 ### 9.3. Disk I/O
 
@@ -490,232 +490,232 @@ iostat -xz 1
 pidstat -d -p <pid> 1
 ~~~
 
-Theo dõi:
+Monitor:
 - Device utilization.
 - Read/write throughput.
-- Average request latency (await).
+- Average request latency (`await`).
 - Queue depth.
 - I/O wait.
-- Writeback và flush activity.
+- Writeback and flush activity.
 
-Khi page-cache hit giảm, disk read có thể tăng. Nhưng disk saturation cũng có thể do replication, compaction, recovery, retention delete hoặc flush backlog. Cần ghép timeline với Kafka request metrics.
+When page-cache hits drop, disk reads can climb. Yet disk saturation can also stem from replication, compaction, recovery, retention deletion, or flush backlogs. Correlate timelines with Kafka request metrics.
 
-## 10. Liên kết JVM metrics với Kafka metrics
+## 10. Correlating JVM Metrics with Kafka Metrics
 
-Một dashboard hữu ích cần đặt các tín hiệu cạnh nhau thay vì tách thành các trang không liên quan.
+A useful dashboard places related signals side by side rather than isolating them on disconnected pages.
 
-| Nhóm | Chỉ số nên theo dõi | Câu hỏi |
+| Group | Signals to Monitor | Question |
 |---|---|---|
-| JVM heap | Used, committed, max, old-gen after GC | Heap có thiếu hay live set đang tăng? |
-| GC | Pause p95/p99/max, Full GC, GC time | Broker có bị dừng hoặc mất CPU vì GC? |
-| Native | NMT categories, direct buffer, thread count | Heap ổn nhưng process memory có tăng không? |
-| OS memory | MemAvailable, swap, PSI, page cache | Kernel có đang reclaim hoặc swap? |
-| cgroup | memory.current, file, anon, high/max/oom events | Container có tiến sát limit không? |
-| Disk | Read/write latency, queue, utilization | Cache miss hoặc writeback có gây I/O bottleneck? |
-| Kafka request | Produce/Fetch latency, request queue, handler idle | Request đang chờ GC, CPU, disk hay network? |
-| Replication | Replica lag, ISR, fetch rate | Broker chậm có ảnh hưởng replication? |
-| Consumer | Max lag, fetch rate | Consumer có bị chậm theo broker latency? |
+| JVM heap | Used, committed, max, post-GC old-gen | Is heap scarce or is the live set growing? |
+| GC | Pause p95/p99/max, Full GC, GC time | Is the broker stalling or losing CPU to GC? |
+| Native | NMT categories, direct buffers, thread count | Is process memory growing while heap is flat? |
+| OS memory | `MemAvailable`, swap, PSI, page cache | Is the kernel reclaiming or swapping? |
+| Cgroup | `memory.current`, `file`, `anon`, high/max/oom events | Is the container nearing its limit? |
+| Disk | Read/write latency, queue, utilization | Are cache misses or writeback causing an I/O bottleneck? |
+| Kafka requests | Produce/Fetch latency, request queue, handler idle | Are requests waiting on GC, CPU, disk, or network? |
+| Replication | Replica lag, ISR, fetch rate | Is a slow broker hurting replication? |
+| Consumer | Max lag, fetch rate | Are consumers stalling behind broker latency? |
 
-Apache Kafka khuyến nghị theo dõi GC time cùng CPU utilization, I/O service time và các chỉ số server/client. Cần theo dõi cả throughput và latency; chỉ nhìn CPU hoặc heap một mình sẽ bỏ lỡ nhiều dạng bottleneck.
+Apache Kafka recommends monitoring GC time alongside CPU utilization, I/O service time, and server/client metrics. Watch both throughput and latency; viewing CPU or heap alone misses many bottlenecks.
 
-### 10.1. Ví dụ tương quan
+### 10.1. Correlation Examples
 
-Giả sử cùng thời điểm:
-- GC pause p99 tăng lên 800 ms.
-- Produce request latency tăng.
-- Request queue tăng.
-- Disk await ổn định.
-- memory.current còn nhiều headroom.
+Suppose at the same timestamp:
+- GC pause p99 spikes to 800 ms.
+- Produce request latency rises.
+- Request queues grow.
+- Disk await stays flat.
+- `memory.current` still has ample headroom.
 
-Khả năng cao cần điều tra GC/heap/allocation hoặc CPU contention trước khi thay storage.
+You should likely investigate GC/heap/allocation or CPU contention before replacing storage.
 
-Một tình huống khác:
-- Heap after-GC ổn định.
-- GC pause thấp.
-- cgroup memory.current tiến gần memory.high.
-- memory.stat file giảm.
-- Disk read latency và consumer lag tăng.
+Another scenario:
+- Post-GC heap is stable.
+- GC pauses are low.
+- Cgroup `memory.current` approaches `memory.high`.
+- `memory.stat` `file` drops.
+- Disk read latency and consumer lag rise.
 
-Tình huống này gợi ý page cache bị reclaim hoặc cgroup đang chịu áp lực memory. Tăng Xmx có thể làm tình hình xấu hơn.
+This scenario points to page cache reclaim or cgroup memory pressure. Increasing `-Xmx` would likely make things worse.
 
-## 11. Phân biệt các dạng sự cố memory
+## 11. Distinguishing Memory Failure Modes
 
-### 11.1. Heap pressure
+### 11.1. Heap Pressure
 
-Dấu hiệu:
-- Heap used thường xuyên tiến sát Xmx.
-- Old generation sau GC vẫn cao.
-- GC chạy dày hoặc có Full GC.
-- Allocation failure/evacuation failure trong log.
+Signs:
+- Heap used regularly approaches `-Xmx`.
+- Old generation stays high after GC.
+- Frequent GCs or Full GCs occur.
+- Allocation failures/evacuation failures appear in logs.
 
-Hướng xử lý:
-1. Xác định allocation rate và live set.
-2. Kiểm tra heap histogram để tìm object chiếm nhiều.
-3. Kiểm tra cache hoặc object retention trong broker/plugin.
-4. Đo lại heap cần thiết với tải đại diện.
-5. Chỉ tăng Xmx khi node còn đủ RAM cho native, page cache và headroom.
+Remediation:
+1. Measure allocation rate and live set.
+2. Inspect class histograms to spot dominant objects.
+3. Check caches or object retention inside brokers/plugins.
+4. Re-measure required heap under representative load.
+5. Increase `-Xmx` only when the node retains enough RAM for native memory, page cache, and headroom.
 
-### 11.2. Native memory pressure
+### 11.2. Native Memory Pressure
 
-Dấu hiệu:
-- Heap used thấp nhưng RSS hoặc memory.current cao.
-- NMT cho thấy Thread, Class, Code hoặc Internal tăng.
-- Số thread/direct buffer tăng.
-- Container có thể OOM dù heap chưa đầy.
+Signs:
+- Heap used is low while RSS or `memory.current` is high.
+- NMT shows Thread, Class, Code, or Internal rising.
+- Thread counts or direct buffers increase.
+- Containers OOM even when heap is not full.
 
-Hướng xử lý:
-1. Bật NMT trong lần khởi động phù hợp.
-2. So sánh NMT baseline và diff.
-3. Kiểm tra số thread, stack size, direct buffer và thư viện native.
-4. Kiểm tra socket buffers và cgroup memory.stat.
-5. Không giảm Xmx một cách máy móc nếu native allocation mới là nguyên nhân.
+Remediation:
+1. Enable NMT on an appropriate restart.
+2. Compare NMT baseline and diff.
+3. Inspect thread counts, stack sizes, direct buffers, and native libraries.
+4. Check socket buffers and cgroup `memory.stat`.
+5. Do not mechanically shrink `-Xmx` if native allocations are the actual driver.
 
-### 11.3. Page-cache pressure
+### 11.3. Page-Cache Pressure
 
-Dấu hiệu:
-- Heap và GC tương đối ổn định.
-- memory.stat file hoặc file_mapped giảm khi tải tăng.
-- Disk read tăng, I/O latency tăng.
-- Consumer replay hoặc fetch lag tăng.
-- memory.current gần memory.high/max.
+Signs:
+- Heap and GC are relatively stable.
+- `memory.stat` `file` or `file_mapped` drops as load climbs.
+- Disk reads and I/O latency increase.
+- Consumer replay or fetch lag rises.
+- `memory.current` sits near `memory.high`/`max`.
 
-Hướng xử lý:
-1. Xác định working set đọc thực tế.
-2. Kiểm tra cgroup limit và memory events.
-3. Xem có process khác dùng chung node/cgroup không.
-4. Giảm heap nếu có bằng chứng heap dư thừa.
-5. Cân nhắc tăng RAM hoặc điều chỉnh memory limit nếu workload cần cache lớn hơn.
-6. Benchmark lại với read pattern đại diện.
+Remediation:
+1. Determine the actual read working set.
+2. Check cgroup limits and memory events.
+3. Check whether other processes share the node/cgroup.
+4. Lower heap if evidence shows excess unused heap.
+5. Consider adding RAM or raising memory limits if the workload needs larger caching.
+6. Re-benchmark with representative read patterns.
 
-### 11.4. OS writeback pressure
+### 11.4. OS Writeback Pressure
 
-Dấu hiệu:
-- Dirty/writeback tăng.
-- Disk write latency và queue depth tăng.
-- Produce latency tăng dù GC thấp.
-- CPU có thể không cao nhưng I/O wait tăng.
+Signs:
+- Dirty/writeback pages rise.
+- Disk write latency and queue depth climb.
+- Produce latency rises despite low GC.
+- CPU may stay moderate while I/O wait rises.
 
-Hướng xử lý:
-1. Kiểm tra throughput và latency storage.
-2. Kiểm tra flush policy, disk scheduler và volume limits.
-3. Phân biệt writeback pressure với GC pause.
-4. Kiểm tra replication và compaction đang chạy.
-5. Không giảm page cache hoặc ép fsync liên tục khi chưa đánh giá tác động.
+Remediation:
+1. Check storage throughput and latency.
+2. Inspect flush policies, disk schedulers, and volume caps.
+3. Separate writeback pressure from GC pauses.
+4. Check active replication and compaction.
+5. Do not shrink page cache or force continuous fsync without evaluating impact.
 
-### 11.5. OOMKilled trong container
+### 11.5. OOMKilled in Containers
 
-Dấu hiệu:
-- Container restart với exit code hoặc trạng thái OOMKilled.
-- memory.events tăng oom/oom_kill.
-- Heap dump không nhất thiết có.
-- JVM log có thể không ghi được OutOfMemoryError vì kernel kill process.
+Signs:
+- Container restarts with OOMKilled exit code or status.
+- `memory.events` increments `oom`/`oom_kill`.
+- Heap dumps may be absent.
+- JVM logs may record no `OutOfMemoryError` because the kernel killed the process.
 
-Hướng xử lý:
-1. Kiểm tra memory.current và memory.max trước khi restart nếu còn dữ liệu.
-2. Kiểm tra memory.events và runtime events.
-3. So sánh Xmx, RSS, native memory, file cache và socket memory.
-4. Tăng headroom hoặc giảm footprint sau khi xác định nguyên nhân.
-5. Tránh chỉ tăng Xmx; điều đó có thể làm container OOM sớm hơn.
+Remediation:
+1. Capture `memory.current` and `memory.max` before restarts when available.
+2. Inspect `memory.events` and runtime events.
+3. Compare `-Xmx`, RSS, native memory, file cache, and socket memory.
+4. Increase headroom or shrink footprint after identifying the driver.
+5. Avoid merely raising `-Xmx`; that can trigger container OOM even sooner.
 
-## 12. Quy trình tuning theo giả thuyết
+## 12. Hypothesis-Driven Tuning Process
 
-Không thay đổi đồng thời heap, GC flags, thread count và memory limit. Nếu thay quá nhiều biến, rất khó xác định điều gì tạo ra cải thiện hoặc regression.
+Never change heap, GC flags, thread counts, and memory limits simultaneously. Changing too many variables hides what caused an improvement or regression.
 
-Quy trình gợi ý:
+Recommended process:
 
-1. **Chụp baseline:** throughput, produce/fetch p95/p99, consumer lag, GC pause, heap after-GC, RSS, memory.current, page cache và disk latency.
-2. **Xác định bottleneck:** heap pressure, GC CPU/pause, native memory, page-cache reclaim hay storage saturation.
-3. **Đặt giả thuyết:** ví dụ old-gen pressure gây Full GC; hoặc Xmx dư thừa đang thu hẹp page cache.
-4. **Thay một nhóm nhỏ:** chỉ điều chỉnh heap size hoặc một GC setting hoặc memory limit.
-5. **Chạy workload đại diện:** cùng message size, partition count, replication factor, producer/consumer pattern và retention.
-6. **So sánh:** latency percentiles, throughput, GC time, cache behavior, disk I/O và error/restart.
-7. **Giữ hoặc rollback:** chỉ giữ cấu hình nếu cải thiện mục tiêu mà không tạo regression ở chỉ số khác.
+1. **Capture baseline:** throughput, produce/fetch p95/p99, consumer lag, GC pauses, post-GC heap, RSS, `memory.current`, page cache, and disk latency.
+2. **Identify bottleneck:** heap pressure, GC CPU/pauses, native memory, page-cache reclaim, or storage saturation.
+3. **Formulate hypothesis:** e.g., old-gen pressure causes Full GC; or oversized `-Xmx` starves page cache.
+4. **Change one small group:** adjust only heap size, one GC setting, or memory limit.
+5. **Run representative workload:** identical message sizes, partition count, replication factor, producer/consumer patterns, and retention.
+6. **Compare:** latency percentiles, throughput, GC time, cache behavior, disk I/O, and errors/restarts.
+7. **Keep or roll back:** keep the setting only if it improves the target without regressing other metrics.
 
-### 12.1. Benchmark cần giữ cố định
+### 12.1. Benchmark Controls to Hold Constant
 
-Để so sánh heap 6 GiB và heap 10 GiB, giữ các yếu tố sau ổn định:
-- Cùng phiên bản Kafka và JDK.
-- Cùng số broker, partition và replication factor.
-- Cùng producer acks, compression, batch size và message size.
-- Cùng consumer concurrency và fetch pattern.
-- Cùng retention và log segment configuration.
-- Cùng storage class, filesystem và CPU quota.
-- Cùng thời gian warm-up và thời gian đo.
+To compare a 6 GiB heap against a 10 GiB heap, keep these fixed:
+- Same Kafka and JDK versions.
+- Same broker, partition, and replication factor counts.
+- Same producer `acks`, compression, batch size, and message sizes.
+- Same consumer concurrency and fetch patterns.
+- Same retention and log segment configurations.
+- Same storage class, filesystem, and CPU quotas.
+- Same warm-up and measurement durations.
 
-Page cache cần thời gian warm-up. Benchmark chỉ chạy vài giây có thể phản ánh cold-cache startup thay vì steady-state.
+Page cache needs warm-up time. A few-second benchmark reflects cold-cache startup rather than steady state.
 
-### 12.2. Đọc kết quả theo mục tiêu
+### 12.2. Evaluating Results by Objective
 
-| Mục tiêu | Chỉ số ưu tiên |
+| Objective | Priority Metrics |
 |---|---|
 | Throughput | MB/s, records/s, CPU, disk throughput |
-| Produce latency | p95/p99, request queue, GC pauses, disk write latency |
+| Produce latency | p95/p99, request queues, GC pauses, disk write latency |
 | Fetch latency | p95/p99, page-cache behavior, disk read latency |
 | Consumer freshness | Max lag, fetch rate, broker request latency |
-| Stability | Full GC, OOM, memory.events, ISR/replica lag |
-| Cost efficiency | Throughput trên mỗi GiB RAM/CPU và storage |
+| Stability | Full GC, OOM, `memory.events`, ISR/replica lag |
+| Cost efficiency | Throughput per GiB RAM/CPU and storage |
 
-Một cấu hình có throughput cao hơn nhưng p99 latency xấu hơn hoặc dễ OOM hơn có thể không phù hợp production.
+A configuration yielding higher throughput yet worse p99 latency or higher OOM risk may be unsuitable for production.
 
-## 13. Kịch bản thực hành: heap tăng làm page cache giảm
+## 13. Practical Scenario: Raising Heap Shrinks Page Cache
 
-Giả sử một broker chạy trên container 32 GiB. Ban đầu:
-- Xmx = 6 GiB.
-- Heap after-GC ổn định quanh 3 GiB.
-- Native/non-heap khoảng 4 GiB.
-- File cache khoảng 16 GiB.
-- Kernel, socket và agent khoảng 3 GiB.
-- Còn headroom khoảng 3 GiB.
+Suppose a broker runs in a 32 GiB container. Initially:
+- `-Xmx` = 6 GiB.
+- Post-GC heap stabilizes around 3 GiB.
+- Native/non-heap is roughly 4 GiB.
+- File cache is roughly 16 GiB.
+- Kernel, sockets, and agents take roughly 3 GiB.
+- Roughly 3 GiB headroom remains.
 
-Đội vận hành tăng Xmx lên 14 GiB vì thấy heap used trước GC có lúc lên 5 GiB. Sau rollout:
-- Heap committed và resident tăng.
-- File cache bị reclaim.
-- Consumer replay đọc nhiều dữ liệu cũ.
-- Disk read tăng.
-- Fetch latency và consumer lag tăng.
-- GC pause không cải thiện đáng kể vì heap after-GC vốn đã ổn định.
+Operators raise `-Xmx` to 14 GiB after seeing pre-GC heap used briefly touch 5 GiB. After rollout:
+- Committed and resident heap expand.
+- File cache is reclaimed.
+- Consumer replays read older data heavily.
+- Disk reads spike.
+- Fetch latency and consumer lag climb.
+- GC pauses barely change because post-GC heap was already stable.
 
-Cách xử lý hợp lý là xác minh heap profile và GC log. Nếu live set sau GC vẫn nhỏ, giảm Xmx về mức đủ cho allocation peak và dành lại headroom cho file cache. Sau đó chạy lại replay benchmark và so sánh disk read, fetch latency, consumer lag cùng GC metrics.
+The sound fix is checking heap profiles and GC logs. When the post-GC live set remains small, revert `-Xmx` to cover allocation peaks while preserving headroom for file cache. Then re-run the replay benchmark and compare disk reads, fetch latency, consumer lag, and GC metrics.
 
-Điểm cần học: một lần heap used tăng cao trước GC không đủ để kết luận heap tối đa đang thiếu. Cần nhìn cả heap sau GC và tác động tới page cache.
+Key takeaway: a single pre-GC heap peak does not prove max heap is insufficient. Always examine post-GC heap and page-cache impact.
 
-## 14. Production checklist
+## 14. Production Checklist
 
-| Hạng mục | Câu hỏi kiểm tra |
+| Item | Verification Question |
 |---|---|
-| JDK | Kafka version có hỗ trợ JDK đang chạy không? Đã dùng patch release mới chưa? |
-| Heap | Xms/Xmx dựa trên live set và allocation peak chưa? |
-| GC | Có GC log rotation và dashboard pause percentile chưa? |
-| G1 | Có giữ adaptive behavior của G1 và tránh khóa young generation không cần thiết không? |
-| Native | Đã tính direct buffer, thread stack, metaspace và native libraries chưa? |
-| Page cache | Đã đo file cache và working set đọc chưa? |
-| Container | Xmx có headroom so với memory.max không? |
-| Cgroup | Có theo dõi memory.current, memory.stat và memory.events không? |
-| OS | MemAvailable, swap, PSI, dirty/writeback có được giám sát không? |
-| Storage | Có theo dõi disk latency, queue depth và utilization không? |
-| Kafka | Có tương quan GC với Produce/Fetch latency, request queue và replica lag không? |
-| Benchmark | Có warm-up page cache và workload đại diện không? |
-| Recovery | Có quy trình điều tra OOMKilled và Full GC không? |
-| Rollback | Có thể quay về heap/GC profile trước khi tuning không? |
+| JDK | Does the Kafka version support the running JDK? Are latest patch releases applied? |
+| Heap | Are `-Xms`/`-Xmx` sized from live set and allocation peaks? |
+| GC | Are GC log rotation and pause percentile dashboards active? |
+| G1 | Is G1's adaptive behavior preserved without locking young generation unnecessarily? |
+| Native | Are direct buffers, thread stacks, metaspace, and native libraries accounted for? |
+| Page cache | Have file cache and read working sets been measured? |
+| Container | Does `-Xmx` leave headroom below `memory.max`? |
+| Cgroup | Are `memory.current`, `memory.stat`, and `memory.events` monitored? |
+| OS | Are `MemAvailable`, swap, PSI, and dirty/writeback monitored? |
+| Storage | Are disk latency, queue depth, and utilization monitored? |
+| Kafka | Is GC correlated with Produce/Fetch latency, request queues, and replica lag? |
+| Benchmark | Were page-cache warm-up and representative workloads used? |
+| Recovery | Are OOMKilled and Full GC investigation runbooks ready? |
+| Rollback | Can you revert to the pre-tuning heap/GC profile? |
 
-## 15. Anti-pattern cần tránh
+## 15. Anti-Patterns to Avoid
 
-- **Đặt Xmx bằng toàn bộ memory limit:** không chừa chỗ cho native memory, page cache và kernel.
-- **Tăng heap vì thấy heap used cao trước GC:** bỏ qua heap after-GC và live set.
-- **Giảm heap chỉ để tăng page cache:** có thể tạo GC pressure và Full GC.
-- **Chỉnh nhiều GC flags cùng lúc:** không xác định được tác động của từng thay đổi.
-- **Khóa young generation quá sớm:** làm G1 mất khả năng tự điều chỉnh pause.
-- **Xem MaxGCPauseMillis như giới hạn cứng:** JVM không bảo đảm luôn đạt giá trị đó.
-- **Bỏ qua native memory:** heap ổn định nhưng process vẫn có thể bị OOM.
-- **Dùng free memory làm tiêu chí duy nhất:** Linux chủ động dùng RAM cho page cache.
-- **Chạy drop_caches trong production:** làm mất cache nóng và tăng I/O.
-- **Bật heap dump không kiểm soát:** dump lớn có thể làm tăng I/O và ảnh hưởng broker.
-- **Chỉ nhìn GC log:** bỏ qua page-cache reclaim, disk latency và cgroup throttling.
-- **Chỉ nhìn RSS:** không phân biệt được anonymous memory, file cache và kernel memory.
+- **Setting `-Xmx` equal to the full memory limit:** leaves no room for native memory, page cache, and kernel.
+- **Expanding heap due to high pre-GC heap used:** ignores post-GC heap and live set.
+- **Shrinking heap solely to grow page cache:** can trigger GC pressure and Full GCs.
+- **Changing multiple GC flags together:** hides the effect of each change.
+- **Locking young generation too early:** strips G1's ability to self-tune pauses.
+- **Treating `MaxGCPauseMillis` as a hard limit:** the JVM does not guarantee meeting it.
+- **Ignoring native memory:** processes can OOM even with stable heaps.
+- **Using `free` memory as the sole metric:** Linux proactively uses RAM for page cache.
+- **Running `drop_caches` in production:** destroys warm cache and spikes I/O.
+- **Triggering uncontrolled heap dumps:** huge dumps spike I/O and disrupt brokers.
+- **Reading only GC logs:** misses page-cache reclaim, disk latency, and cgroup throttling.
+- **Reading only RSS:** fails to separate anonymous memory, file cache, and kernel memory.
 
-## 16. Runbook chẩn đoán nhanh
+## 16. Quick Diagnostic Runbook
 
-Khi broker có latency spike hoặc bị OOM, thu thập các dữ liệu sau trong cùng một khoảng thời gian:
+When a broker experiences latency spikes or OOM, gather these within the same time window:
 
 ~~~bash
 free -h
@@ -726,9 +726,9 @@ ps -o pid,rss,vsz,comm -p <pid>
 cat /proc/<pid>/smaps_rollup
 ~~~
 
-Với cgroup v2, đọc memory.current, memory.max, memory.high, memory.events và memory.stat tại đúng cgroup của broker.
+For cgroup v2, read `memory.current`, `memory.max`, `memory.high`, `memory.events`, and `memory.stat` from the broker's exact cgroup.
 
-Với JVM:
+For the JVM:
 
 ~~~bash
 jcmd <pid> GC.heap_info
@@ -736,33 +736,33 @@ jcmd <pid> VM.flags
 jcmd <pid> VM.native_memory summary
 ~~~
 
-Lệnh VM.native_memory chỉ trả về số liệu hữu ích nếu NMT được bật khi JVM khởi động.
+`VM.native_memory` returns useful data only if NMT was enabled at JVM startup.
 
-Sau đó đối chiếu:
-- GC pause timestamp với Kafka request latency.
-- Heap after-GC với Xmx.
-- RSS và NMT với memory.current.
-- File cache với disk read throughput/latency.
-- Dirty/writeback với disk write latency.
-- memory.events với thời điểm container bị throttle hoặc OOM.
-- Replica lag và consumer lag với request latency.
+Then correlate:
+- GC pause timestamps vs. Kafka request latency.
+- Post-GC heap vs. `-Xmx`.
+- RSS and NMT vs. `memory.current`.
+- File cache vs. disk read throughput/latency.
+- Dirty/writeback vs. disk write latency.
+- `memory.events` vs. container throttling or OOM timestamps.
+- Replica lag and consumer lag vs. request latency.
 
-Không tăng heap hoặc memory limit trước khi xác định loại memory đang chiếm phần lớn ngân sách.
+Do not raise heap or memory limits before identifying which memory category consumes most of the budget.
 
-## 17. Tóm tắt lựa chọn vận hành
+## 17. Summary of Operational Choices
 
-| Quan sát | Hướng ưu tiên điều tra |
+| Observation | Priority Investigation Path |
 |---|---|
-| Heap after-GC cao, Full GC tăng | Live set, allocation và heap sizing |
-| Heap thấp, RSS cao | Native memory, thread stack, direct buffer, mapped memory |
-| Heap ổn, file cache giảm, disk read tăng | Page-cache pressure và container memory limit |
-| GC pause thấp nhưng latency cao, CPU throttled | CPU quota và concurrent GC |
-| Dirty/writeback cao, disk await cao | Storage throughput và OS writeback |
-| memory.events oom_kill tăng | Tổng memory budget của cgroup, không chỉ Xmx |
+| High post-GC heap, rising Full GC | Live set, allocations, and heap sizing |
+| Low heap, high RSS | Native memory, thread stacks, direct buffers, mapped memory |
+| Stable heap, shrinking file cache, rising disk reads | Page-cache pressure and container memory limits |
+| Low GC pauses yet high latency, throttled CPU | CPU quotas and concurrent GC |
+| High dirty/writeback, high disk await | Storage throughput and OS writeback |
+| Rising `memory.events` `oom_kill` | Total cgroup memory budget, not just `-Xmx` |
 
-Kafka cần cả heap đủ dùng để broker xử lý request ổn định và page cache đủ lớn để đọc/ghi log hiệu quả. Cách tuning đúng bắt đầu từ việc đo từng nhóm memory, xác định bottleneck và thay đổi từng tham số có kiểm soát.
+Kafka needs both enough heap for brokers to process requests steadily and enough page cache to read/write logs efficiently. Sound tuning starts by measuring each memory pool, identifying the bottleneck, and adjusting one parameter at a time under control.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.4 — Java Version: https://kafka.apache.org/44/operations/java-version/
 - Apache Kafka 4.4 — Hardware and OS: https://kafka.apache.org/44/operations/hardware-and-os/

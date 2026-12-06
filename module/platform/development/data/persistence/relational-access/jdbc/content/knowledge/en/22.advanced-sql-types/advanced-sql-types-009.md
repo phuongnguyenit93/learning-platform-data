@@ -1,82 +1,82 @@
-# Kiểm tra hỗ trợ trước khi dùng cấu trúc lồng hoặc kiểu đặc thù
+# Checking Support Before Using Nested Structures or Special Types
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **JDBC**, các thao tác CRUD thường truyền và đọc các kiểu cơ bản như số, chuỗi, ngày giờ qua `PreparedStatement` và `ResultSet`. Nhưng khi cơ sở dữ liệu lưu **mảng**, **kiểu cấu trúc có nhiều thuộc tính**, **kiểu tự định nghĩa**, **XML**, **JSON**, **UUID** hoặc các kiểu đặc thù khác, thao tác ánh xạ không còn đơn giản là gọi `getString()` rồi `setString()`. Ngay cả khi DBMS có kiểu dữ liệu đó, **driver JDBC chưa chắc hỗ trợ đầy đủ API tiêu chuẩn để tạo, gắn tham số, đọc hoặc ánh xạ dữ liệu lồng nhau**.
+In **JDBC**, typical CRUD operations pass and read basic types such as numbers, strings, and date/times through `PreparedStatement` and `ResultSet`. However, when a database stores **arrays**, **multi-attribute structured types**, **user-defined types**, **XML**, **JSON**, **UUID**, or other specialized types, mapping is no longer as simple as calling `getString()` and `setString()`. Even when a DBMS provides the data type, **the JDBC driver may not fully support standard APIs for creating, binding parameters, reading, or mapping nested data**.
 
-Bài thuộc chương **Kiểu SQL nâng cao** tập trung vào một kỹ năng nền tảng: **kiểm tra hỗ trợ trước khi thiết kế ứng dụng phụ thuộc kiểu SQL đặc thù**. Ta sẽ kết hợp thông tin về schema, `DatabaseMetaData`, `ResultSetMetaData`, các API `Array`/`Struct`/`SQLXML`, kiểm thử thực tế và chiến lược dự phòng. Cách làm này phù hợp với mục tiêu sử dụng JDBC chuẩn qua driver, `DataSource`, truy vấn tham số hóa và xử lý lỗi mà không gắn chặt ứng dụng vào giả định sai về một DBMS.
+This lesson in the **Advanced SQL Types** chapter focuses on a foundational skill: **checking support before designing applications around specialized SQL types**. We will combine schema details, `DatabaseMetaData`, `ResultSetMetaData`, `Array`/`Struct`/`SQLXML` APIs, real integration tests, and fallback strategies. This aligns with using standard JDBC through drivers, `DataSource`, parameterized queries, and error handling without coupling the application to false assumptions about a DBMS.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **DBMS hỗ trợ kiểu SQL**, **driver ánh xạ kiểu đó** và **API JDBC thực sự thao tác được**.
-- Dùng `DatabaseMetaData.getTypeInfo()`, `getColumns()` và các API metadata liên quan để khảo sát khả năng hỗ trợ.
-- Dùng `ResultSetMetaData` và phép thử trên database cách ly để xác minh kiểu dữ liệu **thực sự trả về**.
-- Kiểm tra `Connection.createArrayOf()`, `createStruct()`, `ResultSet.getArray()`, `getObject()` và cách giải phóng tài nguyên.
-- Quyết định khi nào dùng cơ chế JDBC chuẩn, API riêng của driver hoặc mô hình dữ liệu thay thế.
-- Lập ma trận tương thích và kiểm thử round-trip cho dữ liệu lồng, `NULL`, kích thước lớn và trường hợp không được hỗ trợ.
+- Distinguish **DBMS SQL type support**, **driver type mapping**, and **actually functional JDBC APIs**.
+- Use `DatabaseMetaData.getTypeInfo()`, `getColumns()`, and related metadata APIs to explore support.
+- Use `ResultSetMetaData` and isolated database tests to verify **what types are actually returned**.
+- Test `Connection.createArrayOf()`, `createStruct()`, `ResultSet.getArray()`, `getObject()`, and resource cleanup.
+- Decide when to use standard JDBC mechanisms, driver-specific APIs, or alternative data models.
+- Build a compatibility matrix and round-trip tests covering nested data, `NULL`, large sizes, and unsupported scenarios.
 
-## 1. “Có kiểu dữ liệu trong database” chưa đồng nghĩa “JDBC hỗ trợ”
+## 1. "The Database Has the Type" Does Not Mean "JDBC Supports It"
 
-Giả sử bảng `customer_profiles` có cột `tags` kiểu mảng chuỗi và cột `address` kiểu cấu trúc gồm đường, thành phố, mã vùng. Trên một DBMS có những kiểu này, SQL có thể đọc/ghi chúng bình thường. Tuy vậy, từ ứng dụng Java vẫn phải giải quyết những câu hỏi:
+Suppose the `customer_profiles` table has a string-array `tags` column and a structured `address` column containing street, city, and postal code. On a DBMS supporting these types, SQL can read and write them normally. Yet from the Java application, you still have to answer:
 
-1. Driver báo cột là `Types.ARRAY`/`Types.STRUCT` hay `Types.OTHER`?
-2. `ResultSet.getArray("tags")` có chạy được không?
-3. `Connection.createArrayOf("VARCHAR", ...)` có tạo mảng thích hợp để `PreparedStatement.setArray(...)` không?
-4. Kiểu cấu trúc `address` có được trả thành `java.sql.Struct` hay một lớp riêng của driver?
-5. Mảng chứa cấu trúc hoặc cấu trúc có thuộc tính lồng có được hỗ trợ ở cả chiều đọc và chiều ghi?
-6. Khi một API không hỗ trợ, driver trả `SQLFeatureNotSupportedException`, một `SQLException` khác, hay cung cấp cách làm riêng?
-7. Trên connection pool và trong transaction, đối tượng SQL trả về còn hợp lệ đến khi nào?
+1. Does the driver report the column as `Types.ARRAY`/`Types.STRUCT` or `Types.OTHER`?
+2. Does `ResultSet.getArray("tags")` work?
+3. Does `Connection.createArrayOf("VARCHAR", ...)` produce an array accepted by `PreparedStatement.setArray(...)`?
+4. Is the structured `address` type returned as `java.sql.Struct` or a driver-specific class?
+5. Are arrays of structs or structs with nested attributes supported for both reading and writing?
+6. When an API is unsupported, does the driver throw `SQLFeatureNotSupportedException`, another `SQLException`, or provide a proprietary alternative?
+7. With connection pools and transactions, how long do returned SQL objects remain valid?
 
-Không có một cờ duy nhất trả lời tất cả. **Khả năng hỗ trợ là tổ hợp theo từng kiểu dữ liệu, thao tác, DBMS, phiên bản driver và cách cấu hình.**
+No single flag answers all of these. **Support is a matrix across each data type, operation, DBMS, driver version, and configuration.**
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu dùng kiểu SQL nâng cao"] --> B["DBMS/schema có kiểu phù hợp?"]
-    B -->|"Không"| F["Chọn mô hình thay thế"]
-    B -->|"Có"| C["JDBC driver công bố kiểu/API nào?"]
-    C --> D["Kiểm thử đọc, ghi, NULL, lồng nhau"]
-    D --> E{"Hành vi đạt yêu cầu?"}
-    E -->|"Có"| G["Ghi nhận tổ hợp phiên bản đã kiểm thử"]
-    E -->|"Không"| H["Thử driver API riêng hoặc fallback"]
+    A["Need to use an advanced SQL type"] --> B["Does DBMS/schema have a matching type?"]
+    B -->|"No"| F["Choose an alternative model"]
+    B -->|"Yes"| C["Which types/APIs does the JDBC driver advertise?"]
+    C --> D["Test read, write, NULL, and nesting"]
+    D --> E{"Does behavior meet requirements?"}
+    E -->|"Yes"| G["Record verified version combination"]
+    E -->|"No"| H["Evaluate driver-specific API or fallback"]
     H --> F
 ```
 
-### Ba lớp xác minh
+### Three Verification Layers
 
-| Lớp | Điều cần kiểm tra | Bằng chứng phù hợp |
+| Layer | What to Check | Appropriate Evidence |
 | --- | --- | --- |
-| **DBMS và schema** | Có kiểu dữ liệu, UDT, mảng hoặc extension? Cú pháp tạo/lưu giá trị? | Tài liệu DBMS theo phiên bản, định nghĩa schema, truy vấn metadata |
-| **Driver và JDBC API** | Driver báo mã `Types` nào, có triển khai `Array`/`Struct`/`SQLXML` và phương thức tạo đối tượng không? | Tài liệu driver, `DatabaseMetaData`, ngoại lệ từ API |
-| **Đường thực thi thật** | Đọc/ghi round-trip có đúng giá trị và không mất `NULL` hay cấu trúc lồng? | Integration test với DBMS/driver/cấu hình sản xuất tương ứng |
+| **DBMS and schema** | Does the data type, UDT, array, or extension exist? What syntax creates/stores values? | Version-specific DBMS docs, schema definitions, metadata queries |
+| **Driver and JDBC API** | Which `Types` code does the driver report? Does it implement `Array`/`Struct`/`SQLXML` and factory methods? | Driver docs, `DatabaseMetaData`, API exceptions |
+| **Real execution path** | Do read/write round-trips preserve values, `NULL`, and nested structures? | Integration tests matching production DBMS/driver/configuration |
 
-Một kết quả tốt ở lớp trước **không bảo đảm** lớp sau. Ví dụ driver liệt kê một type trong `getTypeInfo()` nhưng `createArrayOf()` vẫn không hỗ trợ thao tác tạo giá trị thuộc type đó.
+A good result at an earlier layer **does not guarantee** the next layer. For instance, a driver may list a type in `getTypeInfo()` while `createArrayOf()` still refuses to construct values of that type.
 
-## 2. Những kiểu nâng cao thường gặp và mức độ di động
+## 2. Common Advanced Types and Portability Levels
 
-| Nhóm kiểu | API JDBC đáng xem | Câu hỏi tương thích |
+| Type Category | JDBC APIs to Inspect | Compatibility Questions |
 | --- | --- | --- |
-| Mảng SQL (*ARRAY*) | `java.sql.Array`, `getArray()`, `setArray()`, `createArrayOf()` | DBMS có mảng không? Tên kiểu phần tử là gì? Có mảng lồng không? |
-| Kiểu cấu trúc (*STRUCT*) | `java.sql.Struct`, `getAttributes()`, `createStruct()` | UDT có thực sự là SQL STRUCT? Driver có tạo và giải mã được không? |
-| Kiểu người dùng định nghĩa (*UDT*) | `getUDTs()`, `getAttributes()`, `SQLData`, `getTypeMap()` | Ánh xạ tự động hay cần mapping tùy DBMS/driver? |
-| XML | `java.sql.SQLXML`, `getSQLXML()`, `setSQLXML()`, `free()` | DBMS/driver có type XML và API tương ứng không? |
-| JSON / JSONB | Thường là `getObject()`, `setObject()` hoặc API đặc thù | Không có một cách bind JSON chuẩn, thống nhất cho mọi driver/DBMS |
-| UUID, enum, range, spatial, kiểu extension | `getObject()`, `setObject()`; đôi khi `Types.OTHER` hoặc lớp riêng | Kiểu Java nào được trả về? Cần cast SQL hoặc adapter không? |
-| Kiểu tham chiếu SQL | `java.sql.Ref` và APIs liên quan | DBMS/driver có hỗ trợ SQL REF hay chỉ quan hệ FK thông thường? |
-| Nhị phân/ký tự lớn | `Blob`, `Clob`, `NClob` | Locator, streaming và vòng đời connection/transaction ra sao? |
+| SQL Array (*ARRAY*) | `java.sql.Array`, `getArray()`, `setArray()`, `createArrayOf()` | Does the DBMS have arrays? What is the element type name? Are nested arrays supported? |
+| Structured type (*STRUCT*) | `java.sql.Struct`, `getAttributes()`, `createStruct()` | Is the UDT truly a SQL STRUCT? Can the driver construct and decode it? |
+| User-defined type (*UDT*) | `getUDTs()`, `getAttributes()`, `SQLData`, `getTypeMap()` | Automatic mapping or DBMS/driver-dependent custom mapping? |
+| XML | `java.sql.SQLXML`, `getSQLXML()`, `setSQLXML()`, `free()` | Does the DBMS/driver support XML types and corresponding APIs? |
+| JSON / JSONB | Typically `getObject()`, `setObject()`, or proprietary APIs | No single uniform JSON binding across all drivers/DBMSs |
+| UUID, enum, range, spatial, extension types | `getObject()`, `setObject()`; sometimes `Types.OTHER` or proprietary classes | Which Java type is returned? Are SQL casts or adapters needed? |
+| SQL Reference type | `java.sql.Ref` and related APIs | Does the DBMS/driver support SQL REF, or only standard FK relationships? |
+| Large binary/character | `Blob`, `Clob`, `NClob` | How do locators, streaming, and connection/transaction lifecycles behave? |
 
-**Đặc biệt lưu ý:** một cột JSON không tự động tương đương `Struct`; một mảng JSON không tự động tương đương SQL `ARRAY`; và một bảng con quan hệ một-nhiều không phải SQL `ARRAY` theo nghĩa type system. Những mô hình này có cú pháp, khả năng tìm kiếm, ràng buộc và cách ánh xạ khác nhau.
+**Note carefully:** a JSON column is not automatically equivalent to `Struct`; a JSON array is not automatically equivalent to SQL `ARRAY`; and a one-to-many child table is not a SQL `ARRAY` in the type system. These models differ in syntax, searchability, constraints, and mapping.
 
-## 3. Khảo sát type catalog bằng DatabaseMetaData
+## 3. Exploring the Type Catalog with DatabaseMetaData
 
-`Connection.getMetaData()` cung cấp `DatabaseMetaData`, nơi JDBC công bố thông tin về database và khả năng driver. Một phép khảo sát thường bắt đầu với:
+`Connection.getMetaData()` exposes `DatabaseMetaData`, where JDBC publishes database and driver capability information. An investigation usually begins with:
 
-- `getDatabaseProductName()` và `getDatabaseProductVersion()` để biết DBMS/phiên bản.
-- `getDriverName()` và `getDriverVersion()` để ghi lại môi trường tương thích.
-- `getTypeInfo()` để lấy các kiểu SQL mà database/driver công bố.
-- `getColumns(...)` để biết **kiểu thực tế của cột** trong bảng.
-- `getUDTs(...)` và `getAttributes(...)` khi cần khám phá user-defined types và các thuộc tính được driver công bố.
+- `getDatabaseProductName()` and `getDatabaseProductVersion()` to identify the DBMS/version.
+- `getDriverName()` and `getDriverVersion()` to record the compatibility target.
+- `getTypeInfo()` to list SQL types advertised by the database/driver.
+- `getColumns(...)` to inspect **actual column types** in tables.
+- `getUDTs(...)` and `getAttributes(...)` when discovering user-defined types and driver-reported attributes.
 
-### 3.1. Ví dụ Java khảo sát thông tin kiểu
+### 3.1. Java Example Inspecting Type Metadata
 
 ```java
 import java.sql.Connection;
@@ -123,13 +123,13 @@ public final class SqlTypeDiscovery {
 }
 ```
 
-**Ý nghĩa chính:** `DATA_TYPE` là mã kiểu JDBC từ `java.sql.Types`, còn `TYPE_NAME` là tên kiểu do DBMS/driver công bố. Thông tin tên kiểu quan trọng khi SQL phải dùng cú pháp hoặc tên kiểu cụ thể; mã `Types.OTHER` thường là dấu hiệu cần tìm hiểu thêm chứ **không đồng nghĩa kiểu không dùng được**.
+**Key takeaway:** `DATA_TYPE` is the JDBC type code from `java.sql.Types`, whereas `TYPE_NAME` is the type name advertised by the DBMS/driver. Type names matter when SQL requires specific syntax or casting; `Types.OTHER` is usually a cue to investigate further rather than **meaning the type is unusable**.
 
-Đây là đoạn kiểm tra metadata, **không chứng minh** rằng mọi API tương ứng sẽ chạy. Chẳng hạn, `getTypeInfo()` có thể liệt kê một loại `ARRAY` nhưng driver không triển khai `Connection.createArrayOf()` cho loại phần tử bạn định dùng.
+This is metadata inspection and **does not prove** every corresponding API will succeed. For example, `getTypeInfo()` may list an `ARRAY` type even when the driver does not implement `Connection.createArrayOf()` for your intended element type.
 
-### 3.2. Kiểm tra chính xác cột trong schema
+### 3.2. Inspecting Exact Schema Columns
 
-Để biết cột `tags` của bảng `customer_profiles` được driver nhận diện như thế nào:
+To see how the driver recognizes the `tags` column of `customer_profiles`:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -137,7 +137,7 @@ try (Connection c = dataSource.getConnection()) {
 
     try (ResultSet cols = meta.getColumns(
             c.getCatalog(),
-            null,                    // schemaPattern: chỉnh theo môi trường
+            null,                    // schemaPattern: adjust per environment
             "customer_profiles",     // tableNamePattern
             "tags"                   // columnNamePattern
     )) {
@@ -154,13 +154,13 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Các tham số tên bảng và tên cột là **pattern**, chịu ảnh hưởng của quy tắc viết hoa/thường và namespace của DBMS. Nếu không có kết quả, đừng kết luận driver không hỗ trợ kiểu đó: trước hết kiểm tra catalog, schema, quyền đọc metadata, cách đặt dấu nháy của tên đối tượng và việc DBMS có biến đổi case khi tạo bảng hay không.
+Table and column name arguments are **patterns**, subject to DBMS casing rules and namespaces. If nothing is returned, do not assume the driver lacks support for the type: first check catalog, schema, metadata permissions, identifier quoting, and whether the DBMS folds casing when creating tables.
 
-`getColumns()` phản ánh cách driver báo cột cụ thể; cột có tên kiểu như `jsonb` nhưng mã `Types.OTHER` vẫn có thể đọc/ghi qua API riêng. Ngược lại, cột được báo `Types.ARRAY` không bảo đảm mọi phần tử hoặc mọi cấu trúc lồng đều được ánh xạ tốt.
+`getColumns()` reflects how the driver reports a specific column; a column with a type name like `jsonb` and code `Types.OTHER` may still be readable/writable via dedicated APIs. Conversely, a column reported as `Types.ARRAY` does not guarantee all element types or nested structures map properly.
 
-### 3.3. Khám phá UDT và thuộc tính STRUCT
+### 3.3. Discovering UDTs and STRUCT Attributes
 
-Nếu DBMS định nghĩa kiểu cấu trúc tên `ADDRESS_TYPE`, có thể thử:
+If the DBMS defines a structured type named `ADDRESS_TYPE`, you can try:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -196,11 +196,11 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Một số driver không hỗ trợ đầy đủ phần metadata UDT hoặc chỉ trả một phần; hãy đối chiếu với định nghĩa schema và tài liệu driver. **Không có kết quả metadata chưa đủ để kết luận UDT không tồn tại.** Với cấu trúc lồng, còn cần kiểm tra kiểu từng thuộc tính và khả năng Java đọc/ghi những thuộc tính đó.
+Some drivers do not fully support UDT metadata or return partial results; cross-check against schema definitions and driver docs. **Empty metadata results alone do not prove a UDT does not exist.** For nested structures, also inspect each attribute's type and verify Java can read and write those attributes.
 
-## 4. Kiểm tra kiểu ở chính ResultSet mà ứng dụng sử dụng
+## 4. Inspecting Types on the Actual ResultSet Used by the Application
 
-Metadata cấp catalog cho biết **schema định nghĩa gì**; còn `ResultSetMetaData` cho biết driver nhận diện **các cột trong kết quả truy vấn cụ thể** như thế nào. Đây là bước quan trọng khi truy vấn có `CAST`, biểu thức tính toán, hàm trả về kiểu đặc thù hoặc view.
+Catalog-level metadata tells you **what the schema defines**; `ResultSetMetaData` tells you how the driver recognizes **columns in a specific query result**. This is crucial when queries involve `CAST`, computed expressions, functions returning special types, or views.
 
 ```java
 String sql = "SELECT tags, address FROM customer_profiles WHERE id = ?";
@@ -225,21 +225,21 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Chú ý:
+Keep in mind:
 
-- Chỉ số cột JDBC bắt đầu từ **1**, không phải 0.
-- `getColumnTypeName()` thường hữu ích khi `getColumnType()` trả `Types.OTHER`.
-- `getColumnClassName()` là thông tin driver công bố cho `ResultSet.getObject()` mặc định; không nên hiểu nó là cam kết rằng mọi lời gọi `getObject(index, SomeClass.class)` đều hỗ trợ.
-- Nếu cần biết đối tượng thực tế, lấy một **hàng kiểm thử** và ghi nhận `getObject(...).getClass().getName()` chỉ sau khi kiểm tra giá trị không phải `null`.
-- `PreparedStatement.getParameterMetaData()` có thể hữu ích nhưng khả năng cung cấp thông tin đúng cho tham số kiểu phức tạp phụ thuộc driver. Không dùng nó thay thế kiểm thử bind thực tế.
+- JDBC column indices are **1-based**, not 0-based.
+- `getColumnTypeName()` is often useful when `getColumnType()` returns `Types.OTHER`.
+- `getColumnClassName()` is what the driver advertises for default `ResultSet.getObject()`; do not interpret it as a promise that every `getObject(index, SomeClass.class)` call is supported.
+- To observe the actual runtime object, read a **test row** and check `getObject(...).getClass().getName()` only after confirming the value is not `null`.
+- `PreparedStatement.getParameterMetaData()` can be helpful, though its accuracy for complex parameter types depends on the driver. Never substitute it for real binding tests.
 
-Với kiểu đặc thù, kết quả có thể là `java.sql.Array`, `java.sql.Struct`, `String`, `byte[]`, lớp riêng của driver hoặc một kiểu Java khác. Không ép kiểu cứng trước khi xác minh.
+With special types, the result may be `java.sql.Array`, `java.sql.Struct`, `String`, `byte[]`, a driver-specific class, or another Java type. Never hard-cast before verifying.
 
-## 5. SQL ARRAY: cần kiểm tra cả chiều đọc và chiều ghi
+## 5. SQL ARRAY: Verify Both Reading and Writing
 
-### 5.1. Chiều ghi: createArrayOf và setArray
+### 5.1. Write Path: createArrayOf and setArray
 
-Giả sử **DBMS kiểm thử thực sự hỗ trợ** bảng `profile_tags(profile_id, tags)` với cột `tags` là SQL array của chuỗi. Sau khi xác nhận **tên SQL của kiểu phần tử** là `VARCHAR` đối với môi trường đó, một ví dụ JDBC chuẩn có thể là:
+Suppose **the test DBMS actually supports** a table `profile_tags(profile_id, tags)` whose `tags` column is a SQL array of strings. After confirming the **SQL element type name** is `VARCHAR` for that environment, a standard JDBC example is:
 
 ```java
 import java.sql.Array;
@@ -252,8 +252,8 @@ public final class SqlArrayWriter {
     public static int insertTags(DataSource dataSource, long profileId,
                                  String[] tags) throws SQLException {
         try (Connection c = dataSource.getConnection()) {
-            // "VARCHAR" là tên kiểu PHẦN TỬ trong DBMS giả định.
-            // Driver cụ thể có thể cần tên kiểu khác.
+            // "VARCHAR" is the ELEMENT type name in the assumed DBMS.
+            // A specific driver may require a different type name.
             Array array = c.createArrayOf("VARCHAR", tags);
             try {
                 try (PreparedStatement ps = c.prepareStatement(
@@ -271,19 +271,19 @@ public final class SqlArrayWriter {
 }
 ```
 
-Giới hạn và điều kiện:
+Limits and conditions:
 
-- Tham số thứ nhất của `createArrayOf(baseTypeName, elements)` là **tên kiểu phần tử** mà driver/DBMS chấp nhận, không nhất thiết là tên cột array hoặc chuỗi `"VARCHAR[]"`.
-- `elements` là một Java array; driver quyết định hỗ trợ loại phần tử, chuyển đổi kiểu, `null` và array nhiều chiều ra sao.
-- `PreparedStatement.setArray(...)` gắn SQL `ARRAY` theo API JDBC, nhưng việc driver có triển khai thành công vẫn cần phép thử.
-- `java.sql.Array` **không triển khai `AutoCloseable`**: nếu tạo được đối tượng, cần gọi `free()` để giải phóng tài nguyên có thể liên quan.
-- Ví dụ dùng một câu `INSERT` độc lập ở chế độ auto-commit của connection được cấp. Nếu thao tác này nằm trong nghiệp vụ nhiều câu, tầng điều phối phải dùng cùng connection và transaction thích hợp; không đóng connection trong repository nhận từ caller.
+- The first argument to `createArrayOf(baseTypeName, elements)` is the **element type name** accepted by the driver/DBMS, not necessarily the array column type or `"VARCHAR[]"`.
+- `elements` is a Java array; the driver governs which element types, type conversions, `null`s, and multidimensional arrays are supported.
+- `PreparedStatement.setArray(...)` binds SQL `ARRAY` per the JDBC API, yet whether the driver executes it successfully still requires testing.
+- `java.sql.Array` **does not implement `AutoCloseable`**: once created, call `free()` to release any associated resources.
+- The example runs a standalone `INSERT` under the supplied connection's auto-commit mode. If this operation participates in a multi-statement workflow, the orchestrating layer must share the same connection and transaction; never close a caller-owned connection inside a repository.
 
-Mã minh họa dùng `finally` nên `array.free()` chạy cả khi `executeUpdate()` lỗi. Nếu cleanup cũng lỗi, nó có thể che ngoại lệ trước đó; trong hệ thống production có thể dùng wrapper `AutoCloseable` hoặc lưu lỗi cleanup như suppressed để giữ đủ chẩn đoán.
+The example uses `finally` so `array.free()` runs even if `executeUpdate()` fails. If cleanup also fails, it could mask the earlier exception; production systems can use an `AutoCloseable` wrapper or record cleanup errors as suppressed exceptions to preserve diagnostics.
 
-### 5.2. Chiều đọc: getArray và getArray()
+### 5.2. Read Path: getArray and getArray()
 
-Đối với cùng schema đã được kiểm chứng, code đọc có thể như sau:
+For the same verified schema, reading code may look like:
 
 ```java
 import java.sql.Array;
@@ -307,19 +307,19 @@ public final class SqlArrayReader {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return List.of(); // Chính sách ví dụ: không có hàng.
+                    return List.of(); // Example policy: no matching row.
                 }
 
                 Array array = rs.getArray("tags");
                 if (array == null) {
-                    return List.of(); // Chính sách ví dụ: SQL NULL.
+                    return List.of(); // Example policy: SQL NULL.
                 }
 
                 try {
                     Object value = array.getArray();
                     if (!(value instanceof Object[] elements)) {
                         throw new SQLException(
-                            "Driver không trả mảng object như mong đợi"
+                            "Driver did not return expected object array"
                         );
                     }
 
@@ -327,12 +327,12 @@ public final class SqlArrayReader {
                     for (Object element : elements) {
                         if (element != null && !(element instanceof String)) {
                             throw new SQLException(
-                                "Kiểu phần tử ARRAY không phải String"
+                                "ARRAY element type is not String"
                             );
                         }
                         result.add((String) element);
                     }
-                    // Trả danh sách sao chép; không giữ locator Array.
+                    // Return a copied list; do not retain the Array locator.
                     return java.util.Collections.unmodifiableList(result);
                 } finally {
                     array.free();
@@ -343,41 +343,41 @@ public final class SqlArrayReader {
 }
 ```
 
-Ví dụ sử dụng **Java 17+** cho pattern matching `instanceof`. Trong dữ liệu này, `Object[]` được kỳ vọng vì phần tử là chuỗi, nhưng driver có thể cung cấp representation khác cho mảng số nguyên hoặc kiểu tùy biến. Hãy kiểm tra đúng loại phần tử trước khi dùng lại mẫu. `unmodifiableList` ở đây giữ được phần tử `null`; `List.copyOf(...)` sẽ ném lỗi nếu danh sách chứa `null`.
+The example uses **Java 17+** for pattern matching `instanceof`. Here `Object[]` is expected because elements are strings, though a driver may return a different representation for integer arrays or custom types. Verify the element type before reusing this pattern. `unmodifiableList` preserves `null` elements; `List.copyOf(...)` would throw if the list contains `null`.
 
-**Quan trọng:** “không có hàng”, “cột SQL `NULL`” và “mảng rỗng” là ba trạng thái khác nhau. Ví dụ cố ý trả cùng danh sách rỗng cho hai trạng thái đầu để đơn giản hóa API. Trong nghiệp vụ cần phân biệt, hãy trả một kết quả có trạng thái rõ ràng, ví dụ `Optional<List<String>>` cho hàng hiện hữu hoặc DTO có cờ presence.
+**Important:** "no row found", "SQL `NULL` column", and "empty array" are three distinct states. The example deliberately returns an empty list for the first two to keep the API simple. When business logic must distinguish them, return an explicit state result such as `Optional<List<String>>` for row presence or a DTO with a presence flag.
 
-`Array.getArray()` có thể materialize toàn bộ phần tử trong bộ nhớ. Với array lớn, `Array.getResultSet()` là một lựa chọn JDBC để duyệt thành phần theo dạng hàng nếu driver hỗ trợ, nhưng **không được mặc định** nó streaming mà không đệm. Phải đóng `ResultSet` mà `getResultSet()` trả về trước khi gọi `array.free()`.
+`Array.getArray()` may materialize all elements in memory. For large arrays, `Array.getResultSet()` is a JDBC option to iterate elements as rows if supported by the driver, yet **never assume** it streams without buffering. Close the `ResultSet` returned by `getResultSet()` before calling `array.free()`.
 
-### 5.3. NULL và cấu trúc lồng
+### 5.3. NULLs and Nested Structures
 
-Các trường hợp cần thử riêng:
+Cases to test separately:
 
-| Giá trị SQL hoặc phần tử | Điều cần kiểm tra |
+| SQL Value or Element | What to Check |
 | --- | --- |
-| Toàn cột `tags IS NULL` | `getArray()` có trả `null` không? Có cần phân biệt với mảng rỗng không? |
-| SQL array rỗng | Chiều dài 0 có round-trip đúng không? |
-| Phần tử trong array là SQL `NULL` | Driver giữ `null` tại đúng vị trí không? |
-| Array rất dài | Có vượt bộ nhớ hoặc giới hạn giao thức không? |
-| Mảng lồng / mảng nhiều chiều | DBMS và driver có hỗ trợ cả tạo, bind, đọc không? |
-| Array của SQL STRUCT | Phần tử có được ánh xạ thành `Struct` đúng không? |
-| Driver trả lớp Java riêng | Có cần adapter hay API riêng không? |
+| Entire column `tags IS NULL` | Does `getArray()` return `null`? Do you need to distinguish it from an empty array? |
+| Empty SQL array | Does length 0 survive round-trip cleanly? |
+| Element inside array is SQL `NULL` | Does the driver preserve `null` at the exact position? |
+| Very large array | Does it exceed memory or protocol limits? |
+| Nested / multidimensional arrays | Do both DBMS and driver support creating, binding, and reading them? |
+| Array of SQL STRUCT | Are elements mapped accurately as `Struct`? |
+| Driver returns a proprietary Java class | Is an adapter or proprietary API required? |
 
-Cơ chế hỗ trợ **mảng một chiều gồm chuỗi** không bảo đảm **mảng lồng chứa STRUCT** cũng được hỗ trợ.
+Supporting **one-dimensional string arrays** does not guarantee **nested arrays of STRUCTs** are supported as well.
 
-## 6. SQL STRUCT và kiểu tự định nghĩa
+## 6. SQL STRUCT and User-Defined Types
 
-`java.sql.Struct` biểu diễn SQL structured type gồm một hoặc nhiều thuộc tính. API cơ bản:
+`java.sql.Struct` represents a SQL structured type consisting of one or more attributes. Basic APIs:
 
-- `Struct.getSQLTypeName()`: tên type.
-- `Struct.getAttributes()`: trả các giá trị thuộc tính theo thứ tự được định nghĩa.
-- `Connection.createStruct(typeName, attributes)`: yêu cầu tạo SQL structured value.
-- `PreparedStatement.setObject(...)`: có thể dùng để gắn `Struct` trên driver hỗ trợ.
+- `Struct.getSQLTypeName()`: type name.
+- `Struct.getAttributes()`: returns attribute values in definition order.
+- `Connection.createStruct(typeName, attributes)`: requests creating a SQL structured value.
+- `PreparedStatement.setObject(...)`: can be used to bind `Struct` on supporting drivers.
 
-Giả sử một DBMS **đã hỗ trợ UDT tên `ADDRESS_TYPE`** với các thuộc tính lần lượt `street`, `city`, `postal_code`. Đây là minh họa về ý tưởng, **không có cú pháp `CREATE TYPE` chung** cho tất cả DBMS.
+Suppose a DBMS **already supports a UDT named `ADDRESS_TYPE`** with attributes `street`, `city`, and `postal_code` in order. This illustrates the concept—**there is no universal `CREATE TYPE` syntax** across all DBMSs.
 
 ```java
-// Ví dụ bên trong phạm vi connection/statement đang hợp lệ.
+// Example within a valid connection/statement scope.
 java.sql.Struct address = connection.createStruct(
     "ADDRESS_TYPE",
     new Object[] { "12 Main St", "Hà Nội", "100000" }
@@ -391,90 +391,90 @@ try (java.sql.PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-**Đây không phải đoạn code bảo đảm chạy với mọi driver.** Có driver không hỗ trợ `createStruct()` hoặc yêu cầu cách khai báo/cast type khác; nếu đã tạo giá trị SQL, cách bind cũng phải được kiểm tra thực tế. Không hoán đổi thứ tự thuộc tính dựa vào tên field Java mà chưa xác nhận định nghĩa UDT.
+**This code is not guaranteed to run on every driver.** Some drivers lack `createStruct()` support or require different type declarations/casts; even after creating a SQL value, binding behavior must be tested. Never swap attribute order based on Java field names without verifying the UDT definition.
 
-Chiều đọc:
+Read path:
 
 ```java
 Object raw = rs.getObject("address");
 if (raw instanceof java.sql.Struct address) {
     System.out.println("SQL type: " + address.getSQLTypeName());
     Object[] values = address.getAttributes();
-    // Đọc values theo thứ tự UDT đã được xác minh.
+    // Read values in verified UDT order.
 } else if (raw == null) {
-    // Cột SQL NULL.
+    // SQL NULL column.
 } else {
-    // Driver đang trả một kiểu Java khác; xem tài liệu/adapter.
+    // Driver returns a different Java type; check docs/adapter.
 }
 ```
 
-`Struct.getAttributes()` có thể trả thuộc tính lồng: một thuộc tính có thể là `Array` hoặc `Struct` khác, hoặc kiểu Java do driver cung cấp. Khi đi sâu, phải giải mã **theo schema** và giới hạn độ sâu/kích thước, thay vì ép mọi thuộc tính về `String`. Nếu nhận được `java.sql.Array` lồng, hãy giải phóng nó bằng `free()` đúng thời điểm; `Struct` không có phương thức `free()` trong JDBC chuẩn.
+`Struct.getAttributes()` can return nested attributes: an attribute may be an `Array`, another `Struct`, or a driver-provided Java type. When traversing deeper, decode **according to the schema** and enforce depth/size bounds instead of forcing every attribute to `String`. If a nested `java.sql.Array` is received, release it with `free()` at the right time; `Struct` has no `free()` method in standard JDBC.
 
-### 6.1. Mapping UDT sang SQLData
+### 6.1. Mapping UDTs to SQLData
 
-JDBC có interface `SQLData` và type map của `Connection` (`getTypeMap()`/`setTypeMap()`) để hỗ trợ ánh xạ một số SQL UDT thành lớp Java tùy biến. Tuy nhiên, không phải DBMS/driver nào cũng hỗ trợ đầy đủ cơ chế này, đặc biệt với các loại UDT riêng.
+JDBC offers the `SQLData` interface and `Connection` type maps (`getTypeMap()`/`setTypeMap()`) to map certain SQL UDTs into custom Java classes. However, not every DBMS/driver fully supports this mechanism, especially for proprietary UDTs.
 
-Nếu dùng `SQLData`, cần đảm bảo:
+If using `SQLData`, verify:
 
-1. `getSQLTypeName()` của lớp Java khớp tên SQL UDT phù hợp.
-2. `readSQL(...)` và `writeSQL(...)` xử lý thuộc tính đúng thứ tự và đúng kiểu.
-3. Type map được cấu hình trên đúng `Connection` và không làm rò rỉ trạng thái sang lần mượn kết nối khác trong pool.
-4. Đường đọc, ghi, `NULL` và cấu trúc lồng đều được kiểm thử trên driver thật.
+1. `getSQLTypeName()` on the Java class matches the proper SQL UDT name.
+2. `readSQL(...)` and `writeSQL(...)` handle attributes in the exact order and types.
+3. The type map is configured on the right `Connection` without leaking state to future pool borrows.
+4. Read paths, write paths, `NULL`s, and nested structures are all tested on the real driver.
 
-**Không chọn SQLData chỉ vì đã có interface.** Khi driver cung cấp adapter đơn giản hơn hoặc ứng dụng chỉ cần một DTO, cách chuyển đổi từ `Struct.getAttributes()` trong phạm vi hợp lệ có thể dễ kiểm soát hơn.
+**Do not pick `SQLData` merely because the interface exists.** When a driver offers a simpler adapter or the application only needs a DTO, converting from `Struct.getAttributes()` within the valid JDBC scope may be easier to control.
 
-## 7. JSON, UUID, XML và kiểu riêng của DBMS
+## 7. JSON, UUID, XML, and DBMS-Specific Types
 
-### 7.1. JSON/JSONB không có một binding chung cho mọi DBMS
+### 7.1. JSON/JSONB Has No Single Universal Binding Across DBMSs
 
-Một DBMS có thể cung cấp SQL `JSON` hoặc `JSONB`, nhưng JDBC có thể báo cột qua `Types.OTHER` hoặc một mã khác. Một số driver đọc thành `String`, số khác dùng wrapper riêng. Việc gọi `ps.setString(...)` có thể thành công hoặc bị từ chối khi cột đòi giá trị JSON typed, tùy DBMS và cú pháp ép kiểu.
+A DBMS may provide SQL `JSON` or `JSONB`, while JDBC reports the column as `Types.OTHER` or another code. Some drivers read it as `String`, others use custom wrappers. Calling `ps.setString(...)` may succeed or be rejected when a column demands typed JSON values, depending on the DBMS and cast syntax.
 
-Có thể cần một trong các hướng:
+You may need one of these approaches:
 
-- Gắn giá trị bằng `setObject(...)` với kiểu Java hoặc SQL type mà driver tài liệu hóa.
-- Dùng SQL cast được kiểm soát, ví dụ `CAST(? AS <kiểu JSON hợp lệ của DBMS>)`, với **tên kiểu cố định, không lấy từ đầu vào người dùng**.
-- Dùng một lớp adapter riêng cho từng DBMS hoặc khai báo khả năng hỗ trợ của driver.
-- Lưu JSON dưới kiểu chuỗi khi thiết kế hệ thống cho phép, chấp nhận các khác biệt về ràng buộc và truy vấn.
+- Bind values via `setObject(...)` using the Java type or SQL type documented by the driver.
+- Use a controlled SQL cast, such as `CAST(? AS <valid DBMS JSON type>)`, with a **hardcoded type name never sourced from user input**.
+- Use a per-DBMS adapter class or explicitly declare driver capabilities.
+- Store JSON in a string column when system design permits, accepting differences in constraints and querying.
 
-Chỉ chuyển JSON thành chuỗi là **chưa đủ** để bảo đảm DBMS chấp nhận nội dung hoặc sử dụng đúng indexing/operator của JSON typed. Cũng cần kiểm tra validation, Unicode, số, thời gian và giá trị `null` trong JSON so với SQL `NULL`.
+Simply serializing JSON to a string is **not enough** to ensure the DBMS accepts the payload or uses typed JSON indexes and operators properly. Also test validation, Unicode, numbers, dates/times, and JSON `null` versus SQL `NULL`.
 
-### 7.2. UUID, enum, range và spatial
+### 7.2. UUID, Enum, Range, and Spatial
 
-Các kiểu đặc thù khác có thể được trả qua `getObject()` dưới dạng `java.util.UUID`, `String`, `byte[]`, wrapper vendor hoặc dữ liệu hình học chuyên dụng. JDBC không bảo đảm mọi kiểu extension được ánh xạ thành cùng một lớp Java ở mọi driver.
+Other specialized types may be returned by `getObject()` as `java.util.UUID`, `String`, `byte[]`, vendor wrappers, or dedicated geometry objects. JDBC does not guarantee that every extension type maps to the same Java class across all drivers.
 
-Một chiến lược là **cô lập lớp chuyển đổi** tại tầng persistence:
+One strategy is **isolating the converter** in the persistence layer:
 
 ```java
 Object raw = rs.getObject("external_id");
 
 if (raw == null) {
-    // SQL NULL theo contract.
+    // SQL NULL per contract.
 } else if (raw instanceof java.util.UUID id) {
-    // Sử dụng UUID do driver trả về.
+    // Use UUID returned by the driver.
 } else if (raw instanceof String text) {
     java.util.UUID id = java.util.UUID.fromString(text);
-    // Chỉ chuyển đổi khi định dạng được xác nhận.
+    // Convert only after format validation.
 } else {
     throw new java.sql.SQLException(
-        "Kiểu external_id chưa được adapter hỗ trợ: "
+        "external_id type is not supported by adapter: "
         + raw.getClass().getName()
     );
 }
 ```
 
-Đoạn trên chỉ minh họa nhánh phân loại; trong mã thực, hàm adapter phải **trả kết quả** cho caller và xử lý định dạng sai theo contract. Không dùng `toString()` của bất kỳ wrapper nào để âm thầm thay thế biểu diễn chuẩn của UUID/range/spatial.
+This snippet illustrates only the type-dispatch branches; in real code, the adapter method must **return the result** to the caller and handle malformed formats per contract. Never call `toString()` on arbitrary wrappers to silently substitute for canonical UUID/range/spatial formats.
 
-### 7.3. SQLXML là một trường hợp có interface riêng
+### 7.3. SQLXML Is a Case with a Dedicated Interface
 
-JDBC có `SQLXML`, nhưng DBMS/driver phải hỗ trợ nó. Nếu được hỗ trợ, đọc qua `ResultSet.getSQLXML(...)` và giải phóng bằng `SQLXML.free()`:
+JDBC includes `SQLXML`, provided the DBMS/driver supports it. When supported, read via `ResultSet.getSQLXML(...)` and release with `SQLXML.free()`:
 
 ```java
 java.sql.SQLXML xml = rs.getSQLXML("xml_payload");
 if (xml != null) {
     try {
-        // getCharacterStream() nếu driver hỗ trợ.
+        // getCharacterStream() if supported by the driver.
         try (java.io.Reader reader = xml.getCharacterStream()) {
-            // Đọc/parse nội dung khi ResultSet/Connection còn hợp lệ.
+            // Read/parse content while ResultSet/Connection remain valid.
         }
     } finally {
         xml.free();
@@ -482,101 +482,101 @@ if (xml != null) {
 }
 ```
 
-Nếu parse XML thành đối tượng Java, cần cấu hình parser an toàn để tránh các rủi ro như XXE, giới hạn độ lớn và độ sâu. `SQLXML.getString()` dễ dùng hơn cho nội dung nhỏ nhưng có thể materialize toàn bộ XML trên heap.
+When parsing XML into Java objects, configure parsers securely to prevent risks like XXE and enforce size and depth limits. `SQLXML.getString()` is simpler for small payloads but materializes the entire XML on the heap.
 
-### 7.4. SQL NULL và setNull cho kiểu phức tạp
+### 7.4. SQL NULL and setNull for Complex Types
 
-Không có giá trị nào cũng có thể gắn bằng `ps.setObject(index, null)` một cách di động. Có những trường hợp nên xác định mã type và tên SQL type:
+Not every null value can be bound portably with `ps.setObject(index, null)`. In many cases, specify the type code and SQL type name:
 
 ```java
-// Ví dụ, chỉ áp dụng khi driver/DBMS đã được xác minh.
+// Example; apply only when verified on the active driver/DBMS.
 ps.setNull(2, java.sql.Types.ARRAY);
 
-// Đối với UDT cụ thể, một số driver cần tên SQL type.
+// For specific UDTs, some drivers require the SQL type name.
 ps.setNull(3, java.sql.Types.STRUCT, "ADDRESS_TYPE");
 ```
 
-`PreparedStatement.setNull(int, int, String)` và các overload của `setObject(...)` mang thông tin về kiểu, nhưng việc driver chấp nhận mã JDBC và tên SQL type nào vẫn phải được kiểm thử. Không lấy tên type/identifier từ request rồi nối trực tiếp vào câu SQL.
+`PreparedStatement.setNull(int, int, String)` and `setObject(...)` overloads carry type metadata, yet which JDBC codes and SQL type names a driver accepts must be tested. Never take type/identifier names from requests and concatenate them into SQL statements.
 
-## 8. Phân biệt không hỗ trợ API với lỗi dữ liệu hoặc lỗi quyền
+## 8. Distinguishing Unsupported APIs from Data or Permission Errors
 
-Khi thử một kiểu nâng cao, lỗi có thể xuất hiện vì nhiều nguyên nhân:
+When testing an advanced type, errors can stem from several causes:
 
-| Tín hiệu | Diễn giải cần xem xét | Cách xử lý |
+| Signal | Interpretation to Consider | How to Handle |
 | --- | --- | --- |
-| `SQLFeatureNotSupportedException` | Driver không hỗ trợ phương thức/tính năng đang gọi | Chọn API khác hoặc fallback |
-| `SQLException` với SQLState thuộc lớp `0A` (nếu có) | Có thể là feature not supported | Đối chiếu tài liệu driver và lỗi vendor |
-| Lỗi cú pháp SQL | Kiểu/cast/cú pháp không hợp DBMS | Sửa SQL hoặc thay mô hình, không quy ngay thành lỗi driver |
-| Lỗi không tìm thấy type | Tên type, schema, quyền hoặc extension chưa phù hợp | Kiểm tra type name và namespace |
-| Lỗi chuyển đổi kiểu | Java object hoặc SQL value không tương thích | Kiểm tra kiểu phần tử, thuộc tính, `NULL` |
-| Lỗi quyền | Người dùng database không có quyền type/bảng | Kiểm tra quyền và vai trò, tránh tăng quyền vô điều kiện |
-| Lỗi tài nguyên/giới hạn | Mảng quá lớn, LOB đệm quá nhiều hoặc giới hạn thông điệp | Giảm kích thước/chọn mô hình khác |
-| `getObject()` trả lớp riêng vendor | Driver dùng representation đặc thù | Adapter có kiểm thử và dependency rõ |
+| `SQLFeatureNotSupportedException` | Driver does not support the called method or feature | Select another API or fallback |
+| `SQLException` with class `0A` SQLState (if present) | Likely feature not supported | Check driver docs and vendor error codes |
+| SQL syntax error | Type/cast/syntax invalid for the DBMS | Fix SQL or adjust model; do not blame driver prematurely |
+| Type-not-found error | Wrong type name, schema, privilege, or missing extension | Check type name and namespace |
+| Type conversion error | Incompatible Java object or SQL value | Check element types, attributes, and `NULL` |
+| Permission error | Database user lacks privileges on the type/table | Review grants and roles; avoid over-granting |
+| Resource/limit error | Array too large, excessive LOB buffering, or message limits | Reduce payload size or pick another model |
+| `getObject()` returns vendor-specific class | Driver uses a proprietary representation | Tested adapter with explicit dependency |
 
-Không nên viết:
+Do not write:
 
 ```java
 try {
-    // Gọi thao tác với SQL ARRAY/STRUCT.
+    // Execute operation with SQL ARRAY/STRUCT.
 } catch (SQLException ignored) {
-    // Sai: coi tất cả lỗi là "không hỗ trợ" và nuốt lỗi.
+    // Wrong: treats every error as "unsupported" and swallows exceptions.
 }
 ```
 
-Một lỗi `SQLException` có thể là vi phạm ràng buộc, lỗi kết nối hoặc transaction đã thất bại, không phải giới hạn tính năng. Với thao tác **ghi**, không tự thử lại ngay bằng một kiểu lưu trữ khác khi trạng thái commit chưa xác định; cần giữ transaction nhất quán và biết dữ liệu có thể đã được ghi hay chưa.
+A `SQLException` may reflect a constraint violation, dropped connection, or failed transaction rather than a feature limitation. For **write** operations, never immediately retry with another storage model when commit state is uncertain; keep transactions consistent and know whether data may already have been persisted.
 
-## 9. Quy trình kiểm tra năng lực bằng phép thử round-trip
+## 9. Verifying Capabilities via Round-Trip Testing
 
-Metadata là bước **khám phá**. Trước khi quyết định dùng kiểu phức tạp trong production, nên chạy phép thử tích hợp có kiểm soát trên DBMS/driver tương ứng.
+Metadata is the **discovery** step. Before adopting complex types in production, run controlled integration tests on the target DBMS/driver.
 
-### 9.1. Trình tự kiểm tra đề xuất
+### 9.1. Recommended Verification Sequence
 
-1. **Định nghĩa nhu cầu nghiệp vụ:** mảng, cấu trúc lồng, JSON, UUID hay XML thực sự giải quyết bài toán nào? Có cần truy vấn thuộc tính bên trong không?
-2. **Ghi nhận phiên bản:** DBMS, driver JDBC, Java runtime, loại schema/type và cấu hình quan trọng.
-3. **Khảo sát metadata:** `getTypeInfo()`, `getColumns()`, `getUDTs()`, `ResultSetMetaData` theo khả năng hỗ trợ.
-4. **Chuẩn bị dữ liệu test:** một schema cách ly, có hàng hợp lệ, `NULL`, rỗng, giá trị Unicode và giá trị lớn.
-5. **Kiểm thử đọc:** `getArray()`/`getObject()`/`getSQLXML()` trả object nào, nội dung/kiểu nested có đầy đủ không?
-6. **Kiểm thử ghi:** `createArrayOf()`/`createStruct()`/`setObject()` hoặc API riêng; đọc lại trên connection độc lập và so sánh giá trị.
-7. **Kiểm thử lỗi:** kiểu phần tử sai, tên UDT sai, thiếu quyền, kích thước vượt giới hạn, `NULL` và đối tượng đã được `free()`.
-8. **Kiểm thử transaction và pool:** rollback việc ghi, commit thành công, cleanup đối tượng JDBC và reset trạng thái connection.
-9. **Tạo danh sách hỗ trợ có chứng cứ:** công bố type/API có thể dùng và fallback theo phiên bản driver/DBMS.
+1. **Define the business need:** what problem do arrays, nested structures, JSON, UUID, or XML actually solve? Do you need to query internal attributes?
+2. **Record versions:** DBMS, JDBC driver, Java runtime, schema/type definitions, and key configuration flags.
+3. **Inspect metadata:** `getTypeInfo()`, `getColumns()`, `getUDTs()`, `ResultSetMetaData` where supported.
+4. **Prepare test data:** an isolated schema containing valid rows, `NULL`, empty values, Unicode values, and large payloads.
+5. **Test reading:** inspect what `getArray()`/`getObject()`/`getSQLXML()` return and whether nested content/types are complete.
+6. **Test writing:** `createArrayOf()`/`createStruct()`/`setObject()` or proprietary APIs; read back on an independent connection and compare values.
+7. **Test failures:** wrong element types, wrong UDT names, missing privileges, size limits exceeded, `NULL`, and post-`free()` usage.
+8. **Test transactions and pools:** verify rollback of writes, successful commit, JDBC object cleanup, and connection state reset.
+9. **Publish an evidence-backed support matrix:** document supported types/APIs and fallbacks per driver/DBMS version.
 
 ```mermaid
 flowchart TD
-    A["Khảo sát metadata"] --> B["Test schema riêng"]
-    B --> C["Ghi bằng JDBC API dự kiến"]
-    C --> D["Đọc lại bằng kết nối mới"]
-    D --> E{"Giữ đúng kiểu, NULL và cấu trúc lồng?"}
-    E -->|"Không"| F["Phân loại lỗi; điều chỉnh adapter/fallback"]
-    E -->|"Có"| G["Kiểm tra giới hạn kích thước và transaction"]
-    G --> H["Ghi ma trận tương thích đã xác minh"]
+    A["Inspect metadata"] --> B["Isolated test schema"]
+    B --> C["Write with intended JDBC API"]
+    C --> D["Read back on a fresh connection"]
+    D --> E{"Preserves types, NULL, and nesting?"}
+    E -->|"No"| F["Classify error; adjust adapter/fallback"]
+    E -->|"Yes"| G["Test size limits and transactions"]
+    G --> H["Record verified compatibility matrix"]
 ```
 
-**Không thử bằng DDL nguy hiểm trên database sản xuất.** Nếu cần tạo SQL UDT, array column hoặc extension để kiểm thử, dùng database/schema riêng đã có quyền và cơ chế dọn dẹp. Với ứng dụng đang chạy, thay đổi schema phải đi qua quy trình migration phù hợp.
+**Never experiment with risky DDL on a production database.** When testing SQL UDTs, array columns, or extensions, use an isolated database/schema with proper permissions and cleanup. On live applications, schema changes must go through proper migration pipelines.
 
-### 9.2. Ma trận tối thiểu
+### 9.2. Minimum Verification Matrix
 
-| Trường hợp | Đọc | Ghi | Round-trip | Cần ghi nhận |
+| Case | Read | Write | Round-Trip | What to Record |
 | --- | --- | --- | --- | --- |
-| SQL ARRAY chuỗi ngắn | `getArray()` | `createArrayOf()` / `setArray()` | So sánh thứ tự/phần tử | Tên kiểu phần tử |
-| Array rỗng | Kiểm tra chiều dài 0 | Tạo mảng rỗng | Không biến thành SQL `NULL` | Hành vi driver |
-| Array chứa `NULL` | Giữ vị trí null | Gắn mảng có null | Không mất phần tử | Ràng buộc DBMS |
-| SQL STRUCT đơn giản | `getObject()`/`Struct` | `createStruct()`/`setObject()` | So sánh thuộc tính | Tên SQL UDT, thứ tự |
-| Array của STRUCT | Đọc lồng | Ghi lồng | So sánh nhiều tầng | Giới hạn depth/type |
-| JSON/JSONB | Kiểu Java thật | Bind/cast đã xác minh | So sánh ngữ nghĩa JSON | Khác biệt SQL NULL/JSON null |
-| UUID | Class thực tế | Adapter/driver bind | Giữ nguyên giá trị | Vendor class/encoding |
-| XML | `SQLXML`/Reader | `setSQLXML()` | Unicode, parse an toàn | `free()` và kích thước |
-| Giá trị rất lớn | Streaming/bộ nhớ | Message limits | Đúng toàn bộ dữ liệu | Heap/GC/timeouts |
+| Short string SQL ARRAY | `getArray()` | `createArrayOf()` / `setArray()` | Compare order and elements | Element type name |
+| Empty array | Verify length 0 | Construct empty array | Must not turn into SQL `NULL` | Driver behavior |
+| Array containing `NULL` | Preserves null slot | Bind array with null | No missing elements | DBMS constraints |
+| Simple SQL STRUCT | `getObject()`/`Struct` | `createStruct()`/`setObject()` | Compare attributes | SQL UDT name, order |
+| Array of STRUCT | Nested read | Nested write | Compare multiple levels | Depth/type limits |
+| JSON/JSONB | Actual Java type | Verified bind/cast | Compare JSON semantics | SQL NULL vs. JSON null |
+| UUID | Actual class | Adapter/driver bind | Exact value preserved | Vendor class/encoding |
+| XML | `SQLXML`/Reader | `setSQLXML()` | Unicode, secure parsing | `free()` and size bounds |
+| Very large values | Streaming/memory | Message limits | Complete data intact | Heap/GC/timeouts |
 
-Cùng một ô “Có” trong bảng chỉ có ý nghĩa khi ghi kèm **phiên bản và phương thức thực tế đã dùng**. Ví dụ, `getObject()` đọc được JSON không có nghĩa `setObject()` với `String` sẽ ghi lại được JSON.
+A "Yes" cell in the matrix is meaningful only alongside **exact versions and methods used**. For instance, `getObject()` reading JSON does not prove `setObject()` with a `String` will write JSON back.
 
-## 10. Thiết kế fallback khi kiểu đặc thù không đáp ứng
+## 10. Designing Fallbacks When Special Types Fall Short
 
-Khi một kiểu SQL lồng không được hỗ trợ đầy đủ, không nhất thiết phải ép mọi môi trường dùng chung một lời gọi JDBC.
+When a nested SQL type lacks full support, you do not have to force every environment onto a single JDBC call.
 
-### Phương án A — Chuẩn hóa thành các bảng quan hệ
+### Option A — Normalize into Relational Tables
 
-Ví dụ thay SQL array `tags` bằng bảng con:
+For example, replace a SQL array `tags` with a child table:
 
 ```sql
 CREATE TABLE profile_tags_relational (
@@ -587,72 +587,72 @@ CREATE TABLE profile_tags_relational (
 );
 ```
 
-Khi đọc, dùng SQL chuẩn với `PreparedStatement`, `ResultSet` và gom các hàng theo khóa cha. Mô hình này không phụ thuộc khả năng JDBC `createArrayOf()`, đồng thời cho phép index/ràng buộc trên từng hàng con; đổi lại cần JOIN hoặc truy vấn bổ sung.
+When reading, use standard SQL with `PreparedStatement` and `ResultSet`, grouping rows by parent key. This avoids `Connection.createArrayOf()` compatibility issues and enables indexing/constraints on child rows, at the cost of a JOIN or extra query.
 
-### Phương án B — Cột JSON với adapter riêng
+### Option B — JSON Column with a Dedicated Adapter
 
-Phù hợp khi schema có JSON và cần giữ cấu trúc linh hoạt. Khi đó, tách các khác biệt DBMS/driver vào một adapter chuyên trách và kiểm thử:
+Suitable when the schema already uses JSON and needs flexible structure. Isolate DBMS/driver differences into a dedicated adapter and test:
 
-- Cách serialize/deserialize, kiểm tra dữ liệu hợp lệ.
-- SQL NULL khác với JSON `null`.
-- Bind parameter phù hợp kiểu cột, cast và extension.
-- Truy vấn/index theo key nếu nghiệp vụ cần.
+- Serialization/deserialization and input validation.
+- SQL NULL vs. JSON `null`.
+- Parameter binding matching column types, casts, and extensions.
+- Key-based querying/indexing if required by business logic.
 
-Đừng gọi JSON là “hoàn toàn portable” chỉ vì Java có thư viện JSON; **SQL JSON operators, casting và driver mapping vẫn khác nhau**.
+Never call JSON "completely portable" merely because Java has JSON libraries; **SQL JSON operators, casting, and driver mappings still differ**.
 
-### Phương án C — Đối tượng nghiệp vụ phẳng ở tầng persistence
+### Option C — Flattened Business Fields in the Persistence Layer
 
-Chuyển SQL `STRUCT` thành nhiều cột bình thường như `street`, `city`, `postal_code`, rồi tạo Java record/DTO trong code. Phương án này dễ hỗ trợ JDBC cơ bản nhưng có thể mất ngữ nghĩa UDT ở cấp database; cân nhắc ràng buộc, migration và query plan.
+Expand a SQL `STRUCT` into ordinary columns such as `street`, `city`, and `postal_code`, then assemble a Java record/DTO in code. This uses basic JDBC cleanly while forfeiting database-level UDT semantics; evaluate constraints, migrations, and query plans.
 
-### Phương án D — Driver-specific adapter
+### Option D — Driver-Specific Adapter
 
-Nếu type đặc thù là yêu cầu không thể thay thế (spatial, range, enum, custom UDT), đặt phụ thuộc vendor vào một lớp nhỏ có giao diện Java chung. Ví dụ, cùng nghiệp vụ `saveValue(...)`, mỗi adapter đảm nhận bind/cast/getObject thích hợp. Những nơi còn lại của ứng dụng không trực tiếp phụ thuộc class vendor.
+If a specialized type is irreplaceable (spatial, range, enum, custom UDT), isolate vendor dependencies in a small class behind a shared Java interface. For example, behind a single `saveValue(...)` contract, each adapter handles appropriate bind/cast/getObject details while the rest of the application stays free of vendor classes.
 
-**Lựa chọn dựa trên yêu cầu nghiệp vụ và chi phí**, không phải mặc định rằng kiểu phức tạp là tốt hơn hay kém hơn bảng quan hệ chuẩn hóa.
+**Base the choice on business requirements and total cost**, rather than assuming complex types are inherently better or worse than normalized relational tables.
 
-## 11. Những sai lầm dễ mắc
+## 11. Common Mistakes
 
-| Giả định sai | Hậu quả | Cách sửa |
+| False Assumption | Consequence | Fix |
 | --- | --- | --- |
-| “Database có SQL ARRAY, vậy `createArrayOf()` chắc chắn hoạt động.” | Lỗi runtime hoặc driver không hỗ trợ | Kiểm thử chính phương thức trên driver thật |
-| “`getTypeInfo()` liệt kê kiểu là đã hỗ trợ đọc/ghi đầy đủ.” | Metadata không phản ánh mọi đường thực thi | Test round-trip, nested, null |
-| “`Types.OTHER` nghĩa là không đọc được.” | Bỏ qua tính năng driver cung cấp | Kiểm tra `TYPE_NAME`, `getObject()` và docs |
-| “JSON array chính là `java.sql.Array`.” | Ép kiểu sai | Phân biệt JSON với SQL ARRAY |
-| “`getObject()` luôn trả cùng Java class trên mọi driver.” | `ClassCastException` | Adapter/kiểm tra kiểu thực tế |
-| “Mảng rỗng, SQL NULL và không có hàng là một.” | Mất trạng thái nghiệp vụ | Mô hình hóa sự khác biệt rõ ràng |
-| “Mọi `Struct.getAttributes()` đều là chuỗi.” | Sai kiểu và mất giá trị lồng | Dựa vào schema/metadata và kiểm thử |
-| “Dùng `getArray().getArray()` luôn tiết kiệm heap.” | Materialize dữ liệu lớn | Kiểm tra kích thước, getResultSet, streaming thực |
-| “Có lỗi `SQLException` nghĩa là tính năng không được hỗ trợ.” | Nuốt lỗi dữ liệu/quyền/transaction | Phân loại exception, SQLState, vendor code |
-| “Có thể truyền tên SQL type từ request vào SQL cast.” | Rủi ro SQL injection qua identifier | Danh sách type cố định/whitelist |
-| “Không cần `free()` vì GC sẽ dọn.” | Giữ tài nguyên JDBC/driver | Giải phóng `Array`/`SQLXML` đúng vòng đời |
-| “Đã chạy ở dev nên production cùng hành vi.” | Sai phiên bản/cấu hình/driver | Ghi ma trận và chạy integration test |
+| "The DB has SQL ARRAY, so `createArrayOf()` definitely works." | Runtime failure or unsupported driver error | Test the exact method on the real driver |
+| "`getTypeInfo()` lists the type, so full read/write works." | Metadata does not reflect every execution path | Test round-trip, nested values, and nulls |
+| "`Types.OTHER` means unreadable." | Overlooks supported driver features | Check `TYPE_NAME`, `getObject()`, and docs |
+| "A JSON array is a `java.sql.Array`." | Casting errors | Distinguish JSON from SQL ARRAY |
+| "`getObject()` returns the same Java class on every driver." | `ClassCastException` | Use adapters and check actual types |
+| "Empty array, SQL NULL, and missing row are the same." | Loss of business state | Model the differences explicitly |
+| "All `Struct.getAttributes()` elements are strings." | Type mismatches and lost nested values | Rely on schema/metadata and test |
+| "Using `getArray().getArray()` is always heap-efficient." | Materializes large arrays in RAM | Evaluate size, `getResultSet()`, and real streaming |
+| "Any `SQLException` means feature unsupported." | Swallows data/permission/transaction errors | Classify exceptions, SQLState, and vendor codes |
+| "SQL type names from requests can go straight into SQL casts." | SQL injection risk via identifiers | Use fixed type lists or allowlists |
+| "No need for `free()` because GC handles it." | Retains JDBC/driver resources | Release `Array`/`SQLXML` per lifecycle |
+| "It ran in dev, so production behaves identically." | Version/config/driver mismatches | Maintain a matrix and run integration tests |
 
-## 12. Bài luyện tập
+## 12. Practice Exercises
 
-**Bài 1 — Metadata hay proof?** `DatabaseMetaData.getTypeInfo()` trả một hàng `Types.ARRAY`. Kết luận nào hợp lệ về `Connection.createArrayOf()`?
+**Exercise 1 — Metadata or proof?** `DatabaseMetaData.getTypeInfo()` returns a `Types.ARRAY` row. What valid conclusion can you draw about `Connection.createArrayOf()`?
 
-*Đáp án:* Chỉ biết database/driver công bố một kiểu array; chưa thể kết luận `createArrayOf()` hỗ trợ tên kiểu phần tử, giá trị và cấu hình bạn cần. Phải thử thực tế.
+*Answer:* Only that the database/driver advertises an array type; you cannot conclude `createArrayOf()` supports the element type, values, and settings you need. You must test it directly.
 
-**Bài 2 — SQL NULL.** Trong bảng `profile_tags`, một hàng có `tags IS NULL` và hàng khác có mảng rỗng. Vì sao `List.of()` trả về cho cả hai có thể chưa phù hợp?
+**Exercise 2 — SQL NULL.** In `profile_tags`, one row has `tags IS NULL` and another has an empty array. Why might returning `List.of()` for both be inadequate?
 
-*Đáp án:* Hai trạng thái có thể mang ý nghĩa nghiệp vụ khác nhau. API cần tách “không có giá trị” khỏi “mảng hiện hữu nhưng rỗng” khi yêu cầu.
+*Answer:* Both states can carry different business meanings. The API must separate "no value present" from "array exists but is empty" when required.
 
-**Bài 3 — UDT lồng.** Driver trả `Struct` cho địa chỉ, trong đó một thuộc tính là `Array`. Khi đọc xong, cần lưu ý gì?
+**Exercise 3 — Nested UDT.** The driver returns a `Struct` for an address where one attribute is an `Array`. After reading it, what must you remember?
 
-*Đáp án:* Giải mã theo schema, không ép toàn bộ về chuỗi; giải phóng các đối tượng `Array` đã nhận qua `free()` khi không còn dùng và khi connection còn hợp lệ.
+*Answer:* Decode per schema without forcing everything to strings; release any obtained `Array` objects via `free()` once finished while the connection remains valid.
 
-**Bài 4 — JSON riêng.** Ứng dụng cũ đọc JSON từ database thành `String`. Có thể tự khẳng định `PreparedStatement.setString()` sẽ ghi được vào cột JSON typed trên mọi DBMS không?
+**Exercise 4 — Proprietary JSON.** A legacy app reads JSON from the database as `String`. Can you assume `PreparedStatement.setString()` will write to a typed JSON column on every DBMS?
 
-*Đáp án:* Không. Có thể cần cast/adapter riêng và kiểm thử cú pháp, loại tham số cùng DBMS/driver.
+*Answer:* No. A SQL cast or dedicated adapter may be required, along with testing syntax, parameter types, and the specific DBMS/driver.
 
-**Bài 5 — Driver nâng cấp.** Cùng một schema, `getObject()` cho cột UUID thay đổi từ `String` sang `java.util.UUID` sau khi cập nhật driver. Làm gì để giảm rủi ro?
+**Exercise 5 — Driver upgrade.** With the same schema, `getObject()` for a UUID column changes from `String` to `java.util.UUID` after a driver update. How do you reduce risk?
 
-*Đáp án:* Dùng lớp adapter, kiểm tra kiểu trả về và kiểm thử round-trip theo tổ hợp driver/DBMS; không ép kiểu cứng từ đầu.
+*Answer:* Use an adapter layer, inspect returned runtime types, and run round-trip tests per driver/DBMS combination; never hard-cast upfront.
 
-**Bài 6 — Khi nào nên fallback?** Một DBMS hỗ trợ `ARRAY<STRUCT>` nhưng driver đang dùng không thể bind hoặc đọc ổn định kiểu lồng. Nêu hai phương án.
+**Exercise 6 — When to fall back?** A DBMS supports `ARRAY<STRUCT>`, yet the active driver cannot reliably bind or read the nested type. Name two alternatives.
 
-*Gợi ý:* Chuẩn hóa thành bảng con có khóa và thứ tự, hoặc dùng adapter riêng của driver nếu có hỗ trợ đáng tin cậy; có thể cân nhắc JSON typed khi đáp ứng yêu cầu nghiệp vụ và kiểm thử đầy đủ.
+*Suggestion:* Normalize into a keyed, ordered child table, or use a driver-specific adapter if reliably supported; typed JSON can also be considered when it meets business needs and is thoroughly tested.
 
-## Kết luận
+## Conclusion
 
-**Kiểm tra hỗ trợ kiểu SQL nâng cao trong JDBC là một quy trình, không phải một câu hỏi có/không.** Bắt đầu từ DBMS và schema, đọc `DatabaseMetaData` và `ResultSetMetaData`, rồi kiểm chứng **cả chiều đọc lẫn chiều ghi** bằng phép thử round-trip với dữ liệu `NULL`, rỗng, lồng nhau và kích thước thực tế. Các interface chuẩn như `Array`, `Struct` và `SQLXML` hữu ích nhưng không bảo đảm mọi driver triển khai đầy đủ. Khi khả năng hỗ trợ không đạt yêu cầu, chọn fallback quan hệ, JSON có adapter hoặc lớp tích hợp riêng cho driver, đồng thời bảo toàn transaction, quyền truy cập và vòng đời tài nguyên. Cách tiếp cận này giúp ứng dụng Java dùng kiểu dữ liệu mạnh khi có lợi, mà vẫn duy trì độ tin cậy và khả năng chuyển đổi môi trường.
+**Checking advanced SQL type support in JDBC is a process, not a yes/no question.** Start from the DBMS and schema, inspect `DatabaseMetaData` and `ResultSetMetaData`, and then verify **both reading and writing** with round-trip tests covering `NULL`, empty values, nesting, and realistic payload sizes. Standard interfaces such as `Array`, `Struct`, and `SQLXML` are useful, yet no guarantee every driver implements them completely. When support falls short, choose relational fallbacks, adapted JSON, or driver-specific integration layers while preserving transaction boundaries, access controls, and resource lifecycles. This approach lets Java applications leverage rich data types where beneficial while maintaining reliability and portability across environments.

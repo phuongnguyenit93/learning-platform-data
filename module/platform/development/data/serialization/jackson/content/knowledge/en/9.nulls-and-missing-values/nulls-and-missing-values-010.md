@@ -1,28 +1,28 @@
-# Giữ khác biệt giữa không cung cấp và yêu cầu xóa giá trị
+# Preserving the Difference Between Not Provided and Requesting Value Removal
 
-Khi một API nhận yêu cầu cập nhật dữ liệu, một thuộc tính có thể xuất hiện theo ba trạng thái khác nhau:
+When an API receives a data update request, a property can appear in three distinct states:
 
-1. **Không được gửi trong JSON:** client không đề cập thuộc tính đó; thông thường server giữ nguyên giá trị hiện tại.
-2. **Được gửi với giá trị `null`:** client gửi tường minh rằng thuộc tính không có giá trị; tùy hợp đồng, server có thể phải xóa hoặc đặt giá trị hiện tại thành `null`.
-3. **Được gửi với một giá trị cụ thể:** server thay giá trị hiện tại bằng giá trị mới.
+1. **Not sent in JSON:** the client did not mention that property; normally the server keeps the current value unchanged.
+2. **Sent with a `null` value:** the client explicitly sent that the property has no value; depending on the contract, the server may have to delete it or set the current value to `null`.
+3. **Sent with a concrete value:** the server replaces the current value with the new value.
 
-Ba trạng thái này rất quan trọng với API cập nhật từng phần (partial update), đặc biệt là `PATCH`. Nếu mô hình Java chỉ có một field thông thường, hai trường hợp “không gửi” và “gửi `null`” thường bị nhập làm một. Khi đó, server không thể biết client muốn giữ nguyên dữ liệu hay chủ động xóa dữ liệu.
+These three states are critical for partial update APIs, especially `PATCH`. If the Java model only has a regular field, the two cases "not sent" and "sent `null`" are often merged into one. When that happens, the server cannot tell whether the client wants to keep the existing data or actively delete it.
 
-Trong Jackson, cần thiết kế DTO và cách đọc JSON để bảo toàn sự khác biệt này. Có thể dùng setter theo dõi sự hiện diện, `JsonNode` để kiểm tra cấu trúc đầu vào, hoặc kiểu bao ba trạng thái như `JsonNullable<T>`. Với API cần mô tả thao tác cập nhật tường minh, cũng có thể dùng JSON Merge Patch hoặc JSON Patch theo đúng hợp đồng.
+In Jackson, DTOs and JSON reading must be designed to preserve this distinction. You can use setters that track presence, `JsonNode` to inspect the input structure, or a three-state wrapper type such as `JsonNullable<T>`. For APIs that need to describe explicit update operations, JSON Merge Patch or JSON Patch can also be used according to their contracts.
 
-## 1. Vì sao null và thiếu trường không giống nhau?
+## 1. Why Are Null and Missing Fields Not the Same?
 
-Giả sử hồ sơ người dùng hiện tại có:
+Suppose the current user profile has:
 
 ```json
 {
   "displayName": "Lan",
   "phoneNumber": "0900000000",
-  "bio": "Yêu thích Java"
+  "bio": "Loves Java"
 }
 ```
 
-Client muốn đổi tên hiển thị nhưng giữ nguyên số điện thoại và phần giới thiệu. Nó có thể gửi:
+The client wants to change the display name while keeping the phone number and bio unchanged. It can send:
 
 ```json
 {
@@ -30,9 +30,9 @@ Client muốn đổi tên hiển thị nhưng giữ nguyên số điện thoại
 }
 ```
 
-Trường `phoneNumber` và `bio` không xuất hiện. Với cập nhật từng phần, ý nghĩa thường là không thay đổi hai trường đó.
+The `phoneNumber` and `bio` fields do not appear. In a partial update, the meaning is usually to leave those two fields unchanged.
 
-Nếu client muốn xóa phần giới thiệu, nó có thể gửi:
+If the client wants to clear the bio, it can send:
 
 ```json
 {
@@ -40,7 +40,7 @@ Nếu client muốn xóa phần giới thiệu, nó có thể gửi:
 }
 ```
 
-Nếu client muốn thay số điện thoại:
+If the client wants to change the phone number:
 
 ```json
 {
@@ -48,20 +48,20 @@ Nếu client muốn thay số điện thoại:
 }
 ```
 
-Như vậy, server cần hiểu:
+Thus, the server needs to understand:
 
-| JSON | Ý nghĩa cập nhật thường gặp |
+| JSON | Common update meaning |
 |---|---|
-| Không có khóa `bio` | Giữ nguyên bio hiện tại |
-| `"bio": null` | Xóa bio hoặc đặt bio thành null |
-| `"bio": "Nội dung mới"` | Thay bio bằng nội dung mới |
-| `"bio": ""` | Đặt bio thành chuỗi rỗng, nếu hợp đồng cho phép |
+| Missing key `bio` | Keep current `bio` |
+| `"bio": null` | Clear `bio` or set `bio` to `null` |
+| `"bio": "New content"` | Replace `bio` with new content |
+| `"bio": ""` | Set `bio` to empty string, if the contract allows |
 
-Giá trị chuỗi rỗng `""` không đồng nghĩa với `null`. Nó là một giá trị chuỗi có độ dài bằng 0. Tương tự, array rỗng `[]`, object rỗng `{}`, số `0` và boolean `false` đều là các giá trị cụ thể, không phải trường bị thiếu.
+The empty string value `""` is not synonymous with `null`. It is a string value of length 0. Similarly, empty array `[]`, empty object `{}`, number `0`, and boolean `false` are all concrete values, not missing fields.
 
-## 2. Vì sao DTO thông thường làm mất thông tin?
+## 2. Why Do Ordinary DTOs Lose Information?
 
-Một request DTO đơn giản có thể được khai báo như sau:
+A simple request DTO can be declared as follows:
 
 ```java
 public class UpdateProfileRequest {
@@ -86,29 +86,29 @@ public class UpdateProfileRequest {
 }
 ```
 
-Nếu Jackson đọc JSON:
+If Jackson reads JSON:
 
 ```json
 {}
 ```
 
-thì setter không được gọi cho `bio`; field giữ giá trị mặc định `null`.
+then the setter is not called for `bio`; the field keeps its default value `null`.
 
-Nếu Jackson đọc:
+If Jackson reads:
 
 ```json
 {"bio": null}
 ```
 
-thì theo cách xử lý null thông thường, setter được gọi với tham số `null`; field cũng có giá trị `null`.
+then under normal null handling, the setter is called with argument `null`; the field also has the value `null`.
 
-Sau khi deserialize, cả hai trường hợp đều có thể cho kết quả:
+After deserialization, both cases can yield:
 
 ```java
 request.getBio() == null
 ```
 
-DTO không còn đủ thông tin để biết client đã bỏ qua khóa hay gửi khóa với giá trị null. Nếu code cập nhật dùng điều kiện:
+The DTO no longer holds enough information to tell whether the client omitted the key or sent the key with `null`. If the update code uses the condition:
 
 ```java
 if (request.getBio() != null) {
@@ -116,17 +116,17 @@ if (request.getBio() != null) {
 }
 ```
 
-thì chuỗi mới được cập nhật, nhưng client không thể yêu cầu xóa bio bằng `null`. Nếu thay bằng:
+then a new string is updated, but the client cannot request clearing `bio` with `null`. If replaced by:
 
 ```java
 profile.setBio(request.getBio());
 ```
 
-thì trường bị thiếu cũng có thể xóa bio ngoài ý muốn. Cả hai cách đều không thể biểu diễn đầy đủ ba trạng thái.
+then a missing field can also unintentionally erase `bio`. Neither approach can fully represent all three states.
 
-## 3. Cách 1: Theo dõi sự hiện diện bằng setter
+## 3. Approach 1: Tracking Presence via Setters
 
-Một cách đơn giản là thêm cờ cho biết thuộc tính có xuất hiện trong JSON hay không. Jackson chỉ gọi setter khi property được cung cấp; vì vậy setter có thể đánh dấu `provided = true` ngay cả khi giá trị nhận được là `null`.
+A simple approach is adding a flag indicating whether the property appeared in JSON. Jackson only calls the setter when the property is provided; therefore, the setter can mark `provided = true` even when the received value is `null`.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -151,20 +151,20 @@ public class UpdateProfileRequest {
 }
 ```
 
-Kết quả:
+Result:
 
-| JSON đầu vào | `isBioProvided()` | `getBio()` | Diễn giải |
+| Input JSON | `isBioProvided()` | `getBio()` | Interpretation |
 |---|---:|---|---|
-| `{}` | `false` | `null` | Không cập nhật |
-| `{"bio": null}` | `true` | `null` | Yêu cầu xóa hoặc đặt null |
-| `{"bio": "Java"}` | `true` | `"Java"` | Thay bằng giá trị mới |
-| `{"bio": ""}` | `true` | `""` | Thay bằng chuỗi rỗng |
+| `{}` | `false` | `null` | Do not update |
+| `{"bio": null}` | `true` | `null` | Request to clear or set `null` |
+| `{"bio": "Java"}` | `true` | `"Java"` | Replace with new value |
+| `{"bio": ""}` | `true` | `""` | Replace with empty string |
 
-Trong cách này, `bioProvided` mặc định là `false`. Nếu khóa `bio` không có trong JSON, Jackson không gọi setter nên cờ vẫn là `false`. Nếu khóa có mặt với `null`, setter được gọi và cờ thành `true`.
+In this approach, `bioProvided` defaults to `false`. If the `bio` key is absent from JSON, Jackson does not call the setter so the flag remains `false`. If the key is present with `null`, the setter is called and the flag becomes `true`.
 
-### 3.1. Áp dụng ba trạng thái vào logic cập nhật
+### 3.1. Applying the three states to update logic
 
-Application service có thể phân biệt ba trường hợp:
+The application service can distinguish the three cases:
 
 ```java
 public void updateProfile(
@@ -181,72 +181,72 @@ public void updateProfile(
 }
 ```
 
-Ở đây:
+Here:
 
-- Không gửi `bio`: không gọi `clearBio()` hoặc `changeBio()`.
-- Gửi `bio: null`: gọi `clearBio()`.
-- Gửi chuỗi: gọi `changeBio()` với giá trị mới.
+- `bio` not sent: neither `clearBio()` nor `changeBio()` is called.
+- `bio: null` sent: `clearBio()` is called.
+- String sent: `changeBio()` is called with the new value.
 
-`clearBio()` và `changeBio()` là hành vi của domain model. DTO chỉ giữ thông tin client đã gửi gì; service điều phối yêu cầu; domain model thực hiện thay đổi theo quy tắc của ứng dụng.
+`clearBio()` and `changeBio()` are domain model behaviors. The DTO only holds what the client sent; the service orchestrates the request; the domain model executes changes according to application rules.
 
-Nếu có nhiều thuộc tính cần cập nhật, mỗi thuộc tính có thể có một cờ tương ứng. Tuy nhiên, DTO có quá nhiều cờ sẽ dài và dễ quên. Khi số trường lớn, hãy cân nhắc một kiểu bao dùng chung hoặc thư viện chuyên hỗ trợ trạng thái undefined.
+If many properties need updating, each property can have a corresponding flag. However, a DTO with too many flags becomes verbose and error-prone. When the field count is large, consider a shared wrapper type or a library dedicated to supporting the `undefined` state.
 
-### 3.2. Những điều cần chú ý với setter tracking
+### 3.2. Things to watch out for with setter tracking
 
-- Dùng kiểu bao như `Integer`, `Boolean` cho dữ liệu có thể null; không dùng `int` hoặc `boolean` nếu cần phân biệt thiếu và giá trị mặc định.
-- Đảm bảo Jackson thực sự sử dụng setter được đánh dấu. Nếu field visibility, creator hoặc cấu hình access thay đổi, cần kiểm tra cách property được phát hiện.
-- Không cấu hình `Nulls.SKIP` cho property này nếu cần nhận biết null tường minh, vì setter có thể không được gọi khi giá trị JSON là null.
-- Nếu dùng constructor hoặc builder để tạo DTO, cần một cách theo dõi presence tương ứng; cờ trong setter chỉ hoạt động khi setter thực sự được gọi.
-- Không tái sử dụng cùng một request DTO cho nhiều lần deserialize nếu trạng thái presence không được khởi tạo lại.
+- Use wrapper types such as `Integer`, `Boolean` for nullable data; do not use `int` or `boolean` if you need to distinguish missing from default values.
+- Ensure Jackson actually uses the annotated setter. If field visibility, creators, or access configuration changes, verify how the property is discovered.
+- Do not configure `Nulls.SKIP` for this property if explicit `null` must be recognized, because the setter may not be called when the JSON value is `null`.
+- If using a constructor or builder to create the DTO, you need a corresponding way to track presence; a flag in a setter only works when the setter is actually invoked.
+- Do not reuse the same request DTO across multiple deserializations if presence state is not reset.
 
-## 4. Cách 2: Kiểm tra trực tiếp bằng JsonNode
+## 4. Approach 2: Inspecting Directly with JsonNode
 
-Nếu cấu trúc request động hoặc chỉ cần kiểm tra một số trường, có thể đọc JSON thành `JsonNode` rồi kiểm tra sự hiện diện của từng khóa.
+If the request structure is dynamic or only a few fields need checking, you can read the JSON into a `JsonNode` and check the presence of each key.
 
 ```java
 JsonNode root = mapper.readTree(json);
 
 if (!root.has("bio")) {
-    // Không cung cấp: giữ nguyên bio.
+    // Not provided: keep bio unchanged.
 } else {
     JsonNode bioNode = root.get("bio");
 
     if (bioNode.isNull()) {
-        // Có cung cấp null: xóa bio.
+        // Explicit null provided: clear bio.
     } else if (bioNode.isTextual()) {
-        // Có chuỗi: thay bio bằng bioNode.asText().
+        // String present: replace bio with bioNode.asText().
     } else {
         throw new IllegalArgumentException("bio must be a string or null");
     }
 }
 ```
 
-Hai phương thức `has` và `hasNonNull` có ý nghĩa khác nhau:
+The two methods `has` and `hasNonNull` have different meanings:
 
-| Phương thức | Khóa không tồn tại | Khóa tồn tại với JSON null | Khóa tồn tại với giá trị khác null |
+| Method | Key absent | Key present with JSON null | Key present with non-null value |
 |---|---|---|---|
 | `has("bio")` | `false` | `true` | `true` |
 | `hasNonNull("bio")` | `false` | `false` | `true` |
 
-Do đó, nếu cần phân biệt “không gửi” với “gửi null”, hãy dùng `has()` rồi kiểm tra `isNull()`. Nếu chỉ dùng `hasNonNull()`, hai trạng thái thiếu và null sẽ lại bị gộp thành một.
+Therefore, if you need to distinguish "not sent" from "sent `null`", use `has()` and then check `isNull()`. If you only use `hasNonNull()`, missing and `null` collapse into one again.
 
-`path("bio")` trả về `MissingNode` khi khóa không tồn tại, trong khi `get("bio")` trả về `null` Java khi không có khóa. Cả hai cách đều có thể dùng nếu kiểm tra đúng trạng thái, nhưng `has()` thường thể hiện ý định rõ ràng khi xử lý partial update.
+`path("bio")` returns `MissingNode` when the key does not exist, whereas `get("bio")` returns Java `null` when there is no key. Both can be used if the state is checked properly, though `has()` usually expresses intent clearly when handling partial updates.
 
-Tree Model phù hợp khi request có cấu trúc động, cần kiểm tra nhiều khóa có điều kiện hoặc cần giữ lại những phần JSON chưa biết trước. Nếu DTO đã có cấu trúc ổn định và chỉ cần phân biệt presence cho vài trường, setter tracking thường dễ tích hợp hơn.
+The Tree Model fits when requests have dynamic structures, require checking many conditional keys, or need to preserve unknown JSON fragments. If the DTO already has a stable structure and only needs to distinguish presence for a few fields, setter tracking is usually easier to integrate.
 
-## 5. Cách 3: Dùng JsonNullable để biểu diễn undefined, null và value
+## 5. Approach 3: Using JsonNullable to Represent undefined, null, and value
 
-Khi nhiều DTO cần biểu diễn trạng thái cập nhật ba giá trị, một kiểu bao như `JsonNullable<T>` có thể giúp code rõ ràng hơn. Kiểu này thường được dùng cùng thư viện `jackson-databind-nullable` của OpenAPI Tools.
+When many DTOs need to represent three-valued update states, a wrapper type such as `JsonNullable<T>` can make code clearer. This type is commonly used with OpenAPI Tools' `jackson-databind-nullable` library.
 
-Ba trạng thái chính:
+Three main states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `JsonNullable.undefined()` | Thuộc tính không được cung cấp |
-| `JsonNullable.of(null)` | Thuộc tính được cung cấp tường minh với null |
-| `JsonNullable.of(value)` | Thuộc tính được cung cấp với giá trị cụ thể |
+| `JsonNullable.undefined()` | Property not provided |
+| `JsonNullable.of(null)` | Property explicitly provided with `null` |
+| `JsonNullable.of(value)` | Property provided with a concrete value |
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 import org.openapitools.jackson.nullable.JsonNullable;
@@ -264,7 +264,7 @@ public class UpdateProfileRequest {
 }
 ```
 
-Để Jackson xử lý kiểu này, cần thêm dependency tương ứng và đăng ký `JsonNullableModule`:
+For Jackson to handle this type, add the corresponding dependency and register `JsonNullableModule`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -274,7 +274,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JsonNullableModule());
 ```
 
-Dependency Maven thường có dạng:
+The Maven dependency usually looks like:
 
 ```xml
 <dependency>
@@ -284,9 +284,9 @@ Dependency Maven thường có dạng:
 </dependency>
 ```
 
-Hãy quản lý version bằng dependency management phù hợp với dự án, thay vì sao chép một version tùy ý. Module cần tương thích với phiên bản Jackson đang sử dụng.
+Manage the version via your project's dependency management rather than copying an arbitrary version. The module must be compatible with the Jackson version in use.
 
-Khi cập nhật:
+When updating:
 
 ```java
 JsonNullable<String> bio = request.getBio();
@@ -301,28 +301,28 @@ if (bio != null && bio.isPresent()) {
 }
 ```
 
-`isPresent()` cho biết wrapper có giá trị được cung cấp hay không. `orElse(null)` có thể trả về null nếu trạng thái là `JsonNullable.of(null)`. Cần kiểm tra wrapper không phải null trong trường hợp DTO được tạo thủ công hoặc cấu hình deserialization không như mong đợi.
+`isPresent()` indicates whether the wrapper holds a provided value. `orElse(null)` can return `null` if the state is `JsonNullable.of(null)`. Check that the wrapper itself is non-null in case the DTO is constructed manually or deserialization configuration behaves unexpectedly.
 
-Với module được đăng ký đúng, property bị thiếu có thể giữ trạng thái `undefined`, JSON null trở thành trạng thái present với null, còn giá trị cụ thể trở thành present với value. Hãy viết test trên đúng phiên bản thư viện và cấu hình ứng dụng để xác nhận hành vi này.
+With the module properly registered, a missing property can remain `undefined`, JSON `null` becomes present with `null`, and a concrete value becomes present with the value. Write tests against your exact library version and application configuration to verify this behavior.
 
-## 6. Vì sao Optional thường không giải quyết đủ ba trạng thái?
+## 6. Why Optional Usually Does Not Solve All Three States
 
-`Optional<T>` hữu ích để biểu diễn một kết quả có thể có hoặc không có giá trị trong code Java, nhưng không tự động là mô hình ba trạng thái cho partial update.
+`Optional<T>` is useful for representing a result that may or may not have a value in Java code, but it is not automatically a three-state model for partial updates.
 
-Nếu một property `Optional<String>` được đọc từ JSON, cách xử lý còn phụ thuộc module Jackson và cấu hình. Trong nhiều cách ánh xạ thông thường, trường bị thiếu và trường có giá trị null đều có thể trở thành `Optional.empty()`. Khi đó, ứng dụng vẫn không biết client có chủ động yêu cầu xóa hay không.
+If an `Optional<String>` property is read from JSON, handling depends on Jackson modules and configuration. In many typical mappings, both a missing field and a `null`-valued field can become `Optional.empty()`. When that happens, the application still does not know whether the client actively requested deletion.
 
-Nếu hợp đồng cần ba trạng thái, hãy chọn một mô hình có trạng thái presence tường minh như:
+If the contract needs three states, choose a model with explicit presence state such as:
 
-- Cờ `provided` cùng giá trị trong DTO.
-- `JsonNode` và kiểm tra `has()`/`isNull()`.
-- `JsonNullable<T>` với module tương ứng.
-- Một kiểu `FieldUpdate<T>` do ứng dụng định nghĩa.
+- A `provided` flag alongside the value in the DTO.
+- `JsonNode` with `has()`/`isNull()` checks.
+- `JsonNullable<T>` with its corresponding module.
+- An application-defined `FieldUpdate<T>` type.
 
-Đừng chọn `Optional` chỉ vì tên gọi có vẻ thể hiện trường không bắt buộc. Cần kiểm thử chính xác cách Jackson ánh xạ trường thiếu và null trong phiên bản đang dùng.
+Do not pick `Optional` merely because the name sounds like an optional field. Test exactly how Jackson maps missing and `null` fields in the version you use.
 
-## 7. Phân biệt null với các quy tắc Nulls của Jackson
+## 7. Distinguishing Null from Jackson's Nulls Rules
 
-Jackson có `@JsonSetter` và `Nulls` để quy định cách xử lý giá trị null khi deserialize:
+Jackson has `@JsonSetter` and `Nulls` to specify how `null` values are handled during deserialization:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -334,44 +334,44 @@ public class SettingsRequest {
 }
 ```
 
-Một số lựa chọn:
+Some options:
 
-| Giá trị | Hành vi khi JSON có null |
+| Value | Behavior when JSON has null |
 |---|---|
-| `Nulls.SET` | Gán null cho property (hành vi thường gặp mặc định) |
-| `Nulls.SKIP` | Bỏ qua việc gán null; giữ giá trị hiện tại/default |
-| `Nulls.FAIL` | Báo lỗi khi gặp null |
-| `Nulls.AS_EMPTY` | Dùng giá trị rỗng do kiểu đích định nghĩa nếu hỗ trợ |
-| `Nulls.DEFAULT` | Dùng chính sách mặc định áp dụng cho property/context |
+| `Nulls.SET` | Assigns `null` to the property (common default behavior) |
+| `Nulls.SKIP` | Skips assigning `null`; keeps current/default value |
+| `Nulls.FAIL` | Reports an error when encountering `null` |
+| `Nulls.AS_EMPTY` | Uses the empty value defined by the target type if supported |
+| `Nulls.DEFAULT` | Uses the default policy applied to the property/context |
 
-Các lựa chọn này xử lý **giá trị null có mặt trong JSON**. Chúng không tự tạo thông tin cho biết một property bị thiếu. Ví dụ, `Nulls.SKIP` có thể hữu ích khi muốn null không ghi đè giá trị khởi tạo, nhưng nó cũng làm mất tín hiệu “client gửi null” nếu ứng dụng cần coi null là yêu cầu xóa.
+These options handle **null values present in JSON**. They do not synthesize information telling whether a property was missing. For example, `Nulls.SKIP` can be useful when you want `null` not to overwrite an initialized value, yet it also discards the "client sent `null`" signal if the application needs to treat `null` as a removal request.
 
-Đặc biệt với partial update, đừng bật `Nulls.SKIP` trên mọi trường rồi kỳ vọng vẫn phân biệt được ba trạng thái. Hãy xác định ý nghĩa của null trong hợp đồng trước khi chọn chính sách.
+Especially for partial updates, do not enable `Nulls.SKIP` on every field and expect to still distinguish three states. Determine the meaning of `null` in the contract before choosing a policy.
 
-`@JsonInclude` cũng không giải quyết vấn đề presence ở chiều đọc. `NON_NULL` hoặc `NON_EMPTY` chủ yếu quyết định thuộc tính nào được ghi ra JSON khi serialize; chúng không cho biết client đã gửi trường nào trong request.
+`@JsonInclude` also does not solve presence on the read side. `NON_NULL` or `NON_EMPTY` primarily decides which properties are written to JSON during serialization; they do not tell which fields the client sent in a request.
 
-## 8. JSON Merge Patch và ý nghĩa của null
+## 8. JSON Merge Patch and the Meaning of Null
 
-Một cách chuẩn hóa partial update ở tầng HTTP là JSON Merge Patch theo RFC 7396. Request dùng media type:
+One way to standardize partial updates at the HTTP layer is JSON Merge Patch per RFC 7396. Requests use the media type:
 
 ```text
 application/merge-patch+json
 ```
 
-Trong JSON Merge Patch:
+In JSON Merge Patch:
 
-- Thành viên không xuất hiện trong patch giữ nguyên giá trị tương ứng của tài liệu đích.
-- Thành viên có giá trị null yêu cầu loại bỏ thành viên đó khỏi tài liệu đích.
-- Object được merge đệ quy.
-- Array được thay thế như một giá trị hoàn chỉnh, không merge từng phần tử theo index.
-- Patch là object ở cấp cao nhất trong mô hình merge patch thông thường; một giá trị không phải object có thể thay thế toàn bộ tài liệu đích.
+- Members absent from the patch retain their corresponding values in the target document.
+- Members with a `null` value request removing that member from the target document.
+- Objects are merged recursively.
+- Arrays are replaced as a whole value, not merged element-by-element by index.
+- A patch is a top-level object in the typical merge patch model; a non-object value can replace the entire target document.
 
-Ví dụ tài liệu hiện tại:
+Example current document:
 
 ```json
 {
   "displayName": "Lan",
-  "bio": "Yêu thích Java",
+  "bio": "Loves Java",
   "address": {
     "city": "Ho Chi Minh City",
     "district": "District 3"
@@ -392,7 +392,7 @@ Patch:
 }
 ```
 
-Sau khi áp dụng merge patch:
+After applying the merge patch:
 
 ```json
 {
@@ -405,32 +405,32 @@ Sau khi áp dụng merge patch:
 }
 ```
 
-`displayName` được giữ nguyên vì patch không nhắc tới nó. `bio` bị loại khỏi tài liệu vì patch đặt null. `address.district` được cập nhật, còn `address.city` được giữ nguyên do merge đệ quy. `tags` bị thay thế toàn bộ bằng array mới.
+`displayName` is kept unchanged because the patch does not mention it. `bio` is removed from the document because the patch sets it to `null`. `address.district` is updated, while `address.city` is kept unchanged due to recursive merging. `tags` is replaced entirely by the new array.
 
-Lưu ý quan trọng: trong Merge Patch, null mang nghĩa xóa thành viên. Nếu API cần phân biệt “lưu giá trị JSON null” với “xóa thành viên”, Merge Patch không đủ để biểu diễn cả hai ý nghĩa một cách độc lập. Hãy chọn định dạng patch khác hoặc thiết kế command cập nhật riêng.
+Important note: in Merge Patch, `null` means deleting the member. If an API needs to distinguish "store JSON `null`" from "delete member", Merge Patch is not sufficient to express both meanings independently. Choose a different patch format or design dedicated update commands.
 
-Jackson cung cấp công cụ parse và thao tác JSON, nhưng không tự biến mọi request `application/merge-patch+json` thành cập nhật đúng nghiệp vụ. Ứng dụng phải áp dụng đúng thuật toán merge patch hoặc dùng thư viện chuyên biệt, rồi ánh xạ kết quả sang mô hình domain với chính sách rõ ràng.
+Jackson provides JSON parsing and manipulation tools, but does not automatically turn every `application/merge-patch+json` request into a business-correct update. The application must implement the merge patch algorithm properly or use a dedicated library, then map the result onto the domain model with clear policies.
 
-## 9. JSON Patch: mô tả thao tác cập nhật tường minh
+## 9. JSON Patch: Describing Explicit Update Operations
 
-JSON Patch theo RFC 6902 biểu diễn cập nhật dưới dạng một mảng thao tác. Media type là:
+JSON Patch per RFC 6902 represents updates as an array of operations. The media type is:
 
 ```text
 application/json-patch+json
 ```
 
-Các thao tác thường gặp:
+Common operations:
 
-| Operation | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `add` | Thêm giá trị tại path; với object có thể thêm hoặc thay thế thành viên |
-| `remove` | Xóa giá trị tại path |
-| `replace` | Thay giá trị tại path đã tồn tại |
-| `move` | Di chuyển giá trị từ path này sang path khác |
-| `copy` | Sao chép giá trị từ path này sang path khác |
-| `test` | Kiểm tra giá trị tại path có bằng giá trị mong đợi hay không |
+| `add` | Adds a value at a path; for objects, can add or replace a member |
+| `remove` | Removes the value at a path |
+| `replace` | Replaces the value at an existing path |
+| `move` | Moves a value from one path to another |
+| `copy` | Copies a value from one path to another |
+| `test` | Tests whether the value at a path equals an expected value |
 
-Ví dụ:
+Example:
 
 ```json
 [
@@ -440,39 +440,39 @@ Ví dụ:
 ]
 ```
 
-Mỗi thao tác chỉ rõ hành động. `remove` biểu diễn yêu cầu xóa rõ ràng, trong khi `replace` cung cấp giá trị mới. Cách này tránh việc phải suy luận hành động chỉ từ sự có mặt hay vắng mặt của field.
+Each operation explicitly specifies an action. `remove` expresses an explicit deletion request, whereas `replace` provides a new value. This avoids inferring actions solely from field presence or absence.
 
-Tuy nhiên, JSON Patch có thể tác động vào đường dẫn lồng nhau hoặc vị trí trong array. Server cần giới hạn các path và operation được phép. Không nên cho client tùy ý sửa các thuộc tính nội bộ như `role`, `balance`, `ownerId` hoặc trạng thái quản trị chỉ vì JSON Patch cho phép biểu diễn chúng.
+However, JSON Patch can target nested paths or array positions. The server must restrict allowed paths and operations. Do not let clients arbitrarily modify internal properties such as `role`, `balance`, `ownerId`, or administrative state merely because JSON Patch can express them.
 
-Khi áp dụng patch, nên:
+When applying a patch, you should:
 
-1. Xác thực người gọi có quyền cập nhật tài nguyên.
-2. Chỉ cho phép các path/operation nằm trong whitelist của API.
-3. Kiểm tra điều kiện `test` hoặc version/ETag nếu cần chống cập nhật cạnh tranh.
-4. Áp dụng patch trên bản biểu diễn phù hợp hoặc chuyển thành command có kiểu.
-5. Chạy validation và domain rules trước khi lưu.
-6. Ghi nhận kết quả theo transaction và xử lý lỗi patch một cách nguyên tử theo hợp đồng.
+1. Verify the caller has permission to update the resource.
+2. Allow only paths/operations on the API's whitelist.
+3. Check `test` conditions or version/ETag if concurrent update protection is needed.
+4. Apply the patch on an appropriate representation or translate into typed commands.
+5. Run validation and domain rules before saving.
+6. Persist results transactionally and handle patch failures atomically per the contract.
 
-## 10. Áp dụng ba trạng thái vào cập nhật database
+## 10. Applying Three States to Database Updates
 
-Giả sử một bảng `user_profile` có cột `bio`. API nhận `UpdateProfileRequest` với `bioProvided` và `bio`.
+Suppose a `user_profile` table has a `bio` column. The API receives `UpdateProfileRequest` with `bioProvided` and `bio`.
 
-Quy tắc cập nhật có thể được biểu diễn:
+Update rules can be expressed as:
 
 ```text
 bioProvided = false
-    -> không đưa cột bio vào lệnh UPDATE
+    -> do not include the bio column in the UPDATE statement
 
 bioProvided = true, bio = null
-    -> cập nhật cột bio = NULL
+    -> update column bio = NULL
 
-bioProvided = true, bio = "nội dung"
-    -> cập nhật cột bio = "nội dung"
+bioProvided = true, bio = "content"
+    -> update column bio = "content"
 ```
 
-Điều này khác với câu SQL luôn ghi `bio = :bio` khi `:bio` null, vì câu SQL đó có thể xóa dữ liệu ngay cả khi client không gửi trường `bio`.
+This differs from an SQL statement that always writes `bio = :bio` when `:bio` is `null`, because that SQL could erase data even when the client did not send the `bio` field.
 
-Ví dụ ở tầng ứng dụng:
+Example in the application layer:
 
 ```java
 if (request.isBioProvided()) {
@@ -480,7 +480,7 @@ if (request.isBioProvided()) {
 }
 ```
 
-Nếu `setBio(null)` được phép xóa, hai trạng thái được giữ đúng. Nếu cần domain method phân biệt rõ hơn:
+If `setBio(null)` is allowed to clear, the two states are preserved properly. If domain methods need a clearer distinction:
 
 ```java
 if (request.isBioProvided()) {
@@ -492,13 +492,13 @@ if (request.isBioProvided()) {
 }
 ```
 
-Khi dùng JPA, chỉ thay đổi entity nếu field được cung cấp. Khi dùng SQL động, chỉ thêm cột vào `SET` nếu cờ presence là true. Khi dùng câu lệnh cập nhật tĩnh, cần truyền một cờ bổ sung hoặc biểu thức điều kiện để phân biệt giữ nguyên với đặt null. Cách lưu trữ không được làm mất ý nghĩa ba trạng thái của request.
+When using JPA, mutate the entity only if the field was provided. When using dynamic SQL, add a column to `SET` only if the presence flag is `true`. When using static update statements, pass an extra flag or conditional expression to distinguish keeping unchanged from setting `NULL`. Storage logic must not lose the request's three-state meaning.
 
-## 11. Cập nhật collection và object lồng nhau
+## 11. Updating Collections and Nested Objects
 
-Các kiểu dữ liệu phức tạp cần quy định semantics rõ hơn.
+Complex data types require clearer semantics.
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -506,46 +506,46 @@ Ví dụ request:
 }
 ```
 
-Array rỗng thường có nghĩa là thay danh sách tags bằng danh sách rỗng. Nó khác với:
+An empty array usually means replacing the `tags` list with an empty list. It differs from:
 
 ```json
 {}
 ```
 
-Trong partial update, trường `tags` bị thiếu thường có nghĩa giữ nguyên danh sách hiện tại.
+In a partial update, an omitted `tags` field usually means keeping the current list.
 
-Và:
+And:
 
 ```json
 {"tags": null}
 ```
 
-có thể mang nghĩa xóa toàn bộ danh sách, đặt danh sách thành null hoặc không hợp lệ; API phải quy định rõ. Không nên tự suy ra ý nghĩa chỉ từ kiểu Java `List<T>`.
+may mean clearing the entire list, setting the list to `null`, or invalid input; the API must specify clearly. Do not infer meaning solely from the Java type `List<T>`.
 
-Object lồng nhau cũng có thể có hai chính sách phổ biến:
+Nested objects can also have two common policies:
 
-- **Thay thế toàn bộ object:** nếu gửi `address`, toàn bộ địa chỉ được thay bằng object mới.
-- **Cập nhật đệ quy:** chỉ những trường xuất hiện trong `address` mới thay đổi.
+- **Full object replacement:** if `address` is sent, the entire address is replaced with the new object.
+- **Recursive update:** only fields appearing inside `address` change.
 
-Hai chính sách này cho kết quả khác nhau. Nếu cần merge đệ quy, có thể áp dụng JSON Merge Patch. Nếu dùng DTO setter tracking, cần theo dõi presence ở cả object cha và các trường con, đồng thời xác định rõ khi `address: null` thì xóa toàn bộ địa chỉ hay giữ nguyên.
+These two policies produce different results. If recursive merging is needed, JSON Merge Patch can be applied. If using DTO setter tracking, track presence on both the parent object and child fields, and clearly specify whether `address: null` deletes the entire address or leaves it unchanged.
 
-## 12. Validation và bảo vệ dữ liệu
+## 12. Validation and Data Protection
 
-Phân biệt thiếu và null không có nghĩa là chấp nhận mọi giá trị. Sau khi xác định trạng thái cập nhật, ứng dụng vẫn cần kiểm tra:
+Distinguishing missing from `null` does not mean accepting any value. After determining the update state, the application must still verify:
 
-- Thuộc tính có được phép cập nhật bởi người gọi hay không.
-- Giá trị mới có đúng kiểu và nằm trong miền hợp lệ hay không.
-- Null có được phép theo nghiệp vụ hay không.
-- Chuỗi rỗng có hợp lệ hay phải từ chối.
-- Collection có số lượng phần tử tối đa hay không.
-- Object lồng nhau có hợp lệ và có thuộc tài nguyên đang cập nhật hay không.
-- Người gọi có quyền xóa hoặc thay đổi thuộc tính đó hay không.
+- Whether the caller is authorized to update that property.
+- Whether the new value has the right type and lies within the valid domain.
+- Whether `null` is allowed by business rules.
+- Whether an empty string is valid or must be rejected.
+- Whether a collection exceeds maximum element limits.
+- Whether a nested object is valid and belongs to the resource being updated.
+- Whether the caller has permission to clear or change that property.
 
-Không để Jackson quyết định quyền truy cập. Annotation như `@JsonProperty(access = WRITE_ONLY)` chỉ kiểm soát chiều ánh xạ JSON, không phải cơ chế phân quyền. Một client không có quyền sửa `role` vẫn phải bị từ chối ở tầng ứng dụng dù JSON parser có thể đọc trường đó.
+Do not let Jackson decide access permissions. Annotations such as `@JsonProperty(access = WRITE_ONLY)` only control JSON mapping direction, not authorization. A client without permission to modify `role` must still be rejected at the application layer even if the JSON parser can read that field.
 
-## 13. Kiểm thử các trạng thái của property
+## 13. Testing Property States
 
-Với setter tracking, nên kiểm thử ít nhất ba trường hợp:
+With setter tracking, test at least three cases:
 
 ```java
 class UpdateProfileRequestTest {
@@ -580,26 +580,26 @@ class UpdateProfileRequestTest {
 }
 ```
 
-Các test này giả định property được Jackson ánh xạ qua setter và chính sách null mặc định cho phép gọi setter với null. Nếu cấu hình `@JsonSetter(nulls = Nulls.SKIP)` hoặc cấu hình null khác, kết quả sẽ thay đổi. Hãy kiểm thử trên mapper thực tế mà ứng dụng sử dụng.
+These tests assume the property is mapped by Jackson via the setter and the default null policy allows calling the setter with `null`. If `@JsonSetter(nulls = Nulls.SKIP)` or another null configuration is set, the outcome will change. Test against the actual mapper used by the application.
 
-Với `JsonNode`, cần kiểm thử `has("bio")` cho trường hợp null tường minh và trường hợp thiếu. Với `JsonNullable`, kiểm thử riêng undefined, present-null và present-value sau khi đăng ký `JsonNullableModule`.
+With `JsonNode`, test `has("bio")` for both explicit `null` and missing cases. With `JsonNullable`, separately test `undefined`, present-`null`, and present-value after registering `JsonNullableModule`.
 
-## 14. Chọn cách biểu diễn phù hợp
+## 14. Choosing the Right Representation
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Suitable approach |
 |---|---|
-| Chỉ cần đổi tên khóa JSON so với field Java | `@JsonProperty` |
-| Chấp nhận tên cũ khi đọc nhưng chỉ phát tên mới | `@JsonProperty` kết hợp `@JsonAlias` |
-| Cập nhật một vài trường, chỉ có ít property cần phân biệt thiếu/null | Setter tracking bằng cờ presence |
-| Payload động, cần kiểm tra nhiều khóa có điều kiện | `JsonNode` và `has()`/`isNull()` |
-| Nhiều DTO cần biểu diễn undefined/null/value | `JsonNullable<T>` và module tương ứng |
-| API cần thao tác cập nhật rõ ràng theo đường dẫn | JSON Patch |
-| API muốn semantics merge object theo RFC 7396 | JSON Merge Patch |
+| Only need to rename a JSON key relative to a Java field | `@JsonProperty` |
+| Accept old names when reading while emitting only the new name | `@JsonProperty` combined with `@JsonAlias` |
+| Updating a few fields, only a small number of properties need missing/null distinction | Setter tracking with presence flags |
+| Dynamic payloads, needing to inspect many conditional keys | `JsonNode` and `has()`/`isNull()` |
+| Many DTOs needing to represent undefined/null/value | `JsonNullable<T>` and its corresponding module |
+| API needing explicit path-based update operations | JSON Patch |
+| API wanting RFC 7396 object merge semantics | JSON Merge Patch |
 
-Không nên dùng `@JsonProperty` như giải pháp cho mọi vấn đề cập nhật từng phần. Annotation này chủ yếu xác định tên và metadata của property. Nó không tự ghi nhớ một trường đã bị thiếu trong JSON. Khi cần phân biệt ba trạng thái, phải chọn một mô hình dữ liệu giữ được thông tin presence.
+Do not use `@JsonProperty` as a catch-all solution for partial update problems. That annotation primarily defines property names and metadata. It does not automatically remember that a field was missing in JSON. When three states must be distinguished, choose a data model that preserves presence information.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Trong API cập nhật từng phần, “không cung cấp”, “cung cấp null” và “cung cấp giá trị” là ba ý nghĩa khác nhau. DTO thông thường có field nullable thường làm hai trạng thái đầu cùng trở thành `null`, khiến server không thể biết nên giữ nguyên hay xóa dữ liệu.
+In partial update APIs, "not provided", "provided `null`", and "provided a value" carry three distinct meanings. Ordinary DTOs with nullable fields often collapse the first two states into `null`, leaving the server unable to tell whether to keep existing data or delete it.
 
-Hãy chọn cách biểu diễn phù hợp với hợp đồng: setter tracking cho DTO đơn giản, `JsonNode` cho payload động, `JsonNullable<T>` khi cần kiểu ba trạng thái dùng lại, hoặc JSON Merge Patch/JSON Patch khi muốn chuẩn hóa giao thức cập nhật. Sau khi ánh xạ, chuyển trạng thái thành hành động ứng dụng rõ ràng: bỏ qua, xóa hoặc thay thế. Cuối cùng, validation và phân quyền vẫn phải được thực hiện ở tầng ứng dụng/domain trước khi lưu dữ liệu.
+Choose the representation matching the contract: setter tracking for simple DTOs, `JsonNode` for dynamic payloads, `JsonNullable<T>` when a reusable three-state type is needed, or JSON Merge Patch/JSON Patch when standardizing the update protocol. After mapping, translate the state into clear application actions: skip, clear, or replace. Finally, validation and authorization must still be enforced at the application/domain layer before persisting data.

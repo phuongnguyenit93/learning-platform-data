@@ -1,86 +1,86 @@
-# Khởi tạo FacesServlet và định tuyến qua DispatcherServlet
+# Initializing FacesServlet and Routing Through DispatcherServlet
 
-Trong một ứng dụng **JavaServer Faces (JSF)** thông thường, trình duyệt gửi request tới `FacesServlet` để thực hiện vòng đời JSF: khôi phục cây component, áp dụng giá trị request, validation, cập nhật model, gọi action và render trang. Khi tích hợp JSF với **Spring Web Flow**, cách định tuyến có một điểm quan trọng: **các URL của flow có thể được xử lý bởi Spring MVC `DispatcherServlet`**, trong khi **`FacesServlet` vẫn cần được khởi tạo để cung cấp hạ tầng JSF**.
+In a standard **JavaServer Faces (JSF)** application, the browser sends requests to `FacesServlet` to execute the JSF lifecycle: restoring the component tree, applying request values, validation, updating the model, invoking actions, and rendering the page. When integrating JSF with **Spring Web Flow**, routing has an important nuance: **flow URLs can be handled by Spring MVC's `DispatcherServlet`**, while **`FacesServlet` still needs to be initialized to provide the JSF infrastructure**.
 
-Đây là nội dung của bài **“Khởi tạo FacesServlet và định tuyến qua DispatcherServlet”** thuộc chương **Tích hợp JSF** trong module **SPRING_WEB_FLOW**. Mục tiêu là hiểu chính xác servlet nào nhận request, flow execution được bắt đầu/tiếp tục như thế nào, JSF tham gia render view ra sao, và vì sao việc cấu hình đồng thời hai servlet thiếu chủ đích dễ gây lỗi điều hướng, validation, state hoặc Ajax.
+This is the focus of **"Initializing FacesServlet and Routing Through DispatcherServlet"** in the **JSF Integration** chapter of the **SPRING_WEB_FLOW** module. The goal is to understand exactly which servlet receives a request, how flow execution is started/resumed, how JSF participates in view rendering, and why configuring both servlets unintentionally easily causes navigation, validation, state, or Ajax errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò khác nhau của `FacesServlet`, `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter` và `FlowExecutor`.
-2. Khởi tạo JSF runtime mà không để `FacesServlet` chiếm các URL dành cho flow.
-3. Đăng ký flow và cơ chế tích hợp Spring Faces/JSF tương thích với phiên bản đang dùng.
-4. Tạo một flow dùng Facelets (`.xhtml`) và action outcome tương ứng với event Web Flow.
-5. Đọc luồng HTTP/JSF/Ajax để xác định lỗi thuộc servlet mapping, lifecycle, flow execution hay view rendering.
-6. Kiểm thử điều hướng, binding/validation, scope, quyền truy cập và phục hồi khi execution hết hạn.
+1. Explain the distinct roles of `FacesServlet`, `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and `FlowExecutor`.
+2. Initialize the JSF runtime without letting `FacesServlet` hijack URLs meant for flows.
+3. Register flows and Spring Faces/JSF integration compatible with the version in use.
+4. Create a flow using Facelets (`.xhtml`) and action outcomes mapped to Web Flow events.
+5. Read HTTP/JSF/Ajax traffic to determine whether an error belongs to servlet mapping, lifecycle, flow execution, or view rendering.
+6. Test navigation, binding/validation, scopes, access permissions, and recovery when an execution expires.
 
-> **Lưu ý phiên bản:** ví dụ phân biệt `javax.faces.*` / `javax.servlet.*` (Java EE/JSF cũ) với `jakarta.faces.*` / `jakarta.servlet.*` (Jakarta EE mới). Các artifact, lớp Spring Faces và cấu hình Web Flow thay đổi theo thế hệ; trước khi sử dụng, cần chọn một bộ phiên bản **Spring Framework – Spring Web Flow – Spring Faces – JSF implementation – Servlet container** tương thích. Các cấu hình dưới đây là mẫu học tập và điểm khởi đầu, không phải cam kết chạy trực tiếp trên mọi phiên bản Spring Boot.
+> **Version note:** examples distinguish `javax.faces.*` / `javax.servlet.*` (legacy Java EE/JSF) from `jakarta.faces.*` / `jakarta.servlet.*` (modern Jakarta EE). Artifacts, Spring Faces classes, and Web Flow configuration vary by generation; before using them, choose a compatible combination of **Spring Framework – Spring Web Flow – Spring Faces – JSF implementation – Servlet container**. The configurations below are learning templates and starting points, not guarantees to run verbatim on every Spring Boot version.
 
-## 1. Hai servlet nhưng không có nghĩa một request phải chạy qua cả hai
+## 1. Two servlets do not mean one request must run through both
 
-Một ứng dụng JSF thuần thường có đường đi:
+A pure JSF application typically follows this path:
 
 ```mermaid
 flowchart LR
-    A["Trình duyệt"] --> B["FacesServlet"]
+    A["Browser"] --> B["FacesServlet"]
     B --> C["JSF lifecycle"]
     C --> D["Facelets / Component Tree"]
     D --> A
 ```
 
-Một ứng dụng Spring Web Flow dùng JSF view có thể có đường đi khác:
+A Spring Web Flow application using JSF views can follow a different path:
 
 ```mermaid
 flowchart LR
-    A["Trình duyệt: /registration"] --> B["DispatcherServlet"]
+    A["Browser: /registration"] --> B["DispatcherServlet"]
     B --> C["FlowHandlerMapping"]
     C --> D["FlowHandlerAdapter"]
     D --> E["FlowExecutor"]
     E --> F["Spring Faces / JSF integration"]
     F --> G["JSF Facelets view"]
     G --> A
-    H["FacesServlet đã khởi tạo"] -. "JSF runtime / infrastructure" .-> F
+    H["Initialized FacesServlet"] -. "JSF runtime / infrastructure" .-> F
 ```
 
-Điều cần phân biệt: sơ đồ thứ hai **không** có mũi tên HTTP bắt buộc từ `DispatcherServlet` sang `FacesServlet`. Hai servlet là **hai điểm vào độc lập** của servlet container; servlet mapping xác định servlet nào nhận một HTTP request. Khi flow được định tuyến vào DispatcherServlet, Spring Faces tích hợp với JSF để tạo `FacesContext`, xử lý component/view và render nội dung phù hợp, thay vì chuyển tiếp request qua `FacesServlet` như một controller trung gian.
+What must be distinguished: the second diagram **does not** have a mandatory HTTP arrow from `DispatcherServlet` to `FacesServlet`. The two servlets are **two independent entry points** of the servlet container; servlet mappings determine which servlet receives a given HTTP request. When a flow is routed to `DispatcherServlet`, Spring Faces integrates with JSF to create `FacesContext`, process components/views, and render the appropriate output, rather than forwarding the request through `FacesServlet` as an intermediate controller.
 
-| Thành phần | Trách nhiệm chính | Có trực tiếp nhận URL flow không? |
+| Component | Primary responsibility | Directly receives flow URLs? |
 | --- | --- | --- |
-| `FacesServlet` | Khởi tạo và cung cấp entry point truyền thống cho JSF runtime; trực tiếp xử lý những URL được mapping tới nó | Không nhất thiết; với flow-driven JSF, có thể chỉ dùng để khởi tạo JSF |
-| `DispatcherServlet` | Front controller của Spring MVC | Có, nếu URL flow được servlet mapping và handler mapping xử lý |
-| `FlowHandlerMapping` | Tìm flow definition ứng với request/flow ID | Có, ở tầng Spring MVC |
-| `FlowHandlerAdapter` | Dùng `FlowExecutor` để khởi động/tiếp tục flow | Có, sau khi mapping chọn handler |
-| `FlowExecutor` | Thực thi state, event, transition và quản lý execution | Không phải servlet HTTP |
-| `JsfViewFactoryCreator` | Tạo view JSF tương thích với Web Flow | Không, nó thuộc tầng view |
-| `FlowFacesContextLifecycleListener` | Hỗ trợ quản lý `FacesContext` khi thực thi flow | Không, nó là listener của Web Flow |
+| `FacesServlet` | Initializes and provides the traditional entry point for the JSF runtime; directly processes URLs mapped to it | Not necessarily; with flow-driven JSF, it may only be used to initialize JSF |
+| `DispatcherServlet` | Spring MVC front controller | Yes, if flow URLs are handled by servlet mapping and handler mapping |
+| `FlowHandlerMapping` | Finds the flow definition matching the request/flow ID | Yes, at the Spring MVC layer |
+| `FlowHandlerAdapter` | Uses `FlowExecutor` to launch/resume flows | Yes, after mapping selects the handler |
+| `FlowExecutor` | Executes states, events, transitions, and manages executions | Not an HTTP servlet |
+| `JsfViewFactoryCreator` | Creates JSF views compatible with Web Flow | No, belongs to the view layer |
+| `FlowFacesContextLifecycleListener` | Helps manage `FacesContext` while executing a flow | No, it is a Web Flow listener |
 
-Tùy dự án, các lớp của Spring Faces có thể được cấu hình khác nhau hoặc không còn hiện diện ở một tổ hợp phiên bản mới. Nếu thiếu dependency/implementation phù hợp, việc khai báo servlet thôi chưa thể render Facelets qua Web Flow.
+Depending on the project, Spring Faces classes may be configured differently or may no longer be present in a newer version combination. Without the matching dependencies/implementations, declaring the servlets alone cannot render Facelets through Web Flow.
 
-## 2. Hiểu servlet mapping trước khi viết web.xml
+## 2. Understand servlet mappings before writing web.xml
 
-Servlet container quyết định handler HTTP từ các `url-pattern`. Chẳng hạn:
+The servlet container determines the HTTP handler from `url-pattern` rules. For example:
 
-- `/` là default mapping, thường dành cho Spring MVC `DispatcherServlet`.
-- `/faces/*` là path-prefix mapping, có thể dành cho JSF trực tiếp.
-- `*.xhtml` là extension mapping, thường gặp trong JSF truyền thống.
-- `/api/*` có thể dành cho một servlet khác nếu dự án dùng nhiều front controller.
+- `/` is the default mapping, often assigned to Spring MVC's `DispatcherServlet`.
+- `/faces/*` is a path-prefix mapping, usable for direct JSF access.
+- `*.xhtml` is an extension mapping, common in traditional JSF.
+- `/api/*` may belong to another servlet if the project uses multiple front controllers.
 
-Một điều cần chú ý trong cơ chế servlet mapping: **exact mapping**, **longest path-prefix mapping**, **extension mapping** và **default mapping** có thứ tự ưu tiên riêng. Không phải servlet khai báo trước trong `web.xml` sẽ luôn nhận request trước.
+One key detail in servlet mapping rules: **exact mapping**, **longest path-prefix mapping**, **extension mapping**, and **default mapping** have specific precedence rules. The servlet declared first in `web.xml` does not automatically receive requests first.
 
-Ví dụ:
+For example:
 
-| Request | Mapping áp dụng trong cấu hình minh họa | Kết quả |
+| Request | Applied mapping in the sample configuration | Result |
 | --- | --- | --- |
-| `GET /registration` | DispatcherServlet `/` | Spring MVC có thể tìm flow `registration` |
-| `POST /registration?execution=...` | DispatcherServlet `/` | Tiếp tục flow execution |
-| `GET /faces/help.xhtml` | FacesServlet `/faces/*` nếu được khai báo | Xử lý bởi JSF trực tiếp |
-| `GET /assets/site.css` | Tùy cấu hình static resource handler | Không tự động là view-state của flow |
-| `GET /registration.xhtml` | Có thể bị `*.xhtml` bắt nếu map FacesServlet theo extension | **Không đồng nghĩa** URL flow `/registration` |
+| `GET /registration` | DispatcherServlet `/` | Spring MVC can resolve flow `registration` |
+| `POST /registration?execution=...` | DispatcherServlet `/` | Resumes flow execution |
+| `GET /faces/help.xhtml` | FacesServlet `/faces/*` if declared | Handled directly by JSF |
+| `GET /assets/site.css` | Depends on static resource handler configuration | Not automatically a flow view-state |
+| `GET /registration.xhtml` | May be matched by `*.xhtml` if FacesServlet uses extension mapping | **Not equivalent** to flow URL `/registration` |
 
-Nếu map `FacesServlet` vào `*.xhtml` rồi dùng chính đường dẫn `/registration.xhtml` làm flow URL, request có thể đi thẳng qua FacesServlet, khiến `FlowHandlerMapping` của Spring MVC không được gọi. Vì vậy cần quy hoạch **không gian URL**: URL dùng để khởi động/tiếp tục flow không bị servlet JSF chặn.
+If you map `FacesServlet` to `*.xhtml` and then use `/registration.xhtml` as the flow URL, requests may go straight to `FacesServlet`, bypassing Spring MVC's `FlowHandlerMapping`. Therefore, plan your **URL namespace**: URLs used to launch/resume flows must not be intercepted by the JSF servlet.
 
-## 3. Khởi tạo FacesServlet nhưng để DispatcherServlet xử lý flow
+## 3. Initialize FacesServlet while letting DispatcherServlet handle flows
 
-Một mẫu Java web application triển khai trên servlet container có thể dùng `web.xml` như sau (ví dụ **Jakarta Servlet 6 / Jakarta Faces**, cần dùng các artifact tương thích):
+A Java web application deployed to a servlet container can use a `web.xml` like the following (example for **Jakarta Servlet 6 / Jakarta Faces**; use compatible artifacts):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,7 +91,7 @@ Một mẫu Java web application triển khai trên servlet container có thể 
            https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
          version="6.0">
 
-    <!-- Spring MVC là HTTP entry point cho URL của Web Flow. -->
+    <!-- Spring MVC is the HTTP entry point for Web Flow URLs. -->
     <servlet>
         <servlet-name>springDispatcher</servlet-name>
         <servlet-class>
@@ -105,7 +105,7 @@ Một mẫu Java web application triển khai trên servlet container có thể 
         <url-pattern>/</url-pattern>
     </servlet-mapping>
 
-    <!-- Khởi tạo JSF runtime; flow request không cần đi vào servlet này. -->
+    <!-- Initializes the JSF runtime; flow requests do not need to enter this servlet. -->
     <servlet>
         <servlet-name>Faces Servlet</servlet-name>
         <servlet-class>jakarta.faces.webapp.FacesServlet</servlet-class>
@@ -115,47 +115,47 @@ Một mẫu Java web application triển khai trên servlet container có thể 
 </web-app>
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `springDispatcher` được map `/` để tiếp nhận các flow URL như `/registration`.
-2. `FacesServlet` được khai báo với `load-on-startup` để JSF runtime sẵn sàng trước khi view JSF được dùng. Đây là cách cấu hình thường gặp trong tài liệu Spring Faces/Web Flow truyền thống.
-3. Ví dụ cố ý **không** ánh xạ flow URL sang FacesServlet.
-4. `load-on-startup` không làm một HTTP request tự đi qua cả hai servlet; nó chỉ tác động tới việc khởi tạo.
+1. `springDispatcher` is mapped to `/` to receive flow URLs such as `/registration`.
+2. `FacesServlet` is declared with `load-on-startup` so the JSF runtime is ready before a JSF view is used. This is the standard pattern in traditional Spring Faces/Web Flow documentation.
+3. The example intentionally **does not** map flow URLs to `FacesServlet`.
+4. `load-on-startup` does not automatically route an HTTP request through both servlets; it only affects initialization.
 
-**Ghi chú triển khai:** với một số JSF implementation/container, tài nguyên `jakarta.faces.resource` hoặc trang JSF nằm ngoài flow có thể cần một mapping FacesServlet phù hợp, ví dụ `/faces/*`. Khi đó hãy thêm mapping tách biệt và kiểm thử URL tài nguyên thực tế. Một số triển khai JSF hiện đại có cơ chế auto-configuration/`ServletContainerInitializer` riêng; không nên vừa để auto-register vừa khai báo trùng servlet mà không biết servlet name và mapping nào đang có hiệu lực.
+**Deployment note:** with some JSF implementations/containers, `jakarta.faces.resource` resources or JSF pages outside flows may need an appropriate `FacesServlet` mapping, such as `/faces/*`. In that case, add a separate mapping and test the actual resource URLs. Some modern JSF implementations have their own auto-configuration/`ServletContainerInitializer`; avoid letting auto-registration run alongside duplicate servlet declarations without knowing which servlet name and mapping are active.
 
-Nếu ứng dụng dùng công nghệ cũ, phần class trong `web.xml` là:
+If the application uses the legacy stack, the servlet class in `web.xml` is:
 
 ```xml
 <servlet-class>javax.faces.webapp.FacesServlet</servlet-class>
 ```
 
-Đó là **phương án thay thế cho stack `javax`**, không phải một servlet thứ hai cần đăng ký cùng lúc với `jakarta.faces.webapp.FacesServlet`.
+That is an **alternative for the `javax` stack**, not a second servlet to register alongside `jakarta.faces.webapp.FacesServlet`.
 
-### Khi nào cần mapping cho FacesServlet?
+### When does FacesServlet need a mapping?
 
-Có hai nhu cầu khác nhau:
+There are two distinct needs:
 
-- **Chỉ render JSF views bên trong flow:** cần JSF runtime và cơ chế Spring Faces tích hợp. Các request tiếp tục flow chạy qua DispatcherServlet. Không nên tạo mapping JSF chiếm flow URL.
-- **Dùng thêm các trang JSF không thuộc flow:** có thể cần một vùng URL JSF riêng (ví dụ `/faces/*`) cho FacesServlet. JSF resource URLs cũng phải được kiểm tra trong Network để chắc mapping hoạt động.
+- **Only rendering JSF views inside flows:** you need the JSF runtime and Spring Faces integration. Requests continuing flows travel through `DispatcherServlet`. Avoid adding a JSF mapping that hijacks flow URLs.
+- **Also serving non-flow JSF pages:** you may need a dedicated JSF URL area (e.g., `/faces/*`) for `FacesServlet`. JSF resource URLs must also be checked in the Network tab to confirm the mapping works.
 
-Nếu thêm mapping:
+If adding a mapping:
 
 ```xml
-<!-- Chỉ dùng khi dự án thật sự có đường JSF độc lập. -->
+<!-- Use only when the project truly has standalone JSF paths. -->
 <servlet-mapping>
     <servlet-name>Faces Servlet</servlet-name>
     <url-pattern>/faces/*</url-pattern>
 </servlet-mapping>
 ```
 
-Đừng thêm mapping này rồi giả định mọi liên kết `/registration` sẽ tự chạy qua JSF. Flow URL vẫn thuộc DispatcherServlet; một trang độc lập dưới `/faces/*` sẽ có lifecycle và cơ chế điều hướng JSF trực tiếp, trừ khi bạn chủ động nối nó với Web Flow.
+Do not add this mapping and then assume `/registration` links will automatically run through JSF. Flow URLs still belong to `DispatcherServlet`; a standalone page under `/faces/*` uses direct JSF lifecycle and navigation unless explicitly connected to Web Flow.
 
-## 4. Cấu hình Spring MVC nhận flow URL
+## 4. Configuring Spring MVC to receive flow URLs
 
-Servlet mapping `/` chỉ bảo đảm request vào `DispatcherServlet`. Spring MVC còn phải biết **handler nào** chịu trách nhiệm cho flow ID tương ứng. Hai bean quan trọng là `FlowHandlerMapping` và `FlowHandlerAdapter`.
+A `/` servlet mapping only guarantees requests reach `DispatcherServlet`. Spring MVC also needs to know **which handler** is responsible for the corresponding flow ID. Two key beans are `FlowHandlerMapping` and `FlowHandlerAdapter`.
 
-Định tuyến minh họa:
+Illustrative routing:
 
 ```text
 GET /registration
@@ -164,18 +164,18 @@ GET /registration
 DispatcherServlet
       |
       v
-FlowHandlerMapping -> tìm FlowDefinitionRegistry["registration"]
+FlowHandlerMapping -> looks up FlowDefinitionRegistry["registration"]
       |
       v
 FlowHandlerAdapter -> FlowExecutor.launchExecution("registration")
       |
       v
-view-state "enterDetails" -> render JSF Facelets view
+view-state "enterDetails" -> renders JSF Facelets view
 ```
 
-Khi người dùng gửi event tiếp theo, đường đi tương tự, nhưng `FlowExecutor` **resume execution** đang có, thay vì tạo bản mới. Giá trị execution key/URL do Web Flow quản lý; không được tự tạo chuỗi key để gọi JSP.
+When the user sends the next event, the path is similar, except `FlowExecutor` **resumes** the existing execution instead of launching a new one. Execution keys/URLs are managed by Web Flow; never construct key strings manually to invoke views.
 
-Một cấu hình Bean kiểu XML cho tầng MVC:
+An XML bean configuration for the MVC layer:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
@@ -191,32 +191,32 @@ Một cấu hình Bean kiểu XML cho tầng MVC:
 </bean>
 ```
 
-Đoạn trên là **fragment cấu hình** được đặt trong Spring application context của DispatcherServlet. Nó giả định `flowRegistry` và `flowExecutor` đã được khai báo, đồng thời đã có dependency Spring Faces cung cấp `JsfAjaxHandler`. Không đặt fragment này trực tiếp ở top-level `web.xml` — `web.xml` cấu hình servlet; các `<bean>` này thuộc Spring context.
+This is a **configuration fragment** placed in `DispatcherServlet`'s Spring application context. It assumes `flowRegistry` and `flowExecutor` are already declared and that the Spring Faces dependency providing `JsfAjaxHandler` is present. Do not place this fragment directly at the top level of `web.xml` — `web.xml` configures servlets; these `<bean>` definitions belong in the Spring context.
 
-Ý nghĩa của `order="-1"`: ưu tiên kiểm tra handler mapping flow trước một số mapping mặc định. Trong ứng dụng nhiều controller, thứ tự mapping phải được chọn để không vô tình cướp những URL không thuộc flow.
+Meaning of `order="-1"`: prioritizes checking the flow handler mapping before certain default mappings. In an application with multiple controllers, choose mapping order carefully so it does not accidentally hijack non-flow URLs.
 
-### URL và view ID là hai đối tượng khác nhau
+### URLs and view IDs are two different objects
 
-| Giá trị | Ví dụ | Ai sử dụng? |
+| Value | Example | Who uses it? |
 | --- | --- | --- |
-| Flow ID | `registration` | Registry và flow handler |
+| Flow ID | `registration` | Registry and flow handler |
 | Flow URL | `/registration` | Browser, DispatcherServlet |
-| Execution URL | `/registration?execution=e1s1` (chỉ minh họa) | Browser gửi event tiếp tục |
+| Execution URL | `/registration?execution=e1s1` (illustrative only) | Browser sending continuation events |
 | State ID | `enterDetails` | Flow engine |
 | JSF view ID | `/WEB-INF/views/registration/details.xhtml` | JSF/Facelets renderer |
 
-`/WEB-INF/views/registration/details.xhtml` là **view template**, không phải URL người dùng cần truy cập trực tiếp. Bấm nút “Tiếp tục” phải gửi event vào execution, chứ không phải POST thẳng tới file `details.xhtml`.
+`/WEB-INF/views/registration/details.xhtml` is a **view template**, not a URL users should access directly. Clicking "Continue" must post an event to the execution, not POST straight to `details.xhtml`.
 
-## 5. Nạp registry và cấu hình hỗ trợ Spring Faces
+## 5. Loading the registry and Spring Faces support configuration
 
-Để flow render được Facelets, cần một **view factory thích hợp cho JSF**, không chỉ đăng ký flow executor. Trong hệ sinh thái Spring Faces, các thành phần thường có:
+For a flow to render Facelets, it needs a **JSF-capable view factory**, not merely a registered flow executor. In the Spring Faces ecosystem, common components include:
 
-- `JsfViewFactoryCreator`: giúp xây dựng view Web Flow dựa trên JSF.
-- `FlowFacesContextLifecycleListener`: quản lý ngữ cảnh Faces khi flow được thực thi.
-- `JsfAjaxHandler`: phối hợp chuyển hướng/partial response theo giao thức Ajax của JSF.
-- `FlowDefinitionRegistry` và `FlowExecutor`: cấu trúc Web Flow độc lập với công nghệ view.
+- `JsfViewFactoryCreator`: helps construct Web Flow views backed by JSF.
+- `FlowFacesContextLifecycleListener`: manages the Faces context during flow execution.
+- `JsfAjaxHandler`: coordinates redirects/partial responses according to JSF's Ajax protocol.
+- `FlowDefinitionRegistry` and `FlowExecutor`: Web Flow structures independent of view technology.
 
-Một mẫu **Spring XML context** cho các phiên bản có namespace `webflow-config` và Spring Faces classes:
+A sample **Spring XML context** for versions using the `webflow-config` namespace and Spring Faces classes:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -229,7 +229,7 @@ Một mẫu **Spring XML context** cho các phiên bản có namespace `webflow-
          http://www.springframework.org/schema/webflow-config
          http://www.springframework.org/schema/webflow-config/spring-webflow-config.xsd">
 
-    <!-- JSF-specific view factory cho các view-state -->
+    <!-- JSF-specific view factory for view-states -->
     <bean id="facesViewFactoryCreator"
           class="org.springframework.faces.webflow.JsfViewFactoryCreator"/>
 
@@ -237,7 +237,7 @@ Một mẫu **Spring XML context** cho các phiên bản có namespace `webflow-
         id="facesFlowBuilderServices"
         view-factory-creator="facesViewFactoryCreator"/>
 
-    <!-- "registration" là flow ID bên phía Spring MVC. -->
+    <!-- "registration" is the flow ID on the Spring MVC side. -->
     <webflow:flow-registry id="flowRegistry"
                            flow-builder-services="facesFlowBuilderServices">
         <webflow:flow-location
@@ -257,15 +257,15 @@ Một mẫu **Spring XML context** cho các phiên bản có namespace `webflow-
 </beans>
 ```
 
-Đoạn này có tính **minh họa theo API/configuration style của Spring Web Flow và Spring Faces truyền thống**; cần kiểm tra tên thuộc tính, schema XSD, package và cách đăng ký listener ở bộ phiên bản sử dụng. Nó cũng không bao gồm controller/security, dịch vụ nghiệp vụ hay cấu hình resources.
+This snippet is **illustrative of traditional Spring Web Flow and Spring Faces API/configuration style**; verify attribute names, XSD schemas, packages, and listener registration for your chosen version set. It also omits controllers/security, business services, and resource configuration.
 
-Nếu dự án dùng Java Config, ý tưởng tương tự: cung cấp `FlowBuilderServices` với `JsfViewFactoryCreator`, đăng ký flow definition, tạo `FlowExecutor` với listener JSF, và cấu hình Spring MVC mapping/adapter. **Không chỉ đăng ký `FacesServlet` rồi để Web Flow mặc định render Facelets**, vì view factory và lifecycle integration là phần việc riêng.
+If the project uses Java Config, the idea is the same: supply `FlowBuilderServices` with `JsfViewFactoryCreator`, register flow definitions, build `FlowExecutor` with the JSF listener, and configure Spring MVC mappings/adapters. **Do not merely register `FacesServlet` and expect Web Flow to render Facelets by default**, because view factories and lifecycle integration are separate responsibilities.
 
-### Sơ đồ phụ thuộc
+### Dependency diagram
 
 ```mermaid
 flowchart TD
-    A["FacesServlet startup"] --> B["JSF runtime sẵn sàng"]
+    A["FacesServlet startup"] --> B["JSF runtime ready"]
     C["DispatcherServlet"] --> D["FlowHandlerMapping"]
     D --> E["FlowHandlerAdapter"]
     E --> F["FlowExecutor"]
@@ -278,11 +278,11 @@ flowchart TD
     I --> K["Facelets view-state"]
 ```
 
-Một ứng dụng có thể có cách tạo context khác nhau, nhưng các **trách nhiệm** nói trên vẫn cần được đáp ứng: định tuyến flow, thực thi state và tích hợp vòng đời/render JSF.
+An application may create contexts differently, yet the **responsibilities** above still need to be fulfilled: flow routing, state execution, and JSF lifecycle/rendering integration.
 
-## 6. Viết flow definition sử dụng Facelets view
+## 6. Writing a flow definition that uses Facelets views
 
-Xét hành trình đăng ký workshop: nhập thông tin, xem lại, xác nhận. Ví dụ dưới dùng view ID `.xhtml` thay vì JSP.
+Consider a workshop registration journey: enter details, review, confirm. The example below uses `.xhtml` view IDs instead of JSP.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -330,21 +330,21 @@ Xét hành trình đăng ký workshop: nhập thông tin, xem lại, xác nhận
 </flow>
 ```
 
-Một số điểm cần nắm:
+Key points to grasp:
 
-- `id="enterDetails"` là **state ID** do Web Flow quản lý.
-- `view="/WEB-INF/views/registration/details.xhtml"` là **JSF view ID** cần được Facelets/view factory giải quyết.
-- `<var name="registration".../>` giữ bản nháp trong phạm vi flow execution, hỗ trợ quay lại mà không mất dữ liệu.
-- `next`, `edit`, `confirm` là **event** lựa chọn transition; chúng không phải URL của từng file XHTML.
-- `action-state` gọi service khi xác nhận. Quy tắc quyền, transaction và chống xử lý trùng được cài đặt ở service, không thể bảo đảm chỉ bằng JSF component.
+- `id="enterDetails"` is the **state ID** managed by Web Flow.
+- `view="/WEB-INF/views/registration/details.xhtml"` is the **JSF view ID** resolved by Facelets/view factory.
+- `<var name="registration".../>` keeps the draft within the flow execution scope, supporting going back without losing data.
+- `next`, `edit`, and `confirm` are **events** selecting transitions; they are not URLs for individual XHTML files.
+- `action-state` invokes the service on confirmation. Authorization, transaction, and duplicate-submission rules are enforced in the service and cannot be guaranteed solely by JSF components.
 
-### Đừng ghép JSP form binding với JSF component binding một cách máy móc
+### Do not mechanically mix JSP form binding with JSF component binding
 
-Trong JSP/Spring MVC, ta thường dùng `<form:form>` và `flowExecutionUrl`. Với JSF, `<h:form>`, component tree, action outcome và EL `#{...}` thuộc cơ chế JSF. Spring Faces tích hợp các outcome và model của JSF vào flow context. Hãy chọn **một cách binding/rendering có chủ đích**, tránh đặt Spring Form Tags vào Facelets rồi chờ mọi vòng đời chạy như JSP.
+In JSP/Spring MVC, we commonly use `<form:form>` and `flowExecutionUrl`. In JSF, `<h:form>`, the component tree, action outcomes, and `#{...}` EL belong to the JSF mechanism. Spring Faces integrates JSF outcomes and models into the flow context. Pick **one intentional binding/rendering approach** instead of dropping Spring Form Tags into Facelets and expecting every lifecycle phase to behave like JSP.
 
-## 7. Tạo Facelets view và phát event Web Flow
+## 7. Creating Facelets views and firing Web Flow events
 
-Ví dụ `details.xhtml`:
+Example `details.xhtml`:
 
 ```xml
 <!DOCTYPE html>
@@ -352,15 +352,15 @@ Ví dụ `details.xhtml`:
       xmlns:h="http://xmlns.jcp.org/jsf/html"
       xmlns:f="http://xmlns.jcp.org/jsf/core">
 <h:head>
-    <title>Đăng ký workshop</title>
+    <title>Workshop Registration</title>
 </h:head>
 <h:body>
-    <h1>Thông tin đăng ký</h1>
+    <h1>Registration Details</h1>
 
     <h:form id="registrationForm">
         <h:panelGrid columns="2">
 
-            <h:outputLabel for="fullName" value="Họ tên"/>
+            <h:outputLabel for="fullName" value="Full name"/>
             <h:panelGroup>
                 <h:inputText id="fullName"
                              value="#{registration.fullName}"
@@ -379,10 +379,10 @@ Ví dụ `details.xhtml`:
         </h:panelGrid>
 
         <h:commandButton id="next"
-                         value="Xem lại"
+                         value="Review"
                          action="next"/>
         <h:commandButton id="cancel"
-                         value="Hủy"
+                         value="Cancel"
                          action="cancel"
                          immediate="true"/>
     </h:form>
@@ -390,58 +390,58 @@ Ví dụ `details.xhtml`:
 </html>
 ```
 
-Ở đây, JSF xử lý component tree, conversion, validation và cập nhật model theo lifecycle. Với Spring Faces integration được cấu hình đúng, action outcome như `next` được chuyển thành event Web Flow, rồi state hiện tại quyết định transition.
+Here, JSF handles the component tree, conversion, validation, and model updates according to its lifecycle. With Spring Faces integration properly configured, action outcomes such as `next` are turned into Web Flow events, and the current state determines the transition.
 
-**Lưu ý namespace:** `http://xmlns.jcp.org/jsf/html` và `.../core` thường xuất hiện ở JSF 2.2/2.3 (Java EE). Với **Jakarta Faces 4**, namespace taglib được chuẩn hóa sang các URI `jakarta.faces.html` và `jakarta.faces.core`; dự án dùng Jakarta phải chỉnh namespace cho tương thích. Không chỉ thay import `javax` sang `jakarta` mà giữ mọi namespace cũ rồi giả định tất cả tag được resolve.
+**Namespace note:** `http://xmlns.jcp.org/jsf/html` and `.../core` appear in JSF 2.2/2.3 (Java EE). In **Jakarta Faces 4**, taglib namespaces are standardized to `jakarta.faces.html` and `jakarta.faces.core`; projects using Jakarta must update namespaces for compatibility. Do not merely change `javax` imports to `jakarta` while keeping old namespaces and assuming all tags resolve.
 
-Một đoạn JSF Facelets theo Jakarta Faces 4 có thể bắt đầu:
+A Jakarta Faces 4 Facelets snippet can begin with:
 
 ```xml
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="jakarta.faces.html"
       xmlns:f="jakarta.faces.core">
-    <!-- Nội dung h:form, h:inputText, h:commandButton tương tự. -->
+    <!-- Similar h:form, h:inputText, h:commandButton content. -->
 </html>
 ```
 
-Các thành phần `<h:form>` sẽ tự quản lý dữ liệu cần cho JSF view state theo integration, không nên thay bằng `<form action="/WEB-INF/views/...">` vì như thế request có thể không quay lại đúng execution.
+`<h:form>` components automatically manage the data needed for JSF view state under the integration; do not replace them with `<form action="/WEB-INF/views/...">`, as requests might fail to return to the right execution.
 
-### Màn review dùng outcome thay cho URL đến state
+### Review screen using outcomes instead of state URLs
 
 ```xml
 <h:form xmlns:h="http://xmlns.jcp.org/jsf/html">
     <h:outputText value="#{registration.fullName}"/>
     <h:outputText value="#{registration.email}"/>
 
-    <h:commandButton value="Quay lại sửa" action="edit"/>
-    <h:commandButton value="Xác nhận" action="confirm"/>
-    <h:commandButton value="Hủy" action="cancel"/>
+    <h:commandButton value="Back to Edit" action="edit"/>
+    <h:commandButton value="Confirm" action="confirm"/>
+    <h:commandButton value="Cancel" action="cancel"/>
 </h:form>
 ```
 
-Đây là **fragment Facelets**, không phải trang XHTML hoàn chỉnh. Trong một JSF flow đã được nối đúng, action outcome `confirm` đến Web Flow ở state `review`, rồi transition sang `submitRegistration`.
+This is a **Facelets fragment**, not a complete XHTML page. In a properly wired JSF flow, the `confirm` action outcome reaches Web Flow in the `review` state and transitions to `submitRegistration`.
 
-Với nút **Hủy**, thuộc tính `immediate="true"` có thể giúp bỏ qua một phần quy trình xử lý lỗi input thông thường của JSF để thực hiện action sớm. Tuy nhiên chính sách hủy cần được kiểm thử cùng Web Flow transition `bind="false" validate="false"` theo stack thực tế; đừng tự giả định mọi loại component/validator đều luôn bỏ qua chính xác giống nhau.
+For the **Cancel** button, `immediate="true"` can bypass part of JSF's normal input-error processing so the action executes early. However, the cancellation policy should be tested alongside Web Flow's `bind="false" validate="false"` transition on your actual stack; do not assume every component/validator type always skips identically.
 
-## 8. FacesServlet khởi tạo runtime, còn FacesContext phải hợp lệ trong request flow
+## 8. FacesServlet initializes the runtime, while FacesContext must be valid during flow requests
 
-Trong JSF truyền thống, `FacesServlet` thường đóng vai trò chuẩn bị và điều phối `FacesContext` cho request được map tới nó. Khi request đi vào `DispatcherServlet`, integration Spring Faces phải bảo đảm JSF có **FacesContext** phù hợp trong lúc render hoặc xử lý JSF component.
+In traditional JSF, `FacesServlet` normally prepares and coordinates `FacesContext` for requests mapped to it. When requests enter `DispatcherServlet`, Spring Faces integration must ensure JSF has an appropriate **`FacesContext`** while rendering or processing JSF components.
 
-Nếu không cấu hình đúng vòng đời, lỗi có thể trông như:
+Without proper lifecycle wiring, failures can look like:
 
-- `FacesContext.getCurrentInstance()` trả `null` khi view cố dùng API JSF.
-- Component/view không được restore đúng, gây lỗi view state hoặc xử lý action.
-- Expression `#{registration.email}` không tìm thấy model thuộc flow.
-- JSF messages không xuất hiện dù validation đã thất bại.
-- View được render như file tĩnh hoặc sai resolver, thay vì chạy JSF Facelets.
+- `FacesContext.getCurrentInstance()` returns `null` when the view tries to use JSF APIs.
+- Components/views are not restored properly, causing view-state or action-processing errors.
+- `#{registration.email}` fails to resolve the flow-managed model.
+- JSF messages do not appear even though validation failed.
+- The view renders as a static file or hits the wrong resolver instead of running JSF Facelets.
 
-`FlowFacesContextLifecycleListener` là một trong các thành phần tích hợp dùng để quản lý JSF context liên quan đến quá trình thực thi Web Flow. Khi debug, cần kiểm tra listener thực sự được đăng ký trong **FlowExecutor đang xử lý request**, không chỉ tồn tại như một bean chưa được dùng.
+`FlowFacesContextLifecycleListener` is one of the integration components used to manage the JSF context around Web Flow execution. When debugging, verify the listener is actually registered on the **FlowExecutor handling the request**, not just declared as an unused bean.
 
-**Không nên viết mã tự tạo một FacesContext tối giản bằng tay** chỉ để tránh `null`. Làm vậy có thể khiến state saving, component tree, Ajax partial response và resource handling không nhất quán. Cách đúng là lắp integration giữa Spring Faces và Web Flow.
+**Do not write code that manually constructs a minimal FacesContext** solely to avoid `null`. Doing so can leave state saving, the component tree, Ajax partial responses, and resource handling inconsistent. The right fix is wiring the integration between Spring Faces and Web Flow.
 
-## 9. Những bước lifecycle nào do JSF xử lý?
+## 9. Which lifecycle steps does JSF handle?
 
-Trong một JSF request thông thường, lifecycle có các giai đoạn:
+In a standard JSF request, the lifecycle has six phases:
 
 1. Restore View.
 2. Apply Request Values.
@@ -450,15 +450,15 @@ Trong một JSF request thông thường, lifecycle có các giai đoạn:
 5. Invoke Application.
 6. Render Response.
 
-Spring Web Flow có lifecycle riêng:
+Spring Web Flow has its own lifecycle:
 
-1. Xác định flow execution.
-2. Xác định state hiện tại và event.
-3. Thực hiện binding/validation hoặc JSF processing theo integration.
-4. Thực hiện transition, gọi action, hoặc render view.
-5. Ghi nhận execution/snapshot phù hợp.
+1. Resolve the flow execution.
+2. Determine the current state and event.
+3. Perform binding/validation or JSF processing per the integration.
+4. Execute transitions, invoke actions, or render the view.
+5. Persist the execution/snapshot appropriately.
 
-Hai lifecycle **không phải hai chuỗi chạy độc lập rồi nối lại bằng HTTP**. Integration cần điều phối JSF lifecycle trong request flow để action outcome được chuyển thành event đúng lúc và view đang hiển thị có model/context chính xác.
+The two lifecycles are **not two independent pipelines stitched together over HTTP**. The integration coordinates the JSF lifecycle within the flow request so action outcomes become events at the right moment and the rendered view has the right model and context.
 
 ```mermaid
 sequenceDiagram
@@ -469,25 +469,25 @@ sequenceDiagram
     participant J as Spring Faces / JSF lifecycle
     participant V as Facelets
     B->>D: POST /registration?execution=... + JSF form
-    D->>A: FlowHandlerMapping chọn flow handler
+    D->>A: FlowHandlerMapping selects flow handler
     A->>E: Resume flow execution
-    E->>J: Xử lý JSF view/event
+    E->>J: Process JSF view/event
     J->>J: Decode, convert, validate, update model
-    J-->>E: Outcome next hoặc messages lỗi
-    alt Validation hợp lệ
+    J-->>E: Outcome next or error messages
+    alt Validation succeeds
         E->>E: Transition enterDetails -> review
         E->>V: Render view review.xhtml
-    else Validation lỗi
-        E->>V: Render lại details.xhtml với messages
+    else Validation fails
+        E->>V: Re-render details.xhtml with messages
     end
     V-->>B: HTML response
 ```
 
-Trong triển khai thật, chi tiết thứ tự callback và state saving phụ thuộc JSF implementation, Web Flow version và view adapter. Sơ đồ nhấn mạnh **trách nhiệm của từng thành phần**, không thay cho trace framework thực tế.
+In real deployments, exact callback ordering and state saving depend on the JSF implementation, Web Flow version, and view adapter. The diagram emphasizes **component responsibilities**, not a replacement for tracing the actual framework.
 
-## 10. JSF Ajax đi qua DispatcherServlet thế nào?
+## 10. How does JSF Ajax pass through DispatcherServlet?
 
-JSF có giao thức Ajax riêng, ví dụ request mang header `Faces-Request: partial/ajax` và các trường nội bộ liên quan component. Một nút JSF có thể cập nhật một phần màn hình:
+JSF has its own Ajax protocol, such as requests carrying the `Faces-Request: partial/ajax` header and internal component-related fields. A JSF button can update part of a screen:
 
 ```xml
 <h:form xmlns:h="http://xmlns.jcp.org/jsf/html"
@@ -496,168 +496,168 @@ JSF có giao thức Ajax riêng, ví dụ request mang header `Faces-Request: pa
 
     <h:inputText id="keyword" value="#{searchCriteria.keyword}"/>
 
-    <h:commandButton value="Lọc" action="filter">
+    <h:commandButton value="Filter" action="filter">
         <f:ajax execute="@form" render="results messages"/>
     </h:commandButton>
 
     <h:messages id="messages"/>
     <h:panelGroup id="results">
-        <!-- Các kết quả phù hợp được render ở đây. -->
+        <!-- Matching results are rendered here. -->
     </h:panelGroup>
 </h:form>
 ```
 
-Với flow-driven JSF, request này vẫn phải gắn với **URL execution hợp lệ** và được định tuyến đến Web Flow nếu đó là một action của flow. `JsfAjaxHandler` hỗ trợ nhận diện request Ajax/redirect theo cách JSF hiểu. View adapter và JSF runtime xử lý **partial response**, không chỉ trả một HTML fragment bất kỳ.
+With flow-driven JSF, this request must still target a **valid execution URL** and route to Web Flow if it is a flow action. `JsfAjaxHandler` helps recognize Ajax requests and redirects in a way JSF understands. The view adapter and JSF runtime handle the **partial response**, rather than returning an arbitrary HTML fragment.
 
-Dạng response JSF Ajax mang tính minh họa:
+Illustrative JSF Ajax response format:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <partial-response>
     <changes>
         <update id="searchForm:results">
-            <![CDATA[<span>Đã cập nhật kết quả</span>]]>
+            <![CDATA[<span>Results updated</span>]]>
         </update>
     </changes>
 </partial-response>
 ```
 
-Nếu flow quyết định redirect trong Ajax request, giao thức JSF có thể biểu diễn redirect **trong response body** dưới dạng `<partial-response><redirect .../></partial-response>`. Đừng viết JavaScript chỉ kiểm tra HTTP 302 rồi kỳ vọng trang được điều hướng đúng; JSF Ajax runtime cần xử lý response theo contract của JSF.
+If the flow decides to redirect during an Ajax request, the JSF protocol can represent the redirect **inside the response body** as `<partial-response><redirect .../></partial-response>`. Do not write custom JavaScript that checks only for HTTP 302 expecting page navigation; the JSF Ajax runtime must process the response per the JSF contract.
 
-**Các điểm dễ sai:**
+**Common failure points:**
 
-- Browser gửi Ajax đến URL `/faces/...` thay vì URL flow `/registration?...`.
-- Handler Ajax mặc định không nhận diện được giao thức JSF, khiến redirect xử lý sai.
-- Mục tiêu `render` không khớp **client ID** do JSF naming container tạo.
-- Form sau transition tiếp tục sử dụng execution key cũ.
-- Browser nhận JSF `partial-response` nhưng code JavaScript tự xử lý nó như HTML fragment thường.
+- The browser sends Ajax to `/faces/...` instead of the flow URL `/registration?...`.
+- The default Ajax handler does not recognize the JSF protocol, causing redirects to be mishandled.
+- The `render` target does not match the **client ID** generated by the JSF naming container.
+- A form after a transition keeps using an old execution key.
+- The browser receives a JSF `partial-response`, yet custom JavaScript parses it as a plain HTML fragment.
 
-Cần kiểm thử cả HTTP request và nội dung partial response, không chỉ kiểm tra state cuối của Web Flow.
+Test both HTTP requests and partial response payloads, not just the final Web Flow state.
 
-## 11. JSF resources và mapping có thể gây nhầm lẫn
+## 11. JSF resources and mappings can cause confusion
 
-JSF component libraries thường cần JavaScript, CSS và resource handler của JSF. Các URL tài nguyên có thể mang đường dẫn/định danh `javax.faces.resource` hoặc `jakarta.faces.resource` tùy phiên bản và kiểu servlet mapping.
+JSF component libraries often require JavaScript, CSS, and the JSF resource handler. Resource URLs may carry `javax.faces.resource` or `jakarta.faces.resource` paths/identifiers depending on the version and servlet mapping style.
 
-Với DispatcherServlet `/` và FacesServlet có mapping riêng, cần kiểm tra:
+With `DispatcherServlet` on `/` and `FacesServlet` having its own mapping, verify:
 
-1. Resource URL được JSF render ra là gì?
-2. Request tới URL đó thực sự vào servlet/handler nào?
-3. Resource có status 200, đúng MIME type và nội dung không?
-4. Có bị Spring Security hoặc filter CSRF chặn nhầm không?
-5. Có bị `FlowHandlerMapping` nhận nhầm thành flow ID không?
+1. Which resource URLs does JSF render?
+2. Which servlet/handler actually receives requests to those URLs?
+3. Do resources return status 200, the right MIME type, and valid content?
+4. Are they mistakenly blocked by Spring Security or a CSRF filter?
+5. Are they mistakenly matched as a flow ID by `FlowHandlerMapping`?
 
-Không nên sửa tất cả link resource thành `/WEB-INF/views/...`. Tài nguyên JSF cần đi qua **cơ chế resource của JSF** hoặc một static resource handler được cấu hình phù hợp. Các XHTML view nằm trong `WEB-INF` thường không được phục vụ trực tiếp cho browser.
+Do not rewrite all resource links to `/WEB-INF/views/...`. JSF resources must go through **JSF's resource mechanism** or a properly configured static resource handler. XHTML views inside `WEB-INF` are normally not served directly to the browser.
 
-### Cấu hình hai nhóm URL rõ ràng
+### Configuring two clear URL groups
 
-Một cách tổ chức dễ bảo trì:
+A maintainable organization:
 
-| Nhóm URL | Bộ xử lý dự kiến | Ví dụ |
+| URL Group | Expected handler | Example |
 | --- | --- | --- |
-| Flow URL | `DispatcherServlet` → Web Flow | `/registration` |
-| Spring MVC API | `DispatcherServlet` → controller/API | `/api/workshops` |
-| JSF page trực tiếp, nếu có | `FacesServlet` theo mapping riêng | `/faces/help.xhtml` |
-| JSF resources | JSF resource handling theo mapping/config | `...faces.resource/...` |
-| Static assets bình thường | Static resource handler/container | `/assets/app.css` |
+| Flow URLs | `DispatcherServlet` → Web Flow | `/registration` |
+| Spring MVC APIs | `DispatcherServlet` → controller/API | `/api/workshops` |
+| Direct JSF pages, if any | `FacesServlet` via separate mapping | `/faces/help.xhtml` |
+| JSF resources | JSF resource handling per mapping/config | `...faces.resource/...` |
+| Normal static assets | Static resource handler/container | `/assets/app.css` |
 
-Cần kiểm tra routing thực tế bằng Network và log thay vì chỉ nhìn tên đuôi `.xhtml`.
+Verify actual routing with the Network tab and logs instead of judging solely by `.xhtml` suffixes.
 
-## 12. Quản lý dữ liệu: JSF view state không thay flow scope
+## 12. Data management: JSF view state does not replace flow scope
 
-Có ít nhất ba loại dữ liệu trong một flow JSF:
+There are at least three kinds of data in a JSF flow:
 
-- **Flow state:** state ID hiện tại, event/transition, execution key, snapshots.
-- **Model nghiệp vụ:** ví dụ bản nháp `registration` được Web Flow giữ trong `flowScope`.
-- **JSF component/view state:** cây component, giá trị nhập, thông tin giao diện và cấu trúc cần JSF phục hồi qua request.
+- **Flow state:** current state ID, events/transitions, execution key, snapshots.
+- **Business model:** e.g., the `registration` draft kept by Web Flow in `flowScope`.
+- **JSF component/view state:** component tree, submitted values, UI state, and structure JSF needs to restore across requests.
 
-JSF view state và Web Flow execution key **không thay thế cho nhau**. `javax.faces.ViewState` / `jakarta.faces.ViewState` đại diện cho dữ liệu phục vụ JSF view processing; execution key xác định lần chạy flow bên phía Web Flow. Tùy integration, form JSF cần mang đúng các trường ngầm để cả hai cơ chế hoạt động.
+JSF view state and the Web Flow execution key **do not replace each other**. `javax.faces.ViewState` / `jakarta.faces.ViewState` represents data for JSF view processing; the execution key identifies the flow run on the Web Flow side. Depending on the integration, the JSF form must carry the right hidden fields so both mechanisms work.
 
-| Dữ liệu | Nơi quản lý thích hợp | Lưu ý |
+| Data | Appropriate place to manage | Note |
 | --- | --- | --- |
-| `registration` | `flowScope` | Giữ bản nháp qua các state |
-| Giá trị component và JSF messages | JSF view/lifecycle | Phục vụ lỗi validation và render |
-| Execution key | Web Flow execution repository | Có thể thay đổi theo snapshot/response |
-| Đăng ký đã xác nhận | Service/database | Bền vững ngoài execution |
-| Dữ liệu dùng giữa nhiều tab | Per-flow execution hoặc storage theo định danh | Tránh session key cố định dùng chung |
+| `registration` | `flowScope` | Retains draft across states |
+| Component values and JSF messages | JSF view/lifecycle | Supports validation errors and rendering |
+| Execution key | Web Flow execution repository | May change across snapshots/responses |
+| Confirmed registration | Service/database | Persists outside the execution |
+| Data across multiple tabs | Per-flow execution or keyed storage | Avoid shared fixed session keys |
 
-Nếu người dùng quay lại từ `review`, bản nháp trong `flowScope` vẫn nên còn. Nhưng nếu browser dùng một JSF ViewState token cũ, việc restore component tree có thể thất bại tùy chính sách lưu view state; đó là một loại lỗi khác với việc model bị xóa.
+If the user navigates back from `review`, the draft in `flowScope` should still exist. However, if the browser submits an old JSF ViewState token, restoring the component tree may fail depending on the view-state saving policy; that is a different failure from the model being cleared.
 
-## 13. Bảo mật và transaction không được bỏ qua khi dùng JSF
+## 13. Security and transactions must not be skipped when using JSF
 
-Flow-driven JSF vẫn phải tuân thủ chính sách bảo mật của ứng dụng:
+Flow-driven JSF must still enforce the application's security policies:
 
-**Xác thực và phân quyền:** session đăng nhập và security context cần có ở request flow. Service ghi phải kiểm tra người dùng có quyền đăng ký/sửa tài nguyên đó. Không dựa vào một hidden field hoặc event action outcome để kết luận người dùng có quyền.
+**Authentication and authorization:** the login session and security context must be present on flow requests. Write services must verify the user is authorized to register or modify that resource. Never rely on a hidden field or action outcome to conclude a user is authorized.
 
-**CSRF:** POST chứa JSF form thường mang cơ chế state/token riêng của JSF; nhưng khi Spring Security bật CSRF protection, cần kiểm tra các bộ lọc, token repository và integration thực tế. Không giả định chỉ có `javax.faces.ViewState`/`jakarta.faces.ViewState` thì mặc nhiên thỏa mãn mọi cấu hình Spring Security CSRF.
+**CSRF:** POSTs containing JSF forms normally carry JSF's own state/token mechanism; however, when Spring Security CSRF protection is enabled, verify the filters, token repository, and actual integration. Do not assume `javax.faces.ViewState`/`jakarta.faces.ViewState` alone automatically satisfies every Spring Security CSRF configuration.
 
-**XSS:** JSF `h:outputText` thường escape dữ liệu theo cấu hình mặc định. Không tùy tiện dùng `escape="false"` với dữ liệu từ người dùng; khi cần HTML có kiểm soát, hãy sanitize và dùng component phù hợp.
+**XSS:** JSF `h:outputText` escapes data by default. Do not arbitrarily set `escape="false"` on user-supplied data; when controlled HTML is needed, sanitize it and use suitable components.
 
-**Idempotency:** event `confirm` có thể bị gửi lặp do double-click hoặc mất response. Service nên có khóa yêu cầu duy nhất và transaction để tránh ghi trùng. JSF disabled button hay Ajax loading indicator không thay thế cơ chế đó.
+**Idempotency:** the `confirm` event can be sent multiple times due to double-clicks or lost responses. Services should use a unique request key and transactions to prevent duplicate writes. A disabled JSF button or Ajax loading indicator does not replace that safeguard.
 
-**Session và timeout:** khi flow execution đã hết hạn, không nên tự động khởi động flow mới rồi phát lại `confirm` với dữ liệu cũ. Cần thông báo rõ và cho người dùng bắt đầu lại hoặc khôi phục bản nháp bền vững nếu nghiệp vụ hỗ trợ.
+**Sessions and timeouts:** when a flow execution expires, do not automatically launch a new flow and replay `confirm` with stale data. Inform the user clearly and let them restart or restore a persistent draft if the business workflow supports it.
 
-## 14. Phân biệt các loại lỗi tích hợp
+## 14. Distinguishing integration error types
 
-Khi một yêu cầu thất bại, hãy định vị tầng trước khi sửa cấu hình.
+When a request fails, locate the failing layer before editing configuration.
 
-| Triệu chứng | Tầng có thể sai | Cách kiểm tra |
+| Symptom | Potentially misconfigured layer | How to check |
 | --- | --- | --- |
-| `GET /registration` trả 404 | Servlet/handler mapping | DispatcherServlet có nhận URL? Flow registry có ID `registration`? |
-| Request trực tiếp tới FacesServlet thay vì Spring MVC | Servlet URL pattern | Có mapping `*.xhtml` hoặc `/faces/*` chiếm đường dẫn không? |
-| `FacesContext` null khi render | Spring Faces lifecycle integration | Listener có gắn vào đúng FlowExecutor? |
-| Không resolve được view `details.xhtml` | JSF view factory/resource path | View ID và vị trí Facelets đúng không? |
-| `#{registration.email}` null | Model/EL integration | Biến `registration` có trong flow scope? |
-| Nhấn Next nhưng flow không chuyển state | JSF outcome/Web Flow event | Outcome `next` có trùng transition `on="next"`? |
-| Validation lỗi nhưng không thấy message | JSF lifecycle/render | `h:message`, `required` và FacesContext đúng không? |
-| Ajax gửi thành full page request | JSF Ajax integration | Header `Faces-Request`, `JsfAjaxHandler`, `f:ajax` có hoạt động không? |
-| Ajax redirect không thay URL | Partial-response protocol | JSF runtime có xử lý `<redirect>` không? |
-| JSF CSS/JavaScript 404 | Resource routing | URL `faces.resource` được servlet nào phục vụ? |
-| Refresh tạo giao dịch hai lần | Service/action design | Idempotency và transition confirm có được bảo vệ? |
-| Hai tab làm mất bản nháp | Scope/session design | Có dùng session attribute chung không? |
-| Back báo view expired | JSF/Web Flow history/snapshot | JSF view state và execution key có còn hợp lệ? |
-| Bean/class không tìm thấy | Dependency/version | Có trộn `javax` và `jakarta` hoặc thiếu Spring Faces không? |
+| `GET /registration` returns 404 | Servlet/handler mapping | Does `DispatcherServlet` receive the URL? Does flow registry contain ID `registration`? |
+| Request goes directly to `FacesServlet` instead of Spring MVC | Servlet URL pattern | Is a `*.xhtml` or `/faces/*` mapping intercepting the path? |
+| `FacesContext` is null during render | Spring Faces lifecycle integration | Is the listener attached to the right `FlowExecutor`? |
+| Cannot resolve view `details.xhtml` | JSF view factory/resource path | Are the view ID and Facelets location correct? |
+| `#{registration.email}` is null | Model/EL integration | Is the `registration` variable in flow scope? |
+| Clicking Next does not change flow state | JSF outcome/Web Flow event | Does outcome `next` match transition `on="next"`? |
+| Validation fails but no message appears | JSF lifecycle/rendering | Are `h:message`, `required`, and `FacesContext` configured properly? |
+| Ajax sends a full page request | JSF Ajax integration | Are the `Faces-Request` header, `JsfAjaxHandler`, and `f:ajax` working? |
+| Ajax redirect does not change URL | Partial-response protocol | Does the JSF runtime process `<redirect>`? |
+| JSF CSS/JavaScript returns 404 | Resource routing | Which servlet serves `faces.resource` URLs? |
+| Refresh creates duplicate transaction | Service/action design | Are idempotency and the `confirm` transition protected? |
+| Two tabs lose draft data | Scope/session design | Is a shared session attribute being used? |
+| Back button reports view expired | JSF/Web Flow history/snapshot | Are both the JSF view state and execution key still valid? |
+| Bean/class not found | Dependency/version | Are `javax` and `jakarta` mixed, or is Spring Faces missing? |
 
-**Lỗi 404 ở `/registration` không nhất thiết do JSF**, vì request này có thể chưa hề đến tầng render JSF. Ngược lại, JSF resource 404 có thể xảy ra dù FlowHandlerMapping chạy hoàn toàn đúng.
+**A 404 at `/registration` is not necessarily caused by JSF**, because the request may never have reached the JSF rendering layer. Conversely, a JSF resource 404 can happen even when `FlowHandlerMapping` works completely properly.
 
-### Phương pháp debug theo từng lớp
+### Layer-by-layer debugging method
 
-1. Bật Network, kiểm tra URL, method, status, redirect, cookies và request body.
-2. Xác định servlet nào nhận request (DispatcherServlet hay FacesServlet).
-3. Nếu là flow URL, kiểm tra handler mapping tìm được flow ID chưa.
-4. Kiểm tra state hiện tại, event/outcome và execution key.
-5. Xác minh view factory, FacesContext và Facelets view ID.
-6. Nếu dùng Ajax, kiểm tra `Faces-Request` và `partial-response`.
-7. Kiểm tra lỗi validation, scope hoặc transaction ở tầng service.
-8. Xử lý riêng các vấn đề mất session, stale execution và browser Back.
+1. Open the Network tab and inspect URL, method, status, redirects, cookies, and request body.
+2. Identify which servlet receives the request (`DispatcherServlet` or `FacesServlet`).
+3. If it is a flow URL, verify handler mapping resolves the flow ID.
+4. Check current state, event/outcome, and execution key.
+5. Verify view factory, `FacesContext`, and Facelets view ID.
+6. If using Ajax, inspect `Faces-Request` and `partial-response`.
+7. Check validation, scope, or transaction errors at the service layer.
+8. Separately handle lost sessions, stale executions, and browser Back behavior.
 
-Không log công khai toàn bộ JSF ViewState, flow execution token hoặc dữ liệu nhạy cảm của form.
+Do not publicly log full JSF ViewState values, flow execution tokens, or sensitive form data.
 
-## 15. Kịch bản kiểm thử trước khi đưa vào sử dụng
+## 15. Pre-release test scenarios
 
-Một bộ kiểm thử đủ tốt cần bao phủ **routing**, **flow behavior**, **JSF lifecycle** và **nghiệp vụ**. Mock flow engine đơn thuần không chứng minh request thực tế vào đúng servlet.
+A solid test suite should cover **routing**, **flow behavior**, **JSF lifecycle**, and **business logic**. Mocking the flow engine alone does not prove real requests reach the right servlet.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| T1 | Khởi động container | FacesServlet và DispatcherServlet khởi tạo thành công |
-| T2 | GET `/registration` | DispatcherServlet nhận, flow bắt đầu ở `enterDetails` |
-| T3 | GET `/WEB-INF/views/registration/details.xhtml` trực tiếp | Không truy cập view nội bộ như public URL |
-| T4 | Submit form hợp lệ, outcome `next` | Flow đến `review` |
-| T5 | Thiếu email, click Next | JSF validation lỗi, giữ `enterDetails`, hiển thị message |
-| T6 | Click Cancel khi form sai | Hủy theo thiết kế, không bị chặn bởi validation |
-| T7 | Review → Edit | Về form, giữ bản nháp trong flow scope |
-| T8 | Review → Confirm | Action/service được gọi khi có quyền và dữ liệu hợp lệ |
-| T9 | Service trả `soldOut` | Flow đến view giải thích kết quả nghiệp vụ |
-| T10 | Hai request confirm cùng yêu cầu | Service không tạo bản ghi trùng |
-| T11 | `f:ajax` tìm kiếm/lọc | Request được nhận là JSF partial Ajax, DOM cập nhật đúng |
-| T12 | Ajax cần redirect | JSF partial response có chỉ dẫn redirect mà client xử lý |
-| T13 | JSF resource tải từ browser | Không 404, đúng content type và nội dung |
-| T14 | Không được xác thực/phân quyền | Bị chặn ở tầng bảo mật/service |
-| T15 | Flow execution đã hết hạn | Hướng dẫn bắt đầu lại, không tiếp tục xác nhận cũ |
-| T16 | JSF ViewState cũ hoặc sai | Hệ thống xử lý lỗi view state rõ ràng và an toàn |
-| T17 | Gửi event sai state | Không bỏ qua bước và không gọi service |
-| T18 | Hai tab mở hai execution | Dữ liệu bản nháp không bị lẫn |
+| T1 | Container startup | `FacesServlet` and `DispatcherServlet` initialize successfully |
+| T2 | GET `/registration` | `DispatcherServlet` receives it; flow starts in `enterDetails` |
+| T3 | Direct GET `/WEB-INF/views/registration/details.xhtml` | Internal view is not accessible as a public URL |
+| T4 | Submit valid form, outcome `next` | Flow transitions to `review` |
+| T5 | Missing email, click Next | JSF validation fails, stays on `enterDetails`, displays message |
+| T6 | Click Cancel on invalid form | Cancels per design, not blocked by validation |
+| T7 | Review → Edit | Returns to form, preserves draft in flow scope |
+| T8 | Review → Confirm | Action/service runs when authorized and data is valid |
+| T9 | Service returns `soldOut` | Flow moves to view explaining the business result |
+| T10 | Two confirm requests for same submission | Service does not create duplicate records |
+| T11 | `f:ajax` search/filter | Request recognized as JSF partial Ajax; DOM updates properly |
+| T12 | Ajax requiring redirect | JSF partial response includes redirect directive handled by client |
+| T13 | JSF resources loaded by browser | No 404, valid content type and body |
+| T14 | Unauthenticated/unauthorized | Blocked at security/service layer |
+| T15 | Expired flow execution | Prompts to restart; does not resume stale confirmation |
+| T16 | Stale or invalid JSF ViewState | System handles view-state error clearly and safely |
+| T17 | Event sent for wrong state | Does not skip steps or invoke service |
+| T18 | Two tabs open two executions | Draft data does not bleed across tabs |
 
-Ví dụ pseudocode kiểm thử hành trình (không phải API test thực của một thư viện):
+Example journey test pseudocode (not a specific library's test API):
 
 ```text
 HTTP GET /registration
@@ -684,11 +684,11 @@ HTTP POST flow execution URL
   -> persistedRegistrations == 1
 ```
 
-Khi triển khai thực tế, có thể kết hợp test flow với Spring Web Flow test support, unit test validator/action, integration test HTTP servlet mapping và E2E test JSF/Ajax bằng trình duyệt. **MockMvc** có thể giúp kiểm tra một phần Spring MVC, nhưng không mặc nhiên mô phỏng đầy đủ JSF lifecycle và một servlet container thật; nên có ít nhất một bộ test chạy trong môi trường tích hợp tương đương production.
+In practice, combine flow tests using Spring Web Flow test support, unit tests for validators/actions, HTTP servlet mapping integration tests, and browser E2E tests for JSF/Ajax. **MockMvc** can test part of Spring MVC, but it does not natively simulate the full JSF lifecycle and a real servlet container; maintain at least one test suite running in an integration environment equivalent to production.
 
-## 16. Bài thực hành: sửa cấu hình hai servlet bị xung đột
+## 16. Lab exercise: fixing two conflicting servlets
 
-Giả sử dự án có hai cấu hình sau:
+Suppose a project has these two configurations:
 
 ```xml
 <servlet-mapping>
@@ -702,35 +702,35 @@ Giả sử dự án có hai cấu hình sau:
 </servlet-mapping>
 ```
 
-Và người phát triển quyết định dùng `/registration.xhtml` làm URL của Spring Web Flow.
+And a developer decides to use `/registration.xhtml` as the Spring Web Flow URL.
 
-**Vấn đề:** với servlet mapping theo extension, request `/registration.xhtml` có thể được chuyển thẳng tới FacesServlet, nên Spring MVC không thấy request để kích hoạt FlowHandlerMapping. Ngoài ra, đặt view file XHTML ở URL public có thể khiến người dùng bỏ qua ngữ cảnh flow.
+**Problem:** with extension-based servlet mapping, requests to `/registration.xhtml` can be routed straight to `FacesServlet`, so Spring MVC never sees the request to trigger `FlowHandlerMapping`. In addition, exposing XHTML view files at public URLs can allow users to bypass the flow context.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Đổi URL khởi động flow sang `/registration` và giữ `*.xhtml` chỉ cho những trang JSF trực tiếp nếu dự án thực sự cần.
-2. Kiểm tra DispatcherServlet nhận `GET /registration` và mapping tìm được flow ID `registration`.
-3. Đặt các Facelets view vào `/WEB-INF/views/registration/`, tham chiếu bằng view ID trong XML flow.
-4. Đăng ký `JsfViewFactoryCreator` và listener JSF với đúng registry/executor.
-5. Chuyển form Facelets sang dùng action outcome `next` / `edit` / `confirm`.
-6. Thử gửi form hợp lệ, form lỗi và event không thuộc state hiện tại.
-7. Bật JSF Ajax cho một thao tác lọc; xác minh resource URLs và partial response.
-8. Kiểm tra trạng thái khi session/flow hết hạn và khi người dùng mở hai tab.
-9. Viết kiểm thử tích hợp bảo đảm `/registration` không bị FacesServlet trực tiếp nhận.
-10. Đối chiếu dependency để không trộn API `javax.faces` với `jakarta.faces`.
+1. Change the flow launch URL to `/registration` and keep `*.xhtml` only for direct JSF pages if the project truly needs them.
+2. Verify `DispatcherServlet` receives `GET /registration` and the mapping resolves flow ID `registration`.
+3. Place Facelets views under `/WEB-INF/views/registration/`, referencing them by view ID in the flow XML.
+4. Register `JsfViewFactoryCreator` and the JSF listener on the proper registry/executor.
+5. Switch Facelets forms to use action outcomes `next` / `edit` / `confirm`.
+6. Test submitting a valid form, an invalid form, and an event invalid for the current state.
+7. Enable JSF Ajax for a filter operation; verify resource URLs and partial responses.
+8. Check behavior when a session/flow expires and when the user opens two tabs.
+9. Write an integration test ensuring `/registration` is not handled directly by `FacesServlet`.
+10. Audit dependencies so `javax.faces` and `jakarta.faces` APIs are not mixed.
 
-### Tiêu chí tự đánh giá
+### Self-assessment checklist
 
-- [ ] Có sơ đồ cho thấy servlet nào nhận flow URL và servlet nào khởi tạo JSF.
-- [ ] URL flow không trùng mapping của FacesServlet.
-- [ ] FlowHandlerMapping và FlowHandlerAdapter được gắn vào đúng DispatcherServlet context.
-- [ ] Registry chứa flow ID, view factory phù hợp với JSF và listener được gắn đúng executor.
-- [ ] Các view `.xhtml` được render bởi JSF/Facelets, không bị gửi ra như static HTML.
-- [ ] Form JSF phát outcome tương ứng với event Web Flow.
-- [ ] Binding/validation và thông báo lỗi hoạt động theo JSF lifecycle.
-- [ ] Model trong flow scope giữ dữ liệu khi quay lại và không trộn giữa hai execution.
-- [ ] JSF Ajax và resource requests được route/parse đúng giao thức.
-- [ ] Security, CSRF, transaction, retry và idempotency được bảo vệ ở đúng tầng.
-- [ ] Có test HTTP mapping, flow navigation, JSF Ajax, stale execution và hết phiên.
+- [ ] Have a diagram showing which servlet receives flow URLs and which initializes JSF.
+- [ ] Flow URLs do not collide with `FacesServlet` mappings.
+- [ ] `FlowHandlerMapping` and `FlowHandlerAdapter` are registered in the right `DispatcherServlet` context.
+- [ ] Registry contains the flow ID, the view factory matches JSF, and the listener is attached to the right executor.
+- [ ] `.xhtml` views are rendered by JSF/Facelets rather than served as static HTML.
+- [ ] JSF forms emit outcomes matching Web Flow events.
+- [ ] Binding/validation and error messages work per the JSF lifecycle.
+- [ ] Models in flow scope preserve data when going back and do not mix across executions.
+- [ ] JSF Ajax and resource requests route and parse per protocol.
+- [ ] Security, CSRF, transactions, retries, and idempotency are protected at the proper layers.
+- [ ] Tests cover HTTP mapping, flow navigation, JSF Ajax, stale executions, and session expiration.
 
-**Kết luận:** khởi tạo `FacesServlet` và định tuyến qua `DispatcherServlet` là hai công việc bổ trợ nhưng không đồng nhất. `FacesServlet` giúp thiết lập khả năng chạy JSF; `DispatcherServlet` cùng `FlowHandlerMapping`, `FlowHandlerAdapter` và `FlowExecutor` chịu trách nhiệm xử lý các request flow; Spring Faces nối JSF lifecycle/view vào hành trình state/event/transition. Cấu hình tách bạch sẽ giúp ứng dụng có giao diện JSF phong phú mà vẫn tận dụng Spring Web Flow để quản lý bản nháp, điều hướng nhiều bước và phục hồi lỗi nhất quán.
+**Conclusion:** initializing `FacesServlet` and routing through `DispatcherServlet` are complementary yet distinct tasks. `FacesServlet` establishes the ability to run JSF; `DispatcherServlet` together with `FlowHandlerMapping`, `FlowHandlerAdapter`, and `FlowExecutor` handles flow requests; Spring Faces connects the JSF lifecycle/views to the state/event/transition journey. A clean separation lets applications offer rich JSF interfaces while leveraging Spring Web Flow for draft state, multi-step navigation, and consistent error recovery.

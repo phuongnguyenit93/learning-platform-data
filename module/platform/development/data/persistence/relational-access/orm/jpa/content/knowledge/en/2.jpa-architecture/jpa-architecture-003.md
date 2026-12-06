@@ -1,64 +1,64 @@
-# Mối liên hệ giữa persistence unit, nguồn dữ liệu và mô hình entity trong JPA
+# Relationship Between Persistence Unit, Data Source, and Entity Model in JPA
 
-Trong Jakarta Persistence (JPA), **persistence unit (PU)**, **nguồn dữ liệu (DataSource/JDBC)** và **mô hình entity** là ba khái niệm liên kết với nhau nhưng có trách nhiệm khác nhau:
+In Jakarta Persistence (JPA), the **persistence unit (PU)**, **data source (DataSource/JDBC)**, and **entity model** are three interconnected concepts with distinct responsibilities:
 
-- **Persistence unit:** một tập cấu hình persistence có tên, chỉ ra những lớp nào được quản lý, kết nối nào được dùng và giao dịch được điều phối ra sao.
-- **Nguồn dữ liệu:** cung cấp các kết nối JDBC tới cơ sở dữ liệu quan hệ.
-- **Mô hình entity:** mô tả cách đối tượng Java, thuộc tính và quan hệ giữa đối tượng ánh xạ tới bảng, cột và khóa ngoại.
+- **Persistence unit:** a named set of persistence configurations specifying which classes are managed, which connection is used, and how transactions are coordinated.
+- **Data source:** provides JDBC connections to the relational database.
+- **Entity model:** describes how Java objects, properties, and relationships between objects map to tables, columns, and foreign keys.
 
-JPA provider (ví dụ Hibernate ORM) sử dụng **metadata của entity** để hiểu *cần đọc/ghi dữ liệu theo cấu trúc nào* và sử dụng **nguồn dữ liệu** để biết *đọc/ghi ở cơ sở dữ liệu nào*. Persistence unit là đầu mối ghép các cấu hình đó lại để ứng dụng làm việc thống nhất.
+The JPA provider (for example, Hibernate ORM) uses **entity metadata** to understand *what structure to read/write data with* and uses the **data source** to know *which database to read/write against*. The persistence unit is the hub that ties those configurations together so the application works cohesively.
 
-## 1. Nhìn toàn bộ đường đi từ Java tới database
+## 1. Viewing the full path from Java to the database
 
 ~~~text
-                         ỨNG DỤNG JAVA
-                               |
-                    EntityManagerFactory
-                     (PU tên "storePU")
-                               |
-                        EntityManager
-                    + persistence context
-                               |
-                          JPA provider
-                    (ví dụ: Hibernate)
-                       /            \
-                      /              \
-              Entity metadata     DataSource / JDBC
-              Customer, Order...         |
-              @Table, @Column...     Connection
-                      \              /
-                       \            /
-                         DATABASE
-                  tables, columns, indexes,
-                      primary/foreign keys
+                         JAVA APPLICATION
+                                |
+                     EntityManagerFactory
+                      (PU named "storePU")
+                                |
+                          EntityManager
+                     + persistence context
+                                |
+                           JPA provider
+                     (e.g., Hibernate)
+                        /            \
+                       /              \
+               Entity metadata     DataSource / JDBC
+               Customer, Order...         |
+               @Table, @Column...     Connection
+                       \              /
+                        \            /
+                           DATABASE
+                   tables, columns, indexes,
+                       primary/foreign keys
 ~~~
 
-| Thành phần | Câu hỏi mà nó trả lời | Vai trò |
+| Component | Question it answers | Role |
 | --- | --- | --- |
-| Persistence unit | “Dùng tập entity và cấu hình persistence nào?” | Định danh tập metadata, lựa chọn provider/kết nối/giao dịch |
-| DataSource hoặc JDBC properties | “Lấy connection từ đâu?” | Cung cấp `java.sql.Connection` tới DB; có thể dùng connection pool |
-| Entity model | “Object nào tương ứng bảng/cột/quan hệ nào?” | Cung cấp ánh xạ ORM qua annotation hoặc XML |
-| EntityManagerFactory | “Tạo các EntityManager dựa trên PU này bằng cách nào?” | Khởi tạo một lần cho cấu hình PU và tạo `EntityManager` |
-| EntityManager + persistence context | “Instance entity nào đang được quản lý trong đơn vị làm việc?” | Đọc/ghi entity, theo dõi thay đổi, đồng bộ với DB |
+| Persistence unit | "Which set of entities and persistence configuration should be used?" | Identifies metadata set, selects provider/connection/transactions |
+| DataSource or JDBC properties | "Where are connections obtained from?" | Provides `java.sql.Connection` to DB; may use a connection pool |
+| Entity model | "Which object corresponds to which table/column/relationship?" | Supplies ORM mapping via annotations or XML |
+| EntityManagerFactory | "How are EntityManager instances created based on this PU?" | Initialized once for the PU configuration and creates `EntityManager` |
+| EntityManager + persistence context | "Which entity instances are currently managed in the unit of work?" | Reads/writes entities, tracks changes, synchronizes with DB |
 
-**Phân biệt đặc biệt quan trọng:** *persistence unit* mô tả tập cấu hình và mapping dùng cho việc lưu trữ; *persistence context* theo dõi những **instance cụ thể** đang ở trạng thái managed. Persistence unit không phải một session, không phải database vật lý và cũng không phải một connection cố định.
+**Especially important distinction:** the *persistence unit* describes the set of configurations and mappings used for persistence; the *persistence context* tracks specific **instances** currently in the managed state. A persistence unit is not a session, not a physical database, and not a fixed connection.
 
-## 2. Một persistence unit thực sự định nghĩa những gì?
+## 2. What does a persistence unit actually define?
 
-Trong JPA, mỗi PU có một tên, ví dụ `storePU`. Tùy cách triển khai, nó chứa:
+In JPA, each PU has a name, for example `storePU`. Depending on deployment, it contains:
 
-1. **Tập lớp được quản lý:** entity class, metadata từ `@Embeddable`, `@MappedSuperclass`, converter, mapping XML và các thành phần persistence liên quan.
-2. **Cách lấy kết nối:** JTA DataSource, non-JTA DataSource hoặc các thuộc tính JDBC trong ứng dụng Java SE.
-3. **Kiểu giao dịch:** `JTA` hoặc `RESOURCE_LOCAL`.
-4. **Thuộc tính provider:** các tùy chọn xử lý SQL, schema, logging, cache…; nhiều tùy chọn là đặc thù Hibernate hay provider khác, không phải mọi thuộc tính đều thuộc tiêu chuẩn JPA.
+1. **Set of managed classes:** entity classes, metadata from `@Embeddable`, `@MappedSuperclass`, converters, XML mappings, and related persistence components.
+2. **Connection acquisition method:** JTA DataSource, non-JTA DataSource, or JDBC properties in Java SE applications.
+3. **Transaction type:** `JTA` or `RESOURCE_LOCAL`.
+4. **Provider properties:** options for SQL handling, schema, logging, caching, etc.; many options are specific to Hibernate or another provider, not all properties belong to the JPA standard.
 
-Một cách khai báo tường minh là file `META-INF/persistence.xml`. Trong Spring Boot, framework có thể tự cấu hình `EntityManagerFactory`, nguồn dữ liệu và bước quét entity, nên không nhất thiết có file XML; vai trò kiến trúc của các thành phần vẫn tương tự.
+One explicit way to declare it is the `META-INF/persistence.xml` file. In Spring Boot, the framework can auto-configure `EntityManagerFactory`, the data source, and entity scanning, so an XML file is not necessarily present; the architectural roles of the components remain similar.
 
-Việc class được đăng ký trong PU **không có nghĩa** bảng sẽ tự xuất hiện. Cần chuẩn bị schema khớp với mapping, thường qua migration SQL (Flyway/Liquibase) hoặc schema generation khi chủ động cấu hình.
+Registering a class in a PU **does not mean** the table will automatically appear. A schema matching the mapping must be prepared, typically via SQL migrations (Flyway/Liquibase) or schema generation when explicitly configured.
 
-## 3. Ví dụ xuyên suốt: khách hàng và đơn hàng
+## 3. Running example: customers and orders
 
-Giả sử có PostgreSQL database `store_db`. Java có hai loại object: `Customer` và `PurchaseOrder`. Một khách hàng có nhiều đơn hàng; một đơn hàng thuộc một khách hàng.
+Suppose there is a PostgreSQL database `store_db`. Java has two object types: `Customer` and `PurchaseOrder`. A customer has many orders; an order belongs to one customer.
 
 ~~~text
 Java domain model                  Relational schema
@@ -74,9 +74,9 @@ PurchaseOrder                       purchase_orders
                                      FOREIGN KEY -> customers.id
 ~~~
 
-### 3.1. Khai báo entity model
+### 3.1. Declaring the entity model
 
-Ví dụ dùng Jakarta Persistence 3.x với package `jakarta.persistence`:
+Example using Jakarta Persistence 3.x with the `jakarta.persistence` package:
 
 ~~~java
 package com.example.store;
@@ -99,7 +99,7 @@ public class Customer {
     private String name;
 
     protected Customer() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-argument constructor.
     }
 
     public Customer(String name) {
@@ -158,14 +158,14 @@ public class PurchaseOrder {
 }
 ~~~
 
-- `@Entity` đánh dấu loại object có thể được JPA quản lý, với điều kiện class nằm trong tập managed classes của PU.
-- `@Table`, `@Column` định nghĩa bảng và cột; `@Id` là khóa định danh entity; `@GeneratedValue` yêu cầu cơ chế tạo khóa.
-- `@ManyToOne` biểu diễn quan hệ nhiều đơn hàng cùng tham chiếu một khách hàng; `@JoinColumn` xác định cột `customer_id` chứa khóa ngoại.
-- `FetchType.LAZY` là yêu cầu trì hoãn tải quan hệ ở mức gợi ý; thời điểm truy cập dữ liệu thực tế còn phụ thuộc provider và cách truy vấn.
+- `@Entity` marks a class as manageable by JPA, provided the class is in the PU's managed classes set.
+- `@Table` and `@Column` define the table and column; `@Id` is the entity identifier key; `@GeneratedValue` requests a key generation mechanism.
+- `@ManyToOne` represents a relationship where many orders reference one customer; `@JoinColumn` specifies the `customer_id` column holding the foreign key.
+- `FetchType.LAZY` is a hint-level request to defer loading the relationship; the actual time data is accessed still depends on the provider and query.
 
-**Quan hệ object và quan hệ database khác cách thể hiện:** code giữ một tham chiếu `PurchaseOrder.customer`, còn database giữ giá trị khóa ngoại `purchase_orders.customer_id`. Provider áp dụng mapping để chuyển đổi hai chiều.
+**Object relationships and database relationships differ in representation:** code holds a `PurchaseOrder.customer` reference, whereas the database holds the foreign key value `purchase_orders.customer_id`. The provider applies the mapping to convert in both directions.
 
-Nếu chủ động tạo schema PostgreSQL cho ví dụ, có thể dùng:
+If creating the PostgreSQL schema manually for the example, you can use:
 
 ~~~sql
 CREATE TABLE customers (
@@ -182,11 +182,11 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Schema thực tế có thể thêm index, ràng buộc nghiệp vụ và migration. Mapping JPA cần khớp với cấu trúc đã triển khai.
+A real schema may add indexes, business constraints, and migrations. JPA mappings must match the deployed structure.
 
-### 3.2. Khai báo persistence unit nối entity với nguồn dữ liệu
+### 3.2. Declaring the persistence unit connecting entities to the data source
 
-Trong Java SE, đặt file tại `src/main/resources/META-INF/persistence.xml`:
+In Java SE, place the file at `src/main/resources/META-INF/persistence.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -215,15 +215,15 @@ Trong Java SE, đặt file tại `src/main/resources/META-INF/persistence.xml`:
 </persistence>
 ~~~
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| `name="storePU"` | Tên PU mà code dùng khi tạo `EntityManagerFactory` |
-| `transaction-type="RESOURCE_LOCAL"` | Giao dịch do ứng dụng quản lý qua `EntityTransaction` |
-| Hai thẻ `<class>` | Hai entity nằm trong mô hình do PU quản lý |
-| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Giới hạn việc lấy thêm class ngoài danh sách trong ví dụ |
-| `jakarta.persistence.jdbc.*` | Địa chỉ database, JDBC driver và thông tin xác thực |
+| `name="storePU"` | PU name used by code when creating `EntityManagerFactory` |
+| `transaction-type="RESOURCE_LOCAL"` | Transactions managed by the application via `EntityTransaction` |
+| Two `<class>` tags | The two entities in the model managed by the PU |
+| `<exclude-unlisted-classes>true</exclude-unlisted-classes>` | Limits picking up additional classes outside the list in this example |
+| `jakarta.persistence.jdbc.*` | Database address, JDBC driver, and credentials |
 
-Ví dụ giả định project đã thêm Jakarta Persistence API, một JPA provider và PostgreSQL JDBC driver vào classpath. Mật khẩu `YOUR_PASSWORD` chỉ là ký hiệu minh họa; hệ thống thực nên lấy thông tin nhạy cảm từ cấu hình môi trường hoặc secret manager, không đưa mật khẩu thật vào source control.
+The example assumes the project has added the Jakarta Persistence API, a JPA provider, and the PostgreSQL JDBC driver to the classpath. The password `YOUR_PASSWORD` is just an illustrative placeholder; real systems should obtain sensitive information from environment configuration or a secret manager, rather than putting real passwords in source control.
 
 ~~~text
                  PU "storePU"
@@ -237,9 +237,9 @@ Ví dụ giả định project đã thêm Jakarta Persistence API, một JPA pro
                          customers  purchase_orders
 ~~~
 
-Đổi JDBC URL có thể chuyển nơi ghi dữ liệu mà không cần đổi các annotation entity, **nếu schema ở nơi mới tương thích**. Ngược lại, thay `@Table(name = ...)` chỉ thay ánh xạ bảng, không thay nguồn kết nối.
+Changing the JDBC URL can switch where data is written without changing entity annotations, **provided the schema at the new location is compatible**. Conversely, changing `@Table(name = ...)` only changes the table mapping, not the connection source.
 
-### 3.3. Ứng dụng sử dụng persistence unit
+### 3.3. Application using the persistence unit
 
 ~~~java
 import java.math.BigDecimal;
@@ -282,21 +282,21 @@ public class StoreExample {
 }
 ~~~
 
-Đường đi của dữ liệu:
+Data flow:
 
-1. `Persistence.createEntityManagerFactory("storePU")` tìm PU có tên tương ứng, đọc cấu hình, nạp metadata entity và khởi tạo provider.
-2. `emf.createEntityManager()` tạo một `EntityManager` gắn với persistence context để quản lý các instance.
-3. `begin()` mở giao dịch local. `persist(customer)` và `persist(order)` khiến hai object được quản lý và cần được ghi xuống database.
-4. Provider tra metadata để biết bảng/cột/khóa ngoại; lấy connection từ nguồn JDBC của PU; thực thi SQL INSERT tại thời điểm phù hợp.
-5. `commit()` đồng bộ các thay đổi còn chờ và hoàn tất giao dịch; `close()` giải phóng tài nguyên.
+1. `Persistence.createEntityManagerFactory("storePU")` locates the matching PU, reads configuration, loads entity metadata, and initializes the provider.
+2. `emf.createEntityManager()` creates an `EntityManager` associated with a persistence context to manage instances.
+3. `begin()` starts a local transaction. `persist(customer)` and `persist(order)` cause both objects to become managed and scheduled to be written to the database.
+4. The provider looks up metadata to know the tables/columns/foreign keys; acquires a connection from the PU's JDBC source; executes SQL INSERTs at the appropriate time.
+5. `commit()` synchronizes pending changes and completes the transaction; `close()` releases resources.
 
-Với `GenerationType.IDENTITY`, provider có thể cần thực thi INSERT sớm để lấy ID; do đó không thể kết luận rằng SQL chỉ chạy khi gọi `commit()`, hay mọi lệnh `persist()` đều chạy SQL ngay lập tức.
+With `GenerationType.IDENTITY`, the provider may need to execute INSERT early to obtain the ID; therefore, one cannot conclude that SQL only runs on `commit()`, or that every `persist()` runs SQL immediately.
 
-Thông thường, một `EntityManagerFactory` được dùng lại trong thời gian chạy ứng dụng, còn `EntityManager` có phạm vi ngắn hơn và **không thread-safe**. Connection JDBC có thể được lấy và trả về pool theo nhu cầu; không có quan hệ cứng “một EntityManager = một JDBC connection”.
+Typically, one `EntityManagerFactory` is reused for the application's runtime, while `EntityManager` is shorter-lived and **not thread-safe**. JDBC connections can be acquired and returned to the pool as needed; there is no rigid "one EntityManager = one JDBC connection" relationship.
 
-## 4. Khi nguồn dữ liệu do Jakarta EE container cung cấp
+## 4. When the data source is provided by a Jakarta EE container
 
-Trong Jakarta EE, container có thể cấu hình một `DataSource` có JNDI name và quản lý giao dịch JTA. Khi đó PU có thể ghi:
+In Jakarta EE, the container can configure a `DataSource` with a JNDI name and manage JTA transactions. The PU can then declare:
 
 ~~~xml
 <persistence-unit name="storeJtaPU" transaction-type="JTA">
@@ -306,36 +306,36 @@ Trong Jakarta EE, container có thể cấu hình một `DataSource` có JNDI na
 </persistence-unit>
 ~~~
 
-`java:comp/env/jdbc/StoreDS` phải được môi trường triển khai định nghĩa và trỏ đến nguồn dữ liệu thật. Component do container quản lý có thể sử dụng:
+`java:comp/env/jdbc/StoreDS` must be defined by the deployment environment and point to a real data source. A container-managed component can use:
 
 ~~~java
 @PersistenceContext(unitName = "storeJtaPU")
 private EntityManager entityManager;
 ~~~
 
-Với JTA, transaction thường được điều khiển bởi container hoặc ranh giới `jakarta.transaction.Transactional`. Không gọi `entityManager.getTransaction().begin()` trên container-managed JTA entity manager như trong ví dụ `RESOURCE_LOCAL`.
+With JTA, transactions are typically controlled by the container or `jakarta.transaction.Transactional` boundaries. Do not call `entityManager.getTransaction().begin()` on a container-managed JTA entity manager as in the `RESOURCE_LOCAL` example.
 
-| Khía cạnh | RESOURCE_LOCAL | JTA |
+| Aspect | RESOURCE_LOCAL | JTA |
 | --- | --- | --- |
-| Nguồn kết nối minh họa | `jakarta.persistence.jdbc.*` hoặc non-JTA DataSource | `<jta-data-source>` |
-| Chủ thể quản lý giao dịch | Ứng dụng qua `EntityTransaction` | Transaction manager/container |
-| Cách nhận EntityManager thường gặp | `EntityManagerFactory.createEntityManager()` | `@PersistenceContext` hoặc cơ chế container |
-| Mô hình entity | Các class `@Entity` | Có thể dùng cùng các class `@Entity` |
+| Illustrative connection source | `jakarta.persistence.jdbc.*` or non-JTA DataSource | `<jta-data-source>` |
+| Transaction manager | Application via `EntityTransaction` | Transaction manager/container |
+| Typical way to obtain EntityManager | `EntityManagerFactory.createEntityManager()` | `@PersistenceContext` or container mechanism |
+| Entity model | `@Entity` classes | Can use the same `@Entity` classes |
 
-Trong cấu hình JTA nâng cao, PU có thể có thêm non-JTA DataSource phục vụ một số truy cập. Vì vậy không nên đồng nhất một PU với đúng một connection vật lý. Số lượng connection, pooling và thời gian giữ connection phụ thuộc provider, DataSource và transaction manager.
+In advanced JTA configurations, a PU may also have a non-JTA DataSource for certain accesses. Thus, one should not equate one PU with exactly one physical connection. Connection count, pooling, and hold duration depend on the provider, DataSource, and transaction manager.
 
-## 5. Quan hệ giữa PU, database và entity không phải lúc nào cũng một-một
+## 5. Relationships among PU, database, and entities are not always one-to-one
 
-| Tình huống | Ý nghĩa kiến trúc |
+| Scenario | Architectural meaning |
 | --- | --- |
-| **Một PU quản lý nhiều entity** | `Customer`, `PurchaseOrder`, `Product` có thể dùng chung một tập cấu hình kết nối/transaction. |
-| **Một entity ánh xạ nhiều bảng** | Có thể do kế thừa entity, `@SecondaryTable` hoặc kiểu mapping phức tạp hơn. |
-| **Nhiều entity dùng chung bảng** | Có thể gặp với inheritance mapping và một số trường hợp đặc biệt. |
-| **Một PU truy cập nhiều schema** | Có thể ánh xạ các entity tới bảng ở các schema khác nhau khi DB và quyền cho phép. |
-| **Hai PU cùng dùng một DataSource** | Vẫn là hai `EntityManagerFactory`/tập metadata khác nhau và có persistence context riêng. |
-| **Hai PU dùng hai DataSource** | Thường chia nhóm entity và trách nhiệm truy cập dữ liệu; transaction local của một PU không tự bao trùm cả hai. |
+| **One PU manages multiple entities** | `Customer`, `PurchaseOrder`, `Product` can share a single connection/transaction configuration set. |
+| **One entity maps to multiple tables** | May result from entity inheritance, `@SecondaryTable`, or more complex mapping styles. |
+| **Multiple entities share a table** | Can occur with inheritance mapping and some special cases. |
+| **One PU accesses multiple schemas** | Can map entities to tables in different schemas when DB and permissions allow. |
+| **Two PUs share one DataSource** | Still two distinct `EntityManagerFactory`/metadata sets with separate persistence contexts. |
+| **Two PUs use two DataSources** | Typically separates entity groups and data access responsibilities; a local transaction of one PU does not automatically span both. |
 
-Ví dụ hệ thống chia dữ liệu vận hành và báo cáo:
+Example of a system separating operational and reporting data:
 
 ~~~text
                     Application
@@ -350,17 +350,17 @@ Ví dụ hệ thống chia dữ liệu vận hành và báo cáo:
              orders_db      reports_db
 ~~~
 
-Truy vấn JPQL thông thường chạy trong một `EntityManager` của một PU. Không thể mặc nhiên viết một JPQL join giữa entity thuộc hai PU ở hai database rồi kỳ vọng JPA tự gộp kết quả. Cần giải pháp rõ ràng ở tầng service, tích hợp dữ liệu hoặc hạ tầng database phù hợp.
+Regular JPQL queries run within one `EntityManager` of one PU. You cannot naturally write a JPQL join between entities belonging to two PUs on two databases and expect JPA to merge the results automatically. An explicit solution at the service layer, data integration layer, or database infrastructure is required.
 
-## 6. Persistence context nằm ở vị trí nào?
+## 6. Where does the persistence context sit?
 
-Đây là một ranh giới cần nắm chắc khi học kiến trúc JPA:
+This is a boundary you must grasp firmly when learning JPA architecture:
 
-- **PU** cung cấp định nghĩa: `Customer` ánh xạ vào `customers` và sử dụng nguồn kết nối nào.
-- **Persistence context** lưu trạng thái: instance `Customer` có ID bằng 10 đang managed, có thuộc tính nào bị sửa và cần flush hay không.
-- **Database** lưu dữ liệu bền vững sau transaction được commit.
+- **The PU** provides definitions: `Customer` maps to `customers` and which connection source is used.
+- **The persistence context** stores state: the `Customer` instance with ID 10 is managed, whether any properties were modified, and whether it needs flushing.
+- **The database** stores durable data after a transaction is committed.
 
-Ví dụ trong cùng một persistence context:
+Example in the same persistence context:
 
 ~~~java
 Customer c1 = em.find(Customer.class, 10L);
@@ -368,37 +368,37 @@ Customer c2 = em.find(Customer.class, 10L);
 boolean sameInstance = (c1 == c2); // true
 ~~~
 
-Hai `EntityManager`/persistence context tách biệt có thể tạo hai Java object khác nhau cho cùng một dòng DB. Provider duy trì tính đồng nhất instance *trong một persistence context*, chứ PU không phải một cache managed entity toàn cục. Nếu entity đã detached hoặc context đóng, truy cập quan hệ lazy chưa nạp có thể thất bại; cần thiết kế transaction và phạm vi đọc dữ liệu phù hợp.
+Two separate `EntityManager`/persistence contexts can create two different Java objects for the same DB row. The provider maintains instance identity *within a single persistence context*; a PU is not a global cache of managed entities. If an entity is detached or the context is closed, accessing unloaded lazy relationships can fail; transactions and data reading scopes must be designed accordingly.
 
-## 7. Các lỗi thường gặp và cách xác định tầng gây lỗi
+## 7. Common errors and how to identify the faulty layer
 
-| Triệu chứng | Kiểm tra đầu tiên | Giải thích |
+| Symptom | First check | Explanation |
 | --- | --- | --- |
-| Không tìm thấy persistence provider hoặc tạo factory thất bại | Dependency provider, vị trí `META-INF/persistence.xml`, tên PU | API JPA không tự triển khai ORM |
-| “Not a managed type” / “Unknown entity” | `@Entity`, `<class>`, phạm vi entity scanning, PU được chọn | Class chưa thuộc tập managed entity |
-| Không kết nối được, sai user/password | JDBC URL, driver, cổng, DB, DataSource/JNDI, credentials | Tầng nguồn dữ liệu không cấp được connection hợp lệ |
-| Ghi vào nhầm database | PU, cấu hình môi trường, nguồn kết nối thực tế | Annotation entity không quy định máy chủ DB |
-| Thiếu bảng/cột hoặc foreign key sai | `@Table`, `@Column`, `@JoinColumn` và schema/migration | Metadata ORM và cấu trúc relational không khớp |
-| Transaction required hoặc ghi không hoàn tất | `JTA` hay `RESOURCE_LOCAL`, ranh giới transaction | Entity operation cần transaction phù hợp |
-| Không thể lazy-load ngoài transaction/context | Phạm vi persistence context, `JOIN FETCH`/entity graph khi cần | Truy vấn bổ sung không còn ngữ cảnh truy cập |
+| Persistence provider not found or factory creation fails | Provider dependency, `META-INF/persistence.xml` location, PU name | The JPA API does not implement ORM itself |
+| "Not a managed type" / "Unknown entity" | `@Entity`, `<class>`, entity scanning scope, selected PU | Class is not yet in the managed entity set |
+| Cannot connect, wrong user/password | JDBC URL, driver, port, DB, DataSource/JNDI, credentials | The data source layer cannot supply a valid connection |
+| Writing to the wrong database | PU, environment configuration, actual connection source | Entity annotations do not determine the DB host |
+| Missing table/column or wrong foreign key | `@Table`, `@Column`, `@JoinColumn` and schema/migration | ORM metadata and relational structure do not match |
+| Transaction required or write not persisted | `JTA` vs `RESOURCE_LOCAL`, transaction boundaries | Entity operations need an appropriate transaction |
+| Cannot lazy-load outside transaction/context | Persistence context scope, `JOIN FETCH`/entity graph when needed | Follow-up query no longer has an active access context |
 
-Để tìm nguyên nhân, lần theo chuỗi **tên PU → tập entity → cấu hình nguồn dữ liệu → transaction → SQL/schema**. Logging SQL có thể hữu ích nhưng cần tránh ghi mật khẩu và dữ liệu nhạy cảm vào log.
+To find the root cause, trace the chain **PU name -> entity set -> data source configuration -> transaction -> SQL/schema**. SQL logging can be helpful, though passwords and sensitive data must be kept out of logs.
 
-## 8. Ba thay đổi thiết kế để tự kiểm tra hiểu biết
+## 8. Three design changes to test your understanding
 
-**A. Chuyển từ database thử nghiệm sang database sản xuất:** nếu hai database có schema tương thích, có thể giữ entity model và đổi thông số nguồn dữ liệu theo môi trường. Vẫn cần migration, quyền truy cập và cấu hình secrets đúng.
+**A. Moving from a test database to a production database:** if both databases have compatible schemas, you can keep the entity model and change the data source parameters per environment. Migrations, access permissions, and proper secrets configuration are still required.
 
-**B. Thêm entity `Product`:** tạo entity mapping, đăng ký hoặc đảm bảo được quét vào đúng PU, rồi bổ sung bảng/cột cần thiết. Việc thêm class Java hoặc thêm bảng SQL *một cách riêng lẻ* chưa đủ bảo đảm JPA quản lý được entity.
+**B. Adding a `Product` entity:** create the entity mapping, register or ensure it is scanned into the right PU, then add the necessary tables/columns. Adding the Java class or adding the SQL table *alone* is not enough to ensure JPA can manage the entity.
 
-**C. Tách thành hai nguồn dữ liệu:** xác định nhóm entity thuộc PU nào, mỗi PU dùng factory và DataSource nào, cũng như cách đảm bảo nhất quán giữa các transaction nếu một thao tác liên quan cả hai nguồn.
+**C. Splitting into two data sources:** determine which entity group belongs to which PU, which factory and DataSource each PU uses, and how to ensure consistency across transactions if an operation involves both sources.
 
-## 9. Đúc kết theo một thao tác lưu đơn hàng
+## 9. Summary through an order-saving operation
 
-Với `em.persist(new PurchaseOrder(customer, total))`, provider kết hợp:
+With `em.persist(new PurchaseOrder(customer, total))`, the provider combines:
 
-1. **Persistence unit** để nhận dạng tập metadata và cấu hình đang dùng.
-2. **Mô hình entity** để suy ra `purchase_orders`, cột `total`, khóa ngoại `customer_id` và quy tắc quản lý định danh.
-3. **Nguồn dữ liệu** để lấy connection đến `store_db`.
-4. **Persistence context và transaction** để quản lý trạng thái object, phát sinh SQL ở thời điểm phù hợp và ghi dữ liệu nhất quán.
+1. **The persistence unit** to identify the active metadata set and configuration.
+2. **The entity model** to derive `purchase_orders`, the `total` column, the `customer_id` foreign key, and identifier management rules.
+3. **The data source** to obtain a connection to `store_db`.
+4. **The persistence context and transaction** to manage object state, emit SQL at the appropriate time, and write data consistently.
 
-Muốn hệ thống lưu/truy xuất dữ liệu quan hệ chính xác, ba cấu phần **PU — nguồn dữ liệu — mô hình entity** phải được cấu hình nhất quán. Mỗi cấu phần có trách nhiệm riêng nhưng phối hợp với nhau trong mọi thao tác JPA.
+For a system to store/retrieve relational data accurately, the three components **PU — data source — entity model** must be configured consistently. Each component has its own responsibility yet collaborates with the others in every JPA operation.

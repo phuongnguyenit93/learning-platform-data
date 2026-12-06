@@ -1,33 +1,33 @@
-# Sử dụng mock provider và override theo khả năng của phiên bản
+# Using Mock Providers and Overrides According to Version Capabilities
 
-## Mục tiêu
+## Objectives
 
-Một module Terraform thường cần provider để đọc data source và quản lý resource. Nếu mọi lần chạy test đều gọi API cloud thật, việc kiểm thử sẽ cần credential, mạng, account thử nghiệm và tài nguyên có chi phí. Test cũng có thể chậm hoặc không ổn định vì phụ thuộc trạng thái của dịch vụ bên ngoài. Mock provider và override trong Terraform test giúp thay thế dữ liệu provider trả về bằng dữ liệu giả có kiểm soát, để kiểm tra logic cấu hình mà không cần tạo hạ tầng thật cho các đối tượng được mock.
+A Terraform module typically needs a provider to read data sources and manage resources. If every test run called real cloud APIs, testing would require credentials, network access, test accounts, and billable resources. Tests could also become slow or flaky due to external service state. Mock providers and overrides in Terraform test replace provider-returned data with controlled simulated data, enabling configuration logic tests without provisioning real infrastructure for mocked objects.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Kiểm thử Terraform`, bài này tập trung vào `mock_provider`, `mock_resource`, `mock_data`, `override_resource`, `override_data` và `override_module`, cùng cách chọn tính năng phù hợp với phiên bản Terraform đang dùng.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides practitioners in managing infrastructure with Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and dependency graphs—while covering state protection, backends and locking, drift detection, change testing, and CI/CD integration for controlled infrastructure delivery. Within the `Terraform Testing` chapter, this lesson focuses on `mock_provider`, `mock_resource`, `mock_data`, `override_resource`, `override_data`, and `override_module`, as well as selecting features matching your Terraform version.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Xác định phiên bản Terraform hỗ trợ `terraform test`, mock provider và override blocks.
-- Dùng `mock_provider` để thay provider thật trong một test run.
-- Thiết lập giá trị mặc định cho resource/data source giả bằng `mock_resource` và `mock_data`.
-- Dùng `override_resource`, `override_data` và `override_module` để thay kết quả tại một địa chỉ cụ thể.
-- Chọn `override_during = plan` hoặc `apply` khi test cần computed value ở thời điểm nhất định.
-- Kết hợp provider thật và mock provider bằng alias khi cần thiết.
-- Nhận biết giới hạn của dữ liệu giả và phần nào vẫn cần integration test.
-- Tổ chức test case để kiểm tra cả tình huống thành công lẫn điều kiện lỗi.
+- Identify Terraform versions supporting `terraform test`, mock providers, and override blocks.
+- Use `mock_provider` to replace a real provider in a test run.
+- Configure default values for mocked resources/data sources using `mock_resource` and `mock_data`.
+- Use `override_resource`, `override_data`, and `override_module` to replace results at a specific address.
+- Choose `override_during = plan` or `apply` when tests need computed values at a particular phase.
+- Combine real and mock providers using aliases when needed.
+- Recognize the limits of simulated data and identify what still requires integration tests.
+- Organize test cases to verify both success scenarios and failure conditions.
 
-## Khả năng phụ thuộc phiên bản Terraform
+## Terraform Version-Dependent Capabilities
 
-Các tính năng kiểm thử xuất hiện qua nhiều phiên bản. Không nên sao chép cú pháp mock vào một dự án đang chạy Terraform cũ mà chưa kiểm tra phiên bản CLI.
+Testing capabilities were introduced across multiple releases. Do not copy mock syntax into a project running an older Terraform version without checking the CLI version first.
 
-| Phiên bản Terraform | Khả năng liên quan |
+| Terraform version | Relevant capability |
 |---|---|
-| Trước 1.6 | Chưa có Terraform native test framework hiện hành với lệnh `terraform test` |
-| 1.6.x | Có `terraform test`, test files và các run/assertions; chưa có mock provider framework |
-| 1.7.0 trở lên | Có `mock_provider`, `mock_resource`, `mock_data` và các override blocks |
+| Before 1.6 | No current Terraform native test framework with `terraform test` |
+| 1.6.x | Includes `terraform test`, test files, and runs/assertions; no mock provider framework |
+| 1.7.0 and later | Includes `mock_provider`, `mock_resource`, `mock_data`, and override blocks |
 
-Để dùng các ví dụ trong bài, khai báo yêu cầu CLI phù hợp:
+To use the examples in this lesson, declare an appropriate CLI requirement:
 
 ```hcl
 terraform {
@@ -42,30 +42,30 @@ terraform {
 }
 ```
 
-`required_version` kiểm soát phiên bản Terraform CLI, còn `required_providers` xác định provider source và version constraint. Hai yêu cầu này độc lập. Lock file `.terraform.lock.hcl` giữ lựa chọn provider; nó không nâng cấp Terraform CLI.
+`required_version` constrains the Terraform CLI version, whereas `required_providers` specifies provider sources and version constraints. These two constraints are independent. The `.terraform.lock.hcl` lock file pins provider selections; it does not upgrade the Terraform CLI.
 
-Trong CI, kiểm tra phiên bản thực tế bằng `terraform version` và dùng một phiên bản CLI nằm trong constraint của root module. Nếu dự án cần hỗ trợ Terraform 1.6, có thể viết các test không dùng mock provider; những test dùng mock/override phải chạy trong job với Terraform 1.7 trở lên.
+In CI, check the active CLI version with `terraform version` and run a CLI version within the root module's constraint. If a project must support Terraform 1.6, write tests without mock providers; tests using mocks/overrides must run in jobs with Terraform 1.7 or later.
 
-## Terraform test và mock hoạt động như thế nào?
+## How Do Terraform Test and Mocks Work?
 
-Terraform test chạy các run trong một môi trường test riêng. Một run có thể thực hiện `plan` hoặc `apply`, kiểm tra kết quả bằng các `assert` block và truyền biến/provider configuration từ test file. Terraform test giữ state riêng cho các run và không thao tác vào state production của root module.
+Terraform test executes runs in a dedicated test environment. A run can perform `plan` or `apply`, evaluate results via `assert` blocks, and pass variables and provider configurations from the test file. Terraform test maintains separate state for runs and never touches the root module's production state.
 
-Mock provider thay provider thật bằng một provider giả nhưng dùng cùng schema resource/data source. Khi Terraform test chạy với mock provider:
+A mock provider substitutes a simulated provider for the real one while keeping the same resource and data source schemas. When Terraform test runs with a mock provider:
 
-- Các giá trị cấu hình được giữ theo input của resource/data source.
-- Các thuộc tính `computed` chưa có giá trị được Terraform tạo dữ liệu giả.
-- Không gọi API cloud của provider thật cho các đối tượng được mock.
-- Các resource giả vẫn tham gia plan/apply trong test và được lưu trong state test tạm thời.
+- Configured values are preserved from resource/data source inputs.
+- Unset `computed` attributes receive generated dummy data from Terraform.
+- No real cloud API calls are made for mocked objects.
+- Mocked resources still participate in plan/apply during testing and are stored in ephemeral test state.
 
-Mock provider không phải một provider mới được cài từ registry. Nó là khả năng của Terraform test framework, dựa trên schema của provider đã khai báo trong cấu hình. Vì vậy, vẫn cần khai báo provider source/version và chạy `terraform init` để Terraform có schema cần thiết.
+A mock provider is not a new provider downloaded from a registry. It is a built-in feature of the Terraform test framework based on the schemas of providers declared in the configuration. Therefore, you still must declare provider sources/versions and run `terraform init` so Terraform has the required schemas.
 
-## Mock provider mặc định
+## Default Mock Provider
 
-Giả sử root module tạo một S3 bucket:
+Suppose a root module creates an S3 bucket:
 
 ```hcl
 variable "bucket_name" {
-  description = "Tên bucket logs."
+  description = "Logs bucket name."
   type        = string
 }
 
@@ -79,7 +79,7 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Tạo test file `tests/bucket.tftest.hcl`:
+Create test file `tests/bucket.tftest.hcl`:
 
 ```hcl
 mock_provider "aws" {}
@@ -93,48 +93,48 @@ run "bucket_uses_expected_name_and_tags" {
 
   assert {
     condition     = aws_s3_bucket.logs.bucket == "example-test-logs"
-    error_message = "Bucket phải dùng đúng tên được truyền vào."
+    error_message = "Bucket must use the provided name."
   }
 
   assert {
     condition     = aws_s3_bucket.logs.tags["Owner"] == "platform"
-    error_message = "Bucket phải có tag Owner=platform."
+    error_message = "Bucket must have Owner=platform tag."
   }
 }
 ```
 
-`mock_provider "aws" {}` tạo provider giả cho provider local name `aws`. Test có thể kiểm tra giá trị cấu hình trong plan mà không cần AWS credentials hoặc tạo bucket thật.
+`mock_provider "aws" {}` creates a simulated provider for local provider name `aws`. Tests can verify configured values in the plan without AWS credentials or creating a real bucket.
 
-Chạy test bằng:
+Run tests with:
 
 ```shell
 terraform init
 terraform test
 ```
 
-Lệnh trên chỉ minh họa cách chạy; trong assignment này không thực hiện các lệnh kiểm thử. Mock provider phù hợp để kiểm tra logic cấu hình, biểu thức, tags và quan hệ giữa các resource mà không cần gọi API cloud.
+These commands illustrate how to run the tests; in this assignment, no test commands are executed. Mock providers are suitable for verifying configuration logic, expressions, tags, and relationships between resources without calling cloud APIs.
 
-## Giá trị giả do Terraform tự sinh
+## Auto-Generated Mock Values from Terraform
 
-Mock provider tự sinh dữ liệu cho các thuộc tính computed nếu test không cung cấp giá trị cụ thể. Quy tắc chung gồm:
+Mock providers automatically generate values for computed attributes if tests do not specify concrete values. General rules include:
 
-| Kiểu dữ liệu | Giá trị giả mặc định |
+| Data type | Default generated value |
 |---|---|
 | Number | `0` |
 | Boolean | `false` |
-| String | Chuỗi ngẫu nhiên gồm 8 ký tự chữ/số |
-| List, set, map | Collection rỗng |
-| Object | Các thuộc tính con bắt buộc được sinh đệ quy theo quy tắc tương ứng |
+| String | Random 8-character alphanumeric string |
+| List, set, map | Empty collection |
+| Object | Required child attributes generated recursively per matching rules |
 
-Các giá trị required vẫn phải được cấu hình theo schema. Mock provider chỉ tạo dữ liệu cho các thuộc tính computed; nó không tự điền mọi input bắt buộc còn thiếu.
+Required values must still be configured according to the schema. Mock providers only generate data for computed attributes; they do not fill in missing required inputs.
 
-Giá trị tự sinh giúp test chạy mà không cần API, nhưng có thể không giống định dạng thật. Ví dụ ARN, ID, CIDR, DNS name hoặc resource identifier do mock sinh ra có thể chỉ là chuỗi ngẫu nhiên và không thỏa biểu thức kiểm tra định dạng của ứng dụng. Khi test phụ thuộc vào hình dạng dữ liệu, hãy cung cấp giá trị mặc định cụ thể bằng `mock_resource`, `mock_data` hoặc override block.
+Auto-generated values allow tests to run without API calls, though they may not resemble real formats. For example, a generated ARN, ID, CIDR, DNS name, or resource identifier may just be a random string and fail format checks in expressions. When tests depend on value shapes, provide concrete defaults using `mock_resource`, `mock_data`, or override blocks.
 
-## Đặt giá trị mặc định bằng mock_resource và mock_data
+## Setting Defaults with mock_resource and mock_data
 
-`mock_resource` thiết lập giá trị mặc định cho resource type được chỉ định; `mock_data` làm điều tương tự cho data source. Các block này nằm bên trong `mock_provider`.
+`mock_resource` sets default values for a specified resource type; `mock_data` does the same for a data source. These blocks live inside `mock_provider`.
 
-Ví dụ:
+Example:
 
 ```hcl
 mock_provider "aws" {
@@ -154,17 +154,17 @@ mock_provider "aws" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mọi `aws_s3_bucket` được mock bằng provider này có thể dùng ARN mặc định đã khai báo.
-- Data source `aws_ami` có các computed value phù hợp để test logic chọn image.
-- Thuộc tính computed không được chỉ định vẫn dùng quy tắc sinh dữ liệu mặc định.
+- Every `aws_s3_bucket` mocked by this provider can use the declared default ARN.
+- The `aws_ami` data source has computed values suitable for testing image-selection logic.
+- Unspecified computed attributes continue using default generation rules.
 
-Giá trị trong `defaults` áp dụng cho các instance của resource/data source type tương ứng trong mock provider đó. Nếu cần một giá trị khác cho đúng một địa chỉ, dùng override block có `target` cụ thể.
+Values in `defaults` apply to instances of the corresponding resource/data source type under that mock provider. If you need a different value for a single address, use an override block with a specific `target`.
 
-### Chọn thời điểm sinh giá trị bằng override_during
+### Choosing Value Generation Timing with override_during
 
-Mặc định, mock provider tạo computed values trong giai đoạn apply; ở plan, giá trị đó thường còn unknown và hiển thị `(known after apply)`. Có thể yêu cầu Terraform tạo giá trị ngay trong plan:
+By default, mock providers generate computed values during apply; during plan, those values often remain unknown and display `(known after apply)`. You can instruct Terraform to generate values during plan instead:
 
 ```hcl
 mock_provider "aws" {
@@ -172,20 +172,20 @@ mock_provider "aws" {
 }
 ```
 
-Các giá trị hợp lệ là `plan` hoặc `apply`:
+Valid values are `plan` or `apply`:
 
-- `plan`: computed values được tạo trong plan và được dùng lại khi apply.
-- `apply`: computed values được tạo trong apply; plan có thể vẫn thể hiện unknown.
+- `plan`: computed values are generated during plan and reused during apply.
+- `apply`: computed values are generated during apply; plan may still show unknown.
 
-Có thể đặt `override_during` riêng trong `mock_resource`, `mock_data` hoặc override block để thay hành vi ở phạm vi cụ thể. Thiết lập cục bộ sẽ ưu tiên hơn thiết lập kế thừa từ `mock_provider`.
+`override_during` can also be set individually inside `mock_resource`, `mock_data`, or override blocks to customize behavior in a narrower scope. Local settings take precedence over settings inherited from `mock_provider`.
 
-Dùng `plan` khi assertion cần đọc một computed value ngay trong plan. Giữ `apply` khi test cần mô phỏng việc giá trị chỉ xuất hiện sau thao tác apply. Không chọn `plan` chỉ để làm mọi giá trị trở nên known; cần giữ đúng hành vi mà test muốn xác minh.
+Use `plan` when assertions need to read a computed value during plan. Keep `apply` when tests need to simulate values appearing only after apply. Do not pick `plan` just to make all values known; preserve the behavior the test aims to verify.
 
-## Override một resource cụ thể
+## Overriding a Specific Resource
 
-`override_resource` thay kết quả của một resource tại địa chỉ cụ thể. Terraform không gọi provider thật cho resource bị override; các giá trị trong `values` được dùng thay kết quả provider.
+`override_resource` replaces the result of a resource at a specific address. Terraform does not call the real provider for the overridden resource; values in `values` replace the provider's response.
 
-Ví dụ root module có:
+Suppose the root module has:
 
 ```hcl
 resource "aws_instance" "api" {
@@ -212,20 +212,20 @@ run "api_instance_has_private_address" {
 
   assert {
     condition     = aws_instance.api.private_ip == "10.20.1.15"
-    error_message = "Instance API phải có private IP trong dải test."
+    error_message = "API instance must have a private IP in the test range."
   }
 }
 ```
 
-`target` là resource address trong cấu hình. `values` cung cấp những giá trị cần thay thế. Các giá trị phải phù hợp schema và kiểu dữ liệu của provider. Override hữu ích khi test logic downstream phụ thuộc vào ID hoặc thuộc tính do provider trả về, nhưng không cần kiểm tra quá trình provider tạo resource đó.
+`target` is the resource address in the configuration. `values` supplies the attributes to substitute. Values must conform to the provider's schema and data types. Overrides are useful when testing downstream logic that depends on provider-returned IDs or attributes without testing how the provider creates that resource.
 
-Override một resource không có nghĩa mọi resource khác trong cấu hình cũng bị thay thế. Những resource/data source còn lại vẫn dùng provider configuration của run. Nếu chúng có thể gọi API thật, hãy mock provider tương ứng hoặc override chúng riêng.
+Overriding one resource does not replace every other resource in the configuration. Remaining resources/data sources still use the run's provider configuration. If they could call real APIs, mock the corresponding provider or override them individually.
 
-## Override một data source cụ thể
+## Overriding a Specific Data Source
 
-`override_data` thay dữ liệu provider trả về cho một data source address. Đây là cách hữu ích để test các nhánh logic dựa trên dữ liệu discovery mà không cần truy vấn cloud thật.
+`override_data` replaces data returned by a provider for a data source address. This is useful for testing logic branches driven by discovery data without querying real cloud infrastructure.
 
-Ví dụ root module:
+Example root module:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -263,18 +263,18 @@ run "uses_approved_ami" {
 
   assert {
     condition     = aws_instance.api.ami == "ami-test-approved"
-    error_message = "Instance phải sử dụng AMI đã được test cung cấp."
+    error_message = "Instance must use the AMI supplied by the test."
   }
 }
 ```
 
-Khi data source bị override, Terraform dùng các giá trị trong `values` thay cho việc gọi provider để đọc target đó. Có thể dùng override để mô phỏng nhiều tình huống: AMI hợp lệ, kiến trúc không tương thích, subnet không đủ điều kiện hoặc data source trả về kết quả rỗng theo schema phù hợp.
+When a data source is overridden, Terraform uses `values` instead of calling the provider to read that target. Overrides can simulate multiple scenarios: valid AMI, incompatible architecture, ineligible subnet, or a data source returning an empty result matching the schema.
 
-## Override toàn bộ module
+## Overriding an Entire Module
 
-`override_module` thay output của một module call. Terraform không tạo các resource nằm bên trong module bị override. Đây là cách cô lập module consumer khỏi chi tiết triển khai của module dependency.
+`override_module` replaces the outputs of a module call. Terraform does not create resources inside the overridden module. This isolates a consumer module from implementation details of a dependency module.
 
-Giả sử root module gọi:
+Suppose the root module calls:
 
 ```hcl
 module "network" {
@@ -306,25 +306,25 @@ run "api_uses_private_subnet" {
 
   assert {
     condition     = aws_instance.api.subnet_id == "subnet-test-private-001"
-    error_message = "API phải được đặt trong private subnet."
+    error_message = "API must be placed in the private subnet."
   }
 }
 ```
 
-`outputs` phải khớp với tên output mà module consumer đang tham chiếu. Module bị override không tạo resource bên trong, vì vậy test này chỉ xác minh cách consumer sử dụng output của module network; nó không kiểm tra logic tạo VPC, subnet hoặc route của module network. Hãy có test riêng cho module dependency đó.
+`outputs` must match the output names referenced by the consumer module. An overridden module creates no internal resources, so this test verifies only how the consumer uses the network module's outputs; it does not test the network module's VPC, subnet, or routing logic. Maintain separate tests for that dependency module.
 
-## Phạm vi đặt override và thứ tự ưu tiên
+## Override Scopes and Precedence
 
-Override blocks có thể đặt ở:
+Override blocks can be placed at:
 
-- Root level của file `.tftest.hcl` để áp dụng cho các run trong file.
-- Bên trong một `run` block để chỉ áp dụng cho run đó.
-- Bên trong `mock_provider` đối với `override_resource` và `override_data`.
-- Mock data file dùng chung với `mock_provider`.
+- Root level of a `.tftest.hcl` file to apply across runs in that file.
+- Inside a `run` block to apply only to that run.
+- Inside `mock_provider` for `override_resource` and `override_data`.
+- Shared mock data files referenced by `mock_provider`.
 
-Khi cùng target được khai báo ở nhiều phạm vi, override cục bộ trong run có độ ưu tiên cao hơn override ở cấp file. Override có thể sử dụng cùng provider thật hoặc mock provider. Với target bị override, Terraform dùng giá trị thay thế và không gọi provider cho target đó.
+When the same target is declared in multiple scopes, a local override inside a run takes precedence over a file-level override. Overrides can be used with real or mock providers. For overridden targets, Terraform uses the substitute values and skips calling the provider for that target.
 
-Ví dụ một override chung ở cấp file và một override riêng cho run:
+Example with a shared file-level override and a per-run override:
 
 ```hcl
 mock_provider "aws" {}
@@ -342,7 +342,7 @@ run "uses_default_ami" {
 
   assert {
     condition     = aws_instance.api.ami == "ami-default-test"
-    error_message = "Run đầu phải dùng AMI mặc định của file test."
+    error_message = "First run must use the test file's default AMI."
   }
 }
 
@@ -359,18 +359,18 @@ run "uses_special_ami" {
 
   assert {
     condition     = aws_instance.api.ami == "ami-special-test"
-    error_message = "Run thứ hai phải dùng AMI được override riêng."
+    error_message = "Second run must use the per-run overridden AMI."
   }
 }
 ```
 
-Trong ví dụ, override trong run thứ hai ghi đè giá trị cấp file cho run đó. Khi thiết kế test suite, nên đặt mock dùng chung ở cấp file và chỉ override cục bộ khi một test case cần dữ liệu khác biệt.
+In this example, the override in the second run supersedes the file-level value for that run. When designing a test suite, place shared mocks at file level and override locally only when a test case needs distinct data.
 
-## Kết hợp provider thật và mock provider
+## Combining Real Providers and Mock Providers
 
-Một test suite đôi khi cần gọi một dịch vụ thật để lấy dữ liệu setup, nhưng muốn mock provider cloud để kiểm tra phần còn lại. Provider thật và mock provider cùng dùng local provider name, vì vậy cần alias để phân biệt.
+A test suite sometimes needs to call a real service for setup data while mocking the cloud provider for the rest. Real and mock providers share the local provider name, so aliases are needed to distinguish them.
 
-Ví dụ:
+Example:
 
 ```hcl
 provider "aws" {
@@ -391,15 +391,15 @@ run "unit_test_with_mock_aws" {
 }
 ```
 
-Trong run này, provider configuration `aws` của root module được ánh xạ sang mock alias. Nếu một run khác cần provider thật, có thể ánh xạ sang `aws.real`, nhưng run đó sẽ cần credential, network và có thể gọi API thật. Không trộn provider thật vào test unit một cách vô tình; hãy đặt tên run và mục đích rõ ràng.
+In this run, the root module's `aws` provider configuration maps to the mock alias. If another run needs the real provider, it can map to `aws.real`, though that run will require credentials, network access, and may call real APIs. Never mix a real provider into unit tests accidentally; name runs and intents clearly.
 
-Với module yêu cầu nhiều provider alias qua `configuration_aliases`, test phải truyền đúng từng alias trong `providers` map. Kiểm tra module contract để không bỏ sót alias hoặc ánh xạ nhầm account/region.
+For modules requiring multiple provider aliases via `configuration_aliases`, tests must map every alias accurately in the `providers` map. Check the module contract so no alias is omitted or mapped to the wrong account/region.
 
-## Chia sẻ dữ liệu mock qua mock data file
+## Sharing Mock Data via Mock Data Files
 
-Nếu nhiều test file cần cùng tập dữ liệu mặc định, có thể lưu `mock_resource` và `mock_data` trong file có đuôi `.tfmock.hcl` hoặc `.tfmock.json`, rồi tham chiếu bằng `source` trong `mock_provider`.
+If multiple test files need the same set of defaults, store `mock_resource` and `mock_data` in a `.tfmock.hcl` or `.tfmock.json` file and reference it using `source` in `mock_provider`.
 
-Ví dụ `tests/mocks/aws.tfmock.hcl`:
+Example `tests/mocks/aws.tfmock.hcl`:
 
 ```hcl
 mock_resource "aws_s3_bucket" {
@@ -416,7 +416,7 @@ mock_data "aws_ami" {
 }
 ```
 
-Test file sử dụng:
+Test file using it:
 
 ```hcl
 mock_provider "aws" {
@@ -424,83 +424,83 @@ mock_provider "aws" {
 }
 ```
 
-Có thể kết hợp `source` với các mock block khai báo trực tiếp trong `mock_provider`. Nếu cùng một resource/data type xuất hiện ở cả hai nơi, khai báo trực tiếp trong `mock_provider` có độ ưu tiên cao hơn dữ liệu từ source file. Giữ mock data gọn, có tên thể hiện mục đích và không chứa secret thật.
+You can combine `source` with mock blocks declared directly inside `mock_provider`. If the same resource/data type appears in both places, declarations directly inside `mock_provider` take precedence over data from the source file. Keep mock data concise, clearly named, and free of real secrets.
 
-## Chọn mock provider hay override?
+## Choosing Mock Providers vs. Overrides
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Need | Suitable mechanism | Reason |
 |---|---|---|
-| Thay toàn bộ tương tác provider trong test | `mock_provider` | Tất cả resource/data của provider dùng dữ liệu giả |
-| Đặt giá trị mặc định cho mọi resource cùng type | `mock_resource` | Tái sử dụng computed defaults theo resource type |
-| Đặt giá trị mặc định cho mọi data source cùng type | `mock_data` | Tái sử dụng dữ liệu discovery giả |
-| Thay kết quả một resource cụ thể | `override_resource` | Target theo resource address |
-| Thay kết quả một data source cụ thể | `override_data` | Mô phỏng dữ liệu API đọc về |
-| Bỏ qua toàn bộ module dependency | `override_module` | Consumer chỉ nhận output giả, không tạo resource bên trong module |
-| Cần giá trị computed ngay khi plan | `override_during = plan` | Giúp assertion trong plan đọc được giá trị |
-| Cần xác minh tương tác với API thật | Provider thật và integration test | Mock không xác minh hành vi dịch vụ thật |
+| Replace all provider interactions in test | `mock_provider` | All resources/data sources of that provider use simulated data |
+| Set defaults for all resources of one type | `mock_resource` | Reuses computed defaults by resource type |
+| Set defaults for all data sources of one type | `mock_data` | Reuses simulated discovery data |
+| Replace result of one specific resource | `override_resource` | Targets by resource address |
+| Replace result of one specific data source | `override_data` | Simulates API read data |
+| Skip an entire dependency module | `override_module` | Consumer receives simulated outputs without creating module internals |
+| Need computed values during plan | `override_during = plan` | Allows plan-time assertions to read the values |
+| Need to verify real API interaction | Real provider and integration test | Mocks do not verify real service behavior |
 
-Mock provider là lựa chọn tốt khi phần lớn tương tác với một provider đều có thể giả lập. Override phù hợp khi chỉ một vài target cần dữ liệu được kiểm soát hoặc cần cô lập một module dependency. Có thể kết hợp hai cách trong cùng test file.
+`mock_provider` is a good choice when most interactions with a provider can be simulated. Overrides work well when only a few targets require controlled data or when isolating a dependency module. Both can be combined in the same test file.
 
-## Thiết kế test case có giá trị
+## Designing Valuable Test Cases
 
-Mocking chỉ hữu ích nếu test kiểm tra một hành vi có ý nghĩa. Không nên chỉ assert rằng một thuộc tính bằng chính giá trị đã hard-code trong mock mà không xác minh logic module.
+Mocking is only useful if tests verify meaningful behavior. Do not merely assert that an attribute equals the exact value hardcoded in a mock without testing module logic.
 
-Một bộ test cho module triển khai ứng dụng có thể gồm:
+A test suite for an application deployment module might include:
 
-1. **Happy path:** AMI đúng kiến trúc, subnet riêng hợp lệ và instance dùng đúng input.
-2. **Sai kiến trúc:** override data source trả AMI `arm64` trong khi module yêu cầu `x86_64`; xác minh condition hoặc validation chặn cấu hình.
-3. **Thiếu output dependency:** override module với output không đúng kiểu hoặc thiếu output bắt buộc để xác minh module consumer xử lý hợp đồng.
-4. **Computed value:** dùng `mock_resource` để đặt ID/ARN có định dạng ổn định rồi kiểm tra output của module.
-5. **Nhiều môi trường:** dùng biến khác nhau cho dev/prod và kiểm tra policy/configuration branch tương ứng.
-6. **Resource không mong muốn:** assert plan/configuration không tạo public IP hoặc resource ngoài phạm vi.
+1. **Happy path:** valid architecture AMI, valid private subnet, and instance uses expected inputs.
+2. **Wrong architecture:** override data source to return an `arm64` AMI when the module requires `x86_64`; verify a condition or validation blocks the configuration.
+3. **Missing dependency output:** override a module with an improperly typed or missing required output to check how the consumer handles the contract.
+4. **Computed value:** use `mock_resource` to supply a consistently formatted ID/ARN and check module outputs.
+5. **Multiple environments:** pass different variables for dev/prod and check corresponding policy/configuration branches.
+6. **Unwanted resources:** assert the plan/configuration does not create public IPs or out-of-scope resources.
 
-Với test âm tính, cần xác minh chính xác lỗi mong muốn. Nếu mục tiêu là kiểm tra variable validation hoặc precondition, tạo input sai để Terraform test run thất bại theo cách có thể dự đoán. Không dùng mock value ngẫu nhiên để tạo test âm tính vì kết quả có thể không ổn định.
+For negative tests, verify the exact expected error. If testing variable validation or preconditions, pass invalid inputs so the Terraform test run fails predictably. Never rely on random mock values to trigger negative tests because results can be unstable.
 
-## Giới hạn của mock và override
+## Limitations of Mocks and Overrides
 
-Mocking giảm phụ thuộc vào hạ tầng thật nhưng không chứng minh provider/API hoạt động đúng. Cần nhớ:
+Mocking reduces dependence on real infrastructure, but it does not prove providers/APIs work properly. Keep in mind:
 
-- Mock provider vẫn dựa trên schema provider đã cài; nó không thay thế việc kiểm tra tương thích schema/version.
-- Giá trị computed tự sinh có thể không đúng định dạng thực tế hoặc không thỏa ràng buộc nghiệp vụ.
-- Mock không kiểm tra IAM permission, network path, eventual consistency hoặc quota của cloud.
-- `override_resource` và `override_data` bỏ qua lời gọi provider cho target; chúng không kiểm tra cách provider thực hiện thao tác.
-- `override_module` bỏ qua resource bên trong module; cần test riêng module bị override.
-- Test `command = plan` kiểm tra kế hoạch và biểu thức, không chứng minh tài nguyên đã hoạt động sau triển khai.
-- Test `command = apply` với mock vẫn không tạo cloud resource thật, nhưng test state giả có thể chứa giá trị và output cần review.
-- Provider thật có thể vẫn được dùng nếu test file không ánh xạ mock đúng cách hoặc còn resource/data source ngoài phạm vi mock.
+- Mock providers still rely on installed provider schemas; they do not replace schema/version compatibility checks.
+- Auto-generated computed values may not match real formats or satisfy business constraints.
+- Mocks do not check IAM permissions, network paths, eventual consistency, or cloud quotas.
+- `override_resource` and `override_data` skip provider calls for the target; they do not verify how the provider executes the operation.
+- `override_module` skips resources inside the module; the overridden module still needs its own tests.
+- `command = plan` tests verify planned configurations and expressions, not that resources operate post-deployment.
+- `command = apply` tests with mocks still create no real cloud resources, though the simulated test state may hold values and outputs needing review.
+- Real providers can still be invoked if test files misconfigure mock mappings or include resources/data sources outside mock scope.
 
-Do đó, nên kết hợp unit-style Terraform tests với một số integration tests chạy trên account/project test có giới hạn quyền. Mock test kiểm tra logic nhanh; integration test xác minh hành vi với provider và dịch vụ thật.
+Therefore, combine unit-style Terraform tests with scoped integration tests running in a restricted test account/project. Mock tests verify logic quickly; integration tests verify behavior against real providers and services.
 
-## Bảo vệ dữ liệu và credential trong test
+## Protecting Data and Credentials in Tests
 
-Mock data không cần chứa credential thật. Không sao chép access key, password, private key hoặc secret production vào `.tftest.hcl`, `.tfmock.hcl`, output hay test artifact. Dùng chuỗi giả không có giá trị truy cập và không giống secret thật.
+Mock data never needs real credentials. Do not copy access keys, passwords, private keys, or production secrets into `.tftest.hcl`, `.tfmock.hcl`, outputs, or test artifacts. Use dummy strings with zero access value that do not resemble real secrets.
 
-Nếu test suite có provider thật cho một bước setup, cấp identity tạm thời và quyền tối thiểu. Tách run integration khỏi run unit mock, giới hạn quyền đọc saved plan/log và không commit state hoặc artifact chứa dữ liệu nhạy cảm.
+If a test suite uses a real provider for setup, issue temporary identities with least-privilege permissions. Separate integration runs from mocked unit runs, restrict read access to saved plans/logs, and never commit state or artifacts containing sensitive data.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Terraform báo không nhận ra `mock_provider` | CLI thấp hơn 1.7.0 | Nâng phiên bản CLI cho test job hoặc bỏ tính năng mock/override khỏi test file chạy trên CLI cũ |
-| Mock provider vẫn cần tải provider package | Terraform cần schema provider thật để biết resource/data attributes | Khai báo source/version và chạy init; mock chỉ thay tương tác API |
-| Test báo thiếu required argument | Mock provider không tự sinh giá trị cho required input | Cung cấp đầy đủ thuộc tính bắt buộc trong cấu hình resource/data |
-| Assertion nhận chuỗi ngẫu nhiên hoặc collection rỗng | Computed value đang dùng dữ liệu giả mặc định | Đặt `defaults` bằng `mock_resource`/`mock_data` hoặc dùng override cụ thể |
-| Assertion trong plan thấy `(known after apply)` | Mock mặc định sinh computed value ở apply | Dùng `override_during = plan` khi test cần giá trị known trong plan |
-| Override không áp dụng | `target` sai địa chỉ hoặc type không khớp | Kiểm tra resource/data/module address và schema |
-| Module vẫn tạo resource dù có override | Override target không phải module call đúng hoặc module khác vẫn được gọi | Kiểm tra `target = module.<name>` và output references |
-| Một số API vẫn bị gọi thật | Chưa mock provider tương ứng hoặc run ánh xạ provider sai | Dùng `mock_provider` đúng local name/alias và kiểm tra `providers` map |
-| Test pass nhưng triển khai thật thất bại | Mock không mô phỏng API, IAM, network hoặc quota | Bổ sung integration test và kiểm tra provider thật trong môi trường test |
-| Hai test cần dữ liệu khác nhau nhưng dùng chung defaults | Mock provider defaults áp dụng cho nhiều instance cùng type | Dùng override theo target trong từng run |
+| Terraform reports unrecognized `mock_provider` | CLI version below 1.7.0 | Upgrade CLI in test job or omit mocks/overrides for older CLI runs |
+| Mock provider still downloads provider package | Terraform needs real provider schemas for resource/data attributes | Declare source/version and run init; mocks only replace API calls |
+| Test reports missing required argument | Mock provider does not auto-generate required inputs | Supply all required attributes in resource/data configuration |
+| Assertion receives random string or empty collection | Computed value uses default generated data | Set `defaults` with `mock_resource`/`mock_data` or use a specific override |
+| Assertion during plan sees `(known after apply)` | Mocks generate computed values during apply by default | Use `override_during = plan` when tests need values known in plan |
+| Override does not apply | Wrong `target` address or type mismatch | Check resource/data/module address and schema |
+| Module still creates resources despite override | Override target is not the right module call or another module is called | Check `target = module.<name>` and output references |
+| Some APIs are still called live | Corresponding provider not mocked or run maps provider wrongly | Use `mock_provider` with exact local name/alias and verify `providers` map |
+| Tests pass yet real deployment fails | Mocks do not simulate APIs, IAM, networking, or quotas | Add integration tests and check real provider behavior in a test environment |
+| Two tests need different data while sharing defaults | `mock_provider` defaults apply to multiple instances of the same type | Use targeted overrides inside individual runs |
 
-## Quy trình đưa mock/override vào CI/CD
+## Process for Integrating Mocks/Overrides into CI/CD
 
-Một pipeline có thể chia thành các bước:
+A pipeline can be divided into steps:
 
 ```text
 Pull request
     |
     v
-Kiểm tra Terraform CLI >= 1.7 cho mock tests
+Verify Terraform CLI >= 1.7 for mock tests
     |
     v
 terraform init -lockfile=readonly
@@ -515,54 +515,54 @@ terraform test (mock provider + overrides)
 Plan review / policy gate
     |
     v
-Integration test với provider thật trong môi trường test
+Integration test with real provider in test environment
     |
     v
-Approval và triển khai
+Approval and deployment
 ```
 
-Gợi ý vận hành:
+Operational recommendations:
 
-- Pin Terraform CLI trong CI và xác minh phiên bản trước khi chạy test.
-- Dùng lock file đã commit để tải đúng provider schema.
-- Chạy mock tests thường xuyên trong pull request vì nhanh và không cần cloud credentials.
-- Chạy integration tests theo lịch hoặc ở các thay đổi có rủi ro phù hợp.
-- Tách identity của integration test khỏi credential production.
-- Lưu kết quả test, phiên bản CLI/provider và commit SHA để truy vết.
-- Không tự động bỏ qua mock test chỉ vì CLI cũ; báo rõ version incompatibility.
+- Pin Terraform CLI in CI and verify the version before running tests.
+- Use the committed lock file to download exact provider schemas.
+- Run mock tests frequently on pull requests because they are fast and require no cloud credentials.
+- Run integration tests on a schedule or for changes carrying appropriate risk.
+- Separate integration test identities from production credentials.
+- Record test results, CLI/provider versions, and commit SHA for traceability.
+- Never silently skip mock tests on an older CLI; fail explicitly on version incompatibility.
 
-## Checklist review test mock và override
+## Review Checklist for Mock and Override Tests
 
-- [ ] Terraform CLI của test job từ 1.7.0 trở lên.
-- [ ] Provider source/version được khai báo và lock file đã commit.
-- [ ] `mock_provider` dùng đúng local provider name.
-- [ ] Provider alias và `providers` map được ánh xạ đúng trong từng run.
-- [ ] Required attributes có giá trị cấu hình hợp lệ.
-- [ ] Computed values quan trọng được đặt defaults hoặc override ổn định.
-- [ ] `override_during` phù hợp với thời điểm assertion cần dữ liệu.
-- [ ] Target address của override trỏ đúng resource/data/module.
-- [ ] `override_module` chỉ dùng khi test không cần xác minh phần triển khai bên trong module đó.
-- [ ] Test có cả happy path và các trường hợp lỗi quan trọng.
-- [ ] Test mock không bị nhầm là bằng chứng provider/API thật hoạt động.
-- [ ] Integration test được duy trì cho các luồng cần xác minh trên dịch vụ thật.
-- [ ] Không có credential hoặc secret thật trong mock data và artifact.
+- [ ] Test job runs Terraform CLI 1.7.0 or later.
+- [ ] Provider sources/versions are declared and lock file is committed.
+- [ ] `mock_provider` uses the correct local provider name.
+- [ ] Provider aliases and `providers` maps are mapped accurately per run.
+- [ ] Required attributes have valid configured values.
+- [ ] Key computed values use stable `defaults` or overrides.
+- [ ] `override_during` matches the phase when assertions need data.
+- [ ] Override `target` addresses point to the right resource/data/module.
+- [ ] `override_module` is used only when the test does not need to verify internals of that module.
+- [ ] Tests cover both happy paths and critical failure cases.
+- [ ] Mock tests are not mistaken for proof that real providers/APIs work.
+- [ ] Integration tests are maintained for flows requiring live service verification.
+- [ ] No real credentials or secrets appear in mock data or artifacts.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Terraform 1.6 và 1.7 khác nhau như thế nào về khả năng mock provider?
-2. `mock_provider` thay thế thành phần nào và vì sao vẫn cần cài provider package?
-3. Mock provider tự sinh giá trị cho thuộc tính nào? Required attributes cần được xử lý ra sao?
-4. Khi nào nên dùng `mock_resource` và khi nào nên dùng `override_resource`?
-5. `override_data` khác `override_module` ở target và dữ liệu thay thế như thế nào?
-6. `override_during = plan` giúp giải quyết vấn đề gì?
-7. Vì sao mock test pass không chứng minh IAM permission hoặc network connectivity đúng?
-8. Khi kết hợp provider thật và mock provider cùng namespace, cần dùng alias và `providers` map ra sao?
+1. How do Terraform 1.6 and 1.7 differ in provider mocking capabilities?
+2. What does `mock_provider` replace, and why is installing the provider package still necessary?
+3. Which attributes does a mock provider auto-generate, and how must required attributes be handled?
+4. When should you use `mock_resource` vs. `override_resource`?
+5. How does `override_data` differ from `override_module` in target and substituted data?
+6. What problem does `override_during = plan` solve?
+7. Why does a passing mock test not prove IAM permissions or network connectivity are valid?
+8. When combining a real provider and a mock provider in the same namespace, how should aliases and the `providers` map be used?
 
-Bạn hoàn thành bài khi có thể viết test dùng mock provider để kiểm tra logic module, đặt dữ liệu giả có chủ đích cho computed attributes, override đúng resource/data/module target và giải thích phần nào vẫn cần integration test với provider thật.
+You have completed this lesson when you can write tests using mock providers to check module logic, supply intentional simulated data for computed attributes, override the right resource/data/module targets, and explain which behaviors still require integration tests with real providers.
 
-Trong module Terraform, hãy dùng mock provider để thay tương tác API trong test và dùng override để kiểm soát kết quả của một target cụ thể. Chọn tính năng theo phiên bản CLI, cung cấp computed values có định dạng ổn định và giữ integration test cho các hành vi phụ thuộc cloud thật. Mock giúp kiểm thử nhanh, nhưng kết quả chỉ có ý nghĩa khi test xác minh đúng logic và ranh giới của phần được giả lập.
+In Terraform modules, use mock providers to replace API calls in tests and overrides to control results for specific targets. Select features according to your CLI version, provide stably formatted computed values, and retain integration tests for behaviors dependent on real cloud infrastructure. Mocks enable fast testing, but results are meaningful only when tests verify the true logic and boundaries of what is being simulated.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform test: Provider mocking](https://developer.hashicorp.com/terraform/language/tests/mocking)
 - [Terraform test: Configuration language](https://developer.hashicorp.com/terraform/language/tests)

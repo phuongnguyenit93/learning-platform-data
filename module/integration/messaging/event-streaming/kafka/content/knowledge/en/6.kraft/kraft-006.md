@@ -1,65 +1,65 @@
-# Cluster ID, node ID và khởi tạo thư mục lưu trữ
+# Cluster ID, Node ID, and Storage Directory Initialization
 
-Trong Kafka chạy ở chế độ KRaft, mỗi cluster cần một định danh chung, mỗi tiến trình Kafka cần một định danh node riêng và mỗi thư mục lưu trữ cần được khởi tạo với metadata phù hợp. Ba khái niệm này liên quan với nhau nhưng không thể thay thế cho nhau. Nếu cấu hình sai cluster ID, node ID hoặc định dạng storage, broker/controller có thể không khởi động, không tham gia đúng cluster hoặc từ chối sử dụng dữ liệu hiện có.
+In Kafka running in KRaft mode, each cluster needs a shared cluster identifier, each Kafka process needs a unique node identifier, and each storage directory must be initialized with appropriate metadata. These three concepts are related but not interchangeable. If the cluster ID, node ID, or storage formatting is misconfigured, a broker or controller may fail to start, fail to join the right cluster, or refuse to use existing data.
 
-KRaft sử dụng một nhóm controller để quản lý metadata cluster và lưu metadata trong metadata log. Các broker lưu dữ liệu partition trong log directories. Trước khi khởi chạy node lần đầu, người vận hành phải chuẩn bị cấu hình, tạo hoặc lấy cluster ID, gán node ID đúng cho máy đó và format các thư mục lưu trữ bằng công cụ `kafka-storage` phù hợp với phiên bản Kafka đang triển khai.
+KRaft uses a group of controllers to manage cluster metadata and store metadata in the metadata log. Brokers store partition data in log directories. Before starting a node for the first time, operators must prepare the configuration, generate or obtain the cluster ID, assign the right node ID to that machine, and format storage directories using the `kafka-storage` tool matching the deployed Kafka version.
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cluster ID, node ID và directory ID trong KRaft.
-- Chọn node ID ổn định và duy nhất cho broker, controller hoặc node kết hợp hai vai trò.
-- Giải thích vai trò của `process.roles`, `node.id`, `log.dirs` và `metadata.log.dir`.
-- Tạo cluster ID và format storage bằng `kafka-storage.sh` hoặc script Windows tương ứng.
-- Chuẩn bị nhiều node trong cùng cluster bằng cluster ID chung và node ID riêng.
-- Kiểm tra metadata đã format và xử lý các lỗi định danh, quyền truy cập thư mục một cách an toàn.
+- Distinguish between cluster ID, node ID, and directory ID in KRaft.
+- Choose stable, unique node IDs for brokers, controllers, or combined nodes.
+- Explain the roles of `process.roles`, `node.id`, `log.dirs`, and `metadata.log.dir`.
+- Generate a cluster ID and format storage using `kafka-storage.sh` or the corresponding Windows script.
+- Prepare multiple nodes in the same cluster using a shared cluster ID and distinct node IDs.
+- Inspect formatted metadata and safely troubleshoot identity or directory permission errors.
 
-## 1. Ba loại định danh cần phân biệt
+## 1. Three Identifiers to Distinguish
 
-### 1.1. Cluster ID: định danh của toàn cluster
+### 1.1. Cluster ID: Identifier for the Entire Cluster
 
-Cluster ID xác định một cụm Kafka. Mọi node tham gia cùng một KRaft cluster phải được format với cùng cluster ID. Cluster ID được ghi vào metadata lưu trữ của node, trong đó có file `meta.properties`, và được dùng để xác định dữ liệu trên đĩa thuộc cluster nào.
+The cluster ID identifies a Kafka cluster. Every node joining the same KRaft cluster must be formatted with the same cluster ID. The cluster ID is written into the node's storage metadata, including the `meta.properties` file, and is used to verify which cluster the data on disk belongs to.
 
-Cluster ID không phải địa chỉ mạng, tên topic hay node ID. Nó không thay đổi theo số lượng broker/controller. Khi thêm node mới vào một cluster đang hoạt động, node đó phải được khởi tạo với cluster ID của cluster đích, không tự tạo một cluster ID khác.
+The cluster ID is not a network address, topic name, or node ID. It does not change with the number of brokers/controllers. When adding a new node to an active cluster, that node must be initialized with the target cluster's cluster ID—never generate a different cluster ID.
 
-Kafka cung cấp lệnh `random-uuid` trong công cụ `kafka-storage` để sinh cluster ID cho một cluster mới. Hãy lưu lại giá trị được sinh và phân phối chính xác cho các node cần tham gia cluster. Không tự tạo chuỗi tùy ý hoặc sinh lại cluster ID riêng trên từng máy.
+Kafka provides the `random-uuid` command in the `kafka-storage` tool to generate a cluster ID for a new cluster. Record the generated value and distribute it accurately to all nodes joining the cluster. Do not invent arbitrary strings or re-run ID generation independently on each host.
 
-### 1.2. Node ID: định danh của một tiến trình Kafka
+### 1.2. Node ID: Identifier for a Kafka Process
 
-`node.id` là định danh số nguyên của một node trong KRaft cluster. Mỗi tiến trình Kafka cần một node ID ổn định và không trùng với node khác trong cùng cluster. Node có thể chạy vai trò broker, controller hoặc đồng thời cả hai tùy cấu hình `process.roles`.
+`node.id` is the integer identifier of a node in a KRaft cluster. Every Kafka process requires a stable node ID that does not collide with any other node in the same cluster. A node can run the broker role, controller role, or both depending on `process.roles`.
 
-Trong cấu hình KRaft, `node.id` xác định node hiện tại. Với node kết hợp `broker,controller`, cùng một node ID đại diện cho tiến trình đảm nhận cả hai vai trò. Với mô hình tách vai trò, controller và broker là các node riêng, mỗi node có node ID riêng.
+In KRaft configuration, `node.id` identifies the local node. For a combined `broker,controller` node, the same node ID represents the process serving both roles. In a role-separated model, controllers and brokers are distinct nodes, each with its own node ID.
 
-Node ID phải nhất quán giữa cấu hình `server.properties` và metadata storage đã format. Nếu thay `node.id` sau khi format, Kafka có thể phát hiện metadata không khớp và từ chối khởi động. Không nên thay ID chỉ để xử lý lỗi startup; cần xác định node đang sở hữu dữ liệu nào và thực hiện quy trình thay thế hoặc phục hồi node có kiểm soát.
+The node ID must remain consistent between `server.properties` and the formatted storage metadata. If `node.id` is changed after formatting, Kafka can detect the metadata mismatch and refuse to start. Never change the ID merely to work around a startup error; determine which node owns which data and follow a controlled node replacement or recovery procedure.
 
-### 1.3. Directory ID: định danh của một thư mục lưu trữ
+### 1.3. Directory ID: Identifier for a Storage Directory
 
-KRaft lưu metadata nhận diện từng storage directory. File `meta.properties` trong mỗi thư mục được format có thể chứa `directory.id` bên cạnh `cluster.id` và `node.id`. Directory ID được Kafka quản lý để phân biệt các thư mục lưu trữ, đặc biệt khi một broker sử dụng nhiều log directory.
+KRaft stores metadata identifying each storage directory. The `meta.properties` file in each formatted directory can contain `directory.id` alongside `cluster.id` and `node.id`. Directory IDs are managed by Kafka to distinguish storage directories, especially when a broker uses multiple log directories.
 
-Directory ID không phải cluster ID hay node ID:
+A directory ID is neither a cluster ID nor a node ID:
 
-| Định danh | Phạm vi | Quy tắc |
+| Identifier | Scope | Rule |
 |---|---|---|
-| `cluster.id` | Toàn cluster | Các node thuộc cùng cluster dùng chung một giá trị |
-| `node.id` | Một node Kafka | Mỗi node trong cluster có giá trị riêng, ổn định qua lần khởi động |
-| `directory.id` | Một storage directory | Kafka tạo và quản lý định danh của từng thư mục đã format |
+| `cluster.id` | Entire cluster | All nodes in the same cluster share one value |
+| `node.id` | One Kafka node | Each node in the cluster has a unique value, stable across restarts |
+| `directory.id` | One storage directory | Kafka generates and manages the identifier for each formatted directory |
 
-Không sao chép nguyên file `meta.properties` từ node khác để khởi tạo node mới. Làm như vậy có thể khiến node mới mang node ID hoặc directory ID của storage cũ và gây xung đột nhận diện. Hãy để công cụ format tạo metadata cho đúng node và các thư mục của nó.
+Never copy a `meta.properties` file from another node to initialize a new node. Doing so can give the new node the old storage's node ID or directory ID and cause identity conflicts. Always let the format tool generate metadata for the specific node and its directories.
 
-## 2. Vai trò node và cấu hình định danh
+## 2. Node Roles and Identity Configuration
 
-KRaft dùng `process.roles` để khai báo vai trò của một tiến trình Kafka:
+KRaft uses `process.roles` to declare the role of a Kafka process:
 
-| Giá trị | Vai trò |
+| Value | Role |
 |---|---|
-| `broker` | Nhận và phục vụ request dữ liệu, lưu các partition replica |
-| `controller` | Tham gia quorum controller và quản lý metadata cluster |
-| `broker,controller` | Một tiến trình đảm nhận cả hai vai trò |
+| `broker` | Receives and serves data requests, stores partition replicas |
+| `controller` | Participates in the controller quorum and manages cluster metadata |
+| `broker,controller` | A single process serving both roles |
 
-Mỗi node khai báo `node.id` riêng. Trong cấu hình quorum tĩnh, `controller.quorum.voters` liệt kê node ID và địa chỉ controller. Với các phiên bản hỗ trợ dynamic quorum, cấu hình bootstrap controller và cách khởi tạo ban đầu có thể khác. Cần dùng đúng mẫu cấu hình cho phiên bản Kafka đang chạy; không trộn các thuộc tính quorum của các thế hệ cấu hình khác nhau.
+Each node declares its own `node.id`. In static quorum configurations, `controller.quorum.voters` lists controller node IDs and addresses. In versions supporting dynamic quorum, controller bootstrap configuration and initial bootstrapping may differ. Use the configuration pattern appropriate for your running Kafka version; do not mix quorum properties across different configuration generations.
 
-Ví dụ một node KRaft kết hợp dùng cho môi trường học tập hoặc phát triển đơn máy:
+Example of a single combined KRaft node for learning or single-machine development:
 
 ```properties
 process.roles=broker,controller
@@ -77,58 +77,58 @@ log.dirs=/var/lib/kafka/data
 metadata.log.dir=/var/lib/kafka/metadata
 ```
 
-Đây là cấu hình minh họa cho mô hình quorum tĩnh có một controller. Cấu hình listener, địa chỉ quảng bá và quorum phải được điều chỉnh theo mạng, bảo mật và phiên bản Kafka thực tế. Môi trường production thường tách controller khỏi broker để giới hạn tác động khi broker chịu tải cao hoặc cần bảo trì.
+This is an illustrative configuration for a static quorum model with one controller. Listeners, advertised addresses, and quorum settings must be adapted to your actual network, security, and Kafka version. Production environments typically separate controllers from brokers to limit impact when brokers experience heavy load or maintenance.
 
-### 2.1. Node ID trong quorum controller
+### 2.1. Node ID in the Controller Quorum
 
-Với cấu hình `controller.quorum.voters` tĩnh, mỗi phần tử có dạng `nodeId@host:port`. Node ID trong danh sách phải khớp `node.id` của controller tương ứng. Ví dụ:
+With static `controller.quorum.voters`, each entry has the form `nodeId@host:port`. The node ID in the list must match the `node.id` of the corresponding controller. For example:
 
 ```properties
-# Trên node controller 1
+# On controller node 1
 process.roles=controller
 node.id=1
 controller.quorum.voters=1@controller-1:9093,2@controller-2:9093,3@controller-3:9093
 
-# Trên node controller 2
+# On controller node 2
 process.roles=controller
 node.id=2
 controller.quorum.voters=1@controller-1:9093,2@controller-2:9093,3@controller-3:9093
 ```
 
-Danh sách quorum mô tả cùng một tập controller trên các node liên quan; `node.id` thay đổi theo node. Với mô hình tách vai trò, broker-only node cũng cần cấu hình kết nối đến quorum controller theo hướng dẫn phiên bản Kafka tương ứng, dù bản thân nó không nằm trong danh sách voter.
+The quorum list describes the same set of controllers across relevant nodes; `node.id` varies per node. In a role-separated model, broker-only nodes also need settings to connect to the controller quorum per the corresponding Kafka version's documentation, even though brokers themselves are not in the voter list.
 
-Với dynamic quorum, danh sách controller ban đầu được thiết lập thông qua quy trình bootstrap/format của phiên bản đó. Không tự thêm hoặc xóa voter bằng cách chỉ sửa `node.id`; thay đổi membership quorum là thao tác quản trị riêng.
+With dynamic quorum, the initial controller list is established through that version's bootstrap/format process. Do not attempt to add or remove voters merely by editing `node.id`; quorum membership changes are a separate administrative operation.
 
-## 3. Các thư mục lưu trữ trong KRaft
+## 3. Storage Directories in KRaft
 
-### 3.1. `log.dirs`: nơi lưu dữ liệu partition
+### 3.1. `log.dirs`: Where Partition Data Is Stored
 
-`log.dirs` khai báo một hoặc nhiều thư mục mà broker dùng để lưu log của các partition. Có thể cấu hình nhiều đường dẫn, phân tách bằng dấu phẩy:
+`log.dirs` specifies one or more directories used by a broker to store partition logs. Multiple paths can be configured, separated by commas:
 
 ```properties
 log.dirs=/data/kafka-1,/data/kafka-2
 ```
 
-Kafka phân bố các partition log trên những thư mục này theo cơ chế quản lý storage. Khi dùng nhiều ổ đĩa, cần theo dõi dung lượng, độ trễ I/O, quyền truy cập và khả năng phục hồi của từng đường dẫn.
+Kafka distributes partition logs across these directories via its storage management mechanism. When using multiple disks, monitor capacity, I/O latency, permissions, and failure recovery for each path.
 
-Thư mục dữ liệu chứa các segment log, index và thông tin metadata liên quan đến partition. Không nên đặt thư mục này ở vị trí tạm thời nếu cần giữ dữ liệu qua lần restart. Trong production, hãy dùng volume/đĩa bền vững và cấu hình quyền sở hữu cho tài khoản chạy Kafka.
+Data directories contain log segments, indexes, and partition-related metadata. Do not place these directories on ephemeral locations if data must survive restarts. In production, use durable volumes/disks and configure ownership for the Kafka service account.
 
-### 3.2. `metadata.log.dir`: nơi lưu metadata log
+### 3.2. `metadata.log.dir`: Where the Metadata Log Is Stored
 
-KRaft controller lưu metadata cluster trong metadata log. Thuộc tính `metadata.log.dir` chỉ định thư mục chứa log này. Nếu không cấu hình, Kafka sử dụng thư mục `log.dirs` đầu tiên làm vị trí metadata log theo quy tắc của phiên bản tương ứng.
+KRaft controllers store cluster metadata in the metadata log. The `metadata.log.dir` property specifies the directory containing this log. If unconfigured, Kafka uses the first directory in `log.dirs` as the metadata log location according to the version's default rule.
 
-Ví dụ tách metadata và dữ liệu partition:
+Example separating metadata and partition data:
 
 ```properties
 metadata.log.dir=/data/kafka-metadata
 log.dirs=/data/kafka-data-1,/data/kafka-data-2
 ```
 
-Tách riêng metadata directory có thể giúp quản lý I/O và vòng đời lưu trữ rõ ràng hơn. Tuy nhiên, đây vẫn là dữ liệu quan trọng của cluster; phải backup/khôi phục theo quy trình Kafka, bảo vệ khỏi xóa nhầm và bảo đảm storage bền vững.
+Separating the metadata directory can keep I/O and storage lifecycles cleaner. However, this remains critical cluster data; it must be backed up/recovered per Kafka procedures, protected from accidental deletion, and placed on durable storage.
 
-### 3.3. Cấu trúc metadata sau khi format
+### 3.3. Metadata Structure After Formatting
 
-Sau khi chạy lệnh format thành công, các storage directory được khởi tạo và có file `meta.properties`. Nội dung thực tế có thể thay đổi theo phiên bản, nhưng thường có các trường tương tự:
+After running the format command successfully, storage directories are initialized and contain a `meta.properties` file. Exact contents can vary by version, but typically include fields similar to:
 
 ```properties
 version=1
@@ -137,56 +137,56 @@ node.id=1
 directory.id=QxYz...
 ```
 
-Đây là ví dụ minh họa, không phải giá trị để sao chép vào file. Kafka tự ghi các trường metadata phù hợp khi format. Không chỉnh sửa thủ công file `meta.properties`, không copy từ node khác và không tự đặt `directory.id`.
+This is an illustrative example, not literal values to copy into a file. Kafka writes the appropriate metadata fields automatically during formatting. Do not manually edit `meta.properties`, copy it from another node, or assign `directory.id` yourself.
 
-## 4. Quy trình khởi tạo storage cho cluster mới
+## 4. Storage Initialization Workflow for a New Cluster
 
-Khởi tạo storage là bước chuẩn bị metadata trên đĩa trước khi start node. Quy trình tổng quát gồm:
+Storage initialization prepares on-disk metadata before starting nodes. The general procedure consists of:
 
-1. Chốt topology: node nào là controller, broker hay node kết hợp.
-2. Gán `node.id` ổn định và duy nhất cho từng node.
-3. Khai báo `process.roles`, listener, cấu hình quorum và đường dẫn storage.
-4. Sinh một cluster ID cho cluster mới và lưu lại giá trị đó.
-5. Format storage trên từng node với cùng cluster ID và cấu hình node tương ứng.
-6. Kiểm tra metadata, quyền truy cập và đường dẫn trước khi khởi động Kafka.
-7. Khởi động controller quorum theo thứ tự và quy trình triển khai đã chọn, sau đó khởi động broker nếu topology tách vai trò.
+1. Finalize topology: which nodes are controllers, brokers, or combined.
+2. Assign a stable, unique `node.id` to each node.
+3. Declare `process.roles`, listeners, quorum settings, and storage paths.
+4. Generate a single cluster ID for the new cluster and save that value.
+5. Format storage on each node with the same cluster ID and that node's configuration.
+6. Verify metadata, permissions, and paths before starting Kafka.
+7. Start the controller quorum according to your chosen order and deployment flow, then start brokers if roles are separated.
 
 ```mermaid
 flowchart TD
-    A[Thiết kế topology và vai trò node] --> B[Gán node.id duy nhất]
-    B --> C[Cấu hình listener, quorum và storage paths]
-    C --> D[Sinh một cluster ID]
-    D --> E[Format storage cho từng node]
-    E --> F{Metadata và quyền truy cập hợp lệ?}
-    F -- Không --> G[Điều tra cấu hình và storage]
+    A[Design topology and node roles] --> B[Assign unique node.id]
+    B --> C[Configure listeners, quorum, and storage paths]
+    C --> D[Generate a cluster ID]
+    D --> E[Format storage for each node]
+    E --> F{Metadata and permissions valid?}
+    F -- No --> G[Investigate config and storage]
     G --> E
-    F -- Có --> H[Khởi động controller quorum]
-    H --> I[Khởi động broker và kiểm tra cluster]
+    F -- Yes --> H[Start controller quorum]
+    H --> I[Start brokers and verify cluster]
 ```
 
-### 4.1. Sinh cluster ID
+### 4.1. Generating a Cluster ID
 
-Trên Linux hoặc macOS, chạy từ thư mục Kafka distribution:
+On Linux or macOS, run from the Kafka distribution directory:
 
 ```bash
 KAFKA_CLUSTER_ID="$(bin/kafka-storage.sh random-uuid)"
 printf '%s\n' "$KAFKA_CLUSTER_ID"
 ```
 
-Lưu giá trị này trong hồ sơ triển khai hoặc secret/configuration phù hợp để dùng nhất quán trên các node. Lệnh sinh ID tạo giá trị mới; không chạy lại riêng trên mỗi node trong cùng một cluster.
+Store this value in deployment records or an appropriate secret/configuration store so it is used consistently across nodes. The generation command produces a new ID every time; do not re-run it separately on each machine in the same cluster.
 
-Trên Windows PowerShell, script thường nằm trong `bin\windows`:
+On Windows PowerShell, scripts are typically located in `bin\windows`:
 
 ```powershell
 $KAFKA_CLUSTER_ID = .\bin\windows\kafka-storage.bat random-uuid
 $KAFKA_CLUSTER_ID
 ```
 
-Tên script và vị trí cấu hình có thể khác theo gói phân phối. Hãy kiểm tra thư mục `bin` của bản Kafka đang cài.
+Script names and configuration locations may differ by distribution package. Check the `bin` directory of your installed Kafka version.
 
-### 4.2. Format một node KRaft độc lập
+### 4.2. Formatting a Standalone KRaft Node
 
-Ví dụ sau minh họa khởi tạo một node KRaft đơn lẻ dùng dynamic quorum và cấu hình `server.properties` đã chuẩn bị. File cấu hình này phải theo mẫu dynamic quorum của phiên bản Kafka tương ứng; không dùng đồng thời cấu hình static quorum `controller.quorum.voters` trong ví dụ ở phần trên:
+The following example illustrates initializing a single KRaft node using dynamic quorum and a prepared `server.properties`. That configuration file must follow the dynamic quorum template of the corresponding Kafka version; do not simultaneously include the static quorum `controller.quorum.voters` property from the earlier example:
 
 ```bash
 bin/kafka-storage.sh format \
@@ -195,7 +195,7 @@ bin/kafka-storage.sh format \
   --standalone
 ```
 
-Với Windows PowerShell:
+With Windows PowerShell:
 
 ```powershell
 .\bin\windows\kafka-storage.bat format `
@@ -204,151 +204,151 @@ Với Windows PowerShell:
   --standalone
 ```
 
-`--standalone` phù hợp với quy trình bootstrap một controller độc lập được hỗ trợ ở các phiên bản Kafka có tùy chọn này. Đây là ví dụ cho local development/lab; không dùng tùy chọn standalone để khởi tạo nhầm một quorum production nhiều controller.
+`--standalone` fits bootstrapping an independent single controller on Kafka versions supporting this option. This is an example for local development/labs; never use the standalone option to accidentally initialize a multi-controller production quorum.
 
-### 4.3. Format nhiều node trong cùng cluster
+### 4.3. Formatting Multiple Nodes in the Same Cluster
 
-Với cluster nhiều node, mỗi node có file cấu hình riêng và `node.id` riêng. Người vận hành sinh cluster ID một lần, sau đó dùng đúng giá trị đó khi format từng node:
+In a multi-node cluster, each node has its own config file and its own `node.id`. The operator generates one cluster ID once, then passes that exact value when formatting each node:
 
-| Máy | Vai trò ví dụ | `node.id` | Cluster ID |
+| Host | Example role | `node.id` | Cluster ID |
 |---|---|---:|---|
-| `controller-1` | controller | 1 | Dùng chung ID của cluster |
-| `controller-2` | controller | 2 | Dùng chung ID của cluster |
-| `controller-3` | controller | 3 | Dùng chung ID của cluster |
-| `broker-1` | broker | 4 | Dùng chung ID của cluster |
-| `broker-2` | broker | 5 | Dùng chung ID của cluster |
+| `controller-1` | controller | 1 | Shared cluster ID |
+| `controller-2` | controller | 2 | Shared cluster ID |
+| `controller-3` | controller | 3 | Shared cluster ID |
+| `broker-1` | broker | 4 | Shared cluster ID |
+| `broker-2` | broker | 5 | Shared cluster ID |
 
-Với mỗi máy, chạy lệnh format theo đúng cấu hình và hướng dẫn quorum của phiên bản Kafka đó. Các phiên bản KRaft hỗ trợ dynamic quorum có quy trình bootstrap controller ban đầu, ví dụ tùy chọn `--initial-controllers`; các cấu hình static quorum có cách khai báo voter riêng. Cú pháp và yêu cầu tham số thay đổi theo phiên bản, vì vậy hãy xem `kafka-storage.sh format --help` và tài liệu đi kèm đúng bản phân phối trước khi thực hiện.
+On each machine, run the format command matching that Kafka version's config and quorum guidance. KRaft versions supporting dynamic quorum provide initial controller bootstrap procedures, such as `--initial-controllers`; static quorum configurations have their own voter declarations. Flag syntax and requirements vary by version, so inspect `kafka-storage.sh format --help` and distribution documentation before running.
 
-Điều cần giữ nhất quán là cluster ID của mọi node thuộc cùng cluster; node ID phải khớp cấu hình từng node và không trùng. Không dùng `--standalone` cho từng controller rồi kỳ vọng các node tự hợp thành một quorum production. Quorum phải được bootstrap theo một kế hoạch chung.
+Consistency must be maintained: every node in the cluster must share the same cluster ID, and each node ID must match its node config without duplicates. Never run `--standalone` separately on each controller and expect them to merge into a production quorum. A quorum must be bootstrapped under a shared plan.
 
-### 4.4. Format không phải là lệnh tạo thư mục thông thường
+### 4.4. Formatting Is Not a Regular Directory Creation Command
 
-Lệnh format khởi tạo metadata storage để Kafka nhận biết cluster và node sở hữu dữ liệu. Nó có thể tạo hoặc cập nhật các metadata file trong các đường dẫn đã cấu hình. Vì vậy, trước khi chạy cần kiểm tra:
+The format command initializes metadata storage so Kafka knows which cluster and node own the data. It creates or updates metadata files inside configured paths. Therefore, before running it, verify:
 
-- Đường dẫn `log.dirs` và `metadata.log.dir` có đúng với node này không.
-- Tài khoản chạy Kafka có quyền đọc/ghi và quyền tạo file cần thiết không.
-- Thư mục có đang chứa dữ liệu của cluster hoặc node khác không.
-- Cluster ID và node ID có đúng theo hồ sơ triển khai không.
-- Đây là storage mới cần khởi tạo hay storage hiện có cần phục hồi.
+- Are `log.dirs` and `metadata.log.dir` accurate for this node?
+- Does the Kafka service account have read/write and file creation permissions?
+- Does the directory already hold data from another cluster or node?
+- Do the cluster ID and node ID match deployment records?
+- Is this fresh storage needing initialization, or existing storage needing recovery?
 
-Không format lại thư mục đang chứa dữ liệu chỉ vì broker không khởi động. Hãy đọc lỗi, xác minh cluster ID/node ID và quyền truy cập trước. Reformat hoặc xóa storage có thể làm mất dữ liệu và metadata cần thiết để node tham gia cluster.
+Never reformat a directory already containing data just because a broker fails to start. Read the error logs, verify the cluster ID/node ID, and check permissions first. Reformatting or deleting storage can destroy data and metadata required for the node to participate in the cluster.
 
-## 5. Kiểm tra cấu hình trước khi khởi động
+## 5. Pre-Startup Configuration Verification
 
-### 5.1. Kiểm tra các thuộc tính định danh và storage
+### 5.1. Checking Identity and Storage Properties
 
-Trước khi format, đối chiếu file cấu hình của từng node:
+Before formatting, review each node's configuration file:
 
-| Thuộc tính | Cần kiểm tra |
+| Property | What to check |
 |---|---|
-| `process.roles` | Vai trò đúng với topology đã thiết kế |
-| `node.id` | Duy nhất trong cluster và khớp node được triển khai |
-| `controller.listener.names` | Tên listener controller có tồn tại trong `listeners` |
-| `controller.quorum.voters` hoặc cấu hình bootstrap quorum | Phù hợp với chế độ quorum và phiên bản Kafka |
-| `log.dirs` | Đường dẫn dữ liệu partition đúng, bền vững và có quyền truy cập |
-| `metadata.log.dir` | Đường dẫn metadata log đúng; nếu bỏ trống phải hiểu vị trí mặc định |
-| `listeners` | Bind đúng interface và port dự kiến |
-| `advertised.listeners` | Địa chỉ client/broker khác có thể truy cập, không dùng địa chỉ chỉ tồn tại trong localhost ở production |
+| `process.roles` | Role matches the designed topology |
+| `node.id` | Unique across the cluster and matches the target node |
+| `controller.listener.names` | Controller listener name exists in `listeners` |
+| `controller.quorum.voters` or quorum bootstrap config | Matches quorum mode and Kafka version |
+| `log.dirs` | Partition data paths are accurate, durable, and writable |
+| `metadata.log.dir` | Metadata log path is accurate; if omitted, understand the default location |
+| `listeners` | Binds the expected interface and port |
+| `advertised.listeners` | Address reachable by clients/other brokers; avoid localhost-only addresses in production |
 
-### 5.2. Xem thông tin storage đã format
+### 5.2. Inspecting Formatted Storage Information
 
-Các bản Kafka có lệnh `info` trong công cụ storage để hiển thị thông tin về các thư mục đã cấu hình. Ví dụ:
+Kafka versions include an `info` subcommand in the storage tool to display information about configured directories. For example:
 
 ```bash
 bin/kafka-storage.sh info --config config/kraft/server.properties
 ```
 
-Tên lệnh và tùy chọn có thể khác theo phiên bản. Nếu bản phân phối không hỗ trợ cú pháp trên, xem `bin/kafka-storage.sh help` hoặc `bin/kafka-storage.sh info --help`. Có thể kiểm tra `meta.properties` để xác minh cluster ID, node ID và directory ID, nhưng chỉ đọc file; không sửa tay.
+Command names and flags may differ across versions. If your distribution does not support that exact syntax, check `bin/kafka-storage.sh help` or `bin/kafka-storage.sh info --help`. You can inspect `meta.properties` to verify cluster ID, node ID, and directory ID, but only read the file—never edit it manually.
 
-### 5.3. Kiểm tra quyền và dung lượng
+### 5.3. Checking Permissions and Disk Space
 
-Tiến trình Kafka cần quyền đọc/ghi vào các thư mục lưu trữ. Với Linux, thư mục thường được sở hữu bởi tài khoản dịch vụ Kafka. Ví dụ:
+The Kafka process needs read/write permissions on storage directories. On Linux, directories are usually owned by the Kafka service user. For example:
 
 ```bash
 sudo install -d -o kafka -g kafka /data/kafka-data
 sudo install -d -o kafka -g kafka /data/kafka-metadata
 ```
 
-Điều chỉnh user/group và đường dẫn theo cách cài đặt thực tế. Với Windows, tài khoản chạy service cần quyền truy cập tương ứng vào các ổ đĩa và thư mục đã khai báo. Cũng cần kiểm tra dung lượng trống, mount point và chính sách backup/monitoring trước khi đưa node vào hoạt động.
+Adjust user/group and paths to match your actual setup. On Windows, the service account needs corresponding permissions on declared drives and directories. Also check free disk space, mount points, and backup/monitoring policies before putting the node into service.
 
-## 6. Khởi động node sau khi format
+## 6. Starting Nodes After Formatting
 
-Sau khi format thành công và xác minh metadata, khởi động node bằng cấu hình đã dùng để format. Ví dụ:
+Once formatting succeeds and metadata is verified, start the node using the same configuration used for formatting. For example:
 
 ```bash
 bin/kafka-server-start.sh config/kraft/server.properties
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\bin\windows\kafka-server-start.bat .\config\kraft\server.properties
 ```
 
-Kafka phải được khởi động với đúng file cấu hình và storage directory đã format. Nếu dùng nhiều controller, hãy làm theo thứ tự bootstrap quorum của phiên bản Kafka; sau khi controller quorum sẵn sàng, các broker mới có thể đăng ký và phục vụ dữ liệu theo topology.
+Kafka must be started with the exact config file and formatted storage directories. When using multiple controllers, follow your Kafka version's quorum bootstrap order; once the controller quorum is ready, brokers can register and serve data according to topology.
 
-Sau khi khởi động, kiểm tra log startup, trạng thái controller quorum, broker registration và khả năng truy cập client. Đừng kết luận cluster khỏe mạnh chỉ vì một tiến trình đã mở port; cần xác nhận node tham gia đúng cluster và metadata được đồng bộ.
+After startup, check startup logs, controller quorum state, broker registration, and client connectivity. Do not conclude a cluster is healthy just because a process opened a port; verify the node joined the right cluster and metadata is synchronized.
 
-## 7. Những lỗi định danh và storage thường gặp
+## 7. Common Identity and Storage Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation steps |
 |---|---|---|
-| `InconsistentClusterIdException` | Storage chứa cluster ID khác với cluster mà node đang tham gia | Đối chiếu cluster ID trong cấu hình triển khai và `meta.properties`; xác định nguồn gốc dữ liệu trước khi thay đổi |
-| Node ID không khớp metadata | `node.id` đã đổi sau khi storage được format hoặc storage thuộc node khác | Kiểm tra `node.id` trong cấu hình và metadata từng thư mục |
-| Node không tham gia controller quorum | Node ID/địa chỉ voter sai, listener không bind được hoặc cấu hình quorum không thống nhất | Đối chiếu voter ID, host/port, listener và log controller |
-| Storage directory không thể mở | Đường dẫn sai, volume chưa mount hoặc thiếu quyền | Kiểm tra đường dẫn, mount, owner/group và quyền đọc/ghi |
-| Lỗi format vì thư mục đã được format | Storage đã có metadata hoặc thuộc node/cluster trước đó | Xác minh nguồn gốc storage; không bỏ qua cảnh báo hoặc xóa dữ liệu theo phản xạ |
-| Broker khởi động nhưng metadata log không ở vị trí dự kiến | `metadata.log.dir` chưa được đặt hoặc cấu hình khác file đã format | Kiểm tra file cấu hình thực sự được dùng và vị trí metadata mặc định |
-| Hai node dùng cùng node ID | Sao chép cấu hình mà quên đổi ID | Gán node ID riêng cho từng tiến trình và format storage mới đúng node |
+| `InconsistentClusterIdException` | Storage contains a different cluster ID than the cluster the node is joining | Compare cluster ID in deployment config and `meta.properties`; verify data origin before changing anything |
+| Node ID does not match metadata | `node.id` changed after storage was formatted or storage belongs to another node | Check `node.id` in config and metadata of each directory |
+| Node fails to join controller quorum | Wrong voter node ID/address, listener failed to bind, or inconsistent quorum config | Verify voter IDs, host/port, listeners, and controller logs |
+| Cannot open storage directory | Wrong path, unmounted volume, or missing permissions | Verify path, mount status, owner/group, and read/write permissions |
+| Format error because directory is already formatted | Storage already holds metadata or belonged to a prior node/cluster | Verify storage origin; do not bypass warnings or delete data reflexively |
+| Broker starts but metadata log is not in expected location | `metadata.log.dir` unset or config differs from formatted config | Verify the actual config file used and default metadata location |
+| Two nodes share the same node ID | Copied config without updating ID | Assign unique node IDs per process and format fresh storage for the right node |
 
-### 7.1. Không dùng `--ignore-formatted` để che lỗi
+### 7.1. Do Not Use `--ignore-formatted` to Mask Errors
 
-Một số phiên bản công cụ storage hỗ trợ `--ignore-formatted` để bỏ qua các thư mục đã được format khi thao tác với nhiều thư mục hoặc thực hiện một quy trình được tài liệu hướng dẫn. Tùy chọn này không sửa được cluster ID hoặc node ID sai và không phải cách an toàn để chạy lại format khi chưa hiểu trạng thái storage.
+Some versions of the storage tool support `--ignore-formatted` to skip already-formatted directories when operating on multiple directories or executing documented workflows. This flag does not fix a wrong cluster ID or node ID and is not a safe way to re-run format when storage state is unclear.
 
-Chỉ dùng tùy chọn này khi quy trình vận hành yêu cầu rõ ràng, đã xác định thư mục nào được bỏ qua và biết chính xác metadata hiện có thuộc node nào. Nếu không chắc chắn, dừng thao tác và kiểm tra storage trước.
+Only use this option when an operational procedure explicitly calls for it, you have confirmed which directories are skipped, and you know exactly which node owns the existing metadata. If unsure, stop and inspect storage first.
 
-## 8. Phân biệt tạo cluster mới, thêm node và thay thế node
+## 8. Distinguishing New Cluster Creation, Adding Nodes, and Replacing Nodes
 
-Ba thao tác này có quy tắc định danh khác nhau:
+These three operations follow different identity rules:
 
-| Thao tác | Cluster ID | Node ID | Storage |
+| Operation | Cluster ID | Node ID | Storage |
 |---|---|---|---|
-| Tạo cluster mới | Sinh một ID mới duy nhất cho cluster | Gán ID riêng cho từng node | Format storage mới cho các node theo quy trình bootstrap |
-| Thêm node mới vào cluster hiện có | Dùng cluster ID hiện tại | Gán node ID chưa được sử dụng theo kế hoạch | Format storage mới bằng cluster ID hiện tại và cấu hình node mới |
-| Thay thế node hỏng | Giữ cluster ID của cluster | Thực hiện theo kế hoạch thay thế và quyền sở hữu node ID | Khôi phục/format storage theo runbook; không tự xóa hoặc tái sử dụng storage cũ |
+| Create a new cluster | Generate one new unique ID for the cluster | Assign distinct IDs to each node | Format fresh storage for nodes per bootstrap workflow |
+| Add a new node to an existing cluster | Use the existing cluster ID | Assign an unused node ID per plan | Format fresh storage with existing cluster ID and new node config |
+| Replace a failed node | Keep the cluster's cluster ID | Follow replacement plan and node ID ownership | Recover/format storage per runbook; never casually delete or reuse stale storage |
 
-Khi thay thế node, cần biết dữ liệu replica còn ở đâu, node ID có được tái sử dụng không, metadata quorum có cần cập nhật không và liệu volume cũ có được gắn nhầm sang máy mới hay không. Việc thay node là một thao tác phục hồi cluster, không đơn giản là tạo ID ngẫu nhiên và chạy format.
+When replacing a node, determine where replica data still resides, whether the node ID should be reused, whether the metadata quorum needs updating, and whether an old volume might accidentally be attached to the new machine. Node replacement is a cluster recovery operation, not simply generating random IDs and running format.
 
-## 9. Checklist trước khi format production
+## 9. Pre-Format Production Checklist
 
-Trước khi chạy lệnh format trên bất kỳ node production nào, hãy xác nhận:
+Before running format on any production node, confirm:
 
-1. Cluster ID đã được cấp và lưu trong hồ sơ triển khai chính thức.
-2. Node ID được phân bổ duy nhất, ổn định và đã đối chiếu với topology.
-3. Vai trò `process.roles` và cấu hình quorum phù hợp với phiên bản Kafka.
-4. `log.dirs` và `metadata.log.dir` trỏ đến volume đúng của node.
-5. Storage là thư mục mới được phê duyệt hoặc đã có kế hoạch phục hồi cụ thể.
-6. Quyền sở hữu, quyền truy cập, dung lượng và mount point đã được kiểm tra.
-7. Lệnh format đã được kiểm tra theo `--help` của đúng phiên bản Kafka.
-8. Cluster ID, node ID và các đường dẫn đã được rà soát chéo trước khi xác nhận.
-9. Có kế hoạch khởi động controller quorum và broker sau format.
-10. Có runbook phục hồi nếu node không khởi động hoặc metadata không khớp.
+1. Cluster ID is issued and recorded in official deployment records.
+2. Node ID is uniquely and stably allocated and cross-checked against topology.
+3. `process.roles` and quorum settings match the Kafka version.
+4. `log.dirs` and `metadata.log.dir` point to the correct node volumes.
+5. Storage directories are newly approved targets or part of a concrete recovery plan.
+6. Ownership, permissions, disk capacity, and mount points are verified.
+7. The format command is verified against `--help` of the exact Kafka version.
+8. Cluster ID, node ID, and paths are peer-reviewed before execution.
+9. Startup plan for the controller quorum and brokers post-format is ready.
+10. Recovery runbook is prepared in case a node fails to start or metadata mismatches.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-Một cluster KRaft có ba controller và hai broker-only node. Các node dùng ID từ 1 đến 5. Hãy trả lời:
+A KRaft cluster has three controllers and two broker-only nodes using IDs 1 through 5. Answer the following:
 
-1. Có bao nhiêu cluster ID cần tạo cho toàn bộ năm node?
-2. Mỗi node có cần một node ID riêng không? Controller ID trong `controller.quorum.voters` phải khớp với thuộc tính nào?
-3. Nếu `broker-1` dùng `node.id=4`, `broker-2` có thể cũng dùng `node.id=4` không?
-4. `directory.id` trong `meta.properties` do ai tạo và có thể sao chép từ controller khác không?
-5. Nếu `metadata.log.dir` không được cấu hình, cần kiểm tra vị trí nào theo quy tắc mặc định?
-6. Một broker mới gia nhập cluster hiện có cần cluster ID mới hay dùng cluster ID hiện tại?
-7. Vì sao không nên chạy lại lệnh format trên thư mục đang chứa dữ liệu chỉ để khắc phục lỗi startup?
+1. How many cluster IDs need to be generated for all five nodes?
+2. Does each node need a unique node ID? Which property must controller IDs in `controller.quorum.voters` match?
+3. If `broker-1` uses `node.id=4`, can `broker-2` also use `node.id=4`?
+4. Who creates `directory.id` in `meta.properties`, and can it be copied from another controller?
+5. If `metadata.log.dir` is not configured, which location should be checked under default rules?
+6. Does a new broker joining an existing cluster need a new cluster ID or the existing cluster ID?
+7. Why should you not re-run format on a directory containing data merely to fix a startup error?
 
-Gợi ý: cluster ID thuộc về cả cluster; node ID nhận diện từng tiến trình; directory ID nhận diện từng storage directory. Tạo cluster mới, thêm node và thay thế node là ba quy trình khác nhau.
+Hint: cluster ID belongs to the entire cluster; node ID identifies each process; directory ID identifies each storage directory. Creating a new cluster, adding a node, and replacing a node are three distinct procedures.
 
-## Kết luận
+## Conclusion
 
-Khởi tạo KRaft storage đòi hỏi ba lớp định danh đúng: cluster ID dùng chung cho toàn cluster, node ID duy nhất và ổn định cho từng node, cùng directory ID do Kafka quản lý cho từng thư mục lưu trữ. `log.dirs` chứa dữ liệu partition; `metadata.log.dir` chứa metadata log của KRaft. Khi cấu hình đúng vai trò, listener, quorum và đường dẫn, người vận hành có thể format storage cho node mới một cách nhất quán. Với storage đã có dữ liệu, hãy xác minh cluster ID, node ID và nguồn gốc thư mục trước mọi thao tác; format lại hoặc xóa thư mục có thể phá hủy khả năng phục hồi của node.
+Initializing KRaft storage requires three accurate identity layers: a shared cluster ID across the cluster, a unique and stable node ID per node, and Kafka-managed directory IDs per storage directory. `log.dirs` stores partition data; `metadata.log.dir` stores KRaft's metadata log. When roles, listeners, quorum settings, and paths are configured properly, operators can format storage for new nodes consistently. For storage already holding data, verify the cluster ID, node ID, and directory origin before taking any action; reformatting or deleting directories can destroy a node's ability to recover.

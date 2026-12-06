@@ -1,34 +1,34 @@
-# Quản lý dữ liệu kiểm thử độc lập, tái lập và dọn sạch trong CI
+# Managing Isolated, Reproducible, and Clean Test Data in CI
 
-## 1. Vấn đề: một test đúng không được phụ thuộc test chạy trước
+## 1. The Problem: A Correct Test Must Never Depend on Earlier Tests
 
-Giả sử API Orders nhận lệnh tạo đơn, lưu PostgreSQL, dùng Idempotency-Key chống tạo trùng, ghi transactional outbox và trả HTTP 201. Khi một test kiểm tra POST thành công, nó tạo order, idempotency record và outbox event. Test tiếp theo kiểm tra POST cùng mã tham chiếu nhưng kỳ vọng dữ liệu rỗng. Nếu hai test dùng chung database mà không có vòng đời dữ liệu rõ ràng, test sau có thể nhận **409 Conflict**, dù code nghiệp vụ không sai.
+Suppose the Orders API accepts create-order commands, persists to PostgreSQL, uses Idempotency-Key against duplicates, writes a transactional outbox, and returns HTTP 201. When one test verifies a successful POST, it inserts an order, an idempotency record, and an outbox event. The next test submits a POST with the same reference expecting a clean slate. If both tests share a database without an explicit data lifecycle, the second test can receive **409 Conflict** even though the business logic is sound.
 
-Đây là **test pollution**: trạng thái do test A để lại làm test B thất bại hoặc, tệ hơn, **pass sai**. Trong CI, thứ tự chạy, tốc độ container, số worker, mốc thời gian và retry khác máy cá nhân nên vấn đề thường bộc lộ thành lỗi chập chờn (*flaky tests*).
+This is **test pollution**: leftover state from test A causes test B to fail—or worse, **pass falsely**. In CI, execution order, container speed, worker counts, clocks, and retries differ from local machines, turning pollution into *flaky tests*.
 
-Bài thuộc chương **Kiểm thử** của module **INTEGRATION_API_REST**. Mục tiêu là kiểm thử hợp đồng REST theo resource/URI, HTTP methods/status, validation, idempotency, cache, authentication, authorization và xử lý lỗi bằng **Java/Spring hoặc công nghệ tương đương**. Trọng tâm: **mỗi test biết chính xác dữ liệu đầu vào, trạng thái sau chạy và cách cô lập khỏi test khác**; CI phải có bằng chứng tái lập và cơ chế dọn sạch có giới hạn.
+This lesson belongs to the **Testing** chapter of the **INTEGRATION_API_REST** module. The goal is testing REST contracts—resources/URIs, HTTP methods/statuses, validation, idempotency, caching, authentication, authorization, and error handling—using **Java/Spring or equivalent stacks**. Focus: **every test knows its exact inputs, post-run state, and isolation from other tests**; CI must provide reproducibility evidence and bounded cleanup.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt isolation ở mức **test, method, class, suite, job, database và external service**.
-2. Thiết kế fixture tối thiểu, rõ ràng, deterministic và có chủ sở hữu.
-3. Chọn transaction rollback, cleanup SQL, database/schema riêng hay container dùng một lần đúng bối cảnh.
-4. Dùng **JUnit 5, Spring Boot Test, Testcontainers, Flyway, MockMvc và HTTP thực**.
-5. Ngăn rò dữ liệu qua **cache, Redis, message broker, file, clock và process async**.
-6. Thiết kế CI song song không dùng chung dữ liệu, không xóa nhầm môi trường thật.
-7. Đánh giá test qua trạng thái HTTP, database, idempotency, bảo mật đa tenant và khả năng chạy lại.
+1. Distinguish isolation at **test, method, class, suite, job, database, and external-service** boundaries.
+2. Design minimal, explicit, deterministic, clearly owned fixtures.
+3. Choose transaction rollbacks, SQL cleanup, dedicated DBs/schemas, or ephemeral containers per context.
+4. Use **JUnit 5, Spring Boot Test, Testcontainers, Flyway, MockMvc, and real HTTP**.
+5. Prevent cross-test leaks across **caches, Redis, message brokers, files, clocks, and async processes**.
+6. Run parallel CI without shared mutable data or accidentally wiping real environments.
+7. Evaluate tests across HTTP status, database state, idempotency, multi-tenant security, and repeatability.
 
-Ví dụ sử dụng **Java 17+, Spring Boot 3.x, JUnit Jupiter, PostgreSQL và Testcontainers**. Tên repository/entity/DTO trong mã là phần giả định của hệ thống Orders để người học triển khai. Không chạy lệnh dọn database mẫu trên môi trường chia sẻ hoặc production.
+Examples use **Java 17+, Spring Boot 3.x, JUnit Jupiter, PostgreSQL, and Testcontainers**. Repository/entity/DTO names in code are hypothetical Orders domain contracts for learners to implement. Never run sample DB cleanup scripts against shared or production environments.
 
-## 2. Ba bất biến của test data đáng tin
+## 2. Three Invariants of Trustworthy Test Data
 
-**Độc lập (isolation):** Tất cả input và trạng thái mà test T cần phải do T hoặc fixture được T sở hữu thiết lập. Không yêu cầu “hãy chạy test tạo khách hàng trước”.
+**Isolation:** every input and precondition test T relies on is created by T or fixtures owned by T. Never require “run the create-customer test first”.
 
-**Tái lập (repeatability):** Cùng code, schema và seed cho cùng kết quả logic, không phụ thuộc thứ tự test hay giờ máy. Với tính năng có ngẫu nhiên/thời gian, dùng nguồn được kiểm soát và assert theo invariant chứ không đoán UUID.
+**Repeatability:** identical code, schema, and seeds yield identical logical outcomes regardless of test order or machine clock. For randomness or time, inject controlled sources and assert invariants rather than guessing UUIDs.
 
-**Dọn sạch (cleanup):** Sau khi test kết thúc, môi trường dùng lại không còn side effect vượt ngoài phạm vi được phép. Nếu dùng container/database hoàn toàn dùng một lần, **hủy nguyên môi trường** là cleanup hợp lệ. Nếu tái sử dụng, phải dọn cả DB lẫn cache, queue, object storage, filesystem và background workers liên quan.
+**Cleanup:** once a test finishes, reused environments retain zero side effects beyond permitted bounds. With disposable containers/DBs, **destroying the environment** is valid cleanup. When reusing environments, clean DBs, caches, queues, object storage, filesystems, and background workers alike.
 
-Một test tốt có thể mô tả bằng:
+A well-structured test follows:
 
 ~~~text
 Given  schema_version + seed_minimal + controlled_clock
@@ -37,64 +37,64 @@ Then   assert status, headers, body, committed state and events
 Finally cleanup owned data or discard isolated environment
 ~~~
 
-Không đánh đồng **idempotency** với khả năng dọn sạch: retry cùng key giúp một business operation không tạo trùng, nhưng các lần chạy test khác nhau vẫn cần namespace và lifecycle riêng.
+Do not equate **idempotency** with cleanup: retrying the same key prevents duplicating a single business operation, yet separate test runs still need distinct namespaces and lifecycles.
 
-### Ma trận nguồn gây nhiễm chéo
+### Cross-Contamination Sources Matrix
 
-| Nguồn trạng thái | Triệu chứng | Ranh giới cô lập |
+| State Source | Symptom | Isolation Boundary |
 | --- | --- | --- |
-| PostgreSQL rows/sequences | Unique conflict, count khác, ID bất ngờ | DB/schema hoặc cleanup transaction |
-| Redis cache/rate limiter | GET cũ, HTTP 429 ngẫu nhiên | Key prefix riêng, flush scoped, container |
-| Broker Kafka/RabbitMQ | Message cũ kích hoạt consumer | Topic/consumer group namespace, test broker |
-| Object storage/file | Export nhìn thấy file test trước | Bucket/prefix/thư mục tạm riêng |
-| Mock server | Stub từ test trước áp nhầm | Reset expectations mỗi test |
-| App singleton/static state | Counter/token/feature flag còn lại | Reset hoặc tránh mutable global |
-| Clock/timezone/randomness | Token hết hạn, ngày tháng đổi | Inject Clock/Random/ID generator |
-| Background jobs | Cleanup xong job vẫn ghi lại row | Stop/quiesce worker, await bounded, discard DB |
-| Search index/CDN | Eventual consistency, cache sai tenant | Test namespace và reconciliation |
-| CI runners/jobs | Chạy song song cùng DB/key | Mỗi job có môi trường và credentials riêng |
+| PostgreSQL rows / sequences | Unique conflicts, wrong counts, unexpected IDs | Dedicated DB/schema or transaction cleanup |
+| Redis cache / rate limiter | Stale GETs, random HTTP 429s | Unique key prefix, scoped flush, ephemeral container |
+| Kafka / RabbitMQ brokers | Old messages trigger consumers | Namespaced topics/consumer groups, test broker |
+| Object storage / files | Exports see files from earlier tests | Isolated bucket/prefix/temp dir |
+| Mock servers | Stubs from prior tests match wrongly | Reset expectations every test |
+| App singletons / static state | Leftover counters/tokens/feature flags | Reset or avoid mutable globals |
+| Clocks / time zones / randomness | Expired tokens, shifted dates | Inject Clock/Random/ID generators |
+| Background jobs | Workers write rows after cleanup finishes | Stop/quiesce workers, bounded awaits, discard DB |
+| Search indexes / CDNs | Eventual consistency, cross-tenant stale caches | Test namespaces and reconciliation |
+| CI runners / jobs | Parallel runs share DBs or keys | Dedicated environment and credentials per job |
 
-## 3. Chọn chiến lược cô lập theo lớp kiểm thử
+## 3. Choosing Isolation Strategies by Test Layer
 
-Không phải mọi test đều cần PostgreSQL thật. Đặt mức cô lập ở **tầng thấp nhất vẫn đủ chứng minh hành vi cần test**.
+Not every test needs real PostgreSQL. Place isolation at the **lowest layer that still proves the target behavior**.
 
-| Loại test | Dữ liệu và hạ tầng | Mức độ tin cậy đạt được |
-| --- | --- | --- |
-| **Unit** | Object factory trong RAM, fake clock, stub repository | Logic thuần, không xác minh SQL/HTTP |
-| **MVC slice** (@WebMvcTest) | Mock service, Spring MVC/Security filters | Routing, validation, JSON, status/headers |
-| **Repository slice** (@DataJpaTest) | DB thật hoặc test DB, transaction per test | Entity mapping, query, constraint; chú ý rollback |
+| Test Type | Data & Infrastructure | Confidence Achieved |
+|---|---|---|
+| **Unit** | In-RAM object factories, fake clocks, stub repositories | Pure logic; proves neither SQL nor HTTP |
+| **MVC slice** (`@WebMvcTest`) | Mocked services, Spring MVC/Security filters | Routing, validation, JSON, status/headers |
+| **Repository slice** (`@DataJpaTest`) | Real or test DB, per-test transaction | Entity mappings, queries, constraints; watch rollbacks |
 | **Spring Boot integration** | App context + PostgreSQL Testcontainers | HTTP → service → transaction → DB |
-| **Multi-service integration** | Broker/Redis/DB thật, namespace riêng | Async delivery, dedup, cache, retries |
-| **End-to-end** | Hệ thống cô lập theo deployment/test run | Hành vi liên dịch vụ, khả năng phục hồi |
-| **Contract test** | Mock provider hoặc real provider sandbox | Request/response schema, không cần dữ liệu production |
+| **Multi-service integration** | Real broker/Redis/DB, dedicated namespaces | Async delivery, dedup, caching, retries |
+| **End-to-end** | Isolated deployment/test-run systems | Cross-service flows and recovery |
+| **Contract test** | Mock provider or real provider sandbox | Request/response schemas without production data |
 
-**Quy tắc:** Test ngoại lệ SQL unique constraint không thể được chứng minh chỉ bằng Mockito ném exception. Test optimistic locking/concurrent commit cần database với semantics gần production. Test chữ ký JWT không thể được chứng minh bằng Security Test **jwt()**, vì helper này tạo Authentication giả.
+**Rules:** SQL unique constraint failures cannot be proven by having Mockito throw an exception. Optimistic locking and concurrent commits require a DB with production-like semantics. JWT signature checks cannot be proven via Security Test's **jwt()**, which synthesizes a mock Authentication.
 
-Một số điểm dễ nhầm:
+Common traps:
 
-- **@DataJpaTest** thường chạy rollback theo transaction test; điều đó phù hợp query test nhưng có thể giấu lỗi chỉ xuất hiện khi commit thật.
-- **MockMvc** gọi vào Spring MVC **không cần socket HTTP**; với request đồng bộ, test transaction có thể nằm cùng thread và bị rollback bởi test context. Với server thật dùng **RANDOM_PORT/TestRestTemplate/WebTestClient**, server xử lý trên thread/transaction khác; rollback ở test thread **không xóa** thay đổi đã commit bên server.
-- Với async listener, job scheduler và outbox relay, rollback test thread không bao trùm consumer transaction hoặc external side effects.
-- **@DirtiesContext** xây lại Spring context, không phải lệnh reset PostgreSQL/Kafka/Redis dùng chung; lạm dụng làm CI chậm mà vẫn có thể nhiễm bẩn.
-- Chạy một test **đơn lẻ**, chạy **cả class** và chạy **full suite không cố định thứ tự** đều là các kiểm chứng cần thiết.
+- **`@DataJpaTest`** usually rolls back each test transaction; fine for query tests, yet hides bugs triggered only at real commit.
+- **`MockMvc`** calls Spring MVC **without HTTP sockets**; synchronous calls can share the test thread and roll back with the test context. With real servers using **`RANDOM_PORT` / `TestRestTemplate` / `WebTestClient`**, requests run on separate server threads/transactions; test-thread rollbacks **do not erase** server commits.
+- Async listeners, schedulers, and outbox relays run independent transactions outside the test thread's rollback.
+- **`@DirtiesContext`** rebuilds the Spring context—it never resets shared PostgreSQL/Kafka/Redis; overusing it slows CI while leaving external state polluted.
+- Always verify tests run **individually**, **per class**, and **as an arbitrarily ordered full suite**.
 
-## 4. Fixture là đặc tả nghiệp vụ tối thiểu, không phải bản dump production
+## 4. Fixtures Are Minimal Business Specifications, Not Production Dumps
 
-Một fixture nên nói **vì sao dữ liệu tồn tại**, không lấp đầy mọi trường bằng giá trị tùy tiện. Ví dụ:
+A fixture should explain **why records exist**, rather than stuffing every field with arbitrary values:
 
 ~~~text
-tenant-a có user buyer-1 với scope orders:write
-tenant-b có buyer-2 không được đọc order của tenant-a
-cart-42 thuộc tenant-a, gồm một sản phẩm còn hàng
-addr-8 thuộc buyer-1
-order ord-501 đã COMMITTED, có một outbox OrderCreated
+tenant-a has buyer-1 with scope orders:write
+tenant-b has buyer-2 forbidden from reading tenant-a orders
+cart-42 belongs to tenant-a with one in-stock item
+addr-8 belongs to buyer-1
+order ord-501 is COMMITTED with one OrderCreated outbox row
 ~~~
 
-Tránh copy database production sang CI: có thể chứa **PII, token, mật khẩu, số thẻ, audit record** và số lượng dữ liệu quá lớn. Thay bằng dữ liệu **synthetic** như email ở domain example.invalid, ID không trùng với hệ thống thật, số tiền giả và access token test được ký bằng khóa riêng.
+Never copy production databases into CI: they may hold **PII, tokens, passwords, card numbers, audit logs**, and excessive volume. Use **synthetic** data such as `example.invalid` emails, non-production IDs, fake amounts, and test-key-signed access tokens.
 
-### Object Mother, builder và factory
+### Object Mother, Builders, and Factories
 
-Một test fixture factory minh họa:
+Illustrative test fixture factory:
 
 ~~~java
 public final class OrderFixtures {
@@ -118,24 +118,24 @@ public final class OrderFixtures {
 }
 ~~~
 
-**OrderEntity.testCreated** là factory của domain/test code cần cài đặt, không phải Spring API. Với test cần thay một field, dùng builder có default **đủ nhưng tối thiểu**, ví dụ một cart thuộc tenant A. Không để fixture factory âm thầm tạo 20 bảng hoặc gọi external API, vì việc tái lập và cleanup sẽ khó kiểm soát.
+`OrderEntity.testCreated` is domain/test factory code to implement, not a Spring API. When tests vary one field, use builders with **minimal valid defaults** (e.g., a cart in tenant A). Never let a fixture factory silently populate 20 tables or call external APIs, which wrecks reproducibility and cleanup.
 
-**ID ổn định hay ngẫu nhiên?** Nếu test assert một ID cụ thể hoặc dựa vào FK giữa các fixture, dùng UUID cố định **trong database đã cô lập** để dễ đọc lỗi. Nếu nhiều job dùng chung sink và không thể cô lập, cần **namespace theo run ID** hoặc sinh ID duy nhất cho từng lần chạy, rồi assert theo ID đã nhận. Không dùng ID cố định như một cách thay thế isolation.
+**Fixed vs random IDs?** When tests assert exact IDs or wire FKs across fixtures, fixed UUIDs **inside an isolated DB** keep failures readable. When multiple jobs share a sink that cannot be isolated, **namespace by run ID** or mint per-run unique IDs and assert against returned IDs. Never treat unique IDs as a substitute for isolation.
 
-### Seed và migration có vai trò khác nhau
+### Seeds and Migrations Serve Different Roles
 
-- **Migration** định nghĩa cấu trúc và invariants: tables, indexes, unique constraints, enum, FK.
-- **Reference seed** định nghĩa dữ liệu cấu hình bất biến cần cho ứng dụng (ví dụ loại tiền tệ), có thể được version cùng migration.
-- **Test fixture seed** tạo từng tenant, user, cart, order theo kịch bản; không nên nhúng toàn bộ fixture vào migration production.
-- **Expected result/golden file** là kết quả để so contract, không được tự “update snapshot” khi code lỗi rồi coi là fix.
+- **Migrations** define structure and invariants: tables, indexes, unique constraints, enums, FKs.
+- **Reference seeds** define immutable app config data (e.g., currencies), versioned alongside migrations.
+- **Test fixture seeds** create per-scenario tenants, users, carts, and orders; never embed test fixtures inside production migrations.
+- **Expected results / golden files** capture contracted outputs; never blindly “update snapshots” to silence broken code.
 
-Mỗi test nên chỉ phụ thuộc schema **được migrate đúng phiên bản** và fixture đã khai báo; không chạy test trên một database dev đang tồn tại với schema sửa bằng tay.
+Every test should depend solely on **properly migrated schemas** and declared fixtures—never run tests against manually tweaked dev databases.
 
-## 5. Khởi tạo PostgreSQL dùng một lần bằng Testcontainers
+## 5. Spinning Up Disposable PostgreSQL with Testcontainers
 
-Đối với REST API dùng Spring Data JPA, PostgreSQL thật trong container giúp kiểm thử **UNIQUE constraint, JSONB, locking, transaction isolation và SQL** mà H2 không luôn mô phỏng giống. Một container per class/suite có thể tái sử dụng **trong phạm vi test run**; không được để nhiều CI jobs cùng trỏ tới một database chia sẻ chỉ vì muốn nhanh.
+For Spring Data JPA REST APIs, containerized PostgreSQL tests **UNIQUE constraints, JSONB, locking, transaction isolation, and SQL** that H2 often misses. One container per class/suite can be shared **within a single test run**; never point multiple CI jobs at one shared database just for speed.
 
-Dependency theo Spring Boot 3.x/JUnit 5 điển hình gồm **spring-boot-starter-test**, **org.testcontainers:junit-jupiter**, **org.testcontainers:postgresql**, JDBC driver PostgreSQL và Flyway nếu dự án dùng migration. Cấu hình dưới đây dùng **@DynamicPropertySource**, không yêu cầu @ServiceConnection.
+Typical Spring Boot 3.x / JUnit 5 dependencies include **spring-boot-starter-test**, **org.testcontainers:junit-jupiter**, **org.testcontainers:postgresql**, PostgreSQL JDBC driver, and Flyway if used. The setup below uses **`@DynamicPropertySource`** without requiring `@ServiceConnection`.
 
 ~~~java
 @SpringBootTest(
@@ -167,13 +167,13 @@ class OrdersPostgresIT {
 }
 ~~~
 
-Các imports đến từ Spring Test, JUnit Jupiter và Testcontainers. **Testcontainers cần Docker/container runtime trên CI runner**, quyền tải image và thời gian startup trong CI timeout; mật khẩu ví dụ chỉ dùng trên database test cô lập. Không dùng credential production.
+Imports come from Spring Test, JUnit Jupiter, and Testcontainers. **Testcontainers requires Docker/container runtime on CI runners**, image-pull access, and startup time within CI timeouts; example passwords apply strictly to isolated test DBs—never production credentials.
 
-Vì @Container là **static**, container sống theo vòng đời class do JUnit extension quản lý. Nếu các class chia sẻ Spring ApplicationContext cache, hãy kiểm soát lifecycle của datasource/container: đừng để context cache giữ JDBC URL của container đã dừng. Có thể dùng **container sống cùng suite/context** hoặc giới hạn context caching có chủ đích. Không bật **reusable containers** trên CI một cách mặc định: tái sử dụng qua lượt chạy sẽ phá giả định sạch nếu không reset chặt chẽ.
+Because `@Container` is **static**, its lifecycle follows the test class via the JUnit extension. When classes share Spring's ApplicationContext cache, align datasource/container lifecycles so cached contexts never retain JDBC URLs to stopped containers. Use **suite/context-scoped containers** or constrain context caching intentionally. Never enable **reusable containers** in CI by default: cross-run reuse breaks clean-slate assumptions without strict resets.
 
-### Dùng Flyway/Liquibase để dựng schema
+### Using Flyway/Liquibase for Schemas
 
-Test nên chạy **migration giống production (cùng version)**, thay vì Hibernate ddl-auto=create dựng schema rồi bỏ qua unique index/check constraint thực.
+Run **the same migrations as production (same version)** rather than letting Hibernate `ddl-auto=create` skip real unique indexes and check constraints.
 
 ~~~yaml
 spring:
@@ -184,20 +184,20 @@ spring:
     enabled: true
 ~~~
 
-YAML này giả định ứng dụng dùng Flyway và JPA, không phải mọi dependency được tự cài. Hibernate validate giúp phát hiện mismatch entity/schema nhưng không thay migration test. **Reference data** có thể do migration chuẩn tạo; **fixture theo từng scenario** không nên nằm trong migration production.
+This YAML assumes Flyway and JPA are present; dependencies are not auto-installed. Hibernate `validate` catches entity/schema drift without replacing migration tests. **Reference data** may live in standard migrations; **scenario fixtures** should never pollute production migrations.
 
-### Tốc độ và phạm vi reuse
+### Speed vs Reuse Scope
 
-- **Per method container:** cô lập mạnh nhưng rất tốn startup, hợp lý khi test nâng cấp database.
-- **Per class/container + cleanup:** cân bằng thời gian và isolation.
-- **Per suite/container + schema/database riêng cho class:** nhanh hơn nhưng phức tạp quản lý pool/schema và parallel.
-- **Per CI job container:** tránh cross-job pollution; hủy container/volume khi job kết thúc.
+- **Per-method container:** maximal isolation, heavy startup cost; makes sense for DB upgrade tests.
+- **Per-class container + cleanup:** balanced speed and isolation.
+- **Per-suite container + per-class schema/DB:** faster, yet complicates pool/schema management and parallelism.
+- **Per-CI-job container:** prevents cross-job pollution; containers/volumes disappear on job end.
 
-Đo cả thời gian chạy, tỷ lệ flaky, thời gian debug và mức tương đồng với production SQL.
+Track runtime, flakiness rates, debugging friction, and SQL fidelity to production.
 
-## 6. Transaction rollback: mạnh nhưng không áp dụng mọi đường đi
+## 6. Transaction Rollbacks: Useful, Yet Not Universal
 
-Một @DataJpaTest có @Transactional thường rollback sau mỗi test, nên mọi thay đổi **trong đúng transaction do Spring Test quản lý** sẽ bị bỏ.
+A `@DataJpaTest` with `@Transactional` rolls back after each test, discarding changes made **within the Spring Test-managed transaction**:
 
 ~~~java
 @DataJpaTest
@@ -215,26 +215,26 @@ class OrderRepositoryTest {
         assertThat(orders.findByTenantIdAndExternalReference(
             OrderFixtures.TENANT_A, "fixture-order-1"))
             .contains(seeded);
-        // Dữ liệu thuộc transaction test sẽ rollback.
+        // Data inside the test transaction rolls back.
     }
 }
 ~~~
 
-**Ngoại lệ quan trọng:**
+**Critical exceptions:**
 
-1. **RANDOM_PORT + TestRestTemplate** gửi HTTP qua socket; server xử lý trên thread và transaction khác, vì vậy test thread rollback **không xóa** thay đổi đã commit phía server.
-2. **@Async, scheduler, broker consumer và HTTP client bên ngoài** chạy transaction/tiến trình độc lập.
-3. **REQUIRES_NEW** có thể commit transaction riêng ngoài vòng rollback test.
-4. **Redis, cache, broker, file và object storage** không rollback theo JDBC.
-5. Lỗi deferred constraint/commit-time trigger và event dispatch sau commit chỉ xuất hiện khi **commit thật**; rollback test có thể bỏ sót.
+1. **`RANDOM_PORT` + `TestRestTemplate`** communicates over sockets; servers run on separate threads/transactions, so test-thread rollback **never removes** server commits.
+2. **`@Async`, schedulers, broker consumers, and external HTTP clients** run in separate transactions/processes.
+3. **`REQUIRES_NEW`** commits independent transactions outside test rollback scope.
+4. **Redis, caches, brokers, files, and object storage** never roll back with JDBC.
+5. Deferred constraints, commit-time triggers, and post-commit event dispatch fire only on **real commits**, which rollback tests miss.
 
-**Đừng gắn @Transactional cho toàn HTTP integration test chỉ để “tự dọn”.** Chọn cleanup ở boundary thực sự được kiểm thử.
+**Never slap `@Transactional` onto full HTTP integration tests just for “auto-cleanup”.** Clean up at the actual boundary under test.
 
-## 7. Dọn dữ liệu bằng SQL có kiểm soát
+## 7. Controlled SQL Data Cleanup
 
-Với database test được tái sử dụng giữa methods, chọn **reset-before** làm đảm bảo chính: test có trạng thái sạch ngay cả khi test trước không chạy teardown. **Reset-after** giúp bớt tồn dư cho test sau, nhưng sẽ không chạy nếu JVM/container bị kill. Có thể kết hợp cả hai nếu phù hợp.
+When databases are reused across methods, treat **reset-before** as the primary guarantee: each test begins clean even if the previous test skipped teardown. **Reset-after** helps tidy up, yet will not run if the JVM/container crashes. Both can be combined when appropriate.
 
-Spring Test hỗ trợ @Sql:
+Spring Test supports `@Sql`:
 
 ~~~java
 @SpringBootTest(
@@ -245,14 +245,14 @@ Spring Test hỗ trợ @Sql:
     config = @SqlConfig(
         transactionMode = SqlConfig.TransactionMode.ISOLATED))
 class OrdersHttpIT {
-    // Đã reset database trước mỗi test.
+    // Database is reset before each test.
 }
 ~~~
 
-File SQL trên là **tài nguyên test cần tự tạo trong dự án**, không phải tệp được bài này tạo ra. Với PostgreSQL **cô lập hoàn toàn**, một script minh họa:
+That SQL file is a **project-owned test resource**, not generated by this lesson. On a **fully isolated** test PostgreSQL instance, an example script looks like:
 
 ~~~sql
--- CHỈ chạy trên container/database dành riêng cho test.
+-- Run ONLY on dedicated test containers/databases.
 TRUNCATE TABLE
     order_items,
     outbox_events,
@@ -261,20 +261,20 @@ TRUNCATE TABLE
     carts,
     addresses
 RESTART IDENTITY;
--- Giữ reference tables và Flyway schema history.
+-- Preserve reference tables and Flyway schema history.
 ~~~
 
-**Không thêm TRUNCATE ... CASCADE tùy tiện** để vượt lỗi FK: CASCADE có thể xóa bảng ngoài phạm vi như quyền người dùng hoặc reference data. Khi FK chặn, sửa thứ tự/scope cleanup hoặc tách DB chứ không mở rộng phạm vi xóa mù.
+**Never add `TRUNCATE ... CASCADE` recklessly** to bypass FK errors: CASCADE can wipe out-of-scope tables like user permissions or reference data. Fix deletion order/scope or separate DBs instead of widening blind wipes.
 
-**Quy tắc an toàn:** chạy cleanup chỉ với test credentials trên DB được nhận diện rõ là test; kiểm tra endpoint/database name; không đụng staging/production; không xóa migration metadata. Nếu test chạy **song song cùng DB**, một cleanup có thể xóa fixture của test khác: dùng **schema/database riêng**, hoặc tắt parallel ở nhóm dùng cleanup toàn cục.
+**Safety rules:** run cleanup only with test credentials on unmistakably test-scoped DBs; check endpoints/DB names; never touch staging/production; preserve migration metadata. If tests run **in parallel on one DB**, global cleanup wipes sibling tests' fixtures—use **isolated schemas/DBs** or run global-cleanup tests sequentially.
 
-@Sql **ISOLATED transaction mode** cần transaction manager tương thích. Nếu một transaction test khác đang giữ lock, cleanup độc lập có thể bị chặn; nên chạy reset **trước khi transaction nghiệp vụ được mở**, không phải giữa một tác vụ async đang ghi.
+`@Sql` **`ISOLATED` transaction mode** requires a compatible transaction manager. If another test transaction holds locks, isolated cleanup can block; execute resets **before business transactions open**, never mid-flight with active async writers.
 
-Nếu không thể reset DB toàn cục, dùng **tracked cleanup**: mỗi fixture lưu row IDs hoặc test-run namespace, xóa từ bảng con đến cha, assert không còn row thuộc test. Kết hợp TTL và job dọn định kỳ cho artifacts ngoài DB; không phụ thuộc riêng @AfterEach khi process có thể crash.
+When global DB resets are impossible, use **tracked cleanup**: record created row IDs or test-run namespaces per fixture, delete child-to-parent, and assert zero leftover test rows. Combine TTLs and periodic sweepers for off-DB artifacts rather than relying solely on `@AfterEach` when processes can crash.
 
-## 8. Test HTTP phải xác nhận dữ liệu đã commit
+## 8. HTTP Tests Must Verify Committed Data
 
-Ví dụ gửi **POST /api/v1/orders** qua real HTTP rồi đọc state ở database:
+Sending **`POST /api/v1/orders`** over real HTTP and reading back DB state:
 
 ~~~java
 @SpringBootTest(
@@ -311,43 +311,43 @@ class OrderCreateHttpIT {
 }
 ~~~
 
-Đây là **skeleton**: cần cart/address fixture, DTO/repositories, cleanup và issuer/key test. **Chuỗi "signed-test-token" không tự hợp lệ**; thay bằng token thực ký bởi test issuer hoặc cơ chế auth riêng cho test có giới hạn phạm vi. Đừng tắt SecurityFilterChain để test pass.
+This is a **skeleton**: supply cart/address fixtures, DTOs/repositories, cleanup, and a test issuer/keys. **The string `"signed-test-token"` is not valid by itself**; replace it with a token signed by a test issuer or scoped test auth without disabling SecurityFilterChain.
 
-Với **MockMvc**, helper **jwt()** của spring-security-test cho phép test 201/401/403 mà không cần issuer thật, nhưng nó **không kiểm chứng signature/issuer/audience**. Cần test riêng qua Bearer token thật và mock JWKS/introspection nếu đây là yêu cầu bảo mật.
+With **`MockMvc`**, spring-security-test's **`jwt()`** tests 201/401/403 without a real issuer, yet **verifies neither signature, issuer, nor audience**. Add separate tests with real Bearer tokens against mock JWKS/introspection when security verification is required.
 
-**Không dựa vào auto-increment IDs** để khẳng định sạch; assert theo business key/tenant, count liên quan và transaction commit thật. Đọc DB sau HTTP trong transaction mới, tránh persistence context cache của test làm kết quả sai.
+**Never rely on auto-increment IDs** to assume clean state; assert by business key/tenant, related counts, and real commits. Read back from the DB in a fresh transaction so test persistence-context caches do not mislead assertions.
 
-## 9. Bộ fixture phải đại diện trạng thái HTTP
+## 9. Fixtures Must Represent All HTTP States
 
-| Ca kiểm thử | Dữ liệu chuẩn bị | Kỳ vọng |
-| --- | --- | --- |
-| GET tồn tại | Order thuộc tenant A | 200 + DTO đúng contract |
-| GET không tồn tại | ID chưa tạo | 404, không lộ dữ liệu |
-| GET ngoài quyền | Order của tenant B | 403/404 theo policy |
-| POST thiếu field | JSON không có shippingAddressId | 400 validation |
-| POST trùng external reference | Một order đã commit cùng tenant/reference | 409, không tạo row/outbox |
-| POST retry cùng key | Có idempotency result với cùng fingerprint | Replay cùng ID, không phát event mới |
-| PATCH If-Match cũ | Order đã tăng version | 412, không ghi đè |
-| GET If-None-Match đúng | ETag của representation hiện tại | 304, không có JSON body |
-| Rate limiter | Bucket user A cạn, user B còn token | 429/200 không ảnh hưởng nhau |
-| Async operation | Có job PENDING/result chưa sẵn sàng | 202/GET status theo contract |
+| Test Case | Seeded Data | Expectation |
+|---|---|---|
+| GET existing | Order in tenant A | 200 + contracted DTO |
+| GET missing | Uncreated ID | 404, zero data leaked |
+| GET unauthorized | Order in tenant B | 403/404 per policy |
+| POST missing field | JSON omitting shippingAddressId | 400 validation |
+| POST duplicate external reference | Committed order with same tenant/reference | 409, zero new rows/outbox |
+| POST retry same key | Stored idempotency result with same fingerprint | Replay same ID, zero new events |
+| PATCH stale If-Match | Order with higher version | 412, no overwrite |
+| GET matching If-None-Match | Current representation's ETag | 304, empty JSON body |
+| Rate limiter | User A bucket empty, user B has tokens | 429/200 isolated per user |
+| Async operation | PENDING job / unready output | 202 / GET status per contract |
 
-Không seed tất cả scenario vào cùng database global. Mỗi test nên tạo fixture chuyên biệt, có chủ sở hữu và cleanup boundary rõ ràng.
+Avoid dumping every scenario into one global database. Each test should own purposeful fixtures with clear ownership and cleanup boundaries.
 
-Ví dụ hai tenant:
+Two-tenant example:
 
 ~~~text
 tenant A: buyer-1, cart-42, addr-8, order ord-a
 tenant B: buyer-2, cart-77, addr-9, order ord-b
 
 caller A GET /orders/ord-a => 200
-caller A GET /orders/ord-b => 404 (policy ẩn resource)
+caller A GET /orders/ord-b => 404 (resource-hiding policy)
 caller B GET /orders/ord-a => 404
 ~~~
 
-Tenant IDs phải đến từ principal/membership đã xác minh; không tin field tenant trong JSON body. Nếu API công bố 403 thay 404 cho truy cập ngoài quyền, fixture/test phải theo hợp đồng đó, không áp kỳ vọng tùy tiện.
+Tenant IDs must come from verified principals/memberships, never JSON body fields. If the API specifies 403 instead of 404 for unauthorized access, align fixtures and tests with that contract.
 
-### Một HTTP contract có thể tái lập
+### A Reproducible HTTP Contract
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -367,11 +367,11 @@ Content-Type: application/json
 {"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","status":"CREATED"}
 ~~~
 
-ID và token ở trên là **dữ liệu minh họa**, không phải ID mà server bắt buộc sinh. Test thực nên lấy ID từ phản hồi rồi so Location, JSON schema và bản ghi database. Lần gọi lại **cùng Idempotency-Key và cùng body** phải replay cùng resource; **cùng key nhưng body khác** nhận 409 theo contract và không tạo outbox mới. Đặt expectations vào tests, đồng thời có thể kiểm schema/status với **OpenAPI contract validator** trong CI; OpenAPI không tạo hoặc dọn fixture thay cho test.
+IDs and tokens above are **illustrative**, not server-mandated IDs. Real tests extract the ID from the response to check Location, JSON schema, and DB persistence. Retrying with the **same Idempotency-Key and body** replays the same resource; **same key, different body** returns 409 per contract with zero new outbox rows. Pair test assertions with an **OpenAPI contract validator** in CI—keeping in mind OpenAPI neither creates nor cleans up fixtures.
 
-## 10. ID, idempotency key và namespace trong test song song
+## 10. IDs, Idempotency Keys, and Namespaces in Parallel Tests
 
-Nếu suite chạy trên một resource dùng chung, các giá trị như orderRef, idempotencyKey, Redis key hoặc filename phải không trùng. Một **test run namespace** có thể là **it-run42-shard2**:
+When suites touch shared resources, values like `orderRef`, `idempotencyKey`, Redis keys, and filenames must not collide. A **test run namespace** such as **`it-run42-shard2`**:
 
 ~~~text
 orderRef     = testRun + ":checkout-create"
@@ -381,13 +381,13 @@ objectPrefix = "it/" + testRun + "/exports/"
 brokerGroup  = "it-" + testRun + "-inventory"
 ~~~
 
-Đây là ý tưởng khóa, không phải cú pháp Spring tự hiểu. Validate ký tự/độ dài run ID; không ghép trực tiếp input không tin cậy thành path, SQL hoặc Redis key. **Unique ID tránh đụng nhau, không thay isolation và cleanup**: row cũ vẫn còn, broker vẫn chứa message cũ và Redis vẫn giữ key đến TTL.
+This is a naming pattern, not built-in Spring syntax. Validate run ID characters/lengths and never concatenate untrusted input into paths, SQL, or Redis keys. **Unique IDs prevent collisions without replacing isolation or cleanup**: old DB rows, broker messages, and Redis keys still linger until TTL/cleanup.
 
-Với **retry của chính một request**, giữ nguyên Idempotency-Key và payload; với **hai test độc lập**, dùng key khác hoặc database riêng. Không tạo key mới mỗi lần retry rồi kết luận API tạo trùng là lỗi.
+For **retrying a single request**, keep Idempotency-Key and payload identical; across **two independent tests**, use distinct keys or isolated DBs. Never mint a new key on every retry and falsely report duplicate-order bugs.
 
-### Clock, timezone và randomness
+### Clocks, Time Zones, and Randomness
 
-Một test token hết hạn hoặc ngày thanh toán có thể fail vì ngày/giờ máy CI khác. Inject clock và dùng giá trị cố định:
+Token-expiration or billing-date tests can fail when CI host clocks/time zones differ. Inject clocks and use fixed values:
 
 ~~~java
 @Configuration
@@ -410,47 +410,47 @@ class FixedClockTestConfiguration {
 }
 ~~~
 
-Service dùng **Instant.now(clock)**; test phải import fixed clock có chủ đích, không cho @Primary fixed clock lọt production. JWT decoder có thể dùng validator/clock riêng, nên đóng băng domain Clock **không tự đảm bảo** JWT sẽ được coi là còn hạn. Ngoài ra kiểm soát **Locale, ZoneId, JSON format, sorting, pseudo-random seed**. Với rate limiting, dùng TimeSource monotonic cho elapsed time; không lấy wall clock làm System.nanoTime giả.
+Services call **`Instant.now(clock)`**; tests explicitly import the fixed clock without letting `@Primary` leak into production. JWT decoders may use their own validator clock, so freezing the domain `Clock` **does not automatically** keep JWTs unexpired. Control **Locale, ZoneId, JSON formatting, sorting, and PRNG seeds** as well. For rate limiters, use monotonic `TimeSource` for elapsed durations rather than wall-clock time.
 
-## 11. Redis, cache và limiter cũng là test data
+## 11. Redis, Caches, and Limiters Are Test Data Too
 
-Một test GET có thể đọc **cache từ test trước**, dù PostgreSQL đã truncate. Rate limiter của user có thể còn thiếu token khiến HTTP 429 xuất hiện ngẫu nhiên.
+A GET test can hit a **cached response from an earlier test** even after PostgreSQL was truncated. A user's rate limiter bucket may still be depleted, causing sporadic HTTP 429s.
 
-- Dùng **Redis container riêng theo CI job** hoặc prefix **it:<testRun>:** cho mỗi key; chỉ cleanup key thuộc prefix.
-- Không dùng **FLUSHALL/FLUSHDB trên Redis dùng chung**. Ngay cả staging cũng không phải sandbox được phép xóa toàn bộ.
-- TTL giúp dọn key cũ nhưng **không cô lập ngay lập tức**; test phải reset state hoặc dùng namespace riêng.
-- Reset in-memory cache, circuit breaker, counters và mutable test singleton nếu chúng tham gia request.
-- Với multi-tenant, assert cache/limiter key có scope đúng principal + tenant + route group; **không dùng raw Bearer token làm key**.
+- Use a **dedicated Redis container per CI job** or prefix keys with **`it:<testRun>:`**, cleaning only keys matching that prefix.
+- Never run **`FLUSHALL`/`FLUSHDB` on shared Redis**. Not even staging is a free-for-all sandbox.
+- TTLs expire old keys yet **provide zero immediate isolation**; reset state or namespace per test.
+- Reset in-memory caches, circuit breakers, counters, and mutable test singletons involved in requests.
+- For multi-tenancy, verify cache/limiter keys scope by principal + tenant + route group; **never use raw Bearer tokens as keys**.
 
-Cleanup theo prefix:
+Prefix-scoped cleanup:
 
 ~~~text
 prefix = "it:" + testRun + ":"
-SCAN theo prefix + "*", xóa theo batch từng key đã xác minh
-đảm bảo background writers không tiếp tục tạo key
-không gọi KEYS * hoặc FLUSHALL trên shared Redis
+SCAN matching prefix + "*", delete verified keys in batches
+ensure background writers are stopped from creating new keys
+never call KEYS * or FLUSHALL on shared Redis
 ~~~
 
-SCAN không phải snapshot nguyên tử; khi worker vẫn chạy, key có thể được tạo trong lúc cleanup. Chặn writer hoặc hủy container riêng mới đảm bảo trạng thái cuối.
+SCAN is not an atomic snapshot; active workers can write keys mid-cleanup. Quiesce writers or destroy ephemeral containers to guarantee clean state.
 
-**Cache HTTP** còn có ETag, If-None-Match, Cache-Control, Vary: test 304 chỉ hợp lệ với representation/validator đúng của caller và tenant, không dùng dữ liệu cached của tenant B cho A.
+**HTTP caching** involves ETag, If-None-Match, Cache-Control, and Vary: 304s are valid only for the caller/tenant's matching representation/validator, never serving tenant B's cached payload to A.
 
-## 12. Broker, outbox và tài nguyên ngoài database
+## 12. Brokers, Outbox, and Off-Database Resources
 
-Test transactional outbox có thể để lại **order row, outbox event, inbox record và message**. Sau khi test dọn DB, relay vẫn có thể publish tiếp làm consumer tạo dữ liệu mới. Vì vậy cần **quiesce → verify → cleanup**, hoặc dùng môi trường dùng một lần.
+Transactional outbox tests leave **order rows, outbox events, inbox records, and broker messages**. After DB cleanup, a still-running relay can publish old messages and repopulate consumer tables. Always **quiesce → verify → clean up**, or use disposable environments.
 
-| Thành phần | Chiến lược |
+| Component | Strategy |
 | --- | --- |
-| Broker Kafka/RabbitMQ | Instance dùng một lần hoặc topic/queue có prefix testRun |
-| Consumer group | Group riêng per suite, không reuse offsets |
-| EventId | Một ID cho một fact; **redelivery giữ nguyên ID** |
-| Inbox dedup | Database riêng hoặc cleanup theo consumer/testRun |
-| DLQ | Queue test, quyền và retention riêng |
-| Scheduled relay | Dừng/await bounded trước khi dọn |
-| Object storage | Bucket test hoặc prefix run ID, cleanup có xác minh |
-| Mock HTTP server | Reset stubs/request journal sau mỗi test |
+| Kafka / RabbitMQ broker | Ephemeral instance or `testRun`-prefixed topics/queues |
+| Consumer group | Dedicated group per suite; never reuse offsets |
+| EventId | One ID per fact; **redelivery preserves ID** |
+| Inbox dedup | Dedicated DB or cleanup scoped by consumer/`testRun` |
+| DLQ | Dedicated test queue, permissions, and retention |
+| Scheduled relay | Stop / bounded await before cleanup |
+| Object storage | Test bucket or `runId` prefix with verified cleanup |
+| Mock HTTP server | Reset stubs and request journal after every test |
 
-Không assert Kafka **offset cố định**, vì offset phụ thuộc lịch sử topic. Assert theo **eventId, aggregate ID/version và side effect cuối cùng**. Với async, dùng Awaitility thay Thread.sleep:
+Never assert fixed Kafka **offsets**, which depend on topic history. Assert **eventId, aggregate ID/version, and final side effects**. For async checks, use Awaitility instead of `Thread.sleep`:
 
 ~~~java
 await().atMost(Duration.ofSeconds(10))
@@ -459,31 +459,31 @@ await().atMost(Duration.ofSeconds(10))
         .countReservationsFor(orderId)).isEqualTo(1L));
 ~~~
 
-Cần dependency Awaitility và consumer đang chạy. Khi timeout, in diagnostics **eventId, trạng thái outbox, attempts, consumer lag/error category**, không dump token/PII. Không tăng timeout vô hạn để che lỗi thiết kế.
+Requires Awaitility and a running consumer. On timeout, log **eventId, outbox status, attempts, consumer lag/error category** without dumping tokens/PII. Never stretch timeouts endlessly to hide design bugs.
 
-### Test duplicate delivery
+### Testing Duplicate Delivery
 
 ~~~text
-1. Seed order + outbox event E đã commit.
-2. Relay gửi E; consumer insert inbox(E) và reserve hàng.
-3. Consumer DB commit nhưng ACK broker bị mất.
-4. Gửi lại E; consumer nhìn inbox(E) và không reserve lần hai.
+1. Seed committed order + outbox event E.
+2. Relay sends E; consumer inserts inbox(E) and reserves stock.
+3. Consumer DB commits, yet broker ACK is lost.
+4. Redeliver E; consumer sees inbox(E) and skips second reservation.
 5. Assert inbox(E) = 1, reservation(order) = 1.
-6. Cleanup DB và topic theo cùng test-run ID.
+6. Clean up DB and topic under the same test-run ID.
 ~~~
 
-Nếu consumer gọi Payment API hoặc gửi email **ngoài** transaction của inbox, cần idempotency ở downstream hoặc outbox tiếp; marker inbox đơn thuần không đảm bảo side effect ngoài DB chỉ chạy một lần.
+If consumers call Payment APIs or send emails **outside** the inbox transaction, use downstream idempotency or a secondary outbox; an inbox row alone cannot guarantee external side effects execute only once.
 
-### Mock external services và file
+### Mocking External Services and Files
 
-- Dùng **WireMock/MockWebServer** cho 200/404/429/503, timeout, malformed JSON và retry; reset stubs và recorded requests.
-- CI không nên gọi API thanh toán, SMS/email hoặc provider thật. Cho phép outbound test chỉ tới host allowlist và dùng credential sandbox.
-- Với file, dùng JUnit **@TempDir** hoặc object prefix cô lập. Cleanup phải xác minh path thuộc test root; không xóa thư mục cha suy đoán từ input.
-- Với API sandbox ngoài quyền kiểm soát, sinh external reference riêng, rate limit và dùng chính cleanup API của sandbox, không tạo tác dụng phụ trên người dùng.
+- Use **WireMock/MockWebServer** for 200/404/429/503, timeouts, malformed JSON, and retries; reset stubs and recorded requests.
+- CI must never hit live payment, SMS/email, or external providers. Restrict outbound test calls to allowlisted hosts using sandbox credentials.
+- For files, use JUnit **`@TempDir`** or isolated object prefixes. Cleanup must verify paths reside under the test root—never delete parent directories computed from untrusted input.
+- For external sandboxes, mint unique external references, cap rates, and invoke the sandbox's cleanup API without creating user-visible side effects.
 
-## 13. Fixture bảo mật và phân quyền đa tenant
+## 13. Security and Multi-Tenant Authorization Fixtures
 
-Dữ liệu cần có **ít nhất hai principals, hai tenants, scopes khác nhau, một resource ngoài quyền**. Chỉ test bằng admin mọi quyền sẽ bỏ lọt BOLA/IDOR và cache trộn tenant.
+Fixtures need **at least two principals, two tenants, distinct scopes, and an unauthorized resource**. Testing only with an all-powerful admin misses BOLA/IDOR and cross-tenant cache leaks.
 
 ~~~java
 @Test
@@ -498,48 +498,48 @@ void tenantCannotReadOtherTenantOrder() throws Exception {
 }
 ~~~
 
-**jwt() trong spring-security-test tạo Authentication giả**, không kiểm tra chữ ký, issuer, audience và expiry. Để test decoder, dùng Bearer token **được ký bằng test key**, mock JWKS/introspection server, assert 401 và WWW-Authenticate với token sai. Không tắt SecurityFilterChain để mọi test được 200.
+**`jwt()` in spring-security-test creates a synthetic Authentication**, skipping signatures, issuers, audiences, and expiry. To test decoders, pass **test-key-signed** Bearer tokens against a mock JWKS/introspection server and assert 401 + `WWW-Authenticate` on invalid tokens. Never disable SecurityFilterChain to pass tests.
 
-Security fixture cũng phải có state cho CSRF/session khi dùng cookie; với Bearer-only API, cần test preflight OPTIONS không có token và POST thật thiếu token trả 401. Test hai caller xen kẽ để phát hiện token/tenant bị giữ sai trong singleton.
+Security fixtures also need session/CSRF state for cookie routes; Bearer-only APIs must test unauthenticated OPTIONS preflight and tokenless POST returning 401. Interleave two callers in tests to catch tokens/tenants mistakenly cached in singletons.
 
-Không ghi access token hoặc data cá nhân vào HTTP snapshot/log CI; dùng mã lỗi ổn định, không so nguyên chuỗi lỗi có thể bản địa hóa.
+Never record access tokens or personal data in HTTP snapshots or CI logs; use stable error codes instead of localized prose assertions.
 
-## 14. Parallel CI: cô lập trước khi tăng concurrency
+## 14. Parallel CI: Isolate Before Increasing Concurrency
 
-Nếu test A đang INSERT order trong cùng database mà test B chạy **TRUNCATE**, kết quả chập chờn là tất yếu. Phân chia:
+If test A inserts an order in a shared DB while test B runs **`TRUNCATE`**, flakiness is guaranteed. Partition cleanly:
 
-| Phạm vi chạy | Ranh giới cần độc lập |
+| Execution Scope | Required Independent Boundary |
 | --- | --- |
-| CI jobs/shards | Database/container/queue namespace và credentials riêng |
-| JVM forks | Schema/database/key prefix riêng, hoặc suite sequential |
-| Classes dùng context cache | Không mutate global bean/test singleton |
-| Parallel methods | Fixture per method, không cleanup toàn DB của nhau |
-| Async worker | Correlation/operation scope, stop/await trước cleanup |
+| CI jobs / shards | Separate DB/container/queue namespaces and credentials |
+| JVM forks | Separate schema/DB/key prefix, or sequential suite |
+| Classes sharing context cache | Never mutate global beans or test singletons |
+| Parallel methods | Per-method fixtures; never wipe each other's DB |
+| Async workers | Correlation/operation scope; stop/await before cleanup |
 
-**Phương án thực dụng:** cho unit/slice tests chạy parallel; nhóm integration tests dùng cleanup toàn DB chạy sequential **bên trong mỗi job**, nhưng nhiều jobs có thể chạy song song nếu mỗi job có container riêng. Khi chứng minh được namespace/dedup và cleanup không đụng chéo mới tăng parallelism.
+**Pragmatic split:** run unit/slice tests in parallel; run full-DB-cleanup integration tests sequentially **within each job**, while running multiple CI jobs in parallel when each owns its own container. Increase intra-job parallelism only after proving namespaces, dedup, and cleanup never collide.
 
-JUnit 5 **@ResourceLock** chỉ điều phối trong một JVM/JUnit engine, **không khóa được** database của hai CI runners độc lập. @DirtiesContext làm chậm context startup và **không reset broker/database dùng chung**. Tránh biến cả suite thành serial chỉ để che một shared fixture không có owner.
+JUnit 5 **`@ResourceLock`** coordinates within one JVM/JUnit engine—it **cannot lock** a database shared across two independent CI runners. `@DirtiesContext` slows startup and **never resets shared brokers/DBs**. Do not serialize an entire suite just to work around an unowned shared fixture.
 
-## 15. Thiết kế pipeline CI tái lập và an toàn
+## 15. Designing a Reproducible, Safe CI Pipeline
 
-Một pipeline đáng tin phải khởi động từ **schema đúng version, test data đã được kiểm soát, môi trường độc lập và toolchain xác định**. Nó cần cho biết **thất bại nào thuộc code, dữ liệu, cơ sở hạ tầng hoặc timeout**, không chỉ hiện “test failed”.
+A trustworthy pipeline starts from **exact schema versions, controlled test data, isolated environments, and pinned toolchains**. Failures must distinguish **code, data, infrastructure, and timeout** causes instead of simply saying “test failed”.
 
-Luồng đề xuất:
+Recommended flow:
 
 ~~~mermaid
 flowchart TD
-    A[Checkout đúng commit] --> B[Khóa JDK, build tool, dependency versions]
-    B --> C[Unit tests không cần DB]
-    C --> D[Khởi động Testcontainers / mock servers]
-    D --> E[Migration schema]
-    E --> F[Seed fixture theo test]
+    A[Checkout exact commit] --> B[Pin JDK, build tool, dependency versions]
+    B --> C[Unit tests without DB]
+    C --> D[Start Testcontainers / mock servers]
+    D --> E[Run schema migrations]
+    E --> F[Seed per-test fixtures]
     F --> G[HTTP, security, integration, concurrency tests]
-    G --> H[Kiểm tra leak và assert cleanup]
-    H --> I[Hủy container và test resources]
-    I --> J[Archive reports và diagnostics đã redaction]
+    G --> H[Check for leaks and assert cleanup]
+    H --> I[Destroy containers and test resources]
+    I --> J[Archive redacted reports and diagnostics]
 ~~~
 
-Một GitHub Actions workflow minh họa phần test nhanh (container runtime của runner vẫn phải được kiểm chứng):
+Illustrative GitHub Actions workflow for fast tests (runner container support still must be verified):
 
 ~~~yaml
 name: REST tests
@@ -563,99 +563,95 @@ jobs:
         run: ./gradlew --no-daemon test
 ~~~
 
-**Lưu ý:** bài này **không chạy Gradle hay tạo workflow**. Nếu dự án tách task **integrationTest**, phải định nghĩa test suite/task trong build rồi thêm vào pipeline; không giả định task đó tự tồn tại. Đặt build timeout phù hợp, pin phiên bản dependencies/container images; nếu cần bảo đảm supply chain chặt hơn, dùng **action SHA pinning**, image digest và permission tối thiểu.
+**Note:** this lesson **does not run Gradle or generate workflow files**. If your project separates an **`integrationTest`** task, define the suite/task in the build file and wire it explicitly rather than assuming it exists. Set build timeouts, pin dependency/container versions, and for stricter supply-chain security use **action SHA pinning**, image digests, and least-privilege permissions.
 
-### Dữ liệu và secrets trong CI
+### Data and Secrets in CI
 
-- CI dùng **test-only credentials và isolated endpoints**, không dùng production secrets trong pull requests không tin cậy.
-- Mỗi job/shard có database, Redis namespace, broker group và object prefix riêng. **Run ID không phải một secret**, nhưng cần được validate.
-- Container startup phải có timeout rõ, không chuyển sang DB dùng chung khi Docker không hoạt động.
-- Đảm bảo teardown ngay cả khi test fail, nhưng không kỳ vọng teardown chạy sau **runner kill**; dùng hạ tầng dùng một lần và TTL cleanup cho artifacts.
-- Báo cáo test/log cần **redact Authorization, cookie, token, PII**, đồng thời hạn chế retention và quyền download.
-- Không dump toàn bộ PostgreSQL tables hay raw broker payload vào public CI artifact để debug.
-- Nếu dùng seed xuất phát từ môi trường thật, bắt buộc có chính sách **ẩn danh dữ liệu** và chấp thuận riêng; lựa chọn mặc định vẫn là synthetic fixtures.
+- CI uses **test-only credentials and isolated endpoints**, never exposing production secrets to untrusted pull requests.
+- Every job/shard owns its DB, Redis namespace, broker group, and object prefix. **Run IDs are not secrets**, yet must be validated.
+- Container startups require clear timeouts; never fall back to a shared DB when Docker fails.
+- Run teardown even on failure, while never assuming teardown survives **runner kills**—use disposable infrastructure and TTL cleanup for artifacts.
+- Test reports/logs must **redact Authorization, cookies, tokens, and PII**, with restricted retention and download access.
+- Never dump full PostgreSQL tables or raw broker payloads into public CI artifacts for debugging.
+- If seeds ever derive from real environments, enforce strict **data anonymization** and approvals; synthetic fixtures remain the default.
 
-### Bảo đảm tính tái lập ở máy cá nhân
+### Guaranteeing Local Reproducibility
 
-Cùng test nên có cách chạy lại từ **cùng commit, cùng JDK/dependency và cùng container image**, với input fixture được version. Ghi CI run ID, test class/method, seed của random generator, database/schema version và broker topic **mà không ghi secret**. Một lỗi chỉ xuất hiện khi chạy full suite thường là dấu hiệu **shared state**; đừng sửa bằng cách thêm sleep hoặc chạy lại test ba lần.
+Any test should be reproducible from **the same commit, JDK/dependencies, and container images** using versioned fixture inputs. Log CI run ID, test class/method, PRNG seed, DB/schema version, and broker topic **without logging secrets**. A failure appearing only in full-suite runs points to **shared state**—never paper over it with sleeps or three automatic retries.
 
-## 16. Phân tích flaky test theo nguyên nhân
+## 16. Diagnosing Flaky Tests by Root Cause
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xác minh |
-| --- | --- | --- |
-| Chạy một test pass, cả suite fail | Fixture shared, order dependency | Chạy đảo thứ tự, assert setup/cleanup |
-| 409 ngẫu nhiên với POST | External reference/idempotency key trùng | Kiểm tra tenant/key, unique DB, test namespace |
-| 429 khi chỉ test GET | Rate limiter cache chưa reset | Kiểm tra prefix/key/TTL và identity |
-| 404 ngay sau tạo 201 | Async transaction/replica/cache | Đọc primary DB, await bounded, kiểm tra consistency |
-| Duplicate outbox event | Retry/ack-loss, dedup sai | So eventId và business state, chạy fault injection |
-| Invalid JWT bất chợt | Token hết hạn, key/time skew | Fixed clock/issuer, test JWKS rotation |
-| CI fail nhưng local pass | PostgreSQL/locale/timezone/JDK khác | Pin versions, export safe metadata |
-| Cleanup treo | Worker giữ DB lock, @Sql isolated conflict | Kiểm tra active transactions/locks, stop worker |
-| Random port conflict | Dùng fixed port hoặc shared mock server | RANDOM_PORT, ephemeral ports, per-test server |
-| Test leak file/cache | Cleanup chỉ dọn PostgreSQL | Inventory mọi external side effect |
-| Rollback test pass, production fail | Lỗi ở commit hoặc HTTP server thread khác | Real HTTP + commit test + DB readback |
+| Symptom | Common Root Cause | How to Verify |
+|---|---|---|
+| Passes solo, fails in suite | Shared fixtures, order dependence | Run in reverse order; inspect setup/cleanup |
+| Random 409 on POST | Duplicate external reference / idempotency key | Check tenant/key, DB uniqueness, test namespace |
+| 429 during GET-only test | Rate-limiter cache not reset | Check prefix/key/TTL and identity |
+| 404 right after 201 create | Async TX / replica / cache lag | Read primary DB, bounded await, check consistency |
+| Duplicate outbox events | Retry/ACK loss, broken dedup | Compare eventId and business state; fault inject |
+| Sudden invalid JWT | Expired token, key/time skew | Fixed clock/issuer, test JWKS rotation |
+| Fails in CI, passes locally | Different PostgreSQL/locale/timezone/JDK | Pin versions, export safe metadata |
+| Cleanup hangs | Worker holding DB lock, `@Sql` isolated lock | Inspect active TXs/locks; stop workers |
+| Random port collision | Fixed port or shared mock server | `RANDOM_PORT`, ephemeral ports, per-test servers |
+| Leaked files/cache | Cleanup wipes PostgreSQL only | Inventory all external side effects |
+| Rollback test passes, prod fails | Commit-time bug or separate HTTP server thread | Real HTTP + commit test + DB readback |
 
-**Debug theo hướng invariant:** trước test assert fixture/row count dự kiến, sau test assert kết quả và không còn data của run cũ ở phạm vi test sở hữu. Giữ lại **diagnostics an toàn** trong một khoảng ngắn để phân tích, không sửa bằng cách vô điều kiện tăng timeout, thêm retry hay xóa bớt assertions.
+**Invariant-driven debugging:** before a test, assert expected fixture/row counts; afterward, assert outcomes and zero leftover test-owned rows. Retain **safe diagnostics** briefly for triage rather than blindly increasing timeouts, adding retries, or deleting assertions.
 
-Với lỗi tranh chấp, có thể chạy cùng suite nhiều lần hoặc đảo thứ tự **trong môi trường cô lập** để tái hiện; một lần pass không chứng minh hết flaky. Khi mô phỏng crash/failover, phân biệt “test đã chủ động gây lỗi” với “runtime bên ngoài thực sự mất ổn định” bằng logs có correlation ID.
+For concurrency bugs, rerun suites repeatedly or randomize order **in an isolated environment** to reproduce—one pass does not prove flakiness is gone. When simulating crashes/failovers, distinguish “test-injected fault” from “unintended runtime instability” using correlation-ID logs.
 
-## 17. Ma trận xác minh tính sạch và đúng của REST API
+## 17. Matrix for Verifying Cleanliness and Correctness of REST APIs
 
-| Phép thử | Điều kiện dữ liệu đầu vào | Bằng chứng cần có |
-| --- | --- | --- |
-| GET 200 | Entity tenant A tồn tại | DTO/status, đúng tenant |
-| GET 404 | ID không có, hoặc ngoài quyền | Không lộ owner/tài nguyên khác |
-| POST 201 | Cart/addr hợp lệ | Một order + một outbox đã commit |
-| POST 400 | Field JSON thiếu/sai | Không ghi business data |
-| POST 401/403 | Thiếu auth/scope | Không ghi order/idempotency/outbox |
-| POST 409 | Cùng key khác fingerprint | Không có event/row mới |
-| Retry cùng key/payload | Có kết quả lưu trước | Replay cùng order, count outbox = 1 |
-| PATCH 412 | ETag/revision stale | Không ghi đè |
-| GET 304 | Validator đúng cho caller | Không body, cache theo hợp đồng |
-| Rate 429 | Bucket của principal đã cạn | Retry-After hợp lệ, user khác không bị ảnh hưởng |
-| Broker ACK mất | Event đã publish, producer chưa biết | Redelivery cùng eventId, side effect = 1 |
-| Consumer lỗi trước commit | Inbox và change rollback | Retry xử lý lại được |
-| Parallel CI shards | Mỗi job một namespace/database | Không phụ thuộc thứ tự, không truncate chéo |
-| Redis broker unavailable | Failure policy rõ | Không infinite retries hoặc chuyển unlimited |
-| Test bị kill giữa chừng | Run cũ có thể còn artifact | New run vẫn độc lập, TTL/reaper dọn về sau |
-| Cleanup hoàn tất | Quiesced workers, owned data | Không còn fixture của test trong tài nguyên reused |
+| Test | Input Data Condition | Required Evidence |
+|---|---|---|
+| GET 200 | Entity in tenant A exists | Contracted DTO/status, right tenant |
+| GET 404 | Missing ID or unauthorized | Zero owner/foreign resource leaked |
+| POST 201 | Valid cart/addr | One order + one outbox committed |
+| POST 400 | Missing/invalid JSON field | Zero business data written |
+| POST 401/403 | Missing auth/scope | Zero order/idempotency/outbox rows |
+| POST 409 | Same key, different fingerprint | Zero new events/rows |
+| Retry same key/payload | Prior stored outcome | Replays same order, outbox count = 1 |
+| PATCH 412 | Stale ETag/revision | No overwrite |
+| GET 304 | Valid validator for caller | Empty body, cache headers per contract |
+| Rate 429 | Principal bucket empty | Valid Retry-After, other users unaffected |
+| Lost broker ACK | Event published, producer unaware | Redelivery with same eventId, side effect = 1 |
+| Consumer fails pre-commit | Inbox and mutation roll back | Retry succeeds cleanly |
+| Parallel CI shards | Dedicated namespace/DB per job | Zero order dependence, zero cross-truncates |
+| Redis/broker unavailable | Explicit failure policy | No infinite retries or silent limit bypass |
+| Test killed mid-run | Old run artifacts may remain | New run stays isolated; TTL/reaper cleans later |
+| Cleanup finished | Workers quiesced, owned data deleted | Zero test fixtures left in reused resources |
 
-Không dựa hoàn toàn vào HTTP status để kết luận dữ liệu đã commit. Với transaction/async, luôn có **readback state** từ nguồn chân lý và test lỗi tại ranh giới. Bài yêu cầu kiểm tra cả **negative scenarios**, không chỉ happy path.
+Never rely solely on HTTP status codes to assume commits succeeded. For transactions and async flows, always perform **state readbacks** from the source of truth and test boundary failures. Cover **negative scenarios**, not just happy paths.
 
-## 18. Bài tập: biến bộ kiểm thử Orders API thành hermetic CI
+## 18. Exercise: Turning an Orders API Suite into Hermetic CI
 
-Giả sử bộ test cũ có các vấn đề: tất cả test dùng database **orders_dev**, user/cart ID cố định, toàn class dùng @Transactional, một test gửi HTTP qua RANDOM_PORT, Redis còn key cũ, một consumer Kafka chạy nền, và CI có 4 shards. Thỉnh thoảng POST tạo đơn trả 409 hoặc GET bị 429 khi chạy cả suite.
+Suppose a legacy test suite suffers from: all tests sharing `orders_dev`, fixed user/cart IDs, class-wide `@Transactional` combined with `RANDOM_PORT` HTTP calls, stale Redis keys, a background Kafka consumer, and 4 CI shards. Full-suite runs intermittently hit 409 on order POSTs or 429 on GETs.
 
-Thực hành:
+Practice tasks:
 
-1. Lập **inventory mọi state**: PostgreSQL tables/transactions, idempotency, outbox, inbox, Redis, Kafka, file, time, static variables và external APIs.
-2. Chọn boundary cho **unit, MVC slice, repository, HTTP integration và async integration**. Nêu phần nào cần PostgreSQL thật và phần nào có thể dùng mock.
-3. Dựng PostgreSQL Testcontainers, chạy migration giống production, tạo fixture **tenant A/B** và factory Order/Cart/Address tối thiểu.
-4. Viết **reset-before** hoặc cách dùng database/schema dùng một lần; chứng minh cleanup chỉ tác động môi trường test và không phá test shard khác.
-5. Dùng **Clock.fixed** để test ETag/cache expiry hoặc thời gian đơn; với JWT, có test decoder riêng và token test được ký.
-6. Viết HTTP test 201 và readback database, rồi 400/401/403/404/409/412; chứng minh không có outbox event khi request bị từ chối.
-7. Viết test retry Idempotency-Key và consumer redelivery, assert **business side effect = 1** dưới concurrency và broker ACK-loss.
-8. Cho CI chạy 4 shards với namespace riêng; test kill/restart một shard, kiểm tra job còn lại không bị ảnh hưởng và artifacts cũ có TTL cleanup.
-9. Lập dashboard report flaky/error/latency, ghi run ID và schema version nhưng **không ghi token/PII**.
-10. So sánh thời gian CI và tỷ lệ flaky trước–sau: có thể nhanh hơn bằng context/container reuse **nếu vẫn chứng minh isolation**.
+1. Build an **inventory of all state**: PostgreSQL tables/transactions, idempotency, outbox, inbox, Redis, Kafka, files, clocks, static fields, and external APIs.
+2. Assign boundaries for **unit, MVC slice, repository, HTTP integration, and async integration**. Specify where real PostgreSQL is needed vs mocks.
+3. Set up PostgreSQL Testcontainers, run production migrations, and build minimal **tenant A/B** fixtures and Order/Cart/Address factories.
+4. Implement **reset-before** or disposable DBs/schemas; prove cleanup affects only the test environment without breaking sibling shards.
+5. Inject **`Clock.fixed`** for ETag/cache expiry and order timestamps; add separate decoder tests with signed test JWTs.
+6. Write HTTP 201 + DB readback tests, plus 400/401/403/404/409/412 verifying zero outbox events on denied requests.
+7. Test Idempotency-Key retries and consumer redelivery asserting **business side effect = 1** under concurrency and lost broker ACKs.
+8. Run 4 CI shards with isolated namespaces; kill/restart one shard and confirm sibling jobs stay unaffected while stale artifacts expire via TTL.
+9. Build a flakiness/error/latency report recording run IDs and schema versions while **excluding tokens/PII**.
+10. Compare pre/post CI duration and flakiness rates: reuse contexts/containers only **where isolation remains proven**.
 
-**Sản phẩm nộp:** test data plan, fixture factory, SQL/migration strategy, Spring/JUnit tests, test resource lifecycle, CI workflow và ma trận trước–sau chứng minh kết quả độc lập.
+**Deliverables:** test data plan, fixture factories, SQL/migration strategy, Spring/JUnit tests, resource lifecycle spec, CI workflow, and before/after matrix proving order-independent execution.
 
-## 19. Checklist và kết luận
+## 19. Checklist and Conclusion
 
-- **Dữ liệu đầu vào:** fixture ít, synthetic, rõ scenario, có ownership và không phụ thuộc test khác.
-- **Schema:** dùng migration đúng version, không tự sửa database dev bằng tay.
-- **Isolation:** chọn rõ rollback, scoped cleanup hoặc database/container dùng một lần.
-- **Commit:** kiểm tra HTTP thực và async ở transaction boundary đúng; không tin test-level rollback có thể dọn tất cả.
-- **Ngoài DB:** Redis, broker, cache, file, external mocks, worker đều có lifecycle riêng.
-- **Thời gian/ID:** Clock/Random/namespace được kiểm soát, không assert auto-increment/offset ngẫu nhiên.
-- **Bảo mật:** hai tenant, đúng quyền, JWT issuer/audience test; không dùng dữ liệu production hay lộ secrets trong CI.
-- **Song song:** mỗi shard có tài nguyên độc lập; không truncate/FLUSHALL trên tài nguyên chia sẻ.
-- **Dọn sạch:** reset-before, teardown/TTL, kiểm soát process bị kill và xác minh không còn fixture trong phạm vi sở hữu.
-- **Tái lập:** cùng commit + toolchain + migration + seed đưa tới cùng invariant; failures có diagnostics an toàn.
+- **Input data:** minimal, synthetic, scenario-clear fixtures with explicit ownership and zero cross-test dependencies.
+- **Schema:** versioned migrations; never tweak dev DBs by hand.
+- **Isolation:** explicitly pick rollbacks, scoped cleanup, or disposable DBs/containers.
+- **Commits:** test real HTTP and async at actual transaction boundaries; never expect test-level rollbacks to clean everything.
+- **Off-DB:** Redis, brokers, caches, files, external mocks, and workers each have explicit lifecycles.
+- **Time/IDs:** Clock/Random/namespaces are controlled; never assert arbitrary auto-increments or offsets.
+- **Security:** two tenants, distinct permissions, test JWT issuer/audience; never use production data or leak CI secrets.
+- **Parallelism:** every shard owns isolated resources; never truncate or `FLUSHALL` shared stores.
+- **Cleanup:** reset-before, teardown/TTL, crash tolerance, and verified empty test-owned scope.
+- **Reproducibility:** identical commit + toolchain + migrations + seeds yield identical invariants, with safe failure diagnostics.
 
-**Kết luận:** Quản lý dữ liệu kiểm thử là một phần thiết kế hệ thống, không phải vài dòng xóa bảng sau @Test. Một bộ REST API tests đáng tin cần **fixture có mục đích, ranh giới isolation đúng transaction/hạ tầng, dọn sạch có chủ sở hữu, clock và namespace tái lập, cùng CI không chia sẻ state**. Khi các điều kiện đó được chứng minh, test mới có thể bảo vệ các hợp đồng HTTP, quyền truy cập và tính nhất quán nghiệp vụ mà không bị phụ thuộc thứ tự chạy.
-
-
-
-
+**Conclusion:** Test data management is system design, not a couple of table-delete lines after `@Test`. A trustworthy REST API suite requires **purposeful fixtures, transaction/infrastructure-accurate isolation boundaries, clearly owned cleanup, reproducible clocks and namespaces, and shared-nothing CI**. Only once those guarantees hold can tests reliably protect HTTP contracts, access control, and business consistency free from execution-order bias.

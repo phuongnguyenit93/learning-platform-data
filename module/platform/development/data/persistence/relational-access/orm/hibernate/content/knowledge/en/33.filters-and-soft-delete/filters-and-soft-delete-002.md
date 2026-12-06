@@ -1,8 +1,8 @@
-# Điều kiện tĩnh với @SQLRestriction và phạm vi áp dụng trong Hibernate
+# Static Conditions with @SQLRestriction and Scope of Application in Hibernate
 
-Trong ứng dụng dùng Hibernate, nhiều bảng có những dòng **vẫn tồn tại vật lý nhưng không nên hiển thị trong các truy vấn thông thường**. Ví dụ: tài liệu đã xóa mềm, tài khoản đã khóa hoặc một liên kết many-to-many không còn hiệu lực.
+In Hibernate applications, many tables contain rows that **still physically exist but should not appear in normal queries**. Examples include soft-deleted documents, locked accounts, or expired many-to-many links.
 
-Nếu mọi repository đều tự viết `where deleted = false`, rất dễ có một query bị quên điều kiện. Hibernate cung cấp **`org.hibernate.annotations.SQLRestriction`** để khai báo một **predicate SQL cố định ở cấp ánh xạ entity hoặc collection**. Khi Hibernate sinh SQL cho phạm vi mà annotation áp dụng, predicate được đưa vào câu truy vấn.
+If every repository manually writes `where deleted = false`, it is very easy for one query to forget the condition. Hibernate provides **`org.hibernate.annotations.SQLRestriction`** to declare a **fixed SQL predicate at the entity or collection mapping level**. When Hibernate generates SQL for a scope where the annotation applies, the predicate is included in the query.
 
 ~~~java
 import jakarta.persistence.*;
@@ -22,7 +22,7 @@ public class Document {
     @Column(nullable = false)
     private boolean deleted;
 
-    // Constructor và accessors.
+    // Constructor and accessors.
 }
 ~~~
 
@@ -35,7 +35,7 @@ List<Document> documents = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL có ý nghĩa tương đương:
+Equivalent SQL semantics:
 
 ~~~sql
 SELECT d.id, d.title, d.deleted
@@ -44,28 +44,28 @@ WHERE d.deleted = false
 ORDER BY d.id;
 ~~~
 
-**Điểm cần nhớ:** `@SQLRestriction` là một **read-visibility condition**. Nó không tự biến `DELETE` thành `UPDATE`, không chặn mọi đường SQL/JDBC ngoài ORM và không tạo cơ chế phân quyền. Predicate **luôn áp dụng trong phạm vi mapping tương ứng**, không thể tắt hoặc truyền tham số runtime như `@Filter`.
+**Key takeaway:** `@SQLRestriction` is a **read-visibility condition**. It does not automatically turn `DELETE` into `UPDATE`, does not block SQL/JDBC paths outside the ORM, and does not establish an authorization mechanism. The predicate **always applies within its corresponding mapping scope**—it cannot be disabled or parameterized at runtime like `@Filter`.
 
-> **Phạm vi phiên bản:** `@SQLRestriction` được giới thiệu từ Hibernate ORM **6.3**, không thuộc chuẩn Jakarta Persistence. Ví dụ lấy Hibernate 6.3–6.6, Java 17+ và PostgreSQL làm bối cảnh minh họa. Hibernate 6.4+ bổ sung `@SoftDelete` cho xóa mềm built-in. Hành vi to-one associations, inheritance, caching và bulk DML có những điểm phụ thuộc phiên bản cần xác minh.
+> **Version scope:** `@SQLRestriction` was introduced in Hibernate ORM **6.3** and is not part of standard Jakarta Persistence. Examples use Hibernate 6.3–6.6, Java 17+, and PostgreSQL as the illustrative context. Hibernate 6.4+ added `@SoftDelete` for built-in soft deletion. Behavior around to-one associations, inheritance, caching, and bulk DML has version-dependent nuances that must be verified.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu cú pháp và tính không tham số hóa của `@SQLRestriction`.
-2. Phân biệt **class-level entity restriction** với **field/getter-level collection restriction**.
-3. Dùng đúng `@SQLJoinTableRestriction` khi predicate nhắm **bảng liên kết**, thay vì bảng entity đích.
-4. Nắm các đường đọc có thể chịu restriction: HQL/JPQL, entity loading, collections và associations.
-5. Nhận biết native SQL, bulk mutation, first-level cache và second-level cache **không được bảo đảm** hành xử như một câu SELECT mới đã gắn restriction.
-6. Phân biệt read restriction với `@SQLDelete`, `@SoftDelete` và `@Filter`.
-7. Hiểu SQL NULL, enum status, dialect, indexing và security caveats.
-8. Xây dựng integration tests để xác nhận kết quả và SQL được Hibernate phát thực tế.
+1. Understand `@SQLRestriction` syntax and its non-parameterizable nature.
+2. Distinguish **class-level entity restrictions** from **field/getter-level collection restrictions**.
+3. Use `@SQLJoinTableRestriction` properly when the predicate targets the **join table** rather than the target entity table.
+4. Understand which read paths may apply the restriction: HQL/JPQL, entity loading, collections, and associations.
+5. Recognize that native SQL, bulk mutations, first-level cache, and second-level cache **are not guaranteed** to behave like a fresh SELECT with the restriction attached.
+6. Distinguish read restrictions from `@SQLDelete`, `@SoftDelete`, and `@Filter`.
+7. Understand SQL NULL, enum status, dialect, indexing, and security caveats.
+8. Build integration tests to verify both results and the actual SQL emitted by Hibernate.
 
-## 2. Tình huống: bảng document có hàng bị xóa mềm
+## 2. Scenario: A Document Table with Soft-Deleted Rows
 
-Giả sử database:
+Suppose the database has:
 
 ~~~sql
 CREATE TABLE document (
@@ -77,14 +77,14 @@ CREATE TABLE document (
 
 INSERT INTO document(id, owner_id, title, deleted)
 VALUES
-    (1, 10, 'Tài liệu hoạt động', false),
-    (2, 10, 'Tài liệu đã xóa mềm', true),
-    (3, 20, 'Hướng dẫn API', false);
+    (1, 10, 'Active document', false),
+    (2, 10, 'Soft-deleted document', true),
+    (3, 20, 'API guide', false);
 ~~~
 
-Các chức năng thông thường chỉ nên thấy row 1 và 3; riêng quản trị mới có thể xem row 2.
+Normal features should only see rows 1 and 3; only admins may view row 2.
 
-Nếu khai báo điều kiện theo từng query:
+If the condition is declared per query:
 
 ~~~java
 entityManager.createQuery(
@@ -96,19 +96,19 @@ entityManager.createQuery(
 ).getResultList();
 ~~~
 
-thì mọi chỗ tìm kiếm/danh sách/export cần nhớ cùng predicate. Class-level restriction có thể giảm nguy cơ bỏ sót **trên các SQL loads do entity mapping chi phối**.
+then every search/list/export endpoint must remember the same predicate. A class-level restriction can reduce the risk of omissions **on SQL loads governed by the entity mapping**.
 
-Một thao tác SQL ngoài Hibernate hoặc native query không tự nhận điều kiện đó; đây là ranh giới cần hiểu ngay từ đầu.
+SQL operations outside Hibernate or native queries do not automatically inherit that condition; this boundary must be understood from the start.
 
-## 3. Cú pháp đúng của annotation
+## 3. Correct Annotation Syntax
 
-Hibernate định nghĩa annotation `@SQLRestriction` nhận một chuỗi **native SQL predicate**:
+Hibernate defines `@SQLRestriction` to take a **native SQL predicate** string:
 
 ~~~java
 @SQLRestriction("deleted = false")
 ~~~
 
-Một số cách dùng khác:
+Other examples:
 
 ~~~java
 @SQLRestriction("deleted_at IS NULL")
@@ -126,23 +126,23 @@ Một số cách dùng khác:
 @SQLRestriction("valid_until > CURRENT_TIMESTAMP")
 ~~~
 
-Mỗi đoạn là một ví dụ **thay thế**, không phải gắn tất cả lên cùng entity.
+Each snippet is an **alternative** example, not meant to all be stacked on the same entity.
 
-Không viết:
-
-~~~java
-@SQLRestriction("WHERE deleted = false") // Sai: không cần WHERE.
-~~~
-
-Hoặc:
+Do not write:
 
 ~~~java
-@SQLRestriction("deleted == false") // Sai: biểu thức Java, không phải SQL.
+@SQLRestriction("WHERE deleted = false") // Wrong: do not include WHERE.
 ~~~
 
-Hibernate tự kết hợp predicate với các phần SQL do nó sinh ra.
+Or:
 
-## 4. Dùng tên cột database, không dùng tên Java property
+~~~java
+@SQLRestriction("deleted == false") // Wrong: Java expression, not SQL.
+~~~
+
+Hibernate combines the predicate with the SQL parts it generates.
+
+## 4. Use Database Column Names, Not Java Property Names
 
 Mapping:
 
@@ -151,63 +151,63 @@ Mapping:
 private Instant deletedAt;
 ~~~
 
-JPQL đúng:
+Correct JPQL:
 
 ~~~java
 select d from Document d where d.deletedAt is null
 ~~~
 
-SQLRestriction đúng:
+Correct SQLRestriction:
 
 ~~~java
 @SQLRestriction("deleted_at IS NULL")
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~java
 @SQLRestriction("d.deletedAt is null")
 ~~~
 
-Đây là SQL fragment, không phải JPQL expression. Hibernate có thể sử dụng alias `d1_0`, `d2_0` và aliases khác tùy query/dialect. Thường nên viết tên cột vật lý đúng table của mapping, không hard-code alias xuất hiện tình cờ ở SQL log.
+This is a SQL fragment, not a JPQL expression. Hibernate may generate aliases such as `d1_0`, `d2_0`, and others depending on the query/dialect. Always write the physical column name belonging to the mapping's table rather than hard-coding an alias spotted in a SQL log.
 
-## 5. Điều kiện tĩnh là cố định trong mapping
+## 5. Static Conditions Are Fixed in the Mapping
 
 ~~~java
 @SQLRestriction("deleted = false")
 ~~~
 
-Không thể đổi thành `deleted = true` theo từng request qua `Session.enableFilter()` vì API đó dành cho Hibernate `@Filter`.
+It cannot be switched to `deleted = true` per request via `Session.enableFilter()`, because that API is for Hibernate `@Filter`.
 
-Không thể parameterize:
+It cannot be parameterized:
 
 ~~~java
-@SQLRestriction("owner_id = :ownerId") // Không có bind parameter.
+@SQLRestriction("owner_id = :ownerId") // Bind parameters are not supported.
 ~~~
 
-Khi predicate phụ thuộc người dùng đăng nhập, tenant, thời gian “as-of”, quyền role hoặc khu vực, hãy dùng `@Filter`, parameterized HQL/Criteria hoặc tenant strategy tương ứng.
+When a predicate depends on the logged-in user, tenant, "as-of" time, role permissions, or region, use `@Filter`, parameterized HQL/Criteria, or an appropriate tenant strategy.
 
-**Không dùng annotation static để viết SQL dựa trên user input.** Đây là metadata lúc build/boot mapping.
+**Never use a static annotation to embed SQL built from user input.** This is build/boot-time mapping metadata.
 
-## 6. Tĩnh không nhất thiết nghĩa kết quả bất biến theo thời gian
+## 6. Static Does Not Necessarily Mean Time-Invariant Results
 
 ~~~java
 @SQLRestriction("expires_at > CURRENT_TIMESTAMP")
 ~~~
 
-Fragment SQL cố định nhưng `CURRENT_TIMESTAMP` được database đánh giá mỗi lần thực thi. Điều đó có thể tạo một **loaded view phụ thuộc thời gian**.
+The SQL fragment is static, but `CURRENT_TIMESTAMP` is evaluated by the database on each execution. That can produce a **time-dependent loaded view**.
 
-Hệ quả:
+Consequences:
 
-- Cache có thể giữ một result đã hết hạn, vì cache entry không tự thay đổi cùng đồng hồ.
-- SQL function và timezone phụ thuộc DB.
-- Query plan/index có thể khác với một điều kiện được bind parameter.
-- Test dễ bị flaky.
-- Không thể chọn “xem dữ liệu tại thời điểm X” thông qua parameter runtime trong annotation.
+- Caches can hold expired results because cache entries do not automatically expire with the clock.
+- SQL functions and timezones depend on the DB.
+- Query plans/indexes may differ compared to a bound-parameter condition.
+- Tests can easily become flaky.
+- You cannot choose "view data as of time X" via a runtime parameter in the annotation.
 
-Nếu cần historical-as-of queries, cân nhắc truy vấn/filter parameter động. Nếu muốn dùng time-dependent static predicate, kiểm soát cache và thời điểm evaluation.
+If you need historical as-of queries, consider dynamic query/filter parameters. If using a time-dependent static predicate, carefully control caching and evaluation timing.
 
-## 7. Entity-level restriction
+## 7. Entity-Level Restriction
 
 ~~~java
 @Entity
@@ -221,9 +221,9 @@ public class Account {
 }
 ~~~
 
-Predicate được gắn với entity table khi Hibernate load Account trong các paths tương ứng.
+The predicate is attached to the entity table when Hibernate loads Account along applicable paths.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Account> accounts = entityManager.createQuery(
@@ -232,7 +232,7 @@ List<Account> accounts = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL có ý nghĩa:
+Equivalent SQL:
 
 ~~~sql
 SELECT a.*
@@ -241,11 +241,11 @@ WHERE a.active = true
 ORDER BY a.id;
 ~~~
 
-Class-level restriction phù hợp khi điều kiện là **mặc định visibility của cả loại entity**. Nếu chỉ một association cần lọc theo subtype, đừng đặt điều kiện subtype lên toàn entity.
+Class-level restrictions fit when the condition represents the **default visibility of the entire entity type**. If only one association needs filtering by subtype, do not put the subtype condition on the entire entity.
 
-## 8. Collection-level restriction
+## 8. Collection-Level Restriction
 
-Nếu một Client có nhiều Account nhưng chỉ muốn hiển thị debit accounts ở một collection:
+If a Client has many Accounts, but one collection should only display debit accounts:
 
 ~~~java
 @OneToMany(mappedBy = "client")
@@ -253,11 +253,11 @@ Nếu một Client có nhiều Account nhưng chỉ muốn hiển thị debit ac
 private List<Account> debitAccounts;
 ~~~
 
-Predicate thuộc **collection `debitAccounts`**, không tự ràng buộc mọi `from Account` query trở thành chỉ DEBIT.
+The predicate belongs to the **`debitAccounts` collection**, and does not automatically restrict every `from Account` query to DEBIT only.
 
-Một entity có thể xuất hiện qua một association restricted và vẫn hiện trong query root khác nếu entity-level mapping không có cùng predicate. Phải xác định đúng scope.
+An entity may appear filtered through a restricted association yet still appear in another root query if the entity-level mapping lacks the same predicate. Be sure to target the right scope.
 
-## 9. Ví dụ có hai collection restrictions
+## 9. Example with Two Collection Restrictions
 
 ~~~java
 public enum AccountType {
@@ -309,7 +309,7 @@ public class Client {
 }
 ~~~
 
-Khi lazy-load `client.debitAccounts`, SQL có ý nghĩa:
+When lazy-loading `client.debitAccounts`, the SQL means:
 
 ~~~sql
 SELECT a.*
@@ -319,11 +319,11 @@ WHERE a.client_id = ?
   AND a.account_type = 'DEBIT';
 ~~~
 
-Khi load `creditAccounts`, predicate thành `account_type = 'CREDIT'`.
+When loading `creditAccounts`, the predicate becomes `account_type = 'CREDIT'`.
 
-**Hai điều kiện cùng tham gia:** entity `Account` chỉ visible nếu active và collection chỉ chứa loại được khai báo.
+**Both conditions participate:** the `Account` entity is only visible if active, and the collection only includes the declared account type.
 
-## 10. Truy vấn trực tiếp Account vẫn có phạm vi khác
+## 10. Querying Account Directly Still Has a Different Scope
 
 ~~~java
 List<Account> allActive = entityManager.createQuery(
@@ -332,24 +332,24 @@ List<Account> allActive = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Query root Account chịu `active = true`, nhưng **không** tự thêm DEBIT hay CREDIT bởi các association restrictions của Client.
+A root Account query applies `active = true`, but **does not** automatically add DEBIT or CREDIT from Client's association restrictions.
 
-Nguyên tắc:
+Principle:
 
 ~~~text
-Query root Account
-  -> Điều kiện entity-level: active = true
+Root Account query
+  -> Entity-level condition: active = true
 
 Client.debitAccounts
-  -> Điều kiện entity-level: active = true
-  -> Điều kiện collection-level: account_type = 'DEBIT'
+  -> Entity-level condition: active = true
+  -> Collection-level condition: account_type = 'DEBIT'
 ~~~
 
-Vì vậy, không dùng collection annotation thay cho policy toàn entity.
+Therefore, do not use a collection annotation in place of an entity-wide policy.
 
-## 11. OneToMany với child visibility
+## 11. OneToMany with Child Visibility
 
-Giả sử Order có nhiều OrderLine, nhưng collection chỉ chứa line chưa hủy:
+Suppose an Order has many OrderLines, but the collection only includes uncancelled lines:
 
 ~~~java
 @Entity
@@ -362,7 +362,7 @@ class PurchaseOrder {
 }
 ~~~
 
-SQL khi load association có ý nghĩa:
+SQL when loading the association means:
 
 ~~~sql
 SELECT l.*
@@ -371,36 +371,36 @@ WHERE l.order_id = ?
   AND l.cancelled = false;
 ~~~
 
-Predicate nhắm **bảng entity con**. Nếu query `from OrderLine` mà OrderLine không có entity-level restriction, các line cancelled vẫn có thể xuất hiện.
+The predicate targets **the child entity table**. If you query `from OrderLine` and OrderLine has no entity-level restriction, cancelled lines can still appear.
 
-Thêm OrderLine đã cancelled vào Java collection cũng không bị `@SQLRestriction` tự từ chối: annotation là loaded-view condition, không phải validation.
+Adding a cancelled OrderLine to the Java collection is also not automatically rejected by `@SQLRestriction`: the annotation is a loaded-view condition, not validation.
 
-## 12. ManyToMany có hai loại bảng
+## 12. ManyToMany Involves Two Types of Tables
 
-Ví dụ quan hệ Document–Tag:
+Example Document–Tag relationship:
 
 ~~~text
 document
     |
-document_tag       <- join table, chứa trạng thái liên kết
+document_tag       <- join table, stores link status
     |
-tag                <- entity table, chứa trạng thái Tag
+tag                <- entity table, stores Tag status
 ~~~
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-1. Bản thân Tag có còn active/visible không?
-2. Mối quan hệ giữa Document và Tag có còn active không?
+1. Is the Tag itself still active/visible?
+2. Is the link between Document and Tag still active?
 
-Nếu Tag archived, lọc **tag entity table**.
+If Tag is archived, filter the **tag entity table**.
 
-Nếu Document–Tag link bị revoked, lọc **document_tag join table**.
+If the Document–Tag link is revoked, filter the **document_tag join table**.
 
-Không dùng một annotation để nhắm nhầm bảng.
+Do not use an annotation targeting the wrong table.
 
-## 13. SQLJoinTableRestriction lọc join table
+## 13. SQLJoinTableRestriction Filters the Join Table
 
-Bảng:
+Table:
 
 ~~~sql
 CREATE TABLE document_tag (
@@ -424,7 +424,7 @@ Mapping:
 private Set<Tag> tags = new HashSet<>();
 ~~~
 
-Generated SQL có ý nghĩa:
+Generated SQL means:
 
 ~~~sql
 SELECT t.*
@@ -434,11 +434,11 @@ WHERE dt.document_id = ?
   AND dt.relation_status = 'ACTIVE';
 ~~~
 
-`@SQLJoinTableRestriction` dùng khi column thuộc **association table**, không phải bảng entity đích. Annotation này cũng được giới thiệu ở Hibernate 6.3.
+`@SQLJoinTableRestriction` is used when the column belongs to the **association table**, not the target entity table. This annotation was also introduced in Hibernate 6.3.
 
-## 14. Kết hợp target restriction và join restriction
+## 14. Combining Target Restriction and Join Restriction
 
-Entity Tag:
+Tag entity:
 
 ~~~java
 @Entity
@@ -463,12 +463,12 @@ Document.tags:
 private Set<Tag> tags;
 ~~~
 
-Collection chỉ nên hiển thị Tag khi:
+The collection should only display a Tag when:
 
 - Join row: `relation_status = 'ACTIVE'`.
 - Target Tag row: `archived = false`.
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT t.*
@@ -479,11 +479,11 @@ WHERE dt.document_id = ?
   AND t.archived = false;
 ~~~
 
-Đây là cách kết hợp restrictions trên **hai bảng riêng biệt**.
+This is how restrictions on **two separate tables** compose.
 
-## 15. SQLRestriction trên ManyToMany nhắm target entity rows
+## 15. SQLRestriction on ManyToMany Targets Entity Rows
 
-Có thể thấy dạng:
+You may see the form:
 
 ~~~java
 @ManyToMany
@@ -493,16 +493,16 @@ Có thể thấy dạng:
 private Set<Tag> tags;
 ~~~
 
-Trong mapping này:
+In this mapping:
 
-- `@SQLRestriction` nhắm predicate bảng target Tag.
-- `@SQLJoinTableRestriction` nhắm predicate bảng document_tag.
+- `@SQLRestriction` targets the target Tag table predicate.
+- `@SQLJoinTableRestriction` targets the `document_tag` table predicate.
 
-Không viết `@SQLRestriction("relation_status='ACTIVE'")` với kỳ vọng Hibernate tự tìm column chỉ nằm trong join table; có thể xảy ra SQL alias/cột sai.
+Do not write `@SQLRestriction("relation_status='ACTIVE'")` expecting Hibernate to automatically locate a column that exists only in the join table; an invalid SQL alias or column error can occur.
 
-## 16. ElementCollection và collection table
+## 16. ElementCollection and Collection Tables
 
-Ví dụ:
+Example:
 
 ~~~java
 @ElementCollection
@@ -515,21 +515,21 @@ Ví dụ:
 private List<String> visibleNotes;
 ~~~
 
-Ở đây condition nhắm rows của collection table theo khả năng mapping Hibernate.
+Here the condition targets rows of the collection table per Hibernate mapping support.
 
-Cần phân biệt:
+Distinguish between:
 
-- SQL restriction cho **đọc note rows**.
-- Default giá trị `visible` khi INSERT.
-- Cách thêm/xóa phần tử collection.
-- Collection cache và SQL generated.
-- Schema đảm bảo column tồn tại và có kiểu phù hợp.
+- The SQL restriction for **reading note rows**.
+- Default value of `visible` on INSERT.
+- How collection elements are added/removed.
+- Collection caching and generated SQL.
+- Schema ensuring the column exists with the proper type.
 
-Annotation lọc không tự định nghĩa database default hoặc thay đổi mutation semantics của collection.
+Filtering annotations do not define database defaults or alter collection mutation semantics.
 
-## 17. To-one association và target bị hidden
+## 17. To-One Associations and Hidden Targets
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -551,22 +551,22 @@ class PurchaseOrder {
 }
 ~~~
 
-Database có thể giữ `purchase_order.customer_id=42` trỏ Customer inactive. FK vẫn hợp lệ, nhưng entity-level restriction có thể làm target không visible.
+The database may hold `purchase_order.customer_id=42` pointing to an inactive Customer. The FK is valid, but the entity-level restriction can make the target invisible.
 
-**Hành vi trong eager/lazy/fetch join/to-one loading có khác biệt giữa các Hibernate versions.** Một bản có thể trả NULL cho hidden association ở một path; phiên bản khác hoặc path khác có thể throw khi initialize proxy.
+**Behavior across eager/lazy/fetch join/to-one loading differs between Hibernate versions.** One version may return NULL for a hidden association on one path; another version or path may throw when initializing the proxy.
 
-Phải kiểm thử:
+You must test:
 
-- `find()` load parent.
+- `find()` loading the parent.
 - LAZY to-one initialization.
 - EAGER to-one.
 - Fetch join.
 - Entity graph.
-- Target đã nằm trong persistence context/cache.
+- Target already present in persistence context/cache.
 
-Không tự dựa vào `optional=false` để kết luận hidden target sẽ được load.
+Do not rely on `optional=false` alone to assume a hidden target will be loaded.
 
-## 18. LEFT JOIN và vị trí predicate
+## 18. LEFT JOIN and Predicate Placement
 
 SQL:
 
@@ -578,9 +578,9 @@ LEFT JOIN customer c
  AND c.active = true;
 ~~~
 
-giữ Order khi Customer không hợp lệ, phần Customer có thể NULL.
+keeps the Order when Customer is invalid, with the Customer columns potentially NULL.
 
-SQL khác:
+Different SQL:
 
 ~~~sql
 SELECT o.*, c.*
@@ -590,17 +590,17 @@ LEFT JOIN customer c
 WHERE c.active = true;
 ~~~
 
-có thể loại Order vì WHERE không chấp nhận `c.active=NULL`.
+can drop the Order because WHERE rejects `c.active=NULL`.
 
-Hibernate đặt mapping restrictions vào SQL theo join plan của từng version/mapping. Với optional to-one và collection fetch joins, **hãy inspect SQL và test parent retention**, đừng suy luận từ annotation syntax rằng vị trí predicate luôn giống nhau.
+Hibernate places mapping restrictions into SQL based on each version/mapping's join plan. For optional to-one and collection fetch joins, **inspect the SQL and test parent retention** rather than assuming from annotation syntax that predicate placement is always identical.
 
-## 19. JPQL/HQL kết hợp predicate bằng AND
+## 19. JPQL/HQL Combines Predicates with AND
 
 ~~~java
 @SQLRestriction("deleted = false")
 ~~~
 
-và HQL:
+and HQL:
 
 ~~~java
 select d
@@ -609,76 +609,76 @@ where d.ownerId = :ownerId
 order by d.id
 ~~~
 
-cho ý nghĩa:
+yield the semantics:
 
 ~~~sql
 WHERE d.owner_id = ?
   AND d.deleted = false
 ~~~
 
-Hibernate có thể thêm ngoặc, aliases và các conditions khác. Bạn không cần gõ lại `d.deleted=false` trong mọi HQL khi mapping đã có restriction.
+Hibernate may add parentheses, aliases, and other conditions. You do not need to retype `d.deleted=false` in every HQL query when the mapping already has the restriction.
 
-Tuy nhiên, nếu một query explicit predicate phục vụ query contract hoặc migration portable giữa JPA providers, có thể giữ theo convention. Đừng để lặp predicate đánh lạc hướng rằng một trong hai điều kiện thực ra không được áp dụng.
+However, if an explicit query predicate serves a query contract or portability across JPA providers, it may be kept by convention. Do not let duplicate predicates mislead you into thinking one of the two conditions is actually inactive.
 
-## 20. Load by ID và @SQLRestriction
+## 20. Load by ID and `@SQLRestriction`
 
 ~~~java
 Document d = entityManager.find(Document.class, id);
 ~~~
 
-Hành vi phải xét:
+Behavior to examine:
 
-- Khi cần SQL mới, Hibernate có entity restriction ở mapping.
-- Nếu entity **đã managed**, first-level cache có thể trả cùng object mà không SELECT.
-- L2 cache có thể tham gia tùy cấu hình/version.
-- `getReference()` có thể chỉ tạo proxy trước khi load thật.
-- Path của to-one association đã thay đổi qua Hibernate versions.
+- When fresh SQL is needed, Hibernate applies the entity restriction on the mapping.
+- If the entity **is already managed**, the first-level cache can return the same object without a SELECT.
+- L2 cache may participate depending on configuration/version.
+- `getReference()` may create only a proxy before actual loading.
+- To-one association loading paths have changed across Hibernate versions.
 
-**Không chỉ kiểm thử `from Document` rồi kết luận tất cả `find()/getReference()` và association loads đều có cùng semantics.** Dùng fresh persistence context và SQL logs để kiểm tra.
+**Do not test only `from Document` and conclude that all `find()/getReference()` and association loads share the same semantics.** Use a fresh persistence context and SQL logs to verify.
 
-## 21. Restriction không tự lọc Java objects đang ở memory
+## 21. Restrictions Do Not Automatically Filter Java Objects Already in Memory
 
-Ví dụ:
+Example:
 
 ~~~java
 Document d = entityManager.find(Document.class, id);
 
-// Một transaction khác đánh dấu row deleted=true.
-// Biến Java d không tự biến mất khỏi persistence context.
+// Another transaction marks the row deleted=true.
+// The Java variable d does not automatically vanish from the persistence context.
 ~~~
 
-Một collection đã initialized cũng không tự chạy SQL predicate lại mỗi khi thuộc tính của phần tử được thay đổi.
+An already-initialized collection also does not automatically re-run its SQL predicate whenever an element property changes.
 
-Restriction là **SQL loading condition**, không phải `Predicate<Document>` được chạy liên tục trên heap.
+A restriction is a **SQL loading condition**, not a `Predicate<Document>` continuously evaluated on the heap.
 
-Nếu cần quan sát dữ liệu DB mới:
+If you need to observe updated DB data:
 
-1. Flush/commit thay đổi.
-2. Kết thúc hoặc clear persistence context.
-3. Load lại trong transaction/context mới.
-4. Test với native SQL row state nếu cần.
-5. Xem transaction isolation và cache policy.
+1. Flush/commit changes.
+2. Close or clear the persistence context.
+3. Reload in a new transaction/context.
+4. Test raw native SQL row state if needed.
+5. Review transaction isolation and cache policy.
 
-## 22. Second-level cache và query cache
+## 22. Second-Level Cache and Query Cache
 
-Hibernate có:
+Hibernate has:
 
 - L1 cache per Session.
-- L2 cache theo SessionFactory/cache provider.
-- Query cache khi được bật.
+- L2 cache per SessionFactory/cache provider.
+- Query cache when enabled.
 
-SQLRestriction không tự xử lý mọi stale-cache scenario:
+`@SQLRestriction` does not automatically handle every stale-cache scenario:
 
-- Native SQL/ETL cập nhật deleted flag.
-- External application sửa database.
-- `CURRENT_TIMESTAMP` khiến visibility đổi theo thời gian mà không UPDATE.
-- Entity đã được managed trước khi condition không còn thỏa.
+- Native SQL/ETL updates the deleted flag.
+- An external application modifies the database.
+- `CURRENT_TIMESTAMP` causes visibility to change over time without an UPDATE.
+- An entity became managed before the condition stopped holding.
 
-Đừng khẳng định cache luôn bypass hoặc luôn reevaluate restriction. Behavior phụ thuộc load path, provider version và cache invalidation.
+Do not claim caching always bypasses or always reevaluates restrictions. Behavior depends on load path, provider version, and cache invalidation.
 
-Khi visibility phụ thuộc thời gian hoặc external writers, kiểm tra TTL, invalidation và integration tests đa transaction/cache-enabled.
+When visibility depends on time or external writers, verify TTL, invalidation, and multi-transaction/cache-enabled integration tests.
 
-## 23. SQLRestriction không kiểm tra data invariants khi ghi
+## 23. `@SQLRestriction` Does Not Enforce Data Invariants on Write
 
 ~~~java
 @Entity
@@ -689,7 +689,7 @@ class Account {
 }
 ~~~
 
-Annotation không ngăn application tạo row với `active=false`:
+The annotation does not prevent the application from creating a row with `active=false`:
 
 ~~~java
 Account a = new Account();
@@ -697,11 +697,11 @@ a.setActive(false);
 entityManager.persist(a);
 ~~~
 
-DB có chấp nhận hay không tùy constraints. Sau khi clear context, row có thể bị ẩn khi query bằng restricted entity.
+Whether the DB accepts it depends on constraints. After clearing the context, the row may become hidden when queried via the restricted entity.
 
-**Không thấy row sau khi persist không đồng nghĩa INSERT thất bại.** Query visibility và validation/mutation là các mối quan tâm khác nhau.
+**Not seeing a row after persisting does not mean the INSERT failed.** Query visibility and validation/mutation are separate concerns.
 
-## 24. Chỉ dùng SQLRestriction không phải soft delete
+## 24. Using `@SQLRestriction` Alone Is Not Soft Delete
 
 ~~~java
 @Entity
@@ -711,23 +711,23 @@ class Document {
 }
 ~~~
 
-Nếu gọi:
+If you call:
 
 ~~~java
 entityManager.remove(document);
 ~~~
 
-Hibernate vẫn có thể phát **physical DELETE** theo entity mapping mặc định.
+Hibernate can still emit a **physical DELETE** according to the default entity mapping.
 
-Để thực hiện soft delete cần cơ chế mutation riêng:
+To implement soft delete, a separate mutation mechanism is needed:
 
 - `@SQLDelete` custom SQL.
-- `@SoftDelete` built-in từ Hibernate 6.4+.
-- Service/DB trigger policy nếu được thiết kế rõ.
+- Built-in `@SoftDelete` in Hibernate 6.4+.
+- Service/DB trigger policy if explicitly designed.
 
-**Read visibility không tự tạo write semantics.**
+**Read visibility does not automatically create write semantics.**
 
-## 25. Custom soft delete: SQLDelete + SQLRestriction
+## 25. Custom Soft Delete: `@SQLDelete` + `@SQLRestriction`
 
 ~~~java
 import org.hibernate.annotations.SQLDelete;
@@ -749,21 +749,21 @@ public class Document {
 }
 ~~~
 
-Với entity removal phù hợp, Hibernate có thể dùng custom UPDATE thay cho DELETE. Restriction giúp các entity reads ẩn row deleted.
+For appropriate entity removals, Hibernate can run the custom UPDATE instead of DELETE. The restriction ensures entity reads hide deleted rows.
 
-Cần chú ý:
+Important considerations:
 
-- Ví dụ không khai báo `@Version`. Với versioned entity, custom SQL parameter ordering/optimistic lock semantics cần điều chỉnh theo version.
-- SQL custom có thể cần affected-row verification.
-- Entity callbacks/cascades và second-level cache cần test.
-- Bulk SQL/JPQL/native DELETE có thể bypass custom entity DELETE.
-- Java field `deleted` không tự thay đổi trong mọi scope chỉ vì SQL custom đã chạy.
+- The example omits `@Version`. With versioned entities, custom SQL parameter ordering and optimistic lock semantics must be adjusted for the version column.
+- Custom SQL may require affected-row verification.
+- Entity callbacks/cascades and second-level cache must be tested.
+- Bulk SQL/JPQL/native DELETEs can bypass custom entity DELETE SQL.
+- The Java `deleted` field does not automatically change in every scope just because custom SQL executed.
 
-Pattern này hữu ích với legacy versions hoặc custom business rules; không được coi là một dòng annotation là đủ cho toàn hệ soft delete.
+This pattern is useful for legacy versions or custom business rules; a single-line annotation should not be treated as sufficient for the entire soft-delete system.
 
-## 26. Hibernate @SoftDelete từ 6.4+
+## 26. Hibernate `@SoftDelete` from 6.4+
 
-Hibernate 6.4 giới thiệu built-in annotation:
+Hibernate 6.4 introduced a built-in annotation:
 
 ~~~java
 import org.hibernate.annotations.SoftDelete;
@@ -782,15 +782,15 @@ public class Document {
 }
 ~~~
 
-Với `SoftDeleteType.DELETED`, indicator `true` nghĩa là đã xóa, `false` nghĩa là active.
+With `SoftDeleteType.DELETED`, indicator `true` means deleted and `false` means active.
 
-Built-in support có thể quản lý predicate và soft-delete mutation thay cho việc ghép thủ công SQLDelete/SQLRestriction.
+Built-in support coordinates predicates and soft-delete mutations instead of manually pairing `@SQLDelete`/`@SQLRestriction`.
 
-Không đồng thời gắn mọi annotation soft-delete có vẻ tương tự vào cùng entity mà không hiểu conflicts. Test mapping với DB indicator type, converters, inheritance, cache và mutation paths.
+Do not stack all similar-looking soft-delete annotations onto the same entity without understanding conflicts. Test mappings with DB indicator types, converters, inheritance, caching, and mutation paths.
 
-## 27. SoftDelete trên collection có giới hạn riêng
+## 27. `@SoftDelete` on Collections Has Its Own Limits
 
-Hibernate hỗ trợ built-in soft delete trên một số collection-table mappings, chẳng hạn ElementCollection hoặc ManyToMany join table.
+Hibernate supports built-in soft delete on certain collection-table mappings, such as ElementCollection or ManyToMany join tables.
 
 ~~~java
 @ElementCollection
@@ -803,25 +803,25 @@ Hibernate hỗ trợ built-in soft delete trên một số collection-table mapp
 private List<String> labels;
 ~~~
 
-Với `@OneToMany`, child rows là entities có lifecycle riêng. Theo Hibernate User Guide, đặt `@SoftDelete` trực tiếp trên one-to-many association không được hỗ trợ như trên collection table trong các phiên bản được mô tả.
+With `@OneToMany`, child rows are entities with their own lifecycle. According to the Hibernate User Guide, placing `@SoftDelete` directly on a one-to-many association is not supported the same way as on collection tables in the documented versions.
 
-Đừng nhầm **soft-delete indicator mutation** của `@SoftDelete` với read-only join-table condition của `@SQLJoinTableRestriction`.
+Do not confuse the **soft-delete indicator mutation** of `@SoftDelete` with the read-only join-table condition of `@SQLJoinTableRestriction`.
 
-## 28. SQLRestriction so với Filter
+## 28. `@SQLRestriction` vs `@Filter`
 
-| Thuộc tính | SQLRestriction | Filter |
+| Property | SQLRestriction | Filter |
 |---|---|---|
-| Condition cố định trong mapping | Có | Condition khai báo nhưng activation runtime |
-| Có thể disable tại Session | Không | Có |
-| Runtime parameters | Không | Có thể |
-| Phù hợp với | Always-on loaded-view predicate | User/time/tenant scoped query |
-| Cần nhớ bật | Không | Có |
-| Admin tạm xem cả hidden rows | Không với cùng entity mapping | Có thể disable nếu được phép |
-| Chuẩn JPA | Không | Không |
+| Condition fixed in mapping | Yes | Condition declared, runtime activation |
+| Can be disabled per Session | No | Yes |
+| Runtime parameters | No | Possible |
+| Best suited for | Always-on loaded-view predicate | User/time/tenant scoped queries |
+| Requires remembering to enable | No | Yes |
+| Admin temporarily views hidden rows | Not with the same entity mapping | Can disable if authorized |
+| Standard JPA | No | No |
 
-Nếu predicate cần `currentUserId`, `visibleAt`, `region` hoặc configuration đổi theo request, `@Filter`/query parameters phù hợp hơn.
+If a predicate needs `currentUserId`, `visibleAt`, `region`, or request-varying settings, `@Filter`/query parameters are more suitable.
 
-## 29. Ví dụ Filter động
+## 29. Dynamic `@Filter` Example
 
 ~~~java
 import org.hibernate.annotations.Filter;
@@ -845,7 +845,7 @@ public class Document {
 }
 ~~~
 
-Trong Session:
+In the Session:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -864,11 +864,11 @@ try {
 }
 ~~~
 
-Filter có các edge cases với load-by-key/lazy associations và cache theo Hibernate version. Nó không tự là database security boundary. Nếu class còn có SQLRestriction, static predicate tiếp tục áp dụng dù Filter bị disable.
+Filters have edge cases with load-by-key/lazy associations and caching depending on Hibernate version. They are not by themselves a database security boundary. If the class also has `@SQLRestriction`, the static predicate continues to apply even when the Filter is disabled.
 
-## 30. FilterJoinTable khác SQLJoinTableRestriction
+## 30. `@FilterJoinTable` vs `@SQLJoinTableRestriction`
 
-Nếu join-table condition cần một tham số thời gian:
+If a join-table condition needs a time parameter:
 
 ~~~java
 @ManyToMany
@@ -880,19 +880,19 @@ Nếu join-table condition cần một tham số thời gian:
 private Set<Tag> tags;
 ~~~
 
-Cần định nghĩa FilterDef và enable parameter `moment` theo Session.
+You must define the `FilterDef` and enable the `moment` parameter per Session.
 
-Nếu chỉ cần static status:
+If only a static status is needed:
 
 ~~~java
 @SQLJoinTableRestriction("relation_status = 'ACTIVE'")
 ~~~
 
-Chọn công cụ theo hai câu hỏi: **predicate thuộc bảng nào?** và **có cần tham số/toggle không?**
+Choose the tool using two questions: **which table does the predicate belong to?** and **are parameters/toggling needed?**
 
-## 31. SQL NULL có thể làm row bị ẩn không mong muốn
+## 31. SQL NULL Can Unexpectedly Hide Rows
 
-Nếu cột `deleted` có thể NULL:
+If the `deleted` column is nullable:
 
 ~~~sql
 SELECT *
@@ -900,25 +900,25 @@ FROM document
 WHERE deleted = false;
 ~~~
 
-rows có `deleted=NULL` không match vì `NULL = false` là `UNKNOWN`, không phải TRUE.
+rows with `deleted=NULL` do not match because `NULL = false` evaluates to `UNKNOWN`, not TRUE.
 
-Lựa chọn:
+Options:
 
-- Migration NULL sang false.
+- Migrate NULL to false.
 - Schema `NOT NULL DEFAULT false`.
-- Predicate tường minh `deleted IS NULL OR deleted = false`.
+- Explicit predicate `deleted IS NULL OR deleted = false`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 @SQLRestriction("status <> 'DELETED'")
 ~~~
 
-không hiển thị rows `status=NULL`.
+does not display rows with `status=NULL`.
 
-Ưu tiên xác định ý nghĩa NULL trong domain và có database constraints, thay vì để SQL three-valued logic quyết định một cách vô thức.
+Prefer defining the meaning of NULL in the domain and enforcing database constraints rather than letting SQL three-valued logic decide unintentionally.
 
-## 32. Whitelist vs blacklist trạng thái
+## 32. Status Whitelist vs Blacklist
 
 Blacklist:
 
@@ -932,57 +932,57 @@ Whitelist:
 @SQLRestriction("status IN ('ACTIVE', 'PENDING')")
 ~~~
 
-Khi xuất hiện trạng thái mới:
+When a new status is introduced:
 
-- Blacklist có thể cho hiển thị nó ngay.
-- Whitelist chỉ cho hiển thị khi được bổ sung.
-- Cả hai thường loại NULL.
+- A blacklist may expose it immediately.
+- A whitelist only exposes it once explicitly added.
+- Both typically exclude NULL.
 
-Không có mẫu nào luôn đúng. Cần biết state machine và policy hiển thị. Với `EnumType.STRING`, dùng đúng chuỗi được lưu trong database.
+Neither pattern is universally right. You need to know the state machine and display policy. With `EnumType.STRING`, use the exact string stored in the database.
 
-## 33. SQL dialect và Boolean storage
+## 33. SQL Dialects and Boolean Storage
 
-Trên PostgreSQL:
+On PostgreSQL:
 
 ~~~sql
 WHERE deleted = false
 ~~~
 
-Một DB khác có thể dùng:
+Another DB might use:
 
 ~~~sql
 WHERE deleted = 0
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 WHERE deleted = 'N'
 ~~~
 
-SQLRestriction là **native SQL**, không phải JPQL được Hibernate chuyển đổi đầy đủ theo property type. Nếu dự án hỗ trợ nhiều dialect:
+`@SQLRestriction` is **native SQL**, not JPQL translated automatically by Hibernate according to property type. If a project supports multiple dialects:
 
-- Test thực tế trên từng DB.
-- Dùng predicates đủ portable.
-- Xem khả năng DialectOverride.SQLRestriction trong phiên bản hỗ trợ.
-- Không hard-code vendor functions/aliases tùy tiện.
-- Kiểm tra naming strategy và physical column names.
+- Test against each actual DB.
+- Use sufficiently portable predicates.
+- Check `DialectOverride.SQLRestriction` capabilities in supported versions.
+- Do not hard-code arbitrary vendor functions/aliases.
+- Verify naming strategies and physical column names.
 
-## 34. Mapping nhiều bảng và inheritance
+## 34. Multi-Table Mappings and Inheritance
 
-Entity có thể dùng:
+An entity may use:
 
 - `@SecondaryTable`.
 - `@Inheritance(strategy=JOINED)`.
-- `SINGLE_TABLE` với discriminator.
+- `SINGLE_TABLE` with discriminator.
 - `TABLE_PER_CLASS`.
 - HQL polymorphic root queries.
 
-Một restriction có thể cần được diễn giải trên SQL gồm nhiều aliases/tables. Đặc biệt nếu cột nằm ở secondary table hoặc hierarchy subclass, hãy test query/load paths riêng theo Hibernate version.
+A restriction may need to be resolved across SQL with multiple aliases/tables. Especially if a column lives in a secondary table or subclass hierarchy, test individual query/load paths on your Hibernate version.
 
-Không dùng alias từ một SQL log làm cố định cho mọi path. Test root/subtype queries, associations, `find()`, fetch joins và soft-delete DML khi liên quan.
+Do not treat an alias copied from one SQL log as fixed across all paths. Test root/subtype queries, associations, `find()`, fetch joins, and soft-delete DML where applicable.
 
-## 35. LEFT JOIN FETCH và collection cardinality
+## 35. LEFT JOIN FETCH and Collection Cardinality
 
 ~~~java
 List<Client> clients = entityManager.createQuery(
@@ -995,17 +995,17 @@ List<Client> clients = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Khi collection restricted, Hibernate có thể ghép predicate để chỉ hydrate active DEBIT accounts. Nhưng các vấn đề ORM vẫn tồn tại:
+When a collection is restricted, Hibernate can inject the predicate to hydrate only active DEBIT accounts. However, ORM issues still remain:
 
-- To-many joins tạo nhiều SQL rows cho một parent.
-- Pagination với collection fetch có hạn chế; có thể bị cảnh báo hoặc thực hiện in-memory tùy version/config.
-- Predicate ở ON vs WHERE ảnh hưởng parent retention.
-- Collection đã initialized trong persistence context không tự reload.
-- Lazy collection load có thể dùng SQL khác với fetch join.
+- To-many joins produce multiple SQL rows per parent.
+- Pagination with collection fetches has limits; it can trigger warnings or in-memory pagination depending on version/config.
+- Predicate placement in ON vs WHERE affects parent retention.
+- Already-initialized collections in the persistence context do not auto-reload.
+- Lazy collection loading may use different SQL from a fetch join.
 
-Cần quan sát SQL và test parent không có visible children.
+Inspect the SQL and test parents that have no visible children.
 
-## 36. Native SQL không tự thêm WHERE
+## 36. Native SQL Does Not Automatically Add WHERE
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -1017,9 +1017,9 @@ List<?> rows = entityManager.createNativeQuery(
 ).getResultList();
 ~~~
 
-Native SQL do developer viết không được Hibernate tự động rewrite mọi câu lệnh để thêm entity SQLRestriction.
+Native SQL written by developers is not automatically rewritten by Hibernate on every statement to append entity `@SQLRestriction`.
 
-Nếu muốn query native cùng visibility:
+If you want a native query with the same visibility:
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -1032,11 +1032,11 @@ List<?> rows = entityManager.createNativeQuery(
 ).getResultList();
 ~~~
 
-Khi native result được map thành entity, provider có thể còn bước hydration/association resolution theo version; không nên suy luận rằng raw SQL text được bảo vệ bởi annotation.
+When native results are mapped to entities, the provider may perform hydration/association resolution steps depending on version; do not infer that raw SQL text is protected by the annotation.
 
-Đây là lý do SQLRestriction **không đủ cho authorization/security**.
+This is why `@SQLRestriction` **is not sufficient for authorization/security**.
 
-## 37. Bulk JPQL/HQL mutation và custom delete
+## 37. Bulk JPQL/HQL Mutations and Custom Deletes
 
 ~~~java
 entityManager.createQuery(
@@ -1049,9 +1049,9 @@ entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Bulk DML không tương đương gọi `entityManager.remove()` trên từng entity managed. Nó có thể bypass lifecycle callbacks, entity custom delete SQL và cascade semantics.
+Bulk DML is not equivalent to calling `entityManager.remove()` on each managed entity. It can bypass lifecycle callbacks, entity custom delete SQL, and cascade semantics.
 
-Không mặc định entity SQLRestriction sẽ biến mọi bulk mutation thành “chỉ tác động active rows”. Nếu business rule yêu cầu, thêm predicate rõ và kiểm tra SQL thật:
+Do not assume an entity `@SQLRestriction` turns every bulk mutation into "affect only active rows". If business rules require it, add an explicit predicate and check the generated SQL:
 
 ~~~sql
 UPDATE document
@@ -1060,9 +1060,9 @@ WHERE owner_id = :ownerId
   AND deleted = false;
 ~~~
 
-Tách rõ **read visibility** khỏi **mutation policy**.
+Keep **read visibility** separate from **mutation policy**.
 
-## 38. Spring Data batch delete cũng phải kiểm tra
+## 38. Spring Data Batch Delete Must Also Be Checked
 
 Spring Data JPA:
 
@@ -1070,38 +1070,38 @@ Spring Data JPA:
 repository.deleteAllInBatch();
 ~~~
 
-có thể sử dụng bulk delete SQL chứ không gọi entity remove trên từng row. Khi đó:
+may use bulk delete SQL rather than invoking entity removal row by row. In that case:
 
-- `@PreRemove`/`@PostRemove` có thể không được gọi như entity lifecycle.
-- `@SQLDelete` không có cơ hội thay SQL của từng entity theo cùng cách.
-- ORM cascades/orphan removal có thể không chạy.
-- Soft-delete row có thể bị xóa vật lý nếu SQL không được thiết kế đúng.
+- `@PreRemove`/`@PostRemove` may not fire as in entity lifecycle removal.
+- `@SQLDelete` has no opportunity to replace per-entity SQL in the same way.
+- ORM cascades/orphan removal may not run.
+- Soft-deleted rows may be physically deleted if SQL is not designed properly.
 
-Test riêng `delete`, `deleteAll`, `deleteAllInBatch` và custom bulk queries trong ứng dụng có soft-delete requirement.
+Test `delete`, `deleteAll`, `deleteAllInBatch`, and custom bulk queries separately in applications with soft-delete requirements.
 
-## 39. SQLRestriction không phải tenant isolation
+## 39. `@SQLRestriction` Is Not Tenant Isolation
 
-Ví dụ hard-code:
+Hard-coding:
 
 ~~~java
 @SQLRestriction("tenant_id = 100")
 ~~~
 
-không phù hợp với tenantId thay đổi theo request. Càng không đủ làm security boundary:
+does not work when `tenantId` varies per request. Even less is it sufficient as a security boundary:
 
-- Native SQL/JDBC có thể bypass.
-- ETL/reporting queries ngoài Hibernate không nhận annotation.
-- Cache/context đã load cần lifecycle riêng.
-- Không đảm bảo UPDATE/DELETE của mọi đường SQL bị ràng buộc.
-- DB user vẫn có thể có quyền truy cập tenant khác.
+- Native SQL/JDBC can bypass it.
+- ETL/reporting queries outside Hibernate ignore the annotation.
+- Cached/loaded contexts need separate lifecycle management.
+- There is no guarantee UPDATE/DELETE across all SQL paths are constrained.
+- The DB user may still hold permissions to access other tenants.
 
-Để cách ly dữ liệu, dùng multi-tenancy support thích hợp, authorization, DB permissions và row-level security (RLS) khi cần enforcement mạnh. Hibernate Filter chỉ là một lớp hỗ trợ, không thay DB authorization.
+For data isolation, use proper multi-tenancy support, authorization, DB permissions, and row-level security (RLS) where strong enforcement is required. Hibernate Filter is only an aiding layer, not a replacement for DB authorization.
 
-## 40. Restore dữ liệu đã bị ẩn
+## 40. Restoring Hidden Data
 
-Vì `@SQLRestriction("deleted=false")` không disable được, một admin có thể không load Document đã deleted qua entity query thông thường.
+Because `@SQLRestriction("deleted=false")` cannot be disabled, an admin may not load a deleted Document via regular entity queries.
 
-Một restore path có quyền rõ ràng:
+An explicitly authorized restore path:
 
 ~~~java
 @Transactional
@@ -1118,46 +1118,46 @@ public int restoreDocument(Long id) {
 }
 ~~~
 
-Sau native mutation, kiểm soát cache invalidation/persistence context.
+After a native mutation, manage cache invalidation and the persistence context.
 
-Cần kiểm tra:
+Checks needed:
 
-- Actor có quyền restore không?
-- Có xung đột unique keys với active rows mới không?
-- Có khôi phục child/links không?
-- Audit và domain event `DocumentRestored` cần ghi ở đâu?
-- Retention policy có cho restore nữa không?
+- Is the actor authorized to restore?
+- Are there unique key conflicts with newer active rows?
+- Should child rows/links also be restored?
+- Where should audit logs and `DocumentRestored` domain events be recorded?
+- Does the retention policy still permit restoration?
 
-Không mở native SQL bypass restriction cho user thông thường.
+Never expose restriction-bypassing native SQL to regular users.
 
-## 41. Soft delete và foreign keys
+## 41. Soft Delete and Foreign Keys
 
-Row bị soft-delete vẫn còn trong DB:
+Soft-deleted rows remain in the DB:
 
-- FK từ child đến parent vẫn hợp lệ.
-- DB ON DELETE CASCADE thường không chạy với UPDATE flag.
-- ORM restriction có thể ẩn parent entity qua association.
-- Một Java association có thể trông như null/missing dù FK khác null.
-- Restore không tự restore entire graph.
+- FKs from children to parents remain valid.
+- DB `ON DELETE CASCADE` generally does not fire on an UPDATE flag change.
+- ORM restrictions can hide the parent entity across an association.
+- A Java association may appear null/missing even though the FK is non-null.
+- Restoring does not automatically restore the entire graph.
 
-Ví dụ:
+Example:
 
 ~~~text
 order.customer_id = 42
 customer#42.active = false
 
-DB foreign key hợp lệ,
-nhưng Hibernate Customer @SQLRestriction(active=true)
-có thể khiến association không visible tùy load path/version.
+DB foreign key is valid,
+but Hibernate Customer @SQLRestriction(active=true)
+may make the association invisible depending on load path/version.
 ~~~
 
-Không nhầm **referential integrity vật lý** và **ORM visibility**.
+Do not confuse **physical referential integrity** with **ORM visibility**.
 
-## 42. Soft delete và UNIQUE constraints
+## 42. Soft Delete and UNIQUE Constraints
 
-Nếu bảng Account có email unique, row deleted vẫn nằm trong DB. SQLRestriction không làm unique index tự bỏ qua row đó.
+If the Account table has a unique email constraint, a deleted row still stays in the DB. `@SQLRestriction` does not make a unique index ignore that row.
 
-PostgreSQL có thể dùng partial unique index nếu domain cho phép tái sử dụng email sau khi soft-delete:
+PostgreSQL can use a partial unique index if the domain allows reusing emails after soft delete:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_account_email_live
@@ -1165,17 +1165,17 @@ ON account (lower(email))
 WHERE deleted = false;
 ~~~
 
-Cần cân nhắc:
+Considerations:
 
-- Có thật sự cho phép tái sử dụng identifier/email?
-- Restore old account có xung đột không?
-- FK và audit còn trỏ Account cũ?
-- Collation/case sensitivity đúng chưa?
-- DB có hỗ trợ partial indexes không?
+- Should reusing identifiers/emails actually be permitted?
+- Will restoring an old account cause a conflict?
+- Do FKs and audits still point to the old Account?
+- Are collation and case sensitivity handled properly?
+- Does the DB support partial indexes?
 
-Visibility là một khái niệm; database data integrity là khái niệm khác.
+Visibility is one concept; database data integrity is another.
 
-## 43. Index cho predicate phổ biến
+## 43. Indexes for Common Predicates
 
 Query:
 
@@ -1187,14 +1187,14 @@ WHERE owner_id = ?
 ORDER BY id;
 ~~~
 
-Có thể xem xét composite index:
+You can evaluate a composite index:
 
 ~~~sql
 CREATE INDEX ix_document_owner_deleted
 ON document (owner_id, deleted, id);
 ~~~
 
-Hoặc PostgreSQL partial index:
+Or a PostgreSQL partial index:
 
 ~~~sql
 CREATE INDEX ix_document_live_owner
@@ -1202,9 +1202,9 @@ ON document (owner_id, id)
 WHERE deleted = false;
 ~~~
 
-Hiệu quả còn phụ thuộc phân bố deleted rows, selectivity của owner, kích thước bảng, ORDER BY/LIMIT và write costs. Đo qua EXPLAIN/ANALYZE trên dataset đại diện; không khẳng định một index luôn tốt hơn.
+Effectiveness depends on deleted-row distribution, owner selectivity, table size, `ORDER BY`/`LIMIT`, and write overhead. Measure with `EXPLAIN`/`ANALYZE` on a representative dataset; never assume one index is always better.
 
-## 44. SQL logging giúp nhìn phạm vi áp dụng
+## 44. SQL Logging Reveals the Scope of Application
 
 Spring Boot/Hibernate 6:
 
@@ -1213,19 +1213,19 @@ logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Quan sát:
+Observe:
 
-- HQL root query có entity restriction không?
-- Lazy collection load có entity-level và collection-level predicates không?
-- ManyToMany join-table predicate gắn đúng alias không?
-- Optional LEFT JOIN giữ parent như kỳ vọng không?
-- Native SQL có tự thêm restriction không?
-- Remove có phát UPDATE hay DELETE?
-- Bulk DELETE có SQL khác entity delete không?
+- Does the HQL root query include the entity restriction?
+- Does lazy collection loading include both entity-level and collection-level predicates?
+- Is the ManyToMany join-table predicate attached to the right alias?
+- Does an optional LEFT JOIN preserve the parent as expected?
+- Does native SQL automatically add restrictions?
+- Does remove emit UPDATE or DELETE?
+- Does bulk DELETE emit different SQL from entity delete?
 
-Bind logging có thể lộ PII/secrets, chỉ bật có kiểm soát. SQL log là nguồn quan sát, không thay kết quả integration test.
+Bind logging can expose PII/secrets; enable it only under control. SQL logs are for observation, not a replacement for integration test assertions.
 
-## 45. Test entity-level restriction
+## 45. Testing Entity-Level Restrictions
 
 Fixture:
 
@@ -1255,7 +1255,7 @@ void hidesDeletedDocumentsInEntityQuery() {
 }
 ~~~
 
-Đối chứng native SQL:
+Native SQL control check:
 
 ~~~java
 @Test
@@ -1268,18 +1268,18 @@ void nativeSqlStillCountsPhysicalRows() {
 }
 ~~~
 
-Test cần fixture được commit và persistence context được quản lý rõ, tránh dùng object managed từ test setup làm sai quan sát.
+Tests need committed fixtures and cleanly managed persistence contexts to avoid managed objects from test setup skewing observations.
 
-## 46. Test collection-specific restrictions
+## 46. Testing Collection-Specific Restrictions
 
-Fixture Account:
+Account fixture:
 
 | Type | Active | Debit collection | Credit collection |
 |---|---|---|---|
-| DEBIT | true | Có | Không |
-| DEBIT | false | Không | Không |
-| CREDIT | true | Không | Có |
-| CREDIT | false | Không | Không |
+| DEBIT | true | Yes | No |
+| DEBIT | false | No | No |
+| CREDIT | true | No | Yes |
+| CREDIT | false | No | No |
 
 Test:
 
@@ -1300,24 +1300,24 @@ void composesEntityAndCollectionRestrictions() {
 }
 ~~~
 
-Đừng chỉ test Java list; inspect SQL để biết `active` và `account_type` đều được đưa vào collection query.
+Do not assert only the Java list; inspect the SQL to confirm both `active` and `account_type` were included in the collection query.
 
-## 47. Test ManyToMany hai lớp
+## 47. Testing Two-Layer ManyToMany
 
-Với Tag archived và document_tag relation_status:
+With Tag `archived` and `document_tag.relation_status`:
 
-| Link | Target Tag | Kỳ vọng |
+| Link | Target Tag | Expected |
 |---|---|---|
-| ACTIVE | archived=false | Có |
-| INACTIVE | archived=false | Không |
-| ACTIVE | archived=true | Không |
-| INACTIVE | archived=true | Không |
+| ACTIVE | archived=false | Yes |
+| INACTIVE | archived=false | No |
+| ACTIVE | archived=true | No |
+| INACTIVE | archived=true | No |
 
-Khi test đủ bốn trường hợp, bạn xác minh được cả `@SQLJoinTableRestriction` lẫn `@SQLRestriction` trên target entity. Nếu chỉ test một Tag inactive và tất cả links active, chưa chứng minh link-table restriction.
+Testing all four cases verifies both `@SQLJoinTableRestriction` and `@SQLRestriction` on the target entity. Testing only an inactive Tag with all links active fails to prove the link-table restriction.
 
-## 48. Test fresh persistence context và cache
+## 48. Testing Fresh Persistence Contexts and Caching
 
-Sau khi đổi field deleted:
+After modifying the `deleted` field:
 
 ~~~java
 Document d = entityManager.find(Document.class, id);
@@ -1325,42 +1325,42 @@ Document d = entityManager.find(Document.class, id);
 d.setDeleted(true);
 entityManager.flush();
 
-// d vẫn là object Java trong context hiện tại.
+// d is still a Java object in the current context.
 entityManager.clear();
 
 Document freshlyLoaded =
     entityManager.find(Document.class, id);
 ~~~
 
-Test cần phân biệt:
+Tests must distinguish:
 
-1. SQL UPDATE deleted flag đã thực hiện chưa?
-2. Persistence context có clear không?
-3. Load-by-ID có gắn restriction trong version đang chạy không?
-4. Query cache/L2 cache có bật không?
-5. Test transaction có rollback tự động ở cuối không?
+1. Did the SQL UPDATE of the deleted flag actually execute?
+2. Was the persistence context cleared?
+3. Does load-by-ID apply the restriction in the running version?
+4. Are query cache/L2 cache enabled?
+5. Does the test transaction automatically roll back at the end?
 
-Không dùng chỉ một assertion vào Java field `d.isDeleted()` để kết luận restriction chạy đúng. Nếu cần xác nhận dữ liệu durable, commit scenario rồi đọc bằng transaction/EntityManager mới.
+Do not rely solely on asserting the Java field `d.isDeleted()` to conclude the restriction works. To verify durable state, commit the scenario and read using a new transaction/EntityManager.
 
-## 49. Test soft-delete operation
+## 49. Testing Soft-Delete Operations
 
-Khi dùng SQLDelete+SQLRestriction hoặc SoftDelete:
+When using `@SQLDelete`+`@SQLRestriction` or `@SoftDelete`:
 
-1. Persist active entity và commit.
-2. Mở transaction mới, load entity.
-3. Gọi `entityManager.remove()`.
+1. Persist an active entity and commit.
+2. Open a new transaction and load the entity.
+3. Call `entityManager.remove()`.
 4. Commit.
-5. Native SQL xem row còn vật lý không và deleted flag có đổi không.
-6. JPQL/HQL xác nhận không còn visible.
-7. Test bulk delete riêng trên database test được reset.
-8. Test entity có `@Version` nếu áp dụng.
-9. Test association FK và cache behavior.
+5. Run native SQL to verify the row still physically exists and the deleted flag changed.
+6. Run JPQL/HQL to verify it is no longer visible.
+7. Test bulk delete separately on a reset test database.
+8. Test `@Version` entities if applicable.
+9. Test FK associations and cache behavior.
 
-Chỉ kiểm tra `findAll().size()` giảm **không đủ** để chứng minh soft-delete: physical DELETE cũng làm kết quả giảm.
+Checking only that `findAll().size()` decreased is **insufficient** to prove soft delete: a physical DELETE also reduces the count.
 
-## 50. @Where cũ và @SQLRestriction mới
+## 50. Legacy `@Where` vs Newer `@SQLRestriction`
 
-Trước Hibernate 6.3, nhiều codebases có:
+Before Hibernate 6.3, many codebases used:
 
 ~~~java
 import org.hibernate.annotations.Where;
@@ -1372,148 +1372,148 @@ public class Document {
 }
 ~~~
 
-Từ Hibernate 6.3, `@Where` được đánh dấu deprecated, javadoc hướng dẫn dùng:
+Since Hibernate 6.3, `@Where` has been deprecated, with Javadocs recommending:
 
 ~~~java
 @SQLRestriction("deleted = false")
 ~~~
 
-Tương tự `@WhereJoinTable` có counterpart `@SQLJoinTableRestriction`.
+Similarly, `@WhereJoinTable` has the counterpart `@SQLJoinTableRestriction`.
 
-Khi migrate:
+When migrating:
 
-- Đổi import/annotation đúng version.
-- Test HQL root, collections và find.
+- Update imports/annotations to match the version.
+- Test HQL root queries, collections, and `find`.
 - Test optional to-one fetch paths.
-- Test many-to-many join table filtering.
-- Test cache behavior và bulk/native mutation.
-- Nếu dùng soft delete, cân nhắc Hibernate 6.4+ `@SoftDelete`.
+- Test many-to-many join-table filtering.
+- Test cache behavior and bulk/native mutations.
+- If using soft delete, consider Hibernate 6.4+ `@SoftDelete`.
 
-Đừng coi migration là đổi tên thuần túy nếu application có graph phức tạp.
+Do not treat migration as a pure rename if the application has a complex object graph.
 
-## 51. Những lỗi thường gặp
+## 51. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ SQLRestriction tự soft delete | Remove vẫn có thể physical DELETE | SQLDelete/SoftDelete |
-| Dùng `:ownerId` trong restriction | Không bind được | Filter/query param |
-| Nhầm target entity với join table | Predicate sai cột | SQLJoinTableRestriction |
-| Đặt collection restriction rồi tưởng root query cũng lọc | Root query thấy rows khác | Chọn đúng entity-level |
-| Dùng Java property trong SQL fragment | SQL sai tên cột | Physical column names |
-| `status <> 'DELETED'` với NULL | NULL bị loại | NOT NULL/migration |
-| Hard-code alias | Alias đổi theo query | Để Hibernate chọn alias |
-| Native SQL không thêm WHERE | Hidden rows vẫn có thể thấy | SQL predicate/authorization |
-| Bulk DELETE bypass custom DML | Physical delete/lost callbacks | Test từng mutation path |
-| Dùng restriction cho tenant động | Không parameterize | Tenant strategy/RLS |
-| Dùng restriction làm bảo mật | SQL/JDBC khác bypass | Authorization/DB policy |
-| Cache với CURRENT_TIMESTAMP | Visibility stale | TTL/invalidation |
-| Test trong cùng EntityManager | Managed entity che SQL behavior | New context |
-| Assume to-one loading giống mọi version | Null/exception khác nhau | Version-specific tests |
-| Quên unique/FK khi soft delete | Restore conflicts | DB constraints/domain policy |
+| Thinking SQLRestriction auto soft-deletes | Remove can still physical DELETE | SQLDelete/SoftDelete |
+| Using `:ownerId` in restriction | Cannot bind | Filter/query param |
+| Confusing target entity with join table | Predicate references wrong column | SQLJoinTableRestriction |
+| Adding collection restriction and assuming root query filters too | Root query returns other rows | Use entity-level restriction |
+| Using Java properties in SQL fragment | SQL fails with invalid column name | Physical column names |
+| `status <> 'DELETED'` with NULL | NULL rows are excluded | NOT NULL/migration |
+| Hard-coding aliases | Aliases change per query | Let Hibernate handle aliases |
+| Native SQL omits WHERE | Hidden rows still appear | SQL predicate/authorization |
+| Bulk DELETE bypasses custom DML | Physical delete/lost callbacks | Test each mutation path |
+| Using restriction for dynamic tenants | Cannot parameterize | Tenant strategy/RLS |
+| Using restriction as security | Other SQL/JDBC paths bypass | Authorization/DB policy |
+| Caching with CURRENT_TIMESTAMP | Stale visibility | TTL/invalidation |
+| Testing within same EntityManager | Managed entity masks SQL behavior | New context |
+| Assuming to-one loading is identical across versions | Null/exception behavior differs | Version-specific tests |
+| Forgetting unique/FK constraints on soft delete | Restore conflicts | DB constraints/domain policy |
 
-## 52. Bảng chọn giải pháp
+## 52. Decision Matrix
 
-| Tình huống | Lựa chọn |
+| Situation | Choice |
 |---|---|
-| Luôn ẩn deleted entity rows | SQLRestriction |
-| Hai filtered collections DEBIT/CREDIT | SQLRestriction trên association |
-| ManyToMany chỉ hiện active links | SQLJoinTableRestriction |
-| Điều kiện thay đổi theo user/time | Filter hoặc query parameters |
-| Dynamic condition trên join table | FilterJoinTable |
-| Xóa mềm entity, Hibernate 6.4+ | SoftDelete |
-| Legacy soft-delete với SQL riêng | SQLDelete + read restriction |
-| Admin restore hoặc audit hidden rows | Authorized native/DTO read model |
-| Multi-tenant isolation mạnh | Tenant strategy + DB RLS/permissions |
-| JDBC/reporting ngoài Hibernate | Database policy/SQL conditions |
-| Native/bulk mutation | Explicit DML predicate và tests |
-| Time-based loaded view | Cache/expiry design riêng |
+| Always hide deleted entity rows | SQLRestriction |
+| Two filtered collections DEBIT/CREDIT | SQLRestriction on association |
+| ManyToMany showing only active links | SQLJoinTableRestriction |
+| Condition varies by user/time | Filter or query parameters |
+| Dynamic condition on join table | FilterJoinTable |
+| Entity soft delete, Hibernate 6.4+ | SoftDelete |
+| Legacy soft delete with custom SQL | SQLDelete + read restriction |
+| Admin restore or auditing hidden rows | Authorized native/DTO read model |
+| Strong multi-tenant isolation | Tenant strategy + DB RLS/permissions |
+| JDBC/reporting outside Hibernate | Database policies/SQL conditions |
+| Native/bulk mutations | Explicit DML predicates and tests |
+| Time-based loaded view | Dedicated cache/expiry design |
 
-## 53. Checklist triển khai
+## 53. Implementation Checklist
 
 **Mapping**
 
-- [ ] Hibernate version hỗ trợ SQLRestriction (6.3+)?
-- [ ] Predicate viết bằng SQL physical columns?
-- [ ] Không cần runtime parameter/enable-disable?
-- [ ] Entity-level hay collection-level đúng phạm vi?
-- [ ] Join-table dùng SQLJoinTableRestriction?
-- [ ] NULL/default/status behavior rõ?
-- [ ] Không hard-code Hibernate aliases?
-- [ ] Inheritance/secondary tables được kiểm tra nếu có?
+- [ ] Does the Hibernate version support SQLRestriction (6.3+)?
+- [ ] Is the predicate written using SQL physical columns?
+- [ ] Are runtime parameters or enable/disable toggling unnecessary?
+- [ ] Is entity-level vs collection-level scoped properly?
+- [ ] Does the join table use SQLJoinTableRestriction?
+- [ ] Are NULL/default/status behaviors clear?
+- [ ] Are Hibernate aliases not hard-coded?
+- [ ] Are inheritance/secondary tables tested if present?
 
-**Soft delete và bảo mật**
+**Soft delete and security**
 
-- [ ] Có mutation mechanism nếu muốn soft delete?
-- [ ] SQLDelete/SoftDelete theo đúng Hibernate version?
-- [ ] Bulk/native/JDBC paths được kiểm soát?
-- [ ] Restore/admin query có authorization?
-- [ ] Không coi restriction là tenant/security policy?
-- [ ] DB unique/FK/retention rules phù hợp với hidden rows?
+- [ ] Is a mutation mechanism configured if soft delete is needed?
+- [ ] Does SQLDelete/SoftDelete match the Hibernate version?
+- [ ] Are bulk/native/JDBC paths controlled?
+- [ ] Do restore/admin queries have authorization?
+- [ ] Is the restriction not treated as a tenant/security policy?
+- [ ] Are DB unique/FK/retention rules compatible with hidden rows?
 
 **Runtime**
 
-- [ ] Test HQL root, `find`, lazy collection, fetch join?
-- [ ] Test to-one hidden target theo lazy/eager?
-- [ ] Test L1/L2/query caches?
-- [ ] Index/query plan được đánh giá?
-- [ ] SQL logs xác nhận predicates đúng bảng/alias?
-- [ ] Test NULL, enum statuses, multi-dialect nếu cần?
+- [ ] Tested HQL root, `find`, lazy collection, and fetch join?
+- [ ] Tested hidden to-one target under lazy/eager?
+- [ ] Tested L1/L2/query caches?
+- [ ] Evaluated indexes and query plans?
+- [ ] Verified predicates on correct tables/aliases via SQL logs?
+- [ ] Tested NULLs, enum statuses, and multiple dialects if needed?
 
-## 54. Bài tập thực hành
+## 54. Practice Exercises
 
-1. Tạo Document với 3 rows, 1 deleted. Gắn `@SQLRestriction("deleted=false")`; query HQL và native SQL, giải thích số lượng khác nhau.
-2. Tạo Client/Account với 2 collections DEBIT/CREDIT; xác nhận kết hợp entity-level và association-level restrictions.
-3. Tạo ManyToMany Document–Tag với join table `relation_status`; chỉ hiển thị ACTIVE links.
-4. Gắn entity restriction `archived=false` lên Tag, kiểm tra bốn tổ hợp link/target statuses.
-5. Cho deleted nullable, insert NULL; so sánh `deleted=false` với `deleted IS NULL OR deleted=false`.
-6. Thử bind `:ownerId` trong SQLRestriction rồi giải thích vì sao cần Filter hoặc query parameter.
-7. So sánh SQL của entity remove khi chỉ có SQLRestriction, khi dùng SQLDelete và khi dùng SoftDelete trên Hibernate 6.4+.
-8. Test repository bulk DELETE trên database thử nghiệm để phát hiện hành vi bypass.
-9. Đọc entity trong một persistence context, sau đó đổi deleted flag; so sánh reference cũ và load từ context mới.
-10. Tạo Order FK tới Customer inactive; test LAZY, EAGER, fetch join theo version Hibernate cụ thể.
-11. Dùng PostgreSQL EXPLAIN so sánh composite index và partial index trên active rows.
-12. Thiết kế quy trình admin restore với authorization, audit và xử lý unique conflicts.
+1. Create `Document` with 3 rows, 1 deleted. Attach `@SQLRestriction("deleted=false")`; query via HQL and native SQL, and explain why the counts differ.
+2. Create `Client`/`Account` with 2 collections DEBIT/CREDIT; verify the composition of entity-level and association-level restrictions.
+3. Create ManyToMany Document–Tag with join table `relation_status`; display only ACTIVE links.
+4. Attach entity restriction `archived=false` to Tag and test all four combinations of link/target statuses.
+5. Make `deleted` nullable and insert NULL; compare `deleted=false` with `deleted IS NULL OR deleted=false`.
+6. Try binding `:ownerId` in SQLRestriction, then explain why Filter or query parameters are required.
+7. Compare SQL emitted by entity removal with only SQLRestriction, with SQLDelete, and with SoftDelete on Hibernate 6.4+.
+8. Test repository bulk DELETE on a test database to observe bypass behavior.
+9. Load an entity in one persistence context, then flip the deleted flag; compare the old reference against loading from a new context.
+10. Create an Order with an FK to an inactive Customer; test LAZY, EAGER, and fetch join on your specific Hibernate version.
+11. Use PostgreSQL `EXPLAIN` to compare a composite index and a partial index on active rows.
+12. Design an admin restore workflow with authorization, auditing, and unique conflict handling.
 
-## 55. Sơ đồ quyết định
+## 55. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Muốn lọc dữ liệu khi ORM đọc"] --> B{"Điều kiện có cố định không?"}
-    B -- "Không" --> C["@Filter / JPQL parameter / tenant policy"]
-    B -- "Có" --> D{"Predicate thuộc bảng nào?"}
-    D -- "Entity table" --> E["@SQLRestriction trên entity"]
-    D -- "Một association collection" --> F["@SQLRestriction trên collection"]
+    A["Want to filter data during ORM reads"] --> B{"Is the condition static?"}
+    B -- "No" --> C["@Filter / JPQL parameter / tenant policy"]
+    B -- "Yes" --> D{"Which table does the predicate belong to?"}
+    D -- "Entity table" --> E["@SQLRestriction on entity"]
+    D -- "An association collection" --> F["@SQLRestriction on collection"]
     D -- "Many-to-many join table" --> G["@SQLJoinTableRestriction"]
-    E --> H{"Có cần soft-delete mutation?"}
+    E --> H{"Need soft-delete mutation?"}
     F --> H
     G --> H
-    H -- "Có" --> I["@SoftDelete 6.4+ hoặc @SQLDelete custom"]
-    H -- "Không" --> J["Static loaded-view rule"]
+    H -- "Yes" --> I["@SoftDelete 6.4+ or custom @SQLDelete"]
+    H -- "No" --> J["Static loaded-view rule"]
     I --> K["Test SQL, native/bulk/cache/restore"]
     J --> K
     C --> K
-    K --> L["Authorization và DB policy nếu dữ liệu nhạy cảm"]
+    K --> L["Authorization and DB policy for sensitive data"]
 ~~~
 
-## 56. Tài liệu đối chiếu chính thức
+## 56. Official References
 
-- [Hibernate ORM 6.6 — SQLRestriction Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/SQLRestriction.html) — điều kiện cho entities/collections, always applied, không disable và không parameterize.
-- [Hibernate ORM 6.3 — SQLJoinTableRestriction Javadoc](https://docs.hibernate.org/orm/6.3/javadocs/org/hibernate/annotations/SQLJoinTableRestriction.html) — predicate trên join table khác target entity table.
-- [Hibernate ORM 6.3 — Where Javadoc](https://docs.hibernate.org/orm/6.3/javadocs/org/hibernate/annotations/Where.html) — `@Where` bị deprecated từ 6.3, thay bằng SQLRestriction.
+- [Hibernate ORM 6.6 — SQLRestriction Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/SQLRestriction.html) — condition for entities/collections, always applied, cannot be disabled or parameterized.
+- [Hibernate ORM 6.3 — SQLJoinTableRestriction Javadoc](https://docs.hibernate.org/orm/6.3/javadocs/org/hibernate/annotations/SQLJoinTableRestriction.html) — predicate on the join table distinct from the target entity table.
+- [Hibernate ORM 6.3 — Where Javadoc](https://docs.hibernate.org/orm/6.3/javadocs/org/hibernate/annotations/Where.html) — `@Where` deprecated since 6.3, replaced by SQLRestriction.
 - [Hibernate User Guide — Filtering entities and associations](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — class-level/association-level restrictions, Filter/FilterJoinTable.
-- [Hibernate User Guide — Soft Delete](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — built-in SoftDelete từ 6.4, strategies và collections.
+- [Hibernate User Guide — Soft Delete](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — built-in SoftDelete since 6.4, strategies, and collections.
 
-Online documentation có thể mô tả một Hibernate version mới hơn ứng dụng hiện tại. Những nơi phụ thuộc version như to-one association loading, bulk mutation và soft delete cần được xác nhận bằng tests trên đúng major/minor đang sử dụng.
+Online documentation may describe a Hibernate version newer than your current application. Version-dependent areas such as to-one association loading, bulk mutations, and soft delete must be verified with tests on the exact major/minor version in use.
 
-## 57. Tổng kết
+## 57. Summary
 
-**`@SQLRestriction`** là một **predicate native SQL tĩnh** gắn với entity hoặc collection mapping. Hibernate đưa predicate vào SQL reads thuộc phạm vi đó; không có runtime parameter và không thể tắt như Filter.
+**`@SQLRestriction`** is a **static native SQL predicate** attached to an entity or collection mapping. Hibernate inserts the predicate into SQL reads within that scope; there are no runtime parameters and it cannot be disabled like a Filter.
 
-Bốn ranh giới cần nắm:
+Four boundaries to remember:
 
-1. **Entity vs collection:** Restriction trên entity mô tả loaded visibility của loại entity đó; trên association mô tả loaded view của collection cụ thể.
-2. **Entity table vs join table:** SQLRestriction áp dụng predicate cho entity/collection rows, còn SQLJoinTableRestriction nhắm association join table.
-3. **Đọc vs ghi:** SQLRestriction không tự chuyển DELETE thành UPDATE. Muốn soft delete, dùng SQLDelete cấu hình đúng hoặc built-in SoftDelete 6.4+.
-4. **ORM visibility vs security:** Native SQL, bulk DML, JDBC, caching, tenant isolation và database authorization có phạm vi riêng.
+1. **Entity vs collection:** A restriction on an entity describes the loaded visibility of that entity type; on an association, it describes the loaded view of that specific collection.
+2. **Entity table vs join table:** `SQLRestriction` applies the predicate to entity/collection rows, whereas `SQLJoinTableRestriction` targets the association join table.
+3. **Read vs write:** `SQLRestriction` does not automatically convert DELETE into UPDATE. For soft delete, use properly configured `SQLDelete` or built-in `SoftDelete` (6.4+).
+4. **ORM visibility vs security:** Native SQL, bulk DML, JDBC, caching, tenant isolation, and database authorization each have their own scope.
 
-Hãy xác định **predicate cố định hay động, nhắm bảng nào, có cần mutation soft-delete không**, sau đó kiểm tra SQL/HQL, entity/find/association paths và cache trên đúng Hibernate version. Cách dùng `@SQLRestriction` tốt nhất là hiểu rõ **điều nó đảm bảo và những việc vẫn phải thiết kế ngoài annotation**.
+Determine **whether the predicate is static or dynamic, which table it targets, and whether soft-delete mutation is needed**, then test SQL/HQL, entity/`find`/association paths, and caching on the exact Hibernate version. The best way to use `@SQLRestriction` is to understand **what it guarantees and what still must be designed outside the annotation**.

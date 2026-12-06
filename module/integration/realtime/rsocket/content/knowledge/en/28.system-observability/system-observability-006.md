@@ -1,23 +1,23 @@
-# Truyền mã tương quan và ngữ cảnh truy vết qua metadata
+# Propagating Correlation IDs and Trace Context via Metadata
 
-Trong hệ thống phân tán, một yêu cầu của người dùng có thể đi qua HTTP gateway, nhiều dịch vụ Spring Boot và một hoặc nhiều RSocket connection. Khi có lỗi hoặc độ trễ bất thường, log của từng dịch vụ thường không đủ để biết các thao tác nào thuộc cùng một yêu cầu. Distributed tracing giải quyết vấn đề này bằng cách gắn các span vào một trace chung và truyền ngữ cảnh truy vết qua ranh giới dịch vụ.
+In distributed systems, a user request may travel through an HTTP gateway, multiple Spring Boot services, and one or more RSocket connections. When errors or unusual latency occur, logs from individual services are rarely enough to tell which operations belong to the same request. Distributed tracing solves this by tying spans into a shared trace and propagating trace context across service boundaries.
 
-RSocket mang data và metadata riêng biệt. Metadata có thể chứa route, thông tin bảo mật hoặc tracing context. Với Spring `RSocketRequester`, ứng dụng có thể đưa trace context vào một metadata entry trong Composite Metadata và giải mã entry đó ở responder. Bài này tập trung vào cách truyền W3C Trace Context và correlation ID qua RSocket, cách nối với Micrometer Tracing và cách tránh mất context khi chạy reactive.
+RSocket carries data and metadata separately. Metadata can hold routes, security credentials, or tracing context. With Spring `RSocketRequester`, an application can embed trace context into a metadata entry inside Composite Metadata and decode that entry on the responder. This lesson focuses on propagating W3C Trace Context and correlation IDs over RSocket, wiring them into Micrometer Tracing, and preventing context loss during reactive execution.
 
-## 1. Correlation ID, trace ID, span ID và baggage
+## 1. Correlation ID, Trace ID, Span ID, and Baggage
 
-Các khái niệm này liên quan nhưng không thay thế cho nhau:
+These concepts are related but not interchangeable:
 
-| Khái niệm | Ý nghĩa | Phạm vi |
+| Concept | Meaning | Scope |
 | --- | --- | --- |
-| Correlation ID | Mã do ứng dụng hoặc gateway dùng để tìm các log và sự kiện liên quan. | Theo hợp đồng nghiệp vụ hoặc yêu cầu. |
-| Trace ID | Định danh toàn bộ một distributed trace. | Dùng chung qua các dịch vụ tham gia trace. |
-| Span ID | Định danh một thao tác cụ thể, chẳng hạn một lần gọi RSocket. | Duy nhất cho từng span trong trace. |
-| Parent span ID | Span ở phía gọi đã tạo ra thao tác hiện tại. | Liên kết span cha và span con. |
-| Baggage | Các thuộc tính ngữ cảnh được truyền cùng trace, ví dụ tenant tier hoặc business region. | Chỉ các field được cho phép propagate. |
-| Trace state | Dữ liệu mở rộng theo vendor của hệ thống tracing. | Đi cùng W3C Trace Context. |
+| Correlation ID | Identifier used by an application or gateway to find related logs and events. | Follows business or request contract. |
+| Trace ID | Identifier for an entire distributed trace. | Shared across all services participating in the trace. |
+| Span ID | Identifier for a specific operation, such as a single RSocket call. | Unique per span within the trace. |
+| Parent span ID | The caller-side span that initiated the current operation. | Links parent and child spans. |
+| Baggage | Contextual attributes propagated alongside a trace, such as tenant tier or business region. | Only fields explicitly permitted to propagate. |
+| Trace state | Vendor-specific extension data for tracing systems. | Travels alongside W3C Trace Context. |
 
-Ví dụ một yêu cầu đi qua ba dịch vụ:
+Example of a request crossing three services:
 
 ~~~text
 HTTP Gateway
@@ -39,72 +39,72 @@ Inventory Service
   parent  = S-02
 ~~~
 
-Trace ID giữ nguyên trong cùng trace. Mỗi dịch vụ tạo span riêng và đặt span của caller làm parent. Nhờ đó, hệ thống tracing có thể dựng cây hoặc đồ thị thời gian của toàn bộ luồng xử lý.
+The Trace ID stays constant across the trace. Each service creates its own span and sets the caller's span as its parent. This enables the tracing system to reconstruct the tree or timeline of the entire execution flow.
 
-Correlation ID có thể trùng với một mã nghiệp vụ hoặc được tạo riêng. Không nên tự đặt correlation ID vào trường trace ID nếu nó không tuân theo định dạng và quy tắc của tracing system. Nếu cần tìm theo cả hai, hãy ghi cả correlation ID và trace ID vào log.
+A correlation ID may match a business identifier or be generated separately. Do not place an arbitrary correlation ID directly into the trace ID field if it does not conform to the tracing system's format and rules. If you need to search by both, log both the correlation ID and the trace ID.
 
 ## 2. W3C Trace Context
 
-W3C Trace Context chuẩn hóa cách truyền thông tin trace qua các giao thức. Hai field chính là:
+W3C Trace Context standardizes how trace information is transmitted across protocols. The two primary fields are:
 
-- `traceparent`: chứa version, trace ID, parent ID và trace flags.
-- `tracestate`: chứa thông tin mở rộng theo vendor, có thể được giữ nguyên hoặc cập nhật theo quy tắc W3C.
+- `traceparent`: contains version, trace ID, parent ID, and trace flags.
+- `tracestate`: contains vendor-specific extension data, preserved or updated per W3C rules.
 
-Ví dụ:
+Example:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 tracestate: vendor-a=opaque-value
 ~~~
 
-Với phiên bản `00`, `traceparent` có cấu trúc:
+For version `00`, `traceparent` has the structure:
 
-| Thành phần | Độ dài | Mục đích |
+| Component | Length | Purpose |
 | --- | --- | --- |
-| Version | 2 ký tự hex | Phiên bản định dạng. |
-| Trace ID | 32 ký tự hex | Định danh trace, không được toàn số 0. |
-| Parent ID | 16 ký tự hex | Span ID của thao tác gọi, không được toàn số 0. |
-| Trace flags | 2 ký tự hex | Các cờ trace, bit sampled là cờ thường gặp. |
+| Version | 2 hex chars | Format version. |
+| Trace ID | 32 hex chars | Trace identifier; must not be all zeros. |
+| Parent ID | 16 hex chars | Span ID of the calling operation; must not be all zeros. |
+| Trace flags | 2 hex chars | Trace flags; the sampled bit is commonly used. |
 
-Trace context không phải dữ liệu xác thực. Không dùng trace ID để cấp quyền, xác định người dùng hoặc làm idempotency key. Caller có thể gửi trace header không hợp lệ hoặc cố tình thay đổi giá trị; tracing implementation phải xác thực cú pháp và áp dụng chính sách sampling riêng.
+Trace context is not authentication data. Never use a trace ID to grant permissions, identify a user, or serve as an idempotency key. Callers can send malformed trace headers or intentionally alter values; tracing implementations must validate syntax and apply their own sampling policies.
 
-## 3. RSocket metadata và vị trí đặt trace context
+## 3. RSocket Metadata and Where to Place Trace Context
 
-Một RSocket message có data và metadata. Metadata có thể được mã hóa bằng nhiều MIME type độc lập. Với Composite Metadata, một payload metadata có thể chứa nhiều entry, ví dụ:
+An RSocket message consists of data and metadata. Metadata can be encoded with multiple independent MIME types. Using Composite Metadata, a single metadata payload can hold multiple entries, for example:
 
-| Metadata entry | MIME type | Mục đích |
+| Metadata Entry | MIME Type | Purpose |
 | --- | --- | --- |
-| Route | `message/x.rsocket.routing.v0` | Chọn handler ở responder. |
-| Authentication | `message/x.rsocket.authentication.v0` | Mang credential theo extension xác thực. |
-| Tracing | Theo extension hoặc MIME type ứng dụng | Mang trace context. |
-| Correlation | MIME type ứng dụng | Mang mã tương quan riêng của ứng dụng. |
+| Route | `message/x.rsocket.routing.v0` | Selects the handler on the responder. |
+| Authentication | `message/x.rsocket.authentication.v0` | Carries credentials per the authentication extension. |
+| Tracing | Per extension or application MIME type | Carries trace context. |
+| Correlation | Application MIME type | Carries an application-specific correlation ID. |
 
-Spring `RSocketRequester.Builder` mặc định dùng Composite Metadata. Vì vậy, route và một hoặc nhiều metadata entry khác có thể cùng tồn tại trên một request.
+Spring `RSocketRequester.Builder` uses Composite Metadata by default. Thus, routing and one or more additional metadata entries can coexist on a single request.
 
-Trace context thường thuộc về từng interaction, vì vậy nên gắn vào metadata của REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL hoặc REQUEST_FNF tương ứng. Không nên đưa trace context của một request cụ thể vào SETUP rồi dùng lại cho mọi request trên connection.
+Trace context usually belongs to each interaction, so attach it to the metadata of the respective REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL, or REQUEST_FNF. Do not place the trace context of a specific request into SETUP and reuse it for all requests on the connection.
 
-SETUP và METADATA_PUSH có phạm vi connection-level. Chúng phù hợp với dữ liệu khởi tạo hoặc cập nhật context chung cho connection, nhưng không đại diện cho parent span của từng interaction. Một RSocket connection có thể phục vụ nhiều request đồng thời với trace ID khác nhau.
+SETUP and METADATA_PUSH are connection-scoped. They suit connection initialization or shared connection updates, not the parent span of individual interactions. A single RSocket connection can serve many concurrent requests with different trace IDs.
 
-## 4. RSocket có tracing metadata extension chuẩn nào?
+## 4. Which Standard Tracing Metadata Extension Does RSocket Have?
 
-RSocket định nghĩa tracing metadata extension tương thích với Zipkin B3:
+RSocket defines a tracing metadata extension compatible with Zipkin B3:
 
 <code>message/x.rsocket.tracing-zipkin.v0</code>
 
-RSocket Java cung cấp `TracingMetadata` và `TracingMetadataCodec` để mã hóa/giải mã định dạng này ở mức API protocol. Đây là định dạng B3 của extension RSocket, không phải định dạng W3C `traceparent`.
+RSocket Java provides `TracingMetadata` and `TracingMetadataCodec` to encode/decode this format at the protocol API level. This is the RSocket extension's B3 format, not the W3C `traceparent` format.
 
-Có hai hướng triển khai:
+There are two implementation paths:
 
-1. Nếu các thành phần trong hệ thống đã thống nhất dùng RSocket tracing extension B3, hãy dùng đúng MIME type và codec B3 tương ứng.
-2. Nếu hệ thống dùng W3C Trace Context với Micrometer hoặc OpenTelemetry, hãy truyền các field W3C qua một metadata entry đã thống nhất và cấu hình encoder/decoder ở hai phía.
+1. If all components in your system standardize on the RSocket B3 tracing extension, use the matching MIME type and B3 codec.
+2. If your system uses W3C Trace Context with Micrometer or OpenTelemetry, transmit the W3C fields via an agreed metadata entry and configure encoders/decoders on both sides.
 
-Không đặt dữ liệu W3C `traceparent` vào MIME type Zipkin B3. Hai định dạng có cấu trúc khác nhau. Cũng không giả định `MetadataExtractor` tự giải mã mọi extension tracing; Spring có hỗ trợ routing sẵn, còn metadata tùy chỉnh cần được đăng ký decoder hoặc extractor tương ứng.
+Do not place W3C `traceparent` data inside the Zipkin B3 MIME type. The two formats have different structures. Likewise, do not assume `MetadataExtractor` automatically decodes every tracing extension; Spring supports routing out of the box, whereas custom metadata requires registering a corresponding decoder or extractor.
 
-## 5. Cấu hình Micrometer Tracing trong Spring Boot
+## 5. Configuring Micrometer Tracing in Spring Boot
 
-Spring Boot Actuator tích hợp Micrometer Tracing và hỗ trợ tracer như OpenTelemetry hoặc OpenZipkin Brave. Tracer tạo span, propagator mã hóa/giải mã trace context, còn exporter gửi span tới backend như OTLP collector hoặc Zipkin.
+Spring Boot Actuator integrates Micrometer Tracing and supports tracers such as OpenTelemetry or OpenZipkin Brave. The tracer creates spans, the propagator encodes/decodes trace context, and the exporter sends spans to a backend such as an OTLP collector or Zipkin.
 
-Một cấu hình YAML minh họa:
+Illustrative YAML configuration:
 
 ~~~yaml
 management:
@@ -125,21 +125,21 @@ spring:
     context-propagation: auto
 ~~~
 
-Giải thích:
+Explanation:
 
-- `management.tracing.propagation.type: W3C` chọn W3C làm định dạng propagation được tạo và tiêu thụ.
-- `sampling.probability: 1.0` hữu ích trong môi trường học tập hoặc test để dễ nhìn thấy mọi trace. Không nên mặc định bật 100% trong production có lưu lượng lớn.
-- `baggage.remote-fields` liệt kê các field được phép truyền qua ranh giới dịch vụ.
-- `baggage.correlation.fields` đưa baggage đã chọn vào logging context để log có thể hiển thị chúng.
-- `spring.reactor.context-propagation: auto` bật chế độ tự động khôi phục context cho Reactor operators khi các accessor tương ứng đã được đăng ký.
+- `management.tracing.propagation.type: W3C` selects W3C as the produced and consumed propagation format.
+- `sampling.probability: 1.0` is helpful in learning or test environments to see every trace easily. Avoid enabling 100% by default in high-traffic production.
+- `baggage.remote-fields` lists fields allowed to propagate across service boundaries.
+- `baggage.correlation.fields` exposes selected baggage to the logging context so logs can display them.
+- `spring.reactor.context-propagation: auto` enables automatic context restoration for Reactor operators when corresponding accessors are registered.
 
-Phiên bản Spring Boot và tracer bridge quyết định dependency/exporter cần dùng. Hãy dùng dependency management của Spring Boot để chọn starter Micrometer Tracing và exporter tương thích, không tự ghép các phiên bản Micrometer hoặc OpenTelemetry khác nhau.
+Your Spring Boot version and tracer bridge determine which dependencies/exporters are needed. Use Spring Boot dependency management to select compatible Micrometer Tracing starters and exporters rather than manually mixing Micrometer or OpenTelemetry versions.
 
-Spring Boot có thể tự động propagate tracing qua các client được instrument như `WebClient.Builder` hoặc `RestClient.Builder` do Boot cấu hình. Không nên mặc định điều đó đồng nghĩa mọi lời gọi `RSocketRequester` đều tự mang W3C trace context. Với RSocket, hãy xác minh instrumentation đang dùng hoặc triển khai metadata propagation tường minh như phần tiếp theo.
+Spring Boot can automatically propagate tracing across instrumented clients such as Boot-configured `WebClient.Builder` or `RestClient.Builder`. Do not assume this automatically means every `RSocketRequester` call carries W3C trace context. For RSocket, verify the active instrumentation or implement explicit metadata propagation as shown next.
 
-## 6. Định nghĩa metadata carrier cho W3C
+## 6. Defining a Metadata Carrier for W3C
 
-Để truyền W3C context qua Spring RSocket, tạo một kiểu metadata có schema rõ ràng. Ví dụ dùng JSON:
+To pass W3C context through Spring RSocket, define a metadata type with a clear schema. Example using JSON:
 
 ~~~java
 public record TraceContextMetadata(
@@ -147,7 +147,7 @@ public record TraceContextMetadata(
 ) {}
 ~~~
 
-Đặt MIME type riêng cho ứng dụng:
+Define an application-specific MIME type:
 
 ~~~java
 public final class TraceMetadataTypes {
@@ -160,13 +160,13 @@ public final class TraceMetadataTypes {
 }
 ~~~
 
-MIME type `application/vnd.example.trace-context+json` là ví dụ do ứng dụng định nghĩa, không phải well-known MIME type của RSocket. Client và server phải thống nhất cùng MIME type, schema JSON và giới hạn kích thước.
+The MIME type `application/vnd.example.trace-context+json` is an application-defined example, not a well-known RSocket MIME type. Client and server must agree on the MIME type, JSON schema, and size limits.
 
-Không đổi MIME type mặc định của metadata sang MIME type tùy chỉnh này nếu vẫn cần routing metadata. Hãy giữ Composite Metadata để route và trace context được mã hóa thành hai entry độc lập.
+Do not change the default metadata MIME type to this custom MIME type if you still need routing metadata. Keep Composite Metadata so route and trace context are encoded as two independent entries.
 
-## 7. Trích xuất trace context hiện tại và gửi từ requester
+## 7. Extracting Current Trace Context and Sending from the Requester
 
-Micrometer `Propagator` có thể inject context vào một carrier bất kỳ. Map là carrier đơn giản để chuyển các field W3C thành JSON metadata:
+Micrometer `Propagator` can inject context into any carrier. A Map is a simple carrier for serializing W3C fields into JSON metadata:
 
 ~~~java
 @Component
@@ -210,9 +210,9 @@ public class RSocketTraceMetadataFactory {
 }
 ~~~
 
-Factory tạo một client span mới cho từng interaction, dùng span hiện tại làm parent nếu context đã được khôi phục trong Reactor. Vì span được tạo bên trong `Mono.defer`, parent được đọc tại thời điểm subscription; cấu hình Context Propagation ở phần 10 giúp khôi phục context trong các Reactor callback. Nếu ứng dụng tắt context propagation hoặc thiếu accessor tương ứng, hãy kiểm tra parent span trong test để tránh vô tình tạo trace root mới. Propagator quyết định field nào cần inject theo propagation format đã cấu hình. Với W3C, các field có thể gồm `traceparent`, `tracestate` và baggage được bật/cho phép.
+The factory creates a new client span for each interaction, using the current span as parent if context has been restored in Reactor. Because the span is created inside `Mono.defer`, the parent is read at subscription time; the Context Propagation configuration in section 10 restores context inside Reactor callbacks. If your application disables context propagation or lacks the required accessors, test parent spans carefully to avoid inadvertently starting new root traces. The propagator decides which fields to inject based on the configured propagation format. With W3C, fields may include `traceparent`, `tracestate`, and enabled/permitted baggage.
 
-Gửi metadata trên từng request:
+Attach metadata on each request:
 
 ~~~java
 Mono<OrderView> getOrder(
@@ -237,13 +237,13 @@ Mono<OrderView> getOrder(
 }
 ~~~
 
-Ví dụ giả định `RSocketStrategies` của requester đã có JSON encoder. Client span được tạo theo subscription, được inject vào metadata và kết thúc khi interaction complete, error hoặc cancel. Nếu không có span cha hiện tại, tracer tạo một trace mới.
+This example assumes the requester's `RSocketStrategies` includes a JSON encoder. The client span is created per subscription, injected into metadata, and ended when the interaction completes, errors, or cancels. If no current parent span exists, the tracer starts a new trace.
 
-Không lưu trace metadata hoặc span của request trước trong một field của singleton requester hoặc connection dùng chung, vì nhiều request đồng thời có thể thuộc các trace khác nhau. Với `Flux`, triển khai wrapper tương tự bằng `Flux.defer(...)`, `doOnError(...)` và `doFinally(...)`.
+Never store a prior request's trace metadata or span in a field on a singleton requester or shared connection, because concurrent requests may belong to different traces. For `Flux`, implement an equivalent wrapper using `Flux.defer(...)`, `doOnError(...)`, and `doFinally(...)`.
 
-## 8. Đăng ký decoder metadata ở responder
+## 8. Registering the Metadata Decoder on the Responder
 
-Spring `MetadataExtractor` chuyển metadata serialized thành các cặp tên/giá trị có thể truy cập như header trong `@MessageMapping`. Cần đăng ký MIME type tùy chỉnh và kiểu Java tương ứng.
+Spring `MetadataExtractor` converts serialized metadata into name/value pairs accessible via `@Header` in `@MessageMapping`. Register the custom MIME type and its target Java type.
 
 ~~~java
 @Configuration
@@ -268,9 +268,9 @@ public class RSocketMetadataConfiguration {
 }
 ~~~
 
-Trong Spring Boot, có thể tùy chỉnh strategies đã auto-configure bằng cơ chế customizer phù hợp với phiên bản Boot đang dùng. Ví dụ trên minh họa đầy đủ encoder, decoder và metadata extractor trong một builder; nếu thay thế bean mặc định, hãy giữ lại các codec nghiệp vụ mà ứng dụng cần.
+In Spring Boot, you can customize auto-configured strategies using the customizer mechanism appropriate for your Boot version. The example above shows encoders, decoders, and the metadata extractor in one builder; if replacing the default bean, retain all business codecs the application needs.
 
-Sau khi đăng ký, handler có thể nhận metadata:
+Once registered, handlers can receive the metadata:
 
 ~~~java
 @Controller
@@ -301,11 +301,11 @@ public class OrderRSocketController {
 }
 ~~~
 
-Ở đây `RemoteTraceSpanFactory` là adapter của ứng dụng chịu trách nhiệm extract parent context, tạo server span và quản lý lifecycle trong reactive pipeline. Phần sau giải thích những điểm cần chú ý khi triển khai adapter này; không nên để controller tự parse chuỗi `traceparent`.
+Here `RemoteTraceSpanFactory` is an application adapter responsible for extracting the parent context, creating the server span, and managing its lifecycle in the reactive pipeline. The next section covers key details for implementing this adapter; controllers should not parse `traceparent` strings directly.
 
-## 9. Tạo server span từ metadata nhận được
+## 9. Creating a Server Span from Received Metadata
 
-Micrometer `Propagator.extract(...)` đọc carrier và trả về `Span.Builder` đã mang parent context nếu dữ liệu hợp lệ. Có thể tạo span mới từ builder:
+Micrometer `Propagator.extract(...)` reads the carrier and returns a `Span.Builder` populated with the parent context if the data is valid. Create a new span from that builder:
 
 ~~~java
 Span createServerSpan(
@@ -331,17 +331,17 @@ Span createServerSpan(
 }
 ~~~
 
-Đây là phần tạo span từ remote parent. Với request có metadata hợp lệ, trace ID tiếp tục được giữ nguyên và server span có span ID mới. Nếu metadata thiếu hoặc không hợp lệ, propagator/tracer có thể tạo một trace mới hoặc context rỗng theo implementation.
+This handles creating a span from a remote parent. When a request has valid metadata, the trace ID is preserved and the server span gets a new span ID. If metadata is missing or invalid, the propagator/tracer starts a new trace or empty context depending on the implementation.
 
-Một reactive adapter cần đảm bảo:
+A reactive adapter must ensure:
 
-1. Span được tạo khi subscription bắt đầu, tránh tạo span mỗi lần publisher được khai báo nhưng không được subscribe.
-2. Span kết thúc khi publisher complete, error hoặc cancel.
-3. Exception được gắn vào span trước khi kết thúc.
-4. Current span/MDC được khôi phục đúng trong các callback reactive cần log.
-5. Hai subscription đồng thời không dùng chung span hoặc baggage mutable.
+1. The span is created when subscription begins, avoiding creating spans when a publisher is declared without ever being subscribed to.
+2. The span ends when the publisher completes, errors, or cancels.
+3. Exceptions are recorded on the span before ending it.
+4. Current span/MDC is properly restored inside reactive callbacks that emit logs.
+5. Concurrent subscriptions do not share spans or mutable baggage.
 
-Ví dụ phần lifecycle cơ bản:
+Basic lifecycle example:
 
 ~~~java
 Mono<OrderView> withRemoteParent(
@@ -359,13 +359,13 @@ Mono<OrderView> withRemoteParent(
 }
 ~~~
 
-Đoạn này minh họa việc tạo span theo subscription, ghi nhận lỗi và luôn kết thúc span. Để các log bên trong pipeline nhìn thấy span hiện tại, adapter còn cần tích hợp với Observation/Reactor Context của ứng dụng. Không giữ `Tracer.SpanInScope` mở quanh lúc tạo publisher rồi đóng ngay sau khi trả `Mono`; các operator có thể chạy sau đó trên thread khác.
+This snippet illustrates creating a span per subscription, recording errors, and always ending the span. For logs inside the pipeline to see the current span, the adapter must also integrate with the application's Observation/Reactor Context. Do not open a `Tracer.SpanInScope` while building the publisher and close it immediately after returning the `Mono`; operators may execute later on different threads.
 
-## 10. Giữ trace context qua Reactor và thread switch
+## 10. Preserving Trace Context Across Reactor and Thread Switches
 
-Micrometer Tracing thường dùng `ThreadLocal` để cung cấp current span cho code imperative và logging MDC. Reactor có thể chuyển execution giữa nhiều thread, vì vậy `ThreadLocal` không tự động theo publisher qua mọi operator.
+Micrometer Tracing typically uses `ThreadLocal` to supply the current span to imperative code and logging MDC. Reactor can switch execution across threads, so `ThreadLocal` does not automatically follow a publisher through every operator.
 
-Spring Boot tích hợp Micrometer Context Propagation. Thuộc tính:
+Spring Boot integrates Micrometer Context Propagation. The property:
 
 ~~~yaml
 spring:
@@ -373,17 +373,17 @@ spring:
     context-propagation: auto
 ~~~
 
-cho phép tự động khôi phục các giá trị context có accessor tương ứng khi Reactor operators chạy. Với các executor tùy chỉnh hoặc `@Async`, cần cấu hình `ContextPropagatingTaskDecorator` hoặc cơ chế tương ứng để context không bị mất khi chuyển thread.
+automatically restores context values with registered accessors when Reactor operators run. For custom executors or `@Async`, configure `ContextPropagatingTaskDecorator` or an equivalent mechanism so context is not lost on thread hops.
 
-Một số nguyên tắc khi viết adapter:
+Guidelines when writing adapters:
 
-- Dùng Reactor Context làm nguồn context trong reactive pipeline.
-- Dùng Micrometer Context Propagation hoặc tracing instrumentation tương thích để khôi phục current span khi callback chạy.
-- Scope ThreadLocal chỉ nên mở trong một đoạn callback đồng bộ và phải đóng ngay sau callback.
-- Không chia sẻ `SpanInScope` qua nhiều thread hoặc giữ nó mở suốt vòng đời một Flux.
-- Tạo child span theo từng interaction; không gán cùng một span object cho nhiều request đồng thời.
+- Use Reactor Context as the source of truth for context inside reactive pipelines.
+- Use Micrometer Context Propagation or compatible tracing instrumentation to restore current span during callbacks.
+- Open `ThreadLocal` scopes only within a synchronous callback block and close them immediately afterward.
+- Never share `SpanInScope` across threads or keep it open across the entire lifetime of a Flux.
+- Create child spans per interaction; never bind the same span object to concurrent requests.
 
-Ví dụ, nếu chỉ cần log trong một callback đồng bộ do ứng dụng kiểm soát, có thể mở scope tại chính callback:
+For example, if you only need to log inside a synchronous callback controlled by the application, open the scope right in that callback:
 
 ~~~java
 doOnNext(order -> {
@@ -393,13 +393,13 @@ doOnNext(order -> {
 })
 ~~~
 
-Scope chỉ áp dụng cho đoạn log đồng bộ đó. Nó không tự động đưa span vào mọi operator upstream hoặc downstream. Hãy kiểm thử log correlation sau `publishOn`, `subscribeOn` và các ranh giới executor.
+The scope applies only to that synchronous logging block. It does not automatically populate the span for upstream or downstream operators. Test log correlation after `publishOn`, `subscribeOn`, and executor boundaries.
 
-## 11. Truyền correlation ID riêng qua metadata
+## 11. Propagating a Custom Correlation ID via Metadata
 
-Một ứng dụng có thể cần correlation ID theo hợp đồng riêng, ví dụ mã ticket từ HTTP caller hoặc ID của một luồng xử lý nghiệp vụ. Không bắt buộc correlation ID phải là trace ID.
+An application may require a contract-specific correlation ID, such as a ticket ID from an HTTP caller or a business workflow ID. A correlation ID does not have to be the trace ID.
 
-Tạo metadata riêng:
+Create a separate metadata record:
 
 ~~~java
 public record CorrelationMetadata(String correlationId) {}
@@ -413,7 +413,7 @@ public final class CorrelationMetadataTypes {
 }
 ~~~
 
-Gửi cả trace context và correlation metadata:
+Send both trace context and correlation metadata:
 
 ~~~java
 RSocketRequester.RequestSpec request = requester
@@ -428,19 +428,19 @@ RSocketRequester.RequestSpec request = requester
 return request.retrieveMono(OrderView.class);
 ~~~
 
-Hai metadata entry có MIME type riêng và cùng tồn tại trong Composite Metadata. Ở responder, đăng ký cả hai kiểu với `MetadataExtractor` rồi đọc bằng `@Header` tương ứng.
+Both metadata entries have distinct MIME types and coexist in Composite Metadata. On the responder, register both types with `MetadataExtractor` and read them via their respective `@Header` annotations.
 
-Nếu correlation ID được sinh ở gateway, hãy kiểm tra format và giới hạn độ dài. Không dùng giá trị caller gửi trực tiếp làm metric tag vì số lượng giá trị có thể không giới hạn. Nếu correlation ID không tồn tại, gateway có thể tạo UUID hoặc dùng ID nghiệp vụ đã được xác thực theo quy tắc của hệ thống.
+If the correlation ID is generated or accepted at a gateway, validate its format and cap its length. Never use caller-supplied values directly as metric tags because the value set may be unbounded. If no correlation ID is present, the gateway can generate a UUID or use a validated business ID per system rules.
 
-## 12. Baggage: truyền ngữ cảnh nghiệp vụ có kiểm soát
+## 12. Baggage: Controlled Propagation of Business Context
 
-Baggage là các field đi cùng trace để dịch vụ phía sau có thêm ngữ cảnh. Ví dụ:
+Baggage consists of fields carried alongside a trace to give downstream services extra context. Examples:
 
-- Tenant tier: `standard` hoặc `premium`.
+- Tenant tier: `standard` or `premium`.
 - Region: `ap-southeast`.
-- Business channel: `mobile` hoặc `partner`.
+- Business channel: `mobile` or `partner`.
 
-Baggage có thể được tạo bằng Micrometer `Tracer` và propagate nếu W3C propagation cùng các field remote được cấu hình. Ví dụ:
+Baggage can be created via Micrometer `Tracer` and propagated if W3C propagation and remote fields are configured. Example:
 
 ~~~java
 try (BaggageInScope baggage =
@@ -449,9 +449,9 @@ try (BaggageInScope baggage =
 }
 ~~~
 
-Trong reactive code, không giả định scope imperative ở ví dụ trên tồn tại qua mọi thread switch. Hãy dùng Reactor Context/Context Propagation để khôi phục context tại thời điểm xử lý.
+In reactive code, do not assume the imperative scope above survives thread switches. Use Reactor Context / Context Propagation to restore context at execution time.
 
-Cấu hình allowlist baggage:
+Configure a baggage allowlist:
 
 ~~~yaml
 management:
@@ -465,13 +465,13 @@ management:
           - tenant-tier
 ~~~
 
-Chỉ truyền field thật sự cần ở dịch vụ downstream. Không đưa mật khẩu, access token, email, số điện thoại, địa chỉ hoặc dữ liệu cá nhân vào baggage. Baggage có thể đi qua nhiều dịch vụ và xuất hiện trong log hoặc trace backend.
+Propagate only fields genuinely needed by downstream services. Never put passwords, access tokens, emails, phone numbers, addresses, or personal data into baggage. Baggage can traverse multiple services and appear in logs or trace backends.
 
-Không dùng `tracestate` để lưu các thuộc tính nghiệp vụ tùy ý. Theo W3C, `tracestate` dành cho thông tin mở rộng của tracing vendor; baggage phù hợp hơn cho các thuộc tính ứng dụng được cho phép propagate.
+Do not use `tracestate` to store arbitrary business attributes. Under W3C, `tracestate` is meant for tracing-vendor extension data; baggage is more suitable for application attributes permitted to propagate.
 
-## 13. Correlation ID trong log
+## 13. Correlation IDs in Logs
 
-Spring Boot kết hợp Micrometer Tracing có thể thêm `traceId` và `spanId` vào MDC. Log có thể chứa cả hai để truy vấn:
+Spring Boot with Micrometer Tracing can populate `traceId` and `spanId` in MDC. Logs can include both for querying:
 
 ~~~text
 2026-11-22T10:15:31.120Z INFO
@@ -479,114 +479,114 @@ Spring Boot kết hợp Micrometer Tracing có thể thêm `traceId` và `spanId
 OrderService - Loading order 42
 ~~~
 
-Nếu ứng dụng dùng correlation ID riêng, thêm field đó vào log pattern hoặc MDC bằng một accessor có vòng đời rõ ràng. Luôn xóa/khôi phục giá trị khi scope kết thúc để request sau trên cùng thread không nhận nhầm context.
+If your application uses a separate correlation ID, add that field to the log pattern or MDC using an accessor with a clear lifecycle. Always clear/restore values when the scope ends so subsequent requests reusing the thread do not inherit stale context.
 
-Một log event hữu ích thường có:
+A useful log event typically includes:
 
-| Field | Dùng để |
+| Field | Purpose |
 | --- | --- |
-| service.name | Xác định dịch vụ phát log. |
-| traceId | Tìm toàn bộ trace. |
-| spanId | Tìm một thao tác cụ thể. |
-| correlationId | Tìm theo hợp đồng ứng dụng hoặc ticket. |
-| route | Biết interaction RSocket nào được gọi. |
-| interactionModel | Phân biệt request-response, stream, channel hoặc FNF. |
-| outcome | Thành công, lỗi, timeout hoặc cancellation. |
+| service.name | Identifies the service emitting the log. |
+| traceId | Locates the entire trace. |
+| spanId | Locates a specific operation. |
+| correlationId | Searches by application contract or ticket. |
+| route | Identifies which RSocket interaction was called. |
+| interactionModel | Distinguishes request-response, stream, channel, or FNF. |
+| outcome | Success, error, timeout, or cancellation. |
 
-Không ghi nguyên payload hoặc toàn bộ metadata nếu có thể chứa thông tin nhạy cảm.
+Do not log raw payloads or full metadata if they may contain sensitive information.
 
-## 14. Sampling và cardinality
+## 14. Sampling and Cardinality
 
-Tracing tạo dữ liệu nhiều hơn metrics. Sampling giúp kiểm soát chi phí lưu trữ và export:
+Tracing produces significantly more data than metrics. Sampling controls storage and export costs:
 
-- Dùng sampling probability cao trong môi trường local/test để dễ kiểm tra propagation.
-- Dùng sampling phù hợp lưu lượng production và chính sách quan sát của tổ chức.
-- Tôn trọng trace flags nhưng không để caller bên ngoài tùy ý buộc hệ thống phải ghi mọi trace.
-- Với lỗi nghiêm trọng, có thể dùng tail-based sampling ở collector nếu kiến trúc hỗ trợ.
+- Use high sampling probability in local/test environments to inspect propagation easily.
+- Choose sampling rates appropriate for production traffic and organizational observability policies.
+- Respect trace flags, while preventing external callers from arbitrarily forcing the system to record every trace.
+- For critical errors, consider tail-based sampling at the collector if your architecture supports it.
 
-Không thêm trace ID, span ID, correlation ID hoặc user ID làm label metric. Các giá trị này có cardinality cao, khiến time-series tăng nhanh. Hãy để chúng ở log và trace; metric nên dùng tag có tập giá trị nhỏ như route template, interaction model, status hoặc service name.
+Never add trace ID, span ID, correlation ID, or user ID as metric labels. These high-cardinality values rapidly multiply time series. Keep them in logs and traces; metrics should use bounded-value tags such as route template, interaction model, status, or service name.
 
-## 15. Bảo mật và giới hạn metadata
+## 15. Security and Metadata Limits
 
-Trace context giúp liên kết yêu cầu nhưng cũng có thể bị lạm dụng hoặc làm lộ thông tin:
+Trace context links requests together, yet it can also be abused or leak information:
 
-- Xác thực cú pháp traceparent, giới hạn độ dài metadata và từ chối payload quá lớn.
-- Không tin trace ID hoặc correlation ID như danh tính người dùng.
-- Không dùng baggage để truyền credential hoặc dữ liệu cá nhân.
-- Chỉ cho phép các baggage field trong allowlist.
-- Không phản chiếu toàn bộ metadata nhận được vào log hoặc HTTP response.
-- Áp dụng sampling policy tại service tin cậy, đặc biệt ở ranh giới public ingress.
-- Dùng TLS cho RSocket TCP và WSS cho WebSocket khi dữ liệu đi qua mạng không tin cậy.
-- Xem xét xóa hoặc restart trace context tại trust boundary nếu cần tránh liên kết trace từ bên ngoài vào hệ thống nội bộ.
+- Validate traceparent syntax, cap metadata length, and reject oversized payloads.
+- Never trust a trace ID or correlation ID as user identity.
+- Never use baggage to transmit credentials or personal data.
+- Permit only allowlisted baggage fields.
+- Do not echo all received metadata back into logs or HTTP responses.
+- Enforce sampling policies at trusted services, especially at public ingress boundaries.
+- Use TLS for RSocket TCP and WSS for WebSocket when traffic crosses untrusted networks.
+- Consider stripping or restarting trace context at trust boundaries if external traces must not link into internal systems.
 
-Trace context không phải bí mật và không nên chứa dữ liệu nhạy cảm. `tracestate` cũng có thể mang thông tin vendor; hãy giới hạn những gì được phép propagate ra ngoài.
+Trace context is not a secret and should not contain sensitive data. `tracestate` can also carry vendor details; restrict what is permitted to propagate externally.
 
-## 16. Kiểm thử trace propagation qua RSocket
+## 16. Testing Trace Propagation over RSocket
 
-Kiểm thử cần xác nhận trace ID được giữ nguyên, span ID được tạo mới và metadata của hai request đồng thời không bị trộn:
+Tests should confirm that trace ID is preserved, a new span ID is generated, and metadata from concurrent requests is never mixed:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | Execution | Expected Result |
 | --- | --- | --- |
-| Có parent span | Tạo span ở requester rồi gọi route RSocket | Metadata chứa traceparent hợp lệ. |
-| Server nhận metadata | Gửi request có TraceContextMetadata | Extractor tạo header `traceContext` đúng kiểu. |
-| Parent-child relation | Responder tạo server span từ metadata | Trace ID giữ nguyên; span ID mới và parent là span phía gọi. |
-| Không có current span | Gọi RSocket từ tác vụ không có tracing context | Request không mang metadata rỗng; responder tạo trace mới hoặc xử lý theo policy. |
-| Metadata không hợp lệ | Gửi traceparent sai độ dài hoặc ID toàn số 0 | Propagator bỏ qua context không hợp lệ; không làm request nghiệp vụ crash ngoài policy. |
-| Hai request đồng thời | Gửi hai interaction thuộc hai trace khác nhau trên cùng connection | Metadata và span không bị trộn giữa hai request. |
-| Thread switch | Dùng `publishOn` hoặc executor | Log/span context được khôi phục đúng nếu context propagation đã cấu hình. |
-| Baggage allowlist | Gửi field được phép và field không được phép | Chỉ field đã cấu hình được propagate. |
-| Sampling | Chạy với probability thấp/cao | Trace được export theo chính sách sampler, không làm thay đổi route hoặc payload nghiệp vụ. |
-| Correlation ID riêng | Gửi hai correlation ID khác nhau | Log của mỗi interaction giữ đúng correlation ID. |
+| Parent span present | Create span on requester and call RSocket route | Metadata contains valid traceparent. |
+| Server receives metadata | Send request with TraceContextMetadata | Extractor binds typed `traceContext` header. |
+| Parent-child relationship | Responder creates server span from metadata | Trace ID preserved; new span ID created with caller span as parent. |
+| No current span | Call RSocket from task with no tracing context | Request does not send empty metadata; responder starts a new trace or follows policy. |
+| Invalid metadata | Send malformed-length traceparent or all-zero ID | Propagator ignores invalid context; business request does not crash outside policy. |
+| Two concurrent requests | Send two interactions from different traces on one connection | Metadata and spans do not bleed between requests. |
+| Thread switch | Use `publishOn` or an executor | Log/span context is restored when context propagation is configured. |
+| Baggage allowlist | Send allowed and disallowed fields | Only configured fields propagate. |
+| Sampling | Run with low/high probability | Traces export per sampler policy without altering routes or business payloads. |
+| Separate correlation ID | Send two distinct correlation IDs | Logs for each interaction retain the right correlation ID. |
 
-Có thể dùng Micrometer test tracer hoặc exporter in-memory để kiểm tra span và quan hệ parent. Với integration test RSocket, dùng client/server thật để xác nhận metadata qua encoder, Composite Metadata, MetadataExtractor và handler.
+You can use Micrometer's test tracer or an in-memory exporter to assert spans and parent relationships. For RSocket integration tests, use real client/server endpoints to verify metadata across encoders, Composite Metadata, MetadataExtractor, and handlers.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Trace dừng ở requester | Không gửi trace metadata hoặc instrumentation không hỗ trợ RSocket. | Kiểm tra request metadata và cấu hình Propagator. |
-| Server tạo trace mới thay vì child span | Extractor không nhận được traceparent hoặc metadata MIME type sai. | Kiểm tra Composite Metadata, decoder và tên header. |
-| Route không được gọi sau khi thêm trace metadata | Builder đã đổi metadata MIME type khỏi Composite Metadata. | Giữ MIME type Composite Metadata mặc định. |
-| Log không có traceId sau publishOn | ThreadLocal không được khôi phục trong reactive callback. | Cấu hình Context Propagation và kiểm thử accessor. |
-| Trace của request A xuất hiện ở request B | Lưu metadata/span trong field dùng chung hoặc mutable singleton. | Tạo carrier/span theo từng subscription/request. |
-| Baggage không tới dịch vụ đích | Field chưa nằm trong remote-fields hoặc propagation format không tương thích. | Cấu hình allowlist và kiểm tra Propagator.fields(). |
-| Trace ID xuất hiện trong metric label | Dùng high-cardinality identifier làm tag. | Chuyển sang log/trace và giữ metric tag có cardinality thấp. |
-| Tracing extension không tương thích W3C | Gửi traceparent trong MIME type Zipkin B3. | Dùng đúng B3 codec hoặc MIME type tùy chỉnh cho W3C. |
+| Trace stops at requester | Trace metadata not sent or instrumentation lacks RSocket support. | Check request metadata and Propagator setup. |
+| Server starts a new trace instead of child span | Extractor did not receive traceparent or metadata MIME type mismatched. | Verify Composite Metadata, decoder, and header name. |
+| Route is not invoked after adding trace metadata | Builder changed metadata MIME type away from Composite Metadata. | Keep default Composite Metadata MIME type. |
+| Logs missing traceId after publishOn | ThreadLocal was not restored inside reactive callbacks. | Configure Context Propagation and test accessors. |
+| Trace from request A appears on request B | Metadata/span stored in a shared field or mutable singleton. | Create carriers/spans per subscription/request. |
+| Baggage fails to reach target service | Field missing from remote-fields or incompatible propagation format. | Configure allowlist and verify Propagator.fields(). |
+| Trace ID shows up in metric labels | High-cardinality identifier used as a tag. | Move to logs/traces and keep metric tags low-cardinality. |
+| Tracing extension incompatible with W3C | traceparent sent under Zipkin B3 MIME type. | Use the proper B3 codec or a custom MIME type for W3C. |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Chọn một propagation format thống nhất, ví dụ W3C hoặc B3.
-- [ ] Phân biệt correlation ID, trace ID, span ID và baggage.
-- [ ] Giữ Composite Metadata để route và tracing entry cùng tồn tại.
-- [ ] Truyền trace context theo từng interaction, không dùng SETUP làm parent cho mọi request.
-- [ ] Nếu dùng W3C qua Spring RSocket, đăng ký MIME type và decoder tùy chỉnh.
-- [ ] Dùng Micrometer Propagator để inject/extract thay vì tự parse traceparent.
-- [ ] Tạo span mới ở responder và giữ parent context đúng.
-- [ ] Kết thúc span khi complete, error hoặc cancel.
-- [ ] Cấu hình Reactor Context Propagation cho callback chạy qua nhiều thread.
-- [ ] Chỉ propagate baggage đã allowlist và không chứa dữ liệu nhạy cảm.
-- [ ] Không dùng trace ID hoặc correlation ID làm metric label.
-- [ ] Kiểm thử request đồng thời, thread switch, invalid metadata và sampling.
+- [ ] Select a consistent propagation format, e.g., W3C or B3.
+- [ ] Distinguish correlation ID, trace ID, span ID, and baggage.
+- [ ] Preserve Composite Metadata so routing and tracing entries coexist.
+- [ ] Propagate trace context per interaction; do not use SETUP as parent for every request.
+- [ ] If using W3C over Spring RSocket, register a custom MIME type and decoder.
+- [ ] Use Micrometer Propagator to inject/extract rather than hand-parsing traceparent.
+- [ ] Create a new span on the responder and preserve the parent context properly.
+- [ ] End spans on complete, error, or cancel.
+- [ ] Configure Reactor Context Propagation for callbacks executing across threads.
+- [ ] Propagate only allowlisted baggage free of sensitive data.
+- [ ] Never use trace ID or correlation ID as metric labels.
+- [ ] Test concurrent requests, thread switches, invalid metadata, and sampling.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Correlation ID phục vụ tìm log theo hợp đồng ứng dụng; trace ID và span ID phục vụ distributed tracing.
-- W3C Trace Context dùng `traceparent` và `tracestate`; baggage mang các thuộc tính ứng dụng được phép propagate.
-- RSocket Composite Metadata cho phép route, authentication, tracing và metadata ứng dụng cùng tồn tại.
-- RSocket có tracing metadata extension tương thích Zipkin B3; định dạng này khác W3C Trace Context.
-- Với W3C qua Spring RSocket, cần metadata MIME type và decoder được cấu hình rõ ràng nếu không có instrumentation chuyên biệt.
-- Truyền trace context ở metadata của từng interaction; connection dùng chung có thể phục vụ nhiều trace song song.
-- Dùng Micrometer `Propagator` để inject/extract carrier và tạo server span từ parent context.
-- Reactor Context Propagation giúp khôi phục context qua thread switch; không giữ ThreadLocal scope qua toàn bộ publisher.
-- Baggage cần allowlist, giới hạn kích thước và không chứa credential hoặc dữ liệu cá nhân.
-- Để trace ID và span ID trong log/trace, không đưa chúng vào metric label có cardinality cao.
+- Correlation IDs support searching logs by application contract; trace IDs and span IDs power distributed tracing.
+- W3C Trace Context uses `traceparent` and `tracestate`; baggage carries permitted application attributes.
+- RSocket Composite Metadata allows routing, authentication, tracing, and application metadata to coexist.
+- RSocket defines a Zipkin B3-compatible tracing metadata extension, which differs from W3C Trace Context.
+- For W3C over Spring RSocket, configure an explicit metadata MIME type and decoder unless specialized instrumentation is present.
+- Propagate trace context in per-interaction metadata; a shared connection can serve many concurrent traces.
+- Use Micrometer `Propagator` to inject/extract carriers and create server spans from remote parent context.
+- Reactor Context Propagation restores context across thread hops; never hold a ThreadLocal scope across an entire publisher.
+- Baggage requires an allowlist, size limits, and no credentials or personal data.
+- Keep trace ID and span ID in logs/traces rather than high-cardinality metric labels.
 
-## Tài liệu tham khảo
+## References
 
 - [W3C — Trace Context Recommendation](https://www.w3.org/TR/trace-context/)
 - [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
-- [Spring Boot — Observability và Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Spring Framework — RSocket và Composite Metadata](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Boot — Observability and Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
+- [Spring Framework — RSocket and Composite Metadata](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Micrometer Tracing — Propagator API](https://docs.micrometer.io/tracing/reference/api.html)
 - [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html)
 - [RSocket Java — TracingMetadataCodec API](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/metadata/TracingMetadataCodec.html)

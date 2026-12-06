@@ -1,156 +1,156 @@
-# Bảo vệ đường truyền và xác minh máy chủ cơ sở dữ liệu
+# Protecting Transport and Verifying the Database Server
 
-## 1. Kết nối JDBC có an toàn chỉ vì dùng mật khẩu?
+## 1. Is a JDBC Connection Safe Just Because It Uses a Password?
 
-Ứng dụng Java dùng **JDBC** để kết nối cơ sở dữ liệu quan hệ thông qua driver, `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Khi thực hiện CRUD, transaction hoặc batching, ứng dụng có thể trao đổi dữ liệu nhạy cảm qua kết nối mạng: tên người dùng, mật khẩu xác thực DB, câu SQL tham số hóa, dữ liệu khách hàng và kết quả truy vấn.
+Java applications use **JDBC** to connect to relational databases through a driver, `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. During CRUD, transactions, or batching, applications may exchange sensitive data over network connections: usernames, DB authentication passwords, parameterized SQL statements, customer data, and query results.
 
-Nếu kết nối không được bảo vệ, người có khả năng quan sát hoặc can thiệp vào đường truyền có thể đọc hoặc sửa lưu lượng. Ngay cả khi bật mã hóa, một cấu hình **chấp nhận mọi chứng chỉ** có thể cho phép ứng dụng thiết lập kết nối TLS tới **máy chủ giả mạo** thay vì máy chủ DB cần truy cập.
+If the connection is unprotected, anyone able to observe or intercept the path can read or alter traffic. Even with encryption enabled, a configuration that **accepts any certificate** can allow the application to establish a TLS connection to an **imposter server** instead of the intended DB server.
 
-Vì thế, bài toán gồm ba yêu cầu khác nhau:
+Therefore, the problem consists of three distinct requirements:
 
-1. **Bảo mật đường truyền:** dùng TLS để bảo vệ tính bí mật và tính toàn vẹn của dữ liệu được trao đổi trên kết nối.
-2. **Xác thực máy chủ:** kiểm tra chứng chỉ máy chủ được cấp bởi nguồn tin cậy và khớp với hostname mà ứng dụng định kết nối.
-3. **Phân quyền và xác thực ứng dụng:** dùng tài khoản DB/secret được bảo vệ, quyền tối thiểu, kiểm tra quyền theo nghiệp vụ. TLS không thay thế các kiểm soát này.
+1. **Transport security:** use TLS to protect the confidentiality and integrity of data exchanged over the connection.
+2. **Server authentication:** verify that the server certificate is issued by a trusted authority and matches the hostname the application intends to connect to.
+3. **Authorization and application authentication:** use protected DB accounts/secrets, least privilege, and business-level permission checks. TLS does not replace these controls.
 
-> **Nguyên tắc cốt lõi:** “Kết nối được mã hóa” chưa đủ; ứng dụng phải xác minh nó đang mã hóa tới **đúng máy chủ**.
+> **Core principle:** "Encrypted connection" is not enough; the application must verify it is encrypting to the **right server**.
 
-Sau bài học, bạn sẽ biết đọc yêu cầu TLS trong cấu hình JDBC, phân biệt kiểm tra CA và hostname, cấu hình các chế độ xác thực máy chủ thông dụng, sử dụng kết nối qua `DataSource` an toàn, xử lý proxy/replica và vòng đời chứng chỉ, kiểm thử trường hợp phải từ chối kết nối, cũng như phân tích những giới hạn của TLS đối với SQL và transaction.
+After this lesson, you will know how to read TLS requirements in JDBC configuration, distinguish CA checking from hostname checking, configure common server verification modes, use connections safely via `DataSource`, handle proxies/replicas and certificate lifecycles, test failure cases that must reject connections, and analyze the limits of TLS with respect to SQL and transactions.
 
-## 2. Mô hình đe dọa: những gì có thể xảy ra trên mạng
+## 2. Threat Model: What Can Happen on the Network
 
-Xét hệ thống:
+Consider the system:
 
 ```text
-Ứng dụng Java --[mạng nội bộ hoặc cloud]--> Database
-     |                                         |
- DataSource                                 SQL Server
- PreparedStatement                          dữ liệu và quyền
- ResultSet
+Java application --[internal or cloud network]--> Database
+      |                                              |
+  DataSource                                     SQL Server
+  PreparedStatement                           data & privileges
+  ResultSet
 ```
 
-Đường truyền có thể đi qua nhiều lớp: mạng của container/Kubernetes, mạng VPC, proxy cân bằng tải, VPN, service mesh hoặc đường kết nối giữa các vùng hạ tầng. “Mạng nội bộ” không tự đồng nghĩa “mọi nút đều đáng tin”.
+The path may traverse many layers: container/Kubernetes networks, VPC networks, load-balancing proxies, VPNs, service meshes, or links across infrastructure zones. "Internal network" does not automatically mean "every node is trustworthy."
 
-| Mối đe dọa | Khi không bảo vệ đúng | TLS kèm xác minh máy chủ giúp gì? |
+| Threat | Without proper protection | How does TLS with server verification help? |
 |---|---|---|
-| Nghe lén dữ liệu trên đường truyền | Người quan sát có thể thấy nội dung giao tiếp nếu giao thức không mã hóa | Mã hóa dữ liệu trên chặng TLS |
-| Sửa nội dung gói tin | Có thể can thiệp vào giao tiếp không được bảo vệ | TLS kiểm tra tính toàn vẹn của bản ghi truyền |
-| DNS hoặc định tuyến trỏ đến endpoint giả | Ứng dụng có thể kết nối nhầm nơi | Xác minh chứng chỉ cho hostname dự kiến |
-| Máy chủ giả trình diện chứng chỉ tự ký | Ứng dụng cấu hình trust-all có thể chấp nhận | Kiểm tra chuỗi tin cậy, từ chối chứng chỉ không đáng tin |
-| Máy chủ có chứng chỉ hợp lệ nhưng cho tên khác | Có nguy cơ kết nối tới endpoint không mong muốn | Kiểm tra Subject Alternative Name (SAN) khớp hostname |
-| Lộ mật khẩu từ log, secret store hoặc mã nguồn | Đối tượng tấn công có thể lấy credential ngoài đường truyền | **TLS không giải quyết**; phải bảo vệ bí mật riêng |
-| Tài khoản DB có quyền quá rộng | Tác động lên bảng không liên quan | **TLS không giải quyết**; phải cấp quyền tối thiểu |
-| SQL injection qua câu SQL nối chuỗi | Thao tác SQL trái phép được gửi qua kết nối hợp lệ | **TLS không giải quyết**; dùng `PreparedStatement` và kiểm soát đầu vào |
+| Eavesdropping on transit data | Observers can see communication contents if protocol is unencrypted | Encrypts data over the TLS hop |
+| Packet content tampering | Unprotected communication can be altered | TLS checks integrity of transmitted records |
+| DNS or routing pointing to fake endpoint | Application may connect to wrong destination | Verifies certificate for expected hostname |
+| Rogue server presents self-signed certificate | Trust-all configured app may accept it | Checks trust chain, rejects untrusted certificates |
+| Server has valid cert for a different name | Risk of connecting to unintended endpoint | Checks Subject Alternative Name (SAN) matches hostname |
+| Password leaked from logs, secret store, or source | Attacker can obtain credentials out-of-band | **Not solved by TLS**; secrets must be protected separately |
+| DB account has overly broad privileges | Impact on unrelated tables | **Not solved by TLS**; apply least privilege |
+| SQL injection via concatenated SQL | Unauthorized SQL sent over a valid connection | **Not solved by TLS**; use `PreparedStatement` and input control |
 
-### Mô hình xác minh máy chủ
+### Server Verification Model
 
 ```mermaid
 flowchart TD
-    A["JDBC driver mở kết nối tới db.internal.example"] --> B["Thiết lập TLS"]
-    B --> C{"Chuỗi chứng chỉ có đáng tin?"}
-    C -->|Không| Reject["TỪ CHỐI kết nối"]
-    C -->|Có| D{"SAN của chứng chỉ khớp hostname dự kiến?"}
-    D -->|Không| Reject
-    D -->|Có| E["Kết nối TLS đã xác thực máy chủ"]
-    E --> F["Thực hiện xác thực tài khoản DB và kiểm tra quyền"]
-    F --> G["Gửi SQL tham số hóa qua kết nối đã xác thực"]
+    A["JDBC driver opens connection to db.internal.example"] --> B["Establish TLS"]
+    B --> C{"Is certificate chain trusted?"}
+    C -->|No| Reject["REJECT connection"]
+    C -->|Yes| D{"Does cert SAN match expected hostname?"}
+    D -->|No| Reject
+    D -->|Yes| E["Server-authenticated TLS connection"]
+    E --> F["Perform DB account auth and privilege checks"]
+    F --> G["Send parameterized SQL over authenticated connection"]
 ```
 
-Trình tự minh họa hai điều kiện cốt lõi của **server authentication**. Việc kiểm tra thuật toán ký, thời hạn chứng chỉ, ràng buộc CA và một số chính sách khác do TLS stack/driver/trust manager thực hiện. Không nên tự viết lại quy trình xác minh chứng chỉ bằng chuỗi so sánh tùy tiện.
+The sequence illustrates the two core conditions of **server authentication**. Checking signing algorithms, certificate validity periods, CA constraints, and related policies is handled by the TLS stack/driver/trust manager. Do not reimplement certificate verification using ad-hoc string comparisons.
 
-## 3. Phân biệt các cấp độ bảo vệ kết nối
+## 3. Distinguishing Connection Protection Levels
 
-Một cấu hình JDBC có thể thuộc một trong những cấp độ sau:
+A JDBC configuration may fall into one of these levels:
 
-| Cấp độ | Mã hóa? | Kiểm tra chứng chỉ CA? | Kiểm tra hostname? | Đánh giá |
+| Level | Encrypted? | CA cert check? | Hostname check? | Assessment |
 |---|---|---|---|---|
-| Không dùng TLS | Không | Không | Không | Không phù hợp cho lưu lượng nhạy cảm qua mạng không tin cậy |
-| TLS nhưng không xác minh chứng chỉ | Có thể có | Không | Không | Dễ bị máy chủ giả mạo khi kẻ tấn công có khả năng chặn/định tuyến kết nối |
-| TLS, kiểm tra chuỗi CA | Có | Có | Chưa chắc | Có thể vẫn chấp nhận chứng chỉ hợp lệ của hostname khác |
-| TLS, kiểm tra CA và danh tính hostname | Có | Có | Có | Mục tiêu thông thường cho kết nối JDBC từ ứng dụng đến DB |
-| Mutual TLS (mTLS) | Có | Có đối với máy chủ | Có đối với máy chủ | Bổ sung xác thực **client** bằng chứng chỉ, theo chính sách DB |
+| No TLS | No | No | No | Unsuitable for sensitive traffic over untrusted networks |
+| TLS without certificate verification | Possibly | No | No | Vulnerable to imposter server when attacker can intercept/reroute traffic |
+| TLS, CA chain check | Yes | Yes | Not necessarily | May still accept valid certificate belonging to another hostname |
+| TLS, CA and hostname identity check | Yes | Yes | Yes | Typical target for application-to-DB JDBC connections |
+| Mutual TLS (mTLS) | Yes | Yes for server | Yes for server | Adds **client** authentication via certificate, per DB policy |
 
-**Xác minh danh tính hostname** nghĩa là hostname mà ứng dụng thực sự định kết nối phải khớp danh tính được phép trong chứng chỉ server, thường nằm trong **Subject Alternative Name (SAN)**. Không tự suy rằng tên chung `CN` luôn đủ thay thế SAN; hành vi phụ thuộc TLS stack/driver và chính sách chứng chỉ hiện hành.
+**Hostname identity verification** means the hostname the application actually intends to connect to must match an allowed identity in the server certificate, typically located in **Subject Alternative Name (SAN)**. Do not assume Common Name (`CN`) always substitutes for SAN; behavior depends on the TLS stack/driver and current certificate policies.
 
-Nếu ứng dụng kết nối `db.prod.internal.example` nhưng chứng chỉ chỉ dành cho `db-staging.internal.example`, kết nối cần **thất bại**, ngay cả khi chứng chỉ được một CA đáng tin cậy ký.
+If the application connects to `db.prod.internal.example` while the certificate is only for `db-staging.internal.example`, the connection must **fail**, even if the certificate is signed by a trusted CA.
 
-### TLS không đồng nghĩa mTLS
+### TLS Does Not Mean mTLS
 
-TLS xác thực máy chủ giúp ứng dụng biết đang giao tiếp với DB nào. **mTLS** yêu cầu phía client cũng trình diện chứng chỉ được server xác minh. Đây là lớp xác thực bổ sung, không nhất thiết thay thế thông tin đăng nhập SQL hoặc cơ chế phân quyền trong DB.
+Server-authenticated TLS helps the application know which DB it is talking to. **mTLS** requires the client side to also present a certificate verified by the server. It is an additional authentication layer and does not necessarily replace SQL login credentials or DB authorization mechanisms.
 
-Việc chọn mTLS phụ thuộc chính sách bảo mật và khả năng của driver/server. Một kết nối chỉ có chứng chỉ máy chủ, username và password vẫn có thể được bảo vệ TLS phù hợp; không phải mọi ứng dụng bắt buộc phải có chứng chỉ client.
+Choosing mTLS depends on security policy and driver/server capabilities. A connection with only a server certificate, username, and password can still have proper TLS protection; not every application requires client certificates.
 
-## 4. TLS được thiết lập ở đâu trong luồng JDBC?
+## 4. Where Is TLS Established in the JDBC Flow?
 
-Luồng thông thường:
+Typical flow:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java application
     participant Driver as JDBC driver / TLS stack
     participant DB as Database endpoint
     App->>Driver: DataSource.getConnection()
-    Driver->>DB: Yêu cầu kết nối và thương lượng TLS
-    DB-->>Driver: Chứng chỉ máy chủ
-    Driver->>Driver: Xác minh chuỗi CA, hostname, TLS policy
-    alt Xác minh thất bại
-        Driver-->>App: SQLException / lỗi kết nối
-    else Xác minh thành công
-        Driver->>DB: Xác thực tài khoản DB qua kênh đã bảo vệ
-        DB-->>Driver: Phiên DB được chấp nhận
+    Driver->>DB: Request connection and negotiate TLS
+    DB-->>Driver: Server certificate
+    Driver->>Driver: Verify CA chain, hostname, TLS policy
+    alt Verification fails
+        Driver-->>App: SQLException / connection error
+    else Verification succeeds
+        Driver->>DB: Authenticate DB account over protected channel
+        DB-->>Driver: DB session accepted
         Driver-->>App: Connection
         App->>Driver: PreparedStatement.executeQuery()
-        Driver->>DB: SQL và tham số qua kết nối
+        Driver->>DB: SQL and parameters over connection
         DB-->>Driver: ResultSet / update count
     end
 ```
 
-TLS thường được thiết lập trên **kết nối vật lý**, không phải mỗi lần gọi `executeQuery()`. Khi dùng connection pool, một `Connection` logic được mượn có thể tái sử dụng kết nối vật lý đã mở. Vì vậy, chính sách TLS cần áp dụng tại **nơi khởi tạo kết nối vật lý**: driver, `DataSource`/pool, thông số kết nối và trust material.
+TLS is typically established on the **physical connection**, not on each `executeQuery()` call. With a connection pool, a borrowed logical `Connection` may reuse an already-open physical connection. Therefore, TLS policies must be enforced **where physical connections are created**: driver, `DataSource`/pool, connection properties, and trust material.
 
-Không thể “bật TLS cho riêng một PreparedStatement” sau khi connection đã mở không an toàn. `PreparedStatement` bảo vệ việc gắn dữ liệu vào SQL và giúp chống injection khi dùng đúng cách, nhưng **không thay thế TLS**.
+You cannot "enable TLS for a single PreparedStatement" after an insecure connection is already open. `PreparedStatement` protects binding data into SQL and helps prevent injection when used properly, but **does not replace TLS**.
 
-## 5. Cơ chế tin cậy: trust store, CA, hostname và SAN
+## 5. Trust Mechanisms: Trust Store, CA, Hostname, and SAN
 
-### 5.1. Chuỗi chứng chỉ và trust anchor
+### 5.1. Certificate Chain and Trust Anchor
 
-Thông thường, database trình diện chứng chỉ máy chủ và một phần chuỗi chứng chỉ trung gian. Driver/TLS stack kiểm tra:
+Typically, the database presents its server certificate and part of the intermediate certificate chain. The driver/TLS stack checks:
 
-- Chứng chỉ chưa hết hạn và nằm trong thời gian hiệu lực.
-- Chuỗi chứng chỉ hợp lệ theo chính sách xác minh hiện hành.
-- Chuỗi dẫn đến **CA hoặc trust anchor** mà ứng dụng cho phép tin cậy.
-- Danh tính endpoint được trình diện trong SAN khớp hostname dự kiến.
+- The certificate is unexpired and within its validity window.
+- The certificate chain is valid under current verification policies.
+- The chain leads to a **CA or trust anchor** the application is configured to trust.
+- The endpoint identity presented in SAN matches the expected hostname.
 
-Trust anchor có thể đến từ trust store của JVM hoặc tập CA riêng được cấu hình cho driver. Với DB nội bộ dùng CA doanh nghiệp, nên phân phối CA đáng tin qua cơ chế cấu hình/secret/certificate management có kiểm soát, không “sửa lỗi” bằng cách chấp nhận tất cả chứng chỉ.
+Trust anchors may come from the JVM trust store or a custom CA set configured for the driver. For internal DBs using an enterprise CA, distribute trusted CAs through controlled configuration/secret/certificate management—never "fix errors" by trusting all certificates.
 
-### 5.2. Trust store và key store không phải cùng một thứ
+### 5.2. Trust Store and Key Store Are Not the Same Thing
 
-| Thành phần | Mục đích | Có nên đưa vào source code? |
+| Component | Purpose | Should it go in source code? |
 |---|---|---|
-| Trust store / CA bundle | Chứa những CA/chứng chỉ được tin để xác minh **server** | Có thể quản lý cấu hình và nội dung chứng chỉ công khai, nhưng phải kiểm soát thay đổi |
-| Client key store | Chứa khóa riêng và chứng chỉ client khi dùng mTLS | **Không** commit khóa riêng; cần secret store, mã hóa và hạn quyền |
-| JDBC username/password | Xác thực tài khoản DB | **Không** hardcode hoặc ghi log |
-| Hostname DB | Chỉ ra endpoint cần kết nối và tên phải được kiểm tra | Cần quản lý cấu hình, không cho client tùy ý định tuyến |
-| Signed/issued certificate | Bằng chứng nhận dạng endpoint | Có thể công khai chứng chỉ, nhưng phải kiểm tra tin cậy và vòng đời |
+| Trust store / CA bundle | Contains CAs/certs trusted to verify the **server** | Configuration and public cert contents can be managed, with change control |
+| Client key store | Contains client private key and certificate for mTLS | **Never** commit private keys; requires secret store, encryption, restricted permissions |
+| JDBC username/password | Authenticate DB account | **Never** hard-code or log |
+| DB hostname | Specifies endpoint to connect to and name to verify | Must be configuration-managed, never arbitrarily routed by clients |
+| Signed/issued certificate | Proof identifying endpoint | Cert may be public, but trust and lifecycle must be checked |
 
-JVM có các cơ chế trust store chung, nhưng **driver JDBC có thể có thuộc tính SSL riêng**; không giả định mọi driver đều sử dụng cùng một file trust store hoặc cùng thuật toán hostname verification. Hãy đọc tài liệu cho đúng phiên bản driver và cách cấu hình `DataSource`/pool đang sử dụng.
+The JVM has global trust store mechanisms, yet **JDBC drivers may have their own SSL properties**; do not assume every driver uses the same trust store file or the same hostname verification algorithm. Read the documentation for the exact driver version and `DataSource`/pool configuration in use.
 
-### 5.3. Không dùng trust-all hay tắt hostname verification
+### 5.3. Never Use Trust-All or Disable Hostname Verification
 
-Những cách “vượt lỗi chứng chỉ” nguy hiểm:
+Dangerous ways to "bypass certificate errors":
 
 ```text
-KHÔNG dùng trong môi trường thật:
-  - TrustManager tự chấp nhận mọi chứng chỉ.
-  - sslmode=require / mã hóa-only nếu yêu cầu xác minh hostname.
-  - trustServerCertificate=true khi yêu cầu kiểm tra danh tính DB.
-  - Thuộc tính bỏ qua hostname verification.
-  - Chuyển về plaintext vì chứng chỉ hết hạn.
+NEVER use in real environments:
+  - A custom TrustManager that accepts all certificates.
+  - sslmode=require / encryption-only when hostname verification is required.
+  - trustServerCertificate=true when DB identity checking is required.
+  - Properties that skip hostname verification.
+  - Falling back to plaintext because a certificate expired.
 ```
 
-Một chứng chỉ không hợp lệ là tín hiệu **cần sửa endpoint/chứng chỉ/trust configuration**, không phải lý do để bỏ qua xác minh. Chính sách an toàn phải **fail closed**: kết nối bị từ chối và thao tác nghiệp vụ không tiếp tục trên kết nối không được xác thực.
+An invalid certificate signals that **the endpoint/certificate/trust configuration needs fixing**, not a reason to skip verification. Safe policy must **fail closed**: the connection is rejected and business operations do not proceed over an unverified connection.
 
-## 6. Cấu hình PostgreSQL JDBC: `sslmode=verify-full`
+## 6. Configuring PostgreSQL JDBC: `sslmode=verify-full`
 
-Với PostgreSQL JDBC driver (pgJDBC), chế độ xác minh đầy đủ thường dùng:
+With the PostgreSQL JDBC driver (pgJDBC), full verification typically uses:
 
 ```text
 jdbc:postgresql://db.internal.example:5432/orders
@@ -158,20 +158,20 @@ jdbc:postgresql://db.internal.example:5432/orders
   sslrootcert = /etc/myapp/certs/db-ca.pem
 ```
 
-Các giá trị này có thể được truyền qua thuộc tính kết nối hoặc URL theo cú pháp mà driver hỗ trợ. `verify-full` yêu cầu TLS, xác minh chuỗi chứng chỉ qua CA và xác minh hostname của máy chủ.
+These values can be passed via connection properties or URL per driver syntax. `verify-full` requires TLS, verifies the certificate chain against the CA, and verifies the server's hostname.
 
-| `sslmode` | Mức bảo vệ theo ý nghĩa thông dụng của PostgreSQL/pgJDBC |
+| `sslmode` | Protection level in common PostgreSQL/pgJDBC usage |
 |---|---|
-| `disable` | Không dùng SSL/TLS. |
-| `allow` | Có thể dùng kết nối không TLS tùy cơ chế thương lượng. |
-| `prefer` | Ưu tiên TLS nhưng có thể rơi về kết nối không TLS; không phù hợp khi bắt buộc mã hóa và xác minh máy chủ. |
-| `require` | Yêu cầu TLS; **không nên coi là chế độ xác minh hostname đầy đủ**. |
-| `verify-ca` | Yêu cầu TLS và kiểm tra chuỗi chứng chỉ CA, nhưng không đầy đủ như xác minh hostname. |
-| `verify-full` | Yêu cầu TLS, xác minh CA và danh tính hostname. |
+| `disable` | Does not use SSL/TLS. |
+| `allow` | May use non-TLS connection depending on negotiation. |
+| `prefer` | Prefers TLS but may fall back to non-TLS; unsuitable when encryption and server verification are mandatory. |
+| `require` | Requires TLS; **should not be treated as full hostname verification**. |
+| `verify-ca` | Requires TLS and verifies CA chain, yet is not as complete as hostname verification. |
+| `verify-full` | Requires TLS, verifies CA and hostname identity. |
 
-Không dựa vào giá trị mặc định của driver nếu yêu cầu bảo mật bắt buộc. **Đặt chế độ xác minh đầy đủ một cách tường minh** để thay đổi driver/cấu hình không âm thầm làm suy giảm bảo vệ.
+Do not rely on driver defaults when security requirements are mandatory. **Set the full verification mode explicitly** so driver/config changes cannot silently weaken protection.
 
-### 6.1. Ví dụ Java dùng Properties, không nhét mật khẩu vào URL
+### 6.1. Java Example Using Properties, Keeping Passwords Out of the URL
 
 ```java
 import java.sql.Connection;
@@ -196,8 +196,8 @@ public final class SecurePostgresConnection {
         Objects.requireNonNull(dbPassword);
         Objects.requireNonNull(trustedRootCertPath);
 
-        // Các giá trị hostname/databaseName phải đến từ cấu hình đáng tin cậy,
-        // KHÔNG lấy trực tiếp từ tham số người dùng hoặc URL chưa kiểm chứng.
+        // hostname/databaseName must come from trusted configuration,
+        // NEVER directly from user parameters or unverified URLs.
         String url = "jdbc:postgresql://" + hostname + ":5432/"
                 + databaseName;
 
@@ -207,39 +207,39 @@ public final class SecurePostgresConnection {
         properties.setProperty("sslmode", "verify-full");
         properties.setProperty("sslrootcert", trustedRootCertPath);
 
-        // Connection phải được đóng bởi tầng gọi qua try-with-resources.
+        // Connection must be closed by caller via try-with-resources.
         return DriverManager.getConnection(url, properties);
     }
 }
 ```
 
-Đây là ví dụ **định hình cấu hình kết nối**, dùng `DriverManager` để minh họa thuộc tính driver. Trong ứng dụng thực có nhiều request, nên đưa **chính các yêu cầu TLS tương ứng** vào cấu hình `DataSource` hoặc connection pool thay vì mở kết nối vật lý từ `DriverManager` cho mỗi câu SQL.
+This is a **connection-configuration illustration**, using `DriverManager` to show driver properties. In real multi-request applications, place **those same TLS requirements** into the `DataSource` or connection pool configuration rather than opening physical connections via `DriverManager` per SQL statement.
 
-`dbPassword` phải được nạp từ secret manager hoặc cơ chế cấu hình bí mật đáng tin, không hardcode và không ghi `Properties` hay URL ra log. Dù không nằm trong URL, mật khẩu vẫn tồn tại trong bộ nhớ Java theo hợp đồng của JDBC; cần bảo vệ tiến trình và quyền truy cập môi trường chạy.
+`dbPassword` must be loaded from a secret manager or trusted secret config mechanism, never hard-coded and never written to logs via `Properties` or URLs. Even when absent from the URL, the password still resides in Java memory per the JDBC contract; process and runtime access must be protected.
 
-### 6.2. Chứng chỉ khớp tên host
+### 6.2. Certificate Matching Hostname
 
-Nếu URL là:
+If the URL is:
 
 ```text
 jdbc:postgresql://db.internal.example:5432/orders
 ```
 
-chứng chỉ máy chủ phải hợp lệ cho `db.internal.example` theo chính sách xác minh. Nếu đổi URL thành địa chỉ IP hoặc alias khác, việc khớp SAN có thể thất bại. Cách sửa đúng là **phát hành chứng chỉ có SAN phù hợp hoặc sử dụng hostname được chứng chỉ bao phủ**, không chuyển từ `verify-full` về `require` chỉ để bỏ qua lỗi.
+the server certificate must be valid for `db.internal.example` under verification policy. Changing the URL to an IP address or another alias may cause SAN matching to fail. The right fix is to **issue a certificate with the proper SAN or connect via a covered hostname**, never downgrading from `verify-full` to `require` just to bypass the error.
 
-## 7. Cấu hình MySQL Connector/J: `sslMode=VERIFY_IDENTITY`
+## 7. Configuring MySQL Connector/J: `sslMode=VERIFY_IDENTITY`
 
-Với MySQL Connector/J hiện đại, thuộc tính `sslMode` quy định cách sử dụng và xác minh TLS. Để yêu cầu xác thực danh tính server, dùng `VERIFY_IDENTITY`.
+In modern MySQL Connector/J, the `sslMode` property governs TLS usage and verification. To require server identity verification, use `VERIFY_IDENTITY`.
 
-| `sslMode` | Ý nghĩa chính |
+| `sslMode` | Primary meaning |
 |---|---|
-| `DISABLED` | Không dùng TLS. |
-| `PREFERRED` | Ưu tiên TLS nhưng có thể sử dụng kết nối không TLS, tùy driver/server. |
-| `REQUIRED` | Bắt buộc TLS nhưng không xác minh danh tính server đầy đủ. |
-| `VERIFY_CA` | Bắt buộc TLS và xác minh chứng chỉ dựa trên CA đáng tin. |
-| `VERIFY_IDENTITY` | Bắt buộc TLS, xác minh CA và hostname server. |
+| `DISABLED` | Do not use TLS. |
+| `PREFERRED` | Prefer TLS but may use non-TLS connection depending on driver/server. |
+| `REQUIRED` | Require TLS but do not fully verify server identity. |
+| `VERIFY_CA` | Require TLS and verify certificate against trusted CA. |
+| `VERIFY_IDENTITY` | Require TLS, verify CA and server hostname. |
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```text
 jdbc:mysql://db.internal.example:3306/orders
@@ -249,9 +249,9 @@ trustCertificateKeyStoreUrl=file:/etc/myapp/certs/mysql-truststore.p12
 trustCertificateKeyStoreType=PKCS12
 ```
 
-Đây là ví dụ thuộc tính dành cho Connector/J hỗ trợ `sslMode`; tên thuộc tính và hành vi có thể thay đổi theo phiên bản driver. Trust store chứa CA đáng tin; nếu trust store có mật khẩu, cung cấp qua **cơ chế bí mật** ở tầng cấu hình, không đặt mật khẩu trong câu ví dụ hoặc log.
+This property example applies to Connector/J versions supporting `sslMode`; property names and behavior may vary by driver version. The trust store holds trusted CAs; if the trust store is password-protected, supply it via a **secret mechanism** in the configuration layer rather than putting passwords in examples or logs.
 
-Ví dụ Java với `Properties`:
+Java example with `Properties`:
 
 ```java
 import java.sql.Connection;
@@ -277,17 +277,17 @@ public final class SecureMySqlConnection {
         props.setProperty(
                 "trustCertificateKeyStorePassword", trustStorePassword);
 
-        // Dùng bản JDBC Connector/J phù hợp và trust store đã được cấp.
+        // Use an appropriate Connector/J JDBC version and provisioned trust store.
         return DriverManager.getConnection(url, props);
     }
 }
 ```
 
-Đoạn trên minh họa **lớp helper** Java, giả định `username`, `password` và trust store đến từ cấu hình được quản lý. Tầng gọi phải đóng `Connection` đúng cách. Không sử dụng `useSSL=true` đơn lẻ như bằng chứng rằng cả CA và hostname đã được xác minh. Khi nâng cấp Connector/J, kiểm tra các thuộc tính SSL/TLS không còn được khuyến nghị và thử lại các tình huống chứng chỉ sai.
+This illustrates a Java **helper class**, assuming `username`, `password`, and trust store come from managed configuration. Callers must close `Connection` properly. Do not treat `useSSL=true` alone as proof that both CA and hostname are verified. When upgrading Connector/J, audit deprecated SSL/TLS properties and retest invalid-certificate scenarios.
 
-## 8. Microsoft SQL Server JDBC và những tùy chọn đáng chú ý
+## 8. Microsoft SQL Server JDBC and Notable Options
 
-Với Microsoft JDBC Driver for SQL Server, ví dụ URL kết nối có thể dùng:
+With the Microsoft JDBC Driver for SQL Server, a connection URL example may use:
 
 ```text
 jdbc:sqlserver://db.internal.example:1433;
@@ -296,33 +296,33 @@ jdbc:sqlserver://db.internal.example:1433;
   trustServerCertificate=false;
 ```
 
-`encrypt=true` yêu cầu mã hóa theo phiên bản driver và chính sách SQL Server; `trustServerCertificate=false` yêu cầu driver **không bỏ qua xác minh chứng chỉ máy chủ**. Ứng dụng cần có CA/trust store phù hợp và hostname được chứng chỉ bao phủ.
+`encrypt=true` requires encryption per driver version and SQL Server policy; `trustServerCertificate=false` instructs the driver **not to skip server certificate verification**. The application needs an appropriate CA/trust store and a hostname covered by the certificate.
 
-Một số phiên bản driver có tùy chọn bảo mật nâng cao hoặc mặc định mã hóa khác nhau. Vì vậy, hãy kiểm tra tài liệu của **đúng phiên bản driver** thay vì dựa vào mặc định hoặc sao chép nguyên thông số từ hệ thống cũ.
+Different driver versions have differing security options or encryption defaults. Check the documentation for the **exact driver version** rather than relying on defaults or copying legacy parameters verbatim.
 
-Khi kết nối qua alias hợp lệ hoặc tên VIP, tùy chọn `hostNameInCertificate` có thể được dùng theo hợp đồng driver để chỉ rõ hostname cần so khớp. **Không đặt một giá trị tùy tiện chỉ để làm chứng chỉ “pass”**; hostname phải thực sự đại diện cho endpoint mà tổ chức đã xác minh.
+When connecting via a valid alias or VIP name, the `hostNameInCertificate` option can be used per driver contract to specify the hostname to match. **Do not supply an arbitrary value merely to make a certificate "pass"**; the hostname must genuinely represent the organization-verified endpoint.
 
-Đặc biệt tránh:
+Specifically avoid:
 
 ```text
 encrypt=true;trustServerCertificate=true;
 ```
 
-Cấu hình này có thể mã hóa lưu lượng nhưng cho phép bỏ qua xác minh danh tính chứng chỉ, không đáp ứng yêu cầu xác thực máy chủ đầy đủ.
+This configuration can encrypt traffic yet allows bypassing certificate identity verification, failing full server authentication requirements.
 
-### So sánh cấu hình theo hệ quản trị
+### Comparing Configuration Across DBMSs
 
-| DB / driver | Lựa chọn mục tiêu | Tránh nhầm với |
+| DB / driver | Target option | Avoid confusing with |
 |---|---|---|
-| PostgreSQL / pgJDBC | `sslmode=verify-full` | `sslmode=require` chỉ yêu cầu TLS |
-| MySQL / Connector/J | `sslMode=VERIFY_IDENTITY` | `REQUIRED` hoặc `VERIFY_CA` chưa đủ cùng mức xác minh hostname |
-| SQL Server / Microsoft JDBC Driver | `encrypt=true` và `trustServerCertificate=false` với hostname/trust phù hợp | `trustServerCertificate=true` bỏ kiểm tra chứng chỉ |
+| PostgreSQL / pgJDBC | `sslmode=verify-full` | `sslmode=require` which only requires TLS |
+| MySQL / Connector/J | `sslMode=VERIFY_IDENTITY` | `REQUIRED` or `VERIFY_CA` lacking full hostname verification |
+| SQL Server / Microsoft JDBC Driver | `encrypt=true` and `trustServerCertificate=false` with proper hostname/trust | `trustServerCertificate=true` skipping certificate checks |
 
-Các ví dụ này là **mẫu cấu hình cần kiểm chứng trên DB/driver thật**, không phải một abstraction chung mà mọi loại JDBC URL đều hiểu. Oracle, DB2 và các hệ quản trị khác có thuộc tính TLS/TCPS và kho chứng chỉ riêng; cần thiết kế tương đương theo driver đang dùng.
+These examples are **configuration patterns to verify on real DBs/drivers**, not a universal abstraction understood by every JDBC URL. Oracle, DB2, and other DBMSs have their own TLS/TCPS properties and certificate stores; configure equivalents per the driver in use.
 
-## 9. Dùng DataSource và PreparedStatement sau khi cấu hình TLS
+## 9. Using DataSource and PreparedStatement After Configuring TLS
 
-Khi driver/connection pool đã được cấu hình TLS và xác minh server, code JDBC nghiệp vụ vẫn hoạt động theo các API quen thuộc:
+Once the driver/connection pool is configured for TLS and server verification, business JDBC code continues working through familiar APIs:
 
 ```java
 import java.sql.Connection;
@@ -337,8 +337,8 @@ import javax.sql.DataSource;
 public final class SecureOrderRepository {
     private final DataSource dataSource;
 
-    // DataSource phải được tạo từ cấu hình kết nối có
-    // TLS + CA + hostname verification bắt buộc.
+    // DataSource must be created from connection config enforcing
+    // mandatory TLS + CA + hostname verification.
     public SecureOrderRepository(DataSource dataSource) {
         this.dataSource = Objects.requireNonNull(dataSource);
     }
@@ -378,91 +378,91 @@ public final class SecureOrderRepository {
 }
 ```
 
-**Điểm ranh giới:** repository chỉ biết `DataSource` cung cấp kết nối; nó **không tự kiểm tra lại chứng chỉ trong mỗi lời gọi SELECT**. Tầng cấu hình hạ tầng phải bảo đảm các physical connection được tạo trong chế độ xác minh đầy đủ, không có fallback sang plaintext hoặc trust-all.
+**Boundary note:** the repository only knows that `DataSource` supplies connections; it **does not re-verify certificates on every SELECT call**. The infrastructure config layer must ensure physical connections are created in full verification mode, with no fallback to plaintext or trust-all.
 
-Không dùng câu SQL thử kết nối như `SELECT 1` để tự kết luận hostname đã được xác minh: truy vấn có thể chạy thành công trên kết nối mã hóa nhưng tin nhầm chứng chỉ. **Cấu hình xác minh + kiểm thử từ chối chứng chỉ sai** mới kiểm chứng được yêu cầu an ninh.
+Do not use a test SQL query like `SELECT 1` to conclude hostname verification is enabled: the query may succeed over an encrypted connection while trusting the wrong certificate. **Verification configuration + negative tests rejecting bad certificates** are what prove the security requirement.
 
-### Mã hóa kết nối không giải quyết SQL injection
+### Transport Encryption Does Not Prevent SQL Injection
 
-Vẫn phải bind giá trị:
+Values still must be bound:
 
 ```java
 ps.setLong(1, tenantId);
 ```
 
-Đừng nối `tenantId` hoặc giá trị người dùng khác trực tiếp vào SQL. TLS bảo vệ dữ liệu **đang truyền**, còn SQL tham số hóa kiểm soát cách dữ liệu được DB diễn giải. Ứng dụng cũng cần xác thực quyền truy cập `tenant_id` từ ngữ cảnh tin cậy; có kết nối TLS không chứng minh người dùng cuối có quyền đọc hàng.
+Never concatenate `tenantId` or other user values directly into SQL. TLS protects data **in transit**, while parameterized SQL controls how data is interpreted by the DB. The application must also verify permission to access `tenant_id` from a trusted context; having a TLS connection does not prove the end user is authorized to read rows.
 
-## 10. Phân biệt mã hóa từng chặng qua proxy hoặc service mesh
+## 10. Distinguishing Hop-by-Hop Encryption Across Proxies or Service Meshes
 
-Một hệ thống triển khai thực tế có thể không kết nối trực tiếp tới DB:
+A real deployment might not connect directly to the DB:
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng Java"] -->|"TLS chặng A"| Proxy["DB proxy / gateway"]
-    Proxy -->|"TLS chặng B"| DB["Database server"]
+    App["Java application"] -->|"TLS hop A"| Proxy["DB proxy / gateway"]
+    Proxy -->|"TLS hop B"| DB["Database server"]
 ```
 
-**TLS đến proxy không mặc định bảo vệ chặng proxy → DB.** Cần trả lời rõ:
+**TLS to the proxy does not automatically protect the proxy → DB hop.** Answer clearly:
 
-- Ứng dụng đang xác minh chứng chỉ của **proxy** hay của **DB**?
-- Proxy **kết thúc TLS** rồi mở một phiên TLS khác, hay chỉ chuyển tiếp các byte của phiên TLS end-to-end?
-- Chặng proxy → DB có được yêu cầu mã hóa và xác minh server riêng không?
-- Proxy có quyền đọc SQL và dữ liệu sau khi giải mã không? Có cơ chế logging/ghi lại tham số hay không?
-- Chính sách truy cập và audit cho proxy có đáp ứng mức nhạy cảm của dữ liệu không?
+- Is the application verifying the certificate of the **proxy** or the **DB**?
+- Does the proxy **terminate TLS** and open a new TLS session, or forward end-to-end TLS bytes?
+- Is the proxy → DB hop independently configured to require encryption and server verification?
+- Can the proxy read SQL and data after decryption? Does it log/record parameters?
+- Do the proxy's access policies and audits meet the data's sensitivity level?
 
-Nếu proxy terminate TLS, ứng dụng thực chất xác minh proxy và phải tin cậy các kiểm soát của proxy đối với chặng tiếp theo. Muốn **xác minh tận cùng DB** từ ứng dụng, kiến trúc phải bảo toàn được phiên TLS đến endpoint mong muốn hoặc có cơ chế tương đương được thiết kế và kiểm chứng; không suy từ biểu tượng khóa trong dashboard rằng đã mã hóa end-to-end.
+If the proxy terminates TLS, the application is effectively authenticating the proxy and must trust the proxy's controls on the next hop. To achieve **end-to-end DB verification** from the application, the architecture must preserve the TLS session to the target endpoint or implement an explicitly designed and verified equivalent; never infer end-to-end encryption from a padlock icon on a dashboard.
 
-### DNS, IP, load balancer và read replica
+### DNS, IP, Load Balancers, and Read Replicas
 
-Trong hệ thống HA, hostname kết nối có thể trỏ đến nhiều máy vật lý. Danh tính chứng chỉ vẫn cần hợp lệ cho **hostname do client yêu cầu**:
+In HA setups, a connection hostname may resolve to multiple physical machines. The certificate identity must still be valid for the **hostname requested by the client**:
 
-- Nếu dùng `db.cluster.internal.example`, các endpoint phục vụ tên đó phải trình diện chứng chỉ phù hợp hoặc dùng TLS termination đáng tin cậy.
-- Nếu chuyển sang `replica-2.internal.example`, cần xác minh tên mới bằng chứng chỉ hợp lệ cho nó.
-- Nếu dùng địa chỉ IP thay hostname, cần SAN loại IP tương ứng hoặc cơ chế cấu hình danh tính hợp lệ theo driver; không tắt kiểm tra hostname.
-- Khi failover, phải kiểm thử cả primary, replica, proxy và đường khôi phục, không chỉ kết nối thành công lúc ban đầu.
+- When using `db.cluster.internal.example`, endpoints serving that name must present matching certificates or use trusted TLS termination.
+- When switching to `replica-2.internal.example`, the new name must be verified with a certificate valid for it.
+- When using an IP address instead of a hostname, an IP-type SAN or driver-supported valid identity configuration is required; never disable hostname verification.
+- On failover, test primary, replica, proxy, and recovery paths—not just initial connection success.
 
-Một cấu hình đúng với môi trường development có thể thất bại ở production nếu SAN hoặc CA khác. Nên xem đó là lỗi triển khai cần sửa, không phải lý do hạ cấp chế độ bảo mật.
+A configuration that works in development may fail in production if SANs or CAs differ. Treat that as a deployment defect to fix, not a reason to downgrade security modes.
 
-## 11. Mật khẩu, chứng chỉ client và nguyên tắc quyền tối thiểu
+## 11. Passwords, Client Certificates, and Least Privilege
 
-TLS chỉ bảo vệ **đường truyền**. Để bảo vệ toàn bộ truy cập DB, cần bổ sung:
+TLS protects only the **transport channel**. Protecting overall DB access requires adding:
 
-1. **Secret management:** lấy username/password hoặc token từ nơi quản lý bí mật; phân quyền người được đọc, có quy trình rotation và không commit credential vào repository.
-2. **Quyền DB tối thiểu:** tài khoản chỉ đọc không cần quyền `INSERT`/`UPDATE`/DDL; phân biệt tài khoản migration với tài khoản ứng dụng.
-3. **Đường kết nối giới hạn:** firewall, network policies, allowlist service và tách môi trường; TLS không thay thế segmentation.
-4. **Chứng chỉ client khi dùng mTLS:** bảo vệ khóa riêng, giới hạn quyền đọc, thay mới trước khi hết hạn. Nếu driver hỗ trợ file client certificate/key, tuân thủ định dạng và cơ chế cung cấp secret riêng.
-5. **Audit và bảo mật log:** không ghi nguyên JDBC URL chứa credential, `Properties`, secret, nội dung `ResultSet` hoặc SQL với giá trị nhạy cảm.
-6. **Bảo vệ máy chạy ứng dụng:** nếu kẻ tấn công kiểm soát tiến trình có quyền đọc DB, TLS không ngăn việc dữ liệu bị đọc từ bộ nhớ hoặc xuất qua API.
+1. **Secret management:** fetch usernames/passwords or tokens from a secret manager; control who can read them, maintain rotation, and never commit credentials to repositories.
+2. **Least-privilege DB permissions:** read-only accounts need no `INSERT`/`UPDATE`/DDL rights; separate migration accounts from application accounts.
+3. **Restricted network paths:** firewalls, network policies, service allowlists, and environment isolation; TLS does not replace segmentation.
+4. **Client certificates in mTLS:** protect private keys, restrict read permissions, rotate before expiration. If the driver accepts client certificate/key files, follow its format and secret-provisioning rules.
+5. **Auditing and log security:** never log raw JDBC URLs containing credentials, `Properties`, secrets, `ResultSet` contents, or SQL with sensitive values.
+6. **Hardening the application host:** if an attacker controls a process authorized to read the DB, TLS does not prevent reading data from memory or exfiltrating via APIs.
 
-### Không truyền credential trong các ví dụ kết nối công khai
+### Never Pass Credentials in Public Connection Examples
 
-Hình thức nên tránh:
+Form to avoid:
 
 ```text
 jdbc:postgresql://db.internal.example:5432/orders?user=app&password=secret
 ```
 
-URL chứa bí mật có thể bị in vào log khởi động, thông báo lỗi, tracing hoặc công cụ quan sát cấu hình. Thay vào đó, dùng cấu hình connection pool với secret được tiêm vào qua cơ chế an toàn, hạn quyền xem cấu hình và không ghi raw configuration.
+URLs containing secrets can be printed into startup logs, error messages, tracing, or config inspection tools. Instead, configure the connection pool with secrets injected via a secure mechanism, restrict configuration visibility, and avoid logging raw configuration.
 
-## 12. Kiểm thử cấu hình TLS theo nguyên tắc fail closed
+## 12. Testing TLS Configuration Under Fail-Closed Principles
 
-Một lần `getConnection()` thành công **không đủ** chứng minh driver đang xác minh máy chủ. Ngoài bài thử “đường đúng”, phải thực hiện các bài thử **đường sai** mà hệ thống cần chủ động từ chối.
+One successful `getConnection()` call is **not enough** to prove the driver is verifying the server. Beyond "happy path" tests, perform **negative tests** that the system must actively reject.
 
-| Ca thử | Điều kiện thử nghiệm | Kết quả kỳ vọng với xác minh đầy đủ |
+| Test case | Test condition | Expected result with full verification |
 |---|---|---|
-| 1. Chứng chỉ đúng | Endpoint có CA đáng tin, SAN khớp hostname, cert còn hiệu lực | Kết nối được nếu xác thực DB/ACL đúng |
-| 2. CA không tin cậy | Server dùng chứng chỉ được ký bởi CA khác trust store | **Từ chối kết nối** |
-| 3. Sai hostname | Cert hợp lệ cho tên khác với hostname kết nối | **Từ chối kết nối** |
-| 4. Chứng chỉ hết hạn | Cert vượt thời gian hiệu lực | **Từ chối kết nối** |
-| 5. Chứng chỉ thiếu intermediate hoặc chain sai | Chuỗi không thể xây tới trust anchor được phép | **Từ chối kết nối** |
-| 6. Server không hỗ trợ TLS | Chỉ nhận kết nối không mã hóa | **Không fallback sang plaintext** |
-| 7. Chứng chỉ bị thay sau failover | Replica/proxy mới trình diện cert cho tên khác | Từ chối cho tới khi endpoint/cert được sửa |
-| 8. Trust store không đọc được | File CA hoặc trust store sai đường dẫn/quyền | Kết nối thất bại với lỗi cấu hình |
-| 9. Sai credential nhưng TLS hợp lệ | Server đúng, mật khẩu/DB user sai | TLS có thể hoàn tất, nhưng **xác thực tài khoản DB thất bại** |
+| 1. Valid certificate | Endpoint has trusted CA, SAN matches hostname, cert valid | Connects if DB auth/ACL is valid |
+| 2. Untrusted CA | Server presents cert signed by CA not in trust store | **Reject connection** |
+| 3. Hostname mismatch | Cert valid for a name different from connected hostname | **Reject connection** |
+| 4. Expired certificate | Cert past validity window | **Reject connection** |
+| 5. Missing intermediate or broken chain | Chain cannot build to an allowed trust anchor | **Reject connection** |
+| 6. Server lacks TLS support | Accepts only unencrypted connections | **No fallback to plaintext** |
+| 7. Cert changed after failover | New replica/proxy presents cert for another name | Reject until endpoint/cert is corrected |
+| 8. Unreadable trust store | CA file or trust store has wrong path/permissions | Connection fails with config error |
+| 9. Wrong credential with valid TLS | Right server, wrong password/DB user | TLS may complete, but **DB account authentication fails** |
 
-Chạy các phép thử trên môi trường **không chứa dữ liệu thật** và endpoint được phép kiểm thử. Không cố tạo tấn công vào máy chủ sản xuất.
+Run these tests in environments **containing no real data** against authorized test endpoints. Do not attempt attacks against production servers.
 
-### 12.1. Ví dụ kiểm tra kết nối JDBC
+### 12.1. Example JDBC Connection Probe
 
 ```java
 import java.sql.Connection;
@@ -481,11 +481,11 @@ public final class DbConnectivityProbe {
 }
 ```
 
-`Connection.isValid(5)` có thể giúp kiểm tra kết nối còn dùng được theo driver, nhưng **không tự chứng minh** driver đã bật hostname verification. Hãy kết hợp với kiểm tra thuộc tính cấu hình và các ca kiểm thử chứng chỉ sai.
+`Connection.isValid(5)` helps check whether a connection is still usable per the driver, but **does not prove** the driver enabled hostname verification. Combine it with inspecting configuration properties and negative tests with invalid certificates.
 
-### 12.2. Xác nhận kết nối thực sự mã hóa ở phía database
+### 12.2. Confirming Encryption on the Database Side
 
-Một số hệ quản trị có cách quan sát phiên DB có dùng TLS hay không. Chẳng hạn, trên PostgreSQL có thể kiểm tra:
+Some DBMSs provide visibility into whether a DB session uses TLS. For instance, in PostgreSQL you can check:
 
 ```sql
 SELECT ssl, version, cipher
@@ -493,78 +493,78 @@ FROM pg_stat_ssl
 WHERE pid = pg_backend_pid();
 ```
 
-Khi có quyền và môi trường hỗ trợ, `ssl = true` là bằng chứng phiên hiện tại dùng SSL/TLS ở phía PostgreSQL. Tuy nhiên:
+When permitted and supported, `ssl = true` proves the current session uses SSL/TLS on the PostgreSQL side. However:
 
-- Đây là cơ chế **riêng PostgreSQL**, không phải SQL chuẩn của mọi DB.
-- Nó **không chứng minh client đã xác minh hostname**: một client dùng TLS với trust-all vẫn có thể có `ssl = true`.
-- Nếu kết nối đi qua TLS-terminating proxy hoặc pool/proxy, cần hiểu `pg_stat_ssl` quan sát **chặng nào**.
-- Với môi trường dùng cơ chế tiếp cận phiên DB khác, hãy kiểm tra khả năng quan sát tương ứng theo hệ quản trị.
+- This is **PostgreSQL-specific**, not standard SQL across all DBs.
+- It **does not prove the client verified the hostname**: a client using TLS with trust-all can still report `ssl = true`.
+- If connecting via a TLS-terminating proxy or pool/proxy, understand **which hop** `pg_stat_ssl` observes.
+- For environments with different session inspection facilities, check the corresponding mechanism for that DBMS.
 
-Do vậy, kiểm tra bảo mật đầy đủ cần kết hợp **policy ở client, cấu hình server và kiểm thử fail-closed**; không chỉ dựa một query “SSL = true”.
+Therefore, thorough security verification must combine **client policy, server configuration, and fail-closed testing**; never rely solely on an `"SSL = true"` query.
 
-## 13. Vận hành chứng chỉ: hết hạn, xoay CA và connection pool
+## 13. Certificate Operations: Expiration, CA Rotation, and Connection Pools
 
-Chứng chỉ có vòng đời. Nếu ứng dụng chỉ được kiểm thử vào ngày triển khai đầu tiên, một sự kiện hết hạn hoặc rotation có thể gây lỗi trên các kết nối vật lý mới:
+Certificates have lifecycles. If an application is only tested on initial deployment day, an expiration or rotation event can break new physical connections:
 
 ```text
-T0:  Pool có các connection đã được mở hợp lệ
-T1:  Server thay chứng chỉ hoặc CA
-T2:  Connection cũ có thể vẫn phục vụ nếu còn hợp lệ ở cấp phiên
-T3:  Pool mở connection mới -> bắt đầu TLS handshake
-T4:  CA/SAN không khớp -> connection mới bị từ chối
-T5:  Ứng dụng cần chuyển sang trust config/cert phù hợp
+T0:  Pool holds valid previously opened connections
+T1:  Server rotates certificate or CA
+T2:  Old connections may keep serving if still session-valid
+T3:  Pool opens a new connection -> starts TLS handshake
+T4:  CA/SAN mismatch -> new connection is rejected
+T5:  Application must switch to matching trust config/cert
 ```
 
-Điều này có thể tạo tình huống **có request thành công, có request thất bại** trong giai đoạn chuyển đổi nếu pool còn cả kết nối cũ và việc tạo kết nối mới. Cần:
+This can create a situation where **some requests succeed while others fail** during transition if the pool has both old connections and new connection attempts. You need to:
 
-- Theo dõi ngày hết hạn chứng chỉ server, CA trung gian và client cert nếu dùng mTLS.
-- Có quy trình rotation với thời gian chuyển tiếp trust anchor hợp lý; tránh để tất cả kết nối mới bị chặn.
-- Cập nhật trust store/cấu hình theo hệ thống quản lý, khởi động lại hoặc tái tạo physical connection khi cần, không giả định mọi pool tự hot-reload certificate.
-- Kiểm tra SAN cho mọi endpoint sau failover và từng môi trường.
-- Không giảm `verify-full`/`VERIFY_IDENTITY` khi rotation gặp lỗi.
-- Giám sát số lần tạo connection lỗi và thời gian chờ pool; đặt timeout phù hợp để lỗi xác minh không khiến request chờ vô hạn.
+- Track expiration dates of server certs, intermediate CAs, and client certs if using mTLS.
+- Maintain a rotation procedure with an adequate trust-anchor transition window; avoid blocking all new connections simultaneously.
+- Update trust stores/configurations via management systems and restart or recreate physical connections as needed, rather than assuming every pool hot-reloads certificates.
+- Verify SANs for every endpoint after failover and per environment.
+- Never downgrade `verify-full`/`VERIFY_IDENTITY` when rotation hits errors.
+- Monitor connection-creation failure counts and pool wait times; set appropriate timeouts so verification failures do not hang requests indefinitely.
 
-**Lưu ý về CA rotation:** nếu CA cũ và CA mới đồng tồn tại trong giai đoạn chuyển tiếp, trust store có thể tạm tin cả hai theo kế hoạch được duyệt. Sau chuyển đổi, loại CA không còn được sử dụng để thu hẹp phạm vi tin cậy. Không mở rộng trust store vô hạn vì tiện vận hành.
+**Note on CA rotation:** if old and new CAs coexist during a transition window, the trust store may temporarily trust both under an approved plan. After migration, remove the retired CA to narrow the trust scope. Do not grow trust stores indefinitely for operational convenience.
 
-## 14. Kết nối mất trong transaction: TLS không giải quyết tính nguyên tử
+## 14. Lost Connection Mid-Transaction: TLS Does Not Guarantee Atomicity
 
-Khi đường TLS bị gián đoạn, JDBC thường báo `SQLException`. Nếu lệnh đang là `SELECT`, ứng dụng có thể đóng connection lỗi rồi cân nhắc đọc lại. Nhưng với câu lệnh thay đổi dữ liệu, đặc biệt trong lúc `commit()`, trạng thái có thể **không xác định**.
+When a TLS link drops, JDBC typically throws `SQLException`. If the statement was a `SELECT`, the application can close the failed connection and consider re-reading. With data-modifying statements, especially during `commit()`, the state can be **indeterminate**.
 
 ```text
-Ứng dụng                Database
+Application              Database
   |  UPDATE orders ...     |
   |----------------------->|
   |  COMMIT                |
   |----------------------->|
-  |               DB có thể đã commit
-  X  TLS/Network bị ngắt trước khi nhận phản hồi
+  |               DB may have committed
+  X  TLS/Network dropped before receiving response
   |
-Ứng dụng không thể kết luận chắc chắn đã rollback.
+Application cannot conclude with certainty it rolled back.
 ```
 
-Đừng retry mù quáng những thao tác như tạo đơn, trừ tiền hoặc cấp quyền chỉ vì driver báo lỗi kết nối. Tùy nghiệp vụ, cần **idempotency key**, khóa duy nhất, transaction log nghiệp vụ và cơ chế đối soát sau khi khôi phục kết nối.
+Do not blindly retry operations like creating orders, debiting balances, or granting permissions just because the driver reported a connection error. Depending on the business logic, use **idempotency keys**, unique constraints, business transaction logs, and post-recovery reconciliation.
 
-Nếu driver báo kết nối hỏng trong lúc transaction, đừng trả connection đó về pool như kết nối lành mạnh. Tầng pool/transaction manager cần xử lý loại bỏ hoặc reset đúng cách; nỗ lực `rollback()` có thể thất bại khi đường truyền đã mất.
+If the driver reports a broken connection mid-transaction, do not return that connection to the pool as healthy. The pool/transaction manager must discard or reset it properly; attempting `rollback()` may fail once the channel is lost.
 
-Đặc biệt, TLS không ngăn deadlock, lost update, sai mức isolation hoặc SQL injection. Nó là lớp bảo vệ **kênh truyền tới endpoint được xác minh**, không phải một giao thức bảo đảm nghiệp vụ.
+Specifically, TLS does not prevent deadlocks, lost updates, incorrect isolation levels, or SQL injection. It protects the **transport channel to a verified endpoint**, not a business transaction-guarantee protocol.
 
-## 15. Lỗi cấu hình và cách chẩn đoán an toàn
+## 15. Configuration Errors and Safe Diagnostics
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Remediation |
 |---|---|---|
-| Lỗi `PKIX path building failed` hoặc xác minh trust chain | Trust store thiếu CA, intermediate hoặc dùng trust store không đúng | Bổ sung CA đúng qua quy trình cấp phát, kiểm tra chain; không bật trust-all |
-| Lỗi hostname mismatch / certificate name | URL dùng alias/IP khác SAN của chứng chỉ | Sửa hostname hoặc phát hành chứng chỉ bao phủ tên hợp lệ |
-| Cert expired / not yet valid | Chứng chỉ hết hạn hoặc đồng hồ hệ thống lệch | Gia hạn cert, kiểm tra thời gian hệ thống |
-| Chỉ production lỗi TLS | CA, SAN, proxy, ciphers hoặc version driver khác môi trường test | Đối chiếu cấu hình/phiên bản và kiểm thử endpoint production một cách được phép |
-| Một số kết nối pool thành công, số khác lỗi | Rotation cert/trust store hoặc endpoint HA chưa đồng nhất | Kiểm tra từng physical connection và lộ trình rotation |
-| Cấu hình TLS đúng nhưng lỗi login | Username/password, quyền DB hoặc chính sách xác thực | Sửa xác thực/ủy quyền, không thay TLS |
-| TLS handshake thành công nhưng `SELECT` bị từ chối | Thiếu quyền bảng/schema | Điều chỉnh quyền tối thiểu hoặc truy vấn, không tắt kiểm tra chứng chỉ |
-| Timeout sau đổi cấu hình bảo mật | Handshake, DNS, firewall hoặc pool wait | Phân loại timeout theo từng giai đoạn và theo dõi kết nối |
-| Cấu hình `trustServerCertificate=true` để “chạy được” | Đang bỏ qua kiểm tra cert server | Đổi sang cert/CA/hostname đúng và tắt bypass |
+| `PKIX path building failed` or trust chain error | Trust store missing CA, intermediate, or wrong trust store | Add right CA through provisioning flow, verify chain; never enable trust-all |
+| Hostname mismatch / certificate name error | URL uses alias/IP outside certificate SAN | Fix hostname or issue cert covering valid name |
+| Cert expired / not yet valid | Certificate expired or system clock skewed | Renew cert, check system time |
+| TLS fails only in production | CA, SAN, proxy, ciphers, or driver version differs from test | Compare configs/versions and test production endpoint in an authorized way |
+| Some pooled connections succeed, others fail | Cert/trust store rotation or inconsistent HA endpoints | Inspect individual physical connections and rotation rollout |
+| Valid TLS config but login fails | Username/password, DB privileges, or auth policy | Fix authentication/authorization, leave TLS intact |
+| TLS handshake succeeds yet `SELECT` rejected | Missing table/schema privilege | Adjust least privilege or query, never disable cert checks |
+| Timeout after security config change | Handshake, DNS, firewall, or pool wait | Break down timeout by phase and monitor connections |
+| Configured `trustServerCertificate=true` "to make it work" | Skipping server cert verification | Switch to valid cert/CA/hostname and remove bypass |
 
-### Log đủ để tìm lỗi nhưng không ghi bí mật
+### Log Enough to Debug Without Logging Secrets
 
-Một sự kiện chẩn đoán có thể ghi:
+A diagnostic event might record:
 
 ```text
 jdbc.connection.failure
@@ -577,53 +577,53 @@ jdbc.connection.failure
     outcome=CONNECTION_REJECTED
 ```
 
-Các giá trị trên là **minh họa** và cần lấy từ dữ liệu vận hành đã kiểm soát. `SQLState`, mã lỗi vendor, loại exception và trạng thái TLS policy giúp điều tra. Không log:
+These values are **illustrative** and must come from controlled operational metadata. `SQLState`, vendor error code, exception type, and TLS policy status aid investigation. Never log:
 
-- Password, token, khóa riêng, nội dung trust store/key store.
-- JDBC URL có credential hoặc mọi giá trị `Properties`.
-- SQL đã nội suy tham số, bản ghi khách hàng hoặc `ResultSet`.
-- `SQLException.getMessage()` nguyên văn nếu có thể chứa URL, tên nội bộ, tham số hoặc thông tin nhạy cảm.
+- Passwords, tokens, private keys, or trust store/key store contents.
+- JDBC URLs containing credentials or raw `Properties` values.
+- SQL with interpolated parameters, customer records, or `ResultSet` data.
+- Verbatim `SQLException.getMessage()` if it may contain URLs, internal names, parameters, or sensitive info.
 
-Có thể giới hạn logging của driver/TLS stack ở môi trường vận hành. Chế độ debug handshake hoặc trace rất chi tiết có thể làm lộ metadata kết nối, gây tải và phải được cấp quyền riêng nếu cần bật trong thử nghiệm.
+Driver/TLS stack logging can be restricted in production environments. Handshake debug mode or overly verbose tracing can expose connection metadata, add load, and should require separate authorization if enabled during testing.
 
-## 16. Bài thực hành và tiêu chí hoàn thành
+## 16. Practice Labs and Completion Criteria
 
-### Thực hành A — Cấu hình JDBC có xác minh máy chủ
+### Lab A — Configuring JDBC with Server Verification
 
-1. Chuẩn bị một DB thử nghiệm, chứng chỉ server có SAN khớp hostname và CA đáng tin theo driver.
-2. Với PostgreSQL, cấu hình `sslmode=verify-full` và `sslrootcert` phù hợp; hoặc với MySQL, dùng `sslMode=VERIFY_IDENTITY` và trust store.
-3. Tạo kết nối qua driver/`DataSource`, thực thi một `SELECT` đơn giản bằng `PreparedStatement` và đọc kết quả bằng `ResultSet`.
-4. Xác minh không có credential trong source code, URL, log và cấu hình hiển thị công khai.
-5. Nếu DB có cơ chế hiển thị phiên TLS, kiểm tra phiên mã hóa; phân biệt kết quả này với việc xác minh hostname phía client.
+1. Prepare a test DB, a server certificate with a SAN matching the hostname, and a CA trusted by the driver.
+2. For PostgreSQL, configure `sslmode=verify-full` and an appropriate `sslrootcert`; or for MySQL, use `sslMode=VERIFY_IDENTITY` and a trust store.
+3. Open a connection via driver/`DataSource`, execute a simple `SELECT` using `PreparedStatement`, and read results with `ResultSet`.
+4. Verify no credentials appear in source code, URLs, logs, or publicly visible configuration.
+5. If the DB exposes TLS session status, inspect the encrypted session; distinguish that result from client-side hostname verification.
 
-### Thực hành B — Các phép thử phải thất bại
+### Lab B — Tests That Must Fail
 
-1. Cho DB thử nghiệm trình diện một chứng chỉ do CA **không có trong trust store** ký. Mong đợi từ chối kết nối.
-2. Kết nối bằng hostname không nằm trong SAN, trong khi CA vẫn đúng. Mong đợi từ chối.
-3. Thử chứng chỉ đã hết hạn hoặc chuỗi không hợp lệ trong môi trường test. Mong đợi từ chối.
-4. Thử endpoint không hỗ trợ TLS. Với chế độ yêu cầu TLS, không được âm thầm chuyển sang plaintext.
-5. Nếu một ca kiểm thử trên vẫn kết nối thành công, kiểm tra xem driver có đang dùng `require`/`REQUIRED`/trust-all hoặc `trustServerCertificate=true` hay không.
+1. Have the test DB present a certificate signed by a CA **not in the trust store**. Expect connection rejection.
+2. Connect using a hostname not in the SAN while the CA remains valid. Expect rejection.
+3. Test an expired certificate or invalid chain in the test environment. Expect rejection.
+4. Test an endpoint without TLS support. In TLS-required mode, it must not silently fall back to plaintext.
+5. If any test above still succeeds, check whether the driver is using `require`/`REQUIRED`/trust-all or `trustServerCertificate=true`.
 
-### Thực hành C — Proxy, failover và vận hành
+### Lab C — Proxy, Failover, and Operations
 
-1. Vẽ rõ các chặng từ JVM đến proxy và từ proxy đến DB. Ghi hostname, nơi TLS kết thúc và ai xác minh chứng chỉ ở từng chặng.
-2. Mô phỏng failover sang replica có chứng chỉ SAN khác; kết nối phải thành công **chỉ khi** hostname/trust policy hợp lệ.
-3. Thay trust store trong môi trường thử nghiệm và quan sát connection pool: kết nối cũ/mới phản ứng ra sao?
-4. Giả lập mất kết nối trong transaction không quan trọng; kiểm tra tầng service không suy `SQLException` đồng nghĩa rollback đã hoàn tất.
-5. Đánh giá log driver/pool/APM để chắc chắn không lộ password, key, URL có credential hoặc nội dung truy vấn.
+1. Diagram every hop from the JVM to the proxy and from the proxy to the DB. Document hostnames, where TLS terminates, and who verifies certificates on each hop.
+2. Simulate failover to a replica with a different SAN certificate; connection must succeed **only when** hostname/trust policy is valid.
+3. Replace the trust store in the test environment and observe the connection pool: how do existing vs. new connections behave?
+4. Simulate a connection drop during a non-critical transaction; verify the service layer does not assume `SQLException` means rollback completed.
+5. Inspect driver/pool/APM logs to ensure no passwords, keys, credential-bearing URLs, or query contents are exposed.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao một kết nối TLS có mã hóa nhưng **không** kiểm tra chứng chỉ vẫn có nguy cơ gặp máy chủ giả?
-- Kiểm tra CA khác với kiểm tra hostname/SAN ở điểm nào?
-- Trong pgJDBC, khi bắt buộc xác minh danh tính DB, vì sao ưu tiên `verify-full` hơn `require`?
-- `sslMode=VERIFY_CA` khác `VERIFY_IDENTITY` của MySQL ở điều kiện nào?
-- `encrypt=true;trustServerCertificate=true` của SQL Server đáp ứng yêu cầu xác minh server đầy đủ không?
-- Với proxy terminate TLS, kết nối ứng dụng đã được bảo vệ end-to-end đến DB chưa?
-- Vì sao `SELECT 1` và `Connection.isValid()` không đủ chứng minh hostname verification?
-- Khi chứng chỉ server hết hạn, có nên sửa bằng cách vô hiệu hóa xác minh hostname không?
-- Nếu connection mất ngay lúc `commit()`, tại sao không thể tự kết luận đã rollback?
+- Why is a TLS connection that encrypts traffic yet **skips** certificate checks still exposed to imposter servers?
+- How does CA checking differ from hostname/SAN checking?
+- In pgJDBC, when DB identity verification is mandatory, why is `verify-full` preferred over `require`?
+- Under what condition does MySQL's `sslMode=VERIFY_CA` differ from `VERIFY_IDENTITY`?
+- Does SQL Server's `encrypt=true;trustServerCertificate=true` satisfy full server verification requirements?
+- With a TLS-terminating proxy, is the application connection already protected end-to-end to the DB?
+- Why are `SELECT 1` and `Connection.isValid()` insufficient to prove hostname verification?
+- When a server certificate expires, should it be fixed by disabling hostname verification?
+- If the connection drops right during `commit()`, why can't you automatically conclude it rolled back?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Bảo vệ truy cập JDBC qua mạng đòi hỏi cả TLS và xác minh đúng máy chủ.** Đừng nhầm mã hóa với xác thực: cấu hình client phải tin đúng CA, kiểm tra hostname/SAN và từ chối mọi chứng chỉ hoặc endpoint không hợp lệ. Với các driver phổ biến, điểm khởi đầu là `sslmode=verify-full` (PostgreSQL), `sslMode=VERIFY_IDENTITY` (MySQL) hoặc `encrypt=true` cùng `trustServerCertificate=false` (SQL Server) theo phiên bản phù hợp. Thiết lập chính sách ở nơi tạo kết nối vật lý (`DataSource`/pool), kiểm thử fail-closed, bảo vệ credential và các chặng proxy/replica, vận hành vòng đời chứng chỉ, sau đó tiếp tục dùng `PreparedStatement`, quyền tối thiểu và transaction đúng cách. TLS bảo vệ **kênh truyền tới endpoint được xác thực**, không thay thế an toàn SQL hay bảo đảm kết quả commit.
+**Securing JDBC network access requires both TLS and verifying the right server.** Never confuse encryption with authentication: the client must trust the right CA, verify hostname/SAN, and reject any invalid certificate or endpoint. Across popular drivers, the starting point is `sslmode=verify-full` (PostgreSQL), `sslMode=VERIFY_IDENTITY` (MySQL), or `encrypt=true` with `trustServerCertificate=false` (SQL Server) per the appropriate driver version. Enforce the policy where physical connections are created (`DataSource`/pool), test fail-closed behavior, protect credentials and proxy/replica hops, manage certificate lifecycles, and continue using `PreparedStatement`, least privilege, and proper transactions. TLS secures the **transport channel to a verified endpoint**; it does not replace SQL safety or guarantee commit outcomes.

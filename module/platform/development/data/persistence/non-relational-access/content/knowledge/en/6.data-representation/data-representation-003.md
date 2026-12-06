@@ -1,68 +1,68 @@
-# Số nguyên lớn, số thập phân và giới hạn độ chính xác
+# Large Integers, Decimals, and Precision Limits
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — cách ứng dụng Java truy cập kho NoSQL dạng document, key-value, wide-column và graph; lựa chọn driver, thiết kế đọc/ghi, chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi với MongoDB, Redis, Cassandra, Neo4j.  
-> **Chương:** Biểu diễn dữ liệu. Bài này tập trung vào việc giữ nguyên **giá trị**, **độ chính xác**, **quy mô** và **ý nghĩa nghiệp vụ** của số qua các lớp Java, API, driver và kho lưu trữ.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — how Java applications access document, key-value, wide-column, and graph NoSQL stores; driver selection, read/write design, indexing, consistency, transactions, scaling, and error handling with MongoDB, Redis, Cassandra, and Neo4j.  
+> **Chapter:** Data Representation. This lesson focuses on preserving the **value**, **precision**, **scale**, and **business meaning** of numbers across Java layers, APIs, drivers, and storage engines.
 
-Khi một giá trị số được truyền qua nhiều hệ thống, lỗi thường không xuất hiện dưới dạng exception. Ví dụ, một số nguyên 19 chữ số được đưa qua kiểu `double` có thể bị đổi âm thầm vài đơn vị; hoặc `19.99` được xử lý bằng phép tính dấu phẩy động thành `19.989999...`. Nếu dữ liệu biểu diễn tiền, số lượng tồn, định danh, dư nợ hay đo lường khoa học, sai khác nhỏ có thể trở thành lỗi nghiệp vụ nghiêm trọng.
+When a numeric value passes through multiple systems, errors rarely show up as exceptions. For example, a 19-digit integer passed through a `double` can silently shift by several units; or `19.99` processed with floating-point arithmetic becomes `19.989999...`. When data represents money, inventory quantities, identifiers, balances, or scientific measurements, a tiny discrepancy can become a severe business defect.
 
-Câu hỏi chính của bài học: **Giá trị thuộc miền nào, cần chính xác tới đâu, lưu bằng kiểu nào và thao tác nào được phép làm tròn?**
+The central question of this lesson: **What range does the value belong to, how much precision is required, which type stores it, and which operations are permitted to round?**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **số nguyên 32/64 bit**, `BigInteger`, `double`, `BigDecimal`, cùng khái niệm *precision* và *scale*.
-2. Chỉ ra khi nào ép kiểu gây **tràn phạm vi**, **làm tròn** hoặc **mất chữ số có nghĩa**, ngay cả khi chương trình vẫn chạy.
-3. Thiết kế hợp đồng chuyển đổi Java ↔ JSON ↔ MongoDB/Redis/Cassandra/Neo4j có kiểm tra giới hạn từng hệ.
-4. Quy định cách tính và làm tròn số thập phân cho tiền tệ, thuế, số liệu đo lường; xác định rõ đơn vị, scale và rounding mode.
-5. Chọn kiểu lưu trữ, chỉ mục và phép toán phù hợp cho số lớn; biết lúc nào phải lưu dạng chuỗi và hệ quả đối với so sánh/sắp xếp.
-6. Kiểm thử các giá trị biên, dữ liệu sai định dạng và luồng đọc/ghi qua nhiều dịch vụ mà không làm thay đổi giá trị ngoài hợp đồng.
+1. Distinguish **32/64-bit integers**, `BigInteger`, `double`, and `BigDecimal`, along with the concepts of *precision* and *scale*.
+2. Identify when type conversions cause **overflow**, **rounding**, or **loss of significant digits**, even when the program completes without throwing.
+3. Design Java ↔ JSON ↔ MongoDB/Redis/Cassandra/Neo4j conversion contracts that enforce each system's limits.
+4. Specify decimal calculation and rounding rules for currency, tax, and measurements, clearly defining units, scale, and rounding modes.
+5. Choose suitable storage types, indexes, and operations for large numbers, and know when numbers must be stored as strings and the impact on comparison/sorting.
+6. Test boundary values, malformed inputs, and multi-service read/write flows without altering values outside the contract.
 
-## 2. Bốn câu hỏi trước khi chọn kiểu số
+## 2. Four Questions Before Choosing a Numeric Type
 
-Với mỗi trường số, viết rõ:
+For every numeric field, document explicitly:
 
-| Câu hỏi | Ví dụ hợp đồng | Tại sao cần biết |
+| Question | Contract Example | Why It Matters |
 | --- | --- | --- |
-| **Miền giá trị?** | `quantity` là số nguyên không âm, tối đa `10^30` | `long` không chứa được toàn bộ miền này |
-| **Đơn vị?** | `amount` tính bằng USD, `amountMinor` tính bằng cent | `100` có thể là 100 USD hoặc 100 cent |
-| **Độ chính xác?** | `unitPrice` có tối đa 4 chữ số sau dấu thập phân, không được mất chữ số | Không nên lưu vào `double` |
-| **Làm tròn ở đâu?** | Chỉ làm tròn tại bước xuất hóa đơn, theo `HALF_EVEN` và scale 2 | Mỗi service tự làm tròn có thể cho kết quả khác nhau |
+| **Value range?** | `quantity` is a non-negative integer, up to `10^30` | `long` cannot hold the entire range |
+| **Unit?** | `amount` is in USD, `amountMinor` is in cents | `100` could mean 100 USD or 100 cents |
+| **Precision?** | `unitPrice` has up to 4 fractional digits, with no digit loss allowed | Must not be stored in `double` |
+| **Where is rounding applied?** | Round only at invoice generation, using `HALF_EVEN` and scale 2 | Different services rounding independently can disagree |
 
-Một tài liệu yêu cầu tốt hơn câu “lưu số tiền bằng decimal” là:
+A requirement specification far better than "store money as decimal" is:
 
-> Giá bán đầu vào là chuỗi số thập phân hữu hạn, tối đa 16 chữ số nguyên và 4 chữ số thập phân; hệ thống kiểm tra miền giá trị, không tự làm tròn ở bước tiếp nhận. Thuế tính bằng `BigDecimal` ở độ chính xác trung gian đã định nghĩa; chỉ tổng tiền cuối hóa đơn làm tròn đến 2 chữ số thập phân theo `HALF_EVEN`. API trả chuỗi decimal và mã tiền tệ.
+> Input selling price is a finite decimal string with up to 16 integer digits and 4 fractional digits; the system validates the range and never auto-rounds on ingest. Tax is computed with `BigDecimal` at the defined intermediate precision; only the final invoice total is rounded to 2 decimal places using `HALF_EVEN`. The API returns a decimal string and a currency code.
 
-Với định danh như số tài khoản hoặc mã vận đơn, dù chỉ có chữ số, **chưa chắc là một con số để tính toán**. Nếu cần giữ số 0 đầu, không cộng trừ, và độ dài cố định, dùng **chuỗi** ngay từ mô hình miền.
+For identifiers such as account numbers or tracking numbers, even if composed solely of digits, they are **not necessarily numbers for arithmetic**. If you need to preserve leading zeros, avoid arithmetic, and enforce fixed formatting, use **strings** from the domain model onward.
 
-## 3. Java: chọn kiểu số theo ý nghĩa
+## 3. Java: Choosing Numeric Types by Semantics
 
-| Kiểu Java | Phạm vi hoặc cách biểu diễn | Có thể biểu diễn chính xác điều gì? | Cảnh báo |
+| Java Type | Range or Representation | What Can It Represent Exactly? | Warnings |
 | --- | --- | --- | --- |
-| `int` | Signed 32 bit: `-2^31` đến `2^31 - 1` | Số nguyên trong phạm vi | Tràn có thể tạo giá trị sai khi dùng phép toán thường |
-| `long` | Signed 64 bit: `-2^63` đến `2^63 - 1` | Số nguyên trong phạm vi | Không đủ cho số nguyên tùy ý |
-| `BigInteger` | Số nguyên với độ lớn được giới hạn bởi tài nguyên/triển khai | Số nguyên rất lớn | Driver/store đích có thể không hỗ trợ |
-| `float` / `double` | IEEE 754 dấu phẩy động nhị phân; `double` thường có 53 bit độ chính xác phần trị | Một số nguyên/nhị phân hữu hạn trong giới hạn | Nhiều số thập phân như 0.1 không biểu diễn chính xác |
-| `BigDecimal` | Số thập phân bằng **unscaled integer × 10^(-scale)** | Số thập phân hữu hạn với precision/scale do ứng dụng kiểm soát | Phép chia có thể cần rounding mode; lưu xuống store có thể bị giới hạn |
-| `String` | Chuỗi ký tự | Giữ nguyên biểu diễn văn bản của số | Không có toán học, thứ tự từ điển khác thứ tự số |
+| `int` | Signed 32-bit: `-2^31` to `2^31 - 1` | Integers within range | Overflow can silently produce wrong values with standard operators |
+| `long` | Signed 64-bit: `-2^63` to `2^63 - 1` | Integers within range | Insufficient for arbitrary-size integers |
+| `BigInteger` | Integers bounded by available resources/implementation | Very large integers | Target driver/store may not support it natively |
+| `float` / `double` | IEEE 754 binary floating point; `double` typically has 53 bits of significand precision | Certain integers and finite binary fractions within bounds | Many decimals like `0.1` cannot be represented exactly |
+| `BigDecimal` | Decimal number equal to **unscaled integer × 10^(-scale)** | Finite decimals with application-controlled precision/scale | Division may require a rounding mode; target store may impose limits |
+| `String` | Character sequence | Preserves exact textual representation of a number | No arithmetic; lexicographical order differs from numeric order |
 
-### 3.1. Tràn số nguyên là vấn đề độc lập với độ chính xác thập phân
+### 3.1. Integer Overflow Is Separate from Decimal Precision
 
 ```java
 long max = Long.MAX_VALUE;
-long wrong = max + 1;             // Tràn: ra Long.MIN_VALUE
+long wrong = max + 1;             // Overflow: wraps to Long.MIN_VALUE
 
 Math.addExact(max, 1);            // ArithmeticException
 BigInteger exact = BigInteger.valueOf(max).add(BigInteger.ONE);
 
 BigInteger huge = new BigInteger("9223372036854775808");
-// huge.longValueExact();          // ArithmeticException: ngoài phạm vi long
-long truncated = huge.longValue(); // Mất thông tin, không dùng khi cần exact
+// huge.longValueExact();          // ArithmeticException: out of long range
+long truncated = huge.longValue(); // Loses data; do not use when exactness is required
 ```
 
-Đừng dùng `longValue()`, `intValue()`, `doubleValue()` như cách chuyển đổi mặc định nếu cần bảo toàn giá trị. Chọn `longValueExact()`, `intValueExact()` hoặc kiểm tra giới hạn/range trước khi chuyển. Các phép toán nguyên thủy cần phát hiện overflow có thể dùng `Math.addExact`, `subtractExact`, `multiplyExact`.
+Never use `longValue()`, `intValue()`, or `doubleValue()` as default conversions when value preservation is required. Use `longValueExact()`, `intValueExact()`, or explicit range checks before converting. For primitive arithmetic that must detect overflow, use `Math.addExact`, `subtractExact`, and `multiplyExact`.
 
-### 3.2. Số thập phân khác số nhị phân dấu phẩy động
+### 3.2. Decimal Numbers Differ from Binary Floating Point
 
 ```java
 double a = 0.1 + 0.2;
@@ -73,18 +73,18 @@ BigDecimal b = new BigDecimal("0.1")
 System.out.println(b);            // 0.3
 
 BigDecimal risky = new BigDecimal(0.1);
-// Phản ánh xấp xỉ nhị phân của 0.1 đã có trong double.
-BigDecimal fromText = new BigDecimal("0.1"); // Chính xác theo chữ số đầu vào
+// Reflects the binary approximation of 0.1 already present in double.
+BigDecimal fromText = new BigDecimal("0.1"); // Exact per input digits
 ```
 
-`BigDecimal.valueOf(0.1)` thường tạo chuỗi dễ đọc hơn so với `new BigDecimal(0.1)`, nhưng **không phục hồi chữ số đã mất** nếu nguồn ban đầu bị chuyển qua `double`. Với tiền và dữ liệu cần exact decimal, nhận trực tiếp **chuỗi decimal**, `BigDecimal` hoặc số nguyên ở đơn vị nhỏ nhất.
+`BigDecimal.valueOf(0.1)` generally produces a cleaner string representation than `new BigDecimal(0.1)`, yet **it cannot recover lost digits** if the source value already passed through `double`. For money and exact decimal data, accept **decimal strings**, `BigDecimal`, or integers in minor units directly.
 
-### 3.3. Precision và scale không phải cùng một đại lượng
+### 3.3. Precision and Scale Are Different Quantities
 
-- **Precision:** Tổng số chữ số có nghĩa của hệ số thập phân.
-- **Scale:** Số chữ số sau dấu thập phân trong biểu diễn `unscaled × 10^(-scale)`. Scale có thể âm với số dạng lũy thừa 10.
-- `new BigDecimal("12.3400")` có **precision 6**, **scale 4**; giá trị bằng `12.34` nhưng biểu diễn giữ bốn chữ số phần thập phân.
-- `new BigDecimal("1000").stripTrailingZeros()` có thể được biểu diễn dưới dạng khoa học với scale âm; đừng dùng `stripTrailingZeros()` nếu hợp đồng cần giữ cách ghi ban đầu.
+- **Precision:** Total number of significant digits in the decimal coefficient.
+- **Scale:** Number of digits to the right of the decimal point in `unscaled × 10^(-scale)`. Scale can be negative for powers of 10.
+- `new BigDecimal("12.3400")` has **precision 6** and **scale 4**; its numeric value equals `12.34`, while its representation retains four fractional digits.
+- `new BigDecimal("1000").stripTrailingZeros()` can yield scientific representation with a negative scale; avoid `stripTrailingZeros()` if the contract requires preserving the original scale.
 
 ```java
 BigDecimal first = new BigDecimal("1.0");
@@ -98,23 +98,23 @@ System.out.println(first.scale());     // 1
 System.out.println(second.scale());    // 2
 ```
 
-`equals` của `BigDecimal` xét cả scale. Nếu dùng làm khóa trong `Map`/`Set` hoặc so sánh snapshot, phải biết rõ **so sánh giá trị số** hay **so sánh biểu diễn**.
+`BigDecimal.equals` compares scale as well as numeric value. When using `BigDecimal` as keys in `Map`/`Set` or comparing snapshots, be explicit about **numeric equality** versus **representation equality**.
 
-## 4. Quy tắc làm tròn và bảo toàn chữ số
+## 4. Rounding Rules and Preserving Digits
 
-### 4.1. Không để phép chia tự quyết định
+### 4.1. Never Let Division Decide on Its Own
 
 ```java
 BigDecimal one = BigDecimal.ONE;
 BigDecimal three = new BigDecimal("3");
 
-// one.divide(three); // ArithmeticException: kết quả thập phân vô hạn
+// one.divide(three); // ArithmeticException: non-terminating decimal expansion
 BigDecimal rounded = one.divide(
     three, 6, RoundingMode.HALF_EVEN
 ); // 0.333333
 ```
 
-Quy tắc “làm tròn 2 chữ số” vẫn thiếu thông tin: *làm tròn khi nào*, *dùng chế độ nào*, *áp dụng trên từng dòng hay tổng*? Hai cách khác nhau cho kết quả khác nhau:
+A rule stating "round to 2 decimal places" is incomplete: *when is rounding applied*, *which rounding mode is used*, and *is it applied per line item or on the total*? Different approaches yield different results:
 
 ```java
 BigDecimal line1 = new BigDecimal("0.005");
@@ -127,19 +127,19 @@ BigDecimal roundTotal = line1.add(line2)
     .setScale(2, RoundingMode.HALF_UP);            // 0.01
 ```
 
-Hệ thống phải thống nhất cách tính theo yêu cầu nghiệp vụ/pháp lý, không mặc định hai cách tương đương.
+The system must standardize the calculation according to business and regulatory requirements rather than assuming both approaches are equivalent.
 
-### 4.2. Rounding mode thường gặp
+### 4.2. Common Rounding Modes
 
-| Chế độ | Ý nghĩa rút gọn | Khi sử dụng |
+| Mode | Short Meaning | When Used |
 | --- | --- | --- |
-| `UNNECESSARY` | Từ chối nếu cần làm tròn | Validate dữ liệu nhập không vượt scale cho phép |
-| `HALF_UP` | Khi đúng nửa đơn vị, làm tròn ra xa 0 | Một số quy tắc giá và tính tiền |
-| `HALF_EVEN` | Khi đúng nửa đơn vị, chọn chữ số cuối chẵn | Giảm thiên lệch tích lũy trong một số phép tính |
-| `DOWN` | Bỏ phần dư theo hướng về 0 | Khi nghiệp vụ chỉ cho cắt phần lẻ |
-| `CEILING` / `FLOOR` | Làm tròn hướng +∞ / -∞ | Phải phân biệt số âm, không nhầm với “lên/xuống” theo độ lớn |
+| `UNNECESSARY` | Reject if rounding is required | Validate that input does not exceed allowed scale |
+| `HALF_UP` | At exact half-unit, round away from 0 | Certain pricing and billing rules |
+| `HALF_EVEN` | At exact half-unit, round toward even last digit | Reduces cumulative bias across many calculations |
+| `DOWN` | Truncate remainder toward 0 | When business rules permit only truncation |
+| `CEILING` / `FLOOR` | Round toward +∞ / -∞ | Must distinguish negative numbers; do not confuse with away-from/toward zero by magnitude |
 
-Dùng `MathContext` khi hợp đồng quy định **số chữ số có nghĩa** cho phép toán; `setScale` khi quy định **số chữ số sau dấu thập phân**.
+Use `MathContext` when the contract specifies **significant digits** for an operation; use `setScale` when specifying **digits after the decimal point**.
 
 ```java
 BigDecimal source = new BigDecimal("1234.56789");
@@ -152,11 +152,11 @@ BigDecimal fourSignificantDigits = source.round(
 ); // 1235
 ```
 
-Hai kết quả trả lời hai yêu cầu khác nhau. `MathContext.DECIMAL128` sử dụng 34 chữ số có nghĩa cho các phép tính Java có chỉ định context; nó **không tự biến mọi `BigDecimal` thành BSON Decimal128** hay cho phép lưu giá trị vượt giới hạn Decimal128.
+These two results answer two different requirements. `MathContext.DECIMAL128` uses 34 significant digits for Java calculations specifying that context; it **does not turn every `BigDecimal` into BSON Decimal128** or allow storing values beyond Decimal128's limits.
 
-### 4.3. Đổi tiền sang đơn vị nhỏ nhất một cách kiểm soát
+### 4.3. Controlled Conversion of Money to Minor Units
 
-Ví dụ nghiệp vụ chỉ dùng USD với **2 chữ số sau dấu thập phân** và đảm bảo tổng số cent nằm trong `long`:
+Suppose a domain uses only USD with **2 fractional digits** and guarantees total cents fit in `long`:
 
 ```java
 static long toUsdCents(BigDecimal usd) {
@@ -173,16 +173,16 @@ BigDecimal back = fromUsdCents(cents);           // 19.99
 
 // toUsdCents(new BigDecimal("19.999")); // ArithmeticException
 // toUsdCents(new BigDecimal("99999999999999999999.99"));
-// -> ArithmeticException khi vượt miền long
+// -> ArithmeticException when exceeding long range
 ```
 
-Giá trị lớn hơn phạm vi `long` phải được mô hình hóa bằng `BigInteger` ở đơn vị nhỏ nhất, hoặc decimal native đủ rộng nếu kho dữ liệu hỗ trợ. **Không giả định mọi tiền tệ có 2 chữ số lẻ**: cần bảng quy tắc cho từng currency và loại nghiệp vụ.
+Values larger than `long` must be modeled as `BigInteger` in minor units, or as a sufficiently wide native decimal if supported by the data store. **Never assume every currency has 2 decimal places**: maintain a rule table per currency and business operation.
 
-## 5. Ranh giới truyền dữ liệu: JSON, JavaScript và API
+## 5. Data Transport Boundaries: JSON, JavaScript, and APIs
 
-JSON có cú pháp số nhưng **không quy định** tất cả thư viện phải lưu số bằng kiểu có độ chính xác vô hạn. JavaScript `Number` thường sử dụng dấu phẩy động nhị phân 64 bit: các số nguyên liên tiếp chỉ được biểu diễn chính xác trong vùng `-(2^53 - 1)` đến `2^53 - 1`. Một backend Java có thể trả JSON hợp lệ nhưng trình duyệt đã đổi giá trị khi parse.
+JSON has numeric syntax, but **it does not require** libraries to store numbers with infinite precision. JavaScript's `Number` uses 64-bit binary floating point: consecutive integers are represented exactly only within `-(2^53 - 1)` to `2^53 - 1`. A Java backend can emit valid JSON that a browser silently alters during parsing.
 
-Ví dụ dễ xảy ra:
+Common failure example:
 
 ```json
 {
@@ -192,7 +192,7 @@ Ví dụ dễ xảy ra:
 }
 ```
 
-Client dùng JavaScript `JSON.parse` có thể không bảo toàn số nguyên lớn; `amount` cũng không trở thành decimal exact chỉ vì biểu diễn trên JSON có hai chữ số. Khi API cần exact, cân nhắc kiểu **chuỗi decimal trong hợp đồng**:
+Clients using JavaScript `JSON.parse` may fail to preserve large integers; likewise, `amount` does not become an exact decimal merely because its JSON literal has two fractional digits. When an API requires exactness, consider **decimal strings in the contract**:
 
 ```json
 {
@@ -204,42 +204,42 @@ Client dùng JavaScript `JSON.parse` có thể không bảo toàn số nguyên l
 }
 ```
 
-Quy tắc triển khai:
+Implementation rules:
 
-1. Định nghĩa format canonical: dấu `-` nếu âm, dấu chấm `.` cho phần thập phân, không dấu phân cách hàng nghìn, không dựa locale. Có hay không chấp nhận exponent `e/E` phải rõ.
-2. Định nghĩa giới hạn ký tự, số chữ số nguyên, chữ số phần lẻ, miền giá trị và độ chính xác. Tránh parse chuỗi có hàng triệu chữ số.
-3. Nếu API xuất chuỗi, client **không chuyển sang `Number` để rồi chuyển lại**. Client cần thư viện decimal/integer arbitrary precision, hoặc giữ chuỗi khi chỉ hiển thị.
-4. Nếu API xuất số JSON, phải có hợp đồng cho client: kiểu nào xử lý, số nguyên tối đa bao nhiêu, làm tròn ở đâu.
-5. Không serialize số lớn thành notation khoa học một cách bất ngờ. `toPlainString()` phù hợp khi cần chuỗi thập phân không exponent, nhưng phải giới hạn scale để tránh chuỗi quá dài.
-6. Khi tạo chữ ký request/idempotency hash, nhất quán cách chuẩn hóa `1.0`, `1.00`, `+1`, `01`; nếu scale có nghĩa nghiệp vụ, không tự loại các số 0 cuối.
+1. Define a canonical format: `-` sign if negative, `.` for the decimal separator, no thousands separators, and locale-independent. Specify whether `e/E` exponents are accepted.
+2. Define limits on character length, integer digits, fractional digits, value bounds, and precision. Avoid parsing strings with millions of digits.
+3. If the API emits strings, clients **must not convert them to `Number` and back**. Clients should use an arbitrary-precision decimal/integer library, or keep them as strings for display.
+4. If the API emits JSON numbers, publish a clear client contract: which types process them, maximum safe integer, and where rounding occurs.
+5. Do not unexpectedly serialize large numbers in scientific notation. `toPlainString()` is suitable when a non-exponential decimal string is desired, provided scale is bounded to avoid huge strings.
+6. When computing request signatures or idempotency hashes, standardize normalization of `1.0`, `1.00`, `+1`, and `01`; if scale carries business meaning, do not strip trailing zeros automatically.
 
-Một định danh toàn số nên dùng string ngay cả khi hiện nằm trong phạm vi `long`. Nhu cầu giữ số 0 đầu, format hoặc mở rộng định danh có thể khiến phép toán số trở thành sai mô hình.
+An all-digit identifier should use `String` even if it currently fits within `long`. Requirements around leading zeros, formatting, or identifier growth can make numeric arithmetic the wrong model.
 
-## 6. Ma trận khả năng biểu diễn trong NoSQL
+## 6. NoSQL Representation Capability Matrix
 
-| Nhu cầu | MongoDB (BSON) | Redis | Cassandra (CQL) | Neo4j (property) |
+| Need | MongoDB (BSON) | Redis | Cassandra (CQL) | Neo4j (property) |
 | --- | --- | --- | --- | --- |
-| Số nguyên signed 32 bit | `Int32` | Chuỗi/giá trị integer do lệnh xử lý | `int` | `INTEGER` 64 bit |
-| Số nguyên signed 64 bit | `Int64` | `INCRBY` và các lệnh số nguyên trong phạm vi signed 64 bit | `bigint` | `INTEGER` 64 bit |
-| Số nguyên vượt 64 bit | Không có BSON BigInteger native; cân nhắc `Decimal128` nếu khớp hoặc chuỗi/schema riêng | Lưu chuỗi; phép toán số nguyên tiêu chuẩn không đủ | `varint`, Java `BigInteger` | Không có property BigInteger tùy ý native; lưu chuỗi hoặc mô hình riêng |
-| Thập phân chính xác | BSON `Decimal128` với **34 chữ số có nghĩa** và dải số mũ hữu hạn | Chuỗi decimal hoặc integer scaled; không có decimal tùy ý native cho lệnh số học thông dụng | `decimal`, Java `BigDecimal` | Không có property BigDecimal native; dùng integer scaled/chuỗi |
-| Số dấu phẩy động | `Double` | Lệnh số thực/ZSET score với semantics dấu phẩy động | `float`, `double` | `FLOAT` (double precision) |
-| Sắp xếp/range theo giá trị số | Đúng khi dùng kiểu số tương thích và index phù hợp | ZSET score có giới hạn độ chính xác; chuỗi thì theo thứ tự từ điển | Kiểu native số trong clustering/index theo truy vấn thiết kế | `INTEGER`/`FLOAT` có so sánh số; chuỗi theo từ điển |
+| Signed 32-bit integer | `Int32` | String/integer value processed by commands | `int` | 64-bit `INTEGER` |
+| Signed 64-bit integer | `Int64` | `INCRBY` and integer commands within signed 64-bit range | `bigint` | 64-bit `INTEGER` |
+| Integer beyond 64 bits | No native BSON BigInteger; consider `Decimal128` if it fits, or string/custom schema | Store as string; standard integer commands are insufficient | `varint`, Java `BigInteger` | No native arbitrary BigInteger property; store as string or separate model |
+| Exact decimal | BSON `Decimal128` with **34 significant digits** and finite exponent range | Decimal string or scaled integer; no native arbitrary decimal for common arithmetic commands | `decimal`, Java `BigDecimal` | No native BigDecimal property; use scaled integer or string |
+| Floating point | `Double` | Float commands / ZSET score with floating-point semantics | `float`, `double` | `FLOAT` (double precision) |
+| Numeric sorting/range queries | Accurate with compatible numeric types and appropriate indexes | ZSET scores have precision limits; strings sort lexicographically | Native numeric types in clustering/indexes per query design | `INTEGER`/`FLOAT` compare numerically; strings sort lexicographically |
 
-Đây là các **kiểu dữ liệu và giới hạn nguyên tắc**, không phải lời hứa mọi truy vấn đều nhanh. Khi chọn lưu số ở dạng chuỗi, các phép cộng, lọc range, sort và index theo thứ tự số có thể yêu cầu cấu trúc dữ liệu khác hoặc tiền xử lý.
+These are **type capabilities and foundational constraints**, not a guarantee that every query will be fast. When storing numbers as strings, addition, range filtering, sorting, and numeric indexing may require alternative structures or preprocessing.
 
-## 7. MongoDB: Int64, Double và BSON Decimal128
+## 7. MongoDB: Int64, Double, and BSON Decimal128
 
-### 7.1. Chọn đúng BSON type
+### 7.1. Choosing the Right BSON Type
 
-MongoDB có các BSON numeric type thường gặp: `int32`, `int64`, `double`, `decimal128`.
+MongoDB provides common BSON numeric types: `int32`, `int64`, `double`, and `decimal128`.
 
-- `Int32/Int64` chứa số nguyên đúng phạm vi; `Int64` không đủ cho mọi `BigInteger`.
-- `Double` có giới hạn độ chính xác nhị phân; không dùng làm nguồn sự thật cho tiền cần decimal exact.
-- `Decimal128` lưu decimal theo IEEE 754 decimal128 với **tối đa 34 chữ số có nghĩa**, phạm vi exponent hữu hạn. `BigDecimal` Java có thể có nhiều chữ số hơn và **không phải mọi giá trị `BigDecimal` đều biểu diễn chính xác bằng Decimal128**.
-- Decimal128 có các giá trị đặc biệt như NaN/Infinity. Nếu nghiệp vụ chỉ chấp nhận tiền hữu hạn, cần validate và tránh đưa giá trị đặc biệt vào pipeline.
+- `Int32/Int64` hold integers within their respective ranges; `Int64` cannot hold arbitrary `BigInteger` values.
+- `Double` has binary floating-point precision limits; do not use it as the source of truth for money requiring exact decimals.
+- `Decimal128` stores IEEE 754 decimal128 values with up to **34 significant digits** and a finite exponent range. Java `BigDecimal` can have more digits, and **not every `BigDecimal` can be represented exactly as Decimal128**.
+- Decimal128 includes special values like NaN/Infinity. If the domain accepts only finite monetary amounts, validate and keep special values out of pipelines.
 
-**Ví dụ Java MongoDB Sync Driver** (giả định `collection` là `MongoCollection<Document>`, import được lược bớt):
+**Java MongoDB Sync Driver example** (assuming `collection` is `MongoCollection<Document>`, imports condensed):
 
 ```java
 import org.bson.Document;
@@ -248,9 +248,9 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 
 BigDecimal price = new BigDecimal("12345678901234567890.1234");
-Decimal128 storedPrice = new Decimal128(price); // Giá trị minh họa nằm trong giới hạn
+Decimal128 storedPrice = new Decimal128(price); // Illustrative value within limits
 
-// Long chỉ dùng sau khi kiểm tra giới hạn.
+// Use Long only after checking bounds.
 BigInteger suppliedCount = new BigInteger("9223372036854775807");
 long count64 = suppliedCount.longValueExact();
 
@@ -274,9 +274,9 @@ if (recovered.compareTo(price) != 0) {
 }
 ```
 
-Giá trị vượt số chữ số có nghĩa/range mà Decimal128 chứa được phải **bị từ chối ở ranh giới chuyển kiểu** hoặc chuyển sang cách lưu khác được khai báo, không âm thầm giảm precision. `Decimal128.bigDecimalValue()` chỉ áp dụng cho giá trị có thể quy đổi thành `BigDecimal` hữu hạn theo semantics tương ứng.
+Values exceeding Decimal128's significant-digit or exponent limits must be **rejected at the conversion boundary** or routed to a declared alternative storage format—never silently rounded down. `Decimal128.bigDecimalValue()` applies only to values convertible to finite `BigDecimal` under its semantics.
 
-MongoDB Extended JSON có cách biểu diễn kiểu rõ ràng, ví dụ:
+MongoDB Extended JSON expresses types explicitly, for example:
 
 ```json
 {
@@ -285,21 +285,21 @@ MongoDB Extended JSON có cách biểu diễn kiểu rõ ràng, ví dụ:
 }
 ```
 
-Đây là dạng **Extended JSON** để bảo toàn metadata BSON khi truyền/hiển thị trong công cụ MongoDB; API HTTP thông thường không tự hiểu `$numberDecimal` nếu chưa có hợp đồng xử lý.
+This is **Extended JSON** used to preserve BSON metadata across MongoDB tools/serialization; ordinary HTTP APIs do not automatically understand `$numberDecimal` without an explicit contract.
 
-### 7.2. Chỉ mục, filter và update cần giữ cùng kiểu
+### 7.2. Indexes, Filters, and Updates Must Keep Consistent Types
 
-Giả sử `amount` lưu bằng Decimal128. Ứng dụng nên gửi literal/bound parameter Decimal128 khi cần so sánh số ở trường đó. Tránh một phần dữ liệu lưu `Double`, phần khác `Decimal128` chỉ vì nguồn nhập khác nhau; kiểu không nhất quán khiến việc chẩn đoán, tổng hợp, round-trip và ứng dụng schema validation phức tạp.
+Suppose `amount` is stored as Decimal128. The application should pass Decimal128 literals or bound parameters when comparing numbers on that field. Avoid storing `Double` in some documents and `Decimal128` in others due to differing ingest paths; mixed types complicate diagnostics, aggregation, round-trips, and schema validation.
 
-Nếu tăng tiền bằng `$inc`, giá trị tăng phải có kiểu decimal thích hợp; ngoài ra cần tính rõ ranh giới nguyên tử và business transaction. Không lấy số từ JSON, parse thành `double` rồi convert lại Decimal128: chữ số đã mất không thể phục hồi.
+When incrementing monetary amounts with `$inc`, the increment value must use the proper decimal type, and atomic/transaction boundaries must be clear. Never parse a JSON number into `double` and convert it back to Decimal128: lost digits cannot be recovered.
 
-**Quyết định thiết kế:** Cần hơn 34 chữ số có nghĩa hoặc exponent ngoài Decimal128? Có thể lưu canonical decimal string cùng trường metadata scale/unit, hoặc tách thành một mô hình chuyên biệt; khi đó index so sánh số và aggregation native không còn tự nhiên. Đừng đặt mục tiêu lưu được “vô hạn chữ số” rồi mặc định mọi truy vấn range vẫn làm việc như numeric native.
+**Design decision:** Need more than 34 significant digits or exponents outside Decimal128? You can store a canonical decimal string alongside scale/unit metadata, or use a specialized model, noting that native numeric indexing and aggregation will no longer apply directly. Do not aim to store "unlimited digits" and assume range queries will continue working like native numeric fields.
 
-## 8. Redis: integer command, ZSET score và decimal string
+## 8. Redis: Integer Commands, ZSET Scores, and Decimal Strings
 
-Redis lưu giá trị key-value chủ yếu như byte/string và cung cấp một số lệnh số học trên nội dung có dạng số.
+Redis stores key-value data primarily as bytes/strings and provides arithmetic commands over numeric-formatted contents.
 
-### 8.1. Các lệnh integer có giới hạn signed 64 bit
+### 8.1. Integer Commands Are Bounded by Signed 64-Bit Range
 
 ```redis
 SET order:104:amountMinor 1999
@@ -307,50 +307,50 @@ INCRBY order:104:amountMinor 1
 GET order:104:amountMinor
 ```
 
-`INCR`/`INCRBY` và `HINCRBY` làm việc trên số nguyên trong phạm vi signed 64 bit. Nếu giá trị hoặc kết quả vượt phạm vi, server trả lỗi; không thể dùng những lệnh này để cộng `BigInteger` có hàng trăm chữ số.
+`INCR`/`INCRBY` and `HINCRBY` operate on signed 64-bit integers. If the stored value or result overflows, the server returns an error; these commands cannot add a hundred-digit `BigInteger`.
 
-Java với Lettuce (biến `connection` là `StatefulRedisConnection<String,String>`):
+Java with Lettuce (`connection` is `StatefulRedisConnection<String,String>`):
 
 ```java
 long deltaMinor = 1999L;
 String key = "orders:prod:balanceMinor:account-42";
 
 Long newBalanceMinor = connection.sync().incrby(key, deltaMinor);
-// Redis xử lý phép tăng trên một key như một thao tác nguyên tử.
-// Exception có thể xảy ra nếu dữ liệu không phải số nguyên hợp lệ hoặc overflow.
+// Redis processes the increment on a single key atomically.
+// Exceptions may occur if data is not a valid integer or overflows.
 ```
 
-Nếu số tiền nằm trong phạm vi signed 64 bit sau khi đổi thành đơn vị nhỏ nhất, **integer scaled** là lựa chọn dễ kiểm chứng. Nếu vượt, phải thiết kế phép toán với `BigInteger` ở ứng dụng, đồng bộ cạnh tranh bằng transaction/CAS hoặc chuyển nguồn sự thật sang store có kiểu phù hợp.
+If monetary amounts fit within signed 64-bit integers after converting to minor units, **scaled integers** are straightforward to verify. If they exceed that range, implement `BigInteger` arithmetic in the application with concurrency control via transactions/CAS, or move the source of truth to a store with suitable native types.
 
-### 8.2. Decimal string không tự có phép toán decimal chính xác
+### 8.2. Decimal Strings Do Not Automatically Provide Exact Decimal Arithmetic
 
 ```redis
 SET invoice:104:taxAmount "0.0750"
 GET invoice:104:taxAmount
 ```
 
-Java có thể đọc chuỗi và gọi `new BigDecimal(value)`, nhưng nếu nhiều request cùng đọc–tính–ghi bằng `GET` rồi `SET` riêng lẻ, chúng có thể ghi đè nhau. Cần dùng `WATCH/MULTI/EXEC` và retry có giới hạn, hoặc tập trung thao tác vào một nguồn có transaction phù hợp.
+Java can read the string and call `new BigDecimal(value)`, but if concurrent requests perform separate `GET`–compute–`SET` cycles, they can overwrite one another. Use `WATCH/MULTI/EXEC` with bounded retries, or centralize writes in a store with suitable transaction semantics.
 
-`INCRBYFLOAT` và việc dùng số thực qua script Lua không phù hợp để cam kết **decimal exact** cho tiền. Redis Lua truyền thống dùng số kiểu dấu phẩy động trong các phép toán; `tonumber` với số nguyên rất lớn có thể mất chữ số. Nếu nghiệp vụ cần decimal có độ chính xác vô hạn, phải chủ động chọn thuật toán, giới hạn và cơ chế đồng thời chứ không gọi một lệnh float rồi mong kết quả exact.
+`INCRBYFLOAT` and floating-point arithmetic in Lua scripts are unsuitable for guaranteeing **exact decimals** for money. Traditional Redis Lua uses floating-point numbers for arithmetic; `tonumber` on very large integers can lose digits. If the domain requires arbitrary-precision decimals, choose the algorithm, bounds, and concurrency mechanism explicitly rather than calling a float command and hoping for exact results.
 
-### 8.3. Redis ZSET score không chứa chính xác mọi số lớn
+### 8.3. Redis ZSET Scores Do Not Hold All Large Numbers Exactly
 
-Sorted Set dùng **score dạng floating point double precision**. Điều này hữu ích cho bảng xếp hạng, nhưng score không thể phân biệt mọi số nguyên liên tiếp ngoài vùng an toàn của `Number` 53 bit; cũng không chứa chính xác mọi decimal như `0.1`.
+Sorted Sets use **double-precision floating-point scores**. This works well for leaderboards, but scores cannot distinguish all consecutive integers outside the 53-bit `Number` safe range, nor represent decimals like `0.1` exactly.
 
-Ví dụ hai ID thứ tự có thể khác nhau:
+For example, two distinct sequential IDs:
 
 ```text
 9007199254740992
 9007199254740993
 ```
 
-Chuyển trực tiếp hai số này sang ZSET score có thể khiến chúng không còn phân biệt theo kỳ vọng. Nếu giá trị lớn là ID, **lưu ID trong member** và chỉ dùng score cho một thuộc tính có miền/độ chính xác phù hợp. Nếu phải sort số nguyên tùy ý, cân nhắc mô hình khóa cố định bề rộng và mã hóa thứ tự được thiết kế/kiểm thử, hoặc sử dụng store hỗ trợ numeric native tương ứng. Sort chuỗi số bình thường theo từ điển sẽ cho `"10" < "2"`, khác thứ tự số.
+Converting both directly to ZSET scores can cause them to collapse instead of remaining distinct. If large values are IDs, **store the ID in the member** and use scores only for an attribute whose range and precision fit. If you must sort arbitrary integers, consider fixed-width keys and order-preserving encodings designed and tested for the purpose, or use a store with native numeric support. Lexicographical sorting of ordinary numeric strings places `"10" < "2"`, contrary to numeric order.
 
-## 9. Cassandra: CQL varint và decimal cho dữ liệu chính xác rộng
+## 9. Cassandra: CQL `varint` and `decimal` for Wide-Precision Data
 
-Cassandra có nhiều kiểu CQL: `int` (32 bit), `bigint` (signed 64 bit), `varint` (số nguyên độ chính xác tùy ý) và `decimal` (số thập phân độ chính xác tùy ý theo mô hình decimal). Với Cassandra Java Driver 4, `varint` ánh xạ thuận tiện sang `BigInteger` và `decimal` sang `BigDecimal`.
+Cassandra provides several CQL numeric types: `int` (32-bit), `bigint` (signed 64-bit), `varint` (arbitrary-precision integer), and `decimal` (arbitrary-precision decimal per the CQL decimal model). With Cassandra Java Driver 4, `varint` maps naturally to `BigInteger` and `decimal` maps to `BigDecimal`.
 
-### 9.1. Schema theo kiểu số thực sự cần
+### 9.1. Schema Matching Actual Numeric Needs
 
 ```sql
 CREATE TABLE metrics_by_id (
@@ -361,9 +361,9 @@ CREATE TABLE metrics_by_id (
 );
 ```
 
-Ở schema này, `exact_count` có thể chứa số nguyên lớn hơn `long`; `exact_rate` giữ decimal theo representation được lưu. Cassandra `decimal` không bị ràng buộc bởi giới hạn cố định **34 chữ số có nghĩa** giống BSON Decimal128. Tuy nhiên, dữ liệu quá dài vẫn tốn lưu trữ, băng thông và CPU; ứng dụng phải áp hạn mức theo domain.
+In this schema, `exact_count` can hold integers larger than `long`, and `exact_rate` preserves the decimal per its stored representation. Cassandra `decimal` is not capped at **34 significant digits** like BSON Decimal128. However, overly long numbers still consume storage, bandwidth, and CPU; the application must enforce domain bounds.
 
-### 9.2. Java Driver: bind trực tiếp BigInteger và BigDecimal
+### 9.2. Java Driver: Binding `BigInteger` and `BigDecimal` Directly
 
 ```java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -400,27 +400,27 @@ if (!storedCount.equals(exactCount)
 }
 ```
 
-`session` là `CqlSession` đang dùng lại, keyspace đã được chọn đúng và table đã được tạo trước. `getBigDecimal`/`getBigInteger` cần kiểm tra `null` nếu schema cho phép giá trị thiếu; ví dụ này giả định bản ghi tồn tại và hai trường có giá trị.
+`session` is a reused `CqlSession`, the keyspace is selected, and the table already exists. `getBigDecimal`/`getBigInteger` require `null` checks if the schema permits missing values; this example assumes the row exists and both columns are populated.
 
-### 9.3. Độ chính xác không có nghĩa là không có giới hạn
+### 9.3. Arbitrary Precision Does Not Mean Unlimited
 
-Cassandra `decimal`/`varint` hỗ trợ miền giá trị rộng, nhưng vẫn có giới hạn vật lý về kích thước, số chữ số, băng thông, bộ nhớ, độ trễ và độ lớn của partition. **Tránh** nhận số với precision/scale tùy ý từ HTTP rồi ghi không kiểm soát.
+Cassandra `decimal`/`varint` support wide ranges, yet physical limits on size, digit count, bandwidth, memory, latency, and partition size still apply. **Avoid** accepting arbitrary precision/scale from HTTP inputs and writing them unchecked.
 
-Chỉ mục và mô hình truy vấn phải đi cùng schema: muốn lọc/sort theo numeric value trong Cassandra không có nghĩa tự động thêm `WHERE exact_rate > ?` trên mọi bảng; truy vấn phải tuân thủ partition/clustering key và cơ chế indexing hỗ trợ. Một cột decimal có thể chính xác về giá trị nhưng không thuận tiện cho một đường truy vấn không được thiết kế trước.
+Indexes and query models must accompany the schema: filtering or sorting by numeric values in Cassandra does not mean you can freely add `WHERE exact_rate > ?` on any table; queries must follow partition/clustering keys and supported indexing mechanisms. A `decimal` column can be exact in value while remaining unsuitable for an unmodeled query path.
 
-Cũng phân biệt `bigint` của Cassandra (64 bit) với `BigInteger` của Java: từ “big” trong tên không có nghĩa là precision vô hạn.
+Also distinguish Cassandra `bigint` (64-bit) from Java `BigInteger`: having "big" in the name does not imply infinite precision.
 
-## 10. Neo4j: thuộc tính Integer, Float và giới hạn của số lớn
+## 10. Neo4j: Integer Properties, Float Properties, and Large-Number Limits
 
-Neo4j property number chủ yếu gồm **`INTEGER` signed 64 bit** và **`FLOAT` dấu phẩy động double precision**. Không có property numeric native có semantics tương đương Java `BigInteger` hoặc `BigDecimal` tùy ý.
+Neo4j numeric properties primarily consist of **signed 64-bit `INTEGER`** and **double-precision floating-point `FLOAT`**. There is no native numeric property with arbitrary Java `BigInteger` or `BigDecimal` semantics.
 
-Khi lưu số tiền:
+When storing monetary values:
 
-- Nếu miền giá trị phù hợp signed 64 bit và có scale cố định, ưu tiên lưu **integer ở đơn vị nhỏ nhất**, kèm currency/scale rõ ràng.
-- Nếu số quá lớn, có thể lưu canonical string hoặc mô hình chuyên biệt, nhưng Cypher không tự cộng/trừ/sắp xếp chuỗi đó theo giá trị số.
-- Không chuyển `BigDecimal` sang `double` rồi lưu `FLOAT` nếu nghiệp vụ yêu cầu decimal exact.
+- If values fit in signed 64-bit integers with a fixed scale, prefer storing an **integer in minor units**, paired with explicit currency/scale.
+- If numbers are too large, you can store a canonical string or use a specialized model, keeping in mind Cypher will not sum, subtract, or sort strings numerically.
+- Never convert `BigDecimal` to `double` and store it as `FLOAT` if the domain requires exact decimals.
 
-Ví dụ Java Neo4j Driver dùng integer scaled:
+Java Neo4j Driver example using scaled integers:
 
 ```java
 BigDecimal usd = new BigDecimal("19.99");
@@ -445,39 +445,39 @@ try (var session = neo4jDriver.session(
 }
 ```
 
-`neo4jDriver` được cấu hình từ trước; các import như `SessionConfig`, `Map`, `BigDecimal` được lược bớt. Trước khi lấy ra JSON/hiển thị, chuyển `amountMinor` thành `BigDecimal.valueOf(amountMinor, 2)`. Tên thuộc tính `amountMinor` giúp tránh hiểu nhầm rằng giá trị `1999` là USD.
+`neo4jDriver` is preconfigured; imports like `SessionConfig`, `Map`, and `BigDecimal` are omitted. Before rendering to JSON/UI, convert `amountMinor` back via `BigDecimal.valueOf(amountMinor, 2)`. Naming the property `amountMinor` prevents mistaking `1999` for `1999 USD`.
 
-**Một câu truy vấn Cypher** như `ORDER BY o.amountText` chỉ sắp xếp từ điển nếu trường được lưu bằng string; nó không có bảo đảm tương đương sort decimal. Nếu cần query theo khoảng tiền và aggregation, lựa chọn numeric storage nên xuất phát từ query contract chứ không chỉ từ việc “lưu được”.
+A **Cypher query** such as `ORDER BY o.amountText` sorts lexicographically when stored as a string; it provides no guarantee equivalent to decimal sorting. If range queries and aggregations on money are needed, let the query contract drive the numeric storage design rather than merely choosing what "can be saved."
 
-## 11. Thiết kế dữ liệu xuyên nhiều store
+## 11. Designing Numeric Data Across Multiple Stores
 
-Hãy xét ứng dụng Java với bốn mục tiêu:
+Consider a Java application with four goals:
 
-| Dữ liệu | Nguồn sự thật được chọn | Bản sao/đích khác | Quy tắc chuyển đổi |
+| Data | Chosen Source of Truth | Other Replicas/Targets | Conversion Rules |
 | --- | --- | --- | --- |
-| Giá bán cần decimal chính xác | MongoDB `Decimal128` khi miền giá trị phù hợp | API JSON, sự kiện | Encode thành canonical decimal string, không đi qua `double` |
-| Số lượng cực lớn | Cassandra `varint` | API, tính toán Java | `BigInteger` ↔ string; không ép sang `long` khi vượt phạm vi |
-| Số dư tích lũy ở đơn vị nhỏ nhất | Redis integer hoặc store giao dịch bền vững theo nghiệp vụ | Dashboard Neo4j/Redis cache | Chỉ dùng `long` khi có bound; chuyển bằng `longValueExact` |
-| Quan hệ đồ thị kèm tổng tiền | Neo4j `INTEGER` minor units nếu đủ phạm vi | Service báo cáo | Currency và scale là phần của hợp đồng; không hiểu tiền bằng float |
+| Selling price requiring exact decimal | MongoDB `Decimal128` when range fits | JSON API, events | Encode as canonical decimal string; never pass through `double` |
+| Very large quantities | Cassandra `varint` | API, Java calculations | `BigInteger` ↔ string; do not cast to `long` when out of range |
+| Cumulative balance in minor units | Redis integer or durable transactional store per domain | Neo4j/Redis cache dashboards | Use `long` only when bounded; convert with `longValueExact` |
+| Graph relationships with order totals | Neo4j `INTEGER` minor units if in range | Reporting service | Currency and scale are part of the contract; never interpret money as float |
 
-Mỗi lần đổi kiểu cần một **ranh giới được kiểm soát**:
+Each type transition requires a **controlled boundary**:
 
 ```mermaid
 flowchart LR
-    A["Đầu vào: decimal string + unit"] --> B["Java: parse + validate"]
+    A["Input: decimal string + unit"] --> B["Java: parse + validate"]
     B --> C["Domain: BigDecimal/BigInteger"]
-    C --> D{"Kiểu đích có chứa chính xác?"}
-    D -->|Có| E["Driver: encode native type"]
-    D -->|Không| F["Từ chối hoặc chọn schema khác"]
+    C --> D{"Does target type hold exact value?"}
+    D -->|Yes| E["Driver: encode native type"]
+    D -->|No| F["Reject or choose alternative schema"]
     E --> G["NoSQL store"]
     G --> H["Driver: decode"]
-    H --> I["Kiểm tra round-trip"]
-    I --> J["API: serialize theo hợp đồng"]
+    H --> I["Verify round-trip"]
+    I --> J["API: serialize per contract"]
 ```
 
-Không nên có nhánh tự động “nếu quá lớn thì ép xuống double”. Khi số không nằm trong miền hỗ trợ, **fail fast** với lỗi validation/schema hợp lý sẽ dễ kiểm soát hơn việc âm thầm ghi sai.
+Never include an automatic fallback branch like "if too large, downcast to double." When a number falls outside the supported range, **failing fast** with a proper validation/schema error is far easier to control than silently writing corrupted values.
 
-### 11.1. Mẫu domain validation ở Java
+### 11.1. Domain Validation Pattern in Java
 
 ```java
 import java.math.BigDecimal;
@@ -498,7 +498,7 @@ record ExactPrice(String currency, BigDecimal amount) {
         if (!"USD".equals(currency) || amount == null) {
             throw new IllegalArgumentException("Invalid currency/amount");
         }
-        // Miền minh họa: 16 chữ số nguyên, tối đa 4 chữ số thập phân.
+        // Illustrative bounds: 16 integer digits, up to 4 decimal digits.
         if (amount.signum() < 0
                 || amount.compareTo(
                     new BigDecimal("9999999999999999.9999")) > 0) {
@@ -509,11 +509,11 @@ record ExactPrice(String currency, BigDecimal amount) {
 }
 ```
 
-Đây là một schema domain minh họa **cố ý giới hạn USD**. `ExactQuantity.value.toString().length()` là cách kiểm tra đơn giản cho số không âm đã parse; tại biên HTTP còn phải giới hạn chiều dài **trước khi gọi `new BigInteger(text)`** để chống input cực lớn. Với `BigDecimal`, giới hạn cả số chữ số, exponent và scale của chuỗi trước/sau parse; đừng chỉ kiểm tra giá trị sau khi một chuỗi exponent cực lớn đã được chấp nhận.
+This illustrative domain schema is **intentionally scoped to USD**. `ExactQuantity.value.toString().length()` is a simple check for an already-parsed non-negative number; at the HTTP boundary, you must also limit string length **before calling `new BigInteger(text)`** to guard against massive inputs. For `BigDecimal`, bound digit count, exponent, and scale both before and after parsing—do not validate value only after an extreme exponent string has already been allocated.
 
-### 11.2. Bảo toàn đơn vị và scale trong event
+### 11.2. Preserving Unit and Scale in Events
 
-Giả sử phát sự kiện tổng tiền từ MongoDB tới dịch vụ đồ thị:
+Suppose an order total event is published from MongoDB to a graph service:
 
 ```json
 {
@@ -527,47 +527,47 @@ Giả sử phát sự kiện tổng tiền từ MongoDB tới dịch vụ đồ 
 }
 ```
 
-Nếu Neo4j lưu số tiền dưới dạng cent, consumer chỉ chuyển khi đã có quy tắc làm tròn xuống scale 2 hoặc xác nhận số lẻ cuối là 0. Với `19.9900`, chuyển ra cent là chính xác; với `19.9990`, phải làm tròn theo chính sách hoặc từ chối, không đơn giản cắt phần thập phân. Event nên có version để consumer biết ý nghĩa trường khi schema thay đổi.
+If Neo4j stores the amount in cents, the consumer converts it only when an explicit rounding rule to scale 2 exists or when trailing fractional digits are verified to be zero. `19.9900` converts cleanly to cents; `19.9990` must be rounded per policy or rejected—never naively truncated. Events should be versioned so consumers know field semantics when the schema evolves.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Nhầm `bigint` với `BigInteger`:** CQL `bigint` và BSON Int64 là signed 64 bit, khác CQL `varint` và Java `BigInteger`.
-2. **Dùng `double` cho tiền:** `0.1 + 0.2` không bằng `0.3` chính xác trong nhị phân floating point.
-3. **Dùng `new BigDecimal(double)` sau khi giá trị đã qua `double`:** Không thể khôi phục chữ số đã mất.
-4. **Gửi số nguyên lớn trong JSON dưới dạng number cho frontend JavaScript:** Mất khả năng phân biệt các ID liên tiếp ngoài vùng an toàn 53 bit.
-5. **Chuyển BigInteger sang long bằng `longValue()`:** Có thể đổi giá trị âm thầm thay vì ném lỗi.
-6. **Coi BSON Decimal128 là decimal vô hạn:** Nó giới hạn 34 chữ số có nghĩa và phạm vi exponent.
-7. **Coi Redis ZSET score là số nguyên tùy ý:** Score là floating point và không giữ mọi integer lớn.
-8. **Coi Neo4j FLOAT là decimal exact:** Cần integer scaled hoặc mô hình khác cho số tiền chính xác.
-9. **Lưu số lớn dạng string rồi dùng ORDER BY/so sánh từ điển:** `"100"` có thể đứng trước `"20"` dù 100 lớn hơn 20.
-10. **Để mỗi service tự quyết quy tắc rounding:** Tính tổng theo từng dòng và theo tổng có thể sai khác.
-11. **Không khóa unit/currency/scale:** `1999` không cho biết đó là 1999 USD, 19.99 USD hay 1999 điểm.
-12. **Không kiểm tra giá trị đặc biệt và input cực lớn:** NaN/Infinity của floating/Decimal128, số mũ cực đoan và hàng triệu chữ số có thể gây lỗi hoặc quá tải.
+1. **Confusing `bigint` with `BigInteger`:** CQL `bigint` and BSON Int64 are signed 64-bit, unlike CQL `varint` and Java `BigInteger`.
+2. **Using `double` for money:** `0.1 + 0.2` does not equal `0.3` exactly in binary floating point.
+3. **Calling `new BigDecimal(double)` after passing through `double`:** Lost digits cannot be recovered.
+4. **Sending large integers as JSON numbers to JavaScript frontends:** Sequential IDs outside the 53-bit safe range become indistinguishable.
+5. **Converting `BigInteger` to `long` with `longValue()`:** Silently wraps/truncates instead of throwing.
+6. **Treating BSON Decimal128 as unlimited decimal:** It is limited to 34 significant digits and a finite exponent range.
+7. **Treating Redis ZSET scores as arbitrary integers:** Scores are floating-point doubles and cannot preserve every large integer.
+8. **Treating Neo4j `FLOAT` as an exact decimal:** Use scaled integers or another model for exact currency.
+9. **Storing large numbers as strings and using `ORDER BY`/lexicographical comparison:** `"100"` sorts before `"20"` even though 100 is greater than 20.
+10. **Letting each service pick its own rounding rule:** Summing line-rounded values and rounding the sum can yield different totals.
+11. **Failing to lock down unit/currency/scale:** `1999` alone does not tell you whether it means 1999 USD, 19.99 USD, or 1999 points.
+12. **Failing to guard against special values and oversized inputs:** Floating-point/Decimal128 NaN/Infinity, extreme exponents, and million-digit strings can cause crashes or resource exhaustion.
 
-## 13. Kiểm thử precision, range và round-trip
+## 13. Testing Precision, Range, and Round-Trips
 
-Một bộ kiểm thử tối thiểu cần kiểm tra cả **giá trị** và **cách biểu diễn** theo hợp đồng.
+A minimal test suite should verify both **numeric value** and **representation** according to the contract.
 
-| Test | Đầu vào | Kết quả kỳ vọng |
+| Test | Input | Expected Result |
 | --- | --- | --- |
-| Overflow Java | `Long.MAX_VALUE + 1` | Dùng phép exact thì phát hiện lỗi |
-| BigInteger vượt signed 64 bit | `9223372036854775808` | Cassandra `varint` giữ nguyên; Mongo Int64/Neo4j INTEGER/Redis INCRBY không nhận dưới dạng integer native |
-| JSON JavaScript | `9007199254740993` | Gửi bằng string để client không làm mất chữ số |
-| Decimal exact | `0.1 + 0.2` | `BigDecimal` từ chuỗi cho `0.3` |
-| Scale | `1.0` và `1.00` | Giá trị bằng nhau qua `compareTo`, scale khác theo `equals` |
-| Rounding half | `0.005` về scale 2 | `HALF_UP` và `HALF_EVEN` theo hợp đồng, không mặc định |
-| Không cho làm tròn | `19.999` về scale 2 | `UNNECESSARY` ném lỗi |
-| MongoDB Decimal128 | Decimal trong giới hạn 34 chữ số có nghĩa | Ghi/đọc và so sánh `BigDecimal` không đổi giá trị |
-| MongoDB vượt Decimal128 | Một giá trị cần hơn 34 chữ số có nghĩa không làm tròn | Từ chối hoặc dùng schema thay thế được khai báo |
-| Redis integer boundary | `INCRBY` từ `Long.MAX_VALUE` thêm 1 | Nhận lỗi overflow, dữ liệu không bị ép vòng |
-| Redis ZSET score | Hai số nguyên liền nhau quanh `2^53` | Không dùng score để giả định nhận diện số nguyên chính xác |
-| Cassandra varint/decimal | 40 chữ số nguyên và decimal precision cao | Round-trip bảo toàn giá trị theo codec |
-| Neo4j amountMinor | `1999` cent, `USD` | Đọc lại thành `19.99` USD theo schema |
-| So sánh string số | `"2"`, `"10"`, `"100"` | Phát hiện thứ tự từ điển khác số học |
-| Đổi đơn vị | USD ↔ cent hoặc ms ↔ s | Có quy tắc scale và kiểm tra tràn/độ chính xác |
-| Ràng buộc input | Chuỗi triệu chữ số hoặc exponent cực đoan | Bị từ chối theo giới hạn trước khi tiêu tốn tài nguyên quá mức |
+| Java overflow | `Long.MAX_VALUE + 1` | Exact arithmetic detects the error |
+| BigInteger beyond signed 64-bit | `9223372036854775808` | Cassandra `varint` preserves it; Mongo Int64 / Neo4j INTEGER / Redis INCRBY reject as native integer |
+| JSON JavaScript safety | `9007199254740993` | Sent as string so clients do not lose digits |
+| Exact decimal | `0.1 + 0.2` | `BigDecimal` from string yields `0.3` |
+| Scale | `1.0` and `1.00` | Equal via `compareTo`, different scale via `equals` |
+| Half-way rounding | `0.005` to scale 2 | `HALF_UP` and `HALF_EVEN` behave per contract, never assumed |
+| Disallow rounding | `19.999` to scale 2 | `UNNECESSARY` throws exception |
+| MongoDB Decimal128 | Decimal within 34 significant digits | Write/read and `BigDecimal` comparison show zero drift |
+| MongoDB beyond Decimal128 | Value needing > 34 significant digits without rounding | Rejected or routed to declared alternative schema |
+| Redis integer boundary | `INCRBY` of 1 from `Long.MAX_VALUE` | Receives overflow error; data does not wrap |
+| Redis ZSET score | Two consecutive integers near `2^53` | Does not rely on score for exact large-integer identity |
+| Cassandra varint/decimal | 40-digit integer and high-precision decimal | Round-trip preserves value via codec |
+| Neo4j amountMinor | `1999` cents, `USD` | Reads back as `19.99` USD per schema |
+| String numeric comparison | `"2"`, `"10"`, `"100"` | Demonstrates lexicographical order differs from numeric order |
+| Unit conversion | USD ↔ cents or ms ↔ s | Explicit scale rule and overflow/precision checks |
+| Input limits | Million-digit string or extreme exponent | Rejected early per bounds before excessive resource consumption |
 
-### 13.1. Ví dụ kiểm tra round-trip trong Java
+### 13.1. Java Round-Trip Verification Example
 
 ```java
 static void assertExact(BigDecimal expected, BigDecimal actual) {
@@ -579,7 +579,7 @@ static void assertExact(BigDecimal expected, BigDecimal actual) {
     }
 }
 
-// Nếu scale là một phần của contract, kiểm tra thêm:
+// If scale is part of the contract, check as well:
 // if (expected.scale() != actual.scale()) throw new AssertionError(...);
 
 static void assertExact(BigInteger expected, BigInteger actual) {
@@ -589,50 +589,49 @@ static void assertExact(BigInteger expected, BigInteger actual) {
 }
 ```
 
-So sánh `compareTo` là đủ khi chỉ quan tâm **giá trị số**; nếu yêu cầu giữ chính xác biểu diễn (ví dụ `19.9900` với scale 4), phải kiểm tra thêm `scale` và chuỗi canonical. Đây là quyết định nghiệp vụ, không có một phép so sánh mặc định đúng cho mọi tình huống.
+Comparing with `compareTo` suffices when only **numeric value** matters; when preserving exact representation (e.g., `19.9900` with scale 4) is required, also verify `scale` and canonical formatting. This is a business decision—there is no single comparison mode right for every scenario.
 
-### 13.2. Test hệ thống trước khi thay schema
+### 13.2. End-to-End Testing Before Schema Changes
 
-Khi đổi một trường từ `long` sang `decimal` hoặc string, hãy chạy phép thử qua toàn bộ đường đi: HTTP request → DTO → domain → driver → store → event → consumer → HTTP response. Các nơi dễ sót gồm serializer JSON, mapping ORM/driver, aggregation, hash/idempotency key, cache, sort, report export và frontend.
+When changing a field from `long` to `decimal` or `string`, test the entire pipeline: HTTP request → DTO → domain → driver → store → event → consumer → HTTP response. Easily overlooked places include JSON serializers, ORM/driver mappings, aggregations, hash/idempotency keys, caches, sorting, report exports, and frontend code.
 
-Trước khi migrate dữ liệu, xác định xem các số đã lưu ở `double` có còn đủ nguồn gốc để phục hồi hay chưa. Đổi kiểu lưu từ double sang Decimal128 **không tự chữa** những chữ số đã mất.
+Before migrating stored data, determine whether numbers previously stored in `double` still have an authoritative source from which to recover. Switching storage from `double` to `Decimal128` **does not automatically heal** digits that were already lost.
 
-## 14. Bài tập thiết kế
+## 14. Design Exercise
 
-**Bối cảnh:** Một nền tảng thương mại điện tử Java dùng MongoDB cho đơn hàng, Redis cho cache và ranking, Cassandra cho chuỗi đo lường/đếm lớn, Neo4j cho quan hệ khách hàng và lịch sử tương tác. Dữ liệu sau cần trao đổi:
+**Context:** A Java e-commerce platform uses MongoDB for orders, Redis for caching and ranking, Cassandra for large measurement/counter series, and Neo4j for customer relationships and interaction history. The following data must be exchanged:
 
-| Trường | Ví dụ | Yêu cầu |
+| Field | Example | Requirements |
 | --- | --- | --- |
-| `orderId` | `"00009223372036854775808"` | Giữ số 0 đầu, không dùng để cộng |
-| `amount` | `"12345678901234567890.1234"` | Decimal exact, currency USD, tối đa 4 chữ số thập phân |
-| `eventCount` | `"123456789012345678901234567890123456789"` | Số nguyên lớn, cần cộng chính xác |
-| `rankScore` | `0.875` | Chấp nhận floating-point nếu chỉ dùng ranking |
-| `invoiceTotal` | `"19.9950"` | Xuất hóa đơn đến 2 chữ số theo một rounding policy xác định |
+| `orderId` | `"00009223372036854775808"` | Preserve leading zeros; never used for arithmetic |
+| `amount` | `"12345678901234567890.1234"` | Exact decimal, USD currency, up to 4 fractional digits |
+| `eventCount` | `"123456789012345678901234567890123456789"` | Large integer, requires exact addition |
+| `rankScore` | `0.875` | Floating-point acceptable if used only for ranking |
+| `invoiceTotal` | `"19.9950"` | Invoiced to 2 decimal places per a defined rounding policy |
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Chọn kiểu Java cho từng trường, giải thích tại sao `long`, `BigInteger`, `BigDecimal`, `String` hay `double` phù hợp hoặc không.
-2. Chọn kiểu lưu của MongoDB, Redis, Cassandra và Neo4j khi dữ liệu đó cần tồn tại ở mỗi nơi. Nêu rõ trường nào **không thể** lưu bằng kiểu số native mà không mất giá trị.
-3. Thiết kế JSON API với quy tắc canonical, validation, unit/scale và lỗi cho input ngoài giới hạn.
-4. Viết ít nhất năm phép thử: overflow, JSON safe integer, Decimal128 giới hạn, Redis score 53 bit, làm tròn trước/sau cộng.
-5. Phân biệt chính sách cho `rankScore` (có thể xấp xỉ) với `amount`/`eventCount` (cần exact). Nếu phải lọc range và sort numeric, thiết kế thêm index hoặc store phù hợp.
+1. Choose the Java type for each field and explain why `long`, `BigInteger`, `BigDecimal`, `String`, or `double` is or is not suitable.
+2. Choose the storage types for MongoDB, Redis, Cassandra, and Neo4j wherever each field must exist. Identify which fields **cannot** be stored as native numbers without losing values.
+3. Design a JSON API specifying canonical format, validation, unit/scale, and error handling for out-of-range inputs.
+4. Write at least five test cases: overflow, JSON safe integer, Decimal128 limit, Redis 53-bit score, and rounding before vs. after addition.
+5. Contrast the policy for `rankScore` (approximate allowed) with `amount`/`eventCount` (exact required). If range filtering and numeric sorting are needed, design the appropriate index or store.
 
-**Gợi ý lời giải:** `orderId` nên là string; `amount` và `invoiceTotal` dùng `BigDecimal` ở Java, MongoDB Decimal128 nếu nằm trong giới hạn; `eventCount` dùng `BigInteger` ở Java và Cassandra `varint`; Neo4j/Redis có thể lưu string nếu chỉ cần hiển thị, nhưng phép toán/sort sẽ cần giải pháp riêng. Với `rankScore`, double/ZSET score có thể đủ khi hợp đồng chấp nhận sai số. Không làm tròn `invoiceTotal` trước khi biết giai đoạn tính toán nào được phép.
+**Solution hints:** `orderId` should be a string; `amount` and `invoiceTotal` use `BigDecimal` in Java and MongoDB Decimal128 if within bounds; `eventCount` uses `BigInteger` in Java and Cassandra `varint`; Neo4j/Redis can store strings if only display is needed, though arithmetic/sorting will require separate solutions. For `rankScore`, `double`/ZSET score can suffice when the contract permits approximation. Never round `invoiceTotal` before knowing which calculation stage permits rounding.
 
-## 15. Checklist đưa kiểu số vào production
+## 15. Checklist Before Taking Numeric Types to Production
 
-- [ ] Trường có miền giá trị min/max, dấu âm, unit/currency và scale được tài liệu hóa.
-- [ ] Chọn `BigInteger` hoặc `BigDecimal` khi cần exact; các chuyển đổi về primitive dùng API kiểm tra phạm vi.
-- [ ] Rounding mode, thời điểm làm tròn và cấp độ precision trung gian được quy định.
-- [ ] Biên HTTP kiểm tra định dạng, độ dài, precision, scale và exponent trước khi parse/tính toán.
-- [ ] JSON hợp đồng bảo toàn số nguyên lớn, decimal exact và số 0 đầu nếu có.
-- [ ] MongoDB lưu Decimal128 **chỉ khi** giá trị nằm trong 34 chữ số có nghĩa và dải hợp lệ.
-- [ ] Redis integer commands không vượt signed 64 bit; ZSET score không bị dùng như integer arbitrary precision.
-- [ ] Cassandra `varint`/`decimal` được áp giới hạn tài nguyên, schema và query phù hợp.
-- [ ] Neo4j số tiền lưu bằng integer scaled khi đủ phạm vi, hoặc schema khác được nêu rõ.
-- [ ] String numeric được phân biệt với native numeric về range filter, sort, index và aggregation.
-- [ ] Có test round-trip từ request đến response qua các store và event consumer.
-- [ ] Schema migration và client cũ không làm thay đổi ý nghĩa số khi mở rộng miền giá trị.
+- [ ] Every field has documented min/max bounds, sign rules, unit/currency, and scale.
+- [ ] `BigInteger` or `BigDecimal` is chosen when exactness is needed; primitive conversions use range-checked APIs.
+- [ ] Rounding mode, rounding stage, and intermediate precision are explicitly defined.
+- [ ] HTTP boundaries validate format, length, precision, scale, and exponents before parsing/computation.
+- [ ] JSON contracts preserve large integers, exact decimals, and leading zeros where applicable.
+- [ ] MongoDB stores `Decimal128` **only when** values stay within 34 significant digits and valid bounds.
+- [ ] Redis integer commands stay within signed 64 bits; ZSET scores are never used as arbitrary-precision integers.
+- [ ] Cassandra `varint`/`decimal` have resource limits, schemas, and matching query patterns enforced.
+- [ ] Neo4j monetary values use scaled integers when within bounds, or an explicitly documented alternative schema.
+- [ ] Numeric strings are kept distinct from native numerics regarding range filters, sorting, indexes, and aggregations.
+- [ ] Round-trip tests run from request to response across all stores and event consumers.
+- [ ] Schema migrations and legacy clients do not alter numeric meaning during expansion.
 
-**Tiêu chí hoàn thành:** Với bất kỳ trường số nào, người thiết kế phải nói được **miền giá trị**, **độ chính xác yêu cầu**, **đơn vị và scale**, **chính sách làm tròn**, **kiểu Java/NoSQL** và **phép thử round-trip chứng minh không mất thông tin**. Viết rõ sáu điều này trước khi nối các driver giúp hệ thống tránh những sai số âm thầm và lựa chọn đúng mô hình dữ liệu ngay từ đầu.
-
+**Completion criteria:** For any numeric field, the designer must be able to state its **value range**, **required precision**, **unit and scale**, **rounding policy**, **Java/NoSQL types**, and **round-trip tests proving zero unintended data loss**. Writing down these six items before wiring up drivers prevents silent numerical drift and ensures the right data model from day one.

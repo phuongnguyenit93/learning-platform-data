@@ -1,20 +1,20 @@
-# Lựa chọn kích thước pool theo khả năng cơ sở dữ liệu
+# Choosing Pool Size Based on Database Capacity
 
-Một ứng dụng **JDBC** thường phục vụ nhiều yêu cầu đồng thời, trong khi việc tạo kết nối vật lý đến cơ sở dữ liệu quan hệ tốn thời gian và tài nguyên. **Connection pool** giữ lại các kết nối để tái sử dụng: ứng dụng mượn một `Connection`, thực hiện SQL qua `PreparedStatement`, đọc `ResultSet` rồi gọi `close()` để trả kết nối về pool. Nhờ vậy, nhiều request không phải mở phiên kết nối mới từ đầu.
+A **JDBC** application typically serves many concurrent requests, while creating a physical connection to a relational database consumes time and resources. A **connection pool** retains connections for reuse: the application borrows a `Connection`, executes SQL via `PreparedStatement`, reads `ResultSet`, and calls `close()` to return the connection to the pool. As a result, many requests do not have to open a new connection session from scratch.
 
-Nhưng pool càng lớn **không có nghĩa hệ thống càng nhanh**. Mỗi kết nối vật lý tiêu thụ tài nguyên phía DBMS; quá nhiều truy vấn chạy đồng thời có thể gây tranh chấp CPU, I/O, khóa và bộ nhớ. Trong chương **Pool kết nối**, bài này hướng dẫn cách chọn kích thước pool dựa trên **khả năng thực tế của cơ sở dữ liệu**, giới hạn kết nối, số instance ứng dụng, thời gian giữ kết nối và số liệu kiểm thử tải. Các ví dụ bám theo `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và transaction JDBC chuẩn.
+However, a larger pool **does not mean a faster system**. Each physical connection consumes resources on the DBMS side; too many queries running concurrently can cause CPU, I/O, lock, and memory contention. Within the **Connection Pooling** chapter, this lesson explains how to choose pool size based on **actual database capacity**, connection limits, number of application instances, connection hold time, and load test metrics. Examples follow standard `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, and JDBC transactions.
 
-> **Thông điệp chính:** Chọn `maximumPoolSize` không phải bằng số request đồng thời hay `max_connections` của DBMS, mà bằng **mức đồng thời hữu ích** mà DB chịu được, trong giới hạn tổng tất cả các pool và dựa trên đo đạc dưới tải thực tế.
+> **Key message:** Choose `maximumPoolSize` not by the number of concurrent requests or the DBMS's `max_connections`, but by the **useful concurrency** the DB can sustain, within the total budget of all pools and based on measurements under real load.
 
-## 1. Pool kết nối giúp gì và giới hạn ở đâu?
+## 1. What Does a Connection Pool Help With, and Where Are Its Limits?
 
-Một `DataSource` là giao diện chuẩn `javax.sql.DataSource` để lấy `Connection`. Bản thân tên `DataSource` **không bảo đảm có pool**: đối tượng thực thi có thể tạo một kết nối mới mỗi lần, hoặc dùng thư viện pool như HikariCP, Apache Commons DBCP hay pool do application server quản lý. Các tham số như `maximumPoolSize`, `minimumIdle` và `connectionTimeout` là cấu hình của **pool cụ thể**, không phải phương thức chung của `java.sql.Connection`.
+A `DataSource` is the standard `javax.sql.DataSource` interface for obtaining a `Connection`. The name `DataSource` itself **does not guarantee a pool**: the underlying implementation may create a new connection every time, or use a pooling library such as HikariCP, Apache Commons DBCP, or an application-server-managed pool. Parameters such as `maximumPoolSize`, `minimumIdle`, and `connectionTimeout` are configurations of a **specific pool**, not generic methods of `java.sql.Connection`.
 
-Sơ đồ luồng yêu cầu:
+Request flow diagram:
 
 ```mermaid
 flowchart LR
-    A[Request từ ứng dụng] --> B[Hàng đợi chờ Connection]
+    A[Request from application] --> B[Connection wait queue]
     B --> C[Connection pool]
     C --> D1[Connection 1]
     C --> D2[Connection 2]
@@ -24,149 +24,149 @@ flowchart LR
     D3 --> E
 ```
 
-Khi có kết nối nhàn rỗi, pool có thể cấp ngay; nếu tất cả đang được mượn mà pool đã đạt giới hạn, yêu cầu mới thường **chờ tối đa một thời gian cấu hình**, rồi nhận lỗi nếu không có kết nối. Khi ứng dụng gọi `Connection.close()` trên kết nối do pool cấp, thông thường đó là hành động **trả kết nối logic về pool**; không nhất thiết đóng socket vật lý.
+When an idle connection is available, the pool can grant it immediately; if all are borrowed and the pool has reached its limit, new requests usually **wait up to a configured duration**, then receive an error if no connection becomes available. When the application calls `Connection.close()` on a pool-issued connection, that is normally the action of **returning the logical connection to the pool**; it does not necessarily close the physical socket.
 
-Đổi lại, ứng dụng phải đóng kết nối đúng cách và trả về trong trạng thái phù hợp. Một pool có 30 kết nối nhưng 25 kết nối bị giữ trong lúc chờ HTTP bên ngoài thường không hiệu quả bằng pool nhỏ hơn được sử dụng đúng vòng đời.
+In return, the application must close connections properly and return them in an appropriate state. A pool of 30 connections where 25 are held during external HTTP waits is often less effective than a smaller pool used with proper lifecycles.
 
-### Pool không sửa được câu SQL chậm
+### A Pool Does Not Fix Slow SQL Queries
 
-| Nút thắt | Tăng pool có giúp không? | Cách tiếp cận |
+| Bottleneck | Does Increasing the Pool Help? | Approach |
 | --- | --- | --- |
-| Mở kết nối mới trên mọi request | Có thể: pool giảm chi phí thiết lập phiên. | Dùng `DataSource` có pool và tái sử dụng connection. |
-| Thiếu kết nối trong lúc DB còn tài nguyên rảnh | Có thể, đến một mức nhất định. | Tăng có kiểm soát, kiểm tra wait time và throughput. |
-| CPU DB đã gần bão hòa | Thường không; còn có thể làm p95/p99 xấu đi. | Tối ưu SQL/index, giảm tải, cache phù hợp hoặc tăng năng lực DB. |
-| Chờ khóa, deadlock, transaction dài | Tăng pool có thể tạo thêm giao dịch cạnh tranh. | Rút ngắn transaction, xem isolation, thứ tự khóa, index. |
-| I/O/transaction log là nút thắt | Thêm request đồng thời không tạo ra I/O nhanh hơn. | Đo IOPS, wait events, batching và thiết kế ghi. |
-| Connection bị giữ trong lúc gọi dịch vụ khác | Tăng pool chỉ che triệu chứng trong một thời gian. | Đóng kết nối trước các bước chờ không cần DB. |
+| Opening a new connection on every request | Potentially: a pool reduces session setup overhead. | Use a pooled `DataSource` and reuse connections. |
+| Running out of connections while DB still has idle resources | Potentially, up to a point. | Increase with control, monitor wait time and throughput. |
+| DB CPU is already near saturation | Usually no; can even worsen p95/p99. | Optimize SQL/indexes, reduce load, add appropriate caching, or scale DB capacity. |
+| Lock waits, deadlocks, long transactions | Increasing the pool can create more competing transactions. | Shorten transactions, review isolation, lock order, indexes. |
+| I/O or transaction log is the bottleneck | More concurrent requests do not produce faster I/O. | Measure IOPS, wait events, batching, and write design. |
+| Connections held during external service calls | Increasing the pool only masks symptoms temporarily. | Close connections before wait steps that do not need the DB. |
 
-## 2. Hai giới hạn khác nhau: số phiên kết nối và công suất xử lý
+## 2. Two Different Limits: Session Count and Processing Capacity
 
-### 2.1. Giới hạn kết nối do DBMS cho phép
+### 2.1. Connection Limit Allowed by the DBMS
 
-DBMS thường có giới hạn hoặc chi phí thực tế cho số kết nối đồng thời. Ví dụ, PostgreSQL có cấu hình `max_connections`; những hệ quản trị khác có cơ chế giới hạn phiên, worker hoặc tài nguyên tương ứng. Giới hạn đó phải chừa chỗ cho:
+DBMSs typically have a hard limit or practical cost for concurrent connections. For example, PostgreSQL has the `max_connections` setting; other database systems have corresponding session, worker, or resource limits. That limit must leave room for:
 
-- Kết nối quản trị, giám sát, migration, công cụ vận hành;
-- Dịch vụ khác cùng dùng một DBMS hoặc cùng endpoint DB;
-- Job định kỳ, kết nối replica/routing và các pool khác;
-- Số instance tối đa khi auto-scaling hoặc **rolling deployment**, khi instance cũ và mới cùng tồn tại;
-- Phần dự phòng cho trường hợp sự cố, failover và các hoạt động khẩn cấp.
+- Administrative, monitoring, migration, and operational tool connections;
+- Other services sharing the same DBMS or DB endpoint;
+- Scheduled jobs, replica/routing connections, and other pools;
+- Maximum instances during auto-scaling or **rolling deployments**, when old and new instances coexist;
+- Reserves for incidents, failover, and emergency operations.
 
-Một phép kiểm tra sức chứa sơ bộ:
+A preliminary capacity check:
 
 \[
-\sum_{\text{tất cả pool truy cập cùng DB}} \text{maxPoolSize}
+\sum_{\text{all pools accessing the same DB}} \text{maxPoolSize}
 \;\leq\;
-\text{giới hạn phiên DBMS}
+\text{DBMS session limit}
 \;-\;
-\text{phiên dành cho dịch vụ khác}
+\text{sessions for other services}
 \;-\;
-\text{phần dự phòng quản trị/vận hành}
+\text{admin/operations reserve}
 \]
 
-Đây là **ràng buộc trên** phục vụ lập kế hoạch, không phải yêu cầu phải mở đủ số kết nối đó. Một số pool chỉ tạo thêm kết nối khi có tải; một số có lượng kết nối tối thiểu nhàn rỗi. Cũng cần phân biệt số kết nối **được cấu hình tối đa** với số **thực sự đang mở** tại một thời điểm.
+This is an **upper bound** for planning, not a requirement to open that many connections. Some pools only create additional connections under load; some keep a minimum number of idle connections. You must also distinguish the **configured maximum** connections from the number **actually open** at a given moment.
 
-### 2.2. Giới hạn công suất xử lý hữu ích
+### 2.2. Useful Processing Capacity Limit
 
-Một DBMS có thể cho phép 200 phiên kết nối nhưng đạt thông lượng tốt nhất khi chỉ có vài chục truy vấn hoạt động mạnh tại một thời điểm. Các kết nối vượt quá vùng tối ưu có thể làm tăng chuyển ngữ cảnh, cạnh tranh buffer cache, hàng đợi I/O và chờ khóa. Đây thường là **điểm gối** (*knee*) của đồ thị hiệu năng: tăng đồng thời sau điểm đó làm độ trễ tăng nhanh mà throughput gần như không cải thiện.
+A DBMS might allow 200 connection sessions yet achieve its best throughput when only a few dozen queries are actively running at once. Connections beyond the optimal zone can increase context switching, buffer cache contention, I/O queuing, and lock waits. This is typically the **knee** of the performance curve: increasing concurrency past that point makes latency climb rapidly while throughput barely improves.
 
-Vì vậy cần trả lời **hai câu hỏi tách biệt**:
+Therefore, **two separate questions** must be answered:
 
-1. **DB cho phép bao nhiêu phiên kết nối?** Đây là giới hạn kỹ thuật và vận hành.
-2. **DB xử lý hiệu quả bao nhiêu công việc SQL đồng thời?** Đây là giới hạn hiệu năng, phải đo với loại truy vấn, index, dữ liệu và phần cứng thật.
+1. **How many connection sessions does the DB allow?** This is a technical and operational limit.
+2. **How much concurrent SQL work can the DB process efficiently?** This is a performance limit that must be measured with real query types, indexes, data, and hardware.
 
-Kích thước pool nên thỏa **cả hai**, đồng thời phải có năng lực chờ và phân phối tải hợp lý ở phía ứng dụng.
+Pool size should satisfy **both**, while maintaining reasonable queuing capacity and load shedding on the application side.
 
-## 3. Tính tổng các pool khi ứng dụng có nhiều replica
+## 3. Summing Pools When an Application Has Multiple Replicas
 
-Không tính mỗi instance như thể nó là ứng dụng duy nhất. Giả sử một dịch vụ chạy 6 replica, mỗi replica có một pool tối đa 20 kết nối tới **cùng một DB primary**. Riêng dịch vụ này có thể yêu cầu đến:
+Do not calculate each instance as if it were the only application. Suppose a service runs 6 replicas, each with a pool of up to 20 connections to **the same primary DB**. This service alone can demand up to:
 
 \[
-6 \times 20 = 120 \text{ kết nối}
+6 \times 20 = 120 \text{ connections}
 \]
 
-Nếu khi triển khai cuốn chiếu có 8 replica tồn tại tạm thời, mức tối đa có thể thành:
+If during a rolling deployment 8 replicas temporarily coexist, the maximum can become:
 
 \[
-8 \times 20 = 160 \text{ kết nối}
+8 \times 20 = 160 \text{ connections}
 \]
 
-Khi DBMS giới hạn 180 phiên và còn các ứng dụng, công cụ quản trị hoặc pool khác, 160 có thể đã vượt ngân sách thực tế dù **mỗi instance chỉ khai báo 20**.
+When the DBMS limits sessions to 180 and other applications, admin tools, or pools also exist, 160 may already exceed the real budget even though **each instance only declares 20**.
 
-Xét một ví dụ lập ngân sách, các số đều **giả định để minh họa**:
+Consider a budgeting example where all numbers are **hypothetical for illustration**:
 
-| Hạng mục | Số kết nối |
+| Item | Connection Count |
 | --- | ---: |
-| Giới hạn phiên DBMS được phép dùng | 200 |
-| Dự phòng quản trị/giám sát/khẩn cấp | 30 |
-| Dịch vụ khác và công việc nền | 30 |
-| **Còn lại cho dịch vụ đang tính** | **140** |
-| Số replica có thể cùng tồn tại khi rollout | **8** |
-| Giới hạn **theo ngân sách phiên** của một pool/replica | **17** (vì 8 × 17 = 136) |
+| Allowed DBMS session limit | 200 |
+| Reserve for admin/monitoring/emergencies | 30 |
+| Other services and background tasks | 30 |
+| **Remaining for the service being sized** | **140** |
+| Max coexisting replicas during rollout | **8** |
+| **Session-budget ceiling** per pool/replica | **17** (since 8 × 17 = 136) |
 
-**17 chỉ là trần số phiên theo ví dụ, không phải kích thước pool được khuyến nghị.** Nếu DB chỉ xử lý hiệu quả khoảng 48 truy vấn nặng đồng thời cho dịch vụ này, một cấu hình 17 trên 8 replica cho phép tới 136 connection đang mượn, có thể làm hệ thống chậm hơn. Kích thước cần chọn dựa thêm trên nhu cầu mượn và kết quả kiểm thử tải.
+**17 is only an illustrative session ceiling, not a recommended pool size.** If the DB only processes around 48 heavy concurrent queries efficiently for this service, a setting of 17 across 8 replicas allows up to 136 borrowed connections, which can slow the system down. The chosen size must also factor in borrow demand and load test results.
 
-Với nhiều `DataSource` (pool đọc, pool ghi, pool cho job, pool cho tenant...), phải cộng đúng các pool cùng truy cập **một tài nguyên DB có chung giới hạn**. Nếu có primary và read replica riêng biệt, lập ngân sách **theo từng endpoint** và kiểm tra chỗ đọc/ghi có thể chuyển hướng khi failover. Nếu một job mở thêm pool mới, nó không được miễn trừ ngân sách chỉ vì không phải request HTTP.
+With multiple `DataSource`s (read pool, write pool, job pool, tenant pools...), you must sum specifically those pools accessing **a DB resource with a shared limit**. If there are separate primary and read replicas, budget **per endpoint** and check where reads/writes might redirect during failover. If a job opens an additional pool, it is not exempt from the budget merely because it is not an HTTP request.
 
-## 4. Ước lượng nhu cầu bằng throughput và thời gian giữ kết nối
+## 4. Estimating Demand Using Throughput and Connection Hold Time
 
-Khi tải đã tương đối ổn định, **định luật Little** đưa ra một mối quan hệ thực dụng:
+When load is relatively steady, **Little's Law** gives a practical relationship:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó, khi **xét riêng đoạn đã mượn connection**:
+Where, **considering only the borrowed-connection segment**:
 
-- \(L\): số kết nối đang được mượn **trung bình**;
-- \(\lambda\): số đơn vị công việc sử dụng kết nối mỗi giây;
-- \(W\): **thời gian giữ connection trung bình** (giây) cho một lần mượn.
+- \(L\): **average** number of currently borrowed connections;
+- \(\lambda\): units of work using a connection per second;
+- \(W\): **average connection hold time** (seconds) per borrow.
 
-Ví dụ, dịch vụ nhận 300 request/giây, mỗi request đúng một lần mượn connection, thời gian giữ trung bình 60 ms:
+For example, a service receives 300 requests/second, each request borrows a connection once, and average hold time is 60 ms:
 
 \[
 L = 300 \times 0{,}060 = 18
 \]
 
-Vậy trung bình khoảng **18 connection đang được mượn trên toàn dịch vụ**, không phải 300. Với 6 replica phân tải đều, trung bình khoảng **3 connection đang bận trên một replica**. Tuy nhiên, chọn pool đúng 3 mỗi replica có thể khiến các đợt tăng đột ngột phải chờ. Có thể **thử** 6–8 kết nối mỗi replica, rồi điều chỉnh theo phân phối tải và khả năng DB; đây là điểm khởi đầu thực nghiệm, không phải công thức bảo đảm tối ưu.
+So on average about **18 connections are borrowed across the whole service**, not 300. With 6 evenly balanced replicas, that is roughly **3 busy connections per replica**. However, choosing a pool of exactly 3 per replica may force sudden spikes to wait. You might **try** 6–8 connections per replica, then adjust according to load distribution and DB capacity; this is an empirical starting point, not a formula guaranteeing optimality.
 
-**Điều kiện để phép tính không gây hiểu nhầm:**
+**Conditions so the calculation does not mislead:**
 
-1. \(\lambda\) là **số lần mượn connection mỗi giây**, không nhất thiết bằng QPS. Nếu một request mượn hai lần, phải tính hai lần; nếu một transaction xử lý nhiều request, cần định nghĩa lại đơn vị.
-2. \(W\) tính **từ lúc được cấp kết nối đến lúc `close()`/trả về pool**, bao gồm thời gian Java giữ nó dù không chạy SQL. **Không** dùng riêng thời gian chạy câu truy vấn làm `W` nếu còn mapping, xử lý dữ liệu hoặc gọi dịch vụ bên ngoài.
-3. `L` chỉ là **trung bình** trong điều kiện tương đối ổn định. Nó không biểu diễn p95/p99, burst, mất cân bằng giữa replica hoặc giới hạn tài nguyên DB.
-4. Công thức giúp phát hiện nhu cầu, **không tự đưa ra kích thước pool tối ưu**. Cần thêm headroom dựa trên biến động thực tế và giới hạn đồng thời hữu ích từ DB.
+1. \(\lambda\) is **connection borrows per second**, not necessarily equal to QPS. If one request borrows twice, count twice; if one transaction handles multiple requests, redefine the unit.
+2. \(W\) is measured **from when the connection is granted until `close()`/return to pool**, including time Java holds it without running SQL. **Do not** use only query execution time as `W` if mapping, data processing, or external service calls also occur.
+3. `L` is only an **average** under relatively steady conditions. It does not represent p95/p99, bursts, imbalance between replicas, or DB resource limits.
+4. The formula helps reveal demand; it **does not directly output the optimal pool size**. Headroom must be added based on actual variance and the DB's useful concurrency limit.
 
-Nếu p99 thời gian giữ kết nối tăng mạnh vì transaction chờ khóa, số connection đang bận tăng dù lượng request không đổi. Chỉ tăng pool có thể **làm hiện tượng cạnh tranh khóa nặng hơn**. Vì vậy phải tìm hiểu *vì sao* thời gian giữ connection tăng trước khi nới giới hạn.
+If p99 connection hold time surges because transactions are waiting on locks, the number of busy connections increases even though request volume has not changed. Simply increasing the pool can **worsen lock contention**. Therefore, investigate *why* connection hold time increased before loosening limits.
 
-## 5. Pool nhỏ quá và lớn quá biểu hiện ra sao?
+## 5. How Undersized and Oversized Pools Manifest
 
-| Hiện tượng đo được | Khả năng giải thích | Hướng kiểm tra |
+| Observed Symptom | Likely Explanation | Investigation Direction |
 | --- | --- | --- |
-| Nhiều request chờ lấy connection, DB CPU/I/O còn thấp, SQL nhanh. | Pool có thể đang quá nhỏ hoặc một số request giữ connection không cần thiết. | Xem active, idle, pending, hold time; tối ưu vòng đời rồi mới tăng pool. |
-| Pool luôn full, số request timeout cao, DB CPU/lock wait cao. | DB đang bão hòa hoặc transaction tắc; pool chỉ thể hiện áp lực. | Tối ưu truy vấn/index, giảm độ đồng thời, xử lý locking và giới hạn tải đầu vào. |
-| Tăng từ 8 lên 16 mỗi replica nhưng throughput không tăng, p99 cao hơn. | Đã vượt vùng đồng thời hữu ích của DB. | Quay lại cấu hình tốt hơn, phân tích wait events và đo dưới tải tương đương. |
-| Pool nhiều idle, DB connection count cao, bộ nhớ DB tăng. | Pool được cấp thừa hoặc cấu hình minimum idle lớn. | Điều chỉnh tối thiểu/giới hạn và tính tổng nhiều replica. |
-| Chỉ khi job đêm chạy mới tăng thời gian chờ pool. | Job chiếm kết nối quá lâu hoặc chia sẻ pool không có hạn mức. | Giới hạn concurrency của job, tối ưu batch/transaction, cân nhắc pool riêng có ngân sách chung. |
-| Mở rộng replica nhưng các request lại timeout nhiều hơn. | Tổng số kết nối tăng quá nhanh, DB không tăng công suất. | Tính tổng pool trên số replica tối đa và điều phối auto-scaling. |
+| Many requests wait to acquire a connection; DB CPU/I/O is low; SQL is fast. | Pool may be too small or some requests hold connections unnecessarily. | Check active, idle, pending, hold time; optimize lifecycle before growing pool. |
+| Pool is always full, high request timeouts, high DB CPU/lock waits. | DB is saturated or transactions are stuck; the pool only reflects the pressure. | Optimize queries/indexes, reduce concurrency, address locking, and limit incoming load. |
+| Increasing from 8 to 16 per replica yields no throughput gain, higher p99. | Exceeded the DB's useful concurrency region. | Revert to the better setting, analyze wait events, and measure under equivalent load. |
+| Pool has many idle connections, high DB connection count, rising DB memory. | Pool is over-provisioned or minimum idle is set too high. | Adjust minimum/maximum limits and sum across replicas. |
+| Pool wait time spikes only when nightly jobs run. | Jobs occupy connections too long or share an unthrottled pool. | Limit job concurrency, optimize batch/transactions, consider a separate pool within a shared budget. |
+| Scaling out replicas causes more request timeouts. | Total connections rise too fast while DB gains no capacity. | Sum pools across max replicas and coordinate auto-scaling. |
 
-**Thêm replica ứng dụng không tự tạo thêm sức mạnh xử lý cho cơ sở dữ liệu.** Nếu DB đã là nút thắt, 10 replica cùng mở nhiều connection có thể giảm hiệu năng hơn 5 replica vận hành có kiểm soát.
+**Adding application replicas does not automatically give the database more processing power.** If the DB is already the bottleneck, 10 replicas opening many connections can perform worse than 5 controlled replicas.
 
-### Mối quan hệ giữa thời gian chờ và thông lượng
+### Relationship Between Wait Time and Throughput
 
-Một request có thể gồm:
+A request may consist of:
 
 ```text
-Hàng đợi phía ứng dụng
-  + thời gian chờ pool cấp Connection
-  + thời gian giữ Connection (SQL + mapping + transaction + phần xử lý khác)
-  + các bước ngoài DB sau khi đã trả Connection
+Application-side queue
+  + time waiting for pool to grant Connection
+  + Connection hold time (SQL + mapping + transaction + other processing)
+  + non-DB steps after Connection is returned
 ```
 
-Nếu pool chật, **thời gian chờ lấy connection** tăng. Nếu pool quá lớn và DB bão hòa, **thời gian SQL/transaction** tăng. Cả hai đều làm latency cao, nhưng cách xử lý khác nhau. Chỉ nhìn “pool 100% active” không đủ để kết luận cần tăng kích thước.
+If the pool is tight, **connection acquisition wait time** rises. If the pool is too large and the DB saturates, **SQL/transaction time** rises. Both increase latency, but require different fixes. Looking solely at “pool 100% active” is not enough to conclude you need to increase the size.
 
-## 6. Ví dụ JDBC: đo thời gian mượn và giữ Connection
+## 6. JDBC Example: Measuring Borrow Wait Time and Hold Time
 
-Giả sử bảng mẫu:
+Suppose a sample table:
 
 ```sql
 CREATE TABLE orders (
@@ -175,7 +175,7 @@ CREATE TABLE orders (
 );
 ```
 
-Lớp Java sau dùng `DataSource` được cấu hình sẵn. Nó đo **thời gian chờ cấp connection** và **thời gian giữ sau khi cấp**, đồng thời đóng `ResultSet`, `PreparedStatement`, `Connection` bằng `try-with-resources`. Đây là ví dụ về cách phân biệt hai khoảng thời gian, không thay thế hệ thống metric/telemetry trong môi trường sản xuất.
+The following Java class uses a preconfigured `DataSource`. It measures **time waiting for connection allocation** and **hold time after allocation**, while closing `ResultSet`, `PreparedStatement`, and `Connection` via `try-with-resources`. This is an example of distinguishing those two intervals, not a replacement for production metrics/telemetry systems.
 
 ```java
 import java.sql.Connection;
@@ -209,7 +209,7 @@ public final class OrderLookup {
             String sql = "SELECT status FROM orders WHERE id = ?";
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setLong(1, orderId);
-                ps.setQueryTimeout(5); // Giây; không phải deadline toàn request.
+                ps.setQueryTimeout(5); // Seconds; not the whole request deadline.
 
                 try (ResultSet rows = ps.executeQuery()) {
                     if (!rows.next()) {
@@ -219,7 +219,7 @@ public final class OrderLookup {
                 }
             }
         } finally {
-            // Chạy sau cả close(), kể cả khi đọc SQL phát sinh lỗi.
+            // Runs even after close(), including if reading SQL throws.
             long returnedAt = System.nanoTime();
             observeAcquireTime(acquiredAt - acquireStart);
             observeHoldTime(returnedAt - acquiredAt);
@@ -227,71 +227,71 @@ public final class OrderLookup {
     }
 
     private static void observeAcquireFailure(long nanos) {
-        System.err.println("getConnection thất bại sau ms="
+        System.err.println("getConnection failed after ms="
                 + nanos / 1_000_000.0);
     }
 
     private static void observeAcquireTime(long nanos) {
-        System.out.println("Thời gian chờ/cấp Connection (ms)="
+        System.out.println("Connection wait/acquire time (ms)="
                 + nanos / 1_000_000.0);
     }
 
     private static void observeHoldTime(long nanos) {
-        System.out.println("Thời gian giữ Connection (ms)="
+        System.out.println("Connection hold time (ms)="
                 + nanos / 1_000_000.0);
     }
 }
 ```
 
-Ví dụ sử dụng, giả định ứng dụng đã cung cấp `dataSource` có pool:
+Usage example, assuming the application has provided a pooled `dataSource`:
 
 ```java
 OrderLookup lookup = new OrderLookup(dataSource);
 Optional<String> status = lookup.findStatus(101L);
 ```
 
-Trong hệ thống thật, thay `System.out`/`System.err` bằng các phép đo gộp như histogram, counter và trace. Không ghi từng truy vấn vào log ở tải cao, vì chính hoạt động logging có thể làm tăng thời gian giữ kết nối. Nên đo p50, p95, p99 thay vì chỉ trung bình.
+In a real system, replace `System.out`/`System.err` with aggregated measurements such as histograms, counters, and traces. Do not log every query under high load, as logging itself can increase connection hold time. Measure p50, p95, and p99 rather than just averages.
 
-**Chú ý ý nghĩa phép đo:** `getConnection()` có thể gồm chờ pool, kiểm tra kết nối nhàn rỗi hoặc tạo mới kết nối vật lý. Vì vậy “acquire time” không phải toàn bộ là thời gian xếp hàng. “Hold time” trong ví dụ bao gồm thực thi SQL, đọc một hàng, đóng tài nguyên; còn các thao tác của ứng dụng sau khi `findStatus` trả về **không giữ connection**.
+**Note on measurement meaning:** `getConnection()` can include waiting on the pool, validating an idle connection, or creating a new physical connection. Thus, “acquire time” is not solely queue wait time. “Hold time” in the example includes SQL execution, reading a row, and closing resources; application work after `findStatus` returns **does not hold a connection**.
 
-### Đừng giữ Connection trong các bước không cần DB
+### Do Not Hold a Connection During Steps That Do Not Need the DB
 
-Không nên:
+Avoid:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     String status = readStatus(connection, orderId);
-    callSlowExternalService(status);  // Giữ connection khi chờ mạng!
+    callSlowExternalService(status);  // Holds connection while waiting on network!
 }
 ```
 
-Nên:
+Prefer:
 
 ```java
 String status;
 try (Connection connection = dataSource.getConnection()) {
     status = readStatus(connection, orderId);
 }
-callSlowExternalService(status); // Connection đã được trả pool.
+callSlowExternalService(status); // Connection has been returned to pool.
 ```
 
-Hai ví dụ là đoạn thân phương thức, trong đó `readStatus` và `callSlowExternalService` là hàm nghiệp vụ do ứng dụng cung cấp. Nếu logic cần dữ liệu/transaction nhất quán qua nhiều bước, phải thiết kế lại luồng xử lý; không tách tùy tiện hai thao tác DB vốn cần chung một transaction.
+Both snippets are method bodies where `readStatus` and `callSlowExternalService` are business methods supplied by the application. If logic requires data/transaction consistency across multiple steps, redesign the processing flow; do not arbitrarily split two DB operations that truly belong to one transaction.
 
-## 7. Cấu hình pool: maximum, minimum và timeout
+## 7. Pool Configuration: Maximum, Minimum, and Timeouts
 
-Những tên cấu hình cụ thể thay đổi theo thư viện, nhưng các khái niệm phổ biến gồm:
+Specific configuration names vary by library, though common concepts include:
 
-| Tham số | Tác dụng | Lưu ý |
+| Parameter | Effect | Notes |
 | --- | --- | --- |
-| **Maximum pool size** | Giới hạn tổng kết nối mà pool có thể quản lý cùng lúc. | Tính với số replica, các pool khác và công suất DB. |
-| **Minimum idle** | Số kết nối nhàn rỗi pool cố duy trì, nếu thư viện hỗ trợ. | Quá lớn trên nhiều replica gây lãng phí DB session. |
-| **Connection acquisition timeout** | Thời gian tối đa request chờ mượn connection. | Hết hạn phải xử lý lỗi và áp dụng giới hạn tải, không chờ vô thời hạn. |
-| **Idle timeout** | Điều kiện đóng bớt connection nhàn rỗi khi pool hỗ trợ. | Không chắc có hiệu lực nếu minimum idle bằng maximum size. |
-| **Max lifetime** | Tuổi thọ tối đa trước khi pool thay connection theo chính sách của nó. | Phối hợp thời hạn phía DB/network; không phải giới hạn thời gian transaction. |
-| **Validation/keepalive** | Kiểm tra kết nối còn hoạt động. | Tránh kiểm tra quá dày, theo dõi lỗi tái tạo connection. |
-| **Leak detection threshold** | Báo connection được mượn quá lâu theo cấu hình pool. | Không phải mọi hold lâu là leak; job/SQL chậm có thể bị báo tương tự. |
+| **Maximum pool size** | Caps total connections the pool can manage simultaneously. | Factor in replica count, other pools, and DB capacity. |
+| **Minimum idle** | Idle connections the pool tries to maintain, if supported by library. | Too large across many replicas wastes DB sessions. |
+| **Connection acquisition timeout** | Max time a request waits to borrow a connection. | On expiration, handle errors and enforce load shedding; do not wait indefinitely. |
+| **Idle timeout** | Condition for closing excess idle connections when supported. | May have no effect if minimum idle equals maximum size. |
+| **Max lifetime** | Maximum age before the pool replaces a connection per its policy. | Coordinate with DB/network limits; not a transaction duration limit. |
+| **Validation/keepalive** | Checks whether a connection is still alive. | Avoid overly frequent checks; monitor recreation errors. |
+| **Leak detection threshold** | Reports connections borrowed too long per pool configuration. | Not every long hold is a leak; slow jobs/SQL can trigger similar warnings. |
 
-Ví dụ **chỉ minh họa cấu hình HikariCP** (thư viện bên ngoài API JDBC chuẩn), cần thêm thư viện HikariCP và JDBC driver phù hợp khi chạy:
+Example **illustrating HikariCP configuration only** (a library external to the standard JDBC API), requiring HikariCP and an appropriate JDBC driver to run:
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -302,136 +302,136 @@ HikariConfig config = new HikariConfig();
 config.setJdbcUrl(System.getenv("JDBC_URL"));
 config.setUsername(System.getenv("DB_USER"));
 config.setPassword(System.getenv("DB_PASSWORD"));
-config.setMaximumPoolSize(8);          // Số minh họa, cần đo tải.
-config.setMinimumIdle(2);              // Số minh họa.
-config.setConnectionTimeout(2_000);   // Thời gian chờ (ms).
+config.setMaximumPoolSize(8);          // Illustrative number, requires load testing.
+config.setMinimumIdle(2);              // Illustrative number.
+config.setConnectionTimeout(2_000);   // Wait time (ms).
 
 HikariDataSource pool = new HikariDataSource(config);
 DataSource dataSource = pool;
 
-// Truyền dataSource đến repository/service.
-// Đóng pool bằng pool.close() khi ứng dụng kết thúc.
+// Pass dataSource to repositories/services.
+// Close pool with pool.close() when application terminates.
 ```
 
-`HikariConfig` và `HikariDataSource` **không thuộc JDK**; đây chỉ là ví dụ cách hiện thực pool thông qua `DataSource`. Các giá trị `8`, `2` và `2000 ms` không phải khuyến nghị chung. Không ghi tài khoản/mật khẩu DB vào mã hoặc log; nguồn cấu hình và bí mật phải được quản lý phù hợp. Một ứng dụng sử dụng dependency injection thường tạo một pool duy nhất cho mỗi nguồn DB tại thời điểm khởi động rồi đóng ở lúc shutdown, **không tạo pool mới cho mỗi request**.
+`HikariConfig` and `HikariDataSource` **are not part of the JDK**; this is only an example of implementing a pool via `DataSource`. The values `8`, `2`, and `2000 ms` are not universal recommendations. Do not hardcode DB accounts/passwords in code or logs; configuration sources and secrets must be managed properly. Applications using dependency injection usually create one pool per DB source at startup and close it at shutdown, **not a new pool per request**.
 
-Nếu pool nằm trong application server, có thể cấu hình qua môi trường/JNDI thay vì tạo `HikariDataSource` trong mã ứng dụng. Trong cả hai trường hợp, repository vẫn sử dụng giao diện chuẩn `DataSource`, giúp không phụ thuộc trực tiếp vào API của thư viện pool.
+If the pool resides in an application server, it can be configured via environment/JNDI instead of instantiating `HikariDataSource` in application code. In both cases, repositories still use the standard `DataSource` interface, avoiding direct coupling to a pool library's API.
 
-### Timeout phải phù hợp với chính sách quá tải
+### Timeouts Must Match Overload Policy
 
-Thời gian chờ lấy connection không nên vô hạn. Nếu DB quá tải, để hàng nghìn request chờ trong ứng dụng chỉ tăng dùng RAM, thread và thời gian phản hồi. Một hệ thống có thể cần giới hạn số request đồng thời, giới hạn hàng đợi, rate limiting và từ chối có kiểm soát khi vượt năng lực. **Tăng timeout không làm DB xử lý nhanh hơn**; nó chỉ thay đổi thời gian người dùng chờ trước khi nhận lỗi.
+Connection wait time should not be infinite. If the DB is overloaded, letting thousands of requests wait inside the application only increases RAM, thread usage, and response times. A system may need concurrent request limits, queue bounds, rate limiting, and controlled rejection when capacity is exceeded. **Increasing timeout does not make the DB process faster**; it only changes how long users wait before receiving an error.
 
-`PreparedStatement.setQueryTimeout(seconds)` thuộc **thời gian thực thi statement**, khác với timeout chờ pool. Timeout của transaction, network/socket và request HTTP cũng là những lớp riêng. Không nhầm `maximumPoolSize` với số thread của web server hay số connection mà DBMS có thể phục vụ hiệu quả.
+`PreparedStatement.setQueryTimeout(seconds)` belongs to **statement execution time**, distinct from pool wait timeout. Transaction, network/socket, and HTTP request timeouts are separate layers as well. Do not confuse `maximumPoolSize` with web server thread count or the number of connections the DBMS can serve efficiently.
 
-## 8. Đo tải để tìm kích thước pool hiệu quả
+## 8. Load Testing to Find Effective Pool Size
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Đo workload**: tỷ lệ đọc/ghi, SQL phổ biến, p95/p99 thời gian truy vấn, transaction, số lần mượn `Connection`/request, lượng tải nền.
-2. **Xác lập ngân sách DB session**: tổng giới hạn phiên, phần dự phòng, số replica có thể cùng tồn tại và các dịch vụ/pool khác.
-3. **Ước lượng `L = λW`** trên số liệu hold time để chọn một vùng thử nghiệm ban đầu, không coi nó là đáp án cuối.
-4. **Tải thử với các kích thước pool** từ nhỏ lên lớn trong cùng điều kiện: cùng schema, index, dữ liệu, cấu hình DB và số replica.
-5. **Theo dõi cả ứng dụng lẫn DB**: throughput, acquisition wait p95/p99, active/idle/pending, SQL/transaction latency, CPU, I/O, lock waits, số session, heap/GC.
-6. **Tìm vùng ổn định**: throughput đáp ứng SLO, độ trễ tốt, lỗi chờ pool ít, DB còn khả năng phục hồi khi có burst.
-7. **Kiểm tra thay đổi số replica và sự cố**: autoscaling, rolling deployment, DB failover, job batch chạy song song, tỷ lệ lỗi và thời gian hồi phục.
+1. **Measure the workload**: read/write ratio, common SQL, p95/p99 query times, transactions, `Connection` borrows/request, background load.
+2. **Establish the DB session budget**: total session limit, reserves, coexisting replicas, and other services/pools.
+3. **Estimate `L = λW`** using hold-time data to pick an initial testing range, without treating it as the final answer.
+4. **Load test with different pool sizes** from small to large under identical conditions: same schema, indexes, data, DB config, and replica count.
+5. **Monitor both application and DB**: throughput, acquisition wait p95/p99, active/idle/pending, SQL/transaction latency, CPU, I/O, lock waits, session count, heap/GC.
+6. **Find the stable region**: throughput meets SLO, good latency, few pool wait errors, DB still has headroom to recover from bursts.
+7. **Test replica changes and failures**: autoscaling, rolling deployment, DB failover, concurrent batch jobs, error rate, and recovery time.
 
-Ví dụ **kết quả kiểm thử giả định**, không phải số đo thực tế hoặc ngưỡng chuẩn:
+Example **hypothetical test results**, not real measurements or standard thresholds:
 
-| Pool/replica | Replica | Số kết nối tối đa của dịch vụ | Throughput đạt (req/s) | p95 chờ mượn | CPU DB |
+| Pool/replica | Replicas | Service Max Connections | Achieved Throughput (req/s) | Borrow Wait p95 | DB CPU |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 4 | 4 | 16 | 180 | 75 ms | 60% |
 | 8 | 4 | 32 | 236 | 12 ms | 82% |
 | 16 | 4 | 64 | 233 | 20 ms | 95% |
 
-Nếu tải mục tiêu là 240 req/s, cấu hình **8/replica** có vẻ là ứng viên tốt hơn **16/replica** trong ví dụ: tăng kích thước không tăng throughput, trong khi CPU DB và độ trễ xấu đi. Nhưng còn phải xem p99 tổng thời gian request, lỗi, tranh chấp khóa và khả năng xử lý burst trước khi chọn. Nếu DB đã gần bão hòa ở 8, cần tối ưu truy vấn hoặc năng lực DB, không chỉ thêm connection.
+If the target load is 240 req/s, **8/replica** appears to be a better candidate than **16/replica** in this example: increasing size does not raise throughput, while DB CPU and latency degrade. Still, check total request p99, errors, lock contention, and burst handling before deciding. If the DB is already near saturation at 8, optimize queries or DB capacity rather than just adding connections.
 
-**Đừng so sánh kết quả ở những tải khác nhau rồi rút ra kết luận về pool.** Giữ cùng lượng tải đề nghị, phân phối request và số replica trong từng lượt thử; reset hoặc kiểm soát trạng thái dữ liệu khi benchmark các thao tác ghi. Đồng thời phải đo toàn bộ ứng dụng: nếu DB nhanh mà chi phí xử lý ngoài DB cao, tăng pool ít mang lại lợi ích.
+**Do not compare results at different loads and draw conclusions about the pool.** Keep the offered load, request distribution, and replica count constant across test runs; reset or control data state when benchmarking write operations. Also measure the whole application: if the DB is fast while non-DB processing cost is high, increasing the pool brings little benefit.
 
-### Cách xác định nút thắt bằng các nhóm metric
+### Identifying Bottlenecks via Metric Groups
 
-| Nhóm chỉ số | Nếu có bất thường, ưu tiên điều tra |
+| Metric Group | If Abnormal, Prioritize Investigating |
 | --- | --- |
-| Pool pending và acquire p99 tăng; DB hoạt động thấp | Connection bị giữ không cần thiết, pool nhỏ, leak hoặc phân phối không đều. |
-| Active connection tăng; DB CPU sát giới hạn | Truy vấn tiêu thụ CPU, thiếu index, quá nhiều SQL chạy song song. |
-| Số session lớn nhưng CPU thấp và nhiều wait lock | Transaction/khóa, không phải thiếu connection. |
-| Nhiều connection nhàn rỗi nhưng DB tốn bộ nhớ | Pool/minIdle dư thừa, quá nhiều replica hoặc kết nối ở nhiều dịch vụ. |
-| Timeout tăng cùng lúc với sự cố DB/network | Kiểm tra driver, cấu hình mạng, failover, validation; không giải quyết bằng tăng pool vô hạn. |
+| Pool pending and acquire p99 rise; DB activity is low | Connections held unnecessarily, undersized pool, leaks, or uneven distribution. |
+| Active connections rise; DB CPU near limit | CPU-intensive queries, missing indexes, too many concurrent SQL queries. |
+| High session count but low CPU and high lock waits | Transactions/locks, not lack of connections. |
+| Many idle connections while DB consumes high memory | Excess pool/minIdle, too many replicas, or connections across many services. |
+| Timeouts rise alongside DB/network incidents | Check driver, network config, failover, validation; do not solve by unbounded pool growth. |
 
-## 9. Transaction dài và connection leak làm sai việc sizing
+## 9. Long Transactions and Connection Leaks Distort Sizing
 
-Một request có thể giữ connection lâu dù chỉ chạy vài câu SQL:
+A request can hold a connection for a long time even when running only a few SQL statements:
 
 ```text
-Mượn Connection
+Borrow Connection
     ├── BEGIN transaction
     ├── SELECT
-    ├── gọi API ngoài 3 giây
+    ├── external API call taking 3 seconds
     ├── UPDATE
     └── COMMIT / close
 
-=> Hold time khoảng vài giây, không phải chỉ tổng thời gian SQL.
+=> Hold time is several seconds, not just total SQL duration.
 ```
 
-Chỉ cần 100 request/giây mà thời gian giữ connection tăng từ 50 ms lên 3 giây, theo `L = λW`, số connection được mượn trung bình có thể tăng từ **5** lên **300**. Không có nghĩa ta nên cấu hình pool 300; đây thường là **tín hiệu kiến trúc đang giữ connection sai chỗ**.
+With just 100 requests/second, if connection hold time jumps from 50 ms to 3 seconds, by `L = λW` the average borrowed connections can jump from **5** to **300**. That does not mean you should configure a pool of 300; it is usually **an architectural signal that connections are held in the wrong place**.
 
-Với transaction JDBC:
+For JDBC transactions:
 
-- Dùng `setAutoCommit(false)` khi nhiều lệnh thực sự cần nguyên tử, rồi `commit()` hoặc `rollback()` rõ ràng.
-- Không mở transaction trong lúc chờ người dùng nhập form hoặc gọi dịch vụ bên ngoài. Với bước tích hợp ngoài DB, xem xét transactional outbox, idempotency hoặc thiết kế saga khi phù hợp.
-- Dùng `try-with-resources` để `close()` kể cả khi xảy ra lỗi.
-- Không tự ý thay đổi `autoCommit`, mức isolation hoặc read-only trên kết nối đang do transaction manager/framework quản lý.
-- Khi `commit()` lỗi, trạng thái giao dịch có thể chưa xác định; không mặc định retry toàn bộ thao tác không có idempotency.
-- Nếu rollback hoặc reset connection lỗi, pool cần cơ chế cách ly/loại kết nối không còn trạng thái đáng tin cậy.
+- Use `setAutoCommit(false)` when multiple commands truly require atomicity, then explicitly `commit()` or `rollback()`.
+- Do not open a transaction while waiting for user form input or calling external services. For external integrations, consider transactional outbox, idempotency, or saga designs where appropriate.
+- Use `try-with-resources` to ensure `close()` even when errors occur.
+- Do not manually alter `autoCommit`, isolation level, or read-only on connections managed by a framework/transaction manager.
+- When `commit()` fails, transaction state may be indeterminate; do not blindly retry the whole operation without idempotency.
+- If rollback or connection reset fails, the pool needs a mechanism to quarantine/discard connections whose state is no longer reliable.
 
-**Connection leak** là kết nối không được trả lại đúng vòng đời; **long hold** là kết nối được trả nhưng mất quá nhiều thời gian. Hai hiện tượng đều làm pool cạn, nhưng không nên dùng leak detection để tự động kết luận mọi request dài là rò rỉ.
+A **connection leak** is a connection not returned according to its lifecycle; a **long hold** is a connection returned eventually but taking too long. Both exhaust the pool, but leak detection should not be used to automatically conclude every slow request is a leak.
 
-## 10. Dịch vụ API và job batch nên chia tài nguyên thế nào?
+## 10. How Should API Services and Batch Jobs Share Resources?
 
-Một công việc nhập một triệu dòng có thể chạy hàng giờ. Nếu dùng chung pool với request trực tuyến và mở nhiều transaction đồng thời, job có thể chiếm hầu hết connection, khiến API timeout. Một số phương án:
+A job importing one million rows can run for hours. If it shares a pool with online requests and opens many concurrent transactions, the job can occupy nearly all connections, causing API timeouts. Several options:
 
-| Phương án | Lợi ích | Điều kiện |
+| Option | Benefit | Conditions |
 | --- | --- | --- |
-| Cùng pool nhưng giới hạn concurrency của job | Đơn giản, không tạo thêm cấu hình; chừa khả năng cho API. | Có semaphore/worker limit và quan sát hàng đợi. |
-| Pool riêng cho job batch | Cô lập hàng đợi và timeout của job/API. | **Vẫn tính tổng** hai pool vào ngân sách kết nối DB; không tạo thêm công suất DB. |
-| Commit theo chunk ngắn, checkpoint rõ ràng | Rút ngắn transaction và giúp phục hồi. | Chỉ phù hợp khi nghiệp vụ cho phép không all-or-nothing toàn bộ đợt; cần idempotency. |
-| Staging/bulk load hoặc lịch chạy ngoài giờ cao điểm | Có thể tận dụng công cụ DBMS và phân tách tải. | Phải kiểm tra transaction/rollback, khóa và ràng buộc của DBMS. |
+| Same pool with job concurrency limit | Simple, no extra pool config; preserves capacity for API. | Enforce semaphore/worker limit and monitor queues. |
+| Separate pool for batch jobs | Isolates job and API queues and timeouts. | **Still count the sum** of both pools in DB connection budget; adds no DB capacity. |
+| Commit in short chunks with clear checkpoints | Shortens transactions and aids recovery. | Only suitable when business rules allow non-all-or-nothing across the whole batch; requires idempotency. |
+| Staging/bulk load or off-peak scheduling | Leverages DBMS tools and separates load. | Must check DBMS transactions/rollbacks, locks, and constraints. |
 
-Thêm một pool riêng **không cô lập CPU và I/O** nếu chúng vẫn truy cập cùng một DBMS. Nên đặt giới hạn số worker/job đồng thời độc lập với `maxPoolSize`, theo dõi độ trễ API khi batch chạy, và ưu tiên workload theo yêu cầu của hệ thống.
+Adding a separate pool **does not isolate CPU and I/O** if both still hit the same DBMS. Set a concurrent worker/job limit independently of `maxPoolSize`, monitor API latency while batch runs, and prioritize workloads according to system requirements.
 
-## 11. Checklist chọn pool size trước khi triển khai
+## 11. Pre-Deployment Pool Sizing Checklist
 
-| Câu hỏi | Nếu chưa trả lời được |
+| Question | If Unanswered |
 | --- | --- |
-| DBMS cho phép bao nhiêu connection, cần chừa bao nhiêu cho quản trị và dịch vụ khác? | Chưa có giới hạn cấu hình an toàn cho tổng pool. |
-| Có bao nhiêu replica ở đỉnh và trong lúc rolling deployment? | Chưa tính được mức kết nối tối đa theo toàn hệ thống. |
-| Một request mượn `Connection` mấy lần, hold time p50/p95/p99 là bao nhiêu? | Dễ nhầm request concurrency với nhu cầu pool. |
-| Khi tăng pool, throughput, DB CPU/I/O, lock wait và SQL latency thay đổi thế nào? | Chưa xác định được điểm đồng thời có ích của DB. |
-| Có job batch hoặc pool khác dùng chung DB không? | Ngân sách connection có thể bị cộng thiếu. |
-| Khi chờ quá acquisition timeout, hệ thống sẽ trả lỗi/backpressure ra sao? | Dễ tạo hàng đợi vô hạn và vượt SLO. |
-| Có leak, transaction dài hoặc I/O ngoài DB trong lúc giữ connection không? | Sizing có thể chỉ đang che lỗi vòng đời kết nối. |
-| Pool có reset trạng thái session và thay connection lỗi đúng cách không? | Dễ rò rỉ transaction/isolation giữa các request. |
-| Đã thử tải khi autoscaling, rollout và DB failover chưa? | Kích thước tốt ở điều kiện bình thường có thể thất bại khi vận hành. |
+| How many connections does the DBMS allow, and how many must be reserved for admin and other services? | No safe upper bound for total pool configuration. |
+| How many replicas exist at peak and during rolling deployments? | Cannot calculate system-wide maximum connections. |
+| How many times does one request borrow a `Connection`, and what are hold-time p50/p95/p99? | Easy to confuse request concurrency with pool demand. |
+| As the pool grows, how do throughput, DB CPU/I/O, lock waits, and SQL latency change? | Have not determined the DB's useful concurrency point. |
+| Are batch jobs or other pools sharing the same DB? | Connection budget may be undercounted. |
+| When acquisition timeout expires, how does the system return errors/backpressure? | Risk of unbounded queues and SLO violations. |
+| Are there leaks, long transactions, or non-DB I/O while holding connections? | Sizing may simply be masking connection lifecycle bugs. |
+| Does the pool properly reset session state and replace failed connections? | Risk of transaction/isolation leaks between requests. |
+| Have you load-tested during autoscaling, rollout, and DB failover? | A size that works under normal conditions may fail in operations. |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-**Tình huống:** một ứng dụng JDBC chạy 5 replica, mỗi replica có một connection pool. DBMS cho phép tối đa 150 phiên, còn 20 phiên dự phòng cho quản trị và 30 phiên cho các dịch vụ khác. Khi rolling deployment, tổng số replica của ứng dụng có thể tăng lên 8. Trong tải thử, hệ thống đạt 200 request/giây, mỗi request mượn connection đúng một lần với thời gian giữ trung bình 80 ms. Khi tăng pool từ 8 lên 20 mỗi replica, throughput không tăng nhưng DB CPU và thời gian chờ khóa tăng.
+**Scenario:** a JDBC application runs 5 replicas, each with one connection pool. The DBMS allows at most 150 sessions, with 20 sessions reserved for administration and 30 sessions for other services. During a rolling deployment, the application's total replicas can rise to 8. In load testing, the system achieves 200 requests/second, each request borrowing a connection once with an average hold time of 80 ms. When increasing the pool from 8 to 20 per replica, throughput does not increase while DB CPU and lock wait times rise.
 
-Hãy trả lời:
+Answer the following:
 
-1. Theo ngân sách **số phiên kết nối**, tối đa có thể dành bao nhiêu connection cho ứng dụng này trên toàn hệ thống?
-2. Trong lúc có 8 replica, trần `maxPoolSize`/replica theo ngân sách số phiên là bao nhiêu nếu các replica bằng nhau? Trần này đã là khuyến nghị pool size chưa?
-3. Theo `L = λW`, trung bình toàn ứng dụng cần bao nhiêu kết nối đang được mượn ở mức tải đã đo? Tại sao kết quả đó không đồng nghĩa nên chọn đúng số này làm giới hạn pool?
-4. Tăng pool làm CPU và lock wait tăng nhưng throughput không tăng gợi ý điều gì? Bạn nên đo hoặc tối ưu yếu tố nào trước?
-5. Nếu job batch chạy cùng DB với API, nên xử lý ra sao để job không chiếm hết connection?
-6. Nếu `getConnection()` mất 500 ms nhưng SQL chỉ chạy 10 ms, và nếu SQL mất 500 ms nhưng `getConnection()` chỉ mất 1 ms, hai tình huống gợi ý cách xử lý giống nhau hay khác nhau?
+1. Based on the **session count budget**, what is the maximum number of connections allocatable to this application system-wide?
+2. When 8 replicas exist, what is the `maxPoolSize`/replica ceiling by session budget if replicas are equal? Is this ceiling already a recommended pool size?
+3. According to `L = λW`, how many borrowed connections does the whole application need on average at the measured load? Why does that result not mean choosing that exact number as the pool limit?
+4. When increasing the pool raises CPU and lock waits without raising throughput, what does that suggest? Which factors should you measure or optimize first?
+5. If a batch job runs against the same DB as the API, how should it be handled so the job does not exhaust connections?
+6. If `getConnection()` takes 500 ms while SQL only takes 10 ms, versus if SQL takes 500 ms while `getConnection()` takes 1 ms, do the two situations suggest the same or different fixes?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. `150 - 20 - 30 = 100` kết nối được dành tối đa cho ứng dụng.
-2. Với 8 replica, trần theo số phiên là `floor(100 / 8) = 12` mỗi replica; đây mới chỉ là giới hạn kỹ thuật, không phải tối ưu hiệu năng.
-3. `200 × 0,080 = 16` connection đang được mượn trung bình trên toàn ứng dụng. Cần headroom cho burst, p95/p99 và phân phối không đều, đồng thời kiểm tra khả năng DB.
-4. DB có dấu hiệu quá tải hoặc tranh chấp khi tăng đồng thời; phân tích SQL, index, transaction/khóa, CPU/I/O và thử lại với tải tương đương thay vì tiếp tục tăng pool.
-5. Giới hạn worker/job đồng thời, commit theo chunk nếu nghiệp vụ cho phép, hoặc dùng pool riêng có ngân sách tổng rõ ràng.
-6. Khác nhau: chờ mượn cao với SQL nhanh gợi ý xem pool/connection hold/leak; SQL chậm với acquire nhanh gợi ý xem DB query plan, locks và năng lực xử lý.
+1. `150 - 20 - 30 = 100` maximum connections allocatable to the application.
+2. With 8 replicas, the session-based ceiling is `floor(100 / 8) = 12` per replica; this is only a technical limit, not a performance optimum.
+3. `200 × 0.080 = 16` average borrowed connections across the whole application. Headroom is needed for bursts, p95/p99, and uneven distribution, while also checking DB capacity.
+4. The DB shows signs of overload or contention under higher concurrency; analyze SQL, indexes, transactions/locks, CPU/I/O, and retest at equivalent load instead of continuing to grow the pool.
+5. Limit concurrent workers/jobs, commit in chunks if business logic allows, or use a dedicated pool with a clear total budget.
+6. Different: high borrow wait with fast SQL points toward inspecting pool/connection hold/leaks; slow SQL with fast acquire points toward inspecting DB query plans, locks, and processing capacity.
 
-**Ghi nhớ:** Pool size là một **giới hạn đồng thời**, không phải nút “tăng tốc DB”. Hãy tính **tổng số kết nối của tất cả pool và replica**, chừa dự phòng, ước lượng nhu cầu bằng **thời gian giữ connection** chứ không chỉ thời gian SQL, và chọn kích thước cuối bằng **đo tải** cùng các chỉ số p95/p99, CPU/I/O, khóa và số request chờ. Một pool vừa đủ, trả kết nối nhanh và có backpressure thường tốt hơn một pool thật lớn đẩy mọi áp lực trực tiếp vào DBMS.
+**Key takeaway:** Pool size is a **concurrency limit**, not a “speed up the DB” button. Calculate the **total connections across all pools and replicas**, leave reserves, estimate demand using **connection hold time** rather than SQL time alone, and choose the final size through **load testing** alongside p95/p99, CPU/I/O, lock, and waiting-request metrics. A right-sized pool that returns connections promptly and applies backpressure is generally better than an oversized pool pushing all pressure directly onto the DBMS.

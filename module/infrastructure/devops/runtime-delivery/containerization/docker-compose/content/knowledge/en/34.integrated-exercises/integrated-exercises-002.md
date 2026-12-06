@@ -1,56 +1,56 @@
-# Thêm cache, message broker và worker để kiểm chứng luồng nhiều service
+# Adding Cache, Message Broker, and Worker to Verify a Multi-Service Flow
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Integrated Exercises  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Use Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; practice building reproducible development or integration-test stacks, handling dependencies, secrets, persistent data, and runtime failures.
 
-Một API ban đầu có thể xử lý mọi request ngay trong tiến trình HTTP. Khi công việc trở nên chậm (tạo báo cáo, xử lý ảnh, gửi thông báo hoặc tính toán), người dùng phải chờ lâu, request dễ timeout và scale API không nhất thiết giải quyết được tình trạng nghẽn. Một cách tách trách nhiệm là: API **nhận và xếp việc**, **message broker** giữ thông điệp chờ xử lý, **worker** tiêu thụ việc ở tiến trình/container riêng, còn **cache** lưu trạng thái và kết quả ngắn hạn để client tra cứu nhanh.
+An initial API can process every request directly inside the HTTP process. When tasks become slow (generating reports, processing images, sending notifications, or heavy computation), users have to wait, requests easily time out, and scaling the API alone does not necessarily resolve the bottleneck. One way to separate responsibilities is: the API **accepts and enqueues work**, a **message broker** holds pending messages, a **worker** consumes jobs in a separate process/container, and a **cache** stores short-lived status and results for fast client lookup.
 
-Nhưng thêm Redis, RabbitMQ và worker cũng bổ sung những vấn đề mới: readiness của từng service, DNS nội bộ, credentials, giới hạn tài nguyên, acknowledgement, retry, dữ liệu mất khi cache restart, thứ tự khởi động và quan sát một job đi xuyên nhiều container. Một stack có bốn container ở trạng thái `running` **chưa chứng minh** luồng nhiều service hoạt động đúng.
+However, adding Redis, RabbitMQ, and a worker introduces new concerns: per-service readiness, internal DNS, credentials, resource limits, acknowledgements, retries, data loss on cache restart, startup ordering, and tracing a single job across multiple containers. Having four containers in `running` state **does not prove** the multi-service pipeline works correctly.
 
-Bài này là một **bài thực hành tổng hợp tự chứa**. Bạn sẽ tạo các file minh họa ngay từ nội dung bên dưới, build **một application image** dùng chung cho API và worker, dựng Redis làm cache và RabbitMQ làm broker, gửi một HTTP job, theo dõi nó từ queue sang worker rồi đến kết quả trong Redis. Các bài thử tiếp theo chủ động dừng **worker của riêng lab** để xem thông điệp chờ trong queue, scale worker, khởi động lại cache để hiểu dữ liệu tạm, và quan sát cách hệ thống phục hồi.
+This lesson is a **self-contained integrated exercise**. You will create the illustrative files directly from the content below, build **one shared application image** for both the API and worker, deploy Redis as a cache and RabbitMQ as a broker, submit an HTTP job, and trace it from the queue to the worker and into Redis. Subsequent drills intentionally stop **only the lab's worker** to observe queued messages, scale workers, restart the cache to understand ephemeral data, and observe how the system recovers.
 
-> **Giới hạn an toàn:** Đây là stack học tập trên **Docker daemon local/Docker Desktop được phép thử**, sử dụng thông tin đăng nhập **giả cố định chỉ dành cho lab**, không chứa dữ liệu thật, không publish Redis/RabbitMQ ra host và không có lệnh xóa volume toàn hệ thống. Không triển khai nguyên cấu hình này lên Internet hoặc production. Các phần thử nghiệm được viết thành lệnh cho người học; trong bước biên soạn bài học, chúng **chưa được thực thi**.
+> **Safety boundary:** This is an educational stack on an **approved local Docker daemon / Docker Desktop**, using **hardcoded dummy lab credentials**, no real data, no host publishing for Redis/RabbitMQ, and no system-wide volume deletion commands. Do not deploy this configuration as-is to the Internet or production. The experimental sections are written as commands for learners; during lesson authoring, they **were not executed**.
 
-## 1. Mục tiêu và kết quả cần nộp
+## 1. Objectives and Deliverables
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò khác nhau của **API**, **message broker**, **worker** và **cache**; chỉ ra dữ liệu đi theo hướng nào.
-2. Viết Compose có bốn service giao tiếp qua service DNS, không cần hard-code IP container.
-3. Dùng healthcheck và `depends_on: condition: service_healthy` để giảm race condition lúc khởi động, nhưng không nhầm cơ chế đó với tự phục hồi runtime.
-4. Build một image ứng dụng Python duy nhất dùng cho hai command/API và worker, trong khi Redis/RabbitMQ dùng image riêng.
-5. Cấp biến môi trường, kết nối AMQP/Redis và giới hạn publish port chỉ tại loopback host.
-6. Tạo **durable queue**, publish **persistent messages**, bật publisher confirms; phân biệt các cơ chế đó với bảo đảm “exactly once”.
-7. Xử lý message với **manual ACK sau khi ghi kết quả**; giải thích lúc nào message được requeue.
-8. Gửi job qua `POST /jobs`, lấy job ID, polling `GET /jobs/{id}` và xác minh worker log/Redis/RabbitMQ.
-9. Dừng worker, quan sát queue tích lũy, start lại worker và scale nhiều worker trong cùng Docker Engine.
-10. Khởi động lại Redis và giải thích vì sao trạng thái cache bị mất có thể trả 404 dù job đã xử lý.
-11. Chẩn đoán lỗi port, queue, DNS, auth, persistence, memory, startup và consumer bằng các lệnh Compose/Engine.
-12. Đề xuất cải tiến production: idempotency bền vững, dead-letter queue, outbox, secret manager, monitoring, retention, HA và graceful shutdown.
+1. Explain the distinct roles of the **API**, **message broker**, **worker**, and **cache**, and trace which direction data flows.
+2. Write a Compose setup with four services communicating over service DNS without hardcoding container IPs.
+3. Use healthchecks and `depends_on: condition: service_healthy` to reduce startup race conditions without confusing that mechanism with runtime self-healing.
+4. Build a single Python application image reused across two commands (API and worker), while Redis and RabbitMQ use separate images.
+5. Supply environment variables, AMQP/Redis connections, and restrict host port publishing to loopback only.
+6. Declare a **durable queue**, publish **persistent messages**, and enable publisher confirms; distinguish these mechanisms from "exactly-once" guarantees.
+7. Process messages with **manual ACK after writing results**, and explain when messages are requeued.
+8. Submit jobs via `POST /jobs`, obtain a job ID, poll `GET /jobs/{id}`, and verify worker logs, Redis, and RabbitMQ.
+9. Stop the worker, observe queue backlog accumulation, restart the worker, and scale multiple workers on the same Docker Engine.
+10. Restart Redis and explain why lost cache state can cause 404 responses even for already-processed jobs.
+11. Diagnose port, queue, DNS, auth, persistence, memory, startup, and consumer issues using Compose/Engine commands.
+12. Propose production improvements: durable idempotency, dead-letter queues, outbox, secret managers, monitoring, retention, HA, and graceful shutdown.
 
-### 1.2. Sản phẩm thực hành
+### 1.2. Lab Deliverables
 
-Người học hoàn thành bài khi có thể trình bày bằng chứng:
+Learners complete the exercise when they can present evidence for:
 
-| Minh chứng | Kỳ vọng |
+| Evidence | Expected |
 |---|---|
-| `docker compose config --quiet` | Cấu hình không có lỗi schema/interpolation mà Compose phát hiện |
-| `docker compose ps -a` | `api`, `worker`, `cache`, `broker` chạy hoặc healthy theo thiết kế |
-| `GET /ready` | API kết nối được Redis và RabbitMQ tại thời điểm kiểm tra |
-| `POST /jobs` | Trả HTTP 202 và một job ID |
-| `GET /jobs/{id}` | Trạng thái chuyển từ queued/processing sang done khi worker hoạt động |
-| Worker logs | Có bản ghi hoàn thành theo **đúng ID**, không in nội dung nhạy cảm |
-| Redis | Có hash `job:<id>` và thời gian TTL cho kết quả |
-| RabbitMQ | Queue tồn tại; số message thay đổi phù hợp khi dừng/start worker |
-| Thử dừng worker | API có thể xếp job, nhưng công việc chờ; khi worker quay lại thì được xử lý |
-| Thử restart cache | Minh họa status tạm mất và cần nguồn dữ liệu bền vững trong production |
-| Cleanup | Chỉ dừng/xóa đúng Compose project lab, không ảnh hưởng volume của stack khác |
+| `docker compose config --quiet` | Configuration has no schema/interpolation errors detected by Compose |
+| `docker compose ps -a` | `api`, `worker`, `cache`, `broker` are running or healthy as designed |
+| `GET /ready` | API can connect to both Redis and RabbitMQ at check time |
+| `POST /jobs` | Returns HTTP 202 and a job ID |
+| `GET /jobs/{id}` | Status transitions from queued/processing to done while worker is active |
+| Worker logs | Contains completion record for the **exact ID**, without printing sensitive content |
+| Redis | Contains hash `job:<id>` and a TTL for the result |
+| RabbitMQ | Queue exists; message counts change appropriately when stopping/starting the worker |
+| Stop-worker drill | API can enqueue jobs, work waits in queue; once worker returns, jobs are processed |
+| Cache-restart drill | Demonstrates ephemeral status loss and the need for a durable source of truth in production |
+| Cleanup | Stops/removes only the lab Compose project without affecting other stacks' volumes |
 
-### 1.3. Điều kiện chuẩn bị
+### 1.3. Prerequisites
 
-Cần Docker Engine hoặc Docker Desktop chạy **Linux containers**, Docker Compose V2, quyền pull image từ registry và terminal. Kiểm tra:
+You need Docker Engine or Docker Desktop running **Linux containers**, Docker Compose V2, permission to pull images from registries, and a terminal. Verify:
 
 ```bash
 docker compose version
@@ -59,16 +59,16 @@ docker context show
 docker info --format 'Name={{.Name}} OSType={{.OSType}} Arch={{.Architecture}}'
 ```
 
-Chỉ tiếp tục khi Docker context là daemon **local/được phép thử**, `OSType=linux`, máy có đủ tài nguyên cho RabbitMQ, Redis, API và worker, và cổng loopback `18094` rảnh. Docker Desktop chạy các Linux containers trong VM/backend, nên cần dự trù RAM/disk ở **daemon backend**, không chỉ ở host macOS/Windows. Nếu port bị dùng, đổi port demo trong Compose rồi cập nhật mọi URL ở bước kiểm tra.
+Proceed only when the Docker context is a **local/approved test** daemon, `OSType=linux`, the machine has sufficient resources for RabbitMQ, Redis, API, and worker, and loopback port `18094` is free. Docker Desktop runs Linux containers inside a VM/backend, so budget RAM/disk in the **daemon backend**, not just on the macOS/Windows host. If the port is occupied, change the demo port in Compose and update all URLs in the verification steps.
 
-Ví dụ Bash hoạt động trên Linux/macOS/WSL. Windows PowerShell có lệnh thay thế ở phần thực hành; các lệnh `curl`/trích ID trong Bash không mặc định là PowerShell.
+Bash examples work on Linux/macOS/WSL. Windows PowerShell alternatives are included in the hands-on sections; Bash `curl`/ID-extraction commands are not native PowerShell syntax.
 
-## 2. Kiến trúc: một công việc đi qua bốn service
+## 2. Architecture: A Job Flowing Through Four Services
 
-### 2.1. Sơ đồ luồng chuẩn
+### 2.1. Standard Flow Diagram
 
 ```text
-CLIENT trên Docker host (không trong container)
+CLIENT on Docker host (outside containers)
      |
      | POST http://127.0.0.1:18094/jobs
      v
@@ -94,51 +94,51 @@ CLIENT trên Docker host (không trong container)
      |                              | Redis write -> ACK   |
      |                              +----------------------+
      |
-     +--- GET /jobs/<id> -> đọc trạng thái từ Redis
+     +--- GET /jobs/<id> -> reads status from Redis
 
-NETWORK: tất cả service cùng private Compose network.
-HOST PORT: chỉ API được publish trên 127.0.0.1:18094.
-VOLUME: RabbitMQ dùng named volume lab; Redis cache không persistence.
+NETWORK: all services share a private Compose network.
+HOST PORT: only API is published on 127.0.0.1:18094.
+VOLUME: RabbitMQ uses a lab named volume; Redis cache has no persistence.
 ```
 
-**Lưu ý:** Một worker không cần `ports` để nhận message. Nó tạo **kết nối outbound tới broker** qua service DNS `broker:5672`. RabbitMQ gửi message trên kết nối AMQP hiện hữu; không có HTTP inbound request từ client vào worker.
+**Note:** A worker does not need `ports` to receive messages. It initiates an **outbound connection to the broker** via service DNS `broker:5672`. RabbitMQ delivers messages over the existing AMQP connection; there are no inbound HTTP requests from clients to the worker.
 
-### 2.2. Phân biệt vai trò và vòng đời dữ liệu
+### 2.2. Separating Responsibilities and Data Lifecycles
 
-| Thành phần | Trách nhiệm | Không nên giao cho nó |
+| Component | Responsibility | Should NOT Be Assigned |
 |---|---|---|
-| **API** | Validate HTTP request, tạo job ID, publish công việc, tra cứu trạng thái | Chạy job nặng ngay trong HTTP thread |
-| **RabbitMQ** | Buffer, điều phối message tới consumers, quản lý ACK/requeue | Làm database kết quả nghiệp vụ hoặc cache truy vấn |
-| **Worker** | Consume, thực hiện business task, ghi kết quả và ACK | Giữ job state quan trọng chỉ trong RAM process |
-| **Redis cache** | Tra cứu nhanh trạng thái/kết quả theo key có TTL | Là nguồn dữ liệu bền vững duy nhất của hệ thống |
-| **Docker Compose** | Khai báo và chạy topology, network, healthchecks, volumes | Bảo đảm exactly-once, distributed transaction hoặc cluster HA |
+| **API** | Validate HTTP requests, generate job IDs, publish work, look up status | Run heavy jobs directly inside the HTTP thread |
+| **RabbitMQ** | Buffer, route messages to consumers, manage ACK/requeue | Act as a business result database or query cache |
+| **Worker** | Consume, execute business tasks, write results, and ACK | Hold critical job state only in process RAM |
+| **Redis cache** | Fast lookup of status/results by key with TTL | Serve as the sole durable source of truth for the system |
+| **Docker Compose** | Declare and run topology, networks, healthchecks, volumes | Guarantee exactly-once delivery, distributed transactions, or cluster HA |
 
-Trong ví dụ, worker chỉ **chuyển chữ thành viết hoa** để kết quả xác định và an toàn. Production thay bằng logic thật phải cân nhắc side effects, timeout, retry, idempotency và tính bảo mật của dữ liệu.
+In the example, the worker only **converts text to uppercase** so results are deterministic and safe. Replacing this with real business logic in production requires considering side effects, timeouts, retries, idempotency, and data security.
 
-### 2.3. Job state là một state machine nhỏ
+### 2.3. Job State as a Small State Machine
 
 ```text
-API nhận payload hợp lệ
+API receives valid payload
           |
           v
-       queued --------(worker nhận)------> processing
-          |                                  |
-          |                                  v
-          |                                 done
+       queued --------(worker picks up)------> processing
+          |                                       |
+          |                                       v
+          |                                      done
           |
-          +-- broker lỗi/publish không chắc đã tới
-                 -> HTTP 503 (có thể có bản ghi queued tạm)
+          +-- broker error / publish uncertain
+                 -> HTTP 503 (temporary queued record may exist)
 
-Redis TTL hết hoặc cache restart -> key biến mất -> GET có thể 404.
+Redis TTL expires or cache restarts -> key disappears -> GET may return 404.
 ```
 
-**Quan trọng:** Trong một hệ phân tán, thứ tự quan sát không luôn giống sơ đồ. Worker có thể xử lý rất nhanh, nên client polling lần đầu có thể thấy `done` ngay, không nhất thiết nhìn thấy cả `queued` và `processing`. HTTP 202 là xác nhận API **đã chấp nhận publish theo publisher confirm**, không bảo đảm kết quả hoàn thành hoặc tồn tại mãi mãi.
+**Important:** In a distributed system, observed states do not always follow the diagram step-by-step. The worker can finish very quickly, so a client's first poll might immediately see `done` without observing `queued` or `processing`. HTTP 202 confirms the API **received a publisher confirm from the broker**, not that the work has completed or will remain stored forever.
 
-## 3. Các quyết định kỹ thuật để lab tái tạo được
+## 3. Technical Decisions for a Reproducible Lab
 
-### 3.1. Dùng Docker service DNS, không dùng IP cố định
+### 3.1. Using Docker Service DNS Instead of Static IPs
 
-App sẽ cấu hình:
+The app will be configured with:
 
 ```dotenv
 REDIS_HOST=cache
@@ -148,43 +148,43 @@ QUEUE_NAME=work_items
 JOB_TTL_SECONDS=600
 ```
 
-Đây là **mẫu giá trị lab**, không phải tệp cần tạo: Compose truyền trực tiếp `environment` cho API/worker. `cache` và `broker` là tên service trong Compose network. `/%2F` ở AMQP URL biểu diễn virtual host mặc định `/` theo URL encoding; tên user/password là giá trị **giả chỉ dùng local**.
+These are **sample lab values**, not a file to create: Compose passes `environment` directly to the API/worker. `cache` and `broker` are service names on the Compose network. `/%2F` in the AMQP URL represents the default virtual host `/` in URL encoding; the username/password are **dummy local-only values**.
 
-Không dùng `localhost:6379` trong API container để kết nối Redis: `localhost` bên trong API trỏ tới **chính API container**, không phải Redis. Tương tự, RabbitMQ nội bộ là `broker:5672`, còn host port 18094 chỉ dành cho HTTP API.
+Do not use `localhost:6379` inside the API container to reach Redis: `localhost` inside the API points to **the API container itself**, not Redis. Likewise, internal RabbitMQ is `broker:5672`, while host port 18094 belongs exclusively to the HTTP API.
 
-### 3.2. Image và code
+### 3.2. Images and Code
 
-Lab sử dụng:
+The lab uses:
 
-- `python:3.12-slim` làm base của **một application image** cho cả API và worker.
-- `pika==1.3.2` làm AMQP client.
-- `redis==5.2.1` làm Redis client.
-- `redis:7-alpine` làm cache.
-- `rabbitmq:4-management-alpine` làm broker; giao diện quản trị **không publish ra host**.
+- `python:3.12-slim` as the base of **a single application image** for both API and worker.
+- `pika==1.3.2` as the AMQP client.
+- `redis==5.2.1` as the Redis client.
+- `redis:7-alpine` as the cache.
+- `rabbitmq:4-management-alpine` as the broker; the management UI is **not published to the host**.
 
-Các tag và thư viện được **pin ở mức minh họa** để tránh thay đổi code API bất ngờ giữa các lần chạy, nhưng base/image tags trên registry vẫn có thể dịch chuyển. Trước khi dùng thật, cập nhật theo chính sách hỗ trợ/bảo mật của tổ chức, kiểm tra tag/platform sẵn có và pin image digest trong release đã kiểm thử. Bài học không khẳng định các phiên bản này không có CVE tại thời điểm bạn triển khai.
+Tags and library versions are **pinned for illustrative stability** to avoid unexpected API code changes across runs, though registry tags can still shift. Before real use, update according to your organization's support/security policy, verify available tags/platforms, and pin image digests in tested releases. This lesson does not claim these versions are free of CVEs at deployment time.
 
-### 3.3. Bền vững của broker khác bền vững của cache
+### 3.3. Broker Durability vs. Cache Durability
 
-Lab dùng queue RabbitMQ `durable=True`, message `delivery_mode=2`, publisher confirm và named volume `broker_data`. Chúng giúp giảm một số dạng mất message sau restart broker/container đúng quy trình; **không tạo HA, không bảo vệ trước mọi lỗi đĩa/host và không cung cấp exactly-once**.
+The lab uses RabbitMQ `durable=True` queues, `delivery_mode=2` persistent messages, publisher confirms, and named volume `broker_data`. Together these reduce certain classes of message loss across graceful broker/container restarts; they **do not provide HA, protect against all disk/host failures, or guarantee exactly-once processing**.
 
-Redis được chạy **không RDB/AOF** để người học thấy cache là dữ liệu tạm. Tình huống: một job đã ACK khỏi queue và kết quả chỉ nằm trong Redis; nếu Redis restart, HTTP API không còn biết kết quả đó. Production cần **database/source of truth** hoặc một cơ chế khôi phục/reconciliation phù hợp, không coi RabbitMQ durable queue là kho lịch sử job đã hoàn thành.
+Redis runs **without RDB/AOF** so learners see that a cache holds ephemeral data. Scenario: a job has already been ACKed from the queue and its result exists only in Redis; if Redis restarts, the HTTP API no longer knows that result. Production requires a **database / source of truth** or an appropriate recovery/reconciliation mechanism—never treat a RabbitMQ durable queue as a historical archive of completed jobs.
 
-### 3.4. Credentials và phạm vi publish port
+### 3.4. Credentials and Port Publishing Scope
 
-Ví dụ đặt user/password RabbitMQ **cố định, không bí mật, giả** để mọi file đầy đủ dễ chạy. Những giá trị này xuất hiện trong Compose model, container environment/inspect và có thể xuất hiện trong build/test logs nếu in sai.
+The example sets **static, non-secret, dummy** RabbitMQ credentials so all files can be copied and run directly. These values appear in the Compose model, container environment/inspect metadata, and potentially in build/test logs if misprinted.
 
-- Chỉ dùng trên Docker daemon **cô lập** cho học tập.
-- Không publish host port `5672`, `15672` (RabbitMQ) hoặc `6379` (Redis).
-- Chỉ publish API HTTP `127.0.0.1:18094:8000`, không có auth, chỉ dành cho lab local.
-- Không đặt thông tin đăng nhập thật vào `.env`, Dockerfile, build args hay Git.
-- Production phải dùng secret manager/Compose secrets theo chính sách, ACL/permissions, broker vhosts riêng, TLS và network segmentation phù hợp.
+- Use only on an **isolated** learning Docker daemon.
+- Do not publish host ports `5672`, `15672` (RabbitMQ), or `6379` (Redis).
+- Publish only the HTTP API on `127.0.0.1:18094:8000`, without authentication, strictly for local lab use.
+- Never place real credentials into `.env`, Dockerfiles, build args, or Git.
+- Production must use a policy-compliant secret manager / Compose secrets, ACLs/permissions, dedicated broker vhosts, TLS, and proper network segmentation.
 
-**Một service không có `ports` vẫn có thể được service khác trên cùng network truy cập**. Network Compose không phải firewall/tenant security tuyệt đối; Docker socket access và đặc quyền host vẫn cần quản trị riêng.
+**A service without `ports` is still reachable by other services on the same network.** A Compose network is not a complete firewall or multi-tenant security boundary; Docker socket access and host privileges still require separate governance.
 
-## 4. Cấu trúc thư mục thực hành
+## 4. Lab Directory Structure
 
-Tạo thư mục:
+Create the directory:
 
 ```text
 compose-cache-broker-worker-lab/
@@ -196,23 +196,23 @@ compose-cache-broker-worker-lab/
   worker.py
 ```
 
-Trên Bash/WSL/macOS:
+On Bash/WSL/macOS:
 
 ```bash
 mkdir -p compose-cache-broker-worker-lab
 cd compose-cache-broker-worker-lab
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force compose-cache-broker-worker-lab
 Set-Location compose-cache-broker-worker-lab
 ```
 
-Tất cả code và cấu hình trong sáu file dưới đây được cung cấp **đầy đủ** để tạo bằng editor. Không cần tạo source database hay script ở ngoài thư mục. Dùng riêng thư mục lab để tránh ảnh hưởng Dockerfile/Compose của project khác.
+All code and configuration in the six files below are provided **in full** to create with an editor. No external database source or extra script outside the directory is needed. Use a dedicated lab directory to avoid affecting another project's Dockerfile/Compose files.
 
-## 5. Tạo `requirements.txt`, `Dockerfile` và `.dockerignore`
+## 5. Creating `requirements.txt`, `Dockerfile`, and `.dockerignore`
 
 ### 5.1. File `requirements.txt`
 
@@ -221,7 +221,7 @@ pika==1.3.2
 redis==5.2.1
 ```
 
-RabbitMQ được dùng qua AMQP với Pika; Redis được truy cập bằng thư viện redis-py. Không cần Flask/FastAPI cho bài lab vì Python standard library đủ dựng API HTTP nhỏ. Điều này giúp tập trung vào **network, queue và cache**.
+RabbitMQ is accessed over AMQP with Pika; Redis is accessed using `redis-py`. Flask/FastAPI are unnecessary for this lab because Python's standard library suffices for a small HTTP API, keeping focus on **networking, queues, and caching**.
 
 ### 5.2. File `Dockerfile`
 
@@ -241,9 +241,9 @@ USER 65534:65534
 EXPOSE 8000
 ```
 
-Dockerfile không có `CMD` mặc định vì Compose chọn `command` khác nhau cho API và worker. Cả hai chạy **cùng filesystem code và dependencies** được build một lần; điều khác là entry command. Image tạo từ Dockerfile đã kiểm tra cần được phát hành theo digest nếu dùng cho CI/staging/production thực sự.
+The Dockerfile has no default `CMD` because Compose assigns different `command` values for the API and worker. Both run **the same code filesystem and dependencies** built once; only the entry command differs. Images built from tested Dockerfiles should be released by digest in real CI/staging/production workflows.
 
-**Không nhúng password** vào Dockerfile hay `ARG`/`ENV` build-time. Credentials giả của lab được cấp ở runtime trong Compose chỉ để minh họa luồng.
+**Never bake passwords** into a Dockerfile or build-time `ARG`/`ENV`. Dummy lab credentials are injected at runtime in Compose solely to illustrate the workflow.
 
 ### 5.3. File `.dockerignore`
 
@@ -258,22 +258,22 @@ secrets/
 *.log
 ```
 
-Mục tiêu là không đưa workspace tạm, secret files hoặc log vào build context. Với một Dockerfile production, còn cần khóa base image digest, SBOM, vulnerability scanning và kiểm chứng provenance, không chỉ `.dockerignore`.
+The goal is to keep temporary workspace files, secret files, and logs out of the build context. A production Dockerfile also requires base image digest pinning, SBOMs, vulnerability scanning, and provenance verification—not just `.dockerignore`.
 
-## 6. Viết `api.py`: nhận job và tra cứu kết quả
+## 6. Writing `api.py`: Accepting Jobs and Looking Up Results
 
-### 6.1. API contract
+### 6.1. API Contract
 
-| Endpoint | Đầu vào | Kết quả |
+| Endpoint | Input | Result |
 |---|---|---|
-| `GET /health` | Không | HTTP 200 nếu HTTP process còn phục vụ request |
-| `GET /ready` | Không | HTTP 200 nếu Redis và RabbitMQ hiện kết nối được; 503 khi dependency lỗi |
-| `POST /jobs` | JSON `{"text":"xin chao"}` | HTTP 202 và `id` khi publish được xác nhận |
-| `GET /jobs/{id}` | UUID job | HTTP 200 với status/result từ Redis; 404 nếu không có hoặc TTL hết |
+| `GET /health` | None | HTTP 200 if the HTTP process is serving requests |
+| `GET /ready` | None | HTTP 200 if Redis and RabbitMQ are currently reachable; 503 on dependency error |
+| `POST /jobs` | JSON `{"text":"xin chao"}` | HTTP 202 and `id` once publish is confirmed |
+| `GET /jobs/{id}` | Job UUID | HTTP 200 with status/result from Redis; 404 if missing or TTL expired |
 
-Trong app thật, `/health` và `/ready` cần được thiết kế cẩn thận để tránh restart loop khi một dependency chậm. Bài lab dùng `/health` cho Docker healthcheck, còn `/ready` để người học chủ động kiểm chứng **dependency readiness**. Hai endpoint không có auth vì chỉ phục vụ lab loopback.
+In real apps, `/health` and `/ready` must be designed carefully to avoid restart loops when a dependency is slow. This lab uses `/health` for the Docker healthcheck and `/ready` for learners to explicitly verify **dependency readiness**. Neither endpoint has authentication because it serves only the local lab loopback.
 
-### 6.2. File `api.py` hoàn chỉnh
+### 6.2. Complete `api.py` File
 
 ```python
 import json
@@ -424,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 job_id,
                 type(exc).__name__,
             )
-            # Không khẳng định broker đã nhận hoặc chưa nhận message.
+            # Do not assert whether the broker received or missed the message.
             reply(self, 503, {"error": "publish_not_confirmed", "id": job_id})
             return
         finally:
@@ -444,34 +444,34 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-### 6.3. Giải thích các quyết định quan trọng của API
+### 6.3. Explaining Key API Design Decisions
 
-**Thứ nhất: không thực thi nội dung job như mã.** API chỉ nhận một chuỗi không rỗng dài tối đa 160 ký tự và chuyển nó thành JSON; không shell command, không file path và không chạy code do client gửi. Payload tối đa 2048 bytes giúp lab tránh request body quá lớn, nhưng **không phải một web server production-hardened**.
+**First: do not execute job content as code.** The API accepts only a non-empty string up to 160 characters and serializes it into JSON; no shell commands, file paths, or client-submitted code execution. A 2048-byte payload cap prevents oversized request bodies in the lab, though this is **not a production-hardened web server**.
 
-**Thứ hai: tạo job ID trước khi publish.** Cùng `id` được lưu vào Redis key `job:<uuid>`, đặt trong AMQP message và dùng trong log, giúp truy vết xuyên service. Những log thật cần correlation ID/tracing và chính sách không ghi dữ liệu nhạy cảm.
+**Second: generate the job ID before publishing.** The same `id` is stored under Redis key `job:<uuid>`, placed inside the AMQP message, and written to logs, enabling cross-service tracing. Real logs require correlation IDs/tracing and policies forbidding sensitive data output.
 
-**Thứ ba: publish persistent vào durable queue và bật publisher confirms.** Publisher confirm giúp API biết broker đã ACK một lần publish trên kết nối AMQP; nó không bảo đảm worker đã xử lý, database đã commit hoặc thông điệp sẽ tồn tại qua mọi sự cố.
+**Third: publish persistently to a durable queue with publisher confirms enabled.** Publisher confirms tell the API that the broker ACKed the publish on that AMQP connection; they do not guarantee the worker has processed it, a database has committed, or the message survives every failure mode.
 
-**Thứ tư: lỗi xác nhận publish là trạng thái mơ hồ.** Nếu API mất kết nối đúng lúc broker đã nhận message nhưng confirm chưa trở về, HTTP 503 `publish_not_confirmed` **không chứng minh job chắc chắn không được xử lý**. Một client retry POST mù quáng có thể tạo job trùng. Bài lab giữ ID trong response lỗi để điều tra; production cần **idempotency key**, transactional outbox hoặc một protocol xác nhận bền vững.
+**Fourth: publish confirmation failure is an ambiguous state.** If the API loses its connection right after the broker accepts the message but before the confirm returns, HTTP 503 `publish_not_confirmed` **does not prove the job will definitely not run**. Blindly retrying POST on the client can create duplicate jobs. The lab retains the ID in the error response for investigation; production needs **idempotency keys**, transactional outbox, or a durable confirmation protocol.
 
-**Thứ năm: trạng thái trong Redis có TTL.** Khi job bị chậm hơn 600 giây hoặc Redis bị xóa/restart, key có thể mất. Đây là **demo cache**, không phải một job database đủ tin cậy. Ngoài ra việc ghi Redis rồi publish RabbitMQ là **hai hệ thống độc lập**, không có atomic transaction giữa chúng; hệ thống thật cần thiết kế reconciliation/outbox.
+**Fifth: Redis state has a TTL.** If a job takes longer than 600 seconds or Redis is wiped/restarted, the key can vanish. This is a **cache demo**, not a reliable job database. Furthermore, writing to Redis and publishing to RabbitMQ are **two independent systems** with no atomic transaction spanning them; real systems need reconciliation or an outbox design.
 
-## 7. Viết `worker.py`: xử lý và ACK sau khi ghi kết quả
+## 7. Writing `worker.py`: Processing and ACKing After Saving Results
 
-### 7.1. Hợp đồng xử lý
+### 7.1. Processing Contract
 
-Worker sẽ:
+The worker will:
 
-1. Kết nối RabbitMQ và đảm bảo queue `work_items` được khai báo với `durable=True` giống API.
-2. Đăng ký `basic_consume` với `auto_ack=False` và `prefetch_count=1`.
-3. Nhận message JSON có `id` và `text`.
-4. Ghi state `processing` vào Redis; thực hiện phép đổi chữ hoa.
-5. Ghi `done` và `result` bằng Redis pipeline transaction, gia hạn TTL.
-6. **ACK RabbitMQ chỉ sau khi ghi kết quả thành công.**
-7. Khi Redis tạm lỗi, NACK/requeue và thử lại, có khoảng chờ tránh tight loop quá nhanh.
-8. Nếu message sai format, reject không requeue để không tạo vòng lặp vô hạn **trong lab**; production phải có dead-letter policy riêng.
+1. Connect to RabbitMQ and ensure queue `work_items` is declared with `durable=True`, matching the API.
+2. Register `basic_consume` with `auto_ack=False` and `prefetch_count=1`.
+3. Receive JSON messages containing `id` and `text`.
+4. Write state `processing` to Redis; perform the uppercase transformation.
+5. Write `done` and `result` using a Redis pipeline transaction and refresh the TTL.
+6. **ACK RabbitMQ only after the result write succeeds.**
+7. On transient Redis failure, NACK/requeue and retry with a delay to avoid a tight spin loop.
+8. If a message is malformed, reject without requeue so it does not loop forever **in the lab**; production must define a dead-letter policy.
 
-### 7.2. File `worker.py` hoàn chỉnh
+### 7.2. Complete `worker.py` File
 
 ```python
 import json
@@ -526,7 +526,7 @@ def on_message(channel, delivery, properties, body):
         job_id = str(uuid.UUID(raw_id))
         key = "job:" + job_id
 
-        # Best-effort duplicate detection trong TTL của cache, KHÔNG exactly-once.
+        # Best-effort duplicate detection within cache TTL, NOT exactly-once.
         if CACHE.hget(key, "state") == "done":
             logging.info("already_done id=%s", job_id)
             channel.basic_ack(delivery_tag=delivery.delivery_tag)
@@ -543,19 +543,19 @@ def on_message(channel, delivery, properties, body):
         pipe.expire(key, TTL)
         pipe.execute()
 
-        # ACK chỉ sau khi Redis xác nhận lệnh ghi kết quả.
+        # ACK only after Redis confirms the result write.
         channel.basic_ack(delivery_tag=delivery.delivery_tag)
         logging.info("job_done id=%s", job_id)
 
     except (ValueError, KeyError, UnicodeError, json.JSONDecodeError) as exc:
         logging.warning("invalid_message error_type=%s", type(exc).__name__)
-        # Lab không có DLQ: reject và bỏ message sai định dạng khỏi queue.
+        # Lab has no DLQ: reject and drop malformed messages from the queue.
         channel.basic_reject(delivery_tag=delivery.delivery_tag, requeue=False)
 
     except Exception as exc:
         logging.warning("job_retry error_type=%s", type(exc).__name__)
         time.sleep(2)
-        # Nếu channel đóng, broker tự requeue unacked message khi connection mất.
+        # If channel closed, the broker automatically requeues unacked messages on connection loss.
         if channel.is_open:
             channel.basic_nack(delivery_tag=delivery.delivery_tag, requeue=True)
 
@@ -587,42 +587,42 @@ if __name__ == "__main__":
     main()
 ```
 
-### 7.3. Vì sao thứ tự “ghi kết quả → ACK” quan trọng?
+### 7.3. Why Does the "Write Result → ACK" Order Matter?
 
 ```text
-Worker nhận message
+Worker receives message
          |
          v
-   Ghi state "processing"
+   Write state "processing"
          |
          v
-   Xử lý công việc
+   Process work
          |
          v
-   Ghi state/result "done" vào Redis
+   Write state/result "done" to Redis
          |
-         +-- THẤT BẠI: chưa ACK -> NACK/requeue
+         +-- FAILURE: not yet ACKed -> NACK/requeue
          |
          v
    RabbitMQ ACK
          |
          v
-   Message bị loại khỏi queue
+   Message removed from queue
 ```
 
-Nếu ACK **trước khi ghi kết quả** rồi Redis lỗi, message có thể đã bị xóa khỏi queue mà kết quả chưa được lưu. Ngược lại, **ghi trước ACK** giảm nguy cơ mất kết quả nhưng vẫn có tình huống worker ghi thành công rồi crash trước ACK: RabbitMQ sẽ redeliver và worker có thể xử lý lại. Do đó mô hình này gần với **at-least-once** khi kết hợp các điều kiện phù hợp, **không có exactly-once processing**.
+If you ACK **before writing the result** and Redis fails, the message may already be removed from the queue while the result is never saved. Conversely, **writing before ACKing** reduces lost-result risk, though a window remains if the worker writes successfully and crashes before ACKing: RabbitMQ will redeliver and the worker may reprocess. Combined with appropriate conditions, this model approximates **at-least-once**, **not exactly-once processing**.
 
-Trong lab, worker kiểm tra `state=done` để bỏ qua một số trường hợp redelivery. Đây chỉ là **best-effort** vì Redis là cache có TTL và có thể bị reset/evict, không phải cơ chế idempotency bền vững. Với side effects thật (thanh toán, gửi email, tạo đơn), phải kiểm soát trùng lặp tại database/transaction hoặc nghiệp vụ đích.
+In the lab, the worker checks `state=done` to skip some redeliveries. This is strictly **best-effort** because Redis is a TTL-bound cache that can reset or evict keys, not durable idempotency. For real side effects (payments, sending emails, creating orders), duplicate prevention must be enforced in the target database/transaction or business layer.
 
-### 7.4. Vì sao consumer cần reconnect và retry?
+### 7.4. Why Do Consumers Need Reconnect and Retry?
 
-`depends_on: condition: service_healthy` chỉ giúp giảm rủi ro ở giai đoạn **khởi động**. RabbitMQ có thể restart sau đó, cache có thể tạm mất kết nối, network có thể dao động. Vì vậy worker có vòng lặp reconnect và NACK/requeue khi lỗi tạm thời.
+`depends_on: condition: service_healthy` only reduces risk during **startup**. RabbitMQ can restart later, the cache can briefly drop connections, or the network can blip. Hence the worker has a reconnect loop and NACK/requeue on transient failures.
 
-Tuy vậy, vòng retry này **chưa phải production-grade**: chưa có exponential backoff có jitter, DLQ, giới hạn retry theo nguyên nhân, metrics backlog, structured shutdown hoặc job timeout/cancellation. Nó phục vụ bài thực hành an toàn để quan sát cơ chế delivery và ACK.
+Even so, this retry loop is **not production-grade**: it lacks exponential backoff with jitter, a DLQ, cause-based retry caps, backlog metrics, structured shutdown, or job timeouts/cancellation. It serves as a safe lab to observe delivery and ACK semantics.
 
-## 8. File `compose.yaml` đầy đủ: bốn service và một mạng nội bộ
+## 8. Complete `compose.yaml`: Four Services and One Internal Network
 
-### 8.1. Nội dung file
+### 8.1. File Contents
 
 ```yaml
 services:
@@ -728,25 +728,25 @@ volumes:
   broker_data: {}
 ```
 
-### 8.2. Đọc đúng ý nghĩa các trường quan trọng
+### 8.2. Reading Key Fields Accurately
 
-| Trường | Ý nghĩa trong lab | Điều không nên suy ra |
+| Field | Meaning in the Lab | What NOT to Infer |
 |---|---|---|
-| `services.api.build` và `image` | Chủ động build image Python **một lần** và gắn tag local | Tag local tự bất biến/đã kiểm chứng production |
-| `worker.image` | Worker dùng **chính image đã build cho API** | Tự build lại worker nếu image chưa tồn tại |
-| `depends_on ... service_healthy` | Khi Compose start, chờ cache/broker healthcheck pass | Tự reconnect và self-healing mọi dependency về sau |
-| `rabbitmq-diagnostics -q ping` | Broker process/Erlang node phản hồi theo probe | AMQP auth/queue publish luôn thành công |
-| `redis-cli ping` | Redis sẵn sàng trả PONG theo probe | Cache có persistence, dữ liệu không mất |
-| `broker_data` | Giữ RabbitMQ runtime state khi recreate cùng volume backend | Quorum/replication nhiều host và durability tuyệt đối |
-| `app_net` | DNS nội bộ giữa services | Firewall chặn mọi egress hoặc tenant isolation |
-| `ports` ở API | HTTP từ Docker host tới API trên loopback | Redis/RabbitMQ cũng tự publish ra host |
-| `read_only`, `user`, `cap_drop` | Giảm quyền app containers theo runtime hỗ trợ | Không thể bị khai thác hoặc không có mount writable khác |
-| `mem_limit` | Hard memory limit theo Docker Engine/cgroup khi hỗ trợ | Đã reserve RAM vật lý cho từng service |
-| `restart: unless-stopped` | Chính sách restart khi container exit theo Docker rules | Tự phục hồi khi cả host chết, hoặc tự restart chỉ vì unhealthy |
+| `services.api.build` and `image` | Builds the Python image **once** and assigns a local tag | Local tag is immutable or production-verified |
+| `worker.image` | Worker reuses **the exact image built for the API** | Automatically rebuilds worker if the image does not exist |
+| `depends_on ... service_healthy` | During Compose startup, waits for cache/broker healthchecks to pass | Auto-reconnects or self-heals dependencies forever |
+| `rabbitmq-diagnostics -q ping` | Broker process / Erlang node responds to probe | AMQP auth or queue publishing always succeeds |
+| `redis-cli ping` | Redis is ready to answer PONG to probe | Cache has persistence and will not lose data |
+| `broker_data` | Retains RabbitMQ runtime state when recreating on the same volume backend | Multi-host quorum/replication or absolute durability |
+| `app_net` | Internal DNS between services | Firewall blocking all egress or tenant isolation |
+| `ports` on API | HTTP from Docker host to API on loopback | Redis/RabbitMQ are also published to host |
+| `read_only`, `user`, `cap_drop` | Reduces privileges of app containers as supported by runtime | Unexploitable or lacking any writable mounts |
+| `mem_limit` | Hard memory cap enforced by Docker Engine/cgroup where supported | Physical RAM reserved per service |
+| `restart: unless-stopped` | Restart policy on container exit per Docker rules | Recovers when entire host dies, or auto-restarts solely on `unhealthy` |
 
-RabbitMQ image dùng biến `RABBITMQ_DEFAULT_USER`/`PASS` cho lần khởi tạo khi data directory chưa được cấu hình. Nếu cố tái sử dụng volume đã có từ một lần chạy khác, chỉ đổi env **không nhất thiết đổi user/password trong broker**. Lab dùng **Compose project riêng `flow-lab-002`** để giảm va chạm.
+The RabbitMQ image uses `RABBITMQ_DEFAULT_USER`/`PASS` during initial setup when the data directory is unconfigured. Reusing a volume from an earlier run and changing only env vars **does not necessarily update broker user/password**. The lab uses a **dedicated Compose project `flow-lab-002`** to reduce collisions.
 
-### 8.3. Sơ đồ tài nguyên Compose
+### 8.3. Compose Resource Diagram
 
 ```text
 Compose project: flow-lab-002
@@ -763,13 +763,13 @@ Compose project: flow-lab-002
   application image: compose-flow-app:lab -> api and worker
 ```
 
-Tên network/volume thực có thể thay đổi nếu Compose model/`-p`/project naming thay đổi; sơ đồ nêu cách đặt tên thông thường. Không dựa vào tên container sinh tự động cho hostname; ứng dụng sử dụng **service DNS** `cache` và `broker`.
+Actual network/volume names can vary if the Compose model, `-p`, or project naming changes; the diagram shows standard naming. Never rely on auto-generated container names as hostnames; the application uses **service DNS** `cache` and `broker`.
 
-## 9. Build ứng dụng và kiểm tra cấu hình trước khi chạy
+## 9. Building the App and Validating Config Before Running
 
 ### 9.1. Preflight
 
-Trong thư mục `compose-cache-broker-worker-lab`:
+Inside `compose-cache-broker-worker-lab`:
 
 ```bash
 docker context show
@@ -779,22 +779,22 @@ docker compose -p flow-lab-002 -f compose.yaml config --services
 docker compose -p flow-lab-002 -f compose.yaml config --images
 ```
 
-Kỳ vọng có services `api`, `worker`, `cache`, `broker`. Nếu config báo lỗi, sửa YAML/input trước khi chạy. Nếu Docker context là daemon production/remote không được phép, **dừng lại**, không tạo container để “xem thử”.
+Expect services `api`, `worker`, `cache`, `broker`. If `config` reports errors, fix YAML/inputs before running. If the Docker context points to an unauthorized production/remote daemon, **stop**—do not create containers just to "try it out".
 
-`docker compose config --quiet` chỉ kiểm tra model, không chứng minh host đủ RAM, registry pull thành công hoặc RabbitMQ sẽ ready; các bằng chứng đó phải được thu trong các bước sau.
+`docker compose config --quiet` only validates the model; it does not prove the host has enough RAM, registry pulls succeed, or RabbitMQ will become ready—those proofs must be gathered in later steps.
 
-### 9.2. Build **một** application image
+### 9.2. Build **One** Application Image
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml build api
 docker image inspect --format '{{.Id}}' compose-flow-app:lab
 ```
 
-Dockerfile đóng gói cả `api.py` và `worker.py`. Vì vậy chỉ cần build service `api` để tạo local image `compose-flow-app:lab`; service `worker` tham chiếu lại cùng image đó.
+The Dockerfile packages both `api.py` and `worker.py`. Therefore you only need to build service `api` to create local image `compose-flow-app:lab`; service `worker` references that same image.
 
-**Đừng chạy `docker compose build api worker` chỉ để “cho đủ service”.** Worker không có `build` riêng. Trong phần thực hành tiếp theo, `up --no-build` sẽ tránh build application image lại ngoài dự kiến. Image Redis/RabbitMQ nếu thiếu vẫn được pull từ registry.
+**Do not run `docker compose build api worker` just to "cover all services".** The worker has no `build` section of its own. In later steps, `up --no-build` prevents accidentally rebuilding the application image. Missing Redis/RabbitMQ images will still be pulled from the registry.
 
-### 9.3. Kiểm tra image và tài nguyên trước khi start
+### 9.3. Inspecting Image and Host Resources Before Start
 
 ```bash
 docker image inspect --format \
@@ -804,22 +804,22 @@ docker image inspect --format \
 docker info --format 'daemon_cpus={{.NCPU}} daemon_memory_bytes={{.MemTotal}}'
 ```
 
-Không ép `platform: linux/amd64` trên ARM64 nếu official images có bản native phù hợp. Với laptop có RAM backend hạn chế, broker có thể mất nhiều thời gian start; việc tăng resource budget Docker Desktop chỉ nên thực hiện khi không ảnh hưởng workload khác và có quyền.
+Do not force `platform: linux/amd64` on ARM64 when official images offer native builds. On laptops with limited backend RAM, the broker may take longer to start; increasing Docker Desktop's resource budget should only be done with permission and without disrupting other workloads.
 
-## 10. Khởi động stack và xác minh healthcheck
+## 10. Starting the Stack and Verifying Healthchecks
 
-### 10.1. Start không build lại ứng dụng
+### 10.1. Start Without Rebuilding the App
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml up -d --no-build
 docker compose -p flow-lab-002 -f compose.yaml ps -a
 ```
 
-Lệnh `--no-build` **không ngăn việc pull** image Redis/RabbitMQ nếu cần. Khi môi trường mới không có image `compose-flow-app:lab`, nó có thể báo thiếu image thay vì tự build. Vì lab dùng local tag chứ không phải registry artifact đã pin digest, lệnh này **không phải workflow deploy production đầy đủ**.
+`--no-build` **does not prevent pulling** Redis/RabbitMQ images if missing. On a clean machine without `compose-flow-app:lab`, it will fail reporting the missing image rather than building automatically. Because the lab uses a local tag instead of a digest-pinned registry artifact, this command is **not a complete production deployment workflow**.
 
-Chờ `cache` và `broker` đạt `healthy`, `api` đạt `healthy`; `worker` phải đang running và log báo sẵn sàng. Nếu trạng thái vẫn `starting`, đợi thêm rồi kiểm tra lại; không lập tức chạy `down -v` hoặc xóa volume.
+Wait for `cache` and `broker` to reach `healthy`, `api` to reach `healthy`, and `worker` to be running with readiness logs. If a status remains `starting`, wait and recheck rather than immediately running `down -v` or deleting volumes.
 
-### 10.2. Đọc trạng thái/log mà không in secret
+### 10.2. Reading Status and Logs Without Printing Secrets
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml ps -a
@@ -827,9 +827,9 @@ docker compose -p flow-lab-002 -f compose.yaml logs --no-color --tail=50 api wor
 docker compose -p flow-lab-002 -f compose.yaml logs --no-color --tail=40 cache broker
 ```
 
-Kỳ vọng có log `api_listening` và `worker_ready queue=work_items` khi các thành phần hoạt động. Trong production, tránh in toàn bộ environment, AMQP URL có password hoặc dữ liệu job có thông tin khách hàng vào CI log.
+Expect `api_listening` and `worker_ready queue=work_items` once components are up. In production, avoid printing full environments, AMQP URLs with passwords, or customer job payloads to CI logs.
 
-### 10.3. Phân biệt `/health` và `/ready`
+### 10.3. Distinguishing `/health` and `/ready`
 
 **Bash/Linux/macOS/WSL:**
 
@@ -845,21 +845,21 @@ Invoke-RestMethod -Uri "http://127.0.0.1:18094/health"
 Invoke-RestMethod -Uri "http://127.0.0.1:18094/ready"
 ```
 
-Kỳ vọng lần lượt:
+Expected respectively:
 
 ```json
 {"alive": true}
 ```
 
-và:
+and:
 
 ```json
 {"ready": true}
 ```
 
-`/health` chỉ chứng minh API process đang phục vụ HTTP. `/ready` thử Redis ping và kết nối RabbitMQ. Ngay cả `/ready` pass cũng **không chứng minh toàn bộ job workflow đã pass**; bằng chứng đó đến từ POST, worker, Redis và queue kiểm chứng ở phần sau.
+`/health` only proves the API process is serving HTTP. `/ready` tests Redis ping and a RabbitMQ connection. Even `/ready` passing **does not prove the entire job workflow works**; that proof comes from POSTing jobs and verifying worker, Redis, and queue behavior below.
 
-### 10.4. Inspect runtime: container nào publish cổng?
+### 10.4. Inspecting Runtime: Which Container Publishes a Port?
 
 **Bash:**
 
@@ -870,7 +870,7 @@ docker inspect --format '{{json .HostConfig.PortBindings}}' "$api_id"
 docker inspect --format '{{json .State.Health}}' "$api_id"
 ```
 
-Kỳ vọng chỉ API có mapping host loopback 18094. Đối với Redis/broker, **không** có `ports` ở Compose model. Container khác trong cùng `app_net` vẫn truy cập được chúng qua service DNS; đó là cách thiết kế mong muốn trong bài.
+Expect only the API to have the loopback host mapping 18094. Neither Redis nor the broker has `ports` in the Compose model. Other containers on `app_net` still reach them via service DNS—which is the intended design.
 
 **PowerShell:**
 
@@ -880,9 +880,9 @@ docker inspect --format '{{json .HostConfig.PortBindings}}' $apiId
 docker inspect --format '{{json .State.Health}}' $apiId
 ```
 
-## 11. Gửi job qua HTTP và theo dõi kết quả
+## 11. Submitting a Job over HTTP and Tracking Results
 
-### 11.1. Gửi job đầu tiên từ Bash
+### 11.1. Submitting the First Job from Bash
 
 ```bash
 curl -fsS -X POST 'http://127.0.0.1:18094/jobs' \
@@ -890,7 +890,7 @@ curl -fsS -X POST 'http://127.0.0.1:18094/jobs' \
   --data '{"text":"docker compose multi service"}'
 ```
 
-Kỳ vọng response **HTTP 202** với JSON tương đương:
+Expect an **HTTP 202** response with JSON similar to:
 
 ```json
 {
@@ -900,7 +900,7 @@ Kỳ vọng response **HTTP 202** với JSON tương đương:
 }
 ```
 
-ID trên là **giá trị minh họa**; phải dùng UUID thật trả về từ lệnh của bạn. Muốn xem mã HTTP cùng response:
+The ID above is **illustrative**; use the real UUID returned by your command. To view HTTP status alongside the response:
 
 ```bash
 curl -i -X POST 'http://127.0.0.1:18094/jobs' \
@@ -908,7 +908,7 @@ curl -i -X POST 'http://127.0.0.1:18094/jobs' \
   --data '{"text":"flow with status"}'
 ```
 
-### 11.2. Windows PowerShell gửi cùng job
+### 11.2. Submitting the Same Job from Windows PowerShell
 
 ```powershell
 $job = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:18094/jobs" -ContentType "application/json" -Body '{"text":"docker compose multi service"}'
@@ -916,18 +916,18 @@ $job
 $job.id
 ```
 
-PowerShell `Invoke-RestMethod` tự giải JSON thành object, dễ lấy `$job.id`. Không dùng bản PowerShell nếu terminal của bạn là Bash.
+PowerShell `Invoke-RestMethod` parses JSON into an object, making `$job.id` easy to access. Do not paste PowerShell syntax into a Bash terminal.
 
-### 11.3. Polling một job trong Bash
+### 11.3. Polling a Job in Bash
 
-Sao chép UUID thực tế vào biến:
+Copy the real UUID into a variable:
 
 ```bash
-JOB_ID='dan-uuid-thuc-tu-POST'
+JOB_ID='paste-real-uuid-from-POST'
 curl -fsS "http://127.0.0.1:18094/jobs/$JOB_ID"
 ```
 
-Chuỗi `dan-uuid-thuc-tu-POST` là placeholder, phải thay bằng UUID thực (kết quả 36 ký tự có dấu gạch ngang). Bạn có thể kiểm tra vài lần cách nhau 1–2 giây. Khi worker xử lý xong, output dự kiến:
+`paste-real-uuid-from-POST` is a placeholder; replace it with your actual 36-character hyphenated UUID. You can poll a few times 1–2 seconds apart. Once the worker finishes, expected output:
 
 ```json
 {
@@ -937,28 +937,28 @@ Chuỗi `dan-uuid-thuc-tu-POST` là placeholder, phải thay bằng UUID thực 
 }
 ```
 
-Nếu vừa submit xong mà lần GET đầu tiên đã `done`, đó là kết quả bình thường vì worker chạy nhanh. Nếu thấy `queued`/`processing`, chờ tiếp và kiểm tra logs khi quá lâu.
+If the very first GET right after submission already returns `done`, that is normal because the worker is fast. If it shows `queued`/`processing`, wait longer and check logs if it persists.
 
-### 11.4. Polling trong PowerShell
+### 11.4. Polling in PowerShell
 
 ```powershell
 Invoke-RestMethod -Uri ("http://127.0.0.1:18094/jobs/" + $job.id)
 ```
 
-Nếu response 404, phân biệt job ID bị copy sai, TTL hết, Redis restart/evict hay API đang trỏ sai môi trường. **HTTP 404 không tự chứng minh job chưa từng được RabbitMQ nhận hoặc chưa từng chạy**.
+If the response is 404, distinguish between a mistyped job ID, expired TTL, Redis restart/eviction, or the API pointing at the wrong environment. **HTTP 404 alone does not prove RabbitMQ never received or ran the job**.
 
-### 11.5. Kiểm tra worker log theo ID
+### 11.5. Checking Worker Logs by ID
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml logs \
   --no-color --tail=80 worker
 ```
 
-Kỳ vọng một dòng `job_done id=<UUID thực>`. Mục tiêu là chứng minh consumer đã xử lý thông điệp tương ứng. Không cần in `text` gốc vào logs; ID đủ để đối chiếu với API và cache trong bài.
+Expect a line `job_done id=<actual UUID>`. The goal is to confirm the consumer processed that specific message. Logs do not need to print raw `text`; the ID suffices to correlate across the API and cache.
 
-### 11.6. Đọc dữ liệu cache an toàn trong lab
+### 11.6. Reading Cache Data Safely in the Lab
 
-Với UUID đã nhận:
+Using the received UUID:
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml exec -T cache \
@@ -968,60 +968,60 @@ docker compose -p flow-lab-002 -f compose.yaml exec -T cache \
   redis-cli TTL "job:$JOB_ID"
 ```
 
-Kỳ vọng `HGETALL` có `state`, `done`, `result` và chữ viết hoa; `TTL` là số giây còn lại, thường nhỏ hơn hoặc bằng 600. Redis `TTL=-2` nghĩa key không còn; `TTL=-1` nghĩa key còn nhưng không có expiration. Trong lab, worker gia hạn TTL khi ghi kết quả, nên dự kiến TTL dương nếu chưa hết hạn.
+Expect `HGETALL` to show `state`, `done`, `result`, and the uppercase text; `TTL` is remaining seconds, typically `<= 600`. Redis `TTL=-2` means the key no longer exists; `TTL=-1` means the key exists without an expiration. In this lab, the worker refreshes TTL when writing the result, so expect a positive TTL before expiry.
 
-PowerShell thay `"job:$JOB_ID"` bằng `("job:" + $job.id)`. Chỉ dùng các lệnh đọc đơn giản này cho **Redis demo không chứa dữ liệu thật**; với hệ thống có credentials/PII, phải tuân thủ quy định truy cập và không in raw cache vào log công khai.
+In PowerShell, replace `"job:$JOB_ID"` with `("job:" + $job.id)`. Use these simple read commands only on **demo Redis instances containing no real data**; for systems holding credentials/PII, obey access policies and never dump raw cache values into public logs.
 
-## 12. Kiểm chứng RabbitMQ: queue, message và ACK
+## 12. Verifying RabbitMQ: Queues, Messages, and ACKs
 
-### 12.1. Xem queue từ trong broker container
+### 12.1. Inspecting Queues Inside the Broker Container
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml exec -T -u rabbitmq broker \
   rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Kỳ vọng queue `work_items` xuất hiện. Khi worker xử lý xong và không còn message chờ, `messages_ready` và `messages_unacknowledged` thường bằng 0. `consumers` ít nhất 1 khi worker đang kết nối/subscribe; nếu không, kiểm tra worker logs và auth.
+Expect queue `work_items` to appear. When the worker finishes and no messages remain, `messages_ready` and `messages_unacknowledged` are typically 0. `consumers` is at least 1 while the worker is connected/subscribed; if not, check worker logs and credentials.
 
-**Diễn giải đúng chỉ số:**
+**Interpreting metrics accurately:**
 
-| Chỉ số | Điều cho biết | Không chứng minh |
+| Metric | What It Shows | What It Does NOT Prove |
 |---|---|---|
-| `messages_ready` | Message đang sẵn sàng được giao cho consumer | Tổng số job từng chạy |
-| `messages_unacknowledged` | Message đã giao nhưng broker chưa nhận ACK | Job đang thành công hay không |
-| `consumers` | Số consumer subscriptions hiện hoạt | Mọi worker đã xử lý đúng nghiệp vụ |
-| Queue durable | Queue definition được đánh dấu durable | Mọi dạng mất dữ liệu đều được loại bỏ |
-| Message persistent | Publisher đánh dấu delivery mode 2 | Exactly-once, dữ liệu kết quả bền vững |
+| `messages_ready` | Messages waiting to be delivered to a consumer | Total number of jobs ever run |
+| `messages_unacknowledged` | Messages delivered to a consumer awaiting ACK | Whether the job is succeeding |
+| `consumers` | Active consumer subscriptions | That all workers are processing business logic properly |
+| Durable queue | Queue definition is marked durable | All forms of data loss are eliminated |
+| Persistent message | Publisher set delivery mode 2 | Exactly-once processing or durable result storage |
 
-RabbitMQ CLI có thể cần thời gian để liên hệ Erlang node, và cú pháp/format có thể thay theo phiên bản. Nếu `rabbitmqctl` báo permission/cookie error, kiểm tra image/user/daemon được phép, không tự cấp `privileged` hoặc xóa volume.
+The RabbitMQ CLI can take a moment to contact the Erlang node, and output formatting varies slightly by version. If `rabbitmqctl` reports a permission or Erlang cookie error, verify the image/user/daemon permissions rather than enabling `privileged` or deleting volumes.
 
-### 12.2. ACK xuất hiện ở đâu trong kiến trúc?
+### 12.2. Where Does ACK Fit in the Architecture?
 
 ```text
 RabbitMQ queue
   ready -> delivered/unacked -> ACK -> removed
                               |
-                              +-- NACK(requeue=True) -> ready (hoặc redeliver)
+                              +-- NACK(requeue=True) -> ready (or redelivered)
                               |
-                              +-- connection lost -> unacked được requeue
+                              +-- connection lost -> unacked messages requeued
 ```
 
-ACK ở mức broker **không đồng nghĩa transaction của database nghiệp vụ đã commit**. Worker trong lab ACK sau khi ghi Redis xong; nhưng Redis chỉ là cache, nên vẫn có thể mất kết quả đã ACK sau restart. Đây là lý do bài thực hành phải kiểm chứng cả queue, worker và cache — **không chỉ** một thành phần.
+A broker-level ACK **does not mean a business database transaction has committed**. The lab worker ACKs after writing to Redis; however, Redis is only a cache, so ACKed results can still disappear after a Redis restart. That is why this exercise verifies the queue, worker, and cache together—**not just** one component.
 
-## 13. Bài thử A: dừng worker để tạo backlog có kiểm soát
+## 13. Drill A: Stopping the Worker to Create a Controlled Backlog
 
-### 13.1. Dừng chỉ một service của project lab
+### 13.1. Stop Only One Service in the Lab Project
 
-**Điều kiện an toàn:** Đây là Docker daemon thực hành, không phải worker production. Hãy thực hiện sau khi job đầu tiên đã `done`:
+**Safety condition:** This is a practice Docker daemon, not a production worker. Perform this after the first job has reached `done`:
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml stop worker
 docker compose -p flow-lab-002 -f compose.yaml ps -a
 ```
 
-`restart: unless-stopped` không mặc nhiên khởi động lại container ngay sau **manual stop**; đây là hành vi Docker cần phân biệt với một process crash. API, broker và cache vẫn có thể tiếp tục phục vụ.
+`restart: unless-stopped` does not automatically restart a container after a **manual stop**; this is an important Docker distinction compared to a process crash. The API, broker, and cache keep serving.
 
-### 13.2. Gửi hai job khi worker đang dừng
+### 13.2. Submit Two Jobs While the Worker Is Stopped
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:18094/jobs \
@@ -1033,25 +1033,25 @@ curl -fsS -X POST http://127.0.0.1:18094/jobs \
   --data '{"text":"message two"}'
 ```
 
-Ghi lại hai ID thực. Vì không còn consumer, API vẫn có thể publish nếu broker/cache healthy. Khi worker chưa chạy:
+Record both real IDs. Even with no consumers, the API can still publish as long as the broker and cache are healthy. While the worker is stopped:
 
-- Redis có thể giữ `state=queued` cho các ID.
-- RabbitMQ có `messages_ready` tăng lên (nếu không có consumer khác ngoài lab).
-- `messages_unacknowledged` thường 0 vì chưa giao message cho worker.
-- HTTP `/ready` của API **vẫn có thể trả true**: API có thể xếp việc, nhưng hệ thống tổng thể **chưa xử lý xong** job.
+- Redis keeps `state=queued` for both IDs.
+- RabbitMQ `messages_ready` increases (assuming no external consumers outside the lab).
+- `messages_unacknowledged` stays 0 because no messages are delivered to a worker.
+- The API's HTTP `/ready` **still returns true**: the API can enqueue work, yet the overall system **is not completing jobs**.
 
-Đây là minh chứng rằng **API readiness khác end-to-end business readiness**. Tại production có thể cần thêm backlog/queue-age SLO, alerts và status API phản ánh trạng thái xử lý.
+This demonstrates that **API readiness differs from end-to-end business readiness**. Production systems often need backlog/queue-age SLOs, alerts, and status APIs reflecting processing progress.
 
-### 13.3. Đọc backlog
+### 13.3. Inspecting the Backlog
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml exec -T -u rabbitmq broker \
   rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Kỳ vọng `work_items` có ít nhất hai messages ready nếu bạn chỉ vừa gửi hai job và chưa có consumer nào khác. Không suy ra mỗi job phải tương ứng một hàng được nhìn thấy ổn định tại mọi thời điểm nếu worker đã được start/scale hoặc có consumer khác.
+Expect `work_items` to show at least two ready messages if you just submitted two jobs and no other consumer is active. Do not assume each job corresponds to a permanently frozen count if workers are started/scaled or other consumers exist.
 
-### 13.4. Start worker và quan sát queue drain
+### 13.4. Start the Worker and Watch the Queue Drain
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml start worker
@@ -1060,15 +1060,15 @@ docker compose -p flow-lab-002 -f compose.yaml exec -T -u rabbitmq broker \
   rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Sau khi worker xử lý xong, hai ID dự kiến chuyển sang `done` trong Redis và queue giảm về 0 ready/unacked. Vì phép xử lý là `text.upper()` nên kết quả dự kiến `MESSAGE ONE` và `MESSAGE TWO`.
+Once the worker finishes, both IDs should transition to `done` in Redis and the queue drops back to 0 ready/unacked. Since the transformation is `text.upper()`, expected results are `MESSAGE ONE` and `MESSAGE TWO`.
 
-**Chú ý TTL:** nếu để job chờ hơn 600 giây, Redis hash `queued` có thể hết hạn trước khi worker chạy. Worker vẫn có thể consume message và tạo lại hash khi hoàn thành, nhưng việc tra cứu state **trong thời gian chờ** không còn đáng tin. Đây là một giới hạn cố ý của kiến trúc demo; production cần job record bền vững.
+**TTL note:** if jobs wait longer than 600 seconds, the `queued` Redis hashes can expire before the worker runs. The worker can still consume the message and write the completed hash, but polling status **while waiting** becomes unreliable. This is an intentional limitation of the demo architecture; production needs persistent job records.
 
-## 14. Bài thử B: scale worker nhưng không nhân đôi cổng HTTP
+## 14. Drill B: Scaling Workers Without Duplicating HTTP Ports
 
-### 14.1. Scale thành hai replicas
+### 14.1. Scale to Two Replicas
 
-Khi broker/cache đang healthy và image đã có:
+With the broker/cache healthy and the image already built:
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml \
@@ -1078,11 +1078,11 @@ docker compose -p flow-lab-002 -f compose.yaml ps -a
 docker compose -p flow-lab-002 -f compose.yaml logs --no-color --tail=60 worker
 ```
 
-Kỳ vọng có **hai container worker** nhưng vẫn chỉ một service API publish `127.0.0.1:18094`. Worker không có `ports` và không có `container_name` cố định, nên nhiều replica có thể cùng consume `work_items` theo cơ chế competing consumers của RabbitMQ.
+Expect **two worker containers** while still having only one API service publishing `127.0.0.1:18094`. Workers declare no `ports` and no fixed `container_name`, so multiple replicas can consume `work_items` using RabbitMQ's competing consumers pattern.
 
-### 14.2. Gửi một nhóm job ngắn
+### 14.2. Submit a Short Batch of Jobs
 
-Trên Bash:
+In Bash:
 
 ```bash
 for text in alpha bravo charlie delta echo foxtrot; do
@@ -1093,9 +1093,9 @@ for text in alpha bravo charlie delta echo foxtrot; do
 done
 ```
 
-Đây là ví dụ sử dụng các chuỗi cố định an toàn, không lấy input tùy ý từ shell. Nếu dùng PowerShell, gửi các request với `Invoke-RestMethod` và chuỗi JSON tương đương, không copy nguyên `for ...; do`.
+This example uses safe fixed strings rather than arbitrary shell input. In PowerShell, send equivalent requests with `Invoke-RestMethod` and JSON strings instead of copying the Bash `for ...; do` loop.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml logs --no-color --tail=100 worker
@@ -1103,53 +1103,53 @@ docker compose -p flow-lab-002 -f compose.yaml exec -T -u rabbitmq broker \
   rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Bạn có thể thấy `worker_ready` từ hai replica và những `job_done` được phân phối giữa chúng. Nhưng scheduler/broker không bắt buộc chia chính xác 50/50; với job cực nhanh hoặc một worker đến sớm, phân phối có thể lệch.
+You should see `worker_ready` from both replicas and `job_done` distributed across them. However, schedulers/brokers do not guarantee an exact 50/50 split; with very fast jobs or one worker connecting earlier, distribution can be skewed.
 
-### 14.3. Tham số `prefetch_count=1` có tác dụng gì?
+### 14.3. What Does `prefetch_count=1` Do?
 
-`basic_qos(prefetch_count=1)` giới hạn số message chưa ACK mà broker được phép giao cho **mỗi consumer** trong semantics áp dụng. Điều đó giúp tránh một worker chiếm quá nhiều việc chưa hoàn thành, nhưng không phải cơ chế bảo đảm công bằng tuyệt đối hoặc tối ưu throughput.
+`basic_qos(prefetch_count=1)` limits the number of unacknowledged messages the broker may deliver to **each consumer** under its QoS semantics. This prevents one worker from hoarding many unfinished jobs, though it does not guarantee strict fairness or optimal throughput.
 
-Nếu worker xử lý nhiệm vụ tốn CPU, hai replica trên **cùng Docker daemon** có thể tăng concurrency khi còn capacity. Chúng **không** tạo high availability đa host. Nếu broker chết hoặc host mất điện, cả hai consumers vẫn bị ảnh hưởng.
+If workers perform CPU-intensive tasks, two replicas on the **same Docker daemon** can increase concurrency while host capacity permits. They **do not** create multi-host high availability: if the broker dies or the host loses power, both consumers are affected.
 
-### 14.4. Giảm scale về một replica
+### 14.4. Scale Back Down to One Replica
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml \
   up -d --no-build --scale worker=1
 ```
 
-Chỉ thực hiện khi công việc demo đã hoàn thành. Với workload thật, scale down khi worker đang xử lý có thể dẫn đến redelivery và duplicate side effects; cần graceful shutdown, drain/in-flight controls và idempotency ở business layer.
+Perform this only after the demo jobs have finished. With real workloads, scaling down mid-flight can trigger redeliveries and duplicate side effects; graceful shutdown, in-flight draining, and business-layer idempotency are required.
 
-## 15. Bài thử C: restart Redis để thấy giới hạn của cache
+## 15. Drill C: Restarting Redis to See Cache Limitations
 
-### 15.1. Đọc trạng thái của một job đã `done`
+### 15.1. Read the Status of a `done` Job
 
-Chọn job vừa thành công, xác minh lần cuối:
+Pick a recently completed job and verify it one last time:
 
 ```bash
-JOB_ID='dan-uuid-da-done'
+JOB_ID='paste-done-uuid'
 curl -fsS "http://127.0.0.1:18094/jobs/$JOB_ID"
 ```
 
-Đợi job thực sự `done` để tránh lẫn với việc Redis bị reset khi message còn in-flight. Trong lab Redis được cấu hình `--save "" --appendonly no`, nên **không có persistence qua restart process**.
+Wait until the job is genuinely `done` so you do not conflate cache reset with an in-flight job. In the lab, Redis runs with `--save "" --appendonly no`, so **there is no persistence across process restarts**.
 
-### 15.2. Restart **chỉ cache của lab**
+### 15.2. Restart **Only the Lab Cache**
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml restart cache
 docker compose -p flow-lab-002 -f compose.yaml ps -a
 ```
 
-Khi Redis khởi động lại, dữ liệu in-memory biến mất. API Redis client có thể kết nối lại qua pool; trong lúc cache đang restart, `GET /jobs/{id}` có thể tạm 503, còn sau khi cache ready thì thường 404:
+When Redis restarts, in-memory data disappears. The API's Redis client can reconnect through its pool; briefly during restart, `GET /jobs/{id}` may return 503, and once the cache is ready again it returns 404:
 
 ```bash
 curl -i "http://127.0.0.1:18094/jobs/$JOB_ID"
 curl -fsS http://127.0.0.1:18094/ready
 ```
 
-Kỳ vọng sau khi Redis phục hồi: `/ready` có thể trở lại true, nhưng `GET` với ID cũ trả `not_found_or_expired`. Vì RabbitMQ đã ACK job khi worker xử lý xong, message **không còn trong queue** để tự tái tạo kết quả. Đây là sự phân biệt quan trọng giữa **cache** và **source of truth**.
+Expected after Redis recovers: `/ready` returns true again, but `GET` for the old ID returns `not_found_or_expired`. Because RabbitMQ already ACKed the job when the worker finished, the message **is no longer in the queue** to regenerate the result. This highlights the core distinction between a **cache** and a **source of truth**.
 
-### 15.3. Sau khi mất cache, luồng mới còn hoạt động không?
+### 15.3. Does the Pipeline Still Work After Cache Loss?
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:18094/jobs \
@@ -1157,22 +1157,22 @@ curl -fsS -X POST http://127.0.0.1:18094/jobs \
   --data '{"text":"new after redis restart"}'
 ```
 
-Sau khi Redis/RabbitMQ ready và worker kết nối, job mới dự kiến hoàn tất. Cách API/worker khôi phục socket phụ thuộc client library và lỗi cụ thể; nếu không phục hồi, đọc logs để xác định thay vì mặc định `depends_on` sẽ restart mọi dependent.
+Once Redis/RabbitMQ are ready and the worker is connected, the new job should complete normally. How the API and worker recover sockets depends on the client library and specific error; if they do not recover, read logs rather than assuming `depends_on` restarts dependent services.
 
-**Không dùng bài thử này trên một cache production**, vì việc restart có thể mất trạng thái, tăng tải database hoặc ảnh hưởng service khác.
+**Never run this drill against a production cache**, as restarting can drop state, spike database load, or disrupt other services.
 
-## 16. Bài thử D (tùy chọn): broker tạm ngừng và phục hồi
+## 16. Drill D (Optional): Temporarily Stopping and Recovering the Broker
 
-### 16.1. Mục tiêu thử nghiệm
+### 16.1. Drill Objective
 
-Thử **chỉ trong lab** sau khi không còn job quan trọng. Dừng RabbitMQ để quan sát:
+Try this **only in the lab** when no important jobs remain. Stop RabbitMQ to observe:
 
-- API `/health` có thể vẫn 200 vì HTTP process sống.
-- API `/ready` chuyển 503 do AMQP connection không thành công.
-- `POST /jobs` có thể trả 503 `publish_not_confirmed` thay vì mất request silently.
-- Worker có thể phát hiện disconnect, đăng nhập lại sau khi broker phục hồi.
+- API `/health` may still return 200 because the HTTP process is alive.
+- API `/ready` switches to 503 because the AMQP connection fails.
+- `POST /jobs` returns 503 `publish_not_confirmed` instead of silently dropping requests.
+- The worker detects disconnection and logs back in once the broker recovers.
 
-### 16.2. Thao tác có kiểm soát
+### 16.2. Controlled Execution
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml stop broker
@@ -1184,25 +1184,25 @@ docker compose -p flow-lab-002 -f compose.yaml ps -a
 docker compose -p flow-lab-002 -f compose.yaml logs --no-color --tail=80 worker broker
 ```
 
-Đợi broker healthy trước khi POST lại một job mới. Không dùng `docker compose down -v` hoặc xóa volume để “khôi phục” broker. Lệnh `stop broker` ở đây tác động lên một service của đúng Compose project lab, không phải mọi RabbitMQ instance trên host.
+Wait until the broker is healthy before POSTing a new job. Never use `docker compose down -v` or delete volumes to "recover" the broker. `stop broker` here affects only a single service within the lab's Compose project, not every RabbitMQ instance on the host.
 
-### 16.3. Message durable có ý nghĩa tới đâu?
+### 16.3. How Far Do Durable Messages Go?
 
-Nếu broker bị restart đúng quy trình, queue durable và messages persistent đã được broker nhận/ghi nhận theo contract có thể tiếp tục tồn tại khi dùng cùng volume. Nhưng:
+Across an orderly broker restart, durable queues and persistent messages accepted by the broker under its contract can survive when using the same volume. However:
 
-- Không bảo đảm durability trước mọi tình huống mất ổ đĩa hoặc corrupt volume.
-- Không bảo đảm một single-node RabbitMQ phục vụ liên tục khi container/host chết.
-- Không bảo đảm consumer không nhận message trùng sau reconnect.
-- Không bảo đảm job result trong Redis còn nếu Redis cũng restart.
-- Không thay thế backup, quorum queue/HA design và kiểm chứng recovery.
+- They do not guarantee durability against all disk failures or volume corruption.
+- They do not keep a single-node RabbitMQ continuously available when its container/host dies.
+- They do not prevent consumers from receiving duplicate messages after reconnect.
+- They do not preserve Redis job results if Redis also restarts.
+- They do not replace backups, quorum queues/HA architecture, and recovery verification.
 
-**Không cần phá host hoặc kill -9 broker** để “chứng minh” lý thuyết. Hãy hiểu semantics qua các bước dừng/start trong lab và tài liệu chính thức.
+**Do not crash the host or `kill -9` the broker** just to "prove" theory. Understand the semantics via controlled stop/start steps in the lab and official documentation.
 
-## 17. Xác minh image, network, volumes và giới hạn tài nguyên
+## 17. Verifying Image, Network, Volumes, and Resource Limits
 
-### 17.1. API và worker có dùng cùng image ID không?
+### 17.1. Do the API and Worker Share the Same Image ID?
 
-Trên Bash:
+In Bash:
 
 ```bash
 api_id="$(docker compose -p flow-lab-002 -f compose.yaml ps -q api)"
@@ -1215,24 +1215,24 @@ docker inspect --format '{{.Image}}' "$worker_id"
 docker image inspect --format '{{.Id}}' compose-flow-app:lab
 ```
 
-Khi worker đang scale **1 replica** trên cùng Docker Engine và image local tag chưa bị ghi đè, ba image IDs dự kiến khớp. Nếu worker scale nhiều replicas, `ps -q worker` có thể in nhiều IDs; phải inspect từng container thay vì truyền tất cả vào một string.
+With the worker scaled to **1 replica** on the same Docker Engine and without overwriting the local tag, all three image IDs should match. If the worker is scaled to multiple replicas, `ps -q worker` prints multiple IDs; inspect each container individually rather than passing all IDs as one argument.
 
-Việc **cùng local image ID** trong lab không thay thế registry digest/signature/provenance ở production. Với multi-platform images, host AMD64/ARM64 có thể có local IDs khác nhau dù thuộc cùng release index digest.
+Having the **same local image ID** in the lab does not replace registry digests, signatures, and provenance in production. With multi-platform images, AMD64 and ARM64 hosts can have different local image IDs even under the same release index digest.
 
-### 17.2. Kiểm tra service DNS và mạng nội bộ
+### 17.2. Verifying Service DNS and Internal Networking
 
-API/worker gửi request qua `cache:6379` và `broker:5672`. Có thể kiểm tra việc phân giải DNS bằng lệnh chỉ đọc từ application container:
+The API/worker send traffic to `cache:6379` and `broker:5672`. You can verify DNS resolution read-only from inside an application container:
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml exec -T api \
   python -c "import socket; print('cache', socket.gethostbyname('cache')); print('broker', socket.gethostbyname('broker'))"
 ```
 
-IP được in có thể thay đổi khi recreate; ứng dụng cần **tiếp tục dùng service names** và client library reconnect, không lưu IP container cố định trong cấu hình.
+Printed IPs can change across recreations; applications must **continue using service names** and client reconnect logic rather than saving static container IPs in configuration.
 
-Không publish Redis/RabbitMQ ra `0.0.0.0` để giải quyết lỗi kết nối nội bộ. Phần lớn lỗi là hostname/env/credentials/dependency chưa ready, không phải thiếu host port.
+Never publish Redis/RabbitMQ to `0.0.0.0` to solve internal connectivity issues. Most failures stem from hostnames, env vars, credentials, or unready dependencies—not missing host ports.
 
-### 17.3. Kiểm tra memory và root filesystem
+### 17.3. Checking Memory Limits and Root Filesystem
 
 ```bash
 docker inspect --format \
@@ -1242,96 +1242,96 @@ docker inspect --format \
 docker stats --no-stream
 ```
 
-Trên Engine/Linux cgroup hỗ trợ, `mem_limit: 128m` được ánh xạ thành giới hạn khoảng `134217728 bytes`; nếu thiếu hoặc khác, cần kiểm tra phiên bản, HostConfig và kernel thay vì coi `config --quiet` là bằng chứng enforcement. `docker stats` là số liệu thời điểm lấy mẫu, không tự xác nhận hiệu năng ổn định.
+On supported Engine/Linux cgroups, `mem_limit: 128m` maps to roughly `134217728 bytes`; if missing or different, check the CLI/Engine version, `HostConfig`, and kernel rather than treating `config --quiet` as proof of enforcement. `docker stats` is a point-in-time sample, not proof of sustained performance.
 
-### 17.4. Kiểm tra named volume thuộc đúng project
+### 17.4. Verifying Named Volume Ownership by Project
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=flow-lab-002
 docker network ls --filter label=com.docker.compose.project=flow-lab-002
 ```
 
-Kỳ vọng volume cho RabbitMQ và network `app_net` thuộc project được gắn label tương ứng. **Chỉ liệt kê** để kiểm chứng ownership, không chạy prune/xóa dữ liệu.
+Expect the RabbitMQ volume and `app_net` network to carry labels matching the project. **List only** to verify ownership; do not run prune or delete data.
 
-## 18. Ma trận sự cố: bắt đầu từ đâu khi job không `done`?
+## 18. Troubleshooting Matrix: Where to Start When Jobs Do Not Reach `done`?
 
-| Triệu chứng | Giả thuyết chính | Lệnh/quan sát | Hướng xử lý |
+| Symptom | Primary Hypothesis | Command / Observation | Remediation |
 |---|---|---|---|
-| `config --quiet` fail | YAML/schema/đường dẫn nội suy sai | `docker compose config` | Sửa model trước khi start |
-| `api` không build | Base image/registry hoặc pip/requirements | `docker compose build api` output | Kiểm tra network, image, dependency version |
-| Broker unhealthy | RabbitMQ chưa startup, cookie/volume, memory pressure | `logs broker` và health | Đợi startup, kiểm tra volume/RAM; không xóa data |
-| Redis unhealthy | Redis chưa start hoặc command sai | `logs cache`, `redis-cli ping` | Kiểm tra config, runtime |
-| API trả 503 `/ready` | Một dependency down/auth/network sai | API logs, broker/cache health | Sửa kết nối; không bật host ports |
-| API healthy nhưng POST 503 | Broker chưa xác nhận publish | `publish_not_confirmed` và broker logs | Kiểm tra AMQP, không retry mù quáng |
-| POST 202, GET `queued` mãi | Worker down/disconnected, queue backlog | `ps worker`, `list_queues`, worker logs | Start/reconnect worker, xem backlog |
-| GET `processing` kéo dài | Worker lỗi, Redis lỗi, message unacked | Queue unacked, worker logs | Xử lý retry/timeout; tránh xử lý hai lần |
-| GET 404 ngay | UUID sai, TTL expired, cache mất | Redis `HGETALL`/`TTL` | Kiểm tra ID và lịch sử logs/broker |
-| `work_items` chưa xuất hiện | API/worker chưa declare queue được | Logs, RabbitMQ CLI | Kiểm tra creds, AMQP URL, queue params |
-| `consumers=0` | Worker không kết nối/subscribe | Worker logs, `ps` | Điều tra auth/reconnect |
-| `messages_ready` tăng | Consumer không theo kịp hoặc bị stop | Queue depth/age, worker health | Thêm capacity có đo, kiểm tra bottleneck |
-| `messages_unacknowledged` tăng | Worker đang xử lý lâu hoặc không ACK | Worker logs, prefetch, metrics | Xem runtime, timeout và idempotency |
-| Worker logs `invalid_message` | Payload khác schema | Logs và publisher schema | Validation, versioning, DLQ; lab reject |
-| Duplicate `job_done` | Redelivery hoặc retry | Job ID + delivery logs | Idempotency bền vững tại nghiệp vụ |
-| API bị port conflict | Host 18094 bị chiếm | `ps -a`, port bindings | Chọn cổng loopback rảnh |
-| Worker scale fail | Fixed name/host port hoặc thiếu tài nguyên | `ps`, Compose errors | Bỏ cổng/`container_name` ở worker |
-| Cache restart làm mất history | Redis được cấu hình ephemeral | Redis TTL/keys, GET 404 | Production cần durable job DB |
-| Broker restart vẫn mất queue | Volume reset/corrupt, durable/persistent config sai | Broker logs, queue state | Review storage/retention/backup |
-| Container exit 137 | Có thể OOM hoặc SIGKILL khác | `docker inspect` State.OOMKilled, host logs | Xác minh OOM trước khi tăng limit |
-| API/worker chạy nhưng khác code | Build/tag stale hoặc container cũ | Image ID/runtime inspect | Rebuild/promote đúng image đã test |
-| Docker Desktop chạy chậm | VM memory/disk hoặc file sharing | `docker info`, stats, Desktop resource budget | Điều chỉnh có quản trị/đo đạc |
+| `config --quiet` fails | Invalid YAML/schema/interpolated path | `docker compose config` | Fix model before starting |
+| `api` fails to build | Base image/registry or pip/requirements issue | `docker compose build api` output | Check network, image, dependency versions |
+| Broker unhealthy | RabbitMQ still starting, cookie/volume, memory pressure | `logs broker` and health | Wait for startup, inspect volume/RAM; do not delete data |
+| Redis unhealthy | Redis not started or bad command | `logs cache`, `redis-cli ping` | Check config and runtime |
+| API returns 503 `/ready` | Dependency down, bad auth, or wrong network | API logs, broker/cache health | Fix connectivity; do not open host ports |
+| API healthy yet POST 503 | Broker failed to confirm publish | `publish_not_confirmed` and broker logs | Check AMQP; do not retry blindly |
+| POST 202, GET stays `queued` | Worker down/disconnected, queue backlog | `ps worker`, `list_queues`, worker logs | Start/reconnect worker, check backlog |
+| GET stays `processing` | Worker error, Redis error, unacked message | Unacked queue count, worker logs | Fix retry/timeout; guard against double processing |
+| GET 404 immediately | Wrong UUID, TTL expired, cache lost | Redis `HGETALL`/`TTL` | Verify ID and log/broker history |
+| `work_items` does not exist | API/worker could not declare queue | Logs, RabbitMQ CLI | Check credentials, AMQP URL, queue args |
+| `consumers=0` | Worker not connected/subscribed | Worker logs, `ps` | Investigate auth/reconnect |
+| `messages_ready` climbing | Consumers falling behind or stopped | Queue depth/age, worker health | Add measured capacity, inspect bottlenecks |
+| `messages_unacknowledged` climbing | Worker slow or failing to ACK | Worker logs, prefetch, metrics | Inspect runtime, timeouts, idempotency |
+| Worker logs `invalid_message` | Payload schema mismatch | Logs and publisher schema | Validation, versioning, DLQ; lab rejects |
+| Duplicate `job_done` | Redelivery or retry | Job ID + delivery logs | Durable business-layer idempotency |
+| API port conflict | Host 18094 occupied | `ps -a`, port bindings | Choose a free loopback port |
+| Worker scaling fails | Fixed `container_name`/host port or low resources | `ps`, Compose errors | Remove ports/`container_name` from worker |
+| Cache restart loses history | Redis configured as ephemeral | Redis TTL/keys, GET 404 | Production needs durable job DB |
+| Broker restart still loses queue | Reset/corrupt volume or wrong durable/persistent config | Broker logs, queue state | Review storage/retention/backups |
+| Container exits 137 | Possibly OOM or external SIGKILL | `docker inspect` `State.OOMKilled`, host logs | Confirm OOM before raising limits |
+| API/worker running stale code | Stale build/tag or old container | Image ID / runtime inspect | Rebuild/promote the right tested image |
+| Docker Desktop runs slowly | VM memory/disk or file sharing | `docker info`, stats, Desktop resource budget | Adjust with governance and measurement |
 
-### 18.1. Trình tự truy vết một job
+### 18.1. Tracing a Single Job
 
 ```text
-POST /jobs trả gì?
+What did POST /jobs return?
   |
   +-- 400: validate payload
   |
-  +-- 503: kiểm tra Redis/RabbitMQ, publisher confirmation mơ hồ
+  +-- 503: check Redis/RabbitMQ, ambiguous publisher confirmation
   |
   +-- 202 + UUID
           |
           v
       GET /jobs/<id>
           |
-          +-- queued/processing -> xem worker và queue
+          +-- queued/processing -> inspect worker and queue
           |
-          +-- done -> đối chiếu worker log + Redis TTL + queue ACK
+          +-- done -> correlate worker log + Redis TTL + queue ACK
           |
-          +-- 404 -> cache expired/restarted hoặc UUID sai
+          +-- 404 -> cache expired/restarted or wrong UUID
           |
-          +-- 503 -> Redis không sẵn sàng
+          +-- 503 -> Redis unavailable
 ```
 
-Không kết luận một job “mất” chỉ vì API không thấy Redis key. RabbitMQ có thể còn pending/unacked message; ngược lại message có thể đã ACK nhưng cache bị mất. Cần liên kết **job ID** với cả ba nguồn bằng chứng và nhận diện đâu là sự thật bền vững trong thiết kế.
+Never conclude a job was "lost" just because the API cannot find its Redis key. RabbitMQ may still hold a pending/unacked message; conversely, the message may have been ACKed while the cache lost the result. Correlate the **job ID** across all three evidence sources and identify which store is durable by design.
 
-## 19. Các bảo đảm mà lab **không** cung cấp
+## 19. Guarantees the Lab Does **Not** Provide
 
-### 19.1. Publisher confirm và ACK không tạo một transaction xuyên Redis/RabbitMQ
+### 19.1. Publisher Confirms and ACKs Do Not Form a Cross-System Transaction
 
-Giả sử API thực hiện:
+Suppose the API executes:
 
 ```text
 Redis HSET job:123 = queued -> OK
-RabbitMQ publish -> lỗi trước confirm
+RabbitMQ publish -> fails before confirm
 ```
 
-Redis có thể vẫn nói `queued` dù broker không nhận message. Hoặc broker **đã nhận** nhưng API không nhận được confirm. Hai kết quả cần thiết kế idempotency/compensation; chỉ dùng `try/except` không biến chúng thành một atomic transaction.
+Redis may still say `queued` even though the broker never received the message. Or the broker **did receive it** while the API never received the confirm. Both outcomes require idempotency/compensation design; `try/except` alone does not merge them into an atomic transaction.
 
-### 19.2. “At least once” nghĩa là phải chịu trùng lặp
+### 19.2. "At Least Once" Means Tolerating Duplicates
 
-Giả sử worker ghi Redis `done` thành công, ngay trước `basic_ack` thì kết nối broker mất. Broker có thể redeliver thông điệp đó. Nếu worker thực hiện một external side effect không idempotent, side effect có thể xảy ra lần thứ hai.
+Suppose the worker writes `done` to Redis successfully, then drops its broker connection right before `basic_ack`. The broker can redeliver that message. If the worker triggers a non-idempotent external side effect, that side effect could happen a second time.
 
-Production nên tạo record xử lý job ID **bền vững** ở database có unique constraint/transaction, hoặc API đích hỗ trợ idempotency key. Redis state có TTL chỉ đủ minh họa và có thể mất.
+Production systems should record job-ID completion **durably** inside a database with unique constraints/transactions, or call target APIs supporting idempotency keys. TTL-bound Redis state is only illustrative and can be lost.
 
-### 19.3. Cache không thể là nguồn kết quả cuối cùng
+### 19.3. A Cache Cannot Be the Final Source of Results
 
-Trong lab, Redis `done` là nơi **duy nhất** lưu kết quả đã ACK. Sau restart, kết quả biến mất; nó không tồn tại trong RabbitMQ queue vì message đã ACK. Hệ thống thật thường có:
+In the lab, Redis `done` is the **only** place storing results after ACK. After a restart, the result vanishes; it is not in RabbitMQ either because the message was ACKed. Real systems typically look like:
 
 ```text
 Database source of truth: jobs(id, status, result_ref, version...)
        |
-       +-- Outbox event cùng transaction
+       +-- Outbox event in the same transaction
                 |
                 v
            RabbitMQ broker
@@ -1340,144 +1340,144 @@ Database source of truth: jobs(id, status, result_ref, version...)
             Worker -> DB commit + idempotency
                 |
                 v
-          Redis cache/read model (có thể làm mới lại từ DB)
+          Redis cache/read model (rebuildable from DB)
 ```
 
-Đây là sơ đồ **mở rộng kiến trúc**, không phải tệp/lệnh runnable của lab. Cần thiết kế transaction boundaries, message schema, outbox relay, event reconciliation và lỗi partial commit riêng.
+This is an **architectural extension diagram**, not runnable lab files/commands. You must design transaction boundaries, message schemas, outbox relays, event reconciliation, and partial-commit handling separately.
 
-### 19.4. Persistent queue không đồng nghĩa high availability
+### 19.4. Persistent Queues Do Not Equal High Availability
 
-Lab chỉ có **một broker container/một Docker daemon/một named volume**. Khi host mất nguồn hoặc đĩa hỏng, cả API, worker, Redis và RabbitMQ đều bị ảnh hưởng. Nếu có mục tiêu RTO/RPO và chịu lỗi node, cần xem xét broker replication/quorum queues, storage, backup, HA và platform orchestration phù hợp; chỉ `docker compose up --scale worker=3` không tạo failure domain khác.
+The lab has only **one broker container, one Docker daemon, and one named volume**. If the host loses power or the disk fails, the API, worker, Redis, and RabbitMQ are all affected. Meeting RTO/RPO and node-failure tolerance requires broker replication/quorum queues, resilient storage, backups, HA, and proper platform orchestration; `docker compose up --scale worker=3` alone does not create separate failure domains.
 
-### 19.5. Redis là cache, nhưng cũng có thể chạy các chế độ khác
+### 19.5. Redis Is a Cache Here, Though It Supports Other Modes
 
-Redis có hỗ trợ persistence, replication và các cấu hình khác ngoài lab. Bài này **cố ý tắt persistence** để minh họa tính tạm của cache. Không được suy rằng “Redis luôn làm mất dữ liệu khi restart” trong mọi hệ thống; hành vi phụ thuộc cấu hình, workload và recovery.
+Redis supports persistence, replication, and other modes beyond this lab. This lesson **intentionally disables persistence** to illustrate cache volatility. Do not assume "Redis always loses data on restart" in every architecture; actual behavior depends on configuration, workload, and recovery design.
 
-## 20. Checklist bảo mật và vận hành cho phiên bản production
+## 20. Security and Operations Checklist for Production
 
-### 20.1. Chuyển secret/config khỏi chuỗi demo
+### 20.1. Moving Secrets and Config Away from Demo Strings
 
-| Nhóm | Lab | Production cần xem xét |
+| Area | Lab | Production Considerations |
 |---|---|---|
-| RabbitMQ user/password | Giá trị giả trong YAML | Secret manager, TLS AMQP, vhost/user riêng và least privilege |
-| Redis auth | Không có auth, chỉ dùng network nội bộ demo | Redis ACL/TLS/network isolation theo threat model |
-| API auth | Không có, chỉ bind host loopback | Authentication/authorization, rate limit, WAF/gateway nếu cần |
-| Queue/payload | Text không nhạy cảm | Schema/version, PII classification, encryption, log redaction |
-| Image | Tag demo và pip pinned | Digest/SBOM/scanning/signature/provenance, patch policy |
-| Logs | In job ID | Structured logs/trace, retention, access control |
-| Storage | Single broker named volume, cache ephemeral | Backup/restore, RPO/RTO, queue durability, DB source of truth |
-| Worker retry | Backoff cố định và NACK | Backoff+jitter, retry limit, DLQ, poison message handling |
-| Scaling | `--scale worker=2` trên host đơn | Capacity planning, autoscaling/queue depth, failure domains |
-| Shutdown | Docker default termination | SIGTERM/drain, in-flight ACK, job timeout/lease |
+| RabbitMQ user/password | Hardcoded dummy values in YAML | Secret manager, AMQP TLS, dedicated vhost/user, least privilege |
+| Redis auth | Unauthenticated, demo internal network only | Redis ACLs/TLS/network isolation matching threat model |
+| API auth | None, loopback host bind only | Authentication/authorization, rate limiting, WAF/gateway as needed |
+| Queue/payload | Non-sensitive text | Schema/versioning, PII classification, encryption, log redaction |
+| Images | Demo tags and pinned pip | Digests/SBOM/scanning/signatures/provenance, patch policy |
+| Logs | Logs job ID | Structured logs/traces, retention, access controls |
+| Storage | Single broker named volume, ephemeral cache | Backup/restore, RPO/RTO, queue durability, durable job DB |
+| Worker retry | Fixed backoff and NACK | Backoff+jitter, retry caps, DLQ, poison-message handling |
+| Scaling | `--scale worker=2` on one host | Capacity planning, queue-depth autoscaling, failure domains |
+| Shutdown | Docker default termination | SIGTERM/drain, in-flight ACK, job timeouts/leases |
 
-**Không được dùng** image `rabbitmq:4-management-alpine` với admin credentials giả trên host public và cho rằng “không publish UI là đủ”. Production cần quyền broker, network policies, secrets, image updates và monitoring đúng mức.
+**Never deploy** `rabbitmq:4-management-alpine` with dummy admin credentials on a public host thinking "not publishing the UI is enough". Production requires broker permissions, network policies, secrets, image updates, and proper monitoring.
 
-### 20.2. Healthcheck theo đúng chức năng
+### 20.2. Meaningful Functional Healthchecks
 
-Healthcheck Redis `redis-cli ping` chỉ chứng minh server trả lời Redis ping; RabbitMQ `rabbitmq-diagnostics -q ping` chủ yếu xác minh node phản hồi. API `/health` chỉ kiểm tra process; `/ready` phụ thuộc Redis/RabbitMQ. Một hệ thống còn cần:
+Redis `redis-cli ping` only proves the server answers Redis ping; RabbitMQ `rabbitmq-diagnostics -q ping` mainly checks node responsiveness. API `/health` only checks the process; `/ready` checks Redis/RabbitMQ connectivity. A real system also needs:
 
-- **Queue age:** job lâu nhất đang chờ đã bao lâu?
-- **Backlog:** tốc độ publish so với tốc độ consume?
-- **Consumer count:** có worker đủ năng lực hay không?
-- **Error/retry rate:** có message poison hoặc retry vô hạn?
-- **End-to-end latency:** thời gian từ POST 202 tới `done`.
-- **Business success rate:** kết quả đúng với dữ liệu thật và invariants.
+- **Queue age:** how long has the oldest waiting job been queued?
+- **Backlog:** publish rate vs. consume rate?
+- **Consumer count:** are enough healthy workers attached?
+- **Error/retry rate:** are poison messages or infinite retries occurring?
+- **End-to-end latency:** time from POST 202 to `done`.
+- **Business success rate:** results match real data and invariants.
 
-Không biến probe healthcheck thành một thao tác nặng gây writes hoặc side effects liên tục.
+Never turn a healthcheck probe into a heavy operation causing continuous writes or side effects.
 
-### 20.3. Memory/resource isolation
+### 20.3. Memory and Resource Isolation
 
-Redis, RabbitMQ và Python có usage pattern khác nhau. Tăng `mem_limit` không tự tăng throughput nếu bottleneck là disk, DB hay network; tăng worker replicas không miễn phí về RAM/CPU và có thể làm broker chậm do quá nhiều connections. Đo `docker stats`, queue metrics và host/VM capacity, kiểm tra OOM thực tế trước khi chỉnh giới hạn.
+Redis, RabbitMQ, and Python have distinct resource usage patterns. Increasing `mem_limit` will not speed up throughput if disk, DB, or network is the bottleneck; scaling worker replicas is not free in RAM/CPU and can slow the broker with excess connections. Measure `docker stats`, queue metrics, and host/VM capacity, and confirm real OOM events before tuning limits.
 
-Trên Docker Desktop Windows/macOS, Docker Engine chạy trong backend Linux VM nên tổng tài nguyên có thể bị giới hạn thấp hơn RAM vật lý của laptop. Không bắt hệ thống phải làm OOM để chứng minh giới hạn.
+On Docker Desktop for Windows/macOS, Docker Engine runs inside a Linux VM whose total resources may be capped below the laptop's physical RAM. Do not force OOM crashes just to verify limits.
 
-### 20.4. Không chẩn đoán bằng các lệnh phá dữ liệu
+### 20.4. Never Troubleshoot with Destructive Commands
 
-Với stack có broker volume:
+For stacks with a broker volume:
 
-- `docker compose down` thường **giữ** named volume.
-- `docker compose down --volumes` có thể **xóa broker data** của project; không dùng trong chuỗi cleanup mặc định của bài.
-- `docker system prune -a --volumes` là thao tác toàn daemon, có thể ảnh hưởng dự án khác; **không dùng**.
-- Reset Docker Desktop backend có thể xóa dữ liệu Docker-managed; cần backup trước khi xử lý sự cố thật.
+- `docker compose down` normally **preserves** named volumes.
+- `docker compose down --volumes` can **delete the project's broker data**; omit it from the standard cleanup steps of this lab.
+- `docker system prune -a --volumes` is daemon-wide and can affect other projects; **do not use it**.
+- Resetting the Docker Desktop backend can wipe Docker-managed data; always back up before real incident recovery.
 
-## 21. Checklist nghiệm thu bài tập tổng hợp
+## 21. Integrated Exercise Acceptance Checklist
 
-Đánh dấu từng mục sau khi **đã quan sát bằng chứng**, không đánh dấu chỉ vì copy code:
+Check each item only after **observing direct evidence**, not merely after copying code:
 
-- [ ] Tôi hiểu bốn trách nhiệm API, Redis cache, RabbitMQ broker và worker.
-- [ ] Có đúng sáu file lab; không cần file bí mật hoặc dữ liệu production.
-- [ ] `docker compose config --quiet` pass và `config --services` có bốn service.
-- [ ] Tôi biết Docker context nào đang chạy lab và host port 18094 có thể truy cập từ chính Docker host.
-- [ ] Tôi chỉ build **một application image** cho API/worker.
-- [ ] API/worker dùng service DNS `cache` và `broker`, không dùng IP cố định.
-- [ ] Redis/RabbitMQ không được publish ra host, chỉ API trên `127.0.0.1`.
-- [ ] Broker/Redis healthchecks đạt và worker có log `worker_ready`.
-- [ ] Tôi phân biệt `GET /health` và `GET /ready`.
-- [ ] `POST /jobs` trả 202 + ID khi publish confirm thành công.
-- [ ] `GET /jobs/{id}` cuối cùng có `state=done` và kết quả chuyển chữ hoa.
-- [ ] Tôi tìm được cùng ID trong worker log và Redis hash.
-- [ ] Tôi kiểm tra RabbitMQ queue, `messages_ready`, `messages_unacknowledged` và `consumers`.
-- [ ] Dừng worker làm backlog xuất hiện, nhưng API vẫn có thể xếp job.
-- [ ] Start worker làm message được xử lý, có ACK sau Redis write.
-- [ ] Scale worker lên hai replica mà không xung đột host port.
-- [ ] Tôi biết `prefetch_count=1` và `auto_ack=False` giúp điều khiển delivery như thế nào.
-- [ ] Restart Redis cho thấy kết quả đã ACK có thể mất khi cache không persistence.
-- [ ] Tôi giải thích được vì sao publisher confirm vẫn có khoảng mơ hồ nếu connection lỗi.
-- [ ] Tôi giải thích được vì sao at-least-once yêu cầu idempotency bền vững.
-- [ ] Tôi biết queue durable và named volume broker không có nghĩa đã có HA.
-- [ ] Tôi có ý tưởng bổ sung durable job DB/outbox/DLQ/retry metrics cho production.
-- [ ] Tôi không dùng secret demo hoặc API không auth ở production.
-- [ ] Tôi không xóa named volume hoặc chạy prune toàn daemon khi cleanup.
+- [ ] I understand the four distinct responsibilities of the API, Redis cache, RabbitMQ broker, and worker.
+- [ ] All six lab files exist; no production secrets or real data are needed.
+- [ ] `docker compose config --quiet` passes and `config --services` lists four services.
+- [ ] I know which Docker context runs the lab and that host port 18094 is reachable from that Docker host.
+- [ ] I built **one application image** shared by API and worker.
+- [ ] API/worker use service DNS `cache` and `broker`, not hardcoded IPs.
+- [ ] Redis/RabbitMQ are not published to the host; only the API is on `127.0.0.1`.
+- [ ] Broker/Redis healthchecks pass and worker logs show `worker_ready`.
+- [ ] I can distinguish `GET /health` and `GET /ready`.
+- [ ] `POST /jobs` returns 202 + ID when publisher confirm succeeds.
+- [ ] `GET /jobs/{id}` eventually shows `state=done` with uppercase result.
+- [ ] I correlated the same ID in worker logs and the Redis hash.
+- [ ] I checked RabbitMQ queues, `messages_ready`, `messages_unacknowledged`, and `consumers`.
+- [ ] Stopping the worker builds a backlog while the API continues accepting jobs.
+- [ ] Starting the worker processes queued messages, ACKing only after Redis writes.
+- [ ] Scaled workers to two replicas without host port conflicts.
+- [ ] I understand how `prefetch_count=1` and `auto_ack=False` control delivery.
+- [ ] Restarting Redis showed that ACKed results vanish when cache persistence is off.
+- [ ] I can explain why publisher confirms still leave ambiguity on connection drop.
+- [ ] I can explain why at-least-once delivery requires durable idempotency.
+- [ ] I know durable queues and a broker named volume do not equal HA.
+- [ ] I have a design idea to add a durable job DB, outbox, DLQ, and retry metrics for production.
+- [ ] I will not reuse demo secrets or an unauthenticated API in production.
+- [ ] I did not delete named volumes or run daemon-wide prune during cleanup.
 
-### 21.1. Rubric chấm bài gợi ý
+### 21.1. Suggested Grading Rubric
 
-| Tiêu chí | Điểm | Bằng chứng chấp nhận |
+| Criterion | Points | Acceptable Evidence |
 |---|---:|---|
-| Compose topology + DNS + network | 20 | Bốn services chạy, chỉ API publish host port, config pass |
-| API → broker → worker → Redis | 25 | Job ID từ POST xuất hiện ở worker và GET `done` đúng result |
-| Healthcheck và dependency behavior | 15 | Có `ps`/`ready` và giải thích được giới hạn `depends_on` |
-| Queue reliability semantics | 15 | Biết manual ACK, confirm, backlog và giới hạn exactly-once |
-| Failure drills an toàn | 15 | Dừng/start worker, restart cache, giải thích kết quả |
-| Bảo mật, tài nguyên và cleanup | 10 | Không public broker/cache, không secret thật, cleanup đúng project |
-| **Tổng** | **100** | Đánh giá trên kết quả quan sát và lập luận, không chỉ số dòng code |
+| Compose topology + DNS + network | 20 | Four services running, only API publishes host port, config passes |
+| API → broker → worker → Redis | 25 | POST job ID appears in worker logs and GET `done` returns expected result |
+| Healthchecks and dependency behavior | 15 | `ps`/`ready` outputs and explanation of `depends_on` limits |
+| Queue reliability semantics | 15 | Understands manual ACK, confirms, backlog, and limits of exactly-once |
+| Safe failure drills | 15 | Worker stop/start, cache restart, and accurate interpretation of outcomes |
+| Security, resources, and cleanup | 10 | Broker/cache not public, no real secrets, project-scoped cleanup |
+| **Total** | **100** | **Evaluated on observed evidence and reasoning, not line count** |
 
-Nếu một bước thất bại vì image không có hỗ trợ architecture/registry/network của máy, ghi lại **blocker có bằng chứng** thay vì bật privileged/host networking hoặc xóa volume không kiểm soát.
+If a step fails due to architecture, registry, or host network limitations, record an **evidence-backed blocker** instead of enabling privileged/host networking or recklessly deleting volumes.
 
-## 22. Bài tập mở rộng sau khi lab cơ bản pass
+## 22. Extension Exercises After Passing the Core Lab
 
-### 22.1. Thêm test one-shot
+### 22.1. Add a One-Shot Test
 
-Thiết kế một service `integration-test` chạy Python/curl, chỉ kích hoạt bằng profile `test`, chờ `api` healthy rồi gửi job và polling kết quả với timeout hữu hạn. Kết quả test service phải trả **exit code khác 0** khi không đạt; trong CI, dùng `--exit-code-from`/`--abort-on-container-exit` theo lệnh hỗ trợ để chặn pipeline.
+Design an `integration-test` service running Python/curl, enabled only under profile `test`, waiting for `api` healthy, submitting a job, and polling with a bounded timeout. The test service must return a **non-zero exit code** on failure; in CI, use `--exit-code-from`/`--abort-on-container-exit` as supported to fail the pipeline.
 
-**Tiêu chí:** Không bỏ qua exit code, không phụ thuộc job ID cũ, dọn project ngay cả khi test fail và không chạy test vô hạn.
+**Criteria:** Do not swallow exit codes, do not rely on old job IDs, clean up the project even on test failure, and do not poll forever.
 
-### 22.2. Thêm dead-letter queue cho payload không hợp lệ
+### 22.2. Add a Dead-Letter Queue for Invalid Payloads
 
-Vì worker hiện tại `basic_reject(requeue=False)`, message sai định dạng có thể bị drop khi chưa cấu hình DLX/DLQ. Hãy thiết kế queue arguments/policies có dead-letter exchange, retention và cơ chế kiểm tra message poison có quyền phù hợp.
+Because the current worker calls `basic_reject(requeue=False)`, malformed messages are dropped when no DLX/DLQ is configured. Design queue arguments/policies with a dead-letter exchange, retention, and properly authorized poison-message inspection.
 
-**Tiêu chí:** Một message không hợp lệ không làm worker retry vô hạn; nội dung bị giữ/giám sát theo policy, tránh lộ PII. Nếu test cần publish message thô, chỉ làm trên RabbitMQ lab hoàn toàn cô lập.
+**Criteria:** An invalid message does not trigger infinite worker retries; its payload is retained/monitored per policy without leaking PII. If testing raw invalid publishes, do so strictly against an isolated lab RabbitMQ instance.
 
-### 22.3. Bổ sung durable job database
+### 22.3. Add a Durable Job Database
 
-Thêm PostgreSQL hoặc managed database làm nguồn lưu `job_id`, `state`, `result`; Redis chuyển thành cache có thể làm mới từ DB. Khi API/worker ghi nhận thay đổi, dùng transaction/idempotency key, cân nhắc transactional outbox để giải quyết dual write giữa database và broker.
+Add PostgreSQL or a managed database as the authoritative store for `job_id`, `state`, and `result`; demote Redis to a cache refreshable from the DB. When API/worker record transitions, use transactions/idempotency keys and consider a transactional outbox to solve dual writes between the database and broker.
 
-**Tiêu chí:** Restart Redis không làm API “quên” job đã hoàn thành; backup/restore data của DB được kiểm chứng. Đừng bind mount live PostgreSQL data vào workspace rồi copy nóng để backup.
+**Criteria:** Restarting Redis does not cause the API to "forget" completed jobs; DB backup/restore is verified. Never bind-mount live PostgreSQL data into a workspace and hot-copy it for backup.
 
-### 22.4. Đo hàng đợi thay vì chỉ đếm container
+### 22.4. Measure the Queue Instead of Just Counting Containers
 
-Tạo 20 job với chuỗi ngắn, đo throughput và latency khi worker=1 so với worker=2, nhưng giữ request rate thấp trên máy lab. Quan sát `messages_ready`/`unacknowledged`, CPU/RAM Docker và thời gian hoàn thành.
+Submit 20 jobs with short strings and measure throughput and latency with `worker=1` vs. `worker=2`, keeping request rates low on a lab machine. Observe `messages_ready`/`unacknowledged`, Docker CPU/RAM, and completion time.
 
-**Tiêu chí:** Báo cáo có số đo, không khẳng định tốc độ tăng đúng gấp đôi; phân tích broker, Redis, Python worker và host resource budget.
+**Criteria:** Report measured figures without claiming exact 2x speedup; analyze broker, Redis, Python worker, and host resource budgets.
 
-### 22.5. Chuẩn hóa config cho dev/test/staging
+### 22.5. Standardize Config Across Dev/Test/Staging
 
-Chuyển thông số không nhạy cảm vào `--env-file` và Compose overrides được review; secrets đi qua cơ chế riêng, không commit password. Dùng `docker compose config --quiet` và lọc những trường cần thiết, tránh in toàn bộ resolved environment có bí mật.
+Move non-sensitive parameters into `--env-file` and reviewed Compose overrides; pass secrets separately without committing passwords. Use `docker compose config --quiet` and filter inspected fields rather than printing entire resolved environments containing secrets.
 
-**Tiêu chí:** Cùng image digest đã kiểm thử được triển khai với cấu hình môi trường khác; không build lại ứng dụng tùy tiện ở staging/prod.
+**Criteria:** The same tested image digest deploys across different environment configs without arbitrarily rebuilding the app in staging/prod.
 
-## 23. Dọn tài nguyên sau thực hành
+## 23. Cleaning Up Resources After Practice
 
-### 23.1. Xem đúng project trước khi dọn
+### 23.1. Verify the Right Project Before Cleanup
 
 ```bash
 docker context show
@@ -1485,9 +1485,9 @@ docker compose -p flow-lab-002 -f compose.yaml ps -a
 docker compose -p flow-lab-002 -f compose.yaml config --quiet
 ```
 
-Xác minh bạn đang đứng trong **thư mục lab**, Docker context đúng và `flow-lab-002` thực sự là project do bạn tạo. Nếu còn bài thử cần kết quả, thu logs/IDs trước khi dừng.
+Confirm you are in the **lab directory**, targeting the right Docker context, and that `flow-lab-002` is genuinely the project you created. If further inspection is needed, capture logs/IDs before stopping.
 
-### 23.2. Dừng/xóa containers/network, giữ broker volume
+### 23.2. Stop/Remove Containers and Network While Keeping the Broker Volume
 
 ```bash
 docker compose -p flow-lab-002 -f compose.yaml down
@@ -1495,21 +1495,21 @@ docker compose -p flow-lab-002 -f compose.yaml ps -a
 docker volume ls --filter label=com.docker.compose.project=flow-lab-002
 ```
 
-`down` thông thường xóa containers và network của project, nhưng **không tự xóa named volume** `broker_data` hay image cache. Lần sau dựng lại với cùng project name, broker có thể đọc state còn lưu trên volume đó; test cần môi trường sạch phải được thiết kế/đồng ý riêng, không tự động xóa.
+Normal `down` removes the project's containers and network, **without removing named volume** `broker_data` or cached images. On the next start with the same project name, the broker can read saved state from that volume; tests requiring a clean slate must be intentionally designed and approved rather than auto-deleting volumes.
 
-Nếu muốn giải phóng volume lab sau này, phải chắc chắn volume đó **chỉ chứa dữ liệu giả của chính bài tập** và thực hiện quy trình xóa có kiểm tra tên/ownership; bài này **không cung cấp một lệnh xóa volume tự động**.
+If you later wish to free the lab volume, confirm that the volume **contains only dummy data from this exercise** and follow a deletion procedure that verifies name and ownership; this lesson **does not provide an automatic volume-deletion command**.
 
-### 23.3. Không nhầm cleanup với reset nguồn dữ liệu
+### 23.3. Do Not Confuse Cleanup with Resetting Data Sources
 
-Redis cache trong bài được cấu hình không persistence nên đã mất state sau restart; RabbitMQ sử dụng volume riêng nên có lifecycle khác. Không có một lệnh `down` nào biến chúng thành **cùng semantics lưu trữ**. Trong hệ thống thật, container lifecycle, data retention, backup/restore, schema và secrets rotation là các quy trình riêng.
+The Redis cache here was configured without persistence and thus lost state on restart; RabbitMQ uses its own volume and follows a different lifecycle. No single `down` command gives them **identical storage semantics**. In real systems, container lifecycles, data retention, backup/restore, schemas, and secret rotation are distinct processes.
 
-## 24. Tài liệu tham khảo và kết luận
+## 24. References and Conclusion
 
 - [Docker Compose — Overview](https://docs.docker.com/compose/)
 - [Compose Specification — Services](https://docs.docker.com/reference/compose-file/services/)
 - [Docker Compose — Networking](https://docs.docker.com/compose/how-tos/networking/)
-- [Docker Compose — Startup order và dependencies](https://docs.docker.com/compose/how-tos/startup-order/)
-- [Docker Compose — Healthchecks và restart trong service model](https://docs.docker.com/reference/compose-file/services/#healthcheck)
+- [Docker Compose — Startup order and dependencies](https://docs.docker.com/compose/how-tos/startup-order/)
+- [Docker Compose — Healthchecks and restart in the service model](https://docs.docker.com/reference/compose-file/services/#healthcheck)
 - [Docker Compose — Volumes](https://docs.docker.com/reference/compose-file/volumes/)
 - [Docker Compose — Use secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
 - [Docker Compose CLI — up](https://docs.docker.com/reference/cli/docker/compose/up/)
@@ -1529,4 +1529,4 @@ Redis cache trong bài được cấu hình không persistence nên đã mất s
 - [Pika — BlockingConnection adapter](https://pika.readthedocs.io/en/stable/modules/adapters/blocking.html)
 - [redis-py — Client documentation](https://redis.readthedocs.io/en/stable/)
 
-**Kết luận:** Một hệ thống nhiều container chỉ được chứng minh khi ta theo dõi được **một job đi hết đường: HTTP API nhận yêu cầu → RabbitMQ giữ và giao message → worker xử lý và ACK → Redis giữ state/result → API đọc ra kết quả**. `docker compose ps`, healthchecks và `depends_on` là điểm bắt đầu, nhưng không thay thế kiểm thử nghiệp vụ xuyên service. RabbitMQ durable/persistent messages, publisher confirms và manual ACK giúp kiểm soát các bước giao nhận; chúng **không bảo đảm exactly-once hoặc tạo database kết quả**. Redis cache có TTL hữu ích để tra cứu nhanh, nhưng một cache không persistence có thể mất kết quả đã ACK. Muốn dùng trong hệ thống quan trọng, cần thêm nguồn dữ liệu bền vững, idempotency, outbox/DLQ, secret management, metrics, backup, graceful shutdown và thử nghiệm recovery trong phạm vi an toàn.
+**Conclusion:** A multi-container system is only proven when you can trace **a single job end to end: HTTP API accepts the request → RabbitMQ stores and delivers the message → worker processes and ACKs → Redis stores state/result → API reads back the result**. `docker compose ps`, healthchecks, and `depends_on` are starting points, not substitutes for cross-service business testing. RabbitMQ durable/persistent messages, publisher confirms, and manual ACKs control delivery steps; they **do not guarantee exactly-once processing or act as a results database**. A TTL-bound Redis cache is useful for fast lookups, yet a non-persistent cache can lose ACKed results. For critical systems, add a durable data store, idempotency, outbox/DLQ, secret management, metrics, backups, graceful shutdown, and safe recovery drills.

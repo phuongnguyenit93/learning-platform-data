@@ -1,22 +1,22 @@
-# Build lỗi do context, đường dẫn COPY hoặc tệp bị dockerignore loại bỏ
+# Build Failures Caused by Context, COPY Paths, or Files Excluded by dockerignore
 
-> **Chương:** Chẩn đoán các lỗi container thường gặp
+> **Chapter:** Common Container Troubleshooting
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quá trình build image bắt đầu bằng việc gửi một build context cho Docker builder. Dockerfile mô tả cách dùng các tệp trong context để tạo image. Nếu chọn sai context, viết sai đường dẫn **COPY** hoặc vô tình loại tệp bằng **.dockerignore**, build có thể thất bại dù tệp vẫn tồn tại trên máy phát triển.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. An image build starts by sending a build context to the Docker builder. The Dockerfile describes how to use files in that context to construct the image. If you select the wrong context, write an incorrect **COPY** path, or inadvertently exclude files with **.dockerignore**, the build can fail even though the files exist on your development machine.
 
-Các lỗi thường gặp gồm **COPY failed: file not found**, **failed to calculate checksum**, **not found** hoặc lỗi không tìm thấy tệp trong BuildKit. Cách chẩn đoán hiệu quả là xác định context root, kiểm tra đường dẫn nguồn được tính từ context, xem quy tắc ignore và xác minh lệnh build đang dùng đúng Dockerfile cùng thư mục dự án.
+Common error messages include **COPY failed: file not found**, **failed to calculate checksum**, **not found**, or missing-file errors in BuildKit. Effective diagnosis involves identifying the context root, verifying source paths relative to that context, inspecting ignore rules, and confirming the build command uses the intended Dockerfile and project directory.
 
-## 1. Build context là gì?
+## 1. What Is a Build Context?
 
-Build context là tập hợp tệp và thư mục mà Docker client hoặc builder được phép sử dụng làm đầu vào cho quá trình build. Với lệnh:
+A build context is the set of files and directories that the Docker client or builder is allowed to access as inputs during the build. With the command:
 
 ```bash
 docker build -t orders-api:dev .
 ```
 
-Dấu chấm cuối lệnh biểu thị thư mục hiện tại là build context. Docker áp dụng quy tắc .dockerignore rồi cung cấp những tệp còn lại cho builder.
+The trailing dot specifies the current directory as the build context. Docker applies `.dockerignore` rules and supplies the remaining files to the builder.
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ```text
 orders-api/
@@ -31,22 +31,22 @@ orders-api/
     └── default.json
 ```
 
-Nếu chạy lệnh build tại thư mục orders-api:
+If you run the build command from inside the `orders-api` directory:
 
 ```bash
 cd orders-api
 docker build -t orders-api:dev .
 ```
 
-thì orders-api là context root. Dockerfile có thể sử dụng package.json, src/ và config/ thông qua lệnh COPY, miễn là các đường dẫn không bị ignore.
+then `orders-api` is the context root. The Dockerfile can access `package.json`, `src/`, and `config/` via `COPY`, provided those paths are not ignored.
 
-Context có thể là thư mục cục bộ, URL Git repository, archive, named context hoặc một nguồn đầu vào khác được builder hỗ trợ. Bài này tập trung vào local directory context vì đây là trường hợp phổ biến khi COPY không tìm thấy tệp.
+A context can be a local directory, a Git repository URL, an archive, a named context, or another input source supported by the builder. This lesson focuses on local directory contexts because that is the most common scenario where `COPY` fails to locate files.
 
-### 1.1. Context root quyết định phạm vi COPY
+### 1.1. The Context Root Determines COPY Scope
 
-Đường dẫn nguồn của COPY được phân giải tương đối với context root, không phải tương đối với vị trí Dockerfile và cũng không phải đơn giản là thư mục terminal đang đứng.
+`COPY` source paths are resolved relative to the context root, not relative to the Dockerfile location and not simply relative to whatever directory your terminal happens to be in.
 
-Giả sử:
+Suppose you have:
 
 ```text
 repository/
@@ -58,38 +58,38 @@ repository/
     └── src/
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 docker build -f docker/production.Dockerfile .
 ```
 
-Dockerfile được lấy từ docker/production.Dockerfile, nhưng context vẫn là thư mục repository/ do dấu chấm ở cuối lệnh. Vì vậy, COPY app/package.json /app/ tìm tệp tại repository/app/package.json.
+the Dockerfile is read from `docker/production.Dockerfile`, yet the context remains `repository/` because of the trailing dot. Therefore, `COPY app/package.json /app/` looks for the file at `repository/app/package.json`.
 
-Ngược lại, nếu chuyển terminal vào repository/docker rồi chạy:
+Conversely, if you change into `repository/docker` and run:
 
 ```bash
 docker build -f production.Dockerfile .
 ```
 
-context trở thành repository/docker. Khi đó COPY app/package.json /app/ tìm trong repository/docker/app/package.json và có thể thất bại.
+the context becomes `repository/docker`. Now `COPY app/package.json /app/` searches inside `repository/docker/app/package.json` and will fail.
 
-Hãy đọc lệnh build từ cuối lên: đối số context cuối cùng cho biết builder nhận thư mục nào. Tùy chọn -f chỉ định Dockerfile; nó không tự thay đổi context.
+Read the build command from the end: the final context argument tells you which directory the builder receives. The `-f` flag specifies the Dockerfile; it does not automatically change the context.
 
-## 2. Phân biệt vị trí Dockerfile và build context
+## 2. Distinguishing Dockerfile Location from Build Context
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 docker build [OPTIONS] PATH
 ```
 
-- PATH là build context.
-- -f hoặc --file chỉ định Dockerfile.
-- Đường dẫn nguồn trong COPY được tính từ context root.
-- Đường dẫn đích trong COPY được tính trong filesystem của image hoặc stage hiện tại.
+- `PATH` is the build context.
+- `-f` or `--file` specifies the Dockerfile.
+- Source paths in `COPY` are resolved from the context root.
+- Destination paths in `COPY` are resolved within the filesystem of the image or current stage.
 
-Ví dụ Dockerfile nằm trong thư mục docker/, còn mã nguồn ở thư mục cha:
+For example, suppose the Dockerfile sits inside `docker/`, while the source code sits in the parent directory:
 
 ```text
 project/
@@ -100,7 +100,7 @@ project/
 └── package-lock.json
 ```
 
-Cách build đúng nếu Dockerfile cần truy cập src/ và package.json:
+The correct way to build if the Dockerfile needs `src/` and `package.json`:
 
 ```bash
 docker build -f docker/Dockerfile -t project-app:dev .
@@ -117,27 +117,27 @@ COPY src/ ./src/
 CMD ["node", "src/index.js"]
 ```
 
-Nếu chạy build với context là docker/:
+If you instead run the build with `docker/` as the context:
 
 ```bash
 docker build -f Dockerfile -t project-app:dev .
 ```
 
-thì COPY package.json tìm tệp bên trong project/docker/. Nếu manifest nằm ở project/, builder không thể truy cập tệp đó qua context hiện tại.
+then `COPY package.json` looks inside `project/docker/`. Because the manifests live in `project/`, the builder cannot access them through the current context.
 
-Cách sửa là chạy lệnh từ thư mục project và dùng -f docker/Dockerfile, hoặc tổ chức lại context sao cho các tệp cần thiết nằm trong phạm vi build hợp lệ. Không dùng ../package.json với kỳ vọng truy cập ra ngoài context. Docker chuẩn hóa đường dẫn nguồn và không cho phép COPY đọc tùy ý tệp bên ngoài build context.
+The fix is to run the command from `project` using `-f docker/Dockerfile`, or restructure the context so all needed files sit within a valid build scope. Do not write `../package.json` expecting to reach outside the context. Docker normalizes source paths and does not allow `COPY` to arbitrarily read files outside the build context.
 
-## 3. Cách đọc đường dẫn COPY
+## 3. How to Read COPY Paths
 
-Cú pháp thường gặp:
+Common syntax:
 
 ```dockerfile
 COPY [OPTIONS] <src>... <dest>
 ```
 
-src là đường dẫn hoặc pattern nguồn trong build context, trừ khi dùng --from để lấy dữ liệu từ stage, image hoặc named context. dest là vị trí trong filesystem của stage hiện tại.
+`src` is a path or pattern within the build context, unless `--from` is used to pull files from another stage, image, or named context. `dest` is the location inside the current stage's filesystem.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 WORKDIR /app
@@ -146,93 +146,93 @@ COPY src/ ./src/
 COPY config/default.json /etc/orders/default.json
 ```
 
-Nếu context root là thư mục dự án, các nguồn tương ứng là package.json tại root, thư mục src/ tại root và tệp config/default.json tại root.
+If the context root is the project directory, the sources correspond to `package.json` at the root, the `src/` directory at the root, and `config/default.json` at the root.
 
-WORKDIR /app ảnh hưởng cách diễn giải đường dẫn đích tương đối, không làm thay đổi context root hoặc cách tìm nguồn.
+`WORKDIR /app` affects how relative destination paths are interpreted; it does not change the context root or how sources are located.
 
-### 3.1. Đường dẫn tương đối và dấu gạch chéo
+### 3.1. Relative Paths and Forward Slashes
 
-Đường dẫn nguồn thường được viết tương đối từ context root:
+Source paths are usually written relative to the context root:
 
 ```dockerfile
 COPY ./src ./src
 COPY config/default.json /app/config.json
 ```
 
-Dùng dấu phân cách / trong Dockerfile để giữ cấu hình nhất quán giữa Windows, macOS và Linux. Không viết đường dẫn nguồn theo ổ đĩa Windows như C:\project\src trong Dockerfile.
+Use `/` separators in Dockerfiles to keep configurations consistent across Windows, macOS, and Linux. Do not write Windows drive paths like `C:\project\src` as source paths in a Dockerfile.
 
-Docker xử lý đường dẫn nguồn theo quy tắc của build context và chuẩn hóa một số thành phần đường dẫn. Không dựa vào ../ để đọc tệp bên ngoài context. Nếu tệp cần copy nằm ở thư mục cha, hãy chọn context root phù hợp.
+Docker processes source paths according to build context rules and normalizes certain path components. Do not rely on `../` to read files outside the context. If needed files live in a parent directory, pick an appropriate context root.
 
-### 3.2. COPY một tệp và COPY một thư mục
+### 3.2. Copying a File vs. Copying a Directory
 
-Copy một tệp:
+Copy a single file:
 
 ```dockerfile
 COPY package.json /app/package.json
 ```
 
-Copy nội dung thư mục:
+Copy a directory's contents:
 
 ```dockerfile
 COPY src/ /app/src/
 ```
 
-Nếu nguồn là thư mục, nội dung của thư mục được copy vào đích theo semantics của COPY. Dùng đường dẫn đích rõ ràng để tránh nhầm giữa việc tạo thư mục đích và đặt nội dung vào một vị trí khác.
+When the source is a directory, its contents are copied to the destination according to `COPY` semantics. Use explicit destination paths to avoid confusion between creating the destination directory and placing contents into another location.
 
-Nếu cần giữ cấu trúc:
+To preserve structure:
 
 ```dockerfile
 COPY config/ /app/config/
 ```
 
-Nếu cần copy một tệp cụ thể, kiểm tra tên và chữ hoa/chữ thường:
+When copying a specific file, verify its exact name and letter case:
 
 ```dockerfile
 COPY src/index.js /app/index.js
 ```
 
-Trên filesystem Linux trong builder, Index.js và index.js là hai tên khác nhau. Dự án build thành công trên filesystem không phân biệt hoa thường vẫn có thể thất bại trong Linux builder khi tên tệp không khớp chính xác.
+On a Linux filesystem inside the builder, `Index.js` and `index.js` are two distinct names. A project that builds cleanly on a case-insensitive filesystem can still fail inside a Linux builder if filenames do not match case exactly.
 
-### 3.3. COPY nhiều nguồn và wildcard
+### 3.3. Multiple Sources and Wildcards
 
-Có thể copy nhiều tệp vào một thư mục đích:
+You can copy multiple files into a destination directory:
 
 ```dockerfile
 COPY package.json package-lock.json /app/
 ```
 
-Khi có nhiều nguồn, đích phải là thư mục. Nếu một nguồn bị thiếu hoặc bị ignore, toàn bộ instruction có thể thất bại.
+When multiple sources are specified, the destination must be a directory. If any source is missing or ignored, the entire instruction can fail.
 
-Dùng wildcard:
+Using wildcards:
 
 ```dockerfile
 COPY *.json /app/
 ```
 
-Pattern được áp dụng trong phạm vi context. Nếu cần copy nhiều tệp có tên cụ thể, cân nhắc liệt kê tường minh để dễ review và tránh vô tình đưa tệp không mong muốn vào image. Đừng giả định wildcard đơn giản tự đi sâu qua mọi cấp thư mục.
+Patterns apply within the build context. If you need specific files, consider listing them explicitly for clarity in reviews and to avoid accidentally pulling unwanted files into the image. Do not assume a simple wildcard automatically recurses into subdirectories.
 
-## 4. Các thông báo lỗi thường gặp
+## 4. Common Error Messages
 
-Thông báo chính xác phụ thuộc builder và phiên bản Docker, nhưng có thể nhóm theo nguyên nhân:
+Exact wording varies by builder and Docker version, but errors can be grouped by cause:
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | Check First |
 |---|---|---|
-| COPY failed: file not found | Sai context hoặc sai đường dẫn nguồn | Context argument và vị trí tệp |
-| failed to calculate checksum | Builder không tìm thấy nguồn hoặc không thể lập checksum | Tên tệp, ignore rules, quyền truy cập |
-| not found trong BuildKit | Nguồn không có trong context được gửi | Lệnh build, .dockerignore, tên tệp |
-| Build không thấy thư mục mong đợi | Context root quá sâu hoặc quá hẹp | Đối số cuối của docker build |
-| Chỉ thiếu một vài tệp | Pattern .dockerignore loại một phần đầu vào | Quy tắc ignore và ngoại lệ ! |
-| Build local được nhưng CI lỗi | CI chạy từ working directory hoặc context khác | Script pipeline và working directory |
-| Tệp có ở host nhưng không vào image | Tệp không thuộc context hoặc bị ignore | Context và danh sách tệp được gửi |
-| COPY từ stage khác lỗi | Sai tên stage hoặc đường dẫn trong stage nguồn | FROM ... AS và COPY --from |
+| COPY failed: file not found | Wrong context or wrong source path | Context argument and file location |
+| failed to calculate checksum | Builder cannot find source or compute checksum | Filename, ignore rules, permissions |
+| not found in BuildKit | Source missing from the sent context | Build command, `.dockerignore`, filename |
+| Build cannot see expected directory | Context root too deep or too narrow | Final argument of `docker build` |
+| Only some files missing | `.dockerignore` pattern excludes part of inputs | Ignore rules and `!` exceptions |
+| Local build works but CI fails | CI runs from a different working directory or context | Pipeline script and working directory |
+| File exists on host but not in image | File outside context or ignored | Context and list of files sent |
+| COPY from another stage fails | Wrong stage name or path in source stage | `FROM ... AS` and `COPY --from` |
 
-Không nên bắt đầu bằng cách xóa cache ngay lập tức. Build cache không thể làm một tệp nằm ngoài context xuất hiện trở lại, cũng không thể đưa một tệp bị .dockerignore loại bỏ vào context.
+Do not start by clearing the cache immediately. Build cache cannot make a file outside the context appear, nor can it restore a file excluded by `.dockerignore`.
 
-## 5. .dockerignore hoạt động như thế nào?
+## 5. How .dockerignore Works
 
-.dockerignore là tệp đặt ở context root để loại các tệp hoặc thư mục không cần gửi cho builder. Việc lọc này giúp giảm kích thước build context, giảm thời gian truyền, tránh đưa file tạm hoặc dependency cục bộ không cần thiết vào image, đồng thời giảm nguy cơ gửi secret hoặc dữ liệu nhạy cảm cho builder.
+`.dockerignore` is placed at the context root to exclude files or directories that do not need to be sent to the builder. Filtering reduces build context size and transfer time, prevents local temporary files or dependencies from entering the image, and reduces the risk of sending secrets or sensitive data to the builder.
 
-Ví dụ:
+Example:
 
 ```text
 project/
@@ -246,7 +246,7 @@ project/
 └── src/
 ```
 
-Nội dung .dockerignore:
+`.dockerignore` contents:
 
 ```gitignore
 .git
@@ -257,19 +257,19 @@ dist
 coverage
 ```
 
-Khi build với context là project/, các đường dẫn khớp quy tắc sẽ bị loại khỏi context. Nếu Dockerfile có:
+When building with `project/` as the context, paths matching those rules are excluded from the context. If the Dockerfile contains:
 
 ```dockerfile
 COPY .env /app/.env
 ```
 
-instruction sẽ không tìm thấy .env, dù tệp vẫn tồn tại trên máy host. Đây có thể là hành vi bảo vệ có chủ đích. Nếu ứng dụng cần cấu hình runtime, hãy truyền cấu hình bằng environment hoặc secret mount phù hợp khi chạy container thay vì copy file secret vào image.
+the instruction will not find `.env`, even though the file exists on the host. This can be intentional protective behavior. If the application needs runtime configuration, pass it via environment variables or an appropriate secret mount at runtime rather than copying secret files into the image.
 
-### 5.1. Vị trí của .dockerignore
+### 5.1. Location of .dockerignore
 
-Với local directory context, .dockerignore mặc định nằm ở context root.
+With a local directory context, `.dockerignore` resides at the context root by default.
 
-Ví dụ:
+Example:
 
 ```text
 project/
@@ -278,15 +278,15 @@ project/
 └── src/
 ```
 
-Nếu build:
+If you build:
 
 ```bash
 docker build -f Dockerfile .
 ```
 
-thì Docker sử dụng project/.dockerignore.
+Docker uses `project/.dockerignore`.
 
-Nếu Dockerfile ở thư mục con và dùng context root ở thư mục cha:
+If the Dockerfile is in a subdirectory while the context root is the parent directory:
 
 ```text
 project/
@@ -296,15 +296,15 @@ project/
 └── src/
 ```
 
-lệnh:
+the command:
 
 ```bash
 docker build -f docker/production.Dockerfile .
 ```
 
-vẫn dùng .dockerignore ở project/.
+still uses `.dockerignore` at `project/`.
 
-Docker hỗ trợ tệp ignore riêng theo Dockerfile, thường có tên dạng Dockerfile.dockerignore đặt cạnh Dockerfile tương ứng. Khi tồn tại, tệp ignore riêng đó được ưu tiên cho lần build dùng Dockerfile tương ứng. Ví dụ:
+Docker also supports per-Dockerfile ignore files, typically named `<Dockerfile>.dockerignore` placed alongside the corresponding Dockerfile. When present, that dedicated ignore file takes precedence for builds using that Dockerfile. Example:
 
 ```text
 project/
@@ -316,11 +316,11 @@ project/
     └── production.Dockerfile.dockerignore
 ```
 
-Khi build production.Dockerfile, builder có thể dùng production.Dockerfile.dockerignore để lọc context cho Dockerfile đó. Kiểm tra đúng tệp ignore đang có hiệu lực trước khi sửa quy tắc.
+When building `production.Dockerfile`, the builder can use `production.Dockerfile.dockerignore` to filter the context for that Dockerfile. Verify which ignore file is actually active before modifying rules.
 
-### 5.2. Pattern và ngoại lệ
+### 5.2. Patterns and Exceptions
 
-Ví dụ quy tắc:
+Example rules:
 
 ```gitignore
 *.md
@@ -329,41 +329,41 @@ docs/private/
 !docs/private/guide.md
 ```
 
-Dấu ! tạo ngoại lệ cho đường dẫn trước đó đã bị ignore, tùy theo thứ tự và cách pattern áp dụng. Quy tắc khớp sau cùng quyết định trạng thái ignore của một đường dẫn. Khi dùng ngoại lệ cho tệp nằm trong thư mục bị ignore, cần bảo đảm thư mục cha cũng được giữ lại để builder có thể truy cập tệp đó.
+The `!` prefix creates an exception for a previously ignored path, depending on rule order and how patterns apply. The last matching rule determines a path's ignore status. When adding an exception for a file inside an ignored directory, ensure the parent directory itself is not excluded in a way that prevents the builder from reaching the file.
 
-Ví dụ dễ kiểm soát:
+An easier-to-control example:
 
 ```gitignore
 docs/*
 !docs/README.md
 ```
 
-Mẫu ** có thể dùng để khớp nhiều cấp thư mục trong các pattern ignore được Docker hỗ trợ. Với quy tắc phức tạp, hãy kiểm tra tài liệu pattern matching của Docker. Tránh viết pattern quá rộng như * nếu chưa hiểu tác động tới toàn bộ context.
+The `**` pattern matches across multiple directory levels in Docker ignore patterns. For complex rules, consult Docker's pattern matching documentation. Avoid broad patterns like `*` unless you understand their effect on the entire context.
 
-### 5.3. Không ignore Dockerfile hoặc ignore file
+### 5.3. Do Not Rely on Ignoring the Dockerfile or Ignore File
 
-Docker cần đọc Dockerfile và tệp ignore để thực hiện build. Một số tệp điều khiển này được xử lý đặc biệt ngay cả khi pattern ignore khớp, nhưng không nên dựa vào hành vi đó để tổ chức context. Hãy giữ Dockerfile và ignore file ở vị trí rõ ràng, kiểm tra đúng đường dẫn -f và context root.
+Docker needs to read the Dockerfile and ignore files to perform the build. Some control files receive special handling even if an ignore pattern matches them, but you should not rely on that behavior to organize your context. Keep the Dockerfile and ignore files in clear locations, and verify `-f` and the context root.
 
-## 6. Quy trình chẩn đoán có hệ thống
+## 6. Systematic Diagnostic Workflow
 
-Khi COPY thất bại, kiểm tra theo thứ tự:
+When `COPY` fails, check in this order:
 
-1. Đọc nguyên văn lệnh docker build hoặc lệnh build trong pipeline.
-2. Xác định đối số context ở cuối lệnh.
-3. Xác định Dockerfile thực tế được chọn bởi -f.
-4. Tính đường dẫn nguồn COPY tương đối từ context root.
-5. Kiểm tra tệp có tồn tại và tên có đúng chữ hoa/chữ thường không.
-6. Kiểm tra .dockerignore ở context root.
-7. Kiểm tra Dockerfile-specific ignore file nếu có.
-8. Kiểm tra pattern glob, thư mục cha và ngoại lệ !.
-9. Xác minh builder đang dùng local context, Git context hay named context.
-10. Chạy lại build với context và Dockerfile đã xác định rõ.
+1. Read the verbatim `docker build` command or pipeline build step.
+2. Identify the context argument at the end of the command.
+3. Identify the actual Dockerfile selected by `-f`.
+4. Resolve the `COPY` source path relative to the context root.
+5. Verify the file exists and its name matches exact letter case.
+6. Check `.dockerignore` at the context root.
+7. Check for a Dockerfile-specific ignore file if one exists.
+8. Check glob patterns, parent directories, and `!` exceptions.
+9. Confirm whether the builder is using a local context, Git context, or named context.
+10. Re-run the build with the verified context and Dockerfile.
 
-Không chỉnh COPY thành COPY ../... để vượt context. Hãy sửa context hoặc chuyển tệp cần thiết vào phạm vi build hợp lệ.
+Do not change `COPY` to `COPY ../...` to escape the context. Fix the context or move the required files inside a valid build scope.
 
-### 6.1. Xác minh context bằng cách liệt kê tệp
+### 6.1. Verify the Context by Listing Files
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 pwd
@@ -371,7 +371,7 @@ find . -maxdepth 3 -type f -print
 cat .dockerignore
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-Location
@@ -380,26 +380,26 @@ Get-ChildItem -Recurse -File | Select-Object -ExpandProperty FullName
 Get-Content .dockerignore
 ```
 
-Các lệnh này giúp kiểm tra working directory và tệp hiện diện trên host. Nếu thư mục lớn, giới hạn độ sâu hoặc lọc theo tên cần tìm để tránh liệt kê toàn bộ dependency và build output.
+These commands verify the working directory and files present on the host. If the directory is large, limit recursion depth or filter by target filename to avoid listing all dependencies and build outputs.
 
-Ví dụ tìm file manifest:
+Example finding manifest files:
 
 ```powershell
 Get-ChildItem -Path . -Filter package.json -Recurse -File
 ```
 
-Kết quả trên host chưa chứng minh tệp có trong context. Cần đối chiếu đường dẫn tương đối từ context root và quy tắc ignore.
+Seeing a file on the host does not prove it is in the context. Cross-check the relative path from the context root against the ignore rules.
 
-### 6.2. Kiểm tra chính xác đường dẫn COPY
+### 6.2. Verify Exact COPY Paths
 
-Giả sử context root là project/ và Dockerfile có:
+Suppose the context root is `project/` and the Dockerfile has:
 
 ```dockerfile
 COPY app/package.json /app/
 COPY app/src/ /app/src/
 ```
 
-Thì trên host phải có:
+Then the host must contain:
 
 ```text
 project/
@@ -408,7 +408,7 @@ project/
     └── src/
 ```
 
-Nếu cấu trúc thực tế là:
+If the actual layout is:
 
 ```text
 project/
@@ -416,32 +416,32 @@ project/
 └── src/
 ```
 
-thì sửa Dockerfile thành:
+update the Dockerfile to:
 
 ```dockerfile
 COPY package.json /app/
 COPY src/ /app/src/
 ```
 
-Hoặc thay context root cho phù hợp với cấu trúc mong muốn. Chọn một cách nhất quán và ghi rõ trong tài liệu build để local và CI dùng cùng một lệnh.
+Or adjust the context root to match the intended structure. Choose one consistent approach and document the build command so local development and CI use the same invocation.
 
-### 6.3. Dùng build output để xác định giai đoạn lỗi
+### 6.3. Use Build Output to Pinpoint the Failing Step
 
-BuildKit thường hiển thị từng instruction và bước load context. Đọc các dòng gần lỗi:
+BuildKit typically prints each instruction and the context-loading steps. Read the lines near the failure:
 
-- load build definition: builder đã tìm thấy Dockerfile chưa?
-- load .dockerignore: ignore file nào được đọc?
-- load build context: context nào đang được gửi và dung lượng bao nhiêu?
-- COPY ...: instruction cụ thể nào thất bại?
-- failed to calculate checksum: nguồn nào không thể được tìm hoặc đọc?
+- `load build definition`: did the builder find the Dockerfile?
+- `load .dockerignore`: which ignore file was read?
+- `load build context`: which context is being sent and how large is it?
+- `COPY ...`: which exact instruction failed?
+- `failed to calculate checksum`: which source could not be found or read?
 
-Có thể bật plain progress:
+Enable plain progress output:
 
 ```bash
 docker build --progress=plain -f Dockerfile -t app:debug .
 ```
 
-Nếu dùng buildx:
+If using buildx:
 
 ```bash
 docker buildx build --progress=plain \
@@ -449,15 +449,15 @@ docker buildx build --progress=plain \
   -t app:debug .
 ```
 
-Plain progress giúp lưu log CI dễ đọc và tìm instruction thất bại. Nó không tự hiển thị toàn bộ tệp đã được gửi nếu builder đã lọc theo ignore rules.
+Plain progress makes CI logs easier to read and helps locate the failing instruction. It does not automatically list every file sent after builder filtering.
 
-## 7. Các trường hợp COPY đặc biệt
+## 7. Special COPY Cases
 
-### 7.1. COPY --from lấy dữ liệu từ stage khác
+### 7.1. COPY --from Reads from Another Stage
 
-Không phải mọi COPY đều lấy nguồn từ build context. Với --from, nguồn được lấy từ filesystem của build stage, image hoặc named context đã khai báo.
+Not every `COPY` takes its source from the build context. With `--from`, the source comes from the filesystem of a declared build stage, image, or named context.
 
-Ví dụ multi-stage build:
+Multi-stage build example:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -471,20 +471,20 @@ FROM nginx:alpine
 COPY --from=build /src/dist/ /usr/share/nginx/html/
 ```
 
-Trong instruction cuối, /src/dist/ là đường dẫn bên trong stage build, không phải đường dẫn trên host. Nếu lỗi ở COPY --from=build, kiểm tra:
+In the final instruction, `/src/dist/` is a path inside the `build` stage, not on the host. If `COPY --from=build` fails, check:
 
-- Tên stage trong FROM ... AS build có khớp không.
-- Build stage có thực sự tạo ra thư mục dist/ không.
-- Output directory của công cụ build có đúng là /src/dist/ không.
-- Lệnh build trước đó có thành công không.
+- Does the stage name in `FROM ... AS build` match?
+- Did the build stage actually produce `dist/`?
+- Is the build tool's output directory really `/src/dist/`?
+- Did the preceding build step succeed?
 
-Đừng tìm /src/dist/ trên máy host khi nguồn của COPY --from nằm trong stage.
+Do not search for `/src/dist/` on the host when the source of `COPY --from` resides in a stage.
 
-### 7.2. COPY từ named context
+### 7.2. COPY from a Named Context
 
-BuildKit cho phép khai báo named context và tham chiếu bằng COPY --from=<name>. Khi đó phải bảo đảm tên context trong lệnh build khớp với tên trong Dockerfile.
+BuildKit allows declaring named contexts and referencing them with `COPY --from=<name>`. Ensure the context name in the build command matches the name in the Dockerfile.
 
-Ví dụ:
+Example:
 
 ```bash
 docker buildx build \
@@ -500,20 +500,20 @@ FROM alpine:3.20
 COPY --from=shared /certs/ca.pem /etc/ssl/certs/ca.pem
 ```
 
-Ở ví dụ này, shared là named context riêng. Đây là cơ chế có chủ đích để chia sẻ đầu vào ngoài context chính. Không dùng COPY ../shared-assets/... như một cách thay thế.
+Here, `shared` is a separate named context. This is the intended mechanism for sharing inputs outside the main context. Do not use `COPY ../shared-assets/...` as a substitute.
 
-### 7.3. Tệp được tạo trong bước RUN không phải nguồn context
+### 7.3. Files Created During RUN Are Not Context Sources
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN npm run build
 COPY dist/ /usr/share/nginx/html/
 ```
 
-Instruction COPY dist/ ... ở cùng stage tìm dist/ trong build context, không tự lấy thư mục được tạo bởi lệnh RUN trước đó. Nếu muốn copy output được tạo trong stage, dùng COPY --from=<stage> từ một stage đã tạo output.
+A plain `COPY dist/ ...` instruction in the same stage looks for `dist/` in the build context, not from directories created by an earlier `RUN`. To copy output generated in a stage, use `COPY --from=<stage>` from a stage that produced that output.
 
-Ví dụ đúng với multi-stage:
+Correct multi-stage example:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -527,11 +527,11 @@ FROM nginx:alpine
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 ```
 
-## 8. Cách thiết kế .dockerignore an toàn
+## 8. Designing a Safe .dockerignore
 
-Một .dockerignore tốt nên loại bỏ dữ liệu không cần cho build, nhưng vẫn giữ đủ source và dependency manifest.
+A well-crafted `.dockerignore` excludes unnecessary build inputs while keeping all required source files and dependency manifests.
 
-Ví dụ cho Node.js:
+Node.js example:
 
 ```gitignore
 .git
@@ -547,16 +547,16 @@ dist
 .DS_Store
 ```
 
-Lưu ý:
+Notes:
 
-- Không đưa .env chứa secret vào context nếu Dockerfile không cần nó.
-- Giữ manifest và lockfile nếu build cần cài dependency.
-- dist/ chỉ nên ignore nếu image build tạo lại thư mục này; nếu build cần copy artifact dist/ có sẵn, không được loại bỏ.
-- node_modules/ thường nên ignore để tránh đưa dependency từ host vào Linux image.
-- Không ignore src/, package.json hoặc lockfile khi Dockerfile cần chúng.
-- .env.example có thể giữ lại nếu chỉ chứa giá trị mẫu không nhạy cảm.
+- Do not include `.env` files containing secrets in the context if the Dockerfile does not need them.
+- Keep manifests and lockfiles when the build installs dependencies.
+- `dist/` should only be ignored if the image build regenerates it; if the build copies a prebuilt `dist/` artifact, do not exclude it.
+- `node_modules/` should usually be ignored to avoid sending host dependencies into a Linux image.
+- Do not ignore `src/`, `package.json`, or lockfiles when the Dockerfile needs them.
+- `.env.example` can be kept if it only contains non-sensitive sample values.
 
-Ví dụ cho dự án Python:
+Python example:
 
 ```gitignore
 .git
@@ -573,7 +573,7 @@ build
 *.log
 ```
 
-Ví dụ cho dự án Java:
+Java example:
 
 ```gitignore
 .git
@@ -586,13 +586,13 @@ target
 .env
 ```
 
-Điều chỉnh danh sách theo cách build thực tế. Nếu pipeline copy artifact đã compile từ host, không ignore thư mục output đó. Nếu Dockerfile compile bên trong build stage, có thể ignore output cục bộ để tránh dùng nhầm artifact cũ.
+Tailor the list to your actual build process. If the pipeline copies precompiled artifacts from the host, do not ignore that output directory. If the Dockerfile compiles inside a build stage, ignore local output directories to avoid accidentally using stale artifacts.
 
-## 9. Lỗi do đường dẫn và tên tệp
+## 9. Path and Filename Errors
 
-### 9.1. Sai chữ hoa/chữ thường
+### 9.1. Letter Case Mismatch
 
-Ví dụ trên host:
+Example on the host:
 
 ```text
 src/
@@ -605,43 +605,43 @@ Dockerfile:
 COPY src/index.js /app/index.js
 ```
 
-Builder Linux không tìm thấy src/index.js vì tệp thực tế tên Index.js. Đổi Dockerfile hoặc tên tệp để khớp chính xác. Không phụ thuộc filesystem của máy developer để xác định tính hợp lệ của tên.
+The Linux builder cannot find `src/index.js` because the actual file is named `Index.js`. Update either the Dockerfile or the filename so they match exactly. Do not rely on a developer workstation's filesystem to validate filename casing.
 
-### 9.2. Sai phần mở rộng hoặc tên file
+### 9.2. Wrong Extension or Filename
 
-Các trường hợp dễ gặp:
+Common pitfalls:
 
-- package-lock.json bị ghi nhầm thành package.lock.json.
-- requirements.txt được tạo ở thư mục con nhưng COPY tìm ở root.
-- File có phần mở rộng kép như config.yaml.txt.
-- Tên file chứa khoảng trắng nhưng được viết không đúng trong JSON form.
-- Script CI tạo artifact sau bước build nhưng Docker build chạy trước bước đó.
+- `package-lock.json` mistyped as `package.lock.json`.
+- `requirements.txt` located in a subdirectory while `COPY` looks at the root.
+- Double extensions such as `config.yaml.txt`.
+- Filenames containing spaces written improperly in JSON form.
+- CI script generates an artifact after the Docker build step instead of before.
 
-Kiểm tra tên chính xác bằng lệnh liệt kê tệp thay vì chỉ nhìn tên hiển thị trong IDE.
+Verify exact filenames using directory-listing commands rather than relying solely on IDE display names.
 
-### 9.3. Glob không khớp
+### 9.3. Unmatched Glob Patterns
 
-Ví dụ:
+Example:
 
 ```dockerfile
 COPY config/*.yaml /app/config/
 ```
 
-Nếu thư mục chỉ có tệp .yml, pattern *.yaml không khớp. Kiểm tra phần mở rộng và dùng pattern phù hợp. Khi cần copy các tệp ở nhiều cấp, chọn pattern được Docker hỗ trợ hoặc liệt kê thư mục rõ ràng.
+If the directory only has `.yml` files, `*.yaml` matches nothing. Check extensions and use the right pattern. When copying files across multiple levels, choose a pattern supported by Docker or list directories explicitly.
 
-### 9.4. Quyền đọc và symlink
+### 9.4. Read Permissions and Symlinks
 
-Builder cần đọc được tệp thuộc context. Kiểm tra quyền truy cập, symlink hỏng hoặc đường dẫn symlink trỏ tới vị trí không nằm trong context. Không dùng symlink để cố truy cập tùy ý dữ liệu bên ngoài context. Với build trên Windows, WSL hoặc remote builder, quyền và cách xử lý symlink có thể khác môi trường local.
+The builder must be able to read files inside the context. Check file permissions, broken symlinks, or symlinks pointing outside the context. Do not use symlinks to reach arbitrary data outside the context. On Windows, WSL, or remote builders, permissions and symlink handling may differ from local environments.
 
-## 10. Phân biệt lỗi COPY với lỗi ADD
+## 10. Distinguishing COPY Errors from ADD Errors
 
-COPY và ADD đều đưa nội dung vào image nhưng có semantics khác nhau. ADD hỗ trợ một số hành vi bổ sung như giải nén local tar archive và lấy nguồn URL theo các quy tắc của builder. Đối với copy file hoặc thư mục thông thường từ context, ưu tiên COPY vì ý nghĩa rõ ràng.
+`COPY` and `ADD` both bring content into an image but have different semantics. `ADD` supports additional behaviors such as extracting local tar archives and fetching URLs according to builder rules. For normal copying of local files or directories from the context, prefer `COPY` for clarity.
 
-Nếu lỗi do context hoặc .dockerignore, đổi COPY thành ADD thường không giải quyết được. Cả hai instruction khi lấy nguồn local đều bị giới hạn bởi context và ignore rules. Chẩn đoán nguồn trước khi thay instruction.
+If the failure is caused by the context or `.dockerignore`, changing `COPY` to `ADD` will not fix it. Both instructions are bounded by the build context and ignore rules for local sources. Diagnose the source before switching instructions.
 
-## 11. Ví dụ thực tế: sửa lỗi COPY trong dự án Node.js
+## 11. Practical Example: Fixing a COPY Error in a Node.js Project
 
-Giả sử dự án:
+Suppose the project is:
 
 ```text
 orders-api/
@@ -667,7 +667,7 @@ COPY src/ ./src/
 CMD ["node", "src/index.js"]
 ```
 
-.dockerignore:
+`.dockerignore`:
 
 ```gitignore
 .git
@@ -676,33 +676,33 @@ node_modules
 *.log
 ```
 
-Lệnh build đúng:
+Correct build command:
 
 ```bash
 cd orders-api
 docker build -f docker/Dockerfile -t orders-api:dev .
 ```
 
-Context là orders-api/, do đó Dockerfile ở thư mục docker/ vẫn có thể copy package.json, package-lock.json và src/ từ root.
+The context is `orders-api/`, so the Dockerfile inside `docker/` can still copy `package.json`, `package-lock.json`, and `src/` from the root.
 
-Nếu chạy:
+If you run:
 
 ```bash
 cd orders-api/docker
 docker build -f Dockerfile -t orders-api:wrong .
 ```
 
-context trở thành orders-api/docker/. Hai manifest và thư mục src/ không nằm trong context này, nên COPY thất bại. Sửa bằng cách chạy lệnh từ orders-api và dùng -f docker/Dockerfile.
+the context becomes `orders-api/docker/`. The two manifests and `src/` are outside this context, causing `COPY` to fail. Fix it by running from `orders-api` with `-f docker/Dockerfile`.
 
-Một lỗi khác: nếu .dockerignore chứa:
+Another error: if `.dockerignore` contains:
 
 ```gitignore
 *.json
 ```
 
-thì package.json và package-lock.json bị loại khỏi context. Khi đó lệnh build vẫn chọn đúng context nhưng COPY package.json ./ không tìm thấy nguồn.
+then `package.json` and `package-lock.json` are excluded from the context. Even with the right context, `COPY package.json ./` fails to find the source.
 
-Sửa quy tắc ignore để giữ manifest cần thiết:
+Fix the ignore rules to keep the required manifests:
 
 ```gitignore
 *.json
@@ -710,13 +710,13 @@ Sửa quy tắc ignore để giữ manifest cần thiết:
 !package-lock.json
 ```
 
-Kiểm tra các quy tắc khác và thứ tự pattern để chắc chắn tệp không bị loại lại bởi quy tắc phía sau.
+Check other rules and pattern order to ensure the files are not re-ignored by a subsequent line.
 
-## 12. Thực hành tái hiện và khắc phục lỗi
+## 12. Hands-On Lab: Reproducing and Fixing Errors
 
-Bài lab tạo một dự án nhỏ để quan sát ba nguyên nhân: context sai, đường dẫn COPY sai và .dockerignore loại tệp.
+This lab sets up a small project to observe three causes: wrong context, wrong `COPY` path, and `.dockerignore` exclusions.
 
-### Bước 1: Tạo cấu trúc thư mục
+### Step 1: Create the Directory Structure
 
 ```text
 copy-lab/
@@ -728,7 +728,7 @@ copy-lab/
 └── .dockerignore
 ```
 
-package.json:
+`package.json`:
 
 ```json
 {
@@ -741,13 +741,13 @@ package.json:
 }
 ```
 
-src/index.js:
+`src/index.js`:
 
 ```javascript
 console.log("Build context lab is ready");
 ```
 
-docker/Dockerfile:
+`docker/Dockerfile`:
 
 ```dockerfile
 FROM node:22-alpine
@@ -757,7 +757,7 @@ COPY src/ ./src/
 CMD ["node", "src/index.js"]
 ```
 
-.dockerignore ban đầu:
+Initial `.dockerignore`:
 
 ```gitignore
 .git
@@ -765,49 +765,49 @@ node_modules
 .env
 ```
 
-### Bước 2: Build với context đúng
+### Step 2: Build with the Correct Context
 
-Từ thư mục copy-lab:
+From `copy-lab`:
 
 ```bash
 docker build -f docker/Dockerfile -t copy-lab:ok .
 ```
 
-Build thành công vì context root chứa package.json và src/, còn Dockerfile được chọn từ thư mục docker/.
+The build succeeds because the context root includes `package.json` and `src/`, while the Dockerfile is selected from `docker/`.
 
-### Bước 3: Tái hiện lỗi do context quá hẹp
+### Step 3: Reproduce an Error Due to a Narrow Context
 
-Chuyển vào copy-lab/docker và chạy:
+Change into `copy-lab/docker` and run:
 
 ```bash
 docker build -f Dockerfile -t copy-lab:wrong-context .
 ```
 
-Build có thể thất bại vì context chỉ là copy-lab/docker. Dockerfile không thể đọc package.json và src/ ở thư mục cha.
+The build fails because the context is only `copy-lab/docker`. The Dockerfile cannot read `package.json` and `src/` in the parent directory.
 
-Khắc phục bằng cách quay về copy-lab rồi chạy:
+Fix it by returning to `copy-lab` and running:
 
 ```bash
 docker build -f docker/Dockerfile -t copy-lab:fixed .
 ```
 
-### Bước 4: Tái hiện lỗi do .dockerignore
+### Step 4: Reproduce an Error Due to .dockerignore
 
-Thêm quy tắc:
+Add the rule:
 
 ```gitignore
 *.json
 ```
 
-Sau đó build lại:
+Then rebuild:
 
 ```bash
 docker build -f docker/Dockerfile -t copy-lab:ignored .
 ```
 
-package.json bị loại khỏi context, nên instruction COPY package.json ./ không thể tìm thấy nguồn.
+`package.json` is excluded from the context, so `COPY package.json ./` cannot find the source.
 
-Sửa .dockerignore:
+Update `.dockerignore`:
 
 ```gitignore
 .git
@@ -817,28 +817,28 @@ node_modules
 !package.json
 ```
 
-Nếu cần lockfile, thêm ngoại lệ !package-lock.json. Build lại và xác nhận các tệp cần thiết được giữ trong context.
+If a lockfile is needed, add `!package-lock.json`. Rebuild and confirm the needed files are retained in the context.
 
-### Bước 5: Kiểm tra image và chạy thử
+### Step 5: Inspect the Image and Test Run
 
 ```bash
 docker image inspect copy-lab:fixed
 docker run --rm copy-lab:fixed
 ```
 
-Output mong đợi:
+Expected output:
 
 ```text
 Build context lab is ready
 ```
 
-Nếu build thành công nhưng container không chạy, đó là lỗi runtime hoặc command, cần chẩn đoán ở bước khác. Trong bài này, trọng tâm là chứng minh tệp đã đi vào image qua context và COPY.
+If the build succeeds but the container fails to run, that is a runtime or command issue to diagnose separately. Here, the focus is confirming files entered the image via the context and `COPY`.
 
-## 13. Chẩn đoán lỗi trong CI/CD
+## 13. Diagnosing Errors in CI/CD
 
-Build trên máy cá nhân có thể thành công nhưng CI thất bại do pipeline chạy từ working directory khác hoặc truyền context khác.
+A build may succeed locally yet fail in CI because the pipeline executes from a different working directory or passes a different context.
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
@@ -846,28 +846,28 @@ steps:
     run: docker build -f docker/Dockerfile -t orders-api:ci .
 ```
 
-Lệnh chỉ đúng nếu working directory của step là thư mục gốc repository. Nếu pipeline đã chuyển vào docker, dấu chấm cuối lệnh sẽ đổi context thành thư mục docker.
+This command only works if the step's working directory is the repository root. If the pipeline previously entered `docker`, the trailing dot changes the context to `docker`.
 
-Trong CI, kiểm tra:
+In CI, verify:
 
-- Working directory của job/step.
-- Đối số context trong lệnh build.
-- Đường dẫn Dockerfile được truyền cho -f.
-- Tệp được checkout hoặc tạo trước bước build.
-- File ignore có trong workspace và đúng vị trí.
-- Submodule hoặc generated artifact đã được tải/tạo chưa.
-- Build chạy trên Linux runner có phân biệt hoa thường không.
-- Local build và CI có dùng cùng Dockerfile, context và build arguments không.
+- The job/step working directory.
+- The context argument in the build command.
+- The Dockerfile path passed to `-f`.
+- Whether files were checked out or generated before the build step.
+- Whether the ignore file exists in the workspace in the expected location.
+- Whether submodules or generated artifacts have been fetched/created.
+- Case sensitivity on Linux runners.
+- Whether local builds and CI use the same Dockerfile, context, and build arguments.
 
-Ghi lại lệnh build thực tế và các dòng load .dockerignore, load build context cùng instruction thất bại. Nếu dùng action/plugin build image, xem cấu hình context và file của action đó; hai giá trị này thường độc lập.
+Capture the exact build command and the `load .dockerignore`, `load build context`, and failing instruction lines. If using an image-build action/plugin, check its `context` and `file` inputs; those two settings are usually independent.
 
-Không khắc phục bằng cách thêm toàn bộ repository vào context một cách vô điều kiện. Điều đó có thể làm build chậm và gửi cả secret hoặc dữ liệu không cần thiết. Chọn context nhỏ nhất nhưng đủ các đầu vào hợp lệ.
+Do not work around this by unconditionally sending the entire repository as context if unnecessary. That can slow down builds and expose secrets or unneeded data. Choose the smallest context that contains all valid inputs.
 
-## 14. Bảo mật và hiệu năng của build context
+## 14. Security and Performance of the Build Context
 
-Build context không chỉ ảnh hưởng việc tìm tệp mà còn là ranh giới dữ liệu được gửi tới builder. Nếu context chứa .env, private key, credential cloud, thư mục .git, dữ liệu khách hàng hoặc artifact nội bộ, các tệp đó có thể bị truyền đến builder và có nguy cơ bị đưa vào image nếu Dockerfile copy rộng.
+The build context is not just about locating files; it is also the boundary of data sent to the builder. If the context contains `.env` files, private keys, cloud credentials, `.git`, customer data, or internal artifacts, those files may be transmitted to the builder and risk entering the image if a Dockerfile copies broadly.
 
-Dùng .dockerignore để loại bỏ nội dung không cần thiết:
+Use `.dockerignore` to exclude unnecessary content:
 
 ```gitignore
 .git
@@ -881,32 +881,31 @@ coverage
 tmp
 ```
 
-Các pattern trên chỉ là ví dụ. Nếu ứng dụng cần chứng thư hoặc key trong runtime, hãy cung cấp qua secret manager hoặc mount an toàn lúc chạy theo nền tảng triển khai. Không copy private key vào image chỉ để tránh lỗi COPY.
+These patterns are examples. If the application needs certificates or keys at runtime, provide them via a secret manager or secure runtime mount according to your deployment platform. Never copy private keys into an image just to avoid a `COPY` error.
 
-Context quá lớn còn làm tăng thời gian truyền và xử lý. Đặc biệt với remote builder hoặc CI, gửi node_modules, .git, build output cũ và file log có thể làm build chậm đáng kể. Chỉ giữ các đầu vào cần thiết cho Dockerfile.
+An oversized context also increases transfer and processing time. Especially with remote builders or CI, sending `node_modules`, `.git`, old build outputs, and log files can slow builds dramatically. Keep only the inputs the Dockerfile actually needs.
 
-## 15. Checklist trước khi kết luận lỗi build
+## 15. Checklist Before Concluding a Build Error
 
-Khi gặp lỗi COPY, hãy xác nhận:
+When troubleshooting a `COPY` failure, verify:
 
-- [ ] Đã đọc đầy đủ lệnh docker build hoặc cấu hình build action.
-- [ ] Đã xác định đối số context cuối cùng.
-- [ ] Đã xác định đúng Dockerfile qua -f.
-- [ ] Đã tính đường dẫn nguồn tương đối từ context root.
-- [ ] Tệp hoặc thư mục tồn tại với đúng tên và chữ hoa/chữ thường.
-- [ ] Không dùng ../ để truy cập tệp ngoài context.
-- [ ] Đã kiểm tra .dockerignore tại context root.
-- [ ] Đã kiểm tra Dockerfile-specific ignore file nếu có.
-- [ ] Đã kiểm tra wildcard và ngoại lệ !.
-- [ ] Đã phân biệt COPY thông thường với COPY --from.
-- [ ] Đã xác minh working directory và context của CI giống môi trường local.
-- [ ] Đã đọc build log để xác định chính xác instruction thất bại.
-- [ ] Đã kiểm tra context không chứa secret hoặc dữ liệu không cần thiết.
-- [ ] Đã chạy lại build bằng đúng lệnh đã sửa và xác minh image tạo thành công.
+- [ ] Read the full `docker build` command or build action configuration.
+- [ ] Identified the final context argument.
+- [ ] Identified the exact Dockerfile via `-f`.
+- [ ] Computed source paths relative to the context root.
+- [ ] Verified the file or directory exists with the exact name and case.
+- [ ] Confirmed `../` is not used to reach outside the context.
+- [ ] Checked `.dockerignore` at the context root.
+- [ ] Checked any Dockerfile-specific ignore file if present.
+- [ ] Checked wildcards and `!` exceptions.
+- [ ] Distinguished regular `COPY` from `COPY --from`.
+- [ ] Confirmed CI working directory and context match local usage.
+- [ ] Read build logs to locate the exact failing instruction.
+- [ ] Verified the context does not contain secrets or unnecessary data.
+- [ ] Re-ran the build with the corrected command and verified image creation.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Build context xác định tập hợp tệp mà Docker builder có thể truy cập. -f chọn Dockerfile, còn đối số context cuối lệnh quyết định phạm vi các đường dẫn nguồn trong COPY. Vì vậy, Dockerfile nằm ở thư mục con vẫn có thể copy tệp từ context root nếu lệnh build truyền đúng context.
+The build context defines the set of files the Docker builder can access. `-f` selects the Dockerfile, whereas the context argument at the end of the command defines the scope for `COPY` source paths. Thus, a Dockerfile in a subdirectory can still copy files from the context root if the build command passes the right context.
 
-Khi build lỗi, hãy kiểm tra context trước, sau đó đối chiếu đường dẫn COPY và các quy tắc .dockerignore. Tệp tồn tại trên host vẫn có thể không có trong context vì nằm ngoài thư mục được chọn hoặc bị ignore. Sau khi sửa, chạy lại cùng lệnh build, xác minh đúng Dockerfile/context và giữ .dockerignore đủ chặt để không gửi secret hay dữ liệu thừa cho builder.
-
+When a build fails, check the context first, then compare `COPY` paths and `.dockerignore` rules. Files existing on the host may still be missing from the context because they lie outside the chosen directory or are ignored. After fixing, re-run the same build command, verify the Dockerfile and context, and keep `.dockerignore` tight enough to avoid sending secrets or redundant data to the builder.

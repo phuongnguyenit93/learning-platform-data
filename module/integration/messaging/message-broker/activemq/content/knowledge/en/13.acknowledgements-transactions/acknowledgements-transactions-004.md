@@ -1,82 +1,82 @@
-# Session.recover và gửi lại trong phiên không giao dịch
+# Session.recover and Redelivery in Non-Transacted Sessions
 
-> **Chương:** Xác nhận và giao dịch  
-> **Phạm vi:** JMS client Java làm việc với ActiveMQ Classic hoặc ActiveMQ Artemis; trọng tâm là `Session.recover()` trong **session không giao dịch** (`transacted=false`).
+> **Chapter:** Acknowledgments and Transactions  
+> **Scope:** Java JMS clients working with Apache ActiveMQ Classic or Apache ActiveMQ Artemis; focuses on `Session.recover()` in **non-transacted sessions** (`transacted=false`).
 
-## 1. Vấn đề cần giải quyết: đã nhận nhưng chưa thể xác nhận
+## 1. The Problem to Solve: Received but Unable to Acknowledge Yet
 
-Giả sử `payment-worker` nhận thông điệp `PaymentRequested` từ queue. Worker kiểm tra dữ liệu thì thấy một dịch vụ phụ thuộc đang tạm thời lỗi. Nếu thông điệp **chưa được ACK**, worker có thể yêu cầu JMS provider **khôi phục luồng phân phối của session**, để những thông điệp đã giao nhưng chưa được xác nhận có cơ hội được gửi lại.
+Suppose `payment-worker` receives a `PaymentRequested` message from a queue. The worker inspects the payload and discovers a downstream dependency is temporarily failing. If the message **has not been ACKed yet**, the worker can ask the JMS provider **to recover the session's delivery stream**, giving delivered-but-unacknowledged messages a chance to be redelivered.
 
-Trong JMS, thao tác tương ứng là:
+In JMS, the corresponding operation is:
 
 ```java
 session.recover();
 ```
 
-**Định nghĩa chính xác:** `Session.recover()` dừng tiến trình phân phối của session trong lúc khôi phục và khởi động lại việc phân phối từ **thông điệp cũ nhất đã được giao nhưng chưa được xác nhận** trong session đó. Các thông điệp còn thiếu ACK được **redeliver**, với dấu hiệu redelivery thích hợp. Đây là thao tác khôi phục **session đang hoạt động**; không phải gọi lại `producer.send()`, không tạo message nghiệp vụ mới và không đảo ngược ACK đã được chấp nhận.
+**Exact definition:** `Session.recover()` stops the session's message delivery during recovery and restarts delivery from **the oldest delivered-but-unacknowledged message** in that session. Messages still missing an ACK are **redelivered**, with the appropriate redelivery indicator. This is a recovery operation on an **active session**; it is not calling `producer.send()` again, does not create a new business message, and does not reverse an ACK that has already been accepted.
 
-Ví dụ, một consumer dùng `CLIENT_ACKNOWLEDGE`:
+For example, a consumer using `CLIENT_ACKNOWLEDGE`:
 
 ```text
 Queue:      M1  M2  M3
                  |
-Consumer:  nhận M1 -> ACK M1
-           nhận M2 -> chưa ACK
-           nhận M3 -> chưa ACK
+Consumer:  receives M1 -> ACK M1
+           receives M2 -> unacked
+           receives M3 -> unacked
                  |
            session.recover()
                  |
-Broker:    giao lại M2, M3
-           KHÔNG giao lại M1 do recover (đã ACK)
+Broker:    redelivers M2, M3
+           DOES NOT redeliver M1 due to recover (already ACKed)
 ```
 
-Kết quả trên giả định không có expiry, selector, priority, consumer cạnh tranh hoặc policy khác làm đổi lượt giao. Bài thực hành ở dưới dùng queue riêng để kiểm chứng trường hợp này.
+This outcome assumes no expiry, selector, priority, competing consumer, or other policy alters delivery order. The lab below uses a dedicated queue to verify this case.
 
-## 2. Các điều kiện để `recover()` thực sự có tác dụng
+## 2. Conditions for `recover()` to Actually Take Effect
 
-### 2.1. Session phải không giao dịch
+### 2.1. The Session Must Be Non-Transacted
 
-Phương thức này chỉ dành cho `Session` được tạo với `transacted=false`:
+This method is only for a `Session` created with `transacted=false`:
 
 ```java
 Session s = connection.createSession(
         false, Session.CLIENT_ACKNOWLEDGE);
-s.recover(); // Hợp lệ với session không giao dịch.
+s.recover(); // Valid for a non-transacted session.
 ```
 
-Ngược lại:
+Conversely:
 
 ```java
 Session tx = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 
-// Không gọi tx.recover(): session giao dịch dùng commit/rollback.
+// Do not call tx.recover(): transacted sessions use commit/rollback.
 tx.rollback();
 ```
 
-Nếu gọi `recover()` trên transacted session, JMS API quy định ném `javax.jms.IllegalStateException` (thuộc họ `JMSException`). Trong session có transaction, `rollback()` mới là cơ chế hủy thao tác nhận/gửi của transaction.
+If you call `recover()` on a transacted session, the JMS API specifies throwing `javax.jms.IllegalStateException` (a subclass of `JMSException`). In a transacted session, `rollback()` is the mechanism for aborting the transaction's receives/sends.
 
-### 2.2. Tác dụng phụ thuộc chế độ ACK
+### 2.2. Effect Depends on the ACK Mode
 
-| Mode trong session không giao dịch | Thời điểm ACK | `recover()` có thể phát lại gì? | Có phù hợp làm ví dụ chủ động retry? |
+| Mode in Non-Transacted Session | ACK Point | What Can `recover()` Replay? | Suitable as an Explicit Retry Example? |
 |---|---|---|---|
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng tự gọi `message.acknowledge()` | Những message **đã giao trong session nhưng chưa ACK** | **Có**; ranh giới ACK rõ |
-| `AUTO_ACKNOWLEDGE` + `receive()` đồng bộ | Provider tự xác nhận khi `receive()` trả về thành công theo JMS semantics | Message đã tự ACK thường **không còn** để recover | **Không** nên dùng để mong retry lỗi nghiệp vụ sau `receive()` |
-| `AUTO_ACKNOWLEDGE` + `MessageListener` | Provider xác nhận khi callback hoàn tất thành công theo semantics JMS | Kết quả phụ thuộc thời điểm callback hoàn thành và quy tắc xử lý exception/recovery | Cần kiểm thử; tránh suy luận giống `receive()` |
-| `DUPS_OK_ACKNOWLEDGE` | Provider có thể ACK lười/định kỳ | Phần delivery **chưa được ACK thực tế** tại lúc recover | Có thể bị gửi trùng; phạm vi không quyết định như CLIENT_ACK |
-| `SESSION_TRANSACTED` | Giao dịch dùng `commit()/rollback()` | `recover()` không hợp lệ | Dùng `rollback()` |
+| `CLIENT_ACKNOWLEDGE` | Application explicitly calls `message.acknowledge()` | Messages **delivered in the session but not yet ACKed** | **Yes**; clear ACK boundary |
+| `AUTO_ACKNOWLEDGE` + synchronous `receive()` | Provider auto-acknowledges when `receive()` returns successfully per JMS semantics | Auto-ACKed messages are usually **no longer available** to recover | **No**, do not use expecting business error retry after `receive()` |
+| `AUTO_ACKNOWLEDGE` + `MessageListener` | Provider acknowledges when callback completes successfully per JMS semantics | Outcome depends on callback completion timing and exception/recovery rules | Must be tested; avoid assuming same behavior as `receive()` |
+| `DUPS_OK_ACKNOWLEDGE` | Provider may ACK lazily/periodically | Deliveries **not yet actually ACKed** at recover time | May produce duplicates; scope is not deterministic like CLIENT_ACK |
+| `SESSION_TRANSACTED` | Transaction uses `commit()/rollback()` | `recover()` is invalid | Use `rollback()` |
 
-**Điểm cốt lõi:** `recover()` không phải “nút retry mọi message từng đọc”. Nó chỉ tác động đến **những delivery chưa được ACK trong session**, theo chế độ xác nhận mà session dùng.
+**Key takeaway:** `recover()` is not a “retry any message ever read” button. It only affects **unacked deliveries in the session**, governed by the session's acknowledgment mode.
 
-### 2.3. Phạm vi là toàn session
+### 2.3. Scope Is Session-Wide
 
-Một `Session` có thể tạo nhiều consumer. Nếu consumer A và B dùng **cùng session**, `recover()` liên quan đến những message chưa ACK đã được giao trong session đó, không chỉ message mà callback/hàm đang xử lý thấy là lỗi.
+A single `Session` can create multiple consumers. If consumers A and B share **the same session**, `recover()` applies to unacked messages delivered within that session, not solely the message whose callback/function saw an error.
 
-Tương tự, trong `CLIENT_ACKNOWLEDGE`, `message.acknowledge()` thông thường xác nhận **tất cả các message đã được consume trong session** cho tới thời điểm gọi, không chỉ riêng instance được gọi.
+Similarly, in `CLIENT_ACKNOWLEDGE`, `message.acknowledge()` normally acknowledges **all messages consumed in the session** up to the time of the call, not just the instance on which it was invoked.
 
-Vì vậy, khi mỗi nhóm nhiệm vụ cần quyết định ACK/retry độc lập, hãy cân nhắc dùng **session riêng cho từng luồng xử lý**. JMS `Session` cũng được thiết kế cho cách dùng tuần tự, không chia sẻ đồng thời giữa nhiều thread.
+Therefore, when each task group needs independent ACK/retry decisions, consider using **a separate session per processing stream**. A JMS `Session` is also designed for sequential use, not concurrent sharing across multiple threads.
 
-## 3. Một lần `recover()` diễn ra như thế nào?
+## 3. How a `recover()` Call Unfolds
 
 ```mermaid
 sequenceDiagram
@@ -84,42 +84,42 @@ sequenceDiagram
     participant S as JMS Session CLIENT_ACKNOWLEDGE
     participant H as Business Handler
     B->>S: Dispatch M1
-    S->>H: Nhận M1
-    H-->>S: Xử lý thành công
+    S->>H: Receive M1
+    H-->>S: Processing succeeds
     S-->>B: ACK M1
     B->>S: Dispatch M2
-    S->>H: Nhận M2
-    H-->>S: Xử lý thất bại
+    S->>H: Receive M2
+    H-->>S: Processing fails
     H->>S: session.recover()
-    Note over S: Khôi phục delivery chưa ACK
+    Note over S: Recover unacked deliveries
     B->>S: Redeliver M2
     S->>H: M2, JMSRedelivered=true
-    H-->>S: Xử lý thành công
+    H-->>S: Processing succeeds
     S-->>B: ACK M2
 ```
 
-Các bước cần phân biệt:
+Steps to distinguish:
 
-1. **Message được dispatch:** Broker gửi message cho JMS client. Có thể message đã vào bộ đệm prefetch nhưng chưa được business handler xử lý.
-2. **Ứng dụng consume:** `receive()` hoặc `onMessage()` nhận delivery. Với `CLIENT_ACKNOWLEDGE`, việc nhận không tự kết thúc trách nhiệm phân phối.
-3. **Ứng dụng gọi `recover()`:** Session khởi động lại luồng delivery chưa ACK; provider phối hợp với broker và cấu hình retry.
-4. **Delivery lại:** Message có thể trở lại với cờ `JMSRedelivered=true`; `JMSXDeliveryCount` có thể giúp quan sát số lượt giao tùy phiên bản/client.
-5. **ACK sau xử lý thành công:** Chỉ lúc đó bản sao của queue/subscription được xác nhận.
+1. **Message is dispatched:** Broker sends the message to the JMS client. It may sit in the prefetch buffer before the business handler processes it.
+2. **Application consumes:** `receive()` or `onMessage()` receives the delivery. With `CLIENT_ACKNOWLEDGE`, reception does not finish delivery responsibility.
+3. **Application calls `recover()`:** Session restarts unacked delivery flow; provider coordinates with broker and retry configuration.
+4. **Redelivery:** Message may return with `JMSRedelivered=true`; `JMSXDeliveryCount` may help observe delivery attempts depending on version/client.
+5. **ACK after successful processing:** Only then is the queue/subscription copy acknowledged.
 
-**Phân biệt hai lớp:**
+**Distinguish two layers:**
 
-- **JMS semantics** quy định message chưa ACK được phân phối lại khi recover.
-- **Broker/client implementation** quyết định chi tiết prefetch buffer, thời điểm dispatch lại, retry delay, cách đếm số lần giao, tương tác với nhiều consumer và thời điểm đưa vào DLQ.
+- **JMS semantics** stipulate that unacked messages are redelivered upon recover.
+- **Broker/client implementation** determines prefetch buffer details, re-dispatch timing, retry delay, delivery counting, multi-consumer interaction, and when messages move to DLQ.
 
-Không xem `recover()` là bảo đảm “nhận lại đúng sau 1 giây” hoặc “chắc chắn vẫn tới cùng consumer” nếu không kiểm chứng chính sách đang áp dụng.
+Do not treat `recover()` as a guarantee of “redelivered in exactly 1 second” or “guaranteed to return to the exact same consumer” without verifying the active policies.
 
-## 4. Thực hành Java: ACK M1, recover M2/M3 rồi ACK lại
+## 4. Java Hands-On: ACK M1, Recover M2/M3, Then ACK Again
 
-Ta dùng **một queue riêng**, chỉ một consumer và **non-transacted `CLIENT_ACKNOWLEDGE`** để dễ nhìn thấy ranh giới. Producer cũng sử dụng session không giao dịch; mục tiêu thí nghiệm là semantics `recover()` ở consumer.
+We use **one dedicated queue**, a single consumer, and **non-transacted `CLIENT_ACKNOWLEDGE`** so the boundary is easy to see. The producer also uses a non-transacted session; the experiment focuses on consumer `recover()` semantics.
 
-### 4.1. Dependency và điều kiện
+### 4.1. Dependencies and Prerequisites
 
-Ví dụ dùng ActiveMQ Classic JMS client nói OpenWire:
+The example uses the ActiveMQ Classic JMS client speaking OpenWire:
 
 ```xml
 <dependency>
@@ -129,11 +129,11 @@ Ví dụ dùng ActiveMQ Classic JMS client nói OpenWire:
 </dependency>
 ```
 
-Ứng dụng có thể kết nối **ActiveMQ Classic** hoặc **Artemis có OpenWire acceptor**, dùng đúng port thực tế (ví dụ `tcp://localhost:61616`). Cần quyền tạo queue, gửi và nhận. Với broker yêu cầu xác thực, chương trình lấy `BROKER_USER` và `BROKER_PASSWORD` từ environment. Chọn dependency được dự án hỗ trợ; `javax.jms` trong ví dụ không phải namespace `jakarta.jms`.
+The application can connect to **ActiveMQ Classic** or **Artemis with an OpenWire acceptor**, using the actual port (e.g., `tcp://localhost:61616`). Permissions to create queues, send, and receive are required. For brokers requiring authentication, the program reads `BROKER_USER` and `BROKER_PASSWORD` from the environment. Pick a dependency supported by your project; `javax.jms` in this example is not the `jakarta.jms` namespace.
 
-### 4.2. Mã hoàn chỉnh
+### 4.2. Complete Code
 
-Tạo `SessionRecoverDemo.java`:
+Create `SessionRecoverDemo.java`:
 
 ```java
 import java.util.UUID;
@@ -189,13 +189,13 @@ public final class SessionRecoverDemo {
 
                     connection.start();
 
-                    // M1 đã ACK: recover về sau không hoàn tác được.
+                    // M1 is ACKed: subsequent recover cannot undo this.
                     Message m1 = required(consumer.receive(5000), "M1");
                     expectEvent(m1, "M1");
                     trace("first", m1);
                     m1.acknowledge();
 
-                    // M2 và M3 đã consume nhưng chưa ACK.
+                    // M2 and M3 are consumed but unacked.
                     Message m2 = required(consumer.receive(5000), "M2");
                     Message m3 = required(consumer.receive(5000), "M3");
                     expectEvent(m2, "M2");
@@ -203,9 +203,9 @@ public final class SessionRecoverDemo {
                     trace("before recover", m2);
                     trace("before recover", m3);
 
-                    receiveSession.recover(); // Chỉ non-transacted.
+                    receiveSession.recover(); // Non-transacted only.
 
-                    // M2/M3 là hai message còn chưa xác nhận.
+                    // M2/M3 are the two remaining unacknowledged messages.
                     Message again2 =
                             required(consumer.receive(10000), "M2 replay");
                     Message again3 =
@@ -215,8 +215,8 @@ public final class SessionRecoverDemo {
                     trace("after recover", again2);
                     trace("after recover", again3);
 
-                    // CLIENT_ACKNOWLEDGE: ACK cả phần đã consume
-                    // và chưa được ACK trong session, gồm M2 và M3.
+                    // CLIENT_ACKNOWLEDGE: ACKs all consumed
+                    // unacked messages in the session, including M2 and M3.
                     again3.acknowledge();
 
                     Message extra = consumer.receive(1000);
@@ -288,9 +288,9 @@ public final class SessionRecoverDemo {
 }
 ```
 
-**Kết quả kỳ vọng trên một queue thử nghiệm sạch:** M1 được nhận và ACK một lần; M2 và M3 được nhận trước recover, sau đó được nhận lại; mỗi lần nhận sau recover có `JMSRedelivered=true` theo semantics redelivery. `JMSXDeliveryCount` thường tăng ở lượt gửi lại khi provider hỗ trợ, nhưng giá trị chính xác và thời điểm tăng cần đối chiếu broker/version.
+**Expected result on a clean test queue:** M1 is received and ACKed once; M2 and M3 are received before recover, then received again; each delivery after recover has `JMSRedelivered=true` per redelivery semantics. `JMSXDeliveryCount` typically increments on redelivery when supported by the provider, though exact values and increment timing should be checked against your broker/version.
 
-Một log ví dụ (không dùng số đếm như bảo đảm cố định):
+Sample log (do not treat counts as fixed guarantees):
 
 ```text
 first eventId=M1 redelivered=false deliveryCount=1
@@ -301,93 +301,93 @@ after recover eventId=M3 redelivered=true deliveryCount=2
 Queue test: no more deliveries
 ```
 
-Vì queue được tạo với UUID nên mỗi lần chạy sử dụng một tên mới; trong môi trường dùng queue cố định hoặc có nhiều consumer, kết quả có thể khác do backlog cũ hay cạnh tranh xử lý. Demo không tự xóa queue server-side; có thể dùng môi trường thử nghiệm và dọn queue theo công cụ quản trị sau khi xác minh không còn message cần giữ.
+Because the queue is created with a UUID, each run uses a fresh name; in environments with a fixed queue or multiple consumers, results may differ due to stale backlog or competing consumption. The demo does not delete the server-side queue; use a test environment and clean up queues with admin tools once verified no messages need to be kept.
 
-### 4.3. Vì sao không đặt prefetch=1 trong thí nghiệm này?
+### 4.3. Why Not Set prefetch=1 in This Experiment?
 
-Demo cố ý nhận **M2 và M3 trước khi ACK** để chứng minh recover xử lý nhiều delivery đang nợ ACK. Với client/broker có **prefetch/credit chỉ bằng 1**, consumer thứ hai có thể không nhận được M3 cho tới khi ACK M2, khiến thí nghiệm timeout.
+The demo intentionally receives **M2 and M3 before ACKing** to prove recover handles multiple unacked deliveries. On a client/broker with **prefetch/credit equal to 1**, the second receive may not get M3 until M2 is ACKed, causing the experiment to time out.
 
-Vì vậy, khi chạy ví dụ này cần để prefetch đủ lớn cho các message chưa ACK (thường giá trị mặc định của ActiveMQ Classic client đáp ứng được) hoặc chọn cấu hình >= 2 phù hợp với client/broker. **Không** suy diễn từ timeout rằng `recover()` hoạt động sai.
+Therefore, when running this example, keep prefetch large enough for the unacked messages (the ActiveMQ Classic client default usually suffices) or configure `>= 2` appropriate for your client/broker. **Do not** infer from a timeout that `recover()` is broken.
 
-Trong môi trường production, prefetch lớn có thể tăng số message in-flight ở client, nên cần cấu hình theo tải và thời gian xử lý.
+In production, large prefetch increases in-flight messages at the client, so configure it according to workload and processing time.
 
-## 5. `recover()` khác gì `rollback()`, `stop()/start()` và reconnect?
+## 5. How `recover()` Differs from `rollback()`, `stop()/start()`, and Reconnect
 
-| Thao tác | Phạm vi và điều kiện | Có hủy ACK đã hoàn tất? | Kết quả cần nhớ |
+| Operation | Scope and Conditions | Cancels Completed ACKs? | Key Outcome to Remember |
 |---|---|---|---|
-| `Session.recover()` | Session **không giao dịch**; khôi phục delivery chưa ACK | **Không** | Phát lại những message chưa ACK đã giao ở session |
-| `Session.rollback()` | Session **giao dịch** | Hủy operation của transaction hiện tại, không hủy transaction đã commit trước | Rollback nhận/gửi trong transaction |
-| `Connection.stop()` | Connection; tạm ngưng phân phối cho consumers | **Không** | Tạm dừng delivery; tự nó không phải lệnh redeliver |
-| `Connection.start()` | Connection; bắt đầu/tiếp tục phân phối | **Không** | Tiếp tục delivery; không phải retry toàn bộ lịch sử |
-| Đóng/mất connection chưa ACK | Kết nối và các session/consumer thuộc nó | Không khôi phục ACK đã có hiệu lực | Broker xử lý delivery chưa hoàn tất và có thể redeliver sang consumer khác |
+| `Session.recover()` | **Non-transacted** session; recovers unacked deliveries | **No** | Redelivers unacked messages delivered in the session |
+| `Session.rollback()` | **Transacted** session | Cancels operations of the current transaction, not previously committed transactions | Rolls back receives/sends in the transaction |
+| `Connection.stop()` | Connection; temporarily pauses delivery to consumers | **No** | Pauses delivery; by itself is not a redelivery command |
+| `Connection.start()` | Connection; starts/resumes delivery | **No** | Resumes delivery; not a replay of full history |
+| Closing/losing connection with unacked messages | The connection and its sessions/consumers | Does not undo effective ACKs | Broker handles incomplete deliveries and may redeliver to another consumer |
 
-**Ngộ nhận thường gặp:** gọi `recover()` sau khi `receive()` trả về trong session `AUTO_ACKNOWLEDGE` rồi hy vọng broker gửi lại message vì lỗi database. Lúc đó ACK tự động có thể đã hoàn tất, nên không còn message chưa ACK cho recover. Nếu cần quyết định ACK sau nghiệp vụ, dùng `CLIENT_ACKNOWLEDGE` hoặc transacted session theo yêu cầu.
+**Common misconception:** calling `recover()` after `receive()` returns in an `AUTO_ACKNOWLEDGE` session hoping the broker will resend the message after a database error. By then, auto-ACK may already be complete, leaving no unacked messages to recover. If ACK must depend on business outcome, use `CLIENT_ACKNOWLEDGE` or a transacted session as required.
 
-### 5.1. Vì sao recover không thay thế producer retry?
+### 5.1. Why Recover Does Not Replace Producer Retry
 
-Giả sử producer gọi `send()`, mạng đứt trước khi nhận được phản hồi và producer không biết broker đã chấp nhận message hay chưa. Đây là bài toán **kết quả gửi không chắc chắn** ở producer. `Session.recover()` của consumer không giải quyết bài toán đó; producer cần `eventId` ổn định và thiết kế idempotent/outbox thích hợp.
+Suppose a producer calls `send()`, the network drops before receiving the response, and the producer does not know whether the broker accepted the message. This is the **uncertain send outcome** problem on the producer side. Consumer `Session.recover()` does not solve that; the producer needs a stable `eventId` and appropriate idempotent/outbox design.
 
-`recover()` chỉ nói về **phân phối lại delivery chưa ACK của một session tiêu thụ**.
+`recover()` only concerns **redelivering unacked deliveries of a consuming session**.
 
-## 6. Những trường hợp dễ gây ngạc nhiên khi dùng `recover()`
+## 6. Surprising Cases When Using `recover()`
 
-### 6.1. AUTO_ACKNOWLEDGE sau `receive()`
+### 6.1. AUTO_ACKNOWLEDGE After `receive()`
 
 ```java
 Session s = connection.createSession(
         false, Session.AUTO_ACKNOWLEDGE);
 Message message = consumer.receive(5000);
 
-// Theo JMS semantics, receive thành công dẫn tới auto-ACK.
-// Lỗi xử lý nghiệp vụ ở dưới có thể xảy ra sau ACK.
+// Under JMS semantics, successful receive leads to auto-ACK.
+// Business processing error below may happen after ACK.
 writeToDatabase(message);
 
-// Lúc này s.recover() không đảo ngược ACK đã hoàn tất.
+// At this point s.recover() does not reverse the completed ACK.
 s.recover();
 ```
 
-Đoạn này là **minh họa trình tự**, với `consumer` được tạo từ `s`. Muốn kiểm soát retry ở cấp application, dùng mode cho phép ACK sau nghiệp vụ và thiết kế chống trùng ở downstream.
+This snippet **illustrates sequence**, with `consumer` created from `s`. To control retries at the application level, use a mode permitting post-business ACK and design downstream deduplication.
 
-### 6.2. CLIENT_ACKNOWLEDGE nhưng ACK quá rộng
+### 6.2. CLIENT_ACKNOWLEDGE with Overly Broad ACK
 
 ```java
 Message m1 = consumer.receive(5000);
 Message m2 = consumer.receive(5000);
 
-// Nếu cả hai thuộc cùng CLIENT_ACKNOWLEDGE session:
-m2.acknowledge(); // ACK cả m1 và m2 đã consume trong session.
-session.recover(); // Không thể yêu cầu broker phát lại m1.
+// If both belong to the same CLIENT_ACKNOWLEDGE session:
+m2.acknowledge(); // ACKs both m1 and m2 consumed in the session.
+session.recover(); // Cannot ask broker to redeliver m1.
 ```
 
-Nếu m1 chưa xử lý nghiệp vụ thành công mà ứng dụng ACK m2, rất dễ **mất cơ hội retry tự động cho m1**. Với yêu cầu kiểm soát riêng từng task, nên xử lý tuần tự ACK từng message hoặc tách session.
+If m1 has not finished business processing successfully and the application ACKs m2, it is easy to **lose automatic retry for m1**. When independent control per task is required, process and ACK sequentially one message at a time or separate sessions.
 
-### 6.3. Nhiều consumer, selector, priority và redelivery delay
+### 6.3. Multiple Consumers, Selectors, Priority, and Redelivery Delay
 
-`recover()` khởi động lại delivery chưa ACK, nhưng không bảo đảm thứ tự **giống tuyệt đối** mọi lần nhận khi có nhiều consumer, priority, selector, message expiration, scheduling và redelivery delay.
+`recover()` restarts unacked delivery, but does not guarantee **identical** ordering across every receive when multiple consumers, priority, selectors, message expiration, scheduling, and redelivery delay are involved.
 
-Nếu một queue có consumer A và B, message chưa ACK từ A có thể được broker giao lại cho A hoặc B, tùy chính sách và tình trạng kết nối. Không viết logic nghiệp vụ phụ thuộc vào “recover xong sẽ quay về đúng thread này”.
+If a queue has consumers A and B, an unacked message from A may be redelivered by the broker to either A or B depending on policy and connection state. Do not write business logic depending on “after recover it will come back to this exact thread”.
 
-### 6.4. `MessageListener` và xử lý lỗi bất đồng bộ
+### 6.4. `MessageListener` and Asynchronous Error Handling
 
-Với listener, thời điểm callback hoàn tất ảnh hưởng ACK tự động. Nếu sử dụng `CLIENT_ACKNOWLEDGE` và muốn retry ngay trong listener, cần hiểu quy tắc provider áp dụng khi gọi `recover()` từ callback: tác động phục hồi thường chỉ thể hiện sau khi `onMessage()` thoát ra.
+With a listener, when the callback finishes affects automatic ACK. If using `CLIENT_ACKNOWLEDGE` and wanting to retry immediately inside a listener, understand the provider's rules for calling `recover()` from a callback: recovery effects typically only take effect after `onMessage()` exits.
 
-Không nên tạo vòng lặp trong callback gọi `recover()` liên tiếp hoặc chia sẻ session cho nhiều thread; có thể gây bão redelivery hoặc chặn luồng nhận. Với consumer đồng bộ, xử lý lỗi và quyết định recover trong một vòng lặp có kiểm soát thường dễ suy luận hơn.
+Do not create a tight loop inside the callback calling `recover()` repeatedly or share a session across threads; this can cause a redelivery storm or block the receive thread. With a synchronous consumer, handling errors and deciding on recover inside a controlled loop is usually easier to reason about.
 
-### 6.5. Recover liên tục khi lỗi không thể khắc phục
+### 6.5. Repeated Recover on Unrecoverable Errors
 
-Nếu message sai schema hoặc chứa dữ liệu nghiệp vụ không hợp lệ, gọi `recover()` rồi xử lý lại ngay có thể tạo **vòng lặp retry nóng**. Cần phân biệt:
+If a message has an invalid schema or invalid business data, calling `recover()` and immediately reprocessing can create a **hot retry loop**. Distinguish:
 
-- **Lỗi tạm thời:** cơ sở dữ liệu quá tải, HTTP 503, timeout phụ thuộc; có thể retry giới hạn với backoff.
-- **Lỗi vĩnh viễn:** schema không hỗ trợ, thiếu field bắt buộc, vi phạm quy tắc không thể sửa bằng chờ đợi; cần quarantine/DLQ hoặc xử lý nghiệp vụ rõ ràng.
+- **Transient errors:** database overload, HTTP 503, dependency timeout; can be retried boundedly with backoff.
+- **Permanent errors:** unsupported schema, missing required fields, rule violations that waiting cannot fix; require quarantine/DLQ or explicit business handling.
 
-ActiveMQ Classic và Artemis có chính sách redelivery/poison message/DLQ riêng; sự tương tác với `recover()` và cách đếm số lần giao phải được **kiểm thử trên phiên bản thực tế**. Đừng mặc định mỗi lần gọi recover tương đương chính xác một bước đếm broker trong mọi client.
+ActiveMQ Classic and Artemis have their own redelivery/poison message/DLQ policies; interaction with `recover()` and how delivery counts increment must be **tested on the actual version**. Do not assume every recover call equals exactly one broker counter step in all clients.
 
-## 7. Áp dụng vào handler thực tế mà không gây lặp side effect
+## 7. Applying in a Real Handler Without Repeating Side Effects
 
-Một vòng xử lý đồng bộ có thể minh họa ý định:
+A synchronous processing loop can illustrate the intent:
 
 ```java
-// Session đã được tạo với CLIENT_ACKNOWLEDGE.
+// Session was created with CLIENT_ACKNOWLEDGE.
 while (running) {
     Message message = consumer.receive(1000);
     if (message == null) {
@@ -395,60 +395,60 @@ while (running) {
     }
 
     try {
-        // Cần kiểm tra eventId trong DB để idempotent.
+        // Must check eventId in DB for idempotency.
         processAndCommitBusinessData(message);
         message.acknowledge();
     } catch (TransientDependencyException transientError) {
         session.recover();
-        // Tránh vòng lặp retry nóng; phối hợp broker policy
-        // hoặc đưa cơ chế retry có delay và giới hạn phù hợp.
+        // Avoid a hot retry loop; coordinate with broker policy
+        // or add a bounded retry mechanism with delay.
     } catch (PermanentValidationException badData) {
-        // Ghi nhận/quarantine có kiểm soát; quyết định ACK hoặc
-        // chuyển sang DLQ theo hợp đồng, không recover vô hạn.
+        // Record/quarantine in a controlled way; decide to ACK or
+        // route to DLQ per contract, do not recover infinitely.
         handleInvalidMessage(message, badData);
     }
 }
 ```
 
-**Đây là pseudocode có chủ đích:** `TransientDependencyException`, `PermanentValidationException`, `processAndCommitBusinessData` và `handleInvalidMessage` là thành phần của ứng dụng. `handleInvalidMessage` phải quyết định rõ ACK/quarantine theo nghiệp vụ; nếu chỉ log lỗi rồi tiếp tục, message có thể kẹt unacked hoặc bị ACK ngoài ý muốn.
+**This is intentionally pseudocode:** `TransientDependencyException`, `PermanentValidationException`, `processAndCommitBusinessData`, and `handleInvalidMessage` are application components. `handleInvalidMessage` must explicitly decide ACK/quarantine per business rules; merely logging and continuing can leave the message stuck unacked or ACK it unintentionally.
 
-### 7.1. Idempotency vẫn bắt buộc
+### 7.1. Idempotency Remains Mandatory
 
-Một trường hợp phổ biến:
+A common scenario:
 
 ```text
-1. Consumer đọc M42 và cập nhật database.
-2. Database commit thành công.
-3. Kết nối đứt trước khi broker nhận được ACK.
-4. M42 được giao lại.
-5. Consumer khác nhìn thấy M42 thêm một lần.
+1. Consumer reads M42 and updates the database.
+2. Database commit succeeds.
+3. Connection drops before the broker receives the ACK.
+4. M42 is redelivered.
+5. Another consumer sees M42 one more time.
 ```
 
-`recover()` và redelivery hướng tới **at-least-once processing** trong nhiều kịch bản failure, không tự bảo đảm exactly-once side effect. Nên dùng business `eventId` ổn định và unique constraint/inbox trong **cùng transaction với cập nhật nghiệp vụ**. Nếu gọi API thanh toán/email bên ngoài, cân nhắc idempotency key ở hệ thống đích.
+`recover()` and redelivery provide **at-least-once processing** in many failure scenarios; they do not automatically guarantee exactly-once side effects. Use a stable business `eventId` and a unique constraint/inbox in **the same transaction as the business update**. When calling external payment/email APIs, consider an idempotency key on the target system.
 
-### 7.2. Với topic subscription
+### 7.2. With Topic Subscriptions
 
-Session recover tác động lên delivery chưa ACK của **subscription thuộc session đó**. Một durable topic subscriber đã ACK message không bị bắt buộc nhận lại chỉ vì subscription khác gọi recover. Trong Artemis, mỗi subscription thường ánh xạ tới một queue multicast; trạng thái ACK và redelivery của queue đó độc lập với subscription khác.
+Session recover affects unacked deliveries of **the subscription belonging to that session**. A durable topic subscriber that has already ACKed a message is not forced to receive it again just because another subscription called recover. In Artemis, each subscription typically maps to a multicast queue; the ACK and redelivery state of that queue is independent of other subscriptions.
 
-## 8. Kiểm thử và quan sát khi debug
+## 8. Testing and Debugging Observability
 
-### 8.1. Ma trận kiểm thử ngắn
+### 8.1. Short Test Matrix
 
-| Ca thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expectation |
 |---|---|---|
-| Chưa ACK → recover | CLIENT_ACKNOWLEDGE nhận M1, không ACK, gọi recover | M1 được redeliver; `JMSRedelivered` phản ánh delivery lặp |
-| ACK trước recover | ACK M1, nhận M2 chưa ACK, gọi recover | M1 không bị recover; M2 được redeliver |
-| Hai message chưa ACK | Nhận M2/M3, gọi recover một lần | Hai message chưa ACK được gửi lại trong kịch bản đơn giản |
-| AUTO_ACK đồng bộ | `receive()` thành công rồi recover | Không trông đợi phát lại message đã auto-ACK |
-| Transacted session | Gọi `recover()` | `IllegalStateException`; dùng `rollback()` |
-| Prefetch nhỏ | Prefetch=1, cố nhận hai message trước ACK | Lượt nhận thứ hai có thể block/timeout; không phải lỗi recover |
-| Lỗi dữ liệu vĩnh viễn | Luôn recover cùng message | Nguy cơ retry nóng; kiểm thử limit/backoff/DLQ |
-| Crash trước ACK | Tắt consumer rồi kết nối lại | Message chưa ACK có thể redeliver theo broker policy |
-| Nhiều consumer cùng queue | Consumer A recover/lỗi, consumer B còn hoạt động | Không bảo đảm lượt giao tiếp theo luôn đến A |
+| Unacked -> recover | CLIENT_ACKNOWLEDGE receives M1, no ACK, calls recover | M1 is redelivered; `JMSRedelivered` reflects repeated delivery |
+| ACK before recover | ACK M1, receive M2 unacked, call recover | M1 is not recovered; M2 is redelivered |
+| Two unacked messages | Receive M2/M3, call recover once | Both unacked messages are redelivered in the simple scenario |
+| Sync AUTO_ACK | `receive()` succeeds then recover | Do not expect redelivery of auto-ACKed message |
+| Transacted session | Call `recover()` | `IllegalStateException`; use `rollback()` |
+| Small prefetch | Prefetch=1, try receiving two messages before ACK | Second receive may block/timeout; not a recover bug |
+| Permanent data error | Always recover the same message | Risk of hot retry; test limit/backoff/DLQ |
+| Crash before ACK | Kill consumer then reconnect | Unacked message may redeliver per broker policy |
+| Multiple consumers on same queue | Consumer A recovers/fails, consumer B still active | No guarantee next delivery always goes to A |
 
-### 8.2. Log và metric có ích
+### 8.2. Useful Logs and Metrics
 
-Với một message, ghi ít nhất:
+For a message, record at least:
 
 ```text
 eventId=payment-42
@@ -461,33 +461,33 @@ jmsxDeliveryCount=2
 handlerResult=success|transient_error|permanent_error
 ```
 
-Đây là **mẫu log**, không phải mọi provider đều cung cấp `JMSXDeliveryCount` dưới cùng điều kiện. Không log nguyên payload nhạy cảm. Đối chiếu số message ready, in-flight/delivering, dispatch, acknowledgment, redelivery và DLQ theo định nghĩa metric của broker.
+This is a **log template**; not every provider supplies `JMSXDeliveryCount` under the same conditions. Do not log full sensitive payloads. Compare ready, in-flight/delivering, dispatched, acknowledged, redelivery, and DLQ counts according to your broker's metric definitions.
 
-Nếu thấy `recover()` đã được gọi nhưng không nhận lại message, cần kiểm tra theo thứ tự:
+If `recover()` was called but the message is not received again, check in order:
 
-1. Session có thật sự **non-transacted** không?
-2. Consumer có ở `CLIENT_ACKNOWLEDGE` hay message đã auto-ACK?
-3. Có lệnh `acknowledge()` trước đó đã xác nhận **toàn bộ message đã consume** trong session không?
-4. Message có bị selector/expiry/priority/retry delay tác động không?
-5. Có consumer khác, prefetch buffer hoặc session khác đang tham gia không?
-6. Broker còn queue/subscription và quyền consume hợp lệ không?
-7. Log transport có cho thấy client/session đã mất kết nối trong lúc recover không?
+1. Is the session genuinely **non-transacted**?
+2. Is the consumer using `CLIENT_ACKNOWLEDGE`, or was the message auto-ACKed?
+3. Did an earlier `acknowledge()` call acknowledge **all consumed messages** in the session?
+4. Was the message affected by selector/expiry/priority/retry delay?
+5. Is another consumer, prefetch buffer, or another session involved?
+6. Does the broker still have the queue/subscription and valid consume permissions?
+7. Do transport logs show the client/session lost connectivity during recover?
 
-## 9. Câu hỏi vận dụng
+## 9. Applied Exercises
 
-1. Consumer nhận M1, ACK M1, nhận M2 nhưng chưa ACK rồi gọi `recover()`. Message nào bắt buộc phải được xét redelivery? Tại sao?
-2. Vì sao `recover()` không giải quyết lỗi nghiệp vụ xảy ra **sau `receive()`** trong AUTO_ACKNOWLEDGE?
-3. Hai consumer cùng một CLIENT_ACKNOWLEDGE session đã nhận M1 và M2. Consumer thứ hai gọi `acknowledge()` trên M2. Lượt giao của M1 có còn chưa ACK không?
-4. Phân biệt `recover()`, `rollback()` và `Connection.stop()` theo phạm vi và trạng thái ACK.
-5. Một worker thường xuyên recover vì schema sai. Bạn sẽ thiết kế retry giới hạn và quarantine ra sao?
-6. Dữ liệu DB đã commit trước khi ACK JMS được broker ghi nhận. Cách nào ngăn side effect lặp lại khi message bị redeliver?
+1. A consumer receives M1, ACKs M1, receives M2 without ACKing, and calls `recover()`. Which message must be considered for redelivery? Why?
+2. Why does `recover()` not fix a business error occurring **after `receive()`** in AUTO_ACKNOWLEDGE?
+3. Two consumers sharing one CLIENT_ACKNOWLEDGE session have received M1 and M2. The second consumer calls `acknowledge()` on M2. Is M1's delivery still unacked?
+4. Distinguish `recover()`, `rollback()`, and `Connection.stop()` by scope and ACK state.
+5. A worker frequently recovers due to invalid schemas. How would you design bounded retries and quarantine?
+6. DB data committed before the JMS ACK was recorded by the broker. How do you prevent duplicate side effects when the message is redelivered?
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — định nghĩa session recovery, acknowledgment modes và message redelivery. Khi dùng `javax.jms`, đối chiếu JMS 1.1/2.0 API tương ứng.
-- [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — các tình huống redelivery và poison message của Classic.
-- [ActiveMQ Classic — What is the prefetch limit for?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — lý do message có thể đã dispatch vào client buffer.
-- [ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — redelivery delay, delivery count và DLQ.
-- [ActiveMQ Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html) — dùng JMS session và client Artemis.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — definitions of session recovery, acknowledgment modes, and message redelivery. When using `javax.jms`, consult the corresponding JMS 1.1/2.0 API.
+- [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — Classic redelivery and poison message scenarios.
+- [ActiveMQ Classic — What is the prefetch limit for?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — why messages may already be dispatched into the client buffer.
+- [ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — redelivery delay, delivery count, and DLQ.
+- [ActiveMQ Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html) — using JMS sessions and the Artemis client.
 
-**Điểm cần nhớ:** `Session.recover()` dành cho **session không giao dịch**, khởi động lại phân phối **những message đã giao nhưng chưa ACK trong session**. Nó không thu hồi ACK đã hoàn tất, không thay `rollback()` của transacted session và không giải quyết producer retry. Để ứng dụng đáng tin cậy, kết hợp ranh giới ACK đúng với idempotency và chính sách redelivery có giới hạn.
+**Key takeaway:** `Session.recover()` is for **non-transacted sessions**, restarting delivery of **delivered-but-unacked messages in the session**. It does not revoke completed ACKs, does not replace `rollback()` of a transacted session, and does not solve producer retries. For reliable applications, pair proper ACK boundaries with idempotency and bounded redelivery policies.

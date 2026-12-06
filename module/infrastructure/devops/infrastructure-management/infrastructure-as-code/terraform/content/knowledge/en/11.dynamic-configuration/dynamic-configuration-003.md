@@ -1,49 +1,49 @@
-# Phân biệt count.index với each.key và each.value
+# Distinguishing count.index from each.key and each.value
 
-## Mục tiêu
+## Objectives
 
-Terraform có thể tạo nhiều instance từ cùng một resource hoặc module bằng hai meta-argument phổ biến là `count` và `for_each`. Cả hai đều giúp tránh lặp lại các block HCL, nhưng định danh mỗi instance theo cách khác nhau. `count` đánh số instance bằng chỉ mục số nguyên; `for_each` định danh instance bằng key của map hoặc phần tử của set.
+Terraform can create multiple instances from the same resource or module using two common meta-arguments: `count` and `for_each`. Both help avoid duplicating HCL blocks, but they identify each instance differently. `count` numbers instances with an integer index; `for_each` identifies instances using a map key or a set element.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong cấu hình động, lựa chọn đúng giữa `count.index` và `each.key`/`each.value` giúp địa chỉ resource dễ hiểu, ổn định khi dữ liệu thay đổi và giảm nguy cơ Terraform thay thế nhầm tài nguyên.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployments. In dynamic configuration, choosing correctly between `count.index` and `each.key`/`each.value` keeps resource addresses readable, stable when data changes, and reduces the risk of Terraform accidentally replacing resources.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích `count.index` là chỉ mục bắt đầu từ 0 của từng instance.
-- Phân biệt `each.key` và `each.value` khi `for_each` nhận map hoặc set.
-- Chọn `count` cho các instance đồng nhất theo số lượng và `for_each` cho các instance có định danh riêng.
-- Dự đoán địa chỉ resource trong state khi dùng `count` hoặc `for_each`.
-- Nhận biết rủi ro khi thay đổi thứ tự phần tử của list dùng với `count`.
-- Kiểm tra điều kiện đầu vào phải được biết trước khi Terraform lập kế hoạch.
-- Lập kế hoạch chuyển từ `count` sang `for_each` mà không tạo lại tài nguyên ngoài ý muốn.
+- Explain that `count.index` is a zero-based index for each instance.
+- Distinguish `each.key` and `each.value` when `for_each` receives a map or a set.
+- Choose `count` for identical instances based on quantity and `for_each` for instances with distinct identifiers.
+- Predict resource addresses in state when using `count` or `for_each`.
+- Recognize the risks of changing the element order of a list used with `count`.
+- Check the requirement that inputs must be known before Terraform builds a plan.
+- Plan a migration from `count` to `for_each` without unintended resource recreation.
 
-## Hai cách Terraform tạo nhiều instance
+## Two Ways Terraform Creates Multiple Instances
 
-`count` và `for_each` đều là meta-argument có thể dùng trong resource, data source và module call. Chúng quyết định số instance và cách Terraform định địa chỉ cho từng instance.
+`count` and `for_each` are both meta-arguments usable in resources, data sources, and module calls. They determine the number of instances and how Terraform addresses each instance.
 
-| Đặc điểm | `count` | `for_each` |
+| Characteristic | `count` | `for_each` |
 |---|---|---|
-| Đầu vào | Số nguyên không âm | Map hoặc set(string) |
-| Định danh instance | Chỉ mục số nguyên | Key của map hoặc giá trị của set |
-| Biểu thức trong block | `count.index` | `each.key`, `each.value` |
-| Địa chỉ trong state | `resource.name[0]` | `resource.name["key"]` |
-| Phù hợp khi | Các instance gần như đồng nhất, chỉ khác vị trí hoặc số lượng | Mỗi instance có tên hoặc key riêng và có thể mang cấu hình khác nhau |
+| Input | Non-negative integer | Map or `set(string)` |
+| Instance identifier | Integer index | Map key or set value |
+| Expressions inside block | `count.index` | `each.key`, `each.value` |
+| Address in state | `resource.name[0]` | `resource.name["key"]` |
+| Suitable when | Instances are nearly identical, differing only in position or count | Each instance has its own name or key and may carry different configuration |
 
-Không khai báo đồng thời `count` và `for_each` trong cùng một block. Hãy chọn một cách nhân bản phù hợp với cấu trúc dữ liệu và vòng đời tài nguyên.
+Do not declare `count` and `for_each` together in the same block. Choose the replication method that matches your data structure and resource lifecycle.
 
-## Hiểu `count.index`
+## Understanding `count.index`
 
-`count` nhận một số nguyên không âm. Terraform tạo đúng số instance đó và cung cấp `count.index` bên trong block để xác định vị trí của từng instance. Chỉ mục bắt đầu từ `0`.
+`count` takes a non-negative integer. Terraform creates that exact number of instances and provides `count.index` inside the block to identify each instance's position. Indexing starts at `0`.
 
-Ví dụ, tạo một máy chủ cho mỗi subnet trong danh sách:
+For example, creating one server for each subnet in a list:
 
 ```hcl
 variable "subnet_ids" {
-  description = "Danh sách subnet dùng cho máy chủ ứng dụng."
+  description = "List of subnets for application servers."
   type        = list(string)
 }
 
 variable "ami_id" {
-  description = "AMI ID cho máy chủ."
+  description = "AMI ID for the servers."
   type        = string
 }
 
@@ -59,21 +59,21 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu `subnet_ids` có ba phần tử, Terraform tạo ba instance:
+If `subnet_ids` has three elements, Terraform creates three instances:
 
-| Giá trị `count.index` | Biểu thức subnet | Địa chỉ resource |
+| `count.index` Value | Subnet Expression | Resource Address |
 |---:|---|---|
 | `0` | `var.subnet_ids[0]` | `aws_instance.app[0]` |
 | `1` | `var.subnet_ids[1]` | `aws_instance.app[1]` |
 | `2` | `var.subnet_ids[2]` | `aws_instance.app[2]` |
 
-`count.index` là chỉ mục của instance trong collection do `count` tạo ra, không phải ID của tài nguyên cloud và cũng không phải chỉ mục của mọi list trong cấu hình. Bạn có thể dùng nó để truy cập phần tử tương ứng trong list khi hai collection được thiết kế cùng thứ tự.
+`count.index` is the instance's index in the collection created by `count`, not a cloud resource ID and not the index of every list in the configuration. You can use it to access the corresponding element in a list when the two collections are designed in the same order.
 
-Một trường hợp khác phù hợp với `count` là bật hoặc tắt một resource tùy chọn:
+Another suitable use case for `count` is enabling or disabling an optional resource:
 
 ```hcl
 variable "enable_monitoring" {
-  description = "Có tạo tài nguyên giám sát hay không."
+  description = "Whether to create the monitoring resource."
   type        = bool
   default     = true
 }
@@ -85,11 +85,11 @@ resource "example_monitor" "app" {
 }
 ```
 
-Khi biến là `true`, Terraform tạo instance ở địa chỉ `example_monitor.app[0]`; khi là `false`, resource collection có zero instance. `example_monitor` là loại resource minh họa; trong dự án thật, thay bằng resource do provider cung cấp.
+When the variable is `true`, Terraform creates the instance at `example_monitor.app[0]`; when `false`, the resource collection has zero instances. `example_monitor` is an illustrative resource type; in real projects, replace it with a provider-supplied resource.
 
-## Rủi ro của `count` khi list thay đổi
+## Risks of `count` When a List Changes
 
-Địa chỉ của instance dùng `count` gắn với vị trí, không gắn với ý nghĩa của phần tử. Giả sử list ban đầu là:
+The address of an instance using `count` is tied to its position, not to the meaning of the element. Suppose the initial list is:
 
 ```hcl
 subnet_ids = [
@@ -99,7 +99,7 @@ subnet_ids = [
 ]
 ```
 
-Terraform ánh xạ các vị trí lần lượt thành `app[0]`, `app[1]`, `app[2]`. Nếu xóa phần tử ở giữa, list mới là:
+Terraform maps the positions to `app[0]`, `app[1]`, and `app[2]`, respectively. If the middle element is removed, the new list is:
 
 ```hcl
 subnet_ids = [
@@ -108,22 +108,22 @@ subnet_ids = [
 ]
 ```
 
-`app[1]` giờ nhận `subnet-batch` thay vì `subnet-worker`, còn `app[2]` không còn tồn tại. Terraform có thể cập nhật hoặc thay thế instance tùy theo thuộc tính và schema của provider. Kết quả là một thay đổi dữ liệu tưởng như nhỏ có thể làm thay đổi nhiều địa chỉ hoặc vòng đời tài nguyên.
+`app[1]` now receives `subnet-batch` instead of `subnet-worker`, and `app[2]` no longer exists. Terraform may update or replace the instance depending on the provider's attributes and schema. As a result, a seemingly small data change can alter multiple addresses or resource lifecycles.
 
-Rủi ro này đặc biệt đáng chú ý khi list được tạo từ dữ liệu có thể thêm, xóa hoặc sắp xếp lại. Nếu từng phần tử có danh tính riêng, hãy cân nhắc map hoặc set với `for_each` để Terraform gắn địa chỉ instance với key ổn định.
+This risk is especially notable when the list comes from data that can be added to, deleted from, or reordered. If each element has its own identity, consider using a map or set with `for_each` so Terraform binds instance addresses to stable keys.
 
-## Hiểu `each.key` và `each.value` với map
+## Understanding `each.key` and `each.value` with a Map
 
-`for_each` có thể nhận một map. Terraform tạo một instance cho mỗi cặp key-value. Bên trong block:
+`for_each` can accept a map. Terraform creates one instance per key-value pair. Inside the block:
 
-- `each.key` là key của phần tử map hiện tại.
-- `each.value` là value tương ứng với key đó; value có thể là string, number, object hoặc kiểu dữ liệu phù hợp khác.
+- `each.key` is the key of the current map element.
+- `each.value` is the value corresponding to that key; the value can be a string, number, object, or other suitable data type.
 
-Ví dụ, mỗi máy chủ có tên, subnet và loại instance riêng:
+For example, each server has its own name, subnet, and instance type:
 
 ```hcl
 variable "instances" {
-  description = "Cấu hình máy chủ theo tên định danh."
+  description = "Server configuration keyed by identifier name."
   type = map(object({
     subnet_id     = string
     instance_type = string
@@ -131,7 +131,7 @@ variable "instances" {
 }
 
 variable "ami_id" {
-  description = "AMI ID dùng cho các máy chủ."
+  description = "AMI ID used for the servers."
   type        = string
 }
 
@@ -147,7 +147,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-File biến có thể cung cấp:
+A variable file can supply:
 
 ```hcl
 instances = {
@@ -162,24 +162,24 @@ instances = {
 }
 ```
 
-Terraform tạo hai địa chỉ:
+Terraform creates two addresses:
 
 ```text
 aws_instance.app["api"]
 aws_instance.app["worker"]
 ```
 
-Trong instance `api`, `each.key` là chuỗi `"api"`, còn `each.value` là object có `subnet_id` và `instance_type`. Trong instance `worker`, key là `"worker"` và value là object tương ứng. Khi thêm một key mới, Terraform tạo instance mới tại địa chỉ key đó; khi xóa một key, Terraform dự kiến xóa instance tương ứng.
+In the `api` instance, `each.key` is the string `"api"`, and `each.value` is the object containing `subnet_id` and `instance_type`. In the `worker` instance, the key is `"worker"` and the value is the corresponding object. When a new key is added, Terraform creates a new instance at that key's address; when a key is removed, Terraform plans to delete the corresponding instance.
 
-Key map nên là định danh có ý nghĩa và ổn định, chẳng hạn `api`, `worker`, `monitoring`. Tránh dùng một giá trị có thể thay đổi thường xuyên làm key, vì đổi key tương đương đổi địa chỉ instance trong state.
+Map keys should be meaningful, stable identifiers, such as `api`, `worker`, `monitoring`. Avoid using a frequently changing value as a key, because changing the key is equivalent to changing the instance's address in state.
 
-## Hiểu `each.key` và `each.value` với set
+## Understanding `each.key` and `each.value` with a Set
 
-`for_each` cũng có thể nhận một set các string. Với set, mỗi phần tử đồng thời là key và value:
+`for_each` can also accept a set of strings. With a set, each element is both the key and the value:
 
 ```hcl
 variable "enabled_services" {
-  description = "Tên các dịch vụ cần tạo cấu hình."
+  description = "Names of services to configure."
   type        = set(string)
   default     = ["api", "worker", "scheduler"]
 }
@@ -192,48 +192,48 @@ resource "example_service_config" "service" {
 }
 ```
 
-Trong ví dụ này, khi `each.key` là `"api"` thì `each.value` cũng là `"api"`. Tương tự, `worker` và `scheduler` là key và value của chính phần tử đó. Địa chỉ instance có dạng `example_service_config.service["api"]`.
+In this example, when `each.key` is `"api"`, `each.value` is also `"api"`. Likewise, `worker` and `scheduler` are both the key and value for their respective elements. Instance addresses look like `example_service_config.service["api"]`.
 
-Set chỉ lưu các phần tử duy nhất, vì vậy các giá trị trùng nhau bị loại bỏ. Set không biểu diễn thứ tự có ý nghĩa; hãy dùng key để nhận diện instance thay vì dựa vào vị trí. `example_service_config` là loại resource minh họa, cần thay bằng resource thật trong cấu hình của bạn.
+Sets store only unique elements, so duplicate values are removed. Sets do not represent a meaningful order; use keys to identify instances rather than relying on position. `example_service_config` is an illustrative resource type and should be replaced with a real resource in your configuration.
 
-## So sánh trực tiếp ba biểu thức
+## Direct Comparison of the Three Expressions
 
-| Biểu thức | Xuất hiện khi | Giá trị nhận được | Ví dụ |
+| Expression | Available When | Value Received | Example |
 |---|---|---|---|
-| `count.index` | Block dùng `count` | Số nguyên vị trí của instance, bắt đầu từ 0 | `1` cho instance thứ hai |
-| `each.key` | Block dùng `for_each` | Key map hoặc chính phần tử string của set | `"api"` |
-| `each.value` | Block dùng `for_each` | Value map hoặc chính phần tử string của set | `{ subnet_id = "...", instance_type = "t3.small" }` hoặc `"api"` |
+| `count.index` | Block uses `count` | Integer position of the instance, starting at 0 | `1` for the second instance |
+| `each.key` | Block uses `for_each` | Map key or the string element of the set itself | `"api"` |
+| `each.value` | Block uses `for_each` | Map value or the string element of the set itself | `{ subnet_id = "...", instance_type = "t3.small" }` or `"api"` |
 
-Hãy tự hỏi: “Tôi cần biết instance đang ở vị trí nào, hay cần biết instance đại diện cho đối tượng nào?”. Nếu câu trả lời là vị trí trong một dãy đồng nhất, `count.index` thường phù hợp. Nếu câu trả lời là một tên hoặc key có ý nghĩa, `each.key` và `each.value` thường phù hợp hơn.
+Ask yourself: "Do I need to know which position the instance is at, or which object the instance represents?" If the answer is position in a homogeneous sequence, `count.index` is usually appropriate. If the answer is a meaningful name or key, `each.key` and `each.value` are usually a better fit.
 
-## Chọn count hay for_each?
+## Choosing count or for_each?
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually Appropriate Choice | Reason |
 |---|---|---|
-| Tạo một số lượng bản sao đồng nhất và không cần danh tính riêng | `count` | Cấu hình ngắn, số lượng là thông tin chính |
-| Bật hoặc tắt một resource tùy chọn | `count = condition ? 1 : 0` | Điều kiện trực tiếp tạo một hoặc zero instance |
-| Mỗi resource có tên, cấu hình hoặc thuộc tính riêng | `for_each` với map | Key mô tả danh tính; value chứa cấu hình |
-| Tạo resource cho từng tên duy nhất | `for_each` với set(string) | Từng phần tử là key ổn định và không trùng |
-| Danh sách có thể thay đổi thứ tự hoặc xóa phần tử giữa danh sách | Thường chọn `for_each` | Địa chỉ dựa trên key thay vì vị trí list |
+| Creating a number of identical copies with no separate identity needed | `count` | Concise configuration; quantity is the primary information |
+| Enabling or disabling an optional resource | `count = condition ? 1 : 0` | Condition directly produces one or zero instances |
+| Each resource has its own name, configuration, or attributes | `for_each` with a map | Key describes identity; value holds configuration |
+| Creating a resource for each unique name | `for_each` with `set(string)` | Each element is a stable, unique key |
+| List may change order or have middle elements removed | Usually `for_each` | Addresses are based on keys rather than list positions |
 
-Không có quy tắc rằng mọi resource đều phải dùng `for_each`. Với một tập hợp thật sự đồng nhất, số lượng ổn định và không cần ánh xạ theo tên, `count` là cách diễn đạt đơn giản. Ngược lại, khi từng phần tử có danh tính riêng, `for_each` làm rõ ý nghĩa và giảm tác động của việc chèn hoặc xóa phần tử ở giữa.
+There is no rule that every resource must use `for_each`. For a truly uniform collection with a stable count and no need for name-based mapping, `count` is a simple way to express it. Conversely, when each element has its own identity, `for_each` clarifies intent and reduces the impact of inserting or removing elements in the middle.
 
-## Điều kiện đầu vào phải được biết khi plan
+## Requirement That Inputs Must Be Known at Plan Time
 
-Terraform cần biết số lượng instance và key của `for_each` trước khi thực hiện các thao tác tạo tài nguyên. Vì vậy:
+Terraform needs to know the number of instances and the keys of `for_each` before executing resource creation operations. Therefore:
 
-- Giá trị `count` phải là số nguyên không âm có thể xác định tại thời điểm plan.
-- Map hoặc set dùng cho `for_each` phải có key/phần tử xác định tại thời điểm plan.
-- Không thể dùng một ID chỉ được provider trả về sau khi apply làm key chưa biết của `for_each` trong cùng kế hoạch.
-- Giá trị `each.value` có thể chứa thuộc tính chưa biết trước apply trong một số trường hợp, miễn là tập key định danh đã biết.
+- The `count` value must be a non-negative integer determinable at plan time.
+- The map or set used for `for_each` must have keys/elements determinable at plan time.
+- An ID returned by a provider only after apply cannot be used as an unknown `for_each` key within the same plan.
+- `each.value` may contain attributes unknown before apply in some cases, as long as the identifying key set is already known.
 
-Ví dụ, Terraform có thể tạo resource từ map có key cố định nhưng value lấy từ output của resource khác. Ngược lại, nếu chính key được tạo ngẫu nhiên sau apply, Terraform không thể biết trước cần tạo những instance nào.
+For example, Terraform can create resources from a map with fixed keys whose values come from outputs of other resources. Conversely, if the key itself is randomly generated after apply, Terraform cannot know in advance which instances to create.
 
-Nếu gặp lỗi yêu cầu giá trị phải biết trước, hãy xác định phần nào đang chưa biết: số lượng, key hay chỉ một thuộc tính của value. Có thể tách quy trình thành hai lần apply có kiểm soát, hoặc thiết kế key từ input đã biết trước thay vì dùng ID sinh ra trong cùng lượt triển khai.
+If you encounter an error requiring a value to be known upfront, identify which part is unknown: the count, the key, or just a value attribute. You can split the workflow into two controlled applies, or design keys from inputs known beforehand instead of using IDs generated in the same deployment run.
 
-## Truy cập output và địa chỉ instance
+## Accessing Outputs and Instance Addresses
 
-Khi resource dùng `count`, tham chiếu tới toàn bộ collection có thể dùng splat:
+When a resource uses `count`, referencing the entire collection can use a splat expression:
 
 ```hcl
 output "instance_ids_by_count" {
@@ -241,7 +241,7 @@ output "instance_ids_by_count" {
 }
 ```
 
-Khi resource dùng `for_each`, kết quả là map theo key. Có thể truy cập một instance cụ thể hoặc tạo danh sách từ các giá trị:
+When a resource uses `for_each`, the result is a map keyed by instance key. You can access a specific instance or build a map from the values:
 
 ```hcl
 output "api_instance_id" {
@@ -255,31 +255,31 @@ output "instance_ids_by_name" {
 }
 ```
 
-Địa chỉ resource là một phần quan trọng của state. Với `count`, địa chỉ có chỉ mục số như `aws_instance.app[0]`; với `for_each`, địa chỉ có key như `aws_instance.app["api"]`. Khi xem state, dùng đúng địa chỉ để tránh nhầm lẫn giữa các instance.
+Resource addresses are an important part of state. With `count`, addresses have numeric indices such as `aws_instance.app[0]`; with `for_each`, addresses have keys such as `aws_instance.app["api"]`. When inspecting state, use the exact address to avoid confusing instances.
 
-## Chuyển từ count sang for_each
+## Migrating from count to for_each
 
-Nếu một resource đã được quản lý bằng `count` và bạn muốn chuyển sang `for_each`, hãy lập bản đồ rõ ràng từ chỉ mục cũ sang key mới. Nếu không, Terraform có thể xem các địa chỉ mới là resource mới và đề xuất xóa các địa chỉ cũ.
+If a resource is already managed using `count` and you want to switch to `for_each`, map out the transition explicitly from old indices to new keys. Otherwise, Terraform may treat the new addresses as new resources and propose deleting the old addresses.
 
-Giả sử trước đây có:
+Suppose you previously had:
 
 ```hcl
 resource "aws_instance" "app" {
   count = length(var.instance_names)
-  # Các thuộc tính khác...
+  # Other attributes...
 }
 ```
 
-Bạn chuyển sang map với key có ý nghĩa:
+You switch to a map with meaningful keys:
 
 ```hcl
 resource "aws_instance" "app" {
   for_each = var.instances
-  # Các thuộc tính khác lấy từ each.value...
+  # Other attributes taken from each.value...
 }
 ```
 
-Nếu instance cũ ở `aws_instance.app[0]` chính là instance mới có key `api`, có thể khai báo `moved` block:
+If the old instance at `aws_instance.app[0]` is actually the new instance with key `api`, you can declare a `moved` block:
 
 ```hcl
 moved {
@@ -288,32 +288,32 @@ moved {
 }
 ```
 
-Thêm một `moved` block cho từng địa chỉ cần ánh xạ. Trước khi apply, kiểm tra plan để xác nhận Terraform nhận diện các địa chỉ đã di chuyển thay vì tạo mới hoặc xóa instance. Với thao tác chuyển state bằng CLI, `terraform state mv` cũng có thể đổi địa chỉ, nhưng cần thực hiện theo quy trình có backup và khóa thay đổi phù hợp.
+Add one `moved` block for each address to map. Before applying, inspect the plan to confirm Terraform recognizes the moved addresses instead of creating or deleting instances. For CLI-based state moves, `terraform state mv` can also rename addresses, but it should be performed under a workflow with appropriate backups and change locking.
 
-Không tự suy ra key mới từ thứ tự list nếu dữ liệu đã bị thay đổi hoặc không còn biết chắc instance nào tương ứng. Hãy đối chiếu state, ID thật và danh tính nghiệp vụ trước khi tạo mapping.
+Do not infer new keys solely from list order if the data has changed or you are no longer certain which instance corresponds to which. Cross-check state, real IDs, and business identity before creating the mapping.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `count.index` không được nhận diện | Block đang dùng `for_each` hoặc không khai báo `count` | Dùng `each.key`/`each.value` trong `for_each`, hoặc khai báo `count` đúng mục đích |
-| `each.value` không được nhận diện | Block không dùng `for_each` | Kiểm tra meta-argument của block; `each` chỉ có trong block dùng `for_each` |
-| `for_each` nhận list và báo kiểu không hợp lệ | `for_each` yêu cầu map hoặc set(string) | Chuyển list tên duy nhất thành `toset(...)` hoặc tạo map có key rõ ràng |
-| Thay đổi thứ tự list làm resource bị đổi | Địa chỉ `count` gắn với index | Dùng `for_each` nếu phần tử có danh tính riêng và kiểm tra kế hoạch chuyển địa chỉ |
-| Key `for_each` bị thay đổi | Terraform xem key mới là instance mới và key cũ bị xóa | Duy trì key ổn định hoặc khai báo `moved` block cho việc đổi địa chỉ có chủ đích |
-| `for_each` hoặc `count` chưa biết ở plan time | Số lượng hoặc tập key phụ thuộc vào giá trị chỉ có sau apply | Dùng input/key xác định trước hoặc chia quy trình thành các giai đoạn |
-| Set làm thứ tự output thay đổi | Set không biểu diễn thứ tự ổn định | Không dựa vào index; sắp xếp khi cần danh sách có thứ tự |
+| `count.index` is not recognized | The block is using `for_each` or does not declare `count` | Use `each.key`/`each.value` in `for_each`, or declare `count` as intended |
+| `each.value` is not recognized | The block does not use `for_each` | Check the block's meta-argument; `each` only exists in blocks using `for_each` |
+| `for_each` receives a list and reports invalid type | `for_each` requires a map or `set(string)` | Convert a list of unique names with `toset(...)` or build a map with explicit keys |
+| Reordering a list changes resources | `count` addresses are tied to indices | Use `for_each` if elements have distinct identities and plan the address migration |
+| `for_each` key is changed | Terraform treats the new key as a new instance and the old key as deleted | Maintain stable keys or declare `moved` blocks for intentional address renames |
+| `for_each` or `count` unknown at plan time | Quantity or key set depends on values only available after apply | Use known inputs/keys or split the workflow into stages |
+| Set causes output order to vary | Sets do not represent a stable order | Do not rely on indices; sort when an ordered list is needed |
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. `count.index` bắt đầu từ số nào và đại diện cho điều gì?
-2. Khi `for_each` nhận map, `each.key` và `each.value` lần lượt chứa dữ liệu nào?
-3. Khi `for_each` nhận set(string), vì sao `each.key` bằng `each.value`?
-4. Điều gì có thể xảy ra khi xóa một phần tử ở giữa list đang được dùng với `count`?
-5. Vì sao map với key ổn định thường phù hợp hơn list khi từng resource có danh tính riêng?
-6. Những thông tin nào phải được biết tại thời điểm plan để Terraform dùng `count` hoặc `for_each`?
-7. Cần làm gì khi chuyển địa chỉ từ `aws_instance.app[0]` sang `aws_instance.app["api"]`?
+1. What number does `count.index` start at, and what does it represent?
+2. When `for_each` receives a map, what data do `each.key` and `each.value` hold?
+3. When `for_each` receives a `set(string)`, why is `each.key` equal to `each.value`?
+4. What can happen when removing an element from the middle of a list used with `count`?
+5. Why is a map with stable keys usually more suitable than a list when each resource has its own identity?
+6. What information must be known at plan time for Terraform to use `count` or `for_each`?
+7. What needs to be done when moving an address from `aws_instance.app[0]` to `aws_instance.app["api"]`?
 
-Bạn hoàn thành bài khi có thể đọc một block Terraform và xác định đúng biến lặp, dự đoán địa chỉ từng instance, giải thích tác động khi dữ liệu đầu vào thay đổi và chọn được meta-argument phù hợp với vòng đời tài nguyên.
+You have completed this lesson when you can read a Terraform block and identify the correct iteration variable, predict each instance's address, explain the impact when input data changes, and choose the meta-argument that fits the resource lifecycle.
 
-Trong các module Terraform, hãy ưu tiên key phản ánh danh tính nghiệp vụ khi tài nguyên có tên hoặc cấu hình riêng. Dùng `count.index` khi thứ tự và số lượng thực sự là mô hình mong muốn. Trước khi apply thay đổi tập hợp, hãy review địa chỉ resource và kế hoạch tạo, cập nhật, thay thế hoặc xóa để tránh thay đổi ngoài dự kiến.
+In Terraform modules, prefer keys that reflect business identity when resources have distinct names or configurations. Use `count.index` when order and quantity are truly the intended model. Before applying collection changes, review resource addresses and create, update, replace, or delete plans to avoid unexpected modifications.

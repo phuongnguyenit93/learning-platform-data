@@ -1,28 +1,28 @@
-# Publisher deduplication của stream và phạm vi bảo đảm
+# Stream Publisher Deduplication and Guarantee Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một bản tin đã được RabbitMQ Stream lưu vẫn có thể bị ứng dụng gửi lại khi mất publisher confirm.
-- Mô tả chính xác cách broker dùng **producer name** và **publishing ID** để lọc bản tin gửi trùng.
-- Thiết kế cơ chế khôi phục publisher có thứ tự, dùng định danh ổn định và nguồn dữ liệu có thể phát lại.
-- Phân biệt bảo đảm chống trùng ở phía stream với **at-least-once**, **exactly-once**, idempotency tại consumer và giao dịch xuyên hệ thống.
-- Nhận biết những cấu hình hoặc cách dùng khiến deduplication không còn bảo đảm kết quả mong muốn.
+- Explain why a message already persisted by a RabbitMQ Stream can still be resent by an application when a publisher confirm is lost.
+- Accurately describe how the broker uses **producer name** and **publishing ID** to filter duplicate publishes.
+- Design ordered producer recovery using stable identities and a replayable data source.
+- Distinguish stream-side deduplication guarantees from **at-least-once**, **exactly-once**, consumer idempotency, and cross-system transactions.
+- Identify configurations or usage patterns where deduplication no longer guarantees the intended outcome.
 
-## 1. Vì sao stream cần publisher deduplication?
+## 1. Why Does a Stream Need Publisher Deduplication?
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, producer có thể gửi sự kiện như `OrderCreated` đến stream `orders` và đợi **publisher confirm**. Confirm cho biết broker đã chấp nhận/lưu bản tin, nhưng đường truyền có thể hỏng sau khi broker ghi dữ liệu và trước khi ứng dụng nhận confirm.
+In asynchronous messaging systems with RabbitMQ, a producer can send an event such as `OrderCreated` to the `orders` stream and wait for a **publisher confirm**. The confirm indicates that the broker accepted/stored the message, yet the network connection can fail after the broker writes the data and before the application receives the confirm.
 
-Ví dụ:
+For example:
 
-1. Producer gửi sự kiện `OrderCreated(orderId=123)`.
-2. RabbitMQ Stream lưu sự kiện thành công.
-3. Kết nối đứt, confirm không đến được producer.
-4. Producer không biết bước 2 đã thành công nên gửi lại sự kiện.
-5. Nếu không có deduplication, stream có thể lưu cả hai bản sao.
+1. The producer sends `OrderCreated(orderId=123)`.
+2. RabbitMQ Stream persists the event successfully.
+3. The connection drops, so the confirm never reaches the producer.
+4. Not knowing whether step 2 succeeded, the producer resends the event.
+5. Without deduplication, the stream can store both copies.
 
-Đây là tình huống **kết quả gửi không chắc chắn**, không đơn thuần là lỗi mạng. Bỏ retry có nguy cơ mất bản tin; retry mà không nhận diện lần gửi cũ có nguy cơ tạo bản trùng. Publisher deduplication của RabbitMQ Stream giải quyết trường hợp lặp lại **cùng một lần phát hành logic**, khi ứng dụng giữ ổn định định danh và thứ tự.
+This is a case of an **uncertain publish outcome**, not merely a network error. Skipping retries risks losing messages; retrying without recognizing the prior attempt risks creating duplicates. RabbitMQ Stream publisher deduplication addresses repeating the **same logical publish** when the application keeps identity and order stable.
 
 ```mermaid
 sequenceDiagram
@@ -30,64 +30,64 @@ sequenceDiagram
     participant P as Producer
     participant S as RabbitMQ Stream
     P->>S: Publish (producer=orders-writer, id=42)
-    S->>S: Lưu bản tin; highest ID = 42
-    Note over P,S: Kết nối mất trước khi confirm tới P
-    P->>S: Kết nối lại; gửi lại id=42
-    S->>S: 42 <= highest ID: lọc bản gửi lại
-    S-->>P: Publisher confirm (thành công)
+    S->>S: Store message; highest ID = 42
+    Note over P,S: Connection drops before confirm reaches P
+    P->>S: Reconnect; resend id=42
+    S->>S: 42 <= highest ID: filter duplicate publish
+    S-->>P: Publisher confirm (success)
 ```
 
-**Điểm cần hiểu:** confirm sau lần gửi lại **không có nghĩa** broker vừa thêm một bản tin mới. Broker vẫn gửi confirm cho bản bị lọc để producer có thể kết thúc retry.
+**Key point:** receiving a confirm after a resend **does not mean** the broker just appended a new message. The broker still sends a confirm for the filtered message so the producer can stop retrying.
 
-## 2. Hai định danh tạo nên cơ chế chống trùng
+## 2. The Two Identifiers Behind Deduplication
 
-RabbitMQ Stream dùng cặp **(stream, producer name)** để duy trì trạng thái, và so sánh **publishing ID** của bản tin được gửi bởi producer đó.
+RabbitMQ Stream uses the pair **(stream, producer name)** to maintain state and compares the **publishing ID** of messages sent by that producer.
 
-| Thành phần | Vai trò | Quy tắc quan trọng |
+| Component | Role | Crucial Rule |
 | --- | --- | --- |
-| `stream` | Phạm vi của trạng thái deduplication | Hai stream khác nhau không chia sẻ cùng một giới hạn ID. |
-| `producer name` | Định danh logic của nguồn phát trong một stream | Phải ổn định sau restart và chỉ có **một producer đang hoạt động** với tên đó trên stream tại một thời điểm. |
-| `publishing ID` | Số thứ tự của lần phát hành logic | Phải **tăng nghiêm ngặt theo thứ tự gửi**; có thể có khoảng trống, không bắt buộc bắt đầu từ 0. |
-| `highest publishing ID` | ID lớn nhất broker đã ghi nhận cho cặp (stream, producer name) | Broker so với mốc này, không lưu danh sách tất cả ID từng xuất hiện. |
+| `stream` | Scope of deduplication state | Two different streams do not share the same ID threshold. |
+| `producer name` | Logical identity of the publishing source on a stream | Must remain stable across restarts, and only **one active producer** may use that name on the stream at a time. |
+| `publishing ID` | Sequence number of the logical publish | Must **strictly increase in send order**; gaps are allowed, and it does not have to start at 0. |
+| `highest publishing ID` | Highest ID the broker has recorded for the `(stream, producer name)` pair | The broker compares against this watermark rather than storing a list of every past ID. |
 
-Theo cách hoạt động được tài liệu RabbitMQ mô tả:
+According to the behavior described in RabbitMQ documentation:
 
 ```text
-Khi nhận publish(stream, producerName, publishingId):
+On receiving publish(stream, producerName, publishingId):
   limit = highestId(stream, producerName)
 
-  nếu publishingId <= limit:
-      không append bản tin
-      vẫn gửi publisher confirm
-  ngược lại:
-      append bản tin vào stream
-      cập nhật highestId = publishingId
-      gửi publisher confirm
+  if publishingId <= limit:
+      do not append the message
+      still send publisher confirm
+  else:
+      append the message to the stream
+      update highestId = publishingId
+      send publisher confirm
 ```
 
-Đây là mô hình khái niệm; chi tiết persist, truyền nhận và xử lý lỗi do RabbitMQ thực hiện. Việc chỉ ghi nhận ID lớn nhất giải thích cả khả năng chống trùng lẫn giới hạn quan trọng nhất của tính năng.
+This is a conceptual model; persistence, wire framing, and error handling are handled by RabbitMQ. Storing only the highest ID explains both how deduplication works and the feature's most important limitation.
 
-### Ví dụ về giới hạn ID
+### Example of the ID Threshold
 
-Giả sử broker đã ghi nhận `highest ID = 10` cho producer `orders-writer` trên stream `orders`:
+Suppose the broker has recorded `highest ID = 10` for producer `orders-writer` on stream `orders`:
 
-| Lần gửi | Publishing ID | Broker xử lý | Mốc sau khi xử lý |
+| Send Attempt | Publishing ID | Broker Action | Watermark After Handling |
 | --- | ---: | --- | ---: |
-| Gửi bản tin tiếp theo | 11 | Lưu và confirm | 11 |
-| Retry bản tin 11 | 11 | Lọc, vẫn confirm | 11 |
-| Gửi ID 14 (bỏ qua 12, 13) | 14 | Lưu và confirm | 14 |
-| Gửi **lần đầu** ID 12 | 12 | **Lọc dù nội dung chưa từng được lưu** | 14 |
-| Gửi ID 15 | 15 | Lưu và confirm | 15 |
+| Send next message | 11 | Append and confirm | 11 |
+| Retry message 11 | 11 | Filter, still confirm | 11 |
+| Send ID 14 (skipping 12, 13) | 14 | Append and confirm | 14 |
+| Send ID 12 **for the first time** | 12 | **Filtered even though content was never stored** | 14 |
+| Send ID 15 | 15 | Append and confirm | 15 |
 
-Khoảng trống `11 → 14` **hợp lệ về mặt quy tắc ID tăng**, nhưng RabbitMQ **không kiểm tra** xem 12 và 13 từng được lưu hay chưa. Nếu ứng dụng gửi 14 trước rồi mới gửi 12 thì dữ liệu 12 có thể mất vĩnh viễn khỏi stream trong khi producer vẫn nhận confirm. Vì thế **thứ tự phát hành thực tế phải phù hợp với thứ tự publishing ID**.
+The gap `11 → 14` is **valid under the increasing-ID rule**, yet RabbitMQ **does not check** whether 12 and 13 were ever stored. If the application sends 14 before 12, the data for 12 can be permanently lost from the stream while the producer still receives a confirm. Therefore, **actual publishing order must match publishing ID order**.
 
-Tương tự, nếu gửi lại ID 11 với payload hoàn toàn khác, broker vẫn lọc theo ID; deduplication **không so sánh nội dung**, không so sánh mã đơn hàng và không sử dụng `messageId` của AMQP như khóa chống trùng.
+Similarly, if you resend ID 11 with a completely different payload, the broker still filters by ID; deduplication **does not compare message content**, does not compare order IDs, and does not use AMQP's `messageId` as a deduplication key.
 
-## 3. Bật và sử dụng deduplication bằng RabbitMQ Stream Java Client
+## 3. Enabling and Using Deduplication with the RabbitMQ Stream Java Client
 
-Trong RabbitMQ Stream Java Client, đặt `name(...)` khi tạo producer sẽ bật deduplication cho producer đó. Thư viện có thể tự cấp ID tăng dần; khi cần phục hồi từ một nguồn dữ liệu bền vững, ứng dụng có thể đặt ID tường minh bằng `publishingId(...)`.
+In the RabbitMQ Stream Java Client, setting `name(...)` when building a producer enables deduplication for that producer. The library can assign increasing IDs automatically; when recovering from a durable source, the application can set IDs explicitly with `publishingId(...)`.
 
-Ví dụ dưới đây dùng danh sách sự kiện cố định để minh họa khả năng khởi động lại. Ứng dụng thực tế sẽ đọc sự kiện từ bảng outbox, tệp hoặc một nguồn có thể phát lại theo thứ tự. Giả sử biến `environment` là một `com.rabbitmq.stream.Environment` đã kết nối và stream `orders-stream` đã được tạo:
+The example below uses a fixed list of events to demonstrate restart capability. A real application reads events from an outbox table, file, or another ordered replayable source. Assume `environment` is an already-connected `com.rabbitmq.stream.Environment` and stream `orders-stream` has already been created:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -102,7 +102,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class DeduplicatingPublisher {
     public static void publish(Environment environment) throws Exception {
-        // Cùng dữ liệu, cùng thứ tự khi ứng dụng khởi động lại.
+        // Same data, same order when the application restarts.
         List<String> events = List.of(
             "OrderCreated:101",
             "OrderCreated:102",
@@ -116,7 +116,7 @@ public final class DeduplicatingPublisher {
                 .confirmTimeout(Duration.ZERO)
                 .build()) {
 
-            // Mẫu này chủ động sử dụng ID từ 1 để tránh mơ hồ ở ID 0.
+            // This pattern deliberately starts IDs at 1 to avoid ambiguity at ID 0.
             long nextId = Math.max(1L, producer.getLastPublishingId() + 1L);
 
             for (long id = nextId; id <= events.size(); id++) {
@@ -131,7 +131,7 @@ public final class DeduplicatingPublisher {
                 producer.send(message, status ->
                     confirmation.complete(status.isConfirmed()));
 
-                // Chờ kết quả trước khi chuyển sang ID kế tiếp.
+                // Wait for the result before moving to the next ID.
                 if (!confirmation.get(30, TimeUnit.SECONDS)) {
                     throw new IllegalStateException(
                         "Publish failed at ID " + id);
@@ -142,111 +142,111 @@ public final class DeduplicatingPublisher {
 }
 ```
 
-Ý nghĩa của các phần quan trọng:
+Meaning of the key parts:
 
-- `name("orders-writer-v1")` giữ định danh logic qua restart; không tạo tên ngẫu nhiên mỗi lần chạy.
-- `publishingId(id)` gắn lần gửi với vị trí sự kiện trong nguồn có thể phát lại. **Không trộn** ID do client cấp tự động với ID tự chỉ định cho cùng producer.
-- `getLastPublishingId()` hỏi mốc đã ghi nhận cho named producer, giúp quyết định vị trí tiếp tục. Với cách đánh số từ **1**, mốc `0` là trường hợp an toàn để bắt đầu từ ID 1.
-- `subEntrySize(1)` tránh chế độ sub-entry batching, vì chế độ này không bảo đảm deduplication theo từng bản tin như ví dụ.
-- `confirmTimeout(Duration.ZERO)` tắt cơ chế báo timeout confirm nền của thư viện, phù hợp với ý tưởng kiên trì retry. Giới hạn 30 giây ở `confirmation.get(...)` trong ví dụ chỉ để chương trình minh họa không chờ vô hạn; **timeout không chứng minh bản tin chưa được lưu**.
-- Chờ confirm từng bản tin giúp bài thực hành giữ thứ tự đơn giản. Hệ thống cần thông lượng cao có thể gửi tuần tự nhiều bản tin chưa confirm, nhưng phải quản lý lỗi và retry sao cho ID thấp không bị vượt qua và bỏ sót.
+- `name("orders-writer-v1")` preserves the logical identity across restarts; do not generate a random name on each run.
+- `publishingId(id)` ties the publish to the event's position in a replayable source. **Do not mix** client-assigned IDs with manually specified IDs on the same producer.
+- `getLastPublishingId()` queries the watermark recorded for the named producer to determine where to resume. With **1-based** numbering, `0` is a safe starting state to begin from ID 1.
+- `subEntrySize(1)` avoids sub-entry batching mode, because sub-entry batching does not guarantee per-message deduplication as shown in this example.
+- `confirmTimeout(Duration.ZERO)` disables the library's background confirm-timeout check, fitting a persistent retry model. The 30-second limit on `confirmation.get(...)` in the example is only to keep the demo from waiting forever; **a timeout does not prove the message was not stored**.
+- Waiting for confirmation one message at a time keeps ordering simple in this exercise. High-throughput systems can send multiple unconfirmed messages sequentially, provided failures and retries are managed so lower IDs are never bypassed and dropped.
 
-> **Lưu ý về ví dụ:** Code minh họa dừng khi nhận negative confirm hoặc timeout. Hệ thống production cần cơ chế khởi động lại/đọc lại nguồn bền vững và tiếp tục gửi bằng **đúng ID cũ** cho sự kiện chưa xác nhận; không được coi lỗi timeout là lý do cấp ID mới cho cùng sự kiện. Cũng không được xóa dữ liệu nguồn trước khi biết trạng thái phát hành đã an toàn.
+> **Note on the example:** The sample code throws on a negative confirm or timeout. A production system needs a restart/re-read mechanism from a durable source and must retry sending with the **exact old ID** for unconfirmed events; a timeout must never be treated as a reason to assign a new ID to the same event. Nor should source data be deleted before the publish outcome is known to be safe.
 
-### Trường hợp để client tự cấp ID
+### When Letting the Client Assign IDs Automatically
 
-Nếu chỉ cần chống trùng các lần retry trong vòng đời/recovery của một producer, có thể đặt tên producer và không tự gọi `publishingId(...)`. Tuy nhiên, khi cả tiến trình bị khởi động lại, ứng dụng vẫn phải bảo đảm **tái tạo được đúng các bản tin và thứ tự** nếu muốn tiếp tục một luồng dữ liệu không mất bản tin. Trường hợp có outbox hoặc tệp sự kiện, gắn ID với vị trí bền vững là cách dễ kiểm soát và kiểm thử hơn.
+If you only need duplicate protection across retries within a single producer's lifetime/recovery, you can name the producer without manually calling `publishingId(...)`. However, if the entire process restarts, the application must still ensure it **reproduces the exact same messages and order** if it wants to continue a lossless stream. When backed by an outbox or event log file, tying the ID to a durable sequence is easier to reason about and test.
 
-## 4. Khôi phục sau lỗi: chọn vị trí tiếp tục
+## 4. Recovering After Failure: Choosing Where to Resume
 
-Giả sử ứng dụng lưu các sự kiện trong outbox có `sequence` tăng dần và chỉ có một writer cho stream:
+Suppose an application stores events in an outbox with an increasing `sequence` and has only one writer for the stream:
 
-1. Tạo producer với **tên y hệt** lần chạy trước.
-2. Hỏi `producer.getLastPublishingId()` để nhận ID lớn nhất broker đã ghi.
-3. Tìm sự kiện tiếp theo trong nguồn bền vững, theo `sequence > lastPublishingId`; đọc theo thứ tự tăng.
-4. Gửi `publishingId = sequence` và xử lý confirm. Nếu kết quả không chắc chắn, thử lại cùng bản tin/cùng ID hoặc khởi động lại và tra mốc broker.
-5. Không bỏ qua sự kiện có thứ tự thấp đang lỗi rồi tiếp tục sự kiện cao hơn.
+1. Create the producer with the **exact same name** as the previous run.
+2. Call `producer.getLastPublishingId()` to retrieve the highest ID recorded by the broker.
+3. Query the next events from the durable source where `sequence > lastPublishingId`, reading in ascending order.
+4. Send with `publishingId = sequence` and handle the confirm. If the outcome is uncertain, retry the same message/same ID, or restart and re-query the broker watermark.
+5. Never skip over a failing lower-sequence event to publish a higher-sequence event.
 
-Nếu ứng dụng phát ID 42, broker lưu nhưng confirm thất lạc, sau restart `lastPublishingId` trả 42; ứng dụng có thể bắt đầu ở 43. Nếu cần phát lại 42 để giải quyết một trạng thái chưa rõ, broker sẽ lọc 42 và confirm. Nếu broker chưa lưu 42, mốc sẽ vẫn là 41 và ứng dụng phải phát lại 42 từ nguồn bền vững.
+If the app sends ID 42, the broker persists it, and the confirm is lost, after restart `lastPublishingId` returns 42; the app can start at 43. If it needs to resend 42 to resolve an uncertain state, the broker filters 42 and confirms it. If the broker never stored 42, the watermark remains 41 and the app must resend 42 from the durable source.
 
-**Điều kiện nền tảng:** `sequence` phải tương ứng với **duy nhất một sự kiện logic**, nguồn phải còn khả năng đọc lại sự kiện chưa xác nhận, và nguồn không được đổi thứ tự hoặc thay nội dung cho một ID đã sử dụng. Nếu dùng khóa chính tăng của database làm ID nhưng truy vấn chỉ chọn bản ghi “đã sẵn sàng” và khiến ID lớn gửi trước bản ghi ID nhỏ còn pending, cơ chế có thể lọc mất bản ghi nhỏ. Phải thiết kế thứ tự xuất bản chặt chẽ, kể cả khi có nhiều luồng giao dịch tạo outbox.
+**Foundational requirement:** `sequence` must correspond to **a single logical event**, the source must still be able to re-read unconfirmed events, and the source must never reorder or alter content for an already-used ID. If you use an auto-increment database primary key as the ID, but a query filters for "ready" rows and causes a larger ID to be sent before a smaller ID that is still pending, deduplication can silently drop the smaller record. Strict publishing order must be enforced, even when multiple concurrent transactions insert into the outbox.
 
-## 5. Phạm vi bảo đảm: chống trùng ở đâu, và không giải quyết điều gì?
+## 5. Guarantee Boundaries: What Deduplication Prevents and What It Does Not Solve
 
-| Khía cạnh | Điều RabbitMQ Stream deduplication giúp thực hiện | Giới hạn cần tự xử lý |
+| Aspect | What RabbitMQ Stream Deduplication Provides | Limits You Must Handle Yourself |
 | --- | --- | --- |
-| Retry do mất confirm | Với cùng producer name và publishing ID, bản đã ghi sẽ không bị append thêm lần nữa. | Retry phải giữ nguyên ID và payload logic; confirm bị thất lạc vẫn là trạng thái không chắc chắn. |
-| Thứ tự gửi | ID tăng đúng thứ tự cho phép broker nhận diện lần gửi cũ. | Broker không kiểm tra tất cả ID thiếu; gửi ID cao trước có thể làm mất ID thấp. |
-| Phạm vi áp dụng | Mốc được theo dõi theo **producer name trên từng stream**. | Producer khác tên hoặc stream khác có mốc riêng; hai producer cùng tên chạy đồng thời là cách dùng sai. |
-| Độ bền khi khôi phục | Producer có thể tra mốc broker và tiếp tục từ nguồn phát lại được. | Nguồn gửi phải bền vững; cấu hình an toàn dữ liệu và tình trạng sẵn sàng của stream vẫn quan trọng. |
-| Consumer | Stream tránh thêm bản sao trong tình huống retry publisher đúng quy tắc. | Consumer có thể đọc lại cùng offset sau restart; side effect DB/HTTP vẫn có thể lặp. |
-| Hệ thống liên quan | Có thể là một thành phần của pipeline xử lý effectively-once. | **Không tự tạo giao dịch exactly-once xuyên RabbitMQ, database và dịch vụ ngoài.** |
+| Retry after lost confirm | With the same producer name and publishing ID, an already-stored message is not appended again. | Retries must preserve the exact ID and logical payload; a lost confirm still leaves an uncertain state. |
+| Send ordering | Strictly increasing IDs allow the broker to recognize previously stored publishes. | The broker does not check for missing intermediate IDs; sending a higher ID early can drop a lower ID. |
+| Scope | Watermarks are tracked per **producer name on each stream**. | A different producer name or different stream has its own watermark; running two producers with the same name concurrently is a misuse. |
+| Recovery durability | Producers can query the broker watermark and resume from a replayable source. | The source must be durable; stream data safety and availability configurations still matter. |
+| Consumers | The stream avoids appending duplicates during well-behaved publisher retries. | Consumers can re-read the same offset after restart; DB/HTTP side effects can still repeat. |
+| Related systems | Can serve as one building block in an effectively-once pipeline. | **Does not create an exactly-once transaction across RabbitMQ, databases, and external services.** |
 
-Deduplication ở đây là **publisher-side stream deduplication**, không phải tính năng lọc mọi message giống nhau trên toàn RabbitMQ. Nó cũng không phải cơ chế của quorum queue hay dead-letter exchange, và không thay thế consumer acknowledgement, publisher confirms hoặc chiến lược xử lý lỗi.
+Deduplication here is **publisher-side stream deduplication**, not a global filter for identical messages across all of RabbitMQ. Nor is it a quorum queue or dead-letter exchange mechanism, and it does not replace consumer acknowledgements, publisher confirms, or error-handling strategies.
 
-### At-least-once, chống trùng và effectively-once
+### At-Least-Once, Deduplication, and Effectively-Once
 
-- **At-least-once**: ứng dụng tiếp tục gửi lại bản tin chưa được xác nhận để tránh bỏ mất. Đổi lại có thể có nhiều lần thử gửi.
-- **Deduplication ở stream**: broker lọc lần thử lại đã ghi nhận bằng producer name + publishing ID; trong phạm vi điều kiện của cơ chế, một sự kiện logic chỉ được append một lần.
-- **Effectively-once ở một pipeline read-process-write**: nếu mỗi bước xử lý từ source stream phát **một** kết quả ra target stream, dùng offset nguồn làm publishing ID, gửi theo thứ tự và chỉ có một publisher mang tên cố định, có thể đồng bộ trạng thái tiến độ với kết quả đã ghi trên target stream. Sau crash, mã xử lý có thể chạy lại, nhưng kết quả trên target stream không bị trùng trong mô hình này.
-- **Exactly-once trên toàn hệ thống**: đòi hỏi phân tích thêm các side effect khác. Nếu hàm xử lý vừa ghi target stream vừa gọi API trừ tiền, RabbitMQ không thể tự bảo đảm API đó chỉ chạy một lần. Hãy dùng idempotency key, ràng buộc unique, transaction/outbox/inbox hoặc cơ chế nghiệp vụ phù hợp.
+- **At-least-once**: the application keeps resending unconfirmed messages to prevent loss. The trade-off is multiple send attempts.
+- **Stream deduplication**: the broker filters retries already recorded under `producer name + publishing ID`; within the feature's preconditions, a logical event is appended only once.
+- **Effectively-once in a read-process-write pipeline**: if each processing step from a source stream emits **one** result to a target stream, uses the source offset as the publishing ID, sends in order, and has a single named publisher, progress state can stay synchronized with what was written to the target stream. After a crash, processing code may rerun, yet results on the target stream are not duplicated in this pattern.
+- **System-wide exactly-once**: requires analyzing all other side effects. If a handler both writes to a target stream and calls a payment-charge API, RabbitMQ cannot guarantee that API is called only once. Use idempotency keys, unique constraints, transaction/outbox/inbox patterns, or appropriate business mechanisms.
 
-Đặc biệt, **publishing ID không phải offset của bản tin mới trên target stream**. ID phục vụ deduplication của producer và không tự động là một phần payload consumer đọc được. Nếu consumer cần biết ID nghiệp vụ, hãy chủ động ghi vào `messageId` hoặc application properties của message.
+In particular, **a publishing ID is not the new message's offset in the target stream**. The ID serves producer deduplication and does not automatically become part of the payload consumers read. If consumers need a business ID, explicitly put it in `messageId` or message application properties.
 
-## 6. Các tình huống phá vỡ kỳ vọng
+## 6. Scenarios That Break Expectations
 
-**Hai instance dùng chung một producer name.** Instance A gửi ID 100, trong khi instance B đang chuẩn bị gửi ID 98. Khi 100 được ghi trước, 98 sẽ bị lọc. Tên producer phải là một danh tính có **một owner đang hoạt động**; khi failover cần bảo đảm instance cũ ngừng phát trước khi instance mới tiếp quản.
+**Two instances sharing one producer name.** Instance A sends ID 100 while instance B is about to send ID 98. Once 100 is stored first, 98 gets filtered. A producer name must have a **single active owner**; during failover, ensure the old instance stops publishing before the new instance takes over.
 
-**Nhiều thread phát không giữ thứ tự.** Dù ID được tạo tuần tự, việc message 8 đến broker trước message 7 vẫn khiến 7 bị lọc. Với stream Java client và publisher deduplication, tài liệu khuyến nghị chỉ một thread thực hiện phát hành cho một named producer.
+**Multiple threads publishing out of order.** Even if IDs are generated sequentially, message 8 arriving at the broker before message 7 causes 7 to be filtered. With the Java Stream Client and publisher deduplication, the documentation recommends a single publishing thread per named producer.
 
-**Đổi producer name sau restart.** `orders-writer-v2` không dùng lại mốc của `orders-writer-v1`. Nếu phát lại các sự kiện cũ với tên mới, broker có thể append thêm bản sao.
+**Changing the producer name after restart.** `orders-writer-v2` does not inherit `orders-writer-v1`'s watermark. Replaying older events under a new name causes the broker to append duplicates.
 
-**Dùng lại ID cho sự kiện khác.** Nếu ID 20 trước đó biểu diễn `OrderCreated:101`, sau restart ID 20 không thể được tái dùng để biểu diễn `OrderCreated:999`. Broker chỉ nhìn ID, nên sự kiện mới có thể bị lọc.
+**Reusing an ID for a different event.** If ID 20 previously represented `OrderCreated:101`, after a restart ID 20 cannot be reused for `OrderCreated:999`. The broker only inspects the ID, so the new event can be filtered out.
 
-**Bật sub-entry batching và giả định chống trùng từng message.** Stream Java Client lưu ý deduplication **không được bảo đảm** khi `subEntrySize > 1`. Cần phân biệt sub-entry batching với batching nhiều message trong một publishing frame: việc batching frame thông thường vẫn có thể dùng với `subEntrySize(1)`.
+**Enabling sub-entry batching and assuming per-message deduplication.** The Stream Java Client notes that deduplication is **not guaranteed** when `subEntrySize > 1`. Distinguish sub-entry batching from frame batching multiple messages into one publishing frame: normal frame batching can still be used with `subEntrySize(1)`.
 
-**Thay đổi đời sống stream.** Trạng thái publisher gắn với stream cụ thể. Không được giả định xóa và tạo lại stream sẽ giữ nguyên lịch sử deduplication; cần một phương án khôi phục dữ liệu và định danh phù hợp khi tái tạo stream.
+**Changing stream lifecycle.** Publisher state is tied to a specific stream. Do not assume deleting and recreating a stream preserves deduplication history; you need a proper data recovery and identity plan when recreating streams.
 
-**Nhầm publisher confirm với hoàn thành nghiệp vụ.** Confirm chỉ thuộc giai đoạn publish vào RabbitMQ. Nó không chứng minh consumer đã chạy xong hoặc dữ liệu đã được ghi sang hệ thống đích.
+**Confusing publisher confirm with business completion.** A confirm applies only to the publish phase into RabbitMQ. It does not prove a consumer has finished running or that data was written to the destination system.
 
-### Nếu đích là super stream
+### When the Destination Is a Super Stream
 
-Super stream gồm nhiều partition là các stream riêng. Trạng thái deduplication về bản chất vẫn được quản lý theo từng partition/stream và producer name. Java Stream Client cung cấp hỗ trợ named producer cho super stream, nhưng thuật toán khôi phục và vị trí tiếp tục cần xét **cách phân phối ID qua các partition**; đừng suy rằng `getLastPublishingId()` trên super stream tương đương mốc của một stream đơn. Thiết kế và kiểm thử theo tài liệu chính xác của phiên bản client đang dùng.
+A super stream consists of multiple partitions, which are individual streams. Deduplication state is fundamentally managed per partition/stream and producer name. The Java Stream Client provides named producer support for super streams, yet recovery logic and resume points must account for **how IDs are distributed across partitions**; do not assume `getLastPublishingId()` on a super stream equals a single-stream watermark. Design and test against the exact documentation for the client version you use.
 
-## 7. Bài thực hành kiểm chứng
+## 7. Verification Lab
 
-**Chuẩn bị:** RabbitMQ đã bật stream protocol/plugin, một stream thử nghiệm `orders-stream`, và ứng dụng Java Stream Client. Dùng một producer tên `lab-orders` với ID tự chỉ định; quan sát dữ liệu từ consumer bắt đầu ở offset đầu stream.
+**Preparation:** RabbitMQ with the stream protocol/plugin enabled, a test stream `orders-stream`, and a Java Stream Client application. Use a producer named `lab-orders` with explicit IDs; observe data from a consumer starting at the beginning of the stream.
 
-1. **Ca bình thường:** gửi lần lượt ID 1, 2, 3 với nội dung khác nhau. Xác nhận consumer đọc được ba bản tin.
-2. **Ca gửi lại:** gửi lại ID 2 với nội dung mới `second-attempt`. Kiểm tra producer nhận confirm nhưng consumer **không** thấy bản tin được append thêm.
-3. **Ca mất confirm giả lập:** sau khi gửi ID 4, giả lập ứng dụng không ghi nhận confirm; tạo producer lại với cùng tên, gửi lại ID 4. Kỳ vọng broker lọc bản lặp. Đây là mô phỏng trạng thái “không chắc chắn”; không được dựa vào việc tắt kết nối ở một thời điểm bất kỳ để khẳng định message đã được ghi.
-4. **Ca sai thứ tự (chỉ dùng trong lab):** gửi ID 10, sau đó gửi lần đầu ID 9. Kỳ vọng ID 9 bị lọc dù trước đó chưa hề có bản tin mang ID 9.
-5. **Ca đổi tên:** phát lại ID đã sử dụng bằng producer tên khác. Quan sát ID đó có thể trở thành message mới trong cùng stream vì mốc producer name độc lập.
-6. **Ca restart:** tạo producer với tên cố định, gọi `getLastPublishingId()`, đối chiếu với ID lớn nhất đã ghi và tiếp tục từ nguồn phát lại được.
+1. **Normal case:** send IDs 1, 2, 3 in order with distinct payloads. Verify the consumer reads all three messages.
+2. **Resend case:** resend ID 2 with new content `second-attempt`. Verify the producer receives a confirm, yet the consumer does **not** see a new message appended.
+3. **Simulated lost-confirm case:** after sending ID 4, simulate the app failing to record the confirm; recreate the producer with the same name and resend ID 4. Expect the broker to filter the duplicate. This simulates an "uncertain" state; never rely on killing a connection at a random moment to assert a message was stored.
+4. **Out-of-order case (lab only):** send ID 10, then send ID 9 for the first time. Expect ID 9 to be filtered even though no message with ID 9 ever existed before.
+5. **Renamed-producer case:** replay an already-used ID using a producer with a different name. Observe that it can become a new message in the same stream because watermarks per producer name are independent.
+6. **Restart case:** create a producer with a fixed name, call `getLastPublishingId()`, compare with the highest stored ID, and resume from a replayable source.
 
-Ghi lại **số message thật sự xuất hiện trong stream**, ID đã thử gửi và kết quả confirm; chỉ nhìn callback confirm sẽ không phân biệt được lần lưu mới với lần broker lọc duplicate. Dùng stream lab riêng để không làm sai lệch dữ liệu nghiệp vụ.
+Record the **actual number of messages appearing in the stream**, the attempted IDs, and confirm outcomes; looking only at confirm callbacks will not distinguish a new append from a broker-filtered duplicate. Use a dedicated lab stream so business data is not corrupted.
 
-## 8. Checklist triển khai
+## 8. Implementation Checklist
 
-- [ ] Mỗi cặp (stream, producer name) có đúng một producer đang phát tại một thời điểm.
-- [ ] Producer name ổn định qua restart và không tái sử dụng cho chuỗi sự kiện logic khác.
-- [ ] Publishing ID tăng nghiêm ngặt **theo thứ tự broker nhận**, và mỗi ID gắn với một sự kiện logic cố định.
-- [ ] Nguồn sự kiện có thể đọc lại sau crash; mọi lần retry dùng lại ID cũ.
-- [ ] Không tiếp tục qua bản tin lỗi rồi gửi ID cao hơn, trừ khi đó là khoảng trống có chủ đích và không còn bản tin ID thấp cần xuất bản.
-- [ ] Xử lý publisher confirm, negative confirm, mất kết nối và timeout theo trạng thái chưa chắc chắn; bảo vệ outbox cho đến khi an toàn.
-- [ ] Nếu yêu cầu deduplication từng message, giữ `subEntrySize(1)` và kiểm thử các tối ưu hóa batching.
-- [ ] Consumer và mọi thao tác ngoài stream vẫn có cơ chế idempotency riêng.
-- [ ] Có kiểm thử restart, chuyển owner, gửi lại cùng ID và gửi sai thứ tự trước khi đưa vào vận hành.
+- [ ] Each `(stream, producer name)` pair has at most one active producer publishing at any time.
+- [ ] Producer names stay stable across restarts and are not reused for a different logical event sequence.
+- [ ] Publishing IDs strictly increase **in broker arrival order**, and each ID maps to one fixed logical event.
+- [ ] The event source remains readable after a crash; every retry reuses the original ID.
+- [ ] Never skip over a failing message to publish a higher ID, unless it is an intentional gap and no lower ID will ever need to be published.
+- [ ] Handle publisher confirms, negative confirms, disconnects, and timeouts as uncertain outcomes; protect the outbox until confirmed safe.
+- [ ] If per-message deduplication is required, keep `subEntrySize(1)` and test any batching optimizations.
+- [ ] Consumers and all external operations still have their own idempotency mechanisms.
+- [ ] Test restarts, ownership handoffs, duplicate ID resends, and out-of-order sends before going to production.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Tại sao broker vẫn trả confirm khi nhận lại publishing ID đã tồn tại?
-2. Vì sao chuỗi ID `1, 2, 5` được chấp nhận, nhưng gửi `3` sau `5` có thể làm mất dữ liệu?
-3. Điều gì xảy ra nếu sau restart ứng dụng đổi producer name nhưng phát lại toàn bộ outbox?
-4. Một consumer vừa ghi database vừa gọi API ngoài; publisher deduplication có bảo đảm API chỉ gọi một lần không? Vì sao?
-5. Vì sao cần đồng thời **nguồn dữ liệu có thể phát lại**, **publisher confirms**, **định danh ổn định** và **trật tự gửi**?
+1. Why does the broker still send a confirm when it receives an already-recorded publishing ID?
+2. Why is the sequence `1, 2, 5` accepted, yet sending `3` after `5` can lose data?
+3. What happens if an application changes its producer name after restarting and replays the entire outbox?
+4. A consumer writes to a database and calls an external API; does publisher deduplication guarantee the API is called only once? Why or why not?
+5. Why do you need **a replayable data source**, **publisher confirms**, **stable identities**, and **send ordering** all at the same time?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Streams and Super Streams: Deduplication of Published Messages](https://www.rabbitmq.com/docs/streams#deduplication-of-published-messages)
 - [RabbitMQ Stream Java Client — Message Deduplication](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/#message-deduplication)

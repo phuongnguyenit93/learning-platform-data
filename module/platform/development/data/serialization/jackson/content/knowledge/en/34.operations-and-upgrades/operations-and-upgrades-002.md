@@ -1,52 +1,52 @@
-# Theo dõi tỷ lệ lỗi theo loại tài liệu và phiên bản hợp đồng
+# Monitoring Error Rates by Document Type and Contract Version
 
-Một hệ thống dùng Jackson thường tiếp nhận nhiều loại tài liệu: invoice, payment event, user profile, batch import hoặc file cấu hình. Mỗi loại có thể tồn tại qua nhiều phiên bản hợp đồng dữ liệu. Khi producer phát hành phiên bản mới, consumer nâng Jackson hoặc thay đổi DTO, một nhóm tài liệu có thể bắt đầu lỗi trong khi các nhóm khác vẫn hoạt động bình thường.
+A system using Jackson typically ingests many types of documents: invoices, payment events, user profiles, batch imports, or configuration files. Each type can exist across multiple versions of a data contract. When a producer releases a new version, a consumer upgrades Jackson, or a DTO changes, one group of documents may start failing while other groups continue working normally.
 
-Nếu chỉ theo dõi tổng số lỗi deserialize, đội vận hành khó xác định lỗi tập trung ở loại tài liệu nào, phiên bản nào, và xảy ra ở bước parse, binding hay validation. Theo dõi cần gắn mỗi lần xử lý với một **document type**, một **contract version**, một **processing stage** và một **error category** có quy ước ổn định. Những chiều này cho phép dashboard phát hiện regression theo phiên bản, hỗ trợ rollout có kiểm soát và đưa ra quyết định rollback dựa trên dữ liệu.
+If only the total number of deserialization errors is tracked, operations teams struggle to tell which document type is failing, which version is affected, and whether the failure occurred during parsing, binding, or validation. Monitoring needs to associate each processing execution with a **document type**, a **contract version**, a **processing stage**, and an **error category** using stable conventions. These dimensions enable dashboards to detect regressions by version, support controlled rollouts, and drive data-backed rollback decisions.
 
-Bài này trình bày cách định nghĩa tỷ lệ lỗi, phân loại exception Jackson, thiết kế metric có cardinality thấp, ghi log và trace có cấu trúc, xây dashboard và alert, rồi dùng các số liệu đó để quản lý thay đổi contract. Mục tiêu là phân biệt lỗi đầu vào dự kiến với lỗi vận hành của hệ thống, để cảnh báo phản ánh đúng rủi ro.
+This lesson explains how to define error rates, classify Jackson exceptions, design low-cardinality metrics, emit structured logs and traces, build dashboards and alerts, and use those signals to manage contract changes. The goal is to distinguish expected input errors from operational system failures so that alerts reflect actual risk.
 
-## 1. Vì sao phải theo dõi theo document type và contract version?
+## 1. Why Monitor by Document Type and Contract Version?
 
-Giả sử một dịch vụ xử lý ba loại tài liệu:
+Suppose a service processes three document types:
 
-- `invoice`: hóa đơn do hệ thống bán hàng phát hành.
-- `payment_event`: sự kiện thanh toán từ message broker.
-- `customer_profile`: hồ sơ khách hàng được đồng bộ định kỳ.
+- `invoice`: invoices issued by the sales system.
+- `payment_event`: payment events from a message broker.
+- `customer_profile`: customer profiles synchronized periodically.
 
-Mỗi loại có contract version riêng. Ví dụ, invoice có v1 và v2 trong giai đoạn migration; payment_event đang dùng v3; customer_profile chỉ có v1.
+Each type has its own contract version. For instance, `invoice` has `v1` and `v2` during a migration window; `payment_event` is on `v3`; `customer_profile` only has `v1`.
 
-Nếu tỷ lệ lỗi tổng thể tăng từ 0,2% lên 1,5%, chỉ số tổng không cho biết nguyên nhân. Có thể invoice v2 lỗi 20% nhưng traffic chỉ chiếm 2%; hoặc payment_event v3 lỗi 2% trên phần lớn traffic. Hai tình huống đòi hỏi cách xử lý khác nhau.
+If the overall error rate rises from 0.2% to 1.5%, the aggregate metric does not reveal the cause. It could be that `invoice` `v2` is failing 20% of the time while representing only 2% of traffic, or `payment_event` `v3` is failing 2% across the majority of traffic. Those two situations require different responses.
 
-Theo dõi theo type và version trả lời được:
+Monitoring by type and version answers:
 
-- Loại tài liệu nào bị ảnh hưởng?
-- Phiên bản nào bắt đầu lỗi sau deploy?
-- Consumer cũ có đang nhận contract mới ngoài dự kiến không?
-- Lỗi là JSON/XML không hợp lệ, sai kiểu, unknown field hay lỗi nghiệp vụ?
-- Tỷ lệ lỗi tăng do traffic thay đổi hay do chất lượng dữ liệu?
-- Có nên rollback producer, rollback consumer hay tạm dừng rollout?
+- Which document type is affected?
+- Which version started failing after deployment?
+- Is an older consumer unexpectedly receiving a new contract?
+- Is the error invalid JSON/XML, type mismatch, unknown field, or a business error?
+- Did the error rate rise because of traffic mix shifts or data quality?
+- Should we roll back the producer, roll back the consumer, or pause the rollout?
 
-Không nên chỉ ghi nhận exception tổng. Cần một mô hình sự kiện xử lý tài liệu nhất quán ở mọi entry point dùng Jackson.
+Do not record only aggregate exception counts. A consistent document-processing event model is needed at every entry point using Jackson.
 
-## 2. Phân biệt document type, contract version và application version
+## 2. Distinguishing Document Type, Contract Version, and Application Version
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Dimension | Ý nghĩa | Ví dụ |
+| Dimension | Meaning | Example |
 |---|---|---|
-| Document type | Nhóm tài liệu theo contract/nghiệp vụ | `invoice`, `payment_event` |
-| Contract version | Phiên bản schema/wire contract của tài liệu | `v1`, `v2`, `2026-04` |
-| Application version | Phiên bản ứng dụng đang chạy | `billing-service 4.8.1` |
-| Jackson version | Phiên bản thư viện xử lý | `jackson-databind 2.x` |
+| Document type | Document group by contract/business domain | `invoice`, `payment_event` |
+| Contract version | Schema/wire contract version of the document | `v1`, `v2`, `2026-04` |
+| Application version | Version of the running application | `billing-service 4.8.1` |
+| Jackson version | Version of the processing library | `jackson-databind 2.x` |
 
-Khi lỗi tăng sau khi nâng Jackson, application version và library version giúp xác định thay đổi runtime. Khi lỗi chỉ xuất hiện với invoice v2, contract version giúp xác định dữ liệu bị ảnh hưởng.
+When errors spike after upgrading Jackson, the application version and library version help identify the runtime change. When errors appear only on `invoice` `v2`, the contract version pinpoints the affected data.
 
-Không dùng application version thay cho contract version. Một ứng dụng có thể đọc nhiều contract version cùng lúc; một contract version cũng có thể được nhiều phiên bản ứng dụng hỗ trợ.
+Do not use application version as a substitute for contract version. One application can read multiple contract versions concurrently; one contract version can also be supported by multiple application versions.
 
-### 2.1. Định nghĩa document type bằng danh sách hữu hạn
+### 2.1. Define Document Types with a Bounded List
 
-Nên có registry hoặc enum cho các loại tài liệu đã biết:
+Use a registry or enum for known document types:
 
 ~~~java
 public enum DocumentType {
@@ -67,11 +67,11 @@ public enum DocumentType {
 }
 ~~~
 
-Không lấy tên class bất kỳ hoặc tên file do người dùng gửi làm metric label. Tên class proxy, tên plugin hoặc giá trị do input điều khiển có thể tạo cardinality lớn.
+Do not use arbitrary class names or user-submitted filenames as metric labels. Proxy class names, plugin names, or input-controlled values can cause high cardinality.
 
-### 2.2. Contract version phải có cách chuẩn hóa
+### 2.2. Contract Version Must Be Normalized
 
-Một contract version nên là định danh đã được công bố và có số lượng hữu hạn trong một thời điểm vận hành. Ví dụ:
+A contract version should be a published identifier with a bounded count during an operational period. For example:
 
 ~~~java
 public enum ContractVersion {
@@ -93,135 +93,131 @@ public enum ContractVersion {
 }
 ~~~
 
-Nếu header chứa `v2-beta-20261112-build-93841`, không đưa nguyên chuỗi đó vào metric label. Chuẩn hóa thành một bucket có kiểm soát như `v2`, `pre_release` hoặc `unknown`; giữ chi tiết build ở log/trace nếu cần.
+If a header contains `v2-beta-20261112-build-93841`, do not pass that raw string into a metric label. Normalize it into a controlled bucket such as `v2`, `pre_release`, or `unknown`; keep build details in logs/traces if needed.
 
-### 2.3. Version phải đến từ nguồn đáng tin cậy và dễ truy xuất
+### 2.3. Version Must Come from a Trusted and Accessible Source
 
-Ưu tiên xác định type/version từ routing metadata hoặc message headers đã được gateway/producer kiểm soát. Nếu version chỉ nằm trong body, có thể chưa đọc được khi JSON sai cú pháp.
+Prefer resolving type/version from routing metadata or message headers controlled by the gateway/producer. If the version resides only in the body, it may be unreadable when JSON is syntactically invalid.
 
-Khi không thể xác định, ghi `unknown`. Không nên chạy một parser phụ tùy tiện chỉ để lấy version từ tài liệu lỗi vì nó có thể lặp lại chi phí parse hoặc tạo thêm bề mặt tấn công.
+When it cannot be determined, record `unknown`. Do not run an ad-hoc secondary parser just to extract the version from a malformed document, as it duplicates parse cost or adds attack surface.
 
-Nếu body chứa discriminator hoặc schema id, đọc nó trong quá trình parse bằng cơ chế đã thiết kế cho contract đó. Đừng suy ra version từ field tùy ý nếu chưa có quy ước.
+If the body contains a discriminator or schema ID, read it during parsing via the mechanism designed for that contract. Do not infer the version from arbitrary fields without a convention.
 
-## 3. Định nghĩa chính xác một lần xử lý và tỷ lệ lỗi
+## 3. Defining a Processing Unit and Error Rate Precisely
 
-Trước khi viết metric, cần thống nhất đơn vị đếm.
+Before writing metrics, agree on the unit of counting.
 
-Một **processing attempt** là một lần consumer thử xử lý một tài liệu. Nếu message bị retry ba lần, có thể có ba attempts cho một logical document. Một **logical document** là tài liệu nghiệp vụ duy nhất, có thể trải qua nhiều attempt.
+A **processing attempt** is a single try by the consumer to process a document. If a message is retried three times, there may be three attempts for one logical document. A **logical document** is a unique business document, which may go through multiple attempts.
 
-Hai số liệu này trả lời câu hỏi khác nhau:
+These two metrics answer different questions:
 
-- Attempt rate phản ánh tải và hành vi retry.
-- Logical document outcome phản ánh tỷ lệ tài liệu cuối cùng được chấp nhận hoặc bị từ chối.
+- Attempt rate reflects load and retry behavior.
+- Logical document outcome reflects the rate of documents ultimately accepted or rejected.
 
-Không cộng lẫn hai loại vào cùng một denominator.
+Do not mix both into the same denominator.
 
-### 3.1. Chọn outcome có ý nghĩa vận hành
+### 3.1. Choose Operationally Meaningful Outcomes
 
-Một mô hình đơn giản có ba outcome:
+A simple model has three outcomes:
 
-| Outcome | Ý nghĩa | Ví dụ |
+| Outcome | Meaning | Example |
 |---|---|---|
-| `accepted` | Tài liệu được parse, bind và chấp nhận theo contract | Deserialize và validation thành công |
-| `rejected` | Tài liệu không hợp lệ theo input contract hoặc validation | Sai JSON, sai kiểu, unknown discriminator, thiếu field bắt buộc |
-| `failed` | Hệ thống không thể xử lý do lỗi nội bộ/hạ tầng | Cấu hình mapper sai, lỗi storage, dependency unavailable |
+| `accepted` | Document parsed, bound, and accepted under contract | Deserialization and validation succeeded |
+| `rejected` | Document invalid according to input contract or validation | Bad JSON, wrong type, unknown discriminator, missing required field |
+| `failed` | System unable to process due to internal/infrastructure error | Misconfigured mapper, storage error, dependency unavailable |
 
-Có thể có thêm `ignored`, `quarantined` hoặc `dead_lettered` nếu đó là outcome nghiệp vụ rõ ràng. Hãy giữ tập outcome nhỏ và ổn định.
+You can add `ignored`, `quarantined`, or `dead_lettered` if those are explicit business outcomes. Keep the outcome set small and stable.
 
-Một payload không hợp lệ do client thường là rejection, không nhất thiết là sự cố availability của dịch vụ. Ngược lại, `InvalidDefinitionException` có thể chỉ ra DTO hoặc cấu hình Jackson ở server bị lỗi; không nên đếm nó như lỗi dữ liệu của client.
+An invalid payload from a client is usually a rejection, not necessarily a service availability incident. Conversely, `InvalidDefinitionException` can indicate a broken DTO or Jackson configuration on the server; it should not be counted as a client data error.
 
-### 3.2. Công thức tỷ lệ rejection và internal failure
+### 3.2. Formulas for Rejection Rate and Internal Failure Rate
 
-Với cùng một tập document type và contract version:
+For a given document type and contract version:
 
-[
-	ext{rejection rate} =
-rac{	ext{rejected documents}}{	ext{processed documents}}
-]
+\[
+\text{rejection rate} = \frac{\text{rejected documents}}{\text{processed documents}}
+\]
 
-[
-	ext{internal failure rate} =
-rac{	ext{failed documents}}{	ext{processed documents}}
-]
+\[
+\text{internal failure rate} = \frac{\text{failed documents}}{\text{processed documents}}
+\]
 
-[
-	ext{acceptance rate} =
-rac{	ext{accepted documents}}{	ext{processed documents}}
-]
+\[
+\text{acceptance rate} = \frac{\text{accepted documents}}{\text{processed documents}}
+\]
 
-Trong đó:
+Where:
 
-[
-	ext{processed documents} =
-	ext{accepted} + 	ext{rejected} + 	ext{failed}
-]
+\[
+\text{processed documents} = \text{accepted} + \text{rejected} + \text{failed}
+\]
 
-Ba outcome phải loại trừ nhau ở cùng một ranh giới xử lý. Nếu một tài liệu vừa bị reject ở parser vừa được tính failed ở service handler, metric sẽ double-count.
+The three outcomes must be mutually exclusive at the same processing boundary. If a document is counted as both `rejected` at the parser and `failed` in the service handler, metrics will double-count.
 
-### 3.3. Chọn denominator nhất quán
+### 3.3. Choose a Consistent Denominator
 
-Một số đội dùng số message nhận vào làm denominator; đội khác dùng số attempt hoàn tất. Cả hai có thể hữu ích, nhưng không thể so sánh nếu định nghĩa khác nhau.
+Some teams use the number of received messages as the denominator; others use completed attempts. Both can be useful, but they cannot be compared if definitions differ.
 
-Ví dụ:
+For example:
 
-- `received_total`: số tài liệu được nhận.
-- `processing_attempts_total`: số lần bắt đầu xử lý.
-- `processing_outcomes_total`: số lần xử lý kết thúc với accepted/rejected/failed.
-- `logical_documents_completed_total`: số document ID duy nhất đã có kết quả cuối cùng.
+- `received_total`: number of documents received.
+- `processing_attempts_total`: number of processing runs started.
+- `processing_outcomes_total`: number of processing runs ending in `accepted`/`rejected`/`failed`.
+- `logical_documents_completed_total`: number of unique document IDs that reached a final outcome.
 
-Nếu retry diễn ra bên trong consumer, hãy quyết định metric outcome đếm từng attempt hay chỉ kết quả cuối. Có thể theo dõi cả hai, nhưng tên metric và dashboard phải ghi rõ.
+If retries happen inside the consumer, decide whether the outcome metric counts each attempt or only the final result. You can track both, provided metric names and dashboards make the distinction explicit.
 
-### 3.4. Không tính tài liệu đang xử lý vào mẫu số hoàn tất
+### 3.4. Do Not Include In-Flight Documents in the Completion Denominator
 
-Counter outcome chỉ tăng khi xử lý kết thúc. Để theo dõi backlog hoặc tài liệu đang chờ, dùng queue depth, in-flight gauge và age of oldest message riêng. Đừng trộn số liệu chưa hoàn tất vào tỷ lệ lỗi.
+Outcome counters increment only when processing finishes. To track backlog or pending documents, use separate queue depth, in-flight gauge, and age-of-oldest-message metrics. Do not mix incomplete items into error rates.
 
-## 4. Phân loại lỗi Jackson theo nhóm ổn định
+## 4. Classifying Jackson Errors into Stable Groups
 
-Jackson có nhiều exception class. Dashboard không nên tạo một metric series cho từng class hoặc message. Thay vào đó, map exception vào một tập category hữu hạn.
+Jackson has many exception classes. Dashboards should not create a metric series per exception class or message. Instead, map exceptions to a finite set of categories.
 
-Một taxonomy thực tế:
+A practical taxonomy:
 
-| Category | Ví dụ | Outcome thường gặp |
+| Category | Example | Typical Outcome |
 |---|---|---|
-| `syntax_error` | JSON/XML sai cú pháp, token bị hỏng | rejected |
-| `type_mismatch` | Object nhận scalar, array nhận object | rejected |
-| `invalid_format` | String không chuyển được sang số/ngày | rejected |
-| `unknown_property` | Field không được model nhận diện | rejected hoặc accepted theo policy |
-| `missing_required` | Thiếu discriminator/creator property bắt buộc | rejected |
-| `unsupported_type` | Unknown polymorphic type id | rejected |
-| `mapping_error` | Lỗi binding tổng quát | rejected hoặc cần phân tích |
-| `definition_error` | DTO/serializer/deserializer cấu hình sai | failed |
-| `constraint_violation` | Bean Validation/domain input constraint | rejected |
-| `input_io` | Stream bị ngắt hoặc đọc lỗi | tùy nguồn, rejected hoặc failed |
-| `timeout` | Timeout khi đọc/nhận tài liệu | failed hoặc retry |
-| `dependency_error` | Database/broker/downstream không sẵn sàng | failed |
-| `business_rejection` | Quy tắc nghiệp vụ từ chối dữ liệu | rejected |
+| `syntax_error` | Invalid JSON/XML syntax, corrupted token | `rejected` |
+| `type_mismatch` | Scalar where object expected, object where array expected | `rejected` |
+| `invalid_format` | String cannot be converted to number/date | `rejected` |
+| `unknown_property` | Field not recognized by the model | `rejected` or `accepted` per policy |
+| `missing_required` | Missing required discriminator/creator property | `rejected` |
+| `unsupported_type` | Unknown polymorphic type ID | `rejected` |
+| `mapping_error` | General databinding error | `rejected` or needs analysis |
+| `definition_error` | Misconfigured DTO/serializer/deserializer | `failed` |
+| `constraint_violation` | Bean Validation / domain input constraint | `rejected` |
+| `input_io` | Stream interrupted or read error | depends on source, `rejected` or `failed` |
+| `timeout` | Timeout while reading/receiving document | `failed` or retry |
+| `dependency_error` | Database/broker/downstream unavailable | `failed` |
+| `business_rejection` | Business rules reject the data | `rejected` |
 
-Không phải mọi category đều đến từ Jackson. Mục đích là chuẩn hóa outcome của toàn bộ document pipeline, đồng thời giữ stage để phân biệt parser với business layer.
+Not every category originates from Jackson. The goal is to normalize outcomes across the entire document pipeline while keeping `stage` to separate the parser from the business layer.
 
-### 4.1. Các exception Jackson thường gặp
+### 4.1. Common Jackson Exceptions
 
-| Exception | Ý nghĩa thường gặp | Category gợi ý |
+| Exception | Typical Meaning | Suggested Category |
 |---|---|---|
 | `JsonParseException` | JSON syntax/token error | `syntax_error` |
-| `InvalidTypeIdException` | Polymorphic type id không hợp lệ/không được biết | `unsupported_type` |
-| `UnrecognizedPropertyException` | JSON có property không được nhận diện | `unknown_property` |
-| `InvalidFormatException` | Giá trị không chuyển được sang kiểu đích | `invalid_format` |
-| `MismatchedInputException` | Hình dạng/token không phù hợp kiểu đích | `type_mismatch` |
-| `InvalidDefinitionException` | Model hoặc cấu hình serializer/deserializer không hợp lệ | `definition_error` |
-| `JsonMappingException` | Lỗi databinding tổng quát | `mapping_error` |
+| `InvalidTypeIdException` | Invalid/unknown polymorphic type ID | `unsupported_type` |
+| `UnrecognizedPropertyException` | JSON contains an unrecognized property | `unknown_property` |
+| `InvalidFormatException` | Value cannot be converted to target type | `invalid_format` |
+| `MismatchedInputException` | Shape/token does not match target type | `type_mismatch` |
+| `InvalidDefinitionException` | Invalid model or serializer/deserializer configuration | `definition_error` |
+| `JsonMappingException` | General databinding error | `mapping_error` |
 
-Thứ tự phân loại rất quan trọng vì nhiều exception chuyên biệt kế thừa từ `JsonMappingException` hoặc từ một subtype khác. Kiểm tra exception cụ thể trước, superclass sau.
+Classification order matters because many specialized exceptions inherit from `JsonMappingException` or another subtype. Check specific exceptions first, superclasses last.
 
-### 4.2. Unknown property không phải lúc nào cũng là lỗi
+### 4.2. Unknown Property Is Not Always an Error
 
-Nếu mapper tắt `FAIL_ON_UNKNOWN_PROPERTIES`, field lạ có thể bị bỏ qua. Nếu dùng `@JsonAnySetter`, field có thể được lưu lại. Vì vậy, metric `unknown_property` chỉ tăng khi chính sách ứng dụng thực sự xem đó là rejection.
+If the mapper disables `FAIL_ON_UNKNOWN_PROPERTIES`, unfamiliar fields may be ignored. If `@JsonAnySetter` is used, fields may be captured. Therefore, the `unknown_property` metric should increment only when the application policy actually treats it as a rejection.
 
-Nên ghi nhận cấu hình contract/version nào đang strict và version nào tolerant. Không dùng một category chung để mô tả một field bị bỏ qua như thể deserialize thất bại.
+Document which contract/version configurations are strict and which are tolerant. Do not use a generic error category to describe an ignored field as if deserialization had failed.
 
-## 5. Viết bộ phân loại exception có kiểm soát
+## 5. Writing a Controlled Exception Classifier
 
-Có thể gom mapping exception thành một enum nội bộ:
+Exception mappings can be grouped into an internal enum:
 
 ~~~java
 public enum ErrorCategory {
@@ -250,7 +246,7 @@ public enum ErrorCategory {
 }
 ~~~
 
-Bộ phân loại:
+The classifier:
 
 ~~~java
 public final class JacksonErrorClassifier {
@@ -284,11 +280,11 @@ public final class JacksonErrorClassifier {
 }
 ~~~
 
-Đây là phân loại ban đầu cho JSON Databind. Với XML, YAML hoặc CSV, bổ sung mapping theo exception của parser/provider tương ứng, nhưng vẫn quy về cùng tập category cấp ứng dụng khi semantics tương đương.
+This is an initial classification for JSON Databind. For XML, YAML, or CSV, add mappings for the corresponding parser/provider exceptions, while still normalizing to the same application-level category set when semantics are equivalent.
 
-### 5.1. Không phân loại bằng cách tìm từ trong message
+### 5.1. Do Not Classify by Searching Substrings in Error Messages
 
-Không viết logic như:
+Do not write logic such as:
 
 ~~~java
 if (ex.getMessage().contains("not a valid Integer")) {
@@ -296,22 +292,22 @@ if (ex.getMessage().contains("not a valid Integer")) {
 }
 ~~~
 
-Message text có thể thay đổi theo Jackson version, locale, parser hoặc kiểu target. Hãy dùng exception type và metadata công khai; nếu cần phân biệt sâu hơn, đặt logic ở adapter riêng cho từng dataformat.
+Message text can change across Jackson versions, locales, parsers, or target types. Use exception types and public metadata; if finer differentiation is needed, place that logic in a dedicated adapter per dataformat.
 
-### 5.2. Phân biệt lỗi input với lỗi cấu hình server
+### 5.2. Distinguish Input Errors from Server Configuration Errors
 
-`InvalidDefinitionException` thường chỉ ra Jackson không thể xử lý model hoặc cấu hình. Ví dụ DTO thiếu creator phù hợp hoặc serializer được đăng ký sai. Trả lỗi này như một client validation error sẽ che giấu bug server.
+`InvalidDefinitionException` usually indicates Jackson cannot process the model or configuration—for example, a DTO lacking a suitable creator or a misregistered serializer. Returning this as a client validation error hides server bugs.
 
-Một policy hữu ích:
+A useful policy:
 
-- Parse/binding error do payload: `rejected`.
-- Bean/domain validation không đạt: `rejected`.
-- Definition/configuration error: `failed`, phát cảnh báo vận hành.
-- Dependency/timeout: `failed` hoặc retry state theo pipeline.
+- Parse/binding error caused by payload: `rejected`.
+- Failed Bean/domain validation: `rejected`.
+- Definition/configuration error: `failed`, triggering an operational alert.
+- Dependency/timeout: `failed` or retry state depending on the pipeline.
 
-## 6. Chọn điểm đo trong document pipeline
+## 6. Choosing Measurement Points in the Document Pipeline
 
-Một document pipeline thường có nhiều bước:
+A document pipeline typically has multiple steps:
 
 ~~~text
 Receive
@@ -338,33 +334,33 @@ Persist / publish / call dependency
 Final outcome
 ~~~
 
-Đo riêng các stage để tìm nguyên nhân:
+Measure stages separately to pinpoint root causes:
 
-| Stage | Chỉ số hữu ích |
+| Stage | Useful Metrics |
 |---|---|
-| `ingress` | Số tài liệu nhận, kích thước, content type |
-| `parse_bind` | Accepted/rejected theo exception category, thời gian deserialize |
-| `schema_validation` | Lỗi schema hoặc contract constraint |
-| `business_validation` | Rejection theo rule code |
-| `persistence` | Lỗi database, conflict, timeout |
-| `publish` | Lỗi broker/downstream |
-| `end_to_end` | Outcome cuối cùng và tổng latency |
+| `ingress` | Documents received, size, content type |
+| `parse_bind` | Accepted/rejected by exception category, deserialization duration |
+| `schema_validation` | Schema or contract constraint errors |
+| `business_validation` | Rejections by rule code |
+| `persistence` | Database errors, conflicts, timeouts |
+| `publish` | Broker/downstream errors |
+| `end_to_end` | Final outcome and total latency |
 
-Không chỉ instrument riêng `ObjectMapper.readValue()` nếu câu hỏi vận hành là “tài liệu đã được xử lý thành công chưa?”. Một lần deserialize thành công vẫn có thể thất bại ở validation hoặc persistence.
+Do not instrument only `ObjectMapper.readValue()` if the operational question is "was the document processed successfully?". A successful deserialization can still fail during validation or persistence.
 
-Ngược lại, không nên gộp mọi stage vào một category duy nhất vì sẽ khó xác định phần nào cần rollback hoặc sửa.
+Conversely, do not merge all stages into a single category, as it becomes hard to identify which component needs a rollback or fix.
 
-## 7. Thiết kế metric có cardinality thấp
+## 7. Designing Low-Cardinality Metrics
 
-Metric labels phải có số giá trị hữu hạn và được kiểm soát. Các chiều thường hữu ích:
+Metric labels must have a finite, controlled set of values. Commonly useful dimensions:
 
-- `document_type`: invoice, payment_event, customer_profile.
-- `contract_version`: v1, v2, v3, unknown.
-- `stage`: parse_bind, validation, persistence.
-- `outcome`: accepted, rejected, failed.
-- `error_category`: tập category đã định nghĩa.
+- `document_type`: `invoice`, `payment_event`, `customer_profile`.
+- `contract_version`: `v1`, `v2`, `v3`, `unknown`.
+- `stage`: `parse_bind`, `validation`, `persistence`.
+- `outcome`: `accepted`, `rejected`, `failed`.
+- `error_category`: the defined set of categories.
 
-Ví dụ metric:
+Example metric:
 
 ~~~text
 document_processing_outcomes_total{
@@ -376,7 +372,7 @@ document_processing_outcomes_total{
 }
 ~~~
 
-Một metric khác đo thời gian:
+Another metric measuring duration:
 
 ~~~text
 document_processing_duration_seconds{
@@ -387,40 +383,40 @@ document_processing_duration_seconds{
 }
 ~~~
 
-### 7.1. Không đưa dữ liệu động vào label
+### 7.1. Do Not Put Dynamic Data into Labels
 
-Không dùng các giá trị sau làm metric label:
+Do not use the following values as metric labels:
 
 - Document ID, invoice ID, customer ID.
 - Request ID, correlation ID, trace ID.
-- Raw filename hoặc URL.
+- Raw filename or URL.
 - Raw exception message.
-- JSON property path có thể chứa map key do input cung cấp.
-- Raw class name hoặc type id tùy ý.
-- Tenant ID nếu số tenant lớn hoặc thay đổi liên tục.
-- Version string tự do do producer gửi.
+- JSON property paths that might contain input-supplied map keys.
+- Arbitrary raw class names or type IDs.
+- Tenant ID if tenant count is large or constantly changing.
+- Free-form version strings sent by producers.
 
-Những giá trị này làm số time series tăng theo dữ liệu đầu vào, gây áp lực lên Prometheus/Metrics backend và có thể làm chi phí lưu trữ tăng mạnh.
+These values cause the number of time series to grow with input data, putting pressure on Prometheus/metrics backends and potentially driving up storage costs sharply.
 
-Giữ chúng trong log hoặc trace theo chính sách bảo mật và retention phù hợp.
+Keep them in logs or traces under appropriate security and retention policies.
 
-### 7.2. Chuẩn hóa unknown và unsupported
+### 7.2. Normalize `unknown` and `unsupported`
 
-Nếu input gửi version không nhận diện được, không gắn raw value vào label. Dùng bucket `unknown` hoặc `unsupported`; nếu cần điều tra chính xác, ghi version raw đã sanitize trong log có quyền truy cập giới hạn.
+If input sends an unrecognized version, do not attach the raw value to a label. Use an `unknown` or `unsupported` bucket; if exact investigation is needed, log the sanitized raw version in restricted-access logs.
 
-Tương tự, type id polymorphic lạ nên map thành `unsupported_type` trong metric. Không tạo một series mới cho mỗi chuỗi attacker gửi.
+Similarly, unfamiliar polymorphic type IDs should map to `unsupported_type` in metrics. Do not create a new series for every string an attacker sends.
 
-### 7.3. Giới hạn số dimension kết hợp
+### 7.3. Limit Combined Dimension Count
 
-Ngay cả từng label có cardinality thấp, tích của nhiều label vẫn có thể lớn. Ví dụ 20 document types × 8 versions × 7 stages × 3 outcomes × 12 categories đã tạo ra hàng chục nghìn tổ hợp tiềm năng.
+Even when individual labels have low cardinality, the Cartesian product of multiple labels can still be large. For instance, 20 document types × 8 versions × 7 stages × 3 outcomes × 12 categories already produces tens of thousands of potential combinations.
 
-Chỉ thêm dimension nếu dashboard hoặc alert thực sự dùng nó. Có thể tách metric tổng hợp khỏi metric chi tiết, hoặc chỉ gắn `error_category` cho counter lỗi thay vì cả success series.
+Only add a dimension if dashboards or alerts actually use it. You can separate aggregate metrics from detailed metrics, or attach `error_category` only to error counters rather than success series.
 
-## 8. Instrument bằng Micrometer
+## 8. Instrumenting with Micrometer
 
-Micrometer cung cấp Counter, Timer, DistributionSummary và Gauge. Với Spring Boot, registry thường được cấu hình tự động; ứng dụng có thể nhận `MeterRegistry` qua dependency injection.
+Micrometer provides `Counter`, `Timer`, `DistributionSummary`, and `Gauge`. With Spring Boot, the registry is usually auto-configured; the application can receive `MeterRegistry` via dependency injection.
 
-Một descriptor đã chuẩn hóa:
+A normalized descriptor:
 
 ~~~java
 public record DocumentDescriptor(
@@ -452,9 +448,9 @@ public record DocumentDescriptor(
 }
 ~~~
 
-Chỉ đưa giá trị đã chuẩn hóa vào metric. Không truyền trực tiếp header hoặc body value chưa kiểm soát.
+Pass only normalized values into metrics. Do not pass uncontrolled header or body values directly.
 
-### 8.1. Counter cho processing outcomes
+### 8.1. Counter for Processing Outcomes
 
 ~~~java
 public final class DocumentMetrics {
@@ -483,9 +479,9 @@ public final class DocumentMetrics {
 }
 ~~~
 
-Tên metric ở Micrometer thường được export theo naming convention của registry. Ví dụ Prometheus có thể hiển thị counter với hậu tố `_total`. Hãy kiểm tra tên thực tế trên endpoint metrics của ứng dụng.
+Metric names in Micrometer are typically exported according to the registry's naming convention. For example, Prometheus may display counters with a `_total` suffix. Check the actual names on the application's metrics endpoint.
 
-### 8.2. Timer cho từng stage
+### 8.2. Timer per Stage
 
 ~~~java
 public <T> T measure(
@@ -518,11 +514,11 @@ public <T> T measure(
 }
 ~~~
 
-Đoạn code trên phân loại lỗi Jackson thành rejection và các exception còn lại thành failure để minh họa Timer theo outcome. Trong pipeline thật, có thể truyền một bộ phân loại theo stage để tách lỗi validation, business rejection và dependency failure chính xác hơn.
+The code above classifies Jackson errors as `rejected` and remaining exceptions as `failed` to illustrate a `Timer` by outcome. In a real pipeline, you can pass a per-stage classifier to separate validation errors, business rejections, and dependency failures more accurately.
 
-### 8.3. Wrapper deserialize có outcome chính xác
+### 8.3. Deserialization Wrapper with Accurate Outcomes
 
-Ví dụ dưới đây thể hiện một cách triển khai rõ ràng cho bước Jackson binding:
+The example below shows a clear implementation for the Jackson binding step:
 
 ~~~java
 public <T> T deserialize(
@@ -568,13 +564,13 @@ public <T> T deserialize(
 }
 ~~~
 
-Trong Java, `JsonProcessingException` là một loại IOException nên cần catch trước. Lỗi Jackson mapping được phân loại là rejection trong ví dụ; lỗi I/O stream được xem là failed. Hệ thống thực tế có thể phân biệt client disconnect, broker read error và file storage error theo nguồn.
+In Java, `JsonProcessingException` is a subclass of `IOException`, so it must be caught first. Jackson mapping errors are classified as `rejected` in the example; I/O stream errors are treated as `failed`. Real systems can distinguish client disconnects, broker read errors, and file storage errors by source.
 
-Nếu có runtime exception do lỗi code hoặc validation, bắt và phân loại ở wrapper pipeline bên ngoài; không ép mọi RuntimeException thành lỗi JSON.
+If runtime exceptions occur due to code bugs or validation, catch and classify them in an outer pipeline wrapper; do not force every `RuntimeException` into a JSON error.
 
-### 8.4. Ghi nhận stage validation riêng
+### 8.4. Recording the Validation Stage Separately
 
-Không gắn lỗi Bean Validation vào metric deserialize. Deserialize có thể thành công nhưng object không đạt constraint. Ghi một outcome riêng cho stage validation:
+Do not attach Bean Validation errors to the deserialization metric. Deserialization may succeed while the object fails constraints. Record a separate outcome for the validation stage:
 
 ~~~java
 Set<ConstraintViolation<Document>> violations =
@@ -593,21 +589,21 @@ if (violations.isEmpty()) {
 }
 ~~~
 
-Đoạn code này minh họa policy. Nếu validator trả về Set<ConstraintViolation<T>> thay vì ném exception, hãy ghi outcome dựa trên tập vi phạm thực tế.
+This snippet illustrates the policy. If the validator returns `Set<ConstraintViolation<T>>` instead of throwing an exception, record the outcome based on the actual violation set.
 
-## 9. Đếm logical document và retry đúng cách
+## 9. Counting Logical Documents and Retries Properly
 
-Retry có thể làm tỷ lệ lỗi bị hiểu sai nếu không định nghĩa metric.
+Retries can distort error rates if metrics are not clearly defined.
 
-Ví dụ một message lỗi database được thử 5 lần rồi thành công:
+For example, if a message fails on a database error, is retried 5 times, and then succeeds:
 
 - Attempt-level: 4 failed attempts, 1 accepted attempt.
-- Logical document: 1 document cuối cùng accepted.
+- Logical document: 1 document ultimately accepted.
 - Retry metric: 4 retry attempts.
 
-Nếu dashboard dùng attempt-level, failure ratio phản ánh mức độ khó xử lý và áp lực retry. Nếu dashboard dùng logical document, nó phản ánh kết quả cuối cùng với producer.
+If a dashboard uses attempt-level metrics, the failure ratio reflects processing difficulty and retry pressure. If it uses logical documents, it reflects the final result for the producer.
 
-Nên có metric riêng nếu cả hai đều quan trọng:
+Maintain separate metrics when both matter:
 
 ~~~text
 document_processing_attempts_total{outcome="failed"}
@@ -615,13 +611,13 @@ document_processing_final_outcomes_total{outcome="accepted"}
 document_processing_retries_total{reason="dependency_error"}
 ~~~
 
-Không dùng document ID làm label để deduplicate. Nếu cần tính logical outcome chính xác, dùng state store, event ledger hoặc metric tại nơi quyết định kết quả cuối cùng, với idempotency key ở tầng ứng dụng.
+Do not use document IDs as labels to deduplicate. If you need accurate logical outcomes, use a state store, an event ledger, or emit the metric at the point where the final outcome is decided, backed by an application-level idempotency key.
 
-## 10. Structured logging để điều tra một lỗi cụ thể
+## 10. Structured Logging to Investigate a Specific Error
 
-Metrics cho biết xu hướng tổng hợp; logs giúp tìm một lần xử lý cụ thể.
+Metrics show aggregate trends; logs help locate a specific processing run.
 
-Một log event có thể gồm:
+A log event can include:
 
 ~~~json
 {
@@ -637,39 +633,39 @@ Một log event có thể gồm:
 }
 ~~~
 
-Các trường này nên được ghi dưới dạng structured fields để truy vấn được. Không cần nhét mọi thứ vào một message text.
+These fields should be emitted as structured fields for querying. Avoid stuffing everything into a single text message.
 
-### 10.1. Dùng path Jackson nhưng giới hạn nội dung
+### 10.1. Use Jackson Paths but Limit Content
 
-Với `JsonMappingException`, có thể lấy:
+For `JsonMappingException`, you can retrieve:
 
-- `getOriginalMessage()`: thông báo lỗi gốc.
-- `getPathReference()`: path của object graph.
-- `getLocation()`: vị trí parser nếu có.
+- `getOriginalMessage()`: the original error message.
+- `getPathReference()`: the object graph path.
+- `getLocation()`: parser location if available.
 
-Path có thể chứa map key do input cung cấp. Trước khi log, giới hạn độ dài và escape ký tự điều khiển. Nếu field/key có thể chứa dữ liệu nhạy cảm, chỉ log field path đã chuẩn hóa hoặc bỏ segment động.
+Paths can contain input-supplied map keys. Before logging, truncate length and escape control characters. If fields/keys might contain sensitive data, log only normalized field paths or omit dynamic segments.
 
-Không parse `getMessage()` để suy ra error category. Dùng exception type để phân loại, path chỉ hỗ trợ chẩn đoán.
+Do not parse `getMessage()` to infer the error category. Use the exception type to classify; the path is only for diagnostic assistance.
 
-### 10.2. Không log toàn bộ payload mặc định
+### 10.2. Do Not Log Full Payloads by Default
 
-Raw document có thể chứa token, thông tin cá nhân, payment data hoặc bí mật. Chỉ log payload khi có cơ chế redaction và quyền truy cập phù hợp. Thường chỉ cần:
+Raw documents can contain tokens, personal data, payment data, or secrets. Log payloads only when appropriate redaction and access controls are in place. Usually you only need:
 
 - Correlation ID.
 - Document type/version.
-- Error category và exception class.
-- Path đã sanitize.
-- Parser line/column nếu có.
+- Error category and exception class.
+- Sanitized path.
+- Parser line/column if available.
 - Payload size.
-- Producer/source đã chuẩn hóa.
+- Normalized producer/source.
 
-Nếu cần tái hiện lỗi, có thể lưu payload vào quarantine storage có mã hóa, retention ngắn, access control và audit trail thay vì ghi vào log chung.
+If error reproduction is needed, store payloads in encrypted quarantine storage with short retention, access control, and an audit trail rather than writing them into general logs.
 
-## 11. Distributed tracing theo document stage
+## 11. Distributed Tracing by Document Stage
 
-Trong hệ thống có broker, API gateway và nhiều consumer, trace giúp nối một document từ producer tới nơi lỗi.
+In systems with brokers, API gateways, and multiple consumers, traces connect a document from the producer to the failure point.
 
-Một trace có thể có span:
+A trace can have spans such as:
 
 ~~~text
 receive-document
@@ -687,7 +683,7 @@ receive-document
     +-- publish-result
 ~~~
 
-Các span attributes hữu ích:
+Useful span attributes:
 
 - `document.type`
 - `contract.version`
@@ -696,56 +692,56 @@ Các span attributes hữu ích:
 - `error.category`
 - `application.version`
 
-Giữ attribute values có cardinality thấp. Correlation ID hoặc document ID có thể nằm trong trace/log context, nhưng không nên biến chúng thành metric labels.
+Keep attribute values low-cardinality. Correlation IDs or document IDs can live in trace/log context, but should not become metric labels.
 
-Khi có exception, đánh dấu span error và ghi exception theo convention của tracing library. Không ghi payload nhạy cảm hoặc raw exception message chứa dữ liệu đầu vào.
+When an exception occurs, mark the span as error and record the exception according to the tracing library's conventions. Do not record sensitive payloads or raw exception messages containing input data.
 
-## 12. Dashboard cần trả lời câu hỏi vận hành
+## 12. Dashboards Should Answer Operational Questions
 
-Một dashboard tốt không chỉ hiển thị tổng số exception. Nó cần cho người trực ca xác định phạm vi và mức độ ảnh hưởng.
+A good dashboard does not merely display total exception counts. It must let the on-call engineer determine scope and impact.
 
-Các panel nên có:
+Recommended panels:
 
-1. **Traffic theo document type/version:** số tài liệu nhận và xử lý.
-2. **Acceptance/rejection/failure rate:** outcome theo từng type/version.
+1. **Traffic by document type/version:** documents received and processed.
+2. **Acceptance/rejection/failure rates:** outcomes per type/version.
 3. **Error category breakdown:** syntax, type mismatch, unknown property, unsupported type, definition error, validation.
-4. **Latency theo stage:** p50/p95/p99 parse, validation và end-to-end.
-5. **Version comparison:** phiên bản mới so với phiên bản cũ.
-6. **Unknown/unsupported version:** số tài liệu không xác định hoặc ngoài tập hỗ trợ.
-7. **Retry/dead-letter volume:** số lần retry, số tài liệu chuyển DLQ.
-8. **Payload size:** phân phối kích thước tài liệu và outlier.
+4. **Latency by stage:** p50/p95/p99 for parse, validation, and end-to-end.
+5. **Version comparison:** new version versus old version.
+6. **Unknown/unsupported versions:** count of unidentified or unsupported documents.
+7. **Retry/dead-letter volume:** retry counts and documents sent to DLQ.
+8. **Payload size:** document size distribution and outliers.
 
-### 12.1. Tổng quan outcome
+### 12.1. Outcome Overview
 
-<text>Panel đầu tiên cần cho thấy tổng số accepted, rejected và failed trong cùng khoảng thời gian. Nếu chỉ hiển thị error count, người xem không biết traffic tăng hay tỷ lệ lỗi thực sự tăng.</text>
+<text>The first panel should show total accepted, rejected, and failed counts over the same time range. Showing only error counts prevents viewers from telling whether traffic increased or the actual error rate increased.</text>
 
-### 12.2. Heatmap theo document type và contract version
+### 12.2. Heatmap by Document Type and Contract Version
 
-Bảng hoặc heatmap:
+Table or heatmap:
 
 | Document type | v1 | v2 | v3 |
 |---|---:|---:|---:|
-| invoice | 0,2% | 4,8% | — |
-| payment_event | — | 0,1% | 0,3% |
-| customer_profile | 0,4% | 0,2% | — |
+| `invoice` | 0.2% | 4.8% | — |
+| `payment_event` | — | 0.1% | 0.3% |
+| `customer_profile` | 0.4% | 0.2% | — |
 
-Các giá trị trên chỉ là ví dụ. Dashboard thực tế cần hiển thị cả số mẫu bên cạnh tỷ lệ. Một tỷ lệ 50% từ 2 tài liệu không có cùng ý nghĩa với 5% từ 100.000 tài liệu.
+The values above are examples only. Real dashboards should display sample counts alongside percentages. A 50% rate from 2 documents does not mean the same thing as 5% from 100,000 documents.
 
-### 12.3. Error category theo stage
+### 12.3. Error Category by Stage
 
-Nếu `invalid_format` tăng ở parse_bind, có thể producer đang gửi sai kiểu hoặc format. Nếu `constraint_violation` tăng ở business_validation, JSON vẫn bind thành công nhưng dữ liệu không còn thỏa rule. Nếu `definition_error` tăng sau deploy, cần xem xét regression ở model/configuration.
+If `invalid_format` increases in `parse_bind`, the producer may be sending wrong types or formats. If `constraint_violation` increases in `business_validation`, JSON is still binding successfully, but the data no longer satisfies rules. If `definition_error` increases after a deployment, investigate regressions in models/configuration.
 
-Tách category và stage giúp đội vận hành chuyển đúng nhóm xử lý.
+Separating category and stage helps operations route the issue to the right team.
 
-## 13. Prometheus query cho tỷ lệ lỗi
+## 13. Prometheus Queries for Error Rates
 
-Giả sử metric counter được export thành:
+Suppose the counter metric is exported as:
 
 `document_processing_outcomes_total`
 
-với labels `document_type`, `contract_version`, `stage`, `outcome`, `error_category`.
+with labels `document_type`, `contract_version`, `stage`, `outcome`, `error_category`.
 
-### 13.1. Rejection rate theo type/version
+### 13.1. Rejection Rate by Type/Version
 
 ~~~promql
 sum by (document_type, contract_version) (
@@ -757,9 +753,9 @@ sum by (document_type, contract_version) (
 )
 ~~~
 
-Kết quả là tỷ lệ rejection trên các outcome được ghi nhận trong cửa sổ 5 phút. Với traffic thấp, nên dùng cửa sổ dài hơn và kiểm tra số lượng mẫu trước khi alert.
+The result is the rejection rate over recorded outcomes in a 5-minute window. With low traffic, use a longer window and check sample volume before alerting.
 
-### 13.2. Internal failure rate
+### 13.2. Internal Failure Rate
 
 ~~~promql
 sum by (document_type, contract_version) (
@@ -771,9 +767,9 @@ sum by (document_type, contract_version) (
 )
 ~~~
 
-Internal failure thường phù hợp hơn để cảnh báo đội vận hành. Rejection do producer gửi dữ liệu sai có thể cần cảnh báo cho đội tích hợp hoặc producer owner, không nhất thiết page on-call của consumer.
+Internal failures are usually better suited for alerting the operations team. Rejections caused by producers sending bad data may need to alert the integration team or producer owner, rather than paging the consumer's on-call.
 
-### 13.3. Tỷ lệ theo error category
+### 13.3. Rate by Error Category
 
 ~~~promql
 sum by (document_type, contract_version, error_category) (
@@ -781,7 +777,7 @@ sum by (document_type, contract_version, error_category) (
 )
 ~~~
 
-Panel này cho biết category nào tăng. Có thể dùng topk để hiển thị nhóm lỗi có volume cao nhất:
+This panel shows which category is rising. You can use `topk` to display the highest-volume error groups:
 
 ~~~promql
 topk(
@@ -792,9 +788,9 @@ topk(
 )
 ~~~
 
-### 13.4. P95 latency theo type/version
+### 13.4. P95 Latency by Type/Version
 
-Với Timer histogram được export theo Prometheus:
+With a `Timer` histogram exported for Prometheus:
 
 ~~~promql
 histogram_quantile(
@@ -805,30 +801,30 @@ histogram_quantile(
 )
 ~~~
 
-Nếu Timer được ghi cho nhiều stage, thêm label stage vào grouping hoặc filter stage cần xem. Không gộp parse latency với end-to-end latency nếu chúng đại diện cho phạm vi khác nhau.
+If the `Timer` is recorded across multiple stages, add the `stage` label to the grouping or filter for the stage of interest. Do not mix parse latency with end-to-end latency when they represent different scopes.
 
-### 13.5. Xử lý denominator bằng 0
+### 13.5. Handling a Zero Denominator
 
-Khi không có traffic trong cửa sổ, tỷ lệ không có ý nghĩa. Dashboard nên hiển thị no data hoặc bỏ điểm đó; không diễn giải thành 0% lỗi.
+When there is no traffic in the window, a rate is meaningless. Dashboards should show "no data" or drop the point rather than interpreting it as 0% errors.
 
-Có thể dùng `clamp_min` để tránh phép chia cho zero trong một số query, nhưng điều đó có thể tạo tỷ lệ giả. Tốt hơn là kiểm tra volume và hiển thị trạng thái no traffic riêng.
+`clamp_min` can avoid division by zero in some queries, but it can produce misleading rates. It is better to check volume and display a separate no-traffic state.
 
-## 14. Alert theo ngưỡng và theo thay đổi bất thường
+## 14. Threshold-Based and Anomaly-Based Alerts
 
-Không có một ngưỡng rejection rate chung phù hợp mọi document type. Một file import do người dùng tải lên có thể có rejection tự nhiên cao hơn payment event từ producer đã kiểm soát.
+There is no single rejection rate threshold suitable for every document type. A user-uploaded file import may naturally have higher rejections than payment events from a controlled producer.
 
-Alert nên dựa trên:
+Alerts should be based on:
 
-- SLO hoặc baseline riêng cho từng type.
-- Số lượng mẫu tối thiểu.
-- Thời gian duy trì ngưỡng.
-- Mức độ ảnh hưởng và owner của contract.
-- Outcome là rejected hay failed.
-- Có đang rollout version mới hay không.
+- Type-specific SLOs or baselines.
+- Minimum sample count.
+- Sustained duration over the threshold.
+- Impact severity and contract owner.
+- Whether the outcome is `rejected` or `failed`.
+- Whether a new version rollout is active.
 
-### 14.1. Alert internal failure
+### 14.1. Internal Failure Alert
 
-Ví dụ rule minh họa:
+Illustrative rule example:
 
 ~~~yaml
 groups:
@@ -853,82 +849,82 @@ groups:
           description: "Internal failure rate is above the configured threshold."
 ~~~
 
-Ngưỡng 2% chỉ là ví dụ. Trong production, thêm điều kiện minimum traffic và cấu hình theo service/type; không copy nguyên ngưỡng này cho mọi workload.
+The 2% threshold is an example only. In production, add a minimum traffic condition and tune per service/type; do not copy this threshold verbatim across all workloads.
 
-### 14.2. Alert rejection rate
+### 14.2. Rejection Rate Alert
 
-Rejection rate cao có thể là tín hiệu producer contract bị lệch. Có thể gửi cảnh báo tới team sở hữu producer hoặc integration thay vì page on-call ngay lập tức.
+A high rejection rate can signal producer contract drift. Route alerts to the team owning the producer or integration instead of paging on-call immediately.
 
-Một số rejection có thể là hành vi bình thường, ví dụ người dùng nhập form sai. Với loại tài liệu đó, nên theo dõi trend và top validation rule thay vì đặt threshold thấp.
+Some rejections can be normal behavior, such as users entering invalid form data. For those document types, monitor trends and top validation rules rather than setting low thresholds.
 
-### 14.3. Alert theo version mới
+### 14.3. Alerts for New Versions
 
-Trong rollout, theo dõi version mới riêng. Alert có thể kích hoạt khi:
+During a rollout, monitor the new version separately. Alerts can trigger when:
 
-- Rejection rate của v2 cao hơn baseline v1/v2 trước rollout.
-- Unsupported version xuất hiện đột ngột.
-- Consumer cũ nhận version chưa hỗ trợ.
-- Definition error tăng ngay sau deploy.
-- Latency hoặc timeout tăng theo version mới.
+- `v2` rejection rate exceeds the pre-rollout `v1`/`v2` baseline.
+- `unsupported` version appears unexpectedly.
+- An older consumer receives an unsupported version.
+- `definition_error` spikes right after deployment.
+- Latency or timeouts increase on the new version.
 
-Không so sánh trực tiếp hai version nếu traffic, producer population hoặc loại dữ liệu khác nhau mà không điều chỉnh bối cảnh.
+Do not compare two versions directly if traffic, producer populations, or data types differ without adjusting for context.
 
-### 14.4. Alert cần chống nhiễu
+### 14.4. Alerts Must Suppress Noise
 
-Với traffic thấp, một lỗi duy nhất có thể tạo tỷ lệ 100%. Hãy kết hợp tỷ lệ và số lượng tuyệt đối, ví dụ “tỷ lệ trên 5% và ít nhất 50 documents trong 10 phút”, hoặc dùng burn-rate SLO cho dịch vụ có volume ổn định.
+With low traffic, a single error can produce a 100% rate. Combine rates with absolute counts, such as "rate above 5% and at least 50 documents in 10 minutes", or use burn-rate SLOs for services with steady volume.
 
-Dùng `for` để yêu cầu tín hiệu kéo dài trước khi alert. Thiết lập no-data alert riêng nếu việc mất metric cũng là rủi ro.
+Use `for` to require a sustained signal before alerting. Configure separate no-data alerts if losing metrics is also a risk.
 
-## 15. SLO: phân biệt chất lượng dữ liệu và độ tin cậy dịch vụ
+## 15. SLOs: Distinguishing Data Quality from Service Reliability
 
-Một lỗi input không hợp lệ và một lỗi nội bộ không có cùng ý nghĩa.
+An invalid input error and an internal error do not mean the same thing.
 
-Có thể định nghĩa hai SLI:
+You can define two SLIs:
 
 **Contract acceptance SLI**
 
-[
-rac{	ext{valid documents accepted}}{	ext{documents submitted}}
-]
+\[
+\frac{\text{valid documents accepted}}{\text{documents submitted}}
+\]
 
-Chỉ số này phản ánh chất lượng dữ liệu và mức tương thích giữa producer/consumer. Nó có thể thuộc trách nhiệm chung của integration owners.
+This metric reflects data quality and producer/consumer compatibility. It may be shared responsibility among integration owners.
 
 **Processing availability SLI**
 
-[
-rac{	ext{documents processed without internal failure}}{	ext{eligible processing attempts}}
-]
+\[
+\frac{\text{documents processed without internal failure}}{\text{eligible processing attempts}}
+\]
 
-Chỉ số này phản ánh khả năng dịch vụ xử lý tài liệu hợp lệ mà không gặp lỗi nội bộ.
+This metric reflects the service's ability to process valid documents without internal errors.
 
-Nếu gộp mọi rejection vào error budget availability, producer gửi sai dữ liệu có thể làm cạn error budget của consumer dù consumer đang hoạt động đúng. Ngược lại, nếu bỏ qua toàn bộ rejection, contract regression có thể không được ai theo dõi. Giữ hai SLI riêng giúp phân công trách nhiệm rõ hơn.
+If all rejections are lumped into the availability error budget, a producer sending bad data can exhaust the consumer's error budget even though the consumer is operating properly. Conversely, if all rejections are ignored, contract regressions may go unmonitored. Keeping the two SLIs separate clarifies ownership.
 
-### 15.1. Định nghĩa eligible documents
+### 15.1. Defining Eligible Documents
 
-Nếu một số loại tài liệu được phép reject theo nghiệp vụ, hãy xác định rõ chúng có thuộc denominator của SLO hay không. Ví dụ:
+If certain document types are expected to be rejected by business rules, explicitly decide whether they belong in the SLO denominator. For example:
 
-- JSON sai cú pháp từ client: có thể không thuộc availability SLO.
-- JSON hợp lệ nhưng bị business rule từ chối: có thể được tính vào acceptance SLI, không phải availability failure.
-- DTO không thể deserialize do server definition bug: thuộc internal failure.
-- Database timeout sau deserialize: thuộc internal failure.
-- Version không hỗ trợ do rollout producer chưa phối hợp: contract rejection, cần theo dõi riêng.
+- Malformed JSON from a client: may be excluded from the availability SLO.
+- Valid JSON rejected by business rules: may count toward the acceptance SLI, not as an availability failure.
+- DTO failing deserialization due to a server definition bug: belongs to internal failures.
+- Database timeout after deserialization: belongs to internal failures.
+- Unsupported version due to an uncoordinated producer rollout: contract rejection, tracked separately.
 
-Điều quan trọng là định nghĩa này phải được thống nhất trước khi dashboard dùng để đánh giá reliability.
+What matters is agreeing on these definitions before dashboards are used to evaluate reliability.
 
-## 16. Theo dõi contract version trong quá trình rollout
+## 16. Monitoring Contract Versions During Rollout
 
-Một thay đổi contract nên được triển khai theo giai đoạn thay vì chuyển toàn bộ producer và consumer cùng lúc.
+A contract change should be rolled out in phases rather than switching all producers and consumers simultaneously.
 
-Một rollout thường có:
+A typical rollout includes:
 
-1. Consumer mở rộng khả năng đọc version mới.
-2. Consumer vẫn đọc version cũ.
-3. Test fixture và contract tests xác nhận cả hai.
-4. Producer bắt đầu phát version mới cho một tỷ lệ nhỏ.
-5. Dashboard theo dõi rejection/failed theo version.
-6. Mở rộng rollout nếu số liệu ổn định.
-7. Ngừng phát version cũ sau thời gian tương thích.
-8. Gỡ reader cũ trong release riêng khi không còn producer gửi.
+1. Consumer expands capability to read the new version.
+2. Consumer continues reading the old version.
+3. Test fixtures and contract tests verify both.
+4. Producer begins emitting the new version to a small cohort.
+5. Dashboards monitor rejections/failures by version.
+6. Rollout expands if metrics remain stable.
+7. Producer stops emitting the old version after the compatibility window.
+8. Old reader is removed in a separate release once no producers send it.
 
 ~~~text
 Consumer supports v1 + v2
@@ -953,143 +949,143 @@ Observe v2 acceptance / rejection / latency
   Retire v1 after migration window
 ~~~
 
-### 16.1. Theo dõi old và new version riêng
+### 16.1. Monitor Old and New Versions Separately
 
-Không chỉ nhìn tổng rejection rate. Khi v2 bắt đầu phát, tỷ lệ tổng có thể vẫn thấp vì v1 chiếm phần lớn traffic.
+Do not watch only the overall rejection rate. When `v2` starts rolling out, the aggregate rate may remain low because `v1` accounts for most of the traffic.
 
-Dashboard cần có:
+Dashboards should include:
 
-- Volume theo version.
-- Accepted/rejected/failed theo version.
-- Error category theo version.
-- Producer/source cohort đã chuẩn hóa nếu có ích.
-- Application version của consumer.
-- Thời điểm rollout bắt đầu.
+- Volume by version.
+- Accepted/rejected/failed by version.
+- Error categories by version.
+- Normalized producer/source cohort if useful.
+- Consumer application version.
+- Rollout start timestamp.
 
-### 16.2. Consumer-first rollout
+### 16.2. Consumer-First Rollout
 
-Nếu producer phát v2 trước khi consumer hỗ trợ, lỗi `unsupported_version` hoặc `unknown_property` có thể tăng. Thông thường, consumer nên được triển khai hỗ trợ đọc cả v1 và v2 trước khi producer chuyển sang v2.
+If a producer emits `v2` before consumers support it, `unsupported_version` or `unknown_property` errors can spike. Usually, consumers should be deployed with support for both `v1` and `v2` before producers switch to `v2`.
 
-Nếu contract có breaking change, có thể dùng adapter/migration layer để map v1 và v2 về cùng internal model. Metric vẫn giữ version đầu vào để biết adapter nào đang được sử dụng và lỗi tập trung ở đâu.
+If the contract has breaking changes, use an adapter/migration layer to map `v1` and `v2` to the same internal model. Metrics still retain the input version so you know which adapter is in use and where errors concentrate.
 
-### 16.3. Rollback dựa trên tín hiệu
+### 16.3. Signal-Based Rollback
 
-Định nghĩa trước tiêu chí dừng rollout:
+Define rollout halt criteria upfront:
 
-- Rejection rate v2 vượt ngưỡng trong thời gian đủ dài.
-- Internal failure v2 tăng sau deploy consumer.
-- P95 latency v2 vượt budget.
-- DLQ tăng nhanh.
-- Unsupported version xuất hiện ngoài cohort dự kiến.
+- `v2` rejection rate exceeds threshold for a sustained duration.
+- `v2` internal failures rise after consumer deployment.
+- `v2` P95 latency exceeds budget.
+- DLQ grows rapidly.
+- Unsupported version appears outside the expected cohort.
 
-Rollback producer có thể khôi phục v1; rollback consumer có thể cần thiết nếu release mới gây lỗi cho cả v1. Chọn hành động theo stage và category, không chỉ theo tổng lỗi.
+Rolling back the producer can restore `v1`; rolling back the consumer may be required if the new release breaks `v1` as well. Choose actions by stage and category, not just total error count.
 
-## 17. Phân biệt lỗi do contract với lỗi do Jackson upgrade
+## 17. Distinguishing Contract Errors from Jackson Upgrade Errors
 
-Khi nâng Jackson, cùng một payload có thể được xử lý khác do thay đổi parser, coercion, polymorphic handling hoặc default feature.
+When upgrading Jackson, the same payload can be handled differently due to changes in the parser, coercion, polymorphic handling, or default features.
 
-Để xác định nguyên nhân:
+To determine the root cause:
 
-- Giữ fixture đại diện cho từng contract version.
-- Chạy compatibility suite trên Jackson version cũ và mới.
-- So sánh exception category, outcome và latency.
-- Ghi application version và Jackson dependency version trong deployment metadata.
-- Xem lỗi có chỉ xảy ra ở một document type/version hay mọi type.
-- Kiểm tra cấu hình mapper, module và custom serializer/deserializer.
-- So sánh parser constraints và coercion policy giữa hai release.
+- Keep representative fixtures for each contract version.
+- Run compatibility suites on both old and new Jackson versions.
+- Compare exception categories, outcomes, and latencies.
+- Record application version and Jackson dependency versions in deployment metadata.
+- Check whether errors occur on only one document type/version or all types.
+- Inspect mapper configuration, modules, and custom serializers/deserializers.
+- Compare parser constraints and coercion policies between the two releases.
 
-Không gắn Jackson version vào từng metric label nếu số phiên bản triển khai tăng liên tục. Có thể dùng label application release có cardinality được kiểm soát trong thời gian rollout, hoặc giữ library version trong build/deployment metadata và log.
+Do not attach the Jackson version to every metric label if deployed versions grow continuously. You can use a bounded-cardinality application release label during rollout, or keep library versions in build/deployment metadata and logs.
 
-### 17.1. Phân biệt regression behavior với dữ liệu producer thay đổi
+### 17.1. Distinguishing Behavior Regressions from Producer Data Changes
 
-Nếu lỗi chỉ tăng ở v2 nhưng đồng thời producer vừa thay đổi nội dung field, chưa thể kết luận Jackson upgrade gây lỗi. Cần so sánh fixture trước/sau, producer release và consumer release. Trace/correlation ID giúp truy ra một số tài liệu đại diện mà không lưu toàn bộ payload trong metrics.
+If errors increase only on `v2` while the producer also just changed field contents, you cannot immediately conclude a Jackson upgrade caused the error. Compare before/after fixtures, producer releases, and consumer releases. Trace/correlation IDs help trace representative documents without storing full payloads in metrics.
 
-## 18. Dead-letter queue và quarantine
+## 18. Dead-Letter Queues and Quarantine
 
-Nếu pipeline không thể xử lý một tài liệu sau số lần retry cho phép, có thể chuyển nó vào dead-letter queue (DLQ) hoặc quarantine storage.
+If the pipeline cannot process a document after the allowed retries, it can route the document to a dead-letter queue (DLQ) or quarantine storage.
 
-Nên ghi nhận:
+Record:
 
-- Số tài liệu vào DLQ theo type/version/category.
-- Số lần retry trước khi chuyển.
-- Thời gian từ receive tới DLQ.
-- Lý do cuối cùng.
+- Documents entering DLQ by type/version/category.
+- Retry count before routing.
+- Time from receive to DLQ.
+- Final reason.
 - Consumer/application version.
-- Correlation ID hoặc document ID trong log metadata.
+- Correlation ID or document ID in log metadata.
 
-Không dùng document ID làm metric label. DLQ là nơi giữ payload lỗi để điều tra/replay; cần mã hóa, quyền truy cập, retention và audit trail phù hợp.
+Do not use document IDs as metric labels. DLQs hold failed payloads for investigation/replay; apply appropriate encryption, access control, retention, and audit trails.
 
-### 18.1. Không retry lỗi không thể tự phục hồi
+### 18.1. Do Not Retry Unrecoverable Errors
 
-Một số lỗi như malformed JSON, unknown type id hoặc missing required field thường không tự sửa khi retry cùng payload. Retry liên tục chỉ làm tăng load và duplicate logs.
+Errors such as malformed JSON, unknown type ID, or missing required field usually will not fix themselves when retrying the same payload. Repeated retries only increase load and duplicate logs.
 
-Có thể phân loại:
+Classify as:
 
-- Non-retryable input rejection: chuyển quarantine/DLQ hoặc trả lỗi producer.
-- Transient dependency failure: retry có backoff/jitter.
-- Internal configuration error: dừng hoặc giảm consumer, alert on-call.
-- Unknown error: giới hạn retry và bảo đảm có đường điều tra.
+- Non-retryable input rejection: move to quarantine/DLQ or return error to producer.
+- Transient dependency failure: retry with backoff/jitter.
+- Internal configuration error: pause or scale down consumer, alert on-call.
+- Unknown error: cap retries and ensure an investigation path.
 
-### 18.2. Replay cần giữ contract metadata
+### 18.2. Replays Must Preserve Contract Metadata
 
-Khi replay DLQ, giữ lại document type, contract version, producer metadata và original receive time. Nếu replay bằng mapper mới, ghi thêm application version và replay flag. Điều này giúp phân biệt lỗi ban đầu với lỗi phát sinh khi replay.
+When replaying a DLQ, preserve document type, contract version, producer metadata, and original receive time. If replaying with a new mapper, add the application version and a replay flag. This helps distinguish original errors from errors introduced during replay.
 
-## 19. Error path và top failing fields
+## 19. Error Paths and Top Failing Fields
 
-Metrics có thể theo dõi category tổng quát, còn logs hoặc analytics có thể tổng hợp field path.
+Metrics can track high-level categories, while logs or analytics can aggregate field paths.
 
-Ví dụ:
+For example:
 
 - `items[].quantity`
 - `customer.address.postalCode`
 - `payment.type`
 
-Không dùng raw `getPathReference()` trực tiếp làm metric label vì map key/index có thể tạo cardinality rất cao. Nếu muốn dashboard top failing field, cần chuẩn hóa path:
+Do not use raw `getPathReference()` directly as a metric label because map keys/indices can create very high cardinality. If you want a top-failing-fields dashboard, normalize paths:
 
-- Giữ property name đã biết trong schema.
-- Thay index bằng `[]`.
-- Thay map key động bằng `{key}`.
-- Giới hạn độ sâu.
-- Bỏ hoặc mask segment không nằm trong allowlist.
-- Chỉ tạo metric cho tập field quan trọng đã định nghĩa.
+- Keep schema-known property names.
+- Replace indices with `[]`.
+- Replace dynamic map keys with `{key}`.
+- Limit depth.
+- Drop or mask segments not on an allowlist.
+- Emit metrics only for a predefined set of important fields.
 
-Ví dụ path raw:
+Example raw path:
 
 ~~~text
 orders[92381].metadata["customer-uuid-9381"].taxCode
 ~~~
 
-Path chuẩn hóa:
+Normalized path:
 
 ~~~text
 orders[].metadata{key}.taxCode
 ~~~
 
-Metric field có thể hữu ích cho contract owner, nhưng nên giới hạn vào một tập path cố định. Path đầy đủ của từng tài liệu ở log/trace phù hợp hơn.
+Field metrics can be useful for contract owners, but should be restricted to a fixed set of paths. Full per-document paths belong in logs/traces.
 
-## 20. Bảo mật và quyền riêng tư trong telemetry
+## 20. Security and Privacy in Telemetry
 
-Document processing có thể xử lý thông tin cá nhân, tài chính hoặc dữ liệu bí mật. Telemetry cần hữu ích nhưng không được biến hệ thống quan sát thành nơi lưu bản sao payload.
+Document processing may handle personal, financial, or confidential data. Telemetry must be useful without turning the observability system into a duplicate payload store.
 
-Nguyên tắc:
+Principles:
 
-- Không ghi raw payload mặc định.
-- Không ghi token, password, secret hoặc payment data.
-- Sanitize path và map key.
-- Không dùng document ID, user ID hoặc tenant ID làm metric label có cardinality lớn.
-- Hạn chế ai được truy cập log/trace có correlation ID và error detail.
-- Thiết lập retention theo nhu cầu điều tra.
-- Mã hóa quarantine/DLQ và audit việc đọc/replay.
-- Mask dữ liệu trước khi lưu fixture test.
-- Không trả exception message nội bộ cho API caller.
+- Do not log raw payloads by default.
+- Do not log tokens, passwords, secrets, or payment data.
+- Sanitize paths and map keys.
+- Do not use document IDs, user IDs, or tenant IDs as high-cardinality metric labels.
+- Restrict access to logs/traces containing correlation IDs and error details.
+- Set retention according to investigation needs.
+- Encrypt quarantine/DLQ and audit reads/replays.
+- Mask data before saving test fixtures.
+- Do not return internal exception messages to API callers.
 
-Nếu cần lưu một payload để debug, dùng quy trình quarantine riêng có consent/policy, access control, encryption và expiration; không tự động gửi toàn bộ payload sang observability backend.
+If a payload must be saved for debugging, use a separate quarantine workflow with consent/policy, access controls, encryption, and expiration; never automatically forward full payloads to the observability backend.
 
-## 21. Kiểm thử instrumentation
+## 21. Testing Instrumentation
 
-Không chỉ test parser. Cần xác nhận metric/log được ghi đúng khi outcome xảy ra.
+Do not test only the parser. Verify that metrics and logs are recorded accurately when outcomes occur.
 
-Với Micrometer, có thể dùng `SimpleMeterRegistry`:
+With Micrometer, you can use `SimpleMeterRegistry`:
 
 ~~~java
 @Test
@@ -1122,35 +1118,35 @@ void shouldCountRejectedInvoiceV2() throws Exception {
 }
 ~~~
 
-Test này kiểm tra metric tagging. Cần thêm integration test chạy wrapper deserialize thực tế với payload lỗi để xác nhận classifier và counter cùng hoạt động.
+This test verifies metric tagging. Add integration tests running the actual deserialization wrapper with malformed payloads to confirm that the classifier and counter work together.
 
-### 21.1. Test classifier theo từng exception
+### 21.1. Test the Classifier for Each Exception
 
-Tạo fixture lỗi cho:
+Create error fixtures for:
 
 - JSON syntax error.
-- Unknown type id.
+- Unknown type ID.
 - Unknown property.
 - Invalid number/date format.
 - Mismatched object/array shape.
-- Invalid definition do cấu hình test.
+- Invalid definition via test configuration.
 - Bean Validation violation.
 
-Assert category theo policy. Khi nâng Jackson, test này giúp phát hiện exception hierarchy hoặc behavior thay đổi.
+Assert the category according to policy. When upgrading Jackson, these tests catch changes in exception hierarchies or behavior.
 
-### 21.2. Test outcome không bị double-count
+### 21.2. Test That Outcomes Are Not Double-Counted
 
-Một document bị reject ở parse stage không nên tiếp tục được tính accepted ở final stage. Nếu pipeline có nhiều stage, chỉ ghi stage outcomes riêng và ghi final outcome đúng một lần.
+A document rejected at the parse stage must not also be counted as accepted at the final stage. If the pipeline has multiple stages, record per-stage outcomes separately and record the final outcome exactly once.
 
-Test retry cũng cần xác nhận attempt counter và logical final outcome được cập nhật đúng semantics.
+Retry tests must also confirm that attempt counters and logical final outcomes update with the right semantics.
 
-### 21.3. Test cardinality normalization
+### 21.3. Test Cardinality Normalization
 
-Đưa vào các version/type string không biết như `v999999-build-abc` hoặc `tenant-unique-123`, rồi xác nhận metric chỉ có bucket `unknown`/ `unsupported`, không tạo label value tùy ý.
+Feed unknown version/type strings such as `v999999-build-abc` or `tenant-unique-123` and assert that metrics only contain `unknown`/`unsupported` buckets without generating arbitrary label values.
 
-## 22. Kiểm thử contract version và compatibility
+## 22. Testing Contract Versions and Compatibility
 
-Mỗi contract version được hỗ trợ nên có fixture độc lập:
+Each supported contract version should have independent fixtures:
 
 ~~~text
 src/test/resources/contracts/
@@ -1171,150 +1167,150 @@ src/test/resources/contracts/
       valid-event.json
 ~~~
 
-Test matrix có thể gồm:
+A test matrix may include:
 
-| Producer version | Consumer hỗ trợ | Kết quả mong đợi |
+| Producer version | Consumer support | Expected outcome |
 |---|---|---|
-| invoice v1 | reader v1 + v2 | accepted |
-| invoice v2 | reader v1 + v2 | accepted |
-| invoice v3 | reader chưa hỗ trợ v3 | unsupported_version |
-| payment_event v2 | reader v2 | accepted |
-| malformed body | bất kỳ reader | syntax_error hoặc parse rejection |
+| `invoice` `v1` | reader `v1` + `v2` | `accepted` |
+| `invoice` `v2` | reader `v1` + `v2` | `accepted` |
+| `invoice` `v3` | reader not supporting `v3` | `unsupported_version` |
+| `payment_event` `v2` | reader `v2` | `accepted` |
+| malformed body | any reader | `syntax_error` or parse rejection |
 
-Nếu consumer cố ý tolerant với unknown fields, fixture unknown-field phải xác nhận field được bỏ qua hoặc preserve theo contract. Nếu strict, phải xác nhận rejection và error category phù hợp.
+If a consumer is intentionally tolerant of unknown fields, the `unknown-field` fixture must verify those fields are ignored or preserved per contract. If strict, it must verify rejection and the appropriate error category.
 
-### 22.1. Contract version không nên được đoán từ class name
+### 22.1. Contract Version Should Not Be Guessed from Class Names
 
-Đừng suy ra v2 chỉ vì DTO class tên `InvoiceV2`. Wire version phải được xác định từ contract metadata, route hoặc schema registry. Class name là chi tiết implementation và có thể đổi.
+Do not infer `v2` just because a DTO class is named `InvoiceV2`. Wire version must be resolved from contract metadata, routes, or a schema registry. Class names are implementation details and can change.
 
-### 22.2. Reader support và writer version là hai policy khác nhau
+### 22.2. Reader Support and Writer Version Are Two Different Policies
 
-Một service có thể đọc v1 và v2 nhưng chỉ ghi v2. Theo dõi riêng:
+A service may read `v1` and `v2` while writing only `v2`. Track separately:
 
-- `input_contract_version`: version tài liệu nhận vào.
-- `output_contract_version`: version tài liệu phát ra.
+- `input_contract_version`: version of incoming documents.
+- `output_contract_version`: version of outgoing documents.
 
-Nếu dùng chung label `contract_version` cho cả hai chiều, dashboard có thể gộp hai hành vi khác nhau. Metric name/stage nên cho biết direction hoặc dùng dimension `direction=read|write` có tập giá trị nhỏ.
+If a shared `contract_version` label is used for both directions, dashboards may conflate two distinct behaviors. Metric names/stages should indicate direction or use a small-cardinality `direction=read|write` dimension.
 
-## 23. Theo dõi tỷ lệ lỗi khi ghi tài liệu
+## 23. Monitoring Error Rates When Writing Documents
 
-Lỗi không chỉ xảy ra ở deserialize. Serializer có thể thất bại do:
+Errors do not occur only during deserialization. Serialization can fail due to:
 
-- Getter ném exception.
-- Custom serializer lỗi.
-- Object graph có cycle không được xử lý.
-- Type metadata không hợp lệ.
-- Không thể truy cập member hoặc cấu hình module.
-- Output stream bị đóng hoặc hết dung lượng.
-- Schema CSV không phù hợp object.
-- XML/YAML generator gặp lỗi encoding/format.
+- Getters throwing exceptions.
+- Failing custom serializers.
+- Unhandled cycles in the object graph.
+- Invalid type metadata.
+- Inaccessible members or module configuration issues.
+- Closed or out-of-space output streams.
+- CSV schema mismatch with the object.
+- XML/YAML generator encoding/format errors.
 
-Theo dõi riêng stage `serialize` hoặc `write` và chiều `direction=outbound`. Đừng gộp serializer failure với input rejection.
+Track the `serialize` or `write` stage and `direction=outbound` separately. Do not lump serializer failures with input rejections.
 
-Nếu producer tạo file theo contract version, metric output cũng cần ghi document type/version đã phát. Khi consumer đối tác báo lỗi, có thể đối chiếu version và application release.
+If a producer writes files according to a contract version, outbound metrics should also record the emitted document type/version. When partner consumers report issues, you can correlate versions and application releases.
 
-## 24. Dashboard và alert cho version migration
+## 24. Dashboards and Alerts for Version Migrations
 
-Trong giai đoạn migration, nên có một dashboard chuyên biệt với:
+During a migration window, maintain a dedicated dashboard showing:
 
-- Tỷ lệ traffic từng version.
-- Acceptance/rejection rate từng version.
-- Error category theo version.
-- Latency theo version.
-- Tỷ lệ unknown/unsupported version.
-- Producer release hoặc cohort nếu hữu ích.
-- DLQ/retry theo version.
-- Thời điểm bắt đầu rollout và deployment marker.
+- Traffic share per version.
+- Acceptance/rejection rates per version.
+- Error categories per version.
+- Latency per version.
+- Unknown/unsupported version rate.
+- Producer release or cohort if useful.
+- DLQ/retries per version.
+- Rollout start time and deployment markers.
 
-Một checklist rollout:
+A rollout checklist:
 
-1. Consumer đã deploy reader hỗ trợ cả version cũ và mới.
-2. Contract fixtures của cả hai version pass.
-3. Producer canary gửi version mới.
-4. Dashboard xác nhận traffic version mới xuất hiện đúng cohort.
-5. Rejection và internal failure không vượt baseline/budget.
-6. Latency và payload size nằm trong giới hạn.
-7. DLQ không tăng bất thường.
-8. Mở rộng cohort theo từng bước.
-9. Duy trì thời gian tương thích cho consumer trễ.
-10. Gỡ version cũ sau khi traffic và producer inventory xác nhận không còn sử dụng.
+1. Consumer deployed with readers supporting both old and new versions.
+2. Contract fixtures for both versions pass.
+3. Producer canary sends the new version.
+4. Dashboard confirms new-version traffic appears for the right cohort.
+5. Rejections and internal failures stay within baseline/budget.
+6. Latency and payload size stay within limits.
+7. DLQ does not spike abnormally.
+8. Expand cohort incrementally.
+9. Maintain compatibility window for lagging consumers.
+10. Remove old version once traffic and producer inventory confirm it is no longer used.
 
-Không xóa metric version cũ ngay khi migration kết thúc; giữ lịch sử đủ lâu để điều tra replay hoặc batch cũ.
+Do not delete old version metrics immediately when migration finishes; retain history long enough to investigate replays or legacy batches.
 
-## 25. Runbook điều tra khi tỷ lệ lỗi tăng
+## 25. Investigation Runbook When Error Rates Spike
 
-Khi alert phát ra, người trực ca có thể đi theo trình tự:
+When an alert fires, the on-call engineer can follow this sequence:
 
-1. Xem document type và contract version nào tăng.
-2. Kiểm tra số lượng mẫu và traffic có thay đổi không.
-3. Xem outcome là rejected hay failed.
-4. Xem stage nào phát sinh lỗi.
-5. Xem error category nào tăng mạnh nhất.
-6. Đối chiếu thời điểm với deployment producer/consumer và Jackson upgrade.
-7. Mở log theo correlation ID để xem path/location đã sanitize.
-8. Kiểm tra fixture hoặc sample đã được quarantine có quyền truy cập.
-9. Xác định lỗi có retry được không.
-10. Nếu là contract regression, pause/rollback producer hoặc consumer theo rollout plan.
-11. Nếu là server definition error, giảm traffic/consumer concurrency nếu cần và khắc phục release.
-12. Sau khi sửa, replay có kiểm soát và theo dõi tỷ lệ phục hồi.
+1. Check which document type and contract version spiked.
+2. Check whether sample counts and traffic shifted.
+3. Check whether the outcome is `rejected` or `failed`.
+4. Check which stage produced the error.
+5. Check which error category increased most sharply.
+6. Correlate timestamps with producer/consumer deployments and Jackson upgrades.
+7. Open logs by correlation ID to inspect sanitized paths/locations.
+8. Check accessible fixtures or quarantined samples.
+9. Determine whether the error is retryable.
+10. If it is a contract regression, pause/roll back the producer or consumer per the rollout plan.
+11. If it is a server definition error, throttle traffic/consumer concurrency if needed and ship a fix release.
+12. After fixing, perform controlled replay and monitor recovery rates.
 
-Runbook nên chỉ rõ owner của từng document type và producer. Một alert không có owner sẽ kéo dài thời gian điều tra.
+Runbooks should clearly name the owner of each document type and producer. An unowned alert prolongs investigation time.
 
-## 26. Các lỗi thường gặp khi thiết kế monitoring
+## 26. Common Mistakes When Designing Monitoring
 
-**Chỉ đếm tổng exception.** Không biết type/version nào bị ảnh hưởng. Thêm dimension contract đã chuẩn hóa.
+**Counting only total exceptions.** You cannot tell which type/version is affected. Add normalized contract dimensions.
 
-**Dùng raw version hoặc document ID làm metric label.** Cardinality tăng không kiểm soát. Chuẩn hóa version, giữ ID trong logs/traces.
+**Using raw versions or document IDs as metric labels.** Cardinality grows uncontrollably. Normalize versions; keep IDs in logs/traces.
 
-**Gộp rejected và failed.** Lỗi producer có thể bị hiểu nhầm là sự cố consumer. Tách outcome và SLI.
+**Merging `rejected` and `failed`.** Producer errors can be mistaken for consumer outages. Separate outcomes and SLIs.
 
-**Không định nghĩa denominator.** Retry có thể làm tỷ lệ sai. Ghi rõ attempt-level hay logical document-level.
+**Failing to define the denominator.** Retries can skew rates. Explicitly distinguish attempt-level vs. logical document-level.
 
-**Đếm cùng một tài liệu ở nhiều stage như nhiều final outcome.** Double-count. Tách stage metrics và final outcome.
+**Counting the same document across multiple stages as multiple final outcomes.** Double-counting. Separate stage metrics from final outcomes.
 
-**Phân loại exception bằng message text.** Dễ vỡ khi nâng Jackson. Dùng exception type và taxonomy nội bộ.
+**Classifying exceptions by message text.** Fragile on Jackson upgrades. Use exception types and an internal taxonomy.
 
-**Coi InvalidDefinitionException là lỗi client.** Có thể che bug server. Phân loại definition/configuration thành internal failure.
+**Treating `InvalidDefinitionException` as a client error.** Hides server bugs. Classify definition/configuration errors as internal failures.
 
-**Alert theo tỷ lệ mà không xem volume.** Một mẫu nhỏ tạo cảnh báo nhiễu. Kết hợp tỷ lệ, số mẫu và thời gian duy trì.
+**Alerting on rates without checking volume.** Small sample counts cause noisy alerts. Combine rates, sample counts, and sustained duration.
 
-**Không theo dõi version mới riêng khi rollout.** Lỗi bị che bởi traffic version cũ. Dùng dashboard/version-specific alert.
+**Not tracking the new version separately during rollout.** Errors are masked by old-version traffic. Use version-specific dashboards/alerts.
 
-**Log toàn bộ payload để điều tra.** Có nguy cơ lộ dữ liệu nhạy cảm. Dùng metadata, path đã sanitize và quarantine có kiểm soát.
+**Logging entire payloads for investigation.** Risks exposing sensitive data. Use metadata, sanitized paths, and controlled quarantine.
 
-**Không test instrumentation.** Metric có thể thiếu label hoặc outcome sai dù parser test pass. Dùng SimpleMeterRegistry và integration test.
+**Not testing instrumentation.** Metrics may miss labels or emit wrong outcomes even when parser tests pass. Use `SimpleMeterRegistry` and integration tests.
 
-**Để metric không có owner.** Không ai hành động khi contract lỗi. Gắn ownership và runbook cho từng document type.
+**Leaving metrics unowned.** Nobody acts when contracts fail. Assign ownership and runbooks to each document type.
 
-## 27. Quy trình triển khai end-to-end
+## 27. End-to-End Implementation Workflow
 
-Khi thêm monitoring cho một loại tài liệu Jackson:
+When adding monitoring for a Jackson document type:
 
-1. Định nghĩa document type và contract version bằng registry hữu hạn.
-2. Chọn nguồn metadata đáng tin cậy; nếu không xác định được, dùng bucket unknown.
-3. Định nghĩa attempt, logical document, outcome và denominator.
-4. Xây error taxonomy ổn định, phân biệt input rejection với internal failure.
-5. Instrument parse/bind, validation, business và persistence theo stage.
-6. Ghi Counter cho outcome và Timer cho latency; thêm payload size nếu cần.
-7. Giới hạn metric labels để tránh cardinality cao.
-8. Ghi structured logs/traces với correlation ID, error category và path đã sanitize.
-9. Tạo dashboard theo type/version/outcome/category/stage.
-10. Định nghĩa alert có minimum traffic, threshold và duration.
-11. Xây SLI/SLO riêng cho contract acceptance và processing availability.
-12. Giữ fixtures cho từng contract version và test classifier/instrumentation.
-13. Theo dõi version mới trong canary, so sánh với baseline.
-14. Dùng runbook để pause, rollback, quarantine hoặc replay.
-15. Rà soát retention, quyền truy cập và privacy của logs/traces/DLQ.
+1. Define document type and contract version via finite registries.
+2. Choose a trusted metadata source; if unresolvable, use the `unknown` bucket.
+3. Define attempt, logical document, outcome, and denominator.
+4. Build a stable error taxonomy distinguishing input rejections from internal failures.
+5. Instrument parse/bind, validation, business, and persistence by stage.
+6. Record `Counter` for outcomes and `Timer` for latency; add payload size if needed.
+7. Constrain metric labels to avoid high cardinality.
+8. Emit structured logs/traces with correlation ID, error category, and sanitized paths.
+9. Build dashboards by type/version/outcome/category/stage.
+10. Define alerts with minimum traffic, threshold, and duration.
+11. Establish separate SLIs/SLOs for contract acceptance and processing availability.
+12. Maintain fixtures per contract version and test classifiers/instrumentation.
+13. Monitor the new version in canary and compare against baseline.
+14. Use the runbook to pause, roll back, quarantine, or replay.
+15. Review retention, access controls, and privacy of logs/traces/DLQs.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Theo dõi tỷ lệ lỗi theo document type và contract version giúp đội vận hành phát hiện chính xác nhóm dữ liệu bị ảnh hưởng khi producer, consumer, DTO hoặc Jackson thay đổi. Nền tảng của việc theo dõi là một taxonomy ổn định: document type và version hữu hạn, stage rõ ràng, error category có ý nghĩa, và outcome phân biệt accepted, rejected với failed. Định nghĩa denominator ở cấp attempt hay logical document trước khi tính tỷ lệ để retry không làm sai số liệu.
+Monitoring error rates by document type and contract version lets operations pinpoint the exact data group affected when producers, consumers, DTOs, or Jackson change. The foundation of monitoring is a stable taxonomy: finite document types and versions, clear stages, meaningful error categories, and outcomes distinguishing `accepted`, `rejected`, and `failed`. Define the denominator at the attempt or logical-document level before computing rates so retries do not skew numbers.
 
-Dùng Counter và Timer để theo dõi volume, outcome và latency; dùng logs/traces để điều tra một tài liệu cụ thể. Giữ metric cardinality thấp bằng cách chuẩn hóa type/version và không đưa ID, raw path hoặc exception message vào labels. Dashboard cần so sánh version, category và stage; alert cần xét cả tỷ lệ lẫn số mẫu. Trong rollout, triển khai consumer hỗ trợ version mới trước, canary producer và chỉ mở rộng khi rejection, failure, latency và DLQ ổn định.
+Use `Counter` and `Timer` to track volume, outcomes, and latency; use logs and traces to investigate individual documents. Keep metric cardinality low by normalizing types/versions and excluding IDs, raw paths, or exception messages from labels. Dashboards must compare versions, categories, and stages; alerts must consider both rates and sample volume. During rollouts, deploy consumers supporting the new version first, canary the producer, and expand only when rejections, failures, latency, and DLQ remain stable.
 
-Cuối cùng, tách contract acceptance khỏi service availability. Một payload sai có thể là rejection dự kiến; một DTO definition bug hoặc dependency outage là internal failure. Khi hai loại này được đo riêng, số liệu trở thành cơ sở đáng tin cậy để phối hợp producer/consumer, quyết định rollback và bảo vệ chất lượng dữ liệu trong quá trình nâng cấp.
+Finally, separate contract acceptance from service availability. A malformed payload may be an expected rejection; a DTO definition bug or dependency outage is an internal failure. When these two are measured separately, metrics provide a reliable basis for coordinating producers and consumers, making rollback decisions, and protecting data quality during upgrades.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — JsonMappingException API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonMappingException.html)
 - [Jackson Databind — InvalidFormatException API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/exc/InvalidFormatException.html)
@@ -1327,4 +1323,3 @@ Cuối cùng, tách contract acceptance khỏi service availability. Một paylo
 - [Prometheus — Instrumentation practices](https://prometheus.io/docs/practices/instrumentation/)
 - [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 - [OpenTelemetry — Semantic conventions](https://opentelemetry.io/docs/specs/semconv/)
-

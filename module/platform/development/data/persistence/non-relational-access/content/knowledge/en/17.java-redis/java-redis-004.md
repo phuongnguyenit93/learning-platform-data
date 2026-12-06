@@ -1,37 +1,37 @@
-# Đọc ghi đối tượng qua Hash hoặc giá trị đã tuần tự hóa
+# Reading and Writing Objects via Hash or Serialized Values
 
-Một ứng dụng Java muốn cache thông tin khách hàng trong Redis. Đối tượng Java có các thuộc tính **customerId**, **displayName**, **loyaltyPoints** và **updatedAt**. Có ít nhất hai cách lưu phổ biến: đưa từng thuộc tính vào các field của **Redis Hash**, hoặc tuần tự hóa toàn bộ object thành **JSON** rồi ghi vào một **Redis String**. Hai cách đều có thể đọc lại được, nhưng khác hẳn về cách cập nhật từng field, chi phí truyền dữ liệu, version schema, TTL và an toàn khi nhiều request cùng ghi.
+A Java application wants to cache customer information in Redis. The Java object has properties **customerId**, **displayName**, **loyaltyPoints**, and **updatedAt**. There are at least two common storage approaches: putting each property into fields of a **Redis Hash**, or serializing the entire object to **JSON** and writing it to a **Redis String**. Both can be read back, yet they differ substantially in per-field updates, payload transfer cost, schema versioning, TTL behavior, and safety under concurrent writes.
 
-Ví dụ, khi người dùng chỉ đổi tên hiển thị, cách lưu Hash có thể dùng **HSET** để đổi đúng field **display_name**; cách lưu JSON thường phải đọc, chuyển thành object, sửa và ghi lại toàn bộ JSON. Nếu hai worker cùng đọc JSON cũ rồi ghi kết quả khác nhau, một thay đổi có thể mất. Ngược lại, nếu Hash lưu thiếu field hoặc mỗi service dùng một serializer khác nhau, document Java cũng có thể bị dựng sai.
+For example, when a user only changes their display name, a Hash approach can use **HSET** to update just the **display_name** field; a JSON approach typically has to read, deserialize into an object, modify it, and rewrite the entire JSON. If two workers read the old JSON concurrently and write different changes, one update can be lost. Conversely, if a Hash ends up missing fields or services use mismatched serializers, the Java object can also be reconstructed incorrectly.
 
-Bài thuộc chương **Java và Redis** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, trong chương trình khảo sát cách Java truy cập các mô hình NoSQL document, key-value, wide-column và graph, gồm MongoDB, Redis, Cassandra và Neo4j. Trọng tâm ở đây là Redis: mô hình hóa object trong một key, sử dụng Spring Data Redis, cân nhắc cách serialize và giới hạn bảo đảm của bộ nhớ đệm so với một nguồn dữ liệu bền vững.
+This lesson belongs to the **Java and Redis** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, covering how Java accesses NoSQL document, key-value, wide-column, and graph models across MongoDB, Redis, Cassandra, and Neo4j. The focus here is Redis: modeling an object under a key, using Spring Data Redis, weighing serialization trade-offs, and understanding cache guarantees compared to a durable data source.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Redis Hash**, **Redis String chứa JSON**, kiểu dữ liệu Java và serializer dùng để chuyển đổi.
-- Thực hiện đọc/ghi Hash qua **StringRedisTemplate** và **HashOperations**, cập nhật nhiều field hoặc chỉ một field.
-- Đọc/ghi object đã tuần tự hóa bằng Jackson và cấu hình **RedisTemplate** với value serializer rõ ràng.
-- Chọn cách xử lý null, enum, số nguyên, timestamp, schema version và dữ liệu cũ.
-- Hiểu TTL gắn với key, khoảng hở giữa ghi và đặt TTL, và cách dùng một lệnh hoặc Lua script khi cần.
-- Tránh lost update, ghi đè dữ liệu mới, **WRONGTYPE**, deserialize không an toàn và retry ghi không idempotent.
-- Viết contract/integration test để xác nhận **dữ liệu byte thật** trong Redis thay vì chỉ kiểm tra mock Java.
+- Distinguish **Redis Hash**, **Redis String containing JSON**, Java types, and the serializers used to convert between them.
+- Read and write Hashes via **StringRedisTemplate** and **HashOperations**, updating multiple fields or a single field.
+- Read and write serialized objects using Jackson and configure **RedisTemplate** with explicit value serializers.
+- Handle nulls, enums, integers, timestamps, schema versions, and legacy payloads deliberately.
+- Understand key-bound TTLs, the gap between writing and setting TTL, and using single commands or Lua scripts when needed.
+- Prevent lost updates, overwriting newer data, **WRONGTYPE**, unsafe deserialization, and non-idempotent write retries.
+- Write contract/integration tests verifying **actual byte representations** inside Redis rather than only testing Java mocks.
 
-## 1. Redis lưu key và value, không tự hiểu class Java
+## 1. Redis Stores Keys and Values, Not Java Classes
 
-Redis có các kiểu dữ liệu như **String**, **Hash**, **List**, **Set**, **Sorted Set** và **Stream**. Chúng không phải đối tượng Java. Để lưu **CustomerCacheValue**, ứng dụng phải chọn một biểu diễn trên Redis rồi định nghĩa cách biến đổi **Java → Redis → Java**.
+Redis provides data types such as **String**, **Hash**, **List**, **Set**, **Sorted Set**, and **Stream**. These are not Java objects. To store **CustomerCacheValue**, the application must pick a Redis representation and define the **Java → Redis → Java** transformation.
 
 ~~~mermaid
 flowchart LR
-    A["CustomerCacheValue ở Java"] --> B{"Chọn biểu diễn"}
-    B --> H["Redis Hash: nhiều field"]
-    B --> J["JSON / bytes đã serialize"]
+    A["CustomerCacheValue in Java"] --> B{"Choose representation"}
+    B --> H["Redis Hash: multiple fields"]
+    B --> J["Serialized JSON / bytes"]
     H --> RH["HSET, HGET, HMGET, HGETALL"]
     J --> RS["SET, GET"]
-    RH --> D["Tái tạo object Java"]
+    RH --> D["Reconstruct Java object"]
     RS --> D
 ~~~
 
-Với cùng đối tượng:
+Given the same object:
 
 ~~~java
 import java.time.Instant;
@@ -46,7 +46,7 @@ public record CustomerCacheValue(
 ) {}
 ~~~
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 ~~~text
 schemaVersion = 2
@@ -57,12 +57,12 @@ loyaltyPoints = 150
 updatedAt     = 2026-11-29T09:00:00Z
 ~~~
 
-Hai biểu diễn có thể như sau:
+Two possible representations look like:
 
 ~~~text
 Redis key = lp:prod:customers:v2:tenant:<t>:customer:<id>
 
-Cách A - Hash:
+Option A - Hash:
   HGETALL <key>
     schema_version -> "2"
     tenant_id      -> "org-42"
@@ -71,39 +71,39 @@ Cách A - Hash:
     loyalty_points -> "150"
     updated_at     -> "2026-11-29T09:00:00Z"
 
-Cách B - String:
+Option B - String:
   GET <key>
     {"schemaVersion":2,"tenantId":"org-42",
      "customerId":"customer-100","displayName":"Mai Tran",
      "loyaltyPoints":150,"updatedAt":"2026-11-29T09:00:00Z"}
 ~~~
 
-**<t>** và **<id>** là các token định danh đã được encode theo quy ước key của hệ thống, không phải ký tự thật phải gửi lên Redis. Dù dữ liệu có vẻ giống nhau, **Redis TYPE** của key ở cách A là **hash**, ở cách B là **string**. Không thể dùng **HGETALL** trên String hoặc **GET** trên Hash.
+**<t>** and **<id>** are identifier tokens encoded per the system's key convention, not literal characters sent to Redis. Even though the data looks similar, the **Redis TYPE** of the key in Option A is **hash**, and in Option B is **string**. You cannot run **HGETALL** on a String or **GET** on a Hash.
 
-### Quy tắc lựa chọn đầu tiên
+### Initial Selection Rules
 
-| Câu hỏi | Hash thường thuận lợi | Serialized String thường thuận lợi |
+| Question | Hash Often Fits Better | Serialized String Often Fits Better |
 | --- | --- | --- |
-| Cần cập nhật một vài thuộc tính thường xuyên? | Có, HSET/HINCRBY theo field | Cần đọc-sửa-ghi hoặc cơ chế update khác |
-| Cấu trúc nhiều cấp, mảng, object phức tạp? | Phải flatten hoặc lưu JSON ở field | JSON mô tả lồng nhau tự nhiên hơn |
-| Cần đọc đúng vài thuộc tính? | HGET/HMGET | GET toàn payload; tự parse/lấy field |
-| Cần object snapshot đồng nhất của một lần ghi? | Có thể ghi nhiều field bằng một HSET | SET toàn JSON trong một command |
-| Muốn trao đổi dữ liệu với công cụ/ngôn ngữ khác? | Có, nếu thống nhất tên field và cách mã hóa giá trị | Có, nếu dùng JSON/schema chuẩn |
-| Cần giữ nhiều thuộc tính ở cùng TTL? | Key-level TTL | Key-level TTL |
-| Muốn migration từng field dễ dàng? | Có thể dễ hơn nhưng phải xử lý field cũ | Thường cần version và codec/backfill |
-| Dữ liệu nhỏ, luôn đọc toàn object? | Có thể dùng | Thường đơn giản hơn |
+| Need to update a few attributes frequently? | Yes, HSET/HINCRBY per field | Requires read-modify-write or another update mechanism |
+| Nested structures, arrays, complex objects? | Must flatten or embed JSON in fields | JSON expresses nesting naturally |
+| Need to read just a couple of attributes? | HGET/HMGET | GET entire payload; parse/extract fields |
+| Need a consistent single-write object snapshot? | Multi-field HSET writes multiple fields in one command | SET entire JSON in one command |
+| Need cross-tool/cross-language exchange? | Yes, if field names and value encodings are agreed | Yes, if using standard JSON/schema |
+| Need multiple attributes sharing one TTL? | Key-level TTL | Key-level TTL |
+| Want easy per-field evolution/migration? | Can be easier, though old fields must be handled | Usually requires versioning and codecs/backfills |
+| Small object, always read in full? | Can be used | Often simpler |
 
-**Không có lựa chọn luôn nhanh hơn.** Hiệu năng phụ thuộc số field, độ lớn value, kiểu serializer, số lần round-trip, tần suất cập nhật và mức độ tải. Hãy đo thay vì quyết định chỉ dựa trên cú pháp.
+**Neither option is universally faster.** Performance depends on field count, value size, serializer choice, round trips, update frequency, and load. Measure instead of deciding based purely on syntax.
 
-## 2. Thiết kế key, tenant và quyền truy cập trước khi thiết kế value
+## 2. Design Keys, Tenants, and Access Control Before Designing Values
 
-Cả Hash và JSON đều nằm dưới một **Redis key**. Trước khi ghi object, cần quyết định key thuộc **môi trường, service, tenant, loại tài nguyên và phiên bản** nào.
+Both Hashes and JSON live under a **Redis key**. Before writing an object, decide the key's **environment, service, tenant, resource type, and version**.
 
 ~~~text
 lp:prod:customers:v2:tenant:<encodedTenantId>:customer:<encodedCustomerId>
 ~~~
 
-Trong ví dụ Java dưới đây, ta giả định một factory đã xác thực/encode ID:
+In the Java examples below, assume a factory validates and encodes IDs:
 
 ~~~java
 public interface CustomerRedisKeys {
@@ -111,29 +111,29 @@ public interface CustomerRedisKeys {
 }
 ~~~
 
-**CustomerRedisKeys** là một interface minh họa. Bản triển khai production cần đặt prefix cố định từ cấu hình, encode các thành phần động không nhập nhằng, giới hạn chiều dài và tránh dấu phân cách hoặc hash tag do user chèn. Không tự dùng email, số điện thoại, token bí mật làm Redis key.
+**CustomerRedisKeys** is an illustrative interface. A production implementation must read a fixed prefix from configuration, encode dynamic segments unambiguously, enforce length limits, and reject user-injected delimiters or hash tags. Never use emails, phone numbers, or secret tokens as Redis keys.
 
-**TenantId phải xuất phát từ ngữ cảnh đã được xác thực/ủy quyền.** Việc Redis key có prefix **tenant:org-42** không tự ngăn một client có quyền GET đọc khóa đó. Redis ACL/network isolation và application authorization vẫn cần thiết.
+**TenantId must originate from an authenticated/authorized context.** Simply prefixing a Redis key with **tenant:org-42** does not stop a client with GET privileges from reading that key. Redis ACLs/network isolation and application-layer authorization are still required.
 
-Một **key dùng đúng một kiểu Redis** cho mỗi version schema. Nếu v1 lưu JSON String còn v2 lưu Hash, hãy đổi prefix/version hoặc triển khai migration được kiểm soát. Nếu cùng key bị hai writer dùng GET và HSET, lỗi **WRONGTYPE** có thể xảy ra.
+A **key uses strictly one Redis type** per schema version. If v1 stores a JSON String and v2 stores a Hash, change the prefix/version or execute a controlled migration. If two writers call GET and HSET on the same key, **WRONGTYPE** errors occur.
 
-## 3. Redis Hash: một key chứa nhiều field/value
+## 3. Redis Hash: One Key Containing Multiple Field/Value Pairs
 
-Hash là một map field → value do Redis quản lý. Những command tiêu biểu:
+A Hash is a field → value map managed by Redis. Common commands:
 
-| Redis command | Ý nghĩa | Điểm cần lưu ý |
+| Redis command | Meaning | Things to Watch |
 | --- | --- | --- |
-| **HSET key field value** | Ghi một field hoặc nhiều cặp field/value | Một command có semantics nguyên tử trong Redis |
-| **HGET key field** | Đọc một field | Có thể trả nil nếu field hoặc key không tồn tại |
-| **HMGET key f1 f2** | Đọc nhiều field được chỉ định | Có thể trả nil cho từng field |
-| **HGETALL key** | Lấy toàn bộ field và value | Chi phí tăng theo số field và kích thước Hash |
-| **HDEL key field** | Xóa field | Không đồng nghĩa xóa toàn bộ key nếu còn field khác |
-| **HEXISTS key field** | Kiểm tra field tồn tại | Kết quả tại thời điểm thực thi, không khóa các writer khác |
-| **HLEN key** | Số field | Không phải số object Java |
-| **HINCRBY key field n** | Tăng số nguyên trong field | Tránh read-modify-write cho một bộ đếm số nguyên |
-| **HSCAN key cursor** | Duyệt field theo cursor | COUNT là gợi ý, có thể lặp/không là snapshot |
+| **HSET key field value** | Write one field or multiple field/value pairs | Single command with atomic semantics in Redis |
+| **HGET key field** | Read one field | Returns nil if field or key does not exist |
+| **HMGET key f1 f2** | Read multiple specified fields | Returns nil individually for missing fields |
+| **HGETALL key** | Fetch all fields and values | Cost scales with field count and Hash size |
+| **HDEL key field** | Delete field | Does not delete the key if other fields remain |
+| **HEXISTS key field** | Check field existence | Result at execution time; does not lock other writers |
+| **HLEN key** | Number of fields | Not the count of Java objects |
+| **HINCRBY key field n** | Increment integer inside a field | Avoids read-modify-write for an integer counter |
+| **HSCAN key cursor** | Cursor-based field traversal | COUNT is a hint; may yield duplicates / non-snapshot |
 
-Ví dụ thao tác:
+Example commands:
 
 ~~~text
 HSET customer:100 schema_version 2 tenant_id org-42 customer_id customer-100 display_name "Mai Tran" loyalty_points 150
@@ -143,23 +143,23 @@ HINCRBY customer:100 loyalty_points 5
 HGETALL customer:100
 ~~~
 
-**Lệnh HSET nhiều cặp field/value** thực thi như một command, tránh trạng thái trung gian giữa từng HSET riêng lẻ mà các client khác có thể nhìn thấy. Nhưng việc cập nhật ba field cùng lúc vẫn có thể ghi đè dữ liệu mới hơn nếu không kiểm soát version/đồng thời.
+**A multi-pair HSET** executes as one command, preventing other clients from seeing partially updated intermediate states across individual HSETs. However, updating three fields together can still overwrite newer data if concurrency/versioning is unchecked.
 
-### 3.1. Kiểu dữ liệu của field cần định nghĩa ở adapter
+### 3.1. Field Data Types Must Be Defined in the Adapter
 
-Redis Hash không lưu đối tượng Java kiểu **Instant** hay **long** dưới metadata Java. Với **StringRedisTemplate**, ta thường biểu diễn:
+Redis Hashes do not store Java types like **Instant** or **long** with Java metadata. With **StringRedisTemplate**, we typically encode:
 
-- **schema_version**: chuỗi số nguyên theo contract, ví dụ **"2"**.
-- **loyalty_points**: chuỗi số nguyên base 10, không dùng Double cho số đếm/ngân sách cần chính xác.
-- **updated_at**: ISO-8601 UTC như **2026-11-29T09:00:00Z**.
-- **display_name**: UTF-8 String theo serializer.
-- **null**: phải quy định là thiếu field, chuỗi rỗng, sentinel hay không hợp lệ. Không ngầm coi **"null"** là Java null.
+- **schema_version**: integer string per contract, e.g. **"2"**.
+- **loyalty_points**: base-10 integer string; never use Double for exact counts or budgets.
+- **updated_at**: ISO-8601 UTC such as **2026-11-29T09:00:00Z**.
+- **display_name**: UTF-8 String per serializer.
+- **null**: define explicitly as absent field, empty string, sentinel, or invalid. Never silently treat **"null"** as Java null.
 
-Khi parse, lỗi **NumberFormatException**, lỗi timestamp và field thiếu là lỗi dữ liệu/contract, không phải lý do tự retry kết nối Redis vô hạn.
+During parsing, **NumberFormatException**, timestamp parse errors, and missing fields are data/contract errors—not reasons to infinitely retry Redis connections.
 
-## 4. Java: ghi Hash qua StringRedisTemplate
+## 4. Java: Writing a Hash via StringRedisTemplate
 
-**StringRedisTemplate** được Spring Data Redis thiết kế để dùng key/value/hash field dưới dạng chuỗi với serializer thích hợp. Ở tầng ứng dụng, inject một template được cấu hình bởi Spring và dùng chung; không mở **RedisConnection** riêng cho từng thuộc tính.
+**StringRedisTemplate** is designed by Spring Data Redis to handle keys, values, and hash fields as strings with matching serializers. At the application layer, inject a Spring-configured shared template; never open a separate **RedisConnection** per attribute.
 
 ~~~java
 import java.time.Duration;
@@ -185,7 +185,7 @@ public final class RedisCustomerHashStore {
     public void put(CustomerCacheValue customer) {
         Objects.requireNonNull(customer);
         if (customer.schemaVersion() != 2) {
-            throw new IllegalArgumentException("Schema không hỗ trợ");
+            throw new IllegalArgumentException("Unsupported schema");
         }
 
         String key = keys.customer(
@@ -209,13 +209,13 @@ public final class RedisCustomerHashStore {
 }
 ~~~
 
-Trong ví dụ, **HashOperations.putAll** dùng operation ghi nhiều field trong một lần gọi Redis phù hợp, sau đó **expire** đặt TTL cho **key**. Nhưng hai lời gọi Java **không phải một transaction**: nếu HSET thành công mà client crash trước EXPIRE, key có thể tồn tại không có TTL. Đây là điểm cần sửa khi chính sách yêu cầu mọi cache phải tự hết hạn.
+In this example, **HashOperations.putAll** writes multiple fields in one Redis call, and **expire** sets the TTL on the **key**. However, these two Java calls **do not form a transaction**: if HSET succeeds and the client crashes before EXPIRE, the key remains without a TTL. This gap must be fixed when policy mandates every cache entry expires.
 
-**Map.of(...)** không cho key/value null. Đối tượng đưa vào cần được validate trước khi ghi: tenantId, customerId, displayName và updatedAt không null; loyaltyPoints phải trong phạm vi nghiệp vụ. Không nên bắt NullPointerException phát sinh từ Map.of rồi chuyển thành lỗi mạng.
+**Map.of(...)** disallows null keys or values. Validate inputs before writing: tenantId, customerId, displayName, and updatedAt non-null; loyaltyPoints within business bounds. Never catch NullPointerException thrown by Map.of and reclassify it as a network error.
 
-Ngoài ra, **putAll không xóa những field cũ** đang có trong Hash. Nếu v1 từng ghi **legacy_name** và v2 không còn field đó, gọi putAll theo v2 sẽ không tự loại legacy_name. Khi cần thay toàn bộ object theo một schema, phải có chiến lược cleanup/version hoặc một operation thay thế có ranh giới nguyên tử thích hợp.
+Furthermore, **putAll does not remove old fields** already present in the Hash. If v1 wrote **legacy_name** and v2 dropped that field, calling putAll for v2 leaves legacy_name behind. To replace an entire object under a schema cleanly, use a cleanup/versioning strategy or an atomic replacement operation.
 
-## 5. Java: đọc Hash và tái tạo object có kiểm tra
+## 5. Java: Reading a Hash and Validating Reconstructed Objects
 
 ~~~java
 import java.time.Instant;
@@ -234,13 +234,13 @@ public Optional<CustomerCacheValue> get(
     Map<String, String> fields = hashes.entries(key);
 
     if (fields == null || fields.isEmpty()) {
-        return Optional.empty(); // Key không tồn tại hoặc hết hạn.
+        return Optional.empty(); // Key does not exist or expired.
     }
 
     try {
         if (!"2".equals(fields.get("schema_version"))) {
             throw new IllegalArgumentException(
-                "Phiên bản Hash không được hỗ trợ");
+                "Unsupported Hash version");
         }
 
         String storedTenant =
@@ -251,7 +251,7 @@ public Optional<CustomerCacheValue> get(
         if (!storedTenant.equals(tenantId)
                 || !storedCustomer.equals(customerId)) {
             throw new IllegalStateException(
-                "Key và payload không cùng định danh");
+                "Key and payload identity mismatch");
         }
 
         return Optional.of(new CustomerCacheValue(
@@ -265,7 +265,7 @@ public Optional<CustomerCacheValue> get(
     } catch (NumberFormatException
             | DateTimeParseException failure) {
         throw new IllegalStateException(
-            "Hash có dữ liệu sai kiểu", failure);
+            "Hash contains malformed field type", failure);
     }
 }
 
@@ -274,17 +274,17 @@ private static String require(
     String value = data.get(field);
     if (value == null) {
         throw new IllegalStateException(
-            "Thiếu field bắt buộc: " + field);
+            "Missing required field: " + field);
     }
     return value;
 }
 ~~~
 
-Đoạn này là **hai method minh họa đặt trong RedisCustomerHashStore** ở phần trước; các field **redis/keys** đã được định nghĩa trong class đó. Không copy riêng hai method bên ngoài class mà mong biên dịch độc lập.
+These are **two illustrative methods placed inside RedisCustomerHashStore** from the previous section; **redis/keys** fields are defined in that class. Do not copy these two methods outside the class expecting standalone compilation.
 
-**Phân biệt cache miss và dữ liệu hỏng:** Hash rỗng thường biểu thị key không tồn tại; Hash có field sai schema/kiểu là một lỗi hợp đồng dữ liệu, cần metrics và fallback có kiểm soát. Không âm thầm trả Optional.empty cho mọi lỗi parse, vì như vậy có thể che mất một bug serializer hoặc writer đang ghi sai.
+**Distinguish cache miss from corrupted data:** An empty Hash usually indicates the key is absent; a Hash with invalid schema/types is a data-contract failure needing metrics and controlled fallback. Never silently return Optional.empty for all parse errors, as that hides serializer bugs or misbehaving writers.
 
-Khi chỉ cần tên khách hàng, tránh lấy toàn bộ Hash:
+When only the customer's name is needed, avoid fetching the entire Hash:
 
 ~~~java
 String key = keys.customer("org-42", "customer-100");
@@ -292,7 +292,7 @@ String name = redis.<String, String>opsForHash()
     .get(key, "display_name");
 ~~~
 
-Khi cần vài field, dùng **multiGet**:
+When a few fields are needed, use **multiGet**:
 
 ~~~java
 import java.util.List;
@@ -302,14 +302,14 @@ HashOperations<String, String, String> hashes =
     redis.opsForHash();
 List<String> values = hashes.multiGet(
     key, List.of("display_name", "loyalty_points"));
-// Cần kiểm tra phần tử null nếu field không tồn tại.
+// Check elements for null if a field does not exist.
 ~~~
 
-**HGET/HMGET** tiết kiệm payload khi Hash lớn và caller chỉ cần vài field. **HGETALL** có độ phức tạp tăng theo số field, nên tránh cho Hash cực lớn hoặc API chỉ dùng một phần nhỏ.
+**HGET/HMGET** saves payload bandwidth when Hashes are large and callers only need a subset of fields. **HGETALL** scales in cost with field count, so avoid it on giant Hashes or APIs needing just a few properties.
 
-## 6. TTL: Redis Hash hết hạn theo key, không chỉ theo object Java
+## 6. TTL: Redis Hashes Expire by Key, Not Just by Java Object
 
-Thông thường Redis **EXPIRE** áp cho **cả key**, bất kể key chứa String hay Hash:
+Normally Redis **EXPIRE** applies to the **entire key**, whether it holds a String or a Hash:
 
 ~~~text
 HSET customer:100 name "Mai Tran" points 150
@@ -319,27 +319,27 @@ HSET customer:100 name "Mai Nguyen"
 TTL customer:100
 ~~~
 
-**HSET** thay field trên key đang tồn tại thường **giữ TTL của key**, không tự gia hạn. Nếu business muốn sliding expiry, phải có thao tác gia hạn theo policy. Trái lại, **SET** thay toàn giá trị String thông thường sẽ đặt lại cách xử lý TTL nếu không truyền EX/PX hoặc KEEPTTL.
+**HSET** updating a field on an existing key typically **preserves the key's TTL** without extending it. If business rules want sliding expiry, explicitly refresh the TTL per policy. Conversely, **SET** replacing an entire String resets TTL handling unless EX/PX or KEEPTTL is passed.
 
-Redis phiên bản mới có tính năng **hash field expiration** (chẳng hạn HEXPIRE/HPEXPIRE trong các phiên bản hỗ trợ), nhưng không nên mặc định mọi cụm Redis và mọi Spring Data Redis client đều có API cho tính năng đó. Trong thiết kế portable, hãy xem **TTL của key** là đơn vị vòng đời cơ bản và kiểm tra tính năng theo version nếu cần TTL riêng từng field.
+Newer Redis versions introduce **hash field expiration** (such as HEXPIRE/HPEXPIRE in supported releases), yet you cannot assume every Redis cluster or Spring Data Redis client exposes APIs for it. In portable designs, treat **key TTL** as the fundamental lifecycle unit and verify version support if per-field TTL is needed.
 
-### 6.1. Tránh khoảng hở giữa HSET và EXPIRE
+### 6.1. Avoiding the Gap Between HSET and EXPIRE
 
-Với cache bắt buộc có TTL, thực thi hai lệnh độc lập:
+For caches requiring mandatory TTLs, running two independent commands:
 
 ~~~text
 HSET key f1 v1 f2 v2
--- ứng dụng crash tại đây --
+-- application crashes here --
 EXPIRE key 900
 ~~~
 
-có thể tạo key không hết hạn. Có một số hướng:
+can leave a non-expiring key. Available options:
 
-- Sử dụng **Lua script/Redis Function** để HSET và EXPIRE trong một lượt thực thi ở server.
-- Dùng **MULTI/EXEC** cho các lệnh thích hợp và hiểu rằng Redis không rollback lệnh đã thành công nếu lệnh khác lỗi runtime.
-- Đặt chính sách cleanup/reconciliation phát hiện key thiếu TTL; không coi đó là thay thế cho thao tác ghi đúng.
+- Use a **Lua script / Redis Function** to run HSET and EXPIRE in a single server-side execution.
+- Use **MULTI/EXEC** for suitable commands while remembering Redis does not roll back earlier successful commands if a later command errors at runtime.
+- Establish cleanup/reconciliation policies detecting keys missing TTLs; never treat cleanup as a substitute for proper writes.
 
-Ví dụ Java với Spring Data Redis chạy một script **HSET + EXPIRE** trên một key:
+Java example with Spring Data Redis executing an **HSET + EXPIRE** script on a single key:
 
 ~~~java
 import java.time.Duration;
@@ -374,7 +374,7 @@ public final class AtomicHashWriter {
             Duration ttl) {
         if (ttl == null || ttl.getSeconds() < 1
                 || ttl.compareTo(Duration.ofDays(1)) > 0) {
-            throw new IllegalArgumentException("TTL không hợp lệ");
+            throw new IllegalArgumentException("Invalid TTL");
         }
 
         Long result = redis.execute(
@@ -390,27 +390,27 @@ public final class AtomicHashWriter {
         );
         if (!Long.valueOf(1).equals(result)) {
             throw new IllegalStateException(
-                "Redis script không xác nhận thành công");
+                "Redis script did not confirm success");
         }
     }
 }
 ~~~
 
-Script thực thi các thao tác với một key trong một đơn vị không bị các lệnh client khác chen vào. Nó có ích để **HSET và EXPIRE đi cùng nhau** khi các đối số đã hợp lệ. Tuy nhiên, **Redis Lua không cung cấp rollback kiểu SQL nếu một lệnh trong script bị lỗi sau khi lệnh trước đã chạy**. Production phải validate dữ liệu/trạng thái key trước mutation, kiểm soát kiểu Redis, quyền ACL, timeout, kích thước script và cách xử lý lỗi. Script trên **không kiểm tra version** hoặc ngăn một writer cũ ghi đè dữ liệu mới, nên chưa giải quyết concurrency.
+The script executes operations on one key as a unit free from interleaved commands from other clients. It helps keep **HSET and EXPIRE together** once arguments are valid. However, **Redis Lua does not offer SQL-style rollback if a command in the script fails after a prior command already ran**. Production must validate data/key state prior to mutation and manage Redis types, ACL permissions, timeouts, script size, and error handling. Note this script **does not check versions** or stop an older writer from overwriting newer data, so it does not solve concurrency races.
 
-Trong Redis Cluster, script nhiều key phải thỏa giới hạn hash slot. Ví dụ trên chỉ dùng **một key**, nên không có vấn đề CROSSSLOT giữa nhiều key, miễn key được định tuyến đúng cụm.
+In Redis Cluster, multi-key scripts must obey hash-slot constraints. Because this example touches **one key**, CROSSSLOT between multiple keys does not arise as long as the key routes properly within the cluster.
 
-## 7. Serialized value: lưu toàn object thành JSON String
+## 7. Serialized Values: Storing the Whole Object as a JSON String
 
-Cách thứ hai là chuyển object Java thành JSON và gọi **SET**. Ứng dụng có thể dùng:
+The second approach converts the Java object to JSON and calls **SET**. Applications can use:
 
-- **StringRedisTemplate** với JSON tự encode/decode qua **ObjectMapper**.
-- **RedisTemplate<K,V>** với value serializer được cấu hình cụ thể.
-- Một bộ mã hóa riêng như CBOR, MessagePack hoặc Protobuf nếu team quản lý schema/compatibility thích hợp.
+- **StringRedisTemplate** with explicit JSON encode/decode via **ObjectMapper**.
+- **RedisTemplate<K,V>** with an explicitly configured value serializer.
+- A custom codec such as CBOR, MessagePack, or Protobuf if the team manages schemas and compatibility appropriately.
 
-Bài tập trung vào JSON do dễ đọc bằng công cụ, thuận lợi khi service khác ngôn ngữ và giảm phụ thuộc vào chi tiết class Java.
+This lesson focuses on JSON because it is inspectable via tools, friendly to polyglot services, and decoupled from internal Java class details.
 
-Ví dụ lệnh:
+Command example:
 
 ~~~text
 SET customer:100 '{"schemaVersion":2,"tenantId":"org-42","customerId":"customer-100","displayName":"Mai Tran","loyaltyPoints":150,"updatedAt":"2026-11-29T09:00:00Z"}' EX 900
@@ -419,29 +419,29 @@ TYPE customer:100
 TTL customer:100
 ~~~
 
-Một lệnh **SET ... EX 900** ghi JSON và TTL cùng nhau, tránh khoảng hở giữa **SET** và **EXPIRE**. Với Redis String, **SET** là một lệnh nguyên tử về thay toàn giá trị của key; không có trạng thái JSON được ghi một nửa mà client khác đọc được. Nhưng điều này **không ngăn lost update** nếu hai request cùng đọc dữ liệu cũ rồi SET giá trị mới khác nhau.
+A single **SET ... EX 900** writes JSON and TTL together, eliminating the gap between **SET** and **EXPIRE**. For a Redis String, **SET** atomically replaces the entire value of the key; no other client ever observes half-written JSON. Yet this **does not prevent lost updates** if two requests concurrently read old data and SET different new values.
 
-### So sánh trường hợp cập nhật
+### Comparing Update Scenarios
 
 ~~~text
 Hash:
   HSET customer:100 display_name "Mai Nguyen"
-  -> chỉ field display_name thay đổi.
+  -> only the display_name field changes.
 
 JSON String:
   GET customer:100
   -> deserialize object
-  -> đổi displayName trong object Java
-  -> serialize toàn object
-  SET customer:100 new-json EX 900
-  -> ghi lại toàn payload, có thể ghi đè thay đổi song song.
+  -> change displayName in Java object
+  -> serialize entire object
+  -> SET customer:100 new-json EX 900
+  -> rewrites entire payload, potentially overwriting concurrent edits.
 ~~~
 
-Hash không tự tạo sự nhất quán nghiệp vụ cho mọi field; nếu hai field cần thay đổi cùng điều kiện version, phải thực hiện nguyên tử/conditional update. JSON không nhất thiết sai: nếu object nhỏ, toàn bộ payload luôn được ghi cùng lúc và cần snapshot thống nhất, nó có thể là lựa chọn đơn giản.
+Hashes do not automatically create business-level consistency across multiple fields; if two fields must update conditionally together, perform an atomic/conditional update. Nor is JSON inherently wrong: if the object is small, the entire payload is always replaced together, and a cohesive snapshot is needed, JSON can be simpler.
 
-## 8. Java: JSON codec với Jackson ObjectMapper
+## 8. Java: JSON Codec Using Jackson ObjectMapper
 
-Một cách an toàn, dễ kiểm soát là serialize một kiểu Java **được chỉ định rõ**, thay vì bật polymorphic deserialization tùy ý theo tên class do dữ liệu Redis cung cấp.
+A safe, controllable pattern serializes **one explicitly specified Java type**, rather than enabling arbitrary polymorphic deserialization driven by class names embedded in Redis data.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -462,7 +462,7 @@ public final class CustomerJsonCodec {
             throws JsonProcessingException {
         if (value == null || value.schemaVersion() != 2) {
             throw new IllegalArgumentException(
-                "Không thể serialize schema này");
+                "Cannot serialize this schema");
         }
         return mapper.writeValueAsString(value);
     }
@@ -473,18 +473,18 @@ public final class CustomerJsonCodec {
             mapper.readValue(json, CustomerCacheValue.class);
         if (value == null || value.schemaVersion() != 2) {
             throw new IllegalArgumentException(
-                "Schema JSON không được hỗ trợ");
+                "Unsupported JSON schema");
         }
         return value;
     }
 }
 ~~~
 
-**JavaTimeModule** cho phép xử lý **Instant** theo cấu hình Jackson phù hợp. Tùy dependency/version, module được cấu hình qua Spring Boot ObjectMapper, nhưng **không được đoán**: cần test round-trip. Khi dùng Spring Boot, có thể inject ObjectMapper đã được cấu hình chung, thay vì tự tạo nhiều instance với các quy tắc thời gian khác nhau.
+**JavaTimeModule** handles **Instant** according to Jackson's configured behavior. Depending on dependency versions, Spring Boot's ObjectMapper configures modules automatically, yet **never guess**: write round-trip tests. In Spring Boot, inject the shared configured ObjectMapper instead of creating divergent instances with conflicting timestamp rules.
 
-**Đừng bật Jackson default typing không giới hạn trên dữ liệu không tin cậy.** JSON chứa metadata class tùy ý, hoặc Java native serialization từ nguồn bị thao túng, có thể tạo rủi ro deserialize kiểu không mong muốn. Ưu tiên kiểu đích rõ và JSON schema/validator do service kiểm soát.
+**Never enable unrestricted Jackson default typing on untrusted data.** JSON containing arbitrary class metadata, or Java native serialization from tampered sources, creates deserialization security risks. Prefer explicit target types and service-controlled JSON schemas/validators.
 
-## 9. Java: lưu và đọc JSON bằng StringRedisTemplate
+## 9. Java: Storing and Reading JSON with StringRedisTemplate
 
 ~~~java
 import java.time.Duration;
@@ -516,7 +516,7 @@ public final class RedisCustomerJsonStore {
             customer.tenantId(), customer.customerId());
         String json = codec.encode(customer);
 
-        // Một SET với TTL, không có HSET/EXPIRE tách rời.
+        // Single SET with TTL, no split HSET/EXPIRE.
         redis.opsForValue().set(key, json, CACHE_TTL);
     }
 
@@ -534,44 +534,44 @@ public final class RedisCustomerJsonStore {
         if (!tenantId.equals(value.tenantId())
                 || !customerId.equals(value.customerId())) {
             throw new IllegalStateException(
-                "JSON chứa sai tenantId/customerId");
+                "JSON contains mismatched tenantId/customerId");
         }
         return Optional.of(value);
     }
 }
 ~~~
 
-Mẫu này có những ưu điểm:
+Advantages of this pattern:
 
-- **GET/SET** rõ ràng; Redis không cần biết field Java bên trong JSON.
-- **SET với Duration** đặt TTL cùng lượt ghi.
-- Có schemaVersion và kiểm tra tenantId/customerId để không chấp nhận một JSON bị ghi nhầm key.
-- Có thể kiểm tra dữ liệu bằng Redis CLI hoặc công cụ quản trị như một chuỗi JSON.
+- Clean **GET/SET**; Redis does not need to know Java fields inside the JSON.
+- **SET with Duration** applies TTL atomically alongside the write.
+- Checks schemaVersion and tenantId/customerId so JSON placed under the wrong key is rejected.
+- Inspectable as readable JSON via Redis CLI or administrative tools.
 
-Và những giới hạn:
+And limitations:
 
-- Cập nhật một field phải encode và ghi lại **toàn JSON**, trừ khi dùng RedisJSON hoặc một giải pháp update khác được triển khai riêng.
-- Nếu object lớn, mỗi lần ghi có thêm chi phí serialize, network và tạo chuỗi/byte mới.
-- Nếu schema đổi, decoder cũ có thể không hiểu field/enum mới. Phải có versioning và migration.
-- **JsonProcessingException** là lỗi mapping/payload, không nên được biến thành “cache miss” hoặc retry mạng vô hạn.
-- Khi Redis không phải nguồn dữ liệu chính, một cache miss/corruption có thể fallback tới dữ liệu nguồn với rate limit và metrics; không trả dữ liệu tenant khác chỉ vì codec parse được.
+- Updating a single field requires encoding and rewriting the **entire JSON**, unless deploying RedisJSON or another dedicated update mechanism.
+- For large objects, every write incurs full serialization, network bandwidth, and string/byte allocation overhead.
+- When schemas change, older decoders may fail on new fields/enums. Versioning and migrations are required.
+- **JsonProcessingException** is a mapping/payload failure, which should never become a “cache miss” or trigger infinite network retries.
+- When Redis is not the authoritative store, cache misses or corruption can fall back to the authoritative source under rate limits and metrics; never return another tenant's data simply because the codec parsed it.
 
-## 10. RedisTemplate: serializer của key, value, hashKey và hashValue là độc lập
+## 10. RedisTemplate: Key, Value, HashKey, and HashValue Serializers Are Independent
 
-Spring Data Redis cho phép dùng **RedisTemplate<K,V>** với serializer riêng. Bốn khái niệm cần phân biệt:
+Spring Data Redis allows configuring **RedisTemplate<K,V>** with distinct serializers. Four components must be distinguished:
 
-| Thành phần | Thực chất được serialize | Ví dụ lựa chọn |
+| Component | What It Actually Serializes | Example Choice |
 | --- | --- | --- |
-| **keySerializer** | Tên Redis key | StringRedisSerializer |
-| **valueSerializer** | Giá trị của Redis String và cấu trúc tương ứng theo API | JSON serializer có kiểu cụ thể |
-| **hashKeySerializer** | Tên field trong Redis Hash | StringRedisSerializer |
-| **hashValueSerializer** | Giá trị của field trong Redis Hash | StringRedisSerializer, JSON serializer hoặc serializer có schema |
+| **keySerializer** | Redis key name | StringRedisSerializer |
+| **valueSerializer** | Value of Redis String and matching value APIs | Typed JSON serializer |
+| **hashKeySerializer** | Field name in Redis Hash | StringRedisSerializer |
+| **hashValueSerializer** | Field value in Redis Hash | StringRedisSerializer, JSON serializer, or schema serializer |
 
-**Thay valueSerializer không tự đổi hashValueSerializer.** Nếu một service cấu hình chỉ key và value, sau đó gọi HashOperations, dữ liệu hash field có thể được encode theo serializer mặc định/khác mong đợi. Dấu hiệu là HGETALL trả chuỗi byte không đọc được hoặc một service đọc field bằng StringRedisTemplate không thấy đúng tên.
+**Changing valueSerializer does not automatically change hashValueSerializer.** If a service only configures key and value serializers and then invokes HashOperations, hash field data may be encoded using a default or unexpected serializer. Symptoms include HGETALL returning unreadable binary bytes or a service reading fields via StringRedisTemplate failing to find field names.
 
-### 10.1. Một RedisSerializer kiểu cụ thể
+### 10.1. A Type-Specific RedisSerializer
 
-Thay vì serialize object bằng Java native binary, có thể định nghĩa serializer JSON theo kiểu **CustomerCacheValue**:
+Instead of serializing objects via Java native binary, define a JSON serializer typed specifically to **CustomerCacheValue**:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -596,13 +596,13 @@ public final class CustomerJsonRedisSerializer
         }
         if (value.schemaVersion() != 2) {
             throw new SerializationException(
-                "Chỉ hỗ trợ schemaVersion=2");
+                "Only schemaVersion=2 is supported");
         }
         try {
             return mapper.writeValueAsBytes(value);
         } catch (JsonProcessingException failure) {
             throw new SerializationException(
-                "Không serialize được CustomerCacheValue", failure);
+                "Unable to serialize CustomerCacheValue", failure);
         }
     }
 
@@ -617,20 +617,20 @@ public final class CustomerJsonRedisSerializer
                 mapper.readValue(data, CustomerCacheValue.class);
             if (value == null || value.schemaVersion() != 2) {
                 throw new SerializationException(
-                    "Schema JSON không được hỗ trợ");
+                    "Unsupported JSON schema");
             }
             return value;
         } catch (JsonProcessingException failure) {
             throw new SerializationException(
-                "JSON Redis không hợp lệ", failure);
+                "Invalid Redis JSON", failure);
         }
     }
 }
 ~~~
 
-Ở đây mapper là một dependency được cấu hình cho **Java records và Instant**. Trong production nên kiểm tra null contract, giới hạn kích thước payload, trường thiếu, payload dữ liệu cũ và xử lý exception theo quy tắc domain. Đoạn code tránh Deserialize vào **Object.class** cùng type name lấy từ dữ liệu tùy ý.
+Here `mapper` is configured for **Java records and Instant**. Production code should enforce null contracts, payload size limits, missing-field checks, legacy payload handling, and domain-appropriate exception handling. The code avoids deserializing into **Object.class** with arbitrary type names from payloads.
 
-### 10.2. Cấu hình template với serializer tường minh
+### 10.2. Configuring the Template with Explicit Serializers
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -664,9 +664,9 @@ public class CustomerRedisConfig {
 }
 ~~~
 
-Với **RedisTemplate<String, CustomerCacheValue>**, thao tác **opsForValue().set(key, customer, ttl)** sẽ dùng valueSerializer đã chỉ định. Trong cấu hình trên, hash values vẫn dùng **StringRedisSerializer**, có nghĩa một **HashOperations** sử dụng template đó phải được gọi với giá trị field tương thích String, không phải tự động serialize **CustomerCacheValue** vào từng field.
+With **RedisTemplate<String, CustomerCacheValue>**, **opsForValue().set(key, customer, ttl)** uses the designated valueSerializer. In this config, hash values remain **StringRedisSerializer**, meaning any **HashOperations** on this template must pass String-compatible field values rather than expecting automatic serialization of **CustomerCacheValue** into individual fields.
 
-Ví dụ code tiêu thụ:
+Consumer example:
 
 ~~~java
 import java.time.Duration;
@@ -693,11 +693,11 @@ public final class TypedCustomerCache {
 }
 ~~~
 
-**Cần tránh phụ thuộc default serializer** khi nhiều service hoặc thư viện cùng truy cập Redis. Đặc biệt, **JdkSerializationRedisSerializer** tạo biểu diễn gắn với Java class và có rủi ro bảo mật khi deserialize dữ liệu không tin cậy; không dùng Java native serialization làm chuẩn trao đổi cross-service. Nếu dự án dùng RedisTemplate mặc định, kiểm tra lại mọi serializer đã được thiết lập trước khi rollout.
+**Avoid relying on default serializers** when multiple services or libraries share Redis. In particular, **JdkSerializationRedisSerializer** produces class-coupled formats and carries security risks when deserializing untrusted data; never use Java native serialization as a cross-service exchange format. If a project uses a default RedisTemplate, inspect all configured serializers before rollout.
 
-## 11. Vì sao hai service cùng dùng RedisTemplate vẫn có thể không đọc được dữ liệu?
+## 11. Why Might Two Services Using RedisTemplate Still Fail to Read Each Other's Data?
 
-Hãy xét hai service:
+Consider two services:
 
 ~~~text
 Service A:
@@ -713,33 +713,33 @@ Service B:
   hashValueSerializer = JDK binary
 ~~~
 
-Mặc dù cả hai dùng tên Java logic **customer:100**, tên key trên Redis thực sự có thể là hai dãy byte khác nhau. Service B cũng không tự giải mã JSON mà service A ghi. Vì Redis dùng byte, điều cần tương thích là **wire format**, không phải tên interface Java.
+Although both use the logical Java key **customer:100**, the actual key names in Redis are two different byte arrays. Nor can Service B decode JSON written by Service A. Because Redis operates on bytes, compatibility requires matching the **wire format**, not just Java interface names.
 
-Các lỗi thường gặp:
+Common failures:
 
-- **GET** trả null do key được serialize thành bytes khác nhau.
-- **WRONGTYPE** khi tưởng String nhưng thực ra key là Hash.
-- **SerializationException** khi JSON bị giải bằng JDK serializer hoặc ngược lại.
-- **ClassNotFoundException**/không tương thích class trong dữ liệu JDK serialization sau refactor package.
-- **Instant** bị diễn giải khác do thiếu JavaTimeModule hoặc cấu hình timestamp.
-- Field tên khác do naming policy của Jackson hoặc Redis Hash mapper.
-- Một service ghi String **"null"**, service khác nghĩ key bị thiếu.
+- **GET** returns null because keys were serialized to different bytes.
+- **WRONGTYPE** when expecting a String while the key is actually a Hash.
+- **SerializationException** when JSON is decoded by a JDK serializer or vice versa.
+- **ClassNotFoundException** / class incompatibility in JDK-serialized payloads after package refactoring.
+- **Instant** interpreted differently due to missing JavaTimeModule or differing timestamp configs.
+- Differing field names caused by Jackson naming policies or Redis Hash mappers.
+- One service writes the literal String **"null"**, while another treats it as an absent key.
 
-Để xác minh, dùng Redis CLI hoặc native client xem **TYPE**, **TTL**, **HGETALL**, **GET** và raw bytes trong môi trường kiểm thử. Đừng kết luận cache không có dữ liệu chỉ vì một RedisTemplate khác config đọc ra null.
+To verify, inspect **TYPE**, **TTL**, **HGETALL**, **GET**, and raw bytes in a test environment using Redis CLI or a native client. Never conclude the cache is empty just because a differently configured RedisTemplate returns null.
 
-## 12. Cập nhật đồng thời: Hash và JSON đều cần hợp đồng
+## 12. Concurrent Updates: Both Hash and JSON Need Contracts
 
-Giả sử cùng khách hàng có **loyaltyPoints = 150**. Hai worker cùng xử lý cộng 10 điểm:
+Suppose a customer has **loyaltyPoints = 150**. Two workers simultaneously add 10 points:
 
 ~~~text
 Worker A: GET -> points = 150
 Worker B: GET -> points = 150
 Worker A: SET JSON points = 160
 Worker B: SET JSON points = 160
-Kết quả 160, đáng lẽ 170 nếu có hai giao dịch cộng điểm.
+Result is 160, though it should be 170 after two point-adding transactions.
 ~~~
 
-Nếu lưu Hash và dùng **HINCRBY**, hai phép tăng trên cùng field được server áp theo từng command nguyên tử:
+If stored as a Hash using **HINCRBY**, both increments on the same field are applied atomically per command on the server:
 
 ~~~java
 String key = keys.customer("org-42", "customer-100");
@@ -747,25 +747,25 @@ Long newTotal = redis.<String, String>opsForHash()
     .increment(key, "loyalty_points", 10L);
 ~~~
 
-**Cảnh báo:** code trên giả định key đã tồn tại với đúng kiểu **Hash**, field có giá trị số nguyên hợp lệ, và nghiệp vụ cho phép tăng điểm. Nếu key đã hết hạn hoặc chưa tồn tại, **HINCRBY** có thể tạo key/field mới, khiến một “object khách hàng” bị thiếu schema, tenant và metadata. Nếu yêu cầu chỉ tăng khi object tồn tại, cần Lua/conditional logic phù hợp.
+**Warning:** This code assumes the key already exists with type **Hash**, the field holds a valid integer, and business logic permits incrementing. If the key expired or never existed, **HINCRBY** creates a new key/field—leaving a partial “customer object” missing schema, tenant, and metadata. If incrementing is only allowed on an existing object, use Lua or conditional logic.
 
-Ngoài ra, **HINCRBY không idempotent**. Nếu Redis xử lý tăng rồi phản hồi mất, client retry mù có thể cộng điểm hai lần. Dùng operationId/deduplication ở nguồn dữ liệu có bảo đảm phù hợp khi đây là nghiệp vụ quan trọng.
+Furthermore, **HINCRBY is not idempotent**. If Redis increments and the response drops, a blind client retry adds points twice. Use an operationId/deduplication mechanism in a datastore with appropriate guarantees for critical business effects.
 
-### 12.1. Version field và optimistic update cho Hash
+### 12.1. Version Field and Optimistic Updates for Hashes
 
-Với workflow cập nhật trạng thái dựa trên version, một script có thể kiểm tra version và cập nhật nhiều field trước khi trả kết quả:
+For version-guarded state updates, a script can verify the version and update multiple fields before returning:
 
 ~~~lua
--- KEYS[1] là Redis Hash của một customer.
--- ARGV[1] = expected version hiện tại
--- ARGV[2] = display_name mới
+-- KEYS[1] is a customer's Redis Hash.
+-- ARGV[1] = current expected version
+-- ARGV[2] = new display_name
 -- ARGV[3] = next version
 local current = redis.call('HGET', KEYS[1], 'version')
 if not current then
-  return -1  -- Hash không tồn tại hoặc thiếu version.
+  return -1  -- Hash does not exist or lacks version.
 end
 if current ~= ARGV[1] then
-  return 0   -- Có writer khác đã thay version.
+  return 0   -- Another writer updated the version.
 end
 
 redis.call('HSET', KEYS[1],
@@ -774,68 +774,68 @@ redis.call('HSET', KEYS[1],
 return 1
 ~~~
 
-Trong Java, caller phải truyền **nextVersion** được tính từ **expectedVersion**, xử lý trạng thái -1/0/1 và kiểm tra đầu vào. Script trên minh họa CAS, không bao gồm ràng buộc schema/tenant trong dữ liệu Hash và không được gọi thành một giao dịch nhiều datastore. Lua không rollback kiểu SQL nếu một thao tác đã chạy rồi thao tác sau lỗi runtime; validate toàn bộ điều kiện quan trọng trước mutation.
+In Java, the caller passes **nextVersion** computed from **expectedVersion**, handles statuses `-1`/`0`/`1`, and validates inputs. This script illustrates CAS; it omits schema/tenant validation inside Hash data and cannot act as a cross-datastore transaction. Lua does not offer SQL-style rollback if a command executes and a later command hits a runtime error; validate all critical conditions prior to mutation.
 
-**Điều kiện tiên quyết của ví dụ CAS:** Hash phải có field **version** (ví dụ tạo lần đầu với version=1). Các mẫu Hash ở mục trước chỉ ghi **schema_version**, chưa tạo field **version**; đây là hai field khác mục đích. Khi chọn cơ chế optimistic locking, cần bổ sung version vào thao tác tạo mới, luôn tăng nó ở đường cập nhật, và **không gọi putAll vô điều kiện** trên object cũ vì việc đó sẽ bỏ qua CAS.
+**Prerequisite for the CAS example:** The Hash must have a **version** field (e.g. initialized at version=1 on creation). Earlier Hash examples wrote **schema_version** without creating a **version** field; these two fields serve different purposes. When adopting optimistic locking, include `version` on creation, increment it on every update path, and **never call unconditional putAll** on existing objects since that bypasses CAS.
 
-**HSET chỉ sửa field và thường giữ TTL key đang có**; script này không tự đặt TTL cho Hash thiếu hạn. Nếu nghiệp vụ yêu cầu “mỗi phiên có hard expiry”, việc gia hạn/giữ TTL phải được thêm vào hợp đồng chứ không dựa vào sự tồn tại của version.
+**HSET only modifies fields and normally preserves the existing key TTL**; this script does not set a TTL on a Hash lacking an expiry. If business rules demand “hard session expiry”, TTL maintenance/enforcement must be explicitly part of the contract rather than relying on the version field.
 
-### 12.2. JSON read-modify-write cần WATCH hoặc mô hình khác
+### 12.2. JSON Read-Modify-Write Needs WATCH or Another Model
 
-Với JSON String, **GET → deserialize → sửa → SET** không an toàn khi nhiều writer cạnh tranh. Redis cung cấp **WATCH/MULTI/EXEC** để phát hiện key đổi giữa lúc đọc và lúc thực thi SET; client cần giữ đúng connection và xử lý conflict. Hoặc thiết kế một script/RedisJSON module (nếu được triển khai) với update có điều kiện phù hợp.
+With JSON Strings, **GET → deserialize → modify → SET** is unsafe under competing writers. Redis provides **WATCH/MULTI/EXEC** to detect key modifications between reading and executing SET; clients must retain the same connection and handle conflicts. Alternatively, design a Lua script or use RedisJSON (if deployed) with conditional updates.
 
-Không mặc định Lua của Redis lõi có hàm cập nhật một thuộc tính JSON bên trong String. Nếu script chỉ thao tác byte String, nó cần tự xử lý JSON hoặc nhận payload đã chuẩn bị ở Java; với JSON phức tạp, phương án đọc-sửa-ghi an toàn có thể đắt hoặc không thuận tiện bằng Hash.
+Do not assume core Redis Lua has a built-in function to patch one JSON property inside a String. When a script operates solely on String bytes, it must parse JSON itself or accept a payload prepared in Java; for complex JSON, safe read-modify-write can be more expensive or awkward than a Hash.
 
-Trong cả hai cách, nếu nhiều service cùng sửa state quan trọng, cân nhắc **MongoDB/Cassandra/Neo4j làm nguồn dữ liệu chính** phù hợp với mô hình truy cập, còn Redis giữ cache/projection. Redis cũng có persistence/replication nhưng phải thiết kế đúng nếu được chọn làm nguồn dữ liệu chính, không thể lấy TTL/cache semantics làm bảo đảm giao dịch hay durability.
+In either approach, when multiple services modify critical state concurrently, consider **MongoDB/Cassandra/Neo4j as the primary data source** tailored to the access pattern while Redis serves as cache/projection. Redis supports persistence and replication, yet must be deliberately architected if chosen as primary storage—TTL/cache semantics do not provide transaction or durability guarantees.
 
-## 13. Tính nhất quán giữa nhiều field và xung đột writer
+## 13. Consistency Across Multiple Fields and Writer Contention
 
-Khi ghi **HSET nhiều cặp**, các field trong command đó được cập nhật cùng lượt; nhưng trường hợp sau vẫn có thể xảy ra:
+When issuing a **multi-pair HSET**, all fields in that command update together; however, the following scenario can still happen:
 
 ~~~text
-Writer A đọc phiên bản v2, loyalty=150.
-Writer B tăng loyalty bằng HINCRBY -> 170.
-Writer A gọi putAll với object cũ -> loyalty=150.
-Kết quả mất cập nhật của B.
+Writer A reads version v2, loyalty=150.
+Writer B increments loyalty via HINCRBY -> 170.
+Writer A calls putAll with old object -> loyalty=150.
+Result: B's update is lost.
 ~~~
 
-Từ đó:
+Therefore:
 
-- Nếu field do nhiều luồng ghi, **không dùng full object putAll vô điều kiện** để update.
-- Dùng **HINCRBY** cho counter khi phù hợp; CAS/version cho update phụ thuộc trạng thái hiện tại.
-- Tách những field có owner và nhịp cập nhật khác nhau nếu một Hash chung tạo cạnh tranh.
-- Nếu cần một snapshot toàn object thuộc transaction logic, cân nhắc một lệnh HSET nhiều field với version check hoặc SET JSON theo CAS; không gộp nhiều lệnh độc lập rồi kỳ vọng chúng all-or-nothing.
-- Đối với multi-key operations, Redis Cluster có ràng buộc **hash slot**; nếu cần script nhiều key, đặt hash tags theo phạm vi aggregate phù hợp, tránh dồn mọi key một tenant vào một slot quá nóng.
+- If fields are updated by multiple writers, **never update using unconditional full-object putAll**.
+- Use **HINCRBY** for counters when suitable; use CAS/versioning for state-dependent updates.
+- Split fields with distinct owners and update cadences if a shared Hash causes contention.
+- If a logical transaction snapshot across the object is required, consider a multi-field HSET guarded by version checks or a CAS JSON SET; never group independent commands expecting all-or-nothing semantics.
+- For multi-key operations, Redis Cluster enforces **hash-slot** constraints; if multi-key scripts are required, assign hash tags at an appropriate aggregate scope without packing every tenant key into one hot slot.
 
-**Redis MULTI/EXEC không cung cấp rollback đầy đủ nếu một command lỗi runtime.** Không dùng nó như bảo đảm ACID kiểu RDBMS cho giao dịch phức tạp nhiều đối tượng.
+**Redis MULTI/EXEC does not provide full rollback if a command fails at runtime.** Never use it as an RDBMS-style ACID guarantee for complex multi-object transactions.
 
-## 14. Khi nào chọn Hash, khi nào chọn JSON và khi nào không chọn Redis?
+## 14. When to Choose Hash, When to Choose JSON, and When Not to Choose Redis?
 
-| Tình huống | Lựa chọn khởi đầu | Lý do |
+| Scenario | Starting Choice | Reason |
 | --- | --- | --- |
-| Hồ sơ nhỏ, API luôn đọc cả object | JSON String | Một GET, schema rõ và codec dễ tái sử dụng |
-| Một số field số nguyên được cập nhật thường xuyên | Hash | HINCRBY/HSET đúng field, tránh serialize toàn object |
-| Lưu session với một số thuộc tính đơn giản | Hash hoặc JSON | Chọn theo pattern đọc/ghi và hard expiry; TTL theo key |
-| Object có nhiều nested list/map | JSON String | Giữ cấu trúc tự nhiên, đỡ flatten |
-| Cache chỉ dùng vài field từ object lớn | Hash | HGET/HMGET giảm payload, nếu Hash không quá lớn |
-| Dữ liệu thay đổi liên tục bởi nhiều writer | Hash + CAS hoặc storage phù hợp khác | Không giải quyết chỉ bằng chọn Hash/JSON |
-| Cần tìm kiếm theo thuộc tính đa dạng | MongoDB/Neo4j/Cassandra theo access pattern, hoặc index riêng | Redis GET/HGET cần biết key, không có query engine tổng quát mặc định |
-| Cache có thể mất do eviction | Hash hoặc JSON đều được nếu có nguồn phục hồi | Phân biệt cache miss với mất dữ liệu không được phép |
-| Ghi giao dịch nhiều đối tượng, cần audit chính xác | Đánh giá nguồn lưu trữ có bảo đảm thích hợp | Không dùng Redis Hash/String thay hợp đồng transaction nghiệp vụ |
+| Small profile, API always reads full object | JSON String | One GET, clear schema, reusable codec |
+| A few numeric fields updated frequently | Hash | HINCRBY/HSET individual fields without full-object serialization |
+| Storing sessions with simple attributes | Hash or JSON | Pick per read/write pattern and hard expiry; TTL is key-level |
+| Objects with deep nested lists/maps | JSON String | Preserves structure naturally without flattening |
+| Cache needing only a few fields from a large object | Hash | HGET/HMGET trims payload if Hash is not oversized |
+| Data rapidly mutated by multiple concurrent writers | Hash + CAS or another storage engine | Not solved merely by picking Hash vs JSON |
+| Querying/filtering across varied attributes | MongoDB/Neo4j/Cassandra per access pattern, or custom index | Redis GET/HGET requires knowing keys, no general query engine by default |
+| Cache loss on eviction is tolerable | Either Hash or JSON if rebuildable from source | Distinguish tolerable cache miss from disallowed data loss |
+| Multi-object business writes needing strict audit | Evaluate storage with proper transaction guarantees | Never use Redis Hash/String to replace business transaction contracts |
 
-### Chi phí mạng và bộ nhớ
+### Network and Memory Costs
 
-- **Hash**: mỗi field/value có chi phí metadata; các Hash nhỏ có thể dùng encoding tiết kiệm bộ nhớ tùy Redis version/config. HGETALL với rất nhiều field sẽ tốn CPU và network.
-- **JSON String**: dễ nén hoặc mã hóa theo codec ngoài Redis, nhưng mỗi cập nhật nhỏ thường phải gửi toàn payload; JSON có overhead tên trường lặp lại.
-- **Serialization**: JSON parse/encode tốn CPU Java và cấp phát bộ nhớ; Hash cũng cần parse field từ chuỗi và tạo Map/record.
-- **Round-trip**: nhiều HGET riêng có thể chậm hơn HMGET hoặc một GET; pipeline có thể giảm round-trip nhưng không tự tạo transaction.
-- **TTL**: thay String bằng SET có thể reset TTL; cập nhật field Hash thường giữ TTL, nên cần quyết định muốn gia hạn hay không.
+- **Hash**: each field/value incurs metadata overhead; small Hashes may use memory-compact encodings depending on Redis version/config. HGETALL on huge field counts consumes CPU and network bandwidth.
+- **JSON String**: easy to compress or encrypt via external codecs, though small edits typically resend the entire payload; JSON repeats field names.
+- **Serialization**: JSON parsing/encoding consumes Java CPU and memory allocations; Hashes also incur string parsing and Map/record allocation.
+- **Round-trips**: multiple separate HGETs can be slower than HMGET or a single GET; pipelining saves round trips yet does not create transactions.
+- **TTL**: replacing Strings with SET can reset TTL; updating Hash fields typically keeps TTL, requiring a deliberate choice on whether to extend lifetime.
 
-Benchmark phải đo **p50/p95/p99, CPU Redis/Java, bytes sent/received, memory per key, GC, số command và mức cạnh tranh**, dùng dữ liệu cùng kích thước với production.
+Benchmarks must measure **p50/p95/p99, Redis/Java CPU, bytes sent/received, memory per key, GC, command count, and contention** using production-sized data.
 
-## 15. Schema version, serializer và quá trình chuyển đổi
+## 15. Schema Versions, Serializers, and Migration
 
-Cache không tồn tại độc lập với phiên bản service. Ví dụ v1 có:
+Caches do not live independently of service versions. For example, v1 has:
 
 ~~~json
 {
@@ -844,107 +844,107 @@ Cache không tồn tại độc lập với phiên bản service. Ví dụ v1 c�
 }
 ~~~
 
-v2 bổ sung schemaVersion, tenantId, loyaltyPoints và updatedAt. Nếu decoder v2 yêu cầu đầy đủ field nhưng key cũ còn tồn tại, đọc cache có thể lỗi.
+v2 adds `schemaVersion`, `tenantId`, `loyaltyPoints`, and `updatedAt`. If the v2 decoder requires all fields while old keys persist, cache reads can error.
 
-Một số chiến lược:
+Strategies:
 
-1. **Version trong key:** ví dụ **customers:v2:...**, giúp code mới tránh nhầm payload v1 với v2.
-2. **Version trong payload:** **schemaVersion:2** hoặc **schema_version=2** để kiểm tra khi đọc và phục vụ migration.
-3. **Dual-read có thời hạn:** thử key v2, nếu thiếu thì đọc v1 theo adapter tương thích, sau đó ghi v2 nếu hợp lệ.
-4. **Backfill theo batch:** với dữ liệu phải giữ, chuyển đổi key/value và kiểm soát TTL còn lại, nguồn ghi đồng thời.
-5. **Invalidate và warm lại:** nếu Redis chỉ làm cache tái tạo được, có thể đổi prefix rồi để v1 tự expire thay vì chuyển toàn bộ.
-6. **Chốt thời điểm bỏ v1:** chỉ khi không còn writer/reader cũ, metric fallback đạt ngưỡng và có kế hoạch rollback.
+1. **Version in key:** e.g. **customers:v2:...**, preventing new code from confusing v1 and v2 payloads.
+2. **Version in payload:** **schemaVersion:2** or **schema_version=2** to validate on read and assist migrations.
+3. **Time-bounded dual-read:** check v2 key; if absent, read v1 through a compatibility adapter, then write v2 if valid.
+4. **Batched backfill:** for data that must persist, transform keys/values while preserving remaining TTL and syncing concurrent source writes.
+5. **Invalidate and re-warm:** if Redis is strictly a regenerable cache, switch prefixes and let v1 expire naturally instead of migrating everything.
+6. **Retire v1 intentionally:** only once zero old writers/readers remain, fallback metrics drop to threshold, and rollback is planned.
 
-**Không đổi Hash ↔ JSON ngay trên cùng key trong khi có hai phiên bản service đang chạy.** Writer dùng HSET và writer dùng SET trên cùng key sẽ tạo lỗi WRONGTYPE, mất field hoặc thay kiểu value tùy thứ tự. Dùng key version khác nhau hoặc một giai đoạn chuyển đổi có cơ chế kiểm soát rõ.
+**Never toggle Hash ↔ JSON in place on the same key while two service versions run concurrently.** A writer using HSET alongside a writer using SET on the same key produces WRONGTYPE errors, dropped fields, or changing value types depending on order. Use separate key versions or an explicit controlled transition.
 
-### Những rủi ro cụ thể khi chuyển đổi
+### Specific Migration Risks
 
-| Thay đổi | Rủi ro | Biện pháp |
+| Change | Risk | Mitigation |
 | --- | --- | --- |
-| Hash field **display_name** → **name** | Reader cũ không thấy field | Dual-write/dual-read có hạn, backfill |
-| JSON enum **ACTIVE** → **ENABLED** | Decoder cũ không nhận giá trị | Versioned enum mapping hoặc compatibility adapter |
-| long → int | Tràn hoặc mất chính xác | Xác nhận range, giữ long nếu cần |
-| Instant ISO String → epochMillis | Sai đơn vị/giờ và parse lỗi | Schema version, codec riêng, round-trip test |
-| JSON String → Hash | WRONGTYPE khi dùng cùng key | Đổi key version, backfill, đo fallback |
-| Thay serializer sang Java binary | Dữ liệu cross-language không đọc được | Tránh thay mặc định, đặt codec có định dạng ổn định |
-| Cache v1 hết TTL giữa backfill | Read miss, TTL không còn | Chấp nhận và tái tạo từ nguồn, không hồi sinh session |
+| Hash field **display_name** → **name** | Old readers miss the field | Time-boxed dual-write/dual-read, backfill |
+| JSON enum **ACTIVE** → **ENABLED** | Old decoders reject the value | Versioned enum mapping or compatibility adapter |
+| long → int | Overflow or precision loss | Validate bounds; stay on long if needed |
+| Instant ISO String → epochMillis | Unit/timezone mismatch and parse errors | Schema version, dedicated codec, round-trip tests |
+| JSON String → Hash | WRONGTYPE on shared key | Change key version, backfill, track fallbacks |
+| Switching serializer to Java binary | Cross-language services cannot read | Avoid changing defaults; pick stable formats |
+| v1 cache expires mid-backfill | Read miss, missing TTL | Accept and rebuild from source; do not resurrect expired sessions |
 
-Với dữ liệu có thời hạn bảo mật (session, OTP), **không tự kéo dài TTL** khi migrate chỉ để phục vụ tương thích. Với khóa mất TTL vô tình, cần phát hiện và dọn đúng policy thay vì giả định sẽ tự expire.
+For security-sensitive TTL data (sessions, OTPs), **never artificially extend TTL** during migration just for compatibility. Detect and purge keys accidentally missing TTLs by policy instead of assuming auto-expiration.
 
-## 16. Null, field thiếu và dữ liệu lỗi: ba trạng thái khác nhau
+## 16. Null, Missing Fields, and Malformed Data: Three Distinct States
 
-Một decoder phải biết cách xử lý các trường hợp:
+A decoder must handle each case explicitly:
 
-- **Key không tồn tại:** Redis GET trả null; HGETALL thường trả Map rỗng. Đây có thể là cache miss.
-- **Hash tồn tại nhưng thiếu field bắt buộc:** lỗi schema, không biến thành object hợp lệ bằng mặc định nguy hiểm.
-- **Hash field có giá trị chuỗi rỗng:** khác hẳn không có field; có thể hợp lệ hoặc không theo domain.
-- **JSON có field null:** cần phân biệt với field không có; giá trị mặc định của record/class mapper có thể che lỗi.
-- **JSON rỗng hoặc hỏng:** parse lỗi; cần metrics và fallback/recovery, không retry cùng bytes mãi.
-- **Key khác kiểu:** Redis báo WRONGTYPE, nghĩa là writer/config/key collision hoặc migration có vấn đề.
-- **Schema version lạ:** có thể do writer mới hơn; không đoán kiểu rồi cố parse.
+- **Key does not exist:** Redis GET returns null; HGETALL typically returns an empty Map. This may be a cache miss.
+- **Hash exists yet lacks mandatory fields:** schema error; never construct a valid object with unsafe defaults.
+- **Hash field holds an empty string:** distinct from an absent field; may or may not be valid by domain rules.
+- **JSON contains null fields:** distinguish from absent fields; record/class mapper defaults can mask bugs.
+- **Empty or corrupted JSON:** parse error; emit metrics and fall back/recover without retrying identical bytes endlessly.
+- **Wrong key type:** Redis returns WRONGTYPE, signaling writer/config/key collision or broken migration.
+- **Unknown schema version:** possibly from a newer writer; never guess and force-parse.
 
-Với Redis là cache, chính sách thường là **ghi nhận lỗi decode theo namespace/schema, invalidation có kiểm soát, lấy lại từ nguồn đúng tenant rồi warm cache**. Nhưng cần tránh làm mọi request đồng loạt đánh sập database khi cache hỏng: áp rate limit, single-flight hoặc circuit breaker cho đường fallback.
+When Redis acts as a cache, the standard policy is **log/meter decode failures by namespace/schema, conditionally invalidate, reload from the authoritative source for the verified tenant, and re-warm**. Guard against cascading source database outages when caches corrupt: apply rate limiting, single-flight coalescing, or circuit breakers on fallback paths.
 
-Với Redis là nguồn dữ liệu chính, không thể đơn giản **DEL key lỗi rồi coi là cache miss**; phải có repair/backup/reconciliation và xử lý nghiệp vụ theo mức độ rủi ro.
+When Redis is the primary data store, you cannot simply **DEL malformed keys and treat them as cache misses**; you need repairs, backups, reconciliation, and risk-appropriate handling.
 
-## 17. Retry, timeouts và trạng thái ghi chưa rõ
+## 17. Retries, Timeouts, and Indeterminate Write States
 
-Khi **GET** lỗi vì mất kết nối tạm thời, thử lại có giới hạn/backoff/jitter có thể phù hợp, miễn là còn deadline và yêu cầu nhất quán cho phép. Nhưng khi **SET**, **HSET** hoặc **HINCRBY** timeout, server có thể đã thực hiện thao tác rồi mà client không nhận được phản hồi.
+When **GET** fails due to a transient network drop, bounded retries with backoff and jitter can make sense within deadline and consistency bounds. When **SET**, **HSET**, or **HINCRBY** times out, the server may have executed the command while the client missed the response.
 
-| Thao tác | Retry sau timeout | Ghi chú |
+| Operation | Retry After Timeout | Notes |
 | --- | --- | --- |
-| **GET/HGET/HMGET** | Thường có thể nếu được phép đọc lại | Giá trị có thể thay đổi giữa hai lần đọc |
-| **SET cùng JSON và cùng TTL** | Hiệu ứng value có thể lặp, nhưng TTL bị đặt lại | Không idempotent tuyệt đối về deadline/trạng thái cạnh tranh |
-| **HSET field = giá trị cố định** | Có thể ổn nếu không ghi đè writer mới hơn | Cần version/condition nếu có cạnh tranh |
-| **HINCRBY +10** | Không retry mù | Có thể tăng hai lần |
-| **SET NX idempotency marker** | Kết quả timeout chưa rõ | Đọc trạng thái marker/operationId và đối soát |
-| **Script nhiều thao tác** | Phụ thuộc script và business semantics | Timeout không nói script chưa chạy |
+| **GET/HGET/HMGET** | Usually safe if re-reads are allowed | Value may have changed between reads |
+| **SET same JSON and same TTL** | Value outcome may repeat, though TTL resets | Not strictly idempotent on expiry or under concurrent writes |
+| **HSET field = fixed value** | May be fine if not overwriting newer writers | Needs version/condition under contention |
+| **HINCRBY +10** | Never retry blindly | Can double-increment |
+| **SET NX idempotency marker** | Timeout outcome indeterminate | Read marker/operationId state and reconcile |
+| **Multi-operation script** | Depends on script and business semantics | Timeout does not imply the script did not run |
 
-Lưu **operationId** ổn định theo yêu cầu và dùng deduplication tại ranh giới nghiệp vụ đối với tác dụng không lặp được. Không sinh operationId mới trong mỗi attempt. Khi lỗi mapper xảy ra (ví dụ JSON thiếu trường), retry kết nối không sửa được dữ liệu.
+Persist a stable **operationId** per request and deduplicate at the business boundary for non-repeatable effects. Never generate a fresh operationId on each retry attempt. When a mapper error occurs (e.g. JSON missing a field), connection retries will not fix the payload.
 
-**Command timeout ở Java không phải bằng chứng Redis đã rollback.** Với workflow quan trọng, cần một giao thức xác nhận/đối soát rõ.
+**A Java command timeout is not proof that Redis rolled back.** Critical workflows need explicit confirmation/reconciliation protocols.
 
-## 18. Bảo mật dữ liệu đối tượng
+## 18. Securing Object Data
 
-Redis key và value có thể chứa dữ liệu cá nhân. Dù Redis thường được dùng như cache trong mạng nội bộ, cần:
+Redis keys and values may hold personal data. Even when Redis runs as an internal cache, enforce:
 
-- **Không đưa password, access token, OTP, secret hoặc PII trực tiếp vào tên key**. Nếu cần định danh dẫn xuất, dùng opaque ID hoặc cơ chế HMAC có khóa được quản lý.
-- **Không log toàn JSON/Hash** ở production khi chứa thông tin nhạy cảm; chỉ log operationId, key namespace đã che và error category.
-- **Hạn chế serializer polymorphic không an toàn** và không deserialize Java native object từ dữ liệu có thể bị chỉnh sửa.
-- **Giới hạn size** của JSON/field trước khi ghi và sau khi đọc; một value rất lớn có thể gây thiếu heap hoặc chậm Redis.
-- **Đặt TTL** theo mục đích và tuân thủ revoke/hard expiry cho session. Không cho cache giữ dữ liệu nhạy cảm lâu hơn chính sách.
-- **Kiểm tra tenantId** từ ngữ cảnh đã xác thực và trong key/payload, nhưng không coi payload có tenantId đúng là thay thế authorization.
-- **Phân quyền Redis ACL**, hạn chế command nguy hiểm, bảo vệ network/TLS/credential và tách môi trường khi phù hợp.
-- **Kiểm soát backup/replication/eviction**: TTL không chứng minh dữ liệu đã bị xóa khỏi mọi bản sao lưu.
+- **Never place passwords, access tokens, OTPs, secrets, or PII directly in key names.** If derived identifiers are needed, use opaque IDs or keyed HMACs.
+- **Never log full JSON/Hashes** in production when containing sensitive fields; log operationId, masked key namespace, and error category only.
+- **Restrict unsafe polymorphic serializers** and never deserialize native Java objects from modifiable data.
+- **Bound sizes** of JSON/fields before writing and after reading; oversized values risk heap exhaustion or Redis stalls.
+- **Set purpose-built TTLs** and honor revocation/hard expiry for sessions. Do not let caches retain sensitive data longer than permitted.
+- **Validate tenantId** from authenticated context and against keys/payloads, while remembering matching payload tenantId never replaces authorization.
+- **Enforce Redis ACLs**, restrict dangerous commands, secure networks/TLS/credentials, and isolate environments.
+- **Account for backups/replication/eviction**: TTL does not prove data was purged from every backup snapshot.
 
-Nếu dùng field-level encryption, search/sort/cập nhật từng Hash field có thể bị hạn chế; cần thiết kế key management, version encryption và rotation, không chỉ mã hóa serializer một cách tùy tiện.
+If using field-level encryption, searching, sorting, and partial Hash field updates become constrained; design key management, encryption versioning, and rotation properly instead of bolting ad-hoc encryption into serializers.
 
-## 19. Kiểm thử đúng biểu diễn Redis chứ không chỉ test mock
+## 19. Testing Actual Redis Representations Rather Than Just Mocks
 
-Mock **StringRedisTemplate** có thể xác nhận service gọi **opsForValue().set**, nhưng không chứng minh JSON serializer, hashKey serializer hoặc TTL hoạt động đúng trên Redis thật. Cần cả **unit test codec** lẫn **integration test** với Redis phù hợp, có thể dùng Testcontainers.
+Mocking **StringRedisTemplate** confirms the service called **opsForValue().set**, but never proves JSON serializers, hashKey serializers, or TTLs behave correctly against real Redis. Both **codec unit tests** and **integration tests** against real Redis (e.g. Testcontainers) are needed.
 
-| Trường hợp | Điều phải kiểm tra |
+| Case | What Must Be Verified |
 | --- | --- |
-| Ghi Hash với customer v2 | Redis TYPE=hash, HGETALL có đúng field/kiểu chuỗi |
-| Ghi JSON với cùng customer | Redis TYPE=string, GET là JSON UTF-8 đọc được |
-| Round-trip Instant | Giữ đúng thời điểm UTC và độ chính xác đã chọn |
-| Enum/null/field thiếu | Decode theo hợp đồng, không che lỗi |
-| Hash HGET/HMGET | Field cần lấy đúng; field không có được xử lý rõ |
-| Hash HSET một field | Các field khác được giữ; TTL không bị mất ngoài ý muốn |
-| JSON SET có TTL | TTL được đặt cùng lượt ghi |
-| Crash giữa HSET và EXPIRE (flow tách lệnh) | Test làm lộ nguy cơ key không hết hạn |
-| Lua HSET + EXPIRE | Kiểm tra TTL và type đúng khi script thành công |
-| Two writers cập nhật từ object cũ | Test phát hiện lost update và kiểm chứng CAS |
-| HINCRBY khi key không tồn tại | Không vô tình tạo object thiếu metadata |
-| Giá trị JSON hỏng | Không retry vô hạn; metric/fallback hoạt động |
-| RedisTemplate serializer khác nhau | Test cho thấy wire format không tương thích |
-| Redis String được đọc như Hash | Xử lý WRONGTYPE có phân loại |
-| Cache v1 còn tồn tại khi deploy v2 | Dual-read/version hoặc invalidate theo kế hoạch |
-| Tenant A/B có cùng customerId | Không va chạm, không truy cập ngoài quyền |
-| Redis Cluster, script nhiều key | Hash slot đúng và không dồn hot key quá mức |
-| TTL/eviction/failover | Không giả định Redis luôn giữ cache hoặc transaction có durability tuyệt đối |
+| Write customer v2 as Hash | Redis TYPE=hash, HGETALL holds exact string fields/formats |
+| Write same customer as JSON | Redis TYPE=string, GET returns readable UTF-8 JSON |
+| Instant round-trip | Preserves exact UTC instant and chosen precision |
+| Enum/null/missing fields | Decodes strictly per contract without hiding errors |
+| Hash HGET/HMGET | Retrieves exact fields; handles missing fields properly |
+| Hash HSET single field | Preserves other fields; does not accidentally drop TTL |
+| JSON SET with TTL | Sets TTL atomically with the write |
+| Crash between HSET and EXPIRE (split flow) | Test exposes risk of non-expiring keys |
+| Lua HSET + EXPIRE | Verifies both TTL and type upon script success |
+| Two writers updating from stale object | Test exposes lost updates and validates CAS |
+| HINCRBY on missing key | Does not accidentally spawn partial metadata-less object |
+| Corrupted JSON value | Does not retry endlessly; metrics/fallback trigger |
+| Mismatched RedisTemplate serializers | Test confirms wire formats are incompatible |
+| Redis String read as Hash | Classifies WRONGTYPE cleanly |
+| v1 cache entries present during v2 deploy | Dual-read/versioning or planned invalidation works |
+| Tenant A and B share customerId | Zero collisions, zero unauthorized cross-access |
+| Redis Cluster multi-key scripts | Valid hash slots and no excessive hot-key skew |
+| TTL/eviction/failover | Never assumes Redis retains cache permanently or transactions have absolute durability |
 
-### 19.1. Unit test Jackson codec
+### 19.1. Jackson Codec Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -985,18 +985,18 @@ class CustomerJsonCodecTest {
 }
 ~~~
 
-Test này kiểm tra codec ở Java, không kiểm tra RedisSerializer hay byte layout khi template chạy. Tách hai lớp test để định vị lỗi: **codec sai** khác với **cấu hình template/connection sai**.
+This tests the Java codec alone, not RedisSerializer or template byte layouts. Separate the two test layers to isolate faults: **broken codec** vs **misconfigured template/connection**.
 
-### 19.2. Integration test TYPE, TTL và field
+### 19.2. Integration Test for TYPE, TTL, and Fields
 
-Một integration test với Redis thật có thể thực hiện:
+An integration test against real Redis can check:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.springframework.data.redis.connection.DataType;
 
-// Trong một integration test có keys, hashStore và redis được inject:
+// Inside an integration test with keys, hashStore, and redis injected:
 String key = keys.customer("org-42", "customer-100");
 
 hashStore.put(new CustomerCacheValue(
@@ -1014,9 +1014,9 @@ Long remaining = redis.getExpire(
 assertTrue(remaining != null && remaining > 0);
 ~~~
 
-Đây là fragment giả định các biến **keys**, **hashStore** và **redis** đã được inject trong integration test. Các lời gọi JUnit assertions không phụ thuộc cờ **-ea** của JVM. Dù giá trị TTL dương, phép đo phụ thuộc thời gian nên test cần tolerance và không đòi TTL đúng 900 giây tuyệt đối.
+This fragment assumes **keys**, **hashStore**, and **redis** are injected in the integration test. JUnit assertions do not depend on the JVM **-ea** flag. Although TTL is positive, time-sensitive measurements should allow tolerances instead of asserting exactly 900 seconds.
 
-### 19.3. Chạy thử bằng Redis CLI
+### 19.3. Inspecting with Redis CLI
 
 ~~~text
 TYPE <key>
@@ -1028,58 +1028,58 @@ GET <json-key>
 MEMORY USAGE <key>
 ~~~
 
-Những placeholder **<key>** và **<json-key>** phải được thay bằng tên thật khi thao tác. Không chạy HGETALL và GET trên cùng key nếu kiểu không phù hợp. Tránh dùng **KEYS \*** trên một Redis production lớn để “tìm hết đối tượng”; dùng SCAN với phạm vi và ngân sách phù hợp.
+Placeholders **<key>** and **<json-key>** must be replaced with real names. Do not run HGETALL and GET on the same key if its type does not match. Avoid running **KEYS \*** on large production Redis instances to “list all objects”; use SCAN with bounded scopes and budgets.
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercises
 
-**Tình huống 1 — Chọn cấu trúc.** Cache một khách hàng chỉ được đọc toàn bộ, JSON dài 400 byte, cập nhật mỗi giờ. Nên thử Hash hay serialized String trước, và số liệu nào cần đo?
+**Scenario 1 — Choosing a Structure.** Caching a customer always read in full, 400-byte JSON, updated hourly. Should you try Hash or serialized String first, and which metrics should you measure?
 
-**Tình huống 2 — Cập nhật field.** Một đối tượng có mười field, nhưng mỗi request chỉ thay đổi **display_name**. Vì sao Hash có thể thuận lợi hơn JSON String?
+**Scenario 2 — Partial Field Updates.** An object has ten fields, yet every request only updates **display_name**. Why might Hash be better than JSON String?
 
-**Tình huống 3 — TTL.** Code gọi **hashes.putAll(key, fields)** rồi **redis.expire(key, 15 phút)**. Java crash giữa hai lệnh. Trạng thái Redis có thể như thế nào?
+**Scenario 3 — TTL.** Code calls **hashes.putAll(key, fields)** followed by **redis.expire(key, 15 minutes)**. Java crashes between the two commands. What state can Redis end up in?
 
-**Tình huống 4 — RedisSerializer.** Service A dùng StringRedisTemplate, service B dùng RedisTemplate với JDK key serializer. B đọc cùng tên key Java nhưng nhận null. Có chắc dữ liệu đã hết hạn không?
+**Scenario 4 — RedisSerializer.** Service A uses StringRedisTemplate, Service B uses RedisTemplate with JDK key serializer. B reads the same Java key string and gets null. Did the data definitely expire?
 
-**Tình huống 5 — WRONGTYPE.** Trước đây key **customer:100** chứa JSON String; bản mới gọi **HGETALL customer:100**. Redis sẽ phản hồi kiểu gì và nên migration ra sao?
+**Scenario 5 — WRONGTYPE.** Previously key **customer:100** held a JSON String; the new version calls **HGETALL customer:100**. What error does Redis return and how should migration work?
 
-**Tình huống 6 — Concurrency.** Hai worker cùng GET JSON của khách hàng có loyaltyPoints=150 rồi SET lại điểm 160. Đâu là lỗi? Hướng sửa bằng Redis Hash?
+**Scenario 6 — Concurrency.** Two workers simultaneously GET JSON for a customer with loyaltyPoints=150 and both SET points to 160. What is the bug? How would you fix it using Redis Hash?
 
-**Tình huống 7 — Counter.** Code dùng HINCRBY trên key không còn tồn tại vì TTL. Điều gì có thể được tạo ra và làm thế nào ngăn?
+**Scenario 7 — Counters.** Code calls HINCRBY on a key that expired due to TTL. What might get created and how do you prevent it?
 
-**Tình huống 8 — Deserialize.** JSON v1 thiếu schemaVersion, decoder mới yêu cầu v2. Có nên retry GET năm lần để sửa lỗi không?
+**Scenario 8 — Deserialization.** v1 JSON lacks schemaVersion while the new decoder requires v2. Should you retry GET five times to fix the error?
 
-**Tình huống 9 — Type safety.** Một team bật polymorphic default typing để đọc bất kỳ object class nào được chỉ định trong Redis value. Tại sao cần xem xét rủi ro bảo mật?
+**Scenario 9 — Type Safety.** A team enables polymorphic default typing to read any object class specified in Redis values. Why must security risks be reviewed?
 
-**Tình huống 10 — Null.** Hash không có field **display_name**, nhưng Java map sang chuỗi rỗng rồi trả API thành công. Cách xử lý nào đúng hơn nếu field là bắt buộc?
+**Scenario 10 — Null.** A Hash is missing **display_name**, yet Java maps it to an empty string and returns API success. What is the better way if the field is mandatory?
 
-**Tình huống 11 — TTL refresh.** Cache JSON String được SET lại mỗi lần truy cập với EX 900. Người dùng không hoạt động lâu nhưng một background job cứ ghi lại key. Điều gì xảy ra với thời hạn sống?
+**Scenario 11 — TTL Refresh.** A JSON String cache is re-SET on every access with EX 900. A user is inactive for a long time, yet a background job keeps rewriting the key. What happens to the lifetime?
 
-**Tình huống 12 — Multi-tenant.** Hai tổ chức dùng cùng customerId=100 và một developer bỏ tenantId khỏi key vì cho rằng ID này toàn cục. Những rủi ro nào xuất hiện?
+**Scenario 12 — Multi-tenant.** Two organizations share customerId=100 and a developer drops tenantId from the key assuming IDs are global. What risks arise?
 
-**Tình huống 13 — Partial update.** Hash đã có field **legacy_name** từ v1. Writer v2 gọi HSET các field v2. Legacy_name có tự biến mất không?
+**Scenario 13 — Partial Updates.** A Hash contains field **legacy_name** from v1. A v2 writer calls HSET with v2 fields. Does legacy_name vanish automatically?
 
-**Tình huống 14 — Redis Cluster.** Script cập nhật Hash của customer và một index key ở khác slot. Redis Cluster báo CROSSSLOT. Cần cân nhắc lựa chọn nào?
+**Scenario 14 — Redis Cluster.** A script updates a customer Hash and an index key in a different slot. Redis Cluster reports CROSSSLOT. What options should be considered?
 
-**Tình huống 15 — Retry ghi.** Java thực hiện HINCRBY +10, server tăng điểm thành công nhưng phản hồi mất; client thử lại. Tại sao kết quả có thể sai và cần operationId ở đâu?
+**Scenario 15 — Write Retries.** Java runs HINCRBY +10, the server increments points successfully, yet the response drops; the client retries. Why can the outcome be wrong and where is operationId needed?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. JSON String thường là điểm khởi đầu đơn giản nếu luôn đọc cả object nhỏ; benchmark serialize/parse, GET latency, bytes, memory và update throughput để xác minh.
-2. **HSET** một field không cần đọc-sửa-ghi toàn JSON, giảm payload và ít rủi ro ghi đè field khác; vẫn cần CAS nếu thay đổi có điều kiện.
-3. Hash có thể đã được ghi mà không có TTL, tồn tại lâu hơn chính sách. Dùng Lua/transaction phù hợp và cơ chế phát hiện key thiếu expire.
-4. Không. Key serializer khác có thể tạo key byte khác; phải kiểm tra raw key, kiểu serializer, TTL và Redis TYPE.
-5. **WRONGTYPE** vì Hash khác String. Dùng namespace/schema version mới, dual-read/backfill nếu cần, không ghi Hash đè trực tiếp vào key đang là String.
-6. Lost update do read-modify-write không có khóa/condition. Nếu chỉ cộng điểm, dùng **HINCRBY** trên Hash hợp lệ, đồng thời giải quyết idempotency/timeout.
-7. Redis có thể tạo một Hash chỉ chứa field counter, thiếu các field bắt buộc. Dùng Lua/condition kiểm tra key và kiểu trước update hoặc kiểm soát lifecycle.
-8. Không. Đây là lỗi schema, không phải lỗi kết nối. Cần decoder tương thích v1, migration, invalidation/fallback hoặc repair theo vai trò Redis.
-9. Dữ liệu Redis có thể bị thay đổi hoặc không đáng tin; deserialize type tùy ý có thể kích hoạt hành vi/loại object nguy hiểm. Dùng kiểu đích rõ và hạn chế polymorphism.
-10. Báo lỗi schema/validation rõ, log metric và repair/fallback có kiểm soát; không âm thầm tạo object sai.
-11. SET với TTL mới mỗi lần có thể kéo dài deadline; nếu cần fixed expiry/hard maximum, phải lưu và chặn việc gia hạn vượt giới hạn.
-12. Va chạm, ghi đè, lộ dữ liệu giữa tổ chức, cleanup sai phạm vi. Dùng tenant ID bất biến đã ủy quyền trong key và payload validation.
-13. Không. HSET các field mới không xóa legacy_name. Cần migration, HDEL theo kế hoạch hoặc key version mới.
-14. Các key dùng trong script nhiều key cần cùng hash slot; cân nhắc hash tag theo aggregate, tách index cập nhật bất đồng bộ/reconcile hoặc thay đổi mô hình dữ liệu; tránh hot slot.
-15. **HINCRBY không idempotent**: lệnh thứ hai tăng thêm 10. Cần operationId ổn định và cơ chế dedup/đối soát nguyên tử theo phạm vi nghiệp vụ.
+1. JSON String is usually the simpler starting point when always reading small whole objects; benchmark serialize/parse CPU, GET latency, bytes, memory, and update throughput to verify.
+2. **HSET** on one field avoids read-modify-write of the entire JSON, saves bandwidth, and reduces risk of overwriting sibling fields; CAS is still needed for conditional edits.
+3. The Hash may have been written without a TTL, persisting beyond policy. Use Lua/transactions appropriately alongside detection for keys missing expiry.
+4. No. Differing key serializers produce different key bytes; inspect raw keys, serializer types, TTL, and Redis TYPE.
+5. **WRONGTYPE** because Hash differs from String. Use a new namespace/schema version and dual-read/backfill if required; never overwrite String keys directly with Hashes.
+6. Lost update from unlocked/unconditional read-modify-write. For simple point increments, use **HINCRBY** on a valid Hash while also addressing idempotency/timeouts.
+7. Redis may create a bare Hash containing only the counter field, lacking mandatory fields. Use Lua/conditions validating key existence and type before updating, or control lifecycle explicitly.
+8. No. That is a schema mismatch, not a connection error. Use a v1-compatible decoder, migration, invalidation/fallback, or repair per Redis's role.
+9. Redis data can be tampered with or untrusted; deserializing arbitrary types can invoke dangerous gadgets/classes. Use explicit target types and restrict polymorphism.
+10. Surface explicit schema/validation errors, emit metrics, and perform controlled repair/fallback; never silently construct bogus objects.
+11. Re-SETting with a fresh TTL extends the deadline; if fixed/hard maximum expiry is required, store and enforce an absolute boundary blocking extension past the limit.
+12. Collisions, overwrites, cross-organization data leaks, and mis-scoped cleanups. Include immutable authorized tenant IDs in keys and validate payloads.
+13. No. HSETting new fields does not delete legacy_name. Run migrations, planned HDEL, or switch to a new key version.
+14. Keys in multi-key scripts must share a hash slot; consider aggregate-scoped hash tags, decoupling async/reconciled index updates, or redesigning data models; avoid hot slots.
+15. **HINCRBY is non-idempotent**: the second command adds another 10. Use a stable operationId and atomic deduplication/reconciliation within business scope.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Redis Hash và Redis String chứa JSON là hai cách lưu object Java khác nhau.** Hash thuận lợi khi đọc/ghi vài field hoặc dùng HINCRBY, nhưng cần thống nhất tên field, kiểu chuỗi, TTL và version; JSON thuận lợi cho object lồng nhau và một GET/SET toàn payload, nhưng dễ lost update khi đọc-sửa-ghi đồng thời. Trong Spring Data Redis, **keySerializer, valueSerializer, hashKeySerializer và hashValueSerializer là bốn lựa chọn độc lập**. Hãy đặt wire format rõ ràng, validate schema/tenant, sử dụng TTL cùng operation phù hợp, thiết kế CAS/idempotency cho ghi cạnh tranh và kiểm thử TYPE/HGETALL/GET/TTL trên Redis thật. Lựa chọn đúng không chỉ là “lưu đọc được”, mà còn là đọc ghi nhất quán, an toàn và có thể thay đổi schema khi hệ thống Java lớn dần.
+**Redis Hashes and Redis Strings containing JSON are two distinct ways to store Java objects.** Hashes shine for reading/updating individual fields or using HINCRBY, yet demand consistent field names, string encodings, TTLs, and versioning; JSON shines for nested structures and single GET/SET whole-payload reads, yet risks lost updates under concurrent read-modify-write. In Spring Data Redis, **keySerializer, valueSerializer, hashKeySerializer, and hashValueSerializer are four independent choices**. Define explicit wire formats, validate schemas/tenants, bind TTLs atomically where needed, build CAS/idempotency for concurrent writes, and verify TYPE/HGETALL/GET/TTL against real Redis. The right choice is not merely “it saves and reads back”, but consistent, safe reads and writes capable of evolving schemas cleanly as the Java system grows.

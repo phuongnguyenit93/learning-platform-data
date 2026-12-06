@@ -1,82 +1,82 @@
-# Sử dụng check block và hiểu tính chất cảnh báo khi điều kiện không đạt
+# Using Check Blocks and Understanding Warning Semantics on Condition Failure
 
-Terraform có nhiều cơ chế kiểm tra điều kiện trong cấu hình. Một số cơ chế bảo đảm đầu vào hợp lệ hoặc ngăn một thao tác không an toàn; khi điều kiện không đạt, Terraform dừng kế hoạch hoặc thao tác liên quan. `check` block phục vụ một mục tiêu khác: quan sát và báo cáo những điều kiện mà nhóm muốn theo dõi, nhưng không biến mọi lần kiểm tra thất bại thành lỗi chặn triển khai.
+Terraform has multiple mechanisms for checking conditions in configurations. Some ensure inputs are valid or prevent unsafe operations; when a condition is not met, Terraform stops the plan or related operation. A `check` block serves a different purpose: observing and reporting conditions the team wants to track without turning every failed check into a deployment-blocking error.
 
-Điểm cốt lõi của `check` block là tính chất cảnh báo. Terraform đánh giá các assertion trong check block ở cuối quá trình plan và apply. Nếu assertion trả về false, Terraform phát ra warning và tiếp tục thao tác. Vì vậy, `check` phù hợp với các kiểm tra sức khỏe, khả năng truy cập hoặc điều kiện vận hành mà nhóm muốn nhìn thấy trong quá trình quản lý hạ tầng. Nó không phù hợp để thực thi một quy tắc bắt buộc mà vi phạm phải ngăn resource được tạo hoặc thay đổi.
+The core aspect of a `check` block is its warning nature. Terraform evaluates assertions inside check blocks at the end of plan and apply. If an assertion returns false, Terraform emits a warning and continues the operation. Therefore, `check` fits health checks, reachability checks, or operational conditions the team wants visibility into while managing infrastructure. It is not suitable for enforcing mandatory rules whose violation must prevent a resource from being created or modified.
 
-Bài này giải thích cú pháp `check` và `assert`, cách kiểm tra bằng data source, thời điểm đánh giá, ý nghĩa warning, sự khác nhau giữa check block với variable validation và precondition/postcondition, cùng cách tích hợp các kiểm tra vào quy trình Terraform và CI/CD.
+This lesson explains the `check` and `assert` syntax, checking via data sources, evaluation timing, warning semantics, differences between check blocks and variable validation or preconditions/postconditions, and how to integrate checks into Terraform workflows and CI/CD.
 
-## 1. Mục đích của check block
+## 1. Purpose of the check Block
 
-`check` block là một cơ chế kiểm tra được khai báo trong root module, được giới thiệu từ Terraform 1.5.0. Nó cho phép nhóm khai báo một hoặc nhiều điều kiện để quan sát trạng thái của hệ thống trong quá trình Terraform thực hiện plan hoặc apply, bao gồm các output được công bố từ module con.
+A `check` block is a checking mechanism declared in a root module, introduced in Terraform 1.5.0. It lets a team declare one or more conditions to observe system state while Terraform runs plan or apply, including outputs published by child modules.
 
-Một check block có thể:
+A check block can:
 
-- Kiểm tra một biểu thức dựa trên biến, local, resource hoặc output của module.
-- Khai báo một data source bên trong check block để truy vấn một hệ thống bên ngoài.
-- Chứa một hoặc nhiều `assert` block.
-- Phát warning khi điều kiện assertion không đạt.
-- Cho phép plan/apply tiếp tục sau khi cảnh báo được phát ra.
+- Evaluate an expression based on variables, locals, resources, or module outputs.
+- Declare a data source inside the check block to query an external system.
+- Contain one or more `assert` blocks.
+- Emit warnings when an assertion condition is not met.
+- Allow plan/apply to continue after the warning is emitted.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```hcl
 check "minimum_private_subnets" {
   assert {
     condition     = length(module.network.private_subnet_ids) >= 2
-    error_message = "Mạng production nên có ít nhất hai private subnet."
+    error_message = "Production network should have at least two private subnets."
   }
 }
 ```
 
-Ví dụ giả định module `network` công bố output `private_subnet_ids`. Check này cảnh báo khi số private subnet nhỏ hơn hai. Nó giúp nhóm nhận ra cấu hình có thể làm giảm tính sẵn sàng, nhưng bản thân check không chặn Terraform tiếp tục.
+The example assumes module `network` exposes output `private_subnet_ids`. This check warns when the number of private subnets is fewer than two. It helps the team spot a configuration that may reduce availability, while the check itself does not block Terraform from continuing.
 
-## 2. Cấu trúc của check và assert
+## 2. Structure of check and assert
 
-Cấu trúc tổng quát:
+General structure:
 
 ```hcl
 check "check_name" {
   assert {
     condition     = <boolean-expression>
-    error_message = "Mô tả điều kiện không đạt"
+    error_message = "Description of unmet condition"
   }
 }
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `check` | Khai báo một nhóm kiểm tra có tên |
-| Label `check_name` | Tên định danh của nhóm kiểm tra |
-| `assert` | Khai báo một điều kiện cần đánh giá |
-| `condition` | Biểu thức phải trả về true hoặc false |
-| `error_message` | Nội dung Terraform hiển thị khi assertion không đạt |
+| `check` | Declares a named group of checks |
+| Label `check_name` | Identifier name of the check group |
+| `assert` | Declares a condition to evaluate |
+| `condition` | Expression that must return true or false |
+| `error_message` | Text Terraform displays when the assertion fails |
 
-`error_message` là tên thuộc tính bắt buộc trong cú pháp assertion, nhưng điều đó không làm check failure trở thành lỗi chặn. Khi condition false, Terraform dùng nội dung này để phát warning.
+`error_message` is a required attribute name in assertion syntax, but that does not make a check failure a blocking error. When condition is false, Terraform uses this text to emit a warning.
 
-Một check block có thể chứa nhiều assertion để kiểm tra nhiều điều kiện liên quan:
+One check block can contain multiple assertions to check multiple related conditions:
 
 ```hcl
 check "application_configuration" {
   assert {
     condition     = var.environment != "production" || var.enable_deletion_protection
-    error_message = "Production cần bật deletion protection."
+    error_message = "Production should have deletion protection enabled."
   }
 
   assert {
     condition     = length(var.application_subnet_ids) >= 2
-    error_message = "Ứng dụng nên được phân bố trên ít nhất hai subnet."
+    error_message = "Application should be distributed across at least two subnets."
   }
 }
 ```
 
-Mỗi assertion được đánh giá riêng. Một assertion thất bại tạo warning tương ứng; nó không tự biến các assertion khác thành một điều kiện tổng hợp duy nhất.
+Each assertion is evaluated separately. One failing assertion emits its own warning; it does not merge the other assertions into a single combined condition.
 
-## 3. Yêu cầu phiên bản Terraform
+## 3. Terraform Version Requirement
 
-Check block được hỗ trợ từ Terraform 1.5.0. Root module sử dụng tính năng này cần khai báo phiên bản CLI phù hợp:
+Check blocks are supported starting in Terraform 1.5.0. A root module using this feature needs to declare a compatible CLI version:
 
 ```hcl
 terraform {
@@ -84,20 +84,20 @@ terraform {
 }
 ```
 
-Nếu CI hoặc máy phát triển dùng Terraform cũ hơn, cấu hình chứa check block sẽ không được hỗ trợ. Hãy thống nhất phiên bản Terraform giữa developer, CI và môi trường triển khai; có thể dùng công cụ quản lý phiên bản để cài đúng CLI theo dự án.
+If CI or a developer machine runs an older Terraform version, configurations containing check blocks will not be supported. Standardize Terraform versions across developers, CI, and deployment environments; a version manager can be used to install the right CLI per project.
 
-`required_version` kiểm soát phiên bản Terraform CLI. Nó không khóa phiên bản provider và cũng không thay thế `.terraform.lock.hcl`.
+`required_version` controls the Terraform CLI version. It does not lock provider versions and does not replace `.terraform.lock.hcl`.
 
-## 4. Check block được đánh giá khi nào?
+## 4. When Are Check Blocks Evaluated?
 
-Terraform đánh giá các check block ở cuối các thao tác plan và apply. Thời điểm một assertion có thể được tính toán phụ thuộc vào việc những giá trị mà nó tham chiếu đã biết hay chưa.
+Terraform evaluates check blocks at the end of plan and apply operations. When an assertion can be computed depends on whether the values it references are already known.
 
-- Nếu mọi giá trị đầu vào đã biết khi plan, assertion có thể được đánh giá trong plan.
-- Nếu assertion phụ thuộc vào giá trị chỉ được xác định sau khi tạo hoặc cập nhật resource, Terraform trì hoãn đánh giá đến apply khi giá trị đã biết.
-- Một check có thể được đánh giá lại trong các lần plan/apply tiếp theo.
-- Check block không chạy như một dịch vụ giám sát liên tục giữa các lần Terraform được gọi.
+- If all input values are known during plan, the assertion can be evaluated during plan.
+- If the assertion depends on values determined only after creating or updating a resource, Terraform defers evaluation to apply once values are known.
+- A check can be re-evaluated in subsequent plan/apply runs.
+- A check block does not run as a continuous monitoring service between Terraform invocations.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_lb" "application" {
@@ -109,18 +109,18 @@ resource "aws_lb" "application" {
 check "load_balancer_dns_name" {
   assert {
     condition     = length(aws_lb.application.dns_name) > 0
-    error_message = "Load balancer chưa cung cấp DNS name."
+    error_message = "Load balancer has not provided a DNS name yet."
   }
 }
 ```
 
-DNS name là giá trị do provider trả về sau khi resource được tạo. Terraform chỉ có thể đánh giá điều kiện khi giá trị này đã biết. Check được thực hiện trong quy trình Terraform, không thay thế việc giám sát endpoint theo thời gian thực.
+The DNS name is a value returned by the provider after the resource is created. Terraform can only evaluate the condition once this value is known. The check runs within the Terraform workflow and does not replace real-time endpoint monitoring.
 
-## 5. Check block có thể dùng data source
+## 5. Check Blocks Can Use Data Sources
 
-Một check block có thể chứa một data block để truy vấn hệ thống bên ngoài, sau đó dùng kết quả trong assertion. Cách này hữu ích khi điều kiện không chỉ dựa trên dữ liệu resource trong state mà còn cần kiểm tra một endpoint hoặc dịch vụ.
+A check block can contain a data block to query an external system, then use the result in an assertion. This is helpful when the condition does not rely solely on resource data in state but also needs to check an endpoint or service.
 
-Ví dụ kiểm tra HTTP health endpoint:
+Example checking an HTTP health endpoint:
 
 ```hcl
 terraform {
@@ -135,7 +135,7 @@ terraform {
 }
 
 variable "service_health_url" {
-  description = "URL health endpoint của ứng dụng"
+  description = "Application health endpoint URL"
   type        = string
 }
 
@@ -146,46 +146,46 @@ check "application_health" {
 
   assert {
     condition     = data.http.health.status_code == 200
-    error_message = "Health endpoint không trả về HTTP 200."
+    error_message = "Health endpoint did not return HTTP 200."
   }
 }
 ```
 
-Ví dụ sử dụng HTTP provider `hashicorp/http`; root module cần cài provider này theo version constraint đã khai báo. Data source thực hiện request tới URL được truyền vào, assertion kiểm tra status code.
+The example uses the HTTP provider `hashicorp/http`; the root module must install this provider according to the declared version constraint. The data source sends a request to the passed URL, and the assertion checks the status code.
 
-Nếu endpoint trả về mã khác 200, check phát warning và Terraform vẫn tiếp tục. Nhóm có thể dùng warning để điều tra readiness hoặc chất lượng triển khai. Nếu endpoint phải đạt 200 trước khi một resource khác được tạo, hãy dùng cơ chế chặn phù hợp hoặc chia quy trình thành các giai đoạn có điều kiện rõ ràng.
+If the endpoint returns a code other than 200, the check emits a warning and Terraform still continues. The team can use the warning to investigate readiness or deployment quality. If the endpoint must return 200 before another resource is created, use an appropriate blocking mechanism or split the workflow into stages with clear conditions.
 
-Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm trực tiếp vào URL hay thông báo lỗi. Nếu endpoint yêu cầu xác thực, quản lý thông tin xác thực bằng cơ chế provider và secret phù hợp.
+Do not place tokens, passwords, or sensitive data directly inside URLs or error messages. If the endpoint requires authentication, manage credentials with appropriate provider and secret mechanisms.
 
-## 6. Warning không chặn plan/apply
+## 6. Warnings Do Not Block plan/apply
 
-Đây là đặc tính quan trọng nhất của check block. Khi condition trả về false, Terraform phát warning nhưng vẫn tiếp tục quá trình plan hoặc apply.
+This is the most important characteristic of check blocks. When condition returns false, Terraform emits a warning yet continues the plan or apply process.
 
-Ví dụ:
+Example:
 
 ```hcl
 check "production_capacity" {
   assert {
     condition     = var.instance_count >= 3
-    error_message = "Production đang chạy ít hơn ba instance."
+    error_message = "Production is running fewer than three instances."
   }
 }
 ```
 
-Nếu `instance_count` là 2, Terraform cảnh báo về capacity nhưng vẫn lập kế hoạch và có thể áp dụng các thay đổi khác. Từ `error_message` không nên khiến người đọc nhầm rằng Terraform sẽ dừng.
+If `instance_count` is 2, Terraform warns about capacity yet still plans and can apply other changes. The wording of `error_message` should not mislead readers into thinking Terraform will halt.
 
-Điều này tạo ra hai hệ quả vận hành:
+This leads to two operational consequences:
 
-1. Một check failure không đồng nghĩa lệnh Terraform thất bại.
-2. Pipeline không thể chỉ dựa vào exit code thông thường của Terraform để coi mọi check failure là điều kiện chặn.
+1. A check failure does not equate to a failed Terraform command.
+2. Pipelines cannot rely solely on Terraform's standard exit code to treat every check failure as a blocking condition.
 
-Nếu tổ chức cần ngăn triển khai khi một điều kiện không đạt, cần dùng validation, precondition, postcondition hoặc một policy gate phù hợp với mục tiêu. Không dựa vào check block để thực thi quy tắc bắt buộc.
+If the organization needs to block deployment when a condition fails, use validation, precondition, postcondition, or a policy gate aligned with that goal. Do not rely on check blocks to enforce mandatory rules.
 
-## 7. Phân biệt check với variable validation
+## 7. Distinguishing Check from Variable Validation
 
-Variable validation kiểm tra giá trị đầu vào của biến. Nếu điều kiện validation không đạt, Terraform báo lỗi và không thể tiếp tục thao tác theo cấu hình sai.
+Variable validation checks input variable values. If a validation condition fails, Terraform reports an error and cannot proceed with operations using the invalid configuration.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "environment" {
@@ -193,27 +193,27 @@ variable "environment" {
 
   validation {
     condition     = contains(["development", "staging", "production"], var.environment)
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 ```
 
-Validation phù hợp để bảo đảm giá trị đầu vào nằm trong miền được hỗ trợ. Ví dụ môi trường chỉ được phép là một trong ba giá trị đã định nghĩa.
+Validation fits when ensuring input values fall within a supported domain. For example, an environment may only be one of three defined values.
 
-Ngược lại, check phù hợp khi nhóm muốn quan sát một điều kiện có thể không đạt trong một thời điểm, nhưng vẫn muốn Terraform tiếp tục. Ví dụ endpoint có thể tạm thời chưa healthy trong lúc triển khai; nhóm muốn cảnh báo để theo dõi thay vì biến kiểm tra đó thành lỗi validation của input.
+Conversely, checks fit when the team wants to observe a condition that might temporarily not hold, while still letting Terraform proceed. For instance, an endpoint might briefly not be healthy during rollout; the team wants a warning for visibility rather than turning that check into an input validation error.
 
-| Tiêu chí | Variable validation | Check assertion |
+| Criterion | Variable validation | Check assertion |
 | --- | --- | --- |
-| Mục tiêu | Bảo đảm input hợp lệ | Quan sát điều kiện và phát cảnh báo |
-| Dữ liệu thường kiểm tra | Giá trị input variable | Biến, local, resource, module output hoặc data source |
-| Khi điều kiện sai | Error, chặn | Warning, tiếp tục |
-| Thời điểm | Khi Terraform đánh giá input | Cuối plan/apply, tùy thời điểm dữ liệu sẵn sàng |
+| Goal | Ensure valid inputs | Observe conditions and emit warnings |
+| Data typically checked | Input variable values | Variables, locals, resources, module outputs, or data sources |
+| When condition is false | Error, blocks | Warning, continues |
+| Timing | When Terraform evaluates inputs | End of plan/apply, depending on data availability |
 
-## 8. Phân biệt check với precondition
+## 8. Distinguishing Check from Preconditions
 
-Precondition diễn đạt điều kiện phải đúng trước khi Terraform thực hiện thao tác liên quan đến resource, data source hoặc module. Nếu precondition sai, Terraform báo lỗi và chặn thao tác phụ thuộc.
+A precondition expresses a condition that must hold before Terraform performs an operation related to a resource, data source, or module. If a precondition is false, Terraform reports an error and blocks dependent operations.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -223,21 +223,21 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = var.environment != "production" || var.instance_type != "t3.micro"
-      error_message = "Production không được dùng instance type t3.micro."
+      error_message = "Production cannot use the t3.micro instance type."
     }
   }
 }
 ```
 
-Điều kiện này là một quy tắc bắt buộc cho resource. Nếu môi trường là production và instance type là `t3.micro`, Terraform không được tiếp tục tạo hoặc cập nhật resource theo cấu hình đó.
+This condition is a mandatory rule for the resource. If the environment is production and the instance type is `t3.micro`, Terraform must not proceed to create or update the resource with that configuration.
 
-Nếu chỉ muốn nhắc nhóm rằng instance production đang dùng cấu hình nhỏ, có thể dùng check. Nếu muốn cấm cấu hình này, dùng precondition hoặc validation ở nơi thích hợp.
+If you only want to remind the team that a production instance is using a small configuration, a check can be used. If you want to forbid that configuration, use a precondition or validation in the appropriate place.
 
-## 9. Phân biệt check với postcondition
+## 9. Distinguishing Check from Postconditions
 
-Postcondition kiểm tra kết quả sau khi Terraform đọc hoặc tạo resource. Nếu điều kiện không đạt, Terraform báo lỗi và có thể ngăn các resource phụ thuộc tiếp tục sử dụng kết quả đó.
+A postcondition checks results after Terraform reads or creates a resource. If the condition is not met, Terraform reports an error and can stop dependent resources from using that result.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_s3_bucket" "application_data" {
@@ -246,77 +246,77 @@ resource "aws_s3_bucket" "application_data" {
   lifecycle {
     postcondition {
       condition     = self.arn != ""
-      error_message = "Bucket phải có ARN hợp lệ sau khi được tạo."
+      error_message = "Bucket must have a valid ARN after creation."
     }
   }
 }
 ```
 
-Postcondition phù hợp để bảo đảm kết quả của một resource thỏa hợp đồng mà module dựa vào. Check phù hợp để báo cáo một tình trạng quan sát được mà không chặn các thao tác tiếp theo.
+Postconditions are suitable for guaranteeing that a resource's result satisfies the contract a module relies upon. Checks are suitable for reporting an observable condition without blocking subsequent operations.
 
-## 10. So sánh các cơ chế điều kiện
+## 10. Comparing Condition Mechanisms
 
-| Cơ chế | Kiểm tra điều gì? | Khi không đạt | Dùng khi |
+| Mechanism | What Does It Check? | On Failure | Use When |
 | --- | --- | --- | --- |
-| Variable validation | Giá trị input | Error, chặn | Input phải thuộc miền hợp lệ |
-| Precondition | Điều kiện trước thao tác | Error, chặn | Resource chỉ được tạo/cập nhật khi điều kiện đúng |
-| Postcondition | Kết quả sau thao tác | Error, chặn phần phụ thuộc | Kết quả resource phải thỏa hợp đồng |
-| Check assertion | Điều kiện quan sát | Warning, tiếp tục | Muốn theo dõi và cảnh báo |
+| Variable validation | Input values | Error, blocks | Inputs must belong to a valid domain |
+| Precondition | Pre-operation conditions | Error, blocks | Resource may only be created/updated when condition holds |
+| Postcondition | Post-operation results | Error, blocks dependents | Resource results must fulfill a contract |
+| Check assertion | Observational conditions | Warning, continues | Want to monitor and warn |
 
-Không chọn cơ chế chỉ dựa trên việc cú pháp nào ngắn hơn. Hãy bắt đầu từ câu hỏi: nếu điều kiện sai, Terraform có được phép tiếp tục hay phải dừng? Câu trả lời quyết định cơ chế phù hợp.
+Do not pick a mechanism just because its syntax is shorter. Start from the question: if the condition is false, should Terraform be allowed to continue or must it stop? The answer determines the right mechanism.
 
-## 11. Dùng nhiều assertion trong một check
+## 11. Using Multiple Assertions in One Check
 
-Một check có thể gom các điều kiện cùng phục vụ một mục tiêu quan sát. Ví dụ kiểm tra các đặc điểm vận hành của ứng dụng:
+A check can group conditions serving the same observability goal. Example checking operational characteristics of an application:
 
 ```hcl
 check "application_readiness" {
   assert {
     condition     = length(module.application.endpoint) > 0
-    error_message = "Ứng dụng chưa công bố endpoint."
+    error_message = "Application has not published an endpoint yet."
   }
 
   assert {
     condition     = length(module.network.private_subnet_ids) >= 2
-    error_message = "Ứng dụng hiện có ít hơn hai private subnet."
+    error_message = "Application currently has fewer than two private subnets."
   }
 
   assert {
     condition     = var.enable_monitoring
-    error_message = "Monitoring chưa được bật cho ứng dụng."
+    error_message = "Monitoring is not enabled for the application."
   }
 }
 ```
 
-Ví dụ giả định module `application` và `network` công bố các output tương ứng. Các assertion độc lập giúp nhóm biết cụ thể điều kiện nào không đạt thay vì chỉ nhận một thông báo chung.
+The example assumes modules `application` and `network` publish the corresponding outputs. Independent assertions tell the team specifically which condition failed rather than emitting a single generic message.
 
-Không gom những kiểm tra không liên quan vào một check duy nhất. Tên check nên mô tả mục tiêu, còn mỗi assertion nên có error message đủ rõ để người vận hành biết cần điều tra gì.
+Do not group unrelated checks into a single check. The check name should describe the goal, and each assertion should have a clear error message so operators know what to investigate.
 
-## 12. Kiểm tra số lượng và cấu hình tài nguyên
+## 12. Checking Resource Counts and Configurations
 
-Check có thể cảnh báo về những tiêu chí thiết kế hạ tầng mà nhóm muốn theo dõi nhưng không nhất thiết phải chặn mọi lần triển khai.
+Checks can warn about infrastructure design criteria the team wants to track without necessarily blocking every deployment.
 
-Ví dụ:
+Example:
 
 ```hcl
 check "network_resilience" {
   assert {
     condition     = length(var.private_subnet_ids) >= 2
-    error_message = "Nên triển khai private subnet ở ít nhất hai Availability Zone."
+    error_message = "Private subnets should be deployed across at least two Availability Zones."
   }
 
   assert {
     condition     = length(distinct(var.private_subnet_ids)) == length(var.private_subnet_ids)
-    error_message = "Danh sách private subnet có phần tử trùng lặp."
+    error_message = "Private subnet list contains duplicate elements."
   }
 }
 ```
 
-Nếu subnet trùng lặp là đầu vào không hợp lệ và phải chặn triển khai, nên chuyển điều kiện đó sang variable validation. Check phù hợp hơn cho khuyến nghị resilience hoặc tiêu chí vận hành mà nhóm muốn theo dõi.
+If duplicate subnets are invalid input and must block deployment, move that condition to variable validation. Checks are better suited for resilience recommendations or operational criteria the team wants to monitor.
 
-## 13. Kiểm tra health endpoint sau triển khai
+## 13. Checking Health Endpoints After Deployment
 
-Một ứng dụng có thể được tạo thành công về mặt hạ tầng nhưng chưa sẵn sàng phục vụ request. Check block có thể thực hiện truy vấn tới endpoint sau khi địa chỉ đã biết:
+An application may have its infrastructure created successfully yet not be ready to serve requests. A check block can query the endpoint once its address is known:
 
 ```hcl
 check "api_endpoint_health" {
@@ -326,20 +326,20 @@ check "api_endpoint_health" {
 
   assert {
     condition     = data.http.api.status_code == 200
-    error_message = "API health endpoint không trả HTTP 200; cần kiểm tra readiness của dịch vụ."
+    error_message = "API health endpoint did not return HTTP 200; check service readiness."
   }
 }
 ```
 
-Nếu URL phụ thuộc vào output chỉ có sau khi tạo load balancer, Terraform có thể trì hoãn việc đọc data source và đánh giá assertion đến apply. Khi đó check phản ánh kết quả quan sát được ở thời điểm Terraform chạy.
+If the URL depends on an output only available after creating a load balancer, Terraform can defer reading the data source and evaluating the assertion until apply. The check then reflects the result observed at the time Terraform runs.
 
-Kiểm tra này không bảo đảm dịch vụ tiếp tục khỏe sau khi apply kết thúc. Để theo dõi liên tục, cần hệ thống monitoring/alerting chuyên dụng. Check block chỉ bổ sung một phép kiểm tra tại thời điểm plan/apply.
+This check does not guarantee the service stays healthy after apply finishes. Continuous monitoring requires a dedicated monitoring/alerting system. Check blocks only supplement verification at plan/apply time.
 
-## 14. Khi condition chưa biết tại thời điểm plan
+## 14. When a Condition Is Unknown at Plan Time
 
-Terraform thường biết một số giá trị trước khi tạo resource, nhưng các giá trị computed như ID, DNS name hoặc endpoint có thể chưa biết cho đến apply.
+Terraform often knows certain values before creating resources, but computed values such as IDs, DNS names, or endpoints may remain unknown until apply.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_lb" "application" {
@@ -351,40 +351,40 @@ resource "aws_lb" "application" {
 check "load_balancer_name_available" {
   assert {
     condition     = length(aws_lb.application.dns_name) > 0
-    error_message = "Load balancer chưa có DNS name."
+    error_message = "Load balancer does not have a DNS name yet."
   }
 }
 ```
 
-Nếu DNS name chưa biết trong plan, Terraform trì hoãn đánh giá assertion đến lúc giá trị có sẵn. Không nên coi việc chưa có kết quả ở plan là assertion thành công. Hãy đọc thông tin plan/apply để hiểu điều kiện nào đã được đánh giá và điều kiện nào được trì hoãn.
+If the DNS name is unknown during plan, Terraform defers evaluating the assertion until the value is available. Do not treat an unevaluated check in plan as a passing assertion. Read plan/apply output to see which conditions were evaluated and which were deferred.
 
-## 15. Check block và data source có thể ảnh hưởng đến độ tin cậy của plan
+## 15. Check Blocks and Data Sources Can Affect Plan Reliability
 
-Data source bên trong check block có thể gọi API hoặc endpoint bên ngoài. Kết quả phụ thuộc vào:
+A data source inside a check block can call external APIs or endpoints. Results depend on:
 
-- Mạng từ máy chạy Terraform tới hệ thống đích.
-- DNS, proxy và firewall.
-- Credential và quyền truy cập.
-- Trạng thái dịch vụ tại thời điểm kiểm tra.
-- Timeout và khả năng phản hồi của endpoint.
+- Network connectivity from the machine running Terraform to the target system.
+- DNS, proxies, and firewalls.
+- Credentials and access permissions.
+- Service status at the time of the check.
+- Timeouts and endpoint responsiveness.
 
-Một warning có thể phản ánh dịch vụ không khỏe, nhưng cũng có thể do runner không kết nối được endpoint. Vì vậy error message nên phân biệt mục tiêu kiểm tra và thông tin đủ để điều tra; log CI nên giữ ngữ cảnh request mà không làm lộ secret.
+A warning might reflect an unhealthy service, or it might mean the runner cannot reach the endpoint. Therefore, the error message should clearly identify the check's target and provide enough info for investigation; CI logs should preserve request context without exposing secrets.
 
-Không thiết kế check phụ thuộc vào một endpoint không ổn định nếu cảnh báo liên tục không giúp ích cho quyết định triển khai. Chọn timeout, endpoint health và tần suất chạy phù hợp với môi trường.
+Do not design checks depending on unstable endpoints if constant warnings do not help deployment decisions. Choose timeouts, health endpoints, and run frequencies appropriate to the environment.
 
-## 16. Check block không phải policy gate
+## 16. Check Blocks Are Not Policy Gates
 
-Một policy gate là cơ chế buộc thay đổi phải đáp ứng quy tắc trước khi được phép tiếp tục. Check block không có semantics chặn, vì vậy không nên dùng nó cho các yêu cầu bắt buộc như:
+A policy gate is a mechanism forcing changes to satisfy rules before proceeding. Check blocks lack blocking semantics, so do not use them for mandatory requirements such as:
 
-- Cấm mở cổng quản trị ra Internet.
-- Bắt buộc mã hóa dữ liệu.
-- Cấm tắt deletion protection ở production.
-- Cấm triển khai image không được phê duyệt.
-- Bắt buộc một resource phải nằm trong network được chỉ định.
+- Forbidding exposing management ports to the Internet.
+- Requiring data encryption.
+- Forbidding disabling deletion protection in production.
+- Forbidding deploying unapproved images.
+- Requiring a resource to be placed in a designated network.
 
-Những quy tắc đó cần được thực thi bằng validation, precondition, policy-as-code hoặc kiểm soát ở pipeline phù hợp. Check có thể bổ sung cảnh báo để nhóm dễ nhận biết, nhưng không thay thế cơ chế thực thi.
+Such rules must be enforced using validation, preconditions, policy-as-code, or appropriate pipeline controls. Checks can add warnings for team visibility, but do not replace enforcement mechanisms.
 
-Ví dụ, nếu production bắt buộc bật mã hóa:
+For example, if production requires encryption to be enabled:
 
 ```hcl
 resource "aws_ebs_volume" "application_data" {
@@ -395,35 +395,35 @@ resource "aws_ebs_volume" "application_data" {
   lifecycle {
     precondition {
       condition     = var.environment != "production" || var.encrypted
-      error_message = "Volume production bắt buộc phải được mã hóa."
+      error_message = "Production volume must be encrypted."
     }
   }
 }
 ```
 
-Nếu dùng check cho cùng quy tắc, Terraform chỉ cảnh báo và vẫn có thể tiếp tục. Đó không phải hành vi phù hợp với một yêu cầu bảo mật bắt buộc.
+If a check were used for the same rule, Terraform would only warn and could still continue. That is not suitable behavior for a mandatory security requirement.
 
-## 17. Check failure và CI/CD
+## 17. Check Failures and CI/CD
 
-Do check failure phát warning, job CI không nên giả định rằng mọi assertion false sẽ làm lệnh `terraform plan` hoặc `terraform apply` trả exit code khác 0. Nếu tổ chức muốn coi một số cảnh báo là điều kiện cần xử lý trước khi merge, cần thiết kế một bước policy/quality gate riêng.
+Because a check failure emits a warning, CI jobs must not assume that any false assertion will cause `terraform plan` or `terraform apply` to return a non-zero exit code. If the organization wants certain warnings treated as issues to resolve before merging, design a separate policy/quality gate step.
 
-Một pipeline có thể chia trách nhiệm:
+A pipeline can separate responsibilities:
 
-1. `terraform fmt` và `terraform validate` kiểm tra định dạng, cú pháp và tính hợp lệ của cấu hình.
-2. `terraform plan` tạo kế hoạch và phát các warning từ check.
-3. Bước thu thập/log cảnh báo giúp reviewer nhìn thấy check failure.
-4. Policy gate riêng áp dụng quy tắc bắt buộc nếu nhóm cần chặn.
-5. Người có thẩm quyền review plan và quyết định apply.
+1. `terraform fmt` and `terraform validate` check formatting, syntax, and configuration validity.
+2. `terraform plan` generates the plan and emits warnings from checks.
+3. A warning collection/logging step makes check failures visible to reviewers.
+4. A separate policy gate enforces mandatory rules if the team needs blocking.
+5. Authorized reviewers inspect the plan and decide whether to apply.
 
-Không phân tích log bằng một chuỗi văn bản quá mong manh để làm policy gate bảo mật. Với yêu cầu compliance, dùng cơ chế policy có cấu trúc và kiểm tra có thể kiểm chứng.
+Do not parse logs using fragile plain-text matching as a security policy gate. For compliance requirements, use structured policy mechanisms and verifiable checks.
 
-## 18. Check block và terraform validate/test
+## 18. Check Blocks and terraform validate/test
 
-`terraform validate` kiểm tra cấu hình có hợp lệ về cú pháp và cấu trúc hay không, đồng thời kiểm tra các tham chiếu và kiểu dữ liệu có thể xác định mà không cần triển khai hạ tầng. Nó không thay thế việc đánh giá các check assertion dựa trên trạng thái runtime.
+`terraform validate` checks whether a configuration is valid in syntax and structure, as well as checking determinable references and data types without deploying infrastructure. It does not replace evaluating check assertions based on runtime state.
 
-`terraform test` (được giới thiệu từ Terraform 1.6.0) chạy các test case được định nghĩa cho module/root module, có thể kiểm tra hành vi cấu hình và các điều kiện mong đợi trong môi trường kiểm thử. Test là cơ chế kiểm thử có chủ đích, khác với check block dùng để phát cảnh báo trong plan/apply thông thường; vì vậy dự án dùng Terraform 1.5.x có thể dùng check block nhưng chưa có lệnh `terraform test`.
+`terraform test` (introduced in Terraform 1.6.0) runs test cases defined for a module/root module and can check configuration behavior and expected conditions in a test environment. Tests are intentional verification mechanisms, distinct from check blocks used to emit warnings during normal plan/apply; thus projects using Terraform 1.5.x can use check blocks but do not yet have the `terraform test` command.
 
-Các lệnh tham khảo:
+Reference commands:
 
 ```bash
 terraform fmt -check
@@ -433,11 +433,11 @@ terraform plan
 terraform test
 ```
 
-Không phải mọi dự án đều cần chạy `terraform test` trong mọi lần plan. Hãy lựa chọn các bước phù hợp với loại thay đổi và môi trường; riêng check block vẫn được Terraform đánh giá trong plan/apply khi các giá trị cần thiết đã sẵn sàng.
+Not every project needs to run `terraform test` on every plan. Choose steps suited to the type of change and environment; check blocks themselves are still evaluated by Terraform during plan/apply when required values are ready.
 
-## 19. Thiết kế error_message hữu ích
+## 19. Designing Useful error_message Values
 
-Một thông báo tốt cần nói rõ điều kiện nào không đạt và nên điều tra ở đâu. Tránh thông báo chung chung như:
+A good message should clearly state which condition failed and where to investigate. Avoid vague messages such as:
 
 ```hcl
 check "service" {
@@ -448,28 +448,28 @@ check "service" {
 }
 ```
 
-Nên viết rõ mục tiêu và ngữ cảnh:
+State the goal and context clearly:
 
 ```hcl
 check "service_readiness" {
   assert {
     condition     = var.service_ready
-    error_message = "Dịch vụ chưa báo trạng thái ready; kiểm tra deployment status và health endpoint trước khi kết thúc rollout."
+    error_message = "Service has not reported ready status; check deployment status and health endpoint before completing rollout."
   }
 }
 ```
 
-Thông báo nên:
+Messages should:
 
-- Nêu tên điều kiện hoặc thuộc tính đang được kiểm tra.
-- Nêu trạng thái mong đợi.
-- Gợi ý nguồn cần kiểm tra tiếp theo.
-- Không chứa secret, token hoặc dữ liệu nhạy cảm.
-- Không tuyên bố rằng Terraform đã dừng nếu check failure chỉ tạo warning.
+- Name the condition or attribute being checked.
+- State the expected state.
+- Suggest the next place to inspect.
+- Not contain secrets, tokens, or sensitive data.
+- Not claim Terraform stopped if a check failure only creates a warning.
 
-## 20. Tổ chức check theo mục tiêu vận hành
+## 20. Organizing Checks by Operational Goal
 
-Trong root module điều phối một kiến trúc lớn, có thể nhóm check theo mục tiêu dễ hiểu:
+In a root module orchestrating a large architecture, checks can be grouped conceptually by goal:
 
 ```text
 checks/
@@ -480,9 +480,9 @@ checks/
   observability
 ```
 
-Đây chỉ là cách phân loại về mặt tư duy; check block được khai báo trong file Terraform cùng cấu hình của module, không cần tạo thư mục riêng cho mỗi check.
+This is only a conceptual categorization; check blocks are declared in Terraform files alongside the module's configuration and do not require separate directories for each check.
 
-Tên check nên mô tả phạm vi:
+Check names should describe their scope:
 
 - `network_resilience`
 - `application_health`
@@ -490,29 +490,29 @@ Tên check nên mô tả phạm vi:
 - `monitoring_enabled`
 - `backup_configuration`
 
-Nếu check có data source, hãy bảo đảm nguồn dữ liệu có thể truy cập từ nơi Terraform chạy. Check dựa trên endpoint nội bộ có thể hoạt động trên runner self-hosted trong VPC nhưng thất bại trên runner public bên ngoài.
+If a check contains a data source, make sure the data source is reachable from where Terraform runs. A check relying on an internal endpoint may work on a self-hosted runner inside a VPC but fail on an external public runner.
 
-## 21. Quy trình thêm check block vào root module
+## 21. Workflow for Adding a Check Block to a Root Module
 
-Một quy trình thực hiện có thể gồm:
+An implementation workflow can include:
 
-1. Xác định điều kiện cần quan sát và lý do nhóm cần cảnh báo.
-2. Quyết định đây là warning hay điều kiện bắt buộc phải chặn.
-3. Nếu chỉ cần cảnh báo, thiết kế `check` và `assert`; nếu cần chặn, chọn validation/precondition/postcondition hoặc policy gate.
-4. Xác định dữ liệu cần kiểm tra đến từ input, resource, module output hay data source.
-5. Kiểm tra phiên bản Terraform tối thiểu là 1.5.0.
-6. Viết condition trả về boolean và error message có ngữ cảnh.
-7. Kiểm tra trường hợp giá trị chưa biết ở plan và sẽ được đánh giá khi apply.
-8. Chạy validate và plan trong môi trường phù hợp.
-9. Tạo tình huống điều kiện đạt và không đạt để xác minh warning có đúng như mong đợi.
-10. Xác nhận CI ghi nhận warning và không nhầm warning với lỗi chặn.
-11. Cập nhật tài liệu để người vận hành hiểu ý nghĩa của check failure.
+1. Identify the condition to observe and why the team needs a warning.
+2. Decide whether this is a warning or a mandatory blocking condition.
+3. If only a warning is needed, design `check` and `assert`; if blocking is needed, choose validation/precondition/postcondition or a policy gate.
+4. Identify whether the data to check comes from inputs, resources, module outputs, or data sources.
+5. Verify the minimum Terraform version is 1.5.0.
+6. Write a condition returning a boolean and a contextual error message.
+7. Check cases where values are unknown at plan time and will be evaluated at apply.
+8. Run validate and plan in an appropriate environment.
+9. Exercise both passing and failing conditions to verify warnings behave as expected.
+10. Confirm CI captures warnings and does not confuse warnings with blocking errors.
+11. Update documentation so operators understand what a check failure means.
 
-Đối với check gọi endpoint, kiểm tra từ đúng mạng và runner mà pipeline sẽ sử dụng. Một endpoint có thể truy cập được từ máy cá nhân nhưng không truy cập được từ CI.
+For checks calling endpoints, test from the exact network and runner the pipeline will use. An endpoint reachable from a personal machine might not be reachable from CI.
 
-## 22. Ví dụ kết hợp cảnh báo và điều kiện bắt buộc
+## 22. Example Combining Warnings and Mandatory Conditions
 
-Giả sử production cần bật encryption như một quy tắc bắt buộc, đồng thời nhóm muốn cảnh báo nếu số replica thấp hơn mức khuyến nghị.
+Suppose production requires encryption to be enabled as a mandatory rule, while the team wants a warning if the replica count is below the recommended level.
 
 ```hcl
 variable "environment" {
@@ -539,7 +539,7 @@ resource "aws_db_instance" "application" {
   lifecycle {
     precondition {
       condition     = var.environment != "production" || var.encrypted
-      error_message = "Database production bắt buộc bật storage encryption."
+      error_message = "Production database must have storage encryption enabled."
     }
   }
 }
@@ -547,57 +547,57 @@ resource "aws_db_instance" "application" {
 check "database_resilience" {
   assert {
     condition     = var.environment != "production" || var.replica_count >= 2
-    error_message = "Database production nên có ít nhất hai replica theo tiêu chuẩn resilience của nhóm."
+    error_message = "Production database should have at least two replicas per the team's resilience standard."
   }
 }
 ```
 
-Ví dụ minh họa sự khác nhau về ý định. Encryption là điều kiện bắt buộc nên dùng precondition; số replica là tiêu chí cảnh báo trong ví dụ nên dùng check. Trong cấu hình thực tế cần khai báo đầy đủ các biến như `database_identifier` và `database_instance_class`, đồng thời triển khai replica theo đúng resource/module của provider.
+The example illustrates the difference in intent. Encryption is mandatory, so it uses a precondition; replica count is a warning criterion in this example, so it uses a check. In a real configuration, declare all variables such as `database_identifier` and `database_instance_class`, and deploy replicas using the provider's appropriate resources/modules.
 
-## 23. Những nhầm lẫn thường gặp
+## 23. Common Misconceptions
 
-**"Check failure sẽ làm terraform apply thất bại."** Không đúng. Check assertion thất bại tạo warning và Terraform tiếp tục.
+**"A check failure will cause terraform apply to fail."** False. A failed check assertion emits a warning and Terraform continues.
 
-**"error_message có chữ error nên đây là lỗi chặn."** Không đúng. Đây là tên thuộc tính của assertion; check failure vẫn mang tính cảnh báo.
+**"error_message has the word error in it, so it is a blocking error."** False. That is the attribute name in assertion syntax; a check failure remains a warning.
 
-**"Check block thay thế variable validation."** Không đúng. Validation bảo đảm input hợp lệ và chặn khi sai; check quan sát điều kiện và cảnh báo.
+**"Check blocks replace variable validation."** False. Validation ensures valid inputs and blocks on error; checks observe conditions and warn.
 
-**"Check block phù hợp để cấm cấu hình không an toàn."** Không đúng. Dùng precondition, validation hoặc policy gate cho quy tắc bắt buộc.
+**"Check blocks are suitable for forbidding unsafe configurations."** False. Use preconditions, validation, or policy gates for mandatory rules.
 
-**"Check block là hệ thống monitoring liên tục."** Không đúng. Terraform đánh giá check trong các lần plan/apply, không theo dõi dịch vụ liên tục.
+**"Check blocks are a continuous monitoring system."** False. Terraform evaluates checks during plan/apply runs and does not continuously monitor services.
 
-**"terraform validate sẽ chứng minh endpoint đang healthy."** Không đúng. Validate kiểm tra cấu hình; kiểm tra endpoint cần data source và quá trình plan/apply phù hợp.
+**"terraform validate will prove the endpoint is healthy."** False. Validate checks configuration; checking endpoints requires data sources and an appropriate plan/apply process.
 
-**"Một check chưa được đánh giá trong plan là đã đạt."** Không đúng. Nếu dữ liệu chưa biết, Terraform có thể trì hoãn assertion đến apply.
+**"A check not evaluated during plan has passed."** False. If data is unknown, Terraform may defer the assertion until apply.
 
-**"CI có thể chỉ dựa vào exit code để phát hiện mọi check failure."** Không đúng. Check failure là warning; pipeline cần thu thập và xử lý cảnh báo theo chính sách riêng.
+**"CI can rely solely on exit codes to detect every check failure."** False. A check failure is a warning; pipelines need to collect and handle warnings according to their own policies.
 
-## 24. Checklist review check block
+## 24. Check Block Review Checklist
 
-- [ ] Check mô tả một mục tiêu quan sát rõ ràng.
-- [ ] Điều kiện thực sự chỉ cần cảnh báo, không phải quy tắc bắt buộc.
-- [ ] Nếu phải chặn, đã chọn validation/precondition/postcondition hoặc policy gate.
-- [ ] Terraform CLI tối thiểu là 1.5.0.
-- [ ] Mỗi condition trả về giá trị boolean.
-- [ ] Error message mô tả trạng thái mong đợi và hướng điều tra.
-- [ ] Data source có thể truy cập từ môi trường chạy Terraform.
-- [ ] Không đưa secret hoặc dữ liệu nhạy cảm vào URL/message/log.
-- [ ] Đã hiểu assertion nào có thể bị trì hoãn đến apply.
-- [ ] CI có cách hiển thị warning cho reviewer.
-- [ ] Không nhầm check block với monitoring liên tục.
-- [ ] Có ví dụ kiểm tra cả trường hợp đạt và không đạt.
+- [ ] The check describes a clear observability goal.
+- [ ] The condition genuinely only needs a warning, not a mandatory rule.
+- [ ] If blocking is required, validation/precondition/postcondition or a policy gate was chosen.
+- [ ] Minimum Terraform CLI version is 1.5.0.
+- [ ] Every condition returns a boolean value.
+- [ ] Error messages describe the expected state and investigation steps.
+- [ ] Data sources are reachable from the Terraform execution environment.
+- [ ] No secrets or sensitive data are placed in URLs/messages/logs.
+- [ ] It is understood which assertions may be deferred to apply.
+- [ ] CI surfaces warnings to reviewers.
+- [ ] Check blocks are not confused with continuous monitoring.
+- [ ] Both passing and failing cases are tested.
 
-## 25. Tự kiểm tra mức độ hiểu bài
+## 25. Self-Check Questions
 
-1. `check` block được giới thiệu từ phiên bản Terraform nào?
-2. Một check block gồm những thành phần chính nào?
-3. Khi assertion trả về false, Terraform xử lý như thế nào?
-4. Vì sao tên `error_message` không có nghĩa check failure sẽ chặn apply?
-5. Khi nào assertion được đánh giá ở plan và khi nào bị trì hoãn đến apply?
-6. Làm thế nào để dùng data source bên trong check block để kiểm tra HTTP endpoint?
-7. Check khác variable validation ở mục tiêu và mức độ chặn như thế nào?
-8. Precondition và postcondition phù hợp với loại điều kiện nào?
-9. Vì sao check block không thể thay thế policy gate hoặc monitoring liên tục?
-10. CI cần xử lý check warning thế nào nếu nhóm muốn reviewer nhìn thấy?
+1. Which Terraform version introduced the `check` block?
+2. What are the main components of a check block?
+3. When an assertion returns false, how does Terraform handle it?
+4. Why does the name `error_message` not mean a check failure blocks apply?
+5. When is an assertion evaluated at plan time and when is it deferred to apply?
+6. How do you use a data source inside a check block to inspect an HTTP endpoint?
+7. How does a check differ from variable validation in purpose and blocking level?
+8. What kinds of conditions do preconditions and postconditions fit?
+9. Why can check blocks not replace policy gates or continuous monitoring?
+10. How should CI handle check warnings if the team wants reviewers to see them?
 
-Khi trả lời được các câu hỏi này, người học có thể thiết kế check block phù hợp, diễn giải đúng tính chất warning, lựa chọn cơ chế chặn khi cần và tích hợp cảnh báo vào quy trình Terraform mà không nhầm lẫn giữa quan sát vận hành với kiểm soát điều kiện bắt buộc.
+Once you can answer these questions, you can design appropriate check blocks, interpret their warning semantics correctly, choose blocking mechanisms when needed, and integrate warnings into Terraform workflows without confusing operational observability with mandatory condition enforcement.

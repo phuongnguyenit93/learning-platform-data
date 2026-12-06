@@ -1,90 +1,90 @@
-# Quan sát connection pool, giao dịch dài và chờ khóa
+# Observing Connection Pools, Long Transactions, and Lock Waits
 
-Một lời gọi Mapper chậm có thể chưa tới database vì đang đợi connection. Nó cũng có thể đã gửi SQL nhưng đang chờ khóa của một giao dịch khác. Ngược lại, connection có thể bị giữ nhiều giây trong khi database gần như không chạy câu SQL nào, vì ứng dụng đang gọi dịch vụ ngoài bên trong giao dịch.
+A slow Mapper call may not have reached the database yet because it is waiting for a connection. It may also have sent SQL but is waiting on a lock held by another transaction. Conversely, a connection may be held for several seconds while the database runs almost no SQL at all, because the application is calling an external service inside the transaction.
 
-Vận hành MyBatis hiệu quả cần nhìn đồng thời ba vòng đời: mượn/trả connection, bắt đầu/kết thúc giao dịch và thực thi/chờ của từng SQL. Chỉ nhìn số connection active hoặc một dòng slow SQL thường không đủ để xác định nguyên nhân.
+Operating MyBatis effectively requires looking at three lifecycles simultaneously: borrowing/returning connections, starting/ending transactions, and executing/waiting for each SQL statement. Looking only at active connection counts or a single slow SQL line is usually insufficient to identify the cause.
 
-Bài này hướng dẫn kết hợp metrics pool, trace giao dịch và trạng thái database để phân biệt các tình huống đó, với ví dụ HikariCP, Spring và PostgreSQL.
+This article guides how to combine pool metrics, transaction traces, and database state to distinguish these scenarios, using HikariCP, Spring, and PostgreSQL as examples.
 
-## 1. Ba loại thời gian cần tách riêng
+## 1. Three Types of Duration to Keep Separate
 
 ```text
-Request bắt đầu
+Request starts
       |
-      | chờ lấy connection
+      | wait to acquire connection
       v
-Connection được mượn
+Connection borrowed
       |
-      | giữ connection: SQL + chờ khóa + xử lý ứng dụng
+      | connection held: SQL + lock wait + application processing
       v
-Commit/rollback và trả connection
+Commit/rollback and return connection
       |
       v
-Request hoàn tất
+Request completes
 ```
 
-Ranh giới giao dịch và thời điểm lấy connection không luôn trùng nhau. Một số cấu hình lấy connection khi bắt đầu giao dịch, một số dùng cơ chế lấy muộn. Phải quan sát cấu hình và timeline thực tế của ứng dụng.
+Transaction boundaries and connection acquisition times do not always coincide. Some configurations acquire a connection when the transaction starts, while others use lazy acquisition. Observe the application's actual configuration and timeline.
 
-| Thời gian | Ý nghĩa | Không nên nhầm với |
+| Duration | Meaning | Should Not Be Confused With |
 | --- | --- | --- |
-| Acquisition/wait | Thời gian để mượn được connection | Thời gian database chạy SQL |
-| Usage/hold | Khoảng thời gian connection nằm ở bên mượn | Tổng thời gian SQL thuần |
-| Transaction duration | Từ khi giao dịch bắt đầu đến hoàn tất | Thời gian của statement chậm nhất |
-| Statement duration | Phạm vi thực thi SQL theo điểm đo | Chỉ CPU database |
-| Lock wait | Thời gian chờ một khóa/tài nguyên khóa | Chờ connection pool |
+| Acquisition/wait | Time to borrow a connection | Time the database spends running SQL |
+| Usage/hold | Duration the connection stays with the borrower | Pure total SQL time |
+| Transaction duration | From transaction start to completion | Duration of the slowest statement |
+| Statement duration | SQL execution scope per measurement point | Database CPU alone |
+| Lock wait | Time waiting for a lock/locked resource | Waiting on the connection pool |
 
-Statement duration có thể gồm thời gian chờ khóa. Connection usage có thể gồm cả thời gian không chạy SQL. Một request có nhiều transaction hoặc connection nên timeline có thể phức tạp hơn sơ đồ đơn giản trên.
+Statement duration may include lock wait time. Connection usage may include time when no SQL is running. A single request may involve multiple transactions or connections, so the timeline can be more complex than the simple diagram above.
 
-## 2. Đọc metrics connection pool
+## 2. Reading Connection Pool Metrics
 
-Với HikariCP tích hợp Micrometer, có thể gặp các metric như `hikaricp.connections.active`, `idle`, `pending`, `max`, cùng timer/counter liên quan acquire, usage và timeout. Tên xuất ra backend và mức hỗ trợ phụ thuộc phiên bản/cấu hình; kiểm tra các metric thực sự có trong hệ thống.
+With HikariCP integrated with Micrometer, you may encounter metrics such as `hikaricp.connections.active`, `idle`, `pending`, `max`, along with timers/counters related to acquire, usage, and timeout. Emitted backend names and support levels depend on version/configuration; check which metrics actually exist in the system.
 
-| Nhóm số đo | Cần biết |
+| Metric Group | What to Know |
 | --- | --- |
-| Active/borrowed | Bao nhiêu connection đang được mượn khỏi pool |
-| Idle | Bao nhiêu connection sẵn có trong pool |
-| Total/max | Pool đang có bao nhiêu connection và giới hạn cho phép |
-| Pending/waiting | Bao nhiêu thread đang đợi mượn connection |
-| Acquisition latency | Thời gian mượn, đặc biệt các phân vị cao |
-| Usage duration | Connection bị giữ bao lâu trước khi trả |
-| Timeout/failure | Số lần không lấy được connection trong thời hạn hoặc tạo/kiểm tra thất bại |
+| Active/borrowed | How many connections are currently borrowed from the pool |
+| Idle | How many connections are available in the pool |
+| Total/max | How many connections the pool currently has and the allowed ceiling |
+| Pending/waiting | How many threads are waiting to borrow a connection |
+| Acquisition latency | Borrow time, especially high percentiles |
+| Usage duration | How long a connection is held before return |
+| Timeout/failure | Number of times a connection could not be obtained within timeout or creation/validation failed |
 
-`active` ở pool nghĩa là đang được mượn, không có nghĩa database đang dùng CPU để chạy SQL trên mọi connection đó.
+`active` in the pool means currently borrowed, not that the database is using CPU to execute SQL on every one of those connections.
 
-Một pool có active gần max nhưng không có pending và vẫn đáp ứng độ trễ có thể đang hoạt động bình thường. Tín hiệu áp lực rõ hơn là pending tăng, acquisition latency tăng và lỗi timeout đi kèm.
+A pool with active near max but zero pending and acceptable latency may be operating normally. Clearer pressure signals are rising pending counts, rising acquisition latency, and accompanying timeout errors.
 
-### Quan sát theo từng pool và instance
+### Observing per Pool and per Instance
 
-Một ứng dụng có nhiều datasource cần phân biệt pool theo tên. Nếu gom tất cả instance thành một con số, một instance bị nghẽn hoặc một datasource báo cáo bị chậm có thể bị che bởi các instance khỏe.
+An application with multiple datasources must distinguish pools by name. Aggregating all instances into a single number can allow healthy instances to mask one bottlenecked instance or a slow reporting datasource.
 
-Dashboard nên cho phép xem:
+Dashboards should allow drilling down:
 
 ```text
-Toàn dịch vụ
+Entire service
   -> instance
      -> pool/datasource
         -> acquisition, usage, active, pending, timeout
 ```
 
-Dùng nhãn có số lượng giới hạn. Statement id hoặc nhóm nghiệp vụ có thể hữu ích ở hệ thống trace; raw SQL và giá trị tham số không nên trở thành metric label có cardinality không kiểm soát.
+Use labels with bounded cardinality. Statement IDs or business groups can be useful in tracing systems; raw SQL and parameter values should not become metric labels with uncontrolled cardinality.
 
-## 3. Kết hợp pool với trạng thái database
+## 3. Combining Pool Metrics with Database State
 
-| Quan sát đồng thời | Giả thuyết ưu tiên |
+| Concurrent Observation | Primary Hypothesis |
 | --- | --- |
-| Active chạm max, pending tăng, nhiều SQL thực thi lâu | Database hoặc truy vấn đang giữ connection lâu |
-| Active chạm max, database có nhiều session idle trong transaction | Ranh giới giao dịch quá dài hoặc ứng dụng chưa hoàn tất |
-| Nhiều session chờ lock, một blocker sống lâu | Chuỗi khóa làm connection bị giữ và lan sang pool |
-| Usage cao nhưng SQL ngắn, trace có lời gọi HTTP dài | Connection bị giữ khi ứng dụng chờ công việc khác |
-| Total chưa lên tới max, không có idle, tạo connection lỗi/chậm | Vấn đề kết nối, giới hạn database hoặc kiểm tra connection |
-| Pool timeout nhưng SQL log ít | Request có thể đang chờ trước khi có SQL; cần xem acquire và lifecycle |
-| Borrowed connection không được trả sau khi công việc đã xong | Kiểm tra leak hoặc đường giải phóng tài nguyên |
+| Active hits max, pending rises, many long-running SQL queries | Database or queries are holding connections for a long time |
+| Active hits max, database shows many sessions idle in transaction | Transaction boundaries are too broad or application is not finishing |
+| Many sessions waiting on locks, one long-lived blocker | A lock chain is keeping connections held and spilling into the pool |
+| High usage but short SQL, traces show long HTTP calls | Connections are held while the application waits on other work |
+| Total below max, zero idle, connection creation fails/is slow | Connectivity issue, database limits, or connection validation |
+| Pool timeouts but few SQL logs | Requests may be waiting before SQL runs; inspect acquire and lifecycle |
+| Borrowed connections not returned after work finishes | Check for leaks or resource-release paths |
 
-Các quan sát này cần cùng cửa sổ thời gian. Metrics lấy mẫu cách nhau vài chục giây có thể bỏ lỡ một burst ngắn; trace và log sự kiện giúp bổ sung chi tiết.
+These observations must share the same time window. Metrics sampled tens of seconds apart can miss a short burst; traces and event logs help fill in the details.
 
-## 4. Giao dịch dài có thể chứa rất ít SQL
+## 4. Long Transactions May Contain Very Little SQL
 
-Ví dụ một service:
+Example service:
 
 ```java
 @Transactional(transactionManager = "ordersTransactionManager")
@@ -95,33 +95,33 @@ public void confirmOrder(long orderId) {
 }
 ```
 
-Giả sử timeline thực tế:
+Suppose the actual timeline is:
 
 ```text
-0 ms       bắt đầu, lấy connection
-0–10 ms    UPDATE, giữ khóa liên quan
-10–2010 ms chờ paymentClient
-2010–2020 ms UPDATE tiếp theo
-2020 ms    commit và trả connection
+0 ms         start, acquire connection
+0–10 ms      UPDATE, acquires related locks
+10–2010 ms   wait on paymentClient
+2010–2020 ms next UPDATE
+2020 ms      commit and return connection
 ```
 
-SQL chỉ chiếm khoảng 20 ms nhưng connection và giao dịch có thể tồn tại hơn 2 giây. Trong lúc chờ dịch vụ ngoài, giao dịch còn có thể giữ khóa của câu cập nhật đầu tiên.
+SQL accounts for only about 20 ms, yet the connection and transaction may exist for over 2 seconds. While waiting for the external service, the transaction may also hold locks from the first update statement.
 
-Cần đo transaction span hoặc connection usage, không chỉ slow SQL. Trạng thái database trong khoảng chờ có thể là `idle in transaction` chứ không phải một truy vấn đang chạy.
+Measure transaction spans or connection usage, not only slow SQL. The database state during the wait window may be `idle in transaction` rather than an actively running query.
 
-### Rút ngắn ranh giới theo đúng hợp đồng nghiệp vụ
+### Shortening Boundaries Per Business Contract
 
-Có thể chuẩn bị dữ liệu hoặc thực hiện công việc ngoài database trước một giao dịch ngắn nếu tính đúng cho phép. Với nghiệp vụ phối hợp nhiều hệ thống, có thể cần thiết kế như outbox hoặc quy trình điều phối có xử lý thất bại.
+Data preparation or non-database work can be performed before a short transaction if correctness permits. For workflows coordinating multiple systems, patterns like outbox or failure-aware orchestration workflows may be needed.
 
-Việc chuyển một lời gọi ra ngoài transaction phải giữ được điều kiện cạnh tranh, idempotency và cách xử lý lỗi. Không chỉ di chuyển dòng code để làm duration thấp hơn rồi mặc định tính nguyên tử vẫn giữ nguyên.
+Moving a call outside a transaction must preserve race conditions, idempotency, and error handling. Do not merely move code lines to lower duration and assume atomicity remains intact.
 
-Trong Spring, ranh giới mới phải thực sự được áp dụng qua bean/proxy hoặc cơ chế giao dịch của dự án. Tự gọi một method cùng đối tượng không tự tạo lần chặn giao dịch mới trong mô hình proxy thông thường.
+In Spring, the new boundary must actually be applied via beans/proxies or the project's transaction mechanism. Self-invoking a method on the same object does not automatically trigger a new transaction interception in standard proxy mode.
 
-## 5. Quan sát session và giao dịch bằng PostgreSQL
+## 5. Observing Sessions and Transactions with PostgreSQL
 
-Các truy vấn dưới đây là ví dụ chỉ đọc cho PostgreSQL. Cần quyền quan sát tương ứng để thấy đầy đủ thông tin session khác; không suy diễn thiếu dữ liệu hiển thị thành không có hoạt động.
+The queries below are read-only examples for PostgreSQL. Appropriate observation privileges are required to see full details of other sessions; do not infer lack of visible data as lack of activity.
 
-### 5.1. Xem trạng thái hiện tại
+### 5.1. Viewing Current State
 
 ```sql
 SELECT pid,
@@ -145,21 +145,21 @@ WHERE datname = current_database()
 ORDER BY xact_start NULLS LAST, query_start;
 ```
 
-Cách đọc:
+How to read it:
 
-- `transaction_age` phản ánh tuổi giao dịch đang có khi `xact_start` tồn tại.
-- `active_query_age` chỉ tính cho session đang ở trạng thái active.
-- `state_age` cho biết session đã ở trạng thái hiện tại bao lâu.
-- `wait_event_type='Lock'` là tín hiệu chờ khóa; các loại wait khác có ý nghĩa khác.
-- `blocking_pids` chỉ ra các backend đang chặn backend đó theo cơ chế PostgreSQL.
+- `transaction_age` reflects the age of the current transaction when `xact_start` exists.
+- `active_query_age` is calculated only for sessions in the active state.
+- `state_age` shows how long the session has been in its current state.
+- `wait_event_type='Lock'` signals lock waiting; other wait types have different meanings.
+- `blocking_pids` identifies the backends blocking this backend according to PostgreSQL's mechanism.
 
-Với session không active, `query_start` có thể là thời điểm câu lệnh gần nhất bắt đầu. Vì vậy không nên lấy thời gian từ `query_start` rồi gọi mọi giá trị lớn là “query đang chạy lâu”.
+For inactive sessions, `query_start` can be when the most recent statement started. Therefore, do not take elapsed time from `query_start` and call every large value a "long-running query."
 
-`state='active'` cũng không đồng nghĩa đang dùng CPU: session có thể đang thực thi nhưng phải chờ khóa hoặc I/O.
+`state='active'` also does not mean CPU is being used: the session may be executing while waiting on a lock or I/O.
 
-Query text có thể chứa dữ liệu nghiệp vụ hoặc literal. Giới hạn phạm vi truy cập và lưu trữ bản chẩn đoán phù hợp; không đưa nguyên toàn bộ nội dung ra dashboard công khai.
+Query text may contain business data or literals. Restrict access scope and store diagnostic records appropriately; do not expose full raw query contents on public dashboards.
 
-### 5.2. Liệt kê các cạnh trong chuỗi blocking
+### 5.2. Listing Edges in the Blocking Chain
 
 ```sql
 SELECT blocked.pid AS blocked_pid,
@@ -182,60 +182,60 @@ WHERE blocked.datname = current_database()
 ORDER BY blocker.xact_start NULLS LAST, blocked.xact_start;
 ```
 
-Truy vấn minh họa các backend sống đang chặn nhau. Một số tình huống đặc thù như prepared transaction cần dữ liệu chẩn đoán bổ sung, không nhất thiết hiện đầy đủ dưới dạng backend trong phép join này.
+This query illustrates live backends blocking one another. Some specific situations such as prepared transactions require additional diagnostic data and will not necessarily appear completely as backends in this join.
 
-Đi theo chuỗi để tìm blocker gốc, thay vì chỉ nhìn query chờ lâu nhất. Blocker gốc có thể không chạy SQL ở thời điểm quan sát; câu lệnh gần nhất của nó đã lấy khóa và giao dịch chưa hoàn tất.
+Follow the chain to find the root blocker, rather than looking only at the longest-waiting query. The root blocker may not be running SQL at the time of observation; its most recent statement acquired locks and the transaction has not completed.
 
-### 5.3. Đọc lock theo cơ chế database
+### 5.3. Reading Locks by Database Mechanism
 
-`pg_locks` hữu ích khi cần phân tích loại khóa và tài nguyên liên quan. Tuy nhiên, chờ cập nhật một hàng không luôn hiện thành một mục dễ đọc chứa khóa chính nghiệp vụ; nó có thể thể hiện qua khóa transaction id.
+`pg_locks` is useful when analyzing lock types and related resources. However, waiting to update a row does not always appear as an easily readable entry containing the business primary key; it may appear via a transaction ID lock.
 
-Dùng quan hệ blocking và câu SQL để định hướng trước, sau đó đối chiếu loại lock, isolation và dữ liệu liên quan. Không dựa vào một dòng `pg_locks` đơn lẻ để suy ra toàn bộ luồng nghiệp vụ.
+Use blocking relationships and SQL statements to orient first, then cross-check lock type, isolation, and relevant data. Do not rely on a single `pg_locks` row to deduce an entire business flow.
 
-## 6. `idle in transaction` cần được giải thích bằng timeline
+## 6. `idle in transaction` Must Be Explained by Timeline
 
-Trạng thái này nghĩa là connection đang có transaction nhưng hiện không thực thi một câu lệnh. Các nguyên nhân có thể gồm:
+This state means the connection has an open transaction but is not currently executing a statement. Possible causes include:
 
-- Ứng dụng xử lý dữ liệu hoặc chờ mạng giữa hai câu SQL.
-- Transaction bọc cả một đoạn nghiệp vụ quá rộng.
-- Công việc đã lỗi nhưng chưa đi tới rollback/đóng đúng vòng đời.
-- Mã thủ công giữ connection/session trong lúc chờ thao tác tiếp theo.
+- The application is processing data or waiting on the network between two SQL statements.
+- A transaction wraps too broad a business segment.
+- Work failed but has not reached rollback/proper lifecycle closure.
+- Manual code holds a connection/session while waiting for the next operation.
 
-Giao dịch dài có thể giữ lock hoặc duy trì các trạng thái đọc ảnh hưởng việc dọn dẹp phiên bản dữ liệu, tùy isolation và hoạt động thực tế. Một câu SELECT thông thường không phải luôn giữ khóa chặn mọi UPDATE; phải xem loại khóa và cơ chế của hệ quản trị.
+Long transactions can hold locks or retain read snapshots that affect data-version cleanup, depending on isolation and actual activity. A regular SELECT does not always hold locks blocking every UPDATE; inspect lock types and the database engine's behavior.
 
-`idle in transaction (aborted)` cho thấy giao dịch đã gặp lỗi và chưa hoàn tất giao thức kết thúc phù hợp. Ứng dụng cần đi theo đường rollback/giải phóng đúng; không tiếp tục coi connection đó như một giao dịch thành công.
+`idle in transaction (aborted)` indicates the transaction encountered an error and has not completed the proper termination protocol. The application must follow the proper rollback/release path; do not continue treating that connection as a healthy transaction.
 
-Một snapshot chụp đúng giữa hai statement hợp lệ cũng có thể thấy idle in transaction. Điều đáng điều tra là thời gian kéo dài, số lượng và tác động blocking/tài nguyên, không chỉ sự tồn tại của trạng thái đó.
+A snapshot taken right between two valid statements can also show idle in transaction. What warrants investigation is duration, count, and blocking/resource impact, not merely the existence of the state.
 
-## 7. Liên kết backend database với request Java
+## 7. Linking Database Backends to Java Requests
 
-Để tìm chủ sở hữu một blocker, cần nối thông tin giữa các tầng:
+To find the owner of a blocker, connect information across layers:
 
 ```text
 Trace/request id
    -> service transaction
       -> datasource/pool/instance
-         -> connection/backend database
+         -> connection/database backend
 ```
 
-Các dữ liệu hữu ích:
+Useful data points:
 
-- Instance và phiên bản ứng dụng.
+- Application instance and version.
 - Pool name/datasource.
-- Tên nghiệp vụ hoặc transaction span.
-- Statement id MyBatis.
-- Thời điểm acquire, SQL, commit/rollback và release.
-- `application_name` hoặc thuộc tính nhận diện tương ứng ở database.
+- Business operation name or transaction span.
+- MyBatis statement ID.
+- Timestamps for acquire, SQL, commit/rollback, and release.
+- `application_name` or equivalent identifying attribute on the database.
 
-Với PostgreSQL, `pg_backend_pid()` cho biết backend của connection đang chạy câu lệnh đó. Nếu dùng để chẩn đoán, phải lấy trên chính connection liên quan. Một truy vấn chẩn đoán lấy connection khác từ pool không cho biết PID của request đang bị chặn.
+With PostgreSQL, `pg_backend_pid()` reports the backend of the connection running that statement. If used for diagnostics, retrieve it on the exact connection in question. A diagnostic query borrowing a different connection from the pool will not tell you the PID of the blocked request.
 
-Không cần chạy một truy vấn lấy PID cho mọi statement nếu hệ thống quan sát đã có cách liên kết hiệu quả hơn. Chọn mức chi tiết đủ cho điều tra mà không tạo overhead không cần thiết.
+There is no need to run a query fetching PID for every statement if the observability system already has a more efficient correlation method. Choose enough detail for investigation without creating unnecessary overhead.
 
-Trên trace, chú ý các khoảng trống lớn giữa những SQL ngắn. Chúng có thể là remote call, chờ hàng đợi, retry hoặc xử lý CPU trong khi connection vẫn bị giữ.
+In traces, look for large gaps between short SQL calls. They may be remote calls, queue waits, retries, or CPU processing while the connection remains held.
 
-## 8. Phát hiện connection bị giữ lâu bằng HikariCP
+## 8. Detecting Long-Held Connections with HikariCP
 
-Leak detection của HikariCP có thể ghi cảnh báo và vị trí mượn khi connection bị giữ quá ngưỡng. Ví dụ cấu hình chẩn đoán:
+HikariCP's leak detection can log a warning and the borrow stack trace when a connection is held past a threshold. Example diagnostic configuration:
 
 ```yaml
 spring:
@@ -245,120 +245,120 @@ spring:
       leak-detection-threshold: 15000
 ```
 
-`15000` là 15 giây và chỉ là giá trị minh họa. Chọn ngưỡng dựa trên thời gian mượn hợp lệ của workload và các giới hạn cấu hình của phiên bản đang dùng.
+`15000` is 15 seconds and is illustrative only. Choose a threshold based on legitimate hold times for the workload and the configuration limits of the version in use.
 
-Cảnh báo vượt ngưỡng không tự chứng minh connection bị thất lạc vĩnh viễn. Một transaction/report hợp lệ nhưng quá dài cũng có thể vượt ngưỡng. Cơ chế này giúp tìm stack mượn; nó không tự commit, rollback hay thu hồi an toàn một connection đang được ứng dụng sử dụng.
+A threshold warning does not automatically prove a connection is permanently lost. A legitimate but overly long transaction/report can also exceed the threshold. This mechanism helps locate the borrow stack; it does not safely commit, rollback, or reclaim a connection currently used by the application.
 
-Đối chiếu sau cảnh báo:
+Follow-up checks after a warning:
 
-1. Connection có được trả lại không?
-2. Request/giao dịch còn hoạt động hay đã hoàn tất?
-3. Có exception hoặc nhánh return làm bỏ qua việc đóng tài nguyên không?
-4. Vòng đời dùng `SqlSessionTemplate` hay session/connection thủ công?
-5. Đang có remote call hoặc chờ lock trong khoảng giữ đó không?
+1. Was the connection eventually returned?
+2. Is the request/transaction still active or already completed?
+3. Are there exceptions or return branches skipping resource closure?
+4. Does the lifecycle use `SqlSessionTemplate` or manual sessions/connections?
+5. Is there a remote call or lock wait occurring during that hold window?
 
-Với MyBatis thuần, dùng vòng đời đóng session rõ ràng, thường qua try-with-resources. Với MyBatis Spring, sử dụng Mapper/template theo mô hình quản lý của Spring và tránh tự tạo thêm session không có chủ sở hữu rõ ràng.
+With pure MyBatis, use an explicit session-closing lifecycle, typically via try-with-resources. With MyBatis Spring, use Mappers/templates under Spring's management model and avoid creating extra sessions without clear ownership.
 
-## 9. Timeout nào bảo vệ đoạn thời gian nào?
+## 9. Which Timeout Protects Which Segment?
 
-| Cơ chế | Phạm vi chính | Điều không thể suy ra |
+| Mechanism | Primary Scope | What Cannot Be Inferred |
 | --- | --- | --- |
-| Pool connection timeout | Giới hạn chờ mượn connection | Không giới hạn mọi câu SQL sau khi mượn |
-| JDBC/MyBatis statement timeout | Giới hạn thực thi statement theo hỗ trợ driver | Không tự giới hạn mọi công việc Java hoặc remote call |
-| Spring transaction timeout | Deadline giao dịch theo manager và tích hợp tài nguyên | Không phải một bộ ngắt thread tổng quát cho mọi thao tác |
-| PostgreSQL `lock_timeout` | Chờ lấy lock theo cấu hình | Không phải giới hạn tổng thời gian request |
-| PostgreSQL `statement_timeout` | Thời gian statement theo cơ chế server | Không tính thời gian đợi pool trước khi SQL tới server |
-| Idle-in-transaction timeout | Session ở trạng thái idle trong transaction quá lâu | Không thay việc sửa ranh giới hoặc xử lý lỗi ứng dụng |
-| Connection max lifetime/idle policy | Vòng đời connection trong pool | Không phải timeout của một SQL đang chạy |
+| Pool connection timeout | Limits waiting to borrow a connection | Does not limit every SQL statement after borrowing |
+| JDBC/MyBatis statement timeout | Limits statement execution per driver support | Does not automatically limit Java work or remote calls |
+| Spring transaction timeout | Transaction deadline per manager and resource integration | Not a general thread interrupter for all operations |
+| PostgreSQL `lock_timeout` | Waiting to acquire locks per configuration | Not a limit on total request duration |
+| PostgreSQL `statement_timeout` | Statement duration per server mechanism | Does not count pool wait time before SQL reaches the server |
+| Idle-in-transaction timeout | Sessions idle in transaction for too long | Does not replace fixing boundaries or error handling in the app |
+| Connection max lifetime/idle policy | Connection lifecycle within the pool | Not a timeout for a currently running SQL statement |
 
-Ví dụ thuộc tính `timeout` của statement MyBatis được thể hiện theo giây và đi qua cơ chế JDBC tương ứng. Khả năng hủy và hành vi lỗi cần được kiểm thử với driver/database thực tế.
+For example, MyBatis's statement `timeout` attribute is specified in seconds and passes through the corresponding JDBC mechanism. Cancellation capability and error behavior must be tested with the actual driver/database.
 
-Với HikariCP, connection đang được mượn không đơn giản bị đóng ngay khi chạm max lifetime; việc thay connection tuân theo vòng đời pool. Vì vậy giảm max lifetime không phải cách xử lý một transaction đang giữ lock lâu.
+With HikariCP, a currently borrowed connection is not simply closed immediately upon hitting max lifetime; connection replacement follows the pool lifecycle. Thus, lowering max lifetime is not the way to handle a transaction holding locks for too long.
 
-Chọn ngân sách thời gian nhất quán với yêu cầu request và xử lý lỗi. Nếu timeout ở một tầng dẫn tới retry ngay lập tức ở nhiều tầng, tải có thể tăng đúng lúc hệ thống đang nghẽn.
+Choose time budgets consistent with request requirements and error handling. If a timeout at one layer triggers immediate retries across multiple layers, load can surge right when the system is congested.
 
-## 10. Pool lớn hơn chưa chắc làm hệ thống nhanh hơn
+## 10. A Larger Pool Does Not Automatically Make the System Faster
 
-Có thể ước lượng số connection đang dùng trung bình bằng tư duy hàng đợi trong trạng thái ổn định:
-
-```text
-Connection đang dùng trung bình
-    ≈ số lần sử dụng connection mỗi giây
-      × thời gian giữ connection trung bình theo giây
-```
-
-Ví dụ giả định workload mượn một connection mỗi giao dịch:
+Average connections in use can be estimated via steady-state queueing reasoning:
 
 ```text
-100 giao dịch/giây × 0,04 giây = khoảng 4 connection
-100 giao dịch/giây × 0,40 giây = khoảng 40 connection
+Average connections in use
+    ≈ connection acquisitions per second
+      × average connection hold time in seconds
 ```
 
-Đây là ước lượng trung bình, chưa tính burst và đuôi phân bố. Nó cho thấy rút ngắn thời gian giữ có thể quan trọng hơn tăng giới hạn pool.
+Hypothetical example for a workload borrowing one connection per transaction:
 
-Tăng pool có thể giúp nếu hệ thống đang thiếu khả năng phục vụ connection trong khi database còn dư năng lực. Nhưng nếu database đã nghẽn CPU, I/O hoặc lock, thêm connection có thể tăng cạnh tranh và kéo dài usage hơn nữa.
+```text
+100 transactions/sec × 0.04 s = ~4 connections
+100 transactions/sec × 0.40 s = ~40 connections
+```
 
-Tính tổng ngân sách connection của mọi instance, job, công cụ vận hành và dịch vụ khác. Autoscaling ứng dụng có thể làm tổng số connection tối đa tăng ngay cả khi mỗi instance giữ nguyên cấu hình pool.
+This is an average estimate, excluding bursts and tail distributions. It shows that shortening hold time can matter more than raising the pool limit.
 
-Chọn kích thước bằng thử tải và năng lực database. Không lấy số thread HTTP hoặc một công thức cố định làm lý do duy nhất để tăng maximum pool size.
+Increasing the pool can help if the system lacks connection serving capacity while the database still has spare capacity. But if the database is already bottlenecked on CPU, I/O, or locks, adding connections can increase contention and lengthen usage further.
 
-## 11. Chờ khóa và deadlock cần hướng xử lý khác nhau
+Calculate the total connection budget across all instances, jobs, operational tools, and other services. Application autoscaling can raise total maximum connections even when each instance keeps the same pool configuration.
 
-Một transaction chờ lock có thể tự tiếp tục sau khi blocker commit/rollback. Deadlock là một chu trình chờ mà database phải xử lý theo cơ chế phát hiện/timeout, thường làm một transaction thất bại.
+Size the pool via load testing and database capacity. Do not use HTTP thread counts or a fixed formula as the sole reason to raise maximum pool size.
 
-Các hướng cần đánh giá theo bằng chứng:
+## 11. Lock Waits and Deadlocks Need Different Handling
 
-- Giữ transaction ngắn, nhất là sau khi đã cập nhật dữ liệu.
-- Truy cập các tài nguyên theo thứ tự nhất quán khi nghiệp vụ cho phép.
-- Kiểm tra index và phạm vi dữ liệu mà UPDATE/DELETE phải tìm hoặc khóa.
-- Chọn isolation và cơ chế khóa phù hợp với yêu cầu cạnh tranh.
-- Xử lý các lỗi transient được xác định rõ bằng retry có giới hạn ở ranh giới giao dịch.
+A transaction waiting on a lock can resume on its own once the blocker commits/rolls back. A deadlock is a wait cycle that the database must resolve via its detection/timeout mechanism, usually failing one transaction.
 
-Retry cần tính idempotency, số lần thử, backoff và tải đồng thời. Lặp lại riêng statement cuối trong một transaction đã thất bại có thể không đúng giao thức của database hoặc không giữ tính nguyên tử.
+Directions to evaluate based on evidence:
 
-Một số cơ chế như bỏ qua hàng đang khóa chỉ phù hợp workload có ngữ nghĩa chấp nhận điều đó, chẳng hạn một thiết kế hàng đợi cụ thể. Dùng chúng để làm biểu đồ lock wait thấp hơn có thể đổi tập dữ liệu xử lý.
+- Keep transactions short, especially after modifying data.
+- Access resources in a consistent order when business logic allows.
+- Inspect indexes and the data scope that UPDATE/DELETE must scan or lock.
+- Choose isolation levels and locking mechanisms appropriate for concurrency demands.
+- Handle clearly identified transient errors with bounded retries at transaction boundaries.
 
-Việc can thiệp một blocker đang sống cần theo runbook và chủ sở hữu nghiệp vụ vì hủy query hoặc kết thúc session có hệ quả giao dịch. Dashboard quan sát nên cung cấp đủ bằng chứng để quyết định, thay vì chỉ đánh dấu PID lâu nhất là thủ phạm.
+Retries must account for idempotency, attempt limits, backoff, and concurrent load. Retrying only the last statement inside a failed transaction may violate database protocol or break atomicity.
 
-## 12. Quy trình điều tra một đợt pool timeout
+Mechanisms such as skipping locked rows are suitable only for workloads whose semantics accept it, such as specific queue designs. Using them merely to lower lock-wait graphs can alter the set of processed data.
 
-### Bước 1: Chốt cửa sổ thời gian và phạm vi
+Intervening on a live blocker must follow runbooks and involve business owners because canceling queries or terminating sessions has transactional consequences. Observability dashboards should provide sufficient evidence for decisions, rather than simply flagging the oldest PID as the culprit.
 
-Xác định instance, pool, tải request, lỗi và thay đổi triển khai liên quan. Đồng bộ mốc thời gian giữa metrics, trace và database để các quan sát thực sự mô tả cùng sự kiện.
+## 12. Workflow for Investigating a Pool Timeout Surge
 
-### Bước 2: Xem acquire và usage cùng active/pending
+### Step 1: Lock Down Time Window and Scope
 
-Nếu acquire tăng, xác định connection đang bị giữ lâu hay pool không tạo được connection. Nếu usage tăng trước pending, điều tra nguyên nhân kéo dài thời gian giữ.
+Identify affected instances, pools, request load, errors, and related deployment changes. Synchronize timestamps across metrics, traces, and the database so observations describe the same event.
 
-### Bước 3: Chụp trạng thái database
+### Step 2: Inspect Acquire and Usage Together with Active/Pending
 
-Phân loại session active, chờ lock, idle trong transaction và idle thông thường. Lấy chuỗi blocking khi có. Một mẫu duy nhất có thể bỏ lỡ blocker ngắn; dùng các quan sát phù hợp trong cửa sổ điều tra.
+If acquire increases, determine whether connections are held long or the pool is failing to create connections. If usage rises before pending, investigate what is extending hold times.
 
-### Bước 4: Tìm giao dịch hoặc request sở hữu
+### Step 3: Capture Database State
 
-Liên kết pool/instance, application name, backend và trace. Tìm khoảng thời gian giữ connection không được giải thích bởi SQL.
+Classify sessions into active, lock-waiting, idle in transaction, and normal idle. Collect blocking chains when present. A single sample can miss short-lived blockers; use appropriate observations across the investigation window.
 
-### Bước 5: Sửa nguyên nhân cụ thể
+### Step 4: Find Owning Transactions or Requests
 
-Có thể là truy vấn chưa tối ưu, transaction chứa remote call, resource không được đóng, retry khuếch đại, sai transaction manager hoặc giới hạn kết nối database. Chọn thay đổi khớp bằng chứng.
+Correlate pool/instance, application name, backend, and traces. Look for connection hold intervals unexplained by SQL.
 
-### Bước 6: Kiểm chứng cả chức năng và vận hành
+### Step 5: Fix the Specific Cause
 
-Chạy lại tải đại diện, gồm tình huống lỗi. Xác nhận pending/acquisition giảm, transaction kết thúc đúng, lock wait phù hợp và throughput/độ trễ đáp ứng yêu cầu.
+It could be an unoptimized query, a transaction containing a remote call, unclosed resources, amplifying retries, the wrong transaction manager, or database connection limits. Choose a change matching the evidence.
 
-Pending giảm do request bị từ chối hoặc timeout sớm không tự chứng minh hệ thống phục hồi tốt. Cần xem cả tỷ lệ thành công và lượng công việc hoàn tất.
+### Step 6: Verify Both Function and Operations
 
-## 13. Một dashboard tối thiểu có ích
+Re-run representative load, including error scenarios. Confirm pending/acquisition drops, transactions terminate properly, lock waits are acceptable, and throughput/latency meet requirements.
 
-| Hàng quan sát | Nội dung |
+Pending dropping because requests are rejected or timed out early does not prove healthy recovery. Check both success rates and total completed work.
+
+## 13. A Minimal Useful Dashboard
+
+| Observation Row | Content |
 | --- | --- |
-| Lưu lượng và kết quả | Request rate, success/error/timeout, p95/p99 |
-| Pool theo instance | Active, idle, total/max, pending, acquire/usage |
-| Giao dịch | Duration, rollback, các giao dịch kéo dài và chủ sở hữu |
-| SQL | Query count, thời gian, hàng kết quả, statement id |
-| Database | Session state, wait event, blocking chain và tài nguyên chính |
-| Thay đổi | Phiên bản triển khai và sự kiện cấu hình liên quan |
+| Traffic and outcomes | Request rate, success/error/timeout, p95/p99 |
+| Pool by instance | Active, idle, total/max, pending, acquire/usage |
+| Transactions | Duration, rollbacks, long-running transactions and owners |
+| SQL | Query count, duration, result rows, statement ID |
+| Database | Session states, wait events, blocking chains, and core resources |
+| Changes | Deployment versions and related configuration events |
 
-Ngưỡng cảnh báo nên dựa trên tác động và hành vi workload. Pending tồn tại kéo dài kèm acquire/error tăng hữu ích hơn một cảnh báo chỉ nói active vượt một tỷ lệ bất kỳ.
+Alert thresholds should be based on impact and workload behavior. Sustained pending counts paired with rising acquire/errors are more useful than an alert merely stating active exceeded an arbitrary percentage.
 
-Quan sát tốt cho biết connection đang chờ ở đâu, bị ai giữ và giao dịch nào quyết định thời điểm giải phóng. Khi ba câu hỏi đó có bằng chứng, việc chỉnh pool, rút ngắn transaction hay tối ưu SQL mới có mục tiêu và có thể kiểm chứng.
+Good observability tells where connections are waiting, who is holding them, and which transaction determines release timing. Once those three questions have evidence, tuning the pool, shortening transactions, or optimizing SQL becomes targeted and verifiable.

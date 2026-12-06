@@ -1,12 +1,12 @@
-# Theo dõi ảnh hưởng của giới hạn bảo mật và xử lý lỗi tới hiệu năng
+# Monitoring the Performance Impact of Security Limits and Error Handling
 
-Giới hạn bảo mật và xử lý lỗi là một phần của pipeline đọc dữ liệu, vì vậy chúng có thể ảnh hưởng đến CPU, bộ nhớ, độ trễ và thông lượng của ứng dụng. Với Jackson, các cơ chế như giới hạn độ sâu lồng, độ dài string/number, giới hạn body, kiểm tra field lạ, duplicate detection, validation và xử lý exception giúp bảo vệ hệ thống trước payload bất thường. Nhưng mỗi lớp kiểm soát có chi phí riêng, và cách đặt giới hạn không phù hợp có thể làm request hợp lệ bị từ chối hoặc khiến hệ thống tốn tài nguyên hơn khi lỗi xảy ra liên tục.
+Security limits and error handling are part of the data-reading pipeline, so they can affect application CPU, memory, latency, and throughput. In Jackson, mechanisms such as nesting depth limits, string/number length limits, body size limits, unknown-field checks, duplicate detection, validation, and exception handling protect systems against abnormal payloads. Yet every control layer carries its own cost, and poorly chosen limits can reject valid requests or cause the system to consume extra resources when errors occur repeatedly.
 
-Mục tiêu không phải tắt kiểm tra để đạt benchmark cao nhất. Mục tiêu là hiểu chi phí của từng lớp, đo trên payload và tải gần với production, rồi chọn giới hạn vừa đáp ứng hợp đồng dữ liệu vừa giữ SLO về latency, throughput và memory. Cần đo cả đường thành công lẫn đường thất bại: một parser từ chối payload độc hại có thể bảo vệ bộ nhớ, nhưng nếu hàng nghìn request lỗi khiến ứng dụng tạo stack trace và ghi log quá lớn, chính đường xử lý lỗi lại trở thành điểm nghẽn.
+The goal is not to disable checks for the highest benchmark score. The goal is to understand each layer's cost, measure on production-like payloads and loads, and choose limits that satisfy data contracts while meeting latency, throughput, and memory SLOs. Both success and failure paths must be measured: a parser rejecting malicious payloads protects memory, yet if thousands of failing requests generate huge stack traces and massive logs, the error-handling path itself becomes the bottleneck.
 
-## 1. Các lớp bảo vệ và nơi phát sinh chi phí
+## 1. Protection Layers and Where Costs Arise
 
-Một request JSON thường đi qua nhiều lớp:
+A JSON request typically passes through multiple layers:
 
 ~~~text
 Client / Producer
@@ -42,25 +42,25 @@ Application validation
 Business processing
 ~~~
 
-Chi phí có thể xuất hiện ở các điểm khác nhau:
+Costs can appear at different points:
 
-| Lớp | Chi phí chính | Rủi ro nếu thiếu giới hạn |
+| Layer | Primary Cost | Risk Without Limits |
 |---|---|---|
-| Body limit | Đếm byte, buffer hoặc kiểm tra request metadata | Body quá lớn chiếm network, heap hoặc disk |
-| Decompression limit | Giải nén và đếm output bytes | Payload nén nhỏ bung ra rất lớn |
-| Parser constraints | Kiểm tra token, chiều sâu và độ dài | String/number quá dài hoặc nesting quá sâu |
-| Strict parser features | Theo dõi trạng thái token, key đã thấy | Duplicate detection có thêm CPU và bộ nhớ |
-| Databinding | Tạo object, collection, string, number | Nhiều object hoặc collection lớn |
-| Validation | Duyệt object graph và tạo violation | Validation sau binding không ngăn allocation trước đó |
-| Error handling | Tạo exception, path, stack trace, log và response | Request lỗi lặp lại có thể làm CPU/I/O tăng mạnh |
+| Body limit | Counting bytes, buffering, or checking request metadata | Oversized bodies consume network, heap, or disk |
+| Decompression limit | Decompressing and counting output bytes | Small compressed payloads expand hugely |
+| Parser constraints | Checking tokens, depth, and lengths | Excessively long strings/numbers or overly deep nesting |
+| Strict parser features | Tracking token state, seen keys | Duplicate detection adds CPU and memory |
+| Databinding | Creating objects, collections, strings, numbers | Many objects or huge collections |
+| Validation | Traversing object graphs and building violations | Post-binding validation fails to stop prior allocation |
+| Error handling | Creating exceptions, paths, stack traces, logs, and responses | Repeated bad requests can spike CPU/I/O |
 
-Không có một con số duy nhất mô tả toàn bộ chi phí. Body limit bảo vệ lượng byte nhận; parser constraints bảo vệ đặc điểm token; validation bảo vệ ý nghĩa dữ liệu. Cần phối hợp chúng thay vì trông chờ một feature giải quyết mọi dạng tải.
+No single number describes the total cost. Body limits protect received byte volume; parser constraints protect token characteristics; validation protects data semantics. Combine them rather than expecting one feature to address every load pattern.
 
-## 2. Hiểu StreamReadConstraints trong pipeline hiệu năng
+## 2. Understanding StreamReadConstraints in the Performance Pipeline
 
-StreamReadConstraints thuộc Jackson Core và được gắn vào JsonFactory. Nó có thể giới hạn các đặc điểm như độ sâu lồng, độ dài string và number; một số phiên bản còn có giới hạn tên property hoặc document length.
+`StreamReadConstraints` belongs to Jackson Core and is attached to `JsonFactory`. It can cap attributes like nesting depth, string length, and number length; some versions also limit property name length or document length.
 
-Ví dụ:
+Example:
 
 ~~~java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -76,41 +76,41 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = JsonMapper.builder(factory).build();
 ~~~
 
-Các kiểm tra này diễn ra trong lúc parser đọc. Với payload hợp lệ nằm xa giới hạn, chi phí thường là các phép kiểm tra nhỏ theo token hoặc theo buffer. Chi phí không giống nhau cho mọi constraint: nesting được kiểm tra khi đi vào cấu trúc; độ dài string/number được kiểm tra khi parser xử lý token tương ứng.
+These checks execute while the parser reads. For valid payloads well below limits, cost is typically tiny per-token or per-buffer checks. Costs differ across constraints: nesting is checked when entering structures; string/number lengths are checked as the parser processes those tokens.
 
-Khi vượt giới hạn, parser ném StreamConstraintsException. Lúc đó ứng dụng tránh được việc tiếp tục đọc và ánh xạ một token/cấu trúc quá lớn. Tuy nhiên, không nên hiểu rằng parser không cấp phát bất kỳ bộ nhớ nào trước khi phát hiện vượt ngưỡng; parser có thể đã đọc và lưu một phần nội dung để nhận diện token. Giới hạn làm cho mức tiêu thụ có điểm dừng rõ hơn, chứ không biến việc đọc input thành thao tác miễn phí.
+When a limit is exceeded, the parser throws `StreamConstraintsException`. The application avoids continuing to read and map an oversized token/structure. However, do not assume the parser allocates zero memory before detecting an overrun; the parser may have already read and buffered partial content while recognizing the token. Limits give resource usage a clear stopping point rather than making input reading free.
 
-Đặt mapper/factory một lần lúc khởi tạo ứng dụng. Không tạo JsonFactory hoặc ObjectMapper mới cho từng request, vì chi phí khởi tạo, cache serializer/deserializer và cấu hình sẽ làm tăng latency và allocation.
+Build the mapper/factory once at application startup. Never create a new `JsonFactory` or `ObjectMapper` per request, as initialization, serializer/deserializer caching, and configuration overhead will increase latency and allocation.
 
-## 3. Chọn giới hạn theo hợp đồng và phân bố dữ liệu
+## 3. Choosing Limits Based on Contracts and Data Distribution
 
-Giới hạn quá cao làm giảm tác dụng bảo vệ. Giới hạn quá thấp khiến request hợp lệ bị từ chối. Cách chọn tốt là dựa trên dữ liệu thực tế và giới hạn nghiệp vụ.
+Limits set too high weaken protection. Limits set too low reject valid requests. Good thresholds rest on real data and business bounds.
 
-Ví dụ một endpoint nhận đơn hàng có thể có:
-- Body tối đa theo byte.
-- Số item tối đa trong một order.
-- Độ dài tối đa cho ghi chú.
-- Độ sâu lồng tối đa cho metadata.
-- Độ dài token number phù hợp với kiểu tiền tệ.
-- Timeout cho toàn bộ request.
+For example, an order-intake endpoint might define:
+- Maximum body bytes.
+- Maximum items per order.
+- Maximum note length.
+- Maximum nesting depth for metadata.
+- Number token length suited to currency types.
+- Overall request timeout.
 
-Parser constraint không nhất thiết bằng giới hạn nghiệp vụ. Nếu comment tối đa 20.000 ký tự nhưng các field khác có thể dài hơn, maxStringLength có thể được đặt ở mức parser bảo vệ cao hơn, còn @Size(max = 20_000) áp dụng chính xác cho comment.
+Parser constraints do not need to match business limits identically. If comments cap at 20,000 characters while other fields may be longer, `maxStringLength` can be set higher as a protective parser guardrail while `@Size(max = 20_000)` enforces the exact limit on comments.
 
-Hãy xác định:
-1. Kích thước payload hợp lệ lớn nhất theo contract.
-2. Phân vị p50, p95, p99 của kích thước và thời gian parse.
-3. Số request đồng thời trong giờ cao điểm.
-4. Heap và CPU còn lại khi tải bình thường.
-5. Khả năng chia nhỏ batch hoặc chuyển sang streaming.
-6. Biên an toàn cho tăng trưởng schema.
+Determine:
+1. Largest valid payload per contract.
+2. p50, p95, and p99 percentiles of payload size and parse time.
+3. Peak concurrent requests.
+4. Remaining heap and CPU headroom under normal load.
+5. Feasibility of splitting batches or switching to streaming.
+6. Safety margin for schema growth.
 
-Đừng chọn ngưỡng chỉ dựa vào một fixture nhỏ hoặc một lần chạy local. Một request 5 MB có thể chạy tốt riêng lẻ nhưng gây áp lực đáng kể khi hàng trăm request cùng parse.
+Do not pick thresholds from a tiny fixture or single local run. A 5 MB request may work fine alone yet create substantial pressure when hundreds of requests parse simultaneously.
 
-## 4. Giới hạn body theo byte và chi phí buffer
+## 4. Body Byte Limits and Buffer Costs
 
-Body limit nên được áp dụng ở gateway hoặc HTTP server càng sớm càng tốt. Nếu chỉ kiểm tra sau khi đã đọc toàn bộ body vào byte array, ứng dụng đã phải trả chi phí buffer cho dữ liệu đó.
+Body limits should be enforced at the gateway or HTTP server as early as possible. Checking only after reading the entire body into a byte array means the application has already paid the buffering cost for that data.
 
-Với payload nhỏ và có chủ đích buffer, có thể đọc tối đa MAX_BYTES + 1 byte để phát hiện vượt giới hạn:
+For small payloads intentionally buffered, you can read at most `MAX_BYTES + 1` bytes to detect overruns:
 
 ~~~java
 private static final int MAX_BYTES = 2 * 1024 * 1024;
@@ -124,47 +124,47 @@ if (body.length > MAX_BYTES) {
 RequestDto request = mapper.readValue(body, RequestDto.class);
 ~~~
 
-Cách này giữ tối đa khoảng giới hạn cộng một byte trong mảng, nhưng vẫn buffer toàn bộ body hợp lệ. Với file lớn, không nên dùng cách này.
+This caps the array around the limit plus one byte, yet still buffers the entire valid body. For large files, avoid this approach.
 
-Với streaming, dùng giới hạn ở server/container hoặc một bounded stream đếm số byte thực đọc. Đừng chỉ tin Content-Length: request có thể dùng chunked transfer hoặc metadata không phản ánh số byte thực tế. Kiểm tra ở tầng transport giúp từ chối sớm trước khi Jackson tạo token và object.
+With streaming, enforce limits at the server/container or use a bounded stream counting actual bytes read. Never trust `Content-Length` blindly: requests may use chunked transfer encoding or misleading metadata. Checking at the transport layer rejects early before Jackson builds tokens and objects.
 
-Body byte limit cũng có thể làm giảm thời gian parser phải xử lý payload lớn. Nhưng nếu giới hạn đặt quá thấp, client phải chia request thành nhiều phần, làm tăng số lần handshake, header và overhead ứng dụng. Hãy cân nhắc tổng chi phí của một request lớn so với nhiều request nhỏ.
+Body byte limits can also bound how long parsers spend on large payloads. Yet setting limits too low forces clients to split requests into many pieces, increasing handshakes, headers, and application overhead. Weigh one larger request against many smaller ones.
 
-## 5. Nén dữ liệu làm thay đổi phép đo kích thước
+## 5. Compression Alters Size Measurements
 
-Một request gzip 200 KB có thể bung ra thành hàng chục megabyte. Nếu chỉ giới hạn số byte compressed, hệ thống vẫn có thể phải cấp phát và parse lượng dữ liệu rất lớn sau giải nén.
+A 200 KB gzip request can expand into tens of megabytes. Limiting only compressed bytes still exposes the system to allocating and parsing massive amounts of data after decompression.
 
-Nên có hai giới hạn:
-- Số byte nhận từ network trước giải nén.
-- Số byte output sau giải nén, ngay trước parser.
+Enforce two limits:
+- Network bytes received before decompression.
+- Output bytes after decompression, right before the parser.
 
-Cũng cần timeout, giới hạn tốc độ giải nén và giới hạn concurrency cho các request nén. Parser constraints tiếp tục giới hạn nesting và token length sau giải nén.
+Also enforce timeouts, decompression rate limits, and concurrency limits on compressed requests. Parser constraints continue bounding nesting and token lengths post-decompression.
 
-Trong benchmark, ghi rõ dữ liệu đầu vào là compressed hay decompressed. Nếu benchmark chỉ đo readValue() trên byte array đã giải nén, nó không phản ánh chi phí network hoặc decompression của request thật.
+In benchmarks, explicitly document whether inputs are compressed or decompressed. Measuring `readValue()` on an already-decompressed byte array misses real request networking and decompression costs.
 
-## 6. Chi phí của maxNestingDepth, maxStringLength và maxNumberLength
+## 6. Costs of `maxNestingDepth`, `maxStringLength`, and `maxNumberLength`
 
-Các constraint có dạng công việc khác nhau:
+Constraints perform different work:
 
-| Constraint | Khi nào kiểm tra | Chi phí cần quan sát |
+| Constraint | When Checked | Cost to Observe |
 |---|---|---|
-| maxNestingDepth | Khi parser đi vào object/array lồng | Kiểm tra depth theo cấu trúc |
-| maxStringLength | Khi đọc string token | Buffer/scan và kiểm tra độ dài |
-| maxNumberLength | Khi đọc number token | Scan token và kiểm tra độ dài |
-| maxNameLength | Khi đọc tên property, nếu phiên bản hỗ trợ | Xử lý field name |
-| maxDocumentLength | Trong quá trình đọc document, nếu phiên bản hỗ trợ | Theo dõi tổng độ dài nguồn |
+| `maxNestingDepth` | When parser enters nested objects/arrays | Structural depth tracking |
+| `maxStringLength` | When reading string tokens | Buffering/scanning and length check |
+| `maxNumberLength` | When reading number tokens | Token scanning and length check |
+| `maxNameLength` | When reading property names, if version supports | Field name processing |
+| `maxDocumentLength` | While reading document, if version supports | Tracking total source length |
 
-Một payload phẳng có hàng nghìn field có thể có depth thấp nhưng vẫn tốn thời gian và bộ nhớ. Một payload rất sâu có thể nhỏ theo byte nhưng tốn chi phí cho cấu trúc lồng và code recursive phía ứng dụng.
+A flat payload with thousands of fields may have shallow depth yet still consume substantial time and memory. A deeply nested payload may be small in bytes yet tax structural nesting and recursive application code.
 
-Vì vậy, không dùng maxNestingDepth để thay cho giới hạn số phần tử. Cũng không dùng maxStringLength để thay cho giới hạn body. Các constraint bổ sung cho nhau.
+Therefore, do not use `maxNestingDepth` as a substitute for element count limits. Nor use `maxStringLength` as a substitute for body limits. Constraints complement one another.
 
-Các API và đơn vị đo có thể khác theo phiên bản Jackson. Khi nâng cấp, kiểm tra release notes/Javadoc và benchmark lại thay vì giả định mọi version có cùng implementation và mặc định.
+APIs and units can vary by Jackson version. When upgrading, review release notes/Javadoc and re-benchmark rather than assuming identical implementations and defaults across versions.
 
-## 7. Strict duplicate detection và unknown-property policy
+## 7. Strict Duplicate Detection and Unknown-Property Policy
 
-Strict duplicate detection có thể giúp từ chối object chứa cùng một tên property nhiều lần. Parser phải theo dõi những tên đã xuất hiện trong object hiện tại, vì vậy có thêm chi phí CPU và bộ nhớ, đặc biệt với object có nhiều field.
+Strict duplicate detection rejects objects containing the same property name multiple times. The parser must track seen names within the current object, adding CPU and memory overhead, especially for objects with many fields.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -172,50 +172,50 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ~~~
 
-Cần phân biệt duplicate key nguyên văn với hai tên alias khác nhau cùng ánh xạ vào một property. Strict duplicate detection phát hiện trường hợp lặp chính xác tên JSON; nó không tự biết display_name và displayName là cùng logical property nếu cả hai được khai báo alias.
+Distinguish verbatim duplicate keys from two different alias names mapping to one property. Strict duplicate detection catches exact JSON name repetition; it does not automatically treat `display_name` and `displayName` as the same logical property even if both are declared as aliases.
 
-FAIL_ON_UNKNOWN_PROPERTIES kiểm tra property không được DTO nhận diện trong quá trình binding. Chi phí của nó thường gắn với xử lý field không biết; nó không đòi hỏi parser phải giữ toàn bộ object tree. Nhưng nếu ứng dụng bật strict mode và nhiều client gửi field lạ liên tục, đường exception sẽ phát sinh thường xuyên.
+`FAIL_ON_UNKNOWN_PROPERTIES` checks properties unrecognized by the DTO during binding. Its cost typically ties to handling unknown fields; it does not force the parser to retain a full object tree. Yet if strict mode is enabled and clients repeatedly send unknown fields, the exception path fires frequently.
 
-Chọn policy theo contract:
-- Strict mode giúp phát hiện typo và schema mismatch.
-- Ignore mode giúp tương thích với producer có thể thêm field.
-- @JsonAnySetter hoặc JsonNode giúp giữ dữ liệu mở rộng khi có nhu cầu.
+Choose policies according to contract:
+- Strict mode catches typos and schema mismatches.
+- Ignore mode preserves compatibility with producers adding fields.
+- `@JsonAnySetter` or `JsonNode` retains extension data when required.
 
-Không tắt strict mode chỉ để benchmark đẹp hơn. Hãy đo cả hiệu năng lẫn tỷ lệ dữ liệu sai bị bỏ qua.
+Do not disable strict mode solely for prettier benchmarks. Measure both performance and the rate of bad data silently ignored.
 
-## 8. Coercion và validation có ảnh hưởng đến CPU
+## 8. Coercion and Validation Affect CPU
 
-Coercion cho phép Jackson chuyển một số token sang kiểu đích khác, ví dụ chuỗi số thành integer hoặc float thành integer. Coercion có thể làm API dễ tương thích hơn nhưng cũng làm hợp đồng khó đoán hơn và tạo thêm các bước chuyển đổi.
+Coercion lets Jackson convert certain tokens into different target types, such as numeric strings to integers or floats to integers. Coercion can improve compatibility yet makes contracts less predictable and adds conversion steps.
 
-Validation sau binding thường duyệt object và có thể tạo ConstraintViolation cho từng lỗi. Với một object lớn có nhiều lỗi, tập violation có thể tiêu tốn bộ nhớ. Nếu chỉ cần từ chối ngay khi một điều kiện cơ bản không đạt, có thể kiểm tra trong custom deserializer hoặc adapter trước khi tạo cấu trúc lớn.
+Post-binding validation typically walks objects and can build a `ConstraintViolation` per error. On large objects with many errors, violation sets can consume considerable memory. If rejecting immediately upon failing a basic condition is enough, check inside a custom deserializer or adapter before building large structures.
 
-Tuy nhiên, không nên đưa mọi quy tắc nghiệp vụ vào deserializer. Hãy tách:
-- Cú pháp và kiểu token: parser/Databind.
-- Giới hạn cấu trúc để bảo vệ tài nguyên: parser hoặc streaming deserializer.
-- Ràng buộc field/domain: Bean Validation hoặc domain model.
-- Quy tắc phụ thuộc database/service: business layer.
+However, do not push all business rules into deserializers. Separate concerns:
+- Syntax and token types: parser/Databind.
+- Structural limits protecting resources: parser or streaming deserializer.
+- Field/domain constraints: Bean Validation or domain models.
+- Rules requiring databases/services: business layer.
 
-Việc đặt validation đúng tầng giúp chi phí dễ dự đoán và thông báo lỗi rõ ràng.
+Placing validation at the right layer keeps costs predictable and error messages clear.
 
-## 9. Tree Model và Databinding có profile bộ nhớ khác nhau
+## 9. Tree Model and Databinding Have Different Memory Profiles
 
-readTree() tạo một cây JsonNode. Mỗi object, array, scalar, field name và collection entry có overhead Java. Kích thước heap của tree có thể lớn hơn nhiều so với số byte JSON đầu vào.
+`readTree()` builds a `JsonNode` tree. Every object, array, scalar, field name, and collection entry adds Java overhead. Heap footprint of the tree can greatly exceed input JSON bytes.
 
-readValue() trực tiếp thành DTO thường tránh được việc giữ cả cây trung gian, nhưng vẫn phải tạo object graph đích. Nếu DTO có collection lớn, số object vẫn tăng theo số phần tử.
+Direct `readValue()` into a DTO avoids retaining an intermediate tree, yet still constructs the target object graph. If the DTO contains large collections, object counts still scale with element count.
 
-| Cách đọc | Đặc điểm | Khi phù hợp |
+| Read Style | Characteristics | When Appropriate |
 |---|---|---|
-| readTree() | Giữ toàn bộ node tree | Cần chọn nhánh, inspect hoặc normalize dữ liệu |
-| readValue() | Bind trực tiếp vào DTO | Schema ổn định, cần object đích |
-| Streaming parser | Xử lý token hoặc từng record | Payload lớn, xử lý tuần tự |
-| MappingIterator | Đọc nhiều root value/record tuần tự | CSV hoặc batch theo record |
-| readValues() / iterator | Duyệt các value từ parser | Stream có nhiều item cùng kiểu |
+| `readTree()` | Retains full node tree | Need branch selection, inspection, or normalization |
+| `readValue()` | Binds directly to DTO | Stable schema, target object needed |
+| Streaming parser | Processes tokens or individual records | Large payloads, sequential processing |
+| `MappingIterator` | Reads multiple root values/records sequentially | CSV or record-based batches |
+| `readValues()` / iterator | Iterates values from parser | Stream of same-typed items |
 
-Nếu chỉ cần xử lý một danh sách lớn, parse thành ArrayNode rồi convert từng node vẫn giữ toàn bộ array trong heap. Streaming từng item có thể giảm peak memory, nhưng cần nghĩ đến transaction: nếu item thứ 501 sai, 500 item trước có thể đã được xử lý.
+To process a large list, parsing into an `ArrayNode` and converting nodes one by one still keeps the whole array on the heap. Streaming item by item reduces peak memory, though you must consider transactions: if item 501 fails, the first 500 items may already be processed.
 
-## 10. Ví dụ streaming để giới hạn số item
+## 10. Streaming Example to Limit Item Count
 
-Giả sử root JSON là array và endpoint chỉ nhận tối đa 500 item:
+Suppose root JSON is an array and an endpoint accepts at most 500 items:
 
 ~~~java
 private static final int MAX_ITEMS = 500;
@@ -244,67 +244,67 @@ void processItems(InputStream input, ObjectMapper mapper) throws IOException {
 }
 ~~~
 
-Vòng lặp đọc một phần tử rồi xử lý trước khi sang phần tử kế tiếp. Peak memory có thể thấp hơn nhiều so với việc tạo List<ItemRequest> cho toàn bộ array.
+The loop reads and processes one element before advancing to the next. Peak memory can be much lower than constructing `List<ItemRequest>` for the entire array.
 
-Đổi lại, process(item) có thể tạo side effect trước khi biết toàn bộ document có hợp lệ hay không. Nếu API yêu cầu all-or-nothing, hãy dùng transaction, staging hoặc bước validate/ghi tạm trước khi commit. Streaming là chiến lược quản lý bộ nhớ; nó không tự giải quyết tính nguyên tử của nghiệp vụ.
+In exchange, `process(item)` can trigger side effects before knowing whether the whole document is valid. If the API requires all-or-nothing semantics, use transactions, staging, or validate/stage before committing. Streaming is a memory-management strategy; it does not automatically solve business atomicity.
 
-## 11. Chi phí của đường xử lý lỗi
+## 11. Cost of the Error-Handling Path
 
-Đường thành công thường thực hiện parse, binding và business logic. Đường thất bại có thể thêm:
-- Tạo exception object.
-- Thu thập stack trace.
-- Xây dựng mapping path.
-- Tạo thông báo lỗi.
-- Chuyển đổi exception thành response.
-- Ghi log hoặc gửi trace/event.
-- Serialize error response.
+The success path typically executes parsing, binding, and business logic. The failure path can add:
+- Instantiating exception objects.
+- Capturing stack traces.
+- Building mapping paths.
+- Formatting error messages.
+- Translating exceptions into responses.
+- Writing logs or emitting traces/events.
+- Serializing error responses.
 
-Một request sai lặp đi lặp lại có thể tốn CPU đáng kể dù payload nhỏ. Nếu mỗi lỗi đều ghi stack trace đầy đủ ở mức ERROR, log volume và I/O có thể trở thành bottleneck.
+Repeated bad requests can consume substantial CPU even for tiny payloads. If every error logs a full stack trace at `ERROR` level, log volume and I/O can become a bottleneck.
 
-Không nên dùng exception làm cơ chế điều khiển luồng cho dữ liệu bình thường, ví dụ thử parse nhiều định dạng lần lượt bằng cách bắt exception cho đến khi một parser thành công. Nếu có thể nhận diện content type hoặc schema trước, hãy chọn parser rõ ràng.
+Never use exceptions as normal control flow—such as trying multiple format parsers sequentially by catching exceptions until one succeeds. If content types or schemas can be identified upfront, select the parser explicitly.
 
-Với lỗi input dự kiến như JSON sai cú pháp hoặc vượt quota, ứng dụng có thể trả response chuẩn hóa và log thông tin gọn. Với lỗi code/configuration bất ngờ, cần giữ cause và stack trace để điều tra.
+For expected input errors like malformed JSON or quota violations, return standardized responses and log concisely. For unexpected code/configuration bugs, preserve causes and stack traces for investigation.
 
-## 12. Không log toàn bộ payload trong mỗi exception
+## 12. Do Not Log Entire Payloads in Every Exception
 
-Raw JSON có thể chứa token, password, email, số điện thoại hoặc dữ liệu tài chính. Ghi toàn bộ body vào log vừa tăng I/O và storage, vừa tạo rủi ro lộ dữ liệu.
+Raw JSON can contain tokens, passwords, emails, phone numbers, or financial data. Logging entire bodies increases I/O and storage while creating data-exposure risks.
 
-Thay vào đó, ghi các trường có cardinality thấp:
+Instead, log low-cardinality fields:
 - Correlation/request ID.
-- Endpoint hoặc operation name.
+- Endpoint or operation name.
 - Exception class.
-- Mapping path đã được giới hạn độ dài.
-- JsonLocation nếu có.
-- Kích thước body.
-- Loại constraint bị vượt.
-- Phiên bản ứng dụng và profile mapper.
+- Length-bounded mapping path.
+- `JsonLocation` if available.
+- Body size.
+- Type of constraint exceeded.
+- Application version and mapper profile.
 
-Tránh dùng raw property value, exception message chứa giá trị input, request ID hoặc path tùy ý làm metric label. Những giá trị thay đổi theo từng request tạo high cardinality và làm hệ thống metrics tốn bộ nhớ.
+Avoid using raw property values, exception messages embedding input values, request IDs, or arbitrary paths as metric labels. Values varying per request cause high cardinality and bloat metrics systems' memory.
 
-Nếu cần tái hiện lỗi, lưu fixture synthetic hoặc payload đã được redacted theo chính sách dữ liệu. Không ghi raw body theo mặc định chỉ để hỗ trợ debug.
+If reproducing errors is necessary, store synthetic fixtures or redacted payloads per data policy. Never log raw bodies by default solely for debugging convenience.
 
-## 13. Phân loại lỗi giúp giảm chi phí và tăng khả năng vận hành
+## 13. Classifying Errors Reduces Cost and Improves Operations
 
-Không phải mọi exception Jackson đều là lỗi client. Việc phân loại đúng giúp response và logging phù hợp:
+Not every Jackson exception is a client error. Proper classification ensures fitting responses and logging:
 
-| Loại lỗi | Diễn giải thường gặp | Hành động |
+| Error Type | Typical Interpretation | Action |
 |---|---|---|
-| JsonParseException | Cú pháp JSON sai | Trả lỗi input, log gọn |
-| StreamConstraintsException | Vượt giới hạn parser | Từ chối request, tăng metric theo constraint |
-| MismatchedInputException | Shape/token không phù hợp kiểu đích | Trả lỗi field/contract |
-| InvalidFormatException | Giá trị không chuyển được | Trả lỗi format/range |
-| UnrecognizedPropertyException | Field lạ trong strict mode | Kiểm tra contract/version |
-| InvalidDefinitionException | DTO/module/serializer config không dùng được | Xem là lỗi server, giữ stack trace |
-| IOException | Nguồn đọc bị lỗi hoặc client ngắt | Phân biệt transport với parse |
-| ConstraintViolationException | Bean Validation thất bại | Trả lỗi validation đã chuẩn hóa |
+| `JsonParseException` | Malformed JSON syntax | Return input error, log concisely |
+| `StreamConstraintsException` | Parser limit exceeded | Reject request, increment constraint metric |
+| `MismatchedInputException` | Shape/token incompatible with target type | Return field/contract error |
+| `InvalidFormatException` | Value cannot be converted | Return format/range error |
+| `UnrecognizedPropertyException` | Unknown field in strict mode | Check contract/version |
+| `InvalidDefinitionException` | Unusable DTO/module/serializer config | Treat as server error, keep stack trace |
+| `IOException` | Read source failure or client disconnect | Distinguish transport from parsing |
+| `ConstraintViolationException` | Bean Validation failure | Return standardized validation error |
 
-Các nhóm trên chỉ là hướng phân loại. Hãy xem cause, path và tầng phát sinh. Ví dụ, ValueInstantiationException có thể do input vi phạm invariant hoặc do constructor có bug.
+These groups are general classification guidelines. Inspect the cause, path, and originating layer. For example, `ValueInstantiationException` can stem from input violating an invariant or from a constructor bug.
 
-Nếu lỗi cấu hình phía server bị trả thành 400, team có thể bỏ lỡ regression. Nếu lỗi client bị log stack trace ở ERROR hàng nghìn lần, log noise che mất sự cố thật.
+If server configuration errors return `400`, teams may miss regressions. If client errors log full `ERROR` stack traces thousands of times, log noise masks real outages.
 
-## 14. Thiết kế error response không tạo thêm tải không cần thiết
+## 14. Designing Error Responses Without Unnecessary Load
 
-Error response nên có cấu trúc ổn định, không cần chứa toàn bộ exception:
+Error responses should have a stable structure without dumping entire exceptions:
 
 ~~~json
 {
@@ -315,9 +315,9 @@ Error response nên có cấu trúc ổn định, không cần chứa toàn bộ
 }
 ~~~
 
-Không đưa stack trace, tên class nội bộ hoặc toàn bộ input vào response. Nếu có nhiều validation violations, giới hạn số lỗi trả về hoặc tổng độ dài response để một payload sai khổng lồ không tạo thêm response khổng lồ.
+Never expose stack traces, internal class names, or full inputs in responses. If there are many validation violations, cap the returned count or total response length so a huge malformed payload does not trigger a huge response.
 
-Có thể giữ nguyên exception làm cause khi ném exception ứng dụng:
+You can preserve the original exception as the cause when throwing application exceptions:
 
 ~~~java
 try {
@@ -329,51 +329,51 @@ try {
 }
 ~~~
 
-Trong code thực tế, thứ tự catch phải theo quan hệ kế thừa của phiên bản Jackson. StreamConstraintsException thuộc nhánh exception của Jackson Core; kiểm tra import và hierarchy của dependency đang dùng để tránh catch unreachable hoặc phân loại sai.
+In real code, catch order must respect the inheritance hierarchy of your Jackson version. `StreamConstraintsException` belongs to Jackson Core's exception hierarchy; check imports and hierarchy in your dependency version to avoid unreachable catches or misclassification.
 
-Nếu lỗi xảy ra khi serialize response phía server, không được chuyển thành INVALID_JSON của request. Đó là lỗi tạo output và thường cần được xử lý như server error.
+If an error occurs while serializing a server response, never translate it into a request `INVALID_JSON`. That is an output-generation failure and normally must be handled as a server error.
 
-## 15. Metrics nên theo dõi điều gì?
+## 15. What Should Metrics Track?
 
-Một bộ metrics hữu ích nên mô tả kích thước, thời gian, kết quả và tài nguyên:
+A useful metric set captures size, duration, outcome, and resources:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Request body bytes | Kích thước input thực nhận |
-| Decompressed bytes | Kích thước sau giải nén |
-| Parse/bind duration | Thời gian từ lúc bắt đầu đọc đến khi có DTO |
-| End-to-end request duration | Thời gian toàn request |
-| Parse success/failure count | Tỷ lệ request parse thành công |
-| Constraint rejection count | Số request bị từ chối theo từng loại giới hạn |
-| Mapping error count | Sai shape, format hoặc unknown property |
-| Validation failure count | Số request binding được nhưng vi phạm validation |
-| Heap/GC allocation | Áp lực bộ nhớ khi tải tăng |
-| Concurrent parsing requests | Số request đang parse cùng lúc |
-| Error log volume | Tải I/O do lỗi |
+| Request body bytes | Actual input size received |
+| Decompressed bytes | Size after decompression |
+| Parse/bind duration | Time from starting read until DTO is ready |
+| End-to-end request duration | Total request duration |
+| Parse success/failure count | Rate of successfully parsed requests |
+| Constraint rejection count | Requests rejected per limit category |
+| Mapping error count | Shape, format, or unknown-property errors |
+| Validation failure count | Requests bound yet failing validation |
+| Heap/GC allocation | Memory pressure under growing load |
+| Concurrent parsing requests | Requests currently parsing simultaneously |
+| Error log volume | I/O load caused by errors |
 
-Có thể dùng Micrometer Timer/Counter nếu ứng dụng đã dùng metrics framework. Chỉ dùng label có tập giá trị hữu hạn như exception_type, endpoint_group hoặc limit_kind. Không dùng raw URL có ID, request ID, property value hoặc exception message làm label.
+You can use Micrometer `Timer`/`Counter` if already using a metrics framework. Use only labels with bounded values such as `exception_type`, `endpoint_group`, or `limit_kind`. Never use raw URLs containing IDs, request IDs, property values, or exception messages as labels.
 
-Nên phân biệt số request bị từ chối vì body quá lớn, parser constraint, validation thất bại và lỗi server do InvalidDefinitionException/custom handler. Các con số này giúp biết nên điều chỉnh giới hạn, sửa client contract hay khắc phục cấu hình.
+Track rejections by body limit, parser constraint, validation failure, and server errors from `InvalidDefinitionException`/custom handlers separately. Those counts show whether to tune limits, fix client contracts, or fix configuration.
 
-## 16. Đo thời gian đúng cách
+## 16. Measuring Time Properly
 
-Không nên kết luận hiệu năng từ một lần gọi System.nanoTime() quanh một request. Kết quả có thể bị ảnh hưởng bởi JIT compilation, class loading, GC, cache nóng/lạnh, scheduler và các request khác.
+Do not infer performance from a single `System.nanoTime()` around one request. Results can be skewed by JIT compilation, class loading, GC, warm/cold caches, OS scheduling, and concurrent requests.
 
-Khi đo:
-- Tách thời gian đọc byte, parse/bind, validation và business processing nếu cần.
-- Dùng cùng payload và cùng target type khi so sánh.
-- Khởi tạo ObjectMapper trước vùng đo.
-- Chạy nhiều lần warmup.
-- Đo nhiều iteration và nhiều fork.
-- Theo dõi allocation/GC cùng latency.
-- Đo p50, p95 và p99 khi chạy load test.
-- Ghi rõ CPU, heap, JDK, Jackson version và cấu hình.
+When measuring:
+- Separate byte reading, parse/bind, validation, and business processing if needed.
+- Use identical payloads and target types when comparing.
+- Initialize `ObjectMapper` before the measured region.
+- Run sufficient warmup.
+- Measure multiple iterations and multiple forks.
+- Track allocation/GC alongside latency.
+- Measure p50, p95, and p99 in load tests.
+- Record CPU, heap, JDK, Jackson version, and configuration.
 
-Một benchmark chỉ đo readTree() không thể đại diện cho endpoint thực tế nếu production còn giải nén, validation, logging và database work. Ngược lại, benchmark end-to-end khó cho biết parser constraint nào tạo ra chi phí. Cần cả microbenchmark và load test có kiểm soát.
+A benchmark measuring only `readTree()` cannot represent a real endpoint if production also decompresses, validates, logs, and hits a database. Conversely, an end-to-end benchmark struggles to tell which parser constraint caused overhead. Both microbenchmarks and controlled load tests are needed.
 
-## 17. Dùng JMH để so sánh parser và policy
+## 17. Using JMH to Compare Parsers and Policies
 
-JMH phù hợp để đo các đoạn xử lý Java có thể lặp lại. Một benchmark tối giản có thể so sánh mapper mặc định với mapper có constraints:
+JMH suits measuring repeatable Java processing snippets. A minimal benchmark can compare a default mapper against a constrained mapper:
 
 ~~~java
 @State(Scope.Thread)
@@ -414,148 +414,148 @@ public class JacksonReadBenchmark {
 }
 ~~~
 
-Ví dụ cần được đặt trong project JMH với dependency và plugin tương ứng. Fixture phải nằm dưới các giới hạn để hai benchmark đo cùng một công việc thành công. Không tạo ObjectMapper trong từng benchmark invocation.
+Place this example inside a JMH project with the proper dependencies and plugins. The fixture must fit within the limits so both benchmarks measure equivalent successful work. Never construct `ObjectMapper` inside each benchmark invocation.
 
-Dùng JMH warmup, measurement, forks và profiler phù hợp. Allocation profiler giúp so sánh bytes/op; GC profiler giúp nhận ra chi phí cấp phát. Không chỉ nhìn throughput trung bình: nếu latency tail tăng hoặc allocation tăng mạnh, endpoint có thể vẫn gặp vấn đề khi concurrency cao.
+Configure JMH warmup, measurement, forks, and profilers appropriately. Allocation profilers help compare bytes/op; GC profilers highlight allocation costs. Never look solely at average throughput: if tail latency or allocation climbs sharply, endpoints may still suffer under high concurrency.
 
-Đây là benchmark minh họa. Hãy thêm đúng module, custom deserializer, naming strategy và feature mà mapper production sử dụng nếu chúng ảnh hưởng đường binding.
+This is an illustrative benchmark. Add the exact modules, custom deserializers, naming strategies, and features used by your production mapper whenever they affect binding.
 
-## 18. Benchmark đường thất bại riêng với đường thành công
+## 18. Benchmark Failure Paths Separately from Success Paths
 
-Không trộn request hợp lệ và request sai vào một benchmark duy nhất mà không ghi rõ tỷ lệ. Đường thất bại tạo exception và có thể đi qua error serialization/logging.
+Do not mix valid and invalid requests in a single benchmark without stating the ratio. Failure paths instantiate exceptions and can traverse error serialization/logging.
 
-Nên tách các kịch bản:
+Separate scenarios:
 
-| Kịch bản | Mục tiêu |
+| Scenario | Goal |
 |---|---|
-| Payload hợp lệ, gần p50 | Chi phí bình thường |
-| Payload hợp lệ, gần p99 | Chi phí ở kích thước lớn |
-| String vượt giới hạn sớm | Chi phí phát hiện token quá dài |
-| Nesting vượt giới hạn sớm | Chi phí từ chối cấu trúc sâu |
-| Nesting vượt giới hạn gần cuối | Chi phí khi parser đã đọc phần lớn input |
-| Sai kiểu ở field đầu | Chi phí mapping error sớm |
-| Sai kiểu ở field cuối | Chi phí sau khi đã xử lý phần lớn payload |
-| Unknown property | Chi phí strict policy |
-| Duplicate key | Chi phí detection và rejection |
-| Validation có nhiều violations | Chi phí tạo và serialize lỗi |
+| Valid payload, near p50 | Typical cost |
+| Valid payload, near p99 | Cost at large sizes |
+| String exceeds limit early | Cost of catching oversized token |
+| Nesting exceeds limit early | Cost of rejecting deep structure |
+| Nesting exceeds limit near end | Cost when parser already read most input |
+| Type error on first field | Early mapping-error cost |
+| Type error on last field | Cost after processing most of the payload |
+| Unknown property | Cost of strict policy |
+| Duplicate key | Cost of detection and rejection |
+| Validation with many violations | Cost of building and serializing errors |
 
-Đối với failure benchmark, không ghi stack trace ra console trong vòng đo nếu mục tiêu là cô lập parser. Sau đó thực hiện một benchmark hoặc load test khác bao gồm error handler và logging thực tế. Nếu bỏ logging trong toàn bộ phép đo, bạn sẽ bỏ qua một phần đáng kể của đường lỗi production.
+For failure benchmarks, avoid printing stack traces to the console inside the timed loop when isolating the parser. Afterward, run a separate benchmark or load test including real error handlers and logging. Omitting logging from every measurement misses a major part of production failure cost.
 
-## 19. Đo memory và allocation, không chỉ heap sau GC
+## 19. Measure Memory and Allocation, Not Just Post-GC Heap
 
-Heap usage tại một thời điểm không đủ để so sánh parser. Một request có thể cấp phát nhiều object tạm rồi GC trước khi bạn chụp số liệu. Hãy quan sát:
+Point-in-time heap usage is insufficient to compare parsers. One request may allocate many temporary objects and get GC'd before you sample metrics. Observe:
 - Allocation rate.
 - Bytes allocated per operation.
-- Số lần và thời gian GC.
+- GC count and duration.
 - Peak live set.
 - Old-generation pressure.
-- Số request đồng thời đang giữ body/tree/DTO.
+- Concurrent requests retaining bodies/trees/DTOs.
 
-Tree Model thường tạo nhiều node object. Databinding trực tiếp tạo DTO và collection. Streaming có thể giảm số object sống đồng thời, nhưng vẫn tạo object cho từng item nếu ứng dụng cần chúng.
+Tree Model typically allocates many node objects. Direct databinding allocates DTOs and collections. Streaming can lower concurrent live objects, though it still allocates per-item objects when needed by the application.
 
-Body buffer, decompressed buffer và JsonNode tree có thể cùng tồn tại trong một request. Nếu code giữ cả ba, peak memory cao hơn nhiều so với chỉ nhìn kích thước file.
+Body buffers, decompressed buffers, and `JsonNode` trees can coexist within one request. If code retains all three, peak memory is far higher than file size alone suggests.
 
-Cũng cần kiểm tra ownership và lifecycle: không giữ reference đến JsonNode, byte array hoặc exception quá lâu trong cache, async task hoặc log event.
+Verify ownership and lifecycles as well: never retain references to `JsonNode`, byte arrays, or exceptions too long in caches, async tasks, or log events.
 
-## 20. Validation sau binding có thể làm tăng peak memory
+## 20. Post-Binding Validation Can Raise Peak Memory
 
-Bean Validation có thể tạo nhiều ConstraintViolation nếu object có hàng nghìn field sai. Nếu ứng dụng gom tất cả violations thành một list và serialize đầy đủ, response cũng có thể lớn.
+Bean Validation can produce many `ConstraintViolation` objects if an object has thousands of invalid fields. Collecting all violations into a list and serializing them in full can also produce a large response.
 
-Một số lựa chọn:
-- Giới hạn số violations được trả về.
-- Dùng giới hạn collection trước khi bind nếu số phần tử ảnh hưởng lớn.
-- Validate theo batch/record khi streaming.
-- Dừng sớm nếu hợp đồng chỉ cần biết request invalid.
-- Giữ thông báo lỗi ngắn và không đưa raw input vào từng violation.
+Options:
+- Cap the number of returned violations.
+- Enforce collection bounds before binding if element count impacts memory heavily.
+- Validate per batch/record when streaming.
+- Fail fast if the contract only needs to know the request is invalid.
+- Keep error messages short and omit raw input from violations.
 
-Không nên giảm số lỗi trả về bằng cách bỏ qua các constraint quan trọng. Có thể validate đầy đủ ở backend nhưng chỉ trả một số lỗi đại diện; hoặc dừng sớm khi đã đủ thông tin để từ chối.
+Do not reduce returned errors by skipping critical constraints. You can validate thoroughly on the backend while returning only a representative subset of errors, or stop early once rejection is certain.
 
-Nếu cần all-or-nothing, tách bước validation khỏi side effect. Đừng vừa đọc vừa ghi dữ liệu không thể rollback rồi mới phát hiện item cuối vi phạm giới hạn.
+When all-or-nothing semantics are required, separate validation from side effects. Never interleave parsing with irreversible writes only to discover the final item violates a limit.
 
-## 21. Concurrency và backpressure ảnh hưởng tổng tài nguyên
+## 21. Concurrency and Backpressure Affect Total Resource Usage
 
-Một payload hợp lệ có thể parse nhanh khi chạy đơn lẻ nhưng trở thành vấn đề khi nhiều request cùng lúc. Peak memory phụ thuộc vào:
-- Kích thước body được giữ trong mỗi request.
-- Buffer giải nén.
-- Object graph hoặc tree.
-- Số request đang parse đồng thời.
-- Queue và async tasks giữ reference đến dữ liệu.
+A valid payload may parse rapidly in isolation yet become problematic under high concurrency. Peak memory depends on:
+- Body size retained per request.
+- Decompression buffers.
+- Object graphs or trees.
+- Concurrent requests parsing simultaneously.
+- Queues and async tasks holding references to data.
 
-Do đó, body limit và parser constraints cần đi cùng concurrency limit, rate limit và backpressure. Nếu server cho phép quá nhiều request lớn parse cùng lúc, mỗi request đều tuân thủ giới hạn nhưng tổng heap vẫn có thể vượt khả năng.
+Therefore, body limits and parser constraints must pair with concurrency limits, rate limits, and backpressure. If a server allows too many large requests to parse concurrently, each individual request complies with limits while total heap still overflows.
 
-Đối với import batch, có thể dùng worker pool giới hạn số tác vụ, bounded queue và streaming. Tránh tạo một future cho mỗi record trong file hàng triệu dòng nếu không có backpressure.
+For batch imports, use bounded worker pools, bounded queues, and streaming. Avoid spawning one future per record in a million-line file without backpressure.
 
-Khi hệ thống gần bão hòa, từ chối sớm hoặc điều tiết tốc độ có thể tốt hơn nhận tất cả request rồi để GC/timeout làm sụp throughput.
+Near saturation, rejecting early or throttling intake is better than accepting everything and letting GC/timeouts collapse throughput.
 
-## 22. Tác động của logging và tracing
+## 22. Impact of Logging and Tracing
 
-Logging có thể là phần đắt nhất của đường lỗi nếu mỗi request ghi stack trace, raw body và nhiều dòng metadata. Các yếu tố cần xem:
-- Formatter có serialize object hoặc exception nhiều lần không.
-- Log appender ghi đồng bộ hay bất đồng bộ.
-- Queue log có bounded hay không.
-- Stack trace có bị ghi lặp ở nhiều layer không.
-- Trace span có gắn raw payload hoặc exception message lớn không.
+Logging can be the costliest part of the failure path if every request logs stack traces, raw bodies, and verbose metadata. Check:
+- Does the formatter serialize objects or exceptions multiple times?
+- Is the log appender synchronous or asynchronous?
+- Is the log queue bounded?
+- Are stack traces logged repeatedly across multiple layers?
+- Do trace spans attach raw payloads or huge exception messages?
 
-Một pattern tốt:
-- Ở boundary, chuyển lỗi thành error code và status.
-- Log một lần tại layer chịu trách nhiệm xử lý request.
-- Giữ cause đầy đủ cho lỗi server bất ngờ.
-- Với lỗi input dự kiến, ghi class/path/location và metric; không nhất thiết ghi stack trace cho từng request.
-- Dùng sampling hoặc rate limit log cho một lỗi lặp lại có tần suất cao.
+A good pattern:
+- At boundaries, translate errors into error codes and status codes.
+- Log once at the layer responsible for handling the request.
+- Preserve full causes for unexpected server errors.
+- For expected input errors, log class/path/location and metrics; stack traces per request are not always needed.
+- Use log sampling or rate limiting for high-frequency recurring errors.
 
-Không được nuốt lỗi hoàn toàn. Nếu giảm log, hãy bù bằng counter/metric để vẫn nhìn thấy tỷ lệ lỗi và xu hướng.
+Never swallow errors silently. When trimming logs, compensate with counters/metrics so error rates and trends remain visible.
 
-## 23. Tránh tạo thông báo lỗi từ payload quá lớn
+## 23. Avoid Building Error Messages from Huge Payloads
 
-Một số code xử lý lỗi có thể vô tình gọi exception.getMessage() rồi đưa toàn bộ message vào response hoặc log. Tùy exception và custom deserializer, message có thể chứa giá trị input, path dài hoặc nội dung nhạy cảm.
+Error-handling code may inadvertently call `exception.getMessage()` and echo the entire message into responses or logs. Depending on the exception and custom deserializer, messages may embed input values, long paths, or sensitive contents.
 
-Nên:
-- Chuẩn hóa error code.
-- Giới hạn chiều dài path/message.
-- Không echo raw value.
-- Tránh serialize toàn bộ JsonNode khi log.
-- Giữ exception cause trong log nội bộ khi cần.
-- Không tạo một response chứa hàng chục nghìn validation errors.
+Best practices:
+- Standardize error codes.
+- Bound path/message lengths.
+- Never echo raw values.
+- Avoid serializing entire `JsonNode` objects into logs.
+- Keep exception causes in internal logs where needed.
+- Never build responses carrying tens of thousands of validation errors.
 
-Nếu cần chỉ ra vị trí, JsonLocation và mapping path thường đủ hữu ích mà không cần trả nguyên payload. Cần kiểm tra dữ liệu nào được đưa vào path/message trước khi log.
+When pointing to a location, `JsonLocation` and a mapping path are usually helpful enough without returning the raw payload. Inspect what data enters paths/messages before logging.
 
-## 24. Đặt ngưỡng dựa trên SLO và tải production
+## 24. Set Thresholds Based on SLOs and Production Load
 
-Một cách chọn policy có thể theo quy trình:
+A structured policy-selection process:
 
-1. Thu thập kích thước và thời gian xử lý của payload hợp lệ.
-2. Xác định ngưỡng contract cho body, string, collection và nesting.
-3. Chạy benchmark để so sánh baseline và mapper có constraints.
-4. Chạy load test với concurrency gần production.
-5. Đo p95/p99 latency, throughput, allocation và GC.
-6. Tăng tỷ lệ request vượt giới hạn trong môi trường thử nghiệm để đo failure path.
-7. Kiểm tra error response và logging không gây bottleneck.
-8. Triển khai ngưỡng ban đầu có biên an toàn.
-9. Theo dõi tỷ lệ rejection và điều chỉnh qua thay đổi có kiểm soát.
+1. Collect size and processing-time distributions for valid payloads.
+2. Define contract thresholds for body, strings, collections, and nesting.
+3. Benchmark baseline vs. constrained mappers.
+4. Load test at production-like concurrency.
+5. Measure p95/p99 latency, throughput, allocation, and GC.
+6. Increase out-of-bounds request ratio in staging to measure the failure path.
+7. Verify error responses and logging do not become bottlenecks.
+8. Deploy initial thresholds with a safety margin.
+9. Monitor rejection rates and tune through controlled releases.
 
-Ví dụ nếu p99 payload hợp lệ là 1.2 MB, không tự động đặt limit 1.3 MB. Cần biết biến động theo thời gian, encoding, nén, số request đồng thời và giới hạn tài nguyên. Có thể chọn mức lớn hơn có chủ đích, nhưng phải kiểm tra peak memory khi nhiều request cùng đạt ngưỡng.
+For instance, if p99 of valid payloads is 1.2 MB, do not automatically set the limit to 1.3 MB. Account for variance over time, encoding, compression, concurrency, and resource budgets. You can intentionally pick a higher cutoff, provided peak memory is tested when many requests hit that threshold together.
 
-Không dùng một ngưỡng body duy nhất cho mọi endpoint nếu profile dữ liệu khác nhau. Một webhook nhỏ, API CRUD và import batch có nhu cầu khác nhau.
+Do not apply one body limit across every endpoint if data profiles differ. Small webhooks, CRUD APIs, and batch imports have different needs.
 
-## 25. Kiểm thử hiệu năng và correctness cùng nhau
+## 25. Test Performance and Correctness Together
 
-Benchmark nhanh nhưng cho kết quả sai không có giá trị. Mỗi thay đổi policy cần kiểm tra:
-- Payload hợp lệ trước đây vẫn được đọc.
-- Payload vượt giới hạn bị từ chối đúng loại.
-- Không có silent truncation hoặc default value ngoài ý muốn.
-- Parser dừng đúng khi gặp lỗi.
-- Stream được đóng theo lifecycle đã định.
-- Error response không lộ dữ liệu.
-- Metrics được tăng đúng loại.
-- Hệ thống không tạo log storm khi lỗi lặp lại.
+A fast benchmark yielding wrong results has no value. For every policy change, test:
+- Previously valid payloads still parse cleanly.
+- Out-of-bounds payloads are rejected with the right error category.
+- No silent truncation or unintended default values occur.
+- Parsers stop properly on error.
+- Streams close according to defined lifecycles.
+- Error responses leak no data.
+- Metrics increment under the right categories.
+- Repeated errors do not trigger log storms.
 
-Có thể dùng fixture ở ngay ngưỡng và ngưỡng cộng một. Với giới hạn collection, test số item bằng đúng max và max + 1. Với body limit, test số byte thực nhận chứ không chỉ sửa Content-Length trong request. Với gzip, test cả compressed và decompressed size.
+Test fixtures right at the limit and at `limit + 1`. For collection limits, test exactly `max` and `max + 1` items. For body limits, test actual received bytes rather than just tweaking `Content-Length`. For gzip, test both compressed and decompressed sizes.
 
-Performance test phải chạy trên cùng JDK/Jackson version và cấu hình mapper dự kiến production. Một benchmark dùng mapper mặc định sẽ không đại diện cho ứng dụng đã bật custom modules, strict duplicate detection hoặc validation.
+Performance tests must run on the exact JDK/Jackson versions and production-target mapper configuration. Benchmarking a default mapper will not represent an application enabling custom modules, strict duplicate detection, or validation.
 
-## 26. Ví dụ đo và ghi nhận parse duration
+## 26. Example Measuring and Recording Parse Duration
 
-Có thể dùng Micrometer Timer nếu dự án đã có:
+You can use a Micrometer `Timer` if the project already uses it:
 
 ~~~java
 Timer parseTimer = registry.timer("jackson.databind.duration");
@@ -567,7 +567,7 @@ RequestDto read(byte[] body, ObjectMapper mapper) throws IOException {
 }
 ~~~
 
-Counter cho constraint rejection:
+Counter for constraint rejections:
 
 ~~~java
 Counter nestingRejected =
@@ -581,50 +581,49 @@ try {
 }
 ~~~
 
-Ví dụ trên đơn giản hóa phân loại. Nếu cần phân biệt string, number, name và document limit, hãy xác định loại constraint bằng API/exception của đúng phiên bản hoặc phân loại tại lớp adapter đã đặt từng giới hạn. Không parse exception message bằng chuỗi fragile để tạo metric.
+This example simplifies classification. If you need to distinguish string, number, name, and document limits, inspect the constraint type via the exact version's API/exception or classify at the adapter layer enforcing each limit. Never parse exception messages with fragile string matching to emit metrics.
 
-Timer nên bao quanh đúng phần muốn đo. Nếu đặt timer quanh toàn endpoint, nó bao gồm network, authentication, business logic và response serialization. Nếu muốn tách parse/bind, đặt timer sát lệnh mapper và tạo metric end-to-end riêng.
+Wrap the `Timer` tightly around what you intend to measure. Wrapping the entire endpoint mixes in networking, authentication, business logic, and response serialization. To isolate parse/bind, place the timer closely around the mapper call and keep a separate end-to-end metric.
 
-## 27. Những anti-pattern thường gặp
+## 27. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách thay thế |
+| Anti-Pattern | Consequence | Alternative |
 |---|---|---|
-| Tắt constraints để tăng tốc | Payload bất thường có thể tiêu thụ tài nguyên lớn | Đo overhead và chọn ngưỡng hợp lý |
-| Đặt mọi giới hạn rất cao | Bảo vệ không còn ý nghĩa thực tế | Dựa vào contract và tải |
-| Tạo ObjectMapper mỗi request | Tăng allocation và mất lợi ích cache | Tái sử dụng mapper sau khi cấu hình |
-| Parse toàn bộ file lớn thành tree | Peak memory cao | Streaming hoặc MappingIterator |
-| Dùng exception để thử nhiều format | Tốn stack trace và khó phân loại | Chọn parser từ content type/schema |
-| Log raw body và stack trace cho mọi lỗi | I/O, storage và rủi ro dữ liệu | Log metadata an toàn, metric và sampling |
-| Bắt mọi exception rồi trả DTO rỗng | Che lỗi và đưa dữ liệu sai vào nghiệp vụ | Phân loại và từ chối rõ ràng |
-| Chỉ benchmark payload nhỏ | Không thấy p99 và memory pressure | Test payload lớn và concurrency |
-| Chỉ đo đường thành công | Bỏ qua chi phí error storm | Benchmark failure path riêng |
-| Chỉ dùng @Size sau khi bind để chống array lớn | Collection đã được cấp phát | Streaming/custom deserializer quota |
+| Disabling constraints for speed | Abnormal payloads can exhaust resources | Measure overhead and pick sensible limits |
+| Setting every limit huge | Protection loses practical value | Base limits on contracts and load |
+| Creating `ObjectMapper` per request | Raises allocation and loses caching | Reuse mapper after configuration |
+| Parsing huge files into a tree | High peak memory | Streaming or `MappingIterator` |
+| Using exceptions to probe formats | Wastes stack traces and blurs errors | Choose parser from content type/schema |
+| Logging raw bodies and stack traces on every error | I/O, storage, and data risk | Safe metadata logging, metrics, and sampling |
+| Catching all exceptions and returning an empty DTO | Masks errors and feeds bad data downstream | Classify and reject explicitly |
+| Benchmarking only small payloads | Misses p99 and memory pressure | Test large payloads and concurrency |
+| Measuring only the success path | Ignores error-storm cost | Benchmark failure paths separately |
+| Relying only on `@Size` post-binding against huge arrays | Collection is already allocated | Streaming/custom deserializer quotas |
 
-## 28. Checklist theo dõi trước và sau khi triển khai
+## 28. Pre- and Post-Deployment Monitoring Checklist
 
-Trước khi triển khai:
-- Xác định giới hạn body theo byte và sau giải nén.
-- Cấu hình StreamReadConstraints trên JsonFactory dùng thật.
-- Xác định quota collection và property.
-- Quy định unknown field, duplicate key, coercion và null.
-- Chuẩn hóa lỗi client/server.
-- Xác định logging và metric không chứa dữ liệu nhạy cảm.
-- Benchmark payload hợp lệ và payload bị từ chối.
-- Load test concurrency, GC và p95/p99.
+Before deployment:
+- Define byte limits for bodies and post-decompression output.
+- Configure `StreamReadConstraints` on the actual `JsonFactory`.
+- Define collection and property quotas.
+- Specify unknown-field, duplicate-key, coercion, and null policies.
+- Standardize client/server error categories.
+- Ensure logging and metrics exclude sensitive data.
+- Benchmark both valid and rejected payloads.
+- Load test concurrency, GC, and p95/p99.
 
-Sau khi triển khai:
-- Theo dõi body-size distribution.
-- Theo dõi parse/bind duration.
-- Theo dõi rejection theo từng constraint.
-- Theo dõi mapping và validation failure.
-- Theo dõi allocation rate, GC pause và heap pressure.
-- Theo dõi log volume và queue saturation.
-- Kiểm tra client hợp lệ có bị từ chối không.
-- Điều chỉnh ngưỡng qua release có kiểm soát, không sửa nóng mapper toàn cục.
+After deployment:
+- Monitor body-size distribution.
+- Monitor parse/bind duration.
+- Monitor rejections per constraint kind.
+- Monitor mapping and validation failures.
+- Monitor allocation rate, GC pauses, and heap pressure.
+- Monitor log volume and queue saturation.
+- Check whether valid clients are being rejected.
+- Adjust thresholds via controlled releases rather than hot-mutating global mappers.
 
-## Kết luận
+## Conclusion
 
-Giới hạn bảo mật giúp kiểm soát lượng công việc Jackson phải thực hiện, còn xử lý lỗi quyết định chi phí khi input không hợp lệ. StreamReadConstraints, body limit, giới hạn sau giải nén, quota collection và concurrency control bảo vệ các tầng khác nhau. Strict duplicate detection, unknown-property policy và validation có thể tăng chi phí nhưng cũng phát hiện dữ liệu mơ hồ hoặc sai contract. Đường lỗi còn có chi phí tạo exception, path, response, log và trace.
+Security limits bound the work Jackson must perform, while error handling determines the cost when inputs are invalid. `StreamReadConstraints`, body limits, post-decompression limits, collection quotas, and concurrency controls protect distinct layers. Strict duplicate detection, unknown-property policies, and validation can add cost yet catch ambiguous or contract-breaking data. Error paths also carry costs for creating exceptions, paths, responses, logs, and traces.
 
-Hãy đo riêng đường thành công và thất bại, theo dõi allocation/GC cùng latency, tái sử dụng mapper đã cấu hình và tránh log raw payload. Dùng JMH để cô lập chi phí parser/databinding, load test để thấy tác động concurrency, rồi chọn ngưỡng theo dữ liệu hợp lệ và SLO. Bảo mật và hiệu năng không phải hai mục tiêu loại trừ nhau: policy tốt là policy có giới hạn rõ, được đo bằng tải thực tế và có cách từ chối dữ liệu bất thường với chi phí hữu hạn.
-
+Measure success and failure paths separately, track allocation/GC alongside latency, reuse configured mappers, and avoid logging raw payloads. Use JMH to isolate parser/databinding costs, load tests to see concurrency effects, and then pick thresholds aligned with valid data and SLOs. Security and performance are not mutually exclusive goals: a good policy has clear limits, is measured under realistic load, and rejects abnormal data at bounded cost.

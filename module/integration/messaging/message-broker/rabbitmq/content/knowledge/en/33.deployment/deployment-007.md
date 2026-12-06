@@ -1,50 +1,50 @@
-# Messaging Topology Operator và cấp phát tài nguyên qua manifest
+# Messaging Topology Operator and Provisioning Resources via Manifests
 
-> **Chương:** Triển khai  
-> **Công nghệ:** RabbitMQ, Kubernetes, RabbitMQ Cluster Kubernetes Operator, RabbitMQ Messaging Topology Operator, AMQP 0-9-1 và Spring AMQP.  
-> **Mục tiêu:** Khai báo exchange, queue, binding, virtual host, policy, user và permission bằng manifest có kiểm soát; xác minh trạng thái reconcile và tránh xóa dữ liệu ngoài ý muốn.
+> **Chapter:** Deployment  
+> **Technologies:** RabbitMQ, Kubernetes, RabbitMQ Cluster Kubernetes Operator, RabbitMQ Messaging Topology Operator, AMQP 0-9-1, and Spring AMQP.  
+> **Goal:** Declare exchanges, queues, bindings, virtual hosts, policies, users, and permissions using controlled manifests; verify reconciliation status and prevent accidental data deletion.
 
-## 1. Bài toán: ứng dụng tạo topology lúc khởi động có những giới hạn gì?
+## 1. Problem: What Are the Limits of Applications Creating Topology at Startup?
 
-Một hệ thống đặt hàng có ba microservice:
+An ordering system has three microservices:
 
-- `order-api` publish sự kiện `orders.created` vào topic exchange.
-- `order-worker` consume queue chính, ACK sau khi hoàn tất giao dịch database.
-- `order-ops` theo dõi dead-letter queue khi message không xử lý được.
+- `order-api` publishes `orders.created` events to a topic exchange.
+- `order-worker` consumes the main queue and ACKs after committing the database transaction.
+- `order-ops` monitors the dead-letter queue for unprocessable messages.
 
-Trong giai đoạn đầu, mỗi ứng dụng tự gọi `exchangeDeclare`, `queueDeclare`, `queueBind` hoặc để Spring AMQP `RabbitAdmin` tự khai báo các bean `Exchange`, `Queue`, `Binding` lúc kết nối.
+Early on, each app calls `exchangeDeclare`, `queueDeclare`, `queueBind`, or lets Spring AMQP `RabbitAdmin` auto-declare `Exchange`, `Queue`, and `Binding` beans on connect.
 
-Mô hình đó có thể phù hợp với môi trường nhỏ, nhưng khi đưa vào Kubernetes và quản lý nhiều service, phát sinh các câu hỏi:
+That model suits small setups, yet moving into Kubernetes with many services raises tough questions:
 
-1. Ai là **chủ sở hữu** của queue, exchange, binding và policy?
-2. Ứng dụng nào có quyền `configure` để tạo hoặc sửa tài nguyên broker?
-3. Khi triển khai 10 replica, có cần cả 10 replica cố khai báo lại cùng một topology không?
-4. Nếu queue type hoặc tham số không tương thích thay đổi, ai kiểm tra trước khi rollout?
-5. Khi một microservice bị gỡ hoặc Helm release bị xóa, queue chứa message phải được giữ lại hay xóa?
-6. Làm sao review, version hóa, audit và tái triển khai topology bằng GitOps mà không dùng thao tác tay trên UI?
+1. Who **owns** each queue, exchange, binding, and policy?
+2. Which applications get `configure` permissions to create or modify broker resources?
+3. When scaling to 10 replicas, should all 10 replicas try to redeclare the same topology?
+4. If an incompatible queue type or parameter changes, who validates it before rollout?
+5. When a microservice is removed or a Helm release is deleted, should queues holding messages stay or be deleted?
+6. How do you review, version, audit, and redeploy topology via GitOps without manual clicks in the UI?
 
-**RabbitMQ Messaging Topology Operator** giải quyết phần lớn bài toán **quản lý tài nguyên messaging theo khai báo** trên Kubernetes. Thay vì chạy lệnh quản trị trong mỗi ứng dụng, ta dùng những Custom Resource (CR) có `apiVersion: rabbitmq.com/v1beta1`. Operator đọc trạng thái mong muốn và thao tác với RabbitMQ để đưa tài nguyên thực đến trạng thái đó.
+The **RabbitMQ Messaging Topology Operator** solves most **declarative messaging resource management** needs on Kubernetes. Instead of running admin commands inside every app, you declare Custom Resources (CRs) with `apiVersion: rabbitmq.com/v1beta1`. The Operator watches desired state and talks to RabbitMQ to bring actual resources into alignment.
 
-### Kết quả cần đạt sau bài
+### Expected Outcomes After This Lesson
 
-- Phân biệt **RabbitMQ Cluster Operator** với **Messaging Topology Operator**.
-- Viết manifest `Vhost`, `Exchange`, `Queue`, `Binding`, `Policy`, `User` và `Permission` đúng schema.
-- Kết nối topology object tới đúng `RabbitmqCluster` qua `spec.rabbitmqClusterReference`, kể cả tình huống cross-namespace.
-- Triển khai manifest theo thứ tự hợp lý và kiểm tra `status.conditions`/`Ready`.
-- Hiểu cách reconcile, xử lý drift, trường bất biến, finalizer và `deletionPolicy`.
-- Dùng secrets/RBAC, phân quyền tối thiểu và TLS để bảo vệ API quản trị.
-- Kết hợp ứng dụng Java/Spring AMQP với topology có sẵn, publisher confirms, ACK, retry và DLQ mà không tự tạo topology ở mọi replica.
-- Thực hành thay đổi policy, kiểm tra routing, rollback an toàn và chẩn đoán lỗi Operator.
+- Distinguish the **RabbitMQ Cluster Operator** from the **Messaging Topology Operator**.
+- Author valid `Vhost`, `Exchange`, `Queue`, `Binding`, `Policy`, `User`, and `Permission` manifests.
+- Target topology objects to the right `RabbitmqCluster` via `spec.rabbitmqClusterReference`, including cross-namespace setups.
+- Apply manifests in proper phase order and verify `status.conditions`/`Ready`.
+- Understand reconciliation, drift handling, immutable fields, finalizers, and `deletionPolicy`.
+- Use secrets/RBAC, least privilege, and TLS to protect the management API.
+- Pair Java/Spring AMQP apps with pre-provisioned topology, publisher confirms, ACKs, retries, and DLQs without auto-declaring on every replica.
+- Practice updating policies, testing routing, safe rollbacks, and diagnosing Operator errors.
 
-## 2. Hai Operator khác nhau: cluster và topology
+## 2. Two Separate Operators: Cluster vs. Topology
 
-RabbitMQ cung cấp **hai Operator** với trách nhiệm khác nhau:
+RabbitMQ provides **two Operators** with distinct responsibilities:
 
-| Thành phần | Tài nguyên đại diện | Việc quản lý | Không tự giải quyết |
+| Component | Representative Resources | What It Manages | What It Does Not Solve Automatically |
 | --- | --- | --- | --- |
-| **RabbitMQ Cluster Kubernetes Operator** | `RabbitmqCluster` | Pod/StatefulSet, Service, cấu hình RabbitMQ node, storage, rollout, health cụm | Thiết kế routing nghiệp vụ cho từng service |
-| **RabbitMQ Messaging Topology Operator** | `Queue`, `Exchange`, `Binding`, `Vhost`, `Policy`, `User`, `Permission`… | Khai báo và reconcile topology bên trong RabbitMQ qua Management API | Tạo capacity CPU/disk, sửa logic consumer, bảo đảm message exactly-once |
-| **Ứng dụng Spring AMQP/Java** | `RabbitTemplate`, `@RabbitListener`, channel | Publish/consume, confirms/returns, ACK, idempotency và business transaction | Tự tạo mọi tài nguyên trên broker khi không có quyền/config phù hợp |
+| **RabbitMQ Cluster Kubernetes Operator** | `RabbitmqCluster` | Pods/StatefulSet, Services, RabbitMQ node configs, storage, rollouts, cluster health | Business routing design for individual services |
+| **RabbitMQ Messaging Topology Operator** | `Queue`, `Exchange`, `Binding`, `Vhost`, `Policy`, `User`, `Permission`… | Declares and reconciles internal RabbitMQ topology via Management API | Provisioning CPU/disk capacity, fixing consumer logic, guaranteeing exactly-once |
+| **Spring AMQP/Java Application** | `RabbitTemplate`, `@RabbitListener`, channels | Publish/consume, confirms/returns, ACKs, idempotency, and business transactions | Creating broker resources without proper permissions/configs |
 
 ```mermaid
 flowchart TD
@@ -58,18 +58,18 @@ flowchart TD
     App["Java / Spring AMQP services"] -->|"AMQP/TLS publish + consume"| Cluster
 ```
 
-**Hai đường kết nối khác nhau:**
+**Two distinct connection paths:**
 
-- Operator → RabbitMQ: dùng **Management HTTP API** (HTTP/HTTPS), cần credentials và quyền quản trị để tạo tài nguyên.
-- Ứng dụng → RabbitMQ: thường dùng **AMQP 0-9-1** (TCP/TLS), với account có quyền `write`/`read` phù hợp.
+- Operator → RabbitMQ: uses the **Management HTTP API** (HTTP/HTTPS), needing admin credentials to manage resources.
+- Application → RabbitMQ: typically uses **AMQP 0-9-1** (TCP/TLS) with accounts granted narrow `write`/`read` rights.
 
-Làm việc với `Queue` CR không khiến Kubernetes API tự trở thành AMQP broker. RabbitMQ vẫn quyết định routing, lưu trữ, publisher confirms, consumer acknowledgements, quorum và replication.
+Working with a `Queue` CR does not turn the Kubernetes API into an AMQP broker. RabbitMQ still handles routing, storage, publisher confirms, consumer acknowledgements, quorum, and replication.
 
-**Quan trọng về phạm vi:** Messaging Topology Operator còn hỗ trợ `Federation`, `Shovel`, `OperatorPolicy`, `TopicPermission` và một số CRD nâng cao theo phiên bản. Các CRD này *khai báo tài nguyên RabbitMQ*, không thay thế việc cài plugin broker hoặc thiết kế topology/network tương thích.
+**Important scope note:** The Messaging Topology Operator also supports `Federation`, `Shovel`, `OperatorPolicy`, `TopicPermission`, and additional version-dependent CRDs. Those CRDs *declare RabbitMQ resources*; they do not replace installing broker plugins or designing compatible topology/networking.
 
-## 3. Cơ chế reconcile và nguồn sự thật
+## 3. Reconciliation Mechanism and Source of Truth
 
-Một Custom Resource gồm:
+A Custom Resource looks like:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -86,21 +86,21 @@ spec:
     name: rabbit-lab
 ```
 
-Trong ví dụ:
+In this example:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `metadata.name: orders-work` | Tên **Kubernetes CR** để `kubectl`, RBAC và GitOps quản lý |
-| `metadata.namespace: messaging-lab` | Namespace nơi CR tồn tại |
-| `spec.name: orders.work` | Tên **queue thực** bên RabbitMQ |
-| `spec.vhost: orders` | Virtual host thực trên RabbitMQ, khác Kubernetes namespace |
-| `spec.type: quorum` | Kiểu queue được tạo; không mặc định sẽ có replication khi thiếu trường này |
-| `spec.rabbitmqClusterReference.name` | Tên `RabbitmqCluster` Operator hướng tới |
-| `status.conditions` | Kết quả reconcile do Operator cập nhật, **không** tự ghi trong manifest |
+| `metadata.name: orders-work` | **Kubernetes CR name** for `kubectl`, RBAC, and GitOps |
+| `metadata.namespace: messaging-lab` | Namespace where the CR resides |
+| `spec.name: orders.work` | **Actual queue name** inside RabbitMQ |
+| `spec.vhost: orders` | Real RabbitMQ virtual host, separate from Kubernetes namespace |
+| `spec.type: quorum` | Created queue type; replication is not implied if omitted |
+| `spec.rabbitmqClusterReference.name` | Target `RabbitmqCluster` name |
+| `status.conditions` | Reconciliation outcome updated by Operator; **never** written in manifest |
 
-Hai loại tên không cần giống nhau. Nếu chuyển tên K8s CR nhưng giữ `spec.name`, đừng giả định Operator coi đó là cùng một đối tượng có ownership cũ: việc xóa CR cũ có thể kéo theo xóa queue thật tùy policy.
+The two names do not have to match. If you rename the K8s CR while keeping `spec.name`, do not assume the Operator treats it as the same owned object: deleting the old CR can delete the real queue depending on policy.
 
-### 3.1. Đường đi từ Git tới RabbitMQ
+### 3.1. Path from Git to RabbitMQ
 
 ```mermaid
 sequenceDiagram
@@ -116,67 +116,67 @@ sequenceDiagram
     R-->>O: HTTP result
     O->>K: Update status.conditions / observedGeneration
     Dev->>K: kubectl get / describe
-    K-->>Dev: Ready=True hoặc lỗi reconcile
+    K-->>Dev: Ready=True or reconcile error
 ```
 
-**`kubectl apply` thành công mới xác nhận Kubernetes API đã chấp nhận CR**, không bảo đảm broker đã tạo queue. Cần đọc trạng thái `Ready` của từng CR, log Operator khi cần và kiểm tra RabbitMQ thực.
+**`kubectl apply` succeeding only confirms the Kubernetes API accepted the CR**, not that the broker created the queue. Always inspect each CR's `Ready` condition, Operator logs when needed, and the live RabbitMQ broker.
 
-**Reconciliation theo event:** Theo tài liệu Topology Operator, mặc định Operator xử lý khi CR được tạo/cập nhật/xóa. Có thể cấu hình `SYNC_PERIOD` cho reconcile định kỳ, nhưng không nên ngầm giả định mọi thay đổi thao tác tay trên RabbitMQ UI sẽ được sửa **ngay lập tức**. Reconcile định kỳ có chi phí API/CPU, và việc khôi phục metadata cũng không thể khôi phục message đã mất.
+**Event-driven reconciliation:** Per Topology Operator docs, by default the Operator reconciles when CRs are created/updated/deleted. `SYNC_PERIOD` enables periodic reconciliation, yet never assume manual edits in the RabbitMQ UI will be reverted **instantly**. Periodic reconciliation costs API/CPU load, and restoring metadata cannot bring back lost messages.
 
-## 4. Điều kiện tiên quyết và lựa chọn phiên bản
+## 4. Prerequisites and Version Selection
 
-Bài lab giả định đã có:
+The lab assumes:
 
-1. Kubernetes cluster thử nghiệm và `kubectl` với quyền quản trị CRDs cần thiết.
-2. RabbitMQ Cluster Operator đang chạy.
-3. `RabbitmqCluster` tên `rabbit-lab` trong namespace `messaging-lab` đã đạt trạng thái khỏe.
-4. Messaging Topology Operator đã được cài, webhook/CRD hoạt động.
-5. Operator truy cập được RabbitMQ Management API và credential secret do Cluster Operator cung cấp.
-6. Các node có tài nguyên CPU/RAM/PVC/network phù hợp; quorum queue ba replica cần cluster đủ thành viên và đa số còn sống.
-7. Quyền tạo CR giới hạn theo nhóm/service, không dùng Kubernetes `cluster-admin` cho mọi developer.
-8. Không dùng queue/vhost/cluster production trong bài lab.
+1. A test Kubernetes cluster and `kubectl` with permissions for the needed CRDs.
+2. RabbitMQ Cluster Operator running.
+3. A healthy `RabbitmqCluster` named `rabbit-lab` in namespace `messaging-lab`.
+4. Messaging Topology Operator installed with working webhooks/CRDs.
+5. Operator can reach RabbitMQ Management API using the credential secret from the Cluster Operator.
+6. Nodes have enough CPU/RAM/PVC/network; three-replica quorum queues require enough members and live majority.
+7. CR creation permissions scoped by team/service, not granting `cluster-admin` to every developer.
+8. Never target production queues/vhosts/clusters in this lab.
 
-### 4.1. Kiểm tra môi trường trước khi apply
+### 4.1. Checking Environment Before Applying
 
 ```bash
-# Xác minh CRDs và Operator deployment (không thay đổi dữ liệu).
+# Verify CRDs and Operator deployment (read-only).
 kubectl get crds | grep 'rabbitmq.com'
 kubectl -n rabbitmq-system get deployment messaging-topology-operator
 kubectl -n messaging-lab get rabbitmqcluster rabbit-lab
 
-# Xem topology CRs hiện có để tránh đụng tên/ownership.
+# Check existing topology CRs to avoid name/ownership collisions.
 kubectl -n messaging-lab get queues.rabbitmq.com
 kubectl -n messaging-lab get exchanges.rabbitmq.com
 kubectl -n messaging-lab get bindings.rabbitmq.com
 kubectl -n messaging-lab get vhosts.rabbitmq.com
 ```
 
-Lệnh `grep` viết cho Bash/Linux/macOS/WSL; trong PowerShell có thể dùng `Select-String` hoặc chỉ `kubectl get crds`. Tên Deployment/namespace Operator có thể khác khi cài bằng chart/kustomize; phải dùng giá trị thực từ môi trường.
+The `grep` command is for Bash/Linux/macOS/WSL; in PowerShell use `Select-String` or plain `kubectl get crds`. Operator Deployment/namespace names vary if installed via Helm/Kustomize; inspect your real environment.
 
-### 4.2. Cài đặt Operator có kiểm soát
+### 4.2. Controlled Operator Installation
 
-Tài liệu RabbitMQ hỗ trợ cài qua release manifest (với cert-manager đã được cài và webhook certificates được cấu hình):
+RabbitMQ supports installing via the release manifest (with cert-manager installed and webhook certs configured):
 
 ```bash
-# VÍ DỤ CÀI ĐẶT: chỉ dùng khi đã review release/permissions,
-# đã có cert-manager, và đúng cluster thử nghiệm.
+# INSTALL EXAMPLE: run only after reviewing release/permissions,
+# with cert-manager present, on the right test cluster.
 kubectl apply -f \
   https://github.com/rabbitmq/messaging-topology-operator/releases/latest/download/messaging-topology-operator-with-certmanager.yaml
 ```
 
-**Production:** Không chạy “latest” tùy ý. Pin phiên bản release/digest, review RBAC, ServiceAccount, webhook cert, network access và ma trận tương thích Kubernetes/Cluster Operator/RabbitMQ. Tài liệu dùng Operator yêu cầu Cluster Operator tương thích; phiên bản tối thiểu được công bố ở các trang có thể khác do cập nhật tài liệu, nên chọn **ma trận tương thích của đúng release đang triển khai** thay vì trộn hai tài liệu khác phiên bản.
+**Production:** Never deploy `latest` arbitrarily. Pin a release version/digest and review RBAC, ServiceAccount, webhook certs, network access, and the Kubernetes/Cluster Operator/RabbitMQ compatibility matrix. Operator docs require a compatible Cluster Operator; minimum versions stated on different pages may differ due to doc updates, so check the **compatibility matrix of your exact release** rather than mixing two different versions' docs.
 
-**Tính năng theo phiên bản cần chú ý:**
+**Version-specific behaviors to watch:**
 
-- Từ Messaging Topology Operator **1.17**, `deletionPolicy: retain` được hỗ trợ cho `Queue`, `Vhost`, `Federation` và `Shovel`.
-- Từ **1.20**, Secret được Custom Resource tham chiếu phải mang label `rabbitmq.com/topology-operator: "true"`.
-- Với `importCredentialsSecret`, từ **1.20** Operator theo dõi thay đổi mật khẩu/hash và có thể rotation trực tiếp; Secret tạo ngẫu nhiên có lifecycle khác.
-- Hỗ trợ non-Cluster-Operator-managed RabbitMQ bằng `connectionSecret` từ **1.4**; có giới hạn/label cần kiểm tra theo release.
-- Các trường hoặc CRD phiên bản `v1alpha1` có thể thử nghiệm: đọc schema được cài trong cluster thay vì tự chép YAML từ phiên bản mới.
+- From Messaging Topology Operator **1.17**, `deletionPolicy: retain` is supported on `Queue`, `Vhost`, `Federation`, and `Shovel`.
+- From **1.20**, Secrets referenced by Custom Resources must carry label `rabbitmq.com/topology-operator: "true"`.
+- With `importCredentialsSecret`, from **1.20** the Operator watches password/hash changes and supports direct rotation; randomly generated Secrets have a different lifecycle.
+- Non-Cluster-Operator-managed RabbitMQ via `connectionSecret` is supported from **1.4**; verify release-specific limits/labels.
+- `v1alpha1` fields or CRDs may be experimental: inspect the installed CRD schema in your cluster instead of copying YAML from newer releases.
 
-## 5. Thiết kế topology nghiệp vụ trước khi viết manifest
+## 5. Designing Business Topology Before Writing Manifests
 
-Mục tiêu lab: sự kiện `orders.created` vào topic exchange `orders.events`, route tới **quorum queue** `orders.work`. Khi poison message vượt giới hạn xử lý, cấu hình policy đưa sang dead-letter exchange `orders.dlx` và queue `orders.failed`.
+Lab goal: events `orders.created` enter topic exchange `orders.events` and route to **quorum queue** `orders.work`. When poison messages exceed retry limits, a policy routes them to dead-letter exchange `orders.dlx` and queue `orders.failed`.
 
 ```mermaid
 flowchart LR
@@ -184,34 +184,34 @@ flowchart LR
     E --> B["Binding orders.created"]
     B --> Q[("orders.work (quorum)")]
     Q -->|"deliver"| C["Order worker"]
-    C -->|"ACK sau DB commit"| Q
-    Q -. "DLX khi dead-letter" .-> D{{"orders.dlx (fanout)"}}
+    C -->|"ACK after DB commit"| Q
+    Q -. "DLX on dead-letter" .-> D{{"orders.dlx (fanout)"}}
     D --> F[("orders.failed")]
-    S["Topology Operator"] -. "khai báo từ CRD" .-> E
-    S -. "khai báo từ CRD" .-> Q
-    S -. "khai báo từ CRD" .-> D
+    S["Topology Operator"] -. "declared from CRD" .-> E
+    S -. "declared from CRD" .-> Q
+    S -. "declared from CRD" .-> D
 ```
 
-Các đối tượng cần khai báo:
+Objects to declare:
 
-| CRD | Tên trên Kubernetes | Đối tượng RabbitMQ | Vì sao có |
+| CRD | Kubernetes Name | RabbitMQ Object | Purpose |
 | --- | --- | --- | --- |
-| `Vhost` | `orders-vhost` | Vhost `orders` | Phân vùng logic tên, quyền và policy |
-| `Exchange` | `orders-events` | Topic `orders.events` | Route event theo routing key |
-| `Queue` | `orders-work` | Quorum `orders.work` | Work queue có replication nội cluster |
-| `Binding` | `orders-work-binding` | `orders.events` → `orders.work` | Chỉ nhận `orders.created` |
-| `Exchange` | `orders-dlx` | Fanout `orders.dlx` | Nhận message dead-letter |
-| `Queue` | `orders-failed` | Quorum `orders.failed` | Giữ message lỗi để điều tra |
-| `Binding` | `orders-dlx-binding` | `orders.dlx` → `orders.failed` | Route DLX vào DLQ |
-| `Policy` | `orders-work-retry-policy` | Policy cho `orders.work` | Giới hạn redelivery và gắn DLX |
-| `User` | `orders-app-user` | User credentials riêng | Không dùng tài khoản admin của cluster |
-| `Permission` | `orders-app-permission` | Quyền trên vhost `orders` | Publish/consume theo nguyên tắc tối thiểu |
+| `Vhost` | `orders-vhost` | Vhost `orders` | Logical isolation of names, permissions, and policies |
+| `Exchange` | `orders-events` | Topic `orders.events` | Routes events by routing key |
+| `Queue` | `orders-work` | Quorum `orders.work` | Work queue with in-cluster replication |
+| `Binding` | `orders-work-binding` | `orders.events` → `orders.work` | Receives only `orders.created` |
+| `Exchange` | `orders-dlx` | Fanout `orders.dlx` | Receives dead-lettered messages |
+| `Queue` | `orders-failed` | Quorum `orders.failed` | Holds failed messages for investigation |
+| `Binding` | `orders-dlx-binding` | `orders.dlx` → `orders.failed` | Routes DLX into DLQ |
+| `Policy` | `orders-work-retry-policy` | Policy on `orders.work` | Caps redeliveries and attaches DLX |
+| `User` | `orders-app-user` | Dedicated user credentials | Avoids using cluster admin account |
+| `Permission` | `orders-app-permission` | Grants on vhost `orders` | Least-privilege publish/consume |
 
-**Giới hạn quan trọng:** `Vhost` của RabbitMQ **không phải** namespace Kubernetes. Hai namespace K8s có thể thao tác cùng một vhost nếu cluster cho phép. Người thiết kế cần quy tắc ownership để không có hai nhóm quản lý cùng tên queue/policy một cách cạnh tranh.
+**Important boundary:** a RabbitMQ `Vhost` is **not** a Kubernetes namespace. Two K8s namespaces can target the same vhost if permitted. Designers need ownership rules so two teams never manage conflicting CRs for the same queue/policy name.
 
-## 6. Chuẩn bị manifest nguồn trong repository
+## 6. Organizing Manifest Sources in a Repository
 
-Trong ứng dụng thực tế, nên tách thành các tệp có mục đích rõ ràng:
+In real projects, split manifests by clear responsibility:
 
 ```text
 infra/
@@ -229,15 +229,15 @@ infra/
       prod/
 ```
 
-Đây là **cấu trúc gợi ý trong repo của người học**, không có tệp nào được tạo bởi bài học này. Có thể dùng Kustomize, Helm hoặc GitOps controller để tổng hợp manifest. Hãy tránh sao chép secrets dạng plaintext vào repository; secret data phải tới từ External Secrets/Vault/SOPS/Sealed Secrets hoặc hệ thống quản lý secrets được duyệt.
+This is a **suggested layout for the learner's own repo**; no files are generated by this lesson. You can compose manifests with Kustomize, Helm, or a GitOps controller. Never commit plaintext secrets into the repo; secret data must come from External Secrets/Vault/SOPS/Sealed Secrets or an approved secret manager.
 
-Một cách khác cho lab là đặt toàn bộ CR vào **một tài liệu YAML nhiều object, phân tách bằng `---`**. Phần sau dùng cách này để dễ đọc. Khi triển khai thật, tách theo owner và phase phù hợp.
+Alternatively for labs, combine CRs into **one multi-document YAML separated by `---`**. The next sections show CRs individually for readability; in production, split by owner and deployment phase.
 
-**Thứ tự mong muốn:** cluster khỏe → vhost → exchange/queue → binding/policy → user/permission → ứng dụng. Kubernetes không tự suy ra DAG giữa nhiều CR từ một tệp YAML; apply liên tiếp có thể chạy song song ở nhiều controller. Với lỗi phụ thuộc tạm thời, có thể Operator retry, nhưng release pipeline nên kiểm tra Ready và có điều kiện dừng rõ ràng trước khi chuyển phase.
+**Desired order:** healthy cluster → vhost → exchanges/queues → bindings/policies → users/permissions → applications. Kubernetes does not infer a DAG across multiple CRs in one YAML file; consecutive applies run concurrently across controllers. While the Operator retries transient dependency errors, release pipelines should wait for `Ready` with clear failure gates before advancing phases.
 
-## 7. Manifest hoàn chỉnh: vhost, exchanges và queues
+## 7. Complete Manifests: Vhost, Exchanges, and Queues
 
-Ví dụ sau hướng đến `RabbitmqCluster` tên `rabbit-lab` ở **cùng namespace `messaging-lab`**. Cluster phải **đã tồn tại**, có ít nhất ba node cho bài quorum lab. Đây là manifest **lab**, không phải đề xuất storage/CPU cho production.
+The examples below target `RabbitmqCluster` `rabbit-lab` in the **same namespace `messaging-lab`**. The cluster must **already exist** with at least three nodes for the quorum lab. These are **lab** manifests, not production storage/CPU recommendations.
 
 ### 7.1. Vhost
 
@@ -254,11 +254,11 @@ spec:
     name: rabbit-lab
 ```
 
-- `metadata.name` là tên CR; `spec.name` là tên vhost RabbitMQ thực.
-- `deletionPolicy: retain` có ý nghĩa với Topology Operator phiên bản hỗ trợ (từ 1.17). Nó **không phải bảo đảm backup/khôi phục data**, chỉ tác động xử lý khi xóa CR.
-- Vhost tạo mới không tự cấp mọi quyền cho account ứng dụng. Cần User/Permission riêng.
+- `metadata.name` is the CR name; `spec.name` is the actual RabbitMQ vhost.
+- `deletionPolicy: retain` applies on supporting Topology Operator versions (from 1.17). It **does not guarantee backups/data recovery**; it only controls CR deletion behavior.
+- A newly created vhost does not grant permissions to app accounts automatically; separate User/Permission CRs are needed.
 
-### 7.2. Exchange nhận event và DLX
+### 7.2. Event Exchange and DLX
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -290,9 +290,9 @@ spec:
     name: rabbit-lab
 ```
 
-Topic exchange route theo routing key; fanout exchange DLX đưa message tới mọi queue bind với nó mà không phân biệt routing key. Trên production, nên cân nhắc DLX riêng theo loại lỗi/tenant để không đưa dữ liệu nhạy cảm sang queue không được phép.
+Topic exchanges route by routing key; the fanout DLX sends dead-lettered messages to every bound queue regardless of routing key. In production, consider separate DLXs by error type/tenant so sensitive data is never routed into unauthorized queues.
 
-### 7.3. Quorum queues
+### 7.3. Quorum Queues
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -326,19 +326,19 @@ spec:
     name: rabbit-lab
 ```
 
-**Cẩn trọng với kiểu queue:**
+**Be careful with queue types:**
 
-- `type: quorum` là một **thuộc tính quan trọng lúc khai báo queue**. Đừng kỳ vọng sửa trực tiếp từ classic sang quorum trên queue đang chứa dữ liệu.
-- `durable: true` và persistent publish nên đi với publisher confirms, consumer ACK và idempotent processing; không tự tạo exactly-once.
-- Quorum queue cần đủ replica hoạt động để bảo đảm availability; một CR `Ready=True` không thay thế giám sát quorum leader, replica health và đa số.
-- `deletionPolicy: retain` hỗ trợ giảm nguy cơ queue bị xóa khi gỡ CR có chủ đích nhưng không chặn người có quyền xóa queue trực tiếp qua RabbitMQ API; phải có backup/migration/runbook.
-- Nếu cần đổi queue type, lập kế hoạch queue mới, cutover, chuyển/backfill dữ liệu và kiểm tra xử lý trùng, thay vì sửa `spec.type` với hy vọng không gián đoạn.
+- `type: quorum` is a **declaration-time property**. Never expect an in-place change from classic to quorum on a queue holding data.
+- `durable: true` and persistent publishes should pair with publisher confirms, consumer ACKs, and idempotent processing; neither creates exactly-once alone.
+- Quorum queues need enough live replicas for availability; `Ready=True` on the CR does not replace monitoring quorum leaders, replica health, and majority.
+- `deletionPolicy: retain` reduces the risk of deleting the queue when intentionally removing the CR, yet does not block someone with broker permissions from deleting the queue directly via the RabbitMQ API; keep backups, migrations, and runbooks.
+- Changing queue type requires creating a new queue, cutting over, migrating/backfilling data, and handling duplicates—never editing `spec.type` hoping for zero disruption.
 
-**Tại sao không đặt mọi `x-argument` trực tiếp trên Queue?** RabbitMQ khuyến cáo dùng **policy** cho nhiều tham số có thể điều chỉnh; optional arguments đặt khi declare có thể bất biến hoặc ưu tiên cao hơn policy, khiến rollout khó. `type` là loại queue nên khai báo có chủ đích; DLX/delivery-limit sẽ được cấu hình qua policy ở phần sau.
+**Why not set every `x-argument` directly on the Queue?** RabbitMQ recommends **policies** for tunable parameters; optional arguments set at declaration time may be immutable or take precedence over policies, making rollouts harder. `type` must be declared intentionally; DLX/delivery-limit are configured via Policy below.
 
-## 8. Manifest tiếp theo: bindings và policy
+## 8. Next Manifests: Bindings and Policy
 
-### 8.1. Binding của queue chính
+### 8.1. Main Queue Binding
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -356,9 +356,9 @@ spec:
     name: rabbit-lab
 ```
 
-`source` và `destination` ở đây là **tên RabbitMQ thật** (trong `spec.name` của các CR Exchange/Queue), không phải `metadata.name` của Kubernetes. Với topic exchange, `routingKey` là pattern của binding. Trong ví dụ này chỉ sự kiện `orders.created` được route; `orders.cancelled` không tự đến queue.
+Here `source` and `destination` are the **actual RabbitMQ names** (from Exchange/Queue `spec.name`), not Kubernetes `metadata.name`. On a topic exchange, `routingKey` is a binding pattern. Only `orders.created` routes here; `orders.cancelled` does not.
 
-### 8.2. Binding DLX tới DLQ
+### 8.2. Binding DLX to DLQ
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -376,9 +376,9 @@ spec:
     name: rabbit-lab
 ```
 
-`orders.dlx` là **fanout exchange**, nên routing key của binding không quyết định route; giá trị rỗng chỉ làm ý nghĩa rõ ràng.
+`orders.dlx` is a **fanout exchange**, so the binding routing key does not control routing; an empty string makes the intent explicit.
 
-### 8.3. Policy giới hạn vòng đời retry ở quorum queue
+### 8.3. Policy Limiting Retry Lifecycle on the Quorum Queue
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -399,34 +399,34 @@ spec:
     name: rabbit-lab
 ```
 
-Trong YAML dùng **dấu ngoặc kép** để thể hiện dấu `\\` phải escape đúng. Dòng `pattern` trên ở tệp YAML cuối cùng là `"^orders\\.work$"`, được parse thành regex `^orders\.work$`. Nếu dùng một cặp nháy đơn, viết `'^orders\.work$'`. Dấu `.` không escape trong regex sẽ khớp **mọi ký tự**, dễ khiến policy vô tình áp lên queue khác.
+In YAML **double-quoted strings**, backslashes must be escaped as `\\`. `"^orders\\.work$"` parses to regex `^orders\.work$`. With single quotes, write `'^orders\.work$'`. An unescaped `.` in regex matches **any character**, risking accidentally matching other queues.
 
-**Giải thích:**
+**Explanation:**
 
-- `applyTo: queues`: chỉ áp policy lên queue, không áp exchange.
-- `pattern`: regex hẹp chỉ khớp `orders.work`.
-- `priority: 10`: dùng khi nhiều user policies có pattern chồng nhau; phải xem effective policy trên broker để tránh override.
-- `dead-letter-exchange: orders.dlx`: broker gửi message bị dead-letter vào exchange này khi đủ điều kiện.
-- `delivery-limit: 5`: thiết lập giới hạn giao lại theo semantics **quorum queue** của phiên bản RabbitMQ đang dùng.
+- `applyTo: queues`: applies only to queues, not exchanges.
+- `pattern`: narrow regex matching only `orders.work`.
+- `priority: 10`: resolves precedence when multiple user policies overlap; check effective policies on the broker to avoid overrides.
+- `dead-letter-exchange: orders.dlx`: broker forwards dead-lettered messages to this exchange once eligible.
+- `delivery-limit: 5`: caps redeliveries per the **quorum queue** semantics of your RabbitMQ version.
 
-**Cảnh báo theo phiên bản:** Đừng kết luận rằng “mọi `basic.nack(requeue=true)` chắc chắn tăng `delivery-count` và sẽ vượt giới hạn sau đúng năm lần” trong mọi RabbitMQ release. Cách tính `delivery-count` đã thay đổi giữa các phiên bản, đặc biệt RabbitMQ 4.3 điều chỉnh việc tính failure attempts. Khi kiểm thử poison message, phải kiểm tra version thực và hành vi bằng message headers/metrics.
+**Version warning:** Never assume "every `basic.nack(requeue=true)` increments `delivery-count` and hits the limit after exactly five attempts" across every RabbitMQ release. `delivery-count` accounting changed across versions—notably RabbitMQ 4.3 adjusted how failed attempts are tracked. Always verify your exact version using message headers/metrics when testing poison messages.
 
-**DLX không bảo đảm exactly-once:** Quorum queue có thể dùng cơ chế dead-letter mặc định hoặc cấu hình at-least-once dead-lettering tùy policy; cơ chế mặc định không nên được coi là bảo đảm mất mát bằng 0 khi DLX target không sẵn sàng. Nếu cần tăng độ tin cậy DLX, phải thiết kế riêng `dead-letter-strategy`, overflow/at-least-once semantics và kiểm chứng broker version, dung lượng DLQ và failure mode.
+**DLX does not guarantee zero-loss transfer:** Quorum queues support default dead-lettering or explicit at-least-once dead-lettering depending on policy; default mode must not be assumed lossless if the DLX target is unavailable. If higher DLX reliability is needed, explicitly design `dead-letter-strategy`, overflow/at-least-once semantics, and verify broker version, DLQ capacity, and failure modes.
 
-**Tối ưu chính sách:** Không dùng `pattern: ".*"` trên production nếu chỉ muốn điều khiển một queue. Xác minh policy không ảnh hưởng những queue có SLA khác. RabbitMQ user policy và operator policy có quy tắc kết hợp khác nhau; Topology Operator `Policy` CR **không** đồng nghĩa `OperatorPolicy` CR.
+**Policy hygiene:** Never use `pattern: ".*"` in production when targeting one queue. Verify policies do not hit queues with different SLAs. User policies and operator policies have distinct merge rules; Topology Operator `Policy` CR **is not** `OperatorPolicy` CR.
 
-## 9. Manifest quyền: User và Permission không cần mật khẩu trong Git
+## 9. Permission Manifests: Users and Permissions Without Passwords in Git
 
-Một user runtime chỉ cần:
+A runtime user only needs to:
 
-- Publish vào exchange `orders.events`.
-- Consume/ACK từ queue `orders.work`.
-- **Không** cần sửa topology vì Operator đã tạo và quản lý.
-- Không cần management tag `administrator`.
+- Publish to exchange `orders.events`.
+- Consume/ACK from queue `orders.work`.
+- **Not** modify topology, since the Operator creates and manages it.
+- Not hold management tag `administrator`.
 
-Từ góc độ RabbitMQ, quyền thường là regex `configure`, `write`, `read` trên **vhost**, không phải Kubernetes RBAC. Hai hệ thống quyền độc lập này cần cấu hình riêng.
+In RabbitMQ, permissions are `configure`, `write`, and `read` regexes per **vhost**, distinct from Kubernetes RBAC. Configure both independent permission systems properly.
 
-### 9.1. Operator tạo credentials ngẫu nhiên
+### 9.1. Operator Generates Random Credentials
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -440,11 +440,11 @@ spec:
     name: rabbit-lab
 ```
 
-Với `usernameFromMeta: true`, tên user RabbitMQ sẽ là `orders-app-user` (bắt nguồn `metadata.name`), còn mật khẩu do Operator sinh ngẫu nhiên. Credentials được lưu trong Kubernetes Secret `orders-app-user-user-credentials` cùng namespace. Không cần viết password vào YAML hay copy credential vào git.
+With `usernameFromMeta: true`, the RabbitMQ username becomes `orders-app-user` (from `metadata.name`), with an Operator-generated random password stored in Kubernetes Secret `orders-app-user-user-credentials` in the same namespace. No password is written to YAML or committed to Git.
 
-**Không tự sửa trực tiếp Secret tự sinh và kỳ vọng Operator luôn đồng bộ RabbitMQ**. Loại Secret do Operator tạo không có vòng rotation giống `importCredentialsSecret`. Khi cần rotation, dùng quy trình User/Secret được Operator hỗ trợ hoặc External Secrets/Vault theo phiên bản đang triển khai.
+**Do not hand-edit the generated Secret expecting the Operator to keep RabbitMQ synced.** Operator-generated Secrets do not have the same rotation loop as `importCredentialsSecret`. For rotation, use Operator-supported User/Secret workflows or External Secrets/Vault per your deployed version.
 
-### 9.2. Cấp permission qua User reference
+### 9.2. Granting Permissions via User Reference
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -464,20 +464,20 @@ spec:
     name: rabbit-lab
 ```
 
-`userReference.name` ở đây là **tên Kubernetes User CR**. Operator sẽ dùng tên RabbitMQ thực tương ứng; cách này hữu ích cả khi User được tạo bằng credentials ngẫu nhiên.
+Here `userReference.name` is the **Kubernetes `User` CR name**. The Operator resolves the matching RabbitMQ username, which works cleanly even with randomly generated credentials.
 
-**Giải thích regex:**
+**Regex explanation:**
 
-- `configure: "^$"`: hầu như không cấp quyền tạo/sửa tài nguyên tên không rỗng. Không dùng `configure: ".*"` cho app không quản trị.
-- `write: "^orders\\.events$"`: chỉ cho phép publish vào `orders.events`. Tùy các luồng alternate exchange/DLX, các quyền phục vụ **khai báo ban đầu** vẫn do tài khoản Operator quản lý.
-- `read: "^orders\\.work$"`: chỉ cho phép consume từ `orders.work`. App không thể tự consume `orders.failed`.
-- Permission là một **vhost-specific grant**. User không tự có quyền trên mọi vhost hoặc quản trị Kubernetes.
+- `configure: "^$"`: grants no permission to create/modify non-empty resources. Never grant `configure: ".*"` to non-admin apps.
+- `write: "^orders\\.events$"`: allows publishing only to `orders.events`. Alternate exchange/DLX declarations remain owned by the Operator account.
+- `read: "^orders\\.work$"`: allows consuming only from `orders.work`. The app cannot read `orders.failed`.
+- Permissions are **vhost-specific grants**. A user does not gain rights across other vhosts or Kubernetes admin access.
 
-**Chú ý:** Ví dụ dùng **một user chung cho publisher và consumer** để lab ngắn gọn. Production thường tách `orders-publisher` (write only) và `orders-consumer` (read only), cấp đúng exchange/queue, tách secrets và audit theo service.
+**Note:** This lab shares **one user for publisher and consumer** for brevity. Production normally splits `orders-publisher` (write-only) and `orders-consumer` (read-only), scoped to exact exchanges/queues with separate secrets and per-service auditing.
 
-### 9.3. Secret tới Pod ứng dụng
+### 9.3. Passing the Secret to Application Pods
 
-Operator-generated Secret được mount hoặc tham chiếu từ Pod ở **cùng namespace** theo chính sách Kubernetes. Ví dụ phần `env` của Deployment Java (một đoạn cấu hình, không phải full Deployment):
+Mount or reference the Operator-generated Secret from Pods in the **same namespace** per Kubernetes policy. Example `env` snippet for a Java Deployment (fragment, not a complete Deployment):
 
 ```yaml
 env:
@@ -493,17 +493,17 @@ env:
         key: password
 ```
 
-Spring Boot ánh xạ các biến môi trường này vào `spring.rabbitmq.username` và `spring.rabbitmq.password`. Kubernetes Secret **chỉ được base64 encode khi lưu YAML**, không được mã hóa bí mật mặc định; cần bật etcd encryption at rest, RBAC, hạn chế log dumps, và xem xét secret injection/rotation của nền tảng.
+Spring Boot maps these environment variables to `spring.rabbitmq.username` and `spring.rabbitmq.password`. Kubernetes Secrets are **only base64-encoded in YAML**, not encrypted by default; enable etcd encryption at rest, RBAC, restrict log dumps, and evaluate platform secret injection/rotation.
 
-Nếu đã sử dụng Secret Manager hoặc Vault, cân nhắc `importCredentialsSecret` với label bắt buộc ở bản Operator mới, kèm policy rotation và cách rollout Pod. Không trộn Secret tự sinh và Secret do hệ thống ngoài quản lý mà không có quy tắc nguồn sự thật.
+If you use Secret Manager or Vault, prefer `importCredentialsSecret` with the label required in recent Operator versions, paired with a rotation policy and Pod rollout strategy. Never mix auto-generated Secrets and externally managed Secrets without an explicit source-of-truth rule.
 
-## 10. Tạo manifest theo pha để tránh race condition
+## 10. Applying Manifests in Phases to Avoid Race Conditions
 
-Trong lab, có thể dùng các manifest YAML ở mục 7–9, rồi apply theo pha:
+In the lab, save the YAML sections from 7–9 and apply in phases:
 
 ```bash
-# Giả định đã lưu các đoạn manifest vào file riêng ở repo LAB.
-# Các lệnh dưới đây là ví dụ hướng dẫn, không tự tạo file.
+# Assumes snippets were saved into separate files in your LAB repo.
+# These commands are examples; no files are created automatically.
 
 kubectl apply -f infra/rabbitmq/base/vhost.yaml
 kubectl -n messaging-lab wait \
@@ -525,46 +525,46 @@ kubectl apply -f infra/rabbitmq/base/policies.yaml
 kubectl apply -f infra/rabbitmq/base/users-and-permissions.yaml
 ```
 
-Cần chờ thêm `orders-dlx`, `orders-failed`, `orders-dlx-binding`, `orders-work-binding`, `orders-work-retry-policy`, `orders-app-user` và `orders-app-permission` trước khi khởi chạy app. Các ví dụ dùng `condition=Ready` theo status của Topology Operator. Nếu version CRD không trả điều kiện như dự kiến, xem `kubectl get ... -o yaml` để dùng **điều kiện thật** thay vì gán kết quả thành công sai.
+Also wait for `orders-dlx`, `orders-failed`, `orders-dlx-binding`, `orders-work-binding`, `orders-work-retry-policy`, `orders-app-user`, and `orders-app-permission` before starting the app. These waits check `condition=Ready` per Topology Operator status; if your CRD version reports different condition names, inspect `kubectl get ... -o yaml` and wait on the **real condition** rather than faking success.
 
-**Vì sao apply theo pha?** RabbitMQ Management API sẽ trả lỗi nếu binding được khai báo khi exchange/queue/vhost nguồn chưa tồn tại. Operator có thể retry sau đó; tuy nhiên CI nên phân biệt lỗi tạm thời với quyền sai, tên resource sai và lỗi không tương thích.
+**Why apply in phases?** The RabbitMQ Management API fails if a binding is declared before its source exchange, destination queue, or vhost exists. The Operator retries eventually, yet CI pipelines should clearly separate transient ordering errors from permission, naming, or incompatibility failures.
 
-### 10.1. Đừng dùng `kubectl get` như bằng chứng queue sẵn sàng
+### 10.1. Never Treat `kubectl get` as Proof a Queue Is Ready
 
 ```bash
-# CR tồn tại ở Kubernetes.
+# Check CR exists in Kubernetes.
 kubectl -n messaging-lab get queues.rabbitmq.com orders-work
 
-# Trạng thái reconcile và nguyên nhân lỗi.
+# Inspect reconciliation state and error reasons.
 kubectl -n messaging-lab describe queues.rabbitmq.com orders-work
 kubectl -n messaging-lab get queues.rabbitmq.com orders-work -o yaml
 
-# Khi có quyền, xem tài nguyên RabbitMQ thật bằng UI/API/CLI.
-# Ví dụ CLI này phải chạy trên RabbitMQ node test:
+# When authorized, inspect live RabbitMQ resources via UI/API/CLI.
+# Run this CLI command on a test RabbitMQ node:
 rabbitmqctl list_queues -p orders name type durable messages_ready messages_unacknowledged
 ```
 
-Kết quả mong muốn là CR `Ready=True` **và** RabbitMQ có queue `orders.work` kiểu quorum trong vhost `orders`; sau đó mới chạy kiểm thử publish/consume.
+Expected outcome: CR is `Ready=True` **and** RabbitMQ shows quorum queue `orders.work` in vhost `orders`; only then run publish/consume tests.
 
-### 10.2. Pipeline GitOps nên có những gate nào?
+### 10.2. Essential Gates in a GitOps Pipeline
 
-1. CRD/operator version và Kubernetes API compatibility hợp lệ.
-2. Manifest được review và validate schema (server-side dry-run khi webhook hoạt động).
-3. Secret references tồn tại và có quyền đọc đúng namespace.
-4. Không có thay đổi destructive/immutable queue type, vhost, tên queue hoặc clusterRef.
-5. Apply vhost, exchange/queue trước; chờ condition Ready.
-6. Apply binding/policy/user/permission; chờ Ready.
-7. Smoke test AMQP bằng user ứng dụng, producer confirms và consumer ACK.
-8. Theo dõi lag, Ready/Unacked, DLQ, alarms, log Operator và rollback nếu SLO không đạt.
-9. Lưu artifact Git commit, target cluster, version Operator và kết quả check.
+1. CRD/operator version and Kubernetes API compatibility verified.
+2. Manifests peer-reviewed and schema-validated (server-side dry-run with active webhooks).
+3. Secret references exist and are readable in the right namespace.
+4. No destructive/immutable changes to queue type, vhost, queue name, or clusterRef.
+5. Apply vhosts and exchanges/queues first; wait for `Ready`.
+6. Apply bindings/policies/users/permissions; wait for `Ready`.
+7. Run AMQP smoke test with app credentials, producer confirms, and consumer ACKs.
+8. Monitor lag, Ready/Unacked, DLQ, alarms, and Operator logs; roll back if SLOs fail.
+9. Record Git commit, target cluster, Operator version, and check outcomes.
 
-## 11. Kiểm tra định tuyến end-to-end sau khi CR Ready
+## 11. End-to-End Routing Verification Once CRs Are Ready
 
-### 11.1. Spring Boot chỉ publish và consume, không quản lý topology
+### 11.1. Spring Boot Publishes and Consumes Only—It Does Not Manage Topology
 
-Trong môi trường có Topology Operator là chủ sở hữu exchange/queue, không để từng replica Java cố declare lại những resource đó với thuộc tính khác.
+When Topology Operator owns exchanges/queues, never let every Java replica try to redeclare them with potentially conflicting attributes.
 
-Ví dụ `application.yml` cho Spring Boot 3.5 (đổi host, vhost, credentials/TLS theo môi trường):
+Example `application.yml` for Spring Boot 3.5 (adjust host, vhost, credentials/TLS per environment):
 
 ```yaml
 spring:
@@ -584,12 +584,12 @@ spring:
         concurrency: 2
 ```
 
-- `spring.rabbitmq.dynamic: false` **ngăn Spring Boot tự tạo `AmqpAdmin` bean** trong cấu hình auto-configuration thông thường; điều này giúp loại bỏ automatic declaration mặc định của `RabbitAdmin`.
-- Nếu ứng dụng tự tạo `RabbitAdmin` bean hoặc gọi Java client `queueDeclare`, vẫn có thể phát sinh tác động. Phải review cả code, không chỉ YAML.
-- Nếu broker lab dùng TLS, đổi sang port 5671, cấu hình certificate trust/hostname verification và network policy phù hợp; không coi `5672` plaintext là cấu hình production.
-- Tên Kubernetes Service có thể khác ví dụ; kiểm tra `kubectl get svc -n messaging-lab`.
+- `spring.rabbitmq.dynamic: false` **prevents Spring Boot from auto-creating an `AmqpAdmin` bean** under standard auto-configuration, stopping default `RabbitAdmin` declarations.
+- If the app explicitly defines a `RabbitAdmin` bean or calls Java client `queueDeclare`, declarations still run—audit code too, not just YAML.
+- If the lab broker uses TLS, switch to port 5671, configure CA trust/hostname verification, and apply NetworkPolicies; never treat plaintext `5672` as production config.
+- Your Kubernetes Service name may differ; check `kubectl get svc -n messaging-lab`.
 
-### 11.2. Producer Spring AMQP
+### 11.2. Spring AMQP Producer
 
 ```java
 import java.util.UUID;
@@ -622,15 +622,15 @@ public class OrderEventPublisher {
             data
         );
 
-        // Caller phải chờ/nhận future và xử lý NACK, returned, timeout.
+        // Caller must await/inspect future and handle NACK, returned, timeout.
         return data;
     }
 }
 ```
 
-Đây là ví dụ **gửi message** để minh họa topology. Trong production cần xử lý kết quả `CorrelationData.getFuture()`, `getReturned()` và retry/outbox khi confirm mơ hồ. `convertAndSend` trả về bình thường **không** chứng minh consumer đã xử lý thành công.
+This **publishing snippet** demonstrates the topology. Production code must handle `CorrelationData.getFuture()`, `getReturned()`, and retry/outbox on ambiguous confirms. `convertAndSend` returning normally **does not** prove the consumer succeeded.
 
-### 11.3. Consumer Spring AMQP
+### 11.3. Spring AMQP Consumer
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -646,77 +646,77 @@ public class OrderWorker {
 
     @RabbitListener(queues = "orders.work")
     public void consume(String payload) {
-        // Service ứng dụng phải parse schema và lưu eventId để idempotent.
+        // Application service must parse schema and store eventId for idempotency.
         service.commitOrderIdempotently(payload);
-        // acknowledge-mode=AUTO: container ACK khi method kết thúc thành công.
+        // acknowledge-mode=AUTO: container ACKs once method completes normally.
     }
 }
 ```
 
-`OrderService` là service do ứng dụng tự cài đặt, không phải class có sẵn của RabbitMQ. ACK cần **sau** khi business transaction đã commit. Nếu DB commit rồi ACK mất trong network failure, event có thể được redeliver; consumer cần idempotency.
+`OrderService` is an application service you implement, not a RabbitMQ library class. ACK must happen **after** the business transaction commits. If DB commit succeeds yet ACK fails in a network drop, the event may redeliver; the consumer must be idempotent.
 
-### 11.4. Một phép thử chức năng đúng kỳ vọng
+### 11.4. Functional Verification Test
 
-1. Xác minh tất cả CR đã `Ready=True` và broker có topology đúng.
-2. Kết nối bằng `orders-app-user` tại vhost `orders`.
-3. Publish event `orders.created` có `eventId` duy nhất và persistent delivery.
-4. Chờ publisher confirm ACK, kiểm tra không có mandatory return.
-5. Đọc queue `orders.work` bằng consumer được kiểm soát, hoàn tất nghiệp vụ và ACK.
-6. Publish key `orders.unknown`; nếu không binding, kiểm tra returned/unroutable khi `mandatory=true`.
-7. Kiểm tra quyền: account runtime không có quyền declare exchange/queue hoặc đọc `orders.failed`.
-8. Quan sát queue Ready/Unacked và dead-letter khi có lỗi **trên lab**.
+1. Confirm all CRs are `Ready=True` and broker topology matches.
+2. Connect as `orders-app-user` on vhost `orders`.
+3. Publish event `orders.created` with a unique `eventId` and persistent delivery.
+4. Await publisher confirm ACK and verify zero mandatory returns.
+5. Consume from `orders.work` with the controlled consumer, finish business logic, and ACK.
+6. Publish key `orders.unknown`; with no matching binding, verify returned/unroutable behavior under `mandatory=true`.
+7. Verify least privilege: runtime account fails if attempting to declare an exchange/queue or read `orders.failed`.
+8. Observe queue Ready/Unacked and dead-lettering on errors **in the lab**.
 
-**Không dùng Management API `GET messages` hoặc `basic.get` vào queue production chỉ để “nhìn thử” payload**, vì các thao tác này có thể tiêu thụ message. Dùng metrics/tracing hoặc queue test riêng.
+**Never use Management API `GET messages` or `basic.get` on production queues just to "peek" at payloads**, as that consumes/requeues messages. Use metrics/tracing or dedicated test queues.
 
-## 12. Schema và policy: những thay đổi không nên apply trực tiếp
+## 12. Schemas and Policies: Changes You Must Not Apply Directly
 
-Không phải mọi thay đổi YAML đều cập nhật được trên broker đang hoạt động.
+Not every YAML edit updates safely on a live broker.
 
-| Thay đổi | Mức an toàn / cách xử lý |
+| Change | Safety Level / How to Handle |
 | --- | --- |
-| Sửa annotation/label CR | Thường an toàn, có thể kích hoạt reconcile |
-| Sửa policy `delivery-limit`/DLX | Có thể tác động message đang xử lý; kiểm thử trước và theo dõi DLQ |
-| Đổi binding routing key | Có thể làm message mới route khác ngay khi hiệu lực; rollout có kiểm soát |
-| Đổi `Queue.spec.name` | **Bị webhook chặn** do trường bất biến; cần queue mới/migration |
-| Đổi `Queue.spec.vhost` | **Bị webhook chặn**; vhost là ranh giới tài nguyên |
-| Đổi `rabbitmqClusterReference` | **Bị chặn** đối với nhiều CR; không coi là thao tác chuyển dữ liệu |
-| Đổi classic → quorum bằng sửa Queue CR | Không thể kỳ vọng in-place migration; queue type không đổi theo cách này |
-| Đổi exchange type direct → topic cùng tên | RabbitMQ có thể báo `PRECONDITION_FAILED`; phải có kế hoạch cutover |
-| Đổi owner từ app auto-declare sang Operator | Cần kiểm tra trùng tên/type/arguments và tắt declare cũ |
-| Xóa CR Queue/Vhost | Có thể **xóa queue/vhost cùng dữ liệu** tùy `deletionPolicy` |
+| Edit CR annotations/labels | Usually safe; may trigger reconcile |
+| Edit `delivery-limit`/DLX policy | May affect in-flight messages; test first and watch DLQ |
+| Change binding routing key | Immediately alters routing for new messages; roll out carefully |
+| Change `Queue.spec.name` | **Blocked by webhook** (immutable field); create new queue/migrate |
+| Change `Queue.spec.vhost` | **Blocked by webhook**; vhost is a resource boundary |
+| Change `rabbitmqClusterReference` | **Blocked** on many CRs; not a data migration mechanism |
+| Change classic → quorum by editing Queue CR | Cannot convert in-place; queue type cannot change this way |
+| Change exchange type direct → topic under same name | RabbitMQ returns `PRECONDITION_FAILED`; plan cutover |
+| Switch owner from app auto-declare to Operator | Verify matching names/types/arguments and disable old declarations |
+| Delete Queue/Vhost CR | May **delete real queue/vhost and all messages** per `deletionPolicy` |
 
-### 12.1. Immutable field và validating webhook
+### 12.1. Immutable Fields and Validating Webhooks
 
-RabbitMQ Messaging Topology Operator dùng admission webhook để chặn một số cập nhật không hợp lệ. Ví dụ `Queue.spec.name`, `spec.vhost` và `spec.rabbitmqClusterReference` không được đổi trực tiếp; thao tác `kubectl apply` sẽ bị từ chối.
+The RabbitMQ Messaging Topology Operator uses admission webhooks to reject invalid updates. For example, `Queue.spec.name`, `spec.vhost`, and `spec.rabbitmqClusterReference` cannot be mutated in place; `kubectl apply` rejects them.
 
-**Ngay cả khi webhook cho phép thay đổi một trường, RabbitMQ API vẫn có thể từ chối do thuộc tính không tương thích hoặc tài nguyên đang sử dụng.** Phải kiểm tra cả server-side validation, status condition và broker state.
+**Even when a webhook permits a field edit, the RabbitMQ API may still reject it due to incompatible attributes or active usage.** Always inspect server-side validation, status conditions, and live broker state.
 
-### 12.2. Quy trình thay queue type không mất dữ liệu
+### 12.2. Changing Queue Type Without Losing Data
 
-Ví dụ `orders.work` đang là classic và cần chuyển sang quorum:
+Suppose `orders.work` is classic and must become quorum:
 
-1. **Không sửa `type` của queue cùng tên** rồi kỳ vọng in-place conversion.
-2. Tạo queue mới `orders.work.v2` kiểu quorum trong cùng vhost/cluster; dùng CR mới.
-3. Chuẩn bị binding mới, producer routing cutover và chiến lược chuyển message/backlog (Shovel hoặc ứng dụng migration được kiểm chứng).
-4. Đảm bảo message ID ổn định; consumer mới xử lý duplicate idempotent.
-5. Giám sát unacked/backlog trên queue cũ, queue mới và DLQ; đánh giá thời điểm ngắt consumer cũ.
-6. Chỉ khi dữ liệu đã được chuyển/xử lý theo hợp đồng mới xem xét gỡ CR cũ, kèm backup/retention policy.
-7. Xác minh end-to-end SLO sau cutover và khả năng rollback.
+1. **Do not edit `type` on the same queue name** expecting in-place conversion.
+2. Create a new quorum queue `orders.work.v2` in the same vhost/cluster via a new CR.
+3. Prepare new bindings, producer routing cutover, and message/backlog migration (Shovel or verified migration app).
+4. Keep message IDs stable; ensure new consumers handle duplicates idempotently.
+5. Monitor unacked/backlog on old queue, new queue, and DLQ; decide when to retire old consumers.
+6. Only once all data is drained/reconciled per contract, consider removing the old CR alongside backup/retention policies.
+7. Verify post-cutover end-to-end SLOs and rollback readiness.
 
-**Shovel** để chuyển message không đồng nghĩa transaction xuyên hai queue. Publisher confirms, consumer ACK, retry và reconciliation vẫn cần được kiểm tra. Đừng xóa CR queue cũ chỉ vì `kubectl get queues` đã có queue mới.
+**Shovel** moving messages does not create a cross-queue transaction. Publisher confirms, consumer ACKs, retries, and reconciliation remain mandatory. Never delete the old queue CR merely because `kubectl get queues` shows the new queue.
 
-## 13. Cross-namespace: topology ở namespace ứng dụng
+## 13. Cross-Namespace: Topology in Application Namespaces
 
-Giả sử nhóm hạ tầng triển khai `RabbitmqCluster rabbit-prod` trong namespace `rabbitmq-system`, còn nhóm Orders muốn quản lý topology ở namespace `orders-team`.
+Suppose the infra team runs `RabbitmqCluster rabbit-prod` in `rabbitmq-system`, while the Orders team wants to manage topology CRs in namespace `orders-team`.
 
-Mặc định, Topology Operator chỉ cho phép một topology CR thao tác với `RabbitmqCluster` **cùng namespace**. Cross-namespace yêu cầu:
+By default, the Topology Operator only lets topology CRs reference a `RabbitmqCluster` in the **same namespace**. Cross-namespace requires:
 
-1. Chủ RabbitmqCluster cấp allowlist qua annotation.
-2. Mỗi CR chỉ rõ `spec.rabbitmqClusterReference.namespace`.
+1. The `RabbitmqCluster` owner adds an allowlist annotation.
+2. Each topology CR explicitly sets `spec.rabbitmqClusterReference.namespace`.
 
-### 13.1. Allowlist do chủ cluster quản lý
+### 13.1. Allowlist Managed by Cluster Owner
 
-Ví dụ **đoạn manifest minh họa** của RabbitmqCluster, không được apply đè lên cluster đang chạy nếu chưa review toàn bộ spec:
+**Illustrative `RabbitmqCluster` snippet**—do not overwrite a live cluster without reviewing the full spec:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -728,12 +728,12 @@ metadata:
     rabbitmq.com/topology-allowed-namespaces: "orders-team"
 spec:
   replicas: 3
-  # Production cần resources, persistence, affinity, TLS...
+  # Production needs resources, persistence, affinity, TLS...
 ```
 
-`rabbitmq.com/topology-allowed-namespaces` nhận danh sách namespace phân tách bằng dấu phẩy, không có khoảng trắng. Giá trị `"*"` cho phép mọi namespace và **không phù hợp** mặc định ở môi trường multi-tenant.
+`rabbitmq.com/topology-allowed-namespaces` accepts a comma-separated list with no spaces. `"*"` permits all namespaces and is **unsuitable** by default in multi-tenant environments.
 
-### 13.2. Queue nằm trong namespace ứng dụng, broker vẫn ở namespace khác
+### 13.2. Queue CR in App Namespace, Broker in Another Namespace
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -751,34 +751,34 @@ spec:
     namespace: rabbitmq-system
 ```
 
-CR `Queue` nằm ở namespace `orders-team`, nhưng queue thực vẫn thuộc **vhost `orders` của RabbitMQ cluster `rabbit-prod`**. Namespace ứng dụng không tạo một RabbitMQ cluster hay queue độc lập.
+The `Queue` CR lives in `orders-team`, yet the real queue still resides in **vhost `orders` on RabbitMQ cluster `rabbit-prod`**. The app namespace does not create a separate RabbitMQ cluster or isolated queue namespace.
 
-**Ba loại quyền độc lập:**
+**Three independent permission layers:**
 
-- **Kubernetes RBAC:** ai được tạo/sửa/xóa Topology CR trong namespace?
-- **RabbitMQ permissions:** runtime AMQP user được publish/consume trên vhost nào?
-- **RabbitmqCluster allowlist:** namespace nào được Operator cho phép tham chiếu tới cluster?
+- **Kubernetes RBAC:** who may create/edit/delete Topology CRs in the namespace?
+- **RabbitMQ permissions:** which vhosts/resources can runtime AMQP users publish/consume on?
+- **`RabbitmqCluster` allowlist:** which namespaces does the Operator allow to reference this cluster?
 
-Không dùng một loại thay thế loại khác. Developer có quyền `delete Queue` CR có thể gây xóa queue thật tùy `deletionPolicy`, vì vậy quyền xóa CR phải được quản lý như quyền thao tác dữ liệu.
+Never substitute one layer for another. Developers holding `delete Queue` CR rights can delete real queues depending on `deletionPolicy`, so CR deletion rights must be governed like data-manipulation rights.
 
-### 13.3. Trùng ownership giữa namespace có thể phá dữ liệu
+### 13.3. Cross-Namespace Ownership Collisions Can Destroy Data
 
-Nếu `team-a` và `team-b` cùng quản lý hai CR khác tên K8s nhưng đều trỏ tới `orders.work` ở **cùng cluster và vhost**, các CR khác nhau vẫn đại diện **một queue RabbitMQ thật**. Xóa CR của team-a có thể xóa queue mà team-b nghĩ mình quản lý.
+If `team-a` and `team-b` manage two differently named K8s CRs both targeting `orders.work` on the **same cluster and vhost**, both CRs point to **one real RabbitMQ queue**. Deleting `team-a`'s CR can delete the queue `team-b` relies on.
 
-**Quy tắc:** Mỗi bộ khóa `(cluster, vhost, RabbitMQ resource type, RabbitMQ name)` chỉ có **một manifest owner**. Thiết lập conventions, review và admission policy ở tầng tổ chức để tránh cạnh tranh.
+**Rule:** Each `(cluster, vhost, RabbitMQ resource type, RabbitMQ name)` tuple must have **exactly one manifest owner**. Enforce naming conventions, code reviews, and admission policies to prevent conflicts.
 
-## 14. Broker không do Cluster Operator tạo: connectionSecret
+## 14. Brokers Not Created by the Cluster Operator: `connectionSecret`
 
-Topology Operator có thể quản lý RabbitMQ broker/cluster không được tạo bởi Cluster Operator thông qua một `connectionSecret` trong các phiên bản hỗ trợ.
+On supported versions, the Topology Operator can manage RabbitMQ brokers/clusters not deployed by the Cluster Operator via a `connectionSecret`.
 
-Secret cho kết nối quản trị phải cung cấp:
+The admin connection Secret must provide:
 
-- `username` và `password` có đủ quyền quản lý topology.
-- `uri` là **Management HTTP API URL**, ví dụ `https://rabbit-admin.internal.example:15671`, không phải `amqp://broker:5672`.
-- Label `rabbitmq.com/topology-operator: "true"` khi Secret được Custom Resource tham chiếu trong các phiên bản yêu cầu (từ 1.20).
-- TLS CA/hostname trust và namespace access phù hợp.
+- `username` and `password` with permissions to manage topology.
+- `uri` pointing to the **Management HTTP API URL**, e.g. `https://rabbit-admin.internal.example:15671`, not `amqp://broker:5672`.
+- Label `rabbitmq.com/topology-operator: "true"` when referenced by CRs on versions requiring it (from 1.20).
+- Matching TLS CA/hostname trust and namespace access.
 
-Ví dụ **khung minh họa Secret** (giá trị password chưa phải secret thật; không commit mật khẩu production):
+**Illustrative Secret skeleton** (passwords are placeholders, never commit production passwords):
 
 ```yaml
 apiVersion: v1
@@ -795,9 +795,9 @@ stringData:
   uri: https://rabbit-admin.internal.example:15671
 ```
 
-Sử dụng External Secrets/Vault/SOPS/Sealed Secrets hoặc secret management đã được phê duyệt thay vì lưu mật khẩu vào Git. Những chuỗi `REPLACE_...` là placeholder không thể đăng nhập được.
+Use External Secrets/Vault/SOPS/Sealed Secrets or an approved secret manager instead of putting passwords in Git. Strings like `REPLACE_...` are non-functional placeholders.
 
-CR tham chiếu:
+Referencing CR:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -815,11 +815,11 @@ spec:
       name: rabbitmgmt-credentials
 ```
 
-**Không** khai báo đồng thời `rabbitmqClusterReference.name` và `connectionSecret` cho một CR. Cross-namespace Secret có điều kiện allowlist riêng; Secret cùng namespace là cách đơn giản và an toàn hơn khi lab.
+**Never** set both `rabbitmqClusterReference.name` and `connectionSecret` on one CR. Cross-namespace Secrets have separate allowlist conditions; keeping the Secret in the same namespace is simpler and safer for labs.
 
-**Giới hạn:** Topology Operator quản lý exchange/queue/vhost trên broker ngoài Kubernetes **không có nghĩa** nó quản lý Pod, PVC, CPU/RAM/disk, queue quorum placement hay HA của broker đó.
+**Limitation:** Managing exchanges/queues/vhosts on an external broker via Topology Operator **does not** manage that broker's Pods, PVCs, CPU/RAM/disk, quorum placement, or HA.
 
-## 15. GitOps, drift và nguồn sự thật
+## 15. GitOps, Drift, and Source of Truth
 
 ```mermaid
 flowchart LR
@@ -830,11 +830,11 @@ flowchart LR
     Broker -. "status/metrics" .-> Monitor["Monitoring / smoke tests"]
 ```
 
-GitOps giữ **Kubernetes CR** theo repo; Topology Operator giữ **RabbitMQ topology** theo CR. Hai vòng reconcile có trách nhiệm khác nhau.
+GitOps syncs **Kubernetes CRs** to Git; Topology Operator syncs **RabbitMQ topology** to CRs. These two reconciliation loops own different boundaries.
 
-Nếu ai đó sửa policy trực tiếp qua RabbitMQ Management UI, broker có thể khác trạng thái khai báo trong một khoảng thời gian. Theo tài liệu, Topology Operator mặc định reconcile theo **events** của CR; có thể bật `SYNC_PERIOD` theo bản Operator hỗ trợ, nhưng không được ngầm tin rằng sửa tay ở broker sẽ bị đảo ngược ngay lập tức.
+If someone edits a policy manually in the RabbitMQ Management UI, the broker can diverge temporarily. Per documentation, the Topology Operator reconciles **event-driven** on CR changes by default; `SYNC_PERIOD` can add periodic checks in supporting versions, yet never assume manual UI edits vanish instantaneously. Periodic syncing across thousands of CRs generates substantial Management API load; tune it against drift SLOs and Operator capacity.
 
-Ví dụ một phần cấu hình **Deployment Topology Operator**, không phải trường của Queue CR:
+Example partial configuration on the **Topology Operator Deployment** (not a `Queue` CR field):
 
 ```yaml
 env:
@@ -842,128 +842,128 @@ env:
     value: 5m
 ```
 
-`5m` chỉ là ví dụ. Periodic reconciliation của hàng nghìn CR có thể gây nhiều request Management API; lựa chọn dựa trên yêu cầu drift SLO và tài nguyên của Operator.
+`5m` is only an example.
 
-**Reconcile không phải khôi phục dữ liệu:** Nếu queue đã bị xóa ở RabbitMQ, Operator có thể tạo lại queue cùng tên nhưng **không khôi phục các message cũ**.
+**Reconcile is not data recovery:** If a queue was deleted in RabbitMQ, the Operator may recreate an empty queue with the same name, **never restoring lost messages**.
 
-### 15.1. Pull request GitOps phải kiểm tra gì?
+### 15.1. What GitOps Pull Requests Must Inspect
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Đổi `spec.name`/`vhost`/clusterRef | Trường bất biến, sai ownership, tạo queue mới |
-| Đổi queue type hoặc exchange type | Không thể bảo đảm update in-place |
-| Đổi policy pattern/priority | Áp nhầm TTL/DLX/delivery limit cho queue khác |
-| Đổi User/Permission regex | Tăng quyền publish/consume vô tình |
-| Đổi cross-namespace allowlist | Mở quyền quản trị topology ngoài dự kiến |
-| Xóa file YAML hoặc Helm release | GitOps prune có thể xóa CR rồi xóa tài nguyên RabbitMQ |
-| Đổi `deletionPolicy` | Quyết định còn hay mất queue/vhost khi CR bị xóa |
-| Đổi TLS/Secret reference | Operator mất khả năng kết nối Management API |
-| Đổi version CRD/API | Manifest mới không được webhook/Operator cũ hỗ trợ |
+| Changing `spec.name`/`vhost`/clusterRef | Immutable fields, ownership mismatch, creating a separate queue |
+| Changing queue type or exchange type | Cannot safely update in-place |
+| Changing policy pattern/priority | Accidentally applying TTL/DLX/delivery-limit to unintended queues |
+| Changing User/Permission regexes | Accidentally widening publish/consume rights |
+| Changing cross-namespace allowlist | Exposing topology control unexpectedly |
+| Deleting YAML files or Helm releases | GitOps prune deletes CRs and potentially real RabbitMQ resources |
+| Changing `deletionPolicy` | Controls whether queues/vhosts survive CR deletion |
+| Changing TLS/Secret references | Breaks Operator Management API access |
+| Changing CRD/API version | Manifests incompatible with older webhook/Operator |
 
-**Không triển khai tự động bằng cách prune queue/Vhost CR như một ConfigMap vô trạng thái.** Khi delete/rename resource, cần phê duyệt dữ liệu và runbook cutover.
+**Never enable blind automated GitOps pruning of Queue/Vhost CRs as if they were stateless ConfigMaps.** Deleting/renaming resources requires data-owner approval and cutover runbooks.
 
-## 16. Xóa CR có thể xóa queue thật: finalizer và deletionPolicy
+## 16. Deleting a CR Can Delete the Real Queue: Finalizers and `deletionPolicy`
 
-Topology Operator sử dụng **Kubernetes finalizer** để đồng bộ xóa tài nguyên RabbitMQ khi Custom Resource bị xóa. Mặc định, xóa CR có thể làm **xóa tài nguyên thật**, bao gồm queue và những message còn trong queue.
+The Topology Operator uses **Kubernetes finalizers** to delete RabbitMQ resources when their Custom Resources are deleted. By default, deleting a CR can **delete the actual resource**, including the queue and any messages inside it.
 
-Từ Messaging Topology Operator **1.17**, có thể dùng `spec.deletionPolicy` cho `Queue`, `Vhost`, `Federation` và `Shovel`:
+Starting from Messaging Topology Operator **1.17**, `spec.deletionPolicy` is supported on `Queue`, `Vhost`, `Federation`, and `Shovel`:
 
-| Giá trị | Hành vi | Lưu ý |
+| Value | Behavior | Notes |
 | --- | --- | --- |
-| `delete` (mặc định) | Xóa resource RabbitMQ tương ứng khi CR bị xóa | Queue mất message; vhost deletion có thể xóa mọi tài nguyên thuộc vhost |
-| `retain` | Giữ resource RabbitMQ, chỉ bỏ CR quản lý | Resource bị **orphan**, không còn được GitOps/CR cũ quản lý |
+| `delete` (default) | Deletes the RabbitMQ resource when CR is deleted | Queue loses messages; vhost deletion removes everything inside that vhost |
+| `retain` | Keeps the RabbitMQ resource, removing only the K8s CR | Resource becomes **orphaned**, no longer managed by GitOps/CR |
 
-**Không giả định `deletionPolicy` có trên mọi kind**, ví dụ `Exchange`, `Binding`, `Policy`, `Permission`; tra đúng schema/version.
+**Do not assume `deletionPolicy` exists on every kind** such as `Exchange`, `Binding`, `Policy`, or `Permission`; check the exact schema/version.
 
-### 16.1. Retain queue không cứu được khi vhost bị xóa
+### 16.1. Retaining a Queue Does Not Save It If the Vhost Is Deleted
 
-Nếu Queue đặt `deletionPolicy: retain` nhưng Vhost `orders` bị xóa, RabbitMQ sẽ xóa **các tài nguyên bên trong vhost**. Queue retention ở CR khác không thể giữ message khi vhost thực đã biến mất. Vì vậy manifest lab đặt `retain` cho cả Vhost và Queue.
+Even if a Queue sets `deletionPolicy: retain`, deleting Vhost `orders` causes RabbitMQ to delete **all resources inside that vhost**. A retain policy on the Queue CR cannot preserve messages once the parent vhost disappears. That is why the lab sets `retain` on both `Vhost` and `Queue`.
 
-`retain` không thay thế backup, immutable object protection hay RabbitMQ permissions; người có quyền quản trị broker vẫn có thể xóa queue.
+`retain` does not replace backups, immutable object protections, or RabbitMQ permissions; anyone with broker admin rights can still delete the queue.
 
-### 16.2. Quy trình decommission an toàn
+### 16.2. Safe Decommission Procedure
 
-1. Xác định ownership, producer/consumer và queue/DLQ còn liên quan.
-2. Ngừng message mới hoặc cutover routing sang queue mới theo kế hoạch.
-3. Đo Ready, Unacked, pending confirms, DLQ, event IDs và business completion.
-4. Giữ backup/retention phù hợp RPO/RTO; chọn `retain` nếu muốn giữ object sau khi gỡ CR.
-5. Phê duyệt riêng thao tác `kubectl delete`, Helm uninstall hoặc GitOps prune.
-6. Dọn binding/policy/consumers theo thứ tự; không tháo DLX trước khi xử lý message lỗi.
-7. Xóa CR chỉ khi hiểu chính xác semantics của từng kind trong Operator version đang dùng.
-8. Xác minh broker state và kiểm kê orphan sau khi thao tác.
+1. Identify ownership, producers/consumers, and connected queues/DLQs.
+2. Stop incoming messages or cut over routing to a replacement queue per plan.
+3. Verify Ready=0, Unacked=0, no pending confirms, DLQ drained, and event IDs reconciled.
+4. Preserve backups/retention per RPO/RTO; use `retain` if the broker object should outlive the CR.
+5. Explicitly approve `kubectl delete`, Helm uninstall, or GitOps prune actions.
+6. Clean up bindings/policies/consumers in order; never remove DLX before handling failed messages.
+7. Delete CRs only once you know exact deletion semantics for your Operator version.
+8. Verify broker state and inventory any orphaned resources afterward.
 
-### 16.3. Không xóa finalizer thủ công để “sửa kẹt”
+### 16.3. Never Manually Strip Finalizers to "Unstick" Deletion
 
-Nếu CR `Terminating`, Operator có thể đang mất liên lạc broker, thiếu credentials hoặc không cleanup được. Đừng tự bỏ finalizer chỉ để Kubernetes xóa CR. Điều đó có thể để lại resource thật ngoài quản lý hoặc làm sai quy trình retention. Điều tra log/status và dùng quy trình break-glass có phê duyệt khi thực sự cần.
+If a CR stays `Terminating`, the Operator may be unable to reach the broker, lack credentials, or fail cleanup. Never manually remove the finalizer just to force Kubernetes to delete the CR—doing so leaves unmanaged resources behind or violates retention rules. Inspect logs/status and follow an approved break-glass procedure only when truly necessary.
 
-## 17. Chẩn đoán Ready=False, lỗi webhook và quyền
+## 17. Diagnosing `Ready=False`, Webhook Errors, and Permissions
 
-### 17.1. Lệnh điều tra theo từng lớp
+### 17.1. Layered Investigation Commands
 
 ```bash
-# Kubernetes CR được chấp nhận, status và events thế nào?
+# How did Kubernetes accept the CR, and what are its status/events?
 kubectl -n messaging-lab get queues.rabbitmq.com orders-work -o yaml
 kubectl -n messaging-lab describe queues.rabbitmq.com orders-work
 
-# Operator controller có hoạt động/reconcile lỗi không?
+# Is the Operator controller healthy and reporting reconcile errors?
 kubectl -n rabbitmq-system get deploy messaging-topology-operator
 kubectl -n rabbitmq-system logs \
   -l app.kubernetes.io/name=messaging-topology-operator --tail=200
 
-# RabbitMQ cluster/Service có hoạt động?
+# Is the RabbitMQ cluster/Service reachable?
 kubectl -n messaging-lab get rabbitmqcluster rabbit-lab
 kubectl -n messaging-lab get svc
 ```
 
-Selector log trên là ví dụ từ hướng dẫn chính thức; nếu không chọn được Pod, hãy kiểm tra label thật của Operator deployment theo phiên bản đang cài.
+The log selector above comes from official examples; if it matches no Pods, inspect the actual labels of your Operator Deployment.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `no matches for kind Queue` | CRD chưa cài, apiVersion sai, Operator không có | `kubectl get crds`, release compatibility |
-| Webhook timeout khi apply | Webhook Service/certificate/network lỗi | cert-manager, webhook config, API connectivity |
-| `Ready=False`, HTTP 401/403 | Operator credentials sai hoặc thiếu quyền trong RabbitMQ | Cluster default-user secret, Operator logs |
-| `Ready=False`, 404 vhost | Vhost chưa Ready hoặc `spec.vhost` sai | Vhost CR, namespace, RabbitMQ API |
-| Binding error “exchange not found” | Exchange chưa Ready hoặc `source` dùng tên CR thay vì tên RabbitMQ | `Exchange.spec.name` và phase ordering |
-| Permission error “user not found” | User CR chưa Ready, `userReference` sai | User status, generated credential secret |
-| Cross-namespace bị từ chối | Thiếu annotation allowlist hoặc thiếu namespace | ClusterRef, annotation và namespace |
-| Secret missing/unlabeled | Secret tham chiếu không có label bắt buộc phiên bản mới | Name/namespace/`rabbitmq.com/topology-operator` |
-| `x509 unknown authority` | Operator không trust CA hoặc SAN/hostname sai | CA trust, TLS certificate, connection URI |
-| `PRECONDITION_FAILED` | Queue/exchange thực tồn tại nhưng type/durable/arguments khác | So broker topology thực tế |
-| CR Ready nhưng app báo `ACCESS_REFUSED` | Runtime user thiếu RabbitMQ permission/vhost | User/Permission CR và app config |
-| CR Ready nhưng quorum queue không hoạt động | Node/replica/leader mất đa số | Quorum health, cluster status |
-| CR stuck `Terminating` | Finalizer không thể liên lạc/cleanup broker | Operator logs; đừng bỏ finalizer tùy tiện |
-| UI sửa policy nhưng chưa bị đưa về CR | Reconcile mặc định event-driven | Cấu hình `SYNC_PERIOD` khi cần |
+| `no matches for kind Queue` | CRD missing, wrong apiVersion, Operator uninstalled | `kubectl get crds`, release compatibility |
+| Webhook timeout on apply | Webhook Service/certificate/network broken | cert-manager, webhook config, API connectivity |
+| `Ready=False`, HTTP 401/403 | Wrong Operator credentials or missing RabbitMQ rights | Cluster default-user Secret, Operator logs |
+| `Ready=False`, 404 vhost | Vhost not Ready yet or wrong `spec.vhost` | Vhost CR, namespace, RabbitMQ API |
+| Binding error "exchange not found" | Exchange not Ready yet or `source` used CR name instead of RabbitMQ name | `Exchange.spec.name` and phase ordering |
+| Permission error "user not found" | User CR not Ready yet, wrong `userReference` | User status, generated credential secret |
+| Cross-namespace rejected | Missing allowlist annotation or wrong namespace | ClusterRef, annotation, and namespace |
+| Secret missing/unlabeled | Referenced Secret missing required label on newer version | Name/namespace/`rabbitmq.com/topology-operator` |
+| `x509 unknown authority` | Operator doesn't trust CA or SAN/hostname wrong | CA trust, TLS certificate, connection URI |
+| `PRECONDITION_FAILED` | Real queue/exchange exists with different type/durable/args | Compare live broker topology |
+| CR Ready yet app gets `ACCESS_REFUSED` | Runtime user lacks RabbitMQ permissions/vhost access | User/Permission CRs and app config |
+| CR Ready yet quorum queue unavailable | Node/replica/leader lost majority | Quorum health, cluster status |
+| CR stuck `Terminating` | Finalizer cannot reach/clean up broker | Operator logs; never strip finalizers carelessly |
+| UI policy edit not reverted to CR | Default reconciliation is event-driven | Configure `SYNC_PERIOD` if needed |
 
-**Phân biệt 403 của hai hệ thống:** Kubernetes API trả Forbidden khi tạo CR thường là Kubernetes RBAC; RabbitMQ Management API trả HTTP 403 trong log Operator là quyền RabbitMQ. Cùng mã lỗi nhưng chủ thể và cách sửa khác nhau.
+**Distinguishing 403 across two systems:** Kubernetes API returning `Forbidden` when creating a CR is Kubernetes RBAC; RabbitMQ Management API returning HTTP 403 in Operator logs is RabbitMQ permissions. Same status code, different system and fix.
 
-### 17.2. Ready không thay thế smoke test nghiệp vụ
+### 17.2. `Ready` Does Not Replace a Business Smoke Test
 
-`Ready=True` có nghĩa Operator đã reconcile topology CR thành công; nó **không** chứng minh:
+`Ready=True` means the Operator reconciled the topology CR; it **does not** prove:
 
-- Quorum queue đã có đa số replica hoặc leader xử lý được.
-- Publisher nhận confirms, returns hợp lệ hoặc không bị memory/disk alarm.
-- Consumer có đang đăng ký, ACK sau database commit hoặc xử lý idempotent.
-- DLQ nhận message lỗi không mất/trùng trong tình huống mất network.
-- Application Pod đã nhận đúng secret/vhost hoặc đạt p95/p99 latency.
+- Quorum queues have replica majority or healthy leaders.
+- Publishers get confirms/returns or are free of memory/disk alarms.
+- Consumers are subscribed, ACK after DB commit, or handle duplicates idempotently.
+- DLQs receive failed messages without loss/duplication across network drops.
+- App Pods received the right secret/vhost or meet p95/p99 latency.
 
-**Go-live cần hai tầng:** Topology CR đã Ready **và** message flow end-to-end được smoke test bằng user ứng dụng thực với producer confirms, consumer ACK và business receipt.
+**Go-live needs two checks:** Topology CRs `Ready` **and** an end-to-end message smoke test using real app credentials, producer confirms, consumer ACKs, and business receipt.
 
-## 18. CRD nâng cao: Federation, Shovel, OperatorPolicy, TopicPermission
+## 18. Advanced CRDs: `Federation`, `Shovel`, `OperatorPolicy`, `TopicPermission`
 
-Messaging Topology Operator còn hỗ trợ các nguồn lực nâng cao theo phiên bản. Đừng bật tất cả trong một deployment chỉ để “dự phòng”.
+The Messaging Topology Operator supports additional CRDs depending on version. Never turn them all on "just in case."
 
-| Kind | Mục đích | Điều kiện quan trọng |
+| Kind | Purpose | Key Conditions |
 | --- | --- | --- |
-| `Federation` | Upstream nối hai broker/cluster độc lập | Có plugin Federation; URI secret; cần **Policy** để liên kết thực sự hoạt động |
-| `Shovel` | Consume ở nguồn, republish tới đích | Có Shovel plugin; URI secret; xử lý duplicates/retry/migration |
-| `OperatorPolicy` | Broker operator đặt guardrails lên tài nguyên | Không chấp nhận mọi definition key như Policy thường |
-| `TopicPermission` | Giới hạn routing key đối với topic exchange | Không thay thế vhost permission cơ bản |
-| `SuperStream` nếu CRD hỗ trợ | Super stream phân vùng | Phiên bản CRD có thể `v1alpha1`; cần tính năng stream tương ứng |
-| `SchemaReplication` nếu release hỗ trợ | Đồng bộ cấu hình/schema theo nguồn | Cần plugin, secret và cơ chế xác thực phù hợp |
+| `Federation` | Upstream connecting two independent brokers/clusters | Requires Federation plugin; URI secret; needs a **Policy** to activate |
+| `Shovel` | Consumes from source, republishes to destination | Requires Shovel plugin; URI secret; handle duplicates/retries/migration |
+| `OperatorPolicy` | Broker operator guardrails on resources | Supports a narrower set of definition keys than regular `Policy` |
+| `TopicPermission` | Restricts routing keys on topic exchanges | Does not replace baseline vhost permissions |
+| `SuperStream` (if supported) | Partitioned super streams | CRD may be `v1alpha1`; requires stream capabilities |
+| `SchemaReplication` (if supported) | Replicates config/schema from upstream | Requires plugin, secret, and matching auth |
 
-### 18.1. Federation upstream CR chưa tự chuyển message
+### 18.1. A `Federation` Upstream CR Alone Moves Zero Messages
 
-Ví dụ cấu trúc cho **lab khác** đã bật plugin Federation và tạo Secret `fed-upstream-uri` chứa key `uri` với URI AMQP upstream, đã gắn label `rabbitmq.com/topology-operator: "true"`:
+Example for a **separate lab** with Federation enabled and Secret `fed-upstream-uri` holding key `uri` with the upstream AMQP URI and label `rabbitmq.com/topology-operator: "true"`:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -996,178 +996,178 @@ spec:
     name: rabbit-lab
 ```
 
-`Federation` tạo upstream runtime parameter, còn `Policy` chọn exchange để thực sự federate. Chỉ tạo `Federation` chưa chuyển bất kỳ event nào. **Không áp dụng ví dụ này lên broker lab ở mục 7 nếu chưa có broker upstream và Secret/tài khoản/permissions phù hợp.**
+`Federation` creates the upstream runtime parameter, while `Policy` selects which exchanges actually federate. Creating `Federation` alone transfers nothing. **Do not apply this to the section 7 lab broker without a matching upstream broker, Secret, and accounts/permissions.**
 
-Federation dùng AMQP giữa broker độc lập, có thể vượt region hoặc biên tin cậy. Vì thế cần TLS, data residency policy, giới hạn mạng, backpressure và theo dõi link/buffer. Exchange federation không tự phát lại mọi message đã publish trước khi binding/link tồn tại.
+Federation runs AMQP between independent brokers, potentially across regions or trust boundaries, requiring TLS, data residency compliance, network limits, backpressure, and link/buffer monitoring. Exchange federation does not retroactively replay messages published before links/bindings existed.
 
-### 18.2. Shovel dùng cho migration có kiểm soát
+### 18.2. Using `Shovel` for Controlled Migrations
 
-Shovel có thể chuyển message từ classic queue sang quorum queue, hoặc giữa hai broker. Nó consume từ queue nguồn, republish tới queue/exchange đích và xác nhận theo mode được cấu hình.
+Shovel can move messages from a classic queue to a quorum queue, or between brokers. It consumes from the source queue, republishes to the destination queue/exchange, and acknowledges per the configured mode.
 
-**Không tự cho rằng Shovel tạo transaction exactly-once xuyên broker.** Trong network failure, cần xử lý khả năng duplicate/loss, publisher confirms, consumer ACK, số lượng message trước/sau, backlog, event IDs và drain. Khi đổi queue type, producer routing cutover và consumer idempotency là phần bắt buộc của runbook.
+**Never assume Shovel gives cross-broker exactly-once transactions.** Across network failures, handle duplicates/losses, publisher confirms, consumer ACKs, pre/post message counts, backlogs, event IDs, and draining. When changing queue types, producer routing cutover and consumer idempotency remain mandatory runbook steps.
 
-### 18.3. Regular Policy và OperatorPolicy không giống nhau
+### 18.3. `Policy` vs. `OperatorPolicy`
 
-RabbitMQ `Policy` do ứng dụng/đội quản lý chọn có thể chứa nhiều optional arguments. `OperatorPolicy` là lớp guardrail broker admin, chỉ hỗ trợ một số policy keys và có quy tắc kết hợp/giới hạn theo loại queue.
+A team-managed RabbitMQ `Policy` supports broad optional arguments. `OperatorPolicy` is a broker-admin guardrail supporting only specific policy keys with queue-type-specific merge/precedence rules.
 
-Không sao chép `definition` của Policy CR sang OperatorPolicy CR rồi kỳ vọng mọi key được hỗ trợ. Phải đọc schema RabbitMQ version, review effective policy trên broker và đo ảnh hưởng đến overflow/TTL/retention trước khi apply.
+Never copy a `Policy` CR's `definition` directly into an `OperatorPolicy` CR assuming all keys work. Check your RabbitMQ version's schema, verify effective policies on the broker, and measure overflow/TTL/retention impacts before applying.
 
-## 19. Tám bài thực hành có tiêu chí nghiệm thu
+## 19. Eight Hands-On Exercises with Acceptance Criteria
 
-> **Giới hạn an toàn:** Chỉ thực hiện trên Kubernetes/RabbitMQ lab do bạn sở hữu. Không xóa queue, thay policy, bật federation/shovel, thử lỗi mạng hoặc GitOps prune trên broker production hay môi trường chia sẻ.
+> **Safety boundary:** Execute only on Kubernetes/RabbitMQ labs you own. Never delete queues, alter policies, enable federation/shovel, inject network faults, or run GitOps prunes on production or shared brokers.
 
-### Bài A — Nhận diện CRD, cluster và vhost
+### Exercise A — Identify CRDs, Cluster, and Vhost
 
-1. Chạy `kubectl get crds` và xác minh các CRD `queues.rabbitmq.com`, `exchanges.rabbitmq.com`, `bindings.rabbitmq.com`.
-2. Kiểm tra `RabbitmqCluster rabbit-lab` đang hoạt động trong `messaging-lab`.
-3. Dùng `kubectl explain queue.spec` và `kubectl explain exchange.spec` để kiểm tra schema thực.
-4. Đọc một manifest và phân biệt `metadata.name`, `spec.name`, `spec.vhost`.
-5. Xác định ai quản lý Pod/PVC, ai quản lý queue/exchange và ai publish/consume.
+1. Run `kubectl get crds` and verify `queues.rabbitmq.com`, `exchanges.rabbitmq.com`, and `bindings.rabbitmq.com`.
+2. Confirm `RabbitmqCluster rabbit-lab` is healthy in `messaging-lab`.
+3. Run `kubectl explain queue.spec` and `kubectl explain exchange.spec` to inspect the live schema.
+4. Read a manifest and distinguish `metadata.name`, `spec.name`, and `spec.vhost`.
+5. Identify who manages Pods/PVCs, who manages queues/exchanges, and who publishes/consumes.
 
-**Đạt:** Không đồng nhất Kubernetes namespace, RabbitMQ vhost và RabbitmqCluster.
+**Pass:** Never confuse Kubernetes namespace, RabbitMQ vhost, and `RabbitmqCluster`.
 
-### Bài B — Vhost, quorum queues và policy
+### Exercise B — Vhost, Quorum Queues, and Policy
 
-1. Apply `Vhost orders` trong lab, chờ `Ready=True`.
-2. Apply hai queue `orders.work` và `orders.failed` kiểu quorum.
-3. Xác nhận queue type thật trong RabbitMQ, không chỉ `kubectl get`.
-4. Apply `Policy orders-work-retry`, kiểm tra effective policy.
-5. Quan sát quorum replica/leader health trong môi trường test.
+1. Apply `Vhost orders` in the lab and wait for `Ready=True`.
+2. Apply quorum queues `orders.work` and `orders.failed`.
+3. Verify the real queue types inside RabbitMQ, not just `kubectl get`.
+4. Apply `Policy orders-work-retry` and check the effective policy.
+5. Inspect quorum replica/leader health in the test environment.
 
-**Đạt:** Resource tồn tại trên RabbitMQ, queue type đúng và policy chỉ match queue mong muốn.
+**Pass:** Resources exist in RabbitMQ with exact queue types and the policy matches only the intended queue.
 
-### Bài C — Binding và routing theo topic
+### Exercise C — Bindings and Topic Routing
 
-1. Apply `Exchange orders.events` và `Exchange orders.dlx`.
-2. Apply bindings theo mục 8, chờ các CR Ready.
-3. Publish `orders.created` với message ID duy nhất và `mandatory=true`.
-4. Xác nhận `orders.work` nhận message, consumer ACK sau xử lý.
-5. Publish `orders.unknown`; quan sát publisher return nếu không route được.
+1. Apply `Exchange orders.events` and `Exchange orders.dlx`.
+2. Apply bindings from section 8 and wait for CRs `Ready`.
+3. Publish `orders.created` with a unique message ID and `mandatory=true`.
+4. Verify `orders.work` receives the message and the consumer ACKs after processing.
+5. Publish `orders.unknown`; observe the publisher return for unroutable messages.
 
-**Đạt:** Phân biệt `Binding.source/destination` là tên RabbitMQ thật và hiểu behavior của topic/fanout.
+**Pass:** Distinguish `Binding.source/destination` as real RabbitMQ names and explain topic vs. fanout behavior.
 
-### Bài D — User/Permission least privilege
+### Exercise D — Least-Privilege Users and Permissions
 
-1. Apply `User orders-app-user` với `usernameFromMeta: true`.
-2. Kiểm tra Secret `orders-app-user-user-credentials` **tồn tại**, không in mật khẩu vào log.
-3. Apply `Permission` dùng `userReference`.
-4. Kết nối bằng account lab, publish `orders.created` và consume `orders.work`.
-5. Thử declare queue mới hoặc consume `orders.failed` bằng account đó và kỳ vọng bị từ chối.
-6. Đối chiếu quyền RabbitMQ với quyền Kubernetes RBAC.
+1. Apply `User orders-app-user` with `usernameFromMeta: true`.
+2. Verify Secret `orders-app-user-user-credentials` **exists** without printing the password to logs.
+3. Apply `Permission` using `userReference`.
+4. Connect with the lab account, publish `orders.created`, and consume `orders.work`.
+5. Try declaring a new queue or consuming `orders.failed` with that account and confirm rejection.
+6. Contrast RabbitMQ permissions with Kubernetes RBAC.
 
-**Đạt:** Runtime app chỉ có quyền cần thiết; Operator là chủ sở hữu topology.
+**Pass:** Runtime app holds minimum permissions; the Operator owns topology.
 
-### Bài E — Trình tự deploy và Ready gates
+### Exercise E — Phased Deployment and `Ready` Gates
 
-1. Lưu các manifest thành những file trong repo lab.
-2. Server-side dry-run trên cluster có CRDs/webhooks phù hợp.
-3. Apply Vhost trước, đợi Ready; sau đó Queue/Exchange.
-4. Apply Binding/Policy/User/Permission và đợi Ready.
-5. Chạy AMQP smoke test thực; không chỉ dựa vào exit code của `kubectl apply`.
+1. Save the manifests as files in your lab repo.
+2. Run server-side dry-run against a cluster with active CRDs/webhooks.
+3. Apply `Vhost` first and wait for `Ready`; then apply `Queue`/`Exchange`.
+4. Apply `Binding`/`Policy`/`User`/`Permission` and wait for `Ready`.
+5. Run a real AMQP smoke test rather than relying solely on `kubectl apply` exit code 0.
 
-**Đạt:** Pipeline chặn deploy ứng dụng nếu một CR không Ready hoặc smoke test message flow thất bại.
+**Pass:** Pipeline halts app deployment if any CR is unready or the message flow smoke test fails.
 
-### Bài F — Cross-namespace bị từ chối rồi được cấp quyền
+### Exercise F — Cross-Namespace Rejected Then Authorized
 
-1. Tạo một namespace lab khác namespace `RabbitmqCluster`.
-2. Apply Queue CR với `rabbitmqClusterReference.namespace` đúng nhưng chưa có allowlist.
-3. Đọc status/error của Topology Operator.
-4. Owner lab thêm namespace vào `rabbitmq.com/topology-allowed-namespaces`.
-5. Cập nhật CR để kích hoạt reconcile nếu phiên bản/hành vi yêu cầu; chờ Ready.
-6. Khôi phục allowlist lab sau bài test nếu không còn cần.
+1. Create a lab namespace distinct from the `RabbitmqCluster` namespace.
+2. Apply a `Queue` CR with `rabbitmqClusterReference.namespace` set before configuring an allowlist.
+3. Inspect Topology Operator status/errors.
+4. As lab owner, add the namespace to `rabbitmq.com/topology-allowed-namespaces`.
+5. Reconcile the CR if required by version/behavior and wait for `Ready`.
+6. Revert the lab allowlist once the test finishes if no longer needed.
 
-**Đạt:** Giải thích được ba lớp quyền Kubernetes RBAC, namespace allowlist và RabbitMQ permissions.
+**Pass:** Explain the three layers: Kubernetes RBAC, namespace allowlist, and RabbitMQ permissions.
 
-### Bài G — Immutable fields, retain và nguy cơ GitOps prune
+### Exercise G — Immutable Fields, `retain`, and GitOps Prune Risk
 
-1. Tạo Queue CR **mới, rỗng, chỉ dành cho test** có `deletionPolicy: retain`.
-2. Thử thay `spec.name` qua `kubectl apply --dry-run=server` và ghi nhận validating webhook.
-3. Kiểm tra broker state và số message trước bất cứ thao tác xóa nào.
-4. Trong môi trường lab, gỡ CR đó, xác minh queue RabbitMQ được retain theo phiên bản đã cài.
-5. Nhận diện orphan resource và trình bày cách nhận quản lý lại.
-6. Không thử xóa vhost chứa data thật.
+1. Create a **brand-new, empty, test-only** `Queue` CR with `deletionPolicy: retain`.
+2. Attempt changing `spec.name` via `kubectl apply --dry-run=server` and record the validating webhook error.
+3. Inspect broker state and message count before any deletion.
+4. In the lab, delete that CR and confirm the RabbitMQ queue is retained per your Operator version.
+5. Identify the orphaned resource and outline how to re-adopt it under management.
+6. Never test deleting a vhost holding real data.
 
-**Đạt:** Hiểu cách delete/retain/finalizer khác nhau, và vì sao retain không phải backup.
+**Pass:** Understand `delete`/`retain`/finalizers and why `retain` is not a backup.
 
-### Bài H — Điều tra Ready=False và viết report GitOps
+### Exercise H — Diagnosing `Ready=False` and Writing a GitOps Report
 
-1. Trong lab, khai báo một Binding trỏ tới exchange không tồn tại.
-2. Xem CR status, Operator logs và RabbitMQ Management API error.
-3. Sửa `source` đúng bằng tên exchange RabbitMQ, chờ reconcile.
-4. Ghi lại commit/tag, Operator version, namespace, timestamps, lỗi và cách khắc phục.
-5. Chạy publisher confirm + consumer ACK smoke test sau khi sửa.
-6. Tạo report PASS/FAIL/PENDING cho từng gate của pipeline.
+1. In the lab, declare a `Binding` pointing to a nonexistent exchange.
+2. Inspect CR status, Operator logs, and Management API errors.
+3. Fix `source` to match the real RabbitMQ exchange name and wait for reconciliation.
+4. Document commit/tag, Operator version, namespace, timestamps, error, and resolution.
+5. Run a publisher confirm + consumer ACK smoke test afterward.
+6. Produce a `PASS/FAIL/PENDING` report for every pipeline gate.
 
-**Đạt:** Một người khác có thể chạy lại bài và xác minh CR lẫn luồng message.
+**Pass:** Another engineer can repeat the run and verify both CRs and message flow.
 
-## 20. Checklist trước khi bật GitOps cho topology production
+## 20. Checklist Before Enabling GitOps for Production Topology
 
-- [ ] Cluster Operator và Topology Operator được pin phiên bản tương thích.
-- [ ] Manifest đã review theo CRD schema thật, không lấy ví dụ `latest` làm nguồn deploy mặc định.
-- [ ] Một resource RabbitMQ thật chỉ có **một manifest owner**.
-- [ ] Phân biệt Kubernetes namespace, RabbitMQ vhost và ClusterRef.
-- [ ] RBAC được giới hạn; developer không mặc định có quyền xóa mọi Queue/Vhost CR.
-- [ ] Cross-namespace allowlist chỉ mở cho namespace cần thiết.
-- [ ] Operator chỉ truy cập Management API qua mạng/TLS được cho phép.
-- [ ] Secret references có label bắt buộc, passwords không nằm trong Git/log.
-- [ ] Runtime app có read/write tối thiểu, không có quyền admin/declare nếu không cần.
-- [ ] Vhost/Queue/Exchange được Ready trước Binding/Policy/Permission.
-- [ ] Queue type, replica health, PVC/disk budget và quorum availability đã được xác minh.
-- [ ] Policy regex/priority được kiểm tra với mọi queue trong vhost.
-- [ ] DLX, DLQ, retry/delivery limit và khả năng duplicate/loss đã được thử.
-- [ ] Spring Boot `dynamic=false` nếu Topology Operator là chủ sở hữu resource; code không còn declaration mâu thuẫn.
-- [ ] App dùng publisher confirms/returns, consumer ACK, idempotency/outbox theo SLO.
-- [ ] `deletionPolicy` được phê duyệt cho queue/vhost; Helm uninstall/GitOps prune không mặc định an toàn.
-- [ ] Các thay đổi type/name/vhost/clusterRef bất biến có migration plan.
-- [ ] Có runbook cho Finalizer stuck, broker unreachable, credential rotation, rollback và orphan cleanup.
-- [ ] Có monitor cho Operator reconciliation errors và RabbitMQ message/cluster health.
-- [ ] Go-live chỉ khi CR status Ready **và** smoke test AMQP end-to-end đạt.
-- [ ] Có audit log, repository commit, owner và phương án khôi phục dữ liệu theo RPO/RTO.
+- [ ] Cluster Operator and Topology Operator pinned to compatible versions.
+- [ ] Manifests reviewed against the actual CRD schema, never deployed from `latest` examples.
+- [ ] Every real RabbitMQ resource has **exactly one manifest owner**.
+- [ ] Kubernetes namespace, RabbitMQ vhost, and `ClusterRef` clearly separated.
+- [ ] RBAC restricted; developers do not hold blanket rights to delete Queue/Vhost CRs.
+- [ ] Cross-namespace allowlist opened only to required namespaces.
+- [ ] Operator reaches Management API only over authorized networks/TLS.
+- [ ] Referenced Secrets carry required labels; passwords absent from Git/logs.
+- [ ] Runtime apps hold minimal read/write permissions without admin/declare rights when unneeded.
+- [ ] Vhosts/Queues/Exchanges reach `Ready` before Bindings/Policies/Permissions.
+- [ ] Queue types, replica health, PVC/disk budgets, and quorum availability verified.
+- [ ] Policy regexes and priorities audited against all queues in the vhost.
+- [ ] DLX, DLQ, retry/delivery limits, and duplicate/loss behavior tested.
+- [ ] Spring Boot `dynamic=false` set if Topology Operator owns resources; no conflicting code declarations.
+- [ ] Apps implement publisher confirms/returns, consumer ACKs, and idempotency/outbox per SLO.
+- [ ] `deletionPolicy` approved for queues/vhosts; Helm uninstall/GitOps prune never assumed safe.
+- [ ] Immutable type/name/vhost/clusterRef changes have explicit migration plans.
+- [ ] Runbooks exist for stuck finalizers, unreachable brokers, credential rotation, rollbacks, and orphan cleanup.
+- [ ] Monitoring covers Operator reconcile errors and RabbitMQ message/cluster health.
+- [ ] Go-live gated on both CR `Ready` **and** end-to-end AMQP smoke test passing.
+- [ ] Audit logs, repo commits, owners, and RPO/RTO data recovery plans in place.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. RabbitMQ Cluster Operator và Messaging Topology Operator quản lý khác nhau thế nào?
-2. Tại sao `Queue` CR không trực tiếp chứa message?
-3. `metadata.name` và `spec.name` trong Queue manifest khác nhau thế nào?
-4. Kubernetes namespace có đồng nghĩa với RabbitMQ vhost không?
-5. Topology Operator dùng AMQP hay Management HTTP API để tạo resources?
-6. Vì sao `kubectl apply` exit code 0 chưa bảo đảm broker có queue?
-7. `Ready=True` có bảo đảm quorum queue đã có đa số replica không?
-8. Vì sao `Binding.spec.source` phải là tên exchange thực?
-9. Quorum queue `type` có đổi in-place từ classic được không?
-10. Tại sao nên đặt nhiều optional queue settings bằng `Policy` thay vì hardcode `arguments`?
-11. Regex `'^orders\.work$'` khác `'^orders.work$'` ra sao?
-12. `Policy.applyTo: queues` có tác động lên exchange không?
-13. Tại sao broker vẫn có thể mất message khi dead-letter target lỗi?
-14. Tại sao behavior `delivery-limit` cần kiểm tra theo RabbitMQ version?
-15. User `usernameFromMeta: true` tạo credentials như thế nào?
-16. `Permission.userReference.name` trỏ tới K8s CR hay RabbitMQ username?
-17. Vì sao account app không cần `configure: ".*"`?
-18. Tại sao nên tách user publisher và consumer trong production?
-19. Generated Secret có giống `importCredentialsSecret` về rotation không?
-20. Từ Topology Operator 1.20, secrets tham chiếu phải có label nào?
-21. Cross-namespace cần annotation allowlist và `rabbitmqClusterReference.namespace` gì?
-22. Vì sao hai Queue CR khác namespace có thể cùng trỏ tới một queue RabbitMQ?
-23. `connectionSecret.uri` dùng Management API port hay AMQP port?
-24. Reconciliation theo event khác periodic `SYNC_PERIOD` thế nào?
-25. Vì sao Operator tạo lại queue không đồng nghĩa khôi phục các message đã mất?
-26. Điều gì xảy ra nếu GitOps prune Queue CR mặc định?
-27. `deletionPolicy: retain` được hỗ trợ cho kind nào từ 1.17?
-28. Tại sao retain Queue không giữ được data nếu Vhost bị xóa?
-29. Vì sao không nên xóa finalizer thủ công khi không rõ trạng thái broker?
-30. Một 403 từ Kubernetes API khác với 403 từ RabbitMQ Management API ra sao?
-31. Nếu Binding báo exchange not found, kiểm tra những bước nào?
-32. Tại sao Spring Boot có thể đặt `spring.rabbitmq.dynamic=false`?
-33. Nếu app không tự declare queue, làm sao đảm bảo consumer không start quá sớm?
-34. Publisher confirm ACK có chứng minh consumer đã commit DB không?
-35. Federation CR đã tạo xong có tự liên kết mọi queue/exchange không? Vì sao?
-36. Shovel có những rủi ro delivery/duplicate nào khi migration?
-37. OperatorPolicy và Policy thường khác nhau về supported keys và precedence ra sao?
-38. Những dấu hiệu nào phân biệt lỗi webhook TLS với credentials Management API?
-39. Một deployment được đánh dấu PASS cần bằng chứng nào ngoài CR Ready?
-40. Một chiến lược GitOps nhiều team phải tránh ownership trùng thế nào?
+1. How do the responsibilities of the RabbitMQ Cluster Operator and Messaging Topology Operator differ?
+2. Why doesn't a `Queue` CR directly store messages?
+3. How do `metadata.name` and `spec.name` differ in a `Queue` manifest?
+4. Is a Kubernetes namespace the same as a RabbitMQ vhost?
+5. Does the Topology Operator use AMQP or the Management HTTP API to create resources?
+6. Why doesn't `kubectl apply` exiting 0 guarantee the broker has created the queue?
+7. Does `Ready=True` guarantee a quorum queue has replica majority?
+8. Why must `Binding.spec.source` be the real exchange name?
+9. Can a quorum queue's `type` be changed in-place from classic?
+10. Why should optional queue settings generally go in `Policy` instead of hardcoded `arguments`?
+11. How does regex `'^orders\.work$'` differ from `'^orders.work$'`?
+12. Does `Policy.applyTo: queues` affect exchanges?
+13. Why can the broker still lose messages if a dead-letter target fails?
+14. Why must `delivery-limit` behavior be checked against your exact RabbitMQ version?
+15. How does `User` with `usernameFromMeta: true` generate credentials?
+16. Does `Permission.userReference.name` point to the K8s CR or the RabbitMQ username?
+17. Why shouldn't an application account have `configure: ".*"`?
+18. Why split publisher and consumer users in production?
+19. Do Operator-generated Secrets behave identically to `importCredentialsSecret` for rotation?
+20. Starting in Topology Operator 1.20, which label must referenced Secrets carry?
+21. What allowlist annotation and `rabbitmqClusterReference.namespace` are needed for cross-namespace CRs?
+22. How can two `Queue` CRs in different namespaces target the exact same RabbitMQ queue?
+23. Does `connectionSecret.uri` use the Management API port or the AMQP port?
+24. How does event-driven reconciliation differ from periodic `SYNC_PERIOD`?
+25. Why doesn't the Operator recreating a queue recover lost messages?
+26. What happens if GitOps prunes a `Queue` CR under default settings?
+27. Which kinds support `deletionPolicy: retain` starting in version 1.17?
+28. Why won't retaining a Queue preserve data if its parent Vhost is deleted?
+29. Why should you not strip finalizers manually without knowing broker state?
+30. How does a 403 from the Kubernetes API differ from a 403 from the RabbitMQ Management API?
+31. If a `Binding` reports exchange not found, what steps should you check?
+32. Why set `spring.rabbitmq.dynamic=false` in Spring Boot?
+33. When apps do not auto-declare queues, how do you prevent consumers from starting prematurely?
+34. Does a publisher confirm ACK prove the consumer committed to its DB?
+35. Does creating a `Federation` CR alone link all queues/exchanges? Why?
+36. What delivery/duplicate risks exist when migrating with `Shovel`?
+37. How do `OperatorPolicy` and regular `Policy` differ in supported keys and precedence?
+38. What symptoms distinguish webhook TLS errors from Management API credential errors?
+39. What evidence beyond CR `Ready` is needed to mark a deployment `PASS`?
+40. How should a multi-team GitOps strategy prevent conflicting ownership?
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [RabbitMQ — Kubernetes Operators Overview](https://www.rabbitmq.com/kubernetes/operator/operator-overview)
 - [RabbitMQ — Installing Messaging Topology Operator](https://www.rabbitmq.com/kubernetes/operator/install-topology-operator)

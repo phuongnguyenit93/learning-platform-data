@@ -1,30 +1,30 @@
-# Truyền build secret và SSH mount mà không nhúng khóa vào image
+# Passing Build Secrets and SSH Mounts Without Embedding Keys in the Image
 
-Trong chương **Build image, tối ưu cache và tổ chức multi-stage build**, một số bước build cần truy cập tài nguyên riêng tư như package registry, kho mã nguồn hoặc dịch vụ lưu trữ artifact. Những bước này có thể cần token, mật khẩu, chứng thư hoặc SSH key. Nếu đưa credential vào Dockerfile bằng **ARG**, **ENV** hay **COPY**, thông tin nhạy cảm có nguy cơ xuất hiện trong layer, metadata, lịch sử build hoặc image được phân phối.
+In the **Image Build, Cache Optimization, and Multi-Stage Build Organization** chapter, some build steps need access to private resources such as package registries, source code repositories, or artifact storage services. These steps may require tokens, passwords, certificates, or SSH keys. If credentials are placed into a Dockerfile using **ARG**, **ENV**, or **COPY**, sensitive information risks appearing in layers, metadata, build history, or distributed images.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào BuildKit secret mount và SSH mount, giúp một bước build sử dụng credential trong thời gian cần thiết mà không đưa trực tiếp credential vào filesystem của image.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on BuildKit secret mounts and SSH mounts, enabling a build step to use credentials for the duration needed without baking them directly into the image filesystem.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích rủi ro khi truyền secret bằng ARG, ENV hoặc sao chép khóa vào image.
-- Sử dụng RUN --mount=type=secret để cấp file secret tạm thời cho một bước build.
-- Truyền secret từ CLI hoặc pipeline bằng --secret.
-- Sử dụng RUN --mount=type=ssh để truy cập kho Git riêng tư qua SSH agent forwarding.
-- Phân biệt SSH mount với việc sao chép private key vào build context.
-- Hiểu ảnh hưởng của secret mount, SSH mount và cache BuildKit.
-- Thiết kế Dockerfile, build context và quy trình CI để hạn chế lộ credential.
+- Explain the risks of passing secrets via `ARG`, `ENV`, or copying keys into an image.
+- Use `RUN --mount=type=secret` to supply temporary secret files to a build step.
+- Pass secrets from the CLI or pipeline using `--secret`.
+- Use `RUN --mount=type=ssh` to access private Git repositories via SSH agent forwarding.
+- Distinguish SSH mounts from copying private keys into the build context.
+- Understand how secret mounts and SSH mounts interact with BuildKit caching.
+- Design Dockerfiles, build contexts, and CI workflows to minimize credential exposure.
 
-## 1. Vì sao không đưa credential trực tiếp vào Dockerfile?
+## 1. Why Not Put Credentials Directly in the Dockerfile?
 
-Một quy trình build có thể cần credential để:
+A build process may need credentials to:
 
-- Tải package từ registry riêng tư.
-- Cài dependency từ repository Git nội bộ.
-- Tải artifact yêu cầu xác thực.
-- Truy cập dịch vụ cloud hoặc kho lưu trữ riêng tư.
-- Ký hoặc xác minh artifact trong một bước build.
+- Download packages from a private registry.
+- Install dependencies from an internal Git repository.
+- Download artifacts requiring authentication.
+- Access cloud services or private storage repositories.
+- Sign or verify artifacts during a build step.
 
-Ví dụ không an toàn:
+Unsafe examples:
 
 ~~~dockerfile
 FROM node:22
@@ -33,7 +33,7 @@ RUN echo "//registry.example.com/:_authToken=$NPM_TOKEN" >> /root/.npmrc
 RUN npm ci
 ~~~
 
-Hoặc:
+Or:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -42,73 +42,73 @@ RUN chmod 600 /root/.ssh/id_rsa && git clone git@example.com:team/private.git
 RUN rm -f /root/.ssh/id_rsa
 ~~~
 
-Hai cách trên tạo rủi ro vì:
+Both approaches create risks because:
 
-- Giá trị build argument có thể xuất hiện trong metadata, lịch sử build hoặc thông tin provenance tùy builder và cách sử dụng.
-- Lệnh RUN có thể ghi credential vào filesystem của một layer.
-- Xóa file ở layer sau không xóa byte đã được lưu trong layer trước. Image cuối có thể không nhìn thấy file nhưng dữ liệu vẫn tồn tại trong layer.
-- File khóa có thể bị đưa vào build context, cache, log hoặc artifact trung gian.
-- Người có quyền đọc image hoặc cache có thể khôi phục credential nếu nó đã được lưu vào dữ liệu build.
+- Build argument values can appear in metadata, build history, or provenance data depending on the builder and usage.
+- `RUN` commands can write credentials into a layer's filesystem.
+- Deleting a file in a later layer does not remove bytes already stored in an earlier layer. The final image may hide the file, yet the data still exists in the layer.
+- Key files can enter the build context, cache, logs, or intermediate artifacts.
+- Anyone with read access to the image or cache can recover credentials if they were stored in build data.
 
-Xóa token khỏi Dockerfile sau khi build cũng không thu hồi token đã bị lộ. Nếu credential từng được đưa vào image hoặc log, cần coi nó là có nguy cơ bị lộ và xoay vòng hoặc thu hồi.
+Removing a token from the Dockerfile after building also does not revoke an already-exposed token. If a credential has ever been placed into an image or log, treat it as potentially compromised and rotate or revoke it.
 
-## 2. BuildKit và cơ chế mount tạm thời
+## 2. BuildKit and Temporary Mount Mechanisms
 
-**BuildKit** là builder hỗ trợ các tính năng build hiện đại của Docker, trong đó có secret mount và SSH mount. Thay vì sao chép credential vào filesystem image, BuildKit gắn credential vào môi trường của một lệnh RUN cụ thể.
+**BuildKit** is the builder supporting modern Docker build features, including secret mounts and SSH mounts. Instead of copying credentials into the image filesystem, BuildKit attaches credentials to the environment of a specific `RUN` command.
 
-Hai kiểu mount thường dùng:
+Two common mount types:
 
-- **Secret mount**: cung cấp nội dung bí mật dưới dạng file hoặc biến môi trường cho một bước RUN.
-- **SSH mount**: cung cấp SSH agent socket hoặc SSH key cho một bước RUN cần xác thực bằng SSH.
+- **Secret mount**: supplies secret contents as a file or environment variable to a `RUN` step.
+- **SSH mount**: supplies an SSH agent socket or SSH key to a `RUN` step requiring SSH authentication.
 
 ~~~mermaid
 flowchart TD
-    A["Máy phát triển hoặc CI giữ credential"]
-    B["Docker CLI / Buildx truyền secret hoặc SSH agent"]
-    C["BuildKit thực hiện một bước RUN"]
-    D["Mount chỉ có trong bước RUN"]
-    E["Lệnh tải dependency riêng tư"]
-    F["Bước RUN kết thúc, mount được gỡ"]
-    G["Layer kết quả không chứa credential nếu lệnh không tự ghi nó"]
+    A["Developer machine or CI holds credential"]
+    B["Docker CLI / Buildx passes secret or SSH agent"]
+    C["BuildKit executes a RUN step"]
+    D["Mount exists only during the RUN step"]
+    E["Command fetches private dependencies"]
+    F["RUN step finishes, mount is removed"]
+    G["Resulting layer contains no credentials unless the command wrote them"]
     A --> B --> C --> D --> E --> F --> G
 ~~~
 
-Mount tạm thời không tự động bảo vệ mọi dữ liệu mà lệnh tạo ra. Nếu script đọc secret rồi ghi nó vào /app/config, in ra log hoặc đóng gói vào artifact, dữ liệu đó vẫn có thể bị lưu. BuildKit ngăn credential mount tự động trở thành một phần của layer; người viết Dockerfile vẫn phải bảo đảm lệnh sử dụng secret không sao chép hoặc tiết lộ nội dung đó.
+Temporary mounts do not automatically protect all data generated by a command. If a script reads a secret and writes it to `/app/config`, prints it to logs, or packages it into an artifact, that data can still be persisted. BuildKit prevents mounted credentials from automatically becoming part of a layer; Dockerfile authors must still ensure commands using secrets do not copy or leak their contents.
 
-## 3. Khai báo cú pháp BuildKit trong Dockerfile
+## 3. Declaring BuildKit Syntax in a Dockerfile
 
-Để dùng cú pháp mount của Dockerfile frontend, có thể khai báo parser directive ở đầu file:
+To use Dockerfile frontend mount syntax, declare the parser directive at the top of the file:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 ~~~
 
-Chỉ thị này yêu cầu builder sử dụng Dockerfile frontend tương thích với cú pháp đang dùng. Môi trường build cần hỗ trợ BuildKit. Các tính năng mới hơn có thể yêu cầu phiên bản frontend hoặc BuildKit mới hơn; nên ghim phiên bản frontend theo chính sách của dự án nếu cần tính nhất quán.
+This directive tells the builder to use a Dockerfile frontend compatible with the syntax used. The build environment must support BuildKit. Newer features may require a newer frontend or BuildKit version; pin frontend versions per project policy when consistency is needed.
 
-Secret mount thường được khai báo trên một lệnh RUN:
+A secret mount is typically declared on a `RUN` instruction:
 
 ~~~dockerfile
 RUN --mount=type=secret,id=mysecret,target=/run/secrets/mysecret \
     command-that-needs-secret
 ~~~
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| type=secret | Chọn loại mount chứa secret |
-| id | Tên định danh secret được truyền từ CLI hoặc cấu hình build |
-| target | Đường dẫn file secret bên trong bước RUN |
-| required | Yêu cầu secret phải được cấp; nếu thiếu, bước build thất bại |
-| uid, gid | UID và GID sở hữu file mount |
-| mode | Quyền truy cập của file mount |
-| env | Đưa secret vào biến môi trường của lệnh RUN trên frontend hỗ trợ tính năng này |
+| `type=secret` | Selects a mount holding a secret |
+| `id` | Secret identifier passed from the CLI or build config |
+| `target` | Path to the secret file inside the `RUN` step |
+| `required` | Requires the secret to be supplied; if missing, the build step fails |
+| `uid`, `gid` | UID and GID owning the mounted file |
+| `mode` | File permissions on the mounted file |
+| `env` | Exposes the secret as an environment variable in the `RUN` command on frontends supporting this feature |
 
-Nếu không chỉ định target, secret thường được mount dưới /run/secrets/<id>. Có thể đặt required=true để tránh trường hợp build tiếp tục trong khi thiếu credential bắt buộc.
+If `target` is omitted, the secret is normally mounted at `/run/secrets/<id>`. Setting `required=true` prevents the build from continuing when a mandatory credential is missing.
 
-## 4. Truyền file secret bằng --secret
+## 4. Passing Secret Files with --secret
 
-Giả sử ứng dụng Node.js cần tải package từ registry riêng tư và thông tin xác thực nằm trong file cấu hình npm trên máy build.
+Suppose a Node.js application needs to fetch packages from a private registry and credentials reside in an npm config file on the build machine.
 
 Dockerfile:
 
@@ -126,14 +126,14 @@ COPY . .
 CMD ["node", "server.js"]
 ~~~
 
-Trong bước RUN:
+During the `RUN` step:
 
-- BuildKit gắn secret có ID npmrc vào /root/.npmrc.
-- npm ci đọc cấu hình và token để xác thực với registry.
-- Khi RUN kết thúc, mount secret được gỡ khỏi môi trường của bước đó.
-- File .npmrc từ máy build không được sao chép thành một file trong layer chỉ vì được mount.
+- BuildKit mounts the secret with ID `npmrc` at `/root/.npmrc`.
+- `npm ci` reads the configuration and token to authenticate against the registry.
+- When `RUN` completes, the secret mount is detached from that step's environment.
+- The `.npmrc` file from the build machine is not copied into a layer just by being mounted.
 
-Truyền file từ CLI:
+Pass the file from the CLI:
 
 ~~~bash
 docker buildx build \
@@ -141,26 +141,26 @@ docker buildx build \
   -t web-app:1.0 .
 ~~~
 
-src là đường dẫn file trên máy chạy lệnh build. Thay đường dẫn ví dụ bằng vị trí credential thực tế và bảo đảm file chỉ có quyền đọc đối với tài khoản cần thiết.
+`src` is the file path on the machine running the build command. Replace the example path with the actual credential location and ensure the file is readable only by the required account.
 
-Nếu dùng Docker CLI với builder hỗ trợ BuildKit, có thể dùng cú pháp docker build --secret tương ứng. Trong pipeline, secret nên được lấy từ kho quản lý secret của CI và truyền vào bước build qua cơ chế bảo mật của nền tảng.
+If using the Docker CLI with a BuildKit-enabled builder, the corresponding `docker build --secret` syntax can be used. In pipelines, secrets should come from the CI secret store and be passed to the build step via the platform's secure mechanism.
 
-### Dùng đường dẫn mount mặc định
+### Using the Default Mount Path
 
-Nếu không cần đường dẫn tùy chỉnh, có thể dùng:
+If a custom path is unnecessary, you can write:
 
 ~~~dockerfile
 RUN --mount=type=secret,id=npmrc,required=true \
     npm ci
 ~~~
 
-Trong ví dụ này, BuildKit cung cấp file tại /run/secrets/npmrc. Nếu công cụ cần file cấu hình ở vị trí khác, chỉ định target như ví dụ trước.
+In this example, BuildKit provides the file at `/run/secrets/npmrc`. If the tool expects a config file at a different path, specify `target` as in the earlier example.
 
-## 5. Truyền secret qua biến môi trường trong bước RUN
+## 5. Passing Secrets via Environment Variables in a RUN Step
 
-Một số phiên bản Dockerfile frontend hỗ trợ tùy chọn env cho secret mount. Cách này đưa secret vào environment của tiến trình trong đúng bước RUN thay vì mount thành file.
+Some Dockerfile frontend versions support the `env` option for secret mounts. This places the secret into the process environment for that exact `RUN` step instead of mounting a file.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1.10
@@ -170,7 +170,7 @@ RUN --mount=type=secret,id=api_token,env=API_TOKEN,required=true \
     ./download-private-artifact.sh
 ~~~
 
-Truyền giá trị từ biến môi trường trên máy build:
+Pass the value from an environment variable on the build machine:
 
 ~~~bash
 docker buildx build \
@@ -178,33 +178,33 @@ docker buildx build \
   -t artifact-fetcher:1.0 .
 ~~~
 
-Tùy chọn env yêu cầu Dockerfile frontend có hỗ trợ tương ứng. Nếu builder hoặc frontend chưa hỗ trợ, dùng file secret mount với target để đạt khả năng tương thích rộng hơn.
+The `env` option requires a supporting Dockerfile frontend. If the builder or frontend does not support it, use a file secret mount with `target` for broader compatibility.
 
-Biến môi trường vẫn là dữ liệu nhạy cảm trong tiến trình đang chạy. Không in toàn bộ environment, không bật trace shell khi có thể lộ giá trị và không truyền token thành đối số có thể xuất hiện trong danh sách tiến trình hoặc log.
+Environment variables remain sensitive data inside the running process. Do not dump the full environment, enable shell tracing where values could be exposed, or pass tokens as arguments that could appear in process lists or logs.
 
-## 6. Sử dụng SSH mount để lấy mã nguồn riêng tư
+## 6. Using SSH Mounts to Fetch Private Source Code
 
-Khi build cần clone repository Git qua SSH, không cần sao chép private key vào image. Có thể chuyển tiếp SSH agent socket bằng BuildKit SSH mount.
+When a build needs to clone a Git repository over SSH, you do not need to copy private keys into the image. You can forward an SSH agent socket using a BuildKit SSH mount.
 
-SSH agent giữ khóa và thực hiện thao tác ký xác thực. BuildKit cung cấp socket cho bước RUN; lệnh SSH sử dụng socket để xác thực mà không cần đọc hoặc ghi private key vào filesystem image.
+The SSH agent holds the key and performs authentication signing. BuildKit exposes the socket to the `RUN` step; SSH commands use the socket to authenticate without reading or writing the private key onto the image filesystem.
 
-### Chuẩn bị SSH agent trên máy build
+### Preparing the SSH Agent on the Build Machine
 
-Trên Linux hoặc macOS, kiểm tra agent:
+On Linux or macOS, check the agent:
 
 ~~~bash
 ssh-add -l
 ~~~
 
-Nếu chưa có khóa trong agent, nạp khóa cần dùng:
+If the required key is not yet in the agent, load it:
 
 ~~~bash
 ssh-add ~/.ssh/id_ed25519
 ~~~
 
-Không cần chép file id_ed25519 vào build context hoặc Dockerfile. Trong môi trường CI, nên dùng SSH agent hoặc cơ chế cấp credential ngắn hạn do nền tảng hỗ trợ.
+Do not copy `id_ed25519` into the build context or Dockerfile. In CI environments, use an SSH agent or short-lived credential mechanism supported by the platform.
 
-### Dockerfile dùng SSH mount
+### Dockerfile Using an SSH Mount
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -219,16 +219,16 @@ RUN --mount=type=ssh,id=git,required=true \
     git clone git@github.com:example/private-library.git /src/private-library
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Stage cài Git và OpenSSH client.
-- File known_hosts chứa host key đã được xác minh của máy chủ Git.
-- SSH mount cung cấp agent socket cho lệnh clone.
-- StrictHostKeyChecking=yes yêu cầu xác minh host key; build sẽ dừng nếu máy chủ trình bày host key không khớp.
+- The stage installs Git and the OpenSSH client.
+- `known_hosts` contains the verified host key of the Git server.
+- The SSH mount provides the agent socket to the clone command.
+- `StrictHostKeyChecking=yes` enforces host key verification; the build stops if the server presents a mismatched host key.
 
-known_hosts chứa public host key, không phải private key. Nên lấy và xác minh host key qua kênh tin cậy rồi quản lý file này như một cấu hình được kiểm soát. Không nên coi kết quả ssh-keyscan lấy tùy tiện trong cùng bước build là bằng chứng xác thực máy chủ.
+`known_hosts` holds public host keys, not private keys. Obtain and verify the host key through a trusted channel and manage this file as controlled configuration. Do not treat an arbitrary `ssh-keyscan` executed in the same build step as proof of server identity.
 
-Truyền agent vào BuildKit:
+Pass the agent to BuildKit:
 
 ~~~bash
 docker buildx build \
@@ -236,75 +236,75 @@ docker buildx build \
   -t private-source:1.0 .
 ~~~
 
-ID git trong --ssh git=... phải khớp với id=git trong Dockerfile. Nếu dùng ID mặc định, có thể khai báo --mount=type=ssh và truyền --ssh default theo cấu hình tương ứng.
+The `git` ID in `--ssh git=...` must match `id=git` in the Dockerfile. If using the default ID, you can declare `--mount=type=ssh` and pass `--ssh default` per the corresponding configuration.
 
-### Sử dụng SSH agent trong CI
+### Using SSH Agents in CI
 
-Trong CI, pipeline có thể khởi chạy agent, nạp deploy key được cấp từ secret store rồi truyền socket cho BuildKit. Cần bảo đảm:
+In CI, a pipeline can start an agent, load a deploy key from the secret store, and pass the socket to BuildKit. Ensure:
 
-- Key chỉ có quyền đọc repository cần thiết.
-- Agent chỉ tồn tại trong thời gian job cần dùng.
-- Không ghi private key ra log hoặc artifact.
-- Socket không được mount vào các bước build không cần truy cập repository.
-- Job không tin cậy từ pull request bên ngoài không được nhận quyền truy cập khóa riêng tư.
+- The key has read-only access to only the required repository.
+- The agent lives only for the duration of the job that needs it.
+- Private keys are never written to logs or artifacts.
+- The socket is not mounted into build steps that do not need repository access.
+- Untrusted jobs from external pull requests never receive access to private keys.
 
-SSH mount cấp khả năng sử dụng agent trong bước RUN. Nếu lệnh trong bước đó bị kiểm soát bởi mã nguồn không đáng tin cậy, mã nguồn có thể yêu cầu agent ký xác thực trong phạm vi quyền của agent. Vì vậy, cần kiểm soát nguồn build và quyền của deploy key.
+An SSH mount grants access to use the agent inside the `RUN` step. If commands in that step execute untrusted source code, that code could request signatures from the agent within the agent's scope of permissions. Therefore, control both build sources and deploy key privileges.
 
-## 7. Secret mount và SSH mount khác nhau thế nào?
+## 7. How Do Secret Mounts and SSH Mounts Differ?
 
-| Tiêu chí | Secret mount | SSH mount |
+| Criterion | Secret Mount | SSH Mount |
 |---|---|---|
-| Mục đích | Cung cấp token, mật khẩu, file cấu hình hoặc credential dạng file/env | Cấp SSH agent socket hoặc khóa SSH cho client SSH/Git |
-| Khai báo trong RUN | --mount=type=secret | --mount=type=ssh |
-| Truyền từ CLI | --secret id=...,src=... hoặc env=... | --ssh id=...=... hoặc agent mặc định |
-| Cách lệnh sử dụng | Đọc file mount hoặc biến môi trường | Kết nối agent socket để xác thực |
-| Ví dụ | npm token, package registry credential | Clone Git repository qua SSH |
-| Dữ liệu được lưu trong layer? | Mount tự nó không được lưu vào layer | Socket/agent mount tự nó không được lưu vào layer |
+| Purpose | Supply tokens, passwords, config files, or file/env credentials | Supply an SSH agent socket or SSH key to SSH/Git clients |
+| Declaration in `RUN` | `--mount=type=secret` | `--mount=type=ssh` |
+| Passed from CLI | `--secret id=...,src=...` or `env=...` | `--ssh id=...=...` or default agent |
+| How commands use it | Reads mounted file or environment variable | Connects to agent socket to authenticate |
+| Examples | npm tokens, package registry credentials | Cloning Git repositories over SSH |
+| Data saved in layers? | The mount itself is not saved in layers | The socket/agent mount itself is not saved in layers |
 
-Chọn đúng loại mount theo giao thức và công cụ cần dùng. Nếu package registry nhận token qua file cấu hình, secret mount thường phù hợp. Nếu Git server hỗ trợ SSH và pipeline có agent, SSH mount giúp tránh chuyển private key vào filesystem build.
+Choose the mount type suited to the protocol and tool. If a package registry accepts tokens via a configuration file, a secret mount is typically appropriate. If a Git server supports SSH and the pipeline runs an agent, an SSH mount avoids copying private keys into the build filesystem.
 
-## 8. Giới hạn và rủi ro còn lại
+## 8. Remaining Limitations and Risks
 
-Secret mount và SSH mount giảm nguy cơ credential bị đóng gói trực tiếp vào layer, nhưng không tự động làm toàn bộ quy trình build an toàn.
+Secret mounts and SSH mounts reduce the risk of credentials being baked directly into layers, but they do not automatically make the entire build workflow secure.
 
-### Lệnh RUN có thể tự làm lộ secret
+### RUN Commands Can Still Leak Secrets
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~dockerfile
 RUN --mount=type=secret,id=token \
     cat /run/secrets/token
 ~~~
 
-Lệnh trên in secret ra output của build. Dù file mount không được lưu vào layer, log build có thể ghi lại nội dung.
+This prints the secret to build output. Even though the mount is not saved in a layer, build logs can record its contents.
 
-Một trường hợp khác:
+Another case:
 
 ~~~dockerfile
 RUN --mount=type=secret,id=token \
     cp /run/secrets/token /app/token.txt
 ~~~
 
-Lệnh này chủ động sao chép secret vào filesystem. File đích có thể được lưu trong layer kết quả. BuildKit không thể ngăn script tự ghi nội dung mount ra ngoài.
+This intentionally copies the secret onto the filesystem. The target file can be persisted in the resulting layer. BuildKit cannot stop a script from writing mounted contents out elsewhere.
 
-Hãy chỉ truyền secret cho công cụ cần xác thực, tránh in biến môi trường, bật trace shell hoặc sao chép file mount sang đường dẫn thông thường.
+Pass secrets only to tools requiring authentication, and avoid printing environment variables, enabling shell tracing, or copying mounted files to regular paths.
 
-### Secret có thể xuất hiện ở nơi khác
+### Secrets Can Appear Elsewhere
 
-Credential vẫn có thể bị lộ qua:
+Credentials can still leak through:
 
-- Build log hoặc log của script.
-- Artifact do bước build tạo ra.
-- File cấu hình được đóng gói vào binary hoặc cache ứng dụng.
-- Build context chứa file khóa không được ignore.
-- Metadata, provenance hoặc command line nếu dùng cách truyền không phù hợp.
-- Cache hoặc intermediate layer nếu lệnh build ghi credential vào filesystem.
+- Build logs or script logs.
+- Artifacts generated by a build step.
+- Config files packaged into binaries or application caches.
+- Build context containing unignored key files.
+- Metadata, provenance, or command lines if passed improperly.
+- Caches or intermediate layers if a build command writes credentials to the filesystem.
 
-Nếu phát hiện secret bị lộ, hãy thu hồi hoặc xoay vòng credential, xác định các image/artifact/cache đã bị ảnh hưởng và xử lý theo quy trình bảo mật của tổ chức.
+If a secret exposure is detected, revoke or rotate the credential, identify affected images/artifacts/caches, and follow your organization's security incident process.
 
-### Không đưa private key vào build context
+### Keep Private Keys Out of the Build Context
 
-File .dockerignore nên loại các khóa và file cấu hình nhạy cảm:
+`.dockerignore` should exclude keys and sensitive config files:
 
 ~~~text
 .git
@@ -317,15 +317,15 @@ id_ed25519
 *.key
 ~~~
 
-Điều chỉnh danh sách theo cấu trúc dự án. Nếu ứng dụng cần một file cấu hình công khai trong image, hãy phân biệt rõ file đó với credential cá nhân hoặc secret của CI. .dockerignore giảm nguy cơ gửi nhầm file vào builder nhưng không thay thế secret mount.
+Tailor the list to your project layout. If an application needs a public config file inside the image, distinguish it clearly from personal credentials or CI secrets. `.dockerignore` lowers the risk of accidentally sending files to the builder, though it does not replace secret mounts.
 
-## 9. Ảnh hưởng của secret và SSH mount đến cache
+## 9. Impact of Secret and SSH Mounts on Caching
 
-BuildKit không đưa nội dung secret vào checksum cache của lệnh RUN theo cách thông thường. Điều này có nghĩa là thay đổi giá trị secret không nhất thiết làm bước build chạy lại nếu các đầu vào cache khác không đổi.
+BuildKit does not include secret contents in the standard cache checksum of a `RUN` command. This means changing a secret's value does not necessarily trigger the build step to rerun if other cache inputs are unchanged.
 
-Ví dụ, nếu bước npm ci đã được cache, thay token trong .npmrc không tự động buộc BuildKit chạy lại bước đó. Đây là hành vi có chủ đích: secret không được dùng như dữ liệu build thông thường để tạo cache key.
+For example, if an `npm ci` step is already cached, updating a token inside `.npmrc` will not automatically force BuildKit to rerun that step. This behavior is intentional: secrets are not treated as normal build data for generating cache keys.
 
-Nếu cần chạy lại bước khi dependency hoặc quyền truy cập thay đổi, hãy dùng một đầu vào không nhạy cảm để điều khiển cache:
+If you need to rerun a step when dependencies or access permissions change, use a non-sensitive input to control caching:
 
 ~~~dockerfile
 ARG PRIVATE_DEPENDENCY_REVISION=1
@@ -334,17 +334,17 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=true \
     test -n "$PRIVATE_DEPENDENCY_REVISION" && npm ci
 ~~~
 
-Thay đổi PRIVATE_DEPENDENCY_REVISION khi muốn làm mới bước build. Giá trị này không phải credential; tuyệt đối không dùng token hoặc nội dung secret làm cache-busting argument.
+Increment `PRIVATE_DEPENDENCY_REVISION` when you want to refresh the build step. This value is not a credential; never pass tokens or secret contents as cache-busting arguments.
 
-Có thể yêu cầu builder bỏ qua cache cho build hoặc stage phù hợp bằng tùy chọn build tương ứng, nhưng cần cân nhắc thời gian build và khả năng tái sử dụng cache. Với dependency Git riêng tư, nên pin commit hoặc tag bất biến thay vì clone một nhánh thay đổi mà không kiểm soát.
+You can instruct the builder to bypass cache for the build or relevant stage using appropriate build options, though weigh build duration and cache reusability. For private Git dependencies, pin commits or immutable tags rather than cloning an unpinned moving branch.
 
-SSH agent cũng không làm cho nội dung repository từ xa tự động trở thành một đầu vào cache có thể theo dõi. Nếu repository thay đổi nhưng lệnh clone nằm trong cache, BuildKit có thể tái sử dụng kết quả cũ. Pin commit hash, cập nhật revision không nhạy cảm hoặc chủ động làm mới cache khi cần.
+An SSH agent also does not automatically turn remote repository contents into a tracked cache input. If a repository changes while the clone command sits in cache, BuildKit may reuse the old result. Pin commit hashes, update a non-sensitive revision argument, or explicitly refresh cache when needed.
 
-## 10. Kết hợp secret/SSH mount với multi-stage build
+## 10. Combining Secret/SSH Mounts with Multi-Stage Builds
 
-Multi-stage build giúp tách bước tải dependency và biên dịch khỏi image runtime. Secret mount hoặc SSH mount có thể được dùng trong stage lấy source/build; stage cuối chỉ nhận artifact cần thiết.
+Multi-stage builds separate dependency downloading and compilation from the runtime image. Secret mounts or SSH mounts can be used in the source-fetching or build stage; the final stage receives only required artifacts.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -367,15 +367,15 @@ COPY --from=builder /out/service /service
 ENTRYPOINT ["/service"]
 ~~~
 
-Trong ví dụ, SSH mount chỉ được dùng trong stage fetch. Stage builder nhận source code và biên dịch; stage cuối chỉ nhận binary. Private key không được sao chép giữa các stage.
+In this example, the SSH mount is used only in the `fetch` stage. The `builder` stage receives source code and compiles it; the final stage receives only the binary. Private keys are never copied between stages.
 
-Multi-stage không tự xóa credential nếu một stage đã ghi nó vào layer hoặc artifact. Secret mount phải được dùng đúng cách ngay trong stage có quyền truy cập. Cache của builder cũng có thể giữ intermediate data do lệnh build tạo ra; cần quản lý cache và artifact theo chính sách bảo mật.
+Multi-stage builds do not erase credentials if a stage already wrote them into a layer or artifact. Secret mounts must be used properly right inside the stage that has access. Builder caches can also retain intermediate data created by build commands; manage caches and artifacts per security policy.
 
-## 11. Thực hành: cài package riêng tư bằng secret mount
+## 11. Practice: Installing Private Packages with a Secret Mount
 
-Giả sử dự án Node.js cần package từ registry nội bộ. File .npmrc trên máy phát triển chứa token và không được commit vào repository.
+Suppose a Node.js project requires packages from an internal registry. A `.npmrc` file on the developer's machine holds the token and is not committed to the repository.
 
-### Bước 1: Chuẩn bị Dockerfile
+### Step 1: Prepare the Dockerfile
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -390,9 +390,9 @@ COPY . .
 CMD ["node", "server.js"]
 ~~~
 
-### Bước 2: Build với secret
+### Step 2: Build with the Secret
 
-Trên shell Linux/macOS:
+On a Linux/macOS shell:
 
 ~~~bash
 docker buildx build \
@@ -401,22 +401,22 @@ docker buildx build \
   -t private-node-app:dev .
 ~~~
 
---load nạp image kết quả vào image store cục bộ khi builder hỗ trợ kiểu xuất này. Với pipeline publish lên registry, cấu hình output và push theo quy trình của tổ chức.
+`--load` loads the resulting image into the local image store when the builder supports this output type. For pipelines publishing to a registry, configure outputs and pushes per organizational workflow.
 
-### Bước 3: Kiểm tra image
+### Step 3: Inspect the Image
 
 ~~~bash
 docker history --no-trunc private-node-app:dev
 docker image inspect private-node-app:dev
 ~~~
 
-Kiểm tra Dockerfile và history để bảo đảm không có bước nào in hoặc sao chép token. Có thể dùng công cụ quét image và kiểm tra layer để tìm dấu vết credential. Việc không thấy token trong filesystem cuối không đủ để chứng minh nó chưa từng được ghi vào layer hoặc log.
+Check the Dockerfile and history to ensure no step prints or copies the token. You can run image scanners and layer inspection tools to look for credential traces. Not seeing the token in the final filesystem does not by itself prove it was never written to a layer or log.
 
-## 12. Thực hành: clone repository riêng tư bằng SSH mount
+## 12. Practice: Cloning a Private Repository with an SSH Mount
 
-Giả sử máy build đã có SSH agent với deploy key chỉ đọc một repository. File known_hosts đã được tạo từ host key xác minh trước.
+Suppose the build machine has an SSH agent loaded with a read-only deploy key for a repository. A `known_hosts` file has been prepared from a pre-verified host key.
 
-### Bước 1: Dockerfile
+### Step 1: Dockerfile
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -430,79 +430,79 @@ RUN --mount=type=ssh,id=git,required=true \
     git clone git@github.com:example/private-library.git /opt/private-library
 ~~~
 
-### Bước 2: Nạp key vào agent và build
+### Step 2: Load Key into Agent and Build
 
 ~~~bash
 ssh-add ~/.ssh/deploy_readonly
 docker buildx build --ssh git=$SSH_AUTH_SOCK --load -t private-library:dev .
 ~~~
 
-BuildKit truy cập agent qua socket mount trong đúng bước RUN. Dockerfile không cần biết đường dẫn private key và không sao chép key vào image.
+BuildKit accesses the agent via the socket mount strictly during that `RUN` step. The Dockerfile does not need to know the private key path and does not copy the key into the image.
 
-### Bước 3: Xác minh kết quả
+### Step 3: Verify Results
 
 ~~~bash
 docker run --rm private-library:dev ls -la /opt/private-library
 docker history --no-trunc private-library:dev
 ~~~
 
-Kiểm tra source đã được tải và xem lịch sử layer. Không đưa nội dung agent socket hoặc private key vào image. Nếu build thất bại vì xác thực host, kiểm tra known_hosts và quyền của agent thay vì tắt xác minh host key.
+Verify that the source was fetched and inspect layer history. Never put agent socket data or private keys into the image. If the build fails on host verification, inspect `known_hosts` and agent permissions rather than disabling host key checking.
 
-## 13. Quy trình bảo vệ build secret trong CI/CD
+## 13. Workflow for Protecting Build Secrets in CI/CD
 
-Trong pipeline, có thể áp dụng quy trình:
+In pipelines, you can apply this workflow:
 
-1. Lưu token, deploy key hoặc file cấu hình trong secret store của CI.
-2. Chỉ cấp secret cho job và nhánh build được tin cậy.
-3. Khởi tạo SSH agent hoặc file secret trong vùng làm việc có quyền hạn hạn chế.
-4. Gọi BuildKit/Buildx với --secret hoặc --ssh.
-5. Giới hạn mount vào đúng bước RUN cần truy cập.
-6. Không in secret, bật trace hoặc lưu file mount vào artifact.
-7. Pin phiên bản dependency hoặc commit Git để kết quả build có thể truy vết.
-8. Quản lý cache và intermediate artifact theo chính sách lưu giữ.
-9. Thu hồi credential sau job nếu đó là credential ngắn hạn hoặc chỉ dùng một lần.
-10. Xoay vòng token/key khi có dấu hiệu lộ hoặc khi chính sách yêu cầu.
+1. Store tokens, deploy keys, or config files in the CI secret store.
+2. Supply secrets only to trusted build jobs and branches.
+3. Initialize SSH agents or secret files inside restricted workspaces.
+4. Invoke BuildKit/Buildx with `--secret` or `--ssh`.
+5. Limit mounts strictly to the `RUN` steps requiring access.
+6. Never print secrets, enable shell tracing, or save mounted files into artifacts.
+7. Pin dependency versions or Git commits so builds remain traceable.
+8. Manage caches and intermediate artifacts according to retention policies.
+9. Revoke credentials after the job if they are short-lived or single-use.
+10. Rotate tokens/keys when exposure is suspected or when policy dictates.
 
-Với build từ pull request không đáng tin cậy, không cấp secret có quyền truy cập repository hoặc môi trường production. Một Dockerfile có thể thực thi lệnh tùy ý trong bước RUN; người có thể thay đổi Dockerfile có thể sửa lệnh để đọc hoặc gửi secret ra ngoài trong thời gian mount.
+For builds from untrusted pull requests, never supply secrets with access to private repositories or production environments. A Dockerfile can execute arbitrary commands in `RUN` steps; anyone able to modify the Dockerfile can alter commands to read or exfiltrate secrets during the mount window.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-**“Dùng ARG rồi xóa biến là an toàn.”** Build argument không phải kênh truyền secret. Giá trị có thể xuất hiện trong metadata, lịch sử hoặc provenance tùy builder.
+**"Using ARG and then unsetting the variable is safe."** Build arguments are not a secret channel. Values can appear in metadata, history, or provenance depending on the builder.
 
-**“COPY khóa rồi rm ở layer sau là đủ.”** Layer trước vẫn có thể chứa private key. Xóa ở layer sau chỉ làm file biến mất khỏi filesystem hợp nhất.
+**"COPYing a key and running rm in a later layer is enough."** The earlier layer can still contain the private key. Deleting in a later layer only hides the file from the merged filesystem.
 
-**“Secret mount bảo đảm lệnh build không thể làm lộ secret.”** Mount không tự được ghi vào layer, nhưng lệnh có thể in, sao chép hoặc đóng gói nội dung secret.
+**"A secret mount guarantees the build command cannot leak the secret."** The mount itself is not written to layers, yet commands can still print, copy, or package secret contents.
 
-**“SSH mount yêu cầu chép private key vào container.”** SSH mount cung cấp agent socket hoặc credential SSH cho bước RUN. Private key có thể tiếp tục nằm ở máy build hoặc agent.
+**"SSH mounts require copying the private key into the container."** An SSH mount provides an agent socket or SSH credentials to the `RUN` step. The private key can stay on the build host or inside the agent.
 
-**“SSH agent chỉ cho phép đọc khóa.”** Tiến trình có quyền truy cập agent socket có thể yêu cầu agent thực hiện xác thực bằng những identity được nạp. Cần giới hạn key và nguồn mã build.
+**"An SSH agent only allows reading keys."** Processes with access to the agent socket can ask the agent to perform authentication signing using loaded identities. Restrict keys and build sources.
 
-**“Đổi secret thì BuildKit luôn build lại.”** Nội dung secret không được dùng làm cache checksum thông thường. Nếu cần chạy lại bước, dùng cache-busting input không nhạy cảm hoặc tùy chọn làm mới cache.
+**"Changing a secret always causes BuildKit to rebuild."** Secret contents are not used in standard cache checksums. If a step must rerun, use a non-sensitive cache-busting input or cache refresh option.
 
-**“Multi-stage tự loại mọi dấu vết credential.”** Multi-stage chỉ quyết định stage nào được đưa vào image target. Secret đã bị ghi vào layer, log, artifact hoặc cache vẫn cần xử lý riêng.
+**"Multi-stage builds automatically remove all credential traces."** Multi-stage builds only determine which stages are included in the target image. Secrets written into layers, logs, artifacts, or caches still require separate handling.
 
-**“Có thể tắt StrictHostKeyChecking để clone dễ hơn.”** Tắt xác minh host key làm giảm khả năng phát hiện máy chủ giả mạo. Hãy quản lý known_hosts đã xác minh.
+**"You can disable StrictHostKeyChecking to make cloning easier."** Disabling host key verification reduces the ability to detect spoofed servers. Maintain a verified `known_hosts` file instead.
 
-## 15. Kiểm tra mức độ hiểu bài
+## 15. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Một Dockerfile dùng ARG PRIVATE_TOKEN, truyền token khi build rồi xóa biến trong RUN. Vì sao cách này vẫn có nguy cơ lộ credential?
-2. Một bước RUN --mount=type=secret đọc token rồi ghi token vào /root/.config/tool. Điều gì xảy ra với file được tạo và vì sao mount tạm thời không bảo vệ file đích?
-3. Vì sao secret mount thường phù hợp với npm registry token, trong khi SSH mount phù hợp với Git repository truy cập qua SSH?
-4. Khi dùng SSH agent forwarding, private key nằm ở đâu và tiến trình trong RUN được cấp quyền gì?
-5. Vì sao known_hosts cần được xác minh qua kênh tin cậy thay vì tin tưởng mù quáng kết quả ssh-keyscan?
-6. BuildKit đã cache bước cài package riêng tư. Token được thay đổi nhưng bước RUN không chạy lại. Hãy giải thích cache behavior và cách chủ động làm mới bước mà không dùng token làm cache key.
-7. Một build stage có secret mount nhưng script in token ra stdout. Secret có thể xuất hiện ở đâu?
-8. Một pipeline build từ pull request không tin cậy yêu cầu SSH key có quyền đọc nhiều repository. Hãy đề xuất cách giới hạn quyền và quyết định có cấp secret cho job hay không.
-9. Vì sao multi-stage build giúp image runtime không chứa stage tải source, nhưng không thay thế việc quản lý builder cache?
+1. A Dockerfile uses `ARG PRIVATE_TOKEN`, passes the token at build time, and unsets the variable inside `RUN`. Why does this still risk exposing the credential?
+2. A `RUN --mount=type=secret` step reads a token and writes it to `/root/.config/tool`. What happens to the created file, and why does the temporary mount not protect that destination file?
+3. Why are secret mounts typically suited for npm registry tokens, whereas SSH mounts suit Git repositories accessed over SSH?
+4. When using SSH agent forwarding, where does the private key live, and what capabilities does the process inside `RUN` receive?
+5. Why must `known_hosts` be verified through a trusted channel instead of blindly trusting `ssh-keyscan` results?
+6. BuildKit cached a private package installation step. The token changed, yet the `RUN` step did not rerun. Explain this caching behavior and how to intentionally refresh the step without using the token as a cache key.
+7. A build stage uses a secret mount, but a script prints the token to stdout. Where could the secret appear?
+8. A pipeline building an untrusted pull request asks for an SSH key with read access across multiple repositories. Propose how to restrict permissions and decide whether to grant the secret to that job.
+9. Why do multi-stage builds keep the source-fetching stage out of the runtime image, yet do not replace managing builder caches?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Không truyền token hoặc private key bằng ARG, ENV hay COPY vào image.
-- BuildKit RUN --mount=type=secret cấp file hoặc biến môi trường nhạy cảm cho đúng bước build; --secret truyền dữ liệu từ CLI hoặc pipeline.
-- RUN --mount=type=ssh cung cấp SSH agent socket hoặc credential SSH cho bước cần truy cập repository riêng tư; --ssh kết nối agent hoặc key từ máy build.
-- Secret và SSH mount tự chúng không được lưu vào layer, nhưng lệnh build vẫn có thể làm lộ hoặc sao chép credential ra log, file, artifact hay cache.
-- Nội dung secret không tự làm thay đổi cache key thông thường. Dùng revision không nhạy cảm hoặc chủ động làm mới cache khi cần chạy lại bước.
-- Pin commit, xác minh host key, giới hạn quyền deploy key và chỉ cấp secret cho build đáng tin cậy.
-- Multi-stage giúp tách dependency riêng tư và công cụ build khỏi image runtime; vẫn phải quản lý intermediate layer, cache và artifact theo chính sách bảo mật.
+- Never pass tokens or private keys using `ARG`, `ENV`, or `COPY` into an image.
+- BuildKit `RUN --mount=type=secret` supplies sensitive files or environment variables strictly to the target build step; `--secret` passes the data from the CLI or pipeline.
+- `RUN --mount=type=ssh` provides an SSH agent socket or SSH credentials to a step accessing private repositories; `--ssh` connects the agent or key from the build machine.
+- Secret and SSH mounts themselves are not saved into layers, yet build commands can still leak or copy credentials into logs, files, artifacts, or caches.
+- Secret contents do not automatically change standard cache keys. Use a non-sensitive revision or intentionally refresh cache when a step must rerun.
+- Pin commits, verify host keys, restrict deploy key scopes, and grant secrets only to trusted builds.
+- Multi-stage builds separate private dependencies and build tools from runtime images; intermediate layers, caches, and artifacts must still be managed under security policy.

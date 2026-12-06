@@ -1,107 +1,107 @@
-# Thiết kế sự kiện bất biến và phân biệt sự kiện với lệnh
+# Designing immutable events and distinguishing events from commands
 
-## Mục tiêu
+## Objectives
 
-Trong hệ thống event streaming, một message có thể biểu diễn yêu cầu cần xử lý hoặc một sự việc đã xảy ra. Hai ý nghĩa này quyết định cách đặt tên, phát hành, định tuyến, lưu trữ và xử lý message. Nếu nhầm command với event, consumer có thể thực hiện một hành động nhiều lần hoặc hiểu một yêu cầu chưa được chấp nhận như một sự thật đã hoàn tất.
+In an event streaming system, a message can represent either a request to be processed or a fact that has already happened. These two meanings determine how the message is named, published, routed, stored, and processed. Confusing a command with an event can cause consumers to execute an action multiple times or interpret an unaccepted request as a completed fact.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt command (lệnh) với event (sự kiện) dựa trên ý nghĩa nghiệp vụ và thời điểm phát sinh.
-- Thiết kế event bất biến, có danh tính ổn định và payload đủ ngữ cảnh.
-- Phân biệt `eventId`, `aggregateVersion` và Kafka `offset`.
-- Chọn event key để giữ thứ tự các sự kiện của cùng một aggregate trong một partition.
-- Thiết kế schema có khả năng tiến hóa và consumer có khả năng xử lý message trùng.
-- Giải thích cách phát hành event sau khi thay đổi nghiệp vụ được commit, kể cả khi ứng dụng dùng database cùng Kafka.
+- Distinguish commands from events based on business meaning and time of emission.
+- Design immutable events with stable identity and sufficiently contextualized payloads.
+- Distinguish `eventId`, `aggregateVersion`, and Kafka `offset`.
+- Choose an event key to preserve ordering of events belonging to the same aggregate within a partition.
+- Design evolvable schemas and consumers capable of handling duplicate messages.
+- Explain how to publish events after business changes are committed, including when applications use both a database and Kafka.
 
-## 1. Bắt đầu từ một tình huống nghiệp vụ
+## 1. Starting from a business scenario
 
-Giả sử một cửa hàng có API nhận yêu cầu tạo đơn hàng. Khi khách hàng nhấn nút đặt hàng, ứng dụng nhận một yêu cầu `CreateOrder`. Hệ thống kiểm tra khách hàng, sản phẩm, tồn kho và các quy tắc nghiệp vụ. Chỉ khi thao tác thành công, đơn hàng mới được tạo và hệ thống mới có sự kiện `OrderCreated` để thông báo cho các thành phần khác.
+Suppose a store exposes an API accepting order creation requests. When a customer clicks the place-order button, the application receives a `CreateOrder` request. The system checks the customer, products, inventory, and business rules. Only when the operation succeeds is the order created and the system has an `OrderCreated` event to notify other components.
 
-Hai message có quan hệ với nhau nhưng không thể thay thế cho nhau:
+The two messages are related yet not interchangeable:
 
-- `CreateOrder` diễn đạt điều người gọi muốn hệ thống thực hiện.
-- `OrderCreated` diễn đạt sự thật rằng một đơn hàng đã được tạo thành công.
+- `CreateOrder` expresses what the caller wants the system to perform.
+- `OrderCreated` expresses the fact that an order was successfully created.
 
 ```mermaid
 sequenceDiagram
-    participant Client as Ứng dụng khách
+    participant Client as Client application
     participant App as Order service
     participant DB as Database
     participant K as Kafka
     participant B as Billing service
     Client->>App: CreateOrder (command)
-    App->>App: Kiểm tra quy tắc nghiệp vụ
-    alt Yêu cầu hợp lệ
-        App->>DB: Lưu đơn hàng và outbox event
+    App->>App: Validate business rules
+    alt Request valid
+        App->>DB: Save order and outbox event
         DB-->>App: Commit
         App->>K: OrderCreated (event)
         K-->>B: OrderCreated
-        App-->>Client: Kết quả tạo đơn thành công
-    else Yêu cầu không hợp lệ
-        App-->>Client: Từ chối command / trả lỗi
+        App-->>Client: Order created successfully
+    else Request invalid
+        App-->>Client: Reject command / return error
     end
 ```
 
-Nếu địa chỉ giao hàng không hợp lệ hoặc sản phẩm không còn khả dụng, command có thể bị từ chối. Khi đó không được phát hành `OrderCreated`, vì sự kiện này khẳng định đơn hàng đã tồn tại. Một kết quả từ chối có thể được trả trực tiếp cho người gọi; nếu nghiệp vụ cần thông báo bất đồng bộ cho hệ thống khác, ứng dụng có thể phát một event riêng mô tả việc từ chối.
+If the shipping address is invalid or a product is out of stock, the command may be rejected. In that case, `OrderCreated` must not be emitted, because that event asserts the order exists. A rejection result can be returned directly to the caller; if business logic requires notifying other systems asynchronously, the application can emit a separate event describing the rejection.
 
-## 2. Phân biệt command và event
+## 2. Distinguishing commands and events
 
-| Khía cạnh | Command (lệnh) | Event (sự kiện) |
+| Aspect | Command | Event |
 |---|---|---|
-| Ý nghĩa | Yêu cầu một hành động | Ghi nhận một sự việc đã xảy ra |
-| Cách đặt tên | Động từ mệnh lệnh: `CreateOrder`, `CancelOrder` | Sự kiện ở quá khứ: `OrderCreated`, `OrderCancelled` |
-| Thời điểm | Trước khi hành động được quyết định hoặc thực hiện | Sau khi sự việc đã xảy ra |
-| Kết quả | Có thể thành công, thất bại hoặc bị từ chối | Không thể từ chối một sự thật đã được ghi nhận; consumer có thể phản ứng hoặc bỏ qua |
-| Người nhận | Thường có một handler chịu trách nhiệm xử lý | Có thể có nhiều subscriber độc lập |
-| Mục đích | Điều khiển hành vi của một thành phần | Thông báo sự thật để các thành phần phối hợp |
-| Ví dụ | `ReserveInventory`, `CapturePayment` | `InventoryReserved`, `PaymentCaptured` |
+| Meaning | Requests an action | Records a fact that already occurred |
+| Naming | Imperative verb: `CreateOrder`, `CancelOrder` | Past tense event: `OrderCreated`, `OrderCancelled` |
+| Timing | Before the action is decided or executed | After the fact has occurred |
+| Outcome | Can succeed, fail, or be rejected | Cannot reject an already recorded fact; consumers may react or ignore |
+| Recipient | Typically one responsible handler | Can have multiple independent subscribers |
+| Purpose | Drive behavior of a component | Announce facts so components coordinate |
+| Examples | `ReserveInventory`, `CapturePayment` | `InventoryReserved`, `PaymentCaptured` |
 
-Tên gọi phải phản ánh ngữ nghĩa, không chỉ phản ánh cấu trúc JSON hay công nghệ truyền tải. `CreateOrder` vẫn là command dù nó được gửi qua Kafka. `OrderCreated` vẫn là event dù nó được gửi qua HTTP webhook. Kafka không tự biến một message thành event; chính hợp đồng nghiệp vụ quyết định ý nghĩa của message.
+Naming should reflect semantics, not just JSON structure or transport technology. `CreateOrder` remains a command even if sent over Kafka. `OrderCreated` remains an event even if delivered via an HTTP webhook. Kafka does not turn a message into an event; the business contract defines the message's meaning.
 
-Một command có thể được gửi qua một API đồng bộ, một hàng đợi hoặc một Kafka topic. Nếu dùng Kafka để phân phối command, hãy thiết kế consumer group như một nhóm xử lý công việc: các instance trong cùng group chia nhau xử lý mỗi record. Không tạo nhiều group độc lập cho cùng command nếu mỗi group không được phép thực hiện lại cùng một hành động. Với event, nhiều service thường dùng các consumer group riêng để mỗi service nhận được bản sao luồng sự kiện và xây dựng trạng thái riêng.
+A command can be sent over a synchronous API, a queue, or a Kafka topic. If using Kafka to distribute commands, design the consumer group as a competing-consumer worker group: instances in the same group share processing of each record. Do not create multiple independent groups for the same command unless each group is meant to repeat the same action. For events, multiple services typically use separate consumer groups so each service receives its own copy of the event stream and maintains independent state.
 
-Command và event đều có thể được biểu diễn bằng object bất biến trong Java. Điểm khác nhau quan trọng là ý nghĩa nghiệp vụ: command yêu cầu hệ thống thay đổi trạng thái; event xác nhận một thay đổi hoặc sự việc đã xảy ra. Vì vậy, một object `CreateOrderCommand` bất biến về mặt cấu trúc vẫn không phải là event.
+Both commands and events can be modeled as immutable objects in Java. The key difference lies in business semantics: a command asks the system to change state; an event confirms a change or occurrence that has already happened. Thus, a structurally immutable `CreateOrderCommand` object is still not an event.
 
-## 3. Event bất biến có nghĩa là gì?
+## 3. What does an immutable event mean?
 
-Một event mô tả sự thật tại thời điểm phát sinh. Sau khi event đã được công bố cho các subscriber, producer không được âm thầm thay đổi ý nghĩa hoặc sửa payload cũ để phản ánh trạng thái hiện tại. Consumer có thể đã đọc event, lưu bản sao, gửi email hoặc tạo dữ liệu đối soát dựa trên nội dung ban đầu. Nếu nội dung cũ bị thay đổi, các hệ thống sẽ không còn cùng hiểu một lịch sử nghiệp vụ.
+An event describes a fact at the moment it occurred. Once an event has been published to subscribers, the producer must not silently change its meaning or alter the old payload to reflect current state. Consumers may already have read the event, persisted a copy, sent emails, or generated reconciliation records based on the original content. If past content changes, systems no longer share a consistent business history.
 
-Ví dụ, `OrderCreated` ghi nhận đơn hàng được tạo với tổng tiền 500.000 VND. Sau đó phát hiện hệ thống tính sai phí vận chuyển. Không sửa bản ghi `OrderCreated` thành 520.000 VND. Hãy phát một event mới, chẳng hạn `OrderShippingFeeCorrected` hoặc `OrderAmountAdjusted`, kèm mã đơn hàng, số tiền điều chỉnh, lý do và tham chiếu đến dữ liệu liên quan. Lịch sử khi đó thể hiện cả sự kiện ban đầu lẫn việc hiệu chỉnh.
+For example, `OrderCreated` records an order created with a total amount of 500,000 VND. Later, the system discovers shipping fees were miscalculated. Do not mutate the `OrderCreated` record to 520,000 VND. Emit a new event, such as `OrderShippingFeeCorrected` or `OrderAmountAdjusted`, carrying the order ID, adjustment amount, reason, and reference to related data. History then captures both the original event and the correction.
 
-Tính bất biến gồm các nguyên tắc:
+Immutability encompasses the following principles:
 
-1. **Không sửa lại sự thật đã công bố.** Nếu nghiệp vụ thay đổi sau đó, phát event mới diễn tả thay đổi đó.
-2. **Danh tính event ổn định.** Một event được retry hoặc gửi lại phải giữ nguyên `eventId`; không tạo ID mới chỉ vì lần gửi trước chưa nhận được xác nhận.
-3. **Ý nghĩa event ổn định.** Không tái sử dụng tên `OrderCreated` cho một nghiệp vụ khác hoặc thay đổi ý nghĩa của field hiện có mà không có chiến lược tương thích.
-4. **Dữ liệu mô tả thời điểm phát sinh.** Không dùng event cũ như một bản đọc trực tiếp trạng thái hiện tại của database.
-5. **Mọi hiệu chỉnh đều có dấu vết.** Ghi nhận sự kiện điều chỉnh, hủy hoặc bù trừ để subscriber có thể cập nhật trạng thái của họ.
+1. **Never rewrite published facts.** If business state changes later, emit a new event describing that change.
+2. **Stable event identity.** An event retried or resent must retain the same `eventId`; do not mint a new ID just because the previous send lacked acknowledgment.
+3. **Stable event semantics.** Do not repurpose `OrderCreated` for a different business process or change the meaning of existing fields without a compatibility strategy.
+4. **Data describes the moment of occurrence.** Do not use old events as a live snapshot of current database state.
+5. **Every correction leaves a trail.** Record adjustment, cancellation, or compensation events so subscribers can update their state.
 
-### Bất biến của event và vòng đời lưu trữ Kafka
+### Event immutability and Kafka storage lifecycle
 
-Kafka ghi record nối tiếp vào partition log; ứng dụng không cập nhật một record cũ tại chỗ như cập nhật một hàng trong database. Tuy vậy, không nên suy ra rằng mọi record sẽ được lưu vĩnh viễn. Chính sách retention có thể xóa record cũ theo thời gian hoặc dung lượng. Topic compacted có thể giữ lại giá trị mới nhất theo key và loại bỏ các record cũ hơn cùng key; tombstone cũng có thể được dùng để biểu thị việc xóa key trong log compacted.
+Kafka appends records sequentially to partition logs; applications do not update old records in place like updating a database row. Still, do not infer that every record is stored forever. Retention policies can delete old records by time or size. Compacted topics can keep only the latest value per key and drop older records for that key; tombstones can also mark key deletion in a compacted log.
 
-Do đó, tính bất biến là cam kết về ý nghĩa của event và cách producer công bố dữ liệu. Nó không đồng nghĩa Kafka là kho lưu trữ lịch sử vô thời hạn. Nếu nghiệp vụ cần lưu toàn bộ lịch sử để kiểm toán hoặc tái dựng trạng thái, phải thiết kế retention, lưu trữ dài hạn, backup và quyền truy cập phù hợp.
+Therefore, immutability is a commitment regarding event meaning and how producers publish data. It does not mean Kafka is an indefinite historical archive. If business requirements demand full history for auditing or state reconstruction, design retention, long-term storage, backups, and access controls appropriately.
 
-Event streaming cũng không tự động đồng nghĩa với event sourcing. Trong event streaming, event thường được phát để các hệ thống tích hợp và xây dựng projection; topic có thể có retention hữu hạn hoặc compaction. Event sourcing dùng một event store làm nguồn sự thật để tái dựng trạng thái aggregate, nên cần bảo đảm đầy đủ lịch sử và quy tắc replay. Hãy xác định rõ mục tiêu trước khi chọn chính sách lưu trữ.
+Event streaming is also not automatically synonymous with event sourcing. In event streaming, events are typically emitted for system integration and building projections; topics can have finite retention or compaction. Event sourcing uses an event store as the source of truth to rebuild aggregate state, requiring complete history and well-defined replay rules. Clarify the goal before selecting storage policies.
 
-## 4. Thiết kế hợp đồng event
+## 4. Designing the event contract
 
-Một event contract cần trả lời được: sự kiện gì đã xảy ra, với đối tượng nghiệp vụ nào, xảy ra khi nào, phiên bản trạng thái nào và subscriber cần dữ liệu nào để phản ứng. Có thể đặt metadata trong một envelope bao quanh payload nghiệp vụ.
+An event contract needs to answer: what happened, to which business entity, when did it happen, which state version is it, and what data do subscribers need to react? Metadata can live in an envelope wrapping the business payload.
 
-### 4.1. Các trường thường dùng
+### 4.1. Commonly used fields
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Note |
 |---|---|---|
-| `eventId` | Định danh duy nhất của event | Giữ nguyên khi retry hoặc phát lại cùng event |
-| `eventType` | Tên loại sự kiện, ví dụ `OrderCreated` | Dùng tên ổn định, có ý nghĩa nghiệp vụ |
-| `schemaVersion` | Phiên bản cấu trúc hợp đồng | Không phải offset hoặc phiên bản aggregate |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra | Phân biệt với thời điểm broker ghi nhận record |
-| `aggregateType` | Loại đối tượng sở hữu sự kiện | Ví dụ `Order` hoặc `Payment` |
-| `aggregateId` | Định danh aggregate | Thường được dùng làm Kafka record key |
-| `aggregateVersion` | Phiên bản tăng dần của aggregate sau thay đổi | Giúp phát hiện thiếu, trùng hoặc sai thứ tự sự kiện của aggregate |
-| `data` | Payload mô tả sự kiện | Chỉ chứa dữ liệu cần thiết để hiểu sự thật và xử lý hợp đồng |
+| `eventId` | Unique identifier of the event | Keep unchanged on retry or replay of the same event |
+| `eventType` | Event type name, e.g., `OrderCreated` | Use stable, business-meaningful names |
+| `schemaVersion` | Contract structure version | Not the offset or aggregate version |
+| `occurredAt` | Business occurrence time | Distinguish from when the broker recorded the record |
+| `aggregateType` | Type of entity owning the event | E.g., `Order` or `Payment` |
+| `aggregateId` | Aggregate identifier | Commonly used as Kafka record key |
+| `aggregateVersion` | Incrementing version of aggregate after change | Helps detect missing, duplicate, or out-of-order aggregate events |
+| `data` | Payload describing the event | Contains only data needed to understand the fact and fulfill the contract |
 
-Ví dụ event `OrderCreated` ở dạng JSON:
+Example `OrderCreated` event in JSON:
 
 ```json
 {
@@ -121,42 +121,42 @@ Ví dụ event `OrderCreated` ở dạng JSON:
 }
 ```
 
-`eventId` là danh tính nghiệp vụ của event. `aggregateVersion` cho biết thứ tự thay đổi của một đơn hàng. Kafka `offset` cho biết vị trí record trong một partition cụ thể. Ba trường này giải quyết ba vấn đề khác nhau và không thể dùng thay thế cho nhau.
+`eventId` is the business identity of the event. `aggregateVersion` indicates the sequence of changes to an order. Kafka `offset` indicates the record's position within a specific partition. These three fields solve three distinct problems and cannot substitute for one another.
 
-### 4.2. Event ID, aggregate version và Kafka offset
+### 4.2. Event ID, aggregate version, and Kafka offset
 
-| Giá trị | Phạm vi | Dùng để |
+| Value | Scope | Used to |
 |---|---|---|
-| `eventId` | Danh tính event xuyên suốt các lần gửi | Deduplicate, trace và đối chiếu cùng một event |
-| `aggregateVersion` | Một aggregate, ví dụ một `orderId` | Kiểm tra chuỗi thay đổi của aggregate và phát hiện version bị thiếu |
-| `(topic, partition, offset)` | Vị trí trong một Kafka partition | Resume consumer, đọc lại log và xác định vị trí record |
+| `eventId` | Event identity across delivery attempts | Deduplicate, trace, and correlate the same event |
+| `aggregateVersion` | One aggregate, e.g., one `orderId` | Validate aggregate change sequence and detect missing versions |
+| `(topic, partition, offset)` | Position in a Kafka partition | Resume consumer, reread log, and locate records |
 
-Giả sử `OrderCreated` có `eventId=E-100`, được ghi ở `orders.events-2` offset `41`. Khi producer gửi lại cùng event do mất xác nhận, Kafka có thể ghi một record khác ở offset `42` nhưng payload vẫn có `eventId=E-100`. Consumer dùng offset để theo dõi vị trí đọc, nhưng dùng event ID để nhận biết đây là cùng một sự kiện nghiệp vụ.
+Suppose `OrderCreated` has `eventId=E-100`, written at `orders.events-2` offset `41`. When the producer resends the same event due to a lost acknowledgment, Kafka may write another record at offset `42` while the payload still carries `eventId=E-100`. Consumers use offset to track read progress, and use event ID to recognize that this is the same business event.
 
-Offset chỉ tăng trong phạm vi một partition, không phải số thứ tự toàn topic. Không dùng offset làm mã event hoặc so sánh offset giữa hai partition để suy ra thứ tự nghiệp vụ. Tương tự, `occurredAt` có thể trùng hoặc lệch do đồng hồ giữa các máy; timestamp không thay thế cho version hoặc offset.
+Offsets only increase within a single partition, not as a topic-wide sequence number. Never use offset as an event ID or compare offsets between two partitions to infer business order. Likewise, `occurredAt` can collide or drift due to machine clocks; timestamps do not replace version or offset.
 
-### 4.3. Key và thứ tự sự kiện
+### 4.3. Keys and event ordering
 
-Nếu các sự kiện của cùng một đơn hàng phải được xử lý theo thứ tự, hãy dùng `aggregateId` làm record key. Ví dụ `OrderCreated`, `OrderPaid` và `OrderCancelled` của `ORD-2026-001` đều dùng key `ORD-2026-001`. Với cùng partitioning strategy và số partition ổn định, các record cùng key được định tuyến về cùng partition, nơi Kafka duy trì thứ tự append.
+If events of the same order must be processed sequentially, use `aggregateId` as the record key. For example, `OrderCreated`, `OrderPaid`, and `OrderCancelled` for `ORD-2026-001` all use key `ORD-2026-001`. With a consistent partitioning strategy and stable partition count, records sharing the same key route to the same partition, where Kafka preserves append order.
 
-Kafka chỉ đảm bảo thứ tự trong một partition. Nó không tạo thứ tự toàn cục giữa nhiều partition. Nếu tăng số partition, phép ánh xạ key sang partition có thể thay đổi; cần đánh giá tác động tới ordering khi mở rộng topic có yêu cầu thứ tự nghiêm ngặt. Consumer nên kiểm tra `aggregateVersion` khi thứ tự nghiệp vụ là điều kiện quan trọng, thay vì chỉ dựa vào timestamp.
+Kafka only guarantees order within one partition. It creates no global ordering across multiple partitions. If the partition count increases, the key-to-partition mapping can change; evaluate ordering impact when scaling topics with strict ordering requirements. Consumers should inspect `aggregateVersion` when business order is critical rather than relying solely on timestamps.
 
-### 4.4. Payload đủ nghĩa nhưng không phình to
+### 4.4. Meaningful payload without bloat
 
-Event nên chứa các dữ liệu subscriber cần để hiểu sự thật mà không phải gọi ngược producer cho mọi field. Ví dụ `PaymentCaptured` nên có `paymentId`, `orderId`, số tiền, loại tiền và mã tham chiếu giao dịch. Nhưng không nên đính kèm toàn bộ hồ sơ khách hàng, lịch sử giỏ hàng và mọi dữ liệu không liên quan chỉ vì chúng đang có sẵn trong memory.
+An event should contain the data subscribers need to understand the fact without calling back to the producer for every field. For instance, `PaymentCaptured` should include `paymentId`, `orderId`, amount, currency, and transaction reference. However, do not attach the entire customer profile, cart history, and unrelated data merely because they happen to sit in memory.
 
-Tránh hai cực đoan:
+Avoid two extremes:
 
-- Event chỉ chứa một ID khiến mọi consumer phải gọi đồng bộ sang service phát event để lấy phần dữ liệu còn thiếu. Điều này tạo phụ thuộc thời gian chạy và làm replay khó khăn khi service nguồn thay đổi hoặc ngừng hoạt động.
-- Event chứa toàn bộ database entity hoặc một object lớn gắn chặt với cấu trúc nội bộ của service. Điều này làm lộ chi tiết triển khai, tăng payload và khiến thay đổi database ảnh hưởng tới subscriber.
+- Events carrying only an ID, forcing every consumer to synchronously call the emitting service to fetch missing data. This creates runtime coupling and makes replay difficult when the source service changes or goes down.
+- Events embedding an entire database entity or a large object tightly coupled to the service's internal structure. This leaks implementation details, bloats payloads, and makes database changes break subscribers.
 
-Hãy công bố các sự thật nghiệp vụ cần thiết, dùng ID để liên kết tới đối tượng liên quan và hạn chế dữ liệu nhạy cảm. Nếu event chứa thông tin cá nhân, xác định rõ mục đích sử dụng, thời hạn lưu, quyền truy cập và yêu cầu xóa/ẩn danh của hệ thống.
+Publish the necessary business facts, use IDs to link to related entities, and limit sensitive data. If an event contains personal information, clearly define usage purpose, retention duration, access permissions, and deletion/anonymization requirements.
 
-## 5. Biểu diễn command và event bằng Java
+## 5. Representing commands and events in Java
 
-Java `record` phù hợp để biểu diễn message contract vì các component được khai báo rõ và không có setter. Tuy nhiên, record chỉ bất biến nông: nếu component tham chiếu tới một `List` có thể sửa, người gọi vẫn có thể thay đổi nội dung list. Vì vậy cần sao chép collection ở constructor và ưu tiên các kiểu dữ liệu bất biến.
+Java `record` is well suited for modeling message contracts because components are explicitly declared with no setters. However, records are only shallowly immutable: if a component references a mutable `List`, callers can still modify the list contents. Copy collections in the constructor and prefer immutable types.
 
-Ví dụ sau dùng Java 17 trở lên:
+The following example uses Java 17 or newer:
 
 ```java
 import java.util.List;
@@ -177,7 +177,7 @@ public record OrderLine(
     }
 }
 
-// Command: yêu cầu tạo đơn hàng.
+// Command: request to create an order.
 public record CreateOrderCommand(
         UUID commandId,
         String orderId,
@@ -195,7 +195,7 @@ public record CreateOrderCommand(
     }
 }
 
-// Event payload: xác nhận đơn hàng đã được tạo.
+// Event payload: confirms an order has been created.
 public record OrderCreated(
         String orderId,
         String customerId,
@@ -212,7 +212,7 @@ public record OrderCreated(
     }
 }
 
-// Envelope chứa metadata dùng chung cho các loại event.
+// Envelope holding shared metadata across event types.
 public record EventEnvelope<T>(
         UUID eventId,
         String eventType,
@@ -237,14 +237,14 @@ public record EventEnvelope<T>(
 }
 ```
 
-`CreateOrderCommand` có `commandId` để ứng dụng nhận biết yêu cầu được gửi lặp. `OrderCreated` mô tả kết quả nghiệp vụ. Hai kiểu có thể dùng chung `OrderLine`, nhưng không nên dùng chung một class tổng quát có field `status`, `action` hoặc `isCommand` để biểu diễn mọi ý nghĩa message.
+`CreateOrderCommand` includes `commandId` so the application can recognize duplicate requests. `OrderCreated` describes the business outcome. Both types can share `OrderLine`, but avoid sharing a single generic class with `status`, `action`, or `isCommand` fields to represent every message intent.
 
-Handler xử lý command và tạo event sau khi kiểm tra quy tắc nghiệp vụ. Ví dụ rút gọn:
+The handler processes the command and creates the event after validating business rules. Condensed example:
 
 ```java
 public OrderCreated handle(CreateOrderCommand command) {
-    // Trong ứng dụng thực tế, kiểm tra orderId chưa tồn tại,
-    // quyền của khách hàng và các quy tắc nghiệp vụ tại đây.
+    // In a real application, verify orderId does not yet exist,
+    // customer permissions, and business rules here.
     long total = command.lines().stream()
             .mapToLong(line -> Math.multiplyExact(
                     line.unitPriceVnd(), line.quantity()))
@@ -259,11 +259,11 @@ public OrderCreated handle(CreateOrderCommand command) {
 }
 ```
 
-Đoạn code minh họa việc chuyển từ yêu cầu sang sự kiện. Ở ứng dụng thật, handler còn phải lưu trạng thái aggregate, kiểm soát trùng `commandId` và chỉ phát hành event khi thay đổi nghiệp vụ được commit. `aggregateVersion` trong envelope phải lấy từ version thực tế của aggregate sau commit, không gán một hằng số cho mọi event.
+This snippet illustrates translating a request into an event. In a real application, the handler must also persist aggregate state, guard against duplicate `commandId`, and publish the event only when business changes are committed. `aggregateVersion` in the envelope must come from the aggregate's actual post-commit version, not a hardcoded constant across all events.
 
-## 6. Phát hành event lên Kafka với Spring Kafka
+## 6. Publishing events to Kafka with Spring Kafka
 
-Giả sử ứng dụng đã tạo `EventEnvelope<OrderCreated>` sau khi xử lý thành công. Có thể serialize envelope thành JSON và gửi lên topic `orders.events`. Dùng `aggregateId` làm key để các event của cùng đơn hàng đi cùng partition.
+Suppose the application has constructed `EventEnvelope<OrderCreated>` after successful processing. You can serialize the envelope to JSON and send it to topic `orders.events`. Use `aggregateId` as the key so events for the same order go to the same partition.
 
 ```java
 @Service
@@ -292,33 +292,33 @@ public class OrderEventPublisher {
 }
 ```
 
-Ví dụ giả định producer đã cấu hình key/value serializer phù hợp với `String`. Trong ứng dụng thực tế, cần theo dõi kết quả gửi bất đồng bộ, ghi log lỗi có correlation/event ID và có chính sách retry rõ ràng. Nếu retry cùng một event, hãy gửi lại cùng `eventId` và payload.
+This example assumes the producer has configured key/value serializers compatible with `String`. In real applications, monitor asynchronous send results, log errors with correlation/event IDs, and maintain a clear retry policy. When retrying the same event, resend the exact same `eventId` and payload.
 
-### Tránh lỗi dual-write bằng Transactional Outbox
+### Avoiding dual-write bugs with Transactional Outbox
 
-Một lỗi thường gặp là ghi đơn hàng vào database rồi gửi event lên Kafka bằng hai thao tác độc lập. Nếu database commit thành công nhưng ứng dụng dừng trước khi gửi Kafka, đơn hàng đã tồn tại nhưng subscriber không nhận được event. Nếu gửi Kafka trước rồi database rollback, subscriber lại nhận thông báo về một đơn hàng chưa được tạo.
+A common mistake is writing an order to the database and then sending an event to Kafka as two independent operations. If the database commits successfully but the application stops before sending to Kafka, the order exists while subscribers never receive the event. If Kafka sends first and the database rolls back, subscribers receive notification of an order that was never created.
 
-Transactional Outbox giải quyết khoảng hở này bằng cách ghi trạng thái nghiệp vụ và một dòng outbox trong cùng transaction database:
+Transactional Outbox closes this gap by writing business state and an outbox row in the same database transaction:
 
-1. Transaction lưu đơn hàng và event cần phát hành vào bảng outbox.
-2. Một publisher đọc các dòng outbox chưa gửi và publish lên Kafka.
-3. Sau khi Kafka xác nhận, publisher đánh dấu dòng outbox đã gửi.
-4. Nếu publisher dừng sau khi Kafka nhận event nhưng trước khi cập nhật trạng thái outbox, event có thể được gửi lại. Consumer vẫn cần idempotency dựa trên `eventId`.
+1. The transaction saves the order and the event to be published in an outbox table.
+2. A publisher reads unsent outbox rows and publishes them to Kafka.
+3. After Kafka acknowledges, the publisher marks the outbox row as sent.
+4. If the publisher stops after Kafka receives the event but before updating outbox status, the event may be resent. Consumers still need idempotency based on `eventId`.
 
-Outbox bảo đảm thay đổi nghiệp vụ và ý định phát event được lưu nguyên tử trong database. Nó không tự biến toàn bộ luồng thành exactly-once end-to-end; producer và consumer vẫn phải xử lý retry, duplicate và lỗi từng bước.
+The outbox guarantees that business changes and emission intent are atomically persisted in the database. It does not by itself turn the entire flow into end-to-end exactly-once; producers and consumers must still handle retries, duplicates, and step failures.
 
-## 7. Xử lý event ở consumer
+## 7. Handling events on the consumer
 
-Một event có thể được nhiều service quan tâm. Ví dụ sau khi nhận `OrderCreated`:
+A single event can interest multiple services. For example, upon receiving `OrderCreated`:
 
-- Billing service chuẩn bị khoản phải thu.
-- Notification service gửi email xác nhận.
-- Analytics service cập nhật số liệu đơn hàng.
-- Fulfillment service bắt đầu quy trình chuẩn bị giao hàng.
+- Billing service prepares accounts receivable.
+- Notification service sends a confirmation email.
+- Analytics service updates order metrics.
+- Fulfillment service begins shipment preparation.
 
-Mỗi service dùng consumer group riêng nếu cần nhận toàn bộ luồng. Các instance thuộc cùng một group chia partition để mở rộng khả năng xử lý. Việc một service đã xử lý event không có nghĩa service khác cũng đã xử lý.
+Each service uses a separate consumer group when it needs to receive the entire stream. Instances within the same group share partitions to scale processing capacity. One service having processed an event does not mean other services have processed it.
 
-Consumer nên được thiết kế idempotent. Một cách phổ biến là lưu `eventId` đã xử lý cùng transaction với cập nhật projection:
+Consumers should be designed idempotently. A common pattern is saving the processed `eventId` in the same transaction as updating the projection:
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "billing-projection")
@@ -330,7 +330,7 @@ public void onOrderCreated(String json) throws JsonProcessingException {
 
     transactionTemplate.executeWithoutResult(status -> {
         if (processedEventRepository.existsById(event.eventId())) {
-            return; // Event này đã được áp dụng trước đó.
+            return; // This event was already applied previously.
         }
 
         billingProjection.apply(event.data());
@@ -339,80 +339,80 @@ public void onOrderCreated(String json) throws JsonProcessingException {
 }
 ```
 
-Trong ví dụ, cập nhật projection và lưu `eventId` đã xử lý phải nằm trong cùng transaction database. Nếu chỉ lưu dấu đã xử lý trước khi cập nhật projection, lỗi giữa hai thao tác có thể làm mất tác động nghiệp vụ. Nếu cập nhật projection trước nhưng không lưu dấu, lần nhận lại có thể áp dụng lần thứ hai. Cần cấu hình acknowledgment/offset commit để record chỉ được xác nhận sau khi xử lý thành công; khi xử lý thất bại, retry hoặc chuyển lỗi sang dead-letter topic theo chính sách của hệ thống.
+In this example, updating the projection and saving the processed `eventId` must reside in the same database transaction. If you only save the processed marker before updating the projection, a failure between the two steps can lose the business effect. If you update the projection first without recording the marker, redelivery can apply the effect a second time. Configure acknowledgment/offset commit so records are acknowledged only after successful processing; on failure, retry or route errors to a dead-letter topic per system policy.
 
-Đối với event theo aggregate, consumer có thể kiểm tra `aggregateVersion`:
+For per-aggregate events, consumers can inspect `aggregateVersion`:
 
-- Version bằng version mong đợi tiếp theo: áp dụng event.
-- Version nhỏ hơn hoặc bằng version đã áp dụng: event có thể là duplicate hoặc đến muộn; kiểm tra `eventId` và chính sách replay.
-- Version nhảy cóc: có thể thiếu event trước đó; tạm dừng aggregate đó, retry, đọc bù hoặc phát cảnh báo tùy yêu cầu nghiệp vụ.
+- Version equals next expected version: apply the event.
+- Version is less than or equal to the already applied version: event may be a duplicate or late arrival; check `eventId` and replay policy.
+- Version skips ahead: a prior event may be missing; pause that aggregate, retry, backfill, or raise an alert depending on business requirements.
 
-Không phải mọi consumer đều cần lưu projection version, nhưng các luồng đòi hỏi thứ tự nghiệp vụ nghiêm ngặt nên có cách phát hiện khoảng trống và xử lý sự kiện đến sai thứ tự.
+Not every consumer needs to store projection versions, but streams requiring strict business ordering should have a way to detect gaps and handle out-of-order events.
 
-## 8. Tiến hóa schema mà vẫn giữ hợp đồng ổn định
+## 8. Evolving schemas while keeping contracts stable
 
-Event được nhiều service tiêu thụ nên thay đổi schema cần được quản lý như thay đổi API công khai. Một producer có thể triển khai phiên bản mới trong khi consumer cũ vẫn đang chạy hoặc chưa được nâng cấp.
+Events are consumed by multiple services, so schema changes must be managed like public API changes. A new producer version may be deployed while older consumers are still running or not yet upgraded.
 
-Các nguyên tắc thường dùng:
+Common principles:
 
-- Ưu tiên thêm field tùy chọn có giá trị mặc định hoặc quy tắc xử lý rõ ràng.
-- Không đổi ý nghĩa của field hiện có, không đổi kiểu dữ liệu theo cách consumer cũ không đọc được.
-- Khi bỏ field, thực hiện theo lộ trình tương thích: ngừng sử dụng, quan sát subscriber, rồi mới loại bỏ trong phiên bản phù hợp.
-- Không tái sử dụng tên field cũ cho ý nghĩa mới.
-- Quản lý schema bằng JSON Schema, Avro hoặc Protobuf và dùng Schema Registry nếu hệ thống cần kiểm soát compatibility tập trung.
-- Phân biệt `schemaVersion` với `aggregateVersion`: schema version mô tả cấu trúc message; aggregate version mô tả thứ tự thay đổi của một đối tượng nghiệp vụ.
+- Prefer adding optional fields with default values or clear handling rules.
+- Never change the meaning of existing fields or alter data types in a way older consumers cannot read.
+- When removing fields, follow a compatibility deprecation path: mark deprecated, monitor subscribers, and only remove in an appropriate version.
+- Never reuse an old field name for a new meaning.
+- Manage schemas using JSON Schema, Avro, or Protobuf, and use a Schema Registry if centralized compatibility enforcement is needed.
+- Distinguish `schemaVersion` from `aggregateVersion`: schema version describes message structure; aggregate version describes change sequence of a business entity.
 
-Ví dụ, phiên bản đầu của `OrderCreated` có `orderId`, `customerId` và `totalAmount`. Phiên bản sau bổ sung `salesChannel` dạng tùy chọn. Consumer cũ có thể bỏ qua field mới; consumer mới có thể xử lý giá trị vắng mặt bằng một mặc định đã thống nhất. Nếu đổi `totalAmount` từ số nguyên VND sang chuỗi tiền tệ tự do mà không có migration, consumer có thể parse sai hoặc tính toán sai.
+For example, the initial version of `OrderCreated` has `orderId`, `customerId`, and `totalAmount`. A later version adds an optional `salesChannel`. Older consumers can ignore the new field; newer consumers can handle a missing value using an agreed default. If `totalAmount` were changed from a VND integer to a free-form currency string without migration, consumers could misparse or miscalculate.
 
-Một event type nên mô tả một sự thật có ý nghĩa. Không dùng cùng tên `OrderUpdated` cho mọi thay đổi không liên quan nếu subscriber cần biết chính xác điều gì đã xảy ra. Các tên cụ thể như `OrderAddressChanged`, `OrderItemAdded` hoặc `OrderCancelled` giúp consumer phản ứng đúng và làm hợp đồng dễ hiểu hơn.
+One event type should describe one meaningful fact. Do not use a single `OrderUpdated` name for all unrelated changes if subscribers need to know precisely what happened. Specific names like `OrderAddressChanged`, `OrderItemAdded`, or `OrderCancelled` help consumers react accurately and make contracts easier to understand.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Lỗi | Hậu quả | Cách thiết kế tốt hơn |
+| Mistake | Consequence | Better design |
 |---|---|---|
-| Phát `OrderCreated` ngay khi nhận `CreateOrder` | Subscriber tưởng đơn hàng đã tồn tại dù command có thể thất bại | Chỉ phát event sau khi nghiệp vụ tạo đơn thành công và được commit |
-| Dùng tên command làm tên event | Consumer không biết message là yêu cầu hay sự thật | Đặt tên command ở dạng mệnh lệnh, event ở dạng sự kiện đã xảy ra |
-| Sửa payload event cũ khi dữ liệu thay đổi | Các subscriber có lịch sử khác nhau | Phát event hiệu chỉnh hoặc bù trừ mới |
-| Dùng Kafka offset làm event ID | Retry tạo offset mới nên không nhận ra duplicate | Dùng `eventId` ổn định, giữ offset cho vị trí đọc |
-| Dùng timestamp để đảm bảo thứ tự aggregate | Đồng hồ lệch hoặc event có cùng timestamp | Dùng key theo aggregate, thứ tự partition và `aggregateVersion` |
-| Cho mọi service xử lý cùng command qua nhiều group | Một yêu cầu có thể bị thực hiện nhiều lần | Định tuyến command tới một logical handler; dùng event để fan-out kết quả |
-| Consumer giả định chỉ nhận một lần | Retry/rebalance gây áp dụng nghiệp vụ trùng | Dùng idempotency key và lưu dấu xử lý nguyên tử với cập nhật dữ liệu |
-| Event chỉ chứa ID và bắt consumer gọi ngược producer | Tăng coupling, phụ thuộc availability và khó replay | Đưa đủ dữ liệu nghiệp vụ cần thiết vào payload |
-| Event chứa toàn bộ entity nội bộ | Contract lớn, lộ mô hình database và khó tiến hóa | Công bố payload nhỏ, ổn định theo ngôn ngữ nghiệp vụ |
-| Coi topic là kho lịch sử vĩnh viễn | Retention hoặc compaction có thể loại bỏ record cũ | Thiết kế chính sách lưu trữ và archive theo yêu cầu replay/audit |
+| Emitting `OrderCreated` immediately upon receiving `CreateOrder` | Subscribers assume the order exists even though the command may fail | Emit the event only after order creation succeeds and commits |
+| Using command names as event names | Consumers cannot tell whether a message is a request or a fact | Name commands imperatively, events as past facts |
+| Editing old event payloads when data changes | Subscribers hold inconsistent histories | Emit a new adjustment or compensating event |
+| Using Kafka offset as event ID | Retries get new offsets, failing duplicate detection | Use a stable `eventId` and reserve offset for read position |
+| Using timestamps to guarantee aggregate order | Clock skew or identical timestamps | Use aggregate key, partition order, and `aggregateVersion` |
+| Letting every service process the same command across multiple groups | A single request may be executed multiple times | Route commands to one logical handler; use events to fan out outcomes |
+| Assuming consumers receive messages only once | Retries/rebalances cause duplicate business effects | Use idempotency keys and persist processed markers atomically with data updates |
+| Events carry only IDs and force consumers to call back to producer | Increases coupling, availability dependency, and hinders replay | Include essential business data in the payload |
+| Events embed entire internal database entities | Bloated contracts, leaked DB model, hard to evolve | Publish small, stable payloads in business terms |
+| Treating topics as permanent historical archives | Retention or compaction can drop old records | Design storage and archiving policies per replay/audit needs |
 
-## 10. Checklist trước khi công bố một event
+## 10. Checklist before publishing an event
 
-Trước khi đưa event contract vào sử dụng, hãy tự kiểm tra:
+Before putting an event contract into use, check:
 
-- [ ] Tên event mô tả một sự thật đã xảy ra và dùng cách gọi nhất quán.
-- [ ] Event chỉ được phát khi thay đổi nghiệp vụ tương ứng đã thành công.
-- [ ] `eventId` duy nhất, ổn định qua retry và có thể dùng để deduplicate.
-- [ ] Payload có đủ ngữ cảnh cho subscriber nhưng không sao chép cả database entity.
-- [ ] `occurredAt`, `aggregateId`, `aggregateVersion` có ý nghĩa và quy tắc tạo rõ ràng.
-- [ ] Kafka key phù hợp với yêu cầu ordering; nhóm event của cùng aggregate được định tuyến nhất quán.
-- [ ] Schema có quy tắc compatibility và consumer xử lý field tùy chọn.
-- [ ] Producer có retry/observability; consumer có idempotency và xử lý lỗi.
-- [ ] Chính sách retention/compaction phù hợp với nhu cầu replay, audit và lưu trữ.
-- [ ] Dữ liệu nhạy cảm được giới hạn và bảo vệ theo yêu cầu của hệ thống.
+- [ ] Event name describes a fact that already happened and follows consistent naming.
+- [ ] Event is emitted only after the corresponding business change succeeds.
+- [ ] `eventId` is unique, stable across retries, and usable for deduplication.
+- [ ] Payload provides enough context for subscribers without copying the whole database entity.
+- [ ] `occurredAt`, `aggregateId`, and `aggregateVersion` have clear semantics and generation rules.
+- [ ] Kafka key matches ordering requirements; events of the same aggregate route consistently.
+- [ ] Schema has compatibility rules and consumers handle optional fields.
+- [ ] Producer has retries/observability; consumer has idempotency and error handling.
+- [ ] Retention/compaction policies align with replay, audit, and storage requirements.
+- [ ] Sensitive data is minimized and protected per system requirements.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao `CreateOrder` là command nhưng `OrderCreated` là event dù hai message có thể chứa cùng `orderId`?
-2. Nếu command bị từ chối vì hết hàng, event nào không được phát? Khi nào cần một event riêng mô tả việc từ chối?
-3. Vì sao một event đã công bố không nên bị sửa payload? Hãy mô tả cách ghi nhận việc điều chỉnh tổng tiền đơn hàng.
-4. `eventId`, `aggregateVersion` và Kafka `offset` khác nhau ở phạm vi và mục đích nào?
-5. Vì sao dùng `aggregateId` làm Kafka key giúp giữ thứ tự của event thuộc cùng aggregate? Kafka không bảo đảm thứ tự nào?
-6. Vì sao một Java `record` chứa `List` chưa chắc đã bất biến? `List.copyOf` giúp giải quyết vấn đề gì?
-7. Nếu database commit thành công nhưng producer dừng trước khi publish event, Transactional Outbox xử lý khoảng hở đó như thế nào?
-8. Consumer nên lưu dấu `eventId` đã xử lý cùng transaction với projection vì lý do gì?
-9. Retention và log compaction ảnh hưởng thế nào tới khả năng dùng topic làm lịch sử sự kiện dài hạn?
-10. Một event contract có thể bổ sung field mới như thế nào để giảm nguy cơ phá vỡ consumer cũ?
+1. Why is `CreateOrder` a command whereas `OrderCreated` is an event even if both messages contain the same `orderId`?
+2. If a command is rejected due to out-of-stock inventory, which event must not be emitted? When is a separate rejection event needed?
+3. Why should a published event's payload not be mutated? Describe how to record an adjustment to an order's total amount.
+4. How do `eventId`, `aggregateVersion`, and Kafka `offset` differ in scope and purpose?
+5. Why does using `aggregateId` as the Kafka key preserve ordering for events of the same aggregate? What ordering does Kafka not guarantee?
+6. Why might a Java `record` containing a `List` not be immutable? How does `List.copyOf` help solve this?
+7. If a database commit succeeds but the producer stops before publishing the event, how does Transactional Outbox bridge that gap?
+8. Why should a consumer persist the processed `eventId` marker in the same transaction as updating its projection?
+9. How do retention and log compaction affect using a topic as long-term event history?
+10. How can an event contract add new fields while minimizing the risk of breaking older consumers?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Documentation](https://kafka.apache.org/documentation/): khái niệm record, topic, partition, key, offset, consumer group và log compaction.
-- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): cấu hình producer/consumer, `KafkaTemplate`, listener, acknowledgment và xử lý lỗi.
-- [CloudEvents Specification](https://github.com/cloudevents/spec): tham khảo cách chuẩn hóa metadata như event ID, source, type, subject và time trong event envelope.
+- [Apache Kafka — Documentation](https://kafka.apache.org/documentation/): concepts of records, topics, partitions, keys, offsets, consumer groups, and log compaction.
+- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): producer/consumer configuration, `KafkaTemplate`, listeners, acknowledgments, and error handling.
+- [CloudEvents Specification](https://github.com/cloudevents/spec): reference for standardizing metadata such as event ID, source, type, subject, and time in event envelopes.
 
-> Bài học tập trung vào thiết kế hợp đồng event trong hệ thống Kafka. Các ví dụ lược bỏ phần xác thực, phân quyền, serializer configuration và triển khai database để làm rõ ranh giới giữa command, event và dữ liệu được công bố.
+> This lesson focuses on designing event contracts in Kafka systems. Examples omit authentication, authorization, serializer configuration, and database implementation details to highlight the boundary between commands, events, and published data.

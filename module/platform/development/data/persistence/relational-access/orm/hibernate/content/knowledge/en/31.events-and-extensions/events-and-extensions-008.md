@@ -1,8 +1,8 @@
-# Giới hạn của callback khi truy vấn hàng loạt hoặc SQL ngoài ORM
+# Limits of Callbacks When Using Bulk Queries or SQL Outside the ORM
 
-## 1. Bài toán: vì sao câu UPDATE chạy thành công nhưng callback không chạy?
+## 1. The Problem: Why Did the UPDATE Succeed Yet the Callback Never Ran?
 
-Trong ứng dụng dùng Hibernate ORM, developer thường tận dụng **entity lifecycle callbacks** để tự điền thời điểm cập nhật, kiểm tra một số thuộc tính hoặc thực hiện xử lý phụ khi entity thay đổi:
+In applications using Hibernate ORM, developers often leverage **entity lifecycle callbacks** to automatically populate update timestamps, validate certain attributes, or perform secondary processing when an entity changes:
 
 ~~~java
 @PreUpdate
@@ -11,18 +11,18 @@ public void beforeUpdate() {
 }
 ~~~
 
-Nếu service nạp entity thành **managed object**, thay đổi field rồi flush, Hibernate có thể gọi callback này trước khi thực thi UPDATE tương ứng:
+If a service loads an entity as a **managed object**, modifies a field, and flushes, Hibernate can invoke this callback before executing the corresponding UPDATE:
 
 ~~~java
 @Transactional
 public void rename(Long id, String newName) {
     Product product = entityManager.find(Product.class, id);
     product.rename(newName);
-    // Khi flush một UPDATE thực sự, @PreUpdate có thể được gọi.
+    // When flushing an actual UPDATE, @PreUpdate may be invoked.
 }
 ~~~
 
-Nhưng khi chuyển sang tối ưu hiệu năng bằng một câu lệnh hàng loạt:
+However, when switching to a bulk statement for performance optimization:
 
 ~~~java
 @Transactional
@@ -39,47 +39,47 @@ public int archiveAllOlderThan(Instant cutoff) {
 }
 ~~~
 
-câu SQL có thể thay đổi hàng nghìn bản ghi mà **không gọi `@PreUpdate`/`@PostUpdate` cho từng entity**. Một câu native UPDATE, JDBC UPDATE hoặc SQL chạy từ ứng dụng khác cũng không tự kích hoạt entity callbacks của Hibernate.
+the SQL statement can modify thousands of records **without calling `@PreUpdate`/`@PostUpdate` for each entity**. A native UPDATE, JDBC UPDATE, or SQL executed by another application also does not automatically trigger Hibernate entity callbacks.
 
-Hậu quả thực tế có thể gồm:
+Practical consequences can include:
 
-- `updatedAt` không được thiết lập bởi callback.
-- Audit log dựa trên `@PreUpdate`/`@PostUpdate` bị thiếu.
-- Domain validation đang đặt trong listener không chạy.
-- `@Version` có thể không tăng theo quy tắc entity-level update.
-- Những managed objects đã nạp có thể tiếp tục giữ giá trị cũ.
-- Cache/query results hoặc sự kiện gửi ra bên ngoài có thể lệch với database.
-- Một lệnh bulk DELETE có thể bỏ qua `@PreRemove` và quy tắc cascade của entity graph.
+- `updatedAt` is not populated by the callback.
+- Audit logs relying on `@PreUpdate`/`@PostUpdate` are missing.
+- Domain validation placed inside listeners does not run.
+- `@Version` may not increment according to entity-level update rules.
+- Already loaded managed objects may continue holding stale values.
+- Caches/query results or outgoing events may diverge from the database.
+- A bulk DELETE statement may bypass `@PreRemove` and entity-graph cascade rules.
 
-**Kết luận nền tảng:** lifecycle callbacks thuộc **vòng đời entity do persistence provider quản lý**, không phải trigger của database. Chúng không giám sát mọi thay đổi trên các bảng bên dưới.
+**Foundational conclusion:** lifecycle callbacks belong to the **entity lifecycle managed by the persistence provider**, not database triggers. They do not monitor every change on the underlying tables.
 
-Bài học này thuộc chương **Sự kiện và mở rộng** của module *Data Persistence Relational Access ORM Hibernate*. Mục tiêu là xác định **chính xác ranh giới callback**, nhận biết các loại bulk operations khác nhau và chọn cách bảo đảm tính đúng đắn khi dùng HQL/JPQL bulk DML, native SQL, JDBC, stored procedure hay hệ thống khác.
+This lesson belongs to the **Events and Extensions** chapter of the *Data Persistence Relational Access ORM Hibernate* module. The goal is identifying **the exact boundary of callbacks**, recognizing different kinds of bulk operations, and choosing how to guarantee correctness when using HQL/JPQL bulk DML, native SQL, JDBC, stored procedures, or external systems.
 
-### 1.1. Sau bài này bạn sẽ làm được gì?
+### 1.1. What Will You Be Able to Do After This Lesson?
 
-1. Mô tả khi nào JPA lifecycle callback và entity listener được gọi.
-2. Phân biệt bulk SELECT/streaming với **bulk UPDATE/DELETE/INSERT**.
-3. Hiểu vì sao HQL `MutationQuery`, JPQL bulk DML và native SQL không chạy per-entity callbacks.
-4. Nắm khác biệt giữa JPA lifecycle callbacks, Hibernate event listeners, interceptors và database triggers.
-5. Nhận biết ảnh hưởng đến `@Version`, validation, audit, cascade, orphan removal, persistence context và cache.
-6. Sử dụng Spring Data JPA `@Modifying`, `deleteAllInBatch` và derived delete một cách có chủ đích.
-7. Chọn giữa entity-by-entity updates, set-based SQL, database triggers, transactional outbox, CDC hoặc audit cấp database.
-8. Thiết kế integration tests chứng minh callback được gọi hoặc không được gọi trong các đường ghi dữ liệu thực tế.
+1. Describe when JPA lifecycle callbacks and entity listeners are invoked.
+2. Distinguish bulk SELECT/streaming from **bulk UPDATE/DELETE/INSERT**.
+3. Understand why HQL `MutationQuery`, JPQL bulk DML, and native SQL do not execute per-entity callbacks.
+4. Grasp the differences among JPA lifecycle callbacks, Hibernate event listeners, interceptors, and database triggers.
+5. Recognize impacts on `@Version`, validation, auditing, cascades, orphan removal, persistence contexts, and caches.
+6. Use Spring Data JPA `@Modifying`, `deleteAllInBatch`, and derived deletes purposefully.
+7. Choose among entity-by-entity updates, set-based SQL, database triggers, transactional outbox, CDC, or database-level auditing.
+8. Design integration tests proving callbacks run or are bypassed across actual data write paths.
 
-## 2. Bốn cơ chế “sự kiện” khác nhau
+## 2. Four Distinct "Event" Mechanisms
 
-Không phải thứ gì có chữ *event*, *callback* hoặc *listener* cũng có cùng nơi phát sinh và mức bao phủ.
+Not everything bearing the word *event*, *callback*, or *listener* originates from the same place or has the same coverage.
 
-| Cơ chế | Được kích hoạt bởi | Thường dùng cho | Có giám sát external SQL? |
+| Mechanism | Triggered By | Typically Used For | Monitors External SQL? |
 |---|---|---|---|
-| JPA entity lifecycle callbacks | Vòng đời của managed entity trong JPA provider | Điền field, kiểm tra nhẹ, xử lý quanh persist/update/remove/load | **Không** |
-| Hibernate entity event listeners | Event/action tương ứng trong Hibernate Session event system | Mở rộng Hibernate entity processing, audit integration | **Không** với SQL từ ứng dụng khác |
-| Hibernate SQL/statement interception | SQL mà Hibernate chuẩn bị/thực thi theo extension cụ thể | Logging, instrumentation, SQL inspection | Không với JDBC độc lập/SQL bên ngoài Hibernate |
-| Database trigger | INSERT/UPDATE/DELETE thật trên bảng theo database rules | Enforce invariant, ghi audit tại DB | **Có**, nếu write đi qua bảng/trigger đó |
+| JPA entity lifecycle callbacks | Lifecycle of a managed entity in the JPA provider | Populating fields, lightweight checks, handling around persist/update/remove/load | **No** |
+| Hibernate entity event listeners | Corresponding event/action in Hibernate Session event system | Extending Hibernate entity processing, audit integration | **No** for SQL from other apps |
+| Hibernate SQL/statement interception | SQL prepared/executed by Hibernate per specific extension | Logging, instrumentation, SQL inspection | Not for standalone JDBC/SQL outside Hibernate |
+| Database trigger | Real INSERT/UPDATE/DELETE on a table per database rules | Enforcing invariants, writing DB-level audits | **Yes**, if writes touch that table/trigger |
 
-Một cơ chế bổ sung là **Spring application/domain events**. Chúng được publish bởi application code, không tự được gọi khi bên khác chạy SQL. Một event handler có thể nghe after-commit event, nhưng đó là transaction event integration ở tầng Spring, **không phải** entity callback hay database trigger.
+An additional mechanism is **Spring application/domain events**. They are published by application code and are not automatically triggered when another actor runs SQL. An event handler can listen to after-commit events, yet that is Spring-layer transaction event integration, **not** an entity callback or database trigger.
 
-### 2.1. Nhớ ba ranh giới
+### 2.1. Remember Three Boundaries
 
 ~~~text
          Java managed entity lifecycle
@@ -99,20 +99,20 @@ Một cơ chế bổ sung là **Spring application/domain events**. Chúng đư�
        JDBC / native SQL / ETL / job
                    |
                    v
-      Database trigger (nếu đã cài)
+      Database trigger (if installed)
 ~~~
 
-Khi SQL đi thẳng đến database qua một đường không thực thi entity-level operations, nó có thể vẫn kích hoạt **database triggers** nhưng không tự chạy Java `@PreUpdate`, `@PreRemove` hoặc Hibernate entity event listeners cho từng row.
+When SQL goes straight to the database via a path that does not execute entity-level operations, it may still fire **database triggers**, yet will not automatically execute Java `@PreUpdate`, `@PreRemove`, or Hibernate entity event listeners per row.
 
-## 3. Một mô hình entity để quan sát callback
+## 3. An Entity Model to Observe Callbacks
 
-Giả sử ứng dụng quản lý sản phẩm, một Product có:
-- `name` và `price`;
-- `archived` đánh dấu ngừng kinh doanh;
+Suppose a product management app, where a `Product` has:
+- `name` and `price`;
+- `archived` marking discontinuation;
 - `createdAt`/`updatedAt`;
-- `version` cho optimistic locking.
+- `version` for optimistic locking.
 
-SQL schema ví dụ trên một database hỗ trợ các kiểu/cú pháp tương ứng:
+Example SQL schema on a database supporting the corresponding types/syntax:
 
 ~~~sql
 CREATE TABLE products (
@@ -127,7 +127,7 @@ CREATE TABLE products (
 );
 ~~~
 
-### 3.1. Entity dùng @EntityListeners
+### 3.1. Entity Using `@EntityListeners`
 
 ~~~java
 package com.example.catalog;
@@ -208,9 +208,9 @@ public class Product {
 }
 ~~~
 
-Đây là một ví dụ tối giản để minh họa entity lifecycle. Trong ứng dụng thật có thể cần ID generator, validation/constructor phù hợp và migration tạo schema.
+This is a minimal example illustrating the entity lifecycle. A real application may need an ID generator, appropriate validation/constructors, and schema migrations.
 
-### 3.2. Listener chỉ xử lý các thao tác an toàn cho lifecycle
+### 3.2. Listener Performing Only Lifecycle-Safe Operations
 
 ~~~java
 package com.example.catalog;
@@ -232,28 +232,28 @@ public class ProductLifecycleListener {
 
     @PreRemove
     public void beforeRemove(Product product) {
-        // Chỉ minh họa hook; không gửi email/HTTP ở đây.
-        // Không dùng nó làm audit bắt buộc cho mọi SQL DELETE.
+        // Hook illustration only; do not send email/HTTP here.
+        // Do not use as mandatory audit for every SQL DELETE.
     }
 
     @PostLoad
     public void afterLoad(Product product) {
-        // Ví dụ: khởi tạo state @Transient nếu thực sự cần.
-        // Tránh gọi DB/API trong listener.
+        // E.g., initialize @Transient state if genuinely needed.
+        // Avoid calling DB/API inside listener.
     }
 
     @PostUpdate
     public void afterUpdate(Product product) {
-        // Không đồng nghĩa transaction đã commit!
+        // Does not mean the transaction committed!
     }
 }
 ~~~
 
-Các callback trong ví dụ **không phải cơ chế kiểm toán tài chính đáng tin cậy**. `Instant.now()` từ JVM còn khác thời gian database server; nếu tính nhất quán thời gian chặt là yêu cầu, cần thiết kế nguồn thời gian và audit rõ ràng.
+Callbacks in the example are **not a reliable financial auditing mechanism**. `Instant.now()` from the JVM also differs from database server time; if strict time consistency is required, design explicit time sources and auditing.
 
-### 3.3. Callback đặt ngay trên entity
+### 3.3. Callbacks Placed Directly on the Entity
 
-Ngoài listener class, callback có thể là method của entity:
+Aside from a listener class, callbacks can be methods on the entity:
 
 ~~~java
 @Entity
@@ -271,36 +271,36 @@ public class SimpleProduct {
 }
 ~~~
 
-Phạm vi kích hoạt của nó **không rộng hơn** chỉ vì callback nằm trực tiếp trong entity. Nó vẫn là JPA entity lifecycle callback; bulk DML/native SQL không đi qua đường gọi entity callback cho từng row.
+Its activation scope is **no broader** just because the callback lives directly on the entity. It remains a JPA entity lifecycle callback; bulk DML/native SQL do not pass through per-row entity callbacks.
 
-### 3.4. Các callbacks của JPA cần nhận diện
+### 3.4. JPA Callbacks to Recognize
 
-| Annotation | Khi nào liên quan đến vòng đời entity |
+| Annotation | When Relevant to the Entity Lifecycle |
 |---|---|
-| `@PrePersist` | Trước thao tác persist của entity qua provider |
-| `@PostPersist` | Sau insert action của entity theo lifecycle semantics |
-| `@PreUpdate` | Trước khi provider thực hiện cập nhật row của entity được managed |
-| `@PostUpdate` | Sau entity update action theo lifecycle semantics |
-| `@PreRemove` | Trước thao tác remove entity của provider |
-| `@PostRemove` | Sau entity removal action của provider |
-| `@PostLoad` | Sau khi entity state được load từ DB hoặc được refresh theo rules của provider |
+| `@PrePersist` | Before the provider's persist operation on the entity |
+| `@PostPersist` | After the entity insert action per lifecycle semantics |
+| `@PreUpdate` | Before the provider updates a managed entity's row |
+| `@PostUpdate` | After the entity update action per lifecycle semantics |
+| `@PreRemove` | Before the provider's remove operation on the entity |
+| `@PostRemove` | After the entity removal action per lifecycle semantics |
+| `@PostLoad` | After entity state is loaded from the DB or refreshed per provider rules |
 
-**Timing chi tiết** của post-callback so với flush và transaction commit không giống “after commit”. Những callback sau DML có thể được gọi **trước khi transaction commit**; nếu transaction rollback, chúng không thể được diễn giải như sự kiện commit thành công.
+**Detailed timing** of post-callbacks relative to flush and transaction commit is not "after commit." Post-DML callbacks can be called **before the transaction commits**; if the transaction rolls back, they must not be interpreted as successful commit events.
 
-### 3.5. Giới hạn xử lý ngay bên trong callback
+### 3.5. Limits on Processing Inside Callbacks
 
-Theo tinh thần portable JPA lifecycle callbacks, nên:
-- Giữ callback đơn giản và cục bộ, ví dụ cập nhật trường scalar hoặc kiểm tra nhẹ.
-- Tránh gọi `EntityManager`, chạy query, thay relationship graph, thao tác entities khác hoặc giao tiếp hệ thống ngoài ngay trong callback.
-- Không dựa vào transaction callback để gửi email HTTP/gọi payment API khi transaction vẫn có thể rollback.
-- Không sử dụng listener như một “Spring service” tùy tiện nếu injection/khởi tạo listener do provider và framework khác nhau quản lý.
-- Tránh recursion khi listener gián tiếp làm phát sinh thêm entity operations.
+In the spirit of portable JPA lifecycle callbacks, you should:
+- Keep callbacks simple and local, such as updating scalar fields or lightweight checks.
+- Avoid calling `EntityManager`, running queries, mutating relationship graphs, manipulating other entities, or talking to external systems inside callbacks.
+- Avoid relying on transaction callbacks to send HTTP emails/call payment APIs while the transaction can still roll back.
+- Avoid treating listeners arbitrarily as "Spring services" when listener instantiation/injection is managed differently by provider and framework.
+- Avoid recursion where a listener indirectly triggers additional entity operations.
 
-Các ràng buộc chính xác phụ thuộc Jakarta Persistence specification, listener type và provider; muốn làm cross-entity business workflows nên dùng **application service trong transaction**, không nhét vào lifecycle hook.
+Exact restrictions depend on the Jakarta Persistence specification, listener type, and provider; for cross-entity business workflows, use **application services inside transactions**, not lifecycle hooks.
 
-## 4. Entity-by-entity UPDATE: đường mà @PreUpdate thường có hiệu lực
+## 4. Entity-by-Entity UPDATE: The Path Where `@PreUpdate` Normally Takes Effect
 
-### 4.1. Luồng xử lý
+### 4.1. Processing Flow
 
 ~~~java
 @Transactional
@@ -314,19 +314,19 @@ public void rename(Long productId, String nextName) {
     }
 
     product.rename(nextName);
-    // Hibernate kiểm tra dirty state và flush khi phù hợp.
+    // Hibernate checks dirty state and flushes when appropriate.
 }
 ~~~
 
-Ở flush:
-1. Hibernate nhận thấy managed Product có sự thay đổi cần UPDATE.
-2. Lifecycle update callback được gọi theo semantics provider.
-3. Listener đặt `updatedAt`.
-4. Hibernate tạo UPDATE cho entity (có thể bao gồm version predicate).
-5. SQL được gửi qua JDBC.
-6. Transaction tiếp tục và commit/rollback ở boundary.
+At flush:
+1. Hibernate sees the managed `Product` has a change requiring an UPDATE.
+2. Lifecycle update callbacks are invoked per provider semantics.
+3. The listener sets `updatedAt`.
+4. Hibernate generates UPDATE for the entity (possibly including a version predicate).
+5. SQL is sent via JDBC.
+6. The transaction continues and commits/rolls back at the boundary.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 EntityManager.find(Product, 42)
@@ -349,10 +349,10 @@ EntityManager.find(Product, 42)
         @PostUpdate(Product)
                |
                v
-      COMMIT hoặc ROLLBACK sau đó
+      COMMIT or ROLLBACK later
 ~~~
 
-### 4.2. Không phải mọi setter đều dẫn tới @PreUpdate
+### 4.2. Not Every Setter Leads to `@PreUpdate`
 
 ~~~java
 @Transactional
@@ -362,13 +362,13 @@ public void noActualChange(Long id) {
 }
 ~~~
 
-Nếu Hibernate xác định không có persistent change cần UPDATE, có thể không có SQL UPDATE và không có `@PreUpdate`.
+If Hibernate determines no persistent change requires an UPDATE, there may be no SQL UPDATE and no `@PreUpdate`.
 
-Tương tự, `@PreUpdate` không phải timer/periodic callback; nó không tự chạy khi một entity chỉ được đọc.
+Likewise, `@PreUpdate` is not a timer/periodic callback; it does not run automatically when an entity is merely read.
 
-Tùy provider và mapping, hành vi với embeddable, collections, dirty checking và update timing có thể khác. Khi correctness phụ thuộc việc timestamp được thay đổi ngay cả khi *không có UPDATE*, hãy thiết kế explicit business operation thay vì giả định @PreUpdate luôn được gọi.
+Depending on provider and mapping, behavior with embeddables, collections, dirty checking, and update timing can vary. When correctness depends on changing a timestamp even when *no UPDATE occurred*, design an explicit business operation instead of assuming `@PreUpdate` always fires.
 
-### 4.3. flush() không đồng nghĩa commit
+### 4.3. `flush()` Does Not Mean Commit
 
 ~~~java
 @Transactional
@@ -382,13 +382,13 @@ public void updateThenFail(Long id) {
 }
 ~~~
 
-Callback và SQL UPDATE có thể đã chạy khi gọi `flush()`. Nhưng Spring transaction sau đó rollback: không có commit thành công.
+Callbacks and SQL UPDATE may already have executed at `flush()`. Yet the Spring transaction subsequently rolls back: no successful commit occurred.
 
-Nếu `@PostUpdate` đã gửi email hoặc publish message tới hệ ngoài, email/message **không tự rollback** theo DB transaction. Đây là lý do audit/event bắt buộc nên sử dụng transactionally coordinated design (như outbox), không gắn sự kiện không thể rollback vào post-entity callback.
+If `@PostUpdate` sent an email or published a message to an external system, that email/message **does not automatically roll back** with the DB transaction. This is why mandatory audits/events should use transactionally coordinated designs (like an outbox), never attaching non-rollbackable side effects to post-entity callbacks.
 
-## 5. Entity-by-entity DELETE: @PreRemove và cascades
+## 5. Entity-by-Entity DELETE: `@PreRemove` and Cascades
 
-### 5.1. Remove một managed entity
+### 5.1. Removing a Managed Entity
 
 ~~~java
 @Transactional
@@ -401,9 +401,9 @@ public void deleteOne(Long id) {
 }
 ~~~
 
-Trong entity removal lifecycle, `@PreRemove`/`@PostRemove` có cơ hội được thực thi theo JPA provider rules. Nếu mapping có cascade REMOVE/`orphanRemoval`, Hibernate có thể thực hiện thêm entity-level operations với semantics liên quan.
+In the entity removal lifecycle, `@PreRemove`/`@PostRemove` get an opportunity to execute per JPA provider rules. If the mapping includes cascade REMOVE/`orphanRemoval`, Hibernate can execute additional entity-level operations with corresponding semantics.
 
-### 5.2. Khi remove nhiều entity bằng vòng lặp
+### 5.2. Removing Multiple Entities in a Loop
 
 ~~~java
 @Transactional
@@ -422,20 +422,20 @@ public int deleteSelected(List<Long> ids) {
 }
 ~~~
 
-Đây vẫn là nhiều **entity removal operations**, không phải một bulk DELETE. Nó có thể kích hoạt per-entity callbacks và cascade mappings, đổi lại:
-- Nhiều lần load entity.
-- Persistence context giữ nhiều objects.
-- Số SQL actions có thể lớn.
-- Phải flush/clear theo batch nếu tập rất lớn và domain semantics cho phép.
-- Transaction và memory cần được thiết kế phù hợp.
+This is still multiple **entity removal operations**, not a bulk DELETE. It can trigger per-entity callbacks and cascade mappings, at the trade-off of:
+- Multiple entity loads.
+- Persistence context holding many objects.
+- Potentially large number of SQL actions.
+- Needing batched flush/clear if the set is very large and domain semantics allow.
+- Requiring careful transaction and memory design.
 
-Không đồng nhất “xử lý nhiều entities trong một vòng lặp” với “bulk SQL mutation” khi bàn về callback.
+Do not equate "processing multiple entities in a loop" with "bulk SQL mutation" when discussing callbacks.
 
-## 6. Bulk SELECT có bỏ qua callback không?
+## 6. Does Bulk SELECT Bypass Callbacks?
 
-Cụm “truy vấn hàng loạt” dễ gây nhầm lẫn. Cần phân biệt **nạp nhiều entity để đọc** và **DML thay đổi nhiều rows trực tiếp tại database**.
+The phrase "bulk queries" easily causes confusion. Distinguish **loading many entities for reading** from **DML modifying many rows directly in the database**.
 
-### 6.1. SELECT trả managed entities
+### 6.1. SELECT Returning Managed Entities
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -444,16 +444,16 @@ List<Product> products = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Nếu Hibernate thực sự load entity state từ DB vào context, các `@PostLoad` callbacks có thể được gọi cho entities được load theo semantics JPA.
+If Hibernate actually loads entity state from the DB into the context, `@PostLoad` callbacks can be invoked for loaded entities per JPA semantics.
 
-Nhưng:
-- Nếu entity **đã managed trong L1**, Hibernate có thể trả lại instance cũ, không load lại và không gọi `@PostLoad` lần nữa.
-- Nếu result trả DTO/scalar, không có Product entity lifecycle load cho từng row DTO.
-- `@PreUpdate` không chạy chỉ vì SELECT được thực hiện.
-- Query cache/L2 cache và fetch plan có thể ảnh hưởng các trường hợp load thực tế; đừng dùng `@PostLoad` làm bộ đếm số SQL rows.
-- Bulk read lớn có thể dùng streaming/scroll và cần quản lý persistence context, resource lifecycle.
+However:
+- If an entity is **already managed in L1**, Hibernate can return the existing instance without reloading or invoking `@PostLoad` again.
+- If the result returns a DTO/scalar, there is no `Product` entity lifecycle load for each DTO row.
+- `@PreUpdate` does not run merely because a SELECT executed.
+- Query cache/L2 cache and fetch plans can affect actual loads; do not use `@PostLoad` as a counter of SQL rows.
+- Large bulk reads may use streaming/scrolling and require managing persistence context and resource lifecycles.
 
-### 6.2. DTO projection không tạo Product entity để callback
+### 6.2. DTO Projections Do Not Create `Product` Entities for Callbacks
 
 ~~~java
 public record ProductCard(
@@ -476,9 +476,9 @@ List<ProductCard> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Kết quả là DTO, không phải managed Product. Không mong đợi `@PostLoad(Product)` được gọi cho mỗi ProductCard nếu truy vấn chỉ project các scalar fields.
+The result is a DTO, not a managed `Product`. Do not expect `@PostLoad(Product)` to run for each `ProductCard` when the query projects only scalar fields.
 
-### 6.3. Stream, scroll và pagination khi đọc entity
+### 6.3. Stream, Scroll, and Pagination When Reading Entities
 
 ~~~java
 try (Stream<Product> stream = entityManager.createQuery(
@@ -487,20 +487,21 @@ try (Stream<Product> stream = entityManager.createQuery(
     ).getResultStream()) {
 
     stream.forEach(product -> {
-        // Có thể làm việc với managed entity khi nó được load.
-        // Không phải một bulk DML mutation.
+        // Work with the managed entity once loaded.
+        // Not a bulk DML mutation.
     });
 }
 ~~~
 
-Stream cần được sử dụng trong transaction/Session phù hợp và đóng tài nguyên khi query provider yêu cầu. Có thể phát sinh `@PostLoad` cho entities thực sự được load; điều đó không đảm bảo một callback cho mỗi SQL row hay mỗi lần stream đi qua object.
+Streams must be used inside an appropriate transaction/`Session` and closed when required by the query provider. They can produce `@PostLoad` for actually loaded entities; that does not guarantee one callback per SQL row or per object traversal.
 
-**Kết luận:** bulk SELECT là chuyện đọc; “callback không chạy trong bulk operations” thường nhắm vào **bulk DML** và SQL ngoài entity lifecycle, chứ không phải khẳng định mọi SELECT nhiều hàng đều bỏ qua `@PostLoad`.
-+## 7. JPQL bulk UPDATE: thao tác theo tập hợp, không theo từng entity
+**Conclusion:** bulk SELECT is about reading; "callbacks do not run in bulk operations" normally targets **bulk DML** and SQL outside the entity lifecycle, rather than claiming every multi-row SELECT skips `@PostLoad`.
 
-### 7.1. Hai đoạn code giống mục tiêu nhưng khác semantics
+## 7. JPQL Bulk UPDATE: Set-Based, Not Per-Entity
 
-**Đường entity lifecycle:**
+### 7.1. Two Code Snippets with the Same Goal Yet Different Semantics
+
+**Entity lifecycle path:**
 
 ~~~java
 @Transactional
@@ -520,12 +521,12 @@ public int archiveUsingEntities(Instant cutoff) {
         product.archive();
     }
 
-    // Có thể gọi @PreUpdate khi flush từng entity có UPDATE.
+    // May invoke @PreUpdate when flushing each updated entity.
     return products.size();
 }
 ~~~
 
-**Đường bulk JPQL:**
+**Bulk JPQL path:**
 
 ~~~java
 @Transactional
@@ -543,36 +544,36 @@ public int archiveUsingBulkJpql(Instant cutoff) {
 }
 ~~~
 
-Cả hai có thể dẫn đến cùng giá trị `archived=true` cho những rows phù hợp, nhưng **không tương đương** về vòng đời:
+Both can lead to the same `archived=true` values on matching rows, yet **are not equivalent** regarding lifecycle:
 
-| Khía cạnh | Load entities + mutate | JPQL bulk UPDATE |
+| Aspect | Load Entities + Mutate | JPQL Bulk UPDATE |
 |---|---|---|
-| Có managed Product object cho mỗi row | Có | Không bắt buộc, thường không |
-| `@PreUpdate`/`@PostUpdate` cho từng Product | Có thể chạy nếu entity được update thực sự | **Không** |
-| Entity-level dirty checking | Có | Bypass |
-| Cascades và domain methods | Theo thao tác entity/mapping | Không tự chạy per entity |
-| `@Version` optimistic check trên mỗi managed entity | Có theo mapping | Không tự tương đương |
-| Cập nhật `updatedAt` từ listener | Có thể | Không tự có |
-| Cập nhật L1 objects đang managed | Có, trên objects được sửa | Không tự đồng bộ |
-| Số SQL UPDATE | Có thể nhiều, đôi khi JDBC batch | Set-based mutation do Hibernate dịch |
-| Dữ liệu lớn | Tốn memory/entity loads | Thường giảm entity materialization |
+| Managed `Product` object per row | Yes | Not required, typically no |
+| `@PreUpdate`/`@PostUpdate` per `Product` | Can run if entity actually updates | **No** |
+| Entity-level dirty checking | Yes | Bypassed |
+| Cascades and domain methods | Per entity/mapping operations | Not run automatically per entity |
+| `@Version` optimistic check per managed entity | Yes, per mapping | Not automatically equivalent |
+| `updatedAt` updated by listener | Possible | Not automatic |
+| Updates already-managed L1 objects | Yes, on modified objects | Not synchronized automatically |
+| Number of SQL UPDATEs | Potentially many, sometimes JDBC-batched | Set-based mutation translated by Hibernate |
+| Large datasets | Costs memory/entity loads | Typically reduces entity materialization |
 
-**Vì sao?** Bulk JPQL diễn đạt trực tiếp một phép biến đổi tập rows theo predicate, không ra lệnh “đi lấy từng Product rồi gọi một method trên nó”.
+**Why?** Bulk JPQL directly expresses a set-based row transformation by predicate, rather than instructing "fetch every `Product` and call a method on it."
 
-### 7.2. Callback không chạy dù câu JPQL được viết bằng tên entity
+### 7.2. Callbacks Do Not Run Even Though JPQL Uses Entity Names
 
 ~~~sql
 update Product p set p.archived = true
 where p.createdAt < :cutoff
 ~~~
 
-Có tên `Product` và path `p.archived` nghĩa là provider hiểu entity metadata để dịch query. Điều đó **không** biến câu UPDATE thành chuỗi lệnh `entityManager.find(Product, id)` và `product.archive()`.
+Having entity name `Product` and path `p.archived` means the provider uses entity metadata to translate the query. It **does not** turn the UPDATE into a sequence of `entityManager.find(Product, id)` and `product.archive()` calls.
 
-Không nên hiểu “SQL gốc không có listener, JPQL thì luôn có listener”. **Bulk JPQL/HQL DML cũng bypass per-entity callbacks**.
+Do not assume "raw SQL has no listeners, while JPQL always has listeners." **Bulk JPQL/HQL DML also bypasses per-entity callbacks.**
 
-### 7.3. Tự cập nhật các cột mà callback thường cập nhật
+### 7.3. Manually Updating Columns Normally Filled by Callbacks
 
-Nếu nghiệp vụ yêu cầu `updatedAt` có giá trị đúng ngay sau bulk UPDATE, phải đưa quy tắc đó vào chính DML:
+If business rules require `updatedAt` to be current right after a bulk UPDATE, put that rule directly in the DML:
 
 ~~~java
 @Transactional
@@ -592,15 +593,15 @@ public int archiveUsingBulkJpql(Instant cutoff, Instant now) {
 }
 ~~~
 
-Trong một hệ thống nhiều nodes, thời gian `now` lấy từ JVM có thể lệch DB clock. Nếu tính nhất quán timestamp cần thiết, cân nhắc provider/database function có kiểm soát hoặc DB default/trigger. Đừng mặc định mọi JPQL function có SQL translation giống nhau.
+In a multi-node system, `now` from the JVM can skew from the DB clock. If strict timestamp consistency is needed, consider controlled provider/database functions or DB defaults/triggers. Do not assume every JPQL function has identical SQL translation.
 
-### 7.4. @Version trong bulk UPDATE không tự tăng như entity-level update
+### 7.4. `@Version` in Bulk UPDATE Does Not Auto-Increment Like Entity-Level Updates
 
-Giả sử Product có `@Version private long version`. Khi Hibernate dirty-check entity và ghi UPDATE, optimistic locking thường kiểm tra version hiện hành và tăng nó.
+Suppose `Product` has `@Version private long version`. When Hibernate dirty-checks an entity and writes an UPDATE, optimistic locking normally checks the current version and increments it.
 
-Ngược lại, bulk JPQL UPDATE **không tự tăng version/timestamp field theo mặc định**. Nếu application dùng bulk update nhưng không cập nhật version, một managed Product ở transaction khác có thể tiếp tục mang version cũ và optimistic check không phát hiện được tất cả external changes.
+Conversely, bulk JPQL UPDATE **does not automatically increment version/timestamp fields by default**. If an application runs a bulk update without updating version, a managed `Product` in another transaction can still hold the old version and optimistic checks may fail to catch external changes.
 
-Có thể thiết kế bulk DML tường minh:
+You can design explicit bulk DML:
 
 ~~~java
 int affected = entityManager.createQuery(
@@ -616,19 +617,19 @@ int affected = entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Đây là ví dụ cho **numeric version**. Không áp dụng máy móc cho timestamp version/UUID/custom version type. Hibernate HQL còn có extension `update versioned` cho một số trường hợp, nhưng không phải JPQL portable và có giới hạn version types; kiểm tra guide đúng phiên bản trước khi dùng.
+This example applies to **numeric versions**. Do not apply it mechanically to timestamp versions/UUIDs/custom version types. Hibernate HQL also has an `update versioned` extension for certain cases, though it is not portable JPQL and has version-type limits; check the guide for your exact version before using.
 
-**Quan trọng:** tự tăng version của mọi row trong bulk DML không đồng nghĩa đã kiểm tra một version mong đợi của từng entity. Khi cần optimistic conflict check từ dữ liệu client đã đọc, thêm version predicate theo contract nghiệp vụ và xử lý affected-row count; với bulk nhiều IDs/versions cần chiến lược riêng.
+**Important:** incrementing version on every row in bulk DML does not mean an expected version was checked per entity. When optimistic conflict detection against client-read data is needed, add a version predicate per business contract and check affected-row counts; bulk updates across many IDs/versions need a dedicated strategy.
 
-### 7.5. Update count không phải callback count
+### 7.5. Update Count Is Not Callback Count
 
-`executeUpdate()` trả một con số đại diện số entity/rows bị tác động theo provider semantics. Với inheritance mappings, một bulk mutation logic có thể dẫn đến nhiều SQL statements trên các bảng. Không suy luận số này luôn bằng số SQL statements hoặc số callbacks.
+`executeUpdate()` returns a number representing affected entities/rows per provider semantics. With inheritance mappings, one logical bulk mutation can generate multiple SQL statements across tables. Do not assume this count always equals SQL statement count or callback count.
 
-Dù `executeUpdate()` trả 15.000, **không có nghĩa `@PreUpdate` đã được gọi 15.000 lần**.
+Even if `executeUpdate()` returns 15,000, **it does not mean `@PreUpdate` was called 15,000 times**.
 
-## 8. JPQL/HQL bulk DELETE: không có @PreRemove cho từng row
+## 8. JPQL/HQL Bulk DELETE: No `@PreRemove` Per Row
 
-### 8.1. Xóa bằng entity manager
+### 8.1. Deleting via `EntityManager`
 
 ~~~java
 @Transactional
@@ -640,9 +641,9 @@ public void deleteManaged(Long id) {
 }
 ~~~
 
-Entity removal lifecycle chạy qua provider. `@PreRemove` có cơ hội được gọi, cùng các quan hệ/cascade theo mapping.
+The entity removal lifecycle runs through the provider. `@PreRemove` gets to run, along with mapped relationships/cascades.
 
-### 8.2. Xóa bằng bulk query
+### 8.2. Deleting via Bulk Query
 
 ~~~java
 @Transactional
@@ -659,58 +660,58 @@ public int deleteArchivedBefore(Instant cutoff) {
 }
 ~~~
 
-Ở đây Hibernate gửi set-based DELETE theo mapping/dialect, **không load từng Product** và không gọi `@PreRemove`/`@PostRemove` của từng Product.
+Here Hibernate sends a set-based DELETE per mapping/dialect, **without loading each `Product`** and without invoking `@PreRemove`/`@PostRemove` for each `Product`.
 
-Hệ quả:
+Consequences:
 
-- Cleanup logic chỉ được đặt trong `@PreRemove` sẽ bị bỏ qua.
-- `CascadeType.REMOVE` và `orphanRemoval` qua entity graph không tự được thực hiện như `remove(entity)`.
-- Database foreign key constraints vẫn có hiệu lực; DELETE có thể thất bại nếu còn child rows.
-- DB-level `ON DELETE CASCADE` nếu được cấu hình **có thể** xóa child rows, nhưng sẽ không gọi JPA `@PreRemove` cho từng child.
-- Bulk DELETE có thể làm managed Product/associations đã load trong L1 stale.
+- Cleanup logic placed only inside `@PreRemove` is skipped.
+- `CascadeType.REMOVE` and `orphanRemoval` across the entity graph are not executed like `remove(entity)`.
+- Database foreign key constraints still apply; DELETE can fail if child rows remain.
+- DB-level `ON DELETE CASCADE`, if configured, **can** delete child rows, yet will not invoke JPA `@PreRemove` for each child.
+- Bulk DELETE can make managed `Product`/associations already loaded in L1 stale.
 
-### 8.3. Domain cleanup và DB cascade là hai cơ chế khác nhau
+### 8.3. Domain Cleanup and DB Cascades Are Different Mechanisms
 
 ~~~text
 EM.remove(parent)
   -> Hibernate entity lifecycle
   -> @PreRemove(parent)
-  -> cascade REMOVE qua mapping (nếu có)
-  -> callbacks trên các managed child được remove
+  -> cascade REMOVE via mapping (if configured)
+  -> callbacks on managed children being removed
   -> SQL DELETE(s)
 
 Bulk DELETE parent
-  -> SQL DELETE theo query
-  -> DB FK / ON DELETE CASCADE nếu cấu hình
-  -> KHÔNG có per-entity Java callbacks cho rows đã bị xóa
+  -> SQL DELETE per query
+  -> DB FK / ON DELETE CASCADE if configured
+  -> NO per-entity Java callbacks for deleted rows
 ~~~
 
-Nếu cleanup liên quan tới files trên object storage, search index, payment holds hoặc event notification, **không** dựa vào `@PreRemove` như cơ chế duy nhất khi có bulk SQL path.
+If cleanup touches files on object storage, search indexes, payment holds, or event notifications, **do not** rely on `@PreRemove` as the sole mechanism when bulk SQL paths exist.
 
-### 8.4. Soft delete phải được thiết kế cho mọi đường xóa
+### 8.4. Soft Delete Must Be Designed for All Deletion Paths
 
-Một entity có thể có soft-delete behavior qua custom SQL, Hibernate annotations hoặc domain method thay vì physical DELETE. Tuy nhiên, một native:
+An entity may have soft-delete behavior via custom SQL, Hibernate annotations, or domain methods instead of physical DELETE. However, a native:
 
 ~~~sql
 DELETE FROM products WHERE id = ?;
 ~~~
 
-vẫn có thể physical delete row nếu DB cho phép. Một HQL bulk DELETE cũng có semantics/version-dependent handling riêng, không được mặc định đi qua custom per-entity soft-delete callback.
+can still physically delete the row if the DB permits it. An HQL bulk DELETE also has its own version-dependent handling and must not be assumed to go through custom per-entity soft-delete callbacks.
 
-Nếu “không bao giờ xóa vật lý” là invariant quan trọng, cần:
-- Giới hạn database permissions.
-- Tập trung write API.
-- Có trigger/constraint hoặc chính sách DB phù hợp.
-- Review mọi bulk/native SQL routes.
-- Test riêng đường deletion của Hibernate version đang dùng.
+If "never physically delete" is a critical invariant, you need to:
+- Restrict database privileges.
+- Centralize write APIs.
+- Add appropriate DB triggers/constraints or policies.
+- Audit all bulk/native SQL routes.
+- Test the deletion path specifically on your active Hibernate version.
 
-Không chỉ dựa vào một entity listener để bảo vệ một invariant mà external SQL có thể phá.
+Do not rely solely on an entity listener to protect an invariant that external SQL can break.
 
-## 9. HQL MutationQuery và Hibernate-specific bulk mutation
+## 9. HQL `MutationQuery` and Hibernate-Specific Bulk Mutations
 
-### 9.1. Cú pháp qua Hibernate Session
+### 9.1. Syntax via Hibernate `Session`
 
-Hibernate ORM 6.x có `MutationQuery` cho HQL mutation:
+Hibernate ORM 6.x has `MutationQuery` for HQL mutations:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -737,13 +738,13 @@ public int archiveViaHibernate(Instant cutoff) {
 }
 ~~~
 
-`MutationQuery` làm rõ đây là DML; **nó không biến bulk HQL thành entity-by-entity mutation**. Không có `@PreUpdate`/`@PostUpdate` cho từng Product bị ảnh hưởng.
+`MutationQuery` makes clear this is DML; **it does not turn bulk HQL into an entity-by-entity mutation**. There is no `@PreUpdate`/`@PostUpdate` per affected `Product`.
 
-### 9.2. HQL bulk INSERT cũng bypass @PrePersist của từng row
+### 9.2. HQL Bulk INSERT Also Bypasses `@PrePersist` Per Row
 
-Tùy Hibernate version và query shape, HQL có thể hỗ trợ `insert ... select ...` hoặc các form mutation nâng cao.
+Depending on Hibernate version and query shape, HQL can support `insert ... select ...` or advanced mutation forms.
 
-Ví dụ minh họa ý tưởng:
+Conceptual example:
 
 ~~~sql
 insert into ArchivedProduct (id, name, archivedAt)
@@ -752,36 +753,36 @@ from Product p
 where p.archived = true
 ~~~
 
-Đây là HQL bulk INSERT theo mapping (giả định có entity ArchivedProduct với field và identifier phù hợp). Những rows được chèn qua set-based INSERT **không tương đương** việc tạo từng ArchivedProduct rồi `entityManager.persist(entity)`; không gọi `@PrePersist` cho từng row.
+This is an HQL bulk INSERT per mapping (assuming an `ArchivedProduct` entity with compatible fields and identifier). Rows inserted via set-based INSERT **are not equivalent** to instantiating each `ArchivedProduct` and calling `entityManager.persist(entity)`; `@PrePersist` is not invoked per row.
 
-Nếu ArchivedProduct có các trường bắt buộc thường được gán trong callback, câu INSERT cần cung cấp các giá trị cần thiết hoặc DB defaults/triggers phải bảo đảm chúng.
+If `ArchivedProduct` has required fields normally populated in callbacks, the INSERT must supply them or DB defaults/triggers must guarantee them.
 
-### 9.3. Multi-table entity inheritance và mutation
+### 9.3. Multi-Table Entity Inheritance and Mutations
 
-Hibernate có thể phải dùng chiến lược thực thi đặc thù cho bulk mutation ở những entity mapping nhiều bảng/inheritance. Một HQL mutation có thể sinh hơn một SQL statement hoặc dùng temporary tables/CTE tùy dialect/provider.
+Hibernate may use specialized execution strategies for bulk mutations on multi-table/inheritance mappings. One HQL mutation can produce more than one SQL statement or use temporary tables/CTEs depending on dialect/provider.
 
-Điều đó **không** làm per-entity callbacks tự xuất hiện. Nó chỉ cho thấy provider phải dịch một mutation logic ra SQL phù hợp schema.
+That **does not** magically trigger per-entity callbacks. It simply reflects the provider translating a logical mutation into schema-compatible SQL.
 
-Khi kiểm tra kết quả, tập trung vào:
-- Rows/entity instances bị tác động về mặt nghiệp vụ.
-- Constraints và versions.
-- Stale persistence context/cache.
-- Callback có chạy không.
-- SQL generation theo Hibernate version/dialect.
+When checking results, focus on:
+- Business-affected rows/entity instances.
+- Constraints and versions.
+- Stale persistence context/caches.
+- Whether callbacks ran.
+- SQL generation per Hibernate version/dialect.
 
-### 9.4. Dấu hiệu nhận diện nhanh
+### 9.4. Quick Recognition Rule
 
-Nếu code viết:
+If code writes:
 
 ~~~java
 session.createMutationQuery("delete from Product ...").executeUpdate();
 ~~~
 
-thì hãy tự hỏi: **có bất kỳ managed Product nào được load và gọi `remove()` riêng lẻ không?** Thông thường câu trả lời là không. Vì thế đừng mong `@PreRemove` chạy cho những rows do query xóa.
+ask yourself: **was any managed `Product` loaded and passed individually to `remove()`?** Usually the answer is no. Therefore, do not expect `@PreRemove` to run for rows deleted by the query.
 
-## 10. SQL gốc, JDBC và SQL chạy ngoài ứng dụng
+## 10. Native SQL, JDBC, and SQL Executed Outside the Application
 
-### 10.1. Native UPDATE qua EntityManager
+### 10.1. Native UPDATE via `EntityManager`
 
 ~~~java
 @Transactional
@@ -802,11 +803,11 @@ public int nativeArchive(Instant cutoff, Instant now) {
 }
 ~~~
 
-Đây là **native SQL** (tên bảng/cột thật), không phải HQL/JPQL. Nó chạy qua Hibernate EntityManager nhưng không tạo vòng đời update cho từng Product object, nên không gọi `@PreUpdate` cho từng row.
+This is **native SQL** (actual table/column names), not HQL/JPQL. It executes through Hibernate `EntityManager`, yet creates no update lifecycle for individual `Product` objects, so it does not call `@PreUpdate` per row.
 
-Điểm tốt của ví dụ là việc cập nhật `updated_at` và `version` được **diễn đạt tường minh trong SQL**, không phụ thuộc vào callback sẽ không chạy.
+A good detail in this example is that updating `updated_at` and `version` is **expressed explicitly in SQL**, rather than relying on a callback that will not run.
 
-### 10.2. JDBC thuần/JdbcTemplate
+### 10.2. Plain JDBC/`JdbcTemplate`
 
 ~~~java
 int count = jdbcTemplate.update(
@@ -823,11 +824,11 @@ int count = jdbcTemplate.update(
 );
 ~~~
 
-Spring `JdbcTemplate` chỉ chạy JDBC SQL; nó không load Product managed và không gọi Hibernate entity lifecycle callbacks. Nếu JDBC/JPA cùng DataSource/transaction manager phù hợp, SQL có thể tham gia cùng transaction, nhưng sự tham gia transaction **không đổi** phạm vi callbacks.
+Spring `JdbcTemplate` simply executes JDBC SQL; it does not load managed `Product`s and does not call Hibernate entity lifecycle callbacks. If JDBC and JPA share the right `DataSource`/transaction manager, the SQL can participate in the same transaction, yet transaction participation **does not change** callback scope.
 
-JDBC `PreparedStatement.addBatch()/executeBatch()` cũng không đồng nghĩa “ORM per-entity callbacks chạy theo batch”. Nó chỉ batch những SQL executions tại JDBC layer.
+JDBC `PreparedStatement.addBatch()/executeBatch()` also does not mean "ORM per-entity callbacks run per batch." It only batches SQL executions at the JDBC layer.
 
-### 10.3. Session.doWork không kích hoạt entity callbacks
+### 10.3. `Session.doWork` Does Not Trigger Entity Callbacks
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -848,11 +849,11 @@ session.doWork(connection -> {
 });
 ~~~
 
-Mặc dù `doWork` nhận connection của Hibernate Session, câu JDBC UPDATE vẫn không thông qua `Product.archive()`, dirty checking hay `@PreUpdate`. Ngoài ra, Hibernate không tự phân tích từng PreparedStatement do ứng dụng tự thực thi để cập nhật tất cả managed Product trong L1.
+Even though `doWork` receives the Hibernate `Session`'s connection, the JDBC UPDATE still bypasses `Product.archive()`, dirty checking, and `@PreUpdate`. Moreover, Hibernate does not parse arbitrary `PreparedStatement`s executed by the application to update all managed `Product`s in L1.
 
-Không `connection.close()`, `commit()` hoặc `rollback()` trong callback khi connection thuộc transaction manager/Hibernate. Chỉ đóng statement/result set do code mở.
+Never call `connection.close()`, `commit()`, or `rollback()` inside the callback when the connection belongs to the transaction manager/Hibernate. Close only statements/result sets your code opened.
 
-### 10.4. SQL chạy bởi một ứng dụng khác
+### 10.4. SQL Executed by Another Application
 
 ~~~sql
 UPDATE products
@@ -862,17 +863,17 @@ SET archived = true,
 WHERE created_at < TIMESTAMP '2025-01-01 00:00:00';
 ~~~
 
-Nếu câu SQL do ETL, administrator, migration tool hoặc service B gửi tới database, JVM chạy Hibernate ở service A có thể **không biết một thao tác nào đã xảy ra**.
+If the SQL comes from an ETL job, administrator, migration tool, or service B, the JVM running Hibernate in service A may **have no idea any operation occurred**.
 
-Hệ quả:
-- Không JPA callbacks.
-- Không Hibernate entity event listeners.
-- Không Spring application events trừ khi có tích hợp explicit.
-- Có thể có database triggers.
-- L1/L2/query cache ở service A có thể stale.
-- Bất kỳ business rule chỉ tồn tại trong Java listener đều có thể bị bypass.
+Consequences:
+- No JPA callbacks.
+- No Hibernate entity event listeners.
+- No Spring application events unless explicitly integrated.
+- Database triggers may still run.
+- L1/L2/query caches in service A can go stale.
+- Any business rule residing solely in a Java listener can be bypassed.
 
-### 10.5. Stored procedure và trigger side effects
+### 10.5. Stored Procedures and Trigger Side Effects
 
 ~~~java
 StoredProcedureQuery procedure =
@@ -885,13 +886,13 @@ procedure.setParameter(1, cutoff);
 procedure.execute();
 ~~~
 
-Stored procedure có thể thay đổi nhiều bảng; không thể giả định Hibernate hiểu mọi row/relationship bị ảnh hưởng. Dù procedure được gọi bằng EntityManager, nó không tương đương `remove(entity)`/`persist(entity)` trên những rows procedure chạm tới.
+A stored procedure can alter multiple tables; you cannot assume Hibernate understands every affected row/relationship. Even when invoked via `EntityManager`, it is not equivalent to `remove(entity)`/`persist(entity)` on rows touched by the procedure.
 
-Ngược lại, **database triggers** trên các bảng bị UPDATE/DELETE có thể chạy theo quy tắc của DB vì chúng thuộc database layer. Trigger không phải JPA `@PreUpdate`. Nếu dùng trigger làm audit nguồn sự thật, phải thiết kế schema/transaction/security, không trộn chúng thành “Hibernate listeners”.
+Conversely, **database triggers** on updated/deleted tables can run per DB rules because they belong to the database layer. A trigger is not JPA `@PreUpdate`. If using triggers as an auditing source of truth, design schema/transaction/security properly rather than conflating them with "Hibernate listeners."
 
-## 11. Spring Data JPA: @Modifying, deleteAllInBatch và derived delete
+## 11. Spring Data JPA: `@Modifying`, `deleteAllInBatch`, and Derived Deletes
 
-### 11.1. @Modifying + JPQL bulk UPDATE
+### 11.1. `@Modifying` + JPQL Bulk UPDATE
 
 ~~~java
 public interface ProductRepository
@@ -916,17 +917,17 @@ public interface ProductRepository
 }
 ~~~
 
-`@Modifying` nói với Spring Data JPA rằng `@Query` là modifying query; nó **không yêu cầu Hibernate load từng Product** để chạy callbacks.
+`@Modifying` tells Spring Data JPA that `@Query` is a modifying query; it **does not tell Hibernate to load every `Product`** to execute callbacks.
 
-- `flushAutomatically=true`: Spring Data yêu cầu flush EntityManager trước khi chạy query.
-- `clearAutomatically=true`: Spring Data clear EntityManager sau khi query.
-- Hai flags này giúp quản lý L1/pending state, **không làm `@PreUpdate` được gọi**.
-- `clearAutomatically` detach toàn bộ managed entities trong context; cần cẩn trọng nếu caller còn dùng graph hoặc có unflushed changes.
-- Method cần transaction ghi (ví dụ `@Transactional` ở service).
+- `flushAutomatically=true`: Spring Data flushes the `EntityManager` before running the query.
+- `clearAutomatically=true`: Spring Data clears the `EntityManager` after the query.
+- Both flags help manage L1/pending state, **without causing `@PreUpdate` to be called**.
+- `clearAutomatically` detaches all managed entities in the context; be careful if callers still use the graph or have unflushed changes.
+- The method requires a write transaction (e.g., `@Transactional` in the service).
 
-### 11.2. deleteAllInBatch và deleteAllByIdInBatch
+### 11.2. `deleteAllInBatch` and `deleteAllByIdInBatch`
 
-Spring Data JPA có các APIs xóa hàng loạt như:
+Spring Data JPA provides batch delete APIs such as:
 
 ~~~java
 @Transactional
@@ -935,22 +936,22 @@ public void purge() {
 }
 ~~~
 
-Các phương thức batch delete kiểu này dùng bulk deletion ở DB thay vì lần lượt gọi entity remove lifecycle. Spring Data JPA documentation cảnh báo thao tác batch delete có thể:
-- Không tuân theo JPA cascade semantics như entity-by-entity remove.
-- Không phát sinh lifecycle callbacks tương ứng.
-- Để first-level cache và database ở trạng thái không đồng bộ.
+Batch delete methods like this use bulk deletion in the DB instead of invoking the entity remove lifecycle one by one. Spring Data JPA documentation warns that batch delete operations can:
+- Ignore JPA cascade semantics unlike entity-by-entity removal.
+- Not emit corresponding lifecycle callbacks.
+- Leave the first-level cache and database out of sync.
 
-Đừng chọn `deleteAllInBatch()` nếu `@PreRemove` là nơi duy nhất triển khai business cleanup mà quy trình bắt buộc phải chạy cho mọi Product.
+Do not pick `deleteAllInBatch()` if `@PreRemove` is the sole place implementing mandatory business cleanup for every `Product`.
 
-### 11.3. Derived delete có thể khác @Modifying bulk delete
+### 11.3. Derived Deletes Can Differ from `@Modifying` Bulk Deletes
 
-Spring Data JPA phân biệt derived delete queries và bulk modifying queries. Ví dụ về ý định:
+Spring Data JPA distinguishes derived delete queries from bulk modifying queries. Illustrative intent:
 
 ~~~java
 long deleteByArchivedTrue();
 ~~~
 
-Với một số derived delete methods, Spring Data JPA có thể **truy vấn tìm entities rồi xóa từng entity** để lifecycle callbacks như `@PreRemove` có cơ hội chạy. Điều này khác với:
+For certain derived delete methods, Spring Data JPA may **query for entities and then delete each entity** so lifecycle callbacks like `@PreRemove` have an opportunity to run. This differs from:
 
 ~~~java
 @Modifying
@@ -958,19 +959,19 @@ Với một số derived delete methods, Spring Data JPA có thể **truy vấn 
 int deleteArchivedInBulk();
 ~~~
 
-Phương thức thứ hai biểu diễn **một bulk JPQL DELETE**, bỏ qua per-entity callbacks.
+The second method represents **a bulk JPQL DELETE**, bypassing per-entity callbacks.
 
-Tuy nhiên, không chỉ dựa vào tên method `deleteBy...` hay `deleteAll...` mà đoán implementation; kiểm tra Spring Data JPA version, repository implementation, mapping và SQL thực tế. Derived delete nạp nhiều entities có thể tiêu thụ bộ nhớ đáng kể; khi số lượng rất lớn, cần quyết định giữa callback semantics và hiệu năng.
+However, do not guess implementations solely from method names like `deleteBy...` or `deleteAll...`; check your Spring Data JPA version, repository implementation, mapping, and actual SQL. Derived deletes loading many entities can consume significant memory; at very large scales, decide between callback semantics and performance.
 
-### 11.4. Spring Data auditing annotations
+### 11.4. Spring Data Auditing Annotations
 
-Spring Data JPA có auditing annotations như `@CreatedDate`, `@LastModifiedDate` cùng auditing infrastructure; các giá trị này thường được cập nhật thông qua listener/callback trên entity lifecycle.
+Spring Data JPA provides auditing annotations such as `@CreatedDate`, `@LastModifiedDate`, and auditing infrastructure; these values are typically updated via entity lifecycle listeners/callbacks.
 
-Nếu chạy một JPQL bulk UPDATE hoặc native SQL không tạo per-entity lifecycle callbacks, **không nên mặc định Spring Data auditing tự cập nhật `@LastModifiedDate` cho mọi row**.
+When running a JPQL bulk UPDATE or native SQL that does not trigger per-entity lifecycle callbacks, **do not assume Spring Data auditing automatically updates `@LastModifiedDate` for every row**.
 
-Phải đưa timestamp vào DML, dùng DB trigger/generated policy hoặc chọn entity operations theo yêu cầu.
+Include the timestamp in the DML, use a DB trigger/generated policy, or choose entity operations as required.
 
-### 11.5. Không nhầm việc phát SQL bulk với flush của managed changes
+### 11.5. Do Not Confuse Issuing Bulk SQL with Flushing Managed Changes
 
 ~~~java
 @Transactional
@@ -982,12 +983,13 @@ public void mixedOperation(Long id) {
 }
 ~~~
 
-Tùy `flushAutomatically`, flush mode và query spaces, UPDATE của `product.changePrice` có thể flush **trước** bulk query. Lúc đó `@PreUpdate` có thể chạy cho **Product được sửa qua entity lifecycle**. Nhưng điều này **không có nghĩa bulk query chạy callback cho mọi row mà nó tác động**.
+Depending on `flushAutomatically`, flush mode, and query spaces, the UPDATE from `product.changePrice` may flush **before** the bulk query. At that moment `@PreUpdate` can run for **the `Product` modified via the entity lifecycle**. Yet that **does not mean the bulk query ran callbacks for every row it affected**.
 
-Đây là một nguồn nhầm lẫn khi developer thấy một vài listener logs trong một transaction chứa cả managed updates lẫn bulk DML: cần quy về operation nào thực sự kích hoạt callback.
-+## 12. Persistence context có thể stale sau bulk DML
+This is a frequent source of confusion when a developer sees a few listener logs in a transaction mixing managed updates and bulk DML: trace back which operation actually triggered the callback.
 
-### 12.1. Managed entity đang giữ giá trị cũ
+## 12. Persistence Context Can Become Stale After Bulk DML
+
+### 12.1. Managed Entity Holding Old Values
 
 ~~~java
 @Transactional
@@ -1007,22 +1009,22 @@ public void demonstrateStaleState(Long id) {
 
     boolean after = product.isArchived();
 
-    // after có thể vẫn bằng before:
-    // bulk SQL không ghi lại field của managed Product.
+    // after may still equal before:
+    // bulk SQL did not update fields on the managed Product.
 }
 ~~~
 
-Ngay cả khi code gọi:
+Even if code calls:
 
 ~~~java
 Product another = entityManager.find(Product.class, id);
 ~~~
 
-Hibernate có thể trả chính managed instance `product` trong identity map. Một lần `find` khác trong cùng context **không bảo đảm reload** từ DB.
+Hibernate may return the same managed `product` instance from the identity map. Another `find` in the same context **does not guarantee reloading** from the DB.
 
-### 12.2. Flush trước bulk DML nếu pending changes cần giữ
+### 12.2. Flush Before Bulk DML If Pending Changes Must Be Preserved
 
-Nếu context có managed changes chưa được SQL ghi ra, còn bulk DML phụ thuộc những changes đó, cần kiểm soát thứ tự:
+If the context has managed changes not yet written to SQL and the bulk DML depends on them, control the ordering:
 
 ~~~java
 @Transactional
@@ -1030,7 +1032,7 @@ public void updateThenArchive(Long id, Instant cutoff) {
     Product product = entityManager.find(Product.class, id);
     product.rename("Renamed");
 
-    entityManager.flush();  // Managed changes -> DB trong transaction.
+    entityManager.flush();  // Managed changes -> DB within transaction.
 
     entityManager.createQuery(
         """
@@ -1043,15 +1045,15 @@ public void updateThenArchive(Long id, Instant cutoff) {
     .setParameter("cutoff", cutoff)
     .executeUpdate();
 
-    // Nếu còn cần product fresh, refresh/clear tùy nhu cầu.
+    // If product is still needed fresh, refresh/clear as required.
 }
 ~~~
 
-JPA/Hibernate có auto-flush rules theo flush mode và query spaces, nhưng explicit flush giúp diễn đạt thứ tự khi correctness phụ thuộc SQL state.
+JPA/Hibernate have auto-flush rules per flush mode and query spaces, yet an explicit flush makes ordering clear when correctness depends on SQL state.
 
-`flush()` có thể khiến `@PreUpdate` chạy cho Product được sửa qua dirty checking trong bước đầu; **nó không gọi callback cho những rows khác mà bulk statement tác động**.
+`flush()` may cause `@PreUpdate` to run for the `Product` modified via dirty checking in the first step; **it does not invoke callbacks for the other rows touched by the bulk statement**.
 
-### 12.3. refresh một entity còn tồn tại
+### 12.3. Refreshing an Existing Entity
 
 ~~~java
 entityManager.refresh(product);
@@ -1059,12 +1061,12 @@ entityManager.refresh(product);
 boolean refreshedArchived = product.isArchived();
 ~~~
 
-`refresh` đọc lại DB state cho một managed entity hiện còn tồn tại theo transaction visibility. Những local changes chưa flush trên entity có thể bị overwrite. Nếu row đã bị bulk DELETE thì refresh có thể lỗi vì row không còn.
+`refresh` re-reads DB state for an existing managed entity per transaction visibility. Unflushed local changes on the entity can be overwritten. If the row was removed by a bulk DELETE, `refresh` can fail because the row no longer exists.
 
-### 12.4. clear cả persistence context
+### 12.4. Clearing the Entire Persistence Context
 
 ~~~java
-entityManager.flush(); // Chỉ nếu có pending changes phải giữ.
+entityManager.flush(); // Only if pending changes must be kept.
 
 int affected = entityManager.createQuery(
     "update Product p set p.archived = true"
@@ -1076,35 +1078,35 @@ Product reloaded =
     entityManager.find(Product.class, productId);
 ~~~
 
-`clear()` detach tất cả managed entities trong context; những Java references cũ không tự nhận field values mới.
+`clear()` detaches all managed entities in the context; older Java references do not automatically receive new field values.
 
-Đặc biệt:
-- Nếu `clear` trước flush, pending entity changes có thể bị mất.
-- Clear không commit/rollback transaction.
-- Clear không tự xóa mọi second-level cache/query cache.
-- Nếu caller đang dùng nhiều repositories trong cùng transaction, clear của một repository có thể ảnh hưởng các entities do repository khác quản lý.
+Specifically:
+- Calling `clear` before `flush` can lose pending entity changes.
+- `clear` does not commit/roll back the transaction.
+- `clear` does not automatically evict all second-level caches/query caches.
+- If the caller uses multiple repositories in the same transaction, clearing from one repository can affect entities managed by another.
 
-### 12.5. Cache dùng chung sau SQL ngoài Hibernate
+### 12.5. Shared Caches After SQL Outside Hibernate
 
-Một Hibernate native mutation có thể phối hợp invalidation theo query spaces/provider version, nhưng **external JDBC** hoặc một admin SQL script không tự thông báo thay đổi tới second-level cache/query cache của Hibernate process khác.
+A Hibernate native mutation can coordinate invalidation via query spaces/provider version, yet **external JDBC** or an admin SQL script does not automatically notify another Hibernate process's second-level cache/query cache.
 
-Ví dụ:
-- Service A cache Product#42 với `archived=false`.
-- ETL dùng JDBC set `archived=true`, commit.
-- Service A mở Session mới, nhưng L2/query cache có thể vẫn chứa thông tin cũ.
+Example:
+- Service A caches `Product#42` with `archived=false`.
+- ETL uses JDBC to set `archived=true` and commits.
+- Service A opens a new Session, yet L2/query cache may still hold stale info.
 
-Các biện pháp có thể gồm:
-- Cache eviction/invalidation theo entity/collection/query region.
+Possible mitigations:
+- Cache eviction/invalidation by entity/collection/query region.
 - Event-driven/CDC invalidation.
-- Không cache entity có nhiều external writers.
-- Giới hạn stale window bằng TTL khi nghiệp vụ cho phép.
-- Đọc DB authoritative cho quyết định cần nhất quán mạnh.
+- Do not cache entities with multiple external writers.
+- Bound stale windows via TTL when business permits.
+- Read the authoritative DB when strong consistency is required for a decision.
 
-**Callback là cơ chế trước/sau entity action; cache invalidation là cơ chế nhất quán đọc**. Không gộp hai vấn đề này thành một.
+**Callbacks are pre/post entity-action mechanisms; cache invalidation is a read-consistency mechanism.** Do not conflate the two problems.
 
-### 12.6. NativeQuery query spaces không biến SQL thành entity update
+### 12.6. `NativeQuery` Query Spaces Do Not Turn SQL into Entity Updates
 
-Hibernate có API để khai báo các query spaces liên quan native SQL:
+Hibernate has an API to declare query spaces related to native SQL:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -1123,13 +1125,13 @@ query.setParameter("id", productId);
 query.executeUpdate();
 ~~~
 
-`addSynchronizedEntityClass(Product.class)` giúp Hibernate biết những entity/table spaces liên quan, phục vụ auto-flush/cache coordination theo version. Nhưng **nó không khiến `@PreUpdate` chạy cho Product#ID**, không tự load entity và không refresh instance đang managed.
+`addSynchronizedEntityClass(Product.class)` tells Hibernate which entity/table spaces are affected for auto-flush/cache coordination depending on version. However, **it does not cause `@PreUpdate` to run for `Product#id`**, does not load the entity, and does not refresh managed instances.
 
-## 13. Validation đặt ở callback cũng có thể bị bỏ qua
+## 13. Validation Placed in Callbacks Can Also Be Bypassed
 
-### 13.1. Bean Validation tích hợp với ORM lifecycle
+### 13.1. Bean Validation Integrated with the ORM Lifecycle
 
-Một entity có thể khai báo:
+An entity may declare:
 
 ~~~java
 @Entity
@@ -1152,9 +1154,9 @@ public class Subscription {
 }
 ~~~
 
-Khi entity được lưu qua JPA lifecycle, Bean Validation integration (nếu được cấu hình) và callbacks có thể kiểm tra entity theo event groups/rules tương ứng.
+When the entity is saved via the JPA lifecycle, Bean Validation integration (if configured) and callbacks validate the entity per corresponding event groups/rules.
 
-Nhưng một SQL:
+Yet SQL like:
 
 ~~~sql
 UPDATE subscriptions
@@ -1162,21 +1164,21 @@ SET remaining_credits = -100
 WHERE id = 42;
 ~~~
 
-không tạo entity validation event ở Java. Nếu database không có CHECK constraint, dữ liệu không hợp lệ có thể được ghi.
+produces no entity validation event in Java. Without a database `CHECK` constraint, invalid data can be written.
 
-### 13.2. Validation ở tầng Java không phải database constraint
+### 13.2. Java-Layer Validation Is Not a Database Constraint
 
-| Quy tắc | Có ngăn external JDBC SQL không? |
+| Rule | Blocks External JDBC SQL? |
 |---|---|
-| Constructor/domain method Java | Không |
-| `@PreUpdate` throw exception | Không |
-| Bean Validation `@Min(0)` khi entity được ORM xử lý | Không tự ngăn JDBC độc lập |
-| SQL CHECK `remaining_credits >= 0` | Có, nếu DB constraint được cài và enforced |
-| SQL NOT NULL/UNIQUE/FK | Có, nếu DB constraint tồn tại và đang hiệu lực |
-| DB trigger kiểm tra quy tắc | Có trong phạm vi trigger DB được bật và các quyền liên quan |
-| Service/API authorization | Chỉ ngăn các đường đi qua service đó |
+| Java constructor/domain method | No |
+| `@PreUpdate` throwing an exception | No |
+| Bean Validation `@Min(0)` when entity is processed by ORM | Does not automatically block standalone JDBC |
+| SQL `CHECK (remaining_credits >= 0)` | Yes, if DB constraint is installed and enforced |
+| SQL `NOT NULL`/`UNIQUE`/`FK` | Yes, if DB constraint exists and is active |
+| DB trigger checking rules | Yes, within scope of enabled DB trigger and permissions |
+| Service/API authorization | Only blocks paths going through that service |
 
-### 13.3. Database constraints là tuyến phòng thủ cuối
+### 13.3. Database Constraints Are the Last Line of Defense
 
 ~~~sql
 ALTER TABLE subscriptions
@@ -1184,34 +1186,34 @@ ADD CONSTRAINT ck_nonnegative_credits
 CHECK (remaining_credits >= 0);
 ~~~
 
-Đây là DDL minh họa trên DB hỗ trợ CHECK; trong hệ có migration tool, đặt thay đổi vào migration được review thay vì chạy thủ công.
+This is illustrative DDL on a DB supporting `CHECK`; in systems with migration tools, put changes into reviewed migrations rather than running manually.
 
-Nếu nhiều applications có quyền ghi, những invariant có thể biểu diễn bằng DB constraints nên được thực thi ở database. Business rules phức tạp vẫn có thể cần service/domain logic, nhưng đừng đặt toàn bộ integrity chỉ trong lifecycle callbacks rồi cho rằng bulk SQL không thể phá.
+If multiple applications have write access, invariants expressible as DB constraints should be enforced in the database. Complex business rules may still require service/domain logic, yet never place all integrity solely in lifecycle callbacks assuming bulk SQL cannot break it.
 
-### 13.4. @PreUpdate không phải một validation hook cho mọi row thay đổi
+### 13.4. `@PreUpdate` Is Not a Validation Hook for Every Row Change
 
-Nếu dùng `@PreUpdate` để kiểm tra thứ tự nghiệp vụ, bulk UPDATE có thể bỏ qua nó. Hãy chọn:
-- Entity operations nếu cần domain validation thực hiện cho từng entity.
-- Predicate/CASE/CHECK/trigger phù hợp nếu cần set-based mutation.
-- Một command service kiểm soát mọi writers nếu tính thống nhất giữa các hệ thống được bảo đảm.
-- Database-level restriction/permission để cấm những đường ghi phá invariant.
+If `@PreUpdate` is used to check business state ordering, bulk UPDATEs can bypass it. Choose:
+- Entity operations when domain validation must execute per entity.
+- Predicates/`CASE`/`CHECK`/triggers when set-based mutations are needed.
+- A command service governing all writers if cross-system consistency is required.
+- Database-level restrictions/permissions forbidding invariant-breaking write paths.
 
-## 14. Hibernate event listeners và interceptors có cứu được bulk callbacks không?
+## 14. Can Hibernate Event Listeners and Interceptors Rescue Bulk Callbacks?
 
-JPA callbacks chỉ là một lớp mở rộng. Hibernate còn có Event System, Interceptor, Integrator, StatementInspector. Chúng **không đồng nhất** về thời điểm và phạm vi.
+JPA callbacks are only one extension layer. Hibernate also has the Event System, `Interceptor`, `Integrator`, and `StatementInspector`. They are **not identical** in timing and scope.
 
-### 14.1. Hibernate entity event listeners
+### 14.1. Hibernate Entity Event Listeners
 
-Hibernate có các event types liên quan:
+Hibernate has related event types:
 - `PreInsertEvent` / `PreInsertEventListener`;
 - `PreUpdateEvent` / `PreUpdateEventListener`;
 - `PreDeleteEvent` / `PreDeleteEventListener`;
 - `PostInsertEvent` / `PostUpdateEvent` / `PostDeleteEvent`;
-- Load/flush/collection events tùy SPI.
+- Load/flush/collection events per SPI.
 
-Chúng gắn với entity actions diễn ra trong Hibernate Session event processing. Nếu một Product được load và dirty-check để UPDATE, một số entity event listeners có thể chạy.
+They attach to entity actions occurring inside Hibernate `Session` event processing. If a `Product` is loaded and dirty-checked for UPDATE, entity event listeners can run.
 
-Nhưng một query:
+However, a query:
 
 ~~~java
 session.createMutationQuery(
@@ -1219,13 +1221,13 @@ session.createMutationQuery(
 ).executeUpdate();
 ~~~
 
-là một **bulk mutation**, không sinh chuỗi `PreUpdateEvent(Product#1)`, `PreUpdateEvent(Product#2)` ... cho từng row.
+is a **bulk mutation**, and does not emit a sequence of `PreUpdateEvent(Product#1)`, `PreUpdateEvent(Product#2)`, ... for each row.
 
-Kể cả một Hibernate event listener được đăng ký ở mức `EventListenerRegistry` cũng không thể tự nhận external UPDATE từ một JDBC client độc lập.
+Even a Hibernate event listener registered on `EventListenerRegistry` cannot automatically receive external UPDATEs from an independent JDBC client.
 
-### 14.2. Một listener ví dụ qua Hibernate SPI
+### 14.2. An Example Listener via Hibernate SPI
 
-Ví dụ chữ ký:
+Example signature:
 
 ~~~java
 import org.hibernate.event.spi.PreUpdateEvent;
@@ -1240,24 +1242,24 @@ public class ProductPreUpdateListener
             return false;
         }
 
-        // Có thể đọc property state/metadata của entity update.
-        // Tránh giao tiếp hệ thống ngoài từ đây.
-        return false; // false: không veto update.
+        // Can read property state/metadata of the entity update.
+        // Avoid calling external systems from here.
+        return false; // false: do not veto update.
     }
 }
 ~~~
 
-Đăng ký listener này phải dùng SPI/integrator/registry phù hợp Hibernate version; chỉ định class như trên **không tự đăng ký** listener.
+Registering this listener requires an SPI/integrator/registry suited to your Hibernate version; merely defining the class above **does not auto-register** it.
 
-Giá trị return trong `PreUpdateEventListener` có semantics veto theo contract Hibernate. Không copy một listener từ Hibernate 5 sang 6/7 mà không kiểm tra Javadoc, vì SPI có thể thay đổi.
+The return value in `PreUpdateEventListener` has veto semantics under Hibernate's contract. Do not copy a listener from Hibernate 5 to 6/7 without checking Javadocs, as SPIs can change.
 
-**Điều quan trọng nhất:** kể cả đã đăng ký đúng, listener là **per-entity event listener**, không biến một set-based SQL UPDATE thành N entity UPDATE events.
+**Most importantly:** even when properly registered, the listener is a **per-entity event listener**; it does not turn one set-based SQL UPDATE into N entity UPDATE events.
 
-### 14.3. Interceptor.onFlushDirty và StatementInspector
+### 14.3. `Interceptor.onFlushDirty` and `StatementInspector`
 
-Hibernate `Interceptor` có hooks liên quan entity lifecycle/flush như `onFlushDirty` trong những phiên bản tương ứng. Cơ chế này nhìn thấy xử lý entity dirty state do Hibernate quản lý, không phải một database change feed.
+Hibernate `Interceptor` has hooks tied to entity lifecycle/flush such as `onFlushDirty` in corresponding versions. This mechanism sees dirty entity state managed by Hibernate, not a database change feed.
 
-`StatementInspector` cho phép quan sát/chỉnh SQL string mà Hibernate chuẩn bị, ví dụ:
+`StatementInspector` allows observing/modifying the SQL string prepared by Hibernate, e.g.:
 
 ~~~java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -1265,40 +1267,40 @@ import org.hibernate.resource.jdbc.spi.StatementInspector;
 public class SqlTagInspector implements StatementInspector {
     @Override
     public String inspect(String sql) {
-        return sql; // Ví dụ tối thiểu, không biến đổi SQL.
+        return sql; // Minimal example, does not transform SQL.
     }
 }
 ~~~
 
-StatementInspector có thể được gọi với SQL do Hibernate sinh, bao gồm SQL bulk HQL mutation theo đường Hibernate chuẩn, nhưng:
-- Không nắm đầy đủ các row values thực sự bị thay đổi.
-- Không nhận callbacks per-entity.
-- Không thấy JDBC SQL độc lập do process khác gửi.
-- Không phải nơi lý tưởng để gửi audit events phụ thuộc commit.
-- Không có một contract chung rằng nó bao phủ JDBC trực tiếp trong `doWork`.
+`StatementInspector` can be invoked with Hibernate-generated SQL, including bulk HQL mutation SQL along the standard Hibernate path, yet:
+- Does not know the full row values actually modified.
+- Does not receive per-entity callbacks.
+- Does not see standalone JDBC SQL sent by other processes.
+- Is not ideal for emitting commit-dependent audit events.
+- Has no universal contract covering direct JDBC inside `doWork`.
 
-**SQL interception khác entity lifecycle interception**. Một callback SQL inspector có thể thấy một câu UPDATE tổng, nhưng không tự biết 10.000 Product IDs tương ứng.
+**SQL interception differs from entity lifecycle interception.** A SQL inspector callback can see one aggregate UPDATE statement without automatically knowing the 10,000 affected `Product` IDs.
 
 ### 14.4. Hibernate Envers
 
-Hibernate Envers là mô-đun audit/versioning sử dụng Hibernate integration với entity operations/events. Nó có thể ghi audit revisions cho những entity mutations do Hibernate quản lý theo đường event phù hợp.
+Hibernate Envers is an auditing/versioning module using Hibernate integration with entity operations/events. It can record audit revisions for Hibernate-managed entity mutations along the appropriate event path.
 
-Nhưng **bulk HQL/JPQL DML, native SQL và external JDBC không tự tạo Envers audit revisions cho từng entity**. Nếu hệ thống dựa vào Envers làm audit source of truth, phải:
-- Hạn chế direct/bulk writes tới audited tables;
-- Hoặc tích hợp một đường audit riêng cho các writes ngoài entity lifecycle;
-- Hoặc thiết kế database/CDC audit có phạm vi bao phủ mọi writers.
+However, **bulk HQL/JPQL DML, native SQL, and external JDBC do not automatically create Envers audit revisions per entity**. If a system relies on Envers as its audit source of truth, it must:
+- Restrict direct/bulk writes to audited tables;
+- Or integrate a dedicated audit path for writes outside the entity lifecycle;
+- Or design database/CDC auditing covering all writers.
 
-Không suy luận bảng audit Envers đầy đủ chỉ vì annotation `@Audited` có trên entity trong khi hệ thống cũng chạy script UPDATE trực tiếp.
+Do not assume the Envers audit table is complete merely because `@Audited` sits on the entity while the system also runs direct UPDATE scripts.
 
-### 14.5. @UpdateTimestamp và annotation-generated values
+### 14.5. `@UpdateTimestamp` and Annotation-Generated Values
 
-Hibernate có annotations như `@CreationTimestamp`/`@UpdateTimestamp` và các cơ chế generated values theo version. Chúng liên quan Hibernate-managed entity persistence/update paths.
+Hibernate provides annotations like `@CreationTimestamp`/`@UpdateTimestamp` and generated-value mechanisms per version. They apply to Hibernate-managed entity persistence/update paths.
 
-Khi native SQL/JDBC/bulk mutation bypass per-entity generation logic, không mặc định các trường do annotations ấy quản lý sẽ được cập nhật. Nếu DB có default/trigger/computed column thì **DB behavior** có thể cung cấp giá trị — đó là cơ chế khác và cần test riêng.
+When native SQL/JDBC/bulk mutations bypass per-entity generation logic, do not assume fields managed by those annotations are updated. If the DB has defaults/triggers/computed columns, **DB behavior** may supply values — which is a separate mechanism requiring its own tests.
 
-### 14.6. Domain event vs Hibernate event
+### 14.6. Domain Events vs. Hibernate Events
 
-Một application service có thể publish:
+An application service may publish:
 
 ~~~java
 applicationEventPublisher.publishEvent(
@@ -1306,13 +1308,13 @@ applicationEventPublisher.publishEvent(
 );
 ~~~
 
-Đây là **application event do code gọi**. Nó không tự được publish khi ai đó chạy `UPDATE products SET archived=true` ngoài service ấy.
+This is an **application event invoked by code**. It is not automatically published when someone executes `UPDATE products SET archived=true` outside that service.
 
-Nếu dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`, listener chỉ xử lý event mà application đã publish trong transaction context phù hợp. External SQL không biết Spring events. Ngoài ra, in-process after-commit listener có thể bị mất nếu process crash sau DB commit trước khi handler xử lý; muốn độ bền cao cần outbox/CDC.
+If using `@TransactionalEventListener(phase = AFTER_COMMIT)`, the listener handles only events published by the application inside a suitable transaction context. External SQL knows nothing of Spring events. Furthermore, in-process after-commit listeners can be lost if the process crashes after DB commit before the handler finishes; high durability requires outbox/CDC.
 
-## 15. Tại sao Post-callback không phải after-commit hook?
+## 15. Why Are Post-Callbacks Not After-Commit Hooks?
 
-### 15.1. @PostUpdate có thể xảy ra trước COMMIT
+### 15.1. `@PostUpdate` Can Occur Before COMMIT
 
 ~~~text
 Transaction begin
@@ -1338,17 +1340,17 @@ Additional work / more SQL
 COMMIT / ROLLBACK
 ~~~
 
-Nếu `@PostUpdate` gọi external payment gateway và transaction sau đó rollback, external side effect đã xảy ra nhưng DB state quay lại cũ.
+If `@PostUpdate` calls an external payment gateway and the transaction later rolls back, the external side effect occurred while the DB state reverted.
 
-`@PostPersist`/`@PostRemove` cũng không nên mặc định được xem là **committed domain event**. Để gửi email, message bus event hoặc invalidate cache sau transaction, dùng cơ chế transaction-aware riêng và hiểu tính bền vững của nó.
+`@PostPersist`/`@PostRemove` must also not be treated by default as **committed domain events**. For sending emails, message-bus events, or invalidating caches after a transaction, use a dedicated transaction-aware mechanism and understand its durability.
 
-### 15.2. Audit “callback chạy rồi” không nghĩa “DB commit rồi”
+### 15.2. "Callback Ran" Audit Does Not Mean "DB Committed"
 
-Một test ghi log từ `@PostUpdate` có thể cho thấy callback đã chạy dù transaction rollback. Nếu hệ thống dùng callback logs như bằng chứng business action đã commit, nó sẽ tạo dữ liệu kiểm toán sai.
+A test logging from `@PostUpdate` can show the callback ran even when the transaction rolls back. If a system uses callback logs as proof that a business action committed, it produces false audit records.
 
-### 15.3. Spring afterCommit là ranh giới khác
+### 15.3. Spring `afterCommit` Is a Different Boundary
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Transactional
@@ -1362,39 +1364,40 @@ public void archiveOne(Long id) {
 }
 ~~~
 
-Event listener có thể đăng ký `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` để chờ commit trước khi gửi notification. Tuy nhiên:
-- Event phải được application publish; bulk/native SQL khác không tự publish.
-- In-process callback **không atomic** với DB commit.
-- Process có thể crash sau commit trước khi event đến broker.
-- Handler async cần idempotency/retry chính xác.
+An event listener can register `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` to wait for commit before sending notifications. Still:
+- The event must be published by the application; other bulk/native SQL will not publish it.
+- In-process callbacks are **not atomic** with the DB commit.
+- The process can crash after commit before the event reaches the broker.
+- Async handlers need proper idempotency/retries.
 
-Khi domain event phải không được mất, transactional outbox thường đáng cân nhắc hơn callback in-memory đơn thuần.
+When domain events must not be lost, a transactional outbox is usually preferable to pure in-memory callbacks.
 
-## 16. Chọn kỹ thuật theo invariant nghiệp vụ
+## 16. Choosing Techniques Based on Business Invariants
 
-Không có kết luận “bulk UPDATE luôn sai” hoặc “entity listener luôn đúng”. Mỗi kỹ thuật giải một lớp nhu cầu.
+There is no blanket rule that "bulk UPDATE is always bad" or "entity listeners are always right." Each technique solves a different class of needs.
 
-| Yêu cầu | Phương án thường hợp lý | Trade-off |
+| Requirement | Typically Reasonable Approach | Trade-Off |
 |---|---|---|
-| Chỉnh vài chục entities, cần callbacks/validation/cascade | Load entities, gọi domain methods, flush | Nhiều entity loads, memory/SQL |
-| Cập nhật hàng triệu rows, chỉ set một cột | JPQL/HQL bulk DML hoặc native SQL | Bypass per-entity callbacks, cần tự giữ invariants |
-| Timestamp/version luôn đúng kể cả direct SQL | DB trigger/generated semantics hoặc SQL DML tường minh | Schema/dialect coupling |
-| Audit mọi update trên bảng từ mọi writers | Database audit trigger/CDC hoặc được kiểm soát bởi DB | Vận hành, schema/audit overhead |
-| Domain event từ một service do ứng dụng sở hữu | Application service + transactional outbox | Phải quản lý outbox/dispatcher |
-| Mọi nguồn ghi đều dùng cùng service API | Đặt business rules trong service/domain model | Phải hạn chế DB write permissions bypass |
-| Cache nhất quán sau external DML | Event invalidation/CDC/eviction/TTL theo SLA | Stale window và failure handling |
-| Cleanup ngoài DB (search/files/object storage) khi delete | Service workflow + event/outbox | Distributed consistency/retry |
-| Bảo đảm dữ liệu không âm, FK hợp lệ | SQL CHECK/FK/NOT NULL/UNIQUE | Không thay đầy đủ complex business rules |
-| Phát hiện conflict cập nhật giữa các writers | Version predicate/lock/concurrency design | Có thể cần retry và conflict UI |
+| Update dozens of entities needing callbacks/validation/cascades | Load entities, call domain methods, flush | Multiple entity loads, memory/SQL |
+| Update millions of rows, setting one column | JPQL/HQL bulk DML or native SQL | Bypasses per-entity callbacks, must maintain invariants manually |
+| Timestamps/versions always accurate even on direct SQL | DB triggers/generated semantics or explicit SQL DML | Schema/dialect coupling |
+| Audit every table update across all writers | Database audit triggers/CDC or DB-enforced control | Operational, schema/audit overhead |
+| Domain events from an app-owned service | Application service + transactional outbox | Must operate outbox/dispatcher |
+| All write sources use the same service API | Enforce business rules in service/domain model | Must restrict bypassing DB write privileges |
+| Cache consistency after external DML | Event invalidation/CDC/eviction/TTL per SLA | Stale windows and failure handling |
+| Cleanup outside DB (search/files/object storage) on delete | Service workflow + events/outbox | Distributed consistency/retries |
+| Guarantee non-negative values, valid FKs | SQL `CHECK`/`FK`/`NOT NULL`/`UNIQUE` | Cannot replace all complex business rules |
+| Detect update conflicts across writers | Version predicates/locks/concurrency design | May need retries and conflict UI |
 
-Hãy hỏi **ai có quyền ghi dữ liệu này** và **điều gì phải đúng sau mọi đường ghi** trước khi quyết định callback hay bulk SQL.
-+## 17. Mẫu 1: vẫn dùng entity callbacks nhưng xử lý theo chunks
+Ask **who has permission to write this data** and **what must remain true across every write path** before deciding between callbacks and bulk SQL.
 
-Nếu requirement **bắt buộc chạy `@PreUpdate`/`@PreRemove` theo từng entity**, không có cấu hình batch size nào biến một bulk HQL UPDATE thành N entity callback invocations.
+## 17. Pattern 1: Keep Entity Callbacks While Processing in Chunks
 
-Một lựa chọn là nạp entities theo chunks, áp dụng domain operations, flush/clear để tránh giữ quá nhiều managed objects.
+If the requirement **mandates running `@PreUpdate`/`@PreRemove` per entity**, no batch-size setting turns a bulk HQL UPDATE into N entity callback invocations.
 
-### 17.1. UPDATE theo entity lifecycle
+One option is loading entities in chunks, applying domain operations, and flushing/clearing to avoid retaining too many managed objects.
+
+### 17.1. UPDATE via Entity Lifecycle
 
 ~~~java
 @Transactional
@@ -1424,33 +1427,33 @@ public int archiveSelected(List<Long> productIds) {
 }
 ~~~
 
-Với entity `Product` được update thật:
-- `@PreUpdate` có thể chạy ở flush.
-- `updatedAt` được listener set.
-- `@Version` được Hibernate quản lý theo entity-level update.
-- Mapped callbacks/cascades liên quan entity actions có cơ hội thực thi.
+For each `Product` actually updated:
+- `@PreUpdate` can run at flush.
+- `updatedAt` is set by the listener.
+- `@Version` is managed by Hibernate per entity-level update.
+- Mapped callbacks/cascades tied to entity actions have a chance to execute.
 
-Nhưng phương án này có trade-offs:
-- Có SELECT để nạp mỗi Product (hoặc batch fetching/query từng page).
-- Persistence context phải quản lý entities cho tới lúc flush.
-- Nhiều row updates thay vì một set-based UPDATE.
-- `flush()/clear()` có thể ảnh hưởng các entities khác nếu transaction dùng context chung.
-- List IDs có thể rất dài, nên cần paging/streaming và transaction chunks khi phù hợp.
-- `@PreUpdate` chỉ chạy cho entity có UPDATE thực sự, không bắt buộc cho mọi ID được lặp qua.
+Yet this approach has trade-offs:
+- Issues SELECTs to load each `Product` (or batch fetching/paged queries).
+- Persistence context holds entities until flush.
+- Multiple row updates rather than one set-based UPDATE.
+- `flush()/clear()` can affect other entities if the transaction shares a context.
+- ID lists can be huge, requiring paging/streaming and transaction chunks when appropriate.
+- `@PreUpdate` only runs for entities that actually update, not necessarily every iterated ID.
 
-### 17.2. JDBC batching không phải bulk DML
+### 17.2. JDBC Batching Is Not Bulk DML
 
 ~~~properties
 hibernate.jdbc.batch_size=25
 hibernate.order_updates=true
 ~~~
 
-Trong ví dụ entity-by-entity, Hibernate có thể gom **nhiều entity-level UPDATE statements tương thích** bằng JDBC batching khi mapping/driver cho phép. Dù JDBC driver sử dụng `PreparedStatement.addBatch()/executeBatch()`, các entity callbacks đã được xử lý theo Hibernate entity lifecycle.
+In the entity-by-entity example, Hibernate can group **multiple compatible entity-level UPDATE statements** via JDBC batching when mapping/driver allow. Even though the JDBC driver uses `PreparedStatement.addBatch()/executeBatch()`, entity callbacks have already executed per the Hibernate entity lifecycle.
 
-Do đó:
+Thus:
 
 ~~~text
-Nhiều managed Product thay đổi
+Multiple managed Products modified
      |
      +--> @PreUpdate(Product#1)
      +--> @PreUpdate(Product#2)
@@ -1463,37 +1466,37 @@ Hibernate SQL actions
 JDBC batch addBatch / executeBatch
 ~~~
 
-khác hẳn:
+is completely different from:
 
 ~~~text
-Một HQL bulk UPDATE
+One HQL bulk UPDATE
      |
      v
-Set-based SQL UPDATE nhiều rows
+Set-based SQL UPDATE over many rows
      |
      v
 Database
      |
-     +--> Không có per-entity JPA @PreUpdate callbacks
+     +--> No per-entity JPA @PreUpdate callbacks
 ~~~
 
-**“Batching JDBC” và “bulk HQL mutation” không đồng nghĩa.** Câu thứ nhất là cách gom nhiều SQL executions; câu thứ hai thay đổi tập rows trực tiếp qua một mutation query.
+**"JDBC batching" and "bulk HQL mutation" are not synonymous.** The former groups multiple SQL executions; the latter modifies a set of rows directly via one mutation query.
 
-### 17.3. Transaction chunk không đồng nghĩa flush interval
+### 17.3. Transaction Chunks Are Not Flush Intervals
 
-- JDBC batch size: số executions gom trong một batch.
-- Flush/clear interval: số entity actions giữa các lần flush/detach.
-- Transaction chunk size: số records/operations được commit cùng nhau.
+- JDBC batch size: number of executions grouped in one batch.
+- Flush/clear interval: number of entity actions between flushes/detaches.
+- Transaction chunk size: number of records/operations committed together.
 
-Một transaction chứa 10.000 updates và flush mỗi 200 entity vẫn là **một transaction 10.000 updates** nếu outer `@Transactional` bao trùm toàn bộ. Muốn commit từng chunk, cần transaction boundaries riêng, ví dụ một Spring bean xử lý chunk trong `@Transactional`, được gọi qua proxy từ job bean không có outer transaction.
+A transaction executing 10,000 updates and flushing every 200 entities is still **one 10,000-update transaction** if an outer `@Transactional` wraps the whole method. To commit per chunk, use separate transaction boundaries—for instance, a Spring bean processing a chunk inside `@Transactional`, invoked via proxy from a job bean with no outer transaction.
 
-Tuy nhiên, nếu nghiệp vụ cần all-or-nothing cho 10.000 rows, chia thành nhiều commits sẽ thay đổi semantics. Không đổi transaction design chỉ để đạt batch performance.
+However, if business rules require all-or-nothing across 10,000 rows, splitting into multiple commits changes semantics. Never alter transaction design solely for batch throughput.
 
-## 18. Mẫu 2: bulk DML kèm business invariants viết tường minh
+## 18. Pattern 2: Bulk DML with Explicitly Written Business Invariants
 
-Khi dữ liệu quá lớn để load per entity, thay vì hy vọng callback chạy, hãy viết những quy tắc quan trọng ngay trong SQL/JPQL và constraint DB.
+When data is too large to load per entity, instead of hoping callbacks run, encode the critical rules directly in SQL/JPQL and DB constraints.
 
-### 18.1. JPQL bulk UPDATE gồm timestamp và version
+### 18.1. JPQL Bulk UPDATE Including Timestamp and Version
 
 ~~~java
 @Transactional
@@ -1517,18 +1520,18 @@ public int archiveOldProducts(Instant cutoff, Instant now) {
 }
 ~~~
 
-Câu lệnh:
-1. Tự set `archived=true`.
-2. Tự set `updatedAt`.
-3. Tự tăng numeric `version`.
-4. Dùng predicate để tránh cập nhật những rows đã archived.
-5. Không dựa vào `@PreUpdate`.
+This statement:
+1. Sets `archived=true` itself.
+2. Sets `updatedAt` itself.
+3. Increments numeric `version` itself.
+4. Uses a predicate to avoid updating already archived rows.
+5. Does not rely on `@PreUpdate`.
 
-`clear()` chỉ phù hợp nếu transaction context hiện tại không cần tiếp tục dùng những managed entities khác, và mọi pending changes cần giữ đã được flush. Trong service được caller chia sẻ transaction, clear bất ngờ có thể là lỗi nghiêm trọng.
+`clear()` is only safe if the current transaction context no longer needs other managed entities and all pending changes to preserve have already been flushed. In a service sharing a caller's transaction, an unexpected `clear` can be a serious bug.
 
-### 18.2. Native SQL với CHECK và version predicate
+### 18.2. Native SQL with CHECK and Version Predicate
 
-Ví dụ cập nhật giá có điều kiện không cho giá âm:
+Example updating price conditionally without allowing negative prices:
 
 ~~~sql
 UPDATE products
@@ -1540,7 +1543,7 @@ UPDATE products
    AND :new_price >= 0;
 ~~~
 
-Ứng dụng phải kiểm tra affected-row count:
+The application must check the affected-row count:
 
 ~~~java
 int affected = entityManager.createNativeQuery(
@@ -1566,27 +1569,27 @@ if (affected != 1) {
 }
 ~~~
 
-Không vì đã có `@PreUpdate` hoặc Bean Validation trong entity mà bỏ CHECK constraint/database predicate cần thiết. Các quy tắc DB là tuyến cuối để bảo vệ dữ liệu trước direct SQL.
+Do not skip needed `CHECK` constraints or database predicates just because `@PreUpdate` or Bean Validation exists on the entity. DB rules are the final line protecting data against direct SQL.
 
-### 18.3. Ràng buộc không thể diễn đạt chỉ bằng một câu SQL
+### 18.3. Constraints Inexpressible in a Single SQL Statement
 
-Ví dụ “trước khi archive Product phải hủy hold ở hệ thống thanh toán, gỡ khỏi search, gửi thông báo cho chủ sở hữu” là workflow xuyên services. Một HQL bulk UPDATE đơn thuần không thể bảo đảm tất cả side effects đó.
+For example, "before archiving a Product, release holds in the billing system, remove from search, and notify the owner" is a cross-service workflow. A plain HQL bulk UPDATE cannot guarantee all those side effects.
 
-Các hướng khả thi:
-- Dùng application service/domain workflow per entity nếu số lượng và yêu cầu throughput cho phép.
-- Dùng bulk database mutation + durable event/outbox + downstream handlers.
-- Dùng staged workflow: đánh dấu yêu cầu archive, worker xử lý ngoại vi rồi xác nhận trạng thái.
-- Đưa những invariants cốt lõi vào DB constraints/transactional operations khi có thể.
+Feasible approaches:
+- Use per-entity application service/domain workflows if volume and throughput allow.
+- Use bulk database mutations + durable events/outbox + downstream handlers.
+- Use staged workflows: mark archive request, let workers process external actions, then confirm status.
+- Put core invariants into DB constraints/transactional operations where possible.
 
-Không đặt một chuỗi HTTP calls vào `@PreUpdate` rồi mong có distributed atomic transaction.
+Do not put a chain of HTTP calls inside `@PreUpdate` expecting a distributed atomic transaction.
 
-## 19. Mẫu 3: database triggers cho quy tắc áp dụng với mọi SQL writer
+## 19. Pattern 3: Database Triggers for Rules Applying to Every SQL Writer
 
-Nếu **mọi nguồn ghi vào một bảng** đều phải cập nhật audit/timestamp và không thể ép họ dùng Hibernate, database trigger có thể là cơ chế phù hợp hơn.
+If **every write source touching a table** must update audits/timestamps and you cannot force all of them through Hibernate, database triggers may be a better fit.
 
-### 19.1. Trigger chạy ở tầng database
+### 19.1. Triggers Execute at the Database Layer
 
-Ví dụ PostgreSQL minh họa tự cập nhật `updated_at` mỗi khi rows trong `products` được UPDATE:
+Illustrative PostgreSQL example automatically updating `updated_at` whenever rows in `products` are UPDATEd:
 
 ~~~sql
 CREATE OR REPLACE FUNCTION set_product_updated_at()
@@ -1605,19 +1608,19 @@ FOR EACH ROW
 EXECUTE FUNCTION set_product_updated_at();
 ~~~
 
-Với trigger này, một Hibernate entity UPDATE, JDBC UPDATE, HQL bulk UPDATE được dịch thành SQL hoặc một SQL từ ứng dụng khác đều **có thể** kích hoạt trigger nếu chúng thực thi UPDATE trên bảng và trigger được enable.
+With this trigger, a Hibernate entity UPDATE, JDBC UPDATE, HQL bulk UPDATE translated to SQL, or SQL from another application **can** fire the trigger whenever they execute UPDATE on the table and the trigger is enabled.
 
-Cần lưu ý:
-- Đây là **PostgreSQL-specific DDL**, không dùng y nguyên trên MySQL/SQL Server/Oracle.
-- Một câu bulk UPDATE có thể làm trigger chạy cho từng row theo `FOR EACH ROW`.
-- Trigger không gọi `@PreUpdate` của Java entity; nó là cơ chế riêng.
-- `updated_at` của managed Java Product có thể vẫn stale cho đến refresh nếu DB trigger thay đổi sau khi Hibernate xây entity state.
-- Bảng audit/trigger có chi phí ghi, locking và migration.
-- DB privileges có thể cho phép disable triggers hoặc bulk-load bypass trong một số quy trình; thiết kế security/vận hành phù hợp.
+Keep in mind:
+- This is **PostgreSQL-specific DDL**, not usable verbatim on MySQL/SQL Server/Oracle.
+- A bulk UPDATE can run the trigger for every row via `FOR EACH ROW`.
+- Triggers do not call Java entity `@PreUpdate`; they are a separate mechanism.
+- `updated_at` on a managed Java `Product` may stay stale until refreshed if a DB trigger modifies it after Hibernate builds entity state.
+- Audit tables/triggers carry write, locking, and migration costs.
+- DB privileges may allow disabling triggers or bulk-load bypassing in certain workflows; design security/operations accordingly.
 
-### 19.2. Audit row bằng database trigger
+### 19.2. Auditing Rows with a Database Trigger
 
-Bảng audit ví dụ:
+Example audit table:
 
 ~~~sql
 CREATE TABLE product_price_audit (
@@ -1656,45 +1659,45 @@ FOR EACH ROW
 EXECUTE FUNCTION audit_product_price();
 ~~~
 
-Bằng `FOR EACH ROW`, trigger có thể tạo audit record cho từng row thay đổi thật, kể cả khi SQL là một bulk UPDATE.
+With `FOR EACH ROW`, the trigger creates an audit record for every row whose price actually changed, even when the SQL is a bulk UPDATE.
 
-Nếu cả Product UPDATE và audit INSERT thuộc **cùng database transaction**, khi transaction rollback, audit insert cũng rollback theo transaction semantics. Đây là khác biệt quan trọng so với gửi email trong `@PostUpdate`.
+Because both the `Product` UPDATE and audit INSERT belong to **the same database transaction**, when the transaction rolls back, the audit insert rolls back too per transaction semantics. This is a critical difference from sending an email in `@PostUpdate`.
 
-### 19.3. Trigger không thay thế domain events ở tầng ứng dụng
+### 19.3. Triggers Do Not Replace Application-Layer Domain Events
 
-Database trigger biết OLD/NEW row data nhưng thường không biết đầy đủ:
-- Người dùng cuối đã yêu cầu gì, lý do nghiệp vụ nào.
-- Correlation ID, tenant context, authorization decision.
-- Trạng thái từ hệ thống khác.
-- Business event “CheckoutCompleted” khác với thay đổi một field.
+Database triggers see OLD/NEW row data, yet typically lack full knowledge of:
+- What the end user requested and for what business reason.
+- Correlation IDs, tenant contexts, authorization decisions.
+- State from external systems.
+- Business events like `"CheckoutCompleted"` versus a single column edit.
 
-Nếu muốn audit kèm user/reason, cần cách truyền context đúng (ví dụ transaction metadata/session variables an toàn hoặc columns explicit), hoặc ghi outbox từ application service.
+If auditing needs user/reason context, establish a safe way to pass it (e.g., safe transaction metadata/session variables or explicit columns), or write outbox records from the application service.
 
-Không biến trigger thành nơi thực hiện HTTP request; DB trigger cần nhanh, dự đoán được và transactionally safe.
+Do not turn triggers into places making HTTP calls; DB triggers must be fast, predictable, and transactionally safe.
 
-## 20. Mẫu 4: transactional outbox thay cho callback phát external event
+## 20. Pattern 4: Transactional Outbox Instead of Callbacks Emitting External Events
 
-### 20.1. Vì sao after-commit application event có lỗ hổng?
+### 20.1. Why Do After-Commit Application Events Still Have a Gap?
 
-Giả sử:
+Suppose:
 
 ~~~text
-Database UPDATE commit thành công
+Database UPDATE commits successfully
             |
             v
-Java @PostUpdate / afterCommit handler định gửi message
+Java @PostUpdate / afterCommit handler prepares to send message
             |
-            X  Process crash trước khi gửi
+            X  Process crashes before sending
             |
             v
-External service không biết Product đã đổi
+External service does not know Product changed
 ~~~
 
-`@PostUpdate` còn có vấn đề sớm hơn: nó có thể chạy **trước commit** rồi transaction rollback. Một callback after-commit tránh được publish trước commit, nhưng nếu process chết giữa commit và send thì message vẫn có thể mất.
+`@PostUpdate` has an even earlier flaw: it can run **before commit** and then the transaction rolls back. An after-commit callback avoids publishing before commit, yet if the process dies between commit and send, the message is still lost.
 
-Transactional outbox giải quyết ranh giới bằng cách **ghi state change và event intent vào cùng DB transaction**.
+A transactional outbox closes this gap by **writing the state change and event intent inside the same DB transaction**.
 
-### 20.2. Bảng outbox mẫu
+### 20.2. Sample Outbox Table
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -1708,7 +1711,7 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-### 20.3. Entity cập nhật + outbox insert trong một transaction
+### 20.3. Entity Update + Outbox Insert in One Transaction
 
 ~~~java
 @Transactional
@@ -1735,67 +1738,67 @@ public void archiveOne(Long productId) {
 }
 ~~~
 
-Ví dụ giả định `OutboxEvent` là entity được mapping tới bảng trên và có constructor tương ứng. Trong code thật nên serialize JSON qua thư viện JSON thay vì tự nối chuỗi, đặc biệt với string/user data.
+This example assumes `OutboxEvent` is an entity mapped to the table above with a matching constructor. In real code, serialize JSON via a JSON library instead of string concatenation, especially with strings/user data.
 
-Khi commit:
-- UPDATE Product (nếu dirty) và INSERT Outbox cùng transaction.
-- Nếu transaction rollback, cả hai cùng rollback.
-- Worker/publisher đọc committed outbox events và gửi tới message broker.
-- Consumer xử lý idempotently và cập nhật published state/retry.
-- Có thể phát lại event nếu publish xong nhưng chưa mark published.
+On commit:
+- `Product` UPDATE (if dirty) and Outbox INSERT share one transaction.
+- If the transaction rolls back, both roll back.
+- A worker/publisher reads committed outbox events and sends them to the message broker.
+- Consumers process idempotently and update published/retry status.
+- Events can be replayed if sent before being marked published.
 
-### 20.4. Bulk UPDATE + outbox: chọn đúng granularity
+### 20.4. Bulk UPDATE + Outbox: Choosing the Right Granularity
 
-Nếu một câu bulk SQL archive 50.000 Products, có ít nhất hai yêu cầu khác nhau:
+If a bulk SQL statement archives 50,000 `Product`s, there are at least two distinct requirements:
 
-**Yêu cầu A: chỉ cần thông báo “đã chạy đợt archive”.**
+**Requirement A: only notify "the archive batch ran."**
 
-Một event dạng `ProductsArchivedInBulk` với `batchId`, cutoff, affected count và metadata có thể đủ nếu downstream biết cách tự rebuild/reconcile tập dữ liệu.
+An event like `ProductsArchivedInBulk` with `batchId`, cutoff, affected count, and metadata may suffice if downstream knows how to rebuild/reconcile the dataset.
 
-**Yêu cầu B: phải phát một event chính xác cho từng Product ID đã thay đổi.**
+**Requirement B: emit an exact event for every changed `Product` ID.**
 
-Không đủ để chỉ chạy bulk UPDATE rồi tạo một event chứa số `affected=50000`. Cần xác định **chính xác IDs đã bị đổi**, không dùng một SELECT trước UPDATE mà không tính concurrency/race.
+Running a bulk UPDATE and emitting one event with `affected=50000` is not enough. You must capture **the exact IDs that changed**, without running a naive pre-SELECT before UPDATE that ignores concurrency/races.
 
-Các chiến lược:
-- Database-specific DML `UPDATE ... RETURNING`/CTE hoặc staging table lưu impacted IDs trong cùng transaction.
-- Một database trigger ghi audit/outbox row cho mỗi updated row.
-- Chạy entity-by-entity workflow nếu không cần throughput cực lớn.
-- Một job hai pha với lock/version/claim semantics và kiểm tra affected IDs đầy đủ.
+Strategies:
+- Database-specific DML `UPDATE ... RETURNING`/CTE or a staging table storing impacted IDs in the same transaction.
+- A database trigger writing an audit/outbox row for each updated row.
+- Running an entity-by-entity workflow if extreme throughput is not required.
+- A two-phase job with lock/version/claim semantics and full impacted-ID tracking.
 
-Phải bảo đảm update và ghi outbox có atomicity trong cùng database transaction; nếu ghi outbox sau commit vào hệ khác thì lại tạo một dual-write failure window.
+Ensure the update and outbox write are atomic within the same database transaction; writing to an outbox in another system after commit reopens a dual-write failure window.
 
-### 20.5. Event consumer và cache invalidation
+### 20.5. Event Consumers and Cache Invalidation
 
-Outbox/CDC có thể cung cấp change events cho:
+Outbox/CDC can feed change events to:
 - Search indexing.
 - Cache eviction/invalidation.
 - Analytics projections.
 - Notifications.
 - Downstream workflows.
 
-Nhưng event processing thường **eventually consistent**. Cần:
-- Idempotent consumers bằng `event_id`.
-- Retry/backoff/dead-letter.
+Yet event processing is usually **eventually consistent**. You need:
+- Idempotent consumers keyed by `event_id`.
+- Retry/backoff/dead-letter handling.
 - Ordering/version handling.
-- Monitoring lag và reconciliation.
-- Không cho old event overwrite state mới khi delivery out of order.
+- Lag monitoring and reconciliation.
+- Preventing stale out-of-order events from overwriting newer state.
 
-Transactional outbox không phải một thay thế trực tiếp cho `@PreUpdate` khi requirement là validation **trước khi ghi DB**. Nó phù hợp với **reliable effects sau committed state change**.
+Transactional outbox is not a direct replacement for `@PreUpdate` when the requirement is validation **before writing to the DB**. It fits **reliable effects after committed state changes**.
 
-## 21. Mẫu 5: CDC khi nhiều ứng dụng có quyền cập nhật
+## 21. Pattern 5: CDC When Multiple Applications Have Write Access
 
-### 21.1. Khi callback của một service không thể bao phủ mọi writer
+### 21.1. When One Service's Callbacks Cannot Cover Every Writer
 
-Nếu Product table được cập nhật từ:
-- Service Java/Hibernate.
-- ETL Python/JDBC.
+If the `Product` table is modified by:
+- A Java/Hibernate service.
+- A Python/JDBC ETL pipeline.
 - Admin SQL.
-- Một service .NET.
-- Stored procedure trong DB.
+- A .NET service.
+- DB stored procedures.
 
-thì mỗi service có một bộ callbacks/ORM khác nhau (hoặc không có ORM). Không có lý do kỳ vọng listener Java của service A bao phủ mọi write.
+then each service has different callbacks/ORMs (or no ORM). There is no reason to expect service A's Java listeners to cover every write.
 
-**Change Data Capture (CDC)** có thể lấy committed changes từ transaction log/database change feed (tùy DB/connector) và chuyển thành events cho audit/index/cache systems.
+**Change Data Capture (CDC)** can extract committed changes from the transaction log/database change feed (depending on DB/connector) and turn them into events for auditing/indexing/caching systems.
 
 ~~~text
 Hibernate service ------\
@@ -1814,33 +1817,34 @@ Admin SQL --------------/
           Audit         Search index      Cache invalidation
 ~~~
 
-### 21.2. CDC không tự biết semantic domain event
+### 21.2. CDC Does Not Automatically Know Domain Event Semantics
 
-CDC thường biết row changes, không nhất thiết biết business intent. Chẳng hạn một Product chuyển archived=false → true có thể đến từ:
-- Chủ hàng chủ động archive.
-- Product hết hạn.
-- Bảo trì dữ liệu.
-- Admin sửa trực tiếp.
+CDC normally sees row changes, not necessarily business intent. For instance, `Product` flipping `archived=false → true` could stem from:
+- Merchant actively archiving it.
+- Product expiration.
+- Data maintenance.
+- Direct admin edit.
 
-Nếu downstream cần phân biệt các ý định đó, cần encode reason/correlation/batch ID vào database schema/outbox/event payload hoặc áp dụng domain event từ source of truth.
+If downstream needs to distinguish those intents, encode reason/correlation/batch ID into the database schema/outbox/event payload, or emit domain events from the source of truth.
 
-### 21.3. CDC cũng phải có consistency contract
+### 21.3. CDC Also Needs a Consistency Contract
 
-- Có độ trễ giữa commit và event delivery.
-- Phải xử lý duplicate/change ordering.
-- Schema migrations có thể thay đổi payload.
-- Consumer cần idempotent và replay strategy.
-- Một số bulk operations có thể phát rất nhiều change records.
-- Monitoring/connectors cần vận hành riêng.
+- Latency exists between commit and event delivery.
+- Duplicates and change ordering must be handled.
+- Schema migrations can alter payloads.
+- Consumers need idempotency and replay strategies.
+- Bulk operations can emit huge bursts of change records.
+- Monitoring/connectors require dedicated operations.
 
-CDC thích hợp cho observability/change propagation của nhiều DB writers, không thay thế trực tiếp Bean Validation/domain rules trước khi commit.
-+## 22. Integration tests: chứng minh callback chạy hoặc bị bypass
+CDC suits observability/change propagation across multiple DB writers, rather than directly replacing Bean Validation/domain rules before commit.
 
-Đây là chủ đề **phải thử với Hibernate provider và database thật** khi ứng dụng phụ thuộc correctness của audit/validation. Unit test chỉ mock repository rồi tự gọi listener method không chứng minh vòng đời JPA provider.
+## 22. Integration Tests: Proving Callbacks Run or Are Bypassed
 
-### 22.1. Tạo listener đếm callback trong phạm vi test
+This is a topic that **must be tested against a real Hibernate provider and database** when an application relies on auditing/validation correctness. Unit tests mocking repositories and calling listener methods directly do not prove the JPA provider lifecycle.
 
-Một fixture kiểm thử có thể dùng counter để **quan sát**:
+### 22.1. Creating a Test-Scoped Callback-Counting Listener
+
+A test fixture can use counters to **observe**:
 
 ~~~java
 import jakarta.persistence.*;
@@ -1885,9 +1889,9 @@ public class ProbeListener {
 }
 ~~~
 
-Dùng `@EntityListeners(ProbeListener.class)` trên một entity **test fixture** riêng, không chèn static counter vào production code. Counter static chỉ phù hợp test chạy **tuần tự/cô lập**, không bảo đảm đúng nếu suite chạy song song hoặc nhiều tests chia sẻ listener.
+Put `@EntityListeners(ProbeListener.class)` on a dedicated **test fixture** entity, never injecting static counters into production code. Static counters only suit sequential/isolated tests and are unreliable if suites run in parallel or share listeners.
 
-### 22.2. Test entity-level update có callback
+### 22.2. Testing Entity-Level Updates Trigger Callbacks
 
 ~~~java
 @Test
@@ -1907,11 +1911,11 @@ void managedEntityUpdateInvokesPreUpdate() {
 }
 ~~~
 
-Giả định `ProbeProduct` mapping listener trên và `fixtureId` đã tồn tại. Để tránh trường hợp Hibernate không thấy dirty change, test dùng một tên khác dữ liệu ban đầu.
+Assumes `ProbeProduct` maps the listener above and `fixtureId` already exists. To ensure Hibernate detects a dirty change, the test assigns a name differing from initial data.
 
-Nếu test chỉ gọi `product.rename(...)` rồi assert ngay trước flush, callback có thể chưa chạy — vì update action chưa đến lúc thực thi.
+If the test calls `product.rename(...)` and asserts immediately before flush, the callback may not have run yet—because the update action has not executed.
 
-### 22.3. Test bulk JPQL UPDATE không gọi @PreUpdate cho mỗi row
+### 22.3. Testing That Bulk JPQL UPDATE Does Not Call `@PreUpdate` Per Row
 
 ~~~java
 @Test
@@ -1932,13 +1936,13 @@ void bulkUpdateBypassesPreUpdate() {
 }
 ~~~
 
-Với fixture độc lập, đảm bảo không còn pending managed updates từ setup hoặc một test khác trong cùng context; flush/clear trước khi reset probe nếu cần. Điều quan trọng là **isolate đường bulk DML** để event đến từ managed entity không bị tính nhầm.
+With an isolated fixture, ensure there are no pending managed updates from setup or another test in the same context; flush/clear before resetting the probe if needed. The key is **isolating the bulk DML path** so events from managed entities are not miscounted.
 
-Nếu DB trigger làm thay đổi các cột sau UPDATE, điều đó vẫn không tạo JPA `@PreUpdate`. Muốn xác nhận database effects, query SQL state riêng.
+Even if a DB trigger modifies columns after UPDATE, that still does not emit a JPA `@PreUpdate`. To verify database effects, query SQL state separately.
 
-### 22.4. Test entity-level remove và bulk delete
+### 22.4. Testing Entity-Level Remove vs. Bulk Delete
 
-Hai ca riêng:
+Two separate cases:
 
 **Remove path:**
 
@@ -1976,19 +1980,19 @@ void bulkDeleteBypassesPreRemove() {
 }
 ~~~
 
-Dùng fixtures khác nhau và xử lý foreign keys đúng để test không phụ thuộc data của ca trước. Một số callback như `@PreRemove` được provider kích hoạt ở thời điểm `remove` hoặc flush; test chỉ kiểm tra sau `flush` để tránh suy luận timing quá sớm.
+Use separate fixtures and handle foreign keys cleanly so tests do not depend on previous cases' data. Some callbacks like `@PreRemove` fire at `remove` or flush depending on provider; assert only after `flush` to avoid brittle timing assumptions.
 
-### 22.5. Test @PostLoad và DTO projection
+### 22.5. Testing `@PostLoad` and DTO Projections
 
-Hai query:
-1. `select p from ProbeProduct p` và clear context trước đó để buộc load.
-2. `select new ...Dto(p.id, p.name) ...` chỉ project scalar/DTO.
+Two queries:
+1. `select p from ProbeProduct p` after clearing context beforehand to force loading.
+2. `select new ...Dto(p.id, p.name) ...` projecting only scalars/DTOs.
 
-Một `@PostLoad` probe có thể đếm entities được hydrate trong ca 1. Ca 2 không nên kỳ vọng entity callback cho mỗi DTO row nếu query không materialize ProbeProduct entity.
+A `@PostLoad` probe can count hydrated entities in case 1. Case 2 should not expect entity callbacks per DTO row since the query does not materialize `ProbeProduct` entities.
 
-**Không** dùng count PostLoad làm thước đo số SQL rows: cache, same-context identity và entity reuse làm số callbacks khác số result rows.
+**Never** use `PostLoad` counts as a measure of SQL row counts: caches, same-context identity, and entity reuse cause callback counts to diverge from result rows.
 
-### 22.6. Test native SQL và JDBC độc lập
+### 22.6. Testing Native SQL and Standalone JDBC
 
 ~~~java
 @Test
@@ -2008,66 +2012,66 @@ void nativeUpdateDoesNotCallPreUpdatePerEntity() {
 }
 ~~~
 
-JDBC test dùng `PreparedStatement`/`JdbcTemplate` tương ứng. Test cần đúng bảng của ProbeProduct và transaction fixture.
+JDBC tests use `PreparedStatement`/`JdbcTemplate` analogously. Tests require the right `ProbeProduct` table and transaction fixtures.
 
-Để chứng minh **external application** không phát Hibernate callbacks, dùng hai connections/transactions độc lập hoặc một integration test process khác; gọi JDBC ngay trong same process vẫn không có per-entity callback nhưng không kiểm chứng được multi-process behavior.
+To prove **external applications** do not trigger Hibernate callbacks, use two independent connections/transactions or a separate integration test process; running JDBC in the same process still triggers no per-entity callbacks, yet does not verify multi-process behavior.
 
-### 22.7. Test audit và version
+### 22.7. Testing Audits and Versions
 
-Nếu audit bắt buộc, **đừng chỉ test callback count**. Test cả:
-- DB row `updated_at` sau bulk update.
-- `version` tăng hay không theo strategy.
-- Audit table có record đúng số lượng/IDs không.
-- Khi rollback, audit record còn hay mất?
-- Khi external JDBC thay đổi dữ liệu, audit có đầy đủ không?
-- L2/query cache có bị invalidation theo policy không?
-- Nếu outbox publisher crash, event có được retry/replay không?
+If auditing is mandatory, **do not test only callback counts**. Also test:
+- DB row `updated_at` after bulk updates.
+- Whether `version` increments per strategy.
+- Whether the audit table records the right count/IDs.
+- On rollback, does the audit record stay or disappear?
+- When external JDBC edits data, is the audit complete?
+- Are L2/query caches invalidated per policy?
+- If the outbox publisher crashes, are events retried/replayed?
 
-Một hệ có JPA callback “pass” nhưng audit DB không đầy đủ vẫn chưa đáp ứng mục tiêu nghiệp vụ.
+A system whose JPA callbacks "pass" yet leaves DB audits incomplete still fails the business goal.
 
-### 22.8. Spring test có thể vô tình che giấu transaction lỗi
+### 22.8. Spring Tests Can Accidentally Mask Transaction Bugs
 
-Một `@SpringBootTest @Transactional` test tự mở transaction, nên service/repository thiếu `@Transactional` trong production vẫn có thể chạy khi được gọi từ test.
+A `@SpringBootTest @Transactional` test opens a transaction itself, so a service/repository missing `@Transactional` in production can still pass when called from the test.
 
-Để kiểm chứng service transaction boundary:
-1. Gọi bean service qua Spring proxy.
-2. Tránh test-level transaction bao quanh trường hợp cần kiểm tra service tự commit/rollback.
-3. Kiểm tra state DB trong một transaction mới sau khi service trả về.
-4. Với outbox, xác nhận commit state và publisher behavior độc lập.
-5. Với `REQUIRES_NEW`, xác định inner transaction có thể commit riêng dù outer rollback.
+To verify service transaction boundaries:
+1. Call the service bean through the Spring proxy.
+2. Avoid test-level transactions wrapping cases where you need to test the service's own commit/rollback.
+3. Inspect DB state in a new transaction after the service returns.
+4. For outbox, verify commit state and publisher behavior independently.
+5. With `REQUIRES_NEW`, verify the inner transaction can commit independently even if the outer rolls back.
 
-## 23. Tình huống thực tế: archive toàn bộ sản phẩm quá hạn
+## 23. Real-World Scenario: Archiving All Expired Products
 
-### 23.1. Bài toán nghiệp vụ
+### 23.1. Business Problem
 
-Mỗi đêm, 300.000 Products hết hạn cần được archive. Hệ thống yêu cầu:
+Every night, 300,000 expired `Product`s must be archived. Requirements:
 
-- `archived=true` và `updated_at` đúng.
-- Version thay đổi để clients đang sửa entity phát hiện conflict.
-- Product không còn xuất hiện trong search/cache.
-- Một audit record cho mỗi Product thực sự chuyển từ active sang archived.
-- Job có thể chạy lại sau crash mà không tạo audit/event trùng.
-- Không thể load đồng thời 300.000 managed entities trong JVM.
+- `archived=true` and accurate `updated_at`.
+- Version increments so clients editing an entity detect conflicts.
+- Products vanish from search/caches.
+- One audit record for every `Product` actually transitioning from active to archived.
+- Job can rerun after a crash without producing duplicate audits/events.
+- Cannot load 300,000 managed entities into the JVM at once.
 
-Chỉ thêm:
+Merely adding:
 
 ~~~java
 @PreUpdate
 void audit() { ... }
 ~~~
 
-**không thể bảo đảm toàn bộ yêu cầu** nếu job dùng một bulk UPDATE. Phải thiết kế workflow phù hợp.
+**cannot satisfy all requirements** if the job runs a bulk UPDATE. A proper workflow must be designed.
 
-### 23.2. Phương án entity-by-entity
+### 23.2. Entity-by-Entity Approach
 
 ~~~text
-Page IDs cần archive
+Page IDs needing archiving
       |
       v
-Load entities trong transaction/chunk
+Load entities in transaction/chunk
       |
       v
-product.archive() cho từng Product
+product.archive() for each Product
       |
       v
 @PreUpdate / Hibernate lifecycle
@@ -2076,24 +2080,24 @@ product.archive() cho từng Product
 Flush / JDBC batching / commit
       |
       v
-Phát event/outbox từ service
+Emit events/outbox from service
 ~~~
 
-Ưu điểm:
-- Có domain operations, validation/lifecycle theo entity.
-- Hibernate optimistic locking hoạt động với managed entities.
-- Dễ liên kết Business Event cho từng Product ID tại service layer.
+Advantages:
+- Preserves domain operations, validation/lifecycle per entity.
+- Hibernate optimistic locking works with managed entities.
+- Easy to tie Business Events per `Product` ID in the service layer.
 
-Nhược điểm:
-- SQL SELECT/UPDATE nhiều.
-- Memory/dirty checking/transaction cost.
-- Callback vẫn không phải event commit đáng tin cậy cho external systems.
-- Phải dùng transaction chunks, idempotency và batch fetching hợp lý.
+Disadvantages:
+- Many SQL SELECT/UPDATEs.
+- Memory/dirty checking/transaction overhead.
+- Callbacks still are not reliable commit events for external systems.
+- Requires transaction chunks, idempotency, and sensible batch fetching.
 
-### 23.3. Phương án set-based + DB audit/outbox
+### 23.3. Set-Based + DB Audit/Outbox Approach
 
 ~~~text
-Claim batch / xác định rows cần archive
+Claim batch / identify rows needing archiving
                  |
                  v
 Database transaction:
@@ -2103,10 +2107,10 @@ Database transaction:
         version=version+1
     WHERE archived=false AND expired...
                  |
-                 +--> DB trigger audit rows hoặc
+                 +--> DB trigger audit rows or
                  |    UPDATE...RETURNING / staging impacted IDs
                  |
-                 +--> Outbox event(s) cho impacted rows/batch
+                 +--> Outbox event(s) for impacted rows/batch
                  |
                  v
               COMMIT
@@ -2119,100 +2123,100 @@ Database transaction:
       update          invalidation
 ~~~
 
-Ưu điểm:
-- Database xử lý set-based DML, thường phù hợp số lượng lớn.
-- Có thể audit mọi row qua DB trigger trong cùng transaction.
-- Có thể đảm bảo event intent được lưu cùng DB update.
+Advantages:
+- Database performs set-based DML, typically well-suited to high volumes.
+- Can audit every row via DB trigger in the same transaction.
+- Can guarantee event intent is saved atomically with the DB update.
 
-Nhược điểm:
-- Phụ thuộc dialect/schema/trigger/CDC.
-- Cần cơ chế lấy đúng impacted IDs, xử lý retry và concurrency.
-- Listener Java không tham gia per row; domain rules phải chuyển vào SQL/DB/service.
-- Cần policy idempotency và duplicate event handling.
+Disadvantages:
+- Depends on dialect/schema/triggers/CDC.
+- Needs a mechanism to capture exact impacted IDs, handle retries, and manage concurrency.
+- Java listeners do not participate per row; domain rules move into SQL/DB/services.
+- Needs idempotency policies and duplicate event handling.
 
-### 23.4. Sai lầm với SELECT IDs trước UPDATE
+### 23.4. Mistake with Pre-Selecting IDs Before UPDATE
 
-Ví dụ thiếu an toàn nếu không xử lý concurrency:
+Unsafe example without concurrency handling:
 
 ~~~java
 List<Long> ids = selectIdsEligibleForArchive(cutoff);
 
-// Một transaction khác có thể đã đổi trạng thái/điều kiện
-// giữa SELECT và UPDATE.
+// Another transaction may have changed status/conditions
+// between SELECT and UPDATE.
 
 int count = bulkArchive(cutoff);
 
-// Gửi một event cho mọi id trong ids dù tập UPDATE thực tế
-// có thể khác do race: không đáng tin.
+// Emitting an event for every id in ids even though the actual
+// UPDATE set may differ due to race: unreliable.
 ~~~
 
-Giải pháp cần đảm bảo **tập IDs phát event** khớp với rows thực sự đã đổi. Cách thực hiện tùy DB:
-- UPDATE + RETURNING trong cùng transaction nếu DB hỗ trợ.
-- Staging/claim IDs với locks/version predicates và kiểm tra affected set.
-- DB trigger ghi outbox per row.
-- Serializing/partitioning job hoặc transaction isolation phù hợp.
-- Reconciliation khi có concurrent writers.
+The solution must guarantee **the set of IDs emitting events** matches the rows actually changed. Implementation depends on the DB:
+- `UPDATE ... RETURNING` in the same transaction if supported by the DB.
+- Staging/claiming IDs with locks/version predicates and verifying the affected set.
+- DB trigger writing outbox rows per row.
+- Entity-by-entity workflow if extreme throughput is unnecessary.
+- Two-phase job with lock/version/claim semantics and complete affected-ID tracking.
 
-Không dùng một count aggregate như bằng chứng rằng tất cả IDs preselected đã được update.
+Do not use an aggregate count as proof that every preselected ID was updated.
 
-### 23.5. Version và client conflict
+### 23.5. Versions and Client Conflicts
 
-Nếu job bulk archive Product#42 mà không tăng version, client đã load Product#42 trước đó có thể cố sửa name/price với version cũ và ghi đè hoặc tạo state không mong muốn, tùy SQL/mapping.
+If the archive job bulk-archives `Product#42` without incrementing version, a client that loaded `Product#42` earlier might attempt to edit name/price with the stale version and overwrite or leave unwanted state, depending on SQL/mapping.
 
-Cập nhật numeric `version = version + 1` trong bulk DML là một biện pháp hỗ trợ conflict detection. Tuy nhiên, nếu business logic cần cấm chỉnh sửa archived Product, còn phải bảo đảm điều kiện ở update path, ví dụ recheck archived status/DB predicate, không chỉ dựa vào version.
+Incrementing numeric `version = version + 1` in bulk DML helps conflict detection. However, if business logic forbids editing archived `Product`s, enforce that condition on the update path as well (e.g., rechecking archived status/DB predicate), rather than relying solely on version.
 
-### 23.6. Audit và callback trong từng lựa chọn
+### 23.6. Auditing and Callbacks in Each Option
 
-| Yêu cầu | Per-entity path | Set-based path |
+| Requirement | Per-Entity Path | Set-Based Path |
 |---|---|---|
-| JPA `@PreUpdate` | Có thể chạy cho entity UPDATE | Không |
-| Tự set timestamp trong callback | Có thể | Phải set bằng SQL/trigger |
-| Optimistic locking theo managed entity | Theo mapping | Thiết kế version/predicate riêng |
-| Audit record mỗi Product | Service/Envers/DB theo config | DB trigger/RETURNING/outbox |
-| External notification sau commit | Outbox/event integration | Outbox/CDC |
-| Memory khi xử lý 300k rows | Cần chunk/clear | Thường ít entity materialization |
-| DB throughput | Có thể JDBC batch | Set-based SQL |
-| Portability | JPA-centric | SQL/trigger/dialect có thể đặc thù |
-| External JDBC coverage | Không nhờ callback | DB trigger/CDC có thể bao phủ |
+| JPA `@PreUpdate` | Can run per entity UPDATE | No |
+| Auto-setting timestamp in callback | Possible | Must set via SQL/trigger |
+| Optimistic locking per managed entity | Per mapping | Design explicit version/predicate |
+| Audit record per `Product` | Service/Envers/DB per config | DB trigger/`RETURNING`/outbox |
+| External notification after commit | Outbox/event integration | Outbox/CDC |
+| Memory for 300k rows | Needs chunk/clear | Minimal entity materialization |
+| DB throughput | JDBC batching possible | Set-based SQL |
+| Portability | JPA-centric | SQL/triggers/dialects can be vendor-specific |
+| External JDBC coverage | Not via callbacks | DB trigger/CDC can cover |
 
-## 24. Các lỗi và hiểu lầm thường gặp
+## 24. Common Mistakes and Misconceptions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `@PreUpdate` không chạy sau `executeUpdate()` | Bulk JPQL/HQL bypass entity lifecycle | Đặt invariants trong DML/DB hoặc xử lý per-entity |
-| `@PreRemove` không chạy sau `deleteAllInBatch()` | Bulk DELETE thay vì remove từng entity | Chọn delete path đúng callbacks/cascade requirements |
-| @LastModifiedDate không thay đổi với bulk query | Spring Data auditing dựa entity lifecycle | Set timestamp trong DML/trigger |
-| `updatedAt` đúng với entity update nhưng sai với JDBC | JDBC bỏ qua Java listener | SQL tự set hoặc DB trigger |
-| `@Version` không tăng sau JPQL bulk UPDATE | Bulk update không auto-version theo entity semantics | Tăng numeric version có chủ đích/test |
-| `@PostUpdate` chạy nhưng transaction rollback | Post callback không phải after-commit | Outbox/commit-aware design |
-| Envers thiếu audit rows sau bulk SQL | Không có entity events cho từng row | Chuyển audit sang DB/outbox/CDC hoặc hạn chế writes |
-| NativeQuery có `addSynchronizedEntityClass` nhưng listener vẫn không chạy | Query-space metadata không tạo managed entity actions | Không dùng synchronization API để kích hoạt callbacks |
-| Hibernate `PreUpdateEventListener` không nhận external SQL | External JDBC không qua Session event system | DB trigger/CDC |
-| StatementInspector thấy một UPDATE nhưng không biết IDs | Inspector nhìn SQL text, không phải rows thay đổi | RETURNING/staging/audit trigger |
-| Bulk DELETE thất bại do FK | Không cascade REMOVE qua Java graph | Thiết kế DB FK/cascade hoặc entity deletion |
-| DB ON DELETE CASCADE xóa child nhưng Java listener không chạy | Database cascade ngoài ORM lifecycle | DB audit/cleanup workflow riêng |
-| `@PostLoad` không chạy khi đọc DTO | DTO không được hydrate thành managed entity | Không dùng entity callback cho DTO |
-| `@PostLoad` không chạy lại khi `find` | Entity đã có trong L1 | Refresh/context mới khi cần |
-| PreUpdate không chạy sau setter cùng giá trị | Có thể không có dirty UPDATE | Không dùng callback như timer |
-| Managed Product vẫn `archived=false` sau bulk SQL | L1 giữ state cũ | Refresh/clear/context mới |
-| Clear làm mất thay đổi managed khác | Clear trước flush trong shared context | Flush có chủ đích; scope service phù hợp |
-| Một transaction có callback logs của vài entity, tưởng bulk gọi listeners | Flush pending managed changes khác | Phân biệt operation source |
-| DB trigger làm field đổi nhưng entity vẫn cũ | Trigger thay DB sau SQL, L1 chưa reload | Refresh/generated value handling |
-| Native UPDATE chạy qua Hibernate nhưng cache không như mong muốn | Query-space metadata, cache provider/dialect | Kiểm tra SQL paths và invalidation strategy |
-| Callback gửi email dù DB rollback | External side effect không transactional | Outbox hoặc explicit saga/retry |
-| After-commit event đôi khi bị mất | Process crash sau commit trước publish | Transactional outbox/CDC |
-| Bulk event count đúng nhưng per-ID events sai | Preselect IDs race với bulk mutation | RETURNING/trigger/staging concurrency-safe |
-| Listener gây recursion/deadlock | Gọi EM/query/other writes trong callback | Giữ callback cục bộ; chuyển logic sang service |
-| @PreRemove không chạy khi xóa bằng SQL script | SQL script không chạy Java ORM | Database audit/permissions |
-| Validation @Min bị bypass bởi ETL | DB thiếu CHECK constraint | Thiết lập DB constraints |
-| Batch import dùng JDBC addBatch nhưng thiếu @PrePersist | JDBC batching không phải entity persist | Đưa default vào SQL/DB hoặc dùng entity ops |
-| Hibernate interceptor không thấy JDBC từ app khác | Interceptor chỉ trong Hibernate integration | CDC/DB triggers |
+| `@PreUpdate` did not run after `executeUpdate()` | Bulk JPQL/HQL bypasses entity lifecycle | Put invariants in DML/DB or process per-entity |
+| `@PreRemove` did not run after `deleteAllInBatch()` | Bulk DELETE instead of per-entity remove | Pick delete path matching callback/cascade needs |
+| `@LastModifiedDate` unchanged after bulk query | Spring Data auditing relies on entity lifecycle | Set timestamp in DML/trigger |
+| `updatedAt` accurate for entity updates, wrong for JDBC | JDBC skips Java listeners | Set manually in SQL or DB trigger |
+| `@Version` unchanged after JPQL bulk UPDATE | Bulk update does not auto-version per entity semantics | Increment numeric version deliberately/test |
+| `@PostUpdate` ran yet transaction rolled back | Post callbacks are not after-commit | Outbox/commit-aware design |
+| Envers missing audit rows after bulk SQL | No per-row entity events | Move auditing to DB/outbox/CDC or restrict writes |
+| `NativeQuery` has `addSynchronizedEntityClass`, listener still silent | Query-space metadata creates no managed entity actions | Do not use sync APIs expecting callbacks |
+| Hibernate `PreUpdateEventListener` misses external SQL | External JDBC bypasses Session event system | DB trigger/CDC |
+| `StatementInspector` sees an UPDATE but not IDs | Inspector sees SQL text, not modified rows | `RETURNING`/staging/audit triggers |
+| Bulk DELETE fails on FK | No Java-graph cascade REMOVE | Design DB FK/cascade or entity deletion |
+| DB `ON DELETE CASCADE` deletes children, Java listener silent | Database cascade bypasses ORM lifecycle | Dedicated DB audit/cleanup workflow |
+| `@PostLoad` skipped when reading DTO | DTO not hydrated as a managed entity | Never use entity callbacks for DTOs |
+| `@PostLoad` skipped on second `find` | Entity already in L1 | Refresh/fresh context when needed |
+| `PreUpdate` skipped after setter with same value | No dirty UPDATE needed | Do not use callbacks as timers |
+| Managed `Product` still `archived=false` after bulk SQL | L1 retains stale state | Refresh/clear/fresh context |
+| `clear` loses other managed changes | Clearing before flush in shared context | Flush intentionally; scope services cleanly |
+| Transaction logs callbacks for some entities, looks like bulk fired listeners | Pending managed changes flushed | Trace actual operation source |
+| DB trigger modifies field yet entity stays stale | Trigger modified DB after SQL, L1 not reloaded | Refresh/generated-value handling |
+| Native UPDATE through Hibernate behaves unexpectedly with caches | Query-space metadata, cache provider/dialect | Audit SQL paths and invalidation strategy |
+| Callback sends email despite DB rollback | Non-transactional external side effect | Outbox or explicit saga/retry |
+| After-commit event occasionally lost | Process crash after commit before publish | Transactional outbox/CDC |
+| Bulk event count matches yet per-ID events wrong | Preselected IDs raced with bulk mutation | Concurrency-safe `RETURNING`/trigger/staging |
+| Listener causes recursion/deadlock | Calling EM/queries/other writes inside callback | Keep callbacks local; move logic to service |
+| `@PreRemove` skipped when deleting via SQL script | SQL scripts do not run Java ORM | Database audits/permissions |
+| `@Min` validation bypassed by ETL | DB lacks `CHECK` constraint | Add DB constraints |
+| Batch import uses JDBC `addBatch` without `@PrePersist` | JDBC batching is not entity persist | Put defaults in SQL/DB or use entity ops |
+| Hibernate interceptor misses JDBC from another app | Interceptor applies only inside Hibernate | CDC/DB triggers |
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-### Bài 1 — Hai đường UPDATE
+### Exercise 1 — Two UPDATE Paths
 
-Cho hai đoạn:
+Given two snippets:
 
 ~~~java
 // A
@@ -2228,250 +2232,246 @@ em.createQuery(
  .executeUpdate();
 ~~~
 
-**Hỏi:** `@PreUpdate` có nhất thiết chạy ở cả A và B không?
+**Question:** Does `@PreUpdate` necessarily run in both A and B?
 
-**Đáp án:** Không. A đi qua entity dirty checking nếu có update thật; B là JPQL bulk UPDATE và không gọi callback per entity.
+**Answer:** No. A goes through entity dirty checking if a real update happens; B is a JPQL bulk UPDATE and does not invoke per-entity callbacks.
 
-### Bài 2 — Bulk DELETE và audit
+### Exercise 2 — Bulk DELETE and Auditing
 
-Một entity có `@PreRemove` ghi audit log. Một job gọi `deleteAllInBatch()`.
+An entity has `@PreRemove` writing an audit log. A job calls `deleteAllInBatch()`.
 
-**Hỏi:** có thể coi audit đầy đủ không?
+**Question:** Can the audit be considered complete?
 
-**Đáp án:** Không. Bulk delete bypass per-entity lifecycle. Cần chọn entity removal hoặc audit được bảo đảm bằng DB/CDC/outbox.
+**Answer:** No. Bulk delete bypasses the per-entity lifecycle. Choose entity removal or auditing guaranteed via DB/CDC/outbox.
 
-### Bài 3 — @PostLoad với nhiều kết quả
+### Exercise 3 — `@PostLoad` with Multiple Results
 
-Một query `select p from Product p` trả 500 managed Products.
+A query `select p from Product p` returns 500 managed `Product`s.
 
-**Hỏi:** `@PostLoad` chắc chắn được gọi 500 lần trong mọi hoàn cảnh?
+**Question:** Is `@PostLoad` guaranteed to run 500 times under all circumstances?
 
-**Đáp án:** Không. Chỉ entities được load theo lifecycle semantics mới kích hoạt; các instance đã managed trong L1 có thể được reuse, cache/queries có ảnh hưởng. Không dùng PostLoad như bộ đếm rows.
+**Answer:** No. Only entities loaded per lifecycle semantics trigger it; instances already managed in L1 can be reused, and caches/queries affect loading. Never use `PostLoad` as a row counter.
 
-### Bài 4 — DTO query
+### Exercise 4 — DTO Query
 
 ~~~sql
 select new com.example.catalog.ProductCard(p.id, p.name, p.price)
 from Product p
 ~~~
 
-**Hỏi:** ProductCard có chạy `@PostLoad(Product)` không?
+**Question:** Does `ProductCard` run `@PostLoad(Product)`?
 
-**Đáp án:** Không có Product entity lifecycle load chỉ vì một DTO được dựng từ scalar projection.
+**Answer:** No `Product` entity lifecycle load occurs just because a DTO was constructed from scalar projections.
 
-### Bài 5 — update timestamp
+### Exercise 5 — Updating Timestamp
 
-`@PreUpdate` đặt `updatedAt=now`, bulk SQL set `archived=true`.
+`@PreUpdate` sets `updatedAt=now`, while bulk SQL sets `archived=true`.
 
-**Hỏi:** phải thêm gì?
+**Question:** What must be added?
 
-**Đáp án:** Set `updatedAt` trong câu bulk SQL hoặc DB trigger/generated policy. Không dựa callback.
+**Answer:** Set `updatedAt` in the bulk SQL statement or via DB trigger/generated policy. Do not rely on the callback.
 
-### Bài 6 — optimistic version
+### Exercise 6 — Optimistic Version
 
-Bulk JPQL UPDATE không nhắc `version`.
+A bulk JPQL UPDATE omits `version`.
 
-**Hỏi:** version có tự tăng theo rules của entity-level update không?
+**Question:** Does `version` increment automatically per entity-level update rules?
 
-**Đáp án:** Không mặc định. Có thể cần version increment tường minh và concurrency predicate theo nhu cầu.
+**Answer:** Not by default. Explicit version increments and concurrency predicates may be needed depending on requirements.
 
-### Bài 7 — Hibernate event listener
+### Exercise 7 — Hibernate Event Listener
 
-Ứng dụng đăng ký `PreUpdateEventListener`.
+An application registers `PreUpdateEventListener`.
 
-**Hỏi:** liệu một script JDBC ngoài JVM có gọi listener đó không?
+**Question:** Will a JDBC script outside the JVM invoke that listener?
 
-**Đáp án:** Không. Script chỉ tác động DB, không vào Hibernate Session event system.
+**Answer:** No. The script touches only the DB and never enters Hibernate's Session event system.
 
-### Bài 8 — StatementInspector
+### Exercise 8 — `StatementInspector`
 
-Một interceptor nhìn thấy SQL string `UPDATE products SET archived=true`.
+An inspector sees the SQL string `UPDATE products SET archived=true`.
 
-**Hỏi:** đã biết chính xác mọi Product IDs bị đổi chưa?
+**Question:** Does it already know the exact `Product` IDs modified?
 
-**Đáp án:** Chưa. SQL text không chứa đầy đủ affected row set cho predicate tổng quát; dùng RETURNING/staging/DB audit nếu cần.
+**Answer:** No. SQL text does not contain the affected row set for a general predicate; use `RETURNING`/staging/DB audits if needed.
 
-### Bài 9 — Database trigger
+### Exercise 9 — Database Trigger
 
-PostgreSQL có row-level AFTER UPDATE trigger tạo price audit.
+PostgreSQL has a row-level `AFTER UPDATE` trigger creating price audits.
 
-**Hỏi:** một JDBC bulk UPDATE có tạo audit rows không?
+**Question:** Does a JDBC bulk UPDATE create audit rows?
 
-**Đáp án:** Có thể, nếu trigger được enable và UPDATE thực hiện trên bảng theo DB rules. Đây là DB trigger, không phải JPA callback.
+**Answer:** Potentially yes, if the trigger is enabled and the UPDATE executes on the table per DB rules. This is a DB trigger, not a JPA callback.
 
-### Bài 10 — @PostUpdate và rollback
+### Exercise 10 — `@PostUpdate` and Rollback
 
-`@PostUpdate` gửi email rồi transaction rollback.
+`@PostUpdate` sends an email, then the transaction rolls back.
 
-**Hỏi:** email có tự rollback không?
+**Question:** Does the email roll back automatically?
 
-**Đáp án:** Không. Chọn event/outbox/transactional coordination phù hợp.
+**Answer:** No. Choose appropriate event/outbox/transactional coordination.
 
-### Bài 11 — afterCommit crash
+### Exercise 11 — After-Commit Crash
 
-Sau DB commit, app crash trước khi gửi message.
+After DB commit, the app crashes before sending a message.
 
-**Hỏi:** giải pháp nào giúp không bỏ lỡ event intent?
+**Question:** Which solution prevents dropping the event intent?
 
-**Đáp án:** Transactional outbox ghi state+event trong cùng transaction, rồi publisher retry/replay; hoặc CDC phù hợp.
+**Answer:** Transactional outbox saving state + event in the same transaction, with a retrying/replaying publisher; or appropriate CDC.
 
-### Bài 12 — bulk UPDATE 100.000 rows
+### Exercise 12 — Bulk UPDATE of 100,000 Rows
 
-Business rule chỉ cần set archived, timestamp, version; không có cross-service action.
+Business rules only require setting archived, timestamp, and version; no cross-service actions.
 
-**Hỏi:** có cần load toàn bộ entities để callback chạy không?
+**Question:** Do you need to load all entities so callbacks run?
 
-**Đáp án:** Không nhất thiết. Một set-based DML với explicit field updates, DB constraints và test có thể hợp lý hơn.
+**Answer:** Not necessarily. Set-based DML with explicit field updates, DB constraints, and tests may be far more sensible.
 
-### Bài 13 — domain validation
+### Exercise 13 — Domain Validation
 
-`@PreUpdate` throw nếu price âm; ETL dùng JDBC ghi price=-1.
+`@PreUpdate` throws if price is negative; ETL writes `price=-1` via JDBC.
 
-**Hỏi:** invariant được bảo vệ không?
+**Question:** Is the invariant protected?
 
-**Đáp án:** Không nhờ Java callback. Cần CHECK constraint/validation ở đường ETL hoặc giới hạn DB permissions.
+**Answer:** Not by the Java callback. You need a `CHECK` constraint, validation in the ETL pipeline, or restricted DB permissions.
 
-### Bài 14 — FK cascade
+### Exercise 14 — FK Cascade
 
-Một bulk SQL DELETE parent kích hoạt DB `ON DELETE CASCADE` tới child.
+A bulk SQL DELETE on parent fires DB `ON DELETE CASCADE` to children.
 
-**Hỏi:** Hibernate có gọi `@PreRemove` cho mỗi child không?
+**Question:** Does Hibernate call `@PreRemove` for each child?
 
-**Đáp án:** Không. DB cascade không đi qua Java entity removal lifecycle.
+**Answer:** No. DB cascades do not pass through the Java entity removal lifecycle.
 
-### Bài 15 — stale state
+### Exercise 15 — Stale State
 
-Product đang managed có `archived=false`. Bulk JPQL set true, getter vẫn false.
+A managed `Product` has `archived=false`. Bulk JPQL sets true, yet getter still returns false.
 
-**Hỏi:** hướng xử lý?
+**Question:** How to handle?
 
-**Đáp án:** Refresh Product khi còn tồn tại, hoặc clear/context mới nếu nhiều rows, sau khi xử lý pending changes.
+**Answer:** Refresh `Product` if it still exists, or `clear`/open a fresh context for multiple rows after handling pending changes.
 
-### Bài 16 — Spring Data derived delete
+### Exercise 16 — Spring Data Derived Delete
 
-So sánh `deleteByArchivedTrue()` với `@Modifying @Query("delete ...")`.
+Compare `deleteByArchivedTrue()` with `@Modifying @Query("delete ...")`.
 
-**Hỏi:** có luôn giống nhau về callbacks không?
+**Question:** Do they always behave identically regarding callbacks?
 
-**Đáp án:** Không. Derived delete ở một số Spring Data JPA paths có thể load và remove entities; bulk modifying query không chạy per-entity callbacks. Kiểm tra implementation/version.
+**Answer:** No. Derived deletes on certain Spring Data JPA paths may load and remove entities; bulk modifying queries skip per-entity callbacks. Check implementation/version.
 
-### Bài 17 — JDBC batching vs bulk HQL
+### Exercise 17 — JDBC Batching vs. Bulk HQL
 
-Một vòng lặp `persist(entity)` tạo 1.000 entities rồi Hibernate JDBC-batch INSERT.
+A loop calls `persist(entity)` for 1,000 entities and Hibernate JDBC-batches INSERTs.
 
-**Hỏi:** có thể có `@PrePersist` không?
+**Question:** Can `@PrePersist` run?
 
-**Đáp án:** Có. JDBC batching diễn ra sau các entity lifecycle actions; khác với HQL bulk INSERT/INSERT SELECT.
+**Answer:** Yes. JDBC batching occurs after entity lifecycle actions; unlike HQL bulk INSERT/`INSERT SELECT`.
 
-### Bài 18 — audit nhiều nguồn ghi
+### Exercise 18 — Auditing Multiple Write Sources
 
-Product table được sửa bởi Hibernate, Python ETL và admin scripts.
+The `Product` table is modified by Hibernate, Python ETL, and admin scripts.
 
-**Hỏi:** audit chỉ dùng Envers có đủ không?
+**Question:** Is auditing solely with Envers sufficient?
 
-**Đáp án:** Không mặc định. Envers thường theo Hibernate entity events, không bao phủ tất cả external writers. Cần thay đổi write ownership hoặc database/CDC audit.
+**Answer:** Not by default. Envers generally tracks Hibernate entity events and does not cover all external writers. Change write ownership or add database/CDC auditing.
 
-### Bài 19 — preselect IDs và concurrency
+### Exercise 19 — Pre-Selecting IDs and Concurrency
 
-Job SELECT IDs eligible trước, rồi bulk UPDATE. Transaction khác sửa một số rows trong khoảng giữa.
+A job SELECTs eligible IDs first, then runs bulk UPDATE. Another transaction alters some rows in between.
 
-**Hỏi:** có thể gửi event cho tất cả IDs preselected không?
+**Question:** Can you emit events for all preselected IDs?
 
-**Đáp án:** Không nếu yêu cầu chính xác per-updated-row events. Phải xác định impacted IDs qua DML/locking/trigger/RETURNING hoặc staged workflow.
+**Answer:** Not if accurate per-updated-row events are required. Capture impacted IDs via DML/locking/triggers/`RETURNING` or a staged workflow.
 
-### Bài 20 — query space synchronization
+### Exercise 20 — Query Space Synchronization
 
 `session.createNativeQuery(...).addSynchronizedEntityClass(Product.class)`.
 
-**Hỏi:** metadata đó có gọi `@PreUpdate` per entity không?
+**Question:** Does that metadata invoke `@PreUpdate` per entity?
 
-**Đáp án:** Không. Nó phục vụ Hibernate query-space/flush/cache coordination, không chuyển raw SQL thành entity lifecycle.
+**Answer:** No. It handles Hibernate query-space/flush/cache coordination, without turning raw SQL into an entity lifecycle.
 
-### Bài 21 — callback là transaction boundary?
+### Exercise 21 — Are Callbacks Transaction Boundaries?
 
-`@PostPersist` chạy, sau đó service ném exception.
+`@PostPersist` runs, then the service throws an exception.
 
-**Hỏi:** có thể nói persist đã commit vì post-callback chạy không?
+**Question:** Can you claim the persist committed because the post-callback ran?
 
-**Đáp án:** Không. Flush/post lifecycle và commit là hai giai đoạn khác nhau; DB transaction có thể rollback.
+**Answer:** No. Flush/post-lifecycle and commit are distinct phases; the DB transaction can roll back.
 
-### Bài 22 — transactional outbox và transaction
+### Exercise 22 — Transactional Outbox and Transactions
 
-Job bulk UPDATE Product rồi INSERT outbox event trong **cùng database transaction**.
+A job bulk-UPDATEs `Product` and INSERTs an outbox event in **the same database transaction**.
 
-**Hỏi:** nếu transaction rollback thì event intent có tồn tại không?
+**Question:** If the transaction rolls back, does the event intent survive?
 
-**Đáp án:** Không, nếu cả UPDATE và INSERT outbox thực sự nằm trong cùng transaction và cùng atomic DB resource. Đây là lợi thế quan trọng của transactional outbox.
+**Answer:** No, if both UPDATE and outbox INSERT truly share the same transaction and atomic DB resource. That is the key advantage of a transactional outbox.
 
-### Bài 23 — chọn giữa trigger và application listener
+### Exercise 23 — Choosing Between Triggers and Application Listeners
 
-Yêu cầu: `updated_at` phải thay đổi với mọi SQL UPDATE, kể cả admin SQL.
+Requirement: `updated_at` must change on every SQL UPDATE, including admin SQL.
 
-**Hỏi:** Java `@PreUpdate` hay DB trigger phù hợp hơn làm hàng rào cuối?
+**Question:** Is Java `@PreUpdate` or a DB trigger better as the final safeguard?
 
-**Đáp án:** DB trigger/generated policy vì nó nằm ở tầng DB mà mọi đường ghi tới bảng đi qua (trừ các trường hợp DB cho phép disable/bypass và cần governance).
+**Answer:** DB trigger/generated policy because it sits at the DB layer passed by all table write paths (aside from cases allowing trigger disabling/bypass that require governance).
 
-### Bài 24 — multiple service notifications
+### Exercise 24 — Multiple Service Notifications
 
-Product bị archive và cần search reindex, cache invalidation, audit export.
+A `Product` is archived and requires search reindexing, cache invalidation, and audit export.
 
-**Hỏi:** có nên gọi ba HTTP APIs trong `@PreUpdate` không?
+**Question:** Should three HTTP APIs be called inside `@PreUpdate`?
 
-**Đáp án:** Không nên. Transaction còn có thể rollback và external failures gây coupling. Dùng outbox/CDC + idempotent consumers hoặc workflow thích hợp.
+**Answer:** No. Transactions can still roll back and external failures introduce tight coupling. Use outbox/CDC + idempotent consumers or an appropriate workflow.
 
-## 26. Tổng kết
+## 26. Summary
 
-### 26.1. Bảng kết luận theo đường thao tác
+### 26.1. Conclusion Table by Operation Path
 
-| Đường xử lý | Có per-entity JPA callbacks? | Có database triggers? | Ghi chú |
+| Operation Path | Per-Entity JPA Callbacks? | Database Triggers? | Notes |
 |---|---|---|---|
-| `EntityManager.persist(entity)` | Có theo lifecycle | Có nếu DB INSERT và trigger phù hợp | `@PrePersist`, `@PostPersist` |
-| Managed entity dirty checking + flush | Có thể có nếu UPDATE thực sự | Có nếu DB UPDATE và trigger phù hợp | `@PreUpdate`, `@PostUpdate` |
-| `EntityManager.remove(entity)` | Có theo lifecycle | Có nếu DB DELETE và trigger phù hợp | `@PreRemove`, `@PostRemove` |
-| SELECT load entity | `@PostLoad` khi entity được load | Không có DML trigger chỉ bởi SELECT | Không dùng PostLoad để đếm rows |
-| SELECT DTO/scalar | Không có callback entity cho DTO | Không | DTO không phải managed entity |
-| JPQL/HQL bulk UPDATE | **Không** per updated row | Có thể, theo DB UPDATE | Update timestamps/version tường minh |
-| JPQL/HQL bulk DELETE | **Không** per deleted row | Có thể, theo DB DELETE | Không cascade REMOVE theo entity graph |
-| HQL bulk INSERT | **Không** per inserted row | Có thể, theo DB INSERT | Phải cung cấp defaults/invariants |
-| Native SQL qua EntityManager/Session | **Không** per affected row | Có thể, theo SQL/DB | Hibernate query-space metadata ≠ callbacks |
-| JDBC/JdbcTemplate/doWork | **Không** per affected row | Có thể, theo SQL/DB | Không đi qua entity lifecycle |
-| Stored procedure thay rows | **Không** per affected row | Có thể, theo statement và DB | Side effects cần được tính |
-| SQL từ ứng dụng khác | **Không** trong JVM Hibernate hiện tại | Có thể, theo DB | Cần cache/audit/event strategy riêng |
-| DB FK ON DELETE CASCADE | **Không** cho child bị xóa bởi DB | Có thể, theo DB trigger rules | Không gọi child JPA PreRemove |
+| `EntityManager.persist(entity)` | Yes, per lifecycle | Yes, if DB INSERT and matching trigger | `@PrePersist`, `@PostPersist` |
+| Managed entity dirty checking + flush | Possible, if actual UPDATE | Yes, if DB UPDATE and matching trigger | `@PreUpdate`, `@PostUpdate` |
+| `EntityManager.remove(entity)` | Yes, per lifecycle | Yes, if DB DELETE and matching trigger | `@PreRemove`, `@PostRemove` |
+| SELECT loading entities | `@PostLoad` when entity loads | No DML trigger from SELECT | Do not use `PostLoad` to count rows |
+| SELECT DTO/scalar | No entity callback for DTO | No | DTO is not a managed entity |
+| JPQL/HQL bulk UPDATE | **No** per updated row | Possible, per DB UPDATE | Set timestamps/version explicitly |
+| JPQL/HQL bulk DELETE | **No** per deleted row | Possible, per DB DELETE | No entity-graph cascade REMOVE |
+| HQL bulk INSERT | **No** per inserted row | Possible, per DB INSERT | Must supply defaults/invariants |
+| Native SQL via `EntityManager`/`Session` | **No** per affected row | Possible, per SQL/DB | Hibernate query-space metadata != callbacks |
+| JDBC/`JdbcTemplate`/`doWork` | **No** per affected row | Possible, per SQL/DB | Bypasses entity lifecycle |
+| Stored procedure modifying rows | **No** per affected row | Possible, per statement and DB | Account for side effects |
+| SQL from another application | **No** in current Hibernate JVM | Possible, per DB | Needs separate cache/audit/event strategy |
+| DB FK `ON DELETE CASCADE` | **No** for DB-deleted children | Possible, per DB trigger rules | Does not call child JPA `PreRemove` |
 
-### 26.2. Năm nguyên tắc thiết kế
+### 26.2. Five Design Principles
 
-1. **Callbacks là entity lifecycle hooks, không phải database triggers.** Chúng chỉ có phạm vi các operations do JPA/Hibernate quản lý theo lifecycle tương ứng.
-2. **Bulk DML tối ưu số lượng rows nhưng bypass per-entity hooks.** Không phải Java callback sẽ tự chạy vì query có tên entity.
-3. **Business invariants phải tồn tại ở tầng bao phủ mọi writer cần thiết.** Dùng DB constraints/triggers khi thích hợp, explicit DML hoặc tập trung service API.
-4. **Auditing và external notifications cần transaction-aware, durable design.** `@PostUpdate` không đồng nghĩa after commit; Envers không bao phủ mọi external SQL.
-5. **Persistence context và cache có thể stale sau bulk/native writes.** Refresh/clear/invalidate đúng tầng, và tách rõ khỏi vấn đề callback.
+1. **Callbacks are entity lifecycle hooks, not database triggers.** Their scope covers only operations managed by JPA/Hibernate along the corresponding lifecycle.
+2. **Bulk DML optimizes row volume by bypassing per-entity hooks.** Java callbacks will not run merely because a query names an entity.
+3. **Business invariants must live at a layer covering every required writer.** Use DB constraints/triggers where appropriate, explicit DML, or centralized service APIs.
+4. **Auditing and external notifications need transaction-aware, durable designs.** `@PostUpdate` does not mean after commit; Envers does not cover external SQL.
+5. **Persistence contexts and caches can become stale after bulk/native writes.** Refresh/clear/invalidate at the right layer, separate from callback concerns.
 
-### 26.3. Một câu hỏi giúp chọn đúng API
+### 26.3. One Question to Pick the Right API
 
-Khi chuẩn bị viết một câu lệnh cập nhật nhiều rows, hãy hỏi:
+When about to write a statement updating multiple rows, ask:
 
-> “Đây chỉ là phép đổi trạng thái dữ liệu theo tập hợp, hay mỗi entity có một vòng đời nghiệp vụ riêng với validation, cascade, audit và side effects bắt buộc?”
+> "Is this merely a set-based data state transition, or does each entity have its own business lifecycle with mandatory validation, cascades, auditing, and side effects?"
 
-Nếu chỉ là set-based mutation, bulk HQL/JPQL/native SQL có thể phù hợp, nhưng phải thể hiện timestamp/version/constraints/audit rõ ràng. Nếu mỗi entity có lifecycle riêng, cân nhắc entity-by-entity operations kết hợp JDBC batching và transaction chunks. Nếu audit/events phải bao phủ cả external writers, ứng dụng cần một cơ chế ngoài Java lifecycle callbacks, như database trigger, CDC hoặc outbox được thiết kế đúng.
+If it is purely a set-based mutation, bulk HQL/JPQL/native SQL may fit, provided timestamps/versions/constraints/audits are handled explicitly. If each entity has its own lifecycle, consider entity-by-entity operations combined with JDBC batching and transaction chunks. If audits/events must cover external writers too, the application needs a mechanism outside Java lifecycle callbacks, such as database triggers, CDC, or a properly designed outbox.
 
-## Tài liệu chính thức
+## Official References
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycle callbacks, entity listeners, persistence context, bulk update/delete semantics.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycle callbacks, entity listeners, persistence contexts, bulk update/delete semantics.
 - [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — `EntityManager`, `@PreUpdate`, `@PreRemove`, `@PostLoad`, `@EntityListeners`.
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — chọn version User Guide/Javadocs phù hợp dependency.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — select User Guide/Javadocs matching your dependency version.
 - [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — entity lifecycle, event system, HQL/JPQL bulk DML, flush, native SQL.
-- [Hibernate ORM 6.6 HQL Guide](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) — mutation statements và các giới hạn khi thực thi bulk DML.
+- [Hibernate ORM 6.6 HQL Guide](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) — mutation statements and limits when executing bulk DML.
 - [Hibernate ORM 6.6 Event System Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/event/spi/package-summary.html) — entity event types/listener contracts.
 - [Hibernate ORM 6.6 StatementInspector Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html) — SQL inspection extension.
-- [Hibernate Envers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers) — entity auditing integration, scope và cấu hình.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — deleting queries, modifying queries, repository lifecycle và transactions.
-- [Spring Data JPA — Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/modifying-queries.html) — `@Modifying`, `flushAutomatically`, `clearAutomatically`, derived delete vs bulk.
+- [Hibernate Envers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers) — entity auditing integration, scope, and configuration.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — deleting queries, modifying queries, repository lifecycles, and transactions.
+- [Spring Data JPA — Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/modifying-queries.html) — `@Modifying`, `flushAutomatically`, `clearAutomatically`, derived delete vs. bulk.
 - [PostgreSQL — Trigger Functions](https://www.postgresql.org/docs/current/plpgsql-trigger.html) — `OLD`/`NEW`, row-level triggers.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — `@TransactionalEventListener` và transaction phases.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — `@TransactionalEventListener` and transaction phases.
 
-> Các code snippets nhằm minh họa cơ chế trong Hibernate ORM 6.x/Jakarta Persistence/Spring Data JPA. JPA callback timing, Hibernate SPI, Spring Data derived-delete execution, HQL extensions, database trigger syntax và native DML invalidation có thể khác giữa phiên bản/provider/dialect. Cần integration test trên stack thực tế; audit/business invariants không nên chỉ dựa vào một callback nếu tồn tại đường ghi ngoài entity lifecycle.
-
-
-
-
+> Code snippets illustrate mechanisms in Hibernate ORM 6.x/Jakarta Persistence/Spring Data JPA. JPA callback timing, Hibernate SPI, Spring Data derived-delete execution, HQL extensions, database trigger syntax, and native DML invalidation can vary across versions/providers/dialects. Write integration tests on your actual stack; audit/business invariants should never rely solely on a callback when write paths exist outside the entity lifecycle.

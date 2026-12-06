@@ -1,59 +1,59 @@
-# Đối chiếu constructor và phương thức đã deprecated
+# Mapping Deprecated Constructors and Methods
 
-## 1. Vì sao nâng cấp Spring Vault không chỉ là sửa phiên bản dependency?
+## 1. Why Upgrading Spring Vault Is More Than Bumping a Dependency Version
 
-Một dịch vụ Java dùng **Spring Vault** có thể đang khởi tạo `VaultTemplate`, cấu hình `ClientAuthentication`, `SessionManager` và HTTP client theo ví dụ viết từ nhiều năm trước. Sau khi đổi phiên bản `spring-vault-core`, code có thể xuất hiện cảnh báo `[deprecation]`, không còn compile, hoặc vẫn compile nhưng gửi request Vault với header, namespace, TLS hay token khác trước.
+A Java service using **Spring Vault** may initialize `VaultTemplate`, configure `ClientAuthentication`, `SessionManager`, and the HTTP client using examples written years ago. After changing the `spring-vault-core` version, the code might emit `[deprecation]` warnings, fail to compile, or still compile while sending Vault requests with different headers, namespaces, TLS settings, or tokens.
 
-Trong module **SPRING_VAULT**, những thay đổi đó tác động trực tiếp đến workload authentication, chính sách phân quyền, KV secrets, vòng đời token/lease, Transit encryption, PKI và xử lý lỗi. Vì vậy cần phân tích **chính xác từng chữ ký constructor/method đã deprecated** và kiểm thử hành vi thay vì tìm–thay tên API hàng loạt.
+In the **SPRING_VAULT** module, these changes directly affect workload authentication, authorization policies, KV secrets, token/lease lifecycles, Transit encryption, PKI, and error handling. Therefore, you must analyze **each exact deprecated constructor/method signature** and test runtime behavior rather than doing mass find-and-replace across API names.
 
-Bài này sử dụng tài liệu Spring Vault **3.2.x và 4.1.x** để làm ví dụ đối chiếu. Tại bản tài liệu 4.1.2, nhiều API nhận `RestOperations` hoặc `RestTemplateBuilder` được đánh dấu deprecated từ **4.1**, trong khi `VaultClient` là abstraction mới từ 4.1. Với một dự án đang dùng bản khác, Javadoc của **đúng jar runtime/compile** mới là nguồn quyết định API có tồn tại hay không.
+This lesson uses Spring Vault **3.2.x and 4.1.x** documentation for comparison. As of the 4.1.2 documentation, many APIs accepting `RestOperations` or `RestTemplateBuilder` are marked deprecated starting in **4.1**, while `VaultClient` is the new abstraction introduced in 4.1. For projects running another version, the Javadoc of the **exact compile/runtime JAR** is the source of truth on whether an API exists.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `@Deprecated`, API đã bị xóa, API mới xuất hiện và thay đổi hành vi không có deprecation.
-- Dựng bảng đối chiếu constructor cũ/mới và kiểm tra version tối thiểu của API thay thế.
-- Migrate `VaultTemplate`, auth method, token session và cách cấu hình namespace/HTTP client có kiểm soát.
-- Nhận diện những method *không* deprecated để tránh sửa code vô ích.
-- Chạy compile với deprecation warnings và integration test cho đúng workload identity trước khi rollout.
+- Distinguish `@Deprecated`, removed APIs, newly introduced APIs, and non-deprecated behavioral changes.
+- Build a comparison table of old vs. new constructors and check the minimum version of each replacement API.
+- Migrate `VaultTemplate`, auth methods, token sessions, and namespace/HTTP client configuration safely.
+- Identify methods that are *not* deprecated to avoid unnecessary code changes.
+- Compile with deprecation warnings enabled and run integration tests with a real workload identity before rollout.
 
-**Nguyên tắc:** Chỉ đánh dấu “đã migrate” khi **source code dùng API được hỗ trợ, cấu hình kết nối/xác thực giữ đúng chính sách và các luồng nghiệp vụ vượt qua kiểm thử**. “Build xanh” là điều kiện cần nhưng chưa đủ.
+**Principle:** Only mark a migration as “done” when **source code uses supported APIs, connection/auth configs preserve policy, and business flows pass tests**. A “green build” is necessary, not sufficient.
 
-## 2. Những khái niệm phải phân biệt trước khi sửa code
+## 2. Concepts to Distinguish Before Editing Code
 
-| Khái niệm | Nghĩa thực tế | Hành động |
+| Concept | Practical Meaning | Action |
 | --- | --- | --- |
-| `@Deprecated` trên constructor/method | API vẫn có thể compile nhưng không còn được khuyến nghị, có khả năng bị bỏ về sau. | Đọc Javadoc `since`, `forRemoval`, replacement và lên kế hoạch thay. |
-| API đã bị xóa | Java compiler không tìm thấy lớp/method/constructor nữa. | So version cũ–mới và migration guide; dùng API thay thế đã có thật. |
-| API mới nhưng chưa có trong jar hiện tại | Bạn copy ví dụ của bản 4.1 vào ứng dụng dùng 3.x/4.0. | Không áp dụng cho tới khi nâng dependency/compatibility platform. |
-| API không deprecated | Vẫn là lựa chọn hợp lệ trong version tương ứng. | Không tự ý thay chỉ vì constructor khác mới hơn. |
-| Thay hành vi không được đánh dấu deprecated | Mapping JSON, exception type, token session, namespace hoặc transport khác. | Viết contract/integration test; không chỉ nhìn warning. |
-| Deprecated phía Spring Framework/Boot | Không nhất thiết là deprecated của Spring Vault. | Kiểm package và phiên bản chính xác, xem BOM/release train. |
+| `@Deprecated` on a constructor/method | The API still compiles, yet is no longer recommended and may be removed later. | Read Javadoc `since`, `forRemoval`, and replacement notes; schedule migration. |
+| Removed API | The Java compiler no longer finds the class, method, or constructor. | Compare old and new versions plus migration guides; use a replacement that actually exists. |
+| New API missing from your current JAR | You copied a 4.1 example into an app running 3.x/4.0. | Do not adopt it until dependencies and the compatible platform are upgraded. |
+| Non-deprecated API | Still a valid supported option in that version. | Do not rewrite it solely because a newer overload exists. |
+| Unmarked behavioral change | Different JSON mapping, exception types, token sessions, namespaces, or transports. | Write contract/integration tests; do not rely on compiler warnings alone. |
+| Deprecation in Spring Framework/Boot | Not necessarily a Spring Vault deprecation. | Check the exact package and version, and consult the BOM/release train. |
 
-**Không dự đoán ngày xóa API** chỉ từ một cảnh báo. Đọc annotation và Javadoc ở release đang dùng; có API deprecated qua nhiều phiên bản, cũng có API bị xóa sau một major/minor. Đừng dùng `@SuppressWarnings("deprecation")` đại trà để qua build mà không ghi nhận nợ kỹ thuật.
+**Do not guess removal dates** from a warning alone. Check annotations and Javadocs for your active release; some APIs stay deprecated across several releases while others disappear after one major/minor bump. Never scatter `@SuppressWarnings("deprecation")` broadly just to pass a build without tracking technical debt.
 
-### 2.1. Phạm vi version trong ví dụ
+### 2.1. Version Scope in These Examples
 
-Các cột “Spring Vault 3.2.x” và “4.1.x” chỉ nhằm đối chiếu **API Java**, không phải phiên bản HashiCorp Vault server. Spring Vault client, Spring Framework/Boot, Spring Cloud Vault, JDK, Jackson và Vault server là **các thành phần khác nhau**.
+The “Spring Vault 3.2.x” and “4.1.x” columns compare **Java APIs**, not HashiCorp Vault server versions. The Spring Vault client, Spring Framework/Boot, Spring Cloud Vault, JDK, Jackson, and the Vault server are **distinct components**.
 
-- Một class Java có constructor mới không làm Vault server tự có engine/mount mới.
-- Một server mới không bổ sung method Java vào jar client đã đóng gói.
-- Spring Cloud Vault starter có thể quản lý phiên bản `spring-vault-core` qua BOM; đừng chọn hai phiên bản lệch nhau tùy ý.
-- API deprecated chỉ phát hiện khi code thực sự dùng chữ ký cũ. Một ứng dụng dùng Spring Cloud Vault auto-configuration có thể không tự viết constructor nào; cần kiểm release notes/starter thay vì thêm code cấu hình không cần thiết.
+- A Java class gaining a new constructor does not magically add a new engine/mount to the Vault server.
+- A new server does not add Java methods to an already packaged client JAR.
+- A Spring Cloud Vault starter may manage `spring-vault-core` via its BOM; do not arbitrarily mismatch their versions.
+- Deprecated APIs surface only when code actually invokes an old signature. An app using Spring Cloud Vault auto-configuration may write no constructors directly; check starter release notes instead of adding redundant config code.
 
-## 3. Bước đầu tiên: xác định dependency nào đang được build và chạy
+## 3. First Step: Identify Which Dependencies Actually Build and Run
 
-Trong Maven:
+In Maven:
 
 ~~~bash
-# Xem spring-vault-core thực tế được resolve trong dependency graph.
+# Check the actual resolved spring-vault-core in the dependency graph.
 mvn dependency:tree \
   -Dincludes=org.springframework.vault:spring-vault-core
 
-# Khi cần kiểm tra Spring Cloud Vault hoặc Spring Framework liên quan:
+# When checking Spring Cloud Vault or related Spring Framework artifacts:
 mvn dependency:tree -Dincludes=org.springframework.cloud:spring-cloud-vault-core
 ~~~
 
-Trong Gradle:
+In Gradle:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -65,31 +65,31 @@ Trong Gradle:
   --configuration runtimeClasspath
 ~~~
 
-Các lệnh này dành cho dự án người học; chúng **không được thực thi trong phạm vi viết bài**. Lưu version của cả `compileClasspath` và `runtimeClasspath` khi có khác biệt. Kiểm BOM, dependency constraints và những bản jar được đóng gói thật vào image/artifact, không chỉ nhìn số version ở dòng khai báo.
+These commands are for the learner's project; they are **not executed while writing this guide**. Record both `compileClasspath` and `runtimeClasspath` versions if they differ. Inspect BOMs, dependency constraints, and the actual JARs packaged into your image/artifact, not just declared version numbers.
 
-Ví dụ báo cáo đầu vào migration:
+Example migration intake report:
 
 ~~~text
 build_system             = Maven / Gradle
 jdk_version              = <runtime JDK>
 spring_framework_version = <resolved version>
-spring_boot_version      = <nếu dùng>
-spring_cloud_vault       = <nếu dùng>
+spring_boot_version      = <if used>
+spring_cloud_vault       = <if used>
 spring_vault_core        = <resolved version>
-vault_server_version     = <từ cluster staging>
-vault_edition_namespace  = <nếu áp dụng>
+vault_server_version     = <from staging cluster>
+vault_edition_namespace  = <if applicable>
 client_authentication    = <Kubernetes / AppRole / JWT / token>
 http_transport           = <JDK / Apache / Jetty / Reactor Netty>
 critical_features        = <KV v2, lease renewal, Transit, PKI, ...>
 ~~~
 
-Chỉ sau khi có inventory mới chọn Javadoc phiên bản nguồn và đích để xem những chữ ký nào thay đổi.
+Only after building this inventory should you inspect the source and target Javadocs to see which signatures changed.
 
-### 3.1. Bật deprecation warning khi biên dịch
+### 3.1. Enabling Deprecation Warnings During Compilation
 
-Javac hỗ trợ `-Xlint:deprecation` để đưa cảnh báo vào output khi code gọi API deprecated.
+Javac supports `-Xlint:deprecation` to emit warnings whenever code calls deprecated APIs.
 
-Maven Compiler Plugin (trong dự án Maven thích hợp):
+Maven Compiler Plugin (in an appropriate Maven project):
 
 ~~~xml
 <plugin>
@@ -111,38 +111,38 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-`-Werror` có thể biến warning thành lỗi, nhưng nếu bật ngay trên dự án cũ nhiều cảnh báo thì sẽ chặn build ngoài ý muốn. Giai đoạn đầu nên **thu inventory warning**, phân loại, thay các API cần thiết rồi mới đặt chính sách fail build cho những deprecation mới.
+`-Werror` turns warnings into errors, yet enabling it immediately on a legacy codebase with many warnings can unexpectedly halt builds. Initially, **collect a warning inventory**, classify them, replace required APIs, and only then enforce fail-on-warning policies for new deprecations.
 
-Cảnh báo có thể đến từ code ứng dụng hoặc thư viện bên thứ ba. Không chỉnh trực tiếp mã của dependency; xử lý qua version nâng cấp hoặc issue upstream. `javac` cũng có thể báo API đã được xóa, lỗi binary linkage hoặc framework behavior khác không nằm trong danh sách deprecated.
+Warnings can originate in application code or third-party libraries. Never modify dependency sources directly; resolve them via upgrades or upstream issues. `javac` may also report removed APIs, binary linkage errors, or framework behavior differences that never appear in deprecation lists.
 
-## 4. Nguồn đối chiếu chính xác: JavaDoc của phiên bản đang dùng
+## 4. Accurate Source of Truth: Javadoc for Your Exact Version
 
-Quy trình cho một constructor/method:
+Procedure for each constructor/method:
 
-1. Ghi **fully-qualified class name** và **đầy đủ chữ ký** (số và kiểu tham số), không chỉ tên method.
-2. Tìm trong `deprecated-list.html` của version nguồn. Đọc annotation `@Deprecated(since=...)` và mô tả thay thế.
-3. Mở JavaDoc của **class trong version đích**; xác nhận constructor/method thay thế có tồn tại và `Since`.
-4. So sánh **ngữ nghĩa**: ai tạo token, ai đặt header `X-Vault-Token`, default namespace, TLS, timeout, exception và lifecycle.
-5. Tìm các caller/bean/test phụ thuộc; migrate theo một đường chung để tránh trộn auth cũ/mới.
-6. Chạy compile và test trên **Vault test/staging có mount và policy giống thực tế**.
-7. Ghi kết quả, rủi ro, rollback; không kết luận chỉ từ IDE hết gạch ngang.
+1. Record the **fully qualified class name** and **full signature** (parameter count and types), not just the method name.
+2. Check `deprecated-list.html` for the target version. Read `@Deprecated(since=...)` and replacement guidance.
+3. Open the Javadoc of the **class in the target version**; verify that the replacement constructor/method exists and check its `Since` tag.
+4. Compare **semantics**: who creates the token, who injects `X-Vault-Token`, default namespaces, TLS, timeouts, exceptions, and lifecycle.
+5. Locate dependent callers, beans, and tests; migrate along a single consistent path so legacy and new auth flows do not mix.
+6. Compile and test against a **test/staging Vault with realistic mounts and policies**.
+7. Record results, risks, and rollback steps; never declare victory solely because IDE strikethroughs disappeared.
 
-Ví dụ cùng tên `VaultTemplate` có nhiều constructor. Trong Spring Vault 4.1, `VaultTemplate(VaultEndpoint, ClientAuthentication)` vẫn được JavaDoc liệt kê **không deprecated**, trong khi `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` **deprecated từ 4.1**. Chúng khác nhau ở loại tham số; không được gán nhãn cả class `VaultTemplate` là deprecated.
+For example, `VaultTemplate` has multiple constructors. In Spring Vault 4.1, `VaultTemplate(VaultEndpoint, ClientAuthentication)` is still listed in the Javadoc as **not deprecated**, whereas `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` is **deprecated since 4.1**. They differ in parameter types; do not label the entire `VaultTemplate` class deprecated.
 
-### 4.1. Phân biệt một bảng “API replacement” với bộ quy tắc thay thế máy móc
+### 4.1. Distinguishing an “API Replacement” Table from Mechanical Scripting
 
-Một bảng migration cung cấp **điểm bắt đầu**, không đủ để chạy script thay tên. Ví dụ chuyển từ `RestOperations` sang `VaultClient` có thể thay cách inject token/namespace và cách dịch lỗi; nếu code từng tùy biến `RestTemplate` bằng interceptor, cần chuyển tùy biến đó sang lớp thích hợp, không bê nguyên interceptor sang callback khác.
+A migration table gives a **starting point**, not something to run a blind rename script against. For instance, moving from `RestOperations` to `VaultClient` can change how tokens/namespaces are injected and how errors are translated; if old code customized `RestTemplate` with interceptors, port that behavior to the right layer rather than pasting the interceptor into a different callback.
 
-## 5. Bảng deprecated quan trọng ở Spring Vault 4.1
+## 5. Key Deprecation Table in Spring Vault 4.1
 
-Theo JavaDoc Spring Vault **4.1.x**, các chữ ký tiêu biểu:
+Per the Spring Vault **4.1.x** Javadoc, notable signatures include:
 
-| API cũ | Trạng thái từ 4.1 | Hướng thay thế/điểm kiểm tra |
+| Legacy API | Status from 4.1 | Replacement / Checkpoints |
 | --- | --- | --- |
-| `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory)` | Deprecated | Dùng `VaultClient` đã cấu hình endpoint/request factory rồi khởi tạo `VaultTemplate`. |
+| `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory)` | Deprecated | Build a `VaultClient` with endpoint/request factory, then construct `VaultTemplate`. |
 | `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` | Deprecated | `VaultTemplate(VaultClient, SessionManager)`. |
-| `VaultTemplate(VaultEndpointProvider, ClientHttpRequestFactory[, SessionManager])` | Deprecated | `VaultClient.Builder.endpoint(...)`, `requestFactory(...)` và constructor VaultTemplate tương ứng. |
-| `VaultTemplate(RestTemplateBuilder[, SessionManager])` | Deprecated | Ưu tiên `VaultClient`; `RestClientBuilder` vẫn là lựa chọn trung gian cho `VaultTemplate`. |
+| `VaultTemplate(VaultEndpointProvider, ClientHttpRequestFactory[, SessionManager])` | Deprecated | `VaultClient.Builder.endpoint(...)`, `requestFactory(...)`, and corresponding `VaultTemplate` constructor. |
+| `VaultTemplate(RestTemplateBuilder[, SessionManager])` | Deprecated | Prefer `VaultClient`; `RestClientBuilder` remains an interim option for `VaultTemplate`. |
 | `AppRoleAuthentication(AppRoleAuthenticationOptions, RestOperations)` | Deprecated | `AppRoleAuthentication(options, VaultClient)`. |
 | `KubernetesAuthentication(KubernetesAuthenticationOptions, RestOperations)` | Deprecated | `KubernetesAuthentication(options, VaultClient)`. |
 | `JwtAuthentication(JwtAuthenticationOptions, RestOperations)` | Deprecated | `JwtAuthentication(options, VaultClient)`. |
@@ -151,21 +151,21 @@ Theo JavaDoc Spring Vault **4.1.x**, các chữ ký tiêu biểu:
 | `CubbyholeAuthentication(CubbyholeAuthenticationOptions, RestOperations)` | Deprecated | `CubbyholeAuthentication(options, VaultClient)`. |
 | `LifecycleAwareSessionManager(ClientAuthentication, TaskScheduler, RestOperations)` | Deprecated | `LifecycleAwareSessionManager(auth, scheduler, VaultClient)`. |
 | `LifecycleAwareSessionManager(..., RestOperations, RefreshTrigger)` | Deprecated | `LifecycleAwareSessionManager(..., VaultClient, RefreshTrigger)`. |
-| `VaultClients.createRestTemplate()` | Deprecated | Tạo `VaultClient` theo endpoint, dùng fluent API hoặc `VaultTemplate` tùy nhu cầu. |
-| `VaultClients.createNamespaceInterceptor(String)` | Deprecated | `VaultClient.Builder.defaultNamespace(String)` hoặc per-request `namespace(String)`. |
-| `RestTemplateBuilder`, `RestTemplateCustomizer` trong package `org.springframework.vault.client` | Deprecated | `VaultClientCustomizer` hoặc `RestClientCustomizer` theo lớp cấu hình cần tác động. |
-| `AbstractVaultConfiguration.restOperations()` và `getRestTemplateFactory()` | Deprecated | Chuyển sang `VaultClient`/cơ chế customization mới. |
-| `VaultTemplate.doCreateRestTemplate(...)`, `doCreateSessionTemplate(...)` | Deprecated | Chuyển customization từ subclass sang VaultClient/HTTP client cấu hình tường minh. |
+| `VaultClients.createRestTemplate()` | Deprecated | Create `VaultClient` for the endpoint and use its fluent API or `VaultTemplate` as appropriate. |
+| `VaultClients.createNamespaceInterceptor(String)` | Deprecated | `VaultClient.Builder.defaultNamespace(String)` or per-request `namespace(String)`. |
+| `RestTemplateBuilder`, `RestTemplateCustomizer` in `org.springframework.vault.client` | Deprecated | `VaultClientCustomizer` or `RestClientCustomizer` depending on the config layer targeted. |
+| `AbstractVaultConfiguration.restOperations()` and `getRestTemplateFactory()` | Deprecated | Migrate to `VaultClient` and the new customization mechanism. |
+| `VaultTemplate.doCreateRestTemplate(...)`, `doCreateSessionTemplate(...)` | Deprecated | Move subclass customizations to explicit `VaultClient`/HTTP client configuration. |
 
-Bảng chỉ chọn những API có ảnh hưởng lớn tới dự án Spring Vault; xem danh sách chính thức cho tất cả provider như Azure MSI, AWS EC2, GCP, GitHub, Username/Password, LoginTokenAdapter và AuthenticationStepsExecutor. Không phải mọi overload cùng tên đều deprecated; phải mở chính xác JavaDoc của version đích.
+This table selects APIs with high impact on Spring Vault projects; consult the official list for all providers such as Azure MSI, AWS EC2, GCP, GitHub, Username/Password, `LoginTokenAdapter`, and `AuthenticationStepsExecutor`. Not every overload of a given name is deprecated; always open the exact target-version Javadoc.
 
-**Cần lưu ý:** Một `RestClientBuilder` của **Spring Vault** (được giới thiệu từ 4.0) khác với `RestTemplateBuilder` cũ của Spring Vault. Một `RestTemplateBuilder` thuộc Spring Boot hoặc package khác cũng không tự động mang trạng thái deprecated giống tên trùng.
+**Note:** Spring Vault's `RestClientBuilder` (introduced in 4.0) differs from Spring Vault's older `RestTemplateBuilder`. A `RestTemplateBuilder` from Spring Boot or another package does not automatically inherit the same deprecation status just because of the matching name.
 
-## 6. Ví dụ 1: migrate constructor VaultTemplate sang VaultClient
+## 6. Example 1: Migrating `VaultTemplate` Constructors to `VaultClient`
 
-Giả sử trước nâng cấp, nhóm tự quản lý HTTP request factory để cấu hình TLS/timeout và tự tạo `SessionManager`.
+Suppose before upgrading, the team managed an HTTP request factory for TLS/timeouts and created a `SessionManager` directly.
 
-**Trước (API được đánh dấu deprecated ở 4.1):**
+**Before (marked deprecated in 4.1):**
 
 ~~~java
 import org.springframework.http.client.ClientHttpRequestFactory;
@@ -173,12 +173,12 @@ import org.springframework.vault.authentication.SessionManager;
 import org.springframework.vault.client.VaultEndpoint;
 import org.springframework.vault.core.VaultTemplate;
 
-// endpoint, requestFactory và sessionManager do cấu hình cung cấp.
+// endpoint, requestFactory, and sessionManager come from configuration.
 VaultTemplate template = new VaultTemplate(
         endpoint, requestFactory, sessionManager);
 ~~~
 
-**Sau (Spring Vault 4.1+):**
+**After (Spring Vault 4.1+):**
 
 ~~~java
 import org.springframework.http.client.ClientHttpRequestFactory;
@@ -195,51 +195,51 @@ VaultClient client = VaultClient.builder()
 VaultTemplate template = new VaultTemplate(client, sessionManager);
 ~~~
 
-`VaultClient.Builder` có các phương thức `endpoint(VaultEndpoint)`, `endpoint(VaultEndpointProvider)`, `requestFactory(ClientHttpRequestFactory)` và `build()`. Constructor `VaultTemplate(VaultClient, SessionManager)` xuất hiện từ 4.1.
+`VaultClient.Builder` provides `endpoint(VaultEndpoint)`, `endpoint(VaultEndpointProvider)`, `requestFactory(ClientHttpRequestFactory)`, and `build()`. The `VaultTemplate(VaultClient, SessionManager)` constructor was introduced in 4.1.
 
-**Không bỏ qua bảo mật khi migrate:**
+**Do not overlook security while migrating:**
 
-- Giữ nguyên cấu hình **TLS truststore/keystore**, timeout, proxy, connection pool và `ClientHttpRequestFactory` đã được kiểm chứng; client mặc định có thể chọn HTTP transport khác tùy classpath.
-- Giữ `SessionManager` quản lý token/renewal và identity workload theo kiến trúc cũ; đừng thay bằng root/static token chỉ để test migration.
-- Giữ endpoint scheme/host/port/namespace đúng; kiểm tra header token và namespace trên request thực tế mà không ghi credential ra log.
-- Kiểm tra `VaultTemplate` chỉ được khởi tạo một lần theo lifecycle bean mong muốn, tránh hai session manager cùng làm mới token một cách không chủ đích.
-- Khi đổi cách khởi tạo, test lỗi 403, 404, timeout và failover; một API khác có thể map exception khác ở lớp HTTP bên dưới.
+- Preserve verified **TLS truststore/keystore**, timeout, proxy, connection pool, and `ClientHttpRequestFactory` settings; default clients may choose a different HTTP transport depending on classpath.
+- Keep `SessionManager` managing tokens/renewals and workload identity per existing architecture; never swap in a root/static token just to test a migration.
+- Keep endpoint scheme/host/port/namespace accurate; verify token and namespace headers on real requests without logging credentials.
+- Confirm `VaultTemplate` is instantiated once under the expected bean lifecycle so two session managers do not renew tokens concurrently by accident.
+- When changing initialization, test `403`, `404`, timeouts, and failover; another API may translate underlying HTTP exceptions differently.
 
-### 6.1. Những VaultTemplate constructor vẫn hợp lệ
+### 6.1. `VaultTemplate` Constructors That Remain Valid
 
-Ở JavaDoc 4.1, có cả:
+The 4.1 Javadoc also retains:
 
 ~~~java
-// Vẫn không được đánh dấu deprecated tại 4.1.x:
+// Still NOT marked deprecated in 4.1.x:
 VaultTemplate withAuthentication =
         new VaultTemplate(endpoint, clientAuthentication);
 
-// Dùng khi truy cập qua một Vault Agent đã gánh authentication;
-// không tự gắn X-Vault-Token bởi constructor này:
+// Used when routing through a Vault Agent that already handles authentication;
+// does not attach X-Vault-Token via this constructor:
 VaultTemplate agentStyle = new VaultTemplate(endpoint);
 ~~~
 
-Chọn constructor theo **kiến trúc xác thực thật**. Constructor chỉ nhận `VaultEndpoint` được tài liệu mô tả cho luồng không cấu hình ClientAuthentication trong client, thường dùng Vault Agent; không tự cho rằng nó tương đương constructor có `SessionManager`. Nếu cần TLS/mTLS tùy biến, cân nhắc `VaultClient` builder để bảo đảm request factory đúng.
+Pick the constructor matching your **actual authentication architecture**. The single-argument `VaultEndpoint` constructor is documented for setups without client-side `ClientAuthentication`, typically a Vault Agent; never assume it is equivalent to constructors accepting `SessionManager`. When custom TLS/mTLS is needed, prefer `VaultClient.builder()` to ensure the right request factory is wired.
 
-**Đừng migrate một API không deprecated chỉ vì tên class xuất hiện trong deprecation list ở overload khác.**
+**Do not migrate a non-deprecated API merely because the class name appears in the deprecation list under another overload.**
 
-## 7. Ví dụ 2: migrate AppRoleAuthentication và KubernetesAuthentication
+## 7. Example 2: Migrating `AppRoleAuthentication` and `KubernetesAuthentication`
 
-Một số dự án khởi tạo auth method bằng `RestOperations`/`RestTemplate`. Spring Vault 4.1 đánh dấu những constructor đó deprecated để khuyến nghị `VaultClient`.
+Some projects instantiate auth methods with `RestOperations`/`RestTemplate`. Spring Vault 4.1 deprecates those constructors in favor of `VaultClient`.
 
-**Trước (mẫu chữ ký cũ):**
+**Before (legacy signature pattern):**
 
 ~~~java
 import org.springframework.web.client.RestOperations;
 import org.springframework.vault.authentication.AppRoleAuthentication;
 import org.springframework.vault.authentication.AppRoleAuthenticationOptions;
 
-// authOptions và restOperations được cấu hình sẵn.
+// authOptions and restOperations are preconfigured.
 AppRoleAuthentication authentication =
         new AppRoleAuthentication(authOptions, restOperations);
 ~~~
 
-**Sau (4.1+):**
+**After (4.1+):**
 
 ~~~java
 import org.springframework.vault.authentication.AppRoleAuthentication;
@@ -255,25 +255,25 @@ AppRoleAuthentication authentication =
         new AppRoleAuthentication(authOptions, client);
 ~~~
 
-Chữ ký thay thế tồn tại trong Javadoc từ 4.1. `authOptions` phải vẫn chỉ đúng AppRole mount/role và cách lấy RoleID/SecretID; bản thân việc đổi constructor không làm thay đổi SecretID TTL, num-uses, bound CIDRs hoặc ACL. Không hard-code `secret_id` vào source code hoặc log.
+The replacement signature exists in the Javadoc starting in 4.1. `authOptions` must still specify the right AppRole mount/role and how RoleID/SecretID are obtained; changing the constructor alone does not alter SecretID TTL, num-uses, bound CIDRs, or ACLs. Never hardcode `secret_id` in source code or logs.
 
-Với Kubernetes auth, thay đổi tương tự:
+For Kubernetes auth, the migration is analogous:
 
 ~~~java
 import org.springframework.vault.authentication.KubernetesAuthentication;
 import org.springframework.vault.authentication.KubernetesAuthenticationOptions;
 import org.springframework.vault.client.VaultClient;
 
-// k8sOptions chứa Vault auth role và ServiceAccount JWT supplier.
+// k8sOptions supplies the Vault auth role and ServiceAccount JWT supplier.
 KubernetesAuthentication authentication =
         new KubernetesAuthentication(k8sOptions, client);
 ~~~
 
-**Mục tiêu sau migration** là auth method vẫn gọi đúng `auth/kubernetes/login` ở đúng mount/namespace và token kết quả có policy/TTL như trước. Một constructor mới compile được không chứng minh service account JWT/audience và Vault role vẫn hợp lệ.
+**The post-migration goal** is that the auth method still calls `auth/kubernetes/login` on the right mount/namespace and the resulting token carries the same policies and TTL as before. A new constructor compiling cleanly does not prove the service account JWT/audience and Vault role remain valid.
 
-### 7.1. Kết hợp auth mới với SessionManager
+### 7.1. Pairing Migrated Auth with `SessionManager`
 
-Ví dụ Spring Vault 4.1+ với bean scheduler đã được quản lý:
+Spring Vault 4.1+ example with a managed scheduler bean:
 
 ~~~java
 import org.springframework.scheduling.TaskScheduler;
@@ -284,7 +284,7 @@ import org.springframework.vault.client.VaultClient;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultTemplate;
 
-// client và authentication đã được tạo với cùng Vault endpoint/namespace.
+// client and authentication are created with the same Vault endpoint/namespace.
 SessionManager sessions =
         new LifecycleAwareSessionManager(
                 authentication, taskScheduler, client);
@@ -293,49 +293,49 @@ VaultOperations vaultOperations =
         new VaultTemplate(client, sessions);
 ~~~
 
-`LifecycleAwareSessionManager(ClientAuthentication, TaskScheduler, VaultClient)` thay thế overload nhận `RestOperations` từ 4.1. Session manager vẫn phải chịu trách nhiệm renew/re-login phù hợp; không tự cache `login()` thành token bất biến rồi bỏ renewal.
+`LifecycleAwareSessionManager(ClientAuthentication, TaskScheduler, VaultClient)` replaces the `RestOperations` overload starting in 4.1. The session manager must still manage renewals and re-logins properly; never cache `login()` into an immutable token and drop renewal.
 
-Khi ứng dụng dùng Spring Cloud Vault auto-configuration, ưu tiên dùng session/clients đã được framework cấu hình sẵn thay vì tự tạo một session manager khác không cần thiết. Những ví dụ thủ công ở đây dùng cho trường hợp dự án đã có JavaConfig tự quản lý.
+When using Spring Cloud Vault auto-configuration, prefer the sessions/clients already configured by the framework instead of creating a redundant session manager. These manual examples target projects with custom JavaConfig.
 
-### 7.2. Soát các auth provider khác
+### 7.2. Reviewing Other Auth Providers
 
-| Auth class có constructor RestOperations deprecated từ 4.1 | Điểm cần giữ khi đổi sang VaultClient |
+| Auth Class with `RestOperations` Constructor Deprecated in 4.1 | What to Preserve When Moving to `VaultClient` |
 | --- | --- |
-| `JwtAuthentication` | Issuer/audience, auth role, JWT supplier và expiration. |
-| `AwsIamAuthentication` | IAM role/signing region, STS request và clock skew. |
+| `JwtAuthentication` | Issuer/audience, auth role, JWT supplier, and expiration. |
+| `AwsIamAuthentication` | IAM role/signing region, STS request, and clock skew. |
 | `AwsEc2Authentication` | Identity document, PKCS7/signature, metadata transport. |
-| `AzureMsiAuthentication` | MSI token retrieval và instance metadata. |
-| `GcpComputeAuthentication` / `GcpIamCredentialsAuthentication` | Credential source và Google token/signature. |
+| `AzureMsiAuthentication` | MSI token retrieval and instance metadata. |
+| `GcpComputeAuthentication` / `GcpIamCredentialsAuthentication` | Credential source and Google token/signature. |
 | `ClientCertificateAuthentication` | Client private key, TLS truststore, mTLS identity. |
-| `CubbyholeAuthentication` | Wrapping token single-use, creation_path và bootstrap flow. |
-| `UsernamePasswordAuthentication` | Role/userpass mount, credential provider. |
+| `CubbyholeAuthentication` | Single-use wrapping token, `creation_path`, and bootstrap flow. |
+| `UsernamePasswordAuthentication` | Role/userpass mount and credential provider. |
 
-Một số provider cần **cả VaultClient và RestClient** ở constructor mới để nói chuyện với metadata service hoặc cloud API khác Vault. Ví dụ theo JavaDoc: `AwsEc2Authentication(options, VaultClient, RestClient)` và `AzureMsiAuthentication(options, VaultClient, RestClient)`. Đừng chuyển một `RestOperations` đơn giản thành cùng một `VaultClient` cho cả Vault và cloud metadata endpoint; đây là hai kênh/trust boundary khác nhau.
+Several providers require **both `VaultClient` and `RestClient`** in their new constructors to talk to a cloud metadata service or non-Vault API. For example, per the Javadoc: `AwsEc2Authentication(options, VaultClient, RestClient)` and `AzureMsiAuthentication(options, VaultClient, RestClient)`. Never replace a single `RestOperations` with the same `VaultClient` for both Vault and cloud metadata endpoints; they are separate channels and trust boundaries.
 
-## 8. Ví dụ 3: migrate cách đặt namespace
+## 8. Example 3: Migrating Namespace Configuration
 
-Một dự án Vault Enterprise trước đây có thể thêm interceptor:
+A Vault Enterprise project may previously have attached an interceptor:
 
 ~~~java
-// Cách cũ, method deprecated từ 4.1.
-// Chỉ minh họa mục tiêu migration, không dùng cho code mới:
+// Legacy approach, deprecated as of 4.1.
+// Shown only to identify migration targets; do not use in new code:
 var namespaceInterceptor =
         VaultClients.createNamespaceInterceptor("team-a");
 ~~~
 
-Thay bằng lựa chọn tại client:
+Replace it at the client level:
 
 ~~~java
 import org.springframework.vault.client.VaultClient;
 
-// Default namespace áp dụng nếu request không tự chỉ định namespace.
+// Default namespace applies when a request does not specify one explicitly.
 VaultClient client = VaultClient.builder()
         .endpoint(endpoint)
         .defaultNamespace("team-a")
         .build();
 ~~~
 
-Hoặc chọn namespace ở request với fluent API:
+Or specify the namespace per request with the fluent API:
 
 ~~~java
 VaultResponse response = client.get()
@@ -346,32 +346,32 @@ VaultResponse response = client.get()
         .requiredBody();
 ~~~
 
-Ví dụ `VaultClient.RequestHeadersSpec.namespace(String)` chỉ minh họa một request; sử dụng VaultToken từ workload authentication đúng quyền và không in ra log. Với Community Vault không dùng Enterprise namespace, không tự đưa `X-Vault-Namespace` không tồn tại để tránh gây lỗi.
+The `VaultClient.RequestHeadersSpec.namespace(String)` snippet illustrates a single request; obtain `VaultToken` from authorized workload authentication and never log it. On Community Vault without Enterprise namespaces, do not inject nonexistent `X-Vault-Namespace` headers that could cause errors.
 
-**Không tự ý thêm namespace vào path** như `team-a/secret/data/orders/config` nếu kiến trúc Vault yêu cầu header namespace; cần giữ ranh giới của server namespace. Test ít nhất hai môi trường/namespace được phép và một negative case từ identity sai để bảo đảm không đọc nhầm secret.
+**Never prepend the namespace directly into the path** like `team-a/secret/data/orders/config` if your Vault setup expects namespace headers; keep server namespace boundaries intact. Test at least two permitted environments/namespaces and one negative case with a wrong identity to verify secrets do not cross boundaries.
 
-Một interceptor cũ có thể còn làm nhiều việc (tracing, token headers, retries). Chỉ chuyển **logic namespace** sang `defaultNamespace`; các chức năng còn lại cần được đối chiếu riêng để không làm mất timeout, TLS hoặc kiểm soát redirect.
+An old interceptor might also handle extra concerns (tracing, token headers, retries). Move only the **namespace logic** to `defaultNamespace`; audit the remaining concerns separately so timeouts, TLS, or redirect controls are not lost.
 
-## 9. Ví dụ 4: RestTemplateBuilder và RestTemplateCustomizer
+## 9. Example 4: `RestTemplateBuilder` and `RestTemplateCustomizer`
 
-Spring Vault 4.1 deprecated các loại **thuộc package `org.springframework.vault.client`**:
+Spring Vault 4.1 deprecates these types **in package `org.springframework.vault.client`**:
 
 - `RestTemplateBuilder`,
 - `RestTemplateCustomizer`,
 - `RestTemplateRequestCustomizer`,
 - `RestTemplateFactory`.
 
-Thay thế cần chọn theo mục tiêu cấu hình:
+Choose replacements by configuration goal:
 
-| Cần tùy biến gì? | API khuyến nghị ở 4.1 |
+| What Needs Customizing? | Recommended API in 4.1 |
 | --- | --- |
 | Endpoint, namespace, default headers, request factory | `VaultClient.Builder`. |
-| Cấu hình dùng chung cho VaultClient của Spring Vault configuration | `VaultClientCustomizer`. |
-| Tùy biến mức thấp `RestClient.Builder` (interceptor, converter khi được phép) | `RestClientCustomizer` hoặc `VaultClient.Builder.configureRestClient(...)`. |
-| Request initializer cho RestClientBuilder | `RestClientBuilder.requestInitializers(ClientHttpRequestInitializer...)`. |
-| Tự tạo HTTP RestClient khác Vault | Cấu hình theo API Spring Framework RestClient, không bắt buộc dùng VaultClient. |
+| Shared configuration for Spring Vault's `VaultClient` | `VaultClientCustomizer`. |
+| Low-level `RestClient.Builder` tweaks (interceptors, converters where allowed) | `RestClientCustomizer` or `VaultClient.Builder.configureRestClient(...)`. |
+| Request initializers for `RestClientBuilder` | `RestClientBuilder.requestInitializers(ClientHttpRequestInitializer...)`. |
+| Standalone non-Vault HTTP `RestClient` | Configure using Spring Framework `RestClient` APIs; no need for `VaultClient`. |
 
-Ví dụ `VaultClientCustomizer` dùng trong Spring context có cấu hình Spring Vault tương ứng:
+Example `VaultClientCustomizer` inside a Spring context with Spring Vault configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -388,26 +388,26 @@ class VaultClientCustomizations {
 }
 ~~~
 
-JavaDoc cho biết những bean `VaultClientCustomizer` được áp dụng cho `VaultClient` builder do `AbstractVaultConfiguration` tạo. **Nếu ứng dụng tự gọi `VaultClient.builder()` để tạo client độc lập, bean này không tự động can thiệp vào instance đó**; hãy áp dụng configuration tường minh hoặc qua một factory chung.
+The Javadoc notes that `VaultClientCustomizer` beans are applied to the `VaultClient` builder created by `AbstractVaultConfiguration`. **If the app calls `VaultClient.builder()` directly to construct a standalone client, those beans will not apply automatically**; invoke customizers explicitly or build through a shared factory.
 
-Khi tùy biến HTTP client, **không ghi `X-Vault-Token` rõ vào default header config hoặc log request**, vì token runtime phải do auth/session cung cấp. Kết nối Vault cần xác minh CA/hostname; không dùng `trustAll` chỉ để khắc phục lỗi migrate.
+When customizing HTTP clients, **never put plaintext `X-Vault-Token` into default header config or request logs**, as runtime tokens must come from auth/session management. Vault connections must verify CA/hostname; never enable `trustAll` to work around migration issues.
 
-### 9.1. Đừng tưởng toàn bộ RestTemplate đã bị xóa
+### 9.1. Do Not Assume All of `RestTemplate` Was Removed
 
-Deprecated trên `VaultClients.createRestTemplate()` hoặc `RestTemplateBuilder` trong Spring Vault **không có nghĩa mọi API của Spring Framework RestTemplate đều ngay lập tức bị xóa**. Tương tự, `RestClientBuilder` ở package Spring Vault vẫn tồn tại. Tài liệu 4.1 khuyến nghị `VaultClient` như lớp truy cập Vault đồng bộ; `RestClient` mức thấp vẫn phù hợp cho thư viện cần điều khiển HTTP thủ công.
+Deprecating `VaultClients.createRestTemplate()` or `RestTemplateBuilder` inside Spring Vault **does not mean Spring Framework's `RestTemplate` APIs disappeared overnight**. Likewise, `RestClientBuilder` in the Spring Vault package still exists. The 4.1 documentation recommends `VaultClient` for synchronous Vault access, while low-level `RestClient` remains appropriate for libraries needing manual HTTP control.
 
-Đọc đúng package/import và chữ ký cụ thể trước khi mở pull request migration.
+Verify exact packages, imports, and signatures before opening a migration pull request.
 
-## 10. Ví dụ 5: method tạo HTTP client và error mapping
+## 10. Example 5: HTTP Client Creation Methods and Error Mapping
 
-**Trước (4.1 deprecated):**
+**Before (deprecated in 4.1):**
 
 ~~~java
-// Hàm static này deprecated; không tạo session manager.
+// This static helper is deprecated; it does not create a session manager.
 RestTemplate oldHttp = VaultClients.createRestTemplate();
 ~~~
 
-**Sau (4.1+):**
+**After (4.1+):**
 
 ~~~java
 import org.springframework.vault.client.VaultClient;
@@ -424,39 +424,39 @@ VaultResponse raw = client.get()
         .requiredBody();
 ~~~
 
-`VaultClient` là fluent HTTP client **không phải** `VaultTemplate`. Một request tự dùng `VaultClient` cần cung cấp token/context phù hợp, còn `VaultTemplate` với `SessionManager` cung cấp lớp thao tác cao hơn và tích hợp session. Với nhiều CRUD KV, Transit, PKI hoặc lease operations, giữ `VaultOperations` có thể phù hợp hơn việc viết lại mọi path HTTP.
+`VaultClient` is a fluent HTTP client, **not** `VaultTemplate`. Direct `VaultClient` calls must supply an appropriate token/context, whereas `VaultTemplate` with `SessionManager` provides higher-level operations and session integration. For routine KV, Transit, PKI, or lease CRUD, keeping `VaultOperations` is often better than rewriting every HTTP path.
 
-Khi migrate, không quên các khác biệt:
+When migrating, watch out for these differences:
 
-- `RestClient`/`RestOperations` có các exception Spring Web, trong khi `VaultClient` có thể chuyển `4xx/5xx` sang `VaultClientResponseException`; `VaultTemplate` tiếp tục cung cấp exception translation ở lớp abstraction.
-- JSON response KV v2 thường có trường `data.data`, nên nếu dùng `VaultClient` thô phải đọc đúng wrapper hoặc chọn `opsForKeyValue("secret", KV_2)`.
-- Method `GET database/creds/role` **tạo dynamic credential**, không dùng như health probe chỉ vì API mới gọi dễ hơn.
-- Không dùng path do người dùng nhập trực tiếp để tạo URI tới host khác; `VaultTemplate`/`VaultClient` cần giữ endpoint scoping và sanitize input để tránh path traversal hoặc SSRF.
-- Cấu hình retry phải chú ý request tạo resource (issue certificate, wrap token, dynamic secret): timeout không chứng minh server chưa xử lý request.
+- `RestClient`/`RestOperations` throw Spring Web exceptions, whereas `VaultClient` can translate `4xx/5xx` into `VaultClientResponseException`; `VaultTemplate` continues offering exception translation at the abstraction layer.
+- KV v2 JSON responses typically nest data under `data.data`, so raw `VaultClient` callers must unwrap it properly or use `opsForKeyValue("secret", KV_2)`.
+- `GET database/creds/role` **creates a dynamic credential**; never use it as a health probe just because the new client is convenient.
+- Never allow user-supplied paths to construct URIs targeting arbitrary hosts; `VaultTemplate`/`VaultClient` must preserve endpoint scoping and sanitize inputs against path traversal or SSRF.
+- Retry policies must respect resource-creating requests (certificate issuance, token wrapping, dynamic secrets): a timeout does not prove the server never processed the request.
 
-Nếu code cũ override `VaultTemplate.doCreateRestTemplate(...)`, `doCreateRestClient(...)` hoặc `doCreateSessionTemplate(...)` để thêm interceptor/session token, đừng giữ nguyên subclass hook như trước: JavaDoc 4.1 đánh dấu chúng deprecated vì session authentication được xử lý qua `VaultClient`, không còn dựa trên request interceptor đó. Chuyển logic sang `VaultClient` builder/HTTP client customization và viết test xác minh token được gửi đúng sau renew/re-login.
+If legacy code overrode `VaultTemplate.doCreateRestTemplate(...)`, `doCreateRestClient(...)`, or `doCreateSessionTemplate(...)` to inject interceptors or session tokens, do not preserve those subclass hooks as-is: the 4.1 Javadoc marks them deprecated because session authentication now flows through `VaultClient` rather than those request interceptors. Move that logic to `VaultClient` builder/HTTP client customization and write tests verifying tokens are sent correctly after renewal/re-login.
 
-## 11. Deprecated ở các version cũ: ví dụ Transit sign/verify
+## 11. Deprecations from Earlier Versions: Transit Sign/Verify Example
 
-Không phải mọi deprecation bắt đầu từ 4.1. Trong Spring Vault **3.2.x**, JavaDoc đánh dấu từ **2.4** một số method sau:
+Not all deprecations started in 4.1. In Spring Vault **3.2.x**, the Javadoc already marked several methods deprecated since **2.4**:
 
-| API cũ ở 3.2.x | Thay thế ghi trong JavaDoc | Ý nghĩa cần kiểm tra |
+| Legacy API in 3.2.x | Replacement Noted in Javadoc | Semantics to Verify |
 | --- | --- | --- |
-| `VaultSignRequest.getAlgorithm()` | `getSignatureAlgorithm()` | Thuật toán chữ ký RSA, không phải mặc định thuật toán băm. |
-| `VaultSignRequestBuilder.algorithm(String)` | `signatureAlgorithm(String)` | Phân biệt lựa chọn RSA signature với hash. |
-| `VaultSignatureVerificationRequest.getAlgorithm()` | `getSignatureAlgorithm()` | Tránh nhầm verify signature với digest. |
-| `VaultSignatureVerificationRequestBuilder.algorithm(String)` | `signatureAlgorithm(String)` | Cần kiểm đúng ý nghĩa giá trị tham số. |
-| `Policy.BuiltinCapabilities.WRITE` | Dùng capability Vault hiện hành như `create`/`update` theo endpoint. | Không tương đương một-một; ACL cần xem HTTP method và path. |
+| `VaultSignRequest.getAlgorithm()` | `getSignatureAlgorithm()` | RSA signature algorithm, not necessarily the hash algorithm. |
+| `VaultSignRequestBuilder.algorithm(String)` | `signatureAlgorithm(String)` | Separate RSA signature choice from hash choice. |
+| `VaultSignatureVerificationRequest.getAlgorithm()` | `getSignatureAlgorithm()` | Avoid confusing signature verification mode with digest algorithm. |
+| `VaultSignatureVerificationRequestBuilder.algorithm(String)` | `signatureAlgorithm(String)` | Check exact meaning of parameter values. |
+| `Policy.BuiltinCapabilities.WRITE` | Use current Vault capabilities such as `create`/`update` per endpoint. | Not a 1-to-1 equivalent; ACLs depend on HTTP method and path. |
 
-**Cạm bẫy quan trọng:** JavaDoc cũ của `algorithm(String)` có thể mô tả giá trị dạng `sha2-256`, trong khi `signatureAlgorithm(String)` của RSA chấp nhận `pss` hoặc `pkcs1v15`; `hashAlgorithm(String)` mới là nơi chỉ định `sha2-256`. Vì vậy không được thay tên method rồi giữ nguyên đối số mà không đọc contract.
+**Critical pitfall:** Legacy Javadoc for `algorithm(String)` described values like `sha2-256`, whereas `signatureAlgorithm(String)` for RSA expects `pss` or `pkcs1v15`; `hashAlgorithm(String)` is now where `sha2-256` belongs. Never rename the method while keeping the old argument unchanged without checking the contract.
 
-Ví dụ **code đích** trên Spring Vault có builder hiện đại:
+Example **target code** using the modern builder in Spring Vault:
 
 ~~~java
 import org.springframework.vault.support.Plaintext;
 import org.springframework.vault.support.VaultSignRequest;
 
-// inputBytes là payload do ứng dụng kiểm soát, không phải secret loggable.
+// inputBytes is an application-controlled payload, not a loggable secret.
 VaultSignRequest request = VaultSignRequest.builder()
         .plaintext(Plaintext.of(inputBytes))
         .hashAlgorithm("sha2-256")
@@ -464,50 +464,50 @@ VaultSignRequest request = VaultSignRequest.builder()
         .build();
 ~~~
 
-Giá trị `pss` chỉ có nghĩa với loại RSA key phù hợp; nếu key type hoặc yêu cầu xác minh của backend khác, chọn tham số theo Vault Transit API và policy đang dùng. Không chỉ test code compile: cần thử sign và verify bằng **cùng key/algorithm/context** và xác nhận signature đúng.
+The value `pss` applies only to compatible RSA keys; if your key type or backend verification requires something else, pick parameters matching your Vault Transit key and policy. Do not test compilation alone: run sign and verify round-trips with the **same key, algorithm, and context** and confirm valid signatures.
 
-Tương tự, Spring Vault 3.2 ghi các class `AppIdAuthentication`/`AppIdAuthenticationOptions` deprecated với khuyến nghị chuyển sang `AppRoleAuthentication`; đây là **đổi auth method**, không phải rename class 1–1. Cần provision AppRole role, RoleID/SecretID, policy, TTL và test bootstrap lại trước khi đổi code.
+Similarly, Spring Vault 3.2 marks `AppIdAuthentication`/`AppIdAuthenticationOptions` deprecated in favor of `AppRoleAuthentication`; that is an **auth method change**, not a 1-to-1 class rename. You must provision an AppRole role, RoleID/SecretID, policies, and TTLs, and re-test bootstrap before changing code.
 
-Các API bị xóa khỏi một JavaDoc phiên bản mới không còn xuất hiện trong mục Deprecated List của bản đó. Vì vậy khi một method biến mất, hãy đọc **JavaDoc phiên bản cũ** để biết lịch sử thay vì chỉ tìm trong danh sách deprecated mới nhất.
+APIs already removed from a newer Javadoc no longer appear in that version's Deprecated List. So when a method disappears, consult **the older version's Javadoc** for history instead of searching only the latest deprecated list.
 
-## 12. Kỹ thuật rà soát source theo khu vực rủi ro
+## 12. Scanning Source Code by Risk Area
 
-Ưu tiên rà theo nhóm dưới đây, không sửa bừa tất cả cùng lúc.
+Prioritize scanning by the groups below rather than changing everything at once.
 
-| Khu vực | Dấu hiệu cần tìm | Rủi ro sau migration |
+| Area | Signals to Search For | Post-Migration Risk |
 | --- | --- | --- |
-| Khởi tạo VaultTemplate | `new VaultTemplate(...)`, `doCreateRestTemplate`, `RestTemplateBuilder` | Mất TLS, namespace, token/session customization. |
-| Client authentication | `new AppRoleAuthentication(...)`, Kubernetes/JWT/AWS auth, `RestOperations` | Auth login thất bại, role khác, header/signer khác. |
-| Session/lease lifecycle | `LifecycleAwareSessionManager(...)`, `SecretLeaseContainer` | Không renew token/lease, sử dụng stale credential. |
-| Tenant/namespace | `createNamespaceInterceptor`, `X-Vault-Namespace` | Đọc/ghi nhầm namespace hoặc 403. |
-| KV/Transit/PKI | `opsForKeyValue`, `opsForTransit`, `opsForPki` | API path, key version, TTL, encryption/certificate behavior. |
-| Error translation | `VaultException`, `RestClientResponseException`, retry handlers | Xử lý 403 như lỗi network, retry thao tác có side effect. |
-| HTTP configuration | `ClientHttpRequestFactory`, SSL, timeout, proxy | TLS fail, timeout khác hoặc lộ token qua redirect/log. |
-| Reactive vs imperative | `ReactiveVaultTemplate`, `VaultTemplate`, WebClient/RestClient | Chặn event loop, đổi thread context, tạo client không phù hợp. |
-| Repositories/mapping | `VaultMappingContext`, repository DSL | Keyspace/mapping/version khác dẫn đến đọc sai secret. |
+| `VaultTemplate` initialization | `new VaultTemplate(...)`, `doCreateRestTemplate`, `RestTemplateBuilder` | Loss of TLS, namespace, or token/session customization. |
+| Client authentication | `new AppRoleAuthentication(...)`, Kubernetes/JWT/AWS auth, `RestOperations` | Auth login failure, wrong role, different headers/signing. |
+| Session/lease lifecycle | `LifecycleAwareSessionManager(...)`, `SecretLeaseContainer` | Missed token/lease renewals, stale credentials. |
+| Tenant/namespace | `createNamespaceInterceptor`, `X-Vault-Namespace` | Reading/writing the wrong namespace or 403 errors. |
+| KV/Transit/PKI | `opsForKeyValue`, `opsForTransit`, `opsForPki` | Path, key version, TTL, or encryption/certificate behavior changes. |
+| Error translation | `VaultException`, `RestClientResponseException`, retry handlers | Treating 403 as network error, retrying side-effecting calls. |
+| HTTP configuration | `ClientHttpRequestFactory`, SSL, timeouts, proxies | TLS failures, altered timeouts, or token leaks via redirects/logs. |
+| Reactive vs. imperative | `ReactiveVaultTemplate`, `VaultTemplate`, WebClient/RestClient | Blocking the event loop, thread context shifts, wrong client type. |
+| Repositories/mapping | `VaultMappingContext`, repository DSL | Keyspace/mapping/version mismatch reading wrong secrets. |
 
-Dùng chức năng Find Usages của IDE hoặc phân tích source có giới hạn trên namespace dự án. Với những case đặc thù, search fully-qualified class name để phân biệt API từ Spring Vault với class tên gần giống của Spring Boot.
+Use your IDE's Find Usages or scoped source analysis across project namespaces. For tricky cases, search fully qualified class names to distinguish Spring Vault APIs from similarly named Spring Boot classes.
 
-**Không bỏ `@SuppressWarnings("deprecation")` vào toàn package.** Nếu chưa thể migrate ngay vì SDK khác còn dùng API cũ, ghi rõ phạm vi, lý do, deadline và test bảo vệ, rồi bỏ suppression khi đổi dependency.
+**Do not slap `@SuppressWarnings("deprecation")` across an entire package.** If immediate migration is blocked by an external SDK using an old API, document the exact scope, reason, deadline, and regression test, then remove the suppression once that dependency upgrades.
 
-## 13. Kiểm thử hồi quy theo hành vi, không chỉ biên dịch
+## 13. Behavior-Driven Regression Testing, Not Just Compilation
 
-Ma trận tối thiểu khi chuyển nhóm API 3.x/4.0 → 4.1.x:
+Minimum test matrix when moving APIs from 3.x/4.0 → 4.1.x:
 
-| Luồng | Positive test | Negative/failure test |
+| Flow | Positive Test | Negative / Failure Test |
 | --- | --- | --- |
-| Workload auth | Đăng nhập AppRole/Kubernetes/JWT nhận token đúng policy. | RoleID/SecretID/JWT sai hoặc thiếu quyền trả lỗi phân loại đúng. |
-| Token lifecycle | SessionManager renew/re-login theo TTL, không dùng token hết hạn. | Mất Vault, token bị revoke, 403 và retries không vô hạn. |
-| KV v2 | Đọc `secret/data/orders/config` bằng `opsForKeyValue(... KV_2)`. | Sai mount, wrong KV version hoặc token thiếu `read`. |
-| Transit | Encrypt/decrypt đúng key/context và verify signature nếu dùng. | Encrypt-only token không decrypt/sign được; sai signature algorithm bị từ chối. |
-| PKI | Issue/sign certificate với role hợp lệ, SAN/TTL/chain đúng. | Role khác, SAN trái quy tắc, token thiếu `update`. |
-| Namespace | Default namespace và per-request namespace đúng. | Identity tenant A không thấy tenant B, không rơi về root ngoài ý muốn. |
-| TLS/HTTP | CA/hostname verification, request factory và timeout như trước. | Server cert không tin cậy, connection reset, timeout. |
-| Error mapping | 400/403/404/429/5xx được phân loại và báo đúng. | Không retry vô hạn các lỗi ACL hoặc request non-idempotent. |
-| Dynamic lease | Credential được cấp/renew/rotate, pool nhận generation mới. | Lease hết hạn trong outage thì không dùng cache vô hạn. |
-| Response wrapping | Lookup và unwrap một lần, creation_path đúng. | Token đã dùng/hết TTL không được nhận lại plaintext. |
+| Workload auth | AppRole/Kubernetes/JWT login obtains a token with expected policies. | Bad RoleID/SecretID/JWT or insufficient role returns properly classified error. |
+| Token lifecycle | `SessionManager` renews/re-logins per TTL without using expired tokens. | Vault outage, revoked token, 403, and bounded retries behave safely. |
+| KV v2 | Read `secret/data/orders/config` via `opsForKeyValue(... KV_2)`. | Wrong mount, wrong KV version, or token missing `read` fails cleanly. |
+| Transit | Encrypt/decrypt with right key/context and verify signatures if used. | Encrypt-only token cannot decrypt/sign; wrong signature algorithm rejected. |
+| PKI | Issue/sign certificate with valid role and expected SAN/TTL/chain. | Wrong role, disallowed SAN, or token missing `update` rejected. |
+| Namespace | Default namespace and per-request namespace apply correctly. | Tenant A identity cannot see tenant B or fall back to root unexpectedly. |
+| TLS/HTTP | CA/hostname verification, request factory, and timeouts behave as before. | Untrusted server cert, connection reset, and timeouts fail closed. |
+| Error mapping | 400/403/404/429/5xx are classified and reported accurately. | Never infinitely retry ACL errors or non-idempotent requests. |
+| Dynamic leases | Credentials issued/renewed/rotated and pool picks up new generation. | Expired lease during outage is not cached indefinitely. |
+| Response wrapping | Lookup and single-use unwrap with expected `creation_path`. | Already-used or expired wrapping token never yields plaintext. |
 
-Ví dụ test dùng token workload **không phải root token**:
+Example test using a workload token **rather than a root token**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -521,7 +521,7 @@ class VaultMigrationContractIT {
 
     private final VaultOperations vault;
 
-    // vault được inject/cấu hình bởi test context dùng workload identity.
+    // vault is injected/configured by a test context using a workload identity.
     VaultMigrationContractIT(VaultOperations vault) {
         this.vault = vault;
     }
@@ -539,20 +539,20 @@ class VaultMigrationContractIT {
 }
 ~~~
 
-Đây là **mẫu kiểm tra contract**; để JUnit inject `VaultOperations` vào constructor phải có cấu hình Spring/JUnit phù hợp (ví dụ `@SpringBootTest` hoặc `@ExtendWith(SpringExtension.class)`, tùy project), và fixture phải tồn tại. Không trình bày đoạn này như một test chạy độc lập chưa có wiring.
+This is a **contract test template**; having JUnit inject `VaultOperations` into the constructor requires appropriate Spring/JUnit wiring (such as `@SpringBootTest` or `@ExtendWith(SpringExtension.class)`, depending on the project) and an existing fixture. Do not treat this snippet as an unwired standalone test.
 
-**Chốt nguyên tắc kiểm thử ACL:** luôn dùng token có policy workload thật; test chạy bằng root token không phát hiện mất quyền hoặc vô tình cấp dư quyền sau migration. Dữ liệu test là fixture giả, không chạm secret production.
+**Core ACL testing rule:** always run tests with a token holding realistic workload policies; tests running under a root token will miss lost permissions or unintended over-privileging after migration. Test data must be synthetic fixtures, never production secrets.
 
-### 13.1. So sánh kết quả trước và sau trên cùng hợp đồng
+### 13.1. Comparing Before and After on the Same Contract
 
-Đối với mỗi feature, lưu các điều kiện sau (không chứa secret):
+For each feature, record these fields (with no secrets):
 
 ~~~text
 feature         : kv-orders-config
-library_before  : <spring-vault version trước>
-library_after   : <spring-vault version sau>
+library_before  : <prior spring-vault version>
+library_after   : <new spring-vault version>
 auth_role       : <workload role>
-vault_namespace : <nếu có>
+vault_namespace : <if applicable>
 vault_mount     : secret/
 http_contract   : KV v2 read orders/config
 expected        : data.service=orders, missing key => controlled error
@@ -561,75 +561,75 @@ new_test        : PASS / FAIL
 status          : VERIFIED / BLOCKED / UNKNOWN
 ~~~
 
-Nếu đổi đồng thời Vault server version, role/policy và Spring Vault client, rất khó quy nguyên nhân lỗi. Nên giữ server/engine/policy cố định khi kiểm tra migration Java trước, rồi thử tổ hợp server mới riêng bằng compatibility suite.
+Changing the Vault server version, roles/policies, and Spring Vault client all at once makes root-cause analysis very hard. Keep server/engines/policies fixed while validating the Java client migration first, then test newer server combinations separately with the compatibility suite.
 
-## 14. Xử lý các lỗi migration thường gặp
+## 14. Resolving Common Migration Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Likely Cause | How to Investigate |
 | --- | --- | --- |
-| `cannot find symbol: VaultClient` | Ứng dụng chưa dùng Spring Vault 4.1+, hoặc dependency bị resolve thấp hơn. | Dependency graph đúng compile/runtime; JavaDoc đúng version. |
-| `no suitable constructor for VaultTemplate` | Truyền factory/manager sai overload hoặc dùng ví dụ 4.1 trên jar cũ. | So đầy đủ chữ ký, kiểm import. |
-| `@Deprecated` vẫn xuất hiện sau migration | Còn caller hoặc helper cũ, hoặc một constructor khác còn deprecated. | Biên dịch `-Xlint:deprecation`, Find Usages. |
-| AppRole/Kubernetes login bị 403 | Auth role/path, namespace, token provider khác sau migrate. | Kiểm actual login path, identity và Vault policy. |
-| Token renew thất bại | SessionManager bị bỏ/khởi tạo sai hoặc transport đến Vault lỗi. | Kiểm token TTL, scheduler, exception, network. |
-| KV v2 404 | Nhầm mount/version, gọi `data/` sai hoặc namespace không đúng. | Inventory mount KV, đường API thực tế, test fixture. |
-| HTTP 403 với root namespace | Namespace interceptor không được thay đúng; default header thiếu/sai. | Kiểm VaultClient defaultNamespace/per-request và token. |
-| `PKIX path building failed` | Request factory/TLS truststore mới không tương đương cấu hình cũ. | TLS CA/hostname/mTLS và client factory. |
-| Transit sign/verify fail | Nhầm `hashAlgorithm` và `signatureAlgorithm` hoặc key type. | Contract thuật toán, round-trip sign/verify. |
-| Error handler không bắt exception | Lớp lỗi của VaultClient khác RestOperations. | Kiểm kiểu exception, status, retry classification. |
-| Code build nhưng service không đọc được KV | Server mount, ACL, namespace hoặc auth role sai. | Integration test bằng workload token, không admin token. |
+| `cannot find symbol: VaultClient` | App is not yet on Spring Vault 4.1+, or dependency resolved lower. | Check compile/runtime dependency graphs and version-matched Javadoc. |
+| `no suitable constructor for VaultTemplate` | Wrong overload arguments or 4.1 example used on older JAR. | Compare full parameter signatures and imports. |
+| `@Deprecated` warnings remain after migration | Remaining legacy callers/helpers, or another constructor is still deprecated. | Compile with `-Xlint:deprecation` and check Find Usages. |
+| AppRole/Kubernetes login gets 403 | Changed auth role/path, namespace, or token provider after migration. | Inspect actual login path, identity, and Vault policies. |
+| Token renewal fails | `SessionManager` dropped/misconfigured or Vault transport broken. | Check token TTL, scheduler, exceptions, and network path. |
+| KV v2 returns 404 | Wrong mount/version, bad `data/` segment, or wrong namespace. | Inventory KV mount, actual API path, and test fixtures. |
+| HTTP 403 against root namespace | Namespace interceptor replaced incorrectly; missing/wrong default header. | Check `VaultClient` `defaultNamespace`/per-request namespace and token. |
+| `PKIX path building failed` | New request factory/TLS truststore differs from old config. | Check TLS CA/hostname/mTLS and client factory wiring. |
+| Transit sign/verify fails | Confused `hashAlgorithm` with `signatureAlgorithm`, or wrong key type. | Check algorithm contract and round-trip sign/verify tests. |
+| Error handler misses exceptions | `VaultClient` exception types differ from `RestOperations`. | Check exception hierarchy, status codes, and retry classification. |
+| Code builds but service fails to read KV | Wrong server mount, ACL, namespace, or auth role. | Run integration test with workload token, not an admin token. |
 
-Thay mọi exception thành một lỗi “Vault unavailable” là không an toàn: 403 có thể là policy sai, 400 là validation, 404 là mount/path, 429/5xx là tải/trạng thái. Retry không được biến lỗi quyền thành một chuỗi login/renew vô hạn.
+Collapsing every exception into a single “Vault unavailable” error is unsafe: `403` indicates policy failure, `400` indicates validation, `404` indicates mount/path issues, and `429/5xx` indicate load or availability issues. Retries must never turn permission errors into an infinite login/renewal loop.
 
-## 15. Quy trình rollout và rollback an toàn
+## 15. Safe Rollout and Rollback Workflow
 
 ~~~mermaid
 flowchart TD
- A["Chụp dependency/constructor baseline"] --> B["Liệt kê deprecation và replacement đúng version"]
- B --> C["Migrate một nhóm API"]
- C --> D["Compile, xử lý warning"]
- D --> E["Integration test Vault test với workload identity"]
- E --> F{"PASS cả security và lifecycle?"}
- F -->|Không| G["Sửa hoặc rollback code/config"]
- F -->|Có| H["Staging với cùng server/mount/policy"]
- H --> I{"Canary và observability PASS?"}
- I -->|Không| G
- I -->|Có| J["Rollout từng nhóm và ghi compatibility manifest"]
+ A["Capture dependency/constructor baseline"] --> B["List deprecations and version-matched replacements"]
+ B --> C["Migrate one API group"]
+ C --> D["Compile and address warnings"]
+ D --> E["Run test-Vault integration tests with workload identity"]
+ E --> F{"Both security and lifecycle PASS?"}
+ F -->|No| G["Fix or roll back code/config"]
+ F -->|Yes| H["Staging with identical server/mounts/policies"]
+ H --> I{"Canary and observability PASS?"}
+ I -->|No| G
+ I -->|Yes| J["Roll out by group and record compatibility manifest"]
 ~~~
 
-Một quy trình tốt:
+A sound workflow:
 
-1. **Chốt baseline:** dependency runtime, server/mount, policy, danh sách API deprecated và test hiện đang PASS.
-2. **Migrate nhóm nhỏ:** ưu tiên client construction và auth/session trước, sau đó namespace/HTTP customization, cuối cùng logic feature-specific.
-3. **Compile dưới chính JDK/Boot/Cloud release train dự kiến**, không dùng classpath của IDE khác pipeline.
-4. **Chạy integration test có cả positive/negative ACL**, lease/token rotation, KV/Transit/PKI và failure injection.
-5. **Canary:** quan sát login failures, Vault 403/5xx, renew errors, latency, TLS errors, secret read failures và cache expiration.
-6. **Rollback:** có version artifact cũ, cấu hình endpoint/namespace/token provider cũ và migration path đã được chứng minh; không rollback bằng cách nới ACL hoặc tắt TLS.
-7. **Ghi bản đồ tương thích:** API source/target, annotation, replacement, test IDs và thời điểm đã xác minh.
+1. **Lock the baseline:** runtime dependencies, server/mounts, policies, deprecated API list, and currently passing tests.
+2. **Migrate in small batches:** start with client construction and auth/session, then namespace/HTTP customizations, and finally feature-specific logic.
+3. **Compile on the exact target JDK/Boot/Cloud release train**, never relying on a local IDE classpath that differs from CI.
+4. **Run integration tests covering positive/negative ACLs**, lease/token rotation, KV/Transit/PKI, and failure injection.
+5. **Canary:** watch login failures, Vault `403/5xx`, renewal errors, latency, TLS errors, secret read failures, and cache expiration.
+6. **Rollback:** keep the previous artifact version, endpoint/namespace/token provider config, and proven fallback path; never roll back by loosening ACLs or disabling TLS.
+7. **Record the compatibility map:** source/target APIs, annotations, replacements, test IDs, and verification timestamp.
 
-Tránh chạy đồng thời migration constructor, đổi PKI issuer, bật KV v2 và nâng server production trong một lần triển khai. Những thay đổi này cùng lúc tạo quá nhiều biến để điều tra nếu xảy ra lỗi.
+Avoid combining constructor migrations, PKI issuer changes, KV v2 upgrades, and production server upgrades in a single deployment. Stacking those changes creates too many variables when diagnosing failures.
 
-## 16. Checklist review pull request
+## 16. Pull Request Review Checklist
 
-- [ ] Đã xác minh version `spring-vault-core` thực tế ở compile và runtime.
-- [ ] Danh sách deprecated được trích từ JavaDoc **đúng version**; không đánh đồng overload.
-- [ ] Mỗi constructor cũ có chữ ký đầy đủ, replacement và version `Since` đã kiểm tra.
-- [ ] Không sửa các API không deprecated chỉ vì trùng class.
-- [ ] Không chuyển `RestOperations` sang `VaultClient` mà bỏ `SessionManager` hoặc workload authentication.
-- [ ] TLS CA, hostname verification, timeout, proxy, namespace và request factory vẫn đúng.
-- [ ] Không hard-code `X-Vault-Token`, root token, AppRole SecretID hoặc private key.
-- [ ] Khi thay `VaultClients.createNamespaceInterceptor`, đã test đúng tenant/namespace.
-- [ ] Khi sửa Transit sign/verify, đã phân biệt signature algorithm và hash algorithm.
-- [ ] Spring Cloud Vault/Boot/JDK/Jackson dependencies được chọn theo compatibility matrix.
-- [ ] Compile warnings được xử lý hoặc ghi nhận có trách nhiệm; không suppression toàn project.
-- [ ] Test KV v2, Transit, PKI, token/lease và negative ACL chạy với Vault test.
-- [ ] Đã phân loại 400/403/404/429/5xx, không retry các side-effect requests vô hạn.
-- [ ] Có canary, metric, rollback và người chịu trách nhiệm phê duyệt.
-- [ ] Báo cáo không chứa token, password, lease credential, plaintext/private key.
+- [ ] Verified actual `spring-vault-core` version at both compile and runtime.
+- [ ] Deprecation list checked against **exact-version** Javadoc; overloads not conflated.
+- [ ] Each legacy constructor has its full signature, replacement, and `Since` version verified.
+- [ ] Non-deprecated APIs were not altered unnecessarily just because class names matched.
+- [ ] Did not swap `RestOperations` for `VaultClient` while dropping `SessionManager` or workload authentication.
+- [ ] TLS CA, hostname verification, timeouts, proxies, namespaces, and request factories remain accurate.
+- [ ] No hardcoded `X-Vault-Token`, root tokens, AppRole SecretIDs, or private keys.
+- [ ] When replacing `VaultClients.createNamespaceInterceptor`, tested exact tenant/namespace isolation.
+- [ ] When updating Transit sign/verify, distinguished signature algorithm from hash algorithm.
+- [ ] Spring Cloud Vault/Boot/JDK/Jackson dependencies align with the compatibility matrix.
+- [ ] Compiler warnings resolved or responsibly documented; no project-wide suppressions.
+- [ ] KV v2, Transit, PKI, token/lease, and negative ACL tests pass against a test Vault.
+- [ ] Classified `400/403/404/429/5xx` properly without infinite retries on side-effecting requests.
+- [ ] Canary plan, metrics, rollback plan, and approving owner are documented.
+- [ ] Reports contain no tokens, passwords, lease credentials, plaintext, or private keys.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-Giả sử một dự án Spring Boot đang dùng Spring Vault 3.2.x, và nhóm dự kiến nâng tới nhánh 4.1.x đã được tổ chức chấp thuận. Dự án có ba phần code:
+Suppose a Spring Boot project runs Spring Vault 3.2.x and the team plans to upgrade to an organization-approved 4.1.x release. The codebase contains three snippets:
 
 ~~~java
 // A. Old VaultTemplate custom transport
@@ -647,47 +647,47 @@ VaultSignRequest c = VaultSignRequest.builder()
         .build();
 ~~~
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Đối chiếu constructor A/B và method C với JavaDoc 3.2.x và 4.1.x; ghi đầy đủ `since` và replacement.
-2. Dùng `VaultClient.builder().endpoint(endpoint).requestFactory(requestFactory).build()` rồi `VaultTemplate(client, sessions)` cho A, giữ mọi cấu hình TLS/timeout/namespace.
-3. Dùng `new AppRoleAuthentication(options, client)` cho B, xác nhận role/path và credential delivery không đổi.
-4. Với C, **không** thay tên `algorithm` rồi giữ đối số `sha2-256` vào `signatureAlgorithm`. Chọn `hashAlgorithm("sha2-256")` và một signature algorithm phù hợp (chẳng hạn `pss` với RSA) theo Vault Transit key/contract, rồi test sign/verify.
-5. Bật compiler deprecation warnings, chạy test bằng token workload và thử cả 403 (thiếu ACL), wrong namespace, token renewal và TLS lỗi.
-6. Ghi bảng kết quả `VERIFIED/BLOCKED/UNKNOWN` cùng dependency version và test evidence, không chèn dữ liệu bí mật.
+1. Cross-check constructors A/B and method C against the 3.2.x and 4.1.x Javadocs; record full `since` tags and replacements.
+2. Use `VaultClient.builder().endpoint(endpoint).requestFactory(requestFactory).build()` followed by `VaultTemplate(client, sessions)` for A, preserving all TLS/timeout/namespace settings.
+3. Use `new AppRoleAuthentication(options, client)` for B, confirming role/path and credential delivery remain unchanged.
+4. For C, **do not** merely rename `algorithm` to `signatureAlgorithm` while keeping `"sha2-256"`. Use `hashAlgorithm("sha2-256")` plus an appropriate signature algorithm (such as `pss` for RSA) matching your Vault Transit key/contract, and test sign/verify.
+5. Enable compiler deprecation warnings, run tests with a workload token, and exercise `403` (missing ACL), wrong namespace, token renewal, and TLS failures.
+6. Record a `VERIFIED/BLOCKED/UNKNOWN` results table with dependency versions and test evidence, excluding all secret values.
 
-**Điểm cần nhận ra:** A/B là migration **constructor/transport**, còn C là migration **method có nguy cơ thay đổi ngữ nghĩa tham số**. Một công cụ replace tự động không thể xác nhận hai loại migration này tương đương về bảo mật.
+**Key insight:** A/B are **constructor/transport** migrations, while C is a **method migration with parameter-semantics risk**. Automated find-and-replace tools cannot verify that these two migration types preserve security equivalence.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Deprecated khác API đã bị xóa như thế nào và vì sao cần JavaDoc của cả version cũ lẫn mới?
-2. `VaultTemplate(VaultEndpoint, ClientAuthentication)` có deprecated trong Spring Vault 4.1.x không? Tại sao không được suy từ những overload khác?
-3. Vì sao đổi từ `VaultTemplate(endpoint, requestFactory, sessions)` sang `VaultTemplate(client, sessions)` phải kiểm tra TLS, timeout và namespace?
-4. `AppRoleAuthentication(options, RestOperations)` được thay bằng constructor nào ở 4.1?
-5. `LifecycleAwareSessionManager` quản lý vòng đời gì và điều gì xảy ra nếu bỏ nó khi migrate?
-6. `VaultClients.createNamespaceInterceptor` được thay bằng hai API nào?
-7. `VaultClientCustomizer` và `RestClientCustomizer` khác nhau ở mức tùy chỉnh nào?
-8. Tại sao có `RestTemplateBuilder` deprecated trong Spring Vault không có nghĩa mọi Spring Framework RestTemplate đều biến mất?
-9. Khi migrate từ `.algorithm("sha2-256")` của Transit sign, vì sao dùng `signatureAlgorithm("sha2-256")` là đáng nghi?
-10. Vì sao compile thành công với `VaultClient` không chứng minh role/ACL và KV mount trên Vault server đúng?
-11. Những failure tests nào cần có khi chuyển từ `RestOperations` sang `VaultClient`?
-12. Nếu Spring Cloud Vault đã tự cấu hình `VaultTemplate`, có nên tự tạo một client/session manager khác chỉ để “dùng API mới” không?
-13. Tại sao không thể kết luận phiên bản server Vault từ version `spring-vault-core` của ứng dụng?
-14. Một bản review migration tốt phải ghi lại những bằng chứng gì để rollback an toàn?
+1. How does a deprecated API differ from a removed API, and why do you need Javadocs for both old and new versions?
+2. Is `VaultTemplate(VaultEndpoint, ClientAuthentication)` deprecated in Spring Vault 4.1.x? Why must you never infer its status from other overloads?
+3. Why must moving from `VaultTemplate(endpoint, requestFactory, sessions)` to `VaultTemplate(client, sessions)` verify TLS, timeouts, and namespaces?
+4. Which constructor replaces `AppRoleAuthentication(options, RestOperations)` in 4.1?
+5. What lifecycle does `LifecycleAwareSessionManager` manage, and what breaks if it is omitted during migration?
+6. Which two APIs replace `VaultClients.createNamespaceInterceptor`?
+7. At what customization level do `VaultClientCustomizer` and `RestClientCustomizer` differ?
+8. Why does deprecating `RestTemplateBuilder` in Spring Vault not mean Spring Framework's `RestTemplate` disappears everywhere?
+9. When migrating `.algorithm("sha2-256")` on Transit sign requests, why is `signatureAlgorithm("sha2-256")` suspect?
+10. Why does compiling cleanly against `VaultClient` not prove Vault server roles/ACLs and KV mounts are correct?
+11. Which failure tests should accompany a migration from `RestOperations` to `VaultClient`?
+12. If Spring Cloud Vault already auto-configures `VaultTemplate`, should you create a second client/session manager just to “use the new API”?
+13. Why can't you deduce the Vault server version from the application's `spring-vault-core` version?
+14. What evidence should a solid migration review record to guarantee safe rollback?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault 4.1.x — Danh sách Deprecated API chính thức](https://docs.spring.io/spring-vault/reference/api/java/deprecated-list.html)
-- [Spring Vault 4.1.x — VaultTemplate constructors và methods](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
+- [Spring Vault 4.1.x — Official Deprecated API List](https://docs.spring.io/spring-vault/reference/api/java/deprecated-list.html)
+- [Spring Vault 4.1.x — VaultTemplate Constructors and Methods](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
 - [Spring Vault 4.1.x — VaultClient](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html)
 - [Spring Vault 4.1.x — VaultClient.Builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.Builder.html)
-- [Spring Vault — Vault Client Access, so sánh RestClient/VaultClient/VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
-- [Spring Vault 4.1.x — AppRoleAuthentication constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthentication.html)
-- [Spring Vault 4.1.x — KubernetesAuthentication constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthentication.html)
-- [Spring Vault 4.1.x — LifecycleAwareSessionManager constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html)
+- [Spring Vault — Vault Client Access, Comparing RestClient/VaultClient/VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
+- [Spring Vault 4.1.x — AppRoleAuthentication Constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthentication.html)
+- [Spring Vault 4.1.x — KubernetesAuthentication Constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthentication.html)
+- [Spring Vault 4.1.x — LifecycleAwareSessionManager Constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html)
 - [Spring Vault 4.1.x — AbstractVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractVaultConfiguration.html)
 - [Spring Vault 4.1.x — VaultClientCustomizer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClientCustomizer.html)
-- [Spring Vault 3.2.x — Deprecated API (đối chiếu các API cũ hơn)](https://docs.spring.io/spring-vault/docs/current/api/deprecated-list.html)
-- [Spring Vault 4.1.x — VaultSignRequestBuilder signature/hash algorithms](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultSignRequest.VaultSignRequestBuilder.html)
-- [Spring Vault — Dependencies và version compatibility](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
-- [Spring Vault — Release notes và artifacts](https://github.com/spring-projects/spring-vault/releases)
+- [Spring Vault 3.2.x — Deprecated APIs (Comparing Older APIs)](https://docs.spring.io/spring-vault/docs/current/api/deprecated-list.html)
+- [Spring Vault 4.1.x — VaultSignRequestBuilder Signature/Hash Algorithms](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultSignRequest.VaultSignRequestBuilder.html)
+- [Spring Vault — Dependencies and Version Compatibility](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
+- [Spring Vault — Release Notes and Artifacts](https://github.com/spring-projects/spring-vault/releases)

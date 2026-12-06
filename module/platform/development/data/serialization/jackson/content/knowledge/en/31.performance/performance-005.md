@@ -1,22 +1,22 @@
-# Đánh giá chi phí phản chiếu, serializer cache và khởi tạo lần đầu
+# Evaluating Reflection, Serializer Cache, and First-Use Initialization Costs
 
-Jackson được thiết kế để tái sử dụng metadata và bộ chuyển đổi đã xây dựng, vì vậy chi phí của lần serialize hoặc deserialize đầu tiên thường khác đáng kể so với những lần tiếp theo. Khi một kiểu Java được dùng lần đầu, Jackson cần phân tích class, phát hiện property, đọc annotation, xác định kiểu lồng nhau và tạo serializer hoặc deserializer phù hợp. Các handler đã tạo có thể được lưu trong cache của mapper để tái sử dụng.
+Jackson is designed to reuse built metadata and converters, so the cost of the first serialization or deserialization often differs significantly from subsequent calls. When a Java type is used for the first time, Jackson must analyze the class, discover properties, read annotations, resolve nested types, and build an appropriate serializer or deserializer. Created handlers can be stored in the mapper's cache for reuse.
 
-Để đánh giá hiệu năng đúng, cần phân biệt ba phần: **chi phí introspection/khởi tạo handler**, **chi phí truy cập property trong mỗi object**, và **chi phí xử lý dữ liệu thực tế** như parse token, chuyển kiểu, ghi byte, cấp phát object và I/O. Serializer cache giảm phần xây dựng handler lặp lại; nó không cache kết quả JSON và cũng không loại bỏ mọi lời gọi getter hoặc thao tác parser.
+To evaluate performance accurately, distinguish three parts: **introspection/handler-construction cost**, **per-object property access cost**, and **actual data-processing cost** such as token parsing, type conversion, byte writing, object allocation, and I/O. The serializer cache reduces repeated handler construction; it does not cache JSON results and does not eliminate every getter call or parser operation.
 
-Bài này giải thích chi phí reflection trong pipeline Jackson, cách serializer/deserializer cache hoạt động, vì sao cold start khác steady state, cách tái sử dụng ObjectMapper/Reader/Writer, và cách đo bằng JMH để quyết định có cần tối ưu accessor hay không.
+This lesson explains where reflection cost appears in the Jackson pipeline, how serializer/deserializer caches work, why cold start differs from steady state, how to reuse `ObjectMapper`/`ObjectReader`/`ObjectWriter`, and how to measure with JMH to decide whether accessor optimization is needed.
 
-## 1. Ba nhóm chi phí cần tách biệt
+## 1. Three Cost Groups to Separate
 
-Một thao tác serialize có thể bao gồm:
+A serialize operation can include:
 
-1. Tìm serializer phù hợp với kiểu Java.
-2. Nếu chưa có, introspect class và xây dựng serializer.
-3. Duyệt object graph, đọc từng property.
-4. Chuyển giá trị thành JSON/YAML/CSV token.
-5. Ghi token qua generator ra byte stream hoặc writer.
+1. Looking up a serializer matching the Java type.
+2. If absent, introspecting the class and building a serializer.
+3. Traversing the object graph and reading each property.
+4. Converting values into JSON/YAML/CSV tokens.
+5. Writing tokens via a generator to a byte stream or writer.
 
-Deserialize có cấu trúc tương tự: tìm deserializer, xây dựng metadata nếu cần, đọc token, chuyển kiểu, gọi constructor/setter và tạo object graph.
+Deserialization follows a similar structure: look up deserializer, build metadata if needed, read tokens, convert types, invoke constructors/setters, and construct the object graph.
 
 ~~~text
                     ObjectMapper
@@ -42,111 +42,111 @@ Deserialize có cấu trúc tương tự: tìm deserializer, xây dựng metadat
           Output                  Java graph
 ~~~
 
-Có thể chia chi phí thành ba nhóm:
+Costs can be divided into three groups:
 
-| Nhóm | Thời điểm | Ví dụ |
+| Group | Timing | Examples |
 |---|---|---|
-| Khởi tạo/introspection | Lần đầu dùng kiểu hoặc cấu hình mới | Quét getter/field, đọc annotation, dựng property metadata |
-| Truy cập property và binding | Mỗi lần xử lý object | Gọi getter, setter/constructor, chuyển scalar |
-| Xử lý format và I/O | Mỗi lần xử lý payload | Parse token, escape string, encode UTF-8, ghi stream |
+| Initialization/introspection | First time a type or new configuration is used | Scanning getters/fields, reading annotations, building property metadata |
+| Property access and binding | Every time an object is processed | Calling getters, setters/constructors, converting scalars |
+| Format processing and I/O | Every time a payload is processed | Parsing tokens, escaping strings, UTF-8 encoding, writing streams |
 
-Cache chủ yếu giúp giảm chi phí nhóm đầu. Nếu payload lớn, phần parse/format, allocation và I/O có thể chiếm phần lớn thời gian dù serializer đã được cache.
+Caching primarily reduces the first group. For large payloads, parsing/formatting, allocation, and I/O can dominate execution time even when serializers are cached.
 
-## 2. Reflection xuất hiện ở đâu trong Jackson?
+## 2. Where Does Reflection Appear in Jackson?
 
-Jackson Databind cần hiểu cấu trúc class Java để ánh xạ property. Trong quá trình introspection, nó có thể xem xét:
+Jackson Databind needs to understand Java class structure to map properties. During introspection, it may inspect:
 
-- Getter như getName() hoặc isEnabled().
-- Setter như setName(...).
-- Field nếu visibility/configuration cho phép.
-- Constructor và factory method.
-- Annotation như JsonProperty, JsonIgnore, JsonCreator, JsonFormat.
-- Generic type như List<OrderLine> hoặc Map<String, BigDecimal>.
-- Naming strategy, visibility và mix-in.
-- Polymorphic metadata và custom serializer/deserializer.
+- Getters such as `getName()` or `isEnabled()`.
+- Setters such as `setName(...)`.
+- Fields if visibility/configuration allows.
+- Constructors and factory methods.
+- Annotations such as `JsonProperty`, `JsonIgnore`, `JsonCreator`, `JsonFormat`.
+- Generic types such as `List<OrderLine>` or `Map<String, BigDecimal>`.
+- Naming strategies, visibility, and mix-ins.
+- Polymorphic metadata and custom serializers/deserializers.
 
-Các thông tin này được dùng để tạo property model và handler. Với một bean thông thường, serializer có thể chứa danh sách property writer; deserializer có thể chứa các property setter/creator tương ứng.
+This information is used to build the property model and handlers. For a typical bean, a serializer may hold a list of property writers; a deserializer may hold corresponding property setters/creators.
 
-### 2.1. Introspection không lặp lại toàn bộ ở mỗi request
+### 2.1. Introspection Does Not Repeat in Full on Every Request
 
-Khi mapper gặp một kiểu lần đầu, Jackson cần phân tích metadata và xây serializer/deserializer. Sau khi tạo, handler thường được cache để các lần tiếp theo tra cứu và tái sử dụng.
+When a mapper encounters a type for the first time, Jackson must analyze metadata and construct the serializer/deserializer. Once built, handlers are typically cached so subsequent calls look them up and reuse them.
 
-Do đó, không nên hình dung Jackson mỗi request đều quét lại toàn bộ class bằng reflection từ đầu. Phần introspection thường nằm ở cold path và được amortize qua nhiều lần sử dụng cùng mapper.
+Therefore, do not imagine Jackson re-scans entire classes via reflection from scratch on every request. Introspection usually resides on the cold path and is amortized across many uses of the same mapper.
 
-### 2.2. Truy cập property vẫn diễn ra cho từng object
+### 2.2. Property Access Still Happens for Every Object
 
-Cache serializer không có nghĩa Jackson lưu sẵn giá trị của object. Với mỗi instance được serialize, Jackson vẫn phải lấy giá trị property:
+Serializer caching does not mean Jackson caches an object's property values. For every instance serialized, Jackson still has to retrieve property values:
 
 ~~~java
 String name = user.getName();
 int age = user.getAge();
 ~~~
 
-Tùy accessor và module được sử dụng, việc truy cập có thể đi qua reflection-based accessor hoặc cơ chế tối ưu khác. Sau đó Jackson vẫn phải chuyển giá trị thành token và ghi ra generator.
+Depending on the accessors and modules in use, access may go through reflection-based accessors or another optimization mechanism. Jackson still must convert values into tokens and write them to the generator.
 
-Nếu một batch có một triệu object, getter và thao tác ghi vẫn diễn ra trên từng object. Cache chỉ giúp tránh xây lại cấu trúc serializer cho mỗi phần tử.
+If a batch has one million objects, getters and write operations still occur per object. Caching only avoids rebuilding the serializer structure for each element.
 
-### 2.3. Reflection cost không đồng nghĩa toàn bộ serialization cost
+### 2.3. Reflection Cost Does Not Equal Total Serialization Cost
 
-Một payload có nhiều chuỗi dài, nested collection hoặc custom serializer có thể tốn thời gian chủ yếu ở việc duyệt graph, escape ký tự, encode và cấp phát. Tối ưu reflection trong trường hợp đó có thể chỉ cải thiện một phần nhỏ.
+A payload with many long strings, nested collections, or custom serializers may spend most of its time traversing the graph, escaping characters, encoding, and allocating. Optimizing reflection in that scenario may yield only a small improvement.
 
-Hãy đo theo workload thực tế trước khi kết luận reflection là nút thắt.
+Measure with realistic workloads before concluding reflection is the bottleneck.
 
-## 3. Serializer được tạo như thế nào?
+## 3. How Is a Serializer Built?
 
-Ở chiều serialize, Jackson dùng serializer factory để tìm hoặc xây serializer cho kiểu cần ghi. Với bean, quy trình khái quát gồm:
+On the serialization side, Jackson uses a serializer factory to locate or build a serializer for the type to write. For a bean, the general flow includes:
 
-1. Xác định JavaType và serializer phù hợp.
-2. Introspect bean để lấy BeanDescription/property metadata.
-3. Phát hiện các property có thể serialize.
-4. Tạo BeanPropertyWriter cho từng property.
-5. Áp dụng annotation, mix-in, modifier và custom serializer nếu có.
-6. Dựng bean serializer.
-7. Cache serializer nếu handler có thể cache theo quy tắc của Jackson.
+1. Resolving the `JavaType` and matching serializer.
+2. Introspecting the bean to obtain `BeanDescription`/property metadata.
+3. Discovering serializable properties.
+4. Creating `BeanPropertyWriter`s for each property.
+5. Applying annotations, mix-ins, modifiers, and custom serializers if present.
+6. Building the bean serializer.
+7. Caching the serializer if the handler is cacheable per Jackson rules.
 
-Một serializer bean đã xây dựng có thể tái sử dụng cho nhiều instance cùng kiểu. Nếu object graph chứa nhiều kiểu khác nhau, Jackson tiếp tục tra cứu hoặc tạo serializer cho các kiểu con.
+A built bean serializer can be reused across many instances of the same type. If the object graph contains multiple types, Jackson continues looking up or building serializers for child types.
 
-### 3.1. Serializer không chỉ là một hàm phản chiếu
+### 3.1. A Serializer Is Not Just One Reflection Call
 
-Serializer đã xây dựng chứa metadata về property, thứ tự, kiểu và handler cần thiết. Khi serialize một object, nó sử dụng cấu trúc đó để đọc giá trị và ghi output.
+A built serializer contains metadata on properties, ordering, types, and required handlers. When serializing an object, it uses that structure to read values and write output.
 
-Một số property có serializer riêng, ví dụ:
+Some properties have dedicated serializers, such as:
 
-- String serializer.
-- Number serializer.
-- Enum serializer.
-- Date/time serializer.
-- Collection serializer.
-- Map serializer.
-- Custom serializer được đăng ký qua module hoặc annotation.
+- String serializers.
+- Number serializers.
+- Enum serializers.
+- Date/time serializers.
+- Collection serializers.
+- Map serializers.
+- Custom serializers registered via modules or annotations.
 
-Serializer của root bean có thể dẫn tới các serializer cho kiểu lồng nhau. Khi graph chứa nhiều kiểu, cache có thể tích lũy handler cho các kiểu đó theo thời gian.
+The root bean serializer can delegate to serializers for nested types. As graphs involve many types, the cache accumulates handlers for those types over time.
 
-## 4. Deserializer được tạo như thế nào?
+## 4. How Is a Deserializer Built?
 
-Ở chiều đọc, Jackson cũng cần introspect kiểu đích:
+On the read side, Jackson also must introspect the target type:
 
-1. Xác định JavaType từ class hoặc TypeReference.
-2. Tìm deserializer tương ứng.
-3. Phân tích property, constructor và creator parameter.
-4. Xây settable property hoặc creator metadata.
-5. Liên kết deserializer cho kiểu lồng nhau.
-6. Áp dụng contextualization, annotation và custom deserializer.
-7. Cache handler có thể tái sử dụng.
+1. Resolving `JavaType` from a class or `TypeReference`.
+2. Finding the corresponding deserializer.
+3. Analyzing properties, constructors, and creator parameters.
+4. Building settable properties or creator metadata.
+5. Linking deserializers for nested types.
+6. Applying contextualization, annotations, and custom deserializers.
+7. Caching reusable handlers.
 
-Ví dụ:
+Example:
 
 ~~~java
 Order order = mapper.readValue(json, Order.class);
 ~~~
 
-Lần đầu đọc Order, Jackson có thể cần xây deserializer cho Order và các kiểu liên quan như Customer, Address hoặc OrderLine. Các lần tiếp theo có thể lấy handler từ cache.
+The first time `Order` is read, Jackson may need to build deserializers for `Order` and related types like `Customer`, `Address`, or `OrderLine`. Subsequent calls can retrieve handlers from cache.
 
-Deserializer còn phải xử lý token thực tế, chuyển kiểu và tạo object mới cho mỗi lần đọc. Cache không tái sử dụng object đã deserialize trước đó.
+The deserializer still must process actual tokens, convert types, and instantiate new objects on every read. The cache does not reuse previously deserialized object instances.
 
-### 4.1. Generic type là một phần của kiểu cần xử lý
+### 4.1. Generic Types Are Part of the Target Type
 
-Các kiểu sau có cấu trúc khác nhau:
+These types have different structures:
 
 ~~~java
 List<Order> orders;
@@ -154,7 +154,7 @@ List<Invoice> invoices;
 Map<String, Payment> payments;
 ~~~
 
-Jackson cần giữ thông tin generic để chọn deserializer phần tử phù hợp. Khi đọc collection, hãy cung cấp JavaType đầy đủ bằng TypeReference hoặc TypeFactory thay vì chỉ truyền List.class:
+Jackson needs generic information to select the right element deserializer. When reading collections, supply the full `JavaType` via `TypeReference` or `TypeFactory` instead of passing raw `List.class`:
 
 ~~~java
 List<Order> orders = mapper.readValue(
@@ -163,117 +163,117 @@ List<Order> orders = mapper.readValue(
 );
 ~~~
 
-Nếu chỉ truyền raw type List.class, phần tử có thể trở thành LinkedHashMap hoặc kiểu không như mong đợi. Đây là vấn đề type information và correctness, không phải cách tối ưu cache.
+Passing raw `List.class` may turn elements into `LinkedHashMap` or unexpected types. That is a type-information and correctness issue, not a cache optimization trick.
 
-## 5. Serializer cache giúp tiết kiệm điều gì?
+## 5. What Does the Serializer Cache Save?
 
-Jackson Databind có cache cho serializer đã xây dựng. Khi một kiểu được yêu cầu serialize lần tiếp theo, provider có thể tra cứu serializer tương ứng thay vì chạy lại toàn bộ quy trình introspection và construction.
+Jackson Databind maintains a cache for built serializers. When a type is requested for serialization later, the provider can look up the matching serializer instead of re-running the entire introspection and construction pipeline.
 
-Lợi ích chính:
+Main benefits:
 
-- Giảm số lần phân tích class và annotation.
-- Giảm số lần tạo BeanPropertyWriter.
-- Tái sử dụng handler cho nested types.
-- Giảm allocation trong giai đoạn xây serializer.
-- Giảm latency của các lần gọi sau khi mapper đã warm.
+- Fewer repeated class and annotation analyses.
+- Fewer repeated `BeanPropertyWriter` constructions.
+- Reuse of handlers for nested types.
+- Reduced allocations during serializer construction.
+- Lower latency on subsequent calls once the mapper is warm.
 
-Serializer cache là cache handler theo kiểu/configuration, không phải cache nội dung JSON.
+The serializer cache caches handlers by type/configuration, not JSON content.
 
-Ví dụ, cùng một User instance được serialize hai lần, Jackson vẫn đọc property và ghi output ở cả hai lần. Nếu User instance thay đổi tên giữa hai lần, JSON lần sau phản ánh giá trị mới. Cache không giữ bản JSON cũ.
+For example, if the same `User` instance is serialized twice, Jackson still reads its properties and writes output both times. If the `User` instance's name changes between calls, the second JSON reflects the new value. The cache does not retain old JSON.
 
-### 5.1. Serializer cache thuộc mapper/provider
+### 5.1. The Serializer Cache Belongs to the Mapper/Provider
 
-Cache được quản lý trong hạ tầng serializer provider/cache của mapper. Các mapper độc lập có cache độc lập; tạo mapper mới đồng nghĩa phải xây handler cho các kiểu dùng trong mapper đó.
+The cache is managed inside the mapper's serializer provider/cache infrastructure. Independent mappers have independent caches; creating a new mapper means rebuilding handlers for the types used in that mapper.
 
-Vì vậy, nếu ứng dụng tạo một ObjectMapper mới cho từng request, lợi ích cache bị mất phần lớn. Việc tạo mapper còn làm tăng allocation và có thể lặp đăng ký module/configuration.
+Consequently, if an application creates a new `ObjectMapper` per request, cache benefits are largely lost. Creating mappers also increases allocations and may repeat module/configuration registration.
 
-### 5.2. Không phải handler nào cũng được cache giống nhau
+### 5.2. Not Every Handler Is Cached Identically
 
-Jackson có các handler có thể cache và handler có trạng thái phụ thuộc property/context. Serializer có thể khai báo khả năng cache; một số serializer được contextualize theo property, annotation hoặc format.
+Jackson has cacheable handlers and handlers whose state depends on property/context. A serializer can declare cacheability; some serializers are contextualized by property, annotation, or format.
 
-Do đó, không nên giả định mọi serializer đều có một cache entry duy nhất cho mọi tình huống. Cấu hình property-level, generic type, polymorphism hoặc custom handler có thể tạo các biến thể handler khác nhau.
+Therefore, do not assume every serializer has a single cache entry for every situation. Property-level configuration, generic types, polymorphism, or custom handlers can produce different handler variants.
 
-### 5.3. Cache hit vẫn có chi phí
+### 5.3. Cache Hits Still Have Costs
 
-Ngay cả khi serializer đã có sẵn, Jackson vẫn cần:
+Even when a serializer is already cached, Jackson still must:
 
-- Tra cứu handler.
-- Duyệt object graph.
-- Lấy giá trị property.
-- Xử lý null/include/filter.
-- Chuyển scalar và ghi token.
-- Cấp phát output buffer hoặc object trung gian nếu có.
+- Look up the handler.
+- Traverse the object graph.
+- Fetch property values.
+- Handle nulls/inclusion/filters.
+- Convert scalars and write tokens.
+- Allocate output buffers or intermediate objects if any.
 
-Cache cải thiện cold setup và lookup, không biến serialize thành thao tác O(1) hay bỏ qua kích thước payload.
+Caching improves cold setup and lookup; it does not turn serialization into an $O(1)$ operation or eliminate payload-size scaling.
 
-## 6. Deserializer cache và root deserializer cache
+## 6. Deserializer Cache and Root Deserializer Cache
 
-Ở chiều deserialize, Jackson cũng cache deserializer để tái sử dụng. ObjectMapper trong Jackson 2.x còn có cơ chế cache riêng cho root deserializer theo JavaType. Điều này giúp các lời gọi readValue() lặp lại với cùng root type tránh phải resolve toàn bộ handler graph từ đầu.
+On the deserialization side, Jackson also caches deserializers for reuse. `ObjectMapper` in Jackson 2.x additionally maintains a dedicated cache for root deserializers keyed by `JavaType`. This allows repeated `readValue()` calls with the same root type to avoid resolving the entire handler graph from scratch.
 
-Ví dụ:
+Example:
 
 ~~~java
 Order first = mapper.readValue(firstJson, Order.class);
 Order second = mapper.readValue(secondJson, Order.class);
 ~~~
 
-Lần đọc đầu có thể kích hoạt việc dựng deserializer. Lần đọc sau thường dùng lại root deserializer đã được cache.
+The first read may trigger deserializer construction. Subsequent reads typically reuse the cached root deserializer.
 
-### 6.1. Root cache không phải cache kết quả đọc
+### 6.1. Root Cache Is Not a Result Cache
 
-Hai JSON khác nhau vẫn tạo hai object khác nhau. Cache lưu cách đọc kiểu Order, không lưu Order instance của lần trước.
+Two different JSON inputs still produce two distinct objects. The cache stores how to read the `Order` type, not the `Order` instance from the previous read.
 
-### 6.2. Cache có thể phụ thuộc JavaType
+### 6.2. Caching Can Depend on `JavaType`
 
-Root type List<Order> khác List<Invoice>. Cùng raw class nhưng khác generic parameter có thể cần handler khác nhau. Khi đánh giá cache behavior, hãy dùng đúng kiểu thực tế của ứng dụng.
+Root type `List<Order>` differs from `List<Invoice>`. Same raw class with different generic parameters can require different handlers. When evaluating cache behavior, use the application's real types.
 
-### 6.3. Custom deserializer và cacheability
+### 6.3. Custom Deserializers and Cacheability
 
-Custom deserializer có thể được tái sử dụng nếu được thiết kế stateless hoặc giữ cấu hình bất biến. Nếu deserializer cần cấu hình theo property, Jackson có thể contextualize nó để tạo instance phù hợp.
+Custom deserializers can be reused if designed to be stateless or hold immutable configuration. If a deserializer needs per-property configuration, Jackson can contextualize it to create an appropriate instance.
 
-Không lưu parser, request context hoặc dữ liệu của lần deserialize trước vào field mutable của deserializer. Handler được cache và có thể được dùng bởi nhiều request/thread.
+Do not store parsers, request contexts, or data from previous deserializations in mutable fields of a deserializer. Handlers are cached and can be invoked across multiple requests/threads.
 
-## 7. Cache không phải cache dữ liệu và không bảo đảm không có allocation
+## 7. Caches Are Not Data Caches and Do Not Guarantee Zero Allocation
 
-Cần phân biệt ba loại cache:
+Distinguish three kinds of caches:
 
-| Loại | Nội dung được giữ | Jackson Databind mặc định có cung cấp? |
+| Kind | What Is Held | Provided by Default Jackson Databind? |
 |---|---|---|
-| Serializer/deserializer cache | Handler để chuyển đổi một JavaType | Có |
-| Object/data cache | Kết quả object đã đọc hoặc JSON đã ghi | Không phải chức năng của serializer cache |
-| Application cache | Kết quả nghiệp vụ, response, lookup | Ứng dụng tự thiết kế |
+| Serializer/deserializer cache | Handlers to convert a `JavaType` | Yes |
+| Object/data cache | Previously read objects or written JSON | Not the role of serializer cache |
+| Application cache | Business results, responses, lookups | Designed by the application |
 
-Ví dụ:
+Example:
 
 ~~~java
 String json1 = mapper.writeValueAsString(user);
 String json2 = mapper.writeValueAsString(user);
 ~~~
 
-Jackson có thể dùng lại serializer, nhưng vẫn tạo output cho cả json1 và json2. Nếu muốn cache response bytes, ứng dụng phải có cache riêng và tự xử lý invalidation, key, quyền truy cập và freshness.
+Jackson can reuse the serializer, yet still generates output for both `json1` and `json2`. If you want to cache serialized response bytes, the application needs its own cache with invalidation, keys, access control, and freshness handling.
 
-Không nên nhầm serializer cache với HTTP response cache hoặc cache của database.
+Do not confuse the serializer cache with an HTTP response cache or database cache.
 
-## 8. Lần khởi tạo đầu tiên tốn thời gian ở đâu?
+## 8. Where Does First-Use Initialization Spend Time?
 
-Cold path có thể bao gồm nhiều chi phí cùng lúc:
+The cold path can include multiple costs simultaneously:
 
-- Khởi tạo ObjectMapper và factory.
-- Đăng ký module và cấu hình.
-- Load class và dependency lần đầu.
-- Introspection bean và annotation.
-- Xây serializer/deserializer graph.
-- Resolve subtype, generic type và custom handler.
-- Khởi tạo buffer hoặc symbol table của parser/generator.
-- JIT compilation và class initialization của JVM.
+- Initializing `ObjectMapper` and factory.
+- Registering modules and configuration.
+- First-time class loading and dependency loading.
+- Bean and annotation introspection.
+- Building the serializer/deserializer graph.
+- Resolving subtypes, generic types, and custom handlers.
+- Initializing parser/generator buffers or symbol tables.
+- JVM JIT compilation and class initialization.
 
-Không phải tất cả chi phí này xảy ra trong constructor ObjectMapper. Nhiều serializer/deserializer chỉ được tạo lười khi ứng dụng lần đầu dùng kiểu tương ứng.
+Not all of this cost happens in the `ObjectMapper` constructor. Many serializers/deserializers are built lazily when the application first uses the corresponding type.
 
-Vì vậy, đo thời gian new ObjectMapper() không đại diện đầy đủ cho cold cost của lần serialize đầu tiên.
+Therefore, timing `new ObjectMapper()` does not fully represent the cold cost of the first serialization.
 
-### 8.1. Cold start khác steady state
+### 8.1. Cold Start Differs from Steady State
 
-Ví dụ một service vừa khởi động và nhận request đầu tiên:
+Consider a service starting up and receiving its first request:
 
 ~~~text
 Startup
@@ -299,13 +299,13 @@ Subsequent requests
 Steady state
 ~~~
 
-Nếu hệ thống có nhiều loại payload hiếm khi dùng, cold cost có thể xuất hiện rải rác trong suốt vòng đời ứng dụng khi mỗi kiểu được dùng lần đầu, không chỉ ngay sau startup.
+If a system has many rarely used payload types, cold costs can surface sporadically throughout the application's lifetime as each type is first encountered, not solely right after startup.
 
-### 8.2. Warm-up có thể giảm latency request đầu
+### 8.2. Warm-Up Can Reduce First-Request Latency
 
-Nếu một số kiểu quan trọng gần như chắc chắn sẽ được dùng, ứng dụng có thể chủ động serialize/deserialize một fixture nhỏ sau khi cấu hình mapper để kích hoạt handler creation.
+If several critical types are almost certain to be used, the application can proactively serialize/deserialize a small fixture after configuring the mapper to trigger handler creation.
 
-Ví dụ:
+Example:
 
 ~~~java
 void warmUp(ObjectMapper mapper) throws JsonProcessingException {
@@ -317,15 +317,15 @@ void warmUp(ObjectMapper mapper) throws JsonProcessingException {
 }
 ~~~
 
-Ví dụ này chỉ minh họa ý tưởng; JSON warm-up phải hợp lệ với DTO thật. Warm-up nên chạy trước khi readiness báo service nhận traffic nếu startup latency được phép.
+This snippet only illustrates the idea; warm-up JSON must be valid for real DTOs. Warm-up should run before readiness marks the service ready for traffic if startup latency permits.
 
-Warm-up có chi phí CPU và allocation ở startup. Nếu có hàng nghìn kiểu ít dùng, warm-up tất cả có thể làm startup lâu hơn và tăng memory. Chỉ warm các root type quan trọng đã đo được.
+Warm-up incurs CPU and allocation at startup. If there are thousands of rarely used types, warming up all of them can prolong startup and raise memory usage. Warm up only critical root types identified by measurement.
 
-## 9. Vì sao nên tái sử dụng ObjectMapper?
+## 9. Why Reuse ObjectMapper?
 
-ObjectMapper là đối tượng cấu hình và điều phối serializer/deserializer cache. Tạo mapper mới liên tục khiến ứng dụng mất lợi ích tái sử dụng handler và lặp chi phí cấu hình.
+`ObjectMapper` is the configuration and coordination hub for serializer/deserializer caches. Creating new mappers repeatedly deprives the application of handler reuse and duplicates configuration cost.
 
-Một pattern thường dùng:
+A common pattern:
 
 ~~~java
 public final class JsonSupport {
@@ -355,24 +355,24 @@ public final class JsonSupport {
 }
 ~~~
 
-Sau khi mapper được cấu hình hoàn chỉnh, Jackson cho phép tái sử dụng mapper cho nhiều thread. ObjectReader và ObjectWriter là đối tượng cấu hình bất biến, phù hợp để giữ và tái sử dụng cho các kiểu/operation cụ thể.
+Once the mapper is fully configured, Jackson permits reusing it across multiple threads. `ObjectReader` and `ObjectWriter` are immutable configuration objects suitable for holding and reusing for specific types/operations.
 
-### 9.1. Cấu hình xong trước khi dùng
+### 9.1. Finish Configuration Before Use
 
-Không nên:
+Do not:
 
 ~~~java
 ObjectMapper mapper = sharedMapper;
 mapper.registerModule(new JavaTimeModule());
 ~~~
 
-nếu sharedMapper đã được dùng bởi request khác. Thay đổi cấu hình mapper sau khi bắt đầu sử dụng có thể dẫn đến hành vi khó dự đoán và cache không nhất quán theo kỳ vọng.
+if `sharedMapper` is already being used by other requests. Mutating mapper configuration after use begins can lead to unpredictable behavior and caches inconsistent with expectations.
 
-Hãy đăng ký module, mix-in, visibility, naming strategy, serializer/deserializer và feature trước khi publish mapper cho các thread.
+Register modules, mix-ins, visibility, naming strategies, serializers/deserializers, and features before publishing the mapper to threads.
 
-### 9.2. Không tạo mapper trong vòng lặp xử lý record
+### 9.2. Do Not Create Mappers Inside Record-Processing Loops
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~java
 for (Event event : events) {
@@ -381,7 +381,7 @@ for (Event event : events) {
 }
 ~~~
 
-Ví dụ tốt hơn:
+Better example:
 
 ~~~java
 ObjectMapper mapper = sharedConfiguredMapper;
@@ -391,15 +391,15 @@ for (Event event : events) {
 }
 ~~~
 
-Mapper được tái sử dụng, serializer của Event và các kiểu liên quan có cơ hội được cache sau lần đầu.
+With the mapper reused, `Event` and related serializers have the chance to be cached after the first call.
 
-### 9.3. ObjectMapper.copy() cũng tạo mapper mới
+### 9.3. `ObjectMapper.copy()` Also Creates a New Mapper
 
-Copy mapper có thể hữu ích khi cần cấu hình độc lập, nhưng không nên dùng copy cho mỗi request với kỳ vọng chia sẻ cache. Mapper copy có lifecycle/cache riêng. Nếu cần nhiều policy khác nhau, tạo một số mapper cố định theo trust boundary hoặc format, cấu hình một lần rồi tái sử dụng.
+Copying a mapper can be useful when independent configuration is required, but do not call `copy()` per request expecting shared caches. A copied mapper has its own lifecycle/cache. If multiple policies are needed, create a fixed set of mappers per trust boundary or format, configure them once, and reuse them.
 
-## 10. ObjectReader và ObjectWriter giúp cố định kiểu và cấu hình
+## 10. `ObjectReader` and `ObjectWriter` Pin Type and Configuration
 
-ObjectReader/ObjectWriter cho phép chuẩn bị cấu hình đọc/ghi cụ thể:
+`ObjectReader`/`ObjectWriter` allow preparing specific read/write configurations:
 
 ~~~java
 ObjectReader orderReader = mapper.readerFor(Order.class);
@@ -409,19 +409,19 @@ Order order = orderReader.readValue(json);
 byte[] bytes = orderWriter.writeValueAsBytes(order);
 ~~~
 
-Chúng bất biến và thread-safe, nên có thể dùng chung. Chúng giúp:
+They are immutable and thread-safe, so they can be shared. They help:
 
-- Tránh lặp việc tạo reader/writer ở mỗi call site.
-- Cố định root type rõ ràng.
-- Tách format/configuration theo use case.
-- Dễ review contract serialize/deserialize.
-- Kết hợp với schema, view hoặc feature riêng mà không thay đổi mapper global.
+- Avoid repeatedly creating readers/writers at every call site.
+- Pin the root type explicitly.
+- Separate formats/configurations by use case.
+- Make serialization/deserialization contracts easy to review.
+- Combine with schemas, views, or specific features without changing the global mapper.
 
-Tạo ObjectReader/ObjectWriter mới thường nhẹ hơn tạo ObjectMapper mới, nhưng nếu cấu hình được dùng lặp lại, giữ sẵn instance vẫn làm code rõ và tránh tạo object không cần thiết.
+Creating a new `ObjectReader`/`ObjectWriter` is usually lighter than creating a new `ObjectMapper`, though if a configuration is used repeatedly, retaining the instance keeps code clear and avoids unnecessary object creation.
 
-## 11. Nhiều mapper có thể làm cache phân mảnh
+## 11. Multiple Mappers Can Fragment Caches
 
-Một ứng dụng có thể có mapper cho JSON, YAML và CSV:
+An application might have mappers for JSON, YAML, and CSV:
 
 ~~~java
 ObjectMapper jsonMapper = JsonMapper.builder().build();
@@ -430,24 +430,24 @@ YAMLMapper yamlMapper = new YAMLMapper();
 CsvMapper csvMapper = new CsvMapper();
 ~~~
 
-Các mapper/format factory này có cấu hình và cache riêng. Nếu cùng một DTO được dùng ở nhiều mapper, mỗi mapper có thể cần xây handler riêng cho format tương ứng.
+These mappers/format factories maintain separate configurations and caches. If the same DTO is used across multiple mappers, each mapper may need to build its own handlers for the respective format.
 
-Điều này bình thường vì JSON generator, XML token adapter, YAML backend và CSV schema có behavior khác nhau. Không nên cố dùng chung một serializer cache giữa các format.
+This is normal because JSON generators, XML token adapters, YAML backends, and CSV schemas behave differently. Do not attempt to share a single serializer cache across formats.
 
-Tuy nhiên, đừng tạo nhiều mapper cho cùng một format chỉ vì mỗi service muốn một vài feature khác nhau. Có thể dùng ObjectReader/ObjectWriter hoặc cấu hình mapper theo boundary để giảm số mapper cần giữ.
+However, do not create multiple mappers for the same format merely because each service wants a couple of different features. Use `ObjectReader`/`ObjectWriter` or configure mappers per boundary to minimize the number of mappers retained.
 
-## 12. Reflection và accessor optimization
+## 12. Reflection and Accessor Optimization
 
-Sau khi serializer đã được tạo và cache, việc đọc property vẫn có thể là một phần chi phí của mỗi object. Jackson có thể sử dụng accessor dựa trên reflection; các module tối ưu có thể thay đổi cách gọi getter/setter.
+Once a serializer is built and cached, reading properties can still contribute to per-object cost. Jackson can use reflection-based accessors; optimization modules can alter how getters/setters are invoked.
 
-Hai module từng được dùng trong hệ sinh thái Jackson:
+Two modules used in the Jackson ecosystem:
 
-- **Afterburner:** tạo bytecode hỗ trợ truy cập property nhanh hơn cho một số kiểu bean.
-- **Blackbird:** dùng các cơ chế MethodHandle trên JVM hiện đại để tối ưu property access trong những trường hợp phù hợp.
+- **Afterburner:** generates bytecode to support faster property access for certain bean types.
+- **Blackbird:** uses `MethodHandle` mechanisms on modern JVMs to optimize property access where applicable.
 
-Việc hỗ trợ và hiệu quả phụ thuộc Jackson version, JDK, class visibility, module system, kiểu model và workload. Không nên đăng ký module tối ưu chỉ vì benchmark tổng quát của một dự án khác cho thấy cải thiện.
+Support and effectiveness depend on Jackson version, JDK, class visibility, module system, model types, and workload. Do not register an optimization module simply because a generic benchmark from another project showed improvement.
 
-### 12.1. Ví dụ đăng ký Afterburner
+### 12.1. Example Registering Afterburner
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -455,7 +455,7 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-### 12.2. Ví dụ đăng ký Blackbird
+### 12.2. Example Registering Blackbird
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -463,41 +463,41 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Hai ví dụ trên là các lựa chọn thay thế để đánh giá theo dependency và JDK của ứng dụng. Không mặc định đăng ký cả hai cùng lúc. Kiểm tra tài liệu tương thích của module đang chọn và đo kết quả với model thật.
+These two examples are alternatives to evaluate based on your application's dependencies and JDK. Do not register both together by default. Check compatibility documentation for the chosen module and measure results with real models.
 
-### 12.3. Những giới hạn cần kiểm tra
+### 12.3. Limitations to Check
 
-Accessor optimization có thể bị ảnh hưởng bởi:
+Accessor optimization can be affected by:
 
-- Class hoặc member không public.
-- Package/module không mở quyền truy cập cần thiết.
-- Security và class-loading constraints của môi trường.
-- Native image hoặc AOT compilation.
-- Constructor/record/creator pattern đặc biệt.
-- Custom serializer/deserializer vốn đã thay thế đường truy cập mặc định.
-- Phiên bản module không tương thích với Jackson core/databind.
+- Non-public classes or members.
+- Packages/modules not opened for required access.
+- Environment security and class-loading constraints.
+- Native image or AOT compilation.
+- Special constructor/record/creator patterns.
+- Custom serializers/deserializers that already replace default access paths.
+- Module version incompatibilities with Jackson core/databind.
 
-Nếu module tối ưu không thể truy cập một member, nó có thể fallback hoặc gây lỗi tùy module/version. Chạy integration test trên đúng JDK và runtime production.
+If an optimization module cannot access a member, it may fall back or throw an error depending on module/version. Run integration tests on the exact production JDK and runtime.
 
-### 12.4. Tối ưu accessor không loại bỏ chi phí format
+### 12.4. Optimizing Accessors Does Not Remove Formatting Costs
 
-Ngay cả khi getter/setter nhanh hơn, Jackson vẫn phải xử lý token, escape, number formatting, buffer và I/O. Nếu bottleneck nằm ở output size hoặc allocation, accessor module có thể không đem lại cải thiện đáng kể.
+Even when getters/setters are faster, Jackson still must handle tokens, escaping, number formatting, buffers, and I/O. If the bottleneck lies in output size or allocation, accessor modules may yield little noticeable improvement.
 
-## 13. Mapper feature và reflection
+## 13. Mapper Features and Reflection
 
-Một số MapperFeature ảnh hưởng cách Jackson khám phá và truy cập property, ví dụ:
+Some `MapperFeature` settings affect how Jackson discovers and accesses properties, for example:
 
-- AUTO_DETECT_FIELDS.
-- AUTO_DETECT_GETTERS.
-- AUTO_DETECT_IS_GETTERS.
-- AUTO_DETECT_SETTERS.
-- USE_ANNOTATIONS.
-- CAN_OVERRIDE_ACCESS_MODIFIERS.
-- OVERRIDE_PUBLIC_ACCESS_MODIFIERS.
+- `AUTO_DETECT_FIELDS`.
+- `AUTO_DETECT_GETTERS`.
+- `AUTO_DETECT_IS_GETTERS`.
+- `AUTO_DETECT_SETTERS`.
+- `USE_ANNOTATIONS`.
+- `CAN_OVERRIDE_ACCESS_MODIFIERS`.
+- `OVERRIDE_PUBLIC_ACCESS_MODIFIERS`.
 
-Những feature này chủ yếu điều khiển contract introspection và visibility. Tắt auto-detection có thể làm giảm số member được xem xét trong một model, nhưng thay đổi đó cũng có thể khiến property biến mất khỏi JSON. Không nên thay đổi chỉ để hy vọng tăng tốc nếu chưa xác nhận schema.
+These features primarily control introspection and visibility contracts. Disabling auto-detection can reduce the number of members examined in a model, yet that change can also make properties disappear from JSON. Never change them solely hoping for speed without verifying the schema.
 
-Ví dụ cấu hình visibility rõ ràng:
+Example explicit visibility configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -506,62 +506,62 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Cấu hình này chuyển sang field visibility rộng. Nó thay đổi contract access và có thể truy cập field private tùy cấu hình/module. Hãy dùng khi muốn một model contract dựa trên field một cách có chủ đích, không phải như một micro-optimization chung.
+This configuration switches to broad field visibility. It changes the access contract and can access private fields depending on configuration/modules. Use it when you intentionally want a field-based model contract, not as a general micro-optimization.
 
-### 13.1. Reflection và Java module system
+### 13.1. Reflection and the Java Module System
 
-Trên JDK hiện đại, strong encapsulation có thể giới hạn việc truy cập reflective vào một số package/module. CAN_OVERRIDE_ACCESS_MODIFIERS hoặc việc gọi setAccessible không đảm bảo luôn vượt qua được module boundary.
+On modern JDKs, strong encapsulation can restrict reflective access into certain packages/modules. `CAN_OVERRIDE_ACCESS_MODIFIERS` or calling `setAccessible` does not guarantee crossing module boundaries.
 
-Nếu Jackson không thể truy cập constructor, field hoặc method, hãy kiểm tra:
+If Jackson cannot access constructors, fields, or methods, check:
 
-- Class và member có public phù hợp không?
-- Package có cần được mở bằng module-info hoặc runtime option không?
-- DTO có thể dùng constructor/creator public thay thế không?
-- Có đang dựa vào private member của thư viện bên thứ ba không?
+- Are classes and members appropriately public?
+- Do packages need opening via `module-info` or runtime options?
+- Can the DTO use a public constructor/creator instead?
+- Are you relying on private members of a third-party library?
 
-Không nên thêm --add-opens rộng chỉ để che một thiết kế DTO khó truy cập nếu có thể cung cấp API constructor/property rõ ràng hơn.
+Do not add broad `--add-opens` flags merely to hide a hard-to-access DTO design when a cleaner constructor/property API can be provided.
 
-## 14. Cache size và memory trade-off
+## 14. Cache Size and Memory Trade-Offs
 
-Serializer/deserializer cache giúp giảm CPU cho handler creation nhưng cần bộ nhớ để giữ metadata và handler. Khi ứng dụng dùng nhiều loại JavaType, generic specialization hoặc dynamic model, số entry có thể tăng.
+Serializer/deserializer caches trade memory to save CPU on handler creation by retaining metadata and handlers. When an application uses many `JavaType`s, generic specializations, or dynamic models, cache entries can grow.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Cache thuộc mapper/provider, không phải cache toàn JVM cho mọi ObjectMapper.
-- Các kiểu được dùng thường xuyên có khả năng được tái sử dụng.
-- Các handler không cacheable hoặc phụ thuộc context có behavior riêng.
-- Cache implementation và giới hạn cụ thể có thể thay đổi theo Jackson version.
-- Một mapper sống lâu có thể giữ metadata của nhiều kiểu đã gặp.
-- Tạo nhiều mapper làm phân mảnh cache và tăng tổng memory.
+- Caches belong to each mapper/provider, not a JVM-wide cache shared across all `ObjectMapper`s.
+- Frequently used types are likely to be reused.
+- Non-cacheable or context-dependent handlers behave differently.
+- Specific cache implementations and limits can change across Jackson versions.
+- A long-lived mapper may retain metadata for many encountered types.
+- Creating many mappers fragments caches and increases total memory.
 
-Không nên dựa vào một con số cache capacity lấy từ tài liệu của version khác. Nếu memory là vấn đề, đo heap và kiểm tra đúng version Jackson đang dùng.
+Do not rely on a hardcoded cache capacity number taken from documentation for another version. If memory is a concern, measure the heap and check the exact Jackson version in use.
 
-### 14.1. Dynamic type và cache cardinality
+### 14.1. Dynamic Types and Cache Cardinality
 
-Nếu ứng dụng tạo class proxy hoặc kiểu chuyên biệt hóa động liên tục, cache có thể gặp nhiều JavaType khác nhau. Một ứng dụng thông thường với DTO cố định thường không gặp vấn đề lớn, nhưng framework/plugin system hoặc runtime-generated class có thể tạo áp lực cache.
+If an application continuously generates proxy classes or dynamically specialized types, the cache may encounter many distinct `JavaType`s. A typical application with fixed DTOs rarely runs into major issues, whereas frameworks/plugin systems or runtime-generated classes can put pressure on caches.
 
-Không tạo DTO/class động theo từng request chỉ để biểu diễn dữ liệu. Dùng cấu trúc ổn định như Map, JsonNode hoặc một số model đã định nghĩa nếu schema thực sự động.
+Do not generate dynamic DTOs/classes per request just to represent data. Use stable structures like `Map`, `JsonNode`, or predefined models if the schema is genuinely dynamic.
 
-### 14.2. Không tự xây cache serializer ở application layer
+### 14.2. Do Not Build Custom Serializer Caches at the Application Layer
 
-Thông thường không cần viết Map<Class<?>, JsonSerializer<?>> riêng để cache handler mà Jackson đã quản lý. Việc tự cache có thể gây lỗi generic type, contextualization, thread safety hoặc classloader retention.
+Normally there is no need to write your own `Map<Class<?>, JsonSerializer<?>>` to cache handlers Jackson already manages. Self-caching risks breaking generic types, contextualization, thread safety, or classloader retention.
 
-Chỉ tạo cache application-level nếu có một yêu cầu cụ thể và đã chứng minh bằng profiling rằng Jackson cache không đáp ứng. Trước tiên hãy tái sử dụng mapper đúng cách.
+Build an application-level cache only for a concrete requirement where profiling proves Jackson's cache is insufficient. First, reuse the mapper properly.
 
-## 15. Đo cold start và steady state bằng JMH
+## 15. Measuring Cold Start and Steady State with JMH
 
-Để đánh giá reflection, cache và first-use cost, nên dùng JMH thay vì viết vòng lặp với System.nanoTime(). JMH xử lý warm-up, fork, measurement và các vấn đề tối ưu hóa JVM tốt hơn benchmark thủ công.
+To evaluate reflection, caching, and first-use costs, use JMH instead of writing `System.nanoTime()` loops. JMH handles warmup, forks, measurements, and JVM optimization pitfalls better than manual benchmarks.
 
-Cần đo ít nhất:
+Measure at least:
 
 1. Mapper construction.
-2. First serialization/deserialization của một kiểu.
-3. Steady-state serialization/deserialization với mapper đã warm.
-4. Workload có nested graph hoặc batch.
-5. Allocation và GC.
-6. Payload nhỏ/lớn theo dữ liệu thực tế.
+2. First serialization/deserialization of a type.
+3. Steady-state serialization/deserialization with a warmed mapper.
+4. Workloads with nested graphs or batches.
+5. Allocation and GC.
+6. Small/large payloads matching real data.
 
-### 15.1. Benchmark steady state
+### 15.1. Steady-State Benchmark
 
 ~~~java
 @State(Scope.Thread)
@@ -588,7 +588,7 @@ public class JacksonWarmBenchmark {
 
         json = writer.writeValueAsBytes(sample);
 
-        // Tạo handler trước khi measurement bắt đầu.
+        // Trigger handler creation before measurement begins.
         reader.readValue(json);
     }
 
@@ -604,9 +604,9 @@ public class JacksonWarmBenchmark {
 }
 ~~~
 
-Mapper và reader/writer được tạo ở setup, sau đó handler được kích hoạt trước measurement. Benchmark này gần với steady state hơn first request.
+The mapper and reader/writer are created in setup, and handlers are triggered before measurement. This benchmark approximates steady state rather than the first request.
 
-### 15.2. Benchmark mapper creation cộng first write
+### 15.2. Benchmarking Mapper Creation Plus First Write
 
 ~~~java
 @State(Scope.Thread)
@@ -627,11 +627,11 @@ public class JacksonColdMapperBenchmark {
 }
 ~~~
 
-Benchmark này đo cả mapper construction, cấu hình và first serialization. Không nên gọi kết quả là “chỉ chi phí reflection”, vì nhiều chi phí khác nằm trong phép đo.
+This benchmark measures mapper construction, configuration, and first serialization combined. Do not label the result "reflection cost only," as many other costs are included in the measurement.
 
-### 15.3. Cô lập first-use handler với mapper mới
+### 15.3. Isolating First-Use Handler Cost with a Fresh Mapper
 
-Có thể tạo mapper mới ở invocation setup rồi đo lần write đầu tiên:
+You can create a new mapper in invocation setup and measure the first write:
 
 ~~~java
 @State(Scope.Thread)
@@ -657,115 +657,115 @@ public class JacksonFirstUseBenchmark {
 }
 ~~~
 
-Trong cách này, thời gian setup invocation không nằm trong method benchmark theo quy tắc JMH, còn lần serialize đầu được đo. Tuy nhiên, setup mỗi invocation có thể ảnh hưởng đến cache CPU, GC và overhead tổng thể của harness. Hãy ghi rõ đây là benchmark first-use, không dùng nó thay cho latency end-to-end của startup.
+In this approach, invocation setup time is excluded from the benchmark method per JMH rules, while the first serialization is measured. However, per-invocation setup can affect CPU caches, GC, and overall harness overhead. Clearly document this as a first-use benchmark, not an end-to-end startup latency substitute.
 
-Nếu cần đo first deserialization, tạo mapper mới cho mỗi invocation và đọc cùng một JSON fixture hợp lệ.
+If you need to measure first deserialization, create a new mapper per invocation and read the same valid JSON fixture.
 
-### 15.4. Đừng trộn cold và warm trong cùng một con số
+### 15.4. Do Not Mix Cold and Warm in a Single Number
 
-Nếu benchmark chạy nhiều vòng trên cùng mapper mà không reset cache, chỉ iteration đầu có thể cold; các iteration sau đã warm. Kết quả trung bình sẽ không đại diện chính xác cho cold start hoặc steady state.
+If a benchmark runs multiple iterations on the same mapper without resetting caches, only the first iteration may be cold; later iterations are already warm. The average will accurately represent neither cold start nor steady state.
 
-Hãy đặt tên benchmark rõ ràng, dùng state/setup phù hợp và báo cáo riêng từng loại.
+Name benchmarks clearly, use appropriate state/setup, and report each category separately.
 
-## 16. Thiết kế benchmark công bằng
+## 16. Designing Fair Benchmarks
 
-Một benchmark hữu ích cần giữ các điều kiện so sánh tương đương:
+A useful benchmark must keep comparison conditions equivalent:
 
-- Cùng JDK, Jackson version và dependency.
-- Cùng model và dữ liệu đầu vào.
-- Cùng module và feature configuration.
-- Cùng kích thước payload.
-- Cùng kiểu output (byte[] hay String).
-- Cùng số lượng record và độ sâu object graph.
-- Cùng warm-up/fork/measurement.
-- Chạy trên máy tương đối nhàn rỗi.
-- Ghi lại JVM flags và phần cứng.
+- Same JDK, Jackson version, and dependencies.
+- Same models and input data.
+- Same modules and feature configuration.
+- Same payload size.
+- Same output type (`byte[]` vs `String`).
+- Same record count and object graph depth.
+- Same warmup/fork/measurement settings.
+- Run on a relatively idle machine.
+- Record JVM flags and hardware.
 
-Nếu so sánh mapper mặc định với Afterburner/Blackbird, chỉ thay module accessor, giữ các yếu tố còn lại giống nhau.
+When comparing the default mapper with Afterburner/Blackbird, change only the accessor module and keep all other factors identical.
 
-### 16.1. Đo allocation, không chỉ thời gian
+### 16.1. Measure Allocation, Not Only Time
 
-Dùng GC profiler của JMH:
+Use JMH's GC profiler:
 
 ~~~text
 java -jar target/benchmarks.jar JacksonWarmBenchmark -prof gc
 ~~~
 
-Các chỉ số allocation/op và GC giúp biết module tối ưu có giảm thời gian bằng cách tạo thêm object hay không. Một kết quả nhanh hơn nhưng allocation tăng mạnh có thể gây áp lực heap trong production.
+Allocation/op and GC metrics reveal whether an optimization module reduces execution time at the cost of allocating extra objects. A faster run with sharply higher allocation can cause heap pressure in production.
 
-### 16.2. Tránh benchmark không đại diện
+### 16.2. Avoid Unrepresentative Benchmarks
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Serialize một object quá nhỏ rồi suy rộng cho payload lớn.
-- Dùng một mapper mới cho benchmark steady state.
-- Dùng mapper đã warm cho benchmark cold start.
-- Không tiêu thụ kết quả nên JVM có thể tối ưu bỏ phần tính toán.
-- Tự đo bằng vòng lặp và nanoTime mà không warm JVM.
-- Chạy benchmark đồng thời với build hoặc tác vụ CPU nặng.
-- Chỉ nhìn average, bỏ qua tail latency và allocation.
-- So sánh hai cấu hình có module/feature khác nhau ngoài ý muốn.
+- Serializing a tiny object and extrapolating to large payloads.
+- Using a fresh mapper in a steady-state benchmark.
+- Using a warmed mapper in a cold-start benchmark.
+- Failing to consume results so the JVM optimizes away the work.
+- Timing manually with a loop and `nanoTime` without warming up the JVM.
+- Running benchmarks concurrently with builds or heavy CPU tasks.
+- Looking only at averages while ignoring tail latency and allocation.
+- Comparing two configurations with unintended differences in modules/features.
 
-JMH xử lý một số vấn đề harness nhưng không thể tự chọn workload đúng cho ứng dụng. Payload và model vẫn phải đại diện thực tế.
+JMH addresses several harness pitfalls, yet it still cannot pick the right workload for your application. Payloads and models must still represent reality.
 
-## 17. Đọc kết quả: cold latency, throughput và allocation
+## 17. Reading Results: Cold Latency, Throughput, and Allocation
 
-Một bảng kết quả nên tách:
+A result table should separate:
 
-| Metric | Ý nghĩa | Dùng để đánh giá |
+| Metric | Meaning | Used to Evaluate |
 |---|---|---|
-| First-use latency | Thời gian lần đầu dùng kiểu | Startup/first request |
-| Average time | Thời gian trung bình mỗi operation | Chi phí steady state |
-| Throughput | Operations/second | Batch hoặc service capacity |
-| p50/p95/p99 | Phân phối latency | Tail latency production |
-| Allocation/op | Byte được cấp phát mỗi operation | Áp lực heap/GC |
-| GC count/time | Tần suất và thời gian GC | Tác động dài hạn |
-| Mapper startup time | Thời gian tạo/cấu hình mapper | Application startup |
+| First-use latency | Time of first use for a type | Startup/first request |
+| Average time | Average time per operation | Steady-state cost |
+| Throughput | Operations/second | Batch or service capacity |
+| p50/p95/p99 | Latency distribution | Production tail latency |
+| Allocation/op | Bytes allocated per operation | Heap/GC pressure |
+| GC count/time | GC frequency and duration | Long-running impact |
+| Mapper startup time | Time to create/configure mapper | Application startup |
 
-JMH benchmark micro có thể cung cấp average và throughput; tail latency của request production nên được đo ở tầng service bằng telemetry phù hợp. Không suy ra p99 production chỉ từ một microbenchmark.
+JMH microbenchmarks provide averages and throughput; production request tail latency should be measured at the service layer with appropriate telemetry. Do not extrapolate production p99 from a microbenchmark alone.
 
-### 17.1. Cách diễn giải
+### 17.1. Interpreting Results
 
-- Cold cao, warm thấp: handler construction/introspection có thể đáng chú ý; cân nhắc warm-up cho kiểu quan trọng.
-- Cold và warm đều cao: chi phí per-value, payload, custom handler hoặc I/O có thể là nút thắt.
-- Time giảm nhưng allocation tăng: kiểm tra GC và tải đồng thời.
-- Afterburner/Blackbird cải thiện ít: accessor reflection không phải phần lớn tổng chi phí.
-- Mapper mới mỗi request chậm rõ: tái sử dụng mapper có thể là thay đổi hiệu quả nhất.
-- Warm throughput tốt nhưng p99 production cao: tìm contention, I/O, GC, payload outlier hoặc queueing ngoài Jackson.
+- High cold, low warm: handler construction/introspection may be notable; consider warming up critical types.
+- Both cold and warm high: per-value cost, payload, custom handlers, or I/O may be the bottleneck.
+- Time drops but allocation rises: check GC and concurrent load.
+- Afterburner/Blackbird improves little: accessor reflection is not the bulk of total cost.
+- New mapper per request clearly slow: reusing the mapper may be the highest-impact change.
+- Good warm throughput yet high production p99: look for contention, I/O, GC, outlier payloads, or queueing outside Jackson.
 
-Không có một tỷ lệ tăng tốc cố định áp dụng cho mọi model. Kết quả phụ thuộc JDK, Jackson version, kiểu DTO, module và kích thước dữ liệu.
+There is no fixed speedup percentage applicable to every model. Results depend on JDK, Jackson version, DTO structure, modules, and data size.
 
-## 18. Warm-up ở startup có đáng làm không?
+## 18. Is Startup Warm-Up Worth Doing?
 
-Warm-up hữu ích khi:
+Warm-up is useful when:
 
-- Có một số root type chắc chắn được dùng ngay sau readiness.
-- First request latency là yêu cầu quan trọng.
-- Việc dựng handler cho các kiểu đó có chi phí đo được.
-- Startup có đủ CPU và thời gian để xử lý warm-up.
-- Warm-up payload không kích hoạt side effect nghiệp vụ.
+- Several root types are guaranteed to be used right after readiness.
+- First-request latency is an important requirement.
+- Handler construction for those types has a measurable cost.
+- Startup has sufficient CPU and time budget for warm-up.
+- Warm-up payloads trigger no business side effects.
 
-Warm-up ít hữu ích khi:
+Warm-up is less useful when:
 
-- Ứng dụng có hàng nghìn type hiếm dùng.
-- Handler được tạo nhanh và first-use latency không đáng kể.
-- Startup time quan trọng hơn request đầu.
-- Warm-up phải tạo graph lớn hoặc gọi dịch vụ ngoài.
-- Hệ thống autoscale liên tục và warm-up làm tăng CPU startup đáng kể.
+- The application has thousands of rarely used types.
+- Handlers are created quickly and first-use latency is negligible.
+- Startup time matters more than the first request.
+- Warm-up would build huge graphs or call external services.
+- The system autoscales aggressively and warm-up substantially increases startup CPU.
 
-### 18.1. Warm-up không phải benchmark
+### 18.1. Warm-Up Is Not a Benchmark
 
-Warm-up trong ứng dụng nhằm chuyển một phần chi phí first-use ra trước readiness. JMH warm-up nhằm giúp JVM đạt trạng thái ổn định trước measurement. Hai mục tiêu khác nhau và không thay thế nhau.
+Application warm-up shifts part of first-use cost prior to readiness. JMH warmup brings the JVM to a steady state before measurement. These two goals are distinct and do not substitute for one another.
 
-### 18.2. Warm-up phải an toàn và xác định
+### 18.2. Warm-Up Must Be Safe and Deterministic
 
-Dùng fixture nội bộ nhỏ, không gọi database, không phát event và không thực hiện side effect. Có thể dùng ObjectReader/ObjectWriter đã cấu hình để kích hoạt handler cho root type quan trọng.
+Use small internal fixtures, make no database calls, emit no events, and execute no side effects. You can use configured `ObjectReader`/`ObjectWriter` instances to trigger handler creation for critical root types.
 
-Không cần giữ kết quả JSON warm-up trong cache nghiệp vụ. Chỉ cần tạo handler; sau đó bỏ output.
+There is no need to keep warm-up JSON results in business caches. Simply trigger handler creation and discard the output.
 
-## 19. Khi nào nên dùng streaming API?
+## 19. When Should the Streaming API Be Used?
 
-Nếu ứng dụng cần xử lý rất nhiều record đơn giản và không cần object graph đầy đủ, Jackson Streaming API có thể giảm chi phí databinding và allocation.
+If the application must process a vast number of simple records and does not need a full object graph, the Jackson Streaming API can reduce databinding and allocation overhead.
 
 Databinding:
 
@@ -778,37 +778,37 @@ Streaming:
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
     while (parser.nextToken() != null) {
-        // Tự xử lý token theo schema đã biết.
+        // Process tokens manually according to known schema.
     }
 }
 ~~~
 
-Streaming loại bỏ một số chi phí tạo POJO và property binding nhưng làm code phức tạp hơn, ứng dụng phải tự quản lý token state, validation và path lỗi. Không nên chuyển toàn bộ ứng dụng sang streaming chỉ vì một microbenchmark cho thấy nhanh hơn.
+Streaming eliminates some POJO creation and property-binding overhead, but makes code more complex as the application must manage token state, validation, and error paths itself. Do not rewrite an entire application to streaming just because a microbenchmark looks faster.
 
-Với YAML/CSV, các dataformat module vẫn có parser/generator riêng; hãy benchmark đúng format và workload. CsvMapper còn có schema và row mapping cost, YAML có parser backend và scalar handling. Kết quả benchmark JSON không tự động đại diện cho YAML hoặc CSV.
+For YAML/CSV, dataformat modules have their own parsers/generators; benchmark the exact format and workload. `CsvMapper` also carries schema and row-mapping costs, and YAML has parser-backend and scalar handling costs. JSON benchmark results do not automatically represent YAML or CSV.
 
-## 20. Tác động của annotation, polymorphism và custom handlers
+## 20. Impact of Annotations, Polymorphism, and Custom Handlers
 
-Một số cấu hình làm handler phức tạp hơn:
+Certain configurations make handlers more complex:
 
-- @JsonTypeInfo và subtype resolution.
-- @JsonIdentityInfo và object ID handling.
-- @JsonFormat cho date/number.
-- @JsonView và property filters.
-- @JsonInclude và null suppression.
-- Custom serializer/deserializer.
-- Contextual serializer/deserializer.
-- Mix-in và BeanSerializerModifier/BeanDeserializerModifier.
+- `@JsonTypeInfo` and subtype resolution.
+- `@JsonIdentityInfo` and object ID handling.
+- `@JsonFormat` for dates/numbers.
+- `@JsonView` and property filters.
+- `@JsonInclude` and null suppression.
+- Custom serializers/deserializers.
+- Contextual serializers/deserializers.
+- Mix-ins and `BeanSerializerModifier`/`BeanDeserializerModifier`.
 
-Những tính năng này có thể thêm metadata hoặc nhánh xử lý trong lúc xây handler và xử lý từng value. Không nên loại bỏ chúng chỉ để tăng tốc nếu chúng là một phần contract.
+These features can add metadata or processing branches during handler construction and per-value processing. Do not strip them out merely for speed if they are part of the contract.
 
-Hãy benchmark model thực tế có các annotation/module đang dùng. Một benchmark POJO đơn giản không đại diện cho payload có polymorphic graph hoặc custom conversion.
+Benchmark realistic models carrying the annotations/modules actually in use. A trivial POJO benchmark does not represent a payload with polymorphic graphs or custom conversions.
 
-## 21. Cấu hình và reuse theo format YAML/CSV
+## 21. Configuration and Reuse for YAML/CSV Formats
 
-YAMLMapper, CsvMapper và XmlMapper đều dựa trên Jackson Databind nhưng có factory/parser/generator riêng. Nên tạo từng mapper theo format, cấu hình module và schema một lần rồi tái sử dụng.
+`YAMLMapper`, `CsvMapper`, and `XmlMapper` are all built on Jackson Databind yet have dedicated factories/parsers/generators. Create each mapper per format, configure modules and schemas once, and reuse them.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class DataMappers {
@@ -832,81 +832,81 @@ public final class DataMappers {
 }
 ~~~
 
-Đối với CSV, giữ CsvSchema/CsvSchema builder theo contract file và tái sử dụng schema đã build nếu phù hợp. Không build schema và mapper mới cho từng row.
+For CSV, retain `CsvSchema`/`CsvSchema.Builder` per file contract and reuse the built schema where appropriate. Do not build new schemas and mappers for every row.
 
-Đối với YAML, dùng mapper đã cấu hình và tránh tạo YAMLFactory/mapper mới mỗi lần đọc file. Nếu các boundary cần policy khác nhau, giữ số mapper cố định theo policy thay vì tạo mapper theo request.
+For YAML, use a configured mapper and avoid creating a new `YAMLFactory`/mapper on every file read. If boundaries require different policies, maintain a fixed set of policy-specific mappers instead of creating mappers per request.
 
-## 22. Theo dõi hiệu năng trong production
+## 22. Monitoring Performance in Production
 
-Microbenchmark cho biết chi phí của một đoạn code trong điều kiện kiểm soát. Production telemetry cho biết tác động trên request thật.
+Microbenchmarks measure a code snippet under controlled conditions. Production telemetry shows the impact on real requests.
 
-Có thể theo dõi:
+You can monitor:
 
-- Thời gian serialize/deserialize theo root type hoặc endpoint.
-- Kích thước payload.
-- Số record trong batch.
-- Allocation/GC ở service.
-- First request sau deploy hoặc scale-up.
-- Tỷ lệ lỗi mapping và custom handler.
-- CPU time theo endpoint nếu profiling cho phép.
+- Serialization/deserialization duration by root type or endpoint.
+- Payload size.
+- Number of records in batches.
+- Service allocation/GC.
+- First request after deployment or scale-up.
+- Mapping and custom-handler error rates.
+- CPU time by endpoint if profiling allows.
 
-Không ghi raw JSON hoặc giá trị nhạy cảm chỉ để đo hiệu năng. Tag metric theo một tập type/route có giới hạn, tránh dùng class name động hoặc dữ liệu người dùng làm metric label gây cardinality tăng cao.
+Do not log raw JSON or sensitive values just to measure performance. Tag metrics by a bounded set of types/routes, avoiding dynamic class names or user-supplied data as metric labels that cause high cardinality.
 
-Nếu cần đo first-use, ghi nhận thời điểm mapper/type được dùng lần đầu hoặc thực hiện startup warm-up có metric riêng. Không thêm logging đồng bộ ở mỗi property vì chính logging có thể làm sai số đo.
+If first-use measurement is needed, record when a mapper/type is first used or run startup warm-up with its own metric. Do not add synchronous logging on every property, as logging itself will skew measurements.
 
-## 23. Các lỗi tối ưu thường gặp
+## 23. Common Optimization Mistakes
 
-**Tạo ObjectMapper mới trong mỗi request.** Cache serializer/deserializer không được tái sử dụng. Cấu hình mapper một lần rồi chia sẻ.
+**Creating a new `ObjectMapper` per request.** Serializer/deserializer caches are never reused. Configure the mapper once and share it.
 
-**Nghĩ rằng serializer cache giữ JSON output.** Cache giữ handler, mỗi object vẫn được đọc và ghi lại.
+**Assuming the serializer cache stores JSON output.** The cache holds handlers; each object is still read and written afresh.
 
-**Đo cold và warm chung một benchmark.** Các lần sau dùng cache khiến kết quả không còn phản ánh first-use.
+**Measuring cold and warm together in one benchmark.** Subsequent iterations hit the cache so results no longer reflect first-use.
 
-**Đo new ObjectMapper() rồi kết luận đó là first serialization cost.** Serializer thường được tạo lười; cần đo cả lần write/read đầu.
+**Timing `new ObjectMapper()` and calling it first-serialization cost.** Serializers are often created lazily; include the first write/read.
 
-**Cho rằng reflection chạy lại toàn bộ ở mỗi call.** Introspection/handler construction thường được cache; per-value accessor và binding vẫn chạy.
+**Assuming reflection re-runs completely on every call.** Introspection/handler construction is normally cached; per-value accessors and binding still run.
 
-**Bật Afterburner/Blackbird mà không benchmark.** Hiệu quả phụ thuộc JDK, model và workload; module có thể có giới hạn truy cập class.
+**Enabling Afterburner/Blackbird without benchmarking.** Effectiveness depends on JDK, model, and workload; modules can face class-access restrictions.
 
-**Thay đổi visibility để tăng tốc nhưng làm mất property.** MapperFeature là một phần contract mapping; test schema trước khi thay đổi.
+**Changing visibility for speed and dropping properties.** `MapperFeature` is part of the mapping contract; test schemas before changing it.
 
-**Tạo quá nhiều mapper theo từng service/request.** Cache bị phân mảnh, memory và startup cost tăng.
+**Creating too many mappers per service/request.** Caches fragment, raising memory and startup costs.
 
-**Warm-up mọi kiểu trong classpath.** Startup có thể chậm và memory tăng mà không đem lại lợi ích cho kiểu hiếm dùng.
+**Warming up every type on the classpath.** Startup slows and memory rises without helping rarely used types.
 
-**Tự viết cache serializer riêng.** Có nguy cơ bỏ qua contextualization, generic type và thread safety mà Jackson đã quản lý.
+**Writing your own serializer cache.** Risks bypassing contextualization, generic type handling, and thread safety already managed by Jackson.
 
-**Tối ưu reflection trong khi bottleneck là I/O hoặc payload size.** Profile toàn pipeline trước khi chọn giải pháp.
+**Optimizing reflection when I/O or payload size is the bottleneck.** Profile the whole pipeline before choosing a solution.
 
-**Chỉ xem average latency.** Tail latency, allocation và GC có thể vẫn xấu.
+**Looking only at average latency.** Tail latency, allocation, and GC may still be poor.
 
-## 24. Quy trình đánh giá chi phí và lựa chọn tối ưu
+## 24. Process for Evaluating Costs and Selecting Optimizations
 
-Khi Jackson bị cho là chậm:
+When Jackson is suspected of being slow:
 
-1. Xác định operation cụ thể: serialize hay deserialize, format nào, root type nào.
-2. Tái sử dụng một mapper đã cấu hình và so sánh với cấu hình hiện tại.
-3. Đo mapper construction riêng.
-4. Đo first-use serializer/deserializer với mapper mới.
-5. Đo steady state với mapper đã warm.
-6. Dùng payload thực tế gồm nested object, collection, string và scalar.
-7. Đo allocation/GC bên cạnh thời gian.
-8. Kiểm tra mapper có bị tạo mới hoặc copy quá thường xuyên không.
-9. Nếu accessor vẫn là bottleneck, benchmark Afterburner/Blackbird phù hợp với JDK.
-10. Cân nhắc streaming chỉ khi lợi ích đo được đủ lớn so với độ phức tạp.
-11. Warm-up một số root type quan trọng nếu first request latency cần giảm.
-12. Chạy integration/performance test trên JDK, Jackson version và format provider production.
-13. Giữ nguyên contract mapping và kiểm tra regression sau mỗi tối ưu.
+1. Identify the exact operation: serialize or deserialize, which format, which root type.
+2. Reuse a configured mapper and compare against the current setup.
+3. Measure mapper construction separately.
+4. Measure first-use serializer/deserializer with a fresh mapper.
+5. Measure steady state with a warmed mapper.
+6. Use realistic payloads including nested objects, collections, strings, and scalars.
+7. Measure allocation/GC alongside duration.
+8. Check whether mappers are being recreated or copied too often.
+9. If accessors remain the bottleneck, benchmark Afterburner/Blackbird appropriate for your JDK.
+10. Consider streaming only when measured gains outweigh added complexity.
+11. Warm up critical root types if first-request latency must be lowered.
+12. Run integration/performance tests on the production JDK, Jackson version, and format provider.
+13. Preserve mapping contracts and check for regressions after every optimization.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Chi phí reflection/introspection của Jackson tập trung đáng kể ở lúc xây serializer/deserializer lần đầu cho một JavaType. Serializer cache và deserializer/root cache cho phép mapper tái sử dụng handler, nên các lần gọi sau thường tránh được phần lớn chi phí dựng metadata. Tuy vậy, mỗi object vẫn phải được duyệt, property vẫn phải được đọc hoặc gán, token vẫn phải parse/format và output vẫn phải được ghi. Cache không lưu kết quả JSON hay object đã deserialize.
+Jackson's reflection/introspection cost is heavily concentrated in building the serializer/deserializer the first time a `JavaType` is used. The serializer cache and deserializer/root cache allow the mapper to reuse handlers, so subsequent calls generally avoid most metadata-construction cost. Nevertheless, every object still must be traversed, properties read or assigned, tokens parsed/formatted, and output written. The cache does not store JSON results or deserialized objects.
 
-Cách tối ưu cơ bản nhất là cấu hình ObjectMapper hoàn chỉnh một lần rồi tái sử dụng, đồng thời giữ ObjectReader/ObjectWriter cho những root type thường dùng. Chỉ warm-up các kiểu quan trọng khi first-request latency thực sự đáng kể. Nếu accessor reflection vẫn chiếm phần đáng kể sau profiling, có thể benchmark Afterburner hoặc Blackbird trên đúng JDK/model; nếu chi phí nằm ở object graph, allocation hoặc I/O, cần xử lý đúng bottleneck đó.
+The most fundamental optimization is to fully configure `ObjectMapper` once and reuse it, while keeping `ObjectReader`/`ObjectWriter` instances for frequently used root types. Warm up critical types only when first-request latency is genuinely significant. If accessor reflection still accounts for a large share after profiling, benchmark Afterburner or Blackbird on the exact JDK/model; if costs sit in object graphs, allocation, or I/O, address that bottleneck directly.
 
-Hãy tách benchmark cold-start khỏi steady-state bằng JMH, đo cả thời gian lẫn allocation/GC, và dùng payload đại diện cho ứng dụng. Một kết quả microbenchmark không thay thế telemetry production, nhưng khi kết hợp cả hai, nhóm phát triển có thể quyết định có cần tối ưu accessor, warm-up, streaming hay chỉ cần tái sử dụng mapper đúng cách.
+Separate cold-start benchmarks from steady-state benchmarks using JMH, measure both time and allocation/GC, and use payloads representative of the application. Microbenchmarks do not replace production telemetry, yet combining both enables the team to decide whether accessor optimization, warm-up, streaming, or simply proper mapper reuse is needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — ObjectMapper API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [Jackson Databind — SerializerCache API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ser/SerializerCache.html)
@@ -916,4 +916,3 @@ Hãy tách benchmark cold-start khỏi steady-state bằng JMH, đo cả thời 
 - [Jackson Afterburner module](https://github.com/FasterXML/jackson-modules-base/tree/2.x/afterburner)
 - [Jackson Blackbird module](https://github.com/FasterXML/jackson-modules-base/tree/2.x/blackbird)
 - [OpenJDK JMH](https://github.com/openjdk/jmh)
-

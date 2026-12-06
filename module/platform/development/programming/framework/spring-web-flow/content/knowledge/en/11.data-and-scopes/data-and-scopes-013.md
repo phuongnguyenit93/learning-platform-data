@@ -1,58 +1,58 @@
-# Tránh giữ service, tài nguyên mở hoặc dữ liệu lớn trong mô hình
+# Avoiding Services, Open Resources, or Large Data in the Model
 
-*Chương: Dữ liệu và scope · Module: SPRING_WEB_FLOW*
+*Chapter: Data and Scopes · Module: SPRING_WEB_FLOW*
 
-Một flow nhiều bước cần giữ lại một phần dữ liệu để người dùng có thể chuyển màn hình, quay lại hoặc tiếp tục sau một request. Tuy nhiên, không phải đối tượng nào ứng dụng đang sử dụng cũng nên được đưa vào model hoặc scope của flow. Service, kết nối cơ sở dữ liệu, luồng đọc file, socket, đối tượng request và tập dữ liệu lớn có vòng đời hoặc chi phí riêng. Nếu giữ chúng trong mô hình của flow quá lâu, ứng dụng có thể gặp lỗi vòng đời, khó khôi phục execution, tốn bộ nhớ và khó mở rộng khi chạy nhiều người dùng.
+A multi-step flow needs to retain certain data so users can move between screens, navigate back, or resume after a request. However, not every object the application touches belongs inside a flow's model or scopes. Services, database connections, file streams, sockets, request objects, and large datasets carry their own lifecycles or costs. Keeping them inside the flow model for too long causes lifecycle bugs, execution recovery failures, high memory usage, and poor scalability under concurrent users.
 
-Module SPRING_WEB_FLOW hướng tới việc mô hình hóa hành trình web bằng state, event, transition và subflow, đồng thời thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Bài học này tập trung vào một nguyên tắc thiết kế quan trọng: model và scope chỉ nên giữ dữ liệu nhỏ, cần thiết cho hành trình; các thao tác và tài nguyên có vòng đời ngắn phải được quản lý trong service hoặc tại request đang sử dụng chúng.
+The `SPRING_WEB_FLOW` module teaches how to model web journeys with states, events, transitions, and subflows alongside form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery. This lesson focuses on one vital design principle: models and scopes should hold only small data essential for the journey; short-lived operations and resources must be managed inside services or within the request using them.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu của form và flow với service, tài nguyên đang mở và đối tượng hạ tầng.
-- Giải thích vì sao không nên giữ connection, stream, session ORM, request hoặc service instance trong model.
-- Chọn scope phù hợp với vòng đời dữ liệu.
-- Thiết kế DTO nhỏ thay cho việc đưa cả entity graph hoặc tập dữ liệu lớn vào flow.
-- Dùng ID, tiêu chí tìm kiếm và thông tin phân trang để tải dữ liệu theo nhu cầu.
-- Quản lý việc đóng tài nguyên, tính nhất quán dữ liệu và khả năng khôi phục flow execution.
+- Distinguish form and flow data from services, open resources, and infrastructure objects.
+- Explain why connections, streams, ORM sessions, requests, or service instances must not be stored in the model.
+- Pick scopes aligned with data lifecycles.
+- Design compact DTOs instead of stuffing whole entity graphs or huge datasets into flows.
+- Use IDs, search criteria, and pagination metadata to load data on demand.
+- Manage resource closing, data consistency, and flow execution recovery.
 
-## 1. Model của flow nên chứa gì?
+## 1. What Should a Flow's Model Contain?
 
-Trong một hành trình Spring Web Flow, model là dữ liệu mà view cần để hiển thị và nhận input. Scope là nơi giữ những dữ liệu đó trong một khoảng thời gian nhất định. Ví dụ, quy trình checkout có thể cần tên người nhận, địa chỉ giao hàng, lựa chọn vận chuyển và mã đơn nháp. Đây là những giá trị nhỏ, có ý nghĩa đối với hành trình và có thể tiếp tục sử dụng sau nhiều request.
+In a Spring Web Flow journey, the model is the data a view needs to display and accept input. Scopes hold that data for a bounded duration. For example, a checkout workflow may need recipient name, shipping address, delivery choice, and a draft order ID. These are small values meaningful to the journey that can continue across multiple requests.
 
-Model không phải là nơi chứa mọi thứ mà ứng dụng cần để thực hiện nghiệp vụ. Một đối tượng form có thể chứa dữ liệu người dùng nhập; service chịu trách nhiệm thực hiện nghiệp vụ; repository hoặc storage quản lý dữ liệu lâu dài; connection và stream được mở trong thời gian thao tác cần chúng.
+The model is not a container for everything the application needs to run business logic. A form object holds user-entered data; services execute business logic; repositories or storage manage durable data; connections and streams stay open only for the operation using them.
 
-| Loại đối tượng | Nơi quản lý phù hợp | Có nên đưa vào flow model/scope? |
+| Object type | Proper home | Put in flow model/scope? |
 |---|---|---|
-| DTO hoặc dữ liệu nháp nhỏ của form | viewScope hoặc flowScope tùy vòng đời | Có, nếu cần cho view hoặc các bước tiếp theo |
-| Tiêu chí tìm kiếm, trang hiện tại, ID bản ghi | viewScope hoặc flowScope | Có, thường là dữ liệu phù hợp |
-| Spring service hoặc repository | Spring application context | Không; gọi bean qua cơ chế DI/expression |
-| JDBC Connection, ResultSet, transaction đang mở | Bên trong thao tác service | Không |
-| InputStream, OutputStream, socket, file handle | Phạm vi thao tác đang sử dụng tài nguyên | Không |
-| EntityManager hoặc Hibernate Session | Cơ chế persistence context và transaction | Không |
-| HttpServletRequest, response, RequestContext | Request hiện tại hoặc tầng tích hợp | Không |
-| Danh sách hàng chục nghìn bản ghi hoặc nội dung nhị phân lớn | Database, object storage hoặc hệ thống lưu trữ chuyên dụng | Không; chỉ giữ trang dữ liệu nhỏ hoặc tham chiếu |
+| Compact DTO or form draft data | `viewScope` or `flowScope` per lifecycle | Yes, when needed by views or subsequent steps |
+| Search criteria, current page, record ID | `viewScope` or `flowScope` | Yes, typically appropriate data |
+| Spring service or repository | Spring application context | No; invoke bean via DI/expression |
+| JDBC `Connection`, `ResultSet`, open transaction | Inside the service operation | No |
+| `InputStream`, `OutputStream`, socket, file handle | Scope of the operation using the resource | No |
+| `EntityManager` or Hibernate `Session` | Persistence context and transaction boundary | No |
+| `HttpServletRequest`, response, `RequestContext` | Current request or integration layer | No |
+| Lists of tens of thousands of records or large binaries | Database, object storage, or dedicated store | No; keep only a small page or reference |
 
-Một model tốt thường gồm dữ liệu có thể biểu diễn, kiểm tra, lưu tạm và khôi phục một cách rõ ràng. Nó không nên mang theo những đối tượng có trạng thái nội bộ phức tạp, phụ thuộc thread, giữ tài nguyên hệ thống hoặc chỉ hợp lệ trong một request.
+A healthy model holds data that can be represented, validated, temporarily stored, and restored cleanly. It should not drag along objects with complex internal state, thread affinity, open system handles, or single-request validity.
 
-## 2. Vì sao không giữ service trong model?
+## 2. Why Not Keep Services Inside the Model?
 
-Spring service thường là bean do container quản lý. Service có thể được inject vào controller, component hoặc được gọi từ biểu thức trong flow definition. Nó có vòng đời và phạm vi chia sẻ do Spring quản lý; model của một người dùng không cần sở hữu một bản sao service.
+Spring services are typically container-managed beans. Services can be injected into controllers, components, or invoked via expressions in the flow definition. Their lifecycle and sharing semantics are managed by Spring; a user's model does not need to own a copy of a service.
 
-Ví dụ không nên thiết kế form object như sau:
+Avoid designing a form object like this:
 
 ~~~java
 public class CheckoutForm {
     private String recipient;
     private String address;
 
-    // Không nên nhúng collaborator vào đối tượng dữ liệu của form.
+    // Do not embed collaborators inside form data objects.
     private CheckoutService checkoutService;
 }
 ~~~
 
-Nếu form object được đưa vào flowScope, flow execution sẽ giữ cả tham chiếu tới service. Điều này trộn lẫn dữ liệu người dùng với collaborator của ứng dụng. Service có thể là singleton dùng chung giữa nhiều request, có dependency không thể serialize, hoặc có trạng thái nội bộ không thuộc về một execution cụ thể. Việc gắn service vào model cũng khiến form object khó kiểm thử và khó tái sử dụng.
+If that form object enters `flowScope`, the flow execution retains a reference to the service too. This mixes user data with application collaborators. Services may be singletons shared across requests, hold non-serializable dependencies, or carry internal state unrelated to a specific execution. Coupling services into models also makes form objects harder to test and reuse.
 
-Hãy để service ở Spring context và giữ form object chỉ có dữ liệu:
+Keep services in the Spring context and keep form objects pure data:
 
 ~~~java
 public class CheckoutForm {
@@ -86,7 +86,7 @@ public class CheckoutForm {
 }
 ~~~
 
-Flow gọi bean bằng tên đã đăng ký trong Spring application context:
+The flow calls the bean registered in the Spring application context by name:
 
 ~~~xml
 <on-start>
@@ -102,42 +102,42 @@ Flow gọi bean bằng tên đã đăng ký trong Spring application context:
 </view-state>
 ~~~
 
-Trong ví dụ, flowScope giữ dữ liệu của form. Bean checkoutService vẫn do Spring quản lý và được tìm qua expression evaluation. Service không trở thành thuộc tính của CheckoutForm hay một giá trị trong scope. Khi cần thay đổi nghiệp vụ, ta sửa service; khi cần thay đổi trường nhập liệu, ta sửa form object.
+In this example, `flowScope` holds the form data. The `checkoutService` bean stays managed by Spring and is resolved during expression evaluation. The service never becomes a field on `CheckoutForm` or a value stored inside a scope. When business logic changes, edit the service; when input fields change, edit the form object.
 
-Quy tắc này cũng áp dụng cho repository, DataSource, client HTTP, message producer, application context và các collaborator khác. Hãy inject chúng vào service hoặc component có trách nhiệm phù hợp. Không đặt các dependency đó vào DTO, entity hoặc object được bind từ view.
+The same rule applies to repositories, `DataSource`s, HTTP clients, message producers, application contexts, and other collaborators. Inject them into services or responsible components. Never embed such dependencies inside DTOs, entities, or view-bound objects.
 
-## 3. Không giữ tài nguyên đang mở qua nhiều request
+## 3. Do Not Hold Open Resources Across Multiple Requests
 
-Connection, stream, socket và file handle đại diện cho tài nguyên đang được hệ điều hành, database hoặc một dịch vụ khác cấp phát. Chúng thường phải được đóng trong một khoảng thời gian xác định. Flow execution có thể tồn tại lâu hơn một request, thậm chí người dùng có thể rời trình duyệt rồi quay lại sau đó. Vì vậy, giữ tài nguyên mở trong flowScope hoặc conversationScope dễ làm cạn pool connection, rò rỉ file descriptor hoặc để lại trạng thái không thể khôi phục.
+Connections, streams, sockets, and file handles represent resources allocated by the OS, database, or another service. They must normally be closed promptly. A flow execution can outlive a single request—users might even leave the browser and return later. Keeping open resources in `flowScope` or `conversationScope` exhausts connection pools, leaks file descriptors, or leaves unrecoverable state.
 
-Những đối tượng không nên giữ trong model gồm:
+Objects never to hold in a model include:
 
-- java.sql.Connection, Statement, PreparedStatement và ResultSet.
-- InputStream, OutputStream, reader, writer và file handle.
-- Socket, HTTP response body hoặc client response cần đóng.
-- Hibernate Session, transaction đang mở hoặc persistence context.
-- Lock, thread, executor task và các đối tượng phụ thuộc vào thread hiện tại.
-- HttpServletRequest, HttpServletResponse, RequestContext và các đối tượng chỉ có ý nghĩa trong request.
+- `java.sql.Connection`, `Statement`, `PreparedStatement`, and `ResultSet`.
+- `InputStream`, `OutputStream`, readers, writers, and file handles.
+- Sockets, HTTP response bodies, or client responses requiring closure.
+- Hibernate `Session`, open transactions, or persistence contexts.
+- Locks, threads, executor tasks, and thread-bound objects.
+- `HttpServletRequest`, `HttpServletResponse`, `RequestContext`, and request-only objects.
 
-Hãy mở và đóng tài nguyên ngay trong service thực hiện thao tác. Ví dụ, khi đọc file để tính thông tin tổng hợp, service xử lý stream trong cùng phương thức:
+Open and close resources inside the service executing the operation. For instance, when reading a file to compute summary metrics, the service consumes the stream within the same method:
 
 ~~~java
 public ReportSummary summarize(String storedFileId) {
     try (InputStream input = fileStorage.open(storedFileId)) {
         return reportParser.summarize(input);
     } catch (IOException ex) {
-        throw new ReportReadException("Không thể đọc báo cáo", ex);
+        throw new ReportReadException("Unable to read report", ex);
     }
 }
 ~~~
 
-try-with-resources bảo đảm stream được đóng khi phương thức kết thúc, kể cả khi việc đọc phát sinh exception. Flow chỉ nhận kết quả nhỏ như ReportSummary hoặc thông tin lỗi có thể hiển thị. Nó không giữ InputStream để sử dụng ở state tiếp theo.
+`try-with-resources` guarantees the stream closes when the method returns, even if reading throws an exception. The flow receives only a small result such as `ReportSummary` or a displayable error. It never retains the `InputStream` for the next state.
 
-Với JDBC, hãy để transaction và connection nằm trong ranh giới service/repository. Spring transaction manager có thể quản lý vòng đời connection trong transaction; không lấy connection rồi đưa vào flowScope để dùng lại ở request kế tiếp. Một HTTP request mới không nên tiếp tục sử dụng transaction hoặc ResultSet của request trước.
+For JDBC, keep transactions and connections inside service/repository boundaries. Spring's transaction manager manages connection lifetimes per transaction; never grab a connection and store it in `flowScope` to reuse on the next request. A new HTTP request must not continue using a previous request's transaction or `ResultSet`.
 
-### Trường hợp upload và download file
+### File Uploads and Downloads
 
-Đối tượng upload gắn với request, ví dụ MultipartFile, có thể tham chiếu tới file tạm do framework quản lý. Không nên giữ chính đối tượng đó trong flow qua nhiều bước. Hãy kiểm tra và lưu nội dung vào nơi lưu trữ được quản lý, sau đó giữ một ID hoặc storage key cùng metadata cần thiết:
+Request-bound upload objects such as `MultipartFile` may point to framework-managed temporary files. Do not retain that object in the flow across steps. Validate and store its contents in managed storage, then keep an ID or storage key plus needed metadata:
 
 ~~~java
 public UploadedFileInfo storeUpload(MultipartFile file) {
@@ -151,23 +151,23 @@ public UploadedFileInfo storeUpload(MultipartFile file) {
 }
 ~~~
 
-Flow có thể giữ UploadedFileInfo hoặc chỉ giữ storageId. Khi cần xử lý ở bước sau, service mở lại file từ storage theo ID và đóng stream trong cùng thao tác.
+The flow can keep `UploadedFileInfo` or just `storageId`. When a later step needs processing, the service reopens the file from storage by ID and closes the stream within the same operation.
 
-Với download lớn, tránh đọc toàn bộ file thành byte[] trong flowScope. Dùng endpoint hoặc cơ chế streaming phù hợp để truyền dữ liệu tới response, đồng thời đóng stream đúng cách. Nếu cần cho phép người dùng tải sau, lưu file ở object storage hoặc vùng lưu trữ tạm có thời hạn, rồi giữ một token tham chiếu an toàn. Không giữ response object hoặc stream đang mở trong execution.
+For large downloads, avoid reading the whole file into a `byte[]` inside `flowScope`. Use an endpoint or streaming response mechanism while closing streams cleanly. If users must download later, store the file in object storage or time-limited temporary storage and hold a safe reference token. Never store response objects or open streams in the execution.
 
-## 4. Tránh đưa dữ liệu lớn vào flow scope
+## 4. Avoid Putting Large Data in Flow Scope
 
-Một flow có thể sống trong nhiều phút hoặc lâu hơn thời gian của một request. Nếu mỗi execution giữ một danh sách lớn, một object graph sâu hoặc một nội dung nhị phân, bộ nhớ tiêu thụ sẽ tăng theo số lượng người dùng và số flow đang hoạt động. Việc lưu snapshot, passivation hoặc sao chép session giữa các node cũng trở nên tốn kém hơn.
+A flow can live for many minutes—far longer than a single request. If every execution retains a huge list, deep object graph, or binary payload, memory usage scales with active users and flows. Snapshotting, passivation, and cross-node session replication also grow expensive.
 
-Các ví dụ nên tránh:
+Examples to avoid:
 
-- Lưu toàn bộ kết quả tìm kiếm hàng chục nghìn dòng trong flowScope.
-- Đưa entity có nhiều quan hệ lazy-loaded vào form model.
-- Giữ một danh sách đầy đủ sản phẩm, khách hàng hoặc giao dịch chỉ để hiển thị một trang.
-- Đưa file PDF, ảnh hoặc nội dung upload lớn vào byte array trong scope.
-- Lưu toàn bộ lịch sử thao tác hoặc dữ liệu báo cáo chỉ để tính một vài con số.
+- Storing tens of thousands of search results in `flowScope`.
+- Putting entities with numerous lazy-loaded associations into form models.
+- Holding a complete list of products, customers, or transactions just to display one page.
+- Putting PDF files, images, or large uploads as byte arrays inside scope.
+- Keeping full action histories or raw report datasets just to compute a few totals.
 
-Thay vào đó, giữ tiêu chí tìm kiếm, bộ lọc, số trang, kích thước trang và các ID cần thiết. Khi view cần hiển thị, service truy vấn một trang dữ liệu nhỏ. Ví dụ:
+Instead, store search criteria, filters, page number, page size, and required IDs. When the view needs to render, the service queries one small page of data. For example:
 
 ~~~java
 public class OrderSearchCriteria {
@@ -176,7 +176,7 @@ public class OrderSearchCriteria {
     private int pageNumber = 0;
     private int pageSize = 20;
 
-    // getters và setters
+    // getters and setters
 }
 
 public class OrderSummary {
@@ -185,7 +185,7 @@ public class OrderSummary {
     private String status;
     private BigDecimal total;
 
-    // getters và setters
+    // getters and setters
 }
 
 public class OrderPageView {
@@ -194,11 +194,11 @@ public class OrderPageView {
     private int pageSize;
     private long totalItems;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-OrderPageView chỉ chứa một trang nhỏ các summary đã được chọn trường cần thiết. Nó không giữ toàn bộ entity graph hay nội dung file. Service truy vấn dữ liệu theo trang:
+`OrderPageView` holds only a small page of summaries projected to needed fields. It carries neither full entity graphs nor file payloads. The service queries data by page:
 
 ~~~java
 public OrderPageView findOrders(OrderSearchCriteria criteria) {
@@ -213,9 +213,9 @@ public OrderPageView findOrders(OrderSearchCriteria criteria) {
 }
 ~~~
 
-Giới hạn page size ở phía server giúp tránh việc client yêu cầu một trang quá lớn. Repository nên truy vấn có phân trang ở database thay vì tải toàn bộ kết quả rồi cắt danh sách trong Java.
+Enforcing page size bounds on the server prevents clients from requesting huge pages. The repository should paginate in the database rather than loading all rows and slicing in Java.
 
-Trong flow, giữ tiêu chí và số trang trong flowScope, còn trang kết quả chỉ cần tồn tại trong view đang hiển thị:
+In the flow, keep criteria and page number in `flowScope`, while the result page lives only in the active view:
 
 ~~~xml
 <on-start>
@@ -240,52 +240,52 @@ Trong flow, giữ tiêu chí và số trang trong flowScope, còn trang kết qu
 </action-state>
 ~~~
 
-Ví dụ này giữ tiêu chí tìm kiếm và số trang trong flowScope vì chúng cần qua nhiều lần hiển thị. Dữ liệu trang kết quả nằm trong viewScope vì nó chỉ phục vụ state results. Khi quay lại state này, trang được tải lại từ service theo tiêu chí và số trang. Cần bảo đảm view hiển thị đúng thuộc tính của OrderPageView và cấu hình view resolver phù hợp.
+This example keeps search criteria and page number in `flowScope` because they are needed across multiple renders. The result page data sits in `viewScope` since it serves only the `results` state. When returning to this state, the page reloads from the service using the criteria and page number. Ensure the view binds to the right properties on `OrderPageView` and uses an appropriate view resolver configuration.
 
-Với dữ liệu lớn hơn, có thể dùng cursor hoặc token phân trang thay cho số trang. Nếu dữ liệu thay đổi giữa các request, hãy quyết định rõ cách xử lý bản ghi đã bị xóa, thay đổi trạng thái hoặc không còn quyền truy cập.
+For larger datasets, use cursor or token pagination instead of page numbers. If underlying records mutate between requests, define clearly how deleted, modified, or unauthorized records are handled.
 
-## 5. Chọn scope theo vòng đời và kích thước dữ liệu
+## 5. Choosing Scopes by Data Lifetime and Size
 
-Không có một scope phù hợp cho mọi loại dữ liệu. Hãy chọn scope dựa trên thời gian sống cần thiết và lượng dữ liệu cần giữ.
+No single scope fits every kind of data. Choose scopes based on required lifetime and payload size.
 
-| Scope | Vòng đời điển hình | Dữ liệu phù hợp |
+| Scope | Typical lifetime | Suitable data |
 |---|---|---|
-| requestScope | Request hiện tại | Giá trị tạm chỉ dùng trong lần xử lý hiện tại |
-| flashScope | Ngắn hạn qua lần chuyển tiếp/render kế tiếp | Thông báo thành công hoặc lỗi |
-| viewScope | Khi view state hiện tại còn hoạt động | Model nhỏ và dữ liệu chỉ phục vụ màn hình đó |
-| flowScope | Trong suốt flow execution | Form draft, tiêu chí tìm kiếm, ID và lựa chọn giữa nhiều bước |
-| conversationScope | Trong conversation gốc cùng các subflow liên quan | Một ít dữ liệu cần chia sẻ giữa flow cha và flow con |
-| applicationScope | Dùng chung trong application | Dữ liệu tham chiếu dùng chung, bất biến hoặc được quản lý đồng bộ |
+| `requestScope` | Current request | Temporary values used only in the current processing turn |
+| `flashScope` | Short-lived across next transition/render | Success or error notifications |
+| `viewScope` | While the current view state stays active | Small models and data serving only that screen |
+| `flowScope` | Throughout the flow execution | Form drafts, search criteria, IDs, and cross-step selections |
+| `conversationScope` | Within root conversation and related subflows | Minimal data shared between parent flow and child flows |
+| `applicationScope` | Shared across the application | Shared reference data, immutable or synchronized |
 
-Ví dụ, một địa chỉ giao hàng đang chỉnh sửa có thể nằm trong flowScope nếu người dùng cần quay lại nhiều bước. Kết quả tìm kiếm chỉ dùng cho một màn hình nên nằm trong viewScope. Thông báo “Đã lưu” chỉ cần tồn tại ngắn hạn có thể dùng flashScope.
+For example, a shipping address being edited can stay in `flowScope` if the user moves back across steps. Search results shown on a single screen belong in `viewScope`. A short-lived "Saved" notification can use `flashScope`.
 
-Không nên chọn conversationScope chỉ vì muốn dữ liệu tồn tại lâu hơn flowScope. Conversation có thể bao phủ cả flow cha và các subflow, vì vậy dữ liệu được giữ lâu hơn và có thể được nhiều phần của quy trình nhìn thấy. Chỉ đưa dữ liệu vào đó khi có nhu cầu chia sẻ thực sự.
+Never choose `conversationScope` just to keep data alive longer than `flowScope`. A conversation spans the parent flow and subflows, retaining data longer and exposing it to multiple parts of the workflow. Put data there only when genuine sharing is required.
 
-applicationScope không phải nơi lưu dữ liệu riêng của người dùng. Vì dữ liệu được chia sẻ giữa các execution, thay đổi mutable object ở đây có thể ảnh hưởng tới nhiều người dùng. Chỉ dùng cho dữ liệu dùng chung có chính sách đồng bộ, cập nhật và cache rõ ràng.
+`applicationScope` is no place for per-user data. Because it is shared across executions, mutating objects there affects multiple users. Reserve it for shared reference data with explicit synchronization, update, and caching policies.
 
-Scope của Spring Web Flow không đồng nghĩa với việc mọi object được lưu trong một HTTP session duy nhất. Cách execution được lưu, snapshot hoặc khôi phục phụ thuộc FlowExecutionRepository và cấu hình triển khai. Dù repository đang giữ execution trong bộ nhớ hay dùng cơ chế lưu trữ khác, việc giữ object nhỏ và có vòng đời rõ ràng vẫn giúp giảm rủi ro và chi phí.
+Spring Web Flow scopes do not mean every object is stored inside one single `HttpSession`. How executions are stored, snapshotted, or restored depends on `FlowExecutionRepository` and deployment config. Whether the repository keeps executions in memory or uses another backend, small objects with clear lifecycles reduce both risk and overhead.
 
-## 6. Khả năng serialize, passivation và triển khai nhiều node
+## 6. Serializability, Passivation, and Multi-Node Deployment
 
-Một số môi trường cần serialize hoặc passivate trạng thái phiên, lưu snapshot flow execution hoặc chuyển session giữa các node. Khi đó, object trong scope có thể phải đáp ứng yêu cầu của cơ chế lưu trữ và môi trường triển khai. Service proxy, connection, stream, socket, thread hoặc entity graph phức tạp thường không phù hợp để serialize.
+Some environments serialize or passivate session state, persist flow execution snapshots, or replicate sessions across nodes. In those setups, scoped objects must satisfy storage and deployment constraints. Service proxies, connections, streams, sockets, threads, or complex entity graphs are generally unfit for serialization.
 
-Không nên thêm Serializable vào mọi class rồi xem đó là cách xử lý. Một object có thể serialize về mặt kỹ thuật nhưng vẫn chứa quá nhiều dữ liệu, tham chiếu tới trạng thái lỗi thời hoặc kéo theo một object graph lớn. Điều quan trọng là chỉ lưu dữ liệu cần thiết và có thể khôi phục.
+Do not add `Serializable` to every class and consider it solved. A technically serializable object may still hold huge payloads, point to stale state, or pull in a massive object graph. What matters is keeping only essential, recoverable data.
 
-Với DTO nằm trong flowScope hoặc conversationScope, hãy cân nhắc:
+For DTOs placed in `flowScope` or `conversationScope`, consider:
 
-- Chỉ giữ các trường cần cho những bước còn lại.
-- Dùng kiểu dữ liệu đơn giản, ổn định và có ý nghĩa rõ ràng.
-- Không giữ collaborator, request object hoặc tài nguyên đang mở.
-- Nếu repository hoặc container yêu cầu serialization, kiểm tra đúng yêu cầu của cấu hình đó và kiểm thử đường lưu/khôi phục execution.
-- Với entity, cân nhắc lưu ID rồi tải lại thay vì giữ một object graph gắn với persistence context đã đóng.
+- Retain only fields required by remaining steps.
+- Use simple, stable types with clear semantics.
+- Never retain collaborators, request objects, or open resources.
+- If the repository or container requires serialization, verify exact configuration rules and test the execution save/restore path.
+- For entities, store IDs and reload instead of holding object graphs tied to closed persistence contexts.
 
-Không giả định một execution có thể được khôi phục ở node khác chỉ vì dữ liệu của nó đã nằm trong flowScope. Khả năng này phụ thuộc repository, session replication, cấu hình serialization, phiên bản thư viện và cách ứng dụng quản lý dữ liệu ngoài flow.
+Never assume an execution can recover on another node merely because its data is in `flowScope`. That depends on repository type, session replication, serialization settings, library versions, and how the app manages out-of-flow data.
 
-## 7. Lưu ID thay vì giữ entity và trạng thái hạ tầng
+## 7. Storing IDs Instead of Entities and Infrastructure State
 
-Trong flow dài, việc giữ entity ORM qua nhiều request có thể tạo ra những vấn đề khó thấy. Entity có thể chứa proxy lazy-loading, quan hệ hai chiều hoặc tham chiếu tới persistence context đã kết thúc. Khi view truy cập một quan hệ lazy, ứng dụng có thể gặp lỗi do session đã đóng. Nếu entity được chỉnh sửa ở nhiều bước, trạng thái trong bộ nhớ cũng có thể cũ so với dữ liệu trong database.
+In long-running flows, keeping ORM entities across multiple requests introduces subtle bugs. Entities can hold lazy-loading proxies, bidirectional associations, or references to closed persistence contexts. When a view touches a lazy relation, the app can crash due to a closed session. If an entity is edited across steps, in-memory state can also go stale compared to the database.
 
-Một cách tiếp cận an toàn hơn là giữ ID và một DTO form nhỏ:
+A safer pattern keeps an ID and a compact form DTO:
 
 ~~~java
 public class EditOrderForm {
@@ -293,11 +293,11 @@ public class EditOrderForm {
     private String deliveryNote;
     private String shippingMethod;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Khi người dùng xác nhận, service tải lại bản ghi theo ID, kiểm tra quyền truy cập và trạng thái hiện tại, áp dụng thay đổi được phép rồi lưu trong transaction:
+When the user confirms, the service reloads the record by ID, checks access rights and current status, applies allowed changes, and persists within a transaction:
 
 ~~~java
 public void updateDelivery(EditOrderForm form, UserPrincipal user) {
@@ -310,87 +310,87 @@ public void updateDelivery(EditOrderForm form, UserPrincipal user) {
 }
 ~~~
 
-ID do trình duyệt gửi lên không phải bằng chứng người dùng có quyền đọc hoặc sửa bản ghi. Service luôn phải kiểm tra quyền và điều kiện nghiệp vụ trên dữ liệu mới nhất trước khi thực hiện thay đổi. Nếu bản ghi đã thay đổi từ request trước, hãy áp dụng chính sách phát hiện xung đột hoặc yêu cầu người dùng tải lại dữ liệu.
+An ID sent by the browser is not proof the user is authorized to read or modify that record. Services must always check permissions and business preconditions against fresh data before applying changes. If the record changed since the prior request, enforce conflict detection or prompt the user to reload.
 
-Với dữ liệu nháp chưa lưu, có thể giữ DTO trong flowScope và chỉ ghi xuống database ở thời điểm phù hợp. Nếu draft cần tồn tại sau khi flow kết thúc hoặc người dùng có thể quay lại nhiều ngày sau, hãy lưu draft vào kho dữ liệu có thời hạn và chỉ giữ draft ID trong flow.
+For unsaved drafts, keep a DTO in `flowScope` and persist to the database at the right moment. If drafts must outlive the flow or resume days later, persist them in time-bounded storage and keep only the draft ID in the flow.
 
-## 8. Đóng tài nguyên và dọn dữ liệu tạm đúng lúc
+## 8. Closing Resources and Cleaning Temporary Data on Time
 
-Việc tránh giữ tài nguyên trong scope cần đi cùng chính sách đóng và dọn dữ liệu. Hãy phân định rõ ai mở tài nguyên, ai sở hữu nó và thời điểm đóng:
+Keeping resources out of scopes goes hand-in-hand with clear closing and cleanup policies. Define who opens a resource, who owns it, and when it closes:
 
-| Tài nguyên | Cách quản lý |
+| Resource | Management strategy |
 |---|---|
-| JDBC connection/statement/result set | Để transaction manager hoặc repository quản lý; đóng trong phạm vi thao tác |
-| File stream | Dùng try-with-resources trong service |
-| HTTP client response/body | Đọc hoặc stream trong phạm vi request, đóng response theo API client |
-| File upload tạm | Chuyển vào storage có quản lý, chỉ giữ ID và metadata |
-| File export tạm | Gắn thời hạn, xóa theo chính sách dọn rác hoặc job quản lý |
-| Bản nháp trong flow | Xóa hoặc đánh dấu hết hạn khi flow kết thúc theo chính sách nghiệp vụ |
-| Cache dữ liệu tham chiếu | Có TTL, giới hạn kích thước và cơ chế invalidation phù hợp |
+| JDBC connection/statement/result set | Managed by transaction manager or repository; closed within the operation |
+| File streams | Use `try-with-resources` inside services |
+| HTTP client response/body | Read or stream within request scope; close response per client API |
+| Temporary uploaded files | Move to managed storage; keep only ID and metadata |
+| Temporary exported files | Assign TTL; delete via cleanup policy or scheduled job |
+| In-flow drafts | Delete or expire when flow ends per business policy |
+| Reference data caches | Enforce TTL, size bounds, and proper invalidation |
 
-Đừng dựa hoàn toàn vào việc người dùng đóng trình duyệt để dọn dữ liệu. Flow có thể hết hạn, trình duyệt có thể mất kết nối hoặc người dùng mở nhiều tab. Nếu có tài nguyên tạm bên ngoài như file đã upload hoặc reservation, cần có TTL hoặc cơ chế cleanup độc lập với vòng đời trình duyệt.
+Do not rely solely on users closing the browser to clean up data. Flows can expire, browsers can disconnect, or users can open multiple tabs. External temporary resources such as uploaded files or holds need TTLs or cleanup decoupled from browser lifecycles.
 
-Nếu flow kết thúc ở nhiều end state, hãy xác định nơi thực hiện cleanup chung và các thao tác chỉ áp dụng cho một nhánh. Cleanup nên idempotent nếu có khả năng được gọi lại sau lỗi hoặc retry. Không xóa tài nguyên đã được chuyển quyền sở hữu cho một quy trình nghiệp vụ khác.
+If a flow can finish through multiple end states, specify where shared cleanup runs versus branch-specific cleanup. Cleanup should be idempotent in case errors or retries invoke it twice. Never delete resources whose ownership has already transferred to another business process.
 
-## 9. Bảo vệ dữ liệu và tránh tham chiếu nhạy cảm
+## 9. Protecting Data and Avoiding Sensitive References
 
-Scope và model có thể được giữ trong bộ nhớ, lưu trong session hoặc được ghi thành snapshot tùy cấu hình. Vì vậy, không nên lưu mật khẩu, secret, access token dài hạn, thông tin thẻ thanh toán hoặc dữ liệu nhạy cảm không cần thiết chỉ để tiện sử dụng ở bước sau.
+Scopes and models may live in memory, in sessions, or in serialized snapshots depending on configuration. Therefore, avoid keeping passwords, secrets, long-lived access tokens, payment card numbers, or unneeded sensitive data merely for convenience in later steps.
 
-Với thông tin xác thực, hãy dùng cơ chế bảo mật chuyên dụng và chỉ truyền tham chiếu hoặc trạng thái tối thiểu cần thiết. Không đưa credential vào DTO hiển thị cho view, log, thông báo lỗi hoặc object được serialize. Với dữ liệu cá nhân, chỉ giữ trường thực sự cần cho quy trình và xóa khi hết mục đích sử dụng theo chính sách ứng dụng.
+For authentication data, use dedicated security mechanisms and keep only minimal references or status needed. Never place credentials into view-rendered DTOs, logs, error messages, or serialized objects. For personal data, retain only fields truly needed by the workflow and purge them once no longer needed per application policy.
 
-Khi lưu ID của file hoặc bản ghi, dùng ID khó đoán hoặc token có thời hạn nếu phù hợp, nhưng vẫn phải kiểm tra quyền ở service. Một ID khó đoán không thay thế authorization.
+When referencing files or records by ID, use unpredictable IDs or short-lived tokens where appropriate, while still enforcing authorization in services. An unpredictable ID never replaces authorization.
 
-## 10. Dấu hiệu nhận biết model đang giữ quá nhiều
+## 10. Signs Your Model Is Holding Too Much
 
-Các dấu hiệu sau thường cho thấy flow execution đang giữ sai loại dữ liệu:
+These symptoms often indicate a flow execution is retaining the wrong kinds of data:
 
-- Dung lượng session hoặc snapshot tăng theo thời gian sử dụng.
-- Số lượng flow đang hoạt động không lớn nhưng heap tăng nhanh.
-- Database connection pool bị cạn sau khi người dùng rời một bước giữa chừng.
-- Lỗi serialize hoặc passivation xuất hiện khi triển khai nhiều node.
-- Lỗi lazy-loading xảy ra khi người dùng quay lại màn hình sau một request.
-- Một flow tiếp tục sử dụng dữ liệu cũ dù bản ghi trong database đã thay đổi.
-- File tạm không được xóa sau khi người dùng hủy quy trình.
-- Nhiều execution cùng tham chiếu một mutable object và ảnh hưởng lẫn nhau.
+- Session or snapshot size grows steadily during usage.
+- Active flow count is modest, yet heap consumption climbs rapidly.
+- Database connection pools exhaust after users abandon steps partway.
+- Serialization or passivation errors appear in multi-node deployments.
+- Lazy-loading exceptions occur when a user returns to a screen after a request.
+- A flow continues acting on stale data even though database records changed.
+- Temporary files remain undeleted after users cancel workflows.
+- Multiple executions reference the same mutable object and interfere with one another.
 
-Khi điều tra, hãy xem xét object nào đang nằm trong flowScope, conversationScope hoặc viewScope, kích thước object graph, vòng đời flow execution, cấu hình repository và số request đang giữ tài nguyên. Không chỉ nhìn vào heap; hãy kiểm tra cả connection pool, file descriptor, số file tạm và log của cơ chế session replication.
+When investigating, inspect what sits inside `flowScope`, `conversationScope`, and `viewScope`, object graph sizes, flow execution lifetimes, repository config, and requests holding resources. Look beyond heap usage: check connection pools, file descriptors, temporary file counts, and session replication logs.
 
-## 11. Ví dụ thiết kế trước và sau
+## 11. Before-and-After Design Example
 
-Giả sử người dùng tìm kiếm đơn hàng, mở một đơn, chỉnh sửa ghi chú giao hàng rồi xác nhận. Cách thiết kế dễ gây vấn đề là đưa toàn bộ danh sách đơn, entity Order, repository và một connection đang mở vào model để các màn hình dùng chung.
+Suppose a user searches orders, opens one order, edits delivery notes, and confirms. A problematic design puts the entire order list, the `Order` entity, a repository, and an open connection inside the model shared across screens.
 
-Thiết kế phù hợp hơn chia dữ liệu theo trách nhiệm:
+A sounder design partitions data by responsibility:
 
-| Thành phần | Dữ liệu hoặc trách nhiệm |
+| Component | Data or responsibility |
 |---|---|
-| FlowScope | Tiêu chí tìm kiếm nhỏ, số trang, orderId, form draft |
-| ViewScope | Một trang OrderSummary có giới hạn kích thước |
-| Spring service | Tìm kiếm, kiểm tra quyền, tải entity, lưu thay đổi |
-| Repository/transaction | Truy vấn và ghi dữ liệu trong transaction |
-| Storage | Lưu file nếu quy trình có upload, trả về storageId |
-| View | Hiển thị DTO và gửi event; không giữ connection hoặc entity graph |
+| `FlowScope` | Small search criteria, page number, `orderId`, form draft |
+| `ViewScope` | Size-bounded single page of `OrderSummary` items |
+| Spring service | Searching, checking permissions, loading entities, saving changes |
+| Repository/transaction | Querying and writing data inside transactions |
+| Storage | Storing uploaded files if needed, returning `storageId` |
+| View | Rendering DTOs and firing events; holding no connections or entity graphs |
 
-Với thiết kế này, flow có thể tiếp tục qua nhiều request bằng các giá trị nhỏ. Khi người dùng mở một đơn, service tải dữ liệu mới nhất theo ID. Khi xác nhận, service kiểm tra quyền và trạng thái rồi lưu thay đổi trong transaction. Khi người dùng rời flow, không có connection hoặc stream nào bị bỏ lại trong scope.
+With this design, the flow advances across requests using compact values. When the user opens an order, the service loads fresh data by ID. Upon confirmation, the service verifies permissions and state, then saves changes transactionally. When the user leaves the flow, no connections or streams remain stranded in scope.
 
-## 12. Danh sách kiểm tra khi thiết kế model cho flow
+## 12. Checklist When Designing Flow Models
 
-Trước khi thêm một thuộc tính vào model hoặc scope, hãy tự hỏi:
+Before adding a property to a model or scope, ask:
 
-1. View hoặc bước tiếp theo có thực sự cần giá trị này không?
-2. Giá trị cần sống trong một request, một view state hay toàn flow?
-3. Có thể lưu ID hoặc tiêu chí thay vì giữ cả object không?
-4. Object có giữ service, repository, connection, stream, request hoặc collaborator nào không?
-5. Object có chứa collection lớn, binary data hoặc entity graph không cần thiết không?
-6. Dữ liệu có thể serialize/passivate theo cấu hình triển khai không?
-7. Nếu dữ liệu thay đổi trong database, flow sẽ tải lại hoặc phát hiện xung đột như thế nào?
-8. Ai chịu trách nhiệm đóng hoặc xóa tài nguyên tạm, và khi nào?
-9. Có dữ liệu nhạy cảm nào cần loại khỏi model, log hoặc snapshot không?
-10. Test có kiểm tra flow kết thúc, timeout, retry và khôi phục execution không?
+1. Does the view or next step genuinely need this value?
+2. Must the value live for one request, one view state, or the entire flow?
+3. Can we store an ID or criteria instead of holding the full object?
+4. Does the object hold any service, repository, connection, stream, request, or collaborator?
+5. Does the object contain large collections, binary payloads, or unneeded entity graphs?
+6. Can the data serialize/passivate under our deployment config?
+7. If database records change, how will the flow reload or detect conflicts?
+8. Who closes or deletes temporary resources, and when?
+9. Is there any sensitive data to exclude from models, logs, or snapshots?
+10. Do tests cover flow completion, timeout, retry, and execution recovery?
 
-Nếu một object không vượt qua các câu hỏi về vòng đời, kích thước hoặc khả năng khôi phục, hãy chuyển trách nhiệm của nó về service, repository hoặc storage và chỉ giữ tham chiếu nhỏ trong flow.
+If an object fails lifecycle, size, or recoverability checks, move that responsibility to a service, repository, or storage layer and keep only a lightweight reference in the flow.
 
-## Kết luận
+## Conclusion
 
-Model của Spring Web Flow nên giữ dữ liệu cần thiết cho hành trình và có vòng đời phù hợp với scope. Service và repository thuộc Spring application context; connection, stream, socket và transaction thuộc phạm vi thao tác; tập dữ liệu lớn và nội dung nhị phân thuộc database hoặc storage. Flow thường chỉ cần DTO nhỏ, tiêu chí tìm kiếm, ID, trạng thái lựa chọn và một trang dữ liệu có giới hạn.
+A Spring Web Flow model should hold only data needed for the journey with lifecycles aligned to its scopes. Services and repositories belong in the Spring application context; connections, streams, sockets, and transactions belong inside operational boundaries; large datasets and binary payloads belong in databases or object storage. Flows typically need only compact DTOs, search criteria, IDs, selection state, and a bounded page of results.
 
-Khi giữ model nhẹ, đóng tài nguyên đúng lúc và tải lại dữ liệu theo nhu cầu, flow execution dễ khôi phục hơn, tiêu thụ ít bộ nhớ hơn và ít phụ thuộc vào trạng thái hạ tầng của request trước. Đây là nền tảng để xây dựng hành trình nhiều bước ổn định khi có nhiều người dùng, nhiều tab và các lần tiếp tục sau gián đoạn.
+Keeping models lightweight, closing resources promptly, and reloading data on demand makes flow executions easier to recover, lowers memory consumption, and removes hidden ties to prior requests' infrastructure state. That forms the foundation for stable multi-step journeys across concurrent users, multiple tabs, and resumed sessions.

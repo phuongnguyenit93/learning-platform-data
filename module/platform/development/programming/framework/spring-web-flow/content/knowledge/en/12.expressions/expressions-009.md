@@ -1,41 +1,41 @@
-# messageContext, resourceBundle và dữ liệu bản địa hóa
+# messageContext, resourceBundle, and Localized Data
 
-Một flow nhiều bước thường phải phản hồi cho người dùng bằng nhiều loại thông điệp: lỗi nhập liệu, cảnh báo, thông báo thao tác thành công hoặc nội dung hướng dẫn theo ngôn ngữ đang sử dụng. Nếu viết trực tiếp câu chữ vào action hay flow XML, nội dung sẽ khó thay đổi và khó hỗ trợ nhiều locale. Spring Web Flow cung cấp hai biến biểu thức hữu ích cho công việc này: `messageContext` để ghi nhận và truy xuất thông điệp trong một flow execution, và `resourceBundle` để tra cứu nội dung đã được bản địa hóa.
+A multi-step flow often needs to give the user several kinds of feedback: input errors, warnings, success notices, or instructional text in the active language. Hardcoding prose directly inside actions or flow XML makes text hard to change and hard to localize across multiple locales. Spring Web Flow provides two helpful expression variables for this work: `messageContext` for recording and retrieving messages during a flow execution, and `resourceBundle` for looking up localized content.
 
-Hai biến này có mục đích khác nhau. `messageContext` quản lý các thông điệp phát sinh khi flow chạy, thường gắn với một trường form hoặc với toàn màn hình. `resourceBundle` cung cấp câu chữ theo locale hiện tại từ các message bundle. Kết hợp chúng với cơ chế validation và data binding giúp flow hiển thị thông báo nhất quán mà không trộn câu chữ trình bày vào quy tắc nghiệp vụ.
+These two variables serve different purposes. `messageContext` manages messages generated while the flow runs, typically attached to a form field or to the entire screen. `resourceBundle` supplies localized text for the current locale from message bundles. Combining them with validation and data binding lets a flow display consistent messages without mixing presentation text into business rules.
 
-## 1. Vì sao cần message context và message bundle?
+## 1. Why Are Message Context and Message Bundles Needed?
 
-Giả sử người dùng đặt phòng khách sạn qua các bước chọn phòng, nhập thông tin và xác nhận. Ở bước nhập thông tin, ngày nhận phòng có thể không hợp lệ; khi xác nhận, phòng có thể vừa được người khác đặt; sau khi hoàn tất, ứng dụng cần hiển thị mã đặt chỗ. Đây là các kết quả khác nhau và cần được trình bày phù hợp với ngữ cảnh.
+Suppose a user books a hotel room across room selection, detail entry, and confirmation steps. During detail entry, the check-in date may be invalid; at confirmation, the room may just have been booked by someone else; upon completion, the application needs to show a confirmation code. These are distinct outcomes that must be presented appropriately in context.
 
-Nếu action tự tạo chuỗi như `"Ngày nhận phòng không hợp lệ"`, ứng dụng sẽ khó chuyển sang tiếng Anh hoặc ngôn ngữ khác. Nếu validator chỉ trả `false`, view cũng không biết lỗi thuộc trường nào và cần hiển thị thông báo gì. Một mã thông điệp ổn định giải quyết được cả hai vấn đề: code biểu thị ý nghĩa, còn message bundle quyết định câu chữ theo locale.
+If an action hardcodes a string like `"Invalid check-in date"`, translating the application to English or another language becomes difficult. If a validator merely returns `false`, the view has no idea which field failed or what message to display. A stable message code solves both problems: the code carries the meaning, while message bundles determine the wording per locale.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| `MessageContext` | Ghi nhận, phân loại và cung cấp các message trong flow execution | Lỗi gắn với `checkinDate`, thông báo đặt chỗ thành công |
-| `MessageBuilder` | Tạo `MessageResolver` với severity, source, code, tham số và nội dung dự phòng | Tạo lỗi `booking.checkinDate.notFuture` |
-| `MessageSource` / message bundle | Tra cứu nội dung theo mã và locale | Trả câu tiếng Việt hoặc tiếng Anh cho cùng một code |
-| `resourceBundle` | Biến EL để truy cập message resource từ flow hoặc view | Lấy `booking.confirmed` trong flow XML |
+| `MessageContext` | Records, categorizes, and provides messages within a flow execution | Error attached to `checkinDate`, booking success notice |
+| `MessageBuilder` | Builds a `MessageResolver` with severity, source, code, arguments, and default text | Creates error `booking.checkinDate.notFuture` |
+| `MessageSource` / message bundle | Looks up text by code and locale | Returns Vietnamese or English sentence for the same code |
+| `resourceBundle` | EL variable to access message resources from flows or views | Reads `booking.confirmed` in flow XML |
 
-Spring Web Flow tích hợp `MessageContext` với quá trình hiển thị view. Thông điệp có thể được render bởi view và được giữ qua các redirect của flow execution. Các mức thông điệp thường dùng gồm `info`, `warning` và `error`.
+Spring Web Flow integrates `MessageContext` with view rendering. Messages can be rendered by views and preserved across redirects of a flow execution. Common message severities include `info`, `warning`, and `error`.
 
-## 2. `messageContext` là gì?
+## 2. What Is `messageContext`?
 
-`messageContext` là biến ngầm định mà Spring Web Flow cung cấp trong biểu thức của flow. Nó đại diện cho nơi ghi nhận message trong lần thực thi hiện tại. Có thể thêm message trực tiếp trong Java qua `MessageContext`, hoặc truyền biến này cho validator từ flow expression.
+`messageContext` is an implicit variable provided by Spring Web Flow inside flow expressions. It represents the message repository for the current execution. Messages can be added directly in Java via `MessageContext`, or the variable can be passed to a validator from a flow expression.
 
-Một message có thể gắn với:
+A message can be attached to:
 
-- **Một trường dữ liệu:** source là tên thuộc tính, ví dụ `checkinDate`. View có thể hiển thị lỗi ngay cạnh trường đó.
-- **Toàn màn hình:** không chỉ định source. Đây thường là thông báo thành công hoặc lỗi chung.
-- **Một mức độ:** thông tin, cảnh báo hoặc lỗi để view chọn cách trình bày phù hợp.
+- **A data field:** `source` is the property name, such as `checkinDate`. Views can display the error right beside that field.
+- **The entire screen:** no `source` specified. Usually used for success notices or global errors.
+- **A severity level:** info, warning, or error so the view can style it appropriately.
 
-`MessageContext` cung cấp các thao tác như `addMessage`, `getAllMessages`, `getMessagesBySource`, `getMessagesByCriteria`, `hasErrorMessages` và `clearMessages`. Ứng dụng thường dùng `addMessage` để ghi nhận lỗi trong validator; view hoặc thành phần điều phối có thể kiểm tra message theo source hay theo severity khi cần.
+`MessageContext` provides operations such as `addMessage`, `getAllMessages`, `getMessagesBySource`, `getMessagesByCriteria`, `hasErrorMessages`, and `clearMessages`. Applications usually call `addMessage` inside validators; views or orchestration components can inspect messages by source or severity when needed.
 
-## 3. Tạo message bằng `MessageBuilder`
+## 3. Creating Messages with `MessageBuilder`
 
-`MessageBuilder` giúp tạo message theo cách fluent. Một message có thể chứa severity, source, code tra cứu, tham số và nội dung dự phòng nếu không tìm thấy code trong bundle.
+`MessageBuilder` lets you construct messages fluently. A message can carry severity, source, lookup code, arguments, and fallback text if the code is missing from the bundle.
 
-Ví dụ thêm lỗi gắn với trường ngày nhận phòng:
+Example adding an error bound to the check-in date field:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -49,22 +49,22 @@ public class BookingRules {
                     .error()
                     .source("checkinDate")
                     .code("booking.checkinDate.required")
-                    .defaultText("Vui lòng nhập ngày nhận phòng.")
+                    .defaultText("Please enter a check-in date.")
                     .build());
         }
     }
 }
 ```
 
-Các thành phần trong ví dụ:
+Parts of this example:
 
-- `error()` đánh dấu message là lỗi.
-- `source("checkinDate")` gắn message với thuộc tính của model.
-- `code(...)` chỉ ra khóa cần tra cứu trong message bundle.
-- `defaultText(...)` cung cấp nội dung dự phòng nếu không có bản dịch cho code.
-- `build()` tạo `MessageResolver` để `MessageContext` thêm vào context.
+- `error()` marks the message as an error.
+- `source("checkinDate")` associates the message with the model property.
+- `code(...)` specifies the lookup key in the message bundle.
+- `defaultText(...)` supplies fallback text if no translation exists for the code.
+- `build()` creates a `MessageResolver` for `MessageContext` to add to the context.
 
-Có thể thêm thông báo toàn cục mà không chỉ định source:
+You can add a global message without specifying a source:
 
 ```java
 public void addConfirmationMessage(Booking booking, MessageContext messages) {
@@ -72,20 +72,20 @@ public void addConfirmationMessage(Booking booking, MessageContext messages) {
             .info()
             .code("booking.confirmed")
             .arg(booking.getConfirmationNumber())
-            .defaultText("Đặt phòng thành công. Mã xác nhận: {0}")
+            .defaultText("Booking successful. Confirmation code: {0}")
             .build());
 }
 ```
 
-Trong message bundle, placeholder `{0}` nhận tham số thứ nhất. Có thể truyền nhiều tham số bằng `arg(...)` hoặc `args(...)`. Khi tham số cũng là một message resolvable cần được bản địa hóa, API cung cấp `resolvableArg(...)` và `resolvableArgs(...)`.
+In a message bundle, the `{0}` placeholder receives the first argument. Multiple arguments can be passed with `arg(...)` or `args(...)`. When an argument itself is a resolvable message needing localization, the API provides `resolvableArg(...)` and `resolvableArgs(...)`.
 
-Không nên tạo message bằng cách nối các mảnh câu đã dịch trong Java. Hãy giữ nguyên một câu hoàn chỉnh trong bundle và truyền các giá trị thay đổi qua tham số. Cách này giúp ngữ pháp và thứ tự từ có thể khác nhau giữa các ngôn ngữ.
+Avoid building messages by concatenating pre-translated sentence fragments in Java. Keep whole sentences intact in the bundle and pass variable parts through arguments. This allows grammar and word order to vary naturally across languages.
 
-## 4. Dùng messageContext trong validation của view-state
+## 4. Using messageContext in view-state Validation
 
-Spring Web Flow có quy ước tự động gọi validator cho model được khai báo trên `view-state`. Với model expression là `booking`, framework tìm bean validator tương ứng, thường có tên `bookingValidator`. Validator có thể khai báo phương thức theo state, ví dụ `validateEnterBookingDetails`, và nhận model cùng `ValidationContext`.
+Spring Web Flow has a convention for automatically invoking a validator for the model declared on a `view-state`. Given model expression `booking`, the framework looks for a matching validator bean, typically named `bookingValidator`. The validator can declare state-specific methods such as `validateEnterBookingDetails`, accepting the model and `ValidationContext`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalDate;
@@ -110,7 +110,7 @@ public class BookingValidator {
                     .error()
                     .source("checkinDate")
                     .code("booking.checkinDate.notFuture")
-                    .defaultText("Ngày nhận phòng phải sau ngày hiện tại.")
+                    .defaultText("Check-in date must be after today.")
                     .build());
         }
 
@@ -121,16 +121,16 @@ public class BookingValidator {
                     .error()
                     .source("checkoutDate")
                     .code("booking.checkoutDate.afterCheckin")
-                    .defaultText("Ngày trả phòng phải sau ngày nhận phòng.")
+                    .defaultText("Check-out date must be after check-in date.")
                     .build());
         }
     }
 }
 ```
 
-Trong ví dụ, `ValidationContext` cung cấp `MessageContext` để validator ghi lỗi. Khi một transition của view-state được kích hoạt và model cần validation, Spring Web Flow tự gọi phương thức có tên theo quy ước `validate${stateId}`. Nếu message lỗi được thêm, flow giữ người dùng ở view để họ sửa dữ liệu. Validator phải được đăng ký thành Spring bean; dùng `@Component` là một cách phổ biến khi component scanning đã được cấu hình.
+In this example, `ValidationContext` provides `MessageContext` so the validator can record errors. When a `view-state` transition fires and the model requires validation, Spring Web Flow automatically calls the convention-named method `validate${stateId}`. If error messages are added, the flow keeps the user on the view to fix the data. The validator must be registered as a Spring bean; using `@Component` is a common approach when component scanning is configured.
 
-Khai báo view-state có model và các binding cần thiết:
+Declaring a `view-state` with a model and required bindings:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -143,13 +143,13 @@ Khai báo view-state có model và các binding cần thiết:
 </view-state>
 ```
 
-Ở đây, event `proceed` chạy validation theo quy ước. Event `back` vẫn có thể bind dữ liệu nhưng bỏ qua model validation nhờ `validate="false"`, phù hợp khi người dùng chỉ muốn quay lại bước trước. Cần cân nhắc riêng yêu cầu nghiệp vụ: bỏ qua validation của view không được đồng nghĩa bỏ qua kiểm tra quyền hoặc quy tắc nghiệp vụ khi thực hiện thao tác quan trọng.
+Here, the `proceed` event runs validation by convention. The `back` event can still bind data while skipping model validation thanks to `validate="false"`, suited when the user merely wants to return to the previous step. Consider business requirements separately: skipping view validation must never mean skipping authorization or business rules on critical actions.
 
-Ngoài phương thức gắn với state, validator có thể định nghĩa `validate(...)` mặc định cho model. Nếu tồn tại cả phương thức mặc định và phương thức theo state, phương thức theo state được gọi trước rồi đến phương thức mặc định. Cách này hữu ích khi có một số kiểm tra chung và các kiểm tra riêng cho từng màn hình.
+In addition to state-specific methods, a validator can define a default `validate(...)` method for the model. If both a default method and a state-specific method exist, the state-specific method runs first, followed by the default method. This is helpful when combining shared checks with screen-specific checks.
 
-## 5. Tra cứu message bundle bằng `resourceBundle`
+## 5. Looking Up Message Bundles with `resourceBundle`
 
-`resourceBundle` là biến EL ngầm định dùng để truy cập message resource. Có thể dùng trong biểu thức của flow để lấy nội dung theo code:
+`resourceBundle` is an implicit EL variable used to access message resources. It can be used in flow expressions to retrieve text by code:
 
 ```xml
 <action-state id="prepareConfirmation">
@@ -158,23 +158,23 @@ Ngoài phương thức gắn với state, validator có thể định nghĩa `va
 </action-state>
 ```
 
-Trong view JSF, tài nguyên cũng có thể được truy cập bằng EL:
+In JSF views, resources can also be accessed via EL:
 
 ```xml
 <h:outputText value="#{resourceBundle['booking.confirmed']}" />
 ```
 
-Với view Spring MVC dùng Spring tag library, có thể dùng `spring:message` để lấy message qua `MessageSource` mà ứng dụng cấu hình:
+With Spring MVC views using the Spring tag library, `spring:message` can retrieve messages from the application's configured `MessageSource`:
 
 ```jsp
 <spring:message code="booking.confirmed" />
 ```
 
-`resourceBundle` thuận tiện khi cần lấy một message trong biểu thức flow hoặc view. `messageContext` phù hợp khi cần tạo message theo kết quả xử lý, gắn message với trường và xác định severity. Không nên nhầm hai biến này: một biến là context chứa message của execution, biến còn lại là cách tra cứu câu chữ từ resource.
+`resourceBundle` is convenient when you need to fetch a message in a flow expression or view. `messageContext` fits when generating messages from processing outcomes, binding messages to fields, and assigning severities. Do not confuse the two variables: one is the context holding execution messages, and the other is a lookup mechanism for resource text.
 
-## 6. Tổ chức message bundle theo flow và locale
+## 6. Organizing Message Bundles by Flow and Locale
 
-Spring Web Flow hỗ trợ message bundle riêng cho từng flow. Theo quy ước, đặt `messages.properties` trong thư mục chứa flow definition. Tạo thêm một file cho mỗi locale cần hỗ trợ. Ví dụ:
+Spring Web Flow supports dedicated message bundles per flow. By convention, place `messages.properties` in the directory containing the flow definition. Create an additional file for each supported locale. Example:
 
 ```text
 WEB-INF/
@@ -187,9 +187,9 @@ WEB-INF/
       messages_vi_VN.properties
 ```
 
-`messages.properties` là bundle mặc định. Các file locale cung cấp nội dung tương ứng, chẳng hạn `messages_vi.properties` cho tiếng Việt và `messages_en.properties` cho tiếng Anh. Nếu cần phân biệt biến thể theo vùng, có thể dùng tên đầy đủ như `messages_vi_VN.properties`. Việc chọn bundle phụ thuộc locale hiện hành và quy tắc fallback của cơ chế resource bundle.
+`messages.properties` is the default bundle. Locale files supply corresponding translations, such as `messages_vi.properties` for Vietnamese and `messages_en.properties` for English. If regional variants must be distinguished, use full names like `messages_vi_VN.properties`. Bundle selection depends on the active locale and the fallback rules of the resource bundle mechanism.
 
-Ví dụ nội dung mặc định:
+Example default bundle content:
 
 ```properties
 # messages.properties
@@ -202,7 +202,7 @@ booking.checkinDate.typeMismatch=Enter the check-in date in the required format.
 typeMismatch=The {0} field has an invalid value.
 ```
 
-Nội dung tiếng Việt:
+Vietnamese bundle content:
 
 ```properties
 # messages_vi.properties
@@ -215,17 +215,17 @@ booking.checkinDate.typeMismatch=Ngày nhận phòng không đúng định dạn
 typeMismatch=Trường {0} có giá trị không hợp lệ.
 ```
 
-Các bundle dùng cùng bộ message code nhưng mỗi locale có câu chữ riêng. Nếu flow dùng chung nhiều message với các flow khác, có thể tổ chức thêm một `MessageSource` ở cấp ứng dụng. Với tài nguyên riêng của một hành trình, bundle đặt trong thư mục flow giúp nội dung gần với flow sử dụng nó và giảm nguy cơ trùng lẫn khóa.
+Both bundles share the same message codes while each locale has its own text. If a flow shares many messages with other flows, you can also configure an application-wide `MessageSource`. For resources specific to one journey, keeping bundles in the flow directory keeps text close to the flow that uses it and reduces key collisions.
 
-## 7. Locale được chọn như thế nào?
+## 7. How Is the Locale Selected?
 
-Message resolver cần một `MessageSource` và locale hiện hành để giải quyết message. Trong ứng dụng Spring MVC, locale của request thường được quyết định bởi cấu hình locale resolver của ứng dụng, chẳng hạn dựa trên header `Accept-Language`, cookie hoặc session. Cấu hình cần bảo đảm locale được sử dụng nhất quán khi người dùng đi qua các request của flow.
+A message resolver needs a `MessageSource` and the current locale to resolve messages. In a Spring MVC application, the request's locale is typically determined by the application's locale resolver configuration, such as based on the `Accept-Language` header, cookie, or session. Configuration must ensure the locale applies consistently as the user moves across flow requests.
 
-Ví dụ, nếu locale hiện tại là `vi`, code `booking.confirmed` được tra trong bundle tiếng Việt trước theo quy tắc locale. Nếu không có bản dịch phù hợp, cơ chế resource bundle có thể tiếp tục tìm bundle mặc định. Vì vậy, nên luôn có `messages.properties` làm fallback và kiểm tra các locale thực tế mà ứng dụng hỗ trợ.
+For example, if the current locale is `vi`, the code `booking.confirmed` is looked up in the Vietnamese bundle first per locale rules. If no matching translation exists, the resource bundle mechanism can fall back to the default bundle. Always maintain `messages.properties` as a fallback and test all locales the application actually supports.
 
-Nếu cho phép người dùng đổi ngôn ngữ giữa một flow đang chạy, cần bảo đảm locale mới được áp dụng cho request tiếp theo. Không lưu câu đã dịch vào flow scope quá sớm nếu nội dung cần phản ánh locale hiện tại ở mỗi lần render. Thông thường, lưu code cùng tham số rồi giải quyết message khi cần hiển thị sẽ linh hoạt hơn.
+If users are allowed to switch languages mid-flow, ensure the new locale applies to subsequent requests. Avoid saving already-translated sentences into flow scope prematurely if the text should reflect the current locale on every render. Usually, storing the code plus arguments and resolving the message at render time is far more flexible.
 
-Với cấu hình `MessageSource` dùng chung trong Spring, có thể khai báo basename và encoding rõ ràng. Ví dụ cấu hình Java:
+For a shared Spring `MessageSource`, declare the basename and encoding explicitly. Java configuration example:
 
 ```java
 import org.springframework.context.MessageSource;
@@ -246,49 +246,49 @@ public class MessageConfiguration {
 }
 ```
 
-Trong ví dụ, basename `i18n/messages` tương ứng các file bundle trong classpath như `i18n/messages.properties` và `i18n/messages_vi.properties`. Đây là cấu hình cho message dùng chung của ứng dụng; bundle riêng của flow vẫn được tổ chức theo thư mục flow theo quy ước của Spring Web Flow. Nếu ứng dụng đã có `MessageSource` do Spring Boot hoặc cấu hình XML cung cấp, hãy bổ sung basename và encoding vào cấu hình hiện tại thay vì tạo nhiều bean cùng tên.
+In this example, basename `i18n/messages` maps to classpath bundles such as `i18n/messages.properties` and `i18n/messages_vi.properties`. This configures shared application messages; flow-specific bundles still reside in flow directories per Spring Web Flow convention. If your application already has a `MessageSource` provided by Spring Boot or XML configuration, add basenames and encoding to the existing configuration rather than creating competing beans.
 
-## 8. Message tự sinh từ data binding và type conversion
+## 8. Messages Auto-Generated from Data Binding and Type Conversion
 
-Spring Web Flow có thể tạo message khi bind dữ liệu từ request vào model. Ví dụ, thuộc tính `checkinDate` có kiểu ngày nhưng người dùng nhập một chuỗi không thể chuyển đổi. Framework ghi nhận lỗi chuyển đổi và tra message trong bundle.
+Spring Web Flow can generate messages when binding request data onto a model. For instance, property `checkinDate` has a date type, yet the user enters an unconvertible string. The framework records a conversion error and looks up a message in the bundle.
 
-Với model `Booking` và thuộc tính `checkinDate`, Web Flow thử khóa có dạng:
-
-```properties
-booking.checkinDate.typeMismatch=Ngày nhận phòng không đúng định dạng yyyy-MM-dd.
-```
-
-Trong đó:
-
-- `booking` là tên ngắn của lớp model `Booking`.
-- `checkinDate` là thuộc tính nhận dữ liệu.
-- `typeMismatch` là mã lỗi chuyển đổi kiểu.
-
-Nếu không tìm thấy khóa chi tiết, Web Flow thử khóa tổng quát theo error code và truyền tên trường làm tham số:
+For model `Booking` and property `checkinDate`, Web Flow tries a key of the form:
 
 ```properties
-typeMismatch=Trường {0} có kiểu dữ liệu không hợp lệ.
+booking.checkinDate.typeMismatch=Check-in date must follow yyyy-MM-dd format.
 ```
 
-Cơ chế này cho phép cung cấp thông báo riêng cho từng thuộc tính mà không cần tự viết action cho mọi lỗi binding. Nên bổ sung các khóa chi tiết cho những trường quan trọng và giữ khóa tổng quát để tránh trường hợp người dùng thấy thông báo thô hoặc không thân thiện.
+Where:
 
-Lỗi binding và lỗi validation có liên quan nhưng khác nhau. Binding lỗi khi không thể chuyển dữ liệu request thành kiểu của model; validation lỗi khi dữ liệu đã bind được nhưng không thỏa điều kiện. Ví dụ, chuỗi `abc` không chuyển được thành ngày là lỗi `typeMismatch`; một ngày hợp lệ về định dạng nhưng nằm trong quá khứ là lỗi quy tắc `booking.checkinDate.notFuture`.
+- `booking` is the short name of model class `Booking`.
+- `checkinDate` is the property receiving the data.
+- `typeMismatch` is the type conversion error code.
 
-## 9. Hiển thị message trong view
+If no specific key is found, Web Flow tries the general key for the error code and passes the field name as an argument:
 
-View nên hiển thị lỗi tại đúng trường khi message có source, và hiển thị thông báo chung ở khu vực phù hợp khi source không được chỉ định. Cách render cụ thể phụ thuộc công nghệ view:
+```properties
+typeMismatch=The {0} field has an invalid value type.
+```
 
-- Với JSF, có thể dùng các component message của JSF để hiển thị message gắn với component hoặc toàn trang.
-- Với JSP và Spring MVC, Spring form/tag library có thể hiển thị lỗi binding và `spring:message` tra nội dung từ `MessageSource`.
-- Với Thymeleaf hoặc template engine khác, cần tích hợp cơ chế hiển thị lỗi của model và tra message theo cấu hình của view layer.
+This mechanism lets you provide custom messages per property without writing manual actions for every binding error. Add detailed keys for key fields while keeping general keys so users never see raw or unfriendly messages.
 
-Không nên giả định mọi template engine tự động hiển thị toàn bộ `MessageContext`. Hãy kiểm tra cách view tích hợp với Spring Web Flow trong ứng dụng, đặc biệt khi cần hiển thị message do action thêm vào chứ không chỉ lỗi binding của form.
+Binding errors and validation errors are related yet distinct. Binding fails when request data cannot be converted into the model's type; validation fails when data binds successfully yet breaks a constraint. For example, `"abc"` failing to parse as a date is a `typeMismatch` error; a properly formatted date in the past violates rule `booking.checkinDate.notFuture`.
 
-Nên phân biệt rõ kiểu message trong giao diện: lỗi cần được gắn với trường hoặc vùng thông báo dễ nhận biết; cảnh báo cần giải thích điều kiện cần chú ý; thông tin thành công nên xuất hiện ở khu vực không gây nhầm lẫn với lỗi. Không chỉ dựa vào màu sắc để phân biệt; nội dung và nhãn hỗ trợ cũng cần rõ ràng.
+## 9. Displaying Messages in Views
 
-## 10. Quy ước đặt message code và tham số
+Views should display field errors next to the corresponding field when a message has a `source`, and display global notices in an appropriate banner area when no `source` is specified. Exact rendering depends on the view technology:
 
-Một quy ước đặt tên tốt giúp tìm message dễ dàng và tránh va chạm giữa các flow. Có thể dùng cấu trúc theo domain, đối tượng, thuộc tính và tình huống:
+- With JSF, use JSF message components to show component-level or page-level messages.
+- With JSP and Spring MVC, Spring's form/tag libraries display binding errors and `spring:message` resolves codes from `MessageSource`.
+- With Thymeleaf or other template engines, integrate model error rendering and message lookup according to the view layer's configuration.
+
+Do not assume every template engine automatically renders the entire `MessageContext`. Verify how your views integrate with Spring Web Flow, especially when displaying messages added by actions rather than just form binding errors.
+
+Clearly distinguish message severities in the UI: errors should tie to fields or a prominent alert region; warnings should explain conditions needing attention; success info should appear where it cannot be mistaken for an error. Do not rely on color alone; text and accessible labels must also be clear.
+
+## 10. Message Code and Argument Conventions
+
+A good naming convention makes messages easy to find and prevents collisions across flows. You can structure keys by domain, object, property, and condition:
 
 ```text
 booking.checkinDate.required
@@ -298,62 +298,62 @@ booking.confirmed
 booking.cancelled
 ```
 
-Nên tuân thủ một số nguyên tắc:
+Follow these guidelines:
 
-1. Dùng code ổn định theo ý nghĩa, không dựa trên câu chữ đã dịch.
-2. Dùng cùng một code cho cùng một ý nghĩa trong các locale.
-3. Đưa giá trị thay đổi vào tham số `{0}`, `{1}`, ... thay vì nối chuỗi.
-4. Cung cấp `defaultText` hữu ích khi tạo message từ Java, nhất là trong giai đoạn phát triển hoặc khi thiếu bản dịch.
-5. Giữ bundle mặc định đầy đủ để locale chưa được dịch vẫn có nội dung fallback.
-6. Không dùng message code để quyết định quyền truy cập hoặc trạng thái nghiệp vụ; code chỉ phục vụ tra cứu nội dung.
-7. Không đặt dữ liệu bí mật, token, thông tin thanh toán hoặc dữ liệu cá nhân nhạy cảm vào message hay log.
+1. Use codes stable by meaning, not tied to translated phrasing.
+2. Use the exact same code for the same meaning across all locales.
+3. Pass dynamic values via arguments `{0}`, `{1}`, ... instead of string concatenation.
+4. Provide helpful `defaultText` when constructing messages in Java, especially during development or if a translation is missing.
+5. Keep the default bundle complete so untranslated locales still have fallback text.
+6. Never use message codes to decide permissions or business state; codes serve text lookup only.
+7. Never put secrets, tokens, payment info, or sensitive personal data into messages or logs.
 
-Khi cần thay đổi câu chữ, chỉ cần sửa bundle tương ứng. Khi thay đổi ý nghĩa nghiệp vụ, hãy cập nhật code và các kiểm thử liên quan để bảo đảm flow vẫn ánh xạ đúng kết quả.
+When wording changes, only edit the corresponding bundle. When business meaning changes, update the code and related tests so the flow still maps outcomes accurately.
 
-## 11. Kiểm thử message và bản địa hóa
+## 11. Testing Messages and Localization
 
-Kiểm thử nên bao phủ cả việc tạo message lẫn việc chọn đúng nội dung theo locale.
+Tests should cover both message creation and locale-specific content resolution.
 
-**Kiểm thử validator:** tạo model với dữ liệu hợp lệ và không hợp lệ, gọi validator, rồi xác minh message được thêm với source và severity đúng. Kiểm tra `hasErrorMessages()` khi có lỗi và bảo đảm không phát sinh lỗi cho dữ liệu hợp lệ.
+**Testing validators:** construct models with valid and invalid data, invoke the validator, and verify messages are added with the right `source` and severity. Check `hasErrorMessages()` on errors and ensure valid data produces zero errors.
 
-**Kiểm thử tra cứu bundle:** tra cùng một code với locale tiếng Việt và tiếng Anh, xác minh câu chữ tương ứng và các tham số được thay thế đúng thứ tự. Kiểm tra cả khi code thiếu bản dịch ở locale cụ thể để bảo đảm fallback có nội dung.
+**Testing bundle lookups:** look up the same code under Vietnamese and English locales, verifying matching text and properly ordered argument substitution. Also test a code missing a translation in a specific locale to confirm fallback text resolves cleanly.
 
-**Kiểm thử binding:** gửi giá trị không thể chuyển đổi cho thuộc tính có kiểu ngày hoặc số, xác minh framework tạo lỗi phù hợp và message key chi tiết được chọn trước khóa tổng quát.
+**Testing binding:** submit an unconvertible value for a date or numeric property, verify the framework generates an appropriate error, and confirm the specific message key takes precedence over the general key.
 
-**Kiểm thử flow:** khởi chạy flow, gửi event làm validation thất bại, xác minh người dùng vẫn ở view hiện tại và message được hiển thị. Sau khi sửa dữ liệu và gửi lại, xác minh flow chuyển đến state tiếp theo và không còn message lỗi cũ ngoài dự kiến.
+**Testing flows:** start the flow, send an event that fails validation, verify the user stays on the current view and messages are displayed. After correcting the input and resubmitting, verify the flow advances to the next state and stale error messages no longer linger unexpectedly.
 
-**Kiểm thử locale qua nhiều request:** chọn một locale, tiếp tục flow qua nhiều state và xác minh message vẫn theo locale đó. Nếu ứng dụng cho phép đổi locale trong flow, kiểm tra request kế tiếp sử dụng locale mới theo chính sách của ứng dụng.
+**Testing locale across multiple requests:** select a locale, step through multiple states, and verify messages keep using that locale. If the application supports switching locale mid-flow, verify the very next request uses the new locale per application policy.
 
-Một danh sách tình huống kiểm thử thực tế:
+A practical test scenario checklist:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Ngày nhận phòng nằm trong quá khứ | Có message code `booking.checkinDate.notFuture`, source là `checkinDate`, severity là error |
-| Người dùng nhập chữ vào trường ngày | Có message type conversion phù hợp với `booking.checkinDate.typeMismatch` hoặc khóa tổng quát `typeMismatch` |
-| Đặt phòng thành công | Có thông báo `booking.confirmed` với mã xác nhận được truyền đúng tham số |
-| Locale là tiếng Việt | Nội dung lấy từ bundle tiếng Việt khi có bản dịch |
-| Locale không có bản dịch riêng | Nội dung fallback được giải quyết từ bundle mặc định |
-| Người dùng quay lại bước trước | Validation chỉ chạy theo cấu hình của transition, message không làm sai hành trình |
+| Check-in date in the past | Message code `booking.checkinDate.notFuture`, source `checkinDate`, severity error |
+| User enters letters in date field | Type conversion message matching `booking.checkinDate.typeMismatch` or general `typeMismatch` |
+| Booking succeeds | `booking.confirmed` notice with confirmation code passed in argument |
+| Locale is Vietnamese | Text comes from Vietnamese bundle when translated |
+| Locale lacks custom translation | Fallback text resolves from default bundle |
+| User goes back to previous step | Validation runs only per transition configuration; messages do not corrupt navigation |
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-- **Viết câu đã dịch trực tiếp trong Java:** câu chữ bị gắn với code, khó hỗ trợ locale mới. Hãy dùng message code và bundle.
-- **Dùng `resourceBundle` như nơi lưu trạng thái:** bundle chỉ phục vụ tra cứu nội dung; hãy dùng `messageContext` để ghi message phát sinh khi flow chạy.
-- **Không gắn source cho lỗi trường:** view khó xác định lỗi cần hiển thị ở đâu. Hãy dùng source là tên thuộc tính của model.
-- **Chỉ tạo bundle tiếng Việt:** locale khác hoặc code thiếu bản dịch có thể không có nội dung fallback. Hãy duy trì `messages.properties` mặc định.
-- **Nối chuỗi với tham số đã dịch:** cấu trúc câu không linh hoạt giữa các ngôn ngữ. Hãy dùng placeholder trong một câu hoàn chỉnh.
-- **Nhầm lỗi binding với lỗi nghiệp vụ:** lỗi chuyển kiểu và lỗi điều kiện dữ liệu cần message code riêng.
-- **Lưu câu đã dịch quá sớm vào flow scope:** người dùng đổi locale có thể vẫn thấy câu theo ngôn ngữ cũ. Ưu tiên giữ code và tham số rồi tra cứu khi hiển thị.
-- **Dùng message làm cơ chế bảo mật:** message chỉ giải thích kết quả; quyền truy cập và quyết định nghiệp vụ phải được kiểm tra độc lập.
+- **Hardcoding translated text in Java:** text becomes coupled to code, making new locales painful. Use message codes and bundles.
+- **Using `resourceBundle` as state storage:** bundles only perform text lookup; use `messageContext` to record runtime messages during flow execution.
+- **Omitting `source` on field errors:** views cannot tell where to display the error. Set `source` to the model property name.
+- **Creating only a localized bundle:** other locales or untranslated codes may lack fallback text. Always maintain the default `messages.properties`.
+- **Concatenating strings with translated arguments:** sentence structure varies across languages. Use placeholders inside complete sentences.
+- **Confusing binding errors with business errors:** type conversion failures and data-rule failures require distinct message codes.
+- **Saving translated strings too early into flow scope:** users switching locales may still see old-language text. Prefer storing codes and arguments and resolving at render time.
+- **Treating messages as a security mechanism:** messages only explain outcomes; authorization and business decisions must be enforced independently.
 
-## 13. Nguyên tắc áp dụng
+## 13. Guiding Principles
 
-1. Dùng `messageContext` để ghi nhận thông tin, cảnh báo và lỗi phát sinh trong flow execution.
-2. Dùng `MessageBuilder` để xác định severity, source, code, tham số và nội dung dự phòng.
-3. Để validator thêm lỗi vào `MessageContext`; tận dụng quy ước validator theo model và view-state của Spring Web Flow.
-4. Dùng `resourceBundle` để tra nội dung theo code trong biểu thức flow hoặc view.
-5. Tổ chức `messages.properties` mặc định và các bundle theo locale trong thư mục flow khi nội dung chỉ thuộc flow đó.
-6. Bảo đảm locale được chọn nhất quán qua các request và bundle mặc định có nội dung fallback.
-7. Kiểm thử lỗi binding, validation, message source, tham số và chuyển locale.
+1. Use `messageContext` to record info, warning, and error messages produced during a flow execution.
+2. Use `MessageBuilder` to specify severity, source, code, arguments, and default text.
+3. Let validators add errors to `MessageContext`; leverage Spring Web Flow's model and view-state validator conventions.
+4. Use `resourceBundle` to look up text by code in flow expressions or views.
+5. Place default `messages.properties` and locale bundles inside the flow directory when content belongs exclusively to that flow.
+6. Ensure locale selection stays consistent across requests and default bundles provide fallback content.
+7. Test binding errors, validation, message sources, arguments, and locale switching.
 
-Trong Spring Web Flow, `messageContext` giúp flow quản lý thông điệp phát sinh theo từng execution, còn `resourceBundle` cung cấp câu chữ theo ngôn ngữ hiện hành. Khi dùng message code ổn định, gắn lỗi với đúng source và tổ chức bundle có fallback, ứng dụng có thể thay đổi nội dung hiển thị hoặc bổ sung locale mà không phải viết lại logic điều hướng và nghiệp vụ.
+In Spring Web Flow, `messageContext` lets flows manage execution-scoped feedback messages, while `resourceBundle` provides wording in the active language. By using stable message codes, attaching errors to accurate sources, and organizing bundles with fallbacks, applications can update display text or add locales without rewriting navigation or business logic.

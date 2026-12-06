@@ -1,10 +1,10 @@
-# Kế hoạch quay về phiên bản cũ và giới hạn khi dữ liệu đã biến đổi
+# Rollback Plans and Limits When Data Has Already Mutated
 
-## 1. Bài toán: quay lui ứng dụng có đồng nghĩa quay lui dữ liệu?
+## 1. The Problem: Does Rolling Back the Application Roll Back the Data?
 
-Trong hệ thống Java sử dụng MongoDB, Redis, Cassandra hoặc Neo4j, một bản phát hành thường thay đổi đồng thời mã ứng dụng, hợp đồng dữ liệu, cấu trúc lưu trữ và quy trình ghi. Khi phiên bản mới gặp lỗi, triển khai lại file JAR/container cũ là thao tác tương đối nhanh; đưa dữ liệu trở về trạng thái mà phiên bản cũ hiểu được có thể khó hơn nhiều.
+In Java systems using MongoDB, Redis, Cassandra, or Neo4j, a release often changes application code, data contracts, storage structures, and write flows simultaneously. When a new release malfunctions, redeploying the previous JAR/container is relatively fast; returning data to a state the older version understands can be far harder.
 
-Ví dụ, dịch vụ quản lý khách hàng trước đây lưu email trong MongoDB:
+For example, a customer management service previously stored emails in MongoDB as:
 
 ```json
 {
@@ -13,7 +13,7 @@ Ví dụ, dịch vụ quản lý khách hàng trước đây lưu email trong Mo
 }
 ```
 
-Phiên bản mới chuyển sang cấu trúc:
+The new version migrates to:
 
 ```json
 {
@@ -25,97 +25,97 @@ Phiên bản mới chuyển sang cấu trúc:
 }
 ```
 
-Nếu đã xóa trường `email` và cho phép thêm `secondaryEmails`, bản Java cũ có thể không đọc được email, đồng thời không có mô hình để lưu email phụ. Việc khôi phục JAR cũ **không tự khôi phục trường đã xóa**. Ngay cả khi tái tạo `email` từ `contacts.primaryEmail`, thông tin email phụ vẫn không thể biểu diễn đầy đủ trong mô hình cũ.
+If the `email` field was deleted and users were allowed to add `secondaryEmails`, the old Java release cannot read the email and has no model to store secondary emails. Restoring the old JAR **does not automatically restore deleted fields**. Even if `email` is reconstructed from `contacts.primaryEmail`, secondary email information cannot be faithfully represented in the old model.
 
-Vì vậy, một kế hoạch rollback phải trả lời riêng cho từng lớp:
+Therefore, a rollback plan must address each layer independently:
 
-| Lớp thay đổi | Có thể quay lui bằng cách nào? | Giới hạn chính |
+| Change Layer | How Can It Be Rolled Back? | Key Limitations |
 | --- | --- | --- |
-| Mã ứng dụng Java | Deploy lại artifact đã kiểm chứng, chuyển traffic về phiên bản tương thích | Mã cũ có thể không đọc/ghi được dữ liệu mới |
-| Cờ tính năng, cấu hình và API | Tắt tính năng mới, trở lại cách đọc/ghi cũ, chặn tạo trạng thái mới | Cờ không sửa các bản ghi đã biến đổi |
-| Schema, index, constraint | Giữ cấu trúc mở rộng hoặc thực hiện migration bù có kiểm soát | Drop column/property/index có thể gây lỗi hoặc tốn thời gian tạo lại |
-| Dữ liệu nghiệp vụ | Biến đổi ngược, dựng bản biểu diễn tương thích, hoặc xử lý bù | Biến đổi mất thông tin có thể không đảo ngược được |
-| Toàn bộ kho dữ liệu | Restore backup/snapshot, dùng point-in-time recovery (PITR) nếu được hỗ trợ | Có thể làm mất toàn bộ ghi hợp lệ sau thời điểm phục hồi |
+| Java application code | Redeploy verified artifact, shift traffic back to compatible build | Old code may fail to read/write new data |
+| Feature flags, configs, APIs | Disable new features, revert read/write routing, block creating new states | Flags do not fix already mutated records |
+| Schemas, indexes, constraints | Retain expanded structures or run controlled compensating migrations | Dropping columns/properties/indexes can break or take long to rebuild |
+| Business data | Reverse transformation, build compatible projections, or compensate | Lossy transformations may be irreversible |
+| Entire datastore | Restore backup/snapshot, use point-in-time recovery (PITR) if supported | Can lose all valid writes after the restore point |
 
-**Rollback ứng dụng** và **rollback dữ liệu** là hai quyết định độc lập nhưng ràng buộc nhau. Đích đến quan trọng là hệ thống hoạt động đúng, bảo toàn dữ liệu mới và đáp ứng các cam kết nghiệp vụ; không nhất thiết phải đưa từng byte về quá khứ.
+**Application rollback** and **data rollback** are independent yet mutually constraining decisions. The primary objective is keeping the system operating accurately, preserving new data, and upholding business commitments—not necessarily restoring every byte to the past.
 
-## 2. Phân loại biến đổi trước khi hứa khả năng rollback
+## 2. Classifying Transformations Before Promising Rollback
 
-Cho biến đổi `f: D1 → D2`. Một phép đảo `g: D2 → D1` chỉ khôi phục chính xác trạng thái ban đầu nếu `g(f(x)) = x` với mọi dữ liệu hợp lệ `x` trong phạm vi đã định. Trong thực tế còn có các bản ghi mới sinh ra ở D2 không thuộc ảnh của `f`; chúng có thể không có biểu diễn hợp lệ trong D1.
+Consider a transformation `f: D1 → D2`. An inverse `g: D2 → D1` recovers the exact initial state only if `g(f(x)) = x` for every valid input `x` in scope. In practice, new records created directly in `D2` may lie outside `f`'s image and have no valid representation in `D1`.
 
-| Loại thay đổi | Ví dụ NoSQL | Khả năng quay về |
+| Change Type | NoSQL Example | Reversibility |
 | --- | --- | --- |
-| Chuyển đổi không mất thông tin | Đổi `email` thành `contacts.primaryEmail`, lưu đủ cả hai trong thời gian chuyển tiếp | Có thể dựng lại bản cũ nếu chưa nhận trạng thái mới không tương thích |
-| Chuyển đổi có điều kiện | Đổi số dạng chuỗi sang số nguyên; hợp lệ với `"12"`, không hợp lệ với `"N/A"` | Chỉ đảo được với tập dữ liệu đã kiểm chứng; phải lưu giá trị gốc hoặc danh sách ngoại lệ |
-| Chuẩn hóa mất thông tin | Gộp người dùng trùng, làm tròn số, chuyển tên sang chữ thường, tách `fullName` theo dấu cách | Không tái tạo chắc chắn các giá trị ban đầu nếu không lưu bản gốc |
-| Thay đổi miền giá trị | Thêm trạng thái `SUSPENDED` mà mã cũ chỉ biết `ACTIVE/INACTIVE` | Không thể để mã cũ xử lý trạng thái mới một cách an toàn khi chưa có quy tắc tương thích |
-| Xóa, hết hạn và tổng hợp | Xóa document, Redis key hết TTL, Cassandra row hết TTL, cộng dồn sự kiện rồi xóa chi tiết | Cần backup hoặc nguồn sự kiện đáng tin; có trường hợp mất dữ liệu không thể cứu |
-| Tái cấu trúc quan hệ | Gộp node/relationship trong Neo4j hoặc đổi identity của entity | Có nguy cơ mất nguồn gốc, thứ tự và quan hệ ban đầu |
+| Lossless transformation | Rename `email` to `contacts.primaryEmail`, keeping both synced during transition | Old format can be reconstructed if no incompatible states arrived |
+| Conditional transformation | Parse string numbers to integers; valid for `"12"`, invalid for `"N/A"` | Reversible only for verified subsets; must preserve raw values or exception lists |
+| Lossy normalization | Deduplicate users, round numbers, lowercase names, split `fullName` on spaces | Original values cannot be reliably reconstructed without keeping originals |
+| Value-domain expansion | Add status `SUSPENDED` when old code only knows `ACTIVE/INACTIVE` | Old code cannot safely handle the new status without compatibility rules |
+| Deletion, expiration, aggregation | Delete documents, Redis TTL expiry, Cassandra row TTL expiry, roll up events and purge details | Requires backups or reliable event logs; some losses are unrecoverable |
+| Relationship restructuring | Merge Neo4j nodes/relationships or change entity identity | Risks losing original provenance, ordering, and links |
 
-Một thay đổi có thể *đảo được về mặt cú pháp* nhưng vẫn *không thể đảo được về mặt nghiệp vụ*. Ví dụ `SUSPENDED → INACTIVE` có thể viết thành một câu lệnh cập nhật, nhưng sẽ làm mất sự khác biệt giữa khóa tạm thời và vô hiệu hóa tài khoản.
+A change may be *syntactically reversible* yet *business-irreversible*. For instance, rewriting `SUSPENDED → INACTIVE` is trivial in syntax, but erases the distinction between temporary suspension and account deactivation.
 
-Trước khi phát hành, cần xác định ba câu hỏi: (1) dữ liệu nào có thể quay về chính xác; (2) dữ liệu nào chỉ có thể tạo hình chiếu tương thích để ứng dụng cũ tiếp tục chạy; (3) dữ liệu nào buộc phải **roll forward**, tức sửa lỗi và phát hành một phiên bản mới có khả năng đọc dữ liệu hiện tại.
+Before releasing, answer three questions: (1) which data can revert cleanly; (2) which data can only project a compatible view so the old app keeps running; (3) which data forces a **roll forward**—fixing the bug and releasing a new build capable of reading current data.
 
-## 3. Hợp đồng tương thích giữa ứng dụng và dữ liệu
+## 3. Compatibility Contracts Between Application and Data
 
-Không đủ để nói rằng “hai schema tương thích”. Phải kiểm tra khả năng **đọc** và **ghi**, bao gồm mọi writer: REST service, batch job, consumer sự kiện, migration tool và tác vụ quản trị.
+Saying "the two schemas are compatible" is not enough. Verify both **read** and **write** capabilities across every writer: REST services, batch jobs, event consumers, migration tools, and administrative scripts.
 
-| Ứng dụng | Dữ liệu | Điều kiện để vận hành an toàn |
+| Application | Data | Conditions for Safe Operation |
 | --- | --- | --- |
-| V1 | D1 | Trạng thái chuẩn ban đầu |
-| V2 chuyển tiếp | D1 | V2 đọc được trường cũ, xử lý khi trường mới chưa tồn tại |
-| V2 chuyển tiếp | D1 + D2 | V2 đọc hỗn hợp, ghi đồng bộ trường cần thiết, backfill có thể chạy lại |
-| V1 | D1 + D2 | Chỉ an toàn nếu V1 vẫn đọc được D1 và mọi writer bảo đảm D1 không bị lỗi thời |
-| V1 | D2 thuần túy | Thường không an toàn nếu đã xóa D1 hoặc xuất hiện trạng thái V1 không hiểu |
+| V1 | D1 | Baseline steady state |
+| Transitional V2 | D1 | V2 reads old fields and handles absent new fields |
+| Transitional V2 | D1 + D2 | V2 reads mixed shapes, writes synced fields, backfill is re-runnable |
+| V1 | D1 + D2 | Safe only if V1 still reads D1 and all writers keep D1 fresh |
+| V1 | Pure D2 | Generally unsafe if D1 was deleted or V1-unknown states exist |
 
-Ký hiệu D1 và D2 ở đây mô tả hình dạng/hợp đồng bản ghi; một tập hợp MongoDB có thể chứa đồng thời cả hai. Với Cassandra, việc thêm cột có thể tương thích về lưu trữ nhưng client cũ vẫn lỗi nếu giả định định dạng hay tập giá trị cố định. Với Neo4j, thuộc tính hoặc quan hệ mới có thể phá vỡ kết quả truy vấn cũ dù database vẫn chấp nhận truy vấn.
+Here `D1` and `D2` denote record shapes/contracts; a single MongoDB collection can contain both simultaneously. In Cassandra, adding a column can be storage-compatible while old clients still fail if they assume fixed formats or value sets. In Neo4j, new properties or relationships can break legacy query results even when the database accepts the query.
 
-Phải trả lời thêm hai tình huống dễ bỏ sót:
+Address two easily overlooked scenarios:
 
-- **Ghi đồng thời:** trong lúc rolling deployment có cả V1 và V2, writer V1 chỉ cập nhật `email` còn writer V2 chỉ cập nhật `contacts.primaryEmail` sẽ tạo hai sự thật khác nhau. Cần triển khai bản V1 tương thích có ghi cả hai trường, dùng một writer chuẩn, hoặc tạm ngăn ghi trong cửa sổ chuyển tiếp.
-- **Trạng thái mới:** dù trường `email` còn đó, phiên bản cũ vẫn có thể sai khi gặp email phụ, trạng thái enum mới, đường dẫn graph mới hoặc kiểu dữ liệu mới. Hãy chặn tính năng tạo trạng thái đó cho đến khi kết thúc cửa sổ rollback.
+- **Concurrent writes:** during a rolling deployment with V1 and V2 active, a V1 writer updating only `email` while V2 updates only `contacts.primaryEmail` creates two conflicting truths. Deploy a compatible V1 that maintains both fields, enforce a single canonical writer, or pause conflicting writes during transition.
+- **New states:** even when `email` remains present, the old version can misbehave upon encountering secondary emails, new enum values, new graph paths, or new data types. Gate features that generate those states until the rollback window ends.
 
-Các giá trị enum chưa biết, kiểu dữ liệu không phù hợp, trường thiếu và giả định về quan hệ phải có test tương thích từ cả hai hướng. Không dùng việc “query chạy được” làm bằng chứng đủ.
+Unknown enum values, mismatched data types, missing fields, and relationship assumptions require bidirectional compatibility tests. Never use "the query executed without throwing" as sufficient proof.
 
-## 4. Chuẩn bị kế hoạch trước khi phát hành
+## 4. Preparing the Plan Before Release
 
-Một kế hoạch có thể thực thi cần xác định rõ:
+An actionable plan must clearly specify:
 
-1. **Mốc phiên bản:** artifact Java V1/V2, cấu hình, cờ tính năng, phiên bản driver, câu lệnh migration, định nghĩa index/schema/constraint và phiên bản hợp đồng sự kiện.
-2. **Nguồn dữ liệu:** các collection, key prefix, Cassandra keyspace/table và Neo4j label/relationship bị ảnh hưởng; xác định dữ liệu gốc và dữ liệu dẫn xuất. Redis chỉ là cache thì có thể tái tạo; Redis giữ dữ liệu phiên làm việc hoặc hàng đợi thì không thể tùy tiện xóa.
-3. **Mục tiêu khôi phục:** RTO là thời gian ngưng hoặc suy giảm dịch vụ có thể chấp nhận; RPO là lượng dữ liệu có thể mất tính theo thời gian. Nếu RPO bằng 0, restore snapshot cũ mà bỏ qua những ghi mới không đáp ứng mục tiêu.
-4. **Mốc quyết định và người chịu trách nhiệm:** ai kích hoạt rollback, ngưỡng lỗi/latency/data mismatch, ai dừng các writer, ai xác nhận dữ liệu, ai phê duyệt mở traffic.
-5. **Bảo đảm phục hồi:** có snapshot/backup đúng phạm vi, biết điểm khôi phục và đã thử restore trong môi trường cô lập; có nhật ký sự kiện hoặc nguồn dữ liệu khác nếu cần hợp nhất những ghi phát sinh sau backup.
-6. **Giới hạn thời gian:** xác định “cửa sổ rollback” kết thúc trước khi chạy bước xóa trường cũ hoặc mở tính năng sinh dữ liệu mà mã cũ không thể biểu diễn.
+1. **Version baselines:** V1/V2 Java artifacts, configs, feature flags, driver versions, migration scripts, index/schema/constraint definitions, and event contract versions.
+2. **Data sources:** affected collections, key prefixes, Cassandra keyspaces/tables, and Neo4j labels/relationships; distinguish authoritative data from derived data. Redis used solely as a cache can be rebuilt; Redis holding session state or queues cannot be flushed carelessly.
+3. **Recovery objectives:** RTO is acceptable downtime or degraded duration; RPO is acceptable data loss measured in time. When RPO is 0, restoring an old snapshot while discarding newer writes violates the objective.
+4. **Decision gates and owners:** who triggers rollback, thresholds for errors/latency/data mismatch, who halts writers, who validates data, and who approves reopening traffic.
+5. **Recovery assurances:** scoped snapshots/backups, known recovery points, and tested restores in an isolated environment; event logs or secondary sources if post-backup writes must be merged.
+6. **Time bounds:** define when the "rollback window" closes—before deleting old fields or enabling features that produce unrepresentable states.
 
-Ví dụ các điều kiện kích hoạt có thể là tỷ lệ lỗi ghi tăng vượt ngưỡng SLO trong 10 phút, mất cân bằng giữa hai biểu diễn email, hoặc số sự kiện không xử lý được tăng liên tục. Ngưỡng thực tế cần lấy từ baseline và mức rủi ro của dịch vụ, không sao chép tùy ý từ ví dụ.
+Illustrative triggers include write error rates exceeding SLOs for 10 minutes, divergence between the two email representations, or steadily rising unprocessable events. Real thresholds come from service baselines and risk profiles, not arbitrary example figures.
 
-Các dấu mốc kỹ thuật cần ghi trong release log gồm: thời điểm bắt đầu/hoàn tất backfill, thời điểm bật đọc cấu trúc mới, thời điểm cho phép trạng thái mới, thời điểm ngừng đồng bộ trường cũ, và thời điểm xóa dữ liệu cũ. Chúng quyết định đường quay lui còn tồn tại hay không.
+Technical milestones to record in the release log: backfill start/completion times, new-structure read enablement, new-state feature enablement, cessation of old-field synchronization, and old-data deletion. These determine whether a rollback path still exists.
 
-## 5. Thiết kế migration để duy trì cửa sổ rollback
+## 5. Designing Migrations to Preserve a Rollback Window
 
-### 5.1. Expand → migrate → switch → contract
+### 5.1. Expand → Migrate → Switch → Contract
 
 ```mermaid
 flowchart TD
-    A["V1 và dữ liệu D1"] --> B["Expand: thêm trường mới, giữ trường cũ"]
-    B --> C["V1/V2 tương thích; ghi đồng bộ"]
-    C --> D["Backfill idempotent; đối soát dữ liệu"]
-    D --> E["Chuyển ưu tiên đọc sang D2; giám sát"]
-    E --> F{"Vẫn cần quay về V1?"}
-    F -->|"Có lỗi, dữ liệu còn tương thích"| G["Tắt tính năng mới; trở về bản tương thích"]
+    A["V1 and D1 data"] --> B["Expand: add new fields, retain old fields"]
+    B --> C["V1/V2 compatible; synchronized writes"]
+    C --> D["Idempotent backfill; reconcile data"]
+    D --> E["Prefer reading D2; monitor"]
+    E --> F{"Still need to revert to V1?"}
+    F -->|"Bug found, data still compatible"| G["Disable new feature; revert to compatible build"]
     G --> C
-    F -->|"Không; kết thúc cửa sổ rollback"| H["Contract: ngừng ghi D1, xóa D1 có kiểm soát"]
-    H --> I["Rollback V1 không còn được bảo đảm"]
+    F -->|"No; rollback window closed"| H["Contract: stop writing D1, controlled D1 cleanup"]
+    H --> I["V1 rollback no longer guaranteed"]
 ```
 
-Ở giai đoạn **expand**, thêm cấu trúc cần thiết và deploy mã đọc được cả D1 lẫn D2. Ở giai đoạn **migrate**, backfill theo lô nhỏ và theo dõi độ trễ; phải an toàn khi chạy lại hoặc bị ngắt giữa chừng. Ở giai đoạn **switch**, đọc D2 có fallback D1, song mọi writer vẫn phải giữ D1 nhất quán. Chỉ khi chắc chắn không cần bản cũ mới thực hiện **contract**.
+In **expand**, add required structures and deploy code reading both D1 and D2. In **migrate**, backfill in small batches while watching latency; it must remain safe when re-run or interrupted mid-way. In **switch**, read D2 with D1 fallback while all writers still keep D1 consistent. Execute **contract** only when certain the old build is no longer needed.
 
-Không nên gộp thêm schema, backfill hàng triệu bản ghi, đổi luồng đọc và xóa trường cũ trong cùng một lần deploy. Nếu một bước gây lỗi, việc tách giai đoạn giúp khoanh vùng, quyết định quay lui và bảo vệ dữ liệu mới.
+Avoid bundling schema additions, multi-million-record backfills, read-path cutover, and old-field deletion in a single deployment. Separating phases isolates faults, preserves rollback decisions, and protects new data.
 
-### 5.2. Ví dụ Java với MongoDB
+### 5.2. Java Example with MongoDB
 
-Giả sử dịch vụ Java đã thống nhất cách ghi đồng bộ trên **mọi writer**, các document đều có `contacts` dạng object, và `_id` là chuỗi. Khi thay email, cập nhật hai đường dẫn trong **một document** của MongoDB bằng một lệnh nguyên tử:
+Suppose the Java service has standardized synchronized writes across **all writers**, documents contain `contacts` as an object, and `_id` is a string. On email changes, update both paths inside **one MongoDB document** with a single atomic command:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -148,11 +148,11 @@ public final class CustomerEmailWriter {
 }
 ```
 
-MongoDB bảo đảm tính nguyên tử của cập nhật trong **một document**; điều này không có nghĩa rằng cập nhật MongoDB và Redis, Cassandra hoặc Neo4j trong cùng một request cũng nguyên tử. Nếu có nhiều nguồn lưu trữ, cần chiến lược đồng bộ theo sự kiện, idempotency, retry, đối soát và đường bù lỗi phù hợp. Tránh “dual-write” giữa hai database mà không định nghĩa cách xử lý khi một bên ghi thành công và bên kia thất bại.
+MongoDB guarantees atomicity within **one document**; this does not mean updating MongoDB alongside Redis, Cassandra, or Neo4j in one request is atomic. Across multiple stores, use event-driven sync, idempotency, retries, reconciliation, and appropriate compensation paths. Avoid "dual-writing" across two databases without defining failure handling when one succeeds and the other fails.
 
-Đoạn Java trên chỉ minh họa quy tắc ghi trong giai đoạn chuyển tiếp. Trước khi dùng thực tế phải kiểm tra schema, input validation, quyền truy cập, cơ chế tránh ghi đè cập nhật đồng thời và cách writer phiên bản cũ được nâng cấp để cũng giữ hai trường nhất quán.
+The Java snippet illustrates only the transitional write rule. Before production use, check schema, input validation, authorization, lost-update protection under concurrency, and how older writers are upgraded to maintain both fields consistently.
 
-Backfill nên có điều kiện bảo vệ dữ liệu mới. Ví dụ, với mỗi document đã đọc, chỉ sao chép email cũ sang trường mới nếu giá trị gốc chưa thay đổi và trường đích chưa tồn tại:
+Backfill should protect newer data conditionally. For each document read, copy the old email to the new field only if the source value has not changed and the target field does not yet exist:
 
 ```javascript
 db.customers.updateOne(
@@ -165,9 +165,9 @@ db.customers.updateOne(
 )
 ```
 
-Đây là minh họa cho một bản ghi. Trong job thực tế, đọc từng batch có checkpoint, giới hạn tốc độ, chạy lại an toàn, ghi nhận số bản ghi `matched/modified/skipped/failed`, và xác minh mọi writer vẫn tuân thủ hợp đồng trong suốt thời gian backfill.
+This illustrates a single record. In real jobs, read in checkpointed batches, rate-limit, support safe retries, track `matched/modified/skipped/failed` counts, and confirm every writer honors the contract throughout backfill.
 
-Để tìm sự khác biệt giữa hai trường khi chúng cùng tồn tại:
+To detect divergence where both fields coexist:
 
 ```javascript
 db.customers.aggregate([
@@ -180,114 +180,114 @@ db.customers.aggregate([
 ])
 ```
 
-Ngoài số bản ghi lệch, phải đếm cả bản ghi **thiếu một trong hai trường**, bản ghi sai kiểu và bản ghi có nhiều phiên bản logic; chỉ nhìn vào những bản ghi đủ hai trường sẽ bỏ sót dữ liệu lỗi. Với dữ liệu nhạy cảm, dùng số lượng và mã định danh kỹ thuật trong log thay vì ghi giá trị email.
+Besides mismatched records, also count records **missing either field**, records with wrong types, and records with multiple logical versions; inspecting only records containing both fields misses corrupted records. For sensitive data, log counts and technical IDs rather than raw email addresses.
 
-## 6. Runbook rollback có thể thực hiện khi xảy ra sự cố
+## 6. Executable Incident Rollback Runbook
 
-Một quy trình rollback khả thi là tài liệu thao tác có thứ tự, có checkpoint và người chịu trách nhiệm, không chỉ là nút “Redeploy previous version”.
+A viable rollback procedure is an ordered operational document with checkpoints and owners—not merely clicking "Redeploy previous version."
 
-| Bước | Thao tác | Bằng chứng cần có trước khi tiếp tục |
+| Step | Action | Required Evidence Before Proceeding |
 | --- | --- | --- |
-| 1. Tuyên bố sự cố | Xác định phạm vi lỗi, mốc phát hành, tỷ lệ yêu cầu lỗi, mốc bắt đầu dữ liệu mới | Log/trace/metric và quyết định của incident commander |
-| 2. Chặn thay đổi không tương thích | Tắt cờ tính năng sinh trạng thái D2 mà V1 không đọc được; dừng migration/consumer có liên quan | Không còn sự kiện mới thuộc loại không tương thích |
-| 3. Ổn định ghi | Cho hệ thống drain request đang chạy; nếu cần thì tạm đóng endpoint ghi hoặc đưa hàng đợi vào chế độ tạm dừng | Không có write in-flight chưa xác định kết quả; đã xác định checkpoint |
-| 4. Kiểm tra khả năng quay lui | Chạy phép kiểm tra tương thích D1/D2, đếm dữ liệu không thể biểu diễn bằng V1, xem trạng thái dual-write | Không tồn tại bản ghi gây crash/mất thông tin cho phiên bản đích |
-| 5. Chuyển phiên bản ứng dụng | Deploy artifact cũ **đã được xác nhận tương thích**, hạ cờ đọc về D1; vẫn giữ dữ liệu mới | Readiness/health check, giao dịch mẫu, consumer hoạt động đúng |
-| 6. Đối soát | So sánh số bản ghi, checksum logic, số event chưa xử lý, invariant nghiệp vụ | Không mất dữ liệu, không ghi đè dữ liệu mới, metric trở lại ngưỡng |
-| 7. Mở lưu lượng | Mở traffic theo tỷ lệ nhỏ rồi tăng dần; giữ người trực và giám sát | SLO ổn định, latency/lỗi ghi/độ trễ đồng bộ đã hồi phục |
-| 8. Lập biên bản | Lưu mốc thời gian, các thay đổi dữ liệu, quyết định rollback hay roll forward | Có thể tái hiện, điều tra nguyên nhân và lên kế hoạch sửa |
+| 1. Declare incident | Identify failure scope, release boundary, error rate, start time of new data | Logs/traces/metrics and incident commander decision |
+| 2. Block incompatible changes | Disable flags producing V1-unreadable D2 states; halt relevant migrations/consumers | Zero new incompatible events generated |
+| 3. Stabilize writes | Drain in-flight requests; temporarily close write endpoints or pause queues if needed | No ambiguous in-flight writes; checkpoints recorded |
+| 4. Verify rollback feasibility | Run D1/D2 compatibility checks, count V1-unrepresentable records, check dual-write status | Zero records that would crash or lose info on target build |
+| 5. Switch application version | Deploy **verified compatible** prior artifact, switch read flags back to D1; keep new data intact | Readiness/health checks, sample transactions, consumer health |
+| 6. Reconcile | Compare counts, logical checksums, pending events, business invariants | Zero data loss, no newer data overwritten, metrics back within bounds |
+| 7. Reopen traffic | Ramp traffic incrementally; maintain on-call monitoring | Stable SLOs; read/write latency and sync lag recovered |
+| 8. Post-incident record | Record timelines, data changes, rollback vs. roll-forward decisions | Reproducible timeline, root-cause investigation, remediation plan |
 
-Khi lựa chọn quay về V1, **đừng tự động đảo toàn bộ dữ liệu**. Nếu D1 vẫn được đồng bộ đúng, bản V1 tương thích có thể chạy trên kho dữ liệu hỗn hợp. Một lượt “reverse migration” chỉ được chạy khi đã chứng minh tính đúng đắn, có checkpoint và biết rõ cách xử lý các cập nhật đồng thời.
+When reverting to V1, **do not blindly reverse all data**. If D1 stayed properly synced, the compatible V1 build can run against the mixed store. Run a "reverse migration" only after proving correctness, setting checkpoints, and defining how concurrent updates are handled.
 
-Nếu rollback yêu cầu khôi phục snapshot, cần quyết định chính xác sẽ xử lý **những ghi hợp lệ sau snapshot** như thế nào. Khôi phục một database nguyên khối tại thời điểm T có thể làm mất đơn hàng, thanh toán hoặc cập nhật khách hàng diễn ra sau T. Restore trong môi trường cô lập, kiểm tra dữ liệu và phương án hợp nhất/replay trước khi thay đổi môi trường phục vụ người dùng.
+If rollback requires restoring a snapshot, decide precisely how **valid post-snapshot writes** will be handled. Restoring a whole database to time T can lose orders, payments, or customer updates made after T. Restore into an isolated environment first to inspect data and merge/replay plans before touching production.
 
-## 7. Giới hạn khi dữ liệu đã biến đổi: chọn rollback hay roll forward
+## 7. Limits When Data Has Mutated: Choosing Rollback vs. Roll Forward
 
-Khi đã vượt qua ranh giới tương thích, lựa chọn an toàn thường là giữ dữ liệu D2 và phát hành bản sửa V2. Không có cách đảo thông tin đã mất chỉ nhờ deploy mã cũ.
+Once compatibility boundaries are crossed, the safer option is often preserving D2 data and releasing a fixed V2. Redeploying old code cannot undo lost information.
 
-| Tình huống phát hiện | Có thể làm | Không nên mặc định làm |
+| Observed Situation | Recommended Action | What Not to Do by Default |
 | --- | --- | --- |
-| Thêm trường D2; D1 vẫn nguyên và đồng bộ | Tắt đọc D2, quay về bản V1 tương thích | Xóa D2 chỉ để “trông giống dữ liệu cũ” |
-| Đổi tên trường, chưa sinh dữ liệu đặc thù V2 | Chạy migration ngược có đối soát, hoặc đọc từ D1 còn giữ | Chạy script ghi đè tất cả mà không bảo vệ thay đổi mới |
-| V2 tạo giá trị enum/trạng thái không hợp lệ với V1 | Vô hiệu hóa tính năng tạo trạng thái đó; triển khai V1 có xử lý mở rộng hoặc sửa V2 | Ép mọi trạng thái mới về một giá trị cũ một cách mù quáng |
-| Đã gộp bản ghi/quan hệ và xóa nguồn | Chỉ khôi phục khi có dữ liệu gốc/nhật ký bù đáng tin, kiểm tra xung đột | Giả định có thể tự tách chính xác từ bản ghi gộp |
-| Đã xóa trường, key hết hạn hoặc backup không đủ mới | Phục hồi chọn lọc từ bản sao hợp lệ nếu có, đối chiếu các ghi phát sinh sau đó | Restore thẳng kho sản xuất từ snapshot cũ |
-| Migration giữa hai kho; ghi một bên thành công | Tìm event/checkpoint, chạy replay idempotent hoặc thao tác bù được thiết kế trước | Coi hai database tự động có giao dịch chung |
+| D2 fields added; D1 intact and synced | Turn off D2 reads, revert to compatible V1 | Delete D2 just to "look like old data" |
+| Field renamed; no V2-only states created | Run reconciled reverse migration or read retained D1 | Run blind overwrite script without protecting newer changes |
+| V2 created enums/states invalid for V1 | Disable feature creating new states; deploy patched V1 or fix V2 | Blindly coerce all new states into one old value |
+| Records/relationships merged and sources deleted | Restore only from reliable raw data/compensation logs with conflict checks | Assume merged records can be cleanly split back |
+| Fields deleted, keys expired, or backups too stale | Selectively recover from valid copies if available, reconcile later writes | Overwrite production directly from an old snapshot |
+| Cross-store migration; one side committed | Locate events/checkpoints; run idempotent replay or pre-designed compensation | Treat two databases as sharing an automatic transaction |
 
-Phân biệt ba phương án:
+Distinguish three strategies:
 
-- **Rollback phiên bản:** trả application, cấu hình hay luồng traffic về phiên bản tương thích đã biết; không nhất thiết sửa dữ liệu.
-- **Migration ngược hoặc thao tác bù:** sửa dữ liệu để khôi phục một invariant được chứng minh. Thao tác bù không nhất thiết là phép nghịch đảo; ví dụ hoàn tiền sau thanh toán khác với xóa dấu vết thanh toán.
-- **Roll forward:** sửa mã/sự kiện/migration để hệ thống mới tiếp tục xử lý các dữ liệu đã phát sinh. Đây thường là lựa chọn khi V1 không thể biểu diễn đầy đủ trạng thái mới.
+- **Application rollback:** return code, config, or traffic routing to a known compatible build without necessarily altering data.
+- **Reverse migration or compensation:** modify data to restore a proven invariant. Compensation is not always a literal inverse; refunding a payment differs from erasing payment history.
+- **Roll forward:** fix code, events, or migrations so the newer system continues processing existing data. This is typically chosen when V1 cannot fully represent new states.
 
-Quyết định nên dựa trên dữ liệu thực tế: số bản ghi nằm ngoài miền của V1, khả năng khôi phục chính xác, lượng ghi sau snapshot, độ trễ hàng đợi, thời gian triển khai và ảnh hưởng nghiệp vụ. “Rollback luôn nhanh hơn” là giả định nguy hiểm.
+Base the decision on empirical data: counts of records outside V1's domain, exact recovery feasibility, volume of post-snapshot writes, queue lag, deployment time, and business impact. "Rollback is always faster" is a dangerous assumption.
 
-## 8. Các giới hạn đặc thù của MongoDB, Redis, Cassandra và Neo4j
+## 8. Engine-Specific Constraints in MongoDB, Redis, Cassandra, and Neo4j
 
-| Công nghệ | Các điểm cần kiểm tra trước rollback | Rủi ro riêng |
+| Technology | Pre-Rollback Checks | Specific Risks |
 | --- | --- | --- |
-| **MongoDB** | Hình dạng document hỗn hợp, validator, index mới, transaction, backup/oplog/PITR khi môi trường hỗ trợ | Writer cũ bỏ trường mới hoặc đọc sai cấu trúc; restore collection dễ đè lên ghi mới |
-| **Redis** | Key prefix, serialization format, TTL, cơ chế eviction, snapshot RDB/AOF, dữ liệu có phải cache tái tạo được hay không | Key hết hạn/evict không thể “undo”; xóa cache hàng loạt gây cache stampede; session/queue không phải cache thuần |
-| **Cassandra** | Mẫu truy vấn, partition/clustering key, TTL, tombstone, schema migration và driver, tính nhất quán của từng bản sao lưu | Dữ liệu TTL hết hạn và đã bị dọn dẹp có thể không còn; truy vấn cũ không tương thích mô hình khóa mới; restore cần tính tới replica và thời điểm nhất quán |
-| **Neo4j** | Label/property/relationship type, constraint/index, identity node, truy vấn Cypher phụ thuộc cấu trúc graph, backup/log giao dịch theo cấu hình | Gộp/xóa node hoặc relationship có thể mất quan hệ và nguồn gốc; constraint cũ có thể chặn ghi dữ liệu mới |
+| **MongoDB** | Mixed document shapes, validators, new indexes, transactions, backup/oplog/PITR support | Old writers strip new fields or misread shapes; collection restores overwrite newer writes |
+| **Redis** | Key prefixes, serialization formats, TTLs, eviction policies, RDB/AOF snapshots, whether data is rebuildable cache | Expired/evicted keys cannot be "undone"; flushing cache causes stampedes; sessions/queues are not pure cache |
+| **Cassandra** | Query patterns, partition/clustering keys, TTLs, tombstones, schema migrations and drivers, per-backup consistency | TTL-expired and compacted data may be gone; old queries fail on new keys; restores must account for replicas and consistency points |
+| **Neo4j** | Labels/properties/relationship types, constraints/indexes, node identities, graph-dependent Cypher queries, backup/tx logs | Merging/deleting nodes or relationships can lose edges and provenance; old constraints may block new writes |
 
-**MongoDB:** Khi bổ sung index hoặc validator, cân nhắc khả năng mã cũ ghi document thiếu trường mới. Drop index có thể hồi phục cú pháp nhưng việc xây dựng lại index lớn tốn thời gian và tài nguyên. Nếu dùng backup/PITR, kiểm tra chính xác tính năng, retention và thứ tự phục hồi phù hợp với phiên bản triển khai.
+**MongoDB:** when adding indexes or validators, consider whether old code writes documents missing new fields. Dropping an index restores syntax quickly, whereas rebuilding a huge index takes time and resources. When using backup/PITR, confirm exact version capabilities, retention, and restore ordering.
 
-**Redis:** Nếu dữ liệu chỉ là cache dẫn xuất, có thể chuyển namespace cache theo version và cho hệ thống làm ấm lại; cần rate limit để tránh dồn tải về database gốc. Nếu Redis nắm trạng thái phiên, khóa phân tán, dữ liệu chờ xử lý hoặc nguồn dữ liệu chính, việc “FLUSHDB để rollback” có thể gây mất dữ liệu và hỏng nghiệp vụ.
+**Redis:** if data is purely derived cache, switch versioned cache namespaces and warm caches gradually with rate limits to avoid overloading the source database. If Redis holds sessions, distributed locks, pending queues, or primary state, running "`FLUSHDB` to roll back" causes data loss and business corruption.
 
-**Cassandra:** Thiết kế truy vấn gắn chặt với partition key và clustering key. Chuyển khóa hoặc gom/denormalize bảng thường cần dual-read/dual-write và backfill theo partition; không nên kỳ vọng một lệnh đổi schema sẽ hoàn nguyên dữ liệu đã ghi. TTL, tombstone và compaction khiến việc phục hồi bản ghi đã xóa đặc biệt nhạy cảm với backup và quy trình restore.
+**Cassandra:** query design ties tightly to partition and clustering keys. Changing keys or denormalizing tables usually requires dual-read/dual-write and per-partition backfill; never expect an `ALTER` command to revert written data. TTLs, tombstones, and compaction make recovering deleted rows particularly sensitive to backup and restore workflows.
 
-**Neo4j:** Với phép chuyển `(:Customer)-[:HAS_ADDRESS]->(:Address)` sang thuộc tính lồng trong node Customer, phải xét các địa chỉ dùng chung và mọi relationship khác trước khi xóa node Address. Nếu node gốc đã xóa, việc dựng lại graph đòi hỏi identity và cấu trúc quan hệ được lưu trước đó.
+**Neo4j:** when collapsing `(:Customer)-[:HAS_ADDRESS]->(:Address)` into nested properties on `Customer`, check for shared addresses and other relationships before deleting `Address` nodes. If original nodes were deleted, rebuilding the graph requires previously preserved identities and relationship structures.
 
-Đối với hệ thống kết hợp nhiều kho, phải đánh dấu **ranh giới nhất quán**: MongoDB có đơn hàng gốc, Redis giữ cache đơn hàng, Neo4j giữ quan hệ gợi ý, Cassandra giữ lịch sử sự kiện. Khôi phục từng kho về những thời điểm khác nhau có thể tạo trạng thái logic mâu thuẫn; cần biết kho nào là nguồn sự thật, sự kiện nào có thể replay, và kho dẫn xuất nào có thể rebuild.
+In multi-store architectures, mark **consistency boundaries**: MongoDB holds authoritative orders, Redis caches order summaries, Neo4j holds recommendation links, and Cassandra holds event history. Restoring different stores to different points in time produces logical contradictions; know which store is authoritative, which events can replay, and which derived stores can rebuild.
 
-## 9. Tình huống thực tế: lệnh quay về V1 bị từ chối
+## 9. Real-World Scenario: When a V1 Revert Is Rejected
 
-Giả sử hệ thống Java lưu khách hàng trong MongoDB và Redis cache hồ sơ:
+Suppose a Java system stores customers in MongoDB and caches profiles in Redis:
 
-1. **09:00:** V1 đang chạy; trường `email` tồn tại, Redis chứa bản cache tương thích V1.
-2. **09:15:** Deploy phiên bản chuyển tiếp: đọc cả `email` và `contacts.primaryEmail`, ghi cả hai trường, backfill theo lô; Redis dùng namespace cache mới để tránh sai định dạng.
-3. **09:45:** Đối soát cho thấy dữ liệu D1 và D2 nhất quán. Bật cờ ưu tiên đọc `contacts.primaryEmail`.
-4. **10:00:** Bật tính năng thêm nhiều email phụ. Một số người dùng tạo `secondaryEmails`; đó là trạng thái V1 không biểu diễn được.
-5. **10:12:** Bản V2 lỗi khi gửi email. Tự động quay lại V1 gốc có nguy cơ bỏ qua email phụ và khiến hành vi gửi thông báo sai.
+1. **09:00:** V1 is running; `email` exists, Redis caches V1-compatible entries.
+2. **09:15:** Deploy transitional release: reads both `email` and `contacts.primaryEmail`, dual-writes both, backfills in batches; Redis uses a new cache namespace to prevent format clashes.
+3. **09:45:** Reconciliation shows D1 and D2 align. Toggle flag preferring reads from `contacts.primaryEmail`.
+4. **10:00:** Enable multi-secondary-email feature. Some users add `secondaryEmails`—a state V1 cannot represent.
+5. **10:12:** V2 hits an email-sending bug. Automatically reverting to original V1 risks ignoring secondary emails and misbehaving on notifications.
 
-Lúc 10:12, runbook phải tắt ngay tính năng gây lỗi, ngăn sinh dữ liệu mới không tương thích, sau đó thống kê những khách hàng có email phụ. Nếu có bản V1 đã được vá để đọc hoặc bỏ qua có chủ đích những trường mới mà không làm hỏng invariant, có thể triển khai bản tương thích đó sau khi kiểm tra. Nếu chưa có, nên **roll forward** bằng bản V2 sửa lỗi gửi email; giữ nguyên dữ liệu email phụ và xử lý an toàn cache theo namespace.
+At 10:12, the runbook must immediately disable the faulty feature, stop generating new incompatible records, and count customers with secondary emails. If a patched V1 exists that intentionally reads or safely ignores new fields without breaking invariants, that compatible build may be deployed after verification. Otherwise, **roll forward** with a fixed V2 for email delivery, preserving secondary email data and safely isolating caches by namespace.
 
-Nếu V2 đã xóa `email` và dừng ghi trường cũ, ranh giới rollback còn chặt hơn: cần dựng D1 từ D2 theo phép ánh xạ có kiểm soát trước khi bản V1 đọc được. Khi phép ánh xạ không tồn tại hoặc dữ liệu chưa được sao lưu, phải báo rõ không thể khôi phục chính xác thay vì gọi restore snapshot cũ là “rollback không mất dữ liệu”.
+If V2 had already deleted `email` and stopped writing the old field, the rollback boundary is even tighter: D1 must be reconstructed from D2 via a controlled mapping before V1 can read it. Where no mapping exists or backups were not taken, report clearly that exact recovery is impossible rather than calling an old snapshot restore a "lossless rollback."
 
-## 10. Diễn tập, kiểm chứng và tiêu chí hoàn tất
+## 10. Drills, Verification, and Completion Criteria
 
-Kế hoạch rollback chỉ đáng tin sau khi đã chạy thử với dữ liệu giả lập và các trường hợp bất thường:
+A rollback plan is trustworthy only after testing against synthetic data and fault scenarios:
 
-- **Kiểm tra tương thích:** V1 và V2 đọc/ghi bản ghi cũ, bản ghi mới, document thiếu trường, sai kiểu, trạng thái enum mới và bản ghi đang được backfill; xác minh cả các batch job và consumer.
-- **Kiểm tra idempotency:** chạy backfill hai lần, ngắt giữa chừng rồi chạy lại; kết quả nghiệp vụ không đổi và không ghi đè cập nhật mới.
-- **Kiểm tra đồng thời:** cho hai phiên bản cùng ghi một khách hàng, kiểm tra phiên bản trường và bất biến D1/D2; nếu không thể chứng minh an toàn, phải chọn một writer hoặc đóng ghi trong lúc cutover.
-- **Kiểm tra lỗi từng phần:** mô phỏng MongoDB thành công nhưng Redis/Cassandra/Neo4j thất bại, event trùng hoặc giao sai thứ tự; xác nhận replay, dedup và bù lỗi.
-- **Thử restore cô lập:** đo RTO thực tế, điểm phục hồi đáp ứng RPO, độ nhất quán snapshot và khả năng đối soát những giao dịch sau snapshot; không coi “đã có file backup” là đã kiểm chứng.
-- **Kiểm tra hiệu năng:** quan sát p95/p99 latency, lỗi đọc/ghi, replication lag, backlog sự kiện, tốc độ migration và tác động khi Redis phải làm ấm lại.
+- **Compatibility tests:** V1 and V2 reading/writing old records, new records, missing fields, wrong types, new enum states, and records mid-backfill; verify batch jobs and consumers too.
+- **Idempotency tests:** run backfill twice and interrupt mid-run then resume; business results remain unchanged without overwriting newer updates.
+- **Concurrency tests:** run both versions writing the same customer concurrently, checking field versions and D1/D2 invariants; if safety cannot be proven, enforce a single writer or freeze writes during cutover.
+- **Partial-failure tests:** simulate MongoDB succeeding while Redis/Cassandra/Neo4j fails, plus duplicate or out-of-order events; verify replay, deduplication, and compensation.
+- **Isolated restore drill:** measure actual RTO, verify recovery points meet RPO, check snapshot consistency, and test reconciling post-snapshot transactions; never equate "backup file exists" with "restore verified."
+- **Performance tests:** monitor p95/p99 latency, read/write errors, replication lag, event backlogs, migration throughput, and Redis cache-warming impact.
 
-Trước khi kết thúc cửa sổ rollback, nhóm triển khai nên có bảng xác nhận:
+Before closing the rollback window, the deployment team should verify a sign-off table:
 
-| Câu hỏi quyết định | Điều kiện đạt |
+| Decision Question | Pass Condition |
 | --- | --- |
-| Có thể tắt tính năng D2 gây lỗi tức thời không? | Cờ đã được thử và tất cả writer liên quan tôn trọng cờ |
-| V1 đích có đọc được dữ liệu hiện tại không? | Bộ kiểm thử tương thích trên dữ liệu đại diện và đối soát production đạt |
-| Còn dữ liệu V2 không thể biểu diễn ở V1 không? | Không, hoặc đã có xử lý tương thích không làm mất dữ liệu |
-| D1 và D2 có đồng bộ không? | Thống kê thiếu/lệch bằng 0 hoặc ngoại lệ đã phân loại và xử lý |
-| Snapshot và nhật ký phục hồi có dùng được không? | Đã restore thử, xác định điểm khôi phục và cách giữ ghi mới |
-| Sau rollback, hệ thống có thể tiếp tục ghi an toàn không? | Các producer/consumer, cache và background job đã được kiểm tra |
-| Ai xác nhận thành công và khi nào đóng sự cố? | Có người chịu trách nhiệm, tiêu chí quan sát và biên bản quyết định |
+| Can faulty D2 features be disabled immediately? | Flags tested and honored by all relevant writers |
+| Can target V1 read current data? | Compatibility suite on representative data and production reconciliation pass |
+| Does V1-unrepresentable V2 data remain? | None, or lossless compatibility handling is in place |
+| Are D1 and D2 synchronized? | Missing/mismatched count is 0 or exceptions are dispositioned |
+| Are snapshots and recovery logs usable? | Isolated restore tested; recovery point and post-snapshot merge defined |
+| Can the system continue writing safely post-rollback? | Producers, consumers, caches, and background jobs verified |
+| Who confirms success and closes the incident? | Designated owner, observability criteria, and decision record |
 
-### Bài tập áp dụng
+### Applied Exercise
 
-Một dịch vụ Java chuyển dữ liệu đơn hàng từ document MongoDB chứa danh sách mặt hàng sang nhiều bảng Cassandra để tối ưu truy vấn, đồng thời Redis giữ cache tổng tiền. Sau khi chuyển 60% dữ liệu, đội vận hành phát hiện một lỗi làm tròn tổng tiền, còn Cassandra đã nhận thêm một số cập nhật trạng thái đơn hàng chưa được đồng bộ về MongoDB.
+A Java service migrates orders from MongoDB documents containing line-item arrays into multiple Cassandra tables for query optimization, while Redis caches order totals. At 60% completion, operations discovers a total-amount rounding bug, while Cassandra has already accepted new order-status updates not yet synced back to MongoDB.
 
-Hãy xây dựng kế hoạch gồm: (1) xác định nguồn sự thật cho đơn hàng, tổng tiền và trạng thái; (2) tắt những writer không tương thích; (3) thu thập checkpoint/event và đối soát dữ liệu chuyển một phần; (4) đánh giá có thể rollback ứng dụng mà vẫn giữ Cassandra hay phải roll forward; (5) xác định cách xử lý cache Redis và tiêu chí xác nhận không mất đơn hàng mới.
+Build a plan covering: (1) identifying the source of truth for orders, totals, and statuses; (2) halting incompatible writers; (3) collecting checkpoints/events and reconciling partially migrated data; (4) evaluating whether to roll back the app while keeping Cassandra or roll forward; (5) handling the Redis cache and criteria proving no new orders are lost.
 
-**Tiêu chí đánh giá:** kế hoạch phải nêu ranh giới mất dữ liệu, cách tránh ghi đè các cập nhật sau migration, cách kiểm tra idempotency và cách chứng minh RPO/RTO. Câu trả lời chỉ ghi “restore backup và deploy JAR cũ” là chưa đủ, vì không giải quyết các cập nhật phát sinh trong thời gian chuyển đổi.
+**Evaluation criteria:** the plan must state data-loss boundaries, prevent overwriting post-migration updates, verify idempotency, and prove RPO/RTO. Answering solely "restore backup and deploy old JAR" is insufficient because it ignores updates that arrived during the migration window.
 
-## 11. Những nguyên tắc cần giữ
+## 11. Principles to Uphold
 
-Rollback đáng tin cậy được **thiết kế từ trước lúc migration**, bằng tương thích hai chiều có giới hạn, giữ bản biểu diễn cũ đủ lâu, backfill có thể chạy lại và quan sát được. Khi đã xóa dữ liệu gốc, tạo trạng thái mà phiên bản cũ không hiểu, hoặc hết hạn bản sao có thể phục hồi, khả năng quay về có thể mất vĩnh viễn. Khi đó, sửa lỗi tiến lên với dữ liệu hiện có thường bảo toàn thông tin tốt hơn.
+Reliable rollback is **engineered before migration begins** through bounded bidirectional compatibility, retaining old representations long enough, and re-runnable, observable backfills. Once original data is deleted, V1-incompatible states are created, or recoverable copies expire, rollback capability may be permanently lost. At that point, rolling forward over existing data usually preserves information better.
 
-Với MongoDB, Redis, Cassandra và Neo4j, kỹ thuật backup, schema evolution và driver là công cụ hỗ trợ; quyết định rollback chỉ hợp lệ khi chứng minh được **dữ liệu hiện tại vẫn đáp ứng hợp đồng của ứng dụng đích** và quá trình chuyển đổi không vi phạm những invariant nghiệp vụ.
+Across MongoDB, Redis, Cassandra, and Neo4j, backup tools, schema evolution, and drivers are supporting mechanics; a rollback decision is valid only when you prove **current data still satisfies the target build's contract** and the transition does not violate business invariants.

@@ -1,30 +1,30 @@
-# Lưu dấu vết người phê duyệt, thao tác thực thi và thay đổi khẩn cấp
+# Tracking Approvers, Execution Actions, and Emergency Changes
 
-## 1. Vì sao cần một chuỗi bằng chứng cho mỗi lần triển khai?
+## 1. Why Does Every Deployment Need an Evidence Chain?
 
-Một lần triển khai production có nhiều hành động nối tiếp nhau: người đề xuất thay đổi, người review code, người phê duyệt release, pipeline build artifact, deployment controller gọi API cloud hoặc Kubernetes, load balancer chuyển traffic và service bắt đầu xử lý request. Khi có incident, chỉ biết rằng deployment đã thất bại là chưa đủ. Đội vận hành cần trả lời:
+A production deployment involves a sequence of connected actions: someone proposes a change, someone reviews the code, someone approves the release, a pipeline builds an artifact, a deployment controller calls cloud or Kubernetes APIs, a load balancer shifts traffic, and the service begins handling requests. During an incident, merely knowing that a deployment failed is not enough. Operations teams must be able to answer:
 
-- Ai yêu cầu thay đổi và vì sao?
-- Ai review nội dung, ai phê duyệt môi trường production?
-- Người phê duyệt đã xem đúng commit, artifact và phạm vi triển khai nào?
-- Danh tính nào thực sự gọi lệnh hoặc API để thay đổi hệ thống?
-- Hệ thống đã nhận yêu cầu gì, vào lúc nào và kết quả ra sao?
-- Trạng thái runtime có khớp với thay đổi đã được duyệt không?
-- Nếu là emergency change, ai kích hoạt quyền khẩn cấp, quyền đó tồn tại bao lâu và đã được hậu kiểm chưa?
+- Who requested the change and why?
+- Who reviewed the contents, and who approved the production environment?
+- Exactly which commit, artifact, and deployment scope did the approver inspect?
+- Which identity actually ran the command or API call that changed the system?
+- What request did the system receive, at what time, and with what result?
+- Does runtime state match the approved change?
+- If it was an emergency change, who activated emergency privileges, how long did those privileges last, and was a post-incident review completed?
 
-Một quy trình kiểm soát tốt nối được ba lớp bằng chứng:
+A sound control process links three layers of evidence:
 
-1. **Approval evidence:** bằng chứng một người có thẩm quyền đã cho phép thay đổi cụ thể.
-2. **Execution evidence:** bằng chứng người hoặc workload identity nào đã thực hiện hành động cụ thể.
-3. **Outcome evidence:** bằng chứng hệ thống thực tế đã thay đổi và kết quả sau thay đổi.
+1. **Approval evidence:** proof that an authorized person permitted a specific change.
+2. **Execution evidence:** proof of which human or workload identity executed a specific action.
+3. **Outcome evidence:** proof of how the actual system changed and the state afterward.
 
-Pull request được approve chỉ chứng minh code đã được review theo quy trình. Nó không tự chứng minh artifact nào đã được deploy, ai đã kích hoạt production deployment hay cluster đã nhận đúng manifest. Tương tự, log lệnh deploy thành công không chứng minh người chạy có quyền phê duyệt.
+An approved pull request proves only that code was reviewed according to process. It does not prove which artifact was deployed, who triggered the production deployment, or whether the cluster received the right manifest. Likewise, a log line saying a deploy command succeeded does not prove the caller held approval authority.
 
-Mục tiêu là tạo được một chuỗi truy vết liên tục từ yêu cầu thay đổi đến trạng thái runtime, kể cả trong tình huống triển khai bình thường, rollback hoặc xử lý khẩn cấp.
+The objective is a continuous traceability chain from change request to runtime state—covering normal deployments, rollbacks, and emergency interventions alike.
 
-## 2. Mô hình chuỗi bằng chứng
+## 2. Evidence Chain Model
 
-Một change record nên có một định danh duy nhất, ví dụ CHG-2026-00421. Định danh này được truyền qua pull request, CI build, approval request, deployment job, cloud/Kubernetes audit event và incident record.
+Every change record should have a unique identifier, such as `CHG-2026-00421`. This identifier flows through pull requests, CI builds, approval requests, deployment jobs, cloud/Kubernetes audit events, and incident records.
 
 ~~~mermaid
 flowchart TD
@@ -41,85 +41,85 @@ flowchart TD
     L --> I[Incident investigation and compliance review]
 ~~~
 
-Mỗi mắt xích cần ghi reference tới mắt xích trước:
+Each link must reference the preceding link:
 
-| Mắt xích | Bằng chứng cần lưu | Liên kết |
+| Link | Evidence to Store | Reference Key |
 | --- | --- | --- |
-| Change request | Change ID, lý do, owner, risk, ticket | Change ID |
+| Change request | Change ID, reason, owner, risk, ticket | Change ID |
 | Code review | PR ID, commit SHA, reviewer, review decision | Change ID + commit SHA |
-| Build | Build ID, source SHA, artifact digest, test result | Change ID + commit SHA + digest |
+| Build | Build ID, source SHA, artifact digest, test results | Change ID + commit SHA + digest |
 | Approval | Approver identity, scope, environment, expiry, decision | Change ID + digest |
 | Execution | Actor identity, workload identity, command/action, target, timestamps | Change ID + deployment ID |
 | Runtime audit | Cloud/Kubernetes request, resource, result, actor | Deployment ID + resource ID |
-| Outcome | Health, traffic, error, rollout status, rollback result | Deployment ID + release ID |
+| Outcome | Health, traffic, errors, rollout status, rollback result | Deployment ID + release ID |
 
-Không nên dùng tên release hoặc tag có thể thay đổi làm khóa truy vết duy nhất. Commit SHA, artifact digest, deployment ID và resource identity giúp phân biệt chính xác lần triển khai.
+Do not rely on mutable release names or tags as the sole trace key. Commit SHAs, artifact digests, deployment IDs, and resource identities distinguish each deployment unambiguously.
 
-## 3. Phân biệt người yêu cầu, người phê duyệt và người thực thi
+## 3. Distinguishing Requesters, Approvers, and Executors
 
-Một thay đổi có thể liên quan tới nhiều danh tính:
+A single change may involve several identities:
 
-| Danh tính | Vai trò | Ví dụ bằng chứng |
+| Identity | Role | Evidence Example |
 | --- | --- | --- |
-| Requester | Đề xuất thay đổi và cung cấp lý do | Change ticket, PR author |
-| Reviewer | Đánh giá code, cấu hình, test và rủi ro | Review decision, comments |
-| Approver | Cho phép triển khai vào môi trường hoặc phạm vi cụ thể | Environment approval |
-| Executor | Kích hoạt hoặc thực hiện thao tác | User/session/API identity |
-| Workload identity | Pipeline/controller thực hiện hành động tự động | OIDC subject, service account |
-| Observer | Theo dõi và xác nhận kết quả | Release verification record |
+| Requester | Proposes the change and provides justification | Change ticket, PR author |
+| Reviewer | Evaluates code, configuration, tests, and risk | Review decision, comments |
+| Approver | Authorizes deployment to a specific environment or scope | Environment approval |
+| Executor | Triggers or performs the operation | User/session/API identity |
+| Workload identity | Pipeline/controller executing automated actions | OIDC subject, service account |
+| Observer | Monitors and confirms the outcome | Release verification record |
 
-Một người có thể giữ nhiều vai trò trong hệ thống nhỏ, nhưng chính sách cần xác định trường hợp nào phải tách biệt. Với production hoặc thay đổi rủi ro cao, nên yêu cầu approver độc lập với người tạo thay đổi và người có quyền sửa artifact.
+One individual may hold multiple roles in small systems, yet policy must define when separation is required. For production or high-risk changes, require an approver independent from both the change author and anyone authorized to modify artifacts.
 
-Không ghi mọi hành động dưới một tài khoản dùng chung như deploy-admin. Nếu pipeline dùng workload identity, log cần lưu cả identity của workload lẫn người đã khởi chạy pipeline hoặc phê duyệt deployment.
+Do not record every action under a shared account like `deploy-admin`. When a pipeline uses a workload identity, logs must capture both the workload identity and the human who triggered the pipeline or approved the deployment.
 
-## 4. Xác thực danh tính và phiên làm việc
+## 4. Identity and Session Authentication
 
-### 4.1. Human identity
+### 4.1. Human Identity
 
-Danh tính con người cần được liên kết với identity provider tập trung, tài khoản cá nhân và MFA. Không dùng tài khoản dùng chung cho phê duyệt production hoặc break-glass.
+Human identities must tie to a centralized identity provider, individual accounts, and MFA. Never use shared accounts for production approvals or break-glass actions.
 
-Bằng chứng xác thực có thể gồm:
+Authentication evidence can include:
 
-- User ID ổn định từ identity provider.
-- Authentication method và MFA status.
-- Session ID hoặc sign-in correlation ID.
-- Thời điểm đăng nhập, thời điểm hết hạn.
-- Thiết bị hoặc network context theo chính sách riêng tư.
-- Impersonation/delegation nếu có.
+- Stable user ID from the identity provider.
+- Authentication method and MFA status.
+- Session ID or sign-in correlation ID.
+- Login timestamp and expiration timestamp.
+- Device or network context per privacy policy.
+- Impersonation/delegation details if applicable.
 
-Chỉ lưu các thuộc tính cần thiết cho audit. Không ghi mật khẩu, MFA code, access token, refresh token hoặc private key.
+Store only attributes needed for auditing. Never log passwords, MFA codes, access tokens, refresh tokens, or private keys.
 
-### 4.2. Workload identity
+### 4.2. Workload Identity
 
-CI/CD runner, deployment controller và automation nên dùng workload identity riêng, có quyền tối thiểu và thời hạn ngắn. Ví dụ:
+CI/CD runners, deployment controllers, and automation should use dedicated, least-privilege, short-lived workload identities, such as:
 
-- OIDC federation từ CI runner tới cloud role.
-- Kubernetes service account gắn với workload cụ thể.
-- Managed identity của cloud service.
-- Short-lived credential do secrets broker cấp.
+- OIDC federation from CI runners to cloud roles.
+- Kubernetes service accounts bound to specific workloads.
+- Cloud service managed identities.
+- Short-lived credentials issued by a secrets broker.
 
-Không dùng access key dài hạn được copy giữa nhiều pipeline. Nếu credential bị lộ, rất khó xác định pipeline hoặc lần chạy nào đã dùng nó.
+Never share long-lived access keys copied across multiple pipelines. If such a credential leaks, determining which pipeline or run used it becomes very difficult.
 
-### 4.3. Ghi nhận impersonation và delegated action
+### 4.3. Recording Impersonation and Delegated Actions
 
-Nếu operator impersonate user, assume role hoặc dùng delegated credential, audit event phải giữ cả principal ban đầu và principal hiệu lực. Cần biết ai bắt đầu phiên, ai được đại diện và quyền nào đã được sử dụng.
+If an operator impersonates a user, assumes a role, or uses delegated credentials, audit events must preserve both the original principal and the effective principal. You must know who started the session, who was represented, and which privileges were exercised.
 
-## 5. Approval phải gắn với đúng artifact và phạm vi triển khai
+## 5. Approvals Must Bind to the Exact Artifact and Deployment Scope
 
-Approval chỉ có ý nghĩa khi biết approver đã duyệt chính xác điều gì. Một approval record nên ràng buộc:
+An approval is meaningful only when you know precisely what the approver approved. An approval record should bind:
 
-- Change ID và PR/commit SHA.
-- Artifact digest hoặc immutable image digest.
-- Service, environment, cluster/account/project và region.
-- Deployment strategy và traffic scope.
-- Database migration hoặc config revision liên quan.
-- Test, security scan và policy result.
-- Risk classification và rollback plan.
-- Approver identity, decision, timestamp và expiry.
+- Change ID and PR/commit SHA.
+- Artifact digest or immutable image digest.
+- Service, environment, cluster/account/project, and region.
+- Deployment strategy and traffic scope.
+- Related database migrations or config revisions.
+- Test, security scan, and policy results.
+- Risk classification and rollback plan.
+- Approver identity, decision, timestamp, and expiry.
 
-Ví dụ: approver duyệt artifact orders-api với digest sha256:abc... vào production cluster A. Nếu pipeline build lại artifact khác digest hoặc thay target sang cluster B, approval cũ không còn đủ cơ sở để áp dụng.
+For example, an approver approves `orders-api` with digest `sha256:abc...` for production cluster A. If the pipeline rebuilds a different digest or changes the target to cluster B, the previous approval no longer covers the deployment.
 
-### 5.1. Approval envelope
+### 5.1. Approval Envelope
 
 ~~~yaml
 changeId: CHG-2026-00421
@@ -151,45 +151,45 @@ approval:
   expiresAt: 2026-11-30T18:20:00Z
 ~~~
 
-Đây là ví dụ dữ liệu minh họa, không phải schema chuẩn của một CI provider. Trong hệ thống thật, approval phải được ký hoặc lưu trong kho có kiểm soát và tham chiếu tới artifact digest thực tế.
+This is an illustrative data example, not a standard schema for a specific CI provider. In real systems, approvals must be signed or stored in a controlled store and bound to the actual artifact digest.
 
-### 5.2. Approval hết hạn hoặc bị vô hiệu
+### 5.2. Expired or Invalidated Approvals
 
-Approval nên có expiry và điều kiện vô hiệu:
+Approvals should carry an expiry and invalidation conditions:
 
-- Artifact digest thay đổi.
-- Commit SHA thay đổi sau review.
-- Target environment hoặc region thay đổi.
-- Deployment scope vượt quá traffic/risk đã duyệt.
-- Security scan hoặc policy result hết hạn.
-- Change window đóng hoặc có incident/freeze mới.
+- Artifact digest changes.
+- Commit SHA changes after review.
+- Target environment or region changes.
+- Deployment scope exceeds approved traffic/risk.
+- Security scans or policy results expire.
+- The change window closes or a new incident/freeze begins.
 
-Không tái sử dụng approval cũ cho một artifact mới chỉ vì tên version giống nhau.
+Never reuse an old approval for a new artifact merely because the version name is the same.
 
-## 6. Separation of duties và cấp phê duyệt theo rủi ro
+## 6. Separation of Duties and Risk-Based Approval Tiers
 
-Không phải mọi thay đổi đều cần cùng số người phê duyệt. Phân loại dựa trên phạm vi tác động, dữ liệu, khả năng rollback và ảnh hưởng tới người dùng.
+Not every change needs the same number of approvers. Classify based on blast radius, data sensitivity, rollback feasibility, and user impact.
 
-| Mức rủi ro | Ví dụ | Kiểm soát phê duyệt gợi ý |
+| Risk Level | Example | Suggested Approval Controls |
 | --- | --- | --- |
-| Thấp | Thay đổi tài liệu hoặc cấu hình không ảnh hưởng runtime | Peer review hoặc owner approval |
-| Trung bình | Deploy service không đổi schema hoặc quyền truy cập | Reviewer độc lập và deployment policy |
-| Cao | Thay đổi database, auth, network hoặc payment flow | Service owner + approver độc lập; kiểm tra rollback |
-| Rất cao | Thay đổi production-wide, dữ liệu nhạy cảm hoặc security boundary | Hai người phê duyệt độc lập, change window và giám sát trực tiếp |
+| Low | Documentation or config change with no runtime impact | Peer review or owner approval |
+| Medium | Service deployment with no schema or access changes | Independent reviewer and deployment policy |
+| High | Changes to databases, auth, networking, or payment flows | Service owner + independent approver; rollback verification |
+| Very High | Production-wide changes, sensitive data, or security boundaries | Two independent approvers, change window, and live supervision |
 
-Các nguyên tắc:
+Principles:
 
-- Người tạo PR không tự approve PR của chính mình khi policy yêu cầu independent review.
-- Người có quyền thay đổi artifact không được tự sửa kết quả approval.
-- Approver không được phê duyệt một phạm vi rộng hơn nội dung đã review.
-- Quyền production admin không đồng nghĩa quyền approve mọi change.
-- Emergency path phải có chính sách riêng, thời hạn và hậu kiểm.
+- PR authors do not self-approve their own PRs when policy requires independent review.
+- People authorized to modify artifacts cannot alter approval outcomes.
+- Approvers cannot approve a scope broader than what was reviewed.
+- Production admin access does not automatically grant authority to approve any change.
+- Emergency paths require dedicated policies, time limits, and post-incident reviews.
 
-Tách quyền không có nghĩa mọi thao tác đều cần nhiều người bấm nút. Có thể tự động hóa kiểm tra và chỉ yêu cầu con người phê duyệt các quyết định có rủi ro hoặc phạm vi phù hợp.
+Separation of duties does not mean every action needs multiple people clicking buttons. Automated checks can verify compliance, reserving human approval for decisions matching appropriate risk and scope.
 
-## 7. Vòng đời một change và trạng thái approval
+## 7. Change Lifecycle and Approval States
 
-Một change có thể đi qua các trạng thái:
+A change may transition through these states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -211,72 +211,72 @@ stateDiagram-v2
     Rejected --> [*]
 ~~~
 
-Mỗi lần chuyển trạng thái cần actor, timestamp, lý do và reference tới bằng chứng. Không sửa đè lịch sử approval; nếu approver thu hồi quyết định, tạo event mới ghi rõ revoke và lý do.
+Every state transition requires an actor, timestamp, reason, and evidence reference. Never overwrite approval history; if an approver revokes a decision, append a new event explicitly recording the revocation and reason.
 
-Một deployment bị hủy hoặc thất bại vẫn cần giữ record. Nếu chỉ lưu các lần deploy thành công, audit không thể giải thích các thao tác đã xảy ra trước khi thất bại.
+Canceled or failed deployments must still retain records. Storing only successful deployments leaves audits unable to explain actions leading up to a failure.
 
-## 8. Review code và approval triển khai là hai quyết định khác nhau
+## 8. Code Review and Deployment Approval Are Two Distinct Decisions
 
-Code review trả lời: thay đổi trong repository có hợp lý, dễ hiểu và đạt tiêu chuẩn kỹ thuật không?
+Code review answers: is the repository change sound, understandable, and compliant with engineering standards?
 
-Deployment approval trả lời: artifact cụ thể này có được phép chạy ở environment và phạm vi cụ thể vào thời điểm này không?
+Deployment approval answers: is this specific artifact permitted to run in this specific environment and scope at this time?
 
-Một PR có thể được merge nhưng deployment vẫn chờ change window, security scan, database approval hoặc production approver. Ngược lại, emergency rollback có thể được kích hoạt theo runbook đã phê duyệt trước, nhưng vẫn cần ghi lại ai đã kích hoạt và điều kiện nào được thỏa mãn.
+A PR may be merged while deployment still awaits a change window, security scan, database approval, or production approver. Conversely, an emergency rollback may be triggered under a pre-approved runbook, yet must still record who triggered it and which conditions were met.
 
-Nên giữ riêng các record:
+Maintain separate records for:
 
-- PR review approvals và branch protection result.
-- Build/test/security scan attestation.
-- Environment approval.
+- PR review approvals and branch protection outcomes.
+- Build/test/security scan attestations.
+- Environment approvals.
 - Deployment execution.
-- Runtime audit và post-deployment verification.
+- Runtime audits and post-deployment verification.
 
-## 9. Bằng chứng từ CI/CD pipeline
+## 9. Evidence from CI/CD Pipelines
 
-CI/CD pipeline cần lưu:
+CI/CD pipelines must retain:
 
-- Pipeline ID, job ID và runner identity.
-- Repository, branch, commit SHA và PR ID.
-- Build artifact digest và provenance.
-- Test suite, result, report reference và timestamp.
-- Security scan/SBOM/signature/policy result.
-- Approval request ID và approver decision.
-- Deployment target, strategy, parameters và rollout step.
-- Start/end time, exit status và output reference.
+- Pipeline ID, job ID, and runner identity.
+- Repository, branch, commit SHA, and PR ID.
+- Build artifact digest and provenance.
+- Test suites, results, report references, and timestamps.
+- Security scan/SBOM/signature/policy results.
+- Approval request ID and approver decisions.
+- Deployment target, strategy, parameters, and rollout steps.
+- Start/end times, exit statuses, and output references.
 
-### 9.1. Artifact provenance
+### 9.1. Artifact Provenance
 
-Artifact nên có provenance cho biết được build từ source nào, bởi pipeline nào và với dependency/toolchain nào. Digest giúp xác định chính xác nội dung được triển khai.
+Artifacts should carry provenance showing which source built them, via which pipeline, and with which dependencies/toolchain. Digests identify the exact deployed contents.
 
-Nếu pipeline build lại cùng source nhưng dependency hoặc build environment thay đổi, digest có thể khác. Approval gắn với digest giúp tránh việc một artifact khác được deploy dưới approval cũ.
+If a pipeline rebuilds the same source after dependencies or build environments change, the digest may change. Binding approvals to digests prevents a different artifact from being deployed under an old approval.
 
-### 9.2. Log pipeline không thay thế audit control plane
+### 9.2. Pipeline Logs Do Not Replace Control-Plane Audits
 
-Pipeline log ghi lại điều pipeline dự định thực hiện và kết quả command. Cloud provider hoặc Kubernetes API audit ghi lại request thực tế tới control plane. Hai nguồn cần được liên kết bằng deployment ID, identity, timestamp và resource ID.
+Pipeline logs record what the pipeline intended to do and command outputs. Cloud provider or Kubernetes API audits record the actual requests received by the control plane. Correlate both sources using deployment IDs, identities, timestamps, and resource IDs.
 
-Nếu pipeline nói đã scale deployment lên 10 replicas nhưng Kubernetes audit chỉ cho thấy request bị từ chối, outcome phải ghi là thất bại. Nếu operator thay đổi trực tiếp sau pipeline, control-plane audit phải làm lộ ra hành động ngoài pipeline.
+If a pipeline claims it scaled a deployment to 10 replicas while Kubernetes audit shows the request was denied, the outcome must be recorded as failed. If an operator makes manual edits after the pipeline runs, control-plane audits must expose the out-of-band change.
 
-## 10. Bằng chứng thực thi và audit event
+## 10. Execution Evidence and Audit Events
 
-Một execution event nên ghi:
+An execution event should record:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| eventId | ID duy nhất của audit event |
-| changeId | Liên kết change request |
-| deploymentId | Liên kết một lần thực thi |
-| actor | User hoặc workload identity khởi chạy |
-| effectivePrincipal | Principal thực sự có quyền tại thời điểm gọi |
-| action | Hành động như apply, update, scale, route, rollback |
-| target | Account, cluster, namespace, service, resource |
-| artifactDigest | Artifact được triển khai |
-| before/after reference | Snapshot hoặc diff trước/sau |
-| requestedAt/startedAt/completedAt | Timeline |
-| result | Accepted, denied, succeeded, failed hoặc partial |
-| reason/ticket | Lý do và change reference |
-| correlationId | Liên kết log, trace và incident |
+| `eventId` | Unique ID of the audit event |
+| `changeId` | Links to the change request |
+| `deploymentId` | Links to a single execution |
+| `actor` | Initiating user or workload identity |
+| `effectivePrincipal` | Principal actually holding permissions at call time |
+| `action` | Action such as apply, update, scale, route, rollback |
+| `target` | Account, cluster, namespace, service, resource |
+| `artifactDigest` | Deployed artifact |
+| `before/after reference` | Before/after snapshot or diff |
+| `requestedAt/startedAt/completedAt` | Timeline |
+| `result` | Accepted, denied, succeeded, failed, or partial |
+| `reason/ticket` | Justification and change reference |
+| `correlationId` | Links logs, traces, and incidents |
 
-Ví dụ audit event:
+Example audit event:
 
 ~~~json
 {
@@ -305,15 +305,15 @@ Ví dụ audit event:
 }
 ~~~
 
-Không đưa access token, secret, private key hoặc toàn bộ payload nhạy cảm vào audit event. Dùng reference tới kho bằng chứng được bảo vệ nếu cần lưu diff hoặc output chi tiết.
+Never put access tokens, secrets, private keys, or full sensitive payloads into audit events. Reference a protected evidence store when detailed diffs or outputs must be kept.
 
-### 10.1. Ghi cả hành động bị từ chối
+### 10.1. Log Denied Actions Too
 
-Denied action là tín hiệu quan trọng: có thể là lỗi quyền, thao tác nhầm hoặc hành vi dò tìm. Ghi actor, target, action, policy decision và lý do từ chối. Không chỉ thu thập hành động thành công.
+Denied actions are critical signals: they may indicate permission bugs, operator errors, or probing behavior. Log the actor, target, action, policy decision, and denial reason rather than collecting only successful actions.
 
-### 10.2. Phân biệt request, acceptance và outcome
+### 10.2. Distinguish Request, Acceptance, and Outcome
 
-API trả HTTP 200 hoặc command exit code 0 có thể chỉ có nghĩa control plane đã nhận yêu cầu. Ví dụ rollout controller vẫn cần thời gian để tạo Pod, health check và cập nhật endpoint. Ghi riêng:
+An HTTP 200 API response or command exit code 0 may mean only that the control plane accepted the request. The rollout controller still needs time to create Pods, pass health checks, and update endpoints. Record separately:
 
 - Request accepted.
 - Reconciliation/operation started.
@@ -322,55 +322,55 @@ API trả HTTP 200 hoặc command exit code 0 có thể chỉ có nghĩa control
 - Traffic shifted.
 - Business verification passed.
 
-## 11. Cloud control-plane audit
+## 11. Cloud Control-Plane Audits
 
-Cloud provider có audit log cho các hành động quản trị như tạo, sửa hoặc xóa resource, thay IAM policy, security group, load balancer, database configuration và secret reference.
+Cloud providers emit audit logs for administrative operations such as creating, modifying, or deleting resources, or altering IAM policies, security groups, load balancers, database configurations, and secret references.
 
-Các nguồn thường gặp:
+Common sources:
 
-| Nền tảng | Nguồn audit control plane | Ví dụ cần truy vết |
+| Platform | Control-Plane Audit Source | Examples to Trace |
 | --- | --- | --- |
-| AWS | CloudTrail management events | IAM, Auto Scaling, load balancer, deployment resource |
-| Azure | Activity Log và resource-specific diagnostic logs | Role assignment, VM/VMSS, network, deployment operation |
-| Google Cloud | Cloud Audit Logs | IAM, instance group, backend service, project/resource update |
-| Private cloud | API gateway, virtualization manager và platform audit | VM lifecycle, network policy, image/template changes |
+| AWS | CloudTrail management events | IAM, Auto Scaling, load balancers, deployment resources |
+| Azure | Activity Log and resource-specific diagnostic logs | Role assignments, VM/VMSS, networking, deployment operations |
+| Google Cloud | Cloud Audit Logs | IAM, instance groups, backend services, project/resource updates |
+| Private cloud | API gateway, virtualization manager, and platform audits | VM lifecycle, network policies, image/template changes |
 
-Phân biệt control-plane audit với data-plane access log. CloudTrail management event cho biết ai thay đổi bucket policy; S3 data event có thể cho biết ai đọc/ghi object. Azure Activity Log không thay thế log truy cập ứng dụng; GCP Admin Activity không thay thế Data Access logs.
+Distinguish control-plane audits from data-plane access logs. CloudTrail management events show who changed a bucket policy; S3 data events show who read or wrote objects. Azure Activity Log does not replace application access logs; GCP Admin Activity does not replace Data Access logs.
 
-### 11.1. Những trường cần liên kết
+### 11.1. Fields to Correlate
 
 - Principal/user/service account.
-- API action/method và resource name.
-- Source IP hoặc caller context theo chính sách.
-- Request ID và provider event ID.
+- API action/method and resource name.
+- Source IP or caller context per policy.
+- Request ID and provider event ID.
 - Result/status/error code.
-- Timestamp và region/project/account.
-- Delegated/assumed role hoặc impersonated principal.
+- Timestamp and region/project/account.
+- Delegated/assumed role or impersonated principal.
 
-### 11.2. Kiểm tra thay đổi ngoài pipeline
+### 11.2. Detecting Out-of-Pipeline Changes
 
-Định kỳ đối chiếu cloud audit events với deployment registry. Nếu có resource change không có deployment ID/change ID hợp lệ, tạo drift/security alert. Có thể là thao tác console khẩn cấp, automation khác hoặc hành động trái phép; cần điều tra thay vì tự động gán nhãn là incident.
+Periodically reconcile cloud audit events against the deployment registry. If a resource change lacks a valid deployment ID/change ID, raise a drift/security alert. It might be an emergency console fix, another automation tool, or unauthorized activity; investigate rather than labeling it an incident blindly.
 
-## 12. Kubernetes audit và runtime evidence
+## 12. Kubernetes Audits and Runtime Evidence
 
-Kubernetes API server audit ghi nhận các request tới control plane. Các trường quan trọng gồm user, verb, resource, namespace, object reference, request URI, source IP, user agent, response status và audit stage.
+Kubernetes API server audits record requests to the control plane. Key fields include user, verb, resource, namespace, object reference, request URI, source IP, user agent, response status, and audit stage.
 
-### 12.1. Audit stages
+### 12.1. Audit Stages
 
-Audit event có thể xuất hiện ở các stage như RequestReceived, ResponseStarted, ResponseComplete và Panic. Tùy audit backend, một request có thể có nhiều record theo stage. Dùng request audit ID để nhóm các record thuộc cùng thao tác.
+Audit events can appear at stages such as `RequestReceived`, `ResponseStarted`, `ResponseComplete`, and `Panic`. Depending on the audit backend, one request can emit multiple stage records. Use the request audit ID to group records belonging to the same operation.
 
-### 12.2. Audit level
+### 12.2. Audit Levels
 
-| Level | Nội dung chính | Khi dùng |
+| Level | Primary Content | When to Use |
 | --- | --- | --- |
-| None | Không ghi event phù hợp rule | Chỉ dùng cho loại request đã đánh giá rõ |
-| Metadata | Ghi metadata request, không ghi request/response body | Secret hoặc resource có dữ liệu nhạy cảm |
-| Request | Ghi metadata và request body | Chỉ dùng khi body không chứa dữ liệu nhạy cảm |
-| RequestResponse | Ghi cả request và response body | Debug có kiểm soát, phạm vi hẹp và retention ngắn |
+| None | Do not log events matching the rule | Only for explicitly evaluated request types |
+| Metadata | Logs request metadata, omitting request/response bodies | Secrets or resources holding sensitive data |
+| Request | Logs metadata and request body | Only when bodies contain no sensitive data |
+| RequestResponse | Logs both request and response bodies | Controlled debugging with narrow scope and short retention |
 
-Không bật RequestResponse rộng cho Secrets, ConfigMaps hoặc resource có thể chứa credential. Audit policy cần được thiết kế theo data classification và dung lượng log.
+Never enable `RequestResponse` broadly for `Secrets`, `ConfigMaps`, or resources that may contain credentials. Design audit policies around data classification and log volume.
 
-### 12.3. Ví dụ audit policy tối giản
+### 12.3. Minimal Audit Policy Example
 
 ~~~yaml
 apiVersion: audit.k8s.io/v1
@@ -389,119 +389,119 @@ rules:
   - level: Metadata
 ~~~
 
-Đây là ví dụ khởi điểm. Cấu hình thực tế cần bổ sung rule theo user, namespace, resource, verb và stage; thứ tự rule rất quan trọng vì Kubernetes áp dụng rule phù hợp đầu tiên. Không coi policy mẫu này là cấu hình production đầy đủ.
+This is a starting illustration. Production configurations need rules tailored by user, namespace, resource, verb, and stage; rule order matters because Kubernetes applies the first matching rule. Do not treat this sample policy as a complete production configuration.
 
-### 12.4. Kubernetes audit không phải application audit
+### 12.4. Kubernetes Audit Is Not Application Audit
 
-Kubernetes audit ghi ai gọi API server để sửa Deployment hoặc mở pods/exec. Nó không tự ghi mọi thao tác bên trong process, câu lệnh SQL do ứng dụng chạy hoặc user cuối cùng thay đổi đơn hàng.
+Kubernetes audit records who called the API server to edit a Deployment or open `pods/exec`. It does not automatically record actions inside processes, SQL queries executed by the application, or end users modifying orders.
 
-Để có đầy đủ bằng chứng, kết hợp:
+For complete evidence, combine:
 
-- Kubernetes API audit.
-- Cloud control-plane audit.
+- Kubernetes API audits.
+- Cloud control-plane audits.
 - CI/CD deployment logs.
 - Container/runtime security events.
 - Application audit events.
-- Database audit và access logs.
+- Database audits and access logs.
 - Ingress/service mesh access logs.
 
-### 12.5. Liên kết desired state và live state
+### 12.5. Linking Desired State and Live State
 
-Với GitOps, lưu commit SHA của manifest/Helm values, controller reconciliation ID và live resource UID/generation. Nếu live state khác Git, tạo drift event có diff reference, actor và thời điểm.
+With GitOps, record the commit SHA of manifests/Helm values, controller reconciliation ID, and live resource UID/generation. If live state diverges from Git, emit a drift event containing a diff reference, actor, and timestamp.
 
-Không ghi đè audit log bằng trạng thái hiện tại. Cần giữ lịch sử để biết resource đã chuyển qua những trạng thái nào.
+Never overwrite audit logs with current state alone. History must be preserved to show every state transition a resource underwent.
 
-## 13. GitOps và kiểm soát thay đổi ngoài luồng
+## 13. GitOps and Controlling Out-of-Band Changes
 
-GitOps cung cấp lịch sử desired state, review và reconciliation. Nhưng Git history một mình không chứng minh mọi thay đổi runtime đều đến từ Git.
+GitOps provides desired-state history, reviews, and reconciliation. Yet Git history alone does not prove every runtime change originated from Git.
 
-Một chuỗi bằng chứng GitOps nên có:
+A GitOps evidence chain should capture:
 
-1. Commit/PR thay đổi manifest hoặc chart.
-2. Reviewer và merge decision.
-3. CI validation, policy result và artifact digest.
-4. GitOps controller nhận revision nào.
-5. Reconciliation operation và kết quả.
-6. Live resource generation/UID sau reconcile.
-7. Alert nếu có manual drift hoặc reconciliation failure.
+1. Commit/PR modifying manifests or charts.
+2. Reviewer and merge decision.
+3. CI validation, policy results, and artifact digest.
+4. Which revision the GitOps controller received.
+5. Reconciliation operations and outcomes.
+6. Live resource generation/UID post-reconciliation.
+7. Alerts upon manual drift or reconciliation failure.
 
-### 13.1. Manual change trên cluster
+### 13.1. Manual Cluster Changes
 
-Nếu operator sửa Deployment trực tiếp, Kubernetes audit ghi actor và request. GitOps controller có thể revert thay đổi theo policy. Nếu thay đổi khẩn cấp cần giữ lại, operator phải capture diff, lý do, ticket và thời gian; sau đó đưa thay đổi vào Git qua PR/hotfix để desired state phản ánh runtime.
+If an operator edits a Deployment directly, Kubernetes audit logs the actor and request. The GitOps controller may revert the change per policy. If an emergency change must remain, the operator must capture the diff, reason, ticket, and timestamp, then bring the change into Git via a PR/hotfix so desired state reflects runtime.
 
-Không tắt reconciliation lâu hơn mức cần thiết. Nếu buộc phải suspend controller, ghi rõ resource/scope, người phê duyệt, thời hạn, điều kiện resume và ai xác nhận sau đó.
+Never disable reconciliation longer than necessary. If suspending a controller is unavoidable, document the resource/scope, approver, deadline, resume conditions, and who will verify afterward.
 
-### 13.2. Drift reconciliation
+### 13.2. Drift Reconciliation
 
-Sau khi emergency change được codify:
+After codifying an emergency change:
 
-- So sánh live state với manifest đã merge.
-- Xác minh controller reconcile đúng commit.
-- Kiểm tra không còn manual field hoặc annotation ngoài ý muốn.
-- Đảm bảo rollback source và release metadata được cập nhật.
-- Đóng emergency exception khi drift bằng 0 hoặc có ngoại lệ được chấp thuận.
+- Compare live state against the merged manifest.
+- Verify the controller reconciles the exact commit.
+- Confirm no unintended manual fields or annotations remain.
+- Ensure rollback targets and release metadata are updated.
+- Close the emergency exception once drift reaches zero or an approved exception exists.
 
-## 14. Emergency change và break-glass access
+## 14. Emergency Changes and Break-Glass Access
 
-Emergency change được dùng khi cần giảm thiểu tác động đang diễn ra hoặc ngăn một rủi ro nghiêm trọng. Tính khẩn cấp có thể rút ngắn approval path, nhưng không xóa yêu cầu truy vết.
+Emergency changes are used to mitigate ongoing impact or prevent severe risk. Urgency may shorten the approval path, yet it never removes the traceability requirement.
 
-### 14.1. Khi nào được kích hoạt?
+### 14.1. When Is It Activated?
 
-Ví dụ:
+Examples:
 
-- Production outage ảnh hưởng lớn tới người dùng.
-- Security incident yêu cầu thu hồi credential hoặc chặn network path.
-- Data corruption đang tiếp diễn.
-- Deployment mới gây lỗi nghiêm trọng và cần rollback.
-- Dependency hoặc cloud resource sắp hết capacity, đe dọa availability.
+- Major production outage impacting users.
+- Security incident requiring immediate credential revocation or network blocking.
+- Active data corruption.
+- New deployment causing severe failures requiring rollback.
+- Dependency or cloud capacity near exhaustion, threatening availability.
 
-Không dùng emergency path để né code review, change window hoặc kiểm soát thường lệ vì tiện lợi.
+Never use the emergency path to bypass code review, change windows, or routine controls for convenience.
 
-### 14.2. Break-glass identity
+### 14.2. Break-Glass Identities
 
-Break-glass account/role cần:
+Break-glass accounts/roles require:
 
-- Danh tính cá nhân, không phải tài khoản dùng chung.
-- MFA mạnh và xác thực bổ sung theo chính sách.
-- Quyền giới hạn theo account/project/cluster và resource.
-- Credential/session thời hạn ngắn.
-- Justification bắt buộc gắn incident/change ID.
-- Alert ngay khi được kích hoạt.
-- Session/command recording nếu công cụ hỗ trợ.
-- Tự động revoke hoặc hết hạn.
-- Audit event gửi tới kho log độc lập với môi trường bị quản trị.
+- Individual identity, never a shared account.
+- Strong MFA and supplemental verification per policy.
+- Permissions constrained to specific accounts/projects/clusters and resources.
+- Short-lived credentials/sessions.
+- Mandatory justification tied to an incident/change ID.
+- Immediate alerts upon activation.
+- Session/command recording where supported by tooling.
+- Automatic revocation or expiration.
+- Audit events shipped to a log store independent of the managed environment.
 
-Không lưu credential khẩn cấp trong ticket, chat hoặc script. Cần kiểm thử quy trình break-glass định kỳ để chắc chắn có thể dùng khi identity provider chính gặp sự cố.
+Never store emergency credentials in tickets, chat, or scripts. Periodically test break-glass procedures to verify they work even when the primary identity provider is impaired.
 
-### 14.3. Emergency approval
+### 14.3. Emergency Approval
 
-Nếu tình huống cho phép, cần ít nhất một incident commander hoặc approver có thẩm quyền xác nhận:
+When the situation permits, at least one incident commander or authorized approver must confirm:
 
-- Lý do và tác động hiện tại.
-- Target và phạm vi thay đổi.
-- Hành động dự kiến và rollback/containment plan.
-- Người thực thi và người giám sát.
-- Thời điểm hết hiệu lực của quyền khẩn cấp.
+- Justification and current impact.
+- Target and scope of the change.
+- Planned actions and rollback/containment plan.
+- Executor and supervisor.
+- Expiration time for the emergency privileges.
 
-Trong sự cố cần phản ứng tức thời, runbook có thể cho phép một số hành động containment đã định nghĩa trước. Khi đó phải ghi điều kiện kích hoạt, actor, action và yêu cầu hậu kiểm sau sự cố.
+In incidents demanding immediate reaction, runbooks may pre-authorize specific containment actions. Even then, record the trigger condition, actor, action, and mandatory post-incident review.
 
-## 15. Ghi lại thao tác emergency change
+## 15. Recording Emergency Change Operations
 
-Trong quá trình xử lý, ghi lại:
+During remediation, record:
 
-- Incident ID và severity.
-- Người kích hoạt break-glass, MFA/session ID và approver.
-- Quyền được cấp, thời điểm cấp và revoke.
-- Resource/cluster/account/region bị tác động.
-- Lệnh/API/action thực hiện, tham số không nhạy cảm.
-- Before/after diff hoặc snapshot reference.
-- Thời điểm bắt đầu/kết thúc và kết quả từng bước.
-- Người xác minh health/business outcome.
-- Hành động bị từ chối hoặc thất bại.
+- Incident ID and severity.
+- Who activated break-glass, MFA/session ID, and approver.
+- Granted permissions, grant timestamp, and revocation timestamp.
+- Affected resources/clusters/accounts/regions.
+- Commands/APIs/actions executed with non-sensitive parameters.
+- Before/after diffs or snapshot references.
+- Step start/end times and outcomes.
+- Who verified health/business outcomes.
+- Denied or failed actions.
 
-Không chỉ chụp màn hình terminal. Screenshot có thể hữu ích nhưng khó tìm kiếm, xác minh tính toàn vẹn và liên kết với resource. Ưu tiên structured audit event, command transcript và provider audit logs; screenshot là bằng chứng bổ sung.
+Do not rely solely on terminal screenshots. Screenshots are hard to search, verify for integrity, or correlate to resources. Prefer structured audit events, command transcripts, and provider audit logs; treat screenshots as supplemental evidence.
 
-### 15.1. Ví dụ emergency action record
+### 15.1. Example Emergency Action Record
 
 ~~~json
 {
@@ -532,97 +532,97 @@ Không chỉ chụp màn hình terminal. Screenshot có thể hữu ích nhưng 
 }
 ~~~
 
-Ví dụ chỉ mô tả record. Giá trị before/after phải lấy từ bằng chứng runtime, không điền theo kế hoạch dự kiến.
+This example merely illustrates the record structure. Before/after values must come from runtime evidence, not pre-planned expectations.
 
-## 16. Đưa emergency change trở lại nguồn cấu hình chuẩn
+## 16. Returning Emergency Changes to the Standard Configuration Source
 
-Nếu thao tác khẩn cấp làm thay đổi runtime ngoài Git, cần codify thay đổi sau khi ổn định:
+If an emergency action altered runtime state outside Git, codify the change once stabilized:
 
-1. Export hoặc capture diff trước/sau.
-2. Loại bỏ runtime noise, generated fields và secret values.
-3. Xác định nguồn sở hữu cấu hình: Git manifest, Helm chart, Terraform, policy hoặc secret manager.
-4. Tạo branch/hotfix với change ID và incident ID.
-5. Review diff, chạy validation và policy checks.
-6. Merge theo emergency review policy.
-7. Chờ GitOps/controller reconcile desired state.
-8. So sánh live state với source sau reconcile.
-9. Revoke break-glass role/session và đóng exception.
-10. Liên kết PR, commit, deployment và incident record.
+1. Export or capture the before/after diff.
+2. Strip runtime noise, generated fields, and secret values.
+3. Identify the authoritative configuration source: Git manifest, Helm chart, Terraform, policy, or secret manager.
+4. Create a branch/hotfix referencing the change ID and incident ID.
+5. Review the diff, run validation, and execute policy checks.
+6. Merge per emergency review policy.
+7. Wait for GitOps/controllers to reconcile desired state.
+8. Compare live state with the source after reconciliation.
+9. Revoke break-glass roles/sessions and close exceptions.
+10. Link the PR, commit, deployment, and incident record.
 
-Không commit plaintext secret hoặc dữ liệu nhạy cảm vào Git. Nếu emergency action xoay vòng secret, chỉ commit secret reference/version và cập nhật secret manager theo quy trình riêng.
+Never commit plaintext secrets or sensitive data to Git. If an emergency action rotated a secret, commit only the secret reference/version and update the secret manager via its dedicated workflow.
 
-### 16.1. Nếu không thể codify ngay
+### 16.1. If Immediate Codification Is Not Possible
 
-Có thể cần giữ exception tạm thời khi source chưa hỗ trợ trạng thái mới hoặc thay đổi phụ thuộc quyết định incident. Khi đó phải có owner, lý do, scope, expiry, compensating control và lịch review. Exception không có thời hạn trở thành cấu hình ngoài luồng không kiểm soát.
+A temporary exception may be needed if the source format does not yet support the new state or the change depends on an ongoing incident decision. Record an owner, justification, scope, expiry, compensating controls, and review schedule. An unexpiring exception becomes uncontrolled configuration drift.
 
-## 17. Rollback cũng cần audit trail
+## 17. Rollbacks Also Require an Audit Trail
 
-Rollback là một hành động thay đổi production và cần có bằng chứng tương đương deployment:
+A rollback is a production-changing action and needs evidence equivalent to a forward deployment:
 
-- Change/deployment ID liên kết release gây lỗi.
-- Người hoặc workload identity kích hoạt rollback.
-- Approval hoặc runbook condition cho phép rollback.
+- Change/deployment ID linking to the failing release.
+- User or workload identity triggering the rollback.
+- Approval or runbook condition authorizing the rollback.
 - Target version/artifact digest.
-- Traffic weight hoặc resource revision trước/sau.
-- Database/schema compatibility check.
-- Thời điểm thực thi và kết quả health/business verification.
-- Side effect hoặc data reconciliation còn tồn tại.
+- Before/after traffic weights or resource revisions.
+- Database/schema compatibility verification.
+- Execution timestamp and health/business verification results.
+- Any remaining side effects or data reconciliation.
 
-Có thể pre-authorize rollback theo guardrail, ví dụ error rate vượt ngưỡng trong thời gian xác định. Nhưng phải ghi rõ guardrail, metric source, decision event và controller thực thi. Tự động rollback không có nghĩa là không cần audit.
+Rollbacks can be pre-authorized by guardrails—such as error rates exceeding a threshold for a set duration—yet the guardrail, metric source, decision event, and executing controller must still be logged. Automated rollback does not eliminate audit requirements.
 
-Không xóa record deployment thất bại sau khi rollback. Giữ cả hai để tái dựng trình tự và hiểu nguyên nhân.
+Never delete the failed deployment's record after rolling back. Keep both to reconstruct the timeline and understand root cause.
 
-## 18. Bảo vệ tính toàn vẹn của audit evidence
+## 18. Protecting the Integrity of Audit Evidence
 
-Audit log có giá trị khi có thể chứng minh log không bị sửa hoặc xóa trái phép. Không có một cơ chế đơn lẻ nào đảm bảo tuyệt đối, nên kết hợp nhiều lớp:
+Audit logs hold value only when you can prove they were not tampered with or deleted without authorization. No single mechanism is sufficient alone; combine multiple layers:
 
-- Gửi log tới central account/project hoặc hệ thống độc lập với workload.
-- Append-only hoặc immutable storage/WORM theo retention policy.
-- Tách quyền ghi log khỏi quyền xóa/đổi retention.
-- Bật audit cho chính hành động truy cập, export và thay đổi cấu hình log.
-- Hash hoặc ký batch/event nếu cần phát hiện sửa đổi.
-- Đồng bộ thời gian bằng nguồn tin cậy và lưu timestamp UTC.
-- Giữ raw event cùng normalized event để điều tra.
-- Sao lưu và kiểm thử khả năng khôi phục audit store.
+- Ship logs to a central account/project or system independent of the workloads.
+- Use append-only or immutable storage/WORM per retention policy.
+- Separate log-write permissions from deletion/retention-change permissions.
+- Audit accesses, exports, and configuration changes to the log store itself.
+- Hash or sign batches/events when tamper detection is required.
+- Synchronize clocks using a trusted time source and record UTC timestamps.
+- Retain raw events alongside normalized events for investigation.
+- Back up and test recovery of the audit store.
 
-### 18.1. Hash chain
+### 18.1. Hash Chains
 
-Một cách phát hiện thay đổi thứ tự hoặc nội dung là liên kết hash:
+One technique to detect reordering or content tampering is hash chaining:
 
 ~~~text
 eventHash[n] = SHA256(canonicalEvent[n] + eventHash[n-1])
 ~~~
 
-Nếu một event bị sửa hoặc xóa ở giữa chuỗi, hash các event sau sẽ không còn khớp. Cần bảo vệ anchor/checkpoint và signing key độc lập; nếu attacker có thể sửa cả log lẫn key thì hash chain đơn lẻ không đủ.
+If an event is altered or deleted mid-chain, subsequent hashes fail to match. Protect anchors/checkpoints and signing keys independently; if an attacker can modify both logs and keys, a hash chain alone is insufficient.
 
-### 18.2. Time synchronization
+### 18.2. Time Synchronization
 
-Đồng bộ thời gian trên runner, cluster nodes, cloud workloads và audit collector. Lưu timestamp UTC cùng source timestamp và ingestion timestamp nếu có. Clock skew có thể làm sai thứ tự giữa approval, execution và runtime event.
+Synchronize clocks across runners, cluster nodes, cloud workloads, and audit collectors. Store UTC timestamps alongside both source and ingestion timestamps where available. Clock skew can scramble ordering between approvals, executions, and runtime events.
 
-### 18.3. Không chỉ lưu bản tóm tắt
+### 18.3. Do Not Store Summaries Alone
 
-Normalized audit event thuận tiện cho truy vấn, nhưng giữ raw provider event và reference tới nguồn gốc. Khi schema parser thay đổi, có thể tái xử lý raw event để kiểm tra kết luận.
+Normalized audit events make querying convenient, yet keep raw provider events and references to original sources. When parser schemas change, raw events can be reprocessed to verify conclusions.
 
-## 19. Quyền truy cập, dữ liệu nhạy cảm và retention
+## 19. Access Rights, Sensitive Data, and Retention
 
-Audit logs có thể chứa username, IP, resource name, command argument và metadata nội bộ. Một số request body còn có thể chứa token hoặc dữ liệu khách hàng.
+Audit logs may contain usernames, IPs, resource names, command arguments, and internal metadata. Certain request bodies could even contain tokens or customer data.
 
-Nguyên tắc:
+Principles:
 
-- Không log secret, password, token, private key hoặc MFA code.
-- Redact payload nhạy cảm trước khi gửi tới SIEM.
-- Phân quyền đọc audit theo vai trò điều tra/compliance.
-- Ghi lại ai đọc, export hoặc thay đổi retention của audit store.
-- Dùng encryption at rest và in transit.
-- Xác định retention theo yêu cầu pháp lý, hợp đồng, bảo mật và điều tra.
-- Có legal hold khi incident hoặc investigation yêu cầu.
-- Xóa dữ liệu hết hạn theo chính sách và ghi lại việc xóa.
+- Never log secrets, passwords, tokens, private keys, or MFA codes.
+- Redact sensitive payloads before shipping to a SIEM.
+- Restrict audit read access to investigative/compliance roles.
+- Audit who reads, exports, or changes retention on the audit store.
+- Encrypt at rest and in transit.
+- Define retention according to legal, contractual, security, and investigative needs.
+- Enforce legal holds when incidents or investigations require them.
+- Purge expired data per policy and log the deletion.
 
-Không đặt một thời hạn retention chung cho mọi log. Control-plane audit, application business audit, debug log và security event có mục đích, chi phí và yêu cầu lưu trữ khác nhau.
+Do not apply a single blanket retention period across all logs. Control-plane audits, application business audits, debug logs, and security events differ in purpose, cost, and retention requirements.
 
-## 20. Correlation, monitoring và phát hiện thay đổi ngoài quy trình
+## 20. Correlation, Monitoring, and Detecting Out-of-Process Changes
 
-Một audit trail cần truy vấn được bằng:
+An audit trail must be queryable by:
 
 - Change ID / Incident ID.
 - PR ID / commit SHA.
@@ -633,125 +633,125 @@ Một audit trail cần truy vấn được bằng:
 - Resource UID/generation.
 - Correlation ID / trace ID.
 
-### 20.1. Các cảnh báo nên có
+### 20.1. Recommended Alerts
 
-- Production deployment không có approval hợp lệ.
-- Artifact digest khác digest được duyệt.
-- Thay đổi production ngoài deployment pipeline.
-- Break-glass role được kích hoạt hoặc không được revoke đúng hạn.
-- Role/IAM/security policy bị thay đổi ngoài change window.
-- Audit logging bị tắt, đổi policy hoặc đổi retention.
-- GitOps drift kéo dài quá thời hạn cho phép.
-- Deployment thất bại nhưng vẫn tiếp tục nhận traffic.
-- Rollback không có outcome verification.
+- Production deployment lacking valid approval.
+- Artifact digest mismatch against approved digest.
+- Production modification outside deployment pipelines.
+- Break-glass role activated or not revoked on time.
+- Role/IAM/security policy altered outside change windows.
+- Audit logging disabled, policy changed, or retention shortened.
+- GitOps drift persisting beyond permitted duration.
+- Failed deployment continuing to receive traffic.
+- Rollback missing outcome verification.
 
-### 20.2. SIEM và alert routing
+### 20.2. SIEM and Alert Routing
 
-Đưa audit events vào SIEM hoặc hệ thống phân tích tập trung. Alert cần có resource, actor, action, change ID và link tới raw evidence. Tránh alert chỉ ghi “unauthorized change” mà không chỉ ra resource hoặc principal liên quan.
+Forward audit events into a SIEM or centralized analytics system. Alerts must include resource, actor, action, change ID, and a link to raw evidence. Avoid vague alerts saying only "unauthorized change" without identifying the affected resource or principal.
 
-## 21. Runbook điều tra một thay đổi production
+## 21. Runbook for Investigating a Production Change
 
-Khi phát hiện thay đổi không mong muốn hoặc incident sau deployment:
+When an unexpected change or post-deployment incident occurs:
 
-1. Ghi incident ID, service, environment, resource và khoảng thời gian UTC.
-2. Tìm control-plane audit event theo resource ID, request ID và actor.
-3. Tìm deployment/pipeline record có cùng change ID hoặc deployment ID.
-4. Xác minh artifact digest có khớp approval envelope không.
-5. Kiểm tra PR, reviewer, approver, expiry và risk decision.
-6. So sánh before/after state hoặc manifest diff.
-7. Kiểm tra workload identity, assumed role và impersonation chain.
-8. Đối chiếu application, database, ingress và runtime logs.
-9. Xác định thao tác ngoài pipeline hoặc break-glass session.
-10. Thu thập evidence theo chain of custody và hạn chế sửa nguồn gốc.
-11. Chọn containment/rollback theo runbook và compatibility.
-12. Sau khắc phục, codify emergency change và đóng quyền tạm thời.
+1. Record the incident ID, service, environment, resource, and UTC timeframe.
+2. Query control-plane audit events by resource ID, request ID, and actor.
+3. Locate deployment/pipeline records sharing the change ID or deployment ID.
+4. Verify whether the artifact digest matches the approval envelope.
+5. Check the PR, reviewers, approvers, expiry, and risk decision.
+6. Compare before/after states or manifest diffs.
+7. Inspect workload identities, assumed roles, and impersonation chains.
+8. Cross-reference application, database, ingress, and runtime logs.
+9. Identify out-of-pipeline actions or break-glass sessions.
+10. Collect evidence following chain of custody without altering sources.
+11. Select containment/rollback per runbook and compatibility.
+12. After remediation, codify emergency changes and close temporary privileges.
 
-Nếu không tìm thấy approval record, không kết luận ngay là hành động trái phép. Có thể hệ thống chưa liên kết đúng ID hoặc nguồn log bị thiếu. Ghi rõ khoảng trống bằng chứng và điều tra nguồn còn lại.
+If no approval record is found, do not immediately assume unauthorized action. The system may simply lack matching IDs or have a missing log source. Document evidence gaps explicitly and investigate remaining sources.
 
-## 22. Bài thực hành: truy vết một emergency rollback
+## 22. Hands-On Exercise: Tracing an Emergency Rollback
 
-**Bối cảnh:** orders-api v2.8.0 được deploy vào production qua Canary rồi tăng lên 100%. Sau đó tỷ lệ 5xx tăng. On-call dùng break-glass role để rollback về v2.7.4. GitOps controller đang quản lý Deployment.
+**Scenario:** `orders-api` v2.8.0 was deployed to production via Canary and scaled to 100%. Afterward, 5xx errors spiked. The on-call engineer used a break-glass role to roll back to v2.7.4. A GitOps controller manages the Deployment.
 
-### Phần A – Xác minh approval
+### Part A – Verify Approval
 
-1. Tìm change ID, PR, commit SHA và artifact digest.
-2. Xác minh approver, thời gian duyệt, environment và scope.
-3. Kiểm tra digest thực tế có khớp approval envelope.
-4. Xác định deployment strategy và rollback target đã được duyệt.
+1. Locate change ID, PR, commit SHA, and artifact digest.
+2. Verify approver, approval timestamp, environment, and scope.
+3. Confirm the deployed digest matches the approval envelope.
+4. Identify the approved deployment strategy and rollback target.
 
-**Kết quả cần ghi:** approval evidence table.
+**Output to record:** approval evidence table.
 
-### Phần B – Truy vết execution
+### Part B – Trace Execution
 
-1. Tìm pipeline ID, runner identity và deployment ID.
-2. Tìm cloud/Kubernetes audit event cho lần deploy.
-3. Ghi actor, effective principal, resource, action và result.
-4. Xác định thời điểm traffic chuyển 5%, 50% và 100%.
-5. Liên kết metric 5xx với release ID.
+1. Locate pipeline ID, runner identity, and deployment ID.
+2. Locate cloud/Kubernetes audit events for the deployment.
+3. Record actor, effective principal, resource, action, and result.
+4. Determine timestamps for traffic shifts to 5%, 50%, and 100%.
+5. Correlate 5xx metrics with the release ID.
 
-**Kết quả cần ghi:** timeline từ approval đến runtime.
+**Output to record:** timeline from approval to runtime.
 
-### Phần C – Truy vết emergency rollback
+### Part C – Trace Emergency Rollback
 
-1. Xác định ai kích hoạt break-glass và ai phê duyệt.
-2. Ghi session ID, role, scope và expiry.
-3. Tìm command/API action và before/after Deployment image.
-4. Xác minh workload identity và Kubernetes audit actor.
-5. Kiểm tra health, traffic và business outcome sau rollback.
+1. Identify who activated break-glass and who approved it.
+2. Record session ID, role, scope, and expiry.
+3. Locate commands/API actions and before/after Deployment images.
+4. Verify workload identity and Kubernetes audit actor.
+5. Verify health, traffic, and business outcomes post-rollback.
 
-**Kết quả cần ghi:** emergency action record và rollback verification.
+**Output to record:** emergency action record and rollback verification.
 
-### Phần D – Codify và đóng incident
+### Part D – Codify and Close Incident
 
-1. Capture live diff và loại runtime-generated fields.
-2. Tạo hotfix PR gắn incident/change ID.
-3. Review, validate và merge source of truth.
-4. Xác minh GitOps reconcile đúng revision.
-5. Revoke break-glass access và đóng exception.
-6. Viết timeline, evidence links, root cause và follow-up actions.
+1. Capture the live diff and strip runtime-generated fields.
+2. Create a hotfix PR referencing the incident/change ID.
+3. Review, validate, and merge into the source of truth.
+4. Verify GitOps reconciles to the exact revision.
+5. Revoke break-glass access and close the exception.
+6. Write the timeline, evidence links, root cause, and follow-up actions.
 
-**Tiêu chí hoàn thành:** người học chứng minh được ai duyệt artifact nào, ai thực thi deployment/rollback, resource runtime đã đổi ra sao, kết quả được xác minh thế nào và emergency change đã trở lại nguồn cấu hình chuẩn.
+**Completion criteria:** learners demonstrate who approved which artifact, who executed the deployment/rollback, how runtime resources changed, how outcomes were verified, and how the emergency change was reconciled back into the canonical configuration source.
 
-## 23. Checklist lưu dấu vết approval, execution và emergency change
+## 23. Checklist for Tracking Approvals, Execution, and Emergency Changes
 
-### Approval
+### Approvals
 
-- [ ] Change ID liên kết PR, commit và incident/ticket.
-- [ ] Approver là danh tính cá nhân đã xác thực.
-- [ ] Approval ghi rõ service, environment, target và scope.
-- [ ] Approval gắn với artifact digest bất biến.
-- [ ] Có risk classification, test evidence và rollback plan.
-- [ ] Approval có expiry và bị vô hiệu khi artifact/scope thay đổi.
-- [ ] Separation of duties phù hợp mức rủi ro.
+- [ ] Change ID links PRs, commits, and incidents/tickets.
+- [ ] Approver is an authenticated individual identity.
+- [ ] Approval specifies service, environment, target, and scope.
+- [ ] Approval binds to an immutable artifact digest.
+- [ ] Risk classification, test evidence, and rollback plan exist.
+- [ ] Approval has an expiry and invalidates if artifact/scope changes.
+- [ ] Separation of duties matches risk level.
 
 ### Execution
 
-- [ ] Pipeline ID, job ID và workload identity được lưu.
-- [ ] Human initiator và effective principal được phân biệt.
-- [ ] Action, target, timestamps, result và correlation ID được ghi.
-- [ ] Cloud/Kubernetes audit được bật và gửi về central store.
-- [ ] Có before/after diff hoặc resource reference.
-- [ ] Hành động denied/failed cũng được ghi nhận.
-- [ ] Runtime outcome được xác minh, không chỉ dựa vào command exit code.
+- [ ] Pipeline ID, job ID, and workload identity are recorded.
+- [ ] Human initiator and effective principal are distinguished.
+- [ ] Action, target, timestamps, result, and correlation ID are logged.
+- [ ] Cloud/Kubernetes audits are enabled and shipped to a central store.
+- [ ] Before/after diffs or resource references exist.
+- [ ] Denied/failed actions are also logged.
+- [ ] Runtime outcomes are verified rather than relying solely on command exit codes.
 
-### Emergency change
+### Emergency Changes
 
-- [ ] Break-glass có MFA, scope hẹp và thời hạn ngắn.
-- [ ] Có incident ID, justification và approver/runbook condition.
-- [ ] Session/command/API actions được ghi lại.
-- [ ] Có alert khi quyền khẩn cấp được kích hoạt.
-- [ ] Có người xác minh outcome.
-- [ ] Live diff được capture và đưa về Git/source of truth.
-- [ ] Quyền tạm thời được revoke và exception được đóng.
-- [ ] Hậu kiểm có timeline, evidence và corrective actions.
+- [ ] Break-glass requires MFA, narrow scope, and short lifetime.
+- [ ] Incident ID, justification, and approver/runbook condition exist.
+- [ ] Session/command/API actions are recorded.
+- [ ] Alerts fire whenever emergency privileges activate.
+- [ ] An owner verifies the outcome.
+- [ ] Live diffs are captured and merged back into Git/source of truth.
+- [ ] Temporary privileges are revoked and exceptions closed.
+- [ ] Post-incident review includes timeline, evidence, and corrective actions.
 
-### Evidence protection
+### Evidence Protection
 
-- [ ] Audit logs được tập trung ngoài workload/account bị quản trị.
-- [ ] Có append-only/WORM hoặc cơ chế phát hiện sửa đổi.
-- [ ] Clock được đồng bộ và timestamp dùng UTC.
-- [ ] Secret/PII được redacted và access được phân quyền.
-- [ ] Retention, legal hold, backup và deletion policy được xác định.
-- [ ] Có cảnh báo khi audit logging hoặc retention bị thay đổi.
+- [ ] Audit logs are centralized outside the managed workloads/accounts.
+- [ ] Append-only/WORM storage or tamper detection is in place.
+- [ ] Clocks are synchronized and timestamps use UTC.
+- [ ] Secrets/PII are redacted and read access is restricted.
+- [ ] Retention, legal hold, backup, and deletion policies are defined.
+- [ ] Alerts fire if audit logging or retention settings change.
 
-**Ghi nhớ:** approval chứng minh ai cho phép thay đổi; execution audit chứng minh ai hoặc workload identity nào thực hiện; runtime evidence chứng minh hệ thống đã thay đổi ra sao. Ba lớp phải liên kết bằng change ID, deployment ID, artifact digest và resource identity. Emergency change cần break-glass có giới hạn, lưu thao tác, hậu kiểm và đưa cấu hình trở lại source of truth.
+**Key takeaway:** approval proves who permitted a change; execution audits prove which user or workload identity carried it out; runtime evidence proves how the system actually changed. All three layers must link via change ID, deployment ID, artifact digest, and resource identity. Emergency changes require bounded break-glass access, full action logging, post-incident review, and returning configuration to the source of truth.

@@ -1,21 +1,21 @@
-# Khóa lạc quan không dùng cột phiên bản và giới hạn của các cơ chế mở rộng trong Hibernate
+# Versionless Optimistic Locking and Limitations of Extended Mechanisms in Hibernate
 
-Thông thường, Hibernate dùng thuộc tính `@Version` để triển khai **optimistic locking** (*khóa lạc quan*). Mỗi lần cập nhật thành công, giá trị phiên bản được tăng lên; câu `UPDATE` có điều kiện kiểm tra phiên bản mà transaction đã đọc. Nếu một transaction khác đã cập nhật hàng trước đó, điều kiện không còn khớp và Hibernate phát hiện xung đột.
+Normally, Hibernate uses a `@Version` attribute to implement **optimistic locking**. On each successful update, the version value is incremented; the conditional `UPDATE` checks the version the transaction read. If another transaction updated the row beforehand, the condition no longer matches and Hibernate detects a conflict.
 
-Tuy nhiên, có những schema cũ không có cột version, hoặc ứng dụng không thể thêm cột mới. Hibernate cung cấp một phần mở rộng cho phép dùng **giá trị các thuộc tính đã đọc làm điều kiện kiểm tra** thay cho một version token. Cơ chế này thường được gọi là *versionless optimistic locking*.
+However, some legacy schemas lack a version column, or the application cannot add a new column. Hibernate provides an extension allowing **the read attribute values themselves to serve as the check condition** instead of a version token. This mechanism is commonly called *versionless optimistic locking*.
 
-Hai chiến lược chính là:
+The two main strategies are:
 
-- `OptimisticLockType.ALL`: kiểm tra các giá trị thuộc tính cũ của entity khi cập nhật.
-- `OptimisticLockType.DIRTY`: kiểm tra các giá trị cũ của những thuộc tính đang được thay đổi.
+- `OptimisticLockType.ALL`: checks the entity's old attribute values on update.
+- `OptimisticLockType.DIRTY`: checks the old values of only the attributes currently being changed.
 
-Đây là khả năng riêng của Hibernate, không phải cách ánh xạ optimistic locking di động chuẩn JPA. Nó hữu ích với một số schema legacy, nhưng có những giới hạn quan trọng về dữ liệu detached, thuộc tính không được so sánh, cập nhật đồng thời trên nhiều cột và các invariant nghiệp vụ.
+This is a Hibernate-specific capability, not a portable standard JPA optimistic locking mapping. It is useful for certain legacy schemas, yet has important limitations regarding detached data, unchecked attributes, concurrent updates across multiple columns, and business invariants.
 
-**Không có cột version không có nghĩa là không cần phát hiện xung đột.** Ứng dụng vẫn phải xác định chính xác trạng thái cũ nào được dùng để xác nhận rằng dữ liệu chưa thay đổi ngoài dự kiến.
+**Having no version column does not mean conflict detection is unnecessary.** The application must still determine exactly which old state is used to confirm data has not changed unexpectedly.
 
-## 1. Ôn lại optimistic locking với `@Version`
+## 1. Reviewing optimistic locking with `@Version`
 
-Giả sử bảng `product` có:
+Suppose table `product` has:
 
 ```sql
 CREATE TABLE product (
@@ -63,7 +63,7 @@ public class Product {
 }
 ```
 
-Khi Hibernate cập nhật entity, SQL có thể tương đương:
+When Hibernate updates the entity, SQL may be equivalent to:
 
 ```sql
 UPDATE product
@@ -73,17 +73,17 @@ WHERE id = 10
   AND version = 3;
 ```
 
-Nếu hàng vẫn có `version = 3`, update có thể thành công và version tăng lên 4. Nếu transaction khác đã cập nhật trước và version hiện tại là 4, điều kiện `WHERE version = 3` không còn khớp. Số hàng bị ảnh hưởng bằng 0, Hibernate phát hiện optimistic locking conflict.
+If the row still has `version = 3`, the update can succeed and version increments to 4. If another transaction updated earlier and current version is 4, `WHERE version = 3` no longer matches. Affected rows equal 0, and Hibernate detects an optimistic locking conflict.
 
-Điểm mạnh của cách này là **một token nhỏ đại diện cho trạng thái phiên bản của hàng**. Ứng dụng không cần so sánh mọi cột để biết một cập nhật đã xảy ra.
+The strength of this approach is **one small token representing the row's version state**. The application does not need to compare every column to know an update occurred.
 
-Nhưng có hệ thống không thể thay đổi schema để thêm `version`. Khi đó, Hibernate có thể so sánh giá trị cũ của các thuộc tính thay vì so sánh token.
+Yet some systems cannot alter schemas to add `version`. In that case, Hibernate can compare old attribute values instead of a token.
 
-## 2. Versionless optimistic locking hoạt động bằng cách nào?
+## 2. How does versionless optimistic locking work?
 
-Với versionless locking, Hibernate đưa giá trị đã đọc vào điều kiện `WHERE` của câu lệnh ghi.
+With versionless locking, Hibernate includes the previously read values in the `WHERE` clause of the write statement.
 
-Ví dụ entity đã đọc:
+Example entity read:
 
 ```text
 id          = 10
@@ -92,7 +92,7 @@ price       = 100.00
 description = "Mechanical"
 ```
 
-Transaction muốn đổi `price`. Thay vì chỉ kiểm tra `id`, Hibernate còn kiểm tra một hoặc nhiều giá trị cũ:
+A transaction wants to change `price`. Instead of checking only `id`, Hibernate also checks one or more old values:
 
 ```sql
 UPDATE product
@@ -103,7 +103,7 @@ WHERE id = 10
   AND description = 'Mechanical';
 ```
 
-Nếu một transaction khác đã sửa một giá trị thuộc phạm vi kiểm tra, điều kiện có thể không còn khớp. Hibernate dựa vào số hàng cập nhật để nhận biết xung đột.
+If another transaction modified a value within the checked scope, the predicate may no longer match. Hibernate uses the updated row count to recognize the conflict.
 
 ```mermaid
 sequenceDiagram
@@ -118,21 +118,21 @@ sequenceDiagram
     DB-->>T1: 1 row updated
     T2->>DB: UPDATE ... WHERE old values match
     DB-->>T2: 0 rows updated
-    Note over T2: Hibernate nhận diện stale state/conflict
+    Note over T2: Hibernate detects stale state/conflict
 ```
 
-Khác biệt so với `@Version`:
+Differences compared to `@Version`:
 
-- Không có một cột version tăng sau mỗi lần cập nhật.
-- SQL có thể chứa nhiều điều kiện so sánh giá trị cũ.
-- Kết quả kiểm tra phụ thuộc vào những thuộc tính được đưa vào predicate.
-- Nếu giá trị cũ đã thay đổi rồi lại trở về đúng giá trị ban đầu, so sánh theo giá trị có thể không nhận ra lịch sử cập nhật đó.
+- There is no version column incrementing after each update.
+- SQL may contain many old-value comparison predicates.
+- Check results depend on which attributes are included in the predicate.
+- If an old value changed and then reverted back to the exact initial value, value-based comparison may fail to detect that update history.
 
-Hibernate cung cấp hai phạm vi so sánh phổ biến là `ALL` và `DIRTY`.
+Hibernate provides two common comparison scopes: `ALL` and `DIRTY`.
 
-## 3. `OptimisticLockType.ALL`: so sánh toàn bộ trạng thái thuộc tính
+## 3. `OptimisticLockType.ALL`: comparing the entire attribute state
 
-Đặt annotation Hibernate trên entity:
+Place the Hibernate annotation on the entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -159,7 +159,7 @@ public class Product {
 }
 ```
 
-Với `ALL`, Hibernate dùng các giá trị cũ của những thuộc tính persistent phù hợp để kiểm tra trạng thái hàng. Câu SQL minh họa khi đổi giá:
+With `ALL`, Hibernate uses the old values of eligible persistent attributes to verify row state. Illustrative SQL when changing price:
 
 ```sql
 UPDATE product
@@ -170,44 +170,44 @@ WHERE id = 10
   AND description = 'Mechanical';
 ```
 
-Tên và mô tả không thay đổi vẫn có thể xuất hiện trong điều kiện `WHERE`. Mục tiêu là phát hiện bất kỳ thay đổi nào trong phạm vi thuộc tính được kiểm tra kể từ khi trạng thái ban đầu được đọc.
+Unchanged name and description can still appear in the `WHERE` clause. The goal is detecting any change across the checked attributes since initial state was read.
 
-### 3.1. ALL phát hiện cả thay đổi ở thuộc tính không được sửa trong T1
+### 3.1. ALL even detects changes on attributes not edited by T1
 
-Giả sử T1 chỉ sửa `price`, còn T2 chỉ sửa `description`:
+Suppose T1 edits only `price`, while T2 edits only `description`:
 
 ```text
-Trạng thái ban đầu:
+Initial state:
   name = Keyboard
   price = 100.00
   description = Mechanical
 
-T1 đọc trạng thái trên và sửa price = 120.00.
-T2 đọc trạng thái trên và sửa description = Compact.
+T1 reads the state above and updates price = 120.00.
+T2 reads the state above and updates description = Compact.
 ```
 
-T1 chạy update trước. Sau khi T1 commit, hàng có `description = Compact`. Khi T2 cố cập nhật, điều kiện ALL vẫn yêu cầu `description = Mechanical`, nên không còn khớp.
+T1 runs its update first. After T1 commits, the row has `description = Compact`. When T2 attempts to update, the ALL predicate still requires `description = Mechanical`, so it no longer matches.
 
-Kết quả: T2 bị phát hiện xung đột, dù hai transaction sửa hai thuộc tính khác nhau.
+Result: T2 suffers a conflict even though the two transactions edited two different attributes.
 
-Đây là hành vi **bảo thủ**: bất kỳ thay đổi nào trong phạm vi so sánh đều có thể khiến transaction sau phải đọc lại và quyết định lại.
+This is **conservative** behavior: any change within the comparison scope can force the later transaction to reload and re-decide.
 
-### 3.2. Khi nào ALL hữu ích?
+### 3.2. When is ALL useful?
 
-`ALL` có thể phù hợp khi:
+`ALL` can fit when:
 
-- Schema legacy không có version column.
-- Entity có số lượng thuộc tính vừa phải.
-- Mọi thay đổi trên cùng hàng cần được phát hiện, kể cả thay đổi ở thuộc tính khác với thuộc tính đang sửa.
-- Ứng dụng chấp nhận conflict nhiều hơn và có quy trình xử lý/retry rõ ràng.
+- A legacy schema lacks a version column.
+- The entity has a moderate number of attributes.
+- Any modification to the same row must be detected, even edits to attributes other than the one being updated.
+- The application tolerates more conflicts and has a clear handling/retry workflow.
 
-Nó không tự tạo ra một snapshot transaction trên nhiều hàng, cũng không bảo vệ mọi invariant của domain. Phạm vi chính là kiểm tra những giá trị hàng được ánh xạ và tham gia cơ chế locking.
+It does not create a multi-row transaction snapshot by itself, nor does it protect every domain invariant. Its scope is checking the mapped row values that participate in the locking mechanism.
 
-## 4. `OptimisticLockType.DIRTY`: chỉ kiểm tra thuộc tính đang thay đổi
+## 4. `OptimisticLockType.DIRTY`: checking only changed attributes
 
-`DIRTY` thu hẹp điều kiện kiểm tra vào những thuộc tính Hibernate xác định là dirty trong lần cập nhật hiện tại.
+`DIRTY` narrows the predicate to only the attributes Hibernate identifies as dirty during the current update.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -244,9 +244,9 @@ public class Product {
 }
 ```
 
-`@DynamicUpdate` yêu cầu Hibernate chỉ đưa những cột cần cập nhật vào phần `SET` của SQL. Với chiến lược `DIRTY`, đây là phần cấu hình quan trọng để các cập nhật ở những thuộc tính khác nhau không vô tình ghi lại giá trị cũ của nhau.
+`@DynamicUpdate` instructs Hibernate to include only modified columns in the SQL `SET` clause. With the `DIRTY` strategy, this configuration is essential so updates to different attributes do not accidentally write back each other's old values.
 
-Nếu T1 chỉ đổi `price`, SQL minh họa:
+If T1 changes only `price`, illustrative SQL:
 
 ```sql
 UPDATE product
@@ -255,7 +255,7 @@ WHERE id = 10
   AND price = 100.00;
 ```
 
-Nếu T2 chỉ đổi `description`, SQL có thể là:
+If T2 changes only `description`, SQL may be:
 
 ```sql
 UPDATE product
@@ -264,31 +264,31 @@ WHERE id = 10
   AND description = 'Mechanical';
 ```
 
-Hai điều kiện không kiểm tra thuộc tính mà transaction kia đang sửa. Vì vậy, cả hai update có thể thành công và giữ lại cả hai thay đổi.
+Neither predicate checks the attribute the other transaction is editing. Consequently, both updates can succeed and preserve both changes.
 
-### 4.1. DIRTY cho phép cập nhật đồng thời các thuộc tính khác nhau
+### 4.1. DIRTY allows concurrent updates to different attributes
 
 Timeline:
 
 ```text
-Ban đầu: price=100, description=Mechanical
+Initial: price=100, description=Mechanical
 
-T1: đổi price
+T1: changes price
     WHERE id=10 AND price=100
     SET price=120
 
-T2: đổi description
+T2: changes description
     WHERE id=10 AND description=Mechanical
     SET description=Compact
 ```
 
-Sau khi T1 cập nhật, giá trị `description` vẫn là `Mechanical`, nên điều kiện của T2 vẫn khớp. T2 có thể cập nhật thành công mà không ghi đè giá mới của T1, vì `@DynamicUpdate` chỉ ghi cột description.
+After T1 updates, `description` is still `Mechanical`, so T2's predicate still matches. T2 updates successfully without overwriting T1's new price, because `@DynamicUpdate` writes only the `description` column.
 
-Đây là ưu điểm của `DIRTY` khi nhiều người dùng sửa các phần dữ liệu độc lập trên cùng một hàng.
+This is the advantage of `DIRTY` when multiple users edit independent pieces of data on the same row.
 
-### 4.2. DIRTY vẫn phát hiện hai transaction sửa cùng thuộc tính
+### 4.2. DIRTY still detects two transactions editing the same attribute
 
-Nếu cả T1 và T2 cùng sửa `price` từ giá trị ban đầu 100:
+If both T1 and T2 edit `price` from initial value 100:
 
 ```sql
 -- T1:
@@ -302,15 +302,15 @@ SET price = 130.00
 WHERE id = 10 AND price = 100.00;
 ```
 
-Sau khi T1 thành công, `price` không còn bằng 100. T2 cập nhật 0 hàng và Hibernate phát hiện conflict.
+After T1 succeeds, `price` no longer equals 100. T2 updates 0 rows and Hibernate detects a conflict.
 
-Vì vậy `DIRTY` không có nghĩa “không kiểm tra xung đột”. Nó kiểm tra theo **những thuộc tính transaction đang sửa**, nên ít xung đột hơn `ALL` khi các cập nhật độc lập.
+Thus `DIRTY` does not mean "skip conflict checks." It checks against **the attributes the current transaction is modifying**, causing fewer conflicts than `ALL` when updates are independent.
 
-## 5. Vì sao `DIRTY` cần `@DynamicUpdate`?
+## 5. Why does `DIRTY` require `@DynamicUpdate`?
 
-Giả sử Hibernate chỉ kiểm tra thuộc tính dirty trong `WHERE` nhưng vẫn ghi mọi cột trong `SET`.
+Suppose Hibernate checks only dirty attributes in `WHERE` yet still writes all columns in `SET`.
 
-T1 sửa `price`; T2 sửa `description`. Nếu T1 commit trước, T2 có thể gửi một câu SQL kiểu:
+T1 edits `price`; T2 edits `description`. If T1 commits first, T2 might send SQL like:
 
 ```sql
 UPDATE product
@@ -321,9 +321,9 @@ WHERE id = 10
   AND description = 'Mechanical';
 ```
 
-Điều kiện chỉ kiểm tra description, nhưng phần SET lại ghi `price = 100` — giá trị cũ T2 đã đọc. Như vậy T2 có thể ghi đè giá mới của T1, dù hai transaction sửa hai thuộc tính khác nhau.
+The predicate checks only description, yet the SET clause writes `price = 100` — the old value T2 read. Thus T2 can overwrite T1's new price, even though the two transactions edited different attributes.
 
-`@DynamicUpdate` tránh tình huống đó bằng cách chỉ ghi các cột thực sự dirty:
+`@DynamicUpdate` prevents this by writing only actually dirty columns:
 
 ```sql
 UPDATE product
@@ -332,41 +332,41 @@ WHERE id = 10
   AND description = 'Mechanical';
 ```
 
-Vì thế, khi dùng `OptimisticLockType.DIRTY`, cấu hình `@DynamicUpdate` là phần đi cùng quan trọng của chiến lược.
+Therefore, when using `OptimisticLockType.DIRTY`, configuring `@DynamicUpdate` is a critical companion to the strategy.
 
-### 5.1. Dynamic update có đánh đổi riêng
+### 5.1. Dynamic update has its own trade-offs
 
-`@DynamicUpdate` khiến Hibernate sinh nhiều hình dạng SQL tùy tập thuộc tính thay đổi. Điều này có thể:
+`@DynamicUpdate` causes Hibernate to generate multiple SQL shapes depending on which attributes changed. This can:
 
-- Giảm số cột bị ghi không cần thiết.
-- Tránh ghi đè các thay đổi ở thuộc tính khác trong trường hợp DIRTY.
-- Tăng số biến thể câu SQL, ảnh hưởng statement cache hoặc JDBC batching.
-- Tăng công việc tạo SQL động ở runtime.
+- Reduce unnecessary column writes.
+- Prevent overwriting changes to other attributes in the DIRTY case.
+- Increase the number of SQL variants, impacting statement caches or JDBC batching.
+- Add runtime overhead for dynamic SQL generation.
 
-Không bật `@DynamicUpdate` trên mọi entity chỉ vì thấy nó có vẻ tiết kiệm. Đánh giá dựa trên số thuộc tính, workload và chiến lược locking thực tế.
+Do not enable `@DynamicUpdate` on every entity just because it looks economical. Evaluate based on attribute count, workload, and actual locking strategy.
 
-## 6. So sánh ALL và DIRTY qua hai transaction
+## 6. Comparing ALL and DIRTY across two transactions
 
-Bảng sau giả định cùng một hàng ban đầu và hai transaction thay đổi hai thuộc tính khác nhau:
+The table assumes the same initial row and two transactions modifying two different attributes:
 
-| Tiêu chí | `ALL` | `DIRTY` + `@DynamicUpdate` |
+| Criterion | `ALL` | `DIRTY` + `@DynamicUpdate` |
 |---|---|---|
-| Thuộc tính trong `WHERE` | Các thuộc tính persistent tham gia kiểm tra | Các thuộc tính dirty của update hiện tại |
-| Sửa hai field khác nhau | Transaction thứ hai thường conflict nếu transaction thứ nhất đổi field thuộc phạm vi ALL | Có thể cùng thành công |
-| Sửa cùng một field | Phát hiện conflict khi giá trị cũ không còn khớp | Phát hiện conflict khi giá trị cũ của field dirty không còn khớp |
-| Nguy cơ ghi đè field khác | Thấp hơn do kiểm tra toàn bộ trạng thái; vẫn phụ thuộc SQL và mapping | Cần dynamic update để chỉ ghi field dirty |
-| Mức conflict | Bảo thủ, có thể nhiều false conflict theo nghĩa nghiệp vụ | Ít conflict hơn, cho phép cập nhật độc lập |
-| Bảo vệ invariant nhiều field | Có thể phát hiện thay đổi khác field trên cùng hàng | Có thể cho cả hai update qua dù invariant kết hợp bị vi phạm |
-| Cột version | Không cần | Không cần |
-| Chuẩn JPA | Không, Hibernate extension | Không, Hibernate extension |
+| Attributes in `WHERE` | Eligible persistent attributes participate in check | Dirty attributes of current update |
+| Editing two different fields | Second transaction usually conflicts if first modified a field within ALL scope | Both can succeed |
+| Editing the same field | Detects conflict when old value no longer matches | Detects conflict when dirty field's old value no longer matches |
+| Risk of overwriting other fields | Lower due to checking full state; still depends on SQL and mapping | Needs dynamic update to write only dirty fields |
+| Conflict level | Conservative; may cause more business-level false conflicts | Fewer conflicts; allows independent updates |
+| Multi-field invariant protection | Can detect changes to other fields on the same row | Can let both updates pass even if combined invariant breaks |
+| Version column | Not required | Not required |
+| Standard JPA | No, Hibernate extension | No, Hibernate extension |
 
-“False conflict” ở đây có nghĩa là hai thao tác nghiệp vụ có thể độc lập nhưng ALL vẫn yêu cầu một transaction phải thử lại vì một field khác đã đổi. Đây không phải lỗi của cơ chế; đó là mức kiểm soát bảo thủ mà ứng dụng đã chọn.
+"False conflict" here means two business operations may be independent, yet ALL still forces one transaction to retry because another field changed. That is not a bug in the mechanism; it is the conservative check level the application chose.
 
-## 7. Cấu hình `@SelectBeforeUpdate` và entity detached
+## 7. Configuring `@SelectBeforeUpdate` and detached entities
 
-Khi entity đã detached, Hibernate có thể thiếu snapshot cần thiết để xác định những thuộc tính nào đã thay đổi so với database. Trong một số đường reattachment/update detached entity của Hibernate, annotation `@SelectBeforeUpdate` yêu cầu đọc trạng thái hiện tại từ database trước khi thực hiện update.
+Once an entity is detached, Hibernate may lack the snapshot needed to determine which attributes changed relative to the database. In certain Hibernate detached-entity reattachment/update paths, `@SelectBeforeUpdate` asks Hibernate to read current database state before executing the update.
 
-Ví dụ cấu hình kết hợp thường gặp:
+Common combined configuration example:
 
 ```java
 import org.hibernate.annotations.DynamicUpdate;
@@ -391,100 +391,100 @@ public class LegacyCustomer {
 }
 ```
 
-`@SelectBeforeUpdate` là annotation Hibernate-specific. Nó có thể hữu ích trong các luồng dùng API cập nhật detached entity mà cần snapshot để xác định dirty state.
+`@SelectBeforeUpdate` is a Hibernate-specific annotation. It can be helpful in flows using detached-entity update APIs that need a snapshot to determine dirty state.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Snapshot của Hibernate:** trạng thái database mà Hibernate dùng để dirty-check trong một persistence context.
-- **Trạng thái detached object:** những field còn lại trong object Java sau khi context cũ kết thúc.
-- **Version token của client:** một giá trị phiên bản được gửi qua nhiều request/transaction để chứng minh client đang sửa đúng phiên bản mà nó đã đọc.
+- **Hibernate's snapshot:** database state Hibernate uses to dirty-check inside a persistence context.
+- **Detached object state:** fields remaining on a Java object after an old context ended.
+- **Client version token:** a version value passed across multiple requests/transactions to prove the client is editing the exact version it read.
 
-`@SelectBeforeUpdate` có thể giúp Hibernate lấy snapshot cho một đường cập nhật detached cụ thể, nhưng **không biến object detached thành một bản ghi có version token bền vững**.
+`@SelectBeforeUpdate` can help Hibernate obtain a snapshot for a specific detached update path, yet **does not turn a detached object into a record carrying a durable version token**.
 
-### 7.1. `merge` không phải cơ chế khôi phục lịch sử trạng thái của client
+### 7.1. `merge` is not a mechanism for recovering client state history
 
-JPA `merge(detached)` sao chép state từ object detached sang managed instance và trả về instance managed. Nó không gắn lại nguyên object cũ và cũng không tự biết client đã đọc dữ liệu từ bao lâu trước.
+JPA `merge(detached)` copies state from a detached object onto a managed instance and returns the managed instance. It does not reattach the exact old object and does not inherently know how long ago the client read the data.
 
-Ví dụ:
+Example:
 
 ```java
 Product detached = requestMapper.toProduct(request);
 
-// Trong persistence context mới:
+// In a new persistence context:
 Product managed = entityManager.merge(detached);
 ```
 
-Nếu detached object chứa dữ liệu cũ, việc merge có thể sao chép những giá trị cũ đó vào managed entity vừa được tải. Không có version token từ lần đọc ban đầu, Hibernate không thể luôn phân biệt “client cố ý đặt lại giá trị” với “client đang ghi state lỗi thời”.
+If the detached object carries stale data, merging can copy those stale values onto the freshly loaded managed entity. Without a version token from the initial read, Hibernate cannot always tell "the client intentionally reset the value" apart from "the client is writing obsolete state."
 
-Versionless ALL/DIRTY bảo vệ cập nhật dựa trên snapshot và đường SQL mà Hibernate đang sử dụng; nó **không tự cung cấp đầy đủ cơ chế phát hiện stale edit qua nhiều request như một version token được giữ trong DTO**.
+Versionless ALL/DIRTY protects updates based on snapshots and Hibernate's update paths; it **does not automatically provide cross-request stale-edit detection like a version token held in a DTO**.
 
-### 7.2. Thiết kế API cập nhật detached an toàn
+### 7.2. Designing safe detached-update APIs
 
-Nếu ứng dụng nhận request cập nhật từ trình duyệt hoặc client bên ngoài, nên cân nhắc:
+If the application accepts update requests from browsers or external clients, consider:
 
-- Dùng `@Version` và trả version trong response để client gửi lại expected version.
-- Nếu không thể thêm cột version, lưu một token revision riêng hoặc so sánh expected values được client gửi một cách tường minh.
-- Tải managed entity trong transaction hiện tại rồi áp dụng các field client thực sự thay đổi.
-- Phân biệt field không được gửi, field được gửi `null` và field được gửi giá trị mới.
-- Không merge một object graph thiếu dữ liệu như thể nó đại diện toàn bộ trạng thái entity.
+- Using `@Version` and returning version in responses so clients send back `expectedVersion`.
+- If a version column cannot be added, storing a separate revision token or explicitly comparing client-supplied expected values.
+- Loading the managed entity inside the current transaction and applying only fields the client actually changed.
+- Distinguishing omitted fields, fields explicitly sent as `null`, and fields sent with new values.
+- Never merging a partial object graph as if it represented full entity state.
 
-Đừng giả định `@SelectBeforeUpdate` tự giải quyết mọi xung đột giữa một form cũ và dữ liệu mới đã được người khác lưu.
+Do not assume `@SelectBeforeUpdate` automatically resolves every conflict between a stale form and newer data saved by someone else.
 
-## 8. Giới hạn thứ nhất: không phát hiện được lịch sử thay đổi nếu giá trị quay lại như cũ
+## 8. First limitation: cannot detect change history if a value reverts
 
-Versionless locking so sánh **giá trị**, không có bộ đếm thay đổi.
+Versionless locking compares **values**, without a change counter.
 
-Giả sử T1 đọc `price = 100`. Trong lúc đó, T2 thực hiện:
+Suppose T1 reads `price = 100`. Meanwhile, T2 performs:
 
 ```text
 100 -> 120 -> 100
 ```
 
-Nếu cả hai thay đổi của T2 đã commit trước khi T1 cập nhật, giá trị cuối cùng vẫn là 100. Điều kiện của T1:
+If both of T2's edits committed before T1 updates, the final value is still 100. T1's predicate:
 
 ```sql
 WHERE id = 10 AND price = 100.00
 ```
 
-vẫn có thể khớp.
+can still match.
 
-Đây là dạng vấn đề thường được gọi là **ABA**: giá trị trở về A sau khi từng chuyển sang B. So sánh giá trị cũ không biết rằng giữa hai thời điểm đã có một hoặc nhiều cập nhật.
+This is known as the **ABA** problem: a value returns to A after previously changing to B. Value comparison has no knowledge that one or more updates happened in between.
 
-Với `@Version`, nếu mỗi lần cập nhật thành công đều tăng version, T1 có thể nhận ra version đã đổi dù giá trị price quay lại 100.
+With `@Version`, if every successful update increments the version, T1 can detect the version changed even when `price` returned to 100.
 
-Nếu nghiệp vụ cần phát hiện **mọi lần sửa**, kể cả khi giá trị cuối cùng giống giá trị ban đầu, version token hoặc audit/revision mechanism phù hợp hơn.
+If business rules require detecting **every modification**, even when the final value matches the initial value, a version token or audit/revision mechanism is more appropriate.
 
-## 9. Giới hạn thứ hai: phạm vi thuộc tính được kiểm tra không phải toàn bộ database
+## 9. Second limitation: checked attribute scope is not the entire database
 
-ALL/DIRTY hoạt động trên các thuộc tính persistent mà Hibernate đưa vào optimistic predicate theo mapping và cơ chế của phiên bản đang dùng. Không được suy luận rằng mọi dữ liệu liên quan tới entity đều tự động tham gia.
+ALL/DIRTY operates on the persistent attributes Hibernate includes in the optimistic predicate per mapping and version behavior. Do not infer that all data related to the entity automatically participates.
 
-Những phần cần xem xét riêng:
+Areas needing separate attention:
 
-- Thuộc tính không được ánh xạ thành cột thông thường.
-- Trường tính toán bằng `@Formula` hoặc dữ liệu đọc từ view.
-- Thuộc tính được sinh/cập nhật bởi database trigger.
-- Quan hệ và collection có bảng riêng.
-- Secondary table hoặc inheritance mapping.
-- LOB, kiểu dữ liệu đặc thù và phép so sánh phụ thuộc DBMS.
-- Trường bị loại khỏi chính sách optimistic locking bởi cấu hình Hibernate cụ thể.
+- Attributes not mapped to ordinary columns.
+- Computed fields via `@Formula` or data read from views.
+- Attributes generated/updated by database triggers.
+- Relationships and collections with their own tables.
+- Secondary tables or inheritance mappings.
+- LOBs, specialized types, and DBMS-dependent comparisons.
+- Fields excluded from optimistic locking by specific Hibernate configuration.
 
-Ví dụ, `Customer.orders` là collection ở bảng `purchase_order`. Việc thêm một order không đồng nghĩa Hibernate so sánh toàn bộ số order như một cột của hàng `customer` khi cập nhật customer.
+For example, `Customer.orders` is a collection in `purchase_order`. Adding an order does not mean Hibernate compares the total order count as a column on `customer` when updating customer.
 
-Nếu một invariant phụ thuộc nhiều bảng, versionless locking trên một entity đơn không tự bảo vệ invariant đó.
+If an invariant spans multiple tables, versionless locking on a single entity cannot automatically protect that invariant.
 
-### 9.1. `@OptimisticLock(excluded = true)` cần được hiểu đúng phạm vi
+### 9.1. `@OptimisticLock(excluded = true)` requires understanding exact scope
 
-Hibernate có annotation `@OptimisticLock` cho một số mapping/property nhằm điều khiển ảnh hưởng của thuộc tính đến optimistic locking, đặc biệt trong các tình huống liên quan versioned entity và collection.
+Hibernate offers `@OptimisticLock` on certain mappings/properties to control how an attribute affects optimistic locking, particularly in scenarios involving versioned entities and collections.
 
-Không dùng annotation này theo suy đoán để “bỏ qua một cột cho nhanh”. Hãy kiểm tra semantics của đúng phiên bản Hibernate và loại mapping. Nếu một field bị loại khỏi phạm vi kiểm tra, thay đổi field đó có thể không tạo conflict theo chính sách mà ứng dụng kỳ vọng.
+Do not apply this annotation by guesswork to "skip a column for speed." Check the semantics of your exact Hibernate version and mapping type. When a field is excluded from checks, edits to that field may not trigger conflicts under the policy the application expects.
 
-Không nên dựa vào một thuộc tính excluded để bảo vệ invariant liên quan đến thuộc tính đó.
+Never rely on an excluded attribute to enforce invariants tied to that attribute.
 
-## 10. Giới hạn thứ ba: cập nhật độc lập từng field có thể phá invariant nghiệp vụ
+## 10. Third limitation: independent per-field updates can break business invariants
 
-`DIRTY` có thể cho phép hai transaction sửa các field khác nhau trên cùng hàng. Đây là ưu điểm về concurrency, nhưng có thể nguy hiểm nếu các field có quan hệ nghiệp vụ.
+`DIRTY` can allow two transactions to edit different fields on the same row. While good for concurrency, this can be dangerous when fields are coupled by business rules.
 
-Ví dụ bảng `product_offer`:
+Example table `product_offer`:
 
 ```sql
 CREATE TABLE product_offer (
@@ -495,81 +495,81 @@ CREATE TABLE product_offer (
 );
 ```
 
-Giả sử invariant là:
+Suppose the invariant is:
 
 ```text
 final_price = price * (1 - discount_rate / 100)
 ```
 
-T1 cập nhật `price`, T2 cập nhật `discount_rate`. Nếu cả hai được phép thành công qua DIRTY, kết quả cuối có thể chứa giá mới và discount mới nhưng `final_price` do một transaction tính dựa trên dữ liệu cũ.
+T1 updates `price`; T2 updates `discount_rate`. If both succeed via DIRTY, the final row can hold the new price and new discount while `final_price` was computed by one transaction using stale data.
 
-Cả hai update riêng lẻ đều không đụng cùng một field, nhưng **kết quả kết hợp có thể sai**.
+Neither update touched the same field, yet the **combined result can be wrong**.
 
-Các cách xử lý tùy nghiệp vụ:
+Fixes depending on business needs:
 
-1. Dùng `ALL` để thay đổi bất kỳ field nào cũng làm transaction kia conflict.
-2. Gom các field liên quan vào một thao tác domain và cập nhật cùng transaction.
-3. Dùng `@Version` nếu schema cho phép.
-4. Tính giá cuối trong một SQL expression/constraint có thể bảo vệ ở database.
-5. Dùng lock hoặc isolation mạnh hơn khi invariant vượt ra ngoài một hàng.
+1. Use `ALL` so editing any field causes the other transaction to conflict.
+2. Bundle coupled fields into one domain operation updated in the same transaction.
+3. Use `@Version` if the schema permits.
+4. Compute final price via a SQL expression/constraint enforceable in the database.
+5. Use stronger locks or isolation when invariants span beyond one row.
 
-Không chọn DIRTY chỉ vì nó giảm conflict. Chọn khi các field được cập nhật độc lập **thật sự độc lập theo nghiệp vụ**.
+Do not pick DIRTY solely because it lowers conflicts. Pick it only when independently updated fields are **truly independent by business semantics**.
 
-## 11. Giới hạn thứ tư: write skew và xung đột trên nhiều hàng
+## 11. Fourth limitation: write skew and multi-row conflicts
 
-Ngay cả `ALL` cũng chủ yếu kiểm tra trạng thái của hàng entity được cập nhật. Nó không tự khóa một điều kiện truy vấn trên nhiều hàng.
+Even `ALL` primarily checks the state of the entity row being updated. It does not lock a query predicate across multiple rows.
 
-Ví dụ: một nhóm phải có ít nhất một người trực. T1 cập nhật hàng bác sĩ A; T2 cập nhật hàng bác sĩ B. Mỗi transaction có thể kiểm tra trạng thái tổng thể rồi sửa một hàng riêng. Nếu hai hàng không cùng bị cập nhật bởi cả hai transaction, optimistic predicate trên từng hàng không nhất thiết phát hiện write skew.
+For example: a team must have at least one person on call. T1 updates doctor A's row; T2 updates doctor B's row. Each transaction checks overall status and updates one separate row. Because neither row is updated by both transactions, per-row optimistic predicates do not detect write skew.
 
 ```text
-T1: đọc 2 bác sĩ đang trực -> tắt bác sĩ A
-T2: đọc 2 bác sĩ đang trực -> tắt bác sĩ B
-Kết quả: 0 bác sĩ đang trực
+T1: sees 2 doctors on call -> turns off doctor A
+T2: sees 2 doctors on call -> turns off doctor B
+Result: 0 doctors on call
 ```
 
-Đây là vấn đề isolation/predicate-level concurrency, không chỉ là vấn đề entity versionless.
+This is an isolation/predicate-level concurrency issue, not merely a versionless-entity issue.
 
-Có thể cần:
+Solutions may require:
 
-- `SERIALIZABLE` transaction và xử lý serialization failure/retry.
-- Một hàng guard được tất cả transaction cập nhật/khóa.
-- Constraint database nếu invariant biểu đạt được.
-- Thiết kế dữ liệu để thao tác tranh chấp trên cùng một row hoặc token.
+- `SERIALIZABLE` transactions with serialization-failure handling/retry.
+- A guard row updated/locked by all transactions.
+- Database constraints if expressible.
+- Data modeling so contending operations touch the same row or token.
 
-`OptimisticLockType.ALL` không tương đương `SERIALIZABLE`; `DIRTY` cũng không thể thay thế khóa phạm vi.
+`OptimisticLockType.ALL` is not equivalent to `SERIALIZABLE`; `DIRTY` cannot replace range locks either.
 
-## 12. Null, kiểu dữ liệu và phép so sánh trong SQL
+## 12. Nulls, data types, and comparisons in SQL
 
-SQL có logic ba giá trị. Biểu thức:
+SQL uses three-valued logic. The expression:
 
 ```sql
 description = NULL
 ```
 
-không trả `TRUE` khi description là NULL; kết quả là `UNKNOWN`. Vì vậy, không được tự viết SQL versionless theo kiểu so sánh `= NULL` rồi cho rằng nó tương đương Hibernate.
+does not return `TRUE` when description is NULL; it returns `UNKNOWN`. Therefore, never hand-write versionless SQL comparing `= NULL` thinking it matches Hibernate.
 
-Hibernate phải sinh điều kiện null-aware phù hợp với dialect, ví dụ dạng:
+Hibernate must generate null-aware predicates matching the dialect, such as:
 
 ```sql
 description IS NULL
 ```
 
-hoặc dùng toán tử/cách so sánh null-safe mà DBMS hỗ trợ. Hình dạng thực tế phụ thuộc dialect và phiên bản.
+or DBMS-supported null-safe comparison operators. Exact shape varies by dialect and version.
 
-Ngoài null, cần xem semantics của:
+Beyond nulls, consider semantics of:
 
-- Chuỗi theo collation, phân biệt hoa/thường hoặc dấu.
-- `BigDecimal` và scale/precision.
-- Timestamp, timezone và độ chính xác lưu trữ.
-- Kiểu JSON/array và kiểu đặc thù của DBMS.
-- Binary/LOB có hỗ trợ so sánh trong predicate hay không.
-- Trigger hoặc generated column thay đổi giá trị sau câu update.
+- Strings under collations, case sensitivity, or accents.
+- `BigDecimal` scale/precision.
+- Timestamps, timezones, and storage precision.
+- JSON/array types and DBMS-specific types.
+- Whether binary/LOB types support predicate comparisons.
+- Triggers or generated columns altering values after updates.
 
-Nếu một thuộc tính không thể so sánh ổn định theo cách Hibernate cần, nó có thể không phù hợp để làm thành phần versionless optimistic predicate. Kiểm tra SQL thực tế và hỗ trợ của DBMS trước khi dựa vào nó.
+If an attribute cannot be compared reliably the way Hibernate needs, it may not be suitable in a versionless optimistic predicate. Inspect actual SQL and DBMS support before relying on it.
 
-## 13. LOB và cột lớn có thể làm predicate nặng hoặc không khả thi
+## 13. LOBs and large columns can make predicates heavy or infeasible
 
-Nếu entity có trường nội dung rất lớn:
+If an entity has a very large content field:
 
 ```java
 @Lob
@@ -577,144 +577,144 @@ Nếu entity có trường nội dung rất lớn:
 private String documentBody;
 ```
 
-đưa nội dung LOB vào điều kiện so sánh có thể gây:
+including LOB content in comparison predicates can cause:
 
-- Câu SQL dài hoặc bind parameter lớn.
-- Chi phí truyền dữ liệu và so sánh cao.
-- Hạn chế của DBMS/JDBC driver đối với so sánh LOB.
-- Khó tối ưu hoặc không thể dùng phép so sánh thông thường.
-- Tăng rủi ro phát sinh SQL không tương thích giữa các dialect.
+- Huge SQL statements or large bind parameters.
+- High data-transfer and comparison overhead.
+- DBMS/JDBC driver restrictions against LOB comparisons.
+- Poor optimization or inability to use standard comparisons.
+- Increased risk of SQL incompatible across dialects.
 
-Không giả định `ALL` sẽ luôn tạo được predicate đơn giản trên mọi kiểu cột. Với entity có LOB hoặc kiểu đặc biệt, cần thử trên DBMS đích và xem SQL thực tế.
+Do not assume `ALL` always produces a simple predicate across every column type. For entities with LOBs or special types, test on the target DBMS and inspect generated SQL.
 
-Nếu cần phát hiện thay đổi trên một tài liệu lớn, có thể cân nhắc hash/checksum được quản lý có chủ đích, một revision token riêng hoặc tách nội dung lớn khỏi entity metadata. Nhưng checksum cũng phải được cập nhật nguyên tử và bảo vệ bằng constraint/transaction phù hợp.
+If you need to detect edits to a large document, consider an explicitly managed hash/checksum, a separate revision token, or separating large content from entity metadata. Checksums must still be updated atomically and protected by proper constraints/transactions.
 
-## 14. Thuộc tính do trigger hoặc hệ thống ngoài cập nhật
+## 14. Attributes updated by triggers or external systems
 
-Một số bảng legacy có trigger tự thay đổi:
+Some legacy tables have triggers that automatically modify:
 
 - `updated_at`.
-- Trạng thái đồng bộ.
-- Mã chuẩn hóa.
-- Giá trị tổng hợp.
-- Cột audit do DBMS quản lý.
+- Sync status.
+- Normalization codes.
+- Aggregate values.
+- DBMS-managed audit columns.
 
-Nếu Hibernate đọc snapshot nhưng trigger hoặc một writer bên ngoài thay đổi thêm field, predicate ALL có thể không khớp trong lần cập nhật sau. Đây có thể là phát hiện conflict mong muốn, nhưng cũng có thể tạo xung đột thường xuyên nếu field thay đổi tự động.
+If Hibernate reads a snapshot and a trigger or external writer modifies an additional field, the ALL predicate may fail to match on the next update. This may be desirable conflict detection, or it may cause frequent conflicts if a column changes automatically.
 
-Ngược lại, nếu một thuộc tính không nằm trong phạm vi kiểm tra, cập nhật ngoài ORM có thể không bị phát hiện.
+Conversely, if an attribute is outside the checked scope, non-ORM updates may go undetected.
 
-Cần thống nhất:
+Establish clarity on:
 
-1. Ai là nguồn ghi chính của từng field?
-2. Trigger thay đổi field nào?
-3. Hibernate có đọc lại generated value sau update không?
-4. Field đó có tham gia optimistic predicate không?
-5. Các writer ngoài Hibernate có tuân theo cùng quy tắc concurrency không?
+1. Who is the primary writer for each field?
+2. Which fields do triggers modify?
+3. Does Hibernate re-read generated values after updates?
+4. Does that field participate in optimistic predicates?
+5. Do non-Hibernate writers obey the same concurrency rules?
 
-Versionless locking chỉ đáng tin khi phạm vi state được so sánh và mọi đường ghi được hiểu rõ.
+Versionless locking is reliable only when checked state scope and all write paths are clearly understood.
 
-## 15. Không nhầm optimistic predicate với foreign key hoặc unique constraint
+## 15. Do not confuse optimistic predicates with foreign keys or unique constraints
 
-Các cơ chế database giải quyết câu hỏi khác nhau:
+Database mechanisms answer different questions:
 
-| Cơ chế | Bảo vệ điều gì |
+| Mechanism | What it protects |
 |---|---|
-| Foreign key | Giá trị tham chiếu phải trỏ tới hàng hợp lệ |
-| Unique constraint | Không có hai hàng vi phạm tính duy nhất |
-| Check constraint | Giá trị/hàng phải thỏa biểu thức điều kiện |
-| `@Version` hoặc versionless optimistic locking | Phát hiện cập nhật dựa trên trạng thái cũ không còn phù hợp |
-| Pessimistic lock | Điều phối truy cập đồng thời bằng khóa DBMS |
-| Transaction isolation | Quy định những thay đổi transaction được phép quan sát và xung đột được xử lý |
+| Foreign key | Referenced values must point to valid rows |
+| Unique constraint | No two rows violate uniqueness |
+| Check constraint | Values/rows must satisfy boolean condition |
+| `@Version` or versionless optimistic locking | Detects updates based on stale state no longer matching |
+| Pessimistic lock | Coordinates concurrent access via DBMS locks |
+| Transaction isolation | Governs what changes transactions observe and how conflicts are handled |
 
-Ví dụ, `UNIQUE(email)` vẫn cần thiết dù entity dùng `OptimisticLockType.ALL`. Nếu hai transaction đồng thời tạo hai customer cùng email, optimistic locking trên từng hàng customer hiện có không tự thay thế unique constraint.
+For example, `UNIQUE(email)` is still necessary even if an entity uses `OptimisticLockType.ALL`. If two transactions concurrently create two customers with the same email, optimistic locking on existing customer rows cannot replace the unique constraint.
 
-Tương tự, ALL/DIRTY không tự bảo đảm `balance >= 0`. Constraint hoặc atomic update phù hợp vẫn cần thiết.
+Likewise, ALL/DIRTY does not enforce `balance >= 0`. Appropriate constraints or atomic updates are still required.
 
-## 16. Xử lý conflict khi Hibernate phát hiện stale state
+## 16. Handling conflicts when Hibernate detects stale state
 
-Khi câu update có optimistic predicate ảnh hưởng 0 hàng, Hibernate có thể phát hiện stale state. Tùy API và framework, ứng dụng có thể thấy:
+When an update with an optimistic predicate affects 0 rows, Hibernate can detect stale state. Depending on API and framework, the application may see:
 
 - `jakarta.persistence.OptimisticLockException`.
-- `org.hibernate.StaleObjectStateException` hoặc lỗi stale state tương ứng.
-- Exception được Spring dịch sang nhóm optimistic locking failure.
+- `org.hibernate.StaleObjectStateException` or equivalent stale-state error.
+- Exceptions translated by Spring into the optimistic locking failure hierarchy.
 
-Tên exception chính xác phụ thuộc đường gọi, Hibernate version và lớp tích hợp.
+Exact exception types depend on call path, Hibernate version, and integration layer.
 
-### 16.1. Không tiếp tục dùng transaction lỗi như bình thường
+### 16.1. Do not keep using a failed transaction normally
 
-Khi optimistic conflict xuất hiện:
+When an optimistic conflict happens:
 
-1. Rollback transaction/unit of work hiện tại theo transaction manager.
-2. Không cố flush lại state cũ trong cùng persistence context như thể chưa có gì xảy ra.
-3. Thông báo conflict hoặc tải lại dữ liệu mới trong transaction mới.
-4. Nếu retry được, thực hiện lại **toàn bộ thao tác nghiệp vụ** trên trạng thái mới.
-5. Giới hạn số lần retry và bảo đảm thao tác có tính idempotent khi cần.
+1. Roll back the current transaction/unit of work via the transaction manager.
+2. Do not try to re-flush stale state in the same persistence context as if nothing happened.
+3. Report the conflict or reload fresh data in a new transaction.
+4. If retryable, re-run the **entire business operation** on fresh state.
+5. Bound retries and ensure idempotency where needed.
 
-Không nên tự động retry một phép chuyển tiền, tạo đơn hoặc gửi thông báo mà không xét side effect đã xảy ra ngoài transaction.
+Never auto-retry a money transfer, order creation, or notification dispatch without accounting for side effects already executed outside the transaction.
 
-### 16.2. Conflict không nhất thiết có nghĩa “một người khác vừa sửa”
+### 16.2. Conflict does not necessarily mean "someone else just edited it"
 
-Số hàng update bằng 0 có thể do:
+Zero affected rows can result from:
 
-- Hàng đã bị xóa.
-- Một giá trị trong optimistic predicate đã thay đổi.
-- Điều kiện tenant/filter hoặc soft-delete không còn khớp.
-- Mapping và SQL predicate không phù hợp dữ liệu.
-- Trigger hoặc writer khác làm thay đổi cột được kiểm tra.
+- The row was deleted.
+- A value inside the optimistic predicate changed.
+- Tenant/filter or soft-delete conditions no longer match.
+- Mapping and SQL predicate mismatch the data.
+- A trigger or external writer altered a checked column.
 
-Thông báo người dùng có thể nói “dữ liệu đã thay đổi hoặc không còn tồn tại; hãy tải lại”, thay vì khẳng định chắc chắn có người khác chỉnh sửa.
+User-facing messages can say "the data changed or no longer exists; please reload" rather than asserting someone else definitely edited it.
 
-## 17. ALL/DIRTY có làm giảm khả năng batching không?
+## 17. Do ALL/DIRTY reduce batching opportunities?
 
-SQL của versionless locking có thể có nhiều predicate và bind parameter hơn so với `@Version`. Với `DIRTY` kết hợp `@DynamicUpdate`, số dạng SQL phụ thuộc tập thuộc tính thay đổi.
+Versionless locking SQL can carry more predicates and bind parameters than `@Version`. With `DIRTY` combined with `@DynamicUpdate`, the number of SQL shapes depends on which attribute subsets change.
 
-Điều này có thể ảnh hưởng:
+This can affect:
 
-- JDBC statement batching nếu nhiều entity có các tập dirty field khác nhau.
-- Statement cache vì có nhiều câu SQL với hình dạng khác nhau.
-- Chi phí bind parameter và parse SQL.
-- Execution plan tùy DBMS và kiểu dữ liệu.
-- Khả năng quan sát/logging do câu SQL dài hơn.
+- JDBC statement batching when entities have differing sets of dirty fields.
+- Statement caches due to varying SQL shapes.
+- Bind parameter and SQL parsing overhead.
+- Execution plans depending on DBMS and data types.
+- Observability/logging due to longer SQL statements.
 
-Dù predicate có nhiều cột, điều kiện `id = ?` thường vẫn cho DBMS định vị một hàng qua primary key; các phép so sánh còn lại xác nhận trạng thái. Không nên suy ra rằng mọi cột trong WHERE đều cần một index riêng. Đánh giá bằng execution plan và workload thực tế.
+Even with multi-column predicates, `id = ?` usually still lets the DBMS locate the row via primary key; remaining comparisons validate state. Do not assume every column in WHERE needs a separate index. Evaluate via execution plans and real workloads.
 
-## 18. Cách kiểm tra mapping versionless trong môi trường thật
+## 18. Testing versionless mappings in a real environment
 
-Một thử nghiệm tối thiểu nên tạo hai persistence context độc lập và điều phối transaction:
+A minimal test should create two independent persistence contexts and coordinate transactions:
 
-1. T1 load product và giữ trạng thái cũ.
-2. T2 load cùng product.
-3. T1 sửa một field và flush/commit.
-4. T2 sửa field theo kịch bản đang thử và flush.
-5. Quan sát số hàng cập nhật, SQL và exception.
-6. Lặp lại với cùng field và khác field.
+1. T1 loads product and retains old state.
+2. T2 loads the same product.
+3. T1 modifies a field and flushes/commits.
+4. T2 modifies a field per the test scenario and flushes.
+5. Inspect affected row counts, SQL, and exceptions.
+6. Repeat with same-field and different-field edits.
 
-### 18.1. Kịch bản ALL
+### 18.1. ALL scenario
 
-Với `ALL`, T1 và T2 sửa hai thuộc tính khác nhau. Sau khi T1 commit, T2 thường phải conflict vì ít nhất một giá trị cũ trong predicate ALL đã thay đổi.
+With `ALL`, T1 and T2 modify two different attributes. After T1 commits, T2 should normally conflict because at least one old value in the ALL predicate changed.
 
-### 18.2. Kịch bản DIRTY
+### 18.2. DIRTY scenario
 
-Với `DIRTY` và `@DynamicUpdate`:
+With `DIRTY` and `@DynamicUpdate`:
 
-- Cùng sửa `price`: transaction sau phải conflict nếu giá cũ đã đổi.
-- Một transaction sửa `price`, transaction kia sửa `description`: cả hai có thể thành công nếu các field độc lập và predicate riêng vẫn khớp.
+- Both editing `price`: the later transaction conflicts since old price changed.
+- One editing `price`, the other editing `description`: both can succeed when fields are independent and individual predicates still match.
 
-### 18.3. Kiểm tra SQL
+### 18.3. Inspecting SQL
 
-Bật SQL logging trong môi trường kiểm thử và xem:
+Enable SQL logging in test environments and check:
 
-- Các cột xuất hiện trong `SET`.
-- Các cột xuất hiện trong `WHERE`.
-- Điều kiện cho giá trị `NULL`.
-- Số hàng update.
-- Thời điểm exception xuất hiện: flush hay commit.
+- Columns appearing in `SET`.
+- Columns appearing in `WHERE`.
+- Predicates for `NULL` values.
+- Updated row counts.
+- Exception timing: flush vs. commit.
 
-Không chỉ kiểm tra exception bằng unit test mock; cơ chế phụ thuộc SQL thực tế và row count của DBMS.
+Do not test only exceptions with mocked unit tests; the mechanism relies on actual SQL and DBMS row counts.
 
-## 19. Ví dụ test tích hợp với hai transaction
+## 19. Two-transaction integration test example
 
-Đoạn dưới minh họa cấu trúc điều phối. Phần tạo `EntityManagerFactory`, dữ liệu fixture và transaction helper tùy test framework của dự án.
+Below illustrates coordination structure. `EntityManagerFactory` setup, fixtures, and transaction helpers depend on your project's test framework.
 
 ```java
 EntityManager em1 = emf.createEntityManager();
@@ -727,16 +727,16 @@ try {
     Product p1 = em1.find(Product.class, 10L);
     Product p2 = em2.find(Product.class, 10L);
 
-    // T1 thay đổi giá.
+    // T1 changes price.
     p1.changePrice(new BigDecimal("120.00"));
     em1.flush();
 
-    // T2 thay đổi mô tả.
+    // T2 changes description.
     p2.changeDescription("Compact");
 
-    // Với ALL: có thể conflict vì giá đã thay đổi.
-    // Với DIRTY + DynamicUpdate: có thể thành công,
-    // vì T2 chỉ kiểm tra description cũ.
+    // With ALL: may conflict because price changed.
+    // With DIRTY + DynamicUpdate: may succeed,
+    // because T2 checks only old description.
     em2.flush();
 
     em1.getTransaction().commit();
@@ -755,79 +755,79 @@ try {
 }
 ```
 
-Đây là mẫu minh họa thứ tự, không phải test portable hoàn chỉnh. Trong thực tế, nếu `em2.flush()` conflict, transaction T2 đã có thể ở trạng thái rollback-only; không gọi commit T2 như thể flush thành công. Mỗi kịch bản test cần fixture mới hoặc rollback/khởi tạo lại dữ liệu để không phụ thuộc kết quả lần trước.
+This is an ordering illustration, not a complete portable test. In practice, if `em2.flush()` conflicts, transaction T2 may already be rollback-only; do not call commit on T2 as if flush succeeded. Each test scenario needs fresh fixtures or clean rollback/re-seeding so it does not depend on prior runs.
 
-## 20. Versionless locking với quan hệ và collection
+## 20. Versionless locking with relationships and collections
 
-Một entity có thể chứa:
+An entity may hold:
 
 ```java
 @OneToMany(mappedBy = "product")
 private List<ProductReview> reviews;
 ```
 
-Những review này thường nằm trong bảng riêng. Thêm review không nhất thiết cập nhật hàng `product`; do đó optimistic locking ALL trên product không tự phát hiện một review vừa được thêm.
+Reviews normally live in a separate table. Adding a review does not necessarily update the `product` row; hence optimistic locking `ALL` on product does not automatically detect a newly added review.
 
-Nếu nghiệp vụ yêu cầu “chỉ cho phép thay đổi giá khi không có review mới”, cần cơ chế khác:
+If a business rule states "price can only be changed when no new reviews exist," another mechanism is needed:
 
-- Khóa hoặc version trên một hàng đại diện trạng thái nghiệp vụ.
-- Cập nhật revision của product khi thêm review theo một protocol thống nhất.
-- Dùng transaction isolation phù hợp với predicate.
-- Thiết kế constraint nếu điều kiện có thể biểu diễn ở database.
+- A lock or version on a row representing business state.
+- Updating a revision field on product when adding reviews under a uniform protocol.
+- Using transaction isolation matching the predicate.
+- Designing constraints if expressible in the database.
 
-Đừng hiểu chữ `ALL` là “mọi hàng trong toàn bộ graph entity”. Nó là phạm vi thuộc tính của entity được mapping, không phải khóa toàn bộ các bảng liên quan.
+Never interpret `ALL` as "all rows across the entire entity graph." It scopes attributes of the mapped entity, not locks across all related tables.
 
-## 21. Khi nào nên chọn @Version thay vì versionless locking?
+## 21. When to choose `@Version` over versionless locking?
 
-Nếu có thể thay đổi schema, `@Version` thường là lựa chọn đơn giản và dễ giải thích hơn.
+If the schema can be altered, `@Version` is usually simpler and more predictable.
 
-| Tiêu chí | `@Version` | Versionless `ALL` | Versionless `DIRTY` |
+| Criterion | `@Version` | Versionless `ALL` | Versionless `DIRTY` |
 |---|---|---|---|
-| Cần cột version | Có | Không | Không |
-| Cơ chế kiểm tra | Token phiên bản | Giá trị cũ của nhiều thuộc tính | Giá trị cũ của thuộc tính dirty |
-| Phát hiện cập nhật rồi đổi giá trị trở lại | Có thể phát hiện nhờ version tăng | Có thể không phát hiện | Có thể không phát hiện nếu field liên quan trở về giá trị cũ |
-| Cập nhật khác field trên cùng hàng | Conflict nếu version đã tăng | Thường conflict | Có thể cùng thành công |
-| Tính di động JPA | Chuẩn | Hibernate-specific | Hibernate-specific |
-| Phụ thuộc so sánh kiểu cột | Thấp hơn | Cao hơn | Cao hơn |
-| Phù hợp schema legacy không sửa được | Không nếu thật sự không thể thêm cột | Có thể | Có thể |
-| Bảo vệ invariant nhiều field cùng hàng | Token bao quát các update có version | Bảo thủ trên field được kiểm tra | Cần xem các field dirty và invariant |
-| Stale client qua nhiều request | Có thể gửi version token cho client | Không có token bền vững tương đương | Không có token bền vững tương đương |
+| Needs version column | Yes | No | No |
+| Checking mechanism | Version token | Old values of multiple attributes | Old values of dirty attributes |
+| Detects edit-and-revert | Detects via incremented version | May miss it | May miss it if relevant field reverted |
+| Concurrent edits to different fields on same row | Conflicts once version increments | Usually conflicts | Both can succeed |
+| JPA portability | Standard | Hibernate-specific | Hibernate-specific |
+| Dependency on column type comparison | Lower | Higher | Higher |
+| Suits unmodifiable legacy schema | No if column truly cannot be added | Possible | Possible |
+| Multi-field invariant on same row | Token covers versioned updates | Conservative across checked fields | Must watch dirty fields and invariants |
+| Stale client across multiple requests | Can send version token to client | No equivalent durable token | No equivalent durable token |
 
-Nếu một hệ thống có thể thêm cột version, chi phí migration thường đáng cân nhắc so với các giới hạn lâu dài của so sánh toàn bộ thuộc tính.
+If a system can add a version column, migration cost is usually well worth avoiding the long-term limitations of whole-attribute comparisons.
 
-## 22. Một số cấu hình cần tránh
+## 22. Configurations to avoid
 
-### 22.1. DIRTY nhưng quên DynamicUpdate
+### 22.1. DIRTY without DynamicUpdate
 
-Đây là cấu hình dễ tạo hiểu lầm: predicate chỉ kiểm tra field dirty nhưng câu update lại ghi cả field không đổi. Transaction sau có thể ghi đè thay đổi mà nó không hề kiểm tra.
+This configuration easily causes misleading behavior: the predicate checks only dirty fields while the update writes unchanged fields too. A later transaction can overwrite edits it never checked.
 
-Hãy kết hợp `@OptimisticLocking(type = OptimisticLockType.DIRTY)` với `@DynamicUpdate` theo hướng dẫn Hibernate của phiên bản dự án.
+Always pair `@OptimisticLocking(type = OptimisticLockType.DIRTY)` with `@DynamicUpdate` per your Hibernate version's documentation.
 
-### 22.2. ALL trên entity có nhiều cột không thể so sánh ổn định
+### 22.2. ALL on entities with many unreliably comparable columns
 
-Nếu entity có LOB, generated column hoặc kiểu dữ liệu đặc thù, predicate ALL có thể không tương thích hoặc rất tốn kém. Kiểm tra mapping và SQL thực tế trước khi áp dụng.
+If an entity has LOBs, generated columns, or special data types, ALL predicates can be incompatible or very expensive. Inspect mappings and actual SQL before adopting.
 
-### 22.3. DIRTY cho dữ liệu có invariant liên cột
+### 22.3. DIRTY for data with cross-column invariants
 
-Nếu price, discount, tax và final amount phải nhất quán với nhau, cho phép các transaction sửa từng field độc lập có thể tạo trạng thái sai. Dùng ALL hoặc cơ chế bảo vệ invariant phù hợp.
+If price, discount, tax, and final amount must remain mutually consistent, letting transactions edit fields independently can produce invalid state. Use ALL or an appropriate invariant-protection mechanism.
 
-### 22.4. Xem @SelectBeforeUpdate như version token
+### 22.4. Treating @SelectBeforeUpdate as a version token
 
-SELECT trước UPDATE không cung cấp một revision bền vững cho client. Nó không thay thế token phiên bản truyền qua nhiều request và không giải quyết stale form một cách tổng quát.
+Selecting right before updating does not give the client a durable revision. It does not replace version tokens passed across requests and does not solve stale forms generally.
 
-### 22.5. Chỉ thử trên một persistence context
+### 22.5. Testing inside only one persistence context
 
-Hai lần đọc trong cùng context không tạo concurrency. Muốn thử optimistic conflict phải có hai context/transaction độc lập và điều phối thứ tự cập nhật.
+Two reads in the same context do not create concurrency. To test optimistic conflicts, use two independent contexts/transactions and coordinate update ordering.
 
-### 22.6. Bỏ qua writer ngoài Hibernate
+### 22.6. Ignoring writers outside Hibernate
 
-Nếu batch SQL, ETL hoặc service khác cập nhật cùng bảng, phải kiểm tra chúng có tương tác đúng với predicate hay không. Một writer không tuân theo version protocol vẫn có thể gây tình huống mà ứng dụng không dự đoán.
+If batch SQL, ETL, or another service updates the same table, verify how they interact with predicates. An uncooperative writer can still create unexpected behaviors.
 
-## 23. Bài thực hành: cập nhật sản phẩm từ hai màn hình
+## 23. Practice exercise: updating a product from two screens
 
-Một màn hình quản trị cho phép sửa giá; màn hình nội dung cho phép sửa mô tả. Cả hai dùng cùng entity `Product` và schema legacy không có cột version.
+An admin screen edits price; a content screen edits description. Both use the same `Product` entity and a legacy schema lacking a version column.
 
-Dữ liệu ban đầu:
+Initial data:
 
 ```text
 id = 10
@@ -836,80 +836,80 @@ price = 100.00
 description = Mechanical
 ```
 
-### Yêu cầu
+### Tasks
 
-1. Ánh xạ `Product` bằng `OptimisticLockType.ALL` và viết SQL logic khi thay giá.
-2. Đổi sang `DIRTY` + `DynamicUpdate`. Viết SQL logic cho transaction thay mô tả.
-3. Mô tả kết quả khi hai transaction sửa cùng `price`.
-4. Mô tả kết quả khi T1 sửa `price`, T2 sửa `description`.
-5. Nêu vì sao không nên dùng DIRTY nếu `price` và `description` cùng tham gia một invariant cần kiểm tra như một khối.
-6. Giải thích vì sao `@SelectBeforeUpdate` không thể thay thế version token gửi tới client.
+1. Map `Product` with `OptimisticLockType.ALL` and write the logical SQL when changing price.
+2. Switch to `DIRTY` + `DynamicUpdate`. Write the logical SQL for the description-editing transaction.
+3. Describe what happens when two transactions both edit `price`.
+4. Describe what happens when T1 edits `price` and T2 edits `description`.
+5. Explain why DIRTY should not be used if `price` and `description` participate in a single block invariant.
+6. Explain why `@SelectBeforeUpdate` cannot replace a version token sent to the client.
 
-### Gợi ý giải
+### Solution hints
 
-Với `ALL`, khi T1 đổi giá, predicate có thể kiểm tra `name`, `price` và `description` theo trạng thái cũ. Nếu T2 đổi mô tả trước khi T1 update, một giá trị trong predicate không còn khớp và T1 conflict.
+With `ALL`, when T1 changes price, the predicate checks `name`, `price`, and `description` against old state. If T2 edited description before T1 updates, one predicate value no longer matches and T1 conflicts.
 
-Với `DIRTY`, T1 đổi giá có predicate trên giá cũ; T2 đổi mô tả có predicate trên mô tả cũ. Khi dùng `@DynamicUpdate`, mỗi câu update chỉ ghi cột dirty nên hai thay đổi độc lập có thể cùng thành công.
+With `DIRTY`, T1 changing price checks old price; T2 changing description checks old description. With `@DynamicUpdate`, each update sets only the dirty column, so two independent edits can both succeed.
 
-Nếu cả hai sửa giá, transaction sau thấy giá cũ không còn khớp và conflict. Nếu các field có invariant chung, DIRTY có thể cho phép kết hợp những thay đổi mà domain không cho phép; phải dùng ALL hoặc cơ chế concurrency/constraint khác.
+If both edit price, the later transaction finds the old price no longer matches and conflicts. If fields share an invariant, DIRTY can let incompatible combinations through; use ALL or another concurrency/constraint mechanism.
 
-`@SelectBeforeUpdate` hỗ trợ một số đường update detached cần snapshot, nhưng không giữ revision token của lần đọc ban đầu qua một khoảng thời gian dài và không tự biết request đang dựa trên phiên bản dữ liệu nào.
+`@SelectBeforeUpdate` helps certain detached update paths fetch a snapshot, yet does not retain the initial read's revision token over time and does not know which data version a request was built from.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-**1.** Versionless optimistic locking khác `@Version` ở điểm nào?
+**1.** How does versionless optimistic locking differ from `@Version`?
 
-**Trả lời:** Nó dùng các giá trị thuộc tính cũ làm điều kiện `WHERE` thay cho một cột version được tăng sau update.
+**Answer:** It uses old attribute values in the `WHERE` clause instead of a version column incremented after updates.
 
-**2.** ALL và DIRTY khác nhau ra sao?
+**2.** How do ALL and DIRTY differ?
 
-**Trả lời:** ALL kiểm tra phạm vi thuộc tính rộng hơn, còn DIRTY chỉ kiểm tra các thuộc tính đang thay đổi. Vì vậy DIRTY có thể cho phép hai update độc lập trên cùng hàng cùng thành công.
+**Answer:** ALL checks a broader set of attributes, whereas DIRTY checks only changed attributes. Thus DIRTY can allow two independent updates on the same row to succeed concurrently.
 
-**3.** Vì sao DIRTY cần `@DynamicUpdate`?
+**3.** Why does DIRTY need `@DynamicUpdate`?
 
-**Trả lời:** Để câu `UPDATE` chỉ ghi các cột dirty, tránh ghi lại giá trị cũ của những field khác và ghi đè thay đổi của transaction khác.
+**Answer:** So the `UPDATE` sets only dirty columns, avoiding writing back stale values of other fields and overwriting another transaction's changes.
 
-**4.** Hai transaction cùng sửa một field trong DIRTY có thể cùng thành công không?
+**4.** Under DIRTY, can two transactions editing the same field both succeed?
 
-**Trả lời:** Nếu transaction đầu đã đổi giá trị, predicate kiểm tra giá trị cũ của transaction sau thường không còn khớp, nên transaction sau bị phát hiện conflict.
+**Answer:** If the first transaction changed the value, the second transaction's predicate checking the old value of the dirty field typically fails to match, detecting a conflict.
 
-**5.** Vì sao ALL có thể tạo conflict dù hai người sửa field khác nhau?
+**5.** Why can ALL trigger conflicts even when two users edit different fields?
 
-**Trả lời:** Vì predicate kiểm tra cả các giá trị cũ ngoài field dirty; một thay đổi ở field bất kỳ trong phạm vi so sánh cũng làm predicate không khớp.
+**Answer:** Because the predicate also checks old values of non-dirty fields; changing any field in the comparison scope causes the predicate not to match.
 
-**6.** `@SelectBeforeUpdate` có thay thế `@Version` cho stale client request không?
+**6.** Does `@SelectBeforeUpdate` replace `@Version` for stale client requests?
 
-**Trả lời:** Không. Nó có thể lấy snapshot trong một đường cập nhật detached, nhưng không cung cấp revision token bền vững xuyên nhiều request.
+**Answer:** No. It can fetch a snapshot along a detached update path, yet does not supply a durable revision token across multiple requests.
 
-**7.** Versionless locking có phát hiện giá trị thay đổi rồi trở về như cũ không?
+**7.** Does versionless locking detect a value that changed and then reverted back?
 
-**Trả lời:** Không nhất thiết. Nếu giá trị hiện tại bằng giá trị cũ trong predicate, update vẫn có thể khớp; version counter có thể phát hiện lịch sử cập nhật đó.
+**Answer:** Not necessarily. If the current value equals the old value in the predicate, the update can still match; a version counter detects that update history.
 
-**8.** ALL có bảo vệ collection ở bảng khác không?
+**8.** Does ALL protect collections in other tables?
 
-**Trả lời:** Không. ALL kiểm tra thuộc tính của entity được mapping, không tự khóa mọi hàng trong graph quan hệ.
+**Answer:** No. ALL checks attributes of the mapped entity; it does not lock rows across the entire relationship graph.
 
-**9.** Vì sao DIRTY có thể phá invariant nhiều field?
+**9.** Why can DIRTY violate multi-field invariants?
 
-**Trả lời:** Hai transaction sửa các field khác nhau có thể cùng thành công, dù giá trị kết hợp sau cùng vi phạm một quy tắc domain.
+**Answer:** Two transactions editing different fields can both succeed even when the final combined values violate a domain rule.
 
-**10.** Khi optimistic conflict xảy ra, có nên flush lại cùng context không?
+**10.** When an optimistic conflict occurs, should you re-flush the same context?
 
-**Trả lời:** Thông thường cần rollback unit of work lỗi, tải state mới trong transaction mới và quyết định lại nghiệp vụ; không tiếp tục dùng state stale như bình thường.
+**Answer:** Normally roll back the failed unit of work, load fresh state in a new transaction, and re-evaluate business logic; do not continue using stale state as normal.
 
-## 25. Nguyên tắc ghi nhớ
+## 25. Key principles to remember
 
-- **`@Version` vẫn là lựa chọn chuẩn JPA và thường dễ dự đoán nhất** khi schema có thể bổ sung version column.
-- **Versionless optimistic locking là phần mở rộng Hibernate**, dùng giá trị thuộc tính cũ trong điều kiện update thay cho version token.
-- **`OptimisticLockType.ALL`** phát hiện thay đổi ở phạm vi thuộc tính được kiểm tra, kể cả field không được transaction hiện tại sửa.
-- **`OptimisticLockType.DIRTY`** kiểm tra field đang dirty, cho phép các update độc lập trên những field khác nhau.
-- **`@DynamicUpdate` cần đi cùng DIRTY** để câu `UPDATE` không ghi lại giá trị cũ của các field khác.
-- **`@SelectBeforeUpdate`** hỗ trợ lấy snapshot trong một số luồng update detached, nhưng không phải version token xuyên request.
-- **So sánh giá trị không phát hiện chắc chắn lịch sử thay đổi** nếu giá trị quay lại trạng thái ban đầu.
-- **Phạm vi locking không bao gồm tự động mọi quan hệ hoặc collection ở bảng khác.**
-- **DIRTY có thể làm invariant liên cột bị vi phạm** nếu các field được sửa độc lập nhưng có ràng buộc nghiệp vụ chung.
-- **ALL/DIRTY không thay thế transaction isolation, database constraints hoặc pessimistic locks.**
-- **Sau conflict, rollback và xử lý lại trong unit of work mới** theo chính sách retry có giới hạn.
-- **Phải kiểm tra SQL và behavior trên Hibernate version/DBMS thật**, đặc biệt với LOB, null, generated columns, trigger và detached entities.
+- **`@Version` remains the standard JPA choice and is usually most predictable** when a version column can be added to the schema.
+- **Versionless optimistic locking is a Hibernate extension**, using old attribute values in the update predicate instead of a version token.
+- **`OptimisticLockType.ALL`** detects changes across checked attributes, even on fields not modified by the current transaction.
+- **`OptimisticLockType.DIRTY`** checks only dirty fields, permitting independent updates to different fields.
+- **`@DynamicUpdate` must accompany DIRTY** so `UPDATE` does not write stale values back to other fields.
+- **`@SelectBeforeUpdate`** helps fetch snapshots in certain detached update flows, yet is not a cross-request version token.
+- **Value comparisons cannot reliably detect change history** if a value reverts to its initial state.
+- **Locking scope does not automatically include relationships or collections in other tables.**
+- **DIRTY can violate cross-column invariants** when coupled fields are edited independently.
+- **ALL/DIRTY do not replace transaction isolation, database constraints, or pessimistic locks.**
+- **After a conflict, roll back and reprocess in a fresh unit of work** under a bounded retry policy.
+- **Inspect SQL and behavior on your actual Hibernate version and DBMS**, especially with LOBs, nulls, generated columns, triggers, and detached entities.
 
-Khi schema không thể có cột version, ALL và DIRTY cung cấp hai cách kiểm tra optimistic dựa trên giá trị cũ. Hãy chọn ALL khi mọi thay đổi trên hàng cần được phát hiện; chọn DIRTY khi các thuộc tính có thể được cập nhật độc lập và đã cấu hình dynamic update. Nếu nghiệp vụ cần phát hiện mọi lần sửa, bảo vệ dữ liệu qua nhiều request hoặc giữ invariant trên nhiều hàng, hãy đánh giá thêm version token, lock, isolation và constraint ở database. Không có một annotation đơn lẻ nào thay thế được thiết kế concurrency ở cả tầng ORM lẫn tầng dữ liệu.
+When a schema cannot have a version column, ALL and DIRTY offer two optimistic value-based checking approaches. Choose ALL when every edit to the row must be detected; choose DIRTY when attributes can be updated independently and dynamic update is configured. If business requirements demand detecting every edit, protecting data across multiple requests, or enforcing multi-row invariants, also evaluate version tokens, locks, isolation, and database constraints. No single annotation replaces concurrency design at both the ORM and data layers.

@@ -1,78 +1,78 @@
-# Thiết kế đơn vị dữ liệu theo thao tác thường đọc hoặc ghi cùng nhau
+# Designing Data Units Around Frequently Co-Read or Co-Written Operations
 
-Trong thiết kế NoSQL, **đơn vị dữ liệu** là phần thông tin mà ứng dụng chủ yếu tìm kiếm, đọc, ghi hoặc bảo vệ tính nhất quán như một khối. Đơn vị này có thể là một document MongoDB, một khóa và giá trị Redis, một partition Cassandra hoặc một nhóm node/relationship được xử lý trong một giao dịch Neo4j. Ranh giới đó cần xuất phát từ **thao tác nghiệp vụ thực tế**, không xuất phát trực tiếp từ danh sách lớp Java hay sơ đồ thực thể.
+In NoSQL design, a **data unit** is the chunk of information that an application primarily looks up, reads, writes, or protects for consistency as a single block. This unit can be a MongoDB document, a Redis key and value, a Cassandra partition, or a group of nodes/relationships processed within a Neo4j transaction. That boundary should originate from **actual business operations**, not directly from a list of Java classes or an entity diagram.
 
-Bài học thuộc phần **Mô hình truy cập** của `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Trong hệ thống Java truy cập document, key–value, wide-column và graph, xác định đúng ranh giới dữ liệu giúp giảm số lần đọc/ghi, giữ các bất biến quan trọng, lập chỉ mục đúng hướng và kiểm soát chi phí khi dữ liệu lớn dần.
+This lesson belongs to the **Access Models** chapter of `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. In a Java system accessing document, key–value, wide-column, and graph stores, defining the right data boundaries helps reduce the number of reads/writes, preserve critical invariants, index in the right direction, and control costs as data grows.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Lập bảng thao tác đọc/ghi để xác định những trường nào thường được xử lý cùng nhau và những trường nào phải cập nhật nguyên tử.
-- Phân biệt đơn vị nghiệp vụ, đơn vị lưu trữ vật lý, đơn vị nhất quán và mô hình đọc được tổng hợp cho từng API.
-- Quyết định khi nào nên nhúng dữ liệu, tách bản ghi, lưu bản sao phục vụ đọc hoặc dùng quan hệ đồ thị.
-- Áp dụng các quyết định đó vào MongoDB, Redis, Cassandra và Neo4j, có tính đến ràng buộc giao dịch, partition, chỉ mục và lỗi đồng bộ.
-- Thiết kế interface Java và kịch bản thử nghiệm để chứng minh lựa chọn của mình.
+- Build a read/write operations table to identify which fields are frequently processed together and which fields must be updated atomically.
+- Distinguish between a business unit, a physical storage unit, a consistency unit, and an aggregated read model for each API.
+- Decide when to embed data, separate records, store read replicas, or use graph relationships.
+- Apply those decisions to MongoDB, Redis, Cassandra, and Neo4j, accounting for transaction, partition, index, and synchronization failure constraints.
+- Design Java interfaces and test scenarios to prove their choices.
 
-## 1. Mô hình truy cập bắt đầu từ hành vi nghiệp vụ
+## 1. Access Models Start from Business Behavior
 
-Giả sử dịch vụ bán hàng hỗ trợ các API sau:
+Suppose a sales service supports the following APIs:
 
-| Thao tác | Trường thường dùng cùng nhau | Tần suất minh họa | Yêu cầu cần quan tâm |
+| Operation | Fields Frequently Used Together | Illustrative Frequency | Requirements to Consider |
 | --- | --- | --- | --- |
-| `GET /orders/{id}` | Mã đơn, khách hàng, mặt hàng, số lượng, tổng tiền, trạng thái | Đọc rất thường xuyên | Trả một đơn trong ít lượt truy cập, dữ liệu đủ nhất quán |
-| `POST /orders` | Đầu đơn, dòng hàng, tổng tiền, trạng thái khởi tạo | Ghi khi đặt hàng | Không để đơn thiếu dòng hàng hoặc tổng tiền sai |
-| `PATCH /orders/{id}/status` | Trạng thái, phiên bản, thời điểm cập nhật | Ghi nhiều lần/đơn | Ngăn cập nhật đồng thời làm mất trạng thái |
-| `GET /customers/{id}/orders` | ID, ngày tạo, trạng thái, tổng tiền của nhiều đơn | Đọc danh sách | Sắp xếp và phân trang theo ngày tạo |
-| `GET /orders/{id}/events` | Những sự kiện trạng thái theo thời gian | Ít đọc, tăng liên tục | Không để lịch sử làm đơn hàng phình mãi |
-| `GET /carts/{customerId}` | Giỏ hàng đang hoạt động, thời hạn tồn tại | Đọc/ghi ngắn hạn | Truy cập theo khóa, TTL, tranh chấp khi cập nhật |
-| Gợi ý sản phẩm liên quan | Quan hệ giữa sản phẩm và khách hàng | Duyệt nhiều cạnh | Độ sâu duyệt và độ phân nhánh |
+| `GET /orders/{id}` | Order ID, customer, line items, quantities, total amount, status | Very frequent reads | Return an order in few round trips, with sufficiently consistent data |
+| `POST /orders` | Order header, line items, total amount, initial status | Write on order placement | Do not allow an order missing line items or having an incorrect total |
+| `PATCH /orders/{id}/status` | Status, version, update timestamp | Multiple writes/order | Prevent concurrent updates from losing status changes |
+| `GET /customers/{id}/orders` | ID, creation date, status, total amount of multiple orders | List reads | Sort and paginate by creation date |
+| `GET /orders/{id}/events` | Status events over time | Infrequent reads, continuously growing | Do not let history cause the order to bloat indefinitely |
+| `GET /carts/{customerId}` | Active shopping cart, expiration time | Short-term reads/writes | Access by key, TTL, contention on updates |
+| Related product recommendations | Relationships between products and customers | Multi-edge traversal | Traversal depth and branching factor |
 
-Các tần suất trên là giả định phục vụ lập luận; dự án thật phải đo bằng log truy vấn, trace, số lần ghi và mục tiêu độ trễ. Một cấu trúc lưu trữ tối ưu cho `GET /orders/{id}` chưa chắc phù hợp với lịch sử sự kiện hay danh sách tất cả đơn hàng của khách.
+The frequencies above are assumptions for reasoning; a real project must measure using query logs, traces, write counts, and latency targets. A storage structure optimized for `GET /orders/{id}` is not necessarily suitable for event history or the list of all customer orders.
 
-**Quy tắc đầu tiên:** mô tả đầy đủ *đọc cái gì, ghi cái gì, cùng lúc với cái gì, theo khóa nào, ở mức nhất quán nào* rồi mới chọn ranh giới lưu trữ.
+**First rule:** fully describe *what is read, what is written, alongside what, by which key, and at what consistency level* before choosing storage boundaries.
 
-### Bảng khảo sát có thể dùng cho mỗi API
+### Survey Checklist Usable for Each API
 
-Với mỗi thao tác, nên ghi ít nhất:
+For each operation, document at least:
 
-1. **Đầu vào định vị:** tenant ID, khóa chính, khoảng thời gian, bộ lọc, sắp xếp và số kết quả dự kiến.
-2. **Read set:** những đối tượng/trường được lấy cùng nhau; có cần tải toàn bộ hay chỉ một phần?
-3. **Write set:** những đối tượng/trường thay đổi trong cùng lệnh nghiệp vụ.
-4. **Bất biến:** điều kiện phải đúng sau khi cập nhật, ví dụ tổng tiền bằng tổng các dòng hàng.
-5. **Nhất quán:** có cần đọc thấy kết quả vừa ghi ngay lập tức không; độ trễ đồng bộ tối đa chấp nhận được là bao lâu?
-6. **Phân phối:** số dòng hàng/đơn, sự kiện/đơn, đơn/khách và khách hàng có lưu lượng bất thường.
-7. **Tải:** tần suất trung bình/đỉnh, P95/P99 độ trễ, tỷ lệ đọc/ghi, số lần thao tác lặp do retry.
+1. **Lookup inputs:** tenant ID, primary key, time range, filters, sorting, and expected result count.
+2. **Read set:** which objects/fields are retrieved together; is it necessary to load all of them or only a subset?
+3. **Write set:** which objects/fields change within the same business command.
+4. **Invariants:** conditions that must hold true after an update, such as total amount equaling the sum of line items.
+5. **Consistency:** is it necessary to read the just-written result immediately; what is the maximum acceptable synchronization lag?
+6. **Distribution:** number of line items/order, events/order, orders/customer, and customers with anomalous traffic.
+7. **Load:** average/peak frequency, P95/P99 latency, read/write ratio, number of repeated operations due to retries.
 
-Nếu bỏ qua write set và bất biến, một mô hình đọc rất nhanh có thể dẫn đến hàng loạt cập nhật nhiều nơi không an toàn. Ngược lại, nếu chỉ dựa vào giao dịch, một mô hình ghi đẹp có thể khiến API đọc phải kết hợp hàng trăm bản ghi.
+If the write set and invariants are ignored, a very fast read model can lead to a series of unsafe multi-place updates. Conversely, relying solely on transactions can make a clean write model force read APIs to combine hundreds of records.
 
-## 2. Phân biệt bốn loại ranh giới
+## 2. Distinguishing Four Types of Boundaries
 
-Các khái niệm này liên quan nhau nhưng không đồng nhất:
+These concepts are related but not identical:
 
-| Ranh giới | Trả lời câu hỏi | Ví dụ |
+| Boundary | Question Answered | Example |
 | --- | --- | --- |
-| **Thực thể nghiệp vụ (entity)** | Đối tượng nào có danh tính và vòng đời riêng? | Đơn hàng `O-100`, khách hàng `C-7` |
-| **Aggregate / đơn vị bất biến** | Những thay đổi nào phải cùng giữ một tập quy tắc nghiệp vụ? | Đơn và các dòng hàng trong lúc chốt tổng tiền |
-| **Đơn vị lưu trữ/truy cập** | Kho dữ liệu có thể lấy hoặc cập nhật phần nào hiệu quả theo khóa? | Document, Redis key, Cassandra partition, node và cạnh |
-| **Read model / bản chiếu** | API cần hình ảnh dữ liệu nào để trả lời nhanh? | Danh sách đơn của khách chỉ có ngày, tổng tiền, trạng thái |
+| **Business entity** | Which object has its own identity and lifecycle? | Order `O-100`, customer `C-7` |
+| **Aggregate / invariant unit** | Which changes must together uphold a set of business rules? | Order and line items when finalizing the total amount |
+| **Storage/access unit** | Which portion can the datastore retrieve or update efficiently by key? | Document, Redis key, Cassandra partition, node and edge |
+| **Read model / projection** | Which view of the data does an API need to respond quickly? | Customer's order list containing only date, total amount, status |
 
-Ví dụ, `Customer` và `Order` đều là entity nhưng không nhất thiết nằm chung một aggregate: một khách có thể tạo hàng nghìn đơn; đổi địa chỉ hiển thị của khách không nên buộc ghi lại mọi đơn. Khi cần giữ địa chỉ giao hàng **tại thời điểm đặt đơn**, lưu một bản snapshot địa chỉ bên trong đơn có thể hợp lý. Snapshot đó là dữ liệu lịch sử của đơn, không có nghĩa là phải đồng bộ mọi thay đổi địa chỉ sau này.
+For example, `Customer` and `Order` are both entities, yet they do not necessarily belong to the same aggregate: a customer can create thousands of orders; changing a customer's display address should not force rewriting every order. When it is necessary to preserve the shipping address **at the time of order placement**, storing an address snapshot inside the order can make sense. That snapshot is historical data of the order, not an implication that all subsequent address changes must be synchronized.
 
-Aggregate là **quyết định về nghiệp vụ và tính nhất quán**. MongoDB thuận tiện hiện thực nhiều aggregate bằng một document; Redis có thể hiện thực một giỏ hàng bằng một key; Cassandra có thể tổ chức dữ liệu cùng truy vấn trong một partition; Neo4j cho phép thao tác một nhóm node và relationship trong giao dịch. Tuy nhiên các engine có bảo đảm khác nhau; không được suy ra rằng “nằm chung partition” hoặc “cùng đọc trong một lệnh” thì tương đương giao dịch ACID tổng quát.
+An aggregate is a **decision about business rules and consistency**. MongoDB conveniently implements many aggregates as a single document; Redis can represent a shopping cart with a single key; Cassandra can organize co-queried data within a single partition; Neo4j allows manipulating a group of nodes and relationships inside a transaction. However, engines provide different guarantees; do not deduce that "residing in the same partition" or "reading together in one command" equals a general-purpose ACID transaction.
 
-### Ranh giới tốt thường có những đặc điểm nào?
+### What Characteristics Do Good Boundaries Usually Have?
 
-- **Đọc cùng nhau:** phần lớn API lấy đủ dữ liệu từ ít đơn vị truy cập; nếu chỉ cần vài trường, có projection hoặc chỉ mục phù hợp.
-- **Ghi cùng nhau:** bất biến quan trọng được thực thi trong đơn vị hỗ trợ nguyên tử hoặc trong một giao dịch được thiết kế rõ.
-- **Có giới hạn tăng trưởng:** không nhúng lịch sử, comment hoặc danh sách quan hệ có thể tăng vô hạn vào một bản ghi cố định.
-- **Có khóa tự nhiên cho truy vấn:** truy cập bằng `orderId`, `customerId + dateBucket` hoặc ID node xuất phát thay vì quét toàn tập.
-- **Ít điểm nóng:** tải không tập trung vào một khóa hoặc partition vượt khả năng xử lý.
-- **Dễ tiến hóa:** có thể thêm trường/kiểu sự kiện và thay đổi read model mà không phải di chuyển toàn bộ lịch sử.
+- **Co-read:** most APIs fetch sufficient data from few access units; if only a few fields are needed, appropriate projections or indexes exist.
+- **Co-written:** critical invariants are enforced inside a unit supporting atomicity or within a clearly designed transaction.
+- **Bounded growth:** history, comments, or relationship lists that can grow without bound are not embedded into a fixed record.
+- **Natural query keys:** accessed by `orderId`, `customerId + dateBucket`, or starting node ID instead of scanning the entire dataset.
+- **Few hot spots:** load is not concentrated onto a single key or partition beyond its processing capacity.
+- **Easy evolution:** fields/event types can be added and read models changed without migrating the entire history.
 
-Hai yêu cầu thường xung đột: *đọc nhiều đối tượng cùng nhau* và *cập nhật chúng độc lập*. Khi đó, thường giữ ranh giới ghi theo bất biến và tạo read model phụ phục vụ truy vấn; việc đồng bộ read model cần có quy trình rõ ràng.
+Two requirements often conflict: *reading multiple objects together* and *updating them independently*. In such cases, one typically keeps the write boundary aligned with invariants and creates an auxiliary read model for queries; read model synchronization needs a clear process.
 
-## 3. Thiết kế aggregate: dữ liệu nào đặt cùng một document?
+## 3. Designing Aggregates: Which Data Belongs in the Same Document?
 
-Với ví dụ đơn hàng, một cấu trúc MongoDB khả thi là:
+For the order example, a feasible MongoDB structure is:
 
 ```json
 {
@@ -94,9 +94,9 @@ Với ví dụ đơn hàng, một cấu trúc MongoDB khả thi là:
 }
 ```
 
-Trong ví dụ này, `items`, `totalVnd` và `status` thường được đọc cùng nhau; số dòng hàng của một đơn thông thường có giới hạn nghiệp vụ. Vì vậy, một document có thể là ranh giới tốt cho thao tác tạo và hiển thị đơn.
+In this example, `items`, `totalVnd`, and `status` are frequently read together; the number of line items in a typical order has a business limit. Therefore, a single document can be a good boundary for creating and displaying an order.
 
-**Không nên nhúng mặc định** tất cả sự kiện trạng thái, tin nhắn hỗ trợ hoặc phản hồi của khách vào một mảng tăng mãi trong document đó. Chúng có vòng đời, số lượng và kiểu truy vấn khác, nên có thể lưu trong collection `order_events`:
+**Do not embed by default** all status events, support messages, or customer feedback into an ever-growing array inside that document. They have a different lifecycle, volume, and query pattern, so they can be stored in an `order_events` collection:
 
 ```json
 {
@@ -108,11 +108,11 @@ Trong ví dụ này, `items`, `totalVnd` và `status` thường được đọc 
 }
 ```
 
-Truy vấn lịch sử dùng chỉ mục thích hợp, ví dụ `{ orderId: 1, occurredAt: -1 }`. Khi phân trang, nên có khóa phụ ổn định như `eventId` nếu nhiều sự kiện trùng thời điểm. Một document có giới hạn kích thước BSON 16 MiB trong MongoDB, nhưng quyết định tách mảng phải dựa cả vào chi phí cập nhật, ghi nóng và độ trễ trước khi chạm giới hạn đó.
+Querying history uses an appropriate index, for example `{ orderId: 1, occurredAt: -1 }`. When paginating, there should be a stable tie-breaker key such as `eventId` if multiple events share the same timestamp. A document has a 16 MiB BSON size limit in MongoDB, but the decision to split arrays must also consider update overhead, hot writes, and latency well before hitting that limit.
 
-### Ghi nguyên tử và cập nhật đồng thời
+### Atomic Writes and Concurrent Updates
 
-MongoDB bảo đảm cập nhật **một document** là nguyên tử. Khi hai yêu cầu cùng sửa trạng thái, có thể dùng optimistic locking bằng trường `version`:
+MongoDB guarantees that updating **a single document** is atomic. When two requests modify the status concurrently, optimistic locking can be implemented using the `version` field:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -145,22 +145,22 @@ public class OrderStatusRepository {
 }
 ```
 
-Với `version` ở kiểu số nhất quán và mỗi lần thay đổi đều kiểm tra phiên bản, chỉ một yêu cầu có phiên bản mong đợi mới thành công. Khi trả `false`, tầng nghiệp vụ cần đọc lại trạng thái và quyết định retry hay báo xung đột. Nếu có quy tắc chuyển trạng thái (ví dụ `PAID` không thể quay về `CREATED`), phải kiểm tra quy tắc đó trước và trong điều kiện ghi phù hợp; chỉ tăng `version` không tự kiểm tra mọi bất biến.
+With `version` having a consistent numeric type and every change checking the version, only one request with the expected version succeeds. When `false` is returned, the business layer needs to re-read the state and decide whether to retry or report a conflict. If there are state transition rules (for example, `PAID` cannot revert to `CREATED`), those rules must be checked beforehand and in the appropriate write condition; merely incrementing `version` does not automatically enforce all invariants.
 
-Nếu một nghiệp vụ đồng thời cập nhật **đơn hàng và tồn kho**, đó là bất biến vượt ranh giới một document. Có thể cân nhắc transaction nhiều document khi cùng MongoDB và yêu cầu nguyên tử thực sự cần thiết, hoặc thiết kế quy trình giữ chỗ/đặt hàng với trạng thái trung gian và xử lý bù. Tính nguyên tử của document đơn không lan sang Redis, Cassandra hay dịch vụ khác.
+If a business operation updates both **the order and inventory** simultaneously, that is an invariant crossing a single-document boundary. Multi-document transactions can be considered when both reside in MongoDB and atomicity is genuinely required, or a reservation/ordering workflow with intermediate states and compensating actions can be designed. Single-document atomicity of an order does not extend to Redis, Cassandra, or other services.
 
-### Read model cho danh sách đơn
+### Read Model for the Order List
 
-`GET /customers/{id}/orders` thường chỉ cần `orderId`, `createdAt`, `status`, `totalVnd`. Có hai hướng:
+`GET /customers/{id}/orders` typically needs only `orderId`, `createdAt`, `status`, `totalVnd`. There are two approaches:
 
-- **Truy vấn trực tiếp collection `orders`:** dùng chỉ mục theo `tenantId, customerId, createdAt`, áp dụng projection và cursor pagination. Đơn giản khi hiệu năng đáp ứng yêu cầu.
-- **Duy trì bảng/collection read model riêng:** lưu mỗi dòng tóm tắt đơn theo customer và ngày để tối ưu tải đọc lớn hoặc giao diện đặc thù. Đây là dữ liệu dẫn xuất cần đồng bộ, khôi phục và đo độ trễ làm mới.
+- **Query the `orders` collection directly:** use an index on `tenantId, customerId, createdAt`, apply projection and cursor pagination. Simple when performance meets requirements.
+- **Maintain a separate read model table/collection:** store one order summary row per customer and date to optimize heavy read loads or specialized UIs. This is derived data that requires synchronization, recovery, and refresh lag measurement.
 
-Không cần tạo read model thứ hai trước khi có truy vấn hoặc SLO chứng minh lợi ích của nó.
+Do not create a second read model before queries or SLOs prove its benefit.
 
-## 4. Redis: gom theo khóa của một phiên hoặc một giỏ hàng
+## 4. Redis: Grouping by Session or Shopping Cart Key
 
-Trong key–value store, “cùng nhau” thường có nghĩa là các trường được lấy/đổi qua **một key** hoặc một nhóm lệnh nguyên tử được thiết kế cụ thể. Với giỏ hàng:
+In a key–value store, "together" usually means fields retrieved/modified via **one key** or a specifically designed group of atomic commands. For a shopping cart:
 
 ```text
 Key: cart:{C-7}
@@ -168,24 +168,24 @@ Type: hash
 Fields:
   BOOK-1 -> 2
   PEN-4  -> 5
-TTL: 30 phút kể từ lần hoạt động phù hợp với chính sách phiên
+TTL: 30 minutes from last activity according to session policy
 ```
 
-Khi ứng dụng chủ yếu cần toàn giỏ, một Redis hash thường thuận tiện hơn hàng loạt key cho từng sản phẩm. Lệnh `HGETALL cart:{C-7}` đọc nội dung giỏ; `HINCRBY cart:{C-7} BOOK-1 1` tăng số lượng của một mặt hàng bằng một lệnh nguyên tử. Tuy nhiên, nếu một giỏ có hàng chục nghìn trường, `HGETALL` trả toàn bộ và có thể gây chi phí mạng cao; phải giới hạn số dòng hàng theo nghiệp vụ và phân tích hành vi của key lớn.
+When the application mostly needs the entire cart, a Redis hash is often more convenient than numerous keys per product. `HGETALL cart:{C-7}` reads the cart contents; `HINCRBY cart:{C-7} BOOK-1 1` increments the quantity of an item in a single atomic command. However, if a cart has tens of thousands of fields, `HGETALL` returns everything and can incur high network cost; the number of line items must be bounded by business rules and large-key behavior analyzed.
 
-TTL áp dụng cho **key** giỏ hàng, không mặc nhiên có TTL riêng cho từng field trong mô hình minh họa. Việc vừa tăng số lượng vừa gia hạn TTL bằng hai lệnh độc lập không bảo đảm nguyên tử của *cả hai thao tác*. Nếu yêu cầu đó quan trọng, dùng một Lua script hoặc cơ chế transaction phù hợp, kèm đánh giá retry và xử lý lỗi. Với Redis Cluster, các thao tác nhiều key cần tuân theo quy tắc hash slot; cú pháp `{C-7}` trong ví dụ tạo hash tag hữu ích khi phải đặt các key liên quan cùng slot.
+TTL applies to the cart **key**, not automatically per individual field in this illustrative model. Both incrementing quantity and extending TTL via two independent commands does not guarantee atomicity of *both operations together*. If that requirement matters, use a Lua script or appropriate transaction mechanism, along with retry and error-handling evaluation. With Redis Cluster, multi-key operations must follow hash slot rules; the `{C-7}` syntax in the example creates a hash tag useful when related keys must reside in the same slot.
 
-Redis thích hợp cho dữ liệu truy cập nhanh theo khóa hoặc dữ liệu có vòng đời ngắn, nhưng giỏ hàng có thể bị mất do expiry/eviction hoặc cấu hình durability. Nếu ứng dụng coi giỏ là dữ liệu quan trọng phải phục hồi, cần xác định nguồn dữ liệu chuẩn và chiến lược persistence. Giá sản phẩm và tồn kho phải được kiểm tra lại tại bước checkout; giỏ chỉ lưu mong muốn mua, không quyết định giá cuối cùng hay khả năng bán.
+Redis is well suited for fast key-based access or short-lived data, yet a cart can be lost due to expiry/eviction or durability configuration. If the application treats the cart as critical data that must be recovered, an authoritative data source and persistence strategy must be defined. Product prices and inventory must be re-verified at checkout; the cart stores purchase intent, not final pricing or sellability.
 
-### Khi nào không gom nhiều thứ vào một key?
+### When Not to Group Many Things Under One Key?
 
-Không gom tất cả giỏ của một tenant vào `carts:{tenantId}` chỉ để đọc nhanh một tập lớn: key quá nóng, khó đặt TTL riêng từng khách và thao tác cập nhật cạnh tranh. Tốt hơn là có ranh giới theo giỏ của từng khách. Cũng không nên dùng một counter chung nếu tải ghi cao hơn năng lực xử lý trên một key; lúc đó phải cân nhắc phân mảnh hoặc thiết kế cộng gộp.
+Do not pack all carts of a tenant into `carts:{tenantId}` just to read a large set quickly: the key becomes too hot, per-customer TTL is hard to set, and update operations contend with one another. It is better to scope keys per customer's cart. Nor should a single shared counter be used if write load exceeds a single key's capacity; in that case, sharding or an aggregation design must be considered.
 
-## 5. Cassandra: đơn vị truy cập là partition thiết kế theo truy vấn
+## 5. Cassandra: The Access Unit Is a Query-Driven Partition
 
-Cassandra tổ chức hàng theo **partition key** và **clustering columns**. Những hàng cần đọc trong cùng một truy vấn thường nên nằm trong số ít partition có kích thước kiểm soát được; đây là quyết định về locality và hiệu năng, không phải cam kết giao dịch ACID chung cho mọi hàng.
+Cassandra organizes rows by **partition key** and **clustering columns**. Rows that need to be read in the same query should usually reside in a small number of partitions of controlled size; this is a locality and performance decision, not a general ACID transaction guarantee across all rows.
 
-Giả sử yêu cầu chính là “liệt kê các đơn của một khách trong tháng, mới nhất trước”. Có thể dựng read table:
+Suppose the primary requirement is "list a customer's orders within a month, newest first." A read table can be built:
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -200,9 +200,9 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Partition key ở đây gồm `tenant_id, customer_id, month_bucket`; từng partition giữ các đơn của một khách trong một tháng. `created_at` là clustering column giúp truy vấn theo thời gian và sắp xếp ngay trong partition; `order_id` làm thành phần phân biệt khi nhiều đơn trùng thời điểm.
+Here, the partition key consists of `tenant_id, customer_id, month_bucket`; each partition holds one customer's orders for one month. `created_at` is a clustering column enabling time-range queries and pre-sorting within the partition; `order_id` acts as a tie-breaker when multiple orders share the same timestamp.
 
-Một truy vấn tương ứng:
+A corresponding query:
 
 ```sql
 SELECT order_id, created_at, status, total_vnd
@@ -214,13 +214,13 @@ WHERE tenant_id = ?
   AND created_at < ?;
 ```
 
-Nếu khách có số đơn cực lớn, partition theo tháng vẫn có thể lớn hoặc nóng; cần đo kích thước partition P95/P99 và có thể giảm bucket theo ngày hoặc bổ sung cách phân tán. Đổi lại, đọc khoảng nhiều ngày/tháng sẽ phải truy vấn nhiều partition và tổng hợp kết quả. Không có bucket tối ưu cho mọi workload.
+If a customer has an extremely high number of orders, a monthly partition can still grow large or hot; P95/P99 partition sizes must be measured and buckets can be narrowed to daily or additional distribution applied. In exchange, reading across multiple days/months requires querying multiple partitions and merging results. No single bucket size is optimal for every workload.
 
-Dữ liệu đầy đủ của đơn có thể ở bảng `orders_by_id` với khóa theo `tenant_id, order_id`. Việc **ghi lặp** `status` và `total_vnd` vào bảng danh sách theo khách là lựa chọn để tối ưu truy vấn, nhưng buộc ứng dụng có cơ chế cập nhật và đối soát hai bảng. BATCH không biến mọi ghi nhiều partition thành một giao dịch cách ly kiểu cơ sở dữ liệu quan hệ; Cassandra có những giới hạn nhất quán và conditional update riêng cần đánh giá theo phiên bản đang dùng.
+Full order data can live in an `orders_by_id` table keyed by `tenant_id, order_id`. **Duplicating writes** of `status` and `total_vnd` into the customer-list table is a choice to optimize queries, but it obligates the application to have an update and reconciliation mechanism across both tables. `BATCH` does not turn multi-partition writes into an isolated relational-style transaction; Cassandra has specific consistency and conditional-update limits that must be evaluated for the version in use.
 
-### Java phải truy vấn đúng với partition key
+### Java Must Query Using the Partition Key Properly
 
-Với Java Driver của Cassandra, repository nên biểu diễn rõ partition và khoảng thời gian, thay vì cung cấp một API quét mọi đơn:
+With the Cassandra Java Driver, repositories should explicitly express the partition and time range rather than exposing an API that scans all orders:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -252,13 +252,13 @@ public final class CustomerOrderFeed {
 }
 ```
 
-Đoạn mã minh họa cách dùng prepared statement cho một bucket; trong hệ thống thật phải cấu hình `CqlSession`, timeout, retry, paging và ánh xạ dữ liệu. Đừng âm thầm cho phép API yêu cầu cả năm rồi quét một số lượng partition không giới hạn. Phải định nghĩa số bucket tối đa hoặc phân trang ở lớp dịch vụ.
+This snippet illustrates using a prepared statement for one bucket; a real system must configure `CqlSession`, timeouts, retries, paging, and data mapping. Do not silently allow an API to request an entire year and scan an unbounded number of partitions. Maximum bucket counts or service-layer pagination must be defined.
 
-## 6. Neo4j: truy cập một phần đồ thị liên kết
+## 6. Neo4j: Accessing a Connected Subgraph
 
-Với graph database, đơn vị đọc thường là một **subgraph**: bắt đầu từ node có thể tìm được nhanh, đi theo quan hệ rồi lấy các thuộc tính cần thiết. Không cần nhúng toàn bộ quan hệ vào một object hay lưu cả mạng lưới như một JSON lớn.
+With a graph database, the read unit is usually a **subgraph**: starting from a quickly locatable node, traversing relationships, and retrieving the needed properties. There is no need to embed all relationships into one object or store the entire network as one giant JSON document.
 
-Ví dụ ứng dụng gợi ý sản phẩm dựa vào sở thích của người dùng được theo dõi:
+For example, an application recommending products based on the interests of followed users:
 
 ```cypher
 MATCH (u:User {id: $userId})-[:FOLLOWS]->(friend:User)
@@ -268,55 +268,55 @@ ORDER BY score DESC, productId
 LIMIT 20
 ```
 
-Trước khi chạy ở quy mô lớn, nên có constraint/index định vị `User.id`, kiểm tra bậc của các node và phân tích kế hoạch thực thi. Truy vấn đi hai bước qua graph có thể hiệu quả khi số quan hệ mỗi bước được kiểm soát. Nếu một tài khoản theo dõi hàng triệu người hoặc một sản phẩm có lượng quan hệ quá lớn, truy vấn vẫn có thể phải mở rộng hàng triệu cạnh.
+Before running at scale, there should be a constraint/index locating `User.id`, checks on node degrees, and execution plan analysis. Two-hop graph traversal can be efficient when the number of relationships per hop is controlled. If an account follows millions of users or a product has an excessive number of relationships, the query may still have to expand millions of edges.
 
-Khi tạo một quan hệ có quy tắc nghiệp vụ đi kèm, dùng giao dịch Neo4j để cập nhật các node/relationship cần thiết. Neo4j hỗ trợ transaction trong database; tuy nhiên giao dịch đó không đồng thời cập nhật MongoDB hoặc Redis. Để ngăn tạo node trùng khi nhiều yêu cầu song song, cần khóa duy nhất đúng với định danh và thao tác `MERGE` thích hợp; nếu yêu cầu **không trùng cạnh** trong cạnh tranh cao, phải thiết kế thêm điều kiện/ràng buộc phù hợp thay vì chỉ tin rằng mọi `MERGE` đều giải quyết được tranh chấp.
+When creating a relationship with accompanying business rules, use a Neo4j transaction to update the required nodes/relationships. Neo4j supports in-database transactions; however, that transaction does not simultaneously update MongoDB or Redis. To prevent duplicate nodes under concurrent requests, proper unique keys matching identifiers and appropriate `MERGE` operations are needed; if **no duplicate edges** are required under high contention, appropriate conditions/constraints must be designed instead of assuming every `MERGE` resolves races on its own.
 
-Graph phát huy lợi thế khi thao tác chính là duyệt quan hệ nhiều bước. Với API `GET /orders/{id}` chỉ lấy một bản ghi theo ID, cấu trúc document đơn giản có thể phù hợp hơn.
+Graphs shine when the primary operation is multi-hop relationship traversal. For an API like `GET /orders/{id}` that only fetches a single record by ID, a simple document structure may be more suitable.
 
-## 7. Cùng đọc và cùng ghi là hai lực kéo khác nhau
+## 7. Co-Reading and Co-Writing Pull in Different Directions
 
-Hãy xét ba nhu cầu cùng xuất hiện:
+Consider three co-occurring needs:
 
-1. Checkout cần chốt `Order` và các `OrderLine` như một aggregate nhất quán.
-2. Màn hình tài khoản cần đọc nhanh danh sách đơn, không cần chi tiết từng dòng hàng.
-3. Bộ phận chăm sóc khách hàng cần xem lịch sử thay đổi trạng thái, có thể có rất nhiều sự kiện.
+1. Checkout needs to finalize `Order` and its `OrderLine` items as a consistent aggregate.
+2. The account screen needs to quickly read a list of orders without needing line-item details.
+3. Customer support needs to view status change history, which may contain very many events.
 
-Không nên vì ba màn hình này mà nhét toàn bộ khách hàng, mọi đơn, mọi sự kiện vào một document hay một key. Thiết kế có thể tách như sau:
+Do not cram the entire customer, all orders, and all events into one document or one key because of these three screens. The design can separate them as follows:
 
 ```text
                          +-----------------------+
-POST /orders ----------> | Đơn hàng nguồn        |
+POST /orders ----------> | Source order          |
                          | Order + items         |
                          +-----------+-----------+
                                      |
-                         Sự kiện có định danh/version
+                         Events with ID/version
                                      |
                        +-------------+--------------+
                        |                            |
                        v                            v
              +------------------+         +-------------------+
-GET /customers/{id}/orders     |         | Lịch sử sự kiện    |
-             | Read model đơn   |         | Theo orderId/time  |
+GET /customers/{id}/orders     |         | Event history     |
+             | Order read model |         | By orderId/time   |
              +------------------+         +-------------------+
 ```
 
-Trong sơ đồ, mỗi nhánh là **một quyết định truy cập**: write model giữ bất biến; read model có thể phản ánh kết quả chậm một khoảng thời gian chấp nhận được; event history hỗ trợ truy vấn nối tiếp. Đây chỉ là kiến trúc ví dụ, không buộc phải dùng ba hệ quản trị khác nhau. Read model và lịch sử có thể ở chung một database với đơn nếu đáp ứng yêu cầu.
+In the diagram, each branch is **an access decision**: the write model upholds invariants; the read model can reflect results within an acceptable lag; event history supports sequential queries. This is only an example architecture and does not mandate three different database engines. The read model and history can live in the same database as the order if requirements are met.
 
-### Khi phải nhân bản dữ liệu, phải mô tả cách đồng bộ
+### When Data Must Be Duplicated, Synchronization Must Be Specified
 
-Một lệnh nghiệp vụ có thể ghi đơn thành công nhưng thất bại khi cập nhật read model. Để tránh mất sự kiện cập nhật:
+A business command might write an order successfully yet fail when updating a read model. To avoid losing update events:
 
-- Ghi đơn và thông điệp **outbox** trong cùng giao dịch của kho nguồn khi hệ thống hỗ trợ, sau đó gửi thông điệp đến bộ xử lý read model; hoặc dùng CDC với bảo đảm tương ứng.
-- Gắn `eventId`, `aggregateId` và `version`; consumer xử lý trùng lặp theo idempotency và từ chối ghi lùi phiên bản.
-- Cho phép replay từ nguồn sự kiện, có công cụ đối soát trạng thái nguồn với bản chiếu và đo độ trễ cập nhật.
-- Công khai hành vi nhất quán với API: có thể trả trạng thái ghi vừa thành công từ nguồn dữ liệu hoặc cho client biết bản danh sách chưa bắt kịp.
+- Write the order and an **outbox** message in the same source-store transaction when supported, then dispatch the message to read-model processors; or use CDC with equivalent guarantees.
+- Attach `eventId`, `aggregateId`, and `version`; consumers deduplicate idempotently and reject out-of-order version regressions.
+- Allow replay from the event source, have reconciliation tooling comparing source state against projections, and measure update lag.
+- Make consistency behavior explicit in the API: return the newly written state directly from the source store or inform the client when the list view has not caught up yet.
 
-Nếu thao tác bắt buộc thấy dữ liệu hoàn toàn đồng bộ ở nhiều thực thể, hãy đánh giá transaction trong **một** hệ thống trước khi chia thành nhiều kho; “eventual consistency” không giải quyết yêu cầu nguyên tử tức thời.
+If an operation strictly requires seeing fully synchronized data across multiple entities, evaluate transactions within **one** system before splitting across multiple stores; "eventual consistency" does not solve immediate atomicity requirements.
 
-### Lưu ý khi ứng dụng Java gọi nhiều kho
+### Notes When a Java Application Calls Multiple Stores
 
-Mẫu interface minh họa sự phân tách giữa write model và read model:
+Sample interfaces illustrating the separation between write model and read model:
 
 ```java
 import java.time.Instant;
@@ -338,63 +338,62 @@ record OrderSnapshot(String id, long version, String status, long totalVnd) {}
 record OrderSummary(String id, Instant createdAt, String status, long totalVnd) {}
 ```
 
-Tầng ứng dụng có thể dùng MongoDB Java Driver để hiện thực `OrderStore`, Cassandra Driver để hiện thực một read table, Redis client cho cache hoặc Neo4j Java Driver cho truy vấn graph. Các interface trên là ví dụ về **ý định truy cập**; không ngụ ý phải triển khai đủ bốn công nghệ. Lựa chọn driver dựa trên engine được chọn, yêu cầu đồng bộ/bất đồng bộ, pool kết nối, timeout và nhu cầu truy vấn.
+The application layer can use the MongoDB Java Driver to implement `OrderStore`, the Cassandra Driver for a read table, a Redis client for caching, or the Neo4j Java Driver for graph queries. These interfaces illustrate **access intent**; they do not imply deploying all four technologies. Driver choice depends on the selected engine, sync/async needs, connection pooling, timeouts, and query requirements.
 
-Với thao tác ghi, chỉ retry tự động khi hiểu rõ idempotency và tác động của lỗi mất kết nối. Timeout **không chứng minh** giao dịch đã thất bại: phía server có thể đã ghi thành công. Dùng định danh yêu cầu, kiểm tra phiên bản và đọc lại trạng thái trước khi phát lại một lệnh có tác dụng phụ.
+For write operations, only retry automatically when idempotency and connection-loss effects are clearly understood. A timeout **does not prove** a transaction failed: the server may have already written successfully. Use request identifiers, version checks, and state re-reads before replaying a side-effecting command.
 
-## 8. Những lựa chọn thường gây vấn đề
+## 8. Choices That Commonly Cause Problems
 
-| Lựa chọn dễ mắc | Vấn đề ở quy mô lớn | Cách đánh giá/sửa |
+| Common Pitfall | Problem at Scale | How to Evaluate/Fix |
 | --- | --- | --- |
-| Nhúng tất cả comment vào document ticket | Bản ghi lớn dần, cập nhật chồng chéo, đọc một ticket phải tải lịch sử lớn | Giữ thông tin hiện tại trong ticket; comment/event phân trang riêng |
-| Một key Redis lưu tất cả giỏ của tenant | Hot key, không TTL riêng cho từng giỏ, thao tác một khách ảnh hưởng tất cả | Ranh giới key theo `customerId` và giới hạn giỏ |
-| Partition Cassandra theo `tenantId` cho toàn bộ sự kiện | Tenant lớn tạo partition khổng lồ và đỉnh tải tập trung | Thêm thực thể và bucket thời gian theo truy vấn |
-| Một bảng Cassandra dùng cho mọi kiểu tra cứu | Truy vấn thiếu partition key, phụ thuộc scan/filter tốn kém | Thiết kế bảng theo các truy vấn chính, dùng read model khi cần |
-| Dùng graph cho dữ liệu chỉ đọc theo ID | Không khai thác truy vấn quan hệ, tăng vận hành | Chọn document/key–value nếu phù hợp workload |
-| Sao chép trạng thái vào nhiều kho nhưng bỏ qua retry | Các màn hình hiển thị mâu thuẫn, sự kiện bị xử lý lặp/đảo thứ tự | Outbox/CDC, định danh và version, reconciliation |
-| Truy cập tất cả bản ghi để lọc trong Java | Độ trễ, băng thông và áp lực bộ nhớ tăng theo tổng dữ liệu | Đưa điều kiện lọc và phân trang vào khóa/index/truy vấn |
+| Embedding all comments in a ticket document | Record keeps growing, overlapping updates, reading one ticket loads huge history | Keep current info in ticket; paginate comments/events separately |
+| One Redis key storing all carts of a tenant | Hot key, no per-cart TTL, one customer's operation affects all | Scope key by `customerId` and bound cart size |
+| Partitioning Cassandra by `tenantId` for all events | Large tenants create giant partitions and concentrated load peaks | Add entity and time buckets matching queries |
+| Using one Cassandra table for every lookup type | Queries missing partition key, relying on expensive scan/filter | Design tables per primary query, use read models when needed |
+| Using a graph for ID-only reads | Does not leverage relationship queries, adds operational overhead | Choose document/key–value if better suited to workload |
+| Replicating state across stores while ignoring retries | Screens show conflicting states, events processed twice/out of order | Outbox/CDC, IDs and versions, reconciliation |
+| Fetching all records to filter in Java | Latency, bandwidth, and memory pressure grow with total data | Push filtering and pagination into keys/indexes/queries |
 
-Không có phương án nào loại bỏ mọi chi phí. Nhúng dữ liệu giúp lấy trọn một đơn vị nhanh hơn nhưng có thể tăng kích thước và write contention. Tách dữ liệu giảm kích thước mỗi phần nhưng làm tăng số lần gọi hoặc yêu cầu join ở ứng dụng. Nhân bản phục vụ đọc tối ưu truy vấn nhưng cần đồng bộ, replay và quan sát độ trễ.
+No approach eliminates all costs. Embedding makes fetching a whole unit faster, but can increase size and write contention. Separating data keeps each piece small, but increases round trips or requires application-side joins. Replicating for reads optimizes queries, but requires synchronization, replay, and lag observability.
 
-## 9. Cách kiểm chứng ranh giới đã chọn
+## 9. How to Verify Chosen Boundaries
 
-Một đề xuất thiết kế cần được kiểm tra bằng dữ liệu và truy vấn đại diện:
+A proposed design should be tested with representative data and queries:
 
-1. **Lập access matrix:** lấy các API quan trọng nhất và thống kê khóa truy cập, read set, write set, consistency, fan-out và SLA/SLO.
-2. **Xây dữ liệu thử có đuôi phân phối:** đơn hàng thường, đơn nhiều mặt hàng, khách có nhiều đơn, ticket có hàng chục nghìn comment, key nóng, node nhiều cạnh.
-3. **Triển khai một đường đọc/ghi đầy đủ:** dùng driver Java thật, kèm chỉ mục, partition key, transaction/conditional update và serialization thực tế.
-4. **Đo khi tải đồng thời:** số lượt round-trip, số byte/truy vấn, P95/P99 latency, thông lượng, số lỗi, số thao tác tranh chấp và lượng dữ liệu đọc thừa.
-5. **Thử lỗi có chủ đích:** timeout sau ghi, consumer nhận trùng sự kiện, read model chậm, mất node, lệnh đến sai thứ tự. Ghi kết quả và hành vi phục hồi.
-6. **Kiểm tra tăng trưởng:** đo kích thước document, Redis key, Cassandra partition, graph fan-out qua các mốc 6–12 tháng và kịch bản tăng lưu lượng.
-7. **Ghi nhận quyết định:** mô tả ranh giới, lý do chọn, thao tác được tối ưu, các truy vấn phải trả giá, các bất biến và phương án mở rộng.
+1. **Build an access matrix:** list the most critical APIs and tabulate access keys, read sets, write sets, consistency, fan-out, and SLAs/SLOs.
+2. **Create tail-heavy test data:** normal orders, multi-item orders, high-volume customers, tickets with tens of thousands of comments, hot keys, high-degree nodes.
+3. **Implement a full read/write path:** use the real Java driver, along with real indexes, partition keys, transactions/conditional updates, and serialization.
+4. **Measure under concurrent load:** round-trip counts, bytes/query, P95/P99 latency, throughput, error counts, contended operations, and over-fetched data.
+5. **Inject deliberate failures:** post-write timeouts, duplicate event delivery to consumers, lagging read models, node loss, out-of-order commands. Record results and recovery behavior.
+6. **Check growth:** measure sizes of documents, Redis keys, Cassandra partitions, and graph fan-out across 6–12 month horizons and traffic growth scenarios.
+7. **Document decisions:** describe boundaries, rationale, optimized operations, penalized queries, invariants, and scaling plans.
 
-Một số chỉ báo hữu ích:
+Useful indicators:
 
-- Một `GET /orders/{id}` thông thường cần bao nhiêu query và bao nhiêu byte từ database?
-- Một lệnh cập nhật trạng thái đơn có thể gây mâu thuẫn khi hai request chạy đồng thời không?
-- Danh sách đơn của khách được phân trang bằng index/bucket hay đang quét toàn bộ?
-- Mảng/partition/key lớn nhất đã gấp bao nhiêu lần P50 và còn tăng theo tuổi dữ liệu không?
-- Khi read model chậm 30 giây, giao diện và quy trình nghiệp vụ có hành vi đã định nghĩa không?
+- How many queries and how many bytes from the database does a typical `GET /orders/{id}` require?
+- Can an order status update cause conflicts when two requests run concurrently?
+- Is the customer's order list paginated via an index/bucket, or is it scanning everything?
+- How many times larger is the largest array/partition/key than P50, and does it continue growing with data age?
+- When the read model lags by 30 seconds, do the UI and business workflow behave in a defined manner?
 
-Không tự đặt ngưỡng “bao nhiêu KB là tốt” áp dụng cho mọi hệ. Giới hạn sản phẩm là ràng buộc cứng; giới hạn vận hành phải xuất phát từ benchmark, SLO và chi phí thực tế.
+Do not invent a universal "how many KB is good" threshold for all systems. Product limits are hard constraints; operational limits must derive from benchmarks, SLOs, and actual costs.
 
-## 10. Bài tập tình huống
+## 10. Case Study Exercise
 
-Một hệ thống hỗ trợ khách hàng viết bằng Java có:
+A customer support system written in Java has:
 
-- `GET /tickets/{id}`: đọc tiêu đề, người phụ trách, trạng thái, mức ưu tiên và 10 comment gần nhất.
-- `POST /tickets/{id}/comments`: thêm comment; có ticket phát sinh 100.000 comment.
-- `PATCH /tickets/{id}/assign`: đổi người phụ trách, không được để hai cập nhật đồng thời vô tình ghi đè nhau.
-- `GET /agents/{id}/tickets`: danh sách ticket đang được giao cho nhân viên, lọc theo trạng thái và sắp xếp theo thời điểm cập nhật.
+- `GET /tickets/{id}`: reads title, assignee, status, priority, and the 10 most recent comments.
+- `POST /tickets/{id}/comments`: adds a comment; some tickets accumulate 100,000 comments.
+- `PATCH /tickets/{id}/assign`: changes assignee; two concurrent updates must not silently overwrite each other.
+- `GET /agents/{id}/tickets`: lists tickets currently assigned to an agent, filtered by status and sorted by update time.
 
-**Yêu cầu:** đề xuất ranh giới dữ liệu cho ticket, comment và danh sách của agent; chỉ ra bất biến nào cần nguyên tử; cân nhắc hai hướng lưu MongoDB hoặc Cassandra cho từng truy vấn; nêu cách ứng dụng xử lý lỗi khi cập nhật bản danh sách.
+**Requirements:** propose data boundaries for tickets, comments, and the agent's list; identify which invariants require atomicity; compare MongoDB and Cassandra options for each query; explain how the application handles failures when updating the list view.
 
-**Một lời giải tham khảo:**
+**Reference solution:**
 
-1. Giữ `ticket` như aggregate hiện tại (ID, tiêu đề, trạng thái, assignee, `version`, `updatedAt`). Không nhúng toàn bộ 100.000 comment vào một document. Lưu comment thành bản ghi riêng, truy vấn theo `ticketId + createdAt + commentId`, đọc trang 10 comment mới nhất. Nếu `POST comment` bắt buộc đồng thời tăng bộ đếm comment, phải xác định bộ đếm có cần tức thời/chính xác tuyệt đối hay có thể cập nhật dẫn xuất.
-2. Dùng cập nhật có điều kiện theo `version` cho việc đổi assignee để tránh lost update. Ranh giới nghiệp vụ cần giữ bất biến “ticket có một người phụ trách hiện hành”; bản danh sách của agent là view phụ, có thể cập nhật chậm nếu hệ thống chấp nhận.
-3. Với MongoDB, dùng collection `tickets` và `ticket_comments`, chỉ mục trên comment `ticketId, createdAt`, và chỉ mục danh sách ticket theo assignee/trạng thái/thời điểm. Với Cassandra, thiết kế bảng comment theo `ticketId` + bucket thời gian, bảng tóm tắt theo `agentId` + bucket/thuộc tính truy vấn; kiểm tra partition nóng và nhu cầu cập nhật trạng thái/assignee (vì wide-column tối ưu cho nhiều kiểu ghi/đọc khác với update phụ thuộc điều kiện).
-4. Nếu duy trì `tickets_by_agent` riêng, phát sự kiện đổi assignee/version từ nguồn đáng tin cậy; consumer idempotent xóa/đánh dấu mục cũ và thêm mục mới, với cách khôi phục khi một bước lỗi. Đo độ trễ đồng bộ và có quy trình đối soát. Không để read model quyết định quyền sở hữu ticket khi nó chưa bắt kịp nguồn.
+1. Keep `ticket` as the current-state aggregate (ID, title, status, assignee, `version`, `updatedAt`). Do not embed all 100,000 comments into one document. Store comments as separate records, queried by `ticketId + createdAt + commentId`, reading a page of the 10 newest comments. If `POST comment` must simultaneously increment a comment counter, determine whether the counter needs immediate strict accuracy or can be updated as derived data.
+2. Use conditional updates on `version` when changing assignee to prevent lost updates. The business boundary must uphold the invariant "a ticket has one current assignee"; the agent's list view is a secondary view that can update asynchronously if the system accepts it.
+3. With MongoDB, use `tickets` and `ticket_comments` collections, an index on comments `(ticketId, createdAt)`, and an index for listing tickets by assignee/status/timestamp. With Cassandra, design a comment table keyed by `ticketId` + time bucket, and a summary table keyed by `agentId` + bucket/query attributes; check for hot partitions and status/assignee update needs (since wide-column stores optimize different write/read patterns than conditional updates).
+4. If maintaining `tickets_by_agent` separately, emit assignee/version change events from the authoritative source; an idempotent consumer deletes/marks the old entry and inserts the new one, with recovery when a step fails. Measure sync lag and maintain a reconciliation process. Do not let the read model decide ticket ownership when it has not caught up with the source.
 
-**Điểm cốt lõi:** đặt cùng nhau những trường thường phải đọc hoặc thay đổi như một đơn vị **khi kích thước và tải còn được kiểm soát**. Với dữ liệu tăng không giới hạn, truy vấn khác hướng hoặc yêu cầu nhất quán khác nhau, chia thành đơn vị phù hợp và thiết kế rõ cách phối hợp giữa chúng.
-
+**Key takeaway:** keep together fields that must frequently be read or changed as a single unit **while size and load remain controlled**. For unbounded data, differently oriented queries, or differing consistency requirements, split into appropriate units and explicitly design how they coordinate.

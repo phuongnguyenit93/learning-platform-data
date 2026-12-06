@@ -1,12 +1,12 @@
-# Điều kiện để một lớp trở thành entity trong JPA
+# Requirements for a Class to Become an Entity in JPA
 
-## 1. Entity là gì và vì sao một Java class chưa chắc là entity?
+## 1. What Is an Entity, and Why Is a Java Class Not Automatically One?
 
-Trong kiến trúc **Data Persistence / Relational Access / ORM / JPA**, một *entity* là đối tượng miền nghiệp vụ có **danh tính riêng** và có thể được JPA quản lý, lưu trữ, truy vấn hoặc cập nhật dựa trên dữ liệu quan hệ. Lớp Java định nghĩa loại đối tượng đó gọi là **entity class**.
+In the **Data Persistence / Relational Access / ORM / JPA** architecture, an *entity* is a domain object with its **own identity** that can be managed, persisted, queried, or updated by JPA against relational data. The Java class that defines that kind of object is called an **entity class**.
 
-Ví dụ ứng dụng bán hàng có `Product`, `Customer` và `Order`. Một đối tượng `Product` có thể đại diện cho bản ghi sản phẩm trong bảng dữ liệu. Khi đối tượng trở thành *managed* trong một **persistence context**, JPA provider có thể theo dõi các thay đổi của nó và đồng bộ xuống cơ sở dữ liệu trong transaction thích hợp.
+For example, an e-commerce application has `Product`, `Customer`, and `Order`. A `Product` object can represent a product record in a database table. When the object becomes *managed* inside a **persistence context**, the JPA provider can track its changes and synchronize them to the database in the appropriate transaction.
 
-Tuy vậy, không phải cứ tạo một lớp Java với các field giống cột database là lớp đó trở thành entity:
+However, simply creating a Java class with fields matching database columns does not make that class an entity:
 
 ```java
 public class Product {
@@ -15,33 +15,33 @@ public class Product {
 }
 ```
 
-Đoạn mã trên mới là một POJO (*Plain Old Java Object*). Để JPA nhận biết và quản lý lớp, nó phải đáp ứng **những điều kiện về khai báo, cấu trúc lớp, định danh và ánh xạ**.
+The snippet above is merely a POJO (*Plain Old Java Object*). For JPA to recognize and manage the class, it must satisfy **requirements regarding declaration, class structure, identity, and mapping**.
 
-> **Phân biệt hai việc:** (1) Một lớp **hợp lệ về mặt đặc tả** để làm entity; (2) lớp đó **thực sự được ứng dụng đăng ký/khám phá** trong một persistence unit và có provider để vận hành. Cả hai đều cần nếu muốn thao tác entity qua `EntityManager`.
+> **Distinguish two things:** (1) A class is **valid under the specification** to serve as an entity; (2) that class is **actually registered/discovered by the application** in a persistence unit and has a provider to operate it. Both are required if you want to manipulate entities through `EntityManager`.
 
-Bài này dùng tên API hiện đại trong gói `jakarta.persistence`. Tài liệu JPA đời cũ có thể dùng `javax.persistence`; khi áp dụng vào project, cần dùng đúng hệ phiên bản API và provider của project.
+This article uses modern API names in the `jakarta.persistence` package. Older JPA documentation may use `javax.persistence`; when applying this to a project, use the exact API version and provider family configured in the project.
 
-## 2. Các điều kiện bắt buộc theo Jakarta Persistence
+## 2. Mandatory Requirements Under Jakarta Persistence
 
-Với mã entity viết theo **Jakarta Persistence 3.2**, các yêu cầu cơ bản của entity class gồm:
+For entity code written against **Jakarta Persistence 3.2**, the fundamental requirements of an entity class include:
 
-| Nhóm điều kiện | Yêu cầu | Lý do |
+| Requirement Group | Requirement | Reason |
 |---|---|---|
-| Khai báo entity | Gắn `@Entity` **hoặc** khai báo là entity trong XML ORM descriptor. | JPA phải nhận biết lớp là entity, không chỉ là POJO thông thường. |
-| Dạng lớp | Lớp top-level hoặc `static` nested class; không phải `interface`, `enum` hay Java `record`. | Entity cần mô hình instance và vòng đời do provider quản lý. |
-| Tính kế thừa | Lớp entity phải **không `final`**; các phương thức và field lưu trữ bền vững cũng không được `final`. | Đáp ứng hợp đồng của đặc tả và khả năng quản lý state của provider. |
-| Constructor | Có constructor **không tham số** (`no-arg constructor`), với mức truy cập `public` hoặc `protected`. | Provider cần khởi tạo entity. |
-| Định danh | Có định danh chính được ánh xạ bằng `@Id` hoặc `@EmbeddedId`, có thể **kế thừa từ entity/mapped superclass**. | JPA cần phân biệt các entity theo khóa chính. |
-| Trạng thái lưu trữ | Những field/property cần lưu trữ phải có kiểu và cách ánh xạ phù hợp JPA. | Provider phải chuyển đổi state Java thành dữ liệu quan hệ. |
-| Cách truy cập state | Ánh xạ nhất quán theo field access hoặc property access, hoặc phối hợp có khai báo rõ `@Access`. | Provider cần biết đọc/ghi state ở vị trí nào. |
+| Entity declaration | Annotated with `@Entity` **or** declared as an entity in an XML ORM descriptor. | JPA must recognize the class as an entity, not just an ordinary POJO. |
+| Class kind | Top-level class or `static` nested class; not an `interface`, `enum`, or Java `record`. | An entity needs an instance model and lifecycle managed by the provider. |
+| Inheritability | The entity class must be **non-`final`**; persistent methods and fields must also not be `final`. | Satisfies the specification contract and the provider's state management capabilities. |
+| Constructor | Has a **no-argument constructor** (`no-arg constructor`) with `public` or `protected` visibility. | The provider needs to instantiate the entity. |
+| Identity | Has a primary identifier mapped with `@Id` or `@EmbeddedId`, which can be **inherited from an entity/mapped superclass**. | JPA needs to distinguish entities by their primary key. |
+| Persistent state | Fields/properties to be persisted must have types and mappings supported by JPA. | The provider must convert Java state into relational data. |
+| State access strategy | Consistent mapping via field access or property access, or a combination explicitly declared with `@Access`. | The provider needs to know where to read and write state. |
 
-**Lưu ý theo phiên bản:** Jakarta Persistence 3.2 cho phép entity là `static` nested class. Các phiên bản Jakarta Persistence 3.0/3.1 trước đó yêu cầu entity là **top-level class**. Nếu muốn mã tương thích rộng với nhiều bản JPA, chọn top-level class là cách đơn giản nhất.
+**Version note:** Jakarta Persistence 3.2 allows an entity to be a `static` nested class. Earlier versions, Jakarta Persistence 3.0/3.1, required entities to be **top-level classes**. If you want code that is broadly compatible across JPA versions, choosing a top-level class is the simplest approach.
 
-Ngoài các điều kiện bắt buộc, rất nhiều annotation hay gặp như `@Table`, `@Column`, `@GeneratedValue`, `@Version`, `@OneToMany` là **tùy tình huống**, không bắt buộc với mọi entity.
+Beyond the mandatory requirements, many commonly seen annotations such as `@Table`, `@Column`, `@GeneratedValue`, `@Version`, and `@OneToMany` are **situational** and not required for every entity.
 
-## 3. Khai báo entity bằng `@Entity` hoặc metadata XML
+## 3. Declaring an Entity with `@Entity` or XML Metadata
 
-### 3.1. Cách phổ biến: `@Entity`
+### 3.1. The Common Approach: `@Entity`
 
 ```java
 package com.example.catalog;
@@ -50,13 +50,13 @@ import jakarta.persistence.Entity;
 
 @Entity
 public class Product {
-    // Còn cần constructor, khóa chính và state hợp lệ.
+    // Still requires a constructor, a primary key, and valid state.
 }
 ```
 
-`@Entity` thuộc gói `jakarta.persistence`. Việc annotation xuất hiện giúp provider biết ý định ánh xạ lớp thành một entity, nhưng **chỉ thêm `@Entity` chưa đủ**: lớp còn cần đáp ứng các yêu cầu khác, đặc biệt là định danh.
+`@Entity` belongs to the `jakarta.persistence` package. Adding the annotation informs the provider of the intent to map the class as an entity, but **adding `@Entity` alone is not enough**: the class must still satisfy the remaining requirements, especially identity.
 
-Theo mặc định, *entity name* là tên lớp đơn giản. Entity name được dùng trong JPQL:
+By default, the *entity name* is the simple class name. The entity name is used in JPQL:
 
 ```java
 @Entity
@@ -65,7 +65,7 @@ public class Product {
 }
 ```
 
-Truy vấn:
+Querying:
 
 ```java
 List<Product> products = em.createQuery(
@@ -73,7 +73,7 @@ List<Product> products = em.createQuery(
 ).getResultList();
 ```
 
-Có thể đặt tên JPQL tường minh:
+You can specify an explicit JPQL name:
 
 ```java
 @Entity(name = "CatalogItem")
@@ -83,17 +83,17 @@ public class Product {
 }
 ```
 
-Khi đó:
+In this case:
 
-- `Product` là tên lớp Java.
-- `CatalogItem` là **entity name** dùng trong JPQL: `SELECT p FROM CatalogItem p`.
-- `products` là **tên bảng SQL** chỉ định bằng `@Table(name = "products")`.
+- `Product` is the Java class name.
+- `CatalogItem` is the **entity name** used in JPQL: `SELECT p FROM CatalogItem p`.
+- `products` is the **SQL table name** specified by `@Table(name = "products")`.
 
-Không nên nhầm entity name với tên bảng. JPQL làm việc với **entity/property**, còn SQL làm việc với **table/column**.
+Do not confuse the entity name with the table name. JPQL works with **entities/properties**, whereas SQL works with **tables/columns**.
 
-### 3.2. Cách thay thế: XML mapping
+### 3.2. Alternative Approach: XML Mapping
 
-Đặc tả cũng cho phép khai báo entity trong descriptor XML, chẳng hạn `META-INF/orm.xml`, thay vì chỉ dựa vào `@Entity`. Ví dụ ở mức ý tưởng:
+The specification also allows declaring an entity in an XML descriptor, such as `META-INF/orm.xml`, instead of relying solely on `@Entity`. Conceptual example:
 
 ```xml
 <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm"
@@ -108,17 +108,17 @@ Không nên nhầm entity name với tên bảng. JPQL làm việc với **entit
 </entity-mappings>
 ```
 
-Tài liệu XML phải được hệ thống JPA nhận diện qua cấu hình phù hợp (chẳng hạn persistence unit) và lớp vẫn cần đáp ứng điều kiện về constructor, kiểu lớp và định danh. Annotation và XML là **hai cơ chế cung cấp metadata**; chúng không thay đổi bản chất entity.
+The XML document must be recognized by the JPA system via appropriate configuration (such as the persistence unit), and the class must still satisfy the constructor, class kind, and identity requirements. Annotations and XML are **two mechanisms for supplying metadata**; they do not change the nature of an entity.
 
-Trong các project thông dụng, `@Entity` kết hợp các annotation ánh xạ rõ ràng thường dễ đọc và dễ bảo trì hơn.
+In typical projects, `@Entity` combined with explicit mapping annotations is usually easier to read and maintain.
 
-## 4. Entity phải là loại lớp Java phù hợp
+## 4. The Entity Must Be a Suitable Java Class Kind
 
-### 4.1. Lớp thường, có thể kế thừa, nhưng không `final`
+### 4.1. Regular Class, Inheritable, and Non-`final`
 
-Một entity có thể là lớp cụ thể hoặc lớp `abstract`, có thể mở rộng entity khác hoặc lớp không phải entity. Tuy nhiên, **entity class không được khai báo `final`** theo đặc tả, và không được có phương thức hoặc field persistent bị khai báo `final`.
+An entity can be a concrete class or an `abstract` class, and it can extend another entity or a non-entity class. However, **an entity class must not be declared `final`** per the specification, and it must not have persistent methods or fields declared `final`.
 
-**Không hợp lệ theo JPA chuẩn:**
+**Invalid under standard JPA:**
 
 ```java
 @Entity
@@ -130,9 +130,9 @@ public final class Product {
 }
 ```
 
-Một lớp `final` không cho phép provider mở rộng lớp theo những cơ chế thường dùng. Một số provider có thể chấp nhận cấu trúc ngoài đặc tả trong những trường hợp đặc biệt, nhưng dựa vào hành vi riêng của provider làm giảm tính di động.
+A `final` class prevents the provider from extending the class through standard mechanisms. Some providers may accept non-specification constructs in special cases, but relying on provider-specific behavior reduces portability.
 
-**Ví dụ một field không phù hợp:**
+**Example of an unsuitable field:**
 
 ```java
 @Entity
@@ -140,24 +140,24 @@ public class Product {
     @Id
     private Long id;
 
-    private final String name = "Unknown"; // Persistent field final: không hợp lệ.
+    private final String name = "Unknown"; // Final persistent field: invalid.
 
     protected Product() {}
 }
 ```
 
-Nếu cần bất biến về mặt nghiệp vụ, hãy **không cung cấp setter tùy ý** và cập nhật qua phương thức nghiệp vụ có kiểm soát. Việc giữ field persistent không `final` không đồng nghĩa phải cho mọi nơi sửa field đó.
+If you need immutability from a business perspective, **do not expose arbitrary setters** and instead update state through controlled business methods. Keeping a persistent field non-`final` does not mean allowing everywhere in the codebase to mutate that field.
 
-### 4.2. Top-level class và static nested class
+### 4.2. Top-Level Class and Static Nested Class
 
-Các kiểu sau không thể trực tiếp là entity:
+The following types cannot directly be entities:
 
-- `interface`: không phải một lớp instance như entity yêu cầu.
-- `enum`: có thể là **kiểu của một thuộc tính** được lưu, nhưng bản thân enum không phải entity.
-- Java `record`: không được dùng làm entity trong Jakarta Persistence 3.2. Một `record` có thể dùng cho các mục đích khác như DTO và, theo hỗ trợ phiên bản, embeddable.
-- **Non-static inner class**: giữ tham chiếu ngầm đến object lớp ngoài, không đáp ứng dạng entity class cho phép.
+- `interface`: not an instance class as required for an entity.
+- `enum`: can be the **type of a persisted attribute**, but an enum itself is not an entity.
+- Java `record`: cannot be used as an entity in Jakarta Persistence 3.2. A `record` can be used for other purposes such as DTOs and, depending on version support, embeddables.
+- **Non-static inner class**: holds an implicit reference to the outer class object, which does not satisfy the allowed entity class forms.
 
-Vì vậy, một khai báo rõ ràng, ít phụ thuộc phiên bản là:
+Therefore, a clear, version-independent declaration is:
 
 ```java
 package com.example.catalog;
@@ -168,9 +168,9 @@ public class Product {
 }
 ```
 
-### 4.3. Constructor không tham số, `public` hoặc `protected`
+### 4.3. `public` or `protected` No-Argument Constructor
 
-JPA cần một constructor không tham số để khởi tạo entity bằng provider. Dạng phổ biến:
+JPA needs a no-argument constructor so the provider can instantiate the entity. Common form:
 
 ```java
 @Entity
@@ -180,7 +180,7 @@ public class Product {
     private String name;
 
     protected Product() {
-        // Dành cho JPA provider.
+        // For the JPA provider.
     }
 
     public Product(String name) {
@@ -189,11 +189,11 @@ public class Product {
 }
 ```
 
-- Constructor không tham số có thể là `public` hoặc `protected`.
-- Có thể khai báo thêm các constructor nghiệp vụ để bảo đảm entity được tạo với trạng thái hợp lệ.
-- **Chỉ có constructor nhận tham số không đủ**: khi đã khai báo constructor nhận tham số, Java sẽ không tự tạo constructor mặc định.
+- The no-argument constructor may be `public` or `protected`.
+- Additional business constructors can be declared to ensure the entity is created in a valid state.
+- **Having only parameterized constructors is not enough**: once a parameterized constructor is declared, Java no longer generates a default constructor automatically.
 
-**Không hợp lệ theo đặc tả:**
+**Invalid under the specification:**
 
 ```java
 @Entity
@@ -202,20 +202,20 @@ public class Product {
     private Long id;
 
     public Product(String name) {
-        // Không có constructor không tham số.
+        // Missing no-argument constructor.
     }
 }
 ```
 
-Cũng không nên dựa vào constructor `private` hoặc package-private chỉ vì một provider có thể xử lý được; hợp đồng Jakarta Persistence yêu cầu `public` hoặc `protected`.
+You should also avoid relying on a `private` or package-private constructor just because one provider happens to handle it; the Jakarta Persistence contract requires `public` or `protected`.
 
-Nếu lớp hoàn toàn không khai báo constructor, Java có thể sinh constructor mặc định; tuy nhiên, việc khai báo `protected Product() {}` một cách tường minh thường làm ý đồ JPA rõ hơn và tránh lỗi khi sau này thêm constructor nhận tham số.
+If a class declares no constructors at all, Java generates a default constructor; however, explicitly declaring `protected Product() {}` generally makes the JPA intent clearer and prevents errors when parameterized constructors are added later.
 
-## 5. Entity phải có định danh: `@Id` hoặc `@EmbeddedId`
+## 5. The Entity Must Have an Identifier: `@Id` or `@EmbeddedId`
 
-### 5.1. Khóa chính đơn
+### 5.1. Single Primary Key
 
-Mỗi entity cần có **khóa chính** để JPA nhận diện từng instance. Với khóa đơn, dùng `@Id`:
+Every entity must have a **primary key** so JPA can identify each instance. For a single-value key, use `@Id`:
 
 ```java
 @Entity
@@ -227,9 +227,9 @@ public class Product {
 }
 ```
 
-Khóa chính thường tương ứng với cột `PRIMARY KEY` của bảng. Các giá trị ID của những entity cùng kiểu phải phân biệt được từng bản ghi trong phạm vi mapping.
+The primary key typically corresponds to the table's `PRIMARY KEY` column. ID values of entities of the same type must uniquely distinguish each record within the scope of the mapping.
 
-Nếu database sinh khóa, có thể dùng `@GeneratedValue`:
+If the database generates the key, `@GeneratedValue` can be used:
 
 ```java
 @Id
@@ -237,9 +237,9 @@ Nếu database sinh khóa, có thể dùng `@GeneratedValue`:
 private Long id;
 ```
 
-`@GeneratedValue` **không bắt buộc** để trở thành entity. Nếu không dùng nó, ứng dụng cần có chiến lược gán khóa đúng trước khi lưu. Chọn `IDENTITY`, `SEQUENCE`, `TABLE`, `UUID` hoặc chiến lược khác phụ thuộc loại khóa, phiên bản JPA, provider và khả năng database. Ví dụ dùng `Long` và `IDENTITY` khi database hỗ trợ cột tự sinh giá trị.
+`@GeneratedValue` is **not mandatory** to become an entity. If it is not used, the application needs a proper strategy to assign the key before saving. Choosing `IDENTITY`, `SEQUENCE`, `TABLE`, `UUID`, or another strategy depends on the key type, JPA version, provider, and database capabilities. For example, use `Long` and `IDENTITY` when the database supports auto-generated value columns.
 
-**Khóa chính có thể được kế thừa.** Ví dụ:
+**The primary key can be inherited.** For example:
 
 ```java
 import jakarta.persistence.GeneratedValue;
@@ -261,7 +261,7 @@ public abstract class BaseEntity {
 }
 ```
 
-Và:
+And:
 
 ```java
 import jakarta.persistence.Entity;
@@ -278,11 +278,11 @@ public class Product extends BaseEntity {
 }
 ```
 
-`Product` vẫn có khóa chính vì thừa hưởng mapping `id`. `BaseEntity` là `@MappedSuperclass`: nó đóng góp các mapping cho lớp con nhưng **không phải entity độc lập** và không có vòng đời/truy vấn JPQL như một entity riêng.
+`Product` still has a primary key because it inherits the `id` mapping. `BaseEntity` is a `@MappedSuperclass`: it contributes mappings to subclasses, but **it is not an independent entity** and does not have a lifecycle or JPQL queries as a separate entity.
 
-### 5.2. Khóa chính tổng hợp
+### 5.2. Composite Primary Key
 
-Nếu định danh gồm nhiều thành phần, JPA hỗ trợ các cách như `@EmbeddedId` hoặc `@IdClass`. Ví dụ một dòng đơn hàng được xác định bằng mã đơn và số thứ tự dòng:
+If the identifier consists of multiple components, JPA supports approaches such as `@EmbeddedId` or `@IdClass`. For example, an order line identified by order ID and line number:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -316,7 +316,7 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Entity dùng khóa tổng hợp:
+Entity using the composite key:
 
 ```java
 import jakarta.persistence.EmbeddedId;
@@ -338,20 +338,20 @@ public class OrderLine {
 }
 ```
 
-**Lưu ý:** Khóa tổng hợp có yêu cầu bổ sung đối với lớp định danh (chẳng hạn tính bằng nhau của các thành phần khóa, `equals/hashCode`; khả năng tuần tự hóa khi dùng khóa dạng class). Các yêu cầu dành cho **lớp khóa** không nên nhầm với yêu cầu dành cho **entity class**.
+**Note:** Composite keys have additional requirements for the identifier class (such as equality of key components, `equals/hashCode`, and serializability when using class-based keys). Requirements for the **key class** should not be confused with requirements for the **entity class**.
 
-Nếu không có khóa chính trong entity hoặc mapping được kế thừa, thì lớp không đáp ứng mô hình entity JPA chuẩn.
+If there is no primary key on the entity or in an inherited mapping, the class does not satisfy the standard JPA entity model.
 
-## 6. Trạng thái persistent và chiến lược truy cập
+## 6. Persistent State and Access Strategy
 
-### 6.1. Hai kiểu access hợp lệ
+### 6.1. Two Valid Access Types
 
-JPA provider có thể đọc và ghi trạng thái bằng hai cách:
+A JPA provider can read and write state in two ways:
 
-1. **Field access:** truy cập trực tiếp field. Đặt `@Id` và các annotation mapping lên field.
-2. **Property access:** truy cập bằng getter/setter JavaBeans. Đặt `@Id` và annotation mapping lên getter.
+1. **Field access:** accesses fields directly. Place `@Id` and mapping annotations on the fields.
+2. **Property access:** accesses state via JavaBeans getters/setters. Place `@Id` and mapping annotations on the getters.
 
-JPA suy ra kiểu access mặc định của một entity hierarchy dựa trên vị trí metadata, đặc biệt vị trí `@Id` hoặc `@EmbeddedId`, nếu không khai báo `@Access` rõ ràng.
+JPA infers the default access type of an entity hierarchy based on metadata placement—specifically the placement of `@Id` or `@EmbeddedId`—if `@Access` is not explicitly declared.
 
 **Field access:**
 
@@ -372,7 +372,7 @@ public class Product {
 }
 ```
 
-Provider đọc và ghi **field**, do đó getter/setter không phải điều kiện bắt buộc cho mọi field. Ứng dụng vẫn nên có phương thức để truy cập trạng thái và thực thi logic nghiệp vụ.
+The provider reads and writes **fields**, so getters/setters are not required for every field. The application should still provide methods to access state and execute business logic.
 
 **Property access:**
 
@@ -405,15 +405,15 @@ public class ProductView {
 }
 ```
 
-Trong ví dụ này, `@Id` và `@Column` nằm trên getter; provider sử dụng các phương thức accessor, và các accessor persistent phải có mức truy cập phù hợp theo đặc tả.
+In this example, `@Id` and `@Column` are on the getters; the provider uses the accessor methods, and persistent accessors must have visibility appropriate under the specification.
 
-**Tránh vô tình trộn metadata** giữa field và getter trong cùng hierarchy. Nếu cần trộn ở những thuộc tính cụ thể, dùng `@Access(AccessType.FIELD)` hoặc `@Access(AccessType.PROPERTY)` và nắm rõ quy tắc mapping của JPA.
+**Avoid accidentally mixing metadata** between fields and getters within the same hierarchy. If mixing is needed for specific attributes, use `@Access(AccessType.FIELD)` or `@Access(AccessType.PROPERTY)` and understand JPA's mapping rules.
 
-### 6.2. Field nào được lưu xuống database?
+### 6.2. Which Fields Are Persisted to the Database?
 
-Ở **field access**, các instance field không bị đánh dấu `transient` theo Java và không có `@Transient` thường được xem là persistent theo mặc định, miễn là kiểu dữ liệu đó ánh xạ được. Field `static` không đại diện cho state riêng của từng entity nên không được lưu như thuộc tính instance.
+In **field access**, instance fields that are not marked `transient` in Java and do not have `@Transient` are generally treated as persistent by default, provided their data types are mappable. `static` fields do not represent per-entity instance state and are not persisted as instance attributes.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -425,29 +425,29 @@ public class Product {
     private java.math.BigDecimal price; // Persistent
 
     @Transient
-    private String displayLabel;     // Không lưu vào DB
+    private String displayLabel;     // Not saved to DB
 
-    private transient String token;  // Không lưu vào DB
+    private transient String token;  // Not saved to DB
 
-    private static final String TYPE = "PRODUCT"; // Hằng số của class
+    private static final String TYPE = "PRODUCT"; // Class constant
 
     protected Product() {}
 }
 ```
 
-Các loại thuộc tính có thể ánh xạ gồm:
+Mappable attribute kinds include:
 
-- Các kiểu cơ bản như `String`, kiểu số, `boolean`, `BigDecimal`, `LocalDate`, `Instant` (tùy phiên bản và mapping).
-- Kiểu enum khi được ánh xạ theo quy định.
-- Các lớp `@Embeddable`, dùng để nhúng nhóm giá trị vào entity.
-- Quan hệ đến entity khác: `@ManyToOne`, `@OneToOne`, `@OneToMany`, `@ManyToMany`.
-- Collection các giá trị cơ bản hoặc embeddable thông qua `@ElementCollection`.
+- Basic types such as `String`, numeric types, `boolean`, `BigDecimal`, `LocalDate`, `Instant` (depending on version and mapping).
+- Enum types when mapped according to specification rules.
+- `@Embeddable` classes, used to embed value groups into an entity.
+- Associations to other entities: `@ManyToOne`, `@OneToOne`, `@OneToMany`, `@ManyToMany`.
+- Collections of basic values or embeddables via `@ElementCollection`.
 
-Một field có kiểu Java tùy ý **không tự được lưu** nếu provider không biết ánh xạ nó sang database. Khi cần chuyển đổi kiểu riêng, có thể dùng `AttributeConverter` / `@Convert` hoặc mapping phù hợp.
+A field with an arbitrary Java type **is not automatically persisted** if the provider does not know how to map it to the database. When custom type conversion is needed, `AttributeConverter` / `@Convert` or an appropriate mapping can be used.
 
-### 6.3. Tên bảng và tên cột không phải điều kiện khai báo bắt buộc
+### 6.3. Table and Column Names Are Not Mandatory Declaration Requirements
 
-`@Table` và `@Column` giúp kiểm soát SQL mapping nhưng **không nhất thiết phải có**.
+`@Table` and `@Column` help control SQL mapping, but **they do not necessarily have to be present**.
 
 ```java
 @Entity
@@ -464,11 +464,11 @@ public class Product {
 }
 ```
 
-Nếu bỏ `@Table` và `@Column`, JPA sử dụng quy tắc tên mặc định (kèm quy tắc naming của provider/cấu hình). Việc tên mặc định có khớp schema hiện có hay không là một vấn đề **cấu hình ánh xạ**, không phải lý do để nói rằng lớp thiếu `@Table` thì không thể là entity.
+If `@Table` and `@Column` are omitted, JPA uses default naming rules (along with provider/configuration naming rules). Whether the default names match an existing schema is a **mapping configuration** issue, not a reason to say that a class without `@Table` cannot be an entity.
 
-## 7. Ví dụ entity hoàn chỉnh
+## 7. Complete Entity Example
 
-Đây là một entity `Product` tiêu biểu dùng **field access** và khóa chính sinh tự động. Ví dụ minh họa cấu trúc hợp lệ mà ứng dụng bán hàng có thể sử dụng:
+Here is a typical `Product` entity using **field access** and an auto-generated primary key. This example illustrates a valid structure that an e-commerce application might use:
 
 ```java
 package com.example.catalog;
@@ -503,7 +503,7 @@ public class Product {
     private String formattedPrice;
 
     protected Product() {
-        // Để provider có thể khởi tạo entity.
+        // So the provider can instantiate the entity.
     }
 
     public Product(String name, BigDecimal price) {
@@ -525,40 +525,40 @@ public class Product {
 
     public void changeName(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không được trống");
+            throw new IllegalArgumentException("Product name must not be blank");
         }
         this.name = newName;
     }
 
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá sản phẩm phải >= 0");
+            throw new IllegalArgumentException("Product price must be >= 0");
         }
         this.price = newPrice;
     }
 }
 ```
 
-Mỗi thành phần trong đoạn mã có vai trò riêng:
+Each part of the code has a specific role:
 
-| Thành phần | Mục đích | Có bắt buộc với mọi entity? |
+| Component | Purpose | Mandatory for Every Entity? |
 |---|---|---|
-| `@Entity` | Khai báo lớp là entity bằng annotation. | **Có**, nếu không khai báo tương đương trong XML. |
-| `@Table(name = "products")` | Đặt tên bảng database. | Không. |
-| `@Id` | Xác định khóa chính. | **Có** (hoặc `@EmbeddedId`; có thể được kế thừa). |
-| `@GeneratedValue` | Đề nghị provider/database sinh ID. | Không. |
-| `@Column` | Tùy chỉnh ánh xạ cột và metadata như nullable, length, precision. | Không. |
-| `@Version` | Dùng để hỗ trợ optimistic locking. | Không. |
-| `@Transient` | Loại trừ state không lưu trữ. | Không; chỉ cần khi có field/property muốn loại trừ. |
-| `protected Product()` | Constructor không tham số cho JPA. | **Có**, trừ khi lớp đã có constructor không tham số public/protected hợp lệ. |
-| Constructor có tham số | Bảo đảm đầu vào khi tạo entity từ mã nghiệp vụ. | Không. |
-| Getter và phương thức `change...` | Cung cấp API nghiệp vụ để đọc/sửa state có kiểm soát. | Không bắt buộc cho field access, nhưng thường nên có. |
+| `@Entity` | Declares the class as an entity via annotation. | **Yes**, unless declared equivalently in XML. |
+| `@Table(name = "products")` | Specifies the database table name. | No. |
+| `@Id` | Identifies the primary key. | **Yes** (or `@EmbeddedId`; may be inherited). |
+| `@GeneratedValue` | Requests the provider/database to generate the ID. | No. |
+| `@Column` | Customizes column mapping and metadata such as nullable, length, precision. | No. |
+| `@Version` | Used to support optimistic locking. | No. |
+| `@Transient` | Excludes non-persistent state. | No; only needed when there are fields/properties to exclude. |
+| `protected Product()` | No-argument constructor for JPA. | **Yes**, unless the class already has a valid public/protected no-arg constructor. |
+| Parameterized constructor | Validates inputs when creating the entity from business code. | No. |
+| Getters and `change...` methods | Provides a business API to read/modify state in a controlled manner. | Not strictly required for field access, though usually recommended. |
 
-`@Version` là một cơ chế giúp phát hiện hai transaction cùng cập nhật một entity theo **optimistic locking**. Đây là lựa chọn thiết kế cho quản lý xung đột dữ liệu, không phải điều kiện để lớp có thể được JPA nhận diện là entity.
+`@Version` is a mechanism to detect concurrent updates to the same entity under **optimistic locking**. It is a design choice for conflict management, not a requirement for a class to be recognized by JPA as an entity.
 
-### Ví dụ sử dụng qua `EntityManager`
+### Example Usage via `EntityManager`
 
-Giả sử persistence unit đã đăng ký lớp `com.example.catalog.Product` và provider/database đã được cấu hình:
+Assuming the persistence unit has registered `com.example.catalog.Product` and the provider/database is configured:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -570,13 +570,13 @@ try {
         tx.begin();
 
         Product product = new Product(
-                "Bàn phím cơ",
+                "Mechanical Keyboard",
                 new BigDecimal("1290000.00")
         );
 
         em.persist(product);
 
-        // Khi product là managed, JPA theo dõi các thay đổi.
+        // While product is managed, JPA tracks changes.
         product.changePrice(new BigDecimal("1190000.00"));
 
         tx.commit();
@@ -591,15 +591,15 @@ try {
 }
 ```
 
-Mẫu `EntityTransaction` trên dành cho persistence unit **`RESOURCE_LOCAL`**. Nếu ứng dụng dùng JTA/container-managed transaction, transaction được điều phối theo cơ chế tương ứng và không dùng `em.getTransaction()` để bắt đầu/commit.
+The `EntityTransaction` pattern above is for **`RESOURCE_LOCAL`** persistence units. If the application uses JTA/container-managed transactions, transactions are coordinated by the corresponding mechanism and `em.getTransaction()` is not used to begin/commit.
 
-Điều kiện trở thành entity **khác** với trạng thái entity: `new Product(...)` tạo object Java ở trạng thái *new/transient*; `em.persist(product)` đưa object vào persistence context để trở thành *managed* (trong ngữ cảnh thao tác phù hợp); transaction commit mới xác nhận thay đổi database.
+The requirements to become an entity are **distinct** from entity state: `new Product(...)` creates a Java object in the *new/transient* state; `em.persist(product)` puts the object into the persistence context so it becomes *managed* (in the appropriate operation context); only transaction commit confirms the database changes.
 
-## 8. Entity phải được JPA provider khám phá trong persistence unit
+## 8. The Entity Must Be Discovered by the JPA Provider in the Persistence Unit
 
-Một lớp có `@Entity` hợp lệ chưa chắc đã được ứng dụng sử dụng thành công nếu **chưa thuộc tập managed classes** mà provider biết đến.
+A class with a valid `@Entity` may still fail to be used successfully by the application if it is **not in the set of managed classes** known to the provider.
 
-Ví dụ Java SE có thể đăng ký entity trong `META-INF/persistence.xml`:
+For example, Java SE can register entities in `META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -622,7 +622,7 @@ Ví dụ Java SE có thể đăng ký entity trong `META-INF/persistence.xml`:
 </persistence>
 ```
 
-Sau đó tạo factory bằng đúng tên persistence unit:
+Then create the factory using the exact persistence unit name:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -632,23 +632,23 @@ EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("catalogPU");
 ```
 
-Ví dụ cần Jakarta Persistence API, một provider tương thích và JDBC driver H2 trên classpath/module path phù hợp. `drop-and-create` chỉ dùng trong môi trường thử nghiệm vì có thể xóa dữ liệu cũ.
+The example requires the Jakarta Persistence API, a compatible provider, and the H2 JDBC driver on the appropriate classpath/module path. `drop-and-create` is for test environments only because it can delete existing data.
 
-Tùy nền tảng, provider có thể khám phá entity thông qua quét package, classpath hoặc cách cấu hình của container/framework. Ví dụ, trong ứng dụng Spring Boot, các entity thường được tìm thấy qua phạm vi package scanning do framework cấu hình. Vì vậy cần kiểm tra **cấu hình persistence unit và phạm vi quét entity**, không suy đoán rằng `@Entity` luôn được phát hiện ở mọi nơi.
+Depending on the platform, the provider may discover entities via package scanning, classpath scanning, or container/framework configuration. For example, in a Spring Boot application, entities are typically found within the package-scanning scope configured by the framework. Therefore, check the **persistence unit configuration and entity scanning scope**, rather than assuming `@Entity` is automatically discovered everywhere.
 
-Một số lỗi thường biểu hiện bằng thông báo như `Not a managed type`, `Unknown entity` hoặc lỗi khởi tạo `EntityManagerFactory`. Nguyên nhân có thể nằm ở việc thiếu metadata, class chưa được quét, xung đột phiên bản `javax`/`jakarta`, thiếu provider hoặc mapping không hợp lệ.
+Some errors manifest with messages like `Not a managed type`, `Unknown entity`, or `EntityManagerFactory` initialization failures. Causes can include missing metadata, unscanned classes, `javax`/`jakarta` version mismatches, a missing provider, or invalid mappings.
 
-## 9. Phân biệt `@Entity`, `@Embeddable` và `@MappedSuperclass`
+## 9. Distinguishing `@Entity`, `@Embeddable`, and `@MappedSuperclass`
 
-Ba annotation này đều dùng trong mô hình persistence nhưng **không thể thay thế tùy tiện**:
+All three annotations are used in persistence modeling, but **they cannot be interchanged arbitrarily**:
 
-| Khai báo | Ý nghĩa | Có danh tính/lifecycle entity độc lập? | Có truy vấn JPQL trực tiếp như entity riêng? |
+| Declaration | Meaning | Has Independent Entity Identity/Lifecycle? | Directly Queryable in JPQL as a Separate Entity? |
 |---|---|---|---|
-| `@Entity` | Một thực thể có định danh, ánh xạ vào dữ liệu quan hệ. | Có. | Có. |
-| `@Embeddable` | Nhóm giá trị nhúng vào entity khác, ví dụ địa chỉ hoặc khoảng tiền. | Không có định danh entity độc lập. | Không theo tên embeddable như entity. |
-| `@MappedSuperclass` | Lớp cơ sở cung cấp mapping được kế thừa cho entity con. | Không. | Không; các entity con có thể được truy vấn. |
+| `@Entity` | An entity with identity, mapped to relational data. | Yes. | Yes. |
+| `@Embeddable` | A value group embedded into another entity, such as an address or money range. | No independent entity identity. | Not by embeddable name as an entity. |
+| `@MappedSuperclass` | A base class providing inherited mappings for child entities. | No. | No; child entities can be queried. |
 
-Ví dụ địa chỉ chỉ là thành phần của khách hàng:
+Example where an address is merely a component of a customer:
 
 ```java
 @Embeddable
@@ -671,11 +671,11 @@ public class Customer {
 }
 ```
 
-`Address` không cần `@Id` vì không phải entity độc lập. `Customer` cần định danh vì là entity. Một **record** trong Jakarta Persistence 3.2 có thể được dùng làm embeddable theo quy tắc của phiên bản đó, nhưng vẫn **không được dùng làm entity**.
+`Address` does not need `@Id` because it is not an independent entity. `Customer` needs an identifier because it is an entity. A **record** in Jakarta Persistence 3.2 can be used as an embeddable according to that version's rules, but still **cannot be used as an entity**.
 
-## 10. Các ví dụ chưa đáp ứng điều kiện
+## 10. Examples That Do Not Meet the Requirements
 
-### 10.1. Có `@Table` nhưng không khai báo entity
+### 10.1. Having `@Table` Without an Entity Declaration
 
 ```java
 @Table(name = "products")
@@ -687,9 +687,9 @@ public class Product {
 }
 ```
 
-`@Table` chỉ cung cấp metadata tên bảng; bản thân nó không khai báo một entity. Cần `@Entity` hoặc metadata XML tương đương.
+`@Table` only supplies table name metadata; by itself it does not declare an entity. `@Entity` or equivalent XML metadata is required.
 
-### 10.2. Có `@Entity` nhưng không có khóa chính
+### 10.2. Having `@Entity` Without a Primary Key
 
 ```java
 @Entity
@@ -700,18 +700,18 @@ public class Product {
 }
 ```
 
-Lớp không có `@Id` hoặc `@EmbeddedId`, cũng không kế thừa mapping định danh; đây không phải entity mapping hợp lệ theo JPA.
+The class has neither `@Id` nor `@EmbeddedId`, nor does it inherit an identifier mapping; this is not a valid entity mapping in JPA.
 
-### 10.3. Lớp `record`
+### 10.3. `record` Class
 
 ```java
 @Entity
 public record Product(Long id, String name) {}
 ```
 
-Không hợp lệ: record không phải dạng entity được đặc tả cho phép. Record có ích làm DTO (ví dụ kết quả truy vấn), nhưng DTO không phải một managed entity.
+Invalid: a record is not an entity form permitted by the specification. Records are useful as DTOs (for example, query results), but a DTO is not a managed entity.
 
-### 10.4. Constructor không tham số ở mức `private`
+### 10.4. `private` No-Argument Constructor
 
 ```java
 @Entity
@@ -723,9 +723,9 @@ public class Product {
 }
 ```
 
-Không thỏa điều kiện portable JPA: constructor không tham số phải là `public` hoặc `protected`.
+Does not satisfy the portable JPA requirement: the no-argument constructor must be `public` or `protected`.
 
-### 10.5. Trộn annotation field/property thiếu nhất quán
+### 10.5. Inconsistent Mixing of Field/Property Annotations
 
 ```java
 @Entity
@@ -744,9 +744,9 @@ public class Product {
 }
 ```
 
-`@Id` trên field xác định field access mặc định, còn `@Column` trên getter có thể khiến mapping không như mong đợi hoặc rơi vào hành vi không được quy định khi trộn thiếu `@Access`. Nên đặt `@Column` cùng field `name`, hoặc định nghĩa kiểu access rõ ràng.
+`@Id` on the field establishes default field access, while `@Column` on the getter may cause unexpected mapping or fall into unspecified behavior when mixing without `@Access`. Place `@Column` on the `name` field, or define the access type explicitly.
 
-### 10.6. Có entity hợp lệ nhưng không được ứng dụng quản lý
+### 10.6. Valid Entity Not Managed by the Application
 
 ```java
 @Entity
@@ -757,49 +757,49 @@ public class Product {
 }
 ```
 
-Lớp trên có thể hoàn toàn hợp lệ, nhưng nếu ứng dụng không đăng ký/khám phá nó trong persistence unit thì `EntityManager` vẫn không thể thao tác với nó như managed entity. Cần kiểm tra cấu hình bootstrap, quét package, tên lớp và dependencies.
+The class above can be completely valid, yet if the application does not register/discover it in the persistence unit, `EntityManager` still cannot interact with it as a managed entity. Check bootstrap configuration, package scanning, class names, and dependencies.
 
-## 11. Những điều không phải yêu cầu bắt buộc
+## 11. Things That Are Not Mandatory Requirements
 
-Nhiều quy tắc được nhắc đến trong hướng dẫn ORM là **khuyến nghị thiết kế** hoặc **quy định riêng của công nghệ**, chứ không phải điều kiện bắt buộc để lớp trở thành JPA entity:
+Many rules mentioned in ORM guides are **design recommendations** or **technology-specific conventions**, not mandatory requirements for a class to become a JPA entity:
 
-- **Không bắt buộc mọi entity đều khai báo `@Table`**: JPA có quy tắc tên bảng mặc định.
-- **Không bắt buộc khai báo `@Column` cho mọi thuộc tính**: nhiều thuộc tính cơ bản được persistent theo quy tắc access.
-- **Không bắt buộc dùng `@GeneratedValue`**: khóa chính có thể do ứng dụng gán.
-- **Không bắt buộc mọi field có getter/setter public** khi dùng field access: provider đọc/ghi trực tiếp field; phương thức nghiệp vụ vẫn được khuyến nghị để bảo vệ tính hợp lệ.
-- **Không bắt buộc entity luôn có `equals()` và `hashCode()` tự viết**: nhưng nếu entity tham gia `Set`, làm key trong `Map` hoặc cần so sánh theo định danh, cách hiện thực phải được cân nhắc cẩn thận. Lớp **khóa tổng hợp** có yêu cầu giá trị bằng nhau riêng.
-- **Không bắt buộc entity implements `Serializable` trong mọi trường hợp**. Việc truyền detached entity theo giá trị qua biên từ xa, session serialization hoặc cơ chế phân tán có thể đòi hỏi `Serializable`; còn các lớp khóa tổng hợp cũng có yêu cầu riêng.
-- **Không bắt buộc mọi entity phải có `@Version`**: nên cân nhắc nếu cần optimistic locking để phát hiện cập nhật đồng thời.
-- **Không bắt buộc entity extends một lớp framework**: POJO hợp lệ và metadata JPA đủ để mô tả một entity.
-- **Không bắt buộc entity đồng nhất với DTO**: entity được quản lý bởi persistence context; DTO là cấu trúc truyền dữ liệu, không mặc nhiên có danh tính và vòng đời managed.
+- **Not every entity is required to declare `@Table`**: JPA has default table-naming rules.
+- **Not every attribute is required to declare `@Column`**: many basic attributes are persisted according to access rules.
+- **`@GeneratedValue` is not mandatory**: primary keys can be assigned by the application.
+- **Not every field requires public getters/setters** under field access: the provider reads/writes fields directly; business methods are still recommended to protect validity.
+- **Entities are not always required to have custom `equals()` and `hashCode()`**: however, if an entity participates in a `Set`, serves as a `Map` key, or requires identity-based comparison, the implementation must be carefully considered. **Composite key** classes have their own value equality requirements.
+- **Entities are not required to implement `Serializable` in all cases**. Passing detached entities by value across remote boundaries, session serialization, or distributed mechanisms may require `Serializable`; composite key classes also have their own requirements.
+- **Not every entity must have `@Version`**: consider it if optimistic locking is needed to detect concurrent updates.
+- **Entities do not have to extend a framework class**: a valid POJO and JPA metadata are sufficient to describe an entity.
+- **Entities do not have to be identical to DTOs**: an entity is managed by a persistence context; a DTO is a data transfer structure that does not inherently have managed identity and lifecycle.
 
-Một lưu ý riêng với **Hibernate**: một số cấu trúc ngoài giới hạn JPA portable có thể vẫn hoạt động với Hibernate nhờ cơ chế riêng, ví dụ thay đổi mức truy cập của constructor trong một số tình huống. Khi mục tiêu là **viết mã JPA đúng đặc tả và ít lệ thuộc provider**, hãy tuân thủ yêu cầu chuẩn đã nêu.
+A specific note regarding **Hibernate**: some constructs outside portable JPA boundaries may still work with Hibernate through its proprietary mechanisms, such as relaxing constructor visibility in certain situations. When the goal is to **write specification-compliant JPA code with low provider lock-in**, follow the standard requirements outlined above.
 
-## 12. Kiểm tra theo các tình huống thực tế
+## 12. Checking Real-World Scenarios
 
-**Tình huống A — Lớp có `@Entity` và `@Id` nhưng báo `Not a managed type`.**  
-Xem lại package scanning, danh sách lớp thuộc persistence unit, tên package, đường dẫn `persistence.xml` và sự phù hợp giữa API `jakarta.persistence` với provider thực tế.
+**Scenario A — The class has `@Entity` and `@Id`, yet throws `Not a managed type`.**  
+Review package scanning, the list of classes in the persistence unit, package names, the `persistence.xml` path, and alignment between the `jakarta.persistence` API and the actual provider.
 
-**Tình huống B — Provider không khởi tạo được entity.**  
-Xem lớp có constructor không tham số `public`/`protected` hay không, lớp có bị `final` hoặc là non-static inner class hay không, và metadata entity có mâu thuẫn hay không.
+**Scenario B — The provider cannot instantiate the entity.**  
+Check whether the class has a `public`/`protected` no-argument constructor, whether the class is `final` or a non-static inner class, and whether entity metadata has conflicts.
 
-**Tình huống C — Chạy được nhưng SQL ghi vào cột sai tên.**  
-Xem lại `@Table`, `@Column`, naming strategy và kiểu access. Điều này khác với lỗi “không phải entity”.
+**Scenario C — It runs, but SQL writes to the wrong column name.**  
+Check `@Table`, `@Column`, naming strategy, and access type. This is different from a "not an entity" error.
 
-**Tình huống D — Một thuộc tính tưởng không lưu lại bị provider cố ánh xạ.**  
-Theo field access, field instance không có `transient` hoặc `@Transient` thường persistent theo mặc định. Với state chỉ dùng tính toán, cần đánh dấu rõ là không persistent.
+**Scenario D — An attribute meant not to be persisted is mapped by the provider anyway.**  
+Under field access, instance fields without `transient` or `@Transient` are usually persistent by default. For state used only for calculation, explicitly mark it as non-persistent.
 
-**Tình huống E — Thay đổi object Java nhưng database không được cập nhật.**  
-Ngay cả với lớp entity hợp lệ, object có thể vẫn là `new` hoặc đã `detached`, hoặc transaction chưa commit. Cần kiểm tra trạng thái managed và ranh giới transaction, thay vì thêm annotation vào entity một cách ngẫu nhiên.
+**Scenario E — The Java object changes, but the database is not updated.**  
+Even with a valid entity class, the object might still be `new` or already `detached`, or the transaction may not have committed. Check managed state and transaction boundaries rather than randomly adding annotations to the entity.
 
-**Tình huống F — Muốn entity không cho thay đổi từ bên ngoài.**  
-Không cần dùng class `final` hoặc persistent field `final`. Có thể giữ field `private`, constructor JPA `protected`, chỉ cung cấp phương thức nghiệp vụ thích hợp, và kiểm tra invariant trong các thao tác ứng dụng.
+**Scenario F — Wanting the entity not to be modifiable from the outside.**  
+There is no need to use a `final` class or `final` persistent fields. You can keep fields `private`, make the JPA constructor `protected`, expose only appropriate business methods, and validate invariants inside application operations.
 
-## 13. Kết luận về điều kiện để một lớp là entity
+## 13. Conclusion on Requirements for a Class to Be an Entity
 
-Một lớp Java được JPA quản lý thành entity khi **được khai báo bằng `@Entity` hoặc metadata XML tương đương**, **đáp ứng hình dạng lớp và constructor theo đặc tả**, **có khóa chính hợp lệ** và **có ánh xạ state nhất quán**; đồng thời ứng dụng phải đưa lớp vào tập managed classes mà provider xử lý.
+A Java class is managed by JPA as an entity when it **is declared with `@Entity` or equivalent XML metadata**, **satisfies the specification's class shape and constructor rules**, **has a valid primary key**, and **has consistent state mapping**; at the same time, the application must include the class in the set of managed classes processed by the provider.
 
-Với một entity thông thường, có thể nhớ cấu trúc tối thiểu:
+For a typical entity, remember the minimal structure:
 
 ```java
 import jakarta.persistence.Entity;
@@ -814,10 +814,10 @@ public class SampleEntity {
 }
 ```
 
-Lớp đơn giản này đã thể hiện các thành phần quan trọng: **khai báo entity, khóa chính, lớp không final và constructor không tham số có mức truy cập hợp lệ**. Những annotation khác được bổ sung dựa trên nhu cầu ánh xạ và nghiệp vụ thực tế.
+This simple class already demonstrates the key components: **entity declaration, primary key, non-final class, and a no-argument constructor with valid visibility**. Additional annotations are added based on actual mapping and business needs.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Jakarta Persistence 3.2 Specification — Chương 2: Entities](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#entities)
+- [Jakarta Persistence 3.2 Specification — Chapter 2: Entities](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#entities)
 - [Jakarta Persistence 3.2 API — `@Entity`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Entity.html)
 - [Jakarta EE Tutorial — Introduction to Jakarta Persistence](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/persist/persistence-intro/persistence-intro.html)

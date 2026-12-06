@@ -1,96 +1,96 @@
-# Kiểm soát tài nguyên thử nghiệm còn sót sau triển khai bị hủy
+# Controlling Leftover Test Resources After Cancelled Deployments
 
-> **Chương:** Năng lực và chi phí  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** nhận diện tài nguyên tạm được tạo trong quá trình deploy/test nhưng còn tồn tại sau khi pipeline bị cancel, timeout hoặc abort; thiết kế ownership, tagging, TTL, cleanup idempotent, orphan detection và kiểm soát chi phí trên Kubernetes/cloud mà không xóa nhầm tài nguyên dùng chung hoặc dữ liệu cần lưu.
+> **Chapter:** Capacity and Cost  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Scope:** identifying temporary resources created during deploy/test that remain after a pipeline is cancelled, timed out, or aborted; designing ownership, tagging, TTL, idempotent cleanup, orphan detection, and cost control on Kubernetes/cloud without deleting shared resources or data that must be retained.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao hủy deployment không đồng nghĩa mọi tài nguyên thử nghiệm đã được thu hồi.
-2. Inventory tài nguyên được tạo bởi từng release, pipeline run và ephemeral environment.
-3. Thiết kế nhãn ownership, expiration, cost center và retention class để truy vết.
-4. Phân biệt tài nguyên tạm, tài nguyên dùng chung, dữ liệu cần lưu và tài nguyên production.
-5. Thiết kế cleanup theo thứ tự dependency, có thể chạy lặp lại và chịu được retry.
-6. Xử lý cancellation, timeout, abort, runner crash và cleanup job thất bại.
-7. Dùng TTL controller/janitor để phát hiện và thu hồi tài nguyên mồ côi.
-8. Kiểm soát Kubernetes namespace, workload, Service, Ingress, PVC, snapshot và cloud resource.
-9. Đo chi phí phát sinh từ tài nguyên còn sót và thiết lập cảnh báo/quota.
-10. Xây dựng runbook cleanup an toàn, có audit và cơ chế bảo vệ dữ liệu.
+1. Explain why cancelling a deployment does not mean all test resources have been reclaimed.
+2. Inventory resources created by each release, pipeline run, and ephemeral environment.
+3. Design ownership, expiration, cost center, and retention class labels for traceability.
+4. Distinguish ephemeral resources, shared resources, data to retain, and production resources.
+5. Design dependency-ordered cleanup that is repeatable and resilient to retries.
+6. Handle cancellations, timeouts, aborts, runner crashes, and failed cleanup jobs.
+7. Use a TTL controller/janitor to detect and reclaim orphaned resources.
+8. Control Kubernetes namespaces, workloads, Services, Ingresses, PVCs, snapshots, and cloud resources.
+9. Measure costs incurred by leftover resources and configure alerts/quotas.
+10. Build a safe cleanup runbook with auditing and data protection guardrails.
 
-## 2. Vì sao tài nguyên thử nghiệm còn sót sau khi deployment bị hủy?
+## 2. Why Do Test Resources Remain After a Cancelled Deployment?
 
-Một pipeline có thể tạo nhiều tài nguyên trước khi hoàn tất phát hành:
+A pipeline can create many resources before finishing a release:
 
-- Namespace hoặc ephemeral environment.
-- Deployment, ReplicaSet, Pod, Job và CronJob.
-- Service, Ingress, Gateway, load balancer và public IP.
-- PVC, PV, disk, snapshot và backup.
-- Database/schema/user thử nghiệm.
-- Queue, topic, subscription và event source mapping.
-- Secret, ConfigMap, IAM role, service account và policy.
-- DNS record, certificate và secret sync object.
-- Container registry image, build artifact và log storage.
-- Cloud network interface, security group, NAT gateway hoặc rule.
-- Temporary bucket, object prefix, cache hoặc test dataset.
+- Namespaces or ephemeral environments.
+- Deployments, ReplicaSets, Pods, Jobs, and CronJobs.
+- Services, Ingresses, Gateways, load balancers, and public IPs.
+- PVCs, PVs, disks, snapshots, and backups.
+- Test databases/schemas/users.
+- Queues, topics, subscriptions, and event source mappings.
+- Secrets, ConfigMaps, IAM roles, service accounts, and policies.
+- DNS records, certificates, and secret sync objects.
+- Container registry images, build artifacts, and log storage.
+- Cloud network interfaces, security groups, NAT gateways, or rules.
+- Temporary buckets, object prefixes, caches, or test datasets.
 
-Việc hủy pipeline có thể xảy ra ở bất kỳ thời điểm nào: trước khi tạo tài nguyên, giữa lúc provisioning, sau khi deploy nhưng trước smoke test, hoặc khi rollout đã chạy một phần. Cleanup step trong pipeline có thể chưa được thực thi nếu runner bị kill, timeout, mất quyền, mất kết nối hoặc process bị crash.
+Pipeline cancellation can happen at any point: before creating resources, mid-provisioning, after deploy but before smoke tests, or when a rollout has partially run. The pipeline's cleanup step may never execute if the runner is killed, times out, loses permissions, disconnects, or crashes.
 
-Một lệnh cancel thường chỉ dừng hoặc đánh dấu trạng thái thực thi của pipeline. Nó không đảm bảo mọi API call đã gửi tới cloud provider đều bị hủy. Một request tạo load balancer hoặc disk có thể hoàn tất sau khi pipeline đã dừng; tài nguyên vẫn được tạo dù job không nhận được kết quả.
+A cancel command usually only stops or marks the pipeline execution state. It does not guarantee every API call already sent to a cloud provider is aborted. A request to create a load balancer or disk may finish after the pipeline has stopped; the resource still gets created even though the job never received the result.
 
-Vì vậy, cần thiết kế cleanup như một vòng đời tài nguyên độc lập, có inventory và cơ chế thu hồi dự phòng.
+Therefore, design cleanup as an independent resource lifecycle backed by an inventory and fallback reclamation mechanism.
 
-## 3. Phân biệt trạng thái pipeline với trạng thái tài nguyên
+## 3. Distinguishing Pipeline State from Resource State
 
-Không dùng trạng thái pipeline làm bằng chứng duy nhất để quyết định xóa.
+Do not use pipeline state as the sole evidence for deciding deletion.
 
-| Pipeline state | Resource state có thể gặp | Hành động cần xem xét |
+| Pipeline State | Possible Resource State | Action to Consider |
 |---|---|---|
-| Running | Tài nguyên đang được tạo | Tiếp tục theo dõi owner và dependency |
-| Succeeded | Tài nguyên test có thể cần giữ trong thời gian review | Áp dụng TTL/retention theo policy |
-| Cancelled | Một phần tài nguyên đã tạo vẫn còn | Chạy cleanup theo inventory |
-| Failed | Tài nguyên có thể còn dù bước deploy lỗi | Thu hồi phần ephemeral, giữ evidence cần điều tra |
-| Timed out | Provisioning request có thể hoàn tất muộn | Reconcile inventory sau grace period |
-| Aborted by rollout gate | Candidate, route và test data có thể còn | Dọn Candidate theo policy và kiểm tra traffic |
-| Runner crashed | Không có finally/cleanup callback | Dùng janitor độc lập phát hiện orphan |
+| Running | Resources are being created | Continue tracking owner and dependencies |
+| Succeeded | Test resources may need retention during review | Apply TTL/retention per policy |
+| Cancelled | Partially created resources still exist | Run cleanup from inventory |
+| Failed | Resources may remain despite deploy step failure | Reclaim ephemeral parts; preserve investigation evidence |
+| Timed out | Provisioning requests may complete late | Reconcile inventory after a grace period |
+| Aborted by rollout gate | Candidate, routes, and test data may remain | Clean up Candidate per policy and check traffic |
+| Runner crashed | No `finally`/cleanup callback executed | Use an independent janitor to detect orphans |
 
-Cần phân biệt thêm:
+Also distinguish:
 
-- **Pipeline cancellation:** người dùng hoặc hệ thống yêu cầu dừng workflow.
-- **Deployment abort:** release controller dừng promotion và chuyển trạng thái rollout.
-- **Resource deletion:** API/provider thực sự xóa tài nguyên.
-- **Data cleanup:** xóa dữ liệu hoặc state bên trong resource.
-- **Ownership release:** resource được chuyển sang owner khác hoặc trở thành shared resource.
+- **Pipeline cancellation:** a user or system requests stopping the workflow.
+- **Deployment abort:** the release controller halts promotion and transitions rollout state.
+- **Resource deletion:** the API/provider actually deletes the resource.
+- **Data cleanup:** deleting data or state inside the resource.
+- **Ownership release:** the resource is transferred to another owner or promoted to a shared resource.
 
-Các hành động này không đồng nghĩa và có thể hoàn tất ở những thời điểm khác nhau.
+These actions are not synonymous and may complete at different times.
 
-## 4. Xác định ownership ngay khi tạo tài nguyên
+## 4. Establishing Ownership at Resource Creation Time
 
-Cleanup chỉ an toàn khi biết tài nguyên thuộc về ai, được tạo cho mục đích gì và ai có quyền thu hồi.
+Cleanup is safe only when you know who owns a resource, why it was created, and who is authorized to reclaim it.
 
-### 4.1. Bộ metadata tối thiểu
+### 4.1. Minimum Metadata Set
 
-Mỗi tài nguyên tạm nên có metadata truy vết nhất quán:
+Every temporary resource should carry consistent traceability metadata:
 
-| Metadata | Mục đích | Ví dụ |
+| Metadata | Purpose | Example |
 |---|---|---|
-| app/service | Nhận diện workload | checkout-api |
-| environment | Phân biệt production/staging/ephemeral | pr-482 |
-| owner/team | Người hoặc nhóm chịu trách nhiệm | team-checkout |
-| pipeline_run_id | Liên kết với lần chạy tạo resource | ci-88421 |
-| deployment_id/release_id | Liên kết với release | checkout-v42 |
-| managed_by | Hệ thống tạo và quản lý | ci-pipeline |
-| resource_scope | ephemeral/shared/protected | ephemeral |
-| created_at | Thời điểm tạo | timestamp UTC |
-| expires_at | Hạn dự kiến thu hồi | timestamp UTC |
-| cost_center/project | Phân bổ chi phí | platform-dev |
-| retention_class | Chính sách giữ/xóa | short-lived-test |
-| cleanup_policy | Cách thu hồi | delete-after-run |
+| `app`/`service` | Identify the workload | `checkout-api` |
+| `environment` | Separate production/staging/ephemeral | `pr-482` |
+| `owner`/`team` | Responsible person or team | `team-checkout` |
+| `pipeline_run_id` | Link to the run that created the resource | `ci-88421` |
+| `deployment_id`/`release_id` | Link to the release | `checkout-v42` |
+| `managed_by` | Creating and managing system | `ci-pipeline` |
+| `resource_scope` | `ephemeral`/`shared`/`protected` | `ephemeral` |
+| `created_at` | Creation time | UTC timestamp |
+| `expires_at` | Scheduled reclamation deadline | UTC timestamp |
+| `cost_center`/`project` | Cost attribution | `platform-dev` |
+| `retention_class` | Retention/deletion policy | `short-lived-test` |
+| `cleanup_policy` | Reclamation method | `delete-after-run` |
 
-Tên label/key thực tế cần tuân thủ giới hạn của Kubernetes hoặc cloud provider. Dùng annotation/metadata khi giá trị dài hoặc không phù hợp làm label selector.
+Actual label/tag keys must comply with Kubernetes or cloud provider constraints. Use annotations/metadata when values are long or unsuitable as label selectors.
 
-### 4.2. Ví dụ label và annotation cho Kubernetes
+### 4.2. Kubernetes Label and Annotation Example
 
 ```yaml
 apiVersion: v1
@@ -111,69 +111,69 @@ metadata:
     delivery.example.com/retention-class: "short-lived-test"
 ```
 
-Ví dụ chỉ minh họa schema metadata. Các label như environment và resource-scope cần được kiểm soát bằng policy/admission rule để workload không tự gắn nhãn bảo vệ hoặc nhãn owner tùy ý nhằm né cleanup.
+This example only illustrates a metadata schema. Labels such as `environment` and `resource-scope` should be enforced via policies/admission rules so workloads cannot arbitrarily attach protected or owner labels to evade cleanup.
 
-### 4.3. Không dựa vào tên resource đơn thuần
+### 4.3. Do Not Rely on Resource Names Alone
 
-Tên có prefix pr-, test- hoặc preview- không đủ chứng minh resource có thể xóa. Tên có thể được tái sử dụng, resource có thể đã được chuyển sang shared, hoặc một môi trường tạm có thể chứa dữ liệu cần giữ.
+A name prefixed with `pr-`, `test-`, or `preview-` is not enough proof that a resource can be deleted. Names can be reused, a resource may have been promoted to shared, or a temporary environment may hold data that must be retained.
 
-Trước khi xóa, đối chiếu ít nhất:
+Before deleting, cross-check at least:
 
 - Provider resource ID.
 - Owner/project/account/subscription.
-- Pipeline run và release ID.
-- Tag/label managed-by.
-- Thời điểm tạo và expiry.
-- Dependency và reference từ resource khác.
-- Trạng thái hiện tại của owner.
+- Pipeline run and release ID.
+- `managed-by` tag/label.
+- Creation time and expiry.
+- Dependencies and references from other resources.
+- Current state of the owner.
 
-Nếu metadata thiếu hoặc mâu thuẫn, đưa resource vào hàng chờ review thay vì xóa tự động.
+If metadata is missing or conflicting, place the resource into a review queue instead of auto-deleting.
 
-## 5. Phân loại tài nguyên trước khi cleanup
+## 5. Classifying Resources Before Cleanup
 
-Không áp dụng một chính sách xóa cho mọi loại tài nguyên.
+Do not apply a single deletion rule to every resource type.
 
-| Nhóm | Ví dụ | Chính sách thường dùng |
+| Category | Examples | Typical Policy |
 |---|---|---|
-| Ephemeral compute | Pod, Job, temporary Deployment | Xóa sau khi run kết thúc và hết grace period |
-| Ephemeral routing | Candidate Service, test Ingress/route | Drain traffic, xác minh không còn caller rồi xóa |
-| Shared platform | Cluster, ingress controller, shared gateway | Không xóa theo pipeline run |
-| Stateful test data | PVC, database, bucket chứa test data | Xóa theo retention/data policy riêng |
-| Evidence | Logs, traces, test reports, crash dump đã redact | Giữ đủ thời gian điều tra/audit |
-| Credential | Temporary secret, IAM role/key | Revoke theo dependency và security policy |
-| Cloud network | ENI, security group, temporary LB | Xóa sau khi detach dependency |
-| Artifact | Image, package, chart | Retention theo rollback/audit window |
+| Ephemeral compute | Pods, Jobs, temporary Deployments | Delete after run ends and grace period expires |
+| Ephemeral routing | Candidate Services, test Ingresses/routes | Drain traffic, verify zero callers, then delete |
+| Shared platform | Clusters, ingress controllers, shared gateways | Never delete per pipeline run |
+| Stateful test data | PVCs, databases, buckets holding test data | Delete under a separate data/retention policy |
+| Evidence | Redacted logs, traces, test reports, crash dumps | Retain long enough for investigation/audit |
+| Credentials | Temporary secrets, IAM roles/keys | Revoke per dependency and security policies |
+| Cloud networking | ENIs, security groups, temporary LBs | Delete after detaching dependencies |
+| Artifacts | Images, packages, charts | Retain per rollback/audit window |
 
-### 5.1. Ephemeral không có nghĩa là có thể xóa ngay
+### 5.1. Ephemeral Does Not Mean Immediate Deletion
 
-Một namespace test có thể chứa log cần phân tích, dữ liệu tái hiện lỗi hoặc artifact phục vụ review. Cần xác định thời gian lưu evidence và data owner trước khi cleanup.
+A test namespace may hold logs needed for debugging, data to reproduce a bug, or artifacts for review. Define evidence retention durations and data owners before cleanup.
 
-### 5.2. Shared resource cần ownership riêng
+### 5.2. Shared Resources Need Separate Ownership
 
-Cluster, namespace dùng chung, gateway, registry, database instance hoặc monitoring stack không nên mang cùng ownership với một pipeline run. Nếu nhiều release dùng chung một resource, pipeline tạo ra resource không có quyền xóa nó khi run bị cancel.
+Clusters, shared namespaces, gateways, registries, database instances, and monitoring stacks should not share ownership with a single pipeline run. If multiple releases share a resource, a pipeline that used or touched it must not have permission to delete it when that run cancels.
 
-### 5.3. Stateful resource cần policy dữ liệu
+### 5.3. Stateful Resources Need Data Policies
 
-PVC, database, bucket và snapshot có thể chứa dữ liệu quan trọng dù môi trường mang tên test. Tách rõ:
+PVCs, databases, buckets, and snapshots can hold important data even when the environment is named `test`. Separate explicitly:
 
-- Có thể xóa ngay.
-- Chỉ xóa sau retention window.
-- Cần approval.
-- Phải snapshot/export trước khi xóa.
-- Không được xóa tự động.
+- Safe to delete immediately.
+- Delete only after retention window.
+- Requires approval.
+- Must be snapshotted/exported before deletion.
+- Never auto-delete.
 
-## 6. Vòng đời tài nguyên tạm
+## 6. Ephemeral Resource Lifecycle
 
-Một vòng đời dễ quản lý gồm các trạng thái:
+A manageable lifecycle has clear states:
 
-1. **Requested:** pipeline yêu cầu tạo tài nguyên.
-2. **Provisioning:** provider đang tạo resource.
-3. **Active:** resource được sử dụng cho test/deployment.
-4. **Cancelled/Aborted:** workflow bị hủy hoặc rollout dừng.
-5. **Cleanup pending:** resource được đánh dấu cần thu hồi.
-6. **Deleting:** cleanup controller đang xóa theo dependency.
-7. **Deleted:** provider xác nhận resource không còn tồn tại.
-8. **Retained/Transferred:** resource được giữ lại hoặc chuyển owner theo quyết định rõ.
+1. **Requested:** pipeline requests resource creation.
+2. **Provisioning:** provider is creating the resource.
+3. **Active:** resource is in use for testing/deployment.
+4. **Cancelled/Aborted:** workflow cancelled or rollout halted.
+5. **Cleanup pending:** resource flagged for reclamation.
+6. **Deleting:** cleanup controller deleting in dependency order.
+7. **Deleted:** provider confirms resource no longer exists.
+8. **Retained/Transferred:** resource kept or transferred to a new owner by explicit decision.
 
 ~~~text
 Requested
@@ -206,67 +206,67 @@ Active / Cancelled
        +--> Retained or transferred (explicit owner decision)
 ~~~
 
-Resource chỉ được đánh dấu Deleted sau khi provider xác nhận đã xóa. Một API delete trả về operation ID hoặc trạng thái Accepted không nhất thiết có nghĩa tài nguyên đã biến mất hoàn toàn.
+Mark a resource `Deleted` only after the provider confirms deletion. A delete API call returning an operation ID or `Accepted` status does not necessarily mean the resource is completely gone.
 
-## 7. Cleanup phải idempotent và chịu được retry
+## 7. Cleanup Must Be Idempotent and Retry-Tolerant
 
-Một cleanup job có thể chạy nhiều lần vì timeout, retry, webhook trùng hoặc controller restart. Do đó, thao tác cleanup cần idempotent: chạy lại không gây hỏng thêm hoặc xóa nhầm tài nguyên khác.
+A cleanup job may execute multiple times due to timeouts, retries, duplicate webhooks, or controller restarts. Cleanup operations must therefore be idempotent: re-running them causes no extra damage and never deletes unrelated resources.
 
-### 7.1. Nguyên tắc idempotency
+### 7.1. Idempotency Principles
 
-- Nếu resource đã không tồn tại, xem đó là trạng thái đã hoàn tất.
-- Nếu resource đang xóa, theo dõi operation hiện tại thay vì tạo hành động phá hủy mới.
-- Nếu resource có owner khác, dừng và báo conflict.
-- Nếu dependency chưa detach, retry có backoff.
-- Nếu resource chuyển sang shared/protected, không xóa.
-- Lưu trạng thái từng resource để resume sau khi worker crash.
-- Mỗi lần cleanup có operation ID và audit record.
+- If the resource already does not exist, treat that as completed.
+- If the resource is already deleting, track the existing operation instead of issuing conflicting destructive actions.
+- If the resource has a different owner, halt and report a conflict.
+- If dependencies have not detached yet, retry with backoff.
+- If the resource transitioned to `shared`/`protected`, do not delete.
+- Persist per-resource state so work resumes cleanly after worker crashes.
+- Give each cleanup run an operation ID and an audit record.
 
-### 7.2. Thứ tự dependency
+### 7.2. Dependency Ordering
 
-Thường cần thu hồi theo thứ tự ngược với tạo resource, nhưng phải dựa vào dependency graph thực tế.
+Reclamation usually runs in reverse creation order, but must follow the actual dependency graph.
 
-Ví dụ một môi trường preview:
+Example for a preview environment:
 
-1. Dừng nhận traffic mới và drain request.
-2. Tắt trigger, schedule hoặc event source mapping riêng của môi trường.
-3. Dừng Job/worker và đợi in-flight task theo policy.
-4. Xóa route/Ingress/Gateway backend riêng.
-5. Xóa Service và workload compute.
-6. Thu hồi network interface, load balancer và IP sau khi detach.
-7. Xử lý PVC/database/bucket theo data retention policy.
-8. Thu hồi secret, service account, IAM role và credential tạm.
-9. Xóa namespace hoặc resource group cuối cùng nếu phù hợp.
-10. Xác minh không còn orphan và ghi kết quả.
+1. Stop accepting new traffic and drain requests.
+2. Disable environment-specific triggers, schedules, or event source mappings.
+3. Stop Jobs/workers and wait for in-flight tasks per policy.
+4. Delete dedicated routes/Ingresses/Gateway backends.
+5. Delete Services and compute workloads.
+6. Reclaim network interfaces, load balancers, and IPs after detachment.
+7. Handle PVCs/databases/buckets per data retention policy.
+8. Revoke temporary secrets, service accounts, IAM roles, and credentials.
+9. Delete the namespace or resource group last, if appropriate.
+10. Verify zero orphans remain and record the outcome.
 
-Không xóa IAM role hoặc secret trước khi xác nhận resource còn chạy không cần chúng cho quá trình drain/cleanup. Với một số provider, thứ tự xóa phụ thuộc dependency và API cụ thể.
+Do not delete IAM roles or secrets before confirming running resources no longer need them for draining or cleanup. On some providers, deletion order depends on specific resource dependencies and APIs.
 
-### 7.3. Cleanup có trạng thái
+### 7.3. Stateful Cleanup Tracking
 
-Mỗi resource có thể có record:
+Each resource can have a tracking record:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| resource_id | ID duy nhất của provider |
-| owner_run_id | Pipeline run sở hữu |
-| cleanup_state | pending/running/blocked/deleted/retained |
-| attempt_count | Số lần thử |
-| last_error | Lỗi gần nhất đã redact |
-| next_retry_at | Thời điểm retry |
-| deleted_at | Thời điểm xác nhận xóa |
-| reviewer | Người xử lý nếu cần approval |
+| `resource_id` | Provider's unique ID |
+| `owner_run_id` | Owning pipeline run |
+| `cleanup_state` | `pending`/`running`/`blocked`/`deleted`/`retained` |
+| `attempt_count` | Number of attempts |
+| `last_error` | Most recent redacted error |
+| `next_retry_at` | Next retry timestamp |
+| `deleted_at` | Confirmed deletion timestamp |
+| `reviewer` | Handler if approval is needed |
 
-Không chỉ ghi một dòng “cleanup failed” chung. Cần biết chính xác resource nào thất bại và bước tiếp theo là gì.
+Do not log only a generic "cleanup failed" line. Know exactly which resource failed and what the next step is.
 
-## 8. Xử lý cancellation trong CI/CD
+## 8. Handling Cancellation in CI/CD
 
-Cleanup trong cùng pipeline là lớp thu hồi đầu tiên, nhưng không phải lớp duy nhất.
+In-pipeline cleanup is the first line of reclamation, not the only line.
 
-### 8.1. Luôn có cleanup/finally step
+### 8.1. Always Have a Cleanup/`finally` Step
 
-Một pipeline nên có bước cleanup chạy khi job thành công, thất bại hoặc bị cancel nếu hệ thống CI hỗ trợ cơ chế finally/always. Bước này nên gọi cleanup controller bằng pipeline run ID thay vì tự suy đoán danh sách tài nguyên từ log.
+A pipeline should include a cleanup step that runs on success, failure, or cancellation if the CI system supports `finally`/`always` blocks. This step should invoke the cleanup controller using the pipeline run ID rather than guessing resources from logs.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 run_id = current_pipeline_run()
@@ -281,98 +281,98 @@ finally:
     request_cleanup(run_id)
 ```
 
-Đây là pseudocode. Một số CI runner bị terminate cứng hoặc mất kết nối nên khối finally không được đảm bảo chạy. Vì vậy phải có TTL janitor độc lập.
+This is pseudocode. Some CI runners get hard-terminated or lose connectivity so `finally` blocks are not guaranteed to execute. An independent TTL janitor is therefore required.
 
-### 8.2. Phân biệt cancel và timeout
+### 8.2. Distinguishing Cancellation from Timeouts
 
-- Cancel do người dùng: lưu actor và lý do nếu có.
-- Timeout: ghi stage và resource operation đang chạy.
-- Runner crash: dùng lease/heartbeat để nhận diện run không còn owner.
-- Deployment abort: liên kết rollout ID và candidate resource.
-- Pipeline retry: không tạo ownership mới cho resource cũ nếu run ID/release ID được tái sử dụng sai cách.
+- User cancellation: record the actor and reason if available.
+- Timeout: record the stage and resource operation that was running.
+- Runner crash: use leases/heartbeats to detect runs with no active owner.
+- Deployment abort: link the rollout ID and candidate resources.
+- Pipeline retry: avoid assigning new ownership to old resources if run IDs/release IDs are reused improperly.
 
-Một pipeline retry nên có attempt ID riêng, đồng thời liên kết với parent run để cleanup đúng tài nguyên của từng attempt.
+A pipeline retry should have its own attempt ID while linking back to the parent run so each attempt's resources are cleaned up accurately.
 
-### 8.3. Không dựa vào shell trap duy nhất
+### 8.3. Do Not Rely Solely on Shell Traps
 
-Trap hoặc finally block hữu ích để cleanup nhanh, nhưng không thay thế inventory bên ngoài. Process có thể bị kill -9, host mất điện, runner bị thu hồi hoặc API call vẫn đang chạy ở cloud sau khi process dừng.
+Traps or `finally` blocks help trigger fast cleanup, yet cannot replace external inventory. Processes can receive `kill -9`, hosts can lose power, runners can be reclaimed, or cloud API calls can remain in flight after the process exits.
 
-Dùng cleanup callback kết hợp janitor/TTL controller để có khả năng phục hồi sau lỗi.
+Combine cleanup callbacks with a janitor/TTL controller for fault resilience.
 
-## 9. TTL và Orphan Janitor
+## 9. TTL and Orphan Janitor
 
-TTL cho biết tài nguyên tạm có hạn sử dụng. Janitor là worker/controller định kỳ tìm resource quá hạn hoặc không còn owner hợp lệ và xử lý theo policy.
+TTL defines the expiration lifetime of temporary resources. A janitor is a periodic worker/controller that finds expired resources or resources lacking a valid owner and processes them per policy.
 
-### 9.1. TTL cần được ghi từ lúc tạo
+### 9.1. TTL Must Be Recorded at Creation Time
 
-Không chờ tới lúc hủy mới gắn expiry. Resource nên có expires_at ngay khi provision. Nếu pipeline quên cleanup, janitor vẫn có thể phát hiện.
+Do not wait until cancellation to attach an expiry. Resources should carry `expires_at` right at provisioning. If the pipeline forgets cleanup, the janitor can still catch them.
 
-TTL có thể được gia hạn khi:
+TTL may be extended when:
 
-- Pipeline vẫn active và heartbeat hợp lệ.
-- Owner chủ động gia hạn theo policy.
-- Resource được chuyển thành retained/shared với approval.
-- Có incident hoặc investigation hold.
+- The pipeline is still active with a valid heartbeat.
+- An owner explicitly extends it per policy.
+- The resource transitions to `retained`/`shared` with approval.
+- An incident or investigation hold is active.
 
-Gia hạn cần có owner, lý do và thời hạn mới; không cho phép tài nguyên tự gia hạn vô hạn.
+Extensions require an owner, reason, and new deadline; never allow resources to auto-extend indefinitely.
 
-### 9.2. Orphan detection
+### 9.2. Orphan Detection
 
-Một resource có thể được coi là orphan candidate khi:
+A resource may be flagged as an orphan candidate when:
 
-- Owner pipeline đã terminal hoặc lease/heartbeat hết hạn.
-- Resource quá TTL và không có approved extension.
-- Không có reference hợp lệ từ release/environment đang hoạt động.
-- Tag/label chỉ rõ ephemeral scope.
-- Resource không thuộc protected/shared scope.
-- Không có legal/data retention hold.
-- Dependency graph cho phép cleanup.
+- Its owning pipeline is terminal or its lease/heartbeat has expired.
+- The resource is past TTL with no approved extension.
+- No valid reference exists from an active release/environment.
+- Tags/labels explicitly specify `ephemeral` scope.
+- The resource is not in `protected`/`shared` scope.
+- No legal/data retention hold applies.
+- The dependency graph allows cleanup.
 
-Không xóa chỉ vì resource cũ hơn một ngưỡng thời gian. Một môi trường staging dài hạn có thể vẫn đang được dùng; cần kiểm tra owner và state.
+Do not delete merely because a resource is older than a threshold. A long-lived staging environment might still be actively used; verify owner and state.
 
-### 9.3. Hai pha: detect rồi delete
+### 9.3. Two-Phase: Detect Then Delete
 
-Đối với resource cloud có chi phí hoặc stateful:
+For costly or stateful cloud resources:
 
-1. Janitor phát hiện candidate.
-2. Ghi vào cleanup queue với evidence.
-3. Chờ grace period.
-4. Kiểm tra lại owner, heartbeat, dependency và protection.
-5. Thực hiện dry-run/report.
-6. Xóa theo policy tự động hoặc yêu cầu approval.
-7. Poll tới khi provider xác nhận deleted.
-8. Ghi audit và cập nhật cost inventory.
+1. Janitor detects the candidate.
+2. Enqueues it in the cleanup queue with evidence.
+3. Waits through a grace period.
+4. Re-checks owner, heartbeat, dependencies, and protection status.
+5. Generates a dry-run plan/report.
+6. Deletes per automated policy or routes for approval.
+7. Polls until the provider confirms `deleted`.
+8. Records audit logs and updates the cost inventory.
 
-Hai pha giúp tránh xóa nhầm khi pipeline vừa bị pause hoặc owner đang gia hạn resource.
+Two-phase cleanup prevents accidental deletion if a pipeline was briefly paused or an owner was extending the resource.
 
-### 9.4. Lease và heartbeat
+### 9.4. Leases and Heartbeats
 
-Một lease có thể giúp janitor biết môi trường còn được sử dụng:
+Leases help the janitor know an environment is still in active use:
 
-- Pipeline/controller gia hạn lease theo chu kỳ.
-- Lease có owner và expiry.
-- Janitor chỉ xem là orphan khi lease hết hạn và quá grace period.
-- Nếu heartbeat bị mất tạm thời do network outage, grace period giảm nguy cơ cleanup nhầm.
-- Nếu pipeline terminal rõ ràng, cleanup có thể bắt đầu sớm hơn theo policy.
+- The pipeline/controller renews the lease periodically.
+- Leases carry an owner and expiry.
+- The janitor treats a resource as orphaned only after the lease expires and the grace period elapses.
+- If heartbeats drop briefly during a network outage, the grace period reduces false-positive cleanup.
+- If the pipeline reaches a clear terminal state, cleanup can start sooner per policy.
 
-TTL và lease phải có giới hạn tối đa để tránh tài nguyên bị giữ vô thời hạn.
+TTLs and leases must have maximum caps so resources are not held indefinitely.
 
-## 10. Cleanup trên Kubernetes
+## 10. Cleanup on Kubernetes
 
-### 10.1. Namespace ephemeral
+### 10.1. Ephemeral Namespaces
 
-Một cách cô lập preview environment là tạo namespace theo pull request hoặc pipeline run. Namespace chứa Deployment, Service, ConfigMap, Secret reference, Job và route riêng.
+One way to isolate preview environments is creating a namespace per pull request or pipeline run. The namespace contains dedicated Deployments, Services, ConfigMaps, Secret references, Jobs, and routes.
 
-Trước khi xóa namespace:
+Before deleting a namespace:
 
-- Xác nhận label owner/run ID.
-- Kiểm tra resource nằm trong namespace.
-- Kiểm tra PVC/PV và reclaim policy.
-- Kiểm tra external resource do controller tạo như load balancer hoặc DNS.
-- Kiểm tra finalizer và operator có cleanup riêng không.
-- Lưu logs/test report cần giữ.
+- Verify owner/run ID labels.
+- Inspect resources inside the namespace.
+- Check PVCs/PVs and reclaim policies.
+- Check external resources created by controllers, such as load balancers or DNS.
+- Check finalizers and whether operators run custom cleanup.
+- Save logs/test reports that must be retained.
 
-Ví dụ lệnh chỉ đọc để inventory namespace có nhãn ephemeral:
+Example read-only command to inventory namespaces labeled `ephemeral`:
 
 ```bash
 kubectl get namespaces \
@@ -380,160 +380,160 @@ kubectl get namespaces \
   --show-labels
 ```
 
-Kiểm tra resource trong một namespace cụ thể:
+Inspecting resources inside a specific namespace:
 
 ```bash
 kubectl get all,ingress,configmap,secret,pvc -n checkout-pr-482
 ```
 
-Lệnh inventory cần quyền đọc phù hợp. Resource types hiển thị bởi `kubectl get all` không bao gồm mọi custom resource hoặc tài nguyên cluster-scoped; cần bổ sung inventory theo operator đang dùng.
+Inventory commands require appropriate read permissions. Resource types returned by `kubectl get all` do not include all custom resources or cluster-scoped objects; extend inventory queries for the operators in use.
 
-### 10.2. Namespace deletion không có nghĩa mọi cloud resource đã biến mất
+### 10.2. Namespace Deletion Does Not Mean All Cloud Resources Are Gone
 
-Xóa namespace có thể kích hoạt controller cleanup Service LoadBalancer hoặc resource do operator tạo. Việc này có thể diễn ra bất đồng bộ và phụ thuộc finalizer/provider. Cần chờ trạng thái xóa hoàn tất và kiểm tra cloud resource inventory sau đó.
+Deleting a namespace can trigger controllers to clean up `LoadBalancer` Services or operator-managed resources. This happens asynchronously and depends on finalizers and providers. Wait for deletion to finish and inspect cloud resource inventory afterward.
 
-Không xóa namespace rồi kết luận load balancer, IP, disk hoặc DNS đã được thu hồi mà chưa xác minh.
+Never delete a namespace and assume load balancers, IPs, disks, or DNS records are gone without verifying.
 
-### 10.3. PVC, PV và reclaim policy
+### 10.3. PVCs, PVs, and Reclaim Policies
 
-PVC có thể gắn với PV có reclaim policy:
+A PVC may bind to a PV with a reclaim policy:
 
-- `Delete`: PV/storage asset có thể bị xóa khi claim được xóa, tùy provisioner.
-- `Retain`: storage asset được giữ lại và cần xử lý thủ công.
+- `Delete`: the PV/storage asset may be deleted when the claim is deleted, depending on the provisioner.
+- `Retain`: the storage asset is preserved and requires manual handling.
 
-Snapshot, volume backup hoặc cloud disk có thể tồn tại độc lập với namespace. Trước cleanup, xác định data classification và policy. Không tự động xóa PVC/PV chỉ vì namespace là ephemeral nếu dữ liệu cần giữ hoặc volume có thể đang được dùng chung.
+Snapshots, volume backups, and cloud disks can outlive the namespace independently. Before cleanup, check data classification and policy. Do not automatically delete PVCs/PVs solely because the namespace is ephemeral if data must be kept or volumes might be shared.
 
-### 10.4. Job, CronJob và in-flight work
+### 10.4. Jobs, CronJobs, and In-Flight Work
 
-Job bị xóa không nhất thiết đảo ngược side effect đã hoàn tất. Trước khi thu hồi:
+Deleting a Job does not undo side effects already completed. Before reclaiming:
 
-- Dừng tạo invocation mới.
-- Chờ hoặc hủy worker theo policy.
-- Kiểm tra message in-flight và retry.
-- Ghi lại trạng thái batch.
-- Đối soát side effect có thể đã phát sinh.
+- Stop issuing new invocations.
+- Wait for or cancel workers per policy.
+- Check in-flight messages and retries.
+- Record batch state.
+- Reconcile side effects that may have occurred.
 
-Với CronJob, xóa resource trong namespace có thể ngăn lịch chạy tiếp theo nhưng không tự hoàn tác Job đã tạo.
+For a `CronJob`, deleting namespace resources prevents future scheduled runs yet does not automatically revert already-spawned Jobs.
 
-### 10.5. Finalizer và namespace stuck Terminating
+### 10.5. Finalizers and Namespaces Stuck `Terminating`
 
-Một resource có finalizer có thể giữ trạng thái Terminating cho tới khi controller thực hiện cleanup. Nếu controller lỗi hoặc mất quyền, resource có thể bị kẹt.
+A resource with a finalizer stays in `Terminating` until its controller finishes cleanup. If the controller fails or loses permissions, the resource can get stuck.
 
-Không xóa finalizer một cách mù quáng. Trước tiên xác định controller nào thêm finalizer, external resource nào cần được giải phóng và cách cleanup thủ công an toàn. Force remove finalizer có thể để lại cloud resource mồ côi.
+Never strip finalizers blindly. First identify which controller added the finalizer, which external resources need releasing, and how to clean them up safely manually. Force-removing finalizers can leave orphaned cloud resources behind.
 
-## 11. Cleanup trên cloud provider
+## 11. Cleanup on Cloud Providers
 
-Cloud resource thường tồn tại ngoài vòng đời Kubernetes namespace. Cần dùng tag, project/subscription boundary, IaC state và provider inventory.
+Cloud resources frequently outlive Kubernetes namespaces. Rely on tags, project/subscription boundaries, IaC state, and provider inventories.
 
-### 11.1. Resource tags
+### 11.1. Resource Tags
 
-Gắn tag nhất quán cho:
+Apply consistent tags to:
 
-- Compute instance/container service.
-- Load balancer, target group và public IP.
-- Disk, snapshot và backup.
-- Database/schema/instance.
-- Queue/topic/subscription.
-- Bucket/object prefix.
-- Network interface, security group, NAT và route.
-- IAM role/policy/service principal.
-- Log group và artifact repository.
+- Compute instances/container services.
+- Load balancers, target groups, and public IPs.
+- Disks, snapshots, and backups.
+- Databases/schemas/instances.
+- Queues/topics/subscriptions.
+- Buckets/object prefixes.
+- Network interfaces, security groups, NATs, and routes.
+- IAM roles/policies/service principals.
+- Log groups and artifact repositories.
 
-Tag cần phản ánh owner, run ID, environment, expiry, cost center và protection class. Với resource không hỗ trợ tag, lưu mapping resource ID trong inventory ledger.
+Tags must reflect owner, run ID, environment, expiry, cost center, and protection class. For resource types that do not support tags, store resource ID mappings in an inventory ledger.
 
-### 11.2. IaC state và destroy
+### 11.2. IaC State and Destroy
 
-Nếu resource được tạo bằng Terraform hoặc IaC tool khác:
+If resources were created by Terraform or another IaC tool:
 
-- Dùng đúng workspace/state/backend của environment.
-- Kiểm tra plan trước khi destroy.
-- Xác minh resource thuộc state và owner run ID.
-- Không chạy destroy trên shared state chỉ vì một pipeline con bị cancel.
-- Kiểm tra resource ngoài state do provider tạo gián tiếp.
-- Lưu plan/audit và xác nhận dependency.
+- Use the environment's exact workspace/state/backend.
+- Inspect the plan before running destroy.
+- Verify resources belong to that state and owner run ID.
+- Never run destroy on shared state just because one child pipeline was cancelled.
+- Check out-of-state resources created indirectly by providers.
+- Save plans/audits and verify dependencies.
 
-IaC destroy có thể xóa resource trong state nhưng không nhất thiết thu hồi resource ngoài state hoặc external side effect. Ngược lại, resource đã được chuyển owner hoặc import vào state khác không nên bị destroy bởi pipeline cũ.
+IaC destroy removes resources tracked in state, yet may miss out-of-state resources or external side effects. Conversely, resources whose ownership was transferred or imported into another state must not be destroyed by the old pipeline.
 
-### 11.3. Resource được tạo gián tiếp
+### 11.3. Indirectly Created Resources
 
-Ví dụ tạo Kubernetes Service type LoadBalancer có thể sinh cloud load balancer, IP, health check và firewall rule. Xóa Service có thể kích hoạt cleanup nhưng không nên mặc định mọi resource phụ đã biến mất ngay.
+For example, creating a Kubernetes `Service` of type `LoadBalancer` can provision a cloud load balancer, IP, health check, and firewall rules. Deleting the Service triggers cleanup, yet you cannot assume all sub-resources vanish instantly.
 
-Một managed database có thể tạo subnet group, security group hoặc backup. Một deployment tool có thể tạo artifact bucket hoặc log group. Cần inventory theo provider API và quan hệ dependency, không chỉ theo manifest gốc.
+A managed database may create subnet groups, security groups, or backups. A deployment tool may create artifact buckets or log groups. Inventory using provider APIs and dependency relationships rather than the root manifest alone.
 
-### 11.4. Region và account
+### 11.4. Regions and Accounts
 
-Một ephemeral environment có thể tạo tài nguyên ở nhiều region/account/project. Cleanup phải biết đầy đủ phạm vi đó.
+An ephemeral environment may provision resources across multiple regions/accounts/projects. Cleanup must cover that entire scope.
 
-- Ghi region/account/subscription/project vào resource ledger.
-- Không chỉ tìm resource trong region mặc định của CLI.
-- Xác thực quyền cleanup đúng account.
-- Không dùng credential production rộng cho cleanup job nếu có thể cấp role giới hạn.
-- Kiểm tra resource đã được replicate hoặc chuyển owner trước khi xóa.
+- Record region/account/subscription/project in the resource ledger.
+- Do not search only the CLI's default region.
+- Authenticate cleanup permissions in the exact target account.
+- Avoid giving broad production credentials to cleanup jobs when scoped roles suffice.
+- Check whether resources were replicated or transferred before deletion.
 
-## 12. Bảo vệ dữ liệu và tài nguyên dùng chung
+## 12. Protecting Data and Shared Resources
 
-Cleanup tự động cần fail closed khi không chắc ownership.
+Automated cleanup must fail closed whenever ownership is uncertain.
 
-### 12.1. Những điều kiện phải chặn auto-delete
+### 12.1. Conditions That Must Block Auto-Delete
 
-- Resource có protection label/class.
-- Owner hiện tại không trùng pipeline run.
-- Resource được nhiều workload tham chiếu.
-- Có PVC/database/bucket chứa dữ liệu chưa phân loại.
-- Có backup/retention/legal hold.
-- Resource thuộc production/shared account.
-- Provider không trả đủ thông tin để xác định owner.
-- Resource đang có operation/update/attachment.
-- Dependency còn active hoặc chưa drain.
-- Resource đã được chuyển sang release/environment khác.
+- Resource carries a protection label/class.
+- Current owner does not match the pipeline run.
+- Resource is referenced by multiple workloads.
+- PVC/database/bucket contains unclassified data.
+- Active backup/retention/legal hold exists.
+- Resource belongs to a production/shared account.
+- Provider fails to return enough information to confirm ownership.
+- Resource has an in-progress operation/update/attachment.
+- Dependencies are still active or undrained.
+- Resource was transferred to another release/environment.
 
-Trong các trường hợp này, chuyển sang review queue thay vì cố xóa.
+In any of these cases, route to a review queue rather than forcing deletion.
 
-### 12.2. Reference counting và ownership transfer
+### 12.2. Reference Counting and Ownership Transfer
 
-Một resource có thể bắt đầu là ephemeral nhưng sau đó được giữ lại làm môi trường demo hoặc shared test. Khi chuyển owner:
+A resource may start as ephemeral and later be retained as a demo or shared test environment. Upon transfer:
 
-1. Ghi owner mới.
-2. Gỡ liên kết với pipeline run cũ.
-3. Cập nhật retention class và expiry.
-4. Xác nhận người nhận đã chấp thuận.
-5. Đảm bảo cleanup job cũ không còn quyền xóa.
-6. Ghi audit transfer.
+1. Record the new owner.
+2. Detach links to the old pipeline run.
+3. Update retention class and expiry.
+4. Confirm acceptance from the recipient.
+5. Ensure the old cleanup job no longer has permission to delete it.
+6. Log an ownership transfer audit entry.
 
-Nếu nhiều release dùng chung database hoặc test cluster, có thể cần reference count/lease thay vì gắn một owner duy nhất.
+If multiple releases share a database or test cluster, use reference counts/leases rather than a single owner tag.
 
-### 12.3. Dữ liệu test cũng cần kiểm soát
+### 12.3. Test Data Also Needs Governance
 
-Test data có thể chứa dữ liệu thật được sao chép hoặc dữ liệu nhạy cảm. Trước khi cleanup:
+Test data may contain copied real data or sensitive data. Before cleanup:
 
-- Xác định data classification.
-- Redact/anonymize theo policy.
-- Không ghi payload nhạy cảm vào cleanup log.
-- Giữ evidence đã được phê duyệt.
-- Xóa dữ liệu theo retention policy và kiểm tra bản sao/backup liên quan.
+- Identify data classification.
+- Redact/anonymize per policy.
+- Never write sensitive payloads into cleanup logs.
+- Preserve approved evidence.
+- Delete data per retention policy and check related copies/backups.
 
-## 13. Kiểm soát chi phí và phát hiện rò rỉ tài nguyên
+## 13. Controlling Cost and Detecting Resource Leaks
 
-Tài nguyên còn sót có thể phát sinh chi phí dù không còn traffic. Một load balancer rỗng, NAT gateway, disk unattached, public IP, database instance hoặc log retention dài có thể tiếp tục tính phí.
+Leftover resources can accrue charges even with zero traffic. An idle load balancer, NAT gateway, unattached disk, public IP, database instance, or long log retention continues billing.
 
-### 13.1. Các nguồn chi phí thường bị bỏ sót
+### 13.1. Commonly Overlooked Cost Sources
 
-| Resource | Vì sao vẫn tốn phí |
+| Resource | Why It Keeps Billing |
 |---|---|
-| Load balancer | Có thể tính theo giờ và LCU/capacity |
-| Public IP/NAT gateway | Có thể tính phí giữ địa chỉ hoặc xử lý data |
-| Disk/PVC/snapshot | Storage vẫn tồn tại sau khi Pod bị xóa |
-| Database | Instance, storage, backup và I/O tiếp tục tính |
-| Queue/topic | Retention, throughput hoặc request |
-| Object storage | Dữ liệu, versioning, replication và request |
-| Log/trace | Ingest, indexing và retention |
-| Container registry | Image/layer cũ chiếm storage |
-| Compute | Node/VM/Cloud Run min instances hoặc worker còn chạy |
-| Network | Egress, endpoint, NAT và cross-region traffic |
+| Load balancer | May bill hourly and by LCU/capacity |
+| Public IP/NAT gateway | May bill for holding addresses or data processing |
+| Disk/PVC/snapshot | Storage persists after Pods are deleted |
+| Database | Instances, storage, backups, and I/O continue billing |
+| Queue/topic | Retention, throughput, or requests |
+| Object storage | Stored data, versioning, replication, and requests |
+| Logs/traces | Ingestion, indexing, and retention |
+| Container registry | Old images/layers consume storage |
+| Compute | Nodes/VMs/Cloud Run min instances or lingering workers |
+| Network | Egress, endpoints, NAT, and cross-region traffic |
 
-### 13.2. Ước tính chi phí tài nguyên còn sót
+### 13.2. Estimating Orphan Resource Cost
 
-Một mô hình đơn giản:
+A simple model:
 
 ```text
 orphan_cost =
@@ -543,11 +543,11 @@ orphan_cost =
   + backup_or_retention_cost
 ```
 
-Ví dụ minh họa: một load balancer và một disk thử nghiệm còn tồn tại 72 giờ sau khi pipeline bị hủy. Tổng chi phí phụ thuộc region, SKU, kích thước disk, lưu lượng và provider pricing. Khi đo thực tế, dùng billing export/cost API và resource ID thay vì chỉ ước tính theo số lượng resource.
+Illustrative example: a test load balancer and disk remain alive for 72 hours after a pipeline cancels. Total cost depends on region, SKU, disk size, traffic, and provider pricing. For actual measurements, use billing exports/cost APIs and resource IDs rather than estimating from resource counts alone.
 
-### 13.3. Cost attribution
+### 13.3. Cost Attribution
 
-Mỗi resource tạm cần cost center và run ID để truy ngược chi phí về team/pipeline. Dashboard có thể nhóm theo:
+Every temporary resource needs a cost center and run ID to trace spend back to teams/pipelines. Dashboards can group by:
 
 - Service/team.
 - Environment.
@@ -558,77 +558,77 @@ Mỗi resource tạm cần cost center và run ID để truy ngược chi phí v
 - Cleanup status.
 - Monthly cost.
 
-Nếu provider không hỗ trợ tag billing cho một loại resource, dùng resource inventory để ánh xạ ID về owner.
+If a provider does not support billing tags for a resource type, use the resource inventory to map IDs to owners.
 
-### 13.4. Budget và alert
+### 13.4. Budgets and Alerts
 
-Đặt guardrail:
+Set guardrails:
 
-- Budget tối đa cho một ephemeral environment.
-- Số environment đồng thời theo team.
-- TTL mặc định và TTL tối đa.
-- Alert resource quá hạn.
-- Alert resource không có owner tag.
-- Alert chi phí tăng đột biến.
-- Quota cho public IP, load balancer, disk và database.
-- Automatic cleanup sau grace period với allowlist rõ.
+- Maximum budget per ephemeral environment.
+- Maximum concurrent environments per team.
+- Default TTL and maximum TTL.
+- Alerts for expired resources.
+- Alerts for resources missing owner tags.
+- Alerts for sudden spend spikes.
+- Quotas for public IPs, load balancers, disks, and databases.
+- Automated cleanup after grace periods with clear allowlists.
 
-Không chỉ cảnh báo tổng bill cuối tháng; phát hiện orphan theo thời gian giúp giảm chi phí trước khi tích lũy.
+Do not rely solely on end-of-month bill alerts; continuous orphan detection curtails waste before it compounds.
 
-## 14. Thiết kế Cleanup Controller/Janitor
+## 14. Designing the Cleanup Controller / Janitor
 
-Một janitor độc lập có thể chạy định kỳ hoặc nhận event khi pipeline kết thúc. Nó cần inventory, policy engine và provider adapter.
+An independent janitor can run periodically or react to pipeline completion events. It requires an inventory, a policy engine, and provider adapters.
 
-### 14.1. Luồng xử lý
+### 14.1. Processing Flow
 
-1. Lấy danh sách resource có scope ephemeral.
-2. Đọc owner/run ID và expiry.
-3. Tra trạng thái pipeline/lease.
-4. Bỏ qua resource active hoặc được gia hạn hợp lệ.
-5. Đợi grace period cho provisioning operation chưa hoàn tất.
-6. Xây dựng dependency graph.
-7. Kiểm tra protection/data-retention rule.
-8. Tạo dry-run plan.
-9. Xóa theo dependency order hoặc đưa vào approval queue.
-10. Poll trạng thái provider.
-11. Retry lỗi transient với backoff.
-12. Ghi audit, cost impact và kết quả.
+1. Fetch resources with `ephemeral` scope.
+2. Read owner/run ID and expiry.
+3. Query pipeline/lease state.
+4. Skip active resources or validly extended ones.
+5. Wait through a grace period for incomplete provisioning operations.
+6. Build the dependency graph.
+7. Evaluate protection/data-retention rules.
+8. Generate a dry-run plan.
+9. Delete in dependency order or enqueue for approval.
+10. Poll provider status.
+11. Retry transient errors with backoff.
+12. Record audit trail, cost impact, and outcome.
 
-### 14.2. Phân loại lỗi
+### 14.2. Error Classification
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error Type | Example | Handling |
 |---|---|---|
-| Transient | API timeout, throttling, network error | Retry exponential backoff + jitter |
-| Dependency | LB còn target, disk còn attachment | Gỡ dependency rồi retry |
-| Permission | Thiếu IAM/RBAC | Dừng, báo owner/platform |
-| Ownership conflict | Resource đã chuyển owner | Dừng auto-delete, review |
-| Protection | Legal hold, protected tag | Giữ lại và audit |
-| Unknown | Không xác định loại resource | Fail closed, manual review |
-| Provider accepted | Delete request được nhận nhưng chưa xóa xong | Poll operation/resource state |
+| Transient | API timeout, throttling, network error | Retry with exponential backoff + jitter |
+| Dependency | LB still has targets, disk still attached | Detach dependency, then retry |
+| Permission | Missing IAM/RBAC | Stop, alert owner/platform |
+| Ownership conflict | Resource transferred to new owner | Stop auto-delete, route to review |
+| Protection | Legal hold, protected tag | Retain and audit |
+| Unknown | Unrecognized resource type | Fail closed, manual review |
+| Provider accepted | Delete request accepted, not finished | Poll operation/resource state |
 
-Không retry vô hạn với lỗi permission hoặc ownership conflict. Cần giới hạn attempt, dead-letter cleanup item và cảnh báo owner.
+Never retry infinitely on permission or ownership-conflict errors. Cap attempts, dead-letter blocked cleanup items, and alert owners.
 
-### 14.3. Dry-run và allowlist
+### 14.3. Dry-Run and Allowlists
 
-Trước khi bật auto-delete:
+Before enabling auto-delete:
 
-- Chạy inventory-only trong một thời gian.
-- Xuất danh sách candidate và lý do.
-- Đối chiếu với owner/team.
-- Thử cleanup trên sandbox.
-- Bật allowlist theo resource type/account/namespace.
-- Bật denylist cho production/shared/stateful.
-- Tăng phạm vi từng bước.
+- Run in inventory-only mode for a period.
+- Export candidate lists with reasons.
+- Reconcile with owners/teams.
+- Test cleanup in a sandbox.
+- Enable allowlists by resource type/account/namespace.
+- Enable denylists for production/shared/stateful scopes.
+- Expand scope incrementally.
 
-Cleanup job có quyền xóa rộng là một hệ thống có blast radius lớn. Dùng identity riêng, least privilege và giới hạn account/project/namespace.
+A cleanup job with broad delete privileges has a huge blast radius. Give it a dedicated identity, least privilege, and strict account/project/namespace boundaries.
 
-### 14.4. Không tin metadata do pipeline không đáng tin tự khai
+### 14.4. Do Not Trust Self-Declared Metadata from Untrusted Pipelines
 
-Một pipeline có thể gắn label ephemeral cho resource không thuộc quyền sở hữu. Admission policy hoặc platform API nên kiểm soát ai được tạo resource với owner/run ID nào. Janitor cần đối chiếu provider resource ID và inventory ledger, không chỉ tin tag do workload tự ghi.
+A pipeline could stamp an `ephemeral` label onto a resource it does not own. Admission policies or platform APIs should govern who can create resources with which owner/run IDs. The janitor should cross-check provider resource IDs and the inventory ledger rather than blindly trusting workload-supplied tags.
 
-## 15. Ví dụ thiết kế cleanup trong CI pipeline
+## 15. Example Cleanup Integration in a CI Pipeline
 
-Một pipeline có thể gọi cleanup controller ở cuối run:
+A pipeline can invoke the cleanup controller at the end of a run:
 
 ```text
 run_id = create_pipeline_run()
@@ -646,11 +646,11 @@ finally:
     )
 ```
 
-Cleanup controller xử lý danh sách resource đã được đăng ký trong ledger. Pipeline không cần tự xóa từng resource theo tên có thể đoán.
+The cleanup controller processes the resources registered in the ledger. The pipeline does not need to guess and delete individual resources by inferred names.
 
-### 15.1. Resource ledger
+### 15.1. Resource Ledger
 
-Một record có thể lưu:
+A record might store:
 
 ```json
 {
@@ -676,168 +676,168 @@ Một record có thể lưu:
 }
 ```
 
-Đây là JSON minh họa, không phải schema chuẩn của provider. Trong thực tế, resource ID cần là ID duy nhất của provider, không chỉ display name. Tránh lưu secret value trong ledger.
+This is illustrative JSON, not a standard provider schema. In practice, resource IDs must be unique provider IDs rather than display names alone. Never store secret values in the ledger.
 
-### 15.2. Cleanup sau cancellation
+### 15.2. Cleanup After Cancellation
 
-Khi nhận cancel event:
+Upon receiving a cancel event:
 
-1. Xác thực event và run ID.
-2. Kiểm tra pipeline state đã terminal.
-3. Đánh dấu cleanup requested.
-4. Ngăn pipeline attempt mới dùng environment cũ.
-5. Dừng traffic/trigger và xử lý in-flight work.
-6. Thực hiện cleanup từng resource.
-7. Ghi deleted/retained/blocked.
-8. Báo kết quả cho pipeline/audit system.
+1. Authenticate the event and run ID.
+2. Confirm the pipeline state is terminal.
+3. Mark cleanup requested.
+4. Prevent new pipeline attempts from reusing the stale environment.
+5. Stop traffic/triggers and handle in-flight work.
+6. Clean up resources one by one.
+7. Record `deleted`/`retained`/`blocked`.
+8. Report results back to the pipeline/audit system.
 
-Nếu cancel event đến hai lần, lần sau phải tiếp tục trạng thái cleanup thay vì bắt đầu một thao tác xóa không kiểm soát.
+If a cancel event arrives twice, the second delivery must resume existing cleanup state rather than launching an uncontrolled parallel deletion.
 
-## 16. Runbook: thu hồi môi trường preview sau khi rollout bị hủy
+## 16. Runbook: Reclaiming a Preview Environment After an Aborted Rollout
 
-**Bối cảnh:** pipeline tạo namespace preview cho checkout-api, một LoadBalancer, Ingress, Deployment, Job migration test, PVC test và secret tạm. Canary bị abort sau khi metric error tăng. Runner bị cancel trước khi cleanup step chạy.
+**Context:** a pipeline created a preview namespace for `checkout-api`, a LoadBalancer, Ingress, Deployment, migration test Job, test PVC, and temporary secret. Canary aborted after error metrics spiked. The runner was cancelled before its cleanup step ran.
 
-### Giai đoạn A — Xác định tài nguyên
+### Phase A — Identify Resources
 
-1. Ghi pipeline run ID, release ID, cluster, account và region.
-2. Tra resource ledger theo run ID.
-3. Tìm namespace và cloud resource có ownership tag tương ứng.
-4. Kiểm tra resource nào đã được tạo thành công và resource nào còn provisioning.
-5. Kiểm tra environment có được giữ lại để điều tra hay không.
+1. Record pipeline run ID, release ID, cluster, account, and region.
+2. Query the resource ledger by run ID.
+3. Locate namespaces and cloud resources carrying matching ownership tags.
+4. Check which resources finished creating and which are still provisioning.
+5. Check whether the environment is held for investigation.
 
-### Giai đoạn B — Giữ an toàn traffic và dữ liệu
+### Phase B — Protect Traffic and Data
 
-1. Xác minh Canary weight đã về Stable.
-2. Dừng route/trigger mới tới Candidate.
-3. Kiểm tra Job/worker và in-flight event.
-4. Lưu log, trace, metric và test report cần điều tra.
-5. Kiểm tra PVC/database test có data hold hoặc cần snapshot không.
-6. Xác nhận không có resource nào được chuyển thành shared.
+1. Verify Canary weight is back on Stable.
+2. Stop new routes/triggers hitting Candidate.
+3. Check Jobs/workers and in-flight events.
+4. Preserve logs, traces, metrics, and test reports needed for investigation.
+5. Check whether test PVCs/databases have data holds or need snapshots.
+6. Confirm no resource was promoted to shared.
 
-### Giai đoạn C — Cleanup
+### Phase C — Cleanup
 
-1. Đưa namespace vào cleanup pending.
-2. Dừng Job/CronJob và drain workload theo policy.
-3. Xóa route/Ingress và Service riêng sau khi traffic đã rời Candidate.
-4. Xóa Deployment/Pod/ReplicaSet/Job.
-5. Thu hồi load balancer/IP/network resource sau khi detach.
-6. Xử lý PVC/PV/snapshot theo retention policy.
-7. Thu hồi secret và IAM role tạm sau khi không còn dependency.
-8. Xóa namespace khi resource cleanup đã được xác nhận.
-9. Xác minh cloud resource inventory không còn orphan.
-10. Cập nhật ledger và ghi cost estimate.
+1. Mark the namespace `cleanup-pending`.
+2. Stop Jobs/CronJobs and drain workloads per policy.
+3. Delete dedicated routes/Ingresses and Services once traffic leaves Candidate.
+4. Delete Deployments/Pods/ReplicaSets/Jobs.
+5. Reclaim load balancers/IPs/network resources after detachment.
+6. Handle PVCs/PVs/snapshots per retention policy.
+7. Revoke temporary secrets and IAM roles once dependencies are gone.
+8. Delete the namespace once inner resource cleanup is confirmed.
+9. Verify cloud resource inventory shows zero orphans.
+10. Update the ledger and record cost estimates.
 
-### Giai đoạn D — Hậu kiểm
+### Phase D — Post-Verification
 
-- Kiểm tra queue/backlog và side effect đã phát sinh.
-- Kiểm tra DNS/certificate/route còn tham chiếu resource đã xóa không.
-- Kiểm tra registry/log storage theo retention.
-- Ghi nhận cleanup item bị blocked hoặc retry.
-- Thông báo owner về resource được giữ lại và lý do.
-- Cập nhật TTL/automation nếu cleanup bị bỏ sót.
+- Inspect queues/backlogs and any side effects generated.
+- Verify no DNS records/certificates/routes still point to deleted resources.
+- Check registry/log storage against retention rules.
+- Log blocked or retried cleanup items.
+- Notify owners of retained resources and reasons.
+- Update TTL/automation if cleanup missed anything.
 
-## 17. Bài thực hành: phát hiện và dọn tài nguyên mồ côi
+## 17. Lab Exercise: Detecting and Cleaning Up Orphaned Resources
 
-**Bối cảnh:** một pipeline tạo 5 preview environment trong ngày. Hai run thành công, một run bị cancel, một run timeout khi tạo LoadBalancer và một run bị abort sau Canary analysis. Hệ thống phát hiện còn hai LoadBalancer, ba disk và một IAM role có tag environment=ephemeral.
+**Context:** a pipeline creates 5 preview environments during a day. Two runs succeed, one is cancelled, one times out while creating a LoadBalancer, and one is aborted after Canary analysis. The system discovers two LoadBalancers, three disks, and one IAM role still tagged `environment=ephemeral`.
 
-### Nhiệm vụ
+### Tasks
 
-1. Thiết kế resource ledger có run ID, provider resource ID, owner và expiry.
-2. Phân loại tài nguyên nào có thể auto-delete và tài nguyên nào cần review.
-3. Xác định run nào terminal và run nào có lease còn active.
-4. Kiểm tra hai LoadBalancer có còn target/traffic hay không.
-5. Kiểm tra ba disk có attachment, snapshot hoặc data retention hold không.
-6. Xác định IAM role có được workload khác dùng chung không.
-7. Tạo dry-run report với candidate, blocked reason và estimated cost.
-8. Xây dựng dependency order để cleanup.
-9. Mô phỏng provider API timeout sau khi nhận delete request.
-10. Chạy cleanup lần hai để kiểm tra idempotency.
-11. Mô phỏng resource được chuyển owner trong lúc janitor chạy.
-12. Thiết kế alert cho resource thiếu owner tag hoặc quá TTL.
-13. Tính orphan cost theo resource-hour và storage.
-14. Ghi audit và báo cáo resource còn được giữ lại.
+1. Design a resource ledger with run ID, provider resource ID, owner, and expiry.
+2. Classify which resources are safe for auto-delete vs. manual review.
+3. Identify which runs are terminal and which still have active leases.
+4. Check whether the two LoadBalancers still have targets or traffic.
+5. Check whether the three disks have attachments, snapshots, or data retention holds.
+6. Determine whether the IAM role is shared by another workload.
+7. Produce a dry-run report showing candidates, block reasons, and estimated costs.
+8. Build the dependency order for cleanup.
+9. Simulate a provider API timeout after accepting a delete request.
+10. Run cleanup a second time to verify idempotency.
+11. Simulate a resource transferring ownership while the janitor runs.
+12. Design alerts for missing owner tags or expired TTLs.
+13. Calculate orphan costs from resource-hours and storage.
+14. Write audit logs and report retained resources.
 
-### Ma trận quyết định cleanup
+### Cleanup Decision Matrix
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Ephemeral, owner run terminal, TTL hết, không dependency | Có thể cleanup tự động |
-| Pipeline active và lease còn hạn | Giữ |
-| Owner đã gia hạn hợp lệ | Giữ tới expiry mới |
-| Resource chuyển sang shared owner | Chuyển ownership, không xóa |
-| PVC/disk có data hold hoặc chưa rõ dữ liệu | Review/retention, không auto-delete |
-| LoadBalancer còn route/traffic | Drain/detach trước, rồi cleanup |
-| IAM role có principal khác đang dùng | Không xóa; điều tra dependency |
-| Provider delete đang pending | Poll operation, không tạo thao tác phá hủy trùng |
-| Không xác định được owner | Fail closed và đưa vào review queue |
-| Resource thuộc production/shared scope | Chặn auto-delete |
+| Ephemeral, terminal owner run, TTL expired, no dependencies | Safe for automated cleanup |
+| Active pipeline and valid lease | Retain |
+| Owner validly extended TTL | Retain until new expiry |
+| Resource transferred to shared owner | Transfer ownership, do not delete |
+| PVC/disk with data hold or unknown data | Review/retention, do not auto-delete |
+| LoadBalancer still has routes/traffic | Drain/detach first, then clean up |
+| IAM role used by another principal | Do not delete; investigate dependencies |
+| Provider deletion pending | Poll operation, do not issue duplicate destructive calls |
+| Owner cannot be determined | Fail closed and send to review queue |
+| Resource in production/shared scope | Block auto-delete |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Pipeline bị cancel có đồng nghĩa tài nguyên đã được xóa không?**  
-   *Không. Request provisioning có thể hoàn tất sau cancel và cleanup step có thể chưa chạy.*
+1. **Does a cancelled pipeline mean resources were deleted?**  
+   *No. Provisioning calls may finish after cancellation and cleanup steps might never run.*
 
-2. **Vì sao cần janitor độc lập với pipeline?**  
-   *Runner có thể crash hoặc bị kill trước finally/cleanup; janitor dùng TTL và inventory để phát hiện orphan còn sót.*
+2. **Why is a janitor independent of the pipeline necessary?**  
+   *Runners can crash or be killed before `finally`/cleanup runs; a janitor uses TTLs and inventory to catch leftover orphans.*
 
-3. **Có thể xóa mọi namespace có tên preview- không?**  
-   *Không. Phải xác minh ownership, scope, dependency, data retention và trạng thái owner.*
+3. **Can every namespace named `preview-` be deleted?**  
+   *No. Ownership, scope, dependencies, data retention, and owner state must all be verified.*
 
-4. **Xóa namespace có chắc chắn xóa load balancer và disk không?**  
-   *Không. Cloud controller, finalizer, reclaim policy và external resource có thể khiến cleanup bất đồng bộ hoặc cần xử lý riêng.*
+4. **Does deleting a namespace guarantee load balancers and disks are deleted?**  
+   *No. Cloud controllers, finalizers, reclaim policies, and external resources can make cleanup asynchronous or require separate handling.*
 
-5. **Cleanup idempotent có nghĩa gì?**  
-   *Chạy lại không gây tác dụng phụ mới; resource đã xóa được xem là hoàn tất, conflict hoặc protection được giữ lại để review.*
+5. **What does idempotent cleanup mean?**  
+   *Re-running causes no new side effects; already-deleted resources count as complete, while conflicts or protected items are held for review.*
 
-6. **Khi nào không nên auto-delete?**  
-   *Khi ownership không rõ, resource dùng chung, có dữ liệu cần giữ, đang có dependency hoặc thuộc protected/production scope.*
+6. **When should auto-delete be blocked?**  
+   *When ownership is unclear, resources are shared, data must be kept, dependencies remain active, or items belong to protected/production scopes.*
 
-## 18. Checklist kiểm soát tài nguyên thử nghiệm còn sót
+## 18. Checklist for Controlling Leftover Test Resources
 
-**Ownership và inventory**
+**Ownership and inventory**
 
-- [ ] Mỗi resource có owner/team, run ID và release ID.
-- [ ] Có environment/resource scope và managed-by metadata.
-- [ ] Có created_at, expires_at, cost center và retention class.
-- [ ] Resource ID/provider scope được lưu trong ledger.
-- [ ] Shared/protected resource được đánh dấu và có policy ngăn xóa.
+- [ ] Every resource has owner/team, run ID, and release ID.
+- [ ] `environment`/`resource-scope` and `managed-by` metadata present.
+- [ ] `created_at`, `expires_at`, cost center, and retention class set.
+- [ ] Resource IDs and provider scopes stored in a ledger.
+- [ ] Shared/protected resources marked with deletion-prevention policies.
 
-**Cancellation và lifecycle**
+**Cancellation and lifecycle**
 
-- [ ] Cleanup step chạy trên success/failure/cancel nếu CI hỗ trợ.
-- [ ] Có cleanup request độc lập khi runner crash.
-- [ ] Pipeline retry có attempt ID và owner mapping rõ.
-- [ ] Provisioning operation bất đồng bộ được theo dõi.
-- [ ] Cleanup có state machine và audit.
+- [ ] Cleanup step runs on success/failure/cancel where CI supports it.
+- [ ] Independent cleanup request mechanism handles runner crashes.
+- [ ] Pipeline retries use distinct attempt IDs and clear owner mappings.
+- [ ] Asynchronous provisioning operations are tracked.
+- [ ] Cleanup has a state machine and audit logging.
 
-**Janitor và safety**
+**Janitor and safety**
 
-- [ ] Có TTL và grace period.
-- [ ] Có lease/heartbeat cho environment đang hoạt động.
-- [ ] Detect và delete là hai pha với dry-run.
-- [ ] Cleanup idempotent, retry có backoff và giới hạn attempt.
-- [ ] Dependency được drain/detach theo thứ tự.
-- [ ] Ownership conflict/unknown resource fail closed.
-- [ ] Có allowlist và denylist theo account/project/resource type.
-- [ ] Cleanup identity dùng least privilege.
+- [ ] TTLs and grace periods configured.
+- [ ] Leases/heartbeats track active environments.
+- [ ] Detect and delete run in two phases with dry-run support.
+- [ ] Cleanup is idempotent with backoff retries and attempt caps.
+- [ ] Dependencies drained/detached in proper order.
+- [ ] Ownership conflicts and unknown resources fail closed.
+- [ ] Allowlists and denylists configured by account/project/resource type.
+- [ ] Cleanup identity uses least privilege.
 
-**Kubernetes và cloud**
+**Kubernetes and cloud**
 
-- [ ] Namespace/workload/route/Job được inventory.
-- [ ] PVC/PV/snapshot/reclaim policy được kiểm tra riêng.
-- [ ] Finalizer và external controller được xử lý đúng.
-- [ ] LoadBalancer/IP/DNS/network resource được xác minh sau deletion.
-- [ ] IaC state/workspace đúng trước destroy.
-- [ ] Secret/IAM role chỉ revoke khi dependency đã dừng.
-- [ ] Tất cả region/account/project liên quan được kiểm tra.
+- [ ] Namespaces/workloads/routes/Jobs inventoried.
+- [ ] PVCs/PVs/snapshots/reclaim policies checked separately.
+- [ ] Finalizers and external controllers handled properly.
+- [ ] LoadBalancers/IPs/DNS/network resources verified post-deletion.
+- [ ] IaC state/workspace verified before destroy.
+- [ ] Secrets/IAM roles revoked only after dependencies stop.
+- [ ] All relevant regions/accounts/projects checked.
 
-**Chi phí và audit**
+**Cost and audit**
 
-- [ ] Có cost attribution theo owner/run ID.
-- [ ] Có dashboard tuổi tài nguyên và cleanup status.
-- [ ] Có budget/quota/alert cho ephemeral environment.
-- [ ] Lưu evidence cần điều tra trước khi xóa.
-- [ ] Ghi deleted/retained/blocked cùng lý do.
-- [ ] Đo orphan cost và cải thiện TTL/automation.
+- [ ] Cost attribution tracked by owner/run ID.
+- [ ] Dashboard tracks resource age and cleanup status.
+- [ ] Budgets/quotas/alerts set for ephemeral environments.
+- [ ] Investigation evidence preserved before deletion.
+- [ ] `deleted`/`retained`/`blocked` outcomes logged with reasons.
+- [ ] Orphan costs measured to improve TTLs and automation.
 
-**Kết luận:** deployment bị hủy chỉ là tín hiệu bắt đầu thu hồi, không phải bằng chứng tài nguyên đã biến mất. Hãy gắn ownership và expiry ngay khi tạo resource, lưu inventory theo provider ID, chạy cleanup idempotent theo dependency và dùng janitor độc lập để xử lý trường hợp runner không hoàn tất. TTL chỉ là điều kiện phát hiện; quyết định xóa còn phải kiểm tra owner, lease, traffic, dependency, dữ liệu và retention. Cleanup an toàn cần fail closed khi không rõ quyền sở hữu, đồng thời đo chi phí resource còn sót để ngăn orphan tích lũy qua nhiều lần phát hành.
+**Conclusion:** a cancelled deployment is only the trigger to start reclamation, not proof that resources are gone. Attach ownership and expiration right at resource creation, track provider IDs in an inventory ledger, run dependency-ordered idempotent cleanup, and use an independent janitor to handle incomplete runs. TTL is only a detection signal; deletion decisions must also verify owners, leases, traffic, dependencies, data, and retention. Safe cleanup fails closed when ownership is unclear while measuring leftover costs to stop orphans from accumulating across releases.

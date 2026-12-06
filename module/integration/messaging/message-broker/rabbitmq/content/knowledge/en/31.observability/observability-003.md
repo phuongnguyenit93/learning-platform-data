@@ -1,23 +1,23 @@
-# Tốc độ publish, delivery, ack và redelivery
+# Publish, Delivery, ACK, and Redelivery Rates
 
-> **Chương:** Quan sát hệ thống  
-> **Bối cảnh:** RabbitMQ, Spring AMQP, Management UI, HTTP API, Prometheus và Grafana.
+> **Chapter:** Observability  
+> **Context:** RabbitMQ, Spring AMQP, Management UI, HTTP API, Prometheus, and Grafana.
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một hệ thống đơn hàng có `publish rate` 1.000 message/s, `delivery rate` 1.500 delivery/s, `ack rate` 920/s và `redelivery rate` 500/s. Hàng đợi hiển thị `Ready=0` nhưng `Unacked=5000`. Hệ thống có chắc xử lý tốt không? **Không.** Consumer có thể nhận message quá nhiều so với khả năng xử lý, retry lặp hoặc đã mất kết nối sau khi nhận delivery.
+An order system reports a `publish rate` of 1,000 messages/s, `delivery rate` of 1,500 deliveries/s, `ack rate` of 920/s, and `redelivery rate` of 500/s. The queue shows `Ready=0` while `Unacked=5000`. Is the system definitely healthy? **No.** Consumers may be receiving far more messages than they can handle, looping on retries, or disconnecting after taking deliveries.
 
-Mục tiêu của bài là phân biệt tốc độ **publisher gửi**, **broker giao**, **consumer xác nhận** và **broker giao lại**, đọc đúng trạng thái queue và thiết kế cảnh báo không dựa vào một số duy nhất. Các ví dụ gắn với RabbitMQ AMQP 0-9-1, Java và Spring AMQP.
+The goal of this lesson is to distinguish the rates of **publisher sending**, **broker delivering**, **consumer acknowledging**, and **broker redelivering**, interpret queue states accurately, and design alerts that do not rely on a single number. Examples use RabbitMQ AMQP 0-9-1, Java, and Spring AMQP.
 
-Sau bài, học viên cần có thể:
+After this lesson, learners should be able to:
 
-- Giải thích `publish`, `deliver`, `deliver_get`, `ack`, `redeliver`, `confirm` khác nhau ra sao.
-- Đọc đồ thị trong RabbitMQ Management UI, truy xuất HTTP API và Prometheus.
-- Viết truy vấn `rate`/`increase` đúng với counter và biểu đồ backlog đúng với gauge.
-- Nhận biết fanout, consumer không ACK, poison-message loop, backlog, giới hạn prefetch.
-- Gắn metrics RabbitMQ với số event nghiệp vụ thành công trong ứng dụng.
+- Explain how `publish`, `deliver`, `deliver_get`, `ack`, `redeliver`, and `confirm` differ.
+- Read charts in the RabbitMQ Management UI and query the HTTP API and Prometheus.
+- Write `rate`/`increase` queries properly for counters and backlog charts properly for gauges.
+- Spot fanout, unACKed consumers, poison-message loops, backlogs, and prefetch limits.
+- Correlate RabbitMQ metrics with successful business event counts in the application.
 
-## 2. Message đi qua những chặng nào?
+## 2. Which Stages Does a Message Pass Through?
 
 ```mermaid
 flowchart LR
@@ -26,137 +26,137 @@ flowchart LR
     Q -->|"basic.deliver"| C["Consumer"]
     C -->|"basic.ack"| Q
     C -->|"basic.nack requeue=true"| Q
-    Q -. "giao lại nếu requeue" .-> C
+    Q -. "redelivered if requeued" .-> C
     EX -. "publisher confirm" .-> P
 ```
 
-Bốn sự kiện cần phân biệt:
+Four events to distinguish:
 
-| Sự kiện | Ý nghĩa | Không chứng minh điều gì? |
+| Event | Meaning | What Does It NOT Prove? |
 | --- | --- | --- |
-| `basic.publish` | Publisher gửi message vào exchange | Message đã vào queue, đã được consumer xử lý |
-| `basic.deliver` hoặc `basic.get` | Broker giao một delivery cho client | Nghiệp vụ đã hoàn thành |
-| Consumer `basic.ack` | Client xác nhận delivery trên channel | Publisher confirm hoặc commit DB nếu ACK quá sớm |
-| `redelivered=true` | Message đã được giao trước và requeue | Event nghiệp vụ chắc chắn đã xử lý trước đó |
+| `basic.publish` | Publisher sends a message to an exchange | That the message entered a queue or was processed by a consumer |
+| `basic.deliver` or `basic.get` | Broker dispatches a delivery to a client | That business work has completed |
+| Consumer `basic.ack` | Client acknowledges a delivery on a channel | Publisher confirm, or DB commit if ACKed too early |
+| `redelivered=true` | Message was previously delivered and requeued | That the business event was definitely processed earlier |
 
-**Publisher confirm `basic.ack` và consumer `basic.ack` có cùng tên giao thức nhưng khác channel và trách nhiệm.** Producer nhận confirm không đồng nghĩa consumer đã ACK.
+**Publisher confirm `basic.ack` and consumer `basic.ack` share the same protocol method name but differ in channel and responsibility.** A producer receiving a confirm does not mean a consumer has ACKed.
 
-## 3. Publish rate và routing
+## 3. Publish Rate and Routing
 
-`Publish in` đếm lần publish vào exchange; `publish out` phản ánh lần route message ra queue. Một publish có thể tạo nhiều bản vào các queue fanout/topic.
+`Publish in` counts publishes entering an exchange; `publish out` reflects messages routed out to queues. A single publish can produce copies across multiple fanout/topic queues.
 
 ```text
 Publisher -> fanout exchange -> queue.shipping
                            -> queue.billing
                            -> queue.analytics
 
-100 lần publish trong một giây
+100 publishes in one second
   publish in  = 100/s
-  publish out = 300 lượt enqueue/s khi cả ba binding hợp lệ
+  publish out = 300 enqueues/s when all three bindings match
 ```
 
-Vì vậy **publish out lớn hơn publish in không mặc nhiên là duplicate do lỗi**. Ngược lại, publish vào exchange không có binding phù hợp có thể nhận publisher confirm ACK nhưng không đi vào queue nào. Để quan sát unroutable cần `mandatory=true`, publisher returns và counter unroutable.
+Thus **`publish out` exceeding `publish in` is not automatically an error duplicate**. Conversely, publishing to an exchange with no matching binding can still receive a publisher confirm ACK without entering any queue. To observe unroutable messages, use `mandatory=true`, publisher returns, and unroutable counters.
 
-Phải so sánh số đo ở **cùng phạm vi**: exchange, queue, channel, vhost hay cluster. Không lấy publish của toàn cluster chia cho ACK của riêng một queue rồi kết luận hệ thống xử lý thiếu.
+Always compare metrics at the **same scope**: exchange, queue, channel, vhost, or cluster. Do not divide cluster-wide publishes by a single queue's ACKs and conclude the system is under-processing.
 
-## 4. Delivery rate và redelivery là tập con
+## 4. Delivery Rate and Redelivery as a Subset
 
-RabbitMQ phân biệt consumer push (`basic.consume`, `@RabbitListener`) và polling (`basic.get`, `RabbitTemplate.receive`). Theo HTTP API `message_stats`:
+RabbitMQ distinguishes push consumers (`basic.consume`, `@RabbitListener`) from polling (`basic.get`, `RabbitTemplate.receive`). Per HTTP API `message_stats`:
 
-| Bộ đếm | Định nghĩa |
+| Counter | Definition |
 | --- | --- |
-| `deliver` | Push delivery khi consumer cần ACK |
-| `deliver_no_ack` | Push delivery không đợi ACK |
-| `get` | `basic.get` cần ACK |
-| `get_no_ack` | `basic.get` không đợi ACK |
-| `deliver_get` | Tổng của bốn nhóm trên |
-| `redeliver` | **Tập con** của các delivery có cờ redelivered |
+| `deliver` | Push delivery when the consumer requires ACK |
+| `deliver_no_ack` | Push delivery not awaiting ACK |
+| `get` | `basic.get` requiring ACK |
+| `get_no_ack` | `basic.get` not awaiting ACK |
+| `deliver_get` | Sum of the four groups above |
+| `redeliver` | **Subset** of deliveries carrying the `redelivered` flag |
 
-**Không cộng `deliver_get + redeliver`.** Một message bị NACK/requeue hai lần rồi ACK ở lần thứ ba tạo ba lượt giao, hai lượt redelivery và một ACK; vẫn chỉ có **một** event nghiệp vụ.
+**Never add `deliver_get + redeliver`.** A message NACKed/requeued twice and ACKed on the third attempt generates three deliveries, two redeliveries, and one ACK—yet still represents **one** business event.
 
-Redelivery có thể do NACK requeue, consumer mất kết nối khi chưa ACK hoặc listener gặp lỗi. `redelivered=false` không chứng minh ứng dụng chưa từng thấy **một message khác có cùng eventId**, vì producer có thể publish trùng. Consumer cần idempotency ở tầng nghiệp vụ.
+Redelivery can stem from NACK requeue, consumer disconnect before ACK, or listener failures. `redelivered=false` does not prove the application has never seen **another message with the same `eventId`**, because a producer can publish duplicates. Consumers need business-layer idempotency.
 
-## 5. ACK rate: tiến triển ở broker chưa chắc là kết quả nghiệp vụ
+## 5. ACK Rate: Broker Progress Does Not Guarantee Business Outcome
 
-Với consumer manual acknowledgement, broker giữ delivery ở trạng thái `unacked` cho đến khi có tín hiệu xác nhận hoặc channel bị đóng.
+With manual consumer acknowledgement, the broker keeps a delivery in the `unacked` state until it receives an acknowledgement or the channel closes.
 
-| Cơ chế | Hành vi |
+| Mechanism | Behavior |
 | --- | --- |
-| `basic.ack(tag, false)` | Xác nhận một delivery |
-| `basic.ack(tag, true)` | Xác nhận nhiều delivery tới tag đó trên channel |
-| `basic.nack(tag, false, true)` | Từ chối và yêu cầu requeue |
-| `basic.nack(tag, false, false)` | Từ chối, không requeue; có thể dead-letter nếu cấu hình DLX |
-| `basic.reject(tag, false)` | Reject một delivery, không requeue |
-| No-ack (`autoAck=true`) | Broker không đợi consumer gửi ACK |
+| `basic.ack(tag, false)` | Acknowledges a single delivery |
+| `basic.ack(tag, true)` | Acknowledges multiple deliveries up to that tag on the channel |
+| `basic.nack(tag, false, true)` | Rejects and requests requeue |
+| `basic.nack(tag, false, false)` | Rejects without requeue; may dead-letter if DLX is configured |
+| `basic.reject(tag, false)` | Rejects a single delivery without requeue |
+| No-ack (`autoAck=true`) | Broker does not wait for the consumer to send ACK |
 
-Trong Spring AMQP, `AcknowledgeMode.AUTO` nghĩa là **container gửi ACK/NACK** sau khi listener hoàn thành hoặc ném lỗi. Nó **không phải** `autoAck=true` của AMQP. `AcknowledgeMode.MANUAL` giao trách nhiệm xác nhận cho code; `AcknowledgeMode.NONE` mới là chế độ không gửi ACK cho từng delivery.
+In Spring AMQP, `AcknowledgeMode.AUTO` means **the container sends ACK/NACK** after the listener finishes or throws an exception. It is **not** AMQP `autoAck=true`. `AcknowledgeMode.MANUAL` delegates acknowledgement to application code; `AcknowledgeMode.NONE` is the mode that omits per-delivery ACKs.
 
-Cần phân biệt **số ACK frames** với số **delivery đã được ACK**: một `basic.ack(multiple=true)` có thể xác nhận nhiều delivery. Trên RabbitMQ, metric messages acked phản ánh hoạt động xác nhận delivery, không phải số câu lệnh gọi của Java.
+Distinguish **number of ACK frames** from **acknowledged deliveries**: one `basic.ack(multiple=true)` can confirm many deliveries. In RabbitMQ, `messages acked` metrics reflect delivery acknowledgement activity, not Java method call counts.
 
-ACK có thể đến sau delivery do thời gian xử lý, prefetch và batch. Do đó `ACK rate < delivery rate` trong một vài giây **không đủ** kết luận lỗi.
+ACKs can lag behind deliveries due to processing time, prefetch, and batching. Therefore `ACK rate < delivery rate` over a few seconds is **not enough** to conclude an error.
 
-Ví dụ một ứng dụng ACK message **trước** khi ghi DB, rồi process crash: RabbitMQ đã nhận ACK nhưng nghiệp vụ chưa hoàn thành. Ngược lại, DB đã commit nhưng ACK bị mất khi connection đóng có thể gây **redelivery**. Vì vậy cần idempotent consumer và metric `business_processed_success_total` phía ứng dụng.
+For instance, an app might ACK a message **before** writing to the DB and then crash: RabbitMQ received the ACK, yet business work never completed. Conversely, the DB may commit while the ACK is lost on connection drop, triggering **redelivery**. Hence you need an idempotent consumer and an application-level `business_processed_success_total` metric.
 
-## 6. Đọc Ready, Unacked và Consumers cùng các tốc độ
+## 6. Reading Ready, Unacked, and Consumers Together with Rates
 
 ```text
-messages_ready   = số message đang chờ được giao
-messages_unacked = số message đã giao, còn chờ consumer ACK
+messages_ready   = messages waiting to be delivered
+messages_unacked = messages delivered, awaiting consumer ACK
 messages         = messages_ready + messages_unacked
-consumers        = số consumer đang đăng ký trên queue
+consumers        = consumers currently registered on the queue
 ```
 
-| Hiện tượng | Khả năng cao | Cần kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Ready tăng, delivery thấp | Thiếu consumer, consumer không nhận được, prefetch bị chặn | Consumer count, connection, listener |
-| Ready thấp, Unacked cao, ACK thấp | Consumer ôm nhiều delivery, xử lý chậm hoặc treo | DB latency, thread pool, prefetch |
-| Publish cao, ACK cao, Ready ổn định | Có thể theo kịp **trên queue đang đo** | End-to-end latency, DLQ |
-| Publish thấp, delivery cao | Consumer drain backlog hoặc redelivery nhiều | Ready slope, redelivery rate |
-| Delivery cao, redelivery cao, ACK thấp | Retry vòng lặp, poison message, connection churn | NACK, exceptions, reconnect logs |
-| Consumers=0 và Ready tăng | Listener không chạy hoặc mất kết nối | Deploy, Spring container, network |
-| Ready=0, Unacked=0, publish tăng | Có thể route sang queue khác hoặc unroutable | Exchange publish out, bindings, returns |
-| Ready=0, Unacked=0, ACK đang tăng | Consumer xử lý nhanh trong khoảng lấy mẫu | Không tự xem đó là lỗi |
+| Ready rising, delivery low | Missing consumers, consumers not receiving, prefetch blocked | Consumer count, connection, listener |
+| Ready low, Unacked high, ACK low | Consumers holding many deliveries, slow or hung | DB latency, thread pool, prefetch |
+| Publish high, ACK high, Ready stable | Possibly keeping up **on the measured queue** | End-to-end latency, DLQ |
+| Publish low, delivery high | Consumers draining backlog or heavy redeliveries | Ready slope, redelivery rate |
+| Delivery high, redelivery high, ACK low | Retry loop, poison message, connection churn | NACKs, exceptions, reconnect logs |
+| Consumers=0 and Ready rising | Listener not running or disconnected | Deployments, Spring container, network |
+| Ready=0, Unacked=0, publish rising | Possibly routed to another queue or unroutable | Exchange publish out, bindings, returns |
+| Ready=0, Unacked=0, ACK rising | Consumers processing fast during sample window | Do not assume this is an error |
 
-Với một queue đơn, không TTL, không overflow, không dead-letter và mọi message cuối cùng ACK, biến thiên backlog **xấp xỉ**:
+For a single queue with no TTL, no overflow, no dead-lettering, and every message eventually ACKed, backlog change is **approximately**:
 
 ```text
 delta_backlog ~= incoming_enqueues - successful_removals
 ```
 
-Nhưng khi có `no-ack`, `basic.get`, fanout, TTL, DLX, requeue hoặc nhiều queue type, **không dùng công thức đơn giản để đối soát tuyệt đối**. Đo queue depth trực tiếp và xem các nguyên nhân message có thể rời queue không thông qua consumer ACK.
+However, once `no-ack`, `basic.get`, fanout, TTL, DLX, requeues, or different queue types are involved, **do not use a simple formula for exact reconciliation**. Measure queue depth directly and account for every path by which messages leave a queue without consumer ACKs.
 
-## 7. Đọc Redelivery rate và redelivery ratio
+## 7. Reading Redelivery Rate and Redelivery Ratio
 
-Một message được broker giao ba lần (hai requeue, một ACK cuối) làm `delivery` tăng ba nhưng `redeliver` tăng hai. Tốc độ redelivery thường là dấu hiệu đáng điều tra khi đi kèm:
+A message delivered three times by the broker (two requeues, one final ACK) increments `delivery` by three and `redeliver` by two. Redelivery rate becomes worth investigating especially when paired with:
 
-- Consumer exception tăng, timeout hoặc mất kết nối thường xuyên.
-- ACK rate giảm và thời gian xử lý tăng.
-- Queue depth không giảm dù delivery rate cao.
-- DLQ không nhận lỗi, consumer luôn `requeue=true`.
+- Rising consumer exceptions, timeouts, or frequent disconnects.
+- Falling ACK rate and rising processing duration.
+- Queue depth failing to drain despite a high delivery rate.
+- DLQ receiving no errors while the consumer always sets `requeue=true`.
 
-Có thể tính:
+You can compute:
 
 ```text
 redelivery_ratio = redelivery_rate / total_delivery_rate
 ```
 
-Đây là tỷ lệ **lượt giao lại**, không phải phần trăm event đã lỗi. Trên queue ít traffic, 1 redelivery trong 2 lượt giao sẽ cho tỷ lệ cao dù mức ảnh hưởng nhỏ; cần thêm điều kiện throughput tối thiểu và baseline.
+This is the ratio of **redelivered attempts**, not the percentage of failed business events. On a low-traffic queue, 1 redelivery out of 2 deliveries yields a high ratio despite minor impact; include a minimum throughput condition and baseline.
 
-**Đặc biệt:** Redelivery flag là thông tin **broker gắn trên delivery**. Nó không giúp tìm mọi duplicate do producer retry cùng event ID; hãy bổ sung dedup/inbox table theo `eventId`. Nếu message nằm trong một DLQ rồi được republish sang queue khác, phân tích cũng cần xem trace và ID nghiệp vụ thay vì suy toàn bộ nguồn gốc qua cờ redelivered.
+**Note especially:** the redelivered flag is metadata **attached by the broker to a delivery**. It will not catch duplicates caused by a producer retrying the same event ID; add a dedup/inbox table keyed by `eventId`. When messages land in a DLQ and are later republished to another queue, analysis must also inspect traces and business IDs rather than inferring full history from the redelivered flag.
 
-## 8. RabbitMQ Management UI và HTTP API
+## 8. RabbitMQ Management UI and HTTP API
 
-Management Plugin hiển thị rates ở Overview, Queues, Exchanges, Channels và Vhosts. Các endpoint phổ biến:
+The Management Plugin displays rates on Overview, Queues, Exchanges, Channels, and Vhosts. Common endpoints:
 
-| Phạm vi | HTTP API | Các trường đáng xem |
+| Scope | HTTP API | Key Fields to Inspect |
 | --- | --- | --- |
 | Cluster overview | `GET /api/overview` | `message_stats`, `queue_totals` |
-| Một queue | `GET /api/queues/{vhost}/{qname}` | `messages_ready`, `messages_unacknowledged`, `consumers`, `message_stats.*` |
-| Một exchange | `GET /api/exchanges/{vhost}/{name}` | `publish_in`, `publish_out`, `confirm`, unroutable |
-| Vhost | `GET /api/vhosts/{name}` | Message stats, queue totals nếu có |
+| Single queue | `GET /api/queues/{vhost}/{qname}` | `messages_ready`, `messages_unacknowledged`, `consumers`, `message_stats.*` |
+| Single exchange | `GET /api/exchanges/{vhost}/{name}` | `publish_in`, `publish_out`, `confirm`, unroutable |
+| Vhost | `GET /api/vhosts/{name}` | Message stats, queue totals if present |
 | Channels | `GET /api/channels` | Channel activity, prefetch, unacked |
 
-Ví dụ JSON **minh họa**, không phải kết quả chạy thực tế:
+**Illustrative** JSON example (not live command output):
 
 ```json
 {
@@ -176,18 +176,18 @@ Ví dụ JSON **minh họa**, không phải kết quả chạy thực tế:
 }
 ```
 
-Phân biệt:
+Distinguish:
 
-- `message_stats.publish` là bộ đếm, **không phải message/s**.
-- `message_stats.publish_details.rate` là tốc độ đo trong khoảng sampling.
-- `messages_ready` là **gauge tại thời điểm lấy mẫu**.
-- Những trường chưa có hoạt động có thể bị **bỏ khỏi JSON**, không nên parse cứng rồi mặc định missing là lỗi.
-- Default vhost `/` khi dùng HTTP API phải URL-encode thành `%2F`.
+- `message_stats.publish` is a counter, **not messages/s**.
+- `message_stats.publish_details.rate` is the rate measured over the sampling interval.
+- `messages_ready` is a **point-in-time gauge**.
+- Fields with no activity yet may be **omitted from the JSON**; do not hard-parse and treat missing fields as errors.
+- Default vhost `/` in the HTTP API must be URL-encoded as `%2F`.
 
-Thực hành lab với account `guest` chỉ ở localhost:
+Local lab practice with the `guest` account on localhost only:
 
 ```bash
-# curl -u guest hỏi mật khẩu tương tác.
+# curl -u guest prompts interactively for the password.
 curl --fail --silent --show-error -u guest \
   http://127.0.0.1:15672/api/overview
 
@@ -195,106 +195,106 @@ curl --fail --silent --show-error -u guest \
   http://127.0.0.1:15672/api/queues/%2F/obs.orders
 ```
 
-Management Plugin thường thu thống kê mỗi **5 giây** theo `collect_statistics_interval`. Các chế độ `management.rates_mode`:
+The Management Plugin typically collects stats every **5 seconds** per `collect_statistics_interval`. The `management.rates_mode` settings are:
 
-- `basic` mặc định cho rates cơ bản.
-- `detailed` cho rate theo cặp channel–exchange–queue, có thể gây overhead đáng kể.
-- `none` tắt các rates; **mất biểu đồ không chứng minh traffic bằng 0**.
+- `basic` (default) for basic rates.
+- `detailed` for per channel–exchange–queue rates, which can add substantial overhead.
+- `none` disables rates; **missing charts do not prove traffic is zero**.
 
-Để theo dõi nhiều ngày/tuần và cảnh báo, ưu tiên Prometheus thay vì liên tục polling hàng nghìn đối tượng qua HTTP API. Management API và cổng `15672/15671` là bề mặt quản trị, cần TLS và network ACL phù hợp.
+For multi-day/week retention and alerting, prefer Prometheus over continuously polling thousands of objects via HTTP API. The Management API and ports `15672/15671` are administrative surfaces requiring TLS and appropriate network ACLs.
 
-## 9. Prometheus: counter khác gauge
+## 9. Prometheus: Counters vs. Gauges
 
-Prometheus scrape định kỳ, phân biệt hai kiểu metric quan trọng:
+Prometheus scrapes periodically; distinguish two key metric types:
 
-| Kiểu | Ví dụ | Cách truy vấn |
+| Type | Examples | How to Query |
 | --- | --- | --- |
-| Counter | `*_total` của publish, delivery, ACK, redelivery | `rate(metric[5m])`, `increase(metric[5m])` |
-| Gauge | `messages_ready`, `messages_unacked`, `consumers` | Giá trị hiện tại, `delta`, `deriv`, `avg_over_time` |
-| Histogram/timer ứng dụng | Processing duration | `histogram_quantile` nếu có buckets được cấu hình |
+| Counter | `*_total` for publish, delivery, ACK, redelivery | `rate(metric[5m])`, `increase(metric[5m])` |
+| Gauge | `messages_ready`, `messages_unacked`, `consumers` | Current value, `delta`, `deriv`, `avg_over_time` |
+| Application histogram/timer | Processing duration | `histogram_quantile` when buckets are configured |
 
-**Không dùng `rate(messages_ready[5m])`.** Ready là gauge có thể tăng giảm, còn `rate()` dành cho counter và xử lý các lần counter reset.
+**Never use `rate(messages_ready[5m])`.** Ready is a gauge that rises and falls, whereas `rate()` is for counters and adjusts for counter resets.
 
-Ví dụ scrape interval 15 giây, cửa sổ `[5m]` thường đủ mẫu để tính rate mượt hơn `[15s]`. Cửa sổ quá dài có thể che burst; đặt thêm biểu đồ `[1m]` nếu cần điều tra spike, nhưng đừng lấy một điểm ngắn làm bằng chứng lỗi kéo dài.
+With a 15-second scrape interval, a `[5m]` window usually provides enough samples for smoother rates than `[15s]`. Overly long windows can mask bursts; keep an additional `[1m]` panel when investigating spikes, without treating a brief point as proof of a sustained outage.
 
-Metric biến mất có thể là **absent** vì exporter chưa thu family, thiếu hoạt động hoặc scrape fail; không tự suy absent = 0.
+A disappearing metric may be **absent** because the exporter has not collected that family, there is no activity, or scraping failed; never automatically treat absent as 0.
 
-## 10. RabbitMQ Prometheus Plugin và các endpoint
+## 10. RabbitMQ Prometheus Plugin and Endpoints
 
-Bật plugin trên **các node cần scrape**:
+Enable the plugin on **every node you need to scrape**:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 rabbitmq-diagnostics -s listeners
 ```
 
-Endpoint thường ở `15692`:
+Endpoints usually listen on `15692`:
 
-| Endpoint | Đặc điểm | Sử dụng |
+| Endpoint | Characteristics | Usage |
 | --- | --- | --- |
-| `/metrics` | Aggregate mặc định, ít series, nhẹ | Tổng quan sức khỏe node |
-| `/metrics/per-object` | Xuất metric từng object, có thể rất tốn RAM/CPU | Cluster nhỏ hoặc điều tra có kiểm soát |
-| `/metrics/detailed` | Chọn `family`, `vhost`, `queue` cần thiết, prefix `rabbitmq_detailed_` | Tốc độ theo queue/exchange |
+| `/metrics` | Default aggregated, fewer series, lightweight | Node health overview |
+| `/metrics/per-object` | Emits per-object metrics; can be very expensive on RAM/CPU | Small clusters or controlled troubleshooting |
+| `/metrics/detailed` | Select needed `family`, `vhost`, `queue`; `rabbitmq_detailed_` prefix | Per-queue/exchange rates |
 
-Các family liên quan:
+Relevant families:
 
-- `queue_coarse_metrics`: `messages_ready`, `messages_unacked`, tổng queue depth.
-- `queue_delivery_metrics`: push delivery, polling, ACK và redelivery.
-- `queue_consumer_count`: số consumer.
+- `queue_coarse_metrics`: `messages_ready`, `messages_unacked`, total queue depth.
+- `queue_delivery_metrics`: push delivery, polling, ACK, and redelivery.
+- `queue_consumer_count`: consumer counts.
 - `exchange_metrics`: publish, confirms, unroutable.
-- `queue_exchange_metrics`: publish vào queue theo cặp exchange–queue.
+- `queue_exchange_metrics`: publishes into a queue per exchange–queue pair.
 
-`/metrics/detailed` **không trả các family cần thiết nếu thiếu `family`**. Ví dụ lab:
+`/metrics/detailed` **returns none of these families if `family` is omitted**. Lab example:
 
 ```bash
 curl --fail --silent --show-error \
   "http://127.0.0.1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics&family=queue_consumer_count&vhost=%2F"
 ```
 
-Phải bảo vệ cổng metrics trong private network. Để giám sát cluster, cần scrape các node thay vì lấy ngầm một node làm đại diện. Khi tổng hợp, phân biệt metric **node-local** với metric **cluster-wide** để không đếm trùng.
+Protect the metrics port inside a private network. For cluster monitoring, scrape all nodes rather than silently relying on one node as representative. When aggregating, distinguish **node-local** metrics from **cluster-wide** metrics to avoid double-counting.
 
-## 11. Các metric chi tiết của RabbitMQ: chọn đúng tên
+## 11. Detailed RabbitMQ Metrics: Pick the Exact Names
 
-Theo tài liệu `rabbitmq_prometheus`, khi bật `exchange_metrics` có:
+Per `rabbitmq_prometheus` documentation, enabling `exchange_metrics` exposes:
 
-| Counter | Ý nghĩa |
+| Counter | Meaning |
 | --- | --- |
-| `rabbitmq_detailed_exchange_messages_published_total` | Tổng lần publish vào exchange |
-| `rabbitmq_detailed_exchange_messages_confirmed_total` | Tổng lần publish được broker confirm |
-| `rabbitmq_detailed_exchange_messages_unroutable_returned_total` | Unroutable được trả về publisher (mandatory) |
-| `rabbitmq_detailed_exchange_messages_unroutable_dropped_total` | Unroutable bị drop khi không mandatory |
+| `rabbitmq_detailed_exchange_messages_published_total` | Total publishes entering the exchange |
+| `rabbitmq_detailed_exchange_messages_confirmed_total` | Total publishes confirmed by the broker |
+| `rabbitmq_detailed_exchange_messages_unroutable_returned_total` | Mandatory unroutable messages returned to publisher |
+| `rabbitmq_detailed_exchange_messages_unroutable_dropped_total` | Non-mandatory unroutable messages dropped |
 
-Với `queue_delivery_metrics`:
+With `queue_delivery_metrics`:
 
-| Counter | Ý nghĩa |
+| Counter | Meaning |
 | --- | --- |
-| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Delivery push **có yêu cầu ACK** |
-| `rabbitmq_detailed_queue_messages_delivered_total` | Delivery push **không đợi ACK** |
-| `rabbitmq_detailed_queue_get_ack_total` | `basic.get` với ACK |
-| `rabbitmq_detailed_queue_get_total` | `basic.get` không đợi ACK |
-| `rabbitmq_detailed_queue_messages_acked_total` | Delivery được consumer ACK |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Delivery mang cờ redelivered |
+| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Push deliveries **requiring ACK** |
+| `rabbitmq_detailed_queue_messages_delivered_total` | Push deliveries **not awaiting ACK** |
+| `rabbitmq_detailed_queue_get_ack_total` | `basic.get` with ACK |
+| `rabbitmq_detailed_queue_get_total` | `basic.get` without ACK |
+| `rabbitmq_detailed_queue_messages_acked_total` | Deliveries ACKed by consumers |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Deliveries carrying the `redelivered` flag |
 
-**Bẫy cực quan trọng:** `rabbitmq_detailed_queue_messages_delivered_total` **không** phải “tổng của tất cả delivery” dù tên metric dễ khiến nhầm. Trong family này nó phản ánh push delivery **no-ack**. Muốn đếm tổng delivery, kết hợp hai loại push và hai loại get. `messages_redelivered_total` đã nằm trong các loại delivery đó.
+**Critical trap:** `rabbitmq_detailed_queue_messages_delivered_total` is **not** "the sum of all deliveries" despite its deceptive name. In this family it represents **no-ack** push deliveries. To count total deliveries, combine both push counters and both get counters. `messages_redelivered_total` is already included within those delivery counters.
 
-Các gauge cơ bản:
+Core gauges:
 
-| Gauge | Ý nghĩa |
+| Gauge | Meaning |
 | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Message chờ giao |
-| `rabbitmq_detailed_queue_messages_unacked` | Message đã giao, chờ ACK |
-| `rabbitmq_detailed_queue_messages` | Tổng Ready + Unacked |
-| `rabbitmq_detailed_queue_consumers` | Số consumer đã đăng ký |
+| `rabbitmq_detailed_queue_messages_ready` | Messages awaiting delivery |
+| `rabbitmq_detailed_queue_messages_unacked` | Messages delivered, awaiting ACK |
+| `rabbitmq_detailed_queue_messages` | Sum Ready + Unacked |
+| `rabbitmq_detailed_queue_consumers` | Registered consumer count |
 
-Để xem số lượt publish vào từng queue theo từng exchange, chọn `queue_exchange_metrics` và dùng `rabbitmq_detailed_queue_exchange_messages_published_total`. Metric này có chiều queue–exchange và tạo thêm series; chỉ thu khi cần phân tích routing/fanout.
+To see publishes entering each queue by exchange, select `queue_exchange_metrics` and use `rabbitmq_detailed_queue_exchange_messages_published_total`. This metric has queue–exchange dimensionality and creates extra series; collect it only when analyzing routing/fanout.
 
-**Nguồn cần phân biệt:** Các tên trên là metric của endpoint `/metrics/detailed`. Endpoint `/metrics` thông thường dùng prefix và cách aggregate khác; phải kiểm tra kết quả exporter đang chạy trước khi copy truy vấn vào dashboard.
+**Distinguish sources:** the names above belong to `/metrics/detailed`. The regular `/metrics` endpoint uses different prefixes and aggregation; always verify your running exporter's output before copying queries into a dashboard.
 
-## 12. Ví dụ PromQL: rate và backlog
+## 12. PromQL Examples: Rates and Backlogs
 
-Các truy vấn dưới đây giả sử Prometheus scrape `/metrics/detailed` trên node chứa queue liên quan, các labels `vhost`, `queue` hoặc `exchange` có mặt. Tên nhãn và số series cần được xác minh bằng Prometheus Explore trong triển khai thực tế.
+The queries below assume Prometheus scrapes `/metrics/detailed` on the nodes hosting the relevant queues, and that `vhost`, `queue`, or `exchange` labels are present. Verify label names and series cardinality in Prometheus Explore in your actual deployment.
 
-### 12.1. Publish rate theo exchange
+### 12.1. Exchange Publish Rate
 
 ```promql
 sum by (vhost, exchange) (
@@ -302,9 +302,9 @@ sum by (vhost, exchange) (
 )
 ```
 
-Đây là **publish vào exchange**, không phải tổng số delivery cho consumer.
+This measures **publishes into the exchange**, not total deliveries to consumers.
 
-### 12.2. Delivery rate theo queue — push và polling
+### 12.2. Queue Delivery Rate — Push and Polling
 
 ```promql
 sum by (vhost, queue) (
@@ -314,7 +314,7 @@ sum by (vhost, queue) (
 )
 ```
 
-Truy vấn dùng `__name__` để chọn cả bốn bộ đếm; `sum` đưa chúng về chung queue. Khi chỉ dùng `@RabbitListener` với chế độ cần ACK, có thể dùng riêng:
+This query uses `__name__` to select all four counters and `sum` to roll them up per queue. When using only `@RabbitListener` in ACK-required mode, you can query individually:
 
 ```promql
 sum by (vhost, queue) (
@@ -322,7 +322,7 @@ sum by (vhost, queue) (
 )
 ```
 
-### 12.3. ACK rate
+### 12.3. ACK Rate
 
 ```promql
 sum by (vhost, queue) (
@@ -330,7 +330,7 @@ sum by (vhost, queue) (
 )
 ```
 
-### 12.4. Redelivery rate
+### 12.4. Redelivery Rate
 
 ```promql
 sum by (vhost, queue) (
@@ -338,7 +338,7 @@ sum by (vhost, queue) (
 )
 ```
 
-### 12.5. Redelivery ratio — áp dụng cho push consumer cần ACK
+### 12.5. Redelivery Ratio — For Push Consumers Requiring ACK
 
 ```promql
 sum by (vhost, queue) (
@@ -353,9 +353,9 @@ clamp_min(
 )
 ```
 
-**Điều kiện sử dụng:** Denominator ở ví dụ trên chỉ đúng khi queue dùng **push delivery cần ACK**, không có `basic.get` hoặc push no-ack. Nếu hệ thống dùng nhiều chế độ, denominator phải là **tổng bốn nhóm delivery** ở mục 12.2. Khi không có traffic, `clamp_min` chỉ tránh chia 0, không tạo ra một tỷ lệ có ý nghĩa; đặt điều kiện min delivery rate khi cảnh báo.
+**Usage condition:** the denominator above is accurate only when the queue uses **push deliveries requiring ACK**, with no `basic.get` or no-ack push consumers. If multiple modes are active, the denominator must be the **sum of all four delivery groups** from section 12.2. With zero traffic, `clamp_min` merely prevents division by zero rather than producing a meaningful ratio; include a minimum delivery rate condition in alerts.
 
-### 12.6. Ready, Unacked và consumer count
+### 12.6. Ready, Unacked, and Consumer Count
 
 ```promql
 sum by (vhost, queue) (
@@ -375,11 +375,11 @@ sum by (vhost, queue) (
 )
 ```
 
-**Tránh double-count:** Khi scrape cả cluster, cần hiểu một queue/replica được báo từ node nào và metric có phải cluster-wide không. Những metric **cluster-wide** xuất hiện lặp ở mỗi node không được cộng vô điều kiện. Với queue metrics, xác minh labels `instance`/`node` và tính chất collector trước khi tổng hợp.
+**Avoiding double-counting:** when scraping an entire cluster, understand which node reports a queue/replica and whether a metric is cluster-wide. **Cluster-wide** metrics repeated on every node must never be blindly summed. For queue metrics, verify `instance`/`node` labels and collector behavior before aggregating.
 
-### 12.7. Unroutable rate
+### 12.7. Unroutable Rate
 
-Dùng selector tên metric để không mất vector khi một loại chưa có series:
+Use a metric-name regex selector so the vector is not dropped if one of the two series has not been emitted yet:
 
 ```promql
 sum by (vhost, exchange) (
@@ -389,11 +389,11 @@ sum by (vhost, exchange) (
 )
 ```
 
-Unroutable nghĩa là exchange không route được đến **bất kỳ** queue nào (trừ cơ chế alternate exchange thích hợp), không có nghĩa thiếu một trong ba queue đích dự kiến.
+Unroutable means the exchange could not route to **any** queue (aside from an alternate exchange if configured); it does not detect missing one of three expected target queues.
 
-## 13. Prometheus scrape cấu hình cho cluster
+## 13. Prometheus Scrape Configuration for a Cluster
 
-Ví dụ thu chỉ số tổng quan và các family chi tiết từ ba node, với namespace/vhost `production` (chỉ mang tính minh họa):
+Illustrative example collecting overview and detailed families from three nodes for vhost `production`:
 
 ```yaml
 scrape_configs:
@@ -426,19 +426,19 @@ scrape_configs:
           - rabbit-c.internal.example:15692
 ```
 
-**Lưu ý:** `family` nhận nhiều giá trị; `vhost` có thể nhận nhiều; `queue` là một regex lọc các metric liên quan queue, **không** tự lọc `exchange_metrics`. Với cluster có nhiều queue/exchange, chọn các family thực sự cần, tránh vô ý tạo rất nhiều series. Chỉ cho Prometheus truy cập `15692` trên private network hoặc endpoint TLS đã cấu hình.
+**Notes:** `family` accepts multiple values; `vhost` can take multiple values; `queue` is a regex filtering queue-related metrics and **does not** filter `exchange_metrics`. In clusters with many queues/exchanges, select only truly needed families to avoid generating huge series counts. Allow Prometheus access to `15692` only over a private network or configured TLS endpoint.
 
-### 13.1. Chi phí cardinality và cách giảm
+### 13.1. Cardinality Cost and How to Reduce It
 
-- `/metrics` aggregated đủ cho nhiều dashboard overview.
-- `/metrics/per-object` có thể rất đắt với hàng nghìn queue/channel; không bật bừa trên cluster lớn.
-- `/metrics/detailed` có lọc family/vhost/queue, hiệu quả hơn khi dashboard chỉ cần Ready/ACK/Redelivery.
-- Không đặt `eventId`, `orderId`, `correlationId`, email, payload vào label Prometheus. Đó là dữ liệu log/trace và tạo cardinality quá cao.
-- Kiểm tra `scrape_duration_seconds`, `up`, số series và tài nguyên của RabbitMQ/Prometheus sau khi thay scrape job.
+- Aggregated `/metrics` suffices for many overview dashboards.
+- `/metrics/per-object` can be very expensive with thousands of queues/channels; do not enable indiscriminately on large clusters.
+- `/metrics/detailed` with family/vhost/queue filters is far more efficient when dashboards only need Ready/ACK/Redelivery.
+- Never place `eventId`, `orderId`, `correlationId`, email, or payloads into Prometheus labels. Those belong in logs/traces and cause extreme cardinality.
+- Monitor `scrape_duration_seconds`, `up`, series count, and RabbitMQ/Prometheus resource usage after modifying scrape jobs.
 
-## 14. Lab trên broker RabbitMQ cô lập
+## 14. Lab on an Isolated RabbitMQ Broker
 
-Trên laptop hoặc CI test có Docker, chạy broker riêng và chỉ publish cổng ra loopback host:
+On a laptop or CI environment with Docker, run a standalone broker publishing ports only to the loopback interface:
 
 ```bash
 docker run -d --name rabbit-obs-lab \
@@ -451,14 +451,14 @@ docker exec rabbit-obs-lab rabbitmq-plugins enable rabbitmq_prometheus
 docker exec rabbit-obs-lab rabbitmq-diagnostics -s listeners
 ```
 
-UI: `http://127.0.0.1:15672`. Prometheus: `http://127.0.0.1:15692/metrics` nếu listener đã bật. Account mặc định `guest/guest` **chỉ cho lab local**, không dùng trên public broker.
+UI: `http://127.0.0.1:15672`. Prometheus: `http://127.0.0.1:15692/metrics` once the listener is enabled. Default `guest/guest` credentials are **for local labs only**—never use them on a public broker.
 
 ```bash
 curl --fail --silent --show-error \
   "http://127.0.0.1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics&vhost=%2F"
 ```
 
-Bước kế tiếp dùng Spring Boot với dependency AMQP (và starter test nếu muốn viết integration tests). Đối với Spring Boot 3.5 có thể dùng:
+Next, use Spring Boot with the AMQP dependency (and test starter if writing integration tests). For Spring Boot 3.5 you can use:
 
 ```groovy
 dependencies {
@@ -466,9 +466,9 @@ dependencies {
 }
 ```
 
-Nếu dự án đã chọn Spring Boot 4.x, dùng starter RabbitMQ AMQP 0-9-1 phù hợp BOM/phiên bản thay vì trộn artifact giữa các dòng.
+If your project already uses Spring Boot 4.x, choose the RabbitMQ AMQP 0-9-1 starter matching your BOM/version instead of mixing artifacts across major lines.
 
-### 14.1. Tạo một direct exchange và một queue
+### 14.1. Creating a Direct Exchange and a Queue
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -503,9 +503,9 @@ public class ObsTopology {
 }
 ```
 
-Vì chỉ có một binding và một queue, việc so publish/ACK dễ hiểu hơn fanout. `RabbitAdmin` có thể tự declare các bean topology khi Spring thiết lập connection, nếu user có quyền phù hợp.
+Because there is a single binding and a single queue, comparing publish vs. ACK is simpler than with fanout. `RabbitAdmin` can auto-declare topology beans when Spring establishes a connection, provided the user has appropriate permissions.
 
-### 14.2. Cấu hình Spring Boot cho lab
+### 14.2. Spring Boot Configuration for the Lab
 
 ```yaml
 spring:
@@ -527,9 +527,9 @@ spring:
         default-requeue-rejected: false
 ```
 
-`prefetch=5` giới hạn delivery đang chờ ACK ở consumer, **không** phải max queue depth. `acknowledge-mode: manual` cho phép ví dụ quyết định chính xác khi nào ACK và NACK.
+`prefetch=5` caps deliveries awaiting ACK on the consumer, **not** max queue depth. `acknowledge-mode: manual` lets the example decide explicitly when to ACK and NACK.
 
-### 14.3. Publisher tạo event ID
+### 14.3. Publisher Attaching an Event ID
 
 ```java
 import java.util.UUID;
@@ -559,9 +559,9 @@ public class ObsPublisher {
 }
 ```
 
-`convertAndSend` gửi message để tạo traffic trong lab; code **không đợi publisher confirm**. Trong production, cần `CorrelationData`/confirm callbacks, xử lý publisher returns và outbox theo nhu cầu độ bền. Lấy một `eventId` ổn định cho retry cùng sự kiện, không tạo ID mới mỗi lần gửi lại.
+`convertAndSend` dispatches messages to generate lab traffic; this code **does not await publisher confirms**. Production requires `CorrelationData`/confirm callbacks, handling publisher returns, and an outbox where durability demands it. Keep a stable `eventId` across retries of the same event rather than generating a new ID on every resend.
 
-### 14.4. Consumer NACK đúng một lần để quan sát redelivery
+### 14.4. Consumer NACKing Exactly Once to Observe Redelivery
 
 ```java
 import java.io.IOException;
@@ -587,7 +587,7 @@ public class ObsConsumer {
         String payload = new String(
                 message.getBody(), StandardCharsets.UTF_8);
 
-        // LAB ONLY: cố ý NACK lần đầu của event có prefix retry-once.
+        // LAB ONLY: intentionally NACK the first delivery of events prefixed with retry-once.
         if (payload.startsWith("retry-once:")
                 && eventId != null && nackedOnce.add(eventId)) {
             channel.basicNack(tag, false, true);
@@ -598,19 +598,19 @@ public class ObsConsumer {
                 "Processed eventId=%s redelivered=%s%n",
                 eventId, redelivered);
 
-        // Production: commit business transaction trước ACK.
+        // Production: commit business transaction before ACK.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-Kỳ vọng: message thường được giao một lần rồi ACK. Message `retry-once:order-42` nhận một NACK với requeue=true, sau đó có thể được giao lại với `redelivered=true` và ACK. Counters redelivery và delivery tăng, còn ACK cuối cùng chỉ tăng khi đã xác nhận.
+Expected behavior: normal messages are delivered once and ACKed. A `retry-once:order-42` message receives one NACK with `requeue=true`, then is redelivered with `redelivered=true` and ACKed. Redelivery and delivery counters increment, while ACK increments only upon final confirmation.
 
-**Không dùng cơ chế nackedOnce bằng RAM trong production.** Nếu restart giữa hai lần giao, state có thể mất và NACK lặp vô hạn. Dùng retry/backoff/DLQ có giới hạn, idempotency bền vững và quan sát `x-death`, delivery limit của quorum queue khi phù hợp.
+**Never use an in-memory `nackedOnce` mechanism in production.** A restart between attempts loses state and causes an infinite NACK loop. Use bounded retry/backoff/DLQ, durable idempotency, and inspect `x-death` and quorum queue delivery limits where appropriate.
 
-## 15. Tạo dữ liệu thử nghiệm và đối chiếu số liệu
+## 15. Generating Test Data and Reconciling Metrics
 
-Có thể chạy ví dụ bằng một `ApplicationRunner` chỉ bật khi profile `obs-demo` được chọn; tránh tự gửi message thử nghiệm trong mọi lần khởi động production.
+You can trigger the sample with an `ApplicationRunner` active only under profile `obs-demo`, avoiding automatic test publishes on production startups.
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -636,166 +636,166 @@ public class ObsLabRunner {
 }
 ```
 
-Chạy ứng dụng Spring Boot với profile `obs-demo` trên RabbitMQ **lab**. Lần chạy này tạo 50 message nghiệp vụ: 40 message xử lý một lần và 10 message được NACK/requeue đúng một lần (khi trạng thái `nackedOnce` còn trong RAM).
+Run the Spring Boot app with profile `obs-demo` against the **lab** RabbitMQ broker. This run creates 50 business messages: 40 processed once and 10 NACKed/requeued exactly once (while `nackedOnce` stays in RAM).
 
-Dự kiến sau khi tất cả xử lý:
+Expected totals once all finish processing:
 
 ```text
-Publish vào exchange obs.events = 50
-Enqueue mới vào queue obs.orders = 50
-Tổng lượt delivery            = 60
-Lượt redelivery                = 10
-Delivery được ACK              = 50
-Ready và Unacked cuối          = 0
+Publishes into exchange obs.events = 50
+New enqueues into queue obs.orders = 50
+Total deliveries                   = 60
+Redeliveries                       = 10
+ACKed deliveries                   = 50
+Final Ready and Unacked            = 0
 ```
 
-Đây là **kết quả lý thuyết của demo trong điều kiện lý tưởng**, không phải kết quả chạy thực tế. Với restart, timeout, consumer khác hoặc message tồn từ trước, số liệu có thể khác. Nếu gửi quá nhanh, biểu đồ rates trong Management UI có thể làm mượt, thậm chí bỏ qua burst ngắn giữa các lần lấy mẫu. Dùng counter chênh lệch trước/sau hoặc `increase` trên một cửa sổ đủ dài để kiểm chứng.
+These are **theoretical demo results under ideal conditions**, not guaranteed live run output. Restarts, timeouts, other consumers, or pre-existing backlog will alter numbers. If messages are sent too quickly, Management UI rate charts may smooth out or miss brief bursts between samples. Compare before/after counter diffs or `increase` over a sufficiently long window to verify.
 
-Một phản hồi log `redelivered=true` không tự cho biết event trước đó đã làm tác dụng phụ ở DB hay chưa; đó là lý do dùng event ID và idempotent processing.
+A log entry showing `redelivered=true` does not itself prove whether the previous attempt wrote a DB side effect; that is why event IDs and idempotent processing are essential.
 
-### 15.1. Cách đo qua HTTP API
+### 15.1. Measuring via HTTP API
 
 ```bash
-# Lấy thông tin queue lab trước/sau khi gửi, so sánh các bộ đếm.
+# Fetch lab queue info before/after sending and compare counters.
 curl --fail --silent --show-error -u guest \
   http://127.0.0.1:15672/api/queues/%2F/obs.orders
 
-# Xuất counters từ detailed endpoint để Prometheus lấy định kỳ.
+# Export counters from detailed endpoint for periodic Prometheus scraping.
 curl --fail --silent --show-error \
   "http://127.0.0.1:15692/metrics/detailed?family=queue_delivery_metrics&family=queue_coarse_metrics&vhost=%2F"
 ```
 
-**Không dùng `RabbitTemplate.receiveAndConvert` lên một queue nghiệp vụ chỉ để “xem thử số liệu”**: nó tiêu thụ message thật. Dùng UI/API/metrics để quan sát, thay vì polling message trong production.
+**Never call `RabbitTemplate.receiveAndConvert` on a business queue just to "peek at metrics"**: it consumes real messages. Use UI/API/metrics to observe rather than polling messages in production.
 
-## 16. Bảy kịch bản thực hành đọc message rates
+## 16. Seven Hands-On Scenarios for Reading Message Rates
 
-Các bài dưới đây chạy **trên broker test**, dùng queue riêng hoặc reset environment đúng quyền sở hữu. Không purge/xóa queue môi trường khác.
+Run these exercises **on a test broker**, using dedicated queues or properly owned reset environments. Never purge or delete queues in other environments.
 
-### A. Producer có traffic nhưng consumer dừng
+### A. Producer Has Traffic While Consumer Is Stopped
 
-1. Dừng listener test, giữ topology `obs.orders`.
-2. Publish 100 message, ghi thời điểm bắt đầu/kết thúc.
-3. Quan sát exchange publish rate tăng, `Ready` tăng, consumer count bằng 0.
-4. Khởi động listener, xem delivery/ACK tăng và backlog giảm.
-5. Giải thích vì sao `Ready` khác `Unacked`.
+1. Stop the test listener while keeping the `obs.orders` topology.
+2. Publish 100 messages and record start/end timestamps.
+3. Observe exchange publish rate rise, `Ready` rise, and consumer count equal 0.
+4. Start the listener, and watch delivery/ACK rise and backlog drain.
+5. Explain why `Ready` differs from `Unacked`.
 
-**Đạt:** Không coi publisher thành công là consumer thành công.
+**Pass criterion:** never equate publisher success with consumer success.
 
-### B. Consumer chậm và prefetch hữu hạn
+### B. Slow Consumer with Finite Prefetch
 
-1. Trong **lab**, giả lập consumer mất 300 ms để xử lý mỗi message.
-2. Giữ `prefetch=5` và `concurrency=1`.
-3. Gửi burst 100 message.
-4. Quan sát `Unacked` có thể tiến gần prefetch, còn `Ready` tăng.
-5. Đo latency ứng dụng, thử concurrency=2 sau khi kiểm tra downstream DB đủ sức.
+1. In the **lab**, simulate a consumer taking 300 ms per message.
+2. Keep `prefetch=5` and `concurrency=1`.
+3. Send a burst of 100 messages.
+4. Observe `Unacked` approach prefetch while `Ready` grows.
+5. Measure application latency and test `concurrency=2` after verifying the downstream DB can handle it.
 
-**Đạt:** Nêu rõ prefetch giới hạn in-flight deliveries, không phải hàng đợi và không trực tiếp tạo thêm throughput nếu DB là nút nghẽn.
+**Pass criterion:** clearly explain that prefetch limits in-flight deliveries, is not a queue, and cannot directly create throughput if the DB is the bottleneck.
 
-### C. NACK requeue một lần
+### C. Single NACK Requeue
 
-1. Gửi message `retry-once:order-42`.
-2. Quan sát consumer NACK rồi ACK lần tiếp theo.
-3. Xác minh redelivery counter tăng, delivery counter tăng hai lần.
-4. Kiểm tra business event ID chỉ có một.
-5. Tính redelivery ratio trên **đúng queue** và đúng khoảng.
+1. Send message `retry-once:order-42`.
+2. Observe the consumer NACK and then ACK on the next attempt.
+3. Verify the redelivery counter increments by 1 and the delivery counter by 2.
+4. Verify only one business event ID exists.
+5. Compute the redelivery ratio on the **right queue** and window.
 
-**Đạt:** Không cộng redelivery vào delivery lần hai.
+**Pass criterion:** never add redelivery on top of the second delivery.
 
-### D. Vòng requeue lỗi liên tục
+### D. Continuous Requeue Error Loop
 
-1. Dùng **một consumer test riêng** cố ý NACK `requeue=true` mãi đối với một poison message.
-2. Quan sát delivery/redelivery tăng nhanh trong khi ACK gần 0.
-3. Dừng test ngay sau khi có dữ liệu đủ để quan sát, tránh gây tải kéo dài.
-4. Thay logic bằng backoff, retry có giới hạn và DLQ.
+1. Use a **dedicated test consumer** that intentionally NACKs `requeue=true` forever on a poison message.
+2. Watch delivery/redelivery spike while ACK stays near 0.
+3. Stop the test immediately once sufficient observation data is captured to avoid prolonged load.
+4. Replace the logic with backoff, bounded retries, and a DLQ.
 
-**Đạt:** Phân biệt “nhiều lượt giao” với “nhiều kết quả nghiệp vụ”.
+**Pass criterion:** distinguish "many delivery attempts" from "many business outcomes."
 
-### E. Fanout tạo nhiều enqueue cho một publish
+### E. Fanout Creating Multiple Enqueues Per Publish
 
-1. Tạo fanout exchange test với ba queue riêng.
-2. Publish 100 event có ID rõ ràng.
-3. Đếm publish in tại exchange và enqueue tại từng queue.
-4. Giải thích vì sao 100 publish có thể dẫn tới 300 message nằm ở ba queue.
-5. Không so ACK của một queue với tổng publish out của cả exchange.
+1. Create a test fanout exchange with three separate queues.
+2. Publish 100 events with explicit IDs.
+3. Count `publish in` at the exchange and enqueues at each queue.
+4. Explain why 100 publishes produce 300 messages across three queues.
+5. Avoid comparing one queue's ACKs against total exchange `publish out`.
 
-**Đạt:** Đọc đúng scope trước khi so rate.
+**Pass criterion:** verify scope before comparing rates.
 
-### F. Message unroutable
+### F. Unroutable Message
 
-1. Tạo direct exchange test chỉ có binding `orders.created`.
-2. Publish bằng key `orders.unknown` với `mandatory=true`.
-3. Quan sát publisher return, confirm và unroutable metric.
-4. Xác minh không queue nào nhận message dù confirm ACK có thể được phát.
-5. Phân biệt `publish in` với `publish out`.
+1. Create a test direct exchange with only binding `orders.created`.
+2. Publish with key `orders.unknown` and `mandatory=true`.
+3. Observe publisher return, confirm, and unroutable metrics.
+4. Verify no queue received the message even though a confirm ACK may arrive.
+5. Distinguish `publish in` from `publish out`.
 
-**Đạt:** Biết dùng publisher returns để phát hiện routing sai.
+**Pass criterion:** know how to use publisher returns to catch misrouting.
 
-### G. Mất connection khi chưa ACK
+### G. Connection Loss Before ACK
 
-1. Tại broker test, cho consumer nhận một message rồi chưa ACK.
-2. Chủ động ngắt connection của **consumer test**, không làm ảnh hưởng cluster chung.
-3. Khởi động consumer trở lại và quan sát message có thể được redeliver.
-4. Kiểm tra redelivered flag, rate và xử lý idempotent.
-5. Ghi nhận rằng redelivery giúp khôi phục nhưng không hứa hẹn exactly-once.
+1. On the test broker, let a consumer receive a message without ACKing.
+2. Intentionally disconnect the **test consumer** without affecting shared clusters.
+3. Restart the consumer and observe the message being redelivered.
+4. Inspect the `redelivered` flag, rate, and idempotent handling.
+5. Note that redelivery aids recovery but does not guarantee exactly-once.
 
-**Đạt:** Chẩn đoán được redelivery sau network failure và không xóa queue để “sửa” lỗi.
+**Pass criterion:** diagnose redeliveries after network failure without deleting queues to "fix" errors.
 
-## 17. Thiết kế dashboard theo câu hỏi vận hành
+## 17. Designing Dashboards Around Operational Questions
 
-Một dashboard hiệu quả nên có drill-down từ cluster → vhost → exchange → queue → consumer application.
+An effective dashboard provides drill-down from cluster → vhost → exchange → queue → consumer application.
 
-| Panel | Metric chính | Câu hỏi |
+| Panel | Key Metric | Question |
 | --- | --- | --- |
-| Publish in/s | Exchange published counter | Producer có phát sự kiện? |
-| Confirm/return/s | Confirm, unroutable returned/dropped | Broker chấp nhận và route được? |
-| Enqueue vào queue/s | Queue-exchange published counter | Queue nào đang nhận traffic? |
-| Delivery/s | Push delivery + basic.get | Broker đang giao bao nhiêu lượt? |
-| Consumer ACK/s | Queue acked counter | Consumer đang xác nhận bao nhiêu? |
-| Redelivery/s và ratio | Queue redelivered counter | Có retry loop hay reconnect churn? |
-| Ready/Unacked | Queue gauges | Nghẽn trước hay sau delivery? |
-| Consumers và capacity | Consumer count và capacity | Listener có hoạt động? |
-| Processing p95/p99 | Timer ứng dụng | Nghẽn do DB/downstream hay broker? |
-| DLQ length/ingress | DLQ metrics | Lỗi đang được cách ly hay bỏ quên? |
-| Broker alarms | Memory/disk/connection metrics | Broker có backpressure hay thiếu tài nguyên? |
+| Publish in/s | Exchange published counter | Is the producer emitting events? |
+| Confirm/return/s | Confirm, unroutable returned/dropped | Is the broker accepting and routing them? |
+| Enqueue to queue/s | Queue-exchange published counter | Which queue is receiving traffic? |
+| Delivery/s | Push delivery + basic.get | How many deliveries is the broker dispatching? |
+| Consumer ACK/s | Queue acked counter | How many are consumers acknowledging? |
+| Redelivery/s and ratio | Queue redelivered counter | Is there a retry loop or reconnect churn? |
+| Ready/Unacked | Queue gauges | Is the bottleneck before or after delivery? |
+| Consumers and capacity | Consumer count and capacity | Are listeners active? |
+| Processing p95/p99 | Application timer | Is DB/downstream or the broker the bottleneck? |
+| DLQ length/ingress | DLQ metrics | Are errors isolated or silently piling up? |
+| Broker alarms | Memory/disk/connection metrics | Is the broker under backpressure or resource starvation? |
 
-**Ví dụ:** ACK rate 500/s có thể tốt nếu enqueue 300/s và đang drain backlog, nhưng xấu nếu enqueue 1.200/s và Ready liên tục tăng. Không kết luận dựa trên một panel.
+**Example:** an ACK rate of 500/s is good if enqueue is 300/s and draining backlog, yet bad if enqueue is 1,200/s and Ready climbs steadily. Never draw conclusions from a single panel.
 
-Ngoài throughput, cần theo dõi **thời gian chờ trong queue** và **end-to-end latency** (từ khi event phát sinh đến commit nghiệp vụ). Queue depth thấp không bảo đảm độ trễ p99 thấp. Với stream, consumer offset lag/retention có semantics khác Ready/Unacked của queue thông thường.
+Beyond throughput, monitor **queue waiting time** and **end-to-end latency** (from event occurrence to business commit). Low queue depth does not guarantee low p99 latency. For streams, consumer offset lag/retention have different semantics from classic/quorum Ready/Unacked.
 
-### 17.1. SLO và bối cảnh cần thiết
+### 17.1. SLOs and Essential Context
 
-Đối với mỗi queue quan trọng, lưu metadata: owner, mức ưu tiên, business SLO, retry/DLQ policy, queue type, dự kiến traffic và thời gian xử lý. Một queue batch chạy mỗi đêm có thể có rate 0 phần lớn ngày mà hoàn toàn bình thường.
+For every critical queue, document metadata: owner, priority, business SLO, retry/DLQ policy, queue type, expected traffic, and processing time. A nightly batch queue showing rate 0 most of the day may be completely normal.
 
-Bổ sung bảng thay đổi triển khai, outage, peak traffic và DB latency lên dashboard. Những dữ kiện đó giúp phân biệt một regression mới với dao động hợp lệ của hệ thống.
+Overlay deployment markers, outages, traffic peaks, and DB latency on dashboards. That context helps distinguish a new regression from expected system fluctuations.
 
-## 18. Thiết kế cảnh báo tránh noise
+## 18. Designing Alerts That Avoid Noise
 
-Thay vì paging theo một ngưỡng đơn, kết hợp nhiều dấu hiệu có tính liên tục:
+Instead of paging on a single static threshold, combine multiple sustained signals:
 
-| Tình huống | Điều kiện gợi ý | Hành động đầu |
+| Condition | Suggested Rule | First Action |
 | --- | --- | --- |
-| Consumer biến mất | Consumer count = 0 **và** Ready > 0 kéo dài | Kiểm tra deploy, listener, connection |
-| Backlog tăng bền vững | Ready tăng 10–15 phút, ACK không theo kịp enqueue | Kiểm tra xử lý, DB, downstream |
-| Consumer kẹt | Unacked cao gần prefetch × consumers, ACK rất thấp | Thread dump, DB latency, locks |
-| Requeue loop | Redelivery rate/ratio cao **và** business success thấp | NACK policy, exception, retry/DLQ |
-| Publish không route | Unroutable returned/dropped tăng | Exchange, binding, routing key |
-| Broker thiếu tài nguyên | Memory/disk alarm, publish confirm latency tăng | Quota, disk, flow control |
-| Producer ngừng gửi | Publish rate thấp hơn baseline trong giờ làm việc | Producer health, outbox, upstream |
+| Consumers disappeared | Consumer count = 0 **and** Ready > 0 sustained | Check deployment, listener, connection |
+| Sustained backlog growth | Ready growing for 10–15 min, ACKs trailing enqueues | Check processing, DB, downstream |
+| Stalled consumer | Unacked near prefetch × consumers, ACK very low | Thread dump, DB latency, locks |
+| Requeue loop | High redelivery rate/ratio **and** low business success | NACK policy, exceptions, retry/DLQ |
+| Unroutable publishes | Unroutable returned/dropped rising | Exchange, bindings, routing key |
+| Broker resource shortage | Memory/disk alarms, rising publish confirm latency | Quotas, disk, flow control |
+| Producer stopped sending | Publish rate below business-hours baseline | Producer health, outbox, upstream |
 
-**Ngưỡng thực tế cần baseline**, tối thiểu một lượng traffic đủ lớn, cửa sổ nhiều mẫu và quy tắc `for`. Không áp 10% redelivery cho mọi queue: một queue chỉ có một message/ngày sẽ cho tỷ lệ 100% nếu message đó được giao lại một lần, nhưng chưa chắc cần báo động hệ thống.
+**Practical thresholds need baselines**, minimum traffic volume, multi-sample windows, and a `for` clause. Never apply a blanket 10% redelivery rule to every queue: a queue with one message per day hits 100% if that single message redelivers once, which rarely warrants paging.
 
-ACK rate thấp có thể là normal nếu no-ack mode hoặc không có traffic. Always check semantics và business outcome trước khi alert.
+Low ACK rate can be normal in no-ack mode or idle periods. Always check semantics and business outcomes before alerting.
 
-## 19. Metric ứng dụng Spring AMQP: thành công nghiệp vụ
+## 19. Spring AMQP Application Metrics: Business Success
 
-RabbitMQ không biết consumer đã commit database hay phát API response thành công. Với Micrometer, đo:
+RabbitMQ does not know whether a consumer committed a database transaction or succeeded on an API call. Using Micrometer, measure:
 
 - Business `processed_total{result="success|failure"}`.
-- Processing latency qua Timer, phân biệt success/failure.
-- Retry attempts, DLQ publish, idempotent duplicate detection.
-- Connection recovery, listener exception, DB timeout.
+- Processing latency via Timer, separated by success/failure.
+- Retry attempts, DLQ publishes, idempotent duplicate detections.
+- Connection recoveries, listener exceptions, DB timeouts.
 
-Ví dụ lớp đo lường đơn giản (ứng dụng có dependency Micrometer):
+Simple instrumentation class example (for apps with the Micrometer dependency):
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -830,11 +830,11 @@ public class OrderProcessingMetrics {
 }
 ```
 
-Đo `System.nanoTime()` trước xử lý, ghi **success sau khi business transaction đã commit**, ghi failure khi xử lý bị lỗi. Instrumentation thực tế cần tránh ghi success rồi ném exception trước ACK mà không có idempotency. Khi dùng Spring Boot Actuator và Prometheus registry, các meter này có thể được xuất trên endpoint metrics của **ứng dụng**, tách biệt RabbitMQ broker exporter.
+Capture `System.nanoTime()` before processing, record **success after the business transaction commits**, and record failure on error. Real instrumentation must avoid recording success and then throwing before ACK without idempotency. With Spring Boot Actuator and the Prometheus registry, these meters are exposed on the **application's** metrics endpoint, separate from the RabbitMQ broker exporter.
 
-**Không đưa `messageId`, `eventId`, email, payload hoặc `orderId` vào label metric**, vì mỗi giá trị gần như duy nhất tạo time series mới. Dùng log/trace với kiểm soát dữ liệu nhạy cảm và truyền `traceparent`/`correlationId` phù hợp để tra cứu một event cụ thể.
+**Never place `messageId`, `eventId`, email, payload, or `orderId` into metric labels**, because nearly unique values create unbounded new time series. Use structured logs/traces with sensitive-data controls and propagate `traceparent`/`correlationId` to look up specific events.
 
-Ví dụ message envelope ứng dụng:
+Example application message envelope:
 
 ```json
 {
@@ -845,94 +845,94 @@ Ví dụ message envelope ứng dụng:
 }
 ```
 
-`eventId` phục vụ idempotency và trace một nghiệp vụ, **không** thay publisher confirms hoặc consumer ACK.
+`eventId` supports idempotency and tracing a business flow; it does **not** replace publisher confirms or consumer ACKs.
 
-## 20. Quy trình xử lý sự cố từ rate đến nguyên nhân
+## 20. Troubleshooting Workflow from Rates to Root Cause
 
-Khi người dùng báo “đơn hàng chậm”, đi theo thứ tự:
+When users report "orders are slow," proceed in order:
 
-1. **Xác định phạm vi:** cluster, vhost, queue, thời gian, consumer service, loại queue.
-2. **Publisher:** publish in có tăng? Confirm latency/nacks/returns có bất thường?
-3. **Routing:** publish out/queue enqueue có đúng binding/key? Có unroutable?
-4. **Backlog:** Ready, Unacked và consumer count đang biến thiên thế nào?
-5. **Delivery:** Push hay basic.get? Có redelivery nhiều không?
-6. **ACK:** ACK rate có giảm? Prefetch, batch size và consumer latency?
-7. **Ứng dụng:** Error logs, DB pool, external API, transaction, idempotency.
-8. **Broker:** Node/cluster health, quorum leader, memory/disk alarms, flow control.
-9. **Cải thiện có kiểm soát:** sửa code, thêm backoff/DLQ, tối ưu DB, scale consumer khi đủ capacity, điều chỉnh prefetch.
-10. **Xác nhận phục hồi:** Ready giảm bền vững, Unacked trở về mức ổn định, ACK/business success tăng, latency/SLO đạt.
+1. **Establish scope:** cluster, vhost, queue, timeframe, consumer service, queue type.
+2. **Publisher:** did `publish in` change? Are confirm latency, NACKs, or returns abnormal?
+3. **Routing:** do `publish out`/queue enqueues match bindings/keys? Are there unroutable messages?
+4. **Backlog:** how are Ready, Unacked, and consumer count changing?
+5. **Delivery:** push or `basic.get`? Are redeliveries high?
+6. **ACK:** did ACK rate drop? Check prefetch, batch size, and consumer latency.
+7. **Application:** error logs, DB pool, external APIs, transactions, idempotency.
+8. **Broker:** node/cluster health, quorum leader, memory/disk alarms, flow control.
+9. **Controlled remediation:** fix code, add backoff/DLQ, optimize DB, scale consumers when downstream has capacity, tune prefetch.
+10. **Confirm recovery:** Ready drains steadily, Unacked stabilizes, ACK/business success rises, latency/SLO recovers.
 
-**Không purge queue hoặc tăng retry vô hạn chỉ để làm biểu đồ tạm thời đẹp hơn.** Những thao tác này có thể xóa dữ liệu hoặc tạo tải/duplicate mới, che mất nguyên nhân gốc.
+**Never purge queues or raise retries indefinitely just to make charts temporarily look clean.** Those actions destroy data or generate fresh load/duplicates while masking the root cause.
 
-## 21. Các bẫy diễn giải phổ biến
+## 21. Common Interpretation Traps
 
-| Sai lầm | Vì sao sai? | Cách đúng |
+| Mistake | Why Is It Wrong? | Correct Approach |
 | --- | --- | --- |
-| So publish của exchange với ACK từ một queue fanout | Một publish có thể đi vào nhiều queue | So đúng topology, scope và queue |
-| Cộng redelivery vào deliver_get | Redelivery là tập con delivery | `redelivery_ratio = redeliver/delivery` |
-| Đồng nhất ACK với DB commit | App có thể ACK trước khi commit | Đo business success và idempotency |
-| ACK=0 nghĩa consumer đã chết | Consumer có thể chạy no-ack | Quan sát no-ack delivery và app metrics |
-| Gọi `rate()` trên Ready/Unacked | Đó là gauge, không phải counter | Giá trị, delta, deriv và trend |
-| Redelivery=0 nghĩa không có duplicate | Producer có thể publish trùng eventId bằng message mới | Dedup theo event ID |
-| Ready=0 nghĩa queue rỗng hoàn toàn | Unacked có thể lớn | Xem cả Ready/Unacked |
-| `deliver_get` chỉ là push delivery | Bao gồm cả `basic.get` | Phân biệt `deliver` và `get` |
-| Scrape một node rồi coi là toàn cluster | Nhiều metric node-local | Scrape node cần thiết, kiểm tra labels |
-| Sum metric cluster-wide lặp trên từng node | Dẫn đến double-count | Tách metric node-local/cluster-wide |
-| Bật per-object stats không giới hạn | Cardinality và resource overhead lớn | Dùng `/metrics/detailed` theo family |
-| `metric absent = 0` | Có thể chưa bật exporter/family | Kiểm tra `up`, scrape logs, config |
-| Theo dõi một cửa sổ rất ngắn | Burst và counter reset làm biểu đồ nhiễu | Nhiều cửa sổ + baseline |
-| Queue trống nhưng người dùng chậm | Có thể queue nhận sai routing hoặc lỗi downstream | Correlate exchange, app, SLO |
-| Đặt `eventId` vào metric label | Cardinality tăng không giới hạn | Dùng log/trace có kiểm soát |
+| Comparing exchange publish against ACKs on one fanout queue | One publish can enter multiple queues | Match topology, scope, and queue |
+| Adding redelivery to `deliver_get` | Redelivery is a subset of deliveries | `redelivery_ratio = redeliver/delivery` |
+| Equating ACK with DB commit | App may ACK before committing | Measure business success and idempotency |
+| Assuming ACK=0 means consumers are dead | Consumer may be running no-ack | Check no-ack deliveries and app metrics |
+| Calling `rate()` on Ready/Unacked | Those are gauges, not counters | Use values, `delta`, `deriv`, and trends |
+| Assuming Redelivery=0 means no duplicates | Producer may publish duplicate `eventId`s as new messages | Deduplicate by event ID |
+| Assuming Ready=0 means queue is completely empty | Unacked can still be huge | Inspect both Ready and Unacked |
+| Thinking `deliver_get` is push-only | Includes `basic.get` | Separate `deliver` from `get` |
+| Scraping one node as the whole cluster | Many metrics are node-local | Scrape necessary nodes, check labels |
+| Summing cluster-wide metrics across every node | Causes double/triple-counting | Separate node-local vs. cluster-wide metrics |
+| Enabling unrestricted per-object stats | Huge cardinality and resource overhead | Use `/metrics/detailed` by family |
+| Treating `metric absent = 0` | Exporter/family may not be enabled | Check `up`, scrape logs, config |
+| Relying on a very short window | Bursts and counter resets add noise | Combine multiple windows + baseline |
+| Empty queue while users see delays | Queue may be misrouted or downstream failing | Correlate exchange, app, and SLO |
+| Putting `eventId` in metric labels | Unbounded cardinality explosion | Use access-controlled logs/traces |
 
-## 22. Tiêu chí hoàn thành và câu hỏi tự kiểm tra
+## 22. Completion Criteria and Self-Check Questions
 
-### Tiêu chí thực hành
+### Hands-On Criteria
 
-Học viên cần chứng minh:
+Learners should demonstrate that they:
 
-- Đã tạo message trên **broker test** và quan sát được publish, delivery, ACK và redelivery.
-- Đọc `messages_ready`, `messages_unacknowledged` và `message_stats.*` từ UI/API.
-- Phân biệt ACK của publisher với ACK consumer; Spring `AUTO` với AMQP no-ack.
-- Bật Prometheus Plugin, chọn đúng family `queue_delivery_metrics` và `queue_coarse_metrics`.
-- Viết được các truy vấn `rate()` cho publish, delivery, ACK và redelivery; không áp `rate()` cho Ready.
-- Diễn giải được một tình huống Ready tăng, Unacked tăng hoặc redelivery tăng.
-- Đề xuất cảnh báo có ngưỡng theo baseline, throughput tối thiểu và thời gian kéo dài.
-- Liên kết metric broker với số business transaction thành công phía ứng dụng.
+- Generated messages on a **test broker** and observed publish, delivery, ACK, and redelivery.
+- Read `messages_ready`, `messages_unacknowledged`, and `message_stats.*` from UI/API.
+- Distinguished publisher ACKs from consumer ACKs, and Spring `AUTO` from AMQP no-ack.
+- Enabled the Prometheus plugin and selected `queue_delivery_metrics` and `queue_coarse_metrics`.
+- Wrote `rate()` queries for publish, delivery, ACK, and redelivery without applying `rate()` to Ready.
+- Interpreted scenarios where Ready rises, Unacked rises, or redelivery rises.
+- Proposed alerts conditioned on baselines, minimum throughput, and sustained duration.
+- Linked broker metrics to successful application-side business transactions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Publish rate ở exchange có luôn bằng số message vào một queue không? Vì sao?
-2. Với fanout vào ba queue, 100 publish có thể tạo bao nhiêu enqueue?
-3. `deliver_get` gồm những bộ đếm nào?
-4. `redeliver` là bộ đếm cộng thêm ngoài delivery hay là một tập con?
-5. Một message NACK/requeue hai lần rồi ACK sẽ tạo bao nhiêu delivery, redelivery và ACK?
-6. Vì sao ACK rate có thể thấp hơn delivery rate dù consumer vẫn hoạt động?
-7. Spring `AcknowledgeMode.AUTO` có phải AMQP `autoAck=true` không?
-8. Consumer no-ack có thể xử lý message khi ACK rate bằng 0 không?
-9. Ready=0 nhưng Unacked rất lớn gợi ý vấn đề gì?
-10. Delivery rate lớn hơn publish rate có chứng minh bug duplicate không?
-11. Vì sao redelivery=0 không bảo đảm không có duplicate nghiệp vụ?
-12. Publisher confirm ACK có bảo đảm consumer ACK không?
-13. Vì sao không dùng `rate(messages_ready[5m])`?
-14. Management `message_stats.publish` và `publish_details.rate` khác nhau ra sao?
-15. `/metrics`, `/metrics/per-object` và `/metrics/detailed` khác nhau về cardinality?
-16. Prometheus metric nào đếm consumer ACK theo queue?
-17. Metric nào đếm redelivery và dùng denominator nào cho ratio?
-18. Vì sao cần scrape từng node và tránh sum metric cluster-wide lặp?
-19. Consumer dùng `basic.get` sẽ được phản ánh bởi những bộ đếm nào?
-20. Vì sao cần metric từ ứng dụng để khẳng định business processing thành công?
-21. Những chỉ dấu nào giúp phân biệt poison-message loop và backlog thông thường?
-22. Queue trống nhưng publish vẫn tăng: bạn sẽ kiểm tra routing/return ở đâu?
-23. Tại sao prefetch quá cao có thể làm Unacked lớn mà không tăng throughput?
-24. Khi nào tăng concurrency hợp lý và khi nào nên tối ưu DB trước?
-25. Nếu không có traffic, redelivery ratio có nên kích hoạt alert không?
-26. Vì sao đưa `eventId` vào Prometheus label là nguy hiểm?
-27. Điều gì xảy ra khi consumer ACK trước khi commit rồi bị crash?
-28. Vì sao nên quan sát processing latency p95/p99 bên cạnh tốc độ ACK?
-29. Vì sao việc thay đổi policy TTL/DLX có thể làm backlog giảm mà ACK không tăng?
-30. Những chỉ số nào nên đồng thời cải thiện trước khi kết luận sự cố đã phục hồi?
+1. Does an exchange's publish rate always equal the ingress rate of a single queue? Why or why not?
+2. With fanout to three queues, how many enqueues can 100 publishes create?
+3. Which counters make up `deliver_get`?
+4. Is `redeliver` an additive counter on top of deliveries or a subset?
+5. A message NACKed/requeued twice and then ACKed creates how many deliveries, redeliveries, and ACKs?
+6. Why can ACK rate be lower than delivery rate even while consumers are healthy?
+7. Is Spring `AcknowledgeMode.AUTO` equivalent to AMQP `autoAck=true`?
+8. Can a no-ack consumer process messages when the ACK rate is 0?
+9. What does Ready=0 with a very high Unacked suggest?
+10. Does delivery rate exceeding publish rate prove a duplicate bug?
+11. Why doesn't `redelivery=0` guarantee zero business duplicates?
+12. Does a publisher confirm ACK guarantee a consumer ACK?
+13. Why shouldn't you use `rate(messages_ready[5m])`?
+14. How do Management `message_stats.publish` and `publish_details.rate` differ?
+15. How do `/metrics`, `/metrics/per-object`, and `/metrics/detailed` differ in cardinality?
+16. Which Prometheus metric counts consumer ACKs per queue?
+17. Which metric counts redeliveries, and what denominator is used for the ratio?
+18. Why must you scrape every node and avoid summing repeated cluster-wide metrics?
+19. Which counters reflect a consumer using `basic.get`?
+20. Why do you need application-level metrics to verify successful business processing?
+21. Which indicators distinguish a poison-message loop from a normal backlog?
+22. Queue is empty while publishes keep climbing: where do you check routing/returns?
+23. Why can an overly high prefetch create large Unacked counts without boosting throughput?
+24. When is increasing concurrency sensible, and when should you optimize the DB first?
+25. If there is no traffic, should the redelivery ratio trigger an alert?
+26. Why is placing `eventId` in a Prometheus label dangerous?
+27. What happens when a consumer ACKs before committing and then crashes?
+28. Why should you monitor processing latency p95/p99 alongside ACK rate?
+29. Why can changing TTL/DLX policies reduce backlog without raising ACKs?
+30. Which metrics should improve together before declaring an incident resolved?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus)

@@ -1,22 +1,22 @@
-# Từ image đã kiểm chứng đến cấu hình triển khai có thể lặp lại
+# From Verified Images to Repeatable Deployment Configurations
 
-Trong chương **Vòng đời triển khai và cập nhật ứng dụng an toàn**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Sau khi một image đã được build, scan và xác minh, bước tiếp theo là triển khai nó bằng cấu hình có thể xem xét, lưu phiên bản, tái sử dụng giữa các môi trường và khôi phục khi release gặp lỗi.
+In the chapter **Safe Application Deployment and Update Lifecycle**, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. After an image has been built, scanned, and verified, the next step is to deploy it using a configuration that can be reviewed, versioned, reused across environments, and restored when a release fails.
 
-Một deployment có thể lặp lại cần xác định rõ **artifact nào được chạy**, **cấu hình nào được áp dụng**, **secret lấy từ đâu**, **tài nguyên và quyền runtime ra sao**, cùng **cách kiểm tra và rollback**. Image đã kiểm chứng là đầu vào quan trọng, nhưng chưa đủ để bảo đảm hai lần triển khai có cùng hành vi. Cấu hình, platform, secret version, volume, network, runtime và trạng thái dữ liệu bên ngoài cũng ảnh hưởng kết quả.
+A repeatable deployment must clearly define **which artifact is run**, **which configuration is applied**, **where secrets come from**, **what runtime resources and permissions are granted**, and **how to verify and roll back**. A verified image is an important input, but it is not enough on its own to guarantee identical behavior across two deployments. Configuration, platform, secret version, volumes, networks, runtime, and external data state also affect the outcome.
 
-Mục tiêu là tạo một release record có thể trả lời: phiên bản nào đang chạy, được build từ source nào, đã qua kiểm tra gì, dùng cấu hình nào, triển khai ở môi trường nào và có thể quay về bản trước bằng cách nào.
+The goal is to produce a release record that can answer: which version is running, which source it was built from, what checks it passed, which configuration it uses, which environment it was deployed to, and how to revert to the previous version.
 
-## 1. Phân biệt image, deployment configuration và runtime state
+## 1. Distinguishing image, deployment configuration, and runtime state
 
-Một lần triển khai container có ba lớp thông tin khác nhau:
+A container deployment involves three distinct layers of information:
 
-| Lớp | Nội dung | Ví dụ |
+| Layer | Contents | Examples |
 | --- | --- | --- |
-| Image artifact | Nội dung bất biến được đóng gói | OCI manifest/index digest, filesystem layers, image config |
-| Deployment configuration | Cách chạy artifact trong một môi trường | Compose file, Kubernetes manifest, ports, env, volumes, limits, probes |
-| Runtime/external state | Trạng thái bên ngoài image và cấu hình | Secret value/version, database data, network, host kernel, runtime version |
+| Image artifact | Immutable packaged content | OCI manifest/index digest, filesystem layers, image config |
+| Deployment configuration | How the artifact runs in an environment | Compose file, Kubernetes manifest, ports, env, volumes, limits, probes |
+| Runtime/external state | State outside the image and configuration | Secret value/version, database data, network, host kernel, runtime version |
 
-Image chứa ứng dụng và dependency đã đóng gói. Deployment configuration chỉ định cách runtime tạo container từ image. Runtime/external state gồm những thứ có thể thay đổi độc lập như dữ liệu volume, secret được rotate, DNS, database schema và phiên bản kernel.
+The image contains the application and packaged dependencies. The deployment configuration specifies how the runtime creates containers from the image. Runtime/external state includes items that can change independently, such as volume data, rotated secrets, DNS, database schema, and kernel version.
 
 ~~~mermaid
 flowchart TD
@@ -31,55 +31,55 @@ flowchart TD
     O --> M[Health, logs, metrics, deployment record]
 ~~~
 
-Không nên gộp ba lớp thành một khái niệm “image version”. Cùng một image digest có thể chạy ở staging và production với cấu hình, secret và tài nguyên khác nhau. Ngược lại, cùng một Compose file có thể triển khai image digest khác nếu file được cập nhật.
+Do not collapse these three layers into a single "image version" concept. The same image digest can run in staging and production with different configurations, secrets, and resources. Conversely, the same Compose file can deploy a different image digest if the file is updated.
 
-## 2. Bắt đầu từ image đã kiểm chứng
+## 2. Starting from a verified image
 
-Trước khi triển khai, xác định chính xác image cần phát hành. Quy trình build nên tạo artifact có thể nhận diện và kiểm chứng độc lập.
+Before deploying, identify the exact image to be released. The build process should produce an artifact that can be independently identified and verified.
 
-Một release image thường cần:
+A release image typically requires:
 
-- Repository và image name.
-- Digest của OCI manifest hoặc image index.
-- Platform được hỗ trợ như linux/amd64 và linux/arm64.
-- Source revision hoặc commit.
-- Build pipeline/run ID và builder identity.
-- SBOM gắn với đúng digest.
-- Kết quả vulnerability scan và policy evaluation.
-- Signature và provenance/attestation nếu pipeline sử dụng.
-- Thời điểm build và thời điểm xác minh.
+- Repository and image name.
+- Digest of the OCI manifest or image index.
+- Supported platforms such as linux/amd64 and linux/arm64.
+- Source revision or commit.
+- Build pipeline/run ID and builder identity.
+- SBOM bound to the exact digest.
+- Vulnerability scan and policy evaluation results.
+- Signature and provenance/attestation if used by the pipeline.
+- Build timestamp and verification timestamp.
 
-### Tag và digest có vai trò khác nhau
+### Tags and digests serve different roles
 
-Tag như orders-api:2.4.0 giúp con người đọc và tìm image, nhưng có thể được cập nhật để trỏ tới nội dung khác. Digest như orders-api@sha256:... định danh nội dung manifest hoặc index.
+A tag like orders-api:2.4.0 helps humans read and find an image, but it can be updated to point to different content. A digest like orders-api@sha256:... identifies the content of a manifest or index.
 
-Triển khai production nên tham chiếu digest đã được phê duyệt:
+Production deployments should reference an approved digest:
 
 ~~~text
 registry.example.com/team/orders-api@sha256:0123456789abcdef...
 ~~~
 
-Có thể giữ tag làm metadata để dễ đọc, nhưng runtime nên lấy đúng digest. Nếu tag bị push lại, deployment theo digest vẫn trỏ tới artifact đã xác minh.
+You can keep the tag as metadata for readability, but the runtime should pull the exact digest. Even if the tag is re-pushed, a digest-based deployment still points to the verified artifact.
 
-Với image đa nền tảng, digest của image index có thể chứa manifest con cho nhiều platform. Runtime chọn manifest phù hợp với node. Release record nên ghi cả index digest và platform thực tế được kiểm thử/triển khai khi cần truy vết chi tiết.
+For multi-platform images, an image index digest may contain child manifests for multiple platforms. The runtime selects the manifest matching the node. Release records should record both the index digest and the actual platform tested/deployed when detailed traceability is needed.
 
-### Kiểm tra image trên registry
+### Inspecting an image in the registry
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api:2.4.0
 ~~~
 
-Lệnh cho biết image index/manifest và các platform được publish. Sau khi xác định digest, kiểm tra lại theo digest:
+This command shows the image index/manifest and published platforms. After identifying the digest, inspect again by digest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api@sha256:IMAGE_DIGEST
 ~~~
 
-Thay IMAGE_DIGEST bằng giá trị thực. Không dùng chuỗi placeholder trong cấu hình triển khai.
+Replace IMAGE_DIGEST with the actual value. Do not use placeholder strings in deployment configurations.
 
-### Xác minh chữ ký và nguồn phát hành
+### Verifying signatures and provenance
 
-Nếu pipeline ký image bằng cosign key pair, verifier có thể kiểm tra chữ ký bằng public key đã được tin cậy:
+If the pipeline signs images using a cosign key pair, a verifier can check the signature using the trusted public key:
 
 ~~~bash
 cosign verify \
@@ -87,9 +87,9 @@ cosign verify \
   registry.example.com/team/orders-api@sha256:IMAGE_DIGEST
 ~~~
 
-Nếu dùng keyless signing, policy cần xác minh identity của signer, issuer và điều kiện workflow thay vì chỉ chấp nhận bất kỳ chữ ký hợp lệ nào.
+If using keyless signing, the policy must verify the signer's identity, issuer, and workflow conditions rather than merely accepting any valid signature.
 
-Có thể xác minh provenance attestation theo policy của tổ chức:
+Provenance attestation can be verified according to organizational policy:
 
 ~~~bash
 cosign verify-attestation \
@@ -98,11 +98,11 @@ cosign verify-attestation \
   registry.example.com/team/orders-api@sha256:IMAGE_DIGEST
 ~~~
 
-Cú pháp và loại predicate phụ thuộc phiên bản công cụ, loại attestation và cách pipeline phát hành. Hãy dùng đúng verifier policy đã được thiết lập. Chữ ký hợp lệ chứng minh đối tượng được ký không bị thay đổi và signer phù hợp; nó không tự chứng minh mã nguồn không có lỗ hổng.
+The syntax and predicate type depend on the tool version, attestation type, and how the pipeline issues it. Use the established verifier policy. A valid signature proves that the signed object has not been altered and that the signer matches; it does not by itself prove that the source code has no vulnerabilities.
 
-### Kiểm tra SBOM và lỗ hổng
+### Checking SBOM and vulnerabilities
 
-SBOM cần trỏ tới đúng image digest. Có thể dùng scanner để tạo hoặc kiểm tra inventory:
+The SBOM must point to the exact image digest. Scanners can be used to generate or inspect inventory:
 
 ~~~bash
 syft registry.example.com/team/orders-api@sha256:IMAGE_DIGEST \
@@ -112,11 +112,11 @@ syft registry.example.com/team/orders-api@sha256:IMAGE_DIGEST \
 grype registry.example.com/team/orders-api@sha256:IMAGE_DIGEST
 ~~~
 
-Pipeline nên lưu SBOM, checksum, scanner version và kết quả policy cùng release record. Nếu image được rebuild, dù source revision không đổi, digest có thể thay đổi do base image hoặc dependency; cần tạo và kiểm tra SBOM mới.
+The pipeline should store the SBOM, checksum, scanner version, and policy results alongside the release record. If the image is rebuilt, even with an unchanged source revision, the digest may change due to the base image or dependencies; a new SBOM must be generated and checked.
 
-## 3. Promote cùng một artifact qua các môi trường
+## 3. Promoting the same artifact across environments
 
-Một nguyên tắc quan trọng của release là build một artifact rồi promote artifact đó qua dev, staging và production. Không nên build lại image riêng cho mỗi môi trường nếu mục tiêu là chứng minh artifact đã kiểm thử chính là artifact được phát hành.
+A key release principle is to build an artifact once and promote that artifact through dev, staging, and production. Do not rebuild separate images per environment if the goal is to prove that the tested artifact is the one released.
 
 ~~~mermaid
 flowchart LR
@@ -129,52 +129,52 @@ flowchart LR
     G --> H[Promote same digest to production]
 ~~~
 
-Cấu hình có thể khác theo môi trường, nhưng image digest nên giữ nguyên trong cùng một release. Ví dụ:
+Configuration may vary by environment, but the image digest should remain unchanged within the same release. For example:
 
-| Môi trường | Image digest | Cấu hình khác nhau |
+| Environment | Image digest | Configuration differences |
 | --- | --- | --- |
-| Development | Digest A | Debug logging, dữ liệu thử nghiệm, ít tài nguyên |
-| Staging | Digest A | Gần production, endpoint kiểm thử, dữ liệu đã ẩn danh |
-| Production | Digest A | Secret production, resource limits, logging và policy production |
+| Development | Digest A | Debug logging, test data, fewer resources |
+| Staging | Digest A | Near-production, test endpoints, anonymized data |
+| Production | Digest A | Production secrets, resource limits, production logging and policies |
 
-Nếu cần build lại vì phát hiện lỗi hoặc thay đổi dependency, đó là artifact mới. Phải tạo digest mới, scan/verify lại và chạy lại các bước kiểm thử cần thiết trước khi promote.
+If a rebuild is needed because a bug is found or a dependency changes, that produces a new artifact. A new digest must be created, scanned/verified again, and re-run through the required tests before promotion.
 
-### Không promote bằng tag có thể thay đổi
+### Do not promote using mutable tags
 
-Một pipeline dùng tag latest hoặc stable ở mọi môi trường có thể vô tình triển khai nội dung khác nhau nếu tag bị cập nhật giữa các lần pull. Thay vào đó, pipeline cần lưu digest sau khi push và truyền digest đó qua các stage.
+A pipeline using the latest or stable tag across all environments may unintentionally deploy different content if the tag is updated between pulls. Instead, the pipeline must capture the digest after pushing and pass that digest through the stages.
 
-Ví dụ metadata trong pipeline:
+Example metadata in a pipeline:
 
 ~~~text
 IMAGE_REPOSITORY=registry.example.com/team/orders-api
 IMAGE_TAG=2.4.0
-IMAGE_DIGEST=sha256:<digest-thuc>
+IMAGE_DIGEST=sha256:<actual-digest>
 SOURCE_REVISION=<commit-sha>
 PLATFORM=linux/amd64
 ~~~
 
-Các giá trị trong ngoặc nhọn là placeholder. Release automation cần lấy chúng từ output build/push và registry, không tự suy ra từ tag.
+Values in angle brackets are placeholders. Release automation must obtain them from build/push outputs and the registry, not infer them from tags.
 
-## 4. Quản lý deployment configuration dưới dạng mã
+## 4. Managing deployment configuration as code
 
-Deployment configuration nên được lưu trong version control, được review và gắn với release. Cấu hình có thể gồm:
+Deployment configurations should be stored in version control, reviewed, and tied to a release. Configurations may include:
 
-- Image digest và platform.
-- Environment variables không nhạy cảm.
-- Tham chiếu tới secrets.
-- Port, network và service discovery.
-- Volume và mount options.
-- CPU, memory và PID limits.
-- User, capabilities, read-only root filesystem và security options.
-- Healthcheck, dependency và restart behavior.
-- Logging, labels và metadata.
-- Migration/initialization job nếu có.
+- Image digest and platform.
+- Non-sensitive environment variables.
+- References to secrets.
+- Ports, networks, and service discovery.
+- Volumes and mount options.
+- CPU, memory, and PID limits.
+- User, capabilities, read-only root filesystem, and security options.
+- Healthchecks, dependencies, and restart behavior.
+- Logging, labels, and metadata.
+- Migration/initialization jobs, if any.
 
-Cấu hình dưới dạng mã giúp biết ai thay đổi, thay đổi khi nào, lý do và cách quay lại phiên bản trước. Không chỉnh sửa trực tiếp cấu hình production mà không ghi lại vào nguồn quản lý chính thức; thay đổi thủ công tạo configuration drift và làm lần triển khai tiếp theo khó tái lập.
+Configuration as code helps track who changed what, when, why, and how to revert to a previous version. Do not edit production configurations directly without recording them in the official source of truth; manual changes create configuration drift and make subsequent deployments hard to reproduce.
 
-### Tách cấu hình chung và cấu hình theo môi trường
+### Separating shared and environment-specific configuration
 
-Có thể duy trì một cấu hình nền cùng các giá trị riêng theo môi trường. Ví dụ:
+You can maintain a base configuration alongside environment-specific values. For example:
 
 ~~~text
 deploy/
@@ -188,23 +188,23 @@ deploy/
     └── production.env.example
 ~~~
 
-Cấu hình không nhạy cảm có thể được lưu trong repository. File ví dụ chỉ chứa tên biến và giá trị giả lập; không commit secret thật. Cần quy định rõ file nào là nguồn chuẩn và cách merge/override để tránh hai môi trường vô tình nhận cấu hình khác nhau ngoài dự kiến.
+Non-sensitive configuration can be stored in the repository. Example files contain only variable names and dummy values; never commit real secrets. Clearly define which file is the authoritative source and how merging/overriding works to prevent environments from accidentally receiving unintended configuration differences.
 
-## 5. Phân biệt .env, env_file và secrets
+## 5. Distinguishing .env, env_file, and secrets
 
-Docker Compose có một số cơ chế truyền cấu hình, nhưng chúng không có cùng mục đích:
+Docker Compose offers several mechanisms for passing configuration, each with a different purpose:
 
-| Cơ chế | Mục đích | Lưu ý |
+| Mechanism | Purpose | Notes |
 | --- | --- | --- |
-| .env cạnh Compose file | Nội suy biến trong Compose model | Không tự động có nghĩa mọi biến đều được truyền vào container |
-| environment | Đặt biến môi trường cho process trong container | Giá trị có thể xuất hiện trong metadata/process inspection |
-| env_file | Nạp tập biến môi trường vào service | Không phải kho secret; cần bảo vệ file và quyền truy cập |
-| Compose secrets | Cấp secret dưới dạng file cho service được khai báo | Cần kiểm tra backend/implementation và nguồn secret |
-| External secret manager | Quản lý, rotate và audit secret | Cần identity và quyền truy cập phù hợp |
+| .env next to Compose file | Variable interpolation in the Compose model | Does not automatically mean every variable is passed into the container |
+| environment | Sets environment variables for processes in the container | Values may appear in metadata/process inspection |
+| env_file | Loads a set of environment variables into a service | Not a secret store; protect the file and access permissions |
+| Compose secrets | Provides secrets as files to declared services | Check the backend/implementation and secret source |
+| External secret manager | Manages, rotates, and audits secrets | Requires appropriate identity and access permissions |
 
-Không đặt password, private key, token hoặc credential production vào Dockerfile, build argument, image layer hay file .env được commit. Build argument không phải cơ chế bảo vệ secret: dữ liệu có thể bị lưu trong build metadata/cache tùy cách dùng.
+Do not place passwords, private keys, tokens, or production credentials in a Dockerfile, build argument, image layer, or committed .env file. Build arguments are not a secret protection mechanism: data can remain in build metadata/cache depending on usage.
 
-Ví dụ service đọc secret từ file được mount:
+Example of a service reading a secret from a mounted file:
 
 ~~~yaml
 services:
@@ -224,26 +224,26 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đây là ví dụ Compose cho môi trường có file secret được quản lý ngoài repository. Không commit ./secrets/db_password.txt; trong production nên tích hợp secret manager hoặc cơ chế cấp secret phù hợp với nền tảng. Ứng dụng cần hỗ trợ đọc biến dạng DB_PASSWORD_FILE hoặc có logic đọc file secret.
+This is a Compose example for an environment with a secret file managed outside the repository. Do not commit ./secrets/db_password.txt; in production, integrate a secret manager or secret delivery mechanism appropriate for the platform. The application must support reading variables like DB_PASSWORD_FILE or have logic to read secret files.
 
-### Secret rotation và repeatability
+### Secret rotation and repeatability
 
-Secret value có thể thay đổi mà không cần rebuild image. Vì vậy, release record nên lưu secret reference/version hoặc secret manager version ID nếu được phép, không lưu giá trị secret.
+Secret values can change without rebuilding the image. Therefore, the release record should store the secret reference/version or secret manager version ID if permitted, not the secret value itself.
 
-Khi rotate secret:
+When rotating a secret:
 
-1. Tạo secret version mới trong hệ thống quản lý.
-2. Cấp quyền đọc cho workload identity.
-3. Triển khai cấu hình tham chiếu version mới.
-4. Kiểm tra kết nối tới dependency.
-5. Thu hồi version cũ sau khi xác nhận không còn workload sử dụng.
-6. Ghi lại thời điểm và kết quả rotation.
+1. Create a new secret version in the management system.
+2. Grant read permission to the workload identity.
+3. Deploy configuration referencing the new version.
+4. Verify connectivity to dependencies.
+5. Revoke the old version after confirming no workloads are still using it.
+6. Record the rotation timestamp and outcome.
 
-Không ghi secret vào log hoặc release record. Muốn tái lập môi trường cần biết secret version/reference và quy trình cấp quyền, không cần sao chép giá trị bí mật vào repository.
+Do not write secrets into logs or release records. Reproducing an environment requires knowing the secret version/reference and the permission-granting process, not copying secret values into the repository.
 
-## 6. Ví dụ Compose cho cấu hình triển khai có thể lặp lại
+## 6. Compose example for a repeatable deployment configuration
 
-Ví dụ sau minh họa một API và PostgreSQL. Image API được pin bằng digest; database data được giữ trong named volume; password được cấp qua secret file; root filesystem API chỉ đọc và các giới hạn runtime được khai báo rõ.
+The following example illustrates an API and PostgreSQL. The API image is pinned by digest; database data is kept in a named volume; the password is supplied via a secret file; the API root filesystem is read-only; and runtime limits are explicitly declared.
 
 ~~~yaml
 services:
@@ -289,8 +289,8 @@ services:
       db:
         condition: service_healthy
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
-      - /run/app:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=0750
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+      - /run/app:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0750
     volumes:
       - type: bind
         source: ./config/app-production.yaml
@@ -318,72 +318,72 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Các giá trị POSTGRES_DIGEST và IMAGE_DIGEST là placeholder, phải thay bằng digest thực đã được kiểm chứng. Nếu muốn dùng image index đa nền tảng, pin index digest và bỏ platform cố định hoặc chọn platform theo môi trường. Trong ví dụ, platform được đặt rõ là linux/amd64 để minh họa một deployment có target cụ thể.
+POSTGRES_DIGEST and IMAGE_DIGEST are placeholders that must be replaced with real verified digests. If you want to use a multi-platform image index, pin the index digest and omit the fixed platform or select the platform per environment. In the example, the platform is explicitly set to linux/amd64 to illustrate a deployment with a specific target.
 
-Cấu hình trên cũng có các giả định cần xác minh:
+The configuration above also carries assumptions that need verification:
 
-- PostgreSQL image hỗ trợ POSTGRES_PASSWORD_FILE.
-- API hỗ trợ DB_PASSWORD_FILE và healthcheck command.
-- API chạy được với UID/GID 10001 và root filesystem chỉ đọc.
-- File cấu hình tồn tại và chỉ chứa thông tin không nhạy cảm.
-- Compose implementation hỗ trợ các thuộc tính đã dùng.
-- Secret file được tạo bên ngoài repository và có permission phù hợp.
-- Volume PostgreSQL có quy trình backup/restore độc lập.
+- The PostgreSQL image supports POSTGRES_PASSWORD_FILE.
+- The API supports DB_PASSWORD_FILE and the healthcheck command.
+- The API can run with UID/GID 10001 and a read-only root filesystem.
+- The config file exists and contains only non-sensitive information.
+- The Compose implementation supports the attributes used.
+- The secret file is created outside the repository with appropriate permissions.
+- The PostgreSQL volume has an independent backup/restore procedure.
 
-Không copy nguyên ví dụ vào production mà chưa thay digest, kiểm tra version Compose, kiểm thử healthcheck, quyền volume và quy trình secret.
+Do not copy the example straight into production without replacing digests, checking the Compose version, and testing the healthcheck, volume permissions, and secret workflow.
 
-## 7. Khóa các tham số có thể làm thay đổi kết quả triển khai
+## 7. Locking parameters that can alter deployment outcomes
 
-Để triển khai có thể lặp lại, cần kiểm soát các nguồn thay đổi:
+To make deployments repeatable, control sources of variation:
 
-### Image và dependency
+### Image and dependencies
 
-- Pin image bằng digest.
-- Pin base image trong Dockerfile bằng digest theo quy trình cập nhật.
-- Dùng lockfile cho dependency ứng dụng.
-- Pin version của build tool và scanner.
-- Lưu source revision và build provenance.
-- Xác định platform/architecture.
-- Tránh tải package không khóa version trong bước startup.
+- Pin images by digest.
+- Pin base images in Dockerfiles by digest under an update policy.
+- Use lockfiles for application dependencies.
+- Pin build tool and scanner versions.
+- Record source revision and build provenance.
+- Specify platform/architecture.
+- Avoid downloading unpinned packages during startup.
 
 ### Deployment configuration
 
-- Lưu Compose/Kubernetes manifests trong Git.
-- Review thay đổi qua pull request hoặc quy trình phê duyệt.
-- Dùng schema validation và config rendering trước deploy.
-- Không tạo giá trị mặc định ngầm khác nhau giữa các môi trường.
-- Ghi lại config revision/hash trong release record.
+- Store Compose/Kubernetes manifests in Git.
+- Review changes via pull requests or an approval process.
+- Use schema validation and config rendering before deploying.
+- Avoid hidden differing defaults across environments.
+- Record the config revision/hash in the release record.
 
-### Runtime và host
+### Runtime and host
 
-- Ghi nhận Docker Engine/containerd/runtime version.
-- Ghi nhận OS, kernel và cgroup mode khi ảnh hưởng tới behavior.
-- Kiểm soát platform của node.
-- Ghi nhận policy security, network và storage class.
-- Duy trì baseline host được hỗ trợ và cập nhật.
+- Record Docker Engine/containerd/runtime versions.
+- Record OS, kernel, and cgroup mode when they affect behavior.
+- Control node platforms.
+- Record security, network, and storage class policies.
+- Maintain a supported and patched host baseline.
 
 ### External state
 
-- Tham chiếu secret version.
-- Ghi nhận database schema/migration version.
-- Quản lý volume lifecycle và backup.
-- Ghi nhận endpoint/dependency bên ngoài theo environment.
-- Không coi dữ liệu persistent là một phần của image.
+- Reference secret versions.
+- Record database schema/migration versions.
+- Manage volume lifecycles and backups.
+- Record external endpoints/dependencies per environment.
+- Do not treat persistent data as part of the image.
 
-Không thể bảo đảm hai môi trường có runtime state giống hệt nhau chỉ bằng một Compose file. Mục tiêu thực tế là mọi khác biệt có chủ đích đều được khai báo, version hóa và có thể kiểm tra.
+A single Compose file cannot guarantee identical runtime state across two environments. The practical goal is that every intentional difference is declared, versioned, and auditable.
 
-## 8. Kiểm tra cấu hình trước khi triển khai
+## 8. Validating configuration before deployment
 
-Trước khi chạy workload, kiểm tra Compose model:
+Before running the workload, validate the Compose model:
 
 ~~~bash
 docker compose config --quiet
 docker compose config --images
 ~~~
 
-config --quiet xác thực cấu hình theo phiên bản Compose hỗ trợ; config --images liệt kê image reference. Nếu cần xem cấu hình đã nội suy, hãy kiểm tra đầu ra ở môi trường an toàn vì giá trị từ biến môi trường có thể chứa dữ liệu nhạy cảm. Không đẩy output có secret vào log CI.
+config --quiet validates the configuration against the supported Compose version; config --images lists image references. If you need to inspect the interpolated configuration, review the output in a secure environment because values from environment variables may contain sensitive data. Do not push output containing secrets into CI logs.
 
-Kiểm tra image đã được pull theo digest:
+Verify the image is pulled by digest:
 
 ~~~bash
 docker pull registry.example.com/team/orders-api@sha256:IMAGE_DIGEST
@@ -391,7 +391,7 @@ docker image inspect registry.example.com/team/orders-api@sha256:IMAGE_DIGEST \
   --format '{{.Id}} {{.Os}}/{{.Architecture}}'
 ~~~
 
-Cần xác nhận image reference đúng, platform phù hợp và digest khớp release record. Sau đó mới triển khai:
+Confirm the image reference is correct, the platform matches, and the digest matches the release record. Only then deploy:
 
 ~~~bash
 docker compose pull
@@ -399,9 +399,9 @@ docker compose up -d --wait --wait-timeout 120
 docker compose ps
 ~~~
 
---wait yêu cầu phiên bản Compose hỗ trợ và cần healthcheck phù hợp nếu muốn chờ trạng thái healthy. Nếu môi trường chưa hỗ trợ, dùng bước kiểm tra trạng thái và health riêng trong pipeline.
+--wait requires a supported Compose version and appropriate healthchecks if you want to wait for healthy status. If the environment does not support it, use separate status and health verification steps in the pipeline.
 
-### Kiểm tra runtime sau deploy
+### Post-deploy runtime inspection
 
 ~~~bash
 docker compose ps
@@ -411,20 +411,20 @@ docker inspect orders-api --format '{{.State.Status}} {{if .State.Health}}{{.Sta
 docker inspect orders-api --format '{{.HostConfig.ReadonlyRootfs}}'
 ~~~
 
-Tên container thực tế phụ thuộc project/service/container index. Có thể dùng docker compose ps -q api để lấy container ID rồi inspect đúng ID. Kiểm tra image digest, user, mounts, ports, limits và security options theo release config.
+Actual container names depend on project/service/container index. You can use docker compose ps -q api to get the container ID and inspect that exact ID. Verify image digest, user, mounts, ports, limits, and security options against the release config.
 
-## 9. Healthcheck, readiness và khả năng phục hồi
+## 9. Healthcheck, readiness, and resilience
 
-Một deployment có thể lặp lại cần xác định điều kiện service sẵn sàng. Container ở trạng thái running chưa chắc đã nhận request được.
+A repeatable deployment must define conditions for service readiness. A container in the running state is not necessarily ready to accept requests.
 
-- **Startup order:** service nào được start trước.
-- **Health:** probe do runtime thực hiện có thành công không.
-- **Readiness:** ứng dụng có thể nhận loại request cần thiết không.
-- **Liveness:** process có còn hoạt động hay cần phục hồi theo cơ chế nền tảng.
+- **Startup order:** which service is started first.
+- **Health:** whether the runtime-executed probe succeeds.
+- **Readiness:** whether the application can accept the required types of requests.
+- **Liveness:** whether the process is still alive or requires platform recovery.
 
-Compose depends_on dạng ngắn chỉ biểu diễn thứ tự khởi động. Dạng dài có thể chờ service_healthy hoặc service_completed_successfully. Healthcheck phải kiểm tra điều kiện có ý nghĩa với client. Ứng dụng vẫn cần retry/reconnect vì dependency có thể mất kết nối sau startup.
+Short-syntax Compose depends_on only expresses startup order. Long syntax can wait for service_healthy or service_completed_successfully. Healthchecks must verify conditions meaningful to clients. Applications still need retry/reconnect logic because dependencies can lose connectivity after startup.
 
-Ví dụ API healthcheck:
+Example API healthcheck:
 
 ~~~yaml
 healthcheck:
@@ -435,83 +435,83 @@ healthcheck:
   start_period: 15s
 ~~~
 
-Probe phải có trong image và chạy được dưới user, filesystem và network namespace của container. Không giả định curl hoặc wget có sẵn trong image tối giản.
+The probe must exist in the image and run under the container's user, filesystem, and network namespace. Do not assume curl or wget is present in minimal images.
 
-Với migration, dùng job riêng và chỉ khởi động API sau khi job kết thúc thành công. Migration cần tương thích trong giai đoạn rollout/rollback; tránh migration phá vỡ schema mà bản ứng dụng trước vẫn cần.
+For migrations, use a separate job and only start the API after the job completes successfully. Migrations must remain compatible during rollout/rollback; avoid migrations that break schemas still needed by the previous application version.
 
-## 10. Quản lý volume và dữ liệu qua các lần triển khai
+## 10. Managing volumes and data across deployments
 
-Image và container có thể được thay thế, còn dữ liệu cần giữ phải có vòng đời độc lập.
+Images and containers can be replaced, while data that must be preserved needs an independent lifecycle.
 
-| Dữ liệu | Nơi lưu phù hợp | Kiểm soát cần có |
+| Data | Appropriate storage | Required controls |
 | --- | --- | --- |
-| Database | Named volume hoặc storage chuyên dụng | Backup, restore, snapshot consistency, retention |
-| Upload | Volume hoặc object storage | Access control, lifecycle và backup |
-| Cache | tmpfs hoặc cache volume | Có thể tái tạo, giới hạn dung lượng |
-| Runtime socket/PID | tmpfs | Xóa theo vòng đời process |
-| Log | stdout/stderr và logging backend | Retention, rotation, access control |
-| Config | Version-controlled file/config object | Review, checksum/revision, read-only |
-| Secret | Secret manager hoặc secret mount | Rotation, access policy, audit |
+| Database | Named volume or dedicated storage | Backup, restore, snapshot consistency, retention |
+| Uploads | Volume or object storage | Access control, lifecycle, and backup |
+| Cache | tmpfs or cache volume | Reconstructible, capacity limits |
+| Runtime sockets/PIDs | tmpfs | Cleared along with process lifecycle |
+| Logs | stdout/stderr and logging backend | Retention, rotation, access control |
+| Config | Version-controlled files/config objects | Review, checksum/revision, read-only |
+| Secrets | Secret manager or secret mount | Rotation, access policy, audit |
 
-Không dùng docker compose down -v trong quy trình triển khai thông thường nếu muốn giữ named volumes; tùy chọn -v xóa volume được Compose quản lý và có thể làm mất dữ liệu. Việc xóa volume cần quy trình riêng, backup và phê duyệt phù hợp.
+Do not use docker compose down -v in routine deployment workflows if you want to keep named volumes; the -v flag removes Compose-managed volumes and can cause data loss. Deleting volumes requires a separate procedure, backup, and proper approval.
 
-Trước khi nâng cấp database image hoặc schema, xác nhận tương thích dữ liệu và backup có thể restore. Rollback image không tự rollback database schema hoặc dữ liệu đã thay đổi.
+Before upgrading a database image or schema, confirm data compatibility and that backups can be restored. Rolling back an image does not automatically roll back database schemas or modified data.
 
-## 11. Quy trình release từ build tới production
+## 11. Release workflow from build to production
 
-Một pipeline release có thể chia thành các gate:
+A release pipeline can be divided into gates:
 
 ~~~mermaid
 flowchart TD
     A[Commit source] --> B[Build image]
-    B --> C[Push và lấy digest]
+    B --> C[Push and capture digest]
     C --> D[Generate SBOM + provenance]
-    D --> E[Scan và verify signature]
+    D --> E[Scan and verify signature]
     E --> F{Policy pass?}
-    F -->|Không| X[Block release và xử lý finding]
-    F -->|Có| G[Render/validate deployment config]
+    F -->|No| X[Block release and address findings]
+    F -->|Yes| G[Render/validate deployment config]
     G --> H[Deploy development]
-    H --> I[Smoke và integration tests]
-    I --> J[Promote cùng digest tới staging]
+    H --> I[Smoke and integration tests]
+    I --> J[Promote same digest to staging]
     J --> K[Acceptance / load / security checks]
     K --> L{Approval}
-    L -->|Không| X
-    L -->|Có| M[Deploy production]
-    M --> N[Health, metrics, logs và release record]
-    N --> O[Close release hoặc rollback]
+    L -->|No| X
+    L -->|Yes| M[Deploy production]
+    M --> N[Health, metrics, logs and release record]
+    N --> O[Close release or rollback]
 ~~~
 
-Các gate nên có đầu vào và đầu ra rõ ràng:
+Gates should have clear inputs and outputs:
 
-| Gate | Kiểm tra | Bằng chứng lưu lại |
+| Gate | Checks | Recorded evidence |
 | --- | --- | --- |
-| Build | Build thành công từ source revision đã khóa | Build ID, commit, builder, artifact digest |
-| Inventory | SBOM đúng final image và platform | SBOM, checksum, scanner version |
-| Security | Signature/provenance và vulnerability policy | Verification result, findings, exception |
-| Config | Manifest hợp lệ, image digest đúng, secret reference có sẵn | Config revision, validation output |
-| Development | Container start, health và chức năng cơ bản | Test report, logs |
-| Staging | Tích hợp, tải, migration và acceptance | Test report, migration version |
-| Production | Deployment, health, metrics và smoke test | Deployment ID, digest, config revision |
-| Close | Xác nhận release ổn định hoặc rollback hoàn tất | Release status và incident/change reference |
+| Build | Build succeeds from locked source revision | Build ID, commit, builder, artifact digest |
+| Inventory | SBOM matches final image and platform | SBOM, checksum, scanner version |
+| Security | Signature/provenance and vulnerability policy | Verification result, findings, exceptions |
+| Config | Valid manifest, correct image digest, available secret references | Config revision, validation output |
+| Development | Container starts, health, and basic functionality | Test report, logs |
+| Staging | Integration, load, migration, and acceptance | Test report, migration version |
+| Production | Deployment, health, metrics, and smoke test | Deployment ID, digest, config revision |
+| Close | Confirm release stability or completed rollback | Release status and incident/change reference |
 
-Không nên bỏ qua gate chỉ vì một tag “đã từng chạy được”. Mỗi lần release cần kiểm chứng artifact và cấu hình cụ thể sẽ triển khai.
+Do not bypass gates just because a tag "used to work." Each release must verify the specific artifact and configuration being deployed.
 
-## 12. Triển khai có kiểm soát với Docker Compose
+## 12. Controlled deployment with Docker Compose
 
-Compose phù hợp cho môi trường đơn host hoặc workflow cần điều phối nhóm container trên một Docker Engine. Một quy trình triển khai cơ bản:
+Compose fits single-host environments or workflows coordinating a group of containers on a single Docker Engine. A basic deployment procedure:
 
-1. Checkout đúng commit chứa deployment configuration.
-2. Nạp biến không nhạy cảm và cấp secret theo cơ chế đã chọn.
-3. Kiểm tra digest và xác minh image.
-4. Validate Compose model.
-5. Pull image theo digest.
-6. Chạy migration/initialization nếu release yêu cầu.
-7. Cập nhật service.
-8. Chờ health và chạy smoke test.
-9. Lưu release record.
-10. Theo dõi logs, metrics và resource usage.
+1. Check out the exact commit containing the deployment configuration.
+2. Load non-sensitive variables and supply secrets via the chosen mechanism.
+3. Verify the digest and validate the image.
+4. Validate the Compose model.
+5. Pull the image by digest.
+6. Run migration/initialization if required by the release.
+7. Update the services.
+8. Wait for health and run smoke tests.
+9. Store the release record.
+10. Monitor logs, metrics, and resource usage.
 
-Lệnh triển khai:
+Deployment commands:
 
 ~~~bash
 docker compose config --quiet
@@ -520,22 +520,22 @@ docker compose up -d --wait --wait-timeout 120
 docker compose ps
 ~~~
 
-Compose không cung cấp rolling update đa node như một orchestrator cluster. Khi up thay đổi service, container có thể bị recreate và gây gián đoạn tùy topology. Với yêu cầu zero-downtime hoặc rollout nhiều replica trên nhiều node, cần nền tảng orchestration có cơ chế rollout phù hợp hoặc kiến trúc reverse proxy/blue-green được thiết kế riêng.
+Compose does not provide multi-node rolling updates like a cluster orchestrator. When up changes a service, containers may be recreated and cause downtime depending on the topology. For zero-downtime requirements or multi-node multi-replica rollouts, you need an orchestration platform with appropriate rollout mechanisms or a specifically designed reverse-proxy/blue-green architecture.
 
-## 13. Rolling update, blue-green và canary
+## 13. Rolling update, blue-green, and canary
 
-Với hệ thống cần giảm gián đoạn, có thể chọn chiến lược rollout theo khả năng nền tảng:
+For systems requiring minimal disruption, choose a rollout strategy based on platform capabilities:
 
-- **Rolling update:** thay từng replica theo batch, duy trì số instance phục vụ trong quá trình cập nhật.
-- **Blue-green:** triển khai phiên bản mới ở môi trường song song, kiểm tra rồi chuyển traffic.
-- **Canary:** chuyển một phần traffic tới phiên bản mới, theo dõi metrics trước khi tăng tỷ lệ.
-- **Recreate:** dừng phiên bản cũ rồi tạo phiên bản mới; đơn giản nhưng có thể gây downtime.
+- **Rolling update:** replaces replicas in batches, maintaining serving instances during the update.
+- **Blue-green:** deploys the new version in a parallel environment, verifies it, and then switches traffic.
+- **Canary:** shifts a portion of traffic to the new version and monitors metrics before increasing the percentage.
+- **Recreate:** stops the old version and creates the new version; simple but may cause downtime.
 
-Khi triển khai container, cần giữ image digest và config revision cho từng replica/release. Health/readiness phải đủ tin cậy để không đưa instance chưa sẵn sàng vào traffic.
+When deploying containers, preserve the image digest and config revision for each replica/release. Health/readiness checks must be reliable enough not to route traffic to unready instances.
 
-Không phải mọi nền tảng đều hỗ trợ mọi chiến lược. Docker Compose đơn host thường cần thiết kế thêm proxy hoặc quy trình blue-green; Kubernetes Deployment hỗ trợ rolling update qua strategy, maxSurge và maxUnavailable.
+Not every platform supports every strategy. Single-host Docker Compose usually requires an added proxy or blue-green workflow; Kubernetes Deployments support rolling updates via strategy, maxSurge, and maxUnavailable.
 
-Ví dụ Kubernetes Deployment dùng image digest:
+Example Kubernetes Deployment using an image digest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -580,66 +580,66 @@ spec:
               memory: 768Mi
 ~~~
 
-Ví dụ minh họa cấu trúc rollout. Production cần thêm securityContext, secret/config references, startupProbe nếu ứng dụng khởi động lâu, topology constraints và policy phù hợp. Readiness probe kiểm soát việc nhận traffic; liveness probe kiểm tra process cần được phục hồi hay không.
+This example illustrates the rollout structure. Production requires additional securityContext, secret/config references, startupProbe if the app starts slowly, topology constraints, and appropriate policies. Readiness probes control traffic reception; liveness probes check whether a process needs recovery.
 
-## 14. Rollback phải khôi phục cả image và cấu hình
+## 14. Rollback must restore both image and configuration
 
-Rollback không chỉ là đổi tag về bản trước. Một release có thể thay đổi image, config, secret reference, database schema, network hoặc volume. Cần lưu đủ dữ liệu để quay về trạng thái vận hành trước đó.
+Rollback is not merely reverting a tag to the previous version. A release may have changed the image, config, secret references, database schema, networks, or volumes. Sufficient data must be retained to return to the previous operational state.
 
-Release record nên giữ:
+A release record should keep:
 
-- Image digest cũ và mới.
-- Deployment config revision cũ và mới.
-- Secret reference/version, không lưu secret value.
+- Old and new image digests.
+- Old and new deployment config revisions.
+- Secret references/versions, without storing secret values.
 - Database migration/schema version.
-- Volume/snapshot/backup reference khi thay đổi dữ liệu.
-- Platform và runtime version.
-- Thời điểm deploy và kết quả health/smoke test.
-- Người hoặc workflow phê duyệt.
-- Lý do rollback và release được khôi phục.
+- Volume/snapshot/backup references when data changes.
+- Platform and runtime versions.
+- Deployment timestamp and health/smoke test results.
+- Approving person or workflow.
+- Rollback reason and restored release.
 
-### Quy trình rollback
+### Rollback procedure
 
-1. Xác định phiên bản đang lỗi và phạm vi ảnh hưởng.
-2. Chọn release record trước đó đã được xác minh.
-3. Khôi phục image digest và config revision tương ứng.
-4. Kiểm tra secret reference còn hợp lệ.
-5. Xác minh database schema tương thích với ứng dụng cũ.
-6. Triển khai lại và chờ readiness/health.
-7. Chạy smoke test và kiểm tra metrics.
-8. Ghi nhận kết quả, nguyên nhân và hành động tiếp theo.
+1. Identify the failing version and impact scope.
+2. Select the previously verified release record.
+3. Restore the corresponding image digest and config revision.
+4. Verify secret references are still valid.
+5. Verify database schema compatibility with the old application.
+6. Redeploy and wait for readiness/health.
+7. Run smoke tests and inspect metrics.
+8. Document results, root cause, and follow-up actions.
 
-Nếu migration đã thay đổi schema theo hướng không tương thích ngược, rollback image có thể làm ứng dụng cũ lỗi. Vì vậy, migration nên ưu tiên mô hình expand-and-contract: thêm cấu trúc tương thích, triển khai code mới, chuyển dữ liệu, rồi chỉ xóa cấu trúc cũ sau khi không còn phiên bản cũ cần dùng.
+If a migration altered the schema in a backward-incompatible way, rolling back the image can cause the old application to fail. Therefore, migrations should favor the expand-and-contract pattern: add compatible structures, deploy new code, migrate data, and only remove old structures once no old version still needs them.
 
-Không tự động restore volume hoặc database snapshot chỉ vì deployment mới thất bại. Restore dữ liệu có thể làm mất giao dịch phát sinh sau snapshot; cần quyết định theo RPO/RTO và quy trình phục hồi dữ liệu.
+Do not automatically restore volumes or database snapshots just because a new deployment failed. Restoring data can lose transactions generated after the snapshot; decisions must follow RPO/RTO and data recovery procedures.
 
-## 15. Quản lý configuration drift
+## 15. Managing configuration drift
 
-Configuration drift xảy ra khi cấu hình runtime khác với cấu hình được quản lý trong repository/release record. Ví dụ operator sửa environment variable trực tiếp, thay port, đổi resource limit hoặc pull tag mới mà không cập nhật deployment source.
+Configuration drift occurs when runtime configuration diverges from the configuration managed in the repository/release record. For example, an operator edits environment variables directly, changes ports, alters resource limits, or pulls a new tag without updating the deployment source.
 
-Hậu quả:
+Consequences:
 
-- Không thể tái tạo deployment từ Git.
-- Staging và production có khác biệt không được ghi nhận.
-- Rollback không khôi phục được trạng thái thật.
-- Điều tra sự cố thiếu bằng chứng cấu hình.
-- Lần deploy kế tiếp có thể ghi đè thay đổi thủ công.
+- Deployments cannot be reproduced from Git.
+- Staging and production have undocumented differences.
+- Rollbacks fail to restore the real state.
+- Incident investigations lack configuration evidence.
+- The next deployment may overwrite manual changes.
 
-Biện pháp:
+Countermeasures:
 
-- Chỉ định một nguồn cấu hình chuẩn.
-- Review mọi thay đổi bằng version control.
-- Ghi config commit/hash vào release record.
-- Định kỳ so sánh desired state với runtime state.
-- Hạn chế quyền sửa trực tiếp trên host/cluster.
-- Nếu có emergency change, cập nhật lại nguồn chuẩn ngay sau khi xử lý.
-- Không lưu output chứa secret vào log audit công khai.
+- Designate a single authoritative configuration source.
+- Review every change via version control.
+- Record config commit/hash in the release record.
+- Periodically compare desired state against runtime state.
+- Restrict direct modification permissions on hosts/clusters.
+- If an emergency change occurs, reconcile it back into the authoritative source immediately afterward.
+- Do not store output containing secrets in public audit logs.
 
-Với Docker Compose, có thể lưu commit của Compose file và kiểm tra docker inspect để so sánh image, environment, mounts, ports và resource settings. Với Kubernetes, theo dõi manifest/GitOps state và trạng thái resource thực tế.
+With Docker Compose, you can record the Compose file commit and use docker inspect to compare images, environment, mounts, ports, and resource settings. With Kubernetes, track manifest/GitOps state and actual resource state.
 
-## 16. Release record: bằng chứng để tái lập deployment
+## 16. Release record: evidence to reproduce a deployment
 
-Một release record có thể được lưu dưới dạng metadata không chứa secret:
+A release record can be stored as secret-free metadata:
 
 ~~~yaml
 release:
@@ -668,22 +668,22 @@ release:
     previous_config_revision: "deploy-config-742"
 ~~~
 
-Các digest, revision và timestamp ở trên là ví dụ. Pipeline cần điền giá trị thực. Release record không chứa password, token hay private key; nó chỉ tham chiếu tới secret version trong hệ thống quản lý.
+The digests, revisions, and timestamps above are examples. Pipelines must populate real values. Release records must not contain passwords, tokens, or private keys; they only reference secret versions in the management system.
 
-Record này cho phép trả lời:
+This record answers:
 
-- Source commit nào tạo image?
-- Image digest nào đã được scan và ký?
-- SBOM nào mô tả artifact?
-- Config revision nào được dùng?
-- Secret version nào được tham chiếu?
-- Migration nào đã chạy?
-- Deployment được thực hiện lúc nào và bởi workflow nào?
-- Có thể khôi phục image/config nào?
+- Which source commit produced the image?
+- Which image digest was scanned and signed?
+- Which SBOM describes the artifact?
+- Which config revision was used?
+- Which secret version was referenced?
+- Which migration ran?
+- When and by which workflow was the deployment executed?
+- Which image/config can be restored?
 
-## 17. Tự động hóa triển khai mà vẫn kiểm soát được
+## 17. Automating deployments while maintaining control
 
-Pipeline có thể tự động hóa các bước lặp lại, nhưng mỗi bước cần có điều kiện thành công rõ ràng:
+A pipeline can automate repetitive steps, but each step needs clear success criteria:
 
 ~~~text
 1. Resolve source revision
@@ -703,97 +703,97 @@ Pipeline có thể tự động hóa các bước lặp lại, nhưng mỗi bư�
 15. Monitor and close or rollback
 ~~~
 
-Không nên để pipeline tiếp tục khi digest chưa được xác định, signature verification thất bại, image không có platform cần thiết hoặc cấu hình không hợp lệ. Exception phải có người chịu trách nhiệm, lý do, phạm vi và thời hạn.
+Do not let a pipeline continue when the digest is unresolved, signature verification fails, the image lacks the required platform, or configuration is invalid. Exceptions must have an accountable owner, rationale, scope, and expiration.
 
-Pipeline cần xử lý an toàn retry. Ví dụ lệnh deploy bị timeout không có nghĩa deployment chưa xảy ra; trước khi chạy lại, hãy kiểm tra runtime state để tránh tạo thay đổi trùng hoặc migration chạy lặp.
+Pipelines must handle retries safely. For example, a timed-out deploy command does not mean the deployment did not happen; before retrying, check runtime state to avoid duplicate changes or repeated migrations.
 
-## 18. Kiểm tra sau triển khai
+## 18. Post-deployment verification
 
-Sau khi deploy, xác nhận cả artifact lẫn behavior:
+After deploying, confirm both artifact and behavior:
 
 ### Artifact identity
 
-- Container đang chạy đúng image digest đã phê duyệt.
-- Platform thực tế khớp platform được kiểm thử.
-- Image signature/provenance verification đã qua.
-- SBOM và scan result thuộc đúng digest.
+- Running containers use the approved image digest.
+- Actual platform matches the tested platform.
+- Image signature/provenance verification passed.
+- SBOM and scan results belong to the exact digest.
 
 ### Runtime configuration
 
-- User, capabilities và security options đúng.
-- Root filesystem và mount đúng chế độ.
-- Ports, networks và service discovery đúng.
-- Resource limits và restart policy đúng.
-- Secret reference được mount và process đọc được.
-- Volume được gắn đúng, dữ liệu còn nguyên.
+- User, capabilities, and security options are correct.
+- Root filesystem and mounts have the right modes.
+- Ports, networks, and service discovery are correct.
+- Resource limits and restart policies are correct.
+- Secret references are mounted and readable by the process.
+- Volumes are attached properly and data is intact.
 
 ### Application behavior
 
-- Health/readiness đạt.
-- Smoke test nghiệp vụ thành công.
-- Logs không có lỗi startup/migration.
-- Latency, error rate và resource usage trong ngưỡng.
-- Dependency bên ngoài kết nối được.
-- Không có replica cũ hoặc digest không mong muốn còn phục vụ traffic.
+- Health/readiness pass.
+- Business smoke tests succeed.
+- Logs show no startup/migration errors.
+- Latency, error rate, and resource usage are within thresholds.
+- External dependencies are reachable.
+- No stale replicas or unintended digests are still serving traffic.
 
-Có thể dùng release gate theo thời gian quan sát sau deploy. Nếu error rate, latency hoặc crash loop vượt ngưỡng, dừng rollout và kích hoạt quy trình rollback/incident.
+You can use a post-deploy observation window as a release gate. If error rate, latency, or crash loops exceed thresholds, halt the rollout and trigger the rollback/incident process.
 
-## 19. Các lỗi thường gặp khi cố gắng tái lập deployment
+## 19. Common errors when attempting repeatable deployments
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Hai môi trường chạy code khác nhau | Dùng tag mutable hoặc build lại riêng từng môi trường | Promote cùng digest |
-| Deploy không tái lập được | Config thay đổi ngoài Git | Khôi phục nguồn chuẩn và ghi config revision |
-| Container thiếu secret | Secret reference/version chưa được cấp | Kiểm tra identity, permission và secret mount |
-| API khởi động trước database | Chỉ dựa vào thứ tự start | Healthcheck, dependency condition và retry |
-| App ghi lỗi sau khi bật read-only | Chưa cấp writable path cần thiết | Xác định path và cấp tmpfs/volume nhỏ nhất |
-| Dữ liệu mất sau recreate | Ghi vào writable layer hoặc tmpfs | Chuyển dữ liệu lâu dài sang volume/storage |
-| Rollback image nhưng app vẫn lỗi | Schema/config đã thay đổi không tương thích | Thiết kế migration tương thích ngược và rollback plan |
-| Digest không khớp release record | Registry copy/rebuild hoặc lấy nhầm artifact | Xác minh manifest digest và platform |
-| Signature verification thất bại | Sai key/identity, subject digest hoặc attestation | Dừng release và kiểm tra signer/subject policy |
-| Scan result không khớp image | SBOM/scan gắn với tag hoặc digest khác | Scan và gắn lại theo digest chính xác |
-| Compose config lộ secret trong CI log | Ghi output đã nội suy ra log | Không dump cấu hình có secret; dùng secret manager |
-| Deploy command timeout | Client mất kết nối trong khi runtime đã thay đổi | Kiểm tra trạng thái thực tế trước khi retry |
+| Two environments run different code | Mutable tags used or rebuilt separately per environment | Promote the same digest |
+| Deployment is not repeatable | Config modified outside Git | Restore authoritative source and record config revision |
+| Container missing secrets | Secret reference/version not provisioned | Check identity, permissions, and secret mounts |
+| API starts before database | Relied solely on start order | Healthchecks, dependency conditions, and retries |
+| App fails to write after enabling read-only | Required writable paths not provided | Identify paths and provide minimal tmpfs/volumes |
+| Data lost after recreate | Written to writable layer or tmpfs | Move persistent data to volumes/storage |
+| Image rollback still fails | Incompatible schema/config changes | Design backward-compatible migrations and rollback plans |
+| Digest mismatches release record | Registry copy/rebuild or wrong artifact pulled | Verify manifest digest and platform |
+| Signature verification fails | Wrong key/identity, subject digest, or attestation | Halt release and check signer/subject policy |
+| Scan results do not match image | SBOM/scan bound to a tag or different digest | Re-scan and bind to exact digest |
+| Compose config leaks secrets in CI logs | Dumped interpolated output to logs | Never dump config with secrets; use a secret manager |
+| Deploy command timeout | Client disconnected while runtime already changed | Inspect actual state before retrying |
 
-## 20. Checklist trước, trong và sau release
+## 20. Pre-, during-, and post-release checklist
 
-| Giai đoạn | Câu hỏi cần xác nhận |
+| Stage | Verification question |
 | --- | --- |
-| Trước release | Source revision, build inputs và image digest đã được ghi nhận chưa? |
-| Trước release | Signature, provenance, SBOM và vulnerability policy đã được xác minh chưa? |
-| Trước release | Digest có platform phù hợp với môi trường đích không? |
-| Trước release | Deployment config đã review, version hóa và validate chưa? |
-| Trước release | Secret reference và quyền truy cập đã sẵn sàng chưa? |
-| Trước release | Volume, backup và migration plan đã rõ chưa? |
-| Trong release | Có promote cùng digest qua các môi trường không? |
-| Trong release | Health/readiness và smoke test có đạt không? |
-| Trong release | Migration có tương thích với rollout/rollback không? |
-| Trong release | Runtime đang dùng đúng config revision không? |
-| Sau release | Release record đã lưu đầy đủ chưa? |
-| Sau release | Metrics/logs có nằm trong ngưỡng không? |
-| Sau release | Có phát hiện config drift hoặc image digest ngoài dự kiến không? |
-| Rollback | Image, config, secret reference và schema có thể quay lại tương thích không? |
+| Pre-release | Have source revision, build inputs, and image digest been recorded? |
+| Pre-release | Have signature, provenance, SBOM, and vulnerability policy been verified? |
+| Pre-release | Does the digest support the target environment's platform? |
+| Pre-release | Has the deployment config been reviewed, versioned, and validated? |
+| Pre-release | Are secret references and access permissions ready? |
+| Pre-release | Are volume, backup, and migration plans clear? |
+| During release | Is the exact same digest promoted across environments? |
+| During release | Do health/readiness and smoke tests pass? |
+| During release | Are migrations compatible with rollout/rollback? |
+| During release | Is the runtime using the exact config revision? |
+| Post-release | Is the release record stored completely? |
+| Post-release | Are metrics/logs within thresholds? |
+| Post-release | Have any config drift or unexpected image digests been detected? |
+| Rollback | Can image, config, secret references, and schema be compatibly reverted? |
 
-## Những ngộ nhận thường gặp
+## Common misconceptions
 
-**“Image đã scan thì có thể triển khai ở mọi nơi.”** Image còn phải phù hợp OS/architecture, được xác minh nguồn phát hành và chạy với cấu hình, secret, volume cùng runtime phù hợp.
+**"A scanned image can be deployed anywhere."** The image must also match the OS/architecture, have verified provenance, and run with appropriate configuration, secrets, volumes, and runtime.
 
-**“Dùng cùng tag là dùng cùng image.”** Tag có thể thay đổi. Dùng digest để nhận diện artifact bất biến.
+**"Using the same tag means using the same image."** Tags can change. Use digests to identify immutable artifacts.
 
-**“Cùng image digest nghĩa là deployment giống hệt.”** Config, secret version, volume, network, host kernel và runtime vẫn có thể khác.
+**"Same image digest means identical deployments."** Configuration, secret versions, volumes, networks, host kernel, and runtime can still differ.
 
-**“Mỗi môi trường nên build image riêng.”** Việc build lại làm mất bằng chứng rằng artifact đã kiểm thử chính là artifact production. Hãy build một lần rồi promote cùng digest; chỉ tạo artifact mới khi có thay đổi cần thiết.
+**"Each environment should build its own image."** Rebuilding eliminates proof that the tested artifact is the production artifact. Build once and promote the same digest; only create a new artifact when necessary changes are made.
 
-**“Có release record thì không cần rollback test.”** Record chỉ mô tả trạng thái và đường quay lại. Cần kiểm tra image cũ, config, secret access và schema thực sự tương thích.
+**"Having a release record eliminates the need for rollback testing."** The record only describes state and the revert path. You must verify that old images, configs, secret access, and schemas are actually compatible.
 
-**“Rollback container sẽ khôi phục dữ liệu.”** Container rollback không tự khôi phục volume hoặc database. Dữ liệu cần backup/restore plan riêng.
+**"Container rollback restores data."** Container rollback does not automatically restore volumes or databases. Data requires separate backup/restore plans.
 
-**“Compose up thành công nghĩa release đã an toàn.”** Cần kiểm tra health, smoke test, logs, metrics, digest và cấu hình runtime sau deploy.
+**"Compose up succeeding means the release is safe."** You must check health, smoke tests, logs, metrics, digests, and runtime configuration after deployment.
 
-**“Secret version nên được ghi cùng giá trị vào release record.”** Chỉ lưu reference/version và metadata cần thiết; không đưa secret value vào record hoặc Git.
+**"Secret versions should be recorded alongside their values in the release record."** Store only references/versions and required metadata; never put secret values into records or Git.
 
-## Kết luận
+## Conclusion
 
-Triển khai có thể lặp lại bắt đầu từ image đã được nhận diện bằng digest, xác minh chữ ký/provenance, gắn SBOM và vượt qua policy bảo mật. Artifact đó được promote qua các môi trường cùng một digest, trong khi deployment configuration được lưu phiên bản và review riêng. Secret, volume, resource limits, healthcheck, user và security options phải được khai báo rõ để runtime tạo workload theo cách có thể kiểm tra.
+Repeatable deployments start with an image identified by digest, verified for signature/provenance, bound to an SBOM, and passing security policies. That artifact is promoted across environments with the same digest, while deployment configuration is separately versioned and reviewed. Secrets, volumes, resource limits, healthchecks, users, and security options must be explicitly declared so the runtime creates workloads in an auditable manner.
 
-Mỗi release cần lưu image digest, source revision, config revision, secret references, migration version, kết quả verification và thông tin deployment. Sau khi triển khai, xác nhận artifact thực tế, readiness, smoke test và metrics. Khi có lỗi, rollback phải khôi phục cả image lẫn cấu hình tương thích, đồng thời đánh giá schema và dữ liệu persistent. Kết hợp artifact bất biến, configuration-as-code, secret management, release gates và release record giúp nhóm vận hành tái tạo deployment, điều tra thay đổi và cập nhật ứng dụng an toàn hơn.
+Each release must record the image digest, source revision, config revision, secret references, migration version, verification results, and deployment details. After deploying, verify the actual artifact, readiness, smoke tests, and metrics. When errors occur, rollback must restore both the image and compatible configuration while evaluating schema and persistent data. Combining immutable artifacts, configuration-as-code, secret management, release gates, and release records helps operations teams reproduce deployments, investigate changes, and update applications more safely.

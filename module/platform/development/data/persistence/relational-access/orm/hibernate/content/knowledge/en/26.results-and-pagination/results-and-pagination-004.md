@@ -1,13 +1,13 @@
-# Đọc kết quả bằng Stream hoặc ScrollableResults và trách nhiệm đóng tài nguyên
+# Reading Results with Stream or ScrollableResults and Resource-Closing Responsibilities
 
-Trong ứng dụng Hibernate, không phải truy vấn nào cũng chỉ trả vài chục bản ghi. Một báo cáo xuất CSV, tác vụ đồng bộ dữ liệu, công việc kiểm tra tính hợp lệ hoặc xử lý một tập dữ liệu lớn có thể phải đọc hàng chục nghìn, hàng triệu rows. Nếu gọi `getResultList()` rồi đưa toàn bộ kết quả vào một `List`, ứng dụng có thể tiêu tốn nhiều bộ nhớ và chịu áp lực garbage collection.
+In Hibernate applications, not every query returns just a few dozen records. A CSV export report, data synchronization job, validation task, or large dataset processing job may need to read tens of thousands or millions of rows. Calling `getResultList()` and loading the entire result into a `List` can consume excessive memory and put heavy pressure on garbage collection.
 
-Hibernate cung cấp hai hướng đọc tuần tự đáng chú ý:
+Hibernate offers two notable sequential reading approaches:
 
-- **`Stream<T>`:** sử dụng Java Stream API qua `Query#getResultStream()` (JPA) hoặc `Query#stream()` (Hibernate). Thích hợp cho pipeline duyệt kết quả theo thứ tự, lọc/xử lý từng phần tử và đóng tài nguyên bằng `try-with-resources`.
-- **`ScrollableResults<T>`:** API cursor của Hibernate, được lấy bằng `Query#scroll(...)`. Thích hợp khi muốn kiểm soát vòng lặp, vị trí cursor và thời điểm xử lý từng row. Đây là **API riêng của Hibernate**, không phải chuẩn JPQL portable.
+- **`Stream<T>`:** uses the Java Stream API via `Query#getResultStream()` (JPA) or `Query#stream()` (Hibernate). Suitable for pipelines that traverse results in order, filter/process each element, and close resources with `try-with-resources`.
+- **`ScrollableResults<T>`:** Hibernate's cursor API, obtained via `Query#scroll(...)`. Suitable when you want explicit control over the loop, cursor position, and timing of row processing. This is a **Hibernate-specific API**, not portable standard JPQL.
 
-Ví dụ dùng Java Stream:
+Example using Java Stream:
 
 ~~~java
 try (Stream<Book> stream = entityManager.createQuery(
@@ -18,7 +18,7 @@ try (Stream<Book> stream = entityManager.createQuery(
 }
 ~~~
 
-Ví dụ dùng Hibernate ScrollableResults:
+Example using Hibernate `ScrollableResults`:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -38,13 +38,13 @@ try (ScrollableResults<Book> cursor =
 }
 ~~~
 
-**Điểm trọng tâm:** Stream và ScrollableResults là **cơ chế tiêu thụ kết quả**, không phải lời bảo đảm rằng database chỉ đưa từng row qua mạng hoặc Hibernate chỉ giữ một object trong memory. Cách JDBC driver fetch dữ liệu, transaction, persistence context, cache và mã xử lý của ứng dụng quyết định hiệu quả thật. Đồng thời, cả stream và scroll có thể giữ `ResultSet`, `Statement`, JDBC connection hoặc cursor DB còn mở cho tới khi đóng.
+**Key takeaway:** `Stream` and `ScrollableResults` are **result consumption mechanisms**, not guarantees that the database sends only one row at a time over the network or that Hibernate keeps only one object in memory. How the JDBC driver fetches rows, along with transactions, the persistence context, caches, and application processing code, determines actual efficiency. Furthermore, both `Stream` and scroll cursors can hold `ResultSet`, `Statement`, JDBC connections, or DB cursors open until closed.
 
-> **Phạm vi:** Bài dùng Hibernate ORM 6.x, Jakarta Persistence (`jakarta.persistence`) và Java 17+ trong các ví dụ. Hibernate 5 thường dùng `javax.persistence` và một số API ScrollableResults có khác biệt, đặc biệt kiểu trả về của `get()`. Ví dụ Spring có chú thích riêng. Cơ chế cursor, fetch size và transaction thay đổi theo JDBC driver và DBMS; chỉ dựa vào tên API không đủ để kết luận có streaming thật ở database.
+> **Scope:** Examples use Hibernate ORM 6.x, Jakarta Persistence (`jakarta.persistence`), and Java 17+. Hibernate 5 commonly uses `javax.persistence` and has some differences in the `ScrollableResults` API, notably the return type of `get()`. Spring examples are noted separately. Cursor mechanics, fetch size, and transactions vary across JDBC drivers and DBMSs; API names alone are not enough to prove true database-level streaming.
 
-## 1. Tình huống dẫn nhập: xuất hàng trăm nghìn bản ghi
+## 1. Introductory Scenario: Exporting Hundreds of Thousands of Records
 
-Giả sử ứng dụng quản lý đơn hàng và cần xuất danh sách đơn theo thời gian. Entity đơn giản:
+Suppose an application manages orders and needs to export orders chronologically. Simple entity:
 
 ~~~java
 @Entity
@@ -72,7 +72,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Dùng `getResultList()`:
+Using `getResultList()`:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -92,52 +92,52 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Vấn đề: `getResultList()` tạo kết quả dạng collection trong memory của ứng dụng. Với số row lớn, bộ nhớ có thể được dùng bởi:
+Problem: `getResultList()` materializes the results as an in-memory collection in the application. With large row counts, memory is consumed by:
 
-1. Danh sách tham chiếu `List`.
-2. Entity objects và các object thuộc tính.
-3. Hibernate first-level cache/persistence context và metadata liên quan.
-4. JDBC driver nếu nó đã buffer nhiều rows.
-5. Các object tạm trong xử lý CSV, mapping hoặc collections liên quan.
+1. The `List` of references.
+2. Entity objects and their property objects.
+3. Hibernate's first-level cache/persistence context and associated metadata.
+4. The JDBC driver if it buffers many rows.
+5. Temporary objects created during CSV formatting, mapping, or related collections.
 
-Thay `List` bằng Stream hoặc ScrollableResults giúp **tiêu thụ từng phần tử** và có thể hỗ trợ JDBC fetching tăng dần khi driver được cấu hình phù hợp. Nhưng cần quản lý thêm **đời sống tài nguyên**.
+Replacing `List` with `Stream` or `ScrollableResults` enables **element-by-element consumption** and can support incremental JDBC fetching when the driver is configured properly. However, it introduces additional **resource lifecycle management**.
 
-## 2. Ba cách đọc kết quả và mục tiêu của từng cách
+## 2. Three Ways to Read Results and Their Goals
 
-| Cách đọc | API chính | Hình thức sử dụng | Điểm cần chú ý |
+| Reading approach | Primary API | Usage pattern | Key considerations |
 |---|---|---|---|
-| Danh sách | `getResultList()` | `List<T>` có toàn bộ kết quả của query. | Đơn giản nhưng có thể tốn RAM. |
-| Java Stream | `getResultStream()` hoặc `stream()` | `Stream<T>` có thể tiêu thụ tuần tự. | Phải đóng, transaction/context còn sống; provider có thể materialize trước. |
-| Hibernate scroll | `scroll(ScrollMode...)` | Cursor `ScrollableResults<T>`, `next()`, `get()`. | API Hibernate-specific, phải đóng; mode phụ thuộc driver. |
+| List | `getResultList()` | `List<T>` holding all query results. | Simple, but can consume substantial RAM. |
+| Java Stream | `getResultStream()` or `stream()` | `Stream<T>` for sequential consumption. | Must be closed; transaction/context must stay active; provider might materialize eagerly. |
+| Hibernate scroll | `scroll(ScrollMode...)` | Cursor `ScrollableResults<T>`, `next()`, `get()`. | Hibernate-specific API, must be closed; mode behavior depends on driver. |
 
-**Không có cách nào tốt nhất trong mọi tình huống.**
+**No single approach is best in all situations.**
 
-- Với danh sách vài chục rows, `getResultList()` thường đơn giản, đủ tốt và tài nguyên query ngắn hạn.
-- Với báo cáo dài, stream/scroll có thể giúp giảm bộ nhớ khi xử lý từng row.
-- Với hệ thống cần chia lô, retry, checkpoint và tránh giữ transaction lâu, **pagination/keyset pagination** thường phù hợp hơn một cursor mở quá lâu.
-- Khi chỉ cần một vài fields, dùng DTO/scalar projection thay vì hydrate entity đầy đủ.
+- For lists of a few dozen rows, `getResultList()` is usually simple, sufficient, and keeps query resources short-lived.
+- For long reports, stream/scroll can reduce memory while processing row by row.
+- For systems needing chunking, retries, checkpoints, and avoiding long-held transactions, **pagination/keyset pagination** is often better than keeping a cursor open too long.
+- When only a few fields are needed, use DTO/scalar projections instead of hydrating full entities.
 
-## 3. Stream trong Java không đồng nghĩa JDBC streaming
+## 3. A Java Stream Does Not Equal JDBC Streaming
 
-`java.util.stream.Stream` là giao diện mô tả các phép xử lý dữ liệu tuần tự hoặc song song theo pipeline. Nó **không tự biết** JDBC, ResultSet hay connection pool.
+`java.util.stream.Stream` is an interface describing sequential or parallel pipeline operations over data. It has **no inherent knowledge** of JDBC, `ResultSet`, or connection pools.
 
-Có hai cách triển khai rất khác nhau:
+Two very different implementations can sit behind it:
 
 ~~~text
-Cách A: materialize trước
-DB -> JDBC -> List gồm toàn bộ rows -> list.stream() -> consumer
+Approach A: materialize eagerly
+DB -> JDBC -> List containing all rows -> list.stream() -> consumer
 
-Cách B: đọc thông qua cursor
+Approach B: read through a cursor
 DB -> JDBC ResultSet / cursor -> Hibernate Stream -> consumer
 ~~~
 
-Jakarta Persistence có `getResultStream()`. Ở cấp API, provider có thể triển khai dựa trên `getResultList().stream()` hoặc tối ưu để đọc thông qua JDBC cursor. Hibernate hỗ trợ streaming/cursor cho các truy vấn thích hợp, nhưng cách fetch tại JDBC/DB vẫn phụ thuộc driver, cấu hình và query.
+Jakarta Persistence provides `getResultStream()`. At the API level, a provider may implement it on top of `getResultList().stream()` or optimize it to read via a JDBC cursor. Hibernate supports cursor-backed streaming for appropriate queries, yet actual fetching at the JDBC/DB layer still depends on the driver, configuration, and query.
 
-**Vì vậy, chỉ đổi `getResultList().stream()` thành `getResultStream()` không bảo đảm đã giảm memory.** Cần kiểm tra provider thực tế và tài nguyên bên dưới.
+**Therefore, simply switching from `getResultList().stream()` to `getResultStream()` does not guarantee reduced memory.** Verify actual provider behavior and underlying resources.
 
-## 4. getResultList().stream() khác getResultStream()
+## 4. getResultList().stream() vs. getResultStream()
 
-Đây là anti-pattern phổ biến khi muốn tối ưu bộ nhớ:
+A common anti-pattern when trying to optimize memory:
 
 ~~~java
 List<PurchaseOrder> all = query.getResultList();
@@ -147,9 +147,9 @@ try (Stream<PurchaseOrder> stream = all.stream()) {
 }
 ~~~
 
-Tại thời điểm `all.stream()`, `all` đã giữ toàn bộ kết quả; đóng stream không giải phóng danh sách đó.
+By the time `all.stream()` is called, `all` already holds the entire result set; closing the stream does not release that list.
 
-Đúng hướng API hơn:
+Better API usage:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.getResultStream()) {
@@ -157,11 +157,11 @@ try (Stream<PurchaseOrder> stream = query.getResultStream()) {
 }
 ~~~
 
-Trong Hibernate ORM 6.x, một truy vấn Hibernate có thể sử dụng cơ chế cursor cho stream. Nhưng **fetch size, transaction và persistence context** vẫn phải được xem xét. Việc trả `Stream` từ API chỉ nói lên interface, không tự nói lên lượng dữ liệu đã nằm trong JDBC driver buffer.
+In Hibernate ORM 6.x, a Hibernate query can back the stream with a cursor. Even so, **fetch size, transactions, and the persistence context** must still be considered. Returning a `Stream` from the API only defines the interface; it says nothing about how much data is buffered inside the JDBC driver.
 
-## 5. API JPA: TypedQuery.getResultStream()
+## 5. JPA API: TypedQuery.getResultStream()
 
-Từ JPA 2.2/Jakarta Persistence, `Query` và `TypedQuery` cung cấp `getResultStream()`.
+Since JPA 2.2/Jakarta Persistence, `Query` and `TypedQuery` provide `getResultStream()`.
 
 ~~~java
 TypedQuery<PurchaseOrder> query =
@@ -188,21 +188,21 @@ try (Stream<PurchaseOrder> results = query.getResultStream()) {
 }
 ~~~
 
-Điểm cần nhớ:
+Points to keep in mind:
 
-- `TypedQuery<PurchaseOrder>` giúp kiểu phần tử rõ ràng.
-- Query parameter được bind như JPA thông thường.
-- Đọc Stream diễn ra trong phạm vi còn hiệu lực của `EntityManager`, transaction khi cần và JDBC resources.
-- `try-with-resources` gọi `close()` khi rời block, kể cả khi exception xuất hiện trong lúc tiêu thụ.
-- Không giữ `PurchaseOrder` references trong một collection khác nếu mục tiêu là giảm memory.
+- `TypedQuery<PurchaseOrder>` makes the element type explicit.
+- Query parameters are bound in the standard JPA way.
+- Stream consumption happens while the `EntityManager`, required transaction, and JDBC resources remain active.
+- `try-with-resources` calls `close()` upon exiting the block, even if an exception occurs mid-consumption.
+- Do not retain `PurchaseOrder` references in another collection if the goal is reducing memory.
 
-### Vì sao không chỉ gọi forEach?
+### Why Not Just Call forEach?
 
 ~~~java
-query.getResultStream().forEach(this::process); // Không nên
+query.getResultStream().forEach(this::process); // Avoid this
 ~~~
 
-Viết như trên **không đóng stream một cách tường minh**. Trong Hibernate, stream có thể giữ JDBC cursor/ResultSet mở. Hãy dùng:
+Writing it this way **does not explicitly close the stream**. In Hibernate, the stream can hold a JDBC cursor/`ResultSet` open. Always write:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.getResultStream()) {
@@ -210,11 +210,11 @@ try (Stream<PurchaseOrder> stream = query.getResultStream()) {
 }
 ~~~
 
-Ngay cả khi một provider hiện tại không giữ resources trong Stream, đóng tường minh là hợp đồng quản lý tài nguyên an toàn hơn khi ứng dụng đổi provider/phiên bản.
+Even if a current provider holds no external resources in its `Stream`, explicit closing is a safer resource-management contract across provider or version upgrades.
 
 ## 6. Hibernate Session: Query.stream()
 
-Nếu làm việc trực tiếp với Hibernate:
+When working directly with Hibernate:
 
 ~~~java
 import org.hibernate.Session;
@@ -240,21 +240,21 @@ try (Stream<PurchaseOrder> stream = query.stream()) {
 }
 ~~~
 
-`Session.createQuery()` là API Hibernate. `Query.stream()` thường sử dụng kết quả scroll phía dưới. Đừng coi phương thức này là `parallelStream()`; Hibernate Session và JDBC ResultSet không phù hợp cho tiêu thụ đồng thời từ nhiều threads.
+`Session.createQuery()` is a Hibernate API. `Query.stream()` typically uses scrollable results underneath. Do not treat this stream as a `parallelStream()`; Hibernate `Session` and JDBC `ResultSet` are not safe for concurrent multi-threaded consumption.
 
-### Khi đã có EntityManager
+### When You Already Have an EntityManager
 
-Không phải tạo Session mới; có thể `unwrap` Session đang dùng:
+There is no need to open a new `Session`; unwrap the active `Session`:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-Với EntityManager do Spring/JTA quản lý, **không tự đóng Session/EntityManager được framework quản lý** chỉ vì đã unwrap. Bạn **phải đóng stream/cursor**, còn lifecycle EntityManager/transaction thuộc chủ sở hữu của chúng.
+With a Spring/JTA-managed `EntityManager`, **do not close the framework-managed Session/EntityManager yourself** just because you unwrapped it. You **must close the stream/cursor**, while the `EntityManager`/transaction lifecycle belongs to its owner.
 
-## 7. ScrollableResults là gì?
+## 7. What Is ScrollableResults?
 
-`org.hibernate.ScrollableResults<T>` là giao diện duyệt kết quả truy vấn theo kiểu cursor. Nó cho phép di chuyển qua các rows và lấy phần tử hiện tại.
+`org.hibernate.ScrollableResults<T>` is a cursor-style interface for iterating over query results. It lets you navigate rows and fetch the current element.
 
 ~~~java
 import org.hibernate.ScrollMode;
@@ -279,16 +279,16 @@ try (ScrollableResults<PurchaseOrder> cursor =
 }
 ~~~
 
-Hai thao tác quan trọng:
+Two key operations:
 
-- `next()`: tiến tới row kế tiếp; trả `false` khi đã hết.
-- `get()`: lấy kết quả ở vị trí hiện tại.
+- `next()`: advances to the next row; returns `false` when exhausted.
+- `get()`: retrieves the result at the current position.
 
-**Lưu ý phiên bản:** Với Hibernate 6, `ScrollableResults<R>#get()` thường trả `R` theo typed query. Tài liệu/ứng dụng Hibernate 5 có thể dùng `Object[]` hoặc cách đọc kết quả khác. Không copy code của phiên bản cũ sang 6 mà không đối chiếu API version.
+**Version note:** In Hibernate 6, `ScrollableResults<R>#get()` typically returns `R` matching the typed query. Hibernate 5 documentation and apps may use `Object[]` or different retrieval methods. Do not copy older code into Hibernate 6 without checking the version API.
 
 ## 8. ScrollMode.FORWARD_ONLY
 
-Hibernate có `ScrollMode` để chỉ định kiểu di chuyển cursor. Với bài toán export tuần tự, `FORWARD_ONLY` thường là lựa chọn đầu tiên:
+Hibernate defines `ScrollMode` to specify cursor movement behavior. For sequential exports, `FORWARD_ONLY` is usually the first choice:
 
 ~~~java
 try (ScrollableResults<PurchaseOrder> cursor =
@@ -300,40 +300,40 @@ try (ScrollableResults<PurchaseOrder> cursor =
 }
 ~~~
 
-`FORWARD_ONLY` diễn đạt ý định chỉ đi từ đầu tới cuối, không cần di chuyển ngược.
+`FORWARD_ONLY` declares the intent to move strictly from start to finish without backward navigation.
 
-Lợi ích tiềm năng:
+Potential benefits:
 
-- Phù hợp với cursor JDBC forward-only phổ biến.
-- Driver/database có thể tối ưu hơn so với cursor phải hỗ trợ random access.
-- Vòng lặp dễ đọc và dễ dừng khi đủ điều kiện.
+- Matches standard forward-only JDBC cursors.
+- Drivers and databases can optimize better than cursors requiring random access.
+- Easy-to-read loop that can break early when a condition is met.
 
-Không bảo đảm mọi driver tạo server-side cursor hay mỗi `next()` sẽ đi một network round trip. Driver có thể buffer một phần hoặc toàn bộ result set.
+It does not guarantee that every driver uses a server-side cursor or that every `next()` makes a single network round trip. A driver may still buffer part or all of the result set.
 
-## 9. SCROLL_INSENSITIVE và SCROLL_SENSITIVE
+## 9. SCROLL_INSENSITIVE and SCROLL_SENSITIVE
 
-Các mode khác có thể gặp:
+Other modes you may encounter:
 
-| Mode | Ý định khái niệm | Lưu ý |
+| Mode | Conceptual intent | Notes |
 |---|---|---|
-| `FORWARD_ONLY` | Di chuyển tuần tự về phía trước. | Thường phù hợp nhất với xử lý nhiều rows. |
-| `SCROLL_INSENSITIVE` | Cho phép điều hướng, không phản ánh thay đổi bên ngoài theo semantics cursor. | JDBC/DB có thể mô phỏng hoặc không hỗ trợ đầy đủ. |
-| `SCROLL_SENSITIVE` | Cho phép điều hướng với ý định nhận biết một số thay đổi bên ngoài. | Khả năng và mức độ phản ánh thay đổi phụ thuộc JDBC driver/DB/isolation. |
+| `FORWARD_ONLY` | Sequential forward movement. | Usually best for processing large row counts. |
+| `SCROLL_INSENSITIVE` | Allows navigation without reflecting external changes per cursor semantics. | JDBC/DB may emulate it or lack full support. |
+| `SCROLL_SENSITIVE` | Allows navigation intending to observe certain external changes. | Support and visibility depend on JDBC driver, DB, and isolation. |
 
-Khi cần `previous()`, `first()`, `last()` hoặc di chuyển theo vị trí, hãy kiểm tra những khả năng được interface/provider version và JDBC ResultSet type thực sự hỗ trợ.
+When `previous()`, `first()`, `last()`, or positional jumps are required, verify what your interface/provider version and JDBC `ResultSet` type actually support.
 
-**Không dùng SCROLL_SENSITIVE làm cơ chế realtime đồng bộ dữ liệu.** Isolation level, transaction snapshot và hỗ trợ cursor có thể khiến kết quả không phản ánh mọi cập nhật mới.
+**Never use `SCROLL_SENSITIVE` as a real-time data synchronization mechanism.** Isolation levels, transaction snapshots, and cursor capabilities can prevent new updates from being reflected.
 
-## 10. Stream và ScrollableResults thường được thực thi khi nào?
+## 10. When Are Stream and ScrollableResults Executed?
 
-Khi gọi:
+When calling:
 
 ~~~java
 Query<PurchaseOrder> query =
     session.createQuery("from PurchaseOrder", PurchaseOrder.class);
 ~~~
 
-Hibernate thường mới tạo đối tượng query. Khi lấy Stream hoặc ScrollableResults, provider có thể chuẩn bị/thực thi SQL và mở resources. Terminal operation trên Stream sẽ duyệt dữ liệu; cursor có thể đã tồn tại từ lúc tạo stream.
+Hibernate normally only builds the query object. Upon obtaining the `Stream` or `ScrollableResults`, the provider may prepare/execute SQL and open resources. A terminal operation on the `Stream` iterates over the data; the cursor may already be open from stream creation time.
 
 ~~~text
 createQuery()
@@ -345,50 +345,50 @@ setParameter(), setFetchSize(), setReadOnly()
 getResultStream() / stream() / scroll()
    |
    v
-JDBC Statement + ResultSet có thể được mở
+JDBC Statement + ResultSet may be opened
    |
    v
-duyệt từng phần tử
+iterate element by element
    |
    v
 close() Stream/ScrollableResults
    |
    v
-ResultSet/Statement/cursor được giải phóng theo provider
+ResultSet/Statement/cursor released per provider
 ~~~
 
-Không trì hoãn tiêu thụ sau khi đã đóng EntityManager hoặc rời transaction cần thiết. Cũng không dùng lazy Stream trong một request đã trả response xong rồi mới kỳ vọng có thể truy cập database.
+Do not defer consumption until after the `EntityManager` is closed or the required transaction has ended. Likewise, do not return a lazy `Stream` from a completed HTTP request expecting it to still access the database.
 
-## 11. Những tài nguyên nào có thể bị giữ?
+## 11. Which Resources Can Be Held Open?
 
-Một stream/cursor dựa trên JDBC có thể giữ:
+A JDBC-backed stream/cursor may hold:
 
-1. **JDBC ResultSet** — con trỏ đến các rows.
-2. **JDBC Statement/PreparedStatement** — statement còn đang thực thi/được sử dụng.
-3. **JDBC Connection** — connection mượn từ pool, có thể phải giữ đến khi đọc xong.
-4. **Database cursor/server-side resources** — tùy driver/DBMS.
-5. **Database transaction/snapshot** — nhất là khi cursor cần transaction còn mở.
-6. **Hibernate Session/persistence context** — quản lý identity và entity state trong suốt vòng lặp.
+1. **JDBC `ResultSet`** — pointer to result rows.
+2. **JDBC `Statement`/`PreparedStatement`** — statement still executing or in use.
+3. **JDBC `Connection`** — connection borrowed from the pool, potentially held until reading finishes.
+4. **Database cursor/server-side resources** — depending on driver and DBMS.
+5. **Database transaction/snapshot** — especially when the cursor requires an open transaction.
+6. **Hibernate `Session`/persistence context** — tracking identity and entity state throughout iteration.
 
-Đóng stream/cursor giúp giải phóng tài nguyên thuộc query. Nó không tự động đồng nghĩa đóng EntityManager, commit/rollback transaction hoặc xóa mọi entity khỏi persistence context.
+Closing the stream/cursor releases query-level resources. It does not automatically close the `EntityManager`, commit/rollback the transaction, or clear entities from the persistence context.
 
-### Trách nhiệm đóng theo chủ sở hữu
+### Closing Responsibility by Owner
 
-| Resource | Ai thường chịu trách nhiệm? |
+| Resource | Who is typically responsible? |
 |---|---|
-| `Stream<T>` do Hibernate/JPA query trả về | Code nhận stream: `try-with-resources`. |
-| `ScrollableResults<T>` | Code nhận cursor: `try-with-resources`. |
-| Application-managed EntityManager | Code tạo EM tự đóng sau khi xong. |
-| Container/Spring-managed EntityManager | Container/framework đóng theo scope. |
-| Hibernate Session tự mở | Code mở Session tự đóng. |
-| JDBC connection tự mở trực tiếp | Code sở hữu connection phải đóng/trả pool. |
-| Transaction `begin()` | Code quản lý phải commit/rollback phù hợp. |
+| `Stream<T>` returned by Hibernate/JPA query | Code receiving the stream: `try-with-resources`. |
+| `ScrollableResults<T>` | Code receiving the cursor: `try-with-resources`. |
+| Application-managed `EntityManager` | Code creating the EM closes it when done. |
+| Container/Spring-managed `EntityManager` | Container/framework closes it per scope. |
+| Manually opened Hibernate `Session` | Code opening the `Session` closes it. |
+| Directly opened JDBC connection | Code owning the connection closes/returns it to pool. |
+| Manual transaction `begin()` | Managing code commits/rolls back appropriately. |
 
-Nguyên tắc: **Ai tạo/nhận quyền sở hữu một Closeable resource thì phải có điểm đóng rõ ràng**, trừ khi ownership được chuyển bằng API/documentation một cách có kiểm soát.
+Rule: **Whoever creates or takes ownership of a `Closeable` resource must have a clear closing point**, unless ownership is transferred intentionally per documented API contract.
 
-## 12. try-with-resources là mẫu ưu tiên
+## 12. try-with-resources Is the Preferred Pattern
 
-Java `try-with-resources` hoạt động với `AutoCloseable`:
+Java `try-with-resources` works with `AutoCloseable`:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.getResultStream()) {
@@ -396,7 +396,7 @@ try (Stream<PurchaseOrder> stream = query.getResultStream()) {
 }
 ~~~
 
-Khi block kết thúc bình thường hoặc ném exception, Java gọi `stream.close()`. Tương tự với `ScrollableResults`:
+When the block exits normally or throws an exception, Java invokes `stream.close()`. Same with `ScrollableResults`:
 
 ~~~java
 try (ScrollableResults<PurchaseOrder> results =
@@ -408,16 +408,16 @@ try (ScrollableResults<PurchaseOrder> results =
 }
 ~~~
 
-Ưu điểm so với đóng thủ công:
+Advantages over manual closing:
 
-- Không quên đóng khi `return` sớm.
-- Không quên đóng khi exception xuất hiện.
-- Dễ nhìn ra phạm vi resource còn sống.
-- Java quản lý suppressed exceptions khi cả xử lý lẫn close đều lỗi.
+- Cannot forget to close on early `return`.
+- Cannot forget to close when an exception is thrown.
+- Makes the resource's active scope visually clear.
+- Java handles suppressed exceptions if both processing and `close()` fail.
 
-## 13. Đóng thủ công bằng finally khi bắt buộc
+## 13. Manual Closing with finally When Required
 
-Nếu API hoặc flow không thể dùng try-with-resources, cần `finally`:
+If an API or flow prevents using `try-with-resources`, use `finally`:
 
 ~~~java
 ScrollableResults<PurchaseOrder> results =
@@ -432,7 +432,7 @@ try {
 }
 ~~~
 
-Nhưng `try-with-resources` ngắn và khó sai hơn. Tránh:
+Still, `try-with-resources` is shorter and less error-prone. Avoid:
 
 ~~~java
 ScrollableResults<PurchaseOrder> results =
@@ -442,14 +442,14 @@ while (results.next()) {
     process(results.get());
 }
 
-results.close(); // Nếu process ném exception, không chạy!
+results.close(); // Skipped if process throws an exception!
 ~~~
 
-Mẫu sau có nguy cơ giữ ResultSet/connection lâu cho tới khi framework/connection pool dọn dẹp, gây cạn pool khi nhiều request tương tự chạy đồng thời.
+That pattern risks holding `ResultSet`/connections open until the framework or pool cleans them up, exhausting the pool under concurrent requests.
 
-## 14. Đọc một phần kết quả cũng phải close
+## 14. Partial Consumption Must Still Close
 
-Không phải lúc nào ứng dụng đọc đến cuối:
+Applications do not always read to the end:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.getResultStream()) {
@@ -459,9 +459,9 @@ try (Stream<PurchaseOrder> stream = query.getResultStream()) {
 }
 ~~~
 
-`findFirst()` có thể dừng sớm. JDBC ResultSet và những resources liên quan vẫn cần đóng. `try-with-resources` đảm bảo close dù đọc hết hay đọc một phần.
+`findFirst()` can short-circuit early. The JDBC `ResultSet` and related resources still need closing. `try-with-resources` ensures closing whether read completely or partially.
 
-Tương tự, với cursor:
+Similarly, with a cursor:
 
 ~~~java
 try (ScrollableResults<PurchaseOrder> cursor =
@@ -476,11 +476,11 @@ try (ScrollableResults<PurchaseOrder> cursor =
 }
 ~~~
 
-Vòng lặp kết thúc sớm không phải sự thay thế cho `close()`.
+Exiting the loop early does not replace `close()`.
 
-## 15. Không trả Stream ra khỏi transaction đã kết thúc
+## 15. Do Not Return a Stream Out of a Finished Transaction
 
-Ví dụ Spring dễ mắc lỗi:
+An error-prone Spring example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -492,9 +492,9 @@ public Stream<PurchaseOrder> loadOrders() {
 }
 ~~~
 
-Nếu caller tiêu thụ stream **sau khi method đã trả về**, transaction của method có thể đã kết thúc, connection/cursor không còn hợp lệ hoặc lifecycle bị lệch. Caller cũng có thể quên đóng stream.
+If the caller consumes the stream **after the method returns**, the method's transaction may already be over, leaving connections/cursors invalid or lifecycles misaligned. Callers may also forget to close the stream.
 
-### Mẫu tốt hơn: tiêu thụ bên trong transaction
+### Better Pattern: Consume Inside the Transaction
 
 ~~~java
 @Transactional(readOnly = true)
@@ -513,15 +513,15 @@ public void exportOrders(CsvWriter writer) {
 }
 ~~~
 
-Stream được mở, tiêu thụ và đóng **trước khi transaction method kết thúc**. `CsvWriter` là component minh họa; nếu nó sở hữu OutputStream/Writer, tài nguyên của nó cũng cần được đóng bởi code sở hữu tương ứng.
+The stream is opened, consumed, and closed **before the transactional method ends**. `CsvWriter` is an illustrative component; if it owns an `OutputStream`/`Writer`, its resource must also be closed by its respective owner.
 
-### Chú ý self-invocation với Spring
+### Watch Out for Spring Self-Invocation
 
-Nếu một method cùng class gọi trực tiếp method `@Transactional` khác trong chế độ Spring proxy thông thường, transaction interceptor có thể không được kích hoạt. Đảm bảo transaction bao phủ vòng đời thực tế bằng kiến trúc service phù hợp.
+If one method in the same class directly calls another `@Transactional` method under standard Spring proxy mode, the transaction interceptor may not run. Ensure the transaction spans the actual lifecycle via proper service structure.
 
-## 16. Spring Data JPA trả Stream<T>
+## 16. Spring Data JPA Returning Stream<T>
 
-Spring Data JPA repository có thể khai báo method truy vấn trả `Stream<T>`:
+A Spring Data JPA repository can declare a query method returning `Stream<T>`:
 
 ~~~java
 public interface OrderRepository
@@ -539,7 +539,7 @@ public interface OrderRepository
 }
 ~~~
 
-Service tiêu thụ:
+Consuming service:
 
 ~~~java
 @Service
@@ -561,30 +561,30 @@ public class OrderExportService {
 }
 ~~~
 
-Theo Spring Data JPA, các query methods trả Stream cần được đóng và thường yêu cầu transaction bao quanh việc tiêu thụ, tùy provider. Không dùng Stream ở controller sau khi service đã kết thúc transaction.
+Per Spring Data JPA, query methods returning `Stream` must be closed and typically require a surrounding transaction during consumption depending on the provider. Never consume the `Stream` in a controller after the service transaction has ended.
 
-**Đừng cho rằng `@Transactional(readOnly = true)` tự khiến bộ nhớ không tăng**; EntityManager vẫn có thể quản lý các entity đã đọc và JDBC driver vẫn có thể buffer rows.
+**Do not assume `@Transactional(readOnly = true)` stops memory growth on its own**; the `EntityManager` can still track read entities and the JDBC driver can still buffer rows.
 
-## 17. @Transactional(readOnly = true) thực sự giúp gì?
+## 17. What Does @Transactional(readOnly = true) Actually Help With?
 
-Trong Spring, `@Transactional(readOnly = true)` là một **hint/định nghĩa ngữ cảnh transaction**. Khi phối hợp với Hibernate, cấu hình Spring/Hibernate có thể điều chỉnh flush mode hoặc default read-only behavior để giảm chi phí dirty checking trong các trường hợp thích hợp.
+In Spring, `@Transactional(readOnly = true)` is a **hint/transaction context definition**. When integrated with Hibernate, Spring/Hibernate configuration may adjust flush mode or default read-only behavior to reduce dirty-checking overhead where appropriate.
 
-Tuy nhiên:
+However:
 
-- Không thay `Stream.close()`.
-- Không tự tạo server-side cursor.
-- Không tự giới hạn JDBC fetch size.
-- Không xóa entity objects khỏi first-level cache.
-- Không luôn bảo đảm database từ chối mọi câu INSERT/UPDATE/DELETE.
-- Không bảo đảm một long-running read transaction là rẻ.
+- It does not replace `Stream.close()`.
+- It does not automatically create a server-side cursor.
+- It does not limit JDBC fetch size.
+- It does not evict entities from the first-level cache.
+- It does not always guarantee the database rejects every `INSERT`/`UPDATE`/`DELETE`.
+- It does not make a long-running read transaction cheap.
 
-Nếu đọc chỉ để export và không thay đổi entity, kết hợp transaction read-only, query read-only, fetch size và chiến lược quản lý Session hợp lý.
+When reading solely for export without mutating entities, combine a read-only transaction, read-only query, fetch size, and an appropriate `Session` management strategy.
 
-## 18. Fetch size là gì?
+## 18. What Is Fetch Size?
 
-`fetchSize` là một **hint** cho JDBC driver về số rows nên fetch theo đợt. Đây không phải `limit` và **không thay đổi tổng số row query trả về**.
+`fetchSize` is a **hint** to the JDBC driver indicating how many rows to fetch per batch. It is not a `limit` and **does not change the total number of rows the query returns**.
 
-Trong Hibernate:
+In Hibernate:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -601,40 +601,40 @@ try (Stream<PurchaseOrder> stream = query.stream()) {
 }
 ~~~
 
-Khái niệm:
+Conceptually:
 
 ~~~text
-Tổng kết quả: 100.000 rows
+Total results: 100,000 rows
 
-fetchSize = 200 (gợi ý)
+fetchSize = 200 (hint)
    |
-   +--> driver có thể fetch ~200 rows/đợt
-   +--> application xử lý tiếp
-   +--> driver fetch đợt kế
+   +--> driver may fetch ~200 rows/batch
+   +--> application processes them
+   +--> driver fetches next batch
    +--> ...
 ~~~
 
-`fetchSize` không phải hợp đồng rằng Java heap chỉ giữ 200 entities, cũng không phải số rows cố định của từng network fetch. Driver có thể bỏ qua hint hoặc dùng cơ chế khác.
+`fetchSize` is neither a contract that the Java heap holds only 200 entities nor a fixed per-network-packet row count. A driver may ignore the hint or use another mechanism.
 
-### Fetch size khác setMaxResults
+### Fetch Size vs. setMaxResults
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `setFetchSize(200)` | Gợi ý cách driver lấy các rows theo đợt. |
-| `setMaxResults(200)` | Giới hạn tổng số kết quả query trả ra cho application. |
-| `setFirstResult(200)` | Bỏ qua một số rows đầu để phân trang theo offset. |
+| `setFetchSize(200)` | Hints how the driver fetches rows in batches. |
+| `setMaxResults(200)` | Limits total query results returned to the application. |
+| `setFirstResult(200)` | Skips leading rows for offset pagination. |
 
-Để đọc **toàn bộ** tập lớn, fetch size có thể hữu ích. Để chỉ lấy **200 rows**, dùng result limit.
+To read an **entire** large set, fetch size can help. To retrieve only **200 rows**, use a result limit.
 
-## 19. Fetch size theo từng JDBC driver
+## 19. Fetch Size by JDBC Driver
 
-Không có một cấu hình streaming đúng cho mọi DB.
+No single streaming configuration works identically across every DB.
 
 ### PostgreSQL JDBC
 
-Với PostgreSQL JDBC, cursor-based fetching thường cần **autocommit bị tắt / transaction còn mở**, ResultSet forward-only và fetch size dương. Nếu autocommit bật, driver có thể lấy toàn bộ kết quả thay vì fetch từng phần theo cursor.
+With the PostgreSQL JDBC driver, cursor-based fetching typically requires **auto-commit disabled / an open transaction**, a forward-only `ResultSet`, and a positive fetch size. When auto-commit is enabled, the driver may fetch the entire result set instead of fetching incrementally via a cursor.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -651,23 +651,23 @@ public void exportOrders() {
 }
 ~~~
 
-Ví dụ Spring transaction phải thực sự active trong khi stream được tiêu thụ. Đừng tự gọi `setAutoCommit(false)` lên một connection do Spring/JTA quản lý; để transaction manager chịu trách nhiệm.
+In Spring, a transaction must actually be active while the stream is consumed. Never call `setAutoCommit(false)` manually on a Spring/JTA-managed connection; let the transaction manager handle it.
 
 ### MySQL Connector/J
 
-Một số chế độ streaming/result cursor của MySQL Connector/J cần **driver properties và fetch-size configuration đặc thù**. Tùy version, chế độ cursor-based fetching có thể yêu cầu `useCursorFetch` kết hợp fetch size dương và server-side prepared statements; có cả legacy streaming behavior khác.
+Some MySQL Connector/J streaming/cursor modes require **specific driver properties and fetch-size configurations**. Depending on version, cursor-based fetching may require `useCursorFetch` combined with a positive fetch size and server-side prepared statements; legacy streaming behaviors also exist.
 
-Không copy một magic fetch-size value cho mọi driver. Đọc tài liệu đúng phiên bản Connector/J và kiểm chứng memory/round trips thực tế.
+Do not copy a magic fetch-size value blindly across drivers. Read the documentation for your exact Connector/J version and verify actual memory and round trips.
 
-### Oracle, SQL Server và các DB khác
+### Oracle, SQL Server, and Other DBs
 
-Driver có cơ chế prefetch/row buffering, cursor support và fetch-size semantics khác nhau. Một số mode không thực sự dùng server cursor; một số cursor giữ transaction/lock lâu.
+Drivers differ in row prefetch/buffering, cursor support, and fetch-size semantics. Some modes do not actually use server-side cursors; some cursors hold transactions/locks open longer.
 
-**Nguyên tắc:** `setFetchSize` là gợi ý; hiệu quả thực tế phải đo trên tổ hợp **Hibernate version + JDBC driver + connection settings + database + transaction mode**.
+**Rule:** `setFetchSize` is a hint; real effectiveness must be measured on your exact combination of **Hibernate version + JDBC driver + connection settings + database + transaction mode**.
 
-## 20. Query.setReadOnly(true) trong Hibernate
+## 20. Query.setReadOnly(true) in Hibernate
 
-Khi chỉ đọc để xuất dữ liệu:
+When reading solely for export:
 
 ~~~java
 Query<PurchaseOrder> query = session.createQuery(
@@ -679,50 +679,50 @@ query.setReadOnly(true);
 query.setFetchSize(200);
 ~~~
 
-Với Hibernate, `setReadOnly(true)` yêu cầu xử lý kết quả query theo read-only entity semantics khi thích hợp, có thể giảm chi phí snapshot/dirty checking.
+In Hibernate, `setReadOnly(true)` instructs the query to handle loaded entities under read-only semantics where applicable, reducing snapshot and dirty-checking overhead.
 
-Nhưng cần phân biệt:
+Still, distinguish carefully:
 
-- **Query read-only** không làm một entity object biến mất khỏi persistence context.
-- Nó không tự tạo transaction read-only ở DB.
-- Nó không đảm bảo mọi association đã load theo cách khác cũng read-only.
-- Khi entity đã nằm trong Session từ trước, trạng thái read-only và dirty checking cần xét theo entity/context cụ thể.
-- Nếu code cố sửa các entity chỉ định read-only, việc cập nhật qua dirty checking có thể không xảy ra như mong đợi.
+- A **read-only query** does not remove entities from the persistence context.
+- It does not create a read-only database transaction by itself.
+- It does not guarantee associations loaded through other paths are also read-only.
+- If an entity was already in the `Session`, read-only state and dirty checking depend on the specific entity/context state.
+- If code tries to mutate entities marked read-only, dirty-checking updates may not occur as expected.
 
-Dùng khi domain thực sự **chỉ đọc**. Không đặt read-only lên một query mà consumer cần thay đổi managed entities rồi trông chờ Hibernate tự flush.
+Use this when the domain flow is truly **read-only**. Do not set read-only on a query whose consumer expects to mutate managed entities and have Hibernate flush changes.
 
-## 21. First-level cache vẫn có thể lớn dần
+## 21. The First-Level Cache Can Still Grow Unbounded
 
-Đây là bẫy quan trọng: JDBC fetch tăng dần không đồng nghĩa Hibernate Session chỉ giữ một entity.
+This is a critical trap: incremental JDBC fetching does not mean the Hibernate `Session` holds only one entity.
 
 ~~~text
-JDBC ResultSet: lấy từng batch
+JDBC ResultSet: fetches in batches
         |
         v
-Hibernate hydrate entity
+Hibernate hydrates entity
         |
         v
-Persistence Context giữ managed entities theo identity
+Persistence Context retains managed entities by identity
         |
         v
-Đọc càng nhiều rows, số managed entities có thể càng tăng
+As more rows are read, managed entity count can keep growing
 ~~~
 
-Nếu stream 500.000 entities trong cùng một Session mà không quản lý persistence context, memory vẫn có thể tăng đáng kể.
+If you stream 500,000 entities within a single `Session` without managing the persistence context, memory can still grow substantially.
 
-Các cách tiếp cận:
+Approaches:
 
-1. Dùng projection/scalar/DTO thay vì entity khi không cần entity lifecycle.
-2. Với vòng lặp dài, `session.clear()` định kỳ nếu an toàn.
-3. `session.detach(entity)` sau khi xử lý từng entity nếu chỉ muốn giải phóng state của entity đó.
-4. Dùng StatelessSession khi phù hợp yêu cầu và semantics.
-5. Chia thành các trang/transactions ngắn hơn.
+1. Use projections/scalars/DTOs instead of entities when entity lifecycle is unnecessary.
+2. In long loops, call `session.clear()` periodically when safe.
+3. Call `session.detach(entity)` after processing each entity if you only want to release that entity's state.
+4. Use `StatelessSession` when appropriate for your requirements and semantics.
+5. Split into smaller pages or shorter transactions.
 
-Cần chọn cách theo ownership, lazy loading, cache và hành vi của pipeline; không gọi clear một cách máy móc.
+Choose based on ownership, lazy loading, caching, and pipeline behavior; do not call `clear()` mechanically.
 
-## 22. Ví dụ scroll và clear định kỳ
+## 22. Example: Scrolling and Clearing Periodically
 
-Một pattern thường dùng trong batch read:
+A common pattern for batch reads:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -758,21 +758,21 @@ try (ScrollableResults<PurchaseOrder> cursor =
 }
 ~~~
 
-`session.clear()` detach **tất cả** managed entities của Session và bỏ pending changes chưa flush. Mẫu này phù hợp khi Session dành riêng cho tác vụ chỉ đọc, không có entity khác cần giữ managed, và code chỉ dùng dữ liệu đã đọc trước khi clear.
+`session.clear()` detaches **all** managed entities in the `Session` and discards unflushed pending changes. This pattern fits when the `Session` is dedicated to a read-only task, no other entities need to stay managed, and code only uses data already read before clearing.
 
-### Rủi ro khi clear
+### Risks of Calling clear()
 
-- Một lazy association chưa khởi tạo có thể bị `LazyInitializationException` nếu consumer truy cập sau khi entity bị detach.
-- Những thay đổi managed entities khác chưa flush sẽ bị bỏ qua.
-- Tham chiếu Java tới entity vẫn tồn tại, chỉ là đã detached; hãy tránh giữ chúng trong collections lâu dài.
-- Một số kiểu fetch plan/result mapping phức tạp cần kiểm tra hành vi với cursor, nhất là khi join collection.
-- Không gọi clear trong Session đang dùng chung bởi luồng nghiệp vụ khác.
+- An uninitialized lazy association can throw `LazyInitializationException` if accessed after detachment.
+- Unflushed changes on other managed entities will be lost.
+- Java references to entities still exist as detached objects; avoid retaining them in long-lived collections.
+- Complex fetch plans or result mappings must be verified with cursors, especially with collection joins.
+- Never call `clear()` in a `Session` shared with other business flows.
 
-Nếu cần phân lập, tạo transaction/Session riêng cho export hoặc chuyển sang DTO projection.
+If isolation is needed, open a separate transaction/`Session` for the export or switch to a DTO projection.
 
-## 23. Detach từng entity thay cho clear toàn Session
+## 23. Detaching Individual Entities Instead of Clearing the Whole Session
 
-Khi muốn chỉ loại bản ghi đã xử lý:
+When you only want to evict processed records:
 
 ~~~java
 try (ScrollableResults<PurchaseOrder> cursor =
@@ -787,13 +787,13 @@ try (ScrollableResults<PurchaseOrder> cursor =
 }
 ~~~
 
-Ưu điểm: không xóa toàn bộ persistence context. Tuy nhiên, các associations đã load và entities khác có thể vẫn được quản lý, nên `detach(order)` không đảm bảo giải phóng tất cả dữ liệu liên quan. Nếu code giữ tham chiếu `order` ở nơi khác, heap vẫn có thể tăng.
+Advantage: does not wipe the entire persistence context. However, loaded associations and other entities may still stay managed, so `detach(order)` does not guarantee releasing all related data. If code keeps references to `order` elsewhere, heap usage can still grow.
 
-Đừng detach trước khi code truy cập lazy associations cần dùng. Một cách thiết kế tốt là chỉ select những scalar fields phục vụ export, giảm nhu cầu load entity đầy đủ.
+Do not detach before code accesses needed lazy associations. A cleaner design is selecting only scalar fields required for export, reducing the need to load full entities.
 
-## 24. Dùng projection để giảm quản lý entity
+## 24. Using Projections to Reduce Entity Management
 
-Nếu chỉ cần ID, số đơn và ngày tạo, thay vì lấy `PurchaseOrder`:
+If only ID, order number, and creation timestamp are needed instead of `PurchaseOrder`:
 
 ~~~java
 record OrderExportRow(
@@ -814,7 +814,7 @@ Query<OrderExportRow> query = session.createQuery(
 );
 ~~~
 
-Trong HQL constructor expression, class DTO phải có constructor tương ứng, và tên đầy đủ phải trỏ đến class thực tế. Record Java có canonical constructor phù hợp.
+In an HQL constructor expression, the DTO class must have a matching constructor, and the fully qualified name must refer to the actual class. Java records provide a matching canonical constructor.
 
 ~~~java
 query.setFetchSize(200);
@@ -828,11 +828,11 @@ try (Stream<OrderExportRow> stream = query.stream()) {
 }
 ~~~
 
-DTO result không tự được quản lý như entity, nên có thể giảm chi phí persistence context/dirty checking. Tuy nhiên, JDBC buffering, Stream resources và các object tạm do consumer tạo vẫn cần quản lý.
+DTO results are not managed as entities, reducing persistence context and dirty-checking overhead. However, JDBC buffering, `Stream` resources, and temporary objects created by the consumer still require management.
 
-## 25. Native SQL cũng có thể đọc bằng stream/scroll
+## 25. Native SQL Can Also Be Read with Stream/Scroll
 
-Native query có thể dùng khi cần SQL database-specific:
+Native queries can be used when database-specific SQL is required:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -861,36 +861,36 @@ try (Stream<Object[]> stream = query.stream()) {
 }
 ~~~
 
-Hỗ trợ typed native result/query overload, scalar conversion và `Object[]` shape khác nhau theo Hibernate version/dialect. Trong mã production, dùng scalar mapping/DTO mapping rõ ràng nếu cần tránh cast thủ công.
+Support for typed native results/query overloads, scalar conversions, and `Object[]` shapes varies across Hibernate versions and dialects. In production code, use explicit scalar or DTO mappings if needed to avoid manual casts.
 
-Nếu query native chỉ SELECT vài scalar columns, Hibernate không cần đưa mỗi row thành managed entity, có thể phù hợp hơn cho xuất dữ liệu dài.
+When a native query only `SELECT`s a few scalar columns, Hibernate does not need to turn each row into a managed entity, making it well suited for long exports.
 
-## 26. Đừng dùng Java Stream operations làm materialize trở lại
+## 26. Do Not Use Java Stream Operations That Re-Materialize Everything
 
-Một số terminal/intermediate operations yêu cầu giữ nhiều phần tử trong memory:
+Some terminal or intermediate operations force retaining many elements in memory:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.stream()) {
     List<PurchaseOrder> all = stream.toList();
-    // Vẫn materialize toàn bộ kết quả vào một List.
+    // Still materializes the entire result set into a List.
 }
 ~~~
 
-Tương tự, các phép:
+Similarly, operations like:
 
-- `sorted()` trong Java sau khi fetch.
-- `distinct()` khi cần theo dõi các giá trị đã thấy.
+- `sorted()` in Java after fetching.
+- `distinct()` when it must track seen values.
 - `collect(groupingBy(...))`.
 - `collect(toList())`.
 - `toArray()`.
 
-có thể làm tăng memory đáng kể tùy dataset.
+can increase memory substantially depending on dataset size.
 
-**Ưu tiên đẩy filter, ORDER BY, DISTINCT và aggregate phù hợp xuống SQL/HQL** để DB xử lý. Với export, dùng từng row để ghi ra Writer/OutputStream theo kiểu streaming thay vì gom thành một collection lớn.
+**Push filters, `ORDER BY`, `DISTINCT`, and appropriate aggregates down into SQL/HQL** so the DB handles them. For exports, stream each row directly to a `Writer`/`OutputStream` instead of accumulating a large collection.
 
-## 27. Query ORDER BY rất quan trọng khi stream
+## 27. Query ORDER BY Matters When Streaming
 
-Nếu mục tiêu là export theo thời gian hoặc ID:
+If exporting chronologically or by ID:
 
 ~~~sql
 select o
@@ -898,28 +898,28 @@ from PurchaseOrder o
 order by o.createdAt asc, o.id asc
 ~~~
 
-Không có `order by`, database không bảo đảm thứ tự rows. Khi nhiều đơn có cùng `createdAt`, thêm unique tie-breaker `id` cho kết quả ổn định hơn.
+Without `order by`, the database does not guarantee row order. When multiple orders share `createdAt`, adding a unique tie-breaker `id` produces deterministic ordering.
 
-Với các tác vụ có checkpoint/resume, thứ tự xác định là điều kiện quan trọng để biết đã xử lý tới đâu. Tuy nhiên, sort có thể buộc database thực hiện sort lớn hoặc giữ state bên DB. Index phù hợp với filter/sort giúp tránh chi phí không cần thiết, cần đo execution plan.
+For jobs with checkpoint/resume support, deterministic ordering is essential to know how far processing has progressed. However, sorting can force the database to run large sorts or hold DB-side state. Matching indexes for filters and sorts avoid unnecessary cost; check execution plans.
 
-Đừng gọi `stream.sorted(...)` nếu có thể dùng `order by` trong HQL; điều đó thường làm tiêu tốn memory ở JVM.
+Do not call `stream.sorted(...)` when `order by` in HQL can do it; Java-side sorting consumes JVM memory.
 
-## 28. Stream khác pagination
+## 28. Stream vs. Pagination
 
-| Đặc điểm | Stream/scroll dài | Phân trang |
+| Aspect | Long-lived Stream/Scroll | Pagination |
 |---|---|---|
-| Thời gian giữ query resources | Có thể suốt tác vụ. | Mỗi page có query riêng ngắn hơn. |
-| Transaction | Thường phải tồn tại trong khi tiêu thụ cursor. | Có thể chia thành transactions nhỏ. |
-| Retry từ giữa | Cần checkpoint riêng, cursor cũ có thể mất. | Dễ dùng keyset cursor hoặc page token. |
-| Memory nếu xử lý tốt | Có thể thấp. | Bị giới hạn bởi page size. |
-| Tính nhất quán snapshot | Phụ thuộc transaction isolation/cursor. | Có thể khác nhau giữa các pages nếu dữ liệu thay đổi. |
-| Độ phức tạp | Resource closure, driver behavior, L1 cache. | Chọn pagination strategy, stable order. |
+| Query resource hold time | Potentially the entire job. | Each page runs a shorter query. |
+| Transaction | Usually must stay open during cursor consumption. | Can be split into short transactions. |
+| Mid-job retry | Needs custom checkpoints; old cursor may be lost. | Easy with keyset cursor or page token. |
+| Memory if handled well | Can be low. | Bounded by page size. |
+| Snapshot consistency | Depends on transaction isolation/cursor. | Can vary between pages if data changes. |
+| Complexity | Resource closing, driver behavior, L1 cache. | Choosing pagination strategy, stable order. |
 
-Streaming hợp với xử lý tuyến tính không quá dài và môi trường kiểm soát được connection/transaction. Pagination hợp với tác vụ dài, retryable, hoặc hệ thống có connection pool cần bảo đảm fairness cho nhiều requests.
+Streaming suits linear jobs that are not excessively long in environments with controlled connections/transactions. Pagination suits long-running, retryable jobs, or systems needing connection-pool fairness across concurrent requests.
 
-## 29. Offset pagination và giới hạn của nó
+## 29. Offset Pagination and Its Limits
 
-Đọc từng trang:
+Reading page by page:
 
 ~~~java
 int pageSize = 500;
@@ -949,11 +949,11 @@ while (true) {
 }
 ~~~
 
-Mỗi query trả tối đa `pageSize` DTO rows, nên memory dễ giới hạn hơn nếu không giữ references. Nhưng OFFSET sâu có thể tốn chi phí bỏ qua rows. Ngoài ra, khi rows được chèn/xóa giữa các page requests, có thể có duplicate/missing rows.
+Each query returns at most `pageSize` DTO rows, making memory easier to bound if references are not retained. However, deep `OFFSET` values pay a cost skipping rows. Moreover, rows inserted or deleted between pages can cause duplicates or skipped rows.
 
-## 30. Keyset pagination cho tác vụ dài
+## 30. Keyset Pagination for Long-Running Jobs
 
-Nếu ID tăng dần, một phương án dễ checkpoint:
+If IDs increase monotonically, an easily checkpointed approach:
 
 ~~~java
 long lastId = 0L;
@@ -984,34 +984,34 @@ while (true) {
         lastId = row.id();
     }
 
-    // Có thể persist checkpoint lastId khi batch được xác nhận.
+    // Can persist checkpoint lastId once the batch is confirmed.
 }
 ~~~
 
-Keyset pagination giảm chi phí OFFSET sâu và dễ resume sau khi ứng dụng crash. Nhưng nó **không tự tạo một snapshot bất biến**: rows được insert/update/delete trong khi chạy vẫn có thể ảnh hưởng kết quả. Nếu yêu cầu một snapshot nhất quán, cần thiết kế transaction isolation, cutoff timestamp/version hoặc snapshot/export strategy phù hợp.
+Keyset pagination avoids deep `OFFSET` costs and resumes cleanly after crashes. Still, it **does not automatically provide an immutable snapshot**: rows inserted/updated/deleted mid-run can still affect results. If a consistent snapshot is needed, design appropriate transaction isolation, cutoff timestamps/versions, or snapshot/export strategies.
 
-Nếu ID có thể âm hoặc không tăng như mong muốn, không bắt đầu mặc định bằng 0; dùng cursor nullable hoặc mốc theo domain.
+If IDs can be negative or non-monotonic, do not start at 0 by default; use a nullable cursor or domain-appropriate marker.
 
-## 31. Transaction kéo dài khi stream
+## 31. Long-Lived Transactions When Streaming
 
-Cursor thường cần database connection và transaction còn mở trong suốt thời gian tiêu thụ. Với export kéo dài hàng chục phút, điều này có thể:
+Cursors typically require the database connection and transaction to stay open throughout consumption. For exports lasting tens of minutes, this can:
 
-- Giữ connection pool slot lâu.
-- Giữ transaction snapshot lâu.
-- Tăng áp lực database (ví dụ MVCC cleanup/vacuum trên PostgreSQL tùy isolation và active snapshots).
-- Tạo nguy cơ timeout, network disconnect hoặc cursor bị hủy.
-- Tăng nguy cơ lock contention nếu query có lock clause.
-- Làm các requests khác chờ connection khi pool nhỏ.
+- Hold a connection pool slot for a long time.
+- Hold a transaction snapshot open for a long time.
+- Increase database pressure (e.g., MVCC cleanup/vacuum in PostgreSQL depending on isolation and active snapshots).
+- Risk timeouts, network drops, or cursor termination.
+- Increase lock contention if the query uses lock clauses.
+- Starve other requests waiting for connections in small pools.
 
-Không nên cố giải quyết mọi tác vụ lớn bằng một Stream chạy hàng giờ. Nếu công việc có thể chia, dùng keyset pagination với transaction ngắn, checkpoint và retry.
+Do not try to solve every large job with a multi-hour `Stream`. When work can be partitioned, use keyset pagination with short transactions, checkpoints, and retries.
 
-### Đọc từ một snapshot
+### Reading from a Snapshot
 
-Nếu nghiệp vụ cần “danh sách đơn tại thời điểm T”, phải nêu rõ tiêu chí snapshot. Một transaction REPEATABLE READ trên DB hỗ trợ có thể cung cấp snapshot nhất quán trong transaction, nhưng giữ transaction lâu có chi phí. Một giải pháp khác là tạo snapshot/export job với cutoff/revision/bảng staging. Cân nhắc consistency, resource usage và khả năng retry, không chỉ lượng RAM.
+If the business requires "orders as of time T", define the snapshot criterion explicitly. A `REPEATABLE READ` transaction on supporting DBs can provide an intra-transaction snapshot, but holding transactions open long has costs. Another approach is creating a snapshot/export job with a cutoff, revision, or staging table. Weigh consistency, resource usage, and retryability—not just RAM.
 
-## 32. Không dùng parallel() trên query stream
+## 32. Do Not Use parallel() on a Query Stream
 
-Sai hướng:
+Wrong approach:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.stream()) {
@@ -1019,23 +1019,23 @@ try (Stream<PurchaseOrder> stream = query.stream()) {
 }
 ~~~
 
-Hibernate `Session`/JPA `EntityManager` không thread-safe; JDBC ResultSet/cursor thông thường cũng không phù hợp để nhiều threads truy cập cùng một query stream.
+Hibernate `Session`/JPA `EntityManager` are not thread-safe; standard JDBC `ResultSet`/cursors are likewise unsafe for multi-threaded access over the same query stream.
 
-Ngay cả khi Java Stream cho phép chuyển pipeline thành parallel, việc xử lý entity cùng Session trên nhiều threads có thể gây race conditions, lazy loading lỗi hoặc truy cập JDBC sai.
+Even though Java `Stream` lets you switch the pipeline to parallel, processing entities tied to the same `Session` across threads causes race conditions, broken lazy loading, and invalid JDBC access.
 
-Nếu muốn xử lý song song:
+If parallel processing is desired:
 
-1. Đọc dữ liệu thành **DTO bất biến, độc lập Session** theo batch vừa phải.
-2. Đóng cursor/transaction hoặc tách rõ ownership.
-3. Giao các DTO batches cho worker threads.
-4. Mỗi worker mở transaction/EntityManager riêng khi cần truy cập DB.
-5. Điều tiết concurrency/backpressure để tránh ngập CPU, memory và connection pool.
+1. Read data into **immutable, Session-independent DTOs** in moderate batches.
+2. Close the cursor/transaction or separate ownership cleanly.
+3. Hand DTO batches to worker threads.
+4. Each worker opens its own transaction/`EntityManager` if DB access is needed.
+5. Throttle concurrency/backpressure to avoid exhausting CPU, memory, and connection pools.
 
-Không chia sẻ Session giữa các threads.
+Never share a `Session` across threads.
 
-## 33. Tránh lazy loading không kiểm soát trong vòng lặp
+## 33. Avoiding Uncontrolled Lazy Loading in Loops
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.stream()) {
@@ -1046,16 +1046,16 @@ try (Stream<PurchaseOrder> stream = query.stream()) {
 }
 ~~~
 
-Nếu `customer` là LAZY, mỗi row có thể kích hoạt thêm SELECT, dẫn đến N+1 queries. Với 100.000 rows, đây có thể trở thành 100.001 SQL statements hoặc nhiều hơn.
+If `customer` is `LAZY`, every row can trigger an extra `SELECT`, causing N+1 queries. Over 100,000 rows, this can become 100,001 SQL statements or more.
 
-Các lựa chọn:
+Options:
 
-- Dùng projection join trực tiếp những columns cần export.
-- Dùng entity graph/batch fetching nếu phù hợp và đã kiểm tra.
-- Với to-one association, cân nhắc join fetch trong query khi không làm tăng cardinality.
-- Đối với collection fetch joins, **tránh kết hợp bừa với stream/scroll** vì result rows nhân bản, hydration/collection assembly phức tạp và có thể có giới hạn theo Hibernate version.
+- Use a projection joining the exact columns needed for export.
+- Use entity graphs/batch fetching if suitable and tested.
+- For to-one associations, consider `join fetch` in the query when it does not multiply cardinality.
+- For collection fetch joins, **avoid combining them arbitrarily with stream/scroll**, because result rows multiply, collection assembly is complex, and Hibernate versions impose restrictions.
 
-Ví dụ DTO join:
+DTO join example:
 
 ~~~java
 record OrderCustomerRow(Long id, String customerName) {}
@@ -1073,11 +1073,11 @@ Query<OrderCustomerRow> query = session.createQuery(
 );
 ~~~
 
-Giữ projection tập trung vào dữ liệu cần xử lý, không kích hoạt lazy loading sau khi entity đã bị detach.
+Keep projections focused on the data being processed without triggering lazy loading after entities are detached.
 
-## 34. Vì sao collection fetch join không hợp với stream/scroll?
+## 34. Why Collection Fetch Joins Do Not Mix Well with Stream/Scroll
 
-Giả sử đơn hàng có nhiều dòng chi tiết:
+Suppose an order has multiple detail lines:
 
 ~~~sql
 select distinct o
@@ -1086,19 +1086,19 @@ join fetch o.lines
 order by o.id
 ~~~
 
-Ở mức SQL, mỗi `PurchaseOrder` có thể xuất hiện nhiều rows, tương ứng với từng `OrderLine`. Hibernate phải tổng hợp rows thành collections, xử lý identity/deduplication và đảm bảo một parent collection được hoàn chỉnh.
+At the SQL level, each `PurchaseOrder` can span multiple rows corresponding to each `OrderLine`. Hibernate must aggregate rows into collections, handle identity/deduplication, and ensure each parent collection is complete.
 
-Một cursor forward-only theo từng row **không** tự tương đương một luồng entity parent đã được hydrate hoàn chỉnh với tất cả child rows. Hibernate có thể không hỗ trợ hoặc cảnh báo các tổ hợp stream/scroll với collection fetch join; các phiên bản mới hơn có thể hạn chế thêm.
+A row-by-row forward-only cursor **does not** naturally equate to a stream of fully hydrated parent entities with all child rows. Hibernate may disallow or warn on combinations of stream/scroll with collection fetch joins; newer versions may restrict this further.
 
-Hướng an toàn hơn cho export:
+Safer approaches for exports:
 
-- Query trực tiếp flat DTO rows (`orderId`, `lineId`, `sku`...) rồi nhóm theo thứ tự trong consumer với bộ nhớ giới hạn.
-- Dùng keyset pagination trên IDs của parent rồi query children theo batch.
-- Tránh giữ toàn bộ parent + collection graph cho hàng trăm nghìn parent.
+- Query flat DTO rows (`orderId`, `lineId`, `sku`, ...) and group in order inside the consumer with bounded memory.
+- Use keyset pagination on parent IDs and query children in batches.
+- Avoid holding full parent + collection graphs for hundreds of thousands of parents.
 
-## 35. Xử lý ngoại lệ khi đang đọc
+## 35. Handling Exceptions While Reading
 
-Dòng thứ 10.000 có thể làm consumer ném exception:
+Row 10,000 might cause the consumer to throw an exception:
 
 ~~~java
 try (Stream<PurchaseOrder> stream = query.stream()) {
@@ -1111,19 +1111,19 @@ try (Stream<PurchaseOrder> stream = query.stream()) {
 }
 ~~~
 
-`try-with-resources` vẫn gọi `stream.close()` khi exception được ném. Nhưng các câu hỏi nghiệp vụ khác vẫn tồn tại:
+`try-with-resources` still invokes `stream.close()` when an exception is thrown. Still, business questions remain:
 
-- Transaction có bị rollback không? Tùy transaction manager, exception type và cấu hình rollback.
-- CSV/file/output bên ngoài DB đã ghi một phần có cần xóa không?
-- Có thể retry từ row nào để tránh duplicate không?
-- Có cần đóng Writer/OutputStream không?
-- Nếu JDBC driver bị ngắt kết nối, Session còn dùng tiếp được không?
+- Will the transaction roll back? Depends on transaction manager, exception type, and rollback rules.
+- Must partially written CSV/files/external output be deleted?
+- From which row can retries resume without duplicates?
+- Must the `Writer`/`OutputStream` be closed?
+- If the JDBC driver disconnected, is the `Session` still usable?
 
-Đừng tiếp tục dùng Session sau một exception JDBC/Hibernate nghiêm trọng mà chưa xử lý transaction/Session lifecycle theo hướng dẫn provider. Thường cần rollback rồi kết thúc unit of work.
+Never keep using a `Session` after a serious JDBC/Hibernate exception without handling transaction/`Session` lifecycle per provider guidance. Usually you must roll back and terminate the unit of work.
 
-## 36. Đóng stream không đồng nghĩa rollback/commit
+## 36. Closing a Stream Does Not Equal Rollback/Commit
 
-Ví dụ application-managed transaction:
+Application-managed transaction example:
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -1151,19 +1151,19 @@ try {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- Inner try đóng Stream.
-- `commit()/rollback()` giải quyết transaction.
-- `em.close()` giải quyết application-managed EntityManager.
+- The inner `try` closes the `Stream`.
+- `commit()`/`rollback()` settles the transaction.
+- `em.close()` closes the application-managed `EntityManager`.
 
-Nếu Stream close gây exception, catch/finally vẫn thực hiện cleanup. Code thực tế cần xử lý exception hơn nữa khi rollback/close thất bại, nhưng **ownership giữa ba tài nguyên là riêng biệt**.
+If closing the `Stream` throws an exception, `catch`/`finally` still executes cleanup. Production code should handle exceptions if rollback/close itself fails, yet **ownership across the three resources remains distinct**.
 
-Với container-managed/Spring-managed EntityManager, không tự gọi `em.close()`; để framework đóng đúng scope.
+With container-managed or Spring-managed `EntityManager`, do not call `em.close()` yourself; let the framework close it per scope.
 
-## 37. Đóng tài nguyên theo thứ tự ngược khi tự mở Session
+## 37. Closing Resources in Reverse Order When Opening a Session Manually
 
-Nếu tự tạo Hibernate Session và transaction:
+When opening a Hibernate `Session` and transaction manually:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -1195,15 +1195,15 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Mẫu minh họa transaction phải bao phủ thời gian cursor được đọc, cursor được đóng trước commit, Session được đóng sau cùng. API kiểm tra transaction status có thể khác theo Hibernate version; trong production cần dùng phương thức/status enum phù hợp với phiên bản đã chọn.
+This illustrates that the transaction spans cursor consumption, the cursor closes before `commit`, and the `Session` closes last. Transaction status check APIs may vary across Hibernate versions; in production, use the method/status enum matching your chosen version.
 
-Không giữ Session mở ngoài try block nếu không có chủ sở hữu chịu trách nhiệm đóng.
+Never leave a `Session` open outside a `try` block without a clear owner responsible for closing it.
 
-## 38. Cách đóng Stream trong REST export
+## 38. Closing Streams in REST Exports
 
-Giả sử Controller trả một streaming HTTP response. Với một số framework, callback ghi response có thể chạy **sau khi transaction của controller/service đã kết thúc**.
+Suppose a Controller returns a streaming HTTP response. In some frameworks, the response-writing callback executes **after the controller/service transaction has already ended**.
 
-Dễ sai:
+Easy mistake:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1212,95 +1212,95 @@ public Stream<PurchaseOrder> getOrdersForResponse() {
 }
 ~~~
 
-Nếu trả Stream trực tiếp, có nguy cơ cursor sống lâu hơn transaction.
+Returning a `Stream` directly risks the cursor outliving the transaction.
 
-Một thiết kế an toàn hơn:
+Safer designs:
 
-- Tạo transaction trong **thời điểm callback thực sự chạy** nếu framework hỗ trợ và bạn kiểm soát được lifecycle.
-- Hoặc dùng service export theo batches, mỗi batch có transaction ngắn, ghi ra response writer theo backpressure.
-- Đảm bảo Stream/cursor đóng ở cùng callback với nơi mở.
-- Dừng đọc và đóng resources khi client ngắt kết nối; không giữ connection chờ output chậm vô thời hạn.
+- Start the transaction **when the callback actually executes** if the framework supports it and you control the lifecycle.
+- Or export in batches via a service, each batch in a short transaction, writing to the response writer with backpressure.
+- Ensure the `Stream`/cursor closes in the same callback where it is opened.
+- Stop reading and close resources if the client disconnects; never hold connections waiting indefinitely on a slow output stream.
 
-Ví dụ pseudocode Spring:
+Spring pseudocode example:
 
 ~~~java
 StreamingResponseBody body = outputStream -> {
-    // Gọi service tự quản lý transaction và stream bên trong callback.
+    // Call a service that manages its own transaction and stream inside the callback.
     exportService.writeCsvTo(outputStream);
 };
 ~~~
 
-Đảm bảo `exportService.writeCsvTo()` là method có transaction active trong lúc tiêu thụ query; các proxy/call paths của Spring phải được cấu hình đúng. Đừng viết JDBC stream trong controller method rồi trả về sau khi transaction đã đóng.
+Ensure `exportService.writeCsvTo()` executes with an active transaction while consuming the query; Spring proxy/invocation paths must be configured properly. Do not open a JDBC stream inside a controller method and return it after the transaction closes.
 
-## 39. Backpressure: consumer chậm kéo dài connection
+## 39. Backpressure: Slow Consumers Hold Connections Open
 
-Dù Hibernate lấy rows hiệu quả, nếu consumer làm việc chậm:
+Even if Hibernate fetches rows efficiently, if the consumer works slowly:
 
 ~~~java
 stream.forEach(order -> {
-    remoteApi.send(order);  // Có thể mất vài trăm ms mỗi row.
+    remoteApi.send(order);  // Can take hundreds of ms per row.
 });
 ~~~
 
-thì connection/cursor DB có thể bị giữ trong lúc chờ network. Điều này dễ cạn pool khi nhiều tasks chạy đồng thời.
+the DB connection/cursor stays held open while waiting on the network. This easily exhausts the pool when multiple tasks run concurrently.
 
-Các giải pháp:
+Solutions:
 
-1. Tách **đọc DB theo batch** khỏi việc gọi remote API.
-2. Chuyển DTO batch vào queue có giới hạn kích thước (bounded queue).
-3. Đóng DB cursor/transaction trước khi thực hiện công việc tốn thời gian nếu có thể.
-4. Dùng outbox hoặc job queue khi cần bảo đảm delivery.
-5. Tạo checkpoint để retry thay vì giữ transaction mở hàng giờ.
+1. Decouple **batched DB reads** from remote API calls.
+2. Push DTO batches into a bounded queue.
+3. Close the DB cursor/transaction before executing slow external work whenever possible.
+4. Use an outbox or job queue when delivery guarantees are needed.
+5. Persist checkpoints for retries rather than holding transactions open for hours.
 
-Không dùng unbounded queue để “cứu” việc giữ cursor: nó có thể chuyển vấn đề sang out-of-memory ở JVM.
+Never use an unbounded queue to "solve" holding cursors open: that merely trades connection exhaustion for a JVM `OutOfMemoryError`.
 
-## 40. JDBC timeouts và hủy giữa chừng
+## 40. JDBC Timeouts and Mid-Stream Cancellation
 
-Dữ liệu lớn dễ bị ảnh hưởng bởi:
+Large reads are vulnerable to:
 
-- Statement/query timeout.
-- Network/socket timeout.
-- Transaction timeout.
-- Connection pool lifetime/idle timeout.
-- DB server cursor timeout và session termination.
+- Statement/query timeouts.
+- Network/socket timeouts.
+- Transaction timeouts.
+- Connection pool max-lifetime/idle timeouts.
+- DB server cursor timeouts and session termination.
 - Client cancellation.
 
-Hibernate Query có API cấu hình query timeout trong những phiên bản phù hợp, hoặc có thể dùng JPA query hint tùy provider:
+Hibernate `Query` provides a query timeout configuration API in supporting versions, or JPA query hints can be used depending on provider:
 
 ~~~java
-query.setTimeout(60); // Hibernate Query API: đơn vị thường là giây.
+query.setTimeout(60); // Hibernate Query API: unit is usually seconds.
 ~~~
 
-Không được nhầm với `jakarta.persistence.query.timeout`, thường được định nghĩa theo **mili-giây** trong JPA hints; hiệu lực phụ thuộc provider/driver/database.
+Do not confuse this with `jakarta.persistence.query.timeout`, which is normally defined in **milliseconds** in JPA hints; enforcement depends on provider, driver, and database.
 
-Khi timeout hoặc cancel, `try-with-resources` vẫn cần bảo đảm đóng cursor/Stream. Transaction có thể phải rollback. Không mặc định stream đang mở có thể tiếp tục sử dụng sau JDBC exception.
+On timeout or cancellation, `try-with-resources` must still close the cursor/`Stream`. The transaction may need to roll back. Never assume an open stream remains usable after a JDBC exception.
 
-## 41. Stream và quản lý connection pool
+## 41. Streams and Connection Pool Management
 
-Một application có pool 10 JDBC connections. Nếu 10 concurrent exports, mỗi export giữ connection 20 phút, các requests khác có thể phải chờ dù CPU còn rảnh.
+An application has a pool of 10 JDBC connections. If 10 concurrent exports each hold a connection for 20 minutes, other requests may block even when CPU is idle.
 
-Để tránh:
+To avoid this:
 
-- Giới hạn số concurrent streaming jobs.
-- Đặt giới hạn tổng thời gian job/connection và theo dõi.
-- Dùng pagination nếu mỗi job lâu.
-- Dùng dedicated worker pool/datasource hoặc scheduling phù hợp.
-- Chuyển report lớn sang background job có quản lý queue khi sản phẩm yêu cầu.
-- Quan sát connection acquisition time, active/idle pool metrics, DB active sessions và cursor count.
+- Limit concurrent streaming jobs.
+- Enforce maximum job/connection durations and monitor them.
+- Use pagination if each job runs long.
+- Use a dedicated worker pool/datasource or scheduling when appropriate.
+- Offload large reports to queue-managed background jobs when the product allows.
+- Observe connection acquisition time, active/idle pool metrics, DB active sessions, and open cursor counts.
 
-Streaming tiết kiệm heap có thể **đánh đổi bằng thời gian chiếm connection**. Phải tối ưu cả ứng dụng lẫn DB, không chỉ một tài nguyên.
+Saving heap via streaming can **trade off against connection hold time**. Optimize both application and DB, not just a single resource.
 
-## 42. Đếm số row và hiển thị tiến độ
+## 42. Counting Rows and Showing Progress
 
-Khi cần progress bar, không nên bắt Stream materialize chỉ để đếm:
+When displaying a progress bar, do not force a `Stream` to iterate everything solely to count:
 
 ~~~java
 long count = query.getResultStream().count();
 ~~~
 
-`count()` là terminal operation và sẽ tiêu thụ Stream; phải đóng Stream, đồng thời làm DB/JDBC/ORM phải đọc kết quả thay vì tận dụng `COUNT(*)`.
+`count()` is a terminal operation that consumes the `Stream`; the stream still must be closed, and the DB/JDBC/ORM must read all results instead of leveraging `COUNT(*)`.
 
-Nếu cần tổng số bản ghi, chạy aggregate query riêng:
+If you need a total record count, run a separate aggregate query:
 
 ~~~java
 Long total = entityManager.createQuery(
@@ -1315,9 +1315,9 @@ Long total = entityManager.createQuery(
 .getSingleResult();
 ~~~
 
-Sau đó Stream query dùng cùng predicate để xử lý rows. Lưu ý tổng COUNT và số rows export có thể khác nếu dữ liệu thay đổi giữa hai truy vấn; điều đó phụ thuộc isolation/snapshot.
+Then run the `Stream` query with the same predicate to process rows. Note that total `COUNT` and exported row count can differ if data changes between the two queries; that depends on isolation/snapshot behavior.
 
-Cập nhật tiến độ theo batch thay vì log từng row:
+Report progress in batches rather than logging every row:
 
 ~~~java
 long processed = 0;
@@ -1333,43 +1333,43 @@ try (ScrollableResults<PurchaseOrder> cursor =
 }
 ~~~
 
-## 43. Đọc hết dữ liệu có nghĩa mọi row đều được xử lý đúng?
+## 43. Does Reading Everything Mean Every Row Was Processed Correctly?
 
-Không hẳn. Khi xuất dữ liệu hoặc đồng bộ:
+Not necessarily. During exports or syncs:
 
-- Một row có thể được đọc nhưng ghi file/remote API thất bại.
-- Consumer có thể gặp exception sau khi đã tạo partial output.
-- App crash sau row N nhưng trước khi ghi checkpoint.
-- Retry có thể đọc lại rows đã gửi trước.
-- Concurrent changes có thể làm snapshot khác giữa lần retry.
+- A row may be read while writing to a file or remote API fails.
+- The consumer may throw an exception after generating partial output.
+- The app may crash after row N before saving a checkpoint.
+- Retries may re-read rows sent earlier.
+- Concurrent changes may alter the snapshot between retries.
 
-Do đó, Stream/ScrollableResults **chỉ giải quyết cơ chế đọc kết quả**, không tự cung cấp exactly-once processing, transactional outbox hay resumable export.
+Thus, `Stream`/`ScrollableResults` **only solves the result-reading mechanism**; it does not provide exactly-once processing, a transactional outbox, or resumable exports by itself.
 
-Với tác vụ cần retry, dùng idempotent writes, checkpoint theo unique key, batch boundaries rõ và kiểm tra transaction của từng bước.
+For retryable jobs, use idempotent writes, unique-key checkpoints, clear batch boundaries, and verify transactions at each step.
 
-## 44. Quy trình quyết định: stream, scroll hay pagination?
+## 44. Decision Flow: Stream, Scroll, or Pagination?
 
 ~~~mermaid
 flowchart TD
-    A["Cần đọc nhiều kết quả"] --> B{"Tập nhỏ, RAM đủ?"}
-    B -- "Có" --> C["getResultList()"]
-    B -- "Không" --> D{"Cần checkpoint/retry, job rất dài?"}
-    D -- "Có" --> E["Keyset pagination + batches"]
-    D -- "Không" --> F{"Cần điều khiển cursor rõ ràng?"}
-    F -- "Có" --> G["ScrollableResults + FORWARD_ONLY"]
-    F -- "Không" --> H["Query Stream"]
+    A["Need to read many results"] --> B{"Small set, RAM sufficient?"}
+    B -- "Yes" --> C["getResultList()"]
+    B -- "No" --> D{"Need checkpoints/retries, very long job?"}
+    D -- "Yes" --> E["Keyset pagination + batches"]
+    D -- "No" --> F{"Need explicit cursor control?"}
+    F -- "Yes" --> G["ScrollableResults + FORWARD_ONLY"]
+    F -- "No" --> H["Query Stream"]
     G --> I["Transaction + fetchSize + readOnly"]
     H --> I
     I --> J["try-with-resources"]
-    J --> K["Chọn DTO / clear / detach khi cần"]
-    K --> L["Đo memory, connection, DB cursor"]
+    J --> K["Choose DTO / clear / detach as needed"]
+    K --> L["Measure memory, connections, DB cursors"]
 ~~~
 
-Chọn theo **độ dài tác vụ, khả năng retry, thời gian giữ transaction, bộ nhớ, tính nhất quán và nhu cầu điều khiển cursor**.
+Choose based on **job duration, retryability, transaction hold time, memory, consistency, and cursor control needs**.
 
-## 45. Ví dụ hoàn chỉnh: HQL Stream xuất CSV bằng DTO
+## 45. Complete Example: HQL Stream Exporting CSV with DTOs
 
-Giả sử đã khai báo:
+Suppose you have declared:
 
 ~~~java
 package com.example.reporting;
@@ -1382,7 +1382,7 @@ public record OrderCsvRow(
 ) {}
 ~~~
 
-Ví dụ service Spring:
+Spring service example:
 
 ~~~java
 @Service
@@ -1415,7 +1415,7 @@ public class OrderCsvExportService {
             stream.forEach(row -> writeCsvRow(target, row));
         }
 
-        // Writer do caller sở hữu nên không tự đóng ở đây.
+        // Writer is owned by caller, so do not close it here.
     }
 
     private void writeCsvRow(Writer target, OrderCsvRow row) {
@@ -1440,17 +1440,17 @@ public class OrderCsvExportService {
 }
 ~~~
 
-Mẫu minh họa:
+Pattern highlights:
 
-- DTO projection tránh hydrate managed entity đầy đủ.
-- `setFetchSize(250)` chỉ là hint cho JDBC driver.
-- Stream được mở/đọc/đóng trong transaction.
-- Writer là resource do caller sở hữu; service không đóng Writer.
-- Escape dấu nháy trong CSV giúp giữ field chứa dấu phẩy, quote, xuống dòng đúng định dạng CSV theo quy ước phổ biến.
+- DTO projection avoids hydrating full managed entities.
+- `setFetchSize(250)` is only a hint to the JDBC driver.
+- The `Stream` is opened, read, and closed inside the transaction.
+- The `Writer` belongs to the caller; the service does not close it.
+- Quote escaping in CSV formats fields containing commas, quotes, or newlines per standard CSV rules.
 
-**Lưu ý CSV injection:** Nếu dữ liệu CSV lấy từ user input và được mở bằng spreadsheet software, các cell bắt đầu bằng công thức (`=`, `+`, `-`, `@`) có thể bị ứng dụng bảng tính diễn giải. CSV escaping không tự chống formula injection; cần chính sách encode/sanitize riêng nếu export cho Excel/Sheets và dữ liệu không đáng tin cậy.
+**CSV injection note:** If CSV fields originate from user input and are opened in spreadsheet software, cells starting with formula characters (`=`, `+`, `-`, `@`) may be evaluated by the spreadsheet app. Standard CSV escaping does not prevent formula injection; apply a dedicated encoding/sanitization policy when exporting untrusted data for Excel/Sheets.
 
-## 46. Ví dụ hoàn chỉnh: scroll và quản lý entity context
+## 46. Complete Example: Scrolling and Managing the Entity Context
 
 ~~~java
 @Service
@@ -1497,203 +1497,203 @@ public class OrderAuditService {
     }
 
     private void checkInvariant(PurchaseOrder order) {
-        // Chỉ đọc các thuộc tính scalar đã hydrate.
+        // Read only already-hydrated scalar properties.
     }
 }
 ~~~
 
-Mẫu này giả định transaction/Session dùng riêng cho audit và không có pending changes cần giữ. `session.clear()` trong một persistence context chung với thao tác khác có thể gây mất thay đổi chưa flush; khi đó cần tách Session, dùng projection hoặc detach phù hợp.
+This pattern assumes a dedicated transaction/`Session` for auditing with no pending writes to keep. Calling `session.clear()` in a persistence context shared with other operations can discard unflushed edits; in that case, isolate the `Session`, use projections, or detach selectively.
 
-Nếu audit kéo dài quá lâu, chuyển sang keyset pagination và transaction theo batch thay vì giữ một cursor duy nhất.
+If the audit runs very long, switch to keyset pagination and batched transactions instead of holding one cursor open.
 
-## 47. Lỗi thường gặp
+## 47. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Connection pool cạn dần | Stream/ScrollableResults không đóng; export giữ connection quá lâu. | `try-with-resources`; giới hạn concurrency; pagination. |
-| `LazyInitializationException` | Stream được tiêu thụ sau khi Session/transaction đã đóng, hoặc entity đã detach. | Tiêu thụ trong scope hợp lệ; dùng DTO cho dữ liệu cần. |
-| RAM vẫn tăng dù dùng stream | Driver buffer rows hoặc Hibernate first-level cache giữ entities. | Fetch size/driver config; DTO; detach/clear; chia trang. |
-| `OutOfMemoryError` khi `collect(toList())` | Materialize toàn bộ Stream. | Xử lý từng row, không gom tất cả. |
-| Query chậm bất thường | N+1 lazy loading hoặc sort lớn/thiếu index. | Projection, query plan, index, tránh collection fetch join. |
-| Kết quả khác giữa các lần đọc | Không có ORDER BY ổn định hoặc dữ liệu thay đổi. | Tie-breaker và snapshot/checkpoint phù hợp. |
-| JDBC cursor đóng bất ngờ | Transaction kết thúc trước consumer. | Giữ transaction active trong khi đọc. |
-| `setFetchSize()` không giảm memory | Driver bỏ qua hint, autocommit/config không phù hợp. | Xem tài liệu đúng JDBC driver và đo thực tế. |
-| `clear()` làm mất thay đổi | Session có pending dirty entities chưa flush. | Không clear Session có writes cần giữ; tách read-only Session. |
-| Process row thất bại làm connection giữ lâu | Close không nằm trong finally/try-with-resources. | Đóng resource trong mọi exit paths. |
-| Stream `parallel()` lỗi ngẫu nhiên | Session/ResultSet không thread-safe. | Duyệt tuần tự; parallelize detached DTO batches. |
-| Báo cáo chạy hàng giờ | Cursor/transaction sống quá lâu, consumer chậm. | Keyset pagination + checkpoint; không gọi remote API trong cursor. |
+| Connection pool gradually exhausts | `Stream`/`ScrollableResults` not closed; export holds connection too long. | `try-with-resources`; limit concurrency; paginate. |
+| `LazyInitializationException` | `Stream` consumed after `Session`/transaction closed, or entity detached. | Consume within valid scope; use DTOs for required data. |
+| RAM still grows despite stream | Driver buffers rows or Hibernate first-level cache retains entities. | Fetch size/driver config; DTOs; detach/clear; paginate. |
+| `OutOfMemoryError` on `collect(toList())` | Materialized the whole `Stream`. | Process row by row; do not collect all. |
+| Query unusually slow | N+1 lazy loading or huge sort/missing index. | Projections, query plan, indexes, avoid collection fetch joins. |
+| Results differ between runs | Missing stable `ORDER BY` or mutating data. | Add tie-breaker and suitable snapshot/checkpoint. |
+| JDBC cursor closes unexpectedly | Transaction ended before consumer. | Keep transaction active while reading. |
+| `setFetchSize()` does not lower memory | Driver ignores hint; auto-commit/config mismatch. | Check exact JDBC driver docs and measure. |
+| `clear()` discards edits | `Session` had unflushed dirty entities. | Do not clear a `Session` with writes to keep; isolate read-only `Session`. |
+| Row processing failure leaks connection | `close()` not inside `finally`/`try-with-resources`. | Close resources on all exit paths. |
+| `parallel()` stream fails randomly | `Session`/`ResultSet` not thread-safe. | Iterate sequentially; parallelize detached DTO batches. |
+| Report runs for hours | Cursor/transaction open too long; slow consumer. | Keyset pagination + checkpoint; never call remote APIs inside cursor. |
 
-## 48. Debug và đo hiệu năng
+## 48. Debugging and Performance Measurement
 
-Không chỉ nhìn vào việc dùng Stream hay ScrollableResults; hãy đo:
+Do not stop at seeing `Stream` or `ScrollableResults` in code; measure:
 
-- Peak heap / retained memory và số managed entity entries.
-- Tổng rows đã tiêu thụ.
-- Thời gian mở transaction và thời gian giữ JDBC connection.
+- Peak heap / retained memory and managed entity entry counts.
+- Total rows consumed.
+- Transaction open duration and JDBC connection hold duration.
 - Connection pool active/idle/wait metrics.
-- Số round trips/fetch batches nếu driver/DB cung cấp.
-- Query execution plan, index và sort cost.
-- Số SQL statements phát sinh do lazy loading.
-- Thời gian consumer xử lý từng batch.
-- Số ResultSet/cursor còn mở trong DB (nếu DB có công cụ quan sát).
-- Tỷ lệ timeout/cancellation và retry.
+- Network round trips / fetch batches if exposed by driver/DB.
+- Query execution plan, index usage, and sort cost.
+- SQL statement count caused by lazy loading.
+- Consumer processing time per batch.
+- Open `ResultSet`/cursors in the DB (using DB observability tools).
+- Timeout/cancellation and retry rates.
 
-Hibernate có SQL logging và statistics; cấu hình tên logger tùy phiên bản. Với Hibernate 6/Spring Boot:
+Hibernate provides SQL logging and statistics; logger names depend on version. For Hibernate 6/Spring Boot:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Bind logging có thể chứa dữ liệu nhạy cảm; chỉ bật có kiểm soát. SQL log không cho biết chắc toàn bộ JDBC driver đã buffer bao nhiêu rows; cần dùng profiler, JDBC metrics và database monitoring khi kiểm chứng streaming thực sự.
+Bind logging can expose sensitive data; enable selectively. SQL logs alone do not prove how many rows the JDBC driver buffered; use profilers, JDBC metrics, and database monitoring to verify true streaming.
 
-## 49. Kiểm thử trách nhiệm đóng tài nguyên
+## 49. Testing Resource-Closing Responsibilities
 
-Một số kịch bản integration test quan trọng:
+Important integration test scenarios:
 
-1. Đọc toàn bộ Stream trong try-with-resources và xác nhận kết quả.
-2. Gọi `findFirst()` hoặc `break` sớm, đảm bảo scope close được thực thi.
-3. Consumer ném exception giữa chừng và kiểm tra không leak connections.
-4. Đọc khi transaction active và thử tình huống ngoài transaction theo cấu hình driver.
-5. Thử `setFetchSize` với DB production-like.
-6. Xác định memory khi đọc 10.000, 100.000, 1.000.000 rows (dùng dữ liệu giả lập phù hợp).
-7. So sánh entity streaming, DTO streaming và pagination.
-8. Kiểm tra `clear()/detach()` không làm mất pending writes.
-9. Kiểm tra lazy association và collection fetch join.
-10. Chạy concurrent exports với connection pool hạn chế để quan sát blocking.
+1. Read an entire `Stream` inside `try-with-resources` and assert results.
+2. Call `findFirst()` or `break` early, verifying closing still executes.
+3. Have the consumer throw an exception mid-way and verify no connections leak.
+4. Read inside an active transaction and test outside-transaction behavior per driver config.
+5. Test `setFetchSize` against a production-like DB.
+6. Measure memory across 10,000, 100,000, and 1,000,000 rows (using appropriate test data).
+7. Compare entity streaming, DTO streaming, and pagination.
+8. Verify `clear()`/`detach()` does not discard pending writes.
+9. Test lazy associations and collection fetch joins.
+10. Run concurrent exports under a constrained connection pool to observe blocking.
 
-**Dùng database giống production** khi kết quả phụ thuộc cursor behavior. H2 in-memory không nhất thiết phản ánh PostgreSQL/MySQL/Oracle JDBC fetching và transaction requirements.
+**Use a production-like database** when outcomes depend on cursor behavior. In-memory H2 does not necessarily reflect PostgreSQL/MySQL/Oracle JDBC fetching or transaction requirements.
 
-## 50. Bài tập thực hành
+## 50. Practice Exercises
 
-### Bài 1 — So sánh getResultList và getResultStream
+### Exercise 1 — Comparing getResultList and getResultStream
 
-Viết hai phiên bản cùng một query lấy đơn theo ID. Một phiên bản dùng `getResultList()`, một phiên bản dùng `getResultStream()` với try-with-resources. Chạy trên dataset lớn và quan sát memory. Đừng chỉ suy luận từ API name.
+Write two versions of the same query fetching orders by ID: one using `getResultList()`, one using `getResultStream()` with `try-with-resources`. Run on a large dataset and observe memory rather than guessing from API names.
 
-### Bài 2 — ScrollableResults FORWARD_ONLY
+### Exercise 2 — ScrollableResults FORWARD_ONLY
 
-Dùng `query.scroll(ScrollMode.FORWARD_ONLY)`. Đếm số rows đã đọc và đóng cursor bằng try-with-resources. Thử thoát sớm khi gặp một ID mục tiêu.
+Use `query.scroll(ScrollMode.FORWARD_ONLY)`. Count rows read and close the cursor with `try-with-resources`. Test breaking early when hitting a target ID.
 
-### Bài 3 — Transaction scope
+### Exercise 3 — Transaction Scope
 
-Trong Spring, viết một service method `@Transactional(readOnly=true)` tiêu thụ Stream bên trong method. Sau đó thử cách trả Stream ra ngoài service và giải thích nguy cơ connection/transaction bị đóng sớm.
+In Spring, write a `@Transactional(readOnly=true)` service method that consumes a `Stream` inside the method. Then try returning the `Stream` out of the service and explain the risk of premature connection/transaction closure.
 
-### Bài 4 — Fetch size trên driver thật
+### Exercise 4 — Fetch Size on a Real Driver
 
-Dùng PostgreSQL JDBC hoặc driver mục tiêu. So sánh `fetchSize=0`, 100 và 1000 (trong transaction phù hợp), đo peak memory/network/resource usage. Ghi nhận rằng driver có thể không tuân fetch size như giới hạn cứng.
+Use PostgreSQL JDBC or your target driver. Compare `fetchSize=0`, 100, and 1000 (within an appropriate transaction), measuring peak memory, network, and resource usage. Note that drivers may not treat fetch size as a hard cap.
 
-### Bài 5 — First-level cache
+### Exercise 5 — First-Level Cache
 
-Query một tập entity lớn qua cursor, đo memory. Sau đó dùng `setReadOnly(true)` và `session.clear()` theo batch trong Session chỉ đọc; quan sát sự khác biệt. Giải thích rủi ro của clear khi Session có pending changes.
+Query a large entity set via cursor and measure memory. Next, enable `setReadOnly(true)` and batch `session.clear()` in a read-only `Session`; observe the difference. Explain the risk of calling `clear()` when the `Session` holds pending changes.
 
-### Bài 6 — DTO projection
+### Exercise 6 — DTO Projection
 
-Thay entity result bằng record DTO chỉ chứa ID, order number và createdAt. Stream DTO ra CSV. Giải thích tại sao cách này có thể giảm chi phí persistence context.
+Replace the entity result with a record DTO containing only ID, order number, and `createdAt`. Stream DTOs to CSV. Explain why this reduces persistence context overhead.
 
-### Bài 7 — Lazy association
+### Exercise 7 — Lazy Associations
 
-Trong consumer, truy cập một lazy association. Bật SQL logging để phát hiện N+1. Thay bằng projection JOIN phù hợp và so sánh số SQL statements.
+Inside the consumer, access a lazy association. Enable SQL logging to spot N+1 queries. Replace with an appropriate `JOIN` projection and compare SQL statement counts.
 
-### Bài 8 — Stream vs keyset pagination
+### Exercise 8 — Stream vs. Keyset Pagination
 
-Thiết kế tác vụ export 3 triệu rows có thể retry và resume từ checkpoint. Giải thích vì sao pagination có thể tốt hơn giữ transaction/cursor mở hàng giờ.
+Design a 3-million-row export job supporting retries and checkpoint resume. Explain why pagination can beat holding a transaction/cursor open for hours.
 
-### Bài 9 — Exception và cleanup
+### Exercise 9 — Exceptions and Cleanup
 
-Cho consumer ném exception tại row thứ 25. Xác nhận try-with-resources đóng cursor/Stream; phân biệt cleanup JDBC, rollback transaction và cleanup output file.
+Have the consumer throw an exception on row 25. Confirm `try-with-resources` closes the cursor/`Stream`; distinguish JDBC cleanup, transaction rollback, and output file cleanup.
 
-### Bài 10 — Concurrency
+### Exercise 10 — Concurrency
 
-Chạy nhiều exports đồng thời với pool nhỏ và quan sát connection acquisition wait. Đề xuất giới hạn concurrent jobs và chia batch.
+Run multiple concurrent exports against a small pool and observe connection acquisition wait times. Propose concurrency limits and batch splitting.
 
-## 51. Checklist trước khi dùng Stream hoặc ScrollableResults
+## 51. Pre-Use Checklist for Stream or ScrollableResults
 
-**Về API**
+**API**
 
-- [ ] Dùng `getResultStream()/stream()` hoặc `scroll()` thật, không phải `getResultList().stream()` nếu mục tiêu là tránh materialize list.
-- [ ] Đã xác định JPA portable API hay Hibernate-specific API.
-- [ ] Stream/cursor có một scope `try-with-resources` rõ ràng.
-- [ ] Không trả Stream cho caller ngoài transaction/lifecycle mà không quản lý ownership.
+- [ ] Using genuine `getResultStream()`/`stream()` or `scroll()`, not `getResultList().stream()` when avoiding list materialization.
+- [ ] Identified whether JPA-portable API or Hibernate-specific API is used.
+- [ ] Stream/cursor has an explicit `try-with-resources` scope.
+- [ ] Not returning a `Stream` outside its transaction/lifecycle without clear ownership.
 
-**Về JDBC/transaction**
+**JDBC / Transaction**
 
-- [ ] Transaction còn active trong quá trình đọc nếu driver/cursor yêu cầu.
-- [ ] Biết driver có thực sự fetch tăng dần hay không.
-- [ ] Fetch size được cấu hình và đo; không nhầm với `setMaxResults()`.
-- [ ] Không giữ connection lâu vì consumer gọi network chậm.
-- [ ] Có timeout/cancellation và cleanup path.
+- [ ] Transaction remains active throughout reading if required by driver/cursor.
+- [ ] Verified whether the driver actually fetches incrementally.
+- [ ] Fetch size is configured and measured; not confused with `setMaxResults()`.
+- [ ] Not holding connections open during slow consumer network calls.
+- [ ] Timeouts/cancellations and cleanup paths are defined.
 
-**Về memory/lifecycle**
+**Memory / Lifecycle**
 
-- [ ] Chỉ select fields cần thiết; cân nhắc DTO projection.
-- [ ] Entity read-only behavior được định nghĩa rõ.
-- [ ] First-level cache không tăng vô hạn hoặc đã có chiến lược clear/detach an toàn.
-- [ ] Không tích lũy kết quả bằng `toList()`, `groupingBy()` nếu muốn streaming.
-- [ ] Không dùng `parallel()` với một Session/cursor.
-- [ ] Không tạo N+1 qua lazy associations.
-- [ ] Không kết hợp tùy tiện scroll/stream với collection fetch join.
+- [ ] Selecting only required fields; considered DTO projection.
+- [ ] Entity read-only behavior is clearly defined.
+- [ ] First-level cache cannot grow unbounded, or safe `clear`/`detach` strategy exists.
+- [ ] Not accumulating results with `toList()` or `groupingBy()` when streaming is intended.
+- [ ] Not calling `parallel()` on a `Session`/cursor stream.
+- [ ] No N+1 queries from lazy associations.
+- [ ] Not arbitrarily mixing scroll/stream with collection fetch joins.
 
-**Về tính đúng đắn**
+**Correctness**
 
-- [ ] Có ORDER BY ổn định khi thứ tự quan trọng.
-- [ ] Có checkpoint/retry nếu tác vụ dài và có thể bị gián đoạn.
-- [ ] Hiểu isolation/snapshot semantics nếu dữ liệu thay đổi trong lúc đọc.
-- [ ] Resource owner rõ: Stream, cursor, EM/Session, transaction và output Writer.
-- [ ] Integration test trên database + driver tương ứng production.
+- [ ] Stable `ORDER BY` when ordering matters.
+- [ ] Checkpoints/retries in place for long, interruptible jobs.
+- [ ] Isolation/snapshot semantics understood if data mutates during reads.
+- [ ] Resource owners clear: `Stream`, cursor, EM/`Session`, transaction, and output `Writer`.
+- [ ] Integration tests run against the production-equivalent database and driver.
 
-## 52. Câu hỏi thường gặp
+## 52. Frequently Asked Questions
 
-**1. Stream có tự động đóng khi forEach() đọc hết không?**  
-Không nên dựa vào điều đó. Java Stream terminal operation không cam kết gọi `close()`. Với Hibernate/JPA query stream có thể giữ JDBC resources, vì vậy dùng `try-with-resources` ngay cả khi đọc đến cuối.
+**1. Does a Stream close automatically when `forEach()` finishes?**  
+Do not rely on that. Java `Stream` terminal operations do not guarantee calling `close()`. Hibernate/JPA query streams can hold JDBC resources, so always use `try-with-resources` even when reading to completion.
 
-**2. `stream.limit(100)` có giống SQL LIMIT 100 không?**  
-Không. `limit(100)` là Java Stream operation; Hibernate/DB có thể đã thực thi query và mở cursor cho tập lớn. Nếu chỉ cần 100 rows, dùng `query.setMaxResults(100)` hoặc SQL LIMIT/OFFSET thích hợp.
+**2. Is `stream.limit(100)` the same as SQL `LIMIT 100`?**  
+No. `limit(100)` is a Java `Stream` operation; Hibernate/DB may already have executed the query and opened a cursor for a large set. If you only need 100 rows, use `query.setMaxResults(100)` or SQL `LIMIT`/`OFFSET`.
 
-**3. `fetchSize=500` nghĩa là Hibernate chỉ giữ 500 entities?**  
-Không. Fetch size là JDBC hint; first-level cache vẫn có thể giữ các entity đã hydrate. Dùng DTO, read-only, detach/clear hoặc chia trang theo nhu cầu.
+**3. Does `fetchSize=500` mean Hibernate only keeps 500 entities?**  
+No. Fetch size is a JDBC hint; the first-level cache can still retain hydrated entities. Use DTOs, read-only mode, `detach`/`clear`, or pagination as needed.
 
-**4. Đã có `@Transactional(readOnly=true)` có cần đóng Stream không?**  
-Có. Transaction boundary và Stream.close là hai trách nhiệm khác nhau. Chỉ vì transaction manager sẽ dọn tài nguyên cuối scope không có nghĩa nên giữ ResultSet mở đến lúc đó.
+**4. If `@Transactional(readOnly=true)` is present, do I still need to close the Stream?**  
+Yes. Transaction boundaries and `Stream.close()` are separate responsibilities. Relying on transaction end to clean up keeps the `ResultSet` open longer than necessary.
 
-**5. Có thể trả Stream từ Spring Data Repository không?**  
-Có, nếu repository/provider hỗ trợ, nhưng caller phải đóng Stream và tiêu thụ trong transaction/context còn hiệu lực. Đừng trả nó ra khỏi service transaction rồi tiêu thụ ở controller bất kỳ.
+**5. Can a Spring Data Repository return a Stream?**  
+Yes, if supported by the repository/provider, provided the caller closes the `Stream` and consumes it inside an active transaction/context. Never return it out of a service transaction to consume in an arbitrary controller.
 
-**6. Có thể song song hóa với `parallel()` không?**  
-Không nên với stream gắn với Hibernate Session/JDBC ResultSet. Session không thread-safe. Hãy tách các DTO batches độc lập và mỗi worker dùng transaction/Session riêng.
+**6. Can I parallelize with `parallel()`?**  
+Do not do this on a stream tied to a Hibernate `Session` or JDBC `ResultSet`. `Session` is not thread-safe. Extract independent DTO batches and give each worker its own transaction/`Session`.
 
-**7. Có nên luôn dùng scroll thay stream?**  
-Không. Stream thường dễ dùng khi chỉ duyệt tuần tự; ScrollableResults tiện cho vòng lặp/cursor control. Cả hai cần quản lý tài nguyên. Nếu tác vụ kéo dài và cần retry, pagination có thể phù hợp hơn.
+**7. Should I always use `scroll` instead of `stream`?**  
+No. `Stream` is convenient for sequential pipelines; `ScrollableResults` is convenient for explicit loop/cursor control. Both require resource management. For long jobs needing retries, pagination may be better.
 
-**8. Vì sao vẫn OOM khi dùng ScrollableResults?**  
-Có thể driver đã buffer kết quả, first-level cache giữ entity objects, consumer tích lũy references hoặc query fetch association quá lớn. Cần đo từng lớp thay vì mặc định lỗi do ScrollableResults.
+**8. Why does OOM still happen when using `ScrollableResults`?**  
+The driver may be buffering results, the first-level cache may retain entity objects, the consumer may retain references, or the query may fetch large associations. Measure each layer instead of blaming `ScrollableResults`.
 
-**9. Đóng Stream có commit transaction không?**  
-Không. Đóng query result resources và commit/rollback transaction là hai hành động riêng. Với application-managed transaction phải commit/rollback tường minh; với Spring/JTA framework quản lý transaction theo scope.
+**9. Does closing a Stream commit the transaction?**  
+No. Closing query result resources and committing/rolling back a transaction are distinct actions. With application-managed transactions, commit/rollback explicitly; with Spring/JTA, the framework manages transaction scope.
 
-**10. Nếu client hủy tải CSV thì sao?**  
-Code xuất dữ liệu phải dừng consumer, đóng Stream/cursor và xử lý transaction/output resources. Trong mô hình HTTP streaming, callback chạy khi nào và ai sở hữu transaction cần được thiết kế tường minh.
+**10. What if the client cancels a CSV download?**  
+Export code should stop the consumer, close the `Stream`/cursor, and clean up transaction and output resources. In HTTP streaming models, design explicitly when callbacks run and who owns the transaction.
 
-## 53. Tổng kết
+## 53. Summary
 
 ~~~mermaid
 flowchart TD
-    A["Query nhiều rows"] --> B{"Có thể phân trang/retry?"}
-    B -- "Job dài, cần checkpoint" --> C["Keyset pagination theo batch"]
-    B -- "Cần duyệt cursor liên tục" --> D{"API nào?"}
+    A["Querying many rows"] --> B{"Can paginate/retry?"}
+    B -- "Long job, needs checkpoint" --> C["Keyset pagination in batches"]
+    B -- "Needs continuous cursor scan" --> D{"Which API?"}
     D -- "Java pipeline" --> E["Stream<T>"]
     D -- "Cursor control" --> F["ScrollableResults<T>"]
-    E --> G["Transaction / EntityManager còn hiệu lực"]
+    E --> G["Active Transaction / EntityManager"]
     F --> G
     G --> H["Fetch size + driver configuration"]
-    H --> I["DTO hoặc read-only + L1 cache strategy"]
-    I --> J["Xử lý tuần tự, không parallel"]
+    H --> I["DTO or read-only + L1 cache strategy"]
+    I --> J["Sequential processing, no parallel"]
     J --> K["try-with-resources: close"]
-    K --> L["Commit/rollback + đóng Session nếu sở hữu"]
+    K --> L["Commit/rollback + close Session if owned"]
 ~~~
 
-**Stream và ScrollableResults không chỉ là hai cú pháp duyệt dữ liệu**. Chúng là lựa chọn về **lifecycle của JDBC results, thời gian giữ transaction/connection và quản lý memory của persistence context**.
+**`Stream` and `ScrollableResults` are not merely two iteration syntaxes.** They represent choices about **JDBC result lifecycles, transaction/connection hold durations, and persistence context memory management**.
 
-Mẫu an toàn nên nhớ:
+Safe patterns to remember:
 
 ~~~java
 try (Stream<MyRow> stream = query.getResultStream()) {
@@ -1701,7 +1701,7 @@ try (Stream<MyRow> stream = query.getResultStream()) {
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 try (ScrollableResults<MyRow> cursor =
@@ -1712,4 +1712,4 @@ try (ScrollableResults<MyRow> cursor =
 }
 ~~~
 
-Đóng resource tường minh, tiêu thụ trong phạm vi transaction/session phù hợp, cấu hình fetch size theo driver thực tế và không tích lũy toàn bộ kết quả trong memory. Khi tác vụ quá dài hoặc cần retry, hãy cân nhắc keyset pagination để giảm thời gian giữ connection và xây dựng tiến trình có thể phục hồi.
+Close resources explicitly, consume within an active transaction/session scope, configure fetch size for your actual driver, and avoid accumulating entire result sets in memory. When jobs run too long or require retries, consider keyset pagination to shorten connection hold times and build resumable processing.

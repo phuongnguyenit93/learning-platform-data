@@ -1,55 +1,55 @@
-# Khởi tạo mapper và lựa chọn cách cấu hình theo phiên bản
+# Initializing a Mapper and Choosing Configuration Based on Version
 
-Trong Jackson, `ObjectMapper` là điểm vào quen thuộc của tầng data binding: nó chuyển đối tượng Java thành dữ liệu và đọc dữ liệu để tạo lại đối tượng. Tuy nhiên, cách khởi tạo và cấu hình mapper phụ thuộc đáng kể vào major version đang dùng. Jackson 2.x cho phép cấu hình trực tiếp trên mapper; Jackson 3.x chuyển sang mô hình builder và mapper bất biến.
+In Jackson, `ObjectMapper` is the familiar entry point of the data binding layer: it converts Java objects into data and reads data to recreate objects. However, how a mapper is initialized and configured depends significantly on the major version being used. Jackson 2.x allows configuring directly on the mapper; Jackson 3.x switches to a builder model and immutable mappers.
 
 
-Khi xây dựng một ứng dụng, cần xác định đồng thời phiên bản Jackson, phiên bản Java, định dạng dữ liệu, các module cần đăng ký và thời điểm cấu hình hoàn tất. Một đoạn code khởi tạo đúng với Jackson 2 có thể không biên dịch hoặc có hành vi khác khi chuyển sang Jackson 3.
+When building an application, you need to determine simultaneously the Jackson version, Java version, data format, modules to register, and when configuration is finalized. Initialization code that is valid in Jackson 2 may fail to compile or behave differently when migrating to Jackson 3.
 
-## 1. ObjectMapper được khởi tạo để làm gì?
+## 1. What is ObjectMapper initialized for?
 
-`ObjectMapper` phối hợp nhiều thành phần để thực hiện serialization và deserialization:
+`ObjectMapper` coordinates multiple components to perform serialization and deserialization:
 
-- **Factory** tạo parser để đọc dữ liệu và generator để ghi dữ liệu. Với JSON, thành phần này thường là `JsonFactory`.
-- **Configuration** quyết định cách Jackson phát hiện thuộc tính, xử lý giá trị thiếu/null, định dạng ngày giờ, enum, unknown property và nhiều quy tắc khác.
-- **Modules** bổ sung serializer, deserializer, annotation introspector hoặc quy tắc binding cho những kiểu Java và thư viện cụ thể.
-- **Cache** lưu thông tin serializer/deserializer đã được tạo để tái sử dụng trong các lần đọc/ghi tiếp theo.
+- **Factory** creates parsers to read data and generators to write data. For JSON, this component is typically `JsonFactory`.
+- **Configuration** determines how Jackson discovers properties, handles missing/null values, formats dates and times, enums, unknown properties, and many other rules.
+- **Modules** add serializers, deserializers, annotation introspectors, or binding rules for specific Java types and libraries.
+- **Cache** stores created serializer/deserializer metadata for reuse in subsequent read/write operations.
 
-Luồng sử dụng phổ biến:
+Common usage flow:
 
 ```text
-Khởi tạo factory (nếu cần cấu hình streaming)
+Initialize factory (if streaming configuration is needed)
              |
              v
-Khởi tạo mapper / builder
+Initialize mapper / builder
              |
-             +---- cấu hình feature
+             +---- configure features
              |
-             +---- đăng ký module
+             +---- register modules
              |
-             +---- cấu hình visibility, naming, date/time...
+             +---- configure visibility, naming, date/time...
              |
              v
            build()
              |
              v
-Mapper sẵn sàng đọc và ghi dữ liệu
+Mapper ready to read and write data
              |
        +-----+-----+
        |           |
        v           v
   ObjectReader  ObjectWriter
-  (đọc)         (ghi)
+  (read)        (write)
 ```
 
-Với JSON đơn giản, mapper mặc định thường đủ để bắt đầu. Khi ứng dụng có kiểu dữ liệu đặc biệt, hợp đồng API riêng hoặc yêu cầu định dạng cụ thể, cần cấu hình thêm trước khi đưa mapper vào sử dụng.
+For simple JSON, the default mapper is usually sufficient to get started. When an application has special data types, custom API contracts, or specific formatting requirements, additional configuration is needed before putting the mapper into use.
 
-## 2. Khởi tạo và cấu hình trong Jackson 2.x
+## 2. Initializing and Configuring in Jackson 2.x
 
-Jackson 2.x vẫn là nhánh được sử dụng rộng rãi trong nhiều hệ thống hiện hữu. Các package Java thường bắt đầu bằng `com.fasterxml.jackson`, ví dụ `com.fasterxml.jackson.databind.ObjectMapper`.
+Jackson 2.x remains the widely used branch in many existing systems. Java packages typically start with `com.fasterxml.jackson`, for example `com.fasterxml.jackson.databind.ObjectMapper`.
 
-### 2.1. Khởi tạo mapper mặc định
+### 2.1. Initializing the Default Mapper
 
-Cách ngắn nhất là gọi constructor không tham số:
+The shortest way is calling the no-argument constructor:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,18 +57,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 ObjectMapper mapper = new ObjectMapper();
 ```
 
-Mapper này dùng cấu hình mặc định và factory JSON mặc định. Có thể sử dụng ngay để đọc/ghi các kiểu Java mà Jackson đã hỗ trợ:
+This mapper uses default configuration and the default JSON factory. It can be used immediately to read/write Java types supported out of the box by Jackson:
 
 ```java
 String json = mapper.writeValueAsString(order);
 Order restored = mapper.readValue(json, Order.class);
 ```
 
-Đây là lựa chọn phù hợp cho ví dụ nhỏ hoặc khi hợp đồng dữ liệu không cần tùy chỉnh. Trong ứng dụng thực tế, mapper thường được tạo một lần, cấu hình đầy đủ rồi tái sử dụng qua dependency injection hoặc một thành phần dùng chung.
+This is a suitable choice for small examples or when the data contract needs no customization. In real applications, a mapper is typically created once, fully configured, and then reused via dependency injection or a shared component.
 
-### 2.2. Cấu hình trực tiếp trên ObjectMapper
+### 2.2. Configuring Directly on ObjectMapper
 
-Trong Jackson 2.x, mapper có các phương thức như `enable()`, `disable()`, `configure()`, `registerModule()`, `setDateFormat()` và `setSerializationInclusion()`.
+In Jackson 2.x, the mapper has methods such as `enable()`, `disable()`, `configure()`, `registerModule()`, `setDateFormat()`, and `setSerializationInclusion()`.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -78,15 +78,15 @@ mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 mapper.registerModule(new JavaTimeModule());
 ```
 
-Cách này dễ đọc và vẫn được hỗ trợ trong dòng 2.x. Nó đặc biệt thường gặp trong code cũ hoặc khi làm việc với phiên bản trước 2.10.
+This approach is readable and remains supported in the 2.x line. It is especially common in legacy code or when working with versions prior to 2.10.
 
-Điểm cần giữ đúng là **hoàn tất mọi cấu hình trước lần đọc hoặc ghi đầu tiên**. `ObjectMapper` của Jackson 2.x có thể được dùng an toàn đồng thời khi đã cấu hình xong, nhưng thay đổi cấu hình sau khi mapper bắt đầu hoạt động không an toàn. Những luồng xử lý khác nhau có thể quan sát cấu hình khác nhau hoặc gặp lỗi do cache đã được tạo theo cấu hình cũ.
+The essential rule to follow is to **complete all configuration before the first read or write**. Jackson 2.x's `ObjectMapper` is thread-safe once configured, but mutating configuration after the mapper starts operating is unsafe. Different threads may observe different configurations or encounter errors due to caches built under old configuration.
 
-Không nên để một request tùy ý gọi `mapper.enable(...)` hoặc `mapper.registerModule(...)` trên mapper singleton dùng chung. Nếu mỗi thao tác cần chính sách khác nhau, hãy xem `ObjectReader` và `ObjectWriter` ở phần sau.
+Do not let an arbitrary request call `mapper.enable(...)` or `mapper.registerModule(...)` on a shared singleton mapper. If each operation needs a different policy, look at `ObjectReader` and `ObjectWriter` covered later.
 
-### 2.3. Dùng Builder từ Jackson 2.10 trở lên
+### 2.3. Using the Builder from Jackson 2.10 Onward
 
-Từ Jackson 2.10, có thể cấu hình mapper theo Builder API. Với JSON, builder chuyên biệt là `JsonMapper.builder()`:
+Starting from Jackson 2.10, you can configure a mapper using the Builder API. For JSON, the specialized builder is `JsonMapper.builder()`:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -101,15 +101,15 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Các thao tác cấu hình được gom trước lời gọi `build()`. Nhờ đó, người đọc dễ nhận ra mapper được tạo với những chính sách nào và mapper không bị đưa vào sử dụng trước khi cấu hình hoàn tất.
+Configuration steps are grouped before the `build()` call. This makes it easy for readers to see which policies the mapper was created with and prevents the mapper from being used before configuration is complete.
 
-Builder API cũng là lựa chọn thuận tiện khi dự án dự kiến nâng cấp lên Jackson 3. Cú pháp khởi tạo và nhiều lời gọi cấu hình qua builder tương đồng với 3.x, dù mapper được tạo bởi Jackson 2.x vẫn giữ khả năng cấu hình trực tiếp để bảo đảm tương thích ngược.
+The Builder API is also a convenient choice when a project plans to upgrade to Jackson 3. The initialization syntax and many builder configuration calls resemble 3.x, although mappers created by Jackson 2.x retain direct configuration capabilities for backward compatibility.
 
-**Lưu ý:** Builder trong Jackson 2.x không biến `ObjectMapper` thành đối tượng bất biến hoàn toàn. Sau `build()`, các phương thức cấu hình trực tiếp trên mapper vẫn tồn tại. Vì vậy vẫn phải tuân thủ nguyên tắc cấu hình trước khi dùng.
+**Note:** The builder in Jackson 2.x does not make `ObjectMapper` completely immutable. After `build()`, direct configuration methods on the mapper still exist. Therefore, the rule of configuring before use must still be followed.
 
-### 2.4. Đăng ký module tường minh hoặc tự khám phá
+### 2.4. Explicit Module Registration vs. Auto-Discovery
 
-Nếu ứng dụng cần hỗ trợ Java Time, có thể đăng ký `JavaTimeModule`:
+If an application needs Java Time support, you can register `JavaTimeModule`:
 
 ```java
 JsonMapper mapper = JsonMapper.builder()
@@ -117,23 +117,23 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Nếu có nhiều module hỗ trợ trên classpath và muốn Jackson tự tìm các module có metadata service provider, Jackson 2.x cung cấp:
+If there are multiple supporting modules on the classpath and you want Jackson to automatically discover modules that have service provider metadata, Jackson 2.x provides:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.findAndRegisterModules();
 ```
 
-Hai cách có mục đích khác nhau:
+These two approaches serve different purposes:
 
-- Đăng ký tường minh cho biết rõ mapper đang sử dụng module nào, dễ kiểm soát và phù hợp khi muốn cấu hình xác định.
-- Tự khám phá thuận tiện khi ứng dụng có nhiều module tùy theo classpath. Kết quả phụ thuộc những artifact thực tế có mặt và metadata của chúng.
+- Explicit registration makes it clear which modules the mapper uses, is easy to control, and is suitable when deterministic configuration is desired.
+- Auto-discovery is convenient when an application has various modules depending on the classpath. The result depends on the actual artifacts present and their metadata.
 
-Không nên mặc định rằng chỉ cần thêm một dependency là mọi mapper tự tạo đều đã đăng ký module. Cần kiểm tra mapper được sử dụng trong luồng xử lý thực tế.
+Do not assume that simply adding a dependency means every manually created mapper has automatically registered the module. You must verify the mapper used in the actual processing flow.
 
-### 2.5. Tạo mapper với factory đã cấu hình
+### 2.5. Creating a Mapper with a Configured Factory
 
-Đôi khi ứng dụng cần điều chỉnh hành vi ở tầng streaming, chẳng hạn cho phép cú pháp JSON mở rộng hoặc bật kiểm tra duplicate key. Có thể tạo `JsonFactory` bằng builder rồi truyền vào mapper:
+Sometimes an application needs to adjust behavior at the streaming layer, such as allowing extended JSON syntax or enabling duplicate key checks. You can build a `JsonFactory` via a builder and pass it to the mapper:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -145,26 +145,26 @@ JsonMapper mapper = JsonMapper.builder(factory)
         .build();
 ```
 
-Builder cho `JsonFactory` có từ Jackson 2.10. Việc cấu hình factory và mapper giải quyết hai lớp khác nhau:
+The builder for `JsonFactory` has been available since Jackson 2.10. Configuring the factory and configuring the mapper address two different layers:
 
-- Factory điều khiển cách parser/generator đọc và ghi token.
-- Mapper điều khiển cách token được ánh xạ với object Java.
+- The factory controls how the parser/generator reads and writes tokens.
+- The mapper controls how tokens are mapped to Java objects.
 
-Chỉ cấu hình factory khi ứng dụng thực sự cần thay đổi hành vi streaming. Nếu nhu cầu chỉ là format output, xử lý unknown property hoặc đăng ký module, cấu hình mapper là đủ.
+Only configure the factory when the application genuinely needs to change streaming behavior. If the requirement is merely formatting output, handling unknown properties, or registering modules, configuring the mapper is sufficient.
 
-## 3. Khởi tạo và cấu hình trong Jackson 3.x
+## 3. Initializing and Configuring in Jackson 3.x
 
-Jackson 3 là major version mới, có thay đổi về package, dependency, API và giá trị mặc định. Các component 3.x yêu cầu Java 17 trở lên. Do đó, nâng phiên bản không chỉ là thay số version trong Gradle hoặc Maven.
+Jackson 3 is a new major version with changes to packages, dependencies, APIs, and default values. 3.x components require Java 17 or higher. Therefore, upgrading versions is not merely changing a version number in Gradle or Maven.
 
-### 3.1. Builder là cách cấu hình chính
+### 3.1. Builder Is the Primary Configuration Method
 
-Jackson 3 vẫn cho phép tạo mapper mặc định bằng constructor không tham số:
+Jackson 3 still allows creating a default mapper with the no-argument constructor:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 ```
 
-Tuy nhiên, khi cần tùy chỉnh, hãy sử dụng builder:
+However, when customization is needed, use the builder:
 
 ```java
 import tools.jackson.databind.DeserializationFeature;
@@ -177,13 +177,13 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Trong Jackson 3, `ObjectMapper`, `JsonMapper` và các factory tương ứng là những đối tượng bất biến. Không cấu hình bằng cách gọi setter hoặc `enable()/disable()` trực tiếp trên mapper sau khi đã tạo. Thay vào đó, cấu hình trên builder rồi gọi `build()`.
+In Jackson 3, `ObjectMapper`, `JsonMapper`, and their corresponding factories are immutable objects. Do not configure them by calling setters or `enable()/disable()` directly on the mapper after creation. Instead, configure on the builder and call `build()`.
 
-Cách tổ chức này tạo ra mapper có cấu hình cố định. Mapper có thể được chia sẻ giữa nhiều luồng mà không lo một luồng vô tình thay đổi chính sách của các luồng còn lại.
+This organization produces a mapper with fixed configuration. The mapper can be shared across multiple threads without worrying about one thread accidentally altering the policy for other threads.
 
-### 3.2. Tạo mapper theo định dạng cụ thể
+### 3.2. Creating Format-Specific Mappers
 
-Jackson 3 khuyến nghị dùng mapper gắn với định dạng. Với JSON, dùng `JsonMapper`:
+Jackson 3 recommends using format-bound mappers. For JSON, use `JsonMapper`:
 
 ```java
 JsonMapper jsonMapper = JsonMapper.builder()
@@ -191,34 +191,34 @@ JsonMapper jsonMapper = JsonMapper.builder()
         .build();
 ```
 
-Với XML, dùng `XmlMapper`:
+For XML, use `XmlMapper`:
 
 ```java
 XmlMapper xmlMapper = XmlMapper.builder()
         .build();
 ```
 
-Với YAML, dùng `YAMLMapper`:
+For YAML, use `YAMLMapper`:
 
 ```java
 YAMLMapper yamlMapper = YAMLMapper.builder()
         .build();
 ```
 
-Từ Jackson 3, không tạo một `ObjectMapper` chung rồi truyền factory của định dạng khác vào như cách thường thấy trong code 2.x:
+Starting from Jackson 3, do not create a generic `ObjectMapper` and pass another format's factory to it as commonly seen in 2.x code:
 
 ```java
-// Mẫu cũ trong Jackson 2.x:
+// Old pattern in Jackson 2.x:
 ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
 ```
 
-Hãy chuyển sang mapper chuyên biệt tương ứng. Điều này làm rõ định dạng mà mapper chịu trách nhiệm và giữ cho API binding khớp với streaming backend của nó.
+Switch to the corresponding specialized mapper. This clarifies the format the mapper is responsible for and keeps the binding API aligned with its streaming backend.
 
-### 3.3. Cấu hình Java Time trong Jackson 3
+### 3.3. Configuring Java Time in Jackson 3
 
-Trong Jackson 2.x, ứng dụng thường thêm `jackson-datatype-jsr310` và đăng ký `JavaTimeModule` để hỗ trợ `java.time`. Jackson 3 đã tích hợp hỗ trợ Java Time vào `jackson-databind`, nên không cần thêm dependency hoặc đăng ký module riêng cho khả năng cơ bản này.
+In Jackson 2.x, applications typically add `jackson-datatype-jsr310` and register `JavaTimeModule` to support `java.time`. Jackson 3 integrates Java Time support directly into `jackson-databind`, so no separate dependency or module registration is required for this basic capability.
 
-Cấu hình ngày giờ trong Jackson 3 sử dụng `DateTimeFeature`:
+Date and time configuration in Jackson 3 uses `DateTimeFeature`:
 
 ```java
 import tools.jackson.databind.cfg.DateTimeFeature;
@@ -229,13 +229,13 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Trong Jackson 3, `WRITE_DATES_AS_TIMESTAMPS` đã chuyển từ `SerializationFeature` sang `DateTimeFeature` và mặc định là `false`, nghĩa là ngày giờ thường được ghi dưới dạng văn bản. Đoạn code trên thể hiện chính sách tường minh; nếu chấp nhận mặc định của Jackson 3 thì không cần gọi `disable()`.
+In Jackson 3, `WRITE_DATES_AS_TIMESTAMPS` moved from `SerializationFeature` to `DateTimeFeature` and defaults to `false`, meaning dates and times are generally written as strings. The snippet above expresses an explicit policy; if accepting Jackson 3's default, calling `disable()` is unnecessary.
 
-Tương tự, hỗ trợ `Optional` và tự phát hiện tên tham số constructor cũng được tích hợp trong `databind` ở Jackson 3. Khi nâng cấp, cần rà soát và loại bỏ dependency/đăng ký của các module Java 8 cũ nếu chúng không còn được cung cấp cho major version mới.
+Similarly, `Optional` support and constructor parameter name auto-detection are built into `databind` in Jackson 3. When upgrading, review and remove old Java 8 module dependencies/registrations if they are no longer provided for the new major version.
 
-### 3.4. Cấu hình factory bằng Builder
+### 3.4. Configuring a Factory Using Builder
 
-Factory trong Jackson 3 cũng bất biến. Nếu cần điều chỉnh cách parser/generator hoạt động, hãy cấu hình factory trước rồi truyền factory đã build vào mapper:
+Factories in Jackson 3 are also immutable. If you need to adjust how the parser/generator behaves, configure the factory first and pass the built factory to the mapper:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -247,11 +247,11 @@ JsonMapper mapper = JsonMapper.builder(factory)
         .build();
 ```
 
-Không lấy factory từ một mapper đang chạy rồi sửa cấu hình để ảnh hưởng đến các thao tác sau đó. Khi cần chính sách streaming khác, hãy tạo factory mới bằng builder và tạo mapper mới từ factory đó.
+Do not obtain a factory from a running mapper and mutate its configuration to affect subsequent operations. When a different streaming policy is needed, create a new factory with a builder and create a new mapper from that factory.
 
-### 3.5. Tạo cấu hình mới từ mapper hiện có
+### 3.5. Deriving a New Configuration from an Existing Mapper
 
-Vì mapper Jackson 3 bất biến, không thể thay đổi cấu hình của mapper hiện có. Có thể dùng `rebuild()` để lấy builder khởi đầu từ cấu hình hiện tại:
+Because Jackson 3 mappers are immutable, you cannot mutate an existing mapper's configuration. You can use `rebuild()` to obtain a builder initialized from the current configuration:
 
 ```java
 JsonMapper compactMapper = JsonMapper.builder()
@@ -263,38 +263,38 @@ JsonMapper prettyMapper = compactMapper.rebuild()
         .build();
 ```
 
-`rebuild()` tạo builder mới. Khi gọi `build()`, Jackson tạo một mapper khác; `compactMapper` vẫn giữ nguyên cấu hình cũ.
+`rebuild()` creates a new builder. When `build()` is called, Jackson creates another mapper; `compactMapper` retains its original configuration.
 
-Trong Jackson 2.x, `ObjectMapper.copy()` là cách thường dùng để tạo bản sao có cấu hình riêng. Phương thức này đã bị loại bỏ trong Jackson 3; hãy dùng builder hoặc `rebuild()` để tạo mapper có chính sách khác.
+In Jackson 2.x, `ObjectMapper.copy()` was the common way to create a copy with separate configuration. This method was removed in Jackson 3; use a builder or `rebuild()` to create a mapper with a different policy.
 
-## 4. Những khác biệt cấu hình đáng chú ý giữa 2.x và 3.x
+## 4. Notable Configuration Differences Between 2.x and 3.x
 
-Khi chuyển major version, code có thể vẫn biên dịch sau khi đổi package nhưng kết quả JSON thay đổi vì default configuration đã thay đổi. Một số khác biệt dễ quan sát:
+When switching major versions, code may still compile after changing packages, yet the JSON output changes because default configurations have changed. Some easily observable differences:
 
-| Hành vi | Jackson 2.x | Jackson 3.x |
+| Behavior | Jackson 2.x | Jackson 3.x |
 |---|---|---|
-| Cấu hình mapper | Có thể cấu hình trực tiếp; Builder API có từ 2.10 | Cấu hình qua builder; mapper bất biến |
-| Yêu cầu Java | Baseline của dòng 2.x là Java 8 | Java 17 trở lên |
-| Package chính | `com.fasterxml.jackson.*` | `tools.jackson.*`, ngoại trừ annotation package dùng lại từ 2.x |
-| `FAIL_ON_UNKNOWN_PROPERTIES` | Mặc định bật | Mặc định tắt |
-| `FAIL_ON_TRAILING_TOKENS` | Mặc định tắt | Mặc định bật |
-| Ghi ngày giờ dạng timestamp | `WRITE_DATES_AS_TIMESTAMPS` mặc định bật | `DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS` mặc định tắt |
-| Tích hợp Java 8 types | Thường đăng ký module JDK 8/JSR-310 riêng | Các hỗ trợ này được tích hợp trong `databind` |
-| Mapper định dạng | Có thể truyền factory định dạng vào `ObjectMapper`; mapper chuyên biệt cũng có sẵn | Phải dùng mapper chuyên biệt như `JsonMapper`, `XmlMapper`, `YAMLMapper` |
-| Tạo cấu hình khác | Có thể dùng `copy()` hoặc tạo mapper khác | Dùng builder hoặc `rebuild()`; `copy()` đã bị loại bỏ |
+| Mapper configuration | Directly mutable; Builder API available since 2.10 | Configured via builder; immutable mapper |
+| Java requirement | 2.x line baseline is Java 8 | Java 17 or higher |
+| Main package | `com.fasterxml.jackson.*` | `tools.jackson.*`, except the annotation package reused from 2.x |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | Enabled by default | Disabled by default |
+| `FAIL_ON_TRAILING_TOKENS` | Disabled by default | Enabled by default |
+| Writing date/time as timestamp | `WRITE_DATES_AS_TIMESTAMPS` enabled by default | `DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS` disabled by default |
+| Java 8 types integration | Typically register separate JDK 8/JSR-310 modules | These supports are built into `databind` |
+| Format mapper | Can pass format factory to `ObjectMapper`; specialized mappers also available | Must use specialized mappers like `JsonMapper`, `XmlMapper`, `YAMLMapper` |
+| Creating a variant configuration | Can use `copy()` or create another mapper | Use builder or `rebuild()`; `copy()` was removed |
 
-Các thay đổi default có thể ảnh hưởng trực tiếp đến hợp đồng API:
+Default changes can directly affect API contracts:
 
-- Nếu Jackson 2 từ chối một thuộc tính lạ nhưng Jackson 3 bỏ qua thuộc tính đó, nguyên nhân có thể là `FAIL_ON_UNKNOWN_PROPERTIES`.
-- Nếu Jackson 2 đọc thành công một JSON object rồi bỏ qua token dư ở cuối input, Jackson 3 có thể từ chối input đó vì `FAIL_ON_TRAILING_TOKENS` được bật mặc định.
-- Nếu Jackson 2 ghi ngày giờ thành số nhưng Jackson 3 ghi thành chuỗi ISO-8601, nguyên nhân có thể là thay đổi mặc định và vị trí cấu hình của `WRITE_DATES_AS_TIMESTAMPS`.
-- Nếu thứ tự thuộc tính JSON thay đổi, cần kiểm tra `MapperFeature.SORT_PROPERTIES_ALPHABETICALLY` và `@JsonPropertyOrder`.
+- If Jackson 2 rejected an unknown property while Jackson 3 ignores it, the cause may be `FAIL_ON_UNKNOWN_PROPERTIES`.
+- If Jackson 2 successfully read a JSON object and ignored trailing tokens at the end of input, Jackson 3 may reject that input because `FAIL_ON_TRAILING_TOKENS` is enabled by default.
+- If Jackson 2 wrote date/time as numbers while Jackson 3 writes ISO-8601 strings, the cause may be the default change and configuration relocation of `WRITE_DATES_AS_TIMESTAMPS`.
+- If JSON property ordering changes, check `MapperFeature.SORT_PROPERTIES_ALPHABETICALLY` and `@JsonPropertyOrder`.
 
-Không nên dựa vào default để xác định hợp đồng dữ liệu quan trọng. Với trường ngày giờ, enum, unknown property hoặc thứ tự thuộc tính, hãy cấu hình tường minh khi hệ thống tích hợp yêu cầu một biểu diễn ổn định.
+Do not rely on defaults to define critical data contracts. For date/time fields, enums, unknown properties, or property ordering, configure them explicitly when integrating systems require a stable representation.
 
-### 4.1. Dùng Jackson 2 defaults để hỗ trợ quá trình chuyển đổi
+### 4.1. Using Jackson 2 Defaults to Ease Migration
 
-Jackson 3 cung cấp builder hỗ trợ một phần cấu hình mặc định của Jackson 2:
+Jackson 3 provides a builder supporting part of Jackson 2's default configuration:
 
 ```java
 JsonMapper mapper = JsonMapper.builderWithJackson2Defaults()
@@ -302,34 +302,34 @@ JsonMapper mapper = JsonMapper.builderWithJackson2Defaults()
         .build();
 ```
 
-Cách này hữu ích khi nâng cấp một hệ thống lớn và muốn giảm số khác biệt mặc định phải xử lý trong một lần. Tuy nhiên, đây không phải chế độ tương thích toàn phần: nó không khôi phục API đã bị xóa, package cũ, các tên class đã đổi hoặc những thay đổi không được builder này bao phủ.
+This is useful when upgrading a large system and wanting to reduce the number of default differences to handle at once. However, it is not a full compatibility mode: it does not restore removed APIs, old packages, renamed classes, or changes not covered by this builder.
 
-Sau khi bật compatibility defaults, vẫn phải chạy kiểm thử trên dữ liệu thực tế và cấu hình rõ các hành vi quan trọng của ứng dụng.
+After enabling compatibility defaults, you must still run tests on real data and explicitly configure critical application behaviors.
 
-## 5. Chọn cách cấu hình theo nhu cầu sử dụng
+## 5. Choosing Configuration Scope Based on Usage Needs
 
-Không phải mọi khác biệt cấu hình đều cần tạo một mapper mới. Jackson cung cấp các mức cấu hình khác nhau để chọn đúng phạm vi tác động.
+Not every configuration difference requires creating a new mapper. Jackson provides different configuration levels to target the exact scope of impact.
 
-### 5.1. Cấu hình toàn cục trên mapper
+### 5.1. Global Configuration on the Mapper
 
-Dùng cấu hình mapper cho chính sách ổn định của một nhóm xử lý, chẳng hạn:
+Use mapper-level configuration for stable policies across a processing group, such as:
 
-- Module serializer/deserializer dùng chung.
-- Quy tắc đặt tên và phát hiện thuộc tính.
-- Chính sách xử lý unknown property.
-- Quy tắc ngày giờ, timezone và enum.
-- Mix-in hoặc annotation introspector.
-- Factory và feature ở tầng streaming.
+- Shared serializer/deserializer modules.
+- Property naming and discovery rules.
+- Unknown property handling policy.
+- Date/time, timezone, and enum rules.
+- Mix-ins or annotation introspectors.
+- Streaming-layer factory and features.
 
-Với Jackson 2.x, tạo mapper rồi cấu hình xong trước lần đọc/ghi đầu tiên. Với Jackson 3.x, cấu hình tất cả trên builder và chỉ chia sẻ mapper sau khi `build()` hoàn tất.
+In Jackson 2.x, create the mapper and finish configuring it before the first read/write. In Jackson 3.x, configure everything on the builder and share the mapper only after `build()` completes.
 
-Nếu hai nhóm API có hợp đồng dữ liệu khác nhau rõ rệt, ví dụ một API cần strict validation còn một API phải tương thích với payload legacy, nên tạo hai mapper có cấu hình riêng. Điều này giúp chính sách của nhóm này không vô tình ảnh hưởng nhóm khác.
+If two API groups have distinctly different data contracts—for example, one API needs strict validation while another must remain compatible with legacy payloads—create two separately configured mappers. This prevents one group's policy from accidentally affecting the other.
 
-### 5.2. Dùng ObjectReader và ObjectWriter cho từng thao tác
+### 5.2. Using ObjectReader and ObjectWriter per Operation
 
-`ObjectReader` và `ObjectWriter` là các đối tượng cấu hình bất biến, nhẹ và có thể tạo từ mapper để áp dụng chính sách theo từng thao tác.
+`ObjectReader` and `ObjectWriter` are lightweight, immutable configuration objects that can be created from a mapper to apply per-operation policies.
 
-Ví dụ tạo writer in đẹp JSON và reader cho một kiểu cụ thể:
+Example creating a pretty-printing writer and a reader for a specific type:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
@@ -341,32 +341,32 @@ String json = prettyWriter.writeValueAsString(order);
 Order restored = orderReader.readValue(json);
 ```
 
-Cách này phù hợp khi cần thay đổi một số feature cho một lần đọc/ghi mà không làm thay đổi mapper dùng chung. Có thể tạo reader/writer theo request hoặc theo use case mà không phải khởi tạo lại toàn bộ mapper.
+This approach works well when you need to alter certain features for a read/write operation without changing the shared mapper. Readers/writers can be created per request or per use case without reinitializing the entire mapper.
 
-Tuy nhiên, reader/writer không thay thế mapper riêng khi cần thay đổi cấu trúc binding sâu như tập serializer/deserializer, mix-in hoặc module. Những trường hợp đó nên dùng mapper được cấu hình riêng.
+However, readers/writers do not replace a dedicated mapper when deep binding structures such as the set of serializers/deserializers, mix-ins, or modules need to change. Those cases should use a separately configured mapper.
 
-### 5.3. Khi nào cần nhiều mapper?
+### 5.3. When Are Multiple Mappers Needed?
 
-Có thể tách mapper theo ranh giới hợp đồng dữ liệu:
+You can separate mappers along data contract boundaries:
 
-| Nhu cầu | Cách tổ chức phù hợp |
+| Need | Suitable Organization |
 |---|---|
-| Cùng một JSON contract cho toàn ứng dụng | Một mapper dùng chung, cấu hình hoàn chỉnh từ đầu |
-| Chỉ khác pretty print hoặc một feature khi đọc | Dùng `ObjectReader` / `ObjectWriter` |
-| Hai API có quy tắc unknown property khác nhau | Reader riêng nếu chỉ khác feature đọc; mapper riêng nếu khác sâu hơn |
-| Một nhóm kiểu cần serializer/deserializer riêng | Mapper có module riêng |
-| Cùng object cần JSON và XML | `JsonMapper` và `XmlMapper` riêng |
-| Cùng định dạng nhưng có hai hợp đồng không tương thích | Hai mapper riêng với cấu hình được đặt tên rõ ràng |
+| Same JSON contract across the entire application | One shared mapper, fully configured upfront |
+| Only pretty print or a single read feature differs | Use `ObjectReader` / `ObjectWriter` |
+| Two APIs have different unknown property rules | Separate reader if only read features differ; separate mapper if deeper differences exist |
+| A group of types needs custom serializers/deserializers | Mapper with dedicated module |
+| Same objects need both JSON and XML | Separate `JsonMapper` and `XmlMapper` |
+| Same format but two incompatible contracts | Two separate mappers with clearly named configurations |
 
-Không tạo mapper mới trong mỗi lần gọi service hoặc mỗi HTTP request nếu cấu hình giống nhau. Việc tạo mapper thường xuyên làm mất lợi ích cache và tăng chi phí khởi tạo.
+Do not create a new mapper per service call or per HTTP request if the configuration is identical. Frequent mapper creation forfeits cache benefits and increases initialization overhead.
 
-## 6. Quản lý dependency và phiên bản
+## 6. Managing Dependencies and Versions
 
-Cấu hình mapper chỉ hoạt động đúng khi các artifact Jackson trên classpath tương thích. Không nên tự chọn version độc lập cho `jackson-core`, `jackson-databind`, module datatype và module dataformat.
+Mapper configuration only works properly when Jackson artifacts on the classpath are compatible. Do not independently pick versions for `jackson-core`, `jackson-databind`, datatype modules, and dataformat modules.
 
 ### 6.1. Jackson 2.x
 
-Artifact của Jackson 2.x thường dùng groupId bắt đầu bằng `com.fasterxml.jackson`. Ví dụ với Gradle Kotlin DSL:
+Jackson 2.x artifacts typically use groupIds starting with `com.fasterxml.jackson`. Example with Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -378,11 +378,11 @@ dependencies {
 }
 ```
 
-BOM giúp các artifact thuộc cùng hệ sinh thái dùng bộ phiên bản tương thích. Khi dự án đã dùng Spring Boot hoặc một BOM quản lý Jackson, nên ưu tiên version do dependency management của nền tảng chọn, trừ khi có lý do kỹ thuật rõ ràng để override.
+The BOM ensures artifacts within the same ecosystem use a compatible set of versions. When a project already uses Spring Boot or a BOM managing Jackson, prefer the version selected by the platform's dependency management unless there is a clear technical reason to override it.
 
 ### 6.2. Jackson 3.x
 
-Các artifact chính của Jackson 3.x chuyển sang groupId `tools.jackson`; ví dụ:
+Core Jackson 3.x artifacts move to the `tools.jackson` groupId; for example:
 
 ```kotlin
 dependencies {
@@ -393,69 +393,69 @@ dependencies {
 }
 ```
 
-Jackson 3 sử dụng lại artifact/package annotation 2.x. Nếu cần khai báo tường minh, `jackson-annotations` vẫn thuộc groupId `com.fasterxml.jackson.core`; thông thường dependency này được kéo theo từ các artifact cần thiết và được BOM quản lý.
+Jackson 3 reuses the 2.x annotation artifact/package. If declared explicitly, `jackson-annotations` still belongs to the `com.fasterxml.jackson.core` groupId; typically this dependency is pulled in transitively by required artifacts and managed by the BOM.
 
-Không trộn ngẫu nhiên artifact Jackson 2 và 3 trong cùng một đường binding. Vì package và API khác nhau, class thuộc `com.fasterxml.jackson.databind` không thể được dùng thay cho class `tools.jackson.databind`. Khi nâng cấp, kiểm tra dependency tree để phát hiện phiên bản 2.x bị kéo vào gián tiếp.
+Do not randomly mix Jackson 2 and 3 artifacts in the same binding path. Because packages and APIs differ, classes in `com.fasterxml.jackson.databind` cannot be used in place of classes in `tools.jackson.databind`. During an upgrade, inspect the dependency tree to detect 2.x versions pulled in transitively.
 
-### 6.3. Chọn major version cho dự án
+### 6.3. Choosing a Major Version for a Project
 
-Có thể cân nhắc theo các tiêu chí sau:
+Consider the following criteria:
 
-| Tình huống | Hướng lựa chọn |
+| Situation | Selection Guidance |
 |---|---|
-| Ứng dụng phải chạy trên Java 8 hoặc nền tảng chưa đáp ứng Java 17 | Tiếp tục dùng Jackson 2.x tương thích với nền tảng |
-| Ứng dụng hiện hữu đang được framework quản lý bằng Jackson 2.x | Giữ phiên bản do framework hỗ trợ; lên kế hoạch migration riêng |
-| Dự án mới chạy Java 17+ và các thư viện tích hợp hỗ trợ Jackson 3 | Ưu tiên đánh giá Jackson 3.x |
-| Cần nhánh có thời gian hỗ trợ dài | Chọn nhánh LTS đang được dự án Jackson hỗ trợ, kiểm tra trạng thái trên trang Releases |
-| Cần phiên bản mới nhất hoặc tính năng mới | Có thể chọn nhánh stable mới hơn, nhưng phải chấp nhận chu kỳ hỗ trợ và kiểm thử nâng cấp tương ứng |
+| Application must run on Java 8 or platforms not yet meeting Java 17 | Continue using a platform-compatible Jackson 2.x |
+| Existing application is framework-managed with Jackson 2.x | Keep the framework-supported version; plan migration separately |
+| New project running Java 17+ and integrating libraries support Jackson 3 | Prioritize evaluating Jackson 3.x |
+| Need a branch with long-term support | Choose an LTS branch currently supported by the Jackson project; verify status on the Releases page |
+| Need the latest version or new features | Can pick a newer stable branch, while accepting its support cycle and corresponding upgrade testing |
 
-Theo chính sách phát hành được công bố của Jackson, các nhánh LTS trong giai đoạn 3.x và 2.x được chỉ rõ trên trang release/versioning; không nên suy luận rằng mọi minor mới nhất đều là LTS. Hãy kiểm tra trạng thái nhánh trước khi khóa phiên bản trong dự án.
+According to Jackson's published release policy, LTS branches in the 3.x and 2.x periods are specified on the release/versioning page; do not assume every latest minor release is LTS. Check branch status before locking versions in a project.
 
-Nếu ứng dụng dùng Spring Boot hoặc framework tương tự, phiên bản Jackson tương thích với framework là một tiêu chí bắt buộc. Hãy để framework quản lý mapper mặc định nếu nó đã cung cấp auto-configuration. Tùy biến thông qua cơ chế builder/customizer mà phiên bản framework hỗ trợ; tránh tạo một `new ObjectMapper()` độc lập rồi dùng rải rác trong controller và service, vì các mapper đó có thể bỏ qua module hoặc chính sách mà framework đã cấu hình.
+If the application uses Spring Boot or a similar framework, a Jackson version compatible with the framework is a mandatory criterion. Let the framework manage the default mapper if it provides auto-configuration. Customize via the builder/customizer mechanism supported by the framework version; avoid creating standalone `new ObjectMapper()` instances scattered across controllers and services, as those mappers may miss modules or policies configured by the framework.
 
-## 7. Lưu ý khi chuyển từ Jackson 2.x sang 3.x
+## 7. Notes When Migrating from Jackson 2.x to 3.x
 
-Migration cần rà soát cả dependency, import, cấu hình và dữ liệu đầu ra.
+Migration requires reviewing dependencies, imports, configuration, and output data.
 
-1. **Nâng baseline Java lên 17.** Jackson 3.x yêu cầu JDK 17.
-2. **Đổi groupId và package.** Phần lớn `com.fasterxml.jackson.*` chuyển sang `tools.jackson.*`. Ngoại lệ quan trọng là `com.fasterxml.jackson.annotation`, vẫn được Jackson 3 dùng.
-3. **Kiểm tra annotation thuộc databind.** Ví dụ `@JsonSerialize`, `@JsonDeserialize`, `@JsonNaming` chuyển sang package `tools.jackson.databind.annotation`; nếu giữ import cũ, chúng có thể bị Jackson 3 bỏ qua.
-4. **Chuyển cấu hình sang builder.** Thay các lời gọi cấu hình trực tiếp trên mapper/factory bằng `JsonMapper.builder()`, `XmlMapper.builder()`, `JsonFactory.builder()` và `build()`.
-5. **Chọn mapper đúng định dạng.** Chuyển `new ObjectMapper(new YAMLFactory())` sang `YAMLMapper`, tương tự với XML và các định dạng khác.
-6. **Bỏ đăng ký các module Java 8 đã tích hợp.** Rà soát `jackson-datatype-jdk8`, `jackson-datatype-jsr310` và `jackson-module-parameter-names`.
-7. **Rà soát API đã đổi tên hoặc bị loại bỏ.** Ví dụ `ObjectMapper.copy()` không còn; `JsonProcessingException` được thay bằng `JacksonException`; nhiều feature và kiểu dữ liệu đã được đổi tên hoặc chuyển package.
-8. **So sánh default behavior.** Kiểm tra unknown property, trailing token, ngày giờ, enum, thứ tự thuộc tính và các kiểu dữ liệu quan trọng.
-9. **Kiểm thử bằng payload đại diện.** Kiểm tra cả chiều ghi và đọc, bao gồm payload legacy, null, field thiếu, field thừa, enum không nhận diện, timezone và dữ liệu lồng nhau.
+1. **Raise the Java baseline to 17.** Jackson 3.x requires JDK 17.
+2. **Update groupIds and packages.** Most of `com.fasterxml.jackson.*` moves to `tools.jackson.*`. The important exception is `com.fasterxml.jackson.annotation`, which Jackson 3 still uses.
+3. **Check databind annotations.** For instance, `@JsonSerialize`, `@JsonDeserialize`, `@JsonNaming` move to `tools.jackson.databind.annotation`; keeping old imports may cause Jackson 3 to ignore them.
+4. **Move configuration to builders.** Replace direct configuration calls on mappers/factories with `JsonMapper.builder()`, `XmlMapper.builder()`, `JsonFactory.builder()`, and `build()`.
+5. **Select format-specific mappers.** Change `new ObjectMapper(new YAMLFactory())` to `YAMLMapper`, and similarly for XML and other formats.
+6. **Remove registrations of built-in Java 8 modules.** Review `jackson-datatype-jdk8`, `jackson-datatype-jsr310`, and `jackson-module-parameter-names`.
+7. **Review renamed or removed APIs.** For example, `ObjectMapper.copy()` is gone; `JsonProcessingException` is replaced by `JacksonException`; many features and types have been renamed or moved across packages.
+8. **Compare default behaviors.** Check unknown properties, trailing tokens, date/time, enums, property ordering, and critical data types.
+9. **Test with representative payloads.** Verify both serialization and deserialization, including legacy payloads, nulls, missing fields, extra fields, unrecognized enums, timezones, and nested data.
 
-Có thể nâng cấp theo từng bước: trước tiên dùng Builder API và làm rõ cấu hình trong Jackson 2.x, sau đó kiểm tra dependency/framework hỗ trợ Jackson 3, cuối cùng đổi package và xử lý các khác biệt API/default. Cách này giúp thu hẹp phạm vi nguyên nhân nếu dữ liệu đầu ra thay đổi.
+You can upgrade incrementally: first adopt the Builder API and make configuration explicit in Jackson 2.x, then verify dependency/framework support for Jackson 3, and finally change packages and address API/default differences. This helps narrow down root causes if output data changes.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-**Cấu hình mapper sau khi đã dùng.** Trong Jackson 2.x, điều này phá vỡ giả định thread-safe và có thể khiến cache không còn tương ứng với cấu hình mong muốn. Trong Jackson 3.x, API cấu hình trực tiếp đã bị loại bỏ. Hãy hoàn tất cấu hình ở builder hoặc tạo một mapper mới.
+**Configuring the mapper after it has been used.** In Jackson 2.x, this breaks thread-safety assumptions and can leave caches out of sync with the intended configuration. In Jackson 3.x, direct configuration APIs have been removed. Finish configuration in the builder or create a new mapper.
 
-**Tạo mapper riêng lẻ ở nhiều nơi.** Những mapper này có thể không cùng module, timezone hoặc chính sách xử lý dữ liệu. Nên gom việc tạo mapper vào một cấu hình tập trung hoặc sử dụng mapper bean của framework.
+**Creating standalone mappers in multiple places.** These mappers may not share the same modules, timezones, or data-handling policies. Centralize mapper creation in a configuration class or use the framework's mapper bean.
 
-**Cho rằng Builder của Jackson 2 đã làm mapper bất biến.** Builder API có từ 2.10 giúp khởi tạo có cấu trúc, nhưng mapper 2.x vẫn cho phép thay đổi trực tiếp. Chỉ Jackson 3 mới áp dụng mô hình bất biến cho mapper và factory.
+**Assuming Jackson 2's Builder makes the mapper immutable.** The Builder API since 2.10 provides structured initialization, but 2.x mappers still allow direct mutation. Only Jackson 3 enforces immutability for mappers and factories.
 
-**Đổi dependency nhưng giữ nguyên import.** Jackson 3 chuyển package chính sang `tools.jackson`. Một số annotation vẫn thuộc `com.fasterxml.jackson.annotation`, nhưng annotation từ databind có package mới. Thay thế hàng loạt thiếu chọn lọc có thể làm sai import.
+**Changing dependencies while keeping old imports.** Jackson 3 moves primary packages to `tools.jackson`. Some annotations remain under `com.fasterxml.jackson.annotation`, while annotations from databind have new packages. Unselective bulk replacement can break imports.
 
-**Chỉ kiểm tra compile mà không kiểm tra JSON.** Thay đổi default có thể không gây lỗi biên dịch nhưng làm payload khác trước. Cần có kiểm thử hợp đồng serialization/deserialization, đặc biệt khi JSON là giao diện giữa nhiều service.
+**Checking compilation without checking JSON output.** Default changes might not cause compile errors yet produce different payloads. Serialization/deserialization contract tests are essential, especially when JSON serves as an interface between services.
 
-**Override riêng lẻ từng artifact.** Các module Jackson cần tương thích với nhau. Hãy dùng BOM hoặc dependency management của framework thay vì pin từng version không đồng bộ.
+**Overriding individual artifacts separately.** Jackson modules must be mutually compatible. Use the BOM or framework dependency management instead of pinning unsynchronized versions.
 
-## 9. Quy trình chọn và khởi tạo mapper
+## 9. Process for Selecting and Initializing a Mapper
 
-Khi bắt đầu cấu hình một mapper mới, có thể đi theo trình tự:
+When starting to configure a new mapper, follow this sequence:
 
-1. **Xác định môi trường:** Java version, Jackson major version, framework và dependency management đang dùng.
-2. **Chọn định dạng:** JSON dùng `JsonMapper`; XML dùng `XmlMapper`; YAML dùng `YAMLMapper`; định dạng khác dùng mapper/factory chuyên biệt tương ứng.
-3. **Chọn kiểu khởi tạo:** Jackson 2.10+ nên ưu tiên Builder API; Jackson 3.x dùng Builder cho mọi cấu hình tùy chỉnh.
-4. **Đăng ký module cần thiết:** chỉ thêm module mà major version hiện tại yêu cầu; kiểm tra module đã được framework tự đăng ký hay chưa.
-5. **Khai báo chính sách quan trọng:** unknown fields, trailing tokens, ngày giờ, timezone, enum, null và naming.
-6. **Build một lần và tái sử dụng:** mapper được dùng chung sau khi cấu hình xong; dùng reader/writer cho khác biệt theo từng thao tác.
-7. **Kiểm thử dữ liệu thực tế:** xác nhận JSON/XML/YAML đầu ra và khả năng đọc lại đúng theo hợp đồng.
+1. **Identify the environment:** Java version, Jackson major version, framework, and dependency management in use.
+2. **Choose the format:** use `JsonMapper` for JSON, `XmlMapper` for XML, `YAMLMapper` for YAML, and corresponding specialized mappers/factories for other formats.
+3. **Choose the initialization style:** Jackson 2.10+ should prefer the Builder API; Jackson 3.x uses the Builder for all custom configurations.
+4. **Register required modules:** add only modules required by the current major version; check whether modules are already auto-registered by the framework.
+5. **Declare key policies:** unknown fields, trailing tokens, date/time, timezone, enums, nulls, and naming.
+6. **Build once and reuse:** share the mapper once configuration completes; use reader/writer for per-operation variations.
+7. **Test with real data:** verify output JSON/XML/YAML and deserialization accuracy against the contract.
 
-Ví dụ, một dịch vụ Java 17 dùng Jackson 3 để trao đổi JSON có thể khởi tạo mapper như sau:
+For example, a Java 17 service using Jackson 3 to exchange JSON can initialize its mapper as follows:
 
 ```java
 JsonMapper mapper = JsonMapper.builder()
@@ -464,19 +464,18 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Nếu cùng dịch vụ còn xuất XML, hãy tạo một `XmlMapper` riêng với builder của XML. Nếu một endpoint cần bỏ qua unknown property trong một thao tác cụ thể, tạo `ObjectReader` riêng thay vì thay đổi mapper dùng chung.
+If the same service also outputs XML, create a separate `XmlMapper` using the XML builder. If one endpoint needs to ignore unknown properties in a specific operation, create a dedicated `ObjectReader` instead of mutating the shared mapper.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Cách khởi tạo mapper phản ánh cách Jackson quản lý cấu hình và vòng đời của đối tượng. Trong Jackson 2.x, `new ObjectMapper()` cùng cấu hình trực tiếp vẫn phổ biến, còn Builder API từ 2.10 giúp gom cấu hình và chuẩn bị cho migration. Trong Jackson 3.x, mapper và factory bất biến nên mọi cấu hình tùy chỉnh phải đi qua builder; mapper theo định dạng cũng cần được chọn rõ ràng.
+How a mapper is initialized reflects how Jackson manages configuration and object lifecycles. In Jackson 2.x, `new ObjectMapper()` alongside direct configuration remains common, while the Builder API since 2.10 structures configuration and prepares for migration. In Jackson 3.x, mappers and factories are immutable, so all custom configuration must go through builders; format-specific mappers must also be chosen explicitly.
 
-Khi chọn cách cấu hình, hãy dựa trên major version, phiên bản Java, framework và hợp đồng dữ liệu. Cấu hình ổn định ở cấp mapper, cấu hình theo thao tác ở `ObjectReader`/`ObjectWriter`, và tách mapper khi hợp đồng thực sự khác nhau. Quan trọng nhất là kiểm thử kết quả serialize/deserialize thay vì giả định hai major version có cùng default.
+Base your configuration approach on the major version, Java version, framework, and data contract. Place stable settings at the mapper level, per-operation settings on `ObjectReader`/`ObjectWriter`, and separate mappers when contracts genuinely differ. Most importantly, test serialization/deserialization results rather than assuming two major versions share the same defaults.
 
-## Tài liệu tham khảo
+## References
 
-- [Jackson Project — phiên bản, release và BOM](https://github.com/FasterXML/jackson)
+- [Jackson Project — versions, releases, and BOM](https://github.com/FasterXML/jackson)
 - [Jackson 3 Migration Guide](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md)
 - [Jackson 2.10 ObjectMapper API](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-databind/2.10.0/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [Jackson 2.10 JsonMapper.Builder API](https://www.javadoc.io/static/com.fasterxml.jackson.core/jackson-databind/2.10.0/com/fasterxml/jackson/databind/json/JsonMapper.Builder.html)
 - [Jackson 3 DateTimeFeature API](https://javadoc.io/doc/tools.jackson.core/jackson-databind/latest/tools/jackson/databind/cfg/DateTimeFeature.html)
-

@@ -1,56 +1,56 @@
-# Phân biệt entity người dùng với tài khoản đăng nhập bên ngoài
+# Distinguishing User Entities from External Login Accounts
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **User entity** trong Software Catalog, tài khoản tại nhà cung cấp danh tính bên ngoài và **Backstage user identity** được tạo sau khi đăng nhập.
-- Giải thích vai trò riêng của Authentication Provider, Sign-In Resolver, User entity và Group entity.
-- Mô tả cách ánh xạ tài khoản GitHub, Microsoft Entra ID hoặc một IdP doanh nghiệp sang một danh tính thống nhất trong Backstage.
-- Khai báo User/Group metadata, quan hệ membership và annotation dùng để tìm User tương ứng.
-- Chọn resolver phù hợp, kiểm tra domain/email/ID và tránh ánh xạ nhầm người dùng.
-- Thiết kế luồng onboarding, đồng bộ tổ chức và sign-in an toàn cho portal **DEVOPS_BACKSTAGE**.
+- Distinguish a **User entity** in the Software Catalog, an account at an external identity provider, and a **Backstage user identity** created after login.
+- Explain the distinct roles of an Authentication Provider, Sign-In Resolver, User entity, and Group entity.
+- Describe how to map GitHub, Microsoft Entra ID, or enterprise IdP accounts to a unified identity in Backstage.
+- Declare User/Group metadata, membership relations, and annotations used to locate the matching User.
+- Select an appropriate resolver, validate domains/emails/IDs, and avoid mapping to the wrong user.
+- Design secure onboarding, organization sync, and sign-in flows for the **DEVOPS_BACKSTAGE** portal.
 
-## 1. Vì sao cần phân biệt người dùng và tài khoản đăng nhập?
+## 1. Why Distinguish Users from Login Accounts?
 
-Trong một tổ chức, cùng một người có thể có nhiều thông tin nhận diện: tài khoản Microsoft Entra ID để đăng nhập công ty, tài khoản GitHub để làm việc với mã nguồn, email doanh nghiệp, mã nhân viên và một hồ sơ trong Backstage. Những thông tin này có thể liên quan tới cùng một con người nhưng không phải cùng một loại dữ liệu.
+In an organization, the same person can have multiple identifying records: a Microsoft Entra ID account for corporate login, a GitHub account for working with source code, a corporate email, an employee ID, and a profile in Backstage. These pieces of information may pertain to the same person, but they are not the same type of data.
 
-Backstage tách riêng hai nhu cầu:
+Backstage separates two needs:
 
-- **Mô tả tổ chức và con người trong Software Catalog:** ai là nhân viên/đối tác, thuộc nhóm nào, nhóm chịu trách nhiệm về dịch vụ nào, hồ sơ liên hệ ra sao.
-- **Xác thực người đang truy cập portal:** người đăng nhập đã chứng minh danh tính với nhà cung cấp nào, và Backstage sẽ nhận diện họ bằng user identity nào.
+- **Describing the organization and people in the Software Catalog:** who is an employee/contractor, which groups they belong to, which services each group is responsible for, and what contact profile they have.
+- **Authenticating the person accessing the portal:** which provider the user proved their identity to, and which user identity Backstage will recognize them by.
 
-Hai nhu cầu có thể dùng chung một nguồn dữ liệu, nhưng có quy trình và trách nhiệm khác nhau. Ví dụ GitHub có thể vừa là nơi lưu tài khoản, nhóm và thành viên, vừa là nhà cung cấp OAuth để đăng nhập. Trong Backstage, **GitHub Org provider** đồng bộ User/Group vào Catalog; **GitHub Auth Provider** xử lý luồng xác thực. Cài provider tổ chức không tự tạo chức năng đăng nhập, và cấu hình OAuth không tự bảo đảm Catalog đã có User/Group.
+Both needs can share a single data source, yet they involve different processes and responsibilities. For example, GitHub can serve both as the place storing accounts, teams, and members, and as an OAuth login provider. In Backstage, the **GitHub Org provider** syncs Users/Groups into the Catalog; the **GitHub Auth Provider** handles the authentication flow. Installing an org provider does not automatically enable sign-in, and configuring OAuth does not guarantee the Catalog already contains Users/Groups.
 
-### 1.1. Bốn khái niệm cần tách biệt
+### 1.1. Four Concepts to Separate
 
-| Khái niệm | Nó mô tả điều gì? | Ví dụ |
+| Concept | What Does It Describe? | Example |
 | --- | --- | --- |
-| **External account / tài khoản bên ngoài** | Tài khoản của một người tại hệ thống khác. | Tài khoản GitHub jane-doe, tài khoản Microsoft Entra có object ID. |
-| **User entity** | Hồ sơ người dùng được quản lý trong Software Catalog. | user:default/jane-doe, có email, display name và membership. |
-| **Authentication Provider** | Cơ chế xác thực với một dịch vụ danh tính bên ngoài. | GitHub OAuth, Microsoft, Google, Okta, Keycloak hoặc OIDC provider. |
-| **Backstage user identity** | Danh tính Backstage cấp cho phiên đăng nhập sau khi ánh xạ thành công. | user:default/jane-doe cùng các ownership references của người đó. |
+| **External account** | A person's account in another system. | GitHub account jane-doe, Microsoft Entra account with an object ID. |
+| **User entity** | A user profile managed in the Software Catalog. | user:default/jane-doe, with email, display name, and memberships. |
+| **Authentication Provider** | Mechanism for authenticating against an external identity service. | GitHub OAuth, Microsoft, Google, Okta, Keycloak, or OIDC provider. |
+| **Backstage user identity** | The Backstage identity issued for a login session after successful mapping. | user:default/jane-doe along with that person's ownership references. |
 
 ```mermaid
 flowchart LR
-    EXT[Tài khoản bên ngoài<br/>GitHub / Entra ID / OIDC] --> AUTH[Authentication Provider]
+    EXT[External account<br/>GitHub / Entra ID / OIDC] --> AUTH[Authentication Provider]
     AUTH --> PROFILE[External identity / profile]
     PROFILE --> RES[Sign-In Resolver]
-    USER[User entity trong Catalog] --> RES
-    GROUP[Group entity và membership] --> RES
+    USER[User entity in Catalog] --> RES
+    GROUP[Group entity and membership] --> RES
     RES --> ID[Backstage user identity]
-    ID --> PORTAL[Backstage portal và plugins]
+    ID --> PORTAL[Backstage portal and plugins]
 ```
 
-Nhà cung cấp bên ngoài chứng minh người dùng kiểm soát tài khoản của họ. Resolver xác định tài khoản đó tương ứng với danh tính nào trong Backstage. Catalog cung cấp hồ sơ và quan hệ tổ chức để portal tra cứu, hiển thị ownership và hỗ trợ các plugin cần thông tin người dùng.
+The external provider proves that the user controls their account. The resolver determines which Backstage identity corresponds to that account. The Catalog provides profiles and organizational relations so the portal can look up users, display ownership, and support plugins needing user info.
 
-## 2. User entity — hồ sơ người dùng trong Software Catalog
+## 2. User Entity — User Profile in the Software Catalog
 
-### 2.1. User entity đại diện cho một người
+### 2.1. A User Entity Represents a Person
 
-Kind User mô tả một cá nhân như nhân viên, cộng tác viên hoặc đối tác. Entity này có định danh ổn định trong Catalog và có thể chứa thông tin hồ sơ cũng như nhóm mà người đó là thành viên.
+Kind User describes an individual such as an employee, collaborator, or partner. This entity has a stable identifier in the Catalog and can hold profile details as well as the groups the person is a member of.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -70,53 +70,53 @@ spec:
     - employees
 ```
 
-Trong ví dụ:
+In the example:
 
-- metadata.name là định danh của User entity trong Catalog; nó không bắt buộc phải giống username của nhà cung cấp đăng nhập.
-- metadata.title và spec.profile.displayName giúp hiển thị tên người dùng. Profile còn có thể chứa email và URL ảnh đại diện.
-- github.com/user-id là annotation minh họa để lưu định danh ổn định của tài khoản GitHub. Resolver của GitHub có thể dùng annotation này để tìm đúng User.
-- spec.memberOf liệt kê các Group mà User trực tiếp tham gia. Trường này bắt buộc phải có; nếu người dùng chưa thuộc nhóm nào, khai báo danh sách rỗng.
+- metadata.name is the User entity's identifier in the Catalog; it does not have to match the login provider's username.
+- metadata.title and spec.profile.displayName help display the user's name. The profile can also contain an email and avatar URL.
+- github.com/user-id is an illustrative annotation storing the GitHub account's stable identifier. GitHub's resolver can use this annotation to locate the right User.
+- spec.memberOf lists the Groups the User directly participates in. This field is required; if the user does not belong to any group yet, declare an empty list.
 
-Email, username và display name có thể thay đổi. Khi có thể, nên ánh xạ bằng ID ổn định do hệ thống danh tính cấp và duy trì annotation tương ứng. Không nên coi metadata.name là bằng chứng rằng người đăng nhập đang kiểm soát tài khoản cùng tên.
+Emails, usernames, and display names can change. Whenever possible, map using a stable ID issued by the identity system and maintain the corresponding annotation. Do not treat metadata.name as proof that the signed-in person controls an account of the same name.
 
-### 2.2. Entity reference định danh User
+### 2.2. Entity References Identify Users
 
-Một entity trong Catalog được định danh bởi ba thành phần: kind, namespace và name. Ví dụ:
+An entity in the Catalog is identified by three parts: kind, namespace, and name. Example:
 
 ```text
 user:default/jane-doe
 group:default/team-platform
 ```
 
-Nếu không khai báo metadata.namespace, entity thường thuộc namespace default. Khi cấu hình resolver hoặc tham chiếu entity, nên dùng full entity reference để tránh nhầm lẫn giữa User/Group hoặc giữa các namespace.
+If metadata.namespace is omitted, the entity typically belongs to the default namespace. When configuring resolvers or referencing entities, use full entity references to avoid confusion between Users/Groups or across namespaces.
 
-user:default/jane-doe là định danh của hồ sơ người dùng trong Backstage. Nó không phải email, GitHub username hay Microsoft object ID. Một tài khoản bên ngoài có thể được ánh xạ tới User entity này thông qua resolver.
+user:default/jane-doe is the identifier of the user profile inside Backstage. It is not an email, GitHub username, or Microsoft object ID. An external account can be mapped to this User entity via a resolver.
 
-### 2.3. User entity không phải tài khoản đăng nhập
+### 2.3. A User Entity Is Not a Login Account
 
-User entity không chứa mật khẩu đăng nhập Backstage và không tự xác thực người dùng. Nó là dữ liệu Catalog được tạo từ một nguồn sự thật, ví dụ:
+A User entity does not store Backstage login passwords and does not authenticate users by itself. It is Catalog data generated from a source of truth, such as:
 
 - Microsoft Entra ID / Microsoft Graph.
-- GitHub organization hoặc GitHub Enterprise.
+- GitHub organization or GitHub Enterprise.
 - GitLab group.
 - LDAP/Active Directory.
-- HR system hoặc CMDB nội bộ.
-- Repository tổ chức do nhóm nền tảng quản lý.
+- Internal HR system or CMDB.
+- An organizational repository managed by the platform team.
 
-Việc có User entity giúp portal hiển thị hồ sơ và quan hệ nhóm. Một số built-in sign-in resolver tìm User entity tương ứng trước khi cấp danh tính; một số kịch bản tùy chỉnh có thể cấp danh tính mà không cần User entity. Vì vậy, không nên kết luận rằng mọi cách đăng nhập đều bắt buộc phải có User entity, nhưng việc đồng bộ User/Group thường đem lại mô hình ownership và trải nghiệm tổ chức tốt hơn.
+Having a User entity allows the portal to show profiles and group relations. Many built-in sign-in resolvers look up the corresponding User entity before issuing an identity; some custom scenarios may issue an identity without a User entity. Therefore, one should not conclude that every login approach strictly requires a User entity, though syncing Users/Groups generally yields a much better ownership model and organizational experience.
 
-## 3. Group entity — mô tả nhóm và cơ cấu tổ chức
+## 3. Group Entity — Describing Groups and Org Structure
 
-Kind Group đại diện cho một nhóm người, nhóm kỹ thuật, bộ phận hoặc đơn vị tổ chức. Group có thể chứa User, nhóm con và quan hệ cha-con.
+Kind Group represents a group of people, engineering team, department, or organizational unit. A Group can contain Users, child groups, and parent-child relations.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: team-platform
-  description: Nhóm xây dựng và vận hành nền tảng lập trình viên
+  description: Team building and operating the developer platform
 spec:
   type: team
   profile:
@@ -129,64 +129,64 @@ spec:
     - alex-nguyen
 ```
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| spec.type | Loại Group, ví dụ team, department, business-unit; taxonomy do tổ chức thống nhất. |
-| spec.profile.displayName | Tên hiển thị của nhóm. |
-| spec.profile.email | Email liên hệ chung nếu có. |
-| spec.parent | Group cha mà nhóm này trực thuộc. |
-| spec.children | Các Group con. |
-| spec.members | User hoặc Group là thành viên trực tiếp. |
+| spec.type | Group type, e.g., team, department, business-unit; taxonomy agreed upon by the organization. |
+| spec.profile.displayName | Display name of the group. |
+| spec.profile.email | Shared contact email if any. |
+| spec.parent | Parent Group that this group belongs under. |
+| spec.children | Child Groups. |
+| spec.members | Users or Groups that are direct members. |
 
-Quan hệ membership có thể được khai báo từ phía User qua spec.memberOf hoặc từ phía Group qua spec.members. Nên chọn một nguồn khai báo chính để tránh dữ liệu mâu thuẫn khi đồng bộ. Catalog có thể tạo các quan hệ nghịch đảo tương ứng trong entity relations.
+Membership relations can be declared from the User side via spec.memberOf or from the Group side via spec.members. Choose one primary declaration source to avoid conflicting data during sync. The Catalog can generate the corresponding inverse relations in entity relations.
 
-Group giúp Backstage hiểu một User thuộc những nhóm nào. Ví dụ, Jane có thể là thành viên team-platform và employees; một component có owner là group:default/team-platform có thể được hiển thị trong danh sách tài sản nhóm đó chịu trách nhiệm.
+Groups help Backstage understand which groups a User belongs to. For example, Jane may be a member of team-platform and employees; a component with owner group:default/team-platform can appear in the list of assets that team is responsible for.
 
-### 3.1. Membership không phải quyền truy cập tự động
+### 3.1. Membership Is Not Automatic Access Permission
 
-Quan hệ memberOf giúp biểu diễn cơ cấu tổ chức và hỗ trợ tính ownership. Nó không tự cấp quyền vào GitHub repository, cloud account, CI/CD hoặc production. Muốn giới hạn hành động trong Backstage, cần cấu hình Permission Framework và các policy liên quan; hệ thống đích vẫn phải kiểm tra quyền riêng của nó.
+The memberOf relation helps express organizational structure and supports ownership calculation. It does not automatically grant access to GitHub repositories, cloud accounts, CI/CD, or production. To restrict actions inside Backstage, configure the Permission Framework and related policies; target systems must still enforce their own permissions.
 
-## 4. External account — tài khoản tại nhà cung cấp danh tính
+## 4. External Account — Account at an Identity Provider
 
-### 4.1. Tài khoản bên ngoài có định danh riêng
+### 4.1. External Accounts Have Their Own Identifiers
 
-Nhà cung cấp danh tính thường cấp một định danh riêng cho mỗi tài khoản:
+Identity providers typically assign a distinct identifier to each account:
 
-| Nhà cung cấp | Dữ liệu nhận diện có thể gặp | Lưu ý |
+| Provider | Identifying Data You May Encounter | Notes |
 | --- | --- | --- |
-| GitHub | Numeric user ID, node ID, username, email. | Username có thể đổi; nên ưu tiên ID ổn định do GitHub cấp. |
-| Microsoft Entra ID | Tenant ID, object ID, user principal name, email. | Object ID có phạm vi tenant; cần xét tenant khi tổ chức dùng nhiều tenant. |
-| Google Workspace | Subject ID, email, hosted domain. | Email và domain cần được xác minh theo chính sách của tổ chức. |
-| Okta / OIDC | Issuer (iss), subject (sub), claims. | sub thường chỉ duy nhất trong phạm vi issuer; cần ghép đúng issuer. |
-| LDAP / Active Directory | DN, object GUID, username hoặc thuộc tính tổ chức. | DN/username có thể thay đổi khi di chuyển OU hoặc đổi tên. |
+| GitHub | Numeric user ID, node ID, username, email. | Usernames can change; prefer the stable ID issued by GitHub. |
+| Microsoft Entra ID | Tenant ID, object ID, user principal name, email. | Object IDs are tenant-scoped; consider tenant when using multiple tenants. |
+| Google Workspace | Subject ID, email, hosted domain. | Emails and domains must be verified per organizational policy. |
+| Okta / OIDC | Issuer (iss), subject (sub), claims. | sub is usually unique only within the issuer; match the issuer as well. |
+| LDAP / Active Directory | DN, object GUID, username, or org attributes. | DN/username may change when moving OUs or renaming. |
 
-Một email có thể xuất hiện ở nhiều hệ thống hoặc thay đổi theo thời gian. Một username có thể được tái sử dụng. Do đó, việc ánh xạ chỉ dựa trên tên hiển thị hoặc chuỗi email chưa được xác minh có thể khiến hai tài khoản khác nhau bị gán nhầm vào cùng một User entity.
+An email can appear across multiple systems or change over time. A username can be reused. Consequently, mapping based solely on display names or unverified email strings can cause two different accounts to be mistakenly bound to the same User entity.
 
-### 4.2. External identity khác Backstage identity
+### 4.2. External Identity Differs from Backstage Identity
 
-Khi người dùng đăng nhập bằng GitHub, nhà cung cấp xác thực tài khoản GitHub và trả kết quả xác thực cho Backstage Auth backend. Kết quả này có thể chứa profile và định danh từ GitHub. Backstage sau đó cần một quy tắc ánh xạ sang entity reference của chính nó, chẳng hạn user:default/jane-doe.
+When a user signs in with GitHub, the provider authenticates the GitHub account and returns the authentication result to the Backstage Auth backend. This result can contain the GitHub profile and identifier. Backstage then needs a rule mapping it to its own entity reference, such as user:default/jane-doe.
 
-Vì vậy:
+Therefore:
 
-- GitHub user ID không tự động là Backstage User entity reference.
-- Email từ IdP không tự động trở thành metadata.name.
-- Đăng nhập OAuth thành công chưa chắc đồng nghĩa người dùng được phép vào Backstage.
-- Một User entity trong Catalog không thể thay thế bước xác thực tài khoản.
+- A GitHub user ID is not automatically a Backstage User entity reference.
+- An email from an IdP does not automatically become metadata.name.
+- A successful OAuth login does not necessarily mean the user is permitted into Backstage.
+- A User entity in the Catalog cannot replace account authentication.
 
-## 5. Authentication Provider — xác thực và ủy quyền truy cập dịch vụ ngoài
+## 5. Authentication Provider — Authenticating and Delegating External Access
 
-Backstage Auth hỗ trợ hai nhu cầu khác nhau:
+Backstage Auth supports two distinct needs:
 
-1. **Sign-in:** xác thực người đang truy cập Backstage và thiết lập danh tính của họ trong portal.
-2. **Access delegation:** cho phép plugin yêu cầu quyền truy cập một dịch vụ bên ngoài thay mặt người dùng, ví dụ đọc thông tin GitHub hoặc kích hoạt lại pipeline CI.
+1. **Sign-in:** authenticating the person accessing Backstage and establishing their identity within the portal.
+2. **Access delegation:** allowing plugins to request access to an external service on the user's behalf, such as reading GitHub info or re-triggering a CI pipeline.
 
-Một Authentication Provider có thể hỗ trợ một hoặc cả hai nhu cầu tùy cấu hình. Theo mặc định, provider không tự được chọn làm sign-in method; cần cấu hình rõ luồng đăng nhập và resolver.
+An Authentication Provider can support one or both needs depending on configuration. By default, a provider is not automatically chosen as a sign-in method; the login flow and resolver must be explicitly configured.
 
-### 5.1. Phân biệt các cấu hình GitHub
+### 5.1. Distinguishing GitHub Configurations
 
-Trong app-config.yaml, hai nhánh cấu hình sau phục vụ mục tiêu khác nhau:
+In app-config.yaml, these two configuration branches serve different goals:
 
 ```yaml
 integrations:
@@ -206,56 +206,56 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ```
 
-integrations.github cấu hình credential để backend đọc repository, organization hoặc nội dung SCM. auth.providers.github cấu hình OAuth provider để xác thực người dùng. Hai nhánh có thể cùng dùng GitHub nhưng không thay thế nhau.
+integrations.github configures credentials for the backend to read repositories, organizations, or SCM content. auth.providers.github configures the OAuth provider to authenticate users. Both branches can point to GitHub without replacing each other.
 
-Để hoàn tất sign-in, ứng dụng còn phải cấu hình giao diện đăng nhập ở frontend để hiển thị provider GitHub (thông qua SignInPage). Cấu hình backend xác thực và resolver xử lý danh tính; frontend cung cấp lựa chọn đăng nhập và nhận kết quả identity.
+To complete sign-in, the app must also configure the frontend login UI to display the GitHub provider (via SignInPage). Backend auth config and resolvers process the identity; the frontend presents sign-in options and receives the identity result.
 
-Resolver userIdMatchingUserEntityAnnotation là resolver đặc thù của GitHub provider. Nó dùng định danh tài khoản GitHub để tìm User entity có annotation tương ứng. User entity cần được đồng bộ vào Catalog và annotation phải khớp với tài khoản đang đăng nhập.
+The userIdMatchingUserEntityAnnotation resolver is specific to the GitHub provider. It uses the GitHub account identifier to find a User entity with the matching annotation. The User entity must be synced into the Catalog and the annotation must match the signing-in account.
 
-### 5.2. Guest provider chỉ phù hợp cho phát triển
+### 5.2. The Guest Provider Is Only Suitable for Development
 
-Ứng dụng Backstage được tạo bởi @backstage/create-app thường có cấu hình Guest để nhanh chóng chạy local. Guest provider cho mọi người dùng chung một danh tính guest. Đây là cách thuận tiện để khám phá portal khi phát triển, nhưng không phù hợp cho production và provider Guest mặc định sẽ từ chối hoạt động trong môi trường production.
+Backstage apps scaffolded with @backstage/create-app often include a Guest configuration for quick local startup. The Guest provider gives everyone a shared guest identity. This is a convenient way to explore the portal during development, but it is unsuitable for production, and the default Guest provider refuses to run in a production environment.
 
-Trước khi triển khai DEVOPS_BACKSTAGE cho người dùng thực tế, nhóm nền tảng cần chọn provider xác thực phù hợp với tổ chức, thiết lập sign-in resolver và kiểm tra cách identity/ownership được tạo ra.
+Before deploying DEVOPS_BACKSTAGE for real users, the platform team must choose an authentication provider fitting the organization, set up a sign-in resolver, and verify how identities/ownerships are generated.
 
-## 6. Sign-In Resolver — ánh xạ tài khoản ngoài sang User của Backstage
+## 6. Sign-In Resolver — Mapping External Accounts to Backstage Users
 
-### 6.1. Resolver làm gì?
+### 6.1. What Does a Resolver Do?
 
-Sign-In Resolver là hàm xác định danh tính Backstage tương ứng với kết quả đăng nhập từ Authentication Provider. Resolver nhận thông tin đăng nhập thành công và context có các hàm tra cứu User entity, tính ownership references và phát hành token.
+A Sign-In Resolver is a function that determines the Backstage identity corresponding to a login result from an Authentication Provider. The resolver receives the successful login info and a context providing helpers to look up User entities, compute ownership references, and issue tokens.
 
-Quy trình tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant IDP as External IdP
     participant AUTH as Backstage Auth Backend
     participant RES as Sign-In Resolver
     participant CAT as Software Catalog
     participant APP as Backstage Portal
 
-    U->>IDP: Đăng nhập / xác thực
-    IDP-->>AUTH: External profile và định danh
-    AUTH->>RES: Chuyển kết quả đăng nhập
-    RES->>CAT: Tìm User entity tương ứng
-    CAT-->>RES: User và membership
-    RES->>RES: Tạo user identity và ownership refs
-    RES-->>AUTH: Phát hành Backstage token
-    AUTH-->>APP: Kết quả sign-in
-    APP->>APP: Hiển thị portal theo identity
+    U->>IDP: Sign in / authenticate
+    IDP-->>AUTH: External profile and identifier
+    AUTH->>RES: Pass login result
+    RES->>CAT: Find matching User entity
+    CAT-->>RES: User and membership
+    RES->>RES: Build user identity and ownership refs
+    RES-->>AUTH: Issue Backstage token
+    AUTH-->>APP: Sign-in result
+    APP->>APP: Render portal for identity
 ```
 
-Resolver không nên chỉ lấy một chuỗi từ profile rồi phát token mà không xác minh người đó thuộc tổ chức hoặc được phép đăng nhập. Resolver là ranh giới bảo mật quan trọng: nó quyết định external account nào được liên kết với Backstage identity nào.
+A resolver must not simply take a string from the profile and issue a token without verifying that the person belongs to the organization or is allowed to sign in. The resolver is a critical security boundary: it decides which external account gets bound to which Backstage identity.
 
-### 6.2. Backstage user identity gồm những gì?
+### 6.2. What Does a Backstage User Identity Contain?
 
-Danh tính Backstage thường được xây dựng từ:
+A Backstage identity is typically built from:
 
-- **User entity reference:** định danh người dùng trong Backstage, ví dụ user:default/jane-doe.
-- **Ownership references:** tập entity references mà người dùng được xem là sở hữu hoặc đại diện, thường bao gồm chính User và các Group trực tiếp mà người đó là thành viên.
+- **User entity reference:** the user's identifier in Backstage, e.g., user:default/jane-doe.
+- **Ownership references:** the set of entity references the user is considered to own or represent, usually including the User itself and the direct Groups they belong to.
 
-Ví dụ, Jane có identity user:default/jane-doe và ownership references:
+For example, Jane has identity user:default/jane-doe and ownership references:
 
 ```text
 user:default/jane-doe
@@ -263,27 +263,27 @@ group:default/team-platform
 group:default/employees
 ```
 
-Nhờ đó, portal có thể xác định Jane sở hữu trực tiếp entity của mình và entity được gán cho những Group mà Jane thuộc về. Cách tính ownership cụ thể phụ thuộc resolver và membership trong Catalog.
+As a result, the portal can identify that Jane directly owns her own entity as well as entities assigned to the Groups Jane belongs to. How ownership is specifically calculated depends on the resolver and memberships in the Catalog.
 
-Backstage token chứa thông tin identity được dùng giữa các plugin. Trong mô hình token cũ, user entity reference được lưu ở claim sub và ownership references ở claim ent; trong backend system mới, ownership information được cung cấp qua user info API thay vì phụ thuộc vào cách đọc claim cũ. Khi triển khai hoặc debug, cần theo tài liệu của backend version đang dùng.
+The Backstage token carries identity information used across plugins. In the legacy token model, the user entity reference was stored in the sub claim and ownership references in the ent claim; in the new backend system, ownership information is served via the user info API rather than relying on reading the old claim directly. When implementing or debugging, follow the documentation for your backend version.
 
-### 6.3. Built-in resolver phổ biến
+### 6.3. Common Built-in Resolvers
 
-Một số resolver thường gặp:
+Common resolvers include:
 
-| Resolver | Cách ánh xạ | Điều kiện và lưu ý |
+| Resolver | Mapping Rule | Conditions and Notes |
 | --- | --- | --- |
-| userIdMatchingUserEntityAnnotation | Dùng ID từ provider để tìm User entity qua annotation. | Resolver phụ thuộc provider cụ thể; phù hợp khi có ID ổn định như GitHub user ID. |
-| emailMatchingUserEntityProfileEmail | So khớp email profile với spec.profile.email của User entity. | Email phải được xác minh hoặc đến từ nguồn tổ chức đáng tin cậy; tránh email alias hoặc email chưa verified. |
-| emailLocalPartMatchingUserEntityName | Lấy phần trước @ để tìm metadata.name của User. | Chỉ dùng khi quy tắc đặt tên thống nhất và giới hạn domain được phép. |
+| userIdMatchingUserEntityAnnotation | Uses the ID from the provider to look up a User entity via annotation. | Provider-specific resolver; ideal when a stable ID like GitHub user ID is available. |
+| emailMatchingUserEntityProfileEmail | Matches profile email against the User entity's spec.profile.email. | Email must be verified or come from a trusted org source; avoid aliases or unverified emails. |
+| emailLocalPartMatchingUserEntityName | Takes the part before @ to look up the User's metadata.name. | Use only when naming conventions are uniform and allowed domains are restricted. |
 
-Danh sách resolver phụ thuộc từng provider. Hãy kiểm tra tài liệu của provider đang dùng trước khi chọn; không phải mọi resolver đều có sẵn cho mọi IdP.
+The list of available resolvers depends on each provider. Check the documentation for your provider before choosing; not all resolvers are available for every IdP.
 
-Với mỗi Authentication Provider, thông thường chỉ cấu hình **một sign-in resolver**. Nếu cho phép nhiều cách đăng nhập, hãy bảo đảm mọi resolver ánh xạ cùng một người về cùng User entity và hiểu rõ cách resolver được thử theo thứ tự. Nhiều đường đăng nhập làm tăng nguy cơ một resolver yếu hơn bị lợi dụng để chiếm danh tính.
+For each Authentication Provider, typically configure only **one sign-in resolver**. If multiple login methods are allowed, ensure every resolver maps the same person to the same User entity and understand the order in which resolvers are attempted. Multiple login paths increase the risk of a weaker resolver being exploited to take over an identity.
 
-### 6.4. Ví dụ cấu hình resolver theo email
+### 6.4. Example Email Resolver Configuration
 
-Giả sử User entity có:
+Suppose a User entity has:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -298,7 +298,7 @@ spec:
     - team-platform
 ```
 
-Có thể cấu hình resolver dùng email:
+You can configure a resolver using email:
 
 ```yaml
 auth:
@@ -312,9 +312,9 @@ auth:
             - resolver: emailMatchingUserEntityProfileEmail
 ```
 
-Ví dụ chỉ phù hợp khi Google provider được cấu hình để chỉ cho phép người dùng dự kiến đăng nhập và email trả về là authoritative/verified. Không nên dùng email resolver chỉ vì hai chuỗi email trùng nhau; cần xác minh nguồn phát hành email và domain.
+This example is only suitable when the Google provider is configured to allow only intended users to sign in and the returned email is authoritative/verified. Do not use an email resolver merely because two email strings match; verify the email issuer and domain.
 
-Nếu dùng emailLocalPartMatchingUserEntityName, hãy giới hạn allowedDomains theo domain doanh nghiệp:
+If using emailLocalPartMatchingUserEntityName, restrict allowedDomains to the corporate domain:
 
 ```yaml
 auth:
@@ -330,11 +330,11 @@ auth:
                 - acme.org
 ```
 
-Resolver này chỉ phù hợp nếu local part của email luôn trùng tên User entity và email domain được kiểm soát. Nếu username hoặc email có thể đổi, nên ưu tiên ID ổn định.
+This resolver is only appropriate if the email local part always matches the User entity name and email domains are controlled. If usernames or emails can change, prefer a stable ID.
 
-### 6.5. Custom resolver khi quy tắc tổ chức đặc thù
+### 6.5. Custom Resolvers for Organization-Specific Rules
 
-Nếu resolver có sẵn không đáp ứng được quy tắc của tổ chức, có thể viết resolver riêng. Ví dụ sau minh họa cách tìm User qua annotation email đã được tổ chức chuẩn hóa, sau đó để Backstage tính ownership references:
+If built-in resolvers do not meet your organization's rules, you can write a custom resolver. The following example illustrates looking up a User via an organization-standardized email annotation, then letting Backstage compute ownership references:
 
 ```ts
 import { stringifyEntityRef } from '@backstage/catalog-model';
@@ -367,28 +367,28 @@ async signInResolver(info, ctx) {
 }
 ```
 
-Đây là phần thân resolver theo helper API hiện hành; import stringifyEntityRef được đặt ở đầu tệp. Cách khai báo provider module và kiểu info cụ thể phụ thuộc provider/backend version. Trong code thực tế, hãy dùng đúng kiểu TypeScript của package đang cài.
+This is the resolver body using current helper APIs; the stringifyEntityRef import sits at the top of the file. How the provider module is registered and the exact info types depend on the provider/backend version. In actual code, use the exact TypeScript types from the installed package.
 
-Resolver nên từ chối đăng nhập nếu thiếu thông tin định danh cần thiết, không tìm được User duy nhất hoặc dữ liệu không vượt qua policy. Không nên tự chọn bản ghi đầu tiên khi có nhiều User cùng email/annotation.
+A resolver should reject login if required identifying info is missing, a unique User cannot be found, or data fails policy checks. Never arbitrarily pick the first record when multiple Users share an email/annotation.
 
-## 7. Đồng bộ User và Group từ nguồn tổ chức
+## 7. Syncing Users and Groups from an Org Source
 
-### 7.1. Vì sao nên có một nguồn sự thật?
+### 7.1. Why Maintain a Single Source of Truth?
 
-Nếu nhóm nền tảng tạo User thủ công nhưng nhân viên đổi email, chuyển phòng ban hoặc nghỉ việc mà Catalog không được cập nhật, resolver có thể ánh xạ sai hoặc membership không còn chính xác. Tổ chức nên xác định một nguồn sự thật cho dữ liệu con người và nhóm:
+If the platform team creates Users manually, but employees change emails, switch departments, or leave the company without the Catalog being updated, resolvers may mis-map users or memberships will become inaccurate. The organization should establish a single source of truth for people and group data:
 
-- HR/Identity directory có thể quản lý trạng thái nhân viên, mã nhân viên và phòng ban.
-- Microsoft Entra ID có thể quản lý User, Group và membership.
-- GitHub Organization có thể quản lý GitHub users và teams.
-- LDAP/Active Directory có thể là nguồn danh tính nội bộ.
+- HR/Identity directory can manage employment status, employee IDs, and departments.
+- Microsoft Entra ID can manage Users, Groups, and memberships.
+- GitHub Organization can manage GitHub users and teams.
+- LDAP/Active Directory can serve as the internal identity source.
 
-Backstage Catalog nên nhận dữ liệu từ nguồn phù hợp qua entity provider, Location hoặc quy trình đồng bộ được quản lý. Tránh để nhiều provider cùng ghi một User reference nếu không có chiến lược xung đột.
+The Backstage Catalog should receive data from the right source via an entity provider, Location, or managed sync process. Avoid letting multiple providers write the same User reference without a conflict strategy.
 
-### 7.2. GitHub Org provider không phải GitHub Auth provider
+### 7.2. GitHub Org Provider Is Not GitHub Auth Provider
 
-GitHub Org provider nhập dữ liệu tổ chức từ GitHub organization vào Catalog dưới dạng User và Group. Nó tạo cấu trúc người dùng/nhóm phản ánh tổ chức GitHub nhưng **không cung cấp authentication**. Để người dùng đăng nhập bằng GitHub, vẫn cần cấu hình GitHub Auth provider và Sign-In Resolver.
+The GitHub Org provider imports organizational data from a GitHub organization into the Catalog as Users and Groups. It creates user/group structures reflecting the GitHub org, but **does not provide authentication**. For users to log in with GitHub, you must still configure the GitHub Auth provider and a Sign-In Resolver.
 
-Ví dụ cấu hình provider tổ chức:
+Example org provider configuration:
 
 ```yaml
 catalog:
@@ -404,24 +404,24 @@ catalog:
           timeout: { minutes: 50 }
 ```
 
-Backend cần cài module @backstage/plugin-catalog-backend-module-github-org và đăng ký trong backend:
+The backend must install @backstage/plugin-catalog-backend-module-github-org and register it in the backend:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github-org'));
 ```
 
-Provider có thể đồng bộ users/teams và quan hệ membership. id cần ổn định; thay đổi ID provider có thể làm entity cũ trở thành orphan hoặc gây xung đột. Cần cấp quyền GitHub phù hợp và kiểm tra phạm vi organization mà credential truy cập được.
+The provider can sync users/teams and membership relations. The id should be stable; changing the provider ID can leave old entities orphaned or cause conflicts. Grant appropriate GitHub permissions and verify the organization scope accessible by the credentials.
 
-### 7.3. Microsoft Entra ID / Microsoft Graph provider
+### 7.3. Microsoft Entra ID / Microsoft Graph Provider
 
-Nếu tổ chức sử dụng Microsoft 365 và Entra ID làm directory chính, có thể dùng Microsoft Graph Org provider để đồng bộ User và Group:
+If the organization uses Microsoft 365 and Entra ID as its primary directory, you can use the Microsoft Graph Org provider to sync Users and Groups:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-msgraph
 ```
 
-Ví dụ cấu hình rút gọn:
+Simplified example configuration:
 
 ```yaml
 catalog:
@@ -441,107 +441,107 @@ catalog:
           timeout: PT50M
 ```
 
-Provider cần được cấu hình credential Azure theo một phương thức được hỗ trợ như Managed Identity hoặc App Registration và cấp quyền Graph phù hợp. Ví dụ filter trên chỉ là lựa chọn minh họa; tổ chức cần điều chỉnh theo loại Group và User thực tế mà portal cần hiển thị.
+The provider must be configured with Azure credentials via a supported method such as Managed Identity or App Registration and granted appropriate Graph permissions. The filter example above is illustrative; the organization should adjust it for the actual Groups and Users the portal needs to display.
 
-Tương tự GitHub Org provider, Microsoft Graph provider chỉ đồng bộ dữ liệu tổ chức vào Catalog. Nó không thay thế Microsoft Auth provider hoặc OIDC sign-in resolver.
+Like the GitHub Org provider, the Microsoft Graph provider only syncs org data into the Catalog. It does not replace the Microsoft Auth provider or an OIDC sign-in resolver.
 
-### 7.4. Khi nguồn tổ chức không có provider phù hợp
+### 7.4. When an Org Source Has No Built-in Provider
 
-Có thể viết custom entity provider để đọc HR API hoặc hệ thống directory nội bộ. Provider cần:
+You can write a custom entity provider to read an HR API or internal directory system. The provider should:
 
-- Dùng một ID ổn định để tạo metadata.name và annotation liên kết external account.
-- Chỉ lấy các User/Group được phép hiển thị trong Catalog.
-- Đồng bộ trạng thái active/inactive và membership khi có thay đổi.
-- Xử lý xóa hoặc chuyển giao entity có kế hoạch, tránh xóa nhầm dữ liệu do provider khác quản lý.
-- Không đưa thông tin nhạy cảm như số giấy tờ, ngày sinh hoặc dữ liệu cá nhân không cần thiết vào Catalog.
+- Use a stable ID to generate metadata.name and annotations linking external accounts.
+- Fetch only Users/Groups permitted to appear in the Catalog.
+- Sync active/inactive status and memberships when changes occur.
+- Handle entity deletion or transfer systematically, avoiding accidental deletion of data managed by other providers.
+- Not bring sensitive details like national ID numbers, birthdates, or unnecessary personal data into the Catalog.
 
-Nếu một User có nhiều tài khoản ngoài, có thể lưu nhiều annotation để phục vụ resolver hoặc tích hợp, nhưng phải định nghĩa rõ mỗi annotation thuộc nhà cung cấp nào và bảo đảm không tạo ánh xạ mơ hồ.
+If a User has multiple external accounts, multiple annotations can be stored for resolvers or integrations, but clearly define which provider each annotation belongs to and ensure no ambiguous mappings are created.
 
-## 8. Quy tắc ánh xạ an toàn
+## 8. Safe Mapping Rules
 
-### 8.1. Ưu tiên định danh ổn định
+### 8.1. Prefer Stable Identifiers
 
-Thứ tự ưu tiên thực tế thường là:
+The practical order of preference is usually:
 
-1. ID bất biến do IdP cấp và có phạm vi rõ ràng, ví dụ GitHub numeric ID hoặc Entra object ID kết hợp tenant.
-2. OIDC issuer và subject nếu issuer được tin cậy và subject duy nhất trong phạm vi issuer.
-3. Email doanh nghiệp đã xác minh, nếu tổ chức bảo đảm tính duy nhất và không tái sử dụng.
-4. Username/local part chỉ khi tổ chức có quy tắc định danh rõ và kiểm soát domain.
+1. Immutable ID issued by the IdP with clear scoping, e.g., GitHub numeric ID or Entra object ID combined with tenant.
+2. OIDC issuer and subject if the issuer is trusted and subject is unique within the issuer.
+3. Verified corporate email, if the organization guarantees uniqueness and non-reuse.
+4. Username/local part only when the organization enforces strict naming rules and domain control.
 
-Không dùng display name làm khóa ánh xạ vì nhiều người có thể trùng tên và người dùng có thể đổi tên.
+Do not use display name as a mapping key because multiple people can share the same name and users can change their names.
 
-### 8.2. Một external identity chỉ ánh xạ tới đúng một Backstage identity
+### 8.2. One External Identity Maps to Exactly One Backstage Identity
 
-Nếu một người đăng nhập bằng nhiều provider, các resolver phải tạo cùng một Backstage user identity cho cùng một cá nhân. Ví dụ, GitHub và Microsoft login của Jane đều nên ánh xạ tới user:default/jane-doe.
+If a person logs in using multiple providers, the resolvers must return the **same Backstage user identity** for that same individual. For example, both Jane's GitHub and Microsoft logins should map to user:default/jane-doe.
 
-Nếu hai provider tạo ra hai User identity khác nhau cho cùng người, ownership, lịch sử và các tính năng phụ thuộc user reference có thể bị phân tán. Ngược lại, nếu hai người khác nhau bị ánh xạ vào cùng một User, họ có thể thừa hưởng ownership hoặc quyền không thuộc về mình.
+If two providers produce two different User identities for the same person, ownership, history, and features relying on user references become fragmented. Conversely, if two different people map to the same User, one may inherit ownership or permissions that do not belong to them.
 
-Backstage cho phép nhiều provider hỗ trợ sign-in, nhưng việc này làm tăng độ phức tạp và nguy cơ account hijacking. Với phần lớn tổ chức, một phương thức sign-in chính sẽ dễ quản trị hơn. Nếu có nhiều provider, phải bảo đảm chúng ánh xạ nhất quán và không có cách đăng nhập yếu hơn để chiếm identity của provider khác.
+Backstage allows multiple providers to support sign-in, but this increases complexity and account hijacking risk. For most organizations, a single primary sign-in method is easier to govern. If multiple providers exist, verify that they map consistently and that no weaker login path can be used to hijack another provider's identity.
 
-### 8.3. Không bật bỏ qua User entity một cách tùy tiện
+### 8.3. Do Not Arbitrarily Bypass User Entity Checks
 
-Một số resolver có tùy chọn dangerouslyAllowSignInWithoutUserInCatalog. Tùy chọn này bỏ qua bước xác nhận User entity tồn tại trong Catalog. Nó có thể hữu ích cho một số mô hình đặc biệt, nhưng trong production có nguy cơ cho phép người chưa được onboarding đăng nhập và có thể khiến ownership/permission không áp dụng như mong đợi.
+Some resolvers offer the dangerouslyAllowSignInWithoutUserInCatalog option. This skips confirming that a User entity exists in the Catalog. While useful in certain specialized setups, in production it risks allowing un-onboarded users to sign in and causing ownership/permissions to behave unexpectedly.
 
-Nếu không dùng Catalog làm allow-list người dùng, resolver phải tự xác minh người đăng nhập bằng nguồn tin cậy khác, chẳng hạn domain doanh nghiệp, tenant, nhóm được phép hoặc trạng thái nhân viên. Không nên bật tùy chọn này chỉ để xử lý lỗi User not found.
+If you do not use the Catalog as a user allow-list, the resolver must independently verify the signing-in user against another trusted source, such as corporate domain, tenant, authorized groups, or employee status. Never enable this option merely to work around a User not found error.
 
-### 8.4. Tách authentication và authorization
+### 8.4. Separate Authentication and Authorization
 
-Authentication xác minh người dùng là ai. Authorization quyết định người đó được làm gì. Việc resolver ánh xạ Jane thành user:default/jane-doe không tự động cho phép Jane triển khai production hoặc xem secret.
+Authentication verifies who the user is. Authorization determines what they are allowed to do. Having the resolver map Jane to user:default/jane-doe does not automatically allow Jane to deploy to production or read secrets.
 
-Quyền thực tế có thể phụ thuộc:
+Actual permissions can depend on:
 
-- Backstage Permission Framework và policy được cài đặt.
-- Ownership claims hoặc quan hệ Group mà plugin sử dụng.
-- Quyền repository, cloud, CI/CD và API ở hệ thống đích.
-- Vai trò và điều kiện bổ sung như môi trường, trạng thái dịch vụ hoặc phê duyệt.
+- The Backstage Permission Framework and installed policies.
+- Ownership claims or Group relations used by plugins.
+- Repository, cloud, CI/CD, and API permissions in target systems.
+- Roles and additional conditions such as environment, service status, or approvals.
 
-Đặc biệt, Catalog spec.owner là metadata ownership để hiển thị và điều hướng trách nhiệm. Nó không phải ACL thay thế cho hệ thống đích.
+Specifically, Catalog spec.owner is ownership metadata for visibility and routing responsibility. It is not an ACL replacing target system controls.
 
-## 9. Vòng đời người dùng và thay đổi tổ chức
+## 9. User Lifecycle and Organizational Changes
 
-Một mô hình identity tốt phải xử lý cả thay đổi sau khi onboarding:
+A solid identity model must also handle post-onboarding changes:
 
-| Sự kiện | Dữ liệu nguồn cần cập nhật | Hành vi mong đợi trong Backstage |
+| Event | Source Data to Update | Expected Behavior in Backstage |
 | --- | --- | --- |
-| Nhân viên mới gia nhập | Tạo account và membership trong IdP/HR. | Provider đồng bộ User/Group; resolver tìm được User khi người đó đăng nhập. |
-| Đổi tên hoặc email | Cập nhật profile nhưng giữ ID định danh ổn định. | User entity được cập nhật; resolver vẫn ánh xạ về cùng identity. |
-| Chuyển nhóm | Cập nhật membership tại nguồn sự thật. | Quan hệ memberOf/Group được đồng bộ; ownership qua nhóm thay đổi theo dữ liệu mới. |
-| Tài khoản bị khóa hoặc nhân viên nghỉ việc | Vô hiệu hóa account và thu hồi session/credential ở IdP. | Người dùng không thể tiếp tục sign-in mới; quyền ngoài Backstage được thu hồi theo quy trình. |
-| Đổi nhà cung cấp IdP | Xác định ánh xạ account cũ sang định danh mới. | Resolver mới vẫn ánh xạ về cùng Backstage User entity nếu là cùng người. |
-| Nhóm đổi tên hoặc tái cơ cấu | Cập nhật Group reference, parent/children và owner của entity. | Catalog phản ánh membership/ownership mới; xử lý tham chiếu cũ có kế hoạch. |
+| New hire joins | Create account and membership in IdP/HR. | Provider syncs User/Group; resolver finds User upon login. |
+| Name or email change | Update profile while preserving stable identifier ID. | User entity is updated; resolver still maps to the same identity. |
+| Team transfer | Update membership in source of truth. | memberOf/Group relations sync; group-based ownership updates per new data. |
+| Account locked or employee leaves | Disable account and revoke sessions/credentials at IdP. | User cannot perform new sign-ins; non-Backstage access revoked per process. |
+| Changing IdP | Define mapping from old account to new identifier. | New resolver still maps to the same Backstage User entity if it's the same person. |
+| Group rename or restructuring | Update Group references, parent/children, and entity owners. | Catalog reflects new memberships/ownership; handle legacy refs systematically. |
 
-Không nên xóa User entity chỉ vì một tài khoản ngoài tạm thời không đăng nhập được. Cần phân biệt account bị khóa, account bị xóa, nhân viên đã nghỉ và lỗi đồng bộ. Một số tổ chức giữ User entity ở trạng thái lịch sử để bảo toàn quan hệ ownership của dịch vụ, trong khi sign-in bị chặn ở IdP.
+Do not delete a User entity simply because an external account temporarily fails to log in. Distinguish locked accounts, deleted accounts, departed employees, and sync errors. Some organizations retain User entities in a historical state to preserve service ownership trails while blocking sign-in at the IdP.
 
-## 10. Troubleshooting các lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| Đăng nhập OAuth thành công nhưng báo User not found | Resolver cần User entity nhưng Catalog chưa có entity tương ứng. | Kiểm tra provider đồng bộ User/Group, entity reference, annotation và email profile. |
-| Báo provider chưa được cấu hình để sign-in | Chưa cấu hình signIn.resolvers hoặc config sai. | Kiểm tra auth.providers.<provider>.<environment>.signIn.resolvers và chạy yarn backstage-cli config:check --strict. |
-| Resolver không tìm thấy User theo email | Email từ IdP khác email trong Catalog, chưa verified hoặc dùng alias. | Kiểm tra profile nguồn và spec.profile.email; cân nhắc ánh xạ bằng ID ổn định. |
-| Hai tài khoản ngoài đăng nhập thành cùng User | Resolver dùng email/local part không duy nhất hoặc domain chưa được giới hạn. | Rà soát resolver, kiểm tra ID, issuer/domain và dữ liệu Catalog; khóa đường ánh xạ mơ hồ. |
-| Một người có hai Backstage identity | Các provider dùng resolver khác nhau hoặc metadata không nhất quán. | Chuẩn hóa một entity reference cho người đó và bảo đảm các resolver cùng ánh xạ tới reference này. |
-| Group membership không đúng | Provider không đồng bộ team/group hoặc mapping thành viên sai. | Kiểm tra nguồn sự thật, filter provider, spec.memberOf, spec.members và lịch đồng bộ. |
-| GitHub Org provider chạy nhưng không đăng nhập được | Org provider chỉ nhập User/Group, không cung cấp auth. | Cài và cấu hình riêng GitHub Auth provider cùng sign-in resolver. |
-| User entity tồn tại nhưng vẫn không sign-in | Resolver tìm theo annotation sai hoặc auth profile không có dữ liệu cần thiết. | Kiểm tra đúng provider-specific resolver, annotation key/value và log Auth backend. |
-| Người đã nghỉ vẫn vào được portal | IdP chưa khóa account, session còn hiệu lực hoặc resolver chưa kiểm tra trạng thái. | Thu hồi session/credential ở IdP, kiểm tra chính sách session và luồng deprovisioning. |
-| Guest identity xuất hiện trong production | Sign-in page hoặc auth backend còn bật Guest provider. | Loại bỏ Guest sign-in khỏi production và cấu hình provider doanh nghiệp. |
+| OAuth login succeeds but reports User not found | Resolver requires a User entity, but the Catalog lacks a matching one. | Check User/Group sync provider, entity reference, annotations, and profile email. |
+| Reports provider is not configured for sign-in | signIn.resolvers not configured or misconfigured. | Check auth.providers.<provider>.<environment>.signIn.resolvers and run yarn backstage-cli config:check --strict. |
+| Email resolver cannot find User | IdP email differs from spec.profile.email, unverified, or uses alias. | Check source profile and spec.profile.email; consider mapping by stable ID. |
+| Two external accounts log into the same User | Resolver uses non-unique email/local part or unrestricted domain. | Audit resolvers, check IDs, issuer/domain, and Catalog data; close ambiguous paths. |
+| One person has two Backstage identities | Providers use different resolvers or inconsistent metadata. | Standardize one entity reference for that person and ensure all resolvers map to it. |
+| Group membership is incorrect | Provider isn't syncing teams/groups or member mapping is wrong. | Check source of truth, provider filters, spec.memberOf, spec.members, and sync schedule. |
+| GitHub Org provider runs but login fails | Org provider only imports Users/Groups, does not provide auth. | Install and configure the GitHub Auth provider with a sign-in resolver separately. |
+| User entity exists but still cannot sign in | Resolver looks up wrong annotation or auth profile lacks needed data. | Check exact provider-specific resolver, annotation key/value, and Auth backend logs. |
+| Departed user can still access portal | IdP hasn't locked account, session remains valid, or resolver doesn't check status. | Revoke sessions/credentials at IdP; check session policy and deprovisioning flow. |
+| Guest identity appears in production | Sign-in page or auth backend still has Guest provider enabled. | Remove Guest sign-in from production and configure an enterprise provider. |
 
-## 11. Bài thực hành: ánh xạ tài khoản GitHub vào User entity
+## 11. Practice Lab: Mapping a GitHub Account to a User Entity
 
-### Đề bài
+### Problem Statement
 
-Tổ chức Acme dùng GitHub organization acme để quản lý mã nguồn và muốn kỹ sư đăng nhập Backstage bằng GitHub. Catalog cần hiển thị User, Group và ownership của các service.
+Acme organization uses the GitHub organization acme to manage source code and wants engineers to sign in to Backstage using GitHub. The Catalog needs to display Users, Groups, and service ownership.
 
-Hãy thiết kế cấu hình sao cho:
+Design a configuration such that:
 
-- GitHub Org provider đồng bộ users/teams vào Catalog.
-- Mỗi User có annotation chứa GitHub user ID ổn định.
-- GitHub Auth provider xác thực người dùng.
-- Sign-In Resolver ánh xạ tài khoản GitHub sang User entity đúng.
-- Người dùng không thuộc tổ chức hoặc không có User mapping không được tự động cấp danh tính.
+- The GitHub Org provider syncs users/teams into the Catalog.
+- Each User has an annotation containing a stable GitHub user ID.
+- The GitHub Auth provider authenticates users.
+- The Sign-In Resolver maps GitHub accounts to the correct User entity.
+- Users outside the organization or lacking a User mapping are not automatically issued an identity.
 
-### Bước 1. Khai báo User entity mẫu
+### Step 1. Declare a Sample User Entity
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -558,17 +558,17 @@ spec:
     - team-platform
 ```
 
-Trong triển khai thực tế, User entity này nên được tạo bởi GitHub Org provider hoặc nguồn tổ chức chuẩn, không nhập tay trùng lặp nếu provider đã quản lý.
+In an actual deployment, this User entity should be generated by the GitHub Org provider or authoritative org source—do not manually enter duplicates if a provider already manages it.
 
-### Bước 2. Cấu hình GitHub Org provider
+### Step 2. Configure the GitHub Org Provider
 
-Cài @backstage/plugin-catalog-backend-module-github-org, đăng ký module trong backend và cấu hình organization acme, provider ID ổn định cùng schedule đồng bộ. Cấp quyền đọc organization, users, teams và membership cho GitHub App hoặc credential phù hợp.
+Install @backstage/plugin-catalog-backend-module-github-org, register the module in the backend, and configure the acme organization, a stable provider ID, and a sync schedule. Grant organization, user, team, and membership read permissions to the GitHub App or appropriate credentials.
 
-### Bước 3. Cấu hình GitHub Auth provider
+### Step 3. Configure the GitHub Auth Provider
 
-Tạo OAuth App hoặc cấu hình provider theo hướng dẫn của GitHub Auth. Đặt clientId và clientSecret qua biến môi trường hoặc secret store; không commit credential vào repository.
+Create an OAuth App or configure the provider per the GitHub Auth guide. Provide clientId and clientSecret via environment variables or a secret store; never commit credentials to the repository.
 
-### Bước 4. Cấu hình sign-in resolver
+### Step 4. Configure the Sign-In Resolver
 
 ```yaml
 auth:
@@ -583,60 +583,60 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ```
 
-Resolver phải khớp annotation do provider tạo ra. Hãy xác nhận annotation thực tế trong User entity sau lần đồng bộ đầu tiên; không giả định username hoặc email là khóa thay thế cho user ID.
+The resolver must match the annotation generated by the provider. Confirm the actual annotation in the User entity after the first sync; do not assume username or email serves as a substitute key for user ID.
 
-### Bước 5. Kiểm tra luồng đăng nhập
+### Step 5. Verify the Login Flow
 
-1. Xác nhận Jane xuất hiện trong Catalog dưới user:default/jane-doe.
-2. Kiểm tra annotation github.com/user-id trùng ID do GitHub cung cấp.
-3. Kiểm tra team-platform tồn tại và User có membership.
-4. Đăng nhập bằng tài khoản GitHub của Jane.
-5. Xác nhận resolver trả đúng Backstage user identity.
-6. Kiểm tra ownership của các entity được gán cho team-platform.
-7. Thử một tài khoản không thuộc tổ chức hoặc không có User mapping và xác nhận bị từ chối.
+1. Confirm Jane appears in the Catalog under user:default/jane-doe.
+2. Check that the github.com/user-id annotation matches the ID supplied by GitHub.
+3. Verify team-platform exists and the User has membership.
+4. Log in using Jane's GitHub account.
+5. Confirm the resolver returns the expected Backstage user identity.
+6. Check ownership of entities assigned to team-platform.
+7. Try an account outside the organization or without a User mapping and confirm it is rejected.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Phân biệt được GitHub Org provider và GitHub Auth provider.
-- [ ] User entity có entity reference ổn định và annotation ID.
-- [ ] Group entity và membership được đồng bộ đúng.
-- [ ] Sign-In Resolver ánh xạ external account tới đúng User.
-- [ ] Không dùng Guest provider trong production.
-- [ ] Tài khoản không hợp lệ hoặc không được phép bị từ chối.
-- [ ] Ownership và quyền truy cập được kiểm tra riêng.
+- [ ] Distinguish between GitHub Org provider and GitHub Auth provider.
+- [ ] User entity has a stable entity reference and ID annotation.
+- [ ] Group entities and memberships sync properly.
+- [ ] Sign-In Resolver maps external accounts to the right User.
+- [ ] Guest provider is not used in production.
+- [ ] Invalid or unauthorized accounts are rejected.
+- [ ] Ownership and access permissions are verified separately.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. User entity có phải tài khoản đăng nhập Backstage không?**
+**1. Is a User entity a Backstage login account?**
 
-Không. User entity là hồ sơ người dùng trong Catalog. Tài khoản đăng nhập nằm ở nhà cung cấp danh tính bên ngoài; resolver ánh xạ tài khoản đó sang Backstage identity.
+No. A User entity is a user profile in the Catalog. Login accounts reside in the external identity provider; the resolver maps that account to a Backstage identity.
 
-**2. GitHub Org provider có cho phép người dùng đăng nhập không?**
+**2. Does the GitHub Org provider allow users to log in?**
 
-Không. Provider này đồng bộ User/Group từ GitHub organization vào Catalog. Muốn đăng nhập bằng GitHub phải cấu hình GitHub Auth provider và sign-in resolver riêng.
+No. This provider syncs Users/Groups from a GitHub organization into the Catalog. To log in with GitHub, you must separately configure the GitHub Auth provider and a sign-in resolver.
 
-**3. Vì sao không nên chỉ ánh xạ bằng display name?**
+**3. Why shouldn't you map solely by display name?**
 
-Display name không duy nhất và có thể thay đổi. Dùng ID ổn định hoặc email đã xác minh từ nguồn tin cậy giúp giảm nguy cơ gán nhầm identity.
+Display names are not unique and can change. Using a stable ID or verified email from a trusted source reduces the risk of mis-assigning identities.
 
-**4. spec.memberOf có cấp quyền deploy không?**
+**4. Does spec.memberOf grant deployment permissions?**
 
-Không. Nó mô tả membership trong Catalog. Quyền deploy cần được kiểm tra ở Backstage permission policy và hệ thống CI/CD/cloud.
+No. It describes membership in the Catalog. Deployment permissions must be checked by Backstage permission policies and CI/CD/cloud systems.
 
-**5. Có thể cho phép đăng nhập nếu User entity chưa tồn tại không?**
+**5. Can login be allowed if a User entity does not yet exist?**
 
-Có thể triển khai custom resolver hoặc tùy chọn bỏ qua kiểm tra Catalog, nhưng phải tự xác minh người dùng bằng nguồn tin cậy. Bỏ qua User entity trong production có thể làm onboarding và permission không chính xác.
+You can implement a custom resolver or an option bypassing the Catalog check, but you must independently verify the user via a trusted source. Skipping User entities in production can cause onboarding and permission inaccuracies.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/): Backstage user identity, ownership references, built-in/custom resolver và sign-in không có User entity.
-- [Backstage — Authentication](https://backstage.io/docs/auth/): Authentication Provider, sign-in và access delegation.
-- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): User và Group entity, profile và membership.
-- [Backstage — GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/): đồng bộ User/Group từ GitHub organization và cấu hình provider.
-- [Backstage — Microsoft Entra Tenant Data](https://backstage.io/docs/integrations/azure/org/): đồng bộ User/Group từ Microsoft Graph.
-- [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/): lỗi sign-in resolver, User not found và kiểm tra cấu hình.
-- [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/): cách định danh và tham chiếu entity.
+- [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/): Backstage user identity, ownership references, built-in/custom resolvers, and signing in without a User entity.
+- [Backstage — Authentication](https://backstage.io/docs/auth/): Authentication Providers, sign-in, and access delegation.
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): User and Group entities, profiles, and membership.
+- [Backstage — GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/): syncing Users/Groups from a GitHub organization and provider configuration.
+- [Backstage — Microsoft Entra Tenant Data](https://backstage.io/docs/integrations/azure/org/): syncing Users/Groups from Microsoft Graph.
+- [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/): sign-in resolver errors, User not found, and configuration checks.
+- [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/): how entities are identified and referenced.
 
-## Kết luận
+## Conclusion
 
-**User entity**, **external account** và **Backstage user identity** là ba lớp dữ liệu có liên quan nhưng khác vai trò. User/Group trong Catalog mô tả con người và cơ cấu tổ chức; Authentication Provider xác thực tài khoản bên ngoài; Sign-In Resolver ánh xạ kết quả xác thực thành user identity cùng ownership references trong Backstage. Với DEVOPS_BACKSTAGE, việc đồng bộ User/Group từ nguồn sự thật, dùng định danh ổn định và cấu hình resolver có kiểm soát giúp portal hiển thị ownership chính xác, hỗ trợ onboarding và bảo vệ quyền truy cập trong suốt vòng đời nhân sự.
+**User entity**, **external account**, and **Backstage user identity** are three related data layers with distinct roles. Users/Groups in the Catalog describe people and organizational structure; the Authentication Provider authenticates external accounts; the Sign-In Resolver maps authentication results into a Backstage user identity with ownership references. For DEVOPS_BACKSTAGE, syncing Users/Groups from a source of truth, using stable identifiers, and configuring controlled resolvers allow the portal to display accurate ownership, support onboarding, and safeguard access throughout the employee lifecycle.

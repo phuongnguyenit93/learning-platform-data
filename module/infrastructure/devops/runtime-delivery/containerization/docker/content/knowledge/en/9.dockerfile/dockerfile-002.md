@@ -1,27 +1,27 @@
-# FROM và lựa chọn image nền phù hợp
+# FROM and Choosing the Right Base Image
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong Dockerfile, lệnh `FROM` là điểm xuất phát để đóng gói ứng dụng thành Docker image. Quyết định chọn image nền ảnh hưởng trực tiếp đến **khả năng chạy ứng dụng**, **dung lượng phân phối**, **tốc độ build**, **khả năng vá lỗi**, **bề mặt tấn công** và **cách xử lý sự cố khi container hoạt động**.
+In a Dockerfile, the `FROM` instruction is the starting point for packaging an application into a Docker image. Choosing a base image directly affects **application compatibility**, **distribution size**, **build speed**, **patchability**, **attack surface**, and **how incidents are troubleshot while the container is running**.
 
-Một image rất nhỏ chưa chắc là lựa chọn tốt. Ví dụ, ứng dụng Python dùng thư viện native có thể dễ cài đặt trên Debian slim nhưng gặp vấn đề tương thích hoặc phải biên dịch thêm khi dùng Alpine. Ngược lại, một ứng dụng Go biên dịch tĩnh có thể không cần đầy đủ bộ công cụ của một bản phân phối Linux trong image chạy cuối cùng.
+A tiny image is not always the best choice. For example, a Python application using native libraries may install easily on Debian slim but run into compatibility issues or require extra compilation on Alpine. Conversely, a statically compiled Go application may not need a full Linux distribution toolset in the final runtime image.
 
-Bài thuộc chương **Dockerfile** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**. Bài kết nối `FROM` với kiến trúc Docker Engine, image và container, BuildKit, multi-stage build, quản lý tài nguyên, tối ưu bản dựng và bảo mật chuỗi cung ứng.
+This lesson belongs to the **Dockerfile** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module. It connects `FROM` to Docker Engine architecture, images and containers, BuildKit, multi-stage builds, resource management, build optimization, and supply chain security.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích cú pháp, vai trò và phạm vi của lệnh `FROM` trong Dockerfile.
-- Phân biệt **repository**, **tag**, **digest**, **nền tảng CPU/OS** và **image manifest/index**.
-- So sánh Debian/Ubuntu, Alpine, distroless/chiseled, `scratch` và image runtime theo ngôn ngữ.
-- Chọn image nền dựa trên runtime, native dependencies, CA certificates, khả năng debug, độ tin cậy, lịch cập nhật và quy mô image.
-- Dùng multi-stage build để tách môi trường **build** và **runtime**.
-- Kiểm tra image và thực hiện bước cập nhật, cố định phiên bản, quét lỗ hổng theo quy trình phù hợp.
+- Explain the syntax, role, and scope of the `FROM` instruction in a Dockerfile.
+- Distinguish **repository**, **tag**, **digest**, **CPU/OS platform**, and **image manifest/index**.
+- Compare Debian/Ubuntu, Alpine, distroless/chiseled, `scratch`, and language-specific runtime images.
+- Select a base image based on runtime, native dependencies, CA certificates, debuggability, trust, update cadence, and image size.
+- Use multi-stage builds to separate **build** and **runtime** environments.
+- Inspect images and perform updates, version/digest pinning, and vulnerability scanning using appropriate workflows.
 
-## 2. `FROM` làm gì trong Dockerfile?
+## 2. What does `FROM` do in a Dockerfile?
 
-`FROM` khai báo **image nền hoặc stage trước đó** mà một giai đoạn build sẽ bắt đầu từ đó. Nó cung cấp filesystem và metadata nền để các chỉ thị tiếp theo như `WORKDIR`, `RUN`, `COPY`, `USER` và `CMD` xây dựng image mới.
+`FROM` declares the **base image or preceding stage** from which a build stage begins. It provides the base filesystem and metadata on which subsequent instructions such as `WORKDIR`, `RUN`, `COPY`, `USER`, and `CMD` build a new image.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM python:3.13-slim-bookworm
@@ -30,32 +30,32 @@ COPY app.py .
 CMD ["python", "app.py"]
 ```
 
-Ý nghĩa từng dòng:
+Line-by-line meaning:
 
-1. `FROM` chọn image Python trên nền Debian Bookworm bản slim. Nó cung cấp Python và các thành phần runtime có sẵn trong image.
-2. `WORKDIR` đặt thư mục làm việc bên trong image/container.
-3. `COPY` đưa file `app.py` từ build context vào image mới.
-4. `CMD` khai báo lệnh mặc định khi tạo container.
+1. `FROM` selects a Python image based on Debian Bookworm slim. It provides Python and runtime components already present in the image.
+2. `WORKDIR` sets the working directory inside the image/container.
+3. `COPY` brings `app.py` from the build context into the new image.
+4. `CMD` declares the default command when creating a container.
 
-**`FROM` không chạy container.** Nó hướng dẫn builder xác định nền tảng cho quá trình tạo **image**. Chỉ khi dùng `docker run`/Compose hoặc công cụ triển khai tương ứng, Docker Engine mới tạo và khởi chạy container từ image đã build.
+**`FROM` does not run a container.** It instructs the builder on the foundation for creating an **image**. Only when using `docker run`/Compose or an equivalent deployment tool does Docker Engine create and start a container from the built image.
 
-### 2.1 Cú pháp tổng quát
+### 2.1 General syntax
 
 ```dockerfile
 FROM [--platform=<platform>] <image> [AS <stage-name>]
 ```
 
-Trong cú pháp trên:
+In the syntax above:
 
-- `<image>` là tham chiếu image, ví dụ `alpine:3.21`, `python:3.13-slim-bookworm` hoặc `registry.example.com/team/base:1.4`.
-- `--platform` là tùy chọn chọn nền tảng cụ thể, ví dụ `linux/amd64` hoặc `linux/arm64`.
-- `AS <stage-name>` đặt tên cho stage, cho phép các lệnh sau truy cập stage đó, chẳng hạn `COPY --from=build ...`.
+- `<image>` is an image reference, such as `alpine:3.21`, `python:3.13-slim-bookworm`, or `registry.example.com/team/base:1.4`.
+- `--platform` is an optional flag selecting a specific platform, such as `linux/amd64` or `linux/arm64`.
+- `AS <stage-name>` names the stage, allowing later instructions to reference it, such as `COPY --from=build ...`.
 
-Một Dockerfile phải có `FROM` để xác định stage (ngoại trừ các khai báo trước `FROM` được Dockerfile frontend cho phép như `ARG` toàn cục và một số directive). Mỗi `FROM` mới bắt đầu một **build stage**. Không phải mọi stage đều xuất hiện trong image cuối cùng.
+A Dockerfile must contain `FROM` to define a stage (aside from declarations before `FROM` permitted by the Dockerfile frontend, such as global `ARG` and certain directives). Each new `FROM` starts a new **build stage**. Not every stage appears in the final image.
 
-### 2.2 `FROM` không luôn trỏ tới registry
+### 2.2 `FROM` does not always point to a registry
 
-Một ví dụ dùng stage trước đó làm nền:
+Example using an earlier stage as the base:
 
 ```dockerfile
 FROM alpine:3.21 AS base
@@ -65,15 +65,15 @@ FROM base AS test
 RUN echo "Stage test" > /opt/example/result.txt
 ```
 
-Ở đây, `FROM base` tham chiếu **stage có tên `base` trong cùng Dockerfile**, không yêu cầu registry có một image tên `base`.
+Here, `FROM base` references the **stage named `base` in the same Dockerfile**, without requiring a registry image named `base`.
 
-`FROM scratch` là trường hợp đặc biệt: `scratch` biểu diễn một filesystem bắt đầu trống, không phải image Linux tối giản chứa shell. Nó thường hữu ích cho chương trình đã được đóng gói sao cho không phụ thuộc thư viện/runtime bên ngoài.
+`FROM scratch` is a special case: `scratch` represents an empty starting filesystem, not a minimal Linux image with a shell. It is typically useful for programs packaged so they do not depend on external libraries/runtimes.
 
-## 3. Image reference: tên, tag và digest
+## 3. Image reference: name, tag, and digest
 
-### 3.1 Repository và tag
+### 3.1 Repository and tag
 
-Ví dụ:
+Example:
 
 ```text
 docker.io/library/python:3.13-slim-bookworm
@@ -81,131 +81,131 @@ docker.io/library/python:3.13-slim-bookworm
         repository              tag
 ```
 
-- **Repository** định danh nơi quản lý các phiên bản image.
-- **Tag** là tên tham chiếu dễ đọc như `3.13-slim-bookworm` hoặc `1.4.2`.
-- Nếu không ghi registry rõ ràng, Docker thường dùng registry mặc định theo quy tắc phân giải tên.
-- Nếu không ghi tag/digest, Docker thường sử dụng tag mặc định `latest`; **`latest` không có nghĩa mới nhất về bảo mật hoặc phiên bản**.
+- **Repository** identifies where image versions are managed.
+- **Tag** is a human-readable reference name such as `3.13-slim-bookworm` or `1.4.2`.
+- If no registry is explicitly given, Docker typically uses a default registry per name-resolution rules.
+- If no tag/digest is specified, Docker typically defaults to the `latest` tag; **`latest` does not guarantee the newest version or latest security patches**.
 
-Tag **có thể được cập nhật để chỉ tới nội dung image khác**. Cùng Dockerfile dùng `FROM python:3.13-slim-bookworm` ở hai thời điểm có thể xây trên hai phiên bản filesystem khác nhau nếu upstream đã cập nhật tag và builder lấy lại image.
+A tag **can be updated to point to different image content**. The same Dockerfile using `FROM python:3.13-slim-bookworm` at two different times may build on two different filesystem versions if upstream updated the tag and the builder pulled the image again.
 
-Việc đặt tag rõ ràng giúp thể hiện chủ đích tương thích, nhưng chưa đảm bảo các byte luôn giống nhau.
+Explicitly specifying a tag expresses compatibility intent, but does not guarantee identical bytes over time.
 
-### 3.2 Digest: cố định nội dung tham chiếu
+### 3.2 Digest: pinning referenced content
 
-Image reference có thể dùng digest theo dạng:
+An image reference can use a digest in the form:
 
 ```dockerfile
-# Ví dụ cú pháp; thay dấu giữ chỗ bằng digest thực tế đã xác minh.
-FROM python:3.13-slim-bookworm@sha256:<digest-thuc-te>
+# Syntax example; replace placeholder with an actual verified digest.
+FROM python:3.13-slim-bookworm@sha256:<actual-digest>
 ```
 
-Dòng ví dụ này **không thể build trực tiếp** vì `<digest-thuc-te>` chỉ là ký hiệu. Digest thực tế là chuỗi SHA-256 hợp lệ do registry cung cấp.
+This example line **cannot be built directly** because `<actual-digest>` is just a placeholder. An actual digest is a valid SHA-256 string provided by the registry.
 
-So sánh:
+Comparison:
 
-| Tham chiếu | Ưu điểm | Giới hạn |
+| Reference | Pros | Limitations |
 | --- | --- | --- |
-| `python:3.13-slim-bookworm` | Dễ đọc, thể hiện dòng runtime và distro | Tag có thể thay đổi; build sau có thể dùng nội dung mới |
-| `python@sha256:<digest>` | Khóa nội dung theo digest được chỉ định | Ít dễ đọc; phải chủ động cập nhật khi có bản vá |
-| `python:3.13-slim-bookworm@sha256:<digest>` | Vừa nêu chủ đích phiên bản, vừa khóa nội dung | Phải theo dõi digest và tự cập nhật khi cần |
+| `python:3.13-slim-bookworm` | Readable, expresses runtime line and distro | Tag can change; later builds may use new content |
+| `python@sha256:<digest>` | Locks content to the specified digest | Less readable; must be proactively updated for patches |
+| `python:3.13-slim-bookworm@sha256:<digest>` | States version intent while pinning content | Must track digests and update intentionally when needed |
 
-**Digest cố định nội dung, không chứng minh nội dung đó an toàn.** Một image được pin digest vẫn có thể có lỗ hổng nghiêm trọng, nguồn phát hành không đáng tin hoặc đã hết hỗ trợ.
+**A digest pins content; it does not prove that content is secure.** A digest-pinned image can still contain critical vulnerabilities, come from an untrusted publisher, or be end-of-life.
 
-### 3.3 Manifest, image index và đa kiến trúc
+### 3.3 Manifest, image index, and multi-architecture
 
-Các tag phổ biến có thể trỏ đến **image index/manifest list**, liệt kê image cho nhiều nền tảng, ví dụ `linux/amd64` và `linux/arm64`. Khi pull/build, Docker chọn biến thể phù hợp với platform được yêu cầu và các khả năng có sẵn.
+Common tags often point to an **image index/manifest list**, listing images for multiple platforms such as `linux/amd64` and `linux/arm64`. When pulling/building, Docker selects the variant matching the requested platform and available capabilities.
 
-Digest của **index** khác digest của **manifest cho một nền tảng cụ thể**. Khi pin digest, cần biết digest đang khóa index nhiều kiến trúc hay một manifest cụ thể, nhất là trong pipeline chạy trên nhiều loại CPU.
+The digest of an **index** differs from the digest of a **manifest for a single specific platform**. When pinning digests, know whether the digest locks a multi-architecture index or a single-platform manifest, especially in pipelines running across multiple CPU types.
 
-Không nên suy đoán image hỗ trợ ARM64 chỉ vì tên tag giống image AMD64; hãy kiểm tra metadata và khả năng có manifest cho nền tảng cần triển khai.
+Do not guess that an image supports ARM64 just because its tag name matches an AMD64 image; check the metadata and verify manifests exist for the target deployment platform.
 
-## 4. Tiêu chí chọn image nền đúng yêu cầu
+## 4. Criteria for choosing the right base image
 
-Không tồn tại một base image tối ưu cho mọi ứng dụng. Nên cân nhắc theo **khả năng chạy đúng**, rồi mới đến tối ưu và bảo mật.
+No single base image is optimal for every application. Evaluate **correct execution** first, followed by optimization and security.
 
-| Tiêu chí | Câu hỏi cần trả lời | Hệ quả thực tế |
+| Criterion | Question to answer | Practical impact |
 | --- | --- | --- |
-| Runtime và phiên bản | Ứng dụng cần Python/Node/Java/.NET/Go phiên bản nào? | Phải tương thích language runtime, ABI và framework |
-| Native dependencies | Có thư viện C/C++, extension, font, media codec hoặc binary bên ngoài không? | Ảnh hưởng chọn glibc/musl, package manager, khả năng cài dependency |
-| Hệ điều hành/nền tảng | Cần `linux/amd64`, `linux/arm64` hay Windows? | Image phải có manifest tương ứng; binary phải đúng CPU/OS |
-| Lịch hỗ trợ/vá lỗi | Base distro và runtime còn được duy trì không? | Image hết hỗ trợ khó vá và tăng rủi ro vận hành |
-| Nguồn phân phối | Registry, publisher và pipeline phát hành có đáng tin không? | Giảm nguy cơ image giả mạo, typosquatting, supply chain attack |
-| Quyền mặc định | Image chạy root hay non-root? Có cần capabilities đặc biệt không? | Quyết định mức đặc quyền của tiến trình trong container |
-| Kích thước | Cần tải image tới bao nhiêu node, bao lâu, chi phí registry thế nào? | Ảnh hưởng tốc độ phân phối và dung lượng lưu trữ |
-| Debug và vận hành | Có cần shell, package tool, CA, timezone, DNS tools không? | Image quá tối giản có thể khó điều tra sự cố |
-| Tuân thủ và chuẩn tổ chức | Có tiêu chuẩn SBOM, chữ ký, license, nguồn nội bộ không? | Phải đáp ứng quy trình quản lý phần mềm và bằng chứng |
-| Tính tái lập | Có cần build giống nhau giữa CI và production không? | Cân nhắc pin digest và kiểm soát phiên bản dependency |
+| Runtime and version | Which Python/Node/Java/.NET/Go version does the app need? | Must match language runtime, ABI, and framework |
+| Native dependencies | Are there C/C++ libraries, extensions, fonts, media codecs, or external binaries? | Affects glibc/musl choice, package manager, and dependency installation |
+| OS/platform | Do you need `linux/amd64`, `linux/arm64`, or Windows? | Image must have matching manifests; binaries must match CPU/OS |
+| Support/patching schedule | Are the base distro and runtime still maintained? | End-of-life images are hard to patch and increase operational risk |
+| Distribution source | Are the registry, publisher, and release pipeline trustworthy? | Reduces risk of spoofed images, typosquatting, and supply chain attacks |
+| Default privileges | Does the image run as root or non-root? Does it need special capabilities? | Determines privilege level of container processes |
+| Size | How many nodes pull the image, how often, and at what registry cost? | Impacts distribution speed and storage footprint |
+| Debugging and operations | Are a shell, package tools, CAs, timezones, or DNS tools needed? | Overly stripped images can be harder to troubleshoot during incidents |
+| Compliance and org standards | Are SBOMs, signatures, licenses, or internal sources required? | Must satisfy software governance workflows and evidence requirements |
+| Reproducibility | Must CI and production builds match? | Consider digest pinning and dependency version control |
 
-**Đặt ưu tiên theo bối cảnh:** image nhỏ là lợi thế, nhưng không nên đánh đổi tính đúng đắn của ứng dụng, khả năng vá lỗi hoặc phương án xử lý sự cố chỉ để giảm một vài megabyte.
+**Prioritize in context:** small images are advantageous, but never trade application correctness, patchability, or incident response capability just to save a few megabytes.
 
-### 4.1 Phân biệt độ nhỏ và bề mặt tấn công
+### 4.1 Distinguishing small size from attack surface
 
-Giảm số công cụ và package **có thể** giảm số thành phần dễ bị khai thác, nhưng không thể suy ra “image nhỏ chắc chắn an toàn hơn”. Một image nhỏ vẫn có thể chứa runtime lỗi thời hoặc phụ thuộc bị tấn công.
+Reducing tools and packages **can** reduce exploitable components, but you cannot deduce "smaller images are always safer." A small image can still contain an outdated runtime or compromised dependency.
 
-Bảo mật cần đánh giá **toàn bộ nội dung thực tế**, nguồn phát hành, quyền runtime, cấu hình container, tần suất cập nhật và các biện pháp scan/verify.
+Security must evaluate **actual full contents**, publisher trust, runtime privileges, container configuration, update cadence, and scanning/verification controls.
 
-## 5. Các nhóm image nền thông dụng
+## 5. Common base image categories
 
-### 5.1 Image ngôn ngữ trên Debian/Ubuntu
+### 5.1 Language images on Debian/Ubuntu
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```dockerfile
 FROM python:3.13-slim-bookworm
 ```
 
-Image nhóm này thường có hệ sinh thái package phong phú, runtime dễ tương thích với thư viện đã xây dựng cho Linux có **glibc**, phù hợp với nhiều ứng dụng Python, Node.js hoặc Java có native modules.
+Images in this group typically offer a rich package ecosystem and runtimes that readily support libraries built for Linux with **glibc**, making them a good fit for many Python, Node.js, or Java applications with native modules.
 
-Ưu điểm:
+Pros:
 
-- Phần mềm và tài liệu phát triển phổ biến.
-- Nhiều thư viện native và prebuilt wheels/packages có khả năng tương thích tốt.
-- Có thể cài OS packages cần thiết trong **build stage** bằng công cụ của distro.
+- Widely used software and development documentation.
+- Broad compatibility with native libraries and prebuilt wheels/packages.
+- Required OS packages can be installed in a **build stage** using distro tools.
 
-Đánh đổi:
+Trade-offs:
 
-- Có thể chứa nhiều thành phần hơn image runtime tối giản.
-- Vẫn phải cập nhật base image và các phụ thuộc của ứng dụng.
-- Biến thể `slim` có thể thiếu những package/tool mà môi trường phát triển đầy đủ vốn có.
+- May contain more components than a minimal runtime image.
+- Still requires updating both the base image and application dependencies.
+- `slim` variants may lack packages/tools found in full development images.
 
-Không nên mặc định Debian slim luôn lớn hơn Alpine một lượng cố định; kích thước phụ thuộc phiên bản, runtime và các file thực tế của từng image.
+Do not assume Debian slim is always larger than Alpine by a fixed amount; size depends on versions, runtimes, and actual files in each image.
 
 ### 5.2 Alpine Linux
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
 ```
 
-Alpine thường có kích thước cơ sở nhỏ, dùng **musl libc** và công cụ quản lý package `apk`. Đây là lựa chọn tốt cho một số ứng dụng và binary được chuẩn bị phù hợp.
+Alpine typically has a small base footprint, uses **musl libc**, and uses the `apk` package manager. It is a solid choice for applications and binaries prepared appropriately.
 
-**Cần kiểm tra trước khi dùng Alpine:**
+**Checks before using Alpine:**
 
-- Native dependencies có tương thích musl hay chỉ xây cho glibc?
-- Python wheels và Node native addons có phiên bản phù hợp nền tảng Alpine không?
-- Nếu phải biên dịch các package, thời gian build và kích thước lớp bổ sung có còn tốt hơn Debian slim không?
-- Công cụ chẩn đoán và CA certificates/timezone cần cho ứng dụng có sẵn hay phải bổ sung?
+- Are native dependencies compatible with musl, or only built for glibc?
+- Do Python wheels and Node native addons have versions suited to Alpine?
+- If packages must be compiled from source, are build time and added layer sizes still better than Debian slim?
+- Are required diagnostic tools and CA certificates/timezone data included or do they need to be added?
 
-Một số lỗi “chạy trên Debian nhưng không chạy trên Alpine” là vấn đề libc/native binary, không phải lỗi Dockerfile `FROM` nói chung.
+Many "works on Debian but fails on Alpine" errors are libc/native binary issues, not Dockerfile `FROM` bugs.
 
-### 5.3 Distroless và chiseled runtime
+### 5.3 Distroless and chiseled runtimes
 
-Các image kiểu **distroless** hoặc **chiseled** tập trung chứa thành phần runtime cần thiết, thường không có shell, package manager hoặc nhiều công cụ phát triển.
+**Distroless** or **chiseled** images focus on containing only essential runtime components, typically omitting shells, package managers, and many development tools.
 
-Ví dụ tham chiếu cho ứng dụng Go đã biên dịch tĩnh:
+Reference example for a statically compiled Go application:
 
 ```dockerfile
 FROM gcr.io/distroless/static-debian12:nonroot
 ```
 
-Ưu điểm: hạn chế công cụ không cần thiết trong môi trường chạy cuối cùng và có thể hỗ trợ chính sách chạy non-root. Đánh đổi: khó thao tác `docker exec ... sh`, khó cài gói chẩn đoán trực tiếp khi sự cố xảy ra. Phải chuẩn bị logging, metrics, healthcheck và phương án debug từ bên ngoài.
+Pros: limits unnecessary tools in the final runtime environment and can support non-root policies. Trade-offs: harder to run `docker exec ... sh` or install diagnostic packages live during an incident. You must prepare logging, metrics, healthchecks, and external debugging strategies.
 
-Không phải mọi image distroless đều giống nhau về libc, CA store, timezone, kiến trúc CPU hoặc user mặc định. Ví dụ `static` phù hợp với binary đủ độc lập; ứng dụng cần thư viện động phải dùng runtime base có những thư viện đó.
+Not all distroless images are identical in libc, CA store, timezone, CPU architecture, or default user. For example, `static` fits self-contained binaries; dynamically linked apps must use a runtime base providing those shared libraries.
 
-### 5.4 `scratch`: filesystem rỗng
+### 5.4 `scratch`: an empty filesystem
 
-`scratch` dành cho trường hợp ứng dụng có thể chạy mà không cần shell, linker hoặc thư viện runtime bên ngoài image:
+`scratch` is for applications that can run without a shell, dynamic linker, or external runtime libraries in the image:
 
 ```dockerfile
 FROM scratch
@@ -214,64 +214,64 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ```
 
-Đây là đoạn **runtime stage** minh họa, chỉ hoạt động khi stage `build` đã tạo binary `/out/server` tương thích. Nếu binary liên kết động mà thiếu interpreter/shared libraries, container sẽ không khởi chạy được dù file tồn tại.
+This is an illustrative **runtime stage** snippet that only works when the `build` stage has produced a compatible `/out/server` binary. If the binary is dynamically linked and lacks an interpreter/shared libraries, the container will fail to start even though the file exists.
 
-Image `scratch` không tự có `/bin/sh`, `curl`, `ls`, kho CA, database timezone hoặc `/etc/passwd`. Nếu ứng dụng cần TLS root certificates hoặc timezone data, phải cung cấp phù hợp hoặc chọn base khác. Lựa chọn `USER` bằng UID/GID số giúp tránh phụ thuộc vào tên user vốn không tồn tại trong filesystem rỗng.
+A `scratch` image does not inherently include `/bin/sh`, `curl`, `ls`, a CA store, a timezone database, or `/etc/passwd`. If the application needs TLS root certificates or timezone data, supply them appropriately or choose a different base. Specifying `USER` with numeric UID/GID avoids relying on user names that do not exist in an empty filesystem.
 
-`scratch` không phải mặc định tốt nhất cho mọi dịch vụ; nó phù hợp nhất khi đã hiểu rõ dependency và cách quan sát ứng dụng.
+`scratch` is not the best default for every service; it fits best once dependencies and observability needs are clearly understood.
 
-### 5.5 Image nền Windows
+### 5.5 Windows base images
 
-Ứng dụng Windows containers cần base image Windows và cấu hình platform/host thích hợp. Không thể dùng image Linux thông thường để chạy ứng dụng phụ thuộc Windows APIs. Những base image như Server Core hoặc Nano Server có bộ API và mức tương thích khác nhau; phải xét phiên bản host/container OS và hình thức cô lập phù hợp.
+Windows container applications require a Windows base image and an appropriate platform/host configuration. Standard Linux images cannot run applications dependent on Windows APIs. Base images such as Server Core or Nano Server offer different API sets and compatibility levels; host/container OS versions and isolation modes must be evaluated.
 
-Các ví dụ shell, `apt`, `apk` và Linux PID namespaces trong bài không áp dụng nguyên xi cho Windows containers.
+Shell, `apt`, `apk`, and Linux PID namespace examples in this lesson do not apply verbatim to Windows containers.
 
-### 5.6 Image build và image runtime không nhất thiết giống nhau
+### 5.6 Build images and runtime images do not have to match
 
-Một stage có compiler, package manager, test tool và debug symbol chỉ cần ở **lúc build**. Stage runtime có thể bỏ những công cụ đó nếu binary hoặc ứng dụng đóng gói chạy được độc lập.
+A stage with compilers, package managers, test tools, and debug symbols is only needed at **build time**. The runtime stage can omit those tools if the compiled binary or packaged app runs independently.
 
-Đây là lý do multi-stage build thường vừa **giảm kích thước runtime** vừa giảm thành phần không cần thiết đưa vào production, mà không buộc build stage quá nghèo công cụ.
+This is why multi-stage builds typically **shrink runtime size** and reduce unnecessary components shipped to production, without forcing the build stage to lack tools.
 
-## 6. Các mẫu lựa chọn theo workload
+## 6. Selection patterns by workload
 
-| Loại ứng dụng | Base thường cân nhắc | Kiểm tra bắt buộc |
+| Application type | Commonly considered base | Mandatory checks |
 | --- | --- | --- |
-| Python web dùng wheel/native extension | Image Python trên Debian slim | Version Python, ABI/glibc, dependency apt, CA, non-root |
-| Python thuần, ít dependency | Python slim; Alpine nếu dependency đã tương thích | Tốc độ cài package và tình trạng wheel trên musl |
-| Node.js với native addons | Image Node phù hợp distro/ABI | glibc/musl, phiên bản Node, toolchain build, user |
-| Java JVM | Image JRE/runtime được duy trì, chiseled/distroless nếu tương thích | Phiên bản JVM, TLS, fonts, locale, memory ergonomics |
-| Go biên dịch tĩnh | Distroless static hoặc `scratch` | CGO, CA, timezone, DNS, CPU architecture |
-| Go/C/C++ liên kết động | Distro/runtime image có thư viện tương thích | Dynamic loader, glibc/musl, `ldd` trong build/debug stage |
-| Tiện ích CLI/batch cần shell | Alpine/Debian slim tùy binary | Shell, coreutils, quyền, lifecycle, lịch chạy |
-| Windows service | Windows base được hỗ trợ | Host OS compatibility, Windows APIs và isolation |
+| Python web using wheels/native extensions | Python image on Debian slim | Python version, ABI/glibc, apt dependencies, CAs, non-root |
+| Pure Python, few dependencies | Python slim; Alpine if dependencies are compatible | Package install speed and wheel availability on musl |
+| Node.js with native addons | Node image matching distro/ABI | glibc/musl, Node version, build toolchain, user |
+| Java JVM | Maintained JRE/runtime image, chiseled/distroless if compatible | JVM version, TLS, fonts, locale, memory ergonomics |
+| Statically compiled Go | Distroless static or `scratch` | CGO, CAs, timezone, DNS, CPU architecture |
+| Dynamically linked Go/C/C++ | Distro/runtime image with compatible libraries | Dynamic loader, glibc/musl, `ldd` in build/debug stage |
+| CLI/batch utility needing a shell | Alpine/Debian slim depending on binary | Shell, coreutils, permissions, lifecycle, schedule |
+| Windows service | Supported Windows base | Host OS compatibility, Windows APIs, and isolation |
 
-Tên tag trong bảng chỉ là **nhóm tham chiếu**. Khi triển khai thực tế, phải đối chiếu image digest, trạng thái hỗ trợ phiên bản và kết quả kiểm tra trên kiến trúc mục tiêu.
+Tag names in this table are **reference categories**. In real deployments, verify image digests, version support status, and test results on the target architecture.
 
-## 7. Multi-stage build: tách công cụ build khỏi môi trường chạy
+## 7. Multi-stage builds: separating build tools from the runtime environment
 
-Một Dockerfile có nhiều lệnh `FROM` tạo nhiều stage. Builder có thể sử dụng image nền khác nhau cho từng stage, rồi chỉ chuyển artifact cần thiết sang stage runtime.
+A Dockerfile with multiple `FROM` instructions creates multiple stages. The builder can use a different base image for each stage, then copy only required artifacts into the runtime stage.
 
 ```mermaid
 flowchart LR
-  SRC["Mã nguồn + go.mod/go.sum"] --> B["Stage build: golang image + toolchain"]
+  SRC["Source code + go.mod/go.sum"] --> B["Build stage: golang image + toolchain"]
   B --> BIN["Binary /out/server"]
-  BIN --> R["Stage runtime: distroless static"]
-  R --> IMG["Image phát hành"]
-  IMG --> C["Container trên Docker Engine"]
+  BIN --> R["Runtime stage: distroless static"]
+  R --> IMG["Release image"]
+  IMG --> C["Container on Docker Engine"]
 ```
 
-### 7.1 Ví dụ Go: builder đầy đủ, runtime tối giản
+### 7.1 Go example: full builder, minimal runtime
 
-Ví dụ Dockerfile giả định dự án có `go.mod`, `go.sum` và package `main` tại `./cmd/server`:
+Example Dockerfile assuming the project has `go.mod`, `go.sum`, and package `main` at `./cmd/server`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: dùng toolchain trên kiến trúc máy build.
+# Stage 1: use toolchain on the build machine's architecture.
 FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS build
 WORKDIR /src
 
-# BuildKit cung cấp TARGETOS/TARGETARCH tự động, khai báo ARG để dùng trong stage.
+# BuildKit provides TARGETOS/TARGETARCH automatically; declare ARG to use in stage.
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -283,62 +283,62 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
-# Stage 2: image chạy không mang theo compiler, module cache.
+# Stage 2: runtime image without compiler or module cache.
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 COPY --from=build /out/server /server
 USER 65532:65532
 ENTRYPOINT ["/server"]
 ```
 
-Những điểm chính:
+Key points:
 
-1. `FROM --platform=$BUILDPLATFORM` chọn image toolchain chạy theo kiến trúc của **builder** để tránh phải giả lập compiler khi cross-compile bằng Go.
-2. BuildKit cung cấp `TARGETOS` và `TARGETARCH` cho nền tảng output; `ARG` trong stage giúp lệnh `RUN` sử dụng được chúng.
-3. `CGO_ENABLED=0` giúp tạo binary Go không phụ thuộc C runtime trong trường hợp mã nguồn và dependency hỗ trợ. Nếu project cần CGO, phải có chiến lược build/runtime khác.
-4. `COPY --from=build` chuyển đúng binary sang stage runtime; Go toolchain và module cache không cần được sao chép.
-5. `USER 65532:65532` xác định UID/GID chạy không phải root. Container vẫn cần các quyền filesystem và network phù hợp.
-6. Base runtime không có shell thông thường. Phải kiểm tra cách quan sát log/health và TLS trước khi chuyển production.
+1. `FROM --platform=$BUILDPLATFORM` selects the toolchain image matching the **builder's** architecture to avoid emulating the compiler when cross-compiling with Go.
+2. BuildKit supplies `TARGETOS` and `TARGETARCH` for the output platform; `ARG` declarations inside the stage make them available to `RUN`.
+3. `CGO_ENABLED=0` produces a Go binary independent of the C runtime when source code and dependencies support it. If the project requires CGO, a different build/runtime strategy is needed.
+4. `COPY --from=build` copies only the binary into the runtime stage; the Go toolchain and module cache are left behind.
+5. `USER 65532:65532` sets a non-root UID/GID. The container still needs appropriate filesystem and network permissions.
+6. The runtime base has no standard shell. Verify how logs, health, and TLS will be observed before moving to production.
 
-**Tính tương thích là điều kiện tiên quyết:** ví dụ chỉ build được khi code và dependencies hỗ trợ CGO tắt và có package `./cmd/server`. Nếu ứng dụng dùng C library, plugin hoặc file runtime đặc thù, cần xem xét lại stage runtime và nội dung `COPY`.
+**Compatibility is a prerequisite:** this example builds only when the code and dependencies support CGO disabled and provide `./cmd/server`. If the app uses C libraries, plugins, or specific runtime files, revisit the runtime stage and `COPY` contents.
 
-### 7.2 `FROM` chỉ định stage đích nào?
+### 7.2 Which target stage does `FROM` produce?
 
-Khi Dockerfile có nhiều stage, output mặc định thường là **stage cuối cùng**. Có thể build riêng stage đặt tên để debug hoặc chạy kiểm thử:
+When a Dockerfile has multiple stages, the default output is typically the **final stage**. You can build a specific named stage for debugging or running tests:
 
 ```bash
 docker build --target build -t example-go:build .
 docker build -t example-go:runtime .
 ```
 
-Ví dụ này chỉ có ý nghĩa trong thư mục chứa Dockerfile và mã nguồn Go phù hợp. Nếu build target `build`, output có thể còn chứa compiler và source; **không nên phát hành nhầm build stage thành runtime image**.
+This example only makes sense in a directory with an appropriate Dockerfile and Go source code. If targeting `build`, the output may still include the compiler and source; **do not accidentally release a build stage as a runtime image**.
 
-### 7.3 Vì sao không ép mọi stage dùng cùng một base?
+### 7.3 Why not force every stage onto the same base?
 
-Build stage thường cần compiler, header, git, package tooling hoặc test utilities. Runtime stage cần ít thứ hơn: binary, runtime libraries, certificates và các file cấu hình thực sự phải có.
+A build stage often needs compilers, headers, git, package tooling, or test utilities. A runtime stage needs far less: binaries, runtime libraries, certificates, and genuinely required configuration files.
 
-Nếu chọn một image tối giản cho **toàn bộ các stage**, bạn có thể mất rất nhiều thời gian để tự cài lại toolchain. Nếu giữ image build lớn làm image runtime, bạn đưa cả compiler và công cụ không cần thiết vào sản phẩm phát hành. Multi-stage giúp tách hai tối ưu khác nhau.
+If you force a minimal image across **all stages**, you may spend huge amounts of time reinstalling toolchains. If you keep the large build image as the runtime image, you ship compilers and unnecessary tools into production releases. Multi-stage builds separate these two optimizations cleanly.
 
-## 8. Multi-platform: tránh lỗi sai kiến trúc
+## 8. Multi-platform: avoiding architecture mismatch errors
 
-Một image cho `linux/amd64` không nhất thiết chạy được trên `linux/arm64` nếu không có hỗ trợ hoặc hình thức giả lập phù hợp. Lỗi thường gặp là `exec format error` hoặc registry báo không có manifest cho platform được yêu cầu.
+An image built for `linux/amd64` will not necessarily run on `linux/arm64` without support or appropriate emulation. Common errors include `exec format error` or the registry reporting no manifest for the requested platform.
 
-Kiểm tra các nền tảng mà một tham chiếu registry quảng bá, khi Buildx sẵn có:
+Inspect platforms advertised by a registry reference when Buildx is available:
 
 ```bash
 docker buildx imagetools inspect python:3.13-slim-bookworm
 ```
 
-Khi build:
+When building:
 
 ```bash
 docker buildx build --platform linux/amd64 -t example-app:amd64 .
 ```
 
-Lệnh ví dụ cần Dockerfile và source hợp lệ trong thư mục hiện hành. Phạm vi output của Buildx phụ thuộc driver/builder và các flag `--load`/`--push`; **không mặc định** mọi builder tự nạp image vào Docker Engine local sau khi build.
+The example command requires a valid Dockerfile and source in the current directory. Buildx output scope depends on the driver/builder and `--load`/`--push` flags; **do not assume** every builder automatically loads images into the local Docker Engine after building.
 
-### 8.1 `FROM --platform`: đặt khi nào?
+### 8.1 `FROM --platform`: when to set it?
 
-Ví dụ dùng automatic platform variables:
+Example using automatic platform variables:
 
 ```dockerfile
 FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS build
@@ -346,13 +346,13 @@ ARG TARGETOS
 ARG TARGETARCH
 ```
 
-Trong stage build, toolchain chạy trên `BUILDPLATFORM` và có thể tạo artifact cho `TARGETPLATFORM` qua `TARGETOS`/`TARGETARCH`. Trong runtime stage, thường để nền tảng được chọn theo `docker buildx build --platform ...`, trừ khi có lý do thật sự phải cố định.
+In the build stage, the toolchain runs on `BUILDPLATFORM` and can produce artifacts for `TARGETPLATFORM` via `TARGETOS`/`TARGETARCH`. In the runtime stage, the platform is typically selected by `docker buildx build --platform ...`, unless there is a genuine reason to fix it.
 
-**Tránh ghi cứng `FROM --platform=linux/amd64` cho mọi stage** nếu cần phát hành multi-platform; điều đó có thể ép một image kiến trúc duy nhất, khiến build cross-platform khó hoặc thất bại.
+**Avoid hardcoding `FROM --platform=linux/amd64` across every stage** if you need multi-platform releases; doing so can force a single-architecture image, breaking or complicating cross-platform builds.
 
-### 8.2 Build đa nền tảng và các giới hạn
+### 8.2 Multi-platform builds and limitations
 
-Ví dụ lệnh đẩy image multi-platform đến registry riêng khi CI có quyền và builder hỗ trợ:
+Example command pushing a multi-platform image to a private registry when CI has permissions and a supporting builder:
 
 ```bash
 docker buildx build \
@@ -361,13 +361,13 @@ docker buildx build \
   -t registry.example.com/team/example-app:1.0 .
 ```
 
-`registry.example.com` và tên app là **địa chỉ minh họa**. Không chạy lệnh này nếu chưa có registry, quyền push và quy trình kiểm soát phiên bản.
+`registry.example.com` and the app name are **illustrative placeholders**. Do not run this command without a registry, push permissions, and a version-control workflow.
 
-Để build đa nền tảng thành công, cần có base image tương ứng cho mỗi platform, toolchain hỗ trợ cross-compilation hoặc cơ chế giả lập/native builders, và mọi dependency/binary runtime phải tương thích kiến trúc output.
+For a multi-platform build to succeed, matching base images must exist for each platform, the toolchain must support cross-compilation or emulation/native builders, and all runtime dependencies/binaries must match the output architecture.
 
-## 9. Biến `ARG` có thể ảnh hưởng `FROM` như thế nào?
+## 9. How can `ARG` affect `FROM`?
 
-Dockerfile cho phép khai báo `ARG` **trước `FROM`** để chọn base image linh hoạt:
+A Dockerfile allows declaring `ARG` **before `FROM`** to parameterize base image selection:
 
 ```dockerfile
 ARG PYTHON_VERSION=3.13
@@ -378,89 +378,89 @@ COPY app.py .
 CMD ["python", "app.py"]
 ```
 
-Thay biến tại build:
+Override at build time:
 
 ```bash
 docker build --build-arg PYTHON_VERSION=3.13 -t example-python:demo .
 ```
 
-**Ba điểm cần lưu ý:**
+**Three points to note:**
 
-- `ARG` trước `FROM` nằm ở phạm vi toàn cục phục vụ việc phân giải `FROM`; nếu muốn dùng giá trị đó trong lệnh `RUN` sau `FROM`, thường cần khai báo lại `ARG PYTHON_VERSION` bên trong stage.
-- Dùng `ARG` để thay image version không được phép biến CI thành quy trình chọn image tùy tiện. Giá trị phải được kiểm soát, xác thực và phê duyệt như dependency.
-- Không đưa secret vào `ARG`. Build args có thể xuất hiện trong metadata, log hoặc lịch sử build tùy cách sử dụng.
+- An `ARG` before `FROM` is in global scope for resolving `FROM`; to use that value in `RUN` instructions after `FROM`, you typically need to redeclare `ARG PYTHON_VERSION` inside the stage.
+- Using `ARG` to swap image versions must not turn CI into arbitrary image selection. Values must be controlled, validated, and approved like dependencies.
+- Never put secrets in `ARG`. Build args can appear in metadata, logs, or build history depending on usage.
 
-Biến `ARG` cho phép tái sử dụng Dockerfile, nhưng khả năng tái lập vẫn phụ thuộc khóa cụ thể của base image, phiên bản dependency và những thao tác build tạo ra artifact.
+`ARG` enables Dockerfile reuse, but reproducibility still depends on pinning specific base images, dependency versions, and deterministic build operations.
 
-## 10. Chọn image tin cậy và quản lý vòng đời bản vá
+## 10. Choosing trusted images and managing patch lifecycles
 
-### 10.1 Xác định nguồn và người duy trì
+### 10.1 Verify the source and maintainer
 
-Trước khi dùng image nền, hãy xác định:
+Before adopting a base image, check:
 
-1. **Registry** có phải nơi được tổ chức cho phép không?
-2. **Publisher/namespace** có đúng nhà phát hành hoặc đơn vị duy trì mong đợi không?
-3. Image có chính sách phát hành, lịch hỗ trợ, thông báo bảo mật và hướng dẫn cập nhật không?
-4. Có bằng chứng về nguồn gốc build, chữ ký, attestation hoặc SBOM khi chính sách yêu cầu không?
-5. Image có phiên bản cho nền tảng cần triển khai không?
-6. Base image đã từng được đánh giá tương thích với ứng dụng và scan trong pipeline chưa?
+1. Is the **registry** approved by your organization?
+2. Is the **publisher/namespace** the expected vendor or maintainer?
+3. Does the image have a release policy, support lifecycle, security advisories, and update guidelines?
+4. Is there build provenance, signature, attestation, or SBOM evidence where required by policy?
+5. Does the image provide variants for your target deployment platforms?
+6. Has the base image been evaluated for application compatibility and scanned in the pipeline?
 
-Một cái tên trông giống image “chính thức” không đủ để tin cậy: registry có thể chứa repository giả mạo hoặc tên dễ nhầm. Kiểm tra **đúng repository và nhà phát hành**, không chỉ tag đẹp.
+A name that looks "official" is not enough for trust: registries can host spoofed repositories or typosquatted names. Verify the **exact repository and publisher**, not just an appealing tag.
 
-### 10.2 Cố định digest và kế hoạch cập nhật
+### 10.2 Digest pinning and update plans
 
-Hai mục tiêu cần thực hiện đồng thời:
+Two goals must be pursued together:
 
-- **Reproducibility:** cùng input build phải tham chiếu đúng phiên bản base image đã kiểm soát. Pin digest giúp tránh thay đổi bất ngờ do tag bị cập nhật.
-- **Security maintenance:** digest không tự thay đổi; để nhận bản vá bảo mật, phải có quá trình phát hiện bản mới, kiểm tra, thay digest, build, test rồi deploy.
+- **Reproducibility:** identical build inputs must reference the exact controlled base image version. Digest pinning prevents unexpected changes when tags are overwritten.
+- **Security maintenance:** digests do not update themselves; to receive security patches, you need a workflow to detect new releases, verify them, bump digests, build, test, and deploy.
 
-Vì vậy, pin digest mà không cập nhật sẽ khiến ứng dụng dần lỗi thời. Ngược lại, luôn dùng tag thay đổi tự do mà không kiểm thử cũng có thể gây regression.
+Therefore, pinning digests without updating leaves applications increasingly outdated. Conversely, always tracking mutable tags without testing can introduce regressions.
 
-Chu trình thường dùng:
+Common lifecycle loop:
 
 ```mermaid
 flowchart LR
-  V["Chọn nguồn và phiên bản"] --> P["Xác minh tag, digest và platform"]
-  P --> B["Build image ứng dụng"]
-  B --> S["Scan CVE / kiểm tra SBOM và provenance"]
-  S --> T["Test chức năng, integration, compatibility"]
-  T --> R["Phát hành, triển khai và quan sát"]
-  R --> U["Theo dõi bản vá upstream"]
+  V["Choose source and version"] --> P["Verify tag, digest, and platform"]
+  P --> B["Build application image"]
+  B --> S["Scan CVEs / check SBOM and provenance"]
+  S --> T["Functional, integration, and compatibility tests"]
+  T --> R["Release, deploy, and observe"]
+  R --> U["Monitor upstream patches"]
   U --> P
 ```
 
-Không dựa duy nhất vào số lượng CVE do scanner báo: cần kiểm tra mức độ nghiêm trọng, khả năng khai thác, package có thực sự được dùng, tình trạng bản vá và tác động tới workload.
+Do not rely solely on raw CVE counts from a scanner: evaluate severity, exploitability, whether the affected package is actually used, patch availability, and workload impact.
 
-### 10.3 `--pull`, cache và bản vá
+### 10.3 `--pull`, caching, and patches
 
-Trong tình huống dùng tag không pin digest, builder có thể tái sử dụng base image đã lưu hoặc metadata trước đó. Khi cần kiểm tra phiên bản mới từ registry:
+When using an unpinned tag, the builder may reuse a previously cached base image or metadata. To check for a newer version from the registry:
 
 ```bash
 docker build --pull -t example-app:refreshed .
 ```
 
-Lệnh `--pull` yêu cầu kiểm tra/lấy base image mới hơn khi có; nó **không** khắc phục việc code ứng dụng dùng dependency có lỗ hổng và không thay digest cố định bằng một nội dung khác.
+The `--pull` flag checks for/fetches a newer base image when available; it **does not** fix vulnerable dependencies in application code, nor does it replace a pinned digest with different content.
 
-Lưu ý:
+Notes:
 
-- `--no-cache` bỏ cache của các bước build thích hợp, nhưng **không thay thế `--pull`** trong quyết định cập nhật base image.
-- Khi base image thay đổi, các bước phụ thuộc có thể phải build lại, làm tăng thời gian CI nhưng cần thiết để cập nhật.
-- BuildKit/buildx có nhiều backend cache, cần biết builder nào và nguồn cache nào đang được dùng.
-- Trong pipeline có yêu cầu tái lập nghiêm ngặt, nên kiểm soát digest ngay từ trước build và cập nhật theo quy trình.
+- `--no-cache` bypasses the cache for eligible build steps, but **does not replace `--pull`** for updating base images.
+- When a base image changes, dependent steps may need to rebuild, increasing CI duration—which is necessary for patching.
+- BuildKit/buildx supports multiple cache backends; know which builder and cache source are active.
+- In pipelines with strict reproducibility requirements, manage digest updates explicitly before building rather than relying on mutable tags.
 
-### 10.4 Hạn chế bí mật và quyền runtime
+### 10.4 Restricting secrets and runtime privileges
 
-Không đặt token, mật khẩu hoặc khóa riêng vào `ARG`/`ENV` trong Dockerfile để rồi coi chúng là “bí mật” sau khi image được build. Với BuildKit, dùng secret/SSH mount thích hợp cho thao tác build cần xác thực.
+Do not place tokens, passwords, or private keys into `ARG`/`ENV` in a Dockerfile assuming they become "secret" after the image is built. With BuildKit, use appropriate secret/SSH mounts for build steps needing authentication.
 
-Cấu hình `USER` trong runtime stage theo nguyên tắc quyền tối thiểu, chỉ cấp thư mục/port/capabilities thật sự cần. Dù image nền có user non-root, phải kiểm tra các thao tác `COPY`, quyền file, writable directories và khả năng chạy ứng dụng.
+Configure `USER` in the runtime stage following least privilege, granting only genuinely needed directories, ports, and capabilities. Even if the base image defines a non-root user, verify `COPY` operations, file permissions, writable directories, and application startup.
 
-## 11. Thực hành: chọn và đánh giá base image cho ứng dụng Python đơn giản
+## 11. Hands-on: selecting and evaluating base images for a simple Python app
 
-**Mục tiêu:** dùng một chương trình tối giản để quan sát version Python, distro nền, kiến trúc và image metadata. Thực hiện trong thư mục thử nghiệm riêng trên Docker Engine có quyền build/pull image.
+**Goal:** use a minimal program to observe the Python version, base distro, architecture, and image metadata. Run this in a dedicated test directory on a Docker Engine with permission to build/pull images.
 
-### Bước 1 — Chuẩn bị mã nguồn
+### Step 1 — Prepare source files
 
-Tạo một thư mục lab chứa hai file sau.
+Create a lab directory containing these two files.
 
 File `app.py`:
 
@@ -486,11 +486,11 @@ USER 65532:65532
 CMD ["python", "app.py"]
 ```
 
-Đây là ví dụ để học, không phải cam kết phiên bản tag luôn được duy trì trong tương lai. Trong ứng dụng thực tế, cần chọn runtime còn được hỗ trợ, rà soát digest và chính sách bảo mật của tổ chức.
+This is a learning example, not a guarantee that this tag version will be maintained indefinitely. In real applications, choose a supported runtime and review digests and organizational security policies.
 
-### Bước 2 — Build và chạy
+### Step 2 — Build and run
 
-Tại thư mục chứa hai file:
+In the directory containing both files:
 
 ```bash
 docker context show
@@ -498,9 +498,9 @@ docker build --pull -t base-image-lab-002:slim .
 docker run --rm base-image-lab-002:slim
 ```
 
-Kết quả dự kiến in phiên bản Python, hệ điều hành, kiến trúc CPU, UID chạy trong container và OpenSSL version. `USER 65532:65532` làm cho chương trình chạy dưới UID/GID số, thay vì root. Nếu image và ứng dụng cần ghi file, phải chuẩn bị mount hoặc thư mục có quyền phù hợp.
+Expected output prints the Python version, OS, CPU architecture, container runtime UID, and OpenSSL version. `USER 65532:65532` runs the program under a numeric UID/GID instead of root. If an image and app need to write files, prepare mounts or directories with appropriate permissions.
 
-### Bước 3 — Xem metadata và lịch sử image
+### Step 3 — Inspect metadata and image history
 
 ```bash
 docker image ls base-image-lab-002
@@ -508,25 +508,25 @@ docker image inspect base-image-lab-002:slim
 docker image history base-image-lab-002:slim
 ```
 
-Trong metadata, tìm `Os`, `Architecture`, `Config.User`, `Config.Cmd` và thông tin layer/digest nếu được Engine lưu. Lưu ý: `docker image history` thể hiện lịch sử lệnh/layer có thể có metadata và không phải bản kê khai chính xác mọi package trong image.
+In the metadata, locate `Os`, `Architecture`, `Config.User`, `Config.Cmd`, and layer/digest information if stored by the Engine. Note: `docker image history` shows instruction/layer history with metadata, and is not an exhaustive inventory of every package inside the image.
 
-Để khảo sát hỗ trợ kiến trúc ở registry, nếu có Buildx:
+To inspect architecture support in the registry, if Buildx is available:
 
 ```bash
 docker buildx imagetools inspect python:3.13-slim-bookworm
 ```
 
-Kiểm tra platform mà registry công bố. Nếu ứng dụng triển khai trên ARM64 nhưng registry không có manifest phù hợp, cần thay image hoặc chuẩn bị quy trình build runtime đúng platform.
+Check the platforms advertised by the registry. If your application deploys to ARM64 but the registry lacks an appropriate manifest, change the base image or prepare a runtime build workflow for the target platform.
 
-### Bước 4 — Thử một lựa chọn khác có kiểm soát
+### Step 4 — Test an alternative in a controlled way
 
-Thay **duy nhất** dòng `FROM` của Dockerfile thành:
+Change **only** the `FROM` line of the Dockerfile to:
 
 ```dockerfile
 FROM python:3.13-alpine
 ```
 
-Sau đó tạo một tag khác:
+Then build with a new tag:
 
 ```bash
 docker build --pull -t base-image-lab-002:alpine .
@@ -534,79 +534,78 @@ docker run --rm base-image-lab-002:alpine
 docker image ls base-image-lab-002
 ```
 
-Với chương trình thuần Python trên, cả hai image có thể chạy thành công. Kết quả này **không chứng minh** mọi thư viện native của dự án thật đều chạy được trên Alpine. Muốn chọn chính thức, phải chạy bộ dependency và bài kiểm thử tương thích đúng ứng dụng.
+For this pure-Python script, both images run successfully. This result **does not prove** that all native dependencies of a real project will work on Alpine. To finalize a choice, run your real application's dependency installation and compatibility test suite.
 
-So sánh các chỉ tiêu: size hiển thị bởi Docker, thời gian build, khả năng có native dependencies, phiên bản OpenSSL và nguồn phát hành. Tránh chốt lựa chọn chỉ từ dung lượng image trong một lần thử.
+Compare metrics: size reported by Docker, build time, native dependency needs, OpenSSL version, and publisher source. Avoid finalizing a choice based solely on image size from a single trial.
 
-### Bước 5 — Tổng kết và dọn đúng phạm vi
+### Step 5 — Summary and scoped cleanup
 
 ```bash
 docker image rm base-image-lab-002:slim base-image-lab-002:alpine
 ```
 
-Lệnh này chỉ gỡ image do lab tạo khi không còn container tham chiếu đến; các image nền đã pull có thể vẫn còn trong Engine. Nếu gặp lỗi vì image đang được container sử dụng, kiểm tra container liên quan trước, không vội dùng `docker system prune`.
+This removes only the lab-created images when no containers still reference them; pulled base images may remain in the Engine. If an error indicates an image is in use by a container, inspect the related container first rather than rushing to `docker system prune`.
 
-**Câu hỏi tự đánh giá sau thực hành:**
+**Post-lab self-assessment questions:**
 
-1. `FROM` đã cung cấp runtime nào mà `app.py` cần?
-2. Dùng `USER 65532:65532` có tác dụng gì? Có bảo đảm image không còn lỗ hổng không?
-3. Vì sao `python:3.13-alpine` nhỏ có thể làm tăng chi phí build với native dependency?
-4. Nếu kết quả Python version giống nhau, hai image có chắc giống libc/OS packages không?
-5. Khi đội CI muốn tái lập build trên AMD64 và ARM64, cần kiểm tra thêm điều gì?
+1. What runtime did `FROM` provide that `app.py` needed?
+2. What effect does `USER 65532:65532` have? Does it guarantee the image has no vulnerabilities?
+3. Why can a small `python:3.13-alpine` image increase build cost when native dependencies are present?
+4. If the Python version output matches, are the two images guaranteed to share the same libc/OS packages?
+5. When a CI team wants reproducible builds on both AMD64 and ARM64, what else should they check?
 
-## 12. Sai lầm thường gặp và cách khắc phục
+## 12. Common pitfalls and fixes
 
-| Hiện tượng | Khả năng liên quan image nền | Hướng kiểm tra |
+| Symptom | Possible base-image cause | How to check |
 | --- | --- | --- |
-| Build báo `manifest unknown` hoặc `not found` | Sai tag/repository, image bị xóa hoặc không có quyền registry | Xác nhận registry, repository, tag/digest và thông tin đăng nhập |
-| `no matching manifest for linux/arm64` | Base image không hỗ trợ platform được chọn | Dùng `docker buildx imagetools inspect`; chọn base hoặc platform phù hợp |
-| Container lỗi `exec format error` | Binary kiến trúc CPU/OS khác target | Kiểm tra `Architecture`, `Os`, `GOARCH`/cross-compile và output stage |
-| File binary có tồn tại nhưng báo `no such file or directory` lúc chạy | Thiếu dynamic loader/interpreter hoặc đường dẫn shebang trong image tối giản | Kiểm tra dynamic linking trong build/debug stage; chọn base runtime đúng thư viện |
-| Python package native cài đặt chậm trên Alpine | Thiếu wheel tương thích musl, phải compile từ source | Đo thời gian, kiểm tra musllinux wheels, cân nhắc Debian slim |
-| TLS request lỗi certificate verification | Image quá tối giản thiếu CA hoặc cấu hình trust store sai | Kiểm tra CA certificates, thời gian hệ thống, chain TLS và đường dẫn cert |
-| `docker exec container sh` thất bại | Runtime image distroless/scratch không có shell | Debug ở build/debug image hoặc dùng công cụ quan sát bên ngoài phù hợp |
-| Ứng dụng non-root không ghi được file | Quyền thư mục không phù hợp UID/GID | Kiểm tra `USER`, `COPY --chown`, mount permission và writable path |
-| Scan thấy CVE dù image được pin digest | Digest khóa nội dung, không tự cập nhật bản vá | Theo dõi advisory, cập nhật digest, build/test/deploy lại |
-| App dùng nhiều bộ nhớ hơn kỳ vọng dù image nhỏ | Size image trên đĩa không đồng nghĩa RAM runtime | Quan sát `docker stats`, limits, heap, memory leak |
-| Đã đổi tag nhưng runtime vẫn dùng bản cũ | Image chưa được pull/rebuild/deploy, container cũ chưa thay | Kiểm tra image ID/digest, rebuild và tạo lại container |
-| Build time lớn do nhiều bước `RUN` | Cache bị invalidation, dependency lớn hoặc thiếu layer strategy | Sắp xếp `COPY` ổn định, `.dockerignore`, cache BuildKit có kiểm soát |
-| Thất bại khi build stage runtime với `RUN apt-get` | Distroless/scratch không có shell/package manager | Cài dependency trong build stage, chuyển artifact, hoặc chọn runtime base phù hợp |
+| Build reports `manifest unknown` or `not found` | Wrong tag/repository, deleted image, or missing registry credentials | Verify registry, repository, tag/digest, and login |
+| `no matching manifest for linux/arm64` | Base image lacks support for the selected platform | Run `docker buildx imagetools inspect`; choose matching base or platform |
+| Container fails with `exec format error` | Binary CPU/OS architecture differs from target | Check `Architecture`, `Os`, `GOARCH`/cross-compile, and output stage |
+| Binary exists but fails at runtime with `no such file or directory` | Missing dynamic loader/interpreter or shebang path in minimal image | Inspect dynamic linking in build/debug stage; pick a runtime base with required libraries |
+| Native Python packages install slowly on Alpine | Missing musl-compatible wheels, forcing source compilation | Measure build time, check musllinux wheels, consider Debian slim |
+| TLS requests fail certificate verification | Overly minimal image lacks CAs or has misconfigured trust store | Check CA certificates, system clock, TLS chain, and cert paths |
+| `docker exec container sh` fails | Distroless/scratch runtime image has no shell | Debug in build/debug image or use appropriate external observability tools |
+| Non-root app cannot write files | Directory permissions mismatch UID/GID | Check `USER`, `COPY --chown`, mount permissions, and writable paths |
+| Scanner finds CVEs even with pinned digest | Digest locks content; it does not auto-apply patches | Monitor advisories, update digest, rebuild/test/redeploy |
+| App uses more memory than expected despite small image | Disk image size does not equal runtime RAM | Monitor `docker stats`, limits, heap, memory leaks |
+| Tag updated but runtime still runs old version | Image wasn't pulled/rebuilt/deployed, old container wasn't replaced | Verify image ID/digest, rebuild and recreate container |
+| High build time across many `RUN` steps | Cache invalidation, heavy dependencies, or weak layer strategy | Order `COPY` stably, `.dockerignore`, controlled BuildKit cache |
+| Build fails on runtime stage with `RUN apt-get` | Distroless/scratch lacks shell/package manager | Install dependencies in build stage, copy artifacts, or pick compatible runtime base |
 
-Nếu lỗi liên quan Engine/registry, hãy kiểm tra `docker context show`, `docker version` và kết nối registry trước khi chỉnh Dockerfile. Nếu chỉ lỗi khi container chạy, xem `docker logs`, `docker inspect`, exit code và thuộc tính image/runtime.
+If errors involve the Engine/registry, check `docker context show`, `docker version`, and registry connectivity before editing the Dockerfile. If errors only appear at container runtime, inspect `docker logs`, `docker inspect`, exit codes, and image/runtime attributes.
 
-## 13. Quy trình ra quyết định trước khi chốt image nền
+## 13. Decision workflow before locking a base image
 
-Có thể áp dụng quy trình sau cho từng ứng dụng:
+You can apply the following workflow per application:
 
-1. **Chốt yêu cầu runtime:** language version, OS, CPU architecture, thư viện động, CA, timezone, locale, font, công cụ hệ thống.
-2. **Khoanh nguồn tin cậy:** registry/publisher, lịch hỗ trợ, bản vá, bằng chứng provenance, chính sách license.
-3. **Chọn ứng viên tương thích:** Debian/Ubuntu slim, Alpine, distroless/chiseled hoặc scratch tùy workload.
-4. **Tách build với runtime:** dùng multi-stage để compiler/toolchain không đi vào image cuối nếu không cần.
-5. **Thử build đúng platform:** chạy CI cho target CPU/OS, đặc biệt ARM64 và các native extensions.
-6. **Kiểm tra runtime:** chạy dưới non-root nếu có thể, thử filesystem, DNS, TLS, graceful shutdown, healthcheck, logging.
-7. **Đánh giá bảo mật:** scan dependency/image, SBOM, chữ ký/provenance theo chính sách và quyền runtime.
-8. **Đánh giá vận hành:** kích thước, thời gian pull/build, dung lượng cache, công cụ debug và phương án xử lý sự cố.
-9. **Khóa bản phát hành:** quản lý tag/digest đã kiểm tra, ghi nhận version và lưu vết build.
-10. **Theo dõi cập nhật:** khi upstream có bản vá, cập nhật có kiểm soát, chạy lại test và phát hành image mới.
+1. **Lock runtime requirements:** language version, OS, CPU architecture, dynamic libraries, CAs, timezone, locale, fonts, system tools.
+2. **Identify trusted sources:** registry/publisher, support lifecycle, patches, provenance evidence, license policy.
+3. **Select candidate bases:** Debian/Ubuntu slim, Alpine, distroless/chiseled, or scratch depending on workload.
+4. **Separate build from runtime:** use multi-stage builds so compilers/toolchains stay out of the final image if unneeded.
+5. **Test builds on target platforms:** run CI for target CPU/OS, especially ARM64 and native extensions.
+6. **Verify runtime behavior:** run non-root when possible, test filesystem, DNS, TLS, graceful shutdown, healthchecks, logging.
+7. **Evaluate security:** dependency/image scanning, SBOM, signatures/provenance per policy, and runtime privileges.
+8. **Evaluate operations:** size, pull/build times, cache footprint, debugging tools, and incident response plan.
+9. **Pin release:** manage verified tags/digests, record versions, and preserve build provenance.
+10. **Track updates:** when upstream releases patches, update in a controlled manner, re-run tests, and publish a new image.
 
-Một nhóm phát triển có thể chọn Debian slim cho dịch vụ Python có native modules, nhưng chọn distroless static cho dịch vụ Go đã biên dịch tĩnh. **Đó không phải mâu thuẫn**: tiêu chí là tương thích, an toàn và tổng chi phí vận hành của từng workload, không phải một khẩu hiệu dùng chung.
+A team might choose Debian slim for a Python service with native modules, while choosing distroless static for a statically compiled Go service. **That is not a contradiction**: the criteria are compatibility, security, and total operational cost for each workload—not a one-size-fits-all slogan.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **`FROM` dùng để làm gì?** Xác định image nền hoặc stage ban đầu của một giai đoạn build, không trực tiếp chạy container.
-2. **Một Dockerfile có thể có nhiều `FROM` không?** Có. Mỗi `FROM` bắt đầu stage mới; multi-stage giúp tách build và runtime.
-3. **`FROM scratch` cung cấp shell và package manager không?** Không. `scratch` đại diện filesystem ban đầu trống.
-4. **Vì sao tag `latest` không phù hợp để khóa bản phát hành?** Tag có thể trỏ đến nội dung thay đổi và không khẳng định mức độ cập nhật/bảo mật.
-5. **Pin digest có đủ bảo đảm image an toàn không?** Không. Cần xác minh nguồn, scanner, chính sách update và test.
-6. **Alpine và Debian slim khác nhau ở điểm kỹ thuật dễ gây lỗi native dependency nào?** Alpine dùng musl, Debian thường dùng glibc.
-7. **Image distroless có ưu điểm và đánh đổi chính nào?** Runtime gọn hơn, ít công cụ; khó dùng shell/package manager để debug tại chỗ.
-8. **Ứng dụng Go dùng CGO và thư viện động có thể chuyển thẳng sang `scratch` không?** Không mặc định; phải kiểm tra toàn bộ dependency và dynamic loader.
-9. **`FROM --platform=$BUILDPLATFORM` thường giúp gì trong Go multi-stage?** Chạy compiler theo kiến trúc builder, kết hợp cross-compile sang target.
-10. **Thay `FROM` bằng image mới có khiến container đang chạy đổi nội dung không?** Không. Cần build image mới rồi triển khai/tạo lại container.
-11. **`docker build --no-cache` có thay thế việc cập nhật base image không?** Không; cần hiểu cơ chế lấy base image, `--pull` và digest pin.
-12. **Nên đánh giá một base image qua số MB hay qua những tiêu chí nào?** Runtime compatibility, nguồn, support, security, platform, vận hành, hiệu năng và kích thước phù hợp.
-13. **Vì sao không nên đưa build toolchain vào runtime image nếu không dùng?** Nó tăng thành phần cần phân phối, bảo trì và có thể tăng bề mặt tấn công.
-14. **Base image có hỗ trợ AMD64 nghĩa là chắc chắn hỗ trợ ARM64 không?** Không. Phải xem manifest/index và kiểm tra build trên target platform.
+1. **What is `FROM` used for?** Specifying the base image or starting stage of a build stage; it does not directly run a container.
+2. **Can a Dockerfile have multiple `FROM` instructions?** Yes. Each `FROM` begins a new stage; multi-stage builds separate build and runtime.
+3. **Does `FROM scratch` provide a shell and package manager?** No. `scratch` represents an initially empty filesystem.
+4. **Why is the `latest` tag unsuitable for pinning releases?** Tags can move to changing content and make no guarantee about freshness or security.
+5. **Is digest pinning alone enough to ensure an image is secure?** No. You still need source verification, scanning, update policies, and testing.
+6. **Which technical difference between Alpine and Debian slim commonly breaks native dependencies?** Alpine uses musl, whereas Debian typically uses glibc.
+7. **What is the main advantage and trade-off of distroless images?** Leaner runtime with fewer tools; harder to use a shell/package manager for live in-place debugging.
+8. **Can a Go application using CGO and dynamic libraries be moved straight to `scratch`?** Not by default; all dependencies and dynamic loaders must be verified.
+9. **What does `FROM --platform=$BUILDPLATFORM` typically help with in Go multi-stage builds?** Running the compiler on the builder's architecture while cross-compiling for the target.
+10. **Does replacing `FROM` with a new image change currently running containers?** No. You must build a new image and deploy/recreate containers.
+11. **Does `docker build --no-cache` replace updating the base image?** No; you must account for how base images are fetched, `--pull`, and digest pinning.
+12. **Should a base image be judged strictly by MB, or by which criteria?** Runtime compatibility, source trust, support, security, platform, operations, performance, and appropriate size.
+13. **Why keep build toolchains out of runtime images when unused?** They increase distribution/maintenance overhead and can expand the attack surface.
+14. **If a base image supports AMD64, is ARM64 support guaranteed?** No. Inspect the manifest/index and test builds on the target platform.
 
-**Ghi nhớ:** `FROM` xác định nền tảng cho một Docker build stage. Chọn image nền đúng là cân bằng giữa **tương thích runtime, tin cậy nguồn, khả năng cập nhật, bảo mật, vận hành và kích thước**. Multi-stage build, kiểm soát digest, kiểm tra platform và quy trình cập nhật liên tục giúp image Docker dễ triển khai hơn mà không đánh đổi tính đúng đắn của ứng dụng.
-
+**Remember:** `FROM` defines the foundation for a Docker build stage. Choosing the right base image balances **runtime compatibility, source trust, patchability, security, operability, and size**. Multi-stage builds, digest control, platform checks, and continuous update workflows make Docker images easier to deploy without sacrificing application correctness.

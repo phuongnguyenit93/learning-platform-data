@@ -1,65 +1,65 @@
-# Thông báo trạng thái phục hồi cùng giới hạn còn tồn tại
+# Communicating Recovery Status Along with Remaining Limitations
 
-> **Chương:** Phục hồi dịch vụ  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Service Recovery  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một payment provider thông báo đã xử lý xong sự cố. Dashboard API của tổ chức trở lại màu xanh, tỷ lệ timeout giảm và một phần giao dịch mới đã thành công. Đội vận hành gửi thông báo “Dịch vụ đã khôi phục hoàn toàn”. Tuy nhiên, một số merchant vẫn bị giới hạn quota; giao dịch trong thời gian gián đoạn còn ở trạng thái UNKNOWN; queue callback còn backlog; một region đang chạy ở mức concurrency thấp; và telemetry của một nguồn chưa cập nhật. Khách hàng nhận thông báo đã khôi phục nhưng vẫn gặp lỗi hoặc chưa thấy kết quả giao dịch.
+**Opening Scenario.** A payment provider announces its incident is resolved. The organization's API dashboard turns green, timeouts drop, and new transactions begin succeeding. Operations sends an update stating "Service is fully restored." Yet several merchants remain quota-throttled; outage-window transactions remain in UNKNOWN state; callback queues hold backlogs; one region runs at reduced concurrency; and one telemetry source has not updated. Customers read "recovered," yet still hit errors or missing transaction statuses.
 
-Một thông báo phục hồi có trách nhiệm phải trả lời được: **phần nào đã phục hồi, phạm vi nào đã được xác minh, điều gì vẫn bị giới hạn, công việc/dữ liệu nào còn tồn, người dùng cần làm gì và khi nào có cập nhật tiếp theo**. Trạng thái của vendor, màu sắc dashboard hoặc một phép health check đơn lẻ không đủ để tuyên bố toàn bộ hành trình đã bình thường.
+Responsible recovery communication must answer: **what recovered, which scope was verified, what remains restricted, which work/data remains pending, what users should do, and when the next update arrives**. Vendor status banners, dashboard colors, or single health checks never justify declaring every journey back to normal.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, phục hồi là quá trình xác minh từ kỹ thuật tới kết quả người dùng và dữ liệu. Thông báo cần theo kịp trạng thái thực tế trong suốt các giai đoạn mitigation, partial recovery, monitoring và closeout. Nội dung phải rõ ràng, trung thực, có timestamp, phạm vi và owner; không che giấu giới hạn hoặc hứa ETA chưa được xác nhận.
+In DEVOPS_INCIDENT_MANAGEMENT, recovery spans verification from technical layers through user outcomes and data integrity. Updates must track reality across mitigation, partial recovery, monitoring, and closeout—remaining clear, honest, timestamped, scoped, and owned, without hiding limits or promising unverified ETAs.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning Outcomes:** After this lesson, learners can:
 
-1. Phân biệt mitigated, partially recovered, recovered, monitoring và closed.
-2. Mô tả phục hồi theo service, region, tenant, operation và cohort.
-3. Phân biệt technical recovery, user journey recovery, business/data recovery và backlog recovery.
-4. Nêu rõ residual limitations, workaround, degraded mode và rủi ro còn tồn.
-5. Dùng recovery gates và evidence để xác nhận trạng thái.
-6. Truyền đạt pending/UNKNOWN, duplicate risk, callbacks và backlog.
-7. Viết thông báo phù hợp cho kỹ thuật, quản lý, khách hàng và vendor.
-8. Nêu hướng dẫn hành động cho người dùng mà không tạo thêm side effects.
-9. Quản lý ETA, uncertainty, cadence và event-driven updates.
-10. Phân biệt service restored với incident closed.
-11. Cập nhật khi scope thay đổi hoặc sự cố tái diễn.
-12. Duy trì ownership, decision log, handoff và follow-up sau incident.
+1. Distinguish mitigated, partially recovered, recovered, monitoring, and closed.
+2. Describe recovery by service, region, tenant, operation, and cohort.
+3. Separate technical recovery, user journey recovery, business/data recovery, and backlog recovery.
+4. Clearly state residual limitations, workarounds, degraded modes, and remaining risks.
+5. Support status declarations using recovery gates and concrete evidence.
+6. Communicate pending/UNKNOWNs, duplicate risks, callbacks, and backlogs.
+7. Tailor updates appropriately for engineering, management, customers, and vendors.
+8. Give user guidance that avoids creating extra side effects.
+9. Manage ETAs, uncertainty, cadence, and event-driven updates.
+10. Distinguish service restored from incident closed.
+11. Issue timely updates when scope shifts or symptoms recur.
+12. Maintain ownership, decision logs, handoffs, and post-incident follow-ups.
 
-## 1. “Đã phục hồi” cần có nghĩa cụ thể
+## 1. "Recovered" Needs a Concrete Meaning
 
-Từ “recovered” thường bị dùng cho nhiều trạng thái khác nhau:
+The word "recovered" gets overloaded for very different states:
 
-- Vendor đã thông báo component của họ hoạt động;
-- Kết nối từ một service đã thành công;
-- Request mới đã bắt đầu hoàn tất;
-- Một cohort/region đã phục hồi;
-- Tất cả user journeys đã trở lại SLO;
-- Backlog và giao dịch tồn đã được xử lý;
-- Các workaround đã được thu hồi;
-- Incident đã được đóng theo policy.
+- A vendor reported its component operational;
+- Connectivity from one service succeeded;
+- New requests began completing;
+- One cohort or region recovered;
+- All user journeys returned to SLO;
+- Backlogs and legacy transactions finished processing;
+- Workarounds were removed;
+- The incident closed per policy.
 
-Những trạng thái này không đồng nghĩa. Mỗi thông báo phải nói rõ đang mô tả lớp nào.
+These are not synonymous. Every update must state which layer it describes.
 
-### 1.1. Các trạng thái nên phân biệt
+### 1.1. Statuses That Must Be Distinguished
 
-| Trạng thái | Ý nghĩa | Điều có thể thông báo |
+| Status | Meaning | What Can Be Communicated |
 | --- | --- | --- |
-| **Investigating** | Đang xác minh phạm vi/nguyên nhân | Tác động đã biết, điều đang kiểm tra |
-| **Mitigated** | Biện pháp đã giảm tác động hoặc ngăn lỗi lan rộng | Phần tác động đã giảm và giới hạn do mitigation tạo ra |
-| **Partially recovered** | Một phần service/cohort/operation đã hoạt động lại | Phạm vi đã phục hồi và phần còn suy giảm |
-| **Recovered, monitoring** | Recovery gates đã đạt trong scope xác định; đang theo dõi ổn định | Phạm vi đã xác minh, thời gian monitoring và residual limitations |
-| **Closed** | Tiêu chí đóng incident theo policy đã đạt | Kết quả cuối, công việc follow-up còn lại và kênh hỗ trợ |
+| **Investigating** | Determining scope and root cause | Known impact and active checks |
+| **Mitigated** | Controls reduced impact or stopped spread | Which impact fell and constraints introduced by mitigation |
+| **Partially recovered** | Part of service/cohort/operations works again | Recovered scope versus still-degraded portions |
+| **Recovered, monitoring** | Recovery gates pass within declared scope; watching stability | Verified scope, monitoring window, and residual limitations |
+| **Closed** | Policy incident-closure criteria met | Final outcomes, remaining follow-up work, and support channels |
 
-### 1.2. Mitigated không đồng nghĩa recovered
+### 1.2. Mitigated Does Not Equal Recovered
 
-Ví dụ, giảm retry đã làm giảm 5xx nhưng cũng giảm throughput. Đây là mitigation có ích; service vẫn có thể chưa đáp ứng nhu cầu bình thường.
+For instance, throttling retries lowers 5xx errors while also cutting throughput. That mitigation helps, yet the service still cannot absorb normal demand.
 
-### 1.3. Recovered không đồng nghĩa closed
+### 1.3. Recovered Does Not Equal Closed
 
-User journey có thể đã phục hồi trong khi reconciliation, callback, backlog, customer support hoặc postmortem vẫn đang diễn ra. Incident có thể chuyển sang monitoring hoặc closed theo policy, nhưng residual work cần owner và deadline.
+User journeys may recover while reconciliations, callbacks, backlogs, customer support, or postmortems continue. Incidents may move to monitoring or close per policy, provided residual work retains owners and deadlines.
 
-### 1.4. “Fully recovered” là một tuyên bố có điều kiện
+### 1.4. "Fully Recovered" Is a Conditional Claim
 
-Chỉ dùng khi scope được xác định, các recovery gates liên quan đều đạt, telemetry đủ tin cậy và các giới hạn quan trọng đã được xử lý hoặc được công bố. Nếu còn một cohort, operation hoặc data path chưa xác minh, hãy nói rõ.
+Use it only once scope is defined, relevant recovery gates pass, telemetry is trustworthy, and major limitations are resolved or disclosed. If any cohort, operation, or data path remains unverified, state that explicitly.
 
 ~~~mermaid
 flowchart TD
@@ -75,256 +75,256 @@ flowchart TD
     H --> I["Residual work tracked separately"]
 ~~~
 
-Sơ đồ mô tả một luồng phổ biến. Incident có thể chuyển thẳng từ mitigation sang monitoring nếu gates đã đạt; trạng thái và quyền chuyển phải theo incident policy.
+This diagram illustrates a common progression. Incidents can move straight from mitigation to monitoring if gates pass; status labels and transition authority follow incident policy.
 
-## 2. Phục hồi có nhiều chiều
+## 2. Recovery Has Multiple Dimensions
 
-Một dịch vụ có thể khỏe ở tầng hạ tầng nhưng chưa hoàn tất hành trình người dùng. Dùng các chiều sau để đánh giá:
+A service can look healthy at the infrastructure layer while failing user journeys. Evaluate across these dimensions:
 
-| Chiều phục hồi | Câu hỏi cần xác minh | Ví dụ evidence |
+| Recovery Dimension | Question to Verify | Example Evidence |
 | --- | --- | --- |
-| **Dependency/provider** | Nhà cung cấp đã phục hồi đúng account/region/endpoint chưa? | Vendor status, case update, quota, provider references |
-| **Connectivity** | DNS, route, TLS, connection pool có ổn định? | Resolve/connect/handshake metrics |
-| **Application** | Service xử lý request mới đúng? | Error rate, latency, saturation, synthetic |
-| **User journey** | Người dùng hoàn thành tác vụ đúng hạn? | RUM, timely completion, customer reports |
-| **Business/data** | Trạng thái giao dịch/dữ liệu nhất quán? | Ledger, status query, reconciliation |
-| **Backlog/work queue** | Công việc tồn có được xử lý theo policy? | Queue age, throughput, DLQ, expiry |
-| **Operations** | On-call, alerting, capacity và support đã bình thường? | Alert state, staffing, vendor support |
-| **Observability** | Dữ liệu đủ mới và đại diện? | Freshness, coverage, sample count |
+| **Dependency / provider** | Did vendor restore the specific account/region/endpoint? | Vendor status, case updates, quotas, provider references |
+| **Connectivity** | Are DNS, routing, TLS, and connection pools stable? | Resolve/connect/handshake metrics |
+| **Application** | Is the service handling new requests properly? | Error rates, latency, saturation, synthetics |
+| **User journey** | Are users finishing tasks on time? | RUM, on-time completion, customer reports |
+| **Business / data** | Are transaction/data states consistent? | Ledgers, status queries, reconciliations |
+| **Backlog / work queue** | Is queued work draining per policy? | Queue age, throughput, DLQs, expiry |
+| **Operations** | Are on-call, alerting, capacity, and support normalized? | Alert states, staffing, vendor support |
+| **Observability** | Is telemetry fresh and representative? | Freshness, coverage, sample counts |
 
-### 2.1. Không dùng một health check thay cho toàn bộ recovery
+### 2.1. Never Substitute One Health Check for Full Recovery
 
-HTTP 200, SELECT 1, circuit closed hoặc vendor status xanh chỉ xác minh một phần. Chọn bằng chứng tương ứng với hành trình và failure mode.
+HTTP 200, `SELECT 1`, closed circuit breakers, or green vendor banners check only slices. Match evidence to actual journeys and failure modes.
 
-### 2.2. Theo dõi logical operation
+### 2.2. Track Logical Operations
 
-Một logical payment/booking operation có thể tạo nhiều attempts. Cập nhật business outcome theo logical operation, không lấy số attempt thành công để tuyên bố tỷ lệ hoàn tất.
+One logical payment or booking operation can emit many attempts. Report business outcomes per logical operation—never declare completion rates from successful attempt counts.
 
-### 2.3. Đánh giá theo cohort
+### 2.3. Assess by Cohort
 
-Phân đoạn theo region, tenant/merchant, operation type, app/client version hoặc dependency endpoint nếu cần. Một cohort phục hồi không chứng minh mọi cohort đã phục hồi.
+Slice by region, tenant/merchant, operation type, app/client version, or dependency endpoint as needed. One recovered cohort never proves all cohorts recovered.
 
-## 3. Nêu rõ phạm vi đã phục hồi
+## 3. State the Recovered Scope Explicitly
 
-Mỗi thông báo phục hồi cần có scope cụ thể:
+Every recovery notice needs concrete scope:
 
-- Service/component;
+- Service / component;
 - Environment;
-- Region/zone/POP;
-- Tenant/merchant/account cohort;
-- Operation/endpoint;
-- Khoảng thời gian đã quan sát;
-- Những nhóm chưa được xác minh.
+- Region / zone / POP;
+- Tenant / merchant / account cohort;
+- Operation / endpoint;
+- Observed time window;
+- Unverified segments.
 
-### 3.1. Ví dụ mô tả scope tốt
+### 3.1. Example of Strong Scope Framing
 
-“Payment authorization mới đã phục hồi cho merchant cohort M1 tại region A trong cửa sổ theo dõi 30 phút. Refund và capture chưa nằm trong phép xác minh này. Merchant cohort M2 vẫn bị giới hạn quota và tiếp tục ở degraded mode.”
+"New payment authorizations recovered for merchant cohort M1 in region A across a 30-minute observation window. Refunds and captures were outside this verification check. Merchant cohort M2 remains quota-throttled and continues operating in degraded mode."
 
-### 3.2. Tránh tuyên bố toàn cục từ mẫu nhỏ
+### 3.2. Avoid Global Claims from Small Samples
 
-Không viết “toàn bộ thanh toán đã bình thường” nếu chỉ thử một merchant, một region hoặc vài synthetic requests.
+Never write "all payments are back to normal" after testing one merchant, one region, or a handful of synthetic probes.
 
-### 3.3. Nêu phần chưa quan sát
+### 3.3. Disclose Unobserved Areas
 
-Nếu telemetry region B stale, hãy nói region B chưa đủ dữ liệu xác nhận. Không xem dữ liệu thiếu là bằng chứng không có lỗi.
+If region B telemetry is stale, state that region B lacks sufficient data to confirm. Never treat missing data as evidence of zero errors.
 
-## 4. Residual limitations là gì?
+## 4. What Are Residual Limitations?
 
-Residual limitations là các giới hạn còn tồn tại sau khi đã áp dụng mitigation hoặc khôi phục một phần. Chúng có thể ảnh hưởng khả năng phục vụ, trải nghiệm, dữ liệu hoặc vận hành.
+Residual limitations are remaining constraints after mitigation or partial recovery. They can impact availability, user experience, data, or operations.
 
-### 4.1. Các nhóm giới hạn thường gặp
+### 4.1. Common Limitation Categories
 
-- **Reduced capacity:** concurrency, QPS hoặc throughput còn bị giới hạn;
-- **Partial functionality:** một operation/feature chưa mở lại;
-- **Restricted cohort:** một region, tenant hoặc merchant vẫn ở degraded mode;
-- **Workaround active:** fallback, routing override hoặc manual processing còn hiệu lực;
-- **Backlog pending:** queue/job/callback còn chờ xử lý;
-- **Data reconciliation:** operation UNKNOWN hoặc dữ liệu cần đối soát;
-- **Vendor dependency:** quota/support/capacity upstream chưa ổn định;
-- **Observability gap:** một nguồn telemetry chưa fresh hoặc thiếu coverage;
-- **Operational constraint:** cần theo dõi thủ công, on-call bổ sung hoặc change freeze;
-- **Customer action:** người dùng cần kiểm tra trạng thái hoặc liên hệ hỗ trợ.
+- **Reduced capacity:** concurrency, QPS, or throughput remains capped;
+- **Partial functionality:** specific operations or features remain disabled;
+- **Restricted cohort:** a region, tenant, or merchant stays in degraded mode;
+- **Workaround active:** fallbacks, routing overrides, or manual steps remain live;
+- **Backlog pending:** queues, jobs, or callbacks await processing;
+- **Data reconciliation:** UNKNOWN operations or records need verification;
+- **Vendor dependency:** upstream quotas, support, or capacity remain unstable;
+- **Observability gap:** a telemetry source lacks freshness or coverage;
+- **Operational constraint:** manual monitoring, extra on-call, or change freezes remain active;
+- **Customer action:** users must check transaction statuses or contact support.
 
-### 4.2. Mỗi giới hạn cần có owner
+### 4.2. Every Limitation Needs an Owner
 
-Ghi rõ:
+Specify:
 
-- Mô tả giới hạn;
-- Phạm vi và tác động;
-- Workaround đang áp dụng;
+- Description of limitation;
+- Scope and user impact;
+- Active workaround;
 - Owner;
-- Cách xác minh đã hết giới hạn;
-- Next checkpoint/deadline;
-- Điều kiện escalation.
+- Exit verification criteria;
+- Next checkpoint / deadline;
+- Escalation conditions.
 
-Không ghi “còn một vài vấn đề” mà không nêu ai xử lý và điều gì còn bị ảnh hưởng.
+Never write "a few minor issues remain" without naming who owns them and what stays impacted.
 
-### 4.3. Phân biệt limitation với known risk
+### 4.3. Separate Limitations from Known Risks
 
-Limitation mô tả điều kiện hiện tại; risk mô tả điều gì có thể xảy ra nếu điều kiện tiếp tục. Ví dụ: “Concurrency vẫn giới hạn ở mức X” là limitation; “nếu demand tăng, queue age có thể vượt deadline” là risk.
+A limitation describes a current condition; a risk describes what could happen if it persists. Example: "Concurrency remains capped at X" is a limitation; "if demand rises, queue age may breach deadlines" is a risk.
 
-## 5. Recovery gates và bằng chứng
+## 5. Recovery Gates and Evidence
 
-Recovery gates là điều kiện cần đạt trước khi chuyển traffic, mở tính năng, kết thúc degraded mode hoặc tuyên bố phục hồi ở một scope.
+Recovery gates are conditions required before shifting traffic, re-enabling features, exiting degraded mode, or declaring scoped recovery.
 
-### 5.1. Các nhóm gate
+### 5.1. Gate Categories
 
-1. Provider/dependency readiness;
-2. Network/DNS/TLS/auth;
-3. Application health và capacity;
-4. User/business SLI;
-5. Data integrity và operation state;
-6. Backlog/queue/callback;
-7. Observability freshness/coverage;
-8. Operational readiness và rollback.
+1. Provider / dependency readiness;
+2. Network / DNS / TLS / auth;
+3. Application health and capacity;
+4. User / business SLIs;
+5. Data integrity and operation states;
+6. Backlog / queues / callbacks;
+7. Observability freshness / coverage;
+8. Operational readiness and rollback.
 
-### 5.2. Evidence cần ghi
+### 5.2. Evidence to Record
 
-- Metric và source;
-- Time window/timezone;
-- Sample/denominator;
-- Scope/cohort;
-- Baseline/SLO;
-- Expected vs actual;
-- Freshness và coverage;
-- Owner/approver;
-- Decision và checkpoint.
+- Metric and source;
+- Time window / timezone;
+- Sample count / denominator;
+- Scope / cohort;
+- Baseline / SLO;
+- Expected vs. actual;
+- Freshness and coverage;
+- Owner / approver;
+- Decision and next checkpoint.
 
-### 5.3. Gate không đạt hoặc chưa đủ dữ liệu
+### 5.3. Failing or Insufficient Gates
 
-Ghi FAIL, UNKNOWN hoặc INSUFFICIENT DATA theo quy ước của tổ chức. Không đánh dấu PASS chỉ vì không thấy alert.
+Record FAIL, UNKNOWN, or INSUFFICIENT DATA per organizational convention. Never mark PASS merely because no alert fired.
 
-### 5.4. Không có một cửa sổ monitoring phù hợp cho mọi service
+### 5.4. No Single Monitoring Window Fits All Services
 
-Thời gian theo dõi phải dựa trên traffic cycle, business pattern, queue latency, token/session lifetime và SLO. Nêu căn cứ; không dùng một khoảng cố định cho tất cả incident.
+Observation duration depends on traffic cycles, business patterns, queue latencies, token/session lifetimes, and SLOs. State your rationale rather than applying one fixed clock to every incident.
 
-## 6. Trạng thái phục hồi và decision ownership
+## 6. Recovery Status and Decision Ownership
 
-| Quyết định | Vai trò thường chịu trách nhiệm |
+| Decision | Typically Responsible Role |
 | --- | --- |
-| Xác minh technical health | Technical Lead/workstream owner |
-| Xác minh user/business outcome | Service Owner/Business Owner |
-| Xác minh data integrity/reconciliation | Data/Business Owner |
-| Đề xuất kết thúc mitigation | Technical Lead và Service Owner |
-| Chấp thuận mở lại traffic/tính năng | Approver theo policy; IC điều phối |
-| Chuyển sang monitoring | IC theo recovery gates |
-| Đóng incident | IC/role được quy định trong incident policy |
-| Công bố customer status | Communications/authorized owner |
+| Verify technical health | Technical Lead / workstream owner |
+| Verify user/business outcomes | Service Owner / Business Owner |
+| Verify data integrity / reconciliation | Data / Business Owner |
+| Propose ending mitigation | Technical Lead and Service Owner |
+| Approve reopening traffic/features | Approver per policy; IC coordinates |
+| Transition to monitoring | IC per recovery gates |
+| Close incident | IC / role designated by incident policy |
+| Publish customer status | Communications / authorized owner |
 
-IC điều phối và ghi decision; quyền phê duyệt kỹ thuật, dữ liệu, bảo mật hoặc kinh doanh vẫn theo authority matrix của tổ chức.
+The IC coordinates and logs decisions; final technical, data, security, or business sign-off follows the organization's authority matrix.
 
-## 7. Nói rõ service đã phục hồi phần nào
+## 7. State Clearly Which Parts of the Service Recovered
 
-Thông báo cần tránh hai cực: tuyên bố toàn bộ đã bình thường khi chỉ một phần phục hồi, hoặc tiếp tục nói “dịch vụ đang lỗi” dù phần lớn user journey đã hoạt động lại.
+Avoid two extremes: declaring total normalcy when only part recovered, or keeping "service down" notices up when most user journeys already work.
 
-### 7.1. Mẫu scope matrix
+### 7.1. Sample Scope Matrix
 
-| Service/operation | Cohort | Trạng thái | Giới hạn còn lại | Owner |
+| Service / Operation | Cohort | Status | Residual Limitation | Owner |
 | --- | --- | --- | --- | --- |
-| Authorization | Region A / M1 | Recovered, monitoring | Concurrency cap còn hiệu lực | Payments |
-| Authorization | Region A / M2 | Degraded | Provider quota đang bị giới hạn | Vendor Liaison |
-| Refund | All | Not verified | Chưa nằm trong recovery test | Refund Owner |
-| Callback processing | Region A | Recovering | Backlog còn tồn | Messaging |
-| Ledger reconciliation | Affected operations | In progress | UNKNOWN cần đối soát | Data Owner |
+| Authorization | Region A / M1 | Recovered, monitoring | Concurrency cap still active | Payments |
+| Authorization | Region A / M2 | Degraded | Provider quota currently capped | Vendor Liaison |
+| Refund | All | Not verified | Excluded from recovery check | Refund Owner |
+| Callback processing | Region A | Recovering | Backlog still draining | Messaging |
+| Ledger reconciliation | Affected operations | In progress | UNKNOWNs awaiting reconciliation | Data Owner |
 
-### 7.2. Nêu phần nào không bị ảnh hưởng nếu đã xác minh
+### 7.2. Note Unaffected Parts When Verified
 
-Điều này giúp người dùng và quản lý hiểu chính xác phạm vi. Ví dụ: “Login và browsing không bị ảnh hưởng theo telemetry hiện có.” Chỉ nói khi có bằng chứng.
+This helps users and leadership grasp exact blast radius—for example, "Login and browsing were unaffected per current telemetry." State this only when backed by evidence.
 
-### 7.3. Không suy diễn phần không được kiểm tra
+### 7.3. Never Extrapolate Unchecked Parts
 
-Nếu refund chưa được kiểm tra, ghi “chưa xác minh” thay vì “refund bình thường” hoặc “refund bị lỗi”.
+If refunds were not tested, mark "not verified" rather than guessing "refunds normal" or "refunds down."
 
-## 8. Truyền thông về degraded mode và workaround
+## 8. Communicating Degraded Modes and Workarounds
 
-Degraded mode có thể là trạng thái phục hồi có chủ đích để bảo vệ hệ thống.
+Degraded mode can be an intentional recovery posture protecting the system.
 
-### 8.1. Cần công bố điều gì?
+### 8.1. What to Disclose
 
-- Chức năng nào vẫn dùng được;
-- Chức năng nào bị giới hạn/tạm dừng;
-- Nhóm người dùng/region bị ảnh hưởng;
-- Hạn chế về tốc độ/công suất;
-- Workaround và điều kiện sử dụng;
-- Tác động phụ có thể xảy ra;
-- Khi nào sẽ xem xét gỡ giới hạn;
-- Owner và next update.
+- Which features are usable;
+- Which features are limited or paused;
+- Which users/regions are impacted;
+- Speed/capacity limits;
+- Workarounds and preconditions;
+- Potential side effects;
+- When restrictions will be reviewed;
+- Owner and next update time.
 
-### 8.2. Phân biệt workaround với permanent fix
+### 8.2. Distinguish Workarounds from Permanent Fixes
 
-Workaround có thể giảm tác động nhưng để lại rủi ro hoặc thao tác thủ công. Không mô tả workaround là bản sửa triệt để. Ghi rõ nó tạm thời hay lâu dài, expiry/review time và cách rollback.
+Workarounds reduce impact while leaving risks or manual overhead. Never present a workaround as a permanent fix. State whether it is temporary or long-term, its expiry/review time, and how to roll back.
 
-### 8.3. Tránh khuyến nghị người dùng lặp thao tác có side effect
+### 8.3. Avoid Advising Users to Retry Side-Effecting Actions
 
-Với payment, booking, order hoặc inventory, không nói “hãy thử lại” khi operation cũ còn UNKNOWN. Hướng dẫn người dùng kiểm tra trạng thái qua kênh được duyệt trước khi gửi lại.
+For payments, bookings, orders, or inventory, never say "please try again" while prior operations remain UNKNOWN. Instruct users to verify status through official channels before re-submitting.
 
-## 9. Backlog, UNKNOWN và data reconciliation
+## 9. Backlogs, UNKNOWNs, and Data Reconciliation
 
-Dịch vụ nhận request mới thành công không đồng nghĩa các operation trong thời gian gián đoạn đã có kết quả cuối.
+Successfully accepting new requests does not mean outage-window operations have final states.
 
-### 9.1. Những trạng thái cần truyền đạt
+### 9.1. States to Communicate
 
 - Pending;
 - UNKNOWN;
 - Accepted but not completed;
 - Callback delayed;
-- Duplicate/conflicting result;
+- Duplicate / conflicting result;
 - Expired;
-- Dead-letter/quarantined;
+- Dead-letter / quarantined;
 - Reconciliation in progress;
 - Final state confirmed.
 
-### 9.2. Nội dung cần nêu
+### 9.2. Details to Include
 
-- Loại operation và khoảng thời gian phát sinh;
-- Số lượng hoặc phạm vi nếu đã đo;
-- Trạng thái đang biết và chưa biết;
-- Có cần khách hàng thao tác hay không;
-- Ai chịu trách nhiệm đối soát;
-- Cách kiểm tra trạng thái;
-- Thời điểm cập nhật tiếp.
+- Operation types and affected timeframe;
+- Measured counts or scope if available;
+- What is known versus unknown;
+- Whether customer action is required;
+- Who owns reconciliation;
+- How users check status;
+- Next update timestamp.
 
-### 9.3. Không hứa backlog tự hết
+### 9.3. Never Promise Backlogs Will Clear Themselves
 
-Queue depth giảm có thể do message hết hạn, bị drop hoặc chuyển DLQ. Cần kiểm tra delivery outcome, ordering, deduplication, expiry và business result.
+Queue depth can fall because messages expired, dropped, or routed to DLQ. Verify delivery outcomes, ordering, deduplication, expiry, and business results.
 
-### 9.4. Bảo toàn idempotency và evidence
+### 9.4. Preserve Idempotency and Evidence
 
-Không xóa pending record, callback hoặc provider reference để làm sạch dashboard. Không replay UNKNOWN bằng idempotency key mới nếu chưa xác minh semantics.
+Never delete pending records, callbacks, or provider references to tidy dashboards. Never replay UNKNOWNs with new idempotency keys before verifying semantics.
 
-## 10. Capacity và giới hạn của dependency
+## 10. Capacity and Dependency Constraints
 
-Provider có thể đã khôi phục nhưng chưa có đủ capacity cho toàn bộ traffic.
+A provider may be back online without capacity for full load.
 
-### 10.1. Nêu giới hạn đo được
+### 10.1. State Measurable Constraints
 
-- QPS/admission cap;
-- Connection/concurrency cap;
-- Retry budget;
-- Queue dispatch rate;
-- Tenant/account quota;
-- Region/endpoint đang bị hạn chế;
-- Cache/warm-up đang được kiểm soát.
+- QPS / admission caps;
+- Connection / concurrency caps;
+- Retry budgets;
+- Queue dispatch rates;
+- Tenant / account quotas;
+- Restricted regions / endpoints;
+- Controlled cache/warm-up pacing.
 
-### 10.2. Nêu tác động người dùng
+### 10.2. Translate Technical Limits into User Impact
 
-“Concurrency bị giới hạn” cần được diễn giải: “Một phần yêu cầu có thể phải chờ lâu hơn trong giờ cao điểm; các giao dịch đã nhận vẫn được theo dõi theo trạng thái riêng.”
+Instead of "concurrency limited," write: "Some requests may experience longer wait times during peak periods; accepted transactions remain tracked under their individual statuses."
 
-### 10.3. Khi nào được gỡ giới hạn?
+### 10.3. When Can Limits Be Lifted?
 
-Chỉ gỡ khi provider headroom, internal capacity, user SLI, data integrity và telemetry gates đạt theo recovery plan. Nêu ai phê duyệt và thời điểm review.
+Only once provider headroom, internal capacity, user SLIs, data integrity, and telemetry gates clear recovery plan criteria. Name the approver and review schedule.
 
-## 11. Thông báo về observability còn thiếu
+## 11. Communicating Observability Gaps
 
-Không thể tuyên bố phục hồi toàn diện nếu một nguồn dữ liệu quan trọng chưa hoạt động hoặc không đủ mẫu.
+Never declare comprehensive recovery while a major data source is offline or undersampled.
 
-### 11.1. Cách diễn đạt
+### 11.1. Phrasing Example
 
-“Các chỉ số payment authorization ở region A đã ổn định trong cửa sổ theo dõi. Telemetry của callback processor tại region B vẫn chưa đủ mới để xác nhận backlog đã được xử lý; workstream Messaging đang kiểm tra và sẽ cập nhật lúc 05:00 UTC.”
+"Payment authorization metrics in region A stabilized across the observation window. Callback processor telemetry in region B is not yet fresh enough to confirm backlog completion; the Messaging workstream is investigating and will update at 05:00 UTC."
 
-### 11.2. Nêu rõ confidence
+### 11.2. State Confidence Levels
 
-Phân biệt:
+Distinguish:
 
 - Confirmed by internal telemetry;
 - Confirmed by business ledger;
@@ -333,51 +333,51 @@ Phân biệt:
 - Partially observed;
 - Unknown due to stale/missing data.
 
-### 11.3. Không dùng status page làm nguồn duy nhất
+### 11.3. Never Rely Solely on Status Pages
 
-Vendor status page là một nguồn. Kết hợp internal metrics, user reports, business outcomes và provider references. Status xanh không xác minh account-specific quota hoặc một endpoint riêng.
+Vendor status pages are just one input. Combine internal metrics, user reports, business outcomes, and provider references. Green status pages do not verify account-specific quotas or niche endpoints.
 
-## 12. ETA, dự báo và cam kết
+## 12. ETAs, Forecasts, and Commitments
 
-### 12.1. Phân biệt các mốc
+### 12.1. Separate Milestones
 
-- **Next update time:** thời điểm dự kiến cập nhật tiếp;
-- **Mitigation ETA:** ước tính áp dụng biện pháp giảm tác động;
-- **Service recovery estimate:** ước tính khôi phục service;
-- **Backlog completion estimate:** ước tính xử lý công việc tồn;
-- **Business reconciliation estimate:** ước tính hoàn tất đối soát;
-- **Commitment:** cam kết đã được owner có thẩm quyền chấp nhận.
+- **Next update time:** when the next status message will go out;
+- **Mitigation ETA:** estimated time mitigation takes effect;
+- **Service recovery estimate:** estimated time service resumes;
+- **Backlog completion estimate:** estimated time queued work finishes;
+- **Business reconciliation estimate:** estimated time reconciliation completes;
+- **Commitment:** a formal commitment approved by an authorized owner.
 
-Không gộp tất cả thành “ETA phục hồi”.
+Never mash all of these into one "recovery ETA."
 
-### 12.2. Khi chưa có ETA
+### 12.2. When No ETA Exists
 
-Viết: “Chưa có ETA đáng tin cậy cho việc xử lý hết backlog. Đội đang xác minh throughput bền vững và sẽ cập nhật tiến độ lúc 06:00 UTC.”
+Write: "There is no reliable ETA yet for clearing the remaining backlog. The team is validating sustainable throughput and will share a progress update at 06:00 UTC."
 
-### 12.3. Khi có estimate
+### 12.3. When Providing an Estimate
 
-Nêu căn cứ, assumptions, confidence, dependency và thời điểm review. Nếu điều kiện thay đổi, cập nhật estimate và giải thích phần thay đổi.
+State the basis, assumptions, confidence, dependencies, and review checkpoint. Whenever conditions shift, update the estimate and explain why.
 
-### 12.4. Không hứa thời điểm chỉ vì vendor đưa ra dự báo
+### 12.4. Never Promise Timelines Solely on Vendor Forecasts
 
-Ghi nguồn estimate và phân biệt vendor estimate với internal commitment. Tổ chức cần xác minh internal readiness và business state trước khi cam kết với khách hàng.
+Cite forecast sources and separate vendor estimates from internal commitments. Confirm internal readiness and business state before committing to customers.
 
-## 13. Audience và nội dung thông báo phục hồi
+## 13. Audience and Recovery Update Content
 
-| Audience | Cần biết | Không cần nhận mặc định |
+| Audience | Needs to Know | Does Not Need by Default |
 | --- | --- | --- |
-| On-call/technical team | Recovery gates, metrics, limits, actions, stop conditions | Bản tóm tắt executive không có evidence |
-| Service Owner/management | Scope, customer impact, residual risk, resource/decision | Raw logs, full trace payload |
-| Customer Support | Tính năng đã dùng được, hạn chế, hướng dẫn khách | Giả thuyết kỹ thuật chưa xác minh |
-| End customer | Chức năng, tác động, việc cần làm, kênh hỗ trợ | Internal vendor debate |
-| Vendor | Component/scope, references, required action, checkpoint | Dữ liệu khách hàng ngoài phạm vi được phép |
-| Security/Privacy/Legal | Data/security implications, evidence, notification trigger | Bản tin đã lược mất chi tiết cần thiết cho review |
+| On-call / technical team | Recovery gates, metrics, limits, actions, stop conditions | High-level executive summary lacking evidence |
+| Service Owner / management | Scope, customer impact, residual risk, resources/decisions | Raw logs, full trace payloads |
+| Customer Support | Usable features, restrictions, customer guidance | Unverified technical guesses |
+| End customer | Capabilities, impact, required user actions, support channels | Internal vendor debates |
+| Vendor | Component/scope, references, required actions, checkpoints | Out-of-scope customer data |
+| Security / Privacy / Legal | Data/security implications, evidence, notification triggers | Summaries stripped of review-critical facts |
 
-### 13.1. Một nguồn facts, nhiều bản diễn đạt
+### 13.1. One Set of Facts, Multiple Tailored Messages
 
-Giữ cùng status, scope, timestamp và residual limitations. Thay đổi cách giải thích và mức chi tiết theo audience; không thay đổi mức độ chắc chắn.
+Keep status, scope, timestamps, and residual limitations identical across audiences. Adjust explanations and technical depth—never alter certainty levels.
 
-## 14. Mẫu cập nhật kỹ thuật về phục hồi
+## 14. Technical Recovery Update Template
 
 ~~~text
 SERVICE RECOVERY — TECHNICAL UPDATE
@@ -420,7 +420,7 @@ NEXT CHECKPOINT:
 - <time + timezone, owner, expected evidence>
 ~~~
 
-## 15. Mẫu cập nhật cho quản lý
+## 15. Management Update Template
 
 ~~~text
 SERVICE RECOVERY — MANAGEMENT UPDATE
@@ -451,302 +451,302 @@ ETA / NEXT CHECKPOINT:
 - Next update: <timestamp + timezone>
 ~~~
 
-## 16. Mẫu thông báo khách hàng
+## 16. Customer Notification Template
 
 ~~~text
-CẬP NHẬT DỊCH VỤ — <NGÀY/GIỜ, MÚI GIỜ>
+SERVICE UPDATE — <DATE/TIME, TIMEZONE>
 
-Chức năng <tên chức năng> đã hoạt động trở lại đối với
-<phạm vi đã xác minh>. Một số chức năng hoặc nhóm giao dịch
-vẫn có thể bị chậm/giới hạn tại <phạm vi còn ảnh hưởng>.
+<Feature name> functionality has resumed for
+<verified scope>. Certain features or transaction groups
+may remain slower or limited within <affected scope>.
 
-Nếu bạn đã thực hiện <loại thao tác> trong khoảng thời gian
-<cửa sổ thời gian>, vui lòng kiểm tra trạng thái qua <kênh chính thức>
-trước khi gửi lại thao tác có thể tạo giao dịch.
+If you performed <action type> during
+<time window>, please check status via <official channel>
+before resubmitting actions that could create duplicate transactions.
 
-Chúng tôi vẫn đang xử lý/đối soát <công việc còn tồn nếu có>.
-Bạn có thể liên hệ <kênh hỗ trợ> nếu cần trợ giúp.
+We continue processing and reconciling <remaining backlog if any>.
+You can contact <support channel> if you need assistance.
 
-Chúng tôi sẽ cập nhật tiếp vào <thời điểm dự kiến>.
+We will provide our next update at <expected time>.
 ~~~
 
-Thông báo phải được Communications/authorized owner duyệt. Chỉ đưa hướng dẫn người dùng đã được xác minh, đặc biệt với thao tác có side effect.
+Notices must be approved by Communications or an authorized owner. Include only verified user instructions, especially for side-effecting actions.
 
-## 17. Mẫu FAQ cho Customer Support
+## 17. Customer Support FAQ Template
 
 ~~~text
-Q: Dịch vụ đã hoạt động lại chưa?
-A: <Phần đã phục hồi + phạm vi + phần còn giới hạn>.
+Q: Is the service back up?
+A: <Restored parts + scope + remaining restrictions>.
 
-Q: Giao dịch tôi thực hiện trong thời gian gián đoạn có thành công không?
-A: <Cách kiểm tra trạng thái chính thức; không suy đoán từ timeout>.
+Q: Did my transaction during the outage succeed?
+A: <How to check official status; do not guess from timeouts>.
 
-Q: Tôi có nên thử lại không?
-A: <Hướng dẫn theo operation state; kiểm tra trước nếu thao tác có thể tạo giao dịch>.
+Q: Should I retry?
+A: <Guidance by operation state; verify first if action creates side effects>.
 
-Q: Khi nào backlog/giao dịch pending được xử lý xong?
-A: <Estimate nếu có căn cứ; nếu chưa có, nói rõ và nêu next update>.
+Q: When will backlogs / pending transactions finish?
+A: <Grounded estimate if available; otherwise state clearly and give next update>.
 
-Q: Tôi cần liên hệ ai?
-A: <Support channel và thông tin cần cung cấp an toàn>.
+Q: Who can I contact?
+A: <Support channel and safe details to provide>.
 ~~~
 
-## 18. Cadence và event-driven updates
+## 18. Cadence and Event-Driven Updates
 
-### 18.1. Cập nhật theo giai đoạn
+### 18.1. Updates by Phase
 
-| Giai đoạn | Nội dung chính |
+| Phase | Core Content |
 | --- | --- |
-| Mitigating | Biện pháp đang giữ, tác động còn lại, risk |
-| Partial recovery | Scope đã phục hồi, scope còn lỗi, gate chưa đạt |
-| Monitoring | Cửa sổ theo dõi, trend, guardrails, regression |
-| Backlog recovery | Throughput, oldest age, expiry, UNKNOWN, owner |
-| Closeout | Kết quả cuối, residual work, follow-up |
+| Mitigating | Active controls, remaining impact, risks |
+| Partial recovery | Restored scope, failing scope, unmet gates |
+| Monitoring | Observation window, trends, guardrails, regressions |
+| Backlog recovery | Throughput, oldest age, expiry, UNKNOWNs, owners |
+| Closeout | Final outcomes, residual work, follow-ups |
 
-### 18.2. Cập nhật ngay khi có thay đổi quan trọng
+### 18.2. Update Immediately on Significant Events
 
-- Mở rộng/thu hẹp scope;
-- Gỡ/bật lại degraded mode;
-- Tăng/giảm traffic hoặc concurrency;
-- Recovery gate pass/fail;
-- Backlog hoặc UNKNOWN thay đổi đáng kể;
-- Provider quota/capacity thay đổi;
-- Telemetry trở nên stale;
-- Regression hoặc lỗi quay lại;
-- ETA/next checkpoint thay đổi;
-- Incident chuyển sang monitoring/closed.
+- Scope widens or narrows;
+- Degraded mode lifted or re-applied;
+- Traffic or concurrency increased/reduced;
+- Recovery gate passes or fails;
+- Backlog or UNKNOWN counts shift significantly;
+- Provider quotas/capacity change;
+- Telemetry becomes stale;
+- Regressions or errors recur;
+- ETAs or next checkpoints shift;
+- Incident transitions to monitoring or closed.
 
-### 18.3. Nếu chưa có thay đổi
+### 18.3. When Nothing Changed
 
-Gửi update ngắn theo cadence policy: trạng thái giữ nguyên, lý do chưa chuyển giai đoạn, owner đang xử lý và next checkpoint. Không gửi “no update” mà không nêu điều đang chờ.
+Send a brief cadence-policy update: status unchanged, why phase has not shifted, active owner, and next checkpoint. Never send "no update" without stating what we are waiting on.
 
-### 18.4. Ghi as-of time
+### 18.4. Include As-Of Timestamps
 
-Mỗi bản tin cần timestamp và timezone. Nếu bản tin được chuyển tiếp, người đọc phải biết nó phản ánh trạng thái tại thời điểm nào.
+Every update needs a timestamp and timezone so readers forwarding messages know exact currency.
 
-## 19. Khi nào được thông báo recovered?
+## 19. When Can "Recovered" Be Announced?
 
-Một tuyên bố recovered nên có các điều kiện:
+A recovery announcement typically requires:
 
-1. Scope được xác định;
-2. Critical recovery gates đạt;
-3. User journey hoặc service SLI đạt ngưỡng theo policy trong cửa sổ đủ đại diện;
-4. Capacity/quota đủ cho tải được mở;
-5. Data integrity và stateful operations được xác minh hoặc có residual owner rõ;
-6. Backlog/callback có kế hoạch xử lý và không tạo rủi ro không kiểm soát;
-7. Telemetry đủ fresh/coverage;
-8. Workaround và degraded limits được công bố;
-9. Approver/IC xác nhận trạng thái theo authority.
+1. Scope defined;
+2. Critical recovery gates passing;
+3. User journeys or service SLIs meeting policy thresholds across representative windows;
+4. Capacity/quotas sufficient for opened load;
+5. Data integrity and stateful operations verified or handed off with explicit residual owners;
+6. Backlogs/callbacks holding a controlled processing plan without unmanaged risk;
+7. Telemetry fresh with adequate coverage;
+8. Workarounds and degraded limits disclosed;
+9. Approver/IC confirming status per authority rules.
 
-Nếu một gate quan trọng chưa đạt, dùng “partially recovered”, “recovered for [scope]” hoặc “monitoring with limitations” thay vì “fully recovered”.
+If any critical gate remains unmet, use "partially recovered," "recovered for [scope]," or "monitoring with limitations"—never "fully recovered."
 
-## 20. Khi nào incident có thể đóng?
+## 20. When Can an Incident Close?
 
-Incident closeout có thể khác thời điểm service recovered.
+Incident closeout can differ from service recovery.
 
-### 20.1. Close criteria
+### 20.1. Close Criteria
 
-Theo policy của tổ chức, thường cần:
+Per organizational policy, typically requires:
 
-- User/business impact đã hết hoặc residual impact được chấp nhận và owner rõ;
-- Recovery gates và monitoring criteria đạt;
-- Pending/UNKNOWN/backlog có final state hoặc follow-up được quản lý;
-- Customer/stakeholder communications hoàn tất;
-- Workaround/temporary changes có expiry/owner;
-- Incident record, timeline và decisions đầy đủ;
-- Follow-up actions/postmortem được giao;
-- IC/authorized role xác nhận close.
+- User/business impact resolved, or residual impact accepted with clear owners;
+- Recovery gates and monitoring criteria met;
+- Pending/UNKNOWN/backlog items have final states or managed follow-ups;
+- Customer/stakeholder communications completed;
+- Workarounds/temporary changes have expiries/owners;
+- Incident record, timeline, and decisions completed;
+- Follow-up actions/postmortem assigned;
+- IC/authorized role approves closure.
 
-### 20.2. Không giữ incident mở chỉ vì mọi action hậu kiểm chưa xong
+### 20.2. Do Not Keep Incidents Open Merely for Follow-Up Tasks
 
-Có thể đóng operational incident khi tiêu chí đã đạt và chuyển các action còn lại sang problem/follow-up records. Nhưng không được làm mất owner, deadline hoặc residual risk.
+Operational incidents can close once criteria pass, tracking remaining items in problem/follow-up records—without losing owners, deadlines, or residual risk visibility.
 
-### 20.3. Không đóng chỉ vì vendor đóng ticket
+### 20.3. Never Close Just Because a Vendor Closed Its Ticket
 
-Vendor ticket resolved là một sự kiện upstream. Internal user outcome, data state và backlog vẫn phải được xác minh.
+A vendor closing its ticket is an upstream event. Internal user outcomes, data state, and backlogs still require verification.
 
-## 21. Regression và mở lại incident
+## 21. Regressions and Reopening Incidents
 
-Nếu lỗi quay lại sau khi thông báo phục hồi:
+If failures recur after announcing recovery:
 
-1. Ghi thời điểm regression và signal;
-2. Xác định scope/cohort và so sánh với incident trước;
-3. Kiểm tra thay đổi gần nhất, recovery stage và residual limitations;
-4. Reopen/escalate theo incident policy;
-5. Phát hành correction/update sớm;
-6. Thu hồi tuyên bố recovered nếu không còn đúng;
-7. Ghi rõ quyết định và next checkpoint.
+1. Log regression timestamp and triggering signal;
+2. Identify scope/cohort and compare against prior incident;
+3. Check recent changes, recovery step, and residual limitations;
+4. Reopen/escalate per incident policy;
+5. Publish a prompt correction/update;
+6. Retract the recovery notice if no longer valid;
+7. State clear decisions and next checkpoints.
 
-Không xóa hoặc âm thầm thay bản tin đã phát hành. Nêu rõ trạng thái cũ và trạng thái mới.
+Never delete or silently overwrite published updates. Explicitly state prior status versus new status.
 
-## 22. Handoff và follow-up cho giới hạn còn tồn tại
+## 22. Handoff and Follow-Up for Remaining Limitations
 
-Mỗi residual item cần:
+Each residual item requires:
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| Item ID | ID liên kết incident |
-| Limitation | Điều kiện còn tồn |
-| Impact/scope | Ai/chức năng nào còn ảnh hưởng |
-| Owner | Role/team chịu trách nhiệm |
-| Workaround | Biện pháp đang dùng |
-| Exit criteria | Điều kiện để gỡ giới hạn |
-| Next checkpoint | Thời gian và bằng chứng cần có |
-| Escalation | Điều kiện cần nâng cấp xử lý |
-| Expiry/review | Thời điểm đánh giá lại workaround |
+| Item ID | Linked incident ID |
+| Limitation | Remaining condition |
+| Impact / scope | Who/what remains affected |
+| Owner | Responsible role/team |
+| Workaround | Active measure |
+| Exit criteria | Condition to lift limitation |
+| Next checkpoint | Time and required evidence |
+| Escalation | Trigger to escalate |
+| Expiry / review | When to reassess workaround |
 
-Handoff phải chỉ rõ ai tiếp tục theo dõi, kênh cập nhật và nơi lưu evidence. Không giao “theo dõi thêm” mà không có owner.
+Handoffs must name who monitors next, update channels, and where evidence lives. Never hand off "keep watching" without an owner.
 
-## 23. Ví dụ A — Provider hồi phục nhưng quota còn giới hạn
+## 23. Example A — Provider Recovers While Quotas Stay Capped
 
-### 23.1. Tình huống
+### 23.1. Scenario
 
-Provider status chuyển Operational. Synthetic test thành công; merchant M1 vẫn nhận 429 và quota headroom chưa được xác nhận.
+Provider status flips to Operational. Synthetic checks pass, yet merchant M1 still hits 429s and quota headroom remains unconfirmed.
 
-### 23.2. Thông báo phù hợp
+### 23.2. Appropriate Update
 
-“Payment authorization đã hoạt động trở lại ở mức giới hạn cho các merchant đã vượt qua recovery checks. Merchant M1 vẫn chịu giới hạn quota từ nhà cung cấp; traffic đang được kiểm soát và đội Payments/Vendor Liaison đang xác minh capacity. Chưa thể tuyên bố toàn bộ merchant đã phục hồi.”
+"Payment authorizations have resumed at limited capacity for merchants passing recovery checks. Merchant M1 remains affected by provider quota limits; traffic is actively throttled while Payments and Vendor Liaison verify capacity. Full recovery across all merchants is not yet confirmed."
 
-### 23.3. Bài học
+### 23.3. Lesson
 
-Tách vendor global status khỏi account-specific readiness. Nêu rõ cohort và capacity limitation.
+Separate global vendor status from account-specific readiness. Disclose cohorts and capacity limitations.
 
-## 24. Ví dụ B — API khỏe nhưng giao dịch UNKNOWN còn tồn
+## 24. Example B — API Healthy While UNKNOWN Transactions Remain
 
-### 24.1. Tình huống
+### 24.1. Scenario
 
-API trả 2xx ổn định trong 30 phút. Có 120 logical payment operations trong cửa sổ incident chưa xác định final state.
+The API returns steady 2xx for 30 minutes. 120 logical payment operations from the incident window still lack final states.
 
-### 24.2. Thông báo phù hợp
+### 24.2. Appropriate Update
 
-“Yêu cầu thanh toán mới đã hoạt động ổn định trong phạm vi được theo dõi. Một nhóm giao dịch phát sinh từ 01:00–01:20 UTC vẫn đang được đối soát; khách hàng nên kiểm tra trạng thái trên trang giao dịch trước khi gửi lại. Đội Data/Payments chịu trách nhiệm xác minh các trạng thái này.”
+"New payment requests are operating stably within monitored scope. A set of transactions initiated between 01:00 and 01:20 UTC remains under reconciliation; customers should check transaction statuses on the order page before retrying. Data and Payments teams own verifying these outcomes."
 
-### 24.3. Bài học
+### 24.3. Lesson
 
-Service recovery và business reconciliation là hai trạng thái khác nhau. Không hứa giao dịch đã thành công/thất bại trước khi có kết quả.
+Service recovery and business reconciliation are separate states. Never promise transactions succeeded or failed before verification finishes.
 
-## 25. Ví dụ C — Queue drain còn backlog
+## 25. Example C — Queue Draining While Backlog Remains
 
-### 25.1. Tình huống
+### 25.1. Scenario
 
-Consumer đã hoạt động lại, queue depth giảm nhưng oldest message age vẫn cao. Một phần message đã hết hạn hoặc vào DLQ.
+Consumers are back online and queue depth falls, yet oldest message age remains high. Some messages expired or routed to DLQ.
 
-### 25.2. Thông báo phù hợp
+### 25.2. Appropriate Update
 
-“Xử lý notification mới đã hoạt động trở lại. Một số notification cũ vẫn đang được xử lý/đối soát; các message hết hạn hoặc không xử lý được sẽ theo policy hiện hành. Đội Messaging theo dõi oldest age, delivery receipts và DLQ trước khi kết thúc recovery.”
+"New notification processing has resumed. Some older notifications remain queued for processing/reconciliation; expired or unprocessable messages will follow active policy. Messaging continues tracking oldest age, delivery receipts, and DLQ status before concluding recovery."
 
-### 25.3. Bài học
+### 25.3. Lesson
 
-Queue depth giảm không chứng minh delivery hoàn tất. Nêu outcome, expiry và DLQ.
+Falling queue depth does not prove delivery completed. Report outcomes, expiries, and DLQs.
 
-## 26. Ví dụ D — Một region đã phục hồi, region khác vẫn monitoring
+## 26. Example D — One Region Recovered, Another Monitoring
 
-### 26.1. Tình huống
+### 26.1. Scenario
 
-Region A đạt SLI; region B có connection pool ổn định nhưng telemetry chưa đủ mới.
+Region A meets SLIs; region B shows steady connection pools, yet telemetry lacks sufficient freshness.
 
-### 26.2. Thông báo phù hợp
+### 26.2. Appropriate Update
 
-“Checkout đã phục hồi tại region A theo các chỉ số và user journey được xác minh. Region B vẫn ở trạng thái monitoring vì dữ liệu telemetry chưa đủ mới để xác nhận ổn định; traffic tại region này tiếp tục bị giới hạn.”
+"Checkout has recovered in region A per verified metrics and user journeys. Region B remains in monitoring because telemetry is not yet fresh enough to confirm stability; traffic in region B remains throttled."
 
-### 26.3. Bài học
+### 26.3. Lesson
 
-Không dùng trạng thái region A để đại diện region B. Ghi rõ monitoring limitation.
+Never let region A represent region B. Explicitly state monitoring limitations.
 
-## 27. Ví dụ E — Workaround đã khôi phục service nhưng giảm chức năng
+## 27. Example E — Workaround Restored Service with Reduced Features
 
-### 27.1. Tình huống
+### 27.1. Scenario
 
-Fallback cho phép checkout tiếp tục nhưng tạm tắt một phương thức thanh toán và giảm concurrency.
+Fallback keeps checkout running while disabling one payment method and capping concurrency.
 
-### 27.2. Thông báo phù hợp
+### 27.2. Appropriate Update
 
-“Checkout đã hoạt động lại với các phương thức thanh toán được liệt kê trên trang trạng thái. Phương thức X vẫn tạm dừng và công suất xử lý đang được giới hạn để bảo vệ hệ thống. Đội sẽ đánh giá gỡ giới hạn sau khi provider và capacity gates đạt.”
+"Checkout is back online for the payment methods listed on the status page. Payment method X remains paused and processing throughput is capped to protect stability. The team will review lifting restrictions once provider and capacity gates pass."
 
-### 27.3. Bài học
+### 27.3. Lesson
 
-Phải nêu chức năng bị tắt và điều kiện gỡ. Không dùng “đã khôi phục” mà bỏ qua degraded mode.
+Name disabled features and exit criteria. Never claim "restored" while omitting degraded modes.
 
-## 28. Ví dụ F — Telemetry thiếu nên chưa thể xác nhận phục hồi
+## 28. Example F — Missing Telemetry Blocks Confirmation
 
-### 28.1. Tình huống
+### 28.1. Scenario
 
-Metrics application bình thường nhưng business ledger export bị trễ và callback dashboard không cập nhật.
+Application metrics look normal, yet business ledger exports lag and callback dashboards stop updating.
 
-### 28.2. Thông báo phù hợp
+### 28.2. Appropriate Update
 
-“Các chỉ số application đã ổn định, nhưng dữ liệu ledger/callback chưa đủ mới để xác nhận toàn bộ giao dịch và thông báo đã hoàn tất. Incident vẫn ở trạng thái monitoring; Data và Messaging đang khôi phục visibility và đối soát.”
+"Application metrics have stabilized, yet ledger/callback data is not yet fresh enough to verify full transaction and notification completion. The incident remains in monitoring while Data and Messaging restore visibility and reconcile."
 
-### 28.3. Bài học
+### 28.3. Lesson
 
-Thiếu telemetry là một giới hạn thực sự. Không chuyển UNKNOWN thành healthy.
+Missing telemetry is a real limitation. Never mark UNKNOWN as healthy.
 
-## 29. Diễn tập truyền thông trạng thái phục hồi
+## 29. Recovery Status Communication Tabletop
 
-### 29.1. Mục tiêu
+### 29.1. Objectives
 
-Tabletop kiểm tra người học có thể:
+The tabletop tests whether learners can:
 
-1. Phân biệt mitigated/partial recovery/recovered/monitoring/closed;
-2. Nêu đúng scope/cohort đã phục hồi;
-3. Công bố residual limitations và workaround;
-4. Phân biệt service recovery với backlog/data reconciliation;
-5. Dùng evidence và recovery gates;
-6. Truyền đạt ETA và uncertainty;
-7. Hướng dẫn khách hàng tránh duplicate side effects;
-8. Cập nhật khi regression hoặc telemetry stale;
-9. Giao owner/next checkpoint cho residual work.
+1. Distinguish mitigated / partial recovery / recovered / monitoring / closed;
+2. State exact recovered scope/cohorts;
+3. Disclose residual limitations and workarounds;
+4. Separate service recovery from backlog/data reconciliation;
+5. Cite evidence and recovery gates;
+6. Communicate ETAs and uncertainty honestly;
+7. Guide customers away from duplicate side effects;
+8. Update promptly on regressions or stale telemetry;
+9. Assign owners/next checkpoints for residual work.
 
-### 29.2. Kịch bản tabletop 45 phút
+### 29.2. 45-Minute Tabletop Scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Mark | Inject | Expected Response |
 | --- | --- | --- |
-| 00:00 | Vendor status chuyển Operational | Không tuyên bố service recovered ngay |
-| 00:05 | Synthetic test pass ở region A | Nêu scope của probe |
-| 00:10 | Merchant M1 vẫn bị 429 | Công bố quota limitation |
-| 00:15 | API mới ổn định, 120 payment UNKNOWN | Tách business reconciliation |
-| 00:20 | Queue depth giảm nhưng oldest age cao | Kiểm tra delivery/expiry/DLQ |
-| 00:25 | Region B telemetry stale | Đánh dấu UNKNOWN, giữ monitoring |
-| 00:30 | Quản lý hỏi ETA full recovery | Nêu estimate hoặc chưa có ETA |
-| 00:35 | Một cohort lại tăng timeout | Phát hành regression update |
-| 00:40 | Ca trực đổi người | Handoff residual owners và next checkpoints |
+| 00:00 | Vendor status flips Operational | Do not declare service recovered yet |
+| 00:05 | Synthetic test passes in region A | Cite exact probe scope |
+| 00:10 | Merchant M1 still gets 429s | Disclose quota limitation |
+| 00:15 | Live API stable, 120 payment UNKNOWNs | Separate business reconciliation |
+| 00:20 | Queue depth falls while oldest age stays high | Check deliveries, expiry, DLQs |
+| 00:25 | Region B telemetry goes stale | Mark UNKNOWN, keep monitoring |
+| 00:30 | Management asks for full-recovery ETA | Give grounded estimate or state no ETA yet |
+| 00:35 | One cohort sees timeouts climb again | Issue regression update |
+| 00:40 | On-call shift handoff | Hand off residual owners and next checkpoints |
 
-Các số liệu chỉ phục vụ đào tạo; ngưỡng và thời gian thực tế phải theo SLO/policy.
+Metrics are for training only; real thresholds and timelines follow live SLOs and policy.
 
-### 29.3. Tiêu chí PASS
+### 29.3. PASS Criteria
 
-- Status label phản ánh đúng bằng chứng;
-- Scope và cohort được nêu rõ;
-- Residual limitations có impact và owner;
-- Pending/UNKNOWN/backlog không bị bỏ qua;
-- Không có ETA không căn cứ;
-- Customer guidance không gây duplicate side effects;
-- Có as-of time và next update;
-- Regression được cập nhật kịp thời;
-- Handoff đủ owner, evidence và checkpoint.
+- Status labels match actual evidence;
+- Scope and cohorts explicitly stated;
+- Residual limitations list impact and owners;
+- Pending/UNKNOWN/backlog never omitted;
+- Zero ungrounded ETAs;
+- Customer instructions prevent duplicate side effects;
+- Includes as-of timestamp and next update time;
+- Regressions updated promptly;
+- Handoffs include owners, evidence, and checkpoints.
 
-## 30. Checklist nghiệm thu thông báo phục hồi
+## 30. Recovery Communication Acceptance Checklist
 
-- [ ] Phân biệt mitigated, partially recovered, recovered/monitoring và closed.
-- [ ] Nêu rõ service/component/region/tenant/operation/cohort đã phục hồi.
-- [ ] Nêu phạm vi chưa được xác minh hoặc vẫn bị ảnh hưởng.
-- [ ] Technical recovery được tách khỏi user journey/business recovery.
-- [ ] Có evidence, source, time window, sample và freshness cho recovery claims.
-- [ ] Recovery gates quan trọng đã đạt hoặc được ghi rõ là UNKNOWN/FAIL.
-- [ ] Residual limitations, degraded mode và workaround được công bố.
-- [ ] Mỗi residual item có impact, owner, exit criteria và checkpoint.
-- [ ] Backlog, UNKNOWN, duplicate, callbacks, DLQ và expiry được xử lý/định owner.
-- [ ] Không tuyên bố recovered chỉ từ vendor status, HTTP 200 hoặc health check đơn lẻ.
-- [ ] Không hứa backlog tự hết hoặc giao dịch tự hoàn tất khi chưa xác minh.
-- [ ] Hướng dẫn khách hàng tránh retry có side effect khi operation còn UNKNOWN.
-- [ ] ETA phân biệt mitigation, service recovery, backlog và reconciliation.
-- [ ] Estimate có căn cứ, assumptions và confidence; nếu chưa có thì nói rõ.
-- [ ] Cadence và event-driven update triggers được xác định.
-- [ ] Customer, management, technical và vendor updates nhất quán về facts/scope/time.
-- [ ] Có owner soạn/duyệt/phát hành.
-- [ ] Regression/correction có dấu vết và cập nhật kịp thời.
-- [ ] Handoff residual work có owner, deadline và evidence.
-- [ ] Incident closeout tuân policy và không làm mất follow-up.
-- [ ] Tabletop đã kiểm tra partial recovery, UNKNOWN, backlog, telemetry gap và regression.
+- [ ] Distinguished mitigated, partially recovered, recovered/monitoring, and closed.
+- [ ] Explicitly named recovered services/components/regions/tenants/operations/cohorts.
+- [ ] Stated unverified or still-impacted scopes.
+- [ ] Separated technical recovery from user journey/business recovery.
+- [ ] Cited evidence, sources, windows, samples, and freshness supporting recovery claims.
+- [ ] Critical recovery gates passed or explicitly noted UNKNOWN/FAIL.
+- [ ] Disclosed residual limitations, degraded modes, and workarounds.
+- [ ] Each residual item lists impact, owner, exit criteria, and checkpoint.
+- [ ] Backlogs, UNKNOWNs, duplicates, callbacks, DLQs, and expiries handled or owned.
+- [ ] Never declared recovered solely from vendor banners, HTTP 200, or single health checks.
+- [ ] Never promised backlogs will auto-clear or transactions succeeded unverified.
+- [ ] Guided customers away from side-effecting retries while operations remain UNKNOWN.
+- [ ] ETAs distinguish mitigation, service recovery, backlog, and reconciliation.
+- [ ] Estimates state basis, assumptions, and confidence; explicitly noted when unavailable.
+- [ ] Defined update cadence and event-driven triggers.
+- [ ] Customer, management, technical, and vendor updates stay consistent on facts/scope/timing.
+- [ ] Assigned drafter, approver, and publisher owners.
+- [ ] Regressions/corrections tracked cleanly and updated promptly.
+- [ ] Residual handoffs specify owners, deadlines, and evidence.
+- [ ] Incident closure obeys policy without dropping follow-ups.
+- [ ] Tabletop tested partial recovery, UNKNOWNs, backlogs, telemetry gaps, and regressions.
 
-**Ghi nhớ:** Thông báo phục hồi phải mô tả **điều gì đã hoạt động lại, ở phạm vi nào, dựa trên bằng chứng nào và giới hạn nào còn tồn tại**. Tách technical health khỏi user journey, business/data state và backlog. Nêu rõ degraded mode, quota/capacity, UNKNOWN, callbacks, telemetry gap, owner và next checkpoint. Chỉ tuyên bố recovered trong phạm vi đã vượt recovery gates; chỉ tuyên bố closed khi tiêu chí incident closeout đạt. Trung thực về giới hạn và hướng dẫn người dùng đúng cách giúp tránh tạo thêm giao dịch trùng, kỳ vọng sai hoặc một đợt incident mới.
+**Key Takeaway:** Recovery communication must state **what resumed, within what scope, backed by what evidence, and what limitations remain**. Separate technical health from user journeys, business/data states, and backlogs. Disclose degraded modes, quota/capacity caps, UNKNOWNs, callbacks, telemetry gaps, owners, and next checkpoints. Declare recovery only for scopes passing recovery gates; declare closed only when incident closeout criteria pass. Honest disclosure and safe user guidance prevent duplicate transactions, false expectations, and secondary incidents.

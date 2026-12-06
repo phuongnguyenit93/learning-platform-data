@@ -1,66 +1,66 @@
-# Dự phòng tài nguyên khi mất broker hoặc bảo trì
+# Provisioning Headroom for Broker Loss or Maintenance
 
-## Mục tiêu
+## Objective
 
-Kafka cluster phải tiếp tục phục vụ workload khi một broker dừng đột ngột hoặc được đưa ra bảo trì. Replication giúp partition vẫn có replica để bầu leader, nhưng **replication không tự tạo thêm CPU, RAM, disk và network capacity** cho các broker còn sống. Khi một node mất, các broker còn lại phải nhận thêm leader traffic, phục vụ consumer fetch, tiếp tục replication và có thể lưu thêm replica trong quá trình phục hồi.
+A Kafka cluster must continue serving workloads when a broker stops unexpectedly or is taken offline for maintenance. Replication ensures partitions still have replicas to elect a leader, but **replication does not create extra CPU, RAM, disk, or network capacity** on surviving brokers. When a node is lost, the remaining brokers must absorb additional leader traffic, serve consumer fetches, continue replication, and potentially store extra replicas during recovery.
 
-Capacity planning cho tình huống N-1 cần trả lời hai câu hỏi riêng:
+Capacity planning for an N-1 scenario must answer two separate questions:
 
-1. **Service continuity:** Các broker còn sống có đủ tài nguyên để tiếp tục nhận produce/fetch và xử lý request trong khi một broker vắng mặt không?
-2. **Redundancy restoration:** Cluster có đủ disk, network và thời gian để tái tạo replica bị mất, đưa partition trở lại replication factor mong muốn không?
+1. **Service continuity:** Do the surviving brokers have enough resources to continue accepting produce/fetch traffic and handling requests while one broker is absent?
+2. **Redundancy restoration:** Does the cluster have enough disk, network, and time to rebuild lost replicas and return partitions to their target replication factor?
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định failure scenario: broker process, host, rack/zone hoặc maintenance.
-- Tính capacity an toàn khi một broker không còn phục vụ.
-- Ước lượng disk cần để phục hồi replica sau broker loss.
-- Đánh giá CPU, memory, network và disk I/O headroom.
-- Thiết kế replication factor, `min.insync.replicas` và rack awareness.
-- Phân biệt khả năng chịu lỗi data plane và KRaft controller quorum.
-- Lập kế hoạch reassignment, decommission và rolling maintenance.
-- Ước lượng thời gian re-replication và tác động lên workload đang chạy.
-- Kiểm thử broker failure/maintenance và xác minh RTO, ISR, throughput.
+- Identify failure scenarios: broker process, host, rack/zone, or maintenance.
+- Calculate safe capacity when one broker is unavailable.
+- Estimate disk needed to restore replicas after a broker loss.
+- Evaluate CPU, memory, network, and disk I/O headroom.
+- Design replication factor, `min.insync.replicas`, and rack awareness.
+- Distinguish data-plane fault tolerance from KRaft controller quorum tolerance.
+- Plan reassignments, decommissioning, and rolling maintenance.
+- Estimate re-replication time and its impact on running workloads.
+- Test broker failures/maintenance and verify RTO, ISR, and throughput.
 
-## 1. Phân biệt broker failure và broker maintenance
+## 1. Distinguishing Broker Failure and Broker Maintenance
 
-Hai tình huống có cùng kết quả tạm thời là một broker không phục vụ traffic, nhưng cách chuẩn bị khác nhau.
+Both situations temporarily result in one broker not serving traffic, but preparation differs.
 
-| Tình huống | Đặc điểm | Mục tiêu vận hành |
+| Scenario | Characteristics | Operational objective |
 |---|---|---|
-| Broker process crash | Process dừng đột ngột, không kịp chuyển partition/leader có kiểm soát | Cluster phát hiện lỗi, bầu leader từ replica hợp lệ và tiếp tục phục vụ |
-| Host/power failure | Mất cả máy, disk và network của broker | Chịu được failure domain bị mất; khôi phục replica trên node khác |
-| Rack/zone failure | Nhiều broker cùng mất do một failure domain | Replica và controller phải được phân bố qua rack/zone khác nhau |
-| Planned restart | Dừng một broker để nâng cấp OS, JVM hoặc Kafka | Giảm gián đoạn, giữ ISR và quorum, tránh bảo trì đồng thời |
-| Broker decommission | Loại broker khỏi cluster vĩnh viễn | Di chuyển toàn bộ replica khỏi broker trước khi unregister |
-| Disk maintenance | Thay hoặc loại một log directory | Di chuyển replica khỏi disk/dir trước khi tháo thiết bị |
+| Broker process crash | Process stops abruptly without graceful partition/leader transfer | Cluster detects failure, elects leaders from eligible replicas, and continues serving |
+| Host/power failure | Loss of entire machine, broker disks, and network | Survive lost failure domain; rebuild replicas on other nodes |
+| Rack/zone failure | Multiple brokers lost simultaneously due to a shared failure domain | Replicas and controllers must span separate racks/zones |
+| Planned restart | Stopping a broker for OS, JVM, or Kafka upgrades | Minimize disruption, preserve ISR and quorum, avoid concurrent maintenance |
+| Broker decommission | Permanently removing a broker from the cluster | Move all replicas off the broker before unregistering |
+| Disk maintenance | Replacing or removing a log directory | Move replicas off the disk/directory before removing hardware |
 
-Không dùng kết quả kiểm thử một broker process crash để kết luận cluster chịu được cả rack/zone failure. Failure domain và replica placement quyết định mức chịu lỗi thực tế.
+Do not use a single broker process crash test to claim the cluster can survive an entire rack/zone failure. Failure domains and replica placement govern actual fault tolerance.
 
-### 1.1. N-1 nghĩa là gì?
+### 1.1. What Does N-1 Mean?
 
-N-1 capacity là khả năng duy trì workload mục tiêu khi một trong N broker không còn khả dụng. Với cluster đồng nhất, phép tính ban đầu thường là:
+N-1 capacity is the ability to sustain target workloads when one out of N brokers is unavailable. For a homogeneous cluster, the initial calculation is typically:
 
 \[
 C_{N-1} = (N-1) \times C_{safe}
 \]
 
-Trong đó `C_safe` là throughput an toàn đã đo trên một broker trong cấu hình production-like. Đây là mô hình xấp xỉ để sàng lọc capacity. Thực tế cần xét partition leader distribution, follower replication, request routing, hot partition, network path và mức tải khác nhau giữa broker.
+Where `C_safe` is the safe throughput measured on a single broker in a production-like configuration. This is an approximate screening model. In practice, consider partition leader distribution, follower replication, request routing, hot partitions, network paths, and load variance across brokers.
 
-N-1 không chỉ là “cluster còn N-1 process”. Các broker còn lại phải đủ tài nguyên để tiếp nhận traffic chuyển từ node lỗi và giữ đủ headroom cho replication/recovery.
+N-1 does not simply mean "the cluster still has N-1 processes running." The remaining brokers must have enough resources to absorb traffic shifted from the failed node while keeping headroom for replication/recovery.
 
-### 1.2. Availability và redundancy là hai trạng thái khác nhau
+### 1.2. Availability and Redundancy Are Two Different States
 
-Sau khi một broker trong cluster RF=3 bị mất, partition có thể vẫn có leader và tiếp tục xử lý với hai replica còn lại. Tuy nhiên cluster đang ở trạng thái giảm redundancy: nếu một replica còn lại tiếp tục lỗi trước khi replica mới được tạo và bắt kịp, partition có thể mất khả năng ghi hoặc mất dữ liệu tùy cấu hình và tình trạng replica.
+After one broker is lost in an RF=3 cluster, partitions may still have leaders and continue serving with two remaining replicas. However, the cluster is in a reduced-redundancy state: if a second remaining replica fails before a new replica is created and caught up, partitions can lose write availability or data depending on settings and replica state.
 
-Vì vậy, “producer vẫn ghi được” không có nghĩa cluster đã phục hồi hoàn toàn. Chỉ kết thúc incident khi replica placement, ISR và tài nguyên đã trở về trạng thái mục tiêu.
+Therefore, "producers can still write" does not mean the cluster has fully recovered. Close an incident only once replica placement, ISR, and resource headroom return to target state.
 
-## 2. Replication, ISR và khả năng ghi khi mất broker
+## 2. Replication, ISR, and Write Availability During Broker Loss
 
-Kafka lưu mỗi partition trên một tập replica. Một replica là leader; các replica đang theo kịp leader thuộc ISR (in-sync replicas). Khi broker chứa leader lỗi, controller bầu leader mới từ replica đủ điều kiện theo metadata và policy của cluster.
+Kafka stores each partition across a set of replicas. One replica is the leader; followers keeping up with the leader belong to ISR (in-sync replicas). When a broker hosting a leader fails, the controller elects a new leader from eligible replicas according to cluster metadata and policy.
 
-### 2.1. Ví dụ RF=3, min ISR=2
+### 2.1. Example: RF=3, min ISR=2
 
-Giả sử topic `orders.events` có:
+Suppose topic `orders.events` has:
 
 ```text
 replication.factor = 3
@@ -68,430 +68,430 @@ min.insync.replicas = 2
 producer acks = all
 ```
 
-| Trạng thái | ISR | Kết quả với `acks=all` |
-|---|---:|---|
-| Bình thường | 3 replica | Ghi thành công khi tất cả replica trong ISR xác nhận |
-| Một broker lỗi | 2 replica | Vẫn có thể ghi vì ISR còn đạt min ISR |
-| Thêm một replica nữa lỗi hoặc tụt khỏi ISR | 1 replica | Ghi bị từ chối vì ISR thấp hơn min ISR |
-| Replica mới bắt kịp và gia nhập ISR | 3 replica | Redundancy được phục hồi |
+| State | ISR | Outcome with `acks=all` |
+|---|---|---|
+| Normal | 3 replicas | Writes succeed once all replicas in ISR acknowledge |
+| One broker fails | 2 replicas | Writes can still succeed because ISR meets min ISR |
+| Another replica fails or falls out of ISR | 1 replica | Writes are rejected because ISR is below min ISR |
+| New replica catches up and joins ISR | 3 replicas | Redundancy is restored |
 
-`acks=all` có nghĩa leader chờ tất cả replica hiện nằm trong ISR xác nhận, không có nghĩa chỉ chờ đúng `min.insync.replicas`. `min.insync.replicas` là ngưỡng tối thiểu để request ghi với `acks=all` được chấp nhận. Với RF=3, min ISR=2, khi ISR còn 2 thì ghi có thể tiếp tục với hai replica; nếu ISR chỉ còn 1, producer nhận lỗi như `NotEnoughReplicas` hoặc `NotEnoughReplicasAfterAppend`. <Link url="https://kafka.apache.org/43/configuration/broker-configs/" title="Apache Kafka broker config: min.insync.replicas"/>.
+`acks=all` means the leader waits for all replicas currently in ISR to acknowledge, not merely `min.insync.replicas`. `min.insync.replicas` is the minimum threshold required to accept writes with `acks=all`. With RF=3 and min ISR=2, when ISR drops to 2, writes can continue across two replicas; if ISR drops to 1, producers receive errors such as `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend`. <Link url="https://kafka.apache.org/43/configuration/broker-configs/" title="Apache Kafka broker config: min.insync.replicas"/>.
 
-### 2.2. RF và min ISR không thay thế placement
+### 2.2. RF and min ISR Do Not Replace Placement
 
-RF=3 chỉ tạo ba bản sao logic cho partition. Nếu ba replica cùng nằm trong một rack hoặc cùng storage failure domain, một sự cố rack/disk có thể làm mất nhiều replica cùng lúc.
+RF=3 only creates three logical copies of a partition. If all three replicas sit in the same rack or on the same shared storage failure domain, a single rack/disk failure can wipe out multiple replicas simultaneously.
 
-Để chịu được lỗi rack/zone, cần:
+To tolerate rack/zone failures:
 
-- Gán `broker.rack` chính xác cho từng broker.
-- Đảm bảo replica assignment phân tán qua các rack/zone độc lập.
-- Kiểm tra replica thực tế của từng partition, không chỉ nhìn config.
-- Bảo đảm controller quorum cũng không tập trung trong cùng failure domain.
+- Assign accurate `broker.rack` values to each broker.
+- Ensure replica assignments spread across independent racks/zones.
+- Inspect actual replicas per partition rather than relying on configs alone.
+- Ensure the controller quorum is also not concentrated in one failure domain.
 
-Rack awareness không tự tạo rack mới. Nếu cluster chỉ có hai rack nhưng topic có RF=3, không thể đặt ba replica trên ba rack độc lập. Số rack và policy placement phải đủ cho failure scenario đã cam kết.
+Rack awareness cannot invent new racks. If a cluster only has two racks while a topic uses RF=3, three replicas cannot be placed on three independent racks. Rack counts and placement policies must match committed failure scenarios.
 
-### 2.3. Không dựa vào unclean leader election để đạt availability
+### 2.3. Do Not Rely on Unclean Leader Election for Availability
 
-Unclean leader election có thể chọn replica không thuộc ISR khi không còn replica ISR khả dụng. Việc này có thể làm partition hoạt động trở lại nhưng có nguy cơ mất các record chưa được replica đó nhận. Với workload ưu tiên durability, không bật unclean leader election chỉ để tránh write unavailability. Định nghĩa rõ trade-off RPO/availability và kiểm thử tình huống ISR không còn replica.
+Unclean leader election can pick a replica outside ISR when no in-sync replica is available. While this can bring a partition back online, it risks losing records that the elected replica never received. For workloads prioritizing durability, do not enable unclean leader election just to avoid write unavailability. Explicitly define RPO/availability trade-offs and test scenarios where no ISR remains.
 
-## 3. Xác định SLO và failure budget
+## 3. Defining SLOs and Failure Budgets
 
-Capacity planning bắt đầu từ SLO và failure scenario, không bắt đầu bằng số broker hiện có.
+Capacity planning starts with SLOs and failure scenarios, not with existing broker counts.
 
-Hãy định nghĩa:
+Define:
 
-- Throughput cần duy trì khi một broker mất: records/s và MiB/s.
-- Produce p95/p99 latency tối đa trong lúc failover.
-- Consumer lag tối đa và thời gian drain sau khi broker quay lại.
-- RTO: thời gian tới khi service trở lại mức xử lý chấp nhận được.
-- RPO: lượng dữ liệu có thể mất trong failure scenario được chấp nhận.
-- Thời gian tối đa cluster được phép ở trạng thái giảm redundancy.
-- Số lỗi đồng thời cần chịu: một broker, một host, một rack/zone hay nhiều node.
+- Throughput to sustain when a broker is lost: records/s and MiB/s.
+- Maximum producer p95/p99 latency during failover.
+- Maximum consumer lag and drain time after the broker returns.
+- RTO: time until service returns to an acceptable processing level.
+- RPO: tolerable data loss in an accepted failure scenario.
+- Maximum allowed duration in a reduced-redundancy state.
+- Number of concurrent failures to tolerate: one broker, one host, one rack/zone, or multiple nodes.
 
-Ví dụ tiêu chí:
+Example criteria:
 
 ```text
-Workload bình thường: 300 MiB/s produce, 450 MiB/s consume
-Failure scenario: mất một broker bất kỳ
-Throughput tối thiểu trong failover: 300 MiB/s produce, 450 MiB/s consume
-Producer p99 latency: dưới 100 ms sau giai đoạn failover
-Consumer lag: không tăng liên tục; drain về baseline trong 10 phút
+Normal workload: 300 MiB/s produce, 450 MiB/s consume
+Failure scenario: loss of any single broker
+Minimum failover throughput: 300 MiB/s produce, 450 MiB/s consume
+Producer p99 latency: under 100 ms after failover phase
+Consumer lag: no unbounded growth; drains back to baseline within 10 minutes
 Durability: RF=3, min.insync.replicas=2, acks=all
-Redundancy recovery: tái tạo replica bị mất trong 2 giờ
+Redundancy recovery: rebuild lost replicas within 2 hours
 ```
 
-Đây là ví dụ mục tiêu để minh họa cách viết SLO, không phải mức mặc định cho mọi Kafka cluster. RTO cần phân biệt thời gian failover data path với thời gian khôi phục đủ replication factor.
+These are sample targets illustrating how to write SLOs, not defaults for every Kafka cluster. RTO should separate data-path failover time from the time needed to restore full replication factor.
 
-## 4. Tính throughput N-1 cho CPU và request processing
+## 4. Calculating N-1 Throughput for CPU and Request Processing
 
-### 4.1. Đo capacity an toàn trên một broker
+### 4.1. Measuring Safe Per-Broker Capacity
 
-Không lấy throughput tối đa của benchmark làm capacity production. Đo trên cấu hình gần production:
+Do not take maximum benchmark throughput as production capacity. Measure in a production-like setup:
 
-- Replication factor và `acks` tương đương production.
-- Record-size/key distribution và compression tương tự.
-- Producer, consumer, TLS/SASL và quota tương tự.
-- Có follower fetch và consumer fetch thực tế.
-- Đo trong steady state và có background workload.
-- Theo dõi p99 latency, CPU, request handler, disk và network.
+- Equivalent replication factor and `acks`.
+- Similar record-size/key distribution and compression.
+- Similar producers, consumers, TLS/SASL, and quotas.
+- Realistic follower fetches and consumer fetches.
+- Steady-state measurements with background workloads active.
+- Monitoring p99 latency, CPU, request handlers, disk, and network.
 
-Từ throughput bão hòa đã đo, đặt mức utilization mục tiêu để còn headroom. Ví dụ:
+From measured saturation throughput, set a target utilization to retain headroom. For example:
 
 \[
 C_{safe} = C_{measured} \times U_{target}
 \]
 
-Nếu broker đo được 140 MiB/s trước khi latency vượt SLO và policy chỉ cho phép sử dụng 70% mức đó trong vận hành bình thường:
+If a broker sustains 140 MiB/s before latency breaches SLO and policy permits 70% utilization in normal operation:
 
 \[
-C_{safe} = 140 \times 0,70 = 98\text{ MiB/s}
+C_{safe} = 140 \times 0.70 = 98\text{ MiB/s}
 \]
 
-`U_target` là policy capacity do team lựa chọn dựa trên benchmark và SLO, không phải một ngưỡng Kafka cố định.
+`U_target` is a capacity policy chosen by the team from benchmarks and SLOs, not a fixed Kafka limit.
 
-### 4.2. Ví dụ cluster 6 broker
+### 4.2. 6-Broker Cluster Example
 
-Giả sử sáu broker có capacity an toàn tương đương 98 MiB/s/broker. Khi một broker lỗi, năm broker còn lại có tổng capacity sơ bộ:
+Suppose six brokers each have a safe capacity equivalent to 98 MiB/s/broker. When one broker fails, the five surviving brokers have a preliminary total capacity of:
 
 \[
 C_{N-1} = 5 \times 98 = 490\text{ MiB/s}
 \]
 
-Nếu workload cần 420 MiB/s:
+If the workload requires 420 MiB/s:
 
 \[
-U_{N-1} = \frac{420}{490} \approx 85,7\%
+U_{N-1} = \frac{420}{490} \approx 85.7\%
 \]
 
-Theo phép tính tổng, cluster còn 70 MiB/s capacity dự phòng trong failure scenario. Tuy nhiên kết quả chỉ đạt nếu partition leader, replica traffic và client request được phân bố đủ đều. Nếu broker mất đang giữ các leader nóng, một broker còn lại có thể quá tải trước khi tổng capacity đạt giới hạn.
+On aggregate, the cluster retains 70 MiB/s of spare capacity in the failure scenario. However, this only holds if partition leaders, replica traffic, and client requests are distributed evenly enough. If the failed broker held hot leaders, a surviving broker can saturate before cluster aggregate capacity is reached.
 
-Với workload hỗn hợp produce và consume, không cộng hai chiều MiB/s thành một con số duy nhất rồi so với một benchmark chỉ đo producer. Hãy giữ ngân sách riêng cho ingress, egress và inter-broker replication, hoặc benchmark đúng tỷ lệ hỗn hợp production để `C_safe` đại diện cho cùng workload. CPU, disk và network cũng là các giới hạn đồng thời; đạt tổng MiB/s không có nghĩa mọi tài nguyên đều còn headroom.
+For mixed produce and consume workloads, do not sum bidirectional MiB/s into a single number and compare it against a producer-only benchmark. Maintain separate budgets for ingress, egress, and inter-broker replication, or benchmark at the exact production mixed ratio so `C_safe` represents the same workload. CPU, disk, and network are also concurrent constraints; hitting aggregate MiB/s does not guarantee every resource still has headroom.
 
-### 4.3. Kiểm tra theo broker, không chỉ tổng cluster
+### 4.3. Check Per Broker, Not Just Cluster Totals
 
-Với mỗi broker, lập bảng:
+For each broker, build a table:
 
 | Broker | Produce leader MiB/s | Fetch egress MiB/s | Replication in/out | CPU | Disk utilization | Network utilization |
 |---|---:|---:|---:|---:|---:|---:|
-| B1 | Đo | Đo | Đo | Đo | Đo | Đo |
-| B2 | Đo | Đo | Đo | Đo | Đo | Đo |
-| B3 | Đo | Đo | Đo | Đo | Đo | Đo |
-| B4 | Đo | Đo | Đo | Đo | Đo | Đo |
-| B5 | Đo | Đo | Đo | Đo | Đo | Đo |
-| B6 | Đo | Đo | Đo | Đo | Đo | Đo |
+| B1 | Measured | Measured | Measured | Measured | Measured | Measured |
+| B2 | Measured | Measured | Measured | Measured | Measured | Measured |
+| B3 | Measured | Measured | Measured | Measured | Measured | Measured |
+| B4 | Measured | Measured | Measured | Measured | Measured | Measured |
+| B5 | Measured | Measured | Measured | Measured | Measured | Measured |
+| B6 | Measured | Measured | Measured | Measured | Measured | Measured |
 
-Mô phỏng mất lần lượt từng broker trong lab/staging hoặc dùng workload model để tính lại assignment. Broker có tải lớn nhất sau failure scenario mới là yếu tố quyết định. Không kết luận N-1 chỉ từ phép cộng capacity trung bình.
+Simulate losing each broker one at a time in lab/staging or recalculate assignments with a workload model. The highest-loaded broker in the failure scenario is the limiting factor. Do not certify N-1 from average capacity sums alone.
 
-### 4.4. Capacity CPU
+### 4.4. CPU Capacity
 
-CPU của broker bị ảnh hưởng bởi request parsing, serialization/compression, TLS, replication, index/log management, compaction và request handler. Khi một broker mất, leader workload và replication/fetch traffic phân bố lại; CPU của node còn lại có thể tăng không đều.
+Broker CPU is consumed by request parsing, serialization/compression, TLS, replication, index/log management, compaction, and request handlers. When a broker is lost, leader load and replication/fetch traffic redistribute; surviving nodes' CPU can increase unevenly.
 
-Theo dõi:
+Monitor:
 
-- CPU utilization theo process và core.
+- Per-process and per-core CPU utilization.
 - Request handler idle percent.
 - Network processor idle percent.
-- Request queue time và local/remote processing time.
-- GC pause, allocation rate và heap pressure.
+- Request queue time and local/remote processing time.
+- GC pauses, allocation rate, and heap pressure.
 - Compaction/replica fetcher thread activity.
 
-Không chỉ nhìn CPU average. Một core hoặc request handler pool bị bão hòa có thể làm p99 tăng trong khi tổng CPU còn thấp.
+Do not watch average CPU alone. One saturated core or request handler pool can spike p99 latency while overall CPU looks low.
 
-## 5. Tính storage headroom khi mất broker
+## 5. Calculating Storage Headroom for Broker Loss
 
-Disk planning cần trả lời cả dung lượng giữ dữ liệu thường ngày và dung lượng để tái tạo replica sau failure.
+Disk planning must account for both routine retention and capacity to rebuild replicas after a failure.
 
-### 5.1. Ước lượng dữ liệu retained
+### 5.1. Estimating Retained Data
 
-Với topic dùng delete retention, ước lượng dung lượng payload retained trước compression:
+For topics using delete retention, estimate retained payload size before compression:
 
 \[
 D_{logical} = R_{payload} \times T_{retention}
 \]
 
-Trong đó:
+Where:
 
-- `R_payload`: tốc độ byte payload ghi vào topic (bytes/s).
-- `T_retention`: thời gian retention (seconds).
+- `R_payload`: payload write byte rate to the topic (bytes/s).
+- `T_retention`: retention duration (seconds).
 
-Ước lượng disk cho toàn cluster:
+Cluster-wide disk estimate:
 
 \[
 D_{cluster} \approx D_{logical} \times K_{compression} \times RF \times (1 + O)
 \]
 
-Trong đó `K_compression` là tỷ lệ byte sau compression so với payload ban đầu (ví dụ 0,5 nghĩa còn 50%); `RF` là replication factor; `O` là overhead dự phòng cho index, segment, batch/protocol khác biệt, retention overshoot và sai số đo.
+Where `K_compression` is the ratio of compressed bytes to initial payload (e.g., 0.5 means 50% remaining); `RF` is replication factor; and `O` is reserve overhead for indexes, segments, batch/protocol variance, retention overshoot, and measurement margin.
 
-Đây là phép ước lượng sơ bộ. Nên thay compression ratio và overhead bằng số đo disk thực tế theo topic. Topic compacted không thể tính đơn giản bằng ingress × retention vì dung lượng phụ thuộc số key còn tồn tại, tombstone, compaction lag và churn.
+This is a preliminary estimate. Replace compression ratio and overhead with per-topic on-disk measurements. Compacted topics cannot be sized simply as `ingress × retention` because storage depends on live keys, tombstones, compaction lag, and churn.
 
-### 5.2. Ví dụ disk capacity
+### 5.2. Disk Capacity Example
 
-Một topic có:
+A topic has:
 
 - Payload ingress: 12 MiB/s.
-- Delete retention: 7 ngày.
-- Compression ratio đo được: 0,5.
+- Delete retention: 7 days.
+- Measured compression ratio: 0.5.
 - Replication factor: 3.
-- Bỏ qua overhead để minh họa phép tính đầu tiên.
+- Ignore overhead to illustrate the initial calculation.
 
-Dung lượng payload retained cho một bản sao logic:
-
-\[
-D_{logical}=12 \times 86.400 \times 7 = 7.257.600\text{ MiB}
-\]
-
-Tương đương khoảng 6,91 TiB payload. Sau compression, một replica cần khoảng 3,45 TiB; cả RF=3 cần khoảng 10,36 TiB trên toàn cluster.
-
-Với sáu broker và replica placement cân bằng, dung lượng trung bình của topic trên mỗi broker xấp xỉ:
+Retained payload for one logical copy:
 
 \[
-D_{broker} \approx \frac{10,36}{6} = 1,73\text{ TiB}
+D_{logical}=12 \times 86,400 \times 7 = 7,257,600\text{ MiB}
 \]
 
-Khi một broker mất, cluster mất khoảng 1,73 TiB replica data của topic đó. Để tái tạo RF=3 trên năm broker còn lại, cần tổng free disk có thể phân phối đủ cho khoảng 1,73 TiB dữ liệu replica mới, cộng thêm overhead và disk reserve. Phân bố thực tế phụ thuộc assignment, rack awareness, kích thước partition và broker nào được chọn làm đích.
+Equivalent to about 6.91 TiB of payload. After compression, one replica requires about 3.45 TiB; RF=3 requires about 10.36 TiB cluster-wide.
 
-### 5.3. Công thức N-1 cho disk
+With six brokers and balanced replica placement, average topic storage per broker is approximately:
 
-Với cluster cân bằng gồm N broker, tổng replica storage mục tiêu `D_cluster`, dung lượng replica mất khi một broker lỗi xấp xỉ:
+\[
+D_{broker} \approx \frac{10.36}{6} = 1.73\text{ TiB}
+\]
+
+When one broker is lost, the cluster loses about 1.73 TiB of that topic's replica data. To restore RF=3 across the five surviving brokers, total distributable free disk must accommodate roughly 1.73 TiB of new replica data, plus overhead and disk reserve. Actual distribution depends on assignment, rack awareness, partition sizes, and chosen target brokers.
+
+### 5.3. N-1 Formula for Disk
+
+In a balanced N-broker cluster with target total replica storage `D_cluster`, replica data lost when one broker fails is approximately:
 
 \[
 D_{lost} \approx \frac{D_{cluster}}{N}
 \]
 
-Điều kiện sơ bộ để tái tạo RF trên N-1 broker:
+Preliminary condition to restore RF across N-1 brokers:
 
 \[
 \sum_{i=1}^{N-1} FreeDisk_i \geq D_{lost} + D_{reserve}
 \]
 
-Đồng thời từng broker đích phải còn đủ free disk để nhận các replica được phân bổ; tổng free disk lớn nhưng dồn vào một broker không giúp reassignment cân bằng.
+Simultaneously, each target broker must individually have enough free disk to hold its assigned replicas; ample total free disk concentrated on a single broker does not allow balanced reassignment.
 
-Nếu có spare broker riêng, có thể chuyển replica sang node dự phòng thay vì dồn tất cả lên N-1 broker. Dù vậy, spare node phải được provision sẵn, có disk/network tương ứng và có thể gia nhập cluster theo runbook.
+If a dedicated spare broker exists, replicas can move to the spare node instead of packing onto N-1 brokers. Still, the spare node must be pre-provisioned with matching disk/network and ready to join the cluster per runbook.
 
-### 5.4. Disk utilization và reserve
+### 5.4. Disk Utilization and Reserves
 
-Không thiết kế để broker sử dụng 100% disk. Cần chừa dung lượng cho:
+Do not design brokers to run at 100% disk utilization. Leave space for:
 
-- Replica reassignment và recovery.
-- Retention overshoot do segment rolling/delete delay.
-- Compaction temporary files và cleaner activity.
-- Log index, metadata, checkpoint và internal topic.
-- Tăng trưởng traffic và retention trong thời gian incident.
-- Disk imbalance giữa các broker.
+- Replica reassignment and recovery.
+- Retention overshoot from segment rolling/deletion delays.
+- Compaction temporary files and cleaner activity.
+- Log indexes, metadata, checkpoints, and internal topics.
+- Traffic and retention growth during an incident.
+- Disk imbalance across brokers.
 
-Một policy có thể đặt ngưỡng vận hành bình thường ở 65–75% dung lượng và giữ phần còn lại làm headroom, nhưng con số cần dựa trên workload, tốc độ tăng dữ liệu, thời gian phát hiện/khắc phục và khả năng thêm disk. Không dùng 75% như một giới hạn Kafka cố định.
+A policy might set normal operational thresholds around 65–75% capacity and hold the remainder as headroom, but the specific number should reflect workload, data growth rate, detection/resolution time, and disk expansion lead time. Do not treat 75% as a hard Kafka limit.
 
-### 5.5. Disk throughput và IOPS
+### 5.5. Disk Throughput and IOPS
 
-Dung lượng trống không đồng nghĩa disk đủ nhanh. Sau broker loss, broker còn lại có thể đồng thời:
+Free space does not mean disks are fast enough. After a broker loss, surviving brokers may simultaneously:
 
-- Append produce data.
-- Phục vụ consumer fetch.
-- Đọc/ghi replica catch-up.
-- Chạy log cleaner/compaction.
-- Flush metadata và index.
+- Append incoming produce data.
+- Serve consumer fetches.
+- Read/write replica catch-up data.
+- Run log cleaner/compaction.
+- Flush metadata and indexes.
 
-Benchmark phải đo throughput và latency disk dưới workload tương tự. Theo dõi IOPS, queue depth, await/latency, utilization và read/write bytes. Nếu reassignment làm disk latency tăng vượt SLO, giảm tốc độ reassignment và chia thành nhiều đợt.
+Benchmarks must measure disk throughput and latency under comparable workloads. Monitor IOPS, queue depth, await/latency, utilization, and read/write bytes. If reassignment pushes disk latency past SLO, throttle reassignment speed and split into batches.
 
-## 6. Network headroom khi broker bị mất
+## 6. Network Headroom During Broker Loss
 
-Network cần phục vụ client ingress, consumer egress, inter-broker replication và metadata/control traffic. Khi một broker lỗi:
+The network must handle client ingress, consumer egress, inter-broker replication, and metadata/control traffic. When one broker fails:
 
-- Producer request chuyển tới leader mới.
-- Với partition có leader chuyển đi, consumer fetch sẽ chuyển sang broker leader mới sau khi client cập nhật metadata. Consumer thường đọc từ leader; follower fetching chỉ áp dụng khi cấu hình rack-aware/follower fetching tương ứng được bật.
-- Replica fetcher có thể truyền dữ liệu để khôi phục replica.
-- Client có thể reconnect đồng loạt, tạo connection/request burst.
-- Cross-rack/cross-zone traffic có thể tăng nếu leader/replica placement thay đổi.
+- Producer requests shift to new leaders.
+- For partitions whose leaders moved, consumer fetches shift to the new leader brokers once clients refresh metadata. Consumers normally read from leaders; follower fetching only applies when rack-aware/follower fetching is configured.
+- Replica fetchers transfer data to restore replicas.
+- Clients may reconnect simultaneously, creating connection/request bursts.
+- Cross-rack/cross-zone traffic may increase if leader/replica placement shifts.
 
-### 6.1. Ước lượng băng thông rebuild
+### 6.1. Estimating Rebuild Bandwidth
 
-Nếu cần tái tạo `D_rebuild` byte replica trong thời gian mục tiêu `T_rebuild`:
+To rebuild `D_rebuild` bytes of replicas within target time `T_rebuild`:
 
 \[
 B_{rebuild} = \frac{D_{rebuild}}{T_{rebuild}}
 \]
 
-Ví dụ cần truyền 1,73 TiB trong 2 giờ:
+For example, transferring 1.73 TiB in 2 hours:
 
 \[
-B_{rebuild} \approx \frac{1,73 \times 1024^2\text{ MiB}}{7200\text{ s}}
+B_{rebuild} \approx \frac{1.73 \times 1024^2\text{ MiB}}{7200\text{ s}}
 \approx 252\text{ MiB/s}
 \]
 
-Đây là throughput payload cần cho rebuild theo phép tính lý tưởng. Network thực tế còn có protocol overhead, replication fan-out, retry, cross-zone cost và cạnh tranh với client traffic. Cần đo effective replication throughput thay vì xem 252 MiB/s là tốc độ cấu hình chính xác.
+This is the payload throughput required for rebuilding under ideal calculation. Actual networks also incur protocol overhead, replication fan-out, retries, cross-zone costs, and contention with client traffic. Measure effective replication throughput rather than treating 252 MiB/s as an exact configuration setting.
 
-### 6.2. Không dùng hết network cho reassignment
+### 6.2. Do Not Exhaust the Network on Reassignment
 
-Reassignment quá nhanh có thể làm consumer fetch/producer request tăng latency hoặc network processor bị bão hòa. Reassignment quá chậm kéo dài thời gian cluster ở trạng thái giảm redundancy.
+Reassignment that runs too fast can spike consumer fetch/producer latency or saturate network processors. Reassignment that runs too slowly extends the window during which the cluster operates with reduced redundancy.
 
-Lập ngân sách riêng cho:
+Maintain separate budgets for:
 
 - Client produce/consume traffic.
-- Inter-broker replication steady state.
-- Re-replication/reassignment burst.
-- Cross-rack/cross-zone transfer.
-- Operational traffic và headroom.
+- Steady-state inter-broker replication.
+- Re-replication/reassignment bursts.
+- Cross-rack/cross-zone transfers.
+- Operational traffic and headroom.
 
-Theo dõi network bytes in/out theo broker, NIC utilization, packet drops/retransmits, request latency và replica lag. Nếu cần throttle reassignment, chọn tốc độ đủ phục hồi trong RTO nhưng không làm workload hiện tại vượt SLO.
+Monitor per-broker network bytes in/out, NIC utilization, packet drops/retransmits, request latency, and replica lag. When throttling reassignment, pick a speed fast enough to meet RTO without breaching current workload SLOs.
 
-## 7. Memory và page cache
+## 7. Memory and Page Cache
 
-Kafka dựa nhiều vào filesystem page cache. Broker cần RAM cho JVM heap, native memory, network buffers, thread stacks và page cache. Không cấp toàn bộ RAM cho JVM heap.
+Kafka relies heavily on the OS filesystem page cache. Brokers need RAM for JVM heap, native memory, network buffers, thread stacks, and page cache. Do not allocate all RAM to the JVM heap.
 
-Khi một broker mất, broker còn lại có thể phải phục vụ thêm read traffic và replication; page cache hit ratio có thể giảm. Nếu memory pressure khiến OS reclaim page cache hoặc swap, disk read latency tăng và p99 fetch latency có thể xấu đi.
+When one broker is lost, surviving brokers may serve additional read traffic and replication; page cache hit ratios may drop. If memory pressure forces the OS to reclaim page cache or swap, disk read latency rises and p99 fetch latency can degrade.
 
-Kiểm tra:
+Check:
 
-- JVM heap usage và GC pause.
-- Process RSS và native memory.
-- OS available memory, page cache và swap.
-- Container memory limit so với heap + native + page cache nhu cầu.
-- Page fault và disk read latency trong failover.
+- JVM heap usage and GC pauses.
+- Process RSS and native memory.
+- OS available memory, page cache, and swap.
+- Container memory limits relative to heap + native + page cache needs.
+- Page faults and disk read latency during failover.
 
-Không đặt `-Xmx` bằng gần toàn bộ container memory. Chừa đủ cho native allocation, thread stack, direct buffer và OS page cache theo benchmark thực tế.
+Do not set `-Xmx` close to the entire container memory limit. Leave ample headroom for native allocations, thread stacks, direct buffers, and OS page cache based on real benchmarks.
 
-## 8. Partition placement và leader balance
+## 8. Partition Placement and Leader Balance
 
-Replica count đúng vẫn có thể tạo bottleneck nếu partition placement lệch. Một broker có thể giữ quá nhiều leader hoặc các partition có traffic lớn.
+Correct replica counts can still create bottlenecks if partition placement is skewed. One broker may hold too many leaders or high-traffic partitions.
 
-### 8.1. Replica placement
+### 8.1. Replica Placement
 
-Với mỗi partition, kiểm tra:
+For each partition, check:
 
-- Replica nằm trên broker nào.
-- Replica phân bố qua rack/zone nào.
-- Broker nào đang giữ leader.
-- Kích thước log và traffic của partition.
-- ISR size và replica lag.
-- Broker đích còn disk/network/CPU để nhận replica.
+- Which brokers hold its replicas.
+- Which racks/zones those replicas span.
+- Which broker holds the leader.
+- Partition log size and traffic.
+- ISR size and replica lag.
+- Whether target brokers have disk/network/CPU headroom to receive replicas.
 
-Không chỉ cân bằng số partition. Một broker có 200 partition nhỏ có thể nhẹ hơn broker có 50 partition nhưng mỗi partition có throughput và retention lớn.
+Do not balance partition counts alone. A broker with 200 quiet partitions can be far lighter than a broker with 50 high-throughput, long-retention partitions.
 
-### 8.2. Leader rebalance sau khi broker quay lại
+### 8.2. Leader Rebalance After Broker Return
 
-Khi broker khởi động lại, các partition trên broker đó có thể quay lại vai trò follower trước; leader vẫn ở broker khác. Điều này có thể tạo leader imbalance và tải client khác với baseline. Theo dõi preferred replica election/leader distribution theo policy và chỉ thực hiện leader rebalance khi ISR đủ khỏe.
+When a broker restarts, partitions on it may initially rejoin as followers while leaders stay on other brokers. This can create leader imbalance and alter client load relative to baseline. Follow policy for preferred replica elections/leader distribution, and only rebalance leaders once ISRs are healthy.
 
-Không ép leader chuyển về broker vừa restart khi replica chưa bắt kịp. Ưu tiên khôi phục ISR và ổn định throughput trước khi cân bằng leader.
+Do not force leadership back onto a freshly restarted broker before replicas catch up. Prioritize ISR restoration and throughput stability before rebalancing leaders.
 
-### 8.3. Rack awareness
+### 8.3. Rack Awareness
 
-Đặt `broker.rack` cho từng broker theo failure domain thật (rack, AZ hoặc zone) và kiểm tra replica assignment sau khi tạo topic/reassignment. Nếu các broker được gán nhầm cùng rack label, rack-aware assignment không bảo vệ được failure domain mong muốn.
+Set `broker.rack` on each broker to match real failure domains (rack, AZ, or zone) and verify replica assignments after topic creation/reassignment. If brokers share the wrong rack label, rack-aware assignment will not protect the intended failure domain.
 
-Với RF=3 và ba rack độc lập, có thể đặt mỗi replica trên một rack. Khi một rack mất, hai replica còn lại vẫn có thể duy trì ISR=2 nếu cả hai khỏe. Nếu chỉ có hai rack, một trong hai rack có thể chứa hai replica của cùng partition; mất rack đó có thể làm partition mất cả hai bản sao.
+With RF=3 and three independent racks, each replica can live on a distinct rack. If one rack fails, the two remaining replicas can maintain ISR=2 provided both are healthy. With only two racks, one rack can end up holding two replicas of the same partition; losing that rack costs the partition two copies at once.
 
-## 9. KRaft controller quorum và broker capacity
+## 9. KRaft Controller Quorum and Broker Capacity
 
-Kafka KRaft có metadata quorum riêng. Broker replica chịu trách nhiệm data partitions; controller voters chịu trách nhiệm metadata log/quorum. Khả năng chịu lỗi data broker không tự bảo đảm controller quorum vẫn khỏe.
+Kafka KRaft has a separate metadata quorum. Broker replicas handle data partitions; controller voters manage the metadata log/quorum. Data broker fault tolerance does not automatically mean the controller quorum stays healthy.
 
-### 9.1. Số controller voter
+### 9.1. Controller Voter Count
 
-Với quorum majority:
+With quorum majority:
 
-| Controller voters | Majority cần sống | Số voter có thể mất mà vẫn giữ quorum |
+| Controller voters | Surviving majority needed | Voters that can be lost while keeping quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Kafka khuyến nghị chọn 3 hoặc 5 controller tùy failure tolerance và chi phí. Ba controller có thể chịu một controller failure; năm controller có thể chịu hai. Các controller phải phân bố qua failure domain độc lập. <Link url="https://kafka.apache.org/43/operations/kraft/" title="Apache Kafka KRaft operations"/>.
+Kafka recommends choosing 3 or 5 controllers depending on fault tolerance and cost. Three controllers tolerate one controller failure; five tolerate two. Controllers must be spread across independent failure domains. <Link url="https://kafka.apache.org/43/operations/kraft/" title="Apache Kafka KRaft operations"/>.
 
-### 9.2. Combined role và isolated controller
+### 9.2. Combined Roles and Isolated Controllers
 
-Ở combined mode, một process vừa là broker vừa là controller. Mất node có thể đồng thời làm giảm data capacity và số controller voter. Với deployment critical, tách controller role giúp bảo trì broker mà không trực tiếp làm giảm controller quorum; cần tính riêng tài nguyên và failure domain cho controller nodes.
+In combined mode, a single process acts as both broker and controller. Losing a node simultaneously reduces data capacity and controller voter count. For critical deployments, separating controller roles lets you maintain brokers without directly reducing the controller quorum; size resources and failure domains for controller nodes separately.
 
-Không bảo trì nhiều controller cùng lúc. Trước khi restart một controller, kiểm tra quorum state, leader và số voter khỏe. Sau restart, đợi node gia nhập quorum và metadata replication ổn định trước khi tiếp tục node khác.
+Do not maintain multiple controllers concurrently. Before restarting a controller, check quorum state, leader, and healthy voter count. After restart, wait for the node to rejoin quorum and stabilize metadata replication before proceeding to the next node.
 
-### 9.3. Metadata quorum không phải replica của topic
+### 9.3. Metadata Quorum Is Not Topic Replication
 
-KRaft controller quorum và topic partition replication là hai lớp khác nhau. RF=3 không có nghĩa metadata quorum chịu được hai controller lỗi; ba controller không có nghĩa mọi topic đều có ba replica. Capacity plan phải có hai bảng failure tolerance riêng.
+The KRaft controller quorum and topic partition replication are two distinct layers. RF=3 does not mean the metadata quorum tolerates two controller failures; three controllers do not mean every topic has three replicas. Capacity plans need separate fault-tolerance tables for each.
 
-## 10. N+1 và các mô hình dự phòng
+## 10. N+1 and Redundancy Models
 
-### 10.1. N+1 broker
+### 10.1. N+1 Brokers
 
-N+1 nghĩa là workload có thể chạy trên N broker capacity units và cluster provision thêm một broker dự phòng. Khi một broker lỗi, broker dự phòng hoặc capacity còn lại giúp giữ năng lực phục vụ.
+N+1 means the workload runs on N broker capacity units and the cluster provisions one extra standby broker. When a broker fails, the extra broker or spare capacity maintains service capacity.
 
-Có hai cách triển khai thường gặp:
+Two common implementations:
 
-- **Hot spare:** broker đã gia nhập cluster, có tài nguyên và có thể nhận replica/assignment theo kế hoạch; không nên giả định nó tự động có đủ replica data.
-- **Distributed headroom:** không có spare riêng, mỗi broker đều chạy thấp hơn capacity tối đa để N-1 broker còn lại hấp thụ tải.
+- **Hot spare:** a broker already joined to the cluster with resources ready to take replicas/assignments per plan; do not assume it automatically holds full replica data ahead of time.
+- **Distributed headroom:** no dedicated spare node; every broker runs below maximum capacity so the remaining N-1 brokers absorb the load.
 
-Hot spare cần disk/network để nhận replica và thời gian catch-up. Distributed headroom cần mọi broker còn lại có đủ capacity sau khi một broker mất. Có thể kết hợp hai cách.
+A hot spare requires disk/network to receive replicas and catch-up time. Distributed headroom requires every surviving broker to have enough capacity after one broker is lost. Both approaches can be combined.
 
-### 10.2. So sánh mô hình
+### 10.2. Model Comparison
 
-| Mô hình | Ưu điểm | Chi phí/giới hạn |
+| Model | Pros | Cost/limitations |
 |---|---|---|
-| N broker không headroom | Chi phí thấp | Một broker lỗi có thể làm quá tải node còn lại |
-| N-1 distributed headroom | Không cần node spare riêng | Các broker chạy dưới mức capacity tối đa thường ngày |
-| N+1 hot spare | Có node để nhận replica/traffic | Tốn compute/disk và cần quy trình reassign/failover |
-| Rack/zone redundancy | Chịu lỗi failure domain lớn hơn | Cần đủ rack/zone, network và replica placement đúng |
+| N brokers without headroom | Lower cost | Losing one broker can overload surviving nodes |
+| N-1 distributed headroom | No idle spare node required | Brokers run below maximum capacity during normal operation |
+| N+1 hot spare | Dedicated node to absorb replicas/traffic | Costs compute/disk and requires reassignment/failover procedures |
+| Rack/zone redundancy | Survives larger failure domains | Needs enough racks/zones, network, and accurate replica placement |
 
-### 10.3. Không chỉ dự phòng broker count
+### 10.3. Do Not Reserve Broker Count Alone
 
-N+1 chỉ có ý nghĩa khi spare capacity tồn tại ở tất cả tài nguyên cần thiết:
+N+1 is only meaningful when spare capacity exists across every required resource:
 
-- CPU đủ xử lý leader/follower/request load.
-- RAM đủ cho heap, native memory và page cache.
-- Disk đủ dung lượng và throughput.
-- Network đủ client và inter-broker traffic.
-- Broker/partition count không vượt giới hạn vận hành.
-- Controller quorum vẫn giữ majority.
-- Có capacity cho consumer group/Streams task rebalance.
+- Enough CPU for leader/follower/request load.
+- Enough RAM for heap, native memory, and page cache.
+- Enough disk capacity and throughput.
+- Enough network capacity for client and inter-broker traffic.
+- Broker/partition counts within operational limits.
+- Controller quorum retaining majority.
+- Capacity for consumer group and Streams task rebalances.
 
-Nếu chỉ thêm một broker nhưng disk hoặc network vẫn bão hòa trên node còn lại, cluster chưa đạt N+1 theo SLO.
+Adding one broker while disk or network remains saturated on surviving nodes means the cluster has not achieved N+1 under SLO.
 
-## 11. Quy trình planned maintenance cho một broker
+## 11. Planned Maintenance Procedure for a Broker
 
-Mục tiêu của maintenance là giảm thời gian cluster ở trạng thái giảm redundancy và tránh dừng nhiều replica của cùng partition.
+The goal of maintenance is to minimize time in a reduced-redundancy state and avoid taking down multiple replicas of the same partition simultaneously.
 
-### 11.1. Pre-check
+### 11.1. Pre-Checks
 
-Trước khi dừng broker:
+Before stopping a broker:
 
-1. Xác định tất cả partition replicas và leaders đang nằm trên broker.
-2. Xác minh ISR đủ số lượng và không có under-replicated/offline partition kéo dài.
-3. Kiểm tra broker còn lại có CPU, disk, network headroom.
-4. Kiểm tra controller quorum health và failure domain.
-5. Kiểm tra reassignment hoặc maintenance khác đang chạy không.
-6. Lưu current replica assignment để rollback.
-7. Xác định mục tiêu: restart tạm thời hay decommission vĩnh viễn.
-8. Thông báo application owner và theo dõi SLO trong cửa sổ bảo trì.
+1. Identify all partition replicas and leaders currently hosted on the broker.
+2. Verify ISRs are healthy and there are no persistent under-replicated or offline partitions.
+3. Verify surviving brokers have CPU, disk, and network headroom.
+4. Check controller quorum health and failure domains.
+5. Check whether any reassignment or other maintenance is running.
+6. Save the current replica assignment for rollback.
+7. Confirm the scope: temporary restart vs. permanent decommission.
+8. Notify application owners and monitor SLOs during the maintenance window.
 
-Không bắt đầu nếu cluster đã có broker lỗi, ISR thiếu, disk gần đầy hoặc controller quorum đang degraded. Khi cluster đã giảm redundancy, bảo trì thêm node có thể làm partition mất quorum ghi hoặc mất leader.
+Do not start if the cluster already has a failed broker, missing ISRs, nearly full disks, or a degraded controller quorum. When redundancy is already reduced, maintaining another node can cause partitions to lose write quorum or leaders.
 
-### 11.2. Restart tạm thời
+### 11.2. Temporary Restart
 
-Với restart ngắn và broker sẽ quay lại cùng storage:
+For a brief restart where the broker returns with its existing storage:
 
-1. Xác minh replica placement và ISR khỏe.
-2. Dừng broker theo quy trình graceful/controlled shutdown của phiên bản Kafka và hệ thống triển khai.
-3. Theo dõi leader election, ISR và producer/consumer latency.
-4. Hoàn tất nâng cấp/thay đổi OS hoặc JVM.
-5. Khởi động broker và đợi mọi replica bắt kịp, gia nhập ISR.
-6. Kiểm tra leader distribution và preferred replica balance theo policy.
-7. Chỉ bắt đầu bảo trì broker tiếp theo khi cluster đã phục hồi trạng thái khỏe.
+1. Verify healthy replica placement and ISRs.
+2. Stop the broker using the graceful/controlled shutdown procedure for your Kafka version and deployment platform.
+3. Monitor leader elections, ISR, and producer/consumer latency.
+4. Complete OS or JVM updates/changes.
+5. Start the broker and wait for all replicas to catch up and rejoin ISR.
+6. Check leader distribution and preferred replica balance per policy.
+7. Proceed to the next broker only after the cluster returns to a healthy state.
 
-Không cần reassignment toàn bộ partition cho mọi lần restart ngắn nếu broker sẽ trở lại với log data còn nguyên vẹn và cluster có đủ headroom. Tuy nhiên, nếu mục tiêu là giải phóng host/rack hoặc di chuyển dữ liệu, cần reassignment/decommission có kế hoạch.
+Full partition reassignment is unnecessary for every brief restart if the broker returns with intact log data and the cluster has sufficient headroom. However, if the goal is freeing a host/rack or migrating data permanently, perform a planned reassignment/decommission.
 
-### 11.3. Decommission vĩnh viễn
+### 11.3. Permanent Decommission
 
-Khi loại broker khỏi cluster, phải di chuyển toàn bộ replica của nó sang broker khác trước khi shutdown/unregister:
+When permanently removing a broker from the cluster, move all of its replicas to other brokers before shutting down/unregistering:
 
-1. Liệt kê partition replica trên broker cần loại.
-2. Tạo reassignment plan phân bố tới broker đích đủ disk/network.
-3. Kiểm tra plan không đặt hai replica của cùng partition lên cùng broker hoặc cùng failure domain ngoài policy.
-4. Lưu current assignment để rollback.
-5. Execute reassignment theo batch nhỏ và throttle phù hợp.
-6. Verify tiến độ; chờ replica mới bắt kịp và assignment hoàn tất.
-7. Xác minh không còn replica trên broker cũ.
-8. Shutdown và unregister broker theo quy trình đúng version.
+1. List partition replicas on the broker being retired.
+2. Generate a reassignment plan targeting destination brokers with sufficient disk/network.
+3. Verify the plan does not place two replicas of the same partition on the same broker or violate failure-domain policy.
+4. Save the current assignment for rollback.
+5. Execute reassignment in small batches with appropriate throttling.
+6. Verify progress; wait for new replicas to catch up and reassignment to finish.
+7. Confirm no replicas remain on the old broker.
+8. Shut down and unregister the broker using the version-appropriate procedure.
 
-Tài liệu Kafka mô tả `kafka-reassign-partitions.sh` với các mode `--generate`, `--execute` và `--verify`. Công cụ tạo candidate plan không tự đánh giá mọi hotspot/capacity constraint; operator cần review assignment trước khi execute. <Link url="https://kafka.apache.org/43/operations/basic-kafka-operations/" title="Apache Kafka basic operations: partition reassignment"/>.
+Kafka documentation describes `kafka-reassign-partitions.sh` with `--generate`, `--execute`, and `--verify` modes. Candidate plans generated by the tool do not evaluate every hotspot or capacity constraint; operators must review assignments before executing. <Link url="https://kafka.apache.org/43/operations/basic-kafka-operations/" title="Apache Kafka basic operations: partition reassignment"/>.
 
-### 11.4. Di chuyển replica bằng reassignment CLI
+### 11.4. Moving Replicas with the Reassignment CLI
 
-Ví dụ execute một file reassignment đã được review:
+Example executing a reviewed reassignment JSON file:
 
 ```bash
 bin/kafka-reassign-partitions.sh \
@@ -500,7 +500,7 @@ bin/kafka-reassign-partitions.sh \
   --execute
 ```
 
-Kiểm tra tiến độ bằng cùng file:
+Verify progress using the same file:
 
 ```bash
 bin/kafka-reassign-partitions.sh \
@@ -509,232 +509,232 @@ bin/kafka-reassign-partitions.sh \
   --verify
 ```
 
-Lưu assignment cũ được CLI trả về để có thể lập kế hoạch rollback. Không tự tạo file JSON ví dụ rồi chạy trên production; phải lấy assignment thật, review broker đích và thử trên môi trường tương đương.
+Save the prior assignment output returned by the CLI for rollback planning. Do not hand-craft an example JSON file and run it directly in production; extract the live assignment, review target brokers, and test in a comparable environment.
 
-### 11.5. Throttle reassignment
+### 11.5. Throttling Reassignment
 
-Reassignment tạo network, disk read/write và CPU load. Có thể đặt replication throttle để giới hạn tốc độ di chuyển, nhưng cần hiểu config theo version và xóa throttle sau khi hoàn tất.
+Reassignment creates network, disk read/write, and CPU load. Replication throttles can cap transfer speeds, though you must understand version-specific configs and remove throttles afterward.
 
-Điều chỉnh tốc độ theo:
+Tune speed based on:
 
 - Client produce/fetch latency.
-- Replica lag và thời gian dự kiến phục hồi.
+- Replica lag and expected recovery time.
 - Disk utilization/latency.
-- Network utilization và cross-zone traffic.
-- ISR shrink/expand và under-replicated partitions.
+- Network utilization and cross-zone traffic.
+- ISR shrink/expand and under-replicated partitions.
 
-Nếu throttle quá thấp, cluster ở trạng thái giảm redundancy lâu hơn. Nếu quá cao, reassignment có thể làm client SLO suy giảm. Chọn tốc độ dựa trên đo đạc và có người theo dõi.
+If the throttle is too low, the cluster stays in reduced redundancy longer. If too high, reassignment can degrade client SLOs. Choose a rate grounded in measurements with active monitoring.
 
-## 12. Decommission broker và log directory trên Kafka mới
+## 12. Decommissioning Brokers and Log Directories on Newer Kafka Releases
 
-Một số Kafka release mới hỗ trợ cơ chế cordon broker/log directory trước khi di chuyển replica và unregister broker. Ví dụ tài liệu Kafka 4.4 mô tả `cordoned.log.dirs` và quy trình decommission. Tính năng và cú pháp phụ thuộc version; không áp dụng lệnh từ tài liệu 4.4 cho cluster cũ mà chưa xác minh. <Link url="https://kafka.apache.org/44/operations/basic-kafka-operations/" title="Apache Kafka 4.4 broker and log directory decommission"/>.
+Some newer Kafka releases support cordoning brokers/log directories before moving replicas and unregistering brokers. For example, Kafka 4.4 documentation describes `cordoned.log.dirs` and the decommissioning workflow. Features and syntax are version-dependent; do not apply commands from 4.4 documentation to older clusters without verification. <Link url="https://kafka.apache.org/44/operations/basic-kafka-operations/" title="Apache Kafka 4.4 broker and log directory decommission"/>.
 
-Ở các version không có quy trình cordon tương ứng, dùng quy trình reassignment/maintenance được hỗ trợ cho release đó. Luôn xác minh broker đã không còn replica trước khi unregister hoặc xóa storage.
+On releases without cordon support, use the reassignment/maintenance procedures supported for that release. Always verify the broker holds zero remaining replicas before unregistering or wiping storage.
 
-## 13. Ước lượng thời gian phục hồi replica
+## 13. Estimating Replica Recovery Time
 
-Khi broker lỗi, service failover và replica rebuild có thể diễn ra đồng thời nhưng là hai mục tiêu khác nhau.
+When a broker fails, service failover and replica rebuild can happen concurrently, but they represent two distinct milestones.
 
-### 13.1. Rebuild time
+### 13.1. Rebuild Time
 
-Ước lượng thời gian chuyển dữ liệu:
+Estimate data transfer duration:
 
 \[
 T_{rebuild} \approx \frac{D_{rebuild}}{B_{effective}}
 \]
 
-Trong đó:
+Where:
 
-- `D_rebuild`: tổng byte replica cần tái tạo.
-- `B_effective`: replication throughput hữu hiệu sau khi trừ cạnh tranh với client traffic và overhead.
+- `D_rebuild`: total replica bytes to rebuild.
+- `B_effective`: effective replication throughput after accounting for contention with client traffic and overhead.
 
-Ví dụ 1,73 TiB cần rebuild với effective throughput 150 MiB/s:
+For example, 1.73 TiB to rebuild at 150 MiB/s effective throughput:
 
 \[
-T \approx \frac{1,73 \times 1024^2}{150} \approx 12.400\text{ s} \approx 3,45\text{ giờ}
+T \approx \frac{1.73 \times 1024^2}{150} \approx 12,400\text{ s} \approx 3.45\text{ hours}
 \]
 
-Thời gian thực tế có thể lâu hơn do throttle, partition nhỏ/lớn không đều, disk contention, network contention, broker throttling và replica fetch scheduling. Đo tốc độ thực tế trong lab/staging.
+Actual time can be longer due to throttles, uneven partition sizes, disk contention, network contention, broker throttling, and replica fetch scheduling. Measure actual rates in lab/staging.
 
-### 13.2. Recovery không đồng nghĩa toàn bộ partition rebuild cùng lúc
+### 13.2. Recovery Does Not Rebuild All Partitions Simultaneously
 
-Kafka di chuyển replica theo partition và giới hạn concurrency/throughput theo broker. Một số partition có thể hoàn tất sớm, một số partition lớn hoặc broker đích chậm có thể kéo dài toàn bộ maintenance window. Theo dõi reassignment từng partition và replica lag thay vì chỉ dùng tổng bytes.
+Kafka moves replicas per partition and bounds concurrency/throughput per broker. Some partitions finish early while large partitions or busy target brokers extend the overall maintenance window. Track per-partition reassignment progress and replica lag rather than relying on total bytes alone.
 
-### 13.3. RTO và redundancy recovery
+### 13.3. RTO and Redundancy Recovery
 
-Tách các mốc:
+Separate these milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| Failure detected | Broker/host được phát hiện không khả dụng |
-| Leader available | Partition có leader hợp lệ |
-| Service recovered | Producer/consumer đạt SLO xử lý chấp nhận được |
-| ISR stable | Replica còn lại khỏe và ISR ổn định |
-| RF restored | Replica assignment trở lại replication factor mục tiêu |
-| Capacity restored | CPU/disk/network headroom quay lại trạng thái dự kiến |
+| Failure detected | Broker/host detected as unavailable |
+| Leader available | Partitions have valid leaders |
+| Service recovered | Producers/consumers meet acceptable processing SLOs |
+| ISR stable | Surviving replicas are healthy and ISRs are stable |
+| RF restored | Replica assignments return to target replication factor |
+| Capacity restored | CPU/disk/network headroom returns to planned state |
 
-Incident có thể đạt service recovered trong vài giây nhưng mất nhiều phút/giờ để RF restored. Không đóng incident chỉ vì producer đã ghi thành công trở lại.
+An incident may reach "service recovered" within seconds while taking minutes or hours to reach "RF restored." Do not close an incident just because producers resume writing successfully.
 
-## 14. Capacity cho consumer và Streams khi broker mất
+## 14. Consumer and Streams Capacity During Broker Loss
 
-Broker loss có thể kích hoạt leader movement, consumer reconnect và group rebalance. Consumer fetch load có thể chuyển sang broker khác; consumer group cũng có thể tạm tăng lag.
+Broker loss can trigger leader movement, consumer reconnects, and group rebalances. Consumer fetch load can shift onto other brokers, and consumer groups may temporarily accumulate lag.
 
-Đối với consumer:
+For consumers:
 
-- Đo fetch throughput và processing throughput trên mỗi instance.
-- Chừa CPU/network để consumer đọc từ broker leader mới.
-- Kiểm tra `max.partition.fetch.bytes`, `fetch.max.bytes` và batch memory.
-- Có bounded worker pool và backpressure để tránh memory spike khi backlog tăng.
-- Không commit offset vượt qua record chưa xử lý nếu xử lý bất đồng bộ.
+- Measure fetch throughput and processing throughput per instance.
+- Reserve CPU/network for consumers reading from new leader brokers.
+- Inspect `max.partition.fetch.bytes`, `fetch.max.bytes`, and batch memory.
+- Use bounded worker pools and backpressure to avoid memory spikes as backlogs grow.
+- Do not commit offsets past unprocessed records when processing asynchronously.
 
-Đối với Kafka Streams:
+For Kafka Streams:
 
-- Tính task migration và state restore load.
-- Dự phòng disk cho local state store và changelog restore.
-- Dùng standby replica nếu RTO yêu cầu và có đủ instance.
-- Theo dõi restore lag, standby lag, rebalance latency và processing throughput.
-- Không giả định broker spare đồng nghĩa Streams instance spare.
+- Account for task migration and state restore load.
+- Provision disk headroom for local state stores and changelog restores.
+- Use standby replicas if RTO requires them and enough instances exist.
+- Monitor restore lag, standby lag, rebalance latency, and processing throughput.
+- Do not assume a spare broker equates to a spare Streams instance.
 
-## 15. Monitoring trong failure và maintenance
+## 15. Monitoring During Failure and Maintenance
 
-Dashboard nên có baseline trước khi bắt đầu và hiển thị riêng giai đoạn failure, maintenance, reassignment và recovery.
+Dashboards should capture baselines beforehand and separately display failure, maintenance, reassignment, and recovery phases.
 
-| Nhóm | Chỉ số | Cảnh báo |
+| Group | Indicators | Alerts |
 |---|---|---|
-| Availability | Offline partitions, unavailable leaders, broker up/down | Partition không có leader hoặc broker mất ngoài kế hoạch |
-| Replication | Under-replicated partitions, ISR shrink/expand, replica lag | ISR dưới min ISR hoặc replica lag không giảm |
-| Producer | Throughput, p95/p99 latency, error rate, throttle | Throughput giảm hoặc `NotEnoughReplicas` tăng |
-| Consumer | Fetch rate, lag theo partition, processing rate, rebalance | Lag tăng liên tục hoặc một partition không drain |
-| CPU | Process/core utilization, request handler idle, GC | Core/request pool bão hòa |
-| Memory | Heap, RSS, page cache, swap | Swap hoặc memory pressure tăng |
-| Disk | Free bytes, utilization, IOPS, latency, queue depth | Disk reserve thấp hoặc I/O wait cao |
-| Network | Bytes in/out, NIC utilization, drops/retransmits | Network gần saturation hoặc replication bị nghẽn |
-| KRaft | Quorum voters, leader, high watermark/lag, controller health | Mất majority hoặc metadata quorum không ổn định |
-| Reassignment | Partitions in progress, bytes remaining, replication rate | Reassignment đứng yên hoặc vượt maintenance window |
+| Availability | Offline partitions, unavailable leaders, broker up/down | Leaderless partitions or unplanned broker loss |
+| Replication | Under-replicated partitions, ISR shrink/expand, replica lag | ISR below min ISR or replica lag not shrinking |
+| Producer | Throughput, p95/p99 latency, error rate, throttling | Throughput drop or rising `NotEnoughReplicas` |
+| Consumer | Fetch rate, per-partition lag, processing rate, rebalances | Continuously rising lag or a partition failing to drain |
+| CPU | Process/core utilization, request handler idle, GC | Saturated cores/request pools |
+| Memory | Heap, RSS, page cache, swap | Swap activity or rising memory pressure |
+| Disk | Free bytes, utilization, IOPS, latency, queue depth | Low disk reserve or high I/O wait |
+| Network | Bytes in/out, NIC utilization, drops/retransmits | Network near saturation or stalled replication |
+| KRaft | Quorum voters, leader, high watermark/lag, controller health | Loss of majority or unstable metadata quorum |
+| Reassignment | Partitions in progress, remaining bytes, replication rate | Stalled reassignment or maintenance window overrun |
 
-Metric name cụ thể phụ thuộc Kafka version và exporter. Xác minh JMX/metrics thực tế của cluster; không hard-code dashboard dựa trên tên metric chưa kiểm tra.
+Exact metric names vary by Kafka version and exporter. Verify live cluster JMX/metrics; do not hard-code dashboards against unverified metric names.
 
-### 15.1. Cảnh báo nên có trước khi sự cố xảy ra
+### 15.1. Pre-Incident Alerts to Have in Place
 
-- Broker disk free thấp hơn lượng replica cần hấp thụ khi một node mất.
-- CPU/network headroom N-1 không đạt mục tiêu.
-- Partition có ISR bằng đúng min ISR trong thời gian dài.
-- Replica placement không phân tán qua rack/zone như policy.
-- Controller voter cùng nằm trong một failure domain.
-- Một broker có leader bytes/partition count cao hơn đáng kể.
-- Under-replicated partitions kéo dài sau rolling maintenance.
-- Reassignment throughput thấp hơn mức cần để đạt recovery RTO.
+- Broker free disk lower than the replica volume it must absorb on node loss.
+- N-1 CPU/network headroom below target.
+- Partitions sitting at `ISR == min.insync.replicas` for extended periods.
+- Replica placement failing rack/zone distribution policy.
+- Controller voters concentrated in a single failure domain.
+- A broker holding significantly higher leader bytes/partition counts.
+- Persistent under-replicated partitions after rolling maintenance.
+- Reassignment throughput below the rate required to meet recovery RTO.
 
-## 16. Thực hành: kiểm thử N-1 và maintenance window
+## 16. Practice Lab: Testing N-1 and Maintenance Windows
 
-Lab cần cluster tối thiểu ba broker có RF=3, topic test nhiều partition, producer `acks=all` và consumer group theo dõi lag. Nếu thử rack awareness, cần nhiều rack label và topology phù hợp.
+The lab requires at least a three-broker cluster with RF=3, a multi-partition test topic, an `acks=all` producer, and a lag-monitored consumer group. If testing rack awareness, configure multiple rack labels and matching topology.
 
-### 16.1. Chuẩn bị baseline
+### 16.1. Establish Baseline
 
-1. Tạo topic test với RF=3, min ISR=2.
-2. Gửi traffic có record-size/key distribution giống workload mục tiêu.
-3. Chạy consumer liên tục.
-4. Ghi producer throughput/latency, consumer lag, broker CPU/disk/network, ISR và leader distribution.
-5. Xác minh mọi partition có đủ replica và ISR khỏe.
+1. Create a test topic with RF=3, min ISR=2.
+2. Send traffic with record-size/key distributions matching the target workload.
+3. Run consumers continuously.
+4. Record producer throughput/latency, consumer lag, broker CPU/disk/network, ISR, and leader distribution.
+5. Verify every partition has full replicas and healthy ISRs.
 
-### 16.2. Mô phỏng broker loss
+### 16.2. Simulate Broker Loss
 
-1. Chọn một broker và ghi partition/leader/replica đang nằm trên nó.
-2. Dừng broker trong môi trường lab theo cách mô phỏng failure đã chọn.
-3. Ghi thời gian broker được phát hiện và thời gian leader election.
-4. Quan sát producer errors, p99 latency, consumer lag và ISR.
-5. Xác nhận workload vẫn đạt tiêu chí service continuity.
-6. Khởi động lại broker và chờ replica bắt kịp, gia nhập ISR.
-7. Xác nhận leader distribution và resource usage ổn định.
+1. Pick a broker and record the partitions/leaders/replicas hosted on it.
+2. Stop the broker in the lab to simulate the chosen failure mode.
+3. Record time to detect the broker loss and leader election duration.
+4. Observe producer errors, p99 latency, consumer lag, and ISR.
+5. Confirm the workload still meets service continuity criteria.
+6. Restart the broker and wait for replicas to catch up and rejoin ISR.
+7. Verify leader distribution and resource usage stabilize.
 
-Không dừng broker thứ hai khi cluster chưa phục hồi RF/ISR sau lần thử đầu.
+Do not stop a second broker before the cluster recovers RF/ISR from the first test.
 
-### 16.3. Mô phỏng decommission
+### 16.3. Simulate Decommission
 
-1. Tạo reassignment plan di chuyển replica khỏi broker thử nghiệm.
-2. Kiểm tra disk headroom và rack placement của broker đích.
-3. Execute từng batch nhỏ.
-4. Theo dõi replica lag, disk/network và client SLO.
-5. Verify reassignment hoàn tất và broker cũ không còn replica.
-6. Shutdown/unregister theo version/runbook của lab.
+1. Generate a reassignment plan moving replicas off the test broker.
+2. Check disk headroom and rack placement on destination brokers.
+3. Execute in small batches.
+4. Monitor replica lag, disk/network, and client SLOs.
+5. Verify reassignment finishes and the old broker holds zero replicas.
+6. Shut down/unregister according to your lab version/runbook.
 
-### 16.4. Bảng kết quả
+### 16.4. Results Table
 
-| Chỉ số | Baseline | Broker down | Recovery complete |
+| Metric | Baseline | Broker down | Recovery complete |
 |---|---:|---:|---:|
-| Produce MiB/s | Ghi số đo | Ghi số đo | Ghi số đo |
-| Produce p99 latency | Ghi số đo | Ghi số đo | Ghi số đo |
-| Consumer lag max | Ghi số đo | Ghi số đo | Ghi số đo |
-| Offline partitions | Ghi số đo | Ghi số đo | Ghi số đo |
-| Under-replicated partitions | Ghi số đo | Ghi số đo | Ghi số đo |
-| Disk free trên broker còn lại | Ghi số đo | Ghi số đo | Ghi số đo |
-| Network peak | Ghi số đo | Ghi số đo | Ghi số đo |
-| Service recovery time | Không áp dụng | Ghi số đo | Không áp dụng |
-| RF restoration time | Không áp dụng | Đang phục hồi | Ghi số đo |
+| Produce MiB/s | Record value | Record value | Record value |
+| Produce p99 latency | Record value | Record value | Record value |
+| Max consumer lag | Record value | Record value | Record value |
+| Offline partitions | Record value | Record value | Record value |
+| Under-replicated partitions | Record value | Record value | Record value |
+| Free disk on surviving brokers | Record value | Record value | Record value |
+| Network peak | Record value | Record value | Record value |
+| Service recovery time | N/A | Record value | N/A |
+| RF restoration time | N/A | Recovering | Record value |
 
-Ghi Kafka version, broker hardware, RF, min ISR, workload và cách dừng broker. Không điền số giả định vào báo cáo lab.
+Record Kafka version, broker hardware, RF, min ISR, workload, and broker shutdown method. Do not enter hypothetical values in lab reports.
 
 ## 17. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Producer nhận `NotEnoughReplicas` | ISR thấp hơn min ISR | Khôi phục broker/replica, kiểm tra disk/network và ISR; không hạ min ISR tùy tiện |
-| Partition offline sau broker loss | Không còn replica đủ điều kiện làm leader | Kiểm tra replica logs/ISR và runbook phục hồi; cân nhắc RPO trước mọi lựa chọn unclean |
-| Broker còn lại CPU cao sau failover | Leader traffic và request chuyển dồn | Kiểm tra leader skew, request handler và partition placement |
-| Consumer lag tăng mạnh | Fetch chuyển broker, rebalance hoặc processing bottleneck | Theo dõi lag theo partition, fetch latency và downstream pool |
-| Reassignment rất chậm | Throttle thấp, network/disk bận hoặc broker đích yếu | Đo effective replication rate, điều chỉnh batch/throttle và target placement |
-| Disk broker đích gần đầy | Capacity plan thiếu replica rebuild reserve | Dừng batch tiếp theo, thêm disk/broker hoặc đổi target placement |
-| ISR không phục hồi sau broker restart | Replica lag, log directory lỗi hoặc network không ổn định | Xem broker logs, replica fetcher và disk health |
-| Broker quay lại nhưng leader không cân bằng | Leader vẫn ở replica khác hoặc preferred election chưa chạy | Kiểm tra leader distribution; rebalance có kiểm soát sau khi ISR khỏe |
-| Mất quorum KRaft khi bảo trì broker | Combined role hoặc controller voter tập trung | Kiểm tra voter placement/majority; dừng maintenance tiếp theo |
-| Reassignment làm client p99 tăng | Rebuild traffic tranh network/disk/request capacity | Throttle/chia batch, giảm tốc độ và theo dõi SLO |
-| Một rack failure làm mất nhiều replica | Rack awareness hoặc placement không đúng | Kiểm tra `broker.rack` và assignment, thiết kế lại failure domain |
+| Producer receives `NotEnoughReplicas` | ISR is below min ISR | Restore broker/replica, inspect disk/network and ISR; do not arbitrarily lower min ISR |
+| Offline partition after broker loss | No eligible replica left to elect leader | Check replica logs/ISR and recovery runbook; weigh RPO before any unclean election |
+| Surviving broker has high CPU after failover | Leader traffic and requests shifted onto it | Check leader skew, request handlers, and partition placement |
+| Consumer lag spikes | Fetches shifted brokers, rebalances, or processing bottlenecks | Track per-partition lag, fetch latency, and downstream pools |
+| Reassignment runs very slowly | Low throttle, busy network/disk, or weak target broker | Measure effective replication rate; tune batching/throttle and target placement |
+| Target broker disk nearly full | Capacity plan lacked replica rebuild reserve | Pause next batch, add disk/brokers, or change target placement |
+| ISR does not recover after broker restart | Replica lag, faulty log directory, or unstable network | Check broker logs, replica fetchers, and disk health |
+| Broker returns but leaders stay unbalanced | Leaders remain on other replicas or preferred election has not run | Inspect leader distribution; rebalance carefully after ISRs stabilize |
+| Loss of KRaft quorum during broker maintenance | Combined role or concentrated controller voters | Check voter placement/majority; halt further maintenance |
+| Reassignment spikes client p99 latency | Rebuild traffic contends for network/disk/request capacity | Throttle/batch, reduce speed, and watch SLOs |
+| Single rack failure loses multiple replicas | Incorrect rack awareness or placement | Check `broker.rack` and assignments; redesign failure domains |
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] Failure scenario được định nghĩa: process, host, rack/zone và maintenance.
-- [ ] Có SLO throughput/latency/lag trong trạng thái N-1.
-- [ ] Broker capacity được đo với RF, acks, compression và workload production-like.
-- [ ] N-1 CPU/request/network capacity đủ cho workload mục tiêu.
-- [ ] Disk headroom đủ chứa replica rebuild và safety reserve.
-- [ ] Disk IOPS/latency đủ khi append, fetch, compaction và reassignment cùng chạy.
-- [ ] Producer dùng `acks`/idempotence phù hợp; min ISR không thấp hơn durability policy.
-- [ ] RF và ISR được xác minh theo partition.
-- [ ] Replica placement phân tán qua rack/zone theo failure target.
-- [ ] Controller quorum có majority sau một controller/node failure.
-- [ ] Combined-role failure được tính cả data plane và control plane.
-- [ ] Có reassignment plan, lưu assignment cũ và verify trước decommission.
-- [ ] Reassignment throttle có ngân sách và người theo dõi.
-- [ ] Maintenance chỉ tiến hành khi cluster khỏe; từng node một theo failure domain.
-- [ ] Không bắt đầu maintenance tiếp theo khi ISR/RF chưa phục hồi.
-- [ ] Có dashboard broker, replica, consumer, disk, network và KRaft quorum.
-- [ ] Đã diễn tập broker loss, broker restart, rack failure phù hợp và decommission.
-- [ ] Báo cáo tách service recovery time và full redundancy restoration time.
+- [ ] Failure scenarios defined: process, host, rack/zone, and maintenance.
+- [ ] N-1 throughput/latency/lag SLOs documented.
+- [ ] Broker capacity measured with production-like RF, acks, compression, and workload.
+- [ ] N-1 CPU/request/network capacity sufficient for target workload.
+- [ ] Disk headroom sufficient for replica rebuilds and safety reserves.
+- [ ] Disk IOPS/latency adequate when appends, fetches, compaction, and reassignment run concurrently.
+- [ ] Producers use appropriate `acks`/idempotence; min ISR is not below durability policy.
+- [ ] RF and ISR verified per partition.
+- [ ] Replica placement distributed across racks/zones matching failure targets.
+- [ ] Controller quorum retains majority after one controller/node failure.
+- [ ] Combined-role failures account for both data plane and control plane.
+- [ ] Reassignment plan prepared, old assignments saved, and verified before decommission.
+- [ ] Reassignment throttles budgeted and actively monitored.
+- [ ] Maintenance runs only when the cluster is healthy; one node at a time by failure domain.
+- [ ] Next maintenance step waits until ISR/RF has recovered.
+- [ ] Dashboards cover brokers, replicas, consumers, disk, network, and KRaft quorum.
+- [ ] Tested broker loss, broker restart, applicable rack failures, and decommissioning.
+- [ ] Reports separate service recovery time from full redundancy restoration time.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. N-1 capacity khác với việc cluster còn N-1 broker như thế nào?
-2. Vì sao producer có thể tiếp tục ghi sau khi một broker lỗi với RF=3/min ISR=2?
-3. `acks=all` và `min.insync.replicas` phối hợp ra sao?
-4. Vì sao service recovered không đồng nghĩa RF đã được phục hồi?
-5. Cách ước lượng disk replica bị mất khi một broker trong cluster cân bằng bị lỗi?
-6. Vì sao tổng free disk lớn vẫn chưa chắc đủ cho reassignment?
-7. Cách ước lượng network throughput cần để rebuild replica trong một maintenance window?
-8. Vì sao cần đo capacity từng broker thay vì chỉ tổng cluster?
-9. `broker.rack` và rack-aware assignment bảo vệ failure domain như thế nào?
-10. Controller quorum 3 và 5 voter chịu được bao nhiêu voter failure?
-11. Vì sao combined broker/controller role làm maintenance phức tạp hơn?
-12. Khác biệt giữa restart tạm thời và decommission vĩnh viễn?
-13. Các bước chính khi dùng partition reassignment để di chuyển replica?
-14. Vì sao cần throttle reassignment và theo dõi client SLO?
-15. Khi nào được phép bắt đầu bảo trì broker tiếp theo?
+1. How does N-1 capacity differ from simply having N-1 brokers alive in the cluster?
+2. Why can producers continue writing after one broker fails under RF=3 and min ISR=2?
+3. How do `acks=all` and `min.insync.replicas` interact?
+4. Why does "service recovered" not imply RF has been restored?
+5. How do you estimate lost replica disk when one broker in a balanced cluster fails?
+6. Why does large total free disk across the cluster not guarantee reassignment will succeed?
+7. How do you estimate network throughput needed to rebuild replicas within a maintenance window?
+8. Why must capacity be measured per broker rather than only cluster-wide?
+9. How do `broker.rack` and rack-aware assignment protect failure domains?
+10. How many voter failures can 3-voter and 5-voter controller quorums tolerate?
+11. Why do combined broker/controller roles complicate maintenance?
+12. What is the difference between a temporary restart and a permanent decommission?
+13. What are the main steps when using partition reassignment to move replicas?
+14. Why must reassignment be throttled while monitoring client SLOs?
+15. When is it safe to proceed to maintaining the next broker?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Basic Operations](https://kafka.apache.org/43/operations/basic-kafka-operations/): graceful shutdown, partition reassignment, leader balance và broker operations.
-- [Apache Kafka — KRaft Operations](https://kafka.apache.org/43/operations/kraft/): controller quorum, voter majority và failure tolerance.
-- [Apache Kafka — Broker Configs](https://kafka.apache.org/43/configuration/broker-configs/): `min.insync.replicas`, `broker.rack` và broker resource settings.
-- [Apache Kafka — Topic Configs](https://kafka.apache.org/43/configuration/topic-configs/): replication-related và retention settings ở topic scope.
-- [Apache Kafka 4.4 — Basic Operations](https://kafka.apache.org/44/operations/basic-kafka-operations/): cordon và decommission broker/log directory trên release hỗ trợ.
+- [Apache Kafka — Basic Operations](https://kafka.apache.org/43/operations/basic-kafka-operations/): graceful shutdown, partition reassignment, leader balance, and broker operations.
+- [Apache Kafka — KRaft Operations](https://kafka.apache.org/43/operations/kraft/): controller quorum, voter majority, and failure tolerance.
+- [Apache Kafka — Broker Configs](https://kafka.apache.org/43/configuration/broker-configs/): `min.insync.replicas`, `broker.rack`, and broker resource settings.
+- [Apache Kafka — Topic Configs](https://kafka.apache.org/43/configuration/topic-configs/): replication-related and retention settings at topic scope.
+- [Apache Kafka 4.4 — Basic Operations](https://kafka.apache.org/44/operations/basic-kafka-operations/): broker and log directory cordon and decommission on supported releases.
 
-> Capacity planning khi mất broker phải kiểm tra đồng thời service continuity và redundancy restoration. RF/ISR giúp giữ partition khả dụng; N-1 CPU, disk, network headroom và replica placement quyết định cluster có tiếp tục đạt SLO và phục hồi đủ bản sao trước sự cố tiếp theo hay không.
+> Capacity planning for broker loss must evaluate both service continuity and redundancy restoration. RF/ISR keeps partitions available; N-1 CPU, disk, network headroom, and replica placement determine whether the cluster continues meeting SLOs and restores full copies before the next incident occurs.

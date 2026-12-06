@@ -1,133 +1,133 @@
-# Changelog, thông báo thay đổi và hướng dẫn chuyển phiên bản
+# Changelog, Change Notices, and Migration Guides
 
-Một API có thể được triển khai thành công nhưng vẫn gây sự cố cho người tích hợp nếu nhà cung cấp không nói rõ **đã thay đổi gì, ai bị ảnh hưởng và phải sửa client thế nào**. Ví dụ, phiên bản mới của `GET /orders` chuyển từ phân trang `page/size` sang `cursor`; phía server hoạt động bình thường nhưng ứng dụng di động cũ vẫn trông đợi `totalPages`, dẫn đến danh sách trống hoặc lặp đơn hàng. Một thông báo chung chung "API đã được cải thiện" không giúp đối tác phát hiện và sửa lỗi trước ngày chuyển đổi.
+An API can be deployed successfully and still cause incidents for integrators if the provider does not clearly communicate **what changed, who is affected, and how clients must be updated**. For example, a new version of `GET /orders` switches from `page/size` pagination to `cursor`; the server works properly, yet legacy mobile apps still expect `totalPages`, resulting in empty lists or duplicated orders. A vague notice like "the API has been improved" does not help partners detect and fix issues before the cutover date.
 
-Trong chương **Tài liệu và trải nghiệm** của module **INTEGRATION_API_REST**, bài học kết nối thiết kế hợp đồng REST (resource, URI, phương thức, mã trạng thái HTTP, OpenAPI, xác thực, phân quyền, phân trang, idempotency và xử lý lỗi) với ba tài liệu dành cho người tích hợp:
+Within the **Documentation and Developer Experience** chapter of the **INTEGRATION_API_REST** module, this lesson connects REST contract design (resources, URIs, HTTP methods and status codes, OpenAPI, authentication, authorization, pagination, idempotency, and error handling) with three integrator-facing deliverables:
 
-- **Changelog:** lịch sử thay đổi có cấu trúc, theo phiên bản và phạm vi ảnh hưởng.
-- **Thông báo thay đổi:** thông điệp có thời điểm, đối tượng nhận, mức độ khẩn cấp và hành động cần thực hiện.
-- **Hướng dẫn chuyển phiên bản (migration guide):** quy trình cụ thể, có ví dụ request/response, code, kiểm thử và cách xác minh hoàn tất.
+- **Changelog:** structured change history organized by version and scope of impact.
+- **Change notice:** timely communication naming the target audience, urgency, and required action.
+- **Migration guide:** a concrete procedure with request/response examples, code, tests, and completion verification.
 
-Ba thành phần bổ sung cho nhau. Một changelog đầy đủ chưa thay thế được việc gửi thông báo đúng lúc; một thông báo có deadline chưa đủ nếu thiếu cách chuyển mã nguồn và dữ liệu.
+These three deliverables complement each other. A thorough changelog does not replace a timely notice; a notice with a deadline is insufficient without instructions for migrating code and data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân loại thay đổi REST API theo mức độ tương thích với client và dữ liệu đã tồn tại.
-2. Viết changelog có tác động, phiên bản, endpoint, thay đổi hợp đồng, trạng thái vòng đời và đường dẫn tài liệu.
-3. Lập kế hoạch thông báo, deprecation và sunset cho các nhóm consumer khác nhau.
-4. Soạn migration guide có ví dụ HTTP và Java/Spring, thứ tự thao tác, kiểm thử hồi quy, tiêu chí chuyển đổi và phương án khôi phục.
-5. Áp dụng OpenAPI diff, consumer contract tests, các tiêu chí kiểm tra trong CI và telemetry sử dụng phiên bản.
-6. Phân biệt việc **deploy phiên bản server mới** với việc **consumer đã chuyển sang hợp đồng mới**.
+1. Classify REST API changes by compatibility with existing clients and persisted data.
+2. Write changelogs capturing impact, version, endpoints, contract deltas, lifecycle state, and documentation links.
+3. Plan announcements, deprecation, and sunset timelines for different consumer groups.
+4. Author migration guides with HTTP and Java/Spring examples, execution order, regression tests, cutover criteria, and rollback options.
+5. Apply OpenAPI diffs, consumer contract tests, CI checks, and version-usage telemetry.
+6. Distinguish **deploying a new server version** from **consumers having migrated to the new contract**.
 
-## 2. Phân biệt ba sản phẩm tài liệu
+## 2. Distinguishing the Three Documentation Artifacts
 
-| Tài liệu | Trả lời câu hỏi | Đơn vị tổ chức | Khi nào cần cập nhật? |
+| Artifact | Question answered | Organizational unit | When to update? |
 |---|---|---|---|
-| **Changelog** | "Từ bản trước tới bản này, hành vi công khai nào đã đổi?" | Theo release, ngày và nhóm thay đổi | Mỗi lần phát hành hoặc thay đổi hợp đồng có ý nghĩa |
-| **Thông báo thay đổi** | "Tôi có bị ảnh hưởng không? Phải làm gì trước khi nào?" | Theo thay đổi/campaign và nhóm consumer | Trước, trong và sau thay đổi có tác động |
-| **Migration guide** | "Tôi sửa request, response, SDK, dữ liệu và test ra sao?" | Theo đường chuyển V1 → V2 hoặc tính năng thay thế | Trước khi bắt đầu yêu cầu consumer chuyển đổi |
+| **Changelog** | "From the previous release to this one, what public behavior changed?" | By release, date, and change category | On every release or meaningful contract change |
+| **Change notice** | "Am I impacted? What must I do and by when?" | By change/campaign and consumer group | Before, during, and after impactful changes |
+| **Migration guide** | "How do I update requests, responses, SDKs, data, and tests?" | By V1 → V2 path or replacement feature | Before asking consumers to migrate |
 
-Ví dụ, khi thay `GET /v1/orders?page=0&size=20` bằng `GET /v2/orders?limit=20&cursor=...`:
+For example, when replacing `GET /v1/orders?page=0&size=20` with `GET /v2/orders?limit=20&cursor=...`:
 
-- **Changelog** ghi rằng V2 bổ sung cursor pagination, `totalPages` không còn trong contract V2 và V1 được lên kế hoạch ngừng cung cấp.
-- **Thông báo** nêu ai đang gọi V1, mốc thời gian hỗ trợ, rủi ro nếu không chuyển và địa chỉ hướng dẫn.
-- **Migration guide** cung cấp ánh xạ tham số, JSON trước/sau, ví dụ lặp trang, lỗi cursor, checklist test và cách vận hành khi có hai phiên bản đồng thời.
+- **Changelog** records that V2 adds cursor pagination, `totalPages` is absent from the V2 contract, and V1 is scheduled for retirement.
+- **Change notice** identifies who is calling V1, support milestones, risks of not migrating, and the guide URL.
+- **Migration guide** provides parameter mapping, before/after JSON, pagination loop examples, cursor errors, a test checklist, and dual-running guidance.
 
-Một API tài liệu tốt còn có **reference documentation** (OpenAPI/endpoint reference) mô tả trạng thái hiện tại. Changelog và migration guide giải thích *sự khác biệt theo thời gian* mà reference hiện tại thường không thể hiện.
+Good API documentation also includes **reference documentation** (OpenAPI/endpoint reference) describing the current state. Changelogs and migration guides explain *differences over time* that a current-state reference typically cannot convey.
 
-### 2.1. Phân biệt phát hành ứng dụng và phát hành API
+### 2.1. Distinguishing Application Releases from API Releases
 
-Một bản build service mới có thể chỉ sửa SQL index, tăng tốc response mà không đổi contract. Ngược lại, thay rule phân quyền hoặc giới hạn rate limit có thể thay đổi trải nghiệm client ngay cả khi URI và JSON schema giữ nguyên.
+A new service build might only add a SQL index, speeding up responses without altering the contract. Conversely, changing an authorization rule or rate limit can alter the client experience even when URIs and JSON schemas remain unchanged.
 
-Không đồng nhất:
+Do not conflate:
 
 ```text
 Build version:        orders-service 3.8.14
-API contract version: v1 hoặc v2
+API contract version: v1 or v2
 SDK version:          java-client 2.4.0
 Database schema:      migration 028
 Consumer version:     mobile-app 5.1
 ```
 
-Changelog dành cho người tích hợp nên nhấn mạnh **hành vi/hợp đồng mà consumer nhìn thấy**; release notes nội bộ có thể liệt kê build, commit, deployment và thay đổi vận hành. Nếu dự án dùng Semantic Versioning, ghi rõ **đối tượng đang được version hóa** và chính sách của sản phẩm. Tăng major version thường báo hiệu thay đổi không tương thích nhưng không tự khiến client an toàn, cũng không chứng minh mọi thay đổi trong minor đều tương thích về ngữ nghĩa.
+Integrator-facing changelogs should highlight **consumer-visible behavior and contract changes**; internal release notes can list builds, commits, deployments, and operational changes. If a project uses Semantic Versioning, specify **what is being versioned** and the product's policy. Incrementing a major version signals incompatible changes, yet does not automatically make clients safe—nor does a minor bump guarantee semantic compatibility.
 
-## 3. Phân loại thay đổi theo khả năng tương thích
+## 3. Classifying Changes by Compatibility
 
-### 3.1. "Không đổi URI" vẫn có thể là breaking change
+### 3.1. "Unchanged URI" Can Still Be a Breaking Change
 
-Cần đánh giá cả **request, response, HTTP status/header, security, semantics và dữ liệu phía sau**.
+Evaluate **requests, responses, HTTP statuses/headers, security, semantics, and backing data** together.
 
-| Thay đổi | Tác động điển hình | Câu hỏi phải kiểm tra |
+| Change | Typical impact | Questions to verify |
 |---|---|---|
-| Thêm endpoint mới | Thường additive | Client mới có gọi khi vẫn còn server V1 không hỗ trợ không? |
-| Thêm field tùy chọn vào JSON response | Có thể tương thích | Client cũ có bỏ qua unknown properties hay dùng strict decoder? |
-| Thêm request field tùy chọn | Có thể tương thích | Giá trị mặc định của request cũ có giữ nguyên ý nghĩa không? |
-| Biến request field tùy chọn thành bắt buộc | Breaking | Những client cũ không gửi field sẽ nhận `400/422`? |
-| Xóa/đổi tên field hoặc đổi kiểu JSON | Breaking | Client có deserialize sai hoặc mất dữ liệu không? |
-| Thêm giá trị enum `RETURNING` | Có rủi ro breaking | SDK dùng exhaustive switch, enum strict hay validator đóng không? |
-| Đổi `200 OK` sang `202 Accepted` | Có thể breaking | Client có đang coi request đồng bộ đã hoàn thành không? |
-| Đổi `GET /orders?page=...` sang cursor | Breaking nếu thay tại chỗ | Client có phụ thuộc page number, `totalElements`, `totalPages`? |
-| Thay `404` bằng `403` hoặc đổi error body | Có thể breaking | UI/retry logic có rẽ nhánh theo status/problem code không? |
-| Thay scope `orders:read` bằng scope khác | Có thể breaking | Token cũ có còn được chấp nhận trong giai đoạn chuyển đổi? |
-| Thêm `429` hoặc thay chính sách giới hạn | Có thể gây lỗi chức năng | Client có xử lý `Retry-After`, backoff và budget đúng không? |
-| Thay thời hạn `Idempotency-Key` | Có thể breaking | Retry của client sau timeout có thể tạo trùng effect không? |
-| Thay mặc định sort/filter | Có thể breaking dù JSON không đổi | Client có dựa vào thứ tự hoặc tập kết quả trước đây không? |
-| Đổi cache headers/ETag semantics | Có thể breaking | Client có lưu dữ liệu quá hạn hoặc gửi `If-Match` sai không? |
-| Thêm trường DB nullable | Thường có thể rollout an toàn | Bản V1/V2 cùng đọc/ghi được dữ liệu qua mixed deployment không? |
-| Xóa cột, đổi enum dữ liệu ngay | Nguy hiểm cho rollback | Worker và binary cũ có đọc được record do V2 ghi không? |
+| Add a new endpoint | Usually additive | Will new clients call it while V1 servers without it are still deployed? |
+| Add an optional field to a JSON response | Potentially compatible | Do old clients ignore unknown properties or use strict decoders? |
+| Add an optional request field | Potentially compatible | Do old requests' defaults retain the same meaning? |
+| Turn an optional request field into required | Breaking | Will old clients omitting the field get `400/422`? |
+| Remove/rename a field or change its JSON type | Breaking | Will clients fail deserialization or lose data? |
+| Add enum value `RETURNING` | Breaking risk | Do SDKs use exhaustive switches, strict enums, or closed validators? |
+| Change `200 OK` to `202 Accepted` | Potentially breaking | Do clients assume the synchronous request has already completed? |
+| Change `GET /orders?page=...` to cursor | Breaking if changed in place | Do clients rely on page numbers, `totalElements`, `totalPages`? |
+| Change `404` to `403` or alter error body | Potentially breaking | Does UI/retry logic branch on status or problem code? |
+| Replace scope `orders:read` with another scope | Potentially breaking | Will old tokens remain accepted during the transition window? |
+| Add `429` or tighten rate limits | May cause functional failures | Do clients handle `Retry-After`, backoff, and budgets correctly? |
+| Change `Idempotency-Key` retention window | Potentially breaking | Could client retries after timeouts produce duplicate effects? |
+| Change default sort or filter | Potentially breaking despite identical JSON | Did clients depend on previous ordering or result sets? |
+| Change cache headers or ETag semantics | Potentially breaking | Might clients cache stale data or send mismatched `If-Match`? |
+| Add a nullable DB column | Usually safe to roll out | Can V1 and V2 read/write cleanly during mixed deployment? |
+| Drop column or mutate enum data immediately | Dangerous on rollback | Can old workers and binaries read records written by V2? |
 
-"Thường" và "có thể" là chủ ý: tính tương thích phụ thuộc **consumer thực tế và hợp đồng đã công bố**. Ví dụ, JSON cho phép thêm field nhưng Java client có thể bật `FAIL_ON_UNKNOWN_PROPERTIES`. Vì thế phải kết hợp schema diff với kiểm thử consumer.
+"Usually" and "potentially" are deliberate: compatibility depends on **actual consumers and published contracts**. For instance, JSON allows adding fields, yet a Java client might enable `FAIL_ON_UNKNOWN_PROPERTIES`. Therefore, combine schema diffs with consumer testing.
 
-### 3.2. Các chiều tương thích cần công bố
+### 3.2. Compatibility Dimensions to Publish
 
-Đánh giá riêng từng chiều:
+Evaluate each dimension separately:
 
 ```text
-Client V1 ─request cũ─> Server V2    (backward compatibility)
-Client V2 ─request mới─> Server V1    (forward compatibility khi mixed-version)
-Server V1 ─đọc─> dữ liệu do V2 ghi
-Server V2 ─đọc─> dữ liệu do V1 ghi
-Worker/SDK cũ ─đọc─> message do producer mới phát
+Client V1 ─old request─> Server V2     (backward compatibility)
+Client V2 ─new request─> Server V1     (forward compatibility during mixed-version)
+Server V1 ─reads─> data written by V2
+Server V2 ─reads─> data written by V1
+Old worker/SDK ─reads─> message emitted by new producer
 ```
 
-Một release có thể **backward-compatible với client** nhưng không tương thích với dữ liệu rollback: chẳng hạn server V2 vẫn nhận request V1, song bắt đầu ghi enum mà V1 không hiểu. Trong tài liệu thay đổi, nói rõ phạm vi cam kết; không chỉ gắn một nhãn "non-breaking" chung cho mọi hệ thống.
+A release can be **backward-compatible with clients** yet incompatible with data rollback: for example, server V2 still accepts V1 requests, yet begins persisting an enum V1 cannot parse. In change documentation, state the exact scope of commitment rather than slapping a generic "non-breaking" label across the whole system.
 
-### 3.3. Thay đổi bảo mật cần truyền đạt cẩn thận
+### 3.3. Security Changes Require Careful Communication
 
-Nâng tiêu chuẩn xác thực, thay scope, xoay JWT/JWKS hoặc sửa lỗ hổng phân quyền có thể buộc consumer đổi cấu hình. Đừng trì hoãn vá lỗ hổng nghiêm trọng chỉ vì đang theo lịch deprecation thông thường; cần cơ chế thông báo bảo mật với thời hạn phù hợp. Nhưng cũng không công bố thông tin khai thác chi tiết hoặc bí mật truy cập trong changelog công khai.
+Upgrading authentication standards, changing scopes, rotating JWT/JWKS, or patching authorization flaws may force consumers to change configuration. Never delay fixing critical vulnerabilities just to follow a routine deprecation schedule; maintain a security notification channel with appropriate timelines. At the same time, avoid publishing exploit details or access secrets in a public changelog.
 
-Ví dụ thông tin đủ hành động: "Từ ngày X, endpoint export yêu cầu scope `reports:export`; hãy cấp lại quyền cho service account theo hướng dẫn Y." Tránh đưa access token thật, secret hoặc cấu hình tenant cụ thể vào bài public.
+Actionable example: "Effective date X, the export endpoint requires scope `reports:export`; please re-grant permissions to service accounts per guide Y." Avoid putting real access tokens, secrets, or tenant-specific configs in public posts.
 
-## 4. Dữ liệu tối thiểu của một bản ghi thay đổi
+## 4. Minimum Data in a Change Record
 
-Trước khi viết văn, lập **change record** để mọi kênh dùng cùng một sự thật.
+Before writing prose, create a **change record** so every channel shares a single source of truth.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `change_id` | Mã duy nhất để trao đổi giữa phát triển, tài liệu, hỗ trợ và vận hành |
-| `release_date` và `release_version` | Khi nào và phiên bản nào chứa thay đổi |
-| `api_version` / `environment` | V1 hay V2; sandbox, staging, production |
+| `change_id` | Unique ID shared across engineering, docs, support, and operations |
+| `release_date` and `release_version` | When and in which version the change ships |
+| `api_version` / `environment` | V1 or V2; sandbox, staging, production |
 | `change_type` | Added, Changed, Deprecated, Removed, Fixed, Security… |
-| `affected_endpoints` | URI template, method, media type và component liên quan |
-| `before/after` | Điểm khác biệt của request, response, status, header, semantics |
-| `compatibility` | Tương thích hay breaking, chiều nào và điều kiện nào |
-| `impacted_consumers` | SDK, đối tác, tenant, nhóm ứng dụng hoặc use case |
-| `required_action` | Consumer có phải sửa code/cấu hình/dữ liệu không? |
-| `milestones` | Ngày thông báo, deprecation, khóa tính năng cũ, sunset |
-| `migration_guide` | URL hướng dẫn chuyển đổi, ví dụ và công cụ |
-| `verification` | Cách consumer biết mình đã chuyển xong |
+| `affected_endpoints` | URI templates, methods, media types, and related components |
+| `before/after` | Differences in requests, responses, statuses, headers, semantics |
+| `compatibility` | Compatible or breaking, along which dimensions and conditions |
+| `impacted_consumers` | SDKs, partners, tenants, application groups, or use cases |
+| `required_action` | Must consumers change code, config, or data? |
+| `milestones` | Announcement, deprecation, legacy lock-down, and sunset dates |
+| `migration_guide` | URL for migration guide, examples, and tooling |
+| `verification` | How consumers confirm their migration is complete |
 | `rollout_status` | Planned, Canary, Available, Deprecated, Retired |
-| `owner/support` | Đội chịu trách nhiệm, đường liên hệ và escalation |
+| `owner/support` | Responsible team, contact paths, and escalation |
 
-Ngày tháng phải có **múi giờ/UTC** và áp dụng nhất quán. "Tháng sau" hoặc "cuối quý" có thể khiến các đối tác ở múi giờ khác hiểu sai. Nếu ngày chưa được phê duyệt, ghi "dự kiến" thay vì trình bày như một cam kết không thể thay đổi.
+Dates must include **time zones/UTC** and be formatted consistently. "Next month" or "end of quarter" misleads partners in different time zones. If a date is not yet approved, mark it "tentative" instead of presenting it as a fixed commitment.
 
-Cần phân biệt **ngày có mặt V2**, **ngày V1 bị đánh dấu deprecated** và **ngày V1 thực sự ngừng trả lời**. Đây có thể là ba mốc cách nhau nhiều tháng.
+Distinguish **the date V2 becomes available**, **the date V1 is marked deprecated**, and **the date V1 stops responding**. These may be three milestones separated by months.
 
-## 5. Viết changelog dễ quét và có thể kiểm chứng
+## 5. Writing a Scannable and Verifiable Changelog
 
-Một cấu trúc tham khảo là nhóm theo release và loại thay đổi:
+A reference structure groups entries by release and change category:
 
 ```markdown
 # API Changelog
@@ -135,20 +135,20 @@ Một cấu trúc tham khảo là nhóm theo release và loại thay đổi:
 ## [v2.0] - 2027-01-15
 
 ### Added
-- GET /api/v2/orders hỗ trợ cursor pagination bằng
-  \`limit\` và \`cursor\`; phản hồi có \`items\`, \`hasNext\`, \`nextCursor\`.
+- GET /api/v2/orders supports cursor pagination via
+  \`limit\` and \`cursor\`; responses include \`items\`, \`hasNext\`, \`nextCursor\`.
 
 ### Changed
-- Danh sách orders V2 không có \`page\`, \`totalPages\`.
-- Cursor của V2 chỉ hợp lệ với filter và sort đã tạo ra nó.
+- V2 order lists omit \`page\` and \`totalPages\`.
+- V2 cursors are valid only for the exact filters and sort that produced them.
 
 ### Deprecated
-- GET /api/v1/orders vẫn hoạt động nhưng sẽ ngừng hỗ trợ
-  theo lịch công bố.
+- GET /api/v1/orders remains operational but will be retired
+  per the published schedule.
 
 ### Action required
-- Consumer đang sử dụng \`page\`/\`size\` và \`totalPages\`
-  cần chuyển sang lặp bằng \`nextCursor\` trước 2027-07-01.
+- Consumers relying on \`page\`/\`size\` and \`totalPages\`
+  must migrate to iterating via \`nextCursor\` before 2027-07-01.
 
 ### Links
 - Migration: https://docs.example.invalid/migrations/orders-v2
@@ -156,56 +156,56 @@ Một cấu trúc tham khảo là nhóm theo release và loại thay đổi:
 - Support: https://docs.example.invalid/support
 ```
 
-Các URL `example.invalid` là **địa chỉ minh họa, không phải tài liệu thật**. Changelog công khai không nên chứa ID tenant, tên khách hàng, token, thông tin nội bộ về sự cố chưa được công bố hay payload nhạy cảm.
+The `example.invalid` URLs are **illustrative addresses, not real documentation**. Public changelogs must never include tenant IDs, customer names, tokens, undisclosed internal incident details, or sensitive payloads.
 
-### 5.1. Viết theo tác động thay vì tên task nội bộ
+### 5.1. Write by Impact Rather Than Internal Task Names
 
-So sánh:
+Compare:
 
-| Mơ hồ, khó hành động | Có ích cho consumer |
+| Vague, hard to act on | Useful to consumers |
 |---|---|
-| "Refactor order pagination" | "V2 thay `page/size` bằng `limit/cursor`; `totalPages` không còn. Client phải duyệt `nextCursor`." |
-| "Improve auth" | "Endpoint export yêu cầu scope `reports:export`; token cũ thiếu scope nhận `403`." |
-| "Update errors" | "Lỗi validation trả `application/problem+json` với `status=422` và `errors[]`; không còn field `message` ở V2." |
-| "Fix retry bug" | "Request `POST /payments` gửi lại cùng `Idempotency-Key` và payload sẽ nhận kết quả đã lưu; khóa dùng lại với payload khác bị từ chối." |
+| "Refactor order pagination" | "V2 replaces `page/size` with `limit/cursor`; `totalPages` is removed. Clients must iterate using `nextCursor`." |
+| "Improve auth" | "Export endpoint now requires scope `reports:export`; old tokens lacking this scope receive `403`." |
+| "Update errors" | "Validation errors return `application/problem+json` with `status=422` and `errors[]`; V2 drops the `message` field." |
+| "Fix retry bug" | "Resending `POST /payments` with the same `Idempotency-Key` and payload returns the stored outcome; reusing the key with a different payload is rejected." |
 
-Người đọc cần biết **trạng thái trước/sau, hành động sửa và cách thử**. Mã issue hoặc commit có thể bổ sung để truy vết nhưng không thay cho phần mô tả tác động.
+Readers need **before/after states, remediation steps, and how to test**. Issue IDs or commits can supplement for traceability, but never replace the impact description.
 
-### 5.2. Khi nào nên tách release notes và changelog?
+### 5.2. When to Separate Release Notes from the Changelog?
 
-Changelog là lịch sử ổn định theo phiên bản. Release notes có thể giải thích sâu hơn về mục tiêu, migration risk, rollout theo vùng/tenant, thay đổi SDK và quyết định vận hành. Nếu sản phẩm công khai nhiều API, có thể xuất bản changelog tổng kèm bộ lọc theo service/nhóm endpoint. Luôn có một **nguồn sự thật** để tránh website nói tháng Sáu, email nói tháng Bảy và HTTP header nói mốc khác.
+A changelog is a stable version-by-version history. Release notes can elaborate on goals, migration risks, regional/tenant rollouts, SDK updates, and operational decisions. If a product exposes multiple APIs, publish a unified changelog with filters by service or endpoint group. Always maintain a single **source of truth** so the website does not say June while emails say July and HTTP headers advertise another date.
 
-## 6. Chính sách vòng đời: Available → Deprecated → Retired
+## 6. Lifecycle Policy: Available → Deprecated → Retired
 
-Một thay đổi lớn cần có lifecycle rõ:
+Major changes need a clear lifecycle:
 
 ```mermaid
 flowchart LR
     A["V2 available"] --> B["V1 deprecated"]
     B --> C["Migration window"]
-    C --> D{"Consumer còn dùng V1?"}
-    D -->|"Có"| E["Nhắc nhở / hỗ trợ / xét gia hạn"]
+    C --> D{"Consumers still on V1?"}
+    D -->|"Yes"| E["Remind / assist / consider extension"]
     E --> D
-    D -->|"Đã xử lý, đủ điều kiện"| F["V1 retired"]
+    D -->|"Resolved, criteria met"| F["V1 retired"]
 ```
 
-**Deprecation** báo rằng endpoint/hành vi cũ vẫn có thể hoạt động nhưng không còn là lựa chọn nên tích hợp mới và đang được lên kế hoạch thay thế. **Sunset/retirement** là thời điểm dự kiến hoặc thực tế chấm dứt khả năng sử dụng của hành vi cũ theo chính sách.
+**Deprecation** signals that the legacy endpoint/behavior still works, should not be used for new integrations, and is scheduled for replacement. **Sunset/retirement** is the planned or actual point at which the legacy behavior ceases to be available per policy.
 
-Đây là ví dụ lịch minh họa, không phải thời gian bắt buộc:
+Illustrative timeline example, not a mandatory duration:
 
-| Mốc | Ngày UTC mẫu | Công việc |
+| Milestone | Sample UTC date | Activities |
 |---|---|---|
-| Thông báo đầu tiên | 2026-12-01 | Công bố tác động, hướng dẫn chuyển, sandbox và người hỗ trợ |
-| V2 available, V1 deprecated | 2027-01-15 | V2 production, phát tín hiệu deprecation trên V1 |
-| Nhắc trước sunset | 2027-04-01 | Gửi trạng thái usage theo nhóm consumer, xử lý blocker |
-| Nhắc cuối | 2027-06-01 | Xác nhận còn/không còn client V1; tập dượt chuyển traffic |
-| V1 sunset dự kiến | 2027-07-01 00:00 UTC | Chỉ retired khi đủ điều kiện phê duyệt và có runbook |
+| Initial announcement | 2026-12-01 | Publish impact, migration guide, sandbox, and support contacts |
+| V2 available, V1 deprecated | 2027-01-15 | V2 in production; emit deprecation signals on V1 |
+| Pre-sunset reminder | 2027-04-01 | Send usage reports per consumer group; resolve blockers |
+| Final reminder | 2027-06-01 | Confirm remaining V1 clients; rehearse traffic cutover |
+| Planned V1 sunset | 2027-07-01 00:00 UTC | Retire only after approval gates pass and runbook is ready |
 
-Với hệ thống có consumer không kiểm soát được (đối tác, app mobile chưa được cập nhật), cần khoảng chuyển tiếp phù hợp, hỗ trợ nhiều kênh và đường xác nhận. Với vấn đề bảo mật khẩn cấp, thời gian thông báo có thể khác; nêu rõ căn cứ quyết định.
+When consumers are outside your direct control (external partners, un-updated mobile apps), allow an adequate transition window, multiple channels, and confirmation paths. For urgent security issues, notice timelines may differ; explain the rationale clearly.
 
-### 6.1. Tín hiệu HTTP: Deprecation, Sunset và Link
+### 6.1. HTTP Signals: Deprecation, Sunset, and Link
 
-Ngoài website và email, một endpoint cũ có thể trả header để tool/SDK phát hiện:
+Beyond portals and emails, legacy endpoints can emit headers detectable by tools and SDKs:
 
 ```http
 HTTP/1.1 200 OK
@@ -218,17 +218,17 @@ Cache-Control: private, no-store
 {"content":[],"page":0,"size":20}
 ```
 
-Dòng `Deprecation` ở đây biểu diễn **cú pháp minh họa**: giá trị thực cần là timestamp dạng Structured Field Date (dấu `@` theo sau số giây Unix, *không* giữ placeholder). Header `Sunset` dùng HTTP-date. Chúng mang nghĩa tín hiệu vòng đời, không tự dừng endpoint, không tự buộc client hiển thị cảnh báo và không thay thế thông báo trực tiếp.
+The `Deprecation` line here shows **illustrative syntax**: the real value must be a Structured Field Date (`@` followed by Unix seconds, *not* a placeholder). The `Sunset` header uses HTTP-date. These are lifecycle signals; they do not shut down the endpoint automatically, force clients to print warnings, or replace direct outreach.
 
-Cần lưu ý:
+Keep in mind:
 
-- `Deprecation` thể hiện thời điểm tài nguyên được coi là deprecated theo chính sách, còn `Sunset` thể hiện thời điểm dự kiến không còn sẵn dùng.
-- Đảm bảo header có trên những phản hồi phù hợp của endpoint cũ, kể cả trạng thái lỗi khi chính sách cần; tránh để gateway/cache làm mất header.
-- Nếu thời hạn thay đổi, cập nhật **cùng lúc** policy nguồn, docs, email và header.
-- `Link rel="deprecation"` trỏ tới mô tả/migration; tài liệu có thể dùng nhiều ngôn ngữ.
-- Không đưa định danh client/tenant hoặc token vào header hay URL tài liệu công khai.
+- `Deprecation` indicates when the resource is considered deprecated by policy, while `Sunset` indicates when it is expected to become unavailable.
+- Ensure headers appear on relevant responses from the legacy endpoint, including errors when policy calls for it; make sure gateways/caches do not strip them.
+- If timelines change, update the policy source, docs, emails, and headers **together**.
+- `Link rel="deprecation"` points to deprecation/migration docs, which may be localized.
+- Never place client/tenant identifiers or tokens inside headers or public documentation URLs.
 
-#### Ví dụ Java/Spring sinh đúng định dạng header
+#### Java/Spring Example Emitting Properly Formatted Headers
 
 ```java
 @RestController
@@ -269,49 +269,49 @@ public class LegacyOrderController {
 }
 ```
 
-Ví dụ giả định các class `OrderQueryService`, `LegacyOrderPage` và phân quyền đã được triển khai; thêm imports Spring, Jakarta Validation, Java Time tương ứng. `@Min/@Max` cần cấu hình method validation phù hợp; giới hạn tương tự vẫn phải nằm ở service. Header deprecation chỉ bổ sung metadata, **không làm giảm nghĩa vụ xác thực/authorization** của endpoint cũ.
+This example assumes `OrderQueryService`, `LegacyOrderPage`, and authorization are implemented; add the corresponding Spring, Jakarta Validation, and Java Time imports. `@Min/@Max` require proper method validation configuration; matching bounds must still live in the service. Deprecation headers add metadata only and **never relax authentication/authorization obligations** on the legacy endpoint.
 
-Khi V1 retired, hợp đồng có thể trả `410 Gone` đối với một endpoint đã biết bị gỡ, hoặc `404` theo policy; không dùng `426 Upgrade Required` như một mã tùy tiện báo "đã có API V2" vì mã này có ngữ nghĩa nâng cấp giao thức. Nếu trả `410`, vẫn cần tránh làm rò sự tồn tại của resource riêng tư.
+Once V1 is retired, the contract can return `410 Gone` for a known removed endpoint, or `404` per policy; never abuse `426 Upgrade Required` to mean "API V2 is available", as that code has protocol-upgrade semantics. Even when returning `410`, avoid leaking the existence of private resources.
 
-## 7. Thông báo thay đổi đến đúng consumer
+## 7. Reaching the Right Consumers with Change Notices
 
-### 7.1. Gửi thông tin gì?
+### 7.1. What Should a Notice Include?
 
-Một thông báo có thể dùng cấu trúc sau:
+A notice can follow this structure:
 
-1. **Tiêu đề cụ thể:** "Cần chuyển API danh sách đơn hàng từ V1 sang V2 trước 01/07/2027".
-2. **Ai bị ảnh hưởng:** ứng dụng đang gọi `GET /api/v1/orders`, SDK cũ hoặc tenant/cụm dịch vụ có sử dụng contract này.
-3. **Điều gì thay đổi:** tham số `page/size`, cấu trúc response, hành vi khi filter/sort thay đổi; những gì vẫn được giữ.
-4. **Hạn chót và giai đoạn:** ngày V2 sẵn sàng, ngày deprecated, ngày sunset và timezone.
-5. **Cần làm gì:** sửa client, kiểm thử sandbox, xác nhận telemetry V2 và hoàn tất chuyển traffic.
-6. **Rủi ro nếu không làm:** sau khi retired, request V1 có thể bị từ chối/không còn được phục vụ theo hợp đồng.
-7. **Tài liệu và hỗ trợ:** migration guide, OpenAPI, SDK, môi trường test, kênh liên hệ.
-8. **Cách xác nhận:** metric usage, checklist hoặc xác nhận từ đối tác; yêu cầu phản hồi nếu có blocker.
+1. **Specific subject:** "Action required: Migrate Orders List API from V1 to V2 before 2027-07-01".
+2. **Who is impacted:** apps calling `GET /api/v1/orders`, legacy SDKs, or tenants/services using this contract.
+3. **What is changing:** `page/size` parameters, response structure, filter/sort behavior; what remains unchanged.
+4. **Deadlines and phases:** V2 availability date, deprecation date, sunset date, and time zone.
+5. **Required actions:** update client, test in sandbox, verify V2 telemetry, and complete traffic cutover.
+6. **Impact of inaction:** once retired, V1 requests may be rejected or no longer served per contract.
+7. **Documentation and support:** migration guide, OpenAPI, SDK, test environment, contact channels.
+8. **Verification:** usage metrics, checklist, or partner sign-off; ask for early feedback on blockers.
 
-Thông báo có thể qua developer portal, email đăng ký, dashboard, webhook thông báo chính thức, mục release notes hoặc cập nhật SDK. Không chỉ đăng lên một kênh rồi mặc định mọi consumer đã đọc.
+Send notices across the developer portal, registered emails, dashboards, official notification webhooks, release notes, and SDK updates. Never post to one channel alone and assume every consumer read it.
 
-### 7.2. Phân nhóm để thông báo có ích
+### 7.2. Segmenting Audiences to Make Notices Actionable
 
-| Nhóm | Cần quan tâm | Kênh/định dạng gợi ý |
+| Group | What they care about | Suggested channel/format |
 |---|---|---|
-| Developer tích hợp trực tiếp | Before/after HTTP, code, error, deadline | Developer portal + email kỹ thuật + SDK notes |
-| Đối tác có nhiều môi trường | Sandbox readiness, credential/scope, test case | Thông báo đầu mối kỹ thuật và checklist xác nhận |
-| Mobile app cũ khó ép cập nhật | Thời gian hỗ trợ, feature flag, compatibility | Kế hoạch phát hành app và telemetry theo client version |
-| SRE/operations | Timeline, canary, rollback, cảnh báo usage V1 | Runbook, dashboard, review thay đổi |
-| Product/customer support | Thông điệp cho khách hàng, câu hỏi thường gặp | FAQ, lịch áp dụng, người chịu trách nhiệm escalation |
-| Security/compliance | Auth, scope, dữ liệu và hạn lưu | Risk review và thông báo hạn chế đúng đối tượng |
+| Direct integration developers | Before/after HTTP, code, errors, deadlines | Developer portal + technical email + SDK notes |
+| Multi-environment partners | Sandbox readiness, credentials/scopes, test cases | Technical account notice and confirmation checklist |
+| Legacy mobile apps (hard to force-upgrade) | Support window, feature flags, compatibility | App release plan and client-version telemetry |
+| SRE/operations | Timeline, canary, rollback, V1 usage alerts | Runbook, dashboard, change review |
+| Product/customer support | Customer messaging, FAQs | FAQ, rollout calendar, escalation owners |
+| Security/compliance | Auth, scopes, data, retention | Risk review and targeted restricted notice |
 
-Không gửi nội dung nội bộ/nhạy cảm cho tất cả nhóm. Một thông báo public có thể mô tả thay đổi contract; log chi tiết sử dụng theo tenant hoặc danh sách khách hàng bị ảnh hưởng cần quản lý truy cập riêng.
+Do not broadcast internal or sensitive details to all groups. Public notices describe the contract change; detailed per-tenant usage logs or affected customer lists require separate access control.
 
-### 7.3. Tránh "đã gửi = đã chuyển xong"
+### 7.3. Avoid "Sent = Migrated"
 
-Email có thể không được mở, người nhận không còn phụ trách, SDK được cài từ lâu nhưng đang chạy như một bản copy trong ứng dụng. Vì vậy kết hợp thông báo với **telemetry phiên bản**. Đo request V1/V2 theo endpoint, môi trường và nhóm consumer khi được phép; thống kê số consumer còn hoạt động và xu hướng giảm. Không suy ra "an toàn để xóa" chỉ vì không có request trong một giờ yên tĩnh; batch job hàng tháng có thể vẫn dùng V1.
+Emails go unread, contacts change roles, and old SDKs linger as vendored copies inside apps. Pair notices with **version telemetry**. Measure V1/V2 requests by endpoint, environment, and consumer group where authorized; track active consumer counts and downward trends. Never conclude "safe to delete" from a single quiet hour; a monthly batch job may still rely on V1.
 
-## 8. Migration guide mẫu: Phân trang orders V1 → V2
+## 8. Sample Migration Guide: Orders Pagination V1 → V2
 
-Giả sử V1 hỗ trợ `page/size` và V2 chọn cursor pagination để xử lý danh sách lớn. Hai contract **cùng tồn tại** trong cửa sổ chuyển đổi; không sửa hành vi V1 tại chỗ.
+Suppose V1 uses `page/size` and V2 adopts cursor pagination for large lists. Both contracts **coexist** during the transition window; never mutate V1's behavior in place.
 
-### 8.1. Trước khi chuyển
+### 8.1. Before Migration
 
 **V1 request:**
 
@@ -339,11 +339,11 @@ Content-Type: application/json
 }
 ```
 
-Client V1 có thể tăng `page=1,2,3...`; số trang tổng có thể thay đổi khi dữ liệu liên tục được thêm/xóa. Thứ tự phải được định nghĩa trong tài liệu V1; nếu trước đây không định nghĩa, không thể hứa V2 duy trì một thứ tự V1 vốn chưa ổn định.
+V1 clients increment `page=1,2,3...`; total pages can shift as records are continuously inserted or deleted. Ordering must be defined in V1 docs; if V1 never defined a sort order, V2 cannot promise to preserve an order that was previously unspecified.
 
-### 8.2. Sau khi chuyển
+### 8.2. After Migration
 
-**V2 request trang đầu:**
+**V2 first-page request:**
 
 ```http
 GET /api/v2/orders?limit=2&status=PAID HTTP/1.1
@@ -351,7 +351,7 @@ Authorization: Bearer <token>
 Accept: application/json
 ```
 
-**V2 response trang đầu (minh họa):**
+**V2 first-page response (illustrative):**
 
 ```http
 HTTP/1.1 200 OK
@@ -368,7 +368,7 @@ Content-Type: application/json
 }
 ```
 
-**V2 request trang kế tiếp:**
+**V2 next-page request:**
 
 ```http
 GET /api/v2/orders?limit=2&status=PAID&cursor=opaque-token-from-server HTTP/1.1
@@ -376,26 +376,26 @@ Authorization: Bearer <token>
 Accept: application/json
 ```
 
-Các giá trị `O-101` và `opaque-token-from-server` chỉ minh họa: trong hệ thống thật, ID và cursor do server trả. Cursor phải được ký/kiểm tra toàn vẹn và ràng buộc với tenant, filter, sort và page size; client không chỉnh nội dung và không dùng cursor làm bằng chứng phân quyền.
+`O-101` and `opaque-token-from-server` are illustrative only: in real systems, IDs and cursors are issued by the server. Cursors must be signed/integrity-checked and bound to tenant, filters, sort, and page size; clients must never alter cursor contents or treat cursors as proof of authorization.
 
-### 8.3. Bảng ánh xạ V1 → V2
+### 8.3. V1 → V2 Mapping Table
 
-| V1 | V2 | Hành động ở client |
+| V1 | V2 | Client action |
 |---|---|---|
-| `page=0` | Bỏ `cursor` | Bắt đầu từ trang đầu |
-| `page=n` | `cursor` của trang trước | Lặp tuần tự qua `nextCursor`; không nhảy ngẫu nhiên tới trang n theo cách cũ |
-| `size=20` | `limit=20` | Đổi tên parameter; tuân thủ mức tối đa |
-| `content[]` | `items[]` | Đổi mapper/deserializer |
-| `totalPages` | Không cung cấp | Sửa UI từ số trang sang "Load more"/infinite scroll hoặc dùng API đếm riêng nếu có hợp đồng |
-| `totalElements` | Không mặc định có | Bỏ logic phụ thuộc total tức thì; cần thiết kế lại nếu product thực sự cần |
-| `page + 1` | `nextCursor` | Chỉ gọi khi `hasNext=true` và cursor có giá trị |
-| Lỗi V1 theo hợp đồng cũ | `application/problem+json` nếu V2 quy định | Cập nhật parser lỗi, phân biệt `400/401/403/429/5xx` |
+| `page=0` | Omit `cursor` | Start from the first page |
+| `page=n` | `cursor` from previous page | Iterate sequentially via `nextCursor`; cannot jump randomly to page n as before |
+| `size=20` | `limit=20` | Rename parameter; obey maximum bound |
+| `content[]` | `items[]` | Update mapper/deserializer |
+| `totalPages` | Not provided | Change UI from page numbers to "Load more"/infinite scroll or call a separate count API if contracted |
+| `totalElements` | Not present by default | Drop immediate total logic; redesign if product strictly requires totals |
+| `page + 1` | `nextCursor` | Fetch next page only when `hasNext=true` and cursor is present |
+| V1 errors per old contract | `application/problem+json` if V2 specifies | Update error parser; distinguish `400/401/403/429/5xx` |
 
-Các ví dụ V2 ở đây giả định **sort mặc định cố định** (ví dụ `createdAt DESC, id DESC`) và giới hạn `limit` đã được công bố. Nếu V2 có filter/sort tùy chọn, thay filter giữa hai trang phải **bắt đầu lại từ trang đầu**, không reuse cursor cũ.
+These V2 examples assume a **fixed default sort** (e.g., `createdAt DESC, id DESC`) and a published `limit` cap. If V2 allows optional filters/sorts, changing filters between pages requires **restarting from the first page** rather than reusing an old cursor.
 
-### 8.4. Thay đổi Java client
+### 8.4. Java Client Changes
 
-Client kiểu V1:
+V1-style client:
 
 ```java
 int page = 0;
@@ -418,7 +418,7 @@ while (true) {
 }
 ```
 
-Client kiểu V2:
+V2-style client:
 
 ```java
 String cursor = null;
@@ -451,58 +451,58 @@ do {
 } while (true);
 ```
 
-`client` ở hai đoạn là `RestClient` đã có cấu hình base URL, bearer auth, connect/read timeout và error handling; `LegacyOrderPage`/`OrderSlice` là DTO minh họa với accessor tương ứng. Cần thêm imports thích hợp (`UriBuilder` của Spring Web, `RestClient`, DTO). Mã mang tính hướng dẫn chuyển logic, không phải một chương trình độc lập có thể chạy ngay.
+`client` in both snippets is a configured `RestClient` with base URL, bearer auth, connect/read timeouts, and error handling; `LegacyOrderPage`/`OrderSlice` are illustrative DTOs with corresponding accessors. Add the necessary imports (Spring Web `UriBuilder`, `RestClient`, DTOs). This code illustrates migration logic rather than a standalone runnable program.
 
-**Điểm quan trọng:** đừng lưu cursor để sử dụng vô thời hạn hoặc chia sẻ sang tenant khác. API nên quy định TTL và lỗi cursor hết hạn; khi gặp lỗi `CURSOR_EXPIRED`, client có thể khởi động lại từ trang đầu theo use case, kèm cơ chế dedup nếu luồng xử lý không được phép xử lý một đơn hai lần.
+**Important:** never store cursors indefinitely or share them across tenants. The API should define cursor TTL and expiration errors; upon receiving `CURSOR_EXPIRED`, the client can restart from page one depending on the use case, paired with deduplication if an order must never be processed twice.
 
-Nếu client dùng vòng lặp để phát sinh side effect (gửi email, tính tiền), keyset paging không tự cung cấp exactly-once. Cần đánh dấu xử lý/idempotency theo ID nghiệp vụ và xác định consistency semantics khi dữ liệu thay đổi.
+If the client runs side effects inside the loop (sending emails, billing), keyset paging does not guarantee exactly-once processing. Track processed business IDs idempotently and account for consistency semantics while data changes.
 
-### 8.5. Hướng dẫn chuyển giao diện và hành vi
+### 8.5. UI and Behavioral Migration Guidance
 
-Không thể thay `page/size` bằng `cursor` trong code mà giữ nguyên UI chọn trang số. Product cần quyết định một trong các hướng:
+You cannot replace `page/size` with `cursor` in code while leaving a numbered page picker intact in the UI. Product must decide among options:
 
-- Giao diện "Xem thêm" hoặc cuộn vô hạn dùng cursor.
-- Nếu cần nhảy thẳng tới trang số, tiếp tục dùng endpoint offset tương thích trong giai đoạn chuyển, hoặc thiết kế riêng API hỗ trợ random access với chi phí được đo.
-- Nếu cần tổng số đơn, cung cấp endpoint count riêng (có thể approximate, cached hoặc được giới hạn truy vấn), ghi rõ độ chính xác và thời điểm.
-- Nếu cần export đầy đủ dữ liệu tại một thời điểm, dùng export job/snapshot thay vì giữ cursor qua nhiều giờ và ngầm xem nó là snapshot.
+- "Load more" or infinite-scroll UI backed by cursors.
+- If direct page jumping is essential, retain a compatible offset endpoint during transition, or design a dedicated random-access API with measured cost.
+- If total order counts are needed, offer a separate count endpoint (possibly approximate, cached, or query-bounded), stating accuracy and freshness.
+- If a full point-in-time export is needed, use an export job/snapshot rather than holding a cursor across hours and assuming it is a snapshot.
 
-Guide phải nêu sự khác biệt **về hành vi**; ví dụ JSON trước/sau là cần nhưng chưa đủ.
+Guides must highlight **behavioral differences**; before/after JSON examples alone are necessary but insufficient.
 
-### 8.6. Các lỗi V2 mà consumer phải xử lý
+### 8.6. V2 Errors Consumers Must Handle
 
-| Tình huống | HTTP/ứng xử mẫu | Client nên làm |
+| Scenario | Sample HTTP/behavior | What the client should do |
 |---|---|---|
-| `limit` ngoài phạm vi | `400 Bad Request` | Sửa request; không retry nguyên trạng |
-| Cursor sai chữ ký/khác filter | `400 INVALID_CURSOR` theo contract | Bỏ cursor, bắt đầu chuỗi mới nếu phù hợp |
-| Cursor hết hạn | `400 CURSOR_EXPIRED` theo contract | Thông báo/làm mới chuỗi, dedup nếu cần |
-| Token hết hạn hoặc sai | `401 Unauthorized` | Thực hiện luồng xác thực hợp lệ |
-| Thiếu quyền trên tenant | `403` hoặc `404` theo policy | Không đoán ID; kiểm tra membership/quyền |
-| Rate limit | `429 Too Many Requests` và `Retry-After` nếu có | Backoff theo hướng dẫn, deadline và retry budget |
-| Lỗi tạm thời upstream | Có thể `502/503/504` | Retry có giới hạn với GET an toàn, backoff+jitter |
-| V1 đã retired | `410` hoặc `404` theo hợp đồng mới | Không tiếp tục dùng V1; phát cảnh báo chuyển đổi |
+| `limit` out of range | `400 Bad Request` | Fix request; do not retry unchanged |
+| Bad cursor signature / mismatched filter | `400 INVALID_CURSOR` per contract | Discard cursor, restart sequence if appropriate |
+| Expired cursor | `400 CURSOR_EXPIRED` per contract | Alert/restart sequence, deduplicate if needed |
+| Expired or invalid token | `401 Unauthorized` | Execute valid authentication flow |
+| Missing tenant permissions | `403` or `404` per policy | Do not guess IDs; check membership/permissions |
+| Rate limited | `429 Too Many Requests` and `Retry-After` if present | Backoff per guide, deadline, and retry budget |
+| Transient upstream error | Possibly `502/503/504` | Bounded retry for safe GETs, backoff+jitter |
+| V1 retired | `410` or `404` per new contract | Stop calling V1; raise migration alert |
 
-Không hứa tất cả API sẽ dùng cùng một mã lỗi chi tiết: ví dụ `INVALID_CURSOR` và `CURSOR_EXPIRED` là lựa chọn của hợp đồng mẫu, cần được ghi trong OpenAPI và test.
+Do not promise every API uses identical granular error codes: `INVALID_CURSOR` and `CURSOR_EXPIRED` are choices of this sample contract that must be documented in OpenAPI and tested.
 
-## 9. Thứ tự chuyển đổi cho consumer trong production
+## 9. Production Cutover Sequence for Consumers
 
-Migration guide có thể trình bày các bước có điều kiện hoàn thành rõ ràng:
+A migration guide can present steps with clear exit criteria:
 
-1. **Khảo sát usage:** xác nhận các thành phần đang gọi V1, SDK, batch job, mobile app, môi trường và quyền truy cập; tìm logic phụ thuộc `totalPages`.
-2. **Tải contract V2:** đọc OpenAPI mới, changelog và bảng ánh xạ; xác nhận endpoint, response DTO, auth scope, rate limit và error schema.
-3. **Nâng cấp client trong môi trường test:** sửa query builder, vòng lặp, UI và error handling; dùng sandbox/staging có dữ liệu nhiều trang.
-4. **Chạy contract/integration tests:** trang trống, một trang, nhiều trang, cursor hết hạn, filter thay đổi, trùng timestamp, data update giữa hai lần gọi, tenant access.
-5. **Bật V2 qua feature flag hoặc cấu hình:** bắt đầu bằng một nhóm consumer/tenant được phép, đo lỗi, latency và kết quả nghiệp vụ; hỗ trợ quay về V1 trong giai đoạn còn tương thích.
-6. **Đối chiếu output:** với một bộ dữ liệu cố định, so danh sách ID của V1 và V2 theo quy tắc sort và quyền tương đương. Khi dữ liệu thay đổi liên tục, đánh giá theo consistency contract thay vì so bằng nhau tuyệt đối.
-7. **Chuyển toàn bộ traffic:** đảm bảo SDK, batch, cron, job nền và integration ít chạy cũng đã được cập nhật. Theo dõi lượng request V1 giảm về ngưỡng cho phép trong cả chu kỳ sử dụng.
-8. **Xác nhận hoàn tất và dọn code:** bỏ feature flag tạm, loại DTO/parser cũ khi hết rollback window, cập nhật tài liệu nội bộ và runbook.
+1. **Audit usage:** identify components calling V1, SDKs, batch jobs, mobile apps, environments, and credentials; locate logic depending on `totalPages`.
+2. **Fetch V2 contract:** read the new OpenAPI, changelog, and mapping table; confirm endpoints, response DTOs, auth scopes, rate limits, and error schemas.
+3. **Upgrade client in test:** update query builders, loops, UI, and error handling; test in sandbox/staging with multi-page data.
+4. **Run contract/integration tests:** empty page, single page, multiple pages, expired cursor, changed filter, identical timestamps, concurrent writes, tenant isolation.
+5. **Enable V2 behind a feature flag or config:** start with an authorized subset of consumers/tenants, monitor errors, latency, and business outcomes; retain V1 fallback while compatible.
+6. **Reconcile output:** on a fixed dataset, compare V1 and V2 ID lists under equivalent sort and permission rules. On mutating data, evaluate against the consistency contract rather than strict equality.
+7. **Shift remaining traffic:** verify SDKs, batch jobs, crons, background workers, and infrequent integrations are updated. Watch V1 traffic drop below thresholds across full usage cycles.
+8. **Verify completion and clean up:** remove temporary feature flags, drop old DTOs/parsers after the rollback window closes, update internal docs and runbooks.
 
-**Rollback client** chỉ an toàn khi V1 vẫn được hỗ trợ và V2 không tạo dữ liệu/ý nghĩa mới mà V1 không xử lý được. Phân trang GET trong ví dụ ít side effect, nhưng cùng nguyên tắc phải được xét kỹ hơn với `POST /payments` hoặc thay enum status: quay lại client cũ không thể xóa những thay đổi đã commit.
+**Client rollback** is safe only while V1 remains supported and V2 has not produced new data/semantics that V1 cannot handle. GET pagination has minimal side effects, whereas the same rule requires much greater care for `POST /payments` or new status enums: rolling back a client cannot undo committed server mutations.
 
-## 10. Dùng OpenAPI làm hợp đồng có thể kiểm tra
+## 10. Using OpenAPI as a Testable Contract
 
-OpenAPI giúp biết chính xác method, path, parameters, request/response body, security scheme và status codes hiện có. Nó nên đồng hành với changelog và migration guide.
+OpenAPI specifies exact methods, paths, parameters, request/response bodies, security schemes, and status codes. It should accompany changelogs and migration guides.
 
-Ví dụ phần rút gọn của OpenAPI 3.1 cho API V2:
+Abbreviated OpenAPI 3.1 excerpt for API V2:
 
 ```yaml
 openapi: 3.1.0
@@ -578,65 +578,65 @@ components:
           type: [string, "null"]
 ```
 
-Đây là ví dụ YAML rút gọn, không thay thế spec production: cần thêm định nghĩa item đầy đủ, error schemas (`application/problem+json` khi dùng), media types, scopes và ví dụ chi tiết. OpenAPI 3.1 hỗ trợ cách biểu diễn nullable qua union type như `type: [string, "null"]`.
+This is an abbreviated YAML example, not a production replacement: add complete item definitions, error schemas (`application/problem+json` when used), media types, scopes, and rich examples. OpenAPI 3.1 supports nullable representation via union types like `type: [string, "null"]`.
 
-Ở mô tả V1 có thể đánh dấu operation `deprecated: true`, kèm description/link tới migration guide. Thuộc tính này giúp tool phát hiện, nhưng không thay cho HTTP headers hoặc thông báo trực tiếp.
+On V1 operations, set `deprecated: true` along with a description/link to the migration guide. That property helps tools detect deprecation, yet does not replace HTTP headers or direct notices.
 
-### 10.1. Điều gì OpenAPI diff phát hiện tốt?
+### 10.1. What OpenAPI Diffs Catch Well
 
-- Đường dẫn/method bị xóa hoặc thêm, parameter đổi tên/vị trí/required.
-- Request/response schema đổi kiểu, field required mới, field bị xóa.
-- Thay đổi status codes, content type, security declaration.
-- Enum bị đổi và các constraint như `minLength`, `minimum`, `maxItems`.
+- Added or removed paths/methods, renamed/relocated/newly required parameters.
+- Request/response schema type changes, new required fields, removed fields.
+- Changed status codes, content types, security declarations.
+- Altered enums and constraints like `minLength`, `minimum`, `maxItems`.
 
-### 10.2. Điều gì diff chưa đủ chứng minh?
+### 10.2. What Diffs Alone Cannot Prove
 
-- Mặc định sort chuyển từ tăng sang giảm, dù schema giống nhau.
-- Rate limit hoặc retry/idempotency semantics thay đổi.
-- Tenant authorization sai ở một endpoint.
-- Response vẫn `200` nhưng dữ liệu trả chậm hoặc bị stale.
-- Bản V2 ghi dữ liệu khiến worker V1 không deserialize được.
-- Client cũ thực tế dùng custom parser không chịu được field bổ sung.
+- Default sort flipped from ascending to descending while the schema looks identical.
+- Rate limits or retry/idempotency semantics changed.
+- Broken tenant authorization on an endpoint.
+- Responses still return `200` but data is delayed or stale.
+- V2 writes records that V1 workers cannot deserialize.
+- Legacy clients in production use custom parsers that fail on additional fields.
 
-Vì vậy cần **contract tests chạy thật** và kiểm thử đồng tồn tại V1/V2 khi rollout. Kết quả diff là tín hiệu để review, không phải phán quyết tuyệt đối về backward compatibility.
+Therefore, pair diffs with **live contract tests** and V1/V2 coexistence tests during rollout. Diff output is a review signal, never an absolute verdict on backward compatibility.
 
-## 11. Tích hợp kiểm tra tài liệu vào CI và review
+## 11. Integrating Documentation Checks into CI and Review
 
-Một pipeline mẫu:
+A sample pipeline:
 
 ```mermaid
 flowchart TD
-    PR["PR đổi REST contract"] --> S["Validate OpenAPI syntax/schema"]
-    S --> D["Diff với contract đã phát hành"]
-    D --> R{"Có thay đổi consumer-visible?"}
-    R -->|"Không"| U["Test hiện có + release notes nội bộ"]
-    R -->|"Có"| C["Changelog + impact + migration guide"]
+    PR["PR changing REST contract"] --> S["Validate OpenAPI syntax/schema"]
+    S --> D["Diff against published contract"]
+    D --> R{"Consumer-visible change?"}
+    R -->|"No"| U["Existing tests + internal release notes"]
+    R -->|"Yes"| C["Changelog + impact + migration guide"]
     C --> T["Consumer contract / integration / security tests"]
-    T --> G{"Breaking? Có thời gian chuyển?"}
-    G -->|"Có"| A["Phê duyệt vòng đời + lịch thông báo"]
-    G -->|"Không"| P["Review compatibility + publish docs"]
+    T --> G{"Breaking? Migration window ready?"}
+    G -->|"Yes"| A["Lifecycle approval + notice schedule"]
+    G -->|"No"| P["Compatibility review + publish docs"]
     A --> P
-    P --> O["Deploy theo rollout plan và theo dõi usage"]
+    P --> O["Deploy per rollout plan and monitor usage"]
 ```
 
-Những gate nên hiện thực ở mức hợp lý:
+Practical gates to implement:
 
-| Gate | Điều kiện |
+| Gate | Requirement |
 |---|---|
-| Spec validation | OpenAPI parse được, schema/example hợp lệ |
-| Diff | Có báo cáo machine-readable về thay đổi so bản published |
-| Changelog | PR có entry cho thay đổi consumer-visible, ghi category và impact |
-| Migration | Breaking change có hướng dẫn chuyển, before/after và deadline được duyệt |
-| Test | Provider contract, consumer contract và regression tests phù hợp đã chạy |
-| Security | Thay đổi scope/auth/error không gây cấp quyền nhầm; không lộ bí mật trong docs |
-| Publish | Docs/changelog công bố đồng thời hoặc trước thay đổi có tác động |
-| Rollout | Có metric, owner, tiêu chí dừng/rollback và usage dashboard |
+| Spec validation | OpenAPI parses; schemas/examples are valid |
+| Diff | Machine-readable delta report vs. published baseline |
+| Changelog | PR includes entry for consumer-visible changes with category and impact |
+| Migration | Breaking changes have a migration guide, before/after examples, and approved deadlines |
+| Tests | Provider contract, consumer contract, and regression tests executed |
+| Security | Scope/auth/error changes do not weaken authorization; no secrets in docs |
+| Publish | Docs/changelog published alongside or ahead of impactful changes |
+| Rollout | Metrics, owner, halt/rollback criteria, and usage dashboard ready |
 
-Không nên để tool tự tuyên bố "minor version" là luôn non-breaking. Trường hợp exception phải có review/ghi lý do, điều kiện hỗ trợ consumer và người chịu trách nhiệm, thay vì tắt toàn bộ cảnh báo diff.
+Never let tooling declare "minor version" always non-breaking. Exceptions require documented review, justification, consumer support terms, and an owner—never blanket silencing of diff warnings.
 
-### 11.1. Một quy tắc CI minh họa
+### 11.1. Illustrative CI Rule
 
-Ví dụ logic *pseudo-code*, không phụ thuộc một công cụ OpenAPI diff cụ thể:
+Pseudo-code logic independent of any specific OpenAPI diff tool:
 
 ```text
 diff = compare(published_openapi, proposed_openapi)
@@ -659,11 +659,11 @@ if change_record.security_impact:
 publish_docs_before_or_with_release()
 ```
 
-Đặt `published_openapi` từ artifact đã phát hành và có kiểm soát phiên bản; đừng diff với branch đang chạy mới nhất không đại diện cho hợp đồng công khai. Release note được phát hành cần liên kết với đúng version/spec để consumer không bị dẫn sang tài liệu tương lai chưa hoạt động.
+Source `published_openapi` from a versioned released artifact; never diff against the latest development branch that does not represent the live public contract. Published release notes should link to the exact matching spec/version so consumers are not pointed to unshipped future docs.
 
-## 12. Kiểm thử bằng Java/Spring: V1 còn hợp đồng cũ, V2 có hợp đồng mới
+## 12. Java/Spring Testing: V1 Keeps Old Contract, V2 Enforces New Contract
 
-Một nhóm test nhỏ dùng `MockMvc` có thể xác minh header deprecation, shape response và contract V2. Đoạn code minh họa giả định fixture có hai đơn `PAID` của Alice và một đơn của tenant khác; `jwt()` dùng Spring Security Test để mô phỏng principal, chưa phải phép thử chữ ký JWT thực.
+A small `MockMvc` suite can verify deprecation headers, response shapes, and V2 contracts. The illustrative snippet assumes fixtures with two `PAID` orders for Alice and one order belonging to another tenant; `jwt()` uses Spring Security Test to simulate a principal and does not test real JWT signature verification.
 
 ```java
 @SpringBootTest
@@ -717,155 +717,155 @@ class OrdersMigrationContractIT {
 }
 ```
 
-Trong dự án thật, thêm imports JUnit 5, Spring Test, Spring Security Test và cấu hình security. Test này chỉ là **khung kiểm thử contract**; phải bổ sung fixture, lớp service, route, header và logic V2 thực tế. Nếu V1 yêu cầu `status` hoặc tenant trong URI, điều chỉnh test theo chính hợp đồng công khai đó. Test `jwt()` không thay thế integration test xác minh issuer, audience, signature và expiry qua `JwtDecoder`.
+In a real project, add JUnit 5, Spring Test, Spring Security Test imports, and security configuration. This test is a **contract test skeleton**; populate real fixtures, services, routes, headers, and V2 logic. If V1 requires `status` or tenant in the URI, adjust the tests to match that exact published contract. `jwt()` tests do not replace integration tests verifying issuer, audience, signature, and expiry through `JwtDecoder`.
 
-### 12.1. Ma trận kiểm thử khi chuyển V1/V2
+### 12.1. V1/V2 Transition Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Client V1 gọi server V1 | Hợp đồng cũ ổn định |
-| Client V1 gọi server V2 nếu dùng cùng route V1 | Server V2 vẫn phục vụ đúng V1 khi overlap |
-| Client V2 gọi endpoint V2 | Schema mới, `hasNext/nextCursor` nhất quán |
-| Request V1 có field đã deprecated | Hành vi được document, không tự bỏ qua side effect |
-| Response V2 có field mới | SDK/consumer mới parse được; client cũ chỉ gặp nếu tương thích được xác nhận |
-| Request thiếu token | `401`; docs không đưa token thật vào sample |
-| Token sai quyền/tenant | `403/404` theo hợp đồng; không rò dữ liệu |
-| Cursor bị sửa, hết hạn, khác filter | Trả lỗi đã document, không lấy dữ liệu ngoài quyền |
-| `429` kèm `Retry-After` | SDK/client xử lý chờ/backoff có giới hạn |
-| Ứng dụng V2 rollback về V1 | V1 vẫn đọc được dữ liệu/event do V2 đã ghi nếu rollback được quảng bá là an toàn |
-| Consumer ngừng dùng V1 | Telemetry chỉ ra không còn các lần gọi có ý nghĩa theo chu kỳ sử dụng |
-| Link/header thông báo sai ngày | Test phát hiện khác biệt so change record chính thức |
+| V1 client calls V1 server | Old contract remains stable |
+| V1 client calls V2 server when sharing V1 route | V2 server continues serving V1 properly during overlap |
+| V2 client calls V2 endpoint | New schema, `hasNext/nextCursor` consistent |
+| V1 request contains deprecated field | Documented behavior; never silently skip side effects |
+| V2 response includes new field | New SDKs/consumers parse it; old clients encounter it only if compatibility verified |
+| Unauthenticated request | `401`; docs never include real tokens in samples |
+| Token with wrong permission/tenant | `403/404` per contract; no data leaked |
+| Tampered, expired, or filter-mismatched cursor | Returns documented error; no unauthorized data |
+| `429` with `Retry-After` | SDK/client applies bounded wait/backoff |
+| V2 app rolls back to V1 | V1 still reads data/events written by V2 if rollback is advertised as safe |
+| Consumers stop calling V1 | Telemetry shows zero meaningful calls across usage cycles |
+| Link/header announces wrong date | Tests catch mismatch against official change record |
 
-Muốn kiểm chứng mixed-version thật, phải chạy **binary V1 và V2** cùng database/queue tương thích, không thể dùng duy nhất unit test của class V2. Với thay đổi write semantics, thêm test retry qua V2 → V1 với cùng idempotency key và kiểm tra không tạo hiệu ứng trùng.
+To verify real mixed-version behavior, run **V1 and V2 binaries** against compatible databases/queues; unit tests on V2 classes alone cannot prove it. For write-semantic changes, also test retries from V2 → V1 with the same idempotency key and assert no duplicate side effects.
 
-## 13. Đo việc chuyển phiên bản bằng telemetry
+## 13. Measuring Migration Progress with Telemetry
 
-Thay vì đợi tới ngày sunset mới biết đối tác chưa chuyển, hãy theo dõi:
+Instead of waiting until sunset day to discover partners haven't migrated, track:
 
-- Request rate theo `api_version`, endpoint/method, status và môi trường.
-- Số consumer đang gọi V1 theo chu kỳ thực tế được phép quan sát.
-- Tỷ lệ `4xx/5xx` và latency khi consumer chuyển V2.
-- Số lỗi `INVALID_CURSOR`, `401/403`, `429`, deserialization/contract error.
-- Tỷ lệ nghiệp vụ hoàn tất (ví dụ đơn được tạo thành công, export hoàn tất), không chỉ HTTP 2xx.
-- Số ticket hỗ trợ còn mở liên quan migration, đối tác cần gia hạn và các đợt rollout còn pending.
+- Request rate by `api_version`, endpoint/method, status, and environment.
+- Active V1 consumer count across permitted observation windows.
+- `4xx/5xx` error rates and latency as consumers shift to V2.
+- Counts of `INVALID_CURSOR`, `401/403`, `429`, and deserialization/contract errors.
+- Business completion rates (e.g., orders succeeded, exports completed), not just HTTP 2xx.
+- Open migration-related support tickets, partners needing extensions, and pending rollouts.
 
-Không đưa user ID, API key thô, request ID hay tenant ID số lượng lớn vào nhãn metric có cardinality cao. Nếu cần thống kê từng consumer, dùng hệ thống báo cáo có phân quyền và aggregation phù hợp; token/secret cần được che/không lưu.
+Never place raw user IDs, raw API keys, request IDs, or large sets of tenant IDs into high-cardinality metric labels. If per-consumer reporting is required, use properly access-controlled reporting systems and aggregations; redact/avoid storing tokens and secrets.
 
-Một dashboard hữu ích có thể có ba câu hỏi: **V1 còn ai sử dụng? V2 có lỗi mới gì? Có đủ bằng chứng để retirement?** Tách consumer có một request thử nghiệm với consumer chạy job thực hàng tuần/tháng. Không coi 0 RPS trong một vài phút là bằng chứng đã chuyển hết.
+A useful dashboard answers three questions: **Who is still on V1? What new errors is V2 seeing? Do we have sufficient evidence to retire?** Distinguish a consumer sending one exploratory test request from a consumer running a real weekly/monthly batch job. Never treat 0 RPS over a few minutes as proof everyone migrated.
 
-### 13.1. Tiêu chí quyết định ngừng hỗ trợ V1
+### 13.1. Criteria for Retiring V1
 
-Một checklist ra quyết định có thể gồm:
+A decision checklist may include:
 
-1. Không còn consumer V1 quan trọng trong cửa sổ quan sát đủ dài cho batch/job ít chạy, hoặc có kế hoạch ngoại lệ được phê duyệt.
-2. Các nhóm đối tác đã nhận thông báo và có hướng dẫn chuyển được kiểm chứng.
-3. V2 đạt SLO/SLI và không gây lỗi data/security; tỷ lệ chuyển được đo.
-4. Đã kiểm tra callback, background worker, SDK, mobile và hệ thống tích hợp gián tiếp.
-5. Phương án rollback/khôi phục rõ ràng, kể cả sau khi V2 ghi dữ liệu.
-6. Ngày `Sunset` trong header, docs, changelog và thông báo phù hợp.
-7. Đội hỗ trợ có runbook cho các client vẫn gọi V1 sau sunset.
+1. No critical V1 consumers remain over an observation window long enough to capture infrequent batch/cron jobs, or approved exception plans exist.
+2. Partner teams received notices and have verified migration instructions.
+3. V2 meets SLO/SLI with no data/security regressions; migration progress is measured.
+4. Callbacks, background workers, SDKs, mobile apps, and indirect integrations have been audited.
+5. Rollback/recovery procedures are clear, even after V2 writes data.
+6. `Sunset` dates match across headers, docs, changelogs, and notices.
+7. Support has a runbook for clients still calling V1 after sunset.
 
-Retirement là một quyết định vận hành dựa trên bằng chứng, không chỉ là công việc xóa controller.
+Retirement is an evidence-based operational decision, not just deleting a controller.
 
-## 14. Một mẫu migration guide có thể tái sử dụng
+## 14. Reusable Migration Guide Template
 
-Khi soạn guide cho bất kỳ thay đổi REST API nào, dùng bố cục sau:
+When authoring a guide for any REST API change, use this layout:
 
 ```markdown
-# Migration: <API/function> V1 → V2
+# Migration: <API/feature> V1 → V2
 
-## Phạm vi và tác động
-- Endpoint, HTTP method, SDK/client bị ảnh hưởng
-- Tóm tắt breaking changes và các hành vi giữ nguyên
+## Scope and impact
+- Affected endpoints, HTTP methods, SDKs/clients
+- Summary of breaking changes and unchanged behaviors
 
-## Mốc thời gian
-- Ngày V2 sẵn sàng
-- Ngày V1 deprecated
-- Ngày sunset và timezone
+## Timeline
+- V2 available date
+- V1 deprecation date
+- Sunset date and time zone
 
-## Yêu cầu trước khi chuyển
-- Credential, scope, SDK, dữ liệu test và feature flags
+## Prerequisites
+- Credentials, scopes, SDKs, test data, and feature flags
 
-## Trước/Sau
-- HTTP request/response/error trước và sau
-- Bảng ánh xạ field, enum, status, header, pagination
+## Before / After
+- Before and after HTTP requests/responses/errors
+- Mapping table for fields, enums, statuses, headers, pagination
 
-## Các bước thực hiện
-1. Cập nhật client, DTO, auth/cấu hình
-2. Test sandbox, CI, rollout nhỏ
-3. Quan sát và chuyển toàn bộ traffic
+## Migration steps
+1. Update client, DTOs, auth/config
+2. Test in sandbox, CI, canary rollout
+3. Monitor and shift 100% of traffic
 
-## Kiểm chứng
-- Test cases, metric, điều kiện "đã xong"
+## Verification
+- Test cases, metrics, "done" criteria
 
-## Rollback và giới hạn
-- Điều kiện có thể quay về V1
-- Dữ liệu, job, side effect cần đối soát
+## Rollback and limitations
+- Conditions under which V1 fallback is safe
+- Data, jobs, and side effects requiring reconciliation
 
-## Hỗ trợ
-- Changelog, OpenAPI, FAQ, kênh liên hệ
+## Support
+- Changelog, OpenAPI, FAQ, contact channels
 ```
 
-Tránh mẫu chỉ có "Thay `v1` thành `v2` trong URL": với nhiều migration, vấn đề quan trọng nằm ở **ngữ nghĩa**, đặc biệt là status HTTP, field yêu cầu, bảo mật, pagination, idempotency và error handling.
+Avoid guides that merely say "Change `v1` to `v2` in the URL": in most migrations, the hard issues lie in **semantics**—HTTP statuses, required fields, security, pagination, idempotency, and error handling.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Pitfalls
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Pitfall | Why it is dangerous | Fix |
 |---|---|---|
-| Changelog chỉ là commit messages | Consumer không biết tác động và hành động cần làm | Nhóm theo hợp đồng, có before/after và migration link |
-| Chỉ cập nhật OpenAPI mới | Không diễn giải điều đã đổi từ bản cũ | Changelog/diff và hướng dẫn chuyển |
-| Thêm JSON field rồi mặc định non-breaking | Client strict parser có thể lỗi | Kiểm thử consumer/SDK thật |
-| Chỉ dùng SemVer major/minor | Không diễn tả lifecycle endpoint và data compatibility | Công bố chính sách version rõ ràng |
-| Thông báo sau khi deploy breaking change | Consumer bị lỗi trước khi có thời gian chuẩn bị | Version/dual-run, thông báo trước và rollout theo mốc |
-| Chỉ nêu "Q3" hoặc "sớm" | Không có deadline xác định, khó lập kế hoạch | Ghi ngày UTC, mốc và owner |
-| Sunset date ở email khác header | Consumer tự động và con người thấy thời hạn khác nhau | Một change record làm nguồn chuẩn |
-| Chỉ gửi email, không đo usage | Không biết consumer nào còn ở V1 | Telemetry theo version và cửa sổ sử dụng |
-| Ví dụ chỉ có happy path | Client gặp `401/403/429`, cursor hết hạn và timeout thì lỗi | Thêm error handling và negative tests |
-| Rollback image khi schema đã phá V1 | Binary cũ không đọc được dữ liệu mới | Expand–migrate–contract và rollback matrix |
-| Hướng dẫn chứa token thật hoặc dữ liệu khách hàng | Rò rỉ bí mật trong docs | Placeholder và dữ liệu tổng hợp |
-| Dùng `410`/`426` tùy tiện | Sai ngữ nghĩa HTTP hoặc làm lộ resource | Chọn status đúng hợp đồng, kiểm tra bảo mật |
-| Gọi `202` là hoàn tất thành công | Client hiểu sai tác vụ async | Nêu rõ accepted và status endpoint |
-| Chỉ test trên server V2 | Không kiểm chứng V1/V2 overlap và consumer cũ | Contract tests + mixed-version integration |
-| Đánh dấu migration "done" khi code đã merge | Traffic thật vẫn gọi V1 | Theo dõi usage, xác nhận chuyển và dọn phụ thuộc |
+| Changelog is just raw commit messages | Consumers cannot tell impact or required actions | Group by contract, include before/after and migration link |
+| Only updating the new OpenAPI spec | Does not explain what changed from the old version | Add changelog/diff and migration guide |
+| Assuming adding JSON fields is non-breaking | Strict client parsers can break | Test against real consumers/SDKs |
+| Relying solely on SemVer major/minor | Fails to convey endpoint lifecycle and data compatibility | Publish explicit versioning policy |
+| Announcing after deploying breaking changes | Clients break before having time to prepare | Version/dual-run, notify early, phase rollout |
+| Writing only "Q3" or "soon" | No concrete deadline; hard to plan | Publish UTC dates, milestones, and owners |
+| Sunset date in email differs from header | Automated tools and humans see conflicting deadlines | Derive all channels from one change record |
+| Sending emails without measuring usage | Unknown which consumers are still on V1 | Track version telemetry across usage cycles |
+| Happy-path-only examples | Clients fail on `401/403/429`, expired cursors, and timeouts | Add error handling and negative tests |
+| Rolling back image after V2 breaks V1 schema | Old binary cannot read new data | Expand–migrate–contract and rollback matrix |
+| Docs contain real tokens or customer data | Secret leak in documentation | Use placeholders and synthetic data |
+| Abusing `410`/`426` | Violates HTTP semantics or leaks resources | Choose contract-appropriate statuses and check security |
+| Calling `202` completed success | Clients misunderstand async work | Clearly state accepted vs. status endpoint |
+| Testing only on V2 server | Fails to verify V1/V2 overlap and legacy consumers | Run contract + mixed-version integration tests |
+| Marking migration "done" when code merges | Production traffic is still hitting V1 | Track usage, confirm cutover, clean up dependencies |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1 — Phân loại thay đổi
+### Exercise 1 — Classify Changes
 
-Hệ thống V2 thực hiện năm thay đổi: thêm `deliveryNote` tùy chọn vào response; xóa `totalPages`; thêm status `RETURNING`; thay `POST /payments` trả `202` thay vì `201`; thêm `Retry-After` cho `429`. Với từng thay đổi, xác định phạm vi consumer, mức độ breaking, ca kiểm thử tối thiểu và phần nên viết trong changelog.
+V2 introduces five changes: adds optional `deliveryNote` to responses; removes `totalPages`; adds status `RETURNING`; changes `POST /payments` from `201` to `202`; adds `Retry-After` on `429`. For each change, determine consumer scope, breaking risk, minimum test cases, and what to write in the changelog.
 
-*Gợi ý:* có thể cùng là additive về schema nhưng breaking với strict client; cần đánh giá hành vi thực chứ không chỉ hình thức JSON.
+*Hint:* a schema-additive change can still break strict clients; evaluate behavioral impact, not just JSON syntax.
 
-### Bài tập 2 — Viết thông báo có deadline
+### Exercise 2 — Write a Notice with Deadlines
 
-Soạn thông báo cho đối tác đang dùng `GET /v1/orders`, với ngày V2 sẵn sàng 15/01/2027 và dự kiến ngừng V1 lúc 00:00 UTC ngày 01/07/2027. Bắt buộc có đối tượng bị ảnh hưởng, before/after ngắn, hành động, sandbox, link hướng dẫn và kênh hỗ trợ. Sau đó đọc thông báo với tư cách developer không biết dự án nội bộ và kiểm tra có thể lập kế hoạch chuyển không.
+Draft a notice for partners calling `GET /v1/orders`, with V2 available on 2027-01-15 and planned V1 sunset at 00:00 UTC on 2027-07-01. Must include impacted audience, concise before/after, required actions, sandbox, guide link, and support channels. Then read the notice as an external developer unfamiliar with internal projects and check if they can plan the migration.
 
-### Bài tập 3 — Tạo migration guide và Java client
+### Exercise 3 — Build a Migration Guide and Java Client
 
-Dựa trên hai JSON V1/V2 ở mục 8, viết DTO và client mới với `RestClient`. Kiểm thử chuỗi trang có 0, 1, 2 và 3 trang, cursor hết hạn, thay filter giữa các trang và token không hợp lệ. Xác minh client không dựa vào `totalPages`.
+Based on the V1/V2 JSON in section 8, write DTOs and a new client using `RestClient`. Test page sequences of 0, 1, 2, and 3 pages, expired cursors, filter changes mid-pagination, and invalid tokens. Verify the client does not rely on `totalPages`.
 
-### Bài tập 4 — Thiết kế CI gate
+### Exercise 4 — Design a CI Gate
 
-Giả sử PR xóa property `customerId` khỏi response `GET /orders/{id}` và tăng scope `orders:read` lên `orders:read:all`. Đề xuất rule OpenAPI diff, contract tests, review bảo mật, changelog entry, migration guide và tiêu chí chặn release. Vì sao linter schema đơn thuần không chứng minh tenant authorization đúng?
+Suppose a PR deletes `customerId` from `GET /orders/{id}` responses and tightens scope `orders:read` to `orders:read:all`. Propose OpenAPI diff rules, contract tests, security review, changelog entry, migration guide, and release-blocking criteria. Why does a schema linter alone fail to prove tenant authorization is correct?
 
-### Bài tập 5 — Lập kế hoạch sunset theo số liệu
+### Exercise 5 — Data-Driven Sunset Planning
 
-Sau thông báo V1 deprecated, telemetry cho thấy 95% traffic đã tới V2 nhưng một batch job chỉ chạy ngày đầu mỗi tháng vẫn gọi V1. Hãy xác định mốc quan sát phù hợp, cách nhận diện owner, cách thông báo và điều kiện hoãn/tiếp tục retirement. Trình bày vì sao "95% request đã chuyển" chưa chắc đủ an toàn.
+After V1 deprecation is announced, telemetry shows 95% of traffic moved to V2, yet a batch job running only on the first day of each month still calls V1. Determine an appropriate observation window, how to identify the owner, how to notify them, and criteria to delay or proceed with retirement. Explain why "95% of requests migrated" is not necessarily safe.
 
-## 17. Checklist cho một thay đổi API được công bố tốt
+## 17. Checklist for a Well-Communicated API Change
 
-- [ ] Có change record với ID, owner, API/service version, affected endpoint, mức độ tương thích và mốc thời gian UTC.
-- [ ] Changelog mô tả hành vi trước/sau và hành động cần làm; không chỉ là tên commit.
-- [ ] OpenAPI reference được cập nhật và diff với phiên bản đã công bố.
-- [ ] Breaking change có migration guide với HTTP examples, DTO/SDK mapping, error handling và test cases.
-- [ ] Có kế hoạch deprecation/sunset phù hợp, bao gồm HTTP headers khi áp dụng và đường dẫn docs.
-- [ ] Thông báo gửi đúng người phụ trách, đủ sớm và theo nhiều kênh cần thiết.
-- [ ] Có song song V1/V2 hoặc cách versioning tương thích trong giai đoạn consumer chuyển.
-- [ ] Những thay đổi JWT/scope, tenant permissions, enum, status, idempotency, rate limit và cache đều được xem xét.
-- [ ] Consumer-driven contract tests, integration tests và mixed-version tests đã được chạy ở phạm vi cần thiết.
-- [ ] Có telemetry thực về usage V1/V2, lỗi V2 và consumer còn phụ thuộc V1.
-- [ ] Ngày trong changelog, docs, email và response headers được đối chiếu với cùng nguồn.
-- [ ] Có điều kiện rollback và giải thích giới hạn khi phiên bản mới đã ghi dữ liệu hoặc tạo side effect.
-- [ ] Việc retire V1 chỉ tiến hành khi đã có bằng chứng và runbook cho consumer đến muộn.
+- [ ] A change record exists with ID, owner, API/service version, affected endpoints, compatibility level, and UTC milestones.
+- [ ] Changelog describes before/after behavior and required actions—never just commit titles.
+- [ ] OpenAPI reference is updated and diffed against the published version.
+- [ ] Breaking changes have a migration guide with HTTP examples, DTO/SDK mapping, error handling, and test cases.
+- [ ] An appropriate deprecation/sunset plan exists, including HTTP headers where applicable and doc links.
+- [ ] Notices reach the right owners early enough and across necessary channels.
+- [ ] V1/V2 coexistence or compatible versioning runs during consumer transition.
+- [ ] Changes to JWT/scopes, tenant permissions, enums, statuses, idempotency, rate limits, and caching are all evaluated.
+- [ ] Consumer-driven contract tests, integration tests, and mixed-version tests ran as needed.
+- [ ] Live telemetry tracks V1/V2 usage, V2 errors, and remaining V1 consumers.
+- [ ] Dates across changelog, docs, emails, and response headers are reconciled against the same source.
+- [ ] Rollback conditions and limitations are documented when the new version writes data or triggers side effects.
+- [ ] V1 retirement proceeds only with evidence and a runbook for straggling consumers.
 
-**Nguyên tắc cần nhớ:** Một API thay đổi có trách nhiệm phải để consumer trả lời được **đã đổi gì**, **tôi có bị ảnh hưởng không**, **phải làm gì**, **hạn chót là khi nào** và **làm sao biết đã chuyển thành công**. Changelog cung cấp lịch sử, thông báo đưa thông tin tới đúng người, còn migration guide biến thay đổi thành những bước kỹ thuật có thể kiểm thử và triển khai an toàn.
+**Rule to remember:** A responsible API change lets consumers answer **what changed**, **am I affected**, **what must I do**, **what is the deadline**, and **how do I know migration succeeded**. The changelog supplies the history, notices reach the right people, and the migration guide turns the change into testable, safely deployable engineering steps.

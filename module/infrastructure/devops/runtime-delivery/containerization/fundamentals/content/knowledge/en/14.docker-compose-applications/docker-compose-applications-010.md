@@ -1,39 +1,39 @@
-# Depends_on, healthcheck và sự khác nhau giữa thứ tự chạy với sẵn sàng phục vụ
+# `depends_on`, `healthcheck`, and the Difference Between Startup Order and Service Readiness
 
-Trong chương **Chạy ứng dụng nhiều container bằng Docker Compose**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi một ứng dụng gồm API, database, cache và worker, các container thường có quan hệ phụ thuộc. Docker Compose có thể điều phối thứ tự khởi động, còn healthcheck giúp quan sát trạng thái sẵn sàng của từng service.
+In the **Running Multi-Container Applications with Docker Compose** chapter, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. When an application consists of an API, database, cache, and worker, containers typically have dependencies on one another. Docker Compose can orchestrate startup order, while healthchecks allow observing each service's readiness state.
 
-Một container được tạo hoặc tiến trình đã chạy không có nghĩa dịch vụ bên trong đã sẵn sàng nhận request. Database có thể đang recovery, chạy migration hoặc khởi tạo schema; API có thể đang nạp cấu hình và mở connection pool. Nếu ứng dụng khởi động ngay khi dependency mới chỉ đang chạy, kết nối ban đầu có thể thất bại.
+Creating a container or starting its process does not mean the service inside is ready to accept requests. A database may still be running recovery, applying migrations, or initializing schemas; an API may still be loading configuration and opening connection pools. If the application starts immediately while its dependency is merely running, initial connections can fail.
 
-Compose cung cấp depends_on để mô tả quan hệ phụ thuộc và healthcheck để kiểm tra trạng thái service. Cần hiểu rõ điều kiện mà Compose chờ, vì thứ tự khởi động, trạng thái running và trạng thái healthy là các khái niệm khác nhau.
+Compose provides `depends_on` to express dependency relationships and `healthcheck` to test service health. You must understand precisely which condition Compose waits for, because startup order, `running` state, and `healthy` state are distinct concepts.
 
-## 1. Phân biệt created, running, healthy và ready
+## 1. Distinguishing Created, Running, Healthy, and Ready
 
-Một container có thể trải qua nhiều trạng thái:
+A container can pass through multiple states:
 
-- **Created:** container đã được tạo nhưng tiến trình chính chưa chạy.
-- **Running:** tiến trình chính đang chạy. Trạng thái này không chứng minh ứng dụng đã hoàn tất khởi tạo.
-- **Healthy:** healthcheck được cấu hình đã chạy thành công theo số lần và khoảng thời gian quy định.
-- **Unhealthy:** healthcheck thất bại đủ số lần liên tiếp theo cấu hình.
-- **Exited:** tiến trình chính đã kết thúc; có thể thành công hoặc thất bại tùy exit code.
+- **Created:** the container exists, but its main process has not started.
+- **Running:** the main process is executing. This state does not prove the application has finished initializing.
+- **Healthy:** the configured healthcheck has succeeded for the specified number of times and intervals.
+- **Unhealthy:** the healthcheck has failed enough consecutive times per configuration.
+- **Exited:** the main process has terminated; it may have succeeded or failed depending on the exit code.
 
-Readiness là khái niệm ở cấp ứng dụng: service có thể tiếp nhận loại request cần thiết tại thời điểm hiện tại. Một healthcheck tốt nên kiểm tra điều kiện gần với readiness mà service phụ thuộc cần, thay vì chỉ xác nhận container có tiến trình.
+Readiness is an application-level concept: whether a service can currently accept the type of requests it needs to handle. A good healthcheck tests a condition close to the readiness required by dependent services, rather than merely confirming the container has a running process.
 
-Ví dụ database có thể đã mở TCP port nhưng vẫn đang replay WAL hoặc chưa tạo xong database/schema. Một TCP probe đơn thuần có thể báo thành công quá sớm. Ngược lại, một healthcheck quá sâu, phụ thuộc vào hệ thống bên ngoài không cần thiết, có thể đánh dấu service unhealthy dù service vẫn có thể xử lý request hợp lệ.
+For example, a database may already have opened its TCP port while still replaying WAL logs or before finishing database/schema creation. A bare TCP probe could report success too early. Conversely, an overly deep healthcheck that depends on unrelated external systems can mark a service unhealthy even when it can still serve valid requests.
 
-| Trạng thái/khái niệm | Ý nghĩa | Có đủ để service khác bắt đầu dùng không? |
+| State / Concept | Meaning | Sufficient for Other Services to Start Using It? |
 | --- | --- | --- |
-| Created | Container đã tồn tại | Không |
-| Running | Process chính đang chạy | Không nhất thiết |
-| Healthy | Healthcheck hiện tại thành công | Có thể, nếu probe kiểm tra đúng điều kiện cần |
-| Ready | Ứng dụng xác nhận có thể phục vụ | Đây là điều kiện mong muốn |
-| Unhealthy | Healthcheck thất bại theo policy | Cần điều tra; process có thể vẫn chạy |
-| Exited | Process chính đã kết thúc | Không, trừ job được thiết kế chạy xong |
+| Created | Container exists | No |
+| Running | Main process is executing | Not necessarily |
+| Healthy | Current healthcheck succeeded | Possibly, if the probe checks the right condition |
+| Ready | Application confirms it can serve | This is the desired condition |
+| Unhealthy | Healthcheck failed per policy | Requires investigation; process may still be running |
+| Exited | Main process terminated | No, unless it is a job designed to run to completion |
 
-Healthcheck chỉ là tín hiệu kiểm tra do người vận hành định nghĩa. Compose không thể tự biết thế nào là sẵn sàng cho nghiệp vụ nếu probe không kiểm tra điều đó.
+A healthcheck is solely a check signal defined by the operator. Compose cannot automatically know what constitutes business readiness if the probe does not test it.
 
-## 2. depends_on dạng ngắn chỉ xác định thứ tự khởi động
+## 2. Short-Form `depends_on` Only Defines Startup Order
 
-Cú pháp ngắn:
+Short syntax:
 
 ~~~yaml
 services:
@@ -46,28 +46,28 @@ services:
     image: postgres:16
 ~~~
 
-Khi chạy Compose, service db được khởi động trước api. Khi dừng stack, Compose dừng service phụ thuộc trước rồi mới dừng dependency theo thứ tự ngược lại.
+When running Compose, `db` is started before `api`. When stopping the stack, Compose stops dependent services first and then stops their dependencies in reverse order.
 
-Tuy nhiên, dạng ngắn chỉ bảo đảm thứ tự khởi động. Compose không chờ database hoàn tất recovery, mở kết nối ứng dụng hoặc đạt trạng thái healthy. Khi container db đã được khởi động, Compose có thể tiếp tục khởi động api ngay cả khi PostgreSQL chưa sẵn sàng nhận truy vấn.
+However, short form only guarantees startup order. Compose does not wait for the database to finish recovery, accept application connections, or become healthy. Once the `db` container has been started, Compose can proceed to start `api` even if PostgreSQL is not yet ready for queries.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Docker Compose
-    participant DB as Container database
-    participant API as Container API
-    C->>DB: Tạo và start
-    DB-->>C: Process đang chạy
-    C->>API: Tạo và start
-    API->>DB: Kết nối
-    DB-->>API: Có thể chưa sẵn sàng
-    Note over DB,API: depends_on dạng ngắn không chờ readiness
+    participant DB as Database Container
+    participant API as API Container
+    C->>DB: Create and start
+    DB-->>C: Process running
+    C->>API: Create and start
+    API->>DB: Connect
+    DB-->>API: May not be ready yet
+    Note over DB,API: Short-form depends_on does not wait for readiness
 ~~~
 
-Dạng ngắn hữu ích để biểu diễn quan hệ và thứ tự start/stop, nhưng ứng dụng vẫn cần có khả năng xử lý dependency chưa sẵn sàng. Không nên coi depends_on dạng ngắn là cơ chế readiness gate.
+Short form is useful for expressing relationships and start/stop ordering, yet applications still need to handle an unready dependency. Do not treat short-form `depends_on` as a readiness gate.
 
-## 3. depends_on dạng dài và các điều kiện
+## 3. Long-Form `depends_on` and Dependency Conditions
 
-Compose hỗ trợ dạng dài để chỉ rõ trạng thái cần chờ của dependency:
+Compose supports long syntax to specify the exact dependency state to wait for:
 
 ~~~yaml
 services:
@@ -81,23 +81,23 @@ services:
     image: postgres:16
 ~~~
 
-Các condition thường dùng:
+Common conditions:
 
-| Condition | Compose chờ điều gì? | Trường hợp phù hợp |
+| Condition | What Does Compose Wait For? | Suitable Use Case |
 | --- | --- | --- |
-| service_started | Dependency đã được start | Quan hệ thứ tự cơ bản |
-| service_healthy | Dependency có healthcheck và đạt trạng thái healthy | API cần database hoặc service khác sẵn sàng |
-| service_completed_successfully | Dependency chạy xong với exit code 0 | Migration, seed hoặc job chuẩn bị dữ liệu |
+| `service_started` | Dependency has been started | Basic ordering relationship |
+| `service_healthy` | Dependency has a healthcheck and reached `healthy` | API requiring a database or another service to be ready |
+| `service_completed_successfully` | Dependency exited with exit code `0` | Migrations, seeds, or data-preparation jobs |
 
-Nếu không chỉ định condition trong dạng dài, hành vi mặc định tương ứng với service_started.
+If `condition` is omitted in long syntax, the default behavior corresponds to `service_started`.
 
-### service_started
+### `service_started`
 
-Compose chỉ chờ container dependency được start. Điều kiện này tương tự dạng ngắn và không kiểm tra readiness.
+Compose waits only until the dependency container is started. This behaves like short syntax and does not check readiness.
 
-### service_healthy
+### `service_healthy`
 
-Compose chờ healthcheck của dependency thành công trước khi khởi động service phụ thuộc. Dependency cần có healthcheck được định nghĩa trong Dockerfile image hoặc Compose service.
+Compose waits for the dependency's healthcheck to pass before starting the dependent service. The dependency must have a healthcheck defined in its Dockerfile image or Compose service config.
 
 ~~~yaml
 services:
@@ -117,11 +117,11 @@ services:
       start_period: 20s
 ~~~
 
-Trong ví dụ, Compose chờ healthcheck của db thành công trước khi start api. Nếu database không đạt healthy trong thời gian chờ, quá trình khởi động dependency chain có thể thất bại thay vì khởi động api như thể database đã sẵn sàng.
+In this example, Compose waits for `db`'s healthcheck to succeed before starting `api`. If the database fails to become healthy within the allowed checks, startup of the dependency chain can fail instead of launching `api` as though the database were ready.
 
-### service_completed_successfully
+### `service_completed_successfully`
 
-Condition này phù hợp với service chạy một lần rồi kết thúc thành công, ví dụ migration database:
+This condition suits one-off services that run and exit cleanly, such as database migrations:
 
 ~~~yaml
 services:
@@ -149,66 +149,66 @@ services:
       start_period: 20s
 ~~~
 
-Luồng này có nghĩa:
+This flow means:
 
-1. Database khởi động và đạt healthy.
-2. Service migrate chạy lệnh migration.
-3. Compose chờ migrate kết thúc với exit code 0.
-4. API mới được khởi động.
+1. Database starts and reaches `healthy`.
+2. `migrate` service executes the migration command.
+3. Compose waits for `migrate` to exit with code `0`.
+4. Only then is `api` started.
 
-Nếu migration kết thúc với exit code khác 0, Compose không coi dependency đã hoàn tất thành công và không nên cho API khởi động dựa trên trạng thái đó. Migration phải được thiết kế idempotent hoặc có cơ chế khóa để tránh chạy đồng thời ngoài dự kiến.
+If `migrate` exits with a non-zero code, Compose does not treat the dependency as completed successfully and will not start `api` based on that state. Migrations must be designed to be idempotent or use locking to prevent unintended concurrent runs.
 
-## 4. Healthcheck kiểm tra điều gì?
+## 4. What Does `healthcheck` Inspect?
 
-Healthcheck là một lệnh hoặc chương trình được chạy định kỳ bên trong container. Kết quả của lệnh được Docker ghi nhận trong trạng thái health của container.
+A healthcheck is a command or program run periodically inside the container. Docker records the command's result in the container's health state.
 
-Healthcheck thường có các trường:
+A healthcheck typically includes these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| test | Lệnh kiểm tra; có thể dùng CMD, CMD-SHELL hoặc NONE |
-| interval | Khoảng thời gian giữa các lần kiểm tra |
-| timeout | Thời gian tối đa cho một lần kiểm tra |
-| retries | Số lần thất bại liên tiếp trước khi chuyển unhealthy |
-| start_period | Khoảng khởi động ban đầu, trong đó các lần thất bại được xử lý theo quy tắc grace period |
+| `test` | Check command; can use `CMD`, `CMD-SHELL`, or `NONE` |
+| `interval` | Duration between checks |
+| `timeout` | Maximum time allowed for a single check |
+| `retries` | Consecutive failures before transitioning to `unhealthy` |
+| `start_period` | Initial startup window during which failures follow grace-period rules |
 
-Các giá trị cần chọn theo thời gian khởi động thực tế của service. Interval quá ngắn tạo tải không cần thiết; timeout quá ngắn có thể báo lỗi giả khi hệ thống đang tải cao; start_period quá ngắn có thể khiến ứng dụng bị đánh dấu unhealthy trước khi hoàn tất startup.
+Choose values based on the service's actual startup time. Too short an `interval` creates unnecessary load; too short a `timeout` causes false failures under load; too short a `start_period` can mark an application `unhealthy` before initialization finishes.
 
-### Exit code của healthcheck
+### Healthcheck Exit Codes
 
-Với lệnh healthcheck thông thường:
+For standard healthcheck commands:
 
-- Exit code 0: kiểm tra thành công, container được đánh dấu healthy.
-- Exit code 1: kiểm tra thất bại.
-- Exit code 2: trạng thái dành riêng, không nên dùng cho healthcheck thông thường.
+- Exit code `0`: check succeeded; container is marked `healthy`.
+- Exit code `1`: check failed.
+- Exit code `2`: reserved status; should not be returned by normal healthchecks.
 
-Lệnh phải kết thúc nhanh và trả exit code chính xác. Một script healthcheck có thể kiểm tra TCP, HTTP endpoint hoặc truy vấn database, nhưng cần tránh in credential hoặc dữ liệu nhạy cảm vào log.
+The command must terminate quickly and return an accurate exit code. A healthcheck script can probe TCP, an HTTP endpoint, or a database query, while avoiding printing credentials or sensitive data to logs.
 
-## 5. CMD và CMD-SHELL trong healthcheck
+## 5. `CMD` vs. `CMD-SHELL` in Healthchecks
 
-Compose cho phép khai báo healthcheck bằng dạng list:
+Compose supports list syntax for healthchecks:
 
 ~~~yaml
 healthcheck:
   test: ["CMD", "pg_isready", "-U", "orders", "-d", "orders"]
 ~~~
 
-CMD chạy chương trình trực tiếp, không thông qua shell. Cách này phù hợp khi lệnh và tham số đã rõ.
+`CMD` executes the program directly without invoking a shell. This works cleanly when the command and arguments are fixed.
 
-Dạng CMD-SHELL chạy lệnh qua shell mặc định trong container:
+`CMD-SHELL` runs the command through the container's default shell:
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "pg_isready -U orders -d orders"]
 ~~~
 
-CMD-SHELL hữu ích khi cần shell expansion, pipeline hoặc điều kiện. Tuy nhiên, shell phải tồn tại trong image. Image tối giản có thể không có /bin/sh hoặc không cài curl, wget, nc. Không nên viết healthcheck phụ thuộc công cụ chưa được cài.
+`CMD-SHELL` is useful when shell expansion, pipelines, or conditionals are needed. However, a shell must exist inside the image. Minimal images may lack `/bin/sh` or tools like `curl`, `wget`, and `nc`. Never write a healthcheck relying on tools that are not installed.
 
-Có thể tắt healthcheck kế thừa từ image bằng cấu hình disable phù hợp, nhưng chỉ làm vậy khi đã hiểu tác động tới các service phụ thuộc.
+You can disable a healthcheck inherited from an image with an appropriate disable setting, but only do so after understanding the impact on dependent services.
 
-## 6. Thiết kế healthcheck cho PostgreSQL
+## 6. Designing a Healthcheck for PostgreSQL
 
-PostgreSQL cung cấp pg_isready để kiểm tra server có chấp nhận kết nối hay không. Ví dụ:
+PostgreSQL provides `pg_isready` to test whether the server is accepting connections. Example:
 
 ~~~yaml
 services:
@@ -226,22 +226,22 @@ services:
       start_period: 20s
 ~~~
 
-pg_isready xác nhận trạng thái server nhận kết nối, nhưng không thay thế kiểm tra quyền của user hoặc tính đúng đắn của schema ứng dụng. Tùy tình huống, ứng dụng có thể cần kiểm tra thêm một truy vấn đơn giản bằng credential thật.
+`pg_isready` verifies that the server accepts connections, but does not replace checking user credentials or verifying application schema state. Depending on the situation, an application may also need a lightweight query using real credentials.
 
-Không đặt password production trong Compose file được commit. Ví dụ trên chỉ minh họa môi trường lab; production nên dùng secret phù hợp.
+Never store production passwords in committed Compose files. The example above illustrates a lab setup only; production should use a proper secret mechanism.
 
-### Healthcheck theo readiness nghiệp vụ
+### Business-Readiness Healthchecks
 
-Nếu API cần bảng schema đã được migration, probe có thể kiểm tra một truy vấn nhẹ hoặc endpoint readiness của ứng dụng. Nên tách endpoint liveness và readiness trong thiết kế ứng dụng:
+If the API requires tables already created by migrations, the probe can run a lightweight check or use an application readiness endpoint. Separate liveness and readiness endpoints in application design:
 
-- Liveness trả lời tiến trình có còn hoạt động hay không.
-- Readiness trả lời service có thể nhận traffic hay chưa.
+- Liveness answers whether the process is still alive.
+- Readiness answers whether the service can accept traffic.
 
-Docker Compose chỉ có một trạng thái health cho container, không cung cấp hai loại probe độc lập như Kubernetes. Có thể xây dựng endpoint health phù hợp với nhu cầu của Compose, nhưng cần hiểu probe đó đại diện cho điều gì.
+Docker Compose tracks only a single health state per container and does not provide two independent probes like Kubernetes. You can design a health endpoint matching Compose's model while staying clear on what that probe represents.
 
-## 7. Thiết kế healthcheck cho HTTP service
+## 7. Designing a Healthcheck for an HTTP Service
 
-Nếu ứng dụng cung cấp endpoint readiness, healthcheck có thể gọi endpoint đó:
+If the application exposes a readiness endpoint, the healthcheck can call it:
 
 ~~~yaml
 services:
@@ -255,49 +255,49 @@ services:
       start_period: 15s
 ~~~
 
-Lệnh này giả định image có binary ./app với subcommand healthcheck. Probe nên kiểm tra trạng thái cần thiết để nhận request, không chỉ kiểm tra process tồn tại.
+This command assumes the image includes a `./app` binary with a `healthcheck` subcommand. The probe should check conditions required to serve requests, not merely whether the process exists.
 
-Nếu image không có công cụ HTTP client, có thể:
+If the image lacks an HTTP client tool, you can:
 
-- Dùng chương trình nhỏ có sẵn trong image để gọi endpoint.
-- Thêm một binary probe nhỏ vào image.
-- Dùng script healthcheck được kiểm thử cùng ứng dụng.
-- Dùng một health command do chính ứng dụng cung cấp.
+- Use a small utility already present in the image to call the endpoint.
+- Bundle a tiny probe binary into the image.
+- Use a healthcheck script tested alongside the application.
+- Provide a dedicated health subcommand built into the application itself.
 
-Không nên cài thêm một bộ công cụ lớn chỉ để phục vụ healthcheck nếu có giải pháp nhỏ hơn. Probe cũng không nên gọi một endpoint nặng hoặc tạo dữ liệu mới mỗi lần kiểm tra.
+Do not install a large suite of tools just for healthchecks if a smaller option exists. Also avoid probes that hit heavy endpoints or create new data on every check.
 
-## 8. Healthcheck không tự restart container unhealthy
+## 8. Healthcheck Does Not Automatically Restart Unhealthy Containers
 
-Đây là điểm rất dễ nhầm: Docker ghi nhận trạng thái healthy/unhealthy nhưng healthcheck thất bại không tự động dừng hoặc restart container.
+This is an easy point to misunderstand: Docker records `healthy`/`unhealthy` status, yet a failing healthcheck does not automatically stop or restart the container.
 
-Restart policy như always, unless-stopped hoặc on-failure chủ yếu xử lý vòng đời tiến trình chính khi container dừng. Nếu process vẫn chạy nhưng healthcheck trả lỗi, container có thể ở trạng thái running/unhealthy trong thời gian dài.
+Restart policies such as `always`, `unless-stopped`, or `on-failure` govern container lifecycle when the main process exits. If the process stays alive while the healthcheck fails, the container can remain `running` (`unhealthy`) indefinitely.
 
-| Cơ chế | Phản ứng |
+| Mechanism | Reaction |
 | --- | --- |
-| Healthcheck | Ghi nhận healthy/unhealthy |
-| Restart policy | Xử lý khi container process kết thúc theo policy |
-| depends_on condition: service_healthy | Dùng health status để quyết định lúc khởi động service phụ thuộc |
-| Orchestrator/controller | Có thể có hành động phục hồi dựa trên health/readiness theo cơ chế riêng |
+| Healthcheck | Records `healthy`/`unhealthy` status |
+| Restart policy | Acts when the container process exits per policy |
+| `depends_on` `condition: service_healthy` | Uses health status to gate startup of dependent services |
+| Orchestrator/controller | May trigger recovery actions based on health/readiness per its own mechanisms |
 
-Compose không phải bộ điều phối tự động thay thế Kubernetes. Nó không liên tục restart service phụ thuộc chỉ vì dependency chuyển sang unhealthy sau khi toàn stack đã chạy.
+Compose is not an automated orchestrator replacing Kubernetes. It does not continuously restart dependent services just because a dependency turns `unhealthy` after the stack is already running.
 
-Nếu cần phục hồi khi dependency mất kết nối, ứng dụng nên retry, reconnect và xử lý lỗi tạm thời. Có thể dùng monitoring/automation bên ngoài để cảnh báo hoặc điều phối hành động, nhưng không nên dựa vào healthcheck đơn lẻ như cơ chế self-healing đầy đủ.
+To recover when a dependency drops, applications should retry, reconnect, and handle transient failures. External monitoring or automation can alert or coordinate actions, but do not rely on a standalone healthcheck as full self-healing.
 
-## 9. depends_on không thay thế retry trong ứng dụng
+## 9. `depends_on` Does Not Replace Application Retries
 
-Ngay cả khi Compose chờ dependency healthy lúc khởi động, dependency vẫn có thể mất kết nối sau đó do restart, network interruption, failover hoặc maintenance.
+Even when Compose waits for a dependency to report `healthy` at startup, the dependency can still lose connectivity later due to restarts, network interruptions, failovers, or maintenance.
 
-Vì vậy, ứng dụng cần:
+Therefore, applications must:
 
-- Retry kết nối khi dependency chưa sẵn sàng.
-- Dùng exponential backoff và jitter để tránh nhiều instance retry cùng lúc.
-- Giới hạn thời gian retry hoặc có chính sách circuit breaker phù hợp.
-- Tạo lại connection pool khi database reconnect.
-- Xử lý request thất bại tạm thời và không lặp lại thao tác không idempotent một cách mù quáng.
-- Expose readiness để ngừng nhận traffic khi dependency thiết yếu không khả dụng.
-- Ghi log có ngữ cảnh nhưng không lộ credential.
+- Retry connections when dependencies are unavailable.
+- Use exponential backoff and jitter so multiple instances do not retry in lockstep.
+- Cap retry duration or apply an appropriate circuit breaker policy.
+- Rebuild connection pools when the database reconnects.
+- Handle transient request errors without blindly re-executing non-idempotent operations.
+- Expose readiness so traffic stops arriving when an essential dependency is down.
+- Log with context while never exposing credentials.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ~~~text
 attempt = 0
@@ -308,13 +308,13 @@ while connection_failed:
     try_connect_again()
 ~~~
 
-Retry giúp ứng dụng chịu được race condition và lỗi tạm thời. depends_on chỉ hỗ trợ điều phối khởi động ban đầu trong phạm vi Compose biết về dependency.
+Retries help applications withstand race conditions and transient failures. `depends_on` only coordinates initial startup within the scope Compose knows about dependencies.
 
-## 10. Thứ tự khởi động và thứ tự dừng
+## 10. Startup Order and Shutdown Order
 
-Compose sử dụng quan hệ depends_on để xác định thứ tự khởi động dependency. Khi dừng hoặc xóa project, service phụ thuộc thường được dừng trước dependency mà nó cần.
+Compose uses `depends_on` relationships to determine dependency startup order. When stopping or removing a project, dependent services are typically stopped before the dependencies they rely on.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -327,15 +327,15 @@ services:
     image: postgres:16
 ~~~
 
-Thứ tự start: db trước api. Thứ tự stop: api trước db. Điều này giúp ứng dụng có cơ hội ngừng gửi truy vấn trước khi database dừng.
+Start order: `db` before `api`. Stop order: `api` before `db`. This gives the application a chance to stop sending queries before the database shuts down.
 
-Tuy nhiên, thứ tự stop không thay thế graceful shutdown của ứng dụng. API cần xử lý SIGTERM, ngừng nhận request mới, hoàn tất request đang xử lý trong giới hạn thời gian, đóng connection pool và kết thúc process. Database cũng cần đủ thời gian flush và đóng file.
+However, stop ordering does not replace graceful shutdown inside the application. The API must handle `SIGTERM`, stop accepting new requests, finish in-flight requests within a bounded time, close connection pools, and exit cleanly. The database also needs sufficient time to flush and close files.
 
-Compose có thể cấu hình stop_grace_period cho từng service. Nếu tiến trình không kết thúc trước thời hạn, Docker có thể gửi SIGKILL. Hãy chọn thời gian dựa trên shutdown behavior của ứng dụng.
+Compose lets you configure `stop_grace_period` per service. If a process has not exited before the deadline, Docker may send `SIGKILL`. Choose durations matching your application's shutdown behavior.
 
-## 11. Ví dụ hoàn chỉnh: database, migration và API
+## 11. Complete Example: Database, Migration, and API
 
-Ví dụ dưới đây mô tả ba service: PostgreSQL, migration job và API. API chỉ khởi động sau khi database healthy và migration hoàn tất thành công.
+The example below defines three services: PostgreSQL, a migration job, and an API. The API starts only after the database is healthy and the migration completes successfully.
 
 ~~~yaml
 services:
@@ -385,15 +385,15 @@ volumes:
   pgdata:
 ~~~
 
-Các giả định trong ví dụ:
+Assumptions in this example:
 
-- Image orders-api:1.0 có binary ./app với subcommand migrate, serve và healthcheck.
-- PostgreSQL image có pg_isready.
-- Password chỉ là giá trị lab; production phải dùng secret.
-- Migration kết thúc với exit code 0 khi thành công và khác 0 khi thất bại.
-- API xử lý retry kết nối và graceful shutdown.
+- Image `orders-api:1.0` provides `./app` with `migrate`, `serve`, and `healthcheck` subcommands.
+- The PostgreSQL image includes `pg_isready`.
+- The password is a lab placeholder; production must use secrets.
+- The migration exits with code `0` on success and non-zero on failure.
+- The API implements connection retries and graceful shutdown.
 
-Khởi chạy:
+Launch:
 
 ~~~bash
 docker compose up -d
@@ -401,17 +401,17 @@ docker compose ps
 docker compose logs --tail=100 db migrate api
 ~~~
 
-Có thể yêu cầu Compose chờ các service ở trạng thái running hoặc healthy:
+You can instruct Compose to wait until services are running or healthy:
 
 ~~~bash
 docker compose up -d --wait --wait-timeout 120
 ~~~
 
-Tùy phiên bản Docker Compose, hỗ trợ --wait và cách hiển thị trạng thái có thể khác. Lệnh này hữu ích cho CI/CD nhưng không thay thế healthcheck tốt và retry ở ứng dụng.
+Depending on the Docker Compose version, `--wait` support and status display can vary. This flag is useful in CI/CD, though it does not replace solid healthchecks and application-level retries.
 
-## 12. Healthcheck ở Dockerfile và Compose
+## 12. Healthchecks in Dockerfiles vs. Compose
 
-Dockerfile có thể định nghĩa healthcheck mặc định cho image:
+A Dockerfile can define a default healthcheck for the image:
 
 ~~~dockerfile
 FROM nginx:alpine
@@ -420,7 +420,7 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1/ >/dev/null || exit 1
 ~~~
 
-Compose có thể ghi đè cấu hình healthcheck từ image:
+Compose can override an image's inherited healthcheck:
 
 ~~~yaml
 services:
@@ -433,7 +433,7 @@ services:
       retries: 5
 ~~~
 
-Nếu muốn tắt healthcheck kế thừa:
+To disable an inherited healthcheck:
 
 ~~~yaml
 services:
@@ -443,102 +443,102 @@ services:
       disable: true
 ~~~
 
-Chỉ tắt khi đã xác định không cần trạng thái health hoặc có cơ chế quan sát thay thế. Nếu service khác dùng condition service_healthy, tắt healthcheck sẽ khiến dependency condition không thể đạt theo mong đợi.
+Disable it only when health status is not needed or an alternative observability mechanism exists. If another service relies on `condition: service_healthy`, disabling the healthcheck prevents that dependency condition from being satisfied as expected.
 
-## 13. Quan sát trạng thái health và điều tra lỗi
+## 13. Observing Health Status and Investigating Failures
 
-Xem trạng thái service:
+Check service status:
 
 ~~~bash
 docker compose ps
 ~~~
 
-Xem chi tiết health của container:
+Inspect container health details:
 
 ~~~bash
 docker inspect orders-db --format '{{json .State.Health}}'
 ~~~
 
-Xem log service:
+View service logs:
 
 ~~~bash
 docker compose logs --tail=200 db
 docker compose logs --tail=200 api
 ~~~
 
-Docker lưu lịch sử một số lần healthcheck gần nhất trong trạng thái health, bao gồm exit code và output. Kiểm tra output để biết probe thất bại do DNS, connection refused, authentication, timeout hay endpoint trả mã lỗi.
+Docker stores history for several recent healthcheck runs inside the health state, including exit codes and output. Inspect that output to see whether a probe failed due to DNS, connection refused, authentication, timeout, or an application error code.
 
-Các câu hỏi điều tra:
+Diagnostic questions:
 
-1. Container có đang running không?
-2. Healthcheck có được khai báo và có chạy được binary cần thiết không?
-3. Lệnh probe chạy trong đúng network namespace và dùng đúng hostname/port không?
-4. Service có đang trong start_period không?
-5. Timeout/retries có phù hợp với startup time không?
-6. Probe có kiểm tra readiness thực tế hay chỉ kiểm tra process?
-7. Log ứng dụng có lỗi cấu hình, migration hoặc kết nối dependency không?
-8. Ứng dụng có retry khi dependency mất kết nối sau startup không?
+1. Is the container currently running?
+2. Is a healthcheck declared, and can it execute the required binary?
+3. Does the probe run in the expected network namespace with the right hostname/port?
+4. Is the service still inside `start_period`?
+5. Are `timeout` and `retries` appropriate for startup duration?
+6. Does the probe check real readiness or merely process existence?
+7. Do application logs show config, migration, or dependency connection errors?
+8. Does the application retry if a dependency drops after startup?
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| API start trước khi DB sẵn sàng | depends_on dạng ngắn chỉ bảo đảm thứ tự | Dùng service_healthy và healthcheck |
-| DB running nhưng API không kết nối được | Process DB đã chạy nhưng chưa nhận query | Kiểm tra healthcheck và readiness |
-| Healthcheck luôn unhealthy | Thiếu curl/wget/pg_isready hoặc sai command | Kiểm tra công cụ trong image và chạy probe thủ công |
-| DB healthy nhưng API vẫn lỗi | Probe chỉ kiểm tra server, chưa kiểm tra schema/credential cần thiết | Tạo readiness check phù hợp và retry ở ứng dụng |
-| Migration thất bại nhưng API vẫn start | Không dùng service_completed_successfully hoặc migration không báo exit code đúng | Ràng buộc dependency và trả exit code chính xác |
-| Container unhealthy nhưng không restart | Healthcheck không tự restart process | Dùng app recovery/monitoring hoặc orchestrator phù hợp |
-| Compose chờ quá lâu | Startup chậm, probe sai hoặc retries/timeout không hợp lý | Xem health log, điều chỉnh start_period và timeout |
-| Healthcheck gây tải lớn | Probe chạy quá thường xuyên hoặc truy vấn nặng | Dùng endpoint nhẹ và tăng interval phù hợp |
+| API starts before DB is ready | Short-form `depends_on` only guarantees startup order | Use `service_healthy` and a healthcheck |
+| DB running yet API cannot connect | DB process started but is not yet accepting queries | Check healthcheck and readiness |
+| Healthcheck always unhealthy | Missing `curl`/`wget`/`pg_isready` or wrong command | Verify tools in image and test the probe manually |
+| DB healthy yet API still errors | Probe checks server only, not required schema/credentials | Build a suitable readiness check and retry in app |
+| Migration failed yet API still started | Missing `service_completed_successfully` or migration returned wrong exit code | Gate dependency and return accurate exit codes |
+| Container unhealthy yet does not restart | Healthcheck does not auto-restart processes | Use app recovery/monitoring or an appropriate orchestrator |
+| Compose waits too long | Slow startup, bad probe, or poorly tuned retries/timeout | Inspect health logs; tune `start_period` and `timeout` |
+| Healthcheck adds high load | Probe runs too frequently or triggers heavy queries | Use a lightweight endpoint and raise `interval` |
 
-## 14. Những giới hạn của depends_on và healthcheck
+## 14. Limitations of `depends_on` and `healthcheck`
 
-depends_on chỉ điều phối dependency được khai báo trong cùng Compose application. Nó không tự quản lý mọi dependency bên ngoài, ví dụ database managed service, API bên thứ ba hoặc hệ thống message broker không nằm trong project. Với dependency bên ngoài, ứng dụng phải retry và kiểm tra readiness theo cơ chế riêng.
+`depends_on` orchestrates only dependencies declared within the same Compose application. It does not manage external dependencies such as managed databases, third-party APIs, or external message brokers. For external dependencies, the application must implement its own retry and readiness checks.
 
-Healthcheck cũng không phải monitoring đầy đủ. Nó thường chạy từ bên trong container và kiểm tra một điều kiện đơn giản. Một service có thể healthy theo probe nhưng vẫn lỗi một chức năng nghiệp vụ; ngược lại, probe có thể unhealthy vì một dependency phụ không thiết yếu.
+A healthcheck is also not complete monitoring. It runs inside the container and tests a simple condition. A service may report `healthy` to its probe while failing a business flow; conversely, a probe might turn `unhealthy` due to an optional secondary dependency.
 
-Không nên tạo dependency cycle, ví dụ api phụ thuộc db trong khi db lại cần api để được đánh dấu healthy. Dependency graph nên có hướng rõ ràng và startup order có thể xác định.
+Avoid creating dependency cycles—for instance, `api` depending on `db` while `db` requires `api` to become healthy. Dependency graphs should be directed and acyclic so startup order is well defined.
 
-Nếu nhiều replica cùng chạy migration, cần đảm bảo chỉ một migration coordinator hoặc công cụ migration có locking. depends_on không phải distributed lock và không ngăn một pipeline khác chạy migration đồng thời.
+If multiple replicas run migrations, ensure there is only one migration coordinator or a migration tool with locking. `depends_on` is not a distributed lock and will not prevent another pipeline from running migrations concurrently.
 
-Compose không thay thế orchestrator production khi cần scheduling trên nhiều node, self-healing, rolling update, readiness/liveness probe riêng, autoscaling hoặc policy điều phối nâng cao.
+Compose does not replace a production orchestrator when multi-node scheduling, self-healing, rolling updates, separate readiness/liveness probes, autoscaling, or advanced orchestration policies are required.
 
-## 15. Checklist thiết kế startup dependency
+## 15. Startup Dependency Design Checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 | --- | --- |
-| Dependency nào phải start trước? | Khai báo depends_on đúng service |
-| Chỉ cần thứ tự start hay phải chờ readiness? | Chọn service_started hoặc service_healthy |
-| Dependency có healthcheck không? | Probe phải chạy được trong image |
-| Probe có kiểm tra điều kiện cần cho client không? | Ưu tiên readiness thật, không chỉ process tồn tại |
-| Startup có thể kéo dài không? | Cấu hình start_period, interval, timeout, retries |
-| Có job migration/seed một lần không? | Dùng service_completed_successfully |
-| Migration có báo lỗi bằng exit code không? | Không cho API start nếu migration thất bại |
-| Ứng dụng có retry không? | Xử lý dependency chậm hoặc mất kết nối sau startup |
-| Shutdown có graceful không? | Xử lý SIGTERM và stop_grace_period |
-| Có quan sát health/log không? | Kiểm tra compose ps, inspect và logs |
-| Có dependency ngoài Compose không? | Xử lý readiness và retry trong ứng dụng |
-| Có chạy nhiều replica/job đồng thời không? | Thiết kế locking hoặc migration coordinator |
+| Which dependency must start first? | Declare `depends_on` on the right service |
+| Is startup order enough, or must it wait for readiness? | Choose `service_started` or `service_healthy` |
+| Does the dependency have a healthcheck? | Probe must execute cleanly inside the image |
+| Does the probe verify what clients actually need? | Prefer real readiness, not just process presence |
+| Can startup take a long time? | Tune `start_period`, `interval`, `timeout`, and `retries` |
+| Is there a one-off migration/seed job? | Use `service_completed_successfully` |
+| Does migration signal failure via exit code? | Block API startup if migration fails |
+| Does the application retry? | Handle slow dependencies or post-startup disconnects |
+| Is shutdown graceful? | Handle `SIGTERM` and configure `stop_grace_period` |
+| Are health and logs observed? | Check `compose ps`, `inspect`, and `logs` |
+| Are there dependencies outside Compose? | Handle readiness and retries in application code |
+| Can multiple replicas/jobs run concurrently? | Design locking or a migration coordinator |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“depends_on bảo đảm database đã sẵn sàng.”** Dạng ngắn chỉ bảo đảm dependency được start trước. Muốn chờ health phải dùng condition service_healthy và khai báo healthcheck.
+**"Short `depends_on` guarantees the database is ready."** Short syntax only ensures the dependency starts first. To wait for health, use `condition: service_healthy` and define a healthcheck.
 
-**“Container running nghĩa là ứng dụng ready.”** Process có thể đang recovery, migrate hoặc nạp dữ liệu. Running và healthy là hai trạng thái khác nhau.
+**"A running container means the application is ready."** The process may still be recovering, migrating, or loading data. `running` and `healthy` are separate states.
 
-**“Healthcheck thất bại sẽ tự restart container.”** Docker ghi nhận unhealthy nhưng không tự restart process chỉ vì healthcheck thất bại. Restart policy chủ yếu phản ứng khi process kết thúc.
+**"A failed healthcheck will automatically restart the container."** Docker records `unhealthy` but does not restart the process solely because a healthcheck failed. Restart policies primarily react when the process exits.
 
-**“service_healthy bảo đảm mọi truy vấn nghiệp vụ đều thành công.”** Healthcheck chỉ kiểm tra điều kiện được viết trong probe. Probe cần đủ sát với readiness mà service phụ thuộc cần.
+**"`service_healthy` guarantees all business queries will succeed."** A healthcheck only tests whatever condition is written in the probe. Probes must align closely enough with the readiness dependent services need.
 
-**“depends_on xử lý mọi lỗi kết nối trong suốt vòng đời.”** Compose điều phối lúc khởi động. Ứng dụng vẫn cần retry/reconnect khi dependency mất kết nối sau đó.
+**"`depends_on` handles all connection errors across the entire lifecycle."** Compose orchestrates startup. Applications still need retry/reconnect logic if dependencies drop later.
 
-**“Migration có thể chạy đồng thời an toàn vì Compose đã có depends_on.”** depends_on không cung cấp distributed locking. Migration cần cơ chế chống chạy đồng thời và xử lý lỗi.
+**"Migrations can safely run concurrently because Compose has `depends_on`."** `depends_on` provides no distributed locking. Migrations require concurrency safeguards and proper error handling.
 
-**“docker compose up --wait thay thế healthcheck.”** Wait chỉ có thể chờ trạng thái mà Compose quan sát được. Muốn biết service healthy, phải có healthcheck phù hợp.
+**"`docker compose up --wait` replaces healthchecks."** `--wait` can only wait on states Compose can observe. To know a service is healthy, a proper healthcheck is required.
 
-## Kết luận
+## Conclusion
 
-depends_on mô tả quan hệ giữa các service và thứ tự Compose khởi động hoặc dừng chúng. Dạng ngắn chỉ chờ dependency được start; dạng dài có thể chờ service_healthy hoặc service_completed_successfully. Healthcheck chạy lệnh kiểm tra trong container và cập nhật trạng thái healthy/unhealthy, nhưng không tự restart container khi probe thất bại.
+`depends_on` expresses relationships between services and the order in which Compose starts or stops them. Short form waits only until the dependency starts; long form can wait for `service_healthy` or `service_completed_successfully`. `healthcheck` runs a test command inside a container and updates its `healthy`/`unhealthy` status, without automatically restarting the container when the probe fails.
 
-Để stack khởi động ổn định, hãy xác định rõ dependency cần điều kiện nào, viết healthcheck kiểm tra readiness có ý nghĩa, dùng migration job với service_completed_successfully khi cần và cấu hình startup timeout phù hợp. Ứng dụng vẫn phải retry/reconnect vì dependency có thể mất kết nối sau khi toàn stack đã chạy. Kết hợp điều phối Compose, healthcheck, graceful shutdown và khả năng phục hồi ở tầng ứng dụng giúp phân biệt rõ thứ tự chạy với khả năng sẵn sàng phục vụ.
+For reliable stack startup, decide which condition each dependency requires, write healthchecks that meaningfully verify readiness, use migration jobs with `service_completed_successfully` when appropriate, and tune startup timeouts. Applications must still retry and reconnect because dependencies can drop after the stack is running. Combining Compose orchestration, healthchecks, graceful shutdown, and application-level resilience cleanly separates startup ordering from readiness to serve.

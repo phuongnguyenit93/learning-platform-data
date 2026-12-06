@@ -1,51 +1,51 @@
-# Cấu hình kích thước mảnh và giới hạn payload được chấp nhận
+# Configuring Fragment Size and Accepted Payload Limits
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một payload RSocket có thể lớn hơn kích thước phù hợp cho một frame. RSocket hỗ trợ chia payload thành nhiều fragment ở tầng giao thức và ghép chúng lại ở phía nhận. Tuy nhiên, chia nhỏ frame không đồng nghĩa payload có thể lớn vô hạn: phía nhận vẫn cần giới hạn kích thước payload sau khi ghép để bảo vệ bộ nhớ và tài nguyên.
+An RSocket payload can be larger than the appropriate size for a single frame. RSocket supports splitting a payload into multiple fragments at the protocol layer and reassembling them on the receiving side. However, splitting frames does not mean payloads can be infinitely large: the receiving side still needs to limit the payload size after reassembly to protect memory and resources.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt payload, RSocket frame, fragment và gói tin của transport.
-- Giải thích cách RSocket chia REQUEST/PAYLOAD frame bằng cờ Follows.
-- Cấu hình kích thước fragment ở phía gửi.
-- Cấu hình giới hạn payload inbound sau khi reassembly ở phía nhận.
-- Phối hợp cấu hình client, server và transport.
-- Chọn kích thước fragment theo đặc điểm payload và môi trường triển khai.
-- Kiểm thử payload lớn, metadata lớn và trường hợp vượt giới hạn.
+- Distinguish between payload, RSocket frame, fragment, and transport packet.
+- Explain how RSocket splits REQUEST/PAYLOAD frames using the Follows flag.
+- Configure fragment size on the sending side.
+- Configure inbound payload limits after reassembly on the receiving side.
+- Coordinate configuration across client, server, and transport.
+- Choose a fragment size based on payload characteristics and deployment environment.
+- Test large payloads, large metadata, and limit-exceeded scenarios.
 
-## Payload, frame và fragment là gì?
+## What Are Payload, Frame, and Fragment?
 
-Một RSocket payload có thể chứa hai phần:
+An RSocket payload can contain two parts:
 
-- **Data:** dữ liệu ứng dụng, ví dụ JSON, protobuf hoặc nội dung nhị phân.
-- **Metadata:** thông tin phụ trợ, ví dụ route, MIME type, thông tin xác thực hoặc tracing.
+- **Data:** application data, such as JSON, protobuf, or binary content.
+- **Metadata:** auxiliary information, such as route, MIME type, authentication info, or tracing.
 
-RSocket đóng payload vào frame để truyền qua transport. Một frame có header giao thức và phần dữ liệu của frame. Nếu request hoặc payload lớn hơn ngưỡng fragment đã cấu hình, implementation có thể chia nó thành nhiều frame nhỏ hơn.
+RSocket wraps payloads into frames for transmission over the transport. A frame has a protocol header and the frame's payload section. If a request or payload exceeds the configured fragment threshold, the implementation can split it into multiple smaller frames.
 
-Cần phân biệt bốn khái niệm:
+Distinguish four concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Payload | Data và metadata của một thông điệp ở tầng RSocket | Một yêu cầu tải báo cáo |
-| RSocket frame | Đơn vị khung của giao thức, gồm header và nội dung frame | REQUEST_RESPONSE hoặc PAYLOAD |
-| Fragment | Một phần của payload được đặt trong frame để truyền | Fragment 1/4 của payload lớn |
-| Transport packet | Đơn vị truyền ở TCP, WebSocket hoặc tầng mạng | TCP segment hoặc WebSocket frame |
+| Payload | Data and metadata of a message at the RSocket layer | A report download request |
+| RSocket frame | Protocol framing unit, consisting of header and frame content | REQUEST_RESPONSE or PAYLOAD |
+| Fragment | A portion of a payload placed inside a frame for transmission | Fragment 1/4 of a large payload |
+| Transport packet | Transmission unit at TCP, WebSocket, or network layer | TCP segment or WebSocket frame |
 
-RSocket fragmentation là chia nhỏ ở tầng giao thức RSocket. TCP vẫn có thể chia byte stream thành nhiều segment riêng, còn WebSocket có framing riêng. RSocket fragment không đồng nghĩa với TCP segment, WebSocket frame hay Ethernet MTU. Vì vậy, không nên lấy kích thước MTU của card mạng rồi áp thẳng vào cấu hình fragment mà không đo đạc.
+RSocket fragmentation splits data at the RSocket protocol layer. TCP can still split the byte stream into separate segments, and WebSocket has its own framing. An RSocket fragment is not synonymous with a TCP segment, WebSocket frame, or Ethernet MTU. Therefore, do not take the network card's MTU size and apply it directly to fragment configuration without measurement.
 
-## Cơ chế fragmentation và reassembly
+## Fragmentation and Reassembly Mechanism
 
-Khi một REQUEST frame hoặc PAYLOAD frame cần chia nhỏ, fragment đầu tiên mang cờ **Follows (F)** để báo rằng còn fragment tiếp theo. Các fragment tiếp tục được gửi theo đúng stream ID. Phía nhận ghép các phần lại thành payload hoàn chỉnh trước khi chuyển payload cho tầng ứng dụng.
+When a REQUEST frame or PAYLOAD frame needs splitting, the first fragment carries the **Follows (F)** flag to indicate that more fragments follow. Subsequent fragments are sent with the exact same stream ID. The receiving side reassembles the parts into a complete payload before passing the payload to the application layer.
 
-Có hai trường hợp chính:
+There are two main cases:
 
-- **Fragmented REQUEST:** frame đầu tiên vẫn là REQUEST_RESPONSE, REQUEST_FNF, REQUEST_STREAM hoặc REQUEST_CHANNEL. Nếu còn fragment, frame này bật Follows; các phần tiếp theo được truyền bằng PAYLOAD frame.
-- **Fragmented PAYLOAD:** một payload đang được phát trên stream được chia thành chuỗi PAYLOAD frame. Các frame dùng cùng stream ID và cờ Follows cho biết còn phần tiếp theo hay không.
+- **Fragmented REQUEST:** the first frame remains REQUEST_RESPONSE, REQUEST_FNF, REQUEST_STREAM, or REQUEST_CHANNEL. If more fragments exist, this frame enables Follows; subsequent parts are transmitted as PAYLOAD frames.
+- **Fragmented PAYLOAD:** a payload being emitted on a stream is split into a sequence of PAYLOAD frames. The frames use the same stream ID and the Follows flag indicates whether more parts follow.
 
-Metadata phải được truyền hoàn chỉnh trước Data trong một chuỗi fragment. Do đó, metadata lớn cũng có thể chiếm nhiều fragment trước khi phần Data bắt đầu.
+Metadata must be completely transmitted before Data in a fragment sequence. Therefore, large metadata can also occupy multiple fragments before the Data section begins.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -54,61 +54,61 @@ sequenceDiagram
     S->>R: REQUEST_* / PAYLOAD, Follows=1
     S->>R: PAYLOAD fragment 2, Follows=1
     S->>R: PAYLOAD fragment 3, Follows=0
-    Note over R: Reassemble các fragment
-    R-->>R: Tạo payload hoàn chỉnh
-    R->>R: Chuyển payload cho handler
+    Note over R: Reassemble fragments
+    R-->>R: Produce complete payload
+    R->>R: Deliver payload to handler
 ~~~
 
-Từ góc nhìn handler Spring, ứng dụng thường nhận một payload hoàn chỉnh. Handler không phải tự ghép từng fragment. Điều này làm API dễ dùng hơn, nhưng cũng có nghĩa phía nhận phải giữ dữ liệu trong bộ nhớ cho đến khi reassembly hoàn tất.
+From a Spring handler's perspective, the application usually receives one complete payload. The handler does not have to manually assemble individual fragments. This makes the API easier to use, but it also means the receiving side must retain data in memory until reassembly finishes.
 
-Một fragment sequence chưa hoàn tất không thể được xem là payload hoàn chỉnh. Nếu người gửi hủy việc gửi fragment, stream bị cancel hoặc transport mất kết nối giữa chừng, implementation phải xử lý trạng thái chưa hoàn tất theo vòng đời stream/kết nối.
+An incomplete fragment sequence cannot be treated as a complete payload. If the sender aborts sending fragments, the stream is cancelled, or the transport disconnects mid-way, the implementation must handle the incomplete state according to the stream/connection lifecycle.
 
-## Fragmentation không thay thế flow control
+## Fragmentation Does Not Replace Flow Control
 
-Fragmentation chia một payload lớn thành các frame nhỏ hơn. Backpressure điều tiết số phần tử mà bên nhận yêu cầu trong một stream. Hai cơ chế xử lý hai vấn đề khác nhau.
+Fragmentation splits one large payload into smaller frames. Backpressure throttles the number of elements the receiver requests in a stream. The two mechanisms solve different problems.
 
-Ví dụ, một request-stream phát 100 payload, mỗi payload có kích thước 2 MB. Fragmentation có thể chia từng payload 2 MB thành nhiều frame nhỏ. Backpressure điều tiết số payload 2 MB mà consumer muốn nhận. Nếu consumer yêu cầu quá nhiều phần tử cùng lúc, tổng bộ nhớ vẫn có thể tăng cao dù từng frame nhỏ.
+For example, a request-stream emits 100 payloads, each 2 MB in size. Fragmentation can split each 2 MB payload into multiple small frames. Backpressure throttles how many 2 MB payloads the consumer wants to receive. If the consumer requests too many elements at once, total memory can still climb high even though individual frames are small.
 
-Fragmentation cũng không làm tăng số request hoặc demand credit:
+Fragmentation also does not increase the number of requests or demand credits:
 
-- Một request lớn bị chia thành nhiều frame vẫn chỉ là một request mới.
-- Một payload bị chia thành nhiều fragment không tiêu thụ thêm một demand credit cho mỗi fragment.
-- Các payload tiếp theo trong cùng stream vẫn tuân theo flow control của stream.
+- A large request split into multiple frames is still a single new request.
+- A payload split into multiple fragments does not consume an extra demand credit per fragment.
+- Subsequent payloads on the same stream still follow the stream's flow control.
 
-Do đó, hệ thống vẫn cần giới hạn số stream đồng thời, số payload đang được xử lý, queue và kích thước payload sau reassembly.
+Consequently, the system still needs to limit concurrent streams, in-flight payloads, queues, and post-reassembly payload sizes.
 
-## Hai cấu hình quan trọng trong RSocket Java
+## Two Important Settings in RSocket Java
 
-RSocket Java cung cấp hai cấu hình cần phân biệt:
+RSocket Java provides two settings that must be distinguished:
 
-| API | Phía áp dụng | Tác dụng |
+| API | Applied side | Effect |
 |---|---|---|
-| fragment(mtu) | Phía gửi | Chia frame lớn thành các fragment không vượt ngưỡng cấu hình |
-| maxInboundPayloadSize(bytes) | Phía nhận | Giới hạn kích thước payload tối đa được phép ghép lại |
+| fragment(mtu) | Sending side | Splits large frames into fragments not exceeding the configured threshold |
+| maxInboundPayloadSize(bytes) | Receiving side | Limits the maximum payload size permitted for reassembly |
 
 ### fragment(mtu)
 
-Phương thức fragment(mtu) cấu hình ngưỡng fragment cho frame gửi đi. Ví dụ, đặt 64 KiB khiến các frame lớn hơn ngưỡng này được chia nhỏ theo cơ chế fragmentation của implementation.
+The `fragment(mtu)` method configures the fragment threshold for outgoing frames. For example, setting 64 KiB causes frames larger than this threshold to be split according to the implementation's fragmentation mechanism.
 
-Trong RSocket Java 1.1.5, giá trị MTU truyền vào phải tối thiểu 64 byte. Nếu không cấu hình fragmentation, payload có thể được gửi nguyên vẹn trong một frame cho đến giới hạn frame tối đa của giao thức, là 16.777.215 byte. Transport hoặc intermediary có thể đặt giới hạn thấp hơn.
+In RSocket Java 1.1.5, the passed MTU value must be at least 64 bytes. If fragmentation is not configured, a payload can be sent intact in a single frame up to the protocol's maximum frame limit of 16,777,215 bytes. Transports or intermediaries may impose lower limits.
 
-Tên tham số là MTU, nhưng đây là ngưỡng fragment ở tầng RSocket implementation. Hãy xem tài liệu phiên bản thư viện và transport đang dùng trước khi lựa chọn giá trị.
+The parameter name is MTU, but this is a fragment threshold at the RSocket implementation layer. Check the documentation for the library version and transport in use before choosing a value.
 
 ### maxInboundPayloadSize(bytes)
 
-Phương thức maxInboundPayloadSize(bytes) giới hạn kích thước payload sau khi reassembly ở phía nhận. Đây là hàng rào bảo vệ quan trọng khi peer gửi payload lớn.
+The `maxInboundPayloadSize(bytes)` method limits the payload size after reassembly on the receiving side. This is a critical safeguard when a peer sends large payloads.
 
-Trong RSocket Java 1.1.5:
+In RSocket Java 1.1.5:
 
-- Giá trị phải tối thiểu 64 byte.
-- Giá trị phải lớn hơn hoặc bằng Transport.maxFrameLength() của transport tương ứng.
-- Nếu không cấu hình, giới hạn kích thước payload sau reassembly không được đặt bởi thuộc tính này.
+- The value must be at least 64 bytes.
+- The value must be greater than or equal to the corresponding transport's `Transport.maxFrameLength()`.
+- If not configured, a post-reassembly payload size limit is not enforced by this property.
 
-Giới hạn inbound không tự chia nhỏ payload ở phía gửi. Ngược lại, cấu hình fragment ở phía gửi không quyết định payload tối đa mà phía nhận chấp nhận. Hai phía cần phối hợp các giới hạn này.
+Inbound limits do not automatically split payloads on the sending side. Conversely, fragment configuration on the sending side does not determine the maximum payload accepted by the receiving side. Both sides must coordinate these limits.
 
-## Cấu hình client bằng RSocketConnector
+## Configuring the Client with RSocketConnector
 
-Ví dụ dưới đây dùng TCP và RSocket Java. Client chia frame outbound thành các fragment khoảng 64 KiB và chấp nhận payload inbound tối đa 16 MiB sau reassembly.
+The example below uses TCP and RSocket Java. The client splits outbound frames into fragments of roughly 64 KiB and accepts inbound payloads up to 16 MiB after reassembly.
 
 ~~~java
 import io.rsocket.RSocket;
@@ -130,17 +130,17 @@ class RSocketClientFactory {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- fragment(FRAGMENT_SIZE) áp dụng cho frame mà client gửi sang server.
-- maxInboundPayloadSize(MAX_INBOUND_PAYLOAD) giới hạn payload mà client nhận từ server sau khi ghép.
-- 16 MiB lớn hơn giới hạn frame tối đa theo giao thức một byte, nhưng vẫn phải xác nhận giá trị này không nhỏ hơn Transport.maxFrameLength() thực tế của transport đã cấu hình.
+- `fragment(FRAGMENT_SIZE)` applies to frames that the client sends to the server.
+- `maxInboundPayloadSize(MAX_INBOUND_PAYLOAD)` limits payloads that the client receives from the server after reassembly.
+- 16 MiB is one byte larger than the protocol maximum frame limit, though you must still verify that this value is not smaller than the actual `Transport.maxFrameLength()` of the configured transport.
 
-Nếu server trả về payload lớn, fragment phía client không giúp server tự chia nhỏ response. Server cũng phải được cấu hình fragmentation cho chiều gửi của nó.
+If the server returns large payloads, client-side fragmentation does not cause the server to automatically split responses. The server must also have fragmentation configured for its outbound direction.
 
-## Cấu hình server bằng RSocketServer
+## Configuring the Server with RSocketServer
 
-Phía server cũng có cấu hình tương ứng. Ví dụ này minh họa API RSocket Java trực tiếp; SocketAcceptor đại diện cho handler tiếp nhận request của ứng dụng.
+The server side has corresponding settings. This example illustrates the direct RSocket Java API; `SocketAcceptor` represents the application's request-handling acceptor.
 
 ~~~java
 import io.rsocket.SocketAcceptor;
@@ -162,16 +162,16 @@ class RSocketServerFactory {
 }
 ~~~
 
-Cấu hình này có hai tác dụng:
+This configuration has two effects:
 
-- Server chia nhỏ frame outbound khi response hoặc request do server khởi tạo vượt ngưỡng fragment.
-- Server từ chối payload inbound vượt giới hạn reassembly đã đặt.
+- The server splits outbound frames when responses or server-initiated requests exceed the fragment threshold.
+- The server rejects inbound payloads exceeding the configured reassembly limit.
 
-Trong ứng dụng thực tế, cần quản lý subscription hoặc handle đóng server theo vòng đời ứng dụng, thay vì gọi subscribe() rời rạc mà không giữ handle quản lý.
+In a real application, manage the subscription or server close handle according to the application lifecycle, rather than calling `subscribe()` standalone without retaining a management handle.
 
-## Tích hợp cấu hình với Spring Boot
+## Integrating Configuration with Spring Boot
 
-Khi tạo client bằng Spring RSocketRequester, có thể cấu hình RSocketConnector thông qua callback rsocketConnector. Ví dụ:
+When creating a client with Spring `RSocketRequester`, you can configure `RSocketConnector` via the `rsocketConnector` callback. Example:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -184,76 +184,76 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-Callback cho phép tùy chỉnh connector bên dưới. Cấu hình cụ thể có thể thay đổi theo phiên bản Spring Framework và RSocket Java.
+The callback allows customizing the underlying connector. Exact settings may vary across versions of Spring Framework and RSocket Java.
 
-Ở phía server, nếu ứng dụng dùng Spring Boot auto-configuration, hãy nối cấu hình fragmentation và giới hạn inbound vào API hoặc customizer được phiên bản Spring/RSocket đang dùng hỗ trợ. Không nên sao chép một property name từ phiên bản khác nếu chưa xác nhận property đó tồn tại. Khi cần kiểm soát chính xác, cấu hình underlying RSocketServer bằng API tương ứng.
+On the server side, if the application uses Spring Boot auto-configuration, wire the fragmentation and inbound limit configuration into the API or customizer supported by the Spring/RSocket version in use. Do not copy a property name from another version without verifying that the property exists. When precise control is needed, configure the underlying `RSocketServer` using the corresponding API.
 
-Điều quan trọng là cấu hình cả hai chiều:
+It is important to configure both directions:
 
-| Thành phần | Outbound fragmentation | Inbound payload cap |
+| Component | Outbound fragmentation | Inbound payload cap |
 |---|---|---|
-| Client | Chia request và payload client gửi | Giới hạn response/payload server gửi về |
-| Server | Chia response và payload server gửi | Giới hạn request/payload client gửi đến |
+| Client | Splits requests and payloads sent by client | Caps responses/payloads returned by server |
+| Server | Splits responses and payloads sent by server | Caps requests/payloads sent by client |
 
-Nếu client chỉ cấu hình fragment còn server không cấu hình, request lớn từ client có thể được chia nhỏ nhưng response lớn từ server vẫn có thể vượt giới hạn frame hoặc giới hạn intermediary. Ngược lại, giới hạn inbound ở client không bảo vệ bộ nhớ của server.
+If only the client configures fragmentation while the server does not, large client requests can be split, but large server responses can still exceed frame or intermediary limits. Conversely, a client-side inbound limit does not protect the server's memory.
 
-## Chọn kích thước fragment phù hợp
+## Choosing an Appropriate Fragment Size
 
-Không có một giá trị tối ưu cho mọi hệ thống. Kích thước fragment nên được chọn dựa trên:
+There is no single optimal value for every system. Fragment size should be chosen based on:
 
-- Kích thước payload thực tế và phân bố payload nhỏ/lớn.
-- Giới hạn frame của transport, proxy, gateway và môi trường triển khai.
-- Số stream hoạt động đồng thời.
-- Độ trễ mạng và chi phí xử lý frame.
-- Mức sử dụng CPU, bộ nhớ và buffer.
-- Tần suất payload lớn và mức độ quan trọng của latency.
+- Actual payload sizes and the distribution of small vs. large payloads.
+- Frame limits of the transport, proxies, gateways, and deployment environment.
+- Number of concurrently active streams.
+- Network latency and frame processing overhead.
+- CPU, memory, and buffer utilization.
+- Frequency of large payloads and latency sensitivity.
 
-Một số giá trị có thể dùng làm điểm bắt đầu thử nghiệm:
+Some values that can serve as starting points for experimentation:
 
-| Kích thước fragment | Đặc điểm |
+| Fragment size | Characteristics |
 |---|---|
-| 16 KiB | Frame nhỏ hơn, nhiều fragment hơn; có thể tăng overhead |
-| 32 KiB | Điểm cân bằng để bắt đầu đo đạc |
-| 64 KiB | Ít fragment hơn với payload lớn, mỗi frame lớn hơn |
-| 256 KiB | Có thể giảm số frame nhưng cần kiểm tra giới hạn transport và buffer |
+| 16 KiB | Smaller frames, more fragments; may increase overhead |
+| 32 KiB | Balanced starting point for benchmarking |
+| 64 KiB | Fewer fragments for large payloads, larger individual frames |
+| 256 KiB | May reduce frame count but requires checking transport and buffer limits |
 
-Các giá trị trên là ví dụ để benchmark, không phải khuyến nghị cố định. Fragment nhỏ làm tăng số frame, header và công việc reassembly. Fragment lớn giảm số frame nhưng cần buffer lớn hơn và có thể không phù hợp với giới hạn của proxy hoặc transport.
+These values are benchmark examples, not fixed recommendations. Small fragments increase frame count, headers, and reassembly work. Large fragments reduce frame count but require larger buffers and may not fit within proxy or transport limits.
 
-Hãy đo trên cả TCP và WebSocket nếu hệ thống hỗ trợ hai transport. Cùng một kích thước fragment có thể cho kết quả khác nhau khi đi qua proxy hoặc gateway khác nhau.
+Measure on both TCP and WebSocket if the system supports both transports. The same fragment size can yield different results when traversing different proxies or gateways.
 
-## Chọn giới hạn inbound payload
+## Choosing an Inbound Payload Limit
 
-Giới hạn inbound phải đủ lớn cho payload hợp lệ lớn nhất mà ứng dụng cần nhận, nhưng vẫn phải bảo vệ hệ thống trước payload quá lớn.
+The inbound limit must be large enough for the largest valid payload the application needs to receive, while still protecting the system against oversized payloads.
 
-Ví dụ, nếu nghiệp vụ chỉ cần gửi một tài liệu tối đa 8 MiB, có thể đặt giới hạn inbound cao hơn một khoảng dự phòng hợp lý. Không nên đặt giới hạn 16 MiB chỉ vì đó là giá trị ví dụ nếu ứng dụng không cần payload lớn như vậy.
+For example, if business logic only needs to send documents up to 8 MiB, set the inbound limit with a reasonable headroom above that. Do not set a 16 MiB limit merely because it appears in an example if the application does not require payloads that large.
 
-Khi chọn giới hạn, hãy tính đến:
+When choosing the limit, account for:
 
-- Data đã serialize có thể lớn hơn object trong bộ nhớ.
-- Metadata cũng chiếm dung lượng trong frame và payload.
-- Payload sau reassembly có thể cần thêm bộ nhớ cho buffer và object đã deserialize.
-- Nhiều payload lớn có thể được reassemble đồng thời trên các stream khác nhau.
-- Một payload có thể được sao chép trong quá trình decode tùy PayloadDecoder và implementation.
+- Serialized data may be larger than the in-memory object.
+- Metadata also occupies space in frames and payloads.
+- A reassembled payload may need additional memory for buffers and deserialized objects.
+- Multiple large payloads may be reassembled concurrently across different streams.
+- A payload may be copied during decoding depending on the `PayloadDecoder` and implementation.
 
-Ví dụ, giới hạn 16 MiB cho một payload không có nghĩa toàn server chỉ sử dụng tối đa 16 MiB. Nếu 50 stream cùng reassemble payload gần giới hạn, nhu cầu bộ nhớ có thể lớn hơn rất nhiều. Cần phối hợp inbound cap với giới hạn concurrency, số stream, queue và bộ nhớ ứng dụng.
+For example, a 16 MiB limit per payload does not mean the entire server uses at most 16 MiB. If 50 streams concurrently reassemble payloads near the limit, memory demand can be far greater. Pair the inbound cap with concurrency limits, stream limits, queues, and application memory budgets.
 
-## Khi payload lớn hơn giới hạn
+## When a Payload Exceeds the Limit
 
-Nếu payload sau reassembly vượt maxInboundPayloadSize, receiver không thể chấp nhận payload đó theo cấu hình. Tùy implementation và phiên bản, stream có thể kết thúc bằng lỗi và được ghi nhận qua error handler hoặc log giao thức.
+If the post-reassembly payload exceeds `maxInboundPayloadSize`, the receiver cannot accept that payload under its configuration. Depending on the implementation and version, the stream may terminate with an error and be recorded via error handlers or protocol logs.
 
-Không nên giải quyết bằng cách tăng giới hạn vô hạn. Hãy xem xét:
+Do not solve this by raising the limit indefinitely. Consider:
 
-- Có thể giảm kích thước dữ liệu bằng cách chỉ gửi field cần thiết không?
-- Có thể dùng định dạng nhị phân hoặc serialization gọn hơn không?
-- Có thể chuyển nội dung lớn sang object storage và chỉ gửi URI/ID qua RSocket không?
-- Có thể chia dữ liệu thành nhiều thông điệp ứng dụng có sequence number không?
-- Có thể dùng request-stream để gửi từng phần dữ liệu có kiểm soát không?
+- Can data size be reduced by sending only the necessary fields?
+- Can a binary format or more compact serialization be used?
+- Can large content be offloaded to object storage and only a URI/ID sent over RSocket?
+- Can data be split into multiple application messages with sequence numbers?
+- Can request-stream be used to send parts of the data in a controlled manner?
 
-Fragmentation ở tầng RSocket vẫn reassemble một payload hoàn chỉnh trước khi handler nhận nó. Nếu mục tiêu là xử lý file lớn theo từng phần mà không cần giữ toàn bộ file trong bộ nhớ, hãy thiết kế chunking ở tầng ứng dụng hoặc một stream gồm nhiều payload nhỏ. Khi đó, cần thêm sequence number, checksum, kích thước tổng, cơ chế resume và chính sách xử lý chunk trùng hoặc thiếu.
+RSocket-layer fragmentation still reassembles a complete payload before the handler receives it. If the goal is to process large files incrementally without holding the entire file in memory, design application-level chunking or a stream of multiple small payloads. In that case, add sequence numbers, checksums, total size, a resumption mechanism, and policies for duplicate or missing chunks.
 
-## Ví dụ thiết kế chunking ở tầng ứng dụng
+## Example Application-Level Chunking Design
 
-Giả sử client cần gửi một file 200 MiB. Gửi toàn bộ file thành một payload duy nhất rồi dựa vào fragmentation sẽ khiến receiver phải reassemble payload rất lớn. Một cách khác là chia file thành các chunk ở tầng ứng dụng.
+Suppose a client needs to send a 200 MiB file. Sending the entire file as a single payload and relying on fragmentation forces the receiver to reassemble a massive payload. An alternative is splitting the file into application-level chunks.
 
 ~~~java
 record FileChunk(
@@ -265,7 +265,7 @@ record FileChunk(
 ) {}
 ~~~
 
-Client có thể phát các chunk theo một request-stream hoặc request-channel:
+The client can emit chunks over a request-stream or request-channel:
 
 ~~~java
 Flux<FileChunk> chunks = fileChunkSource
@@ -283,81 +283,80 @@ Mono<UploadResult> result = requester
     .retrieveMono(UploadResult.class);
 ~~~
 
-Đây là phác thảo hợp đồng ứng dụng; cách chọn interaction type và chữ ký handler cần khớp với mô hình upload của hệ thống. Mỗi chunk vẫn là một payload RSocket riêng và có thể tiếp tục được fragmentation nếu chunk quá lớn.
+This is an outline of an application contract; the choice of interaction type and handler signature must match the system's upload model. Each chunk remains a separate RSocket payload and can still undergo fragmentation if a chunk is too large.
 
-Server cần xác minh checksum, thứ tự chunk, uploadId, giới hạn kích thước mỗi chunk và tổng kích thước file. Với dữ liệu lớn, hãy ghi từng chunk xuống storage bền vững thay vì giữ tất cả trong RAM. Khi client reconnect, sequence number hoặc trạng thái upload giúp xác định phần nào đã được lưu.
+The server must validate the checksum, chunk order, `uploadId`, per-chunk size limit, and total file size. For large data, write each chunk to durable storage instead of keeping everything in RAM. When a client reconnects, sequence numbers or upload state help determine which parts have already been saved.
 
-## Metadata cũng cần giới hạn
+## Metadata Also Needs Limits
 
-Metadata có thể chứa route, authentication, tracing và các thông tin định tuyến khác. Metadata lớn có thể khiến payload vượt giới hạn dù phần Data không lớn.
+Metadata can contain routes, authentication, tracing, and other routing information. Large metadata can push a payload over the limit even when the Data section is small.
 
-Một số nguyên tắc:
+Some principles:
 
-- Chỉ đưa thông tin cần thiết vào metadata.
-- Không đưa toàn bộ object nghiệp vụ vào metadata.
-- Giới hạn độ dài route, token và các trường metadata theo hợp đồng.
-- Tránh lặp lại metadata lớn trên mọi payload trong một stream nếu có thể dùng metadata gắn với connection hoặc thiết kế khác phù hợp.
-- Không ghi token, credential hoặc metadata nhạy cảm vào log.
+- Include only necessary information in metadata.
+- Do not put entire business objects into metadata.
+- Limit the length of routes, tokens, and metadata fields per the contract.
+- Avoid repeating large metadata on every payload in a stream if connection-level metadata or another suitable design can be used.
+- Do not log tokens, credentials, or sensitive metadata.
 
-Theo quy tắc fragmentation của RSocket, metadata được truyền hoàn chỉnh trước Data trong một chuỗi fragment. Vì vậy, metadata lớn có thể làm tăng số fragment trước khi Data bắt đầu được truyền.
+Per RSocket's fragmentation rules, metadata is completely transmitted before Data in a fragment sequence. Therefore, large metadata can increase the number of fragments before Data transmission even begins.
 
-## Kiểm thử kích thước fragment và payload
+## Testing Fragment and Payload Sizes
 
-Nên kiểm thử ở cả hai hướng và qua transport thực tế:
+Test in both directions and over actual transports:
 
-1. Payload nhỏ hơn fragment size: xác nhận gửi bình thường.
-2. Payload lớn hơn fragment size: xác nhận receiver nhận được payload hoàn chỉnh.
-3. Payload gần giới hạn inbound: xác nhận được chấp nhận.
-4. Payload vượt giới hạn inbound: xác nhận bị từ chối và lỗi được quan sát.
-5. Metadata lớn nhưng Data nhỏ.
-6. Data lớn nhưng metadata nhỏ.
-7. Tổng Data và Metadata gần ngưỡng inbound.
-8. Client gửi request lớn và server gửi response lớn.
-9. Nhiều stream đồng thời gửi payload lớn để đo bộ nhớ và độ trễ.
-10. Hủy stream khi fragment sequence chưa hoàn tất.
-11. TCP và WebSocket qua proxy/gateway nếu môi trường triển khai có sử dụng.
+1. Payload smaller than fragment size: verify normal transmission.
+2. Payload larger than fragment size: verify the receiver obtains the complete payload.
+3. Payload near the inbound limit: verify it is accepted.
+4. Payload exceeding the inbound limit: verify it is rejected and the error is observed.
+5. Large metadata with small Data.
+6. Large Data with small metadata.
+7. Combined Data and Metadata near the inbound threshold.
+8. Client sends large request and server sends large response.
+9. Multiple concurrent streams sending large payloads to measure memory and latency.
+10. Cancelling a stream while a fragment sequence is incomplete.
+11. TCP and WebSocket through proxies/gateways if the deployment environment uses them.
 
-Không chỉ kiểm tra một payload lớn duy nhất. Một hệ thống có thể chạy tốt với một stream 10 MiB nhưng gặp sự cố khi hàng chục stream cùng reassemble payload 10 MiB.
+Do not test only a single large payload. A system might run fine with one 10 MiB stream yet fail when dozens of streams reassemble 10 MiB payloads concurrently.
 
-Nên kiểm tra cả payload thực tế sau serialization. Kích thước object Java trước serialization không phải kích thước byte cuối cùng được truyền trên wire.
+Also verify the actual payload after serialization. The Java object size before serialization is not the final byte size transmitted on the wire.
 
-## Quan sát và bảo vệ khi vận hành
+## Observability and Operational Safeguards
 
-Các thông tin hữu ích để theo dõi:
+Useful metrics and information to monitor:
 
-- Kích thước payload inbound và outbound theo route.
-- Số payload bị từ chối do vượt giới hạn.
-- Lỗi decode hoặc reassembly.
-- Số stream đồng thời đang xử lý payload lớn.
-- Bộ nhớ heap/direct buffer và áp lực GC.
-- Độ trễ từ lúc gửi request đến khi handler nhận payload hoàn chỉnh.
-- Tỷ lệ timeout, cancel và lỗi transport khi truyền payload lớn.
+- Inbound and outbound payload sizes by route.
+- Number of payloads rejected for exceeding limits.
+- Decode or reassembly errors.
+- Number of concurrent streams processing large payloads.
+- Heap/direct buffer memory and GC pressure.
+- Latency from request dispatch until the handler receives the complete payload.
+- Rates of timeouts, cancellations, and transport errors when transmitting large payloads.
 
-Giới hạn inbound payload là một phần của phòng vệ chống tiêu thụ tài nguyên. Kết hợp nó với xác thực sớm, quota theo client/tenant, giới hạn concurrency, timeout và queue hữu hạn. Không cho phép một client không đáng tin cậy mở nhiều stream rồi đồng thời gửi payload gần giới hạn trên tất cả stream.
+Inbound payload limits are part of resource-exhaustion defense. Combine them with early authentication, per-client/tenant quotas, concurrency limits, timeouts, and bounded queues. Never allow an untrusted client to open many streams and concurrently send payloads near the limit across all streams.
 
-Nếu sử dụng PayloadDecoder.ZERO_COPY, cần tuân thủ quy tắc quản lý và release Payload của implementation. Zero-copy có thể giảm sao chép bộ nhớ nhưng làm quyền sở hữu buffer trở nên quan trọng hơn. Với decoder mặc định, thư viện có thể sao chép Data và Metadata; điều này đơn giản hơn nhưng có thể tăng chi phí bộ nhớ.
+If using `PayloadDecoder.ZERO_COPY`, follow the implementation's payload management and release rules. Zero-copy can reduce memory copies, but makes buffer ownership more critical. With the default decoder, the library may copy Data and Metadata; this is simpler, though it can increase memory overhead.
 
-## Checklist cấu hình
+## Configuration Checklist
 
-Trước khi triển khai, hãy trả lời:
+Before deploying, answer:
 
-1. Payload lớn nhất hợp lệ của từng route là bao nhiêu byte sau serialization?
-2. Metadata có thể lớn đến mức nào?
-3. Kích thước fragment outbound là bao nhiêu và dựa trên phép đo nào?
-4. Transport.maxFrameLength() thực tế là bao nhiêu?
-5. maxInboundPayloadSize có lớn hơn hoặc bằng giới hạn frame của transport không?
-6. Client và server đã cấu hình fragmentation cho cả hai chiều chưa?
-7. Client và server đã có inbound payload cap riêng chưa?
-8. Số stream đồng thời có thể reassemble payload lớn là bao nhiêu?
-9. Payload lớn có nên chuyển sang chunking ở tầng ứng dụng không?
-10. Có kiểm thử trường hợp vượt giới hạn và giám sát bộ nhớ không?
+1. What is the largest valid payload in bytes after serialization for each route?
+2. How large can metadata get?
+3. What is the outbound fragment size and what measurements is it based on?
+4. What is the actual `Transport.maxFrameLength()`?
+5. Is `maxInboundPayloadSize` greater than or equal to the transport's frame limit?
+6. Have client and server both configured fragmentation for both directions?
+7. Do client and server each have their own inbound payload cap?
+8. How many concurrent streams can reassemble large payloads?
+9. Should large payloads be switched to application-level chunking?
+10. Have limit-exceeded cases been tested and is memory monitored?
 
-Fragmentation giúp một payload lớn được truyền qua nhiều RSocket frame nhỏ hơn, còn maxInboundPayloadSize kiểm soát payload hoàn chỉnh mà receiver chấp nhận. Khi phối hợp hai cấu hình ở cả client và server, đồng thời giới hạn concurrency và kiểm thử bằng kích thước dữ liệu thực tế, hệ thống có thể xử lý payload lớn mà vẫn kiểm soát được bộ nhớ và tải.
+Fragmentation allows a large payload to be transmitted across smaller RSocket frames, while `maxInboundPayloadSize` controls the complete payload accepted by the receiver. By coordinating both settings on client and server, limiting concurrency, and testing with realistic data sizes, the system can handle large payloads while keeping memory and load under control.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol: Fragmentation and Reassembly](https://rsocket.io/about/protocol/#fragmentation-and-reassembly)
 - [RSocket Java 1.1.5: RSocketConnector](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [RSocket Java 1.1.5: RSocketServer](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)
 - [Spring Framework: RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html)
-

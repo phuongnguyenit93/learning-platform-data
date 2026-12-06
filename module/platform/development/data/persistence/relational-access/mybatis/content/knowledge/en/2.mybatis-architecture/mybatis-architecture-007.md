@@ -1,23 +1,23 @@
-# SqlSource, BoundSql và SQL sau khi xử lý động
+# SqlSource, BoundSql, and SQL After Dynamic Processing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong MyBatis, câu SQL được khai báo trong Mapper chưa nhất thiết là câu SQL sẽ được gửi xuống JDBC. Các nhánh `if`, `choose`, vòng lặp `foreach`, biểu thức và placeholder cần được xử lý để tạo ra một câu lệnh cụ thể cho bộ tham số của lần gọi hiện tại.
+In MyBatis, the SQL declared in a Mapper is not necessarily the exact SQL that will be sent to JDBC. `<if>` and `<choose>` branches, `<foreach>` loops, expressions, and placeholders must be processed to produce a concrete statement for the current call's parameter set.
 
-Bài thuộc chương **Kiến trúc** của module **MYBATIS**, tập trung vào hai thành phần nối SQL do lập trình viên chủ động viết với quá trình gắn tham số và thực thi: `SqlSource` và `BoundSql`. Hiểu chúng giúp bạn đọc SQL động, kiểm tra ánh xạ tham số, chẩn đoán lỗi Mapper và chuẩn bị cho các chủ đề `TypeHandler`, cache, batch, giao dịch và tối ưu truy vấn.
+This lesson belongs to the **Architecture** chapter of the **MYBATIS** module and focuses on the two components that connect developer-authored SQL with parameter binding and execution: `SqlSource` and `BoundSql`. Understanding them helps you read dynamic SQL, inspect parameter mappings, diagnose Mapper errors, and prepare for `TypeHandler`, caching, batching, transactions, and query optimization.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt SQL khai báo, nguồn sinh SQL và SQL đã được xử lý cho một lần gọi.
-- Giải thích quan hệ giữa `MappedStatement`, `SqlSource`, `BoundSql` và JDBC.
-- Đọc đúng SQL có dấu `?` cùng danh sách `ParameterMapping`.
-- Giải thích vì sao tham số trong `foreach` có thể nằm ở additional parameters.
-- Dự đoán SQL đầu ra của các nhánh động, kể cả danh sách rỗng.
-- Kiểm tra SQL qua `MappedStatement.getBoundSql(...)` mà không nhầm việc dựng SQL với thực thi SQL.
+- Distinguish declared SQL, SQL-generation source, and SQL processed for a single call.
+- Explain the relationship among `MappedStatement`, `SqlSource`, `BoundSql`, and JDBC.
+- Read SQL containing `?` markers alongside the `ParameterMapping` list accurately.
+- Explain why parameters inside `foreach` may live in additional parameters.
+- Predict the output SQL of dynamic branches, including empty lists.
+- Inspect SQL via `MappedStatement.getBoundSql(...)` without confusing building SQL with executing SQL.
 
-## 1. Ba hình thức SQL cần phân biệt
+## 1. Three Forms of SQL to Distinguish
 
-Xét một đoạn Mapper XML:
+Consider a Mapper XML snippet:
 
 ```xml
 <select id="findByStatus" resultType="example.CustomerSummary">
@@ -31,50 +31,50 @@ Xét một đoạn Mapper XML:
 </select>
 ```
 
-Đoạn này có ba lớp ý nghĩa:
+This snippet carries three layers of meaning:
 
-| Hình thức | Ví dụ | Dùng để làm gì? |
+| Form | Example | What Is It For? |
 |---|---|---|
-| SQL khai báo | XML có `where`, `if`, `#{status}` | Mô tả cách tạo truy vấn |
-| SQL của một lần gọi | `SELECT ... FROM customers WHERE status = ?` | Văn bản câu lệnh sau khi xử lý động và placeholder |
-| SQL cùng dữ liệu bind | SQL có `?`, ánh xạ `status`, giá trị `ACTIVE`, kiểu xử lý | Cung cấp đủ thông tin để chuẩn bị và gắn tham số JDBC |
+| Declared SQL | XML with `where`, `if`, `#{status}` | Describes how to construct the query |
+| Single-call SQL | `SELECT ... FROM customers WHERE status = ?` | Statement text after dynamic processing and placeholder handling |
+| SQL with bind data | SQL with `?`, `status` mapping, value `ACTIVE`, handling type | Supplies complete info to prepare and bind JDBC parameters |
 
-Với `status = null`, nhánh `if` bị bỏ qua và `where` không sinh từ khóa `WHERE`. Với `status = "ACTIVE"`, nhánh được đưa vào SQL và MyBatis tạo một vị trí tham số JDBC.
+With `status = null`, the `if` branch is skipped and `where` does not emit the `WHERE` keyword. With `status = "ACTIVE"`, the branch is included in SQL and MyBatis creates one JDBC parameter position.
 
-Không nên gọi một chuỗi như sau là biểu diễn chính xác mà JDBC luôn gửi đi:
+You should not call a string like the following the exact representation JDBC always sends:
 
 ```sql
 SELECT id, email, status FROM customers WHERE status = 'ACTIVE'
 ```
 
-Đó có thể là cách công cụ log minh họa giá trị. Khi dùng `PreparedStatement`, SQL và giá trị bind là hai phần riêng ở API JDBC. Driver có thể triển khai giao tiếp với máy chủ theo cơ chế của mình; MyBatis không cần tạo một chuỗi SQL duy nhất bằng cách chèn tất cả giá trị vào dấu nháy.
+That may be how a logging tool illustrates values. When using `PreparedStatement`, SQL and bound values are two separate parts in the JDBC API. The driver can implement server communication according to its own protocol; MyBatis does not need to build a single SQL string by quoting and embedding all values.
 
-## 2. Vị trí của SqlSource và BoundSql trong kiến trúc
+## 2. Position of SqlSource and BoundSql in the Architecture
 
-### 2.1. MappedStatement mô tả một statement đã đăng ký
+### 2.1. MappedStatement Describes a Registered Statement
 
-Một statement như `example.CustomerMapper.findByStatus` được MyBatis lưu dưới dạng `MappedStatement`. Đối tượng này giữ các cấu hình cần cho thao tác, chẳng hạn định danh statement, loại lệnh, cấu hình kết quả, cấu hình thực thi và `SqlSource`.
+A statement like `example.CustomerMapper.findByStatus` is stored by MyBatis as a `MappedStatement`. This object holds settings needed for the operation, such as statement identifier, command type, result configuration, execution settings, and `SqlSource`.
 
-`MappedStatement` gắn với statement đã đăng ký, còn `BoundSql` thể hiện SQL và thông tin tham số của một lần dựng câu lệnh cụ thể.
+`MappedStatement` is associated with the registered statement, whereas `BoundSql` represents the SQL and parameter information of one specific statement-building pass.
 
 ```mermaid
 flowchart TD
-    A[Mapper XML hoặc annotation] --> B[LanguageDriver và quá trình cấu hình]
+    A[Mapper XML or annotation] --> B[LanguageDriver and configuration process]
     B --> C[MappedStatement]
     C --> D[SqlSource]
-    P[Đối tượng tham số của lần gọi] --> E[getBoundSql]
+    P[Call parameter object] --> E[getBoundSql]
     D --> E
     E --> F[BoundSql]
-    F --> G[StatementHandler và ParameterHandler]
-    G --> H[JDBC statement và giá trị bind]
-    H --> I[Hệ quản trị cơ sở dữ liệu]
+    F --> G[StatementHandler and ParameterHandler]
+    G --> H[JDBC statement and bound values]
+    H --> I[Database Management System]
 ```
 
-Sơ đồ thể hiện các quan hệ chính khi câu lệnh đi tới JDBC. Trong thực tế, executor và cache cũng tham gia; một truy vấn được phục vụ từ cache có thể không cần thực thi câu lệnh tại cơ sở dữ liệu.
+The diagram illustrates the main relationships when a statement travels down to JDBC. In practice, the executor and cache also participate; a query served from cache may not need to execute a statement at the database.
 
-### 2.2. SqlSource trả lời câu hỏi: với tham số này, cần SQL nào?
+### 2.2. SqlSource Answers the Question: Given This Parameter, Which SQL Is Needed?
 
-Giao diện cốt lõi của `SqlSource` rất nhỏ:
+The core interface of `SqlSource` is very small:
 
 ```java
 public interface SqlSource {
@@ -82,28 +82,28 @@ public interface SqlSource {
 }
 ```
 
-`parameterObject` là dạng tham số MyBatis sử dụng bên trong. Nó có thể là JavaBean, đối tượng đơn, `Map` hoặc cấu trúc tham số do MyBatis tạo từ lời gọi Mapper.
+`parameterObject` is the parameter form MyBatis uses internally. It can be a JavaBean, single object, `Map`, or a parameter structure built by MyBatis from the Mapper call.
 
-Nếu Mapper có nhiều tham số được đặt tên bằng `@Param`, đối tượng nội bộ thường chứa các tên đó. Nó không nhất thiết chính là một trong những đối tượng mà người gọi truyền vào.
+If a Mapper has multiple parameters named with `@Param`, the internal object typically contains those names. It is not necessarily one of the exact objects passed by the caller.
 
-Một cách đọc thực dụng:
+A practical way to read this:
 
-> `SqlSource` biết cách tạo SQL; `BoundSql` chứa SQL đã được tạo cùng thông tin cần thiết cho việc bind tham số.
+> `SqlSource` knows how to produce SQL; `BoundSql` holds the produced SQL along with information required for parameter binding.
 
-`SqlSource` không thực thi truy vấn, không duyệt `ResultSet` và không quyết định commit. Những việc đó thuộc các giai đoạn khác.
+`SqlSource` does not execute queries, iterate over `ResultSet`, or decide commits. Those tasks belong to other stages.
 
-## 3. Các dạng SqlSource thường gặp
+## 3. Common Forms of SqlSource
 
-Những tên lớp dưới đây giúp đọc kiến trúc MyBatis. Chúng là chi tiết triển khai cần hiểu theo vai trò; không nên viết mã nghiệp vụ phụ thuộc cứng vào tên lớp cụ thể.
+The class names below help in reading MyBatis's architecture. They are implementation details to understand by role; business code should not hard-depend on specific concrete class names.
 
-| Thành phần | Vai trò điển hình |
+| Component | Typical Role |
 |---|---|
-| `RawSqlSource` | Chuẩn bị SQL và ánh xạ placeholder sớm cho script không có phần động cần đánh giá theo lần gọi |
-| `DynamicSqlSource` | Xử lý cấu trúc SQL động dựa trên tham số của lần gọi để tạo `BoundSql` |
-| `StaticSqlSource` | Giữ SQL đã xử lý cùng danh sách ánh xạ tham số, dùng để tạo `BoundSql` |
-| `ProviderSqlSource` | Gọi cơ chế SQL provider để lấy nội dung SQL theo cấu hình provider |
+| `RawSqlSource` | Prepares SQL and placeholder mappings early for scripts without dynamic parts needing per-call evaluation |
+| `DynamicSqlSource` | Evaluates dynamic SQL structures based on the call's parameters to produce `BoundSql` |
+| `StaticSqlSource` | Holds processed SQL alongside the parameter mapping list, used to produce `BoundSql` |
+| `ProviderSqlSource` | Invokes a SQL provider mechanism to obtain SQL content per provider configuration |
 
-### 3.1. Có `#{...}` không đồng nghĩa SQL là SQL động
+### 3.1. Having `#{...}` Does Not Mean SQL Is Dynamic
 
 ```xml
 <select id="findById" resultType="example.CustomerSummary">
@@ -113,17 +113,17 @@ Những tên lớp dưới đây giúp đọc kiến trúc MyBatis. Chúng là c
 </select>
 ```
 
-Giá trị `id` thay đổi nhưng hình dạng câu SQL vẫn cố định:
+The value of `id` changes, yet the shape of the SQL statement stays fixed:
 
 ```sql
 SELECT id, email, status FROM customers WHERE id = ?
 ```
 
-Với cơ chế XML scripting mặc định, script tĩnh như vậy có thể được xử lý bởi `RawSqlSource`, chuẩn bị việc thay `#{id}` bằng vị trí tham số và xây dựng ánh xạ ngay trong giai đoạn cấu hình. Khi chạy, giá trị của `id` vẫn được lấy từ tham số của lần gọi hiện tại.
+With the default XML scripting mechanism, such a static script can be handled by `RawSqlSource`, preparing the replacement of `#{id}` with a parameter marker and building the mapping right during the configuration phase. At runtime, the value of `id` is still pulled from the current call's parameter.
 
-Từ “tĩnh” mô tả cấu trúc SQL và khả năng xử lý trước; nó không có nghĩa dữ liệu bind bị cố định từ lúc khởi động.
+The word "static" describes the SQL structure and pre-processing capability; it does not mean bound data is fixed at startup.
 
-### 3.2. SQL động thay đổi theo ngữ cảnh lần gọi
+### 3.2. Dynamic SQL Changes with Call Context
 
 ```xml
 <select id="search" resultType="example.CustomerSummary">
@@ -137,19 +137,19 @@ Từ “tĩnh” mô tả cấu trúc SQL và khả năng xử lý trước; nó
 </select>
 ```
 
-Trong script này, MyBatis phải xem giá trị `status` để quyết định có đưa điều kiện vào SQL hay không. `DynamicSqlSource` xử lý cây các nút SQL theo ngữ cảnh lần gọi, tạo SQL và thông tin tham số tương ứng.
+In this script, MyBatis must inspect the `status` value to decide whether to include the condition in SQL. `DynamicSqlSource` traverses the tree of SQL nodes against the call context, producing the corresponding SQL and parameter metadata.
 
-Các thẻ như `if`, `choose`, `foreach`, `trim`, `where`, `set` hoặc việc thay văn bản bằng `${...}` có thể khiến script cần xử lý động. Riêng cách chọn `SqlSource` còn phụ thuộc language driver và cấu hình đang sử dụng.
+Tags such as `if`, `choose`, `foreach`, `trim`, `where`, `set`, or text substitution with `${...}` can require a script to be processed dynamically. Exact `SqlSource` selection also depends on the language driver and configuration in use.
 
-### 3.3. `<sql>` và `<include>` không mặc nhiên là điều kiện động
+### 3.3. `<sql>` and `<include>` Are Not Inherently Dynamic Conditions
 
-Tách một đoạn SQL vào `<sql>` rồi dùng `<include>` chủ yếu giúp tái sử dụng nội dung Mapper. Việc đó tự nó không chứng minh SQL thay đổi theo tham số khi chạy. Cần xem nội dung sau khi xử lý khai báo có chứa logic động hay không.
+Extracting a SQL snippet into `<sql>` and referencing it via `<include>` mainly helps reuse Mapper content. Doing so by itself does not prove the SQL changes with runtime parameters. You must inspect whether the resolved declaration content contains dynamic logic.
 
-Tương tự, khi SQL đến từ annotation, không nên kết luận rằng nó luôn là SQL tĩnh. Annotation có thể dùng script hoặc provider để sinh SQL.
+Similarly, when SQL comes from an annotation, do not conclude it is always static SQL. Annotations can use scripts or providers to generate SQL.
 
-## 4. BoundSql chứa những gì?
+## 4. What Does BoundSql Contain?
 
-Các phương thức quan trọng của `BoundSql` gồm:
+Important methods on `BoundSql` include:
 
 ```java
 String getSql();
@@ -159,11 +159,11 @@ boolean hasAdditionalParameter(String name);
 Object getAdditionalParameter(String name);
 ```
 
-### 4.1. SQL đã xử lý
+### 4.1. Processed SQL
 
-`getSql()` trả về văn bản SQL sau khi xử lý cấu trúc động cho lần gọi, thường chứa dấu `?` ở vị trí các placeholder giá trị `#{...}` của `PreparedStatement`.
+`getSql()` returns the SQL text after dynamic structures are processed for the call, usually containing `?` markers at `PreparedStatement` value placeholders `#{...}`.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, email, status
@@ -172,43 +172,43 @@ WHERE tenant_id = ? AND status = ?
 ORDER BY id ASC
 ```
 
-SQL này không còn thẻ `<if>` hoặc `<foreach>`, nhưng vẫn chưa chứa trực tiếp giá trị `tenant_id` và `status`.
+This SQL no longer contains `<if>` or `<foreach>` tags, yet still does not embed `tenant_id` and `status` values directly.
 
-### 4.2. Danh sách ParameterMapping
+### 4.2. ParameterMapping List
 
-Mỗi `ParameterMapping` mô tả cách lấy và xử lý một tham số, ví dụ:
+Each `ParameterMapping` describes how to retrieve and handle one parameter, for example:
 
-- Tên hoặc đường dẫn property.
-- Kiểu Java và kiểu JDBC theo cấu hình hoặc kết quả suy luận.
-- `TypeHandler` cần dùng.
-- Chế độ tham số trong các trường hợp có tham số IN/OUT.
+- Property name or path.
+- Java type and JDBC type from configuration or inference.
+- `TypeHandler` to use.
+- Parameter mode in cases involving IN/OUT parameters.
 
-Với câu `SELECT` thông thường dùng toàn tham số IN, thứ tự phần tử trong danh sách tương ứng thứ tự các vị trí `?` do placeholder tạo ra.
+For a regular `SELECT` using only IN parameters, the order of elements in the list matches the order of `?` positions produced by placeholders.
 
-| Vị trí JDBC | Property | Giá trị minh họa |
+| JDBC Position | Property | Illustrative Value |
 |---|---|---|
 | 1 | `tenantId` | `7L` |
 | 2 | `status` | `"ACTIVE"` |
 
-Nếu một property xuất hiện hai lần trong SQL, thường có hai ánh xạ theo hai vị trí, dù cả hai đều lấy cùng một giá trị.
+If a property appears twice in SQL, there are usually two mappings for the two positions, even though both read the same value.
 
 ```sql
 WHERE created_by = ? OR updated_by = ?
 ```
 
-Hai vị trí này không tự rút gọn thành một lần bind chỉ vì cùng đọc `userId`.
+These two positions are not collapsed into a single bind merely because both read `userId`.
 
-### 4.3. Đối tượng tham số gốc
+### 4.3. Root Parameter Object
 
-`getParameterObject()` cho phép truy cập đối tượng tham số mà `BoundSql` giữ cho lần dựng đó. Tuy nhiên, chỉ đọc đối tượng này chưa chắc đã tìm được mọi giá trị cần bind.
+`getParameterObject()` provides access to the parameter object `BoundSql` holds for that build. However, inspecting only this object does not guarantee finding all values that need binding.
 
-Các giá trị do quá trình xử lý SQL động tạo ra có thể được giữ trong additional parameters. Vì vậy, công cụ chẩn đoán chỉ dùng reflection trên đối tượng đầu vào có thể báo sai rằng một tham số không tồn tại.
+Values produced by dynamic SQL processing can be stored in additional parameters. Hence, a diagnostic tool relying solely on reflection over the input object can falsely report that a parameter does not exist.
 
 ### 4.4. Additional parameters
 
-Additional parameters là các binding bổ sung trong ngữ cảnh SQL động. Chúng có thể xuất phát từ biến `bind`, phần tử của `foreach` và các giá trị ngữ cảnh khác.
+Additional parameters are extra bindings in the dynamic SQL context. They can originate from `bind` variables, `foreach` items, and other contextual values.
 
-Ví dụ:
+Example:
 
 ```xml
 <bind name="pattern" value="'%' + keyword + '%'"/>
@@ -217,26 +217,26 @@ FROM customers
 WHERE email LIKE #{pattern}
 ```
 
-`keyword` thuộc đầu vào, còn `pattern` được tạo khi xử lý script. Nếu `keyword = "demo"`, giá trị bind của `pattern` là `%demo%`.
+`keyword` comes from input, while `pattern` is created during script processing. If `keyword = "demo"`, the bound value of `pattern` is `%demo%`.
 
-`BoundSql` cần giữ thông tin bổ sung để bước bind JDBC tìm đúng giá trị. `pattern` không nhất thiết là thuộc tính của JavaBean đầu vào.
+`BoundSql` needs to hold this extra information so the JDBC binding step finds the right value. `pattern` does not need to be a property of the input JavaBean.
 
-Ví dụ `LIKE` này chỉ minh họa binding: `%` và `_` trong dữ liệu tìm kiếm vẫn có ý nghĩa wildcard theo SQL. Nếu nghiệp vụ yêu cầu tìm chuỗi theo nghĩa đen, cần thiết kế cách escape phù hợp với hệ quản trị.
+This `LIKE` example only illustrates binding: `%` and `_` in the search input still carry SQL wildcard meaning. If business rules require literal substring matching, design an escaping strategy suitable for the DBMS.
 
-## 5. Từ SQL động đến SQL của một lần gọi
+## 5. From Dynamic SQL to Single-Call SQL
 
-Về mặt khái niệm, quá trình gồm các việc:
+Conceptually, the process consists of:
 
-1. Nhận đối tượng tham số mà MyBatis đã chuẩn bị cho Mapper.
-2. Đánh giá biểu thức và nhánh điều kiện trong script.
-3. Mở rộng vòng lặp, tạo các binding cần thiết.
-4. Tạo văn bản SQL, loại bỏ hoặc thêm các tiền tố/hậu tố theo thẻ động.
-5. Chuyển các placeholder `#{...}` thành vị trí JDBC và tạo ánh xạ tương ứng.
-6. Trả `BoundSql` chứa SQL, ánh xạ, đối tượng tham số và binding bổ sung.
+1. Receiving the parameter object prepared by MyBatis for the Mapper.
+2. Evaluating expressions and conditional branches in the script.
+3. Expanding loops and creating necessary bindings.
+4. Generating SQL text, stripping or adding prefixes/suffixes per dynamic tags.
+5. Converting `#{...}` placeholders into JDBC positions and creating corresponding mappings.
+6. Returning `BoundSql` containing SQL, mappings, parameter object, and additional bindings.
 
-Đây là mô hình để hiểu đầu vào và đầu ra, không phải cam kết rằng mọi phiên bản MyBatis đều tổ chức các bước nội bộ thành đúng sáu lượt riêng. Việc tạo ánh xạ có thể được thực hiện trong quá trình xử lý các nút SQL.
+This is a model for understanding inputs and outputs, not a promise that every MyBatis version organizes internal steps into six distinct passes. Mapping creation can happen inline while processing SQL nodes.
 
-### Biểu thức động và tham số JDBC là hai việc khác nhau
+### Dynamic Expressions and JDBC Parameters Are Two Different Things
 
 ```xml
 <if test="status != null">
@@ -244,28 +244,28 @@ Về mặt khái niệm, quá trình gồm các việc:
 </if>
 ```
 
-- `test` quyết định đoạn SQL có tồn tại hay không; biểu thức được đánh giá ở phía Java bởi cơ chế scripting.
-- `#{status}` mô tả giá trị sẽ được gắn vào JDBC nếu đoạn SQL tồn tại.
+- `test` decides whether the SQL fragment exists; the expression is evaluated on the Java side by the scripting mechanism.
+- `#{status}` describes the value to be bound into JDBC if the SQL fragment exists.
 
-Một giá trị không đạt điều kiện của `if` có thể khiến cả đoạn SQL và ánh xạ tương ứng biến mất khỏi `BoundSql`. Không có chuyện MyBatis luôn giữ sẵn một vị trí `?` cho mọi nhánh rồi bind `null` cho các nhánh bị bỏ.
+A value failing the `if` condition can cause both the SQL fragment and its corresponding mapping to disappear from `BoundSql`. MyBatis does not always keep a `?` slot reserved for every branch and bind `null` for skipped branches.
 
-## 6. Ví dụ đầy đủ: tìm khách hàng trong một tenant
+## 6. Complete Example: Searching Customers Within a Tenant
 
-### 6.1. Yêu cầu và hợp đồng đầu vào
+### 6.1. Requirements and Input Contract
 
-Thiết kế truy vấn với các quy tắc:
+Design a query with these rules:
 
-- `tenantId` bắt buộc và đã được ứng dụng kiểm tra quyền truy cập.
-- `status = null` hoặc chuỗi rỗng: không lọc theo trạng thái.
-- `ids = null`: không áp dụng bộ lọc ID.
-- `ids` rỗng: trả về không có kết quả.
-- `ids` có phần tử: chỉ lấy các ID đó trong tenant hiện tại.
-- `sort = "newest"`: sắp xếp theo thời điểm tạo giảm dần, thêm ID để phân định thứ tự.
-- Các lựa chọn sort còn lại: sắp xếp theo ID tăng dần.
+- `tenantId` is required and already access-checked by the application.
+- `status = null` or empty string: do not filter by status.
+- `ids = null`: do not apply an ID filter.
+- `ids` empty: return zero results.
+- `ids` non-empty: return only those IDs within the current tenant.
+- `sort = "newest"`: order by creation timestamp descending, with ID to break ties.
+- All other sort choices: order by ID ascending.
 
-Quy tắc về `ids` phải được xác định trước khi viết XML. Với nhiều màn hình, danh sách rỗng có nghĩa “không chọn mục nào”, không phải “bỏ bộ lọc và lấy tất cả”.
+The rule for `ids` must be decided before writing XML. On many screens, an empty list means "no items selected," not "drop the filter and return everything."
 
-### 6.2. Mapper interface
+### 6.2. Mapper Interface
 
 ```java
 package example;
@@ -283,7 +283,7 @@ public interface CustomerMapper {
 }
 ```
 
-Giả sử `example.CustomerSummary` là JavaBean có các thuộc tính `id`, `email`, `status` với getter/setter phù hợp. Bảng `customers` còn có `tenant_id` và `created_at` dùng để lọc, sắp xếp.
+Assume `example.CustomerSummary` is a JavaBean with properties `id`, `email`, and `status` with matching getters/setters. The `customers` table also has `tenant_id` and `created_at` used for filtering and sorting.
 
 ### 6.3. Mapper XML
 
@@ -326,11 +326,11 @@ Giả sử `example.CustomerSummary` là JavaBean có các thuộc tính `id`, `
 </mapper>
 ```
 
-Tên cột sắp xếp được viết sẵn trong các nhánh cho phép. Không dùng `${sort}` để chèn trực tiếp chuỗi người dùng vào SQL.
+Sort column names are hardcoded in allowed branches. Do not use `${sort}` to interpolate user strings directly into SQL.
 
-### 6.4. Trường hợp có trạng thái và hai ID
+### 6.4. Case with Status and Two IDs
 
-Đầu vào:
+Input:
 
 ```text
  tenantId = 7
@@ -339,7 +339,7 @@ Tên cột sắp xếp được viết sẵn trong các nhánh cho phép. Không
  sort     = newest
 ```
 
-SQL dưới đây được trình bày lại khoảng trắng cho dễ đọc:
+The SQL below is reformatted with whitespace for readability:
 
 ```sql
 SELECT id, email, status
@@ -350,18 +350,18 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC, id DESC
 ```
 
-Thông tin bind về mặt ý nghĩa:
+Semantically, the binding info is:
 
-| Vị trí | Nguồn giá trị | Giá trị |
+| Position | Value Source | Value |
 |---|---|---|
 | 1 | `tenantId` | `7L` |
 | 2 | `status` | `"ACTIVE"` |
-| 3 | Phần tử thứ nhất của `ids` | `11L` |
-| 4 | Phần tử thứ hai của `ids` | `19L` |
+| 3 | First element of `ids` | `11L` |
+| 4 | Second element of `ids` | `19L` |
 
-Tên property nội bộ của các phần tử `foreach` phụ thuộc cách triển khai MyBatis. Khi đọc `ParameterMapping`, không nên yêu cầu chúng luôn phải có dạng `ids[0]` và `ids[1]`, hoặc chỉ tìm một biến tên `id` trên đối tượng gốc. Hãy sử dụng thông tin mapping và additional parameters mà `BoundSql` cung cấp.
+Internal property names for `foreach` elements depend on MyBatis's implementation. When reading `ParameterMapping`, do not require them to always look like `ids[0]` and `ids[1]`, or look only for a variable named `id` on the root object. Use the mapping info and additional parameters provided by `BoundSql`.
 
-### 6.5. Trường hợp không có hai bộ lọc tùy chọn
+### 6.5. Case Without the Two Optional Filters
 
 ```text
  tenantId = 7
@@ -379,11 +379,11 @@ WHERE tenant_id = ?
 ORDER BY id ASC
 ```
 
-Chỉ còn một ánh xạ tham số. Tham số `sort` ảnh hưởng đến nhánh SQL nhưng không có vị trí `?`, vì giá trị của nó không xuất hiện dưới dạng `#{sort}`.
+Only one parameter mapping remains. The `sort` parameter affects the SQL branch yet has no `?` slot, because its value does not appear as `#{sort}`.
 
-Đây là ví dụ rõ ràng rằng số thuộc tính đầu vào không bằng số tham số JDBC.
+This is a clear example showing that the number of input properties does not equal the number of JDBC parameters.
 
-### 6.6. Trường hợp danh sách ID rỗng
+### 6.6. Case with an Empty ID List
 
 ```text
  tenantId = 7
@@ -402,11 +402,11 @@ WHERE tenant_id = ?
 ORDER BY id ASC
 ```
 
-Truy vấn không sinh `IN ()` và không vô tình bỏ điều kiện ID để trả toàn bộ khách hàng trong tenant. `BoundSql` vẫn có thể được tạo hợp lệ, nhưng chính lựa chọn nhánh SQL mới thực hiện đúng hợp đồng nghiệp vụ.
+The query does not generate `IN ()` and does not accidentally drop the ID condition to return all customers in the tenant. `BoundSql` can still be built validly, yet the branch choice itself is what enforces the business contract.
 
-## 7. Vì sao foreach cần binding riêng cho từng phần tử?
+## 7. Why Does foreach Need Separate Bindings per Element?
 
-Trong XML, thân vòng lặp chỉ chứa một placeholder:
+In XML, the loop body contains only one placeholder:
 
 ```xml
 <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -414,71 +414,71 @@ Trong XML, thân vòng lặp chỉ chứa một placeholder:
 </foreach>
 ```
 
-Với ba phần tử, kết quả có ba vị trí:
+With three elements, the output has three positions:
 
 ```sql
 (?, ?, ?)
 ```
 
-MyBatis phải giữ được quan hệ:
+MyBatis must preserve the relationship:
 
 ```text
-Vị trí 1 → phần tử thứ nhất
-Vị trí 2 → phần tử thứ hai
-Vị trí 3 → phần tử thứ ba
+Position 1 → first element
+Position 2 → second element
+Position 3 → third element
 ```
 
-Nếu chỉ có một biến `id` bị ghi đè qua mỗi lần lặp, đến cuối quá trình mọi vị trí có thể bị hiểu thành giá trị cuối cùng. Cơ chế xử lý `foreach` phải bảo toàn từng giá trị hoặc binding tương ứng cho bước gắn tham số sau đó.
+If there were only a single `id` variable overwritten on each iteration, by the end of the process all positions could resolve to the last value. The `foreach` handling mechanism must preserve each value or its corresponding binding for the subsequent parameter-binding step.
 
-Vì vậy, một công cụ ghi log chỉ lấy `parameterObject.get("id")` cho mọi mapping sẽ không phản ánh đúng thực tế. Mã chẩn đoán cần tôn trọng cách MyBatis phân giải tham số, bao gồm additional parameters và `TypeHandler`.
+Therefore, a logging tool that simply calls `parameterObject.get("id")` for every mapping will misrepresent reality. Diagnostic code must respect how MyBatis resolves parameters, including additional parameters and `TypeHandler`s.
 
-Trong các vòng lặp lồng nhau hoặc phần tử là đối tượng có nhiều thuộc tính, đường dẫn tham số càng không nên được diễn giải bằng cách tách chuỗi tùy tiện.
+In nested loops or when items are objects with multiple properties, parameter paths should all the more not be interpreted through arbitrary string splitting.
 
-## 8. Phân biệt #{...} và ${...} ở cấp BoundSql
+## 8. Distinguishing `#{...}` and `${...}` at the BoundSql Level
 
-### 8.1. Placeholder giá trị: #{...}
+### 8.1. Value Placeholder: `#{...}`
 
 ```xml
 WHERE email = #{email}
 ```
 
-Kết quả thường là:
+The result is typically:
 
 ```sql
 WHERE email = ?
 ```
 
-`BoundSql` có thêm một `ParameterMapping` cho `email`. Giá trị chuỗi được xử lý như dữ liệu bind, không được coi là một đoạn cú pháp SQL.
+`BoundSql` gains one `ParameterMapping` for `email`. The string value is treated as bound data, not as a fragment of SQL syntax.
 
-### 8.2. Chèn văn bản: ${...}
+### 8.2. Text Insertion: `${...}`
 
 ```xml
 ORDER BY ${sortColumn}
 ```
 
-Nếu `sortColumn = "created_at"`, SQL chứa trực tiếp:
+If `sortColumn = "created_at"`, the SQL directly contains:
 
 ```sql
 ORDER BY created_at
 ```
 
-Việc chèn `${sortColumn}` không tự tạo một ánh xạ JDBC cho giá trị đó. Dữ liệu đã trở thành một phần của cấu trúc SQL trước khi JDBC thực thi.
+Inserting `${sortColumn}` does not create a JDBC mapping for that value. The data has already become part of the SQL structure before JDBC executes.
 
-Nếu đầu vào là nội dung SQL nguy hiểm, MyBatis không tự chuyển nó thành giá trị an toàn. Với tên cột hoặc hướng sắp xếp, nên dùng các nhánh định sẵn như ví dụ trước hoặc một phép ánh xạ sang tập lựa chọn cho phép.
+If the input contains dangerous SQL content, MyBatis does not automatically sanitize it into a safe value. For column names or sort directions, use predefined branches as in the earlier example or map against an allowlist of choices.
 
-### 8.3. Không dùng `#{...}` để bind tên cột
+### 8.3. Do Not Use `#{...}` to Bind Column Names
 
 ```xml
 ORDER BY #{sortColumn}
 ```
 
-Câu này tạo vị trí tham số giá trị, không yêu cầu hệ quản trị diễn giải nội dung bind thành tên cột. Nó có thể bị từ chối hoặc có hành vi không đáp ứng ý định sắp xếp, tùy hệ quản trị.
+This creates a value parameter slot, not an instruction to the DBMS to interpret the bound content as a column name. It may be rejected or behave contrary to the intended sorting, depending on the DBMS.
 
-Tương tự, không tự thêm dấu nháy quanh `#{email}`. Placeholder phải nằm đúng vị trí dành cho tham số; dấu nháy SQL xung quanh nó có thể biến dấu `?` thành ký tự trong chuỗi và làm sai tương quan tham số.
+Similarly, do not wrap `#{email}` in quotes yourself. The placeholder must sit in the exact position meant for a parameter; surrounding SQL quotes can turn `?` into a literal character inside a string and break parameter alignment.
 
-## 9. Quan sát BoundSql mà chưa thực thi truy vấn
+## 9. Observing BoundSql Without Executing a Query
 
-Khi đã có một `SqlSessionFactory` được cấu hình đầy đủ và Mapper đã đăng ký, có thể dựng `BoundSql` trực tiếp từ `MappedStatement`.
+Once you have a fully configured `SqlSessionFactory` and the Mapper is registered, `BoundSql` can be constructed directly from `MappedStatement`.
 
 ```java
 import java.util.Arrays;
@@ -521,131 +521,131 @@ public class SqlInspector {
 }
 ```
 
-Ví dụ in SQL và metadata tham số, không in giá trị nhạy cảm. `jdbcType` trong metadata có thể là `null` nếu không khai báo tường minh; điều này không có nghĩa MyBatis không thể bind giá trị. Cách xử lý thực tế còn liên quan kiểu Java, giá trị và `TypeHandler`.
+The example prints SQL and parameter metadata without printing sensitive values. `jdbcType` in metadata can be `null` if not declared explicitly; this does not mean MyBatis cannot bind the value. Actual handling also involves Java type, runtime value, and `TypeHandler`.
 
-### 9.1. Vì sao Map trong ví dụ cần đúng tên @Param?
+### 9.1. Why Does the Map in the Example Need Exact @Param Names?
 
-Khi đi qua Mapper proxy, MyBatis chuẩn bị đối tượng tham số trước khi gọi statement. Đoạn kiểm tra trên gọi thẳng `getBoundSql`, nên tự tạo một `Map` có những tên mà XML tham chiếu: `tenantId`, `status`, `ids`, `sort`.
+When going through a Mapper proxy, MyBatis prepares the parameter object before invoking the statement. The test snippet above calls `getBoundSql` directly, so it builds a `Map` containing the names referenced by XML: `tenantId`, `status`, `ids`, `sort`.
 
-Đưa một `List` thuần vào `getBoundSql` trong khi XML yêu cầu `ids` không tương đương với lời gọi Mapper có `@Param("ids")`. Các tên bọc tham số do proxy tạo ra không tự xuất hiện trong mọi lời gọi cấp thấp.
+Passing a bare `List` into `getBoundSql` while XML expects `ids` is not equivalent to a Mapper call with `@Param("ids")`. Wrapper parameter names generated by the proxy do not automatically appear in every low-level call.
 
-### 9.2. Đoạn kiểm tra chứng minh được điều gì?
+### 9.2. What Does the Inspection Snippet Prove?
 
-Nó giúp quan sát:
+It lets you observe:
 
-- Statement có được đăng ký dưới định danh mong đợi không.
-- Nhánh SQL nào được chọn với bộ tham số cụ thể.
-- Số lượng và thứ tự ánh xạ tham số.
-- Các binding bổ sung có xuất hiện ở các vị trí cần thiết không.
+- Whether the statement is registered under the expected identifier.
+- Which SQL branch is chosen for a specific parameter set.
+- The count and order of parameter mappings.
+- Whether additional bindings appear at the needed positions.
 
-Nó chưa chứng minh:
+It does not yet prove:
 
-- SQL hợp lệ với cú pháp và schema của hệ quản trị mục tiêu.
-- Driver bind được mọi kiểu dữ liệu trong tình huống thực tế.
-- `resultMap` hoặc `resultType` ánh xạ đúng dữ liệu trả về.
-- Quyền truy cập, giao dịch, cache và hiệu năng đúng như yêu cầu.
+- The SQL is valid for the target DBMS's syntax and schema.
+- The driver can bind every data type in real situations.
+- `resultMap` or `resultType` maps returned data properly.
+- Permissions, transactions, caching, and performance meet requirements.
 
-Cấu hình khởi tạo hoặc provider tùy chỉnh có thể có hành vi riêng. Ý nghĩa của ví dụ là lời gọi `getBoundSql` đối với Mapper XML này dựng câu lệnh; bản thân nó không thực thi câu `SELECT` trên bảng `customers`.
+Startup configuration or custom providers may have their own behavior. The point of the example is that calling `getBoundSql` for this Mapper XML builds the statement; by itself it does not execute the `SELECT` against the `customers` table.
 
-## 10. Từ BoundSql đến PreparedStatement
+## 10. From BoundSql to PreparedStatement
 
-Trong luồng thực thi thông thường dùng `PreparedStatement`, các thành phần sau phối hợp:
+In a normal execution flow using `PreparedStatement`, the following components coordinate:
 
-1. MyBatis có `BoundSql` cho statement và bộ tham số.
-2. `StatementHandler` dùng SQL cùng cấu hình statement để chuẩn bị thao tác JDBC.
-3. `ParameterHandler` phân giải giá trị tương ứng từng `ParameterMapping`.
-4. `TypeHandler` thích hợp chuyển/gắn giá trị bằng API JDBC.
-5. JDBC driver gửi thao tác tới hệ quản trị.
-6. Kết quả được đưa vào quá trình xử lý kết quả của MyBatis.
+1. MyBatis obtains `BoundSql` for the statement and parameter set.
+2. `StatementHandler` uses the SQL and statement settings to prepare the JDBC operation.
+3. `ParameterHandler` resolves the value corresponding to each `ParameterMapping`.
+4. The appropriate `TypeHandler` converts/sets the value using the JDBC API.
+5. The JDBC driver sends the operation to the DBMS.
+6. Results are fed into MyBatis's result-processing step.
 
-Về ý nghĩa, khi phân giải một tham số IN, MyBatis cần xem các binding bổ sung, đối tượng tham số và thông tin kiểu phù hợp. Không nên viết một phiên bản rút gọn chỉ có `map.get(property)` rồi cho rằng nó mô phỏng đầy đủ `ParameterHandler`.
+Conceptually, when resolving an IN parameter, MyBatis must check additional bindings, the parameter object, and relevant type info. Do not write a simplified version containing only `map.get(property)` and assume it fully models `ParameterHandler`.
 
-### Giá trị null cần quan tâm riêng
+### Null Values Require Special Attention
 
 ```xml
 AND status = #{status, jdbcType=VARCHAR}
 ```
 
-Khai báo `jdbcType` có thể giúp xác định cách bind khi giá trị là `null`, tùy yêu cầu driver và cấu hình. Nhưng nó không sửa ngữ nghĩa SQL:
+Declaring `jdbcType` can help determine how to bind when the value is `null`, depending on driver requirements and configuration. Yet it does not change SQL semantics:
 
 ```sql
 status = NULL
 ```
 
-không có nghĩa giống `status IS NULL`. Muốn tìm dòng có trạng thái null, phải tạo SQL có điều kiện `IS NULL` phù hợp; muốn bỏ bộ lọc khi đầu vào null, dùng nhánh động như ví dụ.
+does not mean the same thing as `status IS NULL`. To find rows with null status, produce SQL with an appropriate `IS NULL` condition; to omit the filter when input is null, use dynamic branches as in the example.
 
-Nói cách khác, `BoundSql` có đủ thông tin bind không đồng nghĩa truy vấn đã thể hiện đúng yêu cầu nghiệp vụ.
+In other words, `BoundSql` having enough bind information does not mean the query accurately expresses business requirements.
 
-## 11. Các lỗi dễ nhận diện qua SQL sau xử lý động
+## 11. Errors Easy to Spot via Post-Dynamic SQL
 
-| Hiện tượng | Điều cần xem trong BoundSql hoặc đầu vào | Hướng sửa |
+| Symptom | What to Inspect in BoundSql or Input | Fix Direction |
 |---|---|---|
-| Báo không tìm thấy tham số | Property trong mapping so với các tên `@Param` hoặc thuộc tính bean | Thống nhất hợp đồng tham số |
-| SQL có `WHERE AND ...` | Nhánh SQL thực tế và cách ghép tiền tố | Dùng `where`/`trim` đúng vị trí |
-| SQL có `IN ()` hoặc thiếu biểu thức sau `IN` | Cách xử lý collection null/rỗng | Thiết kế nhánh rõ cho danh sách rỗng |
-| UPDATE có dấu phẩy ngay trước `WHERE` | SQL sau các nhánh cập nhật | Dùng `set` hoặc `trim`, kiểm soát trường hợp không có cột cập nhật |
-| Thiếu điều kiện giới hạn tenant | SQL cuối cùng khi mọi nhánh tùy chọn bị bỏ | Đặt điều kiện bắt buộc ngoài nhánh tùy chọn |
-| Số tham số JDBC không khớp | Placeholder có bị đặt trong chuỗi/comment hoặc bị sửa SQL không? | Viết lại vị trí placeholder và đồng bộ mapping |
-| Chạy chậm khi danh sách ID rất dài | Số lượng vị trí bind và hình dạng SQL | Xem giới hạn driver/hệ quản trị và chiến lược truy vấn |
-| Log không thấy giá trị từ vòng lặp | Additional parameters có bị bỏ qua không? | Dùng cơ chế phân giải tham số phù hợp |
+| Reports parameter not found | Property in mapping vs. `@Param` names or bean properties | Align parameter contract |
+| SQL has `WHERE AND ...` | Actual SQL branches and prefix stripping | Use `where`/`trim` in the right place |
+| SQL has `IN ()` or missing expression after `IN` | Handling of null/empty collection | Design explicit branch for empty lists |
+| UPDATE has a trailing comma right before `WHERE` | SQL after update branches | Use `set` or `trim`, handle zero-updated-columns case |
+| Missing tenant restriction condition | Final SQL when all optional branches are skipped | Place required conditions outside optional branches |
+| JDBC parameter count mismatch | Placeholder placed inside string/comment or SQL mutated? | Rewrite placeholder position and sync mappings |
+| Slow when ID list is very long | Number of bind positions and SQL shape | Check driver/DBMS limits and query strategy |
+| Logs miss values from loops | Were additional parameters ignored? | Use proper parameter resolution mechanism |
 
-Không đếm mọi ký tự `?` trong chuỗi để kết luận tuyệt đối về số tham số JDBC. Dấu `?` có thể xuất hiện trong literal, comment hoặc cú pháp riêng của hệ quản trị. Với truy vấn thông thường như ví dụ, cần đối chiếu các vị trí placeholder thực sự được tạo và danh sách mapping.
+Do not count every `?` character in a string to draw an absolute conclusion about JDBC parameter count. `?` can appear in literals, comments, or DBMS-specific syntax. For ordinary queries like the example, cross-check the placeholder positions actually generated and the mapping list.
 
-`where` xử lý việc thêm từ khóa và loại bỏ tiền tố `AND`/`OR` thích hợp; nó không bảo đảm truy vấn luôn có bộ lọc bắt buộc. `set` xử lý cấu trúc danh sách cập nhật; nó không tự tạo một cột cập nhật nếu mọi nhánh đều bị bỏ.
+`where` handles adding the keyword and stripping appropriate `AND`/`OR` prefixes; it does not ensure the query always includes a mandatory filter. `set` handles the update-list structure; it does not invent an updated column if every branch is skipped.
 
-## 12. Hình dạng SQL liên quan gì đến hiệu năng, cache và batch?
+## 12. How Does SQL Shape Relate to Performance, Caching, and Batching?
 
-### 12.1. Độ dài foreach làm thay đổi câu lệnh
+### 12.1. foreach Length Changes the Statement
 
 ```text
-ids có 1 phần tử → IN (?)
-ids có 3 phần tử → IN (?, ?, ?)
-ids có 50 phần tử → 50 vị trí bind
+ids has 1 element  → IN (?)
+ids has 3 elements → IN (?, ?, ?)
+ids has 50 elements → 50 bind positions
 ```
 
-Các câu lệnh này khác văn bản SQL. Khả năng tái sử dụng statement và kế hoạch truy vấn phụ thuộc thêm executor, driver và cơ chế của hệ quản trị. Không nên cho rằng cùng statement id thì mọi lần gọi đều có cùng hình dạng SQL.
+These statements have different SQL text. Statement reuse and query plan reuse depend further on the executor, driver, and DBMS mechanisms. Do not assume the same statement ID always produces the same SQL shape across calls.
 
-Danh sách rất lớn còn có thể gặp giới hạn số tham số, giới hạn cú pháp hoặc chi phí lập kế hoạch. Việc chia nhỏ, dùng bảng tạm hoặc cơ chế truyền tập dữ liệu khác phải được chọn theo hệ quản trị và yêu cầu giao dịch.
+Very large lists can also hit parameter-count limits, syntax limits, or planning overhead. Chunking, temporary tables, or other set-passing mechanisms must be chosen based on the DBMS and transaction requirements.
 
-### 12.2. Cache không chỉ nhìn statement id
+### 12.2. Caching Does Not Look Only at Statement ID
 
-Hai lần gọi cùng Mapper nhưng có trạng thái hoặc danh sách ID khác nhau cần được phân biệt khi xác định kết quả cache. Trong cơ chế cache của MyBatis, SQL và các giá trị tham số liên quan là những thành phần quan trọng khi xây dựng khóa cache, bên cạnh những thông tin khác của truy vấn và cấu hình.
+Two calls to the same Mapper with different statuses or ID lists must be distinguished when determining cached results. In MyBatis's caching mechanism, the SQL and relevant parameter values are key components when constructing the cache key, alongside other query and configuration info.
 
-Vì vậy, chỉ in `example.CustomerMapper.search` không đủ để giải thích một trường hợp cache hit hoặc miss. Cũng không nên sửa đối tượng tham số tùy tiện sau khi đã tạo `BoundSql` và kỳ vọng mọi cấu trúc dẫn xuất vẫn tự đồng bộ.
+Thus, merely logging `example.CustomerMapper.search` is not enough to explain a cache hit or miss. Nor should you mutate a parameter object arbitrarily after building `BoundSql` and expect all derived structures to stay automatically in sync.
 
-### 12.3. SQL động ảnh hưởng cách nhóm batch
+### 12.3. Dynamic SQL Affects Batch Grouping
 
-Khi cập nhật theo batch, các đối tượng có thể chọn các nhánh SQL khác nhau. Ví dụ, một đối tượng chỉ cập nhật email còn đối tượng khác cập nhật email và trạng thái. Cùng method Mapper nhưng hình dạng SQL khác nhau có thể làm giảm khả năng gom chung các lệnh theo cách mong muốn.
+When updating in batch, objects may pick different SQL branches. For instance, one object updates only email while another updates both email and status. Same Mapper method yet different SQL shapes can reduce the ability to group statements together as desired.
 
-Cần xem SQL thực tế của từng nhóm dữ liệu, thay vì chỉ nhìn số lần gọi Mapper. Chi tiết batch được kiểm tra ở bài chuyên sâu, sau khi đã nắm chắc `BoundSql`.
+Inspect the actual SQL of each data group rather than looking only at Mapper call counts. Batch details are examined in a dedicated lesson once `BoundSql` is well understood.
 
-## 13. Lưu ý khi viết plugin can thiệp SQL
+## 13. Notes When Writing Plugins That Intercept SQL
 
-`BoundSql` hữu ích cho việc quan sát SQL, nhưng tự sửa văn bản SQL trong plugin đòi hỏi hiểu toàn bộ thông tin đi kèm.
+`BoundSql` is useful for observing SQL, yet modifying SQL text inside a plugin requires understanding all accompanying metadata.
 
-Giả sử plugin thêm điều kiện:
+Suppose a plugin appends a condition:
 
 ```sql
 AND tenant_id = ?
 ```
 
-Chỉ nối thêm chuỗi không đủ. Plugin còn phải cung cấp ánh xạ, giá trị và thứ tự bind tương ứng; đồng thời bảo đảm điều kiện được thêm đúng cấu trúc câu lệnh. Việc chèn sau `ORDER BY` hoặc vào sai cấp của subquery có thể làm hỏng SQL.
+Simply concatenating strings is not enough. The plugin must also supply the corresponding mapping, value, and bind order; while ensuring the condition is inserted in the right place in the statement structure. Inserting after `ORDER BY` or at the wrong subquery level can break the SQL.
 
-Những vấn đề khác cần được thiết kế gồm:
+Other issues to design for include:
 
-- Thời điểm can thiệp so với việc tạo cache key.
-- Bảo toàn additional parameters của SQL động.
-- Phân biệt truy vấn chính, subquery và các loại statement.
-- Khác biệt cú pháp giữa các hệ quản trị.
-- Không chia sẻ hoặc giữ lại trạng thái của một lần gọi cho các luồng khác.
+- Timing of intervention relative to cache key creation.
+- Preserving additional parameters from dynamic SQL.
+- Distinguishing the main query, subqueries, and statement types.
+- Syntax differences across DBMSs.
+- Not sharing or retaining one call's state for other threads.
 
-Đối với logic truy vấn của một Mapper cụ thể, ưu tiên biểu đạt rõ trong XML, annotation hoặc provider trước khi chọn một plugin sửa SQL toàn cục. Một plugin không đồng bộ SQL, mapping và cache có thể tạo lỗi khó phát hiện hơn lỗi cú pháp.
+For query logic belonging to a specific Mapper, prefer expressing it clearly in XML, annotations, or a provider before reaching for a global SQL-rewriting plugin. A plugin out of sync across SQL, mappings, and cache can create bugs harder to detect than syntax errors.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài tập 1: dự đoán SQL
+### Exercise 1: Predicting SQL
 
-Với Mapper ở mục 6, hãy xác định SQL và các giá trị theo thứ tự bind khi:
+For the Mapper in section 6, determine the SQL and values in bind order when:
 
 ```text
  tenantId = 9
@@ -654,30 +654,30 @@ Với Mapper ở mục 6, hãy xác định SQL và các giá trị theo thứ t
  sort     = newest
 ```
 
-**Gợi ý đáp án:** SQL có `tenant_id = ?`, `status = ?`, `AND 1 = 0`, sắp xếp theo `created_at DESC, id DESC`. Có hai giá trị bind là `9L` và `"INACTIVE"`; danh sách rỗng không tạo placeholder nào.
+**Answer hint:** The SQL has `tenant_id = ?`, `status = ?`, `AND 1 = 0`, ordered by `created_at DESC, id DESC`. There are two bound values, `9L` and `"INACTIVE"`; the empty list generates no placeholders.
 
-### Bài tập 2: phân biệt tham số điều khiển và tham số JDBC
+### Exercise 2: Distinguishing Control Parameters from JDBC Parameters
 
-Vì sao `sort` xuất hiện trong đầu vào nhưng không xuất hiện trong danh sách giá trị bind?
+Why does `sort` appear in the input yet not appear in the list of bound values?
 
-**Gợi ý đáp án:** `sort` được dùng trong biểu thức chọn nhánh. Các nhánh chứa tên cột và hướng sắp xếp viết sẵn, không có `#{sort}`.
+**Answer hint:** `sort` is used in branch-selection expressions. The branches contain hardcoded column names and sort directions, with no `#{sort}`.
 
-### Bài tập 3: đọc lỗi từ công cụ log tự viết
+### Exercise 3: Reading Bugs in a Custom Logging Tool
 
-Công cụ log tìm mọi giá trị bằng cách đọc property từ JavaBean đầu vào. Sau khi dùng `bind` hoặc `foreach`, một số giá trị bị ghi là `null`. Có thể kết luận MyBatis bind null không?
+A logging tool looks up every value by reading properties from the input JavaBean. After using `bind` or `foreach`, some values are logged as `null`. Can we conclude MyBatis bound null?
 
-**Gợi ý đáp án:** Chưa thể. Công cụ có thể bỏ qua additional parameters hoặc xử lý sai đường dẫn mapping. Cần đối chiếu với cơ chế phân giải tham số thực tế.
+**Answer hint:** Not yet. The tool may be ignoring additional parameters or mishandling mapping paths. Cross-check against the actual parameter resolution mechanism.
 
-### Bài tập 4: SQL tĩnh và giá trị thay đổi
+### Exercise 4: Static SQL vs. Changing Values
 
-Câu `WHERE id = #{id}` không có thẻ động. Vì sao cùng một cấu trúc SQL vẫn truy vấn được các ID khác nhau?
+The clause `WHERE id = #{id}` has no dynamic tags. Why can the same SQL structure still query different IDs?
 
-**Gợi ý đáp án:** Cấu trúc SQL và mapping có thể chuẩn bị trước, nhưng giá trị được lấy theo từng lần gọi và gắn vào JDBC sau đó.
+**Answer hint:** The SQL structure and mapping can be prepared ahead of time, while the value is read per call and bound into JDBC afterward.
 
-### Bài tập 5: giới hạn của getBoundSql
+### Exercise 5: Limits of getBoundSql
 
-Bạn gọi `getBoundSql` thành công, thấy SQL và mapping đúng. Điều này đã chứng minh truy vấn chạy được trên cơ sở dữ liệu mục tiêu chưa?
+You call `getBoundSql` successfully and see the SQL and mappings look right. Does this prove the query runs on the target database?
 
-**Gợi ý đáp án:** Chưa. Cần kiểm thử tích hợp với schema, driver, kiểu dữ liệu và hệ quản trị mục tiêu; đồng thời kiểm tra kết quả và giao dịch khi có liên quan.
+**Answer hint:** Not yet. Integration testing is needed against the target schema, driver, data types, and DBMS; also verify results and transactions where relevant.
 
-Khi đọc một truy vấn MyBatis, hãy lần lượt xác định nguồn sinh SQL, tham số đầu vào, SQL sau nhánh động, danh sách ánh xạ và nguồn của từng giá trị bind. `SqlSource` giải thích cách câu lệnh được tạo; `BoundSql` cho phép quan sát sản phẩm của lần tạo đó trước khi các thành phần thực thi làm việc với JDBC.
+When reading a MyBatis query, trace in order: the SQL-generation source, input parameters, SQL after dynamic branches, mapping list, and the source of each bound value. `SqlSource` explains how the statement is built; `BoundSql` lets you observe the product of that build before execution components interact with JDBC.

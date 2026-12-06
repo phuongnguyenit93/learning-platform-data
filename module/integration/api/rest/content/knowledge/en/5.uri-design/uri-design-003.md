@@ -1,17 +1,17 @@
-# Tài nguyên lồng nhau và giới hạn độ sâu
+# Nested Resources and Depth Limits
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Thiết kế URI** của module **INTEGRATION_API_REST**, bài học này giúp bạn thiết kế đường dẫn thể hiện đúng quan hệ giữa các resource mà vẫn giữ hợp đồng API dễ hiểu và ổn định. Sau bài học, bạn có thể:
+In the **URI Design** chapter of the **INTEGRATION_API_REST** module, this lesson helps you design paths that accurately reflect relationships between resources while keeping the API contract understandable and stable. After this lesson, you will be able to:
 
-- Phân biệt quan hệ sở hữu với một liên kết thông thường giữa hai resource.
-- Quyết định khi nào dùng URI lồng nhau, URI độc lập hoặc query parameter.
-- Đặt giới hạn độ sâu phù hợp thay vì sao chép toàn bộ cấu trúc cơ sở dữ liệu vào đường dẫn.
-- Kiểm tra quan hệ cha–con và quyền truy cập khi triển khai bằng Java/Spring hoặc công nghệ tương đương.
+- Distinguish an ownership relationship from a general association between two resources.
+- Decide when to use nested URIs, standalone URIs, or query parameters.
+- Set appropriate depth limits instead of copying the entire database schema into paths.
+- Verify parent–child relationships and access permissions when implementing in Java/Spring or an equivalent stack.
 
-## 1. URI lồng nhau diễn đạt điều gì?
+## 1. What Do Nested URIs Express?
 
-Giả sử hệ thống bán hàng có khách hàng và đơn hàng. Ta có thể cung cấp các URI:
+Suppose a sales system has customers and orders. We can expose the URIs:
 
 ```http
 GET /customers/cus-17
@@ -19,43 +19,43 @@ GET /customers/cus-17/orders
 GET /orders/ord-900
 ```
 
-`/customers/cus-17/orders` biểu diễn một collection đơn hàng trong phạm vi khách hàng `cus-17`. Đường dẫn giúp người gọi hiểu ngữ cảnh của collection trước khi đọc tài liệu chi tiết.
+`/customers/cus-17/orders` represents an orders collection scoped to customer `cus-17`. The path helps the caller understand the collection's context before reading detailed documentation.
 
-Một URI lồng nhau cho phần tử cụ thể có thể là:
+A nested URI for a specific item can be:
 
 ```http
 GET /customers/cus-17/orders/ord-900
 ```
 
-Khi hỗ trợ đường dẫn này, hợp đồng phải yêu cầu đồng thời hai điều kiện: đơn hàng có định danh `ord-900` và đơn hàng thuộc khách hàng `cus-17`. Máy chủ không được bỏ qua `cus-17` rồi trả bất kỳ đơn hàng nào có mã `ord-900`.
+When supporting this path, the contract must require both conditions simultaneously: the order has identifier `ord-900` and the order belongs to customer `cus-17`. The server must not ignore `cus-17` and return any order with code `ord-900`.
 
-Đường dẫn có dấu `/` chỉ cung cấp cấu trúc cú pháp. Ý nghĩa nghiệp vụ như sở hữu, vòng đời, quyền truy cập hay xóa dây chuyền phải được API định nghĩa rõ; chúng không tự xuất hiện vì URI được lồng nhau.
+A path with `/` separators only provides syntactic structure. Business semantics such as ownership, lifecycle, access permissions, or cascading deletes must be explicitly defined by the API; they do not appear automatically just because URIs are nested.
 
-### Quan hệ sở hữu và quan hệ liên kết
+### Ownership vs. Association Relationships
 
-| Quan hệ | Đặc điểm cần xem xét | Thiết kế thường phù hợp |
+| Relationship | Characteristics to consider | Typically suitable design |
 | --- | --- | --- |
-| Đơn hàng – dòng hàng | Dòng hàng chỉ có ý nghĩa trong một đơn hàng, mã dòng có thể chỉ duy nhất trong đơn đó | `/orders/{orderId}/items/{itemNo}` |
-| Khách hàng – đơn hàng | Đơn hàng thường có định danh riêng; cần tra cứu, thanh toán và theo dõi độc lập | `/orders/{orderId}` và `/customers/{customerId}/orders` |
-| Nhóm – người dùng | Một người có thể tham gia nhiều nhóm, người dùng vẫn tồn tại độc lập | `/groups/{groupId}/members` hoặc resource membership |
-| Sản phẩm – nhà cung cấp | Có thể là quan hệ nhiều–nhiều, mỗi bên có vòng đời riêng | URI độc lập và truy vấn theo liên kết |
+| Order – line item | Line items are only meaningful within an order; line numbers may be unique only within that order | `/orders/{orderId}/items/{itemNo}` |
+| Customer – order | Orders typically have their own identifier; need independent lookup, payment, and tracking | `/orders/{orderId}` and `/customers/{customerId}/orders` |
+| Group – user | A user can belong to multiple groups; users still exist independently | `/groups/{groupId}/members` or a membership resource |
+| Product – supplier | Can be many-to-many; each side has its own lifecycle | Standalone URIs and link-based querying |
 
-Các lựa chọn trên là ví dụ theo giả định nghiệp vụ, không phải quy tắc áp dụng cho mọi hệ thống. Nếu một “dòng hàng” thực tế có vòng đời độc lập để xử lý giao nhận, bạn cần đánh giá lại mô hình resource đó.
+The choices above are examples based on business assumptions, not rules for every system. If a "line item" in practice has an independent lifecycle for fulfillment handling, you need to re-evaluate that resource model.
 
-## 2. Khi nào nên lồng resource?
+## 2. When Should Resources Be Nested?
 
-### 2.1. Định danh của resource con chỉ có ý nghĩa trong cha
+### 2.1. The Child Resource's Identifier Only Has Meaning Within the Parent
 
-Một dòng hàng có số thứ tự `3` có thể xuất hiện trong nhiều đơn hàng. Khi đó, cặp `(orderId, itemNo)` mới xác định duy nhất dòng hàng:
+A line item with sequence number `3` can appear in many orders. In that case, only the pair `(orderId, itemNo)` uniquely identifies the line item:
 
 ```http
 GET /orders/ord-900/items/3
 GET /orders/ord-901/items/3
 ```
 
-Hai URI trên chỉ hai resource khác nhau. Nếu không có định danh toàn cục cho dòng hàng, `/items/3` là thiếu ngữ cảnh.
+These two URIs point to two different resources. Without a global identifier for line items, `/items/3` lacks sufficient context.
 
-Với loại định danh này, URI lồng nhau là một cách biểu đạt tự nhiên. Máy chủ cần truy vấn bằng đủ hai giá trị, chẳng hạn:
+For this type of identifier, a nested URI is a natural way to express it. The server must query using both values, for example:
 
 ```sql
 SELECT order_id, item_no, product_id, quantity
@@ -64,19 +64,19 @@ WHERE order_id = :orderId
   AND item_no = :itemNo;
 ```
 
-Câu truy vấn minh họa cách xác định quan hệ cha–con. Việc kiểm tra quyền đọc đơn hàng vẫn là một bước riêng mà ứng dụng phải thực hiện.
+This query illustrates how the parent–child relationship is matched. Checking permission to read the order remains a separate step the application must perform.
 
-### 2.2. Tập con theo cha là nhu cầu truy cập phổ biến
+### 2.2. A Parent-Scoped Subset Is a Common Access Pattern
 
-Một giao diện có màn hình chi tiết khách hàng và danh sách đơn hàng của họ có thể dùng:
+A UI with a customer detail screen and their list of orders can use:
 
 ```http
 GET /customers/cus-17/orders?status=PAID&limit=20
 ```
 
-Ở đây, `customerId` xác định phạm vi collection; `status` lọc tiếp trong phạm vi đó; `limit` điều khiển kích thước trang. Mọi bộ lọc phải kết hợp với phạm vi khách hàng, không được thay thế hoặc làm rộng phạm vi này.
+Here, `customerId` defines the collection scope; `status` filters further within that scope; `limit` controls page size. Every filter must combine with the customer scope, never replace or broaden it.
 
-Lồng collection không bắt buộc lồng URI của từng phần tử. Phản hồi có thể cung cấp liên kết đến URI độc lập của đơn hàng:
+Nesting a collection does not force nesting the URI of every item. The response can provide links to the standalone URI of each order:
 
 ```json
 {
@@ -94,11 +94,11 @@ Lồng collection không bắt buộc lồng URI của từng phần tử. Phả
 }
 ```
 
-Trường `links` và `nextCursor` ở đây là quy ước của API minh họa. Cần mô tả chúng trong hợp đồng dữ liệu để client biết cách sử dụng.
+The `links` and `nextCursor` fields here are conventions of the sample API. They must be documented in the data contract so clients know how to use them.
 
-### 2.3. Việc tạo resource cần ngữ cảnh cha
+### 2.3. Resource Creation Needs Parent Context
 
-Ví dụ:
+Example:
 
 ```http
 POST /orders/ord-900/items
@@ -110,9 +110,9 @@ Content-Type: application/json
 }
 ```
 
-`orderId` đã có trong path nên body không cần lặp lại thông tin này. Nếu vẫn nhận `orderId` trong body vì một yêu cầu tương thích, hợp đồng phải quy định cách xử lý khi hai giá trị khác nhau; không âm thầm chọn một giá trị tùy ý.
+`orderId` is already in the path, so the body does not need to repeat this information. If `orderId` is still accepted in the body for a compatibility requirement, the contract must specify how mismatches between the two values are handled; never silently pick one arbitrarily.
 
-Khi tạo thành công một dòng hàng có số `3`, API có thể trả:
+Upon successfully creating line item number `3`, the API can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -127,11 +127,11 @@ Content-Type: application/json
 }
 ```
 
-Lựa chọn lồng URI không tự quyết định tính idempotent của thao tác tạo. Nếu client gửi lại cùng yêu cầu `POST`, API phải có hợp đồng chống tạo trùng riêng khi nghiệp vụ yêu cầu.
+Choosing a nested URI does not automatically determine the idempotency of the creation operation. If the client resends the same `POST` request, the API must have a separate duplicate-prevention contract when business rules require it.
 
-## 3. Khi nào nên dùng URI độc lập?
+## 3. When Should Standalone URIs Be Used?
 
-Một resource có định danh toàn cục và nhiều điểm truy cập thường phù hợp với URI độc lập:
+A resource with a global identifier and multiple entry points usually fits a standalone URI well:
 
 ```http
 GET /orders/ord-900
@@ -139,64 +139,64 @@ GET /orders?customerId=cus-17
 GET /orders?status=PAID
 ```
 
-Đơn hàng có thể được truy cập từ màn hình khách hàng, màn hình vận hành hoặc luồng thanh toán. Bắt mọi client mang theo `customerId` chỉ để đọc một `orderId` toàn cục có thể làm tăng sự phụ thuộc không cần thiết.
+An order might be accessed from a customer screen, an operations screen, or a payment flow. Forcing every client to carry `customerId` just to read a global `orderId` can introduce unnecessary coupling.
 
-URI độc lập đặc biệt hữu ích khi:
+Standalone URIs are especially helpful when:
 
-- Resource được liên kết từ nhiều loại resource khác nhau.
-- Quan hệ với cha có thể thay đổi trong vòng đời resource.
-- Hệ thống cần tìm kiếm xuyên nhiều cha trong phạm vi người gọi được phép xem.
-- Client thường biết trực tiếp định danh của resource con.
+- The resource is linked from multiple different resource types.
+- The parent relationship can change during the resource's lifecycle.
+- The system needs to search across multiple parents within the caller's permitted scope.
+- Clients typically know the child resource's identifier directly.
 
-Ví dụ, một task có thể chuyển giữa các project. URI `/tasks/tsk-900` vẫn dùng được sau khi chuyển, trong khi URI `/projects/prj-42/tasks/tsk-900` gắn với project cũ cần có chính sách xử lý riêng.
+For example, a task may move between projects. The URI `/tasks/tsk-900` stays usable after the move, whereas `/projects/prj-42/tasks/tsk-900` tied to the old project requires its own handling policy.
 
-Sự ổn định này phụ thuộc vào mô hình định danh. Nếu mã task chỉ duy nhất trong từng project, không thể đơn giản bỏ `projectId` khỏi URI mà không bổ sung một định danh đủ duy nhất.
+This stability depends on the identification model. If a task ID is only unique per project, you cannot simply drop `projectId` from the URI without introducing a sufficiently unique identifier.
 
-## 4. Giới hạn độ sâu: đếm quan hệ, không chỉ đếm dấu `/`
+## 4. Depth Limits: Count Relationships, Not Just `/` Characters
 
-Xem đường dẫn sau:
+Look at the following path:
 
 ```text
 /organizations/org-17/projects/prj-42/tasks/tsk-900/comments/cmt-8/attachments/att-6
 ```
 
-Nó đi qua chuỗi organization → project → task → comment → attachment. Nếu đã chọn organization làm resource gốc, đường dẫn này có bốn tầng quan hệ con.
+It traverses the chain organization → project → task → comment → attachment. With organization as the root resource, this path has four levels of child relationships.
 
-Trong bài này, **một tầng lồng nhau** là một quan hệ cha–con được thêm vào đường dẫn resource. Các tiền tố như `/api` hoặc `/v1` không tính vào số tầng quan hệ nghiệp vụ:
+In this lesson, **one nesting level** is one parent–child relationship added to the resource path. Prefixes such as `/api` or `/v1` do not count toward the number of business relationship levels:
 
-| URI | Số tầng quan hệ tính theo cách trên |
+| URI | Relationship levels counted this way |
 | --- | --- |
 | `/api/v1/orders/ord-900` | 0 |
 | `/api/v1/orders/ord-900/items/3` | 1 |
 | `/api/v1/projects/prj-42/tasks/tsk-900/comments` | 2 |
 
-HTTP không quy định rằng REST API chỉ được có tối đa hai tầng lồng nhau. Đó là hướng dẫn thiết kế của nhóm phát triển, không phải giới hạn giao thức. Giới hạn chiều dài URI mà máy chủ hoặc proxy hỗ trợ cũng là một vấn đề khác với số quan hệ nghiệp vụ trong path.
+HTTP does not mandate that REST APIs have at most two nesting levels. That is a team design guideline, not a protocol limitation. URI length limits supported by servers or proxies are also a separate issue from the number of business relationships in the path.
 
-Một quy ước thực dụng cho API mới là:
+A pragmatic convention for new APIs is:
 
-- Ưu tiên URI độc lập hoặc một tầng cha–con.
-- Chấp nhận hai tầng khi từng định danh cha thực sự cần thiết và có thể giải thích rõ.
-- Khi muốn thêm tầng thứ ba, xem lại mô hình định danh, nhu cầu điều hướng và khả năng dùng filter hoặc link.
+- Prefer standalone URIs or one parent–child level.
+- Accept two levels when each parent identifier is genuinely needed and can be clearly justified.
+- Before adding a third level, reconsider the identification model, navigation needs, and whether filters or links can be used instead.
 
-### Vì sao lồng quá sâu gây khó khăn?
+### Why Does Excessive Nesting Cause Problems?
 
-**Client phải biết quá nhiều định danh.** Muốn tải attachment, client phải thu thập cả organization, project, task và comment ngay cả khi `att-6` đã đủ duy nhất.
+**Clients must know too many identifiers.** To download an attachment, the client has to gather organization, project, task, and comment IDs even when `att-6` is already unique.
 
-**Quan hệ tổ tiên có thể thay đổi.** Di chuyển task sang project khác làm thay đổi cả chuỗi đường dẫn liên quan nếu API coi toàn bộ chuỗi là định danh chính.
+**Ancestor relationships can change.** Moving a task to another project alters the entire chain of related paths if the API treats the full chain as the primary identifier.
 
-**Kiểm tra tính nhất quán phức tạp hơn.** Máy chủ phải xác nhận project thuộc organization, task thuộc project, comment thuộc task và attachment thuộc comment. Chỉ kiểm tra resource cuối là chưa đủ để đáp ứng hợp đồng của path.
+**Consistency checks become more complex.** The server must verify that the project belongs to the organization, the task belongs to the project, the comment belongs to the task, and the attachment belongs to the comment. Checking only the final resource does not satisfy the path's contract.
 
-**Hợp đồng và kiểm thử phình ra.** Nhiều cha tạo thêm các trường hợp không tồn tại, sai quan hệ, không đủ quyền và thay đổi quan hệ giữa lúc xử lý yêu cầu.
+**Contracts and testing bloat.** Multiple parents introduce extra cases for non-existence, mismatched relationships, insufficient permissions, and relationship changes mid-request.
 
-**Dễ nhầm mô hình API với sơ đồ bảng.** Chuỗi khóa ngoại trong cơ sở dữ liệu không buộc phải trở thành chuỗi segment trong URI.
+**Easy to confuse the API model with a table schema.** A chain of foreign keys in a database does not have to become a chain of segments in a URI.
 
-Đường dẫn sâu không mặc nhiên làm truy vấn cơ sở dữ liệu chậm hơn. Hiệu năng còn phụ thuộc vào truy vấn, chỉ mục, số lần gọi dịch vụ và cách kiểm tra quyền. Vấn đề thiết kế trước hết là sự phụ thuộc và độ phức tạp của hợp đồng.
+Deep paths do not inherently make database queries slower. Performance depends on queries, indexes, service call counts, and how authorization is checked. The primary design issue is coupling and contract complexity.
 
-## 5. Ba cách rút gọn URI mà vẫn giữ ngữ nghĩa
+## 5. Three Ways to Shorten URIs Without Losing Semantics
 
-### 5.1. Giữ URI chính ổn định và dùng link để điều hướng
+### 5.1. Keep Primary URIs Stable and Use Links for Navigation
 
-Nếu task, comment và attachment đều có định danh toàn cục, ta có thể chọn:
+If tasks, comments, and attachments all have global identifiers, we can choose:
 
 ```http
 GET /tasks/tsk-900
@@ -204,13 +204,13 @@ GET /comments/cmt-8
 GET /attachments/att-6
 ```
 
-Mỗi biểu diễn trả thêm liên kết đến resource liên quan:
+Each representation returns links to related resources:
 
 ```json
 {
   "id": "cmt-8",
   "taskId": "tsk-900",
-  "text": "Bổ sung tài liệu triển khai",
+  "text": "Add deployment documentation",
   "links": {
     "self": "/comments/cmt-8",
     "task": "/tasks/tsk-900",
@@ -219,11 +219,11 @@ Mỗi biểu diễn trả thêm liên kết đến resource liên quan:
 }
 ```
 
-Client có thể điều hướng qua các liên kết mà không cần tự ghép đầy đủ cây tổ tiên. Resource vẫn có quan hệ nghiệp vụ dù URI chính không mang tất cả quan hệ đó.
+Clients can navigate via links without assembling the full ancestor tree themselves. Resources still have business relationships even if the primary URI does not encode all of them.
 
-### 5.2. Dùng query parameter để truy vấn collection
+### 5.2. Use Query Parameters to Query Collections
 
-Các truy vấn sau có thể phục vụ các nhu cầu khác nhau:
+The following queries can serve different needs:
 
 ```http
 GET /tasks?projectId=prj-42&status=OPEN
@@ -231,24 +231,24 @@ GET /comments?taskId=tsk-900
 GET /attachments?commentId=cmt-8
 ```
 
-Query parameter phù hợp với điều kiện tìm kiếm và lọc. API cần mô tả kiểu dữ liệu, điều kiện kết hợp, phân trang và tập dữ liệu mà người gọi có quyền xem.
+Query parameters fit search and filter criteria well. The API must document data types, combination rules, pagination, and the dataset the caller is authorized to view.
 
-Lưu ý: bỏ `projectId` khỏi query không được khiến người gọi nhìn thấy mọi task ngoài quyền hạn. Phạm vi bảo mật phải do máy chủ xác lập, không phụ thuộc vào việc client có gửi filter hay không.
+Note: omitting `projectId` from the query must never expose tasks outside the caller's permissions. The security scope must be established by the server, regardless of whether the client sends a filter.
 
-Đường dẫn `/projects/{projectId}/tasks` và `/tasks?projectId={projectId}` đều có thể hợp lý. Chúng không bắt buộc có cùng hành vi khi project không tồn tại:
+Both `/projects/{projectId}/tasks` and `/tasks?projectId={projectId}` can be reasonable. They do not have to behave identically when the project does not exist:
 
-| Trường hợp | Hợp đồng có thể chọn |
+| Scenario | Possible contract choice |
 | --- | --- |
-| `/projects/prj-42/tasks`, project tồn tại nhưng không có task phù hợp | `200 OK` với collection rỗng |
-| `/projects/prj-missing/tasks`, project không tồn tại | `404 Not Found` nếu API yêu cầu cha phải tồn tại |
-| `/tasks?projectId=prj-missing`, filter hợp lệ nhưng không khớp dữ liệu | `200 OK` với collection rỗng nếu filter được hiểu như điều kiện tìm kiếm |
-| Query có giá trị sai định dạng | `400 Bad Request` theo hợp đồng validation |
+| `/projects/prj-42/tasks`, project exists but has no matching tasks | `200 OK` with an empty collection |
+| `/projects/prj-missing/tasks`, project does not exist | `404 Not Found` if the API requires the parent to exist |
+| `/tasks?projectId=prj-missing`, valid filter with no matching data | `200 OK` with an empty collection if the filter is treated as a search condition |
+| Query with malformed value | `400 Bad Request` per the validation contract |
 
-API có thể chọn kiểm tra tồn tại cho filter và trả lỗi khác; điều quan trọng là công bố quy ước nhất quán. Với tài nguyên không được phép xem, tiếp tục áp dụng chính sách che giấu hoặc báo thiếu quyền đã chọn.
+An API may choose to validate existence on a filter and return a different error; what matters is publishing a consistent convention. For unauthorized resources, continue applying the chosen existence-hiding or insufficient-permission policy.
 
-### 5.3. Biến quan hệ nhiều–nhiều thành resource khi cần
+### 5.3. Turn Many-to-Many Relationships into Resources When Needed
 
-Giả sử người dùng tham gia nhiều nhóm, và việc tham gia có `role`, `joinedAt`, trạng thái hoặc quy trình phê duyệt. Quan hệ đó có thể trở thành resource membership:
+Suppose users join multiple groups, and membership carries a `role`, `joinedAt`, status, or approval workflow. That relationship can become a membership resource:
 
 ```http
 POST /groups/grp-7/memberships
@@ -256,7 +256,7 @@ GET /groups/grp-7/memberships
 GET /memberships/mem-81
 ```
 
-Biểu diễn membership:
+Membership representation:
 
 ```json
 {
@@ -268,81 +268,81 @@ Biểu diễn membership:
 }
 ```
 
-`DELETE /memberships/mem-81` có thể được định nghĩa là chấm dứt quan hệ thành viên; nó không đồng nghĩa xóa user `usr-23`. Hợp đồng phải phân biệt rõ việc xóa quan hệ với việc xóa một đầu của quan hệ.
+`DELETE /memberships/mem-81` can be defined as ending the membership relationship; it does not mean deleting user `usr-23`. The contract must clearly distinguish deleting a relationship from deleting one of the endpoints of the relationship.
 
-Nếu membership không có định danh riêng và cặp `(groupId, userId)` đã đủ duy nhất, `/groups/{groupId}/members/{userId}` cũng có thể là lựa chọn phù hợp. Không cần tạo thêm resource chỉ để giảm một segment trong URI.
+If a membership has no separate identifier and `(groupId, userId)` is already unique, `/groups/{groupId}/members/{userId}` can also be a suitable choice. Do not create an extra resource solely to shave one segment off a URI.
 
-## 6. Chọn URI chính và xử lý các đường dẫn phụ
+## 6. Choose a Canonical URI and Handle Secondary Paths
 
-Một API có thể cần cả:
+An API may need both:
 
 ```http
 GET /customers/cus-17/orders/ord-900
 GET /orders/ord-900
 ```
 
-Nếu hai URI trả biểu diễn của cùng một đơn hàng, nên chọn URI chính để dùng nhất quán trong `self`, `Location` khi tạo resource và tài liệu API. Ví dụ, chọn `/orders/{orderId}` làm URI chính, còn URI dưới customer là đường truy cập theo ngữ cảnh.
+If both URIs return representations of the same order, choose a canonical URI to use consistently in `self`, `Location` upon resource creation, and API documentation. For example, pick `/orders/{orderId}` as the canonical URI, while the path under customer serves as a contextual access path.
 
-Các lựa chọn triển khai gồm:
+Implementation options include:
 
-1. Chỉ hỗ trợ URI phần tử độc lập, dùng URI lồng nhau cho collection.
-2. Hỗ trợ cả hai nhưng dùng chung logic nghiệp vụ và công bố URI chính.
-3. Dùng redirect cho URI phụ nếu hệ sinh thái client hỗ trợ và ngữ nghĩa của phương thức được xử lý đúng.
+1. Support only standalone item URIs, using nested URIs for collections.
+2. Support both while sharing business logic and publishing the canonical URI.
+3. Use redirects for secondary URIs if the client ecosystem supports them and method semantics are handled properly.
 
-Không nên tự động chuyển mọi phương thức qua redirect mà chưa xác định hành vi client. Một redirect cho `GET` và việc chuyển tiếp một yêu cầu ghi cần được đánh giá theo hợp đồng HTTP tương ứng.
+Do not automatically forward every method via redirects without verifying client behavior. Redirecting a `GET` versus forwarding a write request must be evaluated against the corresponding HTTP contract.
 
-Cache cũng cần được xem xét: nhiều đường dẫn cho cùng nội dung có thể tạo nhiều mục cache. Chọn URI chính giúp giảm các đường truy cập trùng lặp; nó không tự làm mọi cache hiểu hai URI là cùng resource. Với dữ liệu cá nhân, chính sách cache còn phải xét thông tin xác thực và phạm vi chia sẻ.
+Caching must also be considered: multiple paths for the same content can create multiple cache entries. Choosing a canonical URI helps reduce duplicate access paths; it does not automatically make caches treat two URIs as the same resource. For personal data, cache policies must also account for authentication and sharing scope.
 
-Nếu resource đổi cha, cần xác định hành vi của URI cũ. Ví dụ, sau khi task chuyển project, `/tasks/tsk-900` có thể giữ nguyên; `/projects/prj-old/tasks/tsk-900` không còn khớp quan hệ và phải được xử lý theo chính sách đã công bố, thay vì tiếp tục trả dữ liệu chỉ vì `taskId` còn tồn tại.
+If a resource changes parents, define how the old URI behaves. For example, after a task moves projects, `/tasks/tsk-900` can stay unchanged; `/projects/prj-old/tasks/tsk-900` no longer matches the relationship and must follow the published policy rather than continuing to return data simply because `taskId` still exists.
 
-## 7. Kiểm tra cha–con và quyền truy cập
+## 7. Verifying Parent–Child Relationships and Access Control
 
-Xét yêu cầu:
+Consider the request:
 
 ```http
 GET /customers/cus-17/orders/ord-901
 ```
 
-Nếu `ord-901` thuộc `cus-99`, máy chủ không được trả nó dưới đường dẫn của `cus-17`.
+If `ord-901` belongs to `cus-99`, the server must not return it under `cus-17`'s path.
 
-Một thứ tự xử lý dễ hiểu là:
+A clear processing order is:
 
-1. Xác thực người gọi theo cơ chế của API.
-2. Kiểm tra định dạng các path parameter.
-3. Kiểm tra quyền truy cập ngữ cảnh cha, gồm chính sách xử lý cha không tồn tại.
-4. Truy vấn resource con trong đúng phạm vi cha.
-5. Áp dụng thêm quyền trên resource con nếu nghiệp vụ yêu cầu.
-6. Trả biểu diễn hoặc lỗi theo hợp đồng.
+1. Authenticate the caller per the API's mechanism.
+2. Validate the format of path parameters.
+3. Verify access permission to the parent context, including the policy for a non-existent parent.
+4. Query the child resource strictly within the parent scope.
+5. Apply additional permissions on the child resource if business rules require it.
+6. Return the representation or error per the contract.
 
-Đây là luồng logic, không bắt buộc mỗi bước phải là một truy vấn riêng. Có thể kết hợp điều kiện tồn tại, tenant, quan hệ và quyền trong truy vấn hoặc policy phù hợp.
+This is a logical flow; each step does not have to be a separate query. Existence, tenant, relationship, and permission conditions can be combined in an appropriate query or policy.
 
-### Lồng URI không ngăn được truy cập trái phép
+### Nesting URIs Does Not Prevent Unauthorized Access
 
-Người gọi có thể thay `customerId`, `orderId` hoặc đồng thời thay cả hai. UUID khó đoán cũng không thay thế kiểm tra quyền. Máy chủ phải ràng buộc người gọi với phạm vi được phép và ràng buộc resource con với cha đã yêu cầu.
+A caller can swap `customerId`, `orderId`, or both at once. Hard-to-guess UUIDs do not replace permission checks either. The server must bind the caller to their permitted scope and bind the child resource to the requested parent.
 
-Đặc biệt trong hệ thống nhiều tenant, `tenantId` trong path là dữ liệu do client cung cấp. Nó cần được đối chiếu với quyền của người gọi; không được coi nó là bằng chứng xác thực.
+Especially in multi-tenant systems, `tenantId` in the path is client-supplied input. It must be checked against the caller's permissions; never treat it as proof of authorization.
 
-Với collection, phân trang, tổng số phần tử và cursor đều phải nằm trong phạm vi đã cho phép. Nếu trang sau dùng cursor làm mất điều kiện `customerId`, một URI nhìn đúng vẫn có thể làm lộ dữ liệu.
+For collections, pagination, total counts, and cursors must all stay within the permitted scope. If a subsequent page uses a cursor that drops the `customerId` condition, a seemingly proper URI can still leak data.
 
-### Mã trạng thái phải có ý nghĩa nhất quán
+### Status Codes Must Have Consistent Meanings
 
-| Tình huống | Cách phản hồi có thể áp dụng |
+| Scenario | Applicable response |
 | --- | --- |
-| Parent hợp lệ, child tồn tại và đúng quan hệ, người gọi có quyền | `200 OK` cho yêu cầu đọc thành công |
-| Parent hợp lệ, collection không có phần tử phù hợp | `200 OK` với collection rỗng |
-| Child không tồn tại trong parent được yêu cầu | `404 Not Found` |
-| Người gọi đã xác thực nhưng không có quyền | `403 Forbidden`, hoặc `404 Not Found` theo chính sách che giấu sự tồn tại |
-| Path parameter sai định dạng | `400 Bad Request` theo hợp đồng validation |
+| Valid parent, child exists with matching relationship, caller authorized | `200 OK` for a successful read |
+| Valid parent, collection has no matching items | `200 OK` with an empty collection |
+| Child does not exist under the requested parent | `404 Not Found` |
+| Caller is authenticated but lacks permission | `403 Forbidden`, or `404 Not Found` per an existence-hiding policy |
+| Malformed path parameter | `400 Bad Request` per the validation contract |
 
-Nếu API có cơ chế xác thực, yêu cầu thiếu hoặc có thông tin xác thực không hợp lệ thường được xử lý bằng `401 Unauthorized` cùng challenge phù hợp với cơ chế đó. Cách tổ chức URI không thay đổi các nghĩa cơ bản của mã trạng thái.
+If the API uses authentication, requests with missing or invalid credentials are typically handled with `401 Unauthorized` along with a challenge matching that scheme. How URIs are organized does not change the fundamental meanings of status codes.
 
-Khi chọn che giấu sự tồn tại bằng `404`, cần áp dụng chính sách nhất quán cho các đường truy cập liên quan và tránh đưa chi tiết nhạy cảm vào body lỗi.
+When choosing to hide existence with `404`, apply the policy consistently across related access paths and avoid putting sensitive details in error bodies.
 
-## 8. Ví dụ Java/Spring: định danh con theo phạm vi cha
+## 8. Java/Spring Example: Child Identification Scoped by Parent
 
-Ví dụ sau minh họa đọc một dòng hàng. Giả định số dòng chỉ duy nhất trong từng đơn hàng, nên URI phần tử là `/orders/{orderId}/items/{itemNo}`.
+The following example illustrates reading a line item. Assuming line numbers are unique only within each order, the item URI is `/orders/{orderId}/items/{itemNo}`.
 
-Các thành phần được tách để thấy rõ trách nhiệm:
+Components are separated to make responsibilities clear:
 
 ```java
 import java.util.Optional;
@@ -355,8 +355,8 @@ record OrderItemView(
 ) {}
 
 interface OrderAccess {
-    // Kiểm tra đơn hàng tồn tại và người gọi hiện tại được đọc đơn này.
-    // Nếu ứng dụng dùng tenant, kiểm tra cả phạm vi tenant tại đây.
+    // Verify that the order exists and the current caller may read it.
+    // If the application uses tenants, verify tenant scope here as well.
     void requireReadableOrder(String orderId);
 }
 
@@ -368,7 +368,7 @@ interface OrderItemQuery {
 }
 ```
 
-Service giữ nguyên cả hai điều kiện định danh:
+The service preserves both identification conditions:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -404,7 +404,7 @@ class OrderItemService {
 }
 ```
 
-Controller ánh xạ trực tiếp hợp đồng URI:
+The controller maps the URI contract directly:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -431,26 +431,26 @@ class OrderItemController {
 }
 ```
 
-Các đoạn mã dùng cú pháp Java có hỗ trợ `record` và là các thành phần minh họa, chưa phải một ứng dụng chạy độc lập. Cần triển khai hai interface, cấu hình xác thực và chuẩn hóa body lỗi của API. Nếu mỗi dòng hàng có chính sách truy cập riêng, phải bổ sung kiểm tra quyền đó trước khi trả dữ liệu.
+These snippets use Java syntax supporting `record` and are illustrative components, not a standalone runnable application. Implementations for the two interfaces, authentication configuration, and standardized API error bodies must be added. If individual line items have separate access policies, those permission checks must also be added before returning data.
 
-Không thay lời gọi truy vấn bằng `findByItemNo(itemNo)`: số dòng `3` không duy nhất trên toàn hệ thống. Cũng không dùng `findById(childId)` rồi bỏ qua quan hệ trong path khi thiết kế một loại child có định danh toàn cục.
+Do not replace the query call with `findByItemNo(itemNo)`: line number `3` is not globally unique. Nor should you call `findById(childId)` and ignore the path relationship when designing a child type that happens to have a global identifier.
 
-Nếu có thể thay đổi chủ sở hữu hoặc quyền đồng thời với yêu cầu đọc, việc kiểm tra quyền và lấy dữ liệu cần có chiến lược nhất quán phù hợp, chẳng hạn truy vấn có kèm phạm vi quyền hoặc ranh giới giao dịch cần thiết. Độ sâu URI không giải quyết được vấn đề đồng thời này.
+If ownership or permissions can change concurrently with a read request, permission checks and data retrieval need an appropriate consistency strategy, such as a query incorporating the permission scope or an appropriate transaction boundary. URI depth does not solve this concurrency issue.
 
-## 9. Hợp đồng OpenAPI và kiểm thử cần thể hiện điều gì?
+## 9. What Should OpenAPI Contracts and Tests Capture?
 
-OpenAPI không chỉ liệt kê tên biến trong path. Phần mô tả cần nói rõ phạm vi định danh và quan hệ bắt buộc giữa các biến:
+OpenAPI does more than list variable names in the path. Descriptions must state the identification scope and required relationships between variables:
 
 ```yaml
 paths:
   /orders/{orderId}/items/{itemNo}:
     get:
       operationId: getOrderItem
-      summary: Đọc một dòng hàng trong đơn hàng
+      summary: Read a line item in an order
       description: >-
-        itemNo chỉ duy nhất trong phạm vi orderId.
-        Người gọi phải được phép đọc đơn hàng.
-        Trả 404 nếu không tìm thấy dòng trong đơn hàng đã yêu cầu.
+        itemNo is unique only within the scope of orderId.
+        The caller must be authorized to read the order.
+        Returns 404 if the line item is not found in the requested order.
       parameters:
         - name: orderId
           in: path
@@ -465,66 +465,66 @@ paths:
             minimum: 1
       responses:
         '200':
-          description: Dòng hàng thuộc đơn hàng được yêu cầu
+          description: Line item belonging to the requested order
         '400':
-          description: Định danh không hợp lệ
+          description: Invalid identifier
         '404':
-          description: Không tìm thấy tài nguyên theo chính sách của API
+          description: Resource not found per API policy
 ```
 
-Đây là đoạn trích mô tả một operation, chưa phải tài liệu OpenAPI đầy đủ. Khi hoàn thiện hợp đồng, cần thêm schema phản hồi, schema lỗi, cơ chế bảo mật và các mã lỗi phù hợp với policy đã chọn.
+This is an excerpt describing a single operation, not a complete OpenAPI document. When finalizing the contract, add response schemas, error schemas, security schemes, and status codes matching the chosen policy.
 
-Các tình huống kiểm thử quan trọng:
+Key test scenarios:
 
-| Dữ liệu và hành động | Kết quả cần xác minh |
+| Data and action | Expected outcome to verify |
 | --- | --- |
-| Đơn `ord-900` có dòng `3`, người gọi có quyền | Trả đúng dòng thuộc `ord-900` |
-| Đơn `ord-901` cũng có dòng `3` | Hai yêu cầu trả hai dòng tương ứng, không lẫn dữ liệu |
-| Dòng chỉ tồn tại ở đơn khác | Không trả nhầm dòng qua đơn được yêu cầu |
-| Người gọi không được đọc đơn | Không trả nội dung dòng hàng |
-| `itemNo=0` hoặc `itemNo=abc` | Xử lý lỗi định dạng hoặc miền giá trị theo hợp đồng |
-| Collection của một đơn tồn tại nhưng chưa có dòng | Trả collection rỗng theo quy ước |
-| Lấy trang tiếp theo của collection | Giữ nguyên phạm vi đơn hàng và quyền truy cập |
-| Có cả URI chính và URI phụ cho cùng resource | Policy truy cập và dữ liệu nghiệp vụ nhất quán |
+| Order `ord-900` has item `3`, caller authorized | Returns the exact item belonging to `ord-900` |
+| Order `ord-901` also has item `3` | Both requests return their respective items without mixing data |
+| Item exists only in another order | Does not erroneously return the item through the requested order |
+| Caller lacks permission to read the order | Does not return line-item content |
+| `itemNo=0` or `itemNo=abc` | Handles format or range errors per the contract |
+| Collection of an existing order with no items yet | Returns an empty collection per convention |
+| Fetching the next page of a collection | Preserves order scope and access permissions |
+| Both canonical and secondary URIs exist for a resource | Access policies and business data remain consistent |
 
-Kiểm thử cha–con sai quan hệ đặc biệt quan trọng khi child có định danh toàn cục: một triển khai chỉ tra theo child ID rất dễ trả dữ liệu thành công dù parent trong path không khớp.
+Testing mismatched parent–child relationships is especially important when the child has a global identifier: an implementation that queries only by child ID can easily succeed even when the parent in the path does not match.
 
-## 10. Quy trình chọn đường dẫn cho một quan hệ mới
+## 10. Process for Choosing Paths for a New Relationship
 
-Khi thêm resource, hãy đi theo thứ tự sau:
+When adding a resource, follow these steps in order:
 
-1. **Xác định resource và định danh.** Child có mã toàn cục hay chỉ duy nhất trong parent?
-2. **Xác định ý nghĩa của quan hệ.** Đây là sở hữu bắt buộc, ngữ cảnh điều hướng hay liên kết nhiều–nhiều?
-3. **Xem xét vòng đời.** Child có thể đổi parent, xuất hiện ở nhiều parent hoặc tồn tại khi parent bị xóa không?
-4. **Liệt kê nhu cầu truy cập.** Client thường đọc qua parent, qua child ID hay tìm kiếm xuyên nhiều parent?
-5. **Chọn URI chính.** Dùng đủ ngữ cảnh để định danh, ưu tiên đường dẫn ổn định.
-6. **Thêm collection và filter cần thiết.** Không thêm mọi tổ tiên chỉ để phản ánh cấu trúc dữ liệu nội bộ.
-7. **Kiểm tra độ sâu và quyền.** Mỗi parent trong path phải có lý do và được kiểm tra đúng ý nghĩa.
-8. **Ghi hợp đồng.** Mô tả quan hệ, mã lỗi, phân trang, link và hành vi khi đổi parent.
+1. **Identify the resource and its identifier.** Does the child have a global code or is it unique only within the parent?
+2. **Determine the meaning of the relationship.** Is it mandatory ownership, a navigation context, or a many-to-many link?
+3. **Examine the lifecycle.** Can the child change parents, belong to multiple parents, or outlive a deleted parent?
+4. **List access patterns.** Do clients typically read via the parent, via the child ID, or search across multiple parents?
+5. **Choose the canonical URI.** Include enough context for identification, preferring a stable path.
+6. **Add needed collections and filters.** Do not include every ancestor solely to mirror internal data structures.
+7. **Check depth and permissions.** Every parent in the path must have a justification and be validated for its intended meaning.
+8. **Document the contract.** Describe relationships, error codes, pagination, links, and behavior when changing parents.
 
-Áp dụng cho hệ thống quản lý công việc với ID toàn cục:
+Applied to a task management system with global IDs:
 
-| Nhu cầu | URI đề xuất | Lý do |
+| Need | Proposed URI | Reason |
 | --- | --- | --- |
-| Đọc task cụ thể | `/tasks/{taskId}` | Giữ định danh ổn định khi task chuyển project |
-| Liệt kê task của project | `/projects/{projectId}/tasks` | Collection có ngữ cảnh project rõ ràng |
-| Tìm task theo nhiều điều kiện | `/tasks?projectId={projectId}&status=OPEN` | Hỗ trợ bộ lọc kết hợp trên collection được phép xem |
-| Liệt kê comment của task | `/tasks/{taskId}/comments` | Một tầng quan hệ đủ cho nhu cầu điều hướng |
-| Đọc attachment có ID toàn cục | `/attachments/{attachmentId}` | Không cần mọi tổ tiên để xác định attachment |
+| Read a specific task | `/tasks/{taskId}` | Keeps identifier stable when a task moves projects |
+| List tasks of a project | `/projects/{projectId}/tasks` | Collection with clear project context |
+| Search tasks by multiple criteria | `/tasks?projectId={projectId}&status=OPEN` | Supports combined filters on the viewable collection |
+| List comments of a task | `/tasks/{taskId}/comments` | One relationship level suffices for navigation |
+| Read an attachment with a global ID | `/attachments/{attachmentId}` | No need for all ancestors to identify the attachment |
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Bạn có mô hình `organization → project → task → comment`, với các giả định:
+You have the model `organization → project → task → comment`, with these assumptions:
 
-- Project chỉ thuộc một organization.
-- Task có ID toàn cục và có thể chuyển giữa các project trong cùng organization.
-- Comment có ID toàn cục và thuộc một task.
-- Người gọi chỉ được xem dữ liệu trong organization được cấp quyền.
+- A project belongs to only one organization.
+- A task has a global ID and can move between projects within the same organization.
+- A comment has a global ID and belongs to one task.
+- Callers may only view data within organizations for which they are authorized.
 
-Hãy thiết kế URI cho việc đọc task, liệt kê task trong project, đọc comment và liệt kê comment của task. Sau đó mô tả cách máy chủ xử lý yêu cầu dùng đúng `taskId` nhưng sai `projectId`.
+Design URIs for reading a task, listing tasks in a project, reading a comment, and listing comments on a task. Then describe how the server handles a request with a valid `taskId` but the wrong `projectId`.
 
-Một hướng giải quyết là chọn `/tasks/{taskId}` và `/comments/{commentId}` làm URI chính, đồng thời cung cấp `/projects/{projectId}/tasks` và `/tasks/{taskId}/comments` để điều hướng collection. Nếu vẫn hỗ trợ `/projects/{projectId}/tasks/{taskId}`, máy chủ phải xác nhận task thuộc project đó và người gọi có quyền trong organization liên quan.
+One solution is to choose `/tasks/{taskId}` and `/comments/{commentId}` as canonical URIs, while providing `/projects/{projectId}/tasks` and `/tasks/{taskId}/comments` for collection navigation. If `/projects/{projectId}/tasks/{taskId}` is still supported, the server must verify that the task belongs to that project and that the caller has permission within the relevant organization.
 
-Sau khi task chuyển project, URI chính của task giữ nguyên. Collection của project cũ không còn chứa task; collection của project mới có thể chứa task theo bộ lọc và quyền hiện hành. Cơ chế cache hoặc dữ liệu đã tải ở client cần có chính sách cập nhật tương ứng.
+After a task moves projects, the task's canonical URI stays the same. The old project's collection no longer contains the task; the new project's collection can include the task according to active filters and permissions. Caches or data already loaded on clients need a corresponding update policy.
 
-Điểm cần bảo vệ trong thiết kế là: **URI mang đủ ngữ cảnh cần thiết để định danh và điều hướng, còn máy chủ chịu trách nhiệm xác minh quan hệ, quyền truy cập và tính nhất quán của dữ liệu.**
+The principle to protect in design is: **URIs carry the context needed for identification and navigation, while the server is responsible for verifying relationships, access control, and data consistency.**

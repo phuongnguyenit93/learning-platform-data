@@ -1,27 +1,27 @@
-# Routing key của lần publish khác binding key như thế nào?
+# How Does a Publish Routing Key Differ from a Binding Key?
 
-## 1. Mục tiêu và tình huống mở đầu
+## 1. Goal and Opening Scenario
 
-Trong RabbitMQ, một publisher có thể gửi message mang routing key `order.payment.failed`. Một service kiểm toán nhận tất cả sự kiện đơn hàng; một service giám sát nhận mọi sự kiện kết thúc bằng `failed`. Cả hai service cùng nhận được **một lần publish**, dù publisher không gọi tên bất cứ queue nào.
+In RabbitMQ, a publisher can send a message carrying the routing key `order.payment.failed`. An audit service receives all order events; a monitoring service receives all events ending with `failed`. Both services receive **a single publish**, even though the publisher never names any queue.
 
-Điều này có thể xảy ra vì **routing key** và **binding key** làm hai việc khác nhau:
+This works because **routing key** and **binding key** perform two different jobs:
 
-- **Routing key**: một chuỗi do publisher truyền **trong từng lệnh publish** để biểu thị tuyến/loại message.
-- **Binding key**: một chuỗi do bên quản lý **topology** cung cấp khi **gắn queue với exchange**. Với direct/topic exchange, nó xác định những routing key nào được chấp nhận bởi binding đó.
+- **Routing key**: a string passed by the publisher **in each publish call** to indicate the message route/category.
+- **Binding key**: a string supplied by the party managing the **topology** when **linking a queue to an exchange**. For direct/topic exchanges, it defines which routing keys are accepted by that binding.
 
-Bài thuộc chương **Topology và định tuyến** của module RabbitMQ. Hiểu rõ hai khái niệm là nền tảng để thiết kế **exchange, queue, binding, routing**, lập trình Java/Spring AMQP, đồng thời tránh nhầm lẫn trong publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, quản lý tải và phân quyền.
+This lesson belongs to the **Topology and Routing** chapter of the RabbitMQ module. A clear grasp of both concepts is foundational for designing **exchanges, queues, bindings, and routing**, programming in Java/Spring AMQP, and avoiding confusion across publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load management, and access control.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định chủ thể tạo và thời điểm sử dụng routing key so với binding key.
-2. Dự đoán các queue đích với direct, topic, fanout, headers và default exchange.
-3. Đọc sơ đồ topology và phân biệt **một lần publish**, **nhiều queue nhận** và **nhiều consumer cạnh tranh**.
-4. Khai báo exchange/binding và publish bằng RabbitMQ Java Client hoặc Spring AMQP.
-5. Phân biệt publisher confirm, mandatory return và acknowledgement của consumer.
-6. Phát hiện message không được route vì sai exchange, routing key, binding hoặc vhost.
-7. Thiết kế quy ước đặt tên routing key có thể mở rộng, đo đạc và bảo mật.
+1. Identify who creates and when to use a routing key versus a binding key.
+2. Predict destination queues for direct, topic, fanout, headers, and default exchanges.
+3. Read a topology diagram and distinguish **one publish**, **multiple receiving queues**, and **multiple competing consumers**.
+4. Declare exchanges/bindings and publish using RabbitMQ Java Client or Spring AMQP.
+5. Distinguish publisher confirms, mandatory returns, and consumer acknowledgements.
+6. Detect unrouted messages caused by the wrong exchange, routing key, binding, or vhost.
+7. Design routing key naming conventions that are scalable, observable, and secure.
 
-## 2. Nhìn tổng thể: publisher đưa khóa, topology quyết định đích
+## 2. Big Picture: Publisher Supplies the Key, Topology Decides the Destination
 
 ~~~mermaid
 flowchart LR
@@ -34,42 +34,42 @@ flowchart LR
     M --> CM["Monitoring consumer"]
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-1. Publisher phát **một message** với `exchange=commerce.events` và `routingKey=order.payment.failed`.
-2. Exchange có **ba binding** dẫn đến ba queue khác nhau.
-3. Cả ba binding đều khớp routing key nên **ba queue nhận các bản phân phối độc lập**.
-4. Publisher không cần biết tên `audit.orders`, `finance.payments` hay `monitor.failures`.
+1. The publisher emits **one message** with `exchange=commerce.events` and `routingKey=order.payment.failed`.
+2. The exchange has **three bindings** leading to three different queues.
+3. All three bindings match the routing key, so **three queues receive independent deliveries**.
+4. The publisher does not need to know the names `audit.orders`, `finance.payments`, or `monitor.failures`.
 
-Một thông điệp khác có key `order.created` chỉ vào queue audit, vì hai binding còn lại không khớp.
+Another message with the key `order.created` enters only the audit queue, because the other two bindings do not match.
 
-### 2.1. Bốn thành phần cốt lõi
+### 2.1. Four Core Components
 
-| Thành phần | Ai cung cấp/quản lý? | Ví dụ | Vai trò |
+| Component | Who provides/manages it? | Example | Role |
 | --- | --- | --- | --- |
-| **Exchange name** | Publisher chỉ định khi publish; topology phải có exchange tương ứng | `commerce.events` | Xác định exchange xử lý định tuyến |
-| **Routing key** | Publisher, **theo từng message** | `order.payment.failed` | Giá trị được so khớp với các binding có liên quan |
-| **Binding key** | Ứng dụng khai báo topology hoặc quản trị broker | `order.payment.*` | Điều kiện nối exchange tới queue, tùy **loại exchange** |
-| **Queue name** | Ứng dụng/broker khi tạo queue | `finance.payments` | Tài nguyên lưu message để consumer đọc |
+| **Exchange name** | Specified by publisher when publishing; topology must have the matching exchange | `commerce.events` | Identifies the exchange handling routing |
+| **Routing key** | Publisher, **per message** | `order.payment.failed` | Value matched against relevant bindings |
+| **Binding key** | Application declaring topology or broker admin | `order.payment.*` | Condition linking exchange to queue, depending on **exchange type** |
+| **Queue name** | Application/broker when creating the queue | `finance.payments` | Resource storing messages for consumers to read |
 
-**Điểm quan trọng:** Cả routing key và binding key là các chuỗi, nhưng chúng thuộc **hai API khác nhau**: một nằm trong thao tác `basic.publish`, một nằm trong thao tác `queue.bind` (hoặc binding giữa exchange với exchange).
+**Key point:** Both routing key and binding key are strings, but they belong to **two different APIs**: one sits in the `basic.publish` operation, and the other sits in `queue.bind` (or exchange-to-exchange binding).
 
-## 3. Khác nhau về thời điểm, quyền sở hữu và ý nghĩa
+## 3. Differences in Timing, Ownership, and Semantics
 
-### 3.1. Routing key được truyền khi publish
+### 3.1. Routing Key Is Passed at Publish Time
 
-Trong RabbitMQ Java Client:
+In RabbitMQ Java Client:
 
 ~~~java
 channel.basicPublish(
-    "commerce.events",          // Tên exchange
-    "order.payment.failed",      // Routing key của lần publish này
+    "commerce.events",          // Exchange name
+    "order.payment.failed",      // Routing key for this publish
     properties,
     body
 );
 ~~~
 
-Lời gọi kế tiếp có thể dùng **cùng exchange nhưng routing key khác**:
+The next call can use the **same exchange with a different routing key**:
 
 ~~~java
 channel.basicPublish(
@@ -80,43 +80,43 @@ channel.basicPublish(
 );
 ~~~
 
-Publisher không phải khai báo lại exchange/binding khi đổi routing key sang một giá trị được topology hiện tại hỗ trợ. Nhiệm vụ của publisher là **tuân theo hợp đồng naming/routing**, còn broker dùng topology để quyết định đích.
+The publisher does not have to re-declare exchanges/bindings when switching the routing key to another value supported by the current topology. The publisher's job is to **follow the naming/routing contract**, while the broker uses the topology to decide destinations.
 
-### 3.2. Binding key được truyền khi gắn queue với exchange
+### 3.2. Binding Key Is Passed When Linking a Queue to an Exchange
 
 ~~~java
 channel.queueBind(
-    "finance.payments",        // Queue đích
-    "commerce.events",        // Exchange nguồn
+    "finance.payments",        // Destination queue
+    "commerce.events",        // Source exchange
     "order.payment.*"         // Binding key/pattern
 );
 ~~~
 
-Một binding gồm **exchange nguồn, queue đích, binding key và optional arguments**. Đối với topic exchange, binding key có thể là một pattern. Một queue có thể có **nhiều binding**, và một exchange có thể có binding đến **nhiều queue**.
+A binding consists of a **source exchange, destination queue, binding key, and optional arguments**. For a topic exchange, the binding key can be a pattern. A queue can have **multiple bindings**, and an exchange can have bindings to **multiple queues**.
 
-Binding thường được thiết lập khi khởi động ứng dụng hoặc trong quy trình provisioning, nhưng **không bắt buộc chỉ tạo một lần mãi mãi**: một ứng dụng có quyền cũng có thể thêm/bỏ binding lúc runtime. Do vậy cần quản lý thay đổi topology có kiểm soát.
+Bindings are usually set up at application startup or during provisioning, though **they do not have to be created once forever**: an authorized application can also add/remove bindings at runtime. Therefore, topology changes must be managed in a controlled way.
 
-### 3.3. So sánh trực diện
+### 3.3. Direct Comparison
 
-| Câu hỏi | Routing key | Binding key |
+| Question | Routing key | Binding key |
 | --- | --- | --- |
-| Được truyền ở đâu? | `basic.publish` / `RabbitTemplate.convertAndSend` | `queue.bind` / `BindingBuilder` |
-| Ai quyết định? | Publisher theo hợp đồng event/command | Chủ sở hữu topology hoặc subscriber/quản trị |
-| Tồn tại khi nào? | Gắn với **mỗi lần publish** | Gắn với **binding** đang tồn tại ở broker |
-| Có thể đổi liên tục? | Có, mỗi message có thể khác | Có thể cập nhật topology nhưng không cần mỗi publish |
-| Liên quan đến consumer? | Consumer nhận thông tin key gốc trong delivery envelope | Consumer không bắt buộc biết pattern đã route message |
-| Trong direct exchange | Giá trị so khớp chính xác | Khóa chính xác |
-| Trong topic exchange | Giá trị cụ thể, phân đoạn bởi dấu chấm | Pattern dùng `*` và `#` |
-| Trong fanout exchange | Bị bỏ qua khi định tuyến | Không được dùng để quyết định đường đi |
-| Trong headers exchange | Bị bỏ qua khi định tuyến | Headers/binding arguments quyết định; binding key không phải bộ lọc chính |
+| Where is it passed? | `basic.publish` / `RabbitTemplate.convertAndSend` | `queue.bind` / `BindingBuilder` |
+| Who decides it? | Publisher per event/command contract | Topology owner or subscriber/admin |
+| When does it exist? | Attached to **each publish** | Attached to a **binding** existing on the broker |
+| Can it vary continuously? | Yes, every message can differ | Topology can be updated, though not needed per publish |
+| Relation to consumer? | Consumer receives original key info in delivery envelope | Consumer does not need to know which pattern routed the message |
+| In direct exchange | Exact match value | Exact key |
+| In topic exchange | Concrete dot-separated value | Pattern using `*` and `#` |
+| In fanout exchange | Ignored during routing | Not used to decide the path |
+| In headers exchange | Ignored during routing | Headers/binding arguments decide; binding key is not the primary filter |
 
-**Một cách nhớ:** Publisher “gắn nhãn đường đi”, còn topology “đăng ký điều kiện nhận”. Đừng xem binding key như một trường publisher bắt buộc tự gửi sang RabbitMQ trong mỗi message.
+**A rule of thumb:** The publisher "labels the route", while the topology "registers receiving rules". Do not treat a binding key as a field the publisher must explicitly send to RabbitMQ in every message.
 
-## 4. Direct exchange: binding key so khớp routing key chính xác
+## 4. Direct Exchange: Binding Key Matches Routing Key Exactly
 
-Với **direct exchange**, một binding phù hợp khi **binding key bằng routing key**. Không có wildcard matching kiểu topic.
+With a **direct exchange**, a binding matches when the **binding key equals the routing key**. There is no topic-style wildcard matching.
 
-Ví dụ:
+Example:
 
 ~~~text
 Exchange: payments.direct (type=direct)
@@ -126,36 +126,36 @@ payments.direct --[payment.failed ]--> billing.failed
 payments.direct --[payment.failed ]--> audit.failed
 ~~~
 
-| Routing key của publisher | Queue nhận | Vì sao |
+| Publisher routing key | Receiving queue | Why |
 | --- | --- | --- |
-| `payment.created` | `billing.created` | Binding key bằng chính xác key |
-| `payment.failed` | `billing.failed`, `audit.failed` | Có hai queue bind đúng key |
-| `payment.completed` | Không queue nào trong topology này | Không có binding khớp |
-| `Payment.failed` | Không queue nào trong topology này | Khác chữ hoa/thường |
+| `payment.created` | `billing.created` | Binding key equals the exact key |
+| `payment.failed` | `billing.failed`, `audit.failed` | Two queues bind that exact key |
+| `payment.completed` | No queue in this topology | No matching binding |
+| `Payment.failed` | No queue in this topology | Case mismatch |
 
-**Đừng nhầm:** Binding key `payment.*` đặt trên **direct exchange** không có nghĩa “mọi loại payment”. Nó chỉ so khớp routing key **đúng chuỗi `payment.*`**. Khi muốn `*` đại diện một đoạn, exchange phải có type **topic**.
+**Do not confuse:** A binding key `payment.*` on a **direct exchange** does not mean "all payment types". It only matches the routing key **equal to the literal string `payment.*`**. When you want `*` to represent a segment, the exchange must have type **topic**.
 
-### 4.1. Một routing key có thể tới nhiều queue
+### 4.1. One Routing Key Can Reach Multiple Queues
 
-Đối với `payment.failed`, một lần `basicPublish` có thể định tuyến vào cả `billing.failed` và `audit.failed`. Việc hai queue cùng nhận **không** cần publisher gửi hai lần. Tác dụng này rất hữu ích khi một event được nhiều bounded context/subscriber xử lý độc lập.
+For `payment.failed`, a single `basicPublish` can route to both `billing.failed` and `audit.failed`. Having two queues receive it does **not** require the publisher to send twice. This is very useful when an event is processed independently by multiple bounded contexts/subscribers.
 
-### 4.2. Nhiều key có thể trỏ vào một queue
+### 4.2. Multiple Keys Can Point to One Queue
 
 ~~~text
 payments.direct --[payment.created]--> billing.all
 payments.direct --[payment.failed ]--> billing.all
 ~~~
 
-Một queue có thể nhận từ nhiều binding exact-match. Nhưng nó không tự trở thành hai queue; cùng một lần publish chỉ tạo **một bản phân phối logic vào queue đó**, kể cả khi có nhiều binding trùng khớp trong một topology.
+A single queue can receive from multiple exact-match bindings. However, it does not become two queues; a single publish creates only **one logical delivery into that queue**, even if multiple bindings in a topology match.
 
-## 5. Topic exchange: routing key cụ thể, binding key là pattern
+## 5. Topic Exchange: Concrete Routing Key, Pattern Binding Key
 
-**Topic exchange** so khớp các đoạn ngăn nhau bằng dấu chấm `.`. Ký tự đại diện thuộc **binding key**:
+A **topic exchange** matches segments separated by dots `.`. Wildcards belong to the **binding key**:
 
-- `*` thay thế **đúng một đoạn**.
-- `#` thay thế **0 hoặc nhiều đoạn**.
+- `*` substitutes for **exactly one segment**.
+- `#` substitutes for **zero or more segments**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Publisher routingKey = order.payment.failed
@@ -166,9 +166,9 @@ Binding C = #.failed
 Binding D = order.*.changed
 ~~~
 
-Kết quả: **A, B, C khớp**, D không khớp.
+Result: **A, B, and C match**; D does not match.
 
-### 5.1. Bảng so khớp chi tiết
+### 5.1. Detailed Matching Table
 
 | Binding key/pattern | `order` | `order.created` | `order.payment.failed` | `order.shipping.address.changed` |
 | --- | :---: | :---: | :---: | :---: |
@@ -180,37 +180,37 @@ Kết quả: **A, B, C khớp**, D không khớp.
 | `#.changed` | ❌ | ❌ | ❌ | ✅ |
 | `#` | ✅ | ✅ | ✅ | ✅ |
 
-Lưu ý: `order.#` **khớp cả `order`**, vì `#` có thể nhận **0 đoạn**. Trong khi đó, `order.*` không khớp `order`. Đây là nguồn lỗi rất phổ biến khi thiết kế event key có độ sâu không ổn định.
+Note: `order.#` **also matches `order`**, because `#` can accept **0 segments**. Meanwhile, `order.*` does not match `order`. This is a very common source of bugs when designing event keys with unstable depth.
 
-### 5.2. Wildcard trên routing key không phát broadcast
+### 5.2. Wildcards in a Routing Key Do Not Broadcast
 
-Publisher nên gửi key cụ thể:
+Publishers should send concrete keys:
 
 ~~~text
 order.payment.failed
 ~~~
 
-Không nên publish key `order.*` với mong muốn RabbitMQ tự chọn tất cả subscriber của nhóm order. Đó **không phải** yêu cầu wildcard routing. Các dấu `*`/`#` trên **binding pattern** mới là các toán tử đặc biệt của topic matching.
+Do not publish the key `order.*` expecting RabbitMQ to select all subscribers in the order group. That is **not** a wildcard routing request. The `*`/`#` symbols on the **binding pattern** are the special operators of topic matching.
 
-### 5.3. Binding không có wildcard hoạt động như exact match
+### 5.3. Bindings Without Wildcards Act Like Exact Match
 
-Binding topic `order.created` sẽ khớp routing key `order.created`, tương tự direct exchange. Vì vậy topic exchange có thể chứa cùng lúc binding chính xác và binding wildcard.
+A topic binding `order.created` matches routing key `order.created`, similar to a direct exchange. Thus a topic exchange can hold both exact bindings and wildcard bindings simultaneously.
 
-Cần quản lý naming contract: khi publisher đổi `order.payment.failed` thành `order.payment.gateway.failed`, binding `order.payment.*` **không còn khớp** vì routing key mới có thêm một đoạn.
+The naming contract must be managed: when a publisher changes `order.payment.failed` to `order.payment.gateway.failed`, the binding `order.payment.*` **no longer matches** because the new routing key has an extra segment.
 
-## 6. Fanout, headers và default exchange: binding key có còn quan trọng?
+## 6. Fanout, Headers, and Default Exchange: Does the Binding Key Still Matter?
 
-Không thể trả lời “binding key so với routing key” mà **không xét loại exchange**, bởi mỗi loại có thuật toán routing riêng.
+You cannot answer "binding key vs. routing key" without **considering the exchange type**, because each type has its own routing algorithm.
 
-| Exchange type | Routing key publisher | Binding key/arguments | Quy tắc đích |
+| Exchange type | Publisher routing key | Binding key/arguments | Destination rule |
 | --- | --- | --- | --- |
-| **Direct** | Có ý nghĩa | Binding key exact | So khớp **bằng nhau** |
-| **Topic** | Có ý nghĩa | Binding pattern | So khớp các segment với `*`/`#` |
-| **Fanout** | Có thể truyền nhưng bị bỏ qua khi route | Binding key bị bỏ qua | Gửi đến mọi queue được bind |
-| **Headers** | Bị bỏ qua khi route | Binding **arguments** chứa các điều kiện header | So khớp các header theo `x-match` |
-| **Default exchange** | **Tên queue đích** | Binding mặc định tự động theo tên queue | Direct exchange đặc biệt với tên exchange `""` |
+| **Direct** | Meaningful | Exact binding key | **Equality** match |
+| **Topic** | Meaningful | Binding pattern | Segment match with `*`/`#` |
+| **Fanout** | Can be passed, but ignored during routing | Binding key is ignored | Sends to every bound queue |
+| **Headers** | Ignored during routing | Binding **arguments** contain header conditions | Matches headers according to `x-match` |
+| **Default exchange** | **Destination queue name** | Automatic default binding by queue name | Special direct exchange with name `""` |
 
-### 6.1. Fanout exchange
+### 6.1. Fanout Exchange
 
 ~~~text
 Exchange: system.broadcast (type=fanout)
@@ -223,16 +223,16 @@ Publish routingKey="anything"
 => Q_A, Q_B, Q_C
 ~~~
 
-Với fanout, routing key không quyết định queue nào nhận. Binding chỉ nối queue vào exchange. Đừng cố dùng binding key `order.created` trên fanout để lọc event; nó không đem lại ngữ nghĩa exact-match.
+With fanout, the routing key does not decide which queues receive the message. A binding simply connects a queue to the exchange. Do not try to use a binding key `order.created` on a fanout exchange to filter events; it does not provide exact-match semantics.
 
-### 6.2. Headers exchange
+### 6.2. Headers Exchange
 
-Với headers exchange, binding có thể chứa arguments:
+With a headers exchange, a binding can contain arguments:
 
 ~~~text
 Exchange: documents.headers (type=headers)
 
-Binding tới queue billing.pdf:
+Binding to queue billing.pdf:
   x-match      = all
   documentType = invoice
   format       = pdf
@@ -242,34 +242,34 @@ Message headers:
   format       = pdf
 ~~~
 
-Các header phù hợp thì message được route; publisher có thể truyền routing key bất kỳ mà không làm thay đổi phép so khớp headers. `x-match=all` thường yêu cầu các cặp điều kiện đều khớp; `x-match=any` yêu cầu ít nhất một điều kiện phù hợp.
+When headers match, the message is routed; the publisher can pass any routing key without changing the header evaluation. `x-match=all` generally requires all condition pairs to match; `x-match=any` requires at least one condition to match.
 
-**Chú ý:** Với headers exchange, gọi chuỗi binding key là “bộ lọc chính” là sai. Điều kiện nằm ở **binding arguments**, không phải chính routing key.
+**Note:** For a headers exchange, calling the binding key string the "primary filter" is wrong. Conditions reside in **binding arguments**, not the routing key itself.
 
-### 6.3. Default exchange là trường hợp đặc biệt
+### 6.3. Default Exchange Is a Special Case
 
-RabbitMQ luôn có **default exchange** tên rỗng `""`, loại direct. Mỗi queue tự động có binding đến exchange này bằng **tên của chính queue**.
+RabbitMQ always has a **default exchange** with empty name `""` of type direct. Every queue automatically has a binding to this exchange with **the queue's own name**.
 
 ~~~java
 channel.queueDeclare("orders.commands", true, false, false, null);
 
 channel.basicPublish(
     "",                 // Default exchange
-    "orders.commands",  // Routing key = tên queue
+    "orders.commands",  // Routing key = queue name
     null,
     body
 );
 ~~~
 
-Publisher gửi message tới queue mà không cần tự khai báo exchange/binding riêng. Tuy nhiên:
+The publisher sends a message to the queue without declaring a separate exchange/binding. However:
 
-- Điều này **không** có nghĩa routing key và queue name luôn phải giống nhau.
-- Nó là quy tắc **đặc biệt của default exchange**, không phải quy tắc của direct/topic exchange tùy ý.
-- Việc gắn/bỏ binding mặc định không được quản lý giống các binding do ứng dụng tự tạo.
+- This does **not** mean the routing key and queue name must always be the same.
+- It is a rule **specific to the default exchange**, not a rule of arbitrary direct/topic exchanges.
+- Adding/removing the default binding is not managed the same way as application-created bindings.
 
-## 7. Ví dụ routing đầy đủ: một publish có thể đến nhiều queue
+## 7. Complete Routing Example: One Publish Can Reach Multiple Queues
 
-Giả sử các service trao đổi sự kiện qua topic exchange `commerce.events` với bốn queue:
+Suppose services exchange events through topic exchange `commerce.events` with four queues:
 
 ~~~text
 Queue audit.orders        binding key = order.#
@@ -287,7 +287,7 @@ flowchart LR
     EX -->|"order.shipping.*"| Q4["shipping.events"]
 ~~~
 
-### 7.1. Bảng dự đoán từng message
+### 7.1. Per-Message Prediction Table
 
 | Routing key | `audit.orders` | `finance.payments` | `monitor.failures` | `shipping.events` |
 | --- | :---: | :---: | :---: | :---: |
@@ -299,44 +299,44 @@ flowchart LR
 | `payment.failed` | ❌ | ❌ | ✅ | ❌ |
 | `inventory.stock.changed` | ❌ | ❌ | ❌ | ❌ |
 
-Nếu publish **một message cho mỗi dòng** và ban đầu các queue trống, không có consumer hay TTL/giới hạn ảnh hưởng:
+If you publish **one message per row** and the queues are initially empty with no consumers or TTL/limit effects:
 
-| Queue | Số message nhận được |
+| Queue | Messages received |
 | --- | ---: |
 | `audit.orders` | **5** |
 | `finance.payments` | **2** |
 | `monitor.failures` | **2** |
 | `shipping.events` | **1** |
 
-Số lượng ở trên là **dự đoán routing của topology đã cho**. Khi chạy thật, số `Ready` có thể khác nếu consumer đã nhận, queue đã có message cũ, publish gặp lỗi, policy giới hạn queue hoặc tồn tại các binding khác.
+These counts are **routing predictions for the given topology**. In an actual run, `Ready` counts can differ if consumers already picked them up, queues held older messages, publishing failed, policies limit the queues, or other bindings exist.
 
-### 7.2. Một message đi vào nhiều queue có phải được publish nhiều lần?
+### 7.2. Does a Message Entering Multiple Queues Have to Be Published Multiple Times?
 
-Không. Publisher chỉ gửi **một lệnh publish**. Exchange xác định **tập các queue đích** và broker tạo các bản phân phối logic phù hợp. Mỗi queue có consumer, backlog, ACK, retry và dead-letter riêng.
+No. The publisher sends **one publish command**. The exchange determines the **set of destination queues** and the broker creates appropriate logical deliveries. Each queue has its own consumers, backlog, ACK, retry, and dead-letter handling.
 
-Khi dữ liệu lớn hoặc có rất nhiều queue cùng khớp, fanout logic làm tăng chi phí truyền/ghi/lưu. Nếu queue là quorum queue, replication làm chi phí tăng thêm. Đừng bind quá rộng nếu subscriber không cần những sự kiện đó.
+When payloads are large or many queues match, logical fanout increases transmission/write/storage costs. If queues are quorum queues, replication increases the cost further. Do not bind overly broadly if a subscriber does not need those events.
 
-### 7.3. Hai binding cùng khớp một queue có tạo message trùng?
+### 7.3. Do Two Matching Bindings on One Queue Create Duplicate Messages?
 
-Không từ cùng một lần publish. Ví dụ `audit.orders` bind cả `order.#` lẫn `order.payment.*`. Khi publish `order.payment.failed`, cùng queue đó chỉ nhận **một bản logic** từ lần publish ấy.
+Not from the same publish. For instance, `audit.orders` binds both `order.#` and `order.payment.*`. When publishing `order.payment.failed`, that same queue receives only **one logical copy** from that publish.
 
-Điều này khác hoàn toàn với **redelivery do chưa ACK** hoặc **publisher tự retry** khi mất confirm: những tình huống đó có thể khiến ứng dụng gặp message lặp ở các thời điểm khác nhau. Vì vậy idempotency vẫn cần thiết.
+This is completely different from **redelivery due to missing ACK** or **publisher retry** on lost confirms: those situations can cause an application to see duplicate messages at different times. Therefore, idempotency is still required.
 
-## 8. Quan hệ giữa queue và consumer: cạnh tranh hay bản sao riêng?
+## 8. Relationship Between Queues and Consumers: Competing or Separate Copies?
 
-Một lỗi tư duy phổ biến là đồng nhất “nhiều consumer” với “nhiều queue”.
+A common mental error is equating "multiple consumers" with "multiple queues".
 
 ~~~mermaid
 flowchart TB
-    E["Exchange"] -->|"Một binding"| Q["Queue orders.work"]
+    E["Exchange"] -->|"One binding"| Q["Queue orders.work"]
     Q --> C1["Worker instance A"]
     Q --> C2["Worker instance B"]
     Q --> C3["Worker instance C"]
 ~~~
 
-Với **một queue** có nhiều consumer, RabbitMQ thường phân phối mỗi delivery cho một consumer theo cơ chế chia việc. Đây là **competing consumers**; không phải mỗi instance đều nhận một bản sao mỗi event.
+With **one queue** and multiple consumers, RabbitMQ usually distributes each delivery to one consumer in a work-sharing model. These are **competing consumers**; not every instance receives a copy of every event.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 commerce.events
@@ -345,13 +345,13 @@ commerce.events
   └── queue shipping.events  → Shipping Service
 ~~~
 
-Mỗi service có **queue riêng** và binding phù hợp thì có thể nhận một bản phân phối độc lập. Cách đặt routing key/binding key xác định **queue đích**, không tự quyết định logic xử lý trong consumer.
+Each service has its **own queue** and matching binding, so it can receive an independent delivery. How routing keys/binding keys are defined determines the **destination queues**, not the internal processing logic inside consumers.
 
-## 9. Java Client: dựng topology rồi gửi các routing key
+## 9. Java Client: Build the Topology, Then Send Routing Keys
 
-Ví dụ này chạy với RabbitMQ Java Client (`com.rabbitmq:amqp-client`), broker lab ở `localhost:5672`, và biến môi trường `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. Mã minh họa **một lần chạy kiểm thử**, không phải kiến trúc mở/đóng connection cho từng message trong production.
+This example runs with RabbitMQ Java Client (`com.rabbitmq:amqp-client`), a lab broker at `localhost:5672`, and environment variables `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. The code demonstrates **a single test run**, not an open/close-connection-per-message architecture for production.
 
-### 9.1. Chương trình đầy đủ
+### 9.1. Complete Program
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -397,7 +397,7 @@ public class RoutingKeyVsBindingKeyLab {
         try (Connection connection = factory.newConnection("routing-lab");
              Channel channel = connection.createChannel()) {
 
-            // 1. Khai bao topology: exchange, queues, bindings.
+            // 1. Declare topology: exchange, queues, bindings.
             channel.exchangeDeclare(EX, BuiltinExchangeType.TOPIC, true);
 
             channel.queueDeclare(AUDIT, true, false, false, null);
@@ -410,14 +410,14 @@ public class RoutingKeyVsBindingKeyLab {
             channel.queueBind(FAILURES, EX, "#.failed");
             channel.queueBind(SHIPPING, EX, "order.shipping.*");
 
-            // 2. Dang ky thong bao cho message unroutable.
+            // 2. Register listener for unroutable messages.
             channel.addReturnListener(returned -> {
                 System.out.println(
                     "UNROUTABLE key=" + returned.getRoutingKey() +
                     ", reason=" + returned.getReplyText());
             });
 
-            // 3. Publish cac routing key cu the.
+            // 3. Publish concrete routing keys.
             channel.confirmSelect();
             for (String routingKey : ROUTING_KEYS) {
                 byte[] body = ("event:" + routingKey)
@@ -434,7 +434,7 @@ public class RoutingKeyVsBindingKeyLab {
 
             channel.waitForConfirmsOrDie(5_000);
 
-            // 4. Doc queue de kiem chung (lab only, auto-ack).
+            // 4. Read queues to verify (lab only, auto-ack).
             printAndDrain(channel, AUDIT);
             printAndDrain(channel, FINANCE);
             printAndDrain(channel, FAILURES);
@@ -457,7 +457,7 @@ public class RoutingKeyVsBindingKeyLab {
 }
 ~~~
 
-**Kỳ vọng với các queue ban đầu rỗng và không có consumer khác:**
+**Expected output with initially empty queues and no other consumers:**
 
 ~~~text
 UNROUTABLE key=inventory.stock.changed, reason=NO_ROUTE
@@ -468,34 +468,34 @@ lab.routing.monitor.failures count=2
 lab.routing.shipping.events count=1
 ~~~
 
-Đầu ra thực tế có thể có các dòng liệt kê từng message trước số đếm, và thời điểm các callback in ra phụ thuộc lịch thực thi. Điều quan trọng là **số đếm theo topology** và callback cho key không được route.
+Actual output may include lines listing each message before the count, and callback print timing depends on execution scheduling. What matters is the **counts matching the topology** and the callback for the unrouted key.
 
-### 9.2. Điểm cần học từ Java API
+### 9.2. Takeaways from the Java API
 
-| Lệnh | Tham số key | Thuộc trách nhiệm |
+| Call | Key parameter | Responsibility |
 | --- | --- | --- |
-| `exchangeDeclare(EX, TOPIC, true)` | Không có routing key | Tạo exchange |
-| `queueDeclare(name, ...)` | Queue name | Tạo queue |
-| `queueBind(queue, EX, "order.#")` | **Binding key** | Tạo quy tắc routing |
-| `basicPublish(EX, "order.created", ...)` | **Routing key** | Publish một message |
-| `basicGet(queue, true)` | Không dùng binding key để nhận | Đọc từ queue đã chọn |
-| `getEnvelope().getRoutingKey()` | Routing key của delivery | Quan sát key gốc broker giao |
+| `exchangeDeclare(EX, TOPIC, true)` | No routing key | Creates exchange |
+| `queueDeclare(name, ...)` | Queue name | Creates queue |
+| `queueBind(queue, EX, "order.#")` | **Binding key** | Creates routing rule |
+| `basicPublish(EX, "order.created", ...)` | **Routing key** | Publishes a message |
+| `basicGet(queue, true)` | Does not use binding key to receive | Reads from selected queue |
+| `getEnvelope().getRoutingKey()` | Delivery's routing key | Inspects original key delivered by broker |
 
-Một message vào queue không có nghĩa consumer biết binding key **nào** đã dẫn message đến đó khi có nhiều binding khớp; delivery envelope mang thông tin như exchange và routing key, chứ không phải một trường “matched binding key” chuẩn.
+A message entering a queue does not mean the consumer knows **which** binding key led the message there when multiple bindings match; the delivery envelope carries fields like exchange and routing key, rather than a standard "matched binding key" field.
 
-### 9.3. Giới hạn của smoke test
+### 9.3. Smoke Test Limitations
 
-- `basicGet(..., true)` dùng **AMQP auto-ack**: broker coi message đã được nhận mà không cần consumer gửi ACK sau khi xử lý. Chỉ dùng để quan sát trong lab; không phù hợp với công việc cần xử lý chắc chắn.
-- `waitForConfirmsOrDie` chờ **publisher confirm**: broker xác nhận publish; không chứng minh consumer đã xử lý.
-- `mandatory=true` và return callback giúp phát hiện message không route vào queue phù hợp, trừ những cấu hình routing thay thế như alternate exchange. Phải đọc **cả return lẫn confirm** khi thiết kế hệ thống.
-- Mã demo dùng cùng channel một cách tuần tự, không chia sẻ một `Channel` Java Client cho nhiều thread publish đồng thời.
-- Đừng thử trên queue đang được sử dụng thực tế; ví dụ **drain** các queue và ACK ngay.
+- `basicGet(..., true)` uses **AMQP auto-ack**: the broker considers the message received without waiting for the consumer to send an ACK after processing. Use only for lab observation; unsuitable for reliable processing.
+- `waitForConfirmsOrDie` waits for **publisher confirms**: the broker confirms the publish; it does not prove the consumer has processed it.
+- `mandatory=true` and a return callback detect messages not routed to any matching queue, except under alternative routing configurations like alternate exchanges. Both **return and confirm** must be considered when designing a system.
+- The demo uses the same channel sequentially; do not share a single Java Client `Channel` across multiple threads publishing concurrently.
+- Do not test on queues in live use; the example **drains** queues and ACKs immediately.
 
-## 10. Spring AMQP: binding khai báo một nơi, routing key truyền khi gửi
+## 10. Spring AMQP: Bindings Declared in One Place, Routing Keys Passed on Send
 
-Với Spring Boot và dependency `spring-boot-starter-amqp`, có thể mô tả topology bằng bean `Declarables`.
+With Spring Boot and the `spring-boot-starter-amqp` dependency, topology can be described with a `Declarables` bean.
 
-### 10.1. Khai báo exchange, queue và binding
+### 10.1. Declaring Exchange, Queues, and Bindings
 
 ~~~java
 import org.springframework.amqp.core.BindingBuilder;
@@ -530,9 +530,9 @@ class RoutingTopologyConfiguration {
 }
 ~~~
 
-Các lời gọi `BindingBuilder.bind(...).to(exchange).with(...)` tạo **binding key**. Đây là cấu hình topology; chúng không được gọi lại mỗi lần gửi một event.
+The `BindingBuilder.bind(...).to(exchange).with(...)` calls define **binding keys**. This is topology configuration; they are not called again every time an event is sent.
 
-### 10.2. Publisher truyền routing key ở thời điểm phát message
+### 10.2. Publisher Passes the Routing Key When Emitting Messages
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -548,19 +548,19 @@ class CommerceEventPublisher {
 
     public void orderPaymentFailed(String json) {
         rabbit.convertAndSend(
-            "lab.routing.events",      // Tên exchange
-            "order.payment.failed",    // Routing key CUA LAN PUBLISH
+            "lab.routing.events",      // Exchange name
+            "order.payment.failed",    // Routing key OF THIS PUBLISH
             json
         );
     }
 }
 ~~~
 
-`RabbitTemplate.convertAndSend(exchange, routingKey, object)` chỉ định **exchange và routing key**. Nó không biết subscriber đã tạo bao nhiêu queue hay binding nào sẽ khớp.
+`RabbitTemplate.convertAndSend(exchange, routingKey, object)` specifies the **exchange and routing key**. It does not know how many queues subscribers have created or which bindings will match.
 
-Nếu exchange/queue/binding được Spring RabbitAdmin tự khai báo, user kết nối phải có đủ quyền configure/write/read. Với ứng dụng nhiều instance, việc khai báo topology cần **nhất quán**; một queue/exchange cùng tên nhưng thuộc tính khác có thể gây `PRECONDITION_FAILED`.
+If exchanges/queues/bindings are auto-declared by Spring `RabbitAdmin`, the connecting user must have sufficient configure/write/read permissions. With multi-instance apps, topology declarations must be **consistent**; an existing queue/exchange with the same name but different attributes can cause `PRECONDITION_FAILED`.
 
-### 10.3. Consumer đọc theo tên queue, không theo binding key
+### 10.3. Consumer Reads by Queue Name, Not by Binding Key
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -580,13 +580,13 @@ class CommerceEventListeners {
 }
 ~~~
 
-Listener consume bằng **queue name**. Nó không truyền `order.#` hay `order.payment.*` vào `@RabbitListener(queues=...)`. Binding key đã được khai báo riêng trong topology.
+Listeners consume by **queue name**. They do not pass `order.#` or `order.payment.*` into `@RabbitListener(queues=...)`. Binding keys are declared separately in the topology.
 
-Với Spring listener container ở `acknowledge-mode=AUTO`, framework thường ACK khi xử lý thành công theo cấu hình; đây **không đồng nghĩa** với `autoAck=true` của AMQP, và ACK không ảnh hưởng ngược lại quy tắc topic matching.
+With a Spring listener container at `acknowledge-mode=AUTO`, the framework normally ACKs when processing completes successfully per configuration; this is **not equivalent** to AMQP's `autoAck=true`, and ACK does not retroactively affect topic matching rules.
 
-### 10.4. Phát hiện unroutable với Spring
+### 10.4. Detecting Unroutable Messages in Spring
 
-Cấu hình tham khảo:
+Reference configuration:
 
 ~~~yaml
 spring:
@@ -601,9 +601,9 @@ spring:
       mandatory: true
 ~~~
 
-Đây là **môi trường lab**, không nên commit mật khẩu thật. Để ứng dụng **quan sát và xử lý** publisher returns, cần cài đặt `RabbitTemplate.ReturnsCallback`, đồng thời dùng `ConfirmCallback` hoặc correlation-data future theo API phiên bản Spring AMQP. Bật các properties trên **chưa tự động tạo chính sách xử lý thất bại**.
+This is a **lab environment**; do not commit real passwords. For the application to **observe and handle** publisher returns, you must install a `RabbitTemplate.ReturnsCallback`, along with a `ConfirmCallback` or correlation-data future per your Spring AMQP version's API. Enabling the properties above **does not automatically create a failure-handling policy**.
 
-Ví dụ cấu hình callback cho `RabbitTemplate` đã tồn tại:
+Example callback setup on an existing `RabbitTemplate`:
 
 ~~~java
 rabbitTemplate.setReturnsCallback(returned -> {
@@ -620,83 +620,83 @@ rabbitTemplate.setConfirmCallback((correlation, ack, cause) -> {
 });
 ~~~
 
-Các callback thuộc cơ chế khởi tạo bean; **không đăng ký mới ở mỗi request**. Cần giữ mapping theo `CorrelationData` khi có nhiều publish đang đợi kết quả, và xử lý bất đồng bộ, retry/idempotency theo nghiệp vụ.
+Callbacks belong to bean initialization; **do not re-register them on every request**. Maintain mapping via `CorrelationData` when multiple publishes are awaiting results, and handle asynchronously with retries/idempotency per business rules.
 
-## 11. Message không được route: lỗi ở đâu?
+## 11. Message Not Routed: Where Is the Fault?
 
-Một publish có thể hợp lệ dù **không có queue nào khớp**. Khi routing key là `inventory.stock.changed` nhưng mọi binding đều lọc nhóm `order` hoặc `failed`, exchange không có đường đi đến queue.
+A publish can be valid even though **no queue matches**. When the routing key is `inventory.stock.changed` while all bindings filter for `order` or `failed`, the exchange has no path to a queue.
 
 ~~~mermaid
 flowchart TD
     P["basic.publish"] --> X["Exchange"]
-    X --> A{"Có queue khớp binding?"}
-    A -->|"Có"| Q["Đưa message vào queue tương ứng"]
-    A -->|"Không"| ALT{"Có alternate exchange?"}
-    ALT -->|"Có"| AE["Thử route qua alternate exchange"]
-    ALT -->|"Không"| MAN{"mandatory=true?"}
-    MAN -->|"Có"| RET["Trả về basic.return: unroutable"]
-    MAN -->|"Không"| DROP["Message không được đưa vào queue"]
+    X --> A{"Any queue matches binding?"}
+    A -->|"Yes"| Q["Route message to matching queues"]
+    A -->|"No"| ALT{"Alternate exchange configured?"}
+    ALT -->|"Yes"| AE["Try routing via alternate exchange"]
+    ALT -->|"No"| MAN{"mandatory=true?"}
+    MAN -->|"Yes"| RET["Return basic.return: unroutable"]
+    MAN -->|"No"| DROP["Message is not placed into any queue"]
 ~~~
 
-Sơ đồ mô tả luồng logic thông thường; alternate exchange có thể định tuyến tiếp hoặc vẫn không đến queue. Chi tiết return còn phụ thuộc alternate exchange và việc message đã được route vào queue nào.
+The diagram illustrates the typical logic flow; an alternate exchange may route onward or still fail to reach a queue. Return details also depend on the alternate exchange and whether the message was routed to any queue.
 
-### 11.1. Publisher confirm không bảo đảm route tới queue
+### 11.1. Publisher Confirm Does Not Guarantee Routing to a Queue
 
-Publisher confirm ACK cho biết broker xác nhận thao tác publish ở cấp tương ứng. **Nó không đồng nghĩa consumer đã ACK**, cũng không luôn đồng nghĩa đã có queue nhận. Một message không thể route vẫn có thể được broker confirm ACK.
+A publisher confirm ACK indicates the broker confirmed the publish operation at the corresponding level. **It does not mean a consumer has ACKed**, nor does it always mean a queue received it. An unroutable message can still receive a broker confirm ACK.
 
-Khi cần phát hiện **unroutable**, sử dụng `mandatory=true` và xử lý publisher return, hoặc alternate exchange/queue giám sát theo yêu cầu. Cả hai cách **không thay thế consumer business acknowledgement**.
+When you need to detect **unroutable** messages, use `mandatory=true` with publisher return handling, or an alternate exchange/monitoring queue as required. Neither approach **replaces consumer business acknowledgements**.
 
-### 11.2. Các trạng thái cần phân biệt
+### 11.2. States to Distinguish
 
-| Hiện tượng | Ý nghĩa có thể | Cần kiểm tra |
+| Symptom | Possible meaning | What to check |
 | --- | --- | --- |
-| `basicPublish` gọi thành công | Client đã gửi yêu cầu, chưa có bằng chứng consumer xử lý | Confirm/return |
-| Publisher nhận confirm ACK | Broker xác nhận publish | Queue đích, mandatory return, consumer |
-| Publisher nhận `basic.return` | Message không được route theo cơ chế mandatory | Exchange, routing key, binding, AE |
-| Queue `Ready > 0` | Message còn chờ consumer | Consumer count, xử lý |
-| Queue `Unacked > 0` | Đã giao nhưng chưa được consumer ACK | Prefetch, handler, lỗi |
-| Consumer gửi ACK | Delivery được xác nhận trong kênh consumer | Idempotency/transaction nghiệp vụ nếu cần |
-| Consumer NACK/reject | Message có thể requeue hoặc DLX/drop theo cờ và policy | Retry/DLQ |
+| `basicPublish` call succeeds | Client sent the request; no proof consumer processed it | Confirm/return |
+| Publisher receives confirm ACK | Broker confirmed publish | Destination queues, mandatory return, consumer |
+| Publisher receives `basic.return` | Message was not routed under mandatory mechanism | Exchange, routing key, binding, AE |
+| Queue `Ready > 0` | Messages still waiting for consumers | Consumer count, processing |
+| Queue `Unacked > 0` | Delivered but not yet ACKed by consumer | Prefetch, handler, errors |
+| Consumer sends ACK | Delivery confirmed on consumer channel | Business idempotency/transaction if needed |
+| Consumer NACK/reject | Message may be requeued or sent to DLX/dropped per flags and policy | Retry/DLQ |
 
-## 12. Vì sao message không tới queue như dự kiến?
+## 12. Why Didn't the Message Reach the Expected Queue?
 
-### 12.1. Sai exchange
+### 12.1. Wrong Exchange
 
-Publisher gửi vào `commerce.events`, nhưng binding được tạo ở `commerce.commands`. Dù routing key trùng nhau, message vẫn không route theo binding của exchange khác.
+The publisher sends to `commerce.events`, but the binding was created on `commerce.commands`. Even if the routing key matches, the message will not route via bindings on a different exchange.
 
-Nếu exchange **không tồn tại**, broker có thể đóng channel với lỗi `404 NOT_FOUND` thay vì âm thầm bỏ message. Phân biệt exchange sai nhưng có tồn tại với exchange hoàn toàn thiếu.
+If the exchange **does not exist**, the broker can close the channel with `404 NOT_FOUND` instead of silently dropping the message. Distinguish an existing wrong exchange from a completely missing exchange.
 
-### 12.2. Sai routing key hoặc số đoạn
+### 12.2. Wrong Routing Key or Segment Count
 
-Binding topic là `order.payment.*`. Publisher gửi `order.payment.gateway.failed`: **không khớp**, vì phía sau `order.payment` có **hai đoạn** chứ không phải một.
+The topic binding is `order.payment.*`. The publisher sends `order.payment.gateway.failed`: **no match**, because after `order.payment` there are **two segments** rather than one.
 
-Binding `order.#` sẽ khớp cả `order.payment.gateway.failed`, nhưng đó có thể là quá rộng theo nghiệp vụ. Cần quyết định dựa trên contract chứ không đổi mọi pattern thành `#` chỉ để “chữa lỗi”.
+A binding `order.#` would match `order.payment.gateway.failed`, but that might be overly broad for the business logic. Decisions must be based on the contract rather than changing every pattern to `#` just to "fix the bug".
 
-### 12.3. Nhầm direct với topic
+### 12.3. Confusing Direct with Topic
 
-Binding `order.*` trên **direct exchange** chỉ là một chuỗi exact-match, không khớp `order.created`. Kiểm tra type của exchange trong Management UI trước khi sửa pattern.
+A binding `order.*` on a **direct exchange** is just an exact-match string and does not match `order.created`. Check the exchange type in the Management UI before changing the pattern.
 
-### 12.4. Sai virtual host hoặc quyền
+### 12.4. Wrong Virtual Host or Permissions
 
-Exchange/binding/queue ở vhost `/team-a` sẽ không mặc nhiên xuất hiện trong vhost `/team-b`. Publisher đăng nhập đúng broker nhưng dùng sai vhost có thể thấy topology khác và không route được.
+An exchange/binding/queue in vhost `/team-a` does not automatically exist in vhost `/team-b`. A publisher logging into the right broker using the wrong vhost sees a different topology and fails to route as expected.
 
-Mặt khác, user có thể thiếu quyền publish, bind hoặc consume. Phân biệt lỗi quyền `ACCESS_REFUSED` với tình huống hợp lệ nhưng không có binding khớp.
+Additionally, a user may lack publish, bind, or consume permissions. Distinguish `ACCESS_REFUSED` permission errors from valid scenarios with no matching bindings.
 
-### 12.5. Queue đang bị consumer lấy ngay
+### 12.5. Queue Is Being Drained Immediately by Consumers
 
-Queue đích có thể đã nhận nhưng message `Ready` trở về 0 rất nhanh do consumer xử lý/ACK. Hãy xem số consumer, tốc độ deliveries/acks, `Unacked` và log ứng dụng. Không kết luận “routing key không khớp” chỉ vì không thấy message đang chờ.
+The target queue may have received the message, yet `Ready` returns to 0 very quickly because a consumer processed and ACKed it. Check consumer count, deliveries/acks rates, `Unacked`, and application logs. Do not conclude "routing key didn't match" simply because no messages are waiting.
 
-### 12.6. TTL, max-length, dead-letter hoặc queue không còn tồn tại
+### 12.6. TTL, Max-Length, Dead-Letter, or Queue No Longer Exists
 
-Message có thể đến queue rồi bị hết hạn TTL, bị drop-head/reject theo queue length policy, hoặc bị NACK và dead-letter. Queue exclusive/auto-delete cũng có thể biến mất theo vòng đời consumer/connection. Khi kiểm tra routing, hãy xác minh **tồn tại queue, binding, chính sách và consumer** tại thời điểm publish.
+A message can reach the queue and then expire via TTL, be drop-head/rejected under a queue length policy, or be NACKed and dead-lettered. Exclusive/auto-delete queues can also disappear based on consumer/connection lifecycle. When verifying routing, confirm the **existence of the queue, bindings, policies, and consumers** at publish time.
 
-## 13. Binding là topology: cần quản lý thay đổi rõ ràng
+## 13. Bindings Are Topology: Changes Must Be Managed Explicitly
 
-Routing key là một phần của hợp đồng giữa producer và subscriber. Đổi key có thể làm một nhóm subscriber ngừng nhận sự kiện.
+The routing key is part of the contract between producer and subscriber. Changing a key can cause a group of subscribers to stop receiving events.
 
-### 13.1. Thiết kế quy ước routing key
+### 13.1. Designing a Routing Key Convention
 
-Ví dụ:
+Example:
 
 ~~~text
 <domain>.<component>.<event>
@@ -707,38 +707,38 @@ order.shipping.created
 inventory.stock.changed
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Mỗi đoạn có ý nghĩa ổn định.
-- Binding topic dễ đọc và dự đoán.
-- Thêm event mới có thể giữ tương thích với các consumer quan tâm theo miền.
-- Giám sát theo loại message và các queue đã chọn thuận tiện.
+- Each segment has a stable meaning.
+- Topic bindings are readable and predictable.
+- Adding new events can stay compatible with consumers interested by domain.
+- Monitoring by message type and chosen queues is convenient.
 
-Hãy thống nhất chữ thường, dấu chấm và độ sâu, tránh nhúng PII/secret vào routing key. AMQP 0-9-1 giới hạn routing key trong **255 byte**. Đổi `order.payment.failed` thành `order.payment.gateway.failed` không phải thay đổi vô hại nếu consumer đang dùng binding `order.payment.*`.
+Standardize on lowercase, dots, and depth, and avoid embedding PII/secrets in routing keys. AMQP 0-9-1 limits routing keys to **255 bytes**. Changing `order.payment.failed` to `order.payment.gateway.failed` is not a harmless edit if a consumer uses the binding `order.payment.*`.
 
-### 13.2. Ai được quyền sửa binding?
+### 13.2. Who Is Allowed to Modify Bindings?
 
-Trong hệ thống lớn, subscriber thường sở hữu **queue và binding** của mình, còn platform team kiểm soát quy tắc exchange/vhost. Nhưng cách chia quyền có thể khác theo tổ chức. Điều cần giữ là:
+In large systems, subscribers often own their **queues and bindings**, while a platform team controls exchange/vhost rules. Ownership splits vary by organization. What must be preserved is:
 
-- Có mô tả contract chính thức.
-- Topology được quản lý qua ứng dụng cấu hình nhất quán hoặc IaC.
-- Hạn chế tạo/bỏ binding tùy tiện trên production.
-- Kiểm tra tác động khi thay pattern hoặc đổi tên routing key.
-- Giữ quyền tối thiểu với các operation configure/write/read.
+- Formal contract documentation.
+- Topology managed through consistent config apps or IaC.
+- Restricting ad-hoc binding creation/removal in production.
+- Impact checks when changing patterns or renaming routing keys.
+- Least-privilege permissions for configure/write/read operations.
 
-Một binding mới `#` có thể làm queue nhận toàn bộ lưu lượng của exchange, gây backlog và lộ dữ liệu không cần thiết cho subscriber. **Binding không phải cơ chế xác thực hay phân quyền dữ liệu theo tenant.**
+A new `#` binding can pull all exchange traffic into a queue, causing backlog and exposing unintended data to a subscriber. **Bindings are not an authentication or per-tenant data authorization mechanism.**
 
-### 13.3. Exchange-to-exchange binding
+### 13.3. Exchange-to-Exchange Bindings
 
-RabbitMQ còn hỗ trợ **exchange-to-exchange bindings**. Khi đó routing có thể đi qua nhiều exchange trước khi tới queue. Dù topology phức tạp hơn, nguyên tắc cơ bản vẫn là: publisher gửi routing key **tại lần publish**, còn các binding trong graph định nghĩa các tuyến có thể nhận.
+RabbitMQ also supports **exchange-to-exchange bindings**. Routing can then traverse multiple exchanges before reaching a queue. Even with a more complex topology, the basic rule holds: the publisher supplies the routing key **at publish time**, and the bindings in the graph define the possible receiving paths.
 
-Không nên giả định chỉ có một binding thẳng từ exchange tới queue khi phân tích hệ thống production; hãy xem toàn bộ graph topology.
+Do not assume there is only a single direct link from exchange to queue when analyzing production systems; inspect the full topology graph.
 
-## 14. Dead-letter routing key và retry có thể tạo lần route mới
+## 14. Dead-Letter Routing Keys and Retries Can Trigger New Routes
 
-Khi consumer NACK/reject message với `requeue=false`, message có thể được dead-letter sang **dead-letter exchange (DLX)** nếu queue đã cấu hình. DLX xử lý việc định tuyến **như một exchange**, với routing key dùng cho lần dead-letter.
+When a consumer NACKs/rejects a message with `requeue=false`, the message can be dead-lettered to a **dead-letter exchange (DLX)** if configured on the queue. The DLX performs routing **like any exchange**, using the routing key designated for dead-lettering.
 
-Ví dụ:
+Example:
 
 ~~~text
 Publisher:
@@ -754,40 +754,40 @@ Dead-letter exchange (topic):
   orders.dead-letter --[order.#.failed]--> orders.errors
 ~~~
 
-Ở bước đầu publisher gửi key `order.reserve`. Khi dead-letter, cấu hình `x-dead-letter-routing-key`/policy tương ứng có thể **đặt routing key khác** cho lần republish nội bộ sang DLX. Nếu không có override, broker thường dùng routing key gốc theo cơ chế dead-letter.
+Initially the publisher sends key `order.reserve`. Upon dead-lettering, a corresponding `x-dead-letter-routing-key`/policy configuration can **set a different routing key** for the internal republish to the DLX. Without an override, the broker normally keeps the original routing key per dead-letter rules.
 
-**Không nhầm hai giai đoạn:** Routing key của **lần publish ban đầu** và routing key được dùng **khi dead-letter** có thể khác. Bind DLQ phải dựa trên key thực sự đi vào DLX, không dựa trên giả định rằng mọi message lỗi đều có hậu tố `failed`.
+**Do not confuse the two stages:** The routing key of the **initial publish** and the routing key used **when dead-lettering** can differ. Binding a DLQ must match the key that actually enters the DLX, not an assumption that every failed message has a `failed` suffix.
 
-### 14.1. Retry queue và TTL
+### 14.1. Retry Queues and TTL
 
-Một mô hình retry dùng queue delay với TTL và DLX để đưa message quay lại work exchange. Trên từng chặng, binding key phải khớp routing key được dùng ở chặng đó. Nếu chuyển sang exchange mới nhưng giữ sai routing key, message có thể không trở lại work queue.
+One retry pattern uses a delay queue with TTL and a DLX to route messages back to the work exchange. At each hop, the binding key must match the routing key used on that hop. Moving to a new exchange while keeping the wrong routing key can prevent messages from returning to the work queue.
 
-Phải có giới hạn retry, backoff và xử lý DLQ để tránh vòng lặp vô hạn. Publisher confirms và consumer ACK vẫn là cơ chế tin cậy riêng; không phải nhiệm vụ của binding key.
+You must have retry limits, backoff, and DLQ handling to avoid infinite loops. Publisher confirms and consumer ACKs remain separate reliability mechanisms; that is not the binding key's job.
 
-### 14.2. Quorum queue và giới hạn tải
+### 14.2. Quorum Queues and Load Limits
 
-Topic/direct exchange quyết định **queue đích**, không phụ thuộc queue đó là classic hay quorum. Quorum queue có cơ chế nhân bản, chi phí ghi/đọc và giới hạn riêng. Một binding quá rộng kéo nhiều message vào quorum queue không cần thiết có thể tăng replication traffic, disk I/O và confirm latency.
+Topic/direct exchanges determine **destination queues**, regardless of whether a queue is classic or quorum. Quorum queues have their own replication mechanism, read/write overhead, and limits. An overly broad binding pulling unnecessary messages into a quorum queue can increase replication traffic, disk I/O, and confirm latency.
 
-Nếu một message được route đến ba queue, broker phải duy trì các bản phân phối logic của ba queue. Không nên lấy “một lần publish” làm căn cứ cho rằng toàn hệ thống chỉ có chi phí của một bản dữ liệu.
+If one message is routed to three queues, the broker must maintain logical deliveries for three queues. Do not take "one publish" as proof that the overall system incurs the cost of only one copy of the data.
 
-## 15. Quan sát topology và kiểm chứng bằng Management UI/CLI
+## 15. Observing Topology and Verifying with Management UI/CLI
 
 ### 15.1. Management UI
 
-Nếu RabbitMQ Management Plugin chạy ở `http://localhost:15672`:
+If the RabbitMQ Management Plugin is running at `http://localhost:15672`:
 
-1. Vào **Exchanges**, xem tên và **type** của exchange bạn định publish.
-2. Mở chi tiết exchange, xem các binding đến queue hoặc exchange khác.
-3. Vào **Queues and Streams**, kiểm tra queue đích thực sự tồn tại.
-4. Publish một message thử với routing key cụ thể tại exchange.
-5. Quan sát `Ready`, `Unacked`, consumer count ở các queue và/hoặc dùng **Get messages**.
-6. Kiểm tra cả những queue **không** nên nhận message — đây là bước quan trọng để phát hiện binding quá rộng.
+1. Go to **Exchanges** and check the name and **type** of the exchange you plan to publish to.
+2. Open the exchange details and view bindings to queues or other exchanges.
+3. Go to **Queues and Streams** and verify the destination queues actually exist.
+4. Publish a test message with a specific routing key on the exchange.
+5. Observe `Ready`, `Unacked`, consumer count on the queues, and/or use **Get messages**.
+6. Also check queues that should **not** receive the message — an important step for spotting overly broad bindings.
 
-Với message có ý nghĩa nghiệp vụ, không dùng **Get messages với auto-ack** tùy tiện trên production; thao tác này có thể làm message bị loại khỏi queue mà không qua consumer thực.
+For business-critical messages, do not casually use **Get messages with auto-ack** in production; doing so removes messages from the queue without going through the real consumer.
 
 ### 15.2. RabbitMQ CLI
 
-Nếu broker chạy bằng Docker Compose với service `rabbitmq`:
+If the broker runs via Docker Compose with service `rabbitmq`:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_exchanges name type durable
@@ -795,11 +795,11 @@ docker compose exec rabbitmq rabbitmqctl list_bindings source_name destination_n
 docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
 ~~~
 
-Kết quả phụ thuộc vhost được chọn; hãy chọn đúng vhost nếu ứng dụng không dùng `/`. Một số tên field/lệnh có thể thay đổi theo phiên bản; xem trợ giúp của `rabbitmqctl` khi cần.
+Results depend on the selected vhost; specify the right vhost if the app does not use `/`. Some field/command names may vary by version; consult `rabbitmqctl` help when needed.
 
-### 15.3. Log có cấu trúc tại publisher và consumer
+### 15.3. Structured Logging at Publisher and Consumer
 
-Publisher nên log **metadata cần thiết**, không log toàn bộ payload:
+Publishers should log **essential metadata**, not the entire payload:
 
 ~~~text
 eventId=evt-382
@@ -810,7 +810,7 @@ correlationId=req-12
 publisher=order-service
 ~~~
 
-Consumer có thể log:
+Consumers can log:
 
 ~~~text
 queue=finance.payments
@@ -821,31 +821,31 @@ redelivered=false
 consumer=finance-worker-2
 ~~~
 
-**Không có trường “binding đã khớp” mặc định trong delivery envelope.** Nếu cần biết “tại sao message đến queue này”, xem graph binding tại thời điểm nhận hoặc suy luận theo topology/version tương ứng. Các key/correlation ID hỗ trợ trace nhưng không thay thế authentication/authorization.
+**There is no default "matched binding" field in the delivery envelope.** To understand "why this message reached this queue", inspect the binding graph at the time of delivery or deduce it from the corresponding topology/version. Keys and correlation IDs aid tracing, but do not replace authentication/authorization.
 
-## 16. Các hiểu nhầm phổ biến
+## 16. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Publisher gửi binding key.” | Publisher gửi **routing key**; binding key được khai báo trên topology |
-| “Routing key phải bằng tên queue.” | Chỉ trong trường hợp **default exchange** điều này là cách route trực tiếp tới queue |
-| “Một routing key chỉ vào một queue.” | Một routing key có thể khớp **nhiều binding** và vào nhiều queue |
-| “Một queue có hai binding khớp thì nhận hai bản.” | Một lần publish chỉ tạo **một bản logic** vào cùng queue |
-| “Direct exchange hiểu `order.*` như wildcard.” | Direct so khớp **chính xác**; wildcard thuộc topic |
-| “Fanout lọc theo binding key.” | Fanout bỏ qua routing/binding key khi quyết định đích |
-| “Topic dựa vào body JSON để routing.” | Topic dùng **routing key** và binding pattern |
-| “Headers exchange dùng routing key.” | Headers exchange dựa vào **headers và binding arguments** |
-| “Publisher confirm ACK chứng minh đã có consumer ACK.” | Đây là **hai kiểu xác nhận khác nhau** |
-| “Không thấy Ready thì binding sai.” | Có thể consumer đã lấy, TTL/DLX/overflow đã tác động |
-| “Đặt key `*.failed` ở publisher sẽ gửi mọi lỗi.” | Wildcard là cú pháp **binding pattern**, không phải yêu cầu broadcast tại publisher |
-| “Đổi routing key chỉ là đổi tên cho đẹp.” | Có thể làm mất tương thích với binding và subscriber |
-| “Đổi binding không ảnh hưởng hiệu năng.” | Binding rộng hơn có thể tăng fanout, backlog, disk/network và replication |
+| "Publishers send binding keys." | Publishers send **routing keys**; binding keys are declared on the topology |
+| "The routing key must equal the queue name." | Only with the **default exchange** is this the way to route directly to a queue |
+| "One routing key goes to only one queue." | One routing key can match **multiple bindings** and enter multiple queues |
+| "One queue with two matching bindings gets two copies." | One publish creates only **one logical copy** in the same queue |
+| "Direct exchanges interpret `order.*` as a wildcard." | Direct performs **exact** matching; wildcards belong to topic |
+| "Fanout filters by binding key." | Fanout ignores routing/binding keys when deciding destinations |
+| "Topic routes based on the JSON body." | Topic uses the **routing key** and binding patterns |
+| "Headers exchanges use the routing key." | Headers exchanges rely on **headers and binding arguments** |
+| "A publisher confirm ACK proves a consumer ACKed." | These are **two different kinds of acknowledgements** |
+| "Seeing no Ready messages means the binding is wrong." | Consumers may have consumed them, or TTL/DLX/overflow took effect |
+| "Setting key `*.failed` on the publisher sends all failures." | Wildcards are **binding pattern** syntax, not a publisher broadcast request |
+| "Renaming a routing key is just cosmetic." | It can break compatibility with bindings and subscribers |
+| "Changing bindings has no performance impact." | Broader bindings can increase fanout, backlog, disk/network, and replication |
 
-## 17. Bài tập thực hành: dự đoán trước, chạy sau
+## 17. Hands-On Exercise: Predict First, Run After
 
-### 17.1. Tình huống
+### 17.1. Scenario
 
-Bạn có topic exchange `lab.routing.events` với bốn binding:
+You have topic exchange `lab.routing.events` with four bindings:
 
 ~~~text
 Q_A <- order.*
@@ -854,7 +854,7 @@ Q_C <- *.created
 Q_D <- #
 ~~~
 
-Hãy dự đoán các queue nhận mỗi routing key dưới đây:
+Predict which queues receive each routing key below:
 
 | Routing key | Q_A | Q_B | Q_C | Q_D |
 | --- | :---: | :---: | :---: | :---: |
@@ -864,7 +864,7 @@ Hãy dự đoán các queue nhận mỗi routing key dưới đây:
 | `inventory.created` | ? | ? | ? | ? |
 | `order.payment.created` | ? | ? | ? | ? |
 
-**Đáp án:**
+**Answer:**
 
 | Routing key | Q_A | Q_B | Q_C | Q_D |
 | --- | :---: | :---: | :---: | :---: |
@@ -874,75 +874,75 @@ Hãy dự đoán các queue nhận mỗi routing key dưới đây:
 | `inventory.created` | ❌ | ❌ | ✅ | ✅ |
 | `order.payment.created` | ❌ | ❌ | ❌ | ✅ |
 
-Giải thích: `order.*` có đúng hai đoạn; `order.#.failed` khớp cả `order.failed` vì `#` có thể khớp 0 đoạn; `*.created` khớp đúng hai đoạn; `#` khớp mọi routing key.
+Explanation: `order.*` has exactly two segments; `order.#.failed` also matches `order.failed` because `#` can match 0 segments; `*.created` matches exactly two segments; `#` matches every routing key.
 
-### 17.2. Quy trình làm lab
+### 17.2. Lab Procedure
 
-1. Khởi chạy RabbitMQ lab bằng Docker/Compose, không tác động broker production.
-2. Tạo topic exchange `lab.routing.events`.
-3. Tạo bốn queue riêng (ví dụ `lab.route.A` đến `lab.route.D`), bind theo bảng.
-4. Publish mỗi key một message có body chứa chính routing key.
-5. Quan sát số message **Ready** ở từng queue khi chưa có consumer.
-6. Thử thêm một binding khác cùng khớp vào **Q_A** rồi publish lại; xác minh Q_A không có thêm bản trùng chỉ vì hai binding.
-7. Thử publish `unknown.event` với `mandatory=true` trong topology **không có binding `#`** để quan sát return (giữ `#` sẽ khiến mọi key được route).
-8. Thử đổi exchange sang direct trong **một exchange lab khác**; xem `order.*` còn match `order.created` không.
-9. Ghi lại kết quả; giải thích chênh lệch với dự đoán nếu có consumer, TTL, queue overflow hoặc DLX.
+1. Start a lab RabbitMQ instance via Docker/Compose without touching production brokers.
+2. Create topic exchange `lab.routing.events`.
+3. Create four separate queues (e.g., `lab.route.A` through `lab.route.D`) and bind them per the table.
+4. Publish one message per key with a body containing the routing key itself.
+5. Observe the **Ready** count on each queue with no consumers running.
+6. Try adding another matching binding to **Q_A** and re-publish; verify Q_A does not get an extra duplicate copy just because two bindings matched.
+7. Try publishing `unknown.event` with `mandatory=true` in a topology **without the `#` binding** to observe the return (keeping `#` will route every key).
+8. Try switching to a direct exchange in **another lab exchange**; verify whether `order.*` still matches `order.created`.
+9. Record results; explain discrepancies against predictions if consumers, TTL, queue overflow, or DLX are active.
 
-### 17.3. Báo cáo kết quả
+### 17.3. Results Report
 
-| Publish exchange | Routing key | Binding key | Queue được dự đoán | Queue thực tế |
+| Publish exchange | Routing key | Binding key | Predicted queue | Actual queue |
 | --- | --- | --- | --- | --- |
 | `lab.routing.events` | `order.created` | `order.*` | Q_A | … |
 | `lab.routing.events` | `order.payment.failed` | `order.#.failed` | Q_B | … |
 | `lab.routing.events` | `inventory.created` | `*.created` | Q_C | … |
 | `lab.routing.events` | `order.payment.created` | `#` | Q_D | … |
 
-Không ghi dữ liệu thật, số tài khoản hay secret vào payload khi dùng Management UI để thử nghiệm.
+Do not enter real data, account numbers, or secrets into payloads when testing via the Management UI.
 
-## 18. Câu hỏi tự kiểm tra và checklist
+## 18. Self-Check Questions and Checklist
 
-### 18.1. Câu hỏi
+### 18.1. Questions
 
-1. Routing key được truyền ở thao tác AMQP nào, còn binding key được truyền ở thao tác nào?
-2. Nếu hai queue khác nhau bind cùng `payment.failed` trên direct exchange, một lần publish tạo bao nhiêu bản phân phối logic?
-3. Vì sao `order.*` có thể match ở topic nhưng không match `order.created` trên direct exchange?
-4. Với `order.#`, routing key chỉ có `order` có khớp không?
-5. Thêm một binding khác cùng khớp vào **cùng queue** có tạo thêm message trùng không?
-6. Tại sao consumer chỉ cần `queues="finance.payments"` chứ không cần truyền `order.payment.*`?
-7. Khi nào routing key bằng tên queue sẽ đưa message đến queue mà không cần tự khai báo binding?
-8. Có thể kết luận từ publisher confirm ACK rằng message đã được route và consumer đã xử lý chưa?
-9. Khi dead-letter, routing key có thể thay đổi theo cấu hình nào?
-10. Những rủi ro bảo mật và hiệu năng xuất hiện khi bind queue bằng `#` trên exchange dùng chung?
-11. Khi không thấy message Ready, bạn sẽ kiểm tra vhost, loại exchange, binding, consumer, TTL/DLX theo thứ tự nào?
-12. Tại sao đổi naming convention của publisher cần phối hợp với subscriber?
+1. In which AMQP operation is a routing key passed, and in which operation is a binding key passed?
+2. If two different queues bind the same `payment.failed` on a direct exchange, how many logical deliveries does one publish create?
+3. Why can `order.*` match on a topic exchange, yet not match `order.created` on a direct exchange?
+4. With `order.#`, does a routing key containing only `order` match?
+5. Does adding another matching binding to the **same queue** create duplicate messages?
+6. Why does the consumer only need `queues="finance.payments"` rather than passing `order.payment.*`?
+7. When does a routing key equal to the queue name deliver a message to the queue without declaring an explicit binding?
+8. Can you conclude from a publisher confirm ACK that the message was routed and processed by a consumer?
+9. When dead-lettering, under which configuration can the routing key change?
+10. What security and performance risks arise when binding a queue with `#` on a shared exchange?
+11. When no Ready messages appear, in what order would you check vhost, exchange type, bindings, consumers, and TTL/DLX?
+12. Why must changing a publisher's naming convention be coordinated with subscribers?
 
-### 18.2. Checklist trước production
+### 18.2. Pre-Production Checklist
 
-- [ ] Đã định nghĩa naming contract của **exchange name** và **routing key**.
-- [ ] Xác định **chủ sở hữu** từng queue/binding; khai báo topology có kiểm soát.
-- [ ] Đã thử cả trường hợp binding **khớp** và **không khớp**.
-- [ ] Đã kiểm tra direct/topic/fanout/headers đúng thuật toán mong muốn.
-- [ ] Đã đánh giá ảnh hưởng khi một publish route vào nhiều queue, đặc biệt quorum queues.
-- [ ] Có chính sách xử lý **unroutable** khi nghiệp vụ yêu cầu.
-- [ ] Có publisher confirms, consumer ACK/NACK, retry và DLQ có giới hạn.
-- [ ] Có idempotency ở consumer hoặc tầng nghiệp vụ khi retry/redelivery.
-- [ ] Theo dõi queue ready/unacked, backlog bytes, publish/ack rate và lỗi channel.
-- [ ] Không dùng routing key/binding key làm phương tiện xác thực hoặc che giấu dữ liệu.
-- [ ] Khi đổi routing key/binding, đã kiểm thử tương thích và quy trình rollout.
+- [ ] Defined naming contract for **exchange names** and **routing keys**.
+- [ ] Identified **owners** for each queue/binding; topology declarations are controlled.
+- [ ] Tested both **matching** and **non-matching** binding cases.
+- [ ] Verified direct/topic/fanout/headers uses the intended algorithm.
+- [ ] Evaluated the impact when one publish routes to multiple queues, especially quorum queues.
+- [ ] Defined policy for handling **unroutable** messages when required by business logic.
+- [ ] Implemented publisher confirms, consumer ACK/NACK, bounded retries, and DLQ.
+- [ ] Implemented idempotency in consumers or the business layer for retries/redeliveries.
+- [ ] Monitored queue ready/unacked counts, backlog bytes, publish/ack rates, and channel errors.
+- [ ] Not using routing keys/binding keys as an authentication or data-hiding mechanism.
+- [ ] Tested compatibility and rollout procedures when changing routing keys/bindings.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Routing key** là giá trị publisher chọn **trong mỗi lần publish**. **Binding key** là điều kiện được khai báo trong **topology** để kết nối exchange với queue hoặc exchange khác. Exchange sử dụng chúng theo thuật toán của **loại exchange**:
+**A routing key** is the value chosen by the publisher **on each publish**. **A binding key** is the condition declared in the **topology** to connect an exchange to a queue or another exchange. Exchanges use them according to the **exchange type's** algorithm:
 
-- **Direct:** binding key phải bằng routing key.
-- **Topic:** routing key cụ thể được so khớp với binding pattern có `*`, `#`.
-- **Fanout:** bỏ qua routing key để gửi tới mọi queue được bind.
-- **Headers:** so khớp header theo binding arguments.
-- **Default exchange:** một direct exchange đặc biệt dùng **tên queue** làm binding key mặc định.
+- **Direct:** binding key must equal routing key.
+- **Topic:** concrete routing key is matched against binding patterns with `*`, `#`.
+- **Fanout:** ignores routing key to send to all bound queues.
+- **Headers:** matches headers per binding arguments.
+- **Default exchange:** a special direct exchange using the **queue name** as the default binding key.
 
-Một lần publish có thể đi đến **nhiều queue**; consumer đọc message **từ queue**, không từ một binding. Nếu không có queue nào khớp, publisher phải có chính sách xử lý unroutable khi nghiệp vụ yêu cầu. Publisher confirms, consumer acknowledgements, retry, dead-letter, quorum replication và bảo mật là những lớp trách nhiệm riêng, không thể thay thế bằng việc chọn routing key “đúng”.
+One publish can reach **multiple queues**; consumers read messages **from queues**, not from bindings. If no queue matches, publishers must handle unroutable cases when business requirements demand it. Publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum replication, and security are separate layers of responsibility that cannot be replaced by simply choosing the "right" routing key.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges)
 - [RabbitMQ — AMQP 0-9-1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts)

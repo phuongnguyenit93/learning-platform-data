@@ -1,10 +1,10 @@
-# Tham số `_eventId` và quy ước tên nút sự kiện trong Spring Web Flow
+# The `_eventId` Parameter and Event Button Naming Conventions in Spring Web Flow
 
-## 1. Vì sao một form cần gửi event?
+## 1. Why Does a Form Need to Send an Event?
 
-Trong **Spring Web Flow (SWF)**, một trang thuộc hành trình nhiều bước không chỉ gửi dữ liệu về server. Nó còn cần nói rõ **người dùng muốn thực hiện hành động nào**. Trên cùng một trang đăng ký, người dùng có thể nhấn **Tiếp tục**, **Quay lại**, **Lưu nháp** hoặc **Hủy**. Mỗi hành động có thể kích hoạt một `transition` khác nhau, trong khi dữ liệu biểu mẫu vẫn được xử lý theo quy tắc của `view-state`.
+In **Spring Web Flow (SWF)**, a page in a multi-step journey does not just submit data to the server. It also needs to state clearly **which action the user wants to take**. On the very same registration page, a user might click **Next**, **Back**, **Save Draft**, or **Cancel**. Each action can trigger a different `transition`, while form data is still processed according to the `view-state`'s rules.
 
-Web Flow sử dụng **event ID** để nhận biết hành động. Với form HTTP trong tích hợp Spring MVC thường gặp, event ID có thể được gửi qua tham số tên `_eventId` hoặc qua **tên nút submit bắt đầu bằng `_eventId_`**.
+Web Flow uses an **event ID** to recognize the action. With HTTP forms in standard Spring MVC integration, the event ID can be sent via a parameter named `_eventId` or via a **submit button name starting with `_eventId_`**.
 
 ```text
 POST /app/registration?execution=e1s1
@@ -13,18 +13,18 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&fullName=An%20Nguyen&email=an%40example.com
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `/app/registration` xác định route của flow.
-- `execution=e1s1` là **khóa execution do Web Flow cấp**, giúp nhận diện lần chạy cần tiếp tục; định dạng `e1s1` chỉ để minh họa.
-- `_eventId=next` yêu cầu phát event tên `next` tại trạng thái hiện tại.
-- `fullName` và `email` là dữ liệu biểu mẫu để cơ chế binding/validation xử lý.
+- `/app/registration` identifies the flow's route.
+- `execution=e1s1` is the **execution key issued by Web Flow**, identifying the running instance to resume; the `e1s1` format is illustrative only.
+- `_eventId=next` requests firing an event named `next` in the current state.
+- `fullName` and `email` are form data for the binding/validation mechanism to process.
 
-**Event ID và execution key là hai khái niệm khác nhau.** Khóa execution chỉ ra *lần chạy nào* cần xử lý; event ID chỉ ra *hành động nào* cần thực hiện bên trong lần chạy ấy.
+**Event ID and execution key are two distinct concepts.** The execution key indicates *which running instance* to process; the event ID indicates *which action* to perform inside that instance.
 
-## 2. Từ event trong HTTP đến transition của flow
+## 2. From an HTTP Event to a Flow Transition
 
-Giả sử flow có trạng thái `enterDetails`:
+Suppose the flow has an `enterDetails` state:
 
 ```xml
 <view-state id="enterDetails"
@@ -36,82 +36,82 @@ Giả sử flow có trạng thái `enterDetails`:
 </view-state>
 ```
 
-Khi request thuộc execution đang ở `enterDetails` mang event `next`, Web Flow tìm transition có `on="next"`. Nếu quá trình xử lý form thành công, execution đi tới `review`. Nếu event là `cancel`, flow có thể đi tới `cancelled` theo transition thứ hai.
+When a request belonging to an execution currently in `enterDetails` carries the `next` event, Web Flow looks for a transition with `on="next"`. If form processing succeeds, the execution proceeds to `review`. If the event is `cancel`, the flow can move to `cancelled` via the second transition.
 
 ```mermaid
 flowchart LR
-    U["Form ở enterDetails"] --> R["Request + execution key + event"]
+    U["Form in enterDetails"] --> R["Request + execution key + event"]
     R --> E{"Event ID?"}
     E -->|"next"| V["Binding / validation"]
-    V -->|"Hợp lệ"| N["Transition on=next → review"]
-    V -->|"Có lỗi"| U
+    V -->|"Valid"| N["Transition on=next → review"]
+    V -->|"Has errors"| U
     E -->|"cancel"| C["Transition on=cancel → cancelled"]
-    E -->|"không khớp"| X["Không có transition phù hợp"]
+    E -->|"no match"| X["No matching transition"]
 ```
 
-Sơ đồ mô tả một cấu hình điển hình. Quy tắc binding và validation có thể được điều chỉnh theo từng transition, và các handler lỗi/event khác cũng có thể tồn tại. **Tham số `_eventId` không tự động chọn state đích**: flow definition mới quyết định sự kiện nào hợp lệ và chuyển tới đâu.
+The diagram depicts a typical configuration. Binding and validation rules can be tuned per transition, and other error/event handlers may also exist. **The `_eventId` parameter does not automatically choose the target state**: the flow definition decides which events are valid and where they lead.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `_eventId` | Tên tham số yêu cầu phát một event |
-| `next`, `back`, `confirm` | Các **event ID** do người viết flow định nghĩa |
-| `<transition on="next" ... />` | Cấu hình cách xử lý event `next` trong state tương ứng |
-| `to="review"` | State đích của transition, là tên được khai báo trong flow |
-| `execution=...` | Thông tin nhận diện execution đang chạy, độc lập với event ID |
-| `model="registrationForm"` | Đối tượng nhận dữ liệu binding nếu state thực hiện binding |
+| `_eventId` | Parameter name requesting an event to be fired |
+| `next`, `back`, `confirm` | **Event IDs** defined by the flow author |
+| `<transition on="next" ... />` | Configuration for how to handle the `next` event in that state |
+| `to="review"` | Target state of the transition, declared in the flow |
+| `execution=...` | Identifier of the running execution, independent of the event ID |
+| `model="registrationForm"` | Target object receiving bound data if the state performs binding |
 
-## 3. Cách 1: dùng tham số `_eventId` và đặt event ID trong giá trị
+## 3. Approach 1: Use `_eventId` and Put the Event ID in the Value
 
-Đây là dạng dễ đọc nhất:
+This is the most readable format:
 
 ```html
 <form method="post" action="/registration?execution=KEY_FROM_FLOW">
     <input name="fullName" type="text">
     <button type="submit" name="_eventId" value="next">
-        Tiếp tục
+        Next
     </button>
 </form>
 ```
 
-Khi bấm nút, trình duyệt gửi cặp tên–giá trị `_eventId=next`. Ở ứng dụng thật, **không hardcode action URL** như ví dụ minh họa: hãy dùng continuation URL mà Web Flow đưa vào view.
+When clicked, the browser sends the name–value pair `_eventId=next`. In a real application, **never hardcode the action URL** as shown in the illustrative snippet: use the continuation URL provided to the view by Web Flow.
 
-Điểm hữu ích của cách này là có thể cho nhiều nút trên một form cùng tên `_eventId`, mỗi nút mang một **giá trị riêng**:
+A useful aspect of this approach is that multiple buttons on the same form can share the name `_eventId`, each carrying its own **distinct value**:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full Name</label>
     <input id="fullName" name="fullName" type="text">
 
     <button type="submit" name="_eventId" value="back">
-        Quay lại
+        Back
     </button>
     <button type="submit" name="_eventId" value="next">
-        Tiếp tục
+        Next
     </button>
 </form>
 ```
 
-Với tích hợp Web Flow và JSP phù hợp, `${flowExecutionUrl}` là URL của execution mà framework cung cấp cho view. Trình duyệt thông thường chỉ gửi **nút submit được kích hoạt**, nên người dùng nhấn `Quay lại` sẽ gửi `_eventId=back`; nhấn `Tiếp tục` sẽ gửi `_eventId=next`.
+With proper Web Flow and JSP integration, `${flowExecutionUrl}` is the execution URL supplied to the view by the framework. Standard browsers only submit **the activated submit button**, so clicking `Back` sends `_eventId=back`, while clicking `Next` sends `_eventId=next`.
 
-**Cần phân biệt giá trị gửi và nhãn hiển thị.** Dòng chữ `Quay lại` có thể dịch sang ngôn ngữ khác mà không đổi event ID `back`. Flow chỉ so khớp event ID, không đọc text của nút.
+**Distinguish the submitted value from the display label.** The text `Back` can be translated into another language without changing the event ID `back`. The flow only matches the event ID; it does not read the button's text.
 
-### 3.1. Dùng một input ẩn khi form chỉ có một hành động
+### 3.1. Using a Hidden Input When a Form Has Only One Action
 
-Nếu form luôn thực hiện `next`, có thể gửi event bằng input ẩn:
+If the form always performs `next`, the event can be sent via a hidden input:
 
 ```html
 <form method="post" action="CONTINUATION_URL">
     <input type="hidden" name="_eventId" value="next">
     <input type="email" name="email" required>
-    <button type="submit">Tiếp tục</button>
+    <button type="submit">Next</button>
 </form>
 ```
 
-Giải pháp này phù hợp khi không có lựa chọn event khác. Nếu cùng form có hai nút `back` và `next` nhưng vẫn giữ input ẩn `_eventId=next`, nhấn `back` có thể tạo **hai giá trị event** hoặc gây hành vi khó đoán. Hãy sử dụng một quy ước thống nhất thay vì trộn nhiều cách gửi event trong cùng request.
+This works well when there is no other event choice. If the same form has two buttons `back` and `next` while retaining a hidden `_eventId=next` input, clicking `back` can produce **two event values** or unpredictable behavior. Stick to one consistent convention rather than mixing multiple event-sending styles in the same request.
 
-## 4. Cách 2: đặt event ID vào tên nút `_eventId_<tên-event>`
+## 4. Approach 2: Put the Event ID in the Button Name `_eventId_<event-name>`
 
-Web Flow cũng nhận diện event theo **hậu tố tên của submit control**, một quy ước thường thấy trong ứng dụng JSP:
+Web Flow also recognizes events from the **suffix of a submit control's name**, a convention commonly seen in JSP applications:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
@@ -119,62 +119,62 @@ Web Flow cũng nhận diện event theo **hậu tố tên của submit control**
     <input id="email" name="email" type="email">
 
     <button type="submit" name="_eventId_back" value="back">
-        Quay lại
+        Back
     </button>
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Next
     </button>
 </form>
 ```
 
-Khi nút `Tiếp tục` được kích hoạt, trình duyệt gửi tham số có **tên** `_eventId_next`. Framework xác định event ID `next` từ phần sau tiền tố `_eventId_`. Với quy ước này, event nằm trong **tên điều khiển**; giá trị `value="next"` không phải yếu tố xác định tên event. Tuy vậy, đặt value dễ hiểu giúp inspect request thuận tiện.
+When the `Next` button is activated, the browser sends a parameter whose **name** is `_eventId_next`. The framework extracts the event ID `next` from the portion after the `_eventId_` prefix. With this convention, the event resides in the **control's name**; `value="next"` is not what determines the event name. Still, using a clear value makes inspecting requests easier.
 
-So sánh hai yêu cầu POST về mặt ý nghĩa:
+Comparing the two POST requests semantically:
 
 ```text
-Kiểu 1 - event trong value:
+Style 1 - event in value:
 _eventId=next&email=an%40example.com
 
-Kiểu 2 - event trong name:
+Style 2 - event in name:
 _eventId_next=next&email=an%40example.com
 
-Cả hai đều yêu cầu event tên "next"
-trong tích hợp HTTP của Web Flow hỗ trợ quy ước này.
+Both request the event named "next"
+in Web Flow HTTP integrations supporting this convention.
 ```
 
-| Tiêu chí | `name="_eventId" value="next"` | `name="_eventId_next"` |
+| Criterion | `name="_eventId" value="next"` | `name="_eventId_next"` |
 | --- | --- | --- |
-| Event ID được lấy từ | **Giá trị** của tham số `_eventId` | **Hậu tố** sau `_eventId_` |
-| Nhiều nút submit | Cùng `name`, khác `value` | Mỗi nút có `name` riêng |
-| Ví dụ nút quay lại | `name="_eventId" value="back"` | `name="_eventId_back"` |
-| Ví dụ nút xác nhận | `name="_eventId" value="confirm"` | `name="_eventId_confirm"` |
-| Điểm dễ nhầm | Quên đặt `value` đúng | Gõ sai hậu tố trong `name` |
+| Event ID is taken from | The **value** of the `_eventId` parameter | The **suffix** after `_eventId_` |
+| Multiple submit buttons | Same `name`, different `value` | Each button has its own `name` |
+| Back button example | `name="_eventId" value="back"` | `name="_eventId_back"` |
+| Confirm button example | `name="_eventId" value="confirm"` | `name="_eventId_confirm"` |
+| Common mistake | Forgetting to set the right `value` | Misspelling the suffix in `name` |
 
-Hãy dùng tên event **ngắn, ổn định và nhất quán**, chẳng hạn `next`, `back`, `saveDraft`, `confirm`, `cancel`. Event ID là một định danh trong cấu hình; nó không tự có ý nghĩa nghiệp vụ đặc biệt cho Web Flow chỉ vì tên được đặt là `save` hay `confirm`.
+Use **short, stable, and consistent** event names such as `next`, `back`, `saveDraft`, `confirm`, and `cancel`. An event ID is a configuration identifier; it carries no built-in business semantics for Web Flow just because it is named `save` or `confirm`.
 
-### 4.1. Những tên giống nhau nhưng không cùng ý nghĩa
+### 4.1. Similar-Looking Names That Do Not Mean the Same Thing
 
 ```html
-<!-- Phát event "next" theo tiền tố _eventId_. -->
-<button type="submit" name="_eventId_next">Tiếp tục</button>
+<!-- Fires event "next" via the _eventId_ prefix. -->
+<button type="submit" name="_eventId_next">Next</button>
 
-<!-- Phát event theo value của tham số _eventId. -->
-<button type="submit" name="_eventId" value="next">Tiếp tục</button>
+<!-- Fires event via the value of the _eventId parameter. -->
+<button type="submit" name="_eventId" value="next">Next</button>
 
-<!-- Không theo quy ước Web Flow: đây chỉ là field thông thường. -->
-<button type="submit" name="next" value="yes">Tiếp tục</button>
+<!-- Does not follow Web Flow convention: this is just an ordinary field. -->
+<button type="submit" name="next" value="yes">Next</button>
 
-<!-- Không gửi form khi chỉ được bấm mà không có JavaScript xử lý. -->
-<button type="button" name="_eventId_next">Tiếp tục</button>
+<!-- Does not submit the form when clicked without custom JavaScript handling. -->
+<button type="button" name="_eventId_next">Next</button>
 ```
 
-Nút `type="button"` không tự submit; nút `type="submit"` mới tham gia gửi form theo hành vi HTML thông thường. Nút `disabled` cũng không được gửi như một successful control. Những chi tiết HTML này có thể khiến server không nhận được event dù người dùng nhìn thấy nút trên giao diện.
+A `type="button"` button does not submit on its own; only `type="submit"` participates in standard HTML form submission. A `disabled` button is likewise omitted as a successful control. Such HTML details can prevent the server from receiving an event even when the user sees the button on screen.
 
-Không nên dựa vào hình ảnh hay vị trí của nút để dự đoán event. Khi cần debug, hãy mở công cụ Network của trình duyệt để xem **Request URL**, **Form Data** và tên tham số thực tế được gửi.
+Never rely on visual appearance or button placement to guess what event is sent. When debugging, open the browser's Network tool to check the **Request URL**, **Form Data**, and the exact parameter names sent.
 
-## 5. Flow XML ví dụ: đăng ký nhiều bước với các nút back, next, confirm và cancel
+## 5. Example Flow XML: Multi-Step Signup with `back`, `next`, `confirm`, and `cancel` Buttons
 
-Giả sử ứng dụng có Java class `com.example.signup.SignupForm` và bean Spring `signupService`. Form giữ thông tin người dùng trong suốt flow và gọi service tại bước xác nhận.
+Suppose the application has a Java class `com.example.signup.SignupForm` and a Spring bean `signupService`. The form retains user data throughout the flow and calls the service at the confirmation step.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -184,7 +184,7 @@ Giả sử ứng dụng có Java class `com.example.signup.SignupForm` và bean 
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Form model thuộc execution của hành trình này. -->
+    <!-- Form model belonging to this journey's execution. -->
     <var name="signupForm"
          class="com.example.signup.SignupForm" />
 
@@ -221,22 +221,22 @@ Giả sử ứng dụng có Java class `com.example.signup.SignupForm` và bean 
 </flow>
 ```
 
-Flow này minh họa cách **event ID nối nút của view với transition**:
+This flow demonstrates how **event IDs connect view buttons to transitions**:
 
-- Tại `enterDetails`, `next` đi tới `review`; `cancel` kết thúc ở `cancelled`.
-- Tại `review`, `back` trở lại `enterDetails`; `confirm` gọi `signupService.register(...)` rồi đến `completed`.
-- Một event `confirm` gửi ở `enterDetails` **không khớp** transition `confirm` của `review`. Tên event không tạo quyền bỏ qua state.
-- Dữ liệu của `signupForm` thuộc execution, cho phép đi qua nhiều view-state theo vòng đời do Web Flow quản lý.
+- In `enterDetails`, `next` moves to `review`; `cancel` ends at `cancelled`.
+- In `review`, `back` returns to `enterDetails`; `confirm` calls `signupService.register(...)` and proceeds to `completed`.
+- A `confirm` event sent while in `enterDetails` **does not match** `review`'s `confirm` transition. An event name does not grant permission to skip states.
+- `signupForm` data belongs to the execution, allowing it to span multiple view-states under Web Flow's managed lifecycle.
 
-Đây là ví dụ học tập. Để chạy thực tế, ứng dụng cần flow registry/executor, tích hợp Spring MVC, view resolver, hai trang kết thúc, bean service và xử lý lỗi. Service cần validate nghiệp vụ và kiểm tra quyền; lưu tài khoản phải có biện pháp chống yêu cầu xác nhận bị gửi lặp.
+This is a learning example. To run in production, the application needs a flow registry/executor, Spring MVC integration, a view resolver, the two end pages, the service bean, and error handling. The service must validate business rules and authorization; persisting accounts must include duplicate-submission protection on confirm.
 
-### 5.1. JSP của bước nhập
+### 5.1. JSP for the Input Step
 
-Trang `signup/details` có thể dùng quy ước event trong **giá trị nút**:
+The `signup/details` page can use the event-in-**button-value** convention:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full Name</label>
     <input id="fullName" name="fullName"
            value="${signupForm.fullName}">
 
@@ -245,38 +245,38 @@ Trang `signup/details` có thể dùng quy ước event trong **giá trị nút*
            value="${signupForm.email}">
 
     <button type="submit" name="_eventId" value="cancel">
-        Hủy
+        Cancel
     </button>
     <button type="submit" name="_eventId" value="next">
-        Tiếp tục
+        Next
     </button>
 </form>
 ```
 
-Trong dự án thật, khi render dữ liệu đã nhập vào attribute HTML, cần **escape theo ngữ cảnh** để tránh XSS (ví dụ dùng form tag hoặc bộ công cụ output encoding phù hợp), đồng thời hiển thị lỗi binding/validation và gửi CSRF token theo Spring Security. Đoạn JSP trên tập trung giải thích tham số event.
+In a real project, when rendering previously entered data inside HTML attributes, always apply **context-aware escaping** to prevent XSS (for example using form tags or an appropriate output-encoding library), display binding/validation errors, and include the CSRF token per Spring Security. The JSP snippet above focuses on explaining event parameters.
 
-### 5.2. JSP của bước xem lại
+### 5.2. JSP for the Review Step
 
-Trang `signup/review` có thể dùng quy ước event trong **tên nút**:
+The `signup/review` page can use the event-in-**button-name** convention:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <button type="submit" name="_eventId_back" value="back">
-        Quay lại sửa
+        Back to Edit
     </button>
     <button type="submit" name="_eventId_confirm" value="confirm">
-        Xác nhận
+        Confirm
     </button>
 </form>
 ```
 
-Từ đó Web Flow nhận được `back` hoặc `confirm` theo nút thực sự được nhấn. Đổi nhãn sang `Confirm` hoặc `Hoàn tất` không yêu cầu đổi event ID `confirm`, miễn là tên tham số vẫn đúng.
+Web Flow then receives `back` or `confirm` depending on which button was actually clicked. Changing the label to `Confirm` or `Finish` does not require changing the `confirm` event ID, as long as the parameter name stays correct.
 
-## 6. Binding và validation phụ thuộc transition được chọn
+## 6. Binding and Validation Depend on the Selected Transition
 
-Ở một `view-state` có `model`, Web Flow có thể bind request parameter lên form và thực hiện validation trước khi đi tiếp. Tuy nhiên **không phải event nào cũng nên bind/validate form như nhau**.
+In a `view-state` with a `model`, Web Flow can bind request parameters to the form and perform validation before advancing. However, **not every event should bind/validate the form in the same way**.
 
-Ví dụ người dùng mới nhập nửa chừng, nhấn `Hủy`. Nếu ứng dụng bắt buộc `email` và `fullName` hợp lệ trước cả khi hủy, người dùng có thể bị mắc kẹt. Trong trường hợp đó, cấu hình:
+For instance, a user fills out half a form and clicks `Cancel`. If the application insists that `email` and `fullName` be valid before cancelling, the user gets stuck. In that case, configuring:
 
 ```xml
 <transition on="cancel"
@@ -285,9 +285,9 @@ Ví dụ người dùng mới nhập nửa chừng, nhấn `Hủy`. Nếu ứng 
             validate="false" />
 ```
 
-giúp chuyển hủy mà không yêu cầu chạy bước binding/validation của form cho transition ấy, theo cơ chế hỗ trợ của Web Flow.
+allows cancelling without requiring the form's binding/validation step to run for that transition, as supported by Web Flow.
 
-Tương tự, nút `back` từ trang review thường không cần validate lại dữ liệu của view hiện tại:
+Similarly, a `back` button on the review page typically does not need to re-validate the current view's data:
 
 ```xml
 <transition on="back"
@@ -296,140 +296,140 @@ Tương tự, nút `back` từ trang review thường không cần validate lạ
             validate="false" />
 ```
 
-Ngược lại, event `next` đi vào bước review nên thực hiện binding/validation theo quy tắc nghiệp vụ.
+Conversely, the `next` event entering the review step should run binding/validation according to business rules.
 
-| Event | Thông thường cần binding? | Thông thường cần validation? | Cân nhắc |
+| Event | Typically Needs Binding? | Typically Needs Validation? | Considerations |
 | --- | --- | --- | --- |
-| `next` | Có, khi thu thập dữ liệu mới | Có | Ngăn chuyển bước với dữ liệu sai |
-| `confirm` | Tùy form ở bước xác nhận | Có kiểm tra nghiệp vụ ở service | Không bỏ qua kiểm tra quyền và ràng buộc nghiệp vụ |
-| `back` | Có thể không | Thường không | Cho phép trở lại sửa dữ liệu |
-| `cancel` | Thường không | Thường không | Không chặn hủy vì field đang rỗng |
-| `saveDraft` | Tùy chính sách bản nháp | Có thể dùng quy tắc riêng | Không bắt buộc mọi trường hoàn chỉnh nếu lưu nháp |
+| `next` | Yes, when collecting new data | Yes | Prevent advancing with invalid data |
+| `confirm` | Depends on confirmation step form | Business checks in service | Never skip authorization and business constraint checks |
+| `back` | Possibly not | Usually no | Allow returning to edit data |
+| `cancel` | Usually no | Usually no | Do not block cancellation due to empty fields |
+| `saveDraft` | Depends on draft policy | Can use separate rules | Do not require all fields to be complete when saving a draft |
 
-**Phân biệt ba tầng kiểm tra:** HTML `required` chỉ là trợ giúp phía browser; binder/validator của Web Flow kiểm tra ở server; service phải kiểm tra nghiệp vụ/authorization cho các thao tác ghi. Một người có thể tự gửi request HTTP không cần bấm nút của giao diện.
+**Distinguish three layers of checks:** HTML `required` is only a browser-side helper; Web Flow's binder/validator checks on the server; the service must verify business rules and authorization for write operations. Anyone can send raw HTTP requests without clicking a UI button.
 
-### 6.1. Không đặt logic nghiệp vụ chỉ ở tên event
+### 6.1. Never Put Business Logic Only in the Event Name
 
-`on="confirm"` có nghĩa là transition lắng nghe event `confirm`, **không có nghĩa** nó tự bảo đảm người dùng đã xem qua toàn bộ các bước, hay việc ghi dữ liệu chỉ chạy một lần. Flow state kiểm soát đường đi, còn service cần kiểm tra các bất biến như tài khoản hợp lệ, trạng thái đơn hàng, quyền chủ sở hữu và điều kiện chống gửi lặp.
+`on="confirm"` means the transition listens for the `confirm` event; **it does not mean** it automatically guarantees the user has reviewed all prior steps or that data persistence runs only once. Flow states control navigation paths, while the service must enforce invariants such as valid account state, order status, ownership permissions, and idempotency against duplicate submits.
 
-## 7. Tham số event khác gì action URL và phương thức HTTP?
+## 7. How Do Event Parameters Differ from the Action URL and HTTP Method?
 
-Một request POST trong form nhiều bước thường cần đủ ba thông tin:
+A POST request in a multi-step form generally needs three pieces of information:
 
 ```text
-POST <continuation URL của execution hiện tại>
+POST <continuation URL of the current execution>
 
-1. execution key -> xác định hành trình đang chạy
-2. event ID      -> chọn transition trong active state
-3. form fields   -> dữ liệu để bind/validate
+1. execution key -> identifies the running journey
+2. event ID      -> selects a transition in the active state
+3. form fields   -> data to bind/validate
 ```
 
-Ở tích hợp JSP/Spring MVC thông dụng, view có thể dùng `flowExecutionUrl` để sinh phần URL tiếp tục, ví dụ `/registration?execution=e1s1`. Không nên hardcode key hay gửi mọi form về start URL `/registration`: thiếu key có thể khiến hệ thống khởi chạy flow mới hoặc không thể resume execution đang ở bước hiện tại.
+In typical JSP/Spring MVC integrations, the view uses `flowExecutionUrl` to generate the continuation URL, e.g. `/registration?execution=e1s1`. Never hardcode the key or submit every form back to the start URL `/registration`: missing the key can cause the system to start a new flow or fail to resume the execution at its current step.
 
-Giá trị `_eventId` **không phụ thuộc** vào:
+The `_eventId` value **does not depend on**:
 
-- URL có chứa chuỗi `next` hay không.
-- Tên trang JSP/Thymeleaf đang render.
-- Text của nút submit.
-- Tên state đích, ví dụ `review`.
+- Whether the URL contains the string `next`.
+- The name of the JSP/Thymeleaf page currently rendered.
+- The text of the submit button.
+- The target state name, such as `review`.
 
-Một state `enterDetails` có thể khai báo `<transition on="next" to="review" />`. Event ID vẫn là `next`, trong khi destination ID là `review`.
+An `enterDetails` state can declare `<transition on="next" to="review" />`. The event ID remains `next`, while the destination ID is `review`.
 
-### 7.1. GET hay POST?
+### 7.1. GET or POST?
 
-Các ví dụ trong bài dùng `POST` vì chúng gửi dữ liệu form và có thể kích hoạt hành động thay đổi nghiệp vụ. Tránh dùng link GET có `_eventId=confirm` để tạo đơn, thanh toán hay xóa dữ liệu: GET có thể bị preload, cache, mở lại hoặc thu thập tự động. Event trong Web Flow là một khái niệm điều khiển luồng, không tự quy định HTTP method hay tính an toàn của hành động.
+The examples in this lesson use `POST` because they submit form data and can trigger state-changing actions. Avoid GET links with `_eventId=confirm` to place orders, process payments, or delete data: GET requests can be preloaded, cached, reopened, or crawled automatically. A Web Flow event is a flow-control concept; it does not by itself dictate the HTTP method or safety of an operation.
 
-Đối với thao tác chuyển bước chỉ đọc, lựa chọn GET/POST còn phụ thuộc cấu hình URL handler và mục tiêu điều hướng, nhưng yêu cầu thay đổi dữ liệu nên dùng phương thức và biện pháp bảo vệ HTTP thích hợp.
+For read-only step transitions, choosing GET vs. POST also depends on URL handler configuration and navigation goals, but data-mutating requests should use an appropriate HTTP method and protection mechanisms.
 
-### 7.2. Tích hợp với JSF khác với form JSP
+### 7.2. JSF Integration Differs from JSP Forms
 
-Trong ứng dụng có **JSF/Jakarta Faces**, một component như:
+In an application using **JSF/Jakarta Faces**, a component such as:
 
 ```xml
-<h:commandButton value="Tiếp tục" action="next" />
+<h:commandButton value="Next" action="next" />
 ```
 
-có thể phát outcome/event tương ứng thông qua cơ chế tích hợp JSF và Web Flow đã cấu hình. Đây là **đường xử lý sự kiện của JSF**, không nên mặc định rằng JSF sẽ tự tạo tham số HTTP `_eventId=next` giống form HTML/JSP. Khi debug, xác định ứng dụng dùng JSP/Spring MVC form submission, Thymeleaf hay JSF component lifecycle, rồi đối chiếu đúng adapter.
+can fire the corresponding outcome/event through the configured JSF and Web Flow integration. This is **JSF's event-handling path**; do not assume JSF automatically generates an HTTP `_eventId=next` parameter like HTML/JSP forms do. When debugging, identify whether the application uses JSP/Spring MVC form submission, Thymeleaf, or the JSF component lifecycle, and inspect the corresponding adapter.
 
-## 8. Đặt tên event nhất quán trong dự án
+## 8. Naming Events Consistently Across a Project
 
-Đặt tên event là một phần của **hợp đồng giữa giao diện và flow definition**. Có thể thống nhất các quy ước sau:
+Event naming is part of the **contract between the UI and the flow definition**. You can standardize on conventions like these:
 
-| Nhóm thao tác | Tên event gợi ý | Ghi chú |
+| Action Group | Suggested Event Name | Notes |
 | --- | --- | --- |
-| Đi bước tiếp | `next` | Chỉ cho phép ở state có transition tương ứng |
-| Quay về sửa | `back` | Thường cấu hình bỏ qua validation |
-| Xem lại | `review` | Nếu cần một event riêng |
-| Lưu bản nháp | `saveDraft` | Service quyết định điều kiện lưu nháp |
-| Xác nhận cuối | `confirm` | Gắn với kiểm tra nghiệp vụ và chống duplicate |
-| Hủy hành trình | `cancel` | Thường cho phép khi input chưa hoàn chỉnh |
-| Thử lại lỗi | `retry` | Dùng khi flow có state phục hồi rõ ràng |
+| Advance step | `next` | Allowed only in states with a matching transition |
+| Return to edit | `back` | Usually configured to skip validation |
+| Review | `review` | If a dedicated event is needed |
+| Save draft | `saveDraft` | Service determines draft-saving conditions |
+| Final confirmation | `confirm` | Paired with business checks and duplicate protection |
+| Cancel journey | `cancel` | Usually permitted even with incomplete input |
+| Retry on error | `retry` | Used when the flow has an explicit recovery state |
 
-Đây chỉ là quy ước **do nhóm phát triển chọn**, không phải tập từ khóa bắt buộc của Spring Web Flow. Một dự án có thể dùng `continue` hay `submit` nếu flow và view thống nhất. Tên event nên ổn định vì đổi nó ở một bên sẽ khiến request không còn khớp transition.
+These are purely conventions **chosen by the development team**, not mandatory Spring Web Flow keywords. A project can use `continue` or `submit` as long as flow and views agree. Event names should remain stable because changing one side breaks transition matching.
 
-Nên tránh tên chứa khoảng trắng hoặc ký tự đặc biệt trong HTML field name; nên dùng ASCII, phân biệt rõ chữ hoa/chữ thường theo hợp đồng định danh. Ví dụ, `_eventId_next` và `on="Next"` là hai chuỗi không nhất quán.
+Avoid spaces or special characters in HTML field names; stick to ASCII and preserve exact casing per your identifier contract. For example, `_eventId_next` and `on="Next"` are inconsistent strings.
 
-### 8.1. Khi có nhiều form hoặc nhiều nút
+### 8.1. When There Are Multiple Forms or Multiple Buttons
 
-Nếu view có hai form, một form lưu nháp và một form xác nhận, hãy để **mỗi request chỉ gửi một event rõ ràng**. Tránh đồng thời gửi:
+If a view has two forms—one to save a draft and one to confirm—ensure **each request sends only one unambiguous event**. Avoid sending both simultaneously:
 
 ```text
 _eventId=next
 _eventId_confirm=confirm
 ```
 
-Framework/adapter có thể có quy tắc ưu tiên cụ thể, nhưng thiết kế không nên phụ thuộc vào thứ tự hoặc cách xử lý nhiều tham số event cùng lúc.
+The framework/adapter may apply a specific precedence rule, but your design should never rely on ordering or how multiple concurrent event parameters are resolved.
 
-Khi sử dụng JavaScript để submit, vẫn nên giữ semantics HTML chuẩn: truyền event tương ứng bằng một button hoặc input, sử dụng continuation URL hiện tại, và giữ khả năng xử lý server side. Không dùng JavaScript để thay thế validation/authorization.
+When using JavaScript to submit, preserve standard HTML semantics: pass the appropriate event via a button or input, target the current continuation URL, and keep server-side enforcement intact. Never use JavaScript as a substitute for validation or authorization.
 
-## 9. Các lỗi thường gặp và cách tìm nguyên nhân
+## 9. Common Errors and Root-Cause Analysis
 
-| Triệu chứng | Nguyên nhân có thể | Bước xử lý |
+| Symptom | Possible Cause | Troubleshooting Step |
 | --- | --- | --- |
-| Bấm Next nhưng flow không đổi state | Nút thiếu `name="_eventId"` hoặc `name="_eventId_next"` | Xem Request Payload có trường event không |
-| Bấm Back nhưng server nhận Next | Có input hidden `_eventId=next` đồng thời với nút back | Chỉ gửi một event trên mỗi request |
-| Đã có event nhưng không chuyển state | Active state không khai báo `on` tương ứng | Kiểm tra active state và transition map |
-| Nút không gửi request | Dùng `type="button"` hoặc `disabled` | Kiểm tra DOM và network |
-| Chỉ sai khi đổi ngôn ngữ giao diện | Lấy text hiển thị làm event ID hoặc đổi value theo bản dịch | Giữ ID ổn định, dịch riêng nhãn |
-| Submit quay lại bước đầu | Form action trỏ tới start URL, thiếu execution key | Dùng continuation URL do Web Flow cung cấp |
-| Bấm Next nhưng lại ở cùng form | Binding/conversion/validation thất bại | Hiển thị lỗi và kiểm tra validator/binder |
-| Hủy bị chặn vì trường bắt buộc | Transition hủy vẫn bind/validate | Xem `bind="false"`, `validate="false"` theo thiết kế |
-| Gửi confirm hai lần tạo hai bản ghi | Side effect thiếu bảo vệ duplicate request | Bổ sung idempotency hoặc ràng buộc ở service |
-| AJAX gửi event nhưng flow báo lỗi | Payload không có key/event, CSRF thiếu hoặc integration AJAX khác | Kiểm tra request thực tế và adapter đang dùng |
+| Clicking Next does not change flow state | Button is missing `name="_eventId"` or `name="_eventId_next"` | Check Request Payload for an event field |
+| Clicking Back makes server receive Next | Hidden `_eventId=next` input coexists with the back button | Send only one event per request |
+| Event sent but state does not transition | Active state does not declare a matching `on` transition | Inspect active state and transition map |
+| Button sends no request | Uses `type="button"` or `disabled` | Inspect DOM and network tab |
+| Breaks only when switching UI language | Display text used as event ID, or `value` changed with translation | Keep IDs stable; translate labels separately |
+| Submitting jumps back to step 1 | Form action points to start URL without execution key | Use the continuation URL supplied by Web Flow |
+| Clicking Next stays on same form | Binding/conversion/validation failed | Display errors and check validator/binder |
+| Cancel is blocked by required fields | Cancel transition still binds/validates | Review `bind="false"`, `validate="false"` per design |
+| Double-clicking confirm creates two records | Side effect lacks duplicate-request protection | Add idempotency or constraints in the service |
+| AJAX sends event but flow errors | Payload missing key/event, missing CSRF, or different AJAX integration | Inspect actual request and active adapter |
 
-### 9.1. Quy trình debug một request
+### 9.1. Workflow for Debugging a Request
 
-Khi người dùng báo “nút Next không hoạt động”, hãy kiểm tra theo thứ tự:
+When a user reports "the Next button doesn't work," check in order:
 
-1. **Browser Network:** request có gửi không? Method và action URL là gì?
-2. **Continuation URL:** có execution key phù hợp với view hiện tại không?
-3. **Form Data:** có `_eventId=next` hoặc field `_eventId_next` không? Có gửi nhiều event không?
-4. **Flow state:** execution hiện tại đang ở state nào? State đó có `<transition on="next" ... />` không?
-5. **Binding/validation:** request có bị giữ lại do lỗi chuyển kiểu, required field hoặc validator không?
-6. **Action:** nếu transition đã chạy, service có ném exception hay trả lỗi nghiệp vụ không?
+1. **Browser Network:** Was a request sent? What are its HTTP method and action URL?
+2. **Continuation URL:** Does it contain an execution key matching the current view?
+3. **Form Data:** Is `_eventId=next` or `_eventId_next` present? Are multiple events being sent?
+4. **Flow state:** Which state is the execution currently in? Does that state have `<transition on="next" ... />`?
+5. **Binding/validation:** Was the request held back due to a type conversion error, required field, or validator?
+6. **Action:** If the transition ran, did the service throw an exception or return a business error?
 
-Đừng ghi thông tin đăng nhập, số thẻ hay toàn bộ form vào log khi chẩn đoán. Có thể dùng trace ID và các field đã loại bỏ dữ liệu nhạy cảm để đối chiếu request với flow execution.
+Never log credentials, card numbers, or entire forms while diagnosing. Use trace IDs and scrubbed fields to correlate requests with flow executions.
 
-## 10. Kiểm thử event và transition
+## 10. Testing Events and Transitions
 
-Nên kiểm thử từ **hai phía**: logic flow nhận event nào tại state nào, và HTTP form thực sự gửi tham số nào.
+Test from **both sides**: which events the flow logic accepts in each state, and which parameters the HTTP form actually submits.
 
-| Ca thử | Đầu vào / hành động | Kết quả mong đợi |
+| Test Case | Input / Action | Expected Result |
 | --- | --- | --- |
-| Event bằng value | `_eventId=next` ở `enterDetails`, dữ liệu hợp lệ | Đi tới `review` |
-| Event bằng tên nút | `_eventId_next` ở `enterDetails`, dữ liệu hợp lệ | Đi tới `review` |
-| Quay lại | `_eventId_back` ở `review` | Trở về `enterDetails` |
-| Hủy form rỗng | `_eventId=cancel` ở `enterDetails` | Tới `cancelled` theo cấu hình bỏ binding/validation |
-| Event không hợp lệ | `_eventId=confirm` ở `enterDetails` | Không được bỏ qua logic để tới end-state |
-| Lỗi validation | `_eventId=next`, thiếu `email` | Ở lại view hoặc báo lỗi theo flow, không đi tiếp |
-| Thiếu key | POST event về start URL | Không được giả định tiếp tục đúng execution cũ |
-| Hai event trong payload | Có cả `_eventId=next` và `_eventId_cancel` | Giao diện cần được sửa để không tạo yêu cầu mơ hồ |
-| Nhấn Enter | Submit từ input thay vì click chuột | Event nhận được phải đúng hành vi submit mặc định của form |
-| Retry confirm | Gửi lại event do double click/mạng | Không tạo nhiều tài khoản/đơn hàng ngoài mong muốn |
+| Event via value | `_eventId=next` in `enterDetails`, valid data | Transitions to `review` |
+| Event via button name | `_eventId_next` in `enterDetails`, valid data | Transitions to `review` |
+| Back | `_eventId_back` in `review` | Returns to `enterDetails` |
+| Cancel empty form | `_eventId=cancel` in `enterDetails` | Reaches `cancelled` per skip-binding/validation config |
+| Invalid event | `_eventId=confirm` in `enterDetails` | Cannot bypass flow logic to reach end-state |
+| Validation error | `_eventId=next`, missing `email` | Stays on view or reports error per flow; does not advance |
+| Missing key | POST event to start URL | Must not assume resuming the prior execution |
+| Two events in payload | Both `_eventId=next` and `_eventId_cancel` present | UI must be fixed to avoid ambiguous requests |
+| Press Enter | Submit from input instead of mouse click | Received event must match form's intended default submit behavior |
+| Retry confirm | Resend event due to double-click/network | Must not create unintended duplicate accounts/orders |
 
-### 10.1. Ví dụ kiểm tra bằng HTTP request giả lập
+### 10.1. Example Check Using a Simulated HTTP Request
 
-Giả sử đã khởi chạy flow và lấy đúng continuation URL hiện hành:
+Assuming the flow has been launched and the current continuation URL obtained:
 
 ```http
 POST /app/registration?execution=KEY_FROM_FLOW HTTP/1.1
@@ -439,84 +439,84 @@ Cookie: JSESSIONID=SESSION_FROM_BROWSER
 _eventId=next&fullName=An%20Nguyen&email=an%40example.com
 ```
 
-Đây là minh họa hình dạng request. Key và cookie cần lấy từ session test thật; không tự tạo `KEY_FROM_FLOW` hoặc `SESSION_FROM_BROWSER` để mong framework chấp nhận. Nếu ứng dụng bật Spring Security CSRF, test HTTP cũng cần cung cấp CSRF token hợp lệ.
+This illustrates the request shape. Keys and cookies must come from a real test session; do not invent `KEY_FROM_FLOW` or `SESSION_FROM_BROWSER` and expect the framework to accept them. If the app enables Spring Security CSRF, HTTP tests must also supply a valid CSRF token.
 
-Kiểm tra flow-level có thể dùng cơ chế kiểm thử flow execution của Spring Web Flow, mock service và assert state. Kiểm tra web-level nên dùng công cụ thích hợp với Spring MVC/JSF integration để xác nhận tham số event và URL do view sinh ra.
+Flow-level tests can use Spring Web Flow's flow execution test support, mock services, and assert states. Web-level tests should use tools suitable for Spring MVC/JSF integration to verify event parameters and URLs rendered by the view.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercises
 
-### Bài 1 — Chọn event từ hai nút
+### Exercise 1 — Selecting Events from Two Buttons
 
-Cho JSP:
+Given the JSP:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId" value="back">Quay lại</button>
-    <button type="submit" name="_eventId" value="next">Tiếp tục</button>
+    <button type="submit" name="_eventId" value="back">Back</button>
+    <button type="submit" name="_eventId" value="next">Next</button>
 </form>
 ```
 
-**Câu hỏi:** event ID được gửi khi bấm mỗi nút là gì? Nếu người dùng đổi ngôn ngữ, cần đổi `value` không?
+**Question:** What event ID is sent when each button is clicked? If the user switches languages, should `value` change?
 
-**Đáp án:** lần lượt là `back` và `next`. Không cần đổi `value` khi dịch text hiển thị; event ID là hợp đồng với `on="back"` và `on="next"` trong flow.
+**Answer:** `back` and `next`, respectively. `value` should not change when translating display text; the event ID is the contract matching `on="back"` and `on="next"` in the flow.
 
-### Bài 2 — Sửa lỗi tham số
+### Exercise 2 — Fixing a Parameter Bug
 
-Một nhóm dùng nút:
+A team uses this button:
 
 ```html
-<button type="submit" name="eventId_confirm">Xác nhận</button>
+<button type="submit" name="eventId_confirm">Confirm</button>
 ```
 
-Nhưng flow khai báo:
+However, the flow declares:
 
 ```xml
 <transition on="confirm" to="completed" />
 ```
 
-**Câu hỏi:** hãy sửa nút theo hai cách Web Flow hỗ trợ.
+**Question:** Fix the button using both conventions supported by Web Flow.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ```html
-<!-- Cách 1: event ID nằm trong value -->
-<button type="submit" name="_eventId" value="confirm">Xác nhận</button>
+<!-- Approach 1: event ID in value -->
+<button type="submit" name="_eventId" value="confirm">Confirm</button>
 
-<!-- Cách 2: event ID nằm trong hậu tố của name -->
-<button type="submit" name="_eventId_confirm" value="confirm">Xác nhận</button>
+<!-- Approach 2: event ID in the suffix of name -->
+<button type="submit" name="_eventId_confirm" value="confirm">Confirm</button>
 ```
 
-### Bài 3 — Hủy khi form nhập dở
+### Exercise 3 — Cancelling an Incomplete Form
 
-Một form đăng ký có hai field bắt buộc. Người dùng nhấn Hủy nhưng Web Flow yêu cầu hoàn thiện email trước. Hãy đề xuất transition cho nút Hủy và giải thích vì sao.
+A signup form has two required fields. The user clicks Cancel, yet Web Flow demands a valid email first. Propose a transition for the Cancel button and explain why.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ```xml
 <transition on="cancel" to="cancelled"
             bind="false" validate="false" />
 ```
 
-Nút có thể mang `_eventId=cancel` hoặc tên `_eventId_cancel`. Cấu hình giúp thực hiện hủy mà không bị ràng buộc bởi lỗi form chưa hoàn chỉnh. Việc hủy các thay đổi nghiệp vụ đã commit là trách nhiệm riêng của service, nếu có.
+The button can use `_eventId=cancel` or the name `_eventId_cancel`. This configuration performs cancellation without being blocked by incomplete-form validation errors. Reverting any already-committed business changes remains the service's responsibility, if applicable.
 
-### Bài 4 — Phát hiện lỗi trong request
+### Exercise 4 — Spotting a Bug in a Request
 
-Form gửi:
+A form sends:
 
 ```text
 POST /registration?execution=e1s1
 _eventId=next&_eventId_cancel=cancel
 ```
 
-**Câu hỏi:** thiết kế này có vấn đề gì?
+**Question:** What is wrong with this design?
 
-**Đáp án:** request mang hai dấu hiệu event khác nhau. Không nên dựa vào thứ tự/ưu tiên không rõ ràng để chọn transition. Sửa form để một thao tác chỉ tạo **một** event, rồi kiểm thử dữ liệu Request Payload thực tế.
+**Answer:** The request carries two different event signals. Never rely on unclear ordering/precedence to pick a transition. Fix the form so a single user action produces **one** event, then verify the actual Request Payload.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- `_eventId=next` và tham số tên `_eventId_next` là **hai quy ước đưa event ID** từ form HTTP vào Web Flow trong tích hợp tương ứng.
-- `on="next"` là điều kiện bắt event của transition, còn `to="review"` là **state đích**; hai tên có thể khác nhau.
-- Với nhiều nút, dùng cùng `name="_eventId"` nhưng khác `value`, hoặc mỗi nút có tên `_eventId_<event>`. Đừng tạo nhiều event trong một request.
-- Form ở view-state cần submit về **continuation URL của execution hiện hành**; event ID không thay thế execution key.
-- `next`, `back`, `cancel` và `confirm` là những **tên do ứng dụng chọn**. Binding, validation, bảo mật và side effect vẫn phải được xử lý theo ý nghĩa từng transition.
-- Khi lỗi, xác minh lần lượt **request URL → event parameter → active state → transition → binding/validation → service action**.
+- `_eventId=next` and a parameter named `_eventId_next` are **two conventions for passing an event ID** from an HTTP form into Web Flow in supported integrations.
+- `on="next"` is the transition's event-matching condition, while `to="review"` is the **target state**; the two names can differ.
+- For multiple buttons, use the same `name="_eventId"` with different `value`s, or give each button a `_eventId_<event>` name. Never send multiple events in one request.
+- Forms in a view-state must submit to the **current execution's continuation URL**; the event ID does not replace the execution key.
+- `next`, `back`, `cancel`, and `confirm` are **application-chosen names**. Binding, validation, security, and side effects still need to be handled according to each transition's semantics.
+- When troubleshooting, verify in order: **request URL → event parameter → active state → transition → binding/validation → service action**.

@@ -1,60 +1,60 @@
-# Tách truy vấn đếm và truy vấn lấy nội dung trang
+# Separating Count Queries from Page Content Queries
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** DTO và phân trang
+> **Module:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** DTOs and Pagination
 
-Khi xây API danh sách, ứng dụng thường cần trả về một nhóm bản ghi theo thứ tự nhất định, ví dụ 20 đơn hàng mới nhất. Một số giao diện còn cần thông tin “có tất cả bao nhiêu đơn hàng?”, “có bao nhiêu trang?”, hoặc “đang ở trang mấy?”. Hai nhu cầu này dẫn đến **hai loại truy vấn có mục tiêu khác nhau**:
+When building a list API, an application typically needs to return a subset of records in a specific order, such as the 20 most recent orders. Some interfaces also need information like "how many orders exist in total?", "how many pages are there?", or "which page am I on?" These two needs give rise to **two queries with distinct goals**:
 
-1. **Truy vấn lấy nội dung trang** (*content/data query*): chọn đúng các bản ghi và cột cần hiển thị, áp dụng bộ lọc, sắp xếp và giới hạn số hàng theo trang.
-2. **Truy vấn đếm** (*count query*): tính số **phần tử logic** thỏa cùng điều kiện, nhưng không cần trả chi tiết từng phần tử, không cần sắp xếp và thường không cần các JOIN chỉ phục vụ hiển thị.
+1. **Page content query** (*content/data query*): selects the exact records and columns to display, applies filters, sorts, and limits rows to a single page.
+2. **Count query** (*count query*): computes the number of **logical elements** matching the same criteria, without returning element details, without sorting, and often without joins that exist solely for display.
 
-Tách hai truy vấn giúp ứng dụng kiểm soát rõ ngữ nghĩa phân trang, tối ưu từng mục đích và tránh các sai lầm rất thường gặp như đếm số dòng sau `JOIN` thay vì số entity gốc, dùng `FETCH JOIN` trong count query, đếm không khớp bộ lọc của trang, hoặc thực hiện một phép `COUNT` quá tốn kém khi giao diện chỉ cần biết “còn trang tiếp theo không?”.
+Separating the two queries lets the application control pagination semantics clearly, optimize each purpose independently, and avoid very common mistakes such as counting joined rows instead of root entities, putting `FETCH JOIN` inside a count query, counting with filters inconsistent with the page, or running an expensive `COUNT` when the UI only needs to know "is there a next page?"
 
-Điểm cần ghi nhớ từ đầu: **hai câu query không cần giống hệt nhau về cú pháp, nhưng phải nhất quán về ý nghĩa của tập phần tử được đếm và được hiển thị.** Nếu nội dung trang đại diện mỗi dòng là một đơn hàng, tổng số phần tử cũng phải là số **đơn hàng**, không phải số dòng đơn, số khách hàng hoặc số tổ hợp JOIN.
+Keep one rule in mind from the start: **the two queries do not need to look identical syntactically, yet they must agree semantically on the set of elements being counted and displayed.** If each row in the page content represents one order, the total count must also be the number of **orders**, not order lines, customers, or joined combinations.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích trách nhiệm riêng của content query và count query trong một API phân trang.
-2. Thiết kế hai query cùng bộ lọc nhưng khác `SELECT`, `ORDER BY`, `FETCH` và pagination.
-3. Hiểu quan hệ giữa `pageIndex`, `pageSize`, `totalElements` và `totalPages`.
-4. Dùng `TypedQuery.setFirstResult()`/`setMaxResults()` để lấy nội dung trang và `COUNT` để tính tổng.
-5. Dùng DTO projection chỉ lấy những giá trị cần thiết trong content query.
-6. Phân biệt `COUNT(o)`, `COUNT(l)` và `COUNT(DISTINCT o.id)` khi có JOIN to-many.
-7. Dùng `EXISTS` để lọc root theo child mà không nhân số root result rows.
-8. Biết vì sao count query không nên giữ `ORDER BY` hay `JOIN FETCH` của content query.
-9. Xử lý count query khi content query có `GROUP BY` hoặc `HAVING`.
-10. Khai báo `@Query(value=..., countQuery=...)` trong Spring Data JPA.
-11. Phân biệt `Page<T>`, `Slice<T>` và `List<T>` về nhu cầu đếm.
-12. Viết chiến lược page IDs rồi fetch graph khi cần collection của entity gốc.
-13. Đánh giá chi phí `COUNT`, lựa chọn bỏ hoặc trì hoãn count khi không cần thiết.
-14. Nhận diện ảnh hưởng của cập nhật đồng thời và transaction isolation lên tổng đếm.
-15. Sắp xếp ổn định bằng khóa phụ duy nhất và nhận biết giới hạn của offset pagination.
-16. Viết kiểm thử bảo đảm tổng đếm khớp đúng dữ liệu sau filter và JOIN.
+1. Explain the distinct responsibilities of content queries and count queries in a paginated API.
+2. Design two queries sharing the same filters yet differing in `SELECT`, `ORDER BY`, `FETCH`, and pagination.
+3. Understand the relationship between `pageIndex`, `pageSize`, `totalElements`, and `totalPages`.
+4. Use `TypedQuery.setFirstResult()`/`setMaxResults()` to retrieve page content and `COUNT` to compute totals.
+5. Use DTO projections to retrieve only needed values in the content query.
+6. Distinguish `COUNT(o)`, `COUNT(l)`, and `COUNT(DISTINCT o.id)` when using to-many `JOIN`s.
+7. Use `EXISTS` to filter roots by children without multiplying root result rows.
+8. Understand why a count query should not retain `ORDER BY` or `JOIN FETCH` from the content query.
+9. Handle count queries when the content query uses `GROUP BY` or `HAVING`.
+10. Declare `@Query(value=..., countQuery=...)` in Spring Data JPA.
+11. Distinguish `Page<T>`, `Slice<T>`, and `List<T>` in terms of counting requirements.
+12. Implement the page-IDs-then-fetch-graph strategy when root collections are required.
+13. Evaluate `COUNT` cost and choose to omit or defer counting when unnecessary.
+14. Recognize the impact of concurrent updates and transaction isolation on total counts.
+15. Sort deterministically with a unique tie-breaker and recognize the limits of offset pagination.
+16. Write tests ensuring total counts match filtered and joined data accurately.
 
-## 2. Định nghĩa một “phần tử trang” trước khi viết SQL
+## 2. Define a "Page Element" Before Writing SQL
 
-Trước khi bàn đến `COUNT`, cần trả lời: **Một phần tử trong kết quả trang đại diện điều gì?**
+Before discussing `COUNT`, answer: **What does one element in the page result represent?**
 
-Xét quan hệ:
+Consider the relationships:
 
 ```text
 Customer 1 -------- N PurchaseOrder
 PurchaseOrder 1 --- N OrderLine
 ```
 
-Một API có thể trả:
+An API can return:
 
-- **Order list:** mỗi phần tử là một `PurchaseOrder`.
-- **Order line list:** mỗi phần tử là một `OrderLine`.
-- **Customer summary:** mỗi phần tử là một `Customer`, kèm số đơn của khách.
-- **Order–SKU tuple:** mỗi phần tử là một cặp `(Order, SKU)`.
-- **Monthly report:** mỗi phần tử là một nhóm theo tháng.
+- **Order list:** each element is a `PurchaseOrder`.
+- **Order line list:** each element is an `OrderLine`.
+- **Customer summary:** each element is a `Customer` with their order count.
+- **Order–SKU tuple:** each element is a pair `(Order, SKU)`.
+- **Monthly report:** each element is a monthly group.
 
-Với `JOIN`, số dòng SQL có thể lớn hơn số Order. Ví dụ:
+With `JOIN`, the SQL row count can exceed the `Order` count. For example:
 
 ```text
 Order#1001:
@@ -68,24 +68,24 @@ JOIN Order + Line:
   (1001,503)
 ```
 
-Một Order tạo ba dòng JOIN nhưng chỉ là **một phần tử** nếu API hiển thị danh sách Orders. Ngược lại, nếu API hiển thị từng Line, ba dòng có thể là ba phần tử hợp lệ.
+One `Order` yields three joined rows yet remains **one element** if the API displays a list of `Orders`. Conversely, if the API displays individual `Lines`, three rows are three valid elements.
 
-### 2.1. Content và count phải dùng cùng hạt dữ liệu
+### 2.1. Content and Count Must Use the Same Data Grain
 
-| Loại danh sách | Một phần tử content | Đếm đúng |
+| List Type | One Content Element | Correct Count |
 |---|---|---|
-| Danh sách Order | Một Order | Số Order thỏa filter |
-| Danh sách Line | Một Line | Số Line thỏa filter |
-| Danh sách Customer | Một Customer | Số Customer thỏa filter |
-| Danh sách SKU theo Order | Một cặp Order/SKU | Số cặp duy nhất theo projection |
-| Báo cáo theo tháng | Một nhóm tháng | Số nhóm tháng |
-| Báo cáo theo Order và trạng thái | Một nhóm (Order, status) | Số nhóm tương ứng |
+| Order list | One `Order` | Number of `Orders` matching filter |
+| Line list | One `Line` | Number of `Lines` matching filter |
+| Customer list | One `Customer` | Number of `Customers` matching filter |
+| SKU per Order list | One `(Order, SKU)` pair | Unique pairs matching projection |
+| Monthly report | One monthly group | Number of monthly groups |
+| Report by Order and status | One `(Order, status)` group | Number of corresponding groups |
 
-**Tách query** không có nghĩa chỉ đổi `SELECT o` thành `SELECT COUNT(o)` một cách máy móc. Đó là một bước **thiết kế hợp đồng dữ liệu**, đặc biệt khi có JOIN và aggregation.
+**Separating queries** does not mean mechanically changing `SELECT o` to `SELECT COUNT(o)`. It is a **data contract design step**, especially when `JOIN`s and aggregations are present.
 
-## 3. Kết quả Page có những gì?
+## 3. What Does a Page Result Contain?
 
-Một trang điển hình gồm:
+A typical page contains:
 
 ```json
 {
@@ -101,44 +101,44 @@ Một trang điển hình gồm:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `content`: những phần tử thực tế trong trang.
-- `pageIndex`: số trang, thường bắt đầu từ 0 ở API lập trình.
-- `pageSize`: số phần tử tối đa được yêu cầu mỗi trang.
-- `totalElements`: tổng số phần tử **thỏa filter**, không chỉ số phần tử trong trang hiện tại.
-- `totalPages`: số trang cần để duyệt tất cả phần tử với page size đã chọn.
-- `hasNext`: có trang tiếp theo hay không theo metadata hiện tại.
+- `content`: actual items on the page.
+- `pageIndex`: page number, usually 0-based in backend APIs.
+- `pageSize`: maximum items requested per page.
+- `totalElements`: total items **matching the filter**, not just the count on the current page.
+- `totalPages`: number of pages required to traverse all items at the selected page size.
+- `hasNext`: whether a next page exists per current metadata.
 
-Với `totalElements=5` và `pageSize=2`:
+With `totalElements=5` and `pageSize=2`:
 
 ```text
-Page 0: 2 phần tử
-Page 1: 2 phần tử
-Page 2: 1 phần tử
+Page 0: 2 elements
+Page 1: 2 elements
+Page 2: 1 element
 
 totalPages = ceil(5 / 2) = 3
 ```
 
-### 3.1. Công thức phân trang
+### 3.1. Pagination Formulas
 
-Với page index bắt đầu từ 0:
+With 0-based page index:
 
 ```text
 offset = pageIndex * pageSize
 limit  = pageSize
 ```
 
-Ví dụ page 2 size 20:
+Example page 2, size 20:
 
 ```text
 offset = 2 * 20 = 40
 limit  = 20
 ```
 
-Nếu tổng là 0, tổng số trang thường là 0 theo convention phổ biến. Nếu tổng là 41 và size 20, có 3 trang.
+When total is 0, total pages is typically 0 by convention. When total is 41 and size 20, there are 3 pages.
 
-### 3.2. Tính totalPages trong Java
+### 3.2. Computing totalPages in Java
 
 ```java
 public static long totalPages(long totalElements, int pageSize) {
@@ -150,16 +150,16 @@ public static long totalPages(long totalElements, int pageSize) {
         return 0L;
     }
 
-    // Tránh cộng (pageSize - 1) vào totalElements, có thể overflow.
+    // Avoid adding (pageSize - 1) to totalElements, which could overflow.
     return 1L + (totalElements - 1L) / pageSize;
 }
 ```
 
-`COUNT` trong JPQL thường trả `Long`. Không nên ép tổng số bản ghi thành `int` khi hệ thống có thể vượt `Integer.MAX_VALUE`.
+`COUNT` in JPQL typically returns `Long`. Do not cast total record counts to `int` when a system could exceed `Integer.MAX_VALUE`.
 
-## 4. Mô hình ví dụ xuyên suốt
+## 4. Running Example Model
 
-Ta xây hệ thống bán hàng đơn giản:
+We build a simple sales domain:
 
 ```text
 Customer
@@ -181,7 +181,7 @@ OrderLine
   quantity: int
 ```
 
-### 4.1. Entity Customer
+### 4.1. Customer Entity
 
 ```java
 package demo.domain;
@@ -215,7 +215,7 @@ public class Customer {
 }
 ```
 
-### 4.2. Trạng thái Order
+### 4.2. Order Status
 
 ```java
 package demo.domain;
@@ -227,7 +227,7 @@ public enum OrderStatus {
 }
 ```
 
-### 4.3. Entity PurchaseOrder
+### 4.3. PurchaseOrder Entity
 
 ```java
 package demo.domain;
@@ -285,7 +285,7 @@ public class PurchaseOrder {
 }
 ```
 
-### 4.4. Entity OrderLine
+### 4.4. OrderLine Entity
 
 ```java
 package demo.domain;
@@ -327,9 +327,9 @@ public class OrderLine {
 }
 ```
 
-Mô hình không bật cascade persist; khi tạo dữ liệu phải lưu Customer và Order rồi lưu Line riêng, hoặc bổ sung cascade theo nghiệp vụ. Việc thiếu cascade không làm thay đổi cách viết các truy vấn đọc trong bài.
+The model does not enable cascade persist; when seeding data, persist `Customer` and `Order` before persisting each `Line`, or add cascading per business rules. Omitting cascade does not affect how the read queries in this lesson are written.
 
-### 4.5. Schema minh họa
+### 4.5. Illustrative Schema
 
 ```sql
 CREATE TABLE customers (
@@ -355,25 +355,25 @@ CREATE TABLE order_lines (
 );
 ```
 
-DDL minh họa cho hệ quản trị hỗ trợ cú pháp identity tương ứng. Trong production cần migration, indexes, constraint và data type theo DBMS triển khai.
+Illustrative DDL for a DBMS supporting this identity syntax. In production, adjust migrations, indexes, constraints, and types for your target DBMS.
 
-### 4.6. Dữ liệu mẫu
+### 4.6. Sample Data
 
 | Order ID | Order number | Status | Customer | Lines |
 |---:|---|---|---|---|
 | 1001 | ORD-1001 | PAID | An | A-01, A-02, B-01 |
 | 1002 | ORD-1002 | NEW | An | B-02 |
-| 1003 | ORD-1003 | PAID | Bình | Không có |
+| 1003 | ORD-1003 | PAID | Binh | None |
 | 1004 | ORD-1004 | PAID | Chi | A-03, A-04 |
 | 1005 | ORD-1005 | CANCELLED | Chi | C-01 |
 
-Giả sử `createdAt` tăng theo thứ tự ID để dễ quan sát. Với filter status = PAID, ta có **3 Orders**: 1001, 1003 và 1004. Nếu thêm điều kiện có ít nhất một Line SKU A, chỉ còn **2 Orders**: 1001 và 1004, dù chúng có **4 Lines SKU A**.
+Assume `createdAt` increases with ID for easy reading. Filtering `status = PAID` gives **3 `Orders`**: 1001, 1003, and 1004. Adding a filter for at least one `Line` with SKU starting with `A` leaves **2 `Orders`**: 1001 and 1004, even though they have **4 `Lines` starting with `A`**.
 
 ---
 
-## 5. Truy vấn nội dung trang tối giản
+## 5. Minimal Page Content Query
 
-Yêu cầu: lấy Orders PAID mới nhất, mỗi trang tối đa 2 Orders.
+Requirement: get newest `PAID` `Orders`, at most 2 `Orders` per page.
 
 JPQL:
 
@@ -404,30 +404,30 @@ List<PurchaseOrder> content = em.createQuery(
     .getResultList();
 ```
 
-Trong dữ liệu mẫu, page 0 dự kiến có Orders 1004 và 1003; page 1 có Order 1001.
+In the sample data, page 0 is expected to hold Orders 1004 and 1003; page 1 holds Order 1001.
 
-### 5.1. Giới hạn của đoạn code ngắn
+### 5.1. Limitation of the Short Snippet
 
-`pageIndex * pageSize` được tính bằng `int`. Nếu client gửi những số lớn, phép nhân có thể overflow trước khi gọi JPA. Khi làm ứng dụng thật, validate page size và tính offset bằng `long` trước khi ép sang `int`, như ví dụ service ở phần sau.
+`pageIndex * pageSize` is computed as `int`. If a client passes large numbers, the multiplication can overflow before reaching JPA. In real applications, validate `pageSize` and compute offset as `long` before casting to `int`, as shown in the service example later.
 
-### 5.2. Content query tập trung vào gì?
+### 5.2. What Does the Content Query Focus On?
 
-Content query chịu trách nhiệm:
+The content query is responsible for:
 
-- Chọn đúng entity hoặc DTO.
-- Lọc theo business criteria.
-- Xác định thứ tự rõ ràng.
-- Giới hạn phần tử của trang.
-- Đáp ứng fetch plan đủ dùng.
-- Tránh nhân root rows ngoài ý muốn.
+- Selecting the right entity or DTO.
+- Filtering by business criteria.
+- Defining an explicit order.
+- Limiting page elements.
+- Providing an adequate fetch plan.
+- Avoiding unintended root row multiplication.
 
-Nó **không bắt buộc** phải có chức năng tính `totalElements`. Tổng số cần một phép đếm logic riêng.
+It **does not have to** compute `totalElements`. Total count requires its own logical counting query.
 
 ---
 
-## 6. Truy vấn đếm tối giản
+## 6. Minimal Count Query
 
-Đếm Orders PAID:
+Count `PAID` `Orders`:
 
 ```jpql
 SELECT COUNT(o)
@@ -449,47 +449,47 @@ Long totalElements = em.createQuery(
     .getSingleResult();
 ```
 
-Với dữ liệu mẫu, `totalElements = 3`.
+In the sample data, `totalElements = 3`.
 
-**Chú ý những khác biệt có chủ đích** so với content query:
+**Notice the intentional differences** from the content query:
 
-| Thành phần | Content query | Count query |
+| Component | Content Query | Count Query |
 |---|---|---|
-| `SELECT` | `o` hoặc DTO fields | `COUNT(o)` |
-| `FROM` | Root `PurchaseOrder` | Cùng root |
-| `WHERE` | `o.status = :paid` | Giữ cùng điều kiện |
-| `ORDER BY` | Có, để định nghĩa trang | Không cần |
-| `setFirstResult` | Có | Không |
-| `setMaxResults` | Có | Không |
-| Fetch association | Theo dữ liệu màn hình cần | Không fetch để hiển thị |
-| Giá trị trả | `List<PurchaseOrder>`/DTO | `Long` |
+| `SELECT` | `o` or DTO fields | `COUNT(o)` |
+| `FROM` | Root `PurchaseOrder` | Same root |
+| `WHERE` | `o.status = :paid` | Keep same conditions |
+| `ORDER BY` | Yes, to define page order | Not needed |
+| `setFirstResult` | Yes | No |
+| `setMaxResults` | Yes | No |
+| Fetch associations | Per screen needs | No fetching for display |
+| Return value | `List<PurchaseOrder>`/DTO | `Long` |
 
-Nếu ai đó sao chép toàn bộ content query và chỉ thay từ khóa SELECT, có thể giữ nhiều JOIN hoặc ORDER BY không cần cho count, gây lãng phí hay lỗi cú pháp.
+If someone copies the entire content query and merely swaps the `SELECT` keyword, unnecessary `JOIN`s or `ORDER BY` clauses remain in the count query, causing wasted work or syntax errors.
 
-### 6.1. Vì sao COUNT không cần ORDER BY?
+### 6.1. Why Does COUNT Not Need ORDER BY?
 
-`COUNT` trả về một số. Sắp xếp các Order trước khi đếm không thay đổi kết quả tổng. Trong một số hệ quản trị, `ORDER BY` còn có thể không hợp lệ trong query chỉ trả aggregate scalar, hoặc tạo công việc không cần.
+`COUNT` returns a single number. Sorting `Orders` before counting does not alter the sum. In some DBMSs, `ORDER BY` is invalid in a scalar-only aggregate query or performs wasted work.
 
-### 6.2. Vì sao COUNT không áp dụng LIMIT/OFFSET?
+### 6.2. Why Does COUNT Not Apply LIMIT/OFFSET?
 
-`totalElements` là số phần tử thỏa filter **trong toàn bộ tập**, không phải số phần tử của trang hiện tại.
+`totalElements` is the count of elements matching the filter **across the entire set**, not the elements on the current page.
 
-Nếu bạn đếm chỉ 20 phần tử được phân trang, `totalElements` sẽ luôn tối đa 20 và `totalPages` sai.
+If you count only the 20 paginated elements, `totalElements` will never exceed 20 and `totalPages` will be wrong.
 
-### 6.3. Vì sao COUNT không cần SELECT các thuộc tính DTO?
+### 6.3. Why Does COUNT Not Need to SELECT DTO Attributes?
 
-Để đếm Orders, database không cần trả `orderNumber`, `createdAt` hoặc `customerName` cho Java. Count query có thể ít dữ liệu truyền hơn và kế hoạch thực thi khác với content query.
+To count `Orders`, the database does not need to send `orderNumber`, `createdAt`, or `customerName` to Java. The count query transfers less data and can use a different execution plan from the content query.
 
 ---
 
-## 7. Tách hai query nhưng giữ cùng bộ lọc
+## 7. Separating Two Queries While Preserving Identical Filters
 
-Một hợp đồng trang có hai bất biến:
+A page contract has two invariants:
 
-1. **Content:** chỉ chứa phần tử thuộc tập kết quả theo business filter.
-2. **Count:** là kích thước của **cùng tập logic** đó, tại snapshot quan sát tương ứng.
+1. **Content:** contains only elements belonging to the result set under the business filter.
+2. **Count:** equals the size of that **exact same logical set**, at the observed snapshot.
 
-Giả sử content query lọc theo:
+Suppose the content query filters by:
 
 ```jpql
 WHERE o.status = :paid
@@ -497,9 +497,9 @@ WHERE o.status = :paid
   AND o.customer.id = :customerId
 ```
 
-Count phải áp dụng **tương đương ba điều kiện**, không được vô tình bỏ một điều kiện.
+Count must apply **the equivalent of all three conditions**, never accidentally omitting one.
 
-Sai:
+Wrong:
 
 ```jpql
 SELECT COUNT(o)
@@ -507,9 +507,9 @@ FROM PurchaseOrder o
 WHERE o.status = :paid
 ```
 
-Count này đếm cả đơn của khách khác hoặc trước `fromTime`.
+This counts orders from other customers or before `fromTime`.
 
-Đúng:
+Right:
 
 ```jpql
 SELECT COUNT(o)
@@ -519,43 +519,43 @@ WHERE o.status = :paid
   AND o.customer.id = :customerId
 ```
 
-### 7.1. Cùng semantics không nhất thiết cùng cú pháp
+### 7.1. Same Semantics Does Not Require Identical Syntax
 
-Ví dụ content query có:
+For example, the content query has:
 
 ```jpql
 JOIN o.customer c
 WHERE c.id = :customerId
 ```
 
-Count có thể biểu đạt tương đương:
+Count may express this equivalently:
 
 ```jpql
 WHERE o.customer.id = :customerId
 ```
 
-miễn là semantics đối với optional/null associations, join và bộ lọc đúng như yêu cầu.
+provided the semantics for optional/null associations, joins, and filters remain equivalent.
 
-Đặc biệt với `LEFT JOIN` hoặc một association nullable, đổi JOIN thành path navigation có thể thay đổi tập kết quả. Không “tối ưu” bằng cách bỏ JOIN mà chưa chứng minh hai query tương đương.
+Specifically with `LEFT JOIN` or nullable associations, switching a `JOIN` to path navigation can alter the result set. Never "optimize" by dropping a `JOIN` without proving both queries remain equivalent.
 
-### 7.2. Tenant, soft-delete và phân quyền là bộ lọc bắt buộc
+### 7.2. Tenant, Soft-Delete, and Authorization Are Mandatory Filters
 
-Nếu content query chỉ trả Orders của tenant hiện tại:
+If the content query returns only `Orders` for the current tenant:
 
 ```jpql
 WHERE o.tenantId = :tenantId
   AND o.deleted = false
 ```
 
-count query cũng phải tôn trọng cùng logic đó. Không đúng nếu nội dung trang đã lọc theo quyền nhưng count vẫn đếm dữ liệu của tất cả tenants.
+the count query must respect that exact logic. Filtering content by permissions while letting count total across all tenants is broken.
 
-Sai khác ở count không chỉ gây lỗi giao diện mà còn có thể **rò rỉ sự tồn tại hoặc quy mô dữ liệu** ngoài quyền.
+Count mismatches not only break the UI but can also **leak the existence or scale of unauthorized data**.
 
 ---
 
-## 8. Một DTO trang cho danh sách đọc
+## 8. A Paged DTO for Read Lists
 
-Danh sách thường không cần toàn bộ managed entity. Có thể dùng DTO chỉ chứa cột cần hiển thị.
+Lists usually do not need full managed entities. Use a DTO containing only displayed columns.
 
 ```java
 package demo.dto;
@@ -613,27 +613,27 @@ FROM PurchaseOrder o
 WHERE o.status = :paid
 ```
 
-### 8.1. Vì sao COUNT có thể bỏ JOIN Customer?
+### 8.1. Why Can COUNT Drop the Customer JOIN?
 
-Trong mô hình hiện tại, `PurchaseOrder.customer` là to-one, `optional=false` và database có FK NOT NULL. Content query JOIN Customer chỉ để lấy `displayName`. Nếu tất cả Orders hợp lệ đều có Customer, JOIN này không ảnh hưởng tập root đủ điều kiện khi chỉ lọc theo `o.status`. Vì vậy count không cần JOIN Customer.
+In the current model, `PurchaseOrder.customer` is to-one, `optional=false`, and the DB enforces a `NOT NULL` FK. The content query joins `Customer` only to read `displayName`. Since every valid `Order` has a `Customer`, this `JOIN` does not filter out any roots when filtering solely by `o.status`. Thus count can omit the `Customer` `JOIN`.
 
-Nếu quan hệ optional và content query dùng INNER JOIN loại Orders thiếu Customer, count bỏ JOIN sẽ **không còn tương đương**. Khi đó cần sửa content thành LEFT JOIN nếu nghiệp vụ muốn giữ Orders không Customer, hoặc giữ điều kiện tồn tại Customer trong count.
+If the relation were optional and the content query used an `INNER JOIN` dropping `Orders` without a `Customer`, dropping the `JOIN` in count would **break equivalence**. Either switch content to `LEFT JOIN` if `Orders` without a `Customer` should be kept, or retain the `Customer` existence condition in count.
 
-### 8.2. DTO constructor phải khớp type
+### 8.2. DTO Constructor Must Match Types
 
-`SELECT NEW` cần class/record có constructor phù hợp các đối số `Long`, `String`, `LocalDateTime`, `String`. Không trộn kiểu từ CASE/aggregate gây mismatch, và không dùng primitive cho field có thể NULL nếu constructor không hỗ trợ.
+`SELECT NEW` requires a class/record with a constructor matching arguments `Long`, `String`, `LocalDateTime`, `String`. Do not mix types from `CASE`/aggregates causing mismatches, and do not use primitives for nullable fields if the constructor does not handle them.
 
-### 8.3. Count không tạo entity hoặc DTO
+### 8.3. Count Does Not Instantiate Entities or DTOs
 
-Count query không trả managed `PurchaseOrder` hoặc `OrderListRow`. Nó trả giá trị số `Long`. Việc tách giúp tránh load/thực thể hóa những object không cần cho thống kê tổng.
+The count query returns neither managed `PurchaseOrder` nor `OrderListRow`. It returns a `Long` scalar. Separating them avoids loading/hydrating objects unneeded for computing totals.
 
 ---
 
-## 9. JOIN to-one và JOIN to-many có ảnh hưởng khác nhau
+## 9. To-One JOIN vs To-Many JOIN Have Different Effects
 
-### 9.1. JOIN to-one thường không nhân root
+### 9.1. To-One JOIN Usually Does Not Multiply Roots
 
-`PurchaseOrder.customer` là `@ManyToOne`: một Order chỉ có một Customer. Query:
+`PurchaseOrder.customer` is `@ManyToOne`: each `Order` has one `Customer`. Query:
 
 ```jpql
 SELECT o
@@ -642,7 +642,7 @@ JOIN o.customer c
 WHERE c.displayName LIKE :namePrefix
 ```
 
-trong mô hình quan hệ hợp lệ sẽ có tối đa một hàng ghép với một Order (dù có thể loại Order do không match). Vì vậy count thường có thể là:
+in a valid relational model matches at most one customer row per `Order` (though it may filter out non-matching `Orders`). Therefore count can usually be:
 
 ```jpql
 SELECT COUNT(o)
@@ -651,11 +651,11 @@ JOIN o.customer c
 WHERE c.displayName LIKE :namePrefix
 ```
 
-không cần DISTINCT chỉ vì có JOIN to-one.
+without needing `DISTINCT` just because of the to-one `JOIN`.
 
-### 9.2. JOIN to-many có thể nhân root
+### 9.2. To-Many JOIN Can Multiply Roots
 
-`PurchaseOrder.lines` là `@OneToMany`. Query:
+`PurchaseOrder.lines` is `@OneToMany`. Query:
 
 ```jpql
 SELECT o
@@ -664,9 +664,9 @@ JOIN o.lines l
 WHERE l.sku LIKE :skuPrefix
 ```
 
-Nếu Order#1001 có hai Lines A-01, A-02 cùng match, Order#1001 có thể xuất hiện nhiều lần trong query result list (hoặc SQL rows), dù JPA giữ identity của cùng root instance.
+If Order #1001 has two matching `Lines` `A-01` and `A-02`, Order #1001 may appear multiple times in the query result list (or SQL rows), even though JPA preserves the identity of the same root instance.
 
-### 9.3. Data query DISTINCT root
+### 9.3. Content Query with DISTINCT Root
 
 ```jpql
 SELECT DISTINCT o
@@ -676,35 +676,35 @@ WHERE l.sku LIKE :skuPrefix
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Khi API muốn một Order một lần, `DISTINCT o` diễn đạt mục tiêu duy nhất root.
+When the API wants each `Order` once, `DISTINCT o` expresses root uniqueness.
 
-Nhưng count phải hiểu hạt dữ liệu đó, không chỉ đếm join rows.
+Yet the count must respect that data grain, rather than counting joined rows.
 
 ---
 
-## 10. COUNT(DISTINCT) với JOIN to-many
+## 10. COUNT(DISTINCT) with To-Many JOINs
 
-Dữ liệu mẫu:
+Sample data:
 
 ```text
 Order#1001: A-01, A-02, B-01
 Order#1004: A-03, A-04
 ```
 
-Với prefix `A-%`:
+With prefix `A-%`:
 
 ```text
-JOIN matching rows:
+Matching JOIN rows:
   (Order#1001, A-01)
   (Order#1001, A-02)
   (Order#1004, A-03)
   (Order#1004, A-04)
 
-Số JOIN rows = 4
-Số Order gốc = 2
+JOIN row count = 4
+Root Order count = 2
 ```
 
-Count sai:
+Wrong count:
 
 ```jpql
 SELECT COUNT(o)
@@ -713,9 +713,9 @@ JOIN o.lines l
 WHERE l.sku LIKE :skuPrefix
 ```
 
-Kết quả về mặt logic là 4.
+Logically returns 4.
 
-Count đúng theo Orders:
+Correct count by `Orders`:
 
 ```jpql
 SELECT COUNT(DISTINCT o.id)
@@ -724,20 +724,20 @@ JOIN o.lines l
 WHERE l.sku LIKE :skuPrefix
 ```
 
-Kết quả là 2.
+Returns 2.
 
 ### 10.1. COUNT(o), COUNT(l), COUNT(DISTINCT o.id)
 
-| Biểu thức | Với JOIN Order–Line | Đếm đơn vị nào? |
+| Expression | With Order–Line JOIN | What Unit Is Counted? |
 |---|---|---|
-| `COUNT(o)` | Số dòng JOIN có Order non-null | Có thể lặp root |
-| `COUNT(l)` | Số Line non-null trong các dòng JOIN | Số Lines match |
-| `COUNT(DISTINCT o.id)` | Số Order IDs duy nhất | Số Orders |
-| `COUNT(o)` với EXISTS thay JOIN | Mỗi Order một lần | Số Orders |
+| `COUNT(o)` | Joined rows with non-null `Order` | Can repeat roots |
+| `COUNT(l)` | Non-null `Lines` across joined rows | Matching `Lines` |
+| `COUNT(DISTINCT o.id)` | Unique `Order` IDs | Number of `Orders` |
+| `COUNT(o)` with `EXISTS` instead of `JOIN` | Once per `Order` | Number of `Orders` |
 
-Nếu API trả một row cho mỗi Line, đếm Line là đúng; dùng COUNT DISTINCT Order sẽ **đếm sai hạt dữ liệu**. Hãy chọn công thức theo contract của content query.
+If the API returns one row per `Line`, counting `Lines` is right; using `COUNT DISTINCT Order` would **count the wrong data grain**. Choose the formula matching the content query's contract.
 
-### 10.2. Với LEFT JOIN cũng có bẫy
+### 10.2. LEFT JOIN Has Traps Too
 
 ```jpql
 SELECT COUNT(o)
@@ -745,9 +745,9 @@ FROM PurchaseOrder o
 LEFT JOIN o.lines l
 ```
 
-Một Order có ba Lines có thể xuất hiện ba lần; Order không có Lines vẫn tạo một dòng có `l` NULL và được `COUNT(o)` đếm. Tổng không phải số Orders.
+An `Order` with three `Lines` can appear three times; an `Order` with zero `Lines` still yields one row with `l` `NULL` and gets counted by `COUNT(o)`. The sum is not the number of `Orders`.
 
-Tương phản:
+In contrast:
 
 ```jpql
 SELECT COUNT(l)
@@ -755,19 +755,19 @@ FROM PurchaseOrder o
 LEFT JOIN o.lines l
 ```
 
-không đếm Line NULL, nên trả số Lines ghép được, không phải số Orders.
+does not count `NULL` `Lines`, returning the count of joined `Lines`, not `Orders`.
 
-### 10.3. COUNT DISTINCT có thể đắt hơn COUNT thường
+### 10.3. COUNT DISTINCT Can Be Slower Than Regular COUNT
 
-Để loại trùng IDs, database có thể cần hash/unique/sort trên nhiều joined rows. Với table lớn, đây có thể là cost đáng kể. Nếu chỉ cần điều kiện tồn tại child, `EXISTS` thường giúp truy vấn rõ nghĩa và tránh join multiplication ở mức logic.
+To deduplicate IDs, the database may need hashing/sorting/unique scans across many joined rows. On large tables, this can be costly. When only child existence is checked, `EXISTS` keeps query semantics clear and avoids join multiplication at the logical level.
 
 ---
 
-## 11. EXISTS: lọc root theo child mà không nhân số dòng gốc
+## 11. EXISTS: Filtering Roots by Children Without Multiplying Root Rows
 
-Yêu cầu:
+Requirement:
 
-> Lấy mỗi Order đúng một lần nếu nó có **ít nhất một OrderLine** có SKU bắt đầu bằng `A-`.
+> Retrieve each `Order` once if it has **at least one `OrderLine`** whose SKU starts with `A-`.
 
 Content query:
 
@@ -796,42 +796,42 @@ WHERE EXISTS (
 )
 ```
 
-Ở đây mỗi root `Order` chỉ được xét một lần ở outer query. Một Order có mười Lines match cũng **không nhân root**.
+Here each root `Order` is evaluated once in the outer query. An `Order` with ten matching `Lines` **does not multiply the root**.
 
-### 11.1. Vì sao EXISTS diễn đạt bài toán đúng hơn?
+### 11.1. Why Does EXISTS Express the Problem Better?
 
-`EXISTS` trả TRUE nếu subquery có ít nhất một hàng. Với yêu cầu "có bất kỳ Line match", thông tin quan trọng là sự tồn tại, không phải số lượng Lines.
+`EXISTS` returns `TRUE` when the subquery finds at least one row. For "has any matching `Line`," what matters is existence, not the count of `Lines`.
 
-Đối chiếu:
+Contrast:
 
 ```text
 JOIN + DISTINCT:
-  tạo tập kết quả ghép theo Lines
-  rồi loại duplicate Orders
+  produces joined result set per Line
+  then deduplicates Orders
 
 EXISTS:
-  hỏi từng Order có Line phù hợp hay không
-  không cần trả một hàng cho mỗi Line
+  asks per Order whether a matching Line exists
+  never produces a row per Line
 ```
 
-Database optimizer có thể biến EXISTS thành semi-join hoặc kế hoạch thực thi khác. Không kết luận EXISTS **luôn** nhanh hơn JOIN DISTINCT trên mọi DBMS. Nhưng nó làm **semantics của bộ lọc** dễ đọc và nhất quán với count.
+The database optimizer may transform `EXISTS` into a semi-join or another plan. Do not claim `EXISTS` is **always** faster than `JOIN DISTINCT` on every DBMS. However, it makes **filter semantics** readable and consistent with counting.
 
-### 11.2. Dùng cùng predicate cho data và count
+### 11.2. Use Identical Predicates in Data and Count
 
-Nếu điều kiện là:
+If the condition is:
 
 ```jpql
 l.sku LIKE :skuPrefix
 AND l.quantity >= :minimumQuantity
 ```
 
-cả content và count phải áp dụng hai điều kiện trong cùng EXISTs subquery nếu nghiệp vụ yêu cầu một Line đồng thời thỏa cả hai.
+both content and count must apply both predicates inside the same `EXISTS` subquery if the business requires a single `Line` to satisfy both simultaneously.
 
-Không được viết một query có thêm `quantity`, query kia quên điều kiện này.
+Never put `quantity` in one query and omit it in the other.
 
 ### 11.3. NOT EXISTS
 
-Muốn Order không có bất kỳ Line:
+Finding `Orders` with zero `Lines`:
 
 ```jpql
 SELECT o
@@ -844,7 +844,7 @@ WHERE NOT EXISTS (
 ORDER BY o.id
 ```
 
-Count tương ứng:
+Corresponding count:
 
 ```jpql
 SELECT COUNT(o)
@@ -856,13 +856,13 @@ WHERE NOT EXISTS (
 )
 ```
 
-Không cần JOIN to-many chỉ để biết tập con rỗng.
+No to-many `JOIN` is needed just to check for an empty child set.
 
 ---
 
-## 12. Không sao chép JOIN FETCH vào count query
+## 12. Do Not Copy JOIN FETCH into the Count Query
 
-Một content query cho màn hình chi tiết có thể dùng:
+A detail-screen content query might use:
 
 ```jpql
 SELECT DISTINCT o
@@ -872,9 +872,9 @@ LEFT JOIN FETCH o.lines
 WHERE o.id IN :ids
 ```
 
-Trong đó `JOIN FETCH` là yêu cầu tải association của root entity được chọn.
+Here `JOIN FETCH` instructs loading associations of the selected root entities.
 
-Count query **không được viết theo kiểu**:
+The count query **must not be written as**:
 
 ```jpql
 SELECT COUNT(o)
@@ -882,16 +882,16 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-vì `FETCH` có ý nghĩa gắn với việc tải association của entity gốc trong kết quả; còn `COUNT(o)` chỉ trả một số. Đây có thể là query không hợp lệ hoặc dẫn tới provider error.
+because `FETCH` is tied to populating associations on returned root entities, while `COUNT(o)` returns only a number. This can be an invalid query or trigger a provider error.
 
-Count đơn giản nếu không có điều kiện trên Lines:
+Simple count when there is no filter on `Lines`:
 
 ```jpql
 SELECT COUNT(o)
 FROM PurchaseOrder o
 ```
 
-Count khi lọc root theo Lines:
+Count when filtering roots by `Lines`:
 
 ```jpql
 SELECT COUNT(o)
@@ -904,27 +904,27 @@ WHERE EXISTS (
 )
 ```
 
-### 12.1. Fetch plan là trách nhiệm của content, không phải count
+### 12.1. Fetch Plans Are the Responsibility of Content, Not Count
 
-Content có thể cần:
+Content may require:
 
-- `JOIN FETCH` một association.
+- `JOIN FETCH` for an association.
 - JPA Entity Graph.
 - DTO projection.
-- Các cột của Customer.
-- Dữ liệu child từ query thứ hai.
+- `Customer` columns.
+- Child data from a second query.
 
-Count thường chỉ cần xác định **root nào thỏa filter**; không cần materialize những association để hiển thị.
+Count usually only needs to determine **which roots pass the filter**; it does not materialize display associations.
 
-### 12.2. EAGER mapping vẫn có thể ảnh hưởng performance
+### 12.2. Static EAGER Mappings Can Still Affect Performance
 
-Static association EAGER có thể khiến query trả entities tải thêm dữ liệu. Một count aggregate scalar thông thường không cần dựng đầy đủ entity graph như content. Do đó tách count giúp tránh chi phí mapping/fetch không liên quan, nhưng chi phí chính của count vẫn có thể là scan/joins/filter của DB.
+Static `EAGER` associations can force entity-returning queries to load extra data. A scalar aggregate count typically does not construct full entity graphs like content queries do. Separating count avoids unrelated mapping/fetch overhead, though the core cost of count remains DB scans/joins/filters.
 
 ---
 
-## 13. Collection fetch join cộng pagination: không phải một content query an toàn mặc định
+## 13. Collection Fetch Join + Pagination: Not a Safe Default Content Query
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> page = em.createQuery(
@@ -940,45 +940,45 @@ List<PurchaseOrder> page = em.createQuery(
     .getResultList();
 ```
 
-Một Order có nhiều Lines tạo nhiều SQL rows. Nếu LIMIT/OFFSET áp trực tiếp vào rows, provider có nguy cơ cắt giữa collection của một Order. Các JPA providers có giới hạn/chiến lược khác nhau; Hibernate có thể cảnh báo và áp dụng pagination trong memory hoặc fail-fast theo cấu hình.
+One `Order` with many `Lines` produces multiple SQL rows. If `LIMIT`/`OFFSET` is applied directly to rows, the provider risks cutting a single `Order`'s collection in half. JPA providers have different restrictions/strategies; Hibernate may log a warning and paginate in memory or fail fast depending on configuration.
 
-**Tách count query thôi chưa đủ** nếu content query vẫn paginate một collection fetch join không an toàn.
+**Separating the count query alone is not enough** if the content query still unsafely paginates a collection fetch join.
 
-### 13.1. Hai vấn đề khác nhau
+### 13.1. Two Separate Problems
 
-| Vấn đề | Dấu hiệu | Cách giải quyết |
+| Problem | Symptom | Resolution |
 |---|---|---|
-| Count đếm sai do JOIN to-many | totalElements lớn hơn số root | COUNT DISTINCT hoặc EXISTS |
-| Content paginate collection fetch join | Trang chậm, SQL nhiều rows, warning/in-memory pagination | Page root IDs rồi fetch graph sau |
+| Inflated count from to-many `JOIN` | `totalElements` exceeds root count | `COUNT DISTINCT` or `EXISTS` |
+| Content paginating collection fetch join | Slow page, huge SQL row count, warning/in-memory paging | Page root IDs first, then fetch graph |
 
-Hai lỗi có thể xảy ra cùng lúc. Sửa COUNT DISTINCT không tự sửa việc phân trang collection.
+Both bugs can occur together. Fixing `COUNT DISTINCT` does not automatically fix collection pagination.
 
-### 13.2. Không nên xem DISTINCT là giải pháp toàn diện
+### 13.2. Do Not Treat DISTINCT as a Silver Bullet
 
-`DISTINCT` có thể loại duplicate root ở kết quả, nhưng không làm các hàng `(Order, Line)` khác nhau trở thành cùng một SQL row khi fetch collection; database/provider vẫn phải xử lý dữ liệu children.
+`DISTINCT` can remove duplicate roots from the final result, yet it does not merge distinct `(Order, Line)` rows into one SQL row when fetching a collection; the database/provider still has to process all child rows.
 
 ---
 
-## 14. Ba truy vấn khi muốn page root và tải collection đầy đủ
+## 14. Three Queries When You Need Root Pages with Full Collections
 
-Khi API cần **nội dung root**, **toàn bộ Lines thuộc root trong trang**, và **totalElements**, một thiết kế thường rõ ràng gồm:
+When an API needs **root content**, **all `Lines` belonging to roots on the page**, and **`totalElements`**, a clean design consists of:
 
-1. **Count query:** đếm số roots thỏa filter.
-2. **Page IDs query:** lấy đúng root IDs thuộc trang với thứ tự ổn định.
-3. **Fetch query:** lấy Orders và Lines theo IDs đó, **không áp dụng pagination trên JOIN FETCH collection**.
+1. **Count query:** counts roots matching the filter.
+2. **Page IDs query:** retrieves exact root IDs for the page in deterministic order.
+3. **Fetch query:** loads `Orders` and `Lines` for those IDs, **with no pagination on the collection `JOIN FETCH`**.
 
-Sơ đồ:
+Diagram:
 
 ```text
-FILTER NGHIỆP VỤ
+BUSINESS FILTER
        |
-       +-- COUNT(root) hoặc COUNT DISTINCT(root.id)
+       +-- COUNT(root) or COUNT DISTINCT(root.id)
        |       |
        |       +--> totalElements
        |
        +-- SELECT root.id
-               WHERE cùng filter
-               ORDER BY ổn định
+               WHERE same filters
+               ORDER BY deterministic
                LIMIT/OFFSET
                        |
                        +--> pageIds
@@ -989,7 +989,7 @@ FILTER NGHIỆP VỤ
                      WHERE root.id IN :ids
                                |
                                v
-                    Khôi phục thứ tự pageIds
+                    Restore pageIds order
                                |
                                v
                          content DTO
@@ -1021,9 +1021,9 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ```
 
-Đây là root page query **không nhân rows** vì không JOIN to-many.
+This is a root page query **with no row multiplication** because there is no to-many `JOIN`.
 
-### 14.2. Fetch theo IDs
+### 14.2. Fetch by IDs
 
 ```jpql
 SELECT DISTINCT o
@@ -1051,11 +1051,11 @@ List<PurchaseOrder> fetched = ids.isEmpty()
         .getResultList();
 ```
 
-**Không gọi `setFirstResult` hoặc `setMaxResults` trên fetch query này**. Độ lớn tập roots đã được giới hạn qua `ids`.
+**Never call `setFirstResult` or `setMaxResults` on this fetch query**. The size of the root set is already bounded by `ids`.
 
-### 14.3. Khôi phục thứ tự root
+### 14.3. Restoring Root Order
 
-`WHERE o.id IN :ids` không bảo đảm kết quả trả đúng thứ tự của Java List `ids`. Có thể dùng:
+`WHERE o.id IN :ids` does not guarantee results arrive in the order of the Java `List` `ids`. You can use:
 
 ```java
 Map<Long, PurchaseOrder> byId = new HashMap<>();
@@ -1074,23 +1074,23 @@ for (Long id : ids) {
 }
 ```
 
-Trong code chạy thật cần import `java.util.Map`, `HashMap`, `List`, `ArrayList`.
+In real code, import `java.util.Map`, `HashMap`, `List`, `ArrayList`.
 
-### 14.4. Hai query đọc có thể thấy dữ liệu thay đổi
+### 14.4. Two Read Queries Can Observe Mutated Data
 
-Nếu transaction khác xóa Order sau bước IDs nhưng trước bước fetch, `byId.get(id)` có thể không tìm thấy. Kế hoạch hai bước xử lý tốt **cardinality**, nhưng không tự tạo snapshot bất biến; cần isolation/policy phù hợp nếu API đòi hỏi consistency mạnh.
+If another transaction deletes an `Order` after the IDs step and before the fetch step, `byId.get(id)` may miss it. The two-step plan handles **cardinality** well, yet does not create an immutable snapshot on its own; use appropriate isolation/policies if strong consistency is required.
 
-### 14.5. Page size không nên vô hạn
+### 14.5. Page Size Must Not Be Unbounded
 
-Danh sách `ids` quá dài tạo nhiều bind parameters và graph lớn. Ứng dụng nên giới hạn page size, ví dụ 20–100 tùy use case, metrics và kích thước association, thay vì cho phép client tự yêu cầu hàng chục nghìn root kèm toàn bộ children.
+An excessively long `ids` list generates too many bind parameters and huge graphs. Applications should cap page size, e.g., 20–100 depending on use case, metrics, and association sizes, rather than letting clients request tens of thousands of roots with all their children.
 
 ---
 
-## 15. Một service EntityManager đầy đủ: nội dung DTO và tổng đếm
+## 15. Complete EntityManager Service: DTO Content and Total Count
 
-Ví dụ dưới đây cho danh sách Orders theo trạng thái với DTO đơn giản, **không fetch collection**.
+The example below lists `Orders` by status using a simple DTO, **without fetching collections**.
 
-### 15.1. DTO cho kết quả
+### 15.1. Result DTO
 
 ```java
 package demo.dto;
@@ -1122,7 +1122,7 @@ public record PageResult<T>(
 }
 ```
 
-### 15.2. Service đọc trang
+### 15.2. Page Reading Service
 
 ```java
 package demo.service;
@@ -1156,7 +1156,7 @@ public final class OrderPageQueryService {
             throw new IllegalArgumentException("Offset too large");
         }
 
-        // Truy vấn 1: chỉ đếm Order gốc.
+        // Query 1: count root Orders only.
         Long total = em.createQuery(
             """
             SELECT COUNT(o)
@@ -1167,7 +1167,7 @@ public final class OrderPageQueryService {
             .setParameter("status", status)
             .getSingleResult();
 
-        // Truy vấn 2: chỉ lấy những cột cần hiển thị.
+        // Query 2: fetch only columns needed for display.
         List<OrderListRow> rows = em.createQuery(
             """
             SELECT NEW demo.dto.OrderListRow(
@@ -1193,80 +1193,80 @@ public final class OrderPageQueryService {
 }
 ```
 
-**Giả định quan trọng:** mỗi Order có Customer bắt buộc và hợp lệ, nên JOIN Customer trong content không loại thêm root nào so với count. Nếu mapping cho phép thiếu Customer, phải điều chỉnh cả semantics của content và count.
+**Important assumption:** every `Order` has a required, valid `Customer`, so joining `Customer` in the content query drops no roots compared to count. If the mapping allows missing `Customer`s, adjust both content and count semantics accordingly.
 
-### 15.3. Tại sao code không return sớm khi count bằng 0?
+### 15.3. Why Doesn't the Code Return Early When Count Is 0?
 
-Có thể chọn tối ưu bỏ content query khi `total=0` trong những hệ thống chấp nhận semantics đó. Nhưng nếu có concurrent insert giữa count và content, chạy content có thể cho kết quả khác. Đoạn code chạy hai query một cách nhất quán về cấu trúc, không khẳng định chúng cùng snapshot.
+You can choose to skip the content query when `total=0` in systems that accept those semantics. However, if a concurrent insert occurs between count and content, running content can yield a different result. The snippet executes both queries consistently in structure without claiming they share a snapshot.
 
-Trong production, bạn có thể cân nhắc:
+In production, you might consider:
 
-- Count trước rồi bỏ content nếu tổng 0.
-- Content trước rồi mới count khi cần.
-- Dùng Slice không count.
-- Dùng snapshot transaction/isolation phù hợp.
+- Count first and skip content if total is 0.
+- Content first and count afterward when needed.
+- Using `Slice` without counting.
+- Using an appropriate snapshot transaction/isolation level.
 
-Sự lựa chọn phụ thuộc yêu cầu consistency và hiệu năng.
+The choice depends on consistency and performance requirements.
 
 ---
 
-## 16. Đếm trước hay lấy content trước?
+## 16. Count First or Content First?
 
-Không có thứ tự tuyệt đối đúng cho mọi ứng dụng.
+There is no single universally right order for every application.
 
-### 16.1. Count trước
+### 16.1. Count First
 
 ```text
 COUNT -> CONTENT -> RESPONSE
 ```
 
-Ưu điểm:
+Pros:
 
-- Có thể xác định ngay tổng số.
-- Nếu tổng 0, có thể bỏ content query theo policy.
-- Dễ xây PageResult.
+- Determines total count immediately.
+- If total is 0, content query can be skipped per policy.
+- Easy to construct `PageResult`.
 
-Hạn chế:
+Cons:
 
-- Count rất nặng có thể trì hoãn hiển thị những bản ghi đầu tiên.
-- Dữ liệu có thể thay đổi giữa count và content.
-- Với trang sâu vượt tổng, có thể tối ưu bỏ query content nếu phù hợp.
+- A very heavy count delays fetching the initial records.
+- Data may change between count and content.
+- On deep out-of-range pages, skipping content can be optimized if appropriate.
 
-### 16.2. Content trước
+### 16.2. Content First
 
 ```text
 CONTENT -> COUNT -> RESPONSE
 ```
 
-Ưu điểm:
+Pros:
 
-- Có thể sớm có các phần tử cần trả.
-- Trong một số giao diện, nếu chỉ cần biết có trang sau thì có thể bỏ count hoàn toàn.
-- Framework có thể áp dụng một số tối ưu dựa trên số phần tử đã nhận.
+- Obtains items to return early.
+- In some UIs, if only knowing whether another page exists matters, count can be omitted entirely.
+- Frameworks may optimize away count based on the number of received items.
 
-Hạn chế:
+Cons:
 
-- Nếu cần totalElements chính xác, vẫn phải chạy count.
-- Không thể suy tổng chính xác từ một page đầy nếu chưa biết còn các pages sau.
-- Dữ liệu có thể thay đổi trước khi count.
+- If exact `totalElements` is required, count must still run.
+- You cannot infer exact total from a full page without knowing whether subsequent pages exist.
+- Data may change before count runs.
 
-### 16.3. Đừng tự suy total bằng công thức thiếu cơ sở
+### 16.3. Do Not Infer Total Using Unfounded Formulas
 
-Sai:
+Wrong:
 
 ```java
 long total = pageIndex * pageSize + content.size();
 ```
 
-Công thức này chỉ cho biết một **cận dưới** của số bản ghi theo giả định trang hợp lệ, không phải tổng đầy đủ nếu còn trang tiếp. Trong một số tình huống chắc chắn không còn trang sau (ví dụ kết quả trang cuối không đầy với query/cardinality đúng), có thể suy tổng dưới những điều kiện cụ thể; nhưng không biến suy luận đó thành quy tắc chung.
+This formula only gives a **lower bound** assuming a valid page, not the full total if subsequent pages exist. In specific cases guaranteed to have no further pages (such as a partially filled final page under a query with accurate cardinality), total might be inferred under strict conditions; never turn that into a general rule.
 
-Nếu content query JOIN to-many làm phần tử bị loại trùng sau pagination, ngay cả “page không đầy” cũng không đủ để suy là trang cuối.
+If the content query has a to-many `JOIN` causing elements to be deduplicated after pagination, even a "non-full page" does not prove it is the last page.
 
 ---
 
-## 17. Spring Data JPA: Page<T> và hai truy vấn
+## 17. Spring Data JPA: Page<T> and Two Queries
 
-Spring Data JPA cung cấp `Pageable` và `Page<T>`:
+Spring Data JPA provides `Pageable` and `Page<T>`:
 
 ```java
 Pageable request = PageRequest.of(
@@ -1279,16 +1279,16 @@ Pageable request = PageRequest.of(
 );
 ```
 
-Repository có thể trả:
+A repository can return:
 
 ```java
 Page<PurchaseOrder> page =
     repository.findByStatus(OrderStatus.PAID, request);
 ```
 
-`Page` thường chứa content và total metadata. Spring Data có cơ chế tạo/thực thi count query hoặc tối ưu số lần đếm tùy loại query, kết quả content và phiên bản framework. **Không nên giả định một Page method luôn phát chính xác hai câu SQL trong mọi trường hợp**. Ngoài ra lazy associations có thể gây thêm SQL khi map entity ra response.
+`Page` typically holds content and total metadata. Spring Data has mechanisms to generate/execute the count query or optimize away counting depending on query type, content size, and framework version. **Do not assume a `Page` method always emits exactly two SQL statements in every situation**. Additionally, lazy associations can emit extra SQL when mapping entities to responses.
 
-### 17.1. Derived query đơn giản
+### 17.1. Simple Derived Query
 
 ```java
 public interface PurchaseOrderRepository
@@ -1301,9 +1301,9 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Với derived query đơn giản, Spring Data thường có thể xây content/count tương ứng.
+For simple derived queries, Spring Data can usually build matching content and count queries.
 
-### 17.2. Khi cần @Query tường minh
+### 17.2. When Explicit @Query Is Needed
 
 ```java
 public interface PurchaseOrderRepository
@@ -1328,7 +1328,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Cần import:
+Required imports:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -1338,12 +1338,12 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 ```
 
-Cặp query mô tả rõ:
+The query pair clearly specifies:
 
-- `value`: tập Orders để lấy trang.
-- `countQuery`: tổng Orders thỏa cùng status.
+- `value`: the set of `Orders` for retrieving the page.
+- `countQuery`: total `Orders` matching the same status.
 
-### 17.3. DTO projection với countQuery
+### 17.3. DTO Projection with countQuery
 
 ```java
 @Query(
@@ -1367,28 +1367,28 @@ Page<OrderListRow> findOrderRows(
 );
 ```
 
-`Pageable` cung cấp giới hạn và sort; Java caller nên dùng sort theo các property được ánh xạ và có unique tie-breaker. Với JPQL constructor expression phức tạp, xác minh cách Spring Data áp dụng dynamic sort trên query thực tế, nhất là khi có alias/computed sort.
+`Pageable` supplies limits and sorting; callers should sort by mapped properties with a unique tie-breaker. With complex JPQL constructor expressions, verify how Spring Data applies dynamic sorting on the actual query, especially with aliases or computed sorts.
 
-### 17.4. Khi nào nên khai báo countQuery?
+### 17.4. When Should You Declare countQuery Explicitly?
 
-Nên cân nhắc tường minh khi content query có:
+Consider an explicit `countQuery` whenever the content query has:
 
-- `JOIN` qua collection.
+- Collection `JOIN`s.
 - `DISTINCT`.
 - `GROUP BY`/`HAVING`.
-- Constructor DTO projection phức tạp.
-- `JOIN FETCH` hoặc `@EntityGraph`.
-- Subquery phức tạp.
+- Complex DTO constructor projections.
+- `JOIN FETCH` or `@EntityGraph`.
+- Complex subqueries.
 - Native SQL.
-- Điều kiện quyền/tenant/soft-delete khó tự suy ra.
+- Permission/tenant/soft-delete predicates that are tricky to derive automatically.
 
-Spring Data có khả năng derive count cho nhiều truy vấn, nhưng không nên xem đó là bảo đảm tự động cho mọi JPQL phức tạp.
+Spring Data can derive counts for many queries, yet you should not treat that as an automatic guarantee for complex JPQL.
 
 ---
 
-## 18. Spring Data JPA với EXISTS và countQuery tương ứng
+## 18. Spring Data JPA with EXISTS and Matching countQuery
 
-Truy vấn lọc Orders có ít nhất một Line SKU A:
+Query filtering `Orders` with at least one SKU `A` `Line`:
 
 ```java
 @Query(
@@ -1419,7 +1419,7 @@ Page<PurchaseOrder> findByLineSku(
 );
 ```
 
-Gọi:
+Call:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -1434,11 +1434,11 @@ Page<PurchaseOrder> page =
     repository.findByLineSku("A-%", pageable);
 ```
 
-Với dữ liệu mẫu, tổng Orders thỏa prefix là **2**, không phải 4 Lines.
+With the sample data, total `Orders` matching the prefix is **2**, not 4 `Lines`.
 
-### 18.1. So sánh cách dùng JOIN DISTINCT
+### 18.1. Comparing with JOIN DISTINCT
 
-Nếu content query:
+If the content query is:
 
 ```jpql
 SELECT DISTINCT o
@@ -1447,7 +1447,7 @@ JOIN o.lines l
 WHERE l.sku LIKE :prefix
 ```
 
-count query phù hợp:
+the corresponding count query is:
 
 ```jpql
 SELECT COUNT(DISTINCT o.id)
@@ -1456,43 +1456,43 @@ JOIN o.lines l
 WHERE l.sku LIKE :prefix
 ```
 
-Không dùng `COUNT(o)` với JOIN to-many khi một Order có thể có nhiều Lines match.
+Do not use `COUNT(o)` with a to-many `JOIN` when an `Order` can have multiple matching `Lines`.
 
-### 18.2. COUNT DISTINCT root khác COUNT DISTINCT child
+### 18.2. COUNT DISTINCT Root Differs from COUNT DISTINCT Child
 
-`COUNT(DISTINCT l.id)` đếm số Lines khác nhau. Nếu API Page là Orders, đây vẫn là đơn vị sai. Thay `l.id` bằng `o.id` hoặc dùng EXISTS để đếm root.
+`COUNT(DISTINCT l.id)` counts distinct `Lines`. If the API `Page` is `Orders`, that is still the wrong unit. Replace `l.id` with `o.id` or use `EXISTS` to count roots.
 
 ---
 
-## 19. Page và Slice: không phải giao diện nào cũng cần count
+## 19. Page vs Slice: Not Every UI Needs a Count
 
-Trong Spring Data:
+In Spring Data:
 
-- `Page<T>` cung cấp tổng số phần tử và tổng số trang.
-- `Slice<T>` tập trung vào đoạn kết quả và khả năng còn đoạn tiếp theo, thường **không yêu cầu truy vấn đếm toàn bộ**.
-- `List<T>` với `Pageable` có thể chỉ lấy nội dung, không có tổng metadata.
+- `Page<T>` provides total element count and total page count.
+- `Slice<T>` focuses on a slice of results and whether a next slice exists, usually **requiring no full count query**.
+- `List<T>` with `Pageable` retrieves only content, with no total metadata.
 
-### 19.1. Khi nên dùng Page
+### 19.1. When to Use Page
 
-Giao diện cần:
-
-```text
-Trang 3 / 125
-Tổng cộng 2.489 đơn hàng
-```
-
-Khi đó count có giá trị thật sự, dù có thêm chi phí.
-
-### 19.2. Khi nên dùng Slice
-
-Giao diện “Tải thêm” chỉ cần biết:
+The UI needs:
 
 ```text
-Đã nhận 20 Orders.
-Có thêm không?
+Page 3 / 125
+Total 2,489 orders
 ```
 
-Một chiến lược phổ biến là truy vấn **pageSize + 1** phần tử:
+Here counting delivers real value, even with extra cost.
+
+### 19.2. When to Use Slice
+
+A "Load more" UI only needs to know:
+
+```text
+Received 20 Orders.
+Are there more?
+```
+
+A common strategy is querying **`pageSize + 1`** elements:
 
 ```java
 List<OrderListRow> fetched = query
@@ -1507,9 +1507,9 @@ List<OrderListRow> content = hasNext
     : fetched;
 ```
 
-Đây là chiến lược thường dùng để xác định `hasNext` mà không cần `COUNT(*)`, nhưng chỉ đúng khi query đang trả **đúng một row cho mỗi phần tử logic**. Nếu JOIN to-many gây duplicate root, lấy size+1 SQL rows vẫn có thể đưa ra kết luận sai.
+This commonly determines `hasNext` without `COUNT(*)`, yet is only valid when the query returns **exactly one row per logical element**. If a to-many `JOIN` duplicates roots, fetching `size+1` SQL rows can still give a wrong conclusion.
 
-### 19.3. Ví dụ Spring Slice
+### 19.3. Spring Slice Example
 
 ```java
 Slice<PurchaseOrder> findByStatus(
@@ -1518,15 +1518,15 @@ Slice<PurchaseOrder> findByStatus(
 );
 ```
 
-Spring Data có thể thực thi chiến lược phù hợp để biết `hasNext`. Không kỳ vọng `Slice` có `getTotalElements()` hoặc `getTotalPages()` như `Page`.
+Spring Data executes an appropriate strategy to determine `hasNext`. Do not expect `Slice` to expose `getTotalElements()` or `getTotalPages()` like `Page`.
 
-### 19.4. Vì sao không phải luôn chạy COUNT?
+### 19.4. Why Not Always Run COUNT?
 
-Một count query trên bảng lớn có filter phức tạp và JOIN có thể rất tốn tài nguyên, đặc biệt khi user không cần tổng chính xác. **Không thực hiện công việc chỉ vì framework có API thuận tiện**; chọn contract phù hợp.
+A count query over a large table with complex filters and joins can be very resource-intensive, especially when users do not need an exact total. **Do not do extra work just because a framework API makes it convenient**; choose the matching contract.
 
 ---
 
-## 20. Phân trang trong ứng dụng phải có ORDER BY ổn định
+## 20. Applications Must Paginate with Deterministic ORDER BY
 
 Content query:
 
@@ -1536,42 +1536,42 @@ FROM PurchaseOrder o
 ORDER BY o.createdAt DESC
 ```
 
-nếu nhiều Orders có cùng `createdAt`, thứ tự giữa chúng không xác định đầy đủ. Điều này có thể tạo lặp/thiếu khi đổi page hoặc khi execution plan thay đổi.
+if multiple `Orders` share `createdAt`, their relative order is not fully determined. This can cause duplicates/omissions when switching pages or when execution plans change.
 
-Nên thêm khóa phụ unique:
+Add a unique tie-breaker:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-### 20.1. Count query có cần ORDER BY này không?
+### 20.1. Does the Count Query Need This ORDER BY?
 
-**Không.** Count chỉ trả một số, không cần thứ tự.
+**No.** Count returns a single number and needs no ordering.
 
-Tách hai query cho phép:
+Separating the two queries lets:
 
-- Content giữ `ORDER BY createdAt DESC, id DESC`.
-- Count bỏ `ORDER BY` hoàn toàn.
+- Content keep `ORDER BY createdAt DESC, id DESC`.
+- Count drop `ORDER BY` completely.
 
-### 20.2. Unique sort key không tạo snapshot giữa requests
+### 20.2. Unique Sort Keys Do Not Create Snapshots Between Requests
 
-Nếu có Order mới được chèn ở đầu danh sách giữa lúc tải page 0 và page 1, offset có thể dịch chuyển, khiến một Order xuất hiện ở cả hai trang. Đây là rủi ro của offset pagination với dữ liệu biến động, **khác với sai count query**.
+If a new `Order` is inserted at the top of the list between fetching page 0 and page 1, offsets can shift, causing an `Order` to appear on both pages. This is a risk of offset pagination over mutating data, **distinct from a wrong count query**.
 
-Muốn giảm drift ở các feed liên tục thay đổi, cân nhắc keyset/seek pagination hoặc snapshot policy, tùy yêu cầu.
+To reduce drift on continuously mutating feeds, consider keyset/seek pagination or a snapshot policy depending on requirements.
 
-### 20.3. Count luôn phải tương ứng với bộ lọc, không tương ứng với cursor
+### 20.3. Count Must Match the Filter, Not the Cursor
 
-Với offset Page tổng count là toàn bộ tập thỏa filter. Với keyset cursor API, nhiều thiết kế không trả totalElements; nếu vẫn trả tổng thì cần định nghĩa rõ count là toàn tập theo filter hay chỉ phần còn lại sau cursor. Không trộn hai khái niệm.
+With offset `Page`, total count covers the entire filtered set. With keyset cursor APIs, many designs omit `totalElements`; if you still return a total, define clearly whether count represents the full filtered set or only items remaining after the cursor. Never conflate the two concepts.
 
 ---
 
-## 21. COUNT query với GROUP BY và HAVING
+## 21. COUNT Queries with GROUP BY and HAVING
 
-Đây là trường hợp phức tạp hơn vì content query không còn trả từng root entity mà có thể trả **một nhóm**.
+This is trickier because the content query no longer returns individual root entities, but **groups**.
 
-Ví dụ:
+Example:
 
-> Liệt kê khách hàng cùng số Order đã tạo, chỉ gồm những khách có ít nhất 2 Orders.
+> List customers along with their order count, keeping only customers with at least 2 `Orders`.
 
 Content query:
 
@@ -1587,31 +1587,31 @@ HAVING COUNT(o) >= :minimumOrders
 ORDER BY COUNT(o) DESC, c.id ASC
 ```
 
-Mỗi row ở đây đại diện cho **một Customer group**, không phải một Order.
+Each row here represents **one `Customer` group**, not one `Order`.
 
-### 21.1. Không dùng COUNT(o) đơn giản để đếm số groups
+### 21.1. Do Not Use Simple COUNT(o) to Count Groups
 
-Sai:
+Wrong:
 
 ```jpql
 SELECT COUNT(o)
 FROM PurchaseOrder o
 ```
 
-Câu này đếm tổng số Orders, không đếm số Customers đạt ngưỡng.
+This counts total `Orders`, not `Customers` meeting the threshold.
 
-Sai theo mục đích group count:
+Wrong for group count:
 
 ```jpql
 SELECT COUNT(c)
 FROM Customer c
 ```
 
-Câu này đếm tất cả Customers, kể cả khách không đạt `minimumOrders`.
+This counts all `Customers`, including those failing `minimumOrders`.
 
-### 21.2. Một cách portable: correlated subquery trong WHERE
+### 21.2. A Portable Way: Correlated Subquery in WHERE
 
-Nếu có mapping từ Order về Customer như trên:
+Given the mapping from `Order` to `Customer` above:
 
 ```jpql
 SELECT COUNT(c)
@@ -1623,34 +1623,34 @@ WHERE (
 ) >= :minimumOrders
 ```
 
-Câu này đếm Customers thỏa yêu cầu “có ít nhất minimumOrders Orders”, nhất quán với nhóm mà content query trả.
+This counts `Customers` satisfying "at least `minimumOrders` `Orders`," matching the groups returned by the content query.
 
-**Lưu ý:** JPQL subqueries trong `WHERE` và `HAVING` là công cụ phù hợp; không mặc định dùng một subquery trong `FROM` theo chuẩn JPQL thông thường.
+**Note:** JPQL subqueries in `WHERE` and `HAVING` are valid tools; do not assume subqueries in `FROM` work under standard JPQL.
 
-### 21.3. Count có thể vẫn đắt
+### 21.3. Count May Still Be Expensive
 
-Correlated aggregate cho từng Customer có thể tạo execution plan nặng trên một số DBMS. Optimizer có thể rewrite, nhưng hiệu năng cần đo. Với report phức tạp, một native SQL query đếm các groups qua derived table hoặc một reporting view có thể thích hợp hơn, chấp nhận phụ thuộc DBMS.
+Correlated aggregates per `Customer` can generate heavy execution plans on some DBMSs. The optimizer may rewrite them, yet performance must be measured. For complex reports, a native SQL query counting groups via a derived table or a reporting view may be preferable, accepting DBMS coupling.
 
-### 21.4. Nếu nội dung có nhiều GROUP BY keys
+### 21.4. When Content Has Multiple GROUP BY Keys
 
-Ví dụ nhóm theo `(customer, year)` hoặc `(orderStatus, month)`. Lúc này một Customer có thể tạo nhiều groups. Count phải đếm **các nhóm**, không chỉ COUNT DISTINCT Customer.
+For example, grouping by `(customer, year)` or `(orderStatus, month)`. Now one `Customer` can yield multiple groups. Count must count **the groups**, not merely `COUNT DISTINCT Customer`.
 
-Có thể:
+Options:
 
-- Dùng native SQL với subquery/CTE để đếm số rows của grouped result.
-- Thiết kế bảng tổng hợp/report view.
-- Dùng query riêng mô tả đúng group qualification.
-- Sử dụng cách lấy toàn bộ group keys để đếm chỉ khi tập dữ liệu nhỏ và đã chấp nhận chi phí.
+- Use native SQL with a subquery/CTE to count rows of the grouped result.
+- Design a summary table / report view.
+- Write a dedicated query describing exact group qualification.
+- Fetch all group keys to count in memory only when the dataset is small and the cost is accepted.
 
-Không lấy `getResultList().size()` của toàn bộ report lớn chỉ để giả làm count nếu database có thể làm việc đó hiệu quả hơn.
+Never call `getResultList().size()` over an entire large report just to fake a count when the database can do it efficiently.
 
 ---
 
-## 22. HAVING trong content, WHERE khác hẳn trong count
+## 22. HAVING in Content, Different WHERE in Count
 
-`WHERE` lọc các rows trước khi nhóm. `HAVING` lọc groups sau khi aggregation.
+`WHERE` filters rows before grouping. `HAVING` filters groups after aggregation.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -1661,12 +1661,12 @@ GROUP BY c.id
 HAVING COUNT(o) >= 2
 ```
 
-(`c.active` là thuộc tính giả định trong mô hình mở rộng; entity ví dụ tối giản ở trên chưa khai báo field này.)
+(`c.active` is a hypothetical attribute in an extended model; the minimal entity earlier did not declare this field.)
 
-Count tương ứng phải:
+The matching count must:
 
-1. Chỉ xét Customers active.
-2. Chỉ đếm Customers có ít nhất hai Orders theo cùng điều kiện.
+1. Consider only active `Customers`.
+2. Count only `Customers` having at least two `Orders` under the same conditions.
 
 ```jpql
 SELECT COUNT(c)
@@ -1679,13 +1679,13 @@ WHERE c.active = true
   ) >= 2
 ```
 
-Nếu content nhóm theo cả Customer và một thuộc tính khác, công thức phải được thiết kế lại. Đây không phải công thức tự động cho mọi `GROUP BY`, mà minh họa **chuyển điều kiện trên groups thành điều kiện xác định root/group được đếm**.
+If content groups by both `Customer` and another attribute, redesign the formula. This is not an automatic recipe for every `GROUP BY`, but illustrates **translating group conditions into conditions identifying eligible roots/groups**.
 
 ---
 
-## 23. DISTINCT trong content: count phải giữ ý nghĩa unique
+## 23. DISTINCT in Content: Count Must Preserve Unique Meaning
 
-Một content query:
+A content query:
 
 ```jpql
 SELECT DISTINCT o
@@ -1694,7 +1694,7 @@ JOIN o.lines l
 WHERE l.quantity >= :minQuantity
 ```
 
-trả Orders duy nhất. Count hợp lệ:
+returns unique `Orders`. Valid count:
 
 ```jpql
 SELECT COUNT(DISTINCT o.id)
@@ -1703,7 +1703,7 @@ JOIN o.lines l
 WHERE l.quantity >= :minQuantity
 ```
 
-Nhưng nếu content projection:
+Yet if the content projection is:
 
 ```jpql
 SELECT DISTINCT o.id, l.sku
@@ -1711,25 +1711,25 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ```
 
-thì mỗi tuple `(orderId, sku)` là một phần tử. `COUNT(DISTINCT o.id)` sẽ **không đếm số tuples**.
+then each `(orderId, sku)` tuple is an element. `COUNT(DISTINCT o.id)` will **not count the tuples**.
 
-### 23.1. DISTINCT theo toàn projection
+### 23.1. DISTINCT Applies Across the Full Projection
 
-SQL DISTINCT áp dụng cho toàn bộ các biểu thức trong SELECT. Với DTO có `o.id` và `l.sku`, cùng Order nhưng hai SKU khác nhau vẫn là hai rows.
+SQL `DISTINCT` operates over all expressions in `SELECT`. For a DTO with `o.id` and `l.sku`, the same `Order` with two distinct SKUs still produces two rows.
 
-### 23.2. Nhiều cột DISTINCT có thể khó biểu đạt trong JPQL count
+### 23.2. Multi-Column DISTINCT Can Be Hard to Express in JPQL Count
 
-Một số DBMS hỗ trợ `COUNT(DISTINCT (a,b))` hoặc cách viết riêng; không phải mọi biến thể đều portable qua JPQL. Nếu API phân trang một tập các tổ hợp nhiều cột, cần thiết kế câu count theo nhóm/derived table hoặc giải pháp vendor-specific phù hợp.
+Some DBMSs support `COUNT(DISTINCT (a, b))` or specialized syntax; not every variant is portable across JPQL. If an API paginates multi-column combinations, design the count query using grouping/derived tables or an appropriate vendor-specific solution.
 
-### 23.3. Đừng chọn entity root cho content nếu thực sự muốn tuples
+### 23.3. Do Not Select Root Entities for Content If You Actually Want Tuples
 
-Hãy định nghĩa DTO và key logic rõ ràng. Count phải theo chính đơn vị DTO, không mặc định entity root.
+Define clear DTOs and logical keys. Count must match the DTO grain, not default to the root entity.
 
 ---
 
-## 24. COUNT trên JOIN nhiều collections: nguy cơ nhân hàng
+## 24. COUNT on Multi-Collection JOINs: Risk of Row Multiplication
 
-Giả sử Order có hai collections:
+Suppose an `Order` has two collections:
 
 ```text
 Order#1001:
@@ -1737,7 +1737,7 @@ Order#1001:
   2 Payments
 ```
 
-Một query JOIN cả hai:
+A query joining both:
 
 ```jpql
 SELECT o
@@ -1746,9 +1746,9 @@ JOIN o.lines l
 JOIN o.payments p
 ```
 
-có thể tạo 3 × 2 = 6 dòng cho cùng Order.
+can produce 3 × 2 = 6 rows for the same `Order`.
 
-Khi content chỉ muốn một Order:
+When content only wants each `Order` once:
 
 ```jpql
 SELECT COUNT(DISTINCT o.id)
@@ -1757,15 +1757,15 @@ JOIN o.lines l
 JOIN o.payments p
 ```
 
-có thể đếm root duy nhất, nhưng database vẫn phải thực hiện joins đủ để xác định filter.
+can count unique roots, yet the database still has to execute joins to evaluate filters.
 
-### 24.1. EXISTS cho nhiều điều kiện độc lập
+### 24.1. EXISTS for Multiple Independent Conditions
 
-Nếu business yêu cầu:
+If business rules require:
 
-> Order phải có **ít nhất một Line A** và **ít nhất một Payment thành công**.
+> The `Order` must have **at least one `Line` A** and **at least one successful `Payment`**.
 
-Có thể dùng hai EXISTS:
+You can use two `EXISTS` clauses:
 
 ```jpql
 WHERE EXISTS (
@@ -1782,19 +1782,19 @@ AND EXISTS (
 )
 ```
 
-Đây là ví dụ trên **mô hình mở rộng có entity Payment**. Khi hai điều kiện áp vào hai collections độc lập, dùng hai EXISTS thể hiện logic “có ít nhất một trong mỗi collection” và tránh nhân rows chỉ để lọc root.
+This example uses an **extended model with a `Payment` entity**. When two conditions apply independently to two collections, two `EXISTS` clauses express "at least one in each collection" and avoid multiplying rows just to filter roots.
 
-### 24.2. DISTINCT không sửa mọi aggregate
+### 24.2. DISTINCT Does Not Fix Every Aggregate
 
-Nếu content còn muốn `SUM(p.amount)`, JOIN Lines với Payments có thể làm mỗi payment bị lặp nhiều lần. `COUNT(DISTINCT o.id)` chỉ sửa **count roots**, không tự sửa số tiền bị cộng lặp trong content.
+If content also wants `SUM(p.amount)`, joining `Lines` and `Payments` can repeat every payment multiple times. `COUNT(DISTINCT o.id)` fixes only **root counts**, not over-summed amounts in content.
 
-Cần kiểm soát hạt dữ liệu của từng phép aggregate: aggregate riêng, query riêng, CTE/native SQL, hoặc DTO composition có chủ đích.
+Control the data grain of each aggregate: separate aggregates, separate queries, CTEs/native SQL, or intentional DTO composition.
 
 ---
 
-## 25. LEFT JOIN và điều kiện lọc: count rất dễ khác content
+## 25. LEFT JOIN and Filter Predicates: Count Very Easily Diverges from Content
 
-Một câu thường gặp:
+A common query:
 
 ```jpql
 SELECT o
@@ -1803,18 +1803,18 @@ LEFT JOIN o.lines l
 WHERE l.sku LIKE :prefix
 ```
 
-Mặc dù có LEFT JOIN, predicate ở WHERE với `l.sku` sẽ loại các rows mà `l` NULL. Vì vậy Orders không có Line phù hợp không xuất hiện.
+Despite the `LEFT JOIN`, the `WHERE` predicate on `l.sku` eliminates rows where `l` is `NULL`. Thus `Orders` without matching `Lines` do not appear.
 
-Nếu count query bỏ JOIN:
+If the count query drops the `JOIN`:
 
 ```jpql
 SELECT COUNT(o)
 FROM PurchaseOrder o
 ```
 
-nó đếm cả Orders không thỏa prefix, sai semantics.
+it counts `Orders` failing the prefix too, breaking semantics.
 
-### 25.1. Dùng EXISTS nếu chỉ cần những Orders có Line match
+### 25.1. Use EXISTS When Only Orders with Matching Lines Are Needed
 
 Content:
 
@@ -1829,11 +1829,11 @@ WHERE EXISTS (
 )
 ```
 
-Count cùng EXISTS.
+Count uses the same `EXISTS`.
 
-### 25.2. Nếu muốn giữ Orders không có child
+### 25.2. If You Want to Keep Orders Without Children
 
-Có thể dùng `LEFT JOIN` với điều kiện ở `ON` tùy use case:
+You can use `LEFT JOIN` with the condition in `ON` depending on the use case:
 
 ```jpql
 SELECT o, l
@@ -1841,53 +1841,53 @@ FROM PurchaseOrder o
 LEFT JOIN o.lines l ON l.sku LIKE :prefix
 ```
 
-Nhưng query trả **pairs (Order, Line)** và có thể có nhiều rows/Order. Không dùng cách này như root pagination mặc định nếu Order có nhiều Lines match.
+However, this returns **`(Order, Line)` pairs** and can yield multiple rows per `Order`. Do not use this as default root pagination when an `Order` can match multiple `Lines`.
 
-### 25.3. Khác biệt null và optional association
+### 25.3. Nulls and Optional Associations
 
-Khi viết lại count từ content, đừng tự ý đổi `LEFT JOIN` sang `JOIN` hoặc bỏ một join optional mà chưa xem nó có loại roots hay không. Tập phần tử logic của hai query phải nhất quán.
+When rewriting count from content, never arbitrarily switch `LEFT JOIN` to `JOIN` or drop an optional join without verifying whether it drops roots. The logical set of elements in both queries must stay aligned.
 
 ---
 
-## 26. Count query với điều kiện tìm kiếm tùy chọn
+## 26. Count Queries with Optional Search Conditions
 
-API có thể nhận:
+An API may accept:
 
 ```text
-status: PAID hoặc null (không lọc)
-customerNamePrefix: String hoặc null
-createdFrom: LocalDateTime hoặc null
-skuPrefix: String hoặc null
+status: PAID or null (no filter)
+customerNamePrefix: String or null
+createdFrom: LocalDateTime or null
+skuPrefix: String or null
 ```
 
-Một cách biểu diễn trong JPQL là:
+One JPQL pattern is:
 
 ```jpql
 WHERE (:status IS NULL OR o.status = :status)
   AND (:createdFrom IS NULL OR o.createdAt >= :createdFrom)
 ```
 
-Nhưng với nhiều điều kiện, công thức “tham số null hoặc predicate” có thể khiến query khó tối ưu. Khi optional conditions nhiều và có JOIN/EXISTS, thường nên tạo dynamic predicates nhất quán bằng Criteria API, Specification hoặc một query builder.
+Yet with many parameters, the "null parameter or predicate" pattern can hinder query optimization. When optional conditions grow alongside `JOIN`/`EXISTS`, building dynamic predicates cleanly via Criteria API, `Specification`, or a query builder is usually preferable.
 
-### 26.1. Không chỉ copy-paste chuỗi WHERE rồi sửa tay
+### 26.1. Do Not Just Copy-Paste Long WHERE Strings and Edit Manually
 
-Nếu content query và count query mỗi nơi có một chuỗi WHERE dài, một thay đổi yêu cầu có thể được cập nhật một nơi mà quên nơi kia.
+If content and count queries each maintain separate long `WHERE` strings, a requirement change often updates one and misses the other.
 
-Có thể tập trung business predicates ở một function dựng query, rồi dùng lại logic cho hai root contexts.
+Centralize business predicates in a builder function and apply the same logic to both root contexts.
 
-### 26.2. Đừng tái sử dụng Predicate object giữa hai CriteriaQuery roots
+### 26.2. Do Not Share Predicate Objects Across Two CriteriaQuery Roots
 
-Trong Criteria API, `Predicate` thường gắn với `Root`/`Join` của query cụ thể. Không nên tạo predicate từ data query rồi gắn nguyên object đó vào count query với root khác.
+In the Criteria API, `Predicate`s are tied to a specific query's `Root`/`Join`. Never build predicates from the data query and attach those same objects to the count query's root.
 
-Hãy tái sử dụng **logic xây predicate**, tạo predicate riêng cho root của mỗi query.
+Reuse the **predicate-building logic**, creating fresh predicates per query's root.
 
 ---
 
-## 27. Criteria API: dựng content và count với cùng filter logic
+## 27. Criteria API: Building Content and Count with Shared Filter Logic
 
-Giả sử muốn filter Orders theo status và thời điểm tạo.
+Suppose we filter `Orders` by `status` and creation timestamp.
 
-Hàm helper nhận đúng Root và CriteriaBuilder:
+Helper taking the appropriate `Root` and `CriteriaBuilder`:
 
 ```java
 private static Predicate[] predicates(
@@ -1925,7 +1925,7 @@ import java.util.ArrayList;
 import java.util.List;
 ```
 
-### 27.1. Content query
+### 27.1. Content Query
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1952,7 +1952,7 @@ List<PurchaseOrder> content =
         .getResultList();
 ```
 
-### 27.2. Count query
+### 27.2. Count Query
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -1970,44 +1970,44 @@ Long total = em.createQuery(countQuery)
     .getSingleResult();
 ```
 
-### 27.3. Vì sao cách này tốt?
+### 27.3. Why Is This Clean?
 
-- Cùng business filter logic.
-- Hai Criteria roots khác nhau được xây riêng.
-- Count không cần ORDER BY.
-- Nếu content bổ sung fetch association chỉ để hiển thị, count không tự kéo theo fetch.
-- Có thể mở rộng với `cb.exists(subquery)` cho child filter.
+- Shared business filter logic.
+- Two separate Criteria roots constructed independently.
+- Count has no `ORDER BY`.
+- If content adds a display-only association fetch, count does not inherit it.
+- Easily extensible with `cb.exists(subquery)` for child filters.
 
-### 27.4. Cảnh giác khi helper tự thêm JOIN
+### 27.4. Watch Out When the Helper Adds JOINs
 
-Nếu helper tạo JOIN to-many cho filter, count vẫn có thể cần `cb.countDistinct(countRoot.get("id"))` hoặc nên rewrite bằng EXISTS. Không phải cứ dùng lại predicate là count tự đúng.
+If the helper creates a to-many `JOIN` for filtering, count may still need `cb.countDistinct(countRoot.get("id"))` or should be rewritten with `EXISTS`. Reusing predicates alone does not make count automatically accurate.
 
 ---
 
-## 28. Spring Data Specification và count
+## 28. Spring Data Specifications and Count
 
-Spring Data JPA `Specification<T>` có thể giúp tái sử dụng điều kiện truy vấn. Tuy nhiên, một specification vừa tạo predicates vừa **gọi root.fetch(...)** hay sửa `query.orderBy(...)` có thể gây vấn đề khi framework dùng nó cho count.
+Spring Data JPA `Specification<T>` helps reuse query predicates. However, a specification that both builds predicates and **calls `root.fetch(...)`** or mutates `query.orderBy(...)` can break when the framework invokes it for count.
 
-Ví dụ về cách suy nghĩ:
+Mental model:
 
 ```text
-Specification phục vụ filter:
+Specification for filtering:
    status == PAID
    createdAt >= fromTime
    tenantId == currentTenant
    EXISTS Line SKU prefix
 
 Content query:
-   dùng filter + sort + fetch plan/DTO
+   uses filter + sort + fetch plan/DTO
 
 Count query:
-   dùng filter + count root
-   không dùng fetch association chỉ phục vụ hiển thị
+   uses filter + count root
+   omits display-only fetch associations
 ```
 
-### 28.1. Không đặt fetch join bừa bãi trong Specification chung
+### 28.1. Do Not Put Unchecked Fetch Joins in Shared Specifications
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 return (root, query, cb) -> {
@@ -2016,21 +2016,21 @@ return (root, query, cb) -> {
 };
 ```
 
-Nếu specification được dùng để dựng count query, `fetch` có thể khiến count query không hợp lệ. Một số code cố kiểm tra `query.getResultType()` rồi bỏ fetch khi là Long; cách này phụ thuộc implementation/lifecycle và dễ trở nên khó bảo trì.
+When the specification is used to build the count query, `fetch` can render the count query invalid. Some code checks `query.getResultType()` and skips `fetch` when it is `Long`; this couples tightly to implementation/lifecycle and becomes brittle to maintain.
 
-Tốt hơn là tách rõ **filter specification** và **fetch plan của data query**, dùng entity graph/projection hoặc custom query khi cần.
+It is cleaner to separate **filter specifications** from **data query fetch plans**, using entity graphs, projections, or custom queries when needed.
 
-### 28.2. Count specification riêng
+### 28.2. Separate Count Specification
 
-Một số phiên bản Spring Data JPA cung cấp API cho phép dùng count specification khác content specification. Nếu lựa chọn đó được dùng, hai specification phải vẫn tương đương về **bộ lọc**, dù khác fetch/joins phục vụ tính toán.
+Some Spring Data JPA versions provide APIs allowing a different count specification from the content specification. If used, both specifications must remain equivalent on **filters**, even if they differ in fetches/joins used for projection.
 
-Tên và overload API có thể thay đổi theo phiên bản Spring Data đang dùng; hãy kiểm tra tài liệu version của dự án trước khi áp dụng.
+API names and overloads vary across Spring Data versions; consult your project's version documentation before adopting them.
 
 ---
 
-## 29. Native SQL: content và count phải có contract rõ
+## 29. Native SQL: Content and Count Must Have Clear Contracts
 
-Trong Spring Data JPA, có thể khai báo native query với `countQuery` riêng.
+In Spring Data JPA, native queries can declare a separate `countQuery`.
 
 ```java
 @Query(
@@ -2053,11 +2053,11 @@ Page<OrderNativeView> findNativePage(
 );
 ```
 
-`OrderNativeView` ở đây là interface projection giả định với getters/aliases tương ứng; đoạn code minh họa cấu trúc native `value/countQuery`, không phải một repository hoàn chỉnh có đầy đủ projection đã định nghĩa.
+`OrderNativeView` here is a placeholder interface projection with matching getters/aliases; the snippet illustrates native `value`/`countQuery` structure, not a complete repository with defined projections.
 
-### 29.1. Native SQL có thể hữu ích cho count nhóm
+### 29.1. Native SQL Can Help with Grouped Counts
 
-Nếu content query là grouped report:
+If the content query is a grouped report:
 
 ```sql
 SELECT
@@ -2071,7 +2071,7 @@ ORDER BY year_bucket DESC, o.customer_id ASC
 LIMIT ? OFFSET ?;
 ```
 
-Một count query dạng derived table:
+A derived-table count query:
 
 ```sql
 SELECT COUNT(*)
@@ -2085,71 +2085,71 @@ FROM (
 ) grouped_rows;
 ```
 
-sẽ đếm **số groups**, không đếm Orders.
+counts **the number of groups**, not `Orders`.
 
-Nhưng cú pháp năm, derived tables và pagination khác giữa DBMS, nên đây là SQL minh họa, không phải portable JPQL. Nếu cần báo cáo lớn, có thể cân nhắc reporting view hoặc materialized aggregation theo nền tảng.
+However, year extraction syntax, derived tables, and pagination differ across DBMSs, so this is illustrative SQL, not portable JPQL. For large reports, consider reporting views or materialized aggregations suited to your platform.
 
-### 29.2. Không ghép input vào SQL
+### 29.2. Never Concatenate Raw Input into SQL
 
-Dù dùng JPQL hay native query, hãy bind parameters. Không tạo `WHERE status = '...userInput...'` bằng nối chuỗi trực tiếp.
+Whether using JPQL or native queries, bind parameters. Never construct `WHERE status = '...userInput...'` via string concatenation.
 
 ---
 
-## 30. Tại sao count query có thể chậm hơn content query?
+## 30. Why Can a Count Query Be Slower Than a Content Query?
 
-Nhiều người kỳ vọng `COUNT(*)` luôn nhẹ. Thực tế:
+Many assume `COUNT(*)` is always lightweight. In practice:
 
-- Content query với `LIMIT 20` có thể dừng sau khi tìm đủ 20 phần tử theo index.
-- Count query phải xác định **tổng số phần tử thỏa filter**, có thể phải xét rất nhiều rows.
-- Với `COUNT(DISTINCT)`, database phải loại duplicate keys.
-- Với `EXISTS`/subquery phức tạp, optimizer có thể phải duyệt nhiều index/table.
-- Với điều kiện tìm kiếm text không hỗ trợ index hiệu quả, count có thể tốn gần bằng scan toàn bộ vùng dữ liệu.
-- Với phân quyền/tenant filter phức tạp, count phải thực hiện nhiều phép điều kiện.
-- Với transaction isolation hoặc concurrent writes, database có thể chịu thêm chi phí MVCC/locking tùy hệ quản trị.
+- The content query with `LIMIT 20` can stop early after finding 20 matching items via an index.
+- The count query must determine **the exact total matching the filter**, potentially examining huge numbers of rows.
+- With `COUNT(DISTINCT)`, the database must deduplicate keys.
+- With complex `EXISTS`/subqueries, the optimizer may traverse multiple indexes/tables.
+- With text search conditions lacking effective index support, count can cost nearly a full scan of the data range.
+- With complex permission/tenant predicates, count must evaluate extra conditions.
+- Under transaction isolation or concurrent writes, the database may incur MVCC/locking overhead depending on engine.
 
-### 30.1. Một ví dụ quan sát
+### 30.1. An Observed Example
 
 ```text
 CONTENT:
   ORDER BY created_at DESC
   LIMIT 20
-  -> có thể dùng index và lấy sớm 20 roots
+  -> can use index and stop early after 20 roots
 
 COUNT:
   WHERE status='PAID'
-  -> phải biết toàn bộ số Orders PAID
-  -> có thể quét nhiều index entries/rows
+  -> must know total count of all PAID Orders
+  -> may scan many index entries/rows
 ```
 
-Đây chỉ là khả năng tối ưu, không phải kết luận cố định cho mọi DBMS.
+This is an optimization possibility, not a fixed rule across all DBMSs.
 
-### 30.2. Count có thể trở thành bottleneck của API
+### 30.2. Count Can Become the API Bottleneck
 
-Một endpoint trả 20 DTO nhỏ có thể tốn 50 ms để lấy content nhưng 900 ms để count. Khi đó, tổng thời gian API bị chi phối bởi count, dù người dùng chỉ cần trang đầu.
+An endpoint returning 20 small DTOs might take 50 ms for content yet 900 ms for count. Total API latency becomes dominated by count, even when the user only asked for page one.
 
-### 30.3. Không tối ưu mù quáng bằng cách bỏ filter
+### 30.3. Do Not Blindly Optimize by Dropping Filters
 
-Count nhanh hơn nhưng bỏ `status`, `tenantId` hoặc một điều kiện nghiệp vụ sẽ **không còn đúng**. Các tối ưu hợp lệ phải giữ semantics hoặc thay đổi API contract rõ ràng.
+A faster count that drops `status`, `tenantId`, or a business condition is **wrong**. Valid optimizations must preserve semantics or explicitly revise the API contract.
 
 ---
 
-## 31. Tối ưu count query theo nhu cầu thật
+## 31. Optimizing Count Queries Based on Actual Needs
 
-### 31.1. Bỏ JOIN chỉ phục vụ projection
+### 31.1. Drop Display-Only Projection JOINs
 
-Nếu data query JOIN Customer chỉ để hiển thị tên và quan hệ là bắt buộc, count có thể chỉ cần Order root và business filters.
+If the data query joins `Customer` solely to display the name and the relation is mandatory, count may need only the `Order` root and business filters.
 
-### 31.2. Thay JOIN to-many bằng EXISTS
+### 31.2. Replace To-Many JOIN with EXISTS
 
-Nếu query chỉ cần xác định root có child match, EXISTS có thể tránh duplicate join rows và không cần COUNT DISTINCT.
+If the query only checks whether a root has matching children, `EXISTS` avoids duplicate joined rows and removes the need for `COUNT DISTINCT`.
 
-### 31.3. Không giữ ORDER BY trong count
+### 31.3. Omit ORDER BY from Count
 
-Thứ tự không ảnh hưởng một số tổng.
+Order does not affect totals.
 
-### 31.4. Dùng index thích hợp
+### 31.4. Use Appropriate Indexes
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX idx_orders_status_created_id
@@ -2159,126 +2159,126 @@ CREATE INDEX idx_lines_order_sku
 ON order_lines(order_id, sku);
 ```
 
-Index có thể phục vụ lọc/sort hoặc EXISTS, nhưng hiệu quả phụ thuộc thứ tự cột, distribution, pattern LIKE, DBMS optimizer và workload. Với `LIKE '%text%'`, index B-tree thường không giúp theo cách giống prefix search.
+Indexes can assist filtering, sorting, or `EXISTS`, though effectiveness depends on column order, distribution, `LIKE` patterns, DBMS optimizer, and workload. With `LIKE '%text%'`, B-tree indexes generally cannot help the way prefix searches do.
 
-### 31.5. Xem query plan
+### 31.5. Inspect Query Plans
 
-Đo trên DB thật bằng `EXPLAIN`/execution plan tương ứng, chú ý:
+Measure on the real DB using `EXPLAIN`/execution plans, checking:
 
-- Scan loại nào.
-- Số rows đọc và rows trả.
-- Sort/hash/temp space.
+- Scan types.
+- Rows read vs rows returned.
+- Sorts/hashes/temp space.
 - Join order.
 - Cardinality estimates.
-- Thời gian database và network.
+- Database and network time.
 - Cache hit rate.
-- Số lần gọi query mỗi request.
+- Query count per request.
 
-### 31.6. Bỏ total count nếu UI không dùng
+### 31.6. Omit Total Count When the UI Does Not Use It
 
-Nếu giao diện chỉ cần “Load more”, hãy cân nhắc `Slice` hoặc cursor. Không cần trả totalElements bằng 0 như một giá trị giả; hãy định nghĩa response schema riêng không có trường total nếu không tính.
-
----
-
-## 32. “Đếm xấp xỉ” có thay được count chính xác?
-
-Một số database cung cấp số rows ước lượng từ thống kê hoặc metadata. Tuy nhiên, số đó thường **không phản ánh chính xác** mọi filter JOIN/tenant/permission.
-
-Nếu ứng dụng dùng số xấp xỉ:
-
-- Nói rõ đó là estimate.
-- Không đưa vào `Page.totalElements` như thể chính xác nếu contract không cho phép.
-- Không dùng estimate cho logic nghiệp vụ, billing hoặc kiểm tra quyền.
-- Đặt TTL/caching policy và thống nhất cách cập nhật.
-
-Nếu muốn total chính xác, dùng count đúng filter ở snapshot hợp lý. Nếu chỉ cần hiển thị “khoảng 1 triệu bản ghi”, hãy thiết kế một API contract khác với count estimate.
-
-### 32.1. Cached count
-
-Với tập dữ liệu ít thay đổi hoặc dashboard không yêu cầu real-time, có thể cache count theo filter phổ biến. Nhưng cache key phải bao gồm tenant/role/status/date filters tương ứng; invalidation và stale-data tolerance phải được định nghĩa.
-
-### 32.2. Không cache count toàn hệ thống rồi dùng cho mọi filter
-
-Một số nguyên tổng tất cả Orders không thể dùng làm totalElements cho query riêng Orders của Customer hoặc tenant. Đó là sai semantics.
+If the UI only needs "Load more," consider `Slice` or cursors. Do not return `totalElements` as a fake 0; define a separate response schema without a total field when not computed.
 
 ---
 
-## 33. Hai truy vấn không tự bảo đảm snapshot nhất quán
+## 32. Can "Approximate Counts" Replace Exact Counts?
 
-Giả sử count chạy tại thời điểm T1:
+Some databases expose estimated row counts from statistics or metadata. However, those estimates usually **fail to reflect exact filter, `JOIN`, tenant, and permission predicates**.
+
+If an application uses approximations:
+
+- State explicitly that it is an estimate.
+- Do not populate `Page.totalElements` as if exact unless the contract explicitly permits it.
+- Do not use estimates for business logic, billing, or access checks.
+- Define TTL/caching policies and update mechanisms.
+
+When exact totals are required, run a properly filtered count in an appropriate snapshot. When only "roughly 1 million records" is needed, design a distinct API contract for estimated counts.
+
+### 32.1. Cached Counts
+
+For slowly changing datasets or dashboards not needing real-time counts, you can cache counts per common filter. Ensure cache keys include tenant/role/status/date filters; define invalidation and stale-data tolerance.
+
+### 32.2. Never Cache a System-Wide Count and Reuse It Across Filters
+
+A single total across all `Orders` cannot serve as `totalElements` for queries filtered by `Customer` or tenant. That violates semantics.
+
+---
+
+## 33. Two Queries Do Not Automatically Guarantee a Consistent Snapshot
+
+Suppose count runs at T1:
 
 ```text
 COUNT(PAID Orders) = 100
 ```
 
-Giữa T1 và T2, transaction khác commit một Order PAID mới.
+Between T1 and T2, another transaction commits a new `PAID` `Order`.
 
-Content query chạy tại T2:
+Content query runs at T2:
 
 ```text
 SELECT PAID Orders ORDER BY ... LIMIT 20
 ```
 
-Nó có thể nhìn thấy Order mới. Khi đó `content` và `totalElements` phản ánh hai thời điểm khác nhau.
+It may see the new `Order`. Now `content` and `totalElements` reflect two different points in time.
 
-### 33.1. Khi nào vấn đề này chấp nhận được?
+### 33.1. When Is This Acceptable?
 
-Với danh sách tìm kiếm bình thường, một mức chênh lệch nhỏ giữa total và content có thể được chấp nhận. Giao diện thường phải xử lý dữ liệu liên tục thay đổi, đặc biệt khi người dùng chuyển trang sau vài giây.
+For ordinary search lists, minor drift between total and content is usually acceptable. UIs naturally handle continuously changing data, especially as users click to the next page seconds later.
 
-### 33.2. Khi nào cần nhất quán mạnh?
+### 33.2. When Is Strong Consistency Required?
 
-Ví dụ:
+Examples:
 
-- Xuất báo cáo kiểm toán tại một thời điểm.
-- Duyệt batch chính xác một tập đối tượng.
-- Tạo snapshot nghiệp vụ để đối soát.
-- Một workflow cần bảo đảm count và content cùng tập records.
+- Exporting point-in-time audit reports.
+- Batch processing an exact object set.
+- Generating business reconciliation snapshots.
+- Workflows requiring count and content over the exact same record set.
 
-Khi đó, có thể dùng transaction isolation có snapshot phù hợp, snapshot marker, report job, hoặc lưu danh sách IDs tại một thời điểm.
+Here, use transaction isolation with suitable snapshots, snapshot markers, report jobs, or persist a list of IDs at a point in time.
 
-### 33.3. @Transactional(readOnly=true) không đồng nghĩa snapshot cố định
+### 33.3. @Transactional(readOnly=true) Does Not Mean Fixed Snapshot
 
-Spring `@Transactional(readOnly = true)` cung cấp transaction boundary và hint read-only, nhưng **không tự đặt isolation level thành snapshot/serializable**. Ở các database dùng `READ COMMITTED`, hai statements trong cùng transaction vẫn có thể nhìn thấy các committed changes khác nhau tùy DBMS.
+Spring `@Transactional(readOnly = true)` provides a transaction boundary and read-only hint, yet **does not automatically set isolation to snapshot/serializable**. On databases defaulting to `READ COMMITTED`, two statements inside the same transaction can still see different committed changes depending on the DBMS.
 
-Muốn bảo đảm snapshot, cần hiểu isolation cụ thể và cách database triển khai MVCC/locking.
+To guarantee snapshots, understand your database's specific isolation levels and MVCC/locking behavior.
 
-### 33.4. Count và content không nên được dùng để điều khiển cập nhật quan trọng
+### 33.4. Count and Content Should Not Drive Critical Mutations
 
-`totalElements=10` không có nghĩa sẽ vẫn có chính xác 10 rows khi transaction ghi bắt đầu. Với logic nghiệp vụ đòi hỏi tính nguyên tử, cần constraint/lock/transaction và kiểm tra tại thời điểm ghi, không dựa vào metadata của trang đọc.
+`totalElements=10` does not mean exactly 10 rows remain when a write transaction starts. For business logic needing atomicity, rely on constraints, locks, transactions, and checks at write time rather than metadata from a read page.
 
 ---
 
-## 34. Offset pagination và lặp bản ghi giữa các request
+## 34. Offset Pagination and Duplicate Records Across Requests
 
-Ngay cả khi count và content được viết chính xác, offset pagination trên dữ liệu thay đổi vẫn có rủi ro.
+Even when both count and content are written accurately, offset pagination over mutating data carries risks.
 
-Giả sử:
+Suppose:
 
 ```text
-Lúc T1:
+At T1:
 Orders: [105, 104, 103, 102, 101]
 Page 0 size 2: [105, 104]
 ```
 
-Một Order mới #106 được chèn ở đầu trước khi client tải page 1.
+A new Order #106 is inserted at the top before the client loads page 1.
 
 ```text
-Lúc T2:
+At T2:
 Orders: [106, 105, 104, 103, 102, 101]
 Page 1 OFFSET 2: [104, 103]
 ```
 
-Order#104 lặp lại giữa hai trang. Đây **không phải lỗi count query**. Nó là một hệ quả của phân trang dựa trên vị trí khi tập dữ liệu biến động.
+Order #104 repeats across both pages. This is **not a count query bug**. It is an inherent consequence of position-based pagination over a mutating set.
 
-### 34.1. Keyset/seek pagination
+### 34.1. Keyset/Seek Pagination
 
-Với thứ tự:
+With order:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-có thể lấy trang tiếp theo sau một cursor `(lastCreatedAt,lastId)`:
+you can fetch the next page after cursor `(lastCreatedAt, lastId)`:
 
 ```jpql
 SELECT o
@@ -2294,15 +2294,15 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Dùng `setMaxResults(pageSize + 1)` nếu cần xác định hasNext mà không chạy count.
+Use `setMaxResults(pageSize + 1)` to determine `hasNext` without running a count.
 
-### 34.2. Keyset không giải quyết mọi concurrency
+### 34.2. Keyset Does Not Solve All Concurrency Issues
 
-Nếu sort keys bị cập nhật, một record vẫn có thể dịch chuyển giữa các lượt. Cursor cũng cần định nghĩa chính sách với NULL sort keys, nhiều chiều ASC/DESC và filter thay đổi. Khi yêu cầu snapshot bất biến, cần giải pháp snapshot riêng.
+If sort keys mutate, a record can still shift between fetches. Cursors also require policies for `NULL` sort keys, mixed `ASC`/`DESC` directions, and filter changes. When immutable snapshots are required, use a dedicated snapshot mechanism.
 
-### 34.3. Count và keyset có thể không cần đi cùng nhau
+### 34.3. Count and Keyset Do Not Have to Go Together
 
-Nhiều API cursor-based trả:
+Many cursor-based APIs return:
 
 ```text
 items
@@ -2310,41 +2310,41 @@ nextCursor
 hasNext
 ```
 
-và không có `totalElements`. Đây là lựa chọn có chủ đích để tránh count nặng, không phải thiếu chức năng.
+without `totalElements`. This is a deliberate choice to avoid expensive counts, not a missing feature.
 
 ---
 
-## 35. Đọc totalElements từ Page không đồng nghĩa count luôn được gọi
+## 35. Reading totalElements from Page Does Not Mean Count Always Ran
 
-Một số tối ưu của Spring Data JPA có thể suy ra total trong những tình huống nhất định dựa trên số content đã nhận, hoặc bỏ count khi có đủ bằng chứng. Chính sách này phụ thuộc phiên bản framework và cách query trả kết quả.
+Some Spring Data JPA optimizations can infer the total in certain cases from the received content size, or skip count when sufficient evidence exists. This policy depends on framework version and query results.
 
-### 35.1. Đừng dựa vào số SQL count đúng bằng một
+### 35.1. Do Not Assert SQL Statement Count Equals Exactly Two
 
-Một test:
+A test:
 
 ```java
 assertEquals(2, sqlStatementsCount);
 ```
 
-để chứng minh “Spring Data Page luôn dùng một SELECT và một COUNT” có thể quá cứng. Nếu ORM tải thêm EAGER associations, phát lazy SELECTs, hoặc framework bỏ count theo optimization, số statement khác.
+claiming "Spring Data `Page` always executes one `SELECT` and one `COUNT`" can be overly brittle. If the ORM loads `EAGER` associations, fires lazy `SELECT`s, or the framework skips count as an optimization, statement counts vary.
 
-Nên kiểm tra những invariant cốt lõi:
+Check core invariants instead:
 
-- `content` đúng phần tử.
-- `totalElements` đúng theo hạt dữ liệu.
-- `totalPages` đúng.
-- Không phát sinh collection fetch pagination không kiểm soát.
-- SQL count không chứa các JOIN/fetch không cần thiết ngoài filter.
+- `content` holds the right items.
+- `totalElements` matches the right data grain.
+- `totalPages` is accurate.
+- No uncontrolled collection fetch pagination occurs.
+- Count SQL contains no display-only `JOIN`/fetch clauses.
 
-### 35.2. Tối ưu suy total có thể nguy hiểm khi result list đã bị deduplicate sau pagination
+### 35.2. Total-Inference Optimizations Are Dangerous When Results Are Deduplicated After Pagination
 
-Nếu content query JOIN to-many nhưng provider/filter Java loại duplicate sau SQL LIMIT, một page có thể ít hơn pageSize mà **không phải trang cuối**. Suy total chỉ vì content ngắn sẽ sai. Vì vậy, content query phải đúng cardinality trước khi dựa vào bất kỳ count-skip heuristic nào.
+If a content query joins to-many and the provider/Java deduplicates after SQL `LIMIT`, a page can return fewer than `pageSize` items **even when it is not the last page**. Inferring total just because content is short would be wrong. Therefore, ensure the content query has accurate cardinality before relying on any count-skipping heuristic.
 
 ---
 
-## 36. Thiết kế một bộ lọc dùng chung
+## 36. Designing a Shared Filter Model
 
-Một cách tránh lệch filter giữa count và content là đưa điều kiện nghiệp vụ vào một object riêng.
+One way to prevent filter drift between count and content is encapsulating business criteria in a dedicated object.
 
 ```java
 public record OrderSearch(
@@ -2355,7 +2355,7 @@ public record OrderSearch(
 ) {}
 ```
 
-Sau đó tạo một helper dựng predicates từ `OrderSearch`:
+Then build a helper generating predicates from `OrderSearch`:
 
 ```text
 OrderSearch
@@ -2365,336 +2365,335 @@ OrderSearch
     +-- build predicates for count root
 ```
 
-Đặc điểm thiết kế:
+Design properties:
 
-1. Cùng input filter object.
-2. Mỗi query có Root/Join riêng.
-3. Các điều kiện mandatory như tenant/soft-delete không bị bỏ.
-4. Data query có sort và projection riêng.
-5. Count query có COUNT và bỏ sort/fetch.
-6. Tập dữ liệu test xác nhận hai cách xây query cùng một root qualification.
+1. Same input filter object.
+2. Each query gets its own `Root`/`Join`.
+3. Mandatory conditions like tenant/soft-delete are never dropped.
+4. Data query adds its own sort and projection.
+5. Count query uses `COUNT` and omits sort/fetch.
+6. Test datasets verify both query builders produce identical root qualification.
 
-### 36.1. Tránh dùng String concat lặp lại
+### 36.1. Avoid Repeated String Concatenation
 
-Việc ghép JPQL strings thủ công ở nhiều nơi dễ mất đồng bộ. Nếu query dài, có thể dùng Criteria/Specification/QueryDSL hoặc một repository abstraction đã được dự án lựa chọn.
+Manually concatenating JPQL strings in multiple places easily drifts out of sync. For long queries, consider Criteria, `Specification`, QueryDSL, or a project-standard repository abstraction.
 
-### 36.2. Không biến một Predicate object thành “shared state” giữa queries
+### 36.2. Do Not Turn a Predicate Object into Shared State Across Queries
 
-Criteria API predicates tham chiếu tới Root/Join cụ thể. Khi dựng count query với Root khác, phải tạo predicates mới từ cùng logic; không lấy đối tượng predicate của query trước gắn lại bất chấp context.
+Criteria API predicates reference a concrete `Root`/`Join`. When building a count query with a different `Root`, construct fresh predicates from the shared logic; never attach a predicate object from an earlier query across contexts.
 
-### 36.3. Cần kiểm thử cả query data và count
+### 36.3. Test Both Data and Count Queries
 
-Chỉ test filter builder một lần không đủ nếu content/count được dựng bằng hai code paths khác nhau. Tạo dữ liệu có các trường hợp biên rồi so khớp tổng của count với tập root unique của content khi không áp dụng pagination trong môi trường thử nghiệm.
+Testing the filter builder once is insufficient if content and count follow separate code paths. Create datasets covering edge cases and verify in tests that count's total matches the unique root set of an unpaginated content query.
 
 ---
 
-## 37. Lỗi thường gặp khi tách query
+## 37. Common Pitfalls When Separating Queries
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `totalElements` lớn hơn số Orders thực | JOIN to-many nhân rows | COUNT DISTINCT root hoặc EXISTS |
-| `totalElements` nhỏ hơn số Orders thỏa filter | Count thiếu JOIN/điều kiện optional | Giữ root qualification tương đương |
-| Count không khớp content khi có `LEFT JOIN` | WHERE/ON làm semantics khác | Phân tích null-extended rows |
-| Spring báo lỗi count query có fetch | Sao chép `JOIN FETCH` vào COUNT | Bỏ FETCH; JOIN thường chỉ khi cần filter |
-| Count query chậm bất thường | JOIN/sort/distinct không cần hoặc scan lớn | EXPLAIN, viết lại predicate, index |
-| Page không có đủ phần tử nhưng vẫn còn dữ liệu | Phân trang SQL JOIN rows rồi deduplicate | Page root IDs / EXISTS / DISTINCT root đúng |
-| `Pageable` trên fetch collection chạy chậm | In-memory pagination hoặc nhiều SQL rows | Hai bước IDs rồi fetch |
-| Data và count khác status/date filter | Copy-paste WHERE không đồng bộ | Tái sử dụng filter model/builder |
-| Total count không áp dụng tenant filter | Sai logic quyền | Áp dụng mandatory filters ở cả hai |
-| DTO constructor không khớp | Kiểu projection sai | Khớp constructor types |
-| COUNT trả `Long` nhưng code cast `Integer` | Hiểu sai kiểu result | Dùng Long |
-| Grouped report count sai | Đếm rows nguồn thay vì groups | Đếm nhóm bằng query tương đương |
-| Có duplicate qua các trang dù query không JOIN | Offset drift do concurrent inserts | Keyset/snapshot policy |
-| Count và content khác nhau tức thì | Hai SQL quan sát các snapshots khác | Transaction/isolation phù hợp |
-| COUNT chạy dù UI chỉ cần “Load more” | Chọn Page sai nhu cầu | Dùng Slice/cursor |
-| JOIN to-one bị bỏ khỏi count gây sai | Nội dung lọc/loại root qua JOIN đó | Chứng minh tương đương trước khi bỏ |
-| IN :ids trả thứ tự ngẫu nhiên | Không có ORDER BY tương ứng | Map theo ID và khôi phục thứ tự |
-| COUNT DISTINCT không sửa SUM sai | Join nhiều collections nhân aggregate | Tách aggregate theo hạt dữ liệu |
-| Count cached sai cho tenant khác | Cache key thiếu filter/tenant | Thiết kế cache key và invalidation |
-| Trang sâu chậm | Offset lớn phải bỏ qua nhiều rows | Keyset/index phù hợp |
+| `totalElements` exceeds actual `Orders` | To-many `JOIN` multiplies rows | `COUNT DISTINCT` root or `EXISTS` |
+| `totalElements` is smaller than matching `Orders` | Count omits `JOIN`/optional condition | Keep equivalent root qualification |
+| Count disagrees with content under `LEFT JOIN` | `WHERE`/`ON` changes semantics | Analyze null-extended rows |
+| Spring throws error on count query with fetch | Copied `JOIN FETCH` into `COUNT` | Drop `FETCH`; keep regular `JOIN` only for filtering |
+| Count query is unexpectedly slow | Unneeded `JOIN`/sort/distinct or large scan | `EXPLAIN`, rewrite predicates, index |
+| Page has fewer items yet more data exists | Paginated SQL `JOIN` rows then deduplicated | Page root IDs / `EXISTS` / proper `DISTINCT` root |
+| `Pageable` on collection fetch runs slowly | In-memory pagination or huge SQL rows | Two-step IDs then fetch |
+| Data and count differ on status/date filter | Out-of-sync copy-pasted `WHERE` | Reuse filter model/builder |
+| Total count omits tenant filter | Authorization logic bug | Apply mandatory filters to both |
+| DTO constructor mismatch | Wrong projection types | Match constructor types |
+| `COUNT` returns `Long` yet code casts `Integer` | Misunderstood result type | Use `Long` |
+| Grouped report count is wrong | Counted source rows instead of groups | Count groups with equivalent query |
+| Duplicates across pages despite no `JOIN` | Offset drift from concurrent inserts | Keyset/snapshot policy |
+| Count and content differ instantaneously | Two SQL queries observed different snapshots | Appropriate transaction/isolation |
+| `COUNT` runs even though UI only needs "Load more" | Wrongly chose `Page` | Use `Slice`/cursor |
+| Dropping to-one `JOIN` from count breaks accuracy | Content filtered/dropped roots via that `JOIN` | Prove equivalence before dropping |
+| `IN :ids` returns random order | No corresponding `ORDER BY` | Map by ID and restore order |
+| `COUNT DISTINCT` does not fix wrong `SUM` | Joining multiple collections inflates aggregates | Separate aggregates per data grain |
+| Cached count returns wrong tenant's data | Cache key lacks filter/tenant | Design cache keys and invalidation |
+| Deep pages are slow | Large offset skips many rows | Keyset/matching index |
 
 ---
 
-## 38. Bài thực hành A — Hai query cơ bản
+## 38. Lab A — Two Basic Queries
 
-1. Tạo năm Orders theo dữ liệu mẫu.
+1. Seed five `Orders` matching the sample data.
 2. Filter `status=PAID`.
-3. Viết content query lấy page size 2, sort theo `createdAt DESC,id DESC`.
-4. Viết count query chỉ dùng `COUNT(o)`.
-5. Chạy page 0, ghi hai Orders 1004 và 1003.
-6. Chạy page 1, ghi Order 1001.
-7. Xác nhận totalElements=3 và totalPages=2.
-8. Bỏ `ORDER BY` khỏi count query và giải thích tại sao.
-9. Không áp dụng `setMaxResults(2)` vào count.
-10. Đổi status sang CANCELLED, đối chiếu total=1.
+3. Write content query with page size 2, sorted by `createdAt DESC, id DESC`.
+4. Write count query using only `COUNT(o)`.
+5. Run page 0; observe Orders 1004 and 1003.
+6. Run page 1; observe Order 1001.
+7. Verify `totalElements=3` and `totalPages=2`.
+8. Remove `ORDER BY` from count query and explain why.
+9. Do not apply `setMaxResults(2)` to count.
+10. Switch status to `CANCELLED`; verify `total=1`.
 
-## 39. Bài thực hành B — DTO và bỏ JOIN khỏi count
+## 39. Lab B — DTOs and Dropping JOIN from Count
 
-1. Tạo `OrderListRow` với id, number, createdAt, customerName.
-2. Content query JOIN to-one Customer để chọn displayName.
-3. Count query chỉ từ PurchaseOrder với status filter.
-4. Xác nhận total đúng khi mọi Order có Customer bắt buộc.
-5. Giả lập mô hình optional Customer trong dự án thử.
-6. Dùng INNER JOIN content và so sánh count khi bỏ JOIN.
-7. Dùng LEFT JOIN content nếu cần giữ Orders thiếu Customer.
-8. Viết lại count tương đương semantics mới.
-9. Giải thích vì sao “bỏ JOIN khỏi count” không luôn hợp lệ.
+1. Create `OrderListRow` with `id`, `number`, `createdAt`, `customerName`.
+2. Content query joins to-one `Customer` to select `displayName`.
+3. Count query runs solely over `PurchaseOrder` with the status filter.
+4. Verify total is accurate when every `Order` has a required `Customer`.
+5. Simulate an optional `Customer` model in a test project.
+6. Use `INNER JOIN` in content and compare with count omitting the `JOIN`.
+7. Switch content to `LEFT JOIN` if `Orders` without `Customer` should be retained.
+8. Rewrite count to match the new semantics.
+9. Explain why "dropping `JOIN` from count" is not always valid.
 
-## 40. Bài thực hành C — JOIN DISTINCT và COUNT DISTINCT
+## 40. Lab C — JOIN DISTINCT and COUNT DISTINCT
 
-1. Tạo Order#1001 có hai Lines A và Order#1004 có hai Lines A.
-2. Viết content query JOIN Lines theo prefix `A-%`.
-3. Đếm rows của query không DISTINCT.
-4. Thêm `SELECT DISTINCT o`.
-5. Chạy `COUNT(o)` với JOIN.
-6. Chạy `COUNT(DISTINCT o.id)`.
-7. So sánh tổng 4 JOIN rows với 2 Orders.
-8. Giải thích vì sao COUNT DISTINCT là đúng cho root page.
-9. Đổi content projection thành `(o.id,l.sku)` và giải thích tại sao root count không còn là tuple count.
+1. Seed Order #1001 with two `A` `Lines` and Order #1004 with two `A` `Lines`.
+2. Write content query joining `Lines` with prefix `A-%`.
+3. Count rows without `DISTINCT`.
+4. Add `SELECT DISTINCT o`.
+5. Run `COUNT(o)` with the `JOIN`.
+6. Run `COUNT(DISTINCT o.id)`.
+7. Compare 4 `JOIN` rows against 2 `Orders`.
+8. Explain why `COUNT DISTINCT` is correct for a root page.
+9. Change content projection to `(o.id, l.sku)` and explain why root count is no longer the tuple count.
 
-## 41. Bài thực hành D — EXISTS thay JOIN
+## 41. Lab D — EXISTS Instead of JOIN
 
-1. Viết query lấy Orders có ít nhất một Line A bằng JOIN DISTINCT.
-2. Viết lại query bằng EXISTS.
-3. Chạy cùng dữ liệu và so sánh tập Order IDs.
-4. Viết count query COUNT(o) dùng cùng EXISTS.
-5. Tạo thêm 100 Lines A cho một Order.
-6. Xác nhận count vẫn đếm Order một lần.
-7. Ghi execution plans và số rows processed.
-8. Không kết luận EXISTS luôn nhanh hơn JOIN; phân tích theo index và data distribution.
-9. Thêm điều kiện quantity trên **cùng một Line** và kiểm tra cả data/count.
+1. Write query fetching `Orders` with at least one `A` `Line` using `JOIN DISTINCT`.
+2. Rewrite query using `EXISTS`.
+3. Execute on the same data and compare `Order` ID sets.
+4. Write `COUNT(o)` count query using the same `EXISTS`.
+5. Add 100 more `A` `Lines` to one `Order`.
+6. Confirm count still counts the `Order` once.
+7. Record execution plans and rows processed.
+8. Do not conclude `EXISTS` is always faster than `JOIN`; analyze indexes and data distribution.
+9. Add a `quantity` condition on **the same `Line`** and verify both data and count.
 
-## 42. Bài thực hành E — Spring Data @Query countQuery
+## 42. Lab E — Spring Data @Query countQuery
 
-1. Viết repository method trả `Page<PurchaseOrder>`.
-2. Khai báo `value` JPQL dùng EXISTS.
-3. Khai báo `countQuery` tương ứng.
-4. Dùng `PageRequest.of(0,2,Sort...)`.
-5. Kiểm tra `getContent`, `getTotalElements` và `getTotalPages`.
-6. Cố ý bỏ một filter trong countQuery của dự án test.
-7. Quan sát metadata sai, rồi sửa.
-8. Thử DTO constructor projection với countQuery đơn giản.
-9. Ghi SQL và biết rằng số statements phụ thuộc framework/provider.
+1. Write a repository method returning `Page<PurchaseOrder>`.
+2. Declare `value` JPQL using `EXISTS`.
+3. Declare matching `countQuery`.
+4. Call with `PageRequest.of(0, 2, Sort...)`.
+5. Check `getContent`, `getTotalElements`, and `getTotalPages`.
+6. Intentionally omit a filter from `countQuery` in the test project.
+7. Observe wrong metadata, then fix it.
+8. Try a DTO constructor projection with a simple `countQuery`.
+9. Inspect SQL logs and note that statement counts depend on framework/provider.
 
-## 43. Bài thực hành F — Page, Slice và List
+## 43. Lab F — Page, Slice, and List
 
-1. Xây một endpoint trả `Page<OrderListRow>` với totalElements.
-2. Xây một endpoint “Load more” trả `Slice<OrderListRow>`.
-3. So sánh API response fields.
-4. Chạy trên dữ liệu nhiều trang, kiểm tra hasNext.
-5. Nếu tự hiện thực Slice, dùng pageSize+1 với query một row/root.
-6. Không suy hasNext từ SQL rows bị JOIN nhân.
-7. Đo chi phí count query của Page trên dataset lớn.
-8. Giải thích khi nào total count không đáng công tính.
-9. Xem Count query có bị framework bỏ qua trong những trường hợp tối ưu hay không.
+1. Build an endpoint returning `Page<OrderListRow>` with `totalElements`.
+2. Build a "Load more" endpoint returning `Slice<OrderListRow>`.
+3. Compare API response fields.
+4. Run across multi-page datasets and check `hasNext`.
+5. When implementing `Slice` manually, use `pageSize+1` over a one-row-per-root query.
+6. Never infer `hasNext` from SQL rows multiplied by a `JOIN`.
+7. Measure `Page` count query cost on a large dataset.
+8. Explain when total count is not worth computing.
+9. Observe whether the count query is skipped by the framework in optimization scenarios.
 
-## 44. Bài thực hành G — Grouped report
+## 44. Lab G — Grouped Report
 
-1. Mở rộng Customer–Order với ít nhất hai khách có 3 Orders, một khách có 1 Order, một khách không có Order.
-2. Viết grouped content query `GROUP BY Customer`, `HAVING COUNT(o) >= 2`.
-3. Xác định mỗi content row là một Customer group.
-4. Thử `COUNT(o)` trên Order và thấy nó không phải số groups.
-5. Viết correlated subquery đếm Customers có số Orders đạt ngưỡng.
-6. Chạy cùng filter và so sánh.
-7. Mở rộng group theo `(customer,status)` và phân tích vì sao COUNT Customers không đủ.
-8. Cân nhắc native SQL derived-table count cho grouped report phức tạp.
+1. Extend `Customer`–`Order` with at least two customers having 3 `Orders`, one with 1 `Order`, and one with 0 `Orders`.
+2. Write grouped content query `GROUP BY Customer`, `HAVING COUNT(o) >= 2`.
+3. Identify each content row as a `Customer` group.
+4. Test `COUNT(o)` on `Order` and observe it is not the group count.
+5. Write correlated subquery counting `Customers` meeting the order threshold.
+6. Run with matching filters and compare.
+7. Extend grouping to `(customer, status)` and explain why `COUNT Customers` is no longer enough.
+8. Consider native SQL derived-table count for complex grouped reports.
 
-## 45. Bài thực hành H — Content với collection
+## 45. Lab H — Content with Collections
 
-1. Tạo nhiều Orders, mỗi Order có từ 0 đến 10 Lines.
-2. Chạy content query dùng `LEFT JOIN FETCH o.lines` cộng pagination.
-3. Quan sát warning hoặc pagination behavior theo provider.
-4. Viết count query chuẩn độc lập.
-5. Chứng minh sửa count không tự sửa collection fetch pagination.
-6. Dùng ba bước: count root, page root IDs, fetch collection theo IDs.
-7. Khôi phục thứ tự root theo page IDs.
-8. Kiểm tra mọi Order có collection đầy đủ.
-9. Đo SQL rows và memory so với một JOIN FETCH có pagination.
+1. Seed multiple `Orders`, each having 0 to 10 `Lines`.
+2. Run content query with `LEFT JOIN FETCH o.lines` plus pagination.
+3. Observe warnings or pagination behavior per provider.
+4. Write a proper standalone count query.
+5. Demonstrate that fixing count does not automatically fix collection fetch pagination.
+6. Implement three steps: count roots, page root IDs, fetch collections by IDs.
+7. Restore root order from page IDs.
+8. Verify every `Order` has its complete collection.
+9. Measure SQL rows and memory compared to paginated `JOIN FETCH`.
 
-## 46. Bài thực hành I — Criteria API
+## 46. Lab I — Criteria API
 
-1. Tạo object filter chứa status, fromTime.
-2. Viết helper nhận `CriteriaBuilder`, `Root` và trả các predicates.
-3. Dựng content query với orderBy và pagination.
-4. Dựng count query với Root riêng, không orderBy.
-5. Xác nhận kết quả hai query consistent.
-6. Thêm JOIN to-many vào filter.
-7. Sửa count bằng countDistinct hoặc EXISTS.
-8. Đảm bảo helper không reuse Predicate object thuộc query khác.
-9. Thử trường hợp tất cả filters null.
-10. Thêm filter tenant bắt buộc ở cả hai query.
+1. Create a filter object holding `status`, `fromTime`.
+2. Write a helper accepting `CriteriaBuilder`, `Root` and returning predicates.
+3. Build content query with `orderBy` and pagination.
+4. Build count query with its own `Root` and no `orderBy`.
+5. Verify consistency between the two queries.
+6. Add a to-many `JOIN` to the filter.
+7. Fix count with `countDistinct` or `EXISTS`.
+8. Verify the helper never reuses `Predicate` objects across queries.
+9. Test with all filters null.
+10. Add a mandatory tenant filter to both queries.
 
-## 47. Bài thực hành J — Concurrency và count chênh content
+## 47. Lab J — Concurrency and Count–Content Drift
 
-1. Mở hai EntityManagers trên DB test.
-2. EM A thực hiện count Orders PAID.
-3. EM B insert một Order PAID và commit.
-4. EM A thực hiện content query trong một ngữ cảnh cho phép nhìn committed change mới.
-5. Ghi sự khác nhau giữa total và tập content.
-6. Thử transaction isolation khác nếu DB hỗ trợ.
-7. Không coi `@Transactional(readOnly=true)` là bảo đảm snapshot.
-8. Phân biệt vấn đề snapshot mismatch với JOIN multiplication.
-9. Đề xuất contract “total tại thời điểm truy vấn” hoặc snapshot job tùy nghiệp vụ.
+1. Open two `EntityManager`s against a test DB.
+2. EM A executes count of `PAID` `Orders`.
+3. EM B inserts a `PAID` `Order` and commits.
+4. EM A executes the content query in a context allowing observation of the new commit.
+5. Record the mismatch between `total` and `content`.
+6. Experiment with different transaction isolation levels if supported by the DB.
+7. Do not treat `@Transactional(readOnly=true)` as a snapshot guarantee.
+8. Distinguish snapshot mismatch from `JOIN` multiplication.
+9. Propose a "total at query time" contract or snapshot job depending on business needs.
 
-## 48. Bài thực hành K — EXPLAIN và tối ưu count
+## 48. Lab K — EXPLAIN and Optimizing Count
 
-1. Tạo dữ liệu nhiều Orders và Lines.
-2. Đặt index phù hợp cho status, createdAt, order_id, sku.
-3. Đo content query limit 20.
-4. Đo count cùng filter.
-5. Đo count dùng JOIN DISTINCT.
-6. Đo count dùng EXISTS.
-7. So sánh execution plans, rows scanned, sort/hash cost.
-8. Không chỉ so sánh Java execution time trong một lần chạy.
-9. Thử cùng query trên dữ liệu phân phối khác.
-10. Quyết định có nên dùng Slice thay Page cho giao diện này.
+1. Seed large volumes of `Orders` and `Lines`.
+2. Add suitable indexes for `status`, `createdAt`, `order_id`, `sku`.
+3. Measure content query with limit 20.
+4. Measure count with identical filters.
+5. Measure count using `JOIN DISTINCT`.
+6. Measure count using `EXISTS`.
+7. Compare execution plans, rows scanned, and sort/hash costs.
+8. Do not compare only single-run Java execution times.
+9. Re-run under skewed data distributions.
+10. Decide whether `Slice` should replace `Page` for this UI.
 
 ---
 
-## 49. Checklist trước khi triển khai
+## 49. Pre-Deployment Checklist
 
-| Câu hỏi | Cần xác nhận |
+| Question | What to Confirm |
 |---|---|
-| Một content element là entity, DTO tuple hay group? | Xác định hạt dữ liệu |
-| totalElements có đếm cùng hạt đó không? | Không nhầm root với child |
-| Data và count có cùng mandatory filters không? | Status, tenant, soft-delete, quyền |
-| Có optional filters không? | Cùng logic null/date/search |
-| Có JOIN to-many trong content không? | Cần DISTINCT hoặc EXISTS/root page |
-| Count có JOIN to-many không? | COUNT DISTINCT đúng root nếu cần |
-| Có thể dùng EXISTS thay JOIN chỉ để lọc không? | Giảm duplicate logic |
-| Data JOIN to-one chỉ để lấy tên không? | Count có thể bỏ khi không đổi eligibility |
-| Có LEFT JOIN/INNER JOIN làm mất root không? | Không tùy tiện bỏ JOIN |
-| Có FETCH JOIN ở count không? | Không |
-| Có ORDER BY ở count không? | Bỏ nếu không cần |
-| Có group/having không? | Đếm groups, không đếm source rows |
-| Có sort ổn định cho data không? | Thêm ID tie-breaker |
-| Có collection fetch join + Pageable không? | Cân nhắc root IDs first |
-| Có các DTO fields cần load không? | Chỉ chọn cột cần |
-| Page size đã giới hạn chưa? | Tránh offset/graph quá lớn |
-| Offset có thể overflow không? | Tính long, validate |
-| UI có thật sự cần totalElements không? | Page hay Slice/cursor |
-| COUNT có quá nặng không? | EXPLAIN, indexes, query rewrite |
-| Có concurrent writes không? | Snapshot/consistency policy |
-| Cache count có đúng filter key không? | Không rò rỉ cross-tenant |
-| Có test dữ liệu 0/1/n Lines không? | Bắt duplicate cases |
-| Có nhiều groups không? | Kiểm tra count grouped result |
-| Có SQL logs và query plans chưa? | Đánh giá thực tế |
-| Có kiểm tra framework/provider version không? | Không dựa hành vi không portable |
+| Is one content element an entity, DTO tuple, or group? | Define data grain |
+| Does `totalElements` count that exact same grain? | Do not confuse root with child |
+| Do data and count share all mandatory filters? | Status, tenant, soft-delete, permissions |
+| Are there optional filters? | Identical null/date/search logic |
+| Is there a to-many `JOIN` in content? | Requires `DISTINCT` or `EXISTS`/root paging |
+| Does count have a to-many `JOIN`? | `COUNT DISTINCT` root if needed |
+| Can `EXISTS` replace a filter-only `JOIN`? | Reduces duplicate logic |
+| Does data join to-one just to display a name? | Count can drop it if eligibility stays identical |
+| Could `LEFT JOIN`/`INNER JOIN` drop roots? | Never drop `JOIN`s carelessly |
+| Is there a `FETCH JOIN` in count? | No |
+| Is there an `ORDER BY` in count? | Remove if unneeded |
+| Are `GROUP BY`/`HAVING` used? | Count groups, not source rows |
+| Is data sorting deterministic? | Add ID tie-breaker |
+| Is collection fetch join combined with `Pageable`? | Consider root IDs first |
+| Are only needed DTO fields loaded? | Select only required columns |
+| Is page size capped? | Prevent oversized offsets/graphs |
+| Can offset overflow? | Compute in `long`, validate |
+| Does the UI really need `totalElements`? | `Page` vs `Slice`/cursor |
+| Is `COUNT` too expensive? | `EXPLAIN`, indexes, query rewrite |
+| Are there concurrent writes? | Snapshot/consistency policy |
+| Are cached counts keyed properly? | Avoid cross-tenant leaks |
+| Are 0/1/n `Line` cases tested? | Catch duplicate cases |
+| Are multiple groups tested? | Verify grouped result counts |
+| Have SQL logs and query plans been checked? | Evaluate real execution |
+| Have framework/provider versions been verified? | Do not rely on non-portable behavior |
 
 ---
 
-## 50. Câu hỏi ôn tập
+## 50. Review Questions
 
-1. Vì sao một API Page thường cần cả content query và count query?
-2. Một phần tử trong page có thể đại diện các đơn vị nào?
-3. Tại sao số SQL rows sau JOIN không luôn bằng số Orders?
-4. Content query và count query phải nhất quán ở khía cạnh nào?
-5. Hai query có cần có cùng `SELECT` không?
-6. Vì sao count query không cần `ORDER BY`?
-7. Vì sao count query không nên có `JOIN FETCH`?
-8. Vì sao count query không áp dụng `setFirstResult`/`setMaxResults` như content?
-9. JPQL `COUNT` thường trả Java type nào?
-10. Khi nào `COUNT(o)` trên Order root đúng?
-11. Khi nào JOIN to-many làm `COUNT(o)` đếm quá?
-12. `COUNT(DISTINCT o.id)` khác `COUNT(l)` ở ý nghĩa nào?
-13. Vì sao `COUNT(DISTINCT o.id)` không đúng cho trang mỗi dòng là một OrderLine?
-14. Vì sao EXISTS giúp lọc root theo child?
-15. Một Order có 100 Lines match thì EXISTS làm count root tăng bao nhiêu?
-16. Khi nào COUNT cần giữ JOIN Customer?
-17. Vì sao bỏ một filter tenant khỏi count query là lỗi nghiêm trọng?
-18. DTO projection ảnh hưởng thế nào đến nội dung được lấy về?
-19. Vì sao JOIN to-one dùng để hiển thị có thể được bỏ ở count trong một số mô hình?
-20. Vì sao count query phải đếm groups nếu content dùng GROUP BY?
-21. Vì sao `COUNT(Customer)` không luôn đếm số grouped rows theo `(Customer,Month)`?
-22. Khi nào correlated count subquery có thể giải quyết grouped count?
-23. Native SQL derived-table count giải quyết gì?
-24. Spring Data JPA dùng `countQuery` khi nào?
-25. `Page` khác `Slice` thế nào?
-26. Có phải Page method luôn chạy chính xác một COUNT SQL không?
-27. Khi nào một query pageSize+1 đủ cho “hasNext”?
-28. Vì sao pageSize+1 sai nếu query bị JOIN to-many nhân root?
-29. Tại sao content cần ORDER BY có unique tie-breaker?
-30. Offset pagination có thể lặp Order giữa requests khi nào?
-31. Keyset pagination có cần totalElements không?
-32. Tại sao count query có thể chậm hơn content query LIMIT 20?
-33. Vì sao index không tự bảo đảm COUNT nhanh?
-34. Tại sao chỉ cải thiện COUNT không sửa được collection fetch join pagination?
-35. Chiến lược count + page IDs + fetch graph gồm những bước nào?
-36. Vì sao `WHERE id IN :ids` không tự giữ thứ tự?
-37. Hai câu SELECT trong cùng read-only transaction có luôn thấy cùng snapshot không?
-38. Khi nào cần consistency mạnh giữa count và content?
-39. Vì sao dùng Criteria API vẫn phải dựng root/predicates riêng cho count?
-40. Nếu Specification gọi `root.fetch("lines")`, vì sao count query có thể lỗi?
-41. Trong native query, count cần phù hợp projection nào?
-42. Nếu có hai collections được JOIN, COUNT DISTINCT có tự sửa SUM tiền bị nhân không?
-43. Nên kiểm thử những trường hợp parent/child nào?
-44. Trong giao diện “Load more”, làm sao tránh count rất tốn?
-45. Tại sao một count estimate không thể âm thầm thay totalElements chính xác?
+1. Why does a `Page` API usually need both a content query and a count query?
+2. Which units can a single page element represent?
+3. Why does the SQL row count after a `JOIN` not always equal the number of `Orders`?
+4. In what aspects must a content query and a count query stay consistent?
+5. Must both queries have the same `SELECT` clause?
+6. Why does a count query not need `ORDER BY`?
+7. Why should a count query not contain `JOIN FETCH`?
+8. Why does a count query not apply `setFirstResult`/`setMaxResults` like content?
+9. Which Java type does JPQL `COUNT` usually return?
+10. When is `COUNT(o)` on the `Order` root accurate?
+11. When does a to-many `JOIN` cause `COUNT(o)` to overcount?
+12. How does `COUNT(DISTINCT o.id)` differ in meaning from `COUNT(l)`?
+13. Why is `COUNT(DISTINCT o.id)` wrong for a page showing one row per `OrderLine`?
+14. How does `EXISTS` help filter roots by children?
+15. If an `Order` has 100 matching `Lines`, by how much does `EXISTS` increase the root count?
+16. When must `COUNT` retain the `Customer` `JOIN`?
+17. Why is omitting a tenant filter from the count query a severe bug?
+18. How do DTO projections affect what data is fetched?
+19. Why can a display-only to-one `JOIN` be dropped from count in some models?
+20. Why must the count query count groups if content uses `GROUP BY`?
+21. Why does `COUNT(Customer)` not always count rows grouped by `(Customer, Month)`?
+22. When can a correlated count subquery solve grouped counts?
+23. What does a native SQL derived-table count solve?
+24. When does Spring Data JPA use `countQuery`?
+25. How does `Page` differ from `Slice`?
+26. Does a `Page` method always execute exactly one `COUNT` SQL query?
+27. When is a `pageSize+1` query sufficient for `hasNext`?
+28. Why is `pageSize+1` wrong if the query has a root-multiplying to-many `JOIN`?
+29. Why does content need an `ORDER BY` with a unique tie-breaker?
+30. When can offset pagination repeat an `Order` across requests?
+31. Does keyset pagination require `totalElements`?
+32. Why can a count query be slower than a `LIMIT 20` content query?
+33. Why does an index not automatically guarantee a fast `COUNT`?
+34. Why does fixing `COUNT` alone not fix collection fetch join pagination?
+35. What steps make up the count + page IDs + fetch graph strategy?
+36. Why does `WHERE id IN :ids` not preserve order automatically?
+37. Do two `SELECT` statements in the same read-only transaction always see the same snapshot?
+38. When is strong consistency between count and content required?
+39. Why must the Criteria API still construct separate roots and predicates for count?
+40. If a `Specification` calls `root.fetch("lines")`, why can the count query fail?
+41. In native queries, which projection must count match?
+42. When joining two collections, does `COUNT DISTINCT` automatically fix an inflated `SUM` of money?
+43. Which parent/child test cases should be written?
+44. In a "Load more" UI, how do you avoid an expensive count?
+45. Why can an approximate count never silently replace an exact `totalElements`?
 
 ---
 
-## 51. Bảng ghi nhớ
+## 51. Summary Reference Table
 
-| Nhu cầu | Content query | Count query |
+| Need | Content Query | Count Query |
 |---|---|---|
-| Danh sách Order theo status | `SELECT o ... WHERE status ... ORDER BY ...` + pagination | `SELECT COUNT(o) ... WHERE status ...` |
-| Danh sách DTO có Customer name | `SELECT NEW ... JOIN o.customer` | `COUNT(o)` nếu JOIN Customer không đổi tập root |
-| Lọc Orders theo Lines dùng JOIN | `SELECT DISTINCT o JOIN o.lines ...` | `COUNT(DISTINCT o.id) JOIN ...` |
-| Lọc Orders theo Lines dùng EXISTS | `SELECT o WHERE EXISTS(...)` | `COUNT(o) WHERE EXISTS(...)` |
-| Danh sách Order kèm toàn bộ Lines | Page IDs rồi fetch associations | Count roots độc lập |
-| Dashboard mỗi Customer một row | GROUP BY Customer | Đếm Customers thỏa cùng điều kiện nhóm |
-| Dashboard mỗi nhóm (Customer,Month) | GROUP BY nhiều keys | Đếm số groups tương ứng |
-| Không cần tổng, chỉ cần hasNext | `LIMIT pageSize+1` trên một row/root | Có thể bỏ |
-| Page với tổng số trang | Chọn nội dung theo thứ tự ổn định | Count chính xác theo contract |
-| Keyset/cursor feed | Chọn sau cursor | Thường không cần count |
+| List of `Orders` by status | `SELECT o ... WHERE status ... ORDER BY ...` + pagination | `SELECT COUNT(o) ... WHERE status ...` |
+| DTO list with `Customer` name | `SELECT NEW ... JOIN o.customer` | `COUNT(o)` if `Customer` `JOIN` does not change root set |
+| Filter `Orders` by `Lines` using `JOIN` | `SELECT DISTINCT o JOIN o.lines ...` | `COUNT(DISTINCT o.id) JOIN ...` |
+| Filter `Orders` by `Lines` using `EXISTS` | `SELECT o WHERE EXISTS(...)` | `COUNT(o) WHERE EXISTS(...)` |
+| List of `Orders` with full `Lines` | Page IDs then fetch associations | Independent root count |
+| Dashboard one row per `Customer` | `GROUP BY Customer` | Count `Customers` meeting group condition |
+| Dashboard per `(Customer, Month)` group | `GROUP BY` multiple keys | Count corresponding groups |
+| No total needed, only `hasNext` | `LIMIT pageSize+1` at one row/root | Can omit |
+| Page with total pages | Select content in deterministic order | Exact count per contract |
+| Keyset/cursor feed | Seek after cursor | Usually no count needed |
 
-### Sơ đồ quyết định
+### Decision Flow
 
 ```text
-            API CẦN DANH SÁCH
+            API NEEDS A LIST
                     |
                     v
-        Đơn vị một phần tử là gì?
+        What is the unit of one item?
           /                    \
        ROOT                    DTO/GROUP
         |                         |
         v                         v
-    Có JOIN to-many?       Xác định hạt dữ liệu
-       /    \               và số groups/tuples
+    To-many JOIN?          Define data grain
+       /    \              and group/tuple count
       /      \
-    Không    Có
-      |       |
-      |       +-- Chỉ filter child?
-      |              |
-      |           Ưu tiên EXISTS
-      |           hoặc DISTINCT root
-      |              |
-      |              v
-      |          COUNT root đúng
-      |
-      v
+    No       Yes
+     |        |
+     |        +-- Filter child only?
+     |               |
+     |            Prefer EXISTS
+     |            or DISTINCT root
+     |               |
+     |               v
+     |           Proper root COUNT
+     |
+     v
   CONTENT QUERY
    - SELECT entity/DTO
    - WHERE business filters
-   - ORDER BY ổn định
-   - LIMIT/OFFSET hoặc cursor
+   - Deterministic ORDER BY
+   - LIMIT/OFFSET or cursor
         |
         +----------------------+
                                |
-                       UI cần total?
+                       UI needs total?
                          /      \
-                       Có       Không
+                       Yes      No
                        |          |
                        v          v
                   COUNT QUERY     Slice / cursor
-                  - cùng filter   - hasNext
-                  - đúng hạt      - không cần COUNT
-                  - bỏ ORDER BY
-                  - không FETCH
+                  - same filter   - hasNext
+                  - right grain   - no COUNT needed
+                  - no ORDER BY
+                  - no FETCH
                        |
                        v
                    PAGE RESPONSE
 ```
 
-**Nguyên tắc cuối bài:** một truy vấn lấy nội dung trang cần **chọn, sắp xếp và giới hạn những phần tử cụ thể**; một truy vấn đếm cần **tính số phần tử logic thỏa cùng bộ lọc**. Vì thế hãy **tách trách nhiệm**: không mang những FETCH JOIN, ORDER BY, projection fields và pagination của data query sang count query một cách máy móc; đồng thời không được bỏ các điều kiện ảnh hưởng eligibility của phần tử. Với JOIN to-many, dùng COUNT DISTINCT đúng root hoặc EXISTS; với grouped report, phải đếm groups; và khi UI không cần tổng, cân nhắc Slice/cursor để khỏi thực hiện phép đếm đắt đỏ không cần thiết. Luôn kiểm thử dữ liệu có nhiều children và đo SQL trên database thật để bảo đảm **tính đúng** và **hiệu năng** của cả hai truy vấn.
-
+**Closing principle:** a page content query must **select, sort, and bound specific elements**; a count query must **compute the number of logical elements matching the same filters**. Therefore, **separate their responsibilities**: never carry `FETCH JOIN`, `ORDER BY`, display projection fields, or pagination from the data query into the count query mechanically; at the same time, never drop predicates that affect element eligibility. With to-many `JOIN`s, use `COUNT DISTINCT` on the root or `EXISTS`; with grouped reports, count groups; and when the UI does not need a total, consider `Slice`/cursors to avoid unnecessary expensive counts. Always test multi-child fixtures and measure SQL on a real database to ensure both **correctness** and **performance** across both queries.

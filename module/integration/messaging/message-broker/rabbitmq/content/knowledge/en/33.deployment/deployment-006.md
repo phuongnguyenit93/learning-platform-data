@@ -1,47 +1,47 @@
-# Triển khai Kubernetes bằng RabbitMQ Cluster Operator
+# Deploying on Kubernetes with the RabbitMQ Cluster Operator
 
-## Mục tiêu học tập
+## Learning Objectives
 
-RabbitMQ thường là thành phần giữ các sự kiện đơn hàng, thông báo, job xử lý nền hoặc thông điệp giữa nhiều hệ thống. Khi triển khai vào Kubernetes, chỉ tạo một `Deployment` có ba replica **không tự tạo thành RabbitMQ cluster an toàn**: mỗi broker cần danh tính node ổn định, cơ chế peer discovery, dữ liệu bền vững, giao tiếp liên node và kế hoạch phục hồi. **RabbitMQ Cluster Operator** giúp khai báo mong muốn đó dưới dạng Kubernetes Custom Resource, rồi tự tạo/duy trì các tài nguyên cần thiết.
+RabbitMQ often holds order events, notifications, background jobs, or messages exchanged across multiple systems. When deploying to Kubernetes, creating a `Deployment` with three replicas **does not automatically form a safe RabbitMQ cluster**: each broker needs a stable node identity, peer discovery, persistent storage, inter-node communication, and a recovery plan. The **RabbitMQ Cluster Operator** lets you declare that desired state as a Kubernetes Custom Resource, then creates and maintains the underlying resources automatically.
 
-Bài này thuộc chương **Triển khai** trong module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Kiến thức được kết nối với exchange, queue, binding/routing, publisher confirms, consumer acknowledgements, retries/DLX, quorum queues, bảo mật, giới hạn tải và vận hành cluster. Học xong bạn có thể:
+This lesson belongs to the **Deployment** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. It connects to exchanges, queues, bindings/routing, publisher confirms, consumer acknowledgements, retries/DLX, quorum queues, security, load limits, and cluster operations. After finishing, you will be able to:
 
-1. Phân biệt **RabbitMQ Cluster Operator** với **Messaging Topology Operator**, Helm chart và Kubernetes StatefulSet thông thường.
-2. Cài Cluster Operator, khai báo `RabbitmqCluster` và xác minh các Pods, Services, StatefulSet, Secrets, PVCs được tạo.
-3. Lập kế hoạch `replicas` lẻ, StorageClass, CPU/RAM, anti-affinity, failure domains, PodDisruptionBudget và rolling maintenance.
-4. Kết nối ứng dụng Spring Boot/Java Client qua Kubernetes Service, hiểu Secret quản trị và mô hình tài khoản ứng dụng ít đặc quyền.
-5. Bật AMQPS/TLS, bảo vệ inter-node traffic, giới hạn truy cập bằng NetworkPolicy.
-6. Khai báo exchange/queue/binding bằng Messaging Topology Operator hoặc quy trình quản lý topology đã chọn.
-7. Quan sát `status.quorumStatus`, RabbitMQ Prometheus metrics, pod health, disk/memory alarms và leader/member health.
-8. Phân biệt **operator reconciliation**, **RabbitMQ rolling upgrade**, **cluster scaling** với quorum queue membership.
-9. Thực hành kiểm tra pod restart, drain một node, producer reconnect và consumer redelivery mà không giả định exactly-once.
-10. Xây dựng runbook phục hồi và checklist production, tránh các thao tác xóa PVC/`reset` có thể phá hủy dữ liệu.
+1. Distinguish the **RabbitMQ Cluster Operator** from the **Messaging Topology Operator**, Helm charts, and plain Kubernetes StatefulSets.
+2. Install the Cluster Operator, declare a `RabbitmqCluster`, and inspect the generated Pods, Services, StatefulSet, Secrets, and PVCs.
+3. Plan odd `replicas`, StorageClasses, CPU/RAM, anti-affinity, failure domains, PodDisruptionBudgets, and rolling maintenance.
+4. Connect Spring Boot/Java Client apps via Kubernetes Services, and understand admin Secrets vs. least-privilege app accounts.
+5. Enable AMQPS/TLS, secure inter-node traffic, and restrict access with NetworkPolicies.
+6. Declare exchanges/queues/bindings via the Messaging Topology Operator or your chosen topology management flow.
+7. Observe `status.quorumStatus`, RabbitMQ Prometheus metrics, Pod health, disk/memory alarms, and leader/member health.
+8. Distinguish **operator reconciliation**, **RabbitMQ rolling upgrades**, and **cluster scaling** from quorum queue membership.
+9. Practice Pod restarts, single-node drains, producer reconnects, and consumer redeliveries without assuming exactly-once.
+10. Build recovery runbooks and production checklists, avoiding PVC-deletion/`reset` actions that can destroy data.
 
-> **Phạm vi:** RabbitMQ Cluster Operator hiện hành, Kubernetes và RabbitMQ AMQP 0-9-1. Ví dụ chỉ để chạy trên cluster lab có quyền quản trị; thông số tài nguyên, phiên bản và StorageClass phải được xác minh theo môi trường thực. Tài liệu cài đặt chính thức có **ma trận tương thích theo từng phiên bản operator/Kubernetes/RabbitMQ**; kiểm tra trước khi áp dụng, nhất là khi dùng tính năng TLS, startup probe hoặc thay đổi phiên bản.
+> **Scope:** Current RabbitMQ Cluster Operator, Kubernetes, and RabbitMQ AMQP 0-9-1. Examples are meant only for lab clusters with admin access; resource specs, versions, and StorageClasses must be verified against your real environment. Official installation docs maintain an **operator/Kubernetes/RabbitMQ version compatibility matrix**; check it before applying, especially when using TLS, startup probes, or version upgrades.
 
-## 1. Vì sao Kubernetes Deployment có nhiều replicas chưa đủ?
+## 1. Why a Multi-Replica Kubernetes Deployment Is Not Enough
 
-Một broker RabbitMQ không phải stateless HTTP server. Nếu chạy `kubectl scale deployment rabbitmq --replicas=3` mà không cấu hình peer discovery và dữ liệu ổn định, bạn có thể tạo **ba RabbitMQ brokers độc lập**, không phải một cluster. Pod bị xóa có thể được tạo lại với volume mới, mất messages hoặc metadata đang giữ.
+A RabbitMQ broker is not a stateless HTTP server. Running `kubectl scale deployment rabbitmq --replicas=3` without configuring peer discovery and stable storage can spin up **three independent RabbitMQ brokers**, not a cluster. Deleted Pods can return with blank volumes, losing held messages or metadata.
 
-Với workloads cần độ tin cậy, thường cần:
+Reliable workloads normally need:
 
-- **Stable node names:** StatefulSet tạo tên pod có thứ tự `orders-rmq-server-0`, `orders-rmq-server-1`, `orders-rmq-server-2`.
-- **Peer discovery:** RabbitMQ nodes nhìn thấy nhau và join cùng cluster qua Kubernetes DNS và quyền truy cập phù hợp.
-- **Erlang cookie:** node cùng cluster cần thông tin xác thực inter-node nhất quán; Secret được quản lý an toàn.
-- **Persistent Volume Claims:** lưu message, queue state và metadata theo từng node.
-- **Service cho client:** ứng dụng kết nối tới RabbitMQ mà không hardcode Pod IP.
-- **Cơ chế khởi động/dừng an toàn:** node cần đủ thời gian trở lại, queue leader/quorum phải được quan sát.
-- **Phân tán trên nodes/AZ:** tránh để ba replicas nằm trên một host/rack/availability zone.
-- **Monitoring, backup và runbook:** Pod Running không chứng minh quorum hay publisher confirms đang hoạt động.
+- **Stable node names:** StatefulSet assigns ordered Pod names like `orders-rmq-server-0`, `orders-rmq-server-1`, `orders-rmq-server-2`.
+- **Peer discovery:** RabbitMQ nodes discover and join the same cluster via Kubernetes DNS and proper RBAC/permissions.
+- **Erlang cookie:** nodes in one cluster need consistent inter-node auth credentials managed securely in a Secret.
+- **Persistent Volume Claims:** persist messages, queue state, and metadata per node.
+- **Client Service:** apps connect to RabbitMQ without hardcoding Pod IPs.
+- **Safe startup/shutdown:** nodes need enough time to rejoin, and queue leaders/quorum must be monitored.
+- **Spread across nodes/AZs:** avoid putting all three replicas on one host/rack/availability zone.
+- **Monitoring, backups, and runbooks:** `Pod Running` does not prove quorum or publisher confirms are working.
 
-**Cluster Operator** tự tạo phần lớn tài nguyên Kubernetes này từ một `RabbitmqCluster` CR và liên tục **reconcile desired state** với actual state.
+The **Cluster Operator** generates most of these Kubernetes resources from one `RabbitmqCluster` CR and continuously **reconciles desired state** toward actual state.
 
-## 2. Kiến trúc RabbitMQ Cluster Operator
+## 2. RabbitMQ Cluster Operator Architecture
 
 ```mermaid
 flowchart TB
     DEV["GitOps / kubectl apply<br/>RabbitmqCluster YAML"] --> API["Kubernetes API<br/>RabbitmqCluster CRD"]
-    API --> OP["RabbitMQ Cluster Operator<br/>Deployment trong rabbitmq-system"]
+    API --> OP["RabbitMQ Cluster Operator<br/>Deployment in rabbitmq-system"]
     OP -->|"reconcile"| SS["StatefulSet<br/>orders-rmq-server"]
     OP --> SVC["Client Service: orders-rmq"]
     OP --> HEAD["Headless Service: orders-rmq-nodes"]
@@ -52,56 +52,56 @@ flowchart TB
     HEAD -. "peer discovery / node DNS" .-> P0
     HEAD -.-> P1
     HEAD -.-> P2
-    APP["Spring Boot / Java Client"] -->|"AMQP(S) qua Service"| SVC
+    APP["Spring Boot / Java Client"] -->|"AMQP(S) via Service"| SVC
     SVC --> P0
     SVC --> P1
     SVC --> P2
 ```
 
-### Những tài nguyên có vai trò gì?
+### Roles of Each Resource
 
-| Tài nguyên | Operator tạo/quản lý | Ý nghĩa |
+| Resource | Created/Managed by Operator? | Purpose |
 | --- | --- | --- |
-| `CustomResourceDefinition rabbitmqclusters.rabbitmq.com` | Khi cài Operator | Định nghĩa API cho `RabbitmqCluster` |
-| `RabbitmqCluster` | Người dùng/GitOps tạo | Mô tả **desired state**: nodes, image, storage, TLS, resources... |
-| `StatefulSet` | Có | Đảm bảo pod identity và quản lý rollout theo quy tắc |
-| `Service`, `Headless Service` | Có | Client endpoint và DNS peer discovery |
-| `PersistentVolumeClaim` | Có qua StatefulSet template | Lưu dữ liệu node, không giống ephemeral container filesystem |
-| `Secret`, `ConfigMap`, `ServiceAccount` | Có | Credentials/config/cluster internals, quyền và danh tính |
-| `PodDisruptionBudget` | Có thể khai báo riêng | Hạn chế **voluntary disruptions**, không bảo vệ khỏi mọi node failures |
-| `ServiceMonitor/PodMonitor` | Tùy Prometheus Operator | Scrape RabbitMQ/operator metrics |
+| `CustomResourceDefinition rabbitmqclusters.rabbitmq.com` | During Operator install | Defines the `RabbitmqCluster` API |
+| `RabbitmqCluster` | Created by user/GitOps | Declares **desired state**: nodes, image, storage, TLS, resources, etc. |
+| `StatefulSet` | Yes | Ensures stable Pod identity and ordered rollouts |
+| `Service`, `Headless Service` | Yes | Client endpoint and DNS peer discovery |
+| `PersistentVolumeClaim` | Yes, via StatefulSet template | Persists node data, unlike ephemeral container filesystems |
+| `Secret`, `ConfigMap`, `ServiceAccount` | Yes | Credentials/configs/cluster internals, permissions, and identity |
+| `PodDisruptionBudget` | May be declared separately | Limits **voluntary disruptions**; does not protect against all node failures |
+| `ServiceMonitor/PodMonitor` | Optional with Prometheus Operator | Scrapes RabbitMQ/operator metrics |
 
-**Lưu ý tên:** Cluster Operator chỉ quản lý **broker cluster**. Nó **không tự tạo** exchange `orders.events`, queue `orders.billing.q` và binding `orders.created` dựa trên RabbitmqCluster CR. Để quản lý objects trong RabbitMQ theo Kubernetes API, dùng **RabbitMQ Messaging Topology Operator** (operator thứ hai, cài riêng), hoặc IaC/definitions/ứng dụng với hợp đồng ownership rõ.
+**Important naming note:** The Cluster Operator only manages the **broker cluster**. It **does not automatically create** exchange `orders.events`, queue `orders.billing.q`, and binding `orders.created` from a `RabbitmqCluster` CR. To manage internal RabbitMQ objects through Kubernetes APIs, use the **RabbitMQ Messaging Topology Operator** (a second, separately installed operator), or IaC/definitions/apps with an explicit ownership contract.
 
-### Cluster Operator khác Messaging Topology Operator
+### Cluster Operator vs. Messaging Topology Operator
 
-| Câu hỏi | Cluster Operator | Messaging Topology Operator |
+| Question | Cluster Operator | Messaging Topology Operator |
 | --- | --- | --- |
-| Tạo RabbitMQ Pods/StatefulSet/PVC? | **Có** | Không |
-| Quản lý broker image, CPU, memory, TLS? | **Có** | Không |
-| Tạo exchanges/queues/bindings? | Không trực tiếp qua `RabbitmqCluster` | **Có** qua `Exchange`, `Queue`, `Binding` CRs |
-| Tạo vhosts/users/permissions/policies? | Không phải workflow topology chính | **Có** bằng CRs tương ứng |
-| Có dùng độc lập không? | Có thể chỉ dùng Cluster Operator | Topology Operator dùng RabbitMQ qua Management API (có thể kết nối broker không do Cluster Operator quản lý) |
-| Khả năng reconcile | Kubernetes broker resources | RabbitMQ messaging topology |
+| Creates RabbitMQ Pods/StatefulSet/PVCs? | **Yes** | No |
+| Manages broker image, CPU, memory, TLS? | **Yes** | No |
+| Creates exchanges/queues/bindings? | Not directly via `RabbitmqCluster` | **Yes**, via `Exchange`, `Queue`, `Binding` CRs |
+| Creates vhosts/users/permissions/policies? | Not its primary topology workflow | **Yes**, via corresponding CRs |
+| Can they be used independently? | Can use Cluster Operator alone | Topology Operator talks to RabbitMQ via Management API (even brokers outside Cluster Operator) |
+| Reconciliation scope | Kubernetes broker resources | RabbitMQ messaging topology |
 
-## 3. Chuẩn bị môi trường và ma trận tương thích
+## 3. Environment Preparation and Compatibility Matrix
 
 ### 3.1. Prerequisites
 
-Trước khi chạy:
+Before starting:
 
-1. Có **Kubernetes cluster** thật sự (kind/minikube/managed Kubernetes) và `kubectl` đã cấu hình đúng context.
-2. Có RBAC để tạo namespace, CRDs, ClusterRole/RoleBindings và cài Operator; nếu môi trường hạn chế quyền thì đội platform phải cài trước.
-3. Có **ít nhất ba worker nodes** nếu muốn ba RabbitMQ pods nằm trên ba node khác nhau; lab một node chỉ phù hợp thử API, không chứng minh HA.
-4. Có StorageClass cung cấp PVC có thể mount/persist đúng lifecycle, đủ disk IOPS, dung lượng và replication theo hạ tầng.
-5. Có CNI/DNS cho inter-node peer discovery và network policy nếu cần.
-6. Kiểm tra version compatibility của **Cluster Operator**, RabbitMQ server image, Kubernetes và cert-manager. Tài liệu cài đặt mới nêu các điều kiện khác tài liệu quickstart cũ; **không coi điều kiện trong tutorial cũ là tiêu chuẩn cho mọi bản mới**.
-7. Chọn namespace `messaging` cho RabbitMQ instance; Operator mặc định ở `rabbitmq-system`.
-8. Có kế hoạch TLS/secrets và route network. Không mở management/metrics ra Internet.
+1. A real **Kubernetes cluster** (kind/minikube/managed Kubernetes) and `kubectl` configured to the right context.
+2. RBAC permissions to create namespaces, CRDs, ClusterRoles/RoleBindings, and install the Operator; in restricted clusters, platform admins pre-install it.
+3. **At least three worker nodes** if placing three RabbitMQ Pods on separate nodes; single-node labs suffice for API testing, not proving HA.
+4. A StorageClass that binds/persists PVCs across Pod lifecycles with adequate IOPS, capacity, and infrastructure replication.
+5. CNI/DNS supporting inter-node peer discovery and NetworkPolicies if needed.
+6. Verify version compatibility across **Cluster Operator**, RabbitMQ server image, Kubernetes, and cert-manager. Newer install guides specify different prerequisites than older quickstarts; **never assume old tutorial prerequisites apply to all new versions**.
+7. Pick namespace `messaging` for the RabbitMQ instance; the Operator defaults to `rabbitmq-system`.
+8. Plan TLS/secrets and network routing. Never expose management/metrics publicly.
 
-Một phiên bản RabbitMQ Cluster Operator mới có thể yêu cầu **cert-manager**. Chẳng hạn tài liệu cài đặt chính thức hiện liệt kê cert-manager là prerequisite từ **Cluster Operator 2.20+** và yêu cầu Kubernetes tương thích theo nhánh. **Kiểm tra release notes cụ thể** trước khi chọn bản Operator, không chỉ copy `latest` vào production. <https://www.rabbitmq.com/kubernetes/operator/install-operator>
+Recent RabbitMQ Cluster Operator versions may require **cert-manager**. For example, current official install docs list cert-manager as a prerequisite starting from **Cluster Operator 2.20+** alongside matching Kubernetes versions. **Check exact release notes** before picking an Operator version rather than copying `latest` to production. <https://www.rabbitmq.com/kubernetes/operator/install-operator>
 
-### 3.2. Kiểm tra context/StorageClass trước khi triển khai
+### 3.2. Checking Context and StorageClass Before Deploying
 
 ```bash
 kubectl config current-context
@@ -113,49 +113,49 @@ kubectl auth can-i create rabbitmqclusters.rabbitmq.com \
   --namespace messaging
 ```
 
-Nếu `kubectl auth can-i ...` trả `no`, nhờ platform admin cấp RBAC đúng vai trò; đừng dùng tài khoản cluster-admin cho CI thường ngày. Chọn StorageClass hỗ trợ PVC sau pod recreation. Nếu không có default StorageClass, bắt buộc khai báo `spec.persistence.storageClassName` trong `RabbitmqCluster`.
+If `kubectl auth can-i ...` returns `no`, ask platform admins for role-scoped RBAC; avoid using `cluster-admin` for routine CI workflows. Choose a StorageClass that preserves PVCs across Pod recreation. If no default StorageClass exists, you must explicitly set `spec.persistence.storageClassName` in `RabbitmqCluster`.
 
-### 3.3. Lab và production khác nhau
+### 3.3. Lab vs. Production Differences
 
-| Thuộc tính | Lab tối thiểu | Production cần quan tâm |
+| Aspect | Minimum Lab | Production Requirements |
 | --- | --- | --- |
-| Operator version | Có thể dùng release mới để thử | **Pin version**, review changelog/CRD compatibility |
-| RabbitMQ image | Có thể dùng default theo operator | **Pin supported image tag/digest** và upgrade có kế hoạch |
-| Replicas | 1 nếu chỉ học CRD; 3 để test quorum | 3 hoặc 5, phân bố failure domains |
-| Storage | Default local-path/PVC lab | Volume bền, đủ IOPS, backup và reclaim policy hiểu rõ |
-| TLS | Có thể thử chưa TLS trong mạng lab cô lập | AMQPS/mTLS/network segmentation |
-| Credentials | Generated Secret chỉ để bootstrap | App-specific users/vhosts, rotation, secret store |
-| Exposure | ClusterIP hoặc port-forward loopback | Internal networking, không mở public management |
+| Operator version | Recent release for testing | **Pin version**, review changelog/CRD compatibility |
+| RabbitMQ image | Operator default may work | **Pin supported image tag/digest** with planned upgrades |
+| Replicas | 1 to learn CRDs; 3 to test quorum | 3 or 5, spread across failure domains |
+| Storage | Default lab local-path/PVC | Durable volumes, sufficient IOPS, verified backups and reclaim policy |
+| TLS | Plaintext ok in isolated lab network | AMQPS/mTLS/network segmentation |
+| Credentials | Generated Secret for bootstrap | App-specific users/vhosts, rotation, secret store |
+| Exposure | ClusterIP or loopback port-forward | Internal networking, never expose management publicly |
 | Monitoring | `kubectl`/Management | Prometheus/Grafana/alerts/runbooks |
 
-## 4. Cài RabbitMQ Cluster Operator
+## 4. Installing the RabbitMQ Cluster Operator
 
-Lệnh chính thức dùng manifest từ bản phát hành:
+Official install uses the release manifest:
 
 ```bash
-# Chạy trong cluster lab có quyền cài CRD/RBAC.
+# Run in a lab cluster with permission to install CRDs/RBAC.
 kubectl apply -f \
   'https://github.com/rabbitmq/cluster-operator/releases/latest/download/cluster-operator.yml'
 
-# Xác minh CRD và Operator Deployment.
+# Verify CRD and Operator Deployment.
 kubectl get crd rabbitmqclusters.rabbitmq.com
 kubectl -n rabbitmq-system get deployments,pods
 kubectl -n rabbitmq-system rollout status \
   deployment/rabbitmq-cluster-operator
 ```
 
-**Production:** thay `latest` bằng URL manifest của **release đã phê duyệt** hoặc artifact nội bộ có checksum; dùng GitOps/IaC quản lý thay đổi. `latest` có thể thay đổi giữa hai lần triển khai và làm Operator upgrade hoặc rolling restart không dự tính.
+**Production:** replace `latest` with the manifest URL of an **approved pinned release** or an internal checksum-verified artifact managed via GitOps/IaC. `latest` can change between deployments and trigger unintended Operator upgrades or rolling restarts.
 
-Sau bước này, Kubernetes hiểu resource:
+Afterward, Kubernetes recognizes the resource:
 
 ```bash
 kubectl api-resources | grep rabbitmq
 kubectl explain rabbitmqcluster.spec
 ```
 
-Nếu CRD thiếu, `kubectl apply -f rabbitmqcluster.yaml` sẽ báo “no matches for kind RabbitmqCluster”. Chỉ cài Operator tạo CRD/RBAC; **chưa có RabbitMQ broker instance** cho đến khi bạn tạo `RabbitmqCluster`.
+If the CRD is missing, `kubectl apply -f rabbitmqcluster.yaml` fails with "no matches for kind RabbitmqCluster." Installing the Operator only installs CRDs/RBAC/controller; **no RabbitMQ broker instance exists** until you create a `RabbitmqCluster`.
 
-### Operator reconciliation hoạt động ra sao?
+### How Does Operator Reconciliation Work?
 
 ```mermaid
 sequenceDiagram
@@ -172,14 +172,14 @@ sequenceDiagram
     SS->>RMQ: Start stable named Pods
     RMQ-->>OP: Status / readiness / node health
     OP->>API: Update RabbitmqCluster status
-    Note over OP: Khi spec đổi / drift xảy ra,<br/>operator tiếp tục reconcile
+    Note over OP: Whenever spec changes or drift occurs,<br/>operator reconciles again
 ```
 
-**Không nên** sửa StatefulSet generated bằng `kubectl edit statefulset` để lưu cấu hình lâu dài: Operator có thể reconcile ghi đè thay đổi. Cấu hình mong muốn cần nằm trong `RabbitmqCluster.spec` hoặc cơ chế `spec.override` được chính Operator hỗ trợ (dùng rất thận trọng).
+**Do not** edit the generated StatefulSet via `kubectl edit statefulset` for persistent config changes: Operator reconciliation will overwrite them. Desired changes belong in `RabbitmqCluster.spec` or the Operator's supported `spec.override` mechanism (used carefully).
 
-## 5. Khai báo RabbitmqCluster ba node, PVC và tài nguyên
+## 5. Declaring a Three-Node `RabbitmqCluster`, PVCs, and Resources
 
-Ví dụ sau có thể lưu thành `rabbitmqcluster.yaml` trong **repo lab của người học**. Bài hướng dẫn này **không thực thi** các lệnh lên cluster nào.
+Save the sample below as `rabbitmqcluster.yaml` in your **own lab repo**. This guide **does not execute** commands against any live cluster.
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -195,8 +195,8 @@ spec:
   service:
     type: ClusterIP
   persistence:
-    # Để trống storageClassName sẽ dùng StorageClass mặc định.
-    # Nếu cluster không có default, phải khai báo storageClassName.
+    # Omitting storageClassName uses the default StorageClass.
+    # If the cluster has no default, storageClassName must be set.
     storage: 20Gi
   resources:
     requests:
@@ -207,25 +207,25 @@ spec:
       memory: 2Gi
   rabbitmq:
     additionalConfig: |
-      # Cấu hình được append sau operator defaults.
+      # Appended after operator defaults.
       consumer_timeout = 1800000
 ```
 
-**Giải thích field chính:**
+**Key fields explained:**
 
-| Field | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `apiVersion: rabbitmq.com/v1beta1` | API của CRD | Dùng đúng API được Operator cài |
-| `kind: RabbitmqCluster` | Khai báo cluster broker | Không phải `Deployment` |
-| `metadata.namespace` | Nơi tạo Pods, Services, Secrets, PVCs | Namespace phải tồn tại |
-| `spec.replicas: 3` | Ba RabbitMQ nodes | Không có nghĩa quorum queue nào cũng có ba members |
-| `spec.service.type: ClusterIP` | Endpoint nội bộ cho clients | Không expose public bởi mặc định |
-| `spec.persistence.storage` | Kích thước PVC **mỗi node** | Không phải tổng dung lượng cả cluster |
-| `spec.resources.requests` | Scheduler bảo đảm chỗ tối thiểu | Memory headroom cho Erlang/RabbitMQ |
-| `spec.resources.limits` | Resource limit container | Memory limit quá sát có thể gây OOM |
-| `spec.rabbitmq.additionalConfig` | Cấu hình RabbitMQ append | Tránh override thiết lập operator-generated |
+| `apiVersion: rabbitmq.com/v1beta1` | CRD API version | Must match installed Operator API |
+| `kind: RabbitmqCluster` | Declares broker cluster | Not a `Deployment` |
+| `metadata.namespace` | Where Pods, Services, Secrets, PVCs live | Namespace must exist |
+| `spec.replicas: 3` | Three RabbitMQ nodes | Does not automatically mean every quorum queue has 3 members |
+| `spec.service.type: ClusterIP` | Internal client endpoint | Not publicly exposed by default |
+| `spec.persistence.storage` | PVC size **per node** | Not total cluster capacity |
+| `spec.resources.requests` | Minimum scheduler reservation | Leave memory headroom for Erlang/RabbitMQ |
+| `spec.resources.limits` | Container resource cap | Tight memory limits risk OOM |
+| `spec.rabbitmq.additionalConfig` | Appended RabbitMQ config | Avoid overriding operator-generated settings |
 
-Lệnh áp dụng:
+Apply commands:
 
 ```bash
 kubectl create namespace messaging
@@ -236,17 +236,17 @@ kubectl -n messaging get statefulsets,pods,services,pvc
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 ```
 
-Nếu namespace đã tồn tại, `kubectl create namespace` có thể báo AlreadyExists; đó không phải lỗi của RabbitMQ. Với GitOps, quản lý Namespace declaratively. Các Pod thường mang tên `orders-rmq-server-0` đến `orders-rmq-server-2`; Service client mặc định là `orders-rmq` và headless service `orders-rmq-nodes`.
+If the namespace already exists, `kubectl create namespace` returns `AlreadyExists`; that is not a RabbitMQ error. In GitOps, manage Namespaces declaratively. Pods are typically named `orders-rmq-server-0` through `orders-rmq-server-2`, client Service `orders-rmq`, and headless Service `orders-rmq-nodes`.
 
-### Vì sao cần số replica lẻ?
+### Why Are Odd Replica Counts Needed?
 
-Với Raft quorum queues:
+For Raft quorum queues:
 
 \[
 \operatorname{majority}(N)=\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-| Số queue members | Majority | Số member hỏng mà vẫn giữ majority |
+| Queue Members | Majority | Failed Members Tolerated While Retaining Majority |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -254,96 +254,96 @@ Với Raft quorum queues:
 | 4 | 3 | 1 |
 | 5 | 3 | 2 |
 
-Với ba replicas phân bố trên ba nodes/AZ, một member hỏng thì queue quorum 3-member có thể vẫn commit nhờ 2/3. Nhưng **cluster có 3 nodes không bảo đảm mọi quorum queue được tạo với 3 replicas**. Cần kiểm tra membership riêng từng queue và placement. Với RabbitMQ 4.3+, Khepri metadata cũng có majority theo cluster members; **metadata quorum và queue quorum không phải luôn cùng member set**.
+With three replicas spread across three nodes/AZs, one member can fail while a 3-member quorum queue commits using 2/3. Yet **having a 3-node cluster does not guarantee every quorum queue was created with 3 replicas**. Inspect each queue's membership and placement individually. In RabbitMQ 4.3+, Khepri metadata also maintains majority across cluster members; **metadata quorum and queue quorum do not always share the exact same member set**.
 
-## 6. Kiểm tra cụm hoạt động thật, không chỉ Pods Running
+## 6. Verifying the Cluster Actually Works, Not Just `Pods Running`
 
 ```bash
-# Resource trạng thái Kubernetes.
+# Kubernetes resource states.
 kubectl -n messaging get pods -o wide
 kubectl -n messaging get sts,svc,pvc
 kubectl -n messaging describe rabbitmqcluster orders-rmq
 
-# Logs RabbitMQ node 0 và operator.
+# Logs for RabbitMQ node 0 and the operator.
 kubectl -n messaging logs orders-rmq-server-0 --tail=100
 kubectl -n rabbitmq-system logs \
   deployment/rabbitmq-cluster-operator --tail=100
 
-# Chạy RabbitMQ diagnostics bên trong node pod.
+# Run RabbitMQ diagnostics inside a node Pod.
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics cluster_status
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics status
 
-# Tài nguyên đã được gắn storage?
+# Is storage bound properly?
 kubectl -n messaging get pvc -o wide
 ```
 
-**Vì sao các bước khác nhau?**
+**Why are these checks distinct?**
 
-- `Pod READY 1/1` phản ánh các probes Kubernetes theo cấu hình, **chưa chứng minh** producer sẽ có confirms và consumer hoàn tất nghiệp vụ.
-- `rabbitmq-diagnostics cluster_status` giúp kiểm tra node membership và running nodes từ một góc nhìn. Trong sự cố partition, đọc **từ nhiều node** nếu cần.
-- `pvc Bound` xác nhận gắn volume, **không chứng minh** disk đủ IOPS hoặc có backup.
-- `rabbitmq-diagnostics status` và logs giúp tìm Erlang node-name, config, alarms, boot failures.
-- `RabbitmqCluster status` thể hiện mong muốn/điều kiện hiện tại, nhưng operator healthy cũng không thay thế kiểm tra queue leader/member/quorum.
+- `Pod READY 1/1` reflects configured Kubernetes probes; **it does not prove** producers get confirms and consumers finish business commits.
+- `rabbitmq-diagnostics cluster_status` checks node membership and running nodes from one node's perspective. During partitions, inspect **multiple nodes** if needed.
+- `pvc Bound` confirms volume attachment, **not** sufficient disk IOPS or valid backups.
+- `rabbitmq-diagnostics status` and logs reveal Erlang nodenames, configs, alarms, and boot failures.
+- `RabbitmqCluster` status reflects operator reconciliation conditions, yet operator health does not replace checking queue leaders/members/quorum.
 
-### Các Services có ý nghĩa khác nhau
+### Services Have Distinct Purposes
 
 ```text
 orders-rmq.messaging.svc.cluster.local
-  -> Client Service (ClusterIP), cho AMQP/Management/Metrics
+  -> Client Service (ClusterIP), for AMQP/Management/Metrics
 
 orders-rmq-nodes.messaging.svc.cluster.local
-  -> Headless Service hỗ trợ node identities/peer discovery
+  -> Headless Service supporting node identities/peer discovery
 
 orders-rmq-server-0.orders-rmq-nodes.messaging.svc.cluster.local
-  -> DNS cho một RabbitMQ pod cụ thể
+  -> DNS for one specific RabbitMQ Pod
 ```
 
-Ứng dụng bình thường nên kết nối **client Service**, không hardcode IP của `orders-rmq-server-0`. Khi debugging leader/member hoặc network, đôi khi cần truy cập trực tiếp Pod DNS. Một Service Kubernetes cung cấp **routing TCP**, không phải broker-aware failover hoặc một cam kết queue quorum đạt majority.
+Normal applications should connect via the **client Service**, never hardcoding `orders-rmq-server-0`'s IP. Direct Pod DNS is occasionally useful when debugging leaders/members or networking. A Kubernetes Service provides **TCP routing**, not broker-aware failover or a guarantee of queue quorum majority.
 
-### Quan sát quorumStatus trước maintenance
+### Checking `quorumStatus` Before Maintenance
 
-Phiên bản Cluster Operator hiện hành cung cấp `status.quorumStatus` để hỗ trợ đánh giá quorum health, đặc biệt trước rolling restart/upgrade:
+Current Cluster Operator releases expose `status.quorumStatus` to help assess quorum health, especially prior to rolling restarts/upgrades:
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq \
   -o jsonpath='{.status.quorumStatus}'
 ```
 
-Với các bản Operator có tính năng này, tài liệu chính thức mô tả các trạng thái thường gặp:
+For Operator versions supporting this field, official docs list typical values:
 
-| Giá trị `quorumStatus` | Diễn giải vận hành |
+| `quorumStatus` Value | Operational Interpretation |
 | --- | --- |
-| `ok` | Không thấy node quorum-critical trong lần kiểm tra gần nhất; vẫn cần kiểm tra application/queue SLO |
-| `ok (1 unavailable)` | Một node không thể truy cập khi thu thập; phải điều tra trước maintenance dù chưa phát hiện critical node |
-| `quorum-critical: orders-rmq-server-0` | Node được nêu không nên bị dừng vì có thể làm mất quorum của queue/stream |
-| `unavailable` | Chưa kiểm tra được các nodes hoặc cluster chưa sẵn sàng; không coi là đủ điều kiện maintenance |
+| `ok` | No quorum-critical node detected on last check; still verify app/queue SLOs |
+| `ok (1 unavailable)` | One node unreachable during collection; investigate before maintenance even if no critical node flagged |
+| `quorum-critical: orders-rmq-server-0` | Named node must not be stopped as it would break queue/stream quorum |
+| `unavailable` | Could not check nodes or cluster not ready; never treat as safe for maintenance |
 
-Trường này được cập nhật theo **vòng reconciliation**, không phải cảm biến thời gian thực ở mỗi millisecond; thay đổi queue membership trực tiếp qua CLI/API có thể làm thông tin chưa kịp phản ánh. Giá trị/định dạng còn phụ thuộc Operator version. Đọc tài liệu “Quorum Status Monitoring” tương ứng trước khi xây automation. **Không giả định field trống hoặc `ok (N unavailable)` là hoàn toàn Healthy**. Với queue quan trọng, kiểm tra thêm:
+This field updates on **reconciliation loops**, not millisecond-by-millisecond in real time; direct queue membership changes via CLI/API may lag behind. Exact values/formatting depend on Operator version. Read the matching "Quorum Status Monitoring" docs before automating against it. **Never assume an empty field or `ok (N unavailable)` means completely healthy.** For critical queues, check directly:
 
 ```bash
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-queues quorum_status -p / orders.billing.q
 ```
 
-Lệnh thứ hai chỉ áp dụng sau khi queue `orders.billing.q` đã tồn tại, đúng vhost và quyền CLI.
+The second command applies only once `orders.billing.q` exists in the matching vhost with proper CLI access.
 
-## 7. Kết nối RabbitMQ từ ứng dụng Kubernetes
+## 7. Connecting Kubernetes Applications to RabbitMQ
 
-### 7.1. Service DNS, AMQP và credentials
+### 7.1. Service DNS, AMQP, and Credentials
 
-Với RabbitmqCluster `orders-rmq` nằm trong namespace `messaging`, client chạy trong cùng Kubernetes cluster có thể dùng:
+For `RabbitmqCluster` `orders-rmq` in namespace `messaging`, clients inside the same Kubernetes cluster can use:
 
 ```text
 Host: orders-rmq.messaging.svc.cluster.local
-AMQP port: 5672 khi chưa bật TLS
-AMQPS port: 5671 khi TLS đã được bật
-Management UI/API: 15672 (nếu HTTP listener còn bật)
-Metrics: 15692 (nếu plugin/config tương ứng đang bật)
+AMQP port: 5672 when TLS is disabled
+AMQPS port: 5671 when TLS is enabled
+Management UI/API: 15672 (if HTTP listener enabled)
+Metrics: 15692 (if corresponding plugin/config enabled)
 ```
 
-Operator tạo `Secret` quản trị mặc định có tên dạng `<INSTANCE>-default-user`. Ví dụ `orders-rmq-default-user` chứa keys `username` và `password`, có thể tìm reference từ trạng thái CR:
+The Operator creates a default admin `Secret` named `<INSTANCE>-default-user`. For instance, `orders-rmq-default-user` holds `username` and `password` keys, discoverable via CR status:
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq \
@@ -352,31 +352,31 @@ kubectl -n messaging get rabbitmqcluster orders-rmq \
 kubectl -n messaging get secret orders-rmq-default-user
 ```
 
-**Không in password ra terminal chung, logs CI, ticket hoặc screenshot.** Dữ liệu trong Kubernetes Secret thường chỉ được **base64 encode**, không phải tự động mã hóa đầu cuối. Cluster production phải có encryption at rest, RBAC, secret store và quy trình rotation.
+**Never print passwords in shared terminals, CI logs, tickets, or screenshots.** Kubernetes Secrets are usually **base64-encoded**, not encrypted end-to-end by default. Production clusters require encryption at rest, RBAC, a secret store, and rotation.
 
-### 7.2. Truy cập Management UI trong lab
+### 7.2. Accessing Management UI in a Lab
 
 ```bash
-# Tạo tunnel chỉ trên loopback máy chạy kubectl.
+# Open a tunnel bound to loopback only on the workstation running kubectl.
 kubectl -n messaging port-forward \
   service/orders-rmq 15672:15672 \
   --address 127.0.0.1
 ```
 
-Sau đó mở `http://127.0.0.1:15672` và đăng nhập bằng bootstrap admin credential đã lấy an toàn. Port-forward chỉ dành cho **lab/debug có quyền**, không phải thiết kế public access. Nếu bạn bật TLS và tắt non-TLS management listener, phải chọn đúng HTTPS port theo Service/config thực tế; không dùng đường HTTP khi nó không còn tồn tại.
+Then open `http://127.0.0.1:15672` and sign in using the safely retrieved bootstrap admin credentials. Port-forwarding is for **authorized lab/debugging only**, not public access. If TLS is enabled and the non-TLS management listener is disabled, forward the actual HTTPS port per Service/config rather than probing a disabled HTTP port.
 
-### 7.3. Tài khoản ứng dụng khác tài khoản quản trị
+### 7.3. Application Accounts vs. Admin Accounts
 
-Không nên lấy `orders-rmq-default-user` làm tài khoản cho Order Service hoặc Billing Service vì quyền quá rộng. Mô hình production:
+Do not reuse `orders-rmq-default-user` for Order Service or Billing Service because its privileges are far too broad. Production model:
 
-- `orders_pub`: quyền **write** trên exchange orders được phép, không quyền toàn vhost.
-- `billing_consumer`: quyền **read** trên queue billing và giới hạn configure nếu ứng dụng thực sự khai báo topology.
-- Vhost như `/orders` để tách môi trường/domain.
-- Credentials được lưu trong Kubernetes Secret/external secret manager, mount/inject theo ServiceAccount cần thiết.
-- Queue/exchange/binding do **Topology Operator hoặc IaC** quản lý tập trung, ứng dụng runtime có thể không cần quyền `configure`.
-- RabbitMQ permissions là **configure/write/read regex** trên các resources; cần test đúng permission pattern và AMQP operations thực tế.
+- `orders_pub`: **write** permission on allowed orders exchanges only, no cluster/vhost admin.
+- `billing_consumer`: **read** on billing queue, plus limited configure only if the app truly owns declarations.
+- Vhosts like `/orders` to isolate environments/domains.
+- Credentials stored in Kubernetes Secrets/external secret managers and injected per ServiceAccount.
+- Queues/exchanges/bindings managed centrally by **Topology Operator or IaC**, so runtime apps may need zero `configure` rights.
+- RabbitMQ permissions are **`configure/write/read` regexes** per resource; test exact patterns against real AMQP operations.
 
-Ví dụ cấu hình Spring Boot chạy trong cluster (chỉ app lab chưa TLS, app user phải được tạo và cấp permission trước):
+Example Spring Boot config running in-cluster (non-TLS lab app; app user and permissions must be created beforehand):
 
 ```yaml
 spring:
@@ -396,11 +396,11 @@ spring:
         prefetch: 20
 ```
 
-Nếu chuyển sang TLS, cấu hình SSL của Spring Boot theo phiên bản hiện hành, CA truststore và **hostname verification**; thường dùng host `orders-rmq.messaging.svc.cluster.local` và port `5671`. Không chỉ đổi port rồi tắt certificate validation. Java Client cũng có recovery/reconnect nhưng **reconnect không tự đảm bảo replay in-flight messages exactly-once**; producer cần outbox/confirm correlation, consumer cần idempotency.
+When switching to TLS, configure Spring Boot SSL per your version, CA truststore, and **hostname verification**; typically keep host `orders-rmq.messaging.svc.cluster.local` and port `5671`. Never just change the port and disable certificate validation. Java Client recovery/reconnect **does not automatically replay in-flight messages exactly once**; producers need outbox/confirm correlation and consumers need idempotency.
 
-### 7.4. Ví dụ Kubernetes Deployment trỏ tới app Secret
+### 7.4. Example Kubernetes Deployment Referencing an App Secret
 
-Sau khi đội platform cấp một Kubernetes Secret `orders-rmq-app-credentials` chứa keys `username` và `password` cho **account ứng dụng**:
+Assuming platform admins provisioned Kubernetes Secret `orders-rmq-app-credentials` containing `username` and `password` keys for the **application account**:
 
 ```yaml
 apiVersion: apps/v1
@@ -440,21 +440,21 @@ spec:
                   key: password
 ```
 
-`registry.example.internal/billing-worker:1.0.0` là **placeholder image**, không phải image phát hành thật. Secret và image phải tồn tại trước khi apply, đồng thời phải có business handler, retries/ACK và liveness/readiness của ứng dụng. Với namespace khác, Secret thường cần hiện diện trong **namespace của Pod**; không thể tham chiếu trực tiếp Secret của namespace `messaging` từ Pod namespace khác chỉ bằng `secretKeyRef`.
+`registry.example.internal/billing-worker:1.0.0` is a **placeholder image**, not a real published image. Both Secret and image must exist before applying, alongside real business handlers, retries/ACKs, and app liveness/readiness probes. In a different namespace, the Secret normally must live in the **Pod's own namespace**; `secretKeyRef` cannot directly reference a Secret inside namespace `messaging` from another namespace.
 
-## 8. Bảo vệ TLS, cookie và lưu lượng inter-node
+## 8. Securing TLS, Cookies, and Inter-Node Traffic
 
-### 8.1. Bật TLS client-server
+### 8.1. Enabling Client-Server TLS
 
-Để client kết nối RabbitMQ bằng TLS, cần Secret `tls-secret` trong **cùng namespace** chứa `tls.crt` và `tls.key`; chứng chỉ phải có Subject Alternative Names phù hợp DNS mà client sử dụng.
+For clients to connect over TLS, create a `tls-secret` in the **same namespace** holding `tls.crt` and `tls.key`; the certificate's Subject Alternative Names must match the DNS names clients use.
 
 ```bash
-# Chỉ ví dụ trong lab, dùng cert PEM đã phát hành hợp lệ.
+# Lab example only, using a validly issued PEM cert.
 kubectl -n messaging create secret tls orders-rmq-tls \
   --cert=server.pem --key=server-key.pem
 ```
 
-Đoạn CR bên dưới **thêm vào `spec`** của RabbitmqCluster đang có, không phải một CR mới khác:
+This snippet is **added inside `spec`** of the existing `RabbitmqCluster`, not applied as a separate CR:
 
 ```yaml
 spec:
@@ -463,51 +463,51 @@ spec:
     disableNonTLSListeners: true
 ```
 
-**Quan trọng:** chỉ bật `spec.tls.secretName` thường **không tự tắt** các non-TLS listeners. `disableNonTLSListeners: true` mới yêu cầu không chấp nhận client non-TLS. Sau khi bật, ứng dụng phải dùng AMQPS/TLS và trust CA đúng cách; cần chuyển đổi client trước để tránh gây outage. Việc các cổng Management/API dùng HTTPS hay không phải được kiểm tra trên đúng Operator/RabbitMQ version. <https://www.rabbitmq.com/kubernetes/operator/using-operator>
+**Important:** setting `spec.tls.secretName` alone usually **does not disable** non-TLS listeners. `disableNonTLSListeners: true` explicitly stops accepting non-TLS clients. Once enabled, clients must connect over AMQPS/TLS and trust the CA; migrate clients beforehand to prevent an outage. Whether Management/API ports switch to HTTPS must be checked against your exact Operator/RabbitMQ versions. <https://www.rabbitmq.com/kubernetes/operator/using-operator>
 
-### 8.2. TLS SAN phải khớp DNS trong Kubernetes
+### 8.2. TLS SANs Must Match Kubernetes DNS
 
-Trong ví dụ `orders-rmq`, namespace `messaging`, cluster domain `cluster.local`, các SAN thường cần gồm:
+For `orders-rmq` in namespace `messaging` with cluster domain `cluster.local`, needed SANs typically include:
 
 ```text
 orders-rmq.messaging.svc.cluster.local
 *.orders-rmq-nodes.messaging.svc.cluster.local
 
-Nếu không dùng wildcard:
+If not using a wildcard:
 orders-rmq-server-0.orders-rmq-nodes.messaging.svc.cluster.local
 orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local
 orders-rmq-server-2.orders-rmq-nodes.messaging.svc.cluster.local
 ```
 
-Nếu expose NodePort/LoadBalancer, SAN phải bao gồm **hostname/IP thực sự** mà client dùng để xác minh certificate. Không dùng `trustAll` hoặc `verify_none` trong production để vượt lỗi hostname.
+If exposing via NodePort/LoadBalancer, SANs must include the **actual hostname/IP** clients verify against. Never use `trustAll` or `verify_none` in production to bypass hostname mismatches.
 
-### 8.3. mTLS cho client và inter-node
+### 8.3. mTLS for Clients and Inter-Node Traffic
 
-Nếu muốn RabbitMQ **xác minh certificate client**:
+If RabbitMQ must **verify client certificates**:
 
-- Tạo Secret CA có key `ca.crt`.
-- Đặt `spec.tls.caSecretName` tham chiếu CA đó.
-- Cấu hình yêu cầu peer certificate với `ssl_options.fail_if_no_peer_cert = true` trong `additionalConfig` cùng chính sách verify phù hợp.
-- Xác minh user authentication/authorization, vì mTLS encryption/xác thực chứng chỉ không tự thay thế tất cả RabbitMQ ACL.
+- Create a CA Secret holding key `ca.crt`.
+- Point `spec.tls.caSecretName` to that Secret.
+- Require peer certificates with `ssl_options.fail_if_no_peer_cert = true` in `additionalConfig` alongside a proper verify policy.
+- Check user authentication/authorization, as mTLS encryption/cert verification does not automatically replace all RabbitMQ ACLs.
 
-Với phiên bản Operator hỗ trợ **automated inter-node mTLS**, có thể dùng `spec.tls.interNode.enabled: true` và `issuerRef` trỏ tới cert-manager Issuer/ClusterIssuer phù hợp. Tính năng này còn yêu cầu **cert-manager CSI driver** và **CA-capable issuer**; SelfSigned/ACME Issuer theo hướng dẫn hiện hành không cung cấp CA chain dùng cho inter-node verification. **Không bật chỉ một field trên production** trước khi cài dependencies và thử pod join/scale ở lab.
+On Operator versions supporting **automated inter-node mTLS**, you can set `spec.tls.interNode.enabled: true` and `issuerRef` pointing to a suitable cert-manager Issuer/ClusterIssuer. That feature also requires the **cert-manager CSI driver** and a **CA-capable issuer**; per current docs, SelfSigned/ACME Issuers do not provide a CA chain usable for inter-node verification. **Never flip just one field in production** without installing dependencies and testing Pod join/scaling in a lab.
 
-### 8.4. Mạng nội bộ cluster khác cổng AMQP
+### 8.4. Cluster Internal Traffic Differs from AMQP Ports
 
-RabbitMQ peer discovery và Erlang distribution cần lưu lượng **pod ↔ pod**. Phổ biến gồm Erlang Port Mapper Daemon (EPMD, `4369`), Erlang distribution port (`25672` theo cấu hình thông thường), và các kết nối cluster khác do server/node plugin sử dụng. Kubernetes NetworkPolicy quá chặt có thể khiến AMQP client `5672` hoạt động ở từng Pod, nhưng RabbitMQ cluster **không join được hoặc phân vùng mạng**.
+RabbitMQ peer discovery and Erlang distribution need **Pod ↔ Pod** traffic. Common ports include Erlang Port Mapper Daemon (EPMD, `4369`), Erlang distribution (`25672` in typical configs), and other cluster ports used by server/node plugins. Overly strict Kubernetes NetworkPolicies can let AMQP clients reach `5672` on one Pod while the RabbitMQ cluster **cannot join or partitions**.
 
-Vì vậy, NetworkPolicy production nên phân loại:
+Production NetworkPolicies should therefore separate:
 
-1. **Intra-cluster traffic**: giữa các Pod RabbitMQ, các ports chính xác theo `rabbitmq-diagnostics listeners`/operator config.
-2. **Application ingress**: chỉ namespace/Pod được ủy quyền truy cập AMQP(S) `5671/5672`.
-3. **Management/metrics**: chỉ admin/monitoring namespace được phép.
-4. **Egress cần thiết**: DNS, Kubernetes API/peer discovery, certificate/secret systems nếu Operator/Pod dùng.
+1. **Intra-cluster traffic:** between RabbitMQ Pods on exact ports from `rabbitmq-diagnostics listeners`/operator config.
+2. **Application ingress:** only authorized namespaces/Pods reaching AMQP(S) `5671/5672`.
+3. **Management/metrics:** admin/monitoring namespaces only.
+4. **Required egress:** DNS, Kubernetes API/peer discovery, certificate/secret systems if used by Operator/Pods.
 
-Không copy một policy “deny all” chưa được thử. Kiểm tra bằng pod-to-pod connectivity và `cluster_status` sau khi áp.
+Never copy an untested "deny all" policy. Verify Pod-to-Pod connectivity and `cluster_status` after applying.
 
-## 9. Messaging Topology Operator: tạo exchange, queue, binding bằng CRs
+## 9. Messaging Topology Operator: Declaring Exchanges, Queues, and Bindings via CRs
 
-Cluster Operator làm **broker có thể phục vụ**; các ứng dụng vẫn cần topology. Nếu dùng Messaging Topology Operator, cài nó theo hướng dẫn riêng và đảm bảo CRDs `exchanges.rabbitmq.com`, `queues.rabbitmq.com`, `bindings.rabbitmq.com` đã có:
+The Cluster Operator makes the **broker serviceable**; applications still need topology. When using the Messaging Topology Operator, install it per its own guide and verify CRDs `exchanges.rabbitmq.com`, `queues.rabbitmq.com`, and `bindings.rabbitmq.com` exist:
 
 ```bash
 kubectl get crd exchanges.rabbitmq.com
@@ -515,11 +515,11 @@ kubectl get crd queues.rabbitmq.com
 kubectl get crd bindings.rabbitmq.com
 ```
 
-**Nếu chưa cài**, các lệnh kiểm tra CRD sẽ thất bại và áp `Exchange/Queue/Binding` cũng sẽ thất bại — đừng nhầm đó là lỗi của Cluster Operator. Lấy manifest cài Topology Operator được **pin version** theo tài liệu chính thức, không tùy tiện tự sáng tạo CRDs.
+**If not installed**, CRD checks fail and applying `Exchange/Queue/Binding` fails—do not mistake that for a Cluster Operator bug. Install the Topology Operator using a **version-pinned** official release manifest rather than inventing CRDs by hand.
 
-### 9.1. Ba CRs cho luồng đơn giản
+### 9.1. Three CRs for a Simple Flow
 
-Các tài nguyên Topology Operator cùng namespace `messaging` với `RabbitmqCluster`, tham chiếu tên `orders-rmq`. Ví dụ ở default vhost `/` để dễ lab:
+Topology Operator resources reside in the same `messaging` namespace as `RabbitmqCluster` and reference `orders-rmq`. Lab example in default vhost `/`:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -560,9 +560,9 @@ spec:
     name: orders-rmq
 ```
 
-**Cảnh báo về queue type:** ví dụ `Queue` trên không khai báo `quorum`; nó dùng default queue type của RabbitMQ vhost/cluster, **không được suy rằng đã có quorum queue**. Trong production, phải chọn queue type `quorum` một cách tường minh theo API/version và kiểm tra queue type thực, hoặc tạo bằng Spring AMQP `QueueBuilder.durable(...).quorum()`/operator supported arguments theo contract phù hợp. Type và một số queue arguments là **immutable** sau khi tạo; không đổi classic→quorum chỉ bằng redeclare lại cùng tên.
+**Queue type warning:** the `Queue` example above does not specify `quorum`; it uses the vhost/cluster default queue type—**do not assume you got a quorum queue**. In production, set `type: quorum` explicitly per API/version and inspect actual queue types, or declare via Spring AMQP `QueueBuilder.durable(...).quorum()`/supported operator arguments per contract. Queue type and several arguments are **immutable** after creation; you cannot switch classic→quorum by redeclaring the same name.
 
-### 9.2. Đối chiếu topology thật
+### 9.2. Cross-Checking Real Topology
 
 ```bash
 kubectl -n messaging get exchanges,queues,bindings
@@ -574,39 +574,39 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmqctl list_queues -p / name type messages consumers
 ```
 
-`RabbitmqCluster` CRD và các topology CRDs đều ở group `rabbitmq.com/v1beta1` nhưng **không được quản lý cùng một controller**. Nếu Topology Operator gặp lỗi truy cập Management API, RabbitMQ Pods vẫn có thể đang Running. Kiểm tra status conditions/events và logs của **Topology Operator**, không chỉ `rabbitmq-cluster-operator`.
+`RabbitmqCluster` and topology CRDs share group `rabbitmq.com/v1beta1` yet **are managed by separate controllers**. If the Topology Operator hits errors talking to Management API, RabbitMQ Pods can still show `Running`. Inspect status conditions/events and logs of the **Topology Operator**, not just `rabbitmq-cluster-operator`.
 
-### 9.3. Tách vhost/users/permissions, tránh default admin
+### 9.3. Separate Vhosts/Users/Permissions, Avoid Default Admin
 
-Production nên tạo `Vhost`, `User`, `Permission` CRs với least privilege. Lưu credentials bên ngoài manifest Git plaintext. Với Topology Operator hiện hành, Secret được CR tham chiếu có thể phải có label `rabbitmq.com/topology-operator: "true"` (từ các phiên bản mới); ngoài ra, cross-namespace topology cần annotations/allowlist đúng. **Đọc tài liệu Topology Operator đúng version** trước khi cấu hình.
+Production should declare `Vhost`, `User`, and `Permission` CRs with least privilege and keep credentials out of plaintext Git manifests. In current Topology Operator versions, Secrets referenced by CRs may require label `rabbitmq.com/topology-operator: "true"`; cross-namespace topology also requires explicit annotations/allowlists. **Read your Topology Operator version's docs** before configuring.
 
-Khi ứng dụng Spring Boot tự declare queue/exchange qua `RabbitAdmin`, hãy chọn **một ownership model**: hoặc topology do platform/GitOps quản lý, hoặc application chịu trách nhiệm khai báo có kiểm soát. Hai nguồn khai báo khác queue type/arguments có thể dẫn đến `PRECONDITION_FAILED` trên channel, nhất là khi thay classic/quorum queue hoặc durable/autoDelete flags.
+If a Spring Boot app auto-declares queues/exchanges via `RabbitAdmin`, choose **one ownership model**: either platform/GitOps owns topology, or the app declares it under strict control. Two sources declaring conflicting queue types/arguments trigger `PRECONDITION_FAILED` on the channel, especially across classic/quorum or durable/autoDelete mismatches.
 
-## 10. High Availability: Anti-affinity, Availability Zones và PodDisruptionBudget
+## 10. High Availability: Anti-Affinity, Availability Zones, and PodDisruptionBudget
 
-### 10.1. Ba pods cùng node không phải ba failure domains
+### 10.1. Three Pods on One Node Are Not Three Failure Domains
 
-Kubernetes scheduler có thể đặt nhiều Pods cùng một worker node nếu không có ràng buộc. Khi node đó hỏng, nhiều RabbitMQ replicas có thể mất cùng lúc, làm queue mất majority dù cấu hình `replicas: 3`.
+Without constraints, the Kubernetes scheduler may pack multiple Pods onto one worker node. If that host fails, multiple RabbitMQ replicas die together, stripping quorum even with `replicas: 3`.
 
 ```mermaid
 flowchart LR
-    subgraph BAD["Không nên: cả ba pods cùng host"]
+    subgraph BAD["Avoid: all three Pods on one host"]
       HOST["worker-1"] --> A["rabbit-0"]
       HOST --> B["rabbit-1"]
       HOST --> C["rabbit-2"]
     end
-    subgraph GOOD["Nên: ba failure domains độc lập"]
+    subgraph GOOD["Recommended: three independent failure domains"]
       Z1["zone-a / worker-1"] --> P0["rabbit-0"]
       Z2["zone-b / worker-2"] --> P1["rabbit-1"]
       Z3["zone-c / worker-3"] --> P2["rabbit-2"]
     end
 ```
 
-**Placement là một quyết định về khả dụng.** Nếu mất AZ có hai RabbitMQ Pods, một queue 3-member đặt trên ba Pods có thể mất 2/3 và không còn majority. Để chịu được mất một AZ bất kỳ, cần đảm bảo các members được phân bố và không có AZ nào chứa quá nhiều members của cùng queue.
+**Placement is an availability decision.** If an AZ hosting two RabbitMQ Pods fails, a three-member queue across those three Pods loses 2/3 and stops committing. Surviving any single-AZ outage requires spreading members so no single AZ holds a majority of any queue's members.
 
-### 10.2. Ví dụ anti-affinity trong RabbitmqCluster spec
+### 10.2. Example Anti-Affinity in `RabbitmqCluster` Spec
 
-Đoạn này **bổ sung trong `spec`** của CR `orders-rmq`:
+Add inside `spec` of CR `orders-rmq`:
 
 ```yaml
 spec:
@@ -626,13 +626,13 @@ spec:
             topologyKey: topology.kubernetes.io/zone
 ```
 
-`requiredDuringScheduling...` với `kubernetes.io/hostname` đòi ba Pods không cùng node; nếu cluster chỉ có hai schedulable worker nodes, Pod thứ ba sẽ **Pending** thay vì vi phạm ràng buộc. `preferred...` với zone là **ưu tiên**, không bảo đảm có ba AZ khác nhau. Nếu RPO/RTO yêu cầu chịu lỗi mất AZ, cần ràng buộc/kiểm chứng topology chặt hơn với `topologySpreadConstraints` hoặc node scheduling policy được Operator hỗ trợ, và quan sát actual pod placement sau deployment.
+`requiredDuringScheduling...` on `kubernetes.io/hostname` keeps Pods off the same node; on a cluster with only two schedulable worker nodes, the third Pod stays **`Pending`** rather than breaking the rule. `preferred...` on zone is only a **preference**, not a hard guarantee of three distinct AZs. If RPO/RTO mandates single-AZ survivability, enforce stricter constraints using `topologySpreadConstraints` or Operator-supported scheduling policies and verify actual Pod placement afterward.
 
-Không copy nguyên anti-affinity vào cluster một-node để test rồi báo Operator lỗi. Khi Pod Pending, xem `kubectl describe pod` để biết scheduler không đủ nodes/taints/resources/PV zone.
+Do not paste required anti-affinity onto a single-node test cluster and blame the Operator when Pods stay `Pending`. Check `kubectl describe pod` to see insufficient nodes, taints, resources, or PV zones.
 
-### 10.3. PodDisruptionBudget bảo vệ những gì?
+### 10.3. What Does a `PodDisruptionBudget` Protect?
 
-Kubernetes **PodDisruptionBudget (PDB)** giới hạn số Pod bị ngừng cùng lúc trong **voluntary disruptions** như `kubectl drain`. Ví dụ cho `orders-rmq`:
+A Kubernetes **`PodDisruptionBudget` (PDB)** caps how many Pods can be stopped concurrently during **voluntary disruptions** like `kubectl drain`. Example for `orders-rmq`:
 
 ```yaml
 apiVersion: policy/v1
@@ -653,17 +653,17 @@ kubectl -n messaging get pdb orders-rmq-pdb
 kubectl -n messaging describe pdb orders-rmq-pdb
 ```
 
-**Không hiểu sai giới hạn PDB:**
+**Do not misunderstand PDB limits:**
 
-- PDB **không cứu** Pod khỏi host crash, disk failure, network partition hoặc `kubectl delete pod --force` ngoài eviction API.
-- PDB không thay thế **quorum queue replication**; ba Pods Running không có nghĩa queue đó có ba members.
-- PDB có thể làm `kubectl drain` **chờ**, đúng chức năng bảo vệ voluntary maintenance.
-- PDB bảo vệ theo **Pod readiness**, không biết mọi queue leader/metadata quorum đang khỏe. Xem `quorumStatus` và quorum queues trước khi maintenance.
-- Nếu Cluster Operator/StatefulSet đang rolling restart, mọi thao tác dừng Pod khác phải được phối hợp; không song song drain hai worker nodes.
+- PDB **does not save** Pods from host crashes, disk failures, network partitions, or `kubectl delete pod --force` bypassing the Eviction API.
+- PDB does not replace **quorum queue replication**; three Running Pods do not ensure a queue has three members.
+- PDB can make `kubectl drain` **wait**, which is how it protects voluntary maintenance.
+- PDB tracks **Pod readiness**, unaware whether queue leaders/metadata quorum are healthy. Always check `quorumStatus` and quorum queues before maintenance.
+- If the Cluster Operator/StatefulSet is rolling, coordinate all other Pod stops; never drain two worker nodes in parallel.
 
-### 10.4. Quorum queue membership và node count
+### 10.4. Quorum Queue Membership vs. Node Count
 
-Một RabbitMQ cluster ba node nên kết hợp quorum queue ba members cho dữ liệu quan trọng, nhưng cần khai báo **queue type** và xác minh queue members đúng cách. Ví dụ Spring AMQP:
+A three-node RabbitMQ cluster should pair with three-member quorum queues for critical data, explicitly declaring **queue type** and verifying members. Spring AMQP example:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -678,13 +678,13 @@ Queue billingQuorumQueue() {
 }
 ```
 
-**Chỉ tạo trên vhost phù hợp và khi queue chưa tồn tại**. Nếu queue cùng tên đã tồn tại loại classic, redeclare `quorum` sẽ bị lỗi precondition; cần migration runbook riêng. Các trường hợp replica placement, `x-quorum-initial-group-size`, auto-grow/membership management phụ thuộc phiên bản RabbitMQ, không suy tự động từ `RabbitmqCluster.spec.replicas`.
+**Create only in the right vhost when the queue does not yet exist.** If a classic queue already exists with that name, redeclaring `quorum` throws a precondition error; use a dedicated migration runbook. Replica placement, `x-quorum-initial-group-size`, and auto-grow/membership management depend on RabbitMQ version and are not automatically inferred from `RabbitmqCluster.spec.replicas`.
 
-## 11. Storage, resource limits và khả năng khôi phục dữ liệu
+## 11. Storage, Resource Limits, and Data Recoverability
 
-### 11.1. Mỗi Pod có PersistentVolumeClaim riêng
+### 11.1. Each Pod Gets Its Own PersistentVolumeClaim
 
-`RabbitmqCluster.spec.persistence.storage: 20Gi` yêu cầu PVC cho mỗi RabbitMQ node, chứ không phải một volume được ba Pods dùng chung. StatefulSet tạo claim với identity phù hợp và remount khi Pod tương ứng quay lại.
+`RabbitmqCluster.spec.persistence.storage: 20Gi` requests one PVC per RabbitMQ node, not one volume shared across three Pods. The StatefulSet creates identity-bound claims and reattaches them when the matching Pod returns.
 
 ```text
 RabbitMQ server-0 → PVC-0 → PV-0
@@ -692,90 +692,90 @@ RabbitMQ server-1 → PVC-1 → PV-1
 RabbitMQ server-2 → PVC-2 → PV-2
 ```
 
-**PVC Bound không đồng nghĩa dữ liệu an toàn:** disk có thể hỏng, volume có thể bị xóa theo reclaim policy, snapshot crash-consistency có thể không đủ cho toàn bộ cluster, hoặc PVC ở một AZ không mount được ở AZ khác.
+**`PVC Bound` does not equal safe data:** disks can fail, reclaim policies can wipe volumes on release, crash-consistent snapshots may miss cluster-wide consistency, or a zonal PVC cannot mount in another AZ.
 
-### 11.2. Kế hoạch lưu trữ phải bao gồm
+### 11.2. What Storage Planning Must Include
 
-- Dung lượng cho message bodies, Raft logs/segments, metadata, disk indices và overhead.
-- Peak backlog: traffic mới vào nhanh hơn consumer ACK, và **nhiều copies ở quorum members**.
-- IOPS, latency p95/p99 của volume và hành vi throttling (ví dụ cloud block storage).
-- StorageClass volume binding mode, zone topology, reclaim policy và khả năng resize.
-- Retention/TTL/DLX; đừng để poison queue tăng vô hạn chỉ vì đã có PVC.
-- Disk free alarm threshold và headroom, vì RabbitMQ có thể block publishers khi disk thấp.
-- Restore test: snapshot/backup phải có **quy trình khôi phục có kiểm chứng** trong một môi trường riêng.
+- Capacity for message bodies, Raft logs/segments, metadata, disk indexes, and overhead.
+- Peak backlog: ingress exceeding consumer ACK rates, multiplied by **copies across quorum members**.
+- Volume IOPS, p95/p99 latency, and throttling behavior (e.g., cloud block storage).
+- StorageClass `volumeBindingMode`, zone topology, reclaim policy, and online expansion support.
+- Retention/TTL/DLX; never let poison queues grow endlessly just because PVCs exist.
+- Disk free alarm thresholds and headroom, since RabbitMQ blocks publishers when free disk drops.
+- Restore tests: snapshots/backups must have a **verified restore procedure** in an isolated environment.
 
-### 11.3. Không nhầm replica với backup
+### 11.3. Never Confuse Replicas with Backups
 
-Quorum queue replication giúp chịu lỗi một số members nhưng **không phải backup**. Một thao tác xóa queue, xóa vhost, publisher gửi dữ liệu sai, TTL quá thấp hoặc policy lỗi có thể ảnh hưởng mọi replicas. Kế hoạch bảo vệ dữ liệu nên tách:
+Quorum queue replication tolerates member failures yet **is not a backup**. Deleting a queue, deleting a vhost, publishing corrupt data, overly short TTLs, or bad policies can affect every replica at once. Separate data protection into:
 
-1. **RabbitMQ definitions**: exchanges, queues, bindings, vhosts, users/policies được quản lý bằng GitOps/Topology Operator và có lịch sử thay đổi.
-2. **Message recovery**: với dữ liệu nghiệp vụ quan trọng, nên có **outbox/event store/source replay** độc lập; RabbitMQ không phải “bản sao vĩnh viễn duy nhất”.
-3. **Infrastructure state**: VolumeSnapshot/backup theo phương án được RabbitMQ và storage backend hỗ trợ, có thể cần phối hợp trạng thái cụm.
-4. **Test phục hồi**: mô phỏng mất Pod/PVC trong lab và xác minh data consistency/quorum, không coi screenshot backup job Success là đủ.
-5. **RPO/RTO**: được đo cho cả broker availability và business event processing.
+1. **RabbitMQ definitions:** exchanges, queues, bindings, vhosts, and users/policies versioned via GitOps/Topology Operator.
+2. **Message recovery:** for critical business data, maintain an independent **outbox/event store/replay source**; RabbitMQ is not the "sole permanent copy."
+3. **Infrastructure state:** VolumeSnapshots/backups supported by RabbitMQ and your storage backend, coordinated across cluster state if needed.
+4. **Recovery drills:** simulate Pod/PVC loss in a lab and verify data consistency/quorum—do not treat a "Backup Job Succeeded" screenshot as proof.
+5. **RPO/RTO:** measured for both broker availability and business event processing.
 
-**Đặc biệt:** không sao chép/cấy ghép thư mục Mnesia/Raft data từ một PVC tùy ý sang cluster khác như cách “khôi phục” mặc định. Node IDs, Erlang cookie, cluster membership và version compatibility đều quan trọng; làm sai có thể dẫn tới mất dữ liệu hoặc cluster không start.
+**Specifically:** never copy/graft Mnesia/Raft folders from an arbitrary PVC onto a different cluster as a default "recovery." Node IDs, Erlang cookies, cluster membership, and version compatibility matter; getting them wrong loses data or prevents startup.
 
-### 11.4. CPU/RAM: vì sao không đặt sát container limit?
+### 11.4. CPU/RAM: Why Not Cap Right Against Container Limits?
 
-RabbitMQ chạy trên Erlang VM, có memory accounting, garbage collection và buffering; tổng resident memory có thể vượt một số ước lượng nội bộ trong những đợt cao điểm. Cluster Operator có logic tạo **memory headroom** theo Operator version. Nếu đặt memory limit quá thấp, Pod có thể bị `OOMKilled` trước khi broker kịp giải quyết áp lực qua flow control.
+RabbitMQ runs on the Erlang VM with its own memory accounting, garbage collection, and buffering; resident memory can exceed internal estimates during bursts. The Cluster Operator computes **memory headroom** per Operator version. Setting memory limits too tightly lets Kubernetes `OOMKilled` fire before broker flow control can throttle publishers.
 
-Nên đo:
+Measure:
 
-| Metric | Hậu quả khi vượt khả năng | Can thiệp |
+| Metric | Consequence When Exceeded | Intervention |
 | --- | --- | --- |
-| Container RSS / memory limit | OOM kill / restart loop | Tăng RAM có cơ sở, sửa backlog, cấu hình watermark |
-| CPU saturation / throttling | Confirm/ACK latency tăng, scheduler chậm | Tối ưu resource requests/limits, workload và topology |
-| Disk free / disk alarm | Publisher bị blocked | Tăng dung lượng, drain backlog hợp lệ, rà soát TTL/DLQ |
-| Volume IOPS latency | Raft commit/confirm chậm | Nâng storage class, giảm write pressure |
-| Network RTT/loss | Leader election/reconnect tăng | Kiểm tra CNI/AZ, điều chỉnh topology mạng |
-| Queue Ready/Unacked | Producer vượt consumer capacity | Backpressure, scaling consumer theo downstream headroom |
+| Container RSS / memory limit | OOM kill / restart loop | Increase RAM with justification, drain backlog, tune watermark |
+| CPU saturation / throttling | Confirm/ACK latency spikes, slow scheduler | Tune resource requests/limits, workload, and topology |
+| Disk free / disk alarm | Publishers blocked | Expand capacity, drain valid backlog, audit TTL/DLQ |
+| Volume IOPS latency | Slow Raft commits/confirms | Upgrade storage class, reduce write pressure |
+| Network RTT/loss | Frequent leader elections/reconnects | Inspect CNI/AZ, adjust network topology |
+| Queue Ready/Unacked | Producer outpaces consumer capacity | Apply backpressure, scale consumers within downstream headroom |
 
-**Không thay đổi** `vm_memory_high_watermark` hay `disk_free_limit` một cách mù quáng để tắt cảnh báo. Đó là cơ chế bảo vệ broker; cần giải quyết nguồn áp lực và kiểm tra config Operator-generated trước khi override.
+**Never blindly tweak** `vm_memory_high_watermark` or `disk_free_limit` to silence warnings. They protect the broker; address the pressure source and inspect Operator-generated configs before overriding.
 
-## 12. Startup/readiness/liveness, graceful shutdown và maintenance
+## 12. Startup/Readiness/Liveness, Graceful Shutdown, and Maintenance
 
-### 12.1. Pod Running khác ứng dụng thực sự sẵn sàng
+### 12.1. `Pod Running` Differs from Actually Ready
 
-Kubernetes probes quyết định khi Pod được đánh dấu Ready hoặc restart:
+Kubernetes probes determine when Pods turn Ready or restart:
 
-- **Startup probe:** dành thêm thời gian cho RabbitMQ khởi động/khôi phục cluster, tránh liveness kill trước khi boot xong.
-- **Readiness probe:** cho Kubernetes quyết định Pod có thể nhận traffic qua Service không.
-- **Liveness probe:** giúp phát hiện process hỏng, nhưng quá nhạy có thể tạo restart storm lúc disk chậm/quorum recovery.
+- **Startup probe:** grants RabbitMQ time to boot/recover the cluster before liveness kicks in.
+- **Readiness probe:** lets Kubernetes decide whether the Pod takes traffic via Services.
+- **Liveness probe:** detects broken processes, yet overly sensitive configs create restart loops during slow disk or quorum recovery.
 
-Các checks do Cluster Operator tạo và cách dùng có thể thay đổi theo release. Ví dụ Operator 2.22+ mặc định dùng startup probe dựa trên Management API `/api/health/checks/reached-target-cluster-size`, yêu cầu RabbitMQ version có endpoint tương ứng. Với RabbitMQ cũ hơn có annotation legacy startup probe theo tài liệu, **không copy annotation đó vào mọi cluster**. <https://www.rabbitmq.com/kubernetes/operator/using-operator>
+Operator-generated checks and behavior evolve across releases. For instance, Operator 2.22+ defaults to a startup probe hitting Management API `/api/health/checks/reached-target-cluster-size` when the RabbitMQ version supports it. Older RabbitMQ versions use the documented legacy startup probe annotation—**never copy that annotation blindly onto every cluster**. <https://www.rabbitmq.com/kubernetes/operator/using-operator>
 
-**Không tùy tiện đặt readiness = ping TCP 5672** rồi kết luận quorum healthy. Pod có thể nhận kết nối TCP nhưng queue cụ thể thiếu leader hoặc majority.
+**Never assume a passing TCP ping on 5672 proves quorum is healthy.** A Pod can accept TCP connections while a specific queue lacks a leader or majority.
 
-### 12.2. Graceful termination và quorum-critical node
+### 12.2. Graceful Termination and Quorum-Critical Nodes
 
-Cluster Operator cấu hình lifecycle/preStop cho RabbitMQ Pods; có thể kiểm tra khả năng dừng node an toàn đối với quorum queues qua:
+The Cluster Operator configures `lifecycle/preStop` hooks on RabbitMQ Pods; check whether stopping a node is safe for quorum queues via:
 
 ```bash
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Nếu node đang là **quorum critical** đối với queue nào đó, việc dừng có thể làm queue mất availability. Điều này đặc biệt quan trọng khi `kubectl drain`, nâng cấp K8s nodes, rolling upgrade RabbitMQ hoặc cần di chuyển storage.
+If the node is **quorum critical** for any queue, stopping it makes that queue unavailable. This matters during `kubectl drain`, K8s node upgrades, RabbitMQ rolling upgrades, or storage migrations.
 
-`spec.terminationGracePeriodSeconds` được Operator hỗ trợ nhưng **không giảm tùy ý xuống vài giây** cho cluster production: graceful stop có thể cần chờ quorum conditions, state flush và member catch-up. Tuy vậy giá trị quá dài cũng làm rollout mắc kẹt khi quorum đã mất; cần runbook riêng theo bản Operator.
+`spec.terminationGracePeriodSeconds` is supported by the Operator, yet **never slash it arbitrarily to a few seconds** in production: graceful shutdown may need time for quorum checks, state flushes, and member catch-up. Overly long periods can also stall rollouts when quorum is already lost; keep an Operator-version-specific runbook.
 
-### 12.3. Một quy trình drain node lab có kiểm soát
+### 12.3. Controlled Lab Node Drain Procedure
 
-1. Kiểm tra `status.quorumStatus` và `rabbitmq-queues quorum_status` với queues trọng yếu.
-2. Kiểm tra PDB đã có `disruptionsAllowed` phù hợp, và không có rolling restart khác đang diễn ra.
-3. Đảm bảo hai RabbitMQ Pods còn lại chạy trên hosts/AZ khác và đủ queue members để giữ majority.
-4. Chỉ trong **lab**, thực hiện `kubectl drain <worker-node> --ignore-daemonsets` bằng quyền phù hợp; theo dõi PDB/eviction.
-5. Xác minh publisher confirms tiếp tục/khôi phục sau leader election, consumer redelivery/idempotency.
-6. `kubectl uncordon <worker-node>` rồi kiểm tra Pod placement và Raft catch-up.
+1. Check `status.quorumStatus` and `rabbitmq-queues quorum_status` for critical queues.
+2. Check PDB has adequate `disruptionsAllowed` and no other rolling restart is underway.
+3. Confirm the remaining two RabbitMQ Pods run on separate hosts/AZs with enough queue members for majority.
+4. **In the lab only**, run `kubectl drain <worker-node> --ignore-daemonsets` with proper privileges; watch PDB/eviction.
+5. Verify publisher confirms resume/recover after leader election and consumer redelivery/idempotency holds.
+6. Run `kubectl uncordon <worker-node>`, then inspect Pod placement and Raft catch-up.
 
-Không thực hiện drain trên production chỉ để thử; cần maintenance window và rollback plan. PDB có thể chặn drain để bảo vệ quorum — **đừng bỏ PDB rồi force-delete Pod** nếu chưa đánh giá dữ liệu.
+Never run drains in production merely to experiment; wait for a maintenance window with a rollback plan. If the PDB blocks drain to protect quorum, **never bypass PDB and force-delete Pods** without evaluating data impact.
 
-## 13. Observability trong Kubernetes: broker và operator đều cần theo dõi
+## 13. Observability in Kubernetes: Monitor Both Broker and Operator
 
-RabbitMQ Cluster Operator thường bật mặc định `rabbitmq_prometheus`, `rabbitmq_management` và `rabbitmq_peer_discovery_k8s`. Nhưng **plugin enabled** không đồng nghĩa Prometheus đã được cấu hình scrape.
+The RabbitMQ Cluster Operator typically enables `rabbitmq_prometheus`, `rabbitmq_management`, and `rabbitmq_peer_discovery_k8s` by default. Yet **enabled plugins** do not mean Prometheus is already scraping them.
 
-### 13.1. Các luồng metrics riêng
+### 13.1. Separate Metric Streams
 
 ```mermaid
 flowchart LR
@@ -788,133 +788,133 @@ flowchart LR
     PROM --> A["Alertmanager / on-call"]
 ```
 
-Prometheus nên scrape **mỗi RabbitMQ Pod/node**, không chỉ một Service bị load-balance đến bất kỳ node nào. Quan sát Operator metrics/logs để biết lỗi reconciliation; quan sát broker metrics để biết tình trạng RabbitMQ thật.
+Prometheus should scrape **each RabbitMQ Pod/node**, not a single load-balanced Service hitting random nodes. Monitor Operator metrics/logs for reconciliation errors and broker metrics for true RabbitMQ health.
 
-### 13.2. Prometheus Operator (nếu đã được cài)
+### 13.2. Prometheus Operator (If Installed)
 
-Nếu Kubernetes cluster có Prometheus Operator, nó tạo các CRDs như `ServiceMonitor`/`PodMonitor`. Kiểm tra trước khi apply:
+If your Kubernetes cluster runs Prometheus Operator, it provides `ServiceMonitor`/`PodMonitor` CRDs. Check first:
 
 ```bash
 kubectl get crd servicemonitors.monitoring.coreos.com
 kubectl get crd podmonitors.monitoring.coreos.com
 ```
 
-RabbitMQ có manifest ServiceMonitor chính thức:
+RabbitMQ publishes an official ServiceMonitor manifest:
 
 ```bash
-# Chỉ chạy trong lab/cluster có Prometheus Operator và
-# theo release pin/version được quản trị phê duyệt.
+# Run only in labs/clusters with Prometheus Operator and
+# using an admin-approved pinned release/version.
 kubectl apply -f \
   https://raw.githubusercontent.com/rabbitmq/cluster-operator/main/observability/prometheus/monitors/rabbitmq-servicemonitor.yml
 ```
 
-**Production:** pin manifest vào commit/tag, đọc namespace/selector/RBAC trước khi apply. Nếu Prometheus CR có `serviceMonitorSelector` hoặc `serviceMonitorNamespaceSelector`, nhãn/namespace của ServiceMonitor phải phù hợp; nếu không, Prometheus **không tự scrape** dù ServiceMonitor đã được tạo.
+**Production:** pin the manifest to a commit/tag and check namespaces/selectors/RBAC before applying. If your Prometheus CR uses `serviceMonitorSelector` or `serviceMonitorNamespaceSelector`, labels/namespaces on the ServiceMonitor must match or Prometheus **will not scrape** even after creation.
 
-### 13.3. Dashboard/alerts tối thiểu
+### 13.3. Minimum Dashboards and Alerts
 
-| Dashboard/metric | Câu hỏi vận hành |
+| Dashboard / Metric | Operational Question |
 | --- | --- |
-| `RabbitmqCluster.status.quorumStatus` | Có an toàn để thay đổi/restart node không? |
-| Pod ready/restarts/OOMKilled/PVC Pending | K8s scheduling/storage/lifecycle có lỗi? |
-| RabbitMQ `messages_ready`, `messages_unacked`, `messages` | Backlog và delivery in-flight ra sao? |
-| Publisher confirms/returns/NACK/timeout | Message có được chấp nhận và route đúng không? |
-| Consumer ACK/redelivery rate | Handler đang tiến triển hay bị retry loop? |
-| Quorum leader/member status và Raft metrics | Queue quan trọng có majority không? |
-| Node memory, disk alarms, flow control | Broker có đang block publishers? |
-| Operator reconcile errors | Desired state có đang áp dụng đúng không? |
-| Spring handler p95/p99/outbox oldest age | Business SLO đang đạt hay bị trễ? |
+| `RabbitmqCluster.status.quorumStatus` | Is it safe to modify/restart a node? |
+| Pod ready/restarts/`OOMKilled`/PVC `Pending` | Are there K8s scheduling/storage/lifecycle failures? |
+| RabbitMQ `messages_ready`, `messages_unacked`, `messages` | What are backlog and in-flight delivery counts? |
+| Publisher confirms/returns/NACKs/timeouts | Are messages accepted and routed properly? |
+| Consumer ACK/redelivery rate | Are handlers progressing or stuck in retry loops? |
+| Quorum leader/member status and Raft metrics | Do critical queues have majority? |
+| Node memory, disk alarms, flow control | Is the broker blocking publishers? |
+| Operator reconcile errors | Is desired state applying cleanly? |
+| Spring handler p95/p99/outbox oldest age | Are business SLOs met or lagging? |
 
-**Không dùng một gauge đơn như Pods Ready=3/3 để kết luận hệ thống xử lý đúng.** Một publish có thể unroutable, queue classic không replicated, hoặc consumer đã commit DB nhưng mất ACK nên được redeliver. Cần application metrics và đối soát event ID.
+**Never use a single gauge like Pods Ready=3/3 to conclude the system processes work properly.** Publishes can be unroutable, classic queues un-replicated, or consumers crashing between DB commit and ACK. Combine application metrics with event ID reconciliation.
 
-## 14. Cập nhật cấu hình, upgrade và scaling
+## 14. Config Updates, Upgrades, and Scaling
 
-### 14.1. Update RabbitmqCluster CR thay vì sửa StatefulSet
+### 14.1. Update the `RabbitmqCluster` CR Instead of Editing StatefulSet
 
-Khi muốn đổi resources/replicas/image/config:
+When updating resources/replicas/image/config:
 
 ```bash
-# Đặt thay đổi vào rabbitmqcluster.yaml (GitOps source).
+# Edit rabbitmqcluster.yaml in GitOps source.
 kubectl apply -f rabbitmqcluster.yaml
 
-# Quan sát reconciliation và rollout.
+# Observe reconciliation and rollout.
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging rollout status statefulset/orders-rmq-server
 kubectl -n messaging get pods -o wide
 ```
 
-Một số field có thể không thay đổi an toàn khi cluster đã có dữ liệu. Đừng dựa vào `kubectl apply` Success để kết luận RabbitMQ đã nâng cấp/di chuyển dữ liệu xong; cần quan sát Pods, cluster status, quorum và ứng dụng.
+Some fields cannot change safely once the cluster holds data. Never treat `kubectl apply` success as proof RabbitMQ finished upgrading or migrating; watch Pods, cluster status, quorum, and applications.
 
-### 14.2. Upgrade Operator và RabbitMQ server là hai việc khác nhau
+### 14.2. Upgrading Operator vs. Upgrading RabbitMQ Server
 
-| Việc | Thao tác chính | Rủi ro và xác minh |
+| Task | Primary Action | Risks and Verification |
 | --- | --- | --- |
-| **Upgrade Cluster Operator** | Apply manifest phiên bản Operator mới đã pin | CRDs/controller thay đổi; release có thể yêu cầu rolling restart server Pods |
-| **Upgrade RabbitMQ server** | Đổi `spec.image` hoặc quy trình version theo Operator | Kiểm tra upgrade path, feature flags, rolling order, compatibility |
-| **Đổi thêm config RabbitMQ** | `spec.rabbitmq.additionalConfig` | Một số config cần restart; tránh conflict operator-generated |
-| **Đổi resources** | `spec.resources` | Có thể thay Pod template → rolling rollout; giới hạn mới gây OOM |
-| **Đổi storage** | `spec.persistence` và StorageClass/PVC policies | PVC resize support, zone binding, có thể không đổi StorageClass in-place |
+| **Upgrade Cluster Operator** | Apply pinned manifest for new Operator version | CRDs/controller change; some releases trigger rolling restarts of server Pods |
+| **Upgrade RabbitMQ server** | Update `spec.image` or follow Operator version flow | Check upgrade path, feature flags, rolling order, compatibility |
+| **Update RabbitMQ config** | `spec.rabbitmq.additionalConfig` | Some keys need restarts; avoid clashing with operator-generated settings |
+| **Update resources** | `spec.resources` | Alters Pod template → rolling rollout; tight limits cause OOM |
+| **Update storage** | `spec.persistence` and StorageClass/PVC policies | Check PVC resize support, zone binding; StorageClass rarely changes in-place |
 
-Tài liệu RabbitMQ “Upgrading Operators” cho biết upgrade Operator thường là cập nhật manifest, nhưng **một số bản sẽ khiến RabbitmqCluster Pods rolling restart**. Xem release notes trước, chọn maintenance window và quan sát quorum. <https://www.rabbitmq.com/kubernetes/operator/upgrade-operator>
+RabbitMQ's "Upgrading Operators" guide notes that Operator upgrades usually update manifests cleanly, yet **certain releases trigger rolling restarts of `RabbitmqCluster` Pods**. Read release notes beforehand, pick a maintenance window, and watch quorum. <https://www.rabbitmq.com/kubernetes/operator/upgrade-operator>
 
-### 14.3. Rolling upgrade cần readiness/quorum gate
+### 14.3. Rolling Upgrades Need Readiness/Quorum Gates
 
-Một quy trình hợp lý:
+A sound procedure:
 
-1. Snapshot trạng thái ứng dụng/broker: queues, members, lag, confirmations, running versions.
-2. Xác nhận backup/definitions/outbox và rollback plan có thể dùng được.
-3. Kiểm tra `status.quorumStatus`, PDB và rằng cluster không bị network partition.
-4. Chọn **supported upgrade path** theo RabbitMQ và Operator release notes; không bỏ qua các phiên bản trung gian bắt buộc.
-5. Apply thay đổi một lần qua GitOps; không scale/drain node khác song song.
-6. Theo dõi StatefulSet rollout, RabbitMQ logs, queue leader election và member catch-up.
-7. Kiểm tra publisher confirm latency, mandatory returns, consumer ACK/redelivery và business SLO.
-8. Chỉ tiến tới thay đổi tiếp theo khi ứng dụng và queue quorum ổn định.
+1. Snapshot app/broker state: queues, members, lag, confirmations, running versions.
+2. Verify backups/definitions/outbox and rollback plan are usable.
+3. Check `status.quorumStatus`, PDB, and verify zero network partitions.
+4. Follow a **supported upgrade path** per RabbitMQ and Operator release notes; never skip required intermediate versions.
+5. Apply one change at a time via GitOps; do not scale/drain other nodes concurrently.
+6. Monitor StatefulSet rollout, RabbitMQ logs, queue leader elections, and member catch-up.
+7. Verify publisher confirm latency, mandatory returns, consumer ACK/redelivery, and business SLOs.
+8. Proceed only after applications and queue quorum stabilize.
 
-**Không coi downgrade image là rollback luôn an toàn.** RabbitMQ metadata/log formats, feature flags hoặc internal schema có thể đã thay đổi; rollback phải theo tài liệu và backup/restore plan, không tự gắn một image cũ vào PVC mới nâng cấp.
+**Never assume an image downgrade is always a safe rollback.** RabbitMQ metadata/log formats, feature flags, or internal schemas may have upgraded; roll back via documented procedures and backups—never mount an older image onto upgraded PVCs blindly.
 
-### 14.4. Scaling RabbitMQ khác scaling consumers
+### 14.4. Scaling RabbitMQ vs. Scaling Consumers
 
-**Scale RabbitMQ nodes** qua `RabbitmqCluster.spec.replicas` liên quan đến metadata cluster, peer discovery, storage và quorum membership. **Scale consumers** qua `Deployment/HPA` ứng dụng chỉ tăng số worker nhận delivery; đó là hai tầng hoàn toàn khác nhau.
+**Scaling RabbitMQ nodes** via `RabbitmqCluster.spec.replicas` impacts cluster metadata, peer discovery, storage, and quorum membership. **Scaling consumers** via app `Deployment/HPA` only adds delivery workers; those are two completely separate layers.
 
-Cluster Operator có giới hạn **scale down** theo version; tài liệu hiện hành nhấn mạnh không thể giảm số replicas tùy ý (một số version hỗ trợ scale-to-zero rồi scale lại số cũ). Việc giảm từ 5 xuống 3 broker nodes **không** nên thực hiện bằng cách sửa thẳng `replicas` rồi xóa PVC. Cần runbook cluster membership/queue member shrink, đánh giá mất quorum và tính tương thích của Operator.
+The Cluster Operator restricts **scaling down** depending on version; current docs emphasize you cannot arbitrarily shrink `replicas` (some versions allow scaling to zero and back to the previous count). Shrinking 5 broker nodes down to 3 **must not** be done by dropping `replicas` and deleting PVCs. Follow cluster membership/queue-member shrink runbooks evaluating quorum loss and Operator support.
 
-Thêm node mới **không chắc** tự tăng số replicas của mỗi quorum queue đã có. Kiểm tra `rabbitmq-queues quorum_status` và tài liệu quản lý membership, rồi mới kết luận khả năng chịu lỗi thực đã tăng.
+Adding new nodes **does not automatically** increase replica counts on existing quorum queues. Inspect `rabbitmq-queues quorum_status` and membership docs before assuming fault tolerance actually increased.
 
-### 14.5. Khi nào cân nhắc nhiều RabbitMQ clusters thay vì một cluster xuyên vùng?
+### 14.5. When to Choose Multiple RabbitMQ Clusters Over One Cross-Region Cluster
 
-RabbitMQ cluster cần liên lạc inter-node đáng tin và độ trễ thấp; trải một cluster qua WAN thường tạo nhiều rủi ro Raft leader churn, network partition và confirm p99. Nếu nhiều khu vực mạng độc lập, hãy cân nhắc **Federation** hoặc **Shovel** giữa những RabbitMQ clusters riêng, cùng durable outbox, idempotency và eventual consistency. Federation/Shovel **không** phải quorum replication xuyên vùng.
+A RabbitMQ cluster needs reliable, low-latency inter-node links; stretching one cluster across a WAN risks Raft leader churn, network partitions, and confirm p99 spikes. Across independent network regions, prefer **Federation** or **Shovel** between separate RabbitMQ clusters, combined with durable outboxes, idempotency, and eventual consistency. Federation/Shovel **are not** cross-region quorum replication.
 
-## 15. Troubleshooting: từ Kubernetes tới RabbitMQ
+## 15. Troubleshooting: From Kubernetes Down to RabbitMQ
 
-Khi một RabbitMQ instance trên Kubernetes không sẵn sàng, điều tra theo thứ tự **Kubernetes scheduling/storage → Operator reconciliation → RabbitMQ cluster → queue/quorum → application**. Không chỉ tập trung vào Pod logs hoặc chỉ mở Management UI.
+When a RabbitMQ instance on Kubernetes becomes unavailable, investigate in order: **Kubernetes scheduling/storage → Operator reconciliation → RabbitMQ cluster → queue/quorum → application**. Never stare only at Pod logs or open the Management UI alone.
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra | Cách xử lý có kiểm soát |
+| Symptom | Common Causes | Check | Controlled Fix |
 | --- | --- | --- | --- |
-| `no matches for kind RabbitmqCluster` | Chưa cài CRD hoặc chọn sai cluster/context | `kubectl get crd rabbitmqclusters.rabbitmq.com` | Cài Operator bản phù hợp, kiểm tra quyền và context |
-| Operator Pod `CrashLoopBackOff` | Config/RBAC/cert-manager/webhook/dependency | `kubectl -n rabbitmq-system logs deployment/rabbitmq-cluster-operator` | Theo release notes/dependency, không xóa CRD mù |
-| RabbitmqCluster không tạo StatefulSet | Operator không reconcile, namespace/RBAC lỗi hoặc CR invalid | `kubectl describe rabbitmqcluster`, events | Sửa CR validation, operator permissions |
-| RabbitMQ Pod `Pending` | Thiếu CPU/RAM/node, anti-affinity quá chặt, taints | `kubectl describe pod`, nodes/taints | Cấp đủ nodes/resources hoặc điều chỉnh placement có chủ đích |
-| PVC mãi `Pending` | Không có default StorageClass, PV không provision, thiếu quota | `kubectl get pvc,sc` và `describe pvc` | Chọn StorageClass hợp lệ, kiểm tra CSI/storage quota |
-| Pod `ContainerCreating` lâu | Image pull/volume attach/DNS/secret | `describe pod`, events, imagePullSecrets | Sửa registry access, CSI/secret issues |
-| Pod `CrashLoopBackOff` | OOM, RabbitMQ config invalid, disk state, TLS/cookie, node name | `kubectl logs --previous`, `describe pod` | Sửa config/tài nguyên, giữ PVC để khôi phục |
-| `OOMKilled` | Memory limit thấp, backlog lớn, VM overhead | Pod lastState, node RAM, memory metrics | Điều chỉnh resources/flow/backlog, không hạ memory watermark mù |
-| Pod Ready nhưng cluster_status chỉ một node | Peer discovery lỗi, DNS/network policy/Erlang ports | `cluster_status` từ nhiều Pods, logs, DNS | Sửa headless service/DNS/network policies |
-| Node names thay đổi sau restart | Đổi hostname/cluster domain/PVC identity hoặc override không đúng | StatefulSet/pod DNS, logs, cluster membership | Khôi phục identity đúng, không `force_reset` mặc định |
-| `ACCESS_REFUSED` khi app kết nối | Sai user/vhost/permissions/Secret | Broker auth logs, topology CR status, app config | Cấp least-privilege đúng, kiểm tra secret ref |
-| Client timeout dù Service có endpoints | Queue thiếu leader/quorum, TLS/cert lỗi, broker blocked | Queue quorum, disk/memory alarms, client logs | Phục hồi majority, sửa TLS/alarms thay vì retry nóng |
-| TLS handshake fail | Chứng chỉ không có SAN service DNS, CA không trusted | Client TLS logs, Secret SAN, Service DNS | Reissue cert với SAN đúng, không tắt verify |
-| Topology CR `Ready=False` | Topology Operator không truy cập Management API hoặc conflict queue arguments | `describe queue/exchange`, operator logs | Sửa quyền, TLS, queue contract; không xóa queue đang có dữ liệu |
-| `PRECONDITION_FAILED` khi declare queue | Sai durable/type/x-arguments so với queue đã tồn tại | `list_queues name type arguments` | Migration rõ ràng, không cố redeclare ép type |
-| PDB chặn `kubectl drain` | Không đủ healthy pods/disruptionsAllowed | `kubectl describe pdb`, quorumStatus | Phục hồi Pod/quorum trước, không cưỡng bức xóa |
-| Rolling upgrade treo | Pod không ready, quorum-critical check, disk chậm | StatefulSet rollout, logs, quorumStatus | Tạm ngừng thao tác khác, xử lý root cause |
-| Metrics không hiện | Prometheus plugin/ServiceMonitor selector/network access | `curl :15692/metrics` từ mạng monitoring, Targets | Sửa scraping, không mở public port |
-| Quorum queue unavailable khi 2/3 Pods còn Running | Queue members không nằm cả trên ba Pods, partition hoặc leader khác | `rabbitmq-queues quorum_status` | Xem members và Raft, khôi phục network/quorum |
-| Ready backlog tăng sau rolling restart | Consumer reconnect, redelivery, broker failover | Ack/redelivery rates, app retries, quorum status | Backoff, idempotency, kiểm tra DB/throttle |
-| Messages “biến mất” sau queue CR deletion | Topology Operator deletion policy mặc định xóa resource | GitOps diff, Queue CR status/events | Dừng thay đổi, đối soát outbox/backups |
+| `no matches for kind RabbitmqCluster` | CRD missing or wrong cluster/context | `kubectl get crd rabbitmqclusters.rabbitmq.com` | Install matching Operator, check permissions and context |
+| Operator Pod `CrashLoopBackOff` | Config/RBAC/cert-manager/webhook/dependency | `kubectl -n rabbitmq-system logs deployment/rabbitmq-cluster-operator` | Follow release notes/dependencies; never delete CRD blindly |
+| `RabbitmqCluster` creates no StatefulSet | Operator not reconciling, namespace/RBAC error, or invalid CR | `kubectl describe rabbitmqcluster`, events | Fix CR validation, operator permissions |
+| RabbitMQ Pod `Pending` | Lack of CPU/RAM/nodes, tight anti-affinity, taints | `kubectl describe pod`, nodes/taints | Provision nodes/resources or tune placement intentionally |
+| PVC stuck `Pending` | No default StorageClass, PV provisioning failed, quota full | `kubectl get pvc,sc`, `describe pvc` | Pick valid StorageClass, inspect CSI/storage quota |
+| Pod stuck `ContainerCreating` | Image pull/volume attach/DNS/secret | `describe pod`, events, `imagePullSecrets` | Fix registry access, CSI/secret issues |
+| Pod `CrashLoopBackOff` | OOM, invalid RabbitMQ config, disk state, TLS/cookie, node name | `kubectl logs --previous`, `describe pod` | Fix config/resources; keep PVC to recover |
+| `OOMKilled` | Low memory limit, huge backlog, VM overhead | Pod `lastState`, node RAM, memory metrics | Tune resources/flow/backlog; never lower memory watermark blindly |
+| Pod Ready yet `cluster_status` shows one node | Peer discovery broken, DNS/network policy/Erlang ports | `cluster_status` across Pods, logs, DNS | Fix headless Service/DNS/NetworkPolicies |
+| Node names changed after restart | Hostname/cluster domain/PVC identity or bad override | StatefulSet/Pod DNS, logs, cluster membership | Restore proper identity; never default to `force_reset` |
+| `ACCESS_REFUSED` on app connect | Bad user/vhost/permissions/Secret | Broker auth logs, topology CR status, app config | Grant least-privilege permissions, verify secret ref |
+| Client timeouts despite ready Service endpoints | Queue lacks leader/quorum, TLS/cert issue, broker blocked | Queue quorum, disk/memory alarms, client logs | Restore majority, fix TLS/alarms instead of hot retries |
+| TLS handshake fails | Certificate lacks Service DNS SAN, untrusted CA | Client TLS logs, Secret SAN, Service DNS | Reissue cert with right SAN; never disable verification |
+| Topology CR `Ready=False` | Topology Operator cannot reach Management API or queue args conflict | `describe queue/exchange`, operator logs | Fix permissions, TLS, queue contract; never delete queue holding data |
+| `PRECONDITION_FAILED` declaring queue | Durable/type/x-arguments mismatch existing queue | `list_queues name type arguments` | Plan explicit migration; do not force redeclare |
+| PDB blocks `kubectl drain` | Insufficient healthy Pods/`disruptionsAllowed` | `kubectl describe pdb`, `quorumStatus` | Recover Pod/quorum first; never force-delete |
+| Rolling upgrade hangs | Pod unready, quorum-critical check, slow disk | StatefulSet rollout, logs, `quorumStatus` | Pause other actions, resolve root cause |
+| Metrics missing | Prometheus plugin/ServiceMonitor selector/network access | `curl :15692/metrics` from monitoring network, Targets | Fix scraping; never open public ports |
+| Quorum queue unavailable while 2/3 Pods `Running` | Queue members not across all three Pods, partition, or other leader | `rabbitmq-queues quorum_status` | Inspect members and Raft, restore network/quorum |
+| Ready backlog rises after rolling restart | Consumer reconnects, redeliveries, broker failover | Ack/redelivery rates, app retries, quorum status | Backoff, idempotency, inspect DB/throttling |
+| Messages "disappeared" after queue CR deletion | Default Topology Operator deletion policy deletes resource | GitOps diff, Queue CR status/events | Halt changes, reconcile outbox/backups |
 
-### 15.1. Bộ lệnh điều tra an toàn
+### 15.1. Safe Diagnostic Command Bundle
 
 ```bash
-# 1. K8s: trạng thái desired/actual.
+# 1. K8s: desired vs. actual state.
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging get pods,sts,svc,pvc -o wide
 
@@ -923,7 +923,7 @@ kubectl -n messaging describe pod orders-rmq-server-0
 kubectl -n messaging get events --sort-by='.lastTimestamp'
 kubectl -n messaging describe pvc
 
-# 3. RabbitMQ boot log, trước khi pod restart.
+# 3. RabbitMQ boot logs, including prior restart.
 kubectl -n messaging logs orders-rmq-server-0 --tail=200
 kubectl -n messaging logs orders-rmq-server-0 \
   --previous --tail=200
@@ -939,35 +939,35 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics alarms
 ```
 
-`--previous` có thể báo lỗi nếu Pod chưa từng restart; đây là bình thường. `rabbitmq-diagnostics alarms` kiểm tra alarms trên node được hỏi; trong cluster có thể cần đối chiếu nhiều nodes. Không in secrets vào logs khi gửi cho người khác.
+`--previous` may return an error if the Pod has never restarted; that is normal. `rabbitmq-diagnostics alarms` checks the queried node; in a cluster you may need to inspect multiple nodes. Never leak secrets when sharing logs.
 
-### 15.2. Bốn nhóm lỗi dễ nhầm lẫn
+### 15.2. Four Easily Confused Failure Categories
 
-**Nhóm 1 — Kubernetes hỏng trước:** Pod Pending/PVC Pending, image pull, node taints. RabbitMQ chưa có cơ hội khởi động, không nên debug exchange/binding.
+**Category 1 — Kubernetes failed first:** Pod `Pending`/PVC `Pending`, image pull failures, node taints. RabbitMQ never even had a chance to start; do not debug exchanges/bindings yet.
 
-**Nhóm 2 — RabbitMQ chạy nhưng cluster không lập được:** headless DNS, Erlang cookie mismatch, blocked inter-node ports, peer discovery permissions. Service 5672 có thể hoạt động tới một node nhưng đó không phải một cluster healthy.
+**Category 2 — RabbitMQ runs, yet cluster cannot form:** headless DNS, Erlang cookie mismatch, blocked inter-node ports, peer discovery permissions. Port 5672 might respond on one node without having a healthy cluster.
 
-**Nhóm 3 — Cluster healthy nhưng queue không sẵn sàng:** queue chưa được tạo/không route, quorum queue member set không đủ majority, DLQ/policy, queue type mismatch. Phải xem queue-specific status.
+**Category 3 — Cluster healthy, yet queue unavailable:** queue missing/unroutable, quorum queue member set lacks majority, DLQ/policy, queue type mismatch. Inspect queue-specific status.
 
-**Nhóm 4 — Broker/queue healthy nhưng nghiệp vụ chưa thành công:** producer không bật mandatory returns, confirm timeout UNKNOWN, consumer commit lỗi, ACK trước DB commit, retry loop. Cần outbox/inbox metrics và logs ứng dụng.
+**Category 4 — Broker/queue healthy, yet business flow fails:** producer disabled mandatory returns, confirm timeout `UNKNOWN`, consumer commit errors, ACK before DB commit, retry loops. Inspect outbox/inbox metrics and app logs.
 
-## 16. Thực hành trên Kubernetes cluster lab
+## 16. Hands-On Labs on a Kubernetes Lab Cluster
 
-> Chỉ thực hiện fault injection và thao tác xóa/dừng trên **cluster/namespace lab**, không áp thẳng những lệnh dưới lên production. Nếu cluster lab một-node, hãy chạy các bài triển khai/observability trước; bài HA, AZ failure và quorum cần môi trường nhiều worker nodes thật sự.
+> Perform fault injection and delete/stop actions strictly on **lab clusters/namespaces**, never directly in production. On a single-node lab cluster, complete deployment/observability exercises first; HA, AZ failures, and quorum labs require multiple real worker nodes.
 
-### Bài 1 — Cài Operator và xác minh CRD
+### Exercise 1 — Install the Operator and Verify the CRD
 
-**Yêu cầu:** cài Cluster Operator release phù hợp, kiểm tra Deployment `rabbitmq-cluster-operator` ở `rabbitmq-system` và CRD `rabbitmqclusters.rabbitmq.com`.
+**Task:** install a compatible Cluster Operator release; check Deployment `rabbitmq-cluster-operator` in `rabbitmq-system` and CRD `rabbitmqclusters.rabbitmq.com`.
 
-**Tiêu chí PASS:** Operator Pod healthy, `kubectl explain rabbitmqcluster.spec` hiện fields. Giải thích vì sao cài Operator xong vẫn chưa có broker instance.
+**PASS:** Operator Pod healthy, `kubectl explain rabbitmqcluster.spec` prints fields. Explain why installing the Operator alone does not create a broker instance yet.
 
-### Bài 2 — Tạo RabbitmqCluster một node rồi ba node
+### Exercise 2 — Create a One-Node Then Three-Node `RabbitmqCluster`
 
-Tạo CR lab `orders-rmq` với persistence. Quan sát StatefulSet, Pod names và Services. Khi có ba worker nodes và storage, dùng `replicas: 3` từ đầu cho lab HA; không “hạ từ 3 xuống 1” để quay về lab đơn-node vì scale-down có giới hạn.
+Create lab CR `orders-rmq` with persistence. Observe the StatefulSet, Pod names, and Services. Where three worker nodes and storage exist, start with `replicas: 3` for the HA lab; do not "scale down from 3 to 1" to revert to single-node because scale-down has restrictions.
 
-**PASS:** CR reconciliation hoàn tất, ba pods có stable identities, PVC Bound và `cluster_status` thấy các nodes.
+**PASS:** CR reconciliation finishes, three Pods get stable identities, PVCs are `Bound`, and `cluster_status` lists the nodes.
 
-### Bài 3 — So sánh Service client và headless service
+### Exercise 3 — Compare Client Service and Headless Service
 
 ```bash
 kubectl -n messaging get svc orders-rmq orders-rmq-nodes -o wide
@@ -975,207 +975,207 @@ kubectl -n messaging get endpointslices \
   -l kubernetes.io/service-name=orders-rmq
 ```
 
-Giải thích vì sao client kết nối `orders-rmq.messaging.svc.cluster.local`, còn headless service dùng cho stable node names/peer discovery. EndpointSlice selector có thể phụ thuộc labels generated theo Kubernetes version; kiểm tra tài nguyên thực tế.
+Explain why clients connect to `orders-rmq.messaging.svc.cluster.local` while the headless Service provides stable node names/peer discovery. EndpointSlice selector labels may vary by Kubernetes version; inspect live resources.
 
-### Bài 4 — Tạo exchange, queue, binding bằng Topology Operator
+### Exercise 4 — Create Exchange, Queue, and Binding with the Topology Operator
 
-Cài **Messaging Topology Operator riêng** (nếu lab cho phép) và apply ba CRs mục 9. Publish `orders.created` qua exchange `orders.events` rồi consume từ queue `orders.billing.q`.
+Install the **Messaging Topology Operator separately** (if lab permits) and apply the three CRs from section 9. Publish `orders.created` through exchange `orders.events` and consume from `orders.billing.q`.
 
-**PASS:** Queue CR `Ready=True`, broker có queue/binding và có một delivery. Thử cố ý đổi kiểu queue hoặc exchange đã tồn tại với định nghĩa không tương thích để quan sát lỗi `PRECONDITION_FAILED` (trên tài nguyên lab không chứa dữ liệu thật).
+**PASS:** Queue CR `Ready=True`, broker holds the queue/binding, and delivery succeeds. Intentionally try altering an existing queue/exchange with an incompatible definition to observe `PRECONDITION_FAILED` (only on lab resources containing no real data).
 
-### Bài 5 — Client Java/Spring Boot dùng Service DNS
+### Exercise 5 — Java/Spring Boot Client Using Service DNS
 
-Chạy ứng dụng producer/consumer trong namespace được phép; dùng app-specific Secret và `SPRING_RABBITMQ_HOST`. Bật publisher confirms, mandatory returns và consumer ACK sau xử lý.
+Run producer/consumer apps in an authorized namespace using an app-specific Secret and `SPRING_RABBITMQ_HOST`. Enable publisher confirms, mandatory returns, and consumer ACK after processing.
 
-**PASS:** producer nhận confirm đúng routing, consumer xử lý rồi ACK, không sử dụng default admin trong runtime. Dùng `eventId` để đối soát khi retry.
+**PASS:** producer receives confirm with valid routing, consumer processes then ACKs, and default admin is unused at runtime. Reconcile `eventId` across retries.
 
-### Bài 6 — Anti-affinity và Pod placement
+### Exercise 6 — Anti-Affinity and Pod Placement
 
-Thêm podAntiAffinity từ mục 10, áp CR và kiểm tra:
+Add `podAntiAffinity` from section 10, apply the CR, and check:
 
 ```bash
 kubectl -n messaging get pods -o wide
 kubectl get nodes --show-labels
 ```
 
-**PASS:** mỗi RabbitMQ Pod ở host độc lập; ưu tiên zone có hiệu lực nếu cluster đa AZ. Giải thích vì sao required hostname anti-affinity làm Pending khi chỉ có hai worker nodes.
+**PASS:** each RabbitMQ Pod runs on an independent host; zone preference takes effect on multi-AZ clusters. Explain why required hostname anti-affinity leaves a Pod `Pending` when only two worker nodes exist.
 
-### Bài 7 — PDB và voluntary disruption
+### Exercise 7 — PDB and Voluntary Disruption
 
-Tạo PDB `maxUnavailable: 1`, xác minh `disruptionsAllowed` khi đủ Pods ready; trong lab tiến hành drain một worker node có RabbitMQ Pod. Quan sát Pod reschedule, quorum và Service endpoints; không force-delete khi PDB ngăn chặn.
+Create PDB `maxUnavailable: 1`, verify `disruptionsAllowed` while Pods are ready, and in the lab drain one worker node hosting a RabbitMQ Pod. Observe Pod rescheduling, quorum, and Service endpoints; never force-delete when PDB blocks.
 
-**PASS:** không có hai RabbitMQ nodes bị evict cùng lúc bởi cùng đợt voluntary maintenance; publisher/consumer phục hồi phù hợp.
+**PASS:** two RabbitMQ nodes are never evicted simultaneously during the same voluntary maintenance; publishers/consumers recover properly.
 
-### Bài 8 — Khởi động lại một Pod và kiểm tra PVC
+### Exercise 8 — Restarting a Pod and Verifying PVC Retention
 
-Trong **lab**, xóa một Pod bằng API bình thường để StatefulSet tái tạo:
+In the **lab**, delete one Pod via standard API so StatefulSet recreates it:
 
 ```bash
 kubectl -n messaging delete pod orders-rmq-server-1
 kubectl -n messaging get pod orders-rmq-server-1 -w
 ```
 
-**PASS:** Pod tái tạo **cùng identity** và gắn PVC đã có. Không xóa PVC để “thử restart”, vì đó là bài test data loss khác và có thể không phục hồi được.
+**PASS:** Pod recreates with the **same identity** and attaches the existing PVC. Never delete the PVC "to test restart," as that tests unrecoverable data loss instead.
 
-### Bài 9 — Quorum queue leader failover
+### Exercise 9 — Quorum Queue Leader Failover
 
-Tạo quorum queue ba members trên cụm lab và kiểm tra `quorum_status`. Dừng một Pod chứa leader theo runbook, xác minh majority 2/3 vẫn tồn tại, leader được bầu và publish/consume tiếp tục sau gián đoạn hợp lý.
+Create a three-member quorum queue on the lab cluster and check `quorum_status`. Stop the Pod holding the leader per runbook; verify 2/3 majority remains, a new leader is elected, and publish/consume resumes after a reasonable pause.
 
-**PASS:** confirmed message không bị tính là business success khi consumer chưa commit, redelivery không tạo side effect trùng nhờ inbox/idempotency.
+**PASS:** confirmed messages are not counted as business successes before consumer commit, and redeliveries produce zero duplicate side effects thanks to inbox/idempotency.
 
-### Bài 10 — Mất majority trong lab
+### Exercise 10 — Losing Majority in the Lab
 
-Trong cluster/quorum queue ba-member riêng, mô phỏng cô lập hai members hoặc ngắt inter-node networking. Quan sát publisher timeout/NACK/UNKNOWN, queue leader/quorum unavailable. Khôi phục network và kiểm tra members catch up.
+On an isolated three-member cluster/quorum queue, isolate two members or sever inter-node networking. Observe publisher timeout/NACK/`UNKNOWN` and queue leader/quorum unavailability. Restore networking and check members catch up.
 
-**PASS:** không tuyên bố thành công khi queue thiếu majority; outbox giữ event chưa có confirm. Không dùng `reset`, `force_reset`, `forget_cluster_node` hay xóa PVC để ép broker chạy.
+**PASS:** never declare success while the queue lacks majority; outbox retains unconfirmed events. Never use `reset`, `force_reset`, `forget_cluster_node`, or delete PVCs to force the broker up.
 
-### Bài 11 — TLS và SAN
+### Exercise 11 — TLS and SANs
 
-Tạo certificate lab có SAN cho `orders-rmq.messaging.svc.cluster.local` và Pod DNS cần thiết. Apply `spec.tls.secretName`; kiểm tra AMQPS với client verify CA/hostname. Bật `disableNonTLSListeners: true` **sau khi** đã chuyển client dùng TLS.
+Create a lab certificate with SANs for `orders-rmq.messaging.svc.cluster.local` and required Pod DNS names. Apply `spec.tls.secretName`; verify AMQPS with client CA/hostname validation. Enable `disableNonTLSListeners: true` **after** switching clients to TLS.
 
-**PASS:** AMQPS có kết nối và publish/consume thành công; non-TLS AMQP bị từ chối sau khi khóa listener.
+**PASS:** AMQPS connects and publishes/consumes cleanly; non-TLS AMQP is rejected once disabled.
 
-### Bài 12 — NetworkPolicy có kiểm soát
+### Exercise 12 — Controlled NetworkPolicy
 
-Chỉ trong lab đã biết các cổng RabbitMQ, cho phép app namespace truy cập AMQPS và monitoring namespace truy cập metrics, giữ inter-node EPMD/distribution và DNS/Kubernetes API traffic.
+In a lab with known RabbitMQ ports, allow the app namespace to access AMQPS and monitoring namespace to scrape metrics while preserving inter-node EPMD/distribution and DNS/Kubernetes API traffic.
 
-**PASS:** app được phép hoạt động, app không được phép không kết nối được, RabbitMQ nodes vẫn join cluster và `cluster_status` ổn định.
+**PASS:** authorized app works, unauthorized apps are blocked, RabbitMQ nodes stay clustered, and `cluster_status` remains stable.
 
-### Bài 13 — Prometheus/Grafana giám sát Pod & queue
+### Exercise 13 — Prometheus/Grafana Monitoring Pods & Queues
 
-Bật scrape RabbitMQ plugin/Operator, tạo panels cho Ready/Unacked/Total, consumer count, ACK/redelivery, disk/RAM, quorumStatus, Pod Ready/OOMKilled. Dừng một consumer trong lab để backlog tăng.
+Enable RabbitMQ plugin/Operator scraping and build panels for Ready/Unacked/Total, consumer counts, ACK/redelivery, disk/RAM, `quorumStatus`, Pod Ready/`OOMKilled`. Stop a consumer in the lab to build a backlog.
 
-**PASS:** dashboard có dấu hiệu rõ ràng của consumer downtime; `up=1` không bị nhầm với business healthy.
+**PASS:** dashboard clearly reflects consumer downtime; `up=1` is never mistaken for business health.
 
-### Bài 14 — Upgrade Operator và RabbitMQ có kiểm soát
+### Exercise 14 — Controlled Operator and RabbitMQ Upgrades
 
-Đọc release notes của bản đích, xác minh compatibility và `quorumStatus`; pin manifest Operator và RabbitMQ image theo quy trình. Chỉ thực hiện một thay đổi/lần, đợi StatefulSet rollout và queue catch up, so sánh metrics trước/sau.
+Read target release notes, check compatibility and `quorumStatus`, and pin Operator and RabbitMQ image manifests. Make one change at a time, wait for StatefulSet rollout and queue catch-up, and compare metrics before/after.
 
-**PASS:** cluster và application hoạt động, event IDs không thiếu sau rolling update, có kế hoạch rollback/restore thực tế thay vì chỉ hy vọng downgrade image.
+**PASS:** cluster and apps remain operational, zero event IDs missing after rolling update, and a realistic rollback/restore plan exists instead of banking on image downgrades.
 
-### Bài 15 — PVC Pending và resource Pending
+### Exercise 15 — Pending PVC and Pending Resource Constraints
 
-Trên namespace lab, chọn một StorageClass không tồn tại hoặc yêu cầu CPU quá cao, quan sát Pod/PVC Pending và Events. Khôi phục manifest hợp lệ.
+In the lab namespace, reference a nonexistent StorageClass or excessive CPU requests, then inspect Pod/PVC `Pending` states and Events. Restore valid manifests.
 
-**PASS:** phân biệt đúng lỗi scheduler/CSI với lỗi RabbitMQ startup, không xóa volume thật để “sửa”.
+**PASS:** clearly separate scheduler/CSI errors from RabbitMQ startup errors without deleting real volumes to "fix" it.
 
-### Bài 16 — Điều tra Topology Operator lỗi
+### Exercise 16 — Investigating Topology Operator Errors
 
-Tạo một `Queue` CR trỏ sai `rabbitmqClusterReference.name` hoặc policy/credentials giả lập không hợp lệ. Quan sát `kubectl describe queue` và logs của **Messaging Topology Operator** thay vì Cluster Operator.
+Create a `Queue` CR pointing to an invalid `rabbitmqClusterReference.name` or broken policy/credentials. Inspect `kubectl describe queue` and **Messaging Topology Operator** logs instead of Cluster Operator logs.
 
-**PASS:** xác định được hai controllers khác nhau và sửa CR/credentials, không reset RabbitMQ broker.
+**PASS:** distinguish the two controllers and fix the CR/credentials without resetting the RabbitMQ broker.
 
-### Bài 17 — Backup/restore drill
+### Exercise 17 — Backup/Restore Drill
 
-Ghi nhận definitions, outbox source và queue event IDs trong lab. Chuẩn bị snapshot/backup được vendor storage/RabbitMQ hỗ trợ, rồi diễn tập **restore vào một môi trường tách biệt** theo runbook đã được review. Xác minh queue/metadata compatibility và tính đầy đủ của nghiệp vụ.
+Record definitions, outbox source, and queued event IDs in the lab. Take a storage/RabbitMQ-supported snapshot/backup and rehearse **restoring into an isolated environment** per a reviewed runbook. Verify queue/metadata compatibility and business completeness.
 
-**PASS:** có bằng chứng restore thành công, RTO/RPO đo được và kế hoạch xử lý missing/duplicate events. **Không** áp dụng một lệnh xóa PVC cluster thật để thử backup.
+**PASS:** documented restore proof, measured RTO/RPO, and a plan for missing/duplicate events. **Never** test backups by running `delete pvc` on a live cluster.
 
-### Bài 18 — Kiểm thử SLO sau broker node failure
+### Exercise 18 — Testing SLOs Across a Broker Node Failure
 
-Trong lab ba-node, chạy producer confirm + consumer ACK liên tục. Mô phỏng một node không khả dụng, ghi confirm p95/p99, consumer lag, redelivery, số event UNKNOWN và thời gian phục hồi. Kiểm tra event side effects idempotent sau reconnect.
+In a three-node lab, run continuous producer confirms + consumer ACKs. Take one node offline, measure confirm p95/p99, consumer lag, redeliveries, `UNKNOWN` events, and recovery duration. Verify idempotent side effects after reconnect.
 
-**PASS:** kết quả là số đo thực, không chỉ “pods về Ready”. Xác định RTO, RPO, số duplicate physical deliveries và oldest outbox pending age.
+**PASS:** real measurements recorded—not just "Pods returned to Ready." Record RTO, RPO, duplicate physical deliveries, and oldest outbox pending age.
 
-## 17. Runbook xử lý sự cố và rollback
+## 17. Incident and Rollback Runbook
 
-### A. Trước thay đổi
+### A. Before Changes
 
-1. Xác nhận đúng **Kubernetes context**, namespace, Operator/RabbitMQ image versions và owner.
-2. Đọc `RabbitmqCluster.spec/status`, `quorumStatus`, PDB và actual queue member sets.
-3. Xác nhận Services/Secrets/PVCs, monitoring và cluster DNS hoạt động.
-4. Kiểm tra app publisher confirms, consumer ACK, DLQ/backlog và outbox lag; ghi baseline.
-5. Chuẩn bị backup/restore hoặc nguồn replay, maintenance window và rollback strategy đã được kiểm chứng.
-6. Review GitOps diff/CRD compatibility; chỉ một nhóm thay đổi mỗi lần.
+1. Verify exact **Kubernetes context**, namespace, Operator/RabbitMQ image versions, and owners.
+2. Inspect `RabbitmqCluster.spec/status`, `quorumStatus`, PDB, and actual queue member sets.
+3. Confirm Services/Secrets/PVCs, monitoring, and cluster DNS work.
+4. Check app publisher confirms, consumer ACKs, DLQ/backlog, and outbox lag; record baseline.
+5. Verify backups/definitions/replay sources, maintenance window, and tested rollback strategy.
+6. Review GitOps diff/CRD compatibility; apply one group of changes at a time.
 
-### B. Trong khi rollout/sự cố
+### B. During Rollout / Incident
 
-1. Quan sát Operator logs/CR status và StatefulSet rollout, không sửa child resources bằng tay.
-2. Nếu Pod Pending: xem scheduler/StorageClass/CSI/anti-affinity trước.
-3. Nếu RabbitMQ node lỗi boot: xem logs/config/cookie/DNS/PVC và TLS.
-4. Nếu quorum thiếu: phục hồi network/members/volume theo runbook; **không ép phía minority nhận writes**.
-5. Nếu publisher timeout: đánh dấu `UNKNOWN`, giữ durable outbox, tránh retry storm.
-6. Nếu consumer redelivery: xử lý idempotent theo `eventId`, ACK sau DB commit.
-7. Nếu PDB chặn drain: phục hồi trạng thái healthy hoặc thay đổi maintenance plan, không force delete.
+1. Watch Operator logs/CR status and StatefulSet rollout; never hand-edit child resources.
+2. If Pods stay `Pending`: inspect scheduler/StorageClass/CSI/anti-affinity first.
+3. If RabbitMQ node fails boot: inspect logs/config/cookie/DNS/PVC and TLS.
+4. If quorum is lost: recover network/members/volumes per runbook; **never force a minority to accept writes**.
+5. If publishers time out: mark `UNKNOWN`, keep in durable outbox, avoid retry storms.
+6. If consumers see redeliveries: process idempotently by `eventId`, ACK after DB commit.
+7. If PDB blocks drain: restore healthy state or adjust maintenance plan—never force-delete.
 
-### C. Sau khi ổn định
+### C. After Stabilization
 
-1. `cluster_status` nhất quán từ các nodes, `quorumStatus` healthy theo version và queue member majority đủ.
-2. PVC vẫn Bound và không có unexpected recreation/data reset.
-3. Producer confirm/mandatory returns/consumer ACK hoạt động; không có client `ACCESS_REFUSED` hoặc TLS failures.
-4. Ready/Unacked/DLQ/outbox lag giảm về baseline, oldest event age đáp ứng SLO.
-5. Đối soát business `eventId` giữa source outbox và downstream inbox/DB, phân biệt duplicate physical deliveries với side effects trùng.
-6. Ghi nhận duration, lost/unknown/duplicate attempts, root cause, tài nguyên và cập nhật dashboards/alert/runbook.
+1. `cluster_status` consistent across nodes, `quorumStatus` healthy for your version, and queue member majorities intact.
+2. PVCs remain `Bound` with zero unexpected recreations/data resets.
+3. Producer confirms/mandatory returns/consumer ACKs working; zero client `ACCESS_REFUSED` or TLS errors.
+4. Ready/Unacked/DLQ/outbox lag back to baseline; oldest event age within SLO.
+5. Reconcile business `eventId` between source outbox and downstream inbox/DB, separating duplicate physical deliveries from duplicate side effects.
+6. Document duration, lost/unknown/duplicate attempts, root causes, and resources; update dashboards/alerts/runbooks.
 
-### D. Các thao tác không được xem là rollback mặc định
+### D. Actions That Must Never Be Treated as Default Rollbacks
 
-- `kubectl delete rabbitmqcluster orders-rmq`: có thể xóa Kubernetes resources do Operator quản lý, làm dịch vụ mất; hậu quả với volumes tùy storage/owner references/reclaim policies.
-- `kubectl delete pvc`: có thể phá hủy data persisted, đặc biệt nếu PV reclaim policy là `Delete`.
-- `rabbitmqctl reset/force_reset/forget_cluster_node`: thay đổi/xóa cluster state, có nguy cơ làm mất message/metadata và quorum.
-- Force-delete một Pod đang giữ node identity/PVC hoặc skip PDB: có thể gây nhiều node down và split-brain assumptions.
-- Đổi image RabbitMQ xuống version cũ: có thể không hỗ trợ metadata/log format sau upgrade.
-- Xóa queue/topology CR vì `Ready=False`: có thể kích hoạt Topology Operator xóa resource và toàn bộ messages.
-- Tắt TLS, hạ memory/disk alarms hoặc mở port công khai “cho kết nối lại”: gây nguy cơ bảo mật/data safety.
+- `kubectl delete rabbitmqcluster orders-rmq`: deletes Operator-managed Kubernetes resources causing outage; volume impact depends on storage/ownerReferences/reclaim policies.
+- `kubectl delete pvc`: can destroy persisted data, especially with `Delete` reclaim policies.
+- `rabbitmqctl reset/force_reset/forget_cluster_node`: modifies/wipes cluster state, risking lost messages/metadata and broken quorum.
+- Force-deleting a Pod holding node identity/PVC or bypassing PDB: risks multi-node outages and split-brain assumptions.
+- Downgrading the RabbitMQ image to an older version: may fail to read upgraded metadata/log formats.
+- Deleting a queue/topology CR just because `Ready=False`: can trigger the Topology Operator to delete the real resource and all its messages.
+- Disabling TLS, lowering memory/disk alarms, or opening public ports "to restore connectivity": creates security/data-safety hazards.
 
-Trong một sự cố thực sự đã mất vĩnh viễn nhiều quorum members, cần runbook recovery chuyên biệt và chấp nhận rủi ro dữ liệu được phê duyệt; bài triển khai cơ bản **không** tự động hóa emergency recovery phá hủy dữ liệu.
+In a real disaster with permanent loss of multiple quorum members, follow a specialized recovery runbook with approved data-loss tolerances; standard deployment runbooks **never** automate destructive emergency recovery.
 
-## 18. Checklist triển khai production
+## 18. Production Deployment Checklist
 
-- [ ] Có ownership rõ: Platform quản lý `RabbitmqCluster`, Topology Operator/IaC quản lý exchange/queue/binding, ứng dụng quản lý business logic.
-- [ ] Đã kiểm tra tương thích Kubernetes/Operator/RabbitMQ/cert-manager, **pin image/tag và manifest release**.
-- [ ] Operator CRDs/RBAC và controller Healthy, không có reconcile errors.
-- [ ] Số RabbitMQ replicas lẻ và đủ nodes/AZ failure domains để đáp ứng RPO/RTO.
-- [ ] Có anti-affinity/topology spread, kiểm tra **actual Pod placement** sau mỗi rollout.
-- [ ] Có PDB phù hợp voluntary disruptions, maintenance không drain hai nodes cùng lúc.
-- [ ] Mỗi RabbitMQ Pod có PVC riêng, StorageClass/PV/CSI phù hợp zone và có đủ IOPS, capacity, reclaim policy.
-- [ ] Có backup/definitions/source outbox, thực hành restore trên cluster tách biệt.
-- [ ] Resource requests/limits đủ cho Erlang memory headroom, disk/flow-control alarms được giám sát.
-- [ ] Service nội bộ `ClusterIP` dùng cho ứng dụng; headless service phục vụ peer discovery, không hardcode Pod IP.
-- [ ] TLS certificate SAN khớp Service/Pod DNS, client hostname verification hoạt động.
-- [ ] Non-TLS listeners được tắt khi chính sách yêu cầu; client transition được thực hiện trước.
-- [ ] Secrets/credentials nằm trong secret store/K8s Secret có RBAC và encryption at rest; không dùng admin user cho app runtime.
-- [ ] NetworkPolicy cho phép AMQP(S) từ app được cấp quyền, metrics/management từ monitoring/admin và inter-node Erlang traffic.
-- [ ] Queue quan trọng có đúng **quorum queue member set**, leader/quorum online, không chỉ đếm cluster Pod replicas.
-- [ ] Publisher bật confirms và mandatory returns; timeout là UNKNOWN, outbox/consumer idempotency được triển khai.
-- [ ] Consumer ACK sau commit, có retry/backoff, DLX/DLQ và giới hạn prefetch.
-- [ ] Topology Operator (nếu dùng) được cài riêng, CR Ready, vhost/permissions/queue type tương thích.
-- [ ] Không dùng hai nguồn khai báo queue khác durable/type/arguments gây `PRECONDITION_FAILED`.
-- [ ] `status.quorumStatus`, `rabbitmq-queues quorum_status` và node readiness được kiểm tra trước rolling change.
-- [ ] Prometheus scrape mọi RabbitMQ Pods và Operator; Grafana có queue depth, ACK/redelivery, Raft, resource và application SLO.
-- [ ] Rolling upgrades theo supported version path, có maintenance window và rollback/restore strategy đã kiểm chứng.
-- [ ] Không scale down nodes tùy tiện hoặc xóa PVC/queue/`RabbitmqCluster` để “reset”.
-- [ ] Fault injection một node, PDB drain, TLS failure, consumer redelivery và recovery đã được thử trên lab.
-- [ ] Runbook có người trực, alerts, decision gates, đối soát event IDs và mục tiêu RTO/RPO.
+- [ ] Clear ownership: Platform owns `RabbitmqCluster`, Topology Operator/IaC owns exchanges/queues/bindings, apps own business logic.
+- [ ] Kubernetes/Operator/RabbitMQ/cert-manager compatibility verified; **images/tags and manifests pinned**.
+- [ ] Operator CRDs/RBAC and controllers healthy with zero reconcile errors.
+- [ ] Odd RabbitMQ replica count across enough nodes/AZ failure domains to meet RPO/RTO.
+- [ ] Anti-affinity/topology spread configured; **actual Pod placement** checked after every rollout.
+- [ ] PDB protects voluntary disruptions; maintenance never drains two nodes simultaneously.
+- [ ] Each RabbitMQ Pod has its own PVC; StorageClass/PV/CSI matches zones, IOPS, capacity, and reclaim policy.
+- [ ] Backups/definitions/source outbox exist; restore rehearsed on an isolated cluster.
+- [ ] Resource requests/limits leave Erlang memory headroom; disk/flow-control alarms monitored.
+- [ ] Apps use internal `ClusterIP` Service; headless Service handles peer discovery; zero hardcoded Pod IPs.
+- [ ] TLS certificate SANs match Service/Pod DNS; client hostname verification enabled.
+- [ ] Non-TLS listeners disabled where policy requires after migrating clients first.
+- [ ] Secrets/credentials reside in secret store/K8s Secrets with RBAC and encryption at rest; runtime apps never use admin user.
+- [ ] NetworkPolicies permit AMQP(S) from authorized apps, metrics/management from monitoring/admin, and inter-node Erlang traffic.
+- [ ] Critical queues have exact **quorum queue member sets** and online leaders/quorum, not just Pod replica counts.
+- [ ] Publishers enable confirms and mandatory returns; timeouts treated as `UNKNOWN`; outbox/consumer idempotency active.
+- [ ] Consumers ACK after commit with retry/backoff, DLX/DLQ, and bounded prefetch.
+- [ ] Topology Operator (if used) installed separately, CRs `Ready`, vhosts/permissions/queue types aligned.
+- [ ] No dual declaration sources with mismatched durable/type/arguments causing `PRECONDITION_FAILED`.
+- [ ] `status.quorumStatus`, `rabbitmq-queues quorum_status`, and node readiness checked before rolling changes.
+- [ ] Prometheus scrapes all RabbitMQ Pods and the Operator; Grafana covers queue depth, ACK/redelivery, Raft, resources, and app SLOs.
+- [ ] Rolling upgrades follow supported version paths with maintenance windows and tested rollback/restore strategies.
+- [ ] No arbitrary scale-down of nodes or deleting PVCs/queues/`RabbitmqCluster` to "reset."
+- [ ] Single-node fault injection, PDB drain, TLS failure, consumer redelivery, and recovery tested in lab.
+- [ ] Runbooks include on-call contacts, alerts, decision gates, `eventId` reconciliation, and RTO/RPO targets.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao `Deployment replicas: 3` chưa bảo đảm ba RabbitMQ instances sẽ thuộc cùng một cluster?
-2. `RabbitmqCluster` CR khác gì `StatefulSet` mà Cluster Operator tạo từ nó?
-3. Nhiệm vụ của RabbitMQ Cluster Operator khác Messaging Topology Operator như thế nào?
-4. Tại sao cần StatefulSet stable pod names và headless Service để peer discovery?
-5. Điều gì có thể xảy ra nếu không có default StorageClass mà CR không đặt `persistence.storageClassName`?
-6. `persistence.storage: 20Gi` nghĩa là tổng 20Gi cho ba nodes hay 20Gi mỗi node?
-7. Vì sao cluster có ba Pods chưa đủ để bảo đảm mỗi quorum queue có 3 members?
-8. Định nghĩa majority của queue 3-member và 5-member; số members có thể hỏng tương ứng?
-9. `PodDisruptionBudget.maxUnavailable: 1` bảo vệ được những loại disruption nào, không bảo vệ loại nào?
-10. Vì sao anti-affinity bắt buộc theo hostname có thể khiến pod thứ ba Pending trên cluster chỉ hai worker nodes?
-11. Tại sao phải quan tâm Pod/AZ placement riêng cho **members của cùng quorum queue**?
-12. `orders-rmq` client Service và `orders-rmq-nodes` headless Service phục vụ những mục đích nào?
-13. Secret `orders-rmq-default-user` có nên được các ứng dụng business dùng trực tiếp không? Tại sao?
-14. `tls.secretName` có tự tắt non-TLS listeners không? Cần field nào để tắt chúng?
-15. Một TLS certificate thiếu SAN service DNS sẽ gây triệu chứng gì khi Java Client bật hostname verification?
-16. NetworkPolicy chỉ cho phép TCP 5672 giữa clients và RabbitMQ có đủ để các RabbitMQ nodes join cluster không?
-17. Vì sao `RabbitmqCluster.status.quorumStatus` và `rabbitmq-queues quorum_status` đều hữu ích trước maintenance?
-18. Scale thêm RabbitMQ nodes có tự thêm replicas vào tất cả quorum queues đã tồn tại không?
-19. Vì sao cần phân biệt RabbitMQ image upgrade và Cluster Operator upgrade?
-20. `RabbitAdmin` và Topology Operator cùng khai báo một queue với type khác nhau có thể gây lỗi gì?
-21. Làm sao phân biệt Pod `Pending` do PVC, do anti-affinity và do thiếu CPU/RAM?
-22. Tại sao xóa Queue CR ở Topology Operator có thể làm mất message trong RabbitMQ?
-23. Điều gì cần được đo để khẳng định ứng dụng phục hồi sau một node failure, ngoài chỉ số Pods Ready?
-24. Vì sao snapshot PVC của một node đơn lẻ không tự đủ để chứng minh toàn cluster có backup nhất quán?
-25. Khi publisher mất connection trước confirm, làm sao tránh duplicate side effect sau khi ứng dụng reconnect?
+1. Why doesn't `Deployment replicas: 3` ensure three RabbitMQ instances form one cluster?
+2. How does a `RabbitmqCluster` CR differ from the `StatefulSet` the Cluster Operator creates from it?
+3. How do the responsibilities of the RabbitMQ Cluster Operator differ from the Messaging Topology Operator?
+4. Why are StatefulSet stable Pod names and a headless Service needed for peer discovery?
+5. What happens if there is no default StorageClass and the CR omits `persistence.storageClassName`?
+6. Does `persistence.storage: 20Gi` mean 20Gi total across three nodes or 20Gi per node?
+7. Why is a three-Pod cluster insufficient to guarantee every quorum queue has 3 members?
+8. Define majority for 3-member and 5-member queues; how many failed members can each tolerate?
+9. Which disruptions does `PodDisruptionBudget.maxUnavailable: 1` protect against, and which does it not?
+10. Why can required hostname anti-affinity leave the third Pod `Pending` on a cluster with only two worker nodes?
+11. Why must you pay attention to Pod/AZ placement specifically for **members of the same quorum queue**?
+12. What distinct purposes do client Service `orders-rmq` and headless Service `orders-rmq-nodes` serve?
+13. Should business applications use Secret `orders-rmq-default-user` directly? Why?
+14. Does `tls.secretName` automatically disable non-TLS listeners? Which field turns them off?
+15. What symptom appears when a TLS cert lacks the Service DNS SAN while Java Client enables hostname verification?
+16. Is a NetworkPolicy allowing only TCP 5672 between clients and RabbitMQ enough for RabbitMQ nodes to form a cluster?
+17. Why are both `RabbitmqCluster.status.quorumStatus` and `rabbitmq-queues quorum_status` useful before maintenance?
+18. Does scaling up RabbitMQ nodes automatically add replicas to existing quorum queues?
+19. Why must RabbitMQ image upgrades and Cluster Operator upgrades be distinguished?
+20. If `RabbitAdmin` and the Topology Operator declare the same queue with different types, what error occurs?
+21. How do you distinguish Pod `Pending` due to PVC, anti-affinity, or insufficient CPU/RAM?
+22. Why can deleting a Topology Operator `Queue` CR lose messages inside RabbitMQ?
+23. Beyond `Pods Ready`, what must be measured to confirm an application recovered after a node failure?
+24. Why isn't a PVC snapshot of a single node enough to prove a consistent cluster-wide backup?
+25. When a publisher loses connection before confirm, how do you avoid duplicate side effects after reconnecting?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Kubernetes Operators Overview](https://www.rabbitmq.com/kubernetes/operator/operator-overview)
 - [RabbitMQ — Install Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/install-operator)

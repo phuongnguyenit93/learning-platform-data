@@ -1,36 +1,36 @@
-# Điều khiển luồng và giới hạn số luồng đồng thời
+# Flow Control and Concurrent Stream Limits
 
-Một ứng dụng đang tải báo cáo 80 MB, đồng thời cần trả kết quả `GET /v1/notifications/count` chỉ vài chục byte. Hai request có thể đi trên **hai HTTP/2 streams cùng một TCP connection**, hoặc **hai HTTP/3 request streams cùng một QUIC connection**. Nhưng nếu phía nhận xử lý body chậm, cửa sổ điều khiển luồng cạn, hoặc số stream đang hoạt động đã đạt giới hạn, request nhỏ vẫn có thể phải chờ. **Multiplexing không đồng nghĩa với vô hạn stream, bộ nhớ hay băng thông.**
+An application is downloading an 80 MB report while needing to fetch `GET /v1/notifications/count` of only a few dozen bytes. Both requests may run on **two HTTP/2 streams over a single TCP connection**, or **two HTTP/3 request streams over a single QUIC connection**. Yet if the receiver processes the body slowly, flow-control windows empty, or active stream counts hit the cap, the small request may still wait. **Multiplexing does not mean unlimited streams, memory, or bandwidth.**
 
-Trong chủ đề này cần phân biệt **hai câu hỏi độc lập**:
+In this topic, distinguish **two independent questions**:
 
-1. **Concurrency / stream limit:** *Được phép mở hoặc duy trì bao nhiêu streams cùng lúc?* Một request mới có được cấp stream không?
-2. **Flow control:** *Một stream đang tồn tại còn được phép gửi thêm bao nhiêu byte trước khi bên nhận cấp thêm hạn mức?* Có thể mở stream nhưng vẫn chưa gửi tiếp body.
+1. **Concurrency / stream limit:** *How many streams may be opened or active simultaneously?* Can a new request obtain a stream?
+2. **Flow control:** *How many more bytes may an already-open stream send before the receiver grants additional quota?* A stream may open yet still be unable to transmit its body.
 
-Bên cạnh đó còn **congestion control**, giới hạn kết nối của client/gateway, số worker ở server, DB connection pool, HTTP cache và timeout. Những cơ chế này có thể khiến một request chậm, nhưng **không phải cùng một giới hạn**.
+Alongside these sit **congestion control**, client/gateway connection limits, server worker counts, DB connection pools, HTTP caches, and timeouts. Any of these can slow down a request, yet **they are not the same limit**.
 
-Bài thuộc chương **Kết nối và phiên bản**, module **HTTP request–response fundamentals**. Ta sẽ liên hệ flow control với URL, method, HTTP status, headers, body, cache, redirect, content negotiation và các lỗi truyền tải để chẩn đoán đúng khi một request–response không tiến triển.
+This lesson belongs to the **Connections and Versions** chapter of the **HTTP request–response fundamentals** module. We will connect flow control to URLs, methods, HTTP statuses, headers, bodies, caching, redirects, content negotiation, and transport errors to diagnose accurately when a request–response stalls.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **stream**, **connection**, **request**, **response**, **user session** và **in-flight data**.
-2. Giải thích **receiver-driven flow control**, **backpressure** và cơ chế cấp thêm hạn mức.
-3. Đọc cơ chế của HTTP/2: **per-stream window**, **connection window**, `WINDOW_UPDATE`, `SETTINGS_INITIAL_WINDOW_SIZE`.
-4. Giải thích `SETTINGS_MAX_CONCURRENT_STREAMS` khác window bytes như thế nào.
-5. Phân biệt HTTP/2 flow control chỉ áp lên **DATA frames**, không phải mọi loại frame.
-6. Giải thích QUIC/HTTP/3 dùng `MAX_STREAM_DATA`, `MAX_DATA`, `MAX_STREAMS` và transport parameters ban đầu.
-7. Biết rằng **QUIC MAX_STREAMS giới hạn số streams được khởi tạo theo hạn mức lũy tiến**, không phải một “counter số stream active” giống hệt HTTP/2.
-8. Phân biệt **flow-control blocking**, **stream-limit blocking**, **congestion**, **TCP HOL**, **QPACK blocking** và **backend queueing**.
-9. Viết Java 17 client dùng HTTP/2 ưu tiên, tiêu thụ body streaming và **bounded application concurrency**.
-10. Chẩn đoán timeout, stream reset, `429`/`503`/`504`, proxy conversion và retry an toàn theo HTTP semantics.
+1. Distinguish **stream**, **connection**, **request**, **response**, **user session**, and **in-flight data**.
+2. Explain **receiver-driven flow control**, **backpressure**, and credit replenishment mechanics.
+3. Read HTTP/2 mechanics: **per-stream window**, **connection window**, `WINDOW_UPDATE`, and `SETTINGS_INITIAL_WINDOW_SIZE`.
+4. Explain how `SETTINGS_MAX_CONCURRENT_STREAMS` differs from byte windows.
+5. Note that HTTP/2 flow control applies only to **DATA frames**, not every frame type.
+6. Explain how QUIC/HTTP/3 uses `MAX_STREAM_DATA`, `MAX_DATA`, `MAX_STREAMS`, and initial transport parameters.
+7. Recognize that **QUIC MAX_STREAMS caps initiated streams cumulatively**, not identically to an HTTP/2 "active stream counter".
+8. Distinguish **flow-control blocking**, **stream-limit blocking**, **congestion**, **TCP HOL**, **QPACK blocking**, and **backend queueing**.
+9. Write a Java 17 client preferring HTTP/2, consuming streaming bodies, and enforcing **bounded application concurrency**.
+10. Diagnose timeouts, stream resets, `429`/`503`/`504`, proxy conversion, and safe retries per HTTP semantics.
 
-## 2. Bản đồ các tầng giới hạn
+## 2. Map of Limit Layers
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng tạo nhiều HTTP requests"] --> B["Client concurrency policy\nSemaphore / task queue"]
+    A["Application creates multiple HTTP requests"] --> B["Client concurrency policy\nSemaphore / task queue"]
     B --> C["HTTP connection pool\nConnection reuse / queue"]
     C --> D["HTTP/2 stream concurrency\nSETTINGS_MAX_CONCURRENT_STREAMS"]
     C --> E["HTTP/3 QUIC stream credits\nMAX_STREAMS"]
@@ -42,24 +42,24 @@ flowchart TB
     I --> J
 ```
 
-Sơ đồ là **mô hình nguyên nhân**, không phải một stack trong đó HTTP/2 và HTTP/3 chạy đồng thời trên cùng connection.
+This diagram is a **causal model**, not a single stack where HTTP/2 and HTTP/3 run simultaneously on the same connection.
 
-| Cơ chế | Câu hỏi được trả lời | Đơn vị/công cụ thường gặp |
+| Mechanism | Question Answered | Common Units/Tools |
 | --- | --- | --- |
-| **Stream concurrency limit** | Có được mở thêm stream mới không? | Số streams, `SETTINGS_MAX_CONCURRENT_STREAMS` (h2); stream credits/`MAX_STREAMS` (QUIC) |
-| **Flow control** | Sender còn được gửi bao nhiêu **bytes**? | Windows/offsets, `WINDOW_UPDATE`, `MAX_DATA`, `MAX_STREAM_DATA` |
-| **Congestion control** | Đường mạng chịu được bao nhiêu bytes đang bay? | RTT, ACK, loss, congestion window |
-| **TCP receive window** | TCP receiver còn nhận được bao nhiêu byte? | TCP advertised window |
-| **HTTP connection pool** | Client/gateway còn connection phù hợp không? | Pool max/active/idle/waiters |
-| **Thread/DB pool** | Backend có tài nguyên thực thi không? | Worker slots, DB connections, queue wait |
-| **Rate limiting** | Chính sách cho phép bao nhiêu requests theo thời gian? | Quota/rate, HTTP `429` nếu có response |
-| **Business dependency** | Request B có phải đợi kết quả A không? | Transaction, lock, điều kiện nghiệp vụ |
+| **Stream concurrency limit** | May another new stream be opened? | Stream count, `SETTINGS_MAX_CONCURRENT_STREAMS` (h2); stream credits/`MAX_STREAMS` (QUIC) |
+| **Flow control** | How many more **bytes** may the sender transmit? | Windows/offsets, `WINDOW_UPDATE`, `MAX_DATA`, `MAX_STREAM_DATA` |
+| **Congestion control** | How many bytes in flight can the network path sustain? | RTT, ACK, loss, congestion window |
+| **TCP receive window** | How many bytes can the TCP receiver still buffer? | TCP advertised window |
+| **HTTP connection pool** | Does client/gateway have an eligible connection? | Pool max/active/idle/waiters |
+| **Thread/DB pool** | Does the backend have execution capacity? | Worker slots, DB connections, queue wait |
+| **Rate limiting** | How many requests over time does policy allow? | Quota/rate, HTTP `429` if responded |
+| **Business dependency** | Must request B wait for A's result? | Transactions, locks, business rules |
 
-**Một stream có thể đã mở thành công nhưng bị chặn gửi DATA.** Ngược lại, **connection window còn dư nhưng client vẫn không được mở stream mới** khi đạt stream/concurrency limit.
+**A stream may open successfully yet be blocked from sending DATA.** Conversely, **connection windows may have ample space while the client still cannot open a new stream** once stream/concurrency limits are reached.
 
-## 3. Request, stream và connection không phải cùng một thứ
+## 3. Requests, Streams, and Connections Are Not the Same Thing
 
-Một HTTP request là một thông điệp có method, target URI, headers và có thể có body; response có status, metadata và có thể có body.
+An HTTP request is a message with a method, target URI, headers, and optional body; a response has a status, metadata, and optional body.
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -76,18 +76,18 @@ Cache-Control: private, max-age=30
 {"id":42}
 ```
 
-Trong HTTP/1.1, không có HTTP/2 stream ID hoặc QUIC stream IDs. Client có thể **tái sử dụng TCP connection tuần tự** hay dùng nhiều connections. HTTP/1.1 pipelining cho phép nhiều requests outstanding trên một connection nhưng yêu cầu final responses theo thứ tự request.
+In HTTP/1.1, there are no HTTP/2 stream IDs or QUIC stream IDs. Clients may **reuse a TCP connection sequentially** or open multiple connections. HTTP/1.1 pipelining lets multiple requests be outstanding on one connection, yet requires final responses in request order.
 
-Trong HTTP/2, một HTTP request–response thông thường được map lên một **HTTP/2 stream** có ID. Trong HTTP/3, request–response thông thường được map lên một **client-initiated bidirectional QUIC stream**.
+In HTTP/2, an ordinary HTTP request–response maps to one **HTTP/2 stream** with an ID. In HTTP/3, an ordinary request–response maps to one **client-initiated bidirectional QUIC stream**.
 
-### 3.1. Hai request trên cùng một HTTP/2 connection
+### 3.1. Two Requests on One HTTP/2 Connection
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Client
     participant S as HTTP/2 Server
 
-    Note over C,S: Một TCP/TLS connection
+    Note over C,S: One TCP/TLS connection
     C->>S: Stream 1 HEADERS GET /v1/reports/7
     C->>S: Stream 3 HEADERS GET /v1/notifications/count
     S-->>C: Stream 3 HEADERS :status=200
@@ -97,62 +97,62 @@ sequenceDiagram
     S-->>C: Stream 1 DATA part B + END_STREAM
 ```
 
-HTTP/2 cho phép response stream 3 hoàn tất trước stream 1. Nhưng nếu **connection-level flow-control window** hết hạn mức, server có thể tạm thời **không gửi được DATA** cho bất kỳ stream nào trên connection, dù đã tạo headers hợp lệ.
+HTTP/2 lets stream 3's response finish before stream 1's. Yet if the **connection-level flow-control window** runs out of credit, the server can temporarily **send no DATA** for any stream on that connection, even after emitting valid headers.
 
-### 3.2. Một stream không phải một user session
+### 3.2. One Stream Is Not One User Session
 
-- TCP connection hoặc QUIC connection nhận diện một **đường vận chuyển**, không phải user.
-- Stream ID nhận diện một **giao dịch logic trên connection**, không phải orderId hay sessionId.
-- Cookie, bearer token, authentication và authorization được xử lý theo **từng HTTP request**.
-- CDN/gateway có thể chuyển request sang connection/stream ID khác ở upstream.
-- Không suy rằng hai streams cùng connection phải có cùng `Authorization` hoặc quyền truy cập.
+- A TCP or QUIC connection identifies a **transport path**, not a user.
+- A stream ID identifies a **logical transaction on a connection**, not an orderId or sessionId.
+- Cookies, bearer tokens, authentication, and authorization are evaluated **per HTTP request**.
+- CDNs/gateways can translate requests onto different upstream connection/stream IDs.
+- Never assume two streams on one connection share the same `Authorization` or access rights.
 
-## 4. Flow control là gì?
+## 4. What Is Flow Control?
 
-**Flow control** là cơ chế phía nhận quy định sender có thể truyền thêm bao nhiêu dữ liệu để tránh vượt quá khả năng **tiếp nhận/buffer/tiêu thụ** của receiver.
+**Flow control** is a receiver-side mechanism regulating how much more data the sender may transmit so it does not overwhelm the receiver's **receiving/buffering/consumption** capacity.
 
-Hãy nghĩ đến một hệ thống có:
+Think of a system with:
 
-- Sender có dữ liệu muốn gửi.
-- Receiver chỉ có bộ đệm giới hạn.
-- Receiver thông báo một **hạn mức nhận**.
-- Sender theo dõi số bytes đã gửi so với hạn mức.
-- Receiver **cấp thêm hạn mức** khi có cơ sở để nhận tiếp.
+- A sender with data to send.
+- A receiver with bounded buffers.
+- The receiver advertising a **receive credit**.
+- The sender tracking bytes sent against that credit.
+- The receiver **granting more credit** once ready to accept more.
 
 ```mermaid
 sequenceDiagram
     participant S as Sender
     participant R as Receiver
 
-    Note over S,R: Receiver cấp window 64 KiB
-    S->>R: Gửi DATA/STREAM bytes trong window
-    Note over S: Hạn mức còn 0 → ngừng gửi thêm dữ liệu chịu flow control
-    Note over R: Ứng dụng đọc/tiêu thụ bytes, giải phóng capacity
-    R-->>S: Cấp thêm flow-control credit
-    S->>R: Tiếp tục gửi DATA/STREAM bytes
+    Note over S,R: Receiver grants 64 KiB window
+    S->>R: Send DATA/STREAM bytes within window
+    Note over S: Remaining credit 0 → pause sending flow-controlled data
+    Note over R: Application reads/consumes bytes, freeing capacity
+    R-->>S: Grant more flow-control credit
+    S->>R: Continue sending DATA/STREAM bytes
 ```
 
-### 4.1. Flow control không phải rate limiting
+### 4.1. Flow Control Is Not Rate Limiting
 
-| Flow control | Rate limiting |
+| Flow Control | Rate Limiting |
 | --- | --- |
-| Bảo vệ receiver khỏi bị ngập **bytes in flight/buffered** | Giới hạn **tần suất/khối lượng requests** theo policy |
-| Thường theo stream và connection | Thường theo user, API key, IP, tenant, route |
-| Receiver cập nhật hạn mức động | Policy có thể theo giây/phút/cửa sổ |
-| Stall chưa cần HTTP response status | Có thể trả HTTP `429 Too Many Requests` |
-| Không tự nói request được phép theo nghiệp vụ | Không thay transport flow control |
+| Protects receiver from flooding **bytes in flight/buffered** | Caps **request frequency/volume** per policy |
+| Typically per stream and per connection | Typically per user, API key, IP, tenant, route |
+| Receiver updates quota dynamically | Policy often measured per second/minute/window |
+| Stalls without needing an HTTP response status | Can return HTTP `429 Too Many Requests` |
+| Does not decide whether a request is allowed by business rules | Does not replace transport flow control |
 
-Ví dụ rate limit “100 requests/phút” không hề nói rằng sender còn được gửi bao nhiêu byte DATA của một response 80 MB.
+For instance, a rate limit of "100 requests/minute" says nothing about how many DATA bytes of an 80 MB response a sender may currently transmit.
 
-### 4.2. Flow control không phải congestion control
+### 4.2. Flow Control Is Not Congestion Control
 
-**Flow control** trả lời “receiver có chỗ nhận không?”. **Congestion control** trả lời “đường mạng có chịu nổi tốc độ gửi không?”.
+**Flow control** answers "does the receiver have buffer room?". **Congestion control** answers "can the network path sustain this sending rate?".
 
-Receiver có thể đọc dữ liệu cực nhanh nên flow-control window rộng, nhưng mạng packet loss nhiều khiến congestion control giảm tốc. Ngược lại, đường mạng rất khỏe nhưng client không đọc response body, khiến flow-control window cạn.
+A receiver can consume data instantaneously so flow-control windows stay wide open, yet heavy network packet loss triggers congestion control to slow down. Conversely, the network path can be healthy while the client stops reading a response body, exhausting flow-control windows.
 
-### 4.3. Backpressure là hành vi xuyên các lớp
+### 4.3. Backpressure Is Cross-Layer Behavior
 
-**Backpressure** là cơ chế để bên tiêu thụ chậm báo/ngăn bên sản xuất phát dữ liệu quá nhanh. Flow control ở protocol có thể là một phần của chuỗi backpressure:
+**Backpressure** lets slow consumers signal/throttle producers from generating data too fast. Protocol flow control can form part of a backpressure chain:
 
 ```mermaid
 flowchart LR
@@ -161,93 +161,93 @@ flowchart LR
     C --> D["Network transport"]
     D --> E["Client buffer / stream reader"]
     E --> F["JSON parser / consumer"]
-    F -->|"Đọc chậm"| E
-    E -->|"Credit tăng chậm"| C
-    C -->|"Không cho gửi thêm DATA"| B
-    B -->|"Cần tạm dừng producer"| A
+    F -->|"Reads slowly"| E
+    E -->|"Credit grows slowly"| C
+    C -->|"Blocks sending more DATA"| B
+    B -->|"Must pause producer"| A
 ```
 
-Nếu ứng dụng server cứ đọc toàn bộ file 2 GB vào RAM dù HTTP stack đã bị backpressure, protocol flow control **không đủ** để bảo vệ memory ở tầng ứng dụng.
+If a server application loads an entire 2 GB file into RAM anyway despite backpressure from the HTTP stack, protocol flow control **alone cannot protect application memory**.
 
-## 5. HTTP/2 có hai cửa sổ flow control
+## 5. HTTP/2 Has Two Flow-Control Windows
 
-HTTP/2 dùng binary framing trên một TCP connection. **DATA frames** chịu hai hạn mức đồng thời:
+HTTP/2 uses binary framing over one TCP connection. **DATA frames** are subject to two simultaneous limits:
 
-1. **Stream-level flow-control window:** lượng DATA payload tối đa sender được phép gửi tiếp cho stream đó.
-2. **Connection-level flow-control window:** tổng lượng DATA payload tối đa sender được phép gửi tiếp trên **mọi streams của connection**.
+1. **Stream-level flow-control window:** maximum DATA payload bytes the sender may transmit next for that stream.
+2. **Connection-level flow-control window:** maximum combined DATA payload bytes the sender may transmit next across **all streams on the connection**.
 
 ```mermaid
 flowchart TD
     C["HTTP/2 connection A\nConnection window"] --> S1["Stream 1 window\nGET /large"]
     C --> S3["Stream 3 window\nGET /fast"]
     C --> S5["Stream 5 window\nGET /events"]
-    S1 --> D1["DATA của /large"]
-    S3 --> D3["DATA của /fast"]
-    S5 --> D5["DATA của /events"]
+    S1 --> D1["DATA of /large"]
+    S3 --> D3["DATA of /fast"]
+    S5 --> D5["DATA of /events"]
 ```
 
-Sender chỉ có thể gửi DATA cho stream 3 nếu **cả stream-3 window và connection window còn đủ credit** cho DATA payload định gửi.
+The sender may emit DATA on stream 3 only if **both stream-3 window and connection window have sufficient credit** for the intended DATA payload.
 
-### 5.1. Giá trị ban đầu
+### 5.1. Initial Values
 
-Trong HTTP/2, cửa sổ flow control khởi tạo mặc định:
+In HTTP/2, the default initial flow-control windows are:
 
-- **65.535 octets** cho mỗi stream.
-- **65.535 octets** cho connection.
+- **65,535 octets** per stream.
+- **65,535 octets** for the connection.
 
-Kích thước **stream window ban đầu** có thể được thay đổi qua `SETTINGS_INITIAL_WINDOW_SIZE`; kích thước connection window được tăng bằng `WINDOW_UPDATE` ở **stream 0**. Không suy rằng chỉnh stream initial window cũng tự tăng connection window.
+The **initial stream window** size can be adjusted via `SETTINGS_INITIAL_WINDOW_SIZE`; the connection window is increased using `WINDOW_UPDATE` on **stream 0**. Never assume adjusting the initial stream window automatically increases the connection window.
 
-**Đây là hạn mức dữ liệu đang được phép gửi chưa được cấp thêm credit, không phải giới hạn tổng body tối đa.** Response 80 MB vẫn có thể được gửi qua nhiều chu kỳ update.
+**These are limits on unreplenished data in flight, not maximum total body sizes.** An 80 MB response can still be transferred over many update cycles.
 
-### 5.2. Một phép tính minh họa
+### 5.2. An Illustrative Calculation
 
-Giả sử sender có ba HTTP/2 streams muốn gửi DATA. Tại thời điểm quan sát:
+Suppose a sender has three HTTP/2 streams ready to send DATA. At the observed moment:
 
 ```text
-Connection window:  65.535 bytes
-Stream 1 window:    65.535 bytes
-Stream 3 window:    65.535 bytes
-Stream 5 window:    65.535 bytes
+Connection window:  65,535 bytes
+Stream 1 window:    65,535 bytes
+Stream 3 window:    65,535 bytes
+Stream 5 window:    65,535 bytes
 
-Sender phát DATA stream 1: 40.000 bytes
+Sender sends stream 1 DATA: 40,000 bytes
 
-Còn:
-  Connection window: 25.535 bytes
-  Stream 1 window:   25.535 bytes
-  Stream 3 window:   65.535 bytes
-  Stream 5 window:   65.535 bytes
+Remaining:
+  Connection window: 25,535 bytes
+  Stream 1 window:   25,535 bytes
+  Stream 3 window:   65,535 bytes
+  Stream 5 window:   65,535 bytes
 ```
 
-Sau đó stream 3 muốn gửi 30.000 bytes. Tuy stream 3 còn 65.535 bytes credit, **connection chỉ còn 25.535 bytes**. Sender không được phát DATA 30.000 bytes trong một lần theo cửa sổ hiện tại; phải chia/gửi phần được phép và **chờ connection WINDOW_UPDATE** cho phần tiếp.
+Next, stream 3 wants to send 30,000 bytes. Even though stream 3 still has 65,535 bytes of credit, **the connection only has 25,535 bytes left**. The sender must not emit all 30,000 bytes at once under current windows; it must send at most what is allowed and **wait for a connection WINDOW_UPDATE** for the rest.
 
-Nếu stream 1 được tăng thêm 50.000 bytes credit **chỉ ở cấp stream 1**, nhưng connection window vẫn cạn, việc gửi DATA cho stream 1 và 3 vẫn chịu connection limit.
+If stream 1 receives +50,000 bytes of credit **at stream 1 scope only**, while the connection window remains exhausted, sending DATA for both stream 1 and stream 3 remains blocked by the connection limit.
 
-### 5.3. Bảng kết quả theo loại window
+### 5.3. Outcome Table by Window State
 
-| Trạng thái | Stream 1 | Connection | Có thể gửi DATA stream 1? |
+| State | Stream 1 | Connection | Can Send Stream 1 DATA? |
 | --- | ---: | ---: | --- |
-| Còn credit cả hai | 20 KB | 30 KB | Có, tối đa phần phù hợp frame/window |
-| Hết stream credit | 0 | 30 KB | **Không** |
-| Hết connection credit | 20 KB | 0 | **Không** |
-| Cả hai bằng 0 | 0 | 0 | **Không** |
-| Chỉ stream 1 được UPDATE | Tăng | Vẫn 0 | **Chưa** |
-| Connection được UPDATE, stream 1 vẫn 0 | 0 | Tăng | **Chưa** |
+| Credit available in both | 20 KB | 30 KB | Yes, up to fitting frame/window allowance |
+| Stream credit exhausted | 0 | 30 KB | **No** |
+| Connection credit exhausted | 20 KB | 0 | **No** |
+| Both equal 0 | 0 | 0 | **No** |
+| Only stream 1 UPDATED | Increased | Still 0 | **Not yet** |
+| Connection UPDATED, stream 1 still 0 | 0 | Increased | **Not yet** |
 
-Bảng nói về **DATA payload chịu flow control**, không có nghĩa ứng dụng không thể xử lý control frames, nhận HEADERS hoặc cập nhật protocol state.
+This table addresses **flow-controlled DATA payloads**; it does not mean the application cannot process control frames, receive HEADERS, or update protocol state.
 
-## 6. HTTP/2 WINDOW_UPDATE: cấp thêm byte credit
+## 6. HTTP/2 WINDOW_UPDATE: Granting Additional Byte Credit
 
-**`WINDOW_UPDATE`** là HTTP/2 control frame dùng để tăng flow-control window mà phía gửi được phép sử dụng.
+**`WINDOW_UPDATE`** is an HTTP/2 control frame used to increase the flow-control window available to the sender.
 
-- `WINDOW_UPDATE` với **stream ID cụ thể** cập nhật cửa sổ của stream ấy.
-- `WINDOW_UPDATE` với **stream ID = 0** cập nhật cửa sổ **connection**.
-- Window increment phải hợp lệ, không được là 0 và không được làm window vượt giới hạn giao thức.
-- Receiver phải quản lý memory và tiến độ xử lý để tránh cấp thêm credit bừa bãi.
-- Đây là **frame điều khiển**, không phải một HTTP response `200`.
+- `WINDOW_UPDATE` with a **specific stream ID** updates that stream's window.
+- `WINDOW_UPDATE` with **stream ID = 0** updates the **connection** window.
+- The window increment must be valid: non-zero and must not push the window past the protocol limit.
+- Receivers must manage memory and consumption progress to avoid blindly granting excessive credit.
+- This is a **control frame**, not an HTTP `200` response.
 
-### 6.1. Một response 100 KiB
+### 6.1. A 100 KiB Response
 
-Giả sử response DATA dài 102.400 bytes; server ban đầu có 65.535 bytes stream credit và connection credit:
+Suppose a DATA response is 102,400 bytes; the server starts with 65,535 bytes of stream and connection credit:
 
 ```mermaid
 sequenceDiagram
@@ -255,85 +255,85 @@ sequenceDiagram
     participant C as HTTP/2 Client
 
     S-->>C: HEADERS stream 1: :status=200
-    S-->>C: DATA stream 1 tổng 65.535 bytes (chia nhiều frames)
-    Note over S: Stream + connection credit ban đầu cạn
-    Note over C: Client đọc/tiêu thụ body
-    C->>S: WINDOW_UPDATE stream 1: +36.865
-    C->>S: WINDOW_UPDATE stream 0: +36.865
-    S-->>C: DATA stream 1: 36.865 bytes còn lại + END_STREAM
+    S-->>C: DATA stream 1 total 65,535 bytes (across multiple frames)
+    Note over S: Initial stream + connection credits exhausted
+    Note over C: Client reads/consumes body
+    C->>S: WINDOW_UPDATE stream 1: +36,865
+    C->>S: WINDOW_UPDATE stream 0: +36,865
+    S-->>C: DATA stream 1: remaining 36,865 bytes + END_STREAM
 ```
 
-Các con số được chọn để **tổng DATA là 102.400 bytes**; framing thực cần chia DATA thành frames không vượt `SETTINGS_MAX_FRAME_SIZE` và tôn trọng đồng thời cả hai cửa sổ. Trong triển khai thật, receiver **không bắt buộc chờ cạn cửa sổ** mới gửi updates và có thể cập nhật với các increments/nhịp khác.
+Numbers are chosen so **total DATA equals 102,400 bytes**; actual framing splits DATA into frames not exceeding `SETTINGS_MAX_FRAME_SIZE` while respecting both windows. Real receivers **do not have to wait for windows to hit zero** before sending updates and may use different increment sizes and cadences.
 
-### 6.2. HEADERS không chịu HTTP/2 DATA flow control
+### 6.2. HEADERS Are Not Subject to HTTP/2 DATA Flow Control
 
-Điểm hay bị bỏ sót: trong HTTP/2, **flow control áp dụng DATA frames**, không phải HEADERS, CONTINUATION, SETTINGS, PING, RST_STREAM, GOAWAY hay WINDOW_UPDATE.
+An often missed detail: in HTTP/2, **flow control applies to DATA frames**, not HEADERS, CONTINUATION, SETTINGS, PING, RST_STREAM, GOAWAY, or WINDOW_UPDATE.
 
-Điều đó **không** có nghĩa headers có thể lớn vô hạn hoặc các control frames có thể spam không giới hạn. Chúng vẫn bị:
+That **does not** mean headers can grow unboundedly or control frames can be spammed without limit. They remain governed by:
 
-- Quy tắc framing/stream state.
-- Header-list size, HPACK decoder limits.
-- Memory/CPU và chính sách chống lạm dụng.
-- TCP congestion/network capacity.
-- Các giới hạn control/frame khác của giao thức/implementation.
+- Framing/stream state rules.
+- Header-list size and HPACK decoder limits.
+- Memory/CPU caps and anti-abuse policies.
+- TCP congestion and network capacity.
+- Other protocol/implementation control limits.
 
-### 6.3. Padding trong DATA cũng được tính
+### 6.3. Padding in DATA Also Counts
 
-HTTP/2 flow-control accounting tính **toàn bộ DATA frame payload**, gồm các bytes padding và độ dài padding khi được dùng, chứ không chỉ phần application body. Vì vậy quan sát body có 10.000 bytes nhưng cửa sổ giảm nhiều hơn không nhất thiết là bug.
+HTTP/2 flow-control accounting counts the **entire DATA frame payload**, including padding bytes and padding length when used, not just the application body bytes. Seeing a 10,000-byte body consume slightly more window is not necessarily a bug.
 
-### 6.4. Mỗi chiều truyền có window riêng
+### 6.4. Each Direction Has Its Own Windows
 
-HTTP/2 stream là **hai chiều**:
+HTTP/2 streams are **bidirectional**:
 
-- Client gửi DATA của request body lớn → phải tôn trọng **server receive windows**.
-- Server gửi DATA của response body lớn → phải tôn trọng **client receive windows**.
-- Trong một connection, mỗi bên đóng vai sender/receiver tùy chiều.
-- **Request upload** và **response download** có thể bị flow-control stall khác nhau.
+- Client sends DATA for a large request body → must respect **server receive windows**.
+- Server sends DATA for a large response body → must respect **client receive windows**.
+- Within one connection, each peer acts as sender/receiver depending on direction.
+- **Request uploads** and **response downloads** can hit flow-control stalls independently.
 
-Không dùng số liệu window ở chiều server→client để khẳng định vấn đề upload client→server.
+Never use server→client window stats to diagnose a client→server upload stall.
 
-## 7. HTTP/2 SETTINGS_INITIAL_WINDOW_SIZE khác WINDOW_UPDATE
+## 7. HTTP/2 SETTINGS_INITIAL_WINDOW_SIZE Differs from WINDOW_UPDATE
 
-`SETTINGS_INITIAL_WINDOW_SIZE` cho peer biết **giá trị cửa sổ ban đầu áp cho streams**. Nó ảnh hưởng tới các stream hiện có theo cơ chế điều chỉnh của giao thức cũng như các streams tiếp theo.
+`SETTINGS_INITIAL_WINDOW_SIZE` tells the peer the **initial window value applied to streams**. It adjusts existing open streams per protocol delta rules as well as future streams.
 
 ```text
-Ban đầu mỗi stream receive window:
-  65.535
+Initial per-stream receive window:
+  65,535
 
-Server thông báo SETTINGS_INITIAL_WINDOW_SIZE = 131.072
+Server advertises SETTINGS_INITIAL_WINDOW_SIZE = 131,072
 
-Peer điều chỉnh stream windows theo chênh lệch phù hợp.
-Connection window không tự đổi chỉ vì setting này.
+Peer adjusts stream windows by the matching delta.
+Connection window does not automatically change from this setting.
 ```
 
-Có một chi tiết nâng cao: khi setting bị giảm, cửa sổ stream sau điều chỉnh có thể **tạm thời âm**. Sender **không được gửi DATA mới** làm vượt hạn mức; đợi WINDOW_UPDATE/diễn tiến window hợp lệ để gửi tiếp. Đừng coi giá trị âm sau thay đổi SETTINGS luôn là parser bug.
+One subtle detail: when the setting is reduced, adjusted stream windows can become **temporarily negative**. The sender **must not send new DATA** exceeding allowance; it waits for WINDOW_UPDATE/window progression to resume. Do not treat a negative window after a SETTINGS change as automatically a parser bug.
 
-### 7.1. Các settings/frames liên quan nhưng khác mục đích
+### 7.1. Related Settings/Frames with Different Purposes
 
-| Tên | Là gì? | Ảnh hưởng |
+| Name | What Is It? | Affects |
 | --- | --- | --- |
 | `SETTINGS_INITIAL_WINDOW_SIZE` | HTTP/2 SETTINGS parameter | Stream flow-control initial window |
-| `WINDOW_UPDATE` | HTTP/2 frame | Tăng một stream hoặc connection window |
-| `SETTINGS_MAX_CONCURRENT_STREAMS` | HTTP/2 SETTINGS parameter | Giới hạn streams đồng thời do peer mở |
-| `SETTINGS_MAX_FRAME_SIZE` | HTTP/2 SETTINGS parameter | Kích thước **payload mỗi frame** peer chấp nhận |
-| `SETTINGS_MAX_HEADER_LIST_SIZE` | HTTP/2 SETTINGS parameter | Kích thước header field section được gợi ý/giới hạn theo ngữ cảnh |
-| `SETTINGS_HEADER_TABLE_SIZE` | HTTP/2 SETTINGS parameter | Kích thước HPACK dynamic table encoder dùng theo quy tắc |
-| TCP receive window | TCP | Luồng bytes ở transport layer |
-| TCP congestion window | TCP | In-flight data phù hợp congestion state |
+| `WINDOW_UPDATE` | HTTP/2 frame | Increases a stream or connection window |
+| `SETTINGS_MAX_CONCURRENT_STREAMS` | HTTP/2 SETTINGS parameter | Limit on concurrent streams opened by peer |
+| `SETTINGS_MAX_FRAME_SIZE` | HTTP/2 SETTINGS parameter | Max **per-frame payload** accepted by peer |
+| `SETTINGS_MAX_HEADER_LIST_SIZE` | HTTP/2 SETTINGS parameter | Advisory/capped header field section size |
+| `SETTINGS_HEADER_TABLE_SIZE` | HTTP/2 SETTINGS parameter | Size of HPACK dynamic table used by encoder per rules |
+| TCP receive window | TCP | Transport-layer byte flow |
+| TCP congestion window | TCP | In-flight data per congestion state |
 
-**Giới hạn một DATA frame mặc định là 16.384 bytes payload**; nó khác với initial flow-control window 65.535 bytes. Một stream có thể gửi **nhiều DATA frames** trước khi cần thêm credit.
+**The default single DATA frame payload limit is 16,384 bytes**, distinct from the 65,535-byte initial flow-control window. A stream can emit **multiple DATA frames** before needing more credit.
 
-### 7.2. Không nhầm giới hạn frame với body
+### 7.2. Do Not Confuse Frame Limits with Body Limits
 
-`SETTINGS_MAX_FRAME_SIZE = 16.384` **không có nghĩa response body chỉ được 16 KB**. Tương tự `INITIAL_WINDOW_SIZE = 65.535` không có nghĩa body tối đa 64 KiB. Với streaming và credit updates, body có thể lớn hơn rất nhiều.
+`SETTINGS_MAX_FRAME_SIZE = 16,384` **does not mean response bodies are capped at 16 KB**. Likewise `INITIAL_WINDOW_SIZE = 65,535` does not cap bodies at 64 KiB. With streaming and credit updates, bodies can be vastly larger.
 
-## 8. HTTP/2 SETTINGS_MAX_CONCURRENT_STREAMS: giới hạn số luồng hoạt động
+## 8. HTTP/2 SETTINGS_MAX_CONCURRENT_STREAMS: Active Stream Limit
 
-`SETTINGS_MAX_CONCURRENT_STREAMS` giới hạn **số streams đồng thời do peer khởi tạo** mà endpoint sẵn sàng hỗ trợ trên một connection.
+`SETTINGS_MAX_CONCURRENT_STREAMS` caps **how many peer-initiated streams** an endpoint is willing to handle concurrently on one connection.
 
-Đây là **số lượng streams**, không phải bytes, không phải requests/giây, không phải số HTTP connections và không phải tổng stream IDs từng xuất hiện.
+This is a **stream count**, not bytes, not requests/second, not HTTP connections, and not cumulative stream IDs ever opened.
 
-### 8.1. Ví dụ giới hạn 2 streams
+### 8.1. Example Limit of 2 Streams
 
 ```mermaid
 sequenceDiagram
@@ -341,60 +341,60 @@ sequenceDiagram
     participant S as HTTP/2 Server
 
     S-->>C: SETTINGS_MAX_CONCURRENT_STREAMS = 2
-    C->>S: Stream 1 GET /large (đang open)
-    C->>S: Stream 3 GET /slow (đang open)
-    Note over C: Có request thứ ba nhưng đã đủ 2 streams concurrent
-    Note over C: Queue request thứ ba ở client theo policy
+    C->>S: Stream 1 GET /large (open)
+    C->>S: Stream 3 GET /slow (open)
+    Note over C: Has third request yet already at 2 concurrent streams
+    Note over C: Queue third request on client per policy
     S-->>C: Stream 3 response + END_STREAM
-    C->>S: Stream 5 GET /fast (được mở khi có slot)
+    C->>S: Stream 5 GET /fast (opened once slot frees)
     S-->>C: Stream 5 response + END_STREAM
 ```
 
-Sơ đồ minh họa **client tuân thủ giới hạn quảng bá**. Một HTTP stack không nên cố mở thêm stream vượt hạn mức rồi coi phản ứng từ server là lỗi business.
+This diagram shows **the client honoring the advertised limit**. An HTTP stack should not keep opening streams past the limit and treat the server's reaction as a business bug.
 
-### 8.2. Giới hạn “concurrent” khác giới hạn “cả đời connection”
+### 8.2. "Concurrent" Differs from "Connection Lifetime Total"
 
-Giả sử `MAX_CONCURRENT_STREAMS=2`, connection vẫn có thể phục vụ **hàng nghìn HTTP requests theo thời gian**, miễn thời điểm nào số streams active thuộc phạm vi đếm không vượt giới hạn.
+Even with `MAX_CONCURRENT_STREAMS=2`, one connection can serve **thousands of HTTP requests over time**, provided active streams never exceed the cap at any single moment.
 
 ```text
-Lượt 1: streams 1, 3 active
+Turn 1: streams 1, 3 active
 Stream 1 closed
 
-Lượt 2: streams 3, 5 active
+Turn 2: streams 3, 5 active
 Stream 3 closed
 
-Lượt 3: streams 5, 7 active
+Turn 3: streams 5, 7 active
 ...
 ```
 
-Stream IDs **không tái sử dụng** trên cùng connection, nhưng việc một stream đóng giải phóng chỗ trong **concurrency budget**.
+Stream IDs **are never reused** on the same connection, yet closing a stream frees a slot in the **concurrency budget**.
 
-### 8.3. Giới hạn được công bố và giới hạn nội bộ
+### 8.3. Advertised Limits and Internal Limits
 
-HTTP/2 initial state không hàm ý một số lượng concurrent streams cố định bắt buộc như “mọi server mặc định là 100”. Khi SETTINGS chưa cung cấp giá trị, giao thức không đặt một con số mặc định chung cho `MAX_CONCURRENT_STREAMS`; implementation vẫn có thể có policy/resource limits.
+HTTP/2's initial state does not mandate a universal fixed concurrent stream count like "every server defaults to 100". Before SETTINGS specifies a value, the protocol specifies no single universal default for `MAX_CONCURRENT_STREAMS`; implementations still enforce policy/resource limits.
 
-Thực tế server, proxy và HTTP client thường đặt ngưỡng riêng để chống quá tải. Hãy **quan sát SETTINGS thực nhận, queue metrics và cấu hình runtime**, không áp một con số từ ví dụ cho mọi hệ thống.
+In practice, servers, proxies, and HTTP clients apply their own thresholds to guard against overload. **Inspect actual received SETTINGS, queue metrics, and runtime configuration**, rather than assuming one example number applies everywhere.
 
-### 8.4. Giảm setting khi đang có streams
+### 8.4. Lowering the Setting While Streams Are Open
 
-Peer có thể thay đổi SETTINGS trong đời connection theo quy tắc. Giới hạn mới ảnh hưởng việc **mở thêm streams** và chính sách xử lý, nhưng không có nghĩa phải tự động cắt tất cả streams đã được tạo hợp lệ chỉ vì cấu hình bị giảm.
+A peer may adjust SETTINGS during a connection's lifetime per rules. A lower limit affects **opening further streams** and enforcement policy, without automatically killing all already-valid open streams just because the config dropped.
 
-Không tự kết luận mọi stream đang có là vi phạm chỉ dựa trên một log “limit vừa giảm”.
+Do not conclude every open stream is a violation merely from a "limit decreased" log.
 
-### 8.5. Concurrency limit khác rate limit
+### 8.5. Concurrency Limit Differs from Rate Limit
 
-| Quan sát | Concurrency limit | Rate limit |
+| Observation | Concurrency Limit | Rate Limit |
 | --- | --- | --- |
-| 100 requests đã hoàn tất trong một phút | Có thể bình thường dù limit active = 2 | Có thể vượt quota 50/phút |
-| Hai streams còn open lâu | Đã chiếm 2 concurrency slots | Không nhất thiết vượt requests/phút |
-| Request thứ ba đợi trong client queue | Có thể do max concurrent streams | Cũng có thể client policy |
-| HTTP `429` | Không tự sinh từ SETTINGS | Có thể do rate limit ở application/gateway |
+| 100 requests completed in one minute | Normal even with active limit = 2 | Would exceed a 50/min quota |
+| Two streams stay open a long time | Occupies 2 concurrency slots | Does not necessarily exceed requests/minute |
+| Third request waits in client queue | Possibly max concurrent streams | Also possibly client policy |
+| HTTP `429` | Not generated automatically by SETTINGS | Possibly rate limit at application/gateway |
 
-`SETTINGS_MAX_CONCURRENT_STREAMS=2` **không đồng nghĩa** server chỉ cho 2 requests mỗi giây.
+`SETTINGS_MAX_CONCURRENT_STREAMS=2` **does not mean** the server allows only 2 requests per second.
 
-## 9. Stream states và cách một stream giữ slot
+## 9. Stream States and How a Stream Holds a Slot
 
-HTTP/2 stream có các states như `idle`, `open`, `half-closed (local)`, `half-closed (remote)` và `closed`; một số reserved states phục vụ push theo cơ chế cũ.
+HTTP/2 streams have states such as `idle`, `open`, `half-closed (local)`, `half-closed (remote)`, and `closed`, plus reserved states for legacy server push.
 
 ```mermaid
 stateDiagram-v2
@@ -404,95 +404,95 @@ stateDiagram-v2
     Open --> HalfClosedRemote: Remote END_STREAM
     HalfClosedLocal --> Closed: Remote END_STREAM
     HalfClosedRemote --> Closed: Local END_STREAM
-    Open --> Closed: RST_STREAM / lỗi phù hợp
+    Open --> Closed: RST_STREAM / applicable error
     Closed --> [*]
 ```
 
-Sơ đồ **giản lược** không thể hiện mọi trường hợp server push hoặc trạng thái reset/trailers, nhưng đủ giúp nhận ra:
+This **simplified** diagram omits server-push cases and reset/trailer subtleties, yet clarifies:
 
-- Client có thể gửi `GET` không body với `END_STREAM` ở HEADERS → **chiều request đã kết thúc**, stream vẫn có thể đang chờ response.
-- Server có thể gửi response HEADERS trước khi hoàn tất body → **stream chưa đóng**.
-- Một stream có thể vẫn chiếm concurrency slot khi một chiều đã half-closed.
-- Một response streaming vô hạn như SSE có thể giữ stream active rất lâu.
-- Client bỏ đọc body hoặc không hủy stream đúng cách có thể làm giảm capacity cho requests khác.
+- A client can send a bodyless `GET` with `END_STREAM` on HEADERS → **request direction finished**, stream still awaiting response.
+- The server can send response HEADERS before finishing the body → **stream not closed yet**.
+- A stream can still occupy a concurrency slot while one direction is half-closed.
+- An infinite streaming response like SSE can hold a stream active for a long time.
+- A client neglecting to read a body or properly cancel a stream reduces capacity for other requests.
 
-### 9.1. Cần tiêu thụ hoặc hủy response body
+### 9.1. Must Consume or Cancel Response Bodies
 
-Với HTTP client, chỉ đọc `statusCode()` mà không xử lý body có thể làm:
+With HTTP clients, reading only `statusCode()` without handling the body can leave:
 
-- Buffer/body tồn đọng.
-- Flow-control window không được cấp thêm như mong đợi.
-- Stream vẫn active.
-- Connection pool trở nên kém hiệu quả.
-- Request khác chờ slot hoặc tiến độ data.
+- Buffered/unconsumed body data sitting around.
+- Flow-control windows unreplenished as expected.
+- The stream stuck active.
+- Connection pool efficiency degraded.
+- Other requests waiting for slots or data progress.
 
-Chính xác mỗi library xử lý cancel/close thế nào tùy implementation; nguyên tắc là **sử dụng body handler phù hợp, đóng/hủy khi không cần và áp deadline rõ ràng**.
+Exact cancellation/closing mechanics depend on the library; the principle is **use an appropriate body handler, close/cancel when no longer needed, and enforce clear deadlines**.
 
-## 10. Một tình huống kết hợp: slot còn nhưng window hết
+## 10. A Combined Case: Slots Available, Yet Window Exhausted
 
-Giả sử HTTP/2 server quảng bá:
+Suppose an HTTP/2 server advertises:
 
 ```text
 SETTINGS_MAX_CONCURRENT_STREAMS = 10
 SETTINGS_INITIAL_WINDOW_SIZE    = 65535
 ```
 
-Hiện client chỉ có 2 streams active; rõ ràng **chưa chạm giới hạn 10**. Nhưng response stream 1 đang tải file lớn, sử dụng gần hết connection-level DATA window. Nếu client chưa cấp thêm `WINDOW_UPDATE stream 0`, server có thể **chưa gửi tiếp DATA stream 3**, dù stream 3 mở hợp lệ và body chỉ 1 KB.
+Currently the client has only 2 active streams—clearly **below the limit of 10**. Yet stream 1's response is downloading a large file, consuming nearly the entire connection-level DATA window. If the client has not sent `WINDOW_UPDATE stream 0`, the server may **hold off sending stream 3's DATA**, even though stream 3 opened validly and its body is just 1 KB.
 
 ```mermaid
 flowchart TD
-    A["Active streams = 2 < concurrency limit 10"] --> B["Stream 3 đã được mở hợp lệ"]
-    B --> C{"Connection DATA window còn credit?"}
-    C -->|"Không"| D["Body stream 3 đợi WINDOW_UPDATE ở stream 0"]
-    C -->|"Có"| E{"Stream 3 window còn credit?"}
-    E -->|"Không"| F["Đợi WINDOW_UPDATE stream 3"]
-    E -->|"Có"| G["Có thể gửi DATA trong giới hạn frame/window"]
+    A["Active streams = 2 < concurrency limit 10"] --> B["Stream 3 opened validly"]
+    B --> C{"Connection DATA window has credit?"}
+    C -->|"No"| D["Stream 3 body waits for WINDOW_UPDATE on stream 0"]
+    C -->|"Yes"| E{"Stream 3 window has credit?"}
+    E -->|"No"| F["Wait for WINDOW_UPDATE stream 3"]
+    E -->|"Yes"| G["Can send DATA within frame/window limits"]
 ```
 
-**Không tăng MAX_CONCURRENT_STREAMS từ 10 lên 100 để sửa stall do connection window cạn.** Ngược lại, tăng window từ 64 KiB lên 1 MiB **không giải phóng slot** khi tất cả streams đang open và server không cho mở mới.
+**Do not bump `MAX_CONCURRENT_STREAMS` from 10 to 100 to fix a connection-window stall.** Conversely, raising windows from 64 KiB to 1 MiB **frees zero slots** when all allowed streams are open and the server blocks opening new ones.
 
-## 11. Ngược lại: window còn nhiều nhưng không có slot
+## 11. The Reverse: Plenty of Window, Yet Zero Slots
 
-Giả sử:
+Suppose:
 
 ```text
 SETTINGS_MAX_CONCURRENT_STREAMS = 2
-Connection window còn          = 2 MiB
-Stream windows còn             = 1 MiB/stream
+Remaining connection window     = 2 MiB
+Remaining stream windows        = 1 MiB/stream
 
 Active streams:
-  1. GET /events (SSE lâu dài)
-  3. GET /large-download (download lâu dài)
+  1. GET /events (long-lived SSE)
+  3. GET /large-download (long-lived download)
 
-Client muốn mở:
+Client wants to open:
   5. GET /notifications/count
 ```
 
-Request 5 có thể **đợi được cấp stream slot**, mặc dù rất nhiều flow-control credit còn sẵn. Điều cần xử lý là concurrency policy, stream lifetime hoặc bổ sung connection theo chính sách client/server, **không phải WINDOW_UPDATE**.
+Request 5 must **wait for a stream slot**, despite huge amounts of flow-control credit available. You must address concurrency policy, stream lifetime, or additional connections per client/server policy—**not WINDOW_UPDATE**.
 
-### 11.1. SSE, download và long-lived streams
+### 11.1. SSE, Downloads, and Long-Lived Streams
 
-Một số endpoints tạo **long-lived responses**:
+Certain endpoints produce **long-lived responses**:
 
 - Server-Sent Events (SSE), `text/event-stream`.
-- Download file lớn.
-- Streaming JSON/log.
-- Reverse proxy streaming response theo upstream.
-- HTTP/2 CONNECT tunnel trong trường hợp được hỗ trợ.
+- Large file downloads.
+- Streaming JSON/logs.
+- Reverse proxies streaming upstream responses.
+- HTTP/2 CONNECT tunnels where supported.
 
-Mỗi stream sống lâu có thể giữ một slot, và việc tiêu thụ body chậm có thể thêm flow-control stall. Cần thiết kế capacity cho **mix of short-lived và long-lived requests**, không chỉ tổng requests/giây.
+Every long-lived stream occupies a slot, and slow body consumption adds flow-control stalls. Plan capacity for a **mix of short-lived and long-lived requests**, not just aggregate requests/second.
 
-### 11.2. Một request chờ slot chưa chắc đã ra network
+### 11.2. A Request Waiting for a Slot Might Not Have Hit the Network Yet
 
-Nếu client queue request mới trước khi mở stream, server có thể **chưa nhận HEADERS của request đó**. Không tìm mã `429` hay handler log trên origin cho một request chưa được gửi.
+If the client queues a new request before opening a stream, the server may **not have received HEADERS for that request**. Do not search origin logs or look for `429` for a request never transmitted.
 
-## 12. HTTP/2 và TCP: hai tầng nhận dữ liệu khác nhau
+## 12. HTTP/2 and TCP: Two Distinct Data-Receiving Layers
 
-HTTP/2 flow-control windows hoạt động **trên TCP**, nhưng TCP cũng có flow/congestion controls riêng.
+HTTP/2 flow-control windows operate **above TCP**, while TCP runs its own flow and congestion controls.
 
 ```mermaid
 flowchart TB
-    A["Server app có JSON body để gửi"] --> B["HTTP/2 stream DATA window"]
+    A["Server app has JSON body to send"] --> B["HTTP/2 stream DATA window"]
     B --> C["HTTP/2 connection DATA window"]
     C --> D["TLS/TCP send buffers"]
     D --> E["TCP receive window"]
@@ -500,21 +500,21 @@ flowchart TB
     F --> G["Client HTTP/2 decoder + body reader"]
 ```
 
-Đây là **sơ đồ ý tưởng** chứ không phải thứ tự code path chính xác ở mọi stack; flow/congestion controls cùng ràng buộc lượng dữ liệu được phát.
+This is a **conceptual diagram**, not the exact code-path sequence of every stack; flow and congestion controls jointly constrain transmission.
 
-### 12.1. TCP receive window
+### 12.1. TCP Receive Window
 
-TCP receive window nói về buffer bytes mà TCP receiver có thể chấp nhận. Nó **không đọc HTTP stream IDs**, không biết đâu là JSON của `/reports` hay `/notifications`.
+The TCP receive window reflects the byte buffer a TCP receiver can accept. It **does not inspect HTTP stream IDs**, nor distinguish `/reports` JSON from `/notifications`.
 
-HTTP/2 connection window lại là hạn mức nhận **DATA payload** ở tầng HTTP/2. Hai giá trị không buộc bằng nhau và được cập nhật theo cơ chế khác nhau.
+The HTTP/2 connection window is the receive allowance for **DATA payloads** at the HTTP/2 layer. The two values need not match and are updated via separate mechanisms.
 
-### 12.2. TCP congestion control
+### 12.2. TCP Congestion Control
 
-TCP congestion control giới hạn in-flight traffic tùy ACK, RTT, loss và thuật toán. Nó bảo vệ đường mạng; không được “sửa” bằng cách tăng `SETTINGS_INITIAL_WINDOW_SIZE` nếu packet loss/congestion mới là nút thắt.
+TCP congestion control limits in-flight traffic based on ACKs, RTT, packet loss, and algorithms. It protects the network path; do not attempt to "fix" it by raising `SETTINGS_INITIAL_WINDOW_SIZE` when packet loss/congestion is the true bottleneck.
 
-### 12.3. TCP head-of-line blocking
+### 12.3. TCP Head-of-Line Blocking
 
-Nếu một TCP segment bị mất, các bytes phía sau có thể phải chờ lỗ hổng được khôi phục trước khi TCP giao dữ liệu liên tục cho HTTP/2/TLS stack. Nhiều HTTP/2 streams chia sẻ một ordered TCP byte stream nên có thể cùng bị chậm.
+If a TCP segment is lost, trailing bytes may have to wait for gap recovery before TCP delivers contiguous data up to the HTTP/2/TLS stack. Multiple HTTP/2 streams share one ordered TCP byte stream and can stall together.
 
 ```mermaid
 sequenceDiagram
@@ -522,320 +522,304 @@ sequenceDiagram
     participant N as TCP network
     participant R as H2 receiver
 
-    S->>N: TCP segment có DATA stream 1
-    Note over N: Segment bị mất
-    S->>N: Segment sau chứa DATA stream 3
-    N-->>R: Bytes tới nhưng TCP còn lỗ hổng trước đó
-    Note over R: H2 parser có thể chưa nhận bytes phía sau
-    S->>N: Retransmission bytes bị thiếu
-    N-->>R: Khôi phục chuỗi TCP bytes
-    Note over R: Stream 1 và stream 3 có thể tiến triển tiếp
+    S->>N: TCP segment carrying stream 1 DATA
+    Note over N: Segment lost
+    S->>N: Later segment carrying stream 3 DATA
+    N-->>R: Bytes arrive yet TCP has an earlier gap
+    Note over R: H2 parser cannot receive trailing bytes yet
+    S->>N: Retransmission of missing bytes
+    N-->>R: TCP byte stream restored
+    Note over R: Stream 1 and stream 3 can proceed
 ```
 
-**Đó là transport HOL, không phải HTTP/2 `WINDOW_UPDATE` hết credit.** Hai hiện tượng có thể đồng thời tồn tại; phải xem TCP retransmission và HTTP flow-control counters.
+**That is transport HOL, not an HTTP/2 `WINDOW_UPDATE` credit shortage.** Both can occur simultaneously; inspect TCP retransmissions alongside HTTP flow-control counters.
 
-## 13. HTTP/3: flow control chuyển xuống QUIC
+## 13. HTTP/3: Flow Control Moves Down to QUIC
 
-HTTP/3 đặt HTTP HEADERS/DATA frames trong **QUIC streams**. QUIC vận chuyển dữ liệu tin cậy qua UDP, có **flow control per stream và per connection** ở tầng QUIC.
+HTTP/3 carries HTTP HEADERS/DATA frames inside **QUIC streams**. QUIC transports data reliably over UDP and enforces **per-stream and per-connection flow control** at the QUIC layer.
 
-Các frame/giá trị quan trọng:
+Important frames/values:
 
-- **`MAX_STREAM_DATA`:** peer cấp thêm giới hạn offset dữ liệu có thể gửi trên một stream.
-- **`MAX_DATA`:** peer cấp thêm giới hạn tổng dữ liệu STREAM được gửi trên toàn connection theo quy tắc accounting.
-- **`MAX_STREAMS`:** peer tăng giới hạn số streams được khởi tạo, tách cho bidirectional/unidirectional.
-- **`STREAM_DATA_BLOCKED`, `DATA_BLOCKED`:** thông báo sender đang bị flow control chặn theo tình huống thích hợp.
-- **`STREAMS_BLOCKED`:** thông báo sender chưa mở được thêm streams do stream-count limit.
-- **Transport parameters ban đầu:** xác định giới hạn gửi dữ liệu/streams trước khi có cập nhật.
+- **`MAX_STREAM_DATA`:** peer grants a higher send data offset limit for a stream.
+- **`MAX_DATA`:** peer grants a higher total STREAM bytes limit across the entire connection per accounting rules.
+- **`MAX_STREAMS`:** peer raises the limit on opened streams, tracked separately for bidirectional vs unidirectional.
+- **`STREAM_DATA_BLOCKED`, `DATA_BLOCKED`:** notifies that the sender is currently blocked by flow control as applicable.
+- **`STREAMS_BLOCKED`:** notifies that the sender cannot open more streams due to stream-count limits.
+- **Initial transport parameters:** define initial data/stream quotas before updates arrive.
 
-**HTTP/3 không sử dụng `WINDOW_UPDATE` của HTTP/2.** QUIC có các frames điều khiển transport của riêng mình.
+**HTTP/3 does not use HTTP/2's `WINDOW_UPDATE`.** QUIC uses its own transport control frames.
 
-### 13.1. QUIC bytes khác HTTP/2 DATA bytes
+### 13.1. QUIC Bytes Differ from HTTP/2 DATA Bytes
 
-Trong HTTP/2, flow control đếm payload của **DATA frames**, không đếm HEADERS frames. Trong HTTP/3, QUIC flow control áp dụng **STREAM data bytes**, tức dòng bytes trên QUIC streams chứa cả:
+In HTTP/2, flow control counts **DATA frame** payloads only, excluding HEADERS frames. In HTTP/3, QUIC flow control applies to **STREAM data bytes**, i.e., byte streams on QUIC streams carrying all of:
 
-- HTTP/3 `HEADERS` frame bytes (header field section QPACK).
-- HTTP/3 `DATA` frame bytes và body.
+- HTTP/3 `HEADERS` frame bytes (QPACK header field sections).
+- HTTP/3 `DATA` frame bytes and bodies.
 - HTTP/3 control-stream bytes.
 - QPACK encoder/decoder-stream bytes.
 
-Các loại thông tin này có thể được vận chuyển bằng QUIC STREAM frames trên những streams khác nhau. **Không thể nói “HTTP/3 chỉ flow-control DATA body như HTTP/2”**. Quy tắc accounting của QUIC làm việc với **stream offsets và tổng bytes**, không phải chỉ một loại HTTP frame.
+These categories travel in QUIC STREAM frames across their respective streams. **You cannot say "HTTP/3 flow-controls only DATA bodies like HTTP/2".** QUIC accounting operates on **stream offsets and total bytes**, not just one HTTP frame type.
 
-### 13.2. Một mô hình hai cửa sổ QUIC
+### 13.2. A Two-Window QUIC Model
 
 ```mermaid
 flowchart TD
-    C["QUIC connection A\nMAX_DATA (tổng stream bytes)"] --> S0["Bidi stream 0\nMAX_STREAM_DATA"]
+    C["QUIC connection A\nMAX_DATA (total stream bytes)"] --> S0["Bidi stream 0\nMAX_STREAM_DATA"]
     C --> S4["Bidi stream 4\nMAX_STREAM_DATA"]
     C --> Q["Unidirectional streams\nHTTP/3 control + QPACK"]
     S0 --> A["HEADERS/DATA /large"]
     S4 --> B["HEADERS/DATA /fast"]
-    Q --> D["SETTINGS và QPACK instructions"]
+    Q --> D["SETTINGS and QPACK instructions"]
 ```
 
-Một connection-level limit được chia sẻ bởi nhiều streams, kể cả những uni streams quan trọng cho protocol. Thiếu tài nguyên/credit có thể ảnh hưởng **control/QPACK tiến triển** tùy tình huống và scheduling.
+One connection-level limit is shared across many streams, including protocol-critical unidirectional streams. Resource/credit starvation can affect **control/QPACK progress** depending on scheduling and circumstances.
 
-### 13.3. QUIC flow control dùng giới hạn offset, không phải “cửa sổ âm”
+### 13.3. QUIC Flow Control Uses Offset Limits, Not "Negative Windows"
 
-Trong QUIC, `MAX_STREAM_DATA` quy định một **maximum allowed stream offset** mà sender không được vượt. Receiver tăng giá trị được phép khi có capacity; không nên suy mô hình QUIC có các số window âm do `SETTINGS_INITIAL_WINDOW_SIZE` như HTTP/2.
+In QUIC, `MAX_STREAM_DATA` specifies a **maximum allowed stream offset** the sender must not exceed. The receiver raises the permitted offset as capacity frees up; do not expect QUIC to exhibit negative windows from `SETTINGS_INITIAL_WINDOW_SIZE` changes like HTTP/2.
 
-Tương tự, `MAX_DATA` là connection-wide limit theo cơ chế tổng các stream offsets/bytes; dữ liệu được retransmit **không tự tiêu thụ thêm toàn bộ hạn mức như dữ liệu mới** nếu đó là cùng các offsets đã được accounting.
+Similarly, `MAX_DATA` is a connection-wide limit across cumulative stream offsets/bytes; retransmitted data **does not consume new quota twice** when resending offsets already accounted for.
 
-### 13.4. Đếm chiều truyền
+### 13.4. Counting Directions
 
-Một QUIC bidirectional stream có dữ liệu theo **hai hướng**:
+A QUIC bidirectional stream carries data in **two directions**:
 
-- Client gửi request headers/body → tôn trọng **server-advertised** limits theo chiều client→server.
-- Server gửi response headers/body → tôn trọng **client-advertised** limits theo chiều server→client.
-- Các mức `initial_max_stream_data_bidi_local`/`initial_max_stream_data_bidi_remote`/`initial_max_stream_data_uni` liên quan quyền gửi trên từng loại stream theo phía khởi tạo và loại stream.
-- Đừng dùng server response limit để suy client request upload limit.
+- Client sends request headers/body → obeys **server-advertised** limits in client→server direction.
+- Server sends response headers/body → obeys **client-advertised** limits in server→client direction.
+- `initial_max_stream_data_bidi_local`/`initial_max_stream_data_bidi_remote`/`initial_max_stream_data_uni` govern per-stream-type limits by initiator and stream type.
+- Never use server response limits to deduce client request upload limits.
 
-## 14. HTTP/3: giới hạn stream count nằm ở QUIC, không phải h2 SETTINGS
+## 14. HTTP/3: Stream Count Limits Live in QUIC, Not h2 SETTINGS
 
-HTTP/3 **không dùng** `SETTINGS_MAX_CONCURRENT_STREAMS` của HTTP/2. QUIC giới hạn streams thông qua:
+HTTP/3 **does not use** HTTP/2's `SETTINGS_MAX_CONCURRENT_STREAMS`. QUIC limits streams via:
 
-- Transport parameters `initial_max_streams_bidi` và `initial_max_streams_uni`.
-- Các frame `MAX_STREAMS` để cập nhật hạn mức.
-- `STREAMS_BLOCKED` để báo thiếu stream credit khi phù hợp.
+- Transport parameters `initial_max_streams_bidi` and `initial_max_streams_uni`.
+- `MAX_STREAMS` frames to raise quotas.
+- `STREAMS_BLOCKED` to signal stream-credit exhaustion when appropriate.
 
-### 14.1. Bốn loại QUIC streams
+### 14.1. Four QUIC Stream Types
 
-Trong QUIC v1, stream IDs chứa bit xác định **bên mở** và **chiều truyền**:
+In QUIC v1, stream IDs encode **initiator** and **directionality**:
 
-| Loại stream | Dãy stream ID ví dụ | Liên quan HTTP/3 |
+| Stream Type | Example Stream ID Sequence | HTTP/3 Role |
 | --- | --- | --- |
-| Client-initiated bidirectional | `0, 4, 8, 12, ...` | **HTTP/3 request–response thông thường** |
-| Server-initiated bidirectional | `1, 5, 9, ...` | QUIC hỗ trợ nhưng không phải HTTP/3 request stream thông thường |
+| Client-initiated bidirectional | `0, 4, 8, 12, ...` | **Ordinary HTTP/3 request–responses** |
+| Server-initiated bidirectional | `1, 5, 9, ...` | Supported by QUIC, not ordinary HTTP/3 request streams |
 | Client-initiated unidirectional | `2, 6, 10, ...` | Client control/QPACK streams |
-| Server-initiated unidirectional | `3, 7, 11, ...` | Server control/QPACK/push streams khi dùng |
+| Server-initiated unidirectional | `3, 7, 11, ...` | Server control/QPACK/push streams when used |
 
-**QUIC stream 0 có thể là HTTP/3 request stream hợp lệ**. Không nhầm với **HTTP/2 stream ID 0** dùng cho connection control frames.
+**QUIC stream 0 can be a valid HTTP/3 request stream.** Never confuse it with **HTTP/2 stream ID 0** reserved for connection control frames.
 
-### 14.2. Vì sao MAX_STREAMS không giống hệt “active stream count”?
+### 14.2. Why Is MAX_STREAMS Not Identical to "Active Stream Count"?
 
-QUIC `MAX_STREAMS` cho peer biết **số streams được phép khởi tạo** của một loại, dựa trên số lượng/ID stream đã mở theo thời gian. Credit có thể tăng sau khi các streams cũ đóng để cho phép tạo streams mới.
+QUIC `MAX_STREAMS` tells the peer the **cumulative count of streams permitted to be initiated** of a given type, based on stream count/IDs opened over time. Credit can be increased after older streams close to allow opening new ones.
 
-Điều này không phải một field “bây giờ có đúng N active requests” hoặc đồng nghĩa `SETTINGS_MAX_CONCURRENT_STREAMS` h2.
+It is not a "currently exact N active requests" field, nor identical to HTTP/2's `SETTINGS_MAX_CONCURRENT_STREAMS`.
 
 ```text
-Ví dụ đơn giản:
+Simple example:
   MAX_STREAMS bidi = 2
-  Client có thể khởi tạo bidi stream 0 và 4.
+  Client may initiate bidi streams 0 and 4.
 
-Khi stream 0 hoàn thành:
-  Server có thể cấp thêm quota:
+When stream 0 completes:
+  Server may grant more quota:
   MAX_STREAMS bidi = 3
 
-Client được phép khởi tạo stream 8.
-Stream IDs cũ không được tái sử dụng.
+Client is allowed to initiate stream 8.
+Old stream IDs are never reused.
 ```
 
-Nếu quota không được tăng, việc stream cũ đóng **không mặc nhiên cho phép client vượt số streams lũy tiến đã được quảng bá**. Đây là chi tiết quan trọng khi giải thích vì sao một QUIC client vẫn đợi `MAX_STREAMS` dù đã từng kết thúc request.
+If quota is not incremented, closing an old stream **does not automatically let the client exceed the advertised cumulative stream count**. This is an important detail when explaining why a QUIC client still waits for `MAX_STREAMS` even after finishing prior requests.
 
-### 14.3. Uni streams cũng tiêu thụ credit
+### 14.3. Unidirectional Streams Also Consume Credit
 
-HTTP/3 endpoint cần các **unidirectional streams** cho control và QPACK (encoder/decoder), thường ít nhất ba loại cần thiết theo thiết lập HTTP/3. Nếu QUIC uni stream quota quá thấp, HTTP/3 có thể **không khởi tạo được đầy đủ các streams giao thức**.
+An HTTP/3 endpoint needs **unidirectional streams** for control and QPACK (encoder/decoder), typically at least three types per HTTP/3 setup. If QUIC uni stream quota is too low, HTTP/3 may **fail to open required protocol streams**.
 
-Không lấy tổng số uni streams còn trống và giả định tất cả đều dùng cho GET requests. GET thông thường đi trên **client-initiated bidirectional streams**.
+Do not take total remaining uni streams and assume they can all serve GET requests. Ordinary GETs travel on **client-initiated bidirectional streams**.
 
-### 14.4. MAX_STREAMS khác MAX_DATA và MAX_STREAM_DATA
+### 14.4. MAX_STREAMS Differs from MAX_DATA and MAX_STREAM_DATA
 
-| QUIC limit | Đơn vị | Nếu cạn |
+| QUIC Limit | Unit | When Exhausted |
 | --- | --- | --- |
-| `MAX_STREAMS` bidi | **Số streams được khởi tạo** | Không mở thêm bidi stream mới |
-| `MAX_STREAMS` uni | **Số streams được khởi tạo** | Không mở thêm uni stream mới |
-| `MAX_STREAM_DATA` | **Bytes/offset** của một stream | Stream đó chưa gửi thêm STREAM data |
-| `MAX_DATA` | **Tổng stream-data bytes** của connection | Không gửi thêm dữ liệu mới trên streams nếu vượt limit |
-| Congestion window | **In-flight data theo mạng** | Sender chờ ACK hoặc điều chỉnh tốc độ |
-| HTTP rate limit | **Requests/time** | Policy HTTP có thể trả `429` |
+| `MAX_STREAMS` bidi | **Initiated stream count** | Cannot open another new bidi stream |
+| `MAX_STREAMS` uni | **Initiated stream count** | Cannot open another new uni stream |
+| `MAX_STREAM_DATA` | **Bytes/offset** of one stream | That stream cannot send more STREAM data |
+| `MAX_DATA` | **Total stream-data bytes** of connection | Cannot send new data on streams past limit |
+| Congestion window | **In-flight network data** | Sender awaits ACKs or throttles rate |
+| HTTP rate limit | **Requests/time** | HTTP policy may return `429` |
 
-Tăng `MAX_DATA` không giúp khi thiếu quota **mở stream mới**; tăng `MAX_STREAMS` không giúp khi một stream bị **MAX_STREAM_DATA** chặn.
+Increasing `MAX_DATA` does not help when lacking quota to **open a new stream**; increasing `MAX_STREAMS` does not help when a stream is blocked by **MAX_STREAM_DATA**.
 
-## 15. Một HTTP/3 request đã mở nhưng body chưa tới
+## 15. An HTTP/3 Request Opened, Yet the Body Has Not Arrived
 
-Ví dụ client upload 1 MiB theo `POST /v1/uploads` trên QUIC request stream 0. Server cho phép tạo bidi stream, nhưng **server receive stream-data limit** hiện tại chỉ còn một phần nhỏ.
+Suppose a client uploads 1 MiB via `POST /v1/uploads` on QUIC request stream 0. The server permits creating the bidi stream, yet the **server receive stream-data limit** currently leaves only a small allowance.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/3 Client
     participant S as HTTP/3 Server
 
-    Note over C,S: Bidi stream 0 đã được mở
+    Note over C,S: Bidi stream 0 is open
     C->>S: HEADERS POST /v1/uploads
-    C->>S: DATA bytes trong MAX_STREAM_DATA và MAX_DATA
-    Note over C: Chạm stream-data limit → chưa gửi tiếp bytes mới
-    Note over S: Ứng dụng đọc/tiêu thụ dữ liệu và có capacity
-    S-->>C: QUIC MAX_STREAM_DATA tăng hạn mức stream 0
-    S-->>C: QUIC MAX_DATA nếu cần tăng hạn mức connection
-    C->>S: DATA bytes còn lại rồi FIN
+    C->>S: DATA bytes within MAX_STREAM_DATA and MAX_DATA
+    Note over C: Hits stream-data limit → pauses sending new bytes
+    Note over S: App reads/consumes data and frees capacity
+    S-->>C: QUIC MAX_STREAM_DATA raises stream 0 limit
+    S-->>C: QUIC MAX_DATA if connection limit needs raising
+    C->>S: Remaining DATA bytes then FIN
     S-->>C: HEADERS :status=201 + DATA response + FIN
 ```
 
-Đây là mô hình logic: thực tế **HTTP/3 DATA nằm trong QUIC STREAM data bytes**, còn `MAX_STREAM_DATA` và `MAX_DATA` là **QUIC frames** ở tầng transport. Các thông báo có thể đến trước khi cạn hạn mức; không bắt buộc server chỉ cấp khi buffer trống hoàn toàn.
+This is a logical model: in reality **HTTP/3 DATA sits inside QUIC STREAM data bytes**, while `MAX_STREAM_DATA` and `MAX_DATA` are transport-layer **QUIC frames**. Updates can arrive before quotas hit zero; servers are not forced to wait until buffers empty completely.
 
-### 15.1. Có body bytes không đồng nghĩa body đã hoàn chỉnh
+### 15.1. Having Body Bytes Does Not Mean the Body Is Complete
 
-Một HTTP/3 stream có HEADERS và một phần DATA không đảm bảo request đã hoàn tất. Cần nhận đủ stream data và FIN hợp lệ (hoặc thông tin kết thúc theo cơ chế tương ứng).
+An HTTP/3 stream having HEADERS and partial DATA does not guarantee the request finished. Complete stream data and a valid FIN (or corresponding termination) must be received.
 
-Tương tự ở HTTP/2, `END_HEADERS` không phải `END_STREAM`. Trước khi ghi dữ liệu vào DB, ứng dụng phải kiểm soát kích thước body, schema và completeness theo hợp đồng.
+Just like `END_HEADERS` is not `END_STREAM` in HTTP/2, before writing data to a DB, applications must verify body size, schema, and completeness per contract.
 
-## 16. Flow-control stall khác QPACK blocking
+## 16. Flow-Control Stalls Differ from QPACK Blocking
 
-HTTP/3 dùng **QPACK** để nén header fields. Một HEADERS field section có thể tham chiếu dynamic entry chưa đến decoder trên encoder stream.
+HTTP/3 uses **QPACK** to compress header fields. A HEADERS field section can reference a dynamic entry not yet arrived at the decoder on the encoder stream.
 
 ```mermaid
 sequenceDiagram
     participant E as QPACK Encoder
     participant R as HTTP/3 Request Stream
     participant D as QPACK Decoder
-    E->>D: Encoder instruction INSERT entry A (đang truyền)
-    E->>R: HEADERS field section tham chiếu A
-    R->>D: HEADERS đến trước INSERT A
-    Note over D: Chờ entry A → QPACK blocked
-    E->>D: INSERT A đến đầy đủ
-    Note over D: Header decode tiến triển
+    E->>D: Encoder instruction INSERT entry A (in transit)
+    E->>R: HEADERS field section referencing A
+    R->>D: HEADERS arrives before INSERT A
+    Note over D: Wait for entry A → QPACK blocked
+    E->>D: INSERT A arrives completely
+    Note over D: Header decoding progresses
 ```
 
-Đây là **dependency của header compression**, không trực tiếp là thiếu `MAX_STREAM_DATA` hay `MAX_STREAMS`. QPACK có `SETTINGS_QPACK_BLOCKED_STREAMS` giới hạn các streams có thể bị blocked theo cơ chế của nó.
+This is a **header compression dependency**, not directly a shortage of `MAX_STREAM_DATA` or `MAX_STREAMS`. QPACK enforces `SETTINGS_QPACK_BLOCKED_STREAMS` to bound how many streams may block under its rules.
 
-| Vấn đề | Stream có mở? | Có thể gửi bytes transport? | Cái gì đang thiếu? |
+| Issue | Is Stream Open? | Can Transport Bytes Be Sent? | What Is Missing? |
 | --- | --- | --- | --- |
-| QUIC `MAX_STREAMS` limit | **Chưa mở stream mới** | Chưa gửi data trên stream mới | Stream-opening credit |
-| QUIC `MAX_STREAM_DATA` limit | Đã mở | Không gửi thêm bytes vượt per-stream limit | Stream-data credit |
-| QUIC `MAX_DATA` limit | Đã mở | Không gửi thêm bytes mới vượt connection limit | Connection-data credit |
-| QPACK blocked HEADERS | Đã mở và bytes HEADERS có thể đã đến | Có thể nhận STREAM bytes, nhưng **chưa decode được field section** | Dynamic table insertion state |
-| Congestion window hạn chế | Có thể đã mở | Giới hạn phát packet trên network | ACK/congestion capacity |
-| Backend queue | Đã nhận/giải mã request | Transport có thể bình thường | Worker/DB/other resource |
+| QUIC `MAX_STREAMS` limit | **New stream not yet opened** | Cannot send data on new stream | Stream-opening credit |
+| QUIC `MAX_STREAM_DATA` limit | Already open | Cannot send more bytes past per-stream limit | Stream-data credit |
+| QUIC `MAX_DATA` limit | Already open | Cannot send new bytes past connection limit | Connection-data credit |
+| QPACK blocked HEADERS | Open and HEADERS bytes may have arrived | Can receive STREAM bytes, yet **cannot decode field section** | Dynamic table insertion state |
+| Constrained congestion window | May already be open | Network packet emission capped | ACK/congestion capacity |
+| Backend queue | Request received/decoded | Transport may be healthy | Worker/DB/other resource |
 
-Không sửa QPACK blocked bằng cách tăng `MAX_STREAMS` không có căn cứ.
+Never try fixing QPACK blocking by blindly raising `MAX_STREAMS`.
 
-## 17. HTTP/2 vs HTTP/3: so sánh chính xác
+## 17. HTTP/2 vs HTTP/3: Accurate Comparison
 
-| Khía cạnh | HTTP/2 | HTTP/3 trên QUIC |
+| Aspect | HTTP/2 | HTTP/3 over QUIC |
 | --- | --- | --- |
 | Transport | TCP | QUIC/UDP |
-| Request stream ID | Client thường 1,3,5... | Client bidi thường 0,4,8... |
-| Request–response framing | HEADERS/DATA, `END_STREAM` | HEADERS/DATA trên QUIC stream, FIN |
+| Request stream ID | Client typically 1,3,5... | Client bidi typically 0,4,8... |
+| Request–response framing | HEADERS/DATA, `END_STREAM` | HEADERS/DATA on QUIC stream, FIN |
 | Header compression | HPACK | QPACK |
-| Giới hạn stream concurrency | `SETTINGS_MAX_CONCURRENT_STREAMS` | QUIC initial stream limits/`MAX_STREAMS` |
-| Mô hình stream limit | Active streams do peer mở trên connection | Khả năng khởi tạo streams theo quota tăng dần |
+| Stream concurrency limit | `SETTINGS_MAX_CONCURRENT_STREAMS` | QUIC initial stream limits/`MAX_STREAMS` |
+| Stream limit model | Active peer-opened streams on connection | Initiatable stream quota incremented cumulatively |
 | Flow control | HTTP/2 stream/connection windows | QUIC per-stream/connection limits |
-| Cấp thêm DATA credit | `WINDOW_UPDATE` | `MAX_STREAM_DATA`, `MAX_DATA` |
-| Đơn vị flow control | DATA frame payload (cả padding) | QUIC STREAM bytes/offsets, gồm HTTP/3 headers/body/control streams |
-| Điều chỉnh initial limit | `SETTINGS_INITIAL_WINDOW_SIZE` | QUIC transport parameters + MAX_* frames |
-| Stream-count blocked indicator | Không có QUIC `STREAMS_BLOCKED` | QUIC `STREAMS_BLOCKED` |
-| Transport congestion | TCP | QUIC |
-| Transport HOL do single TCP ordered bytes | Có thể ảnh hưởng nhiều streams | Không có dạng TCP cross-stream HOL đó |
-| Chờ do nén header | HPACK context theo thứ tự | QPACK dynamic ref có thể blocked |
-| Lỗi/hủy request | `RST_STREAM` HTTP/2 | QUIC `RESET_STREAM`/`STOP_SENDING`, H3 errors |
-| Connection shutdown | `GOAWAY` HTTP/2 | `GOAWAY` HTTP/3 và QUIC close |
-| Body JSON semantics | Không đổi | Không đổi |
+| What HTTP flow control counts | DATA frame payload (including padding) | QUIC STREAM data bytes (HEADERS, DATA, control, QPACK) |
+| Credit increase signal | `WINDOW_UPDATE` | `MAX_STREAM_DATA` / `MAX_DATA` |
+| Blocked signal | Stack tracks window remaining | `STREAM_DATA_BLOCKED`, `DATA_BLOCKED`, `STREAMS_BLOCKED` |
+| Congestion control | TCP | QUIC |
+| Loss HOL | Shared TCP byte order affects streams | QUIC stream reassembly avoids TCP byte-order HOL; shared limits remain |
 
-**Điều giống nhau:** cả hai đều cần **bounded resources**. Không nên tuyên bố “HTTP/3 đã bỏ flow control” vì QUIC giải quyết một số vấn đề TCP HOL.
+## 18. Why Do Window Sizes Affect Throughput?
 
-## 18. Window sizing và băng thông: ví dụ có số liệu
+Even when receiver and server are fast, **round-trip time (RTT)** limits how fast credit updates travel back to the sender.
 
-Flow-control window quá nhỏ so với **bandwidth-delay product (BDP)** có thể hạn chế throughput khi sender cần đợi feedback để nhận thêm credit.
-
-Giả sử một đường truyền lab có:
-
-- Băng thông lý tưởng **100 Mbit/s**.
-- RTT **50 ms**.
-- Không có lỗi packet đáng kể trong ví dụ.
-- Không xét các overhead khác để giữ phép tính dễ hiểu.
-
-BDP xấp xỉ:
+Suppose the network path has a high **bandwidth–delay product (BDP)**:
 
 \[
-100{,}000{,}000\ \text{bit/s}\times 0.05\ \text{s}\div8
-=625{,}000\ \text{bytes}
+\text{BDP} \approx \text{Bandwidth} \times \text{RTT}
 \]
 
-Tức khoảng **610 KiB**. Cửa sổ ứng dụng/HTTP cho phép chỉ khoảng 64 KiB có thể quá nhỏ để duy trì tốc độ đường truyền này **nếu sender liên tục phải đợi cập nhật credit**.
+If a sender emits data matching the initial 65,535-byte window and must wait 100 ms RTT for a `WINDOW_UPDATE` or `MAX_DATA` before sending more, average link utilization drops below capacity.
 
-### 18.1. Vì sao đây không phải cấu hình “phải đặt 625 KB”?
+### 18.1. Do Not Blindly Copy One Formula
 
-Kết quả phụ thuộc:
+The BDP calculation is a **theoretical intuition**, not a fixed constant to hardcode everywhere. Real throughput depends on:
 
-- RTT thực (thay đổi theo đường mạng).
-- Congestion window, packet loss và throughput thực.
-- Kích thước body và cách receiver consume.
-- Số streams cùng chia sẻ connection window.
-- Timing/window auto-tuning của HTTP/QUIC implementation.
-- Memory budget và số connections đồng thời.
-- Trình tự SETTINGS/updates ở từng chiều.
+- Congestion control and packet loss.
+- Actual TCP/QUIC buffers and OS auto-tuning.
+- Receiver reading speed and app memory limits.
+- Total concurrent streams sharing one connection window.
+- Proxy buffering across hops.
+- SETTINGS/update cadence in each direction.
 
-Tăng window có thể cải thiện throughput trong một số workload **nhưng tăng khả năng dữ liệu outstanding/buffered**, nhất là khi có hàng nghìn streams/connections. Không dùng phép tính BDP như lý do bật cửa sổ vô hạn.
+Enlarging windows can boost throughput in some workloads **while increasing potential outstanding/buffered data**, especially with thousands of streams/connections. Do not use BDP math as an excuse to set infinite windows.
 
-### 18.2. Ví dụ đánh đổi memory
+### 18.2. A Memory Trade-Off Example
 
-Giả sử server cho phép 200 concurrent streams và mỗi stream có receive credit vài MiB. Tổng *potentially in-flight* data across streams có thể lớn, dù connection window còn đặt giới hạn bổ sung.
+Suppose a server allows 200 concurrent streams and each stream gets a few MiB of receive credit. Total *potentially in-flight* data across streams can be huge, even though the connection window adds an outer bound.
 
-**Không nhân đơn giản 200 × stream window rồi khẳng định RAM chắc chắn đã cấp phát toàn bộ.** Đây là **trần khả năng dữ liệu được phép chảy**, còn memory thực phụ thuộc connection window, buffering strategy, tiêu thụ body và stack. Nhưng việc nâng cao limits **phải được đánh giá rủi ro memory**.
+**Do not simply multiply 200 × stream window and assert RAM is definitely pre-allocated for all of it.** That is a **ceiling on permitted data flow**, whereas actual RAM depends on connection window, buffering strategy, body consumption, and stack. Still, raising limits **must be assessed for memory risk**.
 
-## 19. Tránh deadlock và stall khi hai chiều đều streaming
+## 19. Avoiding Deadlocks and Stalls During Bidirectional Streaming
 
-Một client vừa upload body lớn vừa chờ server response; server lại đợi toàn bộ upload trước khi trả. Nếu client/server ứng dụng đều **không đọc dữ liệu đến**, không giải phóng buffer hoặc không mở rộng window, cả hai có thể bị kẹt ở tầng ứng dụng dù TCP/QUIC vẫn còn kết nối.
+Suppose a client uploads a large body while awaiting a server response; the server meanwhile waits for the entire upload before replying. If both client and server apps **stop reading incoming data**, fail to free buffers, or fail to advance windows, both can stall at the application layer while TCP/QUIC stays connected.
 
 ```mermaid
 sequenceDiagram
     participant C as Client app
     participant S as Server app
 
-    C->>S: POST headers + một phần request DATA
-    Note over C: Chờ response trước khi tiếp tục producer
-    Note over S: Chờ đủ request body trước khi trả response
-    Note over C,S: Có thể stall/deadlock do chính sách đọc/ghi, window và app dependency
+    C->>S: POST headers + partial request DATA
+    Note over C: Waits for response before continuing producer
+    Note over S: Waits for complete request body before responding
+    Note over C,S: Can stall/deadlock due to read/write policy, windows, and app dependency
 ```
 
-Đây chỉ là **một mẫu có nguy cơ**, không khẳng định mọi client upload/response full-duplex đều deadlock. Cách xử lý:
+This is **one risky pattern**, not claiming every full-duplex upload/response deadlocks. Mitigations:
 
-1. Đọc/tiêu thụ request body theo hợp đồng trước khi cần toàn bộ dữ liệu.
-2. Cho producer tôn trọng backpressure của network/HTTP library.
-3. Không giữ lock nghiệp vụ lâu trong lúc chờ bên kia gửi vô hạn.
-4. Đặt deadline, tối đa body size và cancellation.
-5. Nếu protocol cho phép streaming hai chiều, thiết kế state machine rõ ràng.
-6. Khi hủy request, giải phóng stream/response body/resources phù hợp.
+1. Read/consume request bodies per contract before requiring full payload where streaming applies.
+2. Let producers respect network/HTTP library backpressure.
+3. Avoid holding long business locks while waiting indefinitely on the peer.
+4. Enforce deadlines, max body sizes, and cancellation.
+5. When protocols allow bidirectional streaming, design explicit state machines.
+6. Upon canceling a request, release stream/response body/resources promptly.
 
-### 19.1. Flow control bảo vệ receiver, không sửa producer thiếu backpressure
+### 19.1. Flow Control Protects the Receiver, Not an Unbounded Producer
 
-Nếu server tạo ra 2 GB dữ liệu vào một in-memory queue rồi giao dần cho HTTP stack, HTTP flow control chỉ ngăn DATA truyền quá mức, **không ngăn queue ứng dụng tăng tới 2 GB** nếu producer vẫn chạy.
+If a server generates 2 GB into an in-memory queue before feeding the HTTP stack, HTTP flow control only stops excessive wire DATA—**it does not stop the application queue from growing to 2 GB** while the producer keeps running.
 
-Cần **bounded queue**, streaming reads, chunking và cancellation ở cả tầng application.
+You still need **bounded queues**, streaming reads, chunking, and cancellation at the application layer.
 
-## 20. HTTP/1.1: không có SETTINGS_MAX_CONCURRENT_STREAMS
+## 20. HTTP/1.1: No SETTINGS_MAX_CONCURRENT_STREAMS
 
-HTTP/1.1 có persistent connections, request pipelining lịch sử và cơ chế framing body, nhưng **không có HTTP/2 stream IDs**. Concurrency thường được giới hạn bằng:
+HTTP/1.1 has persistent connections, historical request pipelining, and body framing, yet **no HTTP/2 stream IDs**. Concurrency is normally constrained by:
 
-- Số TCP connections per origin của client.
-- Connection pool của gateway.
-- Số requests in flight trong ứng dụng.
+- Client TCP connections per origin.
+- Gateway connection pools.
+- In-flight requests in the application.
 - Worker threads / event-loop scheduling.
 - Backend queue/capacity.
 - Network TCP flow/congestion control.
 
-### 20.1. HTTP/1.1 pipelining không phải multiplexing
+### 20.1. HTTP/1.1 Pipelining Is Not Multiplexing
 
-Trên một HTTP/1.1 pipelined connection, các final responses phải theo thứ tự requests. Nếu request đầu có response lớn/chậm, response sau có thể bị **HTTP head-of-line blocking**.
+On a pipelined HTTP/1.1 connection, final responses must match request order. If the first request has a large/slow response, subsequent responses suffer **HTTP head-of-line blocking**.
 
-HTTP/2/3 giải quyết ràng buộc FIFO giữa các streams ở tầng HTTP, nhưng có các giới hạn stream/flow mới. Không khẳng định “chuyển h1 → h2 sẽ tự tăng số request đồng thời tới vô hạn”.
+HTTP/2/3 eliminate inter-stream FIFO at the HTTP layer, yet introduce new stream/flow limits. Never claim "switching h1 → h2 automatically increases concurrent requests to infinity".
 
-### 20.2. Nhiều h1 connections khác nhiều h2 streams
+### 20.2. Multiple h1 Connections vs Multiple h2 Streams
 
 ```mermaid
 flowchart TB
-    C["Client có 3 requests"]
+    C["Client with 3 requests"]
     C --> H1A["H1 TCP connection A"]
     C --> H1B["H1 TCP connection B"]
     C --> H1C["H1 TCP connection C"]
-    C --> H2["Một H2 TCP connection\nStreams 1,3,5"]
-    C --> H3["Một H3 QUIC connection\nBidi streams 0,4,8"]
+    C --> H2["One H2 TCP connection\nStreams 1,3,5"]
+    C --> H3["One H3 QUIC connection\nBidi streams 0,4,8"]
 ```
 
-Sơ đồ chỉ so sánh **những cách triển khai có thể có**. HTTP client thực tế có thể chọn nhiều h2/h3 connections, queue requests hoặc đổi connection khi policy, origin và resource limits yêu cầu.
+This diagram merely compares **possible deployment layouts**. Real HTTP clients may open multiple h2/h3 connections, queue requests, or switch connections as policies, origins, and resource limits dictate.
 
-## 21. Các chặng proxy có thể áp giới hạn khác nhau
+## 21. Proxy Hops Can Apply Different Limits
 
-Một ứng dụng có thể có đường đi:
+An application path may look like:
 
 ```mermaid
 flowchart LR
@@ -845,40 +829,40 @@ flowchart LR
     O --> DB["Database"]
 ```
 
-Giới hạn ở từng chặng:
+Limits per hop:
 
-| Chặng | Concurrency/flow control | Triệu chứng |
+| Hop | Concurrency/Flow Control | Symptom |
 | --- | --- | --- |
-| Browser → CDN h3 | QUIC stream credits, flow control, congestion, QPACK | Browser queue, h3 streams stalled |
-| CDN → Gateway h2 | `MAX_CONCURRENT_STREAMS`, `WINDOW_UPDATE`, TCP | Gateway chưa nhận request hoặc response DATA đứng |
-| Gateway → Origin h1 | Upstream connection pool, server workers | Requests queue chờ connection |
-| Origin → DB | DB connection pool/locks/query | Handler chờ tài nguyên dù network tốt |
+| Browser → CDN h3 | QUIC stream credits, flow control, congestion, QPACK | Browser queues, h3 streams stall |
+| CDN → Gateway h2 | `MAX_CONCURRENT_STREAMS`, `WINDOW_UPDATE`, TCP | Gateway hasn't received request or response DATA stalls |
+| Gateway → Origin h1 | Upstream connection pool, server workers | Requests queue awaiting connections |
+| Origin → DB | DB connection pool/locks/queries | Handler waits for resources despite healthy network |
 
-**HTTP/3 ở browser không chứng minh HTTP/3 tới origin.** Một GET có thể bị chậm do pool HTTP/1.1 từ gateway tới origin, trong khi QUIC stream frontend không hề flow-control blocked.
+**HTTP/3 in the browser does not prove HTTP/3 to the origin.** A GET can be delayed by the gateway's HTTP/1.1 pool to the origin while the frontend QUIC stream is not flow-control blocked at all.
 
-### 21.1. Phiên bản và flow limits là theo connection/hop
+### 21.1. Versions and Flow Limits Are Per Connection/Hop
 
-- HTTP/2 WINDOW_UPDATE chỉ liên quan **connection HTTP/2 đó**.
-- QUIC MAX_DATA chỉ liên quan **QUIC connection đó**.
-- Proxy có thể đọc DATA từ frontend, buffer hoặc streaming qua upstream.
-- Proxy phải thực hiện **backpressure giữa hai chặng** để không tích lũy buffer vô hạn.
-- Stream IDs và flow-control windows **không mang nguyên end-to-end** qua proxy conversion.
+- HTTP/2 `WINDOW_UPDATE` applies only to **that HTTP/2 connection**.
+- QUIC `MAX_DATA` applies only to **that QUIC connection**.
+- Proxies can read frontend DATA, buffer it, or stream it upstream.
+- Proxies must propagate **backpressure across both hops** to avoid unbounded buffer growth.
+- Stream IDs and flow-control windows **do not pass end-to-end verbatim** across proxy conversion.
 
-### 21.2. Proxy chưa nhận upstream response có thể giữ frontend stream
+### 21.2. A Proxy Waiting on Upstream May Hold the Frontend Stream Open
 
-Gateway đang chờ upstream DB/HTTP connection vẫn có thể đã nhận **HEADERS** từ browser và giữ frontend request stream open. Client thấy stream active lâu, nhưng nguyên nhân thật là **upstream queue**, không phải per-stream flow window.
+A gateway waiting on an upstream DB/HTTP connection may already have received **HEADERS** from the browser and kept the frontend request stream open. The client sees an active stream for a long time, yet the real cause is an **upstream queue**, not a per-stream flow window.
 
-Chỉ có per-hop tracing mới tách được.
+Only per-hop tracing separates these.
 
-### 21.3. Mã HTTP do gateway tự tạo
+### 21.3. Gateway-Generated HTTP Codes
 
-Gateway có thể trả `502`, `503` hoặc `504` khi không lấy được upstream response. Những status này là **HTTP response** nếu gateway thật sự tạo chúng; chúng **không được tự phát ra** chỉ vì `MAX_STREAMS`, `WINDOW_UPDATE` hoặc `MAX_DATA` bị chặn.
+A gateway can return `502`, `503`, or `504` when failing to obtain an upstream response. These statuses are **HTTP responses** if the gateway actually generated them; they **are not emitted automatically** just because `MAX_STREAMS`, `WINDOW_UPDATE`, or `MAX_DATA` paused transmission.
 
-## 22. Cache và conditional requests ảnh hưởng tải
+## 22. Caching and Conditional Requests Affect Load
 
-HTTP cache có thể **giảm số requests phải chảy tới backend**, nhờ đó giảm áp lực queue/streams, nhưng cache không thay đổi cách flow control của một connection hoạt động.
+HTTP caches can **reduce how many requests flow to the backend**, relieving queue/stream pressure, though caching does not change how a connection's flow control works.
 
-### 22.1. CDN HIT và MISS
+### 22.1. CDN HIT and MISS
 
 ```mermaid
 sequenceDiagram
@@ -888,8 +872,8 @@ sequenceDiagram
 
     C->>E: GET /v1/products/42
     alt Fresh cache HIT
-        E-->>C: 200 + body từ cache
-        Note over O: Không nhận request lượt này
+        E-->>C: 200 + cached body
+        Note over O: Receives no request this turn
     else Cache MISS
         E->>O: GET /v1/products/42
         O-->>E: 200 + representation
@@ -897,9 +881,9 @@ sequenceDiagram
     end
 ```
 
-Browser có thể thấy `h3` trên lượt cache HIT nhưng origin **không nhận request**. Đừng tính cả requests được cache serve vào active-stream concurrency của upstream nếu chúng không đi qua upstream.
+The browser may see `h3` on a cache HIT while the origin **never received a request**. Do not count cache-served requests in upstream active-stream concurrency if they never traversed upstream.
 
-### 22.2. ETag và 304
+### 22.2. ETag and 304
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -915,26 +899,26 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` **không mang response body**, nên không cần truyền lại representation và giúp giảm bytes cần flow control. CDN có thể dùng bản cache đã lưu để trả `200` cùng body cho client không gửi precondition.
+`304` **carries no response body**, avoiding representation retransmission and reducing bytes subject to flow control. A CDN can use its stored copy to return `200` with body to a client that sent no precondition.
 
-Tuy nhiên, `304` vẫn là **một HTTP response logic** với headers/status; không có nghĩa giao thức tự giải phóng mọi stream slot trước khi stream được kết thúc đúng framing.
+However, `304` is still **a logical HTTP response** with headers/status; it does not release a stream slot before the stream finishes per framing.
 
-### 22.3. Cache policy và dữ liệu riêng
+### 22.3. Cache Policies and Private Data
 
-- `Cache-Control: private` hạn chế shared cache dùng representation của người dùng.
-- `Cache-Control: no-store` chỉ thị HTTP cache không lưu theo quy tắc.
-- `Cache-Control: no-cache` thường cho phép lưu nhưng phải revalidate trước reuse.
-- `ETag`/`If-None-Match` cung cấp validator cho representation.
-- `Vary` ảnh hưởng cache key theo request fields.
-- HPACK/QPACK dynamic table **không phải HTTP cache**.
+- `Cache-Control: private` stops shared caches from serving one user's representation to others.
+- `Cache-Control: no-store` instructs HTTP caches not to store per rules.
+- `Cache-Control: no-cache` allows storing yet requires revalidation before reuse.
+- `ETag`/`If-None-Match` provides representation validators.
+- `Vary` shapes cache keys by request fields.
+- HPACK/QPACK dynamic tables **are not HTTP caches**.
 
-**Đừng làm rò dữ liệu tài khoản bằng cache công khai chỉ để giảm số streams upstream.**
+**Never leak account data via public caching just to cut upstream stream counts.**
 
-## 23. Content negotiation và body size: tác động gián tiếp lên flow
+## 23. Content Negotiation and Body Size: Indirect Impact on Flow
 
-HTTP method/URI/status vẫn giữ ngữ nghĩa dù phiên bản và flow-control policy thay đổi.
+HTTP method/URI/status keep their semantics even as versions and flow-control policies change.
 
-Ví dụ hai requests cùng endpoint:
+Example of two requests to the same endpoint:
 
 ```text
 GET /v1/reports/7
@@ -946,30 +930,30 @@ Accept: application/json
 Accept-Language: en
 ```
 
-Response PDF 20 MB và JSON 2 KB gây nhu cầu **DATA/STREAM bytes** rất khác nhau. Nếu body lớn chiếm connection window/congestion budget, response nhỏ có thể bị ảnh hưởng tùy scheduler/backpressure.
+A 20 MB PDF response vs a 2 KB JSON response places vastly different demands on **DATA/STREAM bytes**. If large bodies consume connection windows/congestion budgets, small responses can be impacted depending on scheduling and backpressure.
 
-### 23.1. Giảm bytes body có thể giảm áp lực
+### 23.1. Shrinking Body Bytes Relieves Pressure
 
-- Pagination hoặc range requests hợp lệ nếu ứng dụng hỗ trợ.
-- Fields projection khi contract cho phép.
-- Nén representation qua `Content-Encoding: gzip` hoặc `br` khi client thương lượng `Accept-Encoding`.
-- Cache những responses được phép lưu.
-- Phân chia streaming/short-lived traffic theo capacity policy.
-- Xem xét ưu tiên scheduling, nhưng không vi phạm flow-control limits.
+- Pagination or valid range requests if supported by the application.
+- Field projection where the contract permits.
+- Compressing representations via `Content-Encoding: gzip` or `br` when negotiated via `Accept-Encoding`.
+- Caching eligible responses.
+- Separating streaming vs short-lived traffic via capacity policies.
+- Considering scheduling priority without violating flow-control limits.
 
-**`gzip`/`br` nén body; HPACK/QPACK nén header fields.** `Content-Type` là media type, còn `Content-Encoding` là content coding; không dùng hai khái niệm thay nhau.
+**`gzip`/`br` compress bodies; HPACK/QPACK compress header fields.** `Content-Type` is media type, whereas `Content-Encoding` is content coding; never swap the two.
 
-### 23.2. Vary tránh sai bản cached representation
+### 23.2. Vary Prevents Serving the Wrong Cached Representation
 
-Nếu `Accept-Language` hoặc `Accept` ảnh hưởng representation, cache có thể cần `Vary: Accept-Language, Accept` để dùng lại đúng variant. Chuyển h2 sang h3 không thay quy tắc này.
+If `Accept-Language` or `Accept` affects the representation, caches may need `Vary: Accept-Language, Accept` to reuse the right variant. Moving from h2 to h3 does not change this rule.
 
-### 23.3. Status code liên quan HTTP semantics
+### 23.3. Status Codes Related to HTTP Semantics
 
-`406 Not Acceptable`, `415 Unsupported Media Type`, `206 Partial Content`, `304 Not Modified` đều có ý nghĩa HTTP riêng; không phải flow-control signal. Một response `206` dùng với Range phải có Content-Range/representation semantics thích hợp và không được tạo chỉ vì server đang cạn stream window.
+`406 Not Acceptable`, `415 Unsupported Media Type`, `206 Partial Content`, and `304 Not Modified` each have HTTP meanings; none are flow-control signals. A `206` response with Range must obey `Content-Range`/representation semantics and must never be emitted simply because a server is low on stream windows.
 
-## 24. Redirect: request mới có thể cần stream slot mới
+## 24. Redirects: New Requests May Need New Stream Slots
 
-Server có thể trả:
+A server may return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -978,102 +962,102 @@ Content-Length: 0
 
 ```
 
-Khi client theo redirect, nó tạo **request HTTP mới** tới `Location`. Trên h2/h3, request mới thường cần **một stream khác** hoặc connection khác tùy origin/policy.
+When the client follows a redirect, it makes a **new HTTP request** to `Location`. Over h2/h3, the new request generally needs a **new stream** or another connection depending on origin/policy.
 
-- `307`/`308` yêu cầu giữ method/body khi client tự theo.
-- `303` thường chuyển sang GET, trừ HEAD.
-- `301`/`302` có hành vi lịch sử đối với POST ở nhiều client.
-- Redirect sang host khác phải bảo vệ Authorization/cookie scope.
-- Nhiều redirects tăng số requests và có thể tạo dependency/wait, nhưng **không tự chứng minh flow-control stall**.
+- `307`/`308` require keeping method/body when client auto-follows.
+- `303` typically transitions to GET except HEAD.
+- `301`/`302` have historical behaviors for POST across many clients.
+- Redirecting to another host requires protecting Authorization/cookie scope.
+- Multiple redirects increase request count and add dependencies/waits, yet **do not by themselves prove a flow-control stall**.
 
-`Alt-Svc` quảng bá alternative service HTTP/3 **không phải** redirect `3xx`, và QUIC Retry trong handshake **không phải** HTTP redirect.
+`Alt-Svc` advertising HTTP/3 alternative service **is not** a `3xx` redirect, and QUIC Retry during handshakes **is not** an HTTP redirect.
 
-## 25. Flow-control stall có trả HTTP status không?
+## 25. Do Flow-Control Stalls Return an HTTP Status?
 
-**Không nhất thiết.** Khi flow-control credit hết, stack thông thường **đợi thêm credit**. Nó không tự động chuyển thành `429` hay `503`. Nếu timeout/policy được kích hoạt, kết quả phụ thuộc client, gateway và protocol.
+**Not necessarily.** When flow-control credit runs out, standard stacks **wait for more credit**. It does not automatically turn into `429` or `503`. If a timeout/policy triggers, the result depends on client, gateway, and protocol.
 
-| Tín hiệu | Là HTTP response status? | Diễn giải |
+| Signal | Is It an HTTP Response Status? | Interpretation |
 | --- | --- | --- |
-| `:status=200` với body hoàn chỉnh | **Có** | HTTP success theo response |
-| `:status=429` | **Có** | Quota/rate limit theo API policy |
-| `:status=503` | **Có** | Server/gateway tạm không phục vụ |
-| `:status=504` | **Có** | Gateway timeout upstream |
-| HTTP/2 `WINDOW_UPDATE` | **Không** | Tăng DATA flow-control window |
-| HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` | **Không** | Giới hạn concurrent streams |
-| HTTP/2 `RST_STREAM` | **Không tự có status** | Stream bị reset/hủy, có thể chưa có HTTP response |
-| QUIC `MAX_STREAM_DATA`/`MAX_DATA` | **Không** | Tăng data limits |
-| QUIC `MAX_STREAMS` | **Không** | Tăng stream-initiation credits |
-| QUIC `STREAMS_BLOCKED` | **Không** | Sender báo chặn mở streams |
-| HTTP/3 QPACK blocked field section | **Không** | Decoder chờ dynamic entry |
-| QUIC `CONNECTION_CLOSE` | **Không tự có status** | Transport connection bị đóng |
-| TCP reset/TLS handshake failure | **Không tự có status** | Network/security failure |
+| `:status=200` with complete body | **Yes** | HTTP success per response |
+| `:status=429` | **Yes** | Quota/rate limit per API policy |
+| `:status=503` | **Yes** | Server/gateway temporarily unavailable |
+| `:status=504` | **Yes** | Gateway upstream timeout |
+| HTTP/2 `WINDOW_UPDATE` | **No** | Increases DATA flow-control window |
+| HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` | **No** | Concurrent stream limit |
+| HTTP/2 `RST_STREAM` | **No automatic status** | Stream reset/aborted; may lack HTTP response |
+| QUIC `MAX_STREAM_DATA`/`MAX_DATA` | **No** | Increases data limits |
+| QUIC `MAX_STREAMS` | **No** | Increases stream-initiation credits |
+| QUIC `STREAMS_BLOCKED` | **No** | Sender reports stream-open blocked |
+| HTTP/3 QPACK blocked field section | **No** | Decoder awaits dynamic entry |
+| QUIC `CONNECTION_CLOSE` | **No automatic status** | Transport connection closed |
+| TCP reset / TLS handshake failure | **No automatic status** | Network/security failure |
 
-Nếu client hiển thị `status=0` trong SDK khi network lỗi, đó là **quy ước của SDK**, không phải HTTP status code chuẩn.
+If a client reports `status=0` in an SDK on network errors, that is an **SDK convention**, not a standard HTTP status code.
 
-### 25.1. Có :status=200 chưa bảo đảm body hoàn chỉnh
+### 25.1. Seeing :status=200 Does Not Guarantee a Complete Body
 
-Client có thể nhận response HEADERS `:status=200`, sau đó data flow đứng do window cạn rồi stream bị reset hoặc connection đóng trước khi body đủ.
+A client can receive response HEADERS `:status=200`, stall due to an exhausted window, and then hit a stream reset or connection close before the full body arrives.
 
-Để kết luận response hoàn chỉnh, cần kiểm tra:
+To conclude a response is complete, check:
 
-- HTTP/2 đã kết thúc response bằng `END_STREAM` hợp lệ?
-- HTTP/3 đã kết thúc chiều response bằng QUIC FIN hợp lệ?
-- Body bytes có khớp `Content-Length` nếu field này được gửi và áp dụng?
-- Ứng dụng đã parse/validate representation tới cuối?
-- Có checksum/integrity requirements riêng không?
+- Did HTTP/2 end the response with a valid `END_STREAM`?
+- Did HTTP/3 end the response direction with a valid QUIC FIN?
+- Do body bytes match `Content-Length` if present and applicable?
+- Did the application parse/validate the representation through the end?
+- Are checksums/integrity requirements satisfied?
 
-Một HTTP status thành công **không tự cứu body bị cắt nửa chừng**.
+A successful HTTP status **cannot rescue a mid-transfer truncated body**.
 
-### 25.2. Lỗi nghiêm trọng khi vượt window
+### 25.2. Severe Errors When Exceeding Windows
 
-Sender gửi vượt hạn mức flow-control có thể tạo **protocol error**:
+A sender violating flow-control limits can trigger a **protocol error**:
 
-- HTTP/2 có thể báo `FLOW_CONTROL_ERROR` theo phạm vi phù hợp.
-- QUIC có `FLOW_CONTROL_ERROR` ở transport khi peer vượt data limits.
-- QUIC vượt stream count limit có thể tạo `STREAM_LIMIT_ERROR` theo quy tắc.
-- HTTP/3 malformed frame/message có thể tạo H3 protocol error riêng.
+- HTTP/2 can report `FLOW_CONTROL_ERROR` at the applicable scope.
+- QUIC defines transport `FLOW_CONTROL_ERROR` when a peer exceeds data limits.
+- QUIC exceeding stream-count limits can trigger `STREAM_LIMIT_ERROR` per rules.
+- HTTP/3 malformed frames/messages can trigger dedicated H3 protocol errors.
 
-**Đừng đồng nhất error code giao thức với HTTP `500`.** Có thể không có HTTP response body/status nào nếu decoder/transport từ chối trước khi ứng dụng nhận request.
+**Do not equate protocol error codes with HTTP `500`.** There may be no HTTP response status/body if the decoder/transport rejects before reaching the application.
 
-## 26. Timeout, cancellation và graceful shutdown
+## 26. Timeouts, Cancellation, and Graceful Shutdown
 
-Một request có thể bị chờ **slot**, **window**, **network** hoặc **backend**. Timeout phải được hiểu theo đúng phạm vi:
+A request can wait on a **slot**, **window**, **network**, or **backend**. Timeouts must be understood at their exact scope:
 
-| Timer/deadline | Phạm vi | Khi hết hạn |
+| Timer/Deadline | Scope | When Expired |
 | --- | --- | --- |
-| HTTP client total request deadline | Một request | Cancel/fail request; side effect có thể đã xảy ra |
-| Pool-acquire timeout | Client/gateway | Request có thể chưa được gửi |
-| Connect/TLS/QUIC handshake timeout | Connection setup | Chưa chắc HTTP request tới endpoint |
-| Idle timeout | Connection/transport | Connection có thể đóng khi thiếu hoạt động hợp lệ |
-| Upstream response timeout | Gateway tới origin | Gateway có thể tạo `504` |
-| Server handler deadline | Business processing | Handler hủy/timeout theo policy |
-| Flow-control progress timeout | Stack/application policy | Có thể reset stream/connection theo tình huống |
-| QPACK blocked/decode timeout | HTTP/3 stack policy | Có thể gây error/cancel, không mặc định `504` |
+| HTTP client total request deadline | One request | Cancels/fails request; side effects may have happened |
+| Pool-acquire timeout | Client/gateway | Request may not have been sent yet |
+| Connect/TLS/QUIC handshake timeout | Connection setup | HTTP request unlikely to have reached endpoint |
+| Idle timeout | Connection/transport | Connection may close when lacking valid activity |
+| Upstream response timeout | Gateway to origin | Gateway may generate `504` |
+| Server handler deadline | Business processing | Handler aborts/times out per policy |
+| Flow-control progress timeout | Stack/application policy | May reset stream/connection depending on scenario |
+| QPACK blocked/decode timeout | HTTP/3 stack policy | May error/cancel; not `504` by default |
 
-### 26.1. Cancel phải giải phóng resource
+### 26.1. Cancellation Must Release Resources
 
-Khi người dùng đóng màn hình tải báo cáo, client có thể hủy request:
+When a user closes a screen loading a report, the client can cancel the request:
 
-- HTTP/2 có `RST_STREAM` phù hợp.
-- QUIC/HTTP/3 có `RESET_STREAM`/`STOP_SENDING` tùy chiều và lý do.
-- Application cần hủy/giải phóng file reader, DB cursor, subscription và buffers.
-- Không nên giữ stream open vô hạn chỉ vì request đã được ứng dụng “không quan tâm”.
+- HTTP/2 sends appropriate `RST_STREAM`.
+- QUIC/HTTP/3 sends `RESET_STREAM`/`STOP_SENDING` depending on direction and reason.
+- The application must abort/release file readers, DB cursors, subscriptions, and buffers.
+- Never keep a stream open indefinitely once the application no longer cares about the result.
 
-### 26.2. RST_STREAM không nhất thiết đóng HTTP/2 connection
+### 26.2. RST_STREAM Need Not Close the HTTP/2 Connection
 
-Một stream reset có thể giải phóng nghiệp vụ/stream slot, nhưng connection vẫn tiếp tục phục vụ streams khác. Tương tự, QUIC stream reset không đồng nghĩa QUIC connection phải đóng.
+A stream reset frees business/stream slots while the connection continues serving other streams. Likewise, a QUIC stream reset does not mean the QUIC connection must close.
 
-`GOAWAY` ở HTTP/2 hoặc HTTP/3 là cơ chế **drain/graceful shutdown**, khác `503` và không tự trả HTTP status cho mọi request đang chạy.
+`GOAWAY` in HTTP/2 or HTTP/3 is a **drain/graceful shutdown** mechanism, different from `503` and not returning an HTTP status for every running request.
 
-### 26.3. Nhận DATA sau reset vẫn phải tính đúng
+### 26.3. Receiving DATA After Reset Still Requires Accounting
 
-Khi HTTP/2 stream bị reset, các DATA frames **đã nằm trong đường truyền** vẫn có thể tới sau. Implementation phải tiếp tục xử lý accounting/connection state theo quy tắc; không đơn giản “restore toàn bộ window” một cách làm sai dữ liệu in flight.
+When an HTTP/2 stream resets, DATA frames **already in flight** can still arrive afterward. Implementations must keep updating connection-level flow accounting per rules; never blindly "restore the entire window" in ways that desynchronize in-flight counts.
 
-Đó là lý do việc tự triển khai raw HTTP/2 framing/flow control mà thiếu state machine có thể dẫn tới lỗi connection.
+That is why hand-rolling raw HTTP/2 framing/flow control without a complete state machine risks breaking the connection.
 
-## 27. Retry: đừng dùng timeout làm bằng chứng request chưa xử lý
+## 27. Retries: Do Not Treat Timeouts as Proof a Request Was Unprocessed
 
-Một `POST /v1/orders` có thể đã được origin commit trước khi client nhận response, nhưng client timeout do flow-control stall, gateway queue hoặc network reset.
+A `POST /v1/orders` may have committed at the origin before the response arrived, while the client timed out due to a flow-control stall, gateway queue, or network reset.
 
 ```mermaid
 sequenceDiagram
@@ -1085,44 +1069,44 @@ sequenceDiagram
     C->>G: POST /v1/orders
     G->>O: Forward POST
     O->>D: COMMIT order #123
-    D-->>O: Ghi thành công
-    Note over C,G: Response tới client bị chậm/mất
+    D-->>O: Write succeeded
+    Note over C,G: Response to client delayed/lost
     O-->>G: 201 Created + Location
-    Note over C: Không biết chắc operation đã commit
+    Note over C: Uncertain whether operation committed
 ```
 
-Nếu client retry `POST` ngay, có thể tạo **đơn trùng**.
+If the client retries `POST` immediately, it can create a **duplicate order**.
 
-### 27.1. Bảng retry theo method
+### 27.1. Retry Table by Method
 
-| Method | Ngữ nghĩa HTTP | Retry sau timeout/stream reset |
+| Method | HTTP Semantics | Retry After Timeout/Stream Reset |
 | --- | --- | --- |
-| `GET`, `HEAD` | Safe/idempotent | Có thể retry có giới hạn nếu endpoint đúng semantics |
-| `PUT` | Idempotent theo intended effect | Xét conditional request/ETag và side effects |
-| `DELETE` | Idempotent theo intended effect | Status lần sau có thể khác; kiểm tra contract |
-| `POST` | Không idempotent mặc định | Cần idempotency key được server hỗ trợ hoặc đối soát |
-| `PATCH` | Không idempotent mặc định | Tùy patch semantics và business contract |
+| `GET`, `HEAD` | Safe/idempotent | Can retry with limits if endpoint follows semantics |
+| `PUT` | Idempotent in intended effect | Check conditional requests/ETag and side effects |
+| `DELETE` | Idempotent in intended effect | Next attempt's status may differ; check contract |
+| `POST` | Not idempotent by default | Requires server-supported idempotency key or reconciliation |
+| `PATCH` | Not idempotent by default | Depends on patch semantics and business contract |
 
-`Idempotency-Key` là **HTTP header field theo hợp đồng ứng dụng**, không phải HTTP/2 WINDOW_UPDATE, QUIC MAX_STREAMS hay giải pháp tự động của protocol.
+`Idempotency-Key` is an **application-contract HTTP header field**, not an HTTP/2 WINDOW_UPDATE, QUIC MAX_STREAMS, or automatic protocol solution.
 
-### 27.2. Cần deadline và retry budget
+### 27.2. Enforce Deadlines and Retry Budgets
 
-- Giới hạn số attempts.
-- Total deadline thay vì vô hạn retry.
-- Exponential backoff và jitter phù hợp.
-- Không để client, gateway và service đều retry một cách nhân bội.
-- Ghi correlation ID/idempotency key an toàn, không lộ credentials.
-- Với thao tác ghi, ưu tiên **đối soát trạng thái** nếu không rõ kết quả.
+- Limit retry attempts.
+- Use a total deadline instead of infinite retries.
+- Apply exponential backoff and jitter.
+- Prevent client, gateway, and services from multiplying retries simultaneously.
+- Log correlation IDs/idempotency keys safely without exposing credentials.
+- For writes, prefer **reconciling state** when outcomes are unknown.
 
-**Thay đổi flow-control window không thay đổi tính idempotent của POST.**
+**Changing flow-control windows does not make POST idempotent.**
 
-## 28. Java 17 HttpClient: quan sát HTTP/2 và đọc body đúng cách
+## 28. Java 17 HttpClient: Observing HTTP/2 and Reading Bodies Properly
 
-JDK 17 `java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2. Nó **không cung cấp HTTP/3 trong API chuẩn JDK 17**. HTTP/2 framing, HPACK, windows và stream IDs do HTTP stack quản lý, không đặt thủ công từ `HttpRequest.header`.
+JDK 17's `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2. It **does not provide HTTP/3 in the standard JDK 17 API**. HTTP/2 framing, HPACK, windows, and stream IDs are managed by the HTTP stack, never configured manually via `HttpRequest.header`.
 
-Hostname `api.example.test` trong code là **minh họa**; khi thực hành, dùng endpoint HTTPS thật mà bạn có quyền kiểm thử.
+Hostname `api.example.test` in code is **illustrative**; when practicing, use a real HTTPS endpoint you are permitted to test.
 
-### 28.1. Ưu tiên HTTP/2 và quan sát negotiated version
+### 28.1. Preferring HTTP/2 and Observing Negotiated Version
 
 ```java
 import java.io.IOException;
@@ -1165,16 +1149,16 @@ public final class H2VersionProbe {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-1. `Version.HTTP_2` là version mong muốn/ưu tiên, **không đảm bảo** peer đã chọn HTTP/2.
-2. `response.version()` cho biết version Java client sử dụng **ở chặng client**, không phải upstream gateway→origin.
-3. `response.statusCode()` là HTTP status, **không cho biết stream window còn bao nhiêu**.
-4. `BodyHandlers.ofString()` tiện cho body nhỏ; với response lớn cần streaming/bounded memory.
-5. Không thêm custom `WINDOW_UPDATE` vào headers; đây là **control frame** do library quản lý.
-6. Không dùng `Host` giả để vượt chính sách authority/TLS; sử dụng URI hợp lệ và cấu hình client phù hợp.
+1. `Version.HTTP_2` is the desired/preferred version, **not a guarantee** the peer selected HTTP/2.
+2. `response.version()` shows the version the Java client used **on the client hop**, not upstream gateway→origin.
+3. `response.statusCode()` is the HTTP status, **not how much stream window remains**.
+4. `BodyHandlers.ofString()` is convenient for small bodies; large responses need streaming/bounded memory.
+5. Never add custom `WINDOW_UPDATE` to headers; that is a **control frame** managed by the library.
+6. Never spoof `Host` to bypass authority/TLS policies; use valid URIs and proper client configuration.
 
-### 28.2. Đọc response bằng InputStream để tránh gom body vào RAM
+### 28.2. Reading Responses via InputStream to Avoid Buffering Everything in RAM
 
 ```java
 import java.io.IOException;
@@ -1206,15 +1190,15 @@ public final class StreamingBodyClient {
 
         System.out.println(res.version() + " " + res.statusCode());
 
-        // Đọc body theo lô; không tạo String/file khổng lồ trong memory.
+        // Read body in batches; avoid building giant String/file in memory.
         try (InputStream in = res.body()) {
             byte[] buf = new byte[8192];
             long totalBytes = 0;
             int n;
             while ((n = in.read(buf)) != -1) {
                 totalBytes += n;
-                // Production: ghi ra file/consumer có backpressure,
-                // checksum/validate và giới hạn kích thước phù hợp.
+                // Production: write to file/backpressured consumer,
+                // checksum/validate, and enforce size limits.
             }
             System.out.println("Received body bytes=" + totalBytes);
         }
@@ -1222,13 +1206,13 @@ public final class StreamingBodyClient {
 }
 ```
 
-**Bài học về flow control:** consumer đọc body theo từng lô, thay vì giữ toàn bộ representation trong RAM. HTTP stack có thể gắn tiến độ đọc với backpressure/window updates tùy implementation. **Không suy chính xác mỗi lần `read(8192)` sẽ sinh một `WINDOW_UPDATE(+8192)`**; thư viện có batching/buffer policy.
+**Flow-control lesson:** the consumer reads the body in batches instead of holding the full representation in RAM. The HTTP stack can tie reading progress to backpressure/window updates depending on implementation. **Do not assume every `read(8192)` emits an exact `WINDOW_UPDATE(+8192)`**; libraries apply batching/buffering policies.
 
-Nếu không cần body nữa, **đóng/cancel đúng cách** để giải phóng tài nguyên. Đọc chậm có thể là hành vi mong muốn, nhưng phải hiểu nó ảnh hưởng stream/connection capacity.
+When you no longer need the body, **close/cancel properly** to free resources. Reading slowly can be intentional, yet understand how it affects stream/connection capacity.
 
-### 28.3. Bounded application concurrency bằng Semaphore
+### 28.3. Bounding Application Concurrency with a Semaphore
 
-Đoạn code sau giới hạn **4 HTTP requests đang được thực hiện** bởi ứng dụng, độc lập với HTTP/2 SETTINGS của server.
+This snippet caps **4 in-flight HTTP requests** in the application, independent of the server's HTTP/2 SETTINGS.
 
 ```java
 import java.io.IOException;
@@ -1306,29 +1290,29 @@ public final class BoundedRequestsDemo {
 }
 ```
 
-Diễn giải quan trọng:
+Key explanations:
 
-- `Semaphore(4)` giới hạn số tasks đã qua cổng **ứng dụng**, **không thay** `SETTINGS_MAX_CONCURRENT_STREAMS` của server.
-- `workers` là thread pool local; task chờ semaphore **chưa gọi `client.send`**, nên request ấy có thể chưa đi ra mạng.
-- `HttpClient` có thể chọn một hoặc nhiều connections; không chứng minh 4 requests chắc chắn cùng H2 connection.
-- `BodyHandlers.ofString()` dành cho **body nhỏ** trong demo; với response lớn dùng streaming hoặc file handler.
-- `CompletableFuture.allOf` chỉ chờ tổng kết; **thứ tự in sau khi chờ không phải thứ tự hoàn tất trên wire**.
-- Production cần thiết kế cancellation, tổng deadline, error collection, metrics và bounded queues chi tiết hơn.
+- `Semaphore(4)` caps tasks past the **application** gate; it **does not replace** the server's `SETTINGS_MAX_CONCURRENT_STREAMS`.
+- `workers` is a local thread pool; tasks awaiting the semaphore **have not called `client.send` yet**, so those requests have not hit the network.
+- `HttpClient` may use one or more connections; it does not prove all 4 requests share one H2 connection.
+- `BodyHandlers.ofString()` is for **small bodies** in demos; use streaming or file handlers for large responses.
+- `CompletableFuture.allOf` only waits for completion; **the print order afterward is not wire completion order**.
+- Production code needs thorough cancellation, overall deadlines, error collection, metrics, and bounded queues.
 
-### 28.4. Có thể thay Semaphore bằng HTTP/2 SETTINGS không?
+### 28.4. Can a Semaphore Be Replaced by HTTP/2 SETTINGS?
 
-Không. Hai giới hạn khác phạm vi:
+No. The two limits have different scopes:
 
-- **Client Semaphore:** policy ứng dụng, có thể áp tổng requests tới nhiều origins, DB và service.
-- **H2 SETTINGS:** limit của một peer trên **một HTTP/2 connection**, do endpoint quảng bá.
-- **Server capacity:** pool/worker/DB limits riêng.
-- **HTTP rate limiter:** quota theo identity/API key/tenant.
+- **Client Semaphore:** application policy, applicable across multiple origins, DBs, and services.
+- **H2 SETTINGS:** one peer's limit on **a single HTTP/2 connection**, advertised by the endpoint.
+- **Server capacity:** separate pool/worker/DB limits.
+- **HTTP rate limiter:** quotas per identity/API key/tenant.
 
-Có thể cần **cả bốn** để hệ thống vững.
+You may need **all four** for a resilient system.
 
-## 29. Server Spring Boot: trả body streaming nhưng vẫn cần backpressure
+## 29. Spring Boot Server: Streaming Bodies Still Require Backpressure
 
-Một controller Spring MVC có thể stream response theo API thích hợp. Ví dụ khái niệm với `StreamingResponseBody`:
+A Spring MVC controller can stream responses via appropriate APIs. Conceptual example using `StreamingResponseBody`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1347,10 +1331,10 @@ class StreamingReportController {
             byte[] part = "row,value\n".getBytes(StandardCharsets.UTF_8);
 
             for (int i = 0; i < 100; i++) {
-                // Không tạo toàn bộ body trước khi bắt đầu gửi.
+                // Do not build the whole body before starting to send.
                 output.write(part);
-                // Production: áp cancellation, timeouts, auth, file/DB
-                // streaming và policy flush/backpressure phù hợp.
+                // Production: apply cancellation, timeouts, auth, file/DB
+                // streaming, and proper flush/backpressure policies.
             }
         };
 
@@ -1361,36 +1345,36 @@ class StreamingReportController {
 }
 ```
 
-**Điều cần hiểu:**
+**Things to understand:**
 
-1. Controller làm việc với **HTTP semantics**; HTTP runtime/connector lo HTTP/1.1/2 framing và flow control.
-2. `StreamingResponseBody` là mô hình ghi body qua output stream, không tự bảo đảm non-blocking end-to-end ở mọi deployment.
-3. Cần cấu hình **async executor**, servlet/container capacity và timeout phù hợp; không mặc định thread pool vô hạn.
-4. Nếu reverse proxy phục vụ HTTP/3 rồi forward HTTP/2 hoặc HTTP/1.1, backpressure phải được truyền qua các chặng theo thiết kế.
-5. Để lab flow control đúng, cần HTTP/2-capable endpoint/proxy và metrics thực; annotation/controller **không tự bật H2 hoặc H3**.
-6. Trong production phải validate và phân quyền request; ví dụ tập trung streaming mechanics, không phải một report API hoàn chỉnh.
+1. The controller handles **HTTP semantics**; the HTTP runtime/connector handles HTTP/1.1/2 framing and flow control.
+2. `StreamingResponseBody` writes via an output stream, not guaranteeing end-to-end non-blocking behavior across all deployments.
+3. Configure an **async executor**, servlet/container capacity, and timeouts properly; never assume unbounded thread pools.
+4. If a reverse proxy serves HTTP/3 and forwards HTTP/2 or HTTP/1.1, backpressure must be propagated across hops by design.
+5. To lab-test flow control properly, you need a real HTTP/2-capable endpoint/proxy and metrics; controller annotations **do not enable H2 or H3**.
+6. Production must validate and authorize requests; this snippet focuses on streaming mechanics, not a complete report API.
 
-## 30. curl: kiểm tra version và concurrency thực tế
+## 30. curl: Checking Actual Version and Concurrency
 
-### 30.1. Kiểm tra khả năng công cụ
+### 30.1. Check Tool Capabilities
 
 ```bash
 curl --version
 ```
 
-Xem danh sách Features có `HTTP2`/`HTTP3` (nếu cần). Nếu binary thiếu HTTP/3/QUIC, `--http3` có thể báo lỗi **do công cụ**, không đủ chứng minh server không hỗ trợ.
+Check Features for `HTTP2`/`HTTP3` (as needed). If the binary lacks HTTP/3/QUIC, a `--http3` error is a **tool error**, insufficient to prove the server lacks support.
 
-### 30.2. Xác minh protocol trên chặng client
+### 30.2. Verify Protocol on the Client Hop
 
 ```bash
-# Thay URL minh họa bằng HTTPS endpoint có thật, được phép kiểm thử.
+# Replace illustrative URL with a real HTTPS endpoint you are allowed to test.
 curl --verbose --http1.1 \
   'https://api.example.test/v1/products/42'
 
 curl --verbose --http2 \
   'https://api.example.test/v1/products/42'
 
-# Chỉ khi curl build hỗ trợ HTTP3/QUIC:
+# Only when curl build supports HTTP3/QUIC:
 curl --verbose --http3 \
   'https://api.example.test/v1/products/42'
 
@@ -1399,21 +1383,21 @@ curl --silent --show-error --output /dev/null \
   --http2 'https://api.example.test/v1/products/42'
 ```
 
-`--http2` thể hiện mong muốn thương lượng HTTP/2 trên chặng phù hợp; cần xem **`%{http_version}` hoặc verbose logs** để biết kết quả thật. HTTP/3 curl cũng có fallback policy tùy tùy chọn/stack.
+`--http2` expresses intent to negotiate HTTP/2 on the matching hop; inspect **`%{http_version}` or verbose logs** for actual results. HTTP/3 curl also follows fallback policies per option/stack.
 
-### 30.3. Gửi nhiều URLs song song
+### 30.3. Sending Multiple URLs in Parallel
 
 ```bash
-# Curl có --parallel ở các bản hiện đại.
-# Hai URLs chỉ minh họa; thay endpoint thật.
+# Curl has --parallel in modern versions.
+# Two URLs are illustrative; replace with real endpoints.
 curl --parallel --parallel-max 2 --http2 \
   --output /dev/null 'https://api.example.test/v1/products/42' \
   --output /dev/null 'https://api.example.test/v1/products/43'
 ```
 
-Câu lệnh có thể thực hiện concurrent transfers **nếu client/endpoint hỗ trợ**, nhưng **không tự chứng minh cả hai đi trên cùng H2 connection** hay nhìn thấy chính xác window/stream IDs. Kiểm tra verbose/trace và server HTTP/2 metrics để xác nhận.
+This command can perform concurrent transfers **if client/endpoint support it**, yet **does not prove both shared the same H2 connection** or reveal exact window/stream IDs. Check verbose/trace output and server HTTP/2 metrics to confirm.
 
-### 30.4. Các mốc thời gian của curl
+### 30.4. curl Timing Milestones
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -1421,74 +1405,74 @@ curl --silent --show-error --output /dev/null \
   --http2 'https://api.example.test/v1/reports/7'
 ```
 
-Những mốc DNS/connect/TLS/TTFB/total **không đủ để quy một request chậm cho flow control**. Cần logs/metrics cho stream windows, active streams, pool queue, server processing, cache HIT/MISS và transport loss.
+DNS/connect/TLS/TTFB/total timestamps **are insufficient to blame a slow request on flow control**. You need metrics/logs for stream windows, active streams, pool queues, server processing, cache HIT/MISS, and transport loss.
 
-### 30.5. Đừng lộ token trong debug
+### 30.5. Never Expose Tokens in Debugging
 
-`curl --verbose`/trace có thể in Authorization, cookies và query string. Hãy dùng dữ liệu giả cho lab hoặc che secret trước khi chia sẻ. Không bật logs raw frames/headers chứa credentials trên production không có kiểm soát.
+`curl --verbose`/traces can print Authorization, cookies, and query strings. Use dummy data for labs or redact secrets before sharing. Never turn on raw frame/header logging containing credentials in production without strict controls.
 
-## 31. Browser DevTools: “Queued” và “Stalled” chưa nói rõ nguyên nhân
+## 31. Browser DevTools: "Queued" and "Stalled" Do Not Pinpoint the Cause
 
-Browser Network panel có thể hiển thị:
+The browser Network panel may show:
 
-- **Protocol:** `h2`, `h3` hoặc `http/1.1`.
-- **Queued/Stalled:** client scheduling, connection/stream slot hoặc điều kiện khác.
-- **Waiting (TTFB):** chờ response headers/byte đầu, gồm cả network và backend.
-- **Content download:** đọc body, có thể kéo dài vì flow, congestion, body size.
-- **Transferred size:** có thể phản ánh cache/compression.
-- **Initiator:** request có thực sự được tạo đồng thời hay JS await tuần tự.
-- **Cache/Service Worker:** request có đi tới network hay không.
+- **Protocol:** `h2`, `h3`, or `http/1.1`.
+- **Queued/Stalled:** client scheduling, connection/stream slots, or other conditions.
+- **Waiting (TTFB):** waiting for response headers/first byte, including network and backend.
+- **Content download:** reading body, potentially lengthened by flow, congestion, or body size.
+- **Transferred size:** may reflect cache/compression.
+- **Initiator:** whether requests started concurrently or awaited sequentially in JS.
+- **Cache/Service Worker:** whether the request hit the network.
 
-Không suy **`Stalled = SETTINGS_MAX_CONCURRENT_STREAMS`** hoặc **`TTFB dài = MAX_DATA cạn`**. Đây chỉ là **gợi ý chẩn đoán**.
+Never infer **`Stalled = SETTINGS_MAX_CONCURRENT_STREAMS`** or **`long TTFB = MAX_DATA exhausted`**. These are only **diagnostic clues**.
 
-### 31.1. Hãy hỏi request đã gửi HEADERS chưa
+### 31.1. Ask Whether the Request Has Sent HEADERS Yet
 
-Nếu client queue vì stream slots:
+If the client queues due to stream slots:
 
-- Request có thể **chưa có stream ID**.
-- CDN/origin có thể **chưa thấy request**.
-- Không có HTTP `429`, `503` hoặc handler trace.
-- Thời gian chờ nằm ở **client-side queue**.
+- The request might **not yet have a stream ID**.
+- The CDN/origin might **not have seen the request**.
+- There is no HTTP `429`, `503`, or handler trace.
+- Wait time sits in the **client-side queue**.
 
-Nếu request đã có stream ID và HEADERS được nhận, nhưng response body dừng:
+If the request already has a stream ID and HEADERS arrived, yet the response body pauses:
 
-- Kiểm tra DATA flow-control windows.
-- Kiểm tra TCP/QUIC loss/congestion.
-- Kiểm tra body consumer/backpressure.
-- Kiểm tra upstream response/body production.
+- Check DATA flow-control windows.
+- Check TCP/QUIC loss/congestion.
+- Check body consumer/backpressure.
+- Check upstream response/body production.
 
-Đây là hai hướng điều tra khác nhau.
+These are two separate investigation paths.
 
-## 32. Observability: các chỉ số nên có
+## 32. Observability: Metrics Worth Having
 
-| Lớp | Metric/log hữu ích | Dấu hiệu cần xem |
+| Layer | Useful Metric/Log | Clues to Look For |
 | --- | --- | --- |
-| HTTP client | Requests created/queued/sent, active streams | Đợi slot hay đã gửi? |
-| H2 connection | Peer `SETTINGS_MAX_CONCURRENT_STREAMS`, active streams | Đạt concurrency limit chưa? |
-| H2 flow | Stream/connection send window, `WINDOW_UPDATE` | Window về 0 lâu không? |
-| H2 frames | DATA bytes, END_STREAM, RST_STREAM | Body hoàn chỉnh hay reset? |
-| TCP | RTT, retransmissions, receive/congestion window | Transport loss/HOL hay nghẽn? |
-| H3/QUIC streams | `MAX_STREAMS` bidi/uni, active/started counts | Thiếu stream-opening credit? |
-| H3/QUIC flow | `MAX_STREAM_DATA`, `MAX_DATA`, blocked notifications | Credit trên stream/connection còn không? |
+| HTTP client | Requests created/queued/sent, active streams | Waiting for slot or already sent? |
+| H2 connection | Peer `SETTINGS_MAX_CONCURRENT_STREAMS`, active streams | Hit concurrency limit? |
+| H2 flow | Stream/connection send window, `WINDOW_UPDATE` | Window at 0 for long? |
+| H2 frames | DATA bytes, END_STREAM, RST_STREAM | Body complete or reset? |
+| TCP | RTT, retransmissions, receive/congestion window | Transport loss/HOL or congestion? |
+| H3/QUIC streams | `MAX_STREAMS` bidi/uni, active/started counts | Out of stream-opening credit? |
+| H3/QUIC flow | `MAX_STREAM_DATA`, `MAX_DATA`, blocked notifications | Any credit left on stream/connection? |
 | QUIC network | Packet loss, RTT, bytes-in-flight | Shared congestion? |
-| QPACK | Blocked-stream count, insert/ack progress | HEADERS chờ dynamic entry? |
-| Client consumption | Bytes read, body close/cancel, buffer size | Receiver có thực sự tiêu thụ dữ liệu? |
-| CDN/gateway | Cache status, pool waits, upstream durations | Có tới origin? |
-| Origin | Handler queue time, processing duration, response bytes | Business chậm hay network? |
-| DB | Pool wait, lock wait, query duration | Nút thắt backend? |
-| Error/retry | HTTP status vs stream/connection error, attempts | Có retry amplification hay duplicate? |
+| QPACK | Blocked-stream count, insert/ack progress | HEADERS waiting for dynamic entry? |
+| Client consumption | Bytes read, body close/cancel, buffer size | Is receiver actually consuming data? |
+| CDN/gateway | Cache status, pool waits, upstream durations | Did it reach origin? |
+| Origin | Handler queue time, processing duration, response bytes | Business slow or never received? |
+| DB | Pool wait, lock wait, query duration | Backend bottleneck? |
+| Error/retry | HTTP status vs stream/connection error, attempts | Retry amplification or duplicates? |
 
-### 32.1. Ví dụ trace tách các khoảng thời gian
+### 32.1. Example Trace Separating Intervals
 
 ```text
-Tất cả mốc đều minh họa:
+All timestamps illustrative:
 
 Client:
   t=0 ms     Request B created
   t=100 ms   Request B assigned HTTP/2 stream 5
   t=105 ms   Request B HEADERS sent
   t=150 ms   Response B HEADERS :status=200
-  t=180 ms   Response B DATA đầu tiên
+  t=180 ms   Response B first DATA
   t=930 ms   Response B END_STREAM
 
 Server:
@@ -1499,13 +1483,13 @@ Server:
   t=900 ms   Last body bytes sent
 
 Flow/network:
-  t=160 ms   Connection window gần 0
+  t=160 ms   Connection window near 0
   t=880 ms   Connection WINDOW_UPDATE arrived
 ```
 
-Dữ liệu **phù hợp giả thuyết connection-level flow-control stall** từ t=160 đến 880 ms. Nhưng cần xác minh việc window cạn là do client đọc chậm, proxy buffering, không gửi WINDOW_UPDATE hay bug runtime; không chỉ nhìn một dòng log rồi quy kết.
+This data **supports a connection-level flow-control stall hypothesis** from t=160 to 880 ms. Yet you must verify whether the window emptied because of slow client reading, proxy buffering, unsent WINDOW_UPDATE, or a runtime bug; never jump to conclusions from one log line.
 
-### 32.2. Trace cũng phải biết khi không có request trên server
+### 32.2. Traces Must Also Show When No Request Hit the Server
 
 ```text
 Client:
@@ -1518,222 +1502,222 @@ Origin:
   handler done t=830
 ```
 
-Ở đây origin xử lý nhanh; phần chờ chủ yếu **trước khi request được gửi**. Tăng DB pool không phải cách sửa trực tiếp. Cần xem client queue, h2 peer concurrency setting và long-lived streams đang chiếm slot.
+Here the origin is fast; most wait occurred **before the request was sent**. Enlarging the DB pool is not the direct fix. Inspect client queues, h2 peer concurrency settings, and long-lived streams occupying slots.
 
-## 33. Một playbook chẩn đoán từng bước
+## 33. A Step-by-Step Diagnostic Playbook
 
-1. **Xác nhận symptom:** request bị queue trước khi gửi, stall giữa body hay timeout ở upstream?
-2. **Xác minh actual protocol:** browser/client ↔ CDN dùng h1/h2/h3 nào? Upstream có thể khác.
-3. **Xác định connection/stream:** request có stream ID chưa, thuộc connection nào?
-4. **Đếm concurrency:** active streams và peer SETTINGS/QUIC stream credits có chạm limit?
-5. **Đọc credit:** per-stream và connection flow-control windows/offset limits còn không?
-6. **Phân biệt chiều:** đang upload request hay download response?
-7. **Quan sát body reader:** application có đọc/đóng/cancel body đúng cách không?
-8. **Xem transport:** TCP retransmission/HOL, QUIC loss, RTT, congestion window.
-9. **Xem QPACK/HPACK:** HTTP/3 HEADERS có blocked dynamic reference không? HTTP/2 header parser có lỗi không?
-10. **Xem client/gateway pool:** request có chờ connection/thread/worker không?
-11. **Xem CDN/cache:** HIT/MISS/revalidation; origin có nhận request không?
-12. **Xem content negotiation:** response body có kích thước khác vì `Accept`/`Vary` không?
-13. **Xem HTTP status vs errors:** đã nhận `:status` thật hay chỉ stream/connection reset?
-14. **Xem transaction state:** POST/PATCH đã commit chưa trước khi retry?
-15. **Kiểm tra chính sách:** deadline, rate limits, backpressure, max body size và memory.
-16. **Đo lại sau thay đổi:** p50/p95/p99, throughput, error rate và buffer footprint.
+1. **Confirm symptom:** is the request queued before sending, stalled mid-body, or timing out upstream?
+2. **Verify actual protocol:** what do browser/client ↔ CDN use (h1/h2/h3)? Upstream may differ.
+3. **Identify connection/stream:** does the request have a stream ID yet, on which connection?
+4. **Count concurrency:** did active streams and peer SETTINGS/QUIC stream credits hit limits?
+5. **Check credits:** is there remaining per-stream and connection flow-control window/offset quota?
+6. **Check direction:** uploading a request or downloading a response?
+7. **Inspect body reader:** is the application reading/closing/canceling bodies properly?
+8. **Check transport:** TCP retransmissions/HOL, QUIC loss, RTT, congestion window.
+9. **Check QPACK/HPACK:** are HTTP/3 HEADERS blocked on dynamic references? Are there HTTP/2 header parser errors?
+10. **Check client/gateway pools:** is the request waiting on connections/threads/workers?
+11. **Check CDN/cache:** HIT/MISS/revalidation; did the origin even receive the request?
+12. **Check content negotiation:** did response body size change due to `Accept`/`Vary`?
+13. **Check HTTP status vs errors:** was a real `:status` received or only a stream/connection reset?
+14. **Check transaction state:** did POST/PATCH already commit before retrying?
+15. **Verify policies:** deadlines, rate limits, backpressure, max body size, and memory.
+16. **Re-measure after changes:** p50/p95/p99, throughput, error rate, and buffer footprint.
 
-### 33.1. Bảng phân loại triệu chứng
+### 33.1. Symptom Classification Table
 
-| Triệu chứng | Nghi vấn ban đầu | Không nên sửa ngay bằng |
+| Symptom | Initial Hypothesis | Do Not Immediately "Fix" By |
 | --- | --- | --- |
-| New GET không có stream ID trong 700 ms | Client queue/stream limit | Tăng flow window |
-| H2 stream open, DATA ngừng khi conn window=0 | Connection flow-control stall | Tăng concurrent stream count |
-| Một H2 stream window=0, các streams khác vẫn chạy | Per-stream flow control | Thay toàn bộ network protocol |
-| H2 nhiều streams đứng cùng packet loss | TCP transport HOL/congestion | Tăng `WINDOW_UPDATE` không có căn cứ |
-| H3 request chưa mở vì stream credit hết | `MAX_STREAMS`/pool | Tăng `MAX_DATA` |
-| H3 HEADERS tới nhưng chờ QPACK insert | Compression dependency | Tăng `MAX_STREAMS` |
-| H3 stream bytes chờ `MAX_STREAM_DATA` | Per-stream transport flow control | Nâng QPACK table size |
-| H3 stream đủ credit nhưng network chậm/loss | Congestion/path | Mở vô hạn streams |
-| Server xử lý nhanh, gateway chờ DB/upstream pool | Resource queue | Chỉ đổi h2 sang h3 |
-| HTTP `429` | Application quota | Tăng stream window |
-| HTTP `504` | Gateway upstream timeout | Kết luận lỗi QUIC luôn đúng |
-| Client nhận `200` rồi body truncated | Stream/transport failure | Coi request hoàn tất chỉ vì status |
+| New GET gets no stream ID for 700 ms | Client queue/stream limit | Increasing flow window |
+| H2 stream open, DATA stops when conn window=0 | Connection flow-control stall | Raising concurrent stream count |
+| One H2 stream window=0, other streams keep flowing | Per-stream flow control | Replacing entire network protocol |
+| Many H2 streams stall alongside packet loss | TCP transport HOL/congestion | Blindly raising `WINDOW_UPDATE` |
+| H3 request cannot open because stream credit empty | `MAX_STREAMS`/pool | Raising `MAX_DATA` |
+| H3 HEADERS arrived yet waits on QPACK insert | Compression dependency | Raising `MAX_STREAMS` |
+| H3 stream bytes wait on `MAX_STREAM_DATA` | Per-stream transport flow control | Raising QPACK table size |
+| H3 streams have credits yet network slow/lossy | Congestion/path | Opening unlimited streams |
+| Server fast, gateway waits on DB/upstream pool | Resource queue | Simply switching h2 to h3 |
+| HTTP `429` | Application quota | Increasing stream window |
+| HTTP `504` | Gateway upstream timeout | Concluding QUIC always causes it |
+| Client gets `200` then truncated body | Stream/transport failure | Treating request as complete from status alone |
 
-## 34. Cách điều chỉnh an toàn theo đúng nút thắt
+## 34. Tuning Safely Based on the True Bottleneck
 
-### 34.1. Khi thiếu HTTP/2 concurrent stream slots
+### 34.1. When Short on HTTP/2 Concurrent Stream Slots
 
-- Xem streams active quá lâu vì download/SSE/response body không được tiêu thụ.
-- Kiểm tra `SETTINGS_MAX_CONCURRENT_STREAMS` **peer thực quảng bá**.
-- Bounded application concurrency và request queuing để tránh overload.
-- Nếu phù hợp, điều chỉnh server/gateway limit, đo memory/CPU/latency sau đổi.
-- Cân nhắc chiến lược connection pool hợp lý nếu client/server hỗ trợ; không mở vô hạn.
-- Tách long-lived workloads với short-lived API khi có căn cứ capacity.
+- Check for streams active too long due to unconsumed downloads/SSE/response bodies.
+- Check `SETTINGS_MAX_CONCURRENT_STREAMS` **actually advertised by the peer**.
+- Bound application concurrency and request queueing to prevent overload.
+- If appropriate, tune server/gateway limits and measure memory/CPU/latency afterward.
+- Consider sensible connection pooling strategies if client/server support them; never open unbounded connections.
+- Separate long-lived workloads from short-lived APIs when backed by capacity data.
 
-### 34.2. Khi thiếu HTTP/2 DATA flow credit
+### 34.2. When Short on HTTP/2 DATA Flow Credit
 
-- Kiểm tra cả **stream window** và **connection window**.
-- Xác minh receiver thực sự tiêu thụ body.
-- Xem `WINDOW_UPDATE` có tới sender và được áp dụng đúng không.
-- Cân nhắc tuning window sizes/auto-tuning dựa trên BDP và memory budget.
-- Tránh producer ứng dụng tự gom toàn bộ body vào RAM.
-- Không bỏ flow control hoặc phát DATA vượt hạn mức.
+- Inspect both **stream window** and **connection window**.
+- Verify the receiver actually consumes the body.
+- Check whether `WINDOW_UPDATE` reaches the sender and is applied properly.
+- Consider tuning/auto-tuning window sizes based on BDP and memory budget.
+- Avoid application producers buffering entire bodies in RAM.
+- Never disable flow control or emit DATA past limits.
 
-### 34.3. Khi thiếu QUIC stream credits
+### 34.3. When Short on QUIC Stream Credits
 
-- Kiểm tra bidi/uni limits và số streams đã khởi tạo.
-- Xem peer có gửi `MAX_STREAMS` updates khi thích hợp.
-- Bảo đảm uni control/QPACK streams có capacity.
-- Kiểm tra client library queue/pool và cancellation.
-- Đừng tăng `MAX_DATA` chỉ vì stream opening bị chặn.
+- Check bidi/uni limits and initiated stream counts.
+- Verify the peer sends `MAX_STREAMS` updates when appropriate.
+- Ensure uni control/QPACK streams have capacity.
+- Inspect client library queues/pools and cancellation.
+- Never raise `MAX_DATA` just because stream opening is blocked.
 
-### 34.4. Khi QUIC DATA flow bị chặn
+### 34.4. When QUIC DATA Flow Is Blocked
 
-- Xem `MAX_STREAM_DATA` và `MAX_DATA` riêng.
-- Kiểm tra receiver consumption và stream offsets.
-- Quan sát `DATA_BLOCKED`/`STREAM_DATA_BLOCKED` signals nếu có.
-- Đo congestion/packet loss để phân biệt flow vs network.
-- Tuning transport parameters phù hợp với app buffer budgets.
-- Không coi retransmission cùng offsets là body mới phải tính quota lại như một upload khác.
+- Inspect `MAX_STREAM_DATA` and `MAX_DATA` separately.
+- Check receiver consumption and stream offsets.
+- Watch `DATA_BLOCKED`/`STREAM_DATA_BLOCKED` signals if available.
+- Measure congestion/packet loss to distinguish flow from network.
+- Tune transport parameters to match application buffer budgets.
+- Do not double-count retransmitted offsets as new upload bytes against quota.
 
-### 34.5. Khi backend queue mới là bottleneck
+### 34.5. When Backend Queues Are the Bottleneck
 
-- Đo server worker/DB pool wait.
-- Tối ưu query, index, N+1, lock contention.
-- Thêm caching/pagination đúng semantics.
-- Hạn chế concurrency ở nguồn; queue có giới hạn.
-- Dùng admission control/circuit breaker phù hợp, tránh retry storm.
-- Không nâng stream/flow limits trước khi biết backend có nhận thêm tải được không.
+- Measure server worker/DB pool wait times.
+- Optimize queries, indices, N+1 calls, and lock contention.
+- Add caching/pagination matching semantics.
+- Cap concurrency at the source; bound queues.
+- Use admission control/circuit breakers appropriately; prevent retry storms.
+- Never raise stream/flow limits before verifying the backend can handle extra load.
 
-## 35. Những ngộ nhận phổ biến
+## 35. Common Misconceptions
 
-- **“Multiplexing nghĩa là số stream vô hạn.”** Sai. Có limits từ giao thức và implementation.
-- **“Flow control và max concurrent streams là cùng một setting.”** Sai. Một cái tính bytes, một cái tính số streams.
-- **“Có 64 KiB stream window nghĩa là file không thể quá 64 KiB.”** Sai. WINDOW_UPDATE cho phép truyền tiếp.
-- **“`SETTINGS_INITIAL_WINDOW_SIZE` tăng connection window.”** Không tự động. Stream/connection window được điều chỉnh khác nhau.
-- **“`WINDOW_UPDATE` dùng để mở stream mới.”** Sai. Nó cấp DATA byte credit.
-- **“`SETTINGS_MAX_CONCURRENT_STREAMS` là requests/giây.”** Sai. Nó là concurrency budget của streams.
-- **“`SETTINGS_MAX_FRAME_SIZE` là response body size limit.”** Sai. Giới hạn frame payload.
-- **“HTTP/2 flow control áp cho HEADERS và DATA như nhau.”** Sai. HTTP/2 chỉ flow-control DATA frame payload.
-- **“HTTP/2 DATA padding không chiếm window.”** Sai. DATA payload bao gồm padding accounting.
-- **“HTTP/2 flow control thay TCP congestion control.”** Sai. Hai cơ chế cùng tồn tại.
-- **“TCP packet loss đồng nghĩa `WINDOW_UPDATE` bị lỗi.”** Không đủ bằng chứng.
-- **“Stream half-closed nghĩa là không thể còn chờ response.”** Sai. Chiều kia có thể còn hoạt động.
-- **“Đọc status code là đã giải phóng stream.”** Sai. Cần tiêu thụ/đóng/cancel body đúng.
-- **“Mỗi request HTTP/2 có một TCP socket.”** Sai. Nhiều streams chia sẻ connection.
-- **“HTTP/3 dùng `WINDOW_UPDATE` của HTTP/2.”** Sai. QUIC dùng `MAX_DATA`/`MAX_STREAM_DATA`.
-- **“QUIC flow control chỉ đếm HTTP/3 DATA body.”** Sai. Nó đếm QUIC STREAM data bytes, gồm HEADERS/control/QPACK streams.
-- **“QUIC MAX_STREAMS chính là active stream count bất biến.”** Sai. Nó cấp hạn mức số streams được khởi tạo, có thể tăng.
-- **“Stream ID 0 trong HTTP/3 dành cho connection control như HTTP/2.”** Sai. QUIC client bidi stream 0 là request stream hợp lệ.
-- **“Đóng QUIC stream cũ thì MAX_STREAMS tự tăng ngay.”** Sai. Cần peer quảng bá hạn mức mới phù hợp.
-- **“QUIC connection có đủ MAX_DATA nên không cần MAX_STREAM_DATA.”** Sai. Cả hai giới hạn cùng áp.
-- **“QPACK blocked HEADERS là hết connection window.”** Không nhất thiết. Chờ dynamic entry là nguyên nhân khác.
-- **“HTTP/3 bỏ congestion control vì chạy UDP.”** Sai. QUIC có congestion control.
-- **“Một window lớn luôn giảm p99.”** Sai. Có thể tăng memory/queueing và contention.
-- **“Browser ghi Stalled là server chắc chắn cạn stream slots.”** Không đủ bằng chứng; nhiều loại queue.
-- **“Có h3 ở browser nghĩa là origin cũng dùng h3.”** Sai. Proxy có thể chuyển h3→h2→h1.
-- **“HTTP `429` là flow-control frame.”** Sai. Đây là HTTP status theo quota policy.
-- **“HTTP `504` chứng minh WINDOW_UPDATE mất.”** Không. Nhiều nguyên nhân upstream timeout.
-- **“`RST_STREAM` tự tạo HTTP 500.”** Sai. Stream reset có thể không có HTTP response.
-- **“`:status=200` nghĩa là body đã đến đủ.”** Sai. Cần stream completion.
-- **“`gzip` và HPACK/QPACK là cùng nén body.”** Sai. Nén representation vs header compression.
-- **“Cache-Control tự tăng flow windows.”** Sai. Cache giảm workload nếu HIT, không thay protocol windows.
-- **“Retry POST sau timeout là an toàn vì HTTP/2/3 đáng tin cậy.”** Sai. Có thể đã commit.
-- **“Chỉ cần tăng concurrency là giải quyết backend chậm.”** Sai. Có thể làm queue nặng hơn.
-- **“Dùng Java `sendAsync` chứng minh tất cả requests ở một HTTP/2 connection.”** Sai. Cần xác minh actual connection/protocol.
+- **"Multiplexing means unlimited streams."** False. Protocol and implementation limits apply.
+- **"Flow control and max concurrent streams are the same setting."** False. One counts bytes; the other counts streams.
+- **"A 64 KiB stream window means files cannot exceed 64 KiB."** False. `WINDOW_UPDATE` lets transmission continue.
+- **"`SETTINGS_INITIAL_WINDOW_SIZE` increases the connection window."** Not automatically. Stream and connection windows are adjusted separately.
+- **"`WINDOW_UPDATE` is used to open a new stream."** False. It grants DATA byte credit.
+- **"`SETTINGS_MAX_CONCURRENT_STREAMS` is requests/second."** False. It is a stream concurrency budget.
+- **"`SETTINGS_MAX_FRAME_SIZE` is a response body size limit."** False. It caps single-frame payload.
+- **"HTTP/2 flow control applies to HEADERS and DATA equally."** False. HTTP/2 flow-controls DATA frame payloads only.
+- **"HTTP/2 DATA padding does not consume window."** False. DATA payload includes padding accounting.
+- **"HTTP/2 flow control replaces TCP congestion control."** False. Both coexist.
+- **"TCP packet loss proves `WINDOW_UPDATE` is broken."** Insufficient evidence.
+- **"Half-closed stream means it cannot be awaiting a response."** False. The other direction may still be open.
+- **"Reading the status code releases the stream."** False. Bodies must be consumed/closed/canceled properly.
+- **"Each HTTP/2 request has its own TCP socket."** False. Multiple streams share a connection.
+- **"HTTP/3 uses HTTP/2's `WINDOW_UPDATE`."** False. QUIC uses `MAX_DATA`/`MAX_STREAM_DATA`.
+- **"QUIC flow control counts only HTTP/3 DATA bodies."** False. It counts QUIC STREAM data bytes, including HEADERS/control/QPACK streams.
+- **"QUIC MAX_STREAMS is an immutable active stream count."** False. It grants cumulative stream-initiation quota that can grow.
+- **"Stream ID 0 in HTTP/3 is reserved for connection control like HTTP/2."** False. QUIC client bidi stream 0 is a valid request stream.
+- **"Closing an old QUIC stream automatically increments MAX_STREAMS immediately."** False. The peer must advertise a new limit.
+- **"A QUIC connection with enough MAX_DATA needs no MAX_STREAM_DATA."** False. Both limits apply together.
+- **"QPACK blocked HEADERS means connection window is empty."** Not necessarily. Waiting for dynamic entries is a different cause.
+- **"HTTP/3 skips congestion control because it runs on UDP."** False. QUIC enforces congestion control.
+- **"A huge window always lowers p99."** False. It can increase memory/queueing and contention.
+- **"Browser showing Stalled proves the server ran out of stream slots."** Insufficient evidence; many queue types exist.
+- **"Browser h3 means the origin also uses h3."** False. Proxies can convert h3→h2→h1.
+- **"HTTP `429` is a flow-control frame."** False. It is an HTTP quota-policy status.
+- **"HTTP `504` proves `WINDOW_UPDATE` was lost."** No. Many upstream timeout causes exist.
+- **"`RST_STREAM` automatically generates HTTP 500."** False. Stream resets may lack any HTTP response.
+- **"`:status=200` means the entire body arrived."** False. Stream completion is needed.
+- **"`gzip` and HPACK/QPACK both compress bodies."** False. Representation vs header compression.
+- **"`Cache-Control` automatically expands flow windows."** False. Caching cuts workload on HITs rather than altering protocol windows.
+- **"Retrying POST after timeout is safe because HTTP/2/3 are reliable."** False. It may have committed.
+- **"Simply raising concurrency fixes a slow backend."** False. It can worsen queueing.
+- **"Using Java `sendAsync` proves all requests used one HTTP/2 connection."** False. Actual connection/protocol must be verified.
 
-## 36. Bài tập tự kiểm tra
+## 36. Self-Check Exercises
 
-**Tình huống A.** Server h2 quảng bá `SETTINGS_MAX_CONCURRENT_STREAMS=2`, client đang có hai streams open. Connection-level window còn 1 MiB. Client muốn gửi GET thứ ba. Đang chạm giới hạn nào?
+**Scenario A.** An h2 server advertises `SETTINGS_MAX_CONCURRENT_STREAMS=2`, and the client has two open streams. The connection-level window still has 1 MiB. The client wants to send a third GET. Which limit is hit?
 
-**Tình huống B.** H2 có 2 streams open, `MAX_CONCURRENT_STREAMS=100`. Stream 1 window còn 20 KB, connection window = 0. Stream 1 có thể gửi tiếp DATA không?
+**Scenario B.** H2 has 2 open streams, `MAX_CONCURRENT_STREAMS=100`. Stream 1's window has 20 KB left, connection window = 0. Can stream 1 send more DATA?
 
-**Tình huống C.** H2 stream 3 window = 0, connection window còn 40 KB. `WINDOW_UPDATE stream 0 +60 KB` có đủ giúp stream 3 gửi DATA không?
+**Scenario C.** H2 stream 3 window = 0, connection window has 40 KB left. Is `WINDOW_UPDATE stream 0 +60 KB` enough to let stream 3 send DATA?
 
-**Tình huống D.** H2 server gửi `WINDOW_UPDATE` trên stream 3. Nó cấp thêm concurrency slot, connection credit hay stream-3 DATA credit?
+**Scenario D.** An H2 server sends `WINDOW_UPDATE` on stream 3. Does it grant another concurrency slot, connection credit, or stream-3 DATA credit?
 
-**Tình huống E.** H2 server tăng `SETTINGS_INITIAL_WINDOW_SIZE`. Connection window có tự tăng cùng số bytes không?
+**Scenario E.** An H2 server raises `SETTINGS_INITIAL_WINDOW_SIZE`. Does the connection window automatically increase by the same bytes?
 
-**Tình huống F.** Một HTTP/2 response 1 MB chia nhiều DATA frames, initial stream window 65.535 bytes. Có bị cấm truyền body lớn hơn 65.535 bytes không?
+**Scenario F.** A 1 MB HTTP/2 response spans multiple DATA frames with a 65,535-byte initial stream window. Is sending a body larger than 65,535 bytes forbidden?
 
-**Tình huống G.** Một HTTP/2 DATA frame có padding. Flow control chỉ đếm application JSON bytes hay toàn DATA payload?
+**Scenario G.** An HTTP/2 DATA frame includes padding. Does flow control count only application JSON bytes or the entire DATA payload?
 
-**Tình huống H.** Client đã nhận `:status=200` và chưa đọc body download lớn. Stream có nhất thiết đã được giải phóng chưa?
+**Scenario H.** A client received `:status=200` and has not yet read a large download body. Has the stream necessarily been released?
 
-**Tình huống I.** HTTP/2 client mở GET nhưng gửi `END_STREAM` ngay trên request HEADERS. Server vẫn đang gửi response. Stream đã hoàn toàn closed chưa?
+**Scenario I.** An HTTP/2 client opens a GET and sets `END_STREAM` immediately on the request HEADERS. The server is still sending the response. Is the stream completely closed?
 
-**Tình huống J.** HTTP/2 có TCP retransmissions tăng mạnh, các streams chậm. Có thể khẳng định chậm là vì `MAX_CONCURRENT_STREAMS` không?
+**Scenario J.** HTTP/2 experiences surging TCP retransmissions and streams slow down. Can we conclude the slowdown is due to `MAX_CONCURRENT_STREAMS`?
 
-**Tình huống K.** QUIC client đã dùng hết quota `MAX_STREAMS bidi=2` để mở streams 0 và 4, dù stream 0 đã closed. Có mặc nhiên được mở stream 8 khi chưa có `MAX_STREAMS` mới không?
+**Scenario K.** A QUIC client exhausted `MAX_STREAMS bidi=2` by opening streams 0 and 4, even though stream 0 is now closed. Can it automatically open stream 8 without a new `MAX_STREAMS`?
 
-**Tình huống L.** QUIC `MAX_DATA` còn nhiều nhưng stream 4 chạm `MAX_STREAM_DATA`. Có gửi thêm STREAM bytes trên stream 4 ngay được không?
+**Scenario L.** QUIC `MAX_DATA` has plenty left, yet stream 4 hits `MAX_STREAM_DATA`. Can more STREAM bytes be sent on stream 4 immediately?
 
-**Tình huống M.** QUIC `MAX_STREAM_DATA` còn nhiều ở mỗi stream, nhưng `MAX_DATA` connection đã cạn. Những streams đó có thể gửi thêm dữ liệu mới vượt connection limit không?
+**Scenario M.** Each stream has plenty of QUIC `MAX_STREAM_DATA` left, yet connection `MAX_DATA` is empty. Can those streams transmit new data past the connection limit?
 
-**Tình huống N.** HTTP/3 control và QPACK streams thuộc loại bidi request streams hay unidirectional streams? Chúng có tốn QUIC stream credits không?
+**Scenario N.** Are HTTP/3 control and QPACK streams bidi request streams or unidirectional streams? Do they consume QUIC stream credits?
 
-**Tình huống O.** HTTP/3 HEADERS bị QPACK decoder blocked chờ insert. Tăng `MAX_STREAMS` có tự giải quyết không?
+**Scenario O.** HTTP/3 HEADERS is QPACK-decoder-blocked waiting for an insert. Will raising `MAX_STREAMS` fix it automatically?
 
-**Tình huống P.** HTTP/3 QUIC packet loss khiến congestion window giảm. Đây là flow control của receiver hay congestion control của transport?
+**Scenario P.** HTTP/3 QUIC packet loss shrinks the congestion window. Is this receiver flow control or transport congestion control?
 
-**Tình huống Q.** Trong h2, receiver gửi WINDOW_UPDATE rất sớm dù không đọc/consume body. Điều gì có thể xảy ra với buffering/memory?
+**Scenario Q.** In h2, a receiver sends `WINDOW_UPDATE` very early without reading/consuming the body. What could happen to buffering/memory?
 
-**Tình huống R.** Gateway frontend h3 nhưng upstream h2 đã chạm `MAX_CONCURRENT_STREAMS`. Browser có thể chờ dù QUIC frontend còn stream credits không?
+**Scenario R.** A gateway has h3 frontend, yet h2 upstream hits `MAX_CONCURRENT_STREAMS`. Can the browser stall even though frontend QUIC still has stream credits?
 
-**Tình huống S.** Một CDN trả cache HIT cho `GET /v1/products/42`. Có bắt buộc tiêu tốn stream slot upstream tới origin cho request đó không?
+**Scenario S.** A CDN returns a cache HIT for `GET /v1/products/42`. Must it consume an upstream stream slot to the origin for that request?
 
-**Tình huống T.** Origin trả `304 Not Modified`. Body có JSON không? Cơ chế này giúp tải data như thế nào?
+**Scenario T.** An origin returns `304 Not Modified`. Does the body contain JSON? How does this mechanism help data transfer?
 
-**Tình huống U.** Client theo `308` sang URL mới. Có tạo HTTP request khác không và nó có thể cần stream slot không?
+**Scenario U.** A client follows `308` to a new URL. Does it create another HTTP request that may need a stream slot?
 
-**Tình huống V.** Hai GET cùng URL nhưng `Accept-Language` là `vi` và `en`. Flow control có tự biết chọn representation hay cần HTTP negotiation/`Vary`?
+**Scenario V.** Two GETs hit the same URL with `Accept-Language` `vi` and `en`. Does flow control automatically select representations, or are HTTP negotiation/`Vary` needed?
 
-**Tình huống W.** Gateway trả `429 Too Many Requests`. Có thể kết luận đó là QUIC `MAX_STREAMS` limit không?
+**Scenario W.** A gateway returns `429 Too Many Requests`. Can we conclude that is a QUIC `MAX_STREAMS` limit?
 
-**Tình huống X.** Client nhận `:status=200` rồi QUIC stream reset trước FIN với body thiếu. Có thể coi response hoàn chỉnh không?
+**Scenario X.** A client receives `:status=200` and then QUIC stream resets before FIN with an incomplete body. Can the response be treated as complete?
 
-**Tình huống Y.** Java `BodyHandlers.ofInputStream` có thể giúp tránh gom một download lớn vào RAM như thế nào? Có phải mỗi `read(8192)` chắc chắn tạo đúng một WINDOW_UPDATE?
+**Scenario Y.** How can Java `BodyHandlers.ofInputStream` avoid loading a huge download into RAM? Does every `read(8192)` definitely produce exactly one `WINDOW_UPDATE`?
 
-**Tình huống Z.** Client POST đơn hàng, origin commit rồi response bị mất do timeout/network. Có được retry POST chỉ vì flow control đã được bật không?
+**Scenario Z.** A client POSTs an order, the origin commits, and the response is lost due to timeout/network error. May POST be retried merely because flow control was enabled?
 
-**Tình huống AA.** Server có nhiều HTTP/2 stream slots nhưng DB pool chỉ có một connection, các handlers phải queue. Tăng stream slots có chữa đúng nguyên nhân không?
+**Scenario AA.** A server has plenty of HTTP/2 stream slots, yet the DB pool has only one connection and handlers queue up. Does raising stream slots fix the root cause?
 
-**Tình huống AB.** Một QUIC connection cần HTTP/3 control/QPACK uni streams nhưng `MAX_STREAMS uni` quá thấp. Điều gì có thể xảy ra?
+**Scenario AB.** A QUIC connection needs HTTP/3 control/QPACK uni streams, yet `MAX_STREAMS uni` is too low. What can happen?
 
-**Tình huống AC.** Server thấy active H2 streams nhỏ hơn limit nhưng response DATA đứng. Nêu ít nhất bốn nguyên nhân khác ngoài concurrency slot.
+**Scenario AC.** A server shows fewer active H2 streams than the limit, yet response DATA stalls. List at least four causes besides concurrency slots.
 
-**Tình huống AD.** Ở môi trường bandwidth 100 Mbit/s, RTT 50 ms, BDP khoảng 625 KB. Có được kết luận luôn phải đặt flow-control window 625 KB và không kiểm tra memory không?
+**Scenario AD.** In an environment with 100 Mbit/s bandwidth and 50 ms RTT, BDP is around 625 KB. Should one always set flow-control windows to 625 KB without checking memory?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Thiếu **HTTP/2 concurrent stream slot**, không phải thiếu connection DATA window.
-2. **B:** Không. Connection window = 0 chặn DATA dù stream còn credit.
-3. **C:** Chưa. Stream 3 window vẫn = 0; cần `WINDOW_UPDATE stream 3`.
-4. **D:** Tăng **stream-3 flow-control window**, không cấp slot hoặc connection credit.
-5. **E:** Không. Initial stream window setting khác connection WINDOW_UPDATE.
-6. **F:** Không. Gửi tiếp khi receiver cấp thêm WINDOW_UPDATE và tôn trọng frame/window limits.
-7. **G:** Toàn DATA frame payload, kể cả padding theo quy tắc, không chỉ JSON bytes.
-8. **H:** Không. Body chưa được consume/closed; stream có thể vẫn active và flow blocked.
-9. **I:** Chưa. Client đã half-close chiều request, còn chiều response có thể đang mở.
-10. **J:** Không. TCP loss/HOL, congestion, flow control hoặc backend cũng có thể gây chậm.
-11. **K:** Không. MAX_STREAMS giới hạn số streams được khởi tạo; cần peer tăng quota phù hợp.
-12. **L:** Không. Stream-level limit phải tăng.
-13. **M:** Không. Connection-level limit cũng bắt buộc.
-14. **N:** Unidirectional streams; chúng dùng QUIC uni stream credits và stream data flow control.
-15. **O:** Không. Thiếu QPACK dynamic insert là nguyên nhân khác, không phải stream-opening credits.
-16. **P:** Congestion control của transport, không phải receiver-advertised flow-control limit.
-17. **Q:** Receiver có thể bị ngập buffer/memory vì credit được cấp trước khi có capacity thực.
-18. **R:** Có. Mỗi hop có connection/stream limits riêng.
-19. **S:** Không. CDN HIT có thể trả mà không gọi origin, nên không cần upstream stream.
-20. **T:** `304` không có body; cache dùng representation đã lưu, giảm body bytes truyền.
-21. **U:** Có. Redirect tạo request mới, có thể cần stream/connection mới tùy origin/policy.
-22. **V:** HTTP semantics của `Accept-Language`/`Vary` chọn representation/cache variant; flow control không chọn media/ngôn ngữ.
-23. **W:** Không. `429` là HTTP quota/rate-limit response, không phải QUIC MAX_STREAMS frame.
-24. **X:** Không. Status 200 không chứng minh body hoàn chỉnh; kiểm tra FIN/length/integrity.
-25. **Y:** Đọc theo lô, bounded memory và đóng stream khi xong; HTTP stack có buffering nên không có mapping 1:1 read ↔ WINDOW_UPDATE.
-26. **Z:** Không. POST không idempotent mặc định; cần key được server hỗ trợ hoặc đối soát transaction.
-27. **AA:** Không trực tiếp. Bottleneck là DB pool/queue, nâng concurrency có thể làm queue tệ hơn.
-28. **AB:** Không mở đủ control/QPACK streams, có thể gây HTTP/3 protocol/connection issue.
-29. **AC:** Hết stream/connection flow windows, TCP loss/HOL, congestion, client đọc body chậm, gateway queue hoặc backend chưa tạo body.
-30. **AD:** Không. BDP là gợi ý định lượng; cần đo RTT/loss, actual throughput, memory, số streams/connections và auto-tuning.
+1. **A:** Shortage of **HTTP/2 concurrent stream slots**, not connection DATA window.
+2. **B:** No. Connection window = 0 blocks DATA even when the stream has credit.
+3. **C:** Not yet. Stream 3's window is still 0; `WINDOW_UPDATE stream 3` is needed.
+4. **D:** Increases **stream-3 flow-control window**, not granting slots or connection credit.
+5. **E:** No. Initial stream window settings differ from connection `WINDOW_UPDATE`.
+6. **F:** No. Sending continues as the receiver grants more `WINDOW_UPDATE` credits within frame/window limits.
+7. **G:** Entire DATA frame payload, including padding per rules, not just JSON bytes.
+8. **H:** No. The body has not been consumed/closed; the stream may remain active and flow-blocked.
+9. **I:** Not yet. The client half-closed the request direction, while the response direction remains open.
+10. **J:** No. TCP loss/HOL, congestion, flow control, or backend can also cause slowness.
+11. **K:** No. `MAX_STREAMS` limits initiated stream count; the peer must raise the quota accordingly.
+12. **L:** No. The stream-level limit must be raised.
+13. **M:** No. The connection-level limit is also mandatory.
+14. **N:** Unidirectional streams; they consume QUIC uni stream credits and stream-data flow control.
+15. **O:** No. A missing QPACK dynamic insert is a separate cause, not stream-opening credits.
+16. **P:** Transport congestion control, not receiver-advertised flow-control limits.
+17. **Q:** The receiver can suffer buffer/memory exhaustion because credit was granted before real capacity existed.
+18. **R:** Yes. Each hop enforces its own connection/stream limits.
+19. **S:** No. A CDN HIT can respond without calling the origin, needing no upstream stream.
+20. **T:** `304` has no body; caches reuse stored representations, cutting retransmitted body bytes.
+21. **U:** Yes. Redirect creates a new request, potentially needing a new stream/connection per origin/policy.
+22. **V:** HTTP semantics of `Accept-Language`/`Vary` select representations/cache variants; flow control does not pick media or languages.
+23. **W:** No. `429` is an HTTP quota/rate-limit response, not a QUIC `MAX_STREAMS` frame.
+24. **X:** No. Status 200 does not prove a complete body; check FIN/length/integrity.
+25. **Y:** Batch reading, bounded memory, and closing the stream when done; the HTTP stack buffers, so there is no 1:1 `read` ↔ `WINDOW_UPDATE` mapping.
+26. **Z:** No. POST is not idempotent by default; a server-supported key or transaction reconciliation is needed.
+27. **AA:** Not directly. The bottleneck is the DB pool/queue; raising concurrency can worsen queueing.
+28. **AB:** Fails to open enough control/QPACK streams, potentially causing an HTTP/3 protocol/connection error.
+29. **AC:** Exhausted stream/connection flow windows, TCP loss/HOL, congestion, slow client body reads, gateway queues, or backend still generating body.
+30. **AD:** No. BDP is a quantitative hint; measure RTT/loss, actual throughput, memory, stream/connection counts, and auto-tuning.
 
 ---
 
-**Ghi nhớ:** **Giới hạn số luồng đồng thời** trả lời *“được mở/duy trì bao nhiêu streams?”*, còn **điều khiển luồng** trả lời *“stream đã mở còn được gửi bao nhiêu bytes?”*. Trong **HTTP/2**, `SETTINGS_MAX_CONCURRENT_STREAMS` giới hạn active streams, còn **per-stream/connection DATA windows** được điều chỉnh bằng `SETTINGS_INITIAL_WINDOW_SIZE` và `WINDOW_UPDATE`; flow control **chỉ áp DATA frames**. Trong **HTTP/3**, QUIC dùng **`MAX_STREAMS` để cấp credit khởi tạo streams** và **`MAX_STREAM_DATA`/`MAX_DATA` cho QUIC STREAM bytes**, gồm HTTP/3 headers/body/control/QPACK streams; không dùng HTTP/2 WINDOW_UPDATE. Cả hai vẫn chịu **congestion control, queueing, backend capacity và HTTP semantics**. Khi request chậm, hãy xác minh **đã mở stream chưa, đã gửi HEADERS chưa, credit nào cạn, chiều truyền nào, protocol ở chặng nào, body đã được tiêu thụ/hoàn chỉnh chưa và nghiệp vụ có thể đã commit chưa** trước khi tăng limits hoặc retry.
+**Remember:** **Concurrent stream limits** answer *"how many streams may be opened/kept active?"*, whereas **flow control** answers *"how many more bytes may an open stream send?"*. In **HTTP/2**, `SETTINGS_MAX_CONCURRENT_STREAMS` caps active streams while **per-stream/connection DATA windows** are adjusted via `SETTINGS_INITIAL_WINDOW_SIZE` and `WINDOW_UPDATE`; flow control **applies only to DATA frames**. In **HTTP/3**, QUIC uses **`MAX_STREAMS` to grant stream-initiation credits** and **`MAX_STREAM_DATA`/`MAX_DATA` for QUIC STREAM bytes**, covering HTTP/3 headers/body/control/QPACK streams; HTTP/2 `WINDOW_UPDATE` is not used. Both remain bound by **congestion control, queueing, backend capacity, and HTTP semantics**. When requests stall, verify **whether a stream opened, whether HEADERS were sent, which credit ran out, which direction stalled, which protocol ran on each hop, whether the body was consumed/completed, and whether business state may have committed** before raising limits or retrying.

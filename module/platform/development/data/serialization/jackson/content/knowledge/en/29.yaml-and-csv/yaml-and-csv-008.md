@@ -1,12 +1,12 @@
-# Xử lý dấu phân cách, trích dẫn và trường nhiều dòng
+# Handling Delimiters, Quoting, and Multiline Fields
 
-Dấu phân cách và dấu trích dẫn quyết định parser hiểu ranh giới dữ liệu văn bản như thế nào. Trong CSV, dấu phẩy, dấu chấm phẩy hoặc tab thường tách cột; dấu ngoặc kép cho phép một giá trị chứa chính dấu phân cách, dấu quote hoặc newline mà không bị hiểu nhầm thành cột hay record mới. Trong YAML, cấu trúc dựa trên thụt lề và các indicator như dấu hai chấm, dấu gạch ngang, dấu phẩy trong flow collection; scalar có thể ở dạng plain, quoted hoặc block để biểu diễn nội dung nhiều dòng.
+Delimiters and quote characters determine how a parser understands text data boundaries. In CSV, commas, semicolons, or tabs typically separate columns; double quotes allow a value to contain the delimiter itself, quotes, or newlines without being mistaken for a new column or record. In YAML, structure relies on indentation and indicators such as colons, hyphens, and commas in flow collections; scalars can take plain, quoted, or block forms to represent multiline content.
 
-Với Jackson, không nên tự tách CSV bằng `split(",")` hoặc chia từng dòng bằng `split("\\n")`. Cách đó không hiểu trạng thái quote và làm hỏng dữ liệu hợp lệ có dấu phẩy, dấu nháy hoặc newline bên trong field. Hãy dùng `CsvMapper` và `CsvSchema` cho CSV, `YAMLMapper` cho YAML, đồng thời xác định dialect và quy tắc biểu diễn mà producer/consumer cùng tuân thủ.
+With Jackson, do not split CSV manually using `split(",")` or split lines using `split("\\n")`. That approach does not understand quote state and corrupts valid data containing commas, quotes, or newlines inside fields. Use `CsvMapper` and `CsvSchema` for CSV, and `YAMLMapper` for YAML, while defining the dialect and representation rules shared by producer and consumer.
 
-## 1. Dấu phân cách và dấu trích dẫn có vai trò gì?
+## 1. What roles do delimiters and quotes play?
 
-Một file CSV thường biểu diễn bảng dưới dạng các record, mỗi record gồm nhiều field:
+A CSV file typically represents a table as records, each containing multiple fields:
 
 ~~~csv
 id,name,city
@@ -14,23 +14,23 @@ id,name,city
 2,Minh,Da Nang
 ~~~
 
-Dấu phẩy phân cách các field; newline kết thúc record. Nhưng dữ liệu thực tế có thể chứa delimiter:
+Commas separate fields; newlines end records. However, real data may contain the delimiter:
 
 ~~~csv
 id,name,comment
 1,Linh,"Hello, team"
 ~~~
 
-Dấu phẩy trong `"Hello, team"` thuộc nội dung field vì toàn bộ field được quote.
+The comma in `"Hello, team"` belongs to the field content because the entire field is quoted.
 
-Nếu giá trị chứa dấu quote:
+If a value contains a quote:
 
 ~~~csv
 id,comment
 1,"She said ""Hello"""
 ~~~
 
-Hai dấu quote liên tiếp biểu diễn một dấu quote nằm trong giá trị. Nếu field chứa newline, quote bao quanh toàn bộ field:
+Two consecutive quotes represent a single quote inside the value. If a field contains a newline, quotes wrap the entire field:
 
 ~~~csv
 id,comment
@@ -38,31 +38,31 @@ id,comment
 Second line"
 ~~~
 
-Newline ở giữa field không kết thúc record. Parser phải biết nó đang ở bên trong một field được quote.
+The newline in the middle of the field does not end the record. The parser must know it is inside a quoted field.
 
-Trong YAML, cấu trúc không được chia thành cột bằng delimiter như CSV. Dấu hai chấm tạo mapping entry, dấu gạch ngang mở đầu sequence item, còn dấu phẩy phân cách phần tử trong flow collection. Quoting và block scalar giúp YAML phân biệt cú pháp với nội dung text.
+In YAML, structure is not split into columns by delimiters like CSV. Colons create mapping entries, hyphens introduce sequence items, and commas separate elements in flow collections. Quoting and block scalars help YAML distinguish syntax from text content.
 
-## 2. CSV không có một dialect duy nhất
+## 2. CSV does not have a single dialect
 
-CSV thường được hiểu là Comma-Separated Values, nhưng thực tế có nhiều biến thể. Một file xuất theo locale có thể dùng dấu chấm phẩy; hệ thống khác dùng tab hoặc dấu pipe.
+CSV is commonly understood as Comma-Separated Values, yet in practice many variants exist. A file exported according to a locale may use semicolons; another system may use tabs or pipes.
 
-Một dialect CSV cần xác định:
+A CSV dialect must define:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Column separator | `,`, `;`, tab, `|` | Phân cách field trong record |
-| Quote character | `"` | Bao field có delimiter, quote hoặc newline |
-| Quote escaping | `""` hoặc escape char riêng | Biểu diễn quote bên trong field |
-| Record separator | CRLF hoặc LF | Kết thúc record |
-| Header | Có hoặc không | Dòng đầu chứa tên cột hay dữ liệu |
-| Null marker | Rỗng, `\N`, sentinel khác | Phân biệt null với chuỗi rỗng nếu contract cần |
-| Character encoding | UTF-8, UTF-8 BOM, encoding khác | Giải mã byte thành ký tự |
+| Column separator | `,`, `;`, tab, `|` | Separates fields within a record |
+| Quote character | `"` | Encloses fields containing delimiters, quotes, or newlines |
+| Quote escaping | `""` or dedicated escape char | Represents quotes inside a field |
+| Record separator | CRLF or LF | Terminates a record |
+| Header | Present or absent | Whether the first row holds column names or data |
+| Null marker | Blank, `\N`, other sentinel | Distinguishes null from empty string if required by contract |
+| Character encoding | UTF-8, UTF-8 BOM, other encoding | Decodes bytes into characters |
 
-Không nên đoán dialect từ phần mở rộng `.csv`. Hãy xác nhận với producer hoặc tài liệu tích hợp. Nếu delimiter, quote hoặc null marker khác nhau giữa hai phía, cùng chuỗi byte có thể được diễn giải thành các giá trị khác nhau.
+Do not guess the dialect from the `.csv` extension. Confirm with the producer or integration documentation. If delimiters, quotes, or null markers differ between sides, the same byte stream can be interpreted as different values.
 
-## 3. Quy tắc trích dẫn thường gặp trong CSV
+## 3. Common quoting rules in CSV
 
-Theo quy tắc CSV phổ biến kiểu RFC 4180, field cần quote khi chứa delimiter, dấu quote hoặc ký tự xuống dòng. Khi field được quote bằng dấu `"`, một dấu quote bên trong được escape bằng cách lặp đôi:
+Under common RFC 4180-style CSV rules, a field must be quoted when it contains a delimiter, quote, or newline character. When a field is quoted with `"`, an inner quote is escaped by doubling it:
 
 ~~~csv
 id,description
@@ -72,21 +72,21 @@ id,description
 Line two"
 ~~~
 
-Giá trị sau khi parse:
+Values after parsing:
 
 | id | description |
 |---|---|
 | 1 | `A value, with comma` |
 | 2 | `He said "ready"` |
-| 3 | Hai dòng text: `Line one` và `Line two` |
+| 3 | Two lines of text: `Line one` and `Line two` |
 
-Quote là cú pháp của file, không phải ký tự thuộc giá trị sau khi parse. Writer có thể quote tất cả field hoặc chỉ quote field cần thiết; hai output khác byte nhưng vẫn biểu diễn cùng dữ liệu.
+Quotes are file syntax, not characters belonging to the parsed value. A writer may quote all fields or only fields that need it; two byte-different outputs can still represent the same data.
 
-Không nên tự bỏ dấu quote bằng replace. Chỉ parser CSV mới biết quote nào là cú pháp và quote nào đã được escape thành dữ liệu.
+Do not strip quotes manually with replace. Only a CSV parser knows which quotes are syntax and which were escaped as data.
 
-## 4. Phân biệt record với dòng vật lý
+## 4. Distinguishing a record from a physical line
 
-Trong CSV, một record không nhất thiết chiếm đúng một dòng vật lý. Nếu field được quote và chứa CR hoặc LF, parser phải tiếp tục đọc cho đến dấu quote đóng.
+In CSV, one record does not necessarily occupy one physical line. If a field is quoted and contains CR or LF, the parser must keep reading until the closing quote.
 
 ~~~csv
 ticket_id,subject,details
@@ -95,13 +95,13 @@ Error appears after password submission."
 T-02,Export,"CSV output contains ""unexpected"" columns."
 ~~~
 
-File trên có ba record dữ liệu nhưng record T-01 trải qua hai dòng vật lý. Nếu code dùng `BufferedReader.readLine()` rồi parse từng dòng độc lập, record đầu tiên sẽ bị chia đôi.
+This file has two data records, yet record T-01 spans two physical lines. If code uses `BufferedReader.readLine()` and parses each line independently, the first record will be split in two.
 
-Không nên đếm số dòng file để suy ra số record. Hãy để CSV parser quản lý trạng thái quote và ranh giới record.
+Do not count physical file lines to deduce the number of records. Let the CSV parser manage quote state and record boundaries.
 
-## 5. Vì sao không nên tự split CSV?
+## 5. Why should you not split CSV manually?
 
-Cách làm sau không an toàn:
+The following approach is unsafe:
 
 ~~~java
 String[] rows = csv.split("\\n");
@@ -111,17 +111,17 @@ for (String row : rows) {
 }
 ~~~
 
-Nó thất bại với:
-- Field có dấu phẩy bên trong quote.
-- Field có newline bên trong quote.
-- Quote được escape bằng cách lặp đôi.
-- Delimiter là semicolon hoặc tab.
-- Record kết thúc bằng CRLF.
-- Field rỗng ở cuối record.
-- Dữ liệu có khoảng trắng hoặc ký tự Unicode.
-- Quy tắc dòng trống hoặc comment riêng của dialect.
+It fails on:
+- Fields with commas inside quotes.
+- Fields with newlines inside quotes.
+- Quotes escaped by doubling.
+- Semicolon or tab delimiters.
+- Records ending with CRLF.
+- Empty fields at the end of a record.
+- Data with whitespace or Unicode characters.
+- Dialect-specific blank line or comment rules.
 
-Ví dụ:
+Example:
 
 ~~~csv
 id,name,notes
@@ -130,11 +130,11 @@ id,name,notes
 second line"
 ~~~
 
-`split(",")` tạo sai số cột ở record 1; `split("\\n")` chia record 2 thành hai phần. Hãy dùng parser hiểu CSV thay vì tự viết logic tách chuỗi.
+`split(",")` produces the wrong column count on record 1; `split("\\n")` breaks record 2 into two parts. Use a CSV-aware parser instead of writing custom string-splitting logic.
 
-## 6. Dùng CsvMapper và CsvSchema của Jackson
+## 6. Using Jackson's CsvMapper and CsvSchema
 
-Jackson có module `jackson-dataformat-csv`. `CsvMapper` cung cấp databinding cho CSV; `CsvSchema` mô tả cột, thứ tự, header và dialect.
+Jackson has the `jackson-dataformat-csv` module. `CsvMapper` provides databinding for CSV; `CsvSchema` describes columns, order, headers, and dialect.
 
 Maven:
 
@@ -153,9 +153,9 @@ dependencies {
 }
 ~~~
 
-Nên quản lý phiên bản module cùng phiên bản Jackson Core và Databind bằng BOM hoặc dependency management.
+Manage the module version alongside Jackson Core and Databind using a BOM or dependency management.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record ContactRow(
@@ -165,7 +165,7 @@ public record ContactRow(
 ) {}
 ~~~
 
-Tạo schema có header:
+Create a schema with header:
 
 ~~~java
 CsvMapper csvMapper = new CsvMapper();
@@ -178,7 +178,7 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 List<ContactRow> contacts = csvMapper
@@ -188,20 +188,20 @@ List<ContactRow> contacts = csvMapper
     .readAll();
 ~~~
 
-Schema xác định tên cột và header. Hãy kiểm tra tên cột và chính sách strict header phù hợp contract. Nếu cần đọc theo vị trí cố định mà không có header, dùng schema không bật `withHeader()` và khai báo thứ tự cột rõ ràng.
+The schema specifies column names and header. Verify column names and strict header policies appropriate for your contract. If reading by fixed positions without a header is required, use a schema without `withHeader()` and declare column order explicitly.
 
-`readAll()` tạo toàn bộ danh sách trong bộ nhớ. Với file lớn, dùng `MappingIterator` và xử lý từng record để tránh giữ tất cả dữ liệu cùng lúc.
+`readAll()` builds the entire list in memory. For large files, use `MappingIterator` and process one record at a time to avoid holding all data simultaneously.
 
-## 7. Cấu hình delimiter khác dấu phẩy
+## 7. Configuring delimiters other than comma
 
-Nếu file dùng dấu chấm phẩy:
+If a file uses semicolons:
 
 ~~~csv
 id;name;notes
 1;Linh;"Hello; team"
 ~~~
 
-Khai báo delimiter trong schema:
+Declare the delimiter in the schema:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -213,23 +213,23 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Nếu producer dùng tab:
+If the producer uses tabs:
 
 ~~~java
 .setColumnSeparator('\t')
 ~~~
 
-Với dấu pipe:
+For pipe characters:
 
 ~~~java
 .setColumnSeparator('|')
 ~~~
 
-Cùng một schema phải được dùng nhất quán khi đọc và ghi. Đừng để parser đọc bằng semicolon nhưng writer xuất comma nếu contract không cho phép thay đổi dialect.
+The same schema must be used consistently when reading and writing. Do not let the parser read with semicolons while the writer emits commas unless the contract permits dialect changes.
 
-## 8. Cấu hình quote và escape
+## 8. Configuring quoting and escaping
 
-Quote character phổ biến là dấu nháy kép. Có thể khai báo rõ:
+The most common quote character is the double quote. It can be declared explicitly:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -241,14 +241,14 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Theo quy ước CSV phổ biến, quote nằm bên trong field được quote sẽ được biểu diễn bằng hai quote liên tiếp:
+Under common CSV conventions, a quote inside a quoted field is represented as two consecutive quotes:
 
 ~~~csv
 id,comment
 1,"He said ""OK"""
 ~~~
 
-Một số hệ thống dùng escape character riêng, ví dụ backslash. Jackson CSV cho phép cấu hình escape char trong những phiên bản hỗ trợ API tương ứng:
+Some systems use a dedicated escape character, such as a backslash. Jackson CSV allows configuring the escape char in versions supporting the corresponding API:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -260,15 +260,15 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Chỉ đặt escape char riêng khi producer thực sự dùng dialect đó. Backslash escaping không tự động tương đương quy tắc quote doubling. Hai phía phải thống nhất cách ghi và đọc quote bên trong field.
+Only set a dedicated escape char when the producer actually uses that dialect. Backslash escaping is not automatically equivalent to quote doubling. Both sides must agree on how inner quotes are written and read.
 
-Không nên bật một escape convention tùy ý chỉ để sửa một file mẫu. Trước hết hãy xác định file được tạo bởi Excel, database export, hệ thống đối tác hay một thư viện CSV cụ thể.
+Do not enable an arbitrary escape convention just to fix one sample file. First determine whether the file was produced by Excel, a database export, a partner system, or a specific CSV library.
 
-## 9. Định dạng record separator
+## 9. Formatting record separators
 
-CSV thường gặp CRLF (`\r\n`) hoặc LF (`\n`) làm record separator. Hãy xác định quy ước của hệ thống đích, đặc biệt khi file được import bởi công cụ cũ hoặc chạy trên nhiều hệ điều hành.
+CSV commonly uses CRLF (`\r\n`) or LF (`\n`) as the record separator. Determine the target system's convention, especially when files are imported by legacy tools or run across multiple operating systems.
 
-Jackson CSV cho phép cấu hình line separator trong schema ở các phiên bản có API tương ứng:
+Jackson CSV allows configuring the line separator in the schema in versions providing that API:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -279,13 +279,13 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Record separator không làm thay đổi cách diễn giải newline nằm bên trong quoted field. Parser phải phân biệt newline kết thúc record với newline thuộc giá trị field.
+The record separator does not alter how newlines inside quoted fields are interpreted. The parser must distinguish a newline terminating a record from a newline belonging to a field's value.
 
-Khi đọc, nên dùng parser hỗ trợ dialect của producer thay vì tự chuẩn hóa CRLF/LF trước khi parse. Việc thay thế newline trong raw text có thể làm thay đổi nội dung multiline field.
+When reading, use a parser supporting the producer's dialect rather than normalizing CRLF/LF manually before parsing. Replacing newlines in raw text can alter multiline field content.
 
-## 10. Đọc field nhiều dòng bằng CsvMapper
+## 10. Reading multiline fields with CsvMapper
 
-File ví dụ:
+Example file:
 
 ~~~csv
 id,title,description
@@ -305,7 +305,7 @@ public record ArticleRow(
 ) {}
 ~~~
 
-Đọc bằng MappingIterator:
+Reading with MappingIterator:
 
 ~~~java
 try (MappingIterator<ArticleRow> iterator = csvMapper
@@ -320,13 +320,13 @@ try (MappingIterator<ArticleRow> iterator = csvMapper
 }
 ~~~
 
-CsvMapper quản lý trạng thái quote khi đọc. Newline trong description không kết thúc record vì field vẫn đang ở trạng thái quoted.
+CsvMapper tracks quote state while reading. Newlines in description do not end the record because the field remains in the quoted state.
 
-Đóng MappingIterator sau khi đọc xong để giải phóng parser và tài nguyên nguồn theo lifecycle của Jackson. Nếu input là stream do caller sở hữu, hãy xác định rõ ai chịu trách nhiệm đóng stream.
+Close MappingIterator after reading to release the parser and underlying resources per Jackson's lifecycle. If the input is a caller-owned stream, clearly define who is responsible for closing the stream.
 
-## 11. Ghi CSV có delimiter và newline bên trong field
+## 11. Writing CSV with delimiters and newlines inside fields
 
-Khi ghi CSV, không nên tự nối field bằng dấu phẩy. Hãy để CsvMapper quote và escape theo schema:
+When writing CSV, do not join fields manually with commas. Let CsvMapper quote and escape according to the schema:
 
 ~~~java
 List<ContactRow> rows = List.of(
@@ -339,7 +339,7 @@ String csv = csvMapper.writer(schema)
     .writeValueAsString(rows);
 ~~~
 
-Với quote char là `"`, một kết quả tương đương có thể là:
+With quote char `"`, an equivalent result may be:
 
 ~~~csv
 id,name,notes
@@ -349,26 +349,26 @@ Second line"
 3,An,"He said ""ready"""
 ~~~
 
-Writer xử lý field có delimiter, quote hoặc newline theo cấu hình schema. Cách quote chính xác có thể khác giữa writer và thư viện, nhưng sau khi parse bằng cùng dialect, giá trị field phải được khôi phục đúng. Nếu consumer yêu cầu quote tất cả field hoặc có quy tắc riêng, hãy kiểm thử output với chính consumer đó.
+The writer handles fields with delimiters, quotes, or newlines per schema configuration. Exact quoting behavior can vary across writers and libraries, yet when parsed back under the same dialect, field values must be restored accurately. If a consumer requires quoting all fields or has specific rules, test output with that consumer directly.
 
-## 12. Header và thứ tự cột
+## 12. Headers and column order
 
-CSV có thể có header:
+CSV can have a header:
 
 ~~~csv
 id,name,email
 1,Linh,linh@example.test
 ~~~
 
-Hoặc không có header:
+Or no header:
 
 ~~~csv
 1,Linh,linh@example.test
 ~~~
 
-Khi có header, schema và parser cần thống nhất cách nhận diện header. Với header-driven import, kiểm tra tên cột và cột bắt buộc. Nếu không có header, thứ tự cột là một phần quan trọng của contract.
+When a header is present, the schema and parser must agree on how the header is recognized. For header-driven imports, check column names and required columns. If there is no header, column order is a crucial part of the contract.
 
-Schema không header:
+Headerless schema:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -378,13 +378,13 @@ CsvSchema schema = CsvSchema.builder()
     .build();
 ~~~
 
-Khi producer đổi thứ tự cột nhưng vẫn giữ header, parser có thể cần cấu hình reorder theo tên header nếu contract cho phép. Nếu consumer phụ thuộc vị trí cột, hãy từ chối header sai thứ tự thay vì âm thầm ánh xạ nhầm dữ liệu.
+When the producer changes column order while keeping the header, the parser may need to be configured to reorder by header name if the contract permits. If the consumer relies on column position, reject headers in the wrong order rather than silently mis-mapping data.
 
-Header cũng cần được kiểm tra duplicate name. Hai cột cùng tên `email` có thể tạo binding mơ hồ. Không nên dựa vào parser tự chọn cột đầu hay cuối.
+Headers must also be checked for duplicate names. Two columns both named `email` can create ambiguous binding. Do not rely on the parser arbitrarily picking the first or last column.
 
-## 13. Field rỗng, null và khoảng trắng
+## 13. Empty fields, null, and whitespace
 
-CSV không có một biểu diễn null thống nhất giữa mọi dialect. Các trường hợp sau có thể có ý nghĩa khác nhau:
+CSV has no uniform null representation across all dialects. The following cases may carry different meanings:
 
 ~~~csv
 id,name,note
@@ -393,57 +393,57 @@ id,name,note
 3,An," "
 ~~~
 
-Tùy parser và contract:
-- Field rỗng không quote có thể được ánh xạ thành empty string hoặc null.
-- `""` là chuỗi rỗng được quote.
-- `" "` là chuỗi có một dấu cách.
-- Một sentinel như `\N` có thể được quy ước là null.
+Depending on the parser and contract:
+- An unquoted empty field may map to an empty string or null.
+- `""` is a quoted empty string.
+- `" "` is a string containing a single space.
+- A sentinel such as `\N` may be agreed upon as null.
 
-Không nên tự trim mọi field. Khoảng trắng đầu/cuối có thể là dữ liệu hợp lệ. Nếu cần trim, hãy thực hiện theo chính sách của từng property sau khi parse.
+Do not automatically trim every field. Leading/trailing whitespace can be valid data. If trimming is needed, apply it per property policy after parsing.
 
-Nếu phải phân biệt null với empty string, hãy định nghĩa null marker rõ ràng trong dialect và cấu hình schema tương ứng, chẳng hạn `setNullValue("\\N")` nếu API/version đang dùng hỗ trợ. Kiểm tra cả chiều ghi và đọc để sentinel không bị nhầm với giá trị văn bản thật.
+If null must be distinguished from empty strings, define an explicit null marker in the dialect and configure the schema accordingly, such as `setNullValue("\\N")` if supported by your API/version. Test both writing and reading so the sentinel is not confused with real text values.
 
-## 14. Ký tự Unicode và UTF-8 BOM
+## 14. Unicode characters and UTF-8 BOM
 
-CSV thường được trao đổi dưới dạng byte. Cần biết file dùng UTF-8 hay encoding khác. Nếu đọc byte bằng charset mặc định của máy, cùng file có thể hiển thị khác nhau giữa môi trường.
+CSV is usually exchanged as bytes. Know whether a file uses UTF-8 or another encoding. If bytes are read using the machine's default charset, the same file can decode differently across environments.
 
-Ưu tiên xác định charset rõ:
+Prefer specifying the charset explicitly:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-    // Đưa Reader vào CsvMapper theo API phù hợp.
+    // Pass Reader to CsvMapper using the appropriate API.
 }
 ~~~
 
-Một số file UTF-8 được xuất kèm BOM ở đầu. BOM có thể làm tên cột đầu tiên bị đọc thành chuỗi có ký tự BOM đứng trước, khiến header không khớp. Hãy xử lý BOM tại ranh giới byte/character theo contract, rồi mới parse CSV. Không xóa ký tự U+FEFF ở mọi vị trí dữ liệu vì nó có thể là nội dung thật ở nơi khác.
+Some UTF-8 files are exported with a leading BOM. A BOM can cause the first column's name to be read with a prepended BOM character, breaking header matching. Handle the BOM at the byte/character boundary per contract before parsing CSV. Do not strip U+FEFF characters everywhere in the data because they can be genuine content elsewhere.
 
-Test với tên tiếng Việt, emoji và ký tự ngoài ASCII để bảo đảm encoding được xử lý đúng từ đầu đến cuối.
+Test with accented Vietnamese names, emoji, and non-ASCII characters to ensure encoding is handled correctly end to end.
 
-## 15. CSV không phải định dạng biểu diễn object lồng nhau
+## 15. CSV is not a format for representing nested objects
 
-CSV là định dạng bảng. Nó không có object hoặc array lồng nhau như JSON/YAML. Nếu DTO có address object hoặc List item, cần quyết định cách chuyển sang cột.
+CSV is a tabular format. It has no nested objects or arrays like JSON/YAML. If a DTO has an address object or a List of items, decide how to map them to columns.
 
-Ví dụ flatten:
+Flattening example:
 
 ~~~csv
 order_id,customer_id,customer_name,item_count
 ORD-100,CUS-17,Linh,2
 ~~~
 
-Hoặc một cột chứa JSON string theo contract riêng:
+Or a column containing a JSON string under a dedicated contract:
 
 ~~~csv
 order_id,metadata
 ORD-100,"{""source"":""mobile"",""priority"":true}"
 ~~~
 
-Trong trường hợp thứ hai, parser CSV chỉ giải quyết lớp quote bên ngoài. Ứng dụng phải parse nội dung metadata như JSON ở bước tiếp theo. Quote CSV và escape JSON là hai lớp cú pháp khác nhau.
+In the second case, the CSV parser only strips the outer quoting layer. The application must parse the metadata content as JSON in a subsequent step. CSV quoting and JSON escaping are two distinct syntax layers.
 
-Không nên nhét collection vào chuỗi phân cách bằng dấu phẩy nếu giá trị phần tử cũng có thể chứa dấu phẩy và không có escaping convention rõ ràng. Hãy flatten thành nhiều cột/hàng hoặc dùng định dạng có cấu trúc như JSON/YAML nếu dữ liệu lồng nhau là yêu cầu cốt lõi.
+Do not stuff a collection into a comma-separated string if element values can also contain commas and there is no clear escaping convention. Flatten into multiple columns/rows or use a structured format like JSON/YAML if nested data is a core requirement.
 
-## 16. YAML dùng indicator và indentation thay cho delimiter cột
+## 16. YAML uses indicators and indentation instead of column delimiters
 
-YAML không phải CSV. Mapping thường dùng dấu hai chấm sau key; sequence dùng dấu gạch ngang; flow collection dùng dấu ngoặc vuông/nhọn và dấu phẩy.
+YAML is not CSV. Mappings typically use a colon after the key; sequences use hyphens; flow collections use square/curly brackets and commas.
 
 Block style:
 
@@ -465,13 +465,13 @@ user: {name: Linh, active: true}
 tags: [java, jackson]
 ~~~
 
-Trong YAML, dấu hai chấm phân cách key và value trong mapping block khi ở vị trí indicator hợp lệ. Dấu phẩy phân cách phần tử trong flow collection. Dấu thăng mở đầu comment khi xuất hiện ở vị trí phù hợp. Cấu trúc còn phụ thuộc indentation.
+In YAML, colons separate keys and values in block mappings when in a valid indicator position. Commas separate elements in flow collections. Hash marks start comments when appearing in valid positions. Structure also depends on indentation.
 
-Không nên tách YAML bằng dấu phẩy, dấu hai chấm hoặc newline. Một dấu hai chấm có thể nằm trong quoted scalar; newline có thể thuộc block scalar; indentation xác định quan hệ cha/con. Dùng YAML parser để hiểu cấu trúc.
+Do not split YAML by commas, colons, or newlines. A colon can appear inside a quoted scalar; newlines can belong to block scalars; indentation determines parent/child relationships. Use a YAML parser to understand structure.
 
-## 17. Khi nào cần quote scalar trong YAML?
+## 17. When should YAML scalars be quoted?
 
-YAML có plain scalar, single-quoted scalar và double-quoted scalar. Nếu nội dung có ký tự dễ bị hiểu là indicator hoặc có giá trị giống boolean/number/null, quote giúp thể hiện rõ đó là text.
+YAML has plain scalars, single-quoted scalars, and double-quoted scalars. If content has characters easily mistaken for indicators or values resembling booleans/numbers/null, quoting makes clear that it is text.
 
 ~~~yaml
 message: "Status: ready"
@@ -482,13 +482,13 @@ single_quote: 'It''s valid'
 escaped_text: "Line one\nLine two"
 ~~~
 
-Trong single-quoted scalar, dấu nháy đơn bên trong được viết thành hai dấu nháy đơn. Trong double-quoted scalar, backslash escape có ý nghĩa như `\n`, `\t` hoặc escape Unicode.
+In single-quoted scalars, an inner single quote is written as two single quotes. In double-quoted scalars, backslash escapes apply, such as `\n`, `\t`, or Unicode escapes.
 
-Plain scalar tiện cho giá trị đơn giản, nhưng các chuỗi như `true`, `null`, `00123`, hoặc nội dung chứa `: ` và ` #` có thể bị parser diễn giải theo quy tắc YAML thay vì là string thuần. Quy tắc implicit typing có thể khác theo YAML version và parser backend; nếu cần bảo đảm kiểu string, hãy quote rõ ràng.
+Plain scalars are convenient for simple values, but strings like `true`, `null`, `00123`, or content containing `: ` and ` #` may be interpreted by the parser according to YAML rules instead of as plain strings. Implicit typing rules can vary by YAML version and parser backend; if guaranteeing a string type is required, quote explicitly.
 
-## 18. Trường nhiều dòng trong YAML: literal block scalar
+## 18. Multiline fields in YAML: literal block scalar
 
-Dùng dấu `|` để giữ các line break của nội dung:
+Use the `|` indicator to preserve line breaks in content:
 
 ~~~yaml
 description: |
@@ -497,23 +497,23 @@ description: |
   Third line
 ~~~
 
-Giá trị scalar chứa các dòng text với line break được giữ. Đây là lựa chọn phù hợp cho mô tả nhiều đoạn, template email, script, ghi chú có cấu trúc dòng hoặc nội dung cần giữ line break khi parse.
+The scalar value contains the lines of text with line breaks preserved. This is appropriate for multi-paragraph descriptions, email templates, scripts, structured line notes, or content needing exact line breaks when parsed.
 
-YAML loại bỏ phần indentation dùng để thụt lề block khỏi giá trị. Các dòng nội dung phải được thụt vào sâu hơn vị trí key. Nếu indentation không nhất quán, parser có thể báo lỗi hoặc diễn giải sai cấu trúc.
+YAML strips the block's indentation from the value. Content lines must be indented deeper than the key's position. If indentation is inconsistent, the parser may report an error or misinterpret the structure.
 
-Dấu `|` mặc định dùng clip chomping: giữ một newline kết thúc scalar. Nếu cần kiểm soát newline cuối, dùng chomping indicator.
+By default, `|` uses clip chomping: retaining a single trailing newline at the end of the scalar. To control trailing newlines, use a chomping indicator.
 
-## 19. Chomping indicator: `|-`, `|` và `|+`
+## 19. Chomping indicators: `|-`, `|`, and `|+`
 
-Chomping quyết định cách xử lý newline và các dòng trống ở cuối block scalar.
+Chomping decides how trailing newlines and blank lines at the end of a block scalar are handled.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `|-` | Strip: bỏ newline cuối và các dòng trống cuối |
-| `|` với clip mặc định | Giữ một newline cuối |
-| `|+` | Keep: giữ newline cuối và các dòng trống cuối |
+| `|-` | Strip: removes the trailing newline and trailing blank lines |
+| `|` with default clip | Keeps one trailing newline |
+| `|+` | Keep: preserves the trailing newline and all trailing blank lines |
 
-Ví dụ strip:
+Strip example:
 
 ~~~yaml
 script: |-
@@ -521,9 +521,9 @@ script: |-
   echo two
 ~~~
 
-Giá trị kết thúc ngay sau `echo two`, không có newline cuối.
+The value ends immediately after `echo two`, with no trailing newline.
 
-Ví dụ clip:
+Clip example:
 
 ~~~yaml
 script: |
@@ -531,9 +531,9 @@ script: |
   echo two
 ~~~
 
-Giá trị có một newline kết thúc.
+The value has one trailing newline.
 
-Ví dụ keep:
+Keep example:
 
 ~~~yaml
 notes: |+
@@ -544,13 +544,13 @@ notes: |+
 
 ~~~
 
-Các dòng trống cuối được giữ theo quy tắc keep. Chomping quan trọng khi scalar là script, file fragment hoặc nội dung được so sánh byte-by-byte.
+Trailing blank lines are retained per keep rules. Chomping matters when a scalar is a script, file fragment, or content compared byte-by-byte.
 
-Nếu consumer chỉ cần text hiển thị, khác biệt newline cuối có thể không quan trọng. Nếu scalar được ghi thành file hoặc gửi cho công cụ thực thi, hãy xác định chính xác quy tắc newline.
+If consumers only display text, trailing newline differences may not matter. If the scalar is written to a file or passed to an execution tool, specify the exact newline rule.
 
-## 20. Folded block scalar dùng `>` khi muốn gộp dòng
+## 20. Folded block scalar using `>` to fold lines
 
-Dấu `>` tạo folded scalar. Các line break thông thường giữa những dòng liên tiếp được chuyển thành dấu cách, trong khi dòng trống thường giữ ranh giới đoạn.
+The `>` indicator creates a folded scalar. Ordinary line breaks between consecutive lines become spaces, while blank lines typically preserve paragraph breaks.
 
 ~~~yaml
 description: >
@@ -560,9 +560,9 @@ description: >
   folded paragraph.
 ~~~
 
-Giá trị sau khi parse gần tương đương một đoạn văn trên một dòng với khoảng trắng giữa các phần. Đây là lựa chọn tốt cho prose dài muốn xuống dòng trong file YAML để dễ đọc nhưng không muốn line break trở thành nội dung.
+The parsed value is roughly equivalent to a single-line paragraph with spaces between segments. This is a good choice for long prose wrapped across lines in YAML for readability without turning line breaks into content.
 
-Có thể kết hợp folded style với chomping:
+Folded style can be combined with chomping:
 
 ~~~yaml
 summary: >-
@@ -570,11 +570,11 @@ summary: >-
   and has no final newline.
 ~~~
 
-Dùng `>-` nếu không muốn newline cuối. Dùng `>+` nếu cần giữ các dòng trống cuối. Không dùng folded style cho nội dung mà mỗi line break có ý nghĩa, chẳng hạn script hoặc danh sách cần giữ nguyên dòng; hãy dùng literal style `|`.
+Use `>-` when no trailing newline is wanted. Use `>+` if trailing blank lines must be preserved. Do not use folded style for content where every line break is significant, such as scripts or line-delimited lists; use literal style `|` instead.
 
-## 21. Chỉ định indentation cho block scalar
+## 21. Specifying indentation for block scalars
 
-YAML thường tự xác định indentation của block scalar từ dòng nội dung đầu tiên. Có thể chỉ định indentation indicator khi nội dung bắt đầu bằng dòng trống hoặc cần kiểm soát rõ:
+YAML normally determines block scalar indentation from the first content line. An indentation indicator can be specified explicitly when content starts with blank lines or needs strict control:
 
 ~~~yaml
 snippet: |2-
@@ -582,13 +582,13 @@ snippet: |2-
     second line
 ~~~
 
-Chữ số `2` chỉ mức thụt lề nội dung so với indentation của key; dấu `-` là strip chomping. Cú pháp chính xác cần theo YAML indentation rules và vị trí key.
+The digit `2` specifies the content indentation relative to the key's indentation; the `-` is strip chomping. Exact syntax must follow YAML indentation rules and key positioning.
 
-Không nên dùng tab để thụt lề cấu trúc YAML. YAML yêu cầu indentation bằng space. Tab có thể xuất hiện bên trong quoted/block content theo quy tắc phù hợp, nhưng không nên dùng làm indentation của mapping hoặc sequence.
+Do not use tabs to indent YAML structure. YAML requires spaces for indentation. Tabs may appear inside quoted/block content under appropriate rules, but should not be used for mapping or sequence indentation.
 
-## 22. Dùng YAMLMapper để đọc và ghi YAML
+## 22. Using YAMLMapper to read and write YAML
 
-Jackson cung cấp module `jackson-dataformat-yaml` với `YAMLMapper`:
+Jackson provides the `jackson-dataformat-yaml` module with `YAMLMapper`:
 
 ~~~xml
 <dependency>
@@ -605,7 +605,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record AppConfig(
@@ -615,7 +615,7 @@ public record AppConfig(
 ) {}
 ~~~
 
-Đọc YAML:
+Reading YAML:
 
 ~~~java
 YAMLMapper yamlMapper = new YAMLMapper();
@@ -623,19 +623,19 @@ YAMLMapper yamlMapper = new YAMLMapper();
 AppConfig config = yamlMapper.readValue(yaml, AppConfig.class);
 ~~~
 
-Ghi YAML:
+Writing YAML:
 
 ~~~java
 String output = yamlMapper.writeValueAsString(config);
 ~~~
 
-YAML module dùng parser backend của nó để đọc indicator, quoting, indentation và block scalar. Không cần tự loại dấu quote hoặc gộp các dòng trước khi gọi mapper.
+The YAML module uses its backend parser to handle indicators, quoting, indentation, and block scalars. There is no need to manually strip quotes or join lines before calling the mapper.
 
-YAMLMapper vẫn dùng cơ chế Databind của Jackson, nên annotation như `@JsonProperty`, `@JsonAlias`, `@JsonIgnore` và custom module có thể áp dụng theo cấu hình. Tuy nhiên, việc ghi YAML không nhất thiết giữ nguyên style quote hoặc block style của tài liệu gốc; Jackson chuyển dữ liệu theo mô hình, không phải trình chỉnh sửa bảo toàn nguyên văn source.
+YAMLMapper still uses Jackson Databind, so annotations such as `@JsonProperty`, `@JsonAlias`, `@JsonIgnore`, and custom modules apply as configured. However, writing YAML does not necessarily preserve the original document's quote style or block style; Jackson converts data by model, rather than acting as a verbatim source-preserving editor.
 
-## 23. Dùng block scalar trong DTO
+## 23. Using block scalars in DTOs
 
-Giả sử YAML:
+Suppose we have YAML:
 
 ~~~yaml
 name: deployment-guide
@@ -658,32 +658,32 @@ public record GuideConfig(
 ) {}
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 GuideConfig config =
     yamlMapper.readValue(yaml, GuideConfig.class);
 ~~~
 
-Property description nhận một String có line break. Ứng dụng không cần biết source dùng `|` hay một dạng scalar khác nếu giá trị semantic sau parse giống nhau.
+The description property receives a String containing line breaks. The application does not need to know whether the source used `|` or another scalar form if the parsed semantic value is the same.
 
-Nếu ghi object trở lại YAML, writer có thể chọn style scalar khác. Nếu contract yêu cầu block literal để con người dễ sửa, cần cấu hình generator phù hợp với phiên bản hoặc dùng một bước format YAML riêng; đừng giả định round-trip Databind giữ nguyên dấu `|`, `>` và chomping indicator.
+When writing the object back to YAML, the writer may pick a different scalar style. If the contract requires literal blocks for human editing, configure the generator appropriately for your version or use a dedicated YAML formatting step; do not assume Databind round-trips preserve `|`, `>`, and chomping indicators.
 
-## 24. Dấu phân cách đặc biệt trong YAML
+## 24. Special delimiters in YAML
 
-Một số ký tự có ý nghĩa cú pháp phụ thuộc vị trí:
+Certain characters carry syntactic meaning depending on position:
 
-- `:` phân cách key/value trong mapping block khi theo sau bởi khoảng trắng phù hợp.
-- `-` mở đầu sequence item trong block style.
-- `,` phân cách item trong flow sequence hoặc flow mapping.
-- `[` và `]` bao flow sequence.
-- `{` và `}` bao flow mapping.
-- `#` mở comment ở vị trí cú pháp phù hợp.
-- `&`, `*` và `!` liên quan đến anchor, alias và tag.
-- `|` và `>` mở block scalar.
-- `---` và `...` là document markers.
+- `:` separates key/value in block mappings when followed by appropriate whitespace.
+- `-` introduces a sequence item in block style.
+- `,` separates items in flow sequences or flow mappings.
+- `[` and `]` enclose flow sequences.
+- `{` and `}` enclose flow mappings.
+- `#` starts a comment in an appropriate syntactic position.
+- `&`, `*`, and `!` relate to anchors, aliases, and tags.
+- `|` and `>` start block scalars.
+- `---` and `...` are document markers.
 
-Ví dụ giá trị có dấu hai chấm hoặc dấu thăng:
+Example of values containing colons or hash marks:
 
 ~~~yaml
 url: "https://example.test/path"
@@ -691,25 +691,25 @@ message: "Result: ready # not a comment"
 plain_message: Result is ready
 ~~~
 
-Nếu plain scalar chứa chuỗi `: ` hoặc ` #` ở vị trí parser xem là indicator, hãy quote để tránh mơ hồ. Với dữ liệu đến từ người dùng, serializer/parser YAML nên xử lý escaping; không tự thêm/bớt quote bằng thao tác chuỗi.
+If a plain scalar contains sequences like `: ` or ` #` where the parser sees them as indicators, quote it to avoid ambiguity. For user-supplied data, let the YAML serializer/parser handle escaping; do not manually add/remove quotes with string manipulation.
 
-## 25. CSV và YAML xử lý multiline khác nhau
+## 25. CSV and YAML handle multiline differently
 
-| Nhu cầu | CSV | YAML |
+| Need | CSV | YAML |
 |---|---|---|
-| Phân cách field | Delimiter như comma/semicolon/tab | Mapping key/value và collection syntax |
-| Giá trị chứa delimiter | Quote toàn field | Quote scalar nếu ký tự gây mơ hồ |
-| Quote bên trong giá trị | Thường lặp đôi quote hoặc escape theo dialect | Single quote doubled; double quote dùng backslash escape |
-| Field nhiều dòng | Quote field; newline bên trong là dữ liệu | Block scalar `|` hoặc `>` |
-| Cấu trúc lồng nhau | Không có native object/array | Hỗ trợ mapping/sequence lồng nhau |
-| Header | Có thể có dòng header | Không có khái niệm header bảng chung |
-| Record boundary | Newline ngoài quoted field | Indentation và document structure |
+| Separating fields | Delimiter such as comma/semicolon/tab | Mapping key/value and collection syntax |
+| Values containing delimiters | Quote the entire field | Quote scalar if characters cause ambiguity |
+| Quotes inside values | Usually doubled quotes or dialect-specific escape | Single quotes doubled; double quotes use backslash escapes |
+| Multiline fields | Quote field; inner newlines are data | Block scalars `|` or `>` |
+| Nested structures | No native objects/arrays | Supports nested mappings/sequences |
+| Headers | May have a header row | No general tabular header concept |
+| Record boundary | Newlines outside quoted fields | Indentation and document structure |
 
-Không áp dụng quy tắc CSV cho YAML. Dấu phẩy trong YAML flow sequence có vai trò phân cách phần tử, nhưng dấu phẩy trong plain scalar ở block context có thể là nội dung. Newline trong CSV quoted field không kết thúc record, còn newline trong YAML block scalar là một phần của giá trị theo chomping/folding rules.
+Do not apply CSV rules to YAML. A comma in a YAML flow sequence acts as an element separator, whereas a comma inside a plain scalar in a block context can simply be content. Newlines inside a CSV quoted field do not end the record, whereas newlines in a YAML block scalar are part of the value according to chomping/folding rules.
 
-## 26. Null và empty trong CSV/YAML
+## 26. Null and empty in CSV/YAML
 
-CSV thường cần quy ước riêng để phân biệt null và empty string. YAML có giá trị null rõ ràng:
+CSV typically needs a custom convention to distinguish null and empty strings. YAML has explicit null values:
 
 ~~~yaml
 nickname: null
@@ -717,38 +717,38 @@ note: ""
 description: |
 ~~~
 
-Các trường hợp này không giống nhau:
-- `nickname: null` là explicit null.
-- `note: ""` là chuỗi rỗng.
-- `description: |` với block rỗng có thể tạo scalar rỗng hoặc nội dung newline tùy chomping và cấu trúc cụ thể.
-- Property không xuất hiện là missing.
+These cases are not identical:
+- `nickname: null` is an explicit null.
+- `note: ""` is an empty string.
+- `description: |` with an empty block can produce an empty scalar or newline content depending on chomping and exact structure.
+- An omitted property is missing.
 
-Trong CSV, một field rỗng có thể được hiểu là null hoặc empty string tùy parser/schema. Nếu phải bảo toàn cả hai, hãy định nghĩa null marker rõ ràng như `\N` và test với dữ liệu thật.
+In CSV, a blank field may be interpreted as null or an empty string depending on parser/schema. If both must be preserved, define a clear null marker such as `\N` and test with real data.
 
-Không nên dùng chuỗi `"null"` như null marker nếu người dùng có thể nhập chính từ "null" như giá trị hợp lệ, trừ khi contract quy định cách phân biệt.
+Do not use the string `"null"` as a null marker if users might enter the word "null" as a valid value, unless the contract defines how to tell them apart.
 
-## 27. Xử lý lỗi và validation theo dialect
+## 27. Error handling and dialect validation
 
-Một file có thể sai vì cú pháp hoặc vì không đúng contract:
-- CSV sai quote: quote mở nhưng không đóng.
-- CSV sai số cột: record có nhiều hoặc ít field hơn schema.
-- CSV header thiếu hoặc duplicate.
-- CSV multiline field không được quote đúng.
-- YAML indentation sai.
-- YAML scalar bị parser suy luận thành boolean/number/null ngoài ý muốn.
-- YAML block scalar dùng sai indentation hoặc chomping.
-- Dữ liệu parse được nhưng vi phạm kiểu hoặc ràng buộc nghiệp vụ.
+A file can fail due to syntax or contract violations:
+- CSV quoting error: opening quote without a closing quote.
+- CSV wrong column count: record has more or fewer fields than the schema.
+- CSV missing or duplicate header.
+- CSV multiline field improperly quoted.
+- YAML invalid indentation.
+- YAML scalar unexpectedly resolved as boolean/number/null.
+- YAML block scalar using wrong indentation or chomping.
+- Data parses yet violates type or business constraints.
 
-Hãy tách ba mức:
-1. Parse: file có đúng cú pháp CSV/YAML theo parser và dialect không?
-2. Binding: các cột/key có ánh xạ được vào kiểu Java không?
-3. Validation: giá trị có đáp ứng quy tắc nghiệp vụ không?
+Separate three levels:
+1. Parse: does the file follow CSV/YAML syntax per parser and dialect?
+2. Binding: can columns/keys map into Java types?
+3. Validation: do values satisfy business rules?
 
-Thông báo lỗi nên chỉ ra record/field hoặc YAML path khi có thể. Không nên trả nguyên stack trace hoặc nội dung nhạy cảm của file cho người gửi.
+Error messages should point to the record/field or YAML path when possible. Do not return raw stack traces or sensitive file contents to senders.
 
-## 28. Kiểm thử các trường hợp biên của CSV
+## 28. Testing CSV edge cases
 
-Một bộ test CSV nên bao gồm delimiter, quote, newline và dữ liệu rỗng:
+A CSV test suite should cover delimiters, quotes, newlines, and empty data:
 
 ~~~csv
 id,comment
@@ -761,17 +761,17 @@ Second line"
 6," leading and trailing "
 ~~~
 
-Các giá trị cần xác nhận sau khi parse:
-- Field 1 giữ dấu phẩy bên trong.
-- Field 2 có quote đơn bên trong giá trị.
-- Field 3 giữ newline.
-- Field 4 tuân theo null/empty policy.
-- Field 5 là empty string nếu dialect quy định như vậy.
-- Field 6 giữ khoảng trắng nếu không có bước trim.
+Values to verify after parsing:
+- Field 1 retains the inner comma.
+- Field 2 contains single quotes inside the value.
+- Field 3 retains the newline.
+- Field 4 follows the null/empty policy.
+- Field 5 is an empty string if specified by the dialect.
+- Field 6 retains whitespace if no trimming step is applied.
 
-Bổ sung test với semicolon/tab delimiter, CRLF/LF record separator, UTF-8 có/không BOM, header đổi thứ tự, duplicate header, field cuối rỗng, quote mở không đóng, record sai số cột và dữ liệu Unicode.
+Add tests for semicolon/tab delimiters, CRLF/LF record separators, UTF-8 with/without BOM, reordered headers, duplicate headers, blank trailing fields, unclosed quotes, rows with wrong column counts, and Unicode data.
 
-## 29. Kiểm thử YAML quoted và multiline scalar
+## 29. Testing YAML quoted and multiline scalars
 
 Fixture:
 
@@ -788,49 +788,48 @@ folded: >-
   continued on the next source line
 ~~~
 
-Test nên xác nhận giá trị Java sau parse:
-- title giữ nguyên dấu hai chấm.
-- plain_code vẫn là String, không bị chuyển thành number.
-- single_quote chứa một dấu nháy đơn.
-- double_quote có newline được giải mã từ escape.
-- literal giữ line break và không có newline cuối do `|-`.
-- folded có dấu cách giữa các dòng thường và không có newline cuối do `>-`.
+Tests should assert Java values after parsing:
+- title retains the colon.
+- plain_code remains a String, not converted to a number.
+- single_quote contains one single quote.
+- double_quote has a newline decoded from the escape.
+- literal retains line breaks and has no trailing newline due to `|-`.
+- folded has spaces between regular lines and no trailing newline due to `>-`.
 
-Khi so sánh output YAML, ưu tiên kiểm tra giá trị semantic bằng DTO/JsonNode thay vì yêu cầu writer giữ nguyên quote style hoặc indentation của file gốc, trừ khi formatting là yêu cầu riêng.
+When comparing YAML outputs, prefer checking semantic values via DTO/JsonNode rather than requiring the writer to preserve original quote styles or indentation, unless formatting is an explicit requirement.
 
-## 30. Chọn parser và cách đọc phù hợp
+## 30. Choosing the right parser and reading approach
 
-| Tình huống | Cách xử lý |
+| Situation | Approach |
 |---|---|
-| CSV nhỏ, schema cố định | CsvMapper với CsvSchema rõ ràng |
-| CSV có quoted multiline field | CsvMapper hoặc parser CSV chuẩn, không split dòng thủ công |
-| CSV rất lớn | MappingIterator hoặc streaming để xử lý từng record |
-| CSV delimiter/header thay đổi theo nguồn | Xác định dialect trước, tạo schema tương ứng |
-| YAML cấu hình có nested object | YAMLMapper binding vào DTO |
-| YAML có multiline prose/script | Dùng block scalar `|` hoặc `>` |
-| YAML có nhiều dạng scalar đặc biệt | Quote rõ và kiểm tra kiểu sau parse |
-| JSON/YAML có payload động | Giữ subtree bằng mô hình tree phù hợp |
-| Cần bảo toàn nguyên văn formatting | Dùng công cụ xử lý text/format chuyên dụng thay vì chỉ databind |
+| Small CSV, fixed schema | CsvMapper with explicit CsvSchema |
+| CSV with quoted multiline fields | CsvMapper or standard CSV parser, no manual line splitting |
+| Very large CSV | MappingIterator or streaming to process per record |
+| CSV delimiter/header varies by source | Identify dialect first, create matching schema |
+| Config YAML with nested objects | YAMLMapper binding into DTOs |
+| YAML with multiline prose/scripts | Use block scalars `|` or `>` |
+| YAML with special scalar forms | Quote explicitly and check types after parsing |
+| JSON/YAML with dynamic payloads | Retain subtrees using an appropriate tree model |
+| Verbatim formatting preservation needed | Use dedicated format/text-processing tools instead of databind alone |
 
-## 31. Quy trình tích hợp an toàn
+## 31. Safe integration workflow
 
-Khi nhận file CSV hoặc YAML từ một hệ thống khác:
-1. Xác nhận encoding và giới hạn byte file/request.
-2. Xác định đúng định dạng và dialect.
-3. Với CSV, thống nhất delimiter, quote, escape, line separator, header và null marker.
-4. Với YAML, xác nhận indentation, scalar style, document markers và parser version.
-5. Dùng CsvMapper/CsvSchema hoặc YAMLMapper thay vì tự split chuỗi.
-6. Đọc quoted multiline field như một phần của record/scalar.
-7. Ánh xạ vào DTO có kiểu dữ liệu rõ ràng.
-8. Phân biệt missing, null, empty string và whitespace.
-9. Validate số cột, tên header, field bắt buộc và giới hạn collection.
-10. Kiểm thử delimiter, quote, newline, Unicode, BOM và dữ liệu rỗng.
-11. Với file lớn, dùng streaming và giới hạn số record.
-12. Ghi output bằng writer cùng dialect mà consumer mong đợi.
+When receiving a CSV or YAML file from another system:
+1. Verify encoding and file/request byte limits.
+2. Identify the exact format and dialect.
+3. For CSV, align delimiter, quotes, escaping, line separator, header, and null marker.
+4. For YAML, verify indentation, scalar styles, document markers, and parser version.
+5. Use CsvMapper/CsvSchema or YAMLMapper instead of manual string splitting.
+6. Read quoted multiline fields as part of the record/scalar.
+7. Map into DTOs with explicit data types.
+8. Distinguish missing, null, empty string, and whitespace.
+9. Validate column counts, header names, required fields, and collection limits.
+10. Test delimiters, quotes, newlines, Unicode, BOM, and empty data.
+11. For large files, use streaming and cap record counts.
+12. Write outputs using a writer with the dialect expected by the consumer.
 
-## Kết luận
+## Conclusion
 
-Dấu phân cách, trích dẫn và newline là một phần của wire format. Trong CSV, delimiter tách field, quote bảo vệ delimiter/quote/newline nằm trong giá trị, và một record có thể trải qua nhiều dòng vật lý. Trong YAML, cấu trúc dựa trên indicator và indentation; quoted scalar giúp tránh mơ hồ, còn block scalar `|` giữ line break và `>` gộp các dòng thành prose.
+Delimiters, quoting, and newlines are part of the wire format. In CSV, delimiters separate fields, quotes protect delimiters/quotes/newlines inside values, and a single record can span multiple physical lines. In YAML, structure relies on indicators and indentation; quoted scalars prevent ambiguity, while block scalars `|` preserve line breaks and `>` fold lines into prose.
 
-Hãy dùng `CsvMapper` với `CsvSchema` để xác định dialect CSV và `YAMLMapper` để đọc/ghi YAML. Không tự tách CSV theo dấu phẩy hoặc newline, không tự xử lý quote bằng replace và không giả định YAML block style được giữ nguyên sau round-trip. Xác định rõ encoding, null semantics, header, delimiter và multiline rules; sau đó kiểm thử bằng fixture có dấu phẩy, quote, newline, khoảng trắng và Unicode để bảo đảm dữ liệu được khôi phục đúng.
-
+Use `CsvMapper` with `CsvSchema` to define the CSV dialect and `YAMLMapper` to read/write YAML. Never split CSV manually by commas or newlines, never strip quotes with replace, and never assume YAML block styles survive round-trips. Clearly define encoding, null semantics, headers, delimiters, and multiline rules; then test using fixtures with commas, quotes, newlines, whitespace, and Unicode to ensure data is restored accurately.
